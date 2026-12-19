@@ -296,7 +296,7 @@ async def test_incognito_chat_cannot_call_conversations() -> None:
         advertised_tools=AdvertisedTools(native=frozenset({"read"})),
         incognito=True,
     )
-    executor = ToolExecutor(None, {"memory_tools": backend}, {}, {}, enforce_advertised=True)
+    executor = ToolExecutor(None, {"memory_tools": backend}, {}, enforce_advertised=True)
 
     result = await executor.execute_to_queue(
         "memory_tools", {"action": "conversations"}, "req", ctx, asyncio.Queue(), call_id="c1"

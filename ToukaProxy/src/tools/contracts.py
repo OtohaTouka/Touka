@@ -2,31 +2,76 @@
 
 from __future__ import annotations
 
+from types import MappingProxyType
 from typing import Any, Literal
 
 from memory_server.models.mission import Task
+from memory_server.services.mission_manager import (
+    MAX_BOUNDARY_RULES,
+    MAX_TASK_DESCRIPTION_CHARS,
+    MAX_TASK_ID_CHARS,
+    MAX_TASKS_PER_BOARD,
+    check_boundary_rules,
+    check_task_id,
+)
 from memory_server.tools.contracts import (
     MEMORY_ACTION_CONTRACTS,
     PublicToolInput,
     action_parameters,
     public_parameters,
 )
-from pydantic import Field, ValidationError, field_validator
+from pydantic import Field, ValidationError, field_validator, model_validator
+from src.models import dev_channel as dev_channel_model
+from src.services.git_read import DEFAULT_LOG, MAX_LOG
 from src.services.tool_errors import VALIDATION_ERROR, build_tool_error
 from src.tools.execution_context import EXECUTION_CONTEXT_KWARG_NAMES
+from src.utils.git_command import MAX_COMMIT_MESSAGE_CHARS, MAX_COMMIT_PATHS
+from src.utils.git_diff import MAX_DIFF_LINES
+from src.utils.git_refs import MAX_REF_NAME
+from src.utils.owner_citation import MAX_QUOTE_CHARS, MIN_QUOTE_CHARS
+from src.utils.repo_paths import MAX_REPO_PATH_BYTES
 
 MAX_SUBAGENT_GROUP = 8
 SUBAGENT_GROUP_CONCURRENCY = 4
+# 子代理跑多久就中止（subagent_tools 執行、mission_tools 的等候說明都讀這裡；放在合約檔，
+# 避免 mission_tools 匯入 subagent_tools 造成啟動時循環匯入）
+SUBAGENT_TIMEOUT_SECONDS = 600.0
+
+
+def limit_minutes(seconds: float) -> int:
+    """時限換成說明文字用的整數分鐘（至少 1；ADR-0318）。"""
+    return max(1, int(seconds // 60))
+
+
+# 外部 AI 派工（DispatchAgent）目前沒有接通（ADR-0316 PR 2 補記）
+EXTERNAL_DISPATCH_NOTE = (
+    "外部 AI 派工（DispatchAgent）目前沒有接通，設了也不會有外部 AI 開工；"
+    "要委派請用 dispatch_subagent"
+)
+
+MAX_LOCAL_PATH_CHARS = 1024
+MAX_LOCAL_FILE_CHARS = 256 * 1024
+MAX_LOCAL_PROPOSE_ITEMS = 200
+MAX_LOCAL_REASON_CHARS = 300
+MAX_LOCAL_LIST_DEPTH = 3
 
 
 class MissionTaskInput(PublicToolInput):
     """Public input model for MissionTask."""
 
-    task_id: str = Field(description="子任務代碼 (如 t1)")
-    description: str = Field(description="子任務內容")
-    dependency_task_ids: list[str] = Field(default_factory=list, description="前置子任務 ID 清單")
+    task_id: str = Field(
+        min_length=1,
+        max_length=MAX_TASK_ID_CHARS,
+        description="子任務代碼（如 t1；可印字元、不含空白）",
+    )
+    description: str = Field(max_length=MAX_TASK_DESCRIPTION_CHARS, description="子任務內容")
+    dependency_task_ids: list[str] = Field(
+        default_factory=list, max_length=MAX_TASKS_PER_BOARD, description="前置子任務 ID 清單"
+    )
     verification_cmd: str | None = Field(None, description="任務測試驗證指令")
-    boundary_rules: list[str] = Field(default_factory=list, description="開發禁令與規範")
+    boundary_rules: list[str] = Field(
+        default_factory=list, max_length=MAX_BOUNDARY_RULES, description="開發禁令與規範"
+    )
     review_required: bool = Field(False, description="是否必須通過既有審核流程才能完成")
     review_risk: Literal["normal", "high"] = Field(
         "normal", description="審核風險；high 沿既有異模型 critic 要求"
@@ -42,12 +87,29 @@ class MissionTaskInput(PublicToolInput):
         """Apply the existing domain artifact-path validator."""
         return Task.validate_artifact_refs(value)
 
+    @field_validator("task_id")
+    @classmethod
+    def validate_task_id(cls, value: str) -> str:
+        """新步驟的編號和 ``MissionManager`` 同一條規則（ADR-0343 PR 2）."""
+        check_task_id(value)
+        return value
+
+    @field_validator("boundary_rules")
+    @classmethod
+    def validate_boundary_rules(cls, value: list[str]) -> list[str]:
+        """每筆規範的長度和 ``MissionManager`` 同一個上限."""
+        check_boundary_rules(value)
+        return value
+
 
 class MissionTargetInput(PublicToolInput):
     """Public input model for MissionTarget."""
 
     target_agent_id: str | None = Field(
-        None, description="看板擁有者；跨身分操作仍需 Supervisor 權限"
+        None,
+        description=(
+            "看板擁有者；跨身分操作仍需 Supervisor 權限。DispatchAgent＝外部 AI 派工，目前沒有接通"
+        ),
     )
 
 
@@ -56,12 +118,14 @@ class MissionInitializeInput(MissionTargetInput):
 
     action: Literal["initialize"]
     goal: str = Field(min_length=1, description="任務大目標")
-    tasks: list[MissionTaskInput] = Field(default_factory=list, description="初始子任務清單")
+    tasks: list[MissionTaskInput] = Field(
+        default_factory=list, max_length=MAX_TASKS_PER_BOARD, description="初始子任務清單"
+    )
     notify_on_complete: bool = Field(
         False,
         description=(
             "initialize 使用；只有 target_agent_id=DispatchAgent "
-            "才產生 task callback_token，其他目標不通知"
+            f"才產生 task callback_token，其他目標不通知。{EXTERNAL_DISPATCH_NOTE}"
         ),
     )
 
@@ -95,7 +159,7 @@ class MissionAwaitInput(PublicToolInput):
     """Public input model for MissionAwait."""
 
     action: Literal["await_dispatch_result"]
-    callback_token: str = Field(description="DispatchAgent initialize 回傳的 task 專屬回呼憑證")
+    callback_token: str = Field(description="dispatch_subagent 或 initialize 回傳的回呼憑證")
     timeout: float = Field(300.0, description="等待超時秒數")
 
 
@@ -117,6 +181,46 @@ class MissionReviewInput(MissionTargetInput):
     critic_model: str | None = Field(None, description="critic 模型；沿現行高風險異模型與降級政策")
 
 
+class MissionAddInput(MissionTargetInput):
+    """Public input model for MissionAdd（ADR-0343 PR 2）."""
+
+    action: Literal["add_tasks"]
+    tasks: list[MissionTaskInput] = Field(
+        min_length=1,
+        max_length=MAX_TASKS_PER_BOARD,
+        description="要加的子任務；task_id 不能和現有或拿掉過的撞",
+    )
+    after_task_id: str | None = Field(None, description="插在這一步後面；省略就接在最後")
+
+
+class MissionEditInput(MissionTargetInput):
+    """Public input model for MissionEdit（ADR-0343 PR 2）：只限還沒開始的步驟."""
+
+    action: Literal["edit_task"]
+    task_id: str = Field(description="要改寫的子任務 ID（只限 TODO）")
+    description: str | None = Field(
+        None, max_length=MAX_TASK_DESCRIPTION_CHARS, description="新的子任務內容"
+    )
+    dependency_task_ids: list[str] | None = Field(
+        None, max_length=MAX_TASKS_PER_BOARD, description="新的前置子任務 ID 清單"
+    )
+
+    @model_validator(mode="after")
+    def require_a_change(self) -> MissionEditInput:
+        """至少改一樣."""
+        if self.description is None and self.dependency_task_ids is None:
+            msg = "description or dependency_task_ids is required"
+            raise ValueError(msg)
+        return self
+
+
+class MissionRemoveInput(MissionTargetInput):
+    """Public input model for MissionRemove（ADR-0343 PR 2）：只限還沒開始的步驟."""
+
+    action: Literal["remove_task"]
+    task_id: str = Field(description="要拿掉的子任務 ID（只限 TODO、沒有別的步驟依賴它）")
+
+
 class LegacyArtifactInput(PublicToolInput):
     """Validated compatibility input; never included in public tool schemas."""
 
@@ -136,17 +240,28 @@ MISSION_ACTION_CONTRACTS = {
     "await_dispatch_result": MissionAwaitInput,
     "finalize": MissionFinalizeInput,
     "request_review": MissionReviewInput,
+    "add_tasks": MissionAddInput,
+    "edit_task": MissionEditInput,
+    "remove_task": MissionRemoveInput,
 }
 
 
-class EvolutionVerifyInput(PublicToolInput):
-    """Public input model for EvolutionVerify."""
+class EvolutionImplementInput(PublicToolInput):
+    """演化寫程式、裝依賴的共同欄位；舊名 write_mcp_implementation 只收這些（ADR-0228 修訂）。
+
+    子類別不得重新宣告這三欄或另加檢查，否則舊名會和後繼工具分岔（測試釘住）。
+    """
 
     skill_id: str = Field(description="evolution_define 使用的 ID")
     code: str = Field(description="MCP Python 實作")
+    dependencies: list[str] | None = Field(None, description="PIP 依賴清單")
+
+
+class EvolutionVerifyInput(EvolutionImplementInput):
+    """Public input model for EvolutionVerify."""
+
     test_tool_name: str = Field(description="驗證要調用的工具名")
     test_arguments: dict[str, Any] = Field(description="驗證工具參數")
-    dependencies: list[str] | None = Field(None, description="PIP 依賴清單")
     submit_for_deploy: bool = Field(False, description="驗證成功後送既有人類審核；預設不部署")
     # Keep raw values until the existing verifier clamps ONCE. int(0.5)==0
     # must not be clamped a second time back up to the system ceiling.
@@ -260,6 +375,233 @@ class SubagentGroupInput(PublicToolInput):
     )
 
 
+class LocalListInput(PublicToolInput):
+    """Public input model for LocalList."""
+
+    action: Literal["list"]
+    path: str = Field(
+        "", max_length=MAX_LOCAL_PATH_CHARS, description="開放名稱/相對路徑；省略時列出開放的資料夾"
+    )
+    depth: int = Field(1, ge=1, le=MAX_LOCAL_LIST_DEPTH, description="往下列幾層")
+
+
+class LocalReadInput(PublicToolInput):
+    """Public input model for LocalRead."""
+
+    action: Literal["read"]
+    path: str = Field(
+        min_length=1, max_length=MAX_LOCAL_PATH_CHARS, description="開放名稱/相對路徑"
+    )
+
+
+class LocalCreateFolderInput(PublicToolInput):
+    """Public input model for LocalCreateFolder."""
+
+    action: Literal["create_folder"]
+    path: str = Field(
+        min_length=1, max_length=MAX_LOCAL_PATH_CHARS, description="開放名稱/相對路徑"
+    )
+
+
+class LocalCreateFileInput(PublicToolInput):
+    """Public input model for LocalCreateFile."""
+
+    action: Literal["create_file"]
+    path: str = Field(
+        min_length=1,
+        max_length=MAX_LOCAL_PATH_CHARS,
+        description="開放名稱/相對路徑；只能是 txt、md、log",
+    )
+    content: str = Field(max_length=MAX_LOCAL_FILE_CHARS, description="檔案內容")
+
+
+class LocalProposeItem(PublicToolInput):
+    """Public input model for LocalProposeItem."""
+
+    op: Literal["move", "delete"] = Field(description="move 也用來改名")
+    path: str = Field(
+        min_length=1, max_length=MAX_LOCAL_PATH_CHARS, description="開放名稱/相對路徑"
+    )
+    to: str | None = Field(
+        None,
+        min_length=1,
+        max_length=MAX_LOCAL_PATH_CHARS,
+        description="move 的目的地（開放名稱/相對路徑）",
+    )
+
+    @model_validator(mode="after")
+    def _destination_matches_op(self) -> LocalProposeItem:
+        if (self.op == "move") != (self.to is not None):
+            msg = "move needs to; delete must not have it"
+            raise ValueError(msg)
+        return self
+
+
+class LocalProposeInput(PublicToolInput):
+    """Public input model for LocalPropose."""
+
+    action: Literal["propose"]
+    items: list[LocalProposeItem] = Field(
+        min_length=1,
+        max_length=MAX_LOCAL_PROPOSE_ITEMS,
+        description="完整的搬移、改名、刪除清單；會等使用者在小幫手視窗按核准才會動",
+    )
+    reason: str = Field(
+        min_length=1, max_length=MAX_LOCAL_REASON_CHARS, description="一句話說明為什麼要這樣做"
+    )
+
+
+class DevReportInput(PublicToolInput):
+    """Public input model for DevReport（開發者通道，ADR-0335）。"""
+
+    action: Literal["report"]
+    category: dev_channel_model.ReportCategory = Field(
+        description="awkward_tool＝工具不好用；bug＝不穩定或出錯；missing_feature＝缺功能；"
+        "workflow＝流程不順"
+    )
+    what_happened: str = Field(
+        min_length=1,
+        max_length=dev_channel_model.MAX_WHAT_HAPPENED_CHARS,
+        description="發生什麼事（可貼錯誤訊息）",
+    )
+    doing: str = Field(
+        "", max_length=dev_channel_model.MAX_DOING_CHARS, description="當時在做什麼"
+    )
+    tool_name: str = Field(
+        "", max_length=dev_channel_model.MAX_TOOL_NAME_CHARS, description="和哪個工具有關"
+    )
+    expected: str = Field(
+        "", max_length=dev_channel_model.MAX_EXPECTED_CHARS, description="原本預期怎樣"
+    )
+
+
+class DevReadInput(PublicToolInput):
+    """Public input model for DevRead."""
+
+    action: Literal["read_announcements"]
+
+
+class DevListInput(PublicToolInput):
+    """Public input model for DevList."""
+
+    action: Literal["list_announcements"]
+
+
+class GitCommitInput(PublicToolInput):
+    """Public input model for GitCommit（git 寫入，ADR-0341）。"""
+
+    action: Literal["commit"]
+    branch: str = Field(
+        min_length=1,
+        max_length=MAX_REF_NAME,
+        description="要 commit 的分支，必須是目前所在的分支；main、master 一律拒絕",
+    )
+    message: str = Field(
+        min_length=1, max_length=MAX_COMMIT_MESSAGE_CHARS, description="commit 訊息"
+    )
+    paths: list[str] = Field(
+        min_length=1,
+        max_length=MAX_COMMIT_PATHS,
+        description="這個 commit 的全部檔案（repo 內相對路徑、用 / 分隔，逐一列出、不收萬用字元；"
+        "刪掉的檔也列）",
+    )
+
+
+class GitNewBranchInput(PublicToolInput):
+    """Public input model for GitNewBranch."""
+
+    action: Literal["new_branch"]
+    branch: str = Field(
+        min_length=1,
+        max_length=MAX_REF_NAME,
+        description="新分支名稱（只收 ASCII）；從目前的 commit 建立並切過去，不動工作區的檔案",
+    )
+
+
+GIT_WRITE_ACTION_CONTRACTS = {"commit": GitCommitInput, "new_branch": GitNewBranchInput}
+
+
+class GitStatusInput(PublicToolInput):
+    """Public input model for GitStatus（看 git，ADR-0341 PR 4b）。"""
+
+    action: Literal["status"]
+
+
+class GitDiffInput(PublicToolInput):
+    """Public input model for GitDiff."""
+
+    action: Literal["diff"]
+    path: str | None = Field(
+        None,
+        min_length=1,
+        max_length=MAX_REPO_PATH_BYTES,
+        description="repo 內的相對路徑（用 / 分隔）；不給就列出有改動的檔",
+    )
+    staged: bool = Field(
+        False,
+        description="true：已暫存的改動（HEAD 對暫存區）；false：還沒暫存的（暫存區對工作區）",
+    )
+    max_lines: int = Field(MAX_DIFF_LINES, ge=1, le=MAX_DIFF_LINES, description="diff 最多顯示幾行")
+
+
+class GitLogInput(PublicToolInput):
+    """Public input model for GitLog."""
+
+    action: Literal["log"]
+    limit: int = Field(DEFAULT_LOG, ge=1, le=MAX_LOG, description="最近幾個 commit")
+
+
+class CiteOwnerMessageInput(PublicToolInput):
+    """Public input model for CiteOwnerMessage."""
+
+    quote: str = Field(
+        min_length=MIN_QUOTE_CHARS,
+        max_length=MAX_QUOTE_CHARS,
+        description="使用者較早那則訊息裡的一段原文，一字不差；要剛好只有一則含這段字",
+    )
+
+
+class ReadSubagentOutputInput(PublicToolInput):
+    """Public input model for ReadSubagentOutput."""
+
+    output_id: str = Field(
+        min_length=1,
+        max_length=64,
+        description="派工結果 full_output（群組是 full_outputs）或 <continuity> 裡的 output_id",
+    )
+    offset: int = Field(0, ge=0, description="從第幾個字開始；接著讀就給上一次的 next_offset")
+
+
+class GitBranchesInput(PublicToolInput):
+    """Public input model for GitBranches."""
+
+    action: Literal["branches"]
+
+
+GIT_ACTION_CONTRACTS = {
+    "status": GitStatusInput,
+    "diff": GitDiffInput,
+    "log": GitLogInput,
+    "branches": GitBranchesInput,
+}
+
+
+DEV_CHANNEL_ACTION_CONTRACTS = {
+    "report": DevReportInput,
+    "read_announcements": DevReadInput,
+    "list_announcements": DevListInput,
+}
+
+
+LOCAL_FILES_ACTION_CONTRACTS = {
+    "list": LocalListInput,
+    "read": LocalReadInput,
+    "create_folder": LocalCreateFolderInput,
+    "create_file": LocalCreateFileInput,
+    "propose": LocalProposeInput,
+}
+
+
 PUBLIC_TOOL_CONTRACTS = {
     "memory_tools": MEMORY_ACTION_CONTRACTS,
     "mission_tools": MISSION_ACTION_CONTRACTS,
@@ -268,7 +610,27 @@ PUBLIC_TOOL_CONTRACTS = {
     "ide_open_diff": IdeDiffInput,
     "edit_soul": SOUL_ACTION_CONTRACTS,
     "dispatch_subagent_group": SubagentGroupInput,
+    "local_files": LOCAL_FILES_ACTION_CONTRACTS,
+    "dev_channel": DEV_CHANNEL_ACTION_CONTRACTS,
+    "git_write": GIT_WRITE_ACTION_CONTRACTS,
+    "git": GIT_ACTION_CONTRACTS,
+    "cite_owner_message": CiteOwnerMessageInput,
+    "read_subagent_output": ReadSubagentOutputInput,
 }
+
+# 不廣告的舊名工具也照後繼工具的共同欄位驗證（不算 typed、不產生 schema；ADR-0228 修訂）。
+# 只收執行時會把參數改寫成卡上看不出來的形狀的舊名：write_mcp_implementation 把依賴清單
+# "\n".join 寫進 requirements.txt，字串會變成每字一行、dict 只留鍵。
+LEGACY_TOOL_CONTRACTS = MappingProxyType({"write_mcp_implementation": EvolutionImplementInput})
+LEGACY_CONTRACT_SUGGESTION = (
+    "Pass skill_id and code as strings and dependencies as a list of strings, "
+    "or use the advertised successor tool instead."
+)
+
+
+def has_native_contract(name: str) -> bool:
+    """執行器要不要先驗證這個原生工具的參數（公開 typed 工具或有合約的舊名）。"""
+    return name in PUBLIC_TOOL_CONTRACTS or name in LEGACY_TOOL_CONTRACTS
 
 
 def native_parameters(name: str) -> dict[str, Any]:
@@ -309,7 +671,7 @@ def validate_native_arguments(
     name: str, arguments: dict[str, Any]
 ) -> tuple[dict[str, Any], str | None]:
     """Validate only selected native public calls; never echo untrusted values."""
-    contract = PUBLIC_TOOL_CONTRACTS.get(name)
+    contract = PUBLIC_TOOL_CONTRACTS.get(name, LEGACY_TOOL_CONTRACTS.get(name))
     if contract is None:
         return arguments, None
     public = _normalize_aliases(name, arguments)
@@ -355,7 +717,9 @@ def validate_native_arguments(
         return {}, build_tool_error(
             VALIDATION_ERROR,
             "Invalid public tool arguments.",
-            suggestion="Check the advertised fields, types and action requirements.",
+            suggestion=LEGACY_CONTRACT_SUGGESTION
+            if name in LEGACY_TOOL_CONTRACTS
+            else "Check the advertised fields, types and action requirements.",
             issues=issues,
         )
     result = validated.model_dump(exclude_unset=True)

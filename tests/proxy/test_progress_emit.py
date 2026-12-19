@@ -25,6 +25,9 @@ from src.tools.builtin.research import research
 
 from tests.helpers.claude_stream import delegate_stream_to_create
 
+# 群聊要有呼叫者身分（ADR-0327）
+GROUP_ADMIN = AgentIdentity.for_role("group-admin", "admin", is_human=True)
+
 
 def _text_response(text: str) -> MagicMock:
     """組裝一個「純文字、無工具」的 Claude 回應（用於觸發 ReAct 續跑）。"""
@@ -96,7 +99,6 @@ async def test_claude_handler_emits_react_slots_progress():
         "protocol_manager": MagicMock(),
         "tool_registry": {"vault_tools": AsyncMock(return_value="ok")},
         "memory_tool_registry": {},
-        "plugin_registry": {},
         "request_id": request_id,
         "t0": 0.0,
         "agent_id": "Charlie",
@@ -170,7 +172,6 @@ async def test_tool_executor_emits_repair_progress(monkeypatch):
         protocol_manager=None,
         tool_registry={"bash": fake_bash},
         memory_tool_registry={},
-        plugin_registry={},
         enforce_advertised=False,
     )
     ctx = {
@@ -245,7 +246,9 @@ async def test_group_dispatcher_emits_group_progress(monkeypatch):
     )
 
     chunks = []
-    async for chunk in dispatch_group_stream(request, "req-group-1", 0.0, PipelineContext()):
+    async for chunk in dispatch_group_stream(
+        request, "req-group-1", 0.0, PipelineContext(identity=GROUP_ADMIN)
+    ):
         chunks.append(chunk)
 
     group_evs = []
@@ -293,7 +296,6 @@ async def test_claude_handler_emits_token_usage():
         "protocol_manager": MagicMock(),
         "tool_registry": {},
         "memory_tool_registry": {},
-        "plugin_registry": {},
         "request_id": request_id,
         "t0": 0.0,
         "agent_id": "Charlie",
@@ -350,7 +352,6 @@ async def test_tool_executor_passes_emit_channel(monkeypatch):
         protocol_manager=None,
         tool_registry={"mytool": fake_tool},
         memory_tool_registry={},
-        plugin_registry={},
         enforce_advertised=False,
     )
     ctx = {

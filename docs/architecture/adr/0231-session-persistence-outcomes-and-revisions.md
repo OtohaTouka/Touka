@@ -4,6 +4,12 @@
 >
 > ADR-0301 修訂（2026-11-06）：家的兩欄（`is_home`、`home_for_agent`）不算進 revision，設家不再作廢版本；剪裁在讀檔時與存回時各查一次還是家。改第 3、8 點。
 >
+> ADR-0313 修訂（2026-11-15）：「僅重試保存」還要存檔和失敗那次存檔的底對得上；存檔有別人的新內容時改給「改用存檔內容」。匯入時使用者同意覆蓋的那一次存檔，以讀到的存檔版本送出，是第 8 點的刻意例外（第 8 點本文不變，例外寫在 ADR-0313）。改第 10 點。
+>
+> ADR-0318 修訂（2026-11-17）：被停止或出錯的那則回覆送給模型時前面加一行記號，一個字都沒回的也不再是空白，不再被拿掉、前後兩則 user 不再合併。改第 6 點。
+>
+> ADR-0319 修訂（2026-11-17）：存了工具步驟的那則回覆送給模型時前面加工具紀錄（在視窗內時），只用了工具、一個字都沒回的也不再是空白，不再被拿掉、前後兩則 user 不再合併。改第 6 點。PR 2 起後端文字版存檔也存工具步驟，只用了工具的一輪後端照存、不再回 `no_text`，畫面照樣補存富版。
+
 > 路線圖 3c PR 2 修訂（2026-11-06）：模型失敗時後端回「生成失敗、沒寫」（`SkippedResult` 的 `generation_failed`），畫面用 user 保存的版本把失敗那則存一次，不再跳保存提示；送給模型前拿掉空白的助理訊息。改第 2、6 點。
 
 > ADR-0302 修訂（2026-11-06）：網頁版聊天側剪裁先等畫面的收尾保存、有放棄條件；畫面因版本舊被擋而存檔是剪裁造成的，接在剪過的存檔上再存一次。改第 6、8、10 點。
@@ -27,7 +33,7 @@ React updater 的 HTTP 副作用可在重播時重送，刪除與匯入也可能
 2. 純 `src/models/session_persistence.py` 定義 SaveResult、snapshot、started／terminal；沿共同
    OpenAPI merge → api.ts → types.ts alias。saved 必須含 revision／representation；failed、unknown
    不附舊 token／原輸入。snapshot 的 exists 是必要 boolean，present／absent 內容互斥。
-   skipped 的原因有三種：無痕（incognito）、沒有文字（no_text）、生成失敗（generation_failed）。
+   skipped 的原因有三種：無痕（incognito）、沒有文字（no_text；ADR-0319 PR 2 起是沒有文字也沒有工具步驟，只用了工具的一輪後端照存 text）、生成失敗（generation_failed）。
    generation_failed 只用在基底與 scope 都驗過、開始生成之後的失敗：後端沒寫這一輪的回覆（2026-11-06）。生成中工具改過這段對話（例如啟用技能）時版本已不同，畫面那次保存會被擋下並照舊提示；不能據此放寬版本比對。
    讀基底失敗、scope 不對、按停止照舊回 unknown。
 3. `async_db.py` 對選定 session 路徑 strict 讀取原 row，將 14 欄原始 readset（家的兩欄除外，ADR-0301）、presence、owner、
@@ -75,8 +81,7 @@ React updater 的 HTTP 副作用可在重播時重送，刪除與匯入也可能
    一次 state 核對；已完成 TTL stream 亦可接回，但存檔已比那一輪新（有文字版本時版本不同；沒有時存檔已有那則回覆）就不重播，否則舊版本存不回去（2026-11-05）；不 fan-out 或 poll。真 UTF-8 decoder 以同 generation
    started／terminal 判斷，DONE／EOF 不證保存，游標重播可用已授權 started 座標。
 10. unknown 只提供唯讀「重新核對保存結果」，相同內容才確認 full；不同保留草稿及 conflict。
-    取得有效 revision 且明確 failed 後，使用者可「僅重試保存」單送一次 POST，model／tools0；存檔是剪裁造成的、接得上就接在剪過的存檔上，
-    不把剪掉的寫回去；接不上照舊整棵寫回（ADR-0302）。
+    取得有效 revision 且明確 failed 後，存檔和失敗那次存檔的底對得上（沒人寫過），使用者才可「僅重試保存」單送一次 POST，model／tools0；存檔是剪裁造成的、接得上就接在剪過的存檔上，不把剪掉的寫回去（ADR-0302）。對不上時不准重試，改給「改用存檔內容」（ADR-0313）。
     recheck／retry 不競逐，慢回應不能覆蓋較新 intent。刪除 await 合法 200 才移除；無痕零 HTTP。
     split 綁 export 前依賴內容，等待期間 drift 拒絕縮減；無痕拒絕 split 縮減、改用本機匯出。
 

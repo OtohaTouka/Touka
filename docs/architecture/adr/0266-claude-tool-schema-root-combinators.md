@@ -1,6 +1,6 @@
 # ADR-0266：Claude 出場剝除工具定義根層組合子
 
-- 狀態：✅ 已接受（維護者 2026-10-15 核准計畫）〔ADR-0285 修訂決策 1 與已知限制第 4 條：分支之間同名欄位的定義都保留，多種合成 `anyOf`〕
+- 狀態：✅ 已接受（維護者 2026-10-15 核准計畫）〔ADR-0285 修訂決策 1 與已知限制第 4 條：分支之間同名欄位的定義都保留，多種合成 `anyOf`〕〔[ADR-0345](0345-approval-card-declared-fields.md) 補註影響範圍：收集各分支欄位那段搬到 `utils/schema_fields.branch_property_variants`，審批卡也用它列 MCP 的欄位；送給 Claude 的 schema 不變〕
 - 日期：2026-10-15
 - 決策者：維護者
 - 影響範圍：ToukaProxy（`adapters/tool_schema.py` 的 `openai_to_anthropic_tools`；`tools/project_tools.py` 只改註解）；tests（`tests/unit/test_tool_schema_hygiene.py` 改寫 1 個、新增 `tests/unit/test_provider_tool_schema_egress.py`）

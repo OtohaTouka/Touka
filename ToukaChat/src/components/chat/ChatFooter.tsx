@@ -1,0 +1,29 @@
+"use client";
+/**
+ * 對話清單的 Virtuoso Footer（ADR-0343 PR 4）。元件本身固定，值從 context 拿：Footer 每次換成新的函式，
+ * Virtuoso 就會把它重新掛上（停靠列的狀態跟著重來）。
+ */
+import { createContext, useContext } from 'react';
+import { TaskListDock } from './TaskListDock';
+
+interface ChatFooterValue {
+  sessionId: string;
+  lastUserMessageId: string | null;
+  isIDE?: boolean;
+}
+
+export const ChatFooterContext = createContext<ChatFooterValue>({ sessionId: '', lastUserMessageId: null });
+
+export function ChatFooter() {
+  const { sessionId, lastUserMessageId, isIDE } = useContext(ChatFooterContext);
+  return (
+    <div className="flex flex-col gap-4">
+      {sessionId && (
+        <div className={isIDE ? 'px-3' : 'px-6'}>
+          <TaskListDock sessionId={sessionId} lastUserMessageId={lastUserMessageId} />
+        </div>
+      )}
+      <div className="h-8 w-full" />
+    </div>
+  );
+}

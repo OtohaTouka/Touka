@@ -48,7 +48,8 @@ vi.mock('../ModelLifecycleNotice', () => ({ ModelLifecycleNotice: () => null }))
 vi.mock('../MessageItem', () => ({ MessageItem: () => null }));
 vi.mock('../ChatWelcome', () => ({ ChatWelcome: () => null }));
 vi.mock('../FeedbackReasonDialog', () => ({ FeedbackReasonDialog: () => null }));
-vi.mock('@/components/PlanTracker', () => ({ PlanTracker: () => null }));
+vi.mock('../TaskListDock', () => ({ TaskListDock: () => null }));
+vi.mock('@/hooks/useTaskList', () => ({ useTaskListSync: () => {} }));
 vi.mock('@/components/ui/MentionInput', () => ({
   MentionInput: ({ value, onKeyDown }: { value: string; onKeyDown: React.KeyboardEventHandler<HTMLTextAreaElement> }) => (
     <textarea data-testid="mention-input" value={value} onChange={() => {}} onKeyDown={onKeyDown} />

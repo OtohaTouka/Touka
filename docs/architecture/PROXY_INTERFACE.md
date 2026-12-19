@@ -2,10 +2,242 @@
 
 > **TL;DR** — JWT 雙軌 Token（Access 1h + Refresh 30d；`auth_service.py` `now_sec + 3600` 為 SSOT）；所有端點需 `Depends(get_verified_identity)` 或在 `endpoint_auth_allowlist.py`；三種模式 Manual/Auto/YOLO＋程式常數底線＋Auto 審查員（ADR-0246）；`/heartbeat/awaken` token 驗證唯一入口 `verify_heartbeat_token()` Depends；MCP workload OAuth（ADR-0207）只開 HEARTBEAT、要求單一 Proxy process＋local filesystem lock，enterprise 維持 fail-closed；MCP client／server 為 modern-only `2026-07-28`（ADR-0221），discovery 錯誤 fail-loud 不重連 legacy；`/v1/creation/*` 創建端點限 Owner/admin。
 
+## 寫到輸出上限（2026-12-10，ADR-0254 修訂）
+
+- 沒給 `max_tokens` 時 Claude 照官方的模型上限：4.6 以後與官方表上的 5.x、Fable、Mythos 是 128,000，4.5 是 64,000，其他照舊（16,000 或 8,192）。子代理也照這個值，但仍然只給 Claude；OpenAI、Gemini 照舊不送上限。
+- 主迴圈：一輪停在輸出上限又有工具呼叫時，最後一個呼叫不執行，模型收到 `{"error_class": "validation_error", …, "reason": "output_truncated"}`，畫面收到那個呼叫的 `tool_result`（`status: "error"`、`error_class: "validation_error"`，沒有開始事件）。
+- 子代理最後一輪停在輸出上限，或一個字都沒寫，`status` 是 `FAILED`（以前是 `DONE`）：`result_summary` 寫「輸出被截斷：…」加已做到的部分，或寫沒有文字的原因；同步派工寫「已結束：失敗」。
+
+## 本人驗證套到每個端點（2026-12-10，ADR-0352 PR 2a）
+
+- `/auth/step-up/*` 掛上（`CORE_ROUTERS`，`/v1` 對等、進 OpenAPI）。PR 2c 合併前登記一律回 `AUTH_STEP_UP_UNAVAILABLE`（`STEP_UP_ENROLLMENT_OPEN = False`）；系統還沒認領、自己是暫時密碼也不能打開。
+- 全 app 的驗證閘 `step_up_gate`（`FastAPI(dependencies=...)`）依 `utils/step_up_routes.py` 的等級：打開了的人類，`view`（GET 預設）24 小時、`action` 1 小時內要驗證過，`fresh` 每次帶票；不夠時 403 `AUTH_STEP_UP_REQUIRED`，`detail.step_up = {level: "view"|"action"|"fresh", digest?}`（只有 `fresh` 帶 `digest`）。沒卡、壞卡、不是 Bearer 的請求閘道放行，由端點照原本回 401。還原中 `view` 以上回 409 `AUTH_STEP_UP_UNAVAILABLE`。
+- 有**管理員**打開之後，沒打開的管理員只能做 `view`、`none`，沒打開的一般使用者不能做 `fresh`（看 Bearer 的使用者，不看 `X-Agent-ID`）：403 `AUTH_STEP_UP_ENROLL_FIRST`（1126）。改自己的密碼、匯出或清除自己的資料、改個人資料與頭像，以及 `/auth/step-up/*`（打開本人驗證）不擋。代理卡打 `fresh` 也是有管理員打開時才拒絕。帳號之間的規則（`POST /admin/users` 等原本的七處）也改看管理員、改回 1126（原本 `AUTH_PERMISSION_DENIED`）。
+- 摘要多綁 `X-Touka-Soul-ID`、`X-Touka-Session-ID`、`X-ToukaChat-Session-ID`。
+- 端點裡升級成 `fresh`（表裡是 `action`）：`POST /ui/sessions/{id}` 把模式往上切（Manual < Auto < YOLO）、`POST /system/settings/import` 不是 `dry_run`、`POST /ui/projects/save` 新建或改 `root_path`、`POST /mcp/{name}/restart` 帶 `isolation_ack`。
+- 新端點 `POST /ui/sessions/{id}/manual`（不用驗證）：把對話切回 Manual，回 `SessionSaveResponse`（`persistence.revision` 是新版本；本來就是 Manual 不寫、回目前版本）；對話不存在 404 `SESSION_NOT_FOUND`，沒權限 403。
+- `GET /auth/step-up/status` 多 `temp_password_pending`（主機重設帶了暫時密碼、還沒改）。`/totp/begin`、`/webauthn/register/begin`、`/recovery`、`/recovery/webauthn` 也算進每處的限速（超過 429 `AUTH_STEP_UP_LOCKED`）。
+- `/ws/events` 帶 Origin 而且不是 Touka 自己的網頁就以 1008 關閉。
+- 有人打開本人驗證時，首裝流程（沒帶 Authorization 的本機請求）不發卡；帶首裝卡的請求一律 401。
+- 新錯誤碼 1126 `AUTH_STEP_UP_ENROLL_FIRST`（403）；1122～1126 有前端翻譯（`error.auth.step_up_*`）。
+
+## 本人驗證（2026-12-09，ADR-0352 PR 1a、1b）
+
+- 新路由 `routers/step_up.py`（前綴 `/auth/step-up`）：PR 1a、1b 只有測試掛；**PR 2a 掛進 `CORE_ROUTERS`**，有 `/v1` 對等與 OpenAPI（見上一節）。端點：`GET /status` 回 `StepUpStatus` `{enrolled, totp, recovery_codes_left, verified_at_age_sec, retry_after_sec}`；`POST /totp/begin` body `{current_password?}` 回 `TotpEnrollmentStart` `{secret_base32, otpauth_uri, pending_token, expires_in}`；`POST /totp/confirm` body `{pending_token, code}` 回 `{enrolled, verified_at, recovery_codes?}`；`POST /verify` body `{method: "totp", code, digest?}` 回 `{verified_at, ticket?}`；`POST /recovery` body `{current_password, code}` 回 `TotpEnrollmentStart`；`POST /recovery-codes` 回 `{recovery_codes}`；`DELETE /totp` 回 `StepUpStatus`。
+- 都要 Bearer 的 access token（`get_current_user_session`），而且要帶 `sid`；沒有 `sid` 的舊卡 401（前端續期換新卡）。會改東西的先查來源（`verify_origin`）。回傳秘密、登記憑證、恢復碼或票的回應帶 `Cache-Control: no-store`。請求 body 多的欄位 422。
+- 當下驗證（`authorization_gateway.require_fresh_verification`）：打開了本人驗證的人類，請求要帶標頭 `X-Touka-Step-Up: <票>`；沒有或不對回 403 `AUTH_STEP_UP_REQUIRED`（1122），`detail.step_up = {level: "fresh", digest}`。前端拿 `digest` 打 `POST /verify` 換票（120 秒、只能用一次、綁這處與這個請求的方法、路徑、查詢字串、`X-Agent-ID`、內容），再帶票原樣重送。沒打開的帳號照舊通過；有人打開時代理卡拒絕；表單或 multipart 請求拒絕（`VALIDATION_ERROR`）；還原進行中回 409 `AUTH_STEP_UP_UNAVAILABLE`。1a 只套在本人驗證自己的端點（換手機、重發恢復碼、關閉），其他端點 PR 2 套。
+- 錯誤碼：`AUTH_STEP_UP_FAILED`（1123，403：碼、登記憑證、密碼加恢復碼不對）、`AUTH_STEP_UP_LOCKED`（1124，429，`detail.retry_after` 秒）、`AUTH_STEP_UP_UNAVAILABLE`（1125，409：沒登記、還原中、認證金鑰下次重啟可能會變所以不能登記、解不開秘密）。開始登記時密碼錯是 `AUTH_REAUTH_FAILED`（1111）。
+- 帳號之間：有任何人打開了本人驗證時，`POST /admin/users`、`PATCH`／`DELETE /admin/users/{id}`、`POST /system/restore/run`、`POST /system/backups/{filename}/download`、`POST /admin/setup/apply`（任何欄位）、`POST /admin/setup/embedding/switch`、`POST /config/env`，執行的人類（Bearer 的使用者，admin 用 `X-Agent-ID` 代打時仍是 admin 自己）自己也要打開，否則 403 `AUTH_PERMISSION_DENIED`。沒有人打開時照舊。
+- 寫 `.env` 的鍵與值（`utils/env_line.py`）：`POST /config/env` 的鍵要是一般變數名稱；`POST /admin/setup/apply` 的欄位與 `/config/env` 的值不能有任何斷行字元（`str.splitlines` 會切的）或 NUL、不能以引號開頭、要寫得成 UTF-8；`embedding_model` 與 `POST /admin/setup/embedding/switch` 的 `model` 只收模型名稱（`名稱` 或 `擁有者/名稱`，字母、數字、`.`、`_`、`-`）。不合格回 422（值裡有孤立代理字元時框架的 422 回應寫不出來，會變成 500），什麼都不寫。
+- users.json：`RefreshSession` 多 `verified_at`、`step_up_failures`、`step_up_locked_at`、`step_up_lock_sec`、`recovery_attempts`、`recovery_window_start`、`fresh_ticket`；`User` 多 `step_up`。`UserOut` 不變（不帶出）。還原腳本解出 users.json 時清掉每處的 `verified_at`、`fresh_ticket` 與每個帳號的 `pending_totp`。
+- **PR 1b（通行密鑰、恢復、重新確認、關閉）**，同樣還沒掛：`POST /webauthn/register/begin` body `{current_password?}`（沒登記要密碼，已登記要當下驗證的票，最多 10 把）回 `WebAuthnRegistrationStart` `{options, pending_token, expires_in}`（`options` 是 `navigator.credentials.create()` 的 JSON）；`POST /webauthn/register/confirm` body `{pending_token, credential, name}` 回 `{enrolled, verified_at, recovery_codes?}`；`POST /webauthn/options` 回 `{options, expires_in}`（`navigator.credentials.get()`）；`POST /verify` 的 body 變成 `{method: "totp", code, digest?}` 或 `{method: "webauthn", credential, digest?}`，對應欄位剛好一個，否則 422；`POST /recovery/webauthn` body `{current_password, code}` 回 `WebAuthnRegistrationStart`；`POST /recovery/webauthn/retry` body `{pending_token}` 重拿選項；`POST /reconfirm/begin` body `{current_password, method, credential_id?}`（要票）回 `{reconfirm_token, expires_in, options?}`；`POST /reconfirm/confirm` body `{reconfirm_token, code}` 或 `{reconfirm_token, method: "webauthn", credential}` 回 `StepUpStatus`；`DELETE /webauthn/{credential_id}`、`DELETE /auth/step-up`（關閉）都要票、回 `StepUpStatus`。`DELETE /totp` 改成只移除 TOTP（之後沒有能用的方式才等於關閉）。
+- 1b 的行為：通行密鑰只能從 `http://localhost:網頁埠`（加上明列的 localhost 來源）用，`StepUpStatus.webauthn_origins` 列出來；核對失敗回 403 `AUTH_STEP_UP_FAILED`、不計入暫停；options、verify、`/webauthn/register/confirm`、`/recovery/webauthn/retry`、`/reconfirm/confirm` 合計每處 300 秒 20 次，超過 429 `AUTH_STEP_UP_LOCKED`。403 回應附的 `digest` 是行程內金鑰的 HMAC（含使用者與那一處），Proxy 重開後舊的對不上（回 403，重新驗證）；Proxy 要單一行程。恢復進行中、待確認的方式驗證回 409 `AUTH_STEP_UP_UNAVAILABLE`（不計次）。票作廢後方式組合若已改變（別處移除、恢復等），要票的端點回 403 `AUTH_STEP_UP_REQUIRED`（不附摘要），重新驗證再做。`StepUpStatus` 多 `methods`（`{type, id?, name?, created_at, last_used_at?, backed_up?, needs_reconfirm}`）、`usable`、`recovery_in_progress_until`、`recovery_codes_issued_at`、`webauthn_origins`。
+- 1b 的 users.json：`StepUpState` 多 `webauthn`、`pending_webauthn`、`methods_epoch`、`recovery_codes_issued_at`、`last_reset_request_id`；`TotpCredential.needs_reconfirm`；`PendingTotp.epoch`；`FreshTicket.epoch`；`RefreshSession` 多 `webauthn_challenge`、`pending_reconfirm`。還原腳本另清後兩者與 `pending_webauthn`，並和還原前的 users.json 比對帶回來的方式：還原前才有的方式帶過來並待確認，寫任何東西之前先算好、算不出來就整個不還原，寫出後印每個帳號的報告（ADR-0352 第 17 點；還原新增 `--treat-snapshot-unreadable`）。管理員重設的請求檔在 users.json 旁的 `step_up_reset_requests/`，Proxy 啟動時套用（沒有 HTTP 入口）。
+
+## 其他核准畫面也照實畫看不見的字（2026-12-05，ADR-0347）
+
+- `tool_approval_request` 的 `review_reason`、`hook_reason` 是畫好的字（看不見的字、右到左的字變 `⟨U+XXXX⟩`，換行照留；`utils/approval_window.shown`）。欄位有無與空字串的意思不變。
+- `skill_creation_approval_request`：`source_code` 照 CPython 讀檔換行（CRLF 與單獨的 CR 都是 LF、檔頭 BOM 拿掉）再畫，`name`、`description`、`command` 是畫好的字。`server.py` 畫不出 Python 讀法（ADR-0346 的 P1～P5，另加 NUL）時不送這個事件，`request_mcp_creation` 回 `permission_denied`、`reason: "approval_card_unshowable"`。
+- `skill_install_approval_request`：`name`、`description`、`permissions`、`skill_id`、`command` 是畫好的字；`command` 與 `args` 每項另把空白、tab 畫成記號（前端用空白接成一行）；`env_requirements` 是原值（前端回傳 `env_vars` 的鍵）。市場項目的指令或參數畫不出來、型別不對（`command` 不是字串、`args`／`env_requirements` 不是字串清單）或環境變數名稱需要記號時不送這個事件，`request_skill_install` 回 `permission_denied`、`reason: "approval_card_unshowable"`（說明請使用者修正 `skill_market.json`）。
+- 舊終端通道的 `bash_approval_request`：`command` 是畫好的字；畫不出 shell 讀法的指令不送事件，`execute_command` 回 `permission_denied`、`reason: "approval_card_unshowable"`（見 `IDE_INTERFACE.md`）。
+- 前端照字串原樣顯示；EvolutionModal 與卡上理由那格不得加 `dir=auto` 或 `unicode-bidi: plaintext`。
+
+## 靈魂看 git 的工具 `git`（2026-12-04，ADR-0341 git-integration PR 4b）
+
+- 新原生工具 `git`（`tools/builtin/git_tool.py`，讀取經 `services/git_read`，不跑 git）：`action` 是 `status`、`diff`（`path?` repo 內相對路徑、`staged?`、`max_lines?` 1～2,000）、`log`（`limit?` 1～50，預設 20）、`branches`。`diff` 的 `staged` 是暫存區對 HEAD，不然是工作區對暫存區；沒給 `path` 時列出有改動的檔（不含新檔；只從 status 的前 500 個檔裡挑，被截斷時說可能還有），給了是那個檔的 hunk（沒追蹤或被忽略的檔以 added 顯示全文）。專案只來自 ctx／session（不收參數），過共用專案根閘門（`structural=True`）。
+- 核准：四個動作都是 `read_only`（`BUILTIN_TOOL_RISK`、範例政策），三種模式都直接放行；子代理（含只能看的）也能用（`permissions.json` 的 Subagent 名單加 `git`；Owner 是 `*`、Debugger 繼承）。
+- 輸出是純文字：檔名、分支、worktree 裡看不見的字元、一般空白以外的空白、異體字選擇符與點字空白寫成 `\u{XXXX}`（`utils/hidden_text.escape_hidden(name=True)`；結尾是 `}`，後面的字才算新的字），反斜線寫成兩個；作者、commit 訊息與 diff 的行另外留下 tab、全形空白、表情符號的選擇符；diff 每個內容行都是 CRLF 時行尾的 CR 不顯示、整份說一次，只有部分是就每個都寫出來；`\ No newline at end of file` 原樣。組到 60 KB 就停；在執行緒裡分段把疑似金鑰換成 `<redacted>`（`utils/secrets.mask_found_secrets`，超過時多看截斷點後 8 KB；多看那段被切到時，整段遮完後尾端那串像金鑰的字最多拿掉 8 KB；私鑰從開頭標記遮到最後並換成 `<redacted to the end: a private key starts here>`），再截到 60 KB（結尾 `[output cut at 60 KB]`）。commit 時間換算不了顯示 `?`。`.env` 類、私鑰與帳密檔、Touka 密碼檔只說隱藏。
+- 錯誤一律 `build_tool_error`：`reason` 是 `bad_action`、`no_project`（這段對話沒有專案，或登記不在）、專案資料夾不能用的原因（閘門拒絕：`outside_workspace`、`linked_root`、`protected_location`、`scan_limit`、專用空間的 `project_*`；和專案檔案工具同一份說法 `project_root_gate.root_refusal`，不帶路徑）、`busy`（`internal_error`：讀 git 的名額滿了，或同一個靈魂〔含它派出的子代理〕已經有一個讀取在跑；建議重試一次）、`path`（`validation_error`）、`secret_scan`（疑似金鑰太多或掃不完，整份不給）；讀不了照 `state`：`no_git` 是 `resource_not_found`、`timeout` 是 `timeout_exceeded`，其他是 `permission_denied`。
+- 端點、OpenAPI、錯誤碼都不變。
+
+## 靈魂的形象來源端點（2026-12-08，ADR-0351 PR 3）
+
+- 新路由 `routers/avatar.py`（`/v1` 對等）：`PUT /v1/ui/avatar-source` body `{agent_id, project_id}` 回 `AvatarSourceView` `{agent_id, project_id, updated_at}`；`DELETE /v1/ui/avatar-source?agent=` 回 `{agent_id, removed}`；`GET /v1/ui/avatar?agent=&since=` 回 `AvatarManifest` `{agent_id, project_id, version, changed, content, images: [{name, size, hash}], skipped: [{name, reason}]}`（`since` 等於 `version` 時 `changed: false`、不給內容）；`GET /v1/ui/avatar/image?agent=&name=&hash=` 回圖片二進位（`image/png`、`image/jpeg`、`image/webp`；`nosniff`、`no-store`）。
+- 權限：人類、擁有這個靈魂（或人類管理員）；靈魂用正式寫法；一個靈魂、一位人類一列，別人設的看不到。設定時專案要是自己的、在專用空間、過共用專案根閘門（`structural=True`）、沒被別的專案綁著，不合格 403／422／409；寫入時在同一個交易裡再確認專案主人（不合格 403）。讀的時候同樣重查（專案根只讀一次，兩次讀到的不同當 `root_refused`），不合格 409 `AVATAR_SOURCE_UNAVAILABLE` 帶 `reason`。沒設或已失效 404 `AVATAR_SOURCE_NOT_SET`。
+- 內容：專案根 `touka-avatar/` 第一層，不跟隨連結；入口 `index.jsx`（≤ 256 KB、UTF-8）；圖片 png／jpg／webp（副檔名與檔頭同一種，單張 ≤ `project_images.MAX_PROJECT_IMAGE_BYTES` 4 MB），最多 60 張、合計 24 MB，其餘略過並列 `skipped`（硬連結與名稱不是 UTF-8 的不佔張數，怪名稱跳脫後列出）。圖片端點只給目前清單裡的名稱（404 `AVATAR_IMAGE_NOT_FOUND`），`hash` 不符 409 `AVATAR_IMAGE_CHANGED`：畫面要**不帶 `since`** 重抓清單（Windows 上原地改寫再改回時間，版本不變但新清單的編號會更新）。
+- 同時數：清單每人同時一個、圖片每人同時 4 個（重查專案也算在內），滿了 429 `AVATAR_SOURCE_BUSY`。
+- 個資匯出多一份 `avatar_sources.json`（這位人類設過的全部列），`counts.avatar_sources`、`included` 也有；`home_handover.json` 不放形象來源。`review_grants.json`（ADR-0357）是審查員從這位人類說過的話記下的授權，含已撤銷的（只剩出處）；讀不到時 `skipped` 寫 `review_grants_unavailable`。「清除我的資料」（`POST /v1/auth/clear-my-data`）也刪這位人類設的全部列。刪靈魂前的檢查不數形象來源。
+
+## 專案的 git 畫面端點（2026-12-04，ADR-0341 git-integration PR 2）
+
+- 新路由 `routers/project_git.py`（只讀，`/v1` 對等）：`GET /v1/ui/projects/{id}/git/head` 回 `GitHeadView` `{state, reason, branch, detached, head, worktrees, push_to_main}`；`GET /v1/ui/projects/{id}/git` 回 `GitStatusView`（再加 `recent_commits`〔≤5〕、`counts`、`files`〔≤500，`staged`／`worktree` 照 porcelain v2 的 XY〕、`truncated`、`approximate`、`untracked_listed`）；`GET /v1/ui/projects/{id}/git/diff?path=&base=HEAD|<40 hex>&expect=<40 hex>` 回 `GitDiffView` `{path, status, binary, too_large, hidden, additions, deletions, lines, truncated, changed_since, hash}`。
+- 權限：看得到專案的人（同 `/files`），再過共用專案根閘門（`structural=True`）；不過 403 `AUTH_PERMISSION_DENIED`。讀 git 的名額滿了，或同一個人已經有一個讀取在跑（多開分頁；請求斷線時等讀完才放），429 `PROJECT_GIT_BUSY`（1233）；`/git/head` 與 `/git` 讀不了時照 `state` 回 200（`no_git`、`unsupported`、`outside`、`too_large`、`timeout`，`reason` 更細，例如 `git_zone`）；diff 讀不了 409 `PROJECT_GIT_UNSUPPORTED`（1234，帶 `state`、`reason`）；`path`、`base`、`expect` 不合格 422 `VALIDATION_ERROR`（`reason` 是哪一個）。
+- `push_to_main`：不帶參數的 `git push` 可能推到 main 或 master（寧可多報）：任何 `remote.*.push` 的目的地是 main／master（簡寫、同名推同名也算）、有萬用字元或是 `:`；`push.default=matching`；`remote.*.mirror`（值看不懂也算）；config 有 include；目前的分支不是 main／master 而它的 `branch.<b>.merge` 是（不看 `push.default`，它可能寫在全域設定；目前就在 main 上時這一條不算）。全域設定與 repo 裡的 hook 看不到（ADR-0341 已知限制）。commit 的 `subject` 最多 1,000 字、`author` 最多 200 字，超過的切掉並接「…」。全部經 `services/git_read`，不跑 git；`.env` 類、私鑰、Touka 密碼檔名的 diff 只回 `hidden`。
+
+## 靈魂的 git 寫入工具 `git_write`（2026-12-02，ADR-0341 git-integration PR 4a）
+
+- 新原生工具 `git_write`（`tools/builtin/git_write_tool.py`，流程在 `services/git_write.py`）：`action="commit"`（`branch` 必須是目前的分支、`message` 1～4,000 字、`paths` 1～200 個 repo 內相對路徑，刪掉的檔也列；路徑與訊息不能有雙向控制字元；路徑要是印得出來的字〔`isprintable()`，落單的 surrogate、零寬字元、NBSP 回 `bad_path`〕，訊息也不能有格式字元〔Cf〕與落單的 surrogate；路徑裡有疑似金鑰回 `blocked_file`）與 `action="new_branch"`（`branch`，從目前的 commit 建立並切過去，不動工作區與暫存區）。分支名不能是 `HEAD`、`ORIG_HEAD` 這類 `*_HEAD` 或像縮寫的 commit 編號（4～40 個十六進位字，含 `git describe` 的 `…-g<編號>`）、不能以 `refs/`、`heads/`、`remotes/`、`tags/` 開頭、任何一段不能是 main／master（不分大小寫），也不能和已有的遠端追蹤分支、tag 或 `refs/<名稱>`（如 `refs/stash`、`refs/notes/commits`）同名（不分大小寫）、第一段不能是已經有 ref 的遠端；新分支（以及 HEAD 還沒有 commit 時的 commit）也不能和已有的分支只差大小寫（以上都回 `bad_branch_name`；完全同名回 `branch_exists`）；commit 時目前的分支也照這些查。合約在 `tools/contracts.py` 的 `GitCommitInput`、`GitNewBranchInput`。
+- 核准：`commit`、`new_branch` 都是 `dangerous`，`MIN_TOOL_RISK` 也是（寬鬆的政策檔降不下來）：Manual 跳卡（卡上的 `paths`、`message` 和 `command` 一樣保留到 8 KB，`approval_flow.APPROVAL_FULL_PREVIEW_ARGS`；仍有參數被截斷，或有卡片畫不出 git 讀法的字〔ADR-0346〕時，人按的核准不算，回 `reason=card_truncated`）、Auto 送審查員（現有的 `ReviewRequest`）、YOLO 直接跑；要隔離，沒有執行器時只有人能核准、沒人在場拒絕。專案不在專用空間時任何模式都 DENY（`reason=not_in_project_space`）；子代理一律 DENY（`safety.SUBAGENT_DENIED_TOOLS`，窄開關打不開）。
+- 成功回 `build_tool_success`（commit 帶 `commit`、`branch`；new_branch 帶 `branch`）。commit 的作者與 committer 都是靈魂（repo 或 HOME 設了 `author.*`、`committer.*` 也一樣）。被拒一律 `build_tool_error`，`reason` 是 `bad_action`、`bad_message`、`protected_branch`、`branch_mismatch`、`bad_branch_name`、`branch_exists`、`detached_head`、`symbolic_branch`、`staged_outside_paths`、`nothing_to_commit`、`secret_found`、`secret_scan_incomplete`、`scan_timeout`、`blocked_file`、`bad_path`、`path_not_found`、`not_a_file`、`git_folder`、`attributes_filter`、`index_state`、`repo_unsupported`、`repo_invalid`、`link`、`too_large`、`no_repo`、`no_project`、`not_in_project_space`、`subagent`、`agent_busy`、`not_approved`、`card_truncated`、`changed_during_check`、`index_changed`、`git_failed`、`git_timeout`、`git_output`、`stopped_by_user`（按停止後停在下一步之前，ADR-0318）之一；執行器不能用時是 `upstream_error`（`reason=isolation_unavailable`）。`too_large` 的訊息分得出是要 commit 的檔案合計超過 32 MiB，還是 repo 本身的資料太大。金鑰只回「檔名:行號 (種類)」；commit 訊息也掃，命中回「(commit message):行號 (種類)」。審批卡上 `paths` 排第一、`message` 排最後（所有工具都這樣排；驗證才拿掉的多帶參數仍可能把 `branch`、`message` 推到要捲動的地方，見 ADR-0341 已知限制）。commit 在更新暫存區之後被拒時，這些路徑的暫存區項目會還原；還原失敗時錯誤另帶 `index_restored: false`（原本的 `reason` 不變）。
+- 端點、OpenAPI、錯誤碼都不變（1233～1236 沒用到）。
+
+## 任務清單舊入口拿掉（2026-12-02，ADR-0343 PR 4）
+
+- 舊入口 `GET /v1/ui/mission`（與 `/ui/mission`）拿掉，回 404；`openapi.json` 與 `api.ts` 少這兩條路徑。網頁改讀 `GET /v1/ui/sessions/{session_id}/task-list`。
+- 行為差異：舊入口看 `X-Touka-Soul-ID` 選要看誰的看板（有 `can_supervise_dispatch` 的身分看得到 DispatchAgent 那張、特權身分看得到任何靈魂的、讀的是不屬於任何對話的那張）；新入口只看對話綁的代理人、不收標頭（禁令 16），外部派工的看板不出現在對話裡，督導身分也一樣。
+- 串流事件 `task_list`、讀取入口的 schema 不變；沒有新錯誤碼。
+
+## 任務清單即時推到畫面與讀取入口（2026-12-02，ADR-0343 PR 3）
+
+- 新入口 `GET /v1/ui/sessions/{session_id}/task-list`（也有 `/ui/...`）回 `TaskListResponse {board: TaskListView | null}`：這段對話的任務清單完整版。要登入；對話存在但 `_can_access_session` 不過回 403 `AUTH_PERMISSION_DENIED`（和 `GET /v1/ui/sessions/{id}` 同一套）；資料庫讀不到回 `SESSION_SAVE_FAILED`。清單擁有者是對話存檔綁的代理人（正規化），不看 `X-Touka-Soul-ID` 等任何標頭。對話不存在、沒有清單、群聊、綁外部派工的對話、存檔綁的代理人標籤沒人認得、編號超過 128 字、清單檔讀不懂、路上有連結，都回 `board: null`；清單鎖逾時與其他系統錯誤回固定的 500，不帶細節。
+- 新串流事件 `{"type": "task_list", "session_id": …, "board": TaskListSummary | null}`（`TaskListEvent`，登記在 `TRANSPORT_MODELS`、在 `openapi.json` 與 `api.ts`）：`mission_tools` 真的寫好一張清單後，在這一輪的串流送一次精簡版。只在串流請求（`resumable_stream`）、有人在場（不是子代理、外部派工、排程叫醒）、核對過的這段對話、清單擁有者不是 DispatchAgent 時送：網頁、IDE 與直接打聊天端點的串流都會收到（不認得就略過），沒有 `resumable_stream` 的內部呼叫不送。帶驗收結論的 `finalize` 會送；只讀的動作、互審、同一個狀態再標一次不送。事件不存進回覆，重新整理後重播會再送一次，以最後一則為準。精簡版沒有審查狀態、測試紀錄與產出，要看就讀上面的入口。VS Code 擴充的白名單沒有它，會略過；網頁在 PR 4 接上。
+- 兩種畫面資料都不帶 `metadata`（外部派工的回呼憑證）、`evidence_digest`、`reviewer_id`；`artifact_ref` 與 `artifact_refs` 分開（禁令 32）。舊清單超過上限的內容在畫面上截短（測試紀錄和存檔同一套，留開頭與結尾）。
+- 任務清單用哪段對話（`board_conversation`）多一個條件：發請求的人要能用這段對話。網頁請求照 `can_access_session`；IDE、直接打 API（有人類 principal、沒有網頁請求者）要是對話擁有者本人；對不上落到不屬於任何對話的那張。
+- `get_board` 的工具結果每個欄位壓成一行、中和區塊標籤；測試紀錄與卡住原因接在同一行（` — *Test Log:* …`）。
+- 舊入口 `GET /v1/ui/mission` 這個 PR 不動，PR 4 換畫面時拿掉（已拿掉，見上一節）。沒有新錯誤碼。
+
+## 底線 F8 與不再寫交班檔（2026-12-01，ADR-0341 git-integration PR 5）
+
+- 底線多一類 F8（`HUMAN_ONLY_CATEGORIES`，`FLOOR_LABELS["F8"]="git push or history changes"`），只看終端指令（`terminal_execute`）：推送一類的 git 子指令（`push`、`send-pack`、`http-push`、`send-email`、`imap-send`、`svn`、`p4`、`subtree`）、`git-xxx`、`gh`／`glab`／`hub`／`tea`、別名與外部指令、認不得的 git 全域選項、帶值的 `-c`／`--config-env`／`--exec-path=`、指令裡設 `GIT_` 開頭的環境變數，以及「看」與「整理暫存區」以外的子指令（子指令分大小寫；`merge-base`、`remote` 的看、`config` 的讀取、`reflog`、`worktree list` 也算看；`grep -O`、`--ext-diff`、`--textconv` 算 F8）。另外 `xargs`／`parallel` 帶出的 git、從標準輸入讀指令的 shell（`| sh`）、大括號展開、萬用字元的 git 指令名也算；heredoc 的內文只有交給 shell、`source`，或沒加引號又有 `$(…)`、反引號時才當指令；註解（`#`）略過；`config --comment`（含縮寫 `--co`、`--c`）、`config --` 算 F8（`switch`、`checkout`、`branch`、`tag` 只准列舉的完整選項，`stash` 只准不帶參數或 `list`、`show`）。名單在 `utils/git_command.py`。
+- 三種模式都是 `HUMAN_ONLY`：有人在場跳卡（`human_only: true`），沒人在場回 `permission_denied`（`reason=human_only`），審查員與 YOLO 都推翻不了；黑名單的 DENY 照舊優先。F1–F7 同時命中時 `metadata["hard_floor"]` 是原本的類別。`/debug/execute` 在 YOLO 下也拒絕。
+- 換靈魂存對話（`POST /v1/ui/sessions/{session_id}`）不再在專案根寫 `.touka_handover.md`；已經有的不刪。回應不變。
+- 端點、請求／回應 schema、OpenAPI、錯誤碼都不變。
+
+## 子代理在專用空間的專案裡跑指令（2026-11-26，ADR-0333）
+
+- `dispatch_subagent`、`dispatch_subagent_group` 派出的子代理，下面全部成立才列出、才能執行 `execute_command`、`get_command_result`、`stop_command`：派它的那一輪是有人在場的聊天、有 `session_id` 與它自己的回覆串流（沒有串流的請求不算）、不是無痕、派出時的模式是 Auto 或 YOLO、綁定的專案在專用空間而且結構檢查通過、不是 `read_only`。派出時算一次，模型改不到；派出後改模式不影響。
+- 能跑指令時 `dispatch_subagent` 一律等子代理做完才回（列了 `mission_tools` 也一樣），回覆是 `dispatch_mode="in-process-sync"` 帶 `result`，`message` 說明為什麼等。2026-12-06 起（ADR-0341 修訂）綁專案、可寫的子代理就算不能跑指令也一律等（`message` 說是因為它能改專案的檔），它改的檔才在派它的那一回合的卡片上；只能看的（`read_only=true` 或對話沒綁專案）照舊回 `callback_token`，背景那條一律只能看，靈魂沒要只能看時 `message` 多一句說明。
+- 只在派它的那一輪還在回覆時能跑（比那一輪自己的串流編號，新的一輪不算；關掉分頁不算結束）；那一輪結束後還在跑的指令被收掉、之後的指令不開，子代理照樣能寫完報告。子代理結束時一律收掉它的指令。派出後專案查不到或不在專用空間時一律拒絕，不改在別處跑。
+- 指令在執行器裡跑（kind `project`，和靈魂一樣只有這個專案與它的暫存區）。Auto 一律送審查員（全域 `headless_terminal` 關著也送），審查員費用與擋下次數記在派它的靈魂與對話上；YOLO 直接跑。底線、黑名單、Auto 的動態 shell、YOLO 的串接指令照舊被拒（子代理沒人能按卡，也不走舊的 ToukaUI 審批通道）。
+- 拒絕是結構化錯誤，`reason` 是 `subagent_commands:not_allowed`、`subagent_commands:parent_turn_ended` 或 `subagent_commands:needs_executor`（專用空間的專案被拒時照舊是它自己的原因，建議也換成交回主代理）；終端紀錄被收掉時的原因是 `parent_turn_ended`。建議一律是「不要重試，寫進報告交給派你的主代理」。
+- `Subagent` 角色多三個指令工具（`permissions.json` 與 `.example` 一起改）；端點、請求／回應 schema 與 OpenAPI 不變；沒有新錯誤碼。
+
+## 工作區設定多一欄專用空間的位置（2026-12-17）
+
+- `GET /v1/ui/settings/workspace` 多 `project_space`：登記專用空間的專案時要寫的位置（工作區根加 `touka-projects`，正斜線）；沒有專用空間、或照工作區根的寫法對不到專用空間時是 null。其他欄位不變，舊前端不用改。
+
+## 從網頁下載專用空間的專案（2026-11-25，ADR-0332 PR B）
+
+- `GET /v1/ui/projects/{id}/download`（也有 `/ui/...`）回 `application/zip`（`Cache-Control: no-store`、`X-Content-Type-Options: nosniff`），送完就刪暫存檔、不支援續傳。只有專案的主人（人類本人）能下載；沒有主人的舊專案只給人類管理員；其他人（含非主人的管理員、管理員代打、靈魂、診斷身分）403。
+- 錯誤：沒有根目錄 404 `SESSION_NOT_FOUND`；不在專用空間 422 `VALIDATION_ERROR` `reason=not_dedicated_space`；結構層被拒 422 照它的原因（同登記）；資料夾不在 422 `PROJECT_FOLDER_MISSING`；根目錄檢查不過 422 照它的原因（`outside_workspace`／`protected_location`／`scan_limit`，同登記）；登記裡還有別的專案綁著同一個資料夾 409 `PROJECT_FOLDER_TAKEN`；git 的問題 422 `reason` 是 `no_git`／`git_is_link`／`git_not_folder`／`no_index`（含 git 還沒追蹤任何檔案）／`index_unsupported`／`index_invalid`，途中變成連結是 `project_linked`、遇到代理人資料夾是 `protected_location`；超過上限 413 `REQUEST_TOO_LARGE` `reason` 是 `index_too_large`／`too_many_files`／`too_large`／`walk_too_large`；同時只做一個，忙時 429 `PROJECT_DOWNLOAD_BUSY`（1228）。
+- zip 只放 `.git/index` 上的檔案（現在磁碟上的內容），在 `<專案資料夾>/` 底下；略過的（`.git`、解壓後會讓資料夾變成 repository 的〔名為 `HEAD` 的檔案、`.hg` 等版本控制的資料夾與 checkout 檔〕、Windows 不能用的名稱、雙向控制字元、捷徑類檔案、`.env`、不是 UTF-8、太長或太深、大小寫重複、連結、子模組、硬連結、不是一般檔案、不見了、讀不到）寫進 zip 根的 `TOUKA_DOWNLOAD_REPORT.txt`（每個原因只列前 1,000 個），沒有略過就沒有報告。zip 裡的檔案權限只留 `rwxr-xr-x` 以內。上限與規則見 ADR-0332 決定 9。
+
+## 專用空間的專案在執行器裡跑（2026-11-25，ADR-0332）
+
+- 專用空間是 compose 的 named volume `touka-projects`，proxy 與執行器都掛在 `/app/workspace/touka-projects`；位置只從部署設定 `TOUKA_PROJECTS_DIR` 來（`profiles.configured_projects_root`），和工作區設定脫鉤。執行器由 `--project-root` 帶入、另外驗；READY 多一個 `project_root`（沒給或驗不過是 null，這時 kind `project` 一律拒絕，其他 kind 照常）。
+- 第一層的每個資料夾是一個專案。綁這種專案的對話，終端與互審的驗證指令只在執行器裡跑（kind `project`）：工作目錄是專案根，讀寫只有這個專案與它自己的 HOME／TMP（`state/project/<名稱>`，依專案分），看不到個人空間與其他專案。有人在場時是 `executor`；沒人在場是 `none`（`project_unattended`），照舊交給沒人在場的拒絕。
+- 檢查沒過（錨點本身、第二層以下、不安全的名稱、路上有連結、這個部署沒有專用空間卻用了這個名稱、執行器不可用、READY 的 `project_root` 是 null 或不同、掃描沒過）一律拒絕：任何模式都是 DENY、不跳卡、不降級；給模型的訊息分暫時（可以稍後再試）與永久。互審的驗證指令回 `NO_ISOLATED_ENVIRONMENT`。新原因碼（畫面文字，不在 `errors.json`）：`project_space_root`、`project_not_top_level`、`project_name_unsafe`、`project_linked`、`project_space_unavailable`、`executor_no_project_root`、`executor_project_root_mismatch`、`project_unattended`。判定本身出錯（`isolation_check_failed`，暫時的）也直接拒絕。執行器的讀寫根不能用 `touka-projects` 這個名稱（設定問題 `roots`，那個位置只經 `--project-root` 驗過才服務）。
+- `POST /v1/ui/projects/save`（端點與模型不變）在專用空間多幾條規則，順序是權限（拿到登記鎖之後再查一次）→ 根目錄檢查 → 結構 → 工作區寫法 → 資料夾存在 → 重複 → 清 HOME → 寫入：
+  - 被拒的形狀、寫法不對：422 `VALIDATION_ERROR`，`detail.reason` 是上面五個結構原因之一或 `project_path_form`；
+  - 資料夾還不存在：422 `PROJECT_FOLDER_MISSING`；
+  - 同一個資料夾已是別的專案（比解析出的資料夾名稱、不分大小寫，所有身分都一樣）：409 `PROJECT_FOLDER_TAKEN`；只差大小寫的是另一個資料夾，改指過去照樣先清；
+  - 第一次綁定（新列或改指到另一個資料夾）先清那個資料夾的 HOME，清不掉：503 `PROJECT_HOME_NOT_CLEARED`，不寫入。`detail.reason` 是清除的原因：多半是暫時的；`protected_location`、`scan_limit`（掃描不過）與 `executor_no_project_root`、`executor_project_root_mismatch`（執行器設定不對）要人處理，專案頁說原因。READY 的專案根不對時不送 START。
+  `DELETE /v1/ui/projects/{id}`、刪使用者與自己清資料之後盡力清 HOME，失敗只記 log；拿到登記鎖時已經有別的專案登記了同一個資料夾就不清。專用空間以外的專案完全照舊。
+- 列檔：沒有 proxy 的 `core_list`（專案工具）與 `GET /v1/ui/projects/{id}/files` 都不跟隨連結、代理人資料夾剪掉；檔案清單頁連指向根裡的連結也不列，根在專用空間被拒的形狀（錨點本身、第二層以下、路上有連結）回 403。回應形狀不變。
+
+## 刪掉的靈魂的封存與個人空間不給同名的新靈魂（2026-11-21，ADR-0328）
+
+- `POST /v1/souls`、`POST /v1/souls/{soul_id}`（用編輯建立新資料夾）：名字不屬於任何代理人時，最後一步把殘留的 `legacy/<名字>` 搬到 `data/retired/legacy/<毫秒時間>-<名字>`、刪掉殘留的 `personal_drive/<名字>`（根是連結只刪連結）。封存是連結、搬不走或刪不掉回 500 `SOUL_VAULT_ERROR`，什麼都不建（前面清掉的排程、機器人、身分設定、統計、對話是舊的，不復原）。
+- 刪除靈魂、自訂模型的建立／改名／刪除不變。沒有新端點、新錯誤碼。
+
+## 刪掉的代理人的舊對話不給同名的新代理人（2026-11-21，ADR-0326 PR 3a）
+
+- 對話多一個欄位 `former_agent_id`（`GET /v1/ui/sessions`、`GET /v1/ui/sessions/{id}`、快照的 `SessionDocument`）：解除綁定時綁的是誰；只能看，存檔帶了也不收。
+- `DELETE /v1/souls/{soul_id}`：取消註冊之後、鎖內解除還綁著它的舊對話（自己的心跳、SNS 頻道刪掉）。名字還有人用（刪除沒做完）或任何錯誤，`skipped` 多一個 `"sessions"`，刪除照樣成功。正常流程下刪除前的重置已經刪光它的對話。
+- `POST /v1/souls`、`POST /v1/souls/{soul_id}`（用編輯建立新資料夾）：名字不屬於任何代理人時，統計之後解除綁定；失敗回 500 `SESSION_SAVE_FAILED`，什麼都不建。
+- `POST /v1/ui/custom_models/{id}`（新建）、`POST /v1/ui/custom_models/{id}/rename`（新名字）：名字（人類帳號不算）不屬於任何代理人時解除綁定；失敗回 500 `SESSION_SAVE_FAILED`，不建立、不改名。`DELETE /v1/ui/custom_models/{id}`：刪掉之後解除綁定，失敗只記警告，回應不變。
+- 解除綁定的對話：`agent_id`、`is_home`、`home_for_agent` 清空，只剩 `owner_user_id` 那位人類與管理員看得到；繼續聊時照既有規則改綁到送出時選的模型（要看得到這段對話、目標是靈魂時要能驅動它）。
+- 沒有新端點、新錯誤碼。
+
+## 刪掉的靈魂的 SNS 機器人不給同名的新靈魂（2026-11-21，ADR-0326 PR 2）
+
+- `DELETE /v1/souls/{soul_id}`：放開鎖之後，綁著這個名字（兩種寫法、舊格式）的機器人在 `bots.json` 設 `enabled: false`（token 不動），正在跑的停掉，其他機器人不停、不重啟。設定讀不出來或寫不進去照常成功，`skipped` 多一個 `"bots"`；排程沒清成（名字還有人用、連不上、逾時）也多一個 `"schedules"`（PR 1 時只記警告）。回應最多約 25 秒。
+- `POST /v1/souls` 與 `POST /v1/souls/{soul_id}`（用編輯建立新資料夾）：名字不屬於任何代理人時，排程之後同樣停用；`bots.json` 讀不出來或寫不進去回 500 `SYSTEM_ERROR`，什麼都不建。
+- SNS：被停用（或整批重載換掉）的機器人轉來的訊息，閘道一律回 `SESSION_SCOPE_MISMATCH`（外人看到「內部錯誤」）。
+- `GET`／`POST /v1/bots`：讀不出 `bots.json` 時照 §1.6 的規則拒絕，不當成沒有機器人；讀改寫和停用共用一把程序內鎖。存檔的整批重載每個舊機器人最多等 10 秒，舊機器人一開始就不再轉訊息。
+- 沒有新端點、新錯誤碼；OpenAPI 只有 `DELETE /v1/souls/{soul_id}` 的說明文字改變。
+
+## SNS 外人只叫得到機器人擁有者的靈魂；拿掉 Telegram `/switch`（2026-11-21，ADR-0327）
+
+- Telegram 只剩 `/start`；打 `/switch` 沒有反應，訊息一律用機器人綁的靈魂。
+- SNS 的「@名字」群聊：成員要是機器人綁的靈魂，或機器人唯一的人類擁有者也擁有的靈魂（`utils/sns_reach.sns_may_reach`，和不加 @ 轉給別的靈魂同一條規則）。有一位不行整輪不派發，串流內回「群聊只限這個機器人的擁有者的靈魂。」（讀不到使用者清單也是這句）。
+- `PipelineContext.sns_soul`：SNS 閘道寫入機器人綁的靈魂（正式化過的編號）。群聊沒有呼叫者身分時照它檢查；有身分時不讀。沒有身分也沒有 `sns_soul` 的群聊不派發，回「群聊需要身分，這一輪不派發。」
+- HTTP 端點、有身分的群聊（網頁、IDE、心跳）不變；沒有新端點、新錯誤碼，OpenAPI 不變。
+
+## 刪掉的靈魂留下的東西不給同名的新靈魂（2026-11-20，ADR-0326 PR 1）
+
+- `DELETE /v1/souls/{soul_id}`：
+  - 鎖內刪看板之後刪統計（`data/stats/<id>`）；刪不掉（含意料外的例外）照常成功，`skipped` 多一個 `"stats"`。
+  - 取消註冊的 `identity_override` 那步刪兩種寫法（`<id>`、`ToukaSoul<id>`）的覆寫，鎖內從磁碟重讀；讀不出來或寫不進去就列進 `failed_steps`，回 500 `SOUL_UNREGISTER_INCOMPLETE`（以前寫不進去也回成功）。
+  - 放開鎖之後、回應之前刪這個名字兩種寫法的心跳排程（名字又屬於某個代理人時不刪），最多 15 秒；連不上、逾時或其他錯誤只記警告，回應不變（PR 2 起這些情況 `skipped` 多一個 `"schedules"`）。
+- `POST /v1/souls` 與 `POST /v1/souls/{soul_id}`（用編輯建立新資料夾）：所有拒絕檢查之後、名字不屬於任何代理人時，先清這個名字的心跳排程、身分覆寫、統計，再清看板（ADR-0325）。心跳位址設定了卻連不上、結果不明或寫錯時，回排程橋的錯誤（例如 502 `HEARTBEAT_UPSTREAM_FAILED`），什麼都不建；身分覆寫或統計清不掉回 500 `SYSTEM_ERROR`。沒設心跳位址時不檢查排程。
+- `POST /v1/souls/{soul_id}` 建立新資料夾或轉換既有資料夾：和人類帳號同名回 422 `VALIDATION_ERROR`、和有 `config.json` 的自訂模型同名回 409 `MODEL_ALREADY_EXISTS`（和 `POST /v1/souls` 一樣）。建立新資料夾時名字還在某人的擁有清單或模型清單裡，算修復既有靈魂，排程、身分覆寫、統計、看板都不清。
+- `POST /v1/identity`：畫面上看不到的舊覆寫在寫入鎖內從磁碟讀（不讀快取），剛被刪除靈魂清掉的不會寫回；格式不對的舊覆寫略過。回應不變。
+- 參數、成功回應形狀不變；OpenAPI 只有說明文字改變：`POST /v1/identity` 多一行、`DELETE /v1/souls/{soul_id}` 的清除範圍。
+
+## 子代理的結果講清楚（2026-11-16，ADR-0318 PR 1）
+
+- 子代理撞到模型錯誤一律 `status="FAILED"`，`result_summary` 寫「模型錯誤（種類）：子代理沒有做完」，種類是 `retry.KNOWN_ERROR_TYPES` 裡的固定名稱（表外的寫 `unknown`），不放廠商原文；網頁、心跳、IDE 派的都一樣（以前網頁派的寫 `UiGenerationStopped`，心跳與 IDE 派的算 DONE）。
+- 逾時（整個子代理，含 SubagentStart hook 與組裝）是 FAILED，寫「逾時：…已中止」並附「已做到的部分」；模型錯誤之前寫下的文字也一樣附上。
+- `result_summary` 太長時保留結尾 4000 字、開頭標「…（前段過長已省略）」；子代理的文字不夾工具日誌行。
+- 太長時結果多一欄 `full_output`（2026-12-17，ADR-0359）：`output_id`、`total_chars`、`note`；沒超過就沒有這一欄。`await_dispatch_result` 的文字結果多一行 `Full output: …`。群組的集中在 `results` 前面的 `full_outputs`（`result` 第幾個、`task_id`、`output_id`、`total_chars`、`note`；沒有就是空清單），各個結果裡沒有。等它做完與群組的，接下來 2 小時在 `<continuity>` 的「最近結束」也列編號（無痕、IDE、SNS 不列）。靈魂用唯讀工具 `read_subagent_output(output_id, offset=0)` 讀：回 `preview`（這一段文字）、`offset`、`next_offset`（讀完是 null）、`total_chars`；不存在、過期或是別的靈魂的，都是 `resource_not_found`；`offset` 超過結尾是 `validation_error`。三種模式都不問人；勾了派工工具就一起帶上，子代理沒有。一般對話留 7 天，無痕只在記憶體。
+- `dispatch_subagent_group`：`completed` 只算跑完且回報 done，新增 `partial`（回報 partial 或沒附回報塊），`failed` 含自己回報 failed；訊息寫三種數量。同步 `dispatch_subagent` 的訊息寫「已結束：完成／部分完成或未確認／失敗」。
+- SubagentStop hook 的 `last_assistant_message`：逾時、模型失敗或被停（PR 2）時是已做到的部分，其他失敗仍是空字串。
+- 端點、請求／回應 schema 與 OpenAPI 不變；沒有新錯誤碼。
+- PR 2（2026-11-17）：主代理那段對話被按停止，子代理（同步、背景、一次派多個）跟著停，結果 `status="CANCELLED"`、附已做到的部分；group 回覆多 `cancelled`。停止以整段對話計（較早派出、還在背景跑的也會停）。
+- PR 2：`dispatch_subagent` 的憑證等候逾時不作廢，再等就接著等，拿到結果才移除，超過子代理時限加 30 分鐘才清掉；`POST /v1/internal/dispatch/callback` 拒絕這種站內憑證（401 `AUTH_INVALID_TOKEN`，和沒登記的一樣）。外部派工的憑證照舊。
+- PR 2：`<continuity>` 在有子代理還在跑時多一行「這段對話派出、還在跑的子代理」（標籤經 `safe_ref`，最多 5 個）；沒有就不加。
+- PR 4（2026-11-17）：經過核准才執行的工具，結果多一行「誰核准」（人在核准卡按的，或 Auto 審查員放行）；JSON 結果改加 `approval` 鍵。審查員轉人的理由（單行、中和、最多 300 字）也交給模型。核准被拒時多 `reason=approval_cancelled`（卡片被關或這一輪被停止）；找不到待審算取消、不算拒絕；這一輪被停止時待審的卡收成已取消，`tool_approval_resolved` 的 `decision` 是 `cancelled`。
+- 修訂（2026-12-16）：按停止（`POST /v1/ui/sessions/{id}/stop`）之後，還沒開始的工具一律不開始，不管是誰放行的；工具結果是 `permission_denied`、`reason=stopped_by_user`，沒有 `tool_start`。正在啟動的 `execute_command`（含 `background`、舊核准視窗）不啟動或立刻收掉；`git_write` 停在下一步之前並還原暫存區；`request_review` 的驗證指令會被殺、卡會收掉，不送審、不計次數。安裝技能、部署能力的申請會收掉，之後按核准回 404 `TERMINAL_APPROVAL_NOT_FOUND`（最多晚 0.5 秒，這之間按的核准回成功但工具不做）。已經停止時不跑 PreToolUse、PermissionRequest hook、不跳卡；等人按的卡在這一輪被取代或收掉時也會收成已取消。已經開始的其他工具照舊做完。端點與 schema 不變。
+
+## 系統說明保留、模式與核准說明（2026-11-16，ADR-0316）
+
+- 套用靈魂設定不再蓋掉系統自己加的說明：流程入口記下用戶端原本的每一則 system（`ctx["client_system"]`），`apply_soul_to_request(request, identity, client_system=...)` 只對用戶端原本的內容照舊依字母判斷，其餘原樣接在 `<persona>` 後面。靈魂層、群聊、心跳三個呼叫點都傳；沒傳時照舊。專案名稱與路徑進 `<project_context>` 前跳脫系統標籤字元。
+- 新區塊 `<approval_context>`：這一輪有列工具就由 ToolLayer 注入，寫模式、有沒有人在場、需要核准的動作會怎樣（模式照 `normalize_auth_mode`；YOLO 另寫串接指令不會自動跑）。同一段對話裡不變，歸 `STABLE_SYSTEM_TAGS`（歸會變組會讓 Claude 多切一個快取斷點）。`<validation_protocol>` 不再寫模式，只留自我驗證的規矩；`<harness_context>` 的 "Tools and approval" 指向新區塊，`send_message` 寫成 Discord／Telegram 通知。
+- 沒人在場被擋時（需要核准但沒有通道、只有人能核准、Auto 轉人、心跳危險指令沒有 ToukaUI），結構化錯誤的 `suggestion` 改成依情境：子代理寫進回報交給主代理，其他沒人在場寫進回覆或看板，有人在場（YOLO 串接指令）請使用者決定。`error_class`、`reason` 與拒絕本身不變。
+- 端點、請求／回應 schema 與 OpenAPI 不變；沒有新錯誤碼。
+- PR 2：`dispatch_subagent` 在這一輪沒列 `mission_tools` 時等子代理做完才回，回覆帶 `result`（和 group 的每項同形）與 `dispatch_mode="in-process-sync"`、沒有 `callback_token`；有列或沒有工具清單時照舊回憑證（2026-12-06 起綁專案、可寫的子代理一律等它做完，見上方子代理指令那段，ADR-0341 修訂）。`await_dispatch_result` 的逾時與憑證不明訊息改寫（寫明停止條件）；看板每格多 `[狀態]`，`<mission_awareness>` 卡住或失敗的附原因。
+
+## 請求帶的專案要核對（2026-11-16，ADR-0304 補記）
+
+- `/messages`、`/chat/completions`（含 `/v1`）的 `project_id`：呼叫者看得到（專案主人、管理員或除錯身分；沒主人的舊專案看對話歸屬）才帶專案說明；看不到、不存在或核對出錯，這次不帶，對話照常、不回錯誤。`X-Agent-ID` 代打時照靈魂身分判斷（非管理員代打會拿掉自己的專案，管理員代打照舊）。
+- 佔位編號 `default`（心跳建家綁的）不是專案：聊天請求不帶、檔案工具不用；`POST /v1/ui/projects/save`、`DELETE /v1/ui/projects/default` 回 403（`AUTH_PERMISSION_DENIED`，含管理員）。
+- 回應 schema 與 OpenAPI 不變；沒有新錯誤碼。
+
+## 本機小幫手（2026-11-10，ADR-0312）
+
+- 人類管理員用（admin 代打不算）：`POST /v1/local-bridge/pairing` 產生或換新配對碼，明文只回一次；`DELETE /v1/local-bridge/pairing` 解除；`GET /v1/local-bridge/status` 看狀態。寫入另查 CSRF Origin。
+- 小幫手用（標頭 `X-Touka-Local-Token`，只代表這條通道，不轉成身分）：`POST /v1/local-bridge/poll` 最多等 5 秒，回下一件工作、已取消的編號、主機掛載根；`POST /v1/local-bridge/jobs/{id}/confirm` 人按核准後問 Touka 還要不要做，不是 200 就不動手；`POST /v1/local-bridge/jobs/{id}/result` 回報結果。
+- 工具 `local_files`：`action` 是 `list`、`read`、`create_folder`、`create_file`、`propose`。只列給配對本人和靈魂的前景對話；無痕對話、靈魂有別的擁有者時不提供，靈魂有自己的工具清單時要勾了才有。小幫手沒開時工具不列，經 `<tool_availability>` 告訴配對本人。
+- 錯誤碼：`LOCAL_HELPER_INVALID_TOKEN`（401）、`LOCAL_HELPER_PROTOCOL_MISMATCH`（409）、`LOCAL_HELPER_JOB_GONE`（410）、`LOCAL_HELPER_RESULT_TOO_LARGE`（413）、`LOCAL_HELPER_NOT_PAIRED`（409）、`LOCAL_HELPER_NOT_PAIRED_HUMAN`（403）。
+- 請小幫手開放資料夾（2026-11-17，ADR-0320）：`POST /v1/local-bridge/open-requests`，body `{"path": "..."}`（1～1024 字、不能有控制字元，否則 422）。只給產生配對碼的人類管理員本人（別的管理員 403 `LOCAL_HELPER_NOT_PAIRED_HUMAN`、還沒配對 409 `LOCAL_HELPER_NOT_PAIRED`），一定要帶信任的 Origin（沒帶或不信任 403 `AUTH_PERMISSION_DENIED`）。小幫手一定跳視窗，回應最多等 150 秒：`{status: "opened"|"refused"|"error", code, name, writable}`；`opened` 才有名稱與權限，其他看 `code`（`not_opened`、`no_decision`、`not_openable`、`open_paused`、`bad_signature`、`needs_new_pairing`、`approval_busy`、`approval_cooldown`、`helper_offline`、`result_unknown`、`bad_result` 等；舊版小幫手回 `bad_request`）。關掉頁面不會撤回請求。
+- `settings.SANCTUARY_DATA_PATH`、`MEMORY_SYSTEM_SRC_DIR`、`HEARTBEAT_CONFIG_DIR`：compose 的掛載來源，只用來告訴小幫手哪裡不能開放。
+- 協議第 2 版（2026-11-16，ADR-0317）：配對碼是「權杖.鑰匙」，鑰匙只在產生配對時回一次，不出現在 `/status` 與任何回應。工作多兩種動作：`preview`（只掃不動手，回清單文字、指紋與一次性號碼，等 120 秒）、`request_open`（ADR-0320 起是設定頁的開放請求，見上一點；模型的工具合約沒有這個動作）。`propose` 照 Touka 的模式核准過時帶 `decision`（號碼、指紋、顯示文字的指紋、誰決定的、章），由通道填，不在參數裡。`local_files` 的 `propose` 風險是 `dangerous`，有程式寫死的下限；審批卡事件多 `preview: {text, complete, helper_window, ack?}`，核准請求的 `payload.preview_ack` 對得上，而且是配對的人按的，才算「看過整份清單」。結果的 `data.decided_by` 是 `user_card`、`auto_review`、`yolo` 或 `helper_window`。
+- 協議第 3 版與開放名單（2026-11-24，ADR-0330）：輪詢的欄位不變，只改版本號；版本不同時回 409，Touka 先記下小幫手送的版本號，`GET /v1/local-bridge/status` 多一個 `version_problem`（`helper_older`、`touka_older` 或 `null`；連線中一律 `null`），設定頁據此說要更新哪一邊。小幫手用權杖 `POST /v1/local-bridge/folder-report` 回報開放名單 `{protocol, instance, revision, exposed, folders: [{name, path, writable, usable}], omitted}`（最多 64 筆、路徑 1024 字、不收控制字元與改變顯示方向的字元，否則 422；協議不對 409；回 `{"ok": true}`，同一個 `instance` 裡較舊的 `revision` 不存）。只放記憶體，換配對清掉。`GET /v1/local-bridge/folders` 只給產生配對碼的人類管理員本人（別人 403 `LOCAL_HELPER_NOT_PAIRED_HUMAN`、沒配對 409 `LOCAL_HELPER_NOT_PAIRED`），回 `{state: "offline"|"waiting"|"stale"|"ok", exposed, folders, omitted}`，只有 `ok` 有清單（超過 75 秒沒有新回報算 `stale`），帶 `Cache-Control: no-store`；完整路徑不給模型、不寫日誌。
+- 協議第 4 版：縮小開放名單、已開放的直接回（2026-11-25，ADR-0330 2b）：`POST /v1/local-bridge/folders/revoke`，body `{"name", "path", "change"}`（`change` 只能是 `remove` 或 `read_only`；名稱、路徑的上限與不收的字元同開放名單回報，否則 422）。只給產生配對碼的人類管理員本人（別人 403 `LOCAL_HELPER_NOT_PAIRED_HUMAN`、沒配對 409 `LOCAL_HELPER_NOT_PAIRED`），一定要帶信任的 Origin。Touka 用配對鑰匙蓋章（`act` 是 `revoke`，和開放請求、清單的章不能互用），小幫手不跳視窗，最多等 30 秒：`{status: "done"|"error", code, name, removed, writable}`。`done` 帶名稱與 `removed: true`（拿掉）或 `writable: false`（只能讀），Touka 同步改記憶體裡的清單與修改次數，縮小之前送出的舊回報晚到會被丟掉；手上的回報已經比這次縮小新時照它不動。`error` 的 `code`：小幫手回的 `not_found`、`helper_exposed`、`bad_signature`、`needs_new_pairing`、`io_error`，與 Touka 的 `helper_offline`、`helper_busy`、`timed_out`、`pairing_changed`（這些都沒有改；後兩個只在還沒交出去時出現）；`result_unknown`（交出去之後逾時、離線或換配對）與 `bad_result`（其他代碼、格式不對、成功卻帶代碼）表示不確定有沒有改。開放請求多兩種回答：路徑已經在某個開放資料夾裡時，小幫手不跳視窗，`status` 是 `already_open`，帶 `name`、`writable`、`usable`；路徑包住已開放的資料夾時照舊跳「不能開放」的視窗，回 `not_opened`／`no_decision` 時多一個 `contains`（最多 64 個名稱）。
+- 協議第 5 版：先確認是 Touka、poll 回覆蓋章、租約（2026-12-09，ADR-0353 PR 3a）：
+  - **打招呼** `POST /v1/local-bridge/hello`：不帶權杖、不需要登入，body `{protocol, helper_nonce, key_id}`（`helper_nonce` 22 字 base64url；`key_id` 是 `HMAC-SHA256(配對鑰匙, "touka-local/key-id")` 的前 16 個十六進位字元）。回 `{protocol, proof}`：`protocol` 一律是 Touka 自己的版號（不看請求的），`proof` 用通道鑰匙 `HMAC-SHA256(配對鑰匙, "touka-local/v5/channel")` 蓋在 `{act: "hello", hn, protocol}` 上。不改任何狀態，也不記版本不符；下面三種 409 和「小幫手比 Touka 新」只寫進伺服器日誌（每種 10 分鐘最多一行），設定頁不受影響；格式不對與 Host 不對不記。Host 不是 `127.0.0.1`、`localhost`、`[::1]`（埠不限）400 `LOCAL_HELPER_BAD_REQUEST`；沒配對 409 `LOCAL_HELPER_NOT_PAIRED`；配對沒有鑰匙 409 `LOCAL_HELPER_NEEDS_NEW_PAIRING`；`key_id` 對不上 409 `LOCAL_HELPER_PAIRING_CHANGED`。409 的內容是 `{"detail": {"code": 名稱, "id": 編號, ...}}`，小幫手看名稱。不限流。**這個入口的格式永久不變**，以後改版時設定頁才說得出哪一邊舊。
+  - **poll**：body 多兩個選填欄位 `helper_nonce`、`lease`（`{id, remaining_seconds}`，1～604800 秒，也就是 7 天；ADR-0353 PR 3c-2 以前是 86400），回覆多 `end_lease`（`null` 或 `{lease_id}`；PR 3c-2 以前還有 `lease_id` 是 `null`、不論哪個租約都結束的寫法）。先檢查版號（不同 409、記下版本不符；只帶 `{protocol, helper_version}` 的舊格式一定收得下），再要求 `helper_nonce`（沒帶 400 `LOCAL_HELPER_BAD_REQUEST`）與配對鑰匙（沒有 409 `LOCAL_HELPER_NEEDS_NEW_PAIRING`，絕不回沒蓋章的 200）。回覆原文在最後一步序列化，章放在標頭 `X-Touka-Local-Signature`：通道鑰匙蓋在 `{act: "poll", body: sha256(原文), hn}` 上。
+  - **租約**：小幫手在 poll 回報的租約只放記憶體、只供參考（有權杖的人能假造），用 Touka 的時鐘算到期；小幫手 20 秒沒 poll 就當沒有，換配對清掉。`GET /v1/local-bridge/lease` 只給產生配對碼的人類管理員本人（別人 403 `LOCAL_HELPER_NOT_PAIRED_HUMAN`、沒配對 409），回 `{state: "none"|"active", lease_id, remaining_seconds}`，帶 `Cache-Control: no-store`。`POST /v1/local-bridge/lease/end`，body `{lease_id}`：同樣只給本人、一定要帶信任的 Origin，不要求本人驗證；編號是目前有效的租約時回 `{status: "ending"}`，之後每次 poll 都帶 `end_lease`，直到小幫手回報別的編號、換配對，或那個租約到期（沒回報不代表放掉了，暫停中、剛重開的小幫手也不回報；`ending` 是「要求記下了」，不是「已經結束」）；不是時回 `{status: "changed"}`、不記。
+  - **帳號標記**（ADR-0353 PR 3c-2，取代「本人驗證不 OK 就結束」）：回覆多一個 `account`，是配對的人現在的帳號標記（`User.account_mark()`，64 個十六進位字元）、`blocked`（找不到人、停權、不是管理員）或 `unknown`（讀不到、正在還原、使用者檔不見了；讀不到之後隔 30 秒再讀）。小幫手開租約時記住，之後不同或 `blocked` 就自己結束，`unknown` 或超過 10 分鐘沒收到就暫停。在回覆前一刻才讀。**只送給 0.8.3 以上的小幫手**（`models/local_bridge.py` 的 `helper_reads_account`）：協議版號不變，更舊的小幫手收到的欄位恰好是 `job`、`cancelled`、`host_mount_roots`、`end_lease` 四個，多或少都會讓它斷線。`account` 不是標記、或小幫手太舊時，它回報的租約不算有效（`GET /lease` 回 `none`）。`services/local_lease_signal.py` 的 `read_paired_account` 只准 poll 用，閘門不能用（ADR-0352）。
+  - 開放名單每筆多 `executable`（可以跑程式；一定可寫，否則 422），預設 `false`；設定頁「改成只能讀」時一併改成 `false`。小幫手 0.8.1 起（PR 3b）可能回報 `true`；收回時 Touka 照小幫手回報的 `removed` 更新清單（可以跑程式的資料夾不論請求哪種改法都整筆拿掉）。
+  - 錯誤碼多 `LOCAL_HELPER_NEEDS_NEW_PAIRING`（409）、`LOCAL_HELPER_BAD_REQUEST`（400）、`LOCAL_HELPER_PAIRING_CHANGED`（409）。
+
+## 開發者通道的入口（暫時功能，2026-11-30，ADR-0335 PR 1b）
+
+- 人類管理員用（admin 代打不算，寫入另查 CSRF Origin）：`GET /v1/dev-channel/admin/status` 回 `{enabled, enabled_by, enabled_at, has_credential}`（不含雜湊，沒有檔時不建檔）；`POST /v1/dev-channel/admin/switch` body `{"enabled": bool}`，換一位管理員打開時舊憑證作廢；`POST /v1/dev-channel/admin/credential` 只給開啟者、開關要開著（關著 409 `DEV_CHANNEL_SWITCH_OFF`、別人 403 `DEV_CHANNEL_NOT_ENABLER`），回 `{"token"}`，明文只這一次、帶 `Cache-Control: no-store`；`DELETE /v1/dev-channel/admin/credential` 作廢（任何人類管理員都可以）；`GET /v1/dev-channel/admin/history`（PR 2，設定頁用）回 `{reports, announcements, unreadable, set_aside_files}`，全部、舊到新、`no-store`，不含「看過」紀錄，沒有檔時不建檔，讀不到或格式不對時 `unreadable: true`。
+- 開發者用（標頭 `X-Touka-Dev-Token`，只代表這條通道，不轉成身分）：開關檔讀檔出錯時不判斷憑證，一律 503 `DEV_CHANNEL_BUSY`（憑證可能沒事，稍後再試）；其餘沒帶或不對一律 401 `DEV_CHANNEL_INVALID_TOKEN`（不透露開關）；憑證對但開關關著、或開啟者已不是啟用中的管理員，404 `DEV_CHANNEL_OFF`。`GET /v1/dev-channel/dev/reports?after=&limit=&status=`（`limit` 1～200、預設 50）回 `{reports, latest_id}`，舊到新；`GET .../reports/{id}`（沒有 404 `DEV_CHANNEL_REPORT_NOT_FOUND`）；`POST .../reports/{id}/status` body `{"status": "seen"|"handled"}`，只往前（往回 409 `DEV_CHANNEL_STATUS_BACKWARDS`）；`POST .../announcements` body `{"text", "targets"?}`（文字 1～2000 字、可換行與 tab，不收其他看不見的字元〔控制、零寬、改變顯示方向、Unicode tag 等〕；`targets` 不收空串列、去重、最多 20 個、每個 1～100 字、不收看不見的字元；否則 422），回 `{"announcement_id"}`，超過 200 則丟最舊的；標狀態與發公告在存檔的鎖裡再確認開關與憑證，閘看過之後才被關或作廢時回 404 `DEV_CHANNEL_OFF`、不寫入。`GET .../activity` 回七類正在跑的工作數量與 `total`（串流〔含還沒開始串流的網頁請求〕、背景活動、SNS 回覆、子代理、代理人行程、待核准、維護作業），只有數量。
+- 等鎖逾時或開關檔讀不到 503 `DEV_CHANNEL_BUSY`，存不了 500 `SYSTEM_ERROR`。命令列小工具 `scripts/dev_channel.py`（只用標準函式庫、只連 `127.0.0.1`、不走代理、不跟隨轉址）。
+
+## 成品預覽結果（2026-12-01，ADR-0339）
+
+- 請求欄位 `artifact_checks`（`/messages`、`/chat/completions`，含 `/v1`）：`{items: [{kind, title, status, problems}], more}`，`kind` 是 `web`／`react`／`mermaid`，`status` 是 `ok`／`error`／`unchecked`／`navigated`。合約裡是寬鬆的 `Any`、`exclude=True`，也列在 `_TOUKA_FIELDS`，不送給廠商；不合格的那一筆丟掉、整則不會 422。
+- 只在網頁那條路（`ui_authorized`）而且不是群聊時，`ContextLayer` 在最後一則 user 尾端附 `<artifact_checks>`（`REQUEST_TAIL_TAGS`，不進歷史；審查員看的使用者原意與 hook 都沒有它）。驗證、上限與組字在 `utils/artifact_checks.py`；文字用工具紀錄同一套清理（`utils/tool_records.py` 的 `clean_record_text`）再截斷。任何已登入的呼叫端帶 `ui_persistence` 都能送這個欄位（不是提權）。
+
+## 開發者通道（暫時功能，2026-11-30，ADR-0335 PR 1a）
+
+- 沒有新 HTTP 入口（入口見上一節 PR 1b）。開關在 `data/dev_channel/state.json`，預設關。
+- 工具 `dev_channel`：`action` 是 `report`（`category`、`doing`、`what_happened`，選填 `tool_name`、`expected`；成功回 `{"ok": true, "report_id": N}`）、`read_announcements`、`list_announcements`。只列給開關打開、開啟的管理員是唯一擁有者的正式靈魂（在場的人要是開啟者或沒有人在場），以及它派的子代理（只能 `report`）；無痕、群聊、SNS、管理員代打、自訂模型、系統身分都不列，硬叫回 `permission_denied`。長度、次數、存量超過回 `validation_error`，等鎖逾時回 `internal_error`。
+- 風險：`report` 是 `dangerous`，兩個讀是 `read_only`。
+- 有沒看的公告時，最後一則 user 訊息尾端附 `<dev_channel_notice>`（只有則數；屬 `REQUEST_TAIL_TAGS`，不進歷史）。
+- 回應 schema、OpenAPI 與錯誤碼都不變。
+
 ## 子代理的專案與只能看（2026-11-10，ADR-0309）
 
 - `dispatch_subagent`、`dispatch_subagent_group` 派出的子代理看得到對話綁定的專案（`scope=project`）；專案只來自綁定，派出時算一次。
 - 新參數 `read_only`（群組是每個子任務各一個）：true 時非 `read_only` 類的工具一律拒絕，三種模式都一樣。
+- 2026-12-03 再修訂（第 147 項甲）：子代理寫檔只能寫專案：寫入動詞的 `scope` 只列 `project`，硬寫 `personal`／`legacy`（含舊 `vault_tools`）回 `permission_denied`、`reason="subagent"`；讀照舊。兩個派工工具的說明與子代理的提示都寫明。
+- 2026-12-02 修訂（第 144 項甲）：對話沒綁專案（專案路徑解析不到，含佔位值、沒有對話）時，不論 `read_only` 給什麼都當成 true；兩個工具的說明與子代理的提示都寫明。
 
 ## 提問沒等到回答（2026-11-09，ADR-0308）
 
@@ -31,6 +263,10 @@
 - 聊天端點：UserPromptSubmit hook 擋下時回 403 `HOOK_PROMPT_BLOCKED`，`detail.reason` 是 hook 給的理由；`detail.reason` 最多 4,000 字；這時後端沒有寫任何東西（請求在送模型前就被拒）。hook 執行期間這個對話被停止（`POST /v1/ui/sessions/{id}/stop`）時，hook 跑完後不送模型，回 409 `PROMPT_STOPPED`（hook 擋下時仍回 403）。停止端點不帶 `stream_id` 時，若呼叫者本人在這個對話有還沒開始串流的請求、而且沒有進行中的串流，就把這個人還在等的請求標成已停止、回 200（不讀這一輪的對話內容，無痕也停得下來；同一對話之後的請求清不掉）。對話已存在時要有權限（沒有就回 403），這時也設這個對話的停止旗標、結束這個對話的子程序；查不到對話時只停自己的請求。這個停止之後同一個對話的下一則請求清掉旗標也一樣停（看這次執行開始之後被停止過幾次）。組上下文期間才停的，換綁對話之前與開始串流前回同樣的 409、不換綁、不建立串流。這個 409 不算模型失敗，不改用備援模型。有進行中的串流時照舊回 404 `STREAM_NOT_FOUND`，要帶 `stream_id` 才停得到。hook 服務自己出錯時照常回覆（當成沒有 hook 結果）。
 - 插話（ADR-0249 的 `POST …/interjections`）：進佇列前跑 UserPromptSubmit，擋下回 403 `HOOK_PROMPT_BLOCKED`（`detail.reason`），不進佇列；hook 執行期間串流換代或結束時回 404 `STREAM_NOT_FOUND`。
 - SNS：外人訊息等 hook 跑過、pipeline 開始回覆後才寫進對話（回覆是串流，寫好之前不讀）；被 UserPromptSubmit 擋下的不寫、不回覆外人，也不往外丟錯（只記 log），其他錯誤照舊寫。寫入失敗回 `SESSION_SAVE_FAILED`，不讀回覆、不呼叫模型。
+- 系統說明是小提示（ADR-0322 PR 2b）：工具計時與失敗、工具例外（原文先消毒）、政策攔截、hook 拒絕、沒人在場無法核准、工具輪額度與成本上限、不經網頁時的中斷、拒答、安全過濾、工具幻覺、照抄紀錄、記憶幻覺、誠實度警報都送 `turn_notice` SSE 事件（`utils/turn_notices.py`；`kind` 固定列舉、`params`、給擴充顯示的 `text`），不再接進回覆文字；原本的 `log` 事件不再產生。網頁文字版存檔、心跳、SNS，以及 VS Code 擴充與 API 帶 `session_id` 時的舊串流存檔，把它存在助理節點的 `notices`（每個節點最多 50 則，滿了只有 `review_grant_*` 還進得去，`turn_notices.add_notice`；被停時另標 `generationStopped`）；SNS 只外送模型寫的文字；非串流請求的回覆不會是小提示。組歷史（`annotate_node`、`sanitize_history`）拿掉舊對話裡的日誌行。AI 問問題沒等到回答的那段說明照舊在回覆文字裡（ADR-0308）。
+- 回合卡片（ADR-0341 PR 3）：對話有專案時，網頁串流在回合正常結束或出錯後、終態之前送一個 `turn_files` 事件（`project`、`state`〔`ok`／`busy`／`failed`／`too_large`／`timeout`／`unsupported`／`no_git`／`outside`〕、`base`、`head`、`commits`、`config_changed`、`files`〔`path`、`change`、`additions`、`deletions`、`hash`〕、`truncated`、`approximate`、`unlisted`）；`project` 太長時是 `null`，太長的路徑不列、數進 `unlisted`。按停止與還沒開始生成就出錯不送；回合開始和結束時都沒有 git、git 資料在專案外、格式不支援或專案太大，或什麼都沒改時不送（只有一頭是這些狀態照送，說這一回合沒有比對；開始時讀不了的回合結束時再拍一次快照）。後端存檔與心跳存進助理節點的 `changedFiles`（`utils/turn_files.stored_turn_files` 驗過形狀）；不送給模型。
+- 工具事件的位置與時間（ADR-0342）：`tool_result` 一律帶 `tool`（工具名稱，只加欄位）；`react_core` 轉發給畫面時，`tool_result` 與工具例外的 `error` 加 `finished_at`（epoch 毫秒整數，`tool_events.stamp_finished_at`）。單一工具的小提示（`turn_notices.PER_TOOL_NOTICE_KINDS`，7 種）的 `params` 帶 `call_id`；新種類 `review_denied`（Auto 審查員不准，錯誤 JSON 的 `reason` 是 `approval_flow.AUTO_REVIEW_DENIED_REASON`），`approval_blocked` 只留給沒人在場。供應商沒給工具編號時的備用編號 `call_{毫秒}_{序號}` 不重複。`ToolStepCollector` 記 `textAt`（`utils/text_position.sse_text_delta` 判斷文字、UTF-16 計）、`finishedAt`、`durationMs`，把沒有對應步驟的結果建成一步（失敗的標 `blocked`，另設上限 `MAX_BLOCKED_STEPS` 10，不占 30 步）；存檔時心跳照去掉的開頭空白往前移、各路徑照存下的文字長度收（`node_fields(text_shift=, text_length=)`）。工具紀錄跳過 `blocked`。
+- SNS 回覆先送再存（ADR-0322 PR 2a）：收完回覆、送出前先確認對話還在、還歸這個靈魂（串流期間改歸別的靈魂就照舊 `SESSION_SCOPE_MISMATCH`、被刪掉就 `SESSION_SAVE_FAILED`，都不送）；只有空白的回覆不送、也不算沒送到；外送模型寫的文字，模型失敗時再接固定失敗文字；存下的只有模型寫的文字，失敗加 `generationFailed`，送不出去（adapter 回 `False` 或丟例外）加 `deliveryFailed` 與 `deliveryPlatform`。送出之後存檔失敗只記 log（`SESSION_SAVE_FAILED` 或歸屬改變的代碼），不往 adapter 丟。SNS 群聊不存對話，照舊只外送。
 - 模型回合失敗：文字在 `RoundError` 建立時遮罩並限 300 字；SNS 來的對話（單人與群聊）對外與存檔只留固定文字（`sns_source`，由閘道標記）。
 - 事件內容：PreToolUse／PostToolUse 的 `tool_input` 是模型送來的參數（不含執行器之後補上的欄位）；模型叫舊工具名稱時另帶 `tool_aliases`（對應的新名稱），matcher 兩者都比對；MCP 工具另比對 `server__tool` 與 `mcp__server__tool`（模型用裸名稱叫也一樣）。
 - 專案根（ADR-0292 決定 12）：一般使用者（非 admin、非 Debugger）的專案根不能在 Touka 保護的位置或它們的上層；本機安裝時安裝根底下 Touka 自己的第一層資料夾也不行。
@@ -42,14 +278,14 @@
 - 審批卡事件 `tool_approval_request` 多選填欄位 `hook_reason`：PreToolUse hook 要求確認時才有（沒有理由時是空字串）；這種卡不送審查員，無人在場直接拒絕。
 - 工具結果：PreToolUse hook 擋下時回 `permission_denied`（`reason: "hook_denied"`、`hook_reason`）；工具在等 PreToolUse hook 時這個對話被停止，hook 跑完後不執行，回 `permission_denied`（`reason: "stopped_by_user"`）；hook 的補充說明以 `hook_output` 鍵（JSON 結果，標 `trust: "untrusted"`）或 `<hook_output>` 區塊（文字結果）接在工具結果後面。
 - 模型失敗：OpenAI 相容 API 回 200 但內容讀不懂或不是物件時，這一輪是一般的模型失敗（`RoundError`），UI 串流以 `generation: "error"` 結束。結束前多送一則 `touka_progress`（`kind: generation_failure`，帶 `error_type`；人類 admin 另帶消毒過的廠商原文 `detail`），串流結束事件的欄位不動。
-- 工具結果（續）：PermissionRequest hook 拒絕時回同樣的 `permission_denied`（`reason: "hook_denied"`、`hook_reason`），沒有 `tool_approval_request`；等這個 hook 時被停止回 `reason: "stopped_by_user"`。內建工具缺 schema 列的必要參數時回 `validation_error`（`param` 是第一個缺的），沒有 `tool_start`，和 hook 設定無關。
+- 工具結果（續）：PermissionRequest hook 拒絕時回同樣的 `permission_denied`（`reason: "hook_denied"`、`hook_reason`），沒有 `tool_approval_request`；等這個 hook 時被停止回 `reason: "stopped_by_user"`。內建工具缺 schema 列的必要參數時回 `validation_error`（`param` 是第一個缺的），沒有 `tool_start`，和 hook 設定無關。一定要參數的工具完全沒帶參數時，在 PreToolUse 與審批之前就回 `validation_error`：不跳卡、不觸發工具類 hook，另送一則 `tool_failed` 小提示（2026-11-24）。
 - 事件內容（共同欄位 `session_id`、`agent_id`、`incognito`，有模式時多 `permission_mode`）：
-  - PostToolUseFailure：`tool_name`、`tool_input`、`tool_use_id`、`error`（先遮憑證與路徑）；工具真的開始跑之後失敗才有（結構化錯誤、MCP 回錯誤、丟例外、終端結束碼不是 0、舊工具結果開頭是 `Error:`／`❌`；內容裡出現這些字不算，走 PostToolUse）。
+  - PostToolUseFailure：`tool_name`、`tool_input`、`tool_use_id`、`error`（先遮憑證與路徑）；工具真的開始跑之後失敗才有（結構化錯誤、MCP 回錯誤、丟例外、終端結束碼不是 0、其他沒有結構的結果〔含沒標 `isError` 的 MCP〕開頭是 `Error:`／`❌`；內容裡出現這些字不算，走 PostToolUse）。`tool_result` 事件的 `status` 從 2026-11-24 起用同一條規則。
   - PermissionRequest：`tool_name`、`tool_input`（沒有 `tool_use_id`）。回應只認 `hookSpecificOutput.decision.behavior: "deny"`（`message` 當理由）。
   - PermissionDenied：`tool_name`、`tool_input`、`tool_use_id`、`reason`（固定代碼）。
   - Notification：`notification_type`（`permission_prompt`、`agent_needs_input`、`elicitation_dialog`、`isolation_level`）、`message`；`isolation_level` 的 `session_id` 是 null。
   - StopFailure：`error`（`rate_limit`、`overloaded`、`authentication_failed`、`billing_error`、`invalid_request`、`model_not_found`、`server_error`、`unknown`）、`error_details`（先遮憑證與路徑）。子代理的回合不發，這一輪不跑 Stop。
-  - SubagentStart：`agent_type`（固定 `subagent`），`agent_id` 是子代理；回應的 `additionalContext` 接在子代理第一則訊息後面，不能擋。SubagentStop 多 `last_assistant_message`（失敗時是空字串）。
+  - SubagentStart：`agent_type`（固定 `subagent`），`agent_id` 是子代理；回應的 `additionalContext` 接在子代理第一則訊息後面，不能擋。SubagentStop 多 `last_assistant_message`（逾時、模型失敗或被停時是已做到的部分，其他失敗是空字串；ADR-0318）。
   - PreCompact、PostCompact：`trigger`（固定 `auto`）；PostCompact 只在存好時發，多 `compact_summary`（最多 10,000 字）。兩者沒有 `permission_mode`。
   - TaskCreated、TaskCompleted：`mission_id`、`task_id`、`task_subject`。
   - Elicitation：`mcp_server_name`、`message`、`mode`（固定 `form`）、`requested_schema`。只有拒絕有效（結束碼 2、`decision: block`、`continue: false`、`hookSpecificOutput.action: decline|cancel`）；`accept`、`content` 不採用，表單照樣跳。`timeout` 最多 30 秒（存檔時檢查）。
@@ -100,10 +336,12 @@
 - HTTP 歸屬拒絕為 403 `SESSION_SCOPE_MISMATCH`（1221）；UI 條件保存沿既有 `persistence.status="failed", error_code=1221` 外形，不把每個保存拒絕改成 HTTP 403。stale revision 沿 `SESSION_SAVE_FAILED`，不明保存為 `unknown`。明示串流准入衝突回 409、不明回 503；生成／保存終態仍分開，保存成功帶提交後 revision。
 - UI 不可建立 `touka.` ID，admin 亦同；保留頻道也不能換綁。心跳獨立模式的省略／空字串／`pulse_channel_default` 解析為 `touka.hb.v1.<hash>`；SNS 為 `touka.sns.v1.<hash>`，完整雜湊分別涵蓋靈魂與靈魂＋平台＋頻道。舊 `pulse_channel_default`／`sns_*` 保留、不搬、不續寫；詳見 `HEARTBEAT_INTERFACE.md`。
 - 家定位／注入共用 `read_home_snapshot`，驗 `is_home=1` 且正式化的 `agent_id`、`home_for_agent`、請求靈魂三者相同；多家、退休家與矛盾家拒絕，不任取一筆。顯示不回 ID、注入不回歷史；心跳／SNS 不把拒絕當成沒有家。儲存讀取失敗維持 typed persistence failure。
-- SNS 單靈魂偵測僅能指向 adapter 自己，或其唯一人類擁有者同時擁有的靈魂；不確定就拒絕，不借 admin／Debugger 放寬。閘道以可信身分存檔，pipeline 只收固定的目標靈魂 ID 與 `request.session_id`、不帶身分（外人訊息的技能與特權維持零）；assistant 保存失敗不外送，例外原文不送給平台。`ToukaGroup` 不選／不寫單靈魂 session，也未新增群聊儲存。
+- SNS 單靈魂偵測僅能指向 adapter 自己，或其唯一人類擁有者同時擁有的靈魂；不確定就拒絕，不借 admin／Debugger 放寬。閘道以可信身分存檔，pipeline 只收固定的目標靈魂 ID 與 `request.session_id`、不帶身分（外人訊息的技能與特權維持零）；assistant 保存失敗不外送，例外原文不送給平台。`ToukaGroup` 不選／不寫單靈魂 session，也未新增群聊儲存；「@名字」群聊的成員照同一條規則（ADR-0327）。Telegram 沒有 `/switch`。
 - marker 只在受管 INSERT 設 1，舊列預設 0、更新永不提升；部署加欄與重啟會作廢舊 revision，須重讀 snapshot。准入換綁後生成失敗／取消／no_text 不回滾，不能自動重送模型；所有 writer 須一併升級。
 - `POST /v1/souls` 與 `POST /v1/souls/{id}` 補建靈魂時，在寫 config 前、後各以單一交易降低正式 ID／別名的 agent_id 或 home_for_agent 列 marker，第二次涵蓋期間的人類存檔；失敗回固定 `SESSION_SAVE_FAILED`，第二次失敗回滾新靈魂／復原原設定。新增或轉換的 ID 以 `ToukaSoul` 開頭（不分大小寫）時，在降標記前回 `VALIDATION_ERROR`。既有靈魂的一般更新保留 marker；不刪對話、不改內容或擁有者。工具補建仍限同一靈魂，見 ADR-0277。
 - `POST /v1/system/restore/run` 的背景還原先經 ResourceManager 在當次資料根原子寫入 `.session-restore-pending`，寫入失敗不啟動子程序；標記存在時，ui／all 對話搜尋在讀列前回固定 `internal_error`。還原成功或失敗都在報完成或重啟前經 Proxy SessionService 將現存對話庫全部 marker 降為 0，成功才刪持久標記；備份不含 DB 亦同。降標記或刪標記失敗以 `failed`／`SYSTEM_BACKUP_FAILED` 回報、不重啟。缺庫不建立，缺表／欄視為無列可降，交正常 startup migration（預設 0）。啟動在 migration 後、服務請求與 bots 前補降待處理還原；失敗保留標記並記固定 `SESSION_RESTORE_RECOVERY_FAILED`，不阻擋啟動、搜尋仍拒絕。還原的 UI 對話不可搜尋，只有還原後新建的能依正常條件搜尋；續寫不恢復舊標記。還原 `.env` 改用另一資料根不在此保護範圍，見 ADR-0277。
+  - 同一次失效也清掉全部送出紀錄、換掉每個專案的世代記號（提交前核對），授權清單換成空的表（ADR-0357）；資料庫裡有自己建的資料表、索引、觸發器以外的東西就整個失敗、留下標記。失敗時日誌另記 `SESSION_RESTORE_INVALIDATION_FAILED（原因）`：`foreign_schema`（不該有的東西）、`scope_not_renewed`（記號沒換到），或例外類別。標記在的時候，任何送出紀錄都不算。
+  - **命令列還原**（`manage_backup.py restore`，含 `--new-data-path`）現在也寫同一個標記，放在還原之後的資料根：寫任何東西之前先放，放不進去就整個不還原（結束碼 5，`.env` 也沒換）；換上每個資料庫的前後與結束時重寫。所以命令列還原後第一次啟動也會做上面的失效，以前不會。
 
 ## 演化部署與驗證
 
@@ -189,30 +427,33 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 - 每輪記帳：ReAct 迴圈每一輪解析後就寫進 `token_usage.json`，成本上限在同一次 run 中途就看得到已花的錢。稽核 CSV 每次 run 一列（不再有 `e_index` 欄，ADR-0291），`cost_usd` 為整次加總、含快取。
 - SSE `token_usage` 進度事件（前端「本回合用量」）：位置與欄位不變，`total` 改為整次 run 所有模型呼叫的四欄加總，`cost` 改為整次加總且含快取（以前只算最後一次回覆、不含快取）；`usage_pct` 與 Claude 的 `context_breakdown` 仍看最後一輪。只呼叫一次模型的回合數字不變，多輪的回合數字會變大。
 - 原生 `POST /v1/messages`：照常記帳並寫 CSV（以前完全不記），但串流不送 Touka 的 `token_usage` 事件，回應 wire 不變。
+- SSE `review_usage` 進度事件（ADR-0342 PR C）：Auto 審查員這一回合到目前為止的花費（`total` 四欄相加、`cost`），每次送審後送一次累計值；不加進 `token_usage`，`token_usage.json` 與稽核 CSV 不變（審查員那份本來就由 `complete_once` 記在被審的靈魂身上）。走工具事件的佇列，原生 `POST /v1/messages` 也會收到。只有執行器裡主代理工具的送審會送；沒問模型就轉人的不送。每個子代理、心跳的每個脈衝各自從零算；群聊每位成員各算各的，畫面只看到最後送出的那份。
 - 摘要、互審 critic、創建評分改走 `complete_once`，記帳到對應身分（provider 標籤 `summarizer`／`critic`／`judge`）並受成本上限約束。超過上限時，摘要略過、只做純無損剪裁；critic 視同傳輸失敗＝REJECT；評分回 0.0。critic 依 critic 模型路由；`/v1/creation/*` 帶 `eval_scoring=true` 時，評分記到發起建立的身分。
 - 公開 endpoint／schema 沒有改變，不重新生成 OpenAPI。
 
 ## 模型溝通層第 2a 段：只留靈魂（ADR-0245）
 
 - 聊天要登入：`/messages`、`/chat/completions`（含 `/v1`）沒有已驗證身分回 401 `AUTH_INVALID_TOKEN`，不進 pipeline；首次安裝前的本機領卡照舊（禁令 60）。`/chat/upload` 只放行人類、admin 代打與 Owner／Debugger，其餘回 403 `AUTH_UNAUTHORIZED_ACCESS`。
-- 指定靈魂要有權（修補）：`model`、`X-Touka-Soul-ID`、session 連結或身分解析出的目標是靈魂時，人類要擁有它或是 admin，代理只能是靈魂本身或 DebugAgent（admin 經 X-Agent-ID 代打仍算 admin），否則在套人設之前回 403 `AUTH_PERMISSION_DENIED`。群聊每位成員同樣檢查，有一位不行整輪不派發，回串流內錯誤訊息（HTTP 200，和其他群聊錯誤相同）。SNS 內部路徑照舊。SoulLayer 注入前對真的要注入的靈魂再驗一次；同名自訂模型不能換掉已授權的靈魂。`POST /ui/custom_models/{id}` 建立新模型與 `POST /ui/custom_models/{id}/rename` 的新 ID：和靈魂撞名回 409 `MODEL_ALREADY_EXISTS`（ADR-0250 起不分大小寫，也擋和其他自訂模型只差大小寫），含 `/`、反斜線或 `..` 回 422 `VALIDATION_ERROR`。`POST /v1/debug/scorecard/run` 的 `model` 解析成靈魂時，呼叫者也要通過同一條規則，否則 403。沒有新增錯誤碼。
+- 指定靈魂要有權（修補）：`model`、`X-Touka-Soul-ID`、session 連結或身分解析出的目標是靈魂時，人類要擁有它或是 admin，代理只能是靈魂本身或 DebugAgent（admin 經 X-Agent-ID 代打仍算 admin），否則在套人設之前回 403 `AUTH_PERMISSION_DENIED`。群聊每位成員同樣檢查，有一位不行整輪不派發，回串流內錯誤訊息（HTTP 200，和其他群聊錯誤相同）。SNS 內部路徑沒有身分：單一靈魂照上面「SNS 單靈魂偵測」的規則，群聊照機器人綁的靈魂（`sns_soul`）檢查成員；沒有身分也沒有 `sns_soul` 的群聊不派發（ADR-0327）。SoulLayer 注入前對真的要注入的靈魂再驗一次；同名自訂模型不能換掉已授權的靈魂。`POST /ui/custom_models/{id}` 建立新模型與 `POST /ui/custom_models/{id}/rename` 的新 ID：和靈魂撞名回 409 `MODEL_ALREADY_EXISTS`（ADR-0250 起不分大小寫，也擋和其他自訂模型只差大小寫），含 `/`、反斜線或 `..` 回 422 `VALIDATION_ERROR`。`POST /v1/debug/scorecard/run` 的 `model` 解析成靈魂時，呼叫者也要通過同一條規則，否則 403。沒有新增錯誤碼。
 - 代理角色：`Owner`／`Base`／`Subagent`／`Debugger`／`System`（Guest 退役，Subagent 只給 in-process 子代理）。只有靈魂、DebugAgent、DispatchAgent 套用 `identity_map` 的覆寫、類型規則與能力；其他 ID 一律 Base、沒有能力，live 設定的舊值讀取時略過並記 AUDIT 警告、不改檔。舊 `ToukaSoul<靈魂>` 前綴 ID 不算靈魂：token 驗證與 `get_identity` 都解析成 Base、沒有能力。
 - X-Agent-ID 只能切進靈魂：人類 token（擁有者或管理員）帶 X-Agent-ID 指向非靈魂 ID 回 403 `AUTH_PERMISSION_DENIED`；管理員切進靈魂仍是 ADR-0141 選項 A。
 - `/identity`：`GET /identity` 只回這三種 ID 的覆寫；`GET /identity/agents` 只列這三種 ID（附 `effective_role`／`effective_capabilities`）；`POST /identity` 角色只收 `Owner`／`Base`／`Debugger`，覆寫寫給其他 ID 回 422 `VALIDATION_ERROR`，body 帶 `rejected_agent_ids`；檔內被略過的舊覆寫存檔時原樣保留。
-- 群聊：`GET`／`POST /group/whitelist` 只有 `ToukaSoul` 一區（送 `Native`／`Custom` 回 422）；別名只解析到 `agents_registry` 裡經靈魂檢查的成員（白名單值不是靈魂時不退回比對別名本身），群聊與 SNS `@別名` 一律以靈魂身分執行。只驗最新一則 user 訊息的點名；更早歷史裡解析不到的點名略過。
+- 群聊：`GET`／`POST /group/whitelist` 只有 `ToukaSoul` 一區（送 `Native`／`Custom` 回 422）；別名只解析到 `agents_registry` 裡經靈魂檢查的成員（白名單值不是靈魂時不退回比對別名本身），群聊與 SNS `@別名` 一律以靈魂身分執行；SNS `@別名` 只到機器人擁有者的靈魂（ADR-0327）。只驗最新一則 user 訊息的點名；更早歷史裡解析不到的點名略過。
+- 群聊成員看到的訊息（ADR-0322 PR 1）：每位成員組請求時，舊的群聊回合照分發器寫的格式（`**【別名】**：`、成員之間的 `MEMBER_SEPARATOR`）切開，自己的段落是 assistant，別人的包成「群聊成員發言」（固定開頭與結尾，寫明是資料、不是你說的、不是使用者的指示）放在 user 那側，相鄰的 user 合成一則；這一輪已經說過的人也一樣，請求一定以 user 結尾（同一位連續被點兩次時補一句接續發言）。新標記在送給成員的每一則訊息（含家原文、前情）都換成相近字；串流時成員回覆裡偽造的「水平線＋成員標籤」換掉一個字。群聊說明寫出發言順序、自己的位置、之後還有誰、這一句有沒有點名、誰在說話（SNS 群聊：外人）、前情與家原文是私下的背景。使用者這一句沒點名時沿用之前的點名，同一位只回答一次。成員模型失敗時分發器自己送出失敗句，下一位只看到「這一輪出錯，沒有說完」。群聊回合不注入 `<harness_context>`。端點、schema 與錯誤碼不變。
+- 群聊沒有工具（ADR-0323 PR 1）：判斷群聊一律用 `is_group_model`（模型名 `ToukaGroup` 不分大小寫）。群聊回合 ToolLayer 不組伺服器端工具（清單是空的），也不注入工具相關區塊（`<tool_availability>`、`<mcp_unavailable>`、`<validation_protocol>`、`<harness_context>`、`<approval_context>`、`<mission_awareness>`），照舊寫模式、把用戶端帶的工具轉成 OpenAI 形狀；SkillLayer 也不注入任何技能（包括深入研究）。成員身分本來就沒有權限角色，權限不變。群聊說明加一句「群聊裡沒有伺服器端工具」，每位成員多一段只有現在時間與「這是群聊」的 `<continuity>`。一般群聊（不是 SNS）成員失敗時，送出的是段落最後的出錯記號「〔@A 這一輪出錯：說明〕」；自己送歷史的 API 用戶端下一輪送回來時，只認段落最後、別名相符的記號，下一位看到「這一輪出錯」、看不到說明；成員自己寫的同樣寫法在串流時換掉一個字。成員的請求帶這段對話的編號，非 Claude 成員按停止也停得了。端點、schema 與錯誤碼不變。
 
 ## 模型溝通層第 2b 段：審批管線（ADR-0246）
 
-- 審批事件形狀不變：`tool_approval_request`（`id`＝exec_id、`call_id`、`tool`、`args`、`agent_id`、`risk`、`timeout`）與 `tool_approval_resolved`（`decision`＝`approved`／`rejected`／`timeout`），核准仍走 `/v1/tools/approve/{exec_id}`。`args.command` 改為完整送出，超過 8 KB 才截斷並附 `…[truncated: N more chars not shown]`；其他參數仍截到 200 字。
+- 審批事件形狀不變：`tool_approval_request`（`id`＝exec_id、`call_id`、`tool`、`args`、`agent_id`、`risk`、`timeout`）與 `tool_approval_resolved`（`decision`＝`approved`／`rejected`／`timeout`），核准仍走 `/v1/tools/approve/{exec_id}`。`args.command` 改為完整送出，超過 8 KB 才截斷並附 `…[truncated: N more chars not shown]`；其他參數仍截到 200 字。〔ADR-0345 修訂：`args` 只逐一列這一輪工具定義宣告的欄位，順序是 `paths`、一般欄位、長清單（演化工具的 `dependencies`，到 8 KB）、內容欄位（`command`，以及 git_write 的 `paths`、`message` 與演化工具的 `code`）、`message`；系統會蓋掉的鍵、名稱是數字的鍵與沒宣告的鍵收成最後一個鍵 `(other fields)`（各自寫成 JSON、短的在前，截到 200 字）；非內容欄位的換行轉成 `⏎`，內容欄位只保留單獨的 LF（CRLF 與其他換行字元變成 `⏎` 加 LF）。沒宣告任何欄位的工具照原順序列。〕〔ADR-0346 修訂：`args` 的鍵與值裡看不見的字、ASCII 空白以外的空白、右到左的字、Unicode 認定等同 ASCII 的字與卡片自己的記號 `⟨`、`⏎` 都寫成 `⟨U+XXXX⟩`（鍵另外標空白與 tab）；只有 LF 換行（內容欄位是真的換行，其他是 `⏎`），CRLF 的 CR 寫成 `⟨U+000D⟩`；截斷照寫好的長度算、不切開記號，`N` 是沒顯示的原字數。卡片畫不出執行端讀法的呼叫（任何參數有單獨的 CR、VT、FF、FS、GS、RS、NEL、U+2028、U+2029；`command`、有 `command` 時的 `args`、演化工具的 `code` 與 `dependencies` 裡 `#` 緊貼不是「看得見的字」的字、行尾 `\` 或反引號後還有字；會被執行的欄位任何一行宣告 UTF-8 以外的原始碼編碼；依賴清單的任何字串〔含 dict 的鍵〕有換行；參數超過 64 層、200,000 個節點或字串合計 4,000,000 字）不送 `tool_approval_request`、不執行，工具結果是 `permission_denied`、`reason=approval_card_unshowable`；PermissionDenied hook 的 `reason` 同。〕
 - 互審驗證指令：CONFIRM 級 `verification_cmd` 在互動會話裡各自跳一張卡，`call_id` 為 `<request_review 的 call_id>:verify:<n>`（n 從 1 起），`tool` 為 `execute_command`、`risk` 為 `dangerous`。核准後同一 `call_id` 依序送 `tool_start` 與 `tool_result`（審查中途失敗為 `error_class=internal_error`）；拒絕、逾時在解算事件之後、佇列滿（不出卡）直接送 `tool_result`（`error_class=permission_denied`），指令不執行。`request_review` 卡本身不再代表指令已核准。
-- `request_review` 的驗證指令沒被核准時，回結構化 `permission_denied` JSON：`reason` 為 `human_approval_required`（無人在場，例如心跳或子代理，或卡片逾時、佇列滿）或 `human_rejected_command`（被拒），另帶 `review_status=BLOCKED_FOR_HUMAN`、`review_locked=false`、`evidence`。這一輪不呼叫 critic、不扣次數、不上鎖；往返次數達上限的永鎖仍回一般審查文字。
+- `request_review` 的驗證指令沒被核准時，回結構化 `permission_denied` JSON：`reason` 為 `human_approval_required`（無人在場，例如心跳或子代理，或卡片逾時、佇列滿）、`human_rejected_command`（被拒）或 `approval_card_unshowable`（卡片畫不出 shell 的讀法、沒有問人，建議告訴使用者改寫驗證指令；ADR-0346）或 `stopped_by_user`（這一輪已停止或結束，ADR-0354、ADR-0318），另帶 `review_status=BLOCKED_FOR_HUMAN`、`review_locked=false`、`evidence`。這一輪不呼叫 critic、不扣次數、不上鎖；往返次數達上限的永鎖仍回一般審查文字。
 - 公開 endpoint／schema 沒有改變，不重新生成 OpenAPI。
 
 ## 模型溝通層第 3a 段：Claude SDK 1.x 與每模型規則表（ADR-0247）
 
 - Claude 走官方 SDK 1.11，目的地固定為 `config.ANTHROPIC_API_BASE_URL`（`https://api.anthropic.com`），不理會環境變數 `ANTHROPIC_BASE_URL`，也不跟隨轉址；模型發現與健康檢查用同一個目的地。
 - Claude 模型名只轉小寫、去掉 `-thinking`，不再把舊簡稱（如 `claude-4-5`）改寫成完整 ID，舊簡稱會原樣送出。`-thinking`：只收預算的型號送 `enabled`＋預設預算 4,000，4.6 以後送 `adaptive`。
-- OpenAI 形狀入口的 `max_tokens` 會照用（以前固定 8,192／20,000）；沒給時 4.5 以後 16,000、其他 8,192；超過非串流上限（21,333，Opus 4／4.1 為 8,192）會壓低，不報錯（3b 起只在主迴圈不串流時壓，見第 3b 段）。
+- OpenAI 形狀入口的 `max_tokens` 會照用（以前固定 8,192／20,000）；沒給時 4.5 以後 16,000、其他 8,192（2026-12-10 起照官方上限，見「寫到輸出上限」）；超過非串流上限（21,333，Opus 4／4.1 為 8,192）會壓低，不報錯（3b 起只在主迴圈不串流時壓，見第 3b 段）。
 - Gemini 模型名原樣送出（只去掉 `models/`）；空名、只有家族名（如 `gemini`）或含 URL 路徑字元時回 `MODEL_NOT_FOUND`。
 - Claude 快取：UI 入口的 system 和原生字串入口一樣切出穩定前綴；多則 system 依序合併；新對話第 2 輪起也有訊息斷點。
 - 公開 endpoint／schema 沒有改變，不重新生成 OpenAPI。
@@ -228,20 +469,36 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 - 相容 Chat 不再外送 Touka 內部欄位（`incognito`、`deep_research`、`mcp_dispatcher`、`session_id`、`project_id`、`auth_level`、`ide_context`）、MCP 工具的 `server`／`tool`／`category` 與空的 `tools`（KF-8）。Gemini 送 `generationConfig`，但只有請求的 `maxOutputTokens`／`stopSequences`。
 - Anthropic 形狀入口（IDE 的 `/v1/messages`）接非 Claude 模型時，`tool_use`／`tool_result` 轉成 OpenAI 的 `tool_calls`／`role=tool`（Gemini 再轉成 functionCall／functionResponse），list 形狀的 system 合成字串（KF-9）。
 - Claude 的非串流上限（21,333，Opus 4／4.1 為 8,192）只在主迴圈不串流送出時套用；串流與 `complete_once` 照請求值。
+- 非串流被停（ADR-0323 PR 4）：OpenAI 形狀的非串流請求（`/chat/completions`）在最後一包沒有 `choices` 時（例如模型送出內容前就被停），回最小的標準 `chat.completion`：`id`、`object`、`created`、`model`、`choices[0].message`（已收到的文字，可能是空的）、`finish_reason: "stop"`；最後一包帶 `usage` 時保留。以前回 `{}`。最後一包帶 `error` 時照舊；Anthropic 原生 `/v1/messages` 的非串流形狀不變。
+- 帶 `session_id` 的舊串流存檔（VS Code 擴充與 API）：模型失敗時節點標 `generationFailed: true`，結尾那句失敗說明照樣送給用戶端、但不存進文字（ADR-0323 PR 4）；群聊回合不標。
+- 給模型的工具結果（ADR-0323 PR 4）：單一結果超過 `MAX_TOOL_RESULT_CHARS`（4 萬字）時留頭尾、中間換一行說明；工具卡事件、hook 與 `/debug/execute` 拿完整版，存檔照舊（只存前 2,000 字）。記憶工具沒載入時，系統說明寫「Memory tools are unavailable this turn (原因)…」，只說記憶工具。誠實度檢查在這一輪沒有工具時不插矯正輪。
 - 公開 endpoint／schema 沒有改變，不重新生成 OpenAPI。
 
 ## 模型溝通層第 2c 段：三種模式、底線與審查員（ADR-0246）
 
 - 模式值：對話存檔（`POST /v1/ui/sessions/{session_id}`）、`/debug/execute`、`/heartbeat/awaken` 的 `auth_level` 只收 `Manual`／`Auto`／`YOLO`，舊名稱回 422。讀取已存的舊值時 `ReadOnly`、`SafeAuto` 與看不懂的值當 `Manual`、`FullYOLO` 當 `YOLO`；快照、清單、ToolLayer、MCP MRTR 都只看到新名稱，下一次存檔自然寫回新名稱。
 - 模式授權在對話存檔時判定：存檔後是 Auto／YOLO 的對話，只有 admin 或該靈魂的擁有者能寫；能存取這個對話、但兩者都不是的人，寫入照樣成功、模式存成 `Manual`（前端重讀後顯示）。請求 body 的 `auth_level`（聊天、IDE 帶的）不是模式來源，MonitorLayer 不再處理模式。無痕請求一律 `Manual`，即使帶著已存成 Auto／YOLO 的 session id（ToolLayer 在所有模式來源之後最後套 `enforce_incognito_manual`，子代理執行 ctx 也套）。
-- 決策：`AuthPoliciesConfig.evaluate` 先看程式常數底線（F1–F7），再看黑名單、風險分類與三模式表。新效果 `HUMAN_ONLY`（只有人能核准）與 `REVIEW`（Auto 的終端與 dangerous 工具交審查員）。
+- 決策：`AuthPoliciesConfig.evaluate` 先看程式常數底線（F1–F8；F8 見 ADR-0341），再看黑名單、風險分類與三模式表。新效果 `HUMAN_ONLY`（只有人能核准）與 `REVIEW`（Auto 的終端與 dangerous 工具交審查員）。
 - 工具錯誤：無人在場遇到 `HUMAN_ONLY` 回 `permission_denied`（`reason=human_only`）；審查員拒絕、無人在場不跑終端、需要人但沒人在場分別帶 `touka_error_code` 1118 `AUTO_REVIEW_DENIED`、1119 `AUTO_REVIEW_HEADLESS_TERMINAL`、1120 `AUTO_REVIEW_UNAVAILABLE`。
 - 審批事件：`tool_approval_request` 多兩個選用欄位，`review_reason`（審查員轉人的理由，截到 300 字）與 `human_only: true`（只有人能核准）；沒有新事件種類，核准仍走 `/v1/tools/approve/{exec_id}`，只有人類核准能滿足 `HUMAN_ONLY`。
 - 審查員設定：`GET`／`POST /v1/autonomy` 多 `auto_review` 區塊（`model`、`max_tokens`、`timeout_s`、`headless_terminal`；`model` 預設空白＝每次轉人或拒絕）。`auto_review` 有變更時只有人類 admin 能改（其他回 403 `AUTH_ADMIN_REQUIRED`，其他欄位照舊 Owner／Debugger／admin）；新設定的 `model` 必須空白或在 reviewer-models 清單內，否則 422 `VALIDATION_ERROR`（R-2c）。新端點 `GET /v1/autonomy/reviewer-models`（Owner／Debugger／admin）回 `{"models":[{"id","name","provider"}]}`，只列供應商金鑰已設定、啟用中的一般模型。費用經 `complete_once` 記在被審的靈魂、provider 標籤 `auto_reviewer`。
+- `<continuity>` 多「這段對話是什麼」（SNS 一律外人、家、心跳在家或頻道、子對話、內部頻道、無痕）；SNS 訊息在固定開頭之後多一行平台、私訊或公開、發言者名稱（中和過）與代號、附件數（ADR-0322 PR 3）。
 - 心跳：`security_level` 的 `safe`→Auto、`full`→YOLO、其他→Manual；`/retrigger` 固定 Auto。脈衝在 `dispatch_request` 前跑 ToolLayer，請求第一次帶工具（KF-4）。
-- `/debug/execute`：YOLO 下遇到底線 F1–F4、F7 指令也拒絕（`reason=human_only`）。
-- IDE：只有人類在 Touka 卡片核准時，`call_ide_tool` 才在 tools/call 的 `_meta` 放 `"touka.dev/human-approval"`（HMAC 標記，見 IDE_INTERFACE）。
+- `/debug/execute`：YOLO 下遇到底線 F1–F4、F7、F8 指令也拒絕（`reason=human_only`）。
+- IDE：只有人類在 Touka 卡片核准時，`call_ide_tool` 才在 tools/call 的 `_meta` 放 `"touka.dev/human-approval"`（HMAC 標記，見 IDE_INTERFACE）。卡上有任何一列被截斷（含 ADR-0345 的「其他欄位」那一列）時不放。
 - OpenAPI 已在沙盒內重生（模式 Literal、`auto_review`、審查員模型清單）。
+
+## 專案規則檢查（第 22 項 E3，ADR-0340，禁令 70）
+- 專案多一個「給審查員的規則」欄位（上限 8,000 字）。`GET /v1/ui/projects/{id}/reviewer-rules`（看得到專案就能讀）回 `{rules, can_edit, max_chars}`；`PUT` 同一路徑 body `{rules}` 存（只有人類的專案主人或人類管理員，其他 403 `AUTH_PERMISSION_DENIED`；專案不存在 404 `SESSION_NOT_FOUND`；超過上限 422；只有空白＝清掉；換行與 tab 以外的看不見的字元 422 `PROJECT_RULES_HIDDEN_CHARACTERS`）；`GET .../reviewer-rules/import` 讀專案根目錄的 `AGENTS.md`，拿掉看不見的字元後回 `{text, chars, too_long, hidden_removed}`、不存（權限同存；沒有檔案 404 `PROJECT_RULES_FILE_MISSING`、不是一般檔案或路上有連結 422 `PROJECT_RULES_FILE_UNREADABLE`、超過 256 KB 413 `PROJECT_RULES_FILE_TOO_LARGE`）。`POST /v1/ui/projects/save` 不碰這一欄；`/projects/list` 與專案總覽也會帶 `reviewer_rules`（看得到專案的人）。
+- Auto 審查員原本判 `allow`、而且這一輪的專案（ctx 優先，子代理也算）設了規則時，另外送一次只看規則、使用者原意與動作的檢查，回 `complies`／`violates`。違反轉人（原因碼 `project_rules`，審批卡的 `review_reason` 是「This may break the project's reviewer rules: …」）；檢查失敗 `project_rules_failed:<原因>`、讀不到規則或專案 `project_rules_unreadable`，一律轉人，從不放行、從不拒絕。沒設規則時原本的審查逐字不變。費用同樣記在被審的靈魂，provider 標籤 `auto_reviewer`。
+
+## 專案的授權清單（ADR-0357）
+
+- `GET /v1/ui/projects/{id}/review-grants` 回 `{grants: [{id, quote, scope_text, session_only, source_session_id, created_at}]}`，只有現在有效的、新的在前。`quote` 是伺服器存的完整原話，`scope_text` 是審查員的理解。
+- `DELETE /v1/ui/projects/{id}/review-grants/{grant_id}` 撤銷一筆；不存在、已撤銷、不屬於這個專案都是 404 `SESSION_NOT_FOUND`。本人驗證等級是撤銷類（不必驗證）。
+- 兩個都只給人類的專案主人或人類管理員，其他人（包括看得到專案的）403 `AUTH_PERMISSION_DENIED`。沒有新增、修改的端點：只有審查員能新增（見「三種模式」的 Auto）。
+- 還原標記還在時兩個都回 409 `SYSTEM_RESTORE_IN_PROGRESS`。
+- 換專案資料夾、刪專案、清除個人資料時在同一個交易撤銷；還原後清單是空的。
 
 ## 模型溝通層第 4a 段：插話佇列與端點（ADR-0249）
 
@@ -285,7 +542,7 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 - 模型名查表：靈魂的主要模型名一律經 `ModelManager.request_model_name` 轉成請求用的名字（靈魂聊天、群聊、子代理、心跳脈衝都一樣）。自訂連線（啟用或已知）先找寫法完全相同的，沒有才不分大小寫找，只有一個符合就送原名；兩個以上回 409 `MODEL_NAME_AMBIGUOUS`，聊天在串流開始前回，不派發。不是自訂連線的名字照舊轉小寫。
 - 自訂模型（L2）`POST /ui/custom_models/{id}` 建立新模型與 `POST /ui/custom_models/{id}/rename` 的新 ID：和靈魂 ID 不分大小寫相同（`@名稱`、`toukasoul` 前綴的寫法也算），或和其他自訂模型只差大小寫，回 409 `MODEL_ALREADY_EXISTS`（Windows 與 Linux 結果相同）；改名時排除被改名的自己（只改大小寫的自我改名不擋）；已經存在的資料不動。
 - 群聊：每位成員都有權之後，再檢查每位成員的主要模型；有一位沒設或名字模糊，整輪不派發，回串流內錯誤訊息（HTTP 200，和其他群聊錯誤相同）並點名該成員，伺服器記 warning（錯誤碼名稱與成員 ID）。
-- 心跳 `POST /v1/heartbeat/awaken`：沒有 `model_override` 而且靈魂沒有主要模型時回 409 `AGENT_BRAIN_NOT_SET`（1215），不啟動背景迴圈；探針請求照舊在這之前就回。背景迴圈每次脈衝前解析模型，拿不到（喚醒後主要模型被清掉、經 `/retrigger` 進來或名字模糊）就記 log、結束這次 run，不丟例外、不寫進對話。
+- 心跳 `POST /v1/heartbeat/awaken`：沒有 `model_override` 而且靈魂沒有主要模型時回 409 `AGENT_BRAIN_NOT_SET`（1215），不啟動背景迴圈；探針請求照舊在這之前就回。ADR-0323 起這些檢查（加上模型名稱解析、每日配額或花費上限 429 `AUTONOMY_LIMIT_REACHED`）在寫初始提示之前，跑不了就不寫，見 HEARTBEAT_INTERFACE。背景迴圈每次脈衝前解析模型，拿不到（喚醒後主要模型被清掉、經 `/retrigger` 進來或名字模糊）就記 log、結束這次 run，不丟例外、不寫進對話。
 - 用量：Gemini 的輸出 token＝`candidatesTokenCount`＋`thoughtsTokenCount`，OpenAI 形狀回應的 `completion_tokens` 也是；OpenAI 相容的快取讀先取 `prompt_tokens_details.cached_tokens`，沒有才用 DeepSeek 頂層的 `prompt_cache_hit_tokens`，兩者不相加。成本上限照這個數字判斷。
 - 研究工具：`source="google"` 沒有模型時回結構化 `validation_error`（`param=model`，禁令 59），工具 schema 與 handler 簽章不變。
 - OpenAPI：只有 `AnthropicThinking` 的兩個元件（`src__adapters__schemas__AnthropicThinking__1`／`__2`）合成一個 `AnthropicThinking`，`$ref` 跟著改；端點不變。重生腳本 `scripts/update_openapi.py` 先開沙盒再載入產品程式，合併函式在 `scripts/openapi_merge.py`。
@@ -307,8 +564,9 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 - 演化工具：`evolution_implement_and_verify` 不再是自帶審批，照一般工具過政策。Manual 有人在場時先送一張一般的 `tool_approval_request`（很長的參數可能只預覽前段），核准才建 venv、pip、驗證；無人在場時 executor 回 `permission_denied`（`reason=approval_required`）、什麼都不跑。`submit_for_deploy=True` 時部署前仍有 `skill_creation_approval_request` 卡（無人在場照舊 fail-closed）；Auto、YOLO 行為不變。自帶審批工具剩 `request_skill_install`、`request_mcp_creation`。
 - MCP stdio 伺服器的啟動環境＝`LAUNCH_ENV_ALLOWLIST`（`protocols/mcp/environment.py`）內的父環境變數＋條目自己的 `env`（解析哨兵）＋`TOOL_BASE_URL`；`PATH`、`HOME`、`SYSTEMROOT` 一類由 MCP SDK 照舊帶。不再繼承 Touka 與廠商金鑰，也不再拿到 `PYTHONPATH`、`HF_HOME`、`HTTP_PROXY`／`HTTPS_PROXY`、Windows 的 `HOME`；需要的值寫進 `POST /mcp/ui/config` 條目的 `env`。創建引擎試跑用同一個白名單＋spec 宣告的 `env`（不解析哨兵）。
 - 終端自我修復：`execute_command` 與 `get_command_result` 的結果帶非 0 `[EXIT_CODE: N]` 時，回給模型的工具結果後面附修復提示，串流送 `repair` 進度事件（`attempt`、`max_attempts`）；0 時重置次數。同一個 session 的同一個 `execution_id` 只計一次。只是提示文字，下一次執行照常過政策。
+- 指令輸出存成檔案（第 22 項 E2，ADR-0340）：`execute_command` 多一個選填 `save_output`（布林，預設 false），要不要核准照舊只看指令。設了時 Touka 把它收到的輸出（含逾時訊息與埠提示）存進個人空間的 `outputs/commands/<UTC 時間>-<執行編號>.txt`（時間是存檔時；子代理存進派它的靈魂的，檔名後面加 `-sub<代號>`），檔頭寫指令、結束碼或已停止、開始與結束時間；超過 5 MiB 保留開頭 1 MiB 與結尾 4 MiB。每個個人空間保留最新 50 個，只刪 Touka 的檔名。結果附位置、大小、檔案的 sha256 與存在誰的個人空間：JSON 結果是 `saved_output` 欄位 `{path, bytes, sha256, saved_in}`（`saved_in` 是 `own` 或 `dispatching_soul`；排在第一個鍵 `ok`／`error_class` 後面），文字結果是第一行 `Full output saved: <路徑> (<N> bytes, sha256 <hex>) in your personal drive`（子代理是 `in the personal drive of the soul that dispatched you`）；沒存時是 `{"not_saved": 原因}` 或 `Output not saved: 原因`（`save_output` 不是布林時也是）。前景、背景、等核准（核准後才算）、被停止都存，只存一次；背景與核准後的指令先定案結果再存，存檔途中 `stop_command` 回已完成、不改結果。`stop_command` 與 `get_command_result` 最多等 10 秒把位置附上。重置或刪除中、派它的不是靈魂、個人空間還不存在時不存；重置與刪除在清除前等自己的背景與核准後指令收尾（含存檔），再最多等 10 秒讓其他已在寫的存檔寫完。
 - 互審驗證指令的審批卡（`call_id` 為 `<request_review 的 call_id>:verify:<n>`）：Auto 審查員轉人時帶 `review_reason`，底線（`HUMAN_ONLY`）的指令帶 `human_only: true`，欄位和第 2c 段的終端卡相同。
-- Anthropic 形狀入口（`/v1/messages`）接非 Claude 模型時，呼叫端明確給的 `max_tokens` 會帶過去（Gemini 是 `generationConfig.maxOutputTokens`）；沒給時照舊不帶。仍不送取樣參數。內部呼叫端照舊：子代理不帶上限（Claude 用預設 8192），評分卡（`POST /v1/debug/scorecard/run`）的情境上限只給 Claude。L2 自訂模型設定的 `max_tokens` 在這個入口也會帶給非 Claude 的基礎模型（和 openai 協定一致）。
+- Anthropic 形狀入口（`/v1/messages`）接非 Claude 模型時，呼叫端明確給的 `max_tokens` 會帶過去（Gemini 是 `generationConfig.maxOutputTokens`）；沒給時照舊不帶。仍不送取樣參數。內部呼叫端照舊：子代理不帶上限（Claude 用預設 8192；2026-12-10 起照規則表預設，見「寫到輸出上限」），評分卡（`POST /v1/debug/scorecard/run`）的情境上限只給 Claude。L2 自訂模型設定的 `max_tokens` 在這個入口也會帶給非 Claude 的基礎模型（和 openai 協定一致）。
 - 設定：`ENABLE_SCHEDULER` 從 Settings 與 `ToukaProxy/.env.example` 刪除；舊 `.env` 還留著這個鍵時照常載入（`extra="ignore"`）。
 
 ## 記憶系統第二批段 6：系統快照與刪除靈魂（ADR-0262）
@@ -329,10 +587,12 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 
 ## 記憶系統第二批段 4：可信活動時間軸與時間感（ADR-0267）
 
-- **事件表**：`ui_sessions.db` 的 `continuity_events`（`init_db_async` 建，索引 `(agent_id, kind, occurred_at)`），讀寫只在 `utils/continuity_events_db.py`。只存 id、計數與固定列舉值；`trust` 寫死 `'system'`、寫入介面沒有這個參數；時間是 epoch 毫秒。14 種事件與 event_id 規則見 ADR-0267。沒有任何端點或工具能寫這張表。
+- **事件表**：`ui_sessions.db` 的 `continuity_events`（`init_db_async` 建，索引 `(agent_id, kind, occurred_at)`），讀寫只在 `utils/continuity_events_db.py`。只存 id、計數與固定列舉值；`trust` 寫死 `'system'`、寫入介面沒有這個參數；時間是 epoch 毫秒。事件種類與 event_id 規則見 ADR-0267（之後加的 `heartbeat_skipped` 見 ADR-0318，`group_turn`、`sns_turn` 見 ADR-0323）。沒有任何端點或工具能寫這張表。
 - **記錄器**：`services/continuity_events.ContinuityEventRecorder`，`main.py` 啟動時綁定主事件迴圈並登記給 Memory、關機時最先解除。呼叫同步、不阻塞；在主迴圈裡依呼叫順序用鎖逐筆寫，其他執行緒（含短命迴圈）排回主迴圈；寫失敗只記 warning、不重試，關機時排隊中的寫入可能丟。只記正式靈魂；無痕、子代理、派工不記。
 - **掛點**（都在事情做成之後）：SoulLayer 的 user_turn（人類送來、已保存、屬於這個靈魂、不是心跳）；心跳迴圈 in-flight 標記寫入後的開始與 `finally` 的結束（脈衝數、輪數、結束原因）；`mission_tools` 的 initialize、update_status（同一任務同一狀態不另記；看板全部完成另記）、finalize；記憶閘道用 `events_scope` 擋住無痕的記憶事件。跨看板（改 DispatchAgent 看板）記在動手的靈魂名下，metadata 帶 `board_owner`。
-- **`<continuity>` v1**：前景對話（SoulLayer）與心跳（`_execute_single_pulse`，工具層之後、只給靈魂、心跳模式）都附在送出的最後一則 user 尾端，不寫回對話樹。每行標來源：現在時間（伺服器時鐘）、這段對話上一輪（記憶體 → user_turn → 對話樹，對話樹時間標成可能來自使用者裝置；心跳不顯示這行）、上次人類訊息、上次自主執行（只算有結束紀錄的）、最近完成（7 天、最多 3 筆）、任務看板，以及只在有「沒有紀錄」時出現的可信紀錄起點。讀不到事件表時照實寫 unavailable，不丟例外。心跳的 nudge 前綴格式不變，時間和區塊同一個值。
+- **`<continuity>` v1**：前景對話（SoulLayer）與心跳（`_execute_single_pulse`，工具層之後、心跳模式）都附在送出的最後一則 user 尾端，不寫回對話樹。ADR-0323 起靈魂的心跳多一行沒帶聊天技能與專案；不是靈魂的心跳拿精簡版（現在時間、沒人在場、脈衝與叫醒那幾行），不讀活動紀錄、看板與家。每行標來源：現在時間（伺服器時鐘）、這段對話上一輪（記憶體 → user_turn → 對話樹，對話樹時間標成可能來自使用者裝置；心跳不顯示這行）、這段對話較早幾輪的時間（user_turn，最近 5 輪、舊到新、隔 1 小時以上標出間隔，長間隔掉出清單時補上最近一次；沒有紀錄或讀不到就不加，心跳與 SNS 觸發的請求不加；2026-11-24）、上次人類訊息、上次自主執行（只算有結束紀錄的）、最近完成（7 天、最多 3 筆，每筆標是目前清單、這段對話的另一張或另一段對話，讀不到看板時只標對話；2026-12-03，ADR-0343 §24。一般對話〔有對話、不是家（含讀不到家）、不是心跳、不是 SNS〕只列這段對話記下的、標籤寫 this conversation，家、心跳、沒有對話的請求列所有對話的；2026-12-04 §28，取代 §26 的背景提醒那一行）、任務看板（SNS 觸發的請求不放這兩行；無痕與 SNS 觸發的回合 ToolLayer 也不注入 `<mission_awareness>`；2026-11-24，ADR-0276、0086 修訂），以及只在有「沒有紀錄」時出現的可信紀錄起點（一般對話的最近完成空著不算，§28）。讀不到事件表時照實寫 unavailable，不丟例外。心跳的 nudge 前綴格式不變，時間和區塊同一個值。
+- `<continuity>`（ADR-0323 PR 3）：掛點多兩處——一般群聊成員說完（`group_turn`，主題是對話編號的雜湊、不存原字串）、SNS 回覆送到之後（`sns_turn`，SNS 群聊照分發器記下的名單、每位一輪一筆）。家裡（不是 SNS 觸發）多一行最近 24 小時在群聊、SNS 各說過幾次與最後一次（事件 `group_turn`、`sns_turn`，只記在哪、不記內容；都沒有不加）；子對話與心跳頻道多一行自己的編號，對得上前情裡「Report from conversation …」。子代理：不帶主代理的 `<mission_awareness>`；背景子代理正常關機時交回「已取消」；被拒答、被安全過濾擋下或提到沒呼叫的工具時，結果寫明（沒有文字時當結果，有文字時放 `system_notes`，`await_dispatch_result` 列成 `System note:`）；Manual（無痕一律 Manual）下派的可寫子代理跑完時，同一個附註多一句寫不了檔、跑不了指令的提醒（2026-12-08，開發者通道回報 #3）；`await_dispatch_result` 人按停止時一起收掉，被取消的不標讀過。端點與 schema 不變。
+- `<continuity>`（ADR-0319 PR 4，2026-11-18）：背景派出（回憑證）的子代理結束後，下一輪多一行「最近結束的子代理」：標籤（`safe_ref`）、結果種類（done／partial／failed／cancelled）、多久前結束、讀過沒有，並附上 `mission_tools(action="await_dispatch_result", callback_token=...)` 與憑證（讀過的也附，結果檔還在、可以重讀），`await_dispatch_result` 拿到結果後標成讀過。每段對話最多 5 筆、2 小時後清掉、只在記憶體；同步與一次派多個的，只列結果放不下、另存了全文的（`output_id`，另外最多 8 筆，ADR-0359）；無痕派出的不記；沒有對話（IDE）、SNS 觸發的請求不列。
 - `POST /v1/admin/agents/{id}/reset` 與 DebugAgent 重置：`stores` 多一列 `timeline`（屬「記憶」類別），清除時同一個交易寫這個靈魂的可信紀錄起點。
 - `DELETE /v1/souls/{soul_id}`：記憶檢查之後再查活動事件；還有事件時 409 `SOUL_MEMORY_NOT_RESET`，`detail` 帶 `activity_events`，什麼都不刪；讀不到時 503 `SOUL_MEMORY_CHECK_FAILED`。順序：步升 → DebugAgent 不可刪 → 路徑監獄 → 記憶檢查 → 活動紀錄檢查 → 清除。
 - `POST /v1/auth/export-my-data`：每個自有 agent 多 `agents/<id>/activity_timeline.json`；manifest `counts.activity_events`、`included` 加 `agent_activity_timeline`；讀不到時列在 `skipped`（`activity_timeline_unavailable`）。
@@ -345,7 +605,7 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 
   | 情況 | `error_class` | `reason` |
   |---|---|---|
-  | 完全找不到（不是 builtin／memory／plugin，解析出的 MCP 伺服器不在 registry、清單上也沒有任何一對用這台） | `resource_not_found` | （無） |
+  | 完全找不到（不是 builtin／memory，解析出的 MCP 伺服器不在 registry、清單上也沒有任何一對用這台） | `resource_not_found` | （無） |
   | 這一輪的清單不可用（缺失或型別不對；接線問題，伺服器記 error log） | `internal_error` | `advertised_tools_unavailable` |
   | 這一輪沒列出 | `permission_denied` | `not_advertised` |
   | 列出了，但這是使用者各自授權（`oauth_user`）的 MCP，而這次不是人在場、和靈魂的前景對話（心跳、SNS、群聊成員、子代理、派工等；ADR-0281 T1 的第二層防線，排在審查員與審批卡之前、不寫同意紀錄） | `permission_denied` | `user_scoped_mcp_unavailable` |
@@ -354,9 +614,9 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 - 舊名工具（`bash`、`vault_tools`、`project_tools`、`update_my_soul`、`sns_control` 與四個演化舊名）：它的後繼正式工具**全部**在這一輪清單上才放行，不看參數裡的 action（對應表 `tools/builtin/__init__.py` 的 `LEGACY_ADVERTISED_SUCCESSORS`）。舊名各自的角色權限照舊。
 - MCP：核對（伺服器, 裸工具名）這一對。`connect_mcp_server` 掛上的伺服器，下一輪對話才列出（背景執行是下一次脈衝），同一輪叫回 `not_advertised`。伺服器當下沒連上時同樣回 `not_advertised`，不會現場連線。
 - 使用者各自授權的 MCP（ADR-0281 T1）：只在人在場、和靈魂的前景對話時，ToolLayer 為 `oauth_user` 的伺服器帶身分列出（先做只讀的授權查詢，沒授權不連；第一次連線最多等 5 秒，逾時這一輪不列；連線還在跑或失敗後 60 秒內這一輪直接略過）；其他情況、`oauth_client_credentials` 與 enterprise 一律不列。還沒連線的共享 MCP 不列成工具，名字寫在每輪會變動的 `<mcp_unavailable>` 區塊。
-- 靈魂與自訂模型的工具清單（`enabled_tools`，ADR-0281 T2）：比對只用 `utils/soul_tool_selection.py`。內建與記憶工具比名稱；MCP 只認恰好一個斜線的 `伺服器/工具`，比（伺服器, 工具）這一對；舊長名 `伺服器__工具` 照舊比廣告名；舊短名、只寫伺服器名、含萬用字元、兩個以上斜線都不生效（舊短名只在靈魂自己的執行檢查，每個靈魂記一次警告）。外掛（plugin）照舊不列。`/v1/tools_stats` 的 MCP 條目附加 `server`、`tool` 欄位給畫面存檔用。
+- 靈魂與自訂模型的工具清單（`enabled_tools`，ADR-0281 T2）：比對只用 `utils/soul_tool_selection.py`。內建與記憶工具比名稱；MCP 只認恰好一個斜線的 `伺服器/工具`，比（伺服器, 工具）這一對；舊長名 `伺服器__工具` 照舊比廣告名；舊短名、只寫伺服器名、含萬用字元、兩個以上斜線都不生效（舊短名只在靈魂自己的執行檢查，每個靈魂記一次警告）。`/v1/tools_stats` 的 MCP 條目附加 `server`、`tool` 欄位給畫面存檔用。
 - 子代理：用自己組裝出的清單，不沿用父代理；`dispatch_subagent` 與 `dispatch_subagent_group` 從請求與清單都拿掉。
-- 成對的工具一起開：`execute_command` 的非同步流程會叫模型之後呼叫 `get_command_result` 取結果（`tools/terminal.py`）。工具清單勾了 `execute_command` 而且它真的列出時，`get_command_result`、`stop_command` 一起列出（ADR-0281 T2 的 `TOOL_COMPANIONS`）；它們照樣先經過政策與角色權限，舊名 `bash` 不帶。`/v1/tools_stats` 的 `tool_companions` 給畫面標示。
+- 成對的工具一起開：`execute_command` 的非同步流程會叫模型之後呼叫 `get_command_result` 取結果（`tools/terminal.py`）。工具清單勾了 `execute_command` 而且它真的列出時，`get_command_result`、`stop_command` 與 `cite_owner_message`（ADR-0357，還要符合它自己的列出條件）一起列出（ADR-0281 T2 的 `TOOL_COMPANIONS`）；它們照樣先經過政策與角色權限，舊名 `bash` 不帶。兩個派工工具同樣帶上 `read_subagent_output`（ADR-0359）。`/v1/tools_stats` 的 `tool_companions` 給畫面標示。
 - `/v1/debug/execute`：人按的執行，不核對清單（行為不變）。
 - 模型迴圈建立的執行器若沒開核對，`run_react_loop` 在送出上游之前以 `ToukaException(SYSTEM_ERROR)`（1000）中止，不執行任何工具。
 - 端點、請求／回應 schema 與 OpenAPI 不變；沒有新錯誤碼。
@@ -434,12 +694,12 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 
 ABI≥4 但 Fast Open 或 MPTCP 沒關時，上表前兩列改成 `none`（`net_tcp_fastopen`／`net_mptcp`），核准後是隔離降級（檔案照樣隔離、一般 TCP 仍擋封鎖埠，但擋不住這兩種連線）。
 
-- 設定：`TOUKA_SANDBOX_STATE_DIR`（compose 設成 named volume `touka-sandbox-state` 的掛載點）、`TOUKA_SANDBOX_KERNEL_DIR`（映像 `ENV`）、`TOUKA_EXECUTOR_DIR`（有值時預期是執行器層，見下一節）；`PROXY_PORT`、`HEARTBEAT_PORT`、`CHAT_PORT` 是字串，只用來算封鎖埠。
+- 設定：`TOUKA_SANDBOX_STATE_DIR`（compose 設成 named volume `touka-sandbox-state` 的掛載點）、`TOUKA_SANDBOX_KERNEL_DIR`（映像 `ENV`）、`TOUKA_EXECUTOR_DIR`（有值時預期是執行器層，見下一節）；`PROXY_PORT`、`HEARTBEAT_PORT`、`CHAT_PORT` 是字串，用來算封鎖埠（解析在 `utils/ports.py`）；`CHAT_PORT` 另外決定後端信任的網頁埠（ADR-0337）。
 
 ## 隔離第二批（iso-c2）第二段：執行器容器與隔離狀態（ADR-0272）
 
 - 範圍：預期是執行器（`TOUKA_EXECUTOR_DIR`，compose 設成 `/app/ipc/executor`）時，終端、互審驗證指令、演化改經本機 relay 交給 `touka-executor` 容器執行；呼叫方式、背景、停止、逾時不變（執行器端的上限是本機逾時＋30 秒、最多 900 秒）。控制通道是 ipc volume 裡的 unix socket（frame 格式的 SSOT 是 `sandbox_kernel/framing.py`），不是 HTTP 端點，也不在 OpenAPI 裡。
-- 層級 `executor` 要 READY 的版本、kernel 雜湊、伺服器程式雜湊、封鎖埠雜湊、roots、自測、ABI≥3 全部相符；ABI≥4 時網路設定也要安全、封鎖埠不能擋不全。ABI 3 的執行器仍判 `executor`、features 只有 `fs`。不在執行器範圍（綁了專案、代理人資料夾是 `custom/<id>/drive`）時那次判 `none`。
+- 層級 `executor` 要 READY 的版本、kernel 雜湊、伺服器程式雜湊、封鎖埠雜湊、roots、自測、ABI≥3 全部相符；ABI≥4 時網路設定也要安全、封鎖埠不能擋不全。ABI 3 的執行器仍判 `executor`、features 只有 `fs`。不在執行器範圍（綁了專用空間以外的專案、代理人資料夾是 `custom/<id>/drive`）時那次判 `none`；專用空間的專案見 ADR-0332。
 - 審批事件的 `isolation`：多一律帶的 `expected`（部署預期的層級），有值才帶 `net`（降級去處那一層的網路設定問題）、`block_ports_issue`（`block_ports_incomplete`／`block_ports_overflow`）、`local_issue`（讓降級只能 `direct` 的本機原因）；`fallback` 多 `executor`（核准後在執行器裡執行，features 不含 `tcp`），`isolation_ack` 照卡片送 `executor`。核准後的 runner 種類不能低於卡片、features 要包含卡片的。
 - 新原因碼（卡片、`GET /isolation`、工具錯誤；畫面文字，不在 `errors.json`）：
 
@@ -450,7 +710,7 @@ ABI≥4 但 Fast Open 或 MPTCP 沒關時，上表前兩列改成 `none`（`net_
 | `executor_roots_mismatch` | 執行器掛的資料夾和預期不同（compose 不一致） |
 | `executor_selftest_failed` | 執行器的自測沒有通過 |
 | `executor_restarted`、`executor_rejected` | relay 經狀態 fd 回報：執行器在這條指令前重啟過、START 被拒（monitor 照這個原因判 `none` 到下一次健康檢查） |
-| `agent_dir_not_in_executor`、`project_not_in_executor` | 這次不在執行器範圍：代理人資料夾不在執行器裡、對話綁了專案 |
+| `agent_dir_not_in_executor`、`project_not_in_executor` | 這次不在執行器範圍：代理人資料夾不在執行器裡、對話綁了專用空間以外的專案 |
 | `block_ports_incomplete` | `connections.json` 還沒讀成功或讀不到（任何一條連線的 `url` 是空字串也算：可能代表用預設端點，不知道要擋哪個埠；連線頁存檔從 2026-06-18 起拒收空網址，設定快照匯入不檢查）；修好後約半分鐘自動恢復 |
 | `block_ports_overflow` | 封鎖埠超過 1,024 個；只擋核心的埠，要重新啟動才恢復 |
 | `interpreter_untrusted` | 可信直譯器不合格（容器裡擁有者鏈不是 root 或可被別人寫）；降級只能 `direct` |
@@ -458,7 +718,7 @@ ABI≥4 但 Fast Open 或 MPTCP 沒關時，上表前兩列改成 `none`（`net_
   另外：`kernel_outdated` 也表示 READY 的 kernel 和原始碼不同；`landlock_abi_too_old` 也表示執行器的 ABI 小於 3；`probe_pending` 也表示第一次健康檢查還沒完成。
 - `GET /isolation`（也有 `/v1/isolation`，`require_authenticated`；沒登入 401）：走 `ensure_ready`，回 `IsolationStatusResponse`：`level`、`expected`、`reason`、`detail`、`features`、`local`（`status`、`abi`、`reason`、`net`）、`local_issue`、`executor`（只有 `abi`、`net`，沒有可用執行器時是 null）、`block_ports_issue`、`repairs`（自癒計數：`attempted`、`repaired`、`refused_outside`、`refused_protected`、`refused_not_owner`、`nothing_changed`、`throttled`、`retried`、`retry_failed`、`permission_relock`、`denied_burst`、`window_resets_at`；不是 Linux 時是 null）。不帶路徑、roots、權杖、digest、`boot_id`、金鑰與代理人 ID。
 - `GET /health`、`GET /system_health`（含 `/v1`）多 `system_notices`：`[{"code", "level"}]`，目前的代碼是 `autonomy_config_unreadable`、`auth_policies_unreadable`（都是 `warning`），文字由前端翻譯。`autonomy.json` 讀不到時 `status` 也是 `degraded`（沒有另外的欄位），`GET /v1/autonomy` 回的是暫代的最嚴值，這時 `POST /v1/autonomy` 照收到的整份寫檔並清掉 `autonomy_config_unreadable`（原檔被蓋掉；前端沒有擋存檔）；啟動時讀不到 `auth_policies.json`（`OSError`）時政策維持未載入、所有工具都拒絕，`permission_config_degraded_reason` 是 `auth_policies_unreadable`。
-- MCP 設定（`server_config.json`、`mcp_hub.json`）存在卻讀不到時，安裝、同步與建立回 `PERSISTENCE_ERROR`、不改檔；設定資料夾列不出來時啟動健檢中止。
+- 設定檔存在卻讀不出來時，讀取與存檔照 §1.6 的規則拒絕、不改檔（ADR-0361）；設定資料夾列不出來時啟動健檢中止。
 - 封鎖埠多了從 Settings 的上游 URL、`connections.json` 全部條目、路由快照與 MCP registry 推得的非公網主機埠（80、443、53 除外；非公網只看字串、不查 DNS：IP 不是公網位址，或主機名是 `localhost`、單段名稱、`*.localhost`、`*.internal`、`*.local`、`*.home.arpa`，像 `nas.lan` 這類區網網域名不算），行程存活期間只增不減；`ModelManager.route_endpoints()`（唯讀）與 `reload_connections()`（設定快照匯入、啟動補檔、系統還原後呼叫）讓新連線立刻進名單。匯入含連線的設定快照後自訂模型路由先關閉，要重新掃描或重啟才恢復（同連線頁存檔）。系統還原失敗時（`routers/system.py` 的 except 分支，服務不重啟）也呼叫 `reload_connections()`，`connections.json` 沒變也一樣關閉自訂模型路由，要重新掃描或重啟。
 - 終端：隔離內（層級不是 `none`）的指令失敗、輸出有 Permission denied／EACCES 又出現封鎖埠時，給模型的輸出多一行 `[isolation] Port <埠> is blocked inside the sandbox …; use a different port.`。
 - 設定：`TOUKA_EXECUTOR_DIR`；執行器的資源上限 `TOUKA_EXECUTOR_MEM_LIMIT`、`TOUKA_EXECUTOR_PIDS_LIMIT`、`TOUKA_EXECUTOR_CPUS` 只給 compose 用（`.env.example` 有註解，預設 2g／512／2）。
@@ -479,7 +739,7 @@ Dispatch 使用同一 Memory 保存入口，失敗先於 mission token 輪替與
 
 ## 對話保存／終態模型（可靠性 R2，來源候選）
 
-`src/models/session_persistence.py` 是純Pydantic SSOT；saved含representation／revision，skipped分incognito／no_text／generation_failed（基底與scope驗過後模型失敗、後端沒寫這一輪回覆；生成中工具改過對話時版本已不同），failed／unknown只回固定error_code。
+`src/models/session_persistence.py` 是純Pydantic SSOT；saved含representation／revision，skipped分incognito／no_text（沒有文字也沒有工具步驟；只用了工具的一輪後端照存，含 `steps`，ADR-0319 PR 2）／generation_failed（基底與scope驗過後模型失敗、後端沒寫這一輪回覆；生成中工具改過對話時版本已不同），failed／unknown只回固定error_code。
 同一生成helper登錄模型並拒絕重名差異；snapshot exists為必要boolean，present／absent內容互斥。
 正常GET保持原形並含revision／derived round_count；`?snapshot=true`回strict typed存在或缺席，讀錯不發token。
 POST必帶revision；existing DELETE需If-Match，strict absent仍200。SQLite同transaction read／compare／write，
@@ -488,6 +748,10 @@ revision涵蓋完整14欄readset、owner、absence、process epoch與generation�
 
 只有已授權明示 `ui_persistence` 使用 `_pump_ui_stream`／`_persist_ui_assistant_turn`。pipeline前同一snapshot
 綁owner＋client revision，dispatcher admission再驗user節點；原requester不隨soul執行身分切換。
+persistent 的 `ui_persistence` 有兩個選用欄位，說明這一輪那則怎麼來的（ADR-0357）：`typed: true`＝剛從輸入框送出；
+`edited_from: "<節點編號>"`＝改了哪一則之後重送。admission 在同一個交易裡核對（這則是請求者剛剛那次存檔新增的；被改的
+那則有他的紀錄而且文字沒變），成立才寫送出紀錄。兩個都沒帶、都帶、或核對不過都不算錯誤：這一輪照常開始，只是不當成
+請求者說的話，Auto 審查用平常的標準。`GET /v1/ui/projects/list` 與專案概覽不回專案世代的欄位（`scope_token`、`scope_root`）。
 UI envelope不送上游provider。無UI契約的已認證OpenAI／Anthropic及內部舊路徑不取得新保證。
 persistent 客戶端必須送這個對話完整的線性路徑：SoulLayer 據此在家對話本身不再插家對話（請求帶 persistent
 `ui_persistence` 且路由核准 `ui_authorized`，兩者都要）；子對話、SNS、IDE 與沒帶 `ui_persistence` 的請求照舊插入（2026-10-29）。
@@ -504,7 +768,7 @@ GET 回裸 list，輸出型別預設以正確呈現 sparse 舊排程；ETag 保�
 POST 為 upsert，mutation 必須 If-Match；bridge 先取得當前 revision／所有權，HB 在同一 transaction lock 內再驗，
 競態回409且無副作用。沒有重新啟用 Proxy scheduler。
 
-固定 `HEARTBEAT_EXTERNAL_URL` origin、拒絕 userinfo/query/fragment、無 redirect、單送且整體10秒。
+固定 `HEARTBEAT_EXTERNAL_URL` origin（路徑只收空的、`/`、`/trigger`，取主機與埠；compose 預設帶 `/trigger`，2026-11-20）、拒絕 userinfo/query/fragment、無 redirect、單送且整體10秒。
 空 shared secret 不送 HTTP；服務401/403轉上游失敗，mutation timeout回結果未知。
 只有新 schedules APIRoute 對 RequestValidationError 做安全轉碼，不回 input/content/ctx；其他路由契約不擴改。
 HB模型由純SSOT生成投影；出貨error example補齊舊選定registry的缺項，保留既有覆寫且不寫回。
@@ -519,12 +783,13 @@ RoleGrants／MCP grant→PaC→HITL→公開參數驗證→可信 context→同�
 
 ## 原生工具公開輸入與執行授權（ADR-0228）
 
-七個typed native入口共用Pydantic public-input模型生成schema及驗證；Memory定義留Memory，其餘在 `src/tools/contracts.py`。
+typed native入口（`PUBLIC_TOOL_CONTRACTS` 列的工具）共用Pydantic public-input模型生成schema及驗證；Memory定義留Memory，其餘在 `src/tools/contracts.py`。
+不廣告的舊名 `write_mcp_implementation` 照後繼工具 `evolution_implement_and_verify` 的共同欄位（`EvolutionImplementInput`，列在 `LEGACY_TOOL_CONTRACTS`）在同一處驗證：依賴必須是字串清單，不合回 `validation_error`、不執行；不產生 schema、不算 typed（ADR-0228 修訂）。
 ToolExecutor先依verified identity的RoleGrants核對實際native名稱（builtin優先，再Memory），無grant在PaC/HITL前拒絕；schema廣告或YOLO不能擴大角色權限。
 模型指定identity/session/project/runtime值先移除，再採可信Context；runtime SSOT仍為EXECUTION_CONTEXT_KWARG_NAMES。
 只selected public入口拒絕未知/錯型別/非法日期，build_tool_error不回傳Pydantic原input或秘密。外部MCP與內部GDPR橋接保持原路徑。
 evolution timeout_override/max_storage_mb僅收緊驗證sandbox上限且只clamp一次；create_skill author僅metadata；ide_open_diff session自動注入。
-edit_soul沿既有0-based/min50/protected delete；dispatch_subagent_group每批最多8，同時最多4。
+edit_soul沿既有0-based/min50/protected delete，五個動作共用檔名與內容檢查（ADR-0361 決定 10）；dispatch_subagent_group每批最多8，同時最多4。
 研究工具三欄位與handler/schema不變；R2通用native角色grant執法適用其原角色權限。詳見[ADR-0228](adr/0228-native-tool-public-input-contracts.md)。
 
 本文件定義了 ToukaProxy 對外暴露的端點、資料結構以及單一事實來源 (SSOT)。本文件旨在作為系統整合參考，不包含內部實作細節。
@@ -538,15 +803,16 @@ edit_soul沿既有0-based/min50/protected delete；dispatch_subagent_group每批
 ### 1. 雙軌認證機制 (Dual-Track Auth)
 - **人類使用者 (Human Auth)**：
     - **登入端點**: `/auth/login` (核發 Access & Refresh Token)。
+    - **先查來源 (ADR-0337)** ⭐：login、refresh、logout、logout/all（含 `/v1`）一開始就 `verify_origin`：帶了 Origin 而不是 Touka 網頁就 403，在次數限制與讀 cookie 之前；沒帶 Origin 的非瀏覽器呼叫照舊。
     - **憑證儲存**: Access Token 存於前端記憶體；Refresh Token 存於 `HttpOnly` Cookie。
     - **Cookie Secure 旗標 (H1/P15 fix)** ⭐：`SECURE_COOKIES` 預設值為 `True`（生產安全優先）；開發環境透過 `.env` 明確覆蓋 `SECURE_COOKIES=false`。
     - **登入速率限制 (H2 fix)** ⭐：`/auth/login` 採 IP 滑動視窗（預設 10 次/15 分），超限回 HTTP 429 `AUTH_RATE_LIMITED`；成功登入後計數歸零。
     - **註冊/刷新速率限制 (P6 fix)** ⭐：`/auth/register` 與 `/auth/refresh` 同樣採 IP 滑動視窗速率限制，防止暴力攻擊。
-    - **換發機制**: `/auth/refresh` 支援靜默刷新，前提是 `users.json` 中的 Refresh Token 尚未過期。
-    - **Token Rotation (H6 fix)** ⭐：每次 `/auth/refresh` 同時簽發新 access token + **新 refresh token**，舊 token 立即失效（限制竊取後的曝險窗口）。
-    - **jti Replay Detection (P13 fix)** ⭐：Refresh token 包含唯一 `jti` claim（UUID）；`users.json` 的 `refresh_token_jti` 欄位儲存當前合法 jti；重用舊 token 觸發 `AUTH_REFRESH_TOKEN_REUSE`（HTTP 401）並撤銷全部 session。
+    - **換發機制**: `/auth/refresh` 支援靜默刷新，前提是 `users.json` 中的 Refresh Token 尚未過期。沒有帶續期 cookie 回 401 `AUTH_INVALID_TOKEN`（2026-12-16 起；以前回 500 `SYSTEM_ERROR`）。
+    - **Token Rotation (H6 fix)** ⭐：每次 `/auth/refresh` 同時簽發新 access token + **新 refresh token**，舊 token 立即失效（限制竊取後的曝險窗口）。例外：同一處上一次換卡後 30 秒內，回的是這處目前那張（同一個 jti）（ADR-0334）。
+    - **jti Replay Detection (P13 fix)** ⭐：Refresh token 包含唯一 `jti` claim（UUID）與裝置的 `sid`；`users.json` 的 `refresh_sessions` 每個裝置各存一個合法 jti（最多 10 處，超過時最久沒用的那處要重新登入）；重用舊 token 觸發 `AUTH_REFRESH_TOKEN_REUSE`（HTTP 401）並撤銷全部裝置的 session。寬限內（30 秒，同一處多分頁）改發這處目前的卡。同一個瀏覽器重新登入（`/auth/login` 帶著原本的 refresh cookie）換掉它原本那筆。找不到 `sid`（被擠掉、已撤銷）只回 `AUTH_INVALID_TOKEN`。升級前沒有 `sid` 的卡第一次續期時轉換。回應格式不變：`refresh_token_exp` 是所有裝置裡最晚的（ADR-0334）。判定重用時另設水位，攻擊者手上的 access token 立刻失效（ADR-0334 修訂）。
     - **自助改密碼 (DA25)** ⭐：`POST /v1/auth/change-password`（`get_current_user`，僅能改自己）——驗當前密碼→設新密碼（`min_length=8`）→清 `is_temp_password`→撤銷 refresh token→刪 bootstrap 一次性密碼檔。補上臨時/一般密碼使用者原本缺失的自助改密通道。
-    - **帳號停權強制 (DA23)** ⭐：`User.is_active`（`status=="active"`，SSOT property）在四閘門強制——`authenticate_user`（登入→403）、`verify_token`（中央 Bearer 閘→token 失效）、`get_current_user`（拒絕）、`refresh_access_token`（不換發、不誤觸 replay 撤銷）。停權即時生效、解除即恢復。
+    - **帳號停權強制 (DA23)** ⭐：`User.is_active`（`status=="active"`，SSOT property）在四閘門強制——`authenticate_user`（登入→403）、`verify_token`（中央 Bearer 閘→token 失效）、`get_current_user`（拒絕）、`refresh_access_token`（不換發、不誤觸 replay 撤銷）。停權即時生效；停權與解除停權都撤銷這個帳號全部登入並設水位，解除後要重新登入，之前的卡與 access token 不會復活（ADR-0334 修訂）。
 - **代理人身分 (Agent Identity)**：
     - **身分物件**: 認證後生成 `AgentIdentity`，包含 `owner_user_id` 與技能清單。
     - **路由攔截**: 針對受保護路由，系統強制檢查請求者是否為該 Agent 的合法擁有者。
@@ -554,20 +820,23 @@ edit_soul沿既有0-based/min50/protected delete；dispatch_subagent_group每批
 - **優雅降級 (Local Dynamic Handshake)** ⭐: 僅限**完全未附 Authorization** 的 `is_private`／`is_loopback` 來源請求，系統自動在回應標頭 `X-New-Auth-Token` 發放新 Token。**帶失效 token（過期/簽章不符）一律 401**（不分本地/外部、不降級、不發卡），客戶端應走 `/auth/refresh` 續期；前端已登入時亦不採納 `X-New-Auth-Token`（ADR-0131／禁令 60，杜絕 DebugAgent 降級卡挾持）。發出的卡帶首裝卡記號，系統認領後驗卡一律 401（ADR-0304）。
 - **Query Token 降級驗證 (H3 fix)** ⭐: 針對無法手動注入 `Authorization` Header 的客戶端（例如瀏覽器原生 `EventSource` 的 SSE 串流連線），後端認證核心中介 `get_optional_identity` 支援從 URL Query 參數 `token` 中提取 JWT Token 並執行合法性與效期驗證。
 - **會話終止 (Logout)**:
-    - **端點**: `POST /v1/auth/logout`
-    - **行為**: 伺服器會發送 `Set-Cookie` 標頭撤銷 `refresh_token`。
+    - **端點**: `POST /v1/auth/logout`（只登出這一處）、`POST /v1/auth/logout/all`（登出所有地方；ADR-0336）。兩個都先查來源，只收 Touka 自己的網頁或沒帶 Origin 的呼叫（ADR-0337）
+    - **行為**: 伺服器會發送 `Set-Cookie` 標頭撤銷 `refresh_token`。`/auth/logout` 只拿掉這張卡那一處的 session（升級前還沒轉換的舊卡就清舊欄位），不設水位；那一處的 access token 帶 `sid`，跟著立刻失效。`/auth/logout/all` 撤銷這個帳號全部登入並設水位。兩個都憑 refresh cookie、只認帳號裡現存那一處的卡（過得了水位、`sid` 還在，或對得上的升級前舊卡）；作廢的舊卡什麼都不做。回應 `LogoutResult`：`{"message": "Logged out", "revoked": true|false}`，處理完成時不論有沒有撤銷都清 cookie；讀寫 `users.json` 失敗時回錯誤、cookie 不清（ADR-0334 修訂）。access token 帶 `sid` 時，`sid` 已不在 `refresh_sessions` 就當作失效（401）；沒有 `sid` 的照舊只看水位（ADR-0336）。
     - **SSOT**: Cookie 必須設為 `path="/"`, 前端請求必須帶入 `credentials: 'include'`。
 
 ### 1.5 終端機審核 API 安全 (Terminal Approval Security) ⭐
-- **端點**: `POST /terminal/approve/{exec_id}` / `POST /terminal/reject/{exec_id}`
-- **C8 fix**：必須帶有效 JWT；只接受 `Owner`、`Debugger`、`admin` 角色。
-- **M1 fix**：必須通過 `verify_origin()` — 跨域請求（`Origin` 不在 `{localhost:3000/3001, UI_DEFAULT_URL}` 內）一律回 403。
+- **端點**: `POST /terminal/approve/{exec_id}` / `POST /terminal/reject/{exec_id}`；`GET /terminal/stream`、`GET /terminal/history`
+- **C8 fix（2026-11-24 收緊，外部審查第 12 項）**：四個端點都掛 `Depends(require_admin_human)`，只收人類管理員本人；admin 代打、靈魂權杖、Debugger、首次安裝前的本機開發卡一律 403 `AUTH_ADMIN_REQUIRED`。身分在查 `exec_id` 之前驗，沒權限的人對不存在的編號也是 403。
+- **M1 fix（2026-11-24 收緊）**：核准與拒絕改用 `require_trusted_origin()` — 一定要帶 `Origin`，而且是 Touka 自己的網頁，否則 403。信任的來源 2026-11-30 起是 ADR-0337 的名單（`utils/ui_origin.py`：本機或私網、開在 `CHAT_PORT`（沒設就是 3001），加上明確設定的 `UI_DEFAULT_URL` 與 `ALLOWED_ORIGINS`；不再信任 3000 埠），和 CORS 共用。
 - **M2/N5 fix**：`pending_approvals` 佇列上限 `MAX_PENDING_APPROVALS = 50`；所有佇列修改在 `_approval_lock`（asyncio.Lock）內執行。
 
 ### 1.6 MCP 配置端點安全 (M4/N3 fix) ⭐
 - **端點**: `GET/POST /mcp/ui/config`
-- **行為**：讀取磁碟上的 `server_config.json` 後**必須**經過 `MCPConfigResponse.model_validate()` 驗證。
-- **`MCPServerItem.command`** 加 `@field_validator` 拒絕 shell metachar (`; | & ` $ < > ( ) \n \r`)；惡意設定回傳空 `mcpServers: {}` 並記錄 WARNING。
+- **行為**：磁碟上的每一台都**必須**經過 `MCPServerItem.model_validate()` 驗證才回傳。
+- **`MCPServerItem.command`** 加 `@field_validator` 拒絕 shell metachar (`; | & ` $ < > ( ) \n \r`)；過不了的那台不回內容，只列在 `invalid_servers`（`name`、`where`、`kind`），其他台照常回。
+- **看不懂的條目（ADR-0361）**：POST 一律照原樣保留，`remove_invalid` 點名的才刪，`mcpServers` 裡同名的算修好；磁碟上要帶過去的欄位（工具限制、隔離、授權）自己寫錯時回 409，`where` 說是哪一個，不存檔。舊客戶端不送 `remove_invalid` 也會保留。
+- **設定檔讀不出來（ADR-0361；連線、機器人、群聊白名單、MCP 設定頁與 Hub 的安裝、創建、同步共用）**：內容讀不懂回 409 `CONFIG_UNREADABLE`（1313），`detail.file` 是檔名、`detail.where` 是位置；暫時讀不到回 `PERSISTENCE_ERROR`。都不改檔，也不帶檔案內容。
+- **靈魂的設定檔讀不出來（ADR-0361 決定 11）**：`GET /v1/souls` 那一筆 `config` 是 `{}`，`config_problem` 是 `broken`（內容壞了）或 `locked`（暫時打不開），正常是 `null`；`POST /v1/souls/{soul_id}` 內容壞掉時照送來的重建（壞檔留在 `.bak`、舊對話不失效），暫時打不開回 `PERSISTENCE_ERROR`、不寫。
 - **MCP 2026 合約（ADR-0198～0200／0221）**：現行 modern-only 的 runtime `ProtocolServerConfig` 與 wire `MCPServerItem` 只接受 `protocol_mode="2026-07-28"`；保留 `auth_mode`、`auth_profile_id`、`capability_policy`，移除 `sse_compat_enabled`。必須真送 `server/discover`，完整驗證 version／capabilities 後才 adopt；包含 `-32601 Method Not Found` 在內的 discovery 或 validation error 全部 fail-loud，不重連 legacy。
 - **舊 UI 防覆寫**：POST 只寫 client 明示欄位；舊版 UI 省略上述遷移欄位時，必須從磁碟既有條目 carry over，不得以 schema 預設把 OAuth／protocol policy 洗回預設值。帶 headers 的舊 remote runtime 條目保守推導 `auth_mode=static_headers`。
 - **`POST /mcp/hub/install` (N3 fix)**：必須帶有效 JWT；只接受 `Owner`、`admin` 角色安裝 MCP server。
@@ -735,7 +1004,8 @@ edit_soul沿既有0-based/min50/protected delete；dispatch_subagent_group每批
   - `X-Frame-Options: DENY`
   - `Referrer-Policy: strict-origin-when-cross-origin`
 - **RequestSizeLimitMiddleware**（`ToukaProxy/src/middleware/request_size_limit.py`）：讀取 `Content-Length`，超過 `MAX_REQUEST_BODY_BYTES`（預設 10MB，由 `config.py` 定義）回 HTTP 413 `REQUEST_TOO_LARGE`。
-- **CORS 來源正則放行（2026-07-02，E#17 security，ADR-0118）** ⭐：`main.py` 的 CORS 現以 `allow_origin_regex` 放行 `localhost` / `127.0.0.1` / `[::1]` / 私網 LAN（`10/8`、`172.16-31`、`192.168/16`）任意埠 ＋ `vscode-webview://.*`，同時保留 `allow_origins` 給 `ALLOWED_ORIGINS` 中的公開網域。修正：先前經 `127.0.0.1:PORT` 或 LAN IP（手機／第二裝置）開啟 UI 時所有 API 呼叫被 CORS 阻擋的問題。
+- **CORS 來源正則放行（2026-07-02，E#17 security，ADR-0118）** ⭐（已由下一條 ADR-0337 收窄）：`main.py` 的 CORS 當時以 `allow_origin_regex` 放行 `localhost` / `127.0.0.1` / `[::1]` / 私網 LAN（`10/8`、`172.16-31`、`192.168/16`）任意埠 ＋ `vscode-webview://.*`，同時保留 `allow_origins` 給 `ALLOWED_ORIGINS` 中的公開網域。修正：先前經 `127.0.0.1:PORT` 或 LAN IP（手機／第二裝置）開啟 UI 時所有 API 呼叫被 CORS 阻擋的問題。
+- **只信任 Touka 自己的網頁（2026-11-30，ADR-0337）** ⭐：上一條的「任意埠」讓同一台電腦其他埠的網頁能帶 cookie 續期、讀到登入卡，已收窄。CORS 改用 `middleware/ui_origin_cors.py` 的 `UiOriginCORSMiddleware`，判斷全交給 `utils/ui_origin.py` 的 `is_ui_origin`（和 `csrf_guard` 同一份名單）：本機（`localhost`、`127.0.0.1`、`[::1]`）或私網 IP，而且埠是 `CHAT_PORT`（沒設就是 3001）；加上明確設定的 `UI_DEFAULT_URL` 與 `ALLOWED_ORIGINS` 列的網址。其他一律不放行，包括 3000 埠、`vscode-webview://`、`null`。寫壞的 `CHAT_PORT`、`ALLOWED_ORIGINS` 條目啟動時記一次怎麼修。`login`、`refresh`、`logout`、`logout/all`（含 `/v1`）一開始就 `verify_origin`：其他埠來的 403，不換卡、不用掉續期次數、不登出；沒帶 Origin 的非瀏覽器呼叫照舊。把網頁開在 3001 以外要設 `CHAT_PORT`；網頁與後端同網址的反向代理要把網址寫進 `ALLOWED_ORIGINS`。
 
 ### 1.10 觀測端點認證 (P22 fix) ⭐
 - `/logs`、`/logs/recent`、`/logs/proxy`、`/memory`、`/memory/list`、`/memory/health`、`/tools`、`/tools_stats`、`/system_logs` 均需帶有效 `Depends(get_verified_identity)`。
@@ -745,6 +1015,8 @@ edit_soul沿既有0-based/min50/protected delete；dispatch_subagent_group每批
 - **`GET /v1/stats` 折入 `interrupted_runs`**：ToukaProxy 啟動時 `autonomy_service.scan_and_clear_interrupted()` 掃描各 agent `autonomy_log.json` 殘留的 `heartbeat_in_flight` 標記（上次當機/被關時未跑完的背景脈衝），供前端「⚠️ 上次有 N 個未完成的背景任務」通知（沿用 `daily_quota`/`background_activity` 的 fold 技巧，免改 openapi/api.ts）。
 - **`GET /v1/stats` 依身分過濾（2026-10-28）**：`background_activity`、`interrupted_runs` 只列 `authorization_gateway.can_access_session` 放行的靈魂：admin（含代打）與 Debugger 看全部，人類看自己擁有的，代理只看自己，沒有 `agent` 的紀錄只給 admin 與 Debugger。`usage_history`／`total_usage` 只給 admin（`is_admin_authority`），其他人是 `[]`／`0`；`dispatch_supervisor.pid` 對 admin 以外是 `null`。鍵與型別不變。一般人類每遇到一個不同的靈魂會讀一次使用者資料（`users.json`）判斷擁有權；檔案存在但讀壞時這次 `/stats` 整個回 `PERSISTENCE_ERROR`（拒絕而不放寬）；檔案不存在時當成不擁有任何靈魂。`token_usage` 也用同一個判斷過濾（2026-10-29），看不到的靈魂不讀檔、不出現在鍵裡：Owner 代理只看自己，人類 admin 與 Debugger 看全部；其他身分（一般使用者、admin 代打、其他代理角色）仍是 `{}`（`list_all_agent_stats` 本來就不給）。
 - **`GET /v1/stats` 折入 `failed_handovers`（ADR-0307）**：換家交接累計失敗三次的紀錄（`agent`、`old_session`、`new_session`、`failures`、`updated_at`），依身分過濾同上；讀不到時是空清單。舊家在這段期間照舊唯讀，失敗的紀錄每次啟動後第一次觸發或滿 24 小時自動再試。
+- **`GET /v1/stats/approvals`（ADR-0355）**：核准卡統計，只給人類管理員（`require_admin_human`；代打、靈魂與一般使用者 403），根路徑同。`days` 1～30（預設 7）。回 `ApprovalStatsResponse`：卡數、各分類 `[{code, count}]`（結局、為什麼跳卡、哪一種卡、審查員轉人的碼）、最常跳卡的工具（最多 20 個）、審查次數與問了模型的次數、審查的碼與判決、授權清單的變動（`grants_by_code`：`grant_created`、`grant_revoked`、`grant_exists`、`grant_rejected`，ADR-0357）、台北日期分天、略過的列數、`oldest_epoch`（最舊那個檔第一列有效資料）與不算在內的審批面。不帶對話、使用者或任何自由文字。資料在 `stats/approval_cards.csv`（滿 2 MiB 換成 `.1`，只留一代），讀取只讀每個檔尾端 2 MiB；讀不到或 10 秒讀不完回 503 `APPROVAL_STATS_UNAVAILABLE`。卡片事件 `tool_approval_request` 另帶選用的 `review_code`（審查員分類碼，只給前端）。
+- **`GET /v1/stats` 折入 `subagents`（ADR-0342）**：子代理身分 → 派出時寫在它統計資料夾的 `subagent.json`（`parent_agent_id`、`label`、`goal`、`started_at` 毫秒、`incognito`；無痕的 `label`、`goal` 是 null），範圍和 `token_usage` 相同，只看 `__subagent_` 開頭的資料夾；沒有這份或讀不懂的不列（畫面寫「舊紀錄」）。
 - **`POST /v1/heartbeat/retrigger`**：人類擁有者一鍵重跑中斷會話（強制 `Auto`、只給 admin 或人類擁有者、會話須屬於該靈魂、`can_awaken` 能力守衛、`pulse` 夾 1..5），詳見 [HEARTBEAT_INTERFACE.md](HEARTBEAT_INTERFACE.md)。
 - **系統降級可見化**：記憶系統未載入（degraded）由 `GET /v1/memory` 的 `system_degraded`/`degraded_reason` 暴露；前端 `SystemStatusContext` 解析後於側欄常駐 `DegradedBanner`（`role="alert"`）。
 - **記憶提示（ADR-0253；結構提示 ADR-0256）**：`GET /v1/memory` 另回 `memory_notices`（list），每一項是 `{"code", "level", 選填欄位…}`，只放代碼；`level` 是 `info` 或 `warning`。代碼與等級的正本是 `routers/observability.py` 的 `MEMORY_NOTICE_*` 常數：舊記憶檔提示由 lifespan 的 `collect_memory_notices()` 算一次；記憶庫結構提示（5 個 `warning` 代碼）由 `memory_schema_notices()` 每次請求即時算，狀態讀自 `FactualStore.existing_shared()`。這是只給畫面看的提示，不是降級：不改 `system_degraded`、不進 prompt。既有三個欄位不變；端點沒有 `response_model`，openapi 不變，前端型別（`MemoryNotice`）自己宣告。前端：`MemoryNoticeBar` 放在右側欄降級橫幅下方（`info` 是 `role="status"`、`warning` 是 `role="alert"` 且和降級橫幅同色），有 `warning` 時左側身分列另加警告標記（`lib/memoryNotices.ts` 的 `hasMemoryWarning`）。
@@ -757,7 +1029,8 @@ edit_soul沿既有0-based/min50/protected delete；dispatch_subagent_group每批
 - **`GET /v1/ui/sessions/{id}/stream?starting_after=N`**：SSE 重播＋跟流（游標續傳）；`_require_authenticated` ＋ `_can_access_session`（DA3 同款 IDOR 述詞，持久 session 不存在 fail-closed 拒絕，無痕以已驗 requester memory owner 判定且DB0）；無緩衝回 `STREAM_NOT_FOUND`(1212)。
 - **`GET /v1/ui/sessions/{id}/stream/state`**：回同 stream 的 started／terminal及status，供已完成TTL接回；persistent須fresh DB owner／存在，無痕只驗memory owner。stop帶stream fence，受控delete只退休捕捉的舊entry。
 - **`GET /v1/ui/streams/active`**：呼叫者可存取的進行中串流清單（逐條 ownership 過濾），前端重整後據此接回。
-- **`GET /v1/ui/activity?since=<毫秒>`（ADR-0300）**：側欄的工作狀態，只看記憶體、不碰對話資料庫。`streams` 只回呼叫者自己開的串流（管理員也一樣；無痕、舊路徑沒有 `started` 的不回）；`background`（`session_id`、`kind`、`current`、`total`）與 `finished`（`since` 之後結束的心跳，`session_id`、`finished_at`）依靈魂可見範圍過濾，和 `/v1/stats` 共用 `utils/activity_visibility.py`；`cursor` 是下一個 `since`，別人的心跳結束時回應逐字不變。沒帶 `since` 時回目前時間、`finished` 為空。不帶標題、內容與靈魂名。
+- **`GET /v1/ui/activity?since=<毫秒>`（ADR-0300）**：側欄的工作狀態，只看記憶體、不碰對話資料庫。`streams` 只回呼叫者自己開的串流（管理員也一樣；無痕、舊路徑沒有 `started` 的不回）；`background`（`session_id`、`kind`、`current`、`total`）與 `finished`（`since` 之後結束的心跳，`session_id`、`finished_at`）依靈魂可見範圍過濾，和 `/v1/stats` 共用 `utils/activity_visibility.py`；`cursor` 是下一個 `since`，別人的心跳結束時回應逐字不變。沒帶 `since` 時回目前時間、`finished` 為空。不帶標題、內容與靈魂名。例外是 `subagents`（ADR-0342）：看得到派它的靈魂、在某段對話裡還在跑的子代理，每列 `call_id`（派工那一步的工具編號，群組是 `<編號>#<序號>`）、`session_id`、`label`（前 80 字）、`goal_preview`（目標前 80 字，無痕對話是 null）、`started_at`（毫秒）；無痕對話的子代理只回給送出那一輪的人（同 `streams` 的判斷，其他主人與管理員都不回）；不回派它的靈魂與讀結果的憑證，沒有對話的（IDE）不列。
+- **`GET /v1/ui/sessions/{session_id}/subagent-run?call_id=…`、`…/subagent-run/output?call_id=…`（ADR-0359）**：子代理做了什麼，只讀。`call_id` 是派工那一步的工具編號（群組是 `<編號>#<序號>`，1～256 字，不對回 422）。前一個回 `state`（`running`／`finished`／`none`）、`label`、`outcome`（`done`／`partial`／`failed`／`cancelled`）、`started_at`、`finished_at`（毫秒）、`steps`（和回覆節點的步驟同形狀）、`steps_dropped`、`notices`、`output_chars`；後一個回 `state`、`text`、`total_chars`、`cut`（太長，中間沒有保存）。金鑰遮過。看得到派它的靈魂才回；無痕的只給送出那一輪的人；看不到、過期（7 天；無痕 2 小時）、沒有對話的（IDE）都是 `state: "none"`，其他欄位空著。回應帶 `Cache-Control: no-store`。
 - **`POST /v1/ui/sessions/{id}/stop` 擴充**：原 rhythm interrupt ＋ process kill 之外，加 `stream_buffer_service.cancel`（producer 連坐取消＋訂閱者喚醒）。
 - **保留策略**：完成後緩衝保留 `STREAM_BUFFER_TTL_SECONDS=600`；`STREAM_BUFFER_MAX_CHUNKS=50000` 記憶體保險；`STREAM_ACTIVE_MAX_SECONDS=3600` 孤兒保險。server 重啟＝進行中生成與緩衝俱滅（in-memory，誠實限制）。
 
@@ -855,9 +1128,14 @@ edit_soul沿既有0-based/min50/protected delete；dispatch_subagent_group每批
 ### 1. 工具執行安全與三種模式 (HITL & Auth Modes) ⭐
 所有具備執行能力的工具調用都會觸發二次攔截與 ABAC 策略判定：
 1. **策略決策與參數透傳**：執行器構造 `PolicyContext`（包含 `AgentIdentity` 與這次執行的 `auth_level`：對話讀 session row，子代理沿用父代理，心跳用排程設定的模式；不採請求參數）。
-2. **三種模式（ADR-0246）**：唯讀類工具三種模式都 `ALLOW`；黑名單恆 `DENY`；底線 F1–F4、F7 三種模式都是 `HUMAN_ONLY`。
-    - **Manual**: 其餘工具與指令都要使用者確認（`CONFIRM`）。
-    - **Auto**: safe 類 `ALLOW`；終端與 dangerous 工具 `REVIEW`（交審查員）；F5、F6 與動態 shell 寫法 `HUMAN_ONLY`。
+2. **三種模式（ADR-0246）**：唯讀類工具三種模式都 `ALLOW`；黑名單恆 `DENY`；底線 F1–F4、F7、F8 三種模式都是 `HUMAN_ONLY`。
+    - **Manual**: 其餘工具與指令都要使用者確認（`CONFIRM`）；例外：有人在場的聊天那一輪、改這段對話自己任務清單的 `update_status`、`add_tasks`（沒帶考卷）、`edit_task`、`remove_task` 直接放行（`reason=manual_own_task_list`，ADR-0354）。
+    - **Auto**: safe 類 `ALLOW`；終端與 dangerous 工具 `REVIEW`（交審查員）；F5、F6 與動態 shell 寫法 `HUMAN_ONLY`。輪到審查時這一輪已按停止或已結束：不問審查員、不跳卡，工具結果 `reason=stopped_by_user`（ADR-0354）。
+      - 審查標準有兩種（ADR-0356）：平常是「使用者的話涵蓋這個動作才放行」；有人在場、在自己的對話裡從網頁開始的那一輪在專用空間的專案裡跑指令、`git_write` 或以主代理的模型派子代理時，改成預設放行、有風險才轉人，審查員看得到人的訊息最多 20 則（合計 8,000 字；取自開始這一輪時伺服器存下的對話，不看請求的 `messages`）與專案位置。條件見 `services/attended_review.py`，缺一個就照平常的；其中一條是這一輪那則要有請求者自己的送出紀錄，而且說那句話之後這段對話的專案與它的資料夾都沒換、沒有還原還沒收尾（ADR-0357）。
+      - 授權清單（ADR-0357 PR-B2a）：新標準下請求者是專案主人時，審查員另外看得到這個專案的授權清單，動作同時落在一筆的原話與範圍裡就算明確要求過；審查員也能記下一筆（最後放行才記）或取消一筆。記下與取消不改判決，寫不進去也照判決走。這段對話記下過的授權有收回的，之後用平常標準審時系統提示最後多一段說明（`WITHDRAWN_NOTE`；子代理看派它的對話）。每次變動送 `turn_notice`（`review_grant_created`、`review_grant_revoked`，`params` 是 `project_id`、`grant_id`、`scope`、`quote` 前 300 字、`quote_cut`）。
+      - 內建工具 `cite_owner_message(quote)`（ADR-0357 PR-B2b，唯讀類、不送審）：代理人抄使用者較早那則訊息的一段（8～200 字），伺服器在這一輪那則往上的線上找剛好一則本人親口說的、還能當依據的話，放進這一輪；那之後的話有一則看不到、沒有送出紀錄或被動過（拿掉、改字、對調、在別的分支、夾了別人的話），或他說過不在對話裡的話（編輯器擴充、直接呼叫端點、插話、回答提問、拒絕核准卡或看著工具的核准卡按停止，漏記的情況見 ADR）就不算；之後送審的動作審查員看得到完整原文（`<cited_owner_messages>`）。一輪最多 3 則、試 10 次。失敗的 `reason`：`unavailable`、`not_found`、`ambiguous`、`full`、`too_many_attempts`。只在 Auto、有人在場、對話掛著專案時列出，是 `execute_command` 的配套；子代理一律拒絕。
+      - 人在那一輪又開口（插話、回答 `ask_user`、同一段對話送新訊息、拒絕或關掉核准卡）就回到平常的標準；審查期間才開口的，放行改成跳卡，`review_code=interjected`。審查期間專案或它的資料夾換了也一樣，`review_code=scope_changed`。
+      - 已存檔的 user 節點帶 `origin: "touch"`（點成品框送出的）時，那一輪用平常的標準；其他值或沒有這個欄位都當打字送出。
     - **YOLO**: 黑名單與底線以外 `ALLOW`。
 3. **模式授權 (Auth Mode Authority)**：只有 `admin` 或該靈魂的擁有者能把對話存成 Auto／YOLO，在對話存檔時判定，其他人存成 `Manual`。
 4. **傳遞保證**：`ToolExecutor` 確保 `auth_level` 能完整滲透至底層工具（如 `bash`）以進行內核安全校驗。
@@ -871,7 +1149,7 @@ edit_soul沿既有0-based/min50/protected delete；dispatch_subagent_group每批
 - **`DispatchAgent` 中介角色**：系統註冊了虛擬中介 `DispatchAgent`（Role: `Base`），用以作為內部/外部任務看板的數據中樞。
 - **能力特權驗證 (`can_supervise_dispatch`)**：
   - 當 AgentIdentity 具有 `"can_supervise_dispatch"` 能力（於 `identity_map.json` 中靜態配置）時，呼叫 `mission_tools` (或調用 `MissionManager`) 存取目標 `target_agent_id="DispatchAgent"`，後端會將當前的身分上下文合法代理為 `DispatchAgent` 的 AgentIdentity。
-  - 這允許 Supervisor 角色（如 `DebugAgent`、`Alice`）安全地繞過「物理路徑監獄」限制，初始化並讀寫 `personal/DispatchAgent/missions/current_mission.json`。
+  - 這允許 Supervisor 角色（如 `DebugAgent`、`Alice`）安全地繞過「物理路徑監獄」限制，初始化並讀寫 `DispatchAgent` 的看板（`<data>/missions/<雜湊>.json`，ADR-0325；以前在 `personal/DispatchAgent/missions/current_mission.json`）。
   - 未經該授權能力的身分嘗試讀寫 `DispatchAgent` 看板將直接被拒絕。
 - **任務看板狀態轉換 FSM 規則**：子任務狀態更新強制遵循有限狀態機 (FSM) 轉換矩陣（如必須經過 `DOING` 才能到 `DONE`；`DONE` 狀態為終端狀態無法再次修改）。
 - **FAILED 特權重置限制**：一旦子任務狀態進入 `FAILED`，只有具有 `can_supervise_dispatch` 特權標籤或角色為 `Owner`/`Debugger`/`admin` 的 Touka Agent 才可將其重置為 `TODO`，外部 AI coding agent 無法自行重置。
@@ -964,6 +1242,7 @@ Touka 原生創建引擎將 **MCP 與 Skill 收斂為同一條創建流水線**�
 - **自癒能力**: 支援 `.env` 自動發現與缺失配置自動復原。
 - **環境感知互斥載入 (ADR-0052)** ⭐：系統支援整合與解耦分開運行。當以大一統整合模式執行時，系統強制載入並統一讀取根目錄 `.env`；當分開獨立運行某個子專案時，強制載入並讀取子專案目錄下的 `.env`，不得混載或相互覆蓋。
 - **`.env` 寫入路徑 SSOT 與 `TOUKA_ENV_FILE` 覆寫（2026-07-02，ADR-0118，延伸 ADR-0052／禁令 38）** ⭐：`routers/config.py` 的 `POST /v1/config/env` 讀寫 `.env` 一律經 `src.config.resolve_env_file_path()`（SSOT），移除裸相對 `".env"`。`resolve_env_file_path()` 新增最高優先權環境覆寫 `TOUKA_ENV_FILE`（高於整合／獨立模式自動偵測）；`docker-compose.yml` 設 `TOUKA_ENV_FILE=/app/host_root/.env`（**ADR-0151**：`./:/app/host_root` 恆掛 compose 目錄＝compose `env_file` 讀取的同一 .env，與 `WORKSPACE_ROOT` **解耦**；舊制 `/app/workspace/.env` 綁 `WORKSPACE_ROOT`，指向 repo 以外即寫幽靈 .env）→ 精靈與自動生成的金鑰**跨容器重建持久化**並於重啟重新注入。寫入後 `apply_runtime_env()` 同步 `os.environ` ＋ settings ＋ 模組層 `src.config` 常數（免重啟即時生效）。
+- **設定介面換嵌入模型要先過確認規則（2026-11-15，ADR-0315）**：`POST /v1/config/env` 與 `POST /v1/admin/setup/apply` 只在這次寫入真的改了設定檔裡的嵌入模型時（用 dotenv 解析寫入前後的內容：`export`、空白、值裡夾換行都算；鍵名寫法不同的每一行各算一個模型，任何一個變了都算改到，寫完後不同寫法各寫各的模型時一律拒絕；沒有這行或值是空的當內建預設），在記憶工作者上用和精靈同一條規則評估；要確認時回 **409 `EMBEDDING_MODEL_SWITCH_NEEDS_CONFIRMATION`（1311）**，整筆不寫、`.env` 完全不變，請改用精靈（會先問）或手動改設定檔後重新啟動。評估在拿 `ENV_FILE_LOCK` 之前做；鎖內重讀設定檔，出現沒評估過的換法也拒絕。只存金鑰等不動模型的寫入不看記憶、照舊寫入。
 - **寫 `.env` 共用一把鎖（2026-10-28，ADR-0288）**：`POST /v1/config/env`、首裝精靈、密鑰持久化與切換嵌入模型（在記憶工作者上）寫 `.env` 時，讀改寫整段持 `src.config.ENV_FILE_LOCK`，同時寫不會互相蓋掉；只管 Proxy 這個行程。回應不變。
 - **`POST /v1/config/env` 寫入失敗錯誤消毒（2026-07-02，E#21 security）** ⭐：`update_env` 的 500 回應不再夾帶原始例外字串（移除 `error_output=str(e)`）；統一回乾淨的 `SYSTEM_ERROR`，詳情僅寫入 `logger.exception`。雖為 admin-only 端點，仍避免洩漏檔案系統路徑。
 
@@ -1037,6 +1316,7 @@ Touka 原生創建引擎將 **MCP 與 Skill 收斂為同一條創建流水線**�
 - **前情（ADR-0305）**：剪掉的部分寫成靈魂前情（`soul_prelude_segments`）的一段，和剪過的樹同一交易；`summary_budget_pct > 0` 時是摘要，否則是一行來源註記。`context_summary` 不再改（畫面不顯示這欄，存檔時原樣送回）。摘要長度不超過 `prelude_max_tokens` 的一半；送摘要員的每則壓成一行。靈魂正在重置或刪除時不剪。前情超過 `prelude_max_tokens` 且 `prelude_summary_enabled` 開著時，剪完之後在背景、對話鎖外合併最舊的幾段（輸出上限跟著前情上限走；失敗冷卻 6 小時）
 - **設定欄位（ADR-0305）**：`summary_model`（預設 `claude-haiku-5-5`）、`prelude_summary_enabled`（預設 true）、`prelude_max_tokens`（500～20,000，預設 4,000）
 - **主線（ADR-0305）**：`mainline_service.inject_mainline` 是唯一組法，SoulLayer、群聊、心跳都呼叫：前情一律帶（無痕不帶），以 `<soul_prelude>` 區塊、歷史資料界線包好；家原文只在 IDE／SNS 家模式、子對話（帶對話編號、不是家，內容前標時間）、群聊帶；每輪只讀一次家；讀家碰到儲存錯誤時這一輪照舊失敗、不讀第二次（心跳照帶前情、不帶家原文）。上下文預覽（`PipelineContext.preview`）不搬舊摘要、不寫資料。對話自己的舊摘要（`<conversation_summary>`，家與子對話一樣）由 `inject_mainline(own_summary=True)` 插，只有這一輪前情原文照登同一段時不插（`summaries_shown_for`）；截短過、被折掉、被合併時照插。換家後、交接完成前（ADR-0306），還沒交接完的舊家原文依紀錄順序排在家原文前面，各自包 `source="old_home_pending_handover"` 的歷史資料界線、每則標時間，總量有上限（`soul_service.OLD_HOME_TOKEN_BUDGET`：新的舊家優先、每段只帶尾端，每段從使用者那則開始，省略時第一則前面寫一行「前面還有幾則」，帶不進去的幾段合成一行說明併進第一段（全部帶不進去時單獨一則）；某段那一列讀不出來時記 warning 跳過）；帶家原文的地方都帶，網頁版家本身與心跳在家時也帶，心跳在子對話與無痕不帶
+- **SNS 獨立頻道歷史（ADR-0319 PR 4）**：SNS 用獨立頻道（`touka.sns.v1.*`）時，主線在這一輪前面帶這個頻道最近 24 小時、最多 10 則、估算最多 4,000 token 的對話（`services/sns_channel_history.py`），每則標時間、包進 `source="sns_channel"` 的歷史資料界線（`soul_service.mark_history`，同家原文的中和），助理那則只帶簡短工具紀錄；第一則從外人那則開始、相鄰外人訊息合併、最後一則沒有回覆時在界線裡註明。在 SoulLayer 加，使用者原意與 UserPromptSubmit hook 只看到這一輪；家模式、SNS 群聊與不是 SNS 觸發的請求不加。端點與 schema 不變。
 
 ---
 ## 👑 使用者管理與 RBAC (User Management) ⭐
@@ -1046,7 +1326,7 @@ Touka 原生創建引擎將 **MCP 與 Skill 收斂為同一條創建流水線**�
 ### 1. 使用者管理 (Admin Only)
 - **端點路徑**: `/v1/admin/users`
 - **角色限制**: 僅限 `role="admin"` 的使用者存取。
-- **回傳模型 (DA22)** ⭐：四個端點全部 `response_model=UserOut`（消毒投影）——**不**回傳 `hashed_password`、`refresh_token_jti`/`previous_refresh_jti`/`refresh_jti_rotated_at`。完整 `User` schema 已退出 API 契約；前端 `lib/types.User` 指向 `UserOut`、`api.ts` 重生。
+- **回傳模型 (DA22)** ⭐：四個端點全部 `response_model=UserOut`（消毒投影）——**不**回傳 `hashed_password`、`refresh_token_jti`/`previous_refresh_jti`/`refresh_jti_rotated_at`、`refresh_sessions`/`legacy_converted_at`（ADR-0334；`refresh_token_exp` 是所有裝置裡最晚的）。完整 `User` schema 已退出 API 契約；前端 `lib/types.User` 指向 `UserOut`、`api.ts` 重生。
 - **功能**:
     - `GET /`: 列出系統所有使用者及其指派的代理人。
     - `POST /`: 建立新使用者並設定初始代理人擁有權。
@@ -1064,7 +1344,7 @@ Touka 原生創建引擎將 **MCP 與 Skill 收斂為同一條創建流水線**�
 - **角色限制**: 僅限 `role="admin"` 的使用者存取。
 - **功能**:
     - `GET /status`: 回傳系統設定狀態摘要（`SetupStatus`）。欄位：`dispatch_token_is_default`、`auth_secret_persisted`、`api_keys_configured`、`is_admin_temp_password`、`data_path_is_default`、`workspace_root_is_default`（新增，見下 2026-07-02）、`embedding_model`。
-    - `POST /apply`: 將提供的設定值寫入 `.env`（使用 `python-dotenv set_key()`）。支援欄位：`dispatch_token`、`auth_secret`、`data_path`、`workspace_root`（新增，見下 2026-07-02）、`embedding_model`。`dispatch_token`／`auth_secret` 是歷來公開過的值時回 422、整份不寫（ADR-0254）。
+    - `POST /apply`: 將提供的設定值寫入 `.env`（使用 `python-dotenv set_key()`）。支援欄位：`dispatch_token`、`auth_secret`、`data_path`、`workspace_root`（新增，見下 2026-07-02）、`embedding_model`。`dispatch_token`／`auth_secret` 是歷來公開過的值時回 422、整份不寫（ADR-0254）。`embedding_model` 會換掉設定檔裡的模型而需要確認時回 409、整份不寫（ADR-0315）。
 - **實作**: `ToukaProxy/src/routers/setup.py` + `ToukaProxy/src/services/setup_service.py`。
 - **is_temp_password 欄位**: `UserRecord.is_temp_password`（`users.json` SSOT）首次啟動設為 `True`，`admin_update_user` 變更密碼後自動清除。
 
@@ -1077,7 +1357,7 @@ Touka 原生創建引擎將 **MCP 與 Skill 收斂為同一條創建流水線**�
 - **Embedding 模型三動作端點（bug①，延伸 ADR-0070）**：Embedding 生命週期由 `ToukaProxy/src/services/embedding_service.py` 統籌，DOWNLOAD／SWITCH／RE-EMBED 三動作嚴格分離。新增三個端點（皆 admin 限定）：
     - `POST /v1/admin/setup/embedding/download`：以背景任務下載模型檔至 HF cache（**加法式**、僅補檔、絕不 `force_download`、不刪除任何既有模型；命中快取即略過）。安全動作，不觸碰任何向量／事實。
     - `GET /v1/admin/setup/embedding/download-status`：輪詢下載進度（逐檔 byte 進度）。
-    - `POST /v1/admin/setup/embedding/switch`：請求體 `{model, force}`。寫入 `EMBEDDING_MODEL` 並重置 `MemoryManager` 單例（免重啟）。`evaluate_switch` 偵測既有記憶（`FactualStore.query_all_facts`）；當「已有記憶且模型不同」時 **要求使用者確認**（須帶 `force=true`），否則回可辨識的需確認狀態。RE-EMBED 屬離線維運（`reembed_memory.py`），永不自動觸發、絕不觸碰 `core_memory.db`（事實為無損 SSOT，向量為衍生索引）。
+    - `POST /v1/admin/setup/embedding/switch`：請求體 `{model, force}`。寫入 `EMBEDDING_MODEL` 並重置 `MemoryManager` 單例（免重啟）。`evaluate_switch` **預設要求使用者確認**（須帶 `force=true`，否則回可辨識的需確認狀態）；只有目標就是目前生效的模型，或在記憶工作者上即時評估是「沒有記憶／有記憶但沒有語意索引／有記憶的索引全部相符」才直接切換（ADR-0315）。需確認的回應多帶 `index_model`（知道才有）、`index_dim`、`index_outcome`（`no_memories`／`no_index`／`match`／`mismatch`／`unknown`／`unreadable`），精靈用來寫警告。RE-EMBED 屬離線維運（`reembed_memory.py`），永不自動觸發、絕不觸碰 `core_memory.db`（事實為無損 SSOT，向量為衍生索引）。
 - **精靈 fail-loud（C，延伸 ADR-0053）**：`Step1SystemHealth` / `Step3ApiKeys` 現自行發起 apply-fetch、檢查 `res.ok`、顯示錯誤並僅在成功時前進。注意 `fetchTouka` 對 4xx/5xx **不拋例外**，呼叫端必須自行檢查 `res.ok`。
 
 ### 4. 身分隔離與代理優化 (Identity Isolation & Assumption) ⭐

@@ -48,11 +48,19 @@ def _request(model: str = "grok-4", **extra: Any) -> OpenAIChatRequest:
                              **extra)
 
 
+# 誠實度檢查只在這一輪有工具時才跑（ADR-0323）
+_HONESTY_TOOL = {
+    "type": "function",
+    "function": {"name": "memory_tools", "description": "d",
+                 "parameters": {"type": "object", "properties": {}}},
+}
+
+
 def _ctx(rid: str, **extra: Any) -> dict:
     return {"provider": "Grok", "url": "https://api.x.test/v1/chat/completions",
             "custom_connection": False,  # 直接呼叫 handler：明寫不是自訂連線（R-3b ① L4）
             "api_key": "fake-key", "protocol_manager": MagicMock(), "tool_registry": {},
-            "memory_tool_registry": {}, "plugin_registry": {}, "request_id": rid, "t0": 0.0,
+            "memory_tool_registry": {}, "request_id": rid, "t0": 0.0,
             "agent_id": "Sumi", "identity": _IDENTITY, **extra}
 
 
@@ -134,18 +142,22 @@ async def test_half_stream_books_an_estimate(monkeypatch, booked):
 
 
 async def test_cancelled_stream_books_an_estimate(monkeypatch, booked):
-    hold = asyncio.Event()
-    upstream = FakeUpstream([Reply(pieces=[sse(_c({"content": "abcdefg"}), done=False), hold])])
+    """收到「abcdefg」後被取消：照估算記一次。
+
+    等上游停住才取消，不睡固定秒數。取消被吞掉時只剩守衛能結束這一輪，守衛的取消會被
+    ``pytest.raises`` 接住，所以守衛時間到算紅。
+    """
+    upstream = FakeUpstream([Reply(pieces=[sse(_c({"content": "abcdefg"}), done=False),
+                                           asyncio.Event()])])
     upstream.install(monkeypatch)
     loop = react_core.run_react_loop(OpenAIAdapter(stream=True), _request(), _ctx("req-u-cancel"))
-    async with asyncio.timeout(_GUARD_S):
+    async with asyncio.timeout(_GUARD_S) as guard:
         task = asyncio.create_task(anext(loop))
-        while not upstream.responses:
-            await asyncio.sleep(0.01)
-        await asyncio.sleep(0.05)
+        await upstream.waiting.wait()  # 「abcdefg」已彙整，上游停住
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
+    assert not guard.expired()  # 是取消結束的，不是守衛
     assert booked == [{"prompt_tokens": 19, **_ZERO, "completion_tokens": 2}]
 
 
@@ -187,7 +199,7 @@ async def test_honesty_guard_honours_forced_tool_choice(monkeypatch, forced, too
     rules = ModelRules(forced_tool_choice=forced, stream=True)
     monkeypatch.setattr(openai_adapter, "rules_for", lambda _m: rules)
     adapter = OpenAIAdapter()
-    state = await adapter.prepare_request(_request(), _ctx("r"))
+    state = await adapter.prepare_request(_request(tools=[_HONESTY_TOOL]), _ctx("r"))
     turn = adapter.parse_round(state, {"choices": [{"message": {
         "role": "assistant", "content": "根據過去的記憶系統內容，你上次說喜歡紅茶。"}}]})
     assert adapter.mid_loop_hook(state, turn, set(), True) is not None  # 仍注入矯正提示

@@ -51,7 +51,7 @@ def test_tool_error_event_shape():
 
 
 def test_result_sse_success_frozen_keys():
-    """成功事件：鍵集恰為 wire 凍結四鍵（無 additive 時不得多鍵）。"""
+    """成功事件：wire 凍結四鍵加上恆在的 ``tool``（ADR-0342）；無 additive 時不得再多鍵。"""
     e = ToolCallEvent(
         call_id="c1",
         tool_name="read",
@@ -62,6 +62,7 @@ def test_result_sse_success_frozen_keys():
     assert e.to_result_sse() == {
         "type": "tool_result",
         "id": "c1",
+        "tool": "read",  # 畫面把沒有開始事件的結果建成一列時要知道是哪個工具（只加欄位）
         "result": "hello",
         "status": "success",
     }

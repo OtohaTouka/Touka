@@ -4,18 +4,16 @@ from __future__ import annotations
 
 import pytest
 from fastapi.testclient import TestClient
-from memory_server.models.mission import MissionState, Task, TaskStatus
+from memory_server.models.mission import Task, TaskStatus
 from pydantic import ValidationError
-from src.core.exceptions import ErrorCode
 from src.main import app
 from src.models.identity import AgentIdentity
+from src.routers import ui_sessions
+from src.services.agent_service import agent_service
 from src.services.identity_router import get_verified_identity
+from src.utils.async_db import SessionBinding
 
 # 定義測試身份
-OWNER_IDENTITY = AgentIdentity.for_role(agent_id="DebugAgent", role="Owner", capabilities=[])
-BASE_IDENTITY = AgentIdentity.for_role(
-    agent_id="MockUnauthorizedAgent_Test", role="base", capabilities=[]
-)
 SUPERVISOR_IDENTITY = AgentIdentity.for_role(
     agent_id="MockSupervisorAgent_Test",
     role="base",
@@ -118,95 +116,31 @@ def test_task_artifact_ref_absolute_rejected():
 
 
 # ===========================================================================
-# 2. UI /mission endpoint IDOR tests (越權存取防禦)
+# 2. 任務清單讀取入口（ADR-0343 PR 4 拿掉舊的 /ui/mission）
 # ===========================================================================
-
-def test_ui_mission_requires_auth():
-    """驗證無憑證請求會被拒絕。"""
-    _override(None)
-    client = TestClient(app, raise_server_exceptions=False)
-    resp = client.get("/ui/mission")
-    _clear()
-    assert resp.status_code in (401, 403)
+# 舊入口的登入、越權、標頭與回應形狀檢查，由 test_task_list_endpoint_security.py 接手（對照表在
+# PR 4 交件）。這裡留督導那條：舊入口讓帶 can_supervise_dispatch 的代理人用標頭讀外部派工那張；
+# 新入口不看標頭，外部派工那張也不出現在對話裡。
 
 
-def test_ui_mission_self_access_allowed():
-    """驗證普通 Agent 存取自己的看板被允許（此處預計沒有 mission 回傳 404，但不應是 403 越權）。"""
-    _override(BASE_IDENTITY)
-    client = TestClient(app, raise_server_exceptions=False)
-    resp = client.get("/ui/mission", headers={"X-Touka-Soul-ID": "MockUnauthorizedAgent_Test"})
-    _clear()
-    assert resp.status_code == 404  # 由於沒有 active mission，回傳 404
-    detail = resp.json().get("detail")
-    assert isinstance(detail, dict) and detail.get("code") == ErrorCode.SESSION_NOT_FOUND.value
+def test_task_list_supervisor_header_does_not_reach_the_dispatch_board(monkeypatch):
+    """督導帶 X-Touka-Soul-ID: DispatchAgent：讀的仍是存檔綁的那個代理人的這段對話."""
+    read = []
 
+    class _SpyManager:
+        async def get_current_mission(self, identity, target_agent_id=None, *, conversation=None):
+            read.append((identity.agent_id, target_agent_id, conversation))
 
-def test_ui_mission_idor_blocked():
-    """驗證無權限的普通 Agent 跨越權限邊界請求他人看板會被 403 阻斷。"""
-    _override(BASE_IDENTITY)
-    client = TestClient(app, raise_server_exceptions=False)
-    # 試圖請求 target_agent_id="Alice"
-    resp = client.get("/ui/mission", headers={"X-Touka-Soul-ID": "Alice"})
-    _clear()
-    assert resp.status_code == 403
-    detail = resp.json().get("detail")
-    assert isinstance(detail, dict) and detail.get("code") == ErrorCode.AUTH_PERMISSION_DENIED.value
+    async def binding(_session_id):
+        return SessionBinding(SUPERVISOR_IDENTITY.agent_id, None)
 
-
-def test_ui_mission_owner_cross_access_allowed():
-    """驗證具有 Owner 角色的管理者可以跨 Agent 存取。"""
-    _override(OWNER_IDENTITY)
-    client = TestClient(app, raise_server_exceptions=False)
-    # Owner 可以查詢 Alice 看板
-    resp = client.get("/ui/mission", headers={"X-Touka-Soul-ID": "Alice"})
-    _clear()
-    assert resp.status_code in (200, 404)  # 200/404 表示已通過權限判定
-
-
-def test_ui_mission_supervisor_dispatch_allowed():
-    """驗證具備 can_supervise_dispatch 能力的 Agent 存取 DispatchAgent 被允許。"""
+    monkeypatch.setattr(ui_sessions.session_service, "session_binding", binding)
+    monkeypatch.setattr(agent_service, "identify_agent", lambda value: {"agent_id": value})
+    monkeypatch.setattr(ui_sessions, "MissionManager", lambda: _SpyManager())
     _override(SUPERVISOR_IDENTITY)
     client = TestClient(app, raise_server_exceptions=False)
-    resp = client.get("/ui/mission", headers={"X-Touka-Soul-ID": "DispatchAgent"})
-    _clear()
-    assert resp.status_code in (200, 404)
-
-
-def test_ui_mission_regular_dispatch_blocked():
-    """驗證無 can_supervise_dispatch 能力的普通 Agent 存取 DispatchAgent 被阻斷。"""
-    _override(BASE_IDENTITY)
-    client = TestClient(app, raise_server_exceptions=False)
-    resp = client.get("/ui/mission", headers={"X-Touka-Soul-ID": "DispatchAgent"})
-    _clear()
-    assert resp.status_code == 403
-    detail = resp.json().get("detail")
-    assert isinstance(detail, dict) and detail.get("code") == ErrorCode.AUTH_PERMISSION_DENIED.value
-
-
-def test_ui_mission_active_mission_returns_200_dict(monkeypatch):
-    """E26（ADR-0045）：有 active mission 時回 200 且 body 為 model_dump() 後的 dict。
-
-    上列測試全停在 404/403、從不 seed 真 mission → :801 的 ``return mission.model_dump()``
-    從未走過。變異改 ``return mission``（raw model 撞 ``dict[str, Any]`` 回應驗證）→ 500 → 紅。
-    """
-    mission = MissionState(
-        mission_id="m-e26",
-        goal="serialization wiring",
-        agent_id="MockUnauthorizedAgent_Test",
-        tasks=[Task(id="t1", description="d", status=TaskStatus.TODO)],
-    )
-
-    class _StubManager:
-        async def get_current_mission(self, target_identity):
-            return mission
-
-    monkeypatch.setattr("src.routers.ui_sessions.MissionManager", lambda: _StubManager())
-    _override(BASE_IDENTITY)
-    client = TestClient(app, raise_server_exceptions=False)
-    resp = client.get("/ui/mission", headers={"X-Touka-Soul-ID": "MockUnauthorizedAgent_Test"})
+    resp = client.get("/ui/sessions/chat/task-list", headers={"X-Touka-Soul-ID": "DispatchAgent"})
     _clear()
     assert resp.status_code == 200, resp.text
-    body = resp.json()
-    assert body["mission_id"] == "m-e26"
-    assert body["goal"] == "serialization wiring"
-    assert body["tasks"][0]["id"] == "t1"
+    assert resp.json() == {"board": None}
+    assert read == [(SUPERVISOR_IDENTITY.agent_id, None, "chat")]

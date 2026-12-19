@@ -2,20 +2,130 @@
 
 > **TL;DR** — 所有 HTTP 請求走 `fetchTouka()`（FETCH_SSOT）；`localStorage.*` 必須用 `useLocalStorage` hook（LOCALSTORAGE_SSOT）；`console.*` 禁止，`error_handler.ts` 靠行內 noqa（CONSOLE_BAN）；來回計算 SSOT：`countRounds()` in `export-utils.ts`；模型輸出的 Markdown 只經 `SafeMarkdown` 顯示（外部圖片不自動載入，ADR-0294）；ToukaChat 跑在 port 3001（`npm run dev` 只開網頁）。
 
+## 家對話的形象（ADR-0351 PR 4）
+
+- 資料層 `hooks/useAvatarSync.ts`（ChatProvider 掛一行）：家對話（非舊家、非無痕）才讀 `GET /v1/ui/avatar`；換對話或靈魂時上一個形象先清掉、舊請求中止，換帳號後端重來；任何一段對話的工作結束（`SessionActivityProvider` 經 `hooks/useWorkEnded.ts` 通知）、回到分頁帶 `since`，形象列的「重新載入形象」不帶；圖片 `GET /v1/ui/avatar/image` 只抓快取沒有的、同時最多 4 張、只收合約列的圖片類型，409 不帶 `since` 重抓清單一次、429 等一下再試（清單也是）。狀態在 `useAvatarStatus`（圖、讀不到的原因、抓不到幾張、略過的檔案、`saveView`／`loadView`（綁在讀到形象的帳號後端與靈魂）、`reload`）。
+- 成品清單 `useArtifacts` 多 `avatar` 欄位與 `setAvatar`：不在 `artifacts` 裡、不參與編號、重新擷取不洗掉；新出現或換對話時選它，回覆結束指定的成品出現才改選。形象成品是 React 成品，節點是合成的 `touka-avatar:<版本>.<第幾次換上>`（`lib/avatar/avatarFrame.ts`）：換上的圖組合變了就換、放進框的鍵，只換圖或補到缺的圖都重新掛載；預覽結果不記給靈魂。是不是形象框由 `ArtifactView` 明確告訴 `ReactRenderer`（`isAvatar`），不看節點前綴；選著形象時下方導覽編號是「-」、「較新」回到最新的成品。
+- 形象框：`buildChatSignalHelper(nonce, {view})` 只在形象框多 `window.toukaView`（每次建框時讀的記住的檢視）、`toukaChat.onAssets(fn)`（框說「我在」之後頁面送一次 `{名稱: Blob}`，框裡轉成 blob 網址）、`toukaChat.saveView(v)`；頁面端 `hooks/useAvatarFrame.ts` 只收這個框、這個 nonce、「我在」之後的，照 `lib/avatar/avatarView.ts` 驗（`scale`、`x`、`y` 三個數字、範圍常數），框送來時就定好存到哪裡，停手一秒存進本機儲存（鍵＝帳號＋後端＋靈魂；帳號或後端不算數了就不存），不重新掛載。
+- 面板底下 `components/artifacts/AvatarBar.tsx`：切到形象、重新載入、讀不到的原因（含忙、連不上）、抓不到幾張、略過幾個檔案與原因代碼；不顯示圖片名稱。對話列選單（家對話）多「形象來源」子選單，經 `hooks/useAvatarSource.ts` 設定或清掉（`PUT`／`DELETE /v1/ui/avatar-source`），被拒照錯誤碼與原因提示。
+- 點擊照 ADR-0348 B2：形象成品的對話是家對話、可以開點擊開關；版本換時開關關掉。
+
+## 專案的 git：頂列分支、側欄 git 區塊、diff 對話框（ADR-0341 PR 2）
+
+- 資料層 `hooks/useProjectGit.ts`：`useProjectGitHead(projectId, key)`、`useProjectGitStatus(projectId, key)`（`{status, loading, busy, failed, refresh}`）、`fetchGitDiff(projectId, path, {base, expect})`、`useTurnEndKey()`（這段對話送出中 → 沒在送時加一）。這個分頁的請求排成一條、一次一個（和後端每人一個一致，換專案也排），每個最多等 20 秒（`GIT_REQUEST_TIMEOUT_MS`，含送出前續期 token 的等待）；頂列讀不了，或第一次讀就忙碌時回 `state: "unreadable"`（只記最後一個專案的結果）；還沒開始的同一個網址共用，已經開始的不共用（排一個新的，結果才看得到剛改的檔）；429 `PROJECT_GIT_BUSY` 時 `busy`，保留上一次的結果、說明用 `errorMsg`；不輪詢。型別是 `lib/types.ts` 的 `GitHeadView`、`GitStatusView`、`GitFileView`、`GitCommitView`、`GitDiffView`。
+- 頂列：`MainAreaControls` 多一個插槽 `projectSlot`，對話畫面放 `layout/ProjectBranchChip`（「專案名・分支」，沒綁專案不顯示；worktree 小標記；`push_to_main` 提醒；讀不了〔`no_git` 以外〕時的問號；報讀器標籤含 worktree 數量與這兩種提醒）；手機版放在頂列標題旁。
+- 專案側欄（`ProjectSidebarView`）最上面多 `projects/GitPanel`（`key=projectId`）：分支、最近的 commit、衝突／已暫存／已修改／新檔，最下面一律有一句提醒（自己在資料夾打 git 會照 repo 的設定執行程式；沒有 git、讀不到、忙碌時也有）；點檔名開 `git/DiffViewer`（對話框最高 85% 畫面高、超過在裡面捲，標題與 diff 區不被壓縮；和上次 commit 比；PR 3 的回合卡片也會用 `base`、`expect`）。
+- 顯示規則 `lib/git_display.ts`：一律純文字。`shownGitName`（檔名、分支、worktree、專案名）把控制、格式、私用、未指定、行段分隔、孤立代理字元、預設可忽略的字元、點字空白與一般空白以外的空白寫成跳脫碼（反斜線寫兩個）；`shownGitText`（commit 訊息、作者）另外留下 tab、全形空白與表情符號的選擇符；`shownDiffLine` 再拿掉行尾一個 CR（CRLF 的檔整份說一次）。後端 `git` 工具（PR 4b，`utils/hidden_text.escape_hidden`）跳脫同一組字元，寫成 `\u{XXXX}`（給模型看：後面的字才算新的字，遮金鑰的樣式比得到），`test_git_tool.py` 對照。`gitStateKey` 是讀不了時的說明，`gitPushUnknown` 決定要不要另外說「看不出不帶參數的 git push 會推到哪裡」。diff 的行和最長那行一樣寬、可以橫向捲到行尾（不裁長行）。
+- 回合卡片（PR 3）：`turn_files` 事件過 `connections.ts` 的白名單，`stream_tree` 照 `lib/chat/turnFiles.ts` 的 `parseTurnFiles` 驗過後存進助理節點的 `changedFiles`（整份換掉；型別是 `unknown`，存下的也照同一個函式讀）；`MessageItem` 在回覆下方放 `chat/TurnChangesCard`。點檔名開 `git/DiffViewer`（`base` 是回合開始的 HEAD、`expect` 是回合結束的內容編號；沒有內容編號也沒有行數的檔〔隱藏、太大〕不帶 `base`，和 HEAD 比；`project` 是 `null` 時不能點）；`buildApiHistory` 只送內容，卡片不送給模型。
+
+## 網頁換成後端的本機名字（login-refresh PR 1）
+
+- `lib/canonical_host.ts` 的 `settleLoopbackHost(activeProxyUrl, defaultProxyUrl)` 在 `AuthContext` 登入啟動、打 `/auth/refresh` 之前呼叫。網頁與生效的後端（`getActiveProxyUrl()`）都是 `localhost` 或 `127.0.0.1`、名字不同、協定相同，而且生效的後端網址經 `normalizeProxyUrl` 等於 `CONFIG.PROXY_URL` 時，`location.replace` 到後端的名字（埠、路徑、查詢、`#` 原樣），加一次性記號 `touka_loopback=1`，這次不續期、保持載入中。到了新網址看到記號只用 `history.replaceState` 拿掉，不再換，所以最多換一次。
+- 原因：兩個名字在瀏覽器是不同網站，refresh cookie（SameSite=Lax）在跨網站的回應裡存不下，重新整理就登出。`[::1]`、區網、公開網域、`vscode-webview://`、使用者在設定頁改過的後端網址都不換。本機名字清單在 `lib/loopback.ts`（`markdownImagePolicy` 共用）。實際驗證：`e2e-real/loopback-host.spec.ts`。
+- 已知限制：後端只信任開在 Touka 網頁埠（`CHAT_PORT`，沒設就是 3001）的本機與私網網頁，加上明列網址（ADR-0337）；兩種本機名字在網頁埠都算，所以換名字不會讓設定頁被拒。網頁開在別的埠又沒設 `CHAT_PORT` 時，連後端都會被拒。舊名字底下存在瀏覽器的東西（主題、草稿）不會跟過去；新名字底下另外存過的後端設定照那邊的生效（例如那邊存的是另一種名字，換過去之後名字又不一致，重新整理照樣登出、也不再換）。
+
+## 成品區的順序與 React 成品（artifact-feedback PR 1）
+
+- 順序：成品清單（`hooks/useArtifacts.ts`）一律舊的在前，編號 1～N 由舊到新；下方左邊「較舊」、右邊「較新」，按鈕與面板上的 FIT／SIZE／PREVIEW／CODE／套用到專案都走翻譯（`artifacts.artifact_view.*`）。串流中的新成品加在最後。
+- 來源：重新擷取（`hooks/useArtifactExtractor.ts`）時每個成品記著來源回覆的節點 id（`nodeId`）。去重只在同一則回覆裡（`extractArtifacts` 做），不同回覆一字不差的成品各留一個。
+- 編號：重新擷取時節點 id、種類、內容（B1 起也比對話）都相同的成品沿用原本的 id，預覽框（`key` 是 id）不重掛，React 成品的狀態不會因為打字等重畫而歸零；什麼都沒變時 `loadArtifacts` 回傳原本的 state，不通知畫面。串流中加的成品沒有節點 id，回覆結束後的第一次重新擷取會換成帶節點 id 的新編號（預覽框重掛一次）。
+- 選取只有一條規則（store 的 `loadArtifacts`）：回覆結束時 `finalizeStream(文字, 節點 id)` 用 `selectWhenLoaded` 指定這則回覆的最後一個成品（連節點 id 一起比），之後的重新擷取出現它就選它，換對話時作廢；沒有指定時，原本選的還在（節點 id、種類、內容都相同，B1 起也比對話）就保留，不在就選最新的。回覆裡沒有成品時不指定，保留原本選的。
+- 串流中記的成品 id 只在送出中使用：`ChatProvider` 只在 `isSending` 時餵 `processStreamChunk`，記著的 id 不在清單了（已被重新擷取換掉）就不重加、不選，換對話時清掉；`finalizeStream` 不再用這些 id 加、改或選，免得選到失效的 id 讓預覽變空白。
+- React 成品：框裡的 `require` 只在名稱完全是 `react` 時交出已載入的 React，所以照一般寫法開頭 `import React from 'react'` 的元件能預覽；其他匯入（圖表庫、圖示庫、`react-dom`）照舊顯示「不支援匯入」（ADR-0114 修訂）。實際驗證：`e2e-real/artifact-panel.spec.ts`。
+
+## 成品預覽結果給靈魂看（ADR-0339，artifact-feedback PR 2）
+
+- 成品名稱（`lib/parsers/artifact-extractor.ts`）：`<touka_artifact title=…>` 寫明的最優先；網頁成品再來用它自己的第一個 `<title>`（壓成一行、還原 entity，串流中還沒寫完就先不用；在 SVG 裡的不算，那是圖形的說明）；都沒有才從程式碼區塊上面 3 行的文字找，找不到用預設名稱。這個名稱會顯示在成品區，也是靈魂收到的預覽結果裡的名稱。
+- 網頁、React 預覽用 `components/artifacts/CheckedFrame.tsx`（`hooks/useArtifactRenderReport.ts`）：框的文件用 `srcDoc` 在掛上前設好，CSP 之後依序是對話狀態的 `window.toukaChat`（ADR-0348）與 `sandbox.ts` 的回報程式（`buildCheckReporter`），再來才是成品程式。只收 `event.source` 是這個框的訊息（監聽在 commit 時註冊）；nonce 每次換，只分辨同一個框的不同次渲染。同一份文件最多認 `MAX_FRAME_RUNS` 次執行（超過就不理、也不判斷換頁）、每次執行只收第一則回報。React 成品的結果記在產生那個框的內容名下。
+- 狀態：有問題是出錯、`REPORT_TIMEOUT_MS` 內沒回報是沒能檢查；框 load 的次數比執行次數多、`RELOAD_HELLO_WAIT_MS` 內沒有新的執行就算換頁，移除框並說明（成品還沒綁到回覆節點時不判斷）。流程圖的語法錯是 `MermaidSyntaxError`，其他失敗算沒能檢查；React 轉譯失敗算出錯。預覽下方一行小字（`PreviewCheckStatus`，`artifacts.check.*`）。
+- 結果只放記憶體（`lib/artifacts/renderCheckResults.ts`），換帳號、換後端時清掉。`StreamRegistryProvider` 送新訊息時，用 `renderChecksBefore` 帶它前面那一則 assistant 回覆的結果（最多 5 筆，其餘算 `more`），群聊、無痕、被停止或出錯的回覆不帶；`fetchChatStream` 只在送給 Touka 後端時放進 `artifact_checks`。前端型別 `ArtifactRenderReport` 寫在 `lib/artifacts/renderCheck.ts`（欄位寬鬆接收，合約裡沒有 schema）。實際驗證：`e2e-real/artifact-checks.spec.ts`。
+
+## 成品框收得到對話狀態與情緒標籤（ADR-0348，Touka 娘前置 PR A）
+
+- 框裡：`window.toukaChat.onState(fn)` 註冊時先給一次目前的值（預設 `{state:"idle", emotion:"neutral"}`），之後每次變化都給，回傳取消函式。`state` 是 `idle`／`thinking`／`replying`，`emotion` 是 `neutral`／`happy`／`shy`／`angry`／`sad`／`surprised`。只認 parent、這個 nonce、名單內的值（`sandbox.ts` 的 `buildChatSignalHelper`，放在回報程式前面）。
+- 算法：`lib/artifacts/chatSignal.ts` 的 `chatSignalOf(getLinearMessages(history), isSending)`。照畫面上的那條路；送出中最後一則助理節點有正文是在回覆、否則在想；表情跳過正在串流的那則往前取，沒有標籤是平常。ChatProvider 用 `useChatSignalSync` 寫 zustand store（`hooks/useChatSignal.ts`，值沒變不寫）。
+- 送的時機：`hooks/useChatSignalRelay.ts`，在 `CheckedFrame` 裡。`useArtifactRenderReport` 的 `liveRun` 不是 null（這次執行說了「我在」、之後的 load 都跟上了）才 `postMessage(…, "*")`；值或執行換了才重送。不是防線：成品可以先送假的「我在」再跳走（見 ADR-0348「修不到的」）。
+- 情緒標籤：`lib/artifacts/emotionTag.ts` 的 `readEmotionTag`。回覆裡的【開心】這類，六個中文名或英文別名（不分大小寫），取最後一個；程式碼區塊、行內程式碼、`<touka_artifact>` 裡的不算。回覆下方的小字 `components/chat/EmotionMarker.tsx`（`chat.emotion_marker.*`），`ChatArea` 傳 `streamingReply` 讓正在串流的那則不顯示；回覆原文照留。
+- 成品記著自己的對話（`Artifact.sessionId`，B1）：擷取時帶上目前的對話，比對同一個成品時也比它；`useChatSignalRelay` 只送給目前這段對話的成品。切到正在送的對話時清單照舊不換：舊成品收不到新對話的狀態，停在最後一次收到的值（例如回到一半切走就一直是在回覆）；那則還在回的回覆裡的成品當下就記成新對話、收得到。跨對話這段只有單元測試；`e2e-real/chat-signal.spec.ts` 驗單一對話的狀態。
+- 點擊送回對話（B2）：框裡 `window.toukaChat.touch(part)`，部位有 17 個、不分左右（2026-12-08）：`hair`（含額頭，就是摸頭）、`cheek`、`eye`、`nose`、`mouth`、`neck`、`shoulder`、`upper_arm`、`forearm`、`hand`、`upper_chest`、`chest`、`belly`、`crotch`、`thigh`、`calf`、`foot`；之前的舊名（`head`、`head_pat`、`face`、`body`）不收（維護者 12/08 決定，還沒有照舊名寫的成品）。開放的對話（`lib/artifacts/chatTouch.ts` 的 `touchAllowedFor`：靈魂的家對話、模型是這個靈魂、Manual 或 Auto、沒開深入研究與 MCP 動態掛載）裡，預覽下方有「讓點擊送進對話」開關（`components/artifacts/TouchSwitch.tsx`，`artifacts.touch.*`），預設關、跟著預覽框。`hooks/useChatTouch.ts` 收點擊：像真人（含焦點是真人點進框的，框自己 `focus()` 搶的不算）、待機滿 5.5 秒、過了冷卻期才收，停手 1.5 秒合成一句（`chat.touch.*`），送出前再檢查一次。送出口在 `hooks/useChatTouchPort.ts`：ChatProvider 的 `useChatTouchPortSync` 提供 `sendFixed`（走 `handleSendStream`，不帶附件、不動輸入框，`skipArtifactChecks` 不附預覽結果）與送出進行中旗標，並記上層自己的操作時間與焦點怎麼進框的（`focusEntry`）；每分鐘最多 3 則，連續 5 則沒自己送出就關開關。只差焦點不是真人點進框時，開關下方說明怎麼解開（`stuckOnFocusEntry`、`artifacts.touch.refocus`，2026-12-08）。實際驗證：`e2e-real/chat-touch.spec.ts`。
+
+## 網頁不能被其他網頁框住（ADR-0337）
+
+- 兩層：正式映像（`serve -s out`）由 `public/serve.json` 讓每個回應帶 `X-Frame-Options: DENY` 與 `Content-Security-Policy: frame-ancestors 'none'; frame-src 'none'`（後者 2026-12-08 起：頁面裡的框不能載入或換到任何網址，框不能靠換頁帶走資料；WebRTC 仍擋不住，見 ADR-0337 修訂；Touka 自己的框都是 `srcdoc`，不受影響；實際驗證的網頁伺服器 `e2e-real/lib/static_web.ts` 照這份加同樣的標頭）；`npm run dev` 等不經過 serve 的情況由網頁最外層（`AuthProvider` 外面）的 `components/security/FrameGuard.tsx` 擋。
+- `FrameGuard` 在模組載入時同步判斷（`lib/framed.ts` 的 `isFramed()`：`window.top !== window.self`，不分來源）。被框時只顯示一行提示（`app.frame_guard.open_directly`），`AuthProvider` 那一層從來不掛上、不續期、不打 API。主控台會出現一次 React 418（和預先產生的 HTML 不同），是預期的；**不能**把判斷移到 `useEffect` 或 `useSyncExternalStore`，那樣第一輪會照預先產生的 HTML 掛上 `AuthProvider`，被框的那份就會去續期換卡。
+- `serve` 啟動時用 Ajv 檢查 `serve.json`，格式不對網頁容器會一直重啟：`tests/unit/serveConfig.test.ts` 用 serve 自己的 schema 把關。Touka 自己的框（成品預覽、流程圖）用 `srcdoc`，不受影響。VS Code 內建的簡易瀏覽器把網頁放在框裡，開不了 Touka。實際驗證：`e2e-real/other-port.spec.ts`（正式標頭下被瀏覽器擋下；`serve-headers=off` 模擬開發模式時驗 `FrameGuard`）。
+
+## 專案側欄的「給審查員的規則」（ADR-0340 E3）
+
+- 右側「專案」分頁（`ProjectSidebarView`）在最近檔案變更下面多一區 `ProjectReviewerRules`（`key=projectId`，換專案就重來）：顯示目前的規則與字數（超過上限標紅、說明）；`can_edit` 時有「從 AGENTS.md 匯入」（只放進欄位，不存）與「儲存」（沒改過、超過上限時不能按）；不能改的人欄位唯讀、沒有按鈕。讀不到規則時整區不顯示。說明寫明規則會送給審查員用的模型廠商。
+- 資料層 `useProjectReviewerRules(projectId)` 回 `{view, isLoading, save, importFromAgentsFile}`，經 `fetchTouka` 打 `GET`／`PUT /v1/ui/projects/{id}/reviewer-rules` 與 `GET .../reviewer-rules/import`（id 經 `encodeURIComponent`）；失敗回 `{ok: false, code?}`，畫面用 `errorMsg(code)` 說原因。匯入時伺服器拿掉看不見的字元，`hidden_removed > 0` 時畫面另外提醒拿掉幾個。型別 `ReviewerRulesView`、`ReviewerRulesImport` 由 `api.ts` 產生（`lib/types.ts` 別名）。字串在 `projects.reviewer_rules.*`。
+
+## 專案側欄的「不用再問的事」（授權清單，ADR-0357）
+
+- 右側「專案」分頁在「給審查員的規則」上面多一區 `ProjectReviewGrants`：逐筆顯示完整原話、標明「審查員的理解」的範圍、整個專案或只限那段對話、日期，以及出處（還在清單裡的對話可以點過去）。一筆都沒有時整區不顯示；讀不到時說讀不到與原因。刪除先用 `Dialog` 確認，裡面再寫一次原話與範圍。
+- 原話與範圍經 `lib/visible_text.showWords` 把看不見的、看起來是空白的字元標成跳脫碼（換行、tab、表情符號的樣式字元照留），連續的空行縮成一行。
+- 資料層 `useProjectReviewGrants(projectId, refresh)` 回 `{grants, ready, failed, code?, remove}`（`ready` 是讀過了沒），經 `fetchTouka` 打 `GET`／`DELETE /v1/ui/projects/{id}/review-grants`。`AUTH_PERMISSION_DENIED` 當成沒有這一區、不算錯誤（`denied`），其他失敗（含要先完成本人驗證的 403）`failed`；刪除遇到 404 算刪掉了；側欄的重新整理鈕讓 `refresh` 加一就重讀；只收最後一次讀取的結果，晚到的舊回應不會把刪掉的放回來。
+- 聊天裡的提示 `ReviewGrantNotice`（PR-B2a）：審查員記下或取消一筆時，`TurnNoticeList` 在回覆下方另外顯示（不是警告，也不收合），寫範圍與原話的前 300 字；記下的可以展開，用同一個資料層從清單讀完整原話，共用 `GrantItem` 的刪除。清單裡沒有那一筆就說已經刪除或不再有效，沒有權限看、讀不到各自照實說。側欄的清單要按重新整理才會更新。
+
+## 專案頁的下載按鈕（ADR-0332 PR B）
+
+- 每張專案卡片都有一直看得到的「下載」按鈕（`projects.projects_view.download_aria` 帶專案名稱）。按下先跳 `confirmToast`：zip 裡是代理人寫的程式，用 VS Code 開時選「不信任」（`download_confirm_message`）；確認後才下載；打包時按鈕停用並顯示 `download_in_progress`。
+- `useProjects.downloadProject(project)` 回 `ProjectDownloadResult`：經 `fetchTouka` 打 `GET /v1/ui/projects/{id}/download`（id 經 `encodeURIComponent`），成功時把 blob 交給暫時的 `<a download>` 存檔、40 秒後收回網址，回 `{ok: true}`；被拒絕是 `{ok: false, code?, reason?}`；斷線只有 `{ok: false}`。不做帶 token 的下載連結。
+- `lib/project_download.ts`：`projectDownloadFileName(name, now)` 是專案名稱（Windows 保留字元、控制字元、雙向控制字元換成 `_`，去掉頭尾空白與點，最多 60 字，空的用 `project`）加 `-YYYY-MM-DD.zip`；`projectDownloadFailureText` 選一句：`VALIDATION_ERROR` 加下載的原因 → `download_reasons.<原因>`，加專用空間的形狀 → 和登記同一句 `space_reasons.<原因>`；`REQUEST_TOO_LARGE` 加超過上限的原因 → `download_reasons.<原因>`；`PROJECT_DOWNLOAD_BUSY`、`PROJECT_FOLDER_TAKEN` → 錯誤碼的說明；`PROJECT_FOLDER_MISSING` → `download_folder_missing`；`AUTH_PERMISSION_DENIED` → `download_not_allowed`（只有主人能下載）；其他 → `download_failed`。
+
+## 專案頁的清單與編輯（2026-12-17）
+
+- 專案清單只有 `ProjectProvider` 這一份（專案頁、側欄分組、頂列、右欄專案分頁都讀它）。專案頁新增、編輯、刪除成功後呼叫 `refreshProjects()`；刪除另外重抓對話清單（後端會清掉對話的專案欄，對話版本跟著變）。只收比已經放上去的新的那次；登入狀態翻轉時清空重讀，還在路上的不收。右欄的重新整理也會重抓。
+- 表單是 `components/projects/ProjectForm.tsx`，新增與編輯共用，在清單上方；按編輯或新增時焦點移到名稱欄（畫面跟著捲上去）。編輯帶原本的編號打 `POST /v1/ui/projects/save`。換資料夾時先提醒後果（檔案不搬、授權不再算、專用空間清 HOME）；右欄發現資料夾換了會重讀檔案樹、git 與授權。路徑範例取自 `GET /v1/ui/settings/workspace` 的 `project_space`，沒有就用本機寫法。
+- 側欄的專案分組用名稱記收合狀態，改名後那一組會重新展開。
+
+## 專案頁登記失敗的原因（ADR-0332）
+
+- `useProjects.saveProject` 回 `ProjectSaveResult`：成功是 `{ok: true}`；被拒絕是 `{ok: false, code?, reason?}`（`getResponseErrorCode`、`getResponseDetailString(res, "reason")`；斷線時兩個都沒有）。
+- `lib/project_save_wording.ts` 的 `projectSaveFailureText` 選一句：`VALIDATION_ERROR` 加專用空間的原因 → `projects.projects_view.space_reasons.<原因>`；`PROJECT_HOME_NOT_CLEARED` 加不會自己好的原因（`protected_location`、`scan_limit`、`executor_no_project_root`、`executor_project_root_mismatch`）→ `projects.projects_view.home_reasons.<原因>`；`PROJECT_FOLDER_TAKEN`、`PROJECT_FOLDER_MISSING`、`PROJECT_HOME_NOT_CLEARED` → 錯誤碼自己的說明（`error.project.*`）；其他 → `projects.projects_view.save_failed`。表單保持開啟。
+- 審批卡的 `project_not_in_executor` 改說專案不在專用空間（`touka-projects`）與怎麼放進去。
+
+## 刪掉的代理人的舊對話（ADR-0326 PR 3a）
+
+- `Session.former_agent_id`：解除綁定時綁的是誰（代理人刪掉、名字給了新代理人）。只能看，存檔不收。
+- 側欄（`SessionTree`）：沒有 `agent_id`、有 `former_agent_id` 的對話，模型標籤顯示「原本：名字」（`session_tree.formerAgentName`，去掉 `ToukaSoul` 前綴；用中性的「原本」，名字也可能是一般模型）；這種對話落到「其他」，不進同名新靈魂的資料夾。
+- 匯出（`formatToOpenWebUI`）的模型名依序 `agent_id`、`home_for_agent`、`former_agent_id`、目前選擇。
+- 打開這種對話不自動切模型；送出前照舊先把 `agent_id` 存成目前選的模型（`useChatStream`），等於改綁。
+
+## 開發者通道設定頁（ADR-0335 PR 2，暫時功能）
+
+- 分頁 `dev_channel`，只有 admin 看得到。資料層 `useDevChannel`（開關、憑證）與 `useDevChannelHistory`（`GET /v1/dev-channel/admin/history`，手動重新整理，只採用最後一次請求的結果）。
+- 憑證明文只在 hook 的記憶體，不寫瀏覽器儲存；可複製、可隱藏，離開頁面或狀態顯示沒有憑證時就清掉。打開、重新產生、作廢先確認；關閉直接送。失敗時照錯誤碼顯示原因。
+- 回報與公告只當純文字（`whitespace-pre-wrap`），看不見的字元用 `lib/visible_text.ts` 換成跳脫碼；回報上方固定標示是代理人寫的資料。讀不到或檔案壞掉時照實顯示，不當成沒有回報。
+
+## 本機小幫手設定頁（ADR-0312）
+
+- 分頁 `local_helper`，只有 admin 看得到。資料層是 `useLocalHelper`，每 10 秒更新狀態。
+- 配對碼只放在 hook 的記憶體，不寫瀏覽器儲存，離開頁面就沒了。換新和解除都要先確認。
+- 讀不到狀態時照實顯示，不當成沒配對。搬移與刪除照 Touka 的模式核准（見下一點），碰到小幫手的底線才在小幫手視窗按。
+- 請小幫手開放資料夾（ADR-0320）：配對而且小幫手開著時，這一頁多一個 `LocalHelperOpenFolder` 區塊（小幫手離線時按鈕停用）（狀態由 `LocalHelperTab` 用 props 傳下去，不另開計時器）。資料層是 `useLocalOpenRequest`：去掉前後空白與一組引號後 POST，自帶中止訊號（離開頁面就中止、最多等 170 秒）。小幫手一定跳視窗，結果要等人在小幫手決定或 2 分鐘到；關掉頁面不會撤回。先看 HTTP 狀態：403、409 才用 `getResponseErrorCode` 查代碼，422 是路徑不合格式，401、5xx、網路錯誤說沒有收到結果（請求可能已經交給小幫手）；等待中或已有結果時，小幫手斷線也繼續顯示這個區塊；每個小幫手代碼都有一句話，舊版小幫手的 `bad_request`、`not_supported` 說要更新。也可以照舊在小幫手主視窗加。
+- 開放中的資料夾（ADR-0330）：配對而且小幫手開著時，`LocalHelperFolders` 區塊列出名稱、完整路徑、只能看或可以改、暫停中；被看見時警告；寫明以小幫手主視窗為準與怎麼叫出主視窗。資料層 `useLocalHelperFolders` 每 10 秒讀 `GET /v1/local-bridge/folders`，403（不是配對的人）就停止讀取；清單只放在記憶體。`/status` 的 `version_problem` 讓 `LocalHelperTab` 說要重裝小幫手或更新 Touka，不再說「小幫手沒有開著」。
+- 拿掉、改成只能讀（ADR-0330 2b）：`LocalHelperFolders` 的每一列（`LocalHelperFolderRow`）有「拿掉」，可以改的另有「改成只能看」，按了先確認，被看見時沒有按鈕，送出中寫「正在請小幫手改」，送出中或已有結果時小幫手斷線也照樣顯示結果；資料層 `useLocalFolderRevoke` 呼叫 `POST /v1/local-bridge/folders/revoke`，成功後馬上重讀清單（`useLocalHelperFolders` 的第二個參數）。結果用 `revoke_result.*` 說成「已拿掉／已改成只能看」「沒有改（原因）」或「不確定有沒有改」。`LocalHelperOpenFolder` 對 `already_open` 說「已經在開放的『X』裡面」並提醒裡面的 Git 專案、連結與受保護的名稱仍然用不了，對帶 `contains` 的回答說包住了哪些。
+- 審批卡的「小幫手掃描到的清單」（ADR-0317）：`HelperPreview` 元件，等寬字、可以捲動。解析在 `stream_tree`（`ToolStepPreview`，型別在 `tree_history.ts` 手寫，同 `review_reason`）；卡片完整顯示時核准請求帶 `payload.preview_ack`，卡片答完就把 ack 丟掉，不留在對話紀錄。清單放在參數之後、緊接著按鈕，代理人寫的理由假造不了它下面的位置。
+
 ## 換後端網址與登入憑證（ADR-0297）
 
 - 憑證綁發它的後端：`fetchTouka`、`fetchChatStream` 對別的網址不帶卡、不先續期、401 也不續期重送。`setAccessToken(token, origin)` 不傳 origin 時綁目前網址；測試設卡後打另一個網址會收不到卡。
+- 一個請求只屬於送出它的那次登入（ADR-0144 2026-12-17 修訂）：送出後登出或換了帳號（別的分頁換的也算），`fetchTouka`、`fetchChatStream` 不續期、不用新帳號的卡送出或重送，原樣回傳 401／404。呼叫端要在登入狀態改變時（`touka_auth_changed`）重新讀。
 - 會換網址的寫入一律走 `publishConnections`（先寫 localStorage 再發 `touka_connections_updated`）。`useStoredConnections` 的 setter 與清理舊版真值的 `scrubStoredConnectionKeys` 也會寫，但只寫遮罩、不發事件。元件讀目前網址用 `useActiveProxyUrl`，它同時聽事件與別的分頁的 `storage`。
 - 瀏覽器裡的連線清單不留第三方金鑰：`publishConnections` 與 `useStoredConnections` 寫進去的、事件帶的、讀進記憶體的，金鑰都是遮罩（`maskConnectionKeys`；遮罩是後端 `utils/secrets.py` 的 `MASK`，前端鏡像在 `lib/secretMask.ts`）。這次輸入的真值只在記憶體裡，隨 `POST /v1/ui/connections` 送出，後端收下後記憶體裡也換成遮罩；後端收到遮罩就保留它存的真值，沒有就存成沒有金鑰。`StoredConnectionKeyCleanup`（掛在 `layout.tsx`，和 `RetiredSnsStorageCleanup` 並列）載入時把舊版存的真值換成遮罩，寫不回去顯示 `settings.connections_tab.storage_cleanup_failed`。舊的 `/connections` 頁只寫本機，沒有金鑰欄位。
-- 設定頁存檔算出的網址和目前不同時（改網址、新增、勾選、停用、刪除），`saveConnections` 回 `false` 並跳確認，確認後才走 `switchProxy`：探測新網址（`isProxyReachable`，不帶憑證，要符合 `validHealth`）→ 向舊後端登出（`logoutTouka(舊網址, signal)`）→ `publishConnections` → AuthGuard 回登入頁。切換時不呼叫 `POST /v1/ui/connections`。探測失敗只顯示錯誤，清單與登入都不變。
+- 設定頁存檔算出的網址和目前不同時（改網址、新增、勾選、停用、刪除），`saveConnections` 回 `false` 並跳確認，確認後才走 `switchProxy`：探測新網址（`isProxyReachable`，不帶憑證，要符合 `validHealth`）→ 向舊後端登出所有地方（`logoutTouka(舊網址, signal, 'everywhere')`）→ `publishConnections` → AuthGuard 回登入頁。切換時不呼叫 `POST /v1/ui/connections`。探測失敗只顯示錯誤，清單與登入都不變。
 - 同網址存檔照舊 `POST /v1/ui/connections`；網址比對經 `normalizeProxyUrl`，尾斜線與 `/v1` 不算換網址，`localhost` 換 `127.0.0.1` 算。
 - `GET /v1/ui/connections` 的回應經 `keepActiveProxy`：算出的網址和目前不同時，Proxy 項目留本機的，其他連線用後端的。回應到達時網址已換就丟棄。
+- 設定檔讀不出來（ADR-0361）：連線、MCP、機器人三個設定 hook 最近一次讀取失敗時給 `loadProblem`（MCP 是 `mcpLoadProblem`），頁面用 `ConfigProblemNotice` 說明並可重讀，讀到之前不送存檔；換網址照常。群聊白名單頁（`useGroupSettings`）用提示說明，讀到之前同樣不送。訊息經 `error_handler.getConfigProblem`。靈魂頁看 `config_problem`，用自己的文字：`broken` 提醒存檔會重建，仍然可以存；`locked` 不給存。MCP 看不懂的幾台由 `InvalidMcpServers` 列出，按刪除才放進 `remove_invalid`。
 - `AuthContext` 在網址移動時（這個分頁的事件，或別的分頁改了清單、清掉 storage）向舊後端登出並清卡。
-- 換網址是真的登出：這個帳號在舊後端所有裝置都要重新登入。成功時沒有提示（Toaster 隨登出卸載），登入與註冊頁顯示目前的網址（`app.login_page.connected_to`）。
+- 換網址是真的登出：這個帳號在舊後端所有裝置都要重新登入（打 `/auth/logout/all`，舊版後端回 404 時改打 `/auth/logout`；ADR-0336）。成功時沒有提示（Toaster 隨登出卸載），登入與註冊頁顯示目前的網址（`app.login_page.connected_to`）。
 
 ## 模型輸出的 Markdown 與流程圖（ADR-0294）
 
 - 聊天訊息（`MessageItem` 兩處）與 artifact 的 Markdown（`ArtifactView` 的 `MarkdownRenderer`）一律用 `components/markdown/SafeMarkdown.tsx`；呼叫端可以加自己的元件，`img` 換不掉；不收 rehype 外掛，原始 HTML 不顯示。新的顯示處也要用它（`src/` 裡只有它能匯入 `react-markdown`）。
+- 聊天回覆的排版（路線圖第 19 項 A1）：專案沒有裝 typography 外掛，`prose` 沒有作用，清單、標題、引用、表格的樣式由 `components/markdown/markdownBlockComponents.tsx` 的 `MARKDOWN_BLOCK_COMPONENTS` 給（`MessageItem` 放在自己的 `pre`、`code` 前面）。回覆框 `space-y-3` 給區塊之間的距離、`wrap-anywhere` 只在一個字放不下時才斷開；回覆框本身不設 `whitespace-pre-wrap`（否則 Markdown 夾在區塊之間的換行字元會變成空白行），改由段落與清單項目自己設，裡面換的行照舊保留。清單、清單項目、引用拿掉緊鄰區塊（前面或後面是區塊）的空白字串（保留換行的清單項目裡，巢狀清單與引用會繼承）；引用左線、分隔線、表格框線用字色加透明度（`border-current/30`），引用不變灰也不降透明度，彩色的使用者泡泡上才看得到；段落與清單項目拿掉硬換行 `<br>` 後面的換行字元。元件不把 react-markdown 的 `node` 傳到頁面。
+- 程式碼區塊（codeblock-collapse）：對話裡的區塊（使用者泡泡、群聊分段也一樣）由 `components/chat/CodeBlock.tsx` 畫，超過 30 行（`lib/chat/codeFold.ts` 的 `CODE_FOLD_MAX_LINES`）時預設只放前 15 行的文字（`CODE_FOLD_PREVIEW_LINES`），下面的按鈕寫「展開（共 N 行）」、帶 `aria-expanded`／`aria-controls`；複製、套用一律用全文，成品擷取、送給模型與匯出讀的是原文，不受影響。收起時不另外捲動（自己捲會和 Virtuoso 量高度後的修正互相拉扯）；收合按鈕是同一顆，焦點留在它身上。展開過的區塊記在這個分頁的記憶體（Virtuoso 捲出畫面再回來會重新掛載）：鍵是訊息 id 加區塊在 Markdown 裡的起點，不含程式碼內容；最多 200 個，換帳號、換後端、登出時清掉，重新整理就回到收起。已知限制：從很長的展開區塊底下收起時，畫面會停在區塊後面的內容，往上捲就回到收起的區塊，焦點留在按鈕上（對話清單的虛擬捲動 react-virtuoso 把捲動容器設成 `overflow-anchor: none`，關掉了瀏覽器的捲動錨定）；收起的部分在頁面上搜尋不到、手動選取不到；同一則回覆被工具步驟分成幾段時，不同段裡起點相同的區塊共用狀態。實際驗證：`e2e-real/code-fold.spec.ts`。
 - 圖片：`lib/markdownImagePolicy.ts` 解析網址後比來源。前端頁面同來源、目前連線的後端同來源、後端是本機時同協定同埠號的另一種本機寫法照常顯示，加 `referrerPolicy="no-referrer"`；其他顯示「外部圖片（未載入）＋網站名稱」（`markdown.external_image_blocked`），是在新分頁開的連結（`noopener noreferrer`）；帶帳號密碼的網址與其他協定只有文字、沒有連結。
 - 流程圖：`lib/artifacts/mermaidSandbox.ts` 的 `renderMermaidInSandbox(id, text)` 在一個隱藏的沙箱框裡畫（`ARTIFACT_SANDBOX`＋`ARTIFACT_CSP`，畫圖當下載不到任何外部資源），回傳 SVG 字串；框只建一次、各圖共用（載入失敗或某張圖逾時就重建，其他在等的圖改在新框重送一次）；同一個 `id` 一次只送一個請求，新內容取代還在等的舊內容，被取代的呼叫拿到最新那份的結果，每張圖的 15 秒從送進框才算；第一次畫圖時才載入 mermaid（產品程式不要匯入 `mermaid`，型別除外）。框裡套用 `MERMAID_CONFIG`（`lib/artifacts/mermaidConfig.ts`，圖裡的設定指令改不了 `secure` 列的欄位，含三個樣式欄位）。回傳的 SVG 經 `lib/artifacts/sanitizeMermaidSvg.ts` 再放進頁面：外部網址的屬性與樣式片段移除，文字標籤（`foreignObject`）與 `click` 連結保留，連結在新分頁開。
 
@@ -27,11 +137,21 @@
   - 型別從 `api.ts` 經 `lib/types.ts` 取（`HooksConfig`、`HookMatcherGroup`、`CommandHook`、`HttpHook`、`HookRun` 等）。
 - 無痕提示：`hooks/useHooksActive.ts` 只在無痕對話查 `GET /v1/hooks/active`，送出訊息後（`isSending` 變了）再查一次，查不到維持上次結果；`components/chat/IncognitoHookNotice.tsx` 在 `active` 時顯示（`role="status"`）。
 - 回覆失敗：串流結尾的 `generation` 是 `error` 時，`stream_tree.markGenerationFailed` 在助理節點記 `generationFailed: true`（在畫面的對話樹裡；模型失敗時後端回 `skipped`／`generation_failed`，畫面用 user 保存的版本把這一則存一次，不跳保存提示，版本對不上才照舊提示；無痕也有標示），`MessageItem` 顯示「這一輪回覆失敗」（`role="alert"`）。保存狀態照 ADR-0231，不因此改變。
+- SNS 回覆送不出去（ADR-0322 PR 2a）：後端在助理節點寫 `deliveryFailed: true` 與 `deliveryPlatform`（平台代號）；`MessageItem` 顯示一行「這則回覆沒有送到 Discord。」（`DeliveryFailedNotice`，i18n `chat.message_item.delivery_failed`／`delivery_failed_other`，認不得的平台寫外部平台）。組歷史時 `turnNotes.withTurnEndNote` 在停止／出錯記號之後加「〔這則回覆沒有送到 {平台}〕」，和後端 `interjection_notes.py` 同名常數一字不差。心跳與 SNS 失敗的節點也帶 `generationFailed`（content 只有已寫出的文字，可能是空的），畫面照舊顯示「這一輪回覆失敗」。
+- 小提示（ADR-0322 PR 2b）：工具計時、攔截、工具輪額度、中斷、拒答、各種警告由 `turn_notice` 事件送來（`connections.ts` 白名單；欄位 `kind`、`params`、`text`），不在回覆文字裡。`stream_tree.applyEventToTree` 存進助理節點的 `notices`（`{kind, params}`，每個節點最多 50 則，滿了只有授權清單的變動還進得去、擠掉最舊的單一工具小提示；種類不認得的略過），`TurnNoticeList` 照 `chat.turn_notice.<kind>` 顯示在回覆下方（灰字、可收合；授權清單的兩種另外顯示，見「不用再問的事」；全是工具計時時預設收合，串流中後來出現警告或中斷就打開，使用者按過就照使用者的）。`notices` 不送給模型；`buildApiHistory` 組歷史時先用 `turnNotices.stripLegacyLogLines` 拿掉舊回覆裡混進來的日誌行。
+- 回覆照順序（ADR-0342）：`ToolStep` 多了 `textAt`（步驟建立時回覆已接進的字數，UTF-16；`stream_tree.applyEventToTree` 照節點目前的 `content` 長度記，之後同一步不改）、`finishedAt`（`tool_result`／工具例外 `error` 的 `finished_at`，epoch 毫秒整數）、`durationMs`（`duration_ms`）、`blocked`（沒有對應步驟的失敗結果，畫面寫「沒有執行」）。什麼算回覆文字由 `lib/chat/streamText.ts` 的 `sseTextDelta` 決定，`dispatchSseLine` 用它接文字；後端存檔用同一規則（黃金案例 `lib/chat/__tests__/toolTimeline.golden.json` 前後端共用）。沒有對應步驟的 `tool_result` 建一步（編號空字串略過），失敗的標 `blocked`。`MessageItem` 在任何一步帶整數 `textAt`、而且不是群聊（`ChatArea` 傳的 `groupChat`：這段對話的模型是 `GROUP_CHAT_ID`；或回覆的 `name` 是它，不分大小寫）時改用 `ReplyTimeline`：`lib/chat/replyTimeline.ts` 的 `buildReplyTimeline` 照位置切文字（收在 `[0, 長度]`，同位置照開始順序，只隔空白的兩組合併，沒有位置的放最後），兩段文字之間交給 `ToolGroupRow` 收成一行（有失敗、沒有執行、執行中、等核准、等填表就自動打開並寫出數目，使用者按過照使用者的，收起來時還在等人的卡片與表單照樣顯示），展開是原本的 `ToolStepTracker`（每列右邊寫完成時間與耗時）。沒有位置的回覆照舊版面。`TurnNoticeList` 把整回合的警告（`turnNotices.splitNotices`：不在 `PER_TOOL_NOTICE_KINDS` 裡的）用醒目框一律顯示；單一工具的灰字，`params.call_id` 已經有一列的併進那一列（`MessageItem` 用 `splitNotices` 的 `byStep`，照順序畫時經 `ReplyTimeline`／`ToolGroupRow`、舊版面與群聊直接交給 `ToolStepTracker` 的 `notes`；翻譯後寫在列下面，列上有完成時間時工具計時那句不重複），其餘列在下面（全是例行計時就收合，有失敗或攔截就打開）。同一個編號先被擋下、後來又有 `tool_start` 或核准卡時，那一步讓給後來的（拿掉 `blocked`、換工具名稱與位置）。新種類 `review_denied`（審查員不准）。給 AI 的工具紀錄（`toolRecords.ts` 的 `listable`）跳過 `blocked`。任務清單改走 `task_list` 事件（見「任務清單畫面」一節），`mission_tools` 的工具結果不再通知看板、不打開側欄。
+- 子代理看得見（ADR-0342 PR B）：`SessionActivityProvider` 多回 `subagentsOf(sessionId)`（工作狀態的 `subagents`，依對話分開，內容沒變沿用同一個陣列；`parseSessionActivity` 另外驗這一欄，壞了或舊後端沒給當成沒有）。`ChatArea` 用 `RunningSubagentsScope` 包住訊息列表，把開著的這段對話的那份放進 `RunningSubagentsContext`（工作狀態更新時只有這一層重畫），最新一則回覆上方 `RunningSubagentsBar` 寫「目前 N 個子代理在跑」；`ToolStepTracker` 在 `dispatch_subagent`／`dispatch_subagent_group` 那一步下面畫 `SubagentCard`（代號、目標前 80 字、怎麼等它、還在跑用工具編號對上，群組是 `<編號>#<序號>`；沒派出去的不畫），`ToolGroupRow` 有子代理還在跑時算執行中並自己打開。統計頁 `TokenUsage` 讀 `/v1/stats` 的 `subagents` 寫出派它的靈魂與目標。
+- 子代理做了什麼（ADR-0359）：`SubagentCard` 的每個子代理下面一塊 `SubagentSteps`（對話編號由 `RunningSubagentsScope` 的 `SubagentSessionContext` 給，不在訊息列表裡就不畫）。`hooks/useSubagentRun.ts` 讀 `GET /v1/ui/sessions/{id}/subagent-run`：打開時讀一次，還在跑或派工那一步還沒結束時每 `SUBAGENT_RUN_POLL_MS`（3 秒）讀一次、分頁看不見時不讀，工作狀態說停了但紀錄還寫著 `running` 就讀到它寫完，讀不到時每 `SUBAGENT_RUN_RETRY_MS`（10 秒）再試；完整輸出（`…/subagent-run/output`）按開才讀。讀的期間換了帳號或後端，結果不用。`lib/chat/subagentRun.ts` 把回應轉成 `ToolStep`（壞的步驟只丟那一步、整份看不懂當讀不到、不帶審批與表單）。步驟列用 `ToolStepRow`（從 `ToolStepTracker` 拆出，`readOnly` 不畫審批卡與表單；派工那一步的卡片由 `ToolStepTracker` 從外面傳進去）。`state: "none"` 在跑或派工那一步還沒結束（群組排隊中）時寫輪到它才開始記，其他寫沒有紀錄；派工還在等核准時不畫。在區塊裡按開任何東西，就當成使用者選了打開，並經 `KeepToolGroupOpenContext` 叫外面的 `ToolGroupRow` 別自己收起來。紀錄的 `started_at` 比派工那一步的 `finishedAt` 晚超過 60 秒，寫被同編號的新派工蓋掉。
+- 被停止：串流結尾的 `generation` 是 `cancelled`，或自己中止（含 `PROMPT_STOPPED`）時，`stream_tree.markGenerationStopped` 在助理節點記 `generationStopped: true`；畫面不變，網路錯誤不標。`buildApiHistory` 組下一輪時，被停止或失敗的助理節點 content 最前面加 `lib/chat/turnNotes.ts` 的固定記號（給模型看、不走 `t()`；後端 `annotate_node` 同一份文字），回合數不變（ADR-0318）。
+- 工具紀錄（ADR-0319）：`buildApiHistory(linear, userMsgId, resolvedInput, { toolRecords })` 開著時（`StreamRegistryProvider` 在群聊 `GROUP_CHAT_ID` 以外都開），助理節點存下的 `steps` 由 `lib/chat/toolRecords.ts` 寫成紀錄，放在插話標註之後、原本文字之前；視窗照 `countRounds`：最近 10～19 輪詳細（工具名、最多 3 個參數開頭、結果、結果開頭 80 字；每則 900 字）、再往前 50 輪簡短（名稱與結果，200 字）、更早不帶。每一則送出的內容（含這一輪輸入、插話文字、內嵌文字附件）裡的「〔工具紀錄」都換成「［工具紀錄」。只改送出的副本，存檔與畫面不變。`stream_tree` 把 tool_result 事件的 `error_class` 存成 `ToolStep.errorClass`。後端 `utils/tool_records.py` 同一套規則，黃金案例檔 `lib/chat/__tests__/toolRecords.golden.json` 鎖住兩邊輸出。紀錄另外遮 `Authorization` 鍵名與字串裡的 `"鍵名": "值"`（兩邊都有）；後端另外換多段與 JSON 字串形式的多模態內容裡的假標記（ADR-0324）。
 - 回覆失敗的原因：模型失敗時後端在結束前多送一則 `touka_progress`（`kind: generation_failure`，帶 `error_type`；發請求的人是人類 admin 才另帶廠商原文 `detail`，已遮憑證與路徑、限長）。串流結束事件不動（前端逐欄比對，多一欄整個不採用）。`GenerationFailedNotice` 依代碼翻譯，認不得或舊對話沒有原因就顯示原本那句；`detail` 只當純文字。活動列濾掉這個 kind。`detail` 不進對話樹（樹會存檔、會和存檔比對，靈魂和擁有者也讀得到存檔）：`reduceProgress` 拿掉它，`lib/chat/failureDetailStore.ts` 只放記憶體，重新整理後只剩分類，換帳號或換後端時和對話清單一起清空（`SessionListProvider.ensureScope`）。分類照 HTTP 狀態碼（200 之後的錯誤看本文的型別），各家用法不同（額度用完可能回 429），要看原文才準。
+- 審查員花費（ADR-0342 PR C）：`touka_progress` 的 `kind: review_usage`（`total`、`cost`，每次送審後的累計值）照一般進度存進回覆的 `progress`；`describeProgress` 寫「審查員 $y」，`AgentActivityStrip` 把它排在本回合花費（`token_usage`）後面。本回合的數字不含這份。
 - 模型快下架（ADR-0310）：`hooks/useModelLifecycleAlerts.ts` 問 `GET /v1/models/lifecycle-alerts`（登入後問一次、每小時一次；後端回 `checking: true` 時 5 秒後再問；憑證換了先清空再重問），`components/chat/ModelLifecycleNotice.tsx` 顯示在聊天區上方，沒有提醒就不顯示。形狀不對的回應當成沒有，看不懂的一筆只略過那一筆，暫時失敗（HTTP 錯誤、連不上、回應不是 JSON）保留上一次的結果。只提醒，不換模型。
 - 系統監控的快取命中率與價目表（ADR-0311）：`useSystemMonitoring` 帶 `/v1/stats` 的 `cache_hit_rates`、`pricing`，`CacheHitRates` 照「靈魂 · 用途」分列（比例由後端算好，沒有輸入顯示「—」；已知的用途給好懂的名字，廠商和自訂連線照鍵名），`PricingNote` 顯示查證日期、自己改過價格的說明、用該家最高價估的模型。
-- 審批卡：`tool_approval_request` 有 `hook_reason` 時（`stream_tree.ts` 存成 `hookReason`），`ToolApprovalCard` 顯示「管理員設定的 hook 要你確認」與理由，和審查員的理由分開。
+- 審批卡：`tool_approval_request` 有 `hook_reason` 時（`stream_tree.ts` 存成 `hookReason`），`ToolApprovalCard` 顯示「管理員設定的 hook 要你確認」與理由，和審查員的理由分開。理由是後端畫好的字（ADR-0347），照原樣顯示；理由那格不得加 `dir=auto` 或 `unicode-bidi: plaintext`。
+- EvolutionModal（技能安裝與演化部署的視窗）：事件裡的字串是後端畫好的字（ADR-0347），照原樣顯示；`env_requirements` 是原值（當 `envVars` 的鍵）。不得加 `dir=auto` 或 `unicode-bidi: plaintext`。
 - 聊天送出被 UserPromptSubmit hook 擋下（403 `HOOK_PROMPT_BLOCKED`）：`ToukaApiError` 多 `reason`（取自 `detail.reason`），`useHookBlockNotice` 以專屬通知顯示擋下與理由（理由最多 2,000 字），不再顯示成網路錯誤。
+- 核准卡的結果多「已取消」（`decision: 'cancelled'`）：這一輪被停止或卡片被關，沒有人決定；徽章顯示「已取消，沒有人決定」（ADR-0318）。
 - 被擋下的這一輪：`StreamRegistryProvider` 用 `stream_tree.dropBlockedTurn` 把這則 user 訊息和它的空回覆從樹裡拿掉（上一則訊息的其他分支保留；這則訊息底下還有別的分支、或形狀對不上時不動），再照「後端沒有存文字」的完成流程存回（`completeProducer` 的 `generation: 'completed'`＋`{status: 'skipped', reason: 'no_text'}`，以 revision 比對；後端在送模型前就拒絕，什麼都沒寫）。對話標題若是用被擋文字的前 20 字建的，換回第一則 user 訊息（沒有就「新對話」）。`StartStreamParams.onHookBlocked` 通知 `useChatStream`，`ChatProvider` 在使用者還在這個對話、輸入框還空著時把文字放回去。只有 hook 擋下才拿掉這一輪；模型失敗（`generation: 'error'`＋`generation_failed`）時保留這一輪、照同一條路存一次（見上面「回覆失敗」）；取消與其他錯誤照舊不存（ADR-0231）。
 - 停止：`StreamRegistryProvider.stopStream` 查 `/stream/state` 沒有進行中的串流時（`state: null`、讀不到（例如無痕還沒有串流時回 403），或只剩上一則已結束的登記；例如 UserPromptSubmit hook 還在跑），改送不帶 `stream_id` 的 `POST /v1/ui/sessions/{id}/stop`，讓後端在 hook 跑完後不送模型（409 `PROMPT_STOPPED`；後端停的是這個人還在等的請求，對話已存在時也停整個對話）。這次停止回 404 表示兩次呼叫之間串流開始了：再讀一次，是這一輪的串流才帶 `stream_id` 停止。有進行中的串流但不是這一輪時什麼都不送。請求還沒在後端登記成等待中（剛按送出就按停止）時，這個不指名的停止照原本的路停整個對話（對話正在跑的心跳也會停下）；沒有 hook 的使用者也一樣。
 - 別處停止：聊天送出收到 409 `PROMPT_STOPPED`（這一則在開始串流前被另一個分頁或裝置、或重置靈魂停止）時，`usePromptStoppedNotice` 顯示一次「這次回覆在開始前就被停止了」，`StreamRegistryProvider` 當成中止（generation 存成 `cancelled`、訊息留著），不顯示網路錯誤。自己按停止時前端先當成中止，不會走到這裡。
@@ -49,7 +169,7 @@
 
 - SoulStudio 建立與編輯共用 `components/studio/SoulToolPicker.tsx`；清單由 `hooks/useSoulToolCatalog.ts` 讀 `/v1/tools_stats`，回讀取中／讀完／讀不到三種狀態（換連線就重讀，別的連線讀到的清單不給）。沒讀完時照原樣列出存的條目、不判斷「不在清單」、不給改。
 - 存檔格式與「勾了沒」由 `lib/soul_tools.ts` 決定：內建與記憶工具存名稱，MCP 存 `伺服器/工具`（用 tools_stats 的 `server`、`tool` 欄位）；舊長名 `伺服器__工具` 照舊算勾了，取消勾選時兩種寫法一起拿掉。比對規則以後端 `utils/soul_tool_selection.py` 為準。
-- 清單裡找不到的條目（斷線伺服器的工具、使用者個人授權的工具、舊短名）存檔時保留，標「目前不在清單」，要拿掉得自己按；對不到任何工具的純名稱另外提示可以移除或重新勾選。勾了 `execute_command` 時，tools_stats 的 `tool_companions` 列的配套標「隨 execute_command 一起開」、不能單獨取消。外掛與名稱含斜線的 MCP 工具不在清單裡。不勾任何工具代表全部可用（唯讀頁也寫明，編輯時用警告色）。
+- 清單裡找不到的條目（斷線伺服器的工具、使用者個人授權的工具、舊短名）存檔時保留，標「目前不在清單」，要拿掉得自己按；對不到任何工具的純名稱另外提示可以移除或重新勾選。勾了 `execute_command` 或派工工具時，tools_stats 的 `tool_companions` 列的配套標「隨 X 一起開」、不能單獨取消。名稱含斜線的 MCP 工具不在清單裡。不勾任何工具代表全部可用（唯讀頁也寫明，編輯時用警告色）。
 
 ## 對話換靈魂與家欄位（ADR-0276）
 
@@ -81,9 +201,14 @@ MCP 設定的重啟回應為 `busy`／`waiting` 時，`useMcpSettings` 刷新清
 ## 模型溝通層第 2c 段：三種模式的前端（ADR-0246）
 
 - `AuthSwitcher` 只剩 Manual／Auto／YOLO，選 YOLO 仍二次確認；看不懂的值顯示 Manual。存檔後 `ChatProvider` 重讀對話清單、顯示後端實際存下的模式，被降成 Manual 時 toast 說明只有管理員或這個靈魂的擁有者能開；較舊的回應晚到時忽略。新對話還沒有 `agent_id`、目前選的是靈魂時，切模式一起帶上它存檔；選一般模型不綁，還沒有訊息的對話換模型也不被拉回；這時送出第一句會先把對話重綁到選的模型、顯示後端存下的模式再送（R-2c）。無痕對話鎖定顯示 Manual 並說明「無痕對話無法追溯，只能用 Manual」；在無痕對話要求 Auto／YOLO 時維持 Manual、不呼叫存檔，toast 說明原因。
-- `ToolApprovalCard`：`tool_approval_request` 的選用欄位 `review_reason` 顯示成「審查員轉給你的理由」，`human_only` 顯示「只有你能核准」；兩個欄位在解算事件後保留（`stream_tree`、`tree_history`），型別不對不顯示。沒有新事件種類。
+- `ToolApprovalCard`：`tool_approval_request` 的選用欄位 `review_code`（ADR-0355；`stream_tree` 只收 `lib/review_codes.ts` 認得的碼）決定卡上第一句，第一句一律是固定文字：審查員沒看過的碼寫「這次審查員沒有看過這個動作」再說原因，`model` 與專案規則寫明「以下是…（模型）寫的話，可能引用代理人的說法」再附 `review_reason` 原文（放在有左邊框的引用區塊）；不認得的碼、`other`、只有 `review_reason` 沒有碼時寫中性的「審查員沒有放行這個動作」，再附原文並註明「可能是模型寫的」；要附原文但理由是空的時寫「審查員沒有寫理由」；`interjected`（審查期間你又傳了訊息或拒絕了別的卡，ADR-0356）與 `scope_changed`（審查期間這段對話的專案或它的資料夾換了，ADR-0357）只寫固定一句，不附也不提審查員原本怎麼判。`human_only` 顯示「只有你能核准」；欄位在解算事件後保留（`stream_tree`、`tree_history`），型別不對不顯示。沒有新事件種類。
+- 統計頁「核准卡統計」（`monitoring/ApprovalStats.tsx`，資料在 `useApprovalStats`；ADR-0355）：只在登入者是管理員（`useAuth().user.role === "admin"`）時掛上，第一次讀到結果前不畫；讀 `GET /v1/stats/approvals`，7／30 天切換（新數字回來前留著舊的並說明）；收到 401、或「不是管理員」的 403（`AUTH_ADMIN_REQUIRED`、`AUTH_PERMISSION_DENIED`，例如管理員代打）時整塊（含標題）不顯示，其他 403（例如要先完成本人驗證）顯示那個錯誤；各分類用 `Record<碼, 翻譯鍵>` 窮舉對照表。
 - 設定頁「滑動視窗」多了摘要模型選單與前情摘要開關（`slidingWindow/SummarySettings`，ADR-0305）：選項和 Auto 審查員同一份（`useKeyedModels`，`GET /v1/autonomy/reviewer-models`）；目前的模型不在清單裡時照樣列出並提醒；兩個控制項不受滑動視窗開關影響；仍經 `POST /v1/system/sliding_window` 存檔（admin）。設定型別改用生成合約的 `SlidingWindowConfig`（`lib/types.ts`）。
-- 安全設定的「Auto 審查員」（`AutoReviewerSettings`，資料存取在 `useAutoReviewSettings`，模型清單在 `useKeyedModels`）：選項只來自 `GET /v1/autonomy/reviewer-models`，預設未設定，建議值只是提示；存檔沿用 `POST /v1/autonomy` 寫 `auto_review.model`（只有人類 admin 能改，R-2c）。說明不寫廠商名稱，也不再寫「無痕對話也一樣」（無痕一律 Manual，不會送審）。
+- 安全設定的「Auto 審查員」（`AutoReviewerSettings`，資料存取在 `useAutoReviewSettings`，模型清單在 `useKeyedModels`）：選項只來自 `GET /v1/autonomy/reviewer-models`，預設未設定，建議值只是提示；存檔沿用 `POST /v1/autonomy` 寫 `auto_review.model`（只有人類 admin 能改，R-2c）。說明不寫廠商名稱，也不再寫「無痕對話也一樣」（無痕一律 Manual，不會送審）；寫明平常送最近 3 則、在專用空間的專案裡工作時最多 20 則與專案位置（ADR-0356）。
+- 這一輪那則怎麼來的（`TurnSource`，ADR-0357）由 `ChatProvider` 標、原樣傳到 `startStream`：`handleSend`（輸入框送出、沒送達的插話在回合結束後自動送出）標 `typed`；改自己那則重送標 `editedFrom`；重新產生標 `reuseUserId`，前兩個都不標；點成品框標 `origin: 'touch'`。`typed`、`edited_from` 放進 persistent 的 `ui_persistence`，後端據此記下是不是你說的；無痕不帶。新的送出路徑預設什麼都不標，不會被當成你打的字。
+- 重新產生（`handleRegenerate`）：上一則是你的訊息時沿用那一則——不建新節點、附件照那則的、不動輸入框，新舊回覆在同一則底下並列（用分支箭頭切換）；被 hook 擋下時 `dropBlockedReply` 只拿掉新的空回覆、回到原本停的那一則。沒有指定接點的送出接在畫面上的最後一則（`lastVisibleId`），不接在 `currentId`，而且以清單裡最新的存檔為準（心跳或別的視窗寫進來的也算）；刪掉訊息、切換分支後 `currentId` 也停在那裡。上一則不是你的訊息（靈魂連續說了兩則）時照舊複製成新的一則。
+- 改 AI 的回覆（`handleEditMessage`，`editNodeContent`）：就地改存檔裡那一則，不送出、不開串流，存完關掉編輯框；工具步驟留著，但改用舊版面排在文字之後（原本的位置是照舊文字算的）。回覆進行中、改成空白時儲存鈕不能按。
+- 點成品框送出的訊息在 user 節點存 `origin: 'touch'`（`useChatTouchPort` → `handleSendStream` 的 `source.origin` → `startStream` → `buildUserTurnTree`）；重新產生沿用原本那則、編輯重送照抄那則的 `origin`，打字送出的沒有這個欄位。後端只用它決定那一輪不用預設放行的審查標準（ADR-0356）。
 - 心跳排程（`HeartbeatScheduler`、`heartbeat_mode`）：safe／full 顯示成 Auto／YOLO，看不懂顯示 Manual。新增連線表單的直連標示（`DirectConnectionNotice`）：直連沒有工具、不受權限模式管、不記帳。
 - 錯誤碼 1118～1120（審查員拒絕、無人在場不跑終端、需要人但沒人在場）兩語翻譯。
 
@@ -110,6 +235,9 @@ MCP 設定的重啟回應為 `busy`／`waiting` 時，`useMcpSettings` 刷新清
 - 靈魂頁（`SoulStudio`）主要模型分兩欄：可編輯的你指定的模型（下拉，值是 `config.base_model`；空值時第一個選項是停用的未配置佔位、已存的值不在清單時也以停用選項顯示；選項只列一般模型，不列 `is_agent`、`owned_by` 是 human 或 touka 的項目），與唯讀的目前在用的模型（`GET /v1/souls` 的 `active_brain`，`null` 時顯示翻譯過的未配置）。兩者都有值又不同時加一句說明模型自己換過。存檔照舊送 `base_model`；只改人格時送回原本你指定的，不會把模型自己換的蓋回去。
 - 救援：`AGENT_BRAIN_NOT_SET` 通知帶到靈魂頁後，人類存檔時若還沒有主要模型，你指定的模型（必須在模型清單裡）會成為主要模型；名字不在清單時後端回 404 `MODEL_NOT_FOUND`，畫面照既有的保存錯誤流程顯示它的翻譯訊息，設定與人格都沒寫入。只差大小寫無法判斷時回 409 `MODEL_NAME_AMBIGUOUS`（1220，兩語翻譯 `error.model.name_ambiguous`）。
 - 預設模型不寫死：`ModelProvider` 的 `selectedModel` 初值是空字串，模型清單載入後若還沒選，選 `pickDefaultModel`（`src/lib/default_model.ts`：第一個啟用、沒隱藏、非代理、不離線的模型）；已選的不被蓋掉，找不到就維持空字串。`ChatProvider` 開新對話時目前選的是靈魂，就換成 `pickDefaultModel` 的結果並提示；找不到就不切換、不提示。SoulStudio 建立表單與 `ModelStudio` 的基礎引擎同樣在清單載入後選第一個一般模型。
+- 模型清單的載入狀態（e2e-hooks-flake）：`ModelProvider` 另有 `modelsStatus`（`loading`／`ready`／`failed`），初值 `loading`；`GET /v1/models` 回 `ok` 才算讀到（`ready`），401、5xx、連不上都不覆寫清單，這個登入狀態下讀到過就留 `ready`，沒讀到過才 `failed`。`touka_auth_changed` 時照 `AgentProvider` 作廢：世代加一、清空清單、回到 `loading` 再重抓；換身分前發出、之後才回來的結果（成功或失敗）不改清單、狀態，也不選預設模型；卸載時世代也加一。
+- 送出前先確認知道要用哪個模型（`useChatStream`，有沒有開著對話都一樣）：`selectedModel` 是空字串就不送、不建對話、不把空白模型寫進對話、不清輸入框，提示照 `modelsStatus` 分三種：`loading` 是「模型清單還在載入」（`hooks.use_chat_stream.models_loading`），`failed` 是「讀不到模型清單」（`models_unavailable`），其他是「請先選擇一個代理人（模型）」（`select_agent_first`）。輸入框比模型清單先出現，剛載入就按送出、或剛開新對話／無痕對話就送，都會碰到。實際驗證要等模型選單選好才送（`e2e-real/lib/ui.ts` 的 `waitForModelPicker`，`openChat` 已內含）。
+- 已知限制：重新整理時同一世代會打兩次清單請求（登入事件與掛載各一次），先回來的那次失敗、另一次還在路上時，送出會短暫跳「讀不到」，清單隨即到。換身分時保留上一個 `selectedModel`（`prev || 預設`）；只有在登入頁先用本機卡讀到清單再登入時，重抓期間仍送得出去。
 - 取樣參數 UI 移除：SoulStudio（唯讀、編輯與建立）、`ModelStudio` 的推理參數欄、設定頁 `ModelsTab` 的參數面板都拿掉了；`/create` 頁（沒有任何入口）整頁刪除。`temperature`／`top_p`／`top_k` 的 API 欄位與存放值保留，存檔照原值送回（ADR-0241 起本來就不送給廠商）。
 - ToukaIDE 行內補全：`touka.inlineCompletionModel` 預設留空，留空表示不啟用、不發任何請求；有設才用設定的模型送出。
 - 開發：`npm run test` 先產生 artifact runtime（`gen:artifact-runtime`）才跑 Vitest；`guard:prune`（knip）帶 `--no-gitignore`，產生檔與建置產物由 `knip.config.ts` 的 `project` 排除。
@@ -192,7 +320,7 @@ text／no_text／generation_failed 不是 full；completed no_text 與 error gen
 列表沒有 revision；首次 strict snapshot 必核對內容或綁定明確缺席，不能替舊樹配上最新 token。
 POST 送 confirmed revision；DELETE 送 If-Match，缺席仍等待明確 DELETE 200 才移除。
 `setSessions`／ref 共用 transition，外部 ingress 不視為保存證據；pending／failed／unknown／unconfirmed
-草稿在 state、refresh returned list 與 resume 都受到保護；`set_home` 成功後只有家欄位跟著存檔改（`applySavedHome`）。
+草稿在 state、refresh returned list 與 resume 都受到保護；`set_home` 成功後只有家欄位跟著存檔改（`applySavedHome`）；家標記由設家和清單決定，讀單筆存檔不換（`withSavedHome`，例外是 `pullStoredSession`、`discoverSession`），設家後才送出的清單對受保護的草稿也更新這三個欄位（ADR-0301）。
 省略保留，取消 project 綁定送 explicit null。
 
 scope 綁 proxy origin、實際 credential principal／epoch；明確登入／clear 退休舊操作，同 principal
@@ -203,8 +331,9 @@ user full 成功才送模型。只有同 generation typed terminal 能證生成�
 一般聊天（persistent）送的是這個對話完整的線性路徑（`StreamRegistryProvider` 的 `buildApiHistory(getLinearMessages(tree).slice(0, -1), userMsgId, resolvedInput)`：去掉待填的 assistant，這一句用 resolvedInput），後端據此在家對話本身不再插家對話；
 改成只送最近幾輪之前要先改後端 SoulLayer，否則家對話會失去前文（2026-10-29）。
 full 補存未確認保留非 active registry 富樹。Notice 提供唯讀核對；同內容才 saved，不同保留 conflict。
-確認 failed 且取得新 revision 後可按「僅重試保存」單送一次 POST，不重送模型／工具。
+確認 failed 且取得新 revision、而且存檔和失敗那次存檔的底對得上（沒人寫過）時，才可按「僅重試保存」單送一次 POST，不重送模型／工具。底：一般保存與沒寫進後端的回覆比最後確認的內容（只比重試會送出的欄位）；後端已存回覆文字版的比版本號；判斷不了一律不准（ADR-0313）。對不上時改給「改用存檔內容」：確認後重讀存檔換上，捨棄這一頁沒存進去的修改，再重新載入這段對話。
 保存因版本舊被擋時讀一次存檔：形狀是剪裁造成的（`trim_graft.ts` 的 `graftOntoTrim`），以剪過的存檔為底接上這一頁的改動、存一次，不跳提示；剪掉的前段與摘要以存檔為準，這一頁刪掉或切分掉的不寫回去。一般保存、回覆收尾、「僅重試保存」都這樣接；只接一次，接不上照舊提示（ADR-0302）。
+匯入時確認視窗算進「會覆蓋」的編號，使用者同意後那一次存檔讀存檔、帶它的版本送出（`syncSession` 的 `overwrite`，只對那一次有效；ADR-0313）。
 恢復成功後同 session 可開下一回合；無痕所有終態只留 memory，不要求持久核對或 retry。
 
 匯入部分失敗不報全部成功；split 匯出後縮減綁開始時的內容，等待期間 drift 拒絕覆蓋。
@@ -261,7 +390,7 @@ SNS 設定由單一 `useSnsBotSettings` 實例管理純記憶體表單。只有�
 
 ### 1. AuthProvider (狀態中樞)
 - 負責管理 `accessToken`、`isAuthenticated` 與 `isLoading` 狀態。
-- **靜默刷新**: 頁面重新整理或初始載入時，自動呼叫 `/auth/refresh` 嘗試從 Cookie 恢復會話。
+- **靜默刷新**: 頁面重新整理或初始載入時，自動呼叫 `/auth/refresh` 嘗試從 Cookie 恢復會話（網頁和後端的本機名字不一致時先換名字，見「網頁換成後端的本機名字」）。
 - **Credentials**: 所有的 `authService` 調用均強制帶入 `{ credentials: 'include' }`。
 
 ### 2. AuthGuard (組件級攔截)
@@ -301,6 +430,8 @@ SNS 設定由單一 `useSnsBotSettings` 實例管理純記憶體表單。只有�
     - 掛載時 `resumeActiveStreams()`：`GET /v1/ui/streams/active` → 對每條進行中串流以 `resumeChatStream`（走 `fetchTouka`，FETCH_SSOT 合規）從 `starting_after=-1` 重播重建（共用真 UTF-8 decoder／typed terminal 驗證）→ 側欄 spinner 隨之恢復。
     - 持久化所有權：後端 conditional 保存 text → terminal revision → 前端 conditional 補存 full；trim使用自己的基底CAS，不覆蓋新富樹。前端未接回時僅有已確認的後端保存。
 *   **選定對話續接**：URL 選定 session 等清單載入後查一次 `/stream/state`，可接回 TTL 內已完成項目；不 fan-out／poll。
+*   **開著的對話跟上別處（2026-12-08，live-refresh，ADR-0081 修訂）**：`hooks/useLiveSessionRefresh.ts`，由 `SessionActivityProvider` 呼叫，不另開計時器，訊號都來自活動查詢（ADR-0300）：`remoteStreams` 出現開著的這段 → `checkSessionStream(id, { recheck: true })`（跳過只查一次的記號、只接 `active`，回傳有沒有接上）；開著的這段被標 stale → `pullStoredSession(id)`；切回前景（`visibilitychange`、`focus`）→ 兩件各一次，讀存檔在 `LIVE_PULL_THROTTLE_MS`（`lib/session_activity.ts`）內只一次。分頁藏著、對話畫面沒開、本頁有這段的串流時不做；同時只跑一個；換帳號或後端時作廢。`pullStoredSession`（`SessionListProvider`）讀單筆存檔，這段沒受保護（`writerBusy`：未確認、停住、正在寫、自己在跑、核對中）而且讀的期間本頁沒動它才換上，不設 `recoveryBusy`（不擋送出）；回 `replaced`／`current`／`skipped`，提示之後才發出的讀取是 `current` 時清提示。IDE 沒有活動查詢，只剩切回前景。
+*   **清單重抓與兩窗同一輪（2026-12-08，live-refresh）**：`refreshSessions` 送出後本頁自己改過或新建的那段，晚到的清單不蓋（另一次重抓換上的物件記在 `WeakSet`，重疊的重抓照常生效；2026-12-15 起比較晚送出的已經換上時，先送出的整份不用，ADR-0301）。兩個視窗接著同一輪時，`completeProducer` 的富版存檔被版本衝突擋下（`failed`＋`SESSION_SAVE_FAILED`，存檔版本已不是送出的那個），存檔已有同一個回覆節點（同 id、同上一則 id 與內容、同文字）就換上存檔、當作已保存，還沒送出的本頁變更照 preview 重播；其他衝突照舊提示。
 *   **已知限制**：server 重啟＝進行中生成與緩衝俱滅（in-memory）；完成後緩衝保留 10 分鐘，過期靠已持久化歷史（不重播）；直連供應商串流與 DebugAgent 模擬不在恢復範圍。
 *   **職責切分（SOLID-SRP）**：`stream_tree.ts`（樹變更純函式）→ `StreamRegistry`（生命週期+累積+寫回+resume 接回）→ `useChatStream`（發送前準備+委派）→ ChatProvider（顯示綁定 active）。
 
@@ -319,7 +450,7 @@ SNS 設定由單一 `useSnsBotSettings` 實例管理純記憶體表單。只有�
 *   **模式**: **Flattened PanelGroup**。
 *   **結構**: `[Left Panel] | [Center Panel] | [Right Panel]` 處於同一層級。
 *   **優點**: 調整左側寬度時不會影響右側寬度，徹底解決巢狀連動問題。
-*   **沒有上導覽列（2026-10-28）**: 分頁切換、設定與登出都收在左側邊欄底部的選單（`NavigationArea`，2026-11-05 起；手機同一個側欄）。按鈕顯示使用者名稱，不在聊天時標出目前畫面；沒有「聊天大廳」，回聊天靠點對話或新對話（點開著的這段只換畫面、不重新載入，和以前的聊天大廳一樣）；登出要按兩下，第一下不關選單；`modal={false}` 是防禦寫法：選項會同時關掉手機抽屜，強制對話模式可能把整頁的點擊留在關閉狀態（實際驗證沒有重現，由單元測試釘住）。主區最上面是 `components/layout/MainAreaControls.tsx` 的一條 `h-10` 細列（沒有框線、沒有標題），只放角落按鈕：
+*   **沒有上導覽列（2026-10-28）**: 分頁切換、設定與登出都收在左側邊欄底部的選單（`NavigationArea`，2026-11-05 起；手機同一個側欄）。按鈕顯示使用者名稱，不在聊天時標出目前畫面；沒有「聊天大廳」，回聊天靠點對話或新對話（點開著的這段只換畫面、不重新載入，和以前的聊天大廳一樣）；「登出」（只登出這個瀏覽器）與「登出所有地方」各要按兩下，第一下不關選單，按另一種就改等那一種；「登出」（確認「確認登出這個瀏覽器？」）一律清卡回登入頁；「登出所有地方」（`useAuth().logoutEverywhere()`，最多等 10 秒，送出中顯示「正在登出所有地方…」、兩種登出都不動）成功或這處本來就失效時回登入頁，結果放 `useAuth().logoutNotice` 由登入頁顯示（提示會隨 Toaster 卸載），失敗或不確定時留在原畫面、提示可以再按或改密碼（ADR-0336）；`modal={false}` 是防禦寫法：選項會同時關掉手機抽屜，強制對話模式可能把整頁的點擊留在關閉狀態（實際驗證沒有重現，由單元測試釘住）。主區最上面是 `components/layout/MainAreaControls.tsx` 的一條 `h-10` 細列（沒有框線、沒有標題），只放角落按鈕：
     *   左側邊欄頂端（`SidebarIdentity` 那一列）有收合鈕，桌面版才傳 `onCollapse`；收起後主區左上角出現展開鈕。兩者都經 `page.tsx` 的 `setLeftSidebarOpen()`：以面板實際狀態為準呼叫 `expand()`／`collapse()`，面板已是目標狀態時只校正 `isSidebarCollapsed`。按這兩顆鈕收起或展開後焦點掉了，就交給另一顆鈕（`setLeftSidebarOpen()` 記下這次是按鈕要求的，兩邊在狀態改變後各問一次 `takeFocusRequest`；面板掛上時依版面記錄自己同步狀態的那一次不移焦點，載入時才不搶焦點）；展開時側欄的 visibility 有過場，剛開始那一刻瀏覽器仍當它看不見，所以每個畫面試一次、最多 30 個畫面，焦點已被移到別處就不搶。側欄拖到最窄、收合鈕和身分擺不下時，收合鈕換到下一行靠右，不蓋住模式文字與警告標記。左側邊欄底部的選單是唯一的分頁入口，目前分頁標 `aria-current="page"`。
     *   右上角「工具面板」鈕切換右側邊欄（`aria-expanded`、`aria-controls="right-sidebar-panel"`）；開關仍只在 `useArtifacts().isOpen`，預設收起、不保存，新產出物與模擬模式照舊自動打開。
     *   IDE 沒有左側邊欄：右上角只有設定鈕（`aria-pressed`），在設定頁再按一次回對話。手機版維持 `page.tsx` 裡自己的頂列，只放開側欄與工具面板兩顆鈕，設定從選單進（`isMobile` 分支不看 `isIDE()`，窄 IDE 面板也走這裡）。
@@ -330,7 +461,7 @@ SNS 設定由單一 `useSnsBotSettings` 實例管理純記憶體表單。只有�
     *   減少動態看 `useReducedMotionPreference`：App 設定優先，「跟隨系統」才看系統；停掉動畫時顯示文字。
     *   提問與技能安裝改排隊（`usePendingRequestQueue`）：對外仍是目前那一筆，答完或關掉時依編號移除（`dismiss(id)`）、跳下一筆，串流結束的那筆移除。
     *   新對話下載：後端讀不出來（`SESSION_SAVE_FAILED`，可能只是資料庫暫時忙）滿 3 次才放棄（`MAX_UNREADABLE_ATTEMPTS`，中間讀到就不算）；403 與看不懂的回應直接放棄；重試的排到佇列最後。
-    *   開著的對話被別處寫入：`SessionUpdatedNotice` 顯示「有新內容，點一下更新」；存檔已失敗時不顯示。
+    *   開著的對話被別處寫入：`SessionUpdatedNotice` 顯示「有新內容，點一下更新」；存檔已失敗時不顯示，改由 `SessionPersistenceNotice` 在存檔有別人的內容時提供「改用存檔內容」（ADR-0313）。
 *   **對話清單（2026-11-05）**: 左側邊欄的清單是 `sidebar/left/SessionTree.tsx`，分組邏輯是純函式 `lib/session_tree.ts`。
     *   每個靈魂一個資料夾，只由對話產生（不列空資料夾），依底下最新的 `updatedAt` 排序；家對話就是資料夾那一列（名稱用靈魂名稱，對話標題放 `title`，「⋯」是家對話的選單），其他對話縮排在底下，先列 5 筆，其餘收在「還有 N 個」，開著的不收。手動收合照舊收合，開著的對話在裡面時資料夾那一列標 `aria-current`、名稱加「開著的對話在裡面」並亮起來，Tab 站也在那裡。只有家、底下沒有子對話的資料夾沒有箭頭。沒有靈魂的對話放「其他對話」並標模型。有靈魂的無痕放資料夾，不當家。專案畫面維持依專案分組（`useSessionGroups`）。
     *   分組比對從寬（比照 `agent_detector`：不分大小寫、`toukasoul:`、舊前綴）。靈魂清單的狀態在 `AgentProvider` 的 `agentsStatus`：載入中畫骨架，不畫樹；讀不到時只信前綴與家對話，其餘放其他對話。`touka_auth_changed`（登入狀態翻轉）先清空清單、回到載入中再重抓，還在路上的舊請求作廢。`touka_connections_updated`（存任何連線都會發）只重抓，不清清單，讀到過的不閃；重抓失敗留舊清單。登出或換網址時（`AuthContext` 清掉登入狀態）`AuthGuard` 會卸載整個 Provider，舊清單不會留下。
@@ -427,18 +558,15 @@ SNS 設定由單一 `useSnsBotSettings` 實例管理純記憶體表單。只有�
 - 數值／布林 enum 必須保留原始 JSON 型別；巢狀／composition schema 在 Proxy
   投影前拒絕，前端不得猜測或降格成自由文字。
 
-## 🗂️ 自主任務看板介面 (Mission Board UI Contract) ⭐
-前端控制台支援自主任務看板的實時渲染與互動，對齊後端的 Task 模型與 dispatch 協議：
-1. **任務進度感知與標籤渲染**：
-   - 當對話流程中觸發 `mission_tools` 時，前端會解析並在聊天流中渲染任務看板狀態（Mission Tab 或看板面板）。
-   - 支援 `Task` 擴展欄位渲染：
-     - `verification_cmd`：顯示各子任務的自動化驗證命令（如 `pytest`），提供複製與快速執行的快捷按鈕。
-     - `boundary_rules`：顯式列出任務需要遵循的法律規則徽章（Bridges/Badges），如 `NO_HARDCODED_PATHS`。
-     - `test_log`：若任務有測試執行輸出，提供程式碼折疊區塊 (Accordion) 供使用者查看 stdout 與測試通過/失敗詳情。
-     - `blocker_detail`：針對 `BLOCKED` 狀態的任務，顯式標註其阻礙異常訊息。
-2. **多產出物展示 (Artifact List)**：
-   - 前端型別與元件（`TaskViewer` 等）已適配 `artifact_ref` 的多元結構（支援單一 URI 或 list 陣列）。
-   - 顯示任務更動的所有實體檔案連結，點擊可直接在 VS Code 虛擬編輯器中開啟或在前端 Artifact Tab 中預覽。
+## 🗂️ 任務清單畫面（ADR-0343 PR 4）⭐
+
+- 資料：`lib/chat/taskListStore.ts`（zustand，以對話編號為 key）放串流事件給的精簡版（`summary`）、讀取入口給的完整版（`view`）、收到幾則事件（`version`）、完整版是在第幾則事件時讀的（`viewVersion`）、停靠列展開與否、做完的記號（`doneAfter`）、讀取中與讀不到。事件以 `updated_at` 較新的為準（同時間照收）。讀取結果：送出後沒有新事件就以讀回的為準、不比時間（時鐘倒退也修得回來）；期間有新事件只收比事件新的（時間相同留事件那版），讀到 `board: null` 也不清。做完的記號只跟著同一張（都做完、`updated_at` 相同）。右欄要不要再讀看 `needsFullRead`（還沒讀過完整版，或讀完又有事件）。換帳號或換後端時（`SessionListProvider.ensureScope`）整份清空。清單不進對話樹、不存進回覆。
+- 串流：`connections.ts` 白名單加 `task_list`（常數 `TASK_LIST_EVENT` 在 `lib/chat/taskListEvent.ts`，傳輸層不匯入 store）。`StreamRegistryProvider` 收到時只寫 store，`session_id` 不是這條串流的對話就丟掉，不改對話樹、不打開右欄；做完的清單記下這一輪你的訊息（助理節點的 parent）。舊的 `touka_mission_updated` 視窗事件拿掉，`mission_tools` 的工具結果照舊只進對話樹。
+- 讀取：`hooks/useTaskList.ts` 的 `loadTaskList` 經 `fetchTouka` 打 `GET /v1/ui/sessions/{id}/task-list`（帶 `requestScope`；回應後、解析後、出錯時都核對，換了帳號或後端就不寫、不記錯；讀不到留著舊的、標讀不到、記 `logSSOTError`）。每段對話同時只跑一個讀取，期間又要讀就記著、跑完再讀一次。每次讀最多等 20 秒（`AbortSignal.timeout`，含讀回應內容），逾時算讀不到、可以重試；沒登入不讀、不標讀取中。`useTaskListSync` 掛在 `ChatArea`：換對話、串流結束（`isSending` 由 true 變 false）、對話重新讀取（這段對話的 `revision` 變了）時重讀。右欄只在打開時讀（`isOpen`）：打開或換對話時一次、開著時又有新事件再讀；按重試或重新讀取也讀。
+- 最新訊息下面：`components/chat/TaskListDock.tsx`，經固定的 Virtuoso Footer `components/chat/ChatFooter.tsx`（值走 `ChatFooterContext`，Footer 不會每次重畫都重新掛上），只讀 store。收合時一行（做完幾步／共幾步、正在做哪一步，`aria-live="polite"`）；展開逐步列狀態圖示（`components/task-list/TaskStatusIcon.tsx`，狀態字走翻譯，不認得的用後備圖示、照原文標示）、描述、卡住或失敗的原因，一律有高度上限、在清單裡捲動，0 步不畫清單。沒做完預設展開、做完的預設收合；展開狀態放 store。做完的清單只在你下一則訊息之前顯示；重新整理後只從讀取入口讀到做完的，不顯示（右欄照樣看得到）。「看完整版」打開右欄的任務清單分頁。
+- 右欄：`components/task-list/TaskListPanel.tsx`（props `sessionId`、`isOpen`，由 `page.tsx` 經 `RightSidebar` 傳，不用 `useChat()`；分頁名 `task_list.tab`，取代舊的 MISSION 分頁與 `MissionBoard`）：目標、總體狀態、進度（0 步不畫進度條、不算百分比）、驗收結論；每步的編號、描述、相依、卡住原因全文、失敗原因、審查（只有 `REVIEW_STATES` 走 `task_list.review.<狀態>`，其他照原文、不經過 `t()`）、驗證指令、測試紀錄（預設收起）、產出路徑（`artifact_ref` 與 `artifact_refs` 分開，禁令 32）；已拿掉的步驟。步驟卡包 `React.memo`。沒有清單、讀取中、讀不到可重試各有畫面；有舊的完整版時讀不到，照樣畫舊的、標頭下面提示可以重試。
+- 清單是模型寫的，一律當純文字：不經 Markdown、不放連結（產出路徑可能是 `javascript:`、`%2e%2e` 這類字串，只顯示）。右欄不會因為清單自動打開。
+- 拿掉的：`PlanTracker`（等 VS Code 擴充的 `plan_created`，網頁收不到）、`MissionBoard` 與「外部 AI」標記、`lib/mission_utils.ts`、`useArtifacts` 的 `missionData`。進度提示「自主回合 x/y」改叫「工具輪 x/y」（`hooks.use_progress.react_slots`）；用量分類 `mission_awareness` 改叫「任務清單」。
 
 ---
 

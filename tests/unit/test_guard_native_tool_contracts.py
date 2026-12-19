@@ -163,8 +163,8 @@ def source_fixture(tmp_path: Path) -> Path:
         ),
         (
             "ToukaMemory/src/memory_server/services/mission_manager.py",
-            't.get("review_required", False)',
-            't.get("new_review_field", False)',
+            'raw.get("review_required", False)',
+            'raw.get("new_review_field", False)',
         ),
         (
             "ToukaMemory/src/memory_server/tools/__init__.py",
@@ -245,14 +245,11 @@ def test_native_guard_and_minimal_pr_workflow_are_wired() -> None:
     workflow = root / ".github/workflows/native-tool-contracts.yml"
     assert workflow.is_file()
     text = workflow.read_text(encoding="utf-8")
-    steps = yaml.safe_load(text)["jobs"]["contracts"]["steps"]
+    steps = yaml.safe_load(text)["jobs"]["lint"]["steps"]
     runs = [step["run"] for step in steps if "run" in step]
     guard = "uv run --no-sync python -B scripts/guard_native_tool_contracts.py"
     assert any(run.startswith("uv sync --locked --all-packages") for run in runs)
     assert guard in runs
-    pytest_runs = [run for run in runs if "python -m pytest tests/" in run]
-    assert len(pytest_runs) == 1
-    assert runs.index(guard) < runs.index(pytest_runs[0])
     assert "pull_request:" in text and "pull_request_target" not in text
     assert "contents: read" in text and "persist-credentials: false" in text
     assert "secrets." not in text

@@ -28,7 +28,6 @@ from memory_server.tools.diag import (
     reindex_memories,
 )
 from memory_server.tools.legacy_vault import search_conversations
-from memory_server.tools.mission_tools import mission_tools
 from memory_server.tools.recall import random_recall
 
 # 匯入底層實作
@@ -181,7 +180,6 @@ async def memory_tools(action: str, **kwargs: Any) -> Any:
 memory_tool_registry = {
     "vault_tools": vault_tools,
     "memory_tools": memory_tools,
-    "mission_tools": mission_tools,
 }
 
 memory_tools_schema = MEMORY_TOOLS_SCHEMA_LIST

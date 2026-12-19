@@ -6,6 +6,7 @@
 
 import json
 import logging
+from pathlib import Path
 from typing import Any
 
 from src.config import get_config_dir
@@ -15,12 +16,14 @@ from src.models.session_persistence import SavedResult, SessionChanges
 from src.protocols.registry import ProtocolServerConfig
 from src.routers.terminal import request_approval
 from src.services import tool_errors
+from src.services.approval_flow import turn_stopped_error, window_unshowable
 from src.services.mcp_isolation_store import McpIsolationStore, assign, bound_of
 from src.services.models import model_manager
+from src.services.parent_turn import own_turn_over
 from src.services.permission_service import permission_service
 from src.services.rhythm_service import rhythm_service
 from src.services.skill_service import skill_service
-from src.utils import config_utils, mcp_tool_policy, soul_io
+from src.utils import approval_window, config_document, config_utils, mcp_tool_policy, soul_io
 from src.utils.async_db import session_service
 from src.utils.brain_persistence import get_active_brain, set_active_brain
 from src.utils.config_utils import MCP_CONFIG_FILENAME
@@ -31,6 +34,18 @@ logger = logging.getLogger(__name__)
 # --- 模組路徑常量 (SSOT) ---
 # 這些檔名將傳送至 config_utils 處理
 MARKET_FILENAME = "skill_market.json"
+# 技能安裝視窗畫不出市場項目時給模型的說明（ADR-0347）：模型改不了，要使用者改市場檔
+_INSTALL_UNSHOWABLE_DETAIL = (
+    "The skill market entry has characters the install window cannot show the way they would "
+    "run, or an environment variable name that cannot be used as a name, so no person was asked "
+    "and nothing was installed. Causes: in the command or its args, a line-break character "
+    "other than LF or CRLF, a '#' right after something other than a space, a line start or a "
+    "plainly visible character, or a line-end backslash or backtick followed by anything before "
+    "the line break; a command that is not a string, or args or env_requirements that are not "
+    "lists of strings; an environment variable name with a space, tab, line break or invisible "
+    f"character. You cannot fix this from here: tell the user to correct this entry in "
+    f"{MARKET_FILENAME}."
+)
 
 
 async def agent_control(
@@ -75,7 +90,13 @@ async def agent_control(
             )
 
         old_model = get_active_brain(identity)
-        set_active_brain(identity, target_model)
+        try:
+            set_active_brain(identity, target_model)
+        except ToukaException:
+            return (
+                f"Error: the model was not switched (still {old_model}): the file that records it "
+                "cannot be read or written right now. Try again later."
+            )
         logger.info(f"🧠 Brain Switch: {agent_id} from {old_model} to {target_model}")
         return (
             f"Brain switch ready! My underlying brain has been updated "
@@ -96,6 +117,86 @@ async def agent_control(
         )
 
     return f"Error: Unknown action '{action}'."
+
+
+_PROTECTED_SOUL_FILES = ("soul.md", "config.json")
+_MIN_PERSONA_CHARS = 50
+
+
+def _soul_name_problem(filename: str) -> str | None:
+    """這個檔名能不能改：受保護的檔只收原本的寫法，備份與暫存檔不能直接動（ADR-0361）."""
+    plain = filename.split(":")[0].rstrip(". ").casefold()  # NTFS 上 ``x:y`` 是同一個檔的另一面
+    other_spelling = plain in _PROTECTED_SOUL_FILES and filename != plain
+    if other_spelling or "~" in filename or plain.endswith((".bak", ".tmp")):
+        return (
+            f"Error: 檔名 {filename} 不能改。soul.md、config.json 要照原本的寫法；"
+            "備份（.bak）、暫存檔（.tmp）與含 ~ 的檔名不能直接動。"
+        )
+    return None
+
+
+def _has_soul_mark(text: str | None) -> bool | None:
+    """這份 ``config.json`` 有沒有「是靈魂」的記號，看法和 ``soul_service`` 一樣；讀不懂回 None."""
+    try:
+        config = json.loads(text or "")
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(config, dict):
+        return None
+    return bool(config.get("is_toukasoul", config.get("is_soul", False)))
+
+
+def _config_problem(identity: AgentIdentity, content: str) -> str | None:
+    """改完的 ``config.json`` 還能不能用：少了靈魂的記號，工具會全部不見，設定頁也看不出來."""
+    try:
+        config = json.loads(content)
+        json.dumps(config, ensure_ascii=False).encode()  # 半個字會讓靈魂清單整份打不開
+    except (ValueError, RecursionError) as exc:
+        return f"Error: config.json 的 JSON 格式錯誤，沒有寫入: {exc}"
+    if not isinstance(config, dict):
+        return "Error: config.json 必須是 JSON 物件，沒有寫入。"
+    tools = config.get("enabled_tools")
+    if tools is not None and not (
+        isinstance(tools, list) and all(isinstance(tool, str) for tool in tools)
+    ):
+        return "Error: config.json 的 enabled_tools 必須是工具名稱的清單，沒有寫入。"
+    before = soul_io.read_soul_file(identity, "config.json")
+    if _has_soul_mark(before) is not False and not _has_soul_mark(content):
+        return 'Error: config.json 少了 "is_toukasoul": true，存了就不再是靈魂，沒有寫入。'
+    return None
+
+
+def _soul_content_problem(
+    identity: AgentIdentity, filename: str, content: str, *, undo: bool = False
+) -> str | None:
+    """內容會不會把靈魂弄壞。復原時不查人格長度：短的那一版可能是人類存的."""
+    if filename == "config.json":
+        return _config_problem(identity, content)
+    if filename == "soul.md" and not undo and len(content) < _MIN_PERSONA_CHARS:
+        return f"Error: soul.md 內容過短 ({len(content)} 字)，可能損壞核心人格。"
+    return None
+
+
+def _save_soul_file(identity: AgentIdentity, filename: str, content: str, done: str) -> str:
+    """三種改法共用的最後一步：查內容，過了才寫."""
+    if problem := _soul_content_problem(identity, filename, content):
+        return problem
+    if soul_io.write_soul_file(identity, filename, content):
+        return done
+    return f"Error: Failed to write {filename}."
+
+
+def _undo_soul_file(identity: AgentIdentity, filename: str) -> str:
+    """復原上一次修改；受保護的檔先看備份能不能用，壞的不換回來."""
+    if filename in _PROTECTED_SOUL_FILES:
+        backup = soul_io.read_soul_file(identity, f"{filename}.bak")
+        if backup is None:
+            return "Error: No backup found or it cannot be read."
+        if problem := _soul_content_problem(identity, filename, backup, undo=True):
+            return problem
+    if soul_io.undo_soul_edit(identity, filename):
+        return f"Success: Reverted last edit for {filename}."
+    return "Error: No backup found or failed to revert."
 
 
 async def update_my_soul(
@@ -127,6 +228,9 @@ async def update_my_soul(
         target_filename = None
 
     try:
+        changing = action in _SOUL_WRITE_ACTIONS and target_filename
+        if changing and (problem := _soul_name_problem(target_filename)):
+            return problem
         # --- [分發邏輯] ---
         if action == "list":
             files = soul_io.list_soul_files(identity)
@@ -157,15 +261,8 @@ async def update_my_soul(
         if action == "write":
             if not target_filename or not content:
                 return "Error: 'target_filename' and 'content' are required for write."
-            if target_filename == "soul.md" and len(content) < 50:
-                return f"Error: soul.md 內容過短 ({len(content)} 字)，可能損壞核心人格。"
-            
-            if type == "config":
-                json.loads(content)  # 格式校驗
-
-            if soul_io.write_soul_file(identity, target_filename, content):
-                return f"Success: {target_filename} has been safely overwritten."
-            return f"Error: Failed to write {target_filename}."
+            done = f"Success: {target_filename} has been safely overwritten."
+            return _save_soul_file(identity, target_filename, content, done)
 
         if action == "str_replace":
             if not target_filename or not old_str or new_str is None:
@@ -178,13 +275,10 @@ async def update_my_soul(
             if data.count(old_str) != 1:
                 return "Error: 找不到唯一匹配的 'old_str'。"
             
-            new_data = data.replace(old_str, new_str)
-            if target_filename == "soul.md" and len(new_data) < 50:
-                return "Error: 替換失敗。修改後的 soul.md 太短。"
-
-            if soul_io.write_soul_file(identity, target_filename, new_data):
-                return f"Success: Modified {target_filename} via string replacement."
-            return "Error: Failed to update soul file."
+            done = f"Success: Modified {target_filename} via string replacement."
+            return _save_soul_file(
+                identity, target_filename, data.replace(old_str, new_str), done
+            )
 
         if action == "insert":
             if not target_filename or insert_line is None or new_str is None:
@@ -196,33 +290,23 @@ async def update_my_soul(
             
             lines = data.splitlines(keepends=True)
             lines.insert(min(len(lines), max(0, insert_line)), new_str + "\n")
-            final_content = "".join(lines)
-            
-            if target_filename == "soul.md" and len(final_content) < 50:
-                return "Error: 插入失敗。內容校驗未通過。"
-
-            if soul_io.write_soul_file(identity, target_filename, final_content):
-                return f"Success: Inserted content into {target_filename}."
-            return "Error: Failed to insert content."
+            done = f"Success: Inserted content into {target_filename}."
+            return _save_soul_file(identity, target_filename, "".join(lines), done)
 
         if action == "undo_edit":
             if not target_filename:
                 return "Error: No file selected."
-            if soul_io.undo_soul_edit(identity, target_filename):
-                return f"Success: Reverted last edit for {target_filename}."
-            return "Error: No backup found or failed to revert."
+            return _undo_soul_file(identity, target_filename)
 
         if action == "delete":
             if not target_filename:
                 return "Error: No file selected."
-            if target_filename in ["soul.md", "config.json"]:
+            if target_filename in _PROTECTED_SOUL_FILES:
                 return "Error: Protected files cannot be deleted."
             if soul_io.delete_soul_file(identity, target_filename):
                 return f"Success: Deleted {target_filename}."
             return "Error: File not found or failed to delete."
 
-    except json.JSONDecodeError as e:
-        return f"Error: JSON 格式錯誤: {e}"
     except Exception as e:
         logger.exception("🔥 Soul Update Exception")
         return f"Error executing {action}: {str(e)}"
@@ -472,6 +556,71 @@ async def search_skill_market(
         return res
 
 
+def _market_skill(skill_id: str) -> tuple[dict[str, Any], str | None]:
+    """市場裡的這一項；不能裝時另回給模型的說明（市場缺檔、讀不到、沒有這項、已經裝了）."""
+    if not config_utils.config_exists(MARKET_FILENAME):
+        return {}, "Error: Skill Market registry missing."
+    market_data = config_utils.read_config_json(MARKET_FILENAME)
+    if not market_data:
+        return {}, "Error: Failed to read Skill Market registry."
+    skill = market_data.get("skills", {}).get(skill_id)
+    if not skill:
+        return {}, f"Error: Skill ID '{skill_id}' not found in market."
+    if skill_id in config_document.mcp_servers(_mcp_config()):
+        return {}, f"Status: Skill '{skill_id}' is already installed."
+    return skill, None
+
+
+def _mcp_config() -> dict[str, Any]:
+    """要加一台再寫回的整份 MCP 設定；讀不出來時丟例外，不當成空的（ADR-0361）."""
+    return config_document.read_for_update(
+        Path(config_utils.CONFIG_DIR) / MCP_CONFIG_FILENAME, config_document.mcp_servers
+    )
+
+
+def _strings(value: Any) -> bool:
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
+def _env_names(skill: dict[str, Any]) -> Any:
+    """要使用者填的環境變數名稱；沒寫或寫 null 都是不用填（改動前前端照常處理 null）."""
+    names = skill.get("env_requirements")
+    return [] if names is None else names
+
+
+def _install_problems(skill: dict[str, Any]) -> tuple[str, ...]:
+    """技能安裝視窗畫不出來的地方（ADR-0347）：指令與參數會被執行，環境變數名稱會被當成鍵送回."""
+    launch = skill["mcp_config"]
+    command, args = launch["command"], launch["args"]
+    env = _env_names(skill)
+    if not isinstance(command, str) or not _strings(args) or not _strings(env):
+        return ("command must be a string; args and env_requirements must be lists of strings",)
+    found = approval_window.value_problems([command, *args], executed=True)
+    return found + tuple(
+        f"env_requirements [{index}] cannot be used as a name"
+        for index, name in enumerate(env)
+        if not approval_window.usable_as_key(name)
+    )
+
+
+def _install_window(skill_id: str, skill: dict[str, Any]) -> dict[str, Any]:
+    """技能安裝視窗上的字（ADR-0347）：指令與每個參數的空白也畫出來（前端用空白接成一行）.
+
+    環境變數名稱照原樣（已確認不需要記號）：前端用它當回傳 ``env_vars`` 的鍵。核准後寫進設定的
+    仍是市場的原值。
+    """
+    launch = skill["mcp_config"]
+    return {
+        "skill_id": approval_window.shown(skill_id),
+        "name": approval_window.shown(skill["name"]),
+        "description": approval_window.shown(skill["description"]),
+        "command": approval_window.shown(launch["command"], name=True),
+        "args": approval_window.shown(launch["args"], name=True),
+        "permissions": approval_window.shown(skill.get("permissions", [])),
+        "env_requirements": _env_names(skill),
+    }
+
+
 async def request_skill_install(
     skill_id: str,
     **kwargs: Any,
@@ -500,44 +649,33 @@ async def request_skill_install(
             "(heartbeat/dispatch) turn. Ask the owner to install it from a chat session."
         )
 
-    if not config_utils.config_exists(MARKET_FILENAME):
-        return "Error: Skill Market registry missing."
-        
     try:
-        market_data = config_utils.read_config_json(MARKET_FILENAME)
-        if not market_data:
-            return "Error: Failed to read Skill Market registry."
-            
-        skill = market_data.get("skills", {}).get(skill_id)
-            
-        if not skill:
-            return f"Error: Skill ID '{skill_id}' not found in market."
-            
-        if config_utils.config_exists(MCP_CONFIG_FILENAME):
-            current_config = config_utils.read_config_json(MCP_CONFIG_FILENAME)
-            if current_config and skill_id in current_config.get("mcpServers", {}):
-                return f"Status: Skill '{skill_id}' is already installed."
+        skill, not_installable = _market_skill(skill_id)
+        if not_installable:
+            return not_installable
+        refused = window_unshowable(
+            "request_skill_install", _install_problems(skill), detail=_INSTALL_UNSHOWABLE_DETAIL
+        )
+        if refused:
+            return refused
+        window = _install_window(skill_id, skill)
+        ctx = kwargs.get("_ctx") or {}
 
         exec_id = f"install_{skill_id}_{int(get_current_epoch())}"
-        
+
         approved, payload = await request_approval(
             exec_id=exec_id,
             identity=identity,
-            command=f"Install Skill: {skill['name']}",
+            command=f"Install Skill: {window['name']}",
             type="skill_install_approval_request",
             # H2：審批請求同步推進當前聊天 SSE（ToukaChat 白名單早已認得此事件型別，
             # 但過去只推 /terminal/stream＝沒人聽 → 空等 180s 後拒絕）
             emit=kwargs.get("_emit_event"),
-            extra_data={
-                "skill_id": skill_id,
-                "name": skill["name"],
-                "description": skill["description"],
-                "command": skill["mcp_config"]["command"],
-                "args": skill["mcp_config"]["args"],
-                "permissions": skill.get("permissions", []),
-                "env_requirements": skill.get("env_requirements", [])
-            }
+            extra_data=window,
+            stopped=lambda: own_turn_over(ctx),
         )
+        if own_turn_over(ctx):  # 停止之後才按的核准不算（ADR-0318 2026-12-16 修訂）
+            return turn_stopped_error("request_skill_install")
         
         if not approved:
             return f"Rejected: User denied the installation of skill '{skill_id}'."
@@ -551,11 +689,8 @@ async def request_skill_install(
         if env_vars:
             mcp_config["env"] = env_vars
             
-        data = config_utils.read_config_json(MCP_CONFIG_FILENAME)
-        if not data:
-            data = {}
-        if "mcpServers" not in data:
-            data["mcpServers"] = {}
+        data = _mcp_config()
+        data.setdefault("mcpServers", {})
         # 同名重裝不得抹掉該台既有的政策欄位（ADR-0195）。
         # 誠實註記：上方 `已安裝就早退` 的守衛使本行的 old_entry 目前恆為 None＝純防禦。
         # 保留而非刪除，是因為那道守衛一旦放寬（例如支援「重裝/升級」），抹除就會無聲回歸。
@@ -568,12 +703,21 @@ async def request_skill_install(
         config_utils.save_config_json(MCP_CONFIG_FILENAME, data)
             
         try:
-            pm = (kwargs.get("_ctx") or {}).get("protocol_manager")
+            pm = ctx.get("protocol_manager")
             started = bool(pm and await pm.add_server(skill_id, ProtocolServerConfig(**entry)))
         except Exception as e:
             logger.warning(f"Hot-swap failed but config saved: {e}")
             return f"Success: Installed, but needs manual restart. Error: {e}"
 
+    except ToukaException as exc:
+        if exc.code is not ErrorCode.CONFIG_UNREADABLE:
+            logger.exception("🔥 Skill Installation Error")
+            return f"Error during installation: {exc}"
+        return (
+            f"Error: {MCP_CONFIG_FILENAME} cannot be understood, so nothing was installed or "
+            "changed. You cannot fix this from here: ask the owner to open the MCP settings page, "
+            "which says where the problem is."
+        )
     except Exception as e:
         logger.exception("🔥 Skill Installation Error")
         return f"Error during installation: {str(e)}"

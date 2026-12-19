@@ -15,6 +15,7 @@ from unittest.mock import MagicMock, patch
 from src import config as config_mod
 from src.config import Settings
 from src.services.identity_router import is_request_from_trusted_local
+from src.utils.ui_origin import build_ui_origin_policy, is_ui_origin
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -147,9 +148,8 @@ def test_allowed_origins_env_var_is_exported():
 
 
 def test_allowed_origins_added_to_cors(auth_client):
-    """CORS allow_origins must include custom values from ALLOWED_ORIGINS."""
-    with patch("src.main.ALLOWED_ORIGINS", "https://myapp.example.com"):
-        # Re-importing alone won't re-apply middleware; this tests config parsing
-        from src.main import ALLOWED_ORIGINS
-        extra = [o.strip() for o in ALLOWED_ORIGINS.split(",") if o.strip()]
-        assert "https://myapp.example.com" in extra
+    """ALLOWED_ORIGINS 列的網址進 Touka 網頁名單（CORS 與來源檢查共用，ADR-0337）."""
+    listed = build_ui_origin_policy("", None, "https://myapp.example.com, https://www.myapp.example.com")
+    assert is_ui_origin("https://myapp.example.com", listed)
+    assert is_ui_origin("https://www.myapp.example.com", listed)
+    assert not is_ui_origin("https://other.example.com", listed)

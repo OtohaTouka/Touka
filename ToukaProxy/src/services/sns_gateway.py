@@ -6,17 +6,22 @@ from typing import TYPE_CHECKING, Any
 
 from src.adapters.schemas import OpenAIChatRequest, OpenAIMessage
 from src.core.exceptions import ErrorCode, ToukaException
+from src.handlers.react_core import SNS_FAILURE_NOTICE
 from src.models.context import PipelineContext
 from src.models.sns import SNSIncomingEvent, SNSOutgoingMessage  # noqa: TC001
 from src.protocols.sns_base import BaseSNSAdapter  # noqa: TC001
 from src.services.agent_detector import detect_target_agent
 from src.services.agent_service import agent_service
 from src.services.auth_service import AuthService
+from src.services.continuity_events import group_spoken_souls, record_sns_turn
 from src.services.identity_service import identity_service
 from src.services.proxy_service import process_proxy_request
 from src.services.reply_in_flight import replying
-from src.utils.async_db import session_service
-from src.utils.user_intent import SNS_MESSAGE_PREFIX
+from src.utils.async_db import SessionPersistenceError, session_service
+from src.utils.sns_reach import sns_may_reach
+from src.utils.sns_sender import sns_message_content
+from src.utils.text_position import utf16_len
+from src.utils.tool_step_collector import ToolStepCollector
 
 if TYPE_CHECKING:
     from src.models.identity import AgentIdentity
@@ -90,12 +95,13 @@ class SNSGatewayService:
             raise ToukaException(ErrorCode.SESSION_SAVE_FAILED)
 
     @staticmethod
-    async def _collect_reply(response: Any) -> str:
-        """把串流回應的 SSE 片段接成完整文字."""
+    async def _collect_reply(response: Any, tool_steps: ToolStepCollector) -> str:
+        """把串流回應的 SSE 片段接成完整文字，工具步驟一併交給收集器（ADR-0319 PR 2）."""
         full_text = ""
         async for chunk in response.body_iterator:
             if isinstance(chunk, bytes):
                 chunk = chunk.decode("utf-8")
+            tool_steps.feed_sse(chunk)
 
             lines = chunk.split("\n\n")
             for line in lines:
@@ -146,6 +152,9 @@ class SNSGatewayService:
         Returns:
             str: AI 生成的最終回覆內容。
         """
+        # 停用或整批重載後的機器人（ADR-0326）：停不下來也不再轉訊息，任何讀寫之前就拒絕
+        if adapter.retired:
+            raise ToukaException(ErrorCode.SESSION_SCOPE_MISMATCH)
         # C7 fix: warn if event has not been signature-verified by the platform adapter
         self.last_session_id = self.last_target_agent = None
         self._warn_if_unverified(event)
@@ -164,31 +173,30 @@ class SNSGatewayService:
             if detected:
                 target_agent_id = detected
 
+        # 換到別的靈魂要同一位擁有者（sns_may_reach，ADR-0276 §4）；使用者清單只在換目標時讀
         try:
             source = agent_service.identify_agent(adapter.agent_id)
             target = agent_service.identify_agent(target_agent_id)
             retarget = source and target and source["agent_id"] != target["agent_id"]
-            owners = (
-                [user for user in AuthService().get_all_users()
-                 if source["agent_id"] in user.owned_agents]
-                if retarget else []
-            )
+            users = AuthService().get_all_users() if retarget else []
         except Exception:
             raise ToukaException(ErrorCode.SESSION_SCOPE_MISMATCH) from None
         if (
             not source or not target or not source["is_toukasoul"] or not target["is_toukasoul"]
-            or (retarget and (len(owners) != 1 or target["agent_id"] not in owners[0].owned_agents))
+            or not sns_may_reach(source["agent_id"], target["agent_id"], users)
         ):
             raise ToukaException(ErrorCode.SESSION_SCOPE_MISMATCH)
         target_agent_id = target["agent_id"]
         identity = identity_service.get_identity(target_agent_id)
         self.last_target_agent = "ToukaGroup" if is_group else target_agent_id
         session_id = None
+        at_home = False
         if not is_group:
             home = (
                 await session_service.read_home_snapshot(identity)
                 if session_mode == "home" else None
             )
+            at_home = home is not None
             session_id = home.session["id"] if home else await session_service.open_channel_session(
                 "sns", identity, event.platform, event.channel_id,
                 title=f"{event.platform.capitalize()}: {event.channel_id}",
@@ -196,8 +204,8 @@ class SNSGatewayService:
         self.last_session_id = session_id
 
         # 3. 外人訊息加固定開頭（存檔與送出一致），Auto 審查員的使用者原意不會把它當成人類原話
-        #    （R-2c ① #3）
-        content = f"{SNS_MESSAGE_PREFIX}\n{event.content}"
+        #    （R-2c ① #3）；下一行寫平台與發言者（ADR-0322 PR 3）
+        content = sns_message_content(event)
 
         # 4. 呼叫 Proxy 執行層
         # 外人訊息不帶靈魂身分進 pipeline：技能與特權維持零，只固定目標靈魂與對話。
@@ -207,6 +215,10 @@ class SNSGatewayService:
             "session_id": session_id,
             "agent_id": identity.agent_id,
             "sns_source": True,
+            # 機器人綁的靈魂（正式化過）：群聊沒有呼叫者身分時照它檢查成員（ADR-0327）
+            "sns_soul": source["agent_id"],
+            # 失敗句由這裡接在外送文字後面，不當成回覆文字存進對話（ADR-0322 PR 2）
+            "caller_sends_failure_text": True,
         })
 
         # 4a. 決定模型：@alias → ToukaGroup 群聊分發器，否則單 Agent
@@ -256,29 +268,80 @@ class SNSGatewayService:
             raise
         await self._save_user_message(session_id, content, identity)
 
-        # 5. 聚合回應內容 (Aggregator)、紀錄 Assistant 回覆：存好之前這段對話算有回覆在跑，
-        #    換家交接要等（ADR-0307；外人訊息剛存好，中間沒有 await）
+        # 5. 聚合回應、先送再存（ADR-0322 PR 2）：存好之前這段對話算有回覆在跑，換家交接要等
+        #    （ADR-0307；外人訊息剛存好，中間沒有 await）。外送的是模型寫的文字，模型失敗時再接
+        #    固定失敗文字；存下的只有模型寫的文字，節點標出錯或沒送到。
         with replying(session_id):
-            full_text = await self._collect_reply(response)
-            if (
-                full_text
-                and session_id
-                and not await session_service.append_message_to_session(
-                    session_id,
-                    "assistant",
-                    full_text,
-                    name=target_agent_id,
-                    identity=identity,
-                )
-            ):
-                raise ToukaException(ErrorCode.SESSION_SAVE_FAILED)
+            tool_steps = ToolStepCollector()
+            full_text = await self._collect_reply(response, tool_steps)
+            failed = bool(ctx.get("model_failed"))
+            outgoing = full_text
+            if failed:
+                outgoing = "\n\n".join(part for part in (full_text, SNS_FAILURE_NOTICE) if part)
+            if session_id:
+                # 送出前先確認這段對話還在、還歸這個靈魂（串流期間可能被刪掉或改掉）；
+                # 不對就照舊拒絕、不送。外人訊息剛存好，對話不在只可能是被刪掉了
+                snapshot = await session_service.read_execution_snapshot(session_id, identity)
+                if snapshot.session is None:
+                    raise ToukaException(ErrorCode.SESSION_SAVE_FAILED)
+            # 只有空白的回覆平台會拒收，不送也不算沒送到
+            delivered = (
+                await self._deliver(adapter, event.channel_id, outgoing)
+                if outgoing.strip()
+                else True
+            )
+            # 送到了才記在哪裡說過（ADR-0323）：群聊照分發器記下的名單；
+            # 單人在家模式不記（回合在家裡）
+            if delivered and is_group:
+                for member in group_spoken_souls(ctx):
+                    record_sns_turn(member, event.platform, event.channel_id, session_id=None)
+            elif delivered and not failed and full_text.strip() and not at_home:
+                record_sns_turn(identity, event.platform, event.channel_id, session_id=session_id)
+            # 只用了工具或只有小提示、沒有文字的也存（留給下一輪的工具紀錄與網頁），但不往外送
+            fields = tool_steps.node_fields(text_length=utf16_len(full_text))
+            if failed:
+                fields["generationFailed"] = True
+            if session_id and (full_text or fields):
+                if not delivered:
+                    fields.update(deliveryFailed=True, deliveryPlatform=event.platform)
+                await self._save_reply(session_id, full_text, identity, fields)
 
-        # 6. 發送
-        if full_text:
-            outgoing = SNSOutgoingMessage(text=full_text)
-            await adapter.send_message(event.channel_id, outgoing)
+        return outgoing
 
-        return full_text
+    @staticmethod
+    async def _save_reply(
+        session_id: str,
+        text: str,
+        identity: "AgentIdentity",
+        fields: dict[str, Any],
+    ) -> None:
+        """外人已經收到回覆之後才存.
+
+        存不進去只記 log，不往 adapter 丟：平台才不會再回外人一句內部錯誤。
+        """
+        try:
+            saved = await session_service.append_message_to_session(
+                session_id, "assistant", text, name=identity.agent_id, identity=identity,
+                extra_fields=fields,
+            )
+        except ToukaException as exc:
+            logger.warning("%s", exc.code.name)
+            return
+        except SessionPersistenceError:
+            logger.warning("%s", ErrorCode.SESSION_SAVE_FAILED.name)
+            return
+        if not saved:
+            logger.warning("%s", ErrorCode.SESSION_SAVE_FAILED.name)
+
+    @staticmethod
+    async def _deliver(adapter: BaseSNSAdapter, channel_id: str, text: str) -> bool:
+        """送出一則回覆；adapter 回 ``False`` 或丟例外都算沒送到（只記 log）."""
+        try:
+            sent = await adapter.send_message(channel_id, SNSOutgoingMessage(text=text))
+        except Exception:
+            logger.exception("SNS reply could not be delivered")
+            return False
+        return sent is not False
 
 
 # Singleton 實例

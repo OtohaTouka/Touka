@@ -59,9 +59,10 @@ class TestLoginEnforcement:
 class TestBearerGateEnforcement:
     def test_verify_token_rejects_suspended(self, monkeypatch):
         suspended = User(id="u1", email="x@t.com", hashed_password="h", status="suspended")
+        # verify_token 讀一次使用者清單（ADR-0352 PR 2a：和本人驗證的閘道共用 classify_bearer）
         monkeypatch.setattr(
-            "src.services.auth_service.AuthService.get_user_by_id",
-            lambda self, uid: suspended,
+            "src.services.auth_service.AuthService.get_all_users",
+            lambda self: [suspended],
         )
         assert identity_service.verify_token(_access_token("u1")) is None
 
@@ -70,12 +71,13 @@ class TestBearerGateEnforcement:
             id="u1", email="x@t.com", hashed_password="h", role="admin", status="active"
         )
         monkeypatch.setattr(
-            "src.services.auth_service.AuthService.get_user_by_id",
-            lambda self, uid: active,
+            "src.services.auth_service.AuthService.get_all_users",
+            lambda self: [active],
         )
         identity = identity_service.verify_token(_access_token("u1"))
         assert identity is not None
         assert identity.agent_id == "u1"
+        assert identity.is_human  # 不是被當成代理卡放行
 
     def test_get_current_user_rejects_suspended(self):
         suspended = User(id="u1", email="x@t.com", hashed_password="h", status="suspended")
@@ -91,6 +93,11 @@ class TestRefreshEnforcement:
         user = svc.create_user("r@test.com", "StrongPass1!", role="normal")
         refresh = svc.authenticate_user("r@test.com", "StrongPass1!")["refresh_token"]
 
-        UserService(auth_service=svc).admin_update_user(user.id, {"status": "suspended"})
+        # 管理員停權現在會撤銷全部（ADR-0334 修訂），那樣續期失敗不再證明續期時有查停權；
+        # 這裡直接改檔停權、session 留著，單獨驗續期時的停權檢查
+        users = svc._read_users()
+        target = next(u for u in users if u.id == user.id)
+        target.status = "suspended"
+        svc._write_users(users)
         with pytest.raises(ToukaException):
             svc.refresh_access_token(refresh)

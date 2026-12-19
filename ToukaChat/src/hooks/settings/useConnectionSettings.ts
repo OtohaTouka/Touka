@@ -21,7 +21,7 @@ import {
     type RequestScope,
 } from '@/lib/connections';
 import { getSystemEpoch } from '@/lib/time_utils';
-import { logSSOTError, errorMsg } from '@/lib/error_handler';
+import { logSSOTError, errorMsg, getConfigProblem } from '@/lib/error_handler';
 
 export function useConnectionSettings(onConnectionsUpdated?: () => void) {
     const { t } = useTranslation();
@@ -30,14 +30,20 @@ export function useConnectionSettings(onConnectionsUpdated?: () => void) {
     const [connections, setConnections] = useStoredConnections();
     // 後端 GET /status 以 connection id 為 key，值為已消毒的 'ok' / 'connection_error'（禁令 23）。
     const [connectionStatus, setConnectionStatus] = useState<Record<string, string>>({});
+    // 最近一次讀取失敗的原因；這時畫面上是瀏覽器記得的舊清單，存回去會蓋掉後端那份（ADR-0361）。
+    const [loadProblem, setLoadProblem] = useState<string | null>(null);
     const switching = useRef(false);
 
     const fetchConnections = useCallback(async () => {
         try {
             const proxyUrl = getActiveProxyUrl();
             const cRes = await fetchTouka(proxyUrl, "/v1/ui/connections");
-            if (cRes.ok) {
+            if (!cRes.ok) {
+                const problem = await getConfigProblem(cRes) ?? errorMsg('CONFIG_LOAD_FAILED');
+                if (proxyUrl === getActiveProxyUrl()) setLoadProblem(problem);
+            } else {
                 const conns = await cRes.json();
+                if (proxyUrl === getActiveProxyUrl()) setLoadProblem(null);
                 // 等回應的時候已換後端，這份清單就不是現在這台的了。
                 if (conns && Array.isArray(conns) && conns.length > 0 && proxyUrl === getActiveProxyUrl()) {
                     setConnections(keepActiveProxy(conns)); // useLocalStorage 自動持久化
@@ -45,6 +51,7 @@ export function useConnectionSettings(onConnectionsUpdated?: () => void) {
             }
         } catch (err) {
             logSSOTError(err, "useConnectionSettings:fetch");
+            setLoadProblem(errorMsg('CONFIG_LOAD_FAILED'));
         }
     }, [setConnections]);
 
@@ -103,7 +110,8 @@ export function useConnectionSettings(onConnectionsUpdated?: () => void) {
                 return;
             }
             // 舊後端刪掉 cookie 才切，新網址第一個請求就不帶 cookie；舊後端連不上時等到上限照樣切。
-            await logoutTouka(scope.proxyOrigin, AbortSignal.timeout(PROXY_PROBE_TIMEOUT_MS));
+            // 換網址就是登出舊後端的所有地方（ADR-0297）；不丟錯，舊後端連不上時等到上限照樣切
+            await logoutTouka(scope.proxyOrigin, AbortSignal.timeout(PROXY_PROBE_TIMEOUT_MS), 'everywhere');
             toast.dismiss(toastId);
             if (getActiveProxyUrl() !== scope.proxyOrigin) return;
             publishConnections(newConns);
@@ -127,17 +135,25 @@ export function useConnectionSettings(onConnectionsUpdated?: () => void) {
             return false;
         }
 
+        if (loadProblem) {
+            toast.error(loadProblem);
+            return false;
+        }
         const prev = connections; // 失敗時還原樂觀更新，避免 UI 與後端不一致
         publishConnections(newConns);
         setConnections(newConns); // useLocalStorage 自動持久化
 
+        let reason: string | undefined;
         try {
             const res = await fetchTouka(proxyUrl, "/v1/ui/connections", {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(newConns)
             });
-            if (!res.ok) throw new Error(`save connections ${res.status}`);
+            if (!res.ok) {
+                reason = await getConfigProblem(res);
+                throw new Error(`save connections ${res.status}`);
+            }
             // 後端已收下真值：記憶體裡也只留遮罩，之後的存檔不會再送一次舊值（讀回清單失敗或回空清單時也一樣）。
             if (getActiveProxyUrl() === proxyUrl) setConnections(maskConnectionKeys(newConns));
             await fetchTouka(proxyUrl, "/v1/models/refresh", { method: 'POST' });
@@ -149,7 +165,7 @@ export function useConnectionSettings(onConnectionsUpdated?: () => void) {
         } catch (_err) {
             logSSOTError(_err, "useConnectionSettings:sync");
             if (getActiveProxyUrl() === proxyUrl) setConnections(prev); // 還原；網址已被別處換掉就不蓋回舊的
-            toast.error(errorMsg('CONFIG_SAVE_FAILED'));
+            toast.error(reason ?? errorMsg('CONFIG_SAVE_FAILED'));
             return false;
         }
     };
@@ -171,6 +187,7 @@ export function useConnectionSettings(onConnectionsUpdated?: () => void) {
     return {
         connections,
         connectionStatus,
+        loadProblem,
         fetchConnections,
         fetchConnectionStatus,
         testConnection,

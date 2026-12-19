@@ -11,6 +11,8 @@ import {
   ACTIVITY_POLL_MS, MAX_ACTIVITY_FAILURES, MAX_DISCOVERIES_PER_POLL, MAX_UNREADABLE_ATTEMPTS,
 } from '@/lib/session_activity';
 import type { Session, SessionActivity } from '@/lib/types';
+import type { LiveSessionRefreshInput } from '@/hooks/useLiveSessionRefresh';
+import { useWorkEnded } from '@/hooks/useWorkEnded';
 import { SessionActivityProvider, useSessionActivity } from '../SessionActivityProvider';
 
 const state = vi.hoisted(() => ({
@@ -25,6 +27,7 @@ const state = vi.hoisted(() => ({
   userId: 'user-1' as string | undefined,
   scopeCurrent: true,
   credentialListeners: [] as (() => void)[],
+  liveInputs: [] as LiveSessionRefreshInput[],
 }));
 
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: state.userId ? { id: state.userId } : null }) }));
@@ -38,6 +41,7 @@ vi.mock('@/lib/connections', () => ({
   },
 }));
 vi.mock('@/lib/error_handler', () => ({ logSSOTError: vi.fn() }));
+vi.mock('@/hooks/useLiveSessionRefresh', () => ({ useLiveSessionRefresh: (input: LiveSessionRefreshInput) => { state.liveInputs.push(input); } }));
 vi.mock('@/lib/bridge', () => ({ isIDE: () => state.ide }));
 vi.mock('../SessionListProvider', () => ({
   useSessionList: () => ({ sessions: state.sessions, listLoaded: state.listLoaded, discoverSession: state.discoverSession }),
@@ -51,7 +55,8 @@ vi.mock('../ChatProvider', () => ({
 
 const fetchMock = vi.mocked(fetchTouka);
 const session = (id: string, extra: Partial<Session> = {}): Session => ({ id, title: id, messages: [], updatedAt: 1, ...extra });
-const activity = (extra: Partial<SessionActivity> = {}): SessionActivity => ({ streams: [], background: [], finished: [], cursor: 100, ...extra });
+const activity = (extra: Partial<SessionActivity> = {}): SessionActivity => ({ streams: [], background: [], finished: [], subagents: [], cursor: 100, ...extra });
+const subagent = (sessionId: string, callId: string) => ({ call_id: callId, session_id: sessionId, label: callId, goal_preview: null, started_at: 1 });
 const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
 const heartbeat = (id: string, current = 2, total = 5) => ({ session_id: id, kind: 'heartbeat', current, total });
 
@@ -106,6 +111,7 @@ beforeEach(() => {
   state.userId = 'user-1';
   state.scopeCurrent = true;
   state.credentialListeners = [];
+  state.liveInputs = [];
   setVisibility('visible');
 });
 
@@ -261,6 +267,19 @@ describe('什麼時候留小點', () => {
     expect(value.statusOf('b')).toEqual({ kind: 'unseen' });
   });
 
+  it('工作結束都通知形象同步：看著的、本分頁的、別處的都算（ADR-0351 PR 4）', async () => {
+    state.active = 'a';
+    state.streaming = ['a'];
+    const { rerender } = await mount();
+    const before = useWorkEnded.getState().count;
+    state.streaming = [];
+    rerender(tree(true));
+    await flush();
+    expect(useWorkEnded.getState().count).toBe(before + 1);
+    await poll({ finished: [{ session_id: 'b', finished_at: 2 }] });
+    expect(useWorkEnded.getState().count).toBe(before + 2);
+  });
+
   it('看著的對話結束：連一下都沒寫進瀏覽器（不只是之後被清掉）', async () => {
     state.active = 'a';
     state.streaming = ['a'];
@@ -383,6 +402,32 @@ describe('什麼時候留小點', () => {
     await mount();
     await poll({ finished: [{ session_id: 'b', finished_at: 1 }] });
     expect(stored()).toEqual(['b']);
+  });
+});
+
+describe('還在跑的子代理（chat-readability A2 PR B）', () => {
+  it('依對話分開；沒有的對話是空的', async () => {
+    await mount({ subagents: [subagent('a', 'call_1'), subagent('b', 'call_2'), subagent('a', 'call_3')] });
+    expect(value.subagentsOf('a').map(row => row.call_id)).toEqual(['call_1', 'call_3']);
+    expect(value.subagentsOf('b').map(row => row.call_id)).toEqual(['call_2']);
+    expect(value.subagentsOf('c')).toEqual([]);
+  });
+
+  it('跑完的下一次查詢就不見；同樣的內容不換新的陣列（不讓訊息重畫）', async () => {
+    await mount({ subagents: [subagent('a', 'call_1'), subagent('a', 'call_2')] });
+    const first = value.subagentsOf('a');
+    await poll({ subagents: [subagent('a', 'call_1'), subagent('a', 'call_2')] });
+    expect(value.subagentsOf('a')).toBe(first);
+    await poll({ subagents: [subagent('a', 'call_2')] });
+    expect(value.subagentsOf('a').map(row => row.call_id)).toEqual(['call_2']);
+  });
+
+  it(`連續 ${MAX_ACTIVITY_FAILURES} 次查不到就清掉`, async () => {
+    await mount({ subagents: [subagent('a', 'call_1')] });
+    for (let attempt = 0; attempt < MAX_ACTIVITY_FAILURES; attempt++) {
+      await poll(new Response('{}', { status: 500 }));
+    }
+    expect(value.subagentsOf('a')).toEqual([]);
   });
 });
 
@@ -582,6 +627,19 @@ describe('開著的對話有新內容', () => {
     state.streaming = [];
     rerender(tree(true));
     await flush();
+    expect(value.staleSessionId).toBeNull();
+  });
+
+  // live-refresh（ADR-0081 修訂 2026-12-08）：開著的對話跟上別處，訊號全部來自這裡的查詢
+  it('把開著的對話、對話畫面開著沒、別處在跑的、提示交給跟上別處的 hook', async () => {
+    state.active = 'a';
+    await mount({}, false);
+    expect(state.liveInputs.at(-1)).toMatchObject({ sessionId: 'a', enabled: false, remoteStreams: [], staleSessionId: null });
+    await poll({ streams: ['a', 'b'] });
+    expect(state.liveInputs.at(-1)).toMatchObject({ remoteStreams: ['a', 'b'] });
+    await poll({ streams: ['b'] });
+    expect(state.liveInputs.at(-1)).toMatchObject({ remoteStreams: ['b'], staleSessionId: 'a' });
+    act(() => state.liveInputs.at(-1)!.clearStale());
     expect(value.staleSessionId).toBeNull();
   });
 });

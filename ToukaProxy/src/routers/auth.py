@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+from dataclasses import dataclass
 
 import jwt
 from fastapi import (  # noqa: TC002
@@ -31,13 +32,13 @@ from src.config import (
 )
 from src.core.exceptions import ErrorCode, ToukaException
 from src.core.security import AuthSecretManager
-from src.models.user import User, UserCreate, UserOut  # noqa: TC001
-from src.services.auth_service import AuthService, access_token_is_stale
+from src.models.user import LogoutResult, User, UserCreate, UserOut  # noqa: TC001
+from src.services.auth_service import AuthService, access_token_is_stale, access_token_principal
 from src.services.avatar_service import delete_avatar, save_avatar
 from src.services.gdpr_export_service import create_encrypted_export
+from src.services.isolation.project_binding import clear_owned_projects
 from src.services.resource_manager import resource_manager
 from src.services.user_service import UserService
-from src.utils.async_db import session_service
 from src.utils.csrf_guard import verify_origin
 from src.utils.rate_limiter import RateLimiter
 from src.utils.time_utils import get_current_epoch
@@ -98,6 +99,25 @@ def get_current_user(
     return user
 
 
+@dataclass(frozen=True)
+class UserSession:
+    """已登入的人類與這處登入狀態的 ``sid``（本人驗證用，ADR-0352）。"""
+
+    user: User
+    sid: str
+
+
+def get_current_user_session(
+    token: str = Depends(oauth2_scheme),  # noqa: B008
+    user: User = Depends(get_current_user),  # noqa: B008
+) -> UserSession:
+    """``get_current_user`` 再加上這處的 ``sid``；沒有 ``sid`` 的舊卡回 401，讓前端續期換新卡。"""
+    principal = access_token_principal(token)
+    if principal is None or principal[0] != user.id or principal[1] is None:
+        raise ToukaException(ErrorCode.AUTH_INVALID_TOKEN)
+    return UserSession(user=user, sid=principal[1])
+
+
 class LoginRequest(BaseModel):
     """使用者登入請求模型。"""
 
@@ -154,7 +174,9 @@ async def login(
 
     H2 fix: enforces IP-based sliding-window rate limiting.
     H1 fix: sets Cookie secure flag from SECURE_COOKIES config.
+    ADR-0337：先查來源（其他埠的網頁不能換掉這個瀏覽器的續期卡，也不用掉次數）。
     """
+    verify_origin(request)
     client_ip = request.client.host if request.client else "unknown"
     now = get_current_epoch()
 
@@ -163,7 +185,10 @@ async def login(
         raise ToukaException(ErrorCode.AUTH_RATE_LIMITED)
 
     try:
-        tokens = auth_service.authenticate_user(req.email, req.password)
+        # 同一個瀏覽器重新登入：換掉它原本那張續期卡，不另外多一處（ADR-0334）
+        tokens = auth_service.authenticate_user(
+            req.email, req.password, replaces_refresh_token=request.cookies.get("refresh_token")
+        )
     except ToukaException:
         # Record failed attempt only on authentication failure
         login_rate_limiter.record(client_ip, get_current_epoch())
@@ -191,7 +216,10 @@ async def refresh(
     """重新整理 Access Token.
 
     H6 fix: also rotates the refresh token (issues a new one in the cookie).
+    ADR-0337：先查來源、再算次數與讀 cookie——同一台電腦其他埠的網頁會帶著這個瀏覽器的 cookie，
+    不擋的話能讀到登入卡、換掉續期卡，或用掉你的續期次數（和你共用 127.0.0.1）。
     """
+    verify_origin(request)
     client_ip = request.client.host if request.client else "unknown"
     now = get_current_epoch()
     if not refresh_rate_limiter.is_allowed(client_ip, now):
@@ -199,7 +227,7 @@ async def refresh(
     refresh_rate_limiter.record(client_ip, now)
 
     if not refresh_token:
-        raise ToukaException(ErrorCode.SYSTEM_ERROR, detail_override="Missing refresh token")
+        raise ToukaException(ErrorCode.AUTH_INVALID_TOKEN, detail_override="Missing refresh token")
 
     # H6: refresh_access_token now returns both tokens (rotation)
     new_tokens = auth_service.refresh_access_token(refresh_token)
@@ -213,39 +241,47 @@ async def refresh(
     }
 
 
-def _user_id_from_refresh_cookie(request: Request) -> str | None:
-    """從 HttpOnly refresh cookie 解出 user_id（驗簽＋type 檢查）；無效回 None。"""
-    token = request.cookies.get("refresh_token")
-    if not token:
-        return None
-    try:
-        payload = jwt.decode(token, AuthSecretManager.get_secret(), algorithms=["HS256"])
-    except jwt.InvalidTokenError:
-        return None
-    if payload.get("type") != "refresh":
-        return None
-    sub = payload.get("sub")
-    return sub if isinstance(sub, str) else None
+def _logout_with_cookie(
+    request: Request, response: Response, auth_service: AuthService, *, everywhere: bool
+) -> LogoutResult:
+    """兩個登出端點共用：憑 refresh cookie 登出，處理完成時不論有沒有登出都清 cookie。
+
+    P3（認證縫）：憑 refresh cookie、不靠 get_current_user（需有效 Bearer）——使用者閒置逾 1h
+    （access 過期）點登出即得 401 → revoke 從未執行 → 30 天 refresh cookie 完好 → 下次開頁
+    session 自動復活（「登出了其實沒登出」）。ADR-0334 修訂：只有帳號裡現存的一處的卡才動手，
+    作廢的舊卡不能再拿來把人登出；回應的 ``revoked`` 說有沒有真的登出。
+    ADR-0337：先查來源，其他埠的網頁不能經由後端把你登出。
+    """
+    verify_origin(request)
+    revoked = auth_service.logout_with_refresh_token(
+        request.cookies.get("refresh_token"), everywhere=everywhere
+    )
+    response.delete_cookie("refresh_token", path="/")
+    return LogoutResult(message="Logged out", revoked=revoked)
 
 
-@router.post("/logout")
+@router.post("/logout", response_model=LogoutResult)
 async def logout(
     request: Request,
     response: Response,
     auth_service: AuthService = Depends(get_auth_service),  # noqa: B008
-) -> dict:
-    """使用者登出：撤銷後端 token 並清除 Cookie。
+) -> LogoutResult:
+    """只登出這一處（ADR-0336）：別處的登入不受影響，這處的登入卡立刻失效。"""
+    return _logout_with_cookie(request, response, auth_service, everywhere=False)
 
-    P3（認證縫）：改為**憑 refresh cookie** 解出使用者撤銷——舊制依賴 get_current_user
-    （需有效 Bearer），使用者閒置逾 1h（access 過期）點登出即得 401 → revoke 從未執行
-    → 30 天 refresh cookie 完好 → 下次開頁 session 自動復活（「登出了其實沒登出」）。
-    cookie 也失效＝session 本已死，best-effort 清 cookie 即可。
+
+@router.post("/logout/all", response_model=LogoutResult)
+async def logout_all(
+    request: Request,
+    response: Response,
+    auth_service: AuthService = Depends(get_auth_service),  # noqa: B008
+) -> LogoutResult:
+    """登出所有地方（ADR-0336）：撤銷這個帳號所有登入並設水位；換後端也走這裡（ADR-0297）。
+
+    其他網站靠 refresh cookie 的 SameSite=lax 送不出 cookie；同一台電腦其他埠的網頁算同站、
+    送得出，所以和另外三個 cookie 入口一樣先查來源（ADR-0337，名單和 CORS 共用）。
     """
-    user_id = _user_id_from_refresh_cookie(request)
-    if user_id:
-        auth_service.revoke_user_tokens(user_id)
-    response.delete_cookie("refresh_token", path="/")
-    return {"message": "Logged out"}
+    return _logout_with_cookie(request, response, auth_service, everywhere=True)
 
 
 @router.get("/me", response_model=UserOut)
@@ -358,10 +394,11 @@ async def clear_my_data(
 ) -> dict:
     """ADR-0107: clear the caller's OWN personal data.
 
-    Scope: profile (display_name/bio), avatar (file + url), and the SETTINGS of
+    Scope: profile (display_name/bio), avatar (file + url), the SETTINGS of
     projects the caller owns (DB rows; physical ``root_path`` folders are KEPT,
     and owned projects' sessions are un-linked via ``project_id=NULL`` — their
-    conversation content is preserved). Account (email/password/role/owned_agents),
+    conversation content is preserved), and every soul avatar source the caller
+    set (ADR-0351). Account (email/password/role/owned_agents),
     agent conversations/memory, and audit trails are NOT touched.
 
     Safeguards: identity from JWT (self only, no IDOR), CSRF Origin guard, and
@@ -373,7 +410,7 @@ async def clear_my_data(
         raise ToukaException(ErrorCode.AUTH_REAUTH_FAILED)
 
     # 1) Owned-project settings: delete rows + un-link sessions; keep physical folders.
-    cleared_projects = await session_service.clear_projects_owned_by(current_user.id)
+    cleared_projects = await clear_owned_projects(current_user.id)
     # 2) Profile fields (incl. avatar_url=None) — the reliable DB clear runs first so a
     #    locked/unremovable avatar FILE cannot leave the profile half-cleared.
     UserService().update_user_profile(

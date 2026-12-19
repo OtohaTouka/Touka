@@ -19,11 +19,12 @@ import shutil
 import uuid
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
 from src.config import get_config_dir
+from src.core.exceptions import ErrorCode, ToukaException
 from src.main import app
 from src.models.identity import AgentIdentity
 from src.services.auth_service import AuthService
@@ -44,6 +45,8 @@ from src.utils.brain_persistence import (
     set_active_brain,
     should_set_active_brain,
 )
+
+from tests.support.locked_file import lock
 
 SOUL = "ChoiceSoul"
 STEPUP_PW = "ChoicePass123!"
@@ -196,6 +199,35 @@ def test_row1_human_changes_choice_switches_brain(human_admin):
     assert _brain() == NEW
     assert _stored_model() == NEW
     assert _persona() == "新人格"
+
+
+def test_a_failed_switch_can_be_tried_again(human_admin, monkeypatch):
+    """換不成就說換不成；再存一次要真的換，不能因為「你指定的」已經是新值就略過（ADR-0361）。"""
+    _soul(CHOSEN, CHOSEN)
+    with monkeypatch.context() as broken:
+        broken.setattr(
+            "src.utils.brain_persistence._save_settings",
+            MagicMock(side_effect=ToukaException(ErrorCode.PERSISTENCE_ERROR)),
+        )
+        first = _save(human_admin, NEW)
+    assert first.json()["detail"]["code"] == "PERSISTENCE_ERROR"
+    assert _brain() == CHOSEN
+
+    assert _save(human_admin, NEW).status_code == 200
+    assert _brain() == NEW
+
+
+def test_a_failed_switch_while_creating_leaves_no_folder(human_admin, monkeypatch):
+    """模型寫不進去時不留空資料夾，不然之後用同名建立會說已經存在（ADR-0361）。"""
+    asyncio.run(init_db_async())
+    shutil.rmtree(_soul_dir(), ignore_errors=True)
+    monkeypatch.setattr(
+        "src.utils.brain_persistence._save_settings",
+        MagicMock(side_effect=ToukaException(ErrorCode.PERSISTENCE_ERROR)),
+    )
+    reply = _save(human_admin, NEW)
+    assert reply.json()["detail"]["code"] == "PERSISTENCE_ERROR"
+    assert not _soul_dir().exists()
 
 
 def test_row2_unchanged_choice_keeps_brain_switched_by_model(human_admin):
@@ -457,3 +489,62 @@ def test_create_with_padded_selectable_model_uses_trimmed_name(human_admin, crea
     assert response.status_code == 200, response.text
     assert get_active_brain(AgentIdentity(agent_id=CREATED)) == CHOSEN
     assert _stored_created_model() == CHOSEN
+
+
+# ── 設定檔讀不出來的靈魂（ADR-0361）：看得到、救得回來，暫時打不開時不動它 ─────────────
+
+_BROKEN = {
+    "half": b'{"is_toukasoul": true, "ena',
+    "a-list": b"[]",
+    "empty": b"",
+    "utf-16": b"\xff\xfe",
+}
+
+
+def _listed(identity: AgentIdentity) -> dict[str, Any]:
+    app.dependency_overrides[get_verified_identity] = lambda: identity
+    souls = TestClient(app, raise_server_exceptions=False).get("/v1/souls").json()["souls"]
+    return next(soul for soul in souls if soul["id"] == SOUL)
+
+
+@pytest.mark.parametrize("how", _BROKEN)
+def test_a_broken_config_is_marked_and_saving_rebuilds_it(human_admin, how):
+    soul_dir = _soul(CHOSEN, CHOSEN)
+    assert _listed(human_admin)["config_problem"] is None
+    (soul_dir / "config.json").write_bytes(_BROKEN[how])
+
+    listed = _listed(human_admin)
+    assert (listed["config"], listed["config_problem"]) == ({}, "broken")
+    assert listed["persona"] == "舊人格"
+
+    assert _save(human_admin, CHOSEN).status_code == 200
+    assert _listed(human_admin)["config_problem"] is None
+    assert (soul_dir / "config.json.bak").read_bytes() == _BROKEN[how]
+
+
+def test_a_soul_folder_without_a_config_is_not_marked(human_admin):
+    (_soul(CHOSEN, None) / "config.json").unlink()
+    assert _listed(human_admin)["config_problem"] is None
+
+
+def test_a_config_that_cannot_be_opened_right_now_is_never_rebuilt(human_admin, monkeypatch):
+    """檔案可能好好的：照空的存回去，原本的工具限制就不見，變成全部都能用。"""
+    soul_dir = _soul(CHOSEN, CHOSEN)
+    before = {path.name: path.read_bytes() for path in soul_dir.iterdir()}
+    with monkeypatch.context() as locked:
+        lock(locked, soul_dir / "config.json")
+        assert _listed(human_admin)["config_problem"] == "locked"
+        reply = _save(human_admin, CHOSEN)
+
+    assert reply.json()["detail"]["code"] == "PERSISTENCE_ERROR"
+    assert {path.name: path.read_bytes() for path in soul_dir.iterdir()} == before
+
+
+def test_an_agent_cannot_rebuild_a_broken_config_through_this_endpoint():
+    """靈魂的記號讀不到，就不能確認它是靈魂；照舊只有重新輸入密碼的管理員能救。"""
+    soul_dir = _soul(CHOSEN, CHOSEN)
+    (soul_dir / "config.json").write_bytes(before := _BROKEN["half"])
+    agent = AgentIdentity.for_role(agent_id=SOUL, role="Owner", is_human=False)
+
+    assert _save(agent, CHOSEN).status_code == 403
+    assert (soul_dir / "config.json").read_bytes() == before

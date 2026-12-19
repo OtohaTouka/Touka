@@ -26,6 +26,7 @@ from src.handlers.adapters.base import ProviderAdapter, RoundError, ToolCall, Tu
 from src.handlers.adapters.responses_adapter import ResponsesAdapter
 from src.services.guard_service import guard_service
 from src.services.models.model_rules import rules_for
+from src.utils.turn_notices import NOTICE_HONESTY, turn_notice_event
 
 CTX = {"provider": "OpenAI", "base_url": "https://api.openai.test/v1", "api_key": "fake-key"}
 USAGE = {"input_tokens": 1200, "input_tokens_details": {"cached_tokens": 1024},
@@ -46,6 +47,14 @@ CALL2 = {"type": "function_call", "id": "fc_2", "call_id": "call_2", "name": "me
 
 def final(status: str = "completed", **extra: Any) -> dict:
     return {**BASE, "status": status, **extra}
+
+
+# 誠實度檢查只在這一輪有工具時才跑（ADR-0323）
+_HONESTY_TOOL = {
+    "type": "function",
+    "function": {"name": "memory_tools", "description": "d",
+                 "parameters": {"type": "object", "properties": {}}},
+}
 
 
 def request(text: str = "hi", **extra: Any) -> OpenAIChatRequest:
@@ -157,13 +166,14 @@ async def test_setup_error_texts_are_pinned(monkeypatch, missing, text):
 
 async def test_honesty_guard_forces_then_releases_tool_choice():
     adapter = ResponsesAdapter()
-    state = await adapter.prepare_request(request(), {})
+    state = await adapter.prepare_request(request(tools=[_HONESTY_TOOL]), {})
     claim = {**MSG, "content": [{"type": "output_text", "annotations": [],
                                  "text": "根據過去的記憶系統內容，你上次說喜歡紅茶。"}]}
     turn = Turn(visible_text=claim["content"][0]["text"], raw_assistant=[claim])
     action = adapter.mid_loop_hook(state, turn, set(), True)
     assert action is not None
-    assert action.deltas == [guard_service.get_honesty_warning_message()]
+    assert action.notices == [  # 警告是小提示，不進回覆文字（ADR-0322 PR 2b）
+        turn_notice_event(NOTICE_HONESTY, guard_service.get_honesty_warning_message())]
     assert state.kwargs["input"][1:] == [
         claim, {"role": "user", "content": guard_service.get_honesty_correction_prompt()}]
     assert state.kwargs["tool_choice"] == "required"
@@ -201,7 +211,7 @@ async def test_rules_table_stream_switch_and_forced_tool_choice(monkeypatch):
     monkeypatch.setattr(responses_adapter, "rules_for",
                         lambda m: replace(real(m), stream=False, forced_tool_choice=False))
     adapter = ResponsesAdapter(stream=True)
-    state = await adapter.prepare_request(request(), {})
+    state = await adapter.prepare_request(request(tools=[_HONESTY_TOOL]), {})
     assert (state.stream, state.forced_tool_choice) == (False, False)
     claim = {**MSG, "content": [{"type": "output_text", "annotations": [],
                                  "text": "根據過去的記憶系統內容，你上次說喜歡紅茶。"}]}

@@ -21,17 +21,19 @@ import json
 import sys
 from dataclasses import replace
 from typing import TYPE_CHECKING
+from unittest.mock import AsyncMock
 
 import pytest
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.identity import AgentIdentity
 from src.models.user import User
 from src.routers import ui_sessions
-from src.services import authorization_gateway, tool_errors
+from src.services import authorization_gateway, project_root_gate, tool_errors
 from src.services.isolation import profiles
 from src.services.isolation.profiles import SandboxLayout
 from src.services.resource_manager import resource_manager
 from src.tools import project_tools as pt
+from src.utils import async_db
 from src.utils.touka_dirs import LINKED_ROOT, PROTECTED_LOCATION, SCAN_LIMIT
 
 if TYPE_CHECKING:
@@ -129,6 +131,10 @@ async def test_container_also_checks_touka_directories(tmp_path, monkeypatch, ve
     assert len(seen) == 1
 
 
+def _alice_is_admin_only(identity: AgentIdentity) -> bool:
+    return identity.agent_id == "Alice"
+
+
 def _project_tools_at(monkeypatch, root: Path, writes: list) -> None:
     async def project_path(_project_id, _identity=None):
         return str(root)
@@ -140,10 +146,10 @@ def _project_tools_at(monkeypatch, root: Path, writes: list) -> None:
     async def no_event(*_args, **_kwargs):
         return None
 
-    monkeypatch.setattr(pt.resource_manager, "get_project_path", project_path)
+    monkeypatch.setattr(resource_manager, "get_project_path", project_path)
     monkeypatch.setattr(pt, "core_write", write)
     monkeypatch.setattr(pt, "add_project_event", no_event)
-    monkeypatch.setattr(pt, "only_admins_own", lambda _identity: False)
+    monkeypatch.setattr(project_root_gate, "only_admins_own", lambda _identity: False)
 
 
 @pytest.mark.parametrize("identity", [SOUL, None])
@@ -187,7 +193,7 @@ async def test_an_unfinished_check_says_so_and_does_not_allow(tmp_path, monkeypa
 async def test_souls_only_admins_own_are_not_limited(native, tmp_path, monkeypatch):
     writes: list = []
     _project_tools_at(monkeypatch, tmp_path / "config" / "hooks", writes)
-    monkeypatch.setattr(pt, "only_admins_own", lambda identity: identity.agent_id == "Alice")
+    monkeypatch.setattr(project_root_gate, "only_admins_own", _alice_is_admin_only)
     result = await pt.project_tools(
         "write", path="guard.py", content="x", project_id="p1", identity=SOUL
     )
@@ -261,7 +267,7 @@ async def test_agents_cannot_use_a_project_root_through_a_link(
     _project_tools_at(monkeypatch, link, writes)
     identity = {"admin_only_soul": SOUL, "debugger": DEBUGGER, "soul": SOUL, "none": None}[who]
     if who == "admin_only_soul":
-        monkeypatch.setattr(pt, "only_admins_own", lambda ident: ident.agent_id == "Alice")
+        monkeypatch.setattr(project_root_gate, "only_admins_own", _alice_is_admin_only)
     result = await pt.project_tools(
         "write", path="guard.py", content="x", project_id="p1", identity=identity
     )
@@ -278,7 +284,7 @@ async def test_debugger_and_admin_only_souls_still_use_roots_without_links(
 ):
     writes: list = []
     _project_tools_at(monkeypatch, tmp_path / "myproj", writes)
-    monkeypatch.setattr(pt, "only_admins_own", lambda ident: ident.agent_id == "Alice")
+    monkeypatch.setattr(project_root_gate, "only_admins_own", _alice_is_admin_only)
     for identity in (DEBUGGER, SOUL):
         result = await pt.project_tools(
             "write", path="a.py", content="x", project_id="p1", identity=identity
@@ -336,9 +342,9 @@ async def test_a_root_swapped_to_a_link_after_the_checks_is_not_followed(
     async def no_event(*_args, **_kwargs):
         return None
 
-    monkeypatch.setattr(pt.resource_manager, "get_project_path", project_path)
+    monkeypatch.setattr(resource_manager, "get_project_path", project_path)
     monkeypatch.setattr(pt, "add_project_event", no_event)
-    monkeypatch.setattr(pt, "only_admins_own", lambda _identity: False)
+    monkeypatch.setattr(project_root_gate, "only_admins_own", lambda _identity: False)
     monkeypatch.setattr(profiles, "project_root_reason", checked_then_swapped)
     result = await pt.project_tools(
         action, project_id="p1", identity=SOUL, **SWAPPED_ROOT_CALLS[action]
@@ -407,3 +413,32 @@ async def test_registration_whose_check_did_not_finish_says_so(workspace, monkey
     assert refused.value.detail["reason"] == SCAN_LIMIT
     assert "could not finish checking" in refused.value.detail["message"]
     await ui_sessions._check_project_root(ADMIN, str(workspace / "myproj"))
+
+
+@pytest.mark.parametrize("identity", [SOUL, None])
+async def test_a_root_outside_the_workspace_says_so_without_the_path(monkeypatch, identity):
+    """開發者通道回報 #2：登記了、但在工作區外，說碰不到並指向專用空間；不說找不到、不帶路徑。"""
+    monkeypatch.setattr(async_db, "get_project_root_path", AsyncMock(return_value="/host/GameDev9"))
+    monkeypatch.setattr(resource_manager, "is_within_workspace", AsyncMock(return_value=False))
+    result = await pt.project_tools("list", project_id="game", identity=identity)
+    payload = json.loads(result)
+    assert payload["error_class"] == tool_errors.PERMISSION_DENIED
+    assert payload["reason"] == "outside_workspace"
+    assert "outside what Touka can reach" in payload["message"]
+    assert "touka-projects" in payload["suggestion"]
+    assert "GameDev9" not in result
+
+
+async def test_an_unregistered_project_is_still_not_found(monkeypatch):
+    monkeypatch.setattr(async_db, "get_project_root_path", AsyncMock(return_value=None))
+    result = await pt.project_tools("list", project_id="nope", identity=SOUL)
+    assert result == "Error: Project root for 'nope' not found."
+
+
+async def test_a_root_inside_the_workspace_that_did_not_resolve_is_still_not_found(monkeypatch):
+    """回不出根、但登記的根在工作區內：不是範圍的問題，照舊說找不到。"""
+    monkeypatch.setattr(resource_manager, "get_project_path", AsyncMock(return_value=None))
+    monkeypatch.setattr(async_db, "get_project_root_path", AsyncMock(return_value="/ws/p"))
+    monkeypatch.setattr(resource_manager, "is_within_workspace", AsyncMock(return_value=True))
+    result = await pt.project_tools("list", project_id="p", identity=SOUL)
+    assert result == "Error: Project root for 'p' not found."

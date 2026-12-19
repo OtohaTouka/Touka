@@ -38,6 +38,8 @@ import { useMcpSettings } from "@/hooks/settings/useMcpSettings";
 import { useUserSettings } from "@/hooks/settings/useUserSettings";
 import { SlidingWindowTab } from "@/components/settings/tabs/SlidingWindowTab";
 import { HooksTab } from "@/components/settings/tabs/HooksTab";
+import { LocalHelperTab } from "@/components/settings/tabs/LocalHelperTab";
+import { DevChannelTab } from "@/components/settings/tabs/DevChannelTab";
 import { ProviderKeysTab } from "@/components/settings/tabs/ProviderKeysTab";
 import { SnsBotsTab } from "@/components/settings/tabs/SnsBotsTab";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
@@ -158,6 +160,8 @@ export function SettingsView() {
     restartingKeys,
     fetchMcpData,
     fetchMcpListOnly,
+    invalidMcpServers,
+    mcpLoadProblem,
     saveMcpConfig,
     syncMcpHub,
     restartMcpServer,
@@ -459,6 +463,9 @@ export function SettingsView() {
                   <McpTab
                     mcpServers={mcpServers}
                     mcpConfig={mcpConfig}
+                    invalidServers={invalidMcpServers}
+                    loadProblem={mcpLoadProblem}
+                    onReload={fetchMcpData}
                     mcpHubServers={mcpHubServers}
                     saveMcpConfig={saveMcpConfig}
                     restartMcpServer={restartMcpServer}
@@ -514,6 +521,16 @@ export function SettingsView() {
                     mcpServers={mcpServers}
                     skills={skills}
                   />
+                </TabsContent>
+
+                {/* --- 本機小幫手（ADR-0312）--- */}
+                <TabsContent value="local_helper" className="mt-0 outline-none">
+                  <LocalHelperTab />
+                </TabsContent>
+
+                {/* --- 開發者通道（ADR-0335）--- */}
+                <TabsContent value="dev_channel" className="mt-0 outline-none">
+                  <DevChannelTab />
                 </TabsContent>
 
                 {/* --- Hooks Tab（ADR-0292）--- */}

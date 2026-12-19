@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from src.config import get_config_dir
 from src.core.exceptions import ErrorCode, ToukaException
@@ -14,6 +14,7 @@ from src.services.group_router import drop_legacy_sections
 from src.services.hooks.lifecycle import notify_config_change
 from src.services.identity_router import get_verified_identity
 from src.services.resource_manager import resource_manager
+from src.utils.config_document import BadShapeError, first_problem, read_for_update, require_any_key
 
 router = APIRouter(prefix="/group", tags=["Group Chat Settings"])
 
@@ -45,6 +46,20 @@ def _align_ids_with_ssot(data: GroupWhitelist) -> dict:
     return dump
 
 
+def _check_shape(document: dict) -> None:
+    require_any_key(document, ("ToukaSoul", "Native", "Custom"))  # 後兩個是 ADR-0245 的舊區
+    try:
+        GroupWhitelist.model_validate(drop_legacy_sections(document))
+    except ValidationError as exc:
+        raise BadShapeError(first_problem(exc)[0]) from None
+
+
+def _stored_whitelist() -> GroupWhitelist:
+    """磁碟上的白名單；讀不出來時丟固定錯誤，不當成空的（ADR-0361）."""
+    document = read_for_update(_get_whitelist_path(), _check_shape)
+    return GroupWhitelist(**drop_legacy_sections(document))
+
+
 @router.get("/whitelist", response_model=GroupWhitelist)
 async def get_whitelist(
     identity: AgentIdentity | None = Depends(get_verified_identity),  # noqa: B008
@@ -57,15 +72,7 @@ async def get_whitelist(
     if not identity:
         raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
 
-    path = _get_whitelist_path()
-    try:
-        data = resource_manager.read_json(path)
-        if data:
-            # ADR-0245：舊 Native／Custom 區讀到就略過並記警告，不改檔
-            return GroupWhitelist(**drop_legacy_sections(data))
-        return GroupWhitelist()
-    except Exception as e:
-        raise ToukaException(ErrorCode.CONFIG_LOAD_FAILED, error_output=str(e)) from e
+    return _stored_whitelist()
 
 
 @router.post("/whitelist")
@@ -83,6 +90,7 @@ async def update_whitelist(
 
     path = _get_whitelist_path()
     aligned_dump = _align_ids_with_ssot(data)
+    _stored_whitelist()  # 讀不懂就不蓋掉
 
     try:
         resource_manager.make_dir(Path(path).parent)

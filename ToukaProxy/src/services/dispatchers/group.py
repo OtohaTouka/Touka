@@ -1,20 +1,27 @@
 import copy
+import functools
 import json
 import logging
 import re
 import uuid
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
+from dataclasses import dataclass, field
 from typing import Any
 
+from src.adapters.content_normalize import append_to_last_user
 from src.adapters.schemas import AnthropicMessage, OpenAIChatRequest, OpenAIMessage
 from src.config import get_config_dir
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.context import PipelineContext  # noqa: TC001
 from src.models.identity import AgentIdentity
+from src.services.auth_service import AuthService
 from src.services.authorization_gateway import can_drive_soul
+from src.services.client_system import CLIENT_SYSTEM_KEY
+from src.services.continuity_events import note_group_member_spoke
+from src.services.continuity_lines import build_group_member_continuity
 from src.services.dispatchers.factory import get_stream_generator
 from src.services.dispatchers.utils import strip_redundant_labels
-from src.services.group_router import parse_group_roster
+from src.services.group_router import make_alias_resolver, parse_group_roster
 from src.services.mainline_service import inject_mainline
 from src.services.model_manager import model_manager
 from src.services.prompt_blocks import IDE_CONTEXT, wrap_block
@@ -22,11 +29,64 @@ from src.services.resource_manager import resource_manager
 from src.services.soul_service import soul_service
 from src.utils.ask_user_stop import UNANSWERED_KEY
 from src.utils.brain_persistence import get_active_brain, record_working_brain
+from src.utils.group_member_view import (
+    MEMBER_SEPARATOR,
+    LabelGuard,
+    SpokenTurn,
+    awareness_note,
+    member_failed_mark,
+    member_label,
+    member_messages,
+    neutralize_system_markers,
+)
 from src.utils.mcp_request_identity import GROUP_MEMBER_FLAG
+from src.utils.owner_message import SENT_STATE_KEY
 from src.utils.progress_events import group_event
+from src.utils.sns_reach import sns_may_reach
 from src.utils.time_utils import get_current_epoch
 
 logger = logging.getLogger(__name__)
+
+# 成員回覆開頭先留這麼多字（或到第一個換行）找它自己加的標籤
+OWN_LABEL_SCAN_CHARS = 50
+
+# SNS 外人點到機器人擁有者以外的靈魂、或讀不到使用者清單時（ADR-0327）；不寫出擁有者是誰
+SNS_GROUP_REFUSAL = "群聊只限這個機器人的擁有者的靈魂。"
+# 沒有呼叫者身分、也不是 SNS 閘道進來的群聊（ADR-0327）
+NO_IDENTITY_REFUSAL = "群聊需要身分，這一輪不派發。"
+
+
+def _refusal(roster: list[dict[str, str]], context: PipelineContext) -> str | None:
+    """名單裡有一位叫不到就回拒絕的說明，整輪不派發；都可以回 None.
+
+    有呼叫者身分：每位都要 ``can_drive_soul``（ADR-0245 修補）。沒有身分時只剩 SNS 閘道進來的，
+    照閘道寫入的 ``sns_soul`` 用 ``sns_may_reach`` 檢查（ADR-0327）；使用者清單只在名單裡有
+    別的靈魂時才讀，讀不到也拒絕。
+    """
+    caller = context.get("identity")
+    if caller is not None:
+        denied = next(
+            (e for e in roster if not can_drive_soul(caller, AgentIdentity(agent_id=e["id"]))),
+            None,
+        )
+        if denied is None:
+            return None
+        return f"沒有權限和『@{denied['name']}』對話，只限靈魂本身、擁有者或管理員。"
+    source = context.get("sns_soul")
+    if not source:
+        logger.warning("Group round without an identity or an SNS soul was not dispatched")
+        return NO_IDENTITY_REFUSAL
+    others = [entry["id"] for entry in roster if entry["id"] != source]
+    if not others:
+        return None
+    try:
+        users = AuthService().get_all_users()
+    except Exception:
+        logger.warning("Group round from SNS not dispatched: users unreadable", exc_info=True)
+        return SNS_GROUP_REFUSAL
+    if all(sns_may_reach(source, member, users) for member in others):
+        return None
+    return SNS_GROUP_REFUSAL
 
 
 def _member_brains(roster: list[dict[str, str]]) -> tuple[dict[str, str], str | None]:
@@ -63,18 +123,10 @@ async def dispatch_group_stream(
     registry = data if data else {}  # fallback: empty registry (no agents configured)
 
     roster = parse_group_roster(request.messages, registry)
-    # ADR-0245 修補：每位成員都要呼叫者有權驅動，有一位不行整輪不派發；
-    # 沒有身分只會是 SNS 程式內部路徑，照舊。
-    caller = context.get("identity")
-    if isinstance(roster, list) and caller is not None:
-        denied = next(
-            (e for e in roster if not can_drive_soul(caller, AgentIdentity(agent_id=e["id"]))),
-            None,
-        )
-        if denied:
-            roster = {
-                "error": f"沒有權限和『@{denied['name']}』對話，只限靈魂本身、擁有者或管理員。"
-            }
+    if isinstance(roster, list):  # 有一位成員叫不到，整輪不派發（ADR-0245 修補、ADR-0327）
+        refusal = _refusal(roster, context)
+        if refusal:
+            roster = {"error": refusal}
     brains: dict[str, str] = {}
     if isinstance(roster, list):  # ADR-0250 A3：有一位沒有可用的主要模型，整輪不派發
         brains, brain_error = _member_brains(roster)
@@ -129,8 +181,15 @@ async def dispatch_group_stream(
             yield f"data: {json.dumps(payload)}\n\n"
         return
 
-    cumulative_request = copy.deepcopy(request)
     is_openai_req = isinstance(request, OpenAIChatRequest)
+    msg_cls = OpenAIMessage if is_openai_req else AnthropicMessage
+    # 標籤與分隔照舊依 is_native；成員文字照收到的片段格式重組（還沒收到片段時依請求種類）
+    label_native = bool(context.get("is_native", False)) and not is_openai_req
+    text_native = not is_openai_req
+    resolve_alias = _alias_resolver(roster, registry)
+    aliases = [entry["name"] for entry in roster]
+    carried = any(entry.get("carried") for entry in roster)
+    spoken: list[SpokenTurn] = []
 
     for idx, entry in enumerate(roster):
         alias_name = entry["name"]
@@ -141,25 +200,32 @@ async def dispatch_group_stream(
             f"data: {json.dumps(group_event(index=idx + 1, total=len(roster), agent=alias_name))}\n\n"
         )
 
-        # Ensure API role alternation
-        if cumulative_request.messages and cumulative_request.messages[-1].role == "assistant":
-            dummy_content = f"（系統：請 @{alias_name} 接續發言）"
-            msg_cls = OpenAIMessage if is_openai_req else AnthropicMessage
-            cumulative_request.messages.append(msg_cls(role="user", content=dummy_content))
-
-        current_request = copy.deepcopy(cumulative_request)
+        # 這位成員看到的訊息：自己說的算 assistant，別人說的包成群聊成員發言放在 user 那側；
+        # 只對請求原本的訊息與這一輪已說過的人做，在套靈魂與主線之前（ADR-0322）
+        current_request = copy.deepcopy(request)
+        current_request.messages = member_messages(
+            current_request.messages,
+            self_id=target_agent,
+            self_alias=alias_name,
+            resolve=resolve_alias,
+            spoken=spoken,
+            make=functools.partial(_message, msg_cls),
+        )
 
         # 成員一律是靈魂：parse_group_roster 只回 agents_registry 的鍵（ADR-0245）
         target_identity = AgentIdentity(agent_id=target_agent)
         brain_model = brains[target_agent]
         current_request.model = brain_model
-        soul_service.apply_soul_to_request(current_request, target_identity)
+        soul_service.apply_soul_to_request(
+            current_request, target_identity, client_system=context.get(CLIENT_SYSTEM_KEY)
+        )
         await inject_mainline(  # 前情＋家原文（ADR-0305）；無痕都不帶
             current_request,
             target_identity,
             mode="incognito" if context.get("incognito") else "group",
             sns=bool(context.get("sns_source")),
         )
+        neutralize_system_markers(current_request)  # 前情裡也假造不了群聊成員發言
 
         ide_ctx = getattr(request, "ide_context", None)
         ide_note = ""
@@ -168,48 +234,36 @@ async def dispatch_group_stream(
             ln = ide_ctx.get("line", "?")
             ide_note = "\n" + wrap_block(IDE_CONTEXT, f"📄 {fn} | 📍 Line {ln}")
 
-        awareness_note = (
-            f"\n\n(你目前使用的底層模型為 '{brain_model}'。使用者稱呼你為 '@{alias_name}'。"
-            f"\n你正在一個群聊系統中。{ide_note}"
-            "\n請「直接」開始你的回答內容。"
-            "\n**嚴禁**在開頭加上任何標章或前綴。不要加上自己的名稱或 @提及。"
-            "\n**嚴禁**模仿或重複前一位發言者的標籤（例如 **【...】**）。"
-            "\n請以此身份直接從對話內容開始回覆即可。)"
+        append_to_last_user(
+            current_request,
+            awareness_note(
+                brain=brain_model,
+                aliases=aliases,
+                index=idx,
+                carried=carried,
+                sns=bool(context.get("sns_source")),
+                ide_note=ide_note,
+            ),
         )
-
-        if current_request.messages:
-            last_msg = current_request.messages[-1]
-            if hasattr(last_msg, "content") and isinstance(last_msg.content, str):
-                last_msg.content += awareness_note
-            elif isinstance(last_msg, dict) and "content" in last_msg:
-                last_msg["content"] += awareness_note
+        # 成員也知道現在幾點、這是群聊（精簡版，不讀家也不寫事件；ADR-0323）
+        append_to_last_user(
+            current_request,
+            "\n\n" + build_group_member_continuity(incognito=bool(context.get("incognito"))),
+        )
 
         # UI Label Prefix
-        agent_prefix = f"**【{alias_name}】**：\n\n"
-        if context.get("is_native", False) and not is_openai_req:
-            payload = {
-                "type": "content_block_delta",
-                "index": 0,
-                "delta": {"type": "text_delta", "text": agent_prefix},
-            }
-            yield f"data: {json.dumps(payload)}\n\n"
-        else:
-            payload = {"choices": [{"delta": {"content": agent_prefix}, "index": 0}]}
-            yield f"data: {json.dumps(payload)}\n\n"
+        yield _text_chunk(member_label(alias_name), native=label_native)
 
-        agent_full_response = ""
-        alias_pattern = (
-            rf"^\s*(\*\*|__)?\s*[【\[\(]?\s*{re.escape(alias_name)}"
-            rf"\s*[】\]\)]?\s*(\*\*|__)?\s*[:：\s-]*\n*"
-        )
-        buffer = ""
-        stripped_first_label = False
+        member = _MemberText(alias_name, native=text_native)
 
         # Nested context for individual agent call
         nested_ctx = context.model_copy()
         nested_ctx["is_toukasoul"] = True
         # 成員的 ctx 看起來和直接跟靈魂聊天一樣：標成群聊，執行器才不讓它用使用者各自授權的 MCP
         nested_ctx[GROUP_MEMBER_FLAG] = True
+        nested_ctx[SENT_STATE_KEY] = None  # 人的話是對整個群聊說的，成員不拿來當授權依據
+        # 失敗句不混進成員的話：由這裡補給外面，下一位只看到「這一輪出錯」（ADR-0322）
+        nested_ctx["caller_sends_failure_text"] = True
 
         stream_gen = await get_stream_generator(
             brain_model,
@@ -218,121 +272,58 @@ async def dispatch_group_stream(
             request_id,
             start_time,
             nested_ctx,
+            # 不傳的話非 Claude 成員的 ctx 對話編號會被設成 None，按停止停不了它（ADR-0323）
+            session_id=context.get("session_id"),
         )
+        sns = bool(context.get("sns_source"))
 
         async for chunk in stream_gen:
             if chunk.strip() == "data: [DONE]":
-                if not stripped_first_label and buffer:
-                    cleaned_buffer = re.sub(alias_pattern, "", buffer, count=1, flags=re.IGNORECASE)
-                    if is_openai_req:
-                        payload = {"choices": [{"delta": {"content": cleaned_buffer}, "index": 0}]}
-                        yield f"data: {json.dumps(payload)}\n\n"
-                    else:
-                        payload = {
-                            "type": "content_block_delta",
-                            "index": 0,
-                            "delta": {"type": "text_delta", "text": cleaned_buffer},
-                        }
-                        yield f"data: {json.dumps(payload)}\n\n"
-                    stripped_first_label = True
+                tail = member.finish(_failure_text(nested_ctx, alias_name, sns=sns))
+                if tail:
+                    yield _text_chunk(tail, native=member.native)
                 yield chunk
                 continue
 
             if chunk.startswith("data: "):
                 try:
                     data = json.loads(chunk[6:])
-                    text_delta = ""
-                    is_tool_call = False
-
-                    if "choices" in data and len(data["choices"]) > 0:
-                        delta = data["choices"][0].get("delta", {})
-                        text_delta = delta.get("content", "")
-                        if delta.get("tool_calls"):
-                            is_tool_call = True
-                    elif data.get("type") == "content_block_delta":
-                        text_delta = data["delta"].get("text", "")
-                    elif data.get("type") in ["content_block_start", "message_start"]:
-                        if data.get("content_block", {}).get("type") != "text":
-                            is_tool_call = True
+                    text_delta, is_tool_call = _delta_of(data)
 
                     if not text_delta and not is_tool_call:
                         yield chunk
                         continue
 
-                    if is_tool_call and not stripped_first_label:
-                        if buffer:
-                            cleaned_buffer = re.sub(
-                                alias_pattern, "", buffer, count=1, flags=re.IGNORECASE
-                            )
-                            if is_openai_req:
-                                payload = {
-                                    "choices": [
-                                        {"delta": {"content": cleaned_buffer}, "index": 0}
-                                    ]
-                                }
-                                yield f"data: {json.dumps(payload)}\n\n"
-                            else:
-                                payload = {
-                                    "type": "content_block_delta",
-                                    "index": 0,
-                                    "delta": {
-                                        "type": "text_delta",
-                                        "text": cleaned_buffer,
-                                    },
-                                }
-                                yield f"data: {json.dumps(payload)}\n\n"
-                        stripped_first_label = True
+                    member.native = "choices" not in data
+                    if is_tool_call:
+                        released = member.before_tool_call()
+                        if released:
+                            yield _text_chunk(released, native=member.native)
+                        member.full += text_delta
                         yield chunk
                         continue
 
-                    agent_full_response += text_delta
-
-                    if not stripped_first_label:
-                        buffer += text_delta
-                        if len(buffer) > 50 or "\n" in buffer:
-                            cleaned_buffer = re.sub(
-                                alias_pattern, "", buffer, count=1, flags=re.IGNORECASE
-                            )
-                            if is_openai_req:
-                                payload = {
-                                    "choices": [
-                                        {"delta": {"content": cleaned_buffer}, "index": 0}
-                                    ]
-                                }
-                                yield f"data: {json.dumps(payload)}\n\n"
-                            else:
-                                payload = {
-                                    "type": "content_block_delta",
-                                    "index": 0,
-                                    "delta": {
-                                        "type": "text_delta",
-                                        "text": cleaned_buffer,
-                                    },
-                                }
-                                yield f"data: {json.dumps(payload)}\n\n"
-                            stripped_first_label = True
-                        continue
+                    released = member.text(text_delta)
+                    if released == text_delta:
+                        yield chunk  # 沒有留字也沒有改字：原樣轉送（保留片段的其他欄位）
+                    elif released:
+                        yield _text_chunk(released, native=member.native)
+                    continue
                 except Exception:
-                    if stripped_first_label:
+                    if member.started:
                         yield chunk
                     continue
 
-            if stripped_first_label or not chunk.startswith("data: "):
+            if member.started or not chunk.startswith("data: "):
                 yield chunk
 
-        if not stripped_first_label and buffer:
-            cleaned_buffer = re.sub(alias_pattern, "", buffer, count=1, flags=re.IGNORECASE)
-            if is_openai_req:
-                payload = {"choices": [{"delta": {"content": cleaned_buffer}, "index": 0}]}
-                yield f"data: {json.dumps(payload)}\n\n"
-            else:
-                payload = {
-                    "type": "content_block_delta",
-                    "index": 0,
-                    "delta": {"type": "text_delta", "text": cleaned_buffer},
-                }
-                yield f"data: {json.dumps(payload)}\n\n"
-            stripped_first_label = True
+        tail = member.finish(_failure_text(nested_ctx, alias_name, sns=sns))
+        if tail:
+            yield _text_chunk(tail, native=member.native)
+
+        # 說完了就記在哪裡說過（失敗不算；只記在哪、不記內容，ADR-0323）
+        if not nested_ctx.get("model_failed"):
+            note_group_member_spoke(context, target_identity)
 
         # 這位成員問的問題沒等到回答：整輪停下，下一位成員不再呼叫模型（ADR-0308）
         if nested_ctx.get(UNANSWERED_KEY):
@@ -340,19 +331,121 @@ async def dispatch_group_stream(
             break
 
         if idx < len(roster) - 1:
-            sep = "\n\n&nbsp;\n\n---\n\n&nbsp;\n\n"
-            if context.get("is_native", False) and not is_openai_req:
-                payload = {
-                    "type": "content_block_delta",
-                    "index": 0,
-                    "delta": {"type": "text_delta", "text": sep},
-                }
-                yield f"data: {json.dumps(payload)}\n\n"
-            else:
-                payload = {"choices": [{"delta": {"content": sep}, "index": 0}]}
-                yield f"data: {json.dumps(payload)}\n\n"
+            yield _text_chunk(MEMBER_SEPARATOR, native=label_native)
 
-        final_content = strip_redundant_labels(agent_full_response, alias_name)
-        msg_cls = OpenAIMessage if is_openai_req else AnthropicMessage
-        cumulative_request.messages.append(msg_cls(role="assistant", content=final_content))
+        spoken.append(
+            SpokenTurn(
+                alias=alias_name,
+                soul_id=target_agent,
+                text=strip_redundant_labels(member.full, alias_name),
+                failed=bool(nested_ctx.get("model_failed")),
+            )
+        )
         record_working_brain(target_identity, brain_model)
+
+
+@dataclass
+class _MemberText:
+    """一位成員串流出來的文字：先拿掉開頭自己加的標籤，再經守門換掉偽造的成員標籤。"""
+
+    alias: str
+    native: bool = False  # 重組片段用的格式：照最近收到的片段（Anthropic 原生或 OpenAI）
+    guard: LabelGuard = field(default_factory=LabelGuard)
+    buffer: str = ""
+    full: str = ""
+    started: bool = False
+    finished: bool = False
+
+    def _strip_own_label(self, text: str) -> str:
+        pattern = (
+            rf"^\s*(\*\*|__)?\s*[【\[\(]?\s*{re.escape(self.alias)}"
+            rf"\s*[】\]\)]?\s*(\*\*|__)?\s*[:：\s-]*\n*"
+        )
+        return re.sub(pattern, "", text, count=1, flags=re.IGNORECASE)
+
+    def text(self, delta: str) -> str:
+        """收一段文字，回傳現在可以送出的部分（開頭幾十字內或第一個換行前先留著找標籤）。"""
+        self.full += delta
+        if self.started:
+            return self.guard.feed(delta)
+        self.buffer += delta
+        if len(self.buffer) > OWN_LABEL_SCAN_CHARS or "\n" in self.buffer:
+            self.started = True
+            return self.guard.feed(self._strip_own_label(self.buffer))
+        return ""
+
+    def before_tool_call(self) -> str:
+        """工具呼叫前：開頭還留著的文字先處理掉。"""
+        if self.started:
+            return ""
+        self.started = True
+        return self.guard.feed(self._strip_own_label(self.buffer)) if self.buffer else ""
+
+    def finish(self, failure: str | None) -> str:
+        """收尾（只做一次）：開頭還留著的、守門留著的尾巴，失敗時再接失敗句。"""
+        if self.finished:
+            return ""
+        self.finished = True
+        out = self.before_tool_call() + self.guard.flush()
+        if failure:
+            out += ("\n\n" if self.full.strip() else "") + failure
+        return out
+
+
+def _delta_of(data: dict[str, Any]) -> tuple[str, bool]:
+    """一個串流片段裡的文字，以及它是不是工具呼叫（OpenAI 與 Anthropic 兩種格式）。"""
+    if "choices" in data and len(data["choices"]) > 0:
+        delta = data["choices"][0].get("delta", {})
+        return delta.get("content", "") or "", bool(delta.get("tool_calls"))
+    if data.get("type") == "content_block_delta":
+        return data["delta"].get("text", "") or "", False
+    if data.get("type") in ["content_block_start", "message_start"]:
+        return "", data.get("content_block", {}).get("type") != "text"
+    return "", False
+
+
+def _failure_text(nested_ctx: PipelineContext, alias: str, *, sns: bool) -> str | None:
+    """成員模型失敗時接在它段落最後的文字。
+
+    ``react_core`` 記下的失敗句已遮罩；SNS 是給外人的固定文字、照原樣送。一般群聊包成出錯記號，
+    自己送歷史的 API 用戶端下一輪送回來時認得出是出錯、不是這位成員說的話（ADR-0323）。
+    """
+    if not nested_ctx.get("model_failed"):
+        return None
+    text = nested_ctx.get("model_failure_text")
+    if not text or sns:
+        return text
+    return member_failed_mark(alias, text)
+
+
+def _message(msg_cls: type[Any], role: str, content: Any) -> Any:
+    return msg_cls(role=role, content=content)
+
+
+def _text_chunk(text: str, *, native: bool) -> str:
+    """一段文字的串流片段（Anthropic 原生或 OpenAI 格式）。"""
+    if native:
+        payload: dict[str, Any] = {
+            "type": "content_block_delta",
+            "index": 0,
+            "delta": {"type": "text_delta", "text": text},
+        }
+    else:
+        payload = {"choices": [{"delta": {"content": text}, "index": 0}]}
+    return f"data: {json.dumps(payload)}\n\n"
+
+
+def _alias_resolver(roster: list[dict[str, Any]], registry: dict) -> Callable[[str], str | None]:
+    """舊回合標籤的別名 → 靈魂 ID：先看這一輪的名單，再看白名單（用到才讀，ADR-0322）。"""
+    this_round = {entry["name"].lower(): entry["id"] for entry in roster}
+    whitelist: list[Callable[[str], str | None]] = []
+
+    def resolve(alias: str) -> str | None:
+        found = this_round.get(alias.lower())
+        if found is not None:
+            return found
+        if not whitelist:
+            whitelist.append(make_alias_resolver(registry))
+        return whitelist[0](alias)
+
+    return resolve

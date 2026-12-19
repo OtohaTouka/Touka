@@ -135,6 +135,15 @@ describe('useChatStream 無痕旗標來源（HAX G17 wipe 競態防護）', () =
     h.startStream.mock.calls[0][0].onHookBlocked?.();
     expect(blocked).toHaveBeenCalledWith('s1');
   });
+  it('點擊送出（ADR-0348 修訂 B2）帶 skipArtifactChecks；平常不帶', async () => {
+    h.sessions = [{ id: 's1', title: 's1', messages: [], updatedAt: 1, agent_id: 'agent' }];
+    const { result } = renderStream('s1');
+    await act(async () => { await result.current.handleSendStream('typed', null); });
+    await act(async () => { await result.current.handleSendStream('touch', null, undefined, undefined, undefined, { skipArtifactChecks: true, origin: 'touch' }); });
+    expect(h.startStream.mock.calls.map(([p]) => [p.userText, p.skipArtifactChecks, p.origin])).toEqual([
+      ['typed', undefined, undefined], ['touch', true, 'touch'],
+    ]);
+  });
   it('registry 回報未啟動時保留輸入', async () => {
     h.sessions = [{ id: 's1', title: 's1', messages: [], updatedAt: 1, agent_id: 'agent' }];
     h.startStream.mockResolvedValue(false);

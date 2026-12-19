@@ -39,9 +39,6 @@ async def get_stream_generator(
 ) -> AsyncGenerator[str]:
     """Factory to select the appropriate stream handler based on the model name."""
     context["identity"] = identity
-    # 抓取 Context 資訊
-    system_degraded = context.get("system_degraded", False)
-    degraded_reason = context.get("degraded_reason", "")
 
     # 路由（Human → 有效自訂連線 → claude／gemini → registry）與 complete_once 共用；
     # 傳本模組的 model_manager／get_provider_info（既有 patch 點不變）。
@@ -70,11 +67,14 @@ async def get_stream_generator(
             strip_anthropic_sdk_env_overrides()  # 副本建構時 SDK 會重讀環境（ADR-0247）
             context["anthropic_client"] = anthropic_client.with_options(api_key=live_key)
         context["model"] = model_name  # 與另外兩家一致：子代理可沿用這一輪實際的模型（附註 35）
+        # 工具輪計數照請求編號分開（另外兩家由 run_info 帶）；只帶這一個鍵，沒傳 session_id 的
+        # 呼叫端不會被設成 None（ADR-0323）
+        context["request_id"] = request_id
         return handle_claude_request(request, context)
 
     active_req = request
     if hasattr(request, "messages") and not isinstance(request, OpenAIChatRequest):
-        active_req = convert_to_openai(request, system_degraded, degraded_reason)
+        active_req = convert_to_openai(request)
     run_info = {"request_id": request_id, "t0": start_time, "session_id": session_id}
 
     if route.kind == GEMINI_FAMILY:

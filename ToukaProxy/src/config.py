@@ -179,6 +179,9 @@ class Settings(BaseSettings):
 
     # Identity & Security
     HOST_WORKSPACE_ROOT: str = str(WORKSPACE_ROOT)
+    SANCTUARY_DATA_PATH: str = ""  # compose 的資料掛載來源；小幫手用它避開重疊（ADR-0312）
+    MEMORY_SYSTEM_SRC_DIR: str = ""  # 同上：只有 .env 改到別處時才有值
+    HEARTBEAT_CONFIG_DIR: str = ""  # 同上
     TOUKA_AUTH_SECRET: str = ""  # Leave empty → AuthSecretManager auto-generates a random key
     # H1 fix: defaults True (production-safe); override to False for local HTTP dev
     SECURE_COOKIES: bool = True
@@ -220,7 +223,6 @@ class Settings(BaseSettings):
     # （native 與單一映像容器佈局適用同一條規則）
     DISPATCH_SERVER_PATH: str = ""
     # Tool & UI Settings
-    PLUGIN_DIR: Path | None = None
     TOOL_BASE_URL: str | None = None
     UI_DEFAULT_URL: str = "http://localhost:3001"
 
@@ -231,6 +233,8 @@ class Settings(BaseSettings):
     TOUKA_SANDBOX_STATE_DIR: str = ""
     TOUKA_SANDBOX_KERNEL_DIR: str = ""
     TOUKA_EXECUTOR_DIR: str = ""
+    # 專用空間（ADR-0332）：compose 設成 proxy 與執行器共同的掛載位置；沒設就沒有專用空間
+    TOUKA_PROJECTS_DIR: str = ""
     # compose 對外埠（`.env` 可改）；字串避免空值或打錯讓啟動崩潰，由封鎖埠集合解析
     PROXY_PORT: str = ""
     HEARTBEAT_PORT: str = ""
@@ -512,7 +516,6 @@ HOST_WORKSPACE_ROOT = settings.HOST_WORKSPACE_ROOT
 DEFAULT_WORKSPACE_ROOT = HOST_WORKSPACE_ROOT
 HEARTBEAT_EXTERNAL_URL = settings.HEARTBEAT_EXTERNAL_URL
 HEARTBEAT_TOKEN = settings.HEARTBEAT_TOKEN
-PLUGIN_DIR = settings.PLUGIN_DIR
 TOOL_BASE_URL = settings.TOOL_BASE_URL
 
 
@@ -616,6 +619,11 @@ def persist_generated_secrets(updates: dict[str, str]) -> bool:
     apply_runtime_env(updates)
     logger.info("🔑 Atomically persisted secret set: %s", ", ".join(sorted(updates)))
     return True
+
+
+def env_file_exists() -> bool:
+    """權威 .env 存在（ADR-0352：讀不存在的檔不會出錯、只讀到空的，不能當作「沒有這個鍵」）。"""
+    return resolve_env_file_path().is_file()
 
 
 def read_persisted_secret_values(keys: tuple[str, ...]) -> dict[str, str]:

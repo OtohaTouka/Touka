@@ -1,4 +1,5 @@
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { TURN_FAILED_NOTE } from "../src/lib/chat/turnNotes";
 import {
   adminLogin,
   awakenSoul,
@@ -37,6 +38,7 @@ import {
   lastToolResultForModel,
 } from "./lib/hook_checks";
 import { HANG_MS, HOOK_FORM_ANSWER, SUBAGENT_CONTEXT, hookUrl } from "./lib/hook_sink";
+import { ensureMcpConnected } from "./lib/mcp";
 import {
   addHttpHook,
   composer,
@@ -177,7 +179,7 @@ async function expectRunRows(
   await shot(page, info, "runs", rows[0]);
 }
 
-// API 準備要排在瀏覽器登入之前：再登入會換掉瀏覽器的 refresh token。
+// API 準備排在瀏覽器登入之前（以前再登入會換掉瀏覽器的 refresh token；ADR-0334 之後每次登入各算一處，順序照舊）。
 test.beforeEach(async ({ page }) => {
   adminToken = await adminLogin();
   await disableHooks(adminToken);
@@ -211,11 +213,12 @@ test("一輪回覆因錯誤結束：收到錯誤類型與遮過的內容，Stop 
   // 模型回 200 但內容讀不懂：以前會變成 KeyError，現在是一般的模型失敗
   await sendMessage(page, MODEL_BAD_JSON_REQUEST);
   await expect.poll(async () => (await receivedFor("StopFailure")).length).toBe(2);
-  // 上一則失敗的空白回覆送出前拿掉了：兩則 user 併成一則送到模型
-  const merged = (await modelCalls()).at(-1)!;
-  expect(merged.lastRole).toBe("user");
-  expect(merged.lastText).toContain(MODEL_400_REQUEST);
-  expect(merged.lastText).toContain(MODEL_BAD_JSON_REQUEST);
+  // 上一則失敗的回覆帶「本回合出錯」記號保留下來，兩則 user 不再併成一則（ADR-0318）
+  const next = (await modelCalls()).at(-1)!;
+  expect(next.lastRole).toBe("user");
+  expect(next.lastText).toContain(MODEL_BAD_JSON_REQUEST);
+  expect(next.lastText).not.toContain(MODEL_400_REQUEST);
+  expect(next.allText).toContain(TURN_FAILED_NOTE);
   const unreadable = (await receivedFor("StopFailure"))[1];
   expectCleanPayload("StopFailure", unreadable);
   expect(unreadable.payload.error).toBe("unknown");
@@ -487,6 +490,7 @@ test("心跳的模型失敗：StopFailure 有發，結束原因是模型失敗�
 });
 
 test("MCP 要資料：hook 回代填時表單照樣跳，答案是人填的，也發通知", async ({ page }, info) => {
+  await ensureMcpConnected(adminToken, info);
   await openHooksTab(page);
   await enableHooks(page);
   await addHttpHook(page, "Elicitation", {
@@ -537,6 +541,7 @@ test("MCP 要資料：hook 回代填時表單照樣跳，答案是人填的，�
 });
 
 test("MCP 要資料：hook 拒絕時不跳表單，也不發通知", async ({ page }, info) => {
+  await ensureMcpConnected(adminToken, info);
   await openHooksTab(page);
   await enableHooks(page);
   await addHttpHook(page, "Elicitation", {

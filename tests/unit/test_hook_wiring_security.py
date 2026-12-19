@@ -37,7 +37,7 @@ from src.models.policy import PolicyDecision
 from src.protocols.mcp.canonical import McpCompleteOutcome
 from src.protocols.mcp.sdk_adapter import UNKNOWN_PROTOCOL_VERSION
 from src.routers import debug as debug_router
-from src.services import context_snapshot_service, proxy_service, tool_errors
+from src.services import approval_flow, context_snapshot_service, proxy_service, tool_errors
 from src.services.approval_service import approval_service
 from src.services.hooks import stop_hooks, stopping
 from src.services.hooks.events import HOOK_DATA_NOTE, attach_to_tool_result, legacy_aliases
@@ -86,6 +86,7 @@ from tests.support.hook_wiring import (
 from tests.support.hook_wiring import (
     use_reviewer as _reviewer,
 )
+from tests.support.session_db import empty_session_db as empty_session_db
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -94,6 +95,9 @@ if TYPE_CHECKING:
         HookSetup as _Hooks,
     )
 
+
+# 審查員放行後會查這一輪的專案（ADR-0340 E3）：用建好表的資料庫，不靠測試順序
+pytestmark = pytest.mark.usefixtures("empty_session_db")
 
 @pytest.fixture
 def hooks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Hooks:
@@ -434,7 +438,7 @@ async def test_pre_tool_deny_blocks_before_review_card_and_handler(monkeypatch, 
 
 async def test_a_tool_waiting_on_pre_tool_hooks_does_not_run_after_a_stop(monkeypatch, hooks):
     hooks.configure({"PreToolUse": [_group(matcher="execute_command")]})
-    _stopped(monkeypatch, "s-hook")
+    hooks.http.during["PreToolUse"] = lambda: _stopped(monkeypatch, "s-hook")
     completer = _reviewer(monkeypatch)
     recorder = _Recorder()
     executor = _executor(monkeypatch, {"execute_command": recorder})
@@ -454,7 +458,7 @@ async def test_a_stop_during_pre_tool_hooks_counts_even_after_the_flag_is_cleare
     """工具在等 PreToolUse hook 時按了停止、接著同一個對話的下一則清掉旗標：停止次數比這次
     執行開始時多，工具不跑；開始之後沒有再停止的執行照常。"""
     hooks.configure({"PreToolUse": [_group(matcher="execute_command")]})
-    _stopped(monkeypatch, counts={"s-hook": 1})
+    hooks.http.during["PreToolUse"] = lambda: _stopped(monkeypatch, counts={"s-hook": 1})
     _reviewer(monkeypatch)
     recorder = _Recorder()
     executor = _executor(monkeypatch, {"execute_command": recorder})
@@ -465,15 +469,18 @@ async def test_a_stop_during_pre_tool_hooks_counts_even_after_the_flag_is_cleare
     assert len(recorder.calls) == 1
 
 
-async def test_a_stop_flag_does_not_touch_tools_no_hook_matches(monkeypatch, hooks):
+async def test_a_stop_flag_does_not_send_tools_no_hook_matches_to_the_hook(monkeypatch, hooks):
+    """沒有 hook 對到的工具不送 hook；呼叫之前就按了停止時直接回已停止（ADR-0318），
+    不問審查員、不跳卡、不執行。審查員自己的停止檢查見 ``test_review_breaker_executor.py``。"""
     hooks.configure({"PreToolUse": [_group(matcher="read")]})
     _stopped(monkeypatch, "s-hook")
-    _reviewer(monkeypatch)
+    completer = _reviewer(monkeypatch)
     recorder = _Recorder()
     executor = _executor(monkeypatch, {"execute_command": recorder})
-    await _run(executor, "execute_command", dict(_COMMAND))
-    assert len(recorder.calls) == 1
+    result, events = await _run(executor, "execute_command", dict(_COMMAND))
     assert hooks.http.calls == []
+    assert json.loads(result)["reason"] == "stopped_by_user"
+    assert (recorder.calls, completer.calls, _cards(events)) == ([], 0, [])
 
 
 async def test_tools_the_policy_denies_never_reach_the_hook(monkeypatch, hooks):
@@ -632,6 +639,13 @@ async def test_post_tool_feedback_on_a_text_result_is_a_data_block(monkeypatch, 
     assert "output looks wrong" in result
 
 
+def _reviewed(result: str) -> str:
+    """Auto 審查員放行的結果多一個 ``approval`` 鍵（ADR-0318）；拿掉後再比對。"""
+    data = json.loads(result)
+    assert data.pop("approval") == approval_flow.APPROVED_BY_REVIEWER_NOTE
+    return json.dumps(data, ensure_ascii=False)
+
+
 async def test_post_tool_hooks_skip_failed_tools(monkeypatch, hooks):
     hooks.configure({"PostToolUse": [_group()]})
     hooks.http.bodies["PostToolUse"] = "ignored"
@@ -640,7 +654,7 @@ async def test_post_tool_hooks_skip_failed_tools(monkeypatch, hooks):
     executor = _executor(monkeypatch, {"execute_command": _Recorder(failure)})
     result, _events = await _run(executor, "execute_command", dict(_COMMAND))
     assert hooks.http.calls == []
-    assert result == failure
+    assert _reviewed(result) == failure
 
 
 def test_hook_output_on_a_json_result_too_deep_to_load_is_a_data_block():
@@ -682,7 +696,7 @@ async def test_tool_hooks_see_the_arguments_the_model_sent(monkeypatch, hooks):
     )
     mcp = _FakeMcp()
     executor = ToolExecutor(
-        protocol_manager=mcp, tool_registry={}, memory_tool_registry={}, plugin_registry={},
+        protocol_manager=mcp, tool_registry={}, memory_tool_registry={},
         enforce_advertised=False,
     )
     ctx = {"identity": _SOUL, "auth_level": "Manual", "session_id": None}
@@ -705,7 +719,7 @@ async def test_a_vault_jailed_tool_is_refused_before_any_hook_runs(monkeypatch, 
     )
     mcp = _FakeMcp(vault_jail_arg="base_dir")
     executor = ToolExecutor(
-        protocol_manager=mcp, tool_registry={}, memory_tool_registry={}, plugin_registry={},
+        protocol_manager=mcp, tool_registry={}, memory_tool_registry={},
         enforce_advertised=False,
     )
     ctx = {"identity": _SOUL, "auth_level": "Manual", "session_id": None}
@@ -731,8 +745,7 @@ async def test_an_mcp_tool_called_by_its_bare_name_matches_its_full_names(
         lambda _ctx: PolicyDecision(effect="ALLOW", reason="test-allow"),
     )
     executor = ToolExecutor(
-        protocol_manager=_FakeMcp("docs"), tool_registry={}, memory_tool_registry={},
-        plugin_registry={}, enforce_advertised=False,
+        protocol_manager=_FakeMcp("docs"), tool_registry={}, memory_tool_registry={}, enforce_advertised=False,
     )
     ctx = {"identity": _SOUL, "auth_level": "Manual", "session_id": None}
     async with asyncio.timeout(_WAIT_S):
@@ -752,7 +765,7 @@ async def test_tool_hook_service_errors_do_not_hang_or_fail_the_tool(monkeypatch
     recorder = _Recorder()
     executor = _executor(monkeypatch, {"execute_command": recorder})
     result, events = await _run(executor, "execute_command", dict(_COMMAND))
-    assert result == recorder.result
+    assert _reviewed(result) == recorder.result
     assert len(recorder.calls) == 1
     (done,) = [e for e in events if e.get("type") == "tool_result"]
     assert done["status"] == "success"
@@ -763,7 +776,7 @@ async def test_without_hooks_nothing_runs_and_results_are_unchanged(monkeypatch,
     recorder = _Recorder()
     executor = _executor(monkeypatch, {"execute_command": recorder})
     result, events = await _run(executor, "execute_command", dict(_COMMAND))
-    assert result == recorder.result
+    assert _reviewed(result) == recorder.result
     assert hooks.http.calls == []
     assert all("hook_reason" not in card for card in _cards(events))
 

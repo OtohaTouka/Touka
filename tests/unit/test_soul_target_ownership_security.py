@@ -60,7 +60,7 @@ def soul_probe(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """讓 PROBE_SOUL／OTHER_SOUL 被認成靈魂，記錄人設、家對話與上游呼叫是否被觸及。"""
     seen: dict[str, Any] = {"persona": [], "home": [], "dispatch": AsyncMock(return_value={})}
 
-    def _apply_persona(_request: Any, agent_id: Any) -> None:
+    def _apply_persona(_request: Any, agent_id: Any, **_kwargs: Any) -> None:
         seen["persona"].append(agent_id)
 
     async def _inject_home(_request: Any, agent_id: Any, **_kwargs: Any) -> None:
@@ -294,7 +294,7 @@ def group_cfg(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     monkeypatch.setattr("src.services.group_router.soul_service", souls)
     dispatched: list[str] = []
 
-    async def _fake_gsg(_model, _req, identity, _request_id, _start_time, _ctx):
+    async def _fake_gsg(_model, _req, identity, _request_id, _start_time, _ctx, **_kwargs):
         dispatched.append(identity.agent_id)
 
         async def _gen():
@@ -402,7 +402,9 @@ async def test_sns_internal_path_still_reaches_soul(
     identity = AgentIdentity.for_role(PROBE_SOUL, "Owner")
     monkeypatch.setattr(identity_service, "get_identity", lambda _agent: identity)
     soul_probe["dispatch"].return_value = _sse("pong")
-    adapter = MagicMock(agent_id=PROBE_SOUL, show_typing=AsyncMock(), send_message=AsyncMock())
+    adapter = MagicMock(
+        agent_id=PROBE_SOUL, show_typing=AsyncMock(), send_message=AsyncMock(), retired=False
+    )
     event = SNSIncomingEvent(platform="telegram", sender_id="u1", channel_id="u2s", content="ping")
 
     text = await SNSGatewayService().on_event(adapter, event)

@@ -6,11 +6,18 @@
 - 建議生產環境務必透過環境變數設定強密鑰（>=32 字元）。
 """
 
+import hmac
 import logging
 import secrets
 import threading
 
-from src.config import TOUKA_AUTH_SECRET, persist_generated_secret, usable_secret  # noqa: TC001
+from src.config import (  # noqa: TC001
+    TOUKA_AUTH_SECRET,
+    env_file_exists,
+    persist_generated_secret,
+    read_persisted_secret_values,
+    usable_secret,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +29,8 @@ class AuthSecretManager:
     """
 
     _secret: str | None = None
+    # 這個行程自己產生的金鑰（沒讀到可用的設定值）：下次啟動不一定讀得回同一把
+    _generated_here: bool = False
     _lock = threading.Lock()
 
     @classmethod
@@ -41,6 +50,7 @@ class AuthSecretManager:
                         cls._secret = configured
                     else:
                         cls._secret = secrets.token_hex(32)
+                        cls._generated_here = True
                         # 禁令 15：持久密鑰首次隨機生成即持久化（免精靈、免重啟登出）。
                         if not persist_generated_secret("TOUKA_AUTH_SECRET", cls._secret):
                             logger.warning(
@@ -50,9 +60,30 @@ class AuthSecretManager:
         return cls._secret
 
     @classmethod
+    def is_persistent(cls) -> bool:
+        """下次重啟還會用同一把金鑰嗎（ADR-0352：不是就拒絕登記 TOTP，因為 TOTP 秘密用它封存）.
+
+        這個行程自己產生的金鑰不算（就算已寫進 .env，容器的環境變數可能仍是空的，要等下次
+        啟動讀回來）。``.env`` 有這個鍵時值要和現在用的相同（改了還沒重啟、或改成空的都不算）；
+        有 ``.env`` 但沒有這個鍵時，金鑰是從環境變數注入的，算（分不出是部署設定還是暫時設在
+        shell 裡）。``.env`` 不存在或讀不到一律不算。
+        """
+        current = cls.get_secret()
+        if cls._generated_here or not env_file_exists():
+            return False
+        try:
+            stored = read_persisted_secret_values(("TOUKA_AUTH_SECRET",))
+        except (OSError, UnicodeDecodeError):
+            return False
+        if "TOUKA_AUTH_SECRET" not in stored:
+            return True
+        return hmac.compare_digest(stored["TOUKA_AUTH_SECRET"].strip(), current)
+
+    @classmethod
     def reset_for_test(cls) -> None:
         """重置快取密鑰（僅供測試使用）。"""
         cls._secret = None
+        cls._generated_here = False
 
     @classmethod
     def verify_secret_strength(cls) -> bool:

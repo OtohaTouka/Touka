@@ -17,6 +17,7 @@ from ..file_verbs import (
 from ..mission_tools import mission_tools
 from ..project_tools import project_tools
 from ..vault_tools import vault_tools
+from .cite_tool import cite_owner_message as cite_owner_message
 from .creation import (
     create_mcp as create_mcp,
 )
@@ -26,6 +27,7 @@ from .creation import (
 from .creation import (
     scaffold_mcp as scaffold_mcp,
 )
+from .dev_channel_tool import dev_channel as dev_channel
 from .evolution import (
     evolution_define as evolution_define,
 )
@@ -44,7 +46,10 @@ from .evolution import (
 from .evolution import (
     write_mcp_implementation as write_mcp_implementation,
 )
+from .git_tool import git as git
+from .git_write_tool import git_write as git_write
 from .interaction import ask_user as ask_user
+from .local_helper import local_files as local_files
 from .memory import memory_tools as memory_tools
 from .research import research as research
 from .schemas import (
@@ -53,6 +58,7 @@ from .schemas import (
 from .schemas import (
     builtin_tools_schema as builtin_tools_schema,
 )
+from .subagent_output import read_subagent_output as read_subagent_output
 from .system import (
     activate_skill as activate_skill,
 )
@@ -100,6 +106,10 @@ tool_registry = {
     "agent_control": agent_control,
     "research": research,
     "ask_user": ask_user,
+    "cite_owner_message": cite_owner_message,
+    "read_subagent_output": read_subagent_output,
+    "local_files": local_files,
+    "dev_channel": dev_channel,
     "vault_tools": vault_tools,
     "project_tools": project_tools,
     "memory_tools": memory_tools,
@@ -113,6 +123,9 @@ tool_registry = {
     "stop_command": lambda **kwargs: __import__(
         "src.tools.terminal", fromlist=["stop_command"]
     ).stop_command(**kwargs),
+    # git（ADR-0341）：看（只讀、不跑 git）與寫入（只在專用空間的專案、在執行器裡跑）
+    "git": git,
+    "git_write": git_write,
     # in-process 子代理派發（Phase 1 MVP；延遲載入避免 import factory/handlers 連鎖）
     "dispatch_subagent": lambda **kwargs: __import__(
         "src.tools.subagent_tools", fromlist=["dispatch_subagent"]

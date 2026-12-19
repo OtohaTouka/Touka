@@ -9,6 +9,7 @@ import discord
 from src.models.sns import SNSAttachment, SNSIncomingEvent
 from src.protocols.sns_base import BaseSNSAdapter
 from src.services.sns_gateway import sns_gateway
+from src.utils.sns_sender import discord_sender_fields
 
 logger = logging.getLogger(__name__)
 
@@ -38,10 +39,15 @@ class DiscordAdapter(BaseSNSAdapter):
         self._task: asyncio.Task[None] | None = None
 
     async def start(self) -> None:
-        """啟動 Discord 機器人背景任務."""
+        """啟動 Discord 機器人背景任務；已停用的不啟動（ADR-0326）."""
+        if self.retired:
+            return
 
         async def run_bot() -> None:
             """執行 Discord 機器人的核心迴圈."""
+            # 開出 task 之後、還沒跑之前被停用：還沒有 client，停用那次的 stop() 關不到
+            if self.retired:
+                return
             try:
                 intents = discord.Intents.default()
                 intents.message_content = True
@@ -84,6 +90,9 @@ class DiscordAdapter(BaseSNSAdapter):
                         content=content,
                         attachments=attachments,
                         raw_event=message,
+                        # 經平台驗證的 bot 連線收到（gateway），不是 webhook（ADR-0324）
+                        is_verified=True,
+                        **discord_sender_fields(message.author, is_dm=is_dm),
                     )
 
                     # 2. 交給 Gateway 處理 (SRP)

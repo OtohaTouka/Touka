@@ -3,7 +3,8 @@
 以家族＋版本樣式比對，不逐一列模型 ID；認不出版本的 Claude 走保守預設，認不出家族的走通用
 預設。**只用於整備送出內容，永遠不拿來過濾模型發現**（禁令 39：發現路徑不得讀本表）。
 輸入是已解析的 API 模型 ID（Claude 已去掉 Touka 的 ``-thinking`` 尾碼）。廠商規則來源：
-claude-api skill（2026-10-06 快取）；GPT-6 兩列取自模型層研究 [S36]，尚未實測。
+claude-api skill（2026-10-06 快取）；GPT-6 兩列取自模型層研究 [S36]，尚未實測。Claude 的輸出上限
+取自官方模型頁（2026-12-10，見 ``CLAUDE_MAX_OUTPUT_128K``）。
 
 欄位：
 - ``forbidden_params``：送了會 400 的參數（取樣參數另由 ``SAMPLING_PARAM_NAMES`` 一律不送）。
@@ -12,7 +13,8 @@ claude-api skill（2026-10-06 快取）；GPT-6 兩列取自模型層研究 [S36
   default_on＝不帶參數也會思考；None＝Touka 不調整此家族的思考參數。
 - ``required_params_with_tools``：帶工具時必送的參數（3b 接上）。
 - ``uses_responses_api``：OpenAI 家族要走 Responses（3b 依此選 adapter）。
-- ``default_max_output``：請求沒給 max_tokens 時用的上限；None＝不補，用廠商預設。
+- ``default_max_output``：請求沒給 max_tokens 時用的上限；None＝不補，用廠商預設（OpenAI、Gemini
+  現在都不補，由廠商決定）。
 - ``nonstreaming_max_tokens``：非串流時 SDK 收得下的最大 max_tokens（Claude；見下方常數）。
 - ``cache_min_tokens``：快取最低門檻；None＝不適用或未確認。
 - ``mid_conversation_system``：messages 中途可否放 role=system（4a 選插話格式用）。
@@ -53,6 +55,12 @@ CLAUDE_NONSTREAMING_MAX_TOKENS = 21_333
 # Opus 4.1 在 1.11 只剩 Bedrock／Vertex 版本。本表對整個 Opus 4.0／4.1 系列套用（第一方 4.1
 # 偏保守）。
 CLAUDE_OPUS_4_NONSTREAMING_MAX_TOKENS = 8_192
+# 沒給上限時用官方的模型上限：模型頁「All models」表的 Max output（同步 Messages API；
+# platform.claude.com/docs/en/about-claude/models/overview，2026-12-10 查證，ADR-0254 修訂）。
+# 官方只寫「128K」「64K」，取較小的解讀，不會超過真正的上限。表上沒有、認不出的維持原值；
+# 4.5 以前（Sonnet 4、Opus 4／4.1）也照舊 8,192：那幾型輸入＋max_tokens 超過 context 會被拒。
+CLAUDE_MAX_OUTPUT_128K = 128_000
+CLAUDE_MAX_OUTPUT_64K = 64_000
 # 只收預算的思考：max_tokens 必須大於 budget_tokens；至少留這麼多給可見輸出（＝廠商預算下限）。
 THINKING_MIN_VISIBLE_TOKENS = 1_024
 # default_on 思考（不帶參數也思考）：max_tokens 太小時思考會吃光額度、回空白或截斷（例：ToukaIDE
@@ -103,8 +111,10 @@ _CLAUDE_5 = replace(  # 5.x、Fable、Mythos：不帶參數也思考，故不能
     cache_min_tokens=512,
     mid_conversation_system=True,
 )
-_CLAUDE_ADAPTIVE = replace(_CLAUDE, thinking="adaptive", default_max_output=16_000)  # 4.6
-_CLAUDE_5_5 = replace(_CLAUDE_5, effort_levels=CLAUDE_EFFORT_LEVELS)
+_CLAUDE_ADAPTIVE = replace(  # 4.6～4.8
+    _CLAUDE, thinking="adaptive", default_max_output=CLAUDE_MAX_OUTPUT_128K)
+_CLAUDE_5_MAX = replace(_CLAUDE_5, default_max_output=CLAUDE_MAX_OUTPUT_128K)  # 官方表上的 5.x
+_CLAUDE_5_5 = replace(_CLAUDE_5_MAX, effort_levels=CLAUDE_EFFORT_LEVELS)
 
 # (版本下限, 系列〔None＝任一〕, 規則)：由上而下取第一個符合的列。
 _CLAUDE_ROWS: tuple[tuple[tuple[int, int], str | None, ModelRules], ...] = (
@@ -113,16 +123,19 @@ _CLAUDE_ROWS: tuple[tuple[tuple[int, int], str | None, ModelRules], ...] = (
     ((5, 5), "sonnet", replace(_CLAUDE_5_5, thinking_off_mode="between_tools")),
     ((5, 5), "haiku", replace(_CLAUDE_5_5, thinking_off_mode="disabled")),
     ((5, 5), None, _CLAUDE_5),  # 5.5 但認不出系列：不送 effort（保守）
-    ((5, 0), "sonnet", replace(_CLAUDE_5, cache_min_tokens=1_024, mid_conversation_system=False)),
-    ((5, 0), None, _CLAUDE_5),  # Opus 5
+    ((5, 0), "sonnet", replace(_CLAUDE_5_MAX, cache_min_tokens=1_024,
+                               mid_conversation_system=False)),
+    ((5, 0), "opus", _CLAUDE_5_MAX),  # Opus 5
+    ((5, 0), None, _CLAUDE_5),  # 5.x 但官方表上沒有這個系列：照舊
     ((4, 8), None, replace(_CLAUDE_ADAPTIVE, forbidden_params=_NO_BUDGET,
                            mid_conversation_system=True)),  # Opus 4.8
     ((4, 7), None, replace(_CLAUDE_ADAPTIVE, forbidden_params=_NO_BUDGET,
                            cache_min_tokens=2_048)),  # Opus 4.7
     ((4, 6), "opus", replace(_CLAUDE_ADAPTIVE, cache_min_tokens=4_096)),
     ((4, 6), None, _CLAUDE_ADAPTIVE),  # Sonnet 4.6（budget_tokens 已棄用但仍收）
-    ((4, 5), "sonnet", replace(_CLAUDE, default_max_output=16_000)),
-    ((4, 5), None, replace(_CLAUDE, default_max_output=16_000, cache_min_tokens=4_096)),
+    ((4, 5), "sonnet", replace(_CLAUDE, default_max_output=CLAUDE_MAX_OUTPUT_64K)),
+    ((4, 5), None, replace(_CLAUDE, default_max_output=CLAUDE_MAX_OUTPUT_64K,
+                           cache_min_tokens=4_096)),  # Opus 4.5、Haiku 4.5
     ((4, 0), "opus", replace(_CLAUDE,  # Opus 4／4.1
                              nonstreaming_max_tokens=CLAUDE_OPUS_4_NONSTREAMING_MAX_TOKENS)),
     ((0, 0), "haiku", replace(_CLAUDE, cache_min_tokens=2_048)),  # Haiku 3／3.5
@@ -134,6 +147,9 @@ _CLAUDE_UNKNOWN = replace(
     cache_min_tokens=None,
 )
 _ALWAYS_THINKING_LINES = ("fable", "mythos")
+# Fable／Mythos 只有官方表上的版本用官方上限，之後的版本照舊（認不出不猜）
+_ALWAYS_THINKING_VERSION = re.compile(r"(?:fable|mythos)-(\d+)(?:[-.](\d{1,2})(?!\d))?(?!\d)")
+_LISTED_ALWAYS_THINKING = frozenset({(5, 0), (5, 1), (5, 2)})
 # prompt-caching 門檻 2,048；不在官方中途 system 支援名單（M9-R1a，見 ADR-0249）
 _MYTHOS_PREVIEW = replace(_CLAUDE_5, cache_min_tokens=2_048, mid_conversation_system=False)
 _CLAUDE_LINES = ("opus", "sonnet", "haiku")
@@ -162,11 +178,20 @@ def _parse_claude_version(name: str) -> tuple[int, int] | None:
     return None
 
 
+def _always_thinking_rules(name: str) -> ModelRules:
+    """Fable／Mythos：官方表上的版本用官方上限；Mythos Preview 與之後的版本照舊。"""
+    if "mythos-preview" in name:
+        return _MYTHOS_PREVIEW
+    match = _ALWAYS_THINKING_VERSION.search(name)
+    version = (int(match.group(1)), int(match.group(2) or 0)) if match else None
+    return _CLAUDE_5_MAX if version in _LISTED_ALWAYS_THINKING else _CLAUDE_5
+
+
 def claude_rules(model: str) -> ModelRules:
     """一律以 Claude 家族解析（Claude adapter 與轉換器用；認不出版本＝保守預設）。"""
     name = model.lower()
     if any(line in name for line in _ALWAYS_THINKING_LINES):
-        return _MYTHOS_PREVIEW if "mythos-preview" in name else _CLAUDE_5
+        return _always_thinking_rules(name)
     version = _parse_claude_version(name)
     if version is None:
         return _CLAUDE_UNKNOWN

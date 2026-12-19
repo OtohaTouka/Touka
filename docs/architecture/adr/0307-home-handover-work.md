@@ -3,8 +3,11 @@
 - 狀態：✅ 已實作（路線圖 3d PR 2b；畫面在 PR 3，見 ADR-0306）。一頁計畫由維護者核准（2026-11-07）。
 - 日期：2026-11-08
 - 決策者：維護者
+- 修訂：2026-11-17 ADR-0319 PR 3：心跳獨立頻道（`touka.hb.v1.*`）也寫回報：心跳在那裡跑完就排，同一頻道上次回報不到 6 小時就等閒置規則補寫，一次只送最近 24 小時；前情摘要關閉時不再完全不寫，每個最後節點寫一行來源註記（[ADR-0319](0319-tool-records-carried-into-next-turn.md) 第 10、11 點）。2026-11-18 ADR-0319 PR 4：SNS 獨立頻道的請求另外帶這個頻道最近 24 小時、最多 10 則的對話（包歷史資料界線、只帶簡短工具紀錄；第 13 點），決定 8 其餘不變。2026-11-19 家裡多一行最近在群聊與 SNS 說過幾次；群聊與 SNS 的內容照舊不回報（by [ADR-0323](0323-group-heartbeat-home-tool-results.md) PR 3）。
 - 相關：ADR-0305（靈魂前情與主線；本 ADR 修訂「退任摘要不合併」）、ADR-0306（換家的狀態與舊家唯讀；本 ADR 做它留下的交接工作）、ADR-0092（滑動視窗剪裁）、ADR-0264（剪下的對話歸檔）、ADR-0078（失效可觀察）、ADR-0302（收尾保存）
 - 影響範圍：`ToukaProxy/src/services/home_handover.py`・`src/services/soul_locks.py`・`src/utils/home_handover_db.py`・`src/services/dispatcher.py`・`src/routers/heartbeat.py`・`src/routers/stats.py`・`src/services/soul_prelude_merge.py`・`src/services/soul_prelude_service.py`・`src/services/mainline_service.py`・`src/services/reply_in_flight.py`・`src/services/sns_gateway.py`・`src/services/chat_trim_wait.py`・`src/services/dialogue_summarizer.py`・`src/services/sliding_window_service.py`・`src/utils/home_transitions.py`・`src/utils/async_db.py`・`ToukaChat/src/lib/session_persistence.ts`・`ToukaChat/src/lib/providers/SessionListProvider.tsx`・`ToukaChat/src/lib/providers/StreamRegistryProvider.tsx`
+
+> 🔧 **[ADR-0326](0326-deleted-soul-leftovers-not-inherited.md) 修訂（2026-11-21，PR 3a）**：解除綁定時這個名字的回報位置刪掉（不是設失效：失效的位置永遠改不回來，同編號的新心跳頻道會永遠不回報）。人類之後把解除綁定的對話改綁到某個靈魂，照本 ADR 在改綁那一點建新位置。
 
 ## 背景
 
@@ -38,7 +41,7 @@ ADR-0306 記下誰換到誰、舊家唯讀、交接完成前不能刪，交接�
    - 段落和位置同一個交易；交易裡再確認對話還在、還綁同一個靈魂、位置沒失效。沒有對話內容的只移位置、不花模型；同一個節點已經寫過回報的（切分支又切回來）也是。
    - 前情摘要關閉時不寫。摘要失敗時位置不動，分兩種：請求根本沒送出（Anthropic、Gemini、Responses 三條路線沒金鑰，超預算，模型不可用）這個靈魂冷卻 6 小時（記在記憶體），恢復後照常補寫；送出去卻失敗（拒答、安全攔截、截斷、空回應、逾時、上游錯誤）只影響這一段，6 小時後再試，三次就放棄：寫一行來源註記、位置移到當下，不會整段重送下去。失敗過、還在等待的段落不佔名額。
    - 使用者刪掉子對話時，它還沒併進合併段的回報在同一個交易失效。
-8. **SNS（維護者 2026-11-08）**：SNS 獨立頻道、SNS 家模式、SNS 群聊的請求不帶子對話回報；家原文、剪裁摘要、舊家尾端照舊。吃進回報的合併段來源欄記 `#child-reports`，SNS 請求連它一起排除（否則回報併進合併段之後就漏出去）。剪裁摘要員的「前情最後一段」背景也不給有回報內容的段落（否則回報可能被寫進 `home_trim`，而 `home_trim` 會給 SNS）。群聊白名單裡別的擁有者的靈魂被外人 @ 那題不在這裡，列在路線圖候選。
+8. **SNS（維護者 2026-11-08）**：SNS 獨立頻道、SNS 家模式、SNS 群聊的請求不帶子對話回報；家原文、剪裁摘要、舊家尾端照舊。吃進回報的合併段來源欄記 `#child-reports`，SNS 請求連它一起排除（否則回報併進合併段之後就漏出去）。剪裁摘要員的「前情最後一段」背景也不給有回報內容的段落（否則回報可能被寫進 `home_trim`，而 `home_trim` 會給 SNS）。群聊白名單裡別的擁有者的靈魂被外人 @ 那題不在這裡，原本列在路線圖候選，2026-11-21 由 [ADR-0327](0327-sns-reach-only-the-bot-owners-souls.md) 修好。
 9. **修訂 ADR-0305 的合併規則**：
    - 退任摘要可以合併；否則比合併段舊的那幾段會被折掉、永遠看不到。一行來源註記照舊不合併。現任家自己的退任摘要不顯示，也不會被合併。
    - 同一來源被取代的舊版退任摘要一起標成已合併，不會重新出現。

@@ -54,7 +54,8 @@ IDE 工具系統（`vault_tools`, `project_tools` 等）由 ToukaMemory 提供�
 - **批准**: `POST /terminal/approve/{exec_id}`
 - **拒絕**: `POST /terminal/reject/{exec_id}`
 - **歷史**: `GET /terminal/history`
-- **說明**: 當前端收到 `bash_approval_request` 後，應呼叫批准端點。
+- **說明**: 這組是舊的核准端點，四個都只收人類管理員本人，核准與拒絕還要帶信任的 `Origin`（2026-11-24，外部審查第 12 項）。聊天中的工具核准走聊天串流的審批卡與 `POST /v1/tools/approve|reject/{exec_id}`（ADR-0143）；這組目前只剩技能安裝（網頁的 `useEvolution`）與沒人在場的終端指令在用。
+- **指令的字（ADR-0347）**：`bash_approval_request` 的 `command` 是畫好的字（看不見的字、右到左的字變 `⟨U+XXXX⟩`，規則同聊天審批卡 ADR-0346），核准後執行的是原字串。畫不出 shell 讀法的指令（假註解、續行被打斷、各執行端看法不一的換行字）不送事件，`execute_command` 直接回 `permission_denied`、`reason: "approval_card_unshowable"`。`bash_start`、`bash_result` 的 `command` 照舊是原字串。技能安裝與演化部署的事件見 `PROXY_INTERFACE.md`。
 
 ---
 
@@ -95,6 +96,18 @@ IDE 工具系統（`vault_tools`, `project_tools` 等）由 ToukaMemory 提供�
 - `/mcp` 以 exact route guard 處理：大小寫／尾斜線不同的 path alias 回 404，method mismatch 回 405。
 - Bridge 開始 close 時同步設 closing latch，其後的 late request 回 503；modern handler close 有 1,000 ms
   上限，逾時只記 degraded 警告。
+- Touka 送來的 tools/call 帶 `_meta["touka.dev/human-approval"]`（ADR-0246）的條件：人在 Touka 的審批卡
+  按了核准，而且照預設上限算，卡上沒有任何一列被截斷（未隔離卡放寬的 64 KiB 不算）；收起多塞欄位的
+  「其他欄位」那一列被截也算截斷（ADR-0345）。
+  審查員或 YOLO 放行的不帶。
+- IDE 自己的三個確認畫面（終端指令與 git commit 的確認視窗、寫檔的通知與差異分頁標題）照參數原字顯示，
+  看不見的字不會畫成記號。目前 Touka 只轉送 `openDiff`／`closeDiff`（IDE 沒實作這兩個），這三個畫面從
+  Touka 叫不到（ADR-0246）。Touka 轉送 IDE 工具時要一起改成：Touka 經 `_meta["touka.dev/display"]` 帶畫好的
+  字，IDE 還原核對等於原字串才顯示；拿不到、對不上或畫不出來就拒絕（不跳視窗、也不執行）
+  （ADR-0347「不做」第 1 條）。
+- 信任界線：讀得到連線資訊檔的程式就能直接叫這些工具（同一使用者的程式本來就能自己跑指令）。Docker 的
+  `WORKSPACE_ROOT` 若設成包含主機暫存資料夾（例如整個使用者資料夾），Proxy 容器裡看得到連線資訊檔；代理人能不能經工具讀到、
+  能不能從容器連到只綁 127.0.0.1 的 IDE，都未查證（記在 `docs/handover/ide.md`）。
 
 ### 4. Discovery contract
 
@@ -126,7 +139,7 @@ Proxy 只接受合法 port、非空 token、exact modern mode 與本機絕對 pa
   `@vscode/test-electron`。
 - Candidate builder要求root `LICENSE`與`ToukaIDE` release inputs clean、tag解析到HEAD，並在bundle前後
   重驗source identity；不檢查或存取`data/`。
-- Node 24.22.1直接執行npm 11.19.1的package-local `npm-cli.js`及repo-local `vsce` JavaScript entry；
+- Node 24.22.3直接執行npm 11.19.1的package-local `npm-cli.js`及repo-local `vsce` JavaScript entry；
   禁止batch／shell fallback與publish credential繼承。
 - Repo外create-only output只能含`toukaide-<version>.vsix`與
   `toukaide-<version>.manifest.json`。Manifest綁source commit、tag、identity、license、archive SHA-256與
@@ -155,6 +168,24 @@ Proxy 只接受合法 port、非空 token、exact modern mode 與本機絕對 pa
   - `openFile`: 在 VSCode 編輯器中打開特定檔案。
   - `showNotification`: 在 VSCode 狀態列顯示訊息。
   - `applyDiff`: 將 AI 生成的 Diff 直接套用到當前編輯檔案。
+
+---
+
+## 🧭 VS Code 擴充和網頁的差異（ADR-0323）
+
+擴充的聊天面板每一輪**只送最新一則使用者訊息**（Anthropic 與 OpenAI 兩種協定都一樣，`ToukaIDE/src/providers/ChatViewProvider.ts`），不送歷史；網頁是整串由 `buildApiHistory` 組好送出。擴充畫面上的對話只存在擴充裡，不會送回模型。模型每一輪看到的差別（2026-11-19 對照 dev）：
+
+| 網頁有的 | 擴充的情況 | 影響 |
+|---|---|---|
+| 這段對話自己的前幾輪 | 沒有。用靈魂當模型時照樣插家原文（擴充沒帶 `ui_persistence`）：這段若不是家，前幾輪看不到；若是家，前幾輪以家原文的形式出現 | 子對話每一輪都像新對話，「剛剛那個」只能猜 |
+| `<continuity>` | 只在對話綁這個靈魂或無痕時注入；伺服器不回對話編號，擴充只有「載入既有對話」時才帶 `session_id`，所以一般沒有 | 不知道現在幾點、距上一輪多久、還在跑的子代理 |
+| 核准卡 | `<approval_context>` 照樣說有人能回答核准卡，但擴充不處理 `tool_approval_request` | 要核准的工具等到逾時才被拒 |
+| 上一輪的工具紀錄 | 自己的前幾輪沒有；只有家原文帶簡短紀錄 | 可能重做，或把對的話更正掉 |
+| 上一輪被停止／出錯的記號 | 帶 `session_id` 時舊串流存檔會標 `generationStopped`、`generationFailed`（ADR-0323），但擴充不讀回；沒帶 `session_id` 時停止按鈕送不到伺服器 | 下一輪看不到「上一輪被中斷」 |
+| 群聊 | 只送最新一句：不會沿用之前的點名，成員看不到別人前幾輪說的話 | 每一輪都要重新點名 |
+| `<ide_context>` 的檔名 | 沒跳脫（ADR-0316「不做」） | 檔名可以假造區塊標籤（低） |
+
+要補齊得先決定「擴充自己送歷史」還是「伺服器替擴充存使用者那則並組歷史」，再加上擴充的核准卡；另開 IDE 任務，不在第五批。
 
 ---
 

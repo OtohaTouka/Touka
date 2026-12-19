@@ -2,13 +2,15 @@
 
 範圍：隔離執行、MCP 來源、代理人資料夾不跟隨連結（ADR-0272、0275、0293）。
 
-這份只放這個範圍沒做完、有未解限制、做完還沒部署或要特別操作的事。總覽見 [HANDOVER](../../HANDOVER.md)，舊內容見 [封存](../changelog/handover-archive-2026-11.md)。做完一項就從這裡刪掉，紀錄寫進 [CHANGELOG](../CHANGELOG.md)。
+這份只放這個範圍沒做完、有未解限制、做完還沒部署或要特別操作的事。總覽見 [HANDOVER](../../HANDOVER.md)，舊內容見 [封存](../changelog/handover-archive-2026-11.md)。做完一項就從這裡刪掉，紀錄寫成 `changelog/entries/` 的一個檔（[寫法](../changelog/README.md)）。
 
 ## 現況
 
+- **子代理在專用空間的專案裡跑指令（2026-11-26，ADR-0333；在 `dev`，等下一版）**：有人在場、Auto 或 YOLO 的聊天派出的子代理，專案在專用空間而且不是只能看時，能在執行器裡跑指令（Auto 送審查員），只在派它的那一輪還在回覆時；靈魂一律等它做完。權限檔兩份一起改，更新 Docker 後就生效、不用自己勾；要關掉時切 Manual（不要在設定頁改權限表，會弄髒被追蹤的檔）。未解限制：Auto 審查員預設會擋「跑代理人自己寫的程式」，子代理跑測試可能被擋、3 次後整段對話跳卡，要不要調整待維護者決定；子代理整趟 10 分鐘、前景指令 30 秒夠不夠跑測試，第 7 項驗收時看；子代理自己的模型費用仍記在臨時身分上（候選）。
+- **新的不跟隨搬移與退役資料夾（2026-11-21，ADR-0328；在 `dev`，等下一版）**：`no_follow.move_entry_no_follow` 跨資料夾搬（`rename_entry_no_follow` 改成呼叫它）；`data/retired` 是受保護路徑，只有建立靈魂時搬殘留封存的 `retire_legacy_dir` 寫。`soul_io._remove_soul_drive` 改名 `remove_soul_drive`。
 - **代理人資料夾不跟隨連結 PR 2（2026-10-30，ADR-0293）**：演化的工具資料夾（`data/mcp_servers/managed`）、文件輸出（`data/temp/docgen_output`）與 sandbox state 也只經區內方法讀寫，路上有連結就以固定原因拒絕（演化回 `skill_changed`，清除沙盒 home 回 `proxy_state_link`）；計分卡只讀輸出區裡的產出檔；靈魂檔名只能是單層；還原只寫回備份會寫的 data 資料夾。執行器改成只掛 `data/mcp_servers/managed`：**GHCR 安裝升級前先建好這個資料夾**（擁有者與 `data` 相同），`docker-compose.yml` 的 `touka-init` 會自動建；單獨開發用的 `ToukaProxy/docker-compose.yml` 沒有 `touka-init`，Linux 上也要先建（擁有者 1001；這份 compose 的資料夾是 `${MEMORY_APP_DATA_DIR:-./data}`，相對於 `ToukaProxy/`）。技能名稱不能再用執行器保留的 7 個名字（`soul`、`personal_drive` 等，見 ADR-0293「PR 2」的後果）。測試多了 TF、G3、G4 三道靜態檢查。ADR-0292 的「暫時不要啟用 command hook」解除。
 - **隔離規則只給字面位置（2026-11-03，ADR-0293 後續 PR）**：Touka 幫沙盒算規則時不再跟著連結走：MCP 條目經連結引用另一個技能資料夾時，還是判成自建、那個技能還是凍結，但不給它的讀與執行（`literal_managed_skills`、`frozen_managed_skills`）；公開設定檔從字面位置往上找，解析後和字面不同的不給；專案根核對用解析後的位置、授與用字面位置。人經連結設定 data 根時兩種寫法都認（`data_root_spellings`），第三種寫法不認（ADR「升級」）。G4 的已知界線清空。
-- **代理人資料夾的讀寫不跟隨連結（2026-10-30，ADR-0293，PR 1）**：個人空間（`personal_drive/<id>`、`custom/<id>/drive`）裡的讀寫、列出、刪除、備份、GDPR 匯出、診斷統計與 `/v1/outputs` 一律經 ResourceManager 的區內方法，路上有連結就拒絕或略過；Linux 從開好的資料夾往下走，Windows 本機仍有時間差（ADR-0293「已知的界線」）。人自己把個人空間做成連結時，那個代理人的檔案功能拒絕，重置、刪除靈魂、刪除與改名自訂模型回 409 `AGENT_DRIVE_LINKED`、什麼都不改；上層資料夾（錨點）本身是連結照常可用。重置、刪除靈魂、刪除與改名自訂模型會先停掉那個代理人的全部指令（設定頁模型分頁的刪除也走同一條路）。docgen 這類 vault-jailed MCP 的工具暫時不能用（任何平台，`vault_jailed_tool_unavailable`），上傳 PDF、Office 檔時給模型的提示不再叫它用這類工具讀。`/v1/outputs` 的檔名只能是一段（不合格回 403），`outputs` 或檔案是連結時回 404。測試多了絆線（Z9，CI 全量開 `TOUKA_Z9_FULL_RUN`）與改壞清單（`tests/zone_mutations.json`，每個 PR 手動跑一次），見 tests/README。
+- **代理人資料夾的讀寫不跟隨連結（2026-10-30，ADR-0293，PR 1）**：個人空間（`personal_drive/<id>`、`custom/<id>/drive`）裡的讀寫、列出、刪除、備份、GDPR 匯出、診斷統計與 `/v1/outputs` 一律經 ResourceManager 的區內方法，路上有連結就拒絕或略過；Linux 從開好的資料夾往下走，Windows 本機仍有時間差（ADR-0293「已知的界線」）。人自己把個人空間做成連結時，那個代理人的檔案功能拒絕，重置、刪除靈魂、刪除與改名自訂模型回 409 `AGENT_DRIVE_LINKED`、什麼都不改；上層資料夾（錨點）本身是連結照常可用。重置、刪除靈魂、刪除與改名自訂模型會先停掉那個代理人的全部指令（設定頁模型分頁的刪除也走同一條路）。docgen 這類 vault-jailed MCP 的工具暫時不能用（任何平台，`vault_jailed_tool_unavailable`），上傳 PDF、Office 檔時給模型的提示不再叫它用這類工具讀。`/v1/outputs` 的檔名只能是一段（不合格回 403），`outputs` 或檔案是連結時回 404。測試多了絆線（Z9，CI 的 `lint` job 開 `TOUKA_Z9_FULL_RUN` 跑會用到放行清單的測試（ADR-0360））與改壞清單（`tests/zone_mutations.json`，每個 PR 手動跑一次），見 tests/README。
 - **刪除靈魂殘留與密碼重輸（2026-10-21，ADR-0272 限制 26 補記）**：刪除靈魂前先清它在隔離暫存區的家目錄（proxy 那一層直接刪；執行器那一層走既有 START），清不掉 503 `SOUL_SANDBOX_HOME_NOT_CLEARED`、什麼都不刪；執行器沒在服務時不能刪靈魂。重置不清家目錄（保留清單與重置卡照實列出）；這之前刪掉的 ID 要照 README_QUICKSTART 手動刪；自訂模型刪除與改名不清、和同 ID 靈魂共用家目錄（原本就有，見 ADR-0272 限制 26）。密碼重輸打錯（重置、清除連備份、還原、設定匯入、清除／匯出我的資料、改密碼）改回 403，不再被前端重送、驗兩次。`.gitignore` 排除首裝一次性密碼檔。尚未部署。
 - **C2-3 已接線（MCP 伺服器隔離）**：來源分類、啟動、創建試跑、演化凍結、手動同意與設定頁已完成；不代表已部署。決策見 ADR-0275。
   - 熱掛載在等待前同步 registry 與安裝版本，重載快照不會關閉較新的掛載；技能安裝與演化部署只有目前版本連線仍存活才回報啟動。並行重載可能稍後連上，principal-scoped 遠端沒有 context 時延後連線，兩者以 MCP 清單為準。來源檢查涵蓋所有參數與 path-like env，不依啟動器名單放寬；代理人可寫位置的資料夾與尚不存在的路徑都算，普通資料參數與 Filesystem／docgen 也可能改判自建。快照匯入逐筆拒絕非物件並回報警告，保留該名稱既有有效設定；修復壞的既有條目時撤銷舊來源與資料夾授權。
@@ -39,7 +41,7 @@
   - **MCP 現況由 C2-3 接續**：自建依層級隔離啟動，第三方／scaffold 看本機 Landlock；創建卡依實際層級，部署能力禁止再演化。來源分檔、手動同意與不可用時的處理見本檔最前面的 C2-3 項目。
   - 設定讀不到時不放寬：`auth_policies.json` 啟動讀不到全部拒絕、`autonomy.json` 讀不到取最嚴（這時不要在安全設定頁按存檔）、MCP 設定讀不到時寫入改丟錯；側欄 `system_notices` 寫原因與恢復方法（AGENTS §11 一句）。代理人工作區權限被改時依白名單補回擁有者位元，Touka 自己的資料夾不修（`touka-init`＋重啟）。
   - **升級要做的事**（細節見 ADR-0272 的升級說明）：`docker compose up -d --build`，以後每次更新都要 `--build`；約 90 秒內確認 `touka-executor` 是 healthy，而且 `docker compose logs touka-executor` 沒有 `Executor is not serving`；聊天分頁先重新整理再看橫幅；Manual 下讓代理人跑 `id -u; echo $HOME`，看到 `1001` 與 `/app/executor_state/agents/…`。回復：`docker rm -f touka-executor` 後切回舊版再 `up -d --build`。
-  - **會改變的行為**：心跳、SNS 等無人在場的執行不能在專案跑指令；綁專案的對話與 DebugAgent 每條要人核准、在主容器內以檔案隔離跑；代理人在執行器裡起的服務，主容器的工具與 MCP（例如 Fetch）連不到（目前不支援，C2-3 之後再評估）；`~` 換到執行器的暫存區；多三個 volume 與 `touka-exec-net` 網路，dev compose 的映像改名 `touka-proxy:local`。
+  - **會改變的行為**：心跳、SNS 等無人在場的執行不能在專案跑指令（例外：窄開關打開的子代理，ADR-0333）；綁專用空間以外專案的對話與 DebugAgent 每條要人核准、在主容器內以檔案隔離跑（專用空間的專案在執行器裡跑，ADR-0332）；代理人在執行器裡起的服務，主容器的工具與 MCP（例如 Fetch）連不到（目前不支援，C2-3 之後再評估）；`~` 換到執行器的暫存區；多三個 volume 與 `touka-exec-net` 網路，dev compose 的映像改名 `touka-proxy:local`。
   - CI：新增 `.github/workflows/isolation.yml`（`landlock` job 每個 PR、push、手動都跑；`container` job 在 PR 改到隔離路徑時自動跑、`isolation` 標籤強制跑），還沒在 GitHub 上跑過。AGENTS.md §2 隔離層級、§11 一句、禁令 66；SECURITY.md 多列；NOQA `IO_PRISON_VIOLATION` +3、`S314` +1；openapi、`api.ts` 重產。經對抗式審查，沒有未解的 BLOCKING／HIGH。
 
 ## 待排小項

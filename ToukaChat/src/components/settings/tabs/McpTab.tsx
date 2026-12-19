@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Globe, KeyRound } from "lucide-react";
-import { McpServerStatus } from "@/lib/types";
+import { InvalidMcpServer, McpServerStatus } from "@/lib/types";
 import {
   InstalledMcpConfig,
   McpPromptGetView,
@@ -21,7 +21,10 @@ interface Props {
   mcpConfig: InstalledMcpConfig;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- McpHubServer(api,可空) 與 McpHubServerView(視圖) 型別阻抗，待型別統一
   mcpHubServers: any[];
-  saveMcpConfig: (config: InstalledMcpConfig) => Promise<boolean>;
+  invalidServers?: InvalidMcpServer[];
+  loadProblem?: string | null;
+  onReload?: () => void;
+  saveMcpConfig: (config: InstalledMcpConfig, removeInvalid?: string[]) => Promise<boolean>;
   restartMcpServer: (key: string) => Promise<boolean>;
   restartingKeys: Set<string>;
   syncMcpHub: () => Promise<boolean>;
@@ -50,6 +53,9 @@ export function McpTab({
   mcpServers,
   mcpConfig,
   mcpHubServers,
+  invalidServers,
+  loadProblem,
+  onReload,
   saveMcpConfig,
   restartMcpServer,
   restartingKeys,
@@ -99,6 +105,9 @@ export function McpTab({
             <MyServersView
               mcpServers={mcpServers}
               mcpConfig={mcpConfig}
+              invalidServers={invalidServers}
+              loadProblem={loadProblem}
+              onReload={onReload}
               saveMcpConfig={saveMcpConfig}
               restartMcpServer={restartMcpServer}
               restartingKeys={restartingKeys}

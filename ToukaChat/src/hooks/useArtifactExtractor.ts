@@ -4,11 +4,15 @@ import { extractArtifacts, ExtractedArtifact } from '../lib/parsers/artifact-ext
 import { TreeHistory, getLinearMessages } from '../lib/tree_history';
 import { logSSOTError } from '@/lib/error_handler';
 import { captureRequestScope, isRequestScopeCurrent, subscribeCredentialScope } from '@/lib/connections';
+import { clearRenderChecks } from '@/lib/artifacts/renderCheckResults';
 
 export function useArtifactExtractor(activeSessionId: string, isSending: boolean, history: TreeHistory) {
   const activeStreamingArtifacts = useRef<Map<number, string>>(new Map());
   const scope = useRef(captureRequestScope());
   const mounted = useRef(true);
+  // 串流中加的成品記著目前的對話（ADR-0348 修訂 B1）；processStreamChunk 是穩定的 callback，從 ref 讀
+  const sessionRef = useRef(activeSessionId);
+  useEffect(() => { sessionRef.current = activeSessionId; }, [activeSessionId]);
 
   useEffect(() => {
     mounted.current = true;
@@ -16,6 +20,7 @@ export function useArtifactExtractor(activeSessionId: string, isSending: boolean
       if (!isRequestScopeCurrent(scope.current)) {
         activeStreamingArtifacts.current.clear();
         useArtifacts.getState().clearArtifacts(true);
+        clearRenderChecks(); // 換帳號、換後端：預覽結果不帶過去（ADR-0339）
       }
     };
     const unsubscribe = subscribeCredentialScope(invalidate);
@@ -33,20 +38,21 @@ export function useArtifactExtractor(activeSessionId: string, isSending: boolean
   const processStreamChunk = useCallback((aiText: string) => {
     if (!mounted.current || !isRequestScopeCurrent(scope.current)) return;
     try {
-      const { addArtifact, updateArtifact, setCurrentArtifact } = useArtifacts.getState();
+      const { artifacts, addArtifact, updateArtifact, setCurrentArtifact } = useArtifacts.getState();
       if (aiText.length > 0 && (aiText.includes("```") || aiText.includes("<touka_artifact"))) {
         const discovered = extractArtifacts(aiText);
         let lastAid = null;
         discovered.forEach((art, idx) => {
-          if (!activeStreamingArtifacts.current.has(idx)) {
-            const aid = addArtifact(art);
+          const known = activeStreamingArtifacts.current.get(idx);
+          if (known === undefined) {
+            const aid = addArtifact({ ...art, sessionId: sessionRef.current });
             activeStreamingArtifacts.current.set(idx, aid);
             lastAid = aid;
-          } else { 
-            const aid = activeStreamingArtifacts.current.get(idx)!;
-            updateArtifact(aid, art.content); 
-            lastAid = aid;
+          } else if (artifacts.some((a) => a.id === known)) {
+            updateArtifact(known, art.content);
+            lastAid = known;
           }
+          // 記著的 id 已不在清單（中途重新擷取換掉了）：這則回覆的成品已在新清單裡，不重加、不選失效的 id
         });
         if (lastAid) {
             setCurrentArtifact(lastAid);
@@ -57,26 +63,23 @@ export function useArtifactExtractor(activeSessionId: string, isSending: boolean
     }
   }, []);
 
-  const finalizeStream = useCallback((aiText: string) => {
+  /**
+   * 回覆結束：不再用串流中記的 id 加、改或選（重新擷取可能已經換掉清單，那些 id 會失效、畫面變空白）。
+   * 只把「這則回覆的最後一個成品」（連節點 id）設成待選，由之後照完整歷史的重新擷取選它。
+   */
+  const finalizeStream = useCallback((aiText: string, nodeId?: string) => {
     if (!mounted.current || !isRequestScopeCurrent(scope.current)) return;
-    const discovered = extractArtifacts(aiText);
-    const { addArtifact, updateArtifact, setCurrentArtifact } = useArtifacts.getState();
-    let lastAid = null;
-    discovered.forEach((art, idx) => {
-      if (!activeStreamingArtifacts.current.has(idx)) { 
-        const aid = addArtifact(art); 
-        activeStreamingArtifacts.current.set(idx, aid); 
-        lastAid = aid;
-      } else { 
-        const aid = activeStreamingArtifacts.current.get(idx)!; 
-        updateArtifact(aid, art.content); 
-        lastAid = aid; 
-      }
-    });
-    if (lastAid) setCurrentArtifact(lastAid);
-    window.dispatchEvent(new CustomEvent("touka_open_artifacts"));
     activeStreamingArtifacts.current.clear();
+    const newest = extractArtifacts(aiText).at(-1);
+    if (newest) useArtifacts.getState().selectWhenLoaded({ type: newest.type, content: newest.content, nodeId });
+    window.dispatchEvent(new CustomEvent("touka_open_artifacts"));
   }, []);
+
+  // 換對話：上一段對話等著要選的成品作廢；串流中記的 id 也是上一段對話的，不能拿來改這段的成品
+  useEffect(() => {
+    activeStreamingArtifacts.current.clear();
+    useArtifacts.getState().selectWhenLoaded(null);
+  }, [activeSessionId]);
 
   useEffect(() => {
     const { clearArtifacts, loadArtifacts } = useArtifacts.getState();
@@ -87,15 +90,13 @@ export function useArtifactExtractor(activeSessionId: string, isSending: boolean
       return;
     }
     if (isSending) return;
-    clearArtifacts();
+    // 由舊到新、每個記著來源回覆；去重只在同一則回覆裡（extractArtifacts 已做），
+    // 不同回覆的成品一字不差也各留一個。loadArtifacts 整批換掉並決定選哪一個。
     const linear = getLinearMessages(history);
-    const allExtracted: ExtractedArtifact[] = [];
+    const allExtracted: (ExtractedArtifact & { nodeId: string; sessionId: string })[] = [];
     linear.forEach(m => {
       if (m.role === 'assistant' && m.content) {
-        const found = extractArtifacts(m.content);
-        found.forEach(art => { 
-            if (!allExtracted.find(ea => ea.content === art.content)) allExtracted.push(art); 
-        });
+        extractArtifacts(m.content).forEach(art => allExtracted.push({ ...art, nodeId: m.id, sessionId: activeSessionId }));
       }
     });
     loadArtifacts(allExtracted);

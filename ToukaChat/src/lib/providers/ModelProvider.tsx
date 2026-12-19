@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useContext, useState, useCallback, useEffect, useMemo } from "react";
+import React, { createContext, useContext, useState, useCallback, useEffect, useMemo, useRef } from "react";
 import { fetchTouka, getActiveProxyUrl } from "../connections";
 import { logSSOTError } from "@/lib/error_handler";
 import { pickDefaultModel } from "@/lib/default_model";
@@ -40,9 +40,13 @@ export interface ModelHealthResult {
   error?: string; // 穩定碼：timeout / connection_error / request_failed / auth_missing / api_error:{n} / not_supported / not_found
 }
 
+/** 這一個登入狀態下有沒有讀到過模型清單：送出時分得出「還在載入」和「讀不到」。 */
+type ModelsStatus = 'loading' | 'ready' | 'failed';
+
 interface ModelContextType {
   allModels: ModelInfo[];
   availableModels: ModelInfo[];
+  modelsStatus: ModelsStatus;
   selectedModel: string;
   setSelectedModel: (model: string) => void;
   refreshModels: () => Promise<void>;
@@ -57,7 +61,10 @@ const ModelContext = createContext<ModelContextType | undefined>(undefined);
 
 export function ModelProvider({ children }: { children: React.ReactNode }) {
   const [allModels, setAllModels] = useState<ModelInfo[]>([]);
+  const [modelsStatus, setModelsStatus] = useState<ModelsStatus>('loading');
   const [isRefreshing, setIsRefreshing] = useState(false);
+  // 登入狀態翻轉就加一：換身分前發出、之後才回來的舊結果不能蓋掉新的（同 AgentProvider）
+  const scopeGeneration = useRef(0);
   // 不寫死模型名：清單載入後若還沒選，選第一個可用的一般模型（ADR-0250）。
   const [selectedModel, setSelectedModel] = useState<string>("");
 
@@ -73,19 +80,28 @@ export function ModelProvider({ children }: { children: React.ReactNode }) {
 
   const refreshModels = useCallback(async () => {
     const proxyUrl = getActiveProxyUrl();
+    const generation = scopeGeneration.current;
     try {
       const r = await fetchTouka(proxyUrl, "/v1/models");
-      const d = await r.json();
-      const rawModels: ModelInfo[] = d?.data || [];
+      if (r.ok) {
+        const d = await r.json();
+        if (generation !== scopeGeneration.current) return;
+        const rawModels: ModelInfo[] = d?.data || [];
 
-      // 注意：後端傳回的名稱可能與 id 不同 (例如 ToukaSoulAlice)
-      // 我們保留原始資料並排序
-      const sortedModels = [...rawModels].sort((a,b) => a.id.localeCompare(b.id));
-      setAllModels(sortedModels);
-      setSelectedModel(prev => prev || (pickDefaultModel(sortedModels)?.id ?? ""));
+        // 注意：後端傳回的名稱可能與 id 不同 (例如 ToukaSoulAlice)
+        // 我們保留原始資料並排序
+        const sortedModels = [...rawModels].sort((a,b) => a.id.localeCompare(b.id));
+        setAllModels(sortedModels);
+        setSelectedModel(prev => prev || (pickDefaultModel(sortedModels)?.id ?? ""));
+        setModelsStatus('ready');
+        return;
+      }
     } catch (e) {
       logSSOTError(e, "ModelProvider:refreshModels");
     }
+    if (generation !== scopeGeneration.current) return;
+    // 讀不到（401、5xx、連不上）不清掉清單；這個登入狀態下讀到過就留著（同 AgentProvider）
+    setModelsStatus(current => current === 'ready' ? current : 'failed');
   }, []);
 
   const triggerBackendRefresh = useCallback(async () => {
@@ -158,9 +174,16 @@ export function ModelProvider({ children }: { children: React.ReactNode }) {
     window.addEventListener("touka_refresh_models", handleRefresh);
     // ADR-0153（同族自癒）：認證狀態變動後重探。修「/login 無卡首探 401 → 模型選單空
     // → 登入後不重抓、要重整才出現」；換帳號重登入亦重抓＝關閉跨帳號殘留清單。
-    const handleAuthChanged = () => { refreshModels(); };
+    // 換身分前的清單與還在路上的請求都作廢，回到載入中再重抓（同 AgentProvider）。
+    const handleAuthChanged = () => {
+      scopeGeneration.current += 1;
+      setAllModels([]);
+      setModelsStatus('loading');
+      refreshModels();
+    };
     window.addEventListener("touka_auth_changed", handleAuthChanged);
     return () => {
+      scopeGeneration.current += 1;
       clearTimeout(timer);
       window.removeEventListener("touka_refresh_models", handleRefresh);
       window.removeEventListener("touka_auth_changed", handleAuthChanged);
@@ -169,9 +192,10 @@ export function ModelProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <ModelContext.Provider value={{ 
-      allModels, 
-      availableModels, 
-      selectedModel, 
+      allModels,
+      availableModels,
+      modelsStatus,
+      selectedModel,
       setSelectedModel, 
       refreshModels,
       triggerBackendRefresh,

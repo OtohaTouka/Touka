@@ -571,6 +571,21 @@
     "note": "任務說明的「其他」項；改名變成複製（舊資料夾留著，連結也被複製過去）"
   },
   {
+    "id": "r10_retire_legacy_dir_copies",
+    "rule": [
+      "R10"
+    ],
+    "target": "src.services.resource_manager:ResourceManager.retire_legacy_dir",
+    "file": "ToukaProxy/src/services/resource_manager.py",
+    "old": "                move_entry_no_follow(legacy, agent_id, target, candidate)",
+    "new": "                shutil.copytree(legacy / agent_id, target / candidate)",
+    "tests": [
+      "tests/unit/test_samename_archive_security.py::test_retire_moves_without_copying"
+    ],
+    "posix_only": false,
+    "note": "ADR-0328：搬走殘留封存變成複製（舊封存留在原地，同名新靈魂照樣讀得到）"
+  },
+  {
     "id": "r10_custom_model_delete_uses_agent_drive",
     "rule": [
       "R10",
@@ -605,8 +620,8 @@
       "R11"
     ],
     "file": "ToukaProxy/src/tools/terminal.py",
-    "old": "    return await asyncio.to_thread(process_registry.terminate_agent, identity)",
-    "new": "    return 0",
+    "old": "    terminated = await asyncio.to_thread(process_registry.terminate_agent, identity)",
+    "new": "    terminated = 0",
     "tests": [
       "tests/unit/test_terminal_agent_stop.py::test_a_foreground_command_is_handed_off_registered_and_stopped"
     ],
@@ -619,13 +634,13 @@
       "R11"
     ],
     "file": "ToukaProxy/src/tools/terminal.py",
-    "old": "                if identity is not None and destructive_ops.is_held(identity):",
-    "new": "                if False:",
+    "old": "    if identity is not None and destructive_ops.is_held(identity):\n        error: Exception = AgentBusyError()",
+    "new": "    if False:\n        error: Exception = AgentBusyError()",
     "tests": [
       "tests/unit/test_terminal_agent_stop.py::test_a_reset_that_starts_during_spawn_stops_the_command"
     ],
     "posix_only": false,
-    "note": "old 帶 16 格縮排，只對到登記後那一處（4 格縮排的另一處不算）"
+    "note": "old 帶下一行，只對到登記後那一處（_end_if_called_off）"
   },
   {
     "id": "r11_entry_ignores_hold",
@@ -745,9 +760,9 @@
     "rule": [
       "R14"
     ],
-    "file": "ToukaProxy/src/services/subagent_results.py",
-    "old": "def _results_dir(identity: AgentIdentity) -> ZonePath | None:",
-    "new": "def _results_dir(identity: AgentIdentity) -> object:",
+    "file": "ToukaProxy/src/services/agent_reset/primitives.py",
+    "old": "def _mission_dir(identity: AgentIdentity) -> ZonePath | None:",
+    "new": "def _mission_dir(identity: AgentIdentity) -> object:",
     "tests": [
       "tests/lint/test_zone_path_guard.py::test_functions_returning_a_zone_path_say_so"
     ],
@@ -832,30 +847,14 @@
       "Z6"
     ],
     "file": "ToukaMemory/src/memory_server/services/mission_manager.py",
-    "old": "            content = get_resource_proxy().zone_read_text(path)",
-    "new": "            content = get_resource_proxy()._zone_target(path, \"zone_read_text\").read_text(encoding=\"utf-8\")",
+    "old": "            content = get_resource_proxy().read_file_text_no_follow(path)",
+    "new": "            content = Path(path).read_text(encoding=\"utf-8\")",
     "tests": [
-      "tests/unit/test_mission_board_links_security.py::test_a_board_folder_swapped_to_a_link_is_refused",
-      "tests/unit/test_mission_board_links_security.py::test_the_board_endpoint_treats_a_linked_board_as_no_mission"
+      "tests/unit/test_mission_board_links_security.py::test_a_linked_board_folder_is_refused",
+      "tests/unit/test_mission_board_links_security.py::test_the_task_list_endpoint_treats_a_linked_board_as_none"
     ],
     "posix_only": false,
-    "note": "Z6 任務看板；先紅在 expect_zone_refusal（got 0）"
-  },
-  {
-    "id": "z6_dispatch_results_read_follows",
-    "rule": [
-      "R2",
-      "Z6"
-    ],
-    "file": "ToukaProxy/src/services/subagent_results.py",
-    "old": "        data = None if path is None else resource_manager.zone_read_json(path)",
-    "new": "        data = None if path is None else __import__(\"json\").loads(resource_manager._zone_target(path, \"zone_read_json\").read_text(\"utf-8\"))",
-    "tests": [
-      "tests/unit/test_subagent_results.py::test_a_linked_results_folder_is_not_followed"
-    ],
-    "marker": "LINK_FOLLOWED",
-    "posix_only": false,
-    "note": "Z6 派工結果；斷言在 expect_zone_refusal 裡面，先丟出帶 LINK_FOLLOWED 的 AssertionError"
+    "note": "Z6 任務看板（ADR-0325 起在 data/missions）；先紅在 LINK_FOLLOWED"
   },
   {
     "id": "z6_review_evidence_follows",
@@ -1166,8 +1165,8 @@
       "R8"
     ],
     "file": "ToukaProxy/scripts/manage_backup.py",
-    "old": "以外，略過（ADR-0293）\n                    if not _plain_relative(arcname):",
-    "new": "以外，略過（ADR-0293）\n                    if False:",
+    "old": "以外，略過（ADR-0293）\n                    config_dir = self.resolver.get_proxy_config_dir()\n                    if not _plain_relative(arcname) or (",
+    "new": "以外，略過（ADR-0293）\n                    config_dir = self.resolver.get_proxy_config_dir()\n                    if False or (",
     "tests": [
       "tests/unit/test_manage_backup_links_security.py::test_restore_skips_config_names_that_leave_the_config_folder"
     ],
@@ -2579,7 +2578,7 @@
     ],
     "target": "src.services.mcp_isolation_store:bound_of",
     "file": "ToukaProxy/src/services/mcp_isolation_store.py",
-    "old": "        \"args\": list(entry.get(\"args\") or []),",
+    "old": "        \"args\": list(args) if isinstance(args, str | list | tuple) else args,",
     "new": "        \"args\": [],",
     "tests": [
       "tests/unit/test_mcp_isolation_store_security.py::test_bound_ignores_env_but_binds_command_args_and_url",

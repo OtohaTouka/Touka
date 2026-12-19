@@ -24,6 +24,9 @@
         "agent_control": "Name(id='agent_control', ctx=Load())",
         "research": "Name(id='research', ctx=Load())",
         "ask_user": "Name(id='ask_user', ctx=Load())",
+        "cite_owner_message": "Name(id='cite_owner_message', ctx=Load())",
+        "local_files": "Name(id='local_files', ctx=Load())",
+        "dev_channel": "Name(id='dev_channel', ctx=Load())",
         "vault_tools": "Name(id='vault_tools', ctx=Load())",
         "project_tools": "Name(id='project_tools', ctx=Load())",
         "memory_tools": "Name(id='memory_tools', ctx=Load())",
@@ -31,6 +34,8 @@
         "execute_command": "Lambda(args=arguments(posonlyargs=[], args=[], kwonlyargs=[], kw_defaults=[], kwarg=arg(arg='kwargs'), defaults=[]), body=Call(func=Attribute(value=Call(func=Name(id='__import__', ctx=Load()), args=[Constant(value='src.tools.terminal')], keywords=[keyword(arg='fromlist', value=List(elts=[Constant(value='execute_command')], ctx=Load()))]), attr='execute_command', ctx=Load()), args=[], keywords=[keyword(value=Name(id='kwargs', ctx=Load()))]))",
         "get_command_result": "Lambda(args=arguments(posonlyargs=[], args=[], kwonlyargs=[], kw_defaults=[], kwarg=arg(arg='kwargs'), defaults=[]), body=Call(func=Attribute(value=Call(func=Name(id='__import__', ctx=Load()), args=[Constant(value='src.tools.terminal')], keywords=[keyword(arg='fromlist', value=List(elts=[Constant(value='get_command_result')], ctx=Load()))]), attr='get_command_result', ctx=Load()), args=[], keywords=[keyword(value=Name(id='kwargs', ctx=Load()))]))",
         "stop_command": "Lambda(args=arguments(posonlyargs=[], args=[], kwonlyargs=[], kw_defaults=[], kwarg=arg(arg='kwargs'), defaults=[]), body=Call(func=Attribute(value=Call(func=Name(id='__import__', ctx=Load()), args=[Constant(value='src.tools.terminal')], keywords=[keyword(arg='fromlist', value=List(elts=[Constant(value='stop_command')], ctx=Load()))]), attr='stop_command', ctx=Load()), args=[], keywords=[keyword(value=Name(id='kwargs', ctx=Load()))]))",
+        "git": "Name(id='git', ctx=Load())",
+        "git_write": "Name(id='git_write', ctx=Load())",
         "dispatch_subagent": "Lambda(args=arguments(posonlyargs=[], args=[], kwonlyargs=[], kw_defaults=[], kwarg=arg(arg='kwargs'), defaults=[]), body=Call(func=Attribute(value=Call(func=Name(id='__import__', ctx=Load()), args=[Constant(value='src.tools.subagent_tools')], keywords=[keyword(arg='fromlist', value=List(elts=[Constant(value='dispatch_subagent')], ctx=Load()))]), attr='dispatch_subagent', ctx=Load()), args=[], keywords=[keyword(value=Name(id='kwargs', ctx=Load()))]))",
         "dispatch_subagent_group": "Lambda(args=arguments(posonlyargs=[], args=[], kwonlyargs=[], kw_defaults=[], kwarg=arg(arg='kwargs'), defaults=[]), body=Call(func=Attribute(value=Call(func=Name(id='__import__', ctx=Load()), args=[Constant(value='src.tools.subagent_tools')], keywords=[keyword(arg='fromlist', value=List(elts=[Constant(value='dispatch_subagent_group')], ctx=Load()))]), attr='dispatch_subagent_group', ctx=Load()), args=[], keywords=[keyword(value=Name(id='kwargs', ctx=Load()))]))",
         "bash": "Lambda(args=arguments(posonlyargs=[], args=[], kwonlyargs=[], kw_defaults=[], kwarg=arg(arg='kwargs'), defaults=[]), body=Call(func=Attribute(value=Call(func=Name(id='__import__', ctx=Load()), args=[Constant(value='src.tools.terminal')], keywords=[keyword(arg='fromlist', value=List(elts=[Constant(value='bash')], ctx=Load()))]), attr='bash', ctx=Load()), args=[], keywords=[keyword(value=Name(id='kwargs', ctx=Load()))]))",
@@ -48,7 +53,8 @@
         "request_mcp_creation": "Name(id='request_mcp_creation', ctx=Load())",
         "create_skill": "Name(id='create_skill', ctx=Load())",
         "create_mcp": "Name(id='create_mcp', ctx=Load())",
-        "scaffold_mcp": "Name(id='scaffold_mcp', ctx=Load())"
+        "scaffold_mcp": "Name(id='scaffold_mcp', ctx=Load())",
+        "read_subagent_output": "Name(id='read_subagent_output', ctx=Load())"
       },
       "imports": [
         "ImportFrom(module='types', names=[alias(name='MappingProxyType')], level=0)",
@@ -57,20 +63,26 @@
         "ImportFrom(module='mission_tools', names=[alias(name='mission_tools')], level=2)",
         "ImportFrom(module='project_tools', names=[alias(name='project_tools')], level=2)",
         "ImportFrom(module='vault_tools', names=[alias(name='vault_tools')], level=2)",
+        "ImportFrom(module='cite_tool', names=[alias(name='cite_owner_message', asname='cite_owner_message')], level=1)",
         "ImportFrom(module='creation', names=[alias(name='create_mcp', asname='create_mcp')], level=1)",
         "ImportFrom(module='creation', names=[alias(name='create_skill', asname='create_skill')], level=1)",
         "ImportFrom(module='creation', names=[alias(name='scaffold_mcp', asname='scaffold_mcp')], level=1)",
+        "ImportFrom(module='dev_channel_tool', names=[alias(name='dev_channel', asname='dev_channel')], level=1)",
         "ImportFrom(module='evolution', names=[alias(name='evolution_define', asname='evolution_define')], level=1)",
         "ImportFrom(module='evolution', names=[alias(name='evolution_implement_and_verify', asname='evolution_implement_and_verify')], level=1)",
         "ImportFrom(module='evolution', names=[alias(name='propose_new_capability', asname='propose_new_capability')], level=1)",
         "ImportFrom(module='evolution', names=[alias(name='request_mcp_creation', asname='request_mcp_creation')], level=1)",
         "ImportFrom(module='evolution', names=[alias(name='verify_mcp_locally', asname='verify_mcp_locally')], level=1)",
         "ImportFrom(module='evolution', names=[alias(name='write_mcp_implementation', asname='write_mcp_implementation')], level=1)",
+        "ImportFrom(module='git_tool', names=[alias(name='git', asname='git')], level=1)",
+        "ImportFrom(module='git_write_tool', names=[alias(name='git_write', asname='git_write')], level=1)",
         "ImportFrom(module='interaction', names=[alias(name='ask_user', asname='ask_user')], level=1)",
+        "ImportFrom(module='local_helper', names=[alias(name='local_files', asname='local_files')], level=1)",
         "ImportFrom(module='memory', names=[alias(name='memory_tools', asname='memory_tools')], level=1)",
         "ImportFrom(module='research', names=[alias(name='research', asname='research')], level=1)",
         "ImportFrom(module='schemas', names=[alias(name='UPDATE_MY_SOUL_SCHEMA', asname='UPDATE_MY_SOUL_SCHEMA')], level=1)",
         "ImportFrom(module='schemas', names=[alias(name='builtin_tools_schema', asname='builtin_tools_schema')], level=1)",
+        "ImportFrom(module='subagent_output', names=[alias(name='read_subagent_output', asname='read_subagent_output')], level=1)",
         "ImportFrom(module='system', names=[alias(name='activate_skill', asname='activate_skill')], level=1)",
         "ImportFrom(module='system', names=[alias(name='agent_control', asname='agent_control')], level=1)",
         "ImportFrom(module='system', names=[alias(name='connect_mcp_server', asname='connect_mcp_server')], level=1)",
@@ -83,8 +95,7 @@
     "ToukaMemory/src/memory_server/tools/__init__.py": {
       "handlers": {
         "vault_tools": "Name(id='vault_tools', ctx=Load())",
-        "memory_tools": "Name(id='memory_tools', ctx=Load())",
-        "mission_tools": "Name(id='mission_tools', ctx=Load())"
+        "memory_tools": "Name(id='memory_tools', ctx=Load())"
       },
       "imports": [
         "ImportFrom(module='__future__', names=[alias(name='annotations')], level=0)",
@@ -96,7 +107,6 @@
         "ImportFrom(module='memory_server.tools.core_file_ops', names=[alias(name='PathGuardError'), alias(name='core_delete'), alias(name='core_find'), alias(name='core_grep'), alias(name='core_list'), alias(name='core_read'), alias(name='core_str_replace'), alias(name='core_write'), alias(name='drive_target')], level=0)",
         "ImportFrom(module='memory_server.tools.diag', names=[alias(name='manage_duplicate_memories'), alias(name='memory_diagnostics'), alias(name='reindex_memories')], level=0)",
         "ImportFrom(module='memory_server.tools.legacy_vault', names=[alias(name='search_conversations')], level=0)",
-        "ImportFrom(module='memory_server.tools.mission_tools', names=[alias(name='mission_tools')], level=0)",
         "ImportFrom(module='memory_server.tools.recall', names=[alias(name='random_recall')], level=0)",
         "ImportFrom(module='memory_server.tools.schemas', names=[alias(name='MEMORY_TOOLS_SCHEMA_LIST')], level=0)",
         "ImportFrom(module='memory_server.utils.memory_worker', names=[alias(name='run_memory_job')], level=0)"
@@ -108,10 +118,12 @@
     "agent_control": "existing_public",
     "ask_user": "existing_public",
     "bash": "legacy",
+    "cite_owner_message": "typed",
     "connect_mcp_server": "existing_public",
     "create_mcp": "existing_public",
     "create_skill": "typed",
     "delete": "existing_public",
+    "dev_channel": "typed",
     "dispatch_subagent": "existing_public",
     "dispatch_subagent_group": "typed",
     "edit": "existing_public",
@@ -121,10 +133,13 @@
     "execute_command": "existing_public",
     "find": "existing_public",
     "get_command_result": "existing_public",
+    "git": "typed",
+    "git_write": "typed",
     "grep": "existing_public",
     "ide_open_diff": "typed",
     "insert": "existing_public",
     "list": "existing_public",
+    "local_files": "typed",
     "memory_tools": "typed",
     "mission_tools": "typed",
     "project_tools": "legacy",
@@ -143,7 +158,8 @@
     "vault_tools": "legacy",
     "verify_mcp_locally": "legacy",
     "write": "existing_public",
-    "write_mcp_implementation": "legacy"
+    "write_mcp_implementation": "legacy",
+    "read_subagent_output": "typed"
   },
   "legacy_tools": [
     "bash",
@@ -347,7 +363,10 @@
         "MissionBoardInput",
         "MissionAwaitInput",
         "MissionFinalizeInput",
-        "MissionReviewInput"
+        "MissionReviewInput",
+        "MissionAddInput",
+        "MissionEditInput",
+        "MissionRemoveInput"
       ],
       "aliases": {
         "artifact_ref": "artifact_refs"
@@ -357,6 +376,253 @@
         "identity",
         "manager",
         "resource_proxy"
+      ],
+      "receivers": [
+        "kwargs"
+      ],
+      "parameters": true
+    },
+    {
+      "source": "ToukaProxy/src/tools/mission_tools.py",
+      "function": "_prepare_call",
+      "models": [
+        "MissionInitializeInput",
+        "MissionUpdateInput",
+        "MissionBoardInput",
+        "MissionAwaitInput",
+        "MissionFinalizeInput",
+        "MissionReviewInput",
+        "MissionAddInput",
+        "MissionEditInput",
+        "MissionRemoveInput"
+      ],
+      "aliases": {},
+      "trusted": [
+        "self",
+        "identity",
+        "manager",
+        "resource_proxy",
+        "kwargs"
+      ],
+      "receivers": [
+        "kwargs"
+      ],
+      "parameters": true
+    },
+    {
+      "source": "ToukaProxy/src/tools/mission_tools.py",
+      "function": "_initialize",
+      "models": [
+        "MissionInitializeInput"
+      ],
+      "aliases": {
+        "artifact_ref": "artifact_refs"
+      },
+      "trusted": [
+        "self",
+        "identity",
+        "manager",
+        "resource_proxy",
+        "call",
+        "kwargs"
+      ],
+      "receivers": [
+        "kwargs"
+      ],
+      "parameters": true
+    },
+    {
+      "source": "ToukaProxy/src/tools/mission_tools.py",
+      "function": "_update_status",
+      "models": [
+        "MissionUpdateInput"
+      ],
+      "aliases": {
+        "artifact_ref": "artifact_refs"
+      },
+      "trusted": [
+        "self",
+        "identity",
+        "manager",
+        "resource_proxy",
+        "call",
+        "kwargs"
+      ],
+      "receivers": [
+        "kwargs"
+      ],
+      "parameters": true
+    },
+    {
+      "source": "ToukaProxy/src/tools/mission_tools.py",
+      "function": "_get_board",
+      "models": [
+        "MissionBoardInput"
+      ],
+      "aliases": {
+        "artifact_ref": "artifact_refs"
+      },
+      "trusted": [
+        "self",
+        "identity",
+        "manager",
+        "resource_proxy",
+        "call",
+        "kwargs"
+      ],
+      "receivers": [
+        "kwargs"
+      ],
+      "parameters": true
+    },
+    {
+      "source": "ToukaProxy/src/tools/mission_tools.py",
+      "function": "_await_dispatch_result",
+      "models": [
+        "MissionAwaitInput"
+      ],
+      "aliases": {
+        "artifact_ref": "artifact_refs"
+      },
+      "trusted": [
+        "self",
+        "identity",
+        "manager",
+        "resource_proxy",
+        "call",
+        "kwargs"
+      ],
+      "receivers": [
+        "kwargs"
+      ],
+      "parameters": true
+    },
+    {
+      "source": "ToukaProxy/src/tools/mission_tools.py",
+      "function": "_finalize",
+      "models": [
+        "MissionFinalizeInput"
+      ],
+      "aliases": {
+        "artifact_ref": "artifact_refs"
+      },
+      "trusted": [
+        "self",
+        "identity",
+        "manager",
+        "resource_proxy",
+        "call",
+        "kwargs"
+      ],
+      "receivers": [
+        "kwargs"
+      ],
+      "parameters": true
+    },
+    {
+      "source": "ToukaProxy/src/tools/mission_tools.py",
+      "function": "_request_review",
+      "models": [
+        "MissionReviewInput"
+      ],
+      "aliases": {
+        "artifact_ref": "artifact_refs"
+      },
+      "trusted": [
+        "self",
+        "identity",
+        "manager",
+        "resource_proxy",
+        "call",
+        "kwargs"
+      ],
+      "receivers": [
+        "kwargs"
+      ],
+      "parameters": true
+    },
+    {
+      "source": "ToukaProxy/src/tools/mission_tools.py",
+      "function": "_review_approver",
+      "models": [
+        "MissionReviewInput"
+      ],
+      "aliases": {
+        "artifact_ref": "artifact_refs"
+      },
+      "trusted": [
+        "self",
+        "identity",
+        "manager",
+        "resource_proxy",
+        "call",
+        "kwargs"
+      ],
+      "receivers": [
+        "kwargs"
+      ],
+      "parameters": true
+    },
+    {
+      "source": "ToukaProxy/src/tools/mission_tools.py",
+      "function": "_add_tasks",
+      "models": [
+        "MissionAddInput"
+      ],
+      "aliases": {
+        "artifact_ref": "artifact_refs"
+      },
+      "trusted": [
+        "self",
+        "identity",
+        "manager",
+        "resource_proxy",
+        "call",
+        "kwargs"
+      ],
+      "receivers": [
+        "kwargs"
+      ],
+      "parameters": true
+    },
+    {
+      "source": "ToukaProxy/src/tools/mission_tools.py",
+      "function": "_edit_task",
+      "models": [
+        "MissionEditInput"
+      ],
+      "aliases": {
+        "artifact_ref": "artifact_refs"
+      },
+      "trusted": [
+        "self",
+        "identity",
+        "manager",
+        "resource_proxy",
+        "call",
+        "kwargs"
+      ],
+      "receivers": [
+        "kwargs"
+      ],
+      "parameters": true
+    },
+    {
+      "source": "ToukaProxy/src/tools/mission_tools.py",
+      "function": "_remove_task",
+      "models": [
+        "MissionRemoveInput"
+      ],
+      "aliases": {
+        "artifact_ref": "artifact_refs"
+      },
+      "trusted": [
+        "self",
+        "identity",
+        "manager",
+        "resource_proxy",
+        "call",
+        "kwargs"
       ],
       "receivers": [
         "kwargs"
@@ -380,10 +646,35 @@
         "self",
         "identity",
         "manager",
-        "resource_proxy"
+        "resource_proxy",
+        "conversation"
       ],
       "receivers": [
         "t"
+      ],
+      "parameters": true
+    },
+    {
+      "source": "ToukaMemory/src/memory_server/services/mission_manager.py",
+      "function": "_new_task",
+      "models": [
+        "MissionTaskInput"
+      ],
+      "aliases": {
+        "id": "task_id",
+        "dependencies": "dependency_task_ids",
+        "artifact_ref": "artifact_refs"
+      },
+      "trusted": [
+        "self",
+        "identity",
+        "manager",
+        "resource_proxy",
+        "raw",
+        "now"
+      ],
+      "receivers": [
+        "raw"
       ],
       "parameters": true
     },
@@ -546,6 +837,124 @@
         "kwargs"
       ],
       "parameters": true
+    },
+    {
+      "source": "ToukaProxy/src/tools/builtin/local_helper.py",
+      "function": "local_files",
+      "models": [
+        "LocalListInput",
+        "LocalReadInput",
+        "LocalCreateFolderInput",
+        "LocalCreateFileInput",
+        "LocalProposeInput"
+      ],
+      "aliases": {},
+      "trusted": [
+        "self",
+        "identity",
+        "manager",
+        "resource_proxy"
+      ],
+      "receivers": [
+        "kwargs"
+      ],
+      "parameters": true
+    },
+    {
+      "source": "ToukaProxy/src/tools/builtin/dev_channel_tool.py",
+      "function": "dev_channel",
+      "models": [
+        "DevReportInput",
+        "DevReadInput",
+        "DevListInput"
+      ],
+      "aliases": {},
+      "trusted": [
+        "self",
+        "identity",
+        "manager",
+        "resource_proxy"
+      ],
+      "receivers": [
+        "kwargs"
+      ],
+      "parameters": true
+    },
+    {
+      "source": "ToukaProxy/src/tools/builtin/git_write_tool.py",
+      "function": "git_write",
+      "models": [
+        "GitCommitInput",
+        "GitNewBranchInput"
+      ],
+      "aliases": {},
+      "trusted": [
+        "self",
+        "identity",
+        "manager",
+        "resource_proxy"
+      ],
+      "receivers": [
+        "kwargs"
+      ],
+      "parameters": true
+    },
+    {
+      "source": "ToukaProxy/src/tools/builtin/git_tool.py",
+      "function": "git",
+      "models": [
+        "GitStatusInput",
+        "GitDiffInput",
+        "GitLogInput",
+        "GitBranchesInput"
+      ],
+      "aliases": {},
+      "trusted": [
+        "self",
+        "identity",
+        "manager",
+        "resource_proxy"
+      ],
+      "receivers": [
+        "kwargs"
+      ],
+      "parameters": true
+    },
+    {
+      "source": "ToukaProxy/src/tools/builtin/cite_tool.py",
+      "function": "cite_owner_message",
+      "models": [
+        "CiteOwnerMessageInput"
+      ],
+      "aliases": {},
+      "trusted": [
+        "self",
+        "identity",
+        "manager",
+        "resource_proxy"
+      ],
+      "receivers": [
+        "kwargs"
+      ],
+      "parameters": true
+    },
+    {
+      "source": "ToukaProxy/src/tools/builtin/subagent_output.py",
+      "function": "read_subagent_output",
+      "models": [
+        "ReadSubagentOutputInput"
+      ],
+      "aliases": {},
+      "trusted": [
+        "self",
+        "identity",
+        "manager",
+        "resource_proxy"
+      ],
+      "receivers": [
+        "kwargs"
+      ],
+      "parameters": true
     }
   ],
   "consumers": {
@@ -612,15 +1021,6 @@
         "reads": [],
         "dynamic": []
       },
-      "MemoryManager._load_registry": {
-        "parameters": [
-          "self",
-          "resource_proxy"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
       "MemoryManager.get_factual_store": {
         "parameters": [
           "self"
@@ -637,6 +1037,14 @@
         "reads": [],
         "dynamic": []
       },
+      "MemoryManager._check_index_after_load": {
+        "parameters": [
+          "vector_store"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
       "MemoryManager.purge_agent": {
         "parameters": [
           "self",
@@ -647,15 +1055,6 @@
         "dynamic": []
       },
       "MemoryManager.count_agent_memory": {
-        "parameters": [
-          "self",
-          "identity"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
-      "MemoryManager.normalize_agent_id": {
         "parameters": [
           "self",
           "identity"
@@ -797,6 +1196,471 @@
       }
     },
     "ToukaMemory/src/memory_server/services/mission_manager.py": {
+      "MissionPersistenceError.__init__": {
+        "parameters": [
+          "self"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionBookUnreadableError.__init__": {
+        "parameters": [
+          "self"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionBookFullError.__init__": {
+        "parameters": [
+          "self"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "ConversationKeyError.__init__": {
+        "parameters": [
+          "self"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionBoardExistsError.__init__": {
+        "parameters": [
+          "self"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_board_key": {
+        "parameters": [
+          "owner_id"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "missions_dir": {
+        "parameters": [],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "mission_board_path": {
+        "parameters": [
+          "owner_id"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_check_board_rules": {
+        "parameters": [
+          "state"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_skip_legacy": {
+        "parameters": [
+          "owner_id",
+          "reason",
+          "exc"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "is_valid_conversation_key": {
+        "parameters": [
+          "value"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_conversation_key": {
+        "parameters": [
+          "conversation"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_board_slot": {
+        "parameters": [
+          "owner_id",
+          "conversation"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_parse_book": {
+        "parameters": [
+          "content"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_encode_book": {
+        "parameters": [
+          "boards"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_entry_bytes": {
+        "parameters": [
+          "key",
+          "raw"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_board_state": {
+        "parameters": [
+          "raw"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_finished": {
+        "parameters": [
+          "raw"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "raw",
+            "final_verdict"
+          ],
+          [
+            "raw",
+            "tasks"
+          ],
+          [
+            "task",
+            "status"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_updated_at": {
+        "parameters": [
+          "raw"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "raw",
+            "updated_at"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_readable": {
+        "parameters": [
+          "raw"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_spare_boards": {
+        "parameters": [
+          "boards",
+          "keep"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_fit_book": {
+        "parameters": [
+          "boards",
+          "keep"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_clip": {
+        "parameters": [
+          "value",
+          "limit"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_clip_test_log": {
+        "parameters": [
+          "text"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_movable": {
+        "parameters": [
+          "source",
+          "target"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_renamed_book": {
+        "parameters": [
+          "content",
+          "target"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_check_length": {
+        "parameters": [
+          "value",
+          "limit",
+          "field"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "check_task_id": {
+        "parameters": [
+          "task_id"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "check_boundary_rules": {
+        "parameters": [
+          "rules"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "unique_dependencies": {
+        "parameters": [
+          "dependencies"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_check_refs": {
+        "parameters": [
+          "artifact_ref",
+          "artifact_refs"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_new_task": {
+        "parameters": [
+          "raw",
+          "now"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "raw",
+            "artifact_ref"
+          ],
+          [
+            "raw",
+            "artifact_refs"
+          ],
+          [
+            "raw",
+            "boundary_rules"
+          ],
+          [
+            "raw",
+            "dependencies"
+          ],
+          [
+            "raw",
+            "description"
+          ],
+          [
+            "raw",
+            "id"
+          ],
+          [
+            "raw",
+            "review_required"
+          ],
+          [
+            "raw",
+            "review_risk"
+          ],
+          [
+            "raw",
+            "test_log"
+          ],
+          [
+            "raw",
+            "verification_cmd"
+          ]
+        ],
+        "dynamic": []
+      },
+      "check_dependency_graph": {
+        "parameters": [
+          "tasks"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "recompute_status": {
+        "parameters": [
+          "state"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_has_exam": {
+        "parameters": [
+          "task"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_never_started": {
+        "parameters": [
+          "task"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "can_replace": {
+        "parameters": [
+          "state"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_can_reset_failed": {
+        "parameters": [
+          "identity"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "check_transition": {
+        "parameters": [
+          "identity",
+          "state",
+          "task",
+          "status",
+          "changes"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "changes",
+            "blocker_detail"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_task_changes": {
+        "parameters": [
+          "artifact_ref",
+          "artifact_refs",
+          "test_log",
+          "blocker_detail"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_find_task": {
+        "parameters": [
+          "state",
+          "task_id"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_open_board": {
+        "parameters": [
+          "state"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_todo_step": {
+        "parameters": [
+          "state",
+          "task_id"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_started_refusal": {
+        "parameters": [
+          "task"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_mark_started": {
+        "parameters": [
+          "task",
+          "status",
+          "changes",
+          "now"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_record_removed": {
+        "parameters": [
+          "state",
+          "task",
+          "now"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionManager.__init__": {
+        "parameters": [
+          "self"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
       "MissionManager._get_lock": {
         "parameters": [
           "self",
@@ -826,11 +1690,31 @@
         "reads": [],
         "dynamic": []
       },
+      "MissionManager._load_book_unlocked": {
+        "parameters": [
+          "self",
+          "path"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionManager._store_book_unlocked": {
+        "parameters": [
+          "self",
+          "path",
+          "text"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
       "MissionManager._get_current_mission_unlocked": {
         "parameters": [
           "self",
           "identity",
-          "target_agent_id"
+          "target_agent_id",
+          "conversation"
         ],
         "kwargs": null,
         "reads": [],
@@ -841,7 +1725,8 @@
           "self",
           "identity",
           "state",
-          "target_agent_id"
+          "target_agent_id",
+          "conversation"
         ],
         "kwargs": null,
         "reads": [],
@@ -853,58 +1738,19 @@
           "identity",
           "goal",
           "initial_tasks",
-          "target_agent_id"
+          "target_agent_id",
+          "conversation"
         ],
         "kwargs": null,
-        "reads": [
-          [
-            "t",
-            "artifact_ref"
-          ],
-          [
-            "t",
-            "artifact_refs"
-          ],
-          [
-            "t",
-            "boundary_rules"
-          ],
-          [
-            "t",
-            "dependencies"
-          ],
-          [
-            "t",
-            "description"
-          ],
-          [
-            "t",
-            "id"
-          ],
-          [
-            "t",
-            "review_required"
-          ],
-          [
-            "t",
-            "review_risk"
-          ],
-          [
-            "t",
-            "test_log"
-          ],
-          [
-            "t",
-            "verification_cmd"
-          ]
-        ],
+        "reads": [],
         "dynamic": []
       },
       "MissionManager.get_current_mission": {
         "parameters": [
           "self",
           "identity",
-          "target_agent_id"
+          "target_agent_id",
+          "conversation"
         ],
         "kwargs": null,
         "reads": [],
@@ -915,7 +1761,172 @@
           "self",
           "identity",
           "state",
-          "target_agent_id"
+          "target_agent_id",
+          "conversation"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionManager._change_board": {
+        "parameters": [
+          "self",
+          "identity",
+          "target_agent_id",
+          "conversation",
+          "change"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionManager.add_tasks": {
+        "parameters": [
+          "self",
+          "identity",
+          "tasks",
+          "after_task_id",
+          "target_agent_id",
+          "conversation"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "raw",
+            "id"
+          ]
+        ],
+        "dynamic": []
+      },
+      "MissionManager.edit_task": {
+        "parameters": [
+          "self",
+          "identity",
+          "task_id",
+          "description",
+          "dependencies",
+          "target_agent_id",
+          "conversation"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionManager.remove_task": {
+        "parameters": [
+          "self",
+          "identity",
+          "task_id",
+          "target_agent_id",
+          "conversation"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionManager.delete_board": {
+        "parameters": [
+          "self",
+          "owner"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionManager.has_board": {
+        "parameters": [
+          "self",
+          "owner"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionManager.list_boards": {
+        "parameters": [
+          "self",
+          "owner"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionManager.conversation_keys": {
+        "parameters": [
+          "self",
+          "owner"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionManager.delete_conversation_board": {
+        "parameters": [
+          "self",
+          "owner",
+          "conversation"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionManager.move_conversation_board": {
+        "parameters": [
+          "self",
+          "owner",
+          "source",
+          "target"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionManager.move_board": {
+        "parameters": [
+          "self",
+          "source",
+          "target"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionManager.legacy_import_done": {
+        "parameters": [
+          "self"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionManager.mark_legacy_import_done": {
+        "parameters": [
+          "self"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionManager.home_binding_done": {
+        "parameters": [
+          "self"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionManager.mark_home_binding_done": {
+        "parameters": [
+          "self"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "MissionManager.import_legacy_board": {
+        "parameters": [
+          "self",
+          "identity"
         ],
         "kwargs": null,
         "reads": [],
@@ -926,7 +1937,8 @@
           "self",
           "identity",
           "verdict",
-          "target_agent_id"
+          "target_agent_id",
+          "conversation"
         ],
         "kwargs": null,
         "reads": [],
@@ -944,7 +1956,8 @@
           "attempts_increment",
           "review_locked",
           "stash_fixes",
-          "target_agent_id"
+          "target_agent_id",
+          "conversation"
         ],
         "kwargs": null,
         "reads": [],
@@ -960,15 +1973,8 @@
           "artifact_refs",
           "test_log",
           "blocker_detail",
-          "target_agent_id"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
-      "MissionPersistenceError.__init__": {
-        "parameters": [
-          "self"
+          "target_agent_id",
+          "conversation"
         ],
         "kwargs": null,
         "reads": [],
@@ -1084,6 +2090,15 @@
         "dynamic": [
           "Name(id='kwargs', ctx=Load())"
         ]
+      },
+      "SystemFolderDeniedError.__init__": {
+        "parameters": [
+          "self",
+          "folder"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
       }
     },
     "ToukaMemory/src/memory_server/tools/__init__.py": {
@@ -1386,15 +2401,6 @@
         "reads": [],
         "dynamic": []
       },
-      "normalize_agent_id": {
-        "parameters": [
-          "identity",
-          "manager"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
       "memory_diagnostics": {
         "parameters": [
           "identity",
@@ -1468,41 +2474,6 @@
         ],
         "kwargs": null,
         "reads": [],
-        "dynamic": []
-      }
-    },
-    "ToukaMemory/src/memory_server/tools/mission_tools.py": {
-      "mission_tools": {
-        "parameters": [
-          "action"
-        ],
-        "kwargs": "kwargs",
-        "reads": [
-          [
-            "kwargs",
-            "artifact_ref"
-          ],
-          [
-            "kwargs",
-            "goal"
-          ],
-          [
-            "kwargs",
-            "identity"
-          ],
-          [
-            "kwargs",
-            "status"
-          ],
-          [
-            "kwargs",
-            "task_id"
-          ],
-          [
-            "kwargs",
-            "tasks"
-          ]
-        ],
         "dynamic": []
       }
     },
@@ -1791,7 +2762,12 @@
           "dependencies"
         ],
         "kwargs": "_kwargs",
-        "reads": [],
+        "reads": [
+          [
+            "_kwargs",
+            "_ctx"
+          ]
+        ],
         "dynamic": []
       },
       "verify_mcp_locally": {
@@ -1888,6 +2864,10 @@
         "kwargs": "kwargs",
         "reads": [
           [
+            "ctx",
+            "protocol_manager"
+          ],
+          [
             "kwargs",
             "_ctx"
           ],
@@ -1906,10 +2886,6 @@
           [
             "kwargs",
             "identity"
-          ],
-          [
-            "spec",
-            "description"
           ],
           [
             "spec",
@@ -1955,6 +2931,25 @@
         "dynamic": [
           "Name(id='clean', ctx=Load())"
         ]
+      },
+      "_deploy_window": {
+        "parameters": [
+          "skill_id",
+          "spec",
+          "source_code"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "spec",
+            "description"
+          ],
+          [
+            "spec",
+            "name"
+          ]
+        ],
+        "dynamic": []
       }
     },
     "ToukaProxy/src/tools/builtin/interaction.py": {
@@ -1965,6 +2960,10 @@
         ],
         "kwargs": "kwargs",
         "reads": [
+          [
+            "asking",
+            "session_id"
+          ],
           [
             "kwargs",
             "_ctx"
@@ -1994,6 +2993,99 @@
         ],
         "kwargs": null,
         "reads": [],
+        "dynamic": []
+      }
+    },
+    "ToukaProxy/src/tools/builtin/local_helper.py": {
+      "propose_result_note": {
+        "parameters": [
+          "decided_by"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_not_offered": {
+        "parameters": [],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "decision_signer": {
+        "parameters": [
+          "preview",
+          "key"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_await_with_waiting_hint": {
+        "parameters": [
+          "submission",
+          "emit",
+          "call_id",
+          "hint"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "local_files": {
+        "parameters": [
+          "action"
+        ],
+        "kwargs": "kwargs",
+        "reads": [
+          [
+            "ctx",
+            "agent_id"
+          ],
+          [
+            "data",
+            "decided_by"
+          ],
+          [
+            "kwargs",
+            "_call_id"
+          ],
+          [
+            "kwargs",
+            "_ctx"
+          ],
+          [
+            "kwargs",
+            "_emit_event"
+          ],
+          [
+            "kwargs",
+            "_tool_preview"
+          ],
+          [
+            "kwargs",
+            "content"
+          ],
+          [
+            "kwargs",
+            "depth"
+          ],
+          [
+            "kwargs",
+            "items"
+          ],
+          [
+            "kwargs",
+            "model"
+          ],
+          [
+            "kwargs",
+            "path"
+          ],
+          [
+            "kwargs",
+            "reason"
+          ]
+        ],
         "dynamic": []
       }
     },
@@ -2312,6 +3404,76 @@
         ],
         "dynamic": []
       },
+      "_soul_name_problem": {
+        "parameters": [
+          "filename"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_has_soul_mark": {
+        "parameters": [
+          "text"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "config",
+            "is_soul"
+          ],
+          [
+            "config",
+            "is_toukasoul"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_config_problem": {
+        "parameters": [
+          "identity",
+          "content"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "config",
+            "enabled_tools"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_soul_content_problem": {
+        "parameters": [
+          "identity",
+          "filename",
+          "content",
+          "undo"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_save_soul_file": {
+        "parameters": [
+          "identity",
+          "filename",
+          "content",
+          "done"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_undo_soul_file": {
+        "parameters": [
+          "identity",
+          "filename"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
       "update_my_soul": {
         "parameters": [
           "identity",
@@ -2420,7 +3582,11 @@
         "kwargs": "kwargs",
         "reads": [
           [
-            "current_config",
+            "ctx",
+            "protocol_manager"
+          ],
+          [
+            "data",
             "mcpServers"
           ],
           [
@@ -2440,20 +3606,8 @@
             "identity"
           ],
           [
-            "market_data",
-            "skills"
-          ],
-          [
             "payload",
             "env_vars"
-          ],
-          [
-            "skill",
-            "env_requirements"
-          ],
-          [
-            "skill",
-            "permissions"
           ]
         ],
         "dynamic": [
@@ -2496,6 +3650,68 @@
         "kwargs": null,
         "reads": [],
         "dynamic": []
+      },
+      "_market_skill": {
+        "parameters": [
+          "skill_id"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "market_data",
+            "skills"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_mcp_config": {
+        "parameters": [],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_strings": {
+        "parameters": [
+          "value"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_install_problems": {
+        "parameters": [
+          "skill"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_install_window": {
+        "parameters": [
+          "skill_id",
+          "skill"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "skill",
+            "permissions"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_env_names": {
+        "parameters": [
+          "skill"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "skill",
+            "env_requirements"
+          ]
+        ],
+        "dynamic": []
       }
     },
     "ToukaProxy/src/tools/editor.py": {
@@ -2532,7 +3748,8 @@
           "emit_event",
           "call_id",
           "context",
-          "approved_by"
+          "approved_by",
+          "tool_preview"
         ],
         "kwargs": null,
         "reads": [],
@@ -2576,7 +3793,16 @@
           "context"
         ],
         "kwargs": null,
-        "reads": [],
+        "reads": [
+          [
+            "context",
+            "_ctx"
+          ],
+          [
+            "context",
+            "identity"
+          ]
+        ],
         "dynamic": []
       },
       "_undo_key": {
@@ -2740,6 +3966,26 @@
         "kwargs": null,
         "reads": [],
         "dynamic": []
+      },
+      "_projected": {
+        "parameters": [
+          "incognito",
+          "subagent"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "file_verb_schema": {
+        "parameters": [
+          "name",
+          "schema",
+          "incognito",
+          "subagent"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
       }
     },
     "ToukaProxy/src/tools/grok_imagine_server.py": {
@@ -2760,6 +4006,14 @@
       }
     },
     "ToukaProxy/src/tools/mission_tools.py": {
+      "MissionCall.hook_ctx": {
+        "parameters": [
+          "self"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
       "_agent_artifact_root": {
         "parameters": [
           "identity"
@@ -2785,51 +4039,32 @@
         ],
         "dynamic": []
       },
-      "mission_tools": {
+      "_task_inputs": {
         "parameters": [
-          "action"
+          "raw"
         ],
-        "kwargs": "kwargs",
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_render_board": {
+        "parameters": [
+          "mission"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_initialize": {
+        "parameters": [
+          "call",
+          "kwargs"
+        ],
+        "kwargs": null,
         "reads": [
-          [
-            "ctx",
-            "anthropic_client"
-          ],
-          [
-            "kwargs",
-            "_ctx"
-          ],
-          [
-            "kwargs",
-            "artifact_ref"
-          ],
-          [
-            "kwargs",
-            "artifact_refs"
-          ],
-          [
-            "kwargs",
-            "blocker_detail"
-          ],
-          [
-            "kwargs",
-            "callback_token"
-          ],
-          [
-            "kwargs",
-            "critic_model"
-          ],
           [
             "kwargs",
             "goal"
-          ],
-          [
-            "kwargs",
-            "identity"
-          ],
-          [
-            "kwargs",
-            "model"
           ],
           [
             "kwargs",
@@ -2837,36 +4072,49 @@
           ],
           [
             "kwargs",
-            "producer_claims"
-          ],
-          [
-            "kwargs",
-            "status"
-          ],
-          [
-            "kwargs",
-            "target_agent_id"
-          ],
-          [
-            "kwargs",
-            "task_id"
-          ],
-          [
-            "kwargs",
             "tasks"
-          ],
+          ]
+        ],
+        "dynamic": []
+      },
+      "_register_callbacks": {
+        "parameters": [
+          "call",
+          "mission",
+          "goal"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_await_dispatch_result": {
+        "parameters": [
+          "call",
+          "kwargs"
+        ],
+        "kwargs": null,
+        "reads": [
           [
             "kwargs",
-            "test_log"
+            "callback_token"
           ],
           [
             "kwargs",
             "timeout"
           ],
           [
-            "kwargs",
-            "verdict"
-          ],
+            "result",
+            "status"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_render_dispatch_result": {
+        "parameters": [
+          "result"
+        ],
+        "kwargs": null,
+        "reads": [
           [
             "result",
             "artifact_refs"
@@ -2878,6 +4126,10 @@
           [
             "result",
             "confidence"
+          ],
+          [
+            "result",
+            "full_output"
           ],
           [
             "result",
@@ -2897,57 +4149,304 @@
           ],
           [
             "result",
+            "system_notes"
+          ],
+          [
+            "result",
             "task_id"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_review_approver": {
+        "parameters": [
+          "call",
+          "kwargs"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "ctx",
+            "subagent_run"
+          ],
+          [
+            "kwargs",
+            "_call_id"
+          ],
+          [
+            "kwargs",
+            "_emit_event"
+          ],
+          [
+            "kwargs",
+            "_interactive"
+          ],
+          [
+            "kwargs",
+            "session_id"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_human_gate_reply": {
+        "parameters": [
+          "task_id",
+          "outcome"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_request_review": {
+        "parameters": [
+          "call",
+          "kwargs"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "kwargs",
+            "auth_level"
+          ],
+          [
+            "kwargs",
+            "critic_model"
+          ],
+          [
+            "kwargs",
+            "model"
+          ],
+          [
+            "kwargs",
+            "producer_claims"
+          ],
+          [
+            "kwargs",
+            "request_id"
+          ],
+          [
+            "kwargs",
+            "session_id"
+          ],
+          [
+            "kwargs",
+            "task_id"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_finalize": {
+        "parameters": [
+          "call",
+          "kwargs"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "kwargs",
+            "verdict"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_render_checklist": {
+        "parameters": [
+          "mission"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_update_status": {
+        "parameters": [
+          "call",
+          "kwargs"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "kwargs",
+            "artifact_ref"
+          ],
+          [
+            "kwargs",
+            "artifact_refs"
+          ],
+          [
+            "kwargs",
+            "blocker_detail"
+          ],
+          [
+            "kwargs",
+            "status"
+          ],
+          [
+            "kwargs",
+            "task_id"
+          ],
+          [
+            "kwargs",
+            "test_log"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_get_board": {
+        "parameters": [
+          "call",
+          "kwargs"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_missing": {
+        "parameters": [
+          "message"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_add_tasks": {
+        "parameters": [
+          "call",
+          "kwargs"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "kwargs",
+            "after_task_id"
+          ],
+          [
+            "kwargs",
+            "tasks"
+          ],
+          [
+            "t",
+            "id"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_edit_task": {
+        "parameters": [
+          "call",
+          "kwargs"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "kwargs",
+            "dependency_task_ids"
+          ],
+          [
+            "kwargs",
+            "description"
+          ],
+          [
+            "kwargs",
+            "task_id"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_remove_task": {
+        "parameters": [
+          "call",
+          "kwargs"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "kwargs",
+            "task_id"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_prepare_call": {
+        "parameters": [
+          "action",
+          "identity",
+          "kwargs"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "kwargs",
+            "_ctx"
+          ],
+          [
+            "kwargs",
+            "_emit_event"
+          ],
+          [
+            "kwargs",
+            "target_agent_id"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_error_result": {
+        "parameters": [
+          "exc"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_with_note": {
+        "parameters": [
+          "text",
+          "note"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_shows_on_screen": {
+        "parameters": [
+          "call"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_push_task_list": {
+        "parameters": [
+          "call",
+          "board"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_finish_action": {
+        "parameters": [
+          "call",
+          "outcome"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "mission_tools": {
+        "parameters": [
+          "action"
+        ],
+        "kwargs": "kwargs",
+        "reads": [
+          [
+            "kwargs",
+            "identity"
           ]
         ],
         "dynamic": []
       }
     },
-    "ToukaProxy/src/tools/plugin_loader.py": {
-      "get_type_name": {
-        "parameters": [
-          "annotation"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
-      "parse_docstring": {
-        "parameters": [
-          "docstring"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
-      "generate_schema_from_method": {
-        "parameters": [
-          "m_name",
-          "method"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
-      "load_plugins": {
-        "parameters": [
-          "plugin_dir"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      }
-    },
     "ToukaProxy/src/tools/project_tools.py": {
-      "_root_refused": {
-        "parameters": [
-          "project_id",
-          "reason"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
       "project_tools": {
         "parameters": [
           "action",
@@ -2997,7 +4496,8 @@
       "_subagent_user_prompt": {
         "parameters": [
           "goal",
-          "scope"
+          "scope",
+          "situation"
         ],
         "kwargs": null,
         "reads": [],
@@ -3024,6 +4524,14 @@
         "reads": [
           [
             "base_ctx",
+            "identity"
+          ],
+          [
+            "base_ctx",
+            "session_id"
+          ],
+          [
+            "base_ctx",
             "user_intent"
           ]
         ],
@@ -3035,7 +4543,8 @@
           "sub_identity",
           "base_ctx",
           "model",
-          "scope"
+          "scope",
+          "parent_label"
         ],
         "kwargs": null,
         "reads": [
@@ -3056,7 +4565,9 @@
       },
       "_drain_text": {
         "parameters": [
-          "stream"
+          "stream",
+          "parts",
+          "notices"
         ],
         "kwargs": null,
         "reads": [
@@ -3067,6 +4578,10 @@
           [
             "data",
             "delta"
+          ],
+          [
+            "data",
+            "kind"
           ],
           [
             "data",
@@ -3082,10 +4597,19 @@
           "parent_request_id",
           "base_ctx",
           "model",
-          "read_only"
+          "read_only",
+          "label",
+          "notices",
+          "parent_stream_id",
+          "call_id",
+          "steps"
         ],
         "kwargs": null,
         "reads": [
+          [
+            "base_ctx",
+            "incognito"
+          ],
           [
             "base_ctx",
             "session_id"
@@ -3096,7 +4620,8 @@
       "_result_from_text": {
         "parameters": [
           "text",
-          "label"
+          "label",
+          "notices"
         ],
         "kwargs": null,
         "reads": [],
@@ -3120,7 +4645,9 @@
           "base_ctx",
           "model",
           "task_id",
-          "read_only"
+          "read_only",
+          "parent_stream_id",
+          "call_id"
         ],
         "kwargs": null,
         "reads": [],
@@ -3143,7 +4670,9 @@
           "parent_request_id",
           "base_ctx",
           "model",
-          "concurrency"
+          "concurrency",
+          "parent_stream_id",
+          "call_id"
         ],
         "kwargs": null,
         "reads": [
@@ -3178,7 +4707,12 @@
           "read_only"
         ],
         "kwargs": "_kwargs",
-        "reads": [],
+        "reads": [
+          [
+            "_kwargs",
+            "_call_id"
+          ]
+        ],
         "dynamic": []
       },
       "dispatch_subagent_group": {
@@ -3192,18 +4726,10 @@
         "kwargs": "_kwargs",
         "reads": [
           [
-            "r",
-            "status"
+            "_kwargs",
+            "_call_id"
           ]
         ],
-        "dynamic": []
-      },
-      "SubagentStoppedError.__init__": {
-        "parameters": [
-          "self"
-        ],
-        "kwargs": null,
-        "reads": [],
         "dynamic": []
       },
       "_run_assembled": {
@@ -3213,13 +4739,28 @@
           "sub_request_id",
           "base_ctx",
           "goal",
-          "scope"
+          "scope",
+          "parts",
+          "notices",
+          "steps"
         ],
         "kwargs": null,
         "reads": [
           [
             "base_ctx",
             "enable_autonomy"
+          ],
+          [
+            "ctx",
+            "final_stop_reason"
+          ],
+          [
+            "ctx",
+            "model_error_type"
+          ],
+          [
+            "ctx",
+            "model_failed"
           ]
         ],
         "dynamic": []
@@ -3230,6 +4771,426 @@
         ],
         "kwargs": null,
         "reads": [],
+        "dynamic": []
+      },
+      "_dispatch_situation": {
+        "parameters": [
+          "base_ctx",
+          "parent_label"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "base_ctx",
+            "enable_autonomy"
+          ],
+          [
+            "base_ctx",
+            "heartbeat_run"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_can_await_later": {
+        "parameters": [
+          "ctx"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "ctx",
+            "advertised_tools"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_dispatch_and_wait": {
+        "parameters": [
+          "goal",
+          "identity",
+          "request_id",
+          "base_ctx",
+          "model",
+          "task_id",
+          "read_only",
+          "parent_stream_id",
+          "why",
+          "call_id"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "SubagentTimeoutError.__init__": {
+        "parameters": [
+          "self",
+          "partial"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "SubagentModelError.__init__": {
+        "parameters": [
+          "self",
+          "error_type",
+          "partial"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "SubagentCutOffError.__init__": {
+        "parameters": [
+          "self",
+          "partial"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_subagent_request": {
+        "parameters": [
+          "model",
+          "content"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_limit_minutes": {
+        "parameters": [],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_keep_tail": {
+        "parameters": [
+          "text"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_outcome": {
+        "parameters": [
+          "payload"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "payload",
+            "report_status"
+          ],
+          [
+            "payload",
+            "status"
+          ]
+        ],
+        "dynamic": []
+      },
+      "SubagentCancelledError.__init__": {
+        "parameters": [
+          "self",
+          "partial"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_assemble_and_run": {
+        "parameters": [
+          "goal",
+          "sub_identity",
+          "sub_request_id",
+          "base_ctx",
+          "model",
+          "scope",
+          "parent_label",
+          "parts",
+          "notices",
+          "steps"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_unless_parent_stops": {
+        "parameters": [
+          "work",
+          "base_ctx",
+          "turn"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_cancel_when_parent_stops": {
+        "parameters": [
+          "base_ctx",
+          "task",
+          "stopped",
+          "turn"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "base_ctx",
+            "session_id"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_log_failure": {
+        "parameters": [
+          "exc",
+          "what"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_deliver": {
+        "parameters": [
+          "token",
+          "parent_identity",
+          "payload"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_notice_notes": {
+        "parameters": [
+          "notices"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "notice",
+            "kind"
+          ],
+          [
+            "notice",
+            "params"
+          ],
+          [
+            "params",
+            "detail"
+          ],
+          [
+            "params",
+            "tools"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_TurnCommands.turn_over": {
+        "parameters": [
+          "self"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_TurnCommands.collect": {
+        "parameters": [
+          "self"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_subagent_scope": {
+        "parameters": [
+          "base_ctx",
+          "identity",
+          "read_only",
+          "parent_stream_id"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "base_ctx",
+            "session_id"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_turn_commands": {
+        "parameters": [
+          "sub_identity",
+          "base_ctx",
+          "scope"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "base_ctx",
+            "session_id"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_wait_reason": {
+        "parameters": [
+          "ctx",
+          "identity",
+          "read_only",
+          "stream_id"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_note_origin": {
+        "parameters": [
+          "sub_identity",
+          "parent",
+          "label",
+          "goal",
+          "incognito"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_label_of": {
+        "parameters": [
+          "task_id",
+          "fallback"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_settle": {
+        "parameters": [
+          "work",
+          "label",
+          "parent_identity",
+          "base_ctx",
+          "call_id",
+          "log"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "base_ctx",
+            "incognito"
+          ],
+          [
+            "base_ctx",
+            "session_id"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_partial_of": {
+        "parameters": [
+          "exc"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_list_for_next_turn": {
+        "parameters": [
+          "payload",
+          "parent_identity",
+          "base_ctx",
+          "token"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "base_ctx",
+            "incognito"
+          ],
+          [
+            "base_ctx",
+            "session_id"
+          ],
+          [
+            "payload",
+            "full_output"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_listed_outputs": {
+        "parameters": [
+          "results"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "result",
+            "full_output"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_requester": {
+        "parameters": [
+          "base_ctx"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "base_ctx",
+            "ui_requester"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_recorded": {
+        "parameters": [
+          "stream",
+          "steps"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_failure_reason": {
+        "parameters": [
+          "exc"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_partial_text": {
+        "parameters": [
+          "exc"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_reason_and_partial": {
+        "parameters": [
+          "reason",
+          "partial"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_put_away": {
+        "parameters": [
+          "done",
+          "parent_identity",
+          "base_ctx"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "base_ctx",
+            "incognito"
+          ]
+        ],
         "dynamic": []
       }
     },
@@ -3306,7 +5267,8 @@
       },
       "stop_agent_commands": {
         "parameters": [
-          "identity"
+          "identity",
+          "error"
         ],
         "kwargs": null,
         "reads": [
@@ -3414,6 +5376,16 @@
         ],
         "dynamic": []
       },
+      "_end_if_called_off": {
+        "parameters": [
+          "proc",
+          "identity",
+          "marks"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
       "_execute_core": {
         "parameters": [
           "command",
@@ -3424,7 +5396,9 @@
           "call_id",
           "timeout",
           "record",
-          "scope"
+          "scope",
+          "parts",
+          "marks"
         ],
         "kwargs": null,
         "reads": [],
@@ -3451,10 +5425,16 @@
           "identity",
           "drive",
           "session_id",
-          "scope"
+          "scope",
+          "marks"
         ],
         "kwargs": null,
-        "reads": [],
+        "reads": [
+          [
+            "record",
+            "_save_target"
+          ]
+        ],
         "dynamic": []
       },
       "_run_background": {
@@ -3466,10 +5446,15 @@
           "drive",
           "session_id",
           "dangerous",
-          "scope"
+          "scope",
+          "marks"
         ],
         "kwargs": null,
         "reads": [
+          [
+            "record",
+            "output"
+          ],
           [
             "record",
             "status"
@@ -3482,10 +5467,15 @@
           "command",
           "identity",
           "env",
-          "background"
+          "background",
+          "save_output"
         ],
         "kwargs": "kwargs",
         "reads": [
+          [
+            "ctx",
+            "subagent_run"
+          ],
           [
             "kwargs",
             "_approved_by"
@@ -3555,6 +5545,10 @@
           ],
           [
             "record",
+            "_save"
+          ],
+          [
+            "record",
             "_task"
           ],
           [
@@ -3600,10 +5594,142 @@
         "kwargs": null,
         "reads": [],
         "dynamic": []
+      },
+      "_turn_ended": {
+        "parameters": [
+          "command"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_command_drive": {
+        "parameters": [
+          "identity",
+          "ctx"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "ctx",
+            "subagent_run"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_foreground_result": {
+        "parameters": [
+          "command",
+          "ctx",
+          "exit_code",
+          "output",
+          "duration_ms",
+          "dangerous"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_save_plan": {
+        "parameters": [
+          "target",
+          "exec_id",
+          "command"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_settled": {
+        "parameters": [
+          "note"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_save_once": {
+        "parameters": [
+          "holder",
+          "output",
+          "exit_code",
+          "stopped",
+          "attach"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "holder",
+            "_save"
+          ],
+          [
+            "holder",
+            "_saving"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_with_note": {
+        "parameters": [
+          "result",
+          "note"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_attach_note": {
+        "parameters": [
+          "record",
+          "note"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "record",
+            "_note_attached"
+          ],
+          [
+            "record",
+            "result"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_requested_save_target": {
+        "parameters": [
+          "save_output",
+          "identity",
+          "ctx"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_wait_for_save": {
+        "parameters": [
+          "record"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "record",
+            "_saving"
+          ]
+        ],
+        "dynamic": []
       }
     },
     "ToukaProxy/src/tools/vault_tools.py": {
       "incognito_scope_error": {
+        "parameters": [
+          "scope"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "subagent_scope_error": {
         "parameters": [
           "scope"
         ],
@@ -3641,6 +5767,548 @@
         ],
         "kwargs": null,
         "reads": [],
+        "dynamic": []
+      }
+    },
+    "ToukaProxy/src/tools/builtin/dev_channel_tool.py": {
+      "_soul_for": {
+        "parameters": [
+          "ctx",
+          "request_model",
+          "request_incognito"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_safe_soul_for": {
+        "parameters": [
+          "ctx",
+          "request_model",
+          "request_incognito"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_error": {
+        "parameters": [
+          "error_class",
+          "message",
+          "suggestion"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_format": {
+        "parameters": [
+          "announcements",
+          "empty"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_report": {
+        "parameters": [
+          "ctx",
+          "soul",
+          "kwargs"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "ctx",
+            "subagent_run"
+          ],
+          [
+            "kwargs",
+            "doing"
+          ],
+          [
+            "kwargs",
+            "expected"
+          ],
+          [
+            "kwargs",
+            "tool_name"
+          ]
+        ],
+        "dynamic": []
+      },
+      "dev_channel": {
+        "parameters": [
+          "action"
+        ],
+        "kwargs": "kwargs",
+        "reads": [
+          [
+            "ctx",
+            "subagent_run"
+          ],
+          [
+            "kwargs",
+            "_ctx"
+          ],
+          [
+            "kwargs",
+            "model"
+          ]
+        ],
+        "dynamic": []
+      },
+      "dev_channel_offered": {
+        "parameters": [
+          "ctx",
+          "request"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      }
+    },
+    "ToukaProxy/src/tools/builtin/offered_schemas.py": {
+      "_dev_channel_unavailable": {
+        "parameters": [
+          "ctx",
+          "request"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_task_list_in_incognito": {
+        "parameters": [
+          "ctx",
+          "request"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "ctx",
+            "incognito"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_nobody_to_cite_for": {
+        "parameters": [
+          "ctx",
+          "request"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "ctx",
+            "auth_level"
+          ],
+          [
+            "ctx",
+            "project_authorized"
+          ]
+        ],
+        "dynamic": []
+      },
+      "offered_builtin_schemas": {
+        "parameters": [
+          "ctx",
+          "request"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      }
+    },
+    "ToukaProxy/src/tools/builtin/git_write_tool.py": {
+      "_agent_busy": {
+        "parameters": [],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "ExecutorGit.__call__": {
+        "parameters": [
+          "self",
+          "argv"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_spawn": {
+        "parameters": [
+          "plan",
+          "identity"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_drain": {
+        "parameters": [
+          "proc"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_approved": {
+        "parameters": [
+          "kwargs",
+          "identity",
+          "action",
+          "public"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "kwargs",
+            "_approved_by"
+          ],
+          [
+            "kwargs",
+            "_hitl_preapproved"
+          ],
+          [
+            "kwargs",
+            "auth_level"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_caller": {
+        "parameters": [
+          "kwargs",
+          "action",
+          "public"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "ctx",
+            "subagent_run"
+          ],
+          [
+            "kwargs",
+            "_ctx"
+          ],
+          [
+            "kwargs",
+            "identity"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_project_root": {
+        "parameters": [
+          "kwargs",
+          "identity"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "kwargs",
+            "_ctx"
+          ],
+          [
+            "kwargs",
+            "session_id"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_runner": {
+        "parameters": [
+          "kwargs",
+          "identity",
+          "public"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "kwargs",
+            "_call_id"
+          ],
+          [
+            "kwargs",
+            "_ctx"
+          ],
+          [
+            "kwargs",
+            "session_id"
+          ]
+        ],
+        "dynamic": []
+      },
+      "git_write": {
+        "parameters": [
+          "action"
+        ],
+        "kwargs": "kwargs",
+        "reads": [
+          [
+            "kwargs",
+            "branch"
+          ],
+          [
+            "kwargs",
+            "message"
+          ],
+          [
+            "kwargs",
+            "paths"
+          ]
+        ],
+        "dynamic": []
+      }
+    },
+    "ToukaProxy/src/tools/builtin/git_tool.py": {
+      "_name": {
+        "parameters": [
+          "text"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_text": {
+        "parameters": [
+          "text"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_when": {
+        "parameters": [
+          "epoch"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_commit_line": {
+        "parameters": [
+          "commit"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_fill": {
+        "parameters": [
+          "lines",
+          "more"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_checked": {
+        "parameters": [
+          "state",
+          "reason"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_status": {
+        "parameters": [
+          "root",
+          "_args"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "counts",
+            "conflicts"
+          ],
+          [
+            "counts",
+            "staged"
+          ],
+          [
+            "counts",
+            "unstaged"
+          ],
+          [
+            "counts",
+            "untracked"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_changed_files": {
+        "parameters": [
+          "root",
+          "staged"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_diff_line": {
+        "parameters": [
+          "line",
+          "crlf"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_diff": {
+        "parameters": [
+          "root",
+          "args"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "args",
+            "max_lines"
+          ],
+          [
+            "args",
+            "path"
+          ],
+          [
+            "args",
+            "staged"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_log": {
+        "parameters": [
+          "root",
+          "args"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "args",
+            "limit"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_branches": {
+        "parameters": [
+          "root",
+          "_args"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_state_error": {
+        "parameters": [
+          "exc"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_project_root": {
+        "parameters": [
+          "kwargs",
+          "identity"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "kwargs",
+            "_ctx"
+          ],
+          [
+            "kwargs",
+            "session_id"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_soul_of": {
+        "parameters": [
+          "identity",
+          "ctx"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "ctx",
+            "subagent_run"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_shown": {
+        "parameters": [
+          "text"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "git": {
+        "parameters": [
+          "action"
+        ],
+        "kwargs": "kwargs",
+        "reads": [
+          [
+            "kwargs",
+            "_ctx"
+          ],
+          [
+            "kwargs",
+            "identity"
+          ]
+        ],
+        "dynamic": []
+      }
+    },
+    "ToukaProxy/src/tools/builtin/cite_tool.py": {
+      "cite_owner_message": {
+        "parameters": [
+          "quote"
+        ],
+        "kwargs": "kwargs",
+        "reads": [
+          [
+            "kwargs",
+            "_ctx"
+          ],
+          [
+            "kwargs",
+            "session_id"
+          ]
+        ],
+        "dynamic": []
+      }
+    },
+    "ToukaProxy/src/tools/builtin/subagent_output.py": {
+      "_part": {
+        "parameters": [
+          "text"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "read_subagent_output": {
+        "parameters": [
+          "output_id",
+          "offset"
+        ],
+        "kwargs": "kwargs",
+        "reads": [
+          [
+            "kwargs",
+            "identity"
+          ]
+        ],
         "dynamic": []
       }
     }

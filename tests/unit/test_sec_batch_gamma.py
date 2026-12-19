@@ -190,7 +190,7 @@ def test_refresh_token_reuse_revokes_all(tmp_path):
 
     # Session must be revoked
     user = svc.get_user_by_email("revoke@test.com")
-    assert user.refresh_token_exp is None or user.refresh_token_exp == 0, (
+    assert user.latest_refresh_exp() is None or user.latest_refresh_exp() == 0, (
         "Session must be revoked after token reuse"
     )
 
@@ -273,7 +273,7 @@ def test_deleted_user_cannot_refresh_token(tmp_path):
     auth_svc.create_user("delete_me@test.com", "Password123!")
     auth_svc.authenticate_user("delete_me@test.com", "Password123!")
     user = auth_svc.get_user_by_email("delete_me@test.com")
-    assert user.refresh_token_exp is not None
+    assert user.latest_refresh_exp() is not None
 
     user_svc.delete_user(user.id)
 

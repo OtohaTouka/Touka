@@ -5,7 +5,9 @@
 - 決策者：維護者
 - 影響範圍：ToukaProxy（新 `models/advertised_tools.py`；`models/context.py`、`middleware/layers/tool.py`、`services/tool_executor.py`、`handlers/react_core.py`、`routers/debug.py`、`tools/builtin/__init__.py`、`tools/subagent_tools.py`）；tests（新 `tests/unit/test_advertised_tool_list_security.py`；`tests/integration/test_tool_loop_budget.py` 2 個測試的授權設定；`tests/tool_eval/live_episode.py` +2 行）；SECURITY.md 一列
 - 相關：本 ADR 修訂 ADR-0119 Tier 3 第 6 點「雙軌遷移」與「後果」的「舊名呼叫經 shim 完全相容」（改為有條件相容，見決策 5）；補註 ADR-0195（軸 B 不變，這一輪的清單另外也是執行條件）。ADR-0228（原生角色權限）、ADR-0229（批准分類順序）、ADR-0246（三種模式、底線、審查員）、ADR-0206（使用者各自授權的 MCP）、禁令 59（結構化工具錯誤），決策都不變
+- 2026-11-19 補記決定 7：群聊回合外層不組伺服器端工具，成員沿用的清單是空的（by [ADR-0323](0323-group-heartbeat-home-tool-results.md) PR 1）
 - 2026-10-24 由 [ADR-0281](0281-tool-list-follow-ups.md) 修訂（T1、T2）：行為改變第 4 點的 (a) 改成人在場、和靈魂的前景對話時可以用使用者各自授權的 MCP；(b) 還沒連上的共用 MCP 改成在說明區塊列出名字（仍不列成工具）；(c) 由 T2 修訂：靈魂工具清單存的 `伺服器/工具` 與舊長名都會列出，舊短名與外掛照舊不列
+- 2026-12-19 由 [ADR-0362](0362-plugins-removed.md) 修訂：外掛整組拿掉，行為改變第 5 點不再適用
 
 ## 背景
 
@@ -40,7 +42,7 @@
    三種都不呼叫審查員、不跳審批卡、不執行；串流送一則 `tool_result`（`status` 為錯誤、帶 `error_class`；工具事件不帶模型給的參數）並結束這次呼叫。`record_tool_usage` 留在最前面，被擋的呼叫仍算「試過」，不會被當成幻覺（禁令 59(c)）。誤判只會落在錯誤類別，不會放行沒列出的工具。
 5. **舊名工具**：`tools/builtin/__init__.py` 的 `LEGACY_ADVERTISED_SUCCESSORS`（`MappingProxyType`）：`bash`→`execute_command`；`vault_tools`、`project_tools`→ 7 個檔案動詞（read、list、find、grep、write、edit、delete）；`update_my_soul`→`edit_soul`、`read`、`list`；`sns_control`→`send_message`；`propose_new_capability`→`evolution_define`；`write_mcp_implementation`、`verify_mcp_locally`、`request_mcp_creation`→`evolution_implement_and_verify`。後繼工具**全部**列出才放行，不看模型給的 action。鍵必須等於 Guard #45 基準（`scripts/native_tool_contract_baseline.json`）的 `legacy_tools`，測試釘住。舊名各自的角色權限照舊。
 6. **MCP**：核對（伺服器, 裸工具名）這一對。廣告名是 `server__tool`、執行時從第一個 `__` 切開，伺服器名含 `__` 時兩對會撞名；清單從去重後的注入結果算，只放行模型實際看到的那一對。
-7. **各入口**：四個 handler、前景 UI／IDE、SNS、群聊（`model_copy` 沿用清單）、心跳 awaken／retrigger、子代理與子代理群組、計分卡都經 `run_react_loop`，自動涵蓋；換備援模型共用同一個 ctx，清單保留。`tests/tool_eval/live_episode.py`（人工 live 工具評估）自己組 ctx 再呼叫 `run_react_loop`，不寫清單就會全部回 `advertised_tools_unavailable`，所以加 2 行寫入；它是結構測試 C3 白名單裡唯一的測試檔，其餘 `tests/` 不在掃描範圍。
+7. **各入口**〔2026-11-19 [ADR-0323](0323-group-heartbeat-home-tool-results.md) 補記：群聊回合外層不組伺服器端工具，清單寫成空的，成員沿用的就是空清單；成員身分本來就沒有權限角色〕：四個 handler、前景 UI／IDE、SNS、群聊（`model_copy` 沿用清單）、心跳 awaken／retrigger、子代理與子代理群組、計分卡都經 `run_react_loop`，自動涵蓋；換備援模型共用同一個 ctx，清單保留。`tests/tool_eval/live_episode.py`（人工 live 工具評估）自己組 ctx 再呼叫 `run_react_loop`，不寫清單就會全部回 `advertised_tools_unavailable`，所以加 2 行寫入；它是結構測試 C3 白名單裡唯一的測試檔，其餘 `tests/` 不在掃描範圍。
 8. **子代理**：常數 `_SUBAGENT_STRIPPED_TOOLS = {dispatch_subagent, dispatch_subagent_group}`，請求與清單同步拿掉；就算角色權限允許，子代理也不能再派子代理或子代理群組。
 
 ## 執行器開關預設關，靠結構測試＋執行期檢查守住
@@ -56,7 +58,7 @@
 | (c) 預設開 | 同 (b)（補 `False` 或補清單） | 執行期就是開的＋仍要 C2 |
 
 - **結構測試 C2**（範圍見下方「掃描範圍」，只讀原始碼、不匯入）：所有建立點收成（檔案, 外層函式, 字面值）的清單，**不去重**，排序後必須**整個等於** `[(debug.py, debug_execute_tool, False), (react_core.py, run_react_loop, True)]`；新增、移除、改值、沒帶參數（`MISSING`）、傳變數（`NON_LITERAL`），或同一個允許點重複建立（字面值相同也算），都轉紅，失敗訊息印出每個建立點。識別字 `ToolExecutor` 只能出現在三個檔；改名 import、`partial`、子類別、當參數傳遞、整串等於 `"ToolExecutor"`／`"src.services.tool_executor"` 的字串都轉紅；tool_executor.py 以外對開關的任何寫入、出現 `_enforce_advertised`、整串等於開關名的字串也轉紅。**匯入棘輪**：`tool_executor` 模組只有 react_core.py、debug.py 能匯入，而且各只能是那一行 `from src.services.tool_executor import ToolExecutor`；其他正式檔用絕對、相對、`import … as`、`from … import` 任何名稱，或 `importlib.import_module`／`__import__` 加字面字串匯入這個模組，都轉紅；tool_executor.py 以外出現屬性 `.tool_executor` 或整串字串 `"tool_executor"`（經上層套件取得模組）也轉紅。附掃描器自我測試（每種繞法一個合成片段要轉紅，docstring、路徑字串、名為 `tool_executor` 的區域變數這些反例要保持綠）。
-- **結構測試 C3**：識別字或整串字串 `advertised_tools` 只能出現在 5 個白名單檔，各自恰好一處指定用法（context.py 欄位宣告、tool.py 寫入、subagent_tools.py 寫入、tool_executor.py 讀取、live_episode.py 寫入）。
+- **結構測試 C3**：識別字或整串字串 `advertised_tools` 只能出現在 5 個白名單檔，各自恰好一處指定用法（context.py 欄位宣告、tool.py 寫入、subagent_tools.py 寫入、tool_executor.py 讀取、live_episode.py 寫入）。〔2026-11-16 ADR-0316 PR 2 補記：subagent_tools.py 另准一處 `.get` 讀取，只用來決定 `dispatch_subagent` 要不要等結果；屬性讀取與其他檔仍照舊擋。〕
 - **執行期檢查**：`run_react_loop` 建好執行器、送出上游之前，`if not tool_executor.enforce_advertised:` 就記 `logger.error` 並 `raise ToukaException(ErrorCode.SYSTEM_ERROR)`（不用 `assert`，不帶字串，禁令 10）。用真假值判斷、不寫 `is not True`：16 個既有測試檔把執行器換成 MagicMock，屬性是真值，要照常跑。
 - **為什麼不選 (c) 預設開**：要改 31 個測試檔共 64 處建構（h2 基準的 29 檔 60 處，加上 iso-c2 的 2 檔 4 處），會和 iso-c2 及其他同時進行的改動的測試衝突；正式程式的行為沒有任何差別。
 - **為什麼不選 (b) 必須傳參數**：同樣要改 64 處；忘了傳參數會在建立時直接 TypeError 當掉，不是安全地擋下；而且仍然要 C2 才能確認 react_core 傳的是字面 `True`。

@@ -146,3 +146,18 @@ def token_usage_event(
     if estimated:
         ev["estimated"] = True
     return ev
+
+
+def review_usage_event(total_tokens: int, cost_usd: float) -> dict[str, object]:
+    """這一回合 Auto 審查員到目前為止的用量與估算成本（ADR-0342 PR C）。
+
+    畫面顯示在本回合花費旁邊；不加進 ``token_usage``（那份要和稽核紀錄一致）。每次送累計值。
+
+    Args:
+        total_tokens (int): 審查員這一回合的 token 總數（四欄相加，和 token_usage 同算法）。
+        cost_usd (float): 審查員這一回合的估算成本（USD）。
+
+    Returns:
+        dict[str, object]: review_usage 進度事件。
+    """
+    return _progress("review_usage", total=total_tokens, cost=cost_usd)

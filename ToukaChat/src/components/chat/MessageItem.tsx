@@ -6,18 +6,36 @@ import Image from 'next/image';
 import { cn } from "@/lib/utils";
 import { Button } from '@/components/ui/button';
 import {
-  Copy, Play, Check, ChevronLeft, ChevronRight, Edit, Delete, RefreshCcw, Loader2, ThumbsUp, ThumbsDown, FileText
+  Copy, ChevronLeft, ChevronRight, Edit, Delete, RefreshCcw, ThumbsUp, ThumbsDown, FileText
 } from 'lucide-react';
 import { formatBytes } from '@/lib/chat/uploadClassify';
 import { ToolStepTracker } from "./ToolStepTracker";
+import { ReplyTimeline } from "./ReplyTimeline";
 import { InterjectionMarker } from "./InterjectionMarker";
 import { AgentActivityStrip } from "./AgentActivityStrip";
+import { RunningSubagentsBar } from "./RunningSubagentsBar";
 import { GenerationFailedNotice } from "./GenerationFailedNotice";
+import { DeliveryFailedNotice } from "./DeliveryFailedNotice";
+import { TurnNoticeList } from "./TurnNoticeList";
+import { TurnChangesCard } from "./TurnChangesCard";
+import { EmotionMarker } from "./EmotionMarker";
+import { CodeBlock } from "./CodeBlock";
 import { GENERATION_FAILURE_KIND } from '@/hooks/useProgress';
 import { ThinkingFold } from "./ThinkingFold";
 import { MessageNode, TreeHistory } from '@/lib/tree_history';
+import { hasTimeline } from '@/lib/chat/replyTimeline';
+import { splitNotices } from '@/lib/chat/turnNotices';
+import { GROUP_CHAT_ID } from '@/lib/chat/messageNavigation';
 import { useTheme } from "@/lib/ThemeContext";
 import { SafeMarkdown } from "@/components/markdown/SafeMarkdown";
+import { MARKDOWN_BLOCK_COMPONENTS } from "@/components/markdown/markdownBlockComponents";
+
+// 回覆文字框：區塊之間固定間距；段落自己保留換行（UX 規則，見 MARKDOWN_BLOCK_COMPONENTS）；
+// 英文單字不拆成兩行，只有一個字長到放不下時才斷（如很長的網址）
+const REPLY_TEXT_CLASS = "prose dark:prose-invert max-w-none wrap-anywhere leading-relaxed space-y-3";
+
+/** react-markdown 傳的 hast 節點裡只用得到區塊的起點（記住展開狀態用）。 */
+type CodeNode = { position?: { start?: { offset?: number } } };
 
 interface MessageItemProps {
   msg: MessageNode;
@@ -29,7 +47,9 @@ interface MessageItemProps {
   editValue: string;
   setEditValue: (val: string) => void;
   handleCopy: (text: string) => void;
-  handleEditMessage: (id: string, text: string) => void;
+  handleEditMessage: (id: string, text: string, openedWith: string) => void;
+  /** 打開編輯框時看到的原文（ADR-0357）；放在清單上，捲出畫面再回來也還在。 */
+  openedWith: React.RefObject<string>;
   handleDeleteMessage: (id: string) => void;
   handleRegenerate: (id: string) => void;
   handleSwitchMessage: (id: string) => void;
@@ -42,14 +62,21 @@ interface MessageItemProps {
   onRequestDislike?: (id: string) => void;
   /** 舊家（ADR-0306）：只能看。改內容、切分支都不會存進去，畫面會和存檔不一致。 */
   readOnly?: boolean;
+  /** 群聊（chat-readability A2）：回覆是幾位成員的段落，照舊分泡泡、工具放最後，不照位置穿插。 */
+  groupChat?: boolean;
+  /** 最新一則回覆（chat-readability A2 PR B）：上方顯示這段對話還在跑的子代理。 */
+  showRunningSubagents?: boolean;
+  /** 正在串流的那則回覆（ADR-0348）：還沒寫完，不顯示情緒小標記。 */
+  streamingReply?: boolean;
 }
 
 export const MessageItem = React.memo(({
   msg, history, isSending, isIDE,
   editingMessageId, setEditingMessageId, editValue, setEditValue,
-  handleCopy, handleEditMessage, handleDeleteMessage,
+  handleCopy, handleEditMessage, openedWith, handleDeleteMessage,
   handleRegenerate, handleSwitchMessage, handleApplyCode,
-  feedback, onFeedback, onRequestDislike, readOnly = false
+  feedback, onFeedback, onRequestDislike, readOnly = false, groupChat = false, showRunningSubagents = false,
+  streamingReply = false
 }: MessageItemProps) => {
   const { t } = useTranslation();
   // 外觀打磨包：密度（聊天間距）與泡泡樣式（圓角/方角）。IDE 模式維持自身緊湊樣式不受密度影響。
@@ -71,42 +98,51 @@ export const MessageItem = React.memo(({
     return mapping[lower] || lower;
   }, []);
 
+  // 依賴不放 t：換語言時區塊不重新掛載（CodeBlock 自己翻譯）
   const markdownComponents = React.useMemo(() => ({
+    ...MARKDOWN_BLOCK_COMPONENTS,
     pre({ children }: { children?: React.ReactNode }) { return <>{children}</>; },
-    code({ className, children, ...props }: React.ComponentPropsWithoutRef<'code'>) {
-      const match = /language-(\w+)/.exec(className || '');
+    // react-markdown 會傳 `node`（hast 節點），不能跟著 props 展開到 <code> 上
+    code({ className, children, node, ...props }: React.ComponentPropsWithoutRef<'code'> & { node?: CodeNode }) {
       const isBlock = Boolean(className) || String(children).includes('\n');
-      const codeContent = String(children).replace(/\n$/, '');
-      
       if (!isBlock) {
         return <code className={cn("bg-muted px-1 rounded text-primary font-bold", className)} {...props}>{children}</code>;
       }
-
+      const offset = node?.position?.start?.offset;
       return (
-        <div className="group/code relative my-4 rounded-xl overflow-hidden border border-border bg-muted/20 dark:bg-bubble-bg shadow-sm">
-          <div className="flex items-center justify-between px-4 py-1.5 bg-muted border-b border-border">
-            <span className="text-xs font-black uppercase tracking-widest text-muted-foreground">{match ? match[1] : 'code'}</span>
-            <div className="flex items-center gap-2">
-              {/* WCAG 2.5.8（A4）：點擊區 ≥24px（p-1.5×2 + icon12 = 24） */}
-              <button
-                onClick={() => handleCopy(codeContent)}
-                className="p-1.5 hover:text-primary transition-colors text-muted-foreground"
-                title={t('chat.message_item.copy_code')}
-              >
-                <Copy size={12} />
-              </button>
-              <ApplyButton code={codeContent} language={match?.[1]} onApply={handleApplyCode} />
-            </div>
-          </div>
-          <pre className="p-4 overflow-x-auto custom-scrollbar !bg-transparent !m-0 font-mono text-sm font-bold leading-relaxed">
-            <code className={cn(className, "!bg-transparent")} {...props}>
-              {children}
-            </code>
-          </pre>
-        </div>
+        <CodeBlock
+          code={String(children).replace(/\n$/, '')}
+          language={/language-(\w+)/.exec(className || '')?.[1]}
+          className={className}
+          foldKey={offset === undefined ? undefined : `${msg.id}:${offset}`}
+          onCopy={handleCopy}
+          onApply={handleApplyCode}
+        >
+          {children}
+        </CodeBlock>
       );
     }
-  }), [handleCopy, handleApplyCode, t]);
+  }), [handleCopy, handleApplyCode, msg.id]);
+  const renderReplyText = React.useCallback((text: string) => (
+    <div className={REPLY_TEXT_CLASS} style={{ fontSize: 'inherit' }}>
+      <SafeMarkdown components={markdownComponents}>
+        {text}
+      </SafeMarkdown>
+    </div>
+  ), [markdownComponents]);
+  // chat-readability A2：有位置的工具步驟才照順序穿插（群聊、舊資料照舊版面）。群聊看這段對話的模型，
+  // 也看這則回覆自己的發言者（換成單一靈魂之後，之前群聊寫的回覆照樣不穿插）
+  const writtenByGroup = (msg.name ?? '').toLowerCase() === GROUP_CHAT_ID.toLowerCase();
+  const timeline = msg.role === 'assistant' && !groupChat && !writtenByGroup && hasTimeline(msg.steps);
+  // 對到工具列的灰字掛在那一列（被擋下的原因看得到），不在下面重複列；新舊版面、群聊都一樣
+  const stepIds = React.useMemo(
+    () => (msg.role === 'assistant' && msg.steps?.length ? new Set(msg.steps.map(step => step.id)) : undefined),
+    [msg.role, msg.steps],
+  );
+  const stepNotes = React.useMemo(
+    () => (stepIds ? splitNotices(msg.notices ?? [], stepIds).byStep : undefined),
+    [stepIds, msg.notices],
+  );
   const siblings = parent 
     ? parent.childrenIds 
     : Object.keys(history.messages).filter(id => !history.messages[id].parentId && history.messages[id].role === 'user');
@@ -170,19 +206,26 @@ export const MessageItem = React.memo(({
               />
               <div className="flex justify-end gap-3">
                 <Button variant="ghost" size="sm" onClick={() => setEditingMessageId(null)} className="font-bold">{t('chat.message_item.cancel')}</Button>
-                <Button size="sm" onClick={() => handleEditMessage(msg.id, editValue)} className="bg-card text-primary hover:bg-accent font-bold px-6">
+                <Button size="sm" disabled={isSending || !editValue.trim()} onClick={() => {
+                  handleEditMessage(msg.id, editValue, openedWith.current);
+                  if (msg.role !== 'user') setEditingMessageId(null); // 就地改，這一則還在畫面上
+                }} className="bg-card text-primary hover:bg-accent font-bold px-6">
                   {msg.role === 'user' ? t('chat.message_item.save_and_resend') : t('chat.message_item.save_edit')}
                 </Button>
               </div>
             </div>
           ) : (
             <div className="flex flex-col gap-2">
+              {msg.role === 'assistant' && showRunningSubagents && <RunningSubagentsBar />}
               {/* ADR-0152 思考摺疊：思考在正文之前（時序＝模型實際產出順序）、預設收合；
                   串流中正文未開始 → 「思考中…」動態標題。 */}
               {msg.role === 'assistant' && msg.thinking && (
                 <ThinkingFold thinking={msg.thinking} isThinking={isSending && !msg.content} />
               )}
-              {msg.role === 'assistant' && (msg.content || "").includes("**【") ? (
+              {timeline ? (
+                // chat-readability A2：文字和工具照實際順序穿插；舊資料（沒有位置）照舊版面
+                <ReplyTimeline content={msg.content || ""} steps={msg.steps ?? []} notes={stepNotes} renderText={renderReplyText} />
+              ) : msg.role === 'assistant' && (msg.content || "").includes("**【") ? (
                 <div className="space-y-4">
                   {(msg.content || "").split(/\n---\n/).map((part, pi) => {
                     const modelMatch = part.match(/\*\*【(.*?)】\*\*：/);
@@ -211,7 +254,7 @@ export const MessageItem = React.memo(({
                             {modelName}
                           </div>
                         )}
-                        <div className="prose dark:prose-invert max-w-none break-all leading-relaxed whitespace-pre-wrap" style={{ fontSize: 'inherit' }}>
+                        <div className={REPLY_TEXT_CLASS} style={{ fontSize: 'inherit' }}>
                           <SafeMarkdown components={markdownComponents}>
                             {cleanContent}
                           </SafeMarkdown>
@@ -221,21 +264,25 @@ export const MessageItem = React.memo(({
                   })}
                 </div>
               ) : (
-                <div className="prose dark:prose-invert max-w-none break-all leading-relaxed whitespace-pre-wrap" style={{ fontSize: 'inherit' }}>
-                  <SafeMarkdown components={markdownComponents}>
-                    {msg.content}
-                  </SafeMarkdown>
-                </div>
+                renderReplyText(msg.content)
               )}
               {msg.role === 'assistant' && msg.generationFailed && (
                 <GenerationFailedNotice messageId={msg.id} failure={msg.progress?.[GENERATION_FAILURE_KIND]} />
               )}
+              {msg.role === 'assistant' && msg.deliveryFailed === true && (
+                <DeliveryFailedNotice platform={msg.deliveryPlatform} />
+              )}
               {msg.role === 'assistant' && msg.progress && (
                 <AgentActivityStrip progress={msg.progress} />
               )}
-              {msg.role === 'assistant' && msg.steps && msg.steps.length > 0 && (
-                <ToolStepTracker steps={msg.steps} />
+              {!timeline && msg.role === 'assistant' && msg.steps && msg.steps.length > 0 && (
+                <ToolStepTracker steps={msg.steps} notes={stepNotes} />
               )}
+              {msg.role === 'assistant' && msg.notices && msg.notices.length > 0 && (
+                <TurnNoticeList notices={msg.notices} stepIds={stepIds} />
+              )}
+              {msg.role === 'assistant' && !streamingReply && <EmotionMarker content={msg.content || ''} />}
+              {msg.role === 'assistant' && msg.changedFiles !== undefined && <TurnChangesCard changed={msg.changedFiles} />}
               {msg.role === 'assistant' && (msg.interjections?.length || msg.interruptions?.length) ? (
                 <InterjectionMarker interjections={msg.interjections ?? []} interruptions={msg.interruptions} />
               ) : null}
@@ -257,7 +304,7 @@ export const MessageItem = React.memo(({
               <button onClick={() => handleCopy(msg.content)} className="p-1.5 text-muted-foreground hover:text-primary rounded-md" title={t('chat.message_item.copy')}>
                 <Copy size={12} />
               </button>
-              {!readOnly && <button onClick={() => { setEditingMessageId(msg.id); setEditValue(msg.content); }} className="p-1.5 text-muted-foreground hover:text-primary rounded-md" title={t('chat.message_item.edit')}>
+              {!readOnly && <button onClick={() => { openedWith.current = msg.content; setEditingMessageId(msg.id); setEditValue(msg.content); }} className="p-1.5 text-muted-foreground hover:text-primary rounded-md" title={t('chat.message_item.edit')}>
                 <Edit size={12} />
               </button>}
               {!readOnly && msg.role === 'assistant' && (
@@ -330,40 +377,6 @@ export const MessageItem = React.memo(({
     </div>
   );
 });
-
-// 提取 ApplyButton 以便單獨管理狀態
-function ApplyButton({ code, language, onApply }: { code: string, language?: string, onApply: (c: string, l?: string) => Promise<boolean> }) {
-  const { t } = useTranslation();
-  const [status, setStatus] = React.useState<'idle' | 'loading' | 'success' | 'fail'>('idle');
-
-  const handleClick = async () => {
-    setStatus('loading');
-    const success = await onApply(code, language);
-    if (success) {
-      setStatus('success');
-      setTimeout(() => setStatus('idle'), 2000);
-    } else {
-      setStatus('fail');
-      setTimeout(() => setStatus('idle'), 2000);
-    }
-  };
-
-  return (
-    <button 
-      onClick={handleClick}
-      disabled={status === 'loading'}
-      className="flex items-center gap-1 px-2 py-0.5 rounded bg-primary/10 hover:bg-primary/20 text-primary text-xs font-bold transition-all disabled:opacity-50"
-      title={t('chat.message_item.apply_to_project')}
-    >
-      {status === 'loading' ? <Loader2 size={10} className="animate-spin mr-1" /> : <Play size={10} fill="currentColor" />}
-      {status === 'success' ? (
-        <span className="text-status-success font-bold text-xs flex items-center gap-1"><Check size={10}/> OK</span>
-      ) : status === 'fail' ? (
-        <span className="text-status-error font-bold text-xs">FAIL</span>
-      ) : "APPLY"}
-    </button>
-  );
-}
 
 // 設置顯示名稱以利於除錯
 MessageItem.displayName = "MessageItem";

@@ -1,15 +1,28 @@
 import http from "node:http";
 import {
+  ARTIFACT_REPLIES,
   CANARY_API_KEY,
+  CITED_BLOCK_START,
   FAKE_AFTER_TOOL_REPLY,
+  FAKE_BEFORE_TOOL_TEXT,
   FAKE_MODEL_ID,
   FAKE_TEXT_REPLY,
+  LONG_REPLY,
+  LONG_REPLY_REQUEST,
   MODEL_400_REQUEST,
   MODEL_BAD_JSON_REQUEST,
   MODEL_EMPTY_REPLY_REQUEST,
   MODEL_HOLD_REQUEST,
   MODEL_NO_REPLY_REQUEST,
+  OUTPUT_ID_SLOT,
+  REVIEW_ESCALATE_REQUEST,
+  REVIEWER_ESCALATE_REASON,
+  REVIEWER_GRANT_SCOPE,
+  REVIEWER_PROMPT_START,
+  REVIEWER_REASON,
+  SERVER_KEEP_ALIVE_MS,
   toolRequestIn,
+  toolSequenceIn,
 } from "./constants";
 
 export interface ModelCall {
@@ -20,6 +33,14 @@ export interface ModelCall {
   /** 這次請求所有訊息的文字（看前情、舊家內容有沒有帶到）。 */
   allText: string;
   tools: string[];
+  /** 這次帶的所有工具說明（看建清單那一輪看不看得到提醒；ADR-0343 §26）。 */
+  toolText: string;
+  /** 最後一則 user 的文字：工具結果回來時也看得到這一輪是什麼要求。 */
+  turnText: string;
+  /** 最後一則 user 之後回來了幾個工具結果。 */
+  toolResults: number;
+  /** Auto 審查員的呼叫（系統提示是審查員的、沒帶工具）。 */
+  reviewer: boolean;
 }
 
 interface ChatMessage {
@@ -31,12 +52,12 @@ interface ChatRequest {
   model?: string;
   stream?: boolean;
   messages?: ChatMessage[];
-  tools?: { function?: { name?: string } }[];
+  tools?: { function?: { name?: string; description?: string } }[];
 }
 
 type AssistantMessage =
   | { role: "assistant"; content: string }
-  | { role: "assistant"; content: null; tool_calls: ToolCallOut[] };
+  | { role: "assistant"; content: string; tool_calls: ToolCallOut[] };
 
 interface ToolCallOut {
   id: string;
@@ -44,38 +65,60 @@ interface ToolCallOut {
   function: { name: string; arguments: string };
 }
 
-const USAGE = { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 };
+type Usage = { prompt_tokens: number; completion_tokens: number; total_tokens: number };
+
+const USAGE: Usage = { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 };
+// 審查員的用量放大，畫面上的金額才不是 $0.0000（沒有定價的模型照預設價，約 $0.0375）
+const REVIEWER_USAGE: Usage = { prompt_tokens: 10_000, completion_tokens: 500, total_tokens: 10_500 };
 
 function contentText(content: unknown): string {
   return typeof content === "string" ? content : JSON.stringify(content ?? "");
 }
 
+function toolCallReply(tool: string, args: string, id: string): AssistantMessage {
+  return {
+    role: "assistant",
+    content: FAKE_BEFORE_TOOL_TEXT,
+    tool_calls: [{ id, type: "function", function: { name: tool, arguments: args } }],
+  };
+}
+
 function assistantReply(call: ModelCall): AssistantMessage {
+  const sequence = toolSequenceIn(call.turnText);
+  if (sequence) {
+    const step = sequence.steps[call.toolResults];
+    if (step && call.tools.includes(step.tool)) {
+      const args = step.args.replace(OUTPUT_ID_SLOT, call.lastText.match(/output_id(?:": |=)"([\w-]+)"/)?.[1] ?? "");
+      return toolCallReply(step.tool, args, `call_${call.toolResults + 1}`);
+    }
+  }
   if (call.lastRole === "tool") return { role: "assistant", content: FAKE_AFTER_TOOL_REPLY };
   const request = call.lastRole === "user" ? toolRequestIn(call.lastText) : null;
   if (request && call.tools.includes(request.tool)) {
-    return {
-      role: "assistant",
-      content: null,
-      tool_calls: [
-        { id: "call_1", type: "function", function: { name: request.tool, arguments: request.args } },
-      ],
-    };
+    // 同一輪先寫字、再叫工具（真的模型常這樣）：看畫面有沒有照順序排。e2e 的連線是自訂連線，
+    // 後端走一般 JSON，所以字要放在這則回覆本身，不能只在串流送
+    return toolCallReply(request.tool, request.args, "call_1");
   }
+  // 子代理的目標不在最後一段（後面還有回報格式），看整則
+  if (call.turnText.includes(LONG_REPLY_REQUEST)) return { role: "assistant", content: LONG_REPLY };
+  const newest = newestUserText(call);
+  const artifact = ARTIFACT_REPLIES.find(([request]) => newest.includes(request));
+  if (artifact) return { role: "assistant", content: artifact[1] };
   return { role: "assistant", content: FAKE_TEXT_REPLY };
 }
 
-function writeStream(res: http.ServerResponse, model: string, message: AssistantMessage): void {
+function writeStream(res: http.ServerResponse, model: string, message: AssistantMessage, usage: Usage = USAGE): void {
   const base = { id: "c1", object: "chat.completion.chunk", created: 1, model };
   const send = (body: object) => res.write(`data: ${JSON.stringify(body)}\n\n`);
   res.writeHead(200, { "content-type": "text/event-stream" });
   if ("tool_calls" in message) {
+    send({ ...base, choices: [{ index: 0, delta: { role: "assistant", content: message.content } }] });
     const toolCalls = message.tool_calls.map((call, index) => ({ index, ...call }));
-    send({ ...base, choices: [{ index: 0, delta: { role: "assistant", tool_calls: toolCalls } }] });
-    send({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }], usage: USAGE });
+    send({ ...base, choices: [{ index: 0, delta: { tool_calls: toolCalls } }] });
+    send({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }], usage });
   } else {
     send({ ...base, choices: [{ index: 0, delta: { role: "assistant", content: message.content } }] });
-    send({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: USAGE });
+    send({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage });
   }
   res.end("data: [DONE]\n\n");
 }
@@ -85,13 +128,51 @@ function writeJson(res: http.ServerResponse, body: unknown): void {
   res.end(JSON.stringify(body));
 }
 
+function writeReply(res: http.ServerResponse, call: ModelCall, message: AssistantMessage, usage: Usage = USAGE): void {
+  if (call.stream) return writeStream(res, call.model, message, usage);
+  return writeJson(res, {
+    id: "c1",
+    object: "chat.completion",
+    created: 1,
+    model: call.model,
+    choices: [{ index: 0, message, finish_reason: "tool_calls" in message ? "tool_calls" : "stop" }],
+    usage,
+  });
+}
+
+/**
+ * 審查員平常放行；使用者訊息帶 REVIEW_ESCALATE_REQUEST 時轉給人（理由夾著看不見的字，ADR-0347）。
+ * 判決要是剛好兩欄的 JSON，多一欄就算看不懂；專用空間的專案用新標準，剛好七欄（ADR-0357）。
+ */
+function answerReview(res: http.ServerResponse, call: ModelCall): void {
+  const escalate = call.allText.includes(REVIEW_ESCALATE_REQUEST);
+  const verdict = escalate
+    ? { verdict: "escalate", reason: REVIEWER_ESCALATE_REASON }
+    : { verdict: "allow", reason: REVIEWER_REASON };
+  const content = JSON.stringify({ ...verdict, ...(call.allText.includes(CITED_BLOCK_START) ? grantFields(call, escalate) : {}) });
+  return writeReply(res, call, { role: "assistant", content }, REVIEWER_USAGE);
+}
+
+/** 新標準多的五欄：放行而且有引用的話，就把第一則記成授權。 */
+function grantFields(call: ModelCall, escalate: boolean): object {
+  const cited = call.allText.split(CITED_BLOCK_START)[1];
+  const standing = !escalate && !cited.startsWith("[]");
+  return {
+    grant: standing ? "standing" : "none",
+    grant_source: standing ? "cited_1" : "none",
+    grant_scope: standing ? REVIEWER_GRANT_SCOPE : "",
+    grant_session_only: false,
+    revoke: [],
+  };
+}
+
 /** OpenAI 相容的假模型。後端每輪一次拿完整回覆（一般 JSON），串流也支援。`/_calls` 給測試核對。 */
 export function createFakeModel(): http.Server {
   let calls: ModelCall[] = [];
   // 「第幾次呼叫才等」：心跳的 init_prompt 只進第一輪，第二輪之後認不出來，只能數次數
   let holdAtCall = 0;
   let held: { res: http.ServerResponse; call: ModelCall }[] = [];
-  return http.createServer((req, res) => {
+  const server = http.createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on("data", (chunk: Buffer) => chunks.push(chunk));
     req.on("end", () => {
@@ -126,7 +207,9 @@ export function createFakeModel(): http.Server {
         return res.end("{}");
       }
       const body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}") as ChatRequest;
-      const last = body.messages?.at(-1) ?? {};
+      const messages = body.messages ?? [];
+      const last = messages.at(-1) ?? {};
+      const lastUser = messages.findLastIndex((message) => message.role === "user");
       const call: ModelCall = {
         model: body.model ?? "",
         stream: Boolean(body.stream),
@@ -134,9 +217,19 @@ export function createFakeModel(): http.Server {
         lastText: contentText(last.content),
         allText: (body.messages ?? []).map((message) => contentText(message.content)).join("\n"),
         tools: (body.tools ?? []).flatMap((tool) => tool.function?.name ?? []),
+        toolText: (body.tools ?? []).map((tool) => tool.function?.description ?? "").join("\n"),
+        turnText: lastUser >= 0 ? contentText(messages[lastUser].content) : "",
+        toolResults: messages.slice(lastUser + 1).filter((message) => message.role === "tool").length,
+        reviewer: !body.tools?.length && messages.some(
+          (message) => message.role === "system" && contentText(message.content).includes(REVIEWER_PROMPT_START),
+        ),
       };
       calls.push(call);
-      const waiting = calls.length === holdAtCall || (call.lastRole === "user" && call.lastText.includes(MODEL_HOLD_REQUEST));
+      // 審查員看得到使用者的話（可能帶扣住的觸發字），排在扣住判斷前面
+      if (call.reviewer) return answerReview(res, call);
+      const waiting = calls.length === holdAtCall
+        || (call.lastRole === "user" && call.lastText.includes(MODEL_HOLD_REQUEST))
+        || (call.toolResults > 0 && Boolean(toolSequenceIn(call.turnText)?.holdEachStep));
       if (waiting) {
         held.push({ res, call });
         return;
@@ -144,18 +237,21 @@ export function createFakeModel(): http.Server {
       return answer(res, call);
     });
   });
+  server.keepAliveTimeout = SERVER_KEEP_ALIVE_MS;
+  return server;
 }
 
 /**
- * 最後一則 user 裡最新的那一段。失敗那則空白回覆送出前會被拿掉，前後兩則 user 用空行併成一則
- * （ADR-0231 決定 6），尾端還附著 Touka 加的區塊（`<continuity>`、hook 輸出、IDE 內容）；
+ * 最後一則 user 裡最新的那一段。沒有標記的空白回覆（例如網路錯誤那則）送出前會被拿掉，前後兩則
+ * user 用空行併成一則（ADR-0231 決定 6；被停止或出錯的那則帶記號、會保留，ADR-0318），尾端還附著
+ * Touka 加的區塊（`<continuity>`、hook 輸出、IDE 內容、開發者公告提醒、成品預覽結果）；
  * 先去掉這些區塊，再照最新那一段的要求回，不照上一則失敗的。測試訊息本身不含空行。
  * 工具與扣住的觸發字仍看整段（目前沒有測試在失敗後接著送這兩種）：失敗後同一段再送一則時兩則 user
  * 會併成一則，上一則含扣住的觸發字的話，這一則也會被扣。
  */
 function newestUserText(call: ModelCall): string {
   if (call.lastRole !== "user") return "";
-  const body = call.lastText.split(/\n\n<(?:continuity|hook_output|ide_context)>/)[0];
+  const body = call.lastText.split(/\n\n<(?:continuity|hook_output|ide_context|dev_channel_notice|artifact_checks)>/)[0];
   return body.trimEnd().split("\n\n").at(-1) ?? "";
 }
 
@@ -187,14 +283,5 @@ function answer(res: http.ServerResponse, call: ModelCall): void {
       usage: USAGE,
     });
   }
-  const message = assistantReply(call);
-  if (call.stream) return writeStream(res, call.model, message);
-  return writeJson(res, {
-    id: "c1",
-    object: "chat.completion",
-    created: 1,
-    model: call.model,
-    choices: [{ index: 0, message, finish_reason: "tool_calls" in message ? "tool_calls" : "stop" }],
-    usage: USAGE,
-  });
+  return writeReply(res, call, assistantReply(call));
 }

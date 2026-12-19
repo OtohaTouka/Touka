@@ -1,9 +1,9 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { McpConfigSaveResponse, McpRestartRequest, McpServerStatus } from "@/lib/types";
+import { InvalidMcpServer, McpConfigSaveResponse, McpRestartRequest, McpServerStatus } from "@/lib/types";
 import { InstalledMcpConfig, McpHubServerView } from "@/lib/mcp_version";
 import { getActiveProxyUrl, fetchTouka } from "@/lib/connections";
-import { logSSOTError, errorMsg, getResponseDetailString } from "@/lib/error_handler";
+import { logSSOTError, errorMsg, getConfigProblem, getResponseDetailString } from "@/lib/error_handler";
 import { mcpIsolationErrorMessage } from "@/lib/mcp_isolation";
 import { toast } from "sonner";
 import { useMcpPrompts } from "./useMcpPrompts";
@@ -23,6 +23,11 @@ export function useMcpSettings() {
   // 形狀 SSOT＝InstalledMcpConfig（含 remote 的 url/headers，ADR-0192）；就地重刻會與
   // computeMcpStatus／buildInstalledEntry 的消費形狀脫鉤。
   const [mcpConfig, setMcpConfig] = useState<InstalledMcpConfig>({});
+  // 設定檔裡看不懂的幾台：後端一律照原樣留著，只有點名才刪（ADR-0361）。
+  const [invalidMcpServers, setInvalidMcpServers] = useState<InvalidMcpServer[]>([]);
+  const [mcpLoadProblem, setMcpLoadProblem] = useState<string | null>(null);
+  // 讀到過清單才能存：還是空的就整份存回，會刪掉後端全部的伺服器。
+  const configLoaded = useRef(false);
   const [mcpHubServers, setMcpHubServers] = useState<McpHubServerView[]>([]);
   // 進行中的重啟（防重複送出：請求未回前停用該台重啟鈕）。
   const [restartingKeys, setRestartingKeys] = useState<Set<string>>(new Set());
@@ -39,8 +44,21 @@ export function useMcpSettings() {
         setMcpServers((await mcpRes.value.json()).servers || []);
       if (hubRes.status === "fulfilled" && hubRes.value.ok)
         setMcpHubServers((await hubRes.value.json()).hub || []);
-      if (mcpConfRes.status === "fulfilled" && mcpConfRes.value.ok)
-        setMcpConfig((await mcpConfRes.value.json()).mcpServers || {});
+      if (mcpConfRes.status === "fulfilled" && mcpConfRes.value.ok) {
+        const view = (await mcpConfRes.value.json()) as {
+          mcpServers?: InstalledMcpConfig;
+          invalid_servers?: InvalidMcpServer[];
+        };
+        setMcpConfig(view.mcpServers || {});
+        setInvalidMcpServers(view.invalid_servers ?? []);
+        setMcpLoadProblem(null);
+        configLoaded.current = true;
+      } else {
+        configLoaded.current = false;
+        const problem =
+          mcpConfRes.status === "fulfilled" ? await getConfigProblem(mcpConfRes.value) : undefined;
+        setMcpLoadProblem(problem ?? errorMsg("CONFIG_LOAD_FAILED"));
+      }
     } catch (e) {
       logSSOTError(e, "useMcpSettings:fetchMcpData");
     }
@@ -112,18 +130,29 @@ export function useMcpSettings() {
     return false;
   };
 
-  const saveMcpConfig = async (newConfig: InstalledMcpConfig) => {
+  const saveMcpConfig = async (newConfig: InstalledMcpConfig, removeInvalid: string[] = []) => {
+    if (!configLoaded.current) {
+      toast.error(mcpLoadProblem ?? errorMsg("CONFIG_LOAD_FAILED"));
+      return false;
+    }
     const proxyUrl = getActiveProxyUrl();
+    let reason: string | undefined;
     try {
       const res = await fetchTouka(proxyUrl, "/v1/mcp/ui/config", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mcpServers: newConfig }),
+        // 有點名才送：舊版後端不認得這個欄位，會整個拒絕。
+        body: JSON.stringify({
+          mcpServers: newConfig,
+          ...(removeInvalid.length > 0 && { remove_invalid: removeInvalid }),
+        }),
       });
       if (res.ok) {
         // 形狀 SSOT＝InstalledMcpConfig：此處原本就地重刻一個窄型別，已因此漏掉
         // url/headers；新增欄位時再重刻一次就是第三次漂移。
         setMcpConfig(newConfig);
+        setInvalidMcpServers((prev) =>
+          prev.filter(({ name }) => !removeInvalid.includes(name) && !Object.hasOwn(newConfig, name)));
         // 程式改了的伺服器，人給的額外允許資料夾已被後端清掉（不能套到另一個程式上）。
         const saved = (await res.json().catch(() => ({}))) as Partial<McpConfigSaveResponse>;
         const cleared = saved.isolation_cleared ?? [];
@@ -132,16 +161,18 @@ export function useMcpSettings() {
         await fetchMcpListOnly();
         return true;
       }
+      reason = await getConfigProblem(res);
     } catch (_err) {
       logSSOTError(_err, "useMcpSettings:saveMcpConfig");
     }
     // 集中失敗回饋（P2）：非-ok 與 catch 皆落到此處，所有呼叫端（toggle/delete/add/install）統一有錯誤提示。
-    toast.error(errorMsg("CONFIG_SAVE_FAILED"));
+    toast.error(reason ?? errorMsg("CONFIG_SAVE_FAILED"));
     return false;
   };
 
   const syncMcpHub = async () => {
     const proxyUrl = getActiveProxyUrl();
+    let reason: string | undefined;
     try {
       const res = await fetchTouka(proxyUrl, "/v1/mcp/hub/sync", {
         method: "POST",
@@ -151,16 +182,19 @@ export function useMcpSettings() {
         if (hubRes.ok) setMcpHubServers((await hubRes.json()).hub || []);
         return true;
       }
+      reason = await getConfigProblem(res);
     } catch (e) {
       logSSOTError(e, "useMcpSettings:syncMcpHub");
     }
-    toast.error(errorMsg("CONFIG_SAVE_FAILED"));
+    toast.error(reason ?? errorMsg("CONFIG_SAVE_FAILED"));
     return false;
   };
 
   return {
     mcpServers,
     mcpConfig,
+    invalidMcpServers,
+    mcpLoadProblem,
     mcpHubServers,
     restartingKeys,
     fetchMcpData,

@@ -35,6 +35,7 @@ from src.protocols.mcp.interaction import (
 from src.protocols.mcp.sdk_adapter import UNKNOWN_PROTOCOL_VERSION
 from src.services import approval_flow, tool_errors
 from src.services.approval_service import ApprovalService, approval_service
+from src.services.approval_stats import CardStatsTag
 from src.services.hooks import background, notifications, stop_hooks, tool_hooks
 from src.services.hooks import stopping as stopping_module
 from src.services.permission_service import permission_service
@@ -44,7 +45,12 @@ from src.tools.builtin import builtin_tools_schema, tool_registry
 from src.tools.builtin.interaction import ask_user
 from src.tools.builtin.schemas import missing_required_error
 from src.tools.execution_context import EXECUTION_CONTEXT_KWARG_NAMES
-from src.tools.file_verbs import FILE_VERB_SCHEMAS, INCOGNITO_FILE_VERB_SCHEMAS
+from src.tools.file_verbs import FILE_VERB_SCHEMAS, file_verb_schema
+from src.utils.turn_notices import (
+    NOTICE_HOOK_DENIED,
+    NOTICE_TOOL_EXCEPTION,
+    TURN_NOTICE_EVENT,
+)
 
 from tests.support.hook_wiring import (
     REVIEW_DENY,
@@ -58,6 +64,9 @@ from tests.support.hook_wiring import (
     until,
     use_reviewer,
 )
+
+# 直接呼叫核准函式的測試：統計標成略過，不寫檔（ADR-0355）
+TEST_CARD_STATS = CardStatsTag(reason="policy", surface="tool", skip=True)
 
 if TYPE_CHECKING:
     from tests.support.hook_wiring import HookSetup
@@ -145,7 +154,6 @@ def _mcp_executor(monkeypatch: pytest.MonkeyPatch, mcp: _FakeMcp) -> ToolExecuto
         protocol_manager=mcp,
         tool_registry={},
         memory_tool_registry={},
-        plugin_registry={},
         enforce_advertised=False,
     )
 
@@ -213,7 +221,8 @@ async def test_a_tool_that_raises_fires_the_failure_hook_and_keeps_the_error_sha
     call = hooks.http.calls_for("PostToolUseFailure")[0]
     assert "exploded" in call["error"]
     assert "abc123" not in call["error"]
-    assert any(e.get("type") == "log" for e in events)
+    assert [e["kind"] for e in events if e.get("type") == TURN_NOTICE_EVENT] == [
+        NOTICE_TOOL_EXCEPTION]
 
 
 async def test_failure_hook_error_hides_json_and_url_credentials(monkeypatch, hooks):
@@ -231,35 +240,37 @@ async def test_failure_hook_error_hides_json_and_url_credentials(monkeypatch, ho
 
 
 @pytest.mark.parametrize(
-    ("name", "text", "from_mcp", "failed"),
+    ("name", "text", "failed"),
     [
-        ("read", _FAILURE, False, True),
-        ("read", tool_errors.build_tool_error(tool_errors.PERMISSION_DENIED, "no"), False, False),
-        ("read", '{"ok": true, "text": "Error: a word"}', False, False),
+        ("read", _FAILURE, True),
+        ("read", tool_errors.build_tool_error(tool_errors.PERMISSION_DENIED, "no"), False),
+        ("read", '{"ok": true, "text": "Error: a word"}', False),
         # 舊工具的慣例：開頭就是錯誤；內容裡才出現不算
-        ("read", "Error: boom", False, True),
-        ("read", "  ❌ boom", False, True),
-        ("read", "line one\nError: only a word in the output", False, False),
-        ("read", "a table with ❌ in it", False, False),
-        # MCP 的失敗只看 isError（已經轉成結構化錯誤），文字怎麼寫都不算
-        ("srv__demo", "Error: text from a tool that succeeded", True, False),
-        ("srv__demo", _FAILURE, True, True),
+        ("read", "Error: boom", True),
+        ("read", "  ❌ boom", True),
+        ("read", "line one\nError: only a word in the output", False),
+        ("read", "a table with ❌ in it", False),
+        # MCP 標了 isError 的已經轉成結構化錯誤；沒標的和其他工具一樣看開頭（外部審查 11/24
+        # 第 4 項，畫面與 hook 同一條規則）
+        ("srv__demo", _FAILURE, True),
+        ("srv__demo", "❌ 錯誤：生成失敗", True),
+        ("srv__demo", "3 results; the second mentions Error: retry", False),
         # 終端看結束碼，輸出怎麼寫都不算
-        ("execute_command", "[EXIT_CODE: 1]\nall good", False, True),
-        ("execute_command", "[EXIT_CODE: -9]\n", False, True),
-        ("execute_command", "[EXIT_CODE: 0]\nError: found by grep", False, False),
-        ("get_command_result", "[EXIT_CODE: 2]\n", False, True),
-        ("execute_command", "Error: could not start", False, True),
+        ("execute_command", "[EXIT_CODE: 1]\nall good", True),
+        ("execute_command", "[EXIT_CODE: -9]\n", True),
+        ("execute_command", "[EXIT_CODE: 0]\nError: found by grep", False),
+        ("get_command_result", "[EXIT_CODE: 2]\n", True),
+        ("execute_command", "Error: could not start", True),
         # 真的終端結果：指令文字排在結束碼前面，指令或輸出裡的同樣字串都不算
-        ("execute_command", _terminal_result("pytest -q", 1, "all good"), False, True),
-        ("execute_command", _terminal_result("grep x", 0, "Error: found"), False, False),
-        ("execute_command", _terminal_result("echo '[EXIT_CODE: 1]'", 0), False, False),
-        ("execute_command", _terminal_result("echo '[EXIT_CODE: 0]'; false", 1), False, True),
-        ("execute_command", _terminal_result("cat log", 0, "```\n[EXIT_CODE: 1]"), False, False),
+        ("execute_command", _terminal_result("pytest -q", 1, "all good"), True),
+        ("execute_command", _terminal_result("grep x", 0, "Error: found"), False),
+        ("execute_command", _terminal_result("echo '[EXIT_CODE: 1]'", 0), False),
+        ("execute_command", _terminal_result("echo '[EXIT_CODE: 0]'; false", 1), True),
+        ("execute_command", _terminal_result("cat log", 0, "```\n[EXIT_CODE: 1]"), False),
     ],
 )
-def test_what_counts_as_a_tool_failure(name, text, from_mcp, failed):
-    assert _counts_as_tool_failure(name, text, from_mcp=from_mcp) is failed
+def test_what_counts_as_a_tool_failure(name, text, failed):
+    assert _counts_as_tool_failure(name, text) is failed
 
 
 @pytest.mark.parametrize(
@@ -353,10 +364,12 @@ async def test_arguments_rejected_before_the_tool_runs_are_not_failures(monkeypa
 
 
 async def test_an_mcp_result_that_is_not_an_error_fires_post_tool_use(monkeypatch, hooks):
+    # 中段出現 Error: 不算失敗；開頭就是 Error:／❌ 的和其他工具一樣算失敗（外部審查 11/24 第 4 項，
+    # 見 test_ext_review_fixes.py）
     hooks.configure({"PostToolUse": [group()], "PostToolUseFailure": [group()]})
     fine = McpCompleteOutcome(
         source_protocol_version=UNKNOWN_PROTOCOL_VERSION,
-        content=[{"type": "text", "text": "Error: only text from the server"}],
+        content=[{"type": "text", "text": "the server quoted: Error: only text"}],
         is_error=False,
     )
     executor = _mcp_executor(monkeypatch, _FakeMcp(fine))
@@ -483,7 +496,7 @@ async def test_a_permission_request_deny_skips_the_card_and_the_tool(monkeypatch
     payload = json.loads(result)
     assert payload["error_class"] == tool_errors.PERMISSION_DENIED
     assert payload["reason"] == "hook_denied"
-    assert any("hook 拒絕" in str(event.get("content")) for event in events)
+    assert NOTICE_HOOK_DENIED in [event.get("kind") for event in events]
     assert "not today" in payload["hook_reason"]
     assert "<persona>" not in payload["hook_reason"]
     assert cards(events) == []
@@ -549,7 +562,7 @@ def _stopped(monkeypatch: pytest.MonkeyPatch, session_id: str) -> None:
 
 async def test_a_stop_during_permission_request_keeps_the_card_and_tool_away(monkeypatch, hooks):
     hooks.configure({"PermissionRequest": [group()], "PermissionDenied": [group()]})
-    _stopped(monkeypatch, "s-hook")
+    hooks.http.during["PermissionRequest"] = lambda: _stopped(monkeypatch, "s-hook")
     recorder = Recorder()
     executor = executor_with(monkeypatch, {"write": recorder})
     result, events = await run_tool(executor, "write", dict(_WRITE), mode="Manual")
@@ -565,7 +578,7 @@ async def test_a_permission_request_deny_wins_over_a_stop(monkeypatch, hooks):
     hooks.http.bodies["PermissionRequest"] = _specific(
         "PermissionRequest", decision={"behavior": "deny"}
     )
-    _stopped(monkeypatch, "s-hook")
+    hooks.http.during["PermissionRequest"] = lambda: _stopped(monkeypatch, "s-hook")
     executor = executor_with(monkeypatch, {"write": Recorder()})
     result, _events = await run_tool(executor, "write", dict(_WRITE), mode="Manual")
     assert json.loads(result)["reason"] == "hook_denied"
@@ -627,7 +640,7 @@ async def test_human_rejection_is_reported(monkeypatch, hooks):
     assert (await _denied_call(hooks))["reason"] == "approval_rejected"
 
 
-@pytest.mark.parametrize("verdict", ["timeout", "queue_full"])
+@pytest.mark.parametrize("verdict", ["timeout", "queue_full", "card_unshowable"])
 async def test_unanswered_cards_are_reported(monkeypatch, hooks, verdict):
     hooks.configure({"PermissionDenied": [group()]})
     executor = executor_with(monkeypatch, {"write": Recorder()})
@@ -760,6 +773,7 @@ async def test_the_card_callback_runs_after_the_card_is_sent():
 
     task = asyncio.create_task(
         approval_flow.await_human_approval(
+            stats=TEST_CARD_STATS,
             name="write",
             args=dict(_WRITE),
             call_id="c1",
@@ -1102,13 +1116,7 @@ async def test_complete_calls_and_tools_outside_the_list_are_not_checked(monkeyp
     assert len(recorder.calls) == 2
 
 
-async def test_plugin_and_memory_tools_with_the_same_name_are_not_checked(monkeypatch, hooks):
-    plugin_calls: list[dict[str, Any]] = []
-
-    async def plugin(**kwargs: Any) -> str:
-        plugin_calls.append(kwargs)
-        return "ok"
-
+async def test_memory_tool_with_the_same_name_is_not_checked(monkeypatch, hooks):
     memory = Recorder()
     _decide(monkeypatch, "ALLOW")
     monkeypatch.setattr(
@@ -1120,13 +1128,10 @@ async def test_plugin_and_memory_tools_with_the_same_name_are_not_checked(monkey
         protocol_manager=None,
         tool_registry={},
         memory_tool_registry={"write": memory},
-        plugin_registry={"edit": plugin},
         enforce_advertised=False,
     )
     await run_tool(executor, "write", {"path": "a"}, mode="YOLO")
-    await run_tool(executor, "edit", {"path": "a"}, mode="YOLO")
     assert len(memory.calls) == 1
-    assert len(plugin_calls) == 1
 
 
 def test_missing_required_error_only_knows_the_advertised_tools():
@@ -1175,10 +1180,14 @@ def test_advertised_required_arguments_agree_with_the_handlers():
     assert problems == []
 
 
-def test_incognito_file_verbs_require_the_same_arguments():
+@pytest.mark.parametrize(
+    ("incognito", "subagent"), [(True, False), (False, True), (True, True)]
+)
+def test_projected_file_verbs_require_the_same_arguments(incognito, subagent):
+    """無痕、子代理（第 147 項）、兩者：拿掉範圍後必填參數不變."""
     for schema in FILE_VERB_SCHEMAS:
         name = schema["function"]["name"]
-        incognito = INCOGNITO_FILE_VERB_SCHEMAS.get(name, schema)
-        assert incognito["function"]["parameters"].get("required") == schema["function"][
+        offered = file_verb_schema(name, schema, incognito=incognito, subagent=subagent)
+        assert offered["function"]["parameters"].get("required") == schema["function"][
             "parameters"
         ].get("required")

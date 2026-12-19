@@ -60,42 +60,4 @@ MEMORY_TOOLS_SCHEMA = {
     },
 }
 
-MISSION_TOOLS_SCHEMA = {
-    "type": "function",
-    "function": {
-        "name": "mission_tools",
-        "description": "任務看板：追蹤與管理您的自主任務、子任務拆解與執行進度。",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "action": {
-                    "type": "string",
-                    "enum": ["init", "get", "update"],
-                    "description": "執行動作",
-                },
-                "goal": {"type": "string", "description": "init: 總體宏觀目標"},
-                "tasks": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "description": {"type": "string"},
-                            "dependencies": {"type": "array", "items": {"type": "string"}},
-                        },
-                    },
-                    "description": "init: 初始子任務清單",
-                },
-                "task_id": {"type": "string", "description": "update: 欲更新的任務 ID"},
-                "status": {
-                    "type": "string",
-                    "enum": ["TODO", "DOING", "DONE", "FAILED", "BLOCKED"],
-                    "description": "update: 新的任務狀態",
-                },
-                "artifact_ref": {"type": "string", "description": "update: 關聯的產出物 URI"},
-            },
-            "required": ["action"],
-        },
-    },
-}
-
 MEMORY_TOOLS_SCHEMA_LIST = [MEMORY_TOOLS_SCHEMA]

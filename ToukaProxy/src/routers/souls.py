@@ -19,7 +19,7 @@ from src.models.souls import (  # noqa: TC001
     SoulUpdateRequest,
 )
 from src.routers.system import restore_in_progress
-from src.services import destructive_ops, memory_collection_guard
+from src.services import agent_leftovers, destructive_ops, memory_collection_guard, mission_boards
 from src.services.agent_reset.delete_guard import (
     assert_memory_cleared,
     assert_prelude_cleared,
@@ -36,7 +36,8 @@ from src.services.permission_service import permission_service
 from src.services.resource_manager import resource_manager
 from src.services.user_service import UserService
 from src.tools import terminal
-from src.utils import custom_io, soul_io
+from src.utils import config_document, custom_io, soul_io
+from src.utils.agent_spellings import legacy_spellings
 from src.utils.async_db import session_service
 from src.utils.brain_persistence import (
     clear_agent,
@@ -91,6 +92,49 @@ def _verify_admin_stepup(
     )
 
 
+def _refuse_human_id(identity: AgentIdentity) -> None:
+    """靈魂編號不能和人類帳號同名（ADR-0147 Decision 1a）.
+
+    verify_token 先查 user_by_id，命中就當人類（is_human=True、agent_role=None）；撞名會讓帶這個
+    編號的 token 永遠解析成人類、拿不到靈魂的角色。建立與用編輯建立都擋（ADR-0326）。
+    """
+    agent_id = identity.agent_id
+    if any(u.id == agent_id for u in AuthService().get_all_users()):
+        raise ToukaException(
+            ErrorCode.VALIDATION_ERROR,
+            detail_override=(
+                f"agent_id '{agent_id}' collides with an existing user id; "
+                "choose a different soul id."
+            ),
+        )
+
+
+def _refuse_custom_model_id(identity: AgentIdentity) -> None:
+    """靈魂編號不能和既有的自訂模型完全同名（舊審查報告丙-2；用編輯建立也擋，ADR-0326）.
+
+    collection 撞名檢查不算完全相同的編號；同名時兩者共用擁有清單、看板、統計與記憶，自訂模型的
+    主人會一起變成這個靈魂的擁有者。只看有 config.json 的模型；沒有的是個人空間之類的殘留。
+    """
+    if identity.agent_id in custom_io.list_custom_ids() and custom_io.custom_file_exists(
+        identity, "config.json"
+    ):
+        raise ToukaException(ErrorCode.MODEL_ALREADY_EXISTS, model_id=identity.agent_id)
+
+
+async def _edit_create_unclaimed(identity: AgentIdentity) -> bool:
+    """用編輯建立新資料夾時，名字是否不屬於任何代理人（ADR-0326）.
+
+    除了看板用的判斷，名字還在某人的擁有清單或模型清單（``models.json``）裡，就是在修復資料夾
+    不見的既有靈魂：舊東西是它的，不清。模型清單看全部，停用、離線的也算。
+    """
+    if not await mission_boards.new_board_unclaimed(identity, refuse_claimed=False):
+        return False
+    spellings = legacy_spellings(identity.agent_id)
+    if any(identity.agent_id in u.owned_agents for u in AuthService().get_all_users()):
+        return False
+    return not any(model.get("id") in spellings for model in model_manager.get_models())
+
+
 @router.post("")
 async def create_soul(
     req: SoulCreateRequest,
@@ -112,18 +156,7 @@ async def create_soul(
     base_model = normalize_model_choice(req.config.base_model)
     config_data["base_model"] = base_model
 
-    # ADR-0147（Decision 1a）：禁止 soul.agent_id 撞任何人類 user.id。verify_token
-    # 先查 user_by_id 命中即當人類短路（is_human=True、agent_role=None），撞名會讓
-    # 帶該 id 的 token 永遠解析成人類、拿不到靈魂的 agent 角色（二義性身分）。建立時
-    # fail-loud 杜絕，比事後解析靠優先序更乾淨。
-    if any(u.id == agent_id for u in AuthService().get_all_users()):
-        raise ToukaException(
-            ErrorCode.VALIDATION_ERROR,
-            detail_override=(
-                f"agent_id '{agent_id}' collides with an existing user id; "
-                "choose a different soul id."
-            ),
-        )
+    _refuse_human_id(AgentIdentity(agent_id=agent_id))
 
     # 新 ID 會和既有 ID 共用向量 collection（a-b 與 a_b、只差大小寫）就拒絕；放在任何檔案系統
     # 檢查之前，Windows 與 Linux 的結果才一致。讀不到事實庫就拒絕（不能確認就不建立）。
@@ -147,13 +180,7 @@ async def create_soul(
         raise ToukaException(ErrorCode.SOUL_VAULT_ERROR)
     if soul_path.exists():
         raise ToukaException(ErrorCode.SOUL_ALREADY_EXISTS)
-    # 和既有的自訂模型完全同名（collection 撞名檢查不算完全相同的 ID）：擁有清單共用同一筆，
-    # 自訂模型的主人會一起變成這個靈魂的擁有者（舊審查報告丙-2）。只看有 config.json 的模型；
-    # 沒有的是個人空間之類的殘留，清單裡的同一個 ID 由下面的認領清掉。
-    if agent_id in custom_io.list_custom_ids() and custom_io.custom_file_exists(
-        new_identity, "config.json"
-    ):
-        raise ToukaException(ErrorCode.MODEL_ALREADY_EXISTS, model_id=agent_id)
+    _refuse_custom_model_id(new_identity)
     # 主要模型比照存檔先驗（先於任何建立動作）：不能用就 404；只差大小寫分不出時
     # resolve_custom_route 直接拋 409 MODEL_NAME_AMBIGUOUS。
     if base_model and not is_selectable_brain(base_model, manager=model_manager):
@@ -163,11 +190,20 @@ async def create_soul(
     drive = resource_manager.soul_drive(new_identity)  # 個人空間走區內方法（ADR-0293）
     if drive is None:
         raise ToukaException(ErrorCode.SOUL_VAULT_ERROR)
+    # 拒絕檢查都過了、第一個寫入之前：名字不屬於任何代理人時，清掉殘留的排程、身分設定、
+    # 統計、舊對話（ADR-0326）與看板（ADR-0325）。同一次判斷給兩邊用。
+    unclaimed = await mission_boards.new_board_unclaimed(new_identity, refuse_claimed=False)
+    if unclaimed:
+        await agent_leftovers.clear_for_new_soul(new_identity)
+    await mission_boards.prepare_new_board(
+        new_identity, refuse_claimed=False, unclaimed=unclaimed
+    )
     await session_service.invalidate_agent_sessions(new_identity)
     app_data_dir = Path(resource_manager.get_base_path())
     dir_specs = {"soul": soul_path, "legacy": app_data_dir / "legacy" / agent_id}
     # D6 回滾範圍＝本次「新建」的目錄；personal_drive/legacy 可能先於本次即存在
-    # （舊資料），失敗回滾絕不誤刪既有資料。
+    # （舊資料），失敗回滾絕不誤刪既有資料。名字沒人用時，殘留的已在上面清掉（ADR-0328），
+    # 這裡會算成新建。
     newly_created = [name for name, d in dir_specs.items() if not d.exists()]
     if resource_manager.zone_kind(drive) == "missing":
         newly_created.append("personal_drive")
@@ -222,6 +258,25 @@ async def create_soul(
     return {"status": "success", "agent_id": agent_id}
 
 
+def _stored_config(path: Path) -> tuple[dict[str, Any], str | None]:
+    """靈魂已存的設定，和讀不出來的原因（ADR-0361）。
+
+    ``broken``：內容壞了，頁面提醒後存檔就重建。``locked``：暫時打不開，檔案可能好好的，不給存。
+    """
+    try:
+        return config_document.read_for_update(path), None
+    except ToukaException as exc:
+        return {}, "broken" if exc.code == ErrorCode.CONFIG_UNREADABLE else "locked"
+
+
+def _config_before_save(path: Path) -> tuple[dict[str, Any], bool]:
+    """存檔前的設定，和「這次是重建」；暫時打不開就不存。"""
+    stored, problem = _stored_config(path)
+    if problem == "locked":
+        raise ToukaException(ErrorCode.PERSISTENCE_ERROR)
+    return stored, problem == "broken"
+
+
 @router.get("")
 async def list_souls(
     identity: Annotated[AgentIdentity, Depends(get_verified_identity)],
@@ -261,8 +316,7 @@ async def list_souls(
             except Exception:
                 logger.exception("Error reading persona for %s", folder)
 
-            config_path = folder_path / "config.json"
-            config = resource_manager.read_json(config_path) or {}
+            config, config_problem = _stored_config(folder_path / "config.json")
 
             # 沒設或讀取出錯都回 null，畫面自己翻譯「未配置」（ADR-0250 A4）
             try:
@@ -275,6 +329,7 @@ async def list_souls(
                 {
                     "id": folder,
                     "config": config,
+                    "config_problem": config_problem,
                     "persona": persona,
                     "active_brain": active_brain,
                 }
@@ -348,12 +403,15 @@ async def update_soul(
 
     # 主要模型兩欄（ADR-0250 A1）：寫入前先讀出已存的「你指定的」與目前在用的主要模型；
     # 要換時先驗證，不能用就 404，config.json 與 soul.md 都不寫。
-    stored = resource_manager.read_json(agent_dir / "config.json")
-    old_model = stored.get("base_model") if isinstance(stored, dict) else None
+    stored, repairing = _config_before_save(agent_dir / "config.json")
+    old_model = stored.get("base_model")
     config_data = data.config.model_dump() if data.config is not None else None
 
-    was_soul = isinstance(stored, dict) and stored.get("is_toukasoul", stored.get("is_soul", False))
-    creating_soul = bool(config_data and config_data["is_toukasoul"] and not was_soul)
+    was_soul = stored.get("is_toukasoul", stored.get("is_soul", False))
+    # 設定壞了但資料夾還在：是在修同一個靈魂，不是新建；舊對話照樣是它的（ADR-0361）
+    creating_soul = bool(
+        config_data and config_data["is_toukasoul"] and not was_soul and not repairing
+    )
     # 名稱已確認不是別名，exists() 就是逐字的結果
     new_dir = not agent_dir.exists()
     # ADR-0303：非人類只能編輯逐字存在、已標成靈魂的資料夾；建立、轉換只有重新輸入密碼的管理員能做。
@@ -367,9 +425,11 @@ async def update_soul(
         raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
     if new_dir or creating_soul:
         # 和 create_soul 一樣：新 ID 不能是任何代理人資料夾的別名，也不能和既有 ID 共用向量
-        # collection（不能確認就不建立）
+        # collection（不能確認就不建立）；也不能和人類帳號、自訂模型同名（ADR-0326）
         soul_io.check_new_agent_name(identity)
         await asyncio.to_thread(memory_collection_guard.assert_id_free, identity)
+        _refuse_human_id(identity)
+        _refuse_custom_model_id(identity)
 
     new_model = normalize_model_choice(config_data["base_model"] if config_data else None)
     switch = should_set_active_brain(
@@ -383,10 +443,22 @@ async def update_soul(
         logger.warning("Soul %s save rejected: model %r is not selectable", soul_id, switch_to)
         raise ToukaException(ErrorCode.MODEL_NOT_FOUND)
 
+    if creating_soul and soul_id.casefold().startswith("toukasoul"):
+        raise ToukaException(ErrorCode.VALIDATION_ERROR)
+    if new_dir:
+        # 拒絕檢查都過了、第一個寫入之前：名字不屬於任何代理人時清殘留的排程、身分設定、統計、
+        # 舊對話（ADR-0326）與看板（ADR-0325）。轉換既有資料夾、修復擁有清單或模型清單裡還有的靈魂
+        # 不清（是它自己的）。
+        unclaimed = await _edit_create_unclaimed(identity)
+        if unclaimed:
+            await agent_leftovers.clear_for_new_soul(identity)
+        await mission_boards.prepare_new_board(identity, refuse_claimed=False, unclaimed=unclaimed)
     if creating_soul:
-        if soul_id.casefold().startswith("toukasoul"):
-            raise ToukaException(ErrorCode.VALIDATION_ERROR)
         await session_service.invalidate_agent_sessions(identity)
+    # 先換模型再建資料夾、寫設定檔：換不成時「你指定的」還是舊值，再存一次才會真的再換（ADR-0361）。
+    if switch_to is not None:
+        set_active_brain(identity, switch_to)
+        logger.info("🧠 Brain for soul %s set to chosen model %s", soul_id, switch_to)
     had_config = resource_manager.exists(agent_dir / "config.json")
     resource_manager.make_dir(agent_dir)
     # 寫入走 soul_io 受認可通道（原子寫＋自動 .bak 備份；Soul Protection 原語不弱化）。
@@ -411,10 +483,6 @@ async def update_soul(
     ):
         raise ToukaException(ErrorCode.SOUL_WRITE_FAILED)
 
-    if switch_to is not None:
-        set_active_brain(identity, switch_to)
-        logger.info("🧠 Brain for soul %s set to chosen model %s", soul_id, switch_to)
-
     logger.info("✨ Updated soul data for %s", soul_id)
     return {"status": "success", "soul_id": soul_id}
 
@@ -428,9 +496,13 @@ async def delete_soul(
     """刪除靈魂及其全部 SSOT 面（ADR-0142 D2/D4/D5）：admin 步升＋冪等清除。
 
     清除範圍：三實體目錄（soul／legacy／personal_drive）＋models.json／agents_registry／
-    brain_settings／各使用者 owned_agents／identity_map override。**冪等**——孤兒（空目錄、
-    零註冊）照清、清完 agent_id 可重用（直解「建立失敗連清都清不掉」）。聊天 sessions 與
-    記憶 vault 不在此範圍（既有 per-agent 破壞性重置涵蓋）。
+    brain_settings／各使用者 owned_agents／identity_map override（兩種寫法）＋任務看板
+    （ADR-0325）＋統計 ``data/stats/<id>``＋還綁著它的舊對話（取消註冊之後、鎖內解除綁定，自己的
+    頻道刪掉；ADR-0326 決定 10）＋綁著它的 SNS 機器人（放開鎖之後關掉、停掉，不看名字有沒有人用）
+    ＋心跳排程（放開鎖之後；ADR-0326）；統計、對話、機器人、排程沒清成的列進 skipped
+    （``stats``、``sessions``、``bots``、``schedules``）。**冪等**——孤兒（空目錄、零註冊）照清、清完
+    agent_id 可重用（直解「建立失敗連清都清不掉」）。記憶 vault 與聊天 sessions 本身由既有的
+    per-agent 破壞性重置清（刪除前要求記憶已清，用過的靈魂一定先重置；重置會刪掉它的對話）。
 
     舊審查報告丙-4（ADR-0287）：從檢查到取消註冊整段持有破壞性操作鎖並標記目標（和重置、
     清除互斥，期間心跳不開跑）；還有心跳在跑就叫它停下、回 409，什麼都不清。
@@ -482,16 +554,34 @@ async def delete_soul(
         await assert_timeline_cleared(identity)
         await assert_prelude_cleared(identity)
 
+        # 看板不在個人空間裡（ADR-0325），要明著刪；刪不掉就什麼都不刪
+        if not await mission_boards.remove_board(identity):
+            raise ToukaException(ErrorCode.SOUL_VAULT_ERROR)
+        # 統計（ADR-0326）：刪不掉不擋，列進 skipped；建立同名靈魂時會再清一次
+        stats_removed = agent_leftovers.remove_stats_on_soul_delete(identity)
         storage = soul_io.purge_soul_storage(soul_id)
         failed = _unregister_soul(identity)
-    if failed:
-        # 資料已刪；登記各步都冪等，再刪一次會補清。
-        logger.error("Soul %s deleted but unregister steps failed: %s", soul_id, failed)
-        raise ToukaException(ErrorCode.SOUL_UNREGISTER_INCOMPLETE, failed_steps=failed)
+        # 舊對話（ADR-0326 決定 10）：取消註冊之後、還在鎖內，只動本機資料庫。正常流程下重置已經
+        # 刪光它的對話，這裡是安全網；名字有人用（刪除沒做完）或任何錯誤都列進 skipped
+        sessions_released = await agent_leftovers.release_sessions_on_soul_delete(identity)
+    # 機器人與排程在鎖外（停機器人、刪排程都會連網路）：放開鎖之後、回應之前；取消註冊沒做完也照做。
+    # 不往外丟，沒清成的列進 skipped。
+    after_delete = await agent_leftovers.clean_up_after_delete(identity)
 
     removed = [f"{base}" for base, status in storage.items() if status == "removed"]
     skipped = [f"{base}:{status}" for base, status in storage.items() if status != "removed"]
-    logger.info("🗑️ Deleted soul %s (removed=%s)", soul_id, removed)
+    if not stats_removed:
+        skipped.append("stats")
+    if not sessions_released:
+        skipped.append("sessions")
+    skipped.extend(after_delete)
+    if failed:
+        # 資料已刪；登記各步都冪等，再刪一次會補清。
+        logger.error(
+            "Soul %s deleted but unregister steps failed: %s (skipped=%s)", soul_id, failed, skipped
+        )
+        raise ToukaException(ErrorCode.SOUL_UNREGISTER_INCOMPLETE, failed_steps=failed)
+    logger.info("🗑️ Deleted soul %s (removed=%s, skipped=%s)", soul_id, removed, skipped)
     return {"status": "success", "soul_id": soul_id, "removed": removed, "skipped": skipped}
 
 
@@ -521,12 +611,13 @@ def _remove_from_all_owned_agents(soul_id: str) -> None:  # noqa: IDENTITY_SSOT
 
 
 def _remove_identity_override(soul_id: str) -> None:  # noqa: IDENTITY_SSOT
-    """移除 identity_map 的 agent_overrides[soul_id]（冪等；正常建立的靈魂本就無此條目）。"""
-    current = permission_service.identity_map.model_dump()
-    overrides = current.get("agent_overrides", {})
-    if soul_id in overrides:
-        del overrides[soul_id]
-        permission_service.update_identity(current)
+    """移除 identity_map 的 agent_overrides（兩種寫法；冪等，正常建立的靈魂本就無此條目）.
+
+    鎖內從磁碟重讀、寫完立刻生效（ADR-0326）；讀不出來或寫不進去就丟例外，取消註冊會把
+    ``identity_override`` 列為失敗的步驟。
+    """
+    if not permission_service.remove_agent_overrides(legacy_spellings(soul_id)):
+        raise ToukaException(ErrorCode.SYSTEM_ERROR)
 
 
 def _persist_soul_files(

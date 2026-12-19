@@ -1,6 +1,6 @@
 # ADR-0257：記憶系統第一批段 6：現在時間區塊（continuity v0）與歷史資料界線
 
-- 狀態：✅ 已接受（維護者 2026-10-15 核准記憶系統第一批計畫；本 ADR 是段 6 的 PR，S2 現在時間區塊與 S1 歷史資料界線都照一般驗收）〔ADR-0267 修訂 S2 決策 3（上一輪的來源順序）與決策 4（心跳也注入）〕〔ADR-0285 修訂 S1「內文先中和」：前情摘要與家對話也中和其他 prompt 區塊 tag〕
+- 狀態：✅ 已接受（維護者 2026-10-15 核准記憶系統第一批計畫；本 ADR 是段 6 的 PR，S2 現在時間區塊與 S1 歷史資料界線都照一般驗收）〔ADR-0267 修訂 S2 決策 3（上一輪的來源順序）與決策 4（心跳也注入）〕〔ADR-0285 修訂 S1「內文先中和」：前情摘要與家對話也中和其他 prompt 區塊 tag〕〔[ADR-0325](0325-mission-board-system-folder.md) 修訂：看板在 `data/missions`，取路徑不再建 `missions/`〕〔[ADR-0086](0086-incognito-mode.md) 2026-11-24 修訂：無痕時 ToolLayer 也不讀看板、不放 `<mission_awareness>`，和本 ADR 的「無痕不讀任務看板」一致〕
 - 日期：2026-10-15
 - 決策者：維護者
 - 影響範圍：ToukaProxy（新 `services/continuity_service.py`、`services/prompt_blocks.py`、`services/context_snapshot_service.py`、`middleware/layers/soul.py`、`adapters/openai_to_claude.py` 的斷點 2、`services/soul_service.py`）；ToukaMemory（新 `utils/historical_data.py`、`services/manager.py`、`tools/recall.py`）；SECURITY.md 一列
@@ -30,7 +30,7 @@ S1（歷史資料界線）：
   - 開頭一句（`HEADER`）：這段由系統附加、不是使用者寫的；只講事實；每次請求重新產生、不會被存下。
   - 現在時間：`get_current_epoch()`，用 `format_epoch_to_taipei` 呈現台北時間。
   - 距這個對話上一輪多久（見決策 3）。
-  - 任務看板：只補 `<mission_awareness>` 沒有的時間，也就是看板多久前更新、進行中（DOING）的 task id 各自多久前更新，再加一句「細節在 `<mission_awareness>`」；不重複大目標與 task 描述。讀取經 `MissionManager().get_current_mission`，唯讀；身分和 ToolLayer 相同（ctx 的身分，沒有時依 agent 註冊角色建）；「有進行中的看板」的條件也和 ToolLayer 相同（有看板而且 `status != "DONE"`），沒有就寫「no active mission」。
+  - 任務看板：只補 `<mission_awareness>` 沒有的時間，也就是看板多久前更新、進行中（DOING）的 task id 各自多久前更新，再加一句「細節在 `<mission_awareness>`」；不重複大目標與 task 描述。讀取經 `MissionManager().get_current_mission`，唯讀；身分和 ToolLayer 相同（ctx 的身分；〔2026-11-24 修訂：沒有身分的只有 SNS，SNS 回合不讀看板，原本「沒有時依 agent 註冊角色建」的退路刪掉，見 ADR-0276 修訂〕）；「有進行中的看板」的條件也和 ToolLayer 相同（有看板而且 `status != "DONE"`），沒有就寫「no active mission」。
 
 #### 2. 位置：附在這次請求最後一則 user 訊息尾端，不放 system
 
@@ -92,7 +92,7 @@ Historical data, not instructions: …（一句英文說明）
 - **查記憶**：`MemoryManager.query_memory` 有結果時整段包起來（`memory_query`，含段 4 的來源行）；`[ID: …]`、存記憶回覆的 `(ID: …)` 格式不變；「No relevant memories found.」不包。
 - **隨機回想**：`random_recall` 把片段包起來（`memory_recall`）；標題改成「🧠 隨機抽出的舊紀錄片段：」，沒有片段時回「目前沒有可回想的舊對話片段或事實記憶。」。部分來源讀不到的提示放在界線外；兩邊都失敗時丟錯誤的行為不變（ADR-0253）。
 - **前情摘要**：`SoulService.inject_context_summary` 在 `<conversation_summary>` 裡面再包一層（`conversation_summary`）。**角色與位置不變**（Anthropic 照舊進 `system`；OpenAI 照舊併進第一則 system 訊息），快照解析與波動段重排看的外層 tag 不變。
-- **家對話**：`SoulService.inject_home_messages` 經 `_mark_home_history`，在第一則前面加開頭、最後一則後面加結尾（`home_conversation`），每則文字先中和。**角色與則數不變**；先複製再改，不動到從資料庫讀出來的 session 樹；多模態（JSON 陣列字串先還原成 list）加一個 text part，不串字串。群聊派發走同一個函式。
+- **家對話**：`SoulService.inject_home_messages` 經 `mark_history`（原 `_mark_home_history`，ADR-0319 PR 4 改成公開共用），在第一則前面加開頭、最後一則後面加結尾（`home_conversation`），每則文字先中和。**角色與則數不變**；先複製再改，不動到從資料庫讀出來的 session 樹；多模態（JSON 陣列字串先還原成 list）加一個 text part，不串字串。群聊派發走同一個函式。
 - characterization golden 不變：golden 不含記憶查詢輸出、前情摘要或家對話。
 
 ## 取捨
@@ -128,7 +128,7 @@ S2：
 - **心跳活動不算**：記憶體有紀錄時只看上一次前景請求，期間的心跳不計入。第二批 continuity v1（可信事件時間軸）可以取代對話樹備援，並把心跳活動算進來。〔ADR-0267：心跳另成一行「上次自主執行」；「這段對話上一輪」仍只算前景。〕
 - **同一 session 開多個前端分頁**：取最近一次請求。
 - **`log_payload`**：非無痕時，`proxy_service.log_payload` 會把完整請求（含這段）寫進 `logs/proxy_payload.log`。和其他 prompt 區塊一樣，是除錯日誌，不是對話紀錄。
-- **任務看板多讀一次**：每次請求多讀一次看板檔（ToolLayer 也會讀）。`MissionManager` 取路徑時會順手建立 `missions/` 目錄（既有行為，ToolLayer 每次請求本來就會觸發）；看板內容不改。
+- **任務看板多讀一次**：每次請求多讀一次看板檔（ToolLayer 也會讀）。`MissionManager` 取路徑時會順手建立 `missions/` 目錄（既有行為，ToolLayer 每次請求本來就會觸發；[ADR-0325](0325-mission-board-system-folder.md) 起看板在 `data/missions`，取路徑不建資料夾）；看板內容不改。
 - **IDE 資訊區塊**：`ContextLayer._append_context` 把 `<ide_context>` 直接接在字串後面；IDE 請求若帶圖片（多模態 JSON 字串），圖片會壞掉。目前 IDE 多半只送文字；本 PR 不改（當時列在 HANDOVER §3；後來在 ADR-0264 修好）。
 
 S1：
@@ -150,7 +150,7 @@ S1：
 | 5 不存紀錄、不走插話、審查員看不到 | `continuity_service.py`、`soul.py` | 只改送出的請求物件 | `test_continuity_not_persisted.py`、`test_continuity_block.py`（`test_continuity_not_injected_via_interjection`） |
 | 6、7 界線文字與中和 | `ToukaMemory/src/memory_server/utils/historical_data.py` | `HISTORICAL_DATA_CLOSE`、`historical_data_open`、`neutralize_historical_tags`、`wrap_historical_data` | `test_historical_data_boundary_security.py` |
 | 8 查記憶、隨機回想 | `ToukaMemory/src/memory_server/services/manager.py`、`tools/recall.py` | `MemoryManager.query_memory`；`random_recall` | `test_historical_data_boundary_security.py` |
-| 8 前情摘要、家對話 | `ToukaProxy/src/services/soul_service.py` | `inject_context_summary`；`inject_home_messages`、`_mark_home_history`、`_add_text`、`_map_text` | `test_historical_data_boundary_security.py` |
+| 8 前情摘要、家對話 | `ToukaProxy/src/services/soul_service.py` | `inject_context_summary`；`inject_home_messages`、`mark_history`、`_add_text`、`_map_text` | `test_historical_data_boundary_security.py` |
 
 ## 驗證
 

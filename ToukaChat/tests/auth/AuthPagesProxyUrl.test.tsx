@@ -25,7 +25,7 @@ describe.each([
     vi.restoreAllMocks();
     vi.spyOn(AuthContextModule, 'useAuth').mockReturnValue({
       isAuthenticated: false, isLoading: false, accessToken: null, user: null,
-      login: vi.fn(), logout: vi.fn(), refreshUser: vi.fn(),
+      login: vi.fn(), logout: vi.fn(), logoutEverywhere: vi.fn(), logoutNotice: null, refreshUser: vi.fn(),
     });
   });
 

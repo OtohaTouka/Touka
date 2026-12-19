@@ -13,7 +13,8 @@
 ### 核心服務
 - `GET /` - 服務識別
 - `POST /v1/auth/login` - 使用者登入
-- `POST /v1/auth/logout` - 使用者登出 ⭐
+- `POST /v1/auth/logout` - 使用者登出（只登出這一處，ADR-0336）⭐
+- `POST /v1/auth/logout/all` - 登出所有地方（ADR-0336）
 - `POST /v1/auth/refresh` - Token 刷新
 - `POST /v1/auth/change-password` - 自助修改密碼（驗當前密碼→清臨時旗標→撤銷 refresh token，DA25）⭐
 - `GET /stats` - 統計數據
@@ -46,7 +47,7 @@
 - `GET /editor/read` - 讀取實體檔案內容
 
 ### 系統設定 (UI Settings) ⭐
-- `GET /ui/settings/workspace` - 獲取主機工作區路徑設定
+- `GET /ui/settings/workspace` - 獲取主機工作區路徑設定；`project_space` 是登記專用空間的專案時要寫的位置（沒有專用空間時是 null）
 - `POST /ui/settings/workspace` - 更新主機工作區路徑設定
 
 ### 技能、權限與身分管理 (New) ⭐

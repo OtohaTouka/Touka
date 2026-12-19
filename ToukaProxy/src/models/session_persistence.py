@@ -6,6 +6,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from src.models.history import TreeHistory
 from src.models.identity import AgentIdentity
+from src.models.task_list import TaskListEvent
 from src.utils.auth_mode import AuthMode
 
 
@@ -86,6 +87,8 @@ class SessionDocument(PersistenceModel):
     active_skills: list[str]
     last_activity_at: int
     context_summary: str | None
+    # 解除綁定時綁的是誰（ADR-0326 決定 10）；有預設值：還原失敗、程序沒重啟時可能讀到沒有這欄的舊庫
+    former_agent_id: str | None = None
 
 
 class PresentSessionSnapshot(PersistenceModel):
@@ -109,12 +112,18 @@ type SessionSnapshotResponse = PresentSessionSnapshot | AbsentSessionSnapshot
 
 # 帶這個欄位的客戶端必須送這個對話完整的線性路徑；SoulLayer 據此在家對話本身不再插家對話
 class PersistedStreamAdmission(PersistenceModel):
-    """UI 已確認的 user 全樹版本；不是模型供應商參數或授權憑證。"""
+    """UI 已確認的 user 全樹版本；不是模型供應商參數或授權憑證。
+
+    ``typed``：這則是剛從輸入框送出的；``edited_from``：這則是編輯哪一則之後重送的。伺服器據此寫
+    送出紀錄（``utils/sent_messages_db.py``），兩個都沒帶（預設）就不寫；同時帶也不寫。
+    """
 
     mode: Literal["persistent"]
     revision: str = Field(min_length=1)
     user_parent_id: str = Field(min_length=1)
     assistant_node_id: str = Field(min_length=1)
+    typed: bool = False
+    edited_from: str | None = Field(default=None, min_length=1)
 
 
 class IncognitoStreamAdmission(PersistenceModel):
@@ -226,4 +235,5 @@ TRANSPORT_MODELS = (
     PresentSessionSnapshot,
     AbsentSessionSnapshot,
     SessionStreamStateResponse,
+    TaskListEvent,  # 任務清單的串流事件（ADR-0343 PR 3）
 )

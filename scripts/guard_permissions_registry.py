@@ -64,6 +64,9 @@ _WILDCARD = "*"
 _TOOL_FIELDS = ("allowed_tools", "denied_tools")
 _GLOBAL_TOOL_FIELDS = ("global_denied_tools",)
 _RISK_CLASSES = ("read_only", "safe", "dangerous")
+# 會讓記憶失效的動作最鬆到 safe（Auto 免審、Manual 仍要人按）；
+# read_only 會連 Manual 都免審（ADR-0350）
+_NEVER_READ_ONLY = frozenset({("memory_tools", "forget"), ("memory_tools", "manage_dups")})
 # P2：角色 deny self-only，全域 deny 走明示地板；兩者的裸 `"*"` 都是安全的 deny-all。
 _MCP_REF_FIELDS = {"allowed_mcp_servers": True, "denied_mcp_tools": True}
 _GLOBAL_MCP_REF_FIELDS = {"global_denied_mcp_tools": True}
@@ -182,19 +185,29 @@ def find_invalid_tool_risk_refs(policies: dict, valid: set[str], file: Path) -> 
         if name not in valid:
             out.append(Violation(file=file, role="", field="tool_risk.tools", name=name))
         if isinstance(entry, str):
+            # 整個工具寫成一個風險類時，底下的封存與整理重複也跟著是它
+            if entry == "read_only" and any(tool == name for tool, _ in _NEVER_READ_ONLY):
+                out.append(
+                    Violation(
+                        file=file,
+                        role="",
+                        field="tool_risk.write_floor",
+                        name=f"{name} must not be read_only",
+                    )
+                )
             if entry not in _RISK_CLASSES:
                 out.append(
                     Violation(file=file, role="", field="tool_risk.class", name=f"{name}={entry}")
                 )
         elif isinstance(entry, dict):
             for verb, cls in (entry.get("actions", {}) or {}).items():
-                if name == "memory_tools" and verb == "manage_dups" and cls != "dangerous":
+                if (name, verb) in _NEVER_READ_ONLY and cls == "read_only":
                     out.append(
                         Violation(
                             file=file,
                             role="",
                             field="tool_risk.write_floor",
-                            name="memory_tools.manage_dups must be dangerous",
+                            name=f"{name}.{verb} must not be read_only",
                         )
                     )
                 if cls not in _RISK_CLASSES:

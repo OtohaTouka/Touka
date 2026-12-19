@@ -30,6 +30,11 @@ def replying(session_id: str | None) -> Iterator[None]:
             del _running[session_id]
 
 
+def total() -> int:
+    """正在跑的 SNS 回覆數（開發者通道查工作用，ADR-0335）。"""
+    return sum(_running.values())
+
+
 def is_replying(session_id: str) -> bool:
     """這段對話還有回覆在跑."""
     return session_id in _running

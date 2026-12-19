@@ -30,7 +30,7 @@ repo 根目錄的 [`AGENTS.md`](AGENTS.md) 是給 AI 程式代理人（例如 Co
 
 ### 環境設置（首次接手 / fresh clone）
 
-**前置需求**：[uv](https://docs.astral.sh/uv/)、Node.js 24.22.1／npm 11.19.1、git。後端鎖定 **Python 3.12**（`.python-version`，uv 自動選用）。系統的 Node 是別的版本時不必改系統設定，用 [fnm](https://github.com/Schniz/fnm) 或 nvm 只替這次指令切換即可，例如 `fnm exec --using 24.22.1 -- npm run install:controlled`。
+**前置需求**：[uv](https://docs.astral.sh/uv/)、Node.js 24.22.3／npm 11.19.1、git。後端鎖定 **Python 3.12**（`.python-version`，uv 自動選用）。系統的 Node 是別的版本時不必改系統設定，用 [fnm](https://github.com/Schniz/fnm) 或 nvm 只替這次指令切換即可，例如 `fnm exec --using 24.22.3 -- npm run install:controlled`。
 
 ```bash
 # 1. 後端：一鍵佈建（uv workspace 單一 uv.lock：全部子專案依賴＋CPU 版 torch＋測試工具 dev group）
@@ -78,12 +78,12 @@ python -B -m pytest tests/
 
 **CI 綠燈就能開 PR。** 下面每一項都標了誰跑：
 
-- **「CI 會跑」**：GitHub Actions（`.github/workflows/native-tool-contracts.yml`）在 PR 上自動跑，全部要通過。想先在本機確認，就在**啟用的 root 3.12 venv** 內、用 Node 24.22.1／npm 11.19.1 照指令跑。本專案驗證優先原生 `python -B -m pytest`；如依 AGENTS 使用 `uv run`，仍須證明 interpreter、來源與 lock 正確，不混用全域 Python。
+- **「CI 會跑」**：GitHub Actions（`.github/workflows/native-tool-contracts.yml`）在 PR 上自動跑，全部要通過。想先在本機確認，就在**啟用的 root 3.12 venv** 內、用 Node 24.22.3／npm 11.19.1 照指令跑。本專案驗證優先原生 `python -B -m pytest`；如依 AGENTS 使用 `uv run`，仍須證明 interpreter、來源與 lock 正確，不混用全域 Python。
 - **「維護者合併前補跑」**：CI 不跑，因為要特定環境或比較久。維護者會在合併前補跑，你能跑的話歡迎先跑。
 
 ```bash
-# 1. 後端 pyflakes（CI 會跑）：四個產品子專案不能有未定義名稱、沒用到的匯入或變數，必須 0 錯誤
-ruff check --select F ToukaProxy/src ToukaMemory/src ToukaHeartbeat ToukaDispatch
+# 1. 後端 pyflakes（CI 會跑）：五個產品子專案不能有未定義名稱、沒用到的匯入或變數，必須 0 錯誤
+ruff check --select F ToukaProxy/src ToukaMemory/src ToukaHeartbeat ToukaDispatch ToukaLocal
 
 # 2. 後端完整 ruff 與型別檢查只減不增（CI 會跑）：每條規則、每種型別錯誤的數量必須和
 #    tests/lint/ruff_baseline.json、tests/lint/pyrefly_baseline.json 完全相等。CI 在第 5 項的 pytest
@@ -92,9 +92,13 @@ ruff check --select F ToukaProxy/src ToukaMemory/src ToukaHeartbeat ToukaDispatc
 #    python -B scripts/lint_ratchet.py ruff --update（型別檢查是 pyrefly --update）
 #    未用的函式、方法、類別不得增加：和 tests/lint/vulture_baseline.json 比，這道只有多出來才紅、少了不紅
 #    （test_vulture_ratchet.py）。接上或刪掉；確定要留才跑 vulture --update，並在 PR 說明逐項列出
+#    函式複雜度上限 15（ADR-0331）：超過的函式記在 tests/lint/complexity_baseline.json，兩個方向都紅
+#    （test_complexity_ratchet.py）。新超標或變複雜要拆到模組或方法層；變簡單、改名或搬檔才跑
+#    complexity --update，改名或搬檔要在 PR 說明逐項列出。CI 要跑完整測試才會紅，推送前先在本機跑
 python -B scripts/lint_ratchet.py ruff
 python -B scripts/lint_ratchet.py pyrefly
 python -B scripts/lint_ratchet.py vulture
+python -B scripts/lint_ratchet.py complexity
 
 # 3. 前端 ESLint 只減不增（CI 會跑）：Guard #35 跑完整 ESLint，對照 scripts/eslint_baseline.json，
 #    任一規則的 error 數比基準多就失敗（warning 不算）。要看逐條結果：cd ToukaChat && npm run lint
@@ -106,14 +110,24 @@ python -B scripts/guard_eslint_ratchet.py
 python -B scripts/guard_all.py
 
 # 5. 後端測試（CI 會跑）：新增測試檔時，在 tests/README.md 加一列（檔名放在反引號裡、不寫案例數），
-#    tests/lint/test_tests_readme_listing.py 會檢查
+#    tests/lint/test_tests_readme_listing.py 會檢查。CI 分 4 份在 4 台機器上同時跑（ADR-0360），
+#    要重現其中一份就加 --shard 2/4；失敗看 pytest (1)～(4)，contracts 只寫結果
 python -B -m pytest tests/
+
+# 5-1. 自動冒煙測試（CI 在 PR、合進 dev 後都跑，先不列為必過）：24 支各自在沙盒跑一條完整流程，
+#      模型是假的、不花額度，約 4 分鐘。改到身分、個人資料夾、記憶、MCP 或對話流程時先在本機跑
+python tests/smoke/run_all_smoke_tests.py
+
+# 5-2. 這次改的後端程式有沒有被測試跑到（維護者合併前補跑；只供參考、不擋，ADR-0360）：列出沒跑到的行。
+#      接上相關的測試檔就只跑那些，數字是下限；不接就跑全部，約 30 分鐘
+python scripts/measure_coverage.py --changed origin/dev tests/unit/test_auth_service.py
 
 # 6. 前端測試（CI 會跑）：npm run test 會先產生 artifact runtime 再跑 vitest
 cd ToukaChat && npm run test && cd ..
 
-# 6-1. 實際驗證（CI 會跑，先不列為必過）：真前端、真後端、假模型，全在沙盒、不花額度。改到畫面或
-#      畫面會用到的後端行為時跑；要有 .venv 與 Playwright 的瀏覽器（npx playwright install chromium）
+# 6-1. 實際驗證（CI 在 PR、合進 dev 後、每天都跑，先不列為必過）：真前端、真後端、假模型，全在沙盒、
+#      不花額度。改到畫面，或改到要跨前後端、跨回合或重新整理後才組得出來的靈魂輸入時跑，並在同一個 PR
+#      附對應的測試；要有 .venv 與 Playwright 的瀏覽器（npx playwright install chromium）
 cd ToukaChat && npm run test:e2e:real && cd ..
 
 # 7. ToukaIDE 測試、型別檢查、建置（CI 會跑）：照順序一個跑完再跑下一個，compile 與 package 會寫同一個 dist/

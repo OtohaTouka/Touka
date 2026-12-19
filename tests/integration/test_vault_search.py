@@ -43,7 +43,7 @@ async def test_project_tools_audit_callback(mock_identity):
     # Patch 引擎與審計函式
     engine_path = "src.tools.project_tools.core_write"
     audit_path = "src.tools.project_tools.add_project_event"
-    res_path = "src.tools.project_tools.resource_manager.get_project_path"
+    res_path = "src.services.resource_manager.resource_manager.get_project_path"
 
     with patch(engine_path, new_callable=AsyncMock) as mock_engine, \
          patch(audit_path, new_callable=AsyncMock) as mock_audit, \

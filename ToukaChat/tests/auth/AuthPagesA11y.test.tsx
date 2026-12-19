@@ -26,6 +26,7 @@ function mockAuth() {
     user: null,
     login: vi.fn(),
     logout: vi.fn(),
+    logoutEverywhere: vi.fn(), logoutNotice: null,
     refreshUser: vi.fn(),
   });
 }

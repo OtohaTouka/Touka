@@ -28,6 +28,7 @@ import contextlib
 import errno
 import fnmatch
 import functools
+import itertools
 import os
 import secrets
 import shutil
@@ -316,29 +317,36 @@ def _kind_of(info: os.stat_result) -> str:
     return "file" if stat.S_ISREG(info.st_mode) else "other"
 
 
-def kind_no_follow(path: Path | str) -> str:
-    """最後一段是什麼：``missing``／``file``／``dir``／``link``／``other``（不跟隨）。
+def lstat_no_follow(path: Path | str) -> os.stat_result | None:
+    """最後一段的 lstat（不跟隨）；不存在回 None。
 
-    上層路上有連結就拒絕；上層某一段不存在（或不是資料夾）回 ``missing``。
+    上層路上有連結就拒絕；上層某一段不存在（或不是資料夾）回 None。
     """
     p = Path(path)
     if _POSIX_DIR_FD:
         try:
             parent = _open_parent(p, make_parents=False)
         except (FileNotFoundError, NotADirectoryError):
-            return "missing"
+            return None
         try:
-            info = os.stat(p.name, dir_fd=parent, follow_symlinks=False)
+            return os.stat(p.name, dir_fd=parent, follow_symlinks=False)
         except (FileNotFoundError, NotADirectoryError):
-            return "missing"
+            return None
         except OSError as exc:
             raise _with_paths(exc, p) from None
         finally:
             os.close(parent)
-        return _kind_of(info)
     if _walk_no_links(p.parent) is None:
-        return "missing"
-    info = _lstat(p)
+        return None
+    return _lstat(p)
+
+
+def kind_no_follow(path: Path | str) -> str:
+    """最後一段是什麼：``missing``／``file``／``dir``／``link``／``other``（不跟隨）。
+
+    上層路上有連結就拒絕；上層某一段不存在（或不是資料夾）回 ``missing``。
+    """
+    info = lstat_no_follow(path)
     return "missing" if info is None else _kind_of(info)
 
 
@@ -383,13 +391,24 @@ def rename_entry_no_follow(parent: Path | str, old: str, new: str) -> None:
     ``new`` 已存在時丟 ``FileExistsError``；只差大小寫而且是同一個檔案（大小寫不分的檔案系統）
     時照常改名。兩個名稱都要是單段。
     """
+    move_entry_no_follow(parent, old, parent, new)
+
+
+def move_entry_no_follow(
+    src_parent: Path | str, old: str, dst_parent: Path | str, new: str
+) -> None:
+    """把 ``src_parent/old`` 搬到 ``dst_parent/new``（只改名、不複製；ADR-0328）。
+
+    兩個上層都不跟隨連結開、不建（目的上層要先存在）；``old`` 是連結（含 junction）就拒絕；
+    ``new`` 已存在時丟 ``FileExistsError``（只差大小寫的同一個檔案照常改名）。兩個名稱都要是
+    單段。跨裝置時照 ``os.rename`` 丟 ``OSError``（不退回複製）。
+    """
     if not (is_zone_segment(old) and is_zone_segment(new)):
         raise ZoneSegmentError
-    base = Path(parent)
     if _POSIX_DIR_FD:
-        _rename_entry(_FdTree(), base, old, new)
+        _move_entry(_FdTree(), Path(src_parent), old, Path(dst_parent), new)
     else:
-        _rename_entry(_PathTree(), base, old, new)
+        _move_entry(_PathTree(), Path(src_parent), old, Path(dst_parent), new)
 
 
 def write_text_no_follow(
@@ -509,8 +528,8 @@ class _TreeOps[H](Protocol):
         """開到 ``path`` 本身供列出內容；不存在回 None，路上或本身是連結就拒絕。"""
         ...
 
-    def names(self, holder: H, shown: Path) -> list[str]:
-        """容器裡的名稱，依名稱排序。"""
+    def names(self, holder: H, shown: Path, limit: int | None = None) -> list[str]:
+        """容器裡的名稱，依名稱排序；給了 ``limit`` 只讀前幾項（不整個資料夾讀進記憶體）。"""
         ...
 
     def lstat(self, holder: H, name: str, shown: Path) -> os.stat_result | None:
@@ -570,10 +589,10 @@ class _FdTree(_TreeOps[int]):
         return holder, os.fstat(holder)
 
     @override
-    def names(self, holder: int, shown: Path) -> list[str]:
+    def names(self, holder: int, shown: Path, limit: int | None = None) -> list[str]:
         try:
             with os.scandir(holder) as entries:
-                return sorted(entry.name for entry in entries)
+                return sorted(itertools.islice((entry.name for entry in entries), limit))
         except OSError as exc:
             raise _with_paths(exc, shown) from None
 
@@ -681,11 +700,11 @@ class _PathTree(_TreeOps[Path]):
         return path, info
 
     @override
-    def names(self, holder: Path, shown: Path) -> list[str]:
+    def names(self, holder: Path, shown: Path, limit: int | None = None) -> list[str]:
         if is_link(holder):
             raise _refused(shown)
         with os.scandir(holder) as entries:
-            return sorted(entry.name for entry in entries)
+            return sorted(itertools.islice((entry.name for entry in entries), limit))
 
     @override
     def lstat(self, holder: Path, name: str, shown: Path) -> os.stat_result | None:
@@ -754,20 +773,24 @@ class _PathTree(_TreeOps[Path]):
         return False
 
 
-def _rename_entry[H](ops: _TreeOps[H], base: Path, old: str, new: str) -> None:
-    holder = ops.open_parent(base / old)
+def _move_entry[H](ops: _TreeOps[H], src: Path, old: str, dst: Path, new: str) -> None:
+    source = ops.open_parent(src / old)
     try:
-        info = ops.lstat(holder, old, base / old)
-        if info is None:
-            raise _missing(base / old)
-        if _is_link_stat(info):
-            raise _refused(base / old)
-        existing = ops.lstat(holder, new, base / new)
-        if existing is not None and not os.path.samestat(existing, info):
-            raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(base / new))
-        ops.rename(holder, old, holder, new, base / old)
+        target = ops.open_parent(dst / new)
+        try:
+            info = ops.lstat(source, old, src / old)
+            if info is None:
+                raise _missing(src / old)
+            if _is_link_stat(info):
+                raise _refused(src / old)
+            existing = ops.lstat(target, new, dst / new)
+            if existing is not None and not os.path.samestat(existing, info):
+                raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(dst / new))
+            ops.rename(source, old, target, new, src / old)
+        finally:
+            ops.close(target)
     finally:
-        ops.close(holder)
+        ops.close(source)
 
 
 @dataclass
@@ -778,13 +801,15 @@ class WalkReport:
     走訪檢查；資料夾略過時底下整個不進去）；
     ``errors``：（相對 POSIX 路徑, errno）——讀不到、太深（``WALK_TOO_DEEP``）、
     走訪途中被換掉（``WALK_CHANGED``）、換了檔案系統（``EXDEV``）；
-    ``pruned``：``walk_pruned`` 剪掉的區根（錨點, 段落；整個錨點時段落是空的）。
+    ``pruned``：``walk_pruned`` 剪掉的區根（錨點, 段落；整個錨點時段落是空的）；
+    ``truncated``：有資料夾讀到 ``max_names`` 個名稱（可能沒讀完）。
     """
 
     links: int = 0
     bad_names: list[str] = field(default_factory=list)
     errors: list[tuple[str, int]] = field(default_factory=list)
     pruned: list[tuple[Anchor, tuple[str, ...]]] = field(default_factory=list)
+    truncated: bool = False
 
 
 class WalkEntry(NamedTuple):
@@ -805,6 +830,8 @@ class _WalkSettings:
     show_links: bool = False
     list_depth: int | None = None
     root_dev: int = 0
+    max_names: int | None = None  # 每個資料夾最多讀幾項（讀到上限記 ``truncated``）
+    skip_name: Callable[[tuple[str, ...]], bool] | None = None  # 回真：不 lstat，呼叫端自己記
 
 
 def _walk(
@@ -851,14 +878,17 @@ def _walk_dir[H](
 ) -> Iterator[tuple[WalkEntry, Callable[[], int] | None]]:
     found = settings.report
     try:
-        names = ops.names(holder, shown)
+        names = ops.names(holder, shown, settings.max_names)
     except OSError as exc:
         found.errors.append(("/".join(parts), exc.errno or 0))
         return
+    found.truncated |= len(names) == settings.max_names  # 只看名稱數：lstat 時不見的也算
     dirs: list[tuple[str, os.stat_result]] = []
     for name in names:
         if settings.check_names and not is_zone_segment(name):
             found.bad_names.append("/".join((*parts, name)))
+            continue
+        if settings.skip_name is not None and settings.skip_name((*parts, name)):
             continue
         try:
             info = ops.lstat(holder, name, shown / name)
@@ -987,6 +1017,19 @@ def _opened(
 
 
 _ZIP_CHUNK = 1024 * 8  # 和 ZipFile.write 一樣
+# zip 存得下的時間（DOS 日期：1980～2107 年；秒數只存偶數）
+_ZIP_EARLIEST = (1980, 1, 1, 0, 0, 0)
+_ZIP_LATEST = (2107, 12, 31, 23, 59, 58)
+
+
+def _zip_time(mtime: float) -> tuple[int, int, int, int, int, int]:
+    """檔案時間換成 zip 存得下的本機時間；超出範圍（或本機時間算不出來）的夾到邊界."""
+    try:
+        t = datetime.fromtimestamp(mtime).timetuple()
+    except (OverflowError, OSError, ValueError):
+        return _ZIP_EARLIEST if mtime < 0 else _ZIP_LATEST
+    stamp = (t.tm_year, t.tm_mon, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec)
+    return min(max(stamp, _ZIP_EARLIEST), _ZIP_LATEST)
 
 
 def zip_open_file(
@@ -994,11 +1037,15 @@ def zip_open_file(
 ) -> None:
     """把走訪開好的檔案寫進 zip：照 ``ZipFile.write`` 由 ``fstat`` 建 ``ZipInfo``（ADR-0293）.
 
-    時間（本機時間，和 ``ZipFile.write`` 相同）、權限、大小與壓縮方式都和 ``ZipFile.write`` 一樣；
+    時間（本機時間，和 ``ZipFile.write`` 相同）、大小與壓縮方式都和 ``ZipFile.write`` 一樣，權限只留
+    ``rwxr-xr-x`` 以內；
     最多寫 ``info.st_size`` 位元組，檔案在寫的時候變大也不多讀（大小上限照 ``fstat`` 算）。
+    zip 存不下的時間（1980 年以前、2107 年以後）夾到邊界，不讓整個打包失敗（ADR-0332 PR B）。
     """
-    zinfo = zipfile.ZipInfo(arcname, datetime.fromtimestamp(info.st_mtime).timetuple()[:6])
-    zinfo.external_attr = (info.st_mode & 0xFFFF) << 16
+    zinfo = zipfile.ZipInfo(arcname, _zip_time(info.st_mtime))
+    # 只留一般檔案與 rwxr-xr-x 以內的權限：setuid、setgid、sticky 與別人可寫都不帶進 zip
+    # （有些解壓工具還原權限時不套 umask；ADR-0332 PR B）
+    zinfo.external_attr = (stat.S_IFREG | (info.st_mode & 0o755)) << 16
     zinfo.file_size = info.st_size
     zinfo.compress_type = zf.compression
     remaining = info.st_size
@@ -1017,17 +1064,78 @@ def walk_pruned(
     skip_dir: Callable[[tuple[str, ...]], bool] | None = None,
     show_links: bool = False,
     list_depth: int | None = None,
+    max_names: int | None = None,
 ) -> Iterator[WalkEntry]:
     """走訪代理人資料夾以外的一棵樹（專案根、備份的 data 根）：不跟隨連結，遇到區根剪掉（R5）。
 
     剪掉的區根記在 ``report.pruned``，由呼叫端決定略過並計數（列、找、統計）或整個拒絕（刪、
     複製、打包）。名稱不檢查、可以跨檔案系統（專案的 find、grep 行為不變）。``skip_dir``、
-    ``show_links``、``list_depth`` 同 ``walk_no_follow``。
+    ``show_links``、``list_depth`` 同 ``walk_no_follow``；``max_names`` 是每個資料夾最多讀幾項。
     """
     settings = _pruned_settings(roots, report, anchors, skip_dir)
     settings.show_links, settings.list_depth = show_links, list_depth
+    settings.max_names = max_names
     for entry, _opener in _walk(Path(root), settings):
         yield entry
+
+
+# 列檔案時預設不顯示的名稱（任何深度）
+LIST_HIDDEN = frozenset({".git", "node_modules", "__pycache__", ".pytest_cache", ".ruff_cache"})
+
+
+def render_tree(
+    entries: list[WalkEntry], report: WalkReport, hidden: frozenset[str], max_depth: int
+) -> list[str]:
+    """把走訪結果排成 ``list_directory`` 的樹狀文字（同層依名稱排序；讀不到的照舊標示）."""
+    children: dict[tuple[str, ...], list[tuple[str, str]]] = {}
+    for entry in entries:
+        if entry.parts[-1] not in hidden:
+            children.setdefault(entry.parts[:-1], []).append((entry.parts[-1], entry.kind))
+    seen = {entry.parts for entry in entries}
+    unreadable: set[tuple[str, ...]] = set()
+    for rel, _code in report.errors:
+        parts = tuple(rel.split("/")) if rel else ()
+        unreadable.add(parts)
+        if parts and parts not in seen and parts[-1] not in hidden:
+            children.setdefault(parts[:-1], []).append((parts[-1], "dir"))
+
+    def build(parts: tuple[str, ...], depth: int, prefix: str) -> list[str]:
+        if depth > max_depth:
+            return [f"{prefix}... (max depth {max_depth} reached)"]
+        if parts in unreadable:
+            return [f"{prefix}└── [Permission Denied]"]
+        items = sorted(children.get(parts, []), key=lambda item: os.path.normcase(item[0]))
+        lines: list[str] = []
+        for i, (name, kind) in enumerate(items):
+            last = i == len(items) - 1
+            connector = "└── " if last else "├── "
+            if kind == "link":
+                lines.append(f"{prefix}{connector}{name} {LINK_NOT_FOLLOWED}")
+            elif kind == "dir":
+                lines.append(f"{prefix}{connector}{name}/")
+                inner = prefix + ("    " if last else "│   ")
+                lines.extend(build((*parts, name), depth + 1, inner))
+            else:
+                lines.append(f"{prefix}{connector}{name}")
+        if not items:
+            lines.append(f"{prefix}└── (empty)")
+        return lines
+
+    return build((), 1, "")
+
+
+def tree_lines(root: Path, max_depth: int, hidden: frozenset[str]) -> list[str]:
+    """``root`` 底下的樹狀文字（專案的列檔案，ADR-0332）：同 ``walk_pruned``，連結只列名稱.
+
+    根由呼叫端查過；根或上層是連結照樣拒絕。``hidden`` 的名稱任何深度都不列也不進入。
+    """
+    report = WalkReport()
+    walk = walk_pruned(
+        root, current_roots(), report, skip_dir=lambda parts: parts[-1] in hidden,
+        show_links=True, list_depth=max_depth,
+    )
+    entries = list(walk) if max_depth >= 1 else []
+    return render_tree(entries, report, hidden, max_depth)
 
 
 def walk_open_pruned(
@@ -1041,6 +1149,44 @@ def walk_open_pruned(
     """同 ``walk_pruned``，但只給不跟隨地開好的一般檔案（打包用，R4）；拿下一個前關掉上一個。"""
     settings = _pruned_settings(roots, report, anchors, skip_dir)
     yield from _opened(_walk(Path(root), settings), report)
+
+
+def walk_select_pruned(
+    root: Path | str,
+    roots: ZoneRoots,
+    report: WalkReport,
+    *,
+    want: Callable[[WalkEntry], bool],
+    anchors: Iterable[Anchor] = ENFORCED_ANCHORS,
+    skip_dir: Callable[[tuple[str, ...]], bool] | None = None,
+    max_names: int | None = None,
+    skip_name: Callable[[tuple[str, ...]], bool] | None = None,
+) -> Iterator[tuple[WalkEntry, IO[bytes] | None, os.stat_result | None]]:
+    """同 ``walk_pruned``（連結也列出），每一項都給；``want`` 為真的一般檔案另外不跟隨地開好.
+
+    開好的給（項目, 檔案, fstat），拿下一項前由這裡關掉；其他給（項目, None, None）。要開的在
+    開檔前被換成連結時種類改成 ``link``（計入 ``links``），開不了的改成 ``unreadable``（記進
+    ``errors``）。下載專案用（ADR-0332 PR B）：名單以外的不開。``max_names`` 同 ``walk_pruned``；
+    ``skip_name`` 收每個名稱的段落（lstat 之前），回真就不 lstat、不列。
+    """
+    settings = _pruned_settings(roots, report, anchors, skip_dir)
+    settings.show_links, settings.max_names, settings.skip_name = True, max_names, skip_name
+    for entry, opener in _walk(Path(root), settings):
+        if opener is None or not want(entry):
+            yield entry, None, None
+            continue
+        try:
+            fd = opener()
+        except LinkRefusedError:
+            report.links += 1
+            yield entry._replace(kind="link"), None, None
+            continue
+        except OSError as exc:
+            report.errors.append(("/".join(entry.parts), exc.errno or 0))
+            yield entry._replace(kind="unreadable"), None, None
+            continue
+        with os.fdopen(fd, "rb") as handle:
+            yield entry, handle, os.fstat(handle.fileno())
 
 
 def _pruned_settings(

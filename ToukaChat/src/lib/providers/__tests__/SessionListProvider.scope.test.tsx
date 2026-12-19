@@ -24,6 +24,8 @@ import { ChatProvider, useChat } from '../ChatProvider';
 import { useArtifacts } from '@/hooks/useArtifacts';
 import { useArtifactExtractor } from '@/hooks/useArtifactExtractor';
 import { useFailureDetails } from '@/lib/chat/failureDetailStore';
+import { applyTaskListEvent, useTaskLists } from '@/lib/chat/taskListStore';
+import { useInterjectionStore } from '@/lib/chat/interjectionStore';
 
 const wrapper = ({ children }: { children: React.ReactNode }) => <SessionListProvider><ChatProvider>{children}</ChatProvider></SessionListProvider>;
 const session = (title: string) => ({ id: 'same-id', title, updatedAt: 1, agent_id: 'synthetic',
@@ -129,6 +131,28 @@ describe('credential scope invalidates actual Chat view owners', () => {
     });
     await act(async () => {});
     expect(useFailureDetails.getState().details).toEqual({});
+  });
+
+  it('credential change forgets the interjections A left unsent (ADR-0357)', async () => {
+    await mountA();
+    useInterjectionStore.getState().add('same-id', { id: 'i1', text: 'typed by A', created_at: 1, urgent: false, status: 'queued', local: true });
+    act(() => {
+      h.scope = { ...h.scope, authenticatedPrincipalId: 'access:B', authEpoch: 2 };
+      for (const listener of h.listeners) listener();
+    });
+    await act(async () => {});
+    expect(useInterjectionStore.getState().take('same-id')).toEqual([]);
+  });
+
+  it('credential change forgets the task lists A saw (ADR-0343 PR 4)', async () => {
+    await mountA();
+    applyTaskListEvent('same-id', { goal: 'private A plan', status: 'DOING', updated_at: 1, removed_count: 0, tasks: [] });
+    act(() => {
+      h.scope = { ...h.scope, authenticatedPrincipalId: 'access:B', authEpoch: 2 };
+      for (const listener of h.listeners) listener();
+    });
+    await act(async () => {});
+    expect(useTaskLists.getState().lists).toEqual({});
   });
 
   it('a signal without a real credential change keeps the failure text', async () => {

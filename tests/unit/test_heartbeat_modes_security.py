@@ -34,13 +34,14 @@ from src.services import tool_executor as executor_module
 from src.services.approval_service import approval_service
 from src.services.auth_service import AuthService
 from src.services.auto_reviewer import AutoReviewer
-from src.services.completion import CompletionResult
 from src.services.permission_service import permission_service
 from src.services.review.budget import _reset_review_ledger
 from src.services.soul_service import SoulService
 from src.services.tool_executor import ToolExecutor
 from src.utils.async_db import SessionSnapshot
 from src.utils.permission_grants import NameGrant
+
+from tests.support.review import RecordingCompleter
 
 _SOUL = AgentIdentity.for_role(
     agent_id="Alice", role="Owner", is_human=False, capabilities=["heartbeat_awakening"]
@@ -53,23 +54,6 @@ _EXAMPLE = (
 _POLICY = AuthPoliciesConfig.model_validate(json.loads(_EXAMPLE.read_text(encoding="utf-8")))
 _REVIEWER_CONFIG = {"model": "claude-haiku-5-5", "max_tokens": 300, "timeout_s": 7.0}
 _WAIT_S = 5.0
-
-
-class _FakeCompleter:
-    def __init__(self) -> None:
-        self.calls: list[str] = []
-
-    async def __call__(
-        self, identity, purpose, model, system, user, max_tokens, timeout_s, response_schema=None
-    ) -> CompletionResult:
-        self.calls.append(user)
-        return CompletionResult(
-            text='{"verdict": "allow", "reason": "ok"}',
-            usage={},
-            cost_usd=0.0,
-            stop_reason="end",
-            error=None,
-        )
 
 
 class _Recorder:
@@ -171,8 +155,8 @@ def _tool_names(request: Any) -> set[str]:
     return {(t.get("function") or {}).get("name") for t in request.tools or []}
 
 
-def _executor(monkeypatch, registry: dict[str, Any]) -> tuple[ToolExecutor, _FakeCompleter]:
-    completer = _FakeCompleter()
+def _executor(monkeypatch, registry: dict[str, Any]) -> tuple[ToolExecutor, RecordingCompleter]:
+    completer = RecordingCompleter()
     reviewer = AutoReviewer(completer, config_loader=lambda: _REVIEWER_CONFIG)
     monkeypatch.setattr(executor_module, "auto_reviewer", reviewer)
     bindings = dict(executor_module.BUILTIN_EXECUTION_BINDINGS)
@@ -181,7 +165,7 @@ def _executor(monkeypatch, registry: dict[str, Any]) -> tuple[ToolExecutor, _Fak
             bindings[name] = replace(bindings[name], handler=handler)
     monkeypatch.setattr(executor_module, "BUILTIN_EXECUTION_BINDINGS", bindings)
     executor = ToolExecutor(
-        protocol_manager=None, tool_registry=registry, memory_tool_registry={}, plugin_registry={},
+        protocol_manager=None, tool_registry=registry, memory_tool_registry={},
         enforce_advertised=False,
     )
     return executor, completer

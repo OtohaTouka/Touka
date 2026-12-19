@@ -112,7 +112,7 @@ def _check_folder_names(
         return
     try:
         drive = resource_manager.soul_drive(identity)
-        names = _personal_drive_names()
+        names = personal_drive_names()
         present = drive is not None and resource_manager.zone_kind(drive) != "missing"
     except (OSError, ZoneRootsUnavailableError) as exc:
         logger.warning("🚫 Cannot list the personal space to check the agent name %r", agent_id)
@@ -128,7 +128,7 @@ def _refuse_alias(base_name: str, name: str) -> None:
     raise ToukaException(ErrorCode.VALIDATION_ERROR)
 
 
-def _personal_drive_names() -> set[str]:
+def personal_drive_names() -> set[str]:
     """個人空間錨點第一層的實際名稱（區內方法，不跟隨連結；列不完整丟 OSError）."""
     report = WalkReport()
     root = resource_manager.anchor_root(Anchor.PERSONAL_DRIVE)
@@ -249,7 +249,7 @@ def remove_soul_storage_dir(base_name: str, agent_id: str) -> str:
     if base_name not in _SOUL_STORAGE_BASES:
         return "violation"
     if base_name == "personal_drive":
-        return _remove_soul_drive(agent_id)
+        return remove_soul_drive(agent_id)
     base = Path(resource_manager.get_base_path()) / base_name
     target = base / agent_id
     if not validate_no_symlink_escape(target, base) or target.resolve() == base.resolve():
@@ -266,8 +266,12 @@ def remove_soul_storage_dir(base_name: str, agent_id: str) -> str:
         return "removed"
 
 
-def _remove_soul_drive(agent_id: str) -> str:
-    """個人空間走區內方法（ADR-0293）：本身是連結只刪連結，樹裡的連結也只刪本身."""
+def remove_soul_drive(agent_id: str) -> str:
+    """刪靈魂的個人空間，回傳同 ``remove_soul_storage_dir``.
+
+    走區內方法（ADR-0293）：本身是連結只刪連結，樹裡的連結也只刪本身。建立靈魂時補刪殘留的個人
+    空間也用它（ADR-0328）。
+    """
     drive = resource_manager.soul_drive(AgentIdentity(agent_id=agent_id))
     if drive is None:
         logger.warning("🚫 Soul purge sandbox violation: personal_drive/%s", agent_id)

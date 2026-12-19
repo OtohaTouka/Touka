@@ -167,7 +167,7 @@ async def test_status_fd_is_closed_when_the_command_times_out_or_is_cancelled(
 async def test_legacy_channel_runs_the_approved_command_through_the_launcher(
     monkeypatch, harness
 ):
-    async def _approve(*_args: Any) -> tuple[bool, None]:
+    async def _approve(*_args: Any, **_kwargs: Any) -> tuple[bool, None]:
         return True, None
 
     monkeypatch.setattr(terminal, "_is_touka_ui_available", lambda: True)

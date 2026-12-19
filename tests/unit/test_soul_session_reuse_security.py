@@ -20,6 +20,7 @@ from src.models.system_restore import RestoreStatus
 from src.routers import souls, system
 from src.services.agent_service import agent_service
 from src.services.resource_manager import resource_manager
+from src.services.soul_service import soul_service
 from src.services.user_service import UserService
 from src.utils import async_db
 
@@ -49,12 +50,16 @@ def soul_lifecycle(conversation_db: ConversationDB, tmp_path: Path, monkeypatch)
         result = passport(value)
         if result["agent_id"] == A.agent_id:
             config = tmp_path / "soul" / A.agent_id / "config.json"
-            result["is_toukasoul"] = config.exists() and json.loads(config.read_text()).get(
-                "is_toukasoul", False
-            )
+            try:
+                result["is_toukasoul"] = json.loads(config.read_text())["is_toukasoul"]
+            except (OSError, ValueError, KeyError):
+                result["is_toukasoul"] = False
         return result
 
     monkeypatch.setattr(agent_service, "identify_agent", identify)
+    monkeypatch.setattr(
+        soul_service, "has_soul_folder", lambda who: (tmp_path / "soul" / who.agent_id).is_dir()
+    )
     monkeypatch.setattr(
         agent_service,
         "get_all_agents",
@@ -87,6 +92,76 @@ async def visible_control() -> None:
     assert "allowed-control" in result
 
 
+def released(row: dict) -> dict:
+    """名字給新靈魂之前解除綁定（ADR-0326 決定 10）：不再綁著名字、家的標記清掉、記原本綁的名字.
+
+    只靠家的標記對上、綁著別的代理人（B）的列：只清家的標記，綁定與原本的對象不動。
+    """
+    mine = row["agent_id"] in (None, A.agent_id, f"ToukaSoul{A.agent_id}")
+    return {
+        **row,
+        "agent_id": None if mine else row["agent_id"],
+        "former_agent_id": (
+            row["agent_id"] or row["home_for_agent"] if mine else row["former_agent_id"]
+        ),
+        "is_home": 0,
+        "home_for_agent": None,
+        "session_scope_version": 0,
+    }
+
+
+async def test_repairing_a_broken_config_keeps_the_old_conversations(
+    conversation_db: ConversationDB, soul_lifecycle: Path
+) -> None:
+    """設定檔壞掉、在設定頁存檔重建：還是同一個靈魂，不能當成新建而看不到舊對話（ADR-0361）."""
+    await create()
+    await conversation_db.ui("old", "allowed-old")
+    (soul_lifecycle / "config.json").write_text("{half", encoding="utf-8")
+
+    await souls.update_soul(A.agent_id, SoulUpdateRequest(config=SoulConfig()), ADMIN)
+
+    result = await search(source="ui")
+    success(result, 1)
+    assert "allowed-old" in result
+
+
+@pytest.mark.parametrize("registered", [True, False])
+@pytest.mark.parametrize("alias", [False, True])
+async def test_nobody_can_plant_history_while_the_config_is_broken(
+    conversation_db: ConversationDB,
+    soul_lifecycle: Path,
+    monkeypatch,
+    alias: bool,
+    registered: bool,
+) -> None:
+    """設定壞掉時它暫時不算靈魂，但資料夾還在：不是擁有者的人照樣不能把對話綁給它."""
+    await create()
+    (soul_lifecycle / "config.json").write_text("{half", encoding="utf-8")
+    target = AgentIdentity(agent_id=f"ToukaSoul{A.agent_id}" if alias else A.agent_id)
+    known = agent_service.identify_agent
+    if not registered:  # 手動放進去的舊靈魂：登記表裡沒有它，壞掉時誰都認不出來
+
+        def only_souls(who):
+            found = known(who)
+            return found if found["is_toukasoul"] else None
+
+        monkeypatch.setattr(agent_service, "identify_agent", only_souls)
+
+    stranger = HUMAN.model_copy(update={"owned_agents": []})
+    refused = await ui_save(
+        "planted", caller=stranger, agent_id=target, messages=tree("forbidden-planted")
+    )
+    assert refused.persistence.status == "failed"
+    owner = HUMAN.model_copy(update={"owned_agents": [A.agent_id]})
+    saved = await ui_save("mine", caller=owner, agent_id=target, messages=tree("allowed-mine"))
+    assert saved.persistence.status == "saved"
+
+    await souls.update_soul(A.agent_id, SoulUpdateRequest(config=SoulConfig()), ADMIN)
+    result = await search(source="ui")
+    success(result, 1)
+    assert "allowed-mine" in result
+
+
 @pytest.mark.parametrize("alias", [False, True])
 async def test_deleted_soul_recreated_under_new_owner_hides_old_history(
     conversation_db: ConversationDB, soul_lifecycle: Path, alias: bool
@@ -99,13 +174,14 @@ async def test_deleted_soul_recreated_under_new_owner_hides_old_history(
     success(await search(source="ui"), 1)
     await souls.delete_soul(A.agent_id, SoulDeleteRequest(admin_password="unused"), ADMIN)
     assert not soul_lifecycle.exists()
-    assert await raw_row("old") == before
+    # 刪除時（鎖內、取消註冊之後）就解除綁定；建立同名時沒有東西可解除
+    assert await raw_row("old") == released(before)
     await create()
     await conversation_db.ui("new", "allowed-new-owner", owner=ADMIN.agent_id)
     result = await search(source="ui")
     success(result, 1)
     assert "allowed-new-owner" in result and "forbidden-old-owner" not in result
-    assert await raw_row("old") == {**before, "session_scope_version": 0}
+    assert await raw_row("old") == released(before)
     await visible_control()
 
 
@@ -260,7 +336,8 @@ async def test_human_preclaim_is_not_new_souls_history(
     result = await search(source="ui")
     success(result, 1)
     assert "allowed-new" in result and "forbidden-planted" not in result
-    assert await raw_row("preclaim") == {**before, "session_scope_version": 0}
+    # 搶先綁到還沒建的名字：建立時解除綁定，只剩那位人類與管理員
+    assert await raw_row("preclaim") == released(before)
     await visible_control()
 
 
@@ -314,12 +391,15 @@ async def test_every_new_soul_entry_lowers_all_candidate_metadata_atomically(
     else:
         await souls.update_soul(A.agent_id, SoulUpdateRequest(config=SoulConfig()), ADMIN)
     statements = list(conversation_db.statements)
+    # 建立靈魂：名字沒人用，先解除綁定（多一個交易，ADR-0326 決定 10），再降兩次標記
+    transactions = 3 if entry == "create" else 2
     for sid, row in rows.items():
-        assert await raw_row(sid) == {**row, "session_scope_version": 0}
+        expected = released(row) if entry == "create" else {**row, "session_scope_version": 0}
+        assert await raw_row(sid) == expected
     assert (await raw_row("already-zero"))["session_scope_version"] == 0
     assert await raw_row("control") == control
-    assert sum(s.startswith("BEGIN IMMEDIATE") for s in statements) == 2
-    assert sum(s == "COMMIT" for s in statements) == 2
+    assert sum(s.startswith("BEGIN IMMEDIATE") for s in statements) == transactions
+    assert sum(s == "COMMIT" for s in statements) == transactions
     await visible_control()
 
 
@@ -418,7 +498,10 @@ async def test_restore_cannot_revive_preclaimed_history(
     success(await search(source="ui"), 0)
     success(await search(B, source="ui"), 0)
     for sid, row in before.items():
-        assert await raw_row(sid) == {**row, "session_scope_version": 0}
+        expected = {**row, "session_scope_version": 0}
+        if outcome == "no-db-in-archive" and sid == "plant":
+            expected = released(row)  # 資料庫沒有被還原：留著建立時解除綁定的結果
+        assert await raw_row(sid) == expected
     assert exits == ([] if outcome == "partial-failure" else [0])
     if outcome == "partial-failure":
         assert system._last_restore.model_dump() == {

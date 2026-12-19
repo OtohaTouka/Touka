@@ -56,14 +56,18 @@ from src.protocols.mcp.mrtr import (
     McpMrtrError,
 )
 from src.protocols.mcp.sdk_adapter import UNKNOWN_PROTOCOL_VERSION
-from src.services.authorization_gateway import require_human_requester, require_privileged
+from src.services.authorization_gateway import (
+    require_fresh_now,
+    require_human_requester,
+    require_privileged,
+)
 from src.services.hooks.lifecycle import notify_config_change
 from src.services.identity_router import get_verified_identity
 from src.services.isolation.consent import Consent
 from src.services.isolation.mcp_launch import manual_start_subject, origin_record
 from src.services.isolation.profiles import authorize_derived_path, current_layout
 from src.services.isolation.status import FallbackPlan
-from src.services.mcp_hub_service import MCPHubService, _read_json_or_raise, derive_server_key
+from src.services.mcp_hub_service import MCPHubService, derive_server_key
 from src.services.mcp_isolation_store import (
     ENTRY_CHANGED,
     McpIsolationStore,
@@ -77,7 +81,7 @@ from src.services.mcp_isolation_store import (
 )
 from src.services.permission_service import permission_service
 from src.services.resource_manager import resource_manager
-from src.utils import mcp_tool_policy
+from src.utils import config_document, mcp_tool_policy
 from src.utils.csrf_guard import verify_origin
 from src.utils.mcp_origin import (
     OriginRecord,
@@ -228,6 +232,26 @@ class MCPConfigResponse(BaseModel):
     mcpServers: dict[str, MCPServerItem]
 
 
+class InvalidMcpServer(BaseModel):
+    """設定頁看不懂的一台；只說位置與錯誤類型，不帶內容（裡面可能有金鑰）。"""
+
+    name: str
+    where: str
+    kind: str
+
+
+class McpConfigView(MCPConfigResponse):
+    """設定頁讀取：看得懂的照常回，看不懂的另外列出來（ADR-0361）。"""
+
+    invalid_servers: list[InvalidMcpServer] = []
+
+
+class McpConfigSaveRequest(MCPConfigResponse):
+    """設定頁存檔；磁碟上看不懂的條目一律保留，只有在這裡點名的才刪（ADR-0361）。"""
+
+    remove_invalid: list[str] = []
+
+
 class MCPHubServerItem(BaseModel):
     """MCP Hub 中的伺服器項目模型。"""
 
@@ -344,7 +368,8 @@ async def restart_mcp_server(
 
     不寫設定、只重生已設定的伺服器（破壞性低）；但**會中斷該伺服器進行中的工具呼叫**。
     回傳重啟後的最新狀態供前端即時更新。body 帶 ``isolation_ack`` 時是手動啟動等隔離的
-    自建 MCP：要人類請求者，``generation``、``bound`` 與降級去處都要和現在的一樣。
+    自建 MCP：要人類請求者，``generation``、``bound`` 與降級去處都要和現在的一樣；同意降低隔離
+    （去處可以是不隔離直接跑）要當下驗證（ADR-0352 PR 2a D7-7）。
     """
     verify_origin(http_request)
     # protocol_manager 為 main 模組單例；router 於頂層 import main 會循環，故同 list 端點於
@@ -359,6 +384,8 @@ async def restart_mcp_server(
             ErrorCode.VALIDATION_ERROR,
             detail_override=f"找不到 MCP 伺服器：{server_name}",
         )
+    if body is not None and body.isolation_ack is not None:
+        await require_fresh_now(http_request)
     try:
         if body is not None and body.isolation_ack is not None:
             ok = await _manual_start(server_name, body, identity, protocol_manager, http_request)
@@ -706,37 +733,70 @@ def _prepare_config_for_save(
     existing_servers: dict[str, Any],
 ) -> dict[str, Any]:
     """保留 wire 未明示欄位；避免 Pydantic 預設值覆寫磁碟既有政策。"""
-    incoming = config.model_dump(exclude_unset=True)
+    incoming = config.model_dump(exclude_unset=True, include={"mcpServers"})
     return _preserve_masked_env(incoming, existing_servers)
 
 
-@router.get("/ui/config", response_model=MCPConfigResponse)
+@router.get("/ui/config", response_model=McpConfigView)
 async def get_mcp_config(
     _identity: AgentIdentity = Depends(_require_mcp_role),  # noqa: B008
 ) -> dict[str, Any]:
     """讀取 MCP 伺服器配置檔案 (server_config.json)。
 
-    M4 fix: validates the on-disk config through MCPConfigResponse.model_validate()
-    so that any injected malicious commands in server_config.json are rejected
-    before being returned to the caller.
+    M4 fix: validates every on-disk entry through MCPServerItem so that any
+    injected malicious commands in server_config.json are rejected before being
+    returned to the caller. Entries it cannot accept are named, never echoed, and
+    the others still show (ADR-0361).
     """
-    config_path = get_mcp_config_path()
-    try:
-        data = resource_manager.read_json(config_path)
-        if not data:
-            return {"mcpServers": {}}
+    document = config_document.read_for_update(get_mcp_config_path(), _check_page_shape)
+    understood, invalid = _split_servers(document.get("mcpServers", {}))
+    servers = {name: item.model_dump() for name, item in understood.items()}
+    # P1：回傳前遮罩 env secret 類值（已設定不洩漏內容；write-only）。
+    return {**_redact_env({"mcpServers": servers}), "invalid_servers": list(invalid.values())}
 
-        # M4 fix: validate through Pydantic — rejects shell injection in command fields
+
+def _check_page_shape(document: dict[str, Any]) -> None:
+    """設定頁整份重寫清單，所以打錯字的 ``mcpServers`` 也要擋（別的寫入者只加一台，不會蓋掉）。"""
+    config_document.require_any_key(document, ("mcpServers",))
+    config_document.mcp_servers(document)
+
+
+def _split_servers(
+    servers: dict[str, Any],
+) -> tuple[dict[str, MCPServerItem], dict[str, InvalidMcpServer]]:
+    """逐台看：設定頁看得懂的，和看不懂的（連同位置與錯誤類型）。"""
+    understood: dict[str, MCPServerItem] = {}
+    invalid: dict[str, InvalidMcpServer] = {}
+    for name, entry in servers.items():
         try:
-            validated = MCPConfigResponse.model_validate(data)
-            # P1：回傳前遮罩 env secret 類值（已設定不洩漏內容；write-only）。
-            return _redact_env(validated.model_dump())
-        except ValidationError as ve:
-            logger.warning("⚠️ [MCP] Config validation failed (potential injection): %s", ve)
-            return {"mcpServers": {}}
-    except Exception:
-        logger.exception("Failed to read mcp config")
-        return {"mcpServers": {}}
+            understood[name] = MCPServerItem.model_validate(entry)
+        except ValidationError as exc:
+            where, kind = config_document.first_problem(exc)
+            logger.warning("⚠️ [MCP] Entry %r is not valid (%s: %s)", name, where, kind)
+            invalid[name] = InvalidMcpServer(name=name, where=where, kind=kind)
+    return understood, invalid
+
+
+_FROM_THE_PAGE = {"command", "args", "env", "url", "headers", "enabled"}
+"""修好一台時由請求決定的欄位；其餘（工具限制、隔離、授權…）要從磁碟帶過去。"""
+
+
+def _before_repair(name: str, entry: dict[str, Any]) -> dict[str, Any]:
+    """送來同名的一台要修好它時，當作「原本的」條目。
+
+    要帶過去的欄位寫錯型別就拒絕存檔：當成沒有的話，停用的工具會被打開（ADR-0361）。
+    """
+    try:
+        MCPServerItem.model_validate(entry)
+    except ValidationError as exc:
+        for error in exc.errors():
+            field = error["loc"][0] if error["loc"] else None
+            if field in MCPServerItem.model_fields and field not in _FROM_THE_PAGE:
+                where = config_document.place(("mcpServers", name, *error["loc"]))
+                raise config_document.unreadable(get_mcp_config_path(), where) from None
+    env = entry.get("env")
+    strings = {k: v for k, v in env.items() if isinstance(v, str)} if isinstance(env, dict) else {}
+    return {**entry, "env": strings}
 
 
 def _is_human_requester(identity: AgentIdentity) -> bool:
@@ -746,13 +806,6 @@ def _is_human_requester(identity: AgentIdentity) -> bool:
     except ToukaException:
         return False
     return True
-
-
-def _existing_servers(config_path: Path) -> dict[str, Any]:
-    """讀磁碟上的條目；存在卻讀不到時丟 ``PERSISTENCE_ERROR``（不當成空的，否則每台都變新名稱）。"""
-    raw = _read_json_or_raise(str(config_path))
-    servers = raw.get("mcpServers") if isinstance(raw, dict) else None
-    return servers if isinstance(servers, dict) else {}
 
 
 async def _forget_deleted(store: McpIsolationStore, names: set[str]) -> None:
@@ -765,19 +818,34 @@ async def _forget_deleted(store: McpIsolationStore, names: set[str]) -> None:
 
 @router.post("/ui/config")
 async def save_mcp_config(
-    config: MCPConfigResponse,
+    config: McpConfigSaveRequest,
     identity: AgentIdentity = Depends(_require_mcp_role),  # noqa: B008
 ) -> McpConfigSaveResponse:
     """保存 MCP 伺服器配置並嘗試熱重載服務。
 
     隔離設定檔（ADR-0275）：新名稱與程式變了的條目先寫紀錄、再寫設定；刪掉的條目
-    寫完設定才清紀錄。請求與回應的形狀照舊，只多 ``isolation_cleared``。
+    寫完設定才清紀錄。
+
+    磁碟上看不懂的條目（ADR-0361）：對帳之前先分出來照原樣保留，``remove_invalid`` 點名的才刪；
+    送來同名的條目算修好它。看得懂沒有由這裡用磁碟上的內容判斷，不信請求說的。
     """
     config_path = get_mcp_config_path()
+    document = config_document.read_for_update(config_path, _check_page_shape)
+    on_disk = document.get("mcpServers", {})
+    understood, invalid = _split_servers(on_disk)
+    kept = {
+        name: on_disk[name]
+        for name in invalid
+        if name not in config.mcpServers and name not in config.remove_invalid
+    }
+    existing_servers = {name: on_disk[name] for name in understood} | {
+        name: _before_repair(name, on_disk[name])
+        for name in invalid
+        if name in config.mcpServers and isinstance(on_disk[name], dict)
+    }
     # P1 write-only：收到的遮罩佔位 env 還原為磁碟既值（sentinel 永不落盤）。
-    existing_servers = _existing_servers(config_path)
-    resolved = _prepare_config_for_save(config, existing_servers)
-    incoming = resolved.get("mcpServers") or {}
+    incoming = _prepare_config_for_save(config, existing_servers).get("mcpServers") or {}
+    resolved = {**document, "mcpServers": {**kept, **incoming}}
     store = McpIsolationStore(config_path.parent)
     cleared: list[str] = []
     human = _is_human_requester(identity)
@@ -789,7 +857,7 @@ async def save_mcp_config(
     try:
         resource_manager.make_dir(config_path.parent)
         resource_manager.write_json(config_path, resolved, indent=4)
-        if removed := set(existing_servers) - set(incoming):
+        if removed := set(on_disk) - set(resolved["mcpServers"]):
             await _forget_deleted(store, removed)
 
         # 嘗試重新載入 ProtocolRegistry
@@ -850,7 +918,8 @@ async def _classify_entry(
 
 def _current_entry(server_name: str) -> dict[str, Any]:
     """磁碟上的條目（含停用的）；沒有就 422。"""
-    entry = _existing_servers(get_mcp_config_path()).get(server_name)
+    document = config_document.read_for_update(get_mcp_config_path(), config_document.mcp_servers)
+    entry = config_document.mcp_servers(document).get(server_name)
     if not isinstance(entry, dict):
         raise ToukaException(ErrorCode.VALIDATION_ERROR, detail_override=MCP_SERVER_NOT_FOUND)
     return entry
@@ -1089,6 +1158,8 @@ async def sync_mcp_hub(
     try:
         result = await svc.sync()
         return {"status": result["status"], "message": f"Synced {result.get('synced', 0)} servers"}
+    except ToukaException:  # 清單檔讀不出來：原因要照樣回給畫面
+        raise
     except Exception:
         # 例外原文只寫進 log，回標準錯誤（ADR-0304，CodeQL #69）
         logger.exception("Sync failed")

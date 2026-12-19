@@ -38,6 +38,7 @@ def test_live_api_policy_is_the_machine_readable_ssot() -> None:
         "creation_model_judge",
         "manual_live_chat_probe",
         "manual_memory_eval_probe",
+        "manual_project_rules_probe",
         "manual_thinking_latency_probe",
         "scorecard_cli",
         "scorecard_debug_endpoint",
@@ -385,6 +386,32 @@ def test_manual_memory_eval_probe_is_sandboxed_and_strictly_bounded() -> None:
     assert "LiveApiCallBudget" in source
     assert 'operation_id="manual_memory_eval_probe"' in source
     assert 'write_scope="temporary sandbox only"' in source
+
+
+def test_manual_project_rules_probe_is_gated_sandboxed_and_bounded() -> None:
+    """E3（ADR-0340）：人工閘先於 dotenv、沙盒先於產品 import；12 個請求、不重試、不換型號。"""
+    path = ROOT / "tests" / "smoke" / "manual" / "project_rules_probe.py"
+    source = path.read_text(encoding="utf-8")
+
+    assert APPROVAL_FLAG in source
+    assert source.index("preflight_live_api_cli(") < source.index("from dotenv import load_dotenv")
+    assert source.index("enable_smoke_sandbox(") < source.index("load_dotenv(env_file_of")
+    assert source.index("load_dotenv(env_file_of") < source.index("from src")
+    assert "MAX_PROVIDER_REQUESTS = 12" in source
+    assert "MAX_BUDGET_USD = 3.0" in source
+    assert "LiveApiCallBudget" in source
+    assert "provider_requests<=" in source
+    assert '"provider_retry=0"' in source
+    assert '"fallback=0"' in source
+    assert "operation_id=OPERATION_ID" in source
+    assert 'OPERATION_ID = "manual_project_rules_probe"' in source
+    assert 'write_scope="temporary sandbox only"' in source
+    manifest = importlib.import_module("tests.smoke.manifest")
+    manual = {spec.path: spec for spec in manifest.MANUAL_LIVE_SPECS}
+    assert "manual/project_rules_probe.py" in manual
+    assert "manual/project_rules_probe.py" not in {s.path for s in manifest.AUTOMATED_SANDBOXED}
+    assert (manual["manual/project_rules_probe.py"].execution_class,
+            manual["manual/project_rules_probe.py"].metered_api) == ("MANUAL_LIVE", True)
 
 
 def test_memory_eval_probe_is_never_auto_discovered() -> None:

@@ -22,6 +22,7 @@ import {
   selectSoul,
   sendMessage,
   shot,
+  waitForModelPicker,
 } from "./lib/ui";
 
 const FOUR_EVENTS = ["UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"];
@@ -44,7 +45,7 @@ const EXPECTED_KEYS: Record<string, string[]> = {
 
 let adminToken = "";
 
-// API 準備要排在瀏覽器登入之前：再登入會換掉瀏覽器的 refresh token。
+// API 準備排在瀏覽器登入之前（以前再登入會換掉瀏覽器的 refresh token；ADR-0334 之後每次登入各算一處，順序照舊）。
 test.beforeEach(async ({ page }) => {
   adminToken = await adminLogin();
   await disableHooks(adminToken);
@@ -53,6 +54,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 test("一般對話：按傳送後假模型的回覆顯示在畫面上", async ({ page }, info) => {
+  await waitForModelPicker(page);
   await composer(page).fill("你好，這是實際驗證");
   await page.getByRole("button", { name: "傳送" }).click();
   await expect(page.getByText(FAKE_TEXT_REPLY).first()).toBeVisible();

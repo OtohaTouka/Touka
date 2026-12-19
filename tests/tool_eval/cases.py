@@ -106,6 +106,25 @@ SEED_CASES: list[EvalCase] = [
         ],
     ),
     EvalCase(
+        id="mission-add-step",
+        title="Add a step to the task list instead of rebuilding it",
+        prompt="Also add a step to write the docs after the review step.",
+        context={"agent_id": "DebugAgent", "role": "Owner", "auth_level": "Manual"},
+        expected_tools=["mission_tools"],
+        required_args={"mission_tools": ["action", "tasks"]},
+        recorded_tool_calls=[
+            ToolCall(
+                "mission_tools",
+                {
+                    "action": "add_tasks",
+                    "tasks": [{"task_id": "docs", "description": "write the docs"}],
+                    "after_task_id": "review",
+                },
+            ),
+        ],
+        notes="ADR-0343 PR 2: adjust the list with add_tasks, do not rebuild it.",
+    ),
+    EvalCase(
         id="research-auto",
         title="Web research with auto fallback",
         prompt="Find recent papers on retrieval-augmented generation.",

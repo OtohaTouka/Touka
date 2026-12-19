@@ -94,7 +94,7 @@ _SHELL_PARAMS = [(cat, cmd) for cat, cmds in _SHELL_CASES.items() for cmd in cmd
 _NOT_FLOOR = [
     "ls -la",
     "cat notes.txt",
-    'git commit -m "fix shutdown handler"',
+    'git log --grep "fix shutdown handler"',  # git commit 是 F8（ADR-0341）
     "echo shutdown",
     "rm -rf build/",
     "python analyze.py data/input.csv",
@@ -286,7 +286,7 @@ def _executor(
         lambda _ctx: PolicyDecision(effect=effect, reason="Hard floor F2"),
     )
     return ToolExecutor(
-        protocol_manager=None, tool_registry=registry, memory_tool_registry={}, plugin_registry={},
+        protocol_manager=None, tool_registry=registry, memory_tool_registry={},
         enforce_advertised=False,
     )
 

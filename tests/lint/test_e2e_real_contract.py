@@ -15,12 +15,36 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github/workflows/e2e-real.yml"
 BACKEND = ROOT / "tests/e2e/serve_real_backend.py"
+FAKE_MCP = ROOT / "tests/e2e/fake_mcp_server.py"
+E2E_LIB = ROOT / "ToukaChat/e2e-real/lib"
+NODE_SERVERS = ("fake_model.ts", "hook_sink.ts")
+# 產品的 HTTP 客戶端閒置 5 秒就丟連線；測試用的伺服器要撐得比它久很多，
+# 才不會兩邊同時到期（ADR-0295 決定 15）
+MIN_KEEP_ALIVE_S = 60
 PINNED_ACTION = re.compile(r"[^@]+@[0-9a-f]{40}")
 CREDENTIAL_USE = re.compile(r"\bsecrets\b|github\.token|GITHUB_TOKEN")
 READ_ONLY = {"contents": "read"}
 PRODUCT_PACKAGES = {"src", "memory_server", "toukaheartbeat", "toukadispatch"}
 CLOSE_FIX_CALL = "proactor_close_fix.install"
 SERVE_CALL = "uvicorn_server.run"
+# 例行跑（ADR-0295 決定 17、18）
+E2E_SPECS = ROOT / "ToukaChat/e2e-real"
+OUTPUT_DIR = "${{ runner.temp }}/e2e-real-output"
+PR_ONLY_CANCEL = "${{ github.event_name == 'pull_request' }}"
+RUN_GROUP = (
+    "e2e-real-${{ github.event_name == 'pull_request' && "
+    "format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}"
+)
+DAILY_REF = "${{ github.event_name == 'schedule' && 'dev' || '' }}"
+CACHE_UNLESS_DAILY = "${{ github.event_name != 'schedule' }}"
+TESTED_COMMIT = 'echo "::notice title=Tested commit::$(git rev-parse HEAD)"'
+DROP_CHECK_IF = "${{ !cancelled() && steps.e2e.outcome != 'skipped' }}"
+DROP_WARNING = "::warning title=Unexpected MCP drop::"
+INTENTIONAL_DROP_CALL = re.compile(r"\b(?:breakMcpViaHealthCheck|armMcpAbort)\(")
+ARM_CALL = re.compile(r"\barmMcpAbort\(")
+SHELL_VARIABLE = re.compile(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)")
+TEST_SKIPS = re.compile(r"\btest\.(?:skip|fixme|only)\b|\.(?:skip|fixme)\(")
+ABORT_SWITCH_PATH = "/control/abort-next"
 
 
 def _workflow() -> dict:
@@ -29,6 +53,21 @@ def _workflow() -> dict:
 
 def _steps(workflow: dict) -> list[dict]:
     return [step for job in workflow["jobs"].values() for step in job["steps"]]
+
+
+def _step(steps: list[dict], key: str, value: str) -> dict:
+    found = [step for step in steps if str(step.get(key, "")).startswith(value)]
+    assert len(found) == 1, (key, value)
+    return found[0]
+
+
+def _lost_log_line() -> str:
+    """constants.ts 的 MCP_LOST_LOG_LINE 展開後的字（產品寫進 backend.log 的斷線行）."""
+    constants = (E2E_LIB / "constants.ts").read_text(encoding="utf-8")
+    server = re.search(r'export const MCP_SERVER = "([^"]+)";', constants)
+    template = re.search(r"export const MCP_LOST_LOG_LINE = `([^`]+)`;", constants)
+    assert server and template
+    return template.group(1).replace("${MCP_SERVER}", server.group(1))
 
 
 def _imported_packages(node: ast.AST) -> set[str]:
@@ -75,10 +114,74 @@ def test_workflow_has_no_secrets_and_read_only_permissions() -> None:
         assert job.get("permissions", READ_ONLY) == READ_ONLY, name
 
 
-def test_workflow_triggers_only_on_prs_into_dev_and_main_or_by_hand() -> None:
+def test_workflow_runs_on_prs_after_merging_into_dev_daily_and_by_hand() -> None:
     triggers = _workflow()[True]  # PyYAML 把 on 讀成 True
-    assert set(triggers) == {"pull_request", "workflow_dispatch"}
+    assert set(triggers) == {"pull_request", "push", "schedule", "workflow_dispatch"}
     assert set(triggers["pull_request"]["branches"]) == {"dev", "main"}
+    # 進 main 一律經 PR；push 只篩 dev，不加 tags、paths 等條件
+    assert triggers["push"] == {"branches": ["dev"]}
+    assert len(triggers["schedule"]) == 1 and set(triggers["schedule"][0]) == {"cron"}
+
+
+def test_only_pr_runs_cancel_each_other() -> None:
+    # 同一組不取消時 GitHub 只留一個等候中，所以 dev、排程、手動要每次各自一組
+    concurrency = _workflow()["concurrency"]
+    assert concurrency == {"group": RUN_GROUP, "cancel-in-progress": PR_ONLY_CANCEL}
+
+
+def test_the_daily_run_tests_dev_and_shows_which_commit() -> None:
+    steps = _steps(_workflow())
+    checkout = _step(steps, "uses", "actions/checkout@")
+    assert checkout["with"]["ref"] == DAILY_REF
+    # 排程在 main 的範圍跑、測的卻是 dev：不讀不寫快取
+    assert _step(steps, "uses", "astral-sh/setup-uv@")["with"]["enable-cache"] == CACHE_UNLESS_DAILY
+    tested = _step(steps, "name", "Tested commit")
+    assert tested["run"].strip() == TESTED_COMMIT
+    assert steps.index(checkout) < steps.index(tested)
+
+
+def test_unexpected_mcp_drops_are_reported() -> None:
+    steps = _steps(_workflow())
+    run_e2e = _step(steps, "id", "e2e")
+    report = _step(steps, "name", "Report unexpected MCP drops")
+    upload = _step(steps, "uses", "actions/upload-artifact@")
+    assert steps.index(run_e2e) < steps.index(report) < steps.index(upload)
+    assert report["if"] == DROP_CHECK_IF
+    assert report["env"]["E2E_OUTCOME"] == "${{ steps.e2e.outcome }}"
+    assert run_e2e["env"]["E2E_REAL_OUTPUT_DIR"] == OUTPUT_DIR
+    assert report["env"]["E2E_REAL_OUTPUT_DIR"] == OUTPUT_DIR
+    assert upload["with"]["path"] == OUTPUT_DIR
+    script = report["run"]
+    assert 'log="$E2E_REAL_OUTPUT_DIR/backend.log"' in script
+    assert f'grep -F -c "{_lost_log_line()}" "$log" || true' in script
+    assert "extra=$((drops - INTENTIONAL_MCP_DROPS))" in script
+    assert 'if [ "$extra" -gt 0 ]; then' in script
+    warnings = [line for line in script.splitlines() if DROP_WARNING in line]
+    assert len(warnings) == 1 and SHELL_VARIABLE.findall(warnings[0]) == ["extra"]
+    assert "$(" not in warnings[0] and "`" not in warnings[0]
+
+
+def test_intentional_drops_match_the_specs_that_cut_the_connection() -> None:
+    # 數的是程式裡的呼叫次數，不是實際執行次數：寫進迴圈或共用 helper 就會數錯
+    report = _step(_steps(_workflow()), "name", "Report unexpected MCP drops")
+    calls: dict[str, int] = {}
+    for path in E2E_SPECS.rglob("*.ts"):
+        if path == E2E_LIB / "mcp.ts":
+            continue
+        source = path.read_text(encoding="utf-8")
+        assert ABORT_SWITCH_PATH not in source, path.name  # 開關只經 lib/mcp.ts 打
+        if count := len(INTENTIONAL_DROP_CALL.findall(source)):
+            calls[path.name] = count
+    assert calls == {"mcp-recovery.spec.ts": int(report["env"]["INTENTIONAL_MCP_DROPS"])}
+    # lib/mcp.ts 裡只有定義與 breakMcpViaHealthCheck 那一次；多包一層 helper 就數不到
+    assert len(ARM_CALL.findall((E2E_LIB / "mcp.ts").read_text(encoding="utf-8"))) == 2
+    # 故意斷線的測試被跳過時，斷線行變少，會把真的斷線抵掉
+    assert not TEST_SKIPS.search((E2E_SPECS / "mcp-recovery.spec.ts").read_text(encoding="utf-8"))
+
+
+def test_no_run_step_interpolates_expressions() -> None:
+    for step in _steps(_workflow()):
+        assert "${{" not in step.get("run", ""), step.get("name", step.get("uses"))
 
 
 def test_workflow_pins_actions_and_does_not_keep_the_checkout_credential() -> None:
@@ -206,3 +309,101 @@ def test_backend_keeps_the_network_guard_on() -> None:
 def test_backend_is_not_picked_up_by_automated_runners() -> None:
     # pytest 只收 test_*.py；run_all_smoke_tests 只收 smoke_*.py
     assert not BACKEND.name.startswith(("test_", "smoke_"))
+
+
+def _number(node: ast.expr) -> float | None:
+    if isinstance(node, ast.Constant) and isinstance(node.value, int | float):
+        return float(node.value)
+    return None
+
+
+def _module_number(tree: ast.Module, name: str) -> float | None:
+    for statement in tree.body:
+        if not isinstance(statement, ast.Assign):
+            continue
+        if any(isinstance(target, ast.Name) and target.id == name for target in statement.targets):
+            return _number(statement.value)
+    return None
+
+
+def _is_config_call(node: ast.AST) -> bool:
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "Config"
+    )
+
+
+def _uvicorn_keep_alive_s(source: str) -> float | None:
+    """`uvicorn.Config(..., timeout_keep_alive=...)` 的值；可以是數字或模組層級常數."""
+    tree = ast.parse(source)
+    for node in ast.walk(tree):
+        if not _is_config_call(node):
+            continue
+        for keyword in node.keywords:
+            if keyword.arg != "timeout_keep_alive":
+                continue
+            if isinstance(keyword.value, ast.Name):
+                return _module_number(tree, keyword.value.id)
+            return _number(keyword.value)
+    return None
+
+
+def _node_keep_alive_ms(source: str, constants: str) -> float | None:
+    """`server.keepAliveTimeout = ...` 的值（毫秒）；可以是數字或 constants.ts 匯出的常數."""
+    match = re.search(r"\.keepAliveTimeout\s*=\s*([A-Za-z_][A-Za-z0-9_]*|[0-9_]+)\s*;", source)
+    if not match:
+        return None
+    token = match.group(1)
+    if not token[0].isdigit():
+        constant = re.search(rf"export const {token}\s*=\s*([0-9_]+)\s*;", constants)
+        if not constant:
+            return None
+        token = constant.group(1)
+    return float(token.replace("_", ""))
+
+
+def test_fake_mcp_server_outlives_the_client_idle_timeout() -> None:
+    seconds = _uvicorn_keep_alive_s(FAKE_MCP.read_text(encoding="utf-8"))
+    assert seconds is not None and seconds >= MIN_KEEP_ALIVE_S
+
+
+def test_backend_keeps_idle_connections_for_the_whole_run() -> None:
+    # Playwright 的請求連線整趟共用、自己不會先丟，所以要撐過整個 job，不是只比 5 秒久
+    job_minutes = _workflow()["jobs"]["e2e-real"]["timeout-minutes"]
+    seconds = _uvicorn_keep_alive_s(BACKEND.read_text(encoding="utf-8"))
+    assert seconds is not None and seconds >= job_minutes * 60
+
+
+@pytest.mark.parametrize("name", NODE_SERVERS)
+def test_node_fake_servers_outlive_the_client_idle_timeout(name: str) -> None:
+    constants = (E2E_LIB / "constants.ts").read_text(encoding="utf-8")
+    milliseconds = _node_keep_alive_ms((E2E_LIB / name).read_text(encoding="utf-8"), constants)
+    assert milliseconds is not None and milliseconds >= MIN_KEEP_ALIVE_S * 1000
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import uvicorn\nuvicorn.Config(app, port=1)\n",
+        "import uvicorn\nuvicorn.Config(app, timeout_keep_alive=5)\n",
+        "import uvicorn\nKEEP = 5\nuvicorn.Config(app, timeout_keep_alive=KEEP)\n",
+    ],
+)
+def test_keep_alive_check_rejects_short_or_missing(source: str) -> None:
+    seconds = _uvicorn_keep_alive_s(source)
+    assert seconds is None or seconds < MIN_KEEP_ALIVE_S
+
+
+@pytest.mark.parametrize(
+    ("source", "constants"),
+    [
+        ("const server = http.createServer(handler);\n", ""),
+        ("server.keepAliveTimeout = 5_000;\n", ""),
+        ("server.keepAliveTimeout = IDLE;\n", "export const IDLE = 5000;\n"),
+        ("server.keepAliveTimeout = MISSING;\n", "export const IDLE = 3_600_000;\n"),
+    ],
+)
+def test_node_keep_alive_check_rejects_short_or_missing(source: str, constants: str) -> None:
+    milliseconds = _node_keep_alive_ms(source, constants)
+    assert milliseconds is None or milliseconds < MIN_KEEP_ALIVE_S * 1000

@@ -75,7 +75,8 @@ def test_normalize_isolation_keeps_known_levels(value):
     assert policy.normalize_isolation(value) == value
 
 
-def test_isolation_required_tools_are_the_five_constants():
+def test_isolation_required_tools_are_the_six_constants():
+    """第 6 個是 git 寫入工具（ADR-0341 PR 4a）."""
     assert frozenset(
         {
             "evolution_implement_and_verify",
@@ -83,6 +84,7 @@ def test_isolation_required_tools_are_the_five_constants():
             "verify_mcp_locally",
             "create_mcp",
             "scaffold_mcp",
+            "git_write",
         }
     ) == policy.ISOLATION_REQUIRED_TOOLS
 

@@ -67,12 +67,7 @@ async def get_debug_tools(
     if memory_schemas:
         all_tools.extend(memory_schemas)
 
-    # 3. 彙整插件工具
-    plugin_schemas = context.get("plugin_schemas", [])
-    if plugin_schemas:
-        all_tools.extend(plugin_schemas)
-
-    # 4. 彙整 MCP 工具
+    # 3. 彙整 MCP 工具
     protocol_manager = context.get("protocol_manager")
     if protocol_manager:
         try:
@@ -90,7 +85,10 @@ async def get_debug_tools(
             if system_degraded:
                 desc = tool.get("function", {}).get("description", "")
                 if "[⚠️ DEGRADED MODE]" not in desc:
-                    tool["function"]["description"] = desc + " [⚠️ DEGRADED MODE]"
+                    # 複製後再加：共用的定義也是送給模型的那份（ADR-0323）
+                    tool = {**tool, "function": {
+                        **tool["function"], "description": desc + " [⚠️ DEGRADED MODE]"
+                    }}
             unique_tools.append(tool)
             seen.add(name)
 
@@ -283,7 +281,6 @@ async def debug_execute_tool(
         protocol_manager=context.get("protocol_manager"),
         tool_registry=context.get("tool_registry", {}),
         memory_tool_registry=context.get("memory_tool_registry", {}),
-        plugin_registry=context.get("plugin_registry", {}),
         # 人按的除錯執行（已過特權閘）：不核對這一輪列給模型的工具
         enforce_advertised=False,
     )

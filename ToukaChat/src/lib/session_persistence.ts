@@ -75,12 +75,18 @@ export function savedPastTerminal(terminal: StreamTerminalEvent, session: Sessio
   return !!migrateFlatToTree(session.messages).messages[terminal.assistant_node_id];
 }
 
-export function mergeSessionRefresh(local: Session[], remote: Session[], protectedIds: ReadonlySet<string>): Session[] {
+/** 家標記的三個欄位：由設家和對話清單決定（ADR-0301；例外見決定 3），不是使用者改的內容。 */
+export const homeFieldsOf = (session: Session) =>
+  ({ is_home: session.is_home, home_for_agent: session.home_for_agent, is_old_home: session.is_old_home });
+const sameHome = (a: Session, b: Session) => !!a.is_home === !!b.is_home && !!a.is_old_home === !!b.is_old_home &&
+  (a.home_for_agent ?? null) === (b.home_for_agent ?? null);
+
+export function mergeSessionRefresh(local: Session[], remote: Session[], protectedIds: ReadonlySet<string>, knowsHome = true): Session[] {
   const stored = new Map(remote.map(session => [session.id, session]));
-  // 舊家由後端的交接紀錄推導（ADR-0306）：內容留本機，這個標記要跟著清單
+  // 內容留本機，家標記跟著清單（ADR-0301、ADR-0306）；設家前送出的清單（knowsHome 為否）不跟，無痕對話只在本機
   const retained = local.filter(session => session.incognito || protectedIds.has(session.id)).map(session => {
     const latest = stored.get(session.id);
-    return latest && !!latest.is_old_home !== !!session.is_old_home ? { ...session, is_old_home: latest.is_old_home } : session;
+    return knowsHome && latest && !session.incognito && !sameHome(latest, session) ? { ...session, ...homeFieldsOf(latest) } : session;
   });
   const retainedIds = new Set(retained.map(session => session.id));
   return [...retained, ...remote.filter(session => !retainedIds.has(session.id))]
@@ -109,6 +115,17 @@ export function matchesSessionContent(intended: Session, actual: Session): boole
   const fields = sessionWritePayload(intended);
   return Object.entries(fields).every(([key, value]) => sessionContentKey(value) ===
     sessionContentKey(actual[key as keyof Session]));
+}
+
+/**
+ * 重試前比對（ADR-0313）：存檔和失敗那次存檔根據的底，在重試會送出的每個欄位都一樣，才算這段時間沒人寫過。
+ * 只比重試會送出的欄位：後端只改有送出的欄位，沒送的不會被蓋掉。比的是內容不是版本號：後端重啟後版本號會變。
+ * 底缺了要比的欄位就當判斷不了。
+ */
+export function sameStoredBase(base: Session, stored: Session, draft: Session): boolean {
+  const fields = sessionWritePayload(base);
+  return Object.keys(sessionWritePayload(draft)).every(key => key in fields &&
+    sessionContentKey(fields[key]) === sessionContentKey(stored[key as keyof Session]));
 }
 
 export function parseSessionSnapshot(value: unknown, id: string): SessionSnapshot | null {

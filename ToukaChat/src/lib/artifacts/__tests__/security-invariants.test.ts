@@ -21,9 +21,44 @@ describe("artifact security invariants (static source scan, ADR-0114)", () => {
     expect(read("../sandbox.ts")).not.toMatch(/["'][^"'\n]*allow-same-origin/);
   });
 
-  it("#2 ArtifactView never hardcodes allow-same-origin in a sandbox value", () => {
-    expect(read("../../../components/artifacts/ArtifactView.tsx")).not.toMatch(
-      /["'][^"'\n]*allow-same-origin/,
-    );
+  it.each([
+    "../../../components/artifacts/ArtifactView.tsx",
+    "../../../components/artifacts/CheckedFrame.tsx",
+  ])("#2 %s never hardcodes allow-same-origin in a sandbox value", (file) => {
+    expect(read(file)).not.toMatch(/["'][^"'\n]*allow-same-origin/);
+  });
+
+  // ADR-0339：預覽結果的父層程式只讀框送來的訊息，絕不執行成品程式
+  it.each([
+    "../renderCheck.ts",
+    "../renderCheckResults.ts",
+    "../../../hooks/useArtifactRenderReport.ts",
+    "../../../components/artifacts/CheckedFrame.tsx",
+    // ADR-0348：送對話狀態進框的父層程式
+    "../emotionTag.ts",
+    "../chatSignal.ts",
+    "../../../hooks/useChatSignal.ts",
+    "../../../hooks/useChatSignalRelay.ts",
+    // ADR-0348 修訂 B2：收框的點擊、送固定句子的父層程式
+    "../chatTouch.ts",
+    "../../../hooks/useChatTouch.ts",
+    "../../../hooks/useChatTouchPort.ts",
+    "../../../components/artifacts/TouchSwitch.tsx",
+    // ADR-0351 PR 4：送圖進形象框、收記住的檢視、讀形象的父層程式
+    "../../avatar/avatarFrame.ts",
+    "../../avatar/avatarView.ts",
+    "../../../hooks/useAvatarFrame.ts",
+    "../../../hooks/useAvatarSync.ts",
+    "../../../components/artifacts/AvatarBar.tsx",
+  ])("#1 %s never executes code (no eval(...) / new Function(...) call)", (file) => {
+    const src = read(file);
+    expect(src).not.toMatch(/\beval\s*\(/);
+    expect(src).not.toMatch(/\bnew\s+Function\s*\(/);
+  });
+
+  it("ADR-0339: the frame is the one ARTIFACT_SANDBOX frame, with no extra permissions", () => {
+    const src = read("../../../components/artifacts/CheckedFrame.tsx");
+    expect(src).toMatch(/sandbox=\{ARTIFACT_SANDBOX\}/);
+    expect(src).not.toMatch(/\ballow=/);
   });
 });

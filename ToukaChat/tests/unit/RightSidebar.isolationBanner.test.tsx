@@ -22,7 +22,7 @@ vi.mock('@/hooks/useIsolationStatus', () => ({
 vi.mock('@/components/sidebar/SystemMonitoringView', () => ({ SystemMonitoringView: () => <div>System Monitor</div> }));
 vi.mock('@/components/sidebar/DebugMonitoringView', () => ({ DebugMonitoringView: () => <div>Debug Monitor</div> }));
 vi.mock('@/components/projects/ProjectSidebarView', () => ({ default: () => <div>Project Sidebar</div> }));
-vi.mock('@/components/artifacts/MissionBoard', () => ({ default: () => <div>Mission Board</div> }));
+vi.mock('@/components/task-list/TaskListPanel', () => ({ default: () => <div>Task List Panel</div> }));
 vi.mock('@/components/artifacts/ArtifactView', () => ({ default: () => <div>Artifact View</div> }));
 
 describe('RightSidebar isolation banner', () => {

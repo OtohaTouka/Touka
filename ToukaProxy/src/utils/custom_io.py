@@ -67,7 +67,7 @@ def write_custom_file(identity: AgentIdentity, filename: str, content: str) -> b
         if target is None:
             return False
 
-        target.write_text(content, encoding="utf-8")
+        resource_manager.write_file_text(target, content)
     except Exception:
         logger.exception(
             "Failed to write custom file %s for %s", filename, identity.agent_id

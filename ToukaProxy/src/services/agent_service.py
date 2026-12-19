@@ -17,7 +17,7 @@ from src.models.identity import SYSTEM_AGENT_IDS, AgentIdentity
 from src.services.custom_model_service import custom_model_service
 from src.services.permission_service import permission_service
 from src.services.soul_service import soul_service
-from src.utils import config_utils, custom_io, soul_io
+from src.utils import config_document, config_utils, custom_io, soul_io
 
 logger = logging.getLogger(__name__)
 
@@ -113,8 +113,12 @@ class AgentService:
 
         若權限配置中有定義 Agent 映射但註冊表中缺失，則自動執行領卡與補全.
         """
-        registry = self._load_registry_raw()
         if not permission_service.roles_config:
+            return
+        try:
+            path = Path(config_utils.CONFIG_DIR) / _REGISTRY_FILE  # save_registry 寫的同一個檔
+            registry = config_document.read_for_update(path)
+        except ToukaException:  # 當成空的寫回會蓋掉別名（ADR-0361）；原因已經記下來了
             return
 
         mappings = permission_service.roles_config.agent_mappings
@@ -286,7 +290,7 @@ class AgentService:
         for c_id in custom_ids:
             temp_c_identity = AgentIdentity(agent_id=c_id, agent_role="System")
             _, config = custom_model_service.get_model_data(temp_c_identity)
-            if config:
+            if config and isinstance(config, dict):  # 一個寫壞，不能讓靈魂全部從清單消失
                 agents_map[c_id] = {
                     "id": c_id,
                     "name": config.get("name", c_id),

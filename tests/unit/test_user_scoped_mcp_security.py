@@ -49,6 +49,9 @@ from src.utils.mcp_request_identity import (
     mcp_request_context,
     user_scoped_mcp_allowed,
 )
+from src.utils.owner_message import SENT_STATE_KEY
+
+from tests.support.sent_messages import sent_state
 
 _SOUL = AgentIdentity.for_role(agent_id="ScopeSoul", role="Owner")
 _HUMAN = AgentIdentity.for_role(agent_id="human-a", role="admin", is_human=True)
@@ -395,7 +398,6 @@ async def test_tool_layer_passes_the_identity_for_a_foreground_soul():
         ({"dispatch_run": True}, "ScopeSoul"),
         ({"resumable_stream": False}, "ScopeSoul"),
         ({"is_toukasoul": False}, "gpt-x"),
-        ({}, GROUP_MODEL),
         ({"human_principal_id": None}, "ScopeSoul"),
     ],
 )
@@ -404,6 +406,17 @@ async def test_tool_layer_passes_no_identity_elsewhere(change, model):
     await ToolLayer().process(_request(model), _foreground(protocol_manager=protocols, **change))
 
     assert protocols.contexts == [None]
+
+
+@pytest.mark.parametrize("model", [GROUP_MODEL, GROUP_MODEL.lower()])
+async def test_tool_layer_does_not_list_mcp_for_a_group_round(model):
+    """群聊回合不組工具，連 MCP 清單都不拿（ADR-0323）。"""
+    protocols = _Protocols()
+    ctx = _foreground(protocol_manager=protocols)
+    await ToolLayer().process(_request(model), ctx)
+
+    assert protocols.contexts == []
+    assert ctx["advertised_tools"].mcp == frozenset()
 
 
 @pytest.mark.parametrize(
@@ -527,7 +540,7 @@ async def _execute(ctx: PipelineContext, *, enforce: bool = True) -> tuple[dict,
     protocols = _ExecutorProtocols()
     ctx["advertised_tools"] = AdvertisedTools(native=frozenset(), mcp={("private", "lookup")})
     queue: asyncio.Queue = asyncio.Queue()
-    executor = ToolExecutor(protocols, {}, {}, {}, enforce_advertised=enforce)
+    executor = ToolExecutor(protocols, {}, {}, enforce_advertised=enforce)
     result = await executor.execute_to_queue(
         "private__lookup", {"q": "x"}, "req-t1", ctx, queue, call_id="c1"
     )
@@ -567,7 +580,7 @@ async def test_debug_execute_is_not_subject_to_the_check(gates):
 
 async def test_known_tool_names_include_the_user_scoped_tools_listed_this_turn():
     names = await guard_service.collect_known_tool_names(
-        {"read": object()}, {}, {}, None, extra_names=frozenset({"private__lookup"})
+        {"read": object()}, {}, None, extra_names=frozenset({"private__lookup"})
     )
     assert names == {"read", "private__lookup"}
 
@@ -585,7 +598,7 @@ def test_react_core_adds_only_server_listed_user_scoped_tools():
 async def test_group_members_are_marked_so_the_executor_refuses_user_scoped_mcp(monkeypatch):
     seen: list[Any] = []
 
-    async def _fake_stream(_model, _request, _identity, _request_id, _start, ctx):
+    async def _fake_stream(_model, _request, _identity, _request_id, _start, ctx, **_kwargs):
         seen.append(ctx)
 
         async def _gen():
@@ -609,14 +622,16 @@ async def test_group_members_are_marked_so_the_executor_refuses_user_scoped_mcp(
     request = OpenAIChatRequest(
         model=GROUP_MODEL, messages=[OpenAIMessage(role="user", content="@A 早")]
     )
-    ctx = PipelineContext()
+    ctx = PipelineContext(identity=AgentIdentity.for_role("group-admin", "admin", is_human=True))
     ctx["resumable_stream"] = True
+    ctx[SENT_STATE_KEY] = sent_state()
 
     async for _chunk in group.dispatch_group_stream(request, "req-g", 0.0, ctx):
         pass
 
     (member_ctx,) = seen
     assert member_ctx[GROUP_MEMBER_FLAG] is True
+    assert member_ctx[SENT_STATE_KEY] is None  # 對整個群聊說的話，不是對這位成員的授權
     assert GROUP_MEMBER_FLAG not in ctx  # 群聊本身的 ctx 不被改
 
 

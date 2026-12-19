@@ -23,7 +23,7 @@ import inspect
 import json
 from dataclasses import replace
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock
 
 import pytest
@@ -34,8 +34,10 @@ from src.sandbox_kernel import landlock
 from src.services import approval_flow
 from src.services import auto_reviewer as reviewer_module
 from src.services import tool_executor as executor_module
-from src.services.auto_reviewer import AutoReviewer, ReviewOutcome, ReviewRequest
-from src.services.completion import CompletionResult
+from src.services.auto_reviewer import (
+    AutoReviewer,
+    ReviewOutcome,
+)
 from src.services.isolation import agent_command
 from src.services.isolation import consent as consent_module
 from src.services.isolation import policy as isolation_policy_module
@@ -51,6 +53,10 @@ from src.utils import isolation_policy as policy
 from src.utils.hard_floor import classify_hard_floor
 
 from tests.support.isolation import PinnedMonitor, pinned_snapshot
+from tests.support.review import FakeCompleter, make_command_reviewer, review_request
+
+if TYPE_CHECKING:
+    from src.services.auto_reviewer import ReviewRequest
 
 _ACTOR = AgentIdentity.for_role(agent_id="IsolationProbe", role="Owner", is_human=False)
 _MISSING = object()  # environment 沒有 isolation 鍵
@@ -168,19 +174,11 @@ def test_classify_command_uses_the_given_level(monkeypatch, seen_policy):
     assert seen_policy[-1].environment["isolation"] == "landlock"
 
 
-class _Completer:
-    def __init__(self) -> None:
-        self.calls: list[tuple[str, str]] = []
+class _Completer(FakeCompleter):
+    calls = FakeCompleter.sent
 
-    async def __call__(self, _identity, _purpose, _model, system, user, *_a, **_k):
-        self.calls.append((system, user))
-        return CompletionResult(
-            text='{"verdict": "escalate", "reason": "x"}',
-            usage={},
-            cost_usd=0.0,
-            stop_reason="end",
-            error=None,
-        )
+    def __init__(self) -> None:
+        super().__init__('{"verdict": "escalate", "reason": "x"}')
 
 
 def _reviewer(completer: _Completer) -> AutoReviewer:
@@ -195,17 +193,7 @@ def _environment_block(user: str) -> dict[str, Any]:
 @pytest.mark.usefixtures("_quiet_audit")
 async def test_reviewer_sees_the_isolation_level_as_reference_only():
     completer = _Completer()
-    request = ReviewRequest(
-        tool_name="execute_command",
-        arguments={"command": "pytest -q"},
-        is_command=True,
-        shell_kind="bash",
-        human_present=True,
-        user_intent=None,
-        session_id="s1",
-        conversation_key="s1",
-        isolation="landlock",
-    )
+    request = review_request(isolation="landlock")
     await _reviewer(completer).review(_ACTOR, request)
     system, user = completer.calls[0]
     assert _environment_block(user) == {
@@ -220,7 +208,7 @@ async def test_reviewer_sees_the_isolation_level_as_reference_only():
 @pytest.mark.usefixtures("_quiet_audit")
 async def test_review_request_without_a_level_reads_none():
     completer = _Completer()
-    request = ReviewRequest("bash", {"command": "ls"}, True, "bash", True, None, None, "k")
+    request = review_request("ls")
     await _reviewer(completer).review(_ACTOR, request)
     assert _environment_block(completer.calls[0][1])["isolation"] == "none"
 
@@ -229,16 +217,14 @@ async def test_review_request_without_a_level_reads_none():
 async def test_command_reviewer_takes_the_agent_level(monkeypatch):
     asked: list[tuple[AgentIdentity, Any]] = []
 
-    async def _level_for(identity, project_root):
+    async def _level_for(identity, project_root, **_kw):
         asked.append((identity, project_root))
         # 和 ReviewRequest 的預設 none、conftest 的 landlock 都不同
         return LevelDecision("executor")
 
     monkeypatch.setattr(isolation_monitor, "level_for", _level_for)
     completer = _Completer()
-    review = _reviewer(completer).command_reviewer(
-        _ACTOR, user_intent=None, human_present=True, session_id="s1", conversation_key="s1"
-    )
+    review = make_command_reviewer(_reviewer(completer), _ACTOR, {"session_id": "s1"})
     await review("pytest -q")
     assert _environment_block(completer.calls[0][1])["isolation"] == "executor"
     assert asked == [(_ACTOR, None)]
@@ -284,7 +270,6 @@ def _executor(monkeypatch: pytest.MonkeyPatch, name: str, handler: Any) -> ToolE
         protocol_manager=None,
         tool_registry={name: handler},
         memory_tool_registry={},
-        plugin_registry={},
         enforce_advertised=False,
     )
 
@@ -293,7 +278,7 @@ def _executor(monkeypatch: pytest.MonkeyPatch, name: str, handler: Any) -> ToolE
 def agent_level_none(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
     asked: list[Any] = []
 
-    async def _level_for(_identity, project_root):
+    async def _level_for(_identity, project_root, **_kw):
         asked.append(project_root)
         return LevelDecision("none", "native_platform")
 
@@ -388,7 +373,6 @@ async def test_reviewer_sees_none_for_mcp_tools(monkeypatch, name):
     monkeypatch.setattr(permission_service, "is_mcp_tool_allowed", lambda *_a: True)
     executor = ToolExecutor(
         protocol_manager=_McpManager(), tool_registry={}, memory_tool_registry={},
-        plugin_registry={},
         enforce_advertised=False,
     )
     await _run(executor, name, {"command": "id"}, dict(_AUTO_CTX))
@@ -448,7 +432,7 @@ async def test_mcp_tool_named_like_an_isolation_action_skips_the_ledger(monkeypa
     """不經 runner：不看專案層級、不記帳本，卡片沒有隔離標示；決策表照全域層級。"""
     asked: list[Any] = []
 
-    async def _level_for(_identity, project_root):
+    async def _level_for(_identity, project_root, **_kw):
         asked.append(project_root)
         return LevelDecision("none", "protected_location")
 
@@ -457,7 +441,6 @@ async def test_mcp_tool_named_like_an_isolation_action_skips_the_ledger(monkeypa
     monkeypatch.setattr(permission_service, "is_mcp_tool_allowed", lambda *_a: True)
     executor = ToolExecutor(
         protocol_manager=_McpManager(), tool_registry={}, memory_tool_registry={},
-        plugin_registry={},
         enforce_advertised=False,
     )
     await _run(executor, name, {"command": "id", "skill_id": "x"}, dict(_AUTO_CTX))
@@ -486,6 +469,7 @@ _WIRED = {
     "verify_mcp_locally",
     "create_mcp",
     "scaffold_mcp",
+    "git_write",  # ADR-0341：同一個 PR 接上 runner（tools/builtin/git_write_tool.py）
 }
 
 
@@ -510,7 +494,8 @@ async def test_creation_tool_uses_local_landlock(tool):
     assert not consent_ledger.grant(ConsentKey.of(_ACTOR, "s-gate", "c-gate"), fallback="direct")
 
 
-@pytest.mark.parametrize("tool", sorted(_WIRED - {"verify"}))
+# git_write 不在專用空間時政策直接拒絕（test_git_write_security 另測）
+@pytest.mark.parametrize("tool", sorted(_WIRED - {"verify", "git_write"}))
 async def test_wired_tools_keep_the_monitor_level(tool):
     args = {"command": "pytest -q", "skill_id": "x", "code": "print(1)"}
     ctx = {"identity": _ACTOR}
@@ -714,7 +699,13 @@ async def _rejecting_approver_calls(
 ) -> tuple[str | None, list[bool]]:
     calls: list[bool] = []
 
-    async def _approver(_cmd: str, *, review_reason: str | None = None, human_only: bool = False):
+    async def _approver(
+        _cmd: str,
+        *,
+        review_reason: str | None = None,
+        human_only: bool = False,
+        review_code: str | None = None,
+    ):
         calls.append(human_only)
         return "rejected"
 
@@ -738,7 +729,9 @@ async def test_verification_gate_classifies_with_the_project_level(
     project = tmp_path / "proj"
     asked: list[Any] = []
 
-    async def _level_for(_identity: AgentIdentity, project_root: Any) -> LevelDecision:
+    async def _level_for(
+        _identity: AgentIdentity, project_root: Any, **_kw: Any
+    ) -> LevelDecision:
         asked.append(project_root)
         return LevelDecision(project_level if project_root == project else "landlock")
 
@@ -760,7 +753,9 @@ async def test_command_scope_rechecks_the_monitor_before_spawn(monkeypatch, tmp_
         calls.append("ready")
         return isolation_monitor.snapshot()
 
-    async def _level_for(_identity: AgentIdentity, project_root: Any) -> LevelDecision:
+    async def _level_for(
+        _identity: AgentIdentity, project_root: Any, **_kw: Any
+    ) -> LevelDecision:
         calls.append(project_root)
         return LevelDecision("landlock")
 

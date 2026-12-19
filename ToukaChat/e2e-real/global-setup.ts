@@ -16,6 +16,7 @@ import {
   FAKE_MODEL_PORT,
   HOOK_SINK_PORT,
   LOOPBACK,
+  MCP_RECONNECTS_LOG,
   OUTPUT_DIR,
   SHOTS_DIR,
   WEB_PORT,
@@ -65,6 +66,8 @@ function assertLogHasNoSecret(secrets: string[]): void {
 /** 起假模型、hook 接收端、靜態前端與真後端；回傳的函式是 global teardown。 */
 export default async function globalSetup(): Promise<() => Promise<void>> {
   fs.rmSync(SHOTS_DIR, { recursive: true, force: true });
+  // 重連紀錄只算這一輪（本機重跑時上一輪的不能混進來）
+  fs.rmSync(MCP_RECONNECTS_LOG, { force: true });
   fs.mkdirSync(OUTPUT_DIR, { recursive: true });
   const servers: [http.Server, number][] = [
     [createFakeModel(), FAKE_MODEL_PORT],

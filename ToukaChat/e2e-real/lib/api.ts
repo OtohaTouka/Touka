@@ -1,5 +1,5 @@
 import path from "node:path";
-import type { SessionActivity } from "@/lib/types";
+import type { ApprovalStatsResponse, McpServerStatus, SessionActivity } from "@/lib/types";
 import {
   API_ORIGIN,
   ENV_EMAIL,
@@ -44,7 +44,7 @@ export async function login(email: string, password: string): Promise<string> {
   return body.access_token;
 }
 
-/** 這個帳號在 global-setup 準備好；瀏覽器登入之前才能用（再登入會換掉瀏覽器的 refresh token）。 */
+/** 這個帳號在 global-setup 準備好。每次登入都算一處裝置（ADR-0334，每帳號最多 10 處，超過時最久沒用的那處要重新登入）。 */
 export function adminLogin(): Promise<string> {
   return login(process.env[ENV_EMAIL] ?? "", process.env[ENV_PASSWORD] ?? "");
 }
@@ -55,16 +55,18 @@ export async function replaceInitialPassword(email: string, current: string, nex
   await call("POST", "/v1/auth/change-password", token, { current_password: current, new_password: next });
 }
 
-/** 新靈魂預設 Base 沒有工具，要指定 Owner 才看得到工具。 */
-export async function createSoul(token: string, soulId: string = SOUL_ID): Promise<void> {
+export const SOUL_TOOLS = ["read", "write", "list", "ask_user", "dispatch_subagent", "mission_tools", MCP_TOOL];
+
+/**
+ * 新靈魂預設 Base 沒有工具，要指定 Owner 才看得到工具。工具清單有 `mission_tools` 時派子代理走背景，
+ * 沒有就等它做完。
+ */
+export async function createSoul(token: string, soulId: string = SOUL_ID, tools: readonly string[] = SOUL_TOOLS): Promise<void> {
   await call("POST", "/v1/souls", token, {
     agent_id: soulId,
     name: soulId,
     persona: "實際驗證用",
-    config: {
-      base_model: FAKE_MODEL_ID,
-      enabled_tools: ["read", "write", "list", "ask_user", "dispatch_subagent", "mission_tools", MCP_TOOL],
-    },
+    config: { base_model: FAKE_MODEL_ID, enabled_tools: tools },
   });
   const identity = await call<{ agent_overrides?: Record<string, unknown> }>("GET", "/v1/identity", token);
   await call("POST", "/v1/identity", token, {
@@ -89,6 +91,8 @@ export interface ChatSeed {
   agentId?: string;
   updatedAt?: number;
   projectId?: string;
+  /** 對話樹；不給就是空的。 */
+  messages?: { messages: Record<string, unknown>; currentId: string | null };
 }
 
 /** 直接建好一段對話，不經畫面：要先拿到「還不存在」的版本才存得進去。 */
@@ -97,7 +101,7 @@ export async function createChat(token: string, chat: ChatSeed): Promise<void> {
   await call("POST", `/v1/ui/sessions/${chat.id}`, token, {
     id: chat.id,
     title: chat.title,
-    messages: { messages: {}, currentId: null },
+    messages: chat.messages ?? { messages: {}, currentId: null },
     updatedAt: chat.updatedAt ?? 1,
     agent_id: chat.agentId,
     project_id: chat.projectId,
@@ -109,16 +113,26 @@ export async function setChatHome(token: string, sessionId: string, agentId: str
   await call("POST", "/v1/ui/sessions/set_home", token, { session_id: sessionId, agent_id: agentId, is_home: true });
 }
 
-/** 根目錄放沙盒裡：對話掛上專案時後端會在那裡寫交班檔，相對路徑會寫到後端的工作目錄。 */
-export async function createProject(token: string, id: string, name: string): Promise<void> {
+/** 根目錄放沙盒裡（`folder` 是沙盒裡的資料夾名）：相對路徑會落到後端的工作目錄。 */
+export async function createProject(token: string, id: string, name: string, folder = "e2e-real-project"): Promise<void> {
   const sandboxRoot = process.env[ENV_SANDBOX_ROOT];
   if (!sandboxRoot) throw new Error(`${ENV_SANDBOX_ROOT} is not set`);
   await call("POST", "/v1/ui/projects/save", token, {
     id,
     name,
-    root_path: path.join(sandboxRoot, "e2e-real-project"),
+    root_path: path.join(sandboxRoot, folder),
     description: "實際驗證用",
   });
+}
+
+/** 產品看到的 MCP 伺服器狀態；每次會對連著的伺服器做一次健康檢查（list_tools）。 */
+export async function mcpServers(token: string): Promise<McpServerStatus[]> {
+  return (await call<{ servers: McpServerStatus[] }>("GET", "/v1/mcp/list", token)).servers;
+}
+
+/** 設定頁的「重新啟動」；`status` 是 restarted、failed、busy 或 waiting。 */
+export function restartMcp(token: string, name: string): Promise<{ status: string; server: McpServerStatus | null }> {
+  return call("POST", `/v1/mcp/${name}/restart`, token);
 }
 
 export async function disableHooks(token: string): Promise<void> {
@@ -161,6 +175,16 @@ export async function awakenSoulOf(agentId: string, options: { pulseCount?: numb
   });
 }
 
+/** 核准卡統計（ADR-0355，只給人類管理員）。 */
+export function approvalStats(token: string): Promise<ApprovalStatsResponse> {
+  return call("GET", "/v1/stats/approvals?days=7", token);
+}
+
+/** 某個分類碼的次數；沒有這一列算 0。 */
+export function countOf(rows: { code: string; count: number }[], code: string): number {
+  return rows.find((row) => row.code === code)?.count ?? 0;
+}
+
 export function sessionActivity(token: string, since?: number): Promise<SessionActivity> {
   return call("GET", `/v1/ui/activity${since === undefined ? "" : `?since=${since}`}`, token);
 }
@@ -193,6 +217,16 @@ export async function retitleChat(token: string, sessionId: string, title: strin
   });
 }
 
+/** 舊終端通道的紀錄（技能安裝、演化部署的視窗也記在這裡）；只收人類管理員，只掛在根路徑。 */
+export async function terminalHistory(adminToken: string): Promise<Record<string, unknown>[]> {
+  return (await call<{ history: Record<string, unknown>[] }>("GET", "/terminal/history", adminToken)).history;
+}
+
+/** 替技能安裝視窗按拒絕：視窗的「下次再說」只關視窗，後端會照舊等到逾時。 */
+export async function rejectTerminalApproval(adminToken: string, execId: string): Promise<void> {
+  await call("POST", `/terminal/reject/${execId}`, adminToken);
+}
+
 /** 另一個裝置按了停止。 */
 export async function stopChat(token: string, sessionId: string): Promise<void> {
   const { state } = await call<{ state: { stream_id: string } | null }>("GET", `/v1/ui/sessions/${sessionId}/stream/state`, token);
@@ -200,10 +234,13 @@ export async function stopChat(token: string, sessionId: string): Promise<void> 
 }
 
 export interface SavedMessage {
+  id: string;
+  parentId?: string | null;
   role: string;
   content?: string;
   steps?: unknown[];
   generationFailed?: boolean;
+  origin?: string;
 }
 
 /** 存檔裡這段對話的訊息節點（不是畫面上的）。 */
@@ -218,7 +255,7 @@ export async function savedMessages(token: string, sessionId: string): Promise<S
 
 export interface SavedSnapshot {
   revision: string;
-  session: { title: string; is_home: boolean; home_for_agent: string | null };
+  session: { title: string; is_home: boolean; home_for_agent: string | null; auth_level?: string };
 }
 
 /** 存檔裡這段對話的版本與欄位；畫面重新核對時讀的就是這個。 */

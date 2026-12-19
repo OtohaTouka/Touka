@@ -341,7 +341,6 @@ async def test_tool_executor_gate2_ledger_row_has_only_the_summary(
         protocol_manager=None,
         tool_registry={"execute_command": recorder},
         memory_tool_registry={},
-        plugin_registry={},
         enforce_advertised=False,
     )
     command = f"OPENAI_API_KEY={_KEY} echo {_PW} && rm -rf /"
@@ -377,6 +376,8 @@ _EXPECTED_POLICY_CONTEXTS = sorted(
             "'terminal_execute' if is_terminal else 'tool_call'",
             "args.get('command', name) if is_terminal else name",
         ),
+        # git 寫入工具重新分類（ADR-0341 PR 4a）：resource 是固定的工具名，不放使用者給的內容
+        ("tools/builtin/git_write_tool.py", "'tool_call'", "GIT_WRITE_TOOL"),
     ]
 )
 # update 不是字面字典的 model_copy：看不出改了哪些欄位，人看過才列進來。

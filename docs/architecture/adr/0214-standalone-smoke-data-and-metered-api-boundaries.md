@@ -1,6 +1,7 @@
 # ADR-0214：Standalone smoke 資料隔離與計量 API 人工閘
 
 - 狀態：✅ 已實作；經維護者人工審查後提交為 `a8f63e33`
+- 被修訂：2026-11-30 `AGENTS.md` DATA_PROTECTION 多一段開發者通道例外（by [ADR-0335](0335-dev-channel.md) §8）；2026-12-04 再多一段代試例外（by [ADR-0344](0344-browser-probe-toukatester-exception.md)）；2026-12-08 遊戲彩排期間暫時多一段彩排代操作例外（by [ADR-0349](0349-rehearsal-owner-account-exception.md)，彩排結束移除）
 - 日期：2026-08-14
 - 決策者：維護者（計畫與成果都由維護者親自審查）
 - 影響範圍：`tests/smoke/`、manual live probes、tool eval／scorecard CLI、
@@ -12,6 +13,8 @@
   [ADR-0136](0136-review-eval-rails.md)、
   [ADR-0209](0209-hermetic-test-config-hydration.md)
 - 2026-10-15 修訂（[ADR-0261](0261-memory-long-horizon-eval.md)）：ADR-0248 後重試在主迴圈，計分卡與 tool_eval episode CLI 原本的 `provider_retry=0` 不成立；兩支現在都把主迴圈設成只送 1 次並揭露 `main_loop_send_attempts=1`。第 5 點的人工入口新增 `tests/smoke/manual/memory_eval_probe.py`（請求 1..40、輸出 1..1,024、USD 軟上限 ≤2、零重試／備援、摘要員與審查員不呼叫）。
+- 2026-11-20 備註（[ADR-0325](0325-mission-board-system-folder.md)）：DebugAgent 的任務看板搬到 `data/missions/<雜湊>.json`，不在 `AgentIdentity("DebugAgent")` jail 解析出的路徑裡。寫入例外的範圍沒有改；人工 live probe 寫這份看板不在例外內（維護者 2026-11-20 決定，總覽板第 95 項）。
+- 2026-12-18 備註：24 支自動 smoke 改由 CI 的 `smoke` job 在每個 PR 與合進 dev 後跑（`.github/workflows/native-tool-contracts.yml`，先不列為必過）。之前只靠人在本機跑，ADR-0293 改了個人空間的路徑後有 3 支從 2026-10-30 起一直是紅的、沒有人發現；另一支在沒有隔離層的機器上會紅，改用 pytest 共用的隔離替身。執行分類、沙盒與人工實測的規則都沒有改。
 
 ## 背景
 
@@ -146,3 +149,9 @@ production repairs、focused tests 與本 ADR／文件索引。回滾不得恢�
 逐次人類同意。
 
 > **補記（2026-10-11，[ADR-0241](0241-model-layer-stage-0.md)）**：pytest 與自動 smoke 另加外部網路封鎖（`tests/network_guard.py`）；上文「不等於 OS-level egress jail」仍成立（子程序不在封鎖內）。
+
+> **補記（2026-11-30，[ADR-0335](0335-dev-channel.md) §8）**：`AGENTS.md` DATA_PROTECTION 多一段開發者通道例外：遊戲開發期間、開關打開時，継初、継燈帶開發者憑證從本機呼叫 `/dev-channel/dev/*` 是常設同意，不再逐次問；只限這幾個入口，其他 live probe 照本 ADR 逐次同意，自動化測試照舊全在沙盒。
+
+> **補記（2026-12-04，[ADR-0344](0344-browser-probe-toukatester-exception.md)）**：`AGENTS.md` DATA_PROTECTION 再多一段代試例外：維護者逐批核准（照禁令 61 揭露並寫明寫入範圍）的瀏覽器代試，継初、継燈可用測試帳號經 Touka 網頁寫入 ToukaTester 的對話、清單、記憶與該帳號自己的紀錄；其他靈魂、全域設定、`soul/` 與建立、停用、刪除帳號或改它的權限與密碼不含，也不直接動 `data/`。沒有常設同意，自動化測試照舊全在沙盒。
+
+> **補記（2026-12-08，[ADR-0349](0349-rehearsal-owner-account-exception.md)，暫時）**：遊戲開發彩排期間，`AGENTS.md` DATA_PROTECTION 再多一段彩排代操作例外：継初、継燈可經 Touka 網頁、用維護者自己登入的帳號登記或刪除遊戲專案，並在 ToukaGame 的彩排對話開新對話、送三種訊息，花費在彩排期間常設同意。核准卡、計畫核准、對話模式、設定、金鑰、其他靈魂、帳號管理與直接讀寫 `data/` 都不含；彩排結束就移除那一段。

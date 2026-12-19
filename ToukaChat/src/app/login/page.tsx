@@ -25,7 +25,8 @@ export default function LoginPage() {
   const [setupResumePending] = useState(peekSetupResume);
   // 打密碼前看得到密碼會送去哪；換後端後的提示同樣會隨 Toaster 卸載，結果也看這裡。
   const proxyUrl = useActiveProxyUrl();
-  const { login } = useAuth();
+  // 「登出所有地方」的結果：提示會隨 Toaster 卸載，回到這裡才說（ADR-0336）。
+  const { login, logoutNotice } = useAuth();
   const router = useRouter();
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -62,6 +63,16 @@ export default function LoginPage() {
             {setupResumePending && (
               <p role="status" className="text-sm text-center text-muted-foreground">
                 {t('setup.relogin.login_notice')}
+              </p>
+            )}
+            {logoutNotice === 'everywhere' && (
+              <p role="status" className="text-sm text-center text-muted-foreground">
+                {t('app.login_page.logged_out_everywhere')}
+              </p>
+            )}
+            {logoutNotice === 'stale' && (
+              <p role="status" className="text-sm text-center text-status-error">
+                {t('app.login_page.logout_everywhere_stale')}
               </p>
             )}
             <p className="text-sm text-center text-muted-foreground break-all">

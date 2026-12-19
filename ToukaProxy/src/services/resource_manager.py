@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import contextlib
 import csv
+import errno
 import fnmatch
+import hashlib
 import json
 import logging
 import os
@@ -16,31 +18,37 @@ import shutil
 import stat
 import tempfile
 import zipfile
-from functools import partial
+from functools import partial, wraps
 from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, Any
 
 from memory_server.models.conversation_search import ConversationSearchError
 from memory_server.utils.drive_bound import same_drive
 from memory_server.utils.no_follow import (
-    LINK_NOT_FOLLOWED,
+    LINK_REFUSED_MESSAGE,
+    LIST_HIDDEN,
+    LinkRefusedError,
     WalkReport,
     ZoneLinkRefusedError,
     ensure_no_links,
     kind_no_follow,
+    lstat_no_follow,
     make_dirs_no_follow,
+    move_entry_no_follow,
     open_read_no_follow,
     read_bytes_no_follow,
     read_text_no_follow,
     remove_no_follow,
     remove_tree_no_follow,
     rename_entry_no_follow,
+    render_tree,
     replace_text_no_follow,
     rglob_match,
     walk_no_follow,
     walk_open_no_follow,
     walk_open_pruned,
     walk_pruned,
+    walk_select_pruned,
     write_bytes_no_follow,
     write_text_no_follow,
     zip_open_file,
@@ -50,6 +58,7 @@ from memory_server.utils.zone_paths import (
     ENFORCED_ANCHORS,
     Anchor,
     HandoffKind,
+    ZoneMarkers,
     ZonePath,
     ZonePathRequiredError,
     ZoneRoots,
@@ -76,9 +85,23 @@ from src.config import HOST_WORKSPACE_ROOT, get_app_data_dir, settings
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.identity import AgentIdentity
 from src.services.soul_service import soul_service
+from src.utils import git_index, git_refs
+from src.utils import project_rules_file as rules_file
+from src.utils.atomic_file import swap_in
+from src.utils.git_objects import (
+    GIT_INVALID,
+    GIT_LINK,
+    GIT_MISSING,
+    GIT_TOO_LARGE,
+    GIT_ZONE,
+    GitReadError,
+    controlled,
+)
 from src.utils.isolation_policy import is_skill_segment
 from src.utils.path_security import validate_no_symlink_escape
 from src.utils.permission_repair import permission_repair, permission_repair_exempt
+from src.utils.repo_paths import is_safe_part
+from src.utils.time_utils import get_current_epoch_ms
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -87,6 +110,7 @@ if TYPE_CHECKING:
     from memory_server.models.conversation_search import ConversationPage
     from memory_server.protocols import IConversationReader
     from memory_server.utils.no_follow import WalkEntry
+    from memory_server.utils.zone_paths import MarkerState
 
 logger = logging.getLogger(__name__)
 
@@ -100,6 +124,21 @@ _ARCHIVE_COPY_CHUNK = 1024 * 1024  # rewrite_archive 串流照抄時每次搬的
 # Windows 上相對寫法的專案根：每個路徑只警告一次；路徑來自設定，集合有上限（sec-9 PR 1b）
 _RELATIVE_ROOT_WARN_LIMIT = 64
 _RELATIVE_ROOT_WARNED: set[str] = set()
+# 退役資料夾（ADR-0328）：建立靈魂時把殘留的封存搬來這裡；只有管理員碰得到
+RETIRED_DIR_NAME = "retired"
+RETIRE_NAME_ATTEMPTS = 5  # 同一毫秒撞名時加 -2… 的上限
+MAX_RETIRED_NAME_BYTES = 200  # 時間加名字超過就改用名字的雜湊（名字太長時改名會失敗）
+_RETIRED_HASH_CHARS = 16
+
+
+def _retired_name(identity: AgentIdentity) -> str:
+    """退役後的名字 ``<毫秒時間>-<名字>``；超過 ``MAX_RETIRED_NAME_BYTES`` 改用名字的雜湊."""
+    stamp = get_current_epoch_ms()
+    name = f"{stamp}-{identity.agent_id}"
+    if len(name.encode("utf-8")) <= MAX_RETIRED_NAME_BYTES:
+        return name
+    digest = hashlib.sha256(identity.agent_id.encode("utf-8")).hexdigest()
+    return f"{stamp}-sha-{digest[:_RETIRED_HASH_CHARS]}"
 
 
 def _archive_skips_dir(parts: tuple[str, ...]) -> bool:
@@ -108,7 +147,6 @@ def _archive_skips_dir(parts: tuple[str, ...]) -> bool:
 
 
 # list_directory／zone_list 一律隱藏的名稱（任何深度）
-_LIST_HIDDEN = frozenset({".git", "node_modules", "__pycache__", ".pytest_cache", ".ruff_cache"})
 # 個人空間裡的輸出與上傳資料夾（/v1/outputs 服務的就是這裡）
 _OUTPUTS_DIR = "outputs"
 _UPLOADS_DIR = "uploads"
@@ -140,47 +178,6 @@ def _norm_parts(parts: tuple[str, ...]) -> tuple[str, ...]:
     return tuple(os.path.normcase(part) for part in parts)
 
 
-def _render_tree(
-    entries: list[WalkEntry], report: WalkReport, hidden: frozenset[str], max_depth: int
-) -> list[str]:
-    """把走訪結果排成 ``list_directory`` 的樹狀文字（同層依名稱排序；讀不到的照舊標示）."""
-    children: dict[tuple[str, ...], list[tuple[str, str]]] = {}
-    for entry in entries:
-        if entry.parts[-1] not in hidden:
-            children.setdefault(entry.parts[:-1], []).append((entry.parts[-1], entry.kind))
-    seen = {entry.parts for entry in entries}
-    unreadable: set[tuple[str, ...]] = set()
-    for rel, _code in report.errors:
-        parts = tuple(rel.split("/")) if rel else ()
-        unreadable.add(parts)
-        if parts and parts not in seen and parts[-1] not in hidden:
-            children.setdefault(parts[:-1], []).append((parts[-1], "dir"))
-
-    def build(parts: tuple[str, ...], depth: int, prefix: str) -> list[str]:
-        if depth > max_depth:
-            return [f"{prefix}... (max depth {max_depth} reached)"]
-        if parts in unreadable:
-            return [f"{prefix}└── [Permission Denied]"]
-        items = sorted(children.get(parts, []), key=lambda item: os.path.normcase(item[0]))
-        lines: list[str] = []
-        for i, (name, kind) in enumerate(items):
-            last = i == len(items) - 1
-            connector = "└── " if last else "├── "
-            if kind == "link":
-                lines.append(f"{prefix}{connector}{name} {LINK_NOT_FOLLOWED}")
-            elif kind == "dir":
-                lines.append(f"{prefix}{connector}{name}/")
-                inner = prefix + ("    " if last else "│   ")
-                lines.extend(build((*parts, name), depth + 1, inner))
-            else:
-                lines.append(f"{prefix}{connector}{name}")
-        if not items:
-            lines.append(f"{prefix}└── (empty)")
-        return lines
-
-    return build((), 1, "")
-
-
 def _plain(path: Path | str, method: str) -> str:
     """字串方法收到的路徑：正規化一次，判斷與 I/O 用同一個字串（ADR-0293 R4）.
 
@@ -199,6 +196,75 @@ def _plain_tree(path: Path | str, method: str) -> str:
     if contains_zone(text, current_roots(), anchors=ENFORCED_ANCHORS):
         raise ZonePathRequiredError(None, method)
     return text
+
+
+def _git_errors[**P, R](func: Callable[P, R]) -> Callable[P, R]:
+    """讀 git 的方法只丟 ``GitReadError``（連結 GIT_LINK、區 GIT_ZONE）；包在權限自癒外面."""
+
+    @wraps(func)
+    def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
+        try:
+            return func(*args, **kwargs)
+        except LinkRefusedError as exc:
+            raise GitReadError(GIT_LINK) from exc
+        except ZonePathRequiredError as exc:
+            raise GitReadError(GIT_ZONE) from exc
+
+    return controlled(wrapper)
+
+
+class GitRoot(str):
+    """一個請求用、已驗過的專案根（讀 git，ADR-0341 PR 1b）：只由 ``ResourceManager.git_root`` 產生.
+
+    值就是根的字面路徑；另外帶這個請求的區記號（``ZoneMarkers``）與路上每一層資料夾的判斷結果，
+    讀 git 的方法收到它就不再重驗根。只在建立它的請求、執行緒裡用（根在請求之間可能被換掉）。
+    """
+
+    markers: ZoneMarkers
+    states: dict[tuple[str, ...], MarkerState | None]
+
+
+def _git_root(root: Path | str, method: str) -> GitRoot:
+    """根不能在區裡或包含區：字面（``_plain_tree``）與身分（``ZoneMarkers``）都看."""
+    checked = GitRoot(_plain_tree(root, method))
+    checked.markers = ZoneMarkers(current_roots(), ENFORCED_ANCHORS)
+    start = checked.markers.start(checked)
+    if start is not None and start.kind == "zone":
+        raise ZonePathRequiredError(zone_display(start.anchor, start.parts), method)
+    checked.states = {(): start}
+    return checked
+
+
+@permission_repair(retry=True)
+def _zone_checked(root: GitRoot, parts: tuple[str, ...]) -> None:
+    """路上每一層資料夾比對區的身分（經別的掛載路徑碰到的區，字面上看不出來）；結果記在根上."""
+    if not hasattr(root, "states"):
+        raise GitReadError(GIT_INVALID)  # 不是 git_root 給的
+    for n in range(1, len(parts) + 1):
+        if parts[:n] not in root.states:
+            path = Path(root, *parts[:n])
+            info = lstat_no_follow(path)  # 上層是連結丟 LinkRefusedError
+            if info is None or not stat.S_ISDIR(info.st_mode):
+                return  # 不存在或不是資料夾：開檔時照常回不存在或拒絕
+            parent = root.states[parts[: n - 1]]
+            root.states[parts[:n]] = root.markers.child(parent, str(path), parts[n - 1], info)
+        found = root.states[parts[:n]]
+        if found is not None and found.kind == "zone":
+            raise ZonePathRequiredError(zone_display(found.anchor, found.parts), "git_root")
+
+
+@permission_repair(retry=True)
+def _repo_path(root: Path | str, parts: tuple[str, ...], method: str) -> Path:
+    """專案根（不解析）接上段落；每一段都要是安全的一段（``is_safe_part``，``.git`` 可以）.
+
+    路上每一層資料夾比對區的身分。``root`` 不是 ``GitRoot`` 時這次先驗根（同一個請求請先用
+    ``git_root``）。
+    """
+    checked = root if isinstance(root, GitRoot) else _git_root(root, method)
+    if not parts or not all(is_safe_part(part) for part in parts):
+        raise GitReadError(GIT_INVALID)
+    _zone_checked(checked, parts)
+    return Path(checked).joinpath(*parts)
 
 
 def _walk_plain(resolved: Path, report: WalkReport, **options: Any) -> Iterator[WalkEntry]:
@@ -660,6 +726,15 @@ class ResourceManager:
         """獲取 App Data 根目錄 (禁令下的合法管道)."""
         return get_app_data_dir()
 
+    @permission_repair_exempt(category="path_only", reason="只解析路徑")
+    def get_retired_dir(self) -> Path:
+        """退役資料夾 ``data/retired``（ADR-0328）：只有 ``retire_legacy_dir`` 寫，代理人碰不到.
+
+        只解析 data 根（data 路徑上可以有人做的連結），``retired`` 這一段不解析：它是連結時由不跟隨
+        的操作拒絕，不能先被解析掉。
+        """
+        return Path(get_app_data_dir()).resolve() / RETIRED_DIR_NAME
+
     def get_container_mount(self) -> Path | None:
         """Docker 裡工作區的容器掛載點（translate_path 同一個）；不在 Docker 回 None。"""
         return self._container_mount if self._is_docker else None
@@ -764,13 +839,15 @@ class ResourceManager:
         p = Path(path).resolve()
         base_dir = Path(get_app_data_dir()).resolve()
 
-        legacy_prefix = base_dir / "legacy"
-        soul_prefix = base_dir / "soul"
+        prefixes = (base_dir / "legacy", base_dir / "soul", self.get_retired_dir())  # ADR-0328
 
-        # 只要路徑位於 legacy 或 soul 之下即受保護。
+        # 只要路徑位於 legacy、soul 或 retired 之下即受保護；管理員把整個資料夾連到別處時，
+        # p 已解析到連結的另一端，所以也比解析後的前綴（ADR-0328）。
         # DA27: is_relative_to（非 str.startswith）—— 前綴字串比對會把 sibling 目錄
         # （如 soul_archive / legacy_backup）誤判為受保護；is_relative_to 只認真正的子路徑。
-        return p.is_relative_to(legacy_prefix) or p.is_relative_to(soul_prefix)
+        return any(
+            p.is_relative_to(prefix) or p.is_relative_to(prefix.resolve()) for prefix in prefixes
+        )
 
     @permission_repair(retry=True)
     def read_file_text(self, path: Path | str, encoding: str = "utf-8") -> str:
@@ -875,19 +952,6 @@ class ResourceManager:
         with zone_errors(zp.display()):
             return open_read_no_follow(target)
 
-    @permission_repair_exempt(category="delegates", reason="交給 zone_read_text")
-    def zone_read_json(self, zp: ZonePath, encoding: str = "utf-8") -> Any | None:
-        """讀 JSON：不存在或解析失敗回 None（壞檔記警告）；連結照樣拒絕、不塌縮成 None."""
-        try:
-            content = self.zone_read_text(zp, encoding=encoding)
-        except FileNotFoundError:
-            return None
-        try:
-            return json.loads(content)
-        except ValueError:
-            logger.warning("⚠️ Corrupt JSON detected at %s; treating as empty.", zp.display())
-            return None
-
     @permission_repair(retry=False)
     def zone_write_text(self, zp: ZonePath, content: str, encoding: str = "utf-8") -> None:
         """原子寫入（同資料夾暫存檔、fsync 後改名，0600），需要時建上層資料夾；連結就拒絕."""
@@ -896,11 +960,6 @@ class ResourceManager:
             if kind_no_follow(target) == "link":  # 改名會蓋掉連結本身；照表拒絕
                 raise ZoneLinkRefusedError(zp.display(), str(target))
             replace_text_no_follow(target, content, encoding=encoding)
-
-    @permission_repair_exempt(category="delegates", reason="交給 zone_write_text（不重試）")
-    def zone_write_json(self, zp: ZonePath, data: Any, indent: int = 4) -> None:
-        """把資料寫成 JSON（同 ``write_json``）."""
-        self.zone_write_text(zp, json.dumps(data, indent=indent, ensure_ascii=False))
 
     # retry=True 的前提同 write_file_binary：權限錯誤只在建資料夾或開檔時、截斷之前
     @permission_repair(retry=True)
@@ -1011,7 +1070,7 @@ class ResourceManager:
     ) -> list[str]:
         """同 ``list_directory`` 的樹狀格式（連結只列名稱）；根是連結就拒絕."""
         target = self._zone_target(zp, "zone_list")
-        hidden = _LIST_HIDDEN | exclude
+        hidden = LIST_HIDDEN | exclude
         report = WalkReport()
         with zone_errors(zp.display()):
             kind = kind_no_follow(target)
@@ -1032,7 +1091,7 @@ class ResourceManager:
                 if max_depth >= 1
                 else []
             )
-        return [f"📁 {target}:", *_render_tree(entries, report, hidden, max_depth)]
+        return [f"📁 {target}:", *render_tree(entries, report, hidden, max_depth)]
 
     def zone_rel_from_abs(self, base: ZonePath, text: str) -> ZonePath | None:
         """檔案動詞的絕對路徑：照字面（先消掉 ``..``、不解析連結）在 ``base`` 底下才回子路徑.
@@ -1155,6 +1214,37 @@ class ResourceManager:
             rename_entry_no_follow(base, old_name, new_name)
 
     @permission_repair(retry=False)
+    def retire_legacy_dir(self, identity: AgentIdentity) -> bool:
+        """把殘留的 ``legacy/<id>`` 搬進 ``retired/legacy``（ADR-0328）；沒有時回 False.
+
+        只改名、不複製（``move_entry_no_follow``）。從解析後的 data 根與 ``legacy`` 往下操作（管理員
+        做的連結，不解析就每次都被不跟隨的檢查拒絕）；``legacy/<id>``、``retired`` 是連結丟
+        ``LinkRefusedError``；撞名試 ``RETIRE_NAME_ATTEMPTS`` 次仍撞丟 ``FileExistsError``；其他錯誤
+        照實往上丟，封存留在原地。只給建立靈魂時清殘留用（``agent_leftovers``）。
+        """
+        agent_id = identity.agent_id
+        if not is_zone_segment(agent_id):
+            raise ZoneSegmentError
+        # 管理員可能把整個封存資料夾連到別處
+        legacy = (Path(get_app_data_dir()) / "legacy").resolve()
+        kind = kind_no_follow(legacy / agent_id)
+        if kind == "missing":
+            return False
+        if kind == "link":
+            raise LinkRefusedError(errno.ELOOP, LINK_REFUSED_MESSAGE, str(legacy / agent_id))
+        target = self.get_retired_dir() / "legacy"
+        make_dirs_no_follow(target)
+        name = _retired_name(identity)
+        for attempt in range(1, RETIRE_NAME_ATTEMPTS + 1):
+            candidate = name if attempt == 1 else f"{name}-{attempt}"
+            try:
+                move_entry_no_follow(legacy, agent_id, target, candidate)
+            except FileExistsError:
+                continue
+            return True
+        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(target / name))
+
+    @permission_repair(retry=False)
     def remove_custom_model_dir(self, identity: AgentIdentity) -> bool:
         """刪掉整個 ``custom/<id>``（設定、人格與個人空間；R5，G1 明列）；沒有時回 False.
 
@@ -1186,17 +1276,6 @@ class ResourceManager:
         if soul_service.is_toukasoul(identity):
             return _agent_zone(Anchor.PERSONAL_DRIVE, identity.agent_id)
         return _agent_zone(Anchor.CUSTOM_DRIVE, identity.agent_id)
-
-    def agent_drive_for(self, agent_id: str) -> ZonePath | None:  # noqa: IDENTITY_SSOT
-        """依 agent_id 找出真實註冊身分後的個人空間（跨身分「決定論」定址，不臆測角色）.
-
-        督導讀 DispatchAgent 看板等跨身分存取：以呼叫端臆測的角色定址，靈魂的看板會被解析到
-        ``custom/`` 那一側。權限由呼叫端集中校驗，這裡只定址。
-        """
-        # 延遲匯入破循環：identity_service → permission_service → resource_manager。
-        from src.services.identity_service import identity_service  # noqa: LOCAL_IMPORT_BAN
-
-        return self.agent_drive(identity_service.get_identity(agent_id))
 
     def soul_drive(self, identity: AgentIdentity) -> ZonePath | None:
         """靈魂的個人空間 ``PERSONAL_DRIVE/<id>``（建立、刪除靈魂用，不看角色；R10）."""
@@ -1273,7 +1352,7 @@ class ResourceManager:
                 f.write(content)
                 f.flush()
                 os.fsync(f.fileno())
-            Path(tmp_path).replace(p)
+            swap_in(Path(tmp_path), p)
         except Exception:
             with contextlib.suppress(OSError):
                 Path(tmp_path).unlink()
@@ -1386,6 +1465,299 @@ class ResourceManager:
         skip = _skip_excluded(exclude_names, exclude_paths)
         walk = _walk_plain(Path(text).resolve(), WalkReport(), skip_dir=skip)
         return _stat_rows(walk, exclude_globs, max_files)
+
+    @permission_repair(retry=True)
+    def tree_entries(
+        self, path: Path | str, *, hidden: Callable[[str], bool], list_depth: int
+    ) -> list[tuple[tuple[str, ...], str, int]]:
+        """樹狀清單用的（相對段落, 種類, 位元組數）：專案檔案清單頁（ADR-0332）.
+
+        根解析一次（人做的連結照舊跟隨），之後不跟隨也不列出 symlink 與 junction，代理人資料夾
+        剪掉（R4）。種類只有 ``dir``／``file``；``hidden`` 為真的名稱任何深度都不列（資料夾
+        不進入）；段落數到 ``list_depth`` 的資料夾只列出、不進入。路徑不是資料夾時回空清單。
+        """
+        text = _plain(path, "tree_entries")
+        if not Path(text).is_dir():
+            return []
+        walk = _walk_plain(
+            Path(text).resolve(), WalkReport(), skip_dir=lambda parts: hidden(parts[-1]),
+            list_depth=list_depth,
+        )
+        with contextlib.closing(walk):
+            return [
+                (entry.parts, entry.kind, entry.info.st_size)
+                for entry in walk
+                if entry.kind in {"dir", "file"} and not hidden(entry.parts[-1])
+            ]
+
+    @permission_repair(retry=True)
+    def read_git_index(self, root: Path | str, max_bytes: int) -> tuple[str, bytes]:
+        """讀專案的 ``.git/index``（下載專案的名單，ADR-0332 PR B）；根不解析、不跟隨連結.
+
+        回（狀態, 內容），``ok`` 才有內容；其他狀態：``no_git``（沒有 ``.git``）、``git_is_link``、
+        ``git_not_folder``（``.git`` 是檔案，例如 worktree 的指標）、``no_index``、``index_invalid``
+        （不是一般檔案）、``index_too_large``（超過 ``max_bytes``）。根或上層路上是連結、或檢查之後
+        才被換成連結，丟 ``LinkRefusedError``。
+        """
+        git = Path(_plain_tree(root, "read_git_index")) / ".git"
+        kind = kind_no_follow(git)
+        if kind != "dir":
+            missing = {"missing": git_index.NO_GIT, "link": git_index.GIT_IS_LINK}
+            return missing.get(kind, git_index.GIT_NOT_FOLDER), b""
+        index = git / "index"
+        kind = kind_no_follow(index)
+        if kind != "file":
+            return (git_index.NO_INDEX if kind == "missing" else git_index.INDEX_INVALID), b""
+        handle, info = open_read_no_follow(index)
+        with handle:
+            if info.st_size > max_bytes:
+                return git_index.INDEX_TOO_LARGE, b""
+            data = handle.read(max_bytes + 1)
+        if len(data) > max_bytes:
+            return git_index.INDEX_TOO_LARGE, b""
+        return git_index.INDEX_OK, data
+
+    @permission_repair(retry=True)
+    def _git_file(self, path: Path, max_bytes: int) -> tuple[bytes, os.stat_result] | None:
+        """不跟隨連結讀一個檔案，回（內容, 開檔後的 fstat）；不存在回 None.
+
+        不是一般檔案、太大或連結丟 ``GitReadError``；開檔前的 lstat 與開檔後的 fstat 不是同一個檔
+        或連結數不同（被換掉、hardlink 剛好被拿掉）丟 ``GIT_INVALID``。
+        """
+        before = lstat_no_follow(path)
+        if before is None:
+            return None
+        if not stat.S_ISREG(before.st_mode):
+            raise GitReadError(GIT_LINK if kind_no_follow(path) == "link" else GIT_INVALID)
+        handle, info = open_read_no_follow(path)
+        with handle:
+            if (info.st_dev, info.st_ino, info.st_nlink) != (
+                before.st_dev, before.st_ino, before.st_nlink,
+            ):  # fmt: skip
+                raise GitReadError(GIT_INVALID)
+            if info.st_size > max_bytes:
+                raise GitReadError(GIT_TOO_LARGE)
+            data = handle.read(info.st_size + 1)  # 依實際大小讀（不先配置上限那麼大）
+        if len(data) > info.st_size:
+            raise GitReadError(GIT_INVALID)  # 讀的時候變大了
+        return data, info
+
+    @permission_repair(retry=True)
+    def _git_dirs(self, root: GitRoot, kind: str) -> git_refs.GitDirs:
+        """``.git`` 是資料夾或檔案：gitdir 與 commondir 都要在專案根內、是資料夾、路上沒連結與區."""
+        base = Path(root)
+        if kind == "dir":
+            git: tuple[str, ...] | None = (".git",)
+        elif kind == "file":
+            path = _repo_path(root, (".git",), "git_dir_of")
+            raw = (self._git_file(path, git_refs.MAX_REF_BYTES) or (b"",))[0]
+            git = git_refs.resolve_inside(base, (), git_refs.parse_gitdir_file(raw))
+        else:
+            return git_refs.GitDirs(git_refs.GITDIR_INVALID)
+        if git is None:
+            return git_refs.GitDirs(git_refs.GITDIR_OUTSIDE)
+        problem = self._not_a_folder(base, git)
+        if problem:
+            return git_refs.GitDirs(problem)
+        common: tuple[str, ...] | None = git
+        where = _repo_path(root, (*git, "commondir"), "git_dir_of")
+        found = self._git_file(where, git_refs.MAX_REF_BYTES)
+        if found is not None:
+            common = git_refs.resolve_inside(base, git, git_refs.parse_commondir(found[0]))
+        if common is None:
+            return git_refs.GitDirs(git_refs.GITDIR_OUTSIDE)
+        problem = self._not_a_folder(base, common)
+        if problem:
+            return git_refs.GitDirs(problem)
+        return git_refs.GitDirs(git_refs.GITDIR_OK, git, common)
+
+    @permission_repair(retry=True)
+    def _not_a_folder(self, base: Path, parts: tuple[str, ...]) -> str | None:
+        kind = kind_no_follow(base.joinpath(*parts))
+        if kind == "dir":
+            return None
+        return git_index.GIT_IS_LINK if kind == "link" else git_refs.GITDIR_INVALID
+
+    @_git_errors
+    @permission_repair(retry=True)
+    def git_dir_of(self, root: Path | str) -> git_refs.GitDirs:
+        """專案的 git 資料夾（讀 git，ADR-0341）：``.git`` 資料夾或它指的 gitdir，加上 commondir.
+
+        兩者都要在專案根內（字面整理 ``..`` 後）、是資料夾、路上沒有連結；否則狀態是
+        ``outside``（在專案根外，例如專案本身是別的 repo 的 worktree）、``git_is_link``、
+        ``invalid`` 或 ``no_git``。
+        根不解析；根或上層路上是連結丟 ``GitReadError(GIT_LINK)``。這組方法只丟 ``GitReadError``。
+        """
+        checked = root if isinstance(root, GitRoot) and hasattr(root, "states") else None
+        checked = checked or _git_root(root, "git_dir_of")
+        kind = kind_no_follow(Path(checked) / ".git")
+        if kind in {"missing", "link"}:
+            missing = kind == "missing"
+            return git_refs.GitDirs(git_index.NO_GIT if missing else git_index.GIT_IS_LINK)
+        try:
+            return self._git_dirs(checked, kind)
+        except LinkRefusedError:
+            return git_refs.GitDirs(git_index.GIT_IS_LINK)
+        except GitReadError as exc:  # 例如 commondir 本身是連結
+            linked = exc.reason == GIT_LINK
+            return git_refs.GitDirs(git_index.GIT_IS_LINK if linked else git_refs.GITDIR_INVALID)
+
+    @_git_errors
+    def git_root(self, root: Path | str) -> GitRoot:
+        """一個請求用的專案根（讀 git，ADR-0341 PR 1b）：根與區只驗一次.
+
+        之後的讀 git 方法收到它就不再重驗根，只比對路上每一層資料夾的身分。根在區裡或包含區
+        （字面或身分）丟 ``GitReadError(GIT_ZONE)``；只在建立它的請求、執行緒裡用。
+        """
+        return _git_root(root, "git_root")
+
+    @permission_repair_exempt(category="generator", reason="走訪時才讀，讀不到的資料夾整個拒絕")
+    def git_walk(self, root: GitRoot, **options: Any) -> Iterator[WalkEntry]:
+        """走一次專案根（讀 git 的狀態與快照，ADR-0341 PR 1b）：不跟隨連結（連結也列出）.
+
+        ``options`` 是 ``walk_select_pruned`` 的 ``skip_dir``、``skip_name``、``max_names``。
+        途中遇到代理人資料夾、有項目讀不到、有資料夾讀到 ``max_names`` 個名稱都丟 ``GitReadError``
+        （``GIT_ZONE``、``GIT_INVALID``、``GIT_TOO_LARGE``），根或上層是連結丟 ``GIT_LINK``。
+        """
+        report = WalkReport()
+        try:
+            checked = root if hasattr(root, "states") else _git_root(root, "git_walk")
+            walk = walk_select_pruned(
+                Path(checked), current_roots(), report, want=lambda _entry: False, **options
+            )
+            with contextlib.closing(walk):
+                for entry, _handle, _info in walk:
+                    yield entry
+            _refuse_pruned(report, "git_walk")
+        except LinkRefusedError as exc:
+            raise GitReadError(GIT_LINK) from exc
+        except ZonePathRequiredError as exc:
+            raise GitReadError(GIT_ZONE) from exc
+        if report.errors or report.truncated:  # 少列一項等於放行
+            raise GitReadError(GIT_TOO_LARGE if report.truncated else GIT_INVALID)
+
+    @_git_errors
+    @permission_repair(retry=True)
+    def git_read(self, root: Path | str, parts: tuple[str, ...], max_bytes: int) -> bytes | None:
+        """讀專案根底下 ``parts`` 的檔案（git 的資料，ADR-0341）：根不解析、整條路不跟隨連結.
+
+        不存在回 None；連結丟 ``GitReadError(GIT_LINK)``、超過 ``max_bytes`` 丟 ``GIT_TOO_LARGE``、
+        不是一般檔案、段落不安全或其他 I/O 錯誤丟 ``GIT_INVALID``。
+        """
+        found = self._git_file(_repo_path(root, parts, "git_read"), max_bytes)
+        return None if found is None else found[0]
+
+    @_git_errors
+    @permission_repair(retry=True)
+    def project_read(
+        self, root: Path | str, parts: tuple[str, ...], max_bytes: int
+    ) -> tuple[bytes, os.stat_result] | None:
+        """同 ``git_read``，另外回開檔後的 fstat（看 ``st_nlink`` 認出 hardlink；ADR-0341）."""
+        return self._git_file(_repo_path(root, parts, "project_read"), max_bytes)
+
+    @_git_errors
+    @permission_repair(retry=True)
+    def git_list(
+        self, root: Path | str, parts: tuple[str, ...], max_entries: int
+    ) -> list[tuple[str, str]] | None:
+        """資料夾第一層的（名稱, 種類），不跟隨連結（讀 git，ADR-0341）.
+
+        種類是 ``file``、``dir``、``link`` 或 ``other``。
+
+        不存在回 None；項目數到 ``max_entries`` 就丟 ``GIT_TOO_LARGE``（邊讀邊數，不先讀完整個
+        資料夾；列的時候剛好有檔案被刪會少列，數到上限不能當成完整）；連結丟 ``GIT_LINK``；途中
+        遇到代理人資料夾整個拒絕；有項目讀不到丟 ``GIT_INVALID``（少列一項等於放行）。
+        """
+        path = _repo_path(root, parts, "git_list")
+        report = WalkReport()
+        entries: list[tuple[str, str]] = []
+        kind = kind_no_follow(path)
+        if kind != "dir":
+            if kind == "missing":
+                return None
+            raise GitReadError(GIT_LINK if kind == "link" else GIT_INVALID)
+        walk = walk_pruned(
+            path, current_roots(), report, show_links=True, list_depth=1, max_names=max_entries + 1
+        )
+        with contextlib.closing(walk):
+            for entry in walk:
+                entries.append((entry.parts[0], entry.kind))
+                if len(entries) >= max_entries:
+                    raise GitReadError(GIT_TOO_LARGE)
+        _refuse_pruned(report, "git_list")
+        if report.errors or report.bad_names or report.truncated:  # 讀到上限：不見的也算
+            raise GitReadError(GIT_TOO_LARGE if report.truncated else GIT_INVALID)
+        return entries
+
+    @_git_errors
+    @permission_repair(retry=True)
+    def git_pack(self, root: Path | str, parts: tuple[str, ...]) -> tuple[IO[bytes], int]:
+        """不跟隨連結開一個 pack 檔給隨機讀取，回（檔案, 大小）；呼叫端負責關閉（ADR-0341）."""
+        path = _repo_path(root, parts, "git_pack")
+        kind = kind_no_follow(path)
+        if kind != "file":
+            raise GitReadError({"missing": GIT_MISSING, "link": GIT_LINK}.get(kind, GIT_INVALID))
+        handle, info = open_read_no_follow(path)
+        return handle, info.st_size
+
+    @_git_errors
+    @permission_repair(retry=True)
+    def project_lstat(self, root: Path | str, parts: tuple[str, ...]) -> os.stat_result | None:
+        """專案根底下 ``parts`` 的 lstat（最後一段是連結時是連結自己的）；不存在回 None（ADR-0341）.
+
+        根不解析；路上有連結丟 ``GitReadError(GIT_LINK)``，段落不安全丟 ``GIT_INVALID``。
+        """
+        return lstat_no_follow(_repo_path(root, parts, "project_lstat"))
+
+    @permission_repair(retry=True)
+    def read_project_rules_file(self, root: Path | str, max_bytes: int) -> tuple[str, bytes]:
+        """讀專案根的 ``AGENTS.md``（給審查員的規則「從 AGENTS.md 匯入」，ADR-0340 E3）.
+
+        只看這一個檔：路徑在區裡就拒絕，但專案根含有區（例如 Touka 自己的資料夾）照樣能讀。
+        根不解析、不跟隨連結。回（狀態, 內容），``ok`` 才有內容；其他狀態：``missing``、
+        ``not_file``（連結、資料夾或其他）、``too_large``（超過 ``max_bytes``）。路上是連結、
+        或檢查之後才被換成連結，丟 ``LinkRefusedError``。
+        """
+        path = Path(_plain(Path(root) / rules_file.PROJECT_RULES_FILE, "read_project_rules_file"))
+        kind = kind_no_follow(path)
+        if kind != "file":
+            status = rules_file.RULES_FILE_MISSING
+            if kind != "missing":
+                status = rules_file.RULES_FILE_NOT_FILE
+            return status, b""
+        handle, info = open_read_no_follow(path)
+        with handle:
+            if info.st_size > max_bytes:
+                return rules_file.RULES_FILE_TOO_LARGE, b""
+            data = handle.read(max_bytes + 1)
+        if len(data) > max_bytes:
+            return rules_file.RULES_FILE_TOO_LARGE, b""
+        return rules_file.RULES_FILE_OK, data
+
+    @permission_repair_exempt(category="generator", reason="走訪時才開檔，開不了的記進統計")
+    def project_walk(
+        self,
+        root: Path | str,
+        report: WalkReport,
+        *,
+        want: Callable[[WalkEntry], bool],
+        skip_dir: Callable[[tuple[str, ...]], bool],
+    ) -> Iterator[tuple[WalkEntry, IO[bytes] | None, os.stat_result | None]]:
+        """下載專案的走訪（ADR-0332 PR B）：根不解析、不跟隨連結（根或上層是連結就拒絕）.
+
+        每一項都給（連結也列出，種類 ``link``）；``want`` 為真的一般檔案不跟隨地開好（拿下一項前
+        關掉），開不了的種類改成 ``unreadable``。``skip_dir`` 為真的資料夾不列也不進入。
+        途中遇到代理人資料夾就整個拒絕（R4）。
+        """
+        text = _plain_tree(root, "project_walk")
+        walk = walk_select_pruned(
+            Path(text), current_roots(), report, want=want, skip_dir=skip_dir
+        )
+        with contextlib.closing(walk):
+            for item in walk:
+                _refuse_pruned(report, "project_walk")
+                yield item
+        _refuse_pruned(report, "project_walk")
 
     def _archive_should_exclude(self, rel: Path) -> bool:
         """判斷打包時是否排除此相對路徑 (建置產物/系統雜訊)."""
@@ -1564,6 +1936,29 @@ class ResourceManager:
         with Path(_plain(path, "read_file_prefix")).open("rb") as handle:
             return handle.read(size)
 
+    @permission_repair(retry=True)
+    def file_size(self, path: Path | str) -> int | None:
+        """檔案大小（位元組）；不存在回 None（統計檔輪替前看大小，ADR-0355）."""
+        try:
+            return Path(_plain(path, "file_size")).stat().st_size
+        except FileNotFoundError:
+            return None
+
+    @permission_repair(retry=True)
+    def read_file_tail(self, path: Path | str, max_bytes: int) -> tuple[bytes, bool]:
+        """只讀檔案最後 ``max_bytes`` 個位元組；回（內容, 是不是從檔頭讀起）.
+
+        取大小之後檔案又變長也只讀 ``max_bytes``。不存在回 ``(b"", True)``（ADR-0355）。
+        """
+        try:
+            with Path(_plain(path, "read_file_tail")).open("rb") as handle:
+                size = os.fstat(handle.fileno()).st_size
+                start = max(0, size - max_bytes)
+                handle.seek(start)
+                return handle.read(max_bytes), start == 0
+        except FileNotFoundError:
+            return b"", True
+
     @permission_repair_exempt(
         category="swap_semantics", reason="刪不掉時先清唯讀位元，本身就在改權限"
     )
@@ -1618,7 +2013,7 @@ class ResourceManager:
         text = _plain(path, "list_directory")
         if not Path(text).is_dir():
             return [f"Error: Directory not found: {path}"]
-        hidden = _LIST_HIDDEN | exclude
+        hidden = LIST_HIDDEN | exclude
         report = WalkReport()
         entries = (
             list(
@@ -1633,7 +2028,7 @@ class ResourceManager:
             if max_depth >= 1
             else []
         )
-        return [f"📁 {path or '/'}:", *_render_tree(entries, report, hidden, max_depth)]
+        return [f"📁 {path or '/'}:", *render_tree(entries, report, hidden, max_depth)]
 
     @permission_repair(retry=True)
     def glob_search(

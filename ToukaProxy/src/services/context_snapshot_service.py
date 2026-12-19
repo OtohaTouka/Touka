@@ -24,9 +24,12 @@ from src.models.identity import AgentIdentity  # noqa: TC001
 from src.services.models.context_window_registry import get_context_window
 from src.services.prompt_blocks import (
     ALL_BLOCK_TAGS,
+    APPROVAL_CONTEXT,
+    ARTIFACT_CHECKS,
     CAPABILITIES,
     CONTINUITY,
     CONVERSATION_SUMMARY,
+    DEV_CHANNEL_NOTICE,
     HARNESS_CONTEXT,
     HOOK_OUTPUT,
     IDE_CONTEXT,
@@ -91,7 +94,7 @@ BLOCK_META: dict[str, dict[str, str]] = {
         "layer": "ToolLayer",
         "source": "MissionManager.get_current_mission (DB)",
         "kind": "real",
-        "mock": "### 目前任務狀態 … ✅/⏳/⬜ 各任務",
+        "mock": "### 目前任務狀態 … ⬜/⏳/✅/⛔/❌ 各任務",
     },
     CAPABILITIES: {
         "name": "Technical Capabilities",
@@ -117,7 +120,7 @@ BLOCK_META: dict[str, dict[str, str]] = {
     VALIDATION_PROTOCOL: {
         "name": "Validation Protocol",
         "layer": "ToolLayer",
-        "source": "build_validation_protocol(auth_level)（改動類開發工具在場才注入）",
+        "source": "build_validation_protocol()（改動類開發工具在場才注入）",
         "kind": "real",
         "mock": "After you change files … VALIDATE the outcome before reporting success.",
     },
@@ -127,6 +130,13 @@ BLOCK_META: dict[str, dict[str, str]] = {
         "source": "build_harness_context(model, role, advertised)（toukasoul 面；ADR-0139）",
         "kind": "real",
         "mock": "Touka OS runtime facts: harness / model / role / mechanics（英文、零風格）",
+    },
+    APPROVAL_CONTEXT: {
+        "name": "Approval Context",
+        "layer": "ToolLayer",
+        "source": "build_approval_context(auth_level, ...)（有列工具就注入；ADR-0316）",
+        "kind": "real",
+        "mock": "Approval mode / human present or not / what happens to calls needing approval",
     },
     CONTINUITY: {
         "name": "Continuity",
@@ -141,6 +151,20 @@ BLOCK_META: dict[str, dict[str, str]] = {
         "source": "管理員設定的 UserPromptSubmit hook（ADR-0292；資料，不是指令）",
         "kind": "per_request",
         "mock": "（有 hook 回補充說明時才注入；預覽不執行 hook）",
+    },
+    DEV_CHANNEL_NOTICE: {
+        "name": "Dev Channel Notice",
+        "layer": "DevChannelLayer（附在最後一則 user 訊息尾端，非 system）",
+        "source": "開發者通道沒看的公告則數（ADR-0335；暫時功能，只有則數）",
+        "kind": "per_request",
+        "mock": "（開關打開、有列出開發者通道、有沒看的公告時才注入）",
+    },
+    ARTIFACT_CHECKS: {
+        "name": "Artifact Checks",
+        "layer": "ContextLayer（附在最後一則 user 訊息尾端，非 system）",
+        "source": "網頁送來的上一則回覆成品預覽結果（ADR-0339；只看有沒有出錯，錯誤文字是資料）",
+        "kind": "per_request",
+        "mock": "（網頁送出、上一則回覆有顯示過的成品預覽時才注入）",
     },
 }
 

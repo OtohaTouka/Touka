@@ -230,3 +230,16 @@ describe('MainAreaControls — 鍵盤焦點', () => {
     expect(screen.getByRole('button', { name: '展開側邊欄' })).not.toHaveFocus();
   });
 });
+
+describe('MainAreaControls — 專案與分支的插槽（ADR-0341 PR 2）', () => {
+  it('插槽的內容放在左邊；沒給就沒有', () => {
+    vi.mocked(useAuth).mockReturnValue({ user: null } as unknown as ReturnType<typeof useAuth>);
+    vi.mocked(useSetupStatus).mockReturnValue({ status: null, isLoading: false, refetch: vi.fn() } as unknown as ReturnType<typeof useSetupStatus>);
+    const { rerender } = render(
+      <SetupNoticesProvider><MainAreaControls {...makeProps({ projectSlot: <span>proj・main</span> })} /></SetupNoticesProvider>,
+    );
+    expect(screen.getByText('proj・main')).toBeInTheDocument();
+    rerender(<SetupNoticesProvider><MainAreaControls {...makeProps()} /></SetupNoticesProvider>);
+    expect(screen.queryByText('proj・main')).toBeNull();
+  });
+});

@@ -4,6 +4,10 @@
 
 ✅ **已接受（實作完成、全綠——guard_all 37/37、後端 pytest 2485 passed/3 skipped、前端 vitest 934 passed）**。本 ADR **延伸／修訂 ADR-0053（初次設定精靈）**，並擴充 ADR-0052（環境感知 .env 載入）、ADR-0099（Provider Registry SSOT）、ADR-0070（中文向量記憶）、ADR-0038（Init 容器 volume 權限）。
 
+> 🔧 **[ADR-0315](0315-embedding-model-mismatch-guards.md) 修訂（2026-11-15）**：SWITCH 的確認改成預設要確認、即時評估證明安全才不用，精靈警告寫記憶實際用的模型；設定介面的兩個寫設定端點用同一條規則；RE-EMBED 預設用設定的模型。
+
+> 🔧 **[ADR-0314](0314-new-installs-default-to-multilingual-embedding.md) 修訂（2026-11-15）**：DOWNLOAD 只抓 sentence-transformers 用得到的檔（排除 ONNX、OpenVINO、TensorFlow、Rust、Flax 格式；最上層有 safetensors 時不抓 `pytorch_model*.bin`，e5 從約 5.3GB 降到約 1.1GB）；精靈選的就是目前的模型時也先下載（已下載的不重抓），失敗可以先略過。
+
 > ⚠️ **部分被 [ADR-0151](0151-env-persistence-anchor-decouple.md) 取代（2026-07-12）**：本 ADR 的
 > `TOUKA_ENV_FILE=/app/workspace/.env`（綁 `WORKSPACE_ROOT` 掛載）在使用者把 `WORKSPACE_ROOT`
 > 指向 repo 以外時會寫進「幽靈 .env」。ADR-0151 改錨 compose 目錄（`./:/app/host_root` ＋
@@ -63,7 +67,7 @@ Step5 改雙欄位，`SANCTUARY_DATA_PATH`（資料）與 `WORKSPACE_ROOT`（工
 
 ### D#15 / E#17 / E#21
 - **D#15**（延伸 ADR-0099）：`setup_service._get_configured_api_keys` 的 provider 清單改由 `registry.discoverable_specs()` 衍生（原硬編碼漏 deepseek→DeepSeek 永顯未設定），值仍讀 live `os.environ`，tavily 另納入。
-- **E#17**（安全）：`main.py` CORS 改 `allow_origin_regex` 涵蓋 localhost／127.0.0.1／`[::1]`／私網（10/8、172.16–31、192.168/16）任意埠＋`vscode-webview://.*`，保留 `allow_origins`＝`ALLOWED_ORIGINS` 給公開網域。
+- **E#17**（安全）：`main.py` CORS 改 `allow_origin_regex` 涵蓋 localhost／127.0.0.1／`[::1]`／私網（10/8、172.16–31、192.168/16）任意埠＋`vscode-webview://.*`，保留 `allow_origins`＝`ALLOWED_ORIGINS` 給公開網域。（2026-11-30 由 [ADR-0337](0337-trust-only-touka-web-pages.md) 收窄：任意埠讓同一台電腦其他埠的網頁能帶 cookie 讀到登入卡；改成只信任開在 Touka 網頁埠的本機與私網網頁，加上明列網址，不再放行 webview。）
 - **E#21**（安全）：`routers/config.py` 寫檔失敗的 500 不再回傳 `error_output=str(e)`，改 `logger.exception` 只進 log。
 
 ### 已驗證免修 / 保留

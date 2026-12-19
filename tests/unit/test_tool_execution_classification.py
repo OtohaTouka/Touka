@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from src.models.identity import AgentIdentity
 from src.models.safety import AuthPoliciesConfig
+from src.services import project_root_gate as gate_module
 from src.services import tool_executor as executor_module
 from src.services.approval_service import approval_service
 from src.services.permission_service import permission_service
@@ -47,7 +48,7 @@ def write_probe(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[Path, 
     target = tmp_path / "note.txt"
     target.write_bytes(b"original")
     monkeypatch.setattr(
-        project_module.resource_manager, "get_project_path", AsyncMock(return_value=str(tmp_path))
+        gate_module.resource_manager, "get_project_path", AsyncMock(return_value=str(tmp_path))
     )
     monkeypatch.setattr(project_module, "add_project_event", AsyncMock())
     writer = AsyncMock(wraps=project_module.core_write)
@@ -84,7 +85,7 @@ async def test_nonterminal_command_cannot_change_policy_or_headless_approval(
     extra_command: bool,
 ) -> None:
     target, writer = write_probe
-    executor = ToolExecutor(None, tool_registry, {}, {}, enforce_advertised=False)
+    executor = ToolExecutor(None, tool_registry, {}, enforce_advertised=False)
     queue: asyncio.Queue = asyncio.Queue()
     result = await executor.execute_to_queue(
         name, _args(name, extra_command), "classification", _ctx(level), queue
@@ -109,7 +110,7 @@ async def test_real_write_waits_for_one_human_decision(
     target, writer = write_probe
     queue: asyncio.Queue = asyncio.Queue()
     task = asyncio.create_task(
-        ToolExecutor(None, tool_registry, {}, {}, enforce_advertised=False).execute_to_queue(
+        ToolExecutor(None, tool_registry, {}, enforce_advertised=False).execute_to_queue(
             name, _args(name, extra_command), "classification", _ctx("Manual", True), queue
         )
     )
@@ -151,7 +152,7 @@ async def test_privileged_name_with_unknown_handler_fails_closed(
 ) -> None:
     handler = AsyncMock(return_value="unexpected execution")
     result = await ToolExecutor(
-        None, {name: handler}, {}, {}, enforce_advertised=False
+        None, {name: handler}, {}, enforce_advertised=False
     ).execute_to_queue(
         name,
         {"command": "echo harmless", "skill_id": "synthetic"},
@@ -172,7 +173,7 @@ async def test_real_terminal_alias_keeps_its_internal_approval(
     core = AsyncMock(return_value=(0, "synthetic output", 1))
     monkeypatch.setattr(terminal_module, "_execute_core", core)
     result = await ToolExecutor(
-        None, tool_registry, {}, {}, enforce_advertised=False
+        None, tool_registry, {}, enforce_advertised=False
     ).execute_to_queue(
         name, {"command": "echo harmless"}, "true-terminal", _ctx("Manual"), asyncio.Queue()
     )
@@ -181,27 +182,18 @@ async def test_real_terminal_alias_keeps_its_internal_approval(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("branch", ["plugin", "mcp"])
 async def test_external_command_parameter_has_no_terminal_exception(
-    monkeypatch: pytest.MonkeyPatch, policy: AuthPoliciesConfig, branch: str
+    monkeypatch: pytest.MonkeyPatch, policy: AuthPoliciesConfig
 ) -> None:
-    handler = AsyncMock(return_value="unexpected external effect")
     protocol = MagicMock()
     protocol.resolve_tool.return_value = ("synthetic-server", "remote-write")
     protocol.registry.get_server.return_value = None  # 不是 vault-jailed（ADR-0293 提早拒絕）
     monkeypatch.setattr(permission_service, "is_mcp_tool_allowed", lambda *_: True)
-    executor = ToolExecutor(
-        protocol if branch == "mcp" else None,
-        {},
-        {},
-        {"remote-write": handler} if branch == "plugin" else {},
-        enforce_advertised=False,
-    )
+    executor = ToolExecutor(protocol, {}, {}, enforce_advertised=False)
     result = await executor.execute_to_queue(
         "remote-write", {"command": "echo harmless"}, "external", _ctx("SafeAuto"), asyncio.Queue()
     )
-    handler.assert_not_called()
-    protocol.execute_tool.assert_not_called()
+    protocol.call_tool_on_server.assert_not_called()
     assert json.loads(result)["reason"] == "approval_required"
 
 
@@ -214,7 +206,7 @@ async def test_approved_invocation_keeps_the_resolved_handler(
     replacement = AsyncMock(return_value="unapproved replacement")
     queue: asyncio.Queue = asyncio.Queue()
     task = asyncio.create_task(
-        ToolExecutor(None, registry, {}, {}, enforce_advertised=False).execute_to_queue(
+        ToolExecutor(None, registry, {}, enforce_advertised=False).execute_to_queue(
             "write", _args("write", False), "stable-handler", _ctx("Manual", True), queue
         )
     )
@@ -247,7 +239,7 @@ async def test_true_terminal_broker_approval_executes_once(
     monkeypatch.setattr(terminal_module, "_execute_core", core)
     queue: asyncio.Queue = asyncio.Queue()
     task = asyncio.create_task(
-        ToolExecutor(None, tool_registry, {}, {}, enforce_advertised=False).execute_to_queue(
+        ToolExecutor(None, tool_registry, {}, enforce_advertised=False).execute_to_queue(
             name, {"command": "echo harmless"}, "terminal-approve", _ctx("Manual", True), queue
         )
     )
@@ -282,9 +274,10 @@ async def test_terminal_denial_precedes_approval_and_execution(
     policy.policies.critical_blacklist.append("^echo blocked-fixture$")
     context = _ctx("FullYOLO", True)
     if reason == "grant":
-        context["identity"] = AgentIdentity.for_role(agent_id="SubagentProbe", role="Subagent")
+        # Base 沒有終端工具（Subagent 自 ADR-0333 起有 execute_command，改由窄開關把關）
+        context["identity"] = AgentIdentity.for_role(agent_id="BaseProbe", role="Base")
     result = await ToolExecutor(
-        None, tool_registry, {}, {}, enforce_advertised=False
+        None, tool_registry, {}, enforce_advertised=False
     ).execute_to_queue(
         name, {"command": "echo blocked-fixture"}, "terminal-deny", context, asyncio.Queue()
     )
@@ -342,7 +335,7 @@ async def test_actual_self_approving_handler_retains_its_own_human_gate(
         args.update(code="pass", test_tool_name="probe", test_arguments={}, submit_for_deploy=True)
     queue: asyncio.Queue = asyncio.Queue()
     task = asyncio.create_task(
-        ToolExecutor(None, tool_registry, {}, {}, enforce_advertised=False).execute_to_queue(
+        ToolExecutor(None, tool_registry, {}, enforce_advertised=False).execute_to_queue(
             name, args, "self-approval", _ctx("Manual", interactive), queue
         )
     )

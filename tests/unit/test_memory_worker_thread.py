@@ -38,6 +38,8 @@ from src.services import embedding_service
 from src.services.agent_reset import delete_guard, primitives
 from src.tools.builtin import memory as proxy_memory_gateway
 
+from tests.helpers.bare_request import bare_request
+
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
@@ -382,8 +384,10 @@ async def test_embedding_switch_runs_off_the_event_loop(
     )
     monkeypatch.setattr(embedding_service, "apply_switch", _through(gate, "apply", None))
     gate.arm()
-    request = setup_router.EmbeddingSwitchRequest(model="another-model")
-    result = await asyncio.wait_for(setup_router.switch_embedding_model(request, OWNER), timeout=10)
+    body = setup_router.EmbeddingSwitchRequest(model="another-model")
+    result = await asyncio.wait_for(
+        setup_router.switch_embedding_model(body, bare_request(), OWNER), timeout=10
+    )
     assert result["status"] == "ok"
     assert {label for _, label, _ in gate.events} == {"evaluate", "apply"}
     _assert_off_loop_on_one_thread(gate)
@@ -404,8 +408,10 @@ async def test_embedding_switch_detects_and_applies_in_one_job(
 
     monkeypatch.setattr(embedding_service, "evaluate_switch", evaluate)
     monkeypatch.setattr(embedding_service, "apply_switch", lambda _model: order.append("apply"))
-    request = setup_router.EmbeddingSwitchRequest(model="another-model")
-    switch = asyncio.ensure_future(setup_router.switch_embedding_model(request, OWNER))
+    body = setup_router.EmbeddingSwitchRequest(model="another-model")
+    switch = asyncio.ensure_future(
+        setup_router.switch_embedding_model(body, bare_request(), OWNER)
+    )
     assert await asyncio.to_thread(evaluating.wait, JOB_TIMEOUT_S)
     other = asyncio.ensure_future(memory_worker.run_memory_job(order.append, "other"))
     await asyncio.sleep(0)  # 讓它排進工作者（排隊在等待之前就做完）
@@ -417,15 +423,15 @@ async def test_embedding_switch_detects_and_applies_in_one_job(
 async def test_diagnostics_file_scans_run_off_the_event_loop(
     monkeypatch: pytest.MonkeyPatch, store: Any, vector: Any, gate: _Gate
 ) -> None:
-    """資料夾大小、舊版 facts.jsonl 與搜尋紀錄要走資料夾或讀檔，不在主迴圈上跑."""
-    # 資料夾大小與搜尋紀錄都先取資料目錄；舊版 facts.jsonl 要掃整個事實庫目錄
+    """資料夾大小與舊版 facts.jsonl 要走資料夾，不在主迴圈上跑."""
+    # 資料夾大小先取資料目錄；舊版 facts.jsonl 要掃整個事實庫目錄
     for name in ("get_app_data_dir", "find_unmigrated_jsonl_agents"):
         monkeypatch.setattr(diag_module, name, _gated(gate, name, getattr(diag_module, name)))
     gate.arm()
     reply = await asyncio.wait_for(_memory("diagnostics"), timeout=10)
     assert "Legacy Vault Size" in reply, reply
     started = sorted(label for kind, label, _ in gate.events if kind == "start")
-    assert started == ["find_unmigrated_jsonl_agents", "get_app_data_dir", "get_app_data_dir"]
+    assert started == ["find_unmigrated_jsonl_agents", "get_app_data_dir"]
     _assert_off_loop(gate)
 
 
@@ -648,6 +654,7 @@ def _bare_vector_store(client: Any, model: Any = None) -> VectorStore:
     store.model_name = "fake-model"
     store._model = model
     store._embedding_cache = {}
+    store._on_model_loaded = None  # 不掛模型載入後的抽查（ADR-0315）
     store.client = client
     return store
 
@@ -717,6 +724,9 @@ def test_the_vector_store_is_built_once_when_two_threads_need_it(
         def __init__(self, model_name: str) -> None:
             meeting.meet()
             built.append(model_name)
+
+        def set_model_loaded_hook(self, _hook: Any) -> None:
+            pass  # 管理器會掛抽查（ADR-0315）；這裡只測建一次
 
     monkeypatch.setattr(manager_module, "VectorStore", _Store)
     monkeypatch.setattr(manager_module, "get_embedding_model_name", lambda: "fake-model")

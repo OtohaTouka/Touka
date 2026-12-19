@@ -12,8 +12,7 @@ import pytest
 from memory_server.config_utils import get_resource_proxy
 from memory_server.models.mission import TaskStatus
 from memory_server.services import mission_manager as mission_module
-from memory_server.services.mission_manager import MissionManager
-from memory_server.tools.mission_tools import mission_tools as memory_mission_tools
+from memory_server.services.mission_manager import MissionBookUnreadableError, MissionManager
 from src.core.exceptions import ErrorCode
 from src.models.identity import AgentIdentity
 from src.tools.mission_tools import mission_tools
@@ -21,10 +20,18 @@ from src.tools.mission_tools import mission_tools
 from ToukaDispatch import server as dispatch_server
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from memory_server.models.mission import MissionState
-    from memory_server.utils.zone_paths import ZonePath
 
 SENSITIVE_CAUSE = "synthetic-private-board-content-and-path"
+
+
+@pytest.fixture(autouse=True)
+def _own_data_root(zone_data_root: Path) -> None:
+    """每條測試自己的 data 根：做到一半的清單不能整張換新（ADR-0343 PR 2），共用的 data 根會讓
+    上一條留下的清單擋住下一條的建立."""
+    _ = zone_data_root
 
 
 async def _board(*, done: bool = False) -> tuple[MissionManager, AgentIdentity, MissionState]:
@@ -41,7 +48,7 @@ async def _board(*, done: bool = False) -> tuple[MissionManager, AgentIdentity, 
 
 def _fail_write(monkeypatch: pytest.MonkeyPatch) -> Mock:
     failed = Mock(side_effect=OSError(SENSITIVE_CAUSE))
-    monkeypatch.setattr(get_resource_proxy(), "zone_write_text", failed)
+    monkeypatch.setattr(get_resource_proxy(), "write_file_text_no_follow", failed)
     return failed
 
 
@@ -104,15 +111,15 @@ async def test_successful_save_updates_timestamp_only_after_managed_commit(
     manager, identity, state = await _board()
     before = state.updated_at
     expected = before + 10
-    original_write = get_resource_proxy().zone_write_text
+    original_write = get_resource_proxy().write_file_text_no_follow
 
-    def observed_write(path: ZonePath, content: str) -> None:
+    def observed_write(path: Path, content: str) -> None:
         assert state.updated_at == before
-        assert json.loads(content)["updated_at"] == expected
+        assert json.loads(content)["boards"][""]["updated_at"] == expected  # 第 2 版（ADR-0343）
         original_write(path, content)
 
     monkeypatch.setattr(mission_module, "get_current_epoch", lambda: expected)
-    monkeypatch.setattr(get_resource_proxy(), "zone_write_text", observed_write)
+    monkeypatch.setattr(get_resource_proxy(), "write_file_text_no_follow", observed_write)
     await manager.save_mission(identity, state)
     assert state.updated_at == expected
     reloaded = await manager.get_current_mission(identity)
@@ -139,18 +146,6 @@ async def test_native_boundary_returns_safe_structured_persistence_error(
     assert result["outcome"] == "unknown"
     assert SENSITIVE_CAUSE not in output
     assert "✅" not in output
-
-
-@pytest.mark.parametrize("action", ["init", "update"])
-async def test_memory_bridge_propagates_safe_domain_failure(
-    monkeypatch: pytest.MonkeyPatch, action: str
-) -> None:
-    _, identity, _ = await _board()
-    _fail_write(monkeypatch)
-    with pytest.raises(RuntimeError, match="Mission persistence failed"):
-        await memory_mission_tools(
-            action, identity=identity, goal="replacement", task_id="t1", status="DOING"
-        )
 
 
 async def test_dispatch_does_not_rotate_token_or_invoke_after_save_failure(
@@ -183,9 +178,16 @@ async def test_unreadable_board_does_not_trigger_implicit_mutation(
         read = Mock(side_effect=OSError(SENSITIVE_CAUSE))
     else:
         read = Mock(return_value="" if read_failure == "empty" else "{invalid json")
-    monkeypatch.setattr(get_resource_proxy(), "zone_read_text", read)
+    monkeypatch.setattr(get_resource_proxy(), "read_file_text_no_follow", read)
     write = Mock()
-    monkeypatch.setattr(get_resource_proxy(), "zone_write_text", write)
-    with pytest.raises(ValueError, match="No active mission"):
+    monkeypatch.setattr(get_resource_proxy(), "write_file_text_no_follow", write)
+    # 空檔是沒有清單；讀不懂、讀不到不當成沒有：固定訊息往外丟（ADR-0343），一樣不寫
+    expected = (
+        pytest.raises(ValueError, match="No active mission")
+        if read_failure == "empty"
+        else pytest.raises(MissionBookUnreadableError)
+    )
+    with expected as raised:
         await _mutation(operation, manager, identity, state)
+    assert SENSITIVE_CAUSE not in str(raised.value)
     write.assert_not_called()

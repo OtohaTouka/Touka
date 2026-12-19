@@ -8,9 +8,10 @@
  * - MCP 動態掛載 toggle（ADR-0161 新增）翻轉 mcpDispatcher。
  * - 截圖鈕呼叫 handleScreenshot prop；模型選單/上傳鈕渲染。
  * - 對話左側的訊息導覽列：顯示條件、點擊跳轉、捲動範圍標亮。
+ * - 群聊旗標（ADR-0342）：這段對話的模型是群聊時，回覆照舊排、不照位置穿插。
  */
 import React from 'react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 
 const translation = vi.hoisted(() => ({ current: (key: string) => key }));
@@ -21,7 +22,10 @@ vi.mock('react-i18next', async (importOriginal) => ({
 }));
 // Virtuoso 替身：不畫訊息，只記下 props 並提供 scrollToIndex
 const virtuoso = vi.hoisted(() => ({
-  props: {} as { rangeChanged?: (range: { startIndex: number; endIndex: number }) => void },
+  props: {} as {
+    rangeChanged?: (range: { startIndex: number; endIndex: number }) => void;
+    components?: { Footer?: React.ComponentType };
+  },
   scrollToIndex: vi.fn(),
 }));
 vi.mock('react-virtuoso', async () => {
@@ -29,13 +33,16 @@ vi.mock('react-virtuoso', async () => {
   const Virtuoso = react.forwardRef((props: typeof virtuoso.props, ref) => {
     react.useImperativeHandle(ref, () => ({ scrollToIndex: virtuoso.scrollToIndex }));
     virtuoso.props = props;
-    return null;
+    // Footer 照真的 Virtuoso 畫在 ChatArea 底下（拿得到它放的 context）
+    const Footer = props.components?.Footer;
+    return Footer ? react.createElement(Footer) : null;
   });
   Virtuoso.displayName = 'Virtuoso';
   return { Virtuoso };
 });
 const chat = vi.hoisted(() => ({ history: [] as unknown, isSending: false }));
 const media = vi.hoisted(() => ({ mobile: false }));
+const models = vi.hoisted(() => ({ selected: 'm1' }));
 vi.mock('@/hooks/useMediaQuery', () => ({ useMediaQuery: () => media.mobile }));
 
 const setSessions = vi.fn();
@@ -56,11 +63,18 @@ vi.mock('@/lib/providers/ChatProvider', () => ({
 vi.mock('@/lib/providers/ModelProvider', () => ({
   useModels: () => ({
     availableModels,
-    selectedModel: 'm1', setSelectedModel,
+    selectedModel: models.selected, setSelectedModel,
   }),
 }));
 // 刻意不提供 syncSession——回歸鎖：deepResearch/mcpDispatcher toggle 不得依賴它。
 vi.mock('@/lib/providers/SessionListProvider', () => ({ useSessionList: vi.fn() }));
+const subagents = vi.hoisted(() => ({ scopeSession: null as string | null }));
+vi.mock('../RunningSubagentsContext', () => ({
+  RunningSubagentsScope: ({ sessionId, children }: { sessionId: string; children: React.ReactNode }) => {
+    subagents.scopeSession = sessionId;
+    return children;
+  },
+}));
 vi.mock('@/lib/providers/ProjectProvider', () => ({ useProjects: () => ({ projects: [] }) }));
 vi.mock('@/hooks/useFeedback', () => ({
   useFeedback: () => ({ feedbackState: {}, submit: vi.fn() }),
@@ -78,7 +92,13 @@ vi.mock('../ModelLifecycleNotice', () => ({
 vi.mock('../MessageItem', () => ({ MessageItem: () => null }));
 vi.mock('../ChatWelcome', () => ({ ChatWelcome: () => null }));
 vi.mock('../FeedbackReasonDialog', () => ({ FeedbackReasonDialog: () => null }));
-vi.mock('@/components/PlanTracker', () => ({ PlanTracker: () => null }));
+// 任務清單停靠列替身：記下它收到的對話編號與最後一則你的訊息（ADR-0343 PR 4）
+const dock = vi.hoisted(() => ({ props: null as null | Record<string, unknown> }));
+vi.mock('../TaskListDock', () => ({
+  TaskListDock: (props: Record<string, unknown>) => { dock.props = props; return <div data-testid="task-list-dock" />; },
+}));
+const taskListSync = vi.hoisted(() => vi.fn());
+vi.mock('@/hooks/useTaskList', () => ({ useTaskListSync: taskListSync }));
 vi.mock('@/components/ui/MentionInput', () => ({
   MentionInput: () => <textarea data-testid="mention-input" />,
 }));
@@ -293,5 +313,91 @@ describe('舊家是唯讀畫面（ADR-0306）', () => {
     chat.isSending = true;
     renderChatArea({ is_old_home: true });
     expect(screen.getByTestId('mention-input')).toBeInTheDocument();
+  });
+});
+
+describe('ChatArea 群聊旗標（ADR-0342）', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    translation.current = (key: string) => key;
+    virtuoso.props = {};
+    chat.history = linearHistory(1);
+  });
+  afterEach(() => { models.selected = 'm1'; });
+
+  /** Virtuoso 替身不畫訊息；直接用它收到的 itemContent 組出第一則，讀 MessageItem 拿到的旗標。 */
+  const groupFlag = () => {
+    const { itemContent } = virtuoso.props as { itemContent?: (index: number, msg: unknown) => React.ReactElement };
+    const item = itemContent?.(0, { id: 'a1', role: 'assistant', content: 'a1', parentId: 'u1', childrenIds: [] });
+    return (item?.props as { children: React.ReactElement<{ groupChat?: boolean }> }).children.props.groupChat;
+  };
+
+  it.each([['m1', false], ['ToukaGroup', true], ['toukagroup', true]])('模型 %s → groupChat %s', (model, expected) => {
+    models.selected = model;
+    renderChatArea();
+    expect(groupFlag()).toBe(expected);
+  });
+});
+
+describe('ChatArea 子代理在跑（chat-readability A2 PR B）', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    translation.current = (key: string) => key;
+    virtuoso.props = {};
+    chat.history = linearHistory(2);
+  });
+
+  /** 同上：用 itemContent 組出那一則，讀 MessageItem 拿到的旗標。 */
+  const showsSubagents = (id: string, role: string) => {
+    const { itemContent } = virtuoso.props as { itemContent?: (index: number, msg: unknown) => React.ReactElement };
+    const item = itemContent?.(0, { id, role, content: id, parentId: null, childrenIds: [] });
+    return (item?.props as { children: React.ReactElement<{ showRunningSubagents?: boolean }> }).children.props.showRunningSubagents;
+  };
+
+  it('開著的這段對話還在跑的子代理放進去給卡片與回覆上方', () => {
+    subagents.scopeSession = null;
+    renderChatArea();
+    expect(subagents.scopeSession).toBe('s1');
+  });
+
+  it('只有最新一則回覆顯示「目前 N 個子代理在跑」', () => {
+    renderChatArea();
+    expect(showsSubagents('a2', 'assistant')).toBe(true);
+    expect(showsSubagents('a1', 'assistant')).toBe(false);
+    expect(showsSubagents('u2', 'user')).toBe(false);
+  });
+});
+
+describe('ChatArea 的任務清單（ADR-0343 PR 4）', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    translation.current = (key: string) => key;
+    chat.history = [];
+    chat.isSending = false;
+    virtuoso.props = {};
+    dock.props = null;
+  });
+
+  it('最新訊息下面（Virtuoso Footer）放這段對話的停靠列，帶最後一則你的訊息', () => {
+    chat.history = linearHistory(2);
+    renderChatArea();
+    expect(virtuoso.props.components?.Footer).toBeTypeOf('function');
+    expect(dock.props).toEqual({ sessionId: 's1', lastUserMessageId: 'u2' });
+  });
+
+  it('Footer 是固定的元件：ChatArea 重畫時不換成新的（不重新掛上）', () => {
+    chat.history = linearHistory(1);
+    const { rerender } = renderChatArea();
+    const first = virtuoso.props.components?.Footer;
+    chat.history = linearHistory(2);
+    rerender();
+    expect(virtuoso.props.components?.Footer).toBe(first);
+    expect(dock.props).toEqual({ sessionId: 's1', lastUserMessageId: 'u2' });
+  });
+
+  it('讀清單的時機交給 useTaskListSync：對話編號、是否在送、對話的 revision', () => {
+    chat.isSending = true;
+    renderChatArea({ revision: 'r7' });
+    expect(taskListSync).toHaveBeenLastCalledWith('s1', true, 'r7');
   });
 });

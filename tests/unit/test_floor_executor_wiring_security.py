@@ -95,7 +95,6 @@ def _native_executor(
         protocol_manager=None,
         tool_registry={name: handler},
         memory_tool_registry={},
-        plugin_registry={},
         enforce_advertised=False,
     )
 
@@ -212,7 +211,7 @@ async def test_execute_core_uses_the_shared_shell_decision(monkeypatch, zone_dri
     ],
 )
 def test_preview_truncation_detection(args, truncated):
-    assert approval_flow.approval_preview_truncated(args) is truncated
+    assert approval_flow.approval_card_incomplete(args) is truncated
 
 
 class _FakeProtocolManager:
@@ -236,7 +235,7 @@ async def _approve_ide_call(monkeypatch, args: dict[str, Any]) -> _FakeProtocolM
     monkeypatch.setattr(permission_service, "evaluate_policy", _policy().evaluate)
     monkeypatch.setattr(permission_service, "is_mcp_tool_allowed", lambda *_a: True)
     pm = _FakeProtocolManager()
-    executor = ToolExecutor(pm, {}, {}, {}, enforce_advertised=False)
+    executor = ToolExecutor(pm, {}, {}, enforce_advertised=False)
     ctx = {
         "identity": _SOUL,
         "auth_level": "Manual",

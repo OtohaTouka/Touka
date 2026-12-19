@@ -49,7 +49,7 @@ def _request(model: str) -> OpenAIChatRequest:
 def _loop_ctx(**extra: Any) -> dict[str, Any]:
     return {
         "protocol_manager": MagicMock(get_all_tools=AsyncMock(return_value=[])),
-        "tool_registry": {}, "memory_tool_registry": {}, "plugin_registry": {},
+        "tool_registry": {}, "memory_tool_registry": {},
         "request_id": "r-fail", "t0": 0.0, "agent_id": _SOUL.agent_id, "identity": _SOUL,
         "session_id": "s-fail", "provider": "Grok", "api_key": "fake-key",
         "url": "https://api.x.test/v1/chat/completions", "custom_connection": False,

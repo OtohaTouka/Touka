@@ -4,6 +4,7 @@ import {
   breathingAnywhere,
   expectBreathing,
   expectNotBreathing,
+  holdSnapshots,
   newSoulAccount,
   PASSWORD,
   pulseTitle,
@@ -29,7 +30,8 @@ import {
 } from "./lib/constants";
 import { holdModelCall, modelCalls, modelHolding, releaseModel } from "./lib/control";
 import { approveButton } from "./lib/hook_checks";
-import { clickChatInList, loginInBrowser, openSideMenu, selectSoul, sendMessage, shot } from "./lib/ui";
+import { ensureMcpConnected } from "./lib/mcp";
+import { clickChatInList, composer, loginInBrowser, openSideMenu, selectSoul, sendMessage, shot } from "./lib/ui";
 
 let adminToken = "";
 
@@ -104,6 +106,7 @@ test("問問題沒等到回答：這一輪停下，時間到之後回覆就接�
 });
 
 test("提問與外掛工具要回應：亮等您處理，答完消失", async ({ page }, info) => {
+  await ensureMcpConnected(adminToken, info);
   const soul = "AttentionAsk";
   const { email, token } = await newSoulAccount(adminToken, "ask", [soul]);
   await seedChats(token, [{ id: "ask-a", title: "提問甲", agentId: soul, updatedAt: 1 }]);
@@ -346,7 +349,7 @@ test("可見範圍：自己靈魂的心跳看得到、別人的看不到、管�
   await releaseModel();
   await waitForFinished(owner.token, sessionId);
   // 別人的心跳結束：回應逐字不變
-  expect(await sessionActivity(stranger.token, since)).toEqual({ streams: [], background: [], finished: [], cursor: since });
+  expect(await sessionActivity(stranger.token, since)).toEqual({ streams: [], background: [], finished: [], subagents: [], cursor: since });
 
   await loginInBrowser(page, owner.email, PASSWORD);
   await clickChatInList(page, "可見甲");
@@ -404,6 +407,8 @@ test("開著的對話被心跳寫入：出現提示，點了內容更新，再�
   await loginInBrowser(page, email, PASSWORD);
   await clickChatInList(page, "提示甲");
   await activityPolled(page);
+  // 本頁自己讀存檔換上的那次扣住（live-refresh）：提示與點一下更新的路徑照舊驗
+  const pending = await holdSnapshots(page);
 
   await awakenSoulOf(soul, { sessionId: "stale-a" });
   await waitForFinished(token, "stale-a");
@@ -415,6 +420,7 @@ test("開著的對話被心跳寫入：出現提示，點了內容更新，再�
   await refresh.click();
   await expect(page.getByText(FAKE_TEXT_REPLY).first()).toBeVisible();
   await expect(refresh).toHaveCount(0);
+  pending.release();
 
   const followUp = "更新之後的下一則";
   await sendMessage(page, followUp);
@@ -431,6 +437,8 @@ test("提示還在時就送一則：存檔失敗的畫面取代提示", async ({
   await loginInBrowser(page, email, PASSWORD);
   await clickChatInList(page, "失敗甲");
   await activityPolled(page);
+  // 本頁自己讀存檔換上的那次扣住（live-refresh），送出前核對存檔那次也扣住，兩個都發出後才放行
+  const pending = await holdSnapshots(page);
 
   await awakenSoulOf(soul, { sessionId: "failed-a", initPrompt: "實際驗證：心跳寫入" });
   await waitForFinished(token, "failed-a");
@@ -438,7 +446,53 @@ test("提示還在時就送一則：存檔失敗的畫面取代提示", async ({
   await expect(refresh).toBeVisible();
 
   await sendMessage(page, "沒更新就送");
+  await expect.poll(pending.count).toBeGreaterThanOrEqual(2);
+  pending.release();
   await expect(page.getByRole("button", { name: "重新核對保存結果" })).toBeVisible();
   await expect(refresh).toHaveCount(0);
   await shot(page, info, "save-failed");
+});
+
+// 存檔有心跳寫的內容時不准「僅重試保存」，改用存檔內容後心跳的內容還在（ADR-0313）
+test("存檔失敗後心跳內容不會被重試蓋掉：改用存檔內容，訊息留在輸入框，再送一次", async ({ page }, info) => {
+  const soul = "AttentionAdopt";
+  const { email, token } = await newSoulAccount(adminToken, "adopt-stored", [soul]);
+  await seedChats(token, [{ id: "adopt-a", title: "改用甲", agentId: soul, updatedAt: 1 }]);
+  await loginInBrowser(page, email, PASSWORD);
+  await clickChatInList(page, "改用甲");
+  await activityPolled(page);
+  // 同上一條：自動讀存檔與送出前核對都扣住，兩個都發出後才放行
+  const pending = await holdSnapshots(page);
+
+  await awakenSoulOf(soul, { sessionId: "adopt-a", initPrompt: "實際驗證：心跳寫入" });
+  await waitForFinished(token, "adopt-a");
+  await expect(page.getByRole("button", { name: "點一下更新" })).toBeVisible();
+  const mine = "沒更新就送的這一則";
+  await sendMessage(page, mine);
+  await expect.poll(pending.count).toBeGreaterThanOrEqual(2);
+  pending.release();
+  await page.getByRole("button", { name: "重新核對保存結果" }).click();
+  const adopt = page.getByRole("status").getByRole("button", { name: "改用存檔內容" });
+  await expect(adopt).toBeVisible();
+  await expect(page.getByRole("button", { name: "僅重試保存" })).toHaveCount(0);
+  await expect(composer(page)).toHaveValue(mine);
+  await shot(page, info, "adopt-offered");
+
+  await adopt.click();
+  await page.locator("[data-sonner-toast]").getByRole("button", { name: "改用存檔內容" }).click();
+  await expect(page.getByText(FAKE_TEXT_REPLY).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "重新核對保存結果" })).toHaveCount(0);
+  await expect(composer(page)).toHaveValue(mine);
+  await shot(page, info, "adopted");
+
+  await composer(page).press("Enter");
+  await expect
+    .poll(async () => {
+      const saved = await savedMessages(token, "adopt-a");
+      // 心跳的回覆和這一則的回覆都在：心跳的內容沒有被蓋掉
+      return saved.some((message) => message.role === "user" && message.content === mine) &&
+        saved.filter((message) => message.role === "assistant" && message.content === FAKE_TEXT_REPLY).length >= 2;
+    })
+    .toBe(true);
+  await expect(savedHints(page)).toHaveCount(0);
 });

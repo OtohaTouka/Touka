@@ -183,7 +183,8 @@ async function otherTabSwitchesTo(url: string, notify = true) {
 const callsTo = (origin: string) => calls.filter(call => call.url.startsWith(origin));
 const cardsSentTo = (origin: string) => callsTo(origin).filter(call => call.auth !== null);
 const listsSentTo = (origin: string) => callsTo(origin).filter(call => call.url.endsWith('/v1/ui/connections') && call.method === 'POST');
-const logoutsAt = (origin: string) => callsTo(origin).filter(call => call.url.endsWith('/v1/auth/logout'));
+// 換網址＝登出舊後端的所有地方（ADR-0297 決定 4；ADR-0336 起是 /auth/logout/all）
+const logoutsAt = (origin: string) => callsTo(origin).filter(call => call.url.endsWith('/v1/auth/logout/all'));
 const storedList = (): Connection[] => JSON.parse(window.localStorage.getItem('touka_connections') ?? '[]');
 
 function expectStillOnOld() {
@@ -221,7 +222,7 @@ beforeEach(() => {
       credentials: init?.credentials, redirect: init?.redirect, body: typeof init?.body === 'string' ? init.body : null,
     });
     if (url.startsWith('http') && !url.startsWith(OLD)) return otherBackend(url, init);
-    if (url.endsWith('/v1/auth/logout') && oldLogout) return oldLogout(init);
+    if (url.endsWith('/v1/auth/logout/all') && oldLogout) return oldLogout(init);
     if (url.endsWith('/v1/ui/connections') && (init?.method ?? 'GET') === 'GET' && oldListResponse) await oldListResponse;
     return loggedInBackend(url, init, () => oldList, next => { oldList = next; });
   }));
@@ -385,7 +386,7 @@ describe('在設定頁換網址', () => {
     const fetchMock = vi.mocked(globalThis.fetch);
     const answer = fetchMock.getMockImplementation()!;
     fetchMock.mockImplementation(async (input, init) => {
-      if (String(input).endsWith('/v1/auth/logout')) await otherTabSwitchesTo(THIRD, false);
+      if (String(input).endsWith('/v1/auth/logout/all')) await otherTabSwitchesTo(THIRD, false);
       return answer(input, init);
     });
 

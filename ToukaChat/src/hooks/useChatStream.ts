@@ -4,13 +4,13 @@ import { getSystemEpoch } from '../lib/time_utils';
 import { toast } from 'sonner';
 import { getActiveConnection, getActiveProxyUrl, captureRequestScope, isRequestScopeCurrent } from '../lib/connections';
 import { resolveMentions } from '../lib/mentions';
-import { TreeHistory } from '../lib/tree_history';
+import { lastVisibleId, migrateFlatToTree, type TreeHistory } from '../lib/tree_history';
 import type { ChatAttachment } from '../lib/chat/attachment';
 import { Session, BackendProtocol, SkillInstallRequest, AskUserRequest } from '../lib/types';
 import { useModels } from '../lib/providers/ModelProvider';
 import { useSessionList } from '../lib/providers/SessionListProvider';
 import { useDebug } from '../lib/providers/DebugProvider';
-import { useStreamRegistry } from '../lib/providers/StreamRegistryProvider';
+import { useStreamRegistry, type TurnSource } from '../lib/providers/StreamRegistryProvider';
 import { isSaved } from '../lib/session_persistence';
 import { errorMsg } from '../lib/error_handler';
 
@@ -41,7 +41,7 @@ export function useChatStream({
   isIncognitoSession,
 }: UseChatStreamOptions) {
   const { t } = useTranslation();
-  const { selectedModel } = useModels();
+  const { selectedModel, modelsStatus } = useModels();
   const { getSession, syncSession, updateSession } = useSessionList();
   const { setLastRequestPayload, setIsSimulationMode } = useDebug();
   const { startStream, stopStream } = useStreamRegistry();
@@ -56,15 +56,28 @@ export function useChatStream({
     parentIdOverride?: string | null,
     onSuccessResetInput?: () => void,
     onHookBlocked?: (sessionId: string) => void,
+    // 這一輪那則怎麼來的：打字、改了哪一則、重新產生沿用哪一則（ADR-0357）、點成品框（ADR-0348 修訂 B2）
+    source: TurnSource = {},
   ) => {
     const scope = captureRequestScope();
     let sessionId = activeSessionId;
-    const baseTree: TreeHistory = sessionId ? staticHistory : { messages: {}, currentId: null };
-    const finalParentId = parentIdOverride !== undefined ? parentIdOverride : baseTree.currentId;
+    // 已存的對話以清單裡最新的那份為準（startStream 也用它）：心跳或別的視窗寫進來的訊息只更新清單
+    const stored = sessionId ? getSession(sessionId) : undefined;
+    const baseTree: TreeHistory = stored ? migrateFlatToTree(stored.messages)
+      : sessionId ? staticHistory : { messages: {}, currentId: null };
+    const finalParentId = parentIdOverride !== undefined ? parentIdOverride : lastVisibleId(baseTree);
+
+    // 還不知道要用哪個模型就不送（不管有沒有開著對話）：剛載入時清單還沒回來、剛開的新對話也還沒綁模型。
+    // 不建對話、不寫回空白模型、不清輸入框；提示照清單狀態說清楚是哪一種。
+    if (!selectedModel) {
+      toast.warning(modelsStatus === 'loading' ? t('hooks.use_chat_stream.models_loading')
+        : modelsStatus === 'failed' ? t('hooks.use_chat_stream.models_unavailable')
+        : t('hooks.use_chat_stream.select_agent_first'));
+      return;
+    }
 
     // 無 active session → 建立新對話
     if (!sessionId) {
-      if (!selectedModel) { toast.warning(t('hooks.use_chat_stream.select_agent_first')); return; }
       const newId = `session-${getSystemEpoch()}`;
       const newSess: Session = {
         id: newId, title: textToSend.slice(0, 20) || t('hooks.use_chat_stream.new_conversation_title'), messages: [],
@@ -119,7 +132,7 @@ export function useChatStream({
     const started = await startStream({
       sessionId, baseTree, userText: textToSend, resolvedInput, attachment, parentId: finalParentId,
       model: selectedModel, protocol, proxyUrl, projectId: projectId ?? undefined, authLevel, activeSkills,
-      onBeforeSend, incognito, deepResearch, mcpDispatcher,
+      onBeforeSend, incognito, deepResearch, mcpDispatcher, ...source,
       onSkillInstallRequest: request => enqueueInstall(sentSessionId, request),
       onAskUser: request => enqueueAsk(sentSessionId, request),
       onHookBlocked: onHookBlocked ? () => onHookBlocked(sentSessionId) : undefined,
@@ -129,7 +142,7 @@ export function useChatStream({
     // 額滿提示屬 registry 的 admission；保存失敗由保存狀態顯示，不能誤稱額滿。
     if (started) onSuccessResetInput?.();
   }, [
-    selectedModel, getSession, activeSessionId, staticHistory,
+    selectedModel, modelsStatus, getSession, activeSessionId, staticHistory,
     updateSession, syncSession, setActiveSessionId, enqueueInstall, enqueueAsk,
     setLastRequestPayload, setIsSimulationMode, startStream, isIncognitoSession, t,
   ]);

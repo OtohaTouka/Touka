@@ -46,7 +46,7 @@ describe('describeProgress', () => {
   // i18n 後 describeProgress(p, t)：t 由呼叫端注入。測試以固定 zh-TW 的 i18n.t 驗證來源中文。
   const t = i18n.t;
   it('labels each kind in Traditional Chinese', () => {
-    expect(describeProgress({ kind: 'react_slots', current: 2, total: 5 }, t)).toBe('自主回合 2/5');
+    expect(describeProgress({ kind: 'react_slots', current: 2, total: 5 }, t)).toBe('工具輪 2/5');
     expect(describeProgress({ kind: 'repair', attempt: 1, max: 3 }, t)).toBe('自我修復 1/3');
     expect(describeProgress({ kind: 'group', index: 2, total: 3, agent: 'Bob' }, t)).toBe('群聊 2/3 @Bob');
     expect(describeProgress({ kind: 'creation_stage', stage: 'SMOKE', status: 'ok' }, t)).toBe('創建：SMOKE（ok）');

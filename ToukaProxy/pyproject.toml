@@ -21,7 +21,7 @@ dependencies = [
     "openai~=3.24.0",
     "mcp==2.2.0",
     # P6：Proxy 直接建立 payload-free MCP spans；不得依賴 MCP SDK 傳遞帶入。
-    "opentelemetry-api~=1.45.1",
+    "opentelemetry-api~=1.45.2",
     # P5：MCP tool schema quarantine 直接使用 Draft 2020-12 validator，
     # 不依賴 MCP SDK 的傳遞依賴偶然存在。
     "jsonschema~=4.26.0",
@@ -36,9 +36,13 @@ dependencies = [
     "bcrypt~=3.2.2",
     "PyYAML~=6.0.2",
     # ADR-0082：dispatch 跑在 proxy 環境（單一映像）——filelock 升格直接依賴防 re-lock 漂移。
-    "filelock~=4.2.4",
+    "filelock~=4.3.2",
     # ADR-0108：備份下載即時加密（WinZip-AES-256）。
     "pyzipper~=0.4.0",
+    # ADR-0352：本人驗證的 TOTP 秘密封存（HKDF＋AES-GCM）直接匯入；原本只靠 pyjwt[crypto] 間接帶入。
+    "cryptography~=50.0.0",
+    # ADR-0352：本人驗證的通行密鑰（WebAuthn）核對；只經 utils/webauthn_ceremony.py 匯入。
+    "webauthn~=3.0.1",
     # torch：經 root [tool.uv.sources] 綁 pytorch-cpu index 納入鎖檔
     #（ADR-0117 Phase 0 實測 2.12.1+cpu、零 nvidia-*；取代 ADR-0071「鎖檔外單獨裝」特例）。
     "torch==2.13.0",

@@ -16,7 +16,6 @@ from typing import TYPE_CHECKING, Any
 import uvicorn
 from anthropic import AsyncAnthropic, DefaultAsyncHttpxClient
 from fastapi import Depends, FastAPI
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from memory_server.factual import FactualStore
 from memory_server.utils.zone_paths import is_zone_segment
@@ -25,7 +24,6 @@ from src.core.exceptions import ErrorCode, ToukaException
 
 from . import config  # noqa: F401 # 確保環境變數在任何其他 import 之前載入
 from .config import (
-    ALLOWED_ORIGINS,
     ANTHROPIC_API_BASE_URL,
     CONFIG_DIR,
     MAX_REQUEST_BODY_BYTES,
@@ -51,6 +49,7 @@ if TYPE_CHECKING:
 from .handlers.adapters.stream_timeout import liveness_event_hooks
 from .middleware.request_size_limit import RequestSizeLimitMiddleware
 from .middleware.security_headers import SecurityHeadersMiddleware
+from .middleware.ui_origin_cors import UiOriginCORSMiddleware
 from .protocols.client import ProtocolManager
 from .protocols.mcp.oauth.bootstrap import (
     McpOAuthAuthorizationFence,
@@ -71,6 +70,7 @@ from .routers.agents import router as agents_router
 from .routers.ask_user import router as ask_user_router
 from .routers.auth import router as auth_router
 from .routers.autonomy import router as autonomy_router
+from .routers.avatar import router as avatar_router
 from .routers.bots import router as bots_router
 from .routers.chat_upload import router as chat_upload_router
 from .routers.config import router as config_router
@@ -78,6 +78,7 @@ from .routers.connections import router as connections_router
 from .routers.creation import router as creation_router
 from .routers.custom_models import router as custom_models_router
 from .routers.debug import router as debug_router
+from .routers.dev_channel import router as dev_channel_router
 from .routers.dispatch_callback import router as dispatch_callback_router
 from .routers.editor import router as editor_router
 from .routers.feedback import router as feedback_router
@@ -85,19 +86,25 @@ from .routers.group_settings import router as group_settings_router
 from .routers.heartbeat import router as heartbeat_router
 from .routers.hooks import router as hooks_router
 from .routers.identity import router as identity_router
+from .routers.local_bridge import router as local_bridge_router
 from .routers.mcp import MCP_MANUAL_START_STARTER
 from .routers.mcp import router as mcp_router
 from .routers.mcp_oauth import router as mcp_oauth_router
 from .routers.mcp_oauth_workload import router as mcp_oauth_workload_router
 from .routers.models import router as models_router
-from .routers.observability import collect_memory_notices
+from .routers.observability import check_embedding_index_at_startup, collect_memory_notices
 from .routers.observability import router as observability_router
 from .routers.permissions import router as permissions_router
+from .routers.project_git import router as project_git_router
+from .routers.project_rules import router as project_rules_router
 from .routers.proxy import router as proxy_router
+from .routers.review_grants import router as review_grants_router
 from .routers.setup import router as setup_router
 from .routers.skills import router as skills_router  # Add this
 from .routers.souls import router as souls_router
 from .routers.stats import router as stats_router
+from .routers.step_up import router as step_up_router
+from .routers.subagent_runs import router as subagent_runs_router
 from .routers.system import router as system_router
 from .routers.terminal import router as terminal_router
 from .routers.tools_approval import router as tools_approval_router
@@ -105,12 +112,17 @@ from .routers.ui_interjections import router as ui_interjections_router
 from .routers.ui_sessions import router as ui_sessions_router
 from .services import audit_service, avatar_service
 from .services.auth_service import AuthService
+from .services.authorization_gateway import step_up_gate
 from .services.auto_reviewer import auto_reviewer
 from .services.autonomy import autonomy_service
 from .services.backup_scheduler_service import backup_scheduler
 from .services.bot_service import bot_service
 from .services.completion import complete_once
-from .services.continuity_events import start_recording, stop_recording
+from .services.continuity_events import (
+    record_crashed_heartbeats,
+    start_recording,
+    stop_recording,
+)
 from .services.creation.evaluation import eval_runner
 from .services.creation.model_judge import ModelJudge, resolve_judge_model
 from .services.dispatch_supervisor import DispatchSupervisor
@@ -118,17 +130,22 @@ from .services.hooks.notifications import IsolationLevelNotifier
 from .services.identity_router import get_verified_identity
 from .services.identity_service import identity_service
 from .services.isolation.status import isolation_monitor
+from .services.mission_boards import import_legacy_boards, prepare_conversation_boards
 from .services.model_manager import model_manager
 from .services.models.model_lifecycle import model_lifecycle_service
 from .services.permission_service import permission_service
 from .services.resource_manager import resource_manager
 from .services.skill_service import skill_service
 from .services.sns_gateway import sns_gateway
+from .services.step_up_reset_service import apply_step_up_reset_requests
+from .services.subagent_outputs import prune_expired_outputs
+from .services.subagent_results import prune_expired_results
+from .services.subagent_runs import prune_expired_runs
 from .services.zone_file_response import zone_file_response
 from .tools.builtin import builtin_tools_schema, tool_registry
-from .tools.plugin_loader import load_plugins
 from .utils.async_db import init_db_async, session_service
 from .utils.task_utils import cancel_all_background_tasks, spawn_logged
+from .utils.ui_origin import UI_ORIGIN_POLICY, log_ignored_settings
 
 # 初始化日誌
 logger = setup_logging()
@@ -232,7 +249,6 @@ def _current_workload_policy_snapshot() -> dict[str, Any]:
 
 SYSTEM_DEGRADED = False
 DEGRADED_REASON = ""
-plugin_schemas, plugin_registry = [], {}
 memory_tools_schema, memory_tool_registry = [], {}
 
 
@@ -290,8 +306,7 @@ def build_base_context() -> dict:
 
     lifespan 存入 ``app.state.context``；計分卡 CLI（scripts/run_scorecard.py）亦呼叫此函式
     建構同一份 base context → 單一來源、與生產不漂移（ADR-0101）。含同步可得的部分
-    （記憶工具、內建工具、protocol_manager、註冊表、降級旗標）；plugins 由 lifespan 於啟動時
-    非同步載入後補上（CLI 無 plugins／未連線 MCP，當前計分卡情境不需要）。
+    （記憶工具、內建工具、protocol_manager、註冊表、降級旗標）。
     """
     return {
         "anthropic_client": anthropic_client,
@@ -300,8 +315,6 @@ def build_base_context() -> dict:
         "builtin_tools_schema": builtin_tools_schema,
         "memory_tool_registry": memory_tool_registry,
         "memory_tools_schema": memory_tools_schema,
-        "plugin_registry": plugin_registry,
-        "plugin_schemas": plugin_schemas,
         "system_degraded": SYSTEM_DEGRADED,
         "degraded_reason": DEGRADED_REASON,
     }
@@ -316,6 +329,19 @@ def _prepare_memory_store(app: FastAPI) -> None:
     except Exception:
         logger.exception("[Startup] memory store could not be opened")
         app.state.context["memory_store_open_failed"] = True  # /memory 只在還沒建成時出提示
+    # 記憶的語意索引是不是用現在設定的嵌入模型建的（ADR-0315）；只讀，失敗不擋啟動
+    check_embedding_index_at_startup(app.state.context.get("memory_factual_store"))
+
+
+def _apply_step_up_resets() -> None:
+    """套用主機上留下的本人驗證重設請求（ADR-0352；只在 Proxy 啟動時，命令列工具不會套用）.
+
+    函式本身已接住所有錯誤；這裡是最後一道，不讓啟動陷入重啟循環。
+    """
+    try:
+        apply_step_up_reset_requests()
+    except Exception:
+        logger.error("Applying step-up reset requests failed", exc_info=True)
 
 
 @dataclass
@@ -330,13 +356,21 @@ class _LifespanResources:
     bot_cleanup_required: bool = False
 
 
+def _prune_subagent_temp() -> None:
+    """子代理的暫存超過保留期限的清掉（ADR-0324、ADR-0359）；只在啟動時跑一次，失敗只記 log。"""
+    for prune_expired in (prune_expired_results, prune_expired_outputs, prune_expired_runs):
+        try:
+            prune_expired()
+        except Exception:
+            logger.exception("[Startup] 子代理結果暫存清理失敗")
+
+
 @asynccontextmanager
 async def _lifespan_runtime(
     app: FastAPI,
     resources: _LifespanResources,
 ) -> AsyncIterator[None]:
     """管理應用程式生命週期 (Startup & Shutdown)。"""
-    global plugin_schemas, plugin_registry
     oauth_bundle = None
     workload_bundle = None
 
@@ -374,12 +408,20 @@ async def _lifespan_runtime(
     except Exception as e:
         logger.error(f"❌ Failed to bootstrap admin user: {e}", exc_info=True)
 
+    _apply_step_up_resets()  # ADR-0352：建立 admin 之後套用主機上的重設請求
+
     # 初始化 Context 並存入 app.state（SSOT：與計分卡 CLI 共用 build_base_context）
     app.state.context = build_base_context()
     # 記憶提示（只給畫面看、不影響模型）：啟動時只看檔名算一次，/memory 回傳
     app.state.context["memory_notices"] = collect_memory_notices()
     # 事實庫：建立共用實例，結構升級在這裡同步跑完（在任何 spawn_logged 之前）
     _prepare_memory_store(app)
+    # ADR-0325：升級前的任務看板從個人空間搬到 data/missions（只搬一次）；要在外部 MCP 伺服器
+    # 開起來之前，它們才改不到還沒搬的舊看板。失敗只記錄、不擋啟動
+    try:
+        await import_legacy_boards()
+    except Exception:
+        logger.exception("❌ Old mission boards were not moved")
 
     # ADR-0102：啟動遷移舊 MCP server key（curated id 殘留 → install 衍生 key）並重載 registry，
     # 讓技能宣告的 server 名對得上（修「舊裝 curated-mcp-docgen vs 技能要 mcp-docgen」無聲失敗）。
@@ -513,13 +555,6 @@ async def _lifespan_runtime(
             logger.warning(f"⚠️ [Skill-MCP] {_w}")
     except Exception as e:
         logger.error(f"⚠️ 技能↔MCP 接線健檢失敗（略過）：{e}", exc_info=True)
-    plugin_schemas, plugin_registry = await load_plugins(
-        os.environ.get("PLUGIN_DIR", "src/plugins")
-    )
-
-    # 更新 Plugin 資訊到 Context
-    app.state.context["plugin_schemas"] = plugin_schemas
-    app.state.context["plugin_registry"] = plugin_registry
 
     async def initialize_and_verify_models() -> None:
         """初始化並驗證所有啟用的模型連線。"""
@@ -541,15 +576,21 @@ async def _lifespan_runtime(
     spawn_logged(initialize_and_verify_models(), name="initialize_and_verify_models")
     await init_db_async()
     await session_service.recover_pending_restore()
+    # ADR-0343：任務清單要查對話，所以排在資料庫準備好之後（綁家一次、清孤兒每次；錯誤只記 log）
+    await prepare_conversation_boards()
     resource_manager.bind_ui_conversation_reader(session_service)
     # 可信活動事件：綁定主事件迴圈並登記給 Memory（之後才會記）
     start_recording()
 
     # P5c：當機復原可見化 — 掃描上次未跑完的背景心跳迴圈（偵測＋清 stale），供 /stats 顯示
     try:
-        autonomy_service.scan_and_clear_interrupted()
+        interrupted = autonomy_service.scan_and_clear_interrupted()
     except Exception:
         logger.exception("[Startup] 未完成背景任務掃描失敗")
+        interrupted = []
+    # 掃到的各記一筆 crashed 結束，下一次心跳看得到（ADR-0318）；不會丟例外
+    await record_crashed_heartbeats(interrupted, identity_service.get_identity)
+    _prune_subagent_temp()
 
     # ADR-0082：dispatch 併入 proxy 容器——supervisor spawn/監督 localhost 子程序。
     # 預設關閉（settings.DISPATCH_AUTOSPAWN）；compose 於 proxy 服務顯式開啟。
@@ -621,7 +662,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await _cleanup_proxy_runtime(app, resources)
 
 
-app = FastAPI(title="Touka Proxy", version="0.4.1", lifespan=lifespan)
+# ADR-0352 PR 2a：本人驗證的驗證閘掛在全 app，排在每個路由（含 WebSocket）的依賴前面；
+# 一定要在 include_router 之前設，路由才會帶到它（守衛：tests/unit/test_step_up_route_levels.py）
+app = FastAPI(
+    title="Touka Proxy", version="0.4.1", lifespan=lifespan,
+    dependencies=[Depends(step_up_gate)],
+)
 
 
 # --- Sovereign Output Router (SSOT: 依照 Agent ID 隔離輸出服務) ---
@@ -665,23 +711,14 @@ async def get_user_avatar(user_id: str):
     return FileResponse(path, media_type=media)
 
 
-_base_origins = ["http://localhost:3000", "http://localhost:3001"]
-_extra_origins = [o.strip() for o in ALLOWED_ORIGINS.split(",") if o.strip()]
-# E#17：本機/私網/webview 一律經 regex 放行——精確字串比對只列 localhost:*，會把
-# 127.0.0.1 與區網 IP（手機/第二台裝置連自架）全數 CORS 擋死；vscode-webview://* 這種
-# 萬用字元在 allow_origins 也無效。公開網域仍以 ALLOWED_ORIGINS 精確列舉。
-_LOCAL_ORIGIN_REGEX = (
-    r"^(https?://("
-    r"localhost|127\.0\.0\.1|\[::1\]|"  # 本機
-    r"10\.\d{1,3}\.\d{1,3}\.\d{1,3}|"  # 私網 10.0.0.0/8
-    r"192\.168\.\d{1,3}\.\d{1,3}|"  # 私網 192.168.0.0/16
-    r"172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}"  # 私網 172.16.0.0/12
-    r")(:\d+)?|vscode-webview://.*)$"  # 任意埠；含 VS Code webview
-)
+# ADR-0337：只對 Touka 自己的網頁放行（本機或私網、開在網頁埠，加上明列網址；名單在
+# utils/ui_origin.py，和 csrf_guard 共用）。E#17（ADR-0118）的「本機與私網任意埠」讓同一台電腦
+# 其他埠的網頁能帶 cookie 續期、讀到登入卡，已收窄。
+log_ignored_settings(UI_ORIGIN_POLICY)
 app.add_middleware(
-    CORSMiddleware,
-    allow_origins=_base_origins + _extra_origins,
-    allow_origin_regex=_LOCAL_ORIGIN_REGEX,
+    UiOriginCORSMiddleware,
+    allow_origins=(),
+    allow_origin_regex=None,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -744,11 +781,19 @@ CORE_ROUTERS = [
     config_router,
     system_router,
     ui_sessions_router,
+    project_rules_router,  # ADR-0340 E3：給審查員的專案規則
+    review_grants_router,  # ADR-0357：專案的授權清單（看與刪）
+    project_git_router,  # ADR-0341 PR 2：專案的 git 畫面（只讀）
+    avatar_router,  # ADR-0351：靈魂的形象來源
+    subagent_runs_router,  # ADR-0359：子代理做了什麼（只讀）
     ui_interjections_router,
     setup_router,
     feedback_router,
     ask_user_router,
+    local_bridge_router,
+    dev_channel_router,  # ADR-0335：開發者通道（暫時功能）
     tools_approval_router,
+    step_up_router,  # ADR-0352 PR 2a：/auth/step-up/*
 ]
 
 # 定義僅使用原路徑的業務路由器

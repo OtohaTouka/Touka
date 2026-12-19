@@ -48,7 +48,13 @@ from src.utils.async_db import SessionSnapshot
 from src.utils.history_manager import TreeMessageManager
 from src.utils.permission_grants import NameGrant
 from src.utils.presence import is_human_present
-from src.utils.user_intent import UserIntent, chat_intent, retrigger_intent
+from src.utils.user_intent import (
+    HEARTBEAT_INIT_NOTE,
+    HEARTBEAT_INIT_PREFIX,
+    UserIntent,
+    chat_intent,
+    retrigger_intent,
+)
 
 _OWNER = AgentIdentity.for_role(agent_id="IntentProbe", role="Owner", is_human=False)
 _SUB = AgentIdentity.for_role(agent_id="__subagent_probe__", role="Subagent", is_human=False)
@@ -117,6 +123,23 @@ def test_sns_messages_are_not_human_intent():
     assert chat_intent(messages).messages == ("幫我整理今天的筆記",)
     assert retrigger_intent(messages).messages == ("幫我整理今天的筆記",)
     assert chat_intent([{"role": "user", "content": _SNS_HOSTILE}]).messages == ()
+
+
+def test_retrigger_intent_keeps_only_the_scheduled_prompt_body():
+    """重跑心跳時，原意只留排程擁有者寫的提示；時間行與「系統送出」那行不給審查員（ADR-0323）。"""
+    head = f"{HEARTBEAT_INIT_PREFIX}2026-11-19 09:00 (週四)】"
+    new = _NL.join([head, HEARTBEAT_INIT_NOTE, "", "整理今天的筆記"])
+    old = _NL.join([head, "", "整理今天的筆記"])  # 這版之前寫的提示
+    for init in (new, old):
+        assert retrigger_intent([{"role": "user", "content": init}]).messages == (
+            "整理今天的筆記",
+        )
+    only_head = _NL.join([head, HEARTBEAT_INIT_NOTE])
+    assert retrigger_intent([{"role": "user", "content": only_head}]).messages == ()
+    # 一般的人類訊息照舊整則
+    assert retrigger_intent([{"role": "user", "content": "請把報告整理好"}]).messages == (
+        "請把報告整理好",
+    )
 
 
 def _lines(*parts: str) -> str:
@@ -433,7 +456,7 @@ async def test_subagent_needing_human_is_denied_at_once_without_card(monkeypatch
     monkeypatch.setattr(
         permission_service, "evaluate_policy", lambda _c: PolicyDecision(effect=effect, reason="t")
     )
-    executor = ToolExecutor(None, {"write": recorder}, {}, {}, enforce_advertised=False)
+    executor = ToolExecutor(None, {"write": recorder}, {}, enforce_advertised=False)
 
     ctx = _subagent_ctx(_OWNER, "Manual")
     result, events = await _run(executor, "write", {"scope": "vault"}, ctx)
@@ -451,16 +474,19 @@ async def test_subagent_tools_see_headless_interactive_flag(monkeypatch):
     monkeypatch.setattr(
         permission_service, "evaluate_policy", lambda _c: PolicyDecision(effect="ALLOW", reason="t")
     )
-    executor = ToolExecutor(None, {"write": recorder}, {}, {}, enforce_advertised=False)
+    executor = ToolExecutor(None, {"write": recorder}, {}, enforce_advertised=False)
     args = {"scope": "vault", "path": "a.md", "content": "x"}
     await _run(executor, "write", args, _subagent_ctx(_OWNER, "YOLO"))
     assert recorder.calls[0]["_interactive"] is False
 
 
 async def test_subagent_inheriting_yolo_still_cannot_run_floor_command(monkeypatch):
-    """不放寬：子代理繼承父代理的 YOLO，底線指令仍是 HUMAN_ONLY，無人在場直接拒絕。
+    """不放寬：子代理繼承父代理的 YOLO，底線指令照樣不跑，也不跳卡。
 
     真實政策（tracked .example）；身分刻意用 Owner，證明判斷靠子代理標記而不是角色名稱。
+    ADR-0333 起子代理的指令另有窄開關：沒打開（這裡沒有）時任何指令都直接 DENY，比底線的
+    HUMAN_ONLY 更早擋下，所以原因是 ``subagent_commands:not_allowed``，非底線的指令也不跑。
+    窄開關打開時底線仍然擋下，見 ``test_subagent_project_commands_security``。
     """
     ran: list[str] = []
 
@@ -473,19 +499,19 @@ async def test_subagent_inheriting_yolo_still_cannot_run_floor_command(monkeypat
         None,
         {"execute_command": tool_registry["execute_command"]},
         {},
-        {},
         enforce_advertised=False,
     )
     ctx = _subagent_ctx(_OWNER, "YOLO")
 
     result, events = await _run(executor, "execute_command", {"command": "cat .env"}, ctx)
-    assert json.loads(result)["reason"] == "human_only"
+    assert json.loads(result)["reason"] == "subagent_commands:not_allowed"
     assert "tool_approval_request" not in [e.get("type") for e in events]
     assert approval_service.pending_count() == 0
     assert ran == []
 
-    await _run(executor, "execute_command", {"command": "echo hi"}, ctx)
-    assert ran == ["echo hi"]  # 陽性對照：繼承的 YOLO 對非底線指令照常生效
+    result, _events = await _run(executor, "execute_command", {"command": "echo hi"}, ctx)
+    assert json.loads(result)["reason"] == "subagent_commands:not_allowed"
+    assert ran == []  # 沒有窄開關：繼承的 YOLO 也不讓子代理跑任何指令（ADR-0333）
 
 
 # ── 6. MCP：execution_kind／origin 依 run 標記，子代理不綁互動出口 ─────────────────
@@ -523,7 +549,7 @@ async def test_mcp_request_context_follows_run_flags(monkeypatch, flags, kind, s
     )
     monkeypatch.setattr(permission_service, "is_mcp_tool_allowed", lambda *_a: True)
     pm = _FakeProtocolManager()
-    executor = ToolExecutor(pm, {}, {}, {}, enforce_advertised=False)
+    executor = ToolExecutor(pm, {}, {}, enforce_advertised=False)
     ctx = {"identity": _OWNER, "auth_level": "YOLO", "session_id": None, **flags}
     await _run(executor, "probe_tool", {"q": 1}, ctx)
     request_context, sink = pm.seen[0]
@@ -587,7 +613,7 @@ async def test_heartbeat_run_mcp_call_never_uses_workload_oauth(monkeypatch):
         permission_service, "evaluate_policy", lambda _c: PolicyDecision(effect="ALLOW", reason="t")
     )
     monkeypatch.setattr(permission_service, "is_mcp_tool_allowed", lambda *_a: True)
-    executor = ToolExecutor(_workload_manager(spy), {}, {}, {}, enforce_advertised=False)
+    executor = ToolExecutor(_workload_manager(spy), {}, {}, enforce_advertised=False)
     ctx = {"identity": _OWNER, "auth_level": "YOLO", "session_id": None, "heartbeat_run": True}
     result, _events = await _run(executor, "calendar__calendar.read", {"day": 1}, ctx)
     assert spy.calls == []

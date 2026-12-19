@@ -20,6 +20,7 @@ import asyncio
 import json
 import logging
 import re
+import secrets
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
@@ -32,11 +33,21 @@ from src.core.exceptions import ErrorCode, ToukaException
 from src.services.guard_service import guard_service
 from src.services.models.model_lifecycle import model_lifecycle_service, parse_gemini_status
 from src.services.models.model_rules import rules_for
+from src.services.prompt_blocks import build_degraded_note
 from src.services.rhythm_service import WRAP_UP_NOTE, build_denied_tool_result
 from src.utils.sse import sse_line
+from src.utils.turn_notices import NOTICE_HONESTY, turn_notice_event
 
 from . import retry
-from .base import MidLoopAction, RoundError, ToolCall, Turn, hold_tool_setting, interjection_text
+from .base import (
+    MidLoopAction,
+    RoundError,
+    ToolCall,
+    Turn,
+    hold_tool_setting,
+    interjection_text,
+    round_has_tools,
+)
 from .sse_stream import GeminiStreamAggregator, StreamShapeError, sse_data
 from .stream_timeout import FIRST_EVENT_TIMEOUT_S, RoundClock
 from .usage import estimate_partial_usage, normalized_usage, split_included_cache, usage_count
@@ -86,6 +97,9 @@ class _State:
     resolved_model: str  # 送出的 API 模型 ID（wire 字串、非身分——IDENTITY_SSOT）
     agent_label: str | None  # 日誌顯示用 agent 名（非身分物件）
     call_seq: int = 0  # C5（D7）：run 內合成 call_id 序號
+    # 每次執行換一組（ADR-0342）：Gemini 不回傳編號，各輪都從 1 編起時，舊回覆的派工卡片
+    # 會被新一輪還在跑的子代理對上；編號只在 Touka 內部用，不送給 Google
+    call_tag: str = field(default_factory=lambda: secrets.token_hex(4))
     cumulative_text: str = ""  # gemini 方言：guard 檢查輸入＝跨輪累積文字
     last_parts: Any = None  # 本輪 model parts（gemini 慣例＝與工具結果同時寫回）
     honesty_corrected: bool = False  # ADR-0157：誠實矯正一次性閂鎖（防矯正迴圈）
@@ -144,11 +158,7 @@ class GeminiAdapter:
 
         # P5b：DEGRADED 警告注入 system_instruction
         if context.get("system_degraded", False):
-            warning = (
-                f"\n\n⚠️ SYSTEM WARNING: The proxy is running in DEGRADED MODE. "
-                f"{context.get('degraded_reason', '')} Some tools may be offline. "
-                f"Please inform the user."
-            )
+            warning = "\n\n" + build_degraded_note(context.get("degraded_reason", ""))
             si = gemini_req.get("system_instruction")
             if isinstance(si, dict) and isinstance(si.get("parts"), list) and si["parts"]:
                 first = si["parts"][0]
@@ -289,7 +299,7 @@ class GeminiAdapter:
             if "functionCall" in p:
                 state.call_seq += 1  # C5（D7）：合成穩定 call_id
                 tool_calls.append(ToolCall(
-                    id=f"gcall_{state.call_seq}",
+                    id=f"gcall_{state.call_tag}_{state.call_seq}",
                     name=p["functionCall"]["name"],
                     args=p["functionCall"].get("args", {}),
                 ))
@@ -367,6 +377,7 @@ class GeminiAdapter:
         """
         if state.honesty_corrected or not (
             allow_react
+            and round_has_tools(state.payload)  # 沒有工具時矯正輪會被廠商拒絕（ADR-0323）
             and guard_service.check_fact_without_tools(turn.visible_text, actually_used_tools)
         ):
             return None
@@ -382,7 +393,9 @@ class GeminiAdapter:
         })
         # 強制切換為 ANY 模式以利修正
         state.payload["tool_config"] = {"function_calling_config": {"mode": "ANY"}}
-        return MidLoopAction(deltas=[guard_service.get_honesty_warning_message()])
+        return MidLoopAction(
+            notices=[turn_notice_event(NOTICE_HONESTY, guard_service.get_honesty_warning_message())]
+        )
 
     def extract_usage(self, _state: _State, raw: Any) -> tuple[dict, int, int]:
         """UsageMetadata → 四欄正規化（promptTokenCount 含 Google 自動快取，扣掉才是未快取）。

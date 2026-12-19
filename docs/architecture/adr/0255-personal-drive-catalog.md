@@ -1,6 +1,6 @@
 # ADR-0255：記憶系統第一批段 5：個人空間目錄（`.touka/catalog.json`，只當快取）
 
-- 狀態：✅ 已接受（維護者 2026-10-15 核准記憶系統第一批計畫；本 ADR 是段 5；[ADR-0272](0272-iso-c2-agent-command-isolation-and-executor.md) 補註：`.touka/` 在權限自癒白名單內，只補擁有者位元）
+- 狀態：✅ 已接受（維護者 2026-10-15 核准記憶系統第一批計畫；本 ADR 是段 5；[ADR-0272](0272-iso-c2-agent-command-isolation-and-executor.md) 補註：`.touka/` 在權限自癒白名單內，只補擁有者位元；[ADR-0325](0325-mission-board-system-folder.md) 修訂：任務看板搬到 `data/missions`，個人空間根目錄的 `missions/` 只剩升級前的舊資料夾）
 - 日期：2026-10-15
 - 決策者：維護者
 - 影響範圍：ToukaMemory（新 `services/personal_catalog.py`、`protocols.py` 的 `IResourceProxy`、`tools/__init__.py` 的 `vault_tools`、`tools/core_file_ops.py` 的 `core_list`／`core_find`／`core_grep`）；ToukaProxy（`services/resource_manager.py`、vault 橋接層 `tools/vault_tools.py`、重置原語 `services/agent_reset/primitives.py`）；Guard #45 基準（`scripts/native_tool_contract_baseline.json`）
@@ -51,7 +51,7 @@
   - `CATALOG_READ_MAX_BYTES`：hash 與標題只讀這個大小以內的檔，超過的 `sha256`、`title` 是 `null`。
   - `CATALOG_TITLE_MAX_CHARS`：標題字數上限。
   - `CATALOG_SKIP_DIR_NAMES`：任何深度都略過的目錄名（`.touka`、`.git` 等）。
-  - `CATALOG_SKIP_ROOT_DIRS`：只在根目錄略過的目錄（任務板 `missions`、派工結果 `dispatch_results`）。
+  - `CATALOG_SKIP_ROOT_DIRS`：只在根目錄略過的目錄（任務板 `missions`、派工結果 `dispatch_results`）。〔ADR-0324：`dispatch_results` 只剩舊檔，新的結果存系統暫存；根目錄的 `missions/` 也拒寫（`SYSTEM_ROOT_DIRS`，`SystemFolderDeniedError`），要經 mission_tools。〕
   - `CATALOG_SKIP_FILE_GLOBS`：略過的檔名樣式（寫檔暫存、鎖檔）。
 - 不跟隨 symlink 與 junction：只收 `lstat` 是一般檔案的項目。
 - 聊天上傳（`outputs/uploads/`）照列，類型依副檔名。

@@ -1,6 +1,9 @@
 import type { ChatAttachment } from "./attachment";
 import type { Interjection } from "@/lib/types";
 import { withInterjectionNotes } from "./interjections";
+import { withTurnEndNote } from "./turnNotes";
+import { stripLegacyLogLines } from "./turnNotices";
+import { neutralizeRecordMarkers, recordLevels, renderToolRecord, withToolRecord } from "./toolRecords";
 import { buildTextInlinePart, buildFileRefHint } from "./uploadClassify";
 
 /**
@@ -44,15 +47,47 @@ export function buildApiMessage<R extends string>(input: {
   return { role, content };
 }
 
-/** 組下一輪的 API 訊息：本輪 user 用 resolvedInput；助理節點加插話標註（ADR-0249）。 */
+function neutralizedAttachment(attachment?: ChatAttachment): ChatAttachment | undefined {
+  if (!attachment) return attachment;
+  return {
+    ...attachment,
+    ...(attachment.name ? { name: neutralizeRecordMarkers(attachment.name) } : {}),
+    ...(attachment.text ? { text: neutralizeRecordMarkers(attachment.text) } : {}),
+  };
+}
+
+const neutralizedInterjections = (items?: Interjection[]) => (Array.isArray(items)
+  ? items.map(i => (typeof i?.text === 'string' ? { ...i, text: neutralizeRecordMarkers(i.text) } : i))
+  : items);
+
+/** 組下一輪的 API 訊息：本輪 user 用 resolvedInput；助理節點加插話標註（ADR-0249），
+ *  被停止或出錯的再加一行記號（ADR-0318）。toolRecords 開著時，助理節點存下的工具步驟依視窗寫成紀錄
+ *  放在原本文字前面（ADR-0319；群聊不開）；每一則的假紀錄標記都換掉，只有系統組的那段是真的。
+ *  舊回覆裡混進來的日誌行先拿掉，小提示（notices）不送（ADR-0322 PR 2b）。 */
 export function buildApiHistory<R extends string>(
-  linear: { id: string; role: R; content: string; attachment?: ChatAttachment; interjections?: Interjection[] }[],
+  linear: {
+    id: string; role: R; content: string; attachment?: ChatAttachment; interjections?: Interjection[];
+    generationStopped?: boolean; generationFailed?: boolean; steps?: unknown;
+    deliveryFailed?: boolean; deliveryPlatform?: string;
+  }[],
   userMsgId: string,
   resolvedInput: string,
+  options: { toolRecords?: boolean } = {},
 ): { role: R; content: string }[] {
-  return linear.map(m => buildApiMessage({
-    role: m.role,
-    content: m.id === userMsgId ? resolvedInput : withInterjectionNotes(m.content, m.interjections),
-    attachment: m.attachment,
-  }));
+  const levels = options.toolRecords ? recordLevels(linear) : linear.map(() => null);
+  return linear.map((m, i) => {
+    const content = neutralizeRecordMarkers(m.id === userMsgId ? resolvedInput : (m.content ?? ''));
+    const interjections = neutralizedInterjections(m.interjections);
+    const level = levels[i];
+    const record = level ? renderToolRecord(m.steps, level) : '';
+    return buildApiMessage({
+      role: m.role,
+      content: m.id === userMsgId ? content
+        : m.role === 'assistant'
+          ? withTurnEndNote(withInterjectionNotes(
+            withToolRecord(stripLegacyLogLines(content), record), interjections), m)
+          : withInterjectionNotes(content, interjections),
+      attachment: neutralizedAttachment(m.attachment),
+    });
+  });
 }

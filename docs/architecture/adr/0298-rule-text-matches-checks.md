@@ -39,7 +39,7 @@
    - 既有 10 個凍結在 `ToukaChat/scripts/contract_type_baseline.json`，由維護者接受，清理另列：7 個欄位名相同或是子集（`BackupInfo`、`BackupStats`、`GroupWhitelist`、`SlidingWindowConfig`、`SetupStatus`、`ModelInfo`、`SystemNotice`），3 個只是撞名、內容不同（`SoulConfig`、`lib/types.ts` 的 `AgentIdentity`、`SkillInstallRequest`）。
    - 要**完全相等**（同 ADR-0278 §1）：這份清單沒有無關同名的雜訊，改善要留在差異裡。後端改 schema 名時常常要一起重拍。
    - 刪掉 ESLint 第二個 `no-restricted-syntax` 區塊：它只管 `McpHubServer`、只是警告，由這道取代；深層相對匯入的警告恢復（只是警告，Guard #35 不算）。
-6. **文字更正**：禁令 7 加「`ToukaProxy/plugin_manager.py` 是命令列工具，目前不掃」；9 更正掃描範圍與白名單；33 換函式名；43 換規則名；46、50、51 照上面寫清楚擋得到什麼、擋不到什麼。「嚴禁」的那句都不縮小。同時更正 `SSOT_MASTER_MAP.md` 的規則對照表（`TID251` 其實是 ruff、`CONSOLE_BAN` 靠 noqa、`ENV_SSOT`／`ERROR_SSOT` 少了 `_VIOLATION`）。
+6. **文字更正**：禁令 7 加「`ToukaProxy/plugin_manager.py` 是命令列工具，目前不掃」（這個檔已由 [ADR-0362](0362-plugins-removed.md) 刪除，那一句跟著拿掉）；9 更正掃描範圍與白名單；33 換函式名；43 換規則名；46、50、51 照上面寫清楚擋得到什麼、擋不到什麼。「嚴禁」的那句都不縮小。同時更正 `SSOT_MASTER_MAP.md` 的規則對照表（`TID251` 其實是 ruff、`CONSOLE_BAN` 靠 noqa、`ENV_SSOT`／`ERROR_SSOT` 少了 `_VIOLATION`）。
 
 ## 碰不到的地方
 

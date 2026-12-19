@@ -19,6 +19,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from fastapi.testclient import TestClient
 from src.main import app
+from src.middleware.layers import dev_channel as dev_channel_layer
 from src.middleware.layers import soul as soul_layer
 from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity
@@ -28,7 +29,7 @@ from src.routers import heartbeat
 from src.services import continuity_service, dialogue_summarizer
 from src.services.auto_reviewer import _intent_payload
 from src.services.identity_router import get_verified_identity
-from src.services.prompt_blocks import CONTINUITY
+from src.services.prompt_blocks import CONTINUITY, DEV_CHANNEL_NOTICE
 from src.services.soul_service import SoulService, soul_service
 from src.utils import user_intent
 from src.utils.async_db import SessionSnapshot, session_service
@@ -82,7 +83,7 @@ def probe(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         soul_service, "is_toukasoul", lambda who: getattr(who, "agent_id", who) == SOUL
     )
     monkeypatch.setattr(soul_service, "get_soul_data", lambda _agent_id: ("PERSONA", {}))
-    monkeypatch.setattr(soul_service, "apply_soul_to_request", lambda *_args: None)
+    monkeypatch.setattr(soul_service, "apply_soul_to_request", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(soul_service, "inject_home_messages", _no_home)
     monkeypatch.setattr(soul_layer, "inject_mainline", _record_mainline)
     monkeypatch.setattr(
@@ -274,6 +275,22 @@ async def test_heartbeat_gets_continuity_without_persisting(
     assert payload is not None and OPEN not in json.dumps(payload, ensure_ascii=False)
 
 
+async def test_heartbeat_also_gets_the_dev_channel_notice(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ADR-0335：心跳也附開發者公告提醒，接在 continuity 後面，只在這次請求、不寫回對話樹。"""
+    captured, service = _pulse_doubles(monkeypatch, [{"role": "user", "content": "hi"}])
+    monkeypatch.setattr(dev_channel_layer, "notice_text", lambda _request, _ctx: "1 unread")
+
+    await _pulse()
+
+    last = captured["request"].messages[-1].content
+    tag = f"<{DEV_CHANNEL_NOTICE}>"
+    assert last.count(tag) == 1
+    assert last.index(OPEN) < last.index(tag)
+    service.conditional_save_session.assert_not_called()
+
+
 async def test_heartbeat_nudge_and_continuity_share_one_time(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -304,9 +321,45 @@ async def test_heartbeat_nudge_and_continuity_share_one_time(
     assert f"- Current time (Asia/Taipei): {time_str} ({weekday})" in sent
 
 
-async def test_non_soul_heartbeat_gets_no_continuity(monkeypatch: pytest.MonkeyPatch) -> None:
-    captured, _service = _pulse_doubles(
+async def test_heartbeat_nudge_says_which_pulse_after_the_fixed_prefix(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """心跳-2（ADR-0322 PR 3）：補充句在固定開頭之後寫第幾個脈衝；<continuity> 寫還有幾個。"""
+    tree = TreeMessageManager.append_node(TreeMessageManager.create_empty_tree(), "user", "hi")
+    tree = TreeMessageManager.append_node(tree, "assistant", "done", name=SOUL)
+    captured, service = _pulse_doubles(monkeypatch, tree)
+    monkeypatch.setattr(heartbeat, "get_current_epoch", lambda: float(NUDGE_EPOCH))
+    monkeypatch.setattr(continuity_service, "get_current_epoch", lambda: float(NUDGE_EPOCH))
+    ctx = PipelineContext()
+    ctx["heartbeat_wake"] = continuity_service.HeartbeatWake(pulse=2, total=3, trigger="manual")
+
+    await _pulse(ctx)
+
+    time_str, _ = format_epoch_to_taipei(NUDGE_EPOCH)
+    saved_tree = service.conditional_save_session.await_args.args[2].messages
+    nudge = TreeMessageManager.get_linear_path(saved_tree)[-1]
+    assert nudge["content"] == (
+        f"{user_intent.PULSE_NUDGE_PREFIX}{time_str}】（第 2／3 個脈衝）"
+        "\n\n請繼續執行您的任務或檢查進度。"
+    )
+    assert nudge["content"].startswith(user_intent.PULSE_NUDGE_PREFIX)  # 審查員靠它排除
+    sent = captured["request"].messages[-1].content
+    assert "- Pulse 2 of 3: replying with text ends this pulse only; 1 more" in sent
+    assert f"- {continuity_service.WOKEN_LABEL}: a manual trigger" in sent
+    assert "Pulse 2 of 3" not in json.dumps(saved_tree, ensure_ascii=False)
+
+
+async def test_non_soul_heartbeat_gets_only_the_minimal_continuity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """不是靈魂的心跳（例如 DebugAgent）拿精簡版：沒有看板與活動紀錄，也不存進對話（ADR-0323）。"""
+    captured, service = _pulse_doubles(
         monkeypatch, [{"role": "user", "content": "hi"}], is_soul=False
     )
     await _pulse()
-    assert OPEN not in captured["request"].model_dump_json()
+    sent = captured["request"].messages[-1].content
+    assert OPEN in sent
+    assert continuity_service.HEARTBEAT_SCOPE_OTHER in sent
+    assert "Mission board" not in sent
+    for call in service.conditional_save_session.await_args_list:
+        assert OPEN not in json.dumps(call.args[2].messages, ensure_ascii=False)

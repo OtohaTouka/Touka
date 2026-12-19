@@ -26,11 +26,14 @@ if TYPE_CHECKING:
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.identity import AgentIdentity
 from src.models.session_persistence import UiGenerationStopped
+from src.services import tool_errors
 from src.services.autonomy import autonomy_service
 from src.services.context_breakdown import compute_context_breakdown
+from src.services.dev_channel_failures import record_tool_outcomes
 from src.services.guard_service import guard_service
 from src.services.hooks.lifecycle import notify_stop_failure
 from src.services.hooks.stop_hooks import schedule_stop_hooks
+from src.services.hooks.stopping import request_stopped
 from src.services.interjection_queue import (
     interjection_queue,
     round_interrupted_by_user_event,
@@ -53,10 +56,22 @@ from src.utils.progress_events import (
 )
 from src.utils.sse import sse_line
 from src.utils.time_utils import get_current_epoch
+from src.utils.tool_events import ToolCallEvent, stamp_finished_at
 from src.utils.tool_usage import ToolUsage, executed_tools
+from src.utils.turn_notices import (
+    NOTICE_COST_EXHAUSTED,
+    NOTICE_INTERRUPTED,
+    NOTICE_MEMORY_HALLUCINATION,
+    NOTICE_RECORD_IMITATION,
+    NOTICE_REFUSAL,
+    NOTICE_ROUNDS_EXHAUSTED,
+    NOTICE_SAFETY,
+    NOTICE_TOOL_HALLUCINATION,
+    turn_notice_event,
+)
 
 from .adapters import retry
-from .adapters.base import ProviderAdapter, RoundError, StopReason, Turn  # noqa: TC001
+from .adapters.base import ProviderAdapter, RoundError, StopReason, ToolCall, Turn  # noqa: TC001
 from .adapters.usage import PartialUsage
 from .interjections import InterjectionRound
 
@@ -68,10 +83,45 @@ MAX_SEND_ATTEMPTS = 3
 RETRY_BACKOFF_S = 2.0  # 第 n 次重試前等 n×2 秒（沿用 Gemini 舊階梯）；廠商給 retry-after 就照它
 # 下游終端 chunk 的 finish_reason（停止原因 error＝缺欄或未知值，維持 stop）。
 _FINISH_REASONS = {"max_tokens": "length", "safety": "content_filter", "refusal": "content_filter"}
-_SAFETY_NOTICE = "\n\n⚠️ 回應被廠商的安全過濾擋下。"
-_REFUSAL_NOTICE = "\n\n⚠️ 模型拒絕回答。"
+# 系統說明都是畫面上的小提示，不混進回覆文字（ADR-0322 PR 2b）；文字只給 VS Code 擴充顯示
+_SAFETY_NOTICE = "⚠️ 回應被廠商的安全過濾擋下。"
+_REFUSAL_NOTICE = "⚠️ 模型拒絕回答。"
+_INTERRUPTED_NOTICE = "⏹️ 已由使用者中斷。"
 # SNS 頻道裡是外人：不帶廠商名稱、狀態碼與原文，想知道原因看 hook 或本機紀錄
 SNS_FAILURE_NOTICE = "⚠️ 這一輪回覆失敗，請稍後再試。"
+# 人按停止時要一起收掉的工具（ADR-0312）：人放棄之後，使用者電腦上不能再動手。
+# 同步派的子代理也一樣（ADR-0318），不然它照樣跑完、花額度。其他工具維持原本的行為（背景跑完）。
+_TOOLS_TIED_TO_THE_TURN = frozenset({"local_files", "dispatch_subagent", "dispatch_subagent_group"})
+# 等子代理結果也綁在這一輪（ADR-0323）：沒人收的等候不再空等，被取消時不標讀過；看板其他動作不綁
+_AWAIT_TIED = ("mission_tools", "await_dispatch_result")
+# 寫到輸出上限被切斷的工具呼叫（ADR-0254 2026-12-10 修訂）：參數不完整（Claude SDK 把沒寫完的
+# 字串整個丟掉，OpenAI 相容變成 {}），不執行，回結構化錯誤（禁令 59）
+CUT_OFF_REASON = "output_truncated"
+_CUT_OFF_MESSAGE = (
+    "This tool call was not run: your reply hit the output token limit while writing it, "
+    "so its arguments are incomplete."
+)
+_CUT_OFF_SUGGESTION = (
+    "Make the call again with less content per call, for example write the file in several "
+    "parts or use several smaller edit calls."
+)
+
+
+def _tied_to_the_turn(name: str, args: Any) -> bool:
+    """這個呼叫要不要在人按停止時一起收掉：看工具名，``mission_tools`` 另看動作。"""
+    if name in _TOOLS_TIED_TO_THE_TURN:
+        return True
+    tool, action = _AWAIT_TIED
+    return name == tool and isinstance(args, dict) and args.get("action") == action
+
+
+def _cancel_turn_bound_tools(
+    tasks: list[tuple[str, str, asyncio.Task[Any], bool]], *, everything: bool = False
+) -> None:
+    """收掉綁在這一輪的呼叫；``everything``：子代理的迴圈被收掉時，它的工具全部一起停（ADR-0318）。"""
+    for _call_id, _name, task, tied in tasks:
+        if (everything or tied) and not task.done():
+            task.cancel()
 
 
 def _read_stop_reason(adapter: ProviderAdapter, state: Any, raw: Any) -> StopReason:
@@ -81,6 +131,32 @@ def _read_stop_reason(adapter: ProviderAdapter, state: Any, raw: Any) -> StopRea
     except Exception:
         logger.exception("Stop reason could not be read; finish_reason stays stop")
         return "error"
+
+
+def _cut_off_call(adapter: ProviderAdapter, state: Any, raw: Any, turn: Turn) -> ToolCall | None:
+    """停在輸出上限時，這一輪最後一個工具呼叫是寫到一半被切斷的；其他情況回 None。
+
+    不分廠商：核心看不到區塊順序（``raw_assistant`` 不透明），工具呼叫在文字之後、截斷在最後。
+    剛好寫完才碰到上限的完整呼叫也會被擋，模型重寫一次就好（多一輪，沒有副作用）。
+    """
+    if not turn.tool_calls or _read_stop_reason(adapter, state, raw) != "max_tokens":
+        return None
+    return turn.tool_calls[-1]
+
+
+async def _refuse_cut_call(call: ToolCall, queue: asyncio.Queue[Any]) -> str:
+    """不執行被切斷的呼叫（不跳卡、不找審查員、不算試過）；畫面照樣收到一筆失敗結果。"""
+    result = tool_errors.build_tool_error(
+        tool_errors.VALIDATION_ERROR, _CUT_OFF_MESSAGE,
+        suggestion=_CUT_OFF_SUGGESTION, reason=CUT_OFF_REASON,
+    )
+    logger.warning("Tool call %s was cut off at the output limit and was not run", call.name)
+    await queue.put(ToolCallEvent(
+        call_id=call.id or "", tool_name=call.name, arguments={}, status="error",
+        error_class=tool_errors.VALIDATION_ERROR, result_text=result,
+    ).to_result_sse())
+    await queue.put(None)
+    return result
 
 
 def _no_reply(adapter: ProviderAdapter, state: Any, raw: Any, turn: Turn) -> bool:
@@ -225,7 +301,6 @@ async def run_react_loop(  # noqa: PLR0915
     protocol_manager = context.get("protocol_manager")
     tool_registry = context.get("tool_registry")
     memory_tool_registry = context.get("memory_tool_registry")
-    plugin_registry = context.get("plugin_registry")
     request_id = context.get("request_id")
     t0 = context.get("t0", get_current_epoch())
     agent_id = context.get("agent_id")
@@ -246,7 +321,6 @@ async def run_react_loop(  # noqa: PLR0915
         protocol_manager,
         tool_registry,
         memory_tool_registry,
-        plugin_registry,
         enforce_advertised=True,
     )
     # 模型迴圈只執行這一輪列給模型的工具：開關沒開就在送出上游之前停下（不用 assert）。
@@ -254,8 +328,6 @@ async def run_react_loop(  # noqa: PLR0915
     if not tool_executor.enforce_advertised:
         logger.error("Model-loop ToolExecutor built without advertised-tool enforcement")
         raise ToukaException(ErrorCode.SYSTEM_ERROR)
-
-    session_id = context.get("session_id")
 
     # --- [SSOT: 初始化工具輪預算（ADR-0146）] ---
     # 每個 run 都初始化：互動預設不限（0）、無人（enable_autonomy＝heartbeat 鏈路）
@@ -354,6 +426,7 @@ async def run_react_loop(  # noqa: PLR0915
         """
         notify_stop_failure(context, error.error_type, error.user_message)
         context["model_failed"] = True
+        context["model_error_type"] = error.error_type
         partial = None if booked else record_partial_usage()
         if (partial is not None or (booked and run_usage.totals)
                 ) and adapter.emits_usage_event(state):
@@ -366,18 +439,24 @@ async def run_react_loop(  # noqa: PLR0915
             yield sse_line(generation_failure_event(
                 error.error_type, _failure_detail_for_viewer(context, error)))
             raise UiGenerationStopped("error")
-        yield yield_delta(SNS_FAILURE_NOTICE if context.get("sns_source") else error.user_message)
+        failure_text = SNS_FAILURE_NOTICE if context.get("sns_source") else error.user_message
+        # 一律記下（舊串流存檔靠它把失敗句從存下的文字拿掉，ADR-0323）。子代理的失敗由派工端用
+        # 固定說法交回（ADR-0318）；呼叫端要自己送時不混進回覆文字（ADR-0322）
+        context["model_failure_text"] = failure_text
+        if not context.get("caller_sends_failure_text") and not context.get("subagent_run"):
+            yield yield_delta(failure_text)
         yield "data: [DONE]\n\n"
 
     try:
         while True:
             # 硬中斷：使用者按停 → 在呼叫 LLM 前就停（**刻意不發遙測**，凍結語意）
-            if session_id and rhythm_service.is_interrupted(session_id):
+            # 不只看旗標：同一段對話的下一則訊息會清掉它，心跳照樣要認得自己被停止過
+            if request_stopped(context):
                 for _line in interjection_finish():
                     yield _line
                 if context.get("ui_authorized") is True:
                     raise UiGenerationStopped("cancelled")
-                yield yield_delta("\n\n⏹️ 已由使用者中斷。")
+                yield sse_line(turn_notice_event(NOTICE_INTERRUPTED, _INTERRUPTED_NOTICE))
                 yield "data: [DONE]\n\n"
                 return
 
@@ -423,7 +502,7 @@ async def run_react_loop(  # noqa: PLR0915
                         yield _beat
                 attempt += 1
                 # 等完先看使用者有沒有按停（R-3b ② L2）：按了就交給迴圈開頭的硬中斷處理
-                if session_id and rhythm_service.is_interrupted(session_id):
+                if request_stopped(context):
                     stopped = True
                     break
             if stopped:
@@ -479,12 +558,12 @@ async def run_react_loop(  # noqa: PLR0915
                 yield yield_delta(_text_part)
 
             # 中斷：使用者按停 → 不再執行工具、不再續呼下一輪（發遙測收尾）
-            if session_id and rhythm_service.is_interrupted(session_id):
+            if request_stopped(context):
                 for _line in interjection_finish():
                     yield _line
                 if context.get("ui_authorized") is True:
                     raise UiGenerationStopped("cancelled")
-                yield yield_delta("\n\n⏹️ 已由使用者中斷。")
+                yield sse_line(turn_notice_event(NOTICE_INTERRUPTED, _INTERRUPTED_NOTICE))
                 final_raw = raw
                 break
 
@@ -493,8 +572,8 @@ async def run_react_loop(  # noqa: PLR0915
                 # 回 MidLoopAction＝yield 警告後重入迴圈（注入矯正輪）。
                 hook = adapter.mid_loop_hook(state, turn, actually_used_tools, allow_react)
                 if hook is not None:
-                    for _d in hook.deltas:
-                        yield yield_delta(_d)
+                    for _notice in hook.notices:
+                        yield sse_line(_notice)
                     continue
                 # ADR-0146：純文字＝回合結束（nudge 自主續圈已移除——與主流
                 # harness 一致；心跳的多回合由 pulse_count 與模型自覺承擔）。
@@ -516,7 +595,15 @@ async def run_react_loop(  # noqa: PLR0915
                     if over_budget
                     else f"工具輪額度已盡（{rhythm_service.get_total_rounds(request_id)} 輪）"
                 )
-                yield yield_delta(f"\n\n⚠️ {reason}，進行最後總結。\n")
+                yield sse_line(
+                    turn_notice_event(NOTICE_COST_EXHAUSTED, f"⚠️ {reason}，進行最後總結。")
+                    if over_budget
+                    else turn_notice_event(
+                        NOTICE_ROUNDS_EXHAUSTED,
+                        f"⚠️ {reason}，進行最後總結。",
+                        rounds=rhythm_service.get_total_rounds(request_id),
+                    )
+                )
                 adapter.build_denied_turn(state, turn, reason)
                 adapter.set_tool_choice(state, "none")
                 wrapping_up = True
@@ -533,12 +620,15 @@ async def run_react_loop(  # noqa: PLR0915
                 )
 
             adapter.append_assistant_turn(state, turn)
+            cut_off = _cut_off_call(adapter, state, raw, turn)  # 寫到上限被切斷的那一個不執行
 
             event_queue: asyncio.Queue = asyncio.Queue()
             execution_tasks = []
             for tc in turn.tool_calls:
                 task = asyncio.create_task(
-                    tool_executor.execute_to_queue(
+                    _refuse_cut_call(tc, event_queue)
+                    if tc is cut_off
+                    else tool_executor.execute_to_queue(
                         tc.name,
                         tc.args,
                         request_id,
@@ -546,27 +636,35 @@ async def run_react_loop(  # noqa: PLR0915
                         event_queue,
                         call_id=tc.id,
                         actually_used_tools=actually_used_tools,
+                        for_model=True,  # 太長的結果只截給模型的這份（ADR-0323）
                     )
                 )
-                execution_tasks.append((tc.id, tc.name, task))
+                execution_tasks.append((tc.id, tc.name, task, _tied_to_the_turn(tc.name, tc.args)))
 
-            # 監聽事件佇列並轉發
-            completed_count = 0
-            while completed_count < len(turn.tool_calls):
-                event = await event_queue.get()
-                if event is None:
-                    completed_count += 1
-                    continue
-                if event["type"] == "log":
-                    yield yield_delta(event["content"])
-                else:
-                    yield sse_line(event)
+            try:
+                # 監聽事件佇列並轉發
+                completed_count = 0
+                while completed_count < len(turn.tool_calls):
+                    event = await event_queue.get()
+                    if event is None:
+                        completed_count += 1
+                        continue
+                    # 工具的小提示也只是事件，不接進回覆文字（ADR-0322 PR 2b）；子代理只收文字，
+                    # 事件不會擠掉它的結論。結果與工具例外蓋上轉發時間＝完成時間
+                    # （chat-readability A2）
+                    yield sse_line(stamp_finished_at(event, int(get_current_epoch() * 1000)))
 
-            # 收集結果並回報給模型
-            results = []
-            for call_id, target_name, task in execution_tasks:
-                res_text = await task
-                results.append((call_id, target_name, res_text))
+                # 收集結果並回報給模型
+                results = []
+                for call_id, target_name, task, _tied in execution_tasks:
+                    res_text = await task
+                    results.append((call_id, target_name, res_text))
+            finally:
+                _cancel_turn_bound_tools(
+                    execution_tasks, everything=bool(context.get("subagent_run"))
+                )
+            # 開發者通道的最近工具失敗（ADR-0335）：不看開關、自己接住例外
+            record_tool_outcomes(context, turn.tool_calls, results)
             await adapter.append_tool_results(state, results)
             # 問使用者問題沒等到回答：這一輪到此為止，不再呼叫模型（沒回覆不算同意）
             ask_stop = ask_user_stop_text(context, executed_tools(actually_used_tools))
@@ -588,29 +686,42 @@ async def run_react_loop(  # noqa: PLR0915
 
     # 3b-U5a：截斷、拒答、安全過濾照實回報；拒答與安全過濾另給一則可讀提示。
     stop = _read_stop_reason(adapter, state, final_raw)
+    context["final_stop_reason"] = stop  # 子代理據此認出最後一輪被切斷（ADR-0254 修訂）
     if stop == "refusal":
         detail = turn.refusal_text.strip()
-        yield yield_delta(f"{_REFUSAL_NOTICE[:-1]}：{detail}" if detail else _REFUSAL_NOTICE)
+        yield sse_line(turn_notice_event(
+            NOTICE_REFUSAL,
+            f"{_REFUSAL_NOTICE[:-1]}：{detail}" if detail else _REFUSAL_NOTICE,
+            detail=detail,
+        ))
     elif stop == "safety":
-        yield yield_delta(_SAFETY_NOTICE)
+        yield sse_line(turn_notice_event(NOTICE_SAFETY, _SAFETY_NOTICE))
 
     # === [防幻覺打臉機制 (Guard Service)] ===
     if allow_react:
         response_text = adapter.extract_final_text(state, final_raw)
         # 已知工具集走 guard_service SSOT——涵蓋動態 MCP 工具（禁令 59(c)）。
         all_known_tools = await guard_service.collect_known_tool_names(
-            tool_registry, memory_tool_registry, plugin_registry, protocol_manager,
+            tool_registry, memory_tool_registry, protocol_manager,
             extra_names=context.get("user_scoped_tool_names"),
         )
         hallucination_warnings = guard_service.detect_tool_hallucinations(
             response_text, actually_used_tools, all_known_tools
         )
         if hallucination_warnings:
-            yield yield_delta(
-                guard_service.get_hallucination_warning_message(hallucination_warnings)
-            )
+            yield sse_line(turn_notice_event(
+                NOTICE_TOOL_HALLUCINATION,
+                guard_service.get_hallucination_warning_message(hallucination_warnings),
+                tools=", ".join(hallucination_warnings),
+            ))
+        if guard_service.detect_record_imitation(response_text):  # ADR-0319：照抄工具紀錄
+            yield sse_line(turn_notice_event(
+                NOTICE_RECORD_IMITATION, guard_service.get_record_imitation_warning_message()
+            ))
         if guard_service.check_memory_hallucination(response_text, actually_used_tools):
-            yield yield_delta(guard_service.get_memory_warning_message())
+            yield sse_line(turn_notice_event(
+                NOTICE_MEMORY_HALLUCINATION, guard_service.get_memory_warning_message()
+            ))
 
     # ADR-0292：Stop hook 在背景執行，回覆不等它
     schedule_stop_hooks(context, lambda: adapter.extract_final_text(state, final_raw))

@@ -29,6 +29,7 @@ PROXY_DIR = PROJECT_ROOT / "ToukaProxy"
 MEMORY_SRC_DIR = PROJECT_ROOT / "ToukaMemory" / "src"
 HEARTBEAT_DIR = PROJECT_ROOT / "ToukaHeartbeat"
 DISPATCH_DIR = PROJECT_ROOT / "ToukaDispatch"
+LOCAL_HELPER_DIR = PROJECT_ROOT / "ToukaLocal"
 
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
@@ -41,6 +42,8 @@ if str(HEARTBEAT_DIR) not in sys.path:
 # ToukaDispatch appended (lower priority to avoid config.py naming collision with heartbeat)
 if str(DISPATCH_DIR) not in sys.path:
     sys.path.append(str(DISPATCH_DIR))
+if str(LOCAL_HELPER_DIR) not in sys.path:
+    sys.path.append(str(LOCAL_HELPER_DIR))
 
 # --- 2. 全域沙盒化保護 (SSOT: 資料主權隔離) ---
 # 必須先於任何 src import 建立；空白 sandbox env file 與後續 credential 清空會隔離
@@ -51,7 +54,7 @@ SANDBOX_RELEASE_STEPS: list[ReleaseStep] = []
 SANDBOX_RESIDUE_MESSAGE = "測試沙盒沒刪乾淨："
 _sandbox_residue: list[Path] = []
 ZONE_LATE_MESSAGE = "測試結束後才到的區例外紀錄（ADR-0293 R13）：\n"
-ZONE_UNUSED_ALLOWANCE_MESSAGE = "絆線放行清單有項目整個全量測試都沒用到（ADR-0293 Z9）："
+ZONE_UNUSED_ALLOWANCE_MESSAGE = "絆線放行清單有項目這次都沒用到（ADR-0293 Z9）："
 _zone_unused_allowances: list[str] = []
 _zone_late_records: list = []
 _SANDBOX_OWNER_PID = os.getpid()
@@ -86,6 +89,9 @@ os.environ["HEARTBEAT_CONFIG_FILE"] = str(_SESSION_TMP_ROOT / "heartbeat-config.
 os.environ["TOUKA_BOOTSTRAP_ENABLED"] = "false"
 os.environ["QDRANT_FORCE_DISABLE_MMAP"] = "true"
 os.environ["DISPATCH_AUTOSPAWN"] = "false"
+# ADR-0337：Touka 網頁來源名單在匯入時讀這三個設定；開發者 shell 匯出的值不得改變測試看到的預設名單
+for _ui_origin_setting in ("CHAT_PORT", "UI_DEFAULT_URL", "ALLOWED_ORIGINS"):
+    os.environ.pop(_ui_origin_setting, None)
 
 # Heartbeat 的延後 FileHandler 不得在測試首個 log event 開啟 repo 日誌。
 # 保留 pytest capture 或已存在的 logging 接線；只補沒有 handler 的情況。
@@ -108,8 +114,14 @@ def _enforce_pytest_metered_features_off() -> None:
 
 _enforce_pytest_metered_features_off()
 
+import pytest_shard_plugin  # noqa: E402
 from pytest_basetemp_plugin import pytest_configure as pytest_configure  # noqa: E402
 from src.core.bootstrap import hydrate_config_examples  # noqa: E402
+
+# ``--shard i/n``：CI 把測試檔分給幾台機器同時跑（ADR-0360）
+pytest_addoption = pytest_shard_plugin.pytest_addoption
+pytest_collection_modifyitems = pytest_shard_plugin.pytest_collection_modifyitems
+pytest_report_collectionfinish = pytest_shard_plugin.pytest_report_collectionfinish
 
 # ADR-0082：測試環境絕不自動 spawn dispatch 子程序。個別整合測試以
 # monkeypatch.setattr(settings, "DISPATCH_AUTOSPAWN", True) 搭配 mock 開啟。
@@ -125,12 +137,20 @@ from fastapi.testclient import TestClient  # noqa: E402
 from memory_server.factual import FactualStore  # noqa: E402
 from memory_server.services.mission_lock import _reset_mission_lock_cache  # noqa: E402
 from memory_server.utils import memory_worker  # noqa: E402
+from memory_server.utils.embedding_index import reset_index_status  # noqa: E402
 from src import config as runtime_config  # noqa: E402
 from src.core.logging_config import close_sandbox_log_handlers  # noqa: E402
 from src.main import app, protocol_manager  # noqa: E402
 from src.models.identity import AgentIdentity  # noqa: E402
-from src.services import destructive_ops, home_handover  # noqa: E402
+from src.services import (  # noqa: E402
+    approval_stats,
+    destructive_ops,
+    home_handover,
+    subagent_outputs,
+    subagent_runs,
+)
 from src.services.audit_service import PolicyAuditService  # noqa: E402
+from src.services.auto_reviewer import unattended_breakers  # noqa: E402
 from src.services.autonomy import autonomy_service  # noqa: E402
 from src.services.identity_router import get_verified_identity  # noqa: E402
 from src.services.identity_service import identity_service  # noqa: E402
@@ -139,6 +159,8 @@ from src.services.permission_service import permission_service  # noqa: E402
 from src.services.resource_manager import resource_manager  # noqa: E402
 from src.services.rhythm_service import rhythm_service  # noqa: E402
 from src.services.skill_service import skill_service  # noqa: E402
+from src.services.step_up_service import clear_restore_running  # noqa: E402
+from src.services.subagent_registry import subagent_registry  # noqa: E402
 from src.utils.async_db import session_service  # noqa: E402
 
 # 隔離層替身（iso-c2）：模組會載入產品程式，必須等上面的沙盒環境就緒後才載入。
@@ -191,8 +213,9 @@ def _drain_executor(executor: Executor) -> None:
 
 
 def _drain_policy_audit_writes() -> None:
-    """等稽核背景寫入做完，免得它在刪除後把 stats/ 建回來。"""
+    """等稽核與核准卡統計的背景寫入做完，免得它們在刪除後把 stats/ 建回來（ADR-0355）。"""
     _drain_executor(PolicyAuditService._executor)
+    _drain_executor(approval_stats.ApprovalStatsService._executor)
 
 
 def _drain_memory_worker() -> None:
@@ -226,8 +249,8 @@ SANDBOX_RELEASE_STEPS.extend(
 def pytest_sessionfinish(session: pytest.Session) -> None:
     """Session fixture 沒跑（--collect-only、沒選到測試）時在這裡刪；結果留給結尾摘要。
 
-    測試結束後才到的區例外紀錄（R13）在這裡報出，整個 session 失敗。CI 的全量測試另外要求
-    絆線（Z9）的放行清單每項都用到過。
+    測試結束後才到的區例外紀錄（R13）在這裡報出，整個 session 失敗。設了 ``TOUKA_Z9_FULL_RUN``
+    時另外要求絆線（Z9）的放行清單每項都用到過。
     """
     _cleanup_session_sandbox()
     late = zone_records.remaining()
@@ -468,7 +491,7 @@ def _no_background_home_maintenance(request):
     """觸發點照跑、背景維護不開，免得它留到測試結束之後；要真跑的請求 real_home_maintenance。"""
     with pytest.MonkeyPatch.context() as maintenance_patch:
         if "real_home_maintenance" not in request.fixturenames:
-            maintenance_patch.setattr(home_handover, "schedule", lambda _identity: None)
+            maintenance_patch.setattr(home_handover, "schedule", lambda _identity, **_kwargs: None)
         yield
 
 
@@ -563,10 +586,13 @@ def setup_test_environment(global_test_sandbox):
     #     僅清 ephemeral 測試沙盒，絕不觸碰 repo 的 data/soul、data/legacy。
     _sandbox_root = Path(global_test_sandbox)
     shutil.rmtree(_sandbox_root / "soul", ignore_errors=True)
+    # 任務清單同理：做到一半的清單不能整張換新（ADR-0343 PR 2），上一個測試留在共享沙盒的
+    # 清單會擋住下一個測試在同一個代理人的 "" 那張上建立。
+    shutil.rmtree(_sandbox_root / "missions", ignore_errors=True)
     with suppress(OSError):
         (_sandbox_root / "vault" / "brain_settings.json").unlink(missing_ok=True)
     # identity_map.json 同理：test_mcp_dispatch_tools 的 autouse fixture 透過
-    # permission_service.update_identity() 將映射「持久化到檔案」，其中含白名單外的
+    # permission_service.edit_identity_map() 將映射「持久化到檔案」，其中含白名單外的
     # 小寫 "base" role；permission_service 的 2 秒熱重載（_auto_reload_check）會讓
     # 後續測試的 GET /v1/identity 間歇性讀到它，POST round-trip 經 ASSIGNABLE_AGENT_ROLES 驗證
     # 即 422。刪檔 + 重載單例 → 記憶體與磁碟同步回到 DEFAULT_IDENTITY_MAP。
@@ -586,7 +612,7 @@ def setup_test_environment(global_test_sandbox):
     if context_was_present:
         ctx = app.state.context
         original_context = dict(ctx)
-        for key in ["tool_registry", "plugin_registry", "memory_tool_registry"]:
+        for key in ["tool_registry", "memory_tool_registry"]:
             if key in ctx:
                 original_context[key] = copy.deepcopy(ctx[key])
 
@@ -632,10 +658,17 @@ def setup_test_environment(global_test_sandbox):
 
     # 4. 重置單例服務 (Singleton Resilience)
     _reset_mission_lock_cache()  # release FileLock handles between tests (ADR-0049)
+    reset_index_status()  # 側欄的嵌入模型比對結果是模組狀態（ADR-0315）
     permission_service.reset_for_test()
     resource_manager.reset_for_test()
     skill_service.reset_for_test()
     model_manager.reset_for_test()
+    subagent_registry.reset_for_test()
+    subagent_outputs.reset_for_test()
+    subagent_runs.reset_for_test()
+    unattended_breakers.reset_for_test()  # 審查員沒人在場那張表（ADR-0354）
+    # 還原成功靠重啟行程清掉「還原中」；測試不重啟，留著會讓之後的本人驗證全回 409（ADR-0352）
+    clear_restore_running()
     rhythm_service.reload_all()
     autonomy_service.reload_all()
     destructive_ops.reload_all()

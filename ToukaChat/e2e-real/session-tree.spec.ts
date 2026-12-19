@@ -134,7 +134,7 @@ test("收合後重新整理還在；換一個帳號不受影響、沒有殘留",
 
   await openSideMenu(page);
   await page.getByRole("menuitem", { name: "登出", exact: true }).click();
-  await page.getByRole("menuitem", { name: "確認登出？", exact: true }).click();
+  await page.getByRole("menuitem", { name: "確認登出這個瀏覽器？", exact: true }).click();
   await page.waitForURL((url) => url.pathname.includes("login"));
 
   // 同一頁換帳號：登出、登入都不重新載入，頁面上的狀態要自己換掉
@@ -144,7 +144,7 @@ test("收合後重新整理還在；換一個帳號不受影響、沒有殘留",
 
   await openSideMenu(page);
   await page.getByRole("menuitem", { name: "登出", exact: true }).click();
-  await page.getByRole("menuitem", { name: "確認登出？", exact: true }).click();
+  await page.getByRole("menuitem", { name: "確認登出這個瀏覽器？", exact: true }).click();
   await page.waitForURL((url) => url.pathname.includes("login"));
 
   await submitLogin(page, first.email, PASSWORD);
@@ -304,6 +304,57 @@ test("換家完整流程：先確認、新家的請求帶舊家內容、舊家�
   await expect(page.getByTestId("old-home-notice")).toHaveCount(0);
   await sendMessage(page, "甲回任之後");
   await expect.poll(async () => (await modelCalls()).some((call) => call.lastText.includes("甲回任之後"))).toBe(true);
+});
+
+test("重新整理後馬上把舊家設回家：設家前就送出的讀取晚到，家不退回前一個", async ({ page }, info) => {
+  const soul = "TreeLate";
+  const { email, token } = await newSoulAccount("late", [soul]);
+  await seed(token, [
+    { id: "tree-late-a", title: "晚到甲", agentId: soul, updatedAt: 30 },
+    { id: "tree-late-b", title: "晚到乙", agentId: soul, updatedAt: 20 },
+  ]);
+  await setChatHome(token, "tree-late-a", soul);
+  await loginInBrowser(page, email, PASSWORD);
+  await row(page, `${soul}，家對話：晚到甲`).getByText(soul).click();
+  await sendMessage(page, "甲當家時說的話");
+  await expect(page.getByText(FAKE_TEXT_REPLY).first()).toBeVisible();
+  await setChatAsHome(page, "晚到乙");
+  await expect(row(page, `${soul}，家對話：晚到乙`)).toBeVisible();
+
+  // 甲還開著：重新整理後網頁會讀它的單筆存檔，接回剛結束的那一輪。先拿到設家前的內容，設好家才交給網頁
+  let deliver!: () => void;
+  const gate = new Promise<void>((resolve) => { deliver = resolve; });
+  let markFetched!: () => void;
+  const fetched = new Promise<void>((resolve) => { markFetched = resolve; });
+  let armed = true;
+  const snapshotUrl = /\/v1\/ui\/sessions\/tree-late-a\?snapshot=true$/;
+  await page.route(snapshotUrl, async (route) => {
+    if (!armed) return route.continue();
+    armed = false;
+    const response = await route.fetch();
+    markFetched();
+    await gate;
+    await route.fulfill({ response });
+  });
+  await page.reload();
+  await row(page, /晚到甲.*舊家/).click();
+  await fetched;
+  const changed = page.waitForResponse((response) => response.url().endsWith("/v1/ui/sessions/set_home"));
+  await page.getByTestId("old-home-notice").getByRole("button", { name: "設為家" }).click();
+  await confirmHomeChange(page, "設為家");
+  await changed;
+  const homeA = row(page, `${soul}，家對話：晚到甲`);
+  await expect(homeA).toBeVisible();
+  const late = page.waitForResponse(snapshotUrl);
+  deliver();
+  await late;
+  await page.waitForLoadState("networkidle");
+  await shot(page, info, "after-late-read");
+  await expect(homeA).toBeVisible();
+  await expect(row(page, "晚到乙")).toBeVisible(); // 沒聊過就換走，不算舊家（ADR-0306）
+  await expect(page.getByTestId("old-home-notice")).toHaveCount(0);
+  await sendMessage(page, "甲設回家之後");
+  await expect.poll(async () => (await modelCalls()).some((call) => call.lastText.includes("甲設回家之後"))).toBe(true);
 });
 
 test("專案畫面維持依專案分組，點對話回到聊天與靈魂資料夾", async ({ page }, info) => {

@@ -26,6 +26,7 @@ from src.services.permission_service import (
     DEFAULT_IDENTITY_MAP,
     DEFAULT_PERMISSIONS_MODEL,
     PermissionService,
+    permission_service,
 )
 from src.utils.permission_grants import McpGrant, NameGrant, RoleGrants
 
@@ -478,3 +479,20 @@ def test_load_policies_fallbacks(svc):
     with patch.object(type(svc.policy_path), "exists", return_value=False):
         svc._load_policies()  # noqa: SLF001
     assert svc.policies is DEFAULT_AUTH_POLICIES
+
+
+def test_reset_for_test_takes_back_the_shared_instance() -> None:
+    """測試換掉單例又弄髒後，重設要讓大家拿回模組那一個，而且是乾淨的.
+
+    以前只重設模組裡那個舊物件，`PermissionService()` 拿到的仍是髒的新物件；
+    隨機順序下，之後的測試會讀到別的測試留下的角色設定。
+    """
+    PermissionService.reset_singleton()
+    dirty = PermissionService()
+    assert dirty is not permission_service
+    dirty.roles_config = None
+
+    permission_service.reset_for_test()
+
+    assert PermissionService() is permission_service
+    assert PermissionService().roles_config is not None

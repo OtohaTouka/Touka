@@ -16,8 +16,9 @@
 - 交接（R7）：交接登記表裡還沒取消的字串，只在該種類允許的事件放行。
 
 紀錄經 ``zone_records``（種類 ``tripwire``）在測試結束時讓測試紅；``expect_zone_refusal`` 收不掉。
-CI 的全量測試（``TOUKA_Z9_FULL_RUN=1``）另外要求 ``ALLOWED`` 每項都命中過（用不到的放行要刪；
-``LINUX_ONLY_ALLOWED`` 只在 Linux 要求）。
+``TOUKA_Z9_FULL_RUN=1`` 時另外要求 ``ALLOWED`` 每項都命中過（用不到的放行要刪；
+``LINUX_ONLY_ALLOWED`` 只在 Linux 要求）。CI 的全量測試分份跑（ADR-0360），所以由 ``lint`` job 只跑
+會用到它們的測試：加放行項目時，把用到它的測試加進 ``test_ci_pr_checks.ZONE_ALLOWANCE_TESTS``。
 """
 
 from __future__ import annotations
@@ -193,7 +194,7 @@ def _roots() -> list[ZoneRoots]:
 
 
 def missing_hits() -> list[str]:
-    """沒命中過的放行項目（CI 全量測試時要是空的）。"""
+    """沒命中過的放行項目（``TOUKA_Z9_FULL_RUN=1`` 時要是空的）。"""
     with _lock:
         unused = set(ALLOWED) - _hits
     if not _ON_LINUX:

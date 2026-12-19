@@ -14,8 +14,8 @@ from fastapi.responses import StreamingResponse
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.identity import AgentIdentity  # noqa: TC001
 from src.models.terminal import TerminalApprovalRequest  # noqa: TC001
-from src.services.identity_router import get_verified_identity
-from src.utils.csrf_guard import verify_origin
+from src.services.authorization_gateway import require_admin_human
+from src.utils.csrf_guard import require_trusted_origin
 from src.utils.time_utils import get_current_taipei_iso
 
 if TYPE_CHECKING:
@@ -41,6 +41,7 @@ terminal_history: list[dict[str, Any]] = []
 MAX_HISTORY = 200
 APPROVAL_TIMEOUT = 60  # 每次等待秒數
 APPROVAL_RETRIES = 3  # 最多等待次數
+STOP_CHECK_SECONDS = 0.5  # 等人核准時多久看一次使用者有沒有按停止
 # M2 fix: cap the number of concurrent pending approvals to prevent memory exhaustion
 MAX_PENDING_APPROVALS: int = 50
 # N5 fix: asyncio.Lock to prevent TOCTOU race between approve/reject/request_approval
@@ -60,6 +61,36 @@ def _push_event(event: dict[str, Any]) -> None:
             q.put_nowait(event)
 
 
+async def _answered(event: asyncio.Event, stopped: Callable[[], bool] | None) -> bool:
+    """等人回答：答了回 True、這一輪被停止回 False；等滿 ``APPROVAL_TIMEOUT`` 丟 TimeoutError。"""
+    if stopped is None:
+        await asyncio.wait_for(asyncio.shield(event.wait()), timeout=APPROVAL_TIMEOUT)
+        return True
+    async with asyncio.timeout(APPROVAL_TIMEOUT):
+        while not event.is_set():
+            if stopped():
+                return False
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(event.wait(), timeout=STOP_CHECK_SECONDS)
+    return True
+
+
+def _withdraw(exec_id: str, identity: AgentIdentity, command: str) -> None:
+    """沒人回答就收掉申請（等滿次數、這一輪被停止），並告訴訂閱者。"""
+    pending_approvals.pop(exec_id, None)
+    approval_results.pop(exec_id, None)
+    approval_payloads.pop(exec_id, None)
+    _push_event(
+        {
+            "type": "bash_approval_timeout",
+            "id": exec_id,
+            "agent_id": identity.agent_id,
+            "command": command,
+            "timestamp": get_current_taipei_iso(),
+        }
+    )
+
+
 async def request_approval(
     exec_id: str,
     identity: AgentIdentity,
@@ -67,6 +98,7 @@ async def request_approval(
     type: str = "bash_approval_request",
     extra_data: dict[str, Any] | None = None,
     emit: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+    stopped: Callable[[], bool] | None = None,
 ) -> tuple[bool, dict[str, Any]]:
     """廣播審核請求，等待使用者批准或拒絕。
 
@@ -77,6 +109,9 @@ async def request_approval(
     ``_emit_event`` kwarg）——審批請求**同時**推進對話串流，ToukaChat 的審批卡
     因此收得到（其從未訂閱 /terminal/stream）。無任何通道（無訂閱者且無 emit）
     時**快速拒絕**，不再空等 3×60s 逾時（headless fail-closed）。
+
+    ``stopped`` 說這一輪被停止了就收掉申請、回 False：之後才按核准的人拿到「申請已過期」
+    （``TERMINAL_APPROVAL_NOT_FOUND``），不會以為成功了（ADR-0318 2026-12-16 修訂）。
 
     回傳 (是否核准, 附帶數據)。
     """
@@ -121,7 +156,7 @@ async def request_approval(
                 logger.warning("[Terminal] chat-stream emit failed for %s", exec_id)
 
         try:
-            await asyncio.wait_for(asyncio.shield(event.wait()), timeout=APPROVAL_TIMEOUT)
+            answered = await _answered(event, stopped)
         except TimeoutError:
             if attempt < APPROVAL_RETRIES:
                 logger.warning(
@@ -134,20 +169,12 @@ async def request_approval(
             logger.warning(
                 "[Terminal] All approval attempts exhausted for %s, auto-rejecting.", exec_id
             )
-            pending_approvals.pop(exec_id, None)
-            approval_results.pop(exec_id, None)
-            approval_payloads.pop(exec_id, None)
-            _push_event(
-                {
-                    "type": "bash_approval_timeout",
-                    "id": exec_id,
-                    "agent_id": identity.agent_id,
-                    "command": command,
-                    "timestamp": get_current_taipei_iso(),
-                }
-            )
+            _withdraw(exec_id, identity, command)
             return False, {}
         else:
+            if not answered:
+                _withdraw(exec_id, identity, command)
+                return False, {}
             # 事件被設定，檢查結果
             result = approval_results.pop(exec_id, "rejected")
             payload = approval_payloads.pop(exec_id, {})
@@ -200,9 +227,9 @@ def push_bash_result(
 
 @router.get("/stream")
 async def terminal_stream(
-    identity: AgentIdentity = Depends(get_verified_identity),  # noqa: ARG001, B008
+    identity: AgentIdentity = Depends(require_admin_human),  # noqa: ARG001, B008
 ) -> StreamingResponse:
-    """SSE 串流：推送所有 bash 事件給前端。"""
+    """SSE 串流：推送所有代理人的 bash 事件，只給人類管理員本人（外部審查第 12 項）。"""
     queue: Queue = asyncio.Queue(maxsize=100)
     sse_subscribers.append(queue)
 
@@ -238,17 +265,15 @@ async def terminal_stream(
 async def approve_command(
     exec_id: str,
     http_request: Request,
-    identity: AgentIdentity = Depends(get_verified_identity),  # noqa: B008
+    identity: AgentIdentity = Depends(require_admin_human),  # noqa: B008
     request: TerminalApprovalRequest | None = None,
 ) -> dict[str, Any]:
     """批准審核請求，可附帶 Payload (如環境變數)。
 
-    C8 fix: requires a verified identity with Owner/Debugger/admin role.
-    M1 fix: validates Origin header to prevent CSRF from untrusted origins.
+    C8 fix（2026-11-24 收緊）: only a human admin, not an impersonated soul or agent token.
+    M1 fix（2026-11-24 收緊）: the Origin header is required and must be trusted.
     """
-    verify_origin(http_request)
-    if not identity or not identity.is_privileged():
-        raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
+    require_trusted_origin(http_request)
 
     # N5 fix: serialize state mutation under the lock
     async with _approval_lock:
@@ -262,6 +287,8 @@ async def approve_command(
             has_payload = True
 
         pending_approvals[exec_id].set()
+    # 只記誰核准哪一筆；payload 可能帶金鑰，不寫進 log（禁令 23）。
+    logger.info("✅ [Terminal] %s approved %s", identity.agent_id, exec_id)
     return {"status": "approved", "id": exec_id, "has_payload": has_payload}
 
 
@@ -269,32 +296,29 @@ async def approve_command(
 async def reject_command(
     exec_id: str,
     http_request: Request,
-    identity: AgentIdentity = Depends(get_verified_identity),  # noqa: B008
+    identity: AgentIdentity = Depends(require_admin_human),  # noqa: B008
 ) -> dict[str, Any]:
     """拒絕危險指令執行。
 
-    C8 fix: requires a verified identity with Owner/Debugger/admin role.
-    M1 fix: validates Origin header to prevent CSRF from untrusted origins.
+    C8 fix（2026-11-24 收緊）: only a human admin, not an impersonated soul or agent token.
+    M1 fix（2026-11-24 收緊）: the Origin header is required and must be trusted.
     N5 fix: serialized under _approval_lock.
     """
-    verify_origin(http_request)
-    if not identity or not identity.is_privileged():
-        raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
+    require_trusted_origin(http_request)
 
     async with _approval_lock:
         if exec_id not in pending_approvals:
             raise ToukaException(ErrorCode.TERMINAL_APPROVAL_NOT_FOUND)
         approval_results[exec_id] = "rejected"
         pending_approvals[exec_id].set()
+    logger.info("🚫 [Terminal] %s rejected %s", identity.agent_id, exec_id)
     return {"status": "rejected", "id": exec_id}
 
 
 @router.get("/history")
 async def get_history(
     limit: int = 100,
-    _identity: AgentIdentity = Depends(get_verified_identity),  # noqa: B008
+    _identity: AgentIdentity = Depends(require_admin_human),  # noqa: B008
 ) -> dict[str, Any]:
-    """取得最近執行歷史（需認證）."""
-    if not _identity:
-        raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
+    """取得最近執行歷史：所有代理人的指令與輸出，只給人類管理員本人."""
     return {"history": terminal_history[-limit:]}

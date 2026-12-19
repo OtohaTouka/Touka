@@ -36,17 +36,23 @@ from src.protocols.registry import ProtocolRegistry, ProtocolServerConfig
 from src.services import auto_reviewer as reviewer_module
 from src.services import tool_executor as executor_module
 from src.services.approval_service import approval_service
-from src.services.auto_reviewer import AutoReviewer, ReviewOutcome
-from src.services.completion import CompletionResult, complete_once
+from src.services.auto_reviewer import CODE_STOPPED, AutoReviewer, ReviewOutcome
+from src.services.completion import complete_once
 from src.services.permission_service import permission_service
 from src.services.review.budget import _reset_review_ledger
-from src.services.review.evidence import policy_command_gate
+from src.services.review.evidence import STOPPED_BEFORE_REVIEW, policy_command_gate
 from src.services.tool_executor import ToolExecutor
 from src.tools import mission_tools as mt
 from src.tools import terminal as terminal_tool
 from src.tools.contracts import validate_native_arguments
 from src.tools.execution_context import EXECUTION_CONTEXT_KWARG_NAMES
 from src.utils.user_intent import chat_intent
+
+from tests.support.review import RecordingCompleter
+from tests.support.session_db import empty_session_db as empty_session_db
+
+# 審查員放行後會查這一輪的專案（ADR-0340 E3）：用建好表的資料庫，不靠測試順序
+pytestmark = pytest.mark.usefixtures("empty_session_db")
 
 _SOUL = AgentIdentity.for_role(agent_id="ExecReviewProbe", role="Owner", is_human=False)
 _EXAMPLE = (
@@ -58,19 +64,6 @@ _ALLOW = '{"verdict": "allow", "reason": "the user asked for it"}'
 _ESCALATE = '{"verdict": "escalate", "reason": "not sure the user wants this"}'
 _DENY = '{"verdict": "deny", "reason": "clearly harmful"}'
 _WAIT_S = 5.0
-
-
-class _FakeCompleter:
-    def __init__(self, text: str = _ALLOW) -> None:
-        self.text = text
-        self.calls: list[dict[str, Any]] = []
-
-    async def __call__(self, identity, purpose, model, system, user, max_tokens, timeout_s,
-                       response_schema=None) -> CompletionResult:
-        self.calls.append({"identity": identity, "system": system, "user": user})
-        return CompletionResult(
-            text=self.text, usage={}, cost_usd=0.0, stop_reason="end", error=None
-        )
 
 
 class _Recorder:
@@ -94,8 +87,8 @@ def _clean(monkeypatch: pytest.MonkeyPatch):
 
 def _reviewer(
     monkeypatch: pytest.MonkeyPatch, text: str = _ALLOW, config: dict[str, Any] | None = None
-) -> _FakeCompleter:
-    completer = _FakeCompleter(text)
+) -> RecordingCompleter:
+    completer = RecordingCompleter(text)
     reviewer = AutoReviewer(completer, config_loader=lambda: _CONFIG if config is None else config)
     monkeypatch.setattr(executor_module, "auto_reviewer", reviewer)
     monkeypatch.setattr(mt, "auto_reviewer", reviewer)
@@ -110,7 +103,7 @@ def _executor(monkeypatch: pytest.MonkeyPatch, registry: dict[str, Any]) -> Tool
     monkeypatch.setattr(executor_module, "BUILTIN_EXECUTION_BINDINGS", bindings)
     monkeypatch.setattr(permission_service, "evaluate_policy", _POLICY.evaluate)
     return ToolExecutor(
-        protocol_manager=None, tool_registry=registry, memory_tool_registry={}, plugin_registry={},
+        protocol_manager=None, tool_registry=registry, memory_tool_registry={},
         enforce_advertised=False,
     )
 
@@ -537,15 +530,26 @@ def _verdicts(verdict: str) -> tuple[list[str], Any]:
     return seen, _review
 
 
+class _FakeCommandReviewer:
+    """假的審查員：回判決＋理由（H4）；記下人核准後的通知（ADR-0354）。"""
+
+    def __init__(self, verdict: str, code: str = "fixture") -> None:
+        self.verdict = verdict
+        self.code = code
+        self.seen: list[str] = []
+        self.approvals = 0
+
+    async def __call__(self, cmd: str) -> ReviewOutcome:
+        self.seen.append(cmd)
+        return ReviewOutcome(self.verdict, "fixture reason", self.code)
+
+    def human_approved(self) -> None:
+        self.approvals += 1
+
+
 def _outcomes(verdict: str) -> tuple[list[str], Any]:
-    """假的審查員：回判決＋理由（H4）。"""
-    seen: list[str] = []
-
-    async def _review(cmd: str) -> ReviewOutcome:
-        seen.append(cmd)
-        return ReviewOutcome(verdict, "fixture reason", "fixture")
-
-    return seen, _review
+    reviewer = _FakeCommandReviewer(verdict)
+    return reviewer.seen, reviewer
 
 
 @pytest.mark.parametrize(
@@ -563,6 +567,34 @@ async def test_review_gate_lets_the_reviewer_decide_in_auto(verdict, expected, a
     assert await gate("pytest -q") == expected
     assert reviewed == ["pytest -q"]
     assert asked == (["pytest -q"] if asked_human else [])
+    # 審查員轉人、人核准了才通知（ADR-0354）；放行與拒絕不通知
+    assert reviewer.approvals == (1 if asked_human else 0)
+
+
+@pytest.mark.parametrize("human", ["rejected", "timeout"])
+async def test_review_gate_does_not_clear_blocks_unless_the_human_approves(human):
+    _reviewed, reviewer = _outcomes("escalate")
+    _asked, approver = _verdicts(human)
+    gate = policy_command_gate(_SOUL, auth_level="Auto", approver=approver, reviewer=reviewer)
+    assert await gate("pytest -q") is not None
+    assert reviewer.approvals == 0
+
+
+async def test_review_gate_floor_card_approval_does_not_clear_blocks():
+    _reviewed, reviewer = _outcomes("allow")
+    _asked, approver = _verdicts("approved")
+    gate = policy_command_gate(_SOUL, auth_level="Auto", approver=approver, reviewer=reviewer)
+    assert await gate("cat .env") is None  # 底線的卡（HUMAN_ONLY）不送審
+    assert reviewer.approvals == 0
+
+
+async def test_review_gate_stopped_turn_does_not_ask_the_human():
+    """輪到審查時這一輪已按停止或已結束：和執行器一樣不跳卡、不跑（ADR-0354）."""
+    reviewer = _FakeCommandReviewer("escalate", code=CODE_STOPPED)
+    asked, approver = _verdicts("approved")
+    gate = policy_command_gate(_SOUL, auth_level="Auto", approver=approver, reviewer=reviewer)
+    assert await gate("pytest -q") == STOPPED_BEFORE_REVIEW
+    assert (asked, reviewer.approvals) == ([], 0)
 
 
 async def test_review_gate_escalation_without_human_waits_for_one():
@@ -703,8 +735,10 @@ async def test_mrtr_reauthorization_keeps_review_and_does_not_rereview(monkeypat
 
 async def test_after_p7_the_reviewer_is_not_called_and_the_human_decides(monkeypatch):
     completer = _reviewer(monkeypatch, _ALLOW)
+    # 測試的 ctx 沒有回覆串流：算沒人在場那張表的這段對話（ADR-0354）
+    held = reviewer_module.unattended_breakers.scope("s-exec")
     for _ in range(3):
-        executor_module.auto_reviewer.breaker.record("s-exec", blocked=True)
+        held.main.record(blocked=True)
     recorder = _Recorder()
     executor = _executor(monkeypatch, {"execute_command": recorder})
     _result, events = await _run(

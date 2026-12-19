@@ -2,8 +2,9 @@
 
 import logging
 import re
-from typing import Any
+from typing import Any, Final
 
+from memory_server.services.mission_manager import MissionManager
 from src.adapters import tool_schema
 from src.middleware.base import ProxyLayer
 from src.middleware.layers.context import (
@@ -16,28 +17,54 @@ from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity
 from src.models.policy import PolicyContext
 from src.services.agent_service import agent_service
+from src.services.authorization_gateway import has_another_owner
+from src.services.local_bridge import get_local_bridge
+from src.services.local_bridge_pairing import get_local_pairing_store
+from src.services.mission_conversation import (
+    BOARD_NOT_READ_NOTE,
+    ConversationLookupError,
+    board_conversation,
+)
+from src.services.parent_turn import parent_turn_active
 from src.services.permission_service import permission_service
 from src.services.prompt_blocks import (
     MCP_UNAVAILABLE,
+    MISSION_AWARENESS,
     TOOL_AVAILABILITY,
+    build_approval_context,
     build_harness_context,
     build_validation_protocol,
     wrap_block,
 )
 from src.tools.builtin import builtin_tools_schema
+from src.tools.builtin.offered_schemas import offered_builtin_schemas
 from src.tools.builtin.schemas import (
     ACTIVATE_SKILL_SCHEMA,
     CONNECT_MCP_SERVER_SCHEMA,
 )
-from src.tools.file_verbs import INCOGNITO_FILE_VERB_SCHEMAS
+from src.tools.file_verbs import file_verb_schema
 from src.utils.auth_mode import (
     enforce_incognito_manual,
     mode_for_acting_agent,
     normalize_auth_mode,
     request_is_incognito,
 )
-from src.utils.mcp_request_identity import mcp_request_context, user_scoped_mcp_allowed
-from src.utils.presence import is_human_present
+from src.utils.local_bridge_gate import (
+    AVAILABILITY_OFFERED,
+    AVAILABILITY_OFFLINE,
+    local_files_availability,
+)
+from src.utils.mcp_request_identity import (
+    is_group_model,
+    mcp_request_context,
+    user_scoped_mcp_allowed,
+)
+from src.utils.presence import (
+    SUBAGENT_PROJECT_COMMANDS,
+    is_human_present,
+    is_subagent_run,
+    no_human_followup,
+)
 from src.utils.soul_tool_selection import ToolSelection, companions_of
 
 logger = logging.getLogger(__name__)
@@ -48,6 +75,17 @@ _SAFE_SERVER_NAME = re.compile(r"[A-Za-z0-9._-]{1,64}")
 _ESSENTIAL_TOOLS = ("connect_mcp_server", "agent_control", "search_skill_market")
 # 工具清單裡有舊短名的靈魂（每個只記一次警告，ADR-0281 T2）
 _SHORT_NAME_WARNED: set[str] = set()
+
+# <tool_availability> 分兩種：政策擋下的，和這一輪暫時用不到的（例如小幫手沒開）。
+# 混在同一個「政策限制」標題下，模型會怪政策，不會提醒使用者去打開
+DENIAL_KIND_UNAVAILABLE: Final = "unavailable"
+POLICY_TOOLS_HEADING: Final = (
+    "以下工具存在但本會話不可用（政策限制）——請勿呼叫、也不要聲稱已執行："
+)
+UNAVAILABLE_TOOLS_HEADING: Final = (
+    "以下工具這一輪暫時用不到，不是權限問題——請勿呼叫、也不要聲稱已執行；需要時照原因提醒使用者："
+)
+LOCAL_HELPER_OFFLINE_REASON: Final = "使用者電腦上的本機小幫手沒開；需要時請使用者打開小幫手"
 
 
 def _schema_names(schemas: Any) -> frozenset[str]:
@@ -106,7 +144,7 @@ _MUTATING_DEV_TOOLS = frozenset({
 })
 
 class ToolLayer(ProxyLayer):
-    """負責動態裝配模型可使用的工具 (Builtin, Memory, Plugins) (SOLID - SRP)。
+    """負責動態裝配模型可使用的工具 (Builtin, Memory, MCP) (SOLID - SRP)。
 
     實作動態權限管理 (Tiered Permissions) 與分級授權 (AuthLevel)。
     """
@@ -118,15 +156,16 @@ class ToolLayer(ProxyLayer):
         agent_id = ctx.get("agent_id", "Unknown")
         is_custom = ctx.get("is_custom", False)
 
-        # 降級相容（針對舊路徑）
+        # ctx 沒有身分只會是 SNS（認不出發言的人，ADR-0276）：列工具用沒有角色的身分，和執行時
+        # （System → 寫死的空授權）同一套權限。和 SkillLayer 一樣，不寫回 ctx。
         if not isinstance(identity, AgentIdentity):
-            agent_info = agent_service.identify_agent(agent_id) or {"role": "Base"}
-            identity = AgentIdentity.for_role(
-                agent_id, agent_info.get("role", "Base"), capabilities=[]
-            )
+            identity = AgentIdentity(agent_id=agent_id)
 
         session_id = ctx.get("session_id")
-        desired_tools = ctx.get("desired_tools")
+        # 群聊回合（ADR-0323）：成員身分沒有權限角色、一個工具都用不了，不組伺服器端工具，
+        # 清單照樣經下面唯一的寫入點寫成空的；照舊寫模式、照舊正規化用戶端帶的工具。
+        is_group_round = is_group_model(getattr(request, "model", None))
+        desired_tools = None if is_group_round else ctx.get("desired_tools")
         selection = ToolSelection.parse(desired_tools or [])
 
         # 1. 獲取 Session 的模式與已掛載的 MCP (SSOT)；舊值讀取時對照（ADR-0246）
@@ -157,6 +196,7 @@ class ToolLayer(ProxyLayer):
         # 無痕對話一律 Manual（ADR-0246）：蓋過上面任何來源（存檔、心跳、子代理繼承）
         incognito = bool(ctx.get("incognito")) or request_is_incognito(request)
         auth_level = enforce_incognito_manual(auth_level, incognito=incognito)
+        subagent = is_subagent_run(ctx, identity)  # 子代理寫檔只列 project（第 147 項）
 
         ctx["auth_level"] = auth_level
         ctx["session_active_mcp"] = active_session_mcps
@@ -169,8 +209,8 @@ class ToolLayer(ProxyLayer):
         # ADR-0161：MCP 動態掛載改由輸入列 toggle（ctx.mcp_dispatcher，逐則旗標）啟用——
         # is_system 系統技能自技能選單移出後，此為使用者面唯一啟用入口。保留舊
         # active_skills 路徑向後相容（既存 session 曾勾 system-mcp-dispatcher 者仍生效）。
-        active_skill_ids = ctx.get("active_skills", [])
-        is_dispatcher_active = (
+        active_skill_ids = [] if is_group_round else ctx.get("active_skills", [])
+        is_dispatcher_active = not is_group_round and (
             "system-mcp-dispatcher" in active_skill_ids
             or bool(ctx.get("mcp_dispatcher", False))
         )
@@ -186,14 +226,32 @@ class ToolLayer(ProxyLayer):
         active_builtin_schemas = []
         denied_tools: list[dict[str, str]] = []
         builtin_filtered = False
-        for schema in builtin_tools_schema:
+        for schema in () if is_group_round else offered_builtin_schemas(ctx, request):
              tool_name = schema["function"]["name"]
              # G10（ADR-0085）：ask_user 僅互動式（UI 對話）請求注入——心跳/SNS 等自主情境
              # 無真人可問，注入會導致逾時掛住。resumable_stream 旗標僅 proxy.py 的 UI 端點設。
              if tool_name == "ask_user" and not is_human_present(ctx):
                  continue
-             if incognito:  # 無痕：檔案動詞換成沒有 legacy 的版本（hist-bak b）
-                 schema = INCOGNITO_FILE_VERB_SCHEMAS.get(tool_name, schema)
+             # ADR-0312：只列給配對本人和靈魂的前景對話；小幫手沒開時告訴本人原因
+             helper_offline = False
+             if tool_name == "local_files":
+                 if incognito:
+                     continue
+                 availability = local_files_availability(
+                     ctx,
+                     request_model=getattr(request, "model", None),
+                     pairing=get_local_pairing_store().current(),
+                     online=get_local_bridge().online,
+                     has_other_owner=has_another_owner,
+                 )
+                 # 沒勾的靈魂開了小幫手也用不到，不要叫人去開
+                 helper_offline = availability == AVAILABILITY_OFFLINE and (
+                     not desired_tools or selection.selects(tool_name)
+                 )
+                 if availability != AVAILABILITY_OFFERED and not helper_offline:
+                     continue
+             # 檔案動詞：無痕沒有 legacy（hist-bak b）；子代理寫入只剩 project（第 147 項）
+             schema = file_verb_schema(tool_name, schema, incognito=incognito, subagent=subagent)
 
              eval_ctx = PolicyContext(
                  actor=identity,
@@ -203,6 +261,10 @@ class ToolLayer(ProxyLayer):
                      "auth_level": auth_level,
                      "session_id": session_id,
                      "read_only_run": bool(ctx.get("subagent_read_only")),
+                     # 子代理的指令只在窄開關打開、派它的那一輪還在時列出（ADR-0333）
+                     "subagent_run": ctx.get("subagent_run") is True,
+                     "subagent_project_commands": ctx.get(SUBAGENT_PROJECT_COMMANDS) is True,
+                     "parent_turn_active": parent_turn_active(ctx),
                  },
              )
              decision = permission_service.evaluate_policy(eval_ctx)
@@ -214,23 +276,35 @@ class ToolLayer(ProxyLayer):
                  builtin_filtered = True
                  continue
 
-             if permission_service.is_tool_allowed(tool_name, allowed_tools):
-                 active_builtin_schemas.append(schema)
-             else:
+             if not permission_service.is_tool_allowed(tool_name, allowed_tools):
                  builtin_filtered = True
+                 continue
+
+             # 政策和角色都放行才說是暫時用不到：否則叫人打開小幫手也沒用
+             if helper_offline:
+                 denied_tools.append(
+                     {
+                         "tool": tool_name,
+                         "reason": LOCAL_HELPER_OFFLINE_REASON,
+                         "kind": DENIAL_KIND_UNAVAILABLE,
+                     }
+                 )
+                 builtin_filtered = True
+                 continue
+
+             active_builtin_schemas.append(schema)
         
-        # 5. 注入調度工具 (MCP 掛載 + 技能啟用)
-        if is_dispatcher_active:
-            active_builtin_schemas.append(CONNECT_MCP_SERVER_SCHEMA)
-        if "system-skill-dispatcher" in active_skill_ids:
-            active_builtin_schemas.append(ACTIVATE_SKILL_SCHEMA)
-              
+        # 5. 調度工具（MCP 掛載、技能啟用）在 builtin_tools_schema 裡，已經和其他工具一樣在上面
+        #    過了政策與角色權限，這裡不再另外加（再加一次會繞過政策拒絕，放行時又重複列）。
+
         # 6.（Tier 3）project_tools 條件注入已退役：統一動詞常駐廣告，scope=project
         #    於未選專案時由執行層回可讀錯誤（結構化、模型可自我修正）。
 
         # 7. 處理記憶工具 (Memory)
         # ADR-0086：無痕模式完全失憶——不注入記憶工具，AI 無從讀寫記憶。
-        memory_tools_schema = [] if ctx.get("incognito") else ctx.get("memory_tools_schema", [])
+        memory_tools_schema = (
+            [] if incognito or is_group_round else ctx.get("memory_tools_schema", [])
+        )
         active_memory_schemas = []
         for s in memory_tools_schema:
             t_name = s["function"]["name"]
@@ -242,7 +316,7 @@ class ToolLayer(ProxyLayer):
         
         # 9. 處理 MCP 工具
         ctx["user_scoped_tool_names"] = frozenset()
-        protocol_manager = ctx.get("protocol_manager")
+        protocol_manager = None if is_group_round else ctx.get("protocol_manager")
         if protocol_manager:
             if is_custom and desired_tools:
                 registry = getattr(protocol_manager, "registry", None)
@@ -390,6 +464,12 @@ class ToolLayer(ProxyLayer):
             ctx["tools_filtered"] = True
             self._inject_availability_note(request, denied_tools)
 
+        # 群聊回合到這裡為止（ADR-0323）：外層組的區塊會被複製給每位成員，所以下面的驗證慣例、
+        # <harness_context>、<approval_context>、<mission_awareness>（SNS 群聊的 ctx 帶著 bot
+        # 的靈魂，看板是 bot 的）都不注入；群聊說明寫明群聊裡沒有工具。
+        if is_group_round:
+            return
+
         # 11c. P2a 驗證慣例：廣告集含 mutating dev verb（開發流程）時注入自我驗證段
         # （唯讀/一般 persona 對話無改動類工具→不注入，避免無謂 token 與語氣干擾）。
         advertised = {
@@ -398,36 +478,59 @@ class ToolLayer(ProxyLayer):
             if isinstance(t, dict)
         }
         if advertised & _MUTATING_DEV_TOOLS:
-            # H4：Manual 句依「有無審批通道」分寫——互動會話（resumable_stream）走
-            # 審批卡（H2/H3 broker），headless 則 fail-closed 拒絕；提示與行為對齊。
-            self._inject_validation_protocol(
-                request, auth_level, interactive=is_human_present(ctx)
-            )
+            # 模式與核准的說法在 <approval_context>（ADR-0316），這裡只放自我驗證的規矩
+            self._inject_validation_protocol(request)
 
         # 11d. OS 環境事實（ADR-0139）：toukasoul 面注入 <harness_context>——soul 管
         # 「我是誰」、本塊管「我在哪」（模型／角色／機制），內容按實際廣告面條件化；
-        # 子代理（_assemble_subagent_request 設 is_toukasoul=False）與 L2 直通不注入。
+        # 子代理（_assemble_subagent_request 設 is_toukasoul=False）與 L2 直通不注入；
+        # 群聊回合在上面就結束了（ADR-0322、0323）。
         if ctx.get("is_toukasoul"):
-            self._inject_harness_context(request, ctx, advertised)
+            self._inject_harness_context(request, identity, advertised)
+
+        # 11e. 模式、在場與核准（ADR-0316）：這一輪有列工具就說（靈魂、子代理、心跳、
+        # IDE、自訂模型都會走到；群聊回合不會），說法和實際判斷對齊；被擋建議與這裡共用同一句。
+        if any(advertised):
+            self._inject_system_block(
+                request,
+                build_approval_context(
+                    auth_level,
+                    human_present=is_human_present(ctx),
+                    followup=no_human_followup(ctx),
+                ),
+            )
 
         # 12. --- 任務感知注入 (Mission Awareness) ---
         # pipeline 中 ContextLayer 早於本層執行，無法讀取本層此刻才備妥的 mission
         # （舊實作僅寫入 ctx["mission_awareness"]，區塊因而永不注入——靜默流失）。
         # 比照 _inject_availability_note：由本層自行注入 <mission_awareness>。
-        try:
-            from memory_server.services.mission_manager import MissionManager
+        # 無痕（ADR-0086）與 SNS 觸發的回合（外人，ADR-0276）不自動帶看板，和 <continuity>
+        # 一致（無痕也不列任務工具；SNS 回合本來就沒有工具）。只帶這段對話的那張（ADR-0343）。
+        if incognito or ctx.get("sns_source"):
+            return
+        await self._inject_board(request, ctx, identity)
 
-            mission_manager = MissionManager()
-            # 傳遞完整的 identity 物件 (SSOT)
-            mission = await mission_manager.get_current_mission(identity)
-            if mission and mission.status != "DONE":
-                ctx["mission_awareness"] = mission  # 保留於 ctx 供觀測／其他消費者
-                self._inject_mission_awareness(request, mission)
-                logger.info(f"ToolLayer: Active mission injected for {identity.agent_id}")
+    async def _inject_board(self, request: Any, ctx: Any, identity: AgentIdentity) -> None:
+        """這段對話沒做完的清單注入 system；讀不到不中斷對話（ADR-0343）.
+
+        查不到對話綁給誰時寫一行「這一輪讀不到」：同一回合之後工具查得到時，模型才不會以為沒有
+        清單而整張換新（做到一半的清單另有換新規則擋）。其他讀不到的情況當成沒有清單、記 log。
+        """
+        try:
+            mission = await MissionManager().get_current_mission(
+                identity, conversation=await board_conversation(ctx, identity)
+            )
+        except ConversationLookupError:
+            note = wrap_block(MISSION_AWARENESS, BOARD_NOT_READ_NOTE)
+            self._inject_system_block(request, f"\n{note}\n")
+            return
         except Exception:
             logger.exception("Failed to prepare mission awareness data")
-
-        return
+            return
+        if mission and mission.status != "DONE":
+            ctx["mission_awareness"] = mission  # 保留於 ctx 供觀測／其他消費者
+            self._inject_mission_awareness(request, mission)
+            logger.info(f"ToolLayer: Active mission injected for {identity.agent_id}")
 
     def _inject_mission_awareness(self, request: Any, mission: Any) -> None:
         """把 <mission_awareness> 區塊直接注入 system（本層晚於 ContextLayer，須自注入）。"""
@@ -442,9 +545,15 @@ class ToolLayer(ProxyLayer):
     def _inject_availability_note(self, request: Any, denied: list[dict[str, str]]) -> None:
         """把 Gate 1 過濾的可讀說明注入 system（防止模型幻覺被過濾的工具）。"""
         lines: list[str] = []
-        if denied:
-            lines.append("以下工具存在但本會話不可用（政策限制）——請勿呼叫、也不要聲稱已執行：")
-            lines.extend(f"- {d['tool']}（原因：{d['reason']}）" for d in denied)
+        unavailable = [d for d in denied if d.get("kind") == DENIAL_KIND_UNAVAILABLE]
+        by_policy = [d for d in denied if d.get("kind") != DENIAL_KIND_UNAVAILABLE]
+        for heading, group in (
+            (POLICY_TOOLS_HEADING, by_policy),
+            (UNAVAILABLE_TOOLS_HEADING, unavailable),
+        ):
+            if group:
+                lines.append(heading)
+                lines.extend(f"- {d['tool']}（原因：{d['reason']}）" for d in group)
         lines.append("提示：工具清單以實際提供者為準；請只使用清單內的工具。")
         note = "\n" + wrap_block(TOOL_AVAILABILITY, "\n".join(lines)) + "\n"
 
@@ -475,11 +584,12 @@ class ToolLayer(ProxyLayer):
         if messages is not None:
             inject_openai_system(messages, note)
 
-    def _inject_validation_protocol(
-        self, request: Any, auth_level: str, *, interactive: bool = True
-    ) -> None:
-        """把 <validation_protocol> 慣例段注入 system（P2a；積極度依審批模式）。"""
-        block = build_validation_protocol(auth_level, interactive=interactive)
+    def _inject_validation_protocol(self, request: Any) -> None:
+        """把 <validation_protocol> 慣例段注入 system（P2a）。"""
+        self._inject_system_block(request, build_validation_protocol())
+
+    def _inject_system_block(self, request: Any, block: str) -> None:
+        """把一段已包好標籤的說明接進 system（Anthropic 用 system 屬性、其他用 system 訊息）。"""
         if "anthropic" in str(type(request)).lower():
             inject_anthropic_system(request, block)
             return
@@ -488,17 +598,17 @@ class ToolLayer(ProxyLayer):
             inject_openai_system(messages, block)
 
     def _inject_harness_context(
-        self, request: Any, ctx: PipelineContext, advertised: set
+        self, request: Any, identity: AgentIdentity, advertised: set
     ) -> None:
         """把 <harness_context>（OS 環境事實）注入 system（ADR-0139）。
 
-        model 取 SoulLayer 解析後的 ``request.model``（本層晚於 SoulLayer）；
-        advertised 為 Gate-1 過濾後的實際廣告面（含 None 無妨，僅做成員檢查）。
+        model 取 SoulLayer 解析後的 ``request.model``（本層晚於 SoulLayer）；角色是本層列工具
+        用的那個身分（SNS 沒有角色，寫 Base）；advertised 為 Gate-1 過濾後的實際廣告面
+        （含 None 無妨，僅做成員檢查）。
         """
-        identity = ctx.get("identity")
         block = build_harness_context(
             model=str(getattr(request, "model", "") or ""),
-            role=str(identity.display_role if identity else ""),
+            role=identity.display_role,
             advertised=frozenset(advertised),
         )
         if "anthropic" in str(type(request)).lower():

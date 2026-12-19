@@ -287,9 +287,13 @@ export interface paths {
          * @description 刪除靈魂及其全部 SSOT 面（ADR-0142 D2/D4/D5）：admin 步升＋冪等清除。
          *
          *     清除範圍：三實體目錄（soul／legacy／personal_drive）＋models.json／agents_registry／
-         *     brain_settings／各使用者 owned_agents／identity_map override。**冪等**——孤兒（空目錄、
-         *     零註冊）照清、清完 agent_id 可重用（直解「建立失敗連清都清不掉」）。聊天 sessions 與
-         *     記憶 vault 不在此範圍（既有 per-agent 破壞性重置涵蓋）。
+         *     brain_settings／各使用者 owned_agents／identity_map override（兩種寫法）＋任務看板
+         *     （ADR-0325）＋統計 ``data/stats/<id>``＋還綁著它的舊對話（取消註冊之後、鎖內解除綁定，自己的
+         *     頻道刪掉；ADR-0326 決定 10）＋綁著它的 SNS 機器人（放開鎖之後關掉、停掉，不看名字有沒有人用）
+         *     ＋心跳排程（放開鎖之後；ADR-0326）；統計、對話、機器人、排程沒清成的列進 skipped
+         *     （``stats``、``sessions``、``bots``、``schedules``）。**冪等**——孤兒（空目錄、零註冊）照清、清完
+         *     agent_id 可重用（直解「建立失敗連清都清不掉」）。記憶 vault 與聊天 sessions 本身由既有的
+         *     per-agent 破壞性重置清（刪除前要求記憶已清，用過的靈魂一定先重置；重置會刪掉它的對話）。
          *
          *     舊審查報告丙-4（ADR-0287）：從檢查到取消註冊整段持有破壞性操作鎖並標記目標（和重置、
          *     清除互斥，期間心跳不開跑）；還有心跳在跑就叫它停下、回 409，什麼都不清。
@@ -346,14 +350,40 @@ export interface paths {
          * @description 刪除靈魂及其全部 SSOT 面（ADR-0142 D2/D4/D5）：admin 步升＋冪等清除。
          *
          *     清除範圍：三實體目錄（soul／legacy／personal_drive）＋models.json／agents_registry／
-         *     brain_settings／各使用者 owned_agents／identity_map override。**冪等**——孤兒（空目錄、
-         *     零註冊）照清、清完 agent_id 可重用（直解「建立失敗連清都清不掉」）。聊天 sessions 與
-         *     記憶 vault 不在此範圍（既有 per-agent 破壞性重置涵蓋）。
+         *     brain_settings／各使用者 owned_agents／identity_map override（兩種寫法）＋任務看板
+         *     （ADR-0325）＋統計 ``data/stats/<id>``＋還綁著它的舊對話（取消註冊之後、鎖內解除綁定，自己的
+         *     頻道刪掉；ADR-0326 決定 10）＋綁著它的 SNS 機器人（放開鎖之後關掉、停掉，不看名字有沒有人用）
+         *     ＋心跳排程（放開鎖之後；ADR-0326）；統計、對話、機器人、排程沒清成的列進 skipped
+         *     （``stats``、``sessions``、``bots``、``schedules``）。**冪等**——孤兒（空目錄、零註冊）照清、清完
+         *     agent_id 可重用（直解「建立失敗連清都清不掉」）。記憶 vault 與聊天 sessions 本身由既有的
+         *     per-agent 破壞性重置清（刪除前要求記憶已清，用過的靈魂一定先重置；重置會刪掉它的對話）。
          *
          *     舊審查報告丙-4（ADR-0287）：從檢查到取消註冊整段持有破壞性操作鎖並標記目標（和重置、
          *     清除互斥，期間心跳不開跑）；還有心跳在跑就叫它停下、回 409，什麼都不清。
          */
         delete: operations["delete_soul_souls__soul_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/stats/approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Approval Stats
+         * @description 核准卡統計（最近 ``days`` 天，只給人類管理員；ADR-0355）.
+         *
+         *     只有固定分類與工具名，不帶對話、使用者或任何文字；讀不到或逾時回 503。
+         */
+        get: operations["get_approval_stats_v1_stats_approvals_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -416,6 +446,28 @@ export interface paths {
          * @description 手動觸發舊對話同步 (JSON -> DB) (Identity SSOT: URL agent_id 為唯一事實來源).
          */
         post: operations["trigger_legacy_sync_v1_stats_legacy__agent_id__sync_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/stats/approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Approval Stats
+         * @description 核准卡統計（最近 ``days`` 天，只給人類管理員；ADR-0355）.
+         *
+         *     只有固定分類與工具名，不帶對話、使用者或任何文字；讀不到或逾時回 503。
+         */
+        get: operations["get_approval_stats_stats_approvals_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -916,7 +968,8 @@ export interface paths {
          *
          *     不寫設定、只重生已設定的伺服器（破壞性低）；但**會中斷該伺服器進行中的工具呼叫**。
          *     回傳重啟後的最新狀態供前端即時更新。body 帶 ``isolation_ack`` 時是手動啟動等隔離的
-         *     自建 MCP：要人類請求者，``generation``、``bound`` 與降級去處都要和現在的一樣。
+         *     自建 MCP：要人類請求者，``generation``、``bound`` 與降級去處都要和現在的一樣；同意降低隔離
+         *     （去處可以是不隔離直接跑）要當下驗證（ADR-0352 PR 2a D7-7）。
          */
         post: operations["restart_mcp_server_v1_mcp__server_name__restart_post"];
         delete?: never;
@@ -1060,9 +1113,10 @@ export interface paths {
          * Get Mcp Config
          * @description 讀取 MCP 伺服器配置檔案 (server_config.json)。
          *
-         *     M4 fix: validates the on-disk config through MCPConfigResponse.model_validate()
-         *     so that any injected malicious commands in server_config.json are rejected
-         *     before being returned to the caller.
+         *     M4 fix: validates every on-disk entry through MCPServerItem so that any
+         *     injected malicious commands in server_config.json are rejected before being
+         *     returned to the caller. Entries it cannot accept are named, never echoed, and
+         *     the others still show (ADR-0361).
          */
         get: operations["get_mcp_config_v1_mcp_ui_config_get"];
         put?: never;
@@ -1071,7 +1125,10 @@ export interface paths {
          * @description 保存 MCP 伺服器配置並嘗試熱重載服務。
          *
          *     隔離設定檔（ADR-0275）：新名稱與程式變了的條目先寫紀錄、再寫設定；刪掉的條目
-         *     寫完設定才清紀錄。請求與回應的形狀照舊，只多 ``isolation_cleared``。
+         *     寫完設定才清紀錄。
+         *
+         *     磁碟上看不懂的條目（ADR-0361）：對帳之前先分出來照原樣保留，``remove_invalid`` 點名的才刪；
+         *     送來同名的條目算修好它。看得懂沒有由這裡用磁碟上的內容判斷，不信請求說的。
          */
         post: operations["save_mcp_config_v1_mcp_ui_config_post"];
         delete?: never;
@@ -1205,7 +1262,8 @@ export interface paths {
          *
          *     不寫設定、只重生已設定的伺服器（破壞性低）；但**會中斷該伺服器進行中的工具呼叫**。
          *     回傳重啟後的最新狀態供前端即時更新。body 帶 ``isolation_ack`` 時是手動啟動等隔離的
-         *     自建 MCP：要人類請求者，``generation``、``bound`` 與降級去處都要和現在的一樣。
+         *     自建 MCP：要人類請求者，``generation``、``bound`` 與降級去處都要和現在的一樣；同意降低隔離
+         *     （去處可以是不隔離直接跑）要當下驗證（ADR-0352 PR 2a D7-7）。
          */
         post: operations["restart_mcp_server_mcp__server_name__restart_post"];
         delete?: never;
@@ -1349,9 +1407,10 @@ export interface paths {
          * Get Mcp Config
          * @description 讀取 MCP 伺服器配置檔案 (server_config.json)。
          *
-         *     M4 fix: validates the on-disk config through MCPConfigResponse.model_validate()
-         *     so that any injected malicious commands in server_config.json are rejected
-         *     before being returned to the caller.
+         *     M4 fix: validates every on-disk entry through MCPServerItem so that any
+         *     injected malicious commands in server_config.json are rejected before being
+         *     returned to the caller. Entries it cannot accept are named, never echoed, and
+         *     the others still show (ADR-0361).
          */
         get: operations["get_mcp_config_mcp_ui_config_get"];
         put?: never;
@@ -1360,7 +1419,10 @@ export interface paths {
          * @description 保存 MCP 伺服器配置並嘗試熱重載服務。
          *
          *     隔離設定檔（ADR-0275）：新名稱與程式變了的條目先寫紀錄、再寫設定；刪掉的條目
-         *     寫完設定才清紀錄。請求與回應的形狀照舊，只多 ``isolation_cleared``。
+         *     寫完設定才清紀錄。
+         *
+         *     磁碟上看不懂的條目（ADR-0361）：對帳之前先分出來照原樣保留，``remove_invalid`` 點名的才刪；
+         *     送來同名的條目算修好它。看得懂沒有由這裡用磁碟上的內容判斷，不信請求說的。
          */
         post: operations["save_mcp_config_mcp_ui_config_post"];
         delete?: never;
@@ -3266,6 +3328,7 @@ export interface paths {
          *
          *     ADR-0245：覆寫只能寫給靈魂、DebugAgent、DispatchAgent，其他 ID 一律 422。檔內原有、
          *     讀取時被略過的舊覆寫不在畫面上，存檔時原樣保留（不替 Owner 改設定檔）。
+         *     ADR-0326：保留的舊覆寫在寫入鎖內從磁碟讀，不讀記憶體快取，剛被刪除靈魂清掉的不會寫回。
          */
         post: operations["update_identity_map_v1_identity_post"];
         delete?: never;
@@ -3313,6 +3376,7 @@ export interface paths {
          *
          *     ADR-0245：覆寫只能寫給靈魂、DebugAgent、DispatchAgent，其他 ID 一律 422。檔內原有、
          *     讀取時被略過的舊覆寫不在畫面上，存檔時原樣保留（不替 Owner 改設定檔）。
+         *     ADR-0326：保留的舊覆寫在寫入鎖內從磁碟讀，不讀記憶體快取，剛被刪除靈魂清掉的不會寫回。
          */
         post: operations["update_identity_map_identity_post"];
         delete?: never;
@@ -4032,6 +4096,7 @@ export interface paths {
          *
          *     H2 fix: enforces IP-based sliding-window rate limiting.
          *     H1 fix: sets Cookie secure flag from SECURE_COOKIES config.
+         *     ADR-0337：先查來源（其他埠的網頁不能換掉這個瀏覽器的續期卡，也不用掉次數）。
          */
         post: operations["login_v1_auth_login_post"];
         delete?: never;
@@ -4054,6 +4119,8 @@ export interface paths {
          * @description 重新整理 Access Token.
          *
          *     H6 fix: also rotates the refresh token (issues a new one in the cookie).
+         *     ADR-0337：先查來源、再算次數與讀 cookie——同一台電腦其他埠的網頁會帶著這個瀏覽器的 cookie，
+         *     不擋的話能讀到登入卡、換掉續期卡，或用掉你的續期次數（和你共用 127.0.0.1）。
          */
         post: operations["refresh_v1_auth_refresh_post"];
         delete?: never;
@@ -4073,14 +4140,32 @@ export interface paths {
         put?: never;
         /**
          * Logout
-         * @description 使用者登出：撤銷後端 token 並清除 Cookie。
-         *
-         *     P3（認證縫）：改為**憑 refresh cookie** 解出使用者撤銷——舊制依賴 get_current_user
-         *     （需有效 Bearer），使用者閒置逾 1h（access 過期）點登出即得 401 → revoke 從未執行
-         *     → 30 天 refresh cookie 完好 → 下次開頁 session 自動復活（「登出了其實沒登出」）。
-         *     cookie 也失效＝session 本已死，best-effort 清 cookie 即可。
+         * @description 只登出這一處（ADR-0336）：別處的登入不受影響，這處的登入卡立刻失效。
          */
         post: operations["logout_v1_auth_logout_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/logout/all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Logout All
+         * @description 登出所有地方（ADR-0336）：撤銷這個帳號所有登入並設水位；換後端也走這裡（ADR-0297）。
+         *
+         *     其他網站靠 refresh cookie 的 SameSite=lax 送不出 cookie；同一台電腦其他埠的網頁算同站、
+         *     送得出，所以和另外三個 cookie 入口一樣先查來源（ADR-0337，名單和 CORS 共用）。
+         */
+        post: operations["logout_all_v1_auth_logout_all_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4181,10 +4266,11 @@ export interface paths {
          * Clear My Data
          * @description ADR-0107: clear the caller's OWN personal data.
          *
-         *     Scope: profile (display_name/bio), avatar (file + url), and the SETTINGS of
+         *     Scope: profile (display_name/bio), avatar (file + url), the SETTINGS of
          *     projects the caller owns (DB rows; physical ``root_path`` folders are KEPT,
          *     and owned projects' sessions are un-linked via ``project_id=NULL`` — their
-         *     conversation content is preserved). Account (email/password/role/owned_agents),
+         *     conversation content is preserved), and every soul avatar source the caller
+         *     set (ADR-0351). Account (email/password/role/owned_agents),
          *     agent conversations/memory, and audit trails are NOT touched.
          *
          *     Safeguards: identity from JWT (self only, no IDOR), CSRF Origin guard, and
@@ -4260,6 +4346,7 @@ export interface paths {
          *
          *     H2 fix: enforces IP-based sliding-window rate limiting.
          *     H1 fix: sets Cookie secure flag from SECURE_COOKIES config.
+         *     ADR-0337：先查來源（其他埠的網頁不能換掉這個瀏覽器的續期卡，也不用掉次數）。
          */
         post: operations["login_auth_login_post"];
         delete?: never;
@@ -4282,6 +4369,8 @@ export interface paths {
          * @description 重新整理 Access Token.
          *
          *     H6 fix: also rotates the refresh token (issues a new one in the cookie).
+         *     ADR-0337：先查來源、再算次數與讀 cookie——同一台電腦其他埠的網頁會帶著這個瀏覽器的 cookie，
+         *     不擋的話能讀到登入卡、換掉續期卡，或用掉你的續期次數（和你共用 127.0.0.1）。
          */
         post: operations["refresh_auth_refresh_post"];
         delete?: never;
@@ -4301,14 +4390,32 @@ export interface paths {
         put?: never;
         /**
          * Logout
-         * @description 使用者登出：撤銷後端 token 並清除 Cookie。
-         *
-         *     P3（認證縫）：改為**憑 refresh cookie** 解出使用者撤銷——舊制依賴 get_current_user
-         *     （需有效 Bearer），使用者閒置逾 1h（access 過期）點登出即得 401 → revoke 從未執行
-         *     → 30 天 refresh cookie 完好 → 下次開頁 session 自動復活（「登出了其實沒登出」）。
-         *     cookie 也失效＝session 本已死，best-effort 清 cookie 即可。
+         * @description 只登出這一處（ADR-0336）：別處的登入不受影響，這處的登入卡立刻失效。
          */
         post: operations["logout_auth_logout_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/logout/all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Logout All
+         * @description 登出所有地方（ADR-0336）：撤銷這個帳號所有登入並設水位；換後端也走這裡（ADR-0297）。
+         *
+         *     其他網站靠 refresh cookie 的 SameSite=lax 送不出 cookie；同一台電腦其他埠的網頁算同站、
+         *     送得出，所以和另外三個 cookie 入口一樣先查來源（ADR-0337，名單和 CORS 共用）。
+         */
+        post: operations["logout_all_auth_logout_all_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4409,10 +4516,11 @@ export interface paths {
          * Clear My Data
          * @description ADR-0107: clear the caller's OWN personal data.
          *
-         *     Scope: profile (display_name/bio), avatar (file + url), and the SETTINGS of
+         *     Scope: profile (display_name/bio), avatar (file + url), the SETTINGS of
          *     projects the caller owns (DB rows; physical ``root_path`` folders are KEPT,
          *     and owned projects' sessions are un-linked via ``project_id=NULL`` — their
-         *     conversation content is preserved). Account (email/password/role/owned_agents),
+         *     conversation content is preserved), and every soul avatar source the caller
+         *     set (ADR-0351). Account (email/password/role/owned_agents),
          *     agent conversations/memory, and audit trails are NOT touched.
          *
          *     Safeguards: identity from JWT (self only, no IDOR), CSRF Origin guard, and
@@ -4469,6 +4577,8 @@ export interface paths {
         /**
          * Create User
          * @description Create a new user (Admin only).
+         *
+         *     ADR-0352：有人打開了本人驗證，執行的人類（Bearer 的使用者）自己也要打開。
          */
         post: operations["create_user_v1_admin_users_post"];
         delete?: never;
@@ -4493,14 +4603,14 @@ export interface paths {
         post?: never;
         /**
          * Delete User
-         * @description Delete a user (Admin only).
+         * @description Delete a user (Admin only); ADR-0352 帳號之間的規則同 ``update_user``。
          */
         delete: operations["delete_user_v1_admin_users__user_id__delete"];
         options?: never;
         head?: never;
         /**
          * Update User
-         * @description Update a user (Admin only).
+         * @description Update a user (Admin only); ADR-0352 帳號之間的規則同 ``create_user``。
          */
         patch: operations["update_user_v1_admin_users__user_id__patch"];
         trace?: never;
@@ -4568,6 +4678,8 @@ export interface paths {
         /**
          * Create User
          * @description Create a new user (Admin only).
+         *
+         *     ADR-0352：有人打開了本人驗證，執行的人類（Bearer 的使用者）自己也要打開。
          */
         post: operations["create_user_admin_users_post"];
         delete?: never;
@@ -4592,14 +4704,14 @@ export interface paths {
         post?: never;
         /**
          * Delete User
-         * @description Delete a user (Admin only).
+         * @description Delete a user (Admin only); ADR-0352 帳號之間的規則同 ``update_user``。
          */
         delete: operations["delete_user_admin_users__user_id__delete"];
         options?: never;
         head?: never;
         /**
          * Update User
-         * @description Update a user (Admin only).
+         * @description Update a user (Admin only); ADR-0352 帳號之間的規則同 ``create_user``。
          */
         patch: operations["update_user_admin_users__user_id__patch"];
         trace?: never;
@@ -4893,6 +5005,12 @@ export interface paths {
         /**
          * Update Env
          * @description 更新 .env 檔案內容。注意：這不會立即重啟服務。
+         *
+         *     寫入會換掉設定檔裡的嵌入模型時，先在記憶工作者上用和精靈一樣的規則評估（ADR-0315）：要確認
+         *     的整筆拒絕、什麼都不寫。評估在拿鎖之前（持鎖不能等，ADR-0288）；鎖內重讀，出現沒評估過的
+         *     換法也拒絕。沒改到模型的寫入（例如只存金鑰）不看記憶。
+         *     .env 也存認證金鑰（寫新值或寫空字串都會讓重啟後換金鑰）：有人打開了本人驗證，執行者自己也要
+         *     打開（ADR-0352）。
          */
         post: operations["update_env_v1_config_env_post"];
         delete?: never;
@@ -4917,6 +5035,12 @@ export interface paths {
         /**
          * Update Env
          * @description 更新 .env 檔案內容。注意：這不會立即重啟服務。
+         *
+         *     寫入會換掉設定檔裡的嵌入模型時，先在記憶工作者上用和精靈一樣的規則評估（ADR-0315）：要確認
+         *     的整筆拒絕、什麼都不寫。評估在拿鎖之前（持鎖不能等，ADR-0288）；鎖內重讀，出現沒評估過的
+         *     換法也拒絕。沒改到模型的寫入（例如只存金鑰）不看記憶。
+         *     .env 也存認證金鑰（寫新值或寫空字串都會讓重啟後換金鑰）：有人打開了本人驗證，執行者自己也要
+         *     打開（ADR-0352）。
          */
         post: operations["update_env_config_env_post"];
         delete?: never;
@@ -5062,6 +5186,8 @@ export interface paths {
          * @description 以密碼短語把備份即時加密成 WinZip-AES-256 zip 後串流下載（ADR-0108）。
          *
          *     伺服器端明文 zip 永不以明文出網；下載產物可被 7-Zip/WinRAR 以密碼開啟。admin only。
+         *     備份裡有認證金鑰與 users.json（能偽造登入卡、解開別人的驗證碼 App）：有人打開了本人驗證，
+         *     下載的管理員自己也要打開（ADR-0352）。
          */
         post: operations["download_backup_v1_system_backups__filename__download_post"];
         delete?: never;
@@ -5131,7 +5257,8 @@ export interface paths {
          * @description 匯入設定快照（admin）。破壞性 → 套用時採密碼重輸（DA25）＋匯入前自動備份。
          *
          *     ``dry_run=true``：只驗證與預覽（免密碼，唯讀、不寫入），供前端確認前預覽。
-         *     實際套用：admin＋CSRF＋密碼重輸；先建還原點（自動備份），再合併／覆蓋寫入並熱載入。
+         *     實際套用：admin＋CSRF＋當下驗證（ADR-0352 PR 2a D7-3）＋密碼重輸；先建還原點（自動備份），
+         *     再合併／覆蓋寫入並熱載入。
          *     無自動回滾——不滿意時以回傳的 ``pre_import_backup`` 經 /system/restore/run 手動還原。
          */
         post: operations["import_settings_v1_system_settings_import_post"];
@@ -5302,6 +5429,8 @@ export interface paths {
          * @description 以密碼短語把備份即時加密成 WinZip-AES-256 zip 後串流下載（ADR-0108）。
          *
          *     伺服器端明文 zip 永不以明文出網；下載產物可被 7-Zip/WinRAR 以密碼開啟。admin only。
+         *     備份裡有認證金鑰與 users.json（能偽造登入卡、解開別人的驗證碼 App）：有人打開了本人驗證，
+         *     下載的管理員自己也要打開（ADR-0352）。
          */
         post: operations["download_backup_system_backups__filename__download_post"];
         delete?: never;
@@ -5371,7 +5500,8 @@ export interface paths {
          * @description 匯入設定快照（admin）。破壞性 → 套用時採密碼重輸（DA25）＋匯入前自動備份。
          *
          *     ``dry_run=true``：只驗證與預覽（免密碼，唯讀、不寫入），供前端確認前預覽。
-         *     實際套用：admin＋CSRF＋密碼重輸；先建還原點（自動備份），再合併／覆蓋寫入並熱載入。
+         *     實際套用：admin＋CSRF＋當下驗證（ADR-0352 PR 2a D7-3）＋密碼重輸；先建還原點（自動備份），
+         *     再合併／覆蓋寫入並熱載入。
          *     無自動回滾——不滿意時以回傳的 ``pre_import_backup`` 經 /system/restore/run 手動還原。
          */
         post: operations["import_settings_system_settings_import_post"];
@@ -5441,6 +5571,9 @@ export interface paths {
         /**
          * Save Session
          * @description Create or update a specific chat session.
+         *
+         *     模式往上切到 Auto／YOLO（對話還不存在時當作從 Manual）要當下驗證（ADR-0352 PR 2a D7-1）；
+         *     切回 Manual 不用驗，可以用 ``POST /ui/sessions/{id}/manual``。
          */
         post: operations["save_session_v1_ui_sessions__session_id__post"];
         /**
@@ -5487,6 +5620,30 @@ export interface paths {
         get: operations["get_session_stream_state_v1_ui_sessions__session_id__stream_state_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ui/sessions/{session_id}/manual": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Downgrade Session To Manual
+         * @description 把對話切回 Manual（ADR-0352 PR 2a D7-2）：沒驗證也能做（等級 ``NONE``），只會往下降.
+         *
+         *     權限同存檔（能寫這段對話；交易內重驗，不通過回 403）。不收前端帶的版本；本來就是 Manual
+         *     時不寫、回目前的版本；對話不存在（含無痕）回 ``SESSION_NOT_FOUND``。回應的版本可以直接拿來
+         *     做下一次整份存檔。不影響正在跑的那一輪（模式在每輪開頭讀），要立刻停下來用停止。
+         */
+        post: operations["downgrade_session_to_manual_v1_ui_sessions__session_id__manual_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5635,6 +5792,9 @@ export interface paths {
         /**
          * Save Project
          * @description 儲存或更新專案。
+         *
+         *     新建專案或 ``root_path`` 改變時要當下驗證（ADR-0352 PR 2a D7-5；``root_path`` 決定靈魂碰得到
+         *     哪個資料夾）；判斷在鎖裡對照當下那一列。只改名稱、說明照路由等級（1 小時）。
          */
         post: operations["save_project_v1_ui_projects_save_post"];
         delete?: never;
@@ -5673,6 +5833,8 @@ export interface paths {
         /**
          * Get Workspace Settings
          * @description 獲取目前的工作區路徑設定。
+         *
+         *     ``project_space`` 是登記專用空間的專案時要寫的位置；這個部署沒有專用空間時是 null。
          */
         get: operations["get_workspace_settings_v1_ui_settings_workspace_get"];
         put?: never;
@@ -5730,7 +5892,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/ui/mission": {
+    "/v1/ui/projects/{project_id}/download": {
         parameters: {
             query?: never;
             header?: never;
@@ -5738,10 +5900,34 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get Current Mission
-         * @description (UI 輔助端點) 獲取當前 Agent 的任務看板狀態。
+         * Download Project
+         * @description 下載專用空間的專案（ADR-0332 PR B）：只放 git 名單上的檔案，zip 送完就刪.
          */
-        get: operations["get_current_mission_v1_ui_mission_get"];
+        get: operations["download_project_v1_ui_projects__project_id__download_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ui/sessions/{session_id}/task-list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Session Task List
+         * @description 這段對話的任務清單完整版（ADR-0343 PR 3）；能看這段對話的人才讀得到（同 ``get_session``）.
+         *
+         *     清單擁有者是對話存檔綁的代理人（正規化），不看任何客戶端標頭（禁令 16）。對話不存在、群聊、
+         *     外部派工、標籤沒人認得、編號不能當清單的鍵、清單檔讀不懂、路上有連結，都回 ``board: null``；
+         *     清單鎖逾時與其他系統錯誤回固定的 500，不帶細節。
+         */
+        get: operations["get_session_task_list_v1_ui_sessions__session_id__task_list_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5786,6 +5972,9 @@ export interface paths {
         /**
          * Save Session
          * @description Create or update a specific chat session.
+         *
+         *     模式往上切到 Auto／YOLO（對話還不存在時當作從 Manual）要當下驗證（ADR-0352 PR 2a D7-1）；
+         *     切回 Manual 不用驗，可以用 ``POST /ui/sessions/{id}/manual``。
          */
         post: operations["save_session_ui_sessions__session_id__post"];
         /**
@@ -5832,6 +6021,30 @@ export interface paths {
         get: operations["get_session_stream_state_ui_sessions__session_id__stream_state_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/sessions/{session_id}/manual": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Downgrade Session To Manual
+         * @description 把對話切回 Manual（ADR-0352 PR 2a D7-2）：沒驗證也能做（等級 ``NONE``），只會往下降.
+         *
+         *     權限同存檔（能寫這段對話；交易內重驗，不通過回 403）。不收前端帶的版本；本來就是 Manual
+         *     時不寫、回目前的版本；對話不存在（含無痕）回 ``SESSION_NOT_FOUND``。回應的版本可以直接拿來
+         *     做下一次整份存檔。不影響正在跑的那一輪（模式在每輪開頭讀），要立刻停下來用停止。
+         */
+        post: operations["downgrade_session_to_manual_ui_sessions__session_id__manual_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5980,6 +6193,9 @@ export interface paths {
         /**
          * Save Project
          * @description 儲存或更新專案。
+         *
+         *     新建專案或 ``root_path`` 改變時要當下驗證（ADR-0352 PR 2a D7-5；``root_path`` 決定靈魂碰得到
+         *     哪個資料夾）；判斷在鎖裡對照當下那一列。只改名稱、說明照路由等級（1 小時）。
          */
         post: operations["save_project_ui_projects_save_post"];
         delete?: never;
@@ -6018,6 +6234,8 @@ export interface paths {
         /**
          * Get Workspace Settings
          * @description 獲取目前的工作區路徑設定。
+         *
+         *     ``project_space`` 是登記專用空間的專案時要寫的位置；這個部署沒有專用空間時是 null。
          */
         get: operations["get_workspace_settings_ui_settings_workspace_get"];
         put?: never;
@@ -6075,7 +6293,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/ui/mission": {
+    "/ui/projects/{project_id}/download": {
         parameters: {
             query?: never;
             header?: never;
@@ -6083,10 +6301,530 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get Current Mission
-         * @description (UI 輔助端點) 獲取當前 Agent 的任務看板狀態。
+         * Download Project
+         * @description 下載專用空間的專案（ADR-0332 PR B）：只放 git 名單上的檔案，zip 送完就刪.
          */
-        get: operations["get_current_mission_ui_mission_get"];
+        get: operations["download_project_ui_projects__project_id__download_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/sessions/{session_id}/task-list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Session Task List
+         * @description 這段對話的任務清單完整版（ADR-0343 PR 3）；能看這段對話的人才讀得到（同 ``get_session``）.
+         *
+         *     清單擁有者是對話存檔綁的代理人（正規化），不看任何客戶端標頭（禁令 16）。對話不存在、群聊、
+         *     外部派工、標籤沒人認得、編號不能當清單的鍵、清單檔讀不懂、路上有連結，都回 ``board: null``；
+         *     清單鎖逾時與其他系統錯誤回固定的 500，不帶細節。
+         */
+        get: operations["get_session_task_list_ui_sessions__session_id__task_list_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ui/projects/{project_id}/reviewer-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Reviewer Rules
+         * @description 讀專案的規則（看得到專案就能讀）.
+         */
+        get: operations["get_reviewer_rules_v1_ui_projects__project_id__reviewer_rules_get"];
+        /**
+         * Save Reviewer Rules
+         * @description 存專案的規則（人類的專案主人或人類管理員）.
+         */
+        put: operations["save_reviewer_rules_v1_ui_projects__project_id__reviewer_rules_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ui/projects/{project_id}/reviewer-rules/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Import Reviewer Rules
+         * @description 讀專案根目錄的 ``AGENTS.md`` 給畫面（不存）.
+         */
+        get: operations["import_reviewer_rules_v1_ui_projects__project_id__reviewer_rules_import_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/projects/{project_id}/reviewer-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Reviewer Rules
+         * @description 讀專案的規則（看得到專案就能讀）.
+         */
+        get: operations["get_reviewer_rules_ui_projects__project_id__reviewer_rules_get"];
+        /**
+         * Save Reviewer Rules
+         * @description 存專案的規則（人類的專案主人或人類管理員）.
+         */
+        put: operations["save_reviewer_rules_ui_projects__project_id__reviewer_rules_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/projects/{project_id}/reviewer-rules/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Import Reviewer Rules
+         * @description 讀專案根目錄的 ``AGENTS.md`` 給畫面（不存）.
+         */
+        get: operations["import_reviewer_rules_ui_projects__project_id__reviewer_rules_import_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ui/projects/{project_id}/review-grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Review Grants
+         * @description 這個專案現在有效的清單，新的在前.
+         */
+        get: operations["list_review_grants_v1_ui_projects__project_id__review_grants_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ui/projects/{project_id}/review-grants/{grant_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Review Grant
+         * @description 刪掉一筆：之後的審查看不到它，同一則原話也不能再當依據.
+         */
+        delete: operations["delete_review_grant_v1_ui_projects__project_id__review_grants__grant_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/projects/{project_id}/review-grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Review Grants
+         * @description 這個專案現在有效的清單，新的在前.
+         */
+        get: operations["list_review_grants_ui_projects__project_id__review_grants_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/projects/{project_id}/review-grants/{grant_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Review Grant
+         * @description 刪掉一筆：之後的審查看不到它，同一則原話也不能再當依據.
+         */
+        delete: operations["delete_review_grant_ui_projects__project_id__review_grants__grant_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ui/projects/{project_id}/git/head": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Git Head
+         * @description 頂列：分支、HEAD 的 commit、另外開的 worktree、會不會推到 main.
+         */
+        get: operations["get_git_head_v1_ui_projects__project_id__git_head_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ui/projects/{project_id}/git": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Git Status
+         * @description 側欄：分支、最近 5 個 commit、已暫存／已修改／新檔（最多 500 個）.
+         */
+        get: operations["get_git_status_v1_ui_projects__project_id__git_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ui/projects/{project_id}/git/diff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Git Diff
+         * @description 一個檔的工作區內容和 ``base`` 比；``expect`` 是之前看到的內容編號（不同就標出來）.
+         */
+        get: operations["get_git_diff_v1_ui_projects__project_id__git_diff_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/projects/{project_id}/git/head": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Git Head
+         * @description 頂列：分支、HEAD 的 commit、另外開的 worktree、會不會推到 main.
+         */
+        get: operations["get_git_head_ui_projects__project_id__git_head_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/projects/{project_id}/git": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Git Status
+         * @description 側欄：分支、最近 5 個 commit、已暫存／已修改／新檔（最多 500 個）.
+         */
+        get: operations["get_git_status_ui_projects__project_id__git_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/projects/{project_id}/git/diff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Git Diff
+         * @description 一個檔的工作區內容和 ``base`` 比；``expect`` 是之前看到的內容編號（不同就標出來）.
+         */
+        get: operations["get_git_diff_ui_projects__project_id__git_diff_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ui/avatar-source": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Avatar Source
+         * @description 設定（或換掉）這個靈魂的形象來源.
+         */
+        put: operations["put_avatar_source_v1_ui_avatar_source_put"];
+        post?: never;
+        /**
+         * Delete Avatar Source
+         * @description 清掉這位人類給這個靈魂設的形象來源.
+         */
+        delete: operations["delete_avatar_source_v1_ui_avatar_source_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ui/avatar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Avatar
+         * @description 形象清單；``since`` 和現在的版本相同時只回版本.
+         */
+        get: operations["get_avatar_v1_ui_avatar_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ui/avatar/image": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Avatar Image
+         * @description 清單裡的一張圖；內容編號不符 409（畫面不帶 ``since`` 重抓清單）.
+         */
+        get: operations["get_avatar_image_v1_ui_avatar_image_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/avatar-source": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Avatar Source
+         * @description 設定（或換掉）這個靈魂的形象來源.
+         */
+        put: operations["put_avatar_source_ui_avatar_source_put"];
+        post?: never;
+        /**
+         * Delete Avatar Source
+         * @description 清掉這位人類給這個靈魂設的形象來源.
+         */
+        delete: operations["delete_avatar_source_ui_avatar_source_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/avatar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Avatar
+         * @description 形象清單；``since`` 和現在的版本相同時只回版本.
+         */
+        get: operations["get_avatar_ui_avatar_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/avatar/image": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Avatar Image
+         * @description 清單裡的一張圖；內容編號不符 409（畫面不帶 ``since`` 重抓清單）.
+         */
+        get: operations["get_avatar_image_ui_avatar_image_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ui/sessions/{session_id}/subagent-run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Subagent Run
+         * @description 派工那一步（``call_id``，群組是 ``<編號>#<序號>``）的子代理做了什麼.
+         */
+        get: operations["get_subagent_run_v1_ui_sessions__session_id__subagent_run_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ui/sessions/{session_id}/subagent-run/output": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Subagent Output
+         * @description 子代理交回的完整輸出；還在跑時只回 ``state``.
+         */
+        get: operations["get_subagent_output_v1_ui_sessions__session_id__subagent_run_output_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/sessions/{session_id}/subagent-run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Subagent Run
+         * @description 派工那一步（``call_id``，群組是 ``<編號>#<序號>``）的子代理做了什麼.
+         */
+        get: operations["get_subagent_run_ui_sessions__session_id__subagent_run_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/sessions/{session_id}/subagent-run/output": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Subagent Output
+         * @description 子代理交回的完整輸出；還在跑時只回 ``state``.
+         */
+        get: operations["get_subagent_output_ui_sessions__session_id__subagent_run_output_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -6215,6 +6953,11 @@ export interface paths {
         /**
          * Apply Setup
          * @description Write provided setup values to .env. Admin only.
+         *
+         *     會換掉設定檔裡的嵌入模型時，先在記憶工作者上用和精靈一樣的規則評估（ADR-0315）；要確認的
+         *     整筆拒絕、什麼都不寫。評估在拿設定檔鎖之前做；鎖內由 ``SetupService.apply`` 重讀再核對。
+         *     每個欄位都寫進 .env，那裡也存認證金鑰：有人打開了本人驗證，執行者自己也要打開（ADR-0352；
+         *     只看 ``auth_secret`` 擋不住在別的欄位夾帶設定）。
          */
         post: operations["apply_setup_v1_admin_setup_apply_post"];
         delete?: never;
@@ -6277,6 +7020,7 @@ export interface paths {
          * @description 切換嵌入模型。偵測到既有記憶且換不同模型時，未 force 則回 confirmation_required（不寫入）。
          *
          *     force=True（使用者已確認）才寫入 EMBEDDING_MODEL 並重置向量單例；**絕不自動 re-embed**。
+         *     會寫 .env、換掉所有人的記憶模型：有人打開了本人驗證，執行者自己也要打開（ADR-0352）。
          */
         post: operations["switch_embedding_model_v1_admin_setup_embedding_switch_post"];
         delete?: never;
@@ -6317,6 +7061,11 @@ export interface paths {
         /**
          * Apply Setup
          * @description Write provided setup values to .env. Admin only.
+         *
+         *     會換掉設定檔裡的嵌入模型時，先在記憶工作者上用和精靈一樣的規則評估（ADR-0315）；要確認的
+         *     整筆拒絕、什麼都不寫。評估在拿設定檔鎖之前做；鎖內由 ``SetupService.apply`` 重讀再核對。
+         *     每個欄位都寫進 .env，那裡也存認證金鑰：有人打開了本人驗證，執行者自己也要打開（ADR-0352；
+         *     只看 ``auth_secret`` 擋不住在別的欄位夾帶設定）。
          */
         post: operations["apply_setup_admin_setup_apply_post"];
         delete?: never;
@@ -6379,6 +7128,7 @@ export interface paths {
          * @description 切換嵌入模型。偵測到既有記憶且換不同模型時，未 force 則回 confirmation_required（不寫入）。
          *
          *     force=True（使用者已確認）才寫入 EMBEDDING_MODEL 並重置向量單例；**絕不自動 re-embed**。
+         *     會寫 .env、換掉所有人的記憶模型：有人打開了本人驗證，執行者自己也要打開（ADR-0352）。
          */
         post: operations["switch_embedding_model_admin_setup_embedding_switch_post"];
         delete?: never;
@@ -6547,6 +7297,874 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/local-bridge/pairing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Pairing
+         * @description 產生配對碼；已經有配對時舊的立刻失效。
+         */
+        post: operations["create_pairing_v1_local_bridge_pairing_post"];
+        /**
+         * Delete Pairing
+         * @description 解除配對，小幫手馬上斷開。
+         */
+        delete: operations["delete_pairing_v1_local_bridge_pairing_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/local-bridge/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Helper Status
+         * @description 設定頁顯示的狀態。
+         */
+        get: operations["helper_status_v1_local_bridge_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/local-bridge/folders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Folders
+         * @description 配對的人本人看小幫手開放了哪些資料夾（ADR-0330）。以小幫手主視窗為準。
+         */
+        get: operations["list_folders_v1_local_bridge_folders_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/local-bridge/folders/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke Folder
+         * @description 配對的人本人請小幫手把開放的資料夾拿掉或改成只能讀（ADR-0330 2b）。
+         *
+         *     只能縮小；小幫手驗章後直接做、不跳視窗。成功時設定頁的清單跟著改。內容不寫日誌。
+         */
+        post: operations["revoke_folder_v1_local_bridge_folders_revoke_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/local-bridge/open-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request Open
+         * @description 配對的人本人請小幫手開放資料夾（ADR-0320）。小幫手一律跳視窗，人決定或時間到才有結果。
+         */
+        post: operations["request_open_v1_local_bridge_open_requests_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/local-bridge/hello": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Hello
+         * @description 小幫手送權杖之前先確認對方是 Touka（協議第 5 版）。
+         *
+         *     沒有驗證身分：只回章與 Touka 的版號，不改任何狀態，也不記版本不符（不能讓它改設定頁）。
+         *     不看請求的版號，以後的版本也能先證明身分。不限流：全體共用的限流等於讓本機任何程式
+         *     塞滿它、擋住小幫手；成本和帶錯權杖的 401 一樣（讀一次配對檔、算一次 HMAC）。
+         */
+        post: operations["hello_v1_local_bridge_hello_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/local-bridge/poll": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Poll
+         * @description 小幫手來拿下一件工作。回覆原文蓋章（協議第 5 版）。
+         */
+        post: operations["poll_v1_local_bridge_poll_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/local-bridge/lease": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lease Status
+         * @description 配對的人本人看小幫手回報的租約。只供參考：真正決定能不能跑的是小幫手。
+         */
+        get: operations["lease_status_v1_local_bridge_lease_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/local-bridge/lease/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * End Lease
+         * @description 配對的人本人要小幫手結束租約。只能縮小，所以不要求本人驗證（上層計畫「收回租約不驗」）。
+         */
+        post: operations["end_lease_v1_local_bridge_lease_end_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/local-bridge/folder-report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report Folders
+         * @description 小幫手回報開放名單（ADR-0330）。只放記憶體，內容不寫日誌；較舊的照樣回成功、不存。
+         */
+        post: operations["report_folders_v1_local_bridge_folder_report_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/local-bridge/jobs/{job_id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Job
+         * @description 人按了核准，問 Touka 還要不要做。不是 200 小幫手就不動手。
+         */
+        post: operations["confirm_job_v1_local_bridge_jobs__job_id__confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/local-bridge/jobs/{job_id}/result": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Submit Result
+         * @description 小幫手回報結果。
+         */
+        post: operations["submit_result_v1_local_bridge_jobs__job_id__result_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/local-bridge/pairing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Pairing
+         * @description 產生配對碼；已經有配對時舊的立刻失效。
+         */
+        post: operations["create_pairing_local_bridge_pairing_post"];
+        /**
+         * Delete Pairing
+         * @description 解除配對，小幫手馬上斷開。
+         */
+        delete: operations["delete_pairing_local_bridge_pairing_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/local-bridge/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Helper Status
+         * @description 設定頁顯示的狀態。
+         */
+        get: operations["helper_status_local_bridge_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/local-bridge/folders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Folders
+         * @description 配對的人本人看小幫手開放了哪些資料夾（ADR-0330）。以小幫手主視窗為準。
+         */
+        get: operations["list_folders_local_bridge_folders_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/local-bridge/folders/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke Folder
+         * @description 配對的人本人請小幫手把開放的資料夾拿掉或改成只能讀（ADR-0330 2b）。
+         *
+         *     只能縮小；小幫手驗章後直接做、不跳視窗。成功時設定頁的清單跟著改。內容不寫日誌。
+         */
+        post: operations["revoke_folder_local_bridge_folders_revoke_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/local-bridge/open-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request Open
+         * @description 配對的人本人請小幫手開放資料夾（ADR-0320）。小幫手一律跳視窗，人決定或時間到才有結果。
+         */
+        post: operations["request_open_local_bridge_open_requests_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/local-bridge/hello": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Hello
+         * @description 小幫手送權杖之前先確認對方是 Touka（協議第 5 版）。
+         *
+         *     沒有驗證身分：只回章與 Touka 的版號，不改任何狀態，也不記版本不符（不能讓它改設定頁）。
+         *     不看請求的版號，以後的版本也能先證明身分。不限流：全體共用的限流等於讓本機任何程式
+         *     塞滿它、擋住小幫手；成本和帶錯權杖的 401 一樣（讀一次配對檔、算一次 HMAC）。
+         */
+        post: operations["hello_local_bridge_hello_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/local-bridge/poll": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Poll
+         * @description 小幫手來拿下一件工作。回覆原文蓋章（協議第 5 版）。
+         */
+        post: operations["poll_local_bridge_poll_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/local-bridge/lease": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lease Status
+         * @description 配對的人本人看小幫手回報的租約。只供參考：真正決定能不能跑的是小幫手。
+         */
+        get: operations["lease_status_local_bridge_lease_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/local-bridge/lease/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * End Lease
+         * @description 配對的人本人要小幫手結束租約。只能縮小，所以不要求本人驗證（上層計畫「收回租約不驗」）。
+         */
+        post: operations["end_lease_local_bridge_lease_end_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/local-bridge/folder-report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report Folders
+         * @description 小幫手回報開放名單（ADR-0330）。只放記憶體，內容不寫日誌；較舊的照樣回成功、不存。
+         */
+        post: operations["report_folders_local_bridge_folder_report_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/local-bridge/jobs/{job_id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Job
+         * @description 人按了核准，問 Touka 還要不要做。不是 200 小幫手就不動手。
+         */
+        post: operations["confirm_job_local_bridge_jobs__job_id__confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/local-bridge/jobs/{job_id}/result": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Submit Result
+         * @description 小幫手回報結果。
+         */
+        post: operations["submit_result_local_bridge_jobs__job_id__result_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/dev-channel/admin/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Channel Status
+         * @description 開關與有沒有憑證（不含雜湊）。
+         */
+        get: operations["channel_status_v1_dev_channel_admin_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/dev-channel/admin/switch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set Switch
+         * @description 打開或關閉；換一位管理員打開時舊憑證作廢。
+         */
+        post: operations["set_switch_v1_dev_channel_admin_switch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/dev-channel/admin/credential": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Credential
+         * @description 產生開發者憑證：只有開啟者、開關開著；明文只在這次回應出現。
+         */
+        post: operations["create_credential_v1_dev_channel_admin_credential_post"];
+        /**
+         * Revoke Credential
+         * @description 作廢開發者憑證（降低風險的動作，任何人類管理員都可以）。
+         */
+        delete: operations["revoke_credential_v1_dev_channel_admin_credential_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/dev-channel/admin/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Channel History
+         * @description 全部回報與公告（設定頁用，開關關著也能看歷史）；回報是代理人寫的不可信文字。
+         */
+        get: operations["channel_history_v1_dev_channel_admin_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/dev-channel/dev/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Reports
+         * @description 編號大於 ``after`` 的回報（舊到新）與目前最新的編號。
+         */
+        get: operations["list_reports_v1_dev_channel_dev_reports_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/dev-channel/dev/reports/{report_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Report
+         * @description 一則回報。
+         */
+        get: operations["get_report_v1_dev_channel_dev_reports__report_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/dev-channel/dev/reports/{report_id}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set Report Status
+         * @description 標狀態，只往前。
+         */
+        post: operations["set_report_status_v1_dev_channel_dev_reports__report_id__status_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/dev-channel/dev/announcements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Announcement
+         * @description 發公告給全部或指定的靈魂。
+         */
+        post: operations["add_announcement_v1_dev_channel_dev_announcements_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/dev-channel/dev/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Activity
+         * @description 正在跑的工作，只有數量。要在事件迴圈上跑：串流、核准的登記表只能在那裡碰。
+         */
+        get: operations["activity_v1_dev_channel_dev_activity_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dev-channel/admin/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Channel Status
+         * @description 開關與有沒有憑證（不含雜湊）。
+         */
+        get: operations["channel_status_dev_channel_admin_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dev-channel/admin/switch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set Switch
+         * @description 打開或關閉；換一位管理員打開時舊憑證作廢。
+         */
+        post: operations["set_switch_dev_channel_admin_switch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dev-channel/admin/credential": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Credential
+         * @description 產生開發者憑證：只有開啟者、開關開著；明文只在這次回應出現。
+         */
+        post: operations["create_credential_dev_channel_admin_credential_post"];
+        /**
+         * Revoke Credential
+         * @description 作廢開發者憑證（降低風險的動作，任何人類管理員都可以）。
+         */
+        delete: operations["revoke_credential_dev_channel_admin_credential_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dev-channel/admin/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Channel History
+         * @description 全部回報與公告（設定頁用，開關關著也能看歷史）；回報是代理人寫的不可信文字。
+         */
+        get: operations["channel_history_dev_channel_admin_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dev-channel/dev/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Reports
+         * @description 編號大於 ``after`` 的回報（舊到新）與目前最新的編號。
+         */
+        get: operations["list_reports_dev_channel_dev_reports_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dev-channel/dev/reports/{report_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Report
+         * @description 一則回報。
+         */
+        get: operations["get_report_dev_channel_dev_reports__report_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dev-channel/dev/reports/{report_id}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set Report Status
+         * @description 標狀態，只往前。
+         */
+        post: operations["set_report_status_dev_channel_dev_reports__report_id__status_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dev-channel/dev/announcements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Announcement
+         * @description 發公告給全部或指定的靈魂。
+         */
+        post: operations["add_announcement_dev_channel_dev_announcements_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dev-channel/dev/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Activity
+         * @description 正在跑的工作，只有數量。要在事件迴圈上跑：串流、核准的登記表只能在那裡碰。
+         */
+        get: operations["activity_dev_channel_dev_activity_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tools/approve/{exec_id}": {
         parameters: {
             query?: never;
@@ -6667,6 +8285,654 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/auth/step-up/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Step Up Status
+         * @description 這個帳號有沒有打開本人驗證、有哪些方式、這處多久前驗證過；不含任何秘密。
+         */
+        get: operations["step_up_status_v1_auth_step_up_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/step-up/totp/begin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step Up Totp Begin
+         * @description 開始登記驗證碼 App：關閉時要密碼；已打開（換手機、加一種）要當下驗證的票。
+         */
+        post: operations["step_up_totp_begin_v1_auth_step_up_totp_begin_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/step-up/totp/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step Up Totp Confirm
+         * @description 用登記憑證＋App 上的碼確認；從關閉打開或用恢復碼換掉時附上新的恢復碼。依 sid 限速。
+         */
+        post: operations["step_up_totp_confirm_v1_auth_step_up_totp_confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/step-up/webauthn/register/begin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step Up Webauthn Begin
+         * @description 開始登記通行密鑰：關閉時要密碼；已打開要當下驗證的票，最多 10 把。
+         */
+        post: operations["step_up_webauthn_begin_v1_auth_step_up_webauthn_register_begin_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/step-up/webauthn/register/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step Up Webauthn Confirm
+         * @description 用登記憑證＋瀏覽器的回應確認；從關閉打開或用恢復碼重新開始時附上新的恢復碼。依 sid 限速。
+         */
+        post: operations["step_up_webauthn_confirm_v1_auth_step_up_webauthn_register_confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/step-up/webauthn/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step Up Webauthn Options
+         * @description 驗證用的選項（列這個帳號能用的每一把）；依 sid 限速。
+         */
+        post: operations["step_up_webauthn_options_v1_auth_step_up_webauthn_options_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/step-up/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step Up Verify
+         * @description 驗證這處（TOTP 碼或通行密鑰）；帶 ``digest``（403 回應給的摘要）時另發一張單次票.
+         *
+         *     依 sid 限速。
+         */
+        post: operations["step_up_verify_v1_auth_step_up_verify_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/step-up/recovery": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step Up Recovery
+         * @description 密碼＋一組恢復碼：重新登記驗證碼 App（不受暫停影響，只受這處的嘗試上限）。
+         */
+        post: operations["step_up_recovery_v1_auth_step_up_recovery_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/step-up/recovery/webauthn": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step Up Recovery Webauthn
+         * @description 密碼＋一組恢復碼：改用通行密鑰重新開始。
+         */
+        post: operations["step_up_recovery_webauthn_v1_auth_step_up_recovery_webauthn_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/step-up/recovery/webauthn/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step Up Recovery Webauthn Retry
+         * @description 通行密鑰的恢復登記失敗後重拿選項，不必再用一組恢復碼。依 sid 限速。
+         */
+        post: operations["step_up_recovery_webauthn_retry_v1_auth_step_up_recovery_webauthn_retry_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/step-up/recovery-codes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step Up Regenerate Codes
+         * @description 重發 10 組恢復碼（舊的作廢）；要當下驗證。
+         */
+        post: operations["step_up_regenerate_codes_v1_auth_step_up_recovery_codes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/step-up/reconfirm/begin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step Up Reconfirm Begin
+         * @description 重新確認還原帶回來的方式，第一步：當下驗證的票＋密碼＋指定哪一個.
+         *
+         *     依 sid 限速，在比對密碼之前。
+         */
+        post: operations["step_up_reconfirm_begin_v1_auth_step_up_reconfirm_begin_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/step-up/reconfirm/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step Up Reconfirm Confirm
+         * @description 第二步：那個方式本身的證明；成功後它就能用了。依 sid 限速。
+         */
+        post: operations["step_up_reconfirm_confirm_v1_auth_step_up_reconfirm_confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/step-up/totp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Step Up Totp Remove
+         * @description 移除驗證碼 App；之後沒有能用的方式就是關閉本人驗證。要當下驗證。
+         */
+        delete: operations["step_up_totp_remove_v1_auth_step_up_totp_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/step-up/webauthn/{credential_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Step Up Webauthn Remove
+         * @description 移除一把通行密鑰；之後沒有能用的方式就是關閉本人驗證。要當下驗證。
+         */
+        delete: operations["step_up_webauthn_remove_v1_auth_step_up_webauthn__credential_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/step-up": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Step Up Turn Off
+         * @description 關閉本人驗證：清掉所有方式與恢復碼、每處的驗證狀態。要當下驗證。
+         */
+        delete: operations["step_up_turn_off_v1_auth_step_up_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/step-up/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Step Up Status
+         * @description 這個帳號有沒有打開本人驗證、有哪些方式、這處多久前驗證過；不含任何秘密。
+         */
+        get: operations["step_up_status_auth_step_up_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/step-up/totp/begin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step Up Totp Begin
+         * @description 開始登記驗證碼 App：關閉時要密碼；已打開（換手機、加一種）要當下驗證的票。
+         */
+        post: operations["step_up_totp_begin_auth_step_up_totp_begin_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/step-up/totp/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step Up Totp Confirm
+         * @description 用登記憑證＋App 上的碼確認；從關閉打開或用恢復碼換掉時附上新的恢復碼。依 sid 限速。
+         */
+        post: operations["step_up_totp_confirm_auth_step_up_totp_confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/step-up/webauthn/register/begin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step Up Webauthn Begin
+         * @description 開始登記通行密鑰：關閉時要密碼；已打開要當下驗證的票，最多 10 把。
+         */
+        post: operations["step_up_webauthn_begin_auth_step_up_webauthn_register_begin_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/step-up/webauthn/register/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step Up Webauthn Confirm
+         * @description 用登記憑證＋瀏覽器的回應確認；從關閉打開或用恢復碼重新開始時附上新的恢復碼。依 sid 限速。
+         */
+        post: operations["step_up_webauthn_confirm_auth_step_up_webauthn_register_confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/step-up/webauthn/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step Up Webauthn Options
+         * @description 驗證用的選項（列這個帳號能用的每一把）；依 sid 限速。
+         */
+        post: operations["step_up_webauthn_options_auth_step_up_webauthn_options_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/step-up/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step Up Verify
+         * @description 驗證這處（TOTP 碼或通行密鑰）；帶 ``digest``（403 回應給的摘要）時另發一張單次票.
+         *
+         *     依 sid 限速。
+         */
+        post: operations["step_up_verify_auth_step_up_verify_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/step-up/recovery": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step Up Recovery
+         * @description 密碼＋一組恢復碼：重新登記驗證碼 App（不受暫停影響，只受這處的嘗試上限）。
+         */
+        post: operations["step_up_recovery_auth_step_up_recovery_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/step-up/recovery/webauthn": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step Up Recovery Webauthn
+         * @description 密碼＋一組恢復碼：改用通行密鑰重新開始。
+         */
+        post: operations["step_up_recovery_webauthn_auth_step_up_recovery_webauthn_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/step-up/recovery/webauthn/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step Up Recovery Webauthn Retry
+         * @description 通行密鑰的恢復登記失敗後重拿選項，不必再用一組恢復碼。依 sid 限速。
+         */
+        post: operations["step_up_recovery_webauthn_retry_auth_step_up_recovery_webauthn_retry_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/step-up/recovery-codes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step Up Regenerate Codes
+         * @description 重發 10 組恢復碼（舊的作廢）；要當下驗證。
+         */
+        post: operations["step_up_regenerate_codes_auth_step_up_recovery_codes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/step-up/reconfirm/begin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step Up Reconfirm Begin
+         * @description 重新確認還原帶回來的方式，第一步：當下驗證的票＋密碼＋指定哪一個.
+         *
+         *     依 sid 限速，在比對密碼之前。
+         */
+        post: operations["step_up_reconfirm_begin_auth_step_up_reconfirm_begin_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/step-up/reconfirm/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step Up Reconfirm Confirm
+         * @description 第二步：那個方式本身的證明；成功後它就能用了。依 sid 限速。
+         */
+        post: operations["step_up_reconfirm_confirm_auth_step_up_reconfirm_confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/step-up/totp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Step Up Totp Remove
+         * @description 移除驗證碼 App；之後沒有能用的方式就是關閉本人驗證。要當下驗證。
+         */
+        delete: operations["step_up_totp_remove_auth_step_up_totp_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/step-up/webauthn/{credential_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Step Up Webauthn Remove
+         * @description 移除一把通行密鑰；之後沒有能用的方式就是關閉本人驗證。要當下驗證。
+         */
+        delete: operations["step_up_webauthn_remove_auth_step_up_webauthn__credential_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/step-up": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Step Up Turn Off
+         * @description 關閉本人驗證：清掉所有方式與恢復碼、每處的驗證狀態。要當下驗證。
+         */
+        delete: operations["step_up_turn_off_auth_step_up_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/editor/files": {
         parameters: {
             query?: never;
@@ -6696,7 +8962,7 @@ export interface paths {
         };
         /**
          * Terminal Stream
-         * @description SSE 串流：推送所有 bash 事件給前端。
+         * @description SSE 串流：推送所有代理人的 bash 事件，只給人類管理員本人（外部審查第 12 項）。
          */
         get: operations["terminal_stream_terminal_stream_get"];
         put?: never;
@@ -6720,8 +8986,8 @@ export interface paths {
          * Approve Command
          * @description 批准審核請求，可附帶 Payload (如環境變數)。
          *
-         *     C8 fix: requires a verified identity with Owner/Debugger/admin role.
-         *     M1 fix: validates Origin header to prevent CSRF from untrusted origins.
+         *     C8 fix（2026-11-24 收緊）: only a human admin, not an impersonated soul or agent token.
+         *     M1 fix（2026-11-24 收緊）: the Origin header is required and must be trusted.
          */
         post: operations["approve_command_terminal_approve__exec_id__post"];
         delete?: never;
@@ -6743,8 +9009,8 @@ export interface paths {
          * Reject Command
          * @description 拒絕危險指令執行。
          *
-         *     C8 fix: requires a verified identity with Owner/Debugger/admin role.
-         *     M1 fix: validates Origin header to prevent CSRF from untrusted origins.
+         *     C8 fix（2026-11-24 收緊）: only a human admin, not an impersonated soul or agent token.
+         *     M1 fix（2026-11-24 收緊）: the Origin header is required and must be trusted.
          *     N5 fix: serialized under _approval_lock.
          */
         post: operations["reject_command_terminal_reject__exec_id__post"];
@@ -6763,7 +9029,7 @@ export interface paths {
         };
         /**
          * Get History
-         * @description 取得最近執行歷史（需認證）.
+         * @description 取得最近執行歷史：所有代理人的指令與輸出，只給人類管理員本人.
          */
         get: operations["get_history_terminal_history_get"];
         put?: never;
@@ -6959,6 +9225,28 @@ export interface components {
             session: null;
         };
         /**
+         * ActiveWork
+         * @description 正在跑的工作，只有數量（第 2 題甲的 Docker 更新看 ``total`` 是不是零）。
+         */
+        ActiveWork: {
+            /** Streams */
+            streams: number;
+            /** Activities */
+            activities: number;
+            /** Sns Replies */
+            sns_replies: number;
+            /** Subagents */
+            subagents: number;
+            /** Processes */
+            processes: number;
+            /** Pending Approvals */
+            pending_approvals: number;
+            /** Maintenance */
+            maintenance: number;
+            /** Total */
+            total: number;
+        };
+        /**
          * AdminUpdateUserRequest
          * @description Request model for admin to update a user.
          *
@@ -7090,6 +9378,20 @@ export interface components {
             scrub?: components["schemas"]["MemoryScrubReport"] | null;
         };
         /**
+         * Announcement
+         * @description 開發者公告；``targets`` 是 None 時給全部靈魂。
+         */
+        Announcement: {
+            /** Id */
+            id: number;
+            /** Created At */
+            created_at: number;
+            /** Text */
+            text: string;
+            /** Targets */
+            targets?: string[] | null;
+        };
+        /**
          * AnthropicMessage
          * @description Anthropic 相容的訊息資料結構。
          */
@@ -7185,6 +9487,8 @@ export interface components {
              * @default false
              */
             mcp_dispatcher: boolean;
+            /** Artifact Checks */
+            artifact_checks?: unknown;
         };
         /**
          * AnthropicThinking
@@ -7201,6 +9505,47 @@ export interface components {
              * @default 4000
              */
             budget_tokens: number;
+        };
+        /**
+         * ApprovalStatsResponse
+         * @description ``GET /stats/approvals``：最近 N 天的核准卡與審查判決統計。
+         */
+        ApprovalStatsResponse: {
+            /** Days */
+            days: number;
+            /**
+             * Oldest Epoch
+             * @description 最舊那個檔第一列有效資料的時間；輪替可能讓 30 天不完整
+             */
+            oldest_epoch: number | null;
+            /** Cards Total */
+            cards_total: number;
+            /** By Outcome */
+            by_outcome: components["schemas"]["CardOutcomeCount"][];
+            /** By Reason */
+            by_reason: components["schemas"]["CardReasonCount"][];
+            /** By Surface */
+            by_surface: components["schemas"]["CardSurfaceCount"][];
+            /** By Review Code */
+            by_review_code: components["schemas"]["ReviewCodeCount"][];
+            /** Top Tools */
+            top_tools: components["schemas"]["ToolCount"][];
+            /** Reviews Total */
+            reviews_total: number;
+            /** Reviews Asked Model */
+            reviews_asked_model: number;
+            /** Reviews By Code */
+            reviews_by_code: components["schemas"]["ReviewCodeCount"][];
+            /** Reviews By Verdict */
+            reviews_by_verdict: components["schemas"]["ReviewVerdictCount"][];
+            /** Grants By Code */
+            grants_by_code: components["schemas"]["GrantCodeCount"][];
+            /** Per Day */
+            per_day: components["schemas"]["DayCount"][];
+            /** Skipped Rows */
+            skipped_rows: number;
+            /** Not Counted */
+            not_counted: ("mcp_forms" | "async_terminal" | "skill_install" | "mcp_creation" | "ide" | "local_helper")[];
         };
         /**
          * AskUserAnswerRequest
@@ -7288,6 +9633,82 @@ export interface components {
             cap?: components["schemas"]["CapConfig"];
             sandbox_limits?: components["schemas"]["SandboxLimits"];
             auto_review?: components["schemas"]["AutoReviewConfig"];
+        };
+        /**
+         * AvatarImageInfo
+         * @description 清單裡的一張圖：檔名（只有一段）、位元組數、內容的 sha256.
+         */
+        AvatarImageInfo: {
+            /** Name */
+            name: string;
+            /** Size */
+            size: number;
+            /** Hash */
+            hash: string;
+        };
+        /**
+         * AvatarManifest
+         * @description 形象清單.
+         *
+         *     ``changed`` 是 False 時（``since`` 和 ``version`` 相同）不給內容與圖片，畫面沿用手上的。
+         */
+        AvatarManifest: {
+            /** Agent Id */
+            agent_id: string;
+            /** Project Id */
+            project_id: string;
+            /** Version */
+            version: string;
+            /** Changed */
+            changed: boolean;
+            /** Content */
+            content?: string | null;
+            /** Images */
+            images?: components["schemas"]["AvatarImageInfo"][];
+            /** Skipped */
+            skipped?: components["schemas"]["AvatarSkipped"][];
+        };
+        /**
+         * AvatarSkipped
+         * @description 略過的一張圖與原因代碼（``too_large``、``too_many``、``total_too_large``、``not_image``…）.
+         */
+        AvatarSkipped: {
+            /** Name */
+            name: string;
+            /** Reason */
+            reason: string;
+        };
+        /**
+         * AvatarSourceCleared
+         * @description 清掉形象來源；``removed`` 是原本有沒有設.
+         */
+        AvatarSourceCleared: {
+            /** Agent Id */
+            agent_id: string;
+            /** Removed */
+            removed: boolean;
+        };
+        /**
+         * AvatarSourceRequest
+         * @description 設定形象來源：哪個靈魂（正式 ID）、哪個專案.
+         */
+        AvatarSourceRequest: {
+            /** Agent Id */
+            agent_id: string;
+            /** Project Id */
+            project_id: string;
+        };
+        /**
+         * AvatarSourceView
+         * @description 設好的形象來源；``updated_at`` 是 epoch 毫秒.
+         */
+        AvatarSourceView: {
+            /** Agent Id */
+            agent_id: string;
+            /** Project Id */
+            project_id: string;
+            /** Updated At */
+            updated_at: number;
         };
         /**
          * BackgroundActivity
@@ -7524,6 +9945,45 @@ export interface components {
             max_total_cost_usd?: number | null;
         };
         /**
+         * CardOutcomeCount
+         * @description 卡的結局次數。
+         */
+        CardOutcomeCount: {
+            /** Count */
+            count: number;
+            /**
+             * Code
+             * @enum {string}
+             */
+            code: "approved" | "rejected" | "stopped" | "closed" | "timeout" | "queue_full" | "card_unshowable" | "isolation_unacknowledged" | "isolation_incomplete" | "abandoned" | "other";
+        };
+        /**
+         * CardReasonCount
+         * @description 為什麼跳卡的次數。
+         */
+        CardReasonCount: {
+            /** Count */
+            count: number;
+            /**
+             * Code
+             * @enum {string}
+             */
+            code: "auto_review" | "policy" | "human_only" | "hook";
+        };
+        /**
+         * CardSurfaceCount
+         * @description 哪一種卡的次數。
+         */
+        CardSurfaceCount: {
+            /** Count */
+            count: number;
+            /**
+             * Code
+             * @enum {string}
+             */
+            code: "tool" | "verification_cmd";
+        };
+        /**
          * ChangePasswordRequest
          * @description Self-service password change payload (DA25).
          */
@@ -7661,6 +10121,16 @@ export interface components {
             };
         };
         /**
+         * DayCount
+         * @description 台北日期（YYYY-MM-DD）的卡數。
+         */
+        DayCount: {
+            /** Count */
+            count: number;
+            /** Date */
+            date: string;
+        };
+        /**
          * DebugResetRequest
          * @description DebugAgent 破壞性重置請求（雙重確認，防誤觸）。
          *
@@ -7678,6 +10148,146 @@ export interface components {
              * @default
              */
             confirm_agent_id: string;
+        };
+        /**
+         * DevAnnouncementCreated
+         * @description 新公告的編號。
+         */
+        DevAnnouncementCreated: {
+            /** Announcement Id */
+            announcement_id: number;
+        };
+        /**
+         * DevAnnouncementIn
+         * @description 發公告；``targets`` 是 None 時給全部靈魂。
+         */
+        DevAnnouncementIn: {
+            /** Text */
+            text: string;
+            /** Targets */
+            targets?: string[] | null;
+        };
+        /**
+         * DevChannelHistory
+         * @description 管理員看的全部回報與公告（舊到新，PR 2）；不含各靈魂的「看過」紀錄。
+         *
+         *     ``unreadable``：``channel.json`` 讀不到或格式不對（清單是空的不代表沒有回報）。
+         *     ``set_aside_files``：先前壞掉、被改名留在旁邊的檔有幾份（裡面的舊回報不在清單裡）。
+         */
+        DevChannelHistory: {
+            /** Reports */
+            reports: components["schemas"]["DevReport"][];
+            /** Announcements */
+            announcements: components["schemas"]["Announcement"][];
+            /** Unreadable */
+            unreadable: boolean;
+            /** Set Aside Files */
+            set_aside_files: number;
+        };
+        /**
+         * DevChannelStatus
+         * @description 管理員看的開關狀態（不含雜湊）。
+         */
+        DevChannelStatus: {
+            /** Enabled */
+            enabled: boolean;
+            /** Enabled By */
+            enabled_by: string | null;
+            /** Enabled At */
+            enabled_at: number | null;
+            /** Has Credential */
+            has_credential: boolean;
+        };
+        /**
+         * DevChannelSwitch
+         * @description 打開或關閉。
+         */
+        DevChannelSwitch: {
+            /** Enabled */
+            enabled: boolean;
+        };
+        /**
+         * DevCredentialCreated
+         * @description 新憑證：明文只在這次回應出現。
+         */
+        DevCredentialCreated: {
+            /** Token */
+            token: string;
+        };
+        /**
+         * DevReport
+         * @description agent 寫的一則回報；靈魂與對話一律是伺服器端的值。
+         */
+        DevReport: {
+            /** Id */
+            id: number;
+            /** Created At */
+            created_at: number;
+            /** Agent Id */
+            agent_id: string;
+            /** Session Id */
+            session_id?: string | null;
+            /**
+             * Via Subagent
+             * @default false
+             */
+            via_subagent: boolean;
+            /**
+             * Category
+             * @enum {string}
+             */
+            category: "awkward_tool" | "bug" | "missing_feature" | "workflow";
+            /**
+             * Doing
+             * @default
+             */
+            doing: string;
+            /**
+             * What Happened
+             * @default
+             */
+            what_happened: string;
+            /**
+             * Tool Name
+             * @default
+             */
+            tool_name: string;
+            /**
+             * Expected
+             * @default
+             */
+            expected: string;
+            /** Recent Failures */
+            recent_failures?: components["schemas"]["FailureNote"][];
+            /**
+             * Status
+             * @default new
+             * @enum {string}
+             */
+            status: "new" | "seen" | "handled";
+            /** Status At */
+            status_at?: number | null;
+        };
+        /**
+         * DevReportPage
+         * @description 一頁回報（舊到新）與目前最新的編號。
+         */
+        DevReportPage: {
+            /** Reports */
+            reports: components["schemas"]["DevReport"][];
+            /** Latest Id */
+            latest_id: number;
+        };
+        /**
+         * DevReportStatusIn
+         * @description 標狀態：只往前（new → seen → handled）。
+         */
+        DevReportStatusIn: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "seen" | "handled";
         };
         /**
          * DispatchCallbackPayload
@@ -7747,6 +10357,28 @@ export interface components {
             status: "failed";
             /** Error Code */
             error_code: number;
+        };
+        /**
+         * FailureNote
+         * @description 這段對話最近一次工具沒成功（內容已遮罩、截短）。
+         */
+        FailureNote: {
+            /** Tool */
+            tool: string;
+            /** Error Class */
+            error_class: string;
+            /**
+             * Args
+             * @default
+             */
+            args: string;
+            /**
+             * Result
+             * @default
+             */
+            result: string;
+            /** At */
+            at: number;
         };
         /**
          * FeedbackItem
@@ -7832,6 +10464,164 @@ export interface components {
             finished_at: number;
         };
         /**
+         * GitCommitView
+         * @description 一個 commit：``time`` 是 committer 的 epoch 秒，``author`` 只有名字.
+         */
+        GitCommitView: {
+            /** Id */
+            id: string;
+            /** Short */
+            short: string;
+            /** Subject */
+            subject: string;
+            /** Time */
+            time: number | null;
+            /** Author */
+            author: string;
+        };
+        /**
+         * GitDiffView
+         * @description 一個檔和上次 commit（或指定的 commit）比；``hash`` 是現在內容的編號.
+         *
+         *     ``changed_since``：和請求帶的 ``expect`` 不同（看過之後又改了）。``hidden`` 時沒有內容。
+         */
+        GitDiffView: {
+            /** Path */
+            path: string;
+            /** Status */
+            status: string;
+            /**
+             * Binary
+             * @default false
+             */
+            binary: boolean;
+            /**
+             * Too Large
+             * @default false
+             */
+            too_large: boolean;
+            /**
+             * Hidden
+             * @default false
+             */
+            hidden: boolean;
+            /** Additions */
+            additions?: number | null;
+            /** Deletions */
+            deletions?: number | null;
+            /** Lines */
+            lines?: string[];
+            /**
+             * Truncated
+             * @default false
+             */
+            truncated: boolean;
+            /**
+             * Changed Since
+             * @default false
+             */
+            changed_since: boolean;
+            /** Hash */
+            hash?: string | null;
+        };
+        /**
+         * GitFileView
+         * @description ``staged``／``worktree`` 照 ``git status --porcelain=v2`` 的 XY；新檔兩個都是 ``?``.
+         */
+        GitFileView: {
+            /** Path */
+            path: string;
+            /** Staged */
+            staged: string;
+            /** Worktree */
+            worktree: string;
+        };
+        /**
+         * GitHeadView
+         * @description 頂列：``state`` 是 ok、no_git、unsupported、outside、too_large 或 timeout.
+         *
+         *     ``state`` 不是 ok 時其他欄位是空的；``reason`` 是更細的原因（例如 ``git_zone``）。
+         *     ``push_to_main``：照 repo 自己的設定，不帶參數的 ``git push`` 會推到 main 或 master。
+         */
+        GitHeadView: {
+            /** State */
+            state: string;
+            /** Reason */
+            reason?: string | null;
+            /** Branch */
+            branch?: string | null;
+            /** Detached */
+            detached?: string | null;
+            head?: components["schemas"]["GitCommitView"] | null;
+            /** Worktrees */
+            worktrees?: components["schemas"]["GitWorktreeView"][];
+            /**
+             * Push To Main
+             * @default false
+             */
+            push_to_main: boolean;
+        };
+        /**
+         * GitStatusView
+         * @description 側欄：``files`` 依路徑排序、最多 500 個（``truncated``），``counts`` 是全部的.
+         *
+         *     ``approximate``：repo 有 Touka 不讀的設定（換行轉換、include 等），可能和 git 算的不同；
+         *     ``untracked_listed`` 是 False 時忽略規則太多，新檔不列。
+         */
+        GitStatusView: {
+            /** State */
+            state: string;
+            /** Reason */
+            reason?: string | null;
+            /** Branch */
+            branch?: string | null;
+            /** Detached */
+            detached?: string | null;
+            head?: components["schemas"]["GitCommitView"] | null;
+            /** Worktrees */
+            worktrees?: components["schemas"]["GitWorktreeView"][];
+            /**
+             * Push To Main
+             * @default false
+             */
+            push_to_main: boolean;
+            /** Recent Commits */
+            recent_commits?: components["schemas"]["GitCommitView"][];
+            /** Counts */
+            counts?: {
+                [key: string]: number;
+            };
+            /** Files */
+            files?: components["schemas"]["GitFileView"][];
+            /**
+             * Truncated
+             * @default false
+             */
+            truncated: boolean;
+            /**
+             * Approximate
+             * @default false
+             */
+            approximate: boolean;
+            /**
+             * Untracked Listed
+             * @default true
+             */
+            untracked_listed: boolean;
+        };
+        /**
+         * GitWorktreeView
+         * @description repo 另外開的 worktree：分支讀不懂或 detached 時是 None；``path`` 只顯示.
+         */
+        GitWorktreeView: {
+            /** Name */
+            name: string;
+            /** Branch */
+            branch: string | null;
+            /** Path */
+            path: string;
+        };
+        /**
          * GlobalConfig
          * @description 全域自主限制配置。
          */
@@ -7841,6 +10631,19 @@ export interface components {
              * @default 5
              */
             max_pulses_per_session: number;
+        };
+        /**
+         * GrantCodeCount
+         * @description 授權清單變動的次數（ADR-0357）。
+         */
+        GrantCodeCount: {
+            /** Count */
+            count: number;
+            /**
+             * Code
+             * @enum {string}
+             */
+            code: "grant_created" | "grant_revoked" | "grant_exists" | "grant_rejected";
         };
         /**
          * GroupWhitelist
@@ -7916,6 +10719,10 @@ export interface components {
             init_prompt: string;
             /** Model Override */
             model_override?: string | null;
+            /** Trigger */
+            trigger?: string | null;
+            /** Schedule Mode */
+            schedule_mode?: string | null;
         };
         /**
          * HeartbeatRetriggerRequest
@@ -8389,6 +11196,18 @@ export interface components {
             interjections: components["schemas"]["Interjection"][];
         };
         /**
+         * InvalidMcpServer
+         * @description 設定頁看不懂的一台；只說位置與錯誤類型，不帶內容（裡面可能有金鑰）。
+         */
+        InvalidMcpServer: {
+            /** Name */
+            name: string;
+            /** Where */
+            where: string;
+            /** Kind */
+            kind: string;
+        };
+        /**
          * IsolationExecutorStatus
          * @description 可用的執行器：只有 ABI 與網路設定問題；roots、state_root、digest、boot_id 一律不帶。
          */
@@ -8546,6 +11365,343 @@ export interface components {
             }[];
         };
         /**
+         * LocalDecision
+         * @description 照模式做的決定和 Touka 蓋的章（ADR-0317），或開放請求的章（ADR-0320）。
+         *
+         *     由通道填，模型的參數碰不到。
+         */
+        LocalDecision: {
+            /** Nonce */
+            nonce: string;
+            /** Digest */
+            digest: string;
+            /** Shown */
+            shown: string;
+            /** Decided By */
+            decided_by: ("user_card" | "auto_review" | "yolo") | "owner_request";
+            /** Signature */
+            signature: string;
+        };
+        /**
+         * LocalEndLease
+         * @description 配對的人在設定頁要小幫手結束這個租約。
+         */
+        LocalEndLease: {
+            /** Lease Id */
+            lease_id: string;
+        };
+        /**
+         * LocalFolderEntry
+         * @description 一個開放的資料夾（ADR-0330）。完整路徑只給配對的人看，不給模型、不寫日誌。
+         */
+        LocalFolderEntry: {
+            /** Name */
+            name: string;
+            /** Path */
+            path: string;
+            /** Writable */
+            writable: boolean;
+            /** Usable */
+            usable: boolean;
+            /**
+             * Executable
+             * @default false
+             */
+            executable: boolean;
+        };
+        /**
+         * LocalFolderList
+         * @description 設定頁看的開放名單。只有 ``ok`` 時才有 ``folders``。
+         */
+        LocalFolderList: {
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "offline" | "waiting" | "stale" | "ok";
+            /**
+             * Exposed
+             * @default false
+             */
+            exposed: boolean;
+            /** Folders */
+            folders?: components["schemas"]["LocalFolderEntry"][] | null;
+            /**
+             * Omitted
+             * @default 0
+             */
+            omitted: number;
+        };
+        /**
+         * LocalFolderReport
+         * @description 小幫手回報的開放名單（ADR-0330）。
+         *
+         *     ``instance`` 每次啟動不同；同一次啟動裡 ``revision`` 越大越新。
+         */
+        LocalFolderReport: {
+            /** Protocol */
+            protocol: number;
+            /** Instance */
+            instance: string;
+            /** Revision */
+            revision: number;
+            /** Exposed */
+            exposed: boolean;
+            /** Folders */
+            folders: components["schemas"]["LocalFolderEntry"][];
+            /** Omitted */
+            omitted: number;
+        };
+        /**
+         * LocalHelloRequest
+         * @description 小幫手送權杖之前先打招呼（協議第 5 版）。格式永久不變，以後的版本也一樣。
+         *
+         *     不帶權杖；Touka 用配對鑰匙推導出的鑰匙蓋章回去，小幫手核對過才送權杖。
+         */
+        LocalHelloRequest: {
+            /** Protocol */
+            protocol: number;
+            /** Helper Nonce */
+            helper_nonce: string;
+            /** Key Id */
+            key_id: string;
+        };
+        /**
+         * LocalHelloResponse
+         * @description Touka 的版號與章。章只證明 Touka 拿著同一把配對鑰匙，不帶任何其他資料。
+         */
+        LocalHelloResponse: {
+            /** Protocol */
+            protocol: number;
+            /** Proof */
+            proof: string;
+        };
+        /**
+         * LocalHelperStatus
+         * @description 設定頁顯示的狀態。
+         *
+         *     ``version_problem``：最近被拒絕的輪詢是哪一邊版本舊（ADR-0330）；連線中一律是 None。
+         */
+        LocalHelperStatus: {
+            /** Paired */
+            paired: boolean;
+            /** Online */
+            online: boolean;
+            /** Helper Version */
+            helper_version?: string | null;
+            /** Version Problem */
+            version_problem?: ("helper_older" | "touka_older") | null;
+        };
+        /**
+         * LocalJob
+         * @description 交給小幫手的一件工作。``decide_within`` 是小幫手自己要在幾秒內決定。
+         */
+        LocalJob: {
+            /** Id */
+            id: string;
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "list" | "read" | "create_folder" | "create_file" | "propose" | "preview" | "request_open" | "revoke";
+            /** Args */
+            args: {
+                [key: string]: unknown;
+            };
+            /** Requester */
+            requester: string;
+            /** Decide Within */
+            decide_within: number;
+            decision?: components["schemas"]["LocalDecision"] | null;
+        };
+        /**
+         * LocalJobAck
+         * @description 確認收到。
+         */
+        LocalJobAck: {
+            /**
+             * Ok
+             * @default true
+             */
+            ok: boolean;
+        };
+        /**
+         * LocalJobResult
+         * @description 小幫手回報的結果。``refused`` 是規則不讓做或人拒絕，``error`` 是做的時候出錯。
+         */
+        LocalJobResult: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "refused" | "error";
+            /** Code */
+            code?: string | null;
+            /** Message */
+            message?: string | null;
+            /** Data */
+            data?: {
+                [key: string]: unknown;
+            } | null;
+        };
+        /**
+         * LocalLeaseEndRequest
+         * @description 配對的人要小幫手結束這個租約。綁編號：舊的要求不會誤殺之後開的新租約。
+         */
+        LocalLeaseEndRequest: {
+            /** Lease Id */
+            lease_id: string;
+        };
+        /**
+         * LocalLeaseEndResult
+         * @description ``ending``：之後每次 poll 都會要小幫手結束；``changed``：租約已經換了或沒了。
+         */
+        LocalLeaseEndResult: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ending" | "changed";
+        };
+        /**
+         * LocalLeaseReport
+         * @description 小幫手回報的租約：編號與剩下秒數。只送秒數，Touka 用自己的時鐘算（ADR-0320）。
+         */
+        LocalLeaseReport: {
+            /** Id */
+            id: string;
+            /** Remaining Seconds */
+            remaining_seconds: number;
+        };
+        /**
+         * LocalLeaseStatus
+         * @description 設定頁看的租約狀態，只給配對的人。只供參考：真正決定能不能跑的是小幫手。
+         */
+        LocalLeaseStatus: {
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "none" | "active";
+            /** Lease Id */
+            lease_id?: string | null;
+            /** Remaining Seconds */
+            remaining_seconds?: number | null;
+        };
+        /**
+         * LocalOpenRequest
+         * @description 設定頁請小幫手開放的資料夾路徑（ADR-0320）。路徑規則都由小幫手判斷，這裡只擋控制字元與長度。
+         */
+        LocalOpenRequest: {
+            /** Path */
+            path: string;
+        };
+        /**
+         * LocalOpenResult
+         * @description 開放請求的結果。``opened`` 才有名稱與權限；其他只有代碼，前端照代碼顯示。
+         *
+         *     ``already_open``：請求的位置已經在開放的資料夾裡（名稱、權限、``usable`` 是不是暫停中）。
+         *     ``contains``：沒有開放、因為這一層包住了已經開放的這幾個（ADR-0330 2b）。
+         */
+        LocalOpenResult: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "opened" | "already_open" | "refused" | "error";
+            /** Code */
+            code?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Writable */
+            writable?: boolean | null;
+            /** Usable */
+            usable?: boolean | null;
+            /** Contains */
+            contains?: string[] | null;
+        };
+        /**
+         * LocalPairingCreated
+         * @description 配對碼，只回這一次，Touka 不留明文。
+         */
+        LocalPairingCreated: {
+            /** Code */
+            code: string;
+        };
+        /**
+         * LocalPollRequest
+         * @description 小幫手來要下一件工作時帶的資料。
+         *
+         *     第 5 版的欄位在模型裡是選填：舊小幫手送舊格式時要拿到 409（記下版本不符），不能是 422
+         *     （ADR-0330）。版號對了之後才在端點裡強制。
+         */
+        LocalPollRequest: {
+            /** Protocol */
+            protocol: number;
+            /** Helper Version */
+            helper_version: string;
+            /** Helper Nonce */
+            helper_nonce?: string | null;
+            lease?: components["schemas"]["LocalLeaseReport"] | null;
+        };
+        /**
+         * LocalPollResponse
+         * @description 下一件工作、已經不用做的工作編號、主機上已經掛進容器的路徑、要不要結束租約。
+         *
+         *     第 5 版起回覆原文由 Touka 蓋章（標頭 ``X-Touka-Local-Signature``），小幫手核對過才照做。
+         *     ``account`` 是配對的帳號現在的標記，小幫手拿來比和開租約時同不同（ADR-0353 PR 3c-2）；
+         *     只送給看得懂的小幫手，送給舊的回覆裡沒有這個欄位。
+         */
+        LocalPollResponse: {
+            job?: components["schemas"]["LocalJob"] | null;
+            /** Cancelled */
+            cancelled?: string[];
+            /** Host Mount Roots */
+            host_mount_roots?: string[];
+            end_lease?: components["schemas"]["LocalEndLease"] | null;
+            /** Account */
+            account?: string | null;
+        };
+        /**
+         * LocalRevokeRequest
+         * @description 設定頁請小幫手把一個開放的資料夾拿掉或改成只能讀（ADR-0330 2b）。
+         *
+         *     名稱與路徑照小幫手回報的那一筆送回去；小幫手兩個都對上同一筆才改。
+         */
+        LocalRevokeRequest: {
+            /** Name */
+            name: string;
+            /** Path */
+            path: string;
+            /**
+             * Change
+             * @enum {string}
+             */
+            change: "remove" | "read_only";
+        };
+        /**
+         * LocalRevokeResult
+         * @description 縮小名單的結果。
+         *
+         *     ``done`` 才有名稱，拿掉的帶 ``removed``、改成只能讀的帶 ``writable``；``error`` 只有代碼，
+         *     前端照代碼說有沒有改。
+         */
+        LocalRevokeResult: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "done" | "error";
+            /** Code */
+            code?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Removed */
+            removed?: boolean | null;
+            /** Writable */
+            writable?: boolean | null;
+        };
+        /**
          * LoginRequest
          * @description 使用者登入請求模型。
          */
@@ -8559,14 +11715,16 @@ export interface components {
             password: string;
         };
         /**
-         * MCPConfigResponse
-         * @description MCP 全域配置回應模型。
+         * LogoutResult
+         * @description 登出的回應：``revoked`` 說這張續期卡有沒有真的撤銷了登入（ADR-0334 修訂）。
+         *
+         *     作廢的舊卡（那一處已重新登入、被擠掉或已登出）照樣清 cookie，但 ``revoked`` 是 false。
          */
-        MCPConfigResponse: {
-            /** Mcpservers */
-            mcpServers: {
-                [key: string]: components["schemas"]["MCPServerItem"];
-            };
+        LogoutResult: {
+            /** Message */
+            message: string;
+            /** Revoked */
+            revoked: boolean;
         };
         /**
          * MCPHubResponse
@@ -8959,6 +12117,21 @@ export interface components {
             message: string;
         };
         /**
+         * McpConfigSaveRequest
+         * @description 設定頁存檔；磁碟上看不懂的條目一律保留，只有在這裡點名的才刪（ADR-0361）。
+         */
+        McpConfigSaveRequest: {
+            /** Mcpservers */
+            mcpServers: {
+                [key: string]: components["schemas"]["MCPServerItem"];
+            };
+            /**
+             * Remove Invalid
+             * @default []
+             */
+            remove_invalid: string[];
+        };
+        /**
          * McpConfigSaveResponse
          * @description ``POST /mcp/ui/config`` 的回應；``isolation_cleared``：程式變了、資料夾被清掉的伺服器。
          */
@@ -8971,6 +12144,21 @@ export interface components {
             status: "success";
             /** Isolation Cleared */
             isolation_cleared?: string[];
+        };
+        /**
+         * McpConfigView
+         * @description 設定頁讀取：看得懂的照常回，看不懂的另外列出來（ADR-0361）。
+         */
+        McpConfigView: {
+            /** Mcpservers */
+            mcpServers: {
+                [key: string]: components["schemas"]["MCPServerItem"];
+            };
+            /**
+             * Invalid Servers
+             * @default []
+             */
+            invalid_servers: components["schemas"]["InvalidMcpServer"][];
         };
         /**
          * McpCreateRequest
@@ -9860,6 +13048,8 @@ export interface components {
              * @default false
              */
             mcp_dispatcher: boolean;
+            /** Artifact Checks */
+            artifact_checks?: unknown;
         };
         /**
          * OpenAIMessage
@@ -9880,6 +13070,14 @@ export interface components {
             }[] | null;
             /** Tool Call Id */
             tool_call_id?: string | null;
+        };
+        /**
+         * PendingTokenRequest
+         * @description 只帶一次性登記憑證（通行密鑰恢復登記失敗後重拿選項）。
+         */
+        PendingTokenRequest: {
+            /** Pending Token */
+            pending_token: string;
         };
         /**
          * PermissionsConfig
@@ -9936,6 +13134,9 @@ export interface components {
         /**
          * PersistedStreamAdmission
          * @description UI 已確認的 user 全樹版本；不是模型供應商參數或授權憑證。
+         *
+         *     ``typed``：這則是剛從輸入框送出的；``edited_from``：這則是編輯哪一則之後重送的。伺服器據此寫
+         *     送出紀錄（``utils/sent_messages_db.py``），兩個都沒帶（預設）就不寫；同時帶也不寫。
          */
         PersistedStreamAdmission: {
             /**
@@ -9949,6 +13150,13 @@ export interface components {
             user_parent_id: string;
             /** Assistant Node Id */
             assistant_node_id: string;
+            /**
+             * Typed
+             * @default false
+             */
+            typed: boolean;
+            /** Edited From */
+            edited_from?: string | null;
         };
         /**
          * PresentSessionSnapshot
@@ -10012,6 +13220,63 @@ export interface components {
             max_tool_rounds: number;
         };
         /**
+         * ReconfirmBeginRequest
+         * @description 重新確認還原帶回來的方式，第一步：密碼＋指定哪一個（另外要當下驗證的票）。
+         */
+        ReconfirmBeginRequest: {
+            /** Current Password */
+            current_password: string;
+            /**
+             * Method
+             * @enum {string}
+             */
+            method: "totp" | "webauthn";
+            /** Credential Id */
+            credential_id?: string | null;
+        };
+        /**
+         * ReconfirmConfirmRequest
+         * @description 重新確認第二步：一次性憑證＋那個方式本身的證明（不再要票）。
+         */
+        ReconfirmConfirmRequest: {
+            /**
+             * Method
+             * @default totp
+             * @enum {string}
+             */
+            method: "totp" | "webauthn";
+            /** Code */
+            code?: string | null;
+            /** Credential */
+            credential?: {
+                [key: string]: unknown;
+            } | null;
+            /** Reconfirm Token */
+            reconfirm_token: string;
+        };
+        /**
+         * ReconfirmStart
+         * @description 第二步要用的一次性憑證；通行密鑰附只列那一把的選項。
+         */
+        ReconfirmStart: {
+            /** Reconfirm Token */
+            reconfirm_token: string;
+            /** Expires In */
+            expires_in: number;
+            /** Options */
+            options?: {
+                [key: string]: unknown;
+            } | null;
+        };
+        /**
+         * RecoveryCodesResult
+         * @description 新的 10 組恢復碼（只給這一次）。
+         */
+        RecoveryCodesResult: {
+            /** Recovery Codes */
+            recovery_codes: string[];
+        };
+        /**
          * ResetRetained
          * @description 刻意保留、不清除的 store.
          */
@@ -10072,6 +13337,61 @@ export interface components {
             error_code?: string | null;
         };
         /**
+         * ReviewCodeCount
+         * @description 審查員分類碼的次數。
+         */
+        ReviewCodeCount: {
+            /** Count */
+            count: number;
+            /**
+             * Code
+             * @enum {string}
+             */
+            code: "model" | "project_rules" | "project_rules_unreadable" | "project_rules_failed" | "headless_terminal" | "headless_tool" | "unconfigured" | "unwired" | "busy" | "stopped" | "action_too_large" | "p7_breaker" | "p7_breaker_total" | "p7_no_parent_turn" | "interjected" | "scope_changed" | "failed_timeout" | "failed_unparseable" | "failed_other" | "failed_not_sent" | "failed_unknown" | "other";
+        };
+        /**
+         * ReviewGrantList
+         * @description 這個專案現在有效的清單，新的在前.
+         */
+        ReviewGrantList: {
+            /** Grants */
+            grants: components["schemas"]["ReviewGrantView"][];
+        };
+        /**
+         * ReviewGrantView
+         * @description 一筆有效的長期授權.
+         *
+         *     ``quote`` 是伺服器存的完整原話；``scope_text`` 是審查員的理解，不是人的話；
+         *     ``session_only``＝只在說這句話的那段對話有效。
+         */
+        ReviewGrantView: {
+            /** Id */
+            id: string;
+            /** Quote */
+            quote: string;
+            /** Scope Text */
+            scope_text: string;
+            /** Session Only */
+            session_only: boolean;
+            /** Source Session Id */
+            source_session_id: string;
+            /** Created At */
+            created_at: number;
+        };
+        /**
+         * ReviewVerdictCount
+         * @description 審查員判決的次數（``stopped`` 不算轉人，不在這裡）。
+         */
+        ReviewVerdictCount: {
+            /** Count */
+            count: number;
+            /**
+             * Code
+             * @enum {string}
+             */
+            code: "allow" | "escalate" | "deny";
+        };
+        /**
          * ReviewerModelOption
          * @description 審查員選單的一個選項（ADR-0246）。
          */
@@ -10090,6 +13410,42 @@ export interface components {
         ReviewerModelsResponse: {
             /** Models */
             models: components["schemas"]["ReviewerModelOption"][];
+        };
+        /**
+         * ReviewerRulesImport
+         * @description ``AGENTS.md`` 的內容（還沒存）.
+         *
+         *     ``too_long``＝超過欄位上限，要先刪短才存得進去；``hidden_removed``＝拿掉了幾個看不見的字元。
+         */
+        ReviewerRulesImport: {
+            /** Text */
+            text: string;
+            /** Chars */
+            chars: number;
+            /** Too Long */
+            too_long: boolean;
+            /** Hidden Removed */
+            hidden_removed: number;
+        };
+        /**
+         * ReviewerRulesUpdate
+         * @description 要存的規則；只有空白＝清掉.
+         */
+        ReviewerRulesUpdate: {
+            /** Rules */
+            rules: string;
+        };
+        /**
+         * ReviewerRulesView
+         * @description 專案目前的規則；``can_edit``＝這個人能不能存與匯入.
+         */
+        ReviewerRulesView: {
+            /** Rules */
+            rules: string;
+            /** Can Edit */
+            can_edit: boolean;
+            /** Max Chars */
+            max_chars: number;
         };
         /**
          * RoleConfig
@@ -10116,6 +13472,22 @@ export interface components {
              * @description MCP 工具面拒絕清單（ADR-0195 軸 B），形如 `server/tool`、`server/*` 或 `*`。P2 起只對該角色自身生效；跨角色禁令請使用 global_denied_mcp_tools。
              */
             denied_mcp_tools?: string[];
+        };
+        /**
+         * RunningSubagentActivity
+         * @description 這段對話還在跑的子代理；``call_id`` 是派它的那一步（群組是 ``<編號>#<序號>``）。
+         */
+        RunningSubagentActivity: {
+            /** Call Id */
+            call_id: string | null;
+            /** Session Id */
+            session_id: string;
+            /** Label */
+            label: string;
+            /** Goal Preview */
+            goal_preview: string | null;
+            /** Started At */
+            started_at: number;
         };
         /**
          * SandboxLimits
@@ -10313,6 +13685,8 @@ export interface components {
             background: components["schemas"]["BackgroundActivity"][];
             /** Finished */
             finished: components["schemas"]["FinishedActivity"][];
+            /** Subagents */
+            subagents: components["schemas"]["RunningSubagentActivity"][];
             /** Cursor */
             cursor: number;
         };
@@ -10352,6 +13726,8 @@ export interface components {
             last_activity_at: number;
             /** Context Summary */
             context_summary: string | null;
+            /** Former Agent Id */
+            former_agent_id?: string | null;
         };
         /**
          * SessionFeedbackResponse
@@ -10805,6 +14181,109 @@ export interface components {
             admin_password?: string | null;
         };
         /**
+         * StepUpMethod
+         * @description 登記的一個方式（給設定頁）；不含公鑰、challenge 與計數。
+         */
+        StepUpMethod: {
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "totp" | "webauthn";
+            /** Id */
+            id?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Created At */
+            created_at: number;
+            /** Last Used At */
+            last_used_at?: number | null;
+            /** Backed Up */
+            backed_up?: boolean | null;
+            /** Needs Reconfirm */
+            needs_reconfirm: boolean;
+        };
+        /**
+         * StepUpRecoveryRequest
+         * @description 用恢復碼重新登記：密碼＋一組恢復碼。
+         */
+        StepUpRecoveryRequest: {
+            /** Current Password */
+            current_password: string;
+            /** Code */
+            code: string;
+        };
+        /**
+         * StepUpStatus
+         * @description 這個帳號與這處的本人驗證狀態；不含任何秘密。
+         *
+         *     ``usable``：有沒有能用的方式（待確認的、恢復進行中都不算）。``webauthn_origins``：通行密鑰
+         *     接受的網頁來源，前端用自己的 ``location.origin`` 比對，不在裡面就提示改用 localhost 開。
+         */
+        StepUpStatus: {
+            /** Enrolled */
+            enrolled: boolean;
+            /** Totp */
+            totp: boolean;
+            /** Recovery Codes Left */
+            recovery_codes_left: number;
+            /** Verified At Age Sec */
+            verified_at_age_sec?: number | null;
+            /**
+             * Retry After Sec
+             * @default 0
+             */
+            retry_after_sec: number;
+            /** Methods */
+            methods?: components["schemas"]["StepUpMethod"][];
+            /**
+             * Usable
+             * @default false
+             */
+            usable: boolean;
+            /** Recovery In Progress Until */
+            recovery_in_progress_until?: number | null;
+            /** Recovery Codes Issued At */
+            recovery_codes_issued_at?: number | null;
+            /** Webauthn Origins */
+            webauthn_origins?: string[];
+            /**
+             * Temp Password Pending
+             * @default false
+             */
+            temp_password_pending: boolean;
+        };
+        /**
+         * StepUpVerifyRequest
+         * @description 驗證這處；帶 ``digest``（403 回應給的摘要）時另發一張單次票。
+         */
+        StepUpVerifyRequest: {
+            /**
+             * Method
+             * @default totp
+             * @enum {string}
+             */
+            method: "totp" | "webauthn";
+            /** Code */
+            code?: string | null;
+            /** Credential */
+            credential?: {
+                [key: string]: unknown;
+            } | null;
+            /** Digest */
+            digest?: string | null;
+        };
+        /**
+         * StepUpVerifyResult
+         * @description 驗證成功的時間；有帶摘要時附上單次票（只給這一次）。
+         */
+        StepUpVerifyResult: {
+            /** Verified At */
+            verified_at: number;
+            /** Ticket */
+            ticket?: string | null;
+        };
+        /**
          * StreamStartedEvent
          * @description 附於原內容 frame 前的回合對齊 metadata。
          */
@@ -10849,6 +14328,82 @@ export interface components {
              */
             generation: "completed" | "error" | "cancelled";
             persistence: components["schemas"]["SaveResult"];
+        };
+        /**
+         * SubagentOutputResponse
+         * @description 子代理的完整輸出（遮過金鑰）；``cut``：太長，中間沒有保存。
+         */
+        SubagentOutputResponse: {
+            /**
+             * State
+             * @default none
+             * @enum {string}
+             */
+            state: "running" | "finished" | "none";
+            /**
+             * Text
+             * @default
+             */
+            text: string;
+            /**
+             * Total Chars
+             * @default 0
+             */
+            total_chars: number;
+            /**
+             * Cut
+             * @default false
+             */
+            cut: boolean;
+        };
+        /**
+         * SubagentRunResponse
+         * @description 子代理的步驟；沒有紀錄、過期與看不到，都是 ``state="none"``、其他欄位空著.
+         *
+         *     ``output_chars`` 是完整輸出的字數，全文另外讀：這個入口在跑的時候每幾秒查一次。
+         */
+        SubagentRunResponse: {
+            /**
+             * Steps
+             * @default []
+             */
+            steps: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Steps Dropped
+             * @default 0
+             */
+            steps_dropped: number;
+            /**
+             * Notices
+             * @default []
+             */
+            notices: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * State
+             * @default none
+             * @enum {string}
+             */
+            state: "running" | "finished" | "none";
+            /**
+             * Label
+             * @default
+             */
+            label: string;
+            /** Outcome */
+            outcome?: ("done" | "partial" | "failed" | "cancelled") | null;
+            /** Started At */
+            started_at?: number | null;
+            /** Finished At */
+            finished_at?: number | null;
+            /**
+             * Output Chars
+             * @default 0
+             */
+            output_chars: number;
         };
         /**
          * SystemConfig
@@ -10905,6 +14460,84 @@ export interface components {
             level: "info" | "warning";
         };
         /**
+         * TaskListRemovedStep
+         * @description 拿掉的步驟（只有還沒開始的才能拿掉；它的編號不能再給新步驟用）.
+         */
+        TaskListRemovedStep: {
+            /** Id */
+            id: string;
+            /** Description */
+            description: string;
+            /** Removed At */
+            removed_at?: number | null;
+        };
+        /**
+         * TaskListResponse
+         * @description ``GET /v1/ui/sessions/{session_id}/task-list``；沒有清單或讀不到是 ``null``.
+         */
+        TaskListResponse: {
+            board: components["schemas"]["TaskListView"] | null;
+        };
+        /**
+         * TaskListView
+         * @description 讀取入口用的完整版.
+         */
+        TaskListView: {
+            /** Goal */
+            goal: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "TODO" | "DOING" | "DONE" | "BLOCKED" | "FAILED";
+            /** Updated At */
+            updated_at: number;
+            /** Tasks */
+            tasks: components["schemas"]["TaskListViewStep"][];
+            /** Removed Count */
+            removed_count: number;
+            /** Final Verdict */
+            final_verdict?: string | null;
+            /** Removed Tasks */
+            removed_tasks?: components["schemas"]["TaskListRemovedStep"][];
+        };
+        /**
+         * TaskListViewStep
+         * @description 完整版的一步；``artifact_ref`` 與 ``artifact_refs`` 分開（禁令 32）.
+         */
+        TaskListViewStep: {
+            /** Id */
+            id: string;
+            /** Description */
+            description: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "TODO" | "DOING" | "DONE" | "BLOCKED" | "FAILED";
+            /** Reason */
+            reason?: string | null;
+            /** Dependencies */
+            dependencies?: string[];
+            /**
+             * Review Required
+             * @default false
+             */
+            review_required: boolean;
+            /** Review Status */
+            review_status?: string | null;
+            /** Verification Cmd */
+            verification_cmd?: string | null;
+            /** Test Log */
+            test_log?: string | null;
+            /** Blocker Detail */
+            blocker_detail?: string | null;
+            /** Artifact Ref */
+            artifact_ref?: string | null;
+            /** Artifact Refs */
+            artifact_refs?: string[];
+        };
+        /**
          * TerminalApprovalRequest
          * @description 終端危險指令審核的請求模型
          */
@@ -10916,6 +14549,16 @@ export interface components {
             payload?: {
                 [key: string]: unknown;
             } | null;
+        };
+        /**
+         * ToolCount
+         * @description 某個工具跳卡的次數（工具名已過固定樣式）。
+         */
+        ToolCount: {
+            /** Count */
+            count: number;
+            /** Tool */
+            tool: string;
         };
         /**
          * ToolExecuteRequest
@@ -10962,6 +14605,50 @@ export interface components {
             description: string;
             /** Params */
             params?: components["schemas"]["ToolParamReq"][];
+        };
+        /**
+         * TotpBeginRequest
+         * @description 開始登記：帳號是關閉的才要密碼；換手機（已登記）要當下驗證的票。
+         */
+        TotpBeginRequest: {
+            /** Current Password */
+            current_password?: string | null;
+        };
+        /**
+         * TotpConfirmRequest
+         * @description 確認登記：開始登記時拿到的一次性憑證＋驗證碼 App 上的碼。
+         */
+        TotpConfirmRequest: {
+            /** Pending Token */
+            pending_token: string;
+            /** Code */
+            code: string;
+        };
+        /**
+         * TotpConfirmResult
+         * @description 確認成功；從關閉打開或用恢復碼換掉時，附上新的恢復碼（只給這一次）。
+         */
+        TotpConfirmResult: {
+            /** Enrolled */
+            enrolled: boolean;
+            /** Verified At */
+            verified_at: number;
+            /** Recovery Codes */
+            recovery_codes?: string[] | null;
+        };
+        /**
+         * TotpEnrollmentStart
+         * @description 登記用的秘密與一次性登記憑證，只在這個回應裡出現一次。
+         */
+        TotpEnrollmentStart: {
+            /** Secret Base32 */
+            secret_base32: string;
+            /** Otpauth Uri */
+            otpauth_uri: string;
+            /** Pending Token */
+            pending_token: string;
+            /** Expires In */
+            expires_in: number;
         };
         UiPersistence: components["schemas"]["PersistedStreamAdmission"] | components["schemas"]["IncognitoStreamAdmission"];
         /**
@@ -11071,6 +14758,54 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /**
+         * WebAuthnAssertionOptions
+         * @description 給 ``navigator.credentials.get()`` 的選項。
+         */
+        WebAuthnAssertionOptions: {
+            /** Options */
+            options: {
+                [key: string]: unknown;
+            };
+            /** Expires In */
+            expires_in: number;
+        };
+        /**
+         * WebAuthnBeginRequest
+         * @description 開始登記通行密鑰：帳號是關閉的才要密碼；已登記的要當下驗證的票。
+         */
+        WebAuthnBeginRequest: {
+            /** Current Password */
+            current_password?: string | null;
+        };
+        /**
+         * WebAuthnConfirmRequest
+         * @description 確認登記：一次性憑證、瀏覽器的回應、這把的名字。
+         */
+        WebAuthnConfirmRequest: {
+            /** Pending Token */
+            pending_token: string;
+            /** Credential */
+            credential: {
+                [key: string]: unknown;
+            };
+            /** Name */
+            name: string;
+        };
+        /**
+         * WebAuthnRegistrationStart
+         * @description 給 ``navigator.credentials.create()`` 的選項與一次性登記憑證（只出現一次）。
+         */
+        WebAuthnRegistrationStart: {
+            /** Options */
+            options: {
+                [key: string]: unknown;
+            };
+            /** Pending Token */
+            pending_token: string;
+            /** Expires In */
+            expires_in: number;
         };
         /**
          * WorkloadCredentialSetRequest
@@ -11312,6 +15047,57 @@ export interface components {
             security_level: string | null;
             /** Model Override */
             model_override?: string | null;
+        };
+        /**
+         * TaskListSummary
+         * @description 串流事件用的精簡版：沒有審查狀態、測試紀錄與產出（完整版要從讀取入口重讀）.
+         */
+        TaskListSummary: {
+            /** Goal */
+            goal: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "TODO" | "DOING" | "DONE" | "BLOCKED" | "FAILED";
+            /** Updated At */
+            updated_at: number;
+            /** Tasks */
+            tasks: components["schemas"]["TaskListSummaryStep"][];
+            /** Removed Count */
+            removed_count: number;
+        };
+        /**
+         * TaskListSummaryStep
+         * @description 精簡版的一步：狀態，卡住或失敗時的原因（壓成一行、最多約 120 字）.
+         */
+        TaskListSummaryStep: {
+            /** Id */
+            id: string;
+            /** Description */
+            description: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "TODO" | "DOING" | "DONE" | "BLOCKED" | "FAILED";
+            /** Reason */
+            reason?: string | null;
+        };
+        /**
+         * TaskListEvent
+         * @description 串流事件 ``task_list``：這段對話的清單現在長這樣；畫面以最後一則為準，不存進回覆.
+         */
+        TaskListEvent: {
+            /**
+             * Type
+             * @default task_list
+             * @constant
+             */
+            type: "task_list";
+            /** Session Id */
+            session_id: string;
+            board: components["schemas"]["TaskListSummary"] | null;
         };
     };
     responses: never;
@@ -11913,6 +15699,37 @@ export interface operations {
             };
         };
     };
+    get_approval_stats_v1_stats_approvals_get: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalStatsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_touka_stats_v1_stats_get: {
         parameters: {
             query?: never;
@@ -11988,6 +15805,37 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_approval_stats_stats_approvals_get: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalStatsResponse"];
                 };
             };
             /** @description Validation Error */
@@ -12933,7 +16781,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["MCPConfigResponse"];
+                    "application/json": components["schemas"]["McpConfigView"];
                 };
             };
         };
@@ -12947,7 +16795,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["MCPConfigResponse"];
+                "application/json": components["schemas"]["McpConfigSaveRequest"];
             };
         };
         responses: {
@@ -13378,7 +17226,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["MCPConfigResponse"];
+                    "application/json": components["schemas"]["McpConfigView"];
                 };
             };
         };
@@ -13392,7 +17240,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["MCPConfigResponse"];
+                "application/json": components["schemas"]["McpConfigSaveRequest"];
             };
         };
         responses: {
@@ -17921,9 +21769,27 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["LogoutResult"];
+                };
+            };
+        };
+    };
+    logout_all_v1_auth_logout_all_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogoutResult"];
                 };
             };
         };
@@ -18253,9 +22119,27 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["LogoutResult"];
+                };
+            };
+        };
+    };
+    logout_all_auth_logout_all_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogoutResult"];
                 };
             };
         };
@@ -20272,6 +24156,37 @@ export interface operations {
             };
         };
     };
+    downgrade_session_to_manual_v1_ui_sessions__session_id__manual_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionSaveResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     stop_session_tasks_v1_ui_sessions__session_id__stop_post: {
         parameters: {
             query?: {
@@ -20642,11 +24557,13 @@ export interface operations {
             };
         };
     };
-    get_current_mission_v1_ui_mission_get: {
+    download_project_v1_ui_projects__project_id__download_get: {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                project_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -20657,9 +24574,47 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_session_task_list_v1_ui_sessions__session_id__task_list_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -20844,6 +24799,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionStreamStateResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    downgrade_session_to_manual_ui_sessions__session_id__manual_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionSaveResponse"];
                 };
             };
             /** @description Validation Error */
@@ -21227,9 +25213,628 @@ export interface operations {
             };
         };
     };
-    get_current_mission_ui_mission_get: {
+    download_project_ui_projects__project_id__download_get: {
         parameters: {
             query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_session_task_list_ui_sessions__session_id__task_list_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_reviewer_rules_v1_ui_projects__project_id__reviewer_rules_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewerRulesView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_reviewer_rules_v1_ui_projects__project_id__reviewer_rules_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewerRulesUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    import_reviewer_rules_v1_ui_projects__project_id__reviewer_rules_import_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewerRulesImport"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_reviewer_rules_ui_projects__project_id__reviewer_rules_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewerRulesView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_reviewer_rules_ui_projects__project_id__reviewer_rules_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewerRulesUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    import_reviewer_rules_ui_projects__project_id__reviewer_rules_import_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewerRulesImport"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_review_grants_v1_ui_projects__project_id__review_grants_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewGrantList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_review_grant_v1_ui_projects__project_id__review_grants__grant_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                grant_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_review_grants_ui_projects__project_id__review_grants_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewGrantList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_review_grant_ui_projects__project_id__review_grants__grant_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                grant_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_git_head_v1_ui_projects__project_id__git_head_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitHeadView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_git_status_v1_ui_projects__project_id__git_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitStatusView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_git_diff_v1_ui_projects__project_id__git_diff_get: {
+        parameters: {
+            query: {
+                path: string;
+                base?: string;
+                expect?: string | null;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitDiffView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_git_head_ui_projects__project_id__git_head_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitHeadView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_git_status_ui_projects__project_id__git_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitStatusView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_git_diff_ui_projects__project_id__git_diff_get: {
+        parameters: {
+            query: {
+                path: string;
+                base?: string;
+                expect?: string | null;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitDiffView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_avatar_source_v1_ui_avatar_source_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AvatarSourceRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AvatarSourceView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_avatar_source_v1_ui_avatar_source_delete: {
+        parameters: {
+            query: {
+                agent: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -21242,9 +25847,346 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["AvatarSourceCleared"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_avatar_v1_ui_avatar_get: {
+        parameters: {
+            query: {
+                agent: string;
+                since?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AvatarManifest"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_avatar_image_v1_ui_avatar_image_get: {
+        parameters: {
+            query: {
+                agent: string;
+                name: string;
+                hash: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 圖片本身（不快取、不讓瀏覽器猜類型） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": unknown;
+                    "image/jpeg": unknown;
+                    "image/webp": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_avatar_source_ui_avatar_source_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AvatarSourceRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AvatarSourceView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_avatar_source_ui_avatar_source_delete: {
+        parameters: {
+            query: {
+                agent: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AvatarSourceCleared"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_avatar_ui_avatar_get: {
+        parameters: {
+            query: {
+                agent: string;
+                since?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AvatarManifest"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_avatar_image_ui_avatar_image_get: {
+        parameters: {
+            query: {
+                agent: string;
+                name: string;
+                hash: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 圖片本身（不快取、不讓瀏覽器猜類型） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": unknown;
+                    "image/jpeg": unknown;
+                    "image/webp": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_subagent_run_v1_ui_sessions__session_id__subagent_run_get: {
+        parameters: {
+            query: {
+                call_id: string;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubagentRunResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_subagent_output_v1_ui_sessions__session_id__subagent_run_output_get: {
+        parameters: {
+            query: {
+                call_id: string;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubagentOutputResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_subagent_run_ui_sessions__session_id__subagent_run_get: {
+        parameters: {
+            query: {
+                call_id: string;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubagentRunResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_subagent_output_ui_sessions__session_id__subagent_run_output_get: {
+        parameters: {
+            query: {
+                call_id: string;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubagentOutputResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -22033,6 +26975,1318 @@ export interface operations {
             };
         };
     };
+    create_pairing_v1_local_bridge_pairing_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalPairingCreated"];
+                };
+            };
+        };
+    };
+    delete_pairing_v1_local_bridge_pairing_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalJobAck"];
+                };
+            };
+        };
+    };
+    helper_status_v1_local_bridge_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalHelperStatus"];
+                };
+            };
+        };
+    };
+    list_folders_v1_local_bridge_folders_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalFolderList"];
+                };
+            };
+        };
+    };
+    revoke_folder_v1_local_bridge_folders_revoke_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalRevokeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalRevokeResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    request_open_v1_local_bridge_open_requests_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalOpenRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalOpenResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    hello_v1_local_bridge_hello_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalHelloRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalHelloResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    poll_v1_local_bridge_poll_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-touka-local-token"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalPollRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalPollResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    lease_status_v1_local_bridge_lease_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalLeaseStatus"];
+                };
+            };
+        };
+    };
+    end_lease_v1_local_bridge_lease_end_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalLeaseEndRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalLeaseEndResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    report_folders_v1_local_bridge_folder_report_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-touka-local-token"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalFolderReport"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalJobAck"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_job_v1_local_bridge_jobs__job_id__confirm_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-touka-local-token"?: string;
+            };
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalJobAck"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submit_result_v1_local_bridge_jobs__job_id__result_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-touka-local-token"?: string;
+            };
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalJobResult"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalJobAck"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_pairing_local_bridge_pairing_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalPairingCreated"];
+                };
+            };
+        };
+    };
+    delete_pairing_local_bridge_pairing_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalJobAck"];
+                };
+            };
+        };
+    };
+    helper_status_local_bridge_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalHelperStatus"];
+                };
+            };
+        };
+    };
+    list_folders_local_bridge_folders_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalFolderList"];
+                };
+            };
+        };
+    };
+    revoke_folder_local_bridge_folders_revoke_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalRevokeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalRevokeResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    request_open_local_bridge_open_requests_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalOpenRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalOpenResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    hello_local_bridge_hello_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalHelloRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalHelloResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    poll_local_bridge_poll_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-touka-local-token"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalPollRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalPollResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    lease_status_local_bridge_lease_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalLeaseStatus"];
+                };
+            };
+        };
+    };
+    end_lease_local_bridge_lease_end_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalLeaseEndRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalLeaseEndResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    report_folders_local_bridge_folder_report_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-touka-local-token"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalFolderReport"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalJobAck"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_job_local_bridge_jobs__job_id__confirm_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-touka-local-token"?: string;
+            };
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalJobAck"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submit_result_local_bridge_jobs__job_id__result_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-touka-local-token"?: string;
+            };
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalJobResult"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalJobAck"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    channel_status_v1_dev_channel_admin_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DevChannelStatus"];
+                };
+            };
+        };
+    };
+    set_switch_v1_dev_channel_admin_switch_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DevChannelSwitch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DevChannelStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_credential_v1_dev_channel_admin_credential_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DevCredentialCreated"];
+                };
+            };
+        };
+    };
+    revoke_credential_v1_dev_channel_admin_credential_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DevChannelStatus"];
+                };
+            };
+        };
+    };
+    channel_history_v1_dev_channel_admin_history_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DevChannelHistory"];
+                };
+            };
+        };
+    };
+    list_reports_v1_dev_channel_dev_reports_get: {
+        parameters: {
+            query?: {
+                after?: number;
+                limit?: number;
+                status?: ("new" | "seen" | "handled") | null;
+            };
+            header?: {
+                "x-touka-dev-token"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DevReportPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_report_v1_dev_channel_dev_reports__report_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-touka-dev-token"?: string;
+            };
+            path: {
+                report_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DevReport"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_report_status_v1_dev_channel_dev_reports__report_id__status_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-touka-dev-token"?: string;
+            };
+            path: {
+                report_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DevReportStatusIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DevReport"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_announcement_v1_dev_channel_dev_announcements_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-touka-dev-token"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DevAnnouncementIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DevAnnouncementCreated"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    activity_v1_dev_channel_dev_activity_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-touka-dev-token"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActiveWork"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    channel_status_dev_channel_admin_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DevChannelStatus"];
+                };
+            };
+        };
+    };
+    set_switch_dev_channel_admin_switch_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DevChannelSwitch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DevChannelStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_credential_dev_channel_admin_credential_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DevCredentialCreated"];
+                };
+            };
+        };
+    };
+    revoke_credential_dev_channel_admin_credential_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DevChannelStatus"];
+                };
+            };
+        };
+    };
+    channel_history_dev_channel_admin_history_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DevChannelHistory"];
+                };
+            };
+        };
+    };
+    list_reports_dev_channel_dev_reports_get: {
+        parameters: {
+            query?: {
+                after?: number;
+                limit?: number;
+                status?: ("new" | "seen" | "handled") | null;
+            };
+            header?: {
+                "x-touka-dev-token"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DevReportPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_report_dev_channel_dev_reports__report_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-touka-dev-token"?: string;
+            };
+            path: {
+                report_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DevReport"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_report_status_dev_channel_dev_reports__report_id__status_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-touka-dev-token"?: string;
+            };
+            path: {
+                report_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DevReportStatusIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DevReport"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_announcement_dev_channel_dev_announcements_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-touka-dev-token"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DevAnnouncementIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DevAnnouncementCreated"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    activity_dev_channel_dev_activity_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-touka-dev-token"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActiveWork"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     approve_tool_call_v1_tools_approve__exec_id__post: {
         parameters: {
             query?: never;
@@ -22235,6 +28489,928 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_up_status_v1_auth_step_up_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepUpStatus"];
+                };
+            };
+        };
+    };
+    step_up_totp_begin_v1_auth_step_up_totp_begin_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TotpBeginRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TotpEnrollmentStart"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_up_totp_confirm_v1_auth_step_up_totp_confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TotpConfirmRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TotpConfirmResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_up_webauthn_begin_v1_auth_step_up_webauthn_register_begin_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebAuthnBeginRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebAuthnRegistrationStart"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_up_webauthn_confirm_v1_auth_step_up_webauthn_register_confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebAuthnConfirmRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TotpConfirmResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_up_webauthn_options_v1_auth_step_up_webauthn_options_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebAuthnAssertionOptions"];
+                };
+            };
+        };
+    };
+    step_up_verify_v1_auth_step_up_verify_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StepUpVerifyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepUpVerifyResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_up_recovery_v1_auth_step_up_recovery_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StepUpRecoveryRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TotpEnrollmentStart"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_up_recovery_webauthn_v1_auth_step_up_recovery_webauthn_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StepUpRecoveryRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebAuthnRegistrationStart"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_up_recovery_webauthn_retry_v1_auth_step_up_recovery_webauthn_retry_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PendingTokenRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebAuthnRegistrationStart"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_up_regenerate_codes_v1_auth_step_up_recovery_codes_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecoveryCodesResult"];
+                };
+            };
+        };
+    };
+    step_up_reconfirm_begin_v1_auth_step_up_reconfirm_begin_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReconfirmBeginRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReconfirmStart"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_up_reconfirm_confirm_v1_auth_step_up_reconfirm_confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReconfirmConfirmRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepUpStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_up_totp_remove_v1_auth_step_up_totp_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepUpStatus"];
+                };
+            };
+        };
+    };
+    step_up_webauthn_remove_v1_auth_step_up_webauthn__credential_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                credential_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepUpStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_up_turn_off_v1_auth_step_up_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepUpStatus"];
+                };
+            };
+        };
+    };
+    step_up_status_auth_step_up_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepUpStatus"];
+                };
+            };
+        };
+    };
+    step_up_totp_begin_auth_step_up_totp_begin_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TotpBeginRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TotpEnrollmentStart"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_up_totp_confirm_auth_step_up_totp_confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TotpConfirmRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TotpConfirmResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_up_webauthn_begin_auth_step_up_webauthn_register_begin_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebAuthnBeginRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebAuthnRegistrationStart"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_up_webauthn_confirm_auth_step_up_webauthn_register_confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebAuthnConfirmRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TotpConfirmResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_up_webauthn_options_auth_step_up_webauthn_options_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebAuthnAssertionOptions"];
+                };
+            };
+        };
+    };
+    step_up_verify_auth_step_up_verify_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StepUpVerifyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepUpVerifyResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_up_recovery_auth_step_up_recovery_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StepUpRecoveryRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TotpEnrollmentStart"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_up_recovery_webauthn_auth_step_up_recovery_webauthn_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StepUpRecoveryRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebAuthnRegistrationStart"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_up_recovery_webauthn_retry_auth_step_up_recovery_webauthn_retry_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PendingTokenRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebAuthnRegistrationStart"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_up_regenerate_codes_auth_step_up_recovery_codes_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecoveryCodesResult"];
+                };
+            };
+        };
+    };
+    step_up_reconfirm_begin_auth_step_up_reconfirm_begin_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReconfirmBeginRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReconfirmStart"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_up_reconfirm_confirm_auth_step_up_reconfirm_confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReconfirmConfirmRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepUpStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_up_totp_remove_auth_step_up_totp_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepUpStatus"];
+                };
+            };
+        };
+    };
+    step_up_webauthn_remove_auth_step_up_webauthn__credential_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                credential_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepUpStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_up_turn_off_auth_step_up_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepUpStatus"];
                 };
             };
         };

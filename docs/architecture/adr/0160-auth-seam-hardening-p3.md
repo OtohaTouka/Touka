@@ -22,6 +22,8 @@
 
 ### §2 登出撤銷完整（high #2，維護者選完整方案）
 
+> 後續（2026-11-30）：`revoke_user_tokens` 已刪，撤銷全部改走 `auth_service.revoke_all_sessions`，登出只認帳號裡現存那一處的卡（ADR-0334 修訂）；[ADR-0336](0336-logout-here-or-everywhere.md) 起「登出」只登出這一處（那一處的 access token 帶 sid、立刻失效），撤銷全部並設水位的是「登出所有地方」。
+
 - **`tokens_revoked_at` 水位**：`User` 加欄位；`revoke_user_tokens` 設戳；`access_token_is_stale` 判準改 `iat < max(password_changed_at, tokens_revoked_at)`（與 ADR-0144 改密碼即撤共用 SSOT）——登出即撤既有 access token，不再殘活至 1h 自然過期。
 - **logout 憑 refresh cookie 撤銷**：logout 端點改為從 HttpOnly refresh cookie 解出 user_id 撤銷（不再依賴 `get_current_user` 需有效 Bearer）——使用者閒置逾 1h（access 過期）點登出即得 401、後端撤銷從未執行、30 天 refresh cookie 完好、下次開頁 session 復活（「登出了其實沒登出」）。端點入 auth allowlist（憑自己的 HttpOnly cookie 撤銷自己、非破壞性）。
 

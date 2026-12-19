@@ -1,0 +1,185 @@
+{
+  "_comment": "前後端共用：同一串 SSE 資料算出的工具步驟。vitest 用 sseTextDelta＋applyEventToTree 算，pytest 用 ToolStepCollector.feed_sse 算；只比 projection 列的欄位，沒寫的欄位兩邊都不該有。only=frontend 的步驟只有網頁有（MCP 表單互動不是工具呼叫，後端不存）。",
+  "projection": ["id", "tool", "status", "textAt", "finishedAt", "durationMs", "blocked", "errorClass"],
+  "cases": [
+    {
+      "name": "text_tools_text",
+      "payloads": [
+        {"choices": [{"delta": {"content": "先看一下。"}}]},
+        {"type": "tool_start", "id": "c1", "tool": "read", "args": {"path": "a.txt"}},
+        {"type": "tool_start", "id": "c2", "tool": "list_dir", "args": {}},
+        {"type": "turn_notice", "kind": "tool_finished", "params": {"tool": "read", "time": "10:00:01", "call_id": "c1"}, "text": "x"},
+        {"type": "tool_result", "id": "c1", "tool": "read", "result": "ok", "status": "success", "duration_ms": 12, "finished_at": 1700000001000},
+        {"type": "tool_result", "id": "c2", "tool": "list_dir", "result": "a.txt", "status": "success", "finished_at": 1700000002000},
+        {"type": "touka_progress", "kind": "token_usage", "total": 3, "cost": 0.0},
+        {"choices": [{"delta": {"content": "好了。"}}]}
+      ],
+      "steps": [
+        {"id": "c1", "tool": "read", "status": "success", "textAt": 5, "finishedAt": 1700000001000, "durationMs": 12},
+        {"id": "c2", "tool": "list_dir", "status": "success", "textAt": 5, "finishedAt": 1700000002000}
+      ]
+    },
+    {
+      "name": "utf16_and_anthropic_text",
+      "payloads": [
+        {"choices": [{"delta": {"content": "看🙂"}}]},
+        {"type": "content_block_delta", "delta": {"text": "ab"}},
+        {"type": "tool_start", "id": "c1", "tool": "read", "args": null}
+      ],
+      "steps": [
+        {"id": "c1", "tool": "read", "status": "running", "textAt": 5}
+      ]
+    },
+    {
+      "name": "reasoning_is_not_text",
+      "payloads": [
+        {"choices": [{"delta": {"reasoning_content": "想一下"}}]},
+        {"choices": [{"delta": {"reasoning_content": "再想", "content": "不算"}}]},
+        {"choices": [{"delta": {"content": "答"}}]},
+        {"choices": [{"delta": {"content": ""}}]},
+        {"type": "tool_start", "id": "c1", "tool": "read", "args": {}}
+      ],
+      "steps": [
+        {"id": "c1", "tool": "read", "status": "running", "textAt": 1}
+      ]
+    },
+    {
+      "name": "blocked_results_become_steps",
+      "payloads": [
+        {"choices": [{"delta": {"content": "試試"}}]},
+        {"type": "tool_result", "id": "c9", "tool": "no_such_tool", "result": "{\"error_class\": \"permission_denied\"}", "status": "error", "error_class": "permission_denied", "finished_at": 1700000003000},
+        {"type": "tool_result", "id": "c10", "tool": "vault_tools", "result": "denied", "status": "error", "error_class": "permission_denied", "finished_at": 1700000003500},
+        {"type": "tool_result", "id": "", "tool": "ignored", "result": "x", "status": "error"},
+        {"type": "tool_start", "id": "c11", "tool": "read", "args": {}},
+        {"type": "tool_result", "id": "c11", "tool": "read", "result": "ok", "status": "success", "finished_at": 1700000004000}
+      ],
+      "steps": [
+        {"id": "c9", "tool": "no_such_tool", "status": "error", "textAt": 2, "finishedAt": 1700000003000, "blocked": true, "errorClass": "permission_denied"},
+        {"id": "c10", "tool": "vault_tools", "status": "error", "textAt": 2, "finishedAt": 1700000003500, "blocked": true, "errorClass": "permission_denied"},
+        {"id": "c11", "tool": "read", "status": "success", "textAt": 2, "finishedAt": 1700000004000}
+      ]
+    },
+    {
+      "name": "approval_keeps_card_position",
+      "payloads": [
+        {"choices": [{"delta": {"content": "要跑指令"}}]},
+        {"type": "tool_approval_request", "id": "exec-1", "call_id": "c3", "tool": "execute_command", "args": {"command": "ls"}, "agent_id": "Touka", "risk": "high", "timeout": 60},
+        {"type": "tool_approval_resolved", "id": "exec-1", "call_id": "c3", "tool": "execute_command", "decision": "approved"},
+        {"choices": [{"delta": {"content": "後來的字"}}]},
+        {"type": "tool_start", "id": "c3", "tool": "execute_command", "args": {"command": "ls"}},
+        {"type": "tool_result", "id": "c3", "tool": "execute_command", "result": "a.txt", "status": "success", "duration_ms": 30.5, "finished_at": 1700000005000}
+      ],
+      "steps": [
+        {"id": "c3", "tool": "execute_command", "status": "success", "textAt": 4, "finishedAt": 1700000005000, "durationMs": 30.5}
+      ]
+    },
+    {
+      "name": "exception_error_event",
+      "payloads": [
+        {"type": "tool_start", "id": "c4", "tool": "web_fetch", "args": {"url": "https://example.test"}},
+        {"type": "error", "id": "c4", "message": "工具執行失敗：boom", "finished_at": 1700000006000}
+      ],
+      "steps": [
+        {"id": "c4", "tool": "web_fetch", "status": "error", "textAt": 0, "finishedAt": 1700000006000}
+      ]
+    },
+    {
+      "name": "result_without_new_fields_and_rejected_card",
+      "payloads": [
+        {"choices": [{"delta": {"content": "舊"}}]},
+        {"type": "tool_start", "id": "c5", "tool": "read", "args": {}},
+        {"type": "tool_result", "id": "c5", "result": "ok", "status": "success"},
+        {"type": "tool_approval_request", "id": "exec-2", "call_id": "c6", "tool": "execute_command", "args": {"command": "rm x"}, "agent_id": "Touka", "risk": "high", "timeout": 60},
+        {"type": "tool_approval_resolved", "id": "exec-2", "call_id": "c6", "tool": "execute_command", "decision": "rejected"},
+        {"type": "tool_result", "id": "c6", "tool": "execute_command", "result": "rejected", "status": "error", "error_class": "permission_denied", "finished_at": 1700000007000}
+      ],
+      "steps": [
+        {"id": "c5", "tool": "read", "status": "success", "textAt": 1},
+        {"id": "c6", "tool": "execute_command", "status": "error", "textAt": 1, "finishedAt": 1700000007000, "errorClass": "permission_denied"}
+      ]
+    },
+    {
+      "name": "bad_time_values_are_dropped",
+      "payloads": [
+        {"type": "tool_start", "id": "c7", "tool": "read", "args": {}},
+        {"type": "tool_result", "id": "c7", "tool": "read", "result": "ok", "status": "success", "duration_ms": "12", "finished_at": 1700000008000.5},
+        {"type": "tool_start", "id": "c8", "tool": "read", "args": {}},
+        {"type": "tool_result", "id": "c8", "tool": "read", "result": "ok", "status": "success", "duration_ms": true, "finished_at": "1700000009000"}
+      ],
+      "steps": [
+        {"id": "c7", "tool": "read", "status": "success", "textAt": 0},
+        {"id": "c8", "tool": "read", "status": "success", "textAt": 0}
+      ]
+    },
+    {
+      "name": "success_without_start",
+      "payloads": [
+        {"choices": [{"delta": {"content": "算"}}]},
+        {"type": "tool_result", "id": "c13", "tool": "calc", "result": "3", "status": "success", "finished_at": 1700000010000}
+      ],
+      "steps": [
+        {"id": "c13", "tool": "calc", "status": "success", "textAt": 1, "finishedAt": 1700000010000}
+      ]
+    },
+    {
+      "name": "same_id_after_a_blocked_result",
+      "payloads": [
+        {"choices": [{"delta": {"content": "先"}}]},
+        {"type": "tool_result", "id": "gcall_1", "tool": "mcp_x__search", "result": "denied", "status": "error", "error_class": "permission_denied", "finished_at": 1700000011000},
+        {"choices": [{"delta": {"content": "後"}}]},
+        {"type": "tool_start", "id": "gcall_1", "tool": "read", "args": {}},
+        {"type": "tool_result", "id": "gcall_1", "tool": "read", "result": "ok", "status": "success", "finished_at": 1700000012000}
+      ],
+      "steps": [
+        {"id": "gcall_1", "tool": "read", "status": "success", "textAt": 2, "finishedAt": 1700000012000}
+      ]
+    },
+    {
+      "name": "same_id_card_after_a_blocked_result",
+      "payloads": [
+        {"type": "tool_result", "id": "gcall_2", "tool": "mcp_x__search", "result": "denied", "status": "error", "error_class": "permission_denied"},
+        {"choices": [{"delta": {"content": "要跑"}}]},
+        {"type": "tool_approval_request", "id": "exec-9", "call_id": "gcall_2", "tool": "execute_command", "args": {"command": "ls"}, "agent_id": "Touka", "risk": "high", "timeout": 60}
+      ],
+      "steps": [
+        {"id": "gcall_2", "tool": "execute_command", "status": "awaiting_approval", "textAt": 2}
+      ]
+    },
+    {
+      "name": "same_id_card_keeps_the_place_of_the_blocked_step",
+      "payloads": [
+        {"type": "tool_result", "id": "gcall_3", "tool": "mcp_x__search", "result": "denied", "status": "error"},
+        {"type": "tool_start", "id": "c22", "tool": "read", "args": {}},
+        {"type": "tool_result", "id": "c22", "tool": "read", "result": "ok", "status": "success"},
+        {"choices": [{"delta": {"content": "跑"}}]},
+        {"type": "tool_approval_request", "id": "exec-10", "call_id": "gcall_3", "tool": "execute_command", "args": {"command": "ls"}, "agent_id": "Touka", "risk": "high", "timeout": 60}
+      ],
+      "steps": [
+        {"id": "gcall_3", "tool": "execute_command", "status": "awaiting_approval", "textAt": 1},
+        {"id": "c22", "tool": "read", "status": "success", "textAt": 0}
+      ]
+    },
+    {
+      "name": "a_later_result_without_times_drops_them",
+      "payloads": [
+        {"type": "tool_start", "id": "c21", "tool": "read", "args": {}},
+        {"type": "tool_result", "id": "c21", "tool": "read", "result": "x", "status": "error", "duration_ms": 5, "finished_at": 1700000013000},
+        {"type": "tool_result", "id": "c21", "tool": "read", "result": "ok", "status": "success"}
+      ],
+      "steps": [
+        {"id": "c21", "tool": "read", "status": "success", "textAt": 0}
+      ]
+    },
+    {
+      "name": "form_is_frontend_only",
+      "payloads": [
+        {"choices": [{"delta": {"content": "請填"}}]},
+        {"type": "mcp_interaction_request", "id": "i1", "call_id": "c12", "tool": "ext_form", "kind": "elicitation_form", "message": "名字？", "schema": {}, "timeout": 60},
+        {"type": "mcp_interaction_resolved", "id": "i1", "call_id": "c12", "tool": "ext_form", "decision": "accepted"}
+      ],
+      "steps": [
+        {"id": "i1", "tool": "ext_form", "status": "success", "textAt": 2, "only": "frontend"}
+      ]
+    }
+  ]
+}

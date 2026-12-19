@@ -58,7 +58,7 @@ _TOOL = openai_tools("vault_tools", {"action": "list"})
 def quiet(monkeypatch):
     """工具執行換成假的、不入帳、退避不真睡。"""
     async def run(self, name, args, request_id, ctx, queue, call_id=None,
-                  actually_used_tools=None):
+                  actually_used_tools=None, *, for_model=False):
         await queue.put(None)
         return f"{name} ok"
 
@@ -69,7 +69,7 @@ def quiet(monkeypatch):
 
 def _ctx(rid: str, **extra: Any) -> dict:
     return {"protocol_manager": MagicMock(get_all_tools=AsyncMock(return_value=[])),
-            "tool_registry": {}, "memory_tool_registry": {}, "plugin_registry": {},
+            "tool_registry": {}, "memory_tool_registry": {},
             "request_id": rid, "t0": 0.0, "agent_id": "Sumi", "identity": _IDENTITY,
             "provider": "Grok", "url": "https://api.x.test/v1/chat/completions",
             "api_key": "fake-key", "custom_connection": False, "session_id": _SID,
@@ -135,7 +135,7 @@ async def test_drained_at_step_n_and_delivered_after_the_next_round_is_sent(monk
 async def test_a_question_left_unanswered_hands_queued_text_back(monkeypatch):
     """問題沒等到回答、這一輪停下：等待時排隊的文字沒有人讀到，要退回給前端（ADR-0308）。"""
     async def asks(self, name, args, request_id, ctx, queue, call_id=None,
-                   actually_used_tools=None):
+                   actually_used_tools=None, *, for_model=False):
         mark_unanswered(ctx, [{"question": "要繼續嗎？"}])
         await queue.put(None)
         return "沒等到回答"
@@ -251,7 +251,7 @@ async def test_plain_interjection_leaves_tool_choice_alone(monkeypatch):
 @pytest.mark.parametrize("extra", [
     {"ui_authorized": None},  # 心跳、外部 API：不是 UI 對話
     {"enable_autonomy": True, "ui_authorized": None},
-    {"subagent_run": True, "session_id": None},  # 子代理：繼承 ui_authorized，但沒有 session
+    {"subagent_run": True, "session_id": None},  # 子代理：就算帶著 ui_authorized，也沒有 session
 ], ids=["not-ui", "heartbeat", "subagent"])
 async def test_runs_outside_ui_conversations_never_drain(monkeypatch, extra):
     queue = InMemoryInterjectionQueue()

@@ -568,7 +568,7 @@ class SkillService:
 
             mcp_items = []
             for name, cfg in mcp_servers.items():
-                if not cfg.get("enabled", True):
+                if not isinstance(cfg, dict) or not cfg.get("enabled", True):
                     continue
                 cmd = cfg.get("command", "unknown")
                 mcp_items.append(_xml_server_entry(name, cmd))

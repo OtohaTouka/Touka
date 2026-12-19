@@ -19,8 +19,10 @@ import httpx
 from src.adapters.content_normalize import normalize_message_content
 from src.services.guard_service import guard_service
 from src.services.models.model_rules import COMPAT_STREAM_PROVIDERS, rules_for
+from src.services.prompt_blocks import build_degraded_note
 from src.services.rhythm_service import WRAP_UP_NOTE, build_denied_tool_result
 from src.utils.reasoning import split_reasoning
+from src.utils.turn_notices import NOTICE_HONESTY, turn_notice_event
 
 from . import retry
 from .base import (
@@ -31,6 +33,7 @@ from .base import (
     hold_tool_setting,
     interjection_text,
     only_keys,
+    round_has_tools,
 )
 from .sampling import SAMPLING_PARAM_NAMES
 from .sse_stream import ChatStreamAggregator, StreamShapeError, sse_data
@@ -57,7 +60,7 @@ _FINISH_REASONS: dict[str, StopReason] = {
 }
 # KF-8（ADR-0242）：Touka 內部欄位與 MCP 工具的非標準鍵不外送；工具全被過濾時不送 tools。
 _TOUKA_FIELDS = ("incognito", "deep_research", "mcp_dispatcher", "session_id", "project_id",
-                 "auth_level", "ide_context")
+                 "auth_level", "ide_context", "artifact_checks")
 _MCP_TOOL_KEYS = ("server", "tool", "category")
 # 請求開頭的每則訊息只送這 4 個欄位（ADR-0260）：KF-8 只濾最外層，家對話等程式內插入的 dict
 # 會帶 UI 樹欄位。OpenAIMessage 的 name 也濾掉：沒有路徑需要送，留著只會外送說話者標記。
@@ -146,11 +149,7 @@ class OpenAIAdapter:
 
         # P5b：DEGRADED 警告注入 system message（與 claude 一致）
         if context.get("system_degraded", False):
-            warning = (
-                f"\n\n⚠️ SYSTEM WARNING: The proxy is running in DEGRADED MODE. "
-                f"{context.get('degraded_reason', '')} Some tools may be offline. "
-                f"Please inform the user."
-            )
+            warning = "\n\n" + build_degraded_note(context.get("degraded_reason", ""))
             msgs = payload.get("messages", [])
             sys_msg = next((m for m in msgs if m.get("role") == "system"), None)
             if sys_msg is not None and isinstance(sys_msg.get("content"), str):
@@ -433,6 +432,7 @@ class OpenAIAdapter:
         """
         if state.honesty_corrected or not (
             allow_react
+            and round_has_tools(state.payload)  # 沒有工具時矯正輪會被廠商拒絕（ADR-0323）
             and guard_service.check_fact_without_tools(turn.visible_text, actually_used_tools)
         ):
             return None
@@ -448,7 +448,9 @@ class OpenAIAdapter:
         if state.forced_tool_choice:  # 規則表不允許強制就只靠矯正提示
             state.payload["tool_choice"] = "required"
             state.honesty_forced = True
-        return MidLoopAction(deltas=[guard_service.get_honesty_warning_message()])
+        return MidLoopAction(
+            notices=[turn_notice_event(NOTICE_HONESTY, guard_service.get_honesty_warning_message())]
+        )
 
     def telemetry_model(self, _state: _State, request: Any) -> str:
         """遙測/計費用模型名（openai＝request.model，凍結舊制）。"""

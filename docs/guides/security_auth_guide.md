@@ -42,7 +42,7 @@ LDH 只服務「系統尚未被人類認領」的首裝窗口：
     - `verify_token`（中央 Bearer 閘）：停權→token 立即失效（回 `None`）。
     - `get_current_user`（舊閘）：停權→拒絕。
     - `refresh_access_token`：停權→不換發、且不誤觸 replay 撤銷。
-- **效果**：停權後既有 access/refresh token 一併失效；解除停權後恢復。修復前 `status` 欄位形同虛設（無任何路徑讀取）。
+- **效果**：停權後既有 access/refresh token 一併失效；停權與解除停權都撤銷全部登入並設水位，解除後要重新登入，之前的卡不會復活（ADR-0334 修訂）。修復前 `status` 欄位形同虛設（無任何路徑讀取）。
 
 ### 1.5 自助改密碼 (DA25) ⭐
 - **端點**：`POST /v1/auth/change-password`（`get_current_user`，僅能改自己）。
@@ -98,7 +98,7 @@ ABAC／HITL 即時決策。`auth_level` 不儲存在 `permissions.json`：
 | **Auto** | 審查員把關 | 唯讀與 safe 類放行；終端與高風險工具先交審查員（`REVIEW`），轉人或失敗時問人，無人在場拒絕；F5、F6 與動態 shell 寫法只有人能核准。 |
 | **YOLO** | 全自動執行 | 除核心黑名單 (`critical_blacklist`) 與底線外，其餘操作皆自動執行。 |
 
-三種模式都受程式常數底線約束：刪改 Touka 資料、讀金鑰、改權限設定、改原始碼、系統破壞（F1–F4、F7）只有人能核准（`HUMAN_ONLY`），設定檔關不掉（禁令 64，ADR-0246）。舊值讀取時對照：`ReadOnly`、`SafeAuto` 當 `Manual`，`FullYOLO` 當 `YOLO`。無痕對話一律 `Manual`。
+三種模式都受程式常數底線約束：刪改 Touka 資料、讀金鑰、改權限設定、改原始碼、系統破壞（F1–F4、F7），以及終端裡的推送、開 PR 與改 git 紀錄、分支或設定（F8，ADR-0341）只有人能核准（`HUMAN_ONLY`），設定檔關不掉（禁令 64，ADR-0246）。舊值讀取時對照：`ReadOnly`、`SafeAuto` 當 `Manual`，`FullYOLO` 當 `YOLO`。無痕對話一律 `Manual`。
 
 ### 3.1 模式變更守衛 (Authority Guard)
 把對話設成 `Auto` 或 `YOLO` 是一項特權操作，在對話存檔時判定（看發起請求的人類身分）：
@@ -167,7 +167,7 @@ ABAC／HITL 即時決策。`auth_level` 不儲存在 `permissions.json`：
 | `require_privileged` | Owner／Debugger／admin | `AUTH_PERMISSION_DENIED` | `_require_mcp_role`、`_require_editor_role`、`_require_models_mgmt`、`_require_connections_role` |
 | `require_owner_or_admin` | Owner／admin | `AUTH_PERMISSION_DENIED` | `_require_creation_role`、`_require_bots_role` |
 | `require_admin_authority` | admin | `AUTH_ADMIN_REQUIRED` | `require_admin`、`_require_admin_role`、`_require_config_role` |
-| `require_admin_human` | 人類 admin（不含代打） | `AUTH_ADMIN_REQUIRED` | MCP OAuth 管理端點 |
+| `require_admin_human` | 人類 admin（不含代打） | `AUTH_ADMIN_REQUIRED` | MCP OAuth 管理、Hook 設定、本機小幫手、舊的終端核准與事件串流（`/terminal/*`）等 |
 | `verify_heartbeat_token()` | service JWT 或 HEARTBEAT_TOKEN | — | `/heartbeat/awaken` |
 
 掛在 `Depends` 的閘會在 body 驗證前執行（錯誤 body 也回 403）；在函式內呼叫的閘則在 body 驗證後執行（錯誤 body 回 422）。兩種形式不可任意互換。
@@ -182,7 +182,6 @@ ABAC／HITL 即時決策。`auth_level` 不儲存在 `permissions.json`：
 ### 6.3 公開端點白名單
 以下端點合法豁免（`endpoint_auth_allowlist.py`）：
 - `GET /`、`GET /health`（health check）
-- `GET /terminal/stream`（SSE read-only broadcast）
 - 等約 20 個公開服務探測端點
 
 ---

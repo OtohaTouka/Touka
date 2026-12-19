@@ -20,14 +20,15 @@ import type { RequestScope } from '../connections';
 import { useSessionList } from "./SessionListProvider";
 import type { SessionProducer } from './SessionListProvider';
 import { useDebug } from "./DebugProvider";
-import { buildUserTurnTree, appendAssistantNode, restoreAssistantNode, applyChunkToTree, applyThinkingToTree, applyEventToTree, markGenerationFailed, recordInterjection, stampNodeTime, dropBlockedTurn, hasPendingApproval } from "../stream_tree";
+import { buildUserTurnTree, continueFromUserNode, appendAssistantNode, restoreAssistantNode, applyChunkToTree, applyThinkingToTree, applyEventToTree, markGenerationFailed, markGenerationStopped, recordInterjection, stampNodeTime, dropBlockedReply, dropBlockedTurn, hasPendingApproval } from "../stream_tree";
 import { applyInterjectionEvent } from "../chat/interjectionStore";
 import { rememberFailureDetail } from "../chat/failureDetailStore";
+import { applyTaskListEvent } from "../chat/taskListStore";
+import { TASK_LIST_EVENT } from "../chat/taskListEvent";
 import { INTERJECTION_EVENT_TYPES } from "../chat/interjections";
-import { getLinearMessages, migrateFlatToTree, TreeHistory } from "../tree_history";
+import { getLinearMessages, migrateFlatToTree, MessageNode, TreeHistory } from "../tree_history";
 import { getSystemEpoch } from "../time_utils";
-import { BackendProtocol, SkillInstallRequest, AskUserRequest, SaveResult, StreamTerminalEvent, StreamStartedEvent } from "../types";
-import { useArtifacts } from "@/hooks/useArtifacts";
+import { BackendProtocol, SkillInstallRequest, AskUserRequest, SaveResult, StreamTerminalEvent, StreamStartedEvent, TaskListEvent } from "../types";
 import { useAgentBrainNotice } from "@/hooks/useAgentBrainNotice";
 import { useHookBlockNotice } from "@/hooks/useHookBlockNotice";
 import { useOldHomeNotice } from "@/hooks/useOldHomeNotice";
@@ -36,6 +37,8 @@ import { logSSOTError, errorMsg } from "@/lib/error_handler";
 import { toast } from "sonner";
 import type { ChatAttachment } from "@/lib/chat/attachment";
 import { buildApiHistory } from "@/lib/chat/buildApiMessage";
+import { GROUP_CHAT_ID } from "@/lib/chat/messageNavigation";
+import { renderChecksBefore } from "@/lib/artifacts/renderCheckResults";
 import { isSaved, isOldHomeRefused, unknownSave, parseBufferedStreamState, savedPastTerminal } from '../session_persistence';
 import { useTranslation } from 'react-i18next';
 
@@ -60,6 +63,8 @@ export interface StreamState {
   persistence?: SaveResult;
   started?: StreamStartedEvent;
   settling?: boolean;
+  /** 重新產生（沿用原本那則）才有：開始前停在哪一則，被擋下時放回去。 */
+  regeneratedFrom?: string | null;
 }
 
 export interface StartStreamParams {
@@ -83,13 +88,27 @@ export interface StartStreamParams {
   incognito?: boolean;
   deepResearch?: boolean;
   mcpDispatcher?: boolean;
+  /** 成品框的點擊送出（ADR-0348 修訂 B2）：不附預覽結果，框寫得到的錯誤文字不能借點擊送進模型。 */
+  skipArtifactChecks?: boolean;
+  /** 不是打字送出的（點成品框）：寫在這一輪的 user 節點上。 */
+  origin?: MessageNode['origin'];
+  /** 這則剛從輸入框送出（含沒送達、回合結束後自動送出的插話）：伺服器據此記下是你說的（ADR-0357）。 */
+  typed?: boolean;
+  /** 這則是改了哪一則之後重送的；`text` 是打開編輯框時看到的原文，和現在那則不同就不告訴伺服器。 */
+  editedFrom?: { id: string; text: string };
+  /** 重新產生：沿用這則 user 訊息，不建新的；`userText`、`attachment` 照那則給。 */
+  reuseUserId?: string;
 }
+
+/** 這一輪那則是怎麼來的；ChatProvider → useChatStream → startStream 原樣傳下去。 */
+export type TurnSource = Pick<StartStreamParams, 'origin' | 'typed' | 'editedFrom' | 'reuseUserId' | 'skipArtifactChecks'>;
 
 interface StreamRegistryContextType {
   startStream: (params: StartStreamParams) => Promise<boolean>;
   stopStream: (sessionId: string) => void;
   getStream: (sessionId: string) => StreamState | undefined;
-  checkSessionStream: (sessionId: string) => Promise<void>;
+  /** 查這段有沒有回合在跑，有就接上；回傳有沒有接上。`recheck`：開著的對話跟上別處（live-refresh）。 */
+  checkSessionStream: (sessionId: string, options?: { recheck?: boolean }) => Promise<boolean>;
   streamingSessionIds: string[];
   /** 進行中、有核准卡或外掛工具表單在等人回應的對話。 */
   awaitingApprovalSessionIds: string[];
@@ -221,11 +240,15 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
         onAskUser?.(event as unknown as AskUserRequest);
         return;
       }
-      // mission_tools 完成 → 切換到 MISSION 分頁並通知看板刷新（沿用既有全域行為）
-      if (event.type === "tool_result" && event.tool === "mission_tools") {
-        useArtifacts.getState().setActiveTab("mission");
-        useArtifacts.getState().setIsOpen(true);
-        window.dispatchEvent(new CustomEvent("touka_mission_updated"));
+      // ADR-0343 PR 4：任務清單事件只進清單 store（不進對話樹、不存進回覆）；不是這段對話的丟掉。
+      // 做完時記下這一輪你的訊息（助理節點的 parent），停靠列在你下一則訊息之前才顯示做完的清單。
+      if (event.type === TASK_LIST_EVENT) {
+        const { session_id, board } = event as unknown as TaskListEvent;
+        if (session_id === sessionId && board) {
+          const s = streamsRef.current[sessionId];
+          applyTaskListEvent(sessionId, board, s?.tree.messages[s.assistantMsgId]?.parentId ?? undefined);
+        }
+        return;
       }
       rememberFailureDetail(streamsRef.current[sessionId].assistantMsgId, event);
       commit(prev => {
@@ -241,9 +264,11 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
       if (terminal && (!latest.started || terminal.stream_id !== latest.started.stream_id ||
           terminal.session_id !== sessionId || terminal.assistant_node_id !== latest.assistantMsgId ||
           terminal.user_parent_id !== latest.started.user_parent_id)) return;
-      // 後端說這一輪失敗（模型回錯、例外）：標在回覆上，保存狀態另外算（ADR-0231）
+      // 後端說這一輪失敗（模型回錯、例外）或被停止：標在回覆上，保存狀態另外算（ADR-0231、0318）
       const s = terminal?.generation === 'error'
-        ? { ...latest, tree: markGenerationFailed(latest.tree, latest.assistantMsgId) } : latest;
+        ? { ...latest, tree: markGenerationFailed(latest.tree, latest.assistantMsgId) }
+        : terminal?.generation === 'cancelled'
+          ? { ...latest, tree: markGenerationStopped(latest.tree, latest.assistantMsgId) } : latest;
       commit(prev => ({ ...prev, [sessionId]: { ...s, settling: true, status: 'saving' } }));
       // EOF／DONE 沒有保存證據；無痕只代表記憶體內容，不需要持久化核對。
       const result = await persistDone(s, terminal?.persistence ?? (s.incognito ?
@@ -271,7 +296,11 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
       const hookBlocked = !cancelled && !brainNotice && (notifyHookBlocked(err) || notifyOldHome(err));
       // hook 擋下的這一輪從樹裡拿掉再存回去：之後心跳、摘要等讀存檔的地方都看不到它（ADR-0292）
       const blockedText = hookBlocked ? current.tree.messages[current.tree.messages[current.assistantMsgId]?.parentId ?? '']?.content : undefined;
-      const s = hookBlocked ? { ...current, tree: dropBlockedTurn(current.tree, current.assistantMsgId) } : current;
+      // 被停止的標在回覆上（ADR-0318）；網路錯誤不標：不知道後端有沒有跑完
+      const s = hookBlocked ? { ...current, tree: current.regeneratedFrom !== undefined
+        ? dropBlockedReply(current.tree, current.assistantMsgId, current.regeneratedFrom)
+        : dropBlockedTurn(current.tree, current.assistantMsgId) }
+        : cancelled ? { ...current, tree: markGenerationStopped(current.tree, current.assistantMsgId) } : current;
       if (hookBlocked) onHookBlocked?.();
       commit(prev => ({ ...prev, [sessionId]: { ...s, settling: true, status: 'error' } }));
       if (!cancelled) {
@@ -295,7 +324,8 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
   const startStream = useCallback(async (params: StartStreamParams): Promise<boolean> => {
     const { sessionId, baseTree, userText, resolvedInput, attachment, parentId,
       model, protocol, proxyUrl, projectId, authLevel, activeSkills,
-      onBeforeSend, onSkillInstallRequest, onAskUser, onHookBlocked, incognito, deepResearch, mcpDispatcher } = params;
+      onBeforeSend, onSkillInstallRequest, onAskUser, onHookBlocked, incognito, deepResearch, mcpDispatcher,
+      skipArtifactChecks, origin, typed, editedFrom, reuseUserId } = params;
 
     const existing = streamsRef.current;
     // 同 session 已在進行中 → 不重入；達並發上限且為新 session → 拒絕
@@ -308,21 +338,24 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
 
     // ADR-0081：user 回合先行持久化——重整後 resume 的重建基底，
     // 也讓 user 訊息不再因重整消失；後端完成持久化以 currentId=user 為掛點。
-    const userMsgId = crypto.randomUUID();
+    const userMsgId = reuseUserId ?? crypto.randomUUID();
     const assistantMsgId = crypto.randomUUID();
     // 送出時間只取一次：保存重試時重算的樹必須相同。
     const sentAt = getSystemEpoch();
     const initial = getSession(sessionId);
     const initialTree = initial ? migrateFlatToTree(initial.messages) : baseTree;
+    const withUserTurn = (base: TreeHistory) => reuseUserId ? continueFromUserNode(base, reuseUserId, userText)
+      : buildUserTurnTree(base, { userText, attachment, parentId, userMsgId, timestamp: sentAt, origin }).tree;
     let userTree: TreeHistory;
-    try { userTree = buildUserTurnTree(initialTree, { userText, attachment, parentId, userMsgId, timestamp: sentAt }).tree; }
+    try { userTree = withUserTurn(initialTree); }
     catch { toast.error(errorMsg('SESSION_SAVE_FAILED')); return false; }
     let tree = appendAssistantNode(userTree, assistantMsgId).tree;
     const controller = new AbortController();
 
     commit(prev => ({
       ...prev,
-      [sessionId]: { sessionId, controller, tree, assistantMsgId, aiText: "", aiThinking: "", status: "saving", model, incognito, requestScope },
+      [sessionId]: { sessionId, controller, tree, assistantMsgId, aiText: "", aiThinking: "", status: "saving", model, incognito, requestScope,
+        ...(reuseUserId && { regeneratedFrom: initialTree.currentId }) },
     }));
     const updatedAt = sentAt;
     const ownsStream = () => streamsRef.current[sessionId]?.controller === controller;
@@ -333,7 +366,7 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
     let saved: SaveResult;
     try {
       saved = await updateSession(sessionId, current => ({ ...current, messages:
-        buildUserTurnTree(migrateFlatToTree(current.messages), { userText, attachment, parentId, userMsgId, timestamp: sentAt }).tree, updatedAt }));
+        withUserTurn(migrateFlatToTree(current.messages)), updatedAt }));
     } catch { return fail(unknownSave()); }
     if (!ownsStream()) return false;
     if (isOldHomeRefused(saved)) { // 舊家（ADR-0307）：提示由保存那邊出，文字放回輸入框，這一輪不留下來
@@ -353,8 +386,13 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
     commit(prev => ({ ...prev, [sessionId]: { ...prev[sessionId], status: 'waiting', producer, tree } }));
 
     // 組 API 訊息序列（線性路徑去掉待填的 assistant；user 節點以 resolvedInput 送出）。
-    // 訊息組裝與插話標註（ADR-0249）集中於 buildApiHistory（SSOT、純函式）。
-    const messagesForStream: ChatMessage[] = buildApiHistory(getLinearMessages(tree).slice(0, -1), userMsgId, resolvedInput);
+    // 訊息組裝、插話標註（ADR-0249）與工具紀錄（ADR-0319，群聊不加）集中於 buildApiHistory（SSOT、純函式）。
+    const isGroup = model.toLowerCase() === GROUP_CHAT_ID.toLowerCase();
+    const messagesForStream: ChatMessage[] = buildApiHistory(getLinearMessages(tree).slice(0, -1), userMsgId, resolvedInput,
+      { toolRecords: !isGroup });
+    // 上一則回覆的成品預覽結果（ADR-0339）；點擊送出不附（ADR-0348 修訂 B2）
+    const artifactChecks = skipArtifactChecks ? undefined
+      : renderChecksBefore(tree, userMsgId, { group: isGroup, incognito: !!incognito });
 
     const { onChunk, onThinking, onEvent, onDone, onError } = createStreamCallbacks(sessionId, controller, onSkillInstallRequest, onAskUser,
       onHookBlocked);
@@ -365,10 +403,12 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
     void fetchChatStream(
       messagesForStream,
       { provider: "proxy", baseUrl: proxyUrl, model, protocol, project_id: projectId, session_id: sessionId,
-        auth_level: authLevel, active_skills: activeSkills, incognito, deepResearch, mcpDispatcher, requestScope,
+        auth_level: authLevel, active_skills: activeSkills, incognito, deepResearch, mcpDispatcher, requestScope, artifactChecks,
         ui_persistence: incognito ? { mode: 'incognito', user_parent_id: userMsgId, assistant_node_id: assistantMsgId } :
           { mode: 'persistent', revision: saved.status === 'saved' ? saved.revision : '',
-            user_parent_id: userMsgId, assistant_node_id: assistantMsgId } },
+            user_parent_id: userMsgId, assistant_node_id: assistantMsgId,
+            typed: typed === true, ...(editedFrom && initialTree.messages[editedFrom.id]?.content === editedFrom.text
+              && { edited_from: editedFrom.id }) } },
       onChunk, onDone, onError, onEvent, controller.signal, onBeforeSend, onThinking,
     );
 
@@ -395,7 +435,7 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
     catch { return; }
     // 從頭重播只重建本回合的串流欄位；保留既有節點其餘擴充、附件及其他分支。
     tree = { ...tree, messages: { ...tree.messages, [assistantMsgId]: {
-      ...tree.messages[assistantMsgId], content: '', thinking: '', steps: [], progress: {}, interjections: [], interruptions: [],
+      ...tree.messages[assistantMsgId], content: '', thinking: '', steps: [], progress: {}, interjections: [], interruptions: [], notices: [],
     } } };
     const producer = beginProducer(sessionId);
     if (!producer) return;
@@ -417,18 +457,22 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
   }, [prepareResume, beginProducer, commit, createStreamCallbacks]);
 
   const checkedSessions = useRef(new Set<string>());
-  const checkSessionStream = useCallback(async (sessionId: string) => {
+  const checkSessionStream = useCallback(async (sessionId: string, options: { recheck?: boolean } = {}): Promise<boolean> => {
     const session = getSession(sessionId);
-    if (!session || streamsRef.current[sessionId] || checkedSessions.current.has(sessionId) || session.incognito) return;
+    if (!session || streamsRef.current[sessionId] || session.incognito ||
+        (!options.recheck && checkedSessions.current.has(sessionId))) return false;
     const scope = captureRequestScope();
-    if (!isRequestScopeCurrent(scope)) return;
+    if (!isRequestScopeCurrent(scope)) return false;
     checkedSessions.current.add(sessionId);
     try {
       const response = await fetchTouka(scope!.proxyOrigin, `/v1/ui/sessions/${encodeURIComponent(sessionId)}/stream/state`, { requestScope: scope });
       const body: unknown = response.ok ? await response.json() : null;
-      if (!isRequestScopeCurrent(scope) || !body || typeof body !== 'object' || !('state' in body)) return;
+      if (!isRequestScopeCurrent(scope) || !body || typeof body !== 'object' || !('state' in body)) return false;
+      // 跟上別處只接還在跑的；已結束、還在緩衝裡的由讀存檔處理（不重播，也不進會擋送出的 prepareResume）
+      if (options.recheck && parseBufferedStreamState(body.state, sessionId)?.status !== 'active') return false;
       await resumeStream(sessionId, body.state);
-    } catch { /* 狀態不可用不能當作已保存，也不自動重送模型。 */ }
+      return !!streamsRef.current[sessionId];
+    } catch { return false; /* 狀態不可用不能當作已保存，也不自動重送模型。 */ }
   }, [getSession, resumeStream]);
 
   const resumedRef = useRef(false);

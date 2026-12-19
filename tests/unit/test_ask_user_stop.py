@@ -239,6 +239,8 @@ async def _run(
         queue: Any,
         call_id: str | None = None,
         actually_used_tools: Any = None,
+        *,
+        for_model: bool = False,
     ) -> str:
         record_tool_executed(actually_used_tools, name, args)
         result = await tools[name](**args, _emit_event=_emit, _ctx=ctx)
@@ -253,7 +255,6 @@ async def _run(
         "protocol_manager": MagicMock(get_all_tools=AsyncMock(return_value=[])),
         "tool_registry": tools,
         "memory_tool_registry": {},
-        "plugin_registry": {},
         "request_id": request_id,
         "t0": 0.0,
         "agent_id": "Charlie",

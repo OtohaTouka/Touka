@@ -37,12 +37,17 @@ from src.services import auto_reviewer as reviewer_module
 from src.services import tool_executor as executor_module
 from src.services.approval_service import approval_service
 from src.services.auto_reviewer import AutoReviewer
-from src.services.completion import CompletionResult
 from src.services.permission_service import permission_service
 from src.services.review.budget import _reset_review_ledger
 from src.services.tool_executor import ToolExecutor
 from src.utils.ide_human_approval import build_human_approval_meta
 from src.utils.user_intent import chat_intent
+
+from tests.support.review import CountingCompleter
+from tests.support.session_db import empty_session_db as empty_session_db
+
+# 審查員放行後會查這一輪的專案（ADR-0340 E3）：用建好表的資料庫，不靠測試順序
+pytestmark = pytest.mark.usefixtures("empty_session_db")
 
 _KEY = "u2c7-session-bearer-0123456789abcdef"
 _NOW_MS = 1_760_000_000_000
@@ -180,21 +185,6 @@ class _FakeProtocolManager:
         )
 
 
-class _FakeCompleter:
-    def __init__(self) -> None:
-        self.calls = 0
-
-    async def __call__(self, *_args: Any, **_kwargs: Any) -> CompletionResult:
-        self.calls += 1
-        return CompletionResult(
-            text='{"verdict": "allow", "reason": "the user asked for it"}',
-            usage={},
-            cost_usd=0.0,
-            stop_reason="end",
-            error=None,
-        )
-
-
 @pytest.fixture(autouse=True)
 def _clean(monkeypatch: pytest.MonkeyPatch):
     approval_service.reset_for_test()
@@ -211,7 +201,7 @@ async def _run(
     mode: str, args: dict[str, Any], *, approve: bool | None = None
 ) -> _FakeProtocolManager:
     pm = _FakeProtocolManager()
-    executor = ToolExecutor(pm, {}, {}, {}, enforce_advertised=False)
+    executor = ToolExecutor(pm, {}, {}, enforce_advertised=False)
     ctx = {
         "identity": _SOUL,
         "auth_level": mode,
@@ -251,7 +241,7 @@ async def test_yolo_allow_does_not_mark_the_ide_call():
 
 
 async def test_auto_reviewer_allow_does_not_mark_the_ide_call(monkeypatch):
-    completer = _FakeCompleter()
+    completer = CountingCompleter()
     reviewer = AutoReviewer(
         completer,
         config_loader=lambda: {"model": "claude-haiku-5-5", "max_tokens": 300, "timeout_s": 7.0},

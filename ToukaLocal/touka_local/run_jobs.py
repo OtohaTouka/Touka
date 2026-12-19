@@ -1,0 +1,280 @@
+"""跑程式的工作（ADR-0353 PR 4c-1、4c-2）：看得懂、照固定的順序核對，對了才交給 ``runs.py`` 開始。
+
+順序不能換：第一個不過的就是回給 Touka 的原因。只有照模式決定的（審查員、YOLO）才往下走；
+網頁上按的卡片、沒有決定、格式不對都拒絕，不會退成跳視窗。要人按的等 PR 4d 的視窗，先拒絕。
+核對時看到的每一個值都放進 ``Approved``，之後拿它來比：重新問一次的話，會漏掉中間停過又好了的。
+規則只放在這裡，``service.py`` 只負責接線。
+"""
+
+from __future__ import annotations
+
+import base64
+import re
+import threading
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Final
+
+from touka_local.approval import MAX_DECISION_SECONDS
+from touka_local.cage_boot import check_command, check_names
+from touka_local.errors import Refused
+from touka_local.paths import MAX_REQUEST_PATH_CHARS, check_segment_syntax, join, same_path
+from touka_local.protocol import (
+    ACCOUNT_MARK,
+    DECIDED_BY_HELPER_PROMPT,
+    MAX_REPORTED_NAME_CHARS,
+    MAX_REPORTED_PATH_CHARS,
+    MAX_REQUESTER_CHARS,
+    NONCE,
+    RUN_FIELDS,
+    is_reportable_text,
+)
+from touka_local.runs import Approved
+from touka_local.signing import run_signature_ok
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from touka_local.grants import Grant, GrantBook
+    from touka_local.protocol import Job
+    from touka_local.run_until import RunUntil, RunWindow
+    from touka_local.runs import Runs
+
+_RUN: Final = "run"
+_OUTPUT: Final = "run_output"
+_OUTPUT_FIELDS: Final = frozenset({"run", "start", "lease", "account"})
+# 停一個：執行編號或工作編號。``run`` 的回覆送丟時，Touka 只有工作編號
+_STOP_FIELDS: Final = frozenset({"run", "job"})
+# 用過的一次性號碼記這麼多個；忘掉的再送來，Touka 的確認也會說不要
+REMEMBERED_NUMBERS: Final = 1024
+# 為什麼要人按：Touka 給的代碼，用逗號隔開；沒有就是空字串
+_REASONS: Final = re.compile(r"(?:[a-z_]{1,64}(?:,[a-z_]{1,64}){0,7})?")
+
+
+@dataclass(frozen=True)
+class RunSources:
+    """核對要看的外部狀態。都是當場問，不存。"""
+
+    key: Callable[[], bytes | None]
+    following: Callable[[], bool]
+    until: RunUntil
+    # 開著的租約的（編號、帳號標記）
+    lease: Callable[[], tuple[str, str] | None]
+    grants: GrantBook
+    # Touka 資料夾的權限，當場看一次；沒問題是 None
+    folder_now: Callable[[], str | None]
+    closing: Callable[[], bool]
+    # 向 Touka 確認（工作編號、一次性號碼）
+    confirm: Callable[[str, str], bool]
+    # Touka 撤回了這件工作；只讀記憶體、不拿鎖
+    withdrawn: Callable[[str], bool]
+    # 這件工作不要了；還沒開始的，之後也不會開始
+    withdraw: Callable[[str], None]
+    clock: Callable[[], float]
+    runs: Runs | None
+
+
+class RunJobs:
+    """``run``、``run_output``、``run_stop``。每件工作各在自己的執行緒叫 ``handle``。"""
+
+    def __init__(self, sources: RunSources) -> None:
+        self._from = sources
+        self._lock = threading.Lock()
+        # 正在核對的一次性號碼（最多和工作的執行緒一樣多），與用過的。真的跑過的另外落盤
+        # （``RunLog``），重開後也擋得住
+        self._held: set[str] = set()
+        self._spent: dict[str, None] = {}
+
+    def handle(self, job: Job) -> dict[str, Any]:
+        """做一件工作，回要給 Touka 的內容；不能做丟 ``Refused``。"""
+        runs = self._from.runs
+        if runs is None:
+            raise Refused("not_supported")
+        if job.action == _RUN:
+            return {"run": self._run(job, runs)}
+        if job.action == _OUTPUT:
+            return self._output(job.args, runs)
+        if set(job.args) != _STOP_FIELDS or not all(isinstance(v, str) for v in job.args.values()):
+            raise Refused("bad_request")
+        if job.args["job"]:
+            # 可能還在核對、還沒開始：先記下，再找
+            self._from.withdraw(job.args["job"])
+        return {"stopped": runs.stop_one(run=job.args["run"], job=job.args["job"])}
+
+    def _output(self, args: dict[str, Any], runs: Runs) -> dict[str, Any]:
+        start = args.get("start")
+        if (
+            set(args) != _OUTPUT_FIELDS
+            or isinstance(start, bool)
+            or not isinstance(start, int)
+            or start < 0
+            or not all(isinstance(args[name], str) for name in _OUTPUT_FIELDS - {"start"})
+        ):
+            raise Refused("bad_request")
+        self._check_whose(args)
+        part = runs.output(args["run"], start, args["lease"])
+        return {
+            "data": base64.b64encode(part.data).decode("ascii"),
+            "next": start + len(part.data),
+            "running": part.running,
+            "code": part.code,
+            "why": part.why,
+            "cut": part.cut,
+        }
+
+    def _run(self, job: Job, runs: Runs) -> str:
+        deadline = self._from.clock() + min(job.decide_within, MAX_DECISION_SECONDS)
+        args = _texts(job.args)
+        check_command(args["command"], args["input"])
+        self._check_switch()
+        number = self._check_stamp(job, args)
+        self._take(number)
+        asked = False
+        try:
+            # 這兩個最先記：之後停過、收回過，號碼就不一樣了。還沒有籠子的，下面會說原因
+            stops, cage = runs.stops, self._from.grants.cage_at(args["path"]) or ""
+            cage_number = self._from.until.cages.number(cage)
+            window = self._check_lease(args)
+            grant = self._check_folder(args)
+            place = join(grant.path, *filter(None, args["subfolder"].split("/")))
+            check_names(args["command"], place)
+            self._check_closing()
+            runs.check_room(place)
+            asked = True
+            if not self._from.confirm(job.id, number):
+                raise Refused("run_not_confirmed")
+            # 等 Touka 回答可能要半分鐘，人在這段時間做的事都算。要讀磁碟的先看；其他只讀
+            # 記憶體的，恢復執行之前在鎖裡再看一次
+            grant = self._check_folder(args)
+            self._check_switch()
+            self._check_closing()
+            if self._check_lease(args) != window:
+                raise Refused("run_paused")
+            if cage_number is None:
+                raise Refused("run_folder_paused")
+        finally:
+            self._let_go(number, spent=asked)
+        assert job.decision is not None  # 驗章時已確認
+        approved = Approved(
+            job=job.id,
+            lease=args["lease"],
+            number=number,
+            cage=cage,
+            cage_number=cage_number,
+            window=window,
+            stops=stops,
+            folder=grant.path,
+            place=place,
+            command=args["command"],
+            given=args["input"],
+            deadline=deadline,
+            details={
+                "job": job.id,
+                "folder": grant.path,
+                "subfolder": args["subfolder"],
+                "command": args["command"],
+                "input": args["input"],
+                "decided_by": job.decision.decided_by,
+                "soul": args["soul"],
+                "conversation": args["conversation"],
+            },
+        )
+
+        def last_look() -> None:
+            self._check_switch()
+            self._check_closing()
+            if self._from.withdrawn(job.id):
+                raise Refused("run_withdrawn")
+
+        return runs.start(approved, last_look)
+
+    def _take(self, number: str) -> None:
+        """號碼當場佔住：同一張章同時送兩次，也只有一件往下走。"""
+        with self._lock:
+            if number in self._held or number in self._spent:
+                raise Refused("run_repeated")
+            self._held.add(number)
+
+    def _let_go(self, number: str, *, spent: bool) -> None:
+        """還沒問過 Touka 就被拒的，號碼還能用；問過之後不管回什麼都算用掉。"""
+        with self._lock:
+            self._held.discard(number)
+            if spent:
+                self._spent[number] = None
+            while len(self._spent) > REMEMBERED_NUMBERS:
+                del self._spent[next(iter(self._spent))]
+
+    def _check_switch(self) -> None:
+        if not self._from.following():
+            raise Refused("run_needs_window")
+
+    def _check_closing(self) -> None:
+        if self._from.closing():
+            raise Refused("helper_closing")
+
+    def _check_stamp(self, job: Job, args: dict[str, str]) -> str:
+        """章與誰決定的都對，回一次性號碼。"""
+        key = self._from.key()
+        if key is None:
+            raise Refused("needs_new_pairing")
+        if job.decision is None or not run_signature_ok(key, job.id, args, job.decision):
+            raise Refused("bad_signature")
+        if job.decision.decided_by == DECIDED_BY_HELPER_PROMPT or args["reasons"]:
+            raise Refused("run_needs_window")
+        return job.decision.nonce
+
+    def _check_lease(self, args: dict[str, str]) -> RunWindow:
+        # 先看能不能跑、再看是哪一個租約：中間換了租約，次數一定不同
+        window = self._from.until.look()
+        self._check_whose(args)
+        if not window.allowed:
+            raise Refused("run_paused")
+        return window
+
+    def _check_whose(self, args: dict[str, Any]) -> None:
+        lease = self._from.lease()
+        if lease is None:
+            raise Refused("run_no_lease")
+        if lease != (args["lease"], args["account"]):
+            raise Refused("run_other_lease")
+
+    def _check_folder(self, args: dict[str, str]) -> Grant:
+        grants, name = self._from.grants, args["folder"].casefold()
+        grant = next(
+            (
+                one
+                for one in grants.grants()
+                if one.name.casefold() == name and same_path(one.path, args["path"])
+            ),
+            None,
+        )
+        if grant is None:
+            raise Refused("not_open")
+        if not grant.executable:
+            raise Refused("run_not_executable")
+        # 位置規則、籠子能用、根目錄的權限還是它的（讀磁碟）
+        if not grants.is_usable(grant):
+            raise Refused("run_folder_paused")
+        if self._from.folder_now() is not None:
+            raise Refused("run_touka_folder")
+        return grant
+
+
+def _texts(args: dict[str, Any]) -> dict[str, str]:
+    """欄位一個不多、一個不少，全部是字串，各自的長度與格式都對。"""
+    if set(args) != RUN_FIELDS or not all(isinstance(value, str) for value in args.values()):
+        raise Refused("bad_request")
+    if (
+        not is_reportable_text(args["folder"], MAX_REPORTED_NAME_CHARS)
+        or not is_reportable_text(args["path"], MAX_REPORTED_PATH_CHARS)
+        or len(args["subfolder"]) > MAX_REQUEST_PATH_CHARS
+        or NONCE.fullmatch(args["lease"]) is None
+        or ACCOUNT_MARK.fullmatch(args["account"]) is None
+        or not is_reportable_text(args["soul"], MAX_REQUESTER_CHARS)
+        or not is_reportable_text(args["conversation"], MAX_REQUESTER_CHARS)
+        or _REASONS.fullmatch(args["reasons"]) is None
+    ):
+        raise Refused("bad_request")
+    # 子資料夾：``a/b``，空的是資料夾本身
+    for name in args["subfolder"].split("/") if args["subfolder"] else ():
+        check_segment_syntax(name)
+    return args

@@ -447,6 +447,81 @@ SCAFFOLD_MCP_SCHEMA = {
     },
 }
 
+LOCAL_FILES_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": "local_files",
+        "description": (
+            "在使用者電腦上、使用者自己開放的資料夾裡看檔案、新建文字檔或資料夾，"
+            "或提出搬移、改名、刪除清單。路徑一律寫成「開放名稱/相對路徑」；"
+            "list 不帶 path 會列出開放的資料夾。propose 要把完整清單一次提出，照 Touka 的模式"
+            "核准：Manual 先在聊天畫面給使用者看小幫手掃描到的清單、Auto 交給審查員、YOLO 直接做；"
+            "超過小幫手的底線時，要使用者在電腦上的小幫手視窗按（最多約 10 分鐘）。"
+            "沒核准就什麼都沒變，結果會說明誰核准的和每一項的狀態。"
+            "不能修改或覆蓋既有檔案，也不能執行程式。"
+        ),
+        "parameters": native_parameters("local_files"),
+    },
+}
+
+DEV_CHANNEL_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": "dev_channel",
+        "description": (
+            "開發者通道（管理員在設定頁打開的暫時功能）：把 Touka 本身的問題回報給 Touka 的開發者"
+            "（工具不好用、不穩定或出錯、缺功能、流程不順），以及看開發者的公告（修好了什麼、新功能怎麼用）。"
+            "回報只給開發者看，系統會自動附上這段對話最近幾次工具失敗；不要放使用者的私人內容或金鑰。"
+            "送出後繼續做事，不用等回覆；開發者會用公告回覆。同一件事合併成一則。"
+        ),
+        "parameters": native_parameters("dev_channel"),
+    },
+}
+
+GIT_WRITE_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": "git_write",
+        "description": (
+            "在專用空間（touka-projects）的專案裡 commit，或從目前的 commit 建新分支並切過去。"
+            "核准規則和終端指令一樣（Manual 跳卡、Auto 送審查員、YOLO 直接做；沒人在場拒絕）。"
+            "commit 要寫明目前的分支與這次的全部檔案：main、master 一律拒絕（新 repo 先用 "
+            "new_branch 建功能分支）；暫存區有清單以外的改動、檔案裡有疑似金鑰、.env 與私鑰一類的檔"
+            "都拒絕，只說哪個檔哪一行。不能 push，也不能切到已經有的分支。"
+        ),
+        "parameters": native_parameters("git_write"),
+    },
+}
+
+GIT_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": "git",
+        "description": (
+            "看這段對話的專案的 git（只讀，不跑 git、不會改任何東西）：status（分支、檔案狀態、最近的 "
+            "commit）、diff（一個檔的改動；不給 path 時列出有改動的檔；staged 看已暫存的）、log（最近的 "
+            "commit）、branches。.env 與私鑰一類的檔只說隱藏；輸出最多 60 KB，疑似金鑰會遮掉。"
+            "要 commit 或建分支用 git_write。"
+        ),
+        "parameters": native_parameters("git"),
+    },
+}
+
+CITE_OWNER_MESSAGE_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": "cite_owner_message",
+        "description": (
+            "請 Auto 審查員看使用者在這段對話較早說過的一句話，例如「以後在這個專案跑 npm test "
+            "都不用問我」。接下來的動作可能要使用者按核准卡，而他較早的話已經說過以後都可以時才用。"
+            "只要抄那則訊息的一段，完整原文由伺服器去找；這個工具不核准任何事，放不放行由審查員自己"
+            "判斷。同一則回覆裡的工具是同時跑的：先引用，下一則回覆再做動作。使用者這一輪說的話審查員"
+            "本來就看得到，不用引用。"
+        ),
+        "parameters": native_parameters("cite_owner_message"),
+    },
+}
+
 ASK_USER_SCHEMA = {
     "type": "function",
     "function": {
@@ -507,18 +582,42 @@ LEGACY_SHIM_SCHEMAS = [
 
 # in-process 子代理派發（提案 Phase 1 MVP）：schema 為純資料、定義於此（SSOT）；
 # 實作在 src/tools/subagent_tools.py（registry 走延遲載入，避免 import factory 連鎖）。
+# 沒綁專案的對話（第 144 項甲，ADR-0309 修訂）：dispatch_subagent 放整句，群組指回它
+NO_PROJECT_DISPATCH_RULE = (
+    "對話沒綁專案時，子代理只能查看（讀檔、搜尋、research）、不能寫檔："
+    "要它交回的東西請它寫在回報裡；要它產生檔案，先請使用者把對話綁到專案。"
+)
+NO_PROJECT_GROUP_RULE = "對話沒綁專案時，子代理同 dispatch_subagent 只能查看、不能寫檔。"
+# 子代理寫個人空間誰都看不到（第 147 項甲，ADR-0309 修訂）：兩個派工工具的說明都放
+SUBAGENT_WRITE_RULE = "子代理寫檔只能寫專案。"
+# Manual 下子代理拿不到核准卡（開發者通道回報 #3）：dispatch_subagent 放整句，群組指回它
+MANUAL_SUBAGENT_RULE = (
+    "模式是 Manual 時，可寫的子代理寫檔、跑指令都要人核准，子代理拿不到核准卡，會一律被拒"
+    "（只能看的不受影響）：要子代理寫檔或跑指令，先請使用者把對話切到 Auto 或 YOLO"
+    "（子代理刪檔只有 YOLO 能做）。"
+)
+MANUAL_GROUP_RULE = "模式是 Manual 時，可寫的子代理同 dispatch_subagent 寫不了檔、跑不了指令。"
 DISPATCH_SUBAGENT_SCHEMA = {
     "type": "function",
     "function": {
         "name": "dispatch_subagent",
         "description": (
-            "派出一個 in-process 子代理（Touka 內部執行，不外派外部 AI）非同步完成"
-            "單一自包含任務。立即回傳 callback_token——之後用 mission_tools("
+            "派出一個 in-process 子代理（Touka 內部執行，不外派外部 AI）完成單一自包含任務。"
+            "對話綁專案、可寫的子代理一律等它做完才回、直接帶回結果（它改的檔才列在這一回合）；"
+            "只能看的（read_only=true 或對話沒綁專案）立即回傳 callback_token——之後用 mission_tools("
             "action='await_dispatch_result', callback_token=...) 等待結果，期間可先"
-            "做其他事。子代理以受限工具面（Subagent）獨立執行、看不到你的對話上下文、"
+            "做其他事；這一輪沒有 mission_tools 時，一律等子代理做完才回。"
+            "子代理以受限工具面（Subagent）獨立執行、看不到你的對話上下文、"
             "也無法再派子代理。對話綁專案時，子代理看得到同一個專案（scope=project）；"
-            "要它只看不改（例如審查者）就加 read_only=true。何時不要用：任務依賴目前對話上下文，或你幾步內就能"
-            "自己完成時。"
+            "要它只看不改（例如審查者）就加 read_only=true。"
+            + SUBAGENT_WRITE_RULE
+            + NO_PROJECT_DISPATCH_RULE
+            + MANUAL_SUBAGENT_RULE
+            + "專案在專用空間（touka-projects）、"
+            "這一輪有人在場、模式是 Auto 或 YOLO 時，可寫的子代理也能在專案裡跑指令"
+            "（Auto 每條交審查員）；這時會等它做完才回，你這一輪結束後它就不能再跑。"
+            "何時不要用：任務依賴目前對話上下文，"
+            "或你幾步內就能自己完成時。"
         ),
         "parameters": {
             "type": "object",
@@ -543,7 +642,10 @@ DISPATCH_SUBAGENT_SCHEMA = {
                 },
                 "read_only": {
                     "type": "boolean",
-                    "description": "（選）true＝只能查看，不能修改任何檔案（例如審查者）",
+                    "description": (
+                        "（選）true＝只能查看，不能修改任何檔案（例如審查者）；"
+                        "對話沒綁專案時不論給什麼都只能查看"
+                    ),
                 },
             },
             "required": ["goal"],
@@ -560,10 +662,28 @@ DISPATCH_SUBAGENT_GROUP_SCHEMA = {
             "同時派多個 in-process 子代理各跑各的獨立子任務，阻塞至全部完成後把每個"
             "子任務的結構化回報匯總回來。適合把一個大任務拆成數個**彼此獨立**的子任務"
             "並行完成再收斂。並發與子任務數皆有上限。對話綁專案時，子代理看得到同一個專案；"
-            "每個子任務可各自加 read_only=true。何時不要用：子任務彼此相依（改逐一"
-            "派）、或需要「先派了先做別的」的非阻塞語義（改用 dispatch_subagent 拿 token）。"
+            "每個子任務可各自加 read_only=true；可寫的子代理照 dispatch_subagent 的條件能跑指令。"
+            + SUBAGENT_WRITE_RULE
+            + NO_PROJECT_GROUP_RULE
+            + MANUAL_GROUP_RULE
+            + "何時不要用：子任務彼此相依（改逐一"
+            "派）、或只能看的子代理需要「先派了先做別的」的非阻塞語義（改用 dispatch_subagent 拿 token）。"
         ),
         "parameters": native_parameters("dispatch_subagent_group"),
+    },
+}
+
+READ_SUBAGENT_OUTPUT_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": "read_subagent_output",
+        "description": (
+            "讀你派出的子代理的完整結果。只在派工結果帶 full_output（群組是 full_outputs；"
+            "太長、只放了結尾）而你需要"
+            "前面的內容時用，例如它寫在回報裡的程式碼；結尾已經夠用就不必讀。"
+            "一次一段，接著讀給 next_offset。"
+        ),
+        "parameters": native_parameters("read_subagent_output"),
     },
 }
 
@@ -578,6 +698,8 @@ builtin_tools_schema = [
     EXECUTE_COMMAND_SCHEMA,
     GET_COMMAND_RESULT_SCHEMA,
     STOP_COMMAND_SCHEMA,
+    GIT_SCHEMA,
+    GIT_WRITE_SCHEMA,
     SEND_MESSAGE_SCHEMA,
     *FILE_VERB_SCHEMAS,
     CONNECT_MCP_SERVER_SCHEMA,
@@ -588,8 +710,12 @@ builtin_tools_schema = [
     EVOLUTION_IMPLEMENT_AND_VERIFY_SCHEMA,
     MISSION_TOOLS_SCHEMA,
     ASK_USER_SCHEMA,
+    CITE_OWNER_MESSAGE_SCHEMA,
+    LOCAL_FILES_SCHEMA,
+    DEV_CHANNEL_SCHEMA,
     DISPATCH_SUBAGENT_SCHEMA,
     DISPATCH_SUBAGENT_GROUP_SCHEMA,
+    READ_SUBAGENT_OUTPUT_SCHEMA,
 ]
 
 _REQUIRED_ARGUMENTS: dict[str, tuple[str, ...]] = {

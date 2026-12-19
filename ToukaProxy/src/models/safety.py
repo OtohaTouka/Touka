@@ -6,23 +6,30 @@
 ==============  ===========  ========  ===========  ===========
 mode            read_only    safe      dangerous    終端
 ==============  ===========  ========  ===========  ===========
-Manual          ALLOW        CONFIRM   CONFIRM      CONFIRM
+Manual          ALLOW        CONFIRM¹  CONFIRM      CONFIRM
 Auto            ALLOW        ALLOW     REVIEW       REVIEW
 YOLO            ALLOW        ALLOW     ALLOW        ALLOW
 ==============  ===========  ========  ===========  ===========
 
 REVIEW＝交給 Auto 審查員（U2c-3，``services/auto_reviewer.py``，由 ToolExecutor 呼叫）。
+¹ 例外（ADR-0354）：有人在場的聊天那一輪、改這段對話自己的任務清單的四個記帳動作
+（``MANUAL_NO_CARD_ACTIONS``）直接 ALLOW；名單是程式常數，設定檔加不進別的工具。
 
-硬地板（``utils/hard_floor.py`` 程式常數）在最前面判斷，設定檔關不掉：F1–F4、F7 三種模式、
-F5、F6 在 Auto 下都改成 HUMAN_ONLY（只有人能核准），但不把 DENY 放寬。Auto 下含動態 shell
-寫法的指令也是 HUMAN_ONLY。黑名單恆 DENY（凌駕一切、含 YOLO 與 read_only 類）。終端指令
-（terminal_execute）一律算 dangerous（舊 safe_whitelist 已拿掉）。read_only 類＝三模式 ALLOW
-免 HITL（ADR-0089 語意由 tool_risk 承接）。看不懂的模式值一律 CONFIRM（等同 Manual）。
+硬地板（``utils/hard_floor.py`` 程式常數）在最前面判斷，設定檔關不掉：F1–F4、F7、F8（推送與
+改 git 紀錄，ADR-0341）三種模式、F5、F6 在 Auto 下都改成 HUMAN_ONLY（只有人能核准），但不把
+DENY 放寬。Auto 下含動態 shell 寫法的指令也是 HUMAN_ONLY。黑名單恆 DENY（凌駕一切、
+含 YOLO 與 read_only 類）。終端指令（terminal_execute）一律算 dangerous（舊 safe_whitelist
+已拿掉）。read_only 類＝三模式 ALLOW 免 HITL（ADR-0089 語意由 tool_risk 承接）。
+看不懂的模式值一律 CONFIRM（等同 Manual）。
 要隔離的動作（``isolation_policy.requires_isolation``）在 environment 的 ``isolation`` 是 none
 （缺鍵、看不懂的值也算）時，Auto 與 YOLO 改成 HUMAN_ONLY（程式常數，設定檔改不鬆）。
 YOLO 下 dangerous 的 MCP 工具在 ``human_present`` 不是 True 時也是 HUMAN_ONLY（ADR-0272 決定 4）。
 只能看的子代理（environment 的 ``read_only_run``）：不是 read_only 類一律 DENY，
 三種模式都一樣（ADR-0309）。
+子代理的指令（environment 的 ``subagent_run``）：窄開關沒打開、派它的那一輪已經結束、或這次不在
+執行器裡跑，一律 DENY，三種模式都一樣（ADR-0333）；打開時照決策表（Auto 送審、YOLO 放行）。
+``SUBAGENT_DENIED_TOOLS``（``git_write``、``cite_owner_message``）子代理一律 DENY
+（ADR-0341、ADR-0357）。
 """
 
 import logging
@@ -37,7 +44,13 @@ from src.utils.hard_floor import (
     HUMAN_ONLY_CATEGORIES,
     classify_hard_floor,
 )
-from src.utils.isolation_policy import normalize_isolation, requires_isolation
+from src.utils.isolation_policy import (
+    GIT_WRITE_TOOL,
+    TERMINAL_TOOLS,
+    normalize_isolation,
+    requires_isolation,
+)
+from src.utils.presence import PARENT_TURN_ENDED
 
 from .permissions import BasePolicyModel
 from .policy import PolicyContext, PolicyDecision
@@ -49,9 +62,33 @@ RiskClass = Literal["read_only", "safe", "dangerous"]
 _RISK_ORDER: tuple[str, ...] = ("read_only", "safe", "dangerous")
 # 沒有隔離環境時改成只有人能核准的模式（程式常數，設定檔改不鬆）
 _UNISOLATED_HUMAN_ONLY_MODES: frozenset[str] = frozenset({"Auto", "YOLO"})
+# 執行時的風險至少是這一級，設定檔寫得再鬆也一樣（ADR-0317）：小幫手照 Touka 的模式核准，
+# 清單在 Manual 要跳卡、在 Auto 要給審查員。廣告不套，list、read 照樣看得到
+# 開發者通道的回報同理（ADR-0335）：Manual 每則要人按、Auto 交審查員
+# git 寫入（ADR-0341）同終端：Manual 跳卡、Auto 送審查員、YOLO 直接跑
+MIN_TOOL_RISK: dict[tuple[str, str], RiskClass] = {
+    ("local_files", "propose"): "dangerous",
+    ("dev_channel", "report"): "dangerous",
+    (GIT_WRITE_TOOL, "commit"): "dangerous",
+    (GIT_WRITE_TOOL, "new_branch"): "dangerous",
+}
+# 子代理一律不能用的工具（程式常數，不只靠 permissions.json；ADR-0341）：列出與執行都拒絕
+# 請審查員看使用者的話（ADR-0357）也不給：審查子代理的動作時不看它
+CITE_TOOL = "cite_owner_message"
+SUBAGENT_DENIED_TOOLS: frozenset[str] = frozenset({GIT_WRITE_TOOL, CITE_TOOL})
+# Manual 下不跳卡的內部記帳（ADR-0354，程式常數）：有人在場、只改這段對話自己的任務清單時
+TASK_LIST_TOOL = "mission_tools"
+MANUAL_NO_CARD_ACTIONS: frozenset[tuple[str, str]] = frozenset(
+    (TASK_LIST_TOOL, action)
+    for action in ("update_status", "add_tasks", "edit_task", "remove_task")
+)
+MANUAL_OWN_TASK_LIST_REASON = "manual_own_task_list"
+_raised_once: set[tuple[str, str]] = set()
+
 
 class SafetyRules(BaseModel):
     """正則表達式基礎的安全規則集（舊檔的 safe_whitelist 鍵讀到會被忽略）"""
+
     critical_blacklist: list[str] = Field(
         default_factory=list, description="強制攔截的危險指令 Regex 清單"
     )
@@ -76,12 +113,8 @@ class ToolRiskEntry(BaseModel):
     執行取實際動詞的類；動詞缺失／未知＝dangerous（fail-safe，不信任條目自報）。
     """
 
-    action_param: str = Field(
-        "action", description="動詞所在的參數名（如 memory_tools 的 action）"
-    )
-    actions: dict[str, RiskClass] = Field(
-        default_factory=dict, description="動詞 → 風險類"
-    )
+    action_param: str = Field("action", description="動詞所在的參數名（如 memory_tools 的 action）")
+    actions: dict[str, RiskClass] = Field(default_factory=dict, description="動詞 → 風險類")
 
 
 class ToolRiskConfig(BaseModel):
@@ -104,7 +137,13 @@ class ToolRiskConfig(BaseModel):
         *,
         advertisement: bool = False,
     ) -> RiskClass:
-        """求某次調用（或廣告）的風險類。"""
+        """求某次調用（或廣告）的風險類；執行時套 ``MIN_TOOL_RISK`` 的下限。"""
+        risk = self._listed_class(tool_name, action, advertisement=advertisement)
+        return risk if advertisement else _at_least_floor(tool_name, action, risk)
+
+    def _listed_class(
+        self, tool_name: str, action: str | None, *, advertisement: bool
+    ) -> RiskClass:
         entry = self.tools.get(tool_name)
         if entry is None:
             return self.default
@@ -121,19 +160,119 @@ class ToolRiskConfig(BaseModel):
         return "dangerous"
 
     def action_param_for(self, tool_name: str) -> str | None:
-        """聚合工具的動詞參數名；非聚合／未列名 → None（執行層據此抽動詞進審計）。"""
+        """聚合工具的動詞參數名；非聚合／未列名 → None（執行層據此抽動詞進審計）。
+
+        內建分類的工具一律用內建的參數名：設定檔寫成一個字串或換了參數名，下限照樣抽得到動詞。
+        """
+        builtin = BUILTIN_TOOL_RISK.get(tool_name)
+        if builtin is not None:
+            return builtin.action_param if isinstance(builtin, ToolRiskEntry) else None
         entry = self.tools.get(tool_name)
         if isinstance(entry, ToolRiskEntry):
             return entry.action_param
         return None
 
 
+def _at_least_floor(tool_name: str, action: str | None, risk: RiskClass) -> RiskClass:
+    """比下限鬆就改成下限；同一個工具與動作只記一次 warning。"""
+    floor = MIN_TOOL_RISK.get((tool_name, action)) if action is not None else None
+    if floor is None or _RISK_ORDER.index(risk) >= _RISK_ORDER.index(floor):
+        return risk
+    if (tool_name, action) not in _raised_once:
+        _raised_once.add((tool_name, action))
+        logger.warning(
+            "Risk for %s %s raised from %s to the built-in floor %s",
+            tool_name,
+            action,
+            risk,
+            floor,
+        )
+    return floor
+
+
+# 專用空間的專案不能跑（ADR-0332）：任何模式都直接拒絕；拒絕訊息由執行端依這個前綴挑
+PROJECT_SPACE_DENY_PREFIX = "project_space_refused:"
+
+
+def _refused_project(context: PolicyContext, decision: PolicyDecision) -> PolicyDecision | None:
+    """``isolation_refused`` 有原因、而且是要隔離的動作：DENY（已經是 DENY 的保留原因）."""
+    refused = context.environment.get("isolation_refused")
+    if not isinstance(refused, str) or not refused or decision.effect == "DENY":
+        return None
+    if not requires_isolation(context.action, context.resource):
+        return None
+    return PolicyDecision(
+        effect="DENY",
+        reason=f"{PROJECT_SPACE_DENY_PREFIX}{refused}",
+        metadata={**decision.metadata, "isolation": "none", "isolation_refused": refused},
+    )
+
+
+# 子代理的指令（ADR-0333）：不符合窄開關就直接拒絕，任何模式都一樣；拒絕訊息由執行端依前綴挑
+SUBAGENT_DENY_PREFIX = "subagent_commands:"
+SUBAGENT_COMMANDS_NOT_ALLOWED = "not_allowed"  # 派出時不符合（心跳、只能看、Manual、別的專案…）
+SUBAGENT_COMMANDS_NEED_EXECUTOR = "needs_executor"  # 這次不在執行器裡跑
+# 窄開關管的工具：終端，加上取結果、停指令（沒有開關的子代理不列）
+SUBAGENT_COMMAND_TOOLS = TERMINAL_TOOLS | frozenset({"get_command_result", "stop_command"})
+
+
+def _manual_own_task_list(context: PolicyContext, risk: RiskClass) -> bool:
+    """Manual 下不跳卡的內部記帳（ADR-0354）：下面全部成立才算.
+
+    原生工具呼叫（不是 MCP）、在名單裡、算出來是 safe（設定檔調成 dangerous 就照設定）、執行器
+    算好的「有人在場的聊天那一輪」與「只改這段對話自己的清單」都是 True。黑名單、子代理在這之前
+    就擋；底線在 ``evaluate`` 裡之後才套。
+    """
+    environment = context.environment
+    return (
+        context.action == "tool_call"
+        and not environment.get("mcp_server")
+        and (context.resource, environment.get("tool_action")) in MANUAL_NO_CARD_ACTIONS
+        and risk == "safe"
+        and environment.get("attended_turn") is True
+        and environment.get("own_task_list") is True
+    )
+
+
+def _subagent_command_denial(context: PolicyContext, terminal: bool) -> PolicyDecision | None:
+    """子代理的指令工具：窄開關、派它的那一輪、執行器三者缺一就 DENY（其他情況回 None）.
+
+    只有終端看執行器（``terminal_execute`` 的 resource 是指令）；工具清單階段與取結果、停指令的
+    resource 是工具名。專用空間的專案被拒絕（``isolation_refused``）時
+    不在這裡判，交給 ``_require_isolation`` 帶它自己的原因。
+    """
+    environment = context.environment
+    if environment.get("subagent_run") is not True:
+        return None
+    if not terminal and context.resource in SUBAGENT_DENIED_TOOLS:
+        return PolicyDecision(effect="DENY", reason="Sub-agents cannot use this tool (ADR-0341)")
+    if not terminal and context.resource not in SUBAGENT_COMMAND_TOOLS:
+        return None
+    if environment.get("subagent_project_commands") is not True:
+        reason = SUBAGENT_COMMANDS_NOT_ALLOWED
+    elif environment.get("parent_turn_active") is not True:
+        reason = PARENT_TURN_ENDED
+    elif (
+        terminal
+        and not environment.get("isolation_refused")
+        and normalize_isolation(environment.get("isolation")) != "executor"
+    ):
+        reason = SUBAGENT_COMMANDS_NEED_EXECUTOR
+    else:
+        return None
+    return PolicyDecision(effect="DENY", reason=f"{SUBAGENT_DENY_PREFIX}{reason}")
+
+
 def _require_isolation(context: PolicyContext, decision: PolicyDecision) -> PolicyDecision:
     """不放寬：要隔離的動作在層級 none（缺鍵、看不懂的值也算）時，Auto、YOLO 只有人能核准。
 
     審查員與 YOLO 都不能放行，無人在場拒絕；Manual 與看不懂的模式維持原判；DENY 不放寬；
-    底線已經是 HUMAN_ONLY 時保留它的理由，只多標 ``isolation``。
+    底線已經是 HUMAN_ONLY 時保留它的理由，只多標 ``isolation``。專用空間的專案被拒絕時
+    （ADR-0332）任何模式都是 DENY（``_refused_project``）。
     """
+    refused = _refused_project(context, decision)
+    if refused is not None:
+        return refused
     environment = context.environment
     mode = environment.get("auth_level", "Manual")
     if (
@@ -153,11 +292,52 @@ def _require_isolation(context: PolicyContext, decision: PolicyDecision) -> Poli
     )
 
 
+# 舊的設定檔沒有列到的工具仍是 dangerous（fail-safe）。這個工具自己的核准在使用者電腦上的
+# 小幫手視窗（ADR-0312），只有設定檔成功載入、又沒列到它時才併進去；讀不到設定檔不適用。
+BUILTIN_TOOL_RISK: dict[str, RiskClass | ToolRiskEntry] = {
+    "local_files": ToolRiskEntry(
+        action_param="action",
+        actions={
+            "list": "read_only",
+            "read": "read_only",
+            "propose": "dangerous",
+            "create_folder": "safe",
+            "create_file": "safe",
+        },
+    ),
+    # 開發者通道（ADR-0335）：回報 dangerous，Manual 要人按、Auto 交審查員、YOLO 直接送
+    "dev_channel": ToolRiskEntry(
+        action_param="action",
+        actions={
+            "report": "dangerous",
+            "read_announcements": "read_only",
+            "list_announcements": "read_only",
+        },
+    ),
+    GIT_WRITE_TOOL: ToolRiskEntry(
+        action_param="action", actions={"commit": "dangerous", "new_branch": "dangerous"}
+    ),
+    # 看 git（ADR-0341 PR 4b）：只讀、不跑 git，三種模式都直接放行；舊設定檔沒列到時用這裡的
+    "git": ToolRiskEntry(
+        action_param="action",
+        actions={
+            "status": "read_only",
+            "diff": "read_only",
+            "log": "read_only",
+            "branches": "read_only",
+        },
+    ),
+    CITE_TOOL: "read_only",  # 只讀自己這段對話、不放行任何事（ADR-0357）：本身不送審
+    "read_subagent_output": "read_only",  # 只讀自己派出的子代理交回的全文（ADR-0359）
+}
+
+
 class AuthPoliciesConfig(BasePolicyModel):
     """全系統安全策略配置 (SSOT)
 
     對應 auth_policies.json
     """
+
     policies: SafetyRules = Field(..., description="具體的黑白名單規則")
     tool_risk: ToolRiskConfig = Field(
         default_factory=ToolRiskConfig,
@@ -222,6 +402,11 @@ class AuthPoliciesConfig(BasePolicyModel):
                 advertisement=(context.action == "schema_injection"),
             )
 
+        # --- 子代理的指令：窄開關以外一律拒絕，YOLO 也放不寬（ADR-0333）---
+        subagent_denial = _subagent_command_denial(context, terminal)
+        if subagent_denial is not None:
+            return subagent_denial
+
         # --- 只能看的子代理：排在模式決策表之前，YOLO 也放不寬（ADR-0309）---
         if context.environment.get("read_only_run") and risk != "read_only":
             return PolicyDecision(
@@ -237,6 +422,8 @@ class AuthPoliciesConfig(BasePolicyModel):
 
         # --- 第二防禦線：三模式 × {safe, dangerous} 決策表 ---
         if level == "Manual":
+            if _manual_own_task_list(context, risk):
+                return PolicyDecision(effect="ALLOW", reason=MANUAL_OWN_TASK_LIST_REASON)
             # Manual 模式下，所有 safe/dangerous 動作都需人類確認（read_only 已豁免）
             return PolicyDecision(
                 effect="CONFIRM", reason="Manual mode requires HITL for all actions"
@@ -269,11 +456,19 @@ class AuthPoliciesConfig(BasePolicyModel):
                     reason="Dangerous MCP tool in YOLO mode with no human present: only a "
                     "human can approve",
                 )
-            return PolicyDecision(
-                effect="ALLOW", reason="YOLO mode permits non-blacklist actions"
-            )
+            return PolicyDecision(effect="ALLOW", reason="YOLO mode permits non-blacklist actions")
 
         # 預設保險（含已退役的舊名稱）
         return PolicyDecision(
             effect="CONFIRM", reason="Defaulting to confirmation for unknown level"
         )
+
+
+def with_builtin_tool_risk(config: AuthPoliciesConfig) -> AuthPoliciesConfig:
+    """把設定檔沒列到的內建分類補進去；設定檔有列時以設定檔為準。"""
+    tools = config.tool_risk.tools
+    missing = {name: entry for name, entry in BUILTIN_TOOL_RISK.items() if name not in tools}
+    if not missing:
+        return config
+    risk = config.tool_risk.model_copy(update={"tools": {**tools, **missing}})
+    return config.model_copy(update={"tool_risk": risk})

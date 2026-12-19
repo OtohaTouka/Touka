@@ -1,7 +1,7 @@
 """統一工具審批 broker（hitl-unification H2）。
 
 泛化 ``routers/terminal.py`` 的審批機殼（asyncio.Event＋單發解算＋逾時自動拒）成
-Gate-2 全家族（原生／memory／plugin／MCP／終端）共用的同步 HITL 通道：
+Gate-2 全家族（原生／memory／MCP／終端）共用的同步 HITL 通道：
 
 - **請求面**：``tool_executor`` 對 CONFIRM 決策先 ``register`` 再把
   ``tool_approval_request`` 事件（tool_events 封套）推進**當前聊天 SSE 佇列**——
@@ -66,6 +66,8 @@ class ApprovalResolution:
 
     decision: ApprovalDecision | Literal["timeout"]
     response_payload: dict[str, Any] | None = None
+    # 解算端點驗證過的人（``identity.agent_id``）；逾時與找不到時是 None
+    resolver_id: str | None = None
 
 
 class ApprovalService:
@@ -92,7 +94,10 @@ class ApprovalService:
             if len(self._pending) >= MAX_PENDING:
                 logger.warning(
                     "🚫 [Approval] Queue full (%d/%d); rejecting %s (%s).",
-                    len(self._pending), MAX_PENDING, exec_id, tool_name,
+                    len(self._pending),
+                    MAX_PENDING,
+                    exec_id,
+                    tool_name,
                 )
                 return False
             if exec_id in self._pending:
@@ -129,11 +134,7 @@ class ApprovalService:
     ) -> bool:
         """人類解算（單發）：未知／已解算回 False。AUDIT 落 log。"""
         resolved_decision = (
-            decision
-            if decision is not None
-            else "accepted"
-            if approved
-            else "declined"
+            decision if decision is not None else "accepted" if approved else "declined"
         )
         async with self._lock:
             pending = self._pending.get(exec_id)
@@ -145,8 +146,12 @@ class ApprovalService:
             pending.event.set()
         logger.info(
             "🔏 AUDIT [Approval] %s %s by %s (tool=%s, agent=%s, session=%s)",
-            exec_id, pending.decision, resolver,
-            pending.tool_name, pending.agent_id, pending.session_id,
+            exec_id,
+            pending.decision,
+            resolver,
+            pending.tool_name,
+            pending.agent_id,
+            pending.session_id,
         )
         return True
 
@@ -157,8 +162,8 @@ class ApprovalService:
     ) -> ApprovalResolution:
         """等待結構化 interaction；逾時 fail-closed，取消會清除 pending。"""
         pending = self._pending.get(exec_id)
-        if pending is None:
-            return ApprovalResolution(decision="declined")
+        if pending is None:  # 已經收掉或從沒登記：不執行，但不是使用者拒絕（ADR-0318）
+            return ApprovalResolution(decision="cancelled")
         try:
             await asyncio.wait_for(
                 pending.event.wait(),
@@ -175,6 +180,7 @@ class ApprovalService:
             return ApprovalResolution(
                 decision=pending.decision or "declined",
                 response_payload=pending.response_payload,
+                resolver_id=pending.resolver_id,
             )
         finally:
             async with self._lock:

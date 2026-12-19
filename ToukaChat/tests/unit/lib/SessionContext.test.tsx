@@ -8,12 +8,13 @@ import * as connections from '@/lib/connections';
 import { SessionPersistenceNotice } from '@/components/chat/SessionPersistenceNotice';
 import type { Session } from '@/lib/types';
 import { useDebug } from '@/lib/providers/DebugProvider';
+import { useModels } from '@/lib/providers/ModelProvider';
 import { useSessionActions } from '@/hooks/useSessionActions';
 import { migrateFlatToTree } from '@/lib/tree_history';
 import i18n from '@/lib/i18n';
 
 const connectionState = vi.hoisted(() => ({ saveOk: true, userSaved: false, failAssistantSave: false,
-  remote: new Map<string, Session>(), epoch: 1, listeners: new Set<() => void>() }));
+  remote: new Map<string, Session>(), textRevision: new Map<string, string>(), epoch: 1, listeners: new Set<() => void>() }));
 
 // Mock connections.ts functions
 vi.mock('@/lib/connections', () => ({
@@ -26,13 +27,15 @@ vi.mock('@/lib/connections', () => ({
   fetchTouka: vi.fn(async (_proxy: string, path: string, options?: RequestInit) => {
     let body: unknown = [];
     let userSaved = false;
-    if (path === '/v1/models') body = { data: [{ id: 'gpt-4o', name: 'GPT-4o' }] };
+    // 要是可用的模型（enabled）才會被選成預設；沒選到模型時送出會被擋下（e2e-hooks-flake）
+    if (path === '/v1/models') body = { data: [{ id: 'gpt-4o', name: 'GPT-4o', enabled: true }] };
     if (path === '/v1/ui/streams/active') body = { streams: [] };
     if (path.endsWith('/stream/state')) body = { state: null };
     if (path.endsWith('?snapshot=true')) {
       const id = decodeURIComponent(path.split('/').at(-1)!.split('?')[0]);
       const session = connectionState.remote.get(id);
-      body = session ? { exists: true, revision: 'snapshot', session: {
+      // 後端先存了回覆文字版、之後沒人寫過時，存檔的版本就是文字版的版本（ADR-0313 比的是它）
+      body = session ? { exists: true, revision: connectionState.textRevision.get(id) ?? 'snapshot', session: {
         is_home: false, home_for_agent: null, agent_id: null, project_id: null, auth_level: 'Manual',
         active_mcp_servers: [], active_skills: [], context_summary: null, last_activity_at: 1, ...session,
       } } : { exists: false, revision: 'absent', session: null };
@@ -42,7 +45,7 @@ vi.mock('@/lib/connections', () => ({
       userSaved = Object.values(session.messages?.messages ?? {}).some(node => (node as { role: string }).role === 'user');
       const hasAssistant = Object.values(session.messages?.messages ?? {}).some(node => (node as { role: string }).role === 'assistant');
       const saved = connectionState.saveOk && !(connectionState.failAssistantSave && hasAssistant);
-      if (saved) connectionState.remote.set(session.id, session);
+      if (saved) { connectionState.remote.set(session.id, session); connectionState.textRevision.delete(session.id); }
       body = { status: 'success', session_id: decodeURIComponent(path.split('/').at(-1)!),
         persistence: saved ? { status: 'saved', representation: 'full', revision: 'synthetic-revision' } :
           { status: 'unknown', error_code: 1302 } };
@@ -61,6 +64,7 @@ vi.mock('@/lib/connections', () => ({
     onChunk(' World');
     onEvent({ type: 'tool_start', id: 'tool', tool: 'synthetic', args: {} });
     onEvent({ type: 'tool_result', id: 'tool', tool: 'synthetic', status: 'success', result: 'rich' });
+    connectionState.textRevision.set(config.session_id, 'text');
     await onDone({ type: 'touka_stream_terminal', ...coords, generation: 'completed',
       persistence: { status: 'saved', representation: 'text', revision: 'text' } });
   })
@@ -75,7 +79,8 @@ vi.mock('@/hooks/useArtifacts', () => ({
       addArtifact: vi.fn(),
       setManuallyClosed: vi.fn(),
       setCurrentArtifact: vi.fn(),
-      updateArtifact: vi.fn()
+      updateArtifact: vi.fn(),
+      selectWhenLoaded: vi.fn()
     })
   }
 }));
@@ -115,6 +120,7 @@ global.fetch = globalFetch as any;
 const TestComponent = () => {
   const { sessions } = useSessionList();
   const debug = useDebug();
+  const { selectedModel } = useModels();
   const { 
     activeSessionId, handleNewSession, 
     inputValue, setInputValue, handleSend, isSending, history, handleSetProject
@@ -124,6 +130,7 @@ const TestComponent = () => {
     <div>
       <div data-testid="active-id">{activeSessionId}</div>
       <div data-testid="sessions-count">{sessions.length}</div>
+      <div data-testid="selected-model">{selectedModel}</div>
       <div data-testid="sending-status">{isSending ? 'Sending' : 'Ready'}</div>
       <div data-testid="history">{JSON.stringify(history)}</div>
       <input 
@@ -141,6 +148,12 @@ const TestComponent = () => {
   );
 };
 
+/** 等選好模型再按送出：清單還沒回來時，產品不會送（e2e-hooks-flake） */
+async function clickSend(): Promise<void> {
+  await waitFor(() => expect(screen.getByTestId('selected-model')).toHaveTextContent('gpt-4o'));
+  await act(async () => { screen.getByTestId('send-btn').click(); });
+}
+
 describe('SessionContext (Baseline)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -148,6 +161,7 @@ describe('SessionContext (Baseline)', () => {
     connectionState.userSaved = false;
     connectionState.failAssistantSave = false;
     connectionState.remote.clear();
+    connectionState.textRevision.clear();
     connectionState.epoch = 1;
     connectionState.listeners.clear();
     localStorageMock.clear();
@@ -194,9 +208,7 @@ describe('SessionContext (Baseline)', () => {
     fireEvent.change(input, { target: { value: 'Hello' } });
 
     // Send
-    await act(async () => {
-      screen.getByTestId('send-btn').click();
-    });
+    await clickSend();
 
     await waitFor(() => {
       expect(screen.getByTestId('sending-status').textContent).toBe('Ready');
@@ -220,7 +232,7 @@ describe('SessionContext (Baseline)', () => {
     render(<SessionProvider><TestComponent /></SessionProvider>);
     await act(async () => { screen.getByTestId('new-session').click(); });
     fireEvent.change(screen.getByTestId('input'), { target: { value: 'unsaved synthetic' } });
-    await act(async () => { screen.getByTestId('send-btn').click(); });
+    await clickSend();
     expect(connections.fetchChatStream).not.toHaveBeenCalled();
     expect(screen.getByTestId('input')).toHaveValue('unsaved synthetic');
     expect(screen.getByTestId('sending-status').textContent).toBe('Ready');
@@ -230,7 +242,7 @@ describe('SessionContext (Baseline)', () => {
     await act(async () => { screen.getByTestId('new-session').click(); });
     connectionState.failAssistantSave = true;
     fireEvent.change(screen.getByTestId('input'), { target: { value: 'first' } });
-    await act(async () => { screen.getByTestId('send-btn').click(); });
+    await clickSend();
     expect(connections.fetchChatStream).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId('history')).toHaveTextContent('rich');
     await act(async () => { screen.getByRole('button', { name: i18n.t('chat.persistence.recheck') }).click(); });
@@ -240,7 +252,7 @@ describe('SessionContext (Baseline)', () => {
     expect(connections.fetchChatStream).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId('history')).toHaveTextContent('rich');
     fireEvent.change(screen.getByTestId('input'), { target: { value: 'second' } });
-    await act(async () => { screen.getByTestId('send-btn').click(); });
+    await clickSend();
     expect(connections.fetchChatStream).toHaveBeenCalledTimes(2);
   });
   it('actual SessionContext resets Debug payload at the credential scope boundary', async () => {

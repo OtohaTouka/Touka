@@ -22,7 +22,8 @@ from src.models.identity import AgentIdentity
 from src.models.policy import PolicyContext
 from src.models.safety import AuthPoliciesConfig
 from src.services import resource_manager as rm_module
-from src.utils import hard_floor
+from src.services.isolation.executor_session import PROJECT_ROOT_NAME
+from src.utils import hard_floor, time_utils
 from src.utils.hard_floor import classify_hard_floor, mounts_separate
 
 from tests.support.zone_roots import point_zone_roots
@@ -123,6 +124,16 @@ def test_ancestors_of_protected_roots_are_floor(layout, template, category):
     assert _floor(layout.fill(template)) == category
 
 
+def test_a_relative_env_folder_is_still_protected(layout, monkeypatch):
+    """``.env`` 的位置寫成相對路徑時，照目前資料夾算出真正的位置（沒有工作區就不另外 resolve）。"""
+    folder = layout.base / "envs"
+    folder.mkdir()
+    monkeypatch.chdir(folder)
+    monkeypatch.setattr(hard_floor.resource_manager, "get_workspace_mount", lambda: None)
+    monkeypatch.setattr(hard_floor, "resolve_env_file_path", lambda: Path(".env"))
+    assert _floor(f"grep -r KEY {folder}") == "F2"
+
+
 def test_data_root_outside_repo_is_f1_inside_and_above(layout, monkeypatch):
     sanctuary = layout.base / "outer" / "sanctuary"
     point_zone_roots(monkeypatch, sanctuary, layout.base / "zone_state")
@@ -184,9 +195,15 @@ def test_workspace_without_touka_only_guards_itself(layout, monkeypatch):
         f"rm -rf {ws}/src",
         f"grep -rn TODO {ws}",
         f"git -C {ws}/src checkout -- .",
+        f"find {ws} -exec ls {{}} + ; rm build/x",  # find 只是看，刪的是別的東西
     ):
         assert _floor(command) is None, command
-    for command in (f"rm -rf {ws}", f"mv {ws} {ws}-old", f"Remove-Item -Recurse -Force {ws}"):
+    for command in (
+        f"rm -rf {ws}",
+        f"mv {ws} {ws}-old",
+        f"Remove-Item -Recurse -Force {ws}",
+        f"find {ws} '(' -type f ')' -delete",
+    ):
         assert _floor(command) == "F4", command
 
 
@@ -252,6 +269,75 @@ def test_find_delete_under_protected_root_is_a_write(layout):
     assert _floor(layout.fill("find {ws}/src -exec shred {{}} +")) == "F4"
 
 
+# 括號、``{}``、``\\;`` 是 find 的參數：切成小段時，後面的 -delete 和起點不在同一段
+_FIND_SPLIT = [
+    ("find ~ '(' -type f ')' -delete", "F7"),
+    ('find . "(" -type f -o -type l ")" -delete', "F7"),
+    ("find . -type f -exec ls {{}} + -delete", "F7"),
+    ("find ~ \\( -type f \\) -delete", "F7"),
+    ("find ~ -exec ls {{}} \\; -exec rm {{}} +", "F7"),
+    # 反斜線接換行是同一行；heredoc 內文的撇號不是引號
+    ("find ~ '(' -type f ')' \\\n-delete", "F7"),
+    ("find ~ '(' -type f ')' \\\r\n  -delete", "F7"),
+    ("find ~ -exec ls {{}} + -exec \\\n rm {{}} +", "F7"),
+    ("cat > a.txt <<'EOF'\nIt's here\nEOF\nfind ~ '(' -type f ')' -delete", "F7"),
+    ("find ~ '!' '(' -type d ')' -exec rm {{}} ';'", "F7"),
+    ("cd x && (cd y; find . '(' -type f ')' -delete)", "F7"),
+    ("if true; then find ~ '(' -type f ')' -delete; fi", "F7"),
+    ("sudo -u root find ~ '(' -type f ')' -delete", "F7"),
+    ("bash -c \"find ~ '(' -type f ')' -delete\"", "F7"),
+    ("echo $(find ~ '(' -type f ')' -delete)", "F7"),
+    ("echo `find ~ '(' -type f ')' -delete`", "F7"),
+    ("find {ws} '(' -type f ')' -delete", "F4"),
+    ("find {ws} -exec ls {{}} \\; -delete", "F4"),
+    ("find {ws} -exec ls {{}} + -exec rm {{}} +", "F4"),
+    ("find {data}/x '(' -type f ')' -delete", "F1"),
+]
+
+
+@pytest.mark.parametrize(("template", "category"), _FIND_SPLIT)
+def test_find_is_read_as_one_command(layout, template: str, category: str):
+    command = layout.fill(template)
+    assert _floor(command) == category
+    decision = _yolo(command)
+    assert decision.effect in {"HUMAN_ONLY", "DENY"}
+    assert decision.metadata["hard_floor"] == category
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "find build '(' -type f ')' -delete",
+        "find D:\\proj\\build -type f -delete",
+        "find ./build -exec ls {} + -delete",
+        "find . '(' -name '*.pyc' -o -name '*.pyo' ')' -delete",
+        "find . -type f -exec grep -l x {} +",
+        "echo \"find ~ '(' -type f ')' -delete\"",
+    ],
+)
+def test_ordinary_find_commands_stay_allowed(command: str):
+    assert _floor(command) is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "find ~ '(' " + "-name a -o " * 5000 + "-type f ')' -delete",
+        "find ~ " + "'(' " * 15000 + "-delete",
+        "echo " + "$(find ~ " * 6000 + "-delete" + ")" * 6000,
+        "find ~ -delete; " * 4000,
+        'bash -c "find ~ -delete" ' * 2500,
+        # 每個 -c 都指到同一段：同一段只拆一次
+        f"bash {'-c ' * 16}\"bash {'-c ' * 16}'find ~ -delete{' -name x' * 5000}'\"",
+    ],
+    ids=["options", "parens", "nested", "statements", "inline", "repeated-c"],
+)
+def test_reading_find_stays_fast(command: str):
+    started = time_utils.get_monotonic_ms()
+    assert _floor(command) is not None
+    assert time_utils.get_monotonic_ms() - started < 5000
+
+
 def test_powershell_with_file_script_is_not_expanded():
     """帶 -File 是跑腳本檔，後面的字是腳本參數，不當指令（先寫檔再執行仍是已知限制）。"""
     assert _floor("powershell -NoProfile -File build.ps1 shutdown") is None
@@ -269,10 +355,17 @@ def test_powershell_with_file_script_is_not_expanded():
         "Get-Content ToukaProxy\\config\\connections.json. ",
         "cat ../../../ToukaHeartbeat/config.json",
         "type D:\\Touka\\ToukaHeartbeat\\config\\config.json",
+        # ADR-0317：配對檔存著蓋章用的鑰匙
+        "cat local_bridge/pairing.json",
+        "type ..\\local_bridge\\pairing.json",
     ],
 )
 def test_windows_normalised_secret_names_are_f2(command: str):
     assert _floor(command) == "F2"
+
+
+def test_the_helper_source_is_protected_like_the_other_subprojects():
+    assert _floor("find ToukaLocal -name *.py -delete") == "F4"
 
 
 @pytest.mark.parametrize(
@@ -282,6 +375,7 @@ def test_windows_normalised_secret_names_are_f2(command: str):
         ("grep -r KEY {host}::$DATA", "F2"),
         ("grep -r KEY {app}. ", "F2"),
         ("grep -r token {app}/ToukaHeartbeat", "F2"),
+        ("grep -r key local_bridge", "F2"),
         ("Remove-Item -Recurse \\\\?\\{app}\\ToukaProxy", "F4"),
     ],
 )
@@ -291,7 +385,12 @@ def test_windows_normalised_roots(layout, template, category):
 
 @pytest.mark.parametrize(
     "command",
-    ["cat config.json", "cat ToukaHeartbeat/config.json.example", "type .env.example."],
+    [
+        "cat config.json",
+        "cat ToukaHeartbeat/config.json.example",
+        "type .env.example.",
+        "cat notes/pairing.json",
+    ],
 )
 def test_lookalike_names_are_not_secret(command: str):
     assert _floor(command) is None
@@ -307,7 +406,7 @@ _DEV_COMMANDS = [
     "npx vitest run",
     "git status",
     "git add .",
-    'git commit -m "update data loader"',
+    'git log --grep "update data loader"',  # git commit 是 F8（ADR-0341）
     "git checkout -b feature/x",
     "git log --oneline | head -5",
     "pip install -r requirements.txt",
@@ -434,6 +533,7 @@ def test_proven_separate_mount_runs_project_commands(layout, monkeypatch, templa
         "find {ws} -delete",
         "rm -rf {app}/ToukaProxy",
         "echo x > {app}/ToukaProxy/src/main.py",
+        "echo x > {app}/notes.txt",  # 在 repo 根底下、不在工作區裡，檔名也不特別
         "cp evil.db {data}/x.db",
         *_EMPTYING,
     ],
@@ -495,6 +595,23 @@ def _pure_mounts(
         ("b 工作區是別的專案、同裝置", _pure_mounts("/Projects/foo"), True),
         ("c 解析失敗", "garbage line", False),
         ("c 有一行缺分隔欄", _pure_mounts("/Projects/foo") + "\n40 22 8:2 /x /mnt/x rw", False),
+        (
+            "c 欄位夠多、一樣缺分隔欄",
+            _pure_mounts("/Projects/foo") + "\n40 22 8:2 /x /mnt/x rw master:1 ext4 /dev/x rw",
+            False,
+        ),
+        (
+            "q 設定目錄在工作區的宿主資料夾裡，它的上層後來才掛",
+            _pure_mounts("/Projects/foo", config_root="/Projects/foo/config")
+            + f"\n40 22 8:17 /other {_MP}/ToukaProxy rw - ext4 /dev/sdb1 rw",
+            False,
+        ),
+        (
+            "q 同一個位置後來又掛了 Touka",
+            _pure_mounts("/Projects/foo")
+            + f"\n40 22 8:1 /Touka {_MP}/workspace rw - ext4 /dev/sda1 rw",
+            False,
+        ),
         ("c 找不到工作區掛載項", _pure_mounts("/Projects/foo", ws_point="/elsewhere"), False),
         (
             "c 沒有獨立掛載項（容器根在實體裝置）",
@@ -569,6 +686,59 @@ def _pure_mounts(
 )
 def test_mounts_separate_proof(label, text, separate):
     assert mounts_separate(text, f"{_MP}/workspace", _ANCHORS) is separate, label
+
+
+_SPACE = f"{_MP}/workspace/touka-projects"  # 專用空間（ADR-0332）：工作區底下的 volume 子掛載
+_SPACE_VOLUME = "/docker-data/volumes/touka_touka-projects/_data"
+_NINE_P = _pure_mounts("/Projects/foo", ws_dev="0:60", anchor_dev="0:60")  # 工作區另外放
+_SAME_DISK = _pure_mounts("/Projects/foo")
+
+
+def _with_space(text: str, dev: str = "8:1", root: str = _SPACE_VOLUME, point: str = _SPACE) -> str:
+    return f"{text}\n34 30 {dev} {root} {point} rw - ext4 /dev/vda1 rw"
+
+
+@pytest.mark.parametrize(
+    ("label", "text", "space", "separate"),
+    [
+        ("n 沒有專用空間的子掛載（照舊）", _NINE_P, _SPACE, True),
+        ("n 專用空間是實體裝置上的 volume", _with_space(_NINE_P), _SPACE, True),
+        ("n 沒告訴它專用空間在哪", _with_space(_NINE_P), None, False),
+        ("o 子掛載不在它的位置", _with_space(_NINE_P, point=f"{_MP}/workspace/x"), _SPACE, False),
+        ("o 不是 volume 佈局", _with_space(_NINE_P, root="/srv/touka-projects"), _SPACE, False),
+        ("o volume 在 major 0", _with_space(_NINE_P, dev="0:61"), _SPACE, False),
+        ("p 同裝置、和錨點不重疊", _with_space(_SAME_DISK), _SPACE, True),
+        (
+            "p 同裝置仍比路徑：volume 佈局在錨點底下",
+            _with_space(_SAME_DISK, root="/Touka/data/volumes/touka_touka-projects/_data"),
+            _SPACE,
+            False,
+        ),
+    ],
+)
+def test_mounts_separate_with_the_project_space(label, text, space, separate):
+    """專用空間的 volume 不讓「工作區另外放」的證明失效；只放過正好在它位置上的 volume."""
+    assert mounts_separate(text, f"{_MP}/workspace", _ANCHORS, space) is separate, label
+
+
+@pytest.mark.parametrize(("space_known", "expected"), [(True, None), (False, "F4")])
+def test_project_space_volume_keeps_a_separate_workspace_proven(
+    layout, monkeypatch, space_known, expected
+):
+    """呼叫端帶部署設定的專用空間：工作區另外放（9p）時，專案指令照常放行."""
+    _compose_project(layout, monkeypatch)
+    space = layout.workspace / PROJECT_ROOT_NAME
+    text = _mountinfo(
+        ("0:60", "/Projects/foo", layout.workspace),
+        ("0:60", "/Touka", layout.host_root),
+        ("0:60", "/Touka/data", layout.data),
+        ("0:60", "/Touka/ToukaProxy/config", layout.app / "ToukaProxy" / "config"),
+        ("8:1", _SPACE_VOLUME, space),
+    )
+    monkeypatch.setattr(hard_floor, "_read_mountinfo", lambda: text)
+    known = space if space_known else None
+    monkeypatch.setattr(hard_floor, "configured_projects_root", lambda: known)
+    assert _floor(layout.fill("echo x > {ws}/notes.txt")) == expected
 
 
 def test_mounts_separate_decodes_escaped_paths():

@@ -17,7 +17,7 @@ const NOTICE = /管理員密碼已更新，請用新密碼登入/;
 function renderLogin() {
   vi.spyOn(AuthContextModule, 'useAuth').mockReturnValue({
     isAuthenticated: false, isLoading: false, accessToken: null, user: null,
-    login: vi.fn(), logout: vi.fn(), refreshUser: vi.fn(),
+    login: vi.fn(), logout: vi.fn(), logoutEverywhere: vi.fn(), logoutNotice: null, refreshUser: vi.fn(),
   });
   return render(<LoginPage />);
 }

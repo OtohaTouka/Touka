@@ -212,10 +212,11 @@ async def test_ldh_issues_no_card_for_a_user_id():
 async def test_ldh_card_is_refused_when_the_user_list_cannot_be_read(monkeypatch):
     card = await _ldh_card()
 
-    def _broken(_self: AuthService) -> bool:
+    def _broken(_self: AuthService) -> list:
         raise OSError(MARKER)
 
-    monkeypatch.setattr(AuthService, "any_claimed_user", _broken)
+    # PR 2a 起 verify_token 讀一次使用者清單（classify_bearer），讀不到就拒絕
+    monkeypatch.setattr(AuthService, "get_all_users", _broken)
     assert identity_service.verify_token(card) is None
 
 
@@ -244,7 +245,7 @@ def executor_env(monkeypatch: pytest.MonkeyPatch) -> None:
             return None
         return {"id": session_id, "project_id": "bound-project"}
 
-    async def _level_for(_identity: Any, _project_root: Any) -> LevelDecision:
+    async def _level_for(_identity: Any, _project_root: Any, **_kw: Any) -> LevelDecision:
         return LevelDecision("none", "native_platform")
 
     monkeypatch.setattr(session_service, "get_session_by_id", _session)
@@ -266,7 +267,6 @@ async def _run_tool(
         protocol_manager=None,
         tool_registry={name: recorder},
         memory_tool_registry={},
-        plugin_registry={},
         enforce_advertised=False,
     )
     actor = AgentIdentity.for_role(agent_id="ProjectProbe", role="Owner", is_human=False)

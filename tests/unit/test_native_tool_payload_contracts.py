@@ -23,7 +23,7 @@ from src.models.policy import PolicyContext
 from src.models.safety import AuthPoliciesConfig
 from src.services.permission_service import permission_service
 from src.services.tool_executor import ToolExecutor
-from src.tools.builtin import tool_registry
+from src.tools.builtin import builtin_tools_schema, tool_registry
 from src.tools.builtin.schemas import (
     CREATE_SKILL_SCHEMA,
     DISPATCH_SUBAGENT_GROUP_SCHEMA,
@@ -50,7 +50,7 @@ async def _execute_public_call(
     monkeypatch.setattr(
         "src.utils.async_db.session_service.get_session_by_id", AsyncMock(return_value=None)
     )
-    executor = ToolExecutor(None, {name: handler}, {}, {}, enforce_advertised=False)
+    executor = ToolExecutor(None, {name: handler}, {}, enforce_advertised=False)
     result = await executor.execute_to_queue(
         name,
         args,
@@ -216,7 +216,16 @@ async def test_complete_native_payload_excludes_legacy_memory_vault() -> None:
     permission.is_tool_allowed.side_effect = lambda name, grant: grant.allows(name)
     permission.is_mcp_server_allowed.return_value = True
     permission.evaluate_policy.return_value = MagicMock(effect="ALLOW", reason=None)
-    with patch("src.middleware.layers.tool.permission_service", permission):
+    # local_files 只列給配對的人（ADR-0312）、dev_channel 只在開關打開時列（ADR-0335）；這裡要檢查
+    # 它們送到各家供應商的格式，所以直接開啟。
+    with (
+        patch("src.middleware.layers.tool.permission_service", permission),
+        patch("src.middleware.layers.tool.local_files_availability", return_value="offered"),
+        patch(
+            "src.middleware.layers.tool.offered_builtin_schemas",
+            return_value=list(builtin_tools_schema),
+        ),
+    ):
         await ToolLayer().process(request, ctx)
     names = {tool["function"]["name"] for tool in request.tools if isinstance(tool, dict)}
     assert {"memory_tools", "read", "write"} <= names
@@ -321,19 +330,20 @@ async def test_native_write_risk_and_denials_preserve_existing_gates(
         action="tool_call",
         environment={"auth_level": level, "tool_action": action},
     )
+    # ADR-0350：封存與整理重複是 safe，Auto 直接執行；Manual 仍要人按
     assert (
         policy.evaluate(context).effect
-        == {"Manual": "CONFIRM", "Auto": "REVIEW", "YOLO": "ALLOW"}[level]
+        == {"Manual": "CONFIRM", "Auto": "ALLOW", "YOLO": "ALLOW"}[level]
     )
-    # Even YOLO must obey an explicit PaC denial (e.g. blacklist).
-    if level == "YOLO":
+    # Levels that ALLOW must still obey an explicit PaC denial (e.g. blacklist).
+    if level in {"Auto", "YOLO"}:
         policy.policies.critical_blacklist = ["^memory_tools$"]
     gate = MagicMock()
     gate.get_tool_action_param.return_value = "action"
     gate.evaluate_policy.side_effect = policy.evaluate
     monkeypatch.setattr("src.services.tool_executor.permission_service", gate)
     backend = AsyncMock()
-    executor = ToolExecutor(None, {"memory_tools": backend}, {}, {}, enforce_advertised=False)
+    executor = ToolExecutor(None, {"memory_tools": backend}, {}, enforce_advertised=False)
     result = await executor.execute_to_queue(
         "memory_tools",
         {

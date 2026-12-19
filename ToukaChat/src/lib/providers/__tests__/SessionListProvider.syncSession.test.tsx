@@ -401,9 +401,9 @@ describe('R2 snapshot binding and explicit recovery', () => {
       act(() => result.current.applySavedHome('s1', 'Alice', true));
       await act(async () => { expect(await result.current.recheckSession('s1')).toMatchObject({ status: 'saved' }); });
     });
+    // 存檔沒人動過才准重試（ADR-0313）；家欄位不算內容，設家後照樣可以重試
     it('the save-only retry stays available after the home changed: its revision is still current', async () => {
-      const other = () => ({ ...local(), title: 'someone else' });
-      const { result } = await created(other);
+      const { result } = await created();
       fetchToukaMock.mockImplementationOnce(async () => { throw new Error('commit response lost'); });
       await act(async () => { await result.current.updateSessionTitle('s1', 'next'); });
       await act(async () => { await result.current.recheckSession('s1'); });
@@ -452,7 +452,7 @@ describe('R2 snapshot binding and explicit recovery', () => {
       expect(result.current.getSession('s1')).toMatchObject({ title: 'final', ...homeFields });
     });
     it('a save-only retry in flight when the home is set keeps the new home', async () => {
-      const { result } = await created(() => ({ ...local(), title: 'someone else' }));
+      const { result } = await created();
       fetchToukaMock.mockImplementationOnce(async () => { throw new Error('commit response lost'); });
       await act(async () => { await result.current.updateSessionTitle('s1', 'next'); });
       await act(async () => { await result.current.recheckSession('s1'); });
@@ -464,6 +464,50 @@ describe('R2 snapshot binding and explicit recovery', () => {
       act(() => result.current.applySavedHome('s1', 'Alice', true));
       await act(async () => { response.resolve(saved('r4')); expect(await retry).toMatchObject({ status: 'saved' }); });
       expect(result.current.getSession('s1')).toMatchObject({ title: 'next', ...homeFields });
+    });
+    // 設家前送出的讀檔晚回來：帶的是設家前的家欄位，不能蓋掉設家的結果（ADR-0301 修訂 2026-12-15）
+    describe('a read of the stored copy in flight when the home is set keeps the new home', () => {
+      type Ui = { current: ReturnType<typeof useSessionList> };
+      const nothing = async () => {};
+      const loseSave = async (ui: Ui) => {
+        fetchToukaMock.mockImplementationOnce(async () => { throw new Error('commit response lost'); });
+        await act(async () => { await ui.current.updateSessionTitle('s1', 'next'); });
+      };
+      const refuseSave = async (ui: Ui) => {
+        await loseSave(ui);
+        await act(async () => { await ui.current.recheckSession('s1'); });
+        expect(ui.current.canAdoptStored('s1')).toBe(true);
+      };
+      const loseRevision = async (ui: Ui) => {
+        fetchToukaMock.mockResolvedValueOnce(okJson([{ ...local(), revision: undefined }]));
+        await act(async () => { await ui.current.refreshSessions(); });
+      };
+      it.each<[string, string, (ui: Ui) => Promise<void>, (ui: Ui) => Promise<unknown>]>([
+        ['reconnecting to a turn', 't', nothing, ui => ui.current.prepareResume('s1')],
+        ['a recheck', 'next', loseSave, ui => ui.current.recheckSession('s1')],
+        ['switching to the stored copy', 'theirs', refuseSave, ui => ui.current.adoptStoredSession('s1')],
+        ['the read before a save without a revision', 't', loseRevision, ui => ui.current.updateSessionTitle('s1', 'mine')],
+        ['an import confirmed to overwrite', 't', nothing,
+          ui => ui.current.syncSession({ ...local(), title: 'import' }, undefined, { overwrite: true })],
+      ])('%s', async (_case, title, prepare, read) => {
+        const stored = () => ({ ...local(), title });
+        const { result } = await created(stored);
+        await prepare(result);
+        const response = deferred<Response>();
+        fetchToukaMock.mockReturnValueOnce(response.promise);
+        let reading!: Promise<unknown>;
+        act(() => { reading = read(result); });
+        await act(async () => {});
+        act(() => result.current.applySavedHome('s1', 'Alice', true));
+        await act(async () => { response.resolve(present(stored(), 'r2')); await reading; });
+        expect(result.current.getSession('s1')).toMatchObject(homeFields);
+        // 確認過的那一份也要對：下一輪結束時畫面換成它
+        const producer = result.current.beginProducer('s1')!;
+        await act(async () => {
+          await result.current.completeProducer(producer, current => ({ ...current, title: 'final' }), { status: 'skipped', reason: 'no_text' });
+        });
+        expect(result.current.getSession('s1')).toMatchObject({ title: 'final', ...homeFields });
+      });
     });
     it('after a list refresh without a revision the next command still saves', async () => {
       const { result } = await created();
@@ -525,16 +569,14 @@ describe('R2 snapshot binding and explicit recovery', () => {
       remote = { ...remote!, ...homeFields };
       await act(async () => { expect(await result.current.updateSessionTitle('s1', 'next')).toMatchObject({ status: 'saved' }); });
     });
-    it('a first save done by the explicit save-only retry counts as saved here', async () => {
+    // 同編號的存檔只能由匯入時同意的覆蓋蓋過去，不能靠重試（ADR-0313）
+    it('a first save done by an explicitly confirmed import overwrite counts as saved here', async () => {
       const rendered = renderHook(() => useSessionList(), { wrapper });
       await act(async () => {});
       const { result } = rendered;
       fetchToukaMock.mockReset();
-      fetchToukaMock.mockImplementation(async () => present({ ...local(), title: 'other' }, 'r0'));
-      await act(async () => { expect(await result.current.syncSession(local())).toMatchObject({ status: 'failed' }); });
-      await act(async () => { await result.current.recheckSession('s1'); });
-      fetchToukaMock.mockImplementation(async (_proxy, _path, options) => options?.method === 'POST' ? saved('r1') : present(local(), 'r2'));
-      await act(async () => { expect(await result.current.retrySaveSession('s1')).toMatchObject({ status: 'saved' }); });
+      fetchToukaMock.mockImplementation(async (_proxy, _path, options) => options?.method === 'POST' ? saved('r1') : present({ ...local(), title: 'other' }, 'r0'));
+      await act(async () => { expect(await result.current.syncSession(local(), undefined, { overwrite: true })).toMatchObject({ status: 'saved' }); });
       act(() => result.current.applySavedHome('s1', 'Alice', true));
       fetchToukaMock.mockImplementation(async (_proxy, _path, options) => options?.method === 'POST'
         ? saved('r3') : present({ ...local(), ...homeFields }, 'r2'));

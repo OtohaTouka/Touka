@@ -5,8 +5,8 @@
  * processStreamChunk/finalizeStream 只出現在 mock 行 never in expect()＝零斷言；
  * 砍 `if (activeStream)` 閘或刪 finalize 分支全綠。本檔以可控 StreamRegistry
  * 驅動 :143-154 的效應，鎖住：
- * - active 串流有 aiText → processStreamChunk 即時餵入
- * - active entry 消失（串流完成）→ finalizeStream 以最後文字回填
+ * - active 串流有 aiText → processStreamChunk 即時餵入；不在送出中（結束或出錯後 entry 還留著）就不餵
+ * - active entry 消失（串流完成）→ finalizeStream 以最後文字與這則回覆的節點 id 回填
  * - 從未有 active 串流 → 兩者皆不觸發
  *
  * 骨架前例：ChatProvider.authLevel.test.tsx（同一 mock 佈局）。
@@ -20,7 +20,7 @@ const finalizeStream = vi.fn();
 let sessions: Record<string, unknown>[] = [];
 const setSessions = vi.fn();
 let currentStream:
-  | { tree: Record<string, unknown>; status: string; aiText: string }
+  | { tree: Record<string, unknown>; status: string; aiText: string; assistantMsgId: string }
   | undefined;
 
 vi.mock('@/hooks/useArtifacts', () => ({
@@ -63,7 +63,7 @@ describe('ChatProvider artifact 協調 wiring（E42/ADR-0080）', () => {
     act(() => { result.current.setActiveSessionId('s1'); });
 
     // 串流中：chunk 即時餵入（變異 :144 `if (activeStream)` → `if (false)` 即紅）
-    currentStream = { tree: {}, status: 'streaming', aiText: '<artifact>part1' };
+    currentStream = { tree: {}, status: 'streaming', aiText: '<artifact>part1', assistantMsgId: 'n1' };
     act(() => { rerender(); });
     expect(processStreamChunk).toHaveBeenCalledWith('<artifact>part1');
     expect(finalizeStream).not.toHaveBeenCalled();
@@ -73,7 +73,16 @@ describe('ChatProvider artifact 協調 wiring（E42/ADR-0080）', () => {
     currentStream = undefined;
     act(() => { rerender(); });
     expect(finalizeStream).toHaveBeenCalledTimes(1);
-    expect(finalizeStream).toHaveBeenCalledWith('<artifact>part1');
+    expect(finalizeStream).toHaveBeenCalledWith('<artifact>part1', 'n1');
+  });
+
+  it('串流不在送出中（結束或出錯後 entry 還留著）→ 不再餵 processStreamChunk', () => {
+    const { result, rerender } = renderHook(() => useChat(), { wrapper });
+    act(() => { result.current.setActiveSessionId('s1'); });
+    // artifact-feedback PR 1：這時清單已照歷史重新擷取，串流中記的 id 失效，再餵會選到空白
+    currentStream = { tree: {}, status: 'error', aiText: '<artifact>part1', assistantMsgId: 'n1' };
+    act(() => { rerender(); });
+    expect(processStreamChunk).not.toHaveBeenCalled();
   });
 
   it('從未有 active 串流 → 兩者皆不觸發（背景串流不打擾面板）', () => {

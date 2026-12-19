@@ -14,6 +14,7 @@ from typing import Any
 from src.services.ask_user_store import get_ask_user_store
 from src.services.hooks.notifications import notify_agent_question
 from src.utils.ask_user_stop import is_blank_answer, mark_answered, mark_unanswered
+from src.utils.presence import TURN_STREAM_ID
 
 logger = logging.getLogger(__name__)
 
@@ -53,9 +54,10 @@ async def ask_user(
     store = get_ask_user_store()
     # 不用工具呼叫編號：有些模型是流水號，猜得到，兩段對話同時問也會撞在一起（ADR-0300）
     token = store.generate_token()
-    store.register(token)
-    await _emit_event({"type": "ask_user_request", "id": token, "questions": questions})
     ctx = kwargs.get("_ctx")
+    asking = ctx or {}
+    store.register(token, (asking.get("session_id"), asking.get(TURN_STREAM_ID)))
+    await _emit_event({"type": "ask_user_request", "id": token, "questions": questions})
     notify_agent_question(ctx or {})
 
     result = await store.wait_for_answer(token, timeout=timeout)

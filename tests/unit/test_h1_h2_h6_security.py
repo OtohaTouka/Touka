@@ -164,6 +164,10 @@ def test_auth_service_refresh_returns_both_tokens():
     # 進 max() 比較炸。無水位＝閘不觸發（此測試聚焦 H6 輪替回雙 token）。
     mock_user.password_changed_at = None
     mock_user.tokens_revoked_at = None
+    # login-refresh PR 2：每個裝置的續期卡欄位同樣用真實 User 的預設（沒有 session、還沒轉換過），
+    # 這張沒有 sid 的卡走升級前的規則。
+    mock_user.refresh_sessions = []
+    mock_user.legacy_converted_at = None
 
     with (
         patch.object(svc, "_read_users", return_value=[mock_user]),

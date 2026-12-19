@@ -40,7 +40,7 @@ ToukaChat 具備強大的適配能力，可以連接多種後端服務：
 - **首次設定精靈：失敗即現與雙目錄／嵌入模型管理 (Setup Wizard) — ADR-0118** ⭐（2026-07-02）：
   - **失敗即現 (Fail-loud)**：`SetupWizard.tsx` 不再吞掉錯誤；`Step1SystemHealth.tsx` 與 `Step3ApiKeys.tsx` 各自負責套用請求、檢查 `res.ok`、顯示錯誤，且**僅在成功時前進**（與 Step2／Step5 對齊）。注意 `fetchTouka` 對 4xx/5xx **不會拋出**，呼叫端必須自行檢查 `res.ok`（擴充 ADR-0053）。
   - **Step5 雙主機目錄配置**：同時設定 `SANCTUARY_DATA_PATH`（資料目錄 → 容器 `/app/data`）與 `WORKSPACE_ROOT`（工作區根目錄 → `/app/workspace`），兩者皆以**主機路徑**寫入 `.env` 供 docker-compose bind-mount；設定主機路徑後需 `docker compose up` 重新掛載方能生效（Docker 固有行為）。新增 `SetupStatus.workspace_root_is_default` 欄位。
-  - **Step1 嵌入模型下載與切換**：可下載嵌入模型至 HF 快取（背景任務＋輪詢狀態、逐檔位元組進度、快取命中略過；純累加、絕不刪除既有模型）；切換模型時若偵測到既有記憶且模型不同，會**要求使用者確認**（`force` 旗標）方可寫入 `EMBEDDING_MODEL`（免重啟即時生效，向量重嵌入為離線維護、不自動觸發）。
+  - **Step1 嵌入模型下載與切換**：可下載嵌入模型至 HF 快取（背景任務＋輪詢狀態、逐檔位元組進度、快取命中略過；純累加、絕不刪除既有模型）；切換模型時若偵測到既有記憶且模型不同，會**要求使用者確認**（`force` 旗標）方可寫入 `EMBEDDING_MODEL`（免重啟即時生效，向量重嵌入為離線維護、不自動觸發）。ADR-0314 起選單多了中文推薦的 `intfloat/multilingual-e5-base`（新安裝的範例設定寫它，所以預選它）；選的就是目前的模型時也先確認已下載，下載失敗可以按「先略過」。
 
 ---
 
@@ -52,7 +52,7 @@ ToukaChat 具備強大的適配能力，可以連接多種後端服務：
 
 ToukaChat 遵循嚴格的 TDD 與 SOLID 原則。
 
-建置與驗證工具鏈固定為 **Node.js 24.22.1 LTS／npm 11.19.1**；版本由
+建置與驗證工具鏈固定為 **Node.js 24.22.3 LTS／npm 11.19.1**；版本由
 `package.json` 的 `engines`、`packageManager` 與 `devEngines` 共同執法。
 
 ### 執行測試
@@ -70,7 +70,7 @@ npm run guard:all
 docker compose build touka-chat
 ```
 
-> **注意**：`ToukaChat/Dockerfile` 與 `Dockerfile.prod` 都從 digest 釘版的官方 Node 24.22.1
+> **注意**：`ToukaChat/Dockerfile` 與 `Dockerfile.prod` 都從 digest 釘版的官方 Node 24.22.3
 > 映像取得 Node／npm，production 的 runner 直接以該映像為基底。開發 builder 保留
 > `python3 make g++`。全域 lifecycle 維持停用，只有還在依賴清單裡的 `node-pty`
 > 會以明示 `npm rebuild node-pty` 在 Linux 容器中編譯（開發終端伺服器已於 ADR-0294 移除，
@@ -114,7 +114,7 @@ Committed `.npmrc` 另固定 `audit=false`、`fund=false`、`update-notifier=fal
 | **M5**（Header 注入） | `sanitizeHeaderValue()` 剝除 `\r \n \x00`；已套用至 `X-Touka-Soul-ID` |
 | **P2**（Mermaid XSS） | `securityLevel:'strict'` + `DOMPurify.sanitize(svg)` |
 | **P4**（Token localStorage） | Access Token 改存模組級記憶體變數，不再寫入 localStorage |
-| **P10**（postMessage origin） | `PlanTracker` 加入 `event.origin !== window.location.origin` 驗證 |
+| **P10**（postMessage origin） | `PlanTracker` 加入 `event.origin !== window.location.origin` 驗證（ADR-0343 PR 4 拆掉 `PlanTracker`；任務清單不收視窗訊息） |
 | **P12**（iframe CDN SRI） | `srcdoc` 移除外部 CDN script，改用 inline CSS reset |
 | **DA10**（Web 產出物 iframe 外洩） | `WebRenderer` sandbox 收緊為僅 `allow-scripts`（移除 `allow-forms`/`allow-downloads`）＋ `srcdoc` 注入 CSP（`connect-src 'none'`/`form-action 'none'`/`default-src 'none'`）封死 beacon/釣魚/下載；測試見 `tests/unit/ArtifactView.test.tsx` |
 | **DA22**（admin 端點敏感欄位外洩） | 後端 `/admin/users*` 改回 `UserOut`，前端 `lib/types.User` 隨之指向 `components["schemas"]["UserOut"]`、`api.ts` 重生——完整 `User`（含 bcrypt 雜湊＋refresh JTI）退出前端型別合約 |

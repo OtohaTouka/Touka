@@ -17,7 +17,7 @@ import asyncio
 import json
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
@@ -238,7 +238,7 @@ def _request(model: str) -> OpenAIChatRequest:
 def _loop_ctx(**extra: Any) -> dict[str, Any]:
     return {
         "protocol_manager": MagicMock(get_all_tools=AsyncMock(return_value=[])),
-        "tool_registry": {}, "memory_tool_registry": {}, "plugin_registry": {},
+        "tool_registry": {}, "memory_tool_registry": {},
         "request_id": "r-life", "t0": 0.0, "agent_id": _SOUL.agent_id, "identity": _SOUL,
         "session_id": "s-life", "provider": "Grok", "api_key": "fake-key",
         "url": "https://api.x.test/v1/chat/completions", "custom_connection": False,
@@ -663,8 +663,10 @@ async def test_subagent_start_context_only_reaches_the_first_prompt_as_data(monk
 
 async def test_no_subagent_start_hook_keeps_the_prompt_unchanged(monkeypatch, hooks):
     request, _pipeline = await _assemble(monkeypatch)
+    # 派工情境是系統寫的（ADR-0316 PR 2 補記），不是 hook 的補充說明
+    situation = subagent_tools._dispatch_situation(dict(_BASE_CTX), "unknown")
     assert request.messages[0].content == subagent_tools._subagent_user_prompt(
-        "secret goal text"
+        "secret goal text", situation=situation
     )
 
 
@@ -937,7 +939,11 @@ def _soul_with_board(tmp_name: str) -> AgentIdentity:
 
 async def _mission(identity: AgentIdentity, action: str, **arguments: Any) -> Any:
     arguments.setdefault("_ctx", {"session_id": "s-task", "agent_id": identity.agent_id})
-    return await mission_tools(action=action, identity=identity, **arguments)
+    # 任務清單只查綁定核對對話（ADR-0343）："s-task" 不存在，用不屬於任何對話的那張；不替換的話，
+    # 沙盒資料庫還沒建表時查詢出錯、工具會拒絕（要看執行順序才會過）
+    lookup = AsyncMock(return_value=None)
+    with patch("src.utils.async_db.session_service.session_binding", lookup):
+        return await mission_tools(action=action, identity=identity, **arguments)
 
 
 async def _board(identity: AgentIdentity) -> None:

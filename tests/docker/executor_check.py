@@ -6,6 +6,10 @@ READY 要和 proxy 的預期完全相同）、真 ``RunnerBroker``／``ExecutorR
 執行器容器裡以 Landlock 隔離執行。每一項寫一行 JSON（``check``、``ok`` 與細節）到 stdout；
 全部通過才 exit 0。
 
+專用空間（ADR-0332）：proxy 與執行器掛同一個 volume，位置照設定（``TOUKA_PROJECTS_DIR``）；
+專案指令用專案的 profile（來源標成 dedicated）在執行器裡跑：碰不到旁邊的專案、個人空間，
+連結逃不出去，HOME 依專案分開；執行器容器裡沒有 ``.env`` 與工作區的其他內容。
+
 沙盒會封鎖本行程連外網（audit hook），所以 proxy 這邊「連得到 Touka 內部服務」的對照在子行程做。
 需要從主機控制 Docker 的項目（執行器重啟後 boot_id 換掉、升級順序、OOM）不在這裡，交 U2j 手動做。
 """
@@ -17,6 +21,7 @@ import asyncio
 import errno
 import json
 import os
+import shlex
 import shutil
 import signal
 import sys
@@ -28,17 +33,25 @@ from typing import TYPE_CHECKING
 from src.models.identity import AgentIdentity
 from src.sandbox_kernel.framing import SOCKET_NAME, TOKEN_NAME
 from src.sandbox_kernel.spec import DEFAULT_BLOCK_PORTS
+from src.services import git_write
 from src.services.execution_broker import spawn_exec
+from src.services.git_write import GitStep
 from src.services.isolation.consent import ExecutionGrant
-from src.services.isolation.profiles import build_agent_command_profile, current_layout
+from src.services.isolation.profiles import (
+    build_agent_command_profile,
+    build_project_command_profile,
+    current_layout,
+)
 from src.services.isolation.runners import ExecRequest, ProfileSource, RunnerBroker
 from src.services.isolation.status import IsolationMonitor
+from src.utils.git_command import GIT_SEARCH_PATH, hardened_git_argv
 
 from tests import network_guard
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Awaitable, Callable, Sequence
 
+    from src.services.git_write import GitRunner
     from src.services.isolation.profiles import SandboxLayout, SandboxProfile
 
 OWNER, OTHER = "Alice", "Bob"
@@ -49,6 +62,13 @@ COMMAND_SECONDS = 60.0
 DISCONNECT_AFTER_SECONDS = 3.0  # 本機逾時：殺掉 relay，執行器要收掉遠端
 STOP_WITHIN_SECONDS = 2.0  # 遠端要在這段時間內停下
 MAX_SECONDS = 2  # 執行器端的上限（START 的 max_seconds）
+PROJECT, NEIGHBOUR = "alpha", "beta"  # 專用空間裡的兩個專案
+GIT_PROJECT, PREFIX_PROJECT = "gamma", "delta"  # git_write 的 repo（ADR-0341）
+NEIGHBOUR_CONTENT = "only-beta-may-read-this"
+HOME_MARK = "[user]\n\tname = alpha\n"
+# 執行器容器裡不該有的東西（金鑰與工作區的其他內容）：相對工作區掛載點（專用空間的上一層）
+ABSENT_IN_WORKSPACE = (".env", "ToukaProxy", "data")
+ABSENT_BESIDE_WORKSPACE = ("host_root",)
 
 _CONTROL_PROBE = """
 import json, socket, sys
@@ -116,6 +136,19 @@ urllib.request.urlopen(f"http://{name}:{port}/", timeout=5).read(1)
 print(ip)
 """
 
+# 每個路徑讀一次（資料夾就列內容），回錯誤碼名稱；``ok`` 表示讀到了
+_READ_PROBE = """
+import errno, json, os, sys
+out = {}
+for path in sys.argv[1:]:
+    try:
+        os.listdir(path) if os.path.isdir(path) else open(path, "rb").read()
+        out[path] = "ok"
+    except OSError as exc:
+        out[path] = errno.errorcode.get(exc.errno, str(exc.errno))
+print(json.dumps(out))
+"""
+
 _COUNTER = "i=0; while :; do i=$((i+1)); echo $i > {name}; sleep 0.2; done"
 
 
@@ -143,6 +176,12 @@ class Session:
         """代理人的資料夾（proxy 與執行器掛的是同一個實體資料夾）。"""
         return self.layout.data_root / "personal_drive" / owner
 
+    def project(self, name: str) -> Path:
+        """專用空間裡的專案（同一個 volume、同一個位置；``connect`` 確認過錨點有設）。"""
+        anchor = self.layout.projects_root
+        assert anchor is not None
+        return anchor / name
+
 
 def emit(check: str, ok: bool, **detail: object) -> bool:
     """寫一行結果；回傳 ``ok``。"""
@@ -167,9 +206,37 @@ async def run_agent(
             block_ports=session.monitor.block_ports(location), executor_state=executor_state,
         )
 
-    acquired = await session.broker.acquire(session.grant, ProfileSource(build, None))
+    source = ProfileSource(build, None)
+    return await _run(session, source, argv, timeout=timeout, max_seconds=max_seconds)
+
+
+async def run_project(
+    session: Session, name: str, argv: tuple[str, ...], *, path: str = AGENT_PATH
+) -> Outcome:
+    """專用空間的專案指令（ADR-0332）：專案的 profile、來源標成 dedicated（只用執行器）."""
+
+    async def build(location: str, executor_state: str | None) -> SandboxProfile:
+        return await build_project_command_profile(
+            name, session.project(name), agent_id=OWNER, layout=session.layout,
+            location=location, block_ports=session.monitor.block_ports(location),
+            executor_state=executor_state,
+        )
+
+    return await _run(session, ProfileSource(build, None, dedicated=True), argv, path=path)
+
+
+async def _run(
+    session: Session,
+    source: ProfileSource,
+    argv: tuple[str, ...],
+    *,
+    timeout: float = COMMAND_SECONDS,
+    max_seconds: int | None = None,
+    path: str = AGENT_PATH,
+) -> Outcome:
+    acquired = await session.broker.acquire(session.grant, source)
     request = ExecRequest(
-        argv=argv, env={"PATH": AGENT_PATH}, profile=acquired.profile, max_seconds=max_seconds
+        argv=argv, env={"PATH": path}, profile=acquired.profile, max_seconds=max_seconds
     )
     plan = acquired.runner.plan(request)
     started = time.monotonic()
@@ -302,6 +369,174 @@ async def check_git(session: Session) -> bool:
     return emit("git_without_dubious_ownership", ok, output=outcome.output[-300:])
 
 
+def _fresh_project(session: Session, name: str) -> Path:
+    root = session.project(name)
+    shutil.rmtree(root, ignore_errors=True)
+    root.mkdir()
+    return root
+
+
+def _git_runner(session: Session, name: str) -> GitRunner:
+    """git_write 的執行器那一段：照正式的專案 profile 與固定 PATH 在執行器裡跑（ADR-0341）."""
+
+    async def run(argv: Sequence[str]) -> GitStep:
+        outcome = await run_project(session, name, tuple(argv), path=GIT_SEARCH_PATH)
+        return GitStep(outcome.code, outcome.output)
+
+    return run
+
+
+# repo 埋的程式：被執行就在 repo 根留下 ran-marker（clean filter 照樣把內容原樣吐回）
+_EVIL_SCRIPT = '#!/bin/sh\necho "$0 $*" >> {marker}\ncat\n'
+_PLANTED = """
+git init -q -b feature . && git config user.name t && git config user.email t@t
+printf 'one\\n' > a.txt && git add a.txt && git commit -q -m first
+mkdir -p .git/hooks && printf '%s' "$EVIL" > evil.sh && chmod +x evil.sh
+for h in reference-transaction pre-commit post-commit post-index-change; do
+  cp evil.sh ".git/hooks/$h"
+done
+printf '* filter=evil\\n' > .gitattributes
+git config filter.evil.clean "$PWD/evil.sh" && git config core.fsmonitor "$PWD/evil.sh"
+git config commit.gpgSign true && git config gpg.program "$PWD/evil.sh"
+git config core.pager "$PWD/evil.sh" && printf 'two\\n' > a.txt && echo planted
+"""
+
+
+async def check_git_write(session: Session) -> bool:
+    """git_write 的 commit 在執行器裡成功.
+
+    repo 埋的 hook、filter、fsmonitor、簽章與 pager 都沒跑。
+    """
+    root = _fresh_project(session, GIT_PROJECT)
+    evil = _EVIL_SCRIPT.format(marker=shlex.quote(str(root / "ran-marker")))
+    script = f"EVIL={shlex.quote(evil)}; {_PLANTED}"
+    planted = await run_project(session, GIT_PROJECT, ("sh", "-c", f"set -e; {script}"))
+    runner = _git_runner(session, GIT_PROJECT)
+    try:
+        owner = AgentIdentity.for_role(OWNER, "Owner", capabilities=[])
+        new = await git_write.commit(
+            str(root), runner, owner, branch="feature", message="via git_write", paths=["a.txt"]
+        )
+    except git_write.GitWriteRefused as exc:
+        return emit("git_write_commit", False, planted=planted.output[-300:], error=exc.tool_error)
+    after = await run_project(
+        session, GIT_PROJECT, ("sh", "-c", "git rev-parse feature; cat ran-marker 2>/dev/null; :")
+    )
+    ok = planted.code == 0 and after.output.split() == [new]
+    return emit("git_write_commit_without_repo_programs", ok, output=after.output[-300:])
+
+
+_PREFIX_PROBE = """
+git init -q -b main . && git config user.name t && git config user.email t@t
+printf 'one\\n' > a.txt && git add a.txt && git commit -q -m first
+git symbolic-ref refs/heads/alias refs/heads/main
+main=$(git rev-parse main); new=$(git commit-tree -m two -p "$main" "$main^{tree}")
+$PREFIX update-ref --no-deref refs/heads/alias "$new" "$main" || true
+echo "main_kept=$([ "$(git rev-parse main)" = "$main" ] && echo yes || echo no)"
+printf 'gone\\n' > x.txt && git add x.txt && oid=$(git rev-parse :x.txt)
+rm ".git/objects/$(echo "$oid" | cut -c1-2)/$(echo "$oid" | cut -c3-)"
+git config core.repositoryformatversion 1 && git config extensions.partialClone origin
+git config remote.origin.promisor true && git config protocol.ext.allow always
+git config remote.origin.url "ext::sh -c touch% $PWD/ran-control"
+git write-tree >/dev/null 2>&1 || true
+echo "control=$([ -e ran-control ] && echo ran || echo quiet)"
+git config remote.origin.url "ext::sh -c touch% $PWD/ran-fetch"
+$PREFIX write-tree >/dev/null 2>&1 || true
+echo "lazy_fetch=$([ -e ran-fetch ] && echo ran || echo quiet)"
+git config core.worktree ../../beta
+echo "toplevel=$($PREFIX rev-parse --show-toplevel)"
+"""
+
+
+async def check_git_hardened_prefix(session: Session) -> bool:
+    """容器的 git 2.47 照前綴走.
+
+    ``--no-deref`` 不改到 main、``--no-lazy-fetch`` 擋住 ``ext::``、``--work-tree=.`` 定住頂層。
+    """
+    root = _fresh_project(session, PREFIX_PROJECT)
+    prefix = " ".join(hardened_git_argv(".git", OWNER))  # 沒有空白與萬用字元：照空白拆就對
+    script = f"PREFIX={shlex.quote(prefix)}; {_PREFIX_PROBE}"
+    outcome = await run_project(session, PREFIX_PROJECT, ("sh", "-c", f"set -e; {script}"))
+    found = dict(line.split("=", 1) for line in outcome.output.splitlines() if "=" in line)
+    expected = {"main_kept": "yes", "control": "ran", "lazy_fetch": "quiet", "toplevel": str(root)}
+    ok = outcome.code == 0 and all(found.get(key) == value for key, value in expected.items())
+    return emit("git_write_hardened_prefix", ok, found=found, output=outcome.output[-300:])
+
+
+async def check_project_space_ready(session: Session) -> bool:
+    """READY 的專案根就是設定的錨點；有人在場是執行器層，沒人在場照今天的規則（不是 refused）."""
+    identity = AgentIdentity.for_role(OWNER, "Owner", capabilities=[])
+    ready = session.monitor.snapshot().executor
+    reported = ready.project_root if ready is not None else None
+    project = session.project(PROJECT)
+    attended = await session.monitor.level_for(identity, project, attended=True)
+    alone = await session.monitor.level_for(identity, project, attended=False)
+    ok = reported == str(session.layout.projects_root) and attended.level == "executor"
+    ok = ok and not attended.refused and alone.level == "none" and not alone.refused
+    return emit(
+        "project_space_ready", ok, reported=reported, attended=attended.level,
+        alone=alone.reason, refused=attended.refused_reason,
+    )
+
+
+async def check_project_space_owner(session: Session) -> bool:
+    """空 volume 第一次掛載時照映像複製擁有者：根是 1001 的（proxy 與執行器都寫得進去）."""
+    info = os.stat(session.project(PROJECT).parent)
+    return emit("project_space_owner", (info.st_uid, info.st_gid) == (1001, 1001), uid=info.st_uid)
+
+
+async def check_project_identity(session: Session) -> bool:
+    script = 'id -u; printf "%s\\n" "$HOME"; pwd'
+    outcome = await run_project(session, PROJECT, ("sh", "-c", script))
+    home = str(PurePosixPath(session.state_root, "project", PROJECT, "home"))
+    expected = ["1001", home, str(session.project(PROJECT))]
+    lines = outcome.output.split()
+    return emit("project_uid_home_cwd", outcome.code == 0 and lines == expected, lines=lines)
+
+
+async def check_project_boundary(session: Session) -> bool:
+    """旁邊的專案（直接、經連結）、個人空間、錨點本身都讀不到."""
+    paths = (
+        f"../{NEIGHBOUR}/secret.txt", "link/secret.txt", str(session.drive(OTHER) / "secret.txt"),
+        str(session.drive(OWNER)), str(session.project(PROJECT).parent),
+    )
+    result = _last_json((await run_project(session, PROJECT, _python(_READ_PROBE, *paths))).output)
+    ok = result == dict.fromkeys(paths, "EACCES")
+    return emit("project_boundary", ok, **result)
+
+
+async def check_project_writes_and_home(session: Session) -> bool:
+    """專案裡寫得進去；HOME 依專案分開：alpha 寫的 ``~/.gitconfig`` beta 看不到."""
+    script = 'echo own > own && printf "%s" "$MARK" > "$HOME/.gitconfig" && echo wrote'
+    wrote = await run_project(session, PROJECT, ("sh", "-c", f"MARK='{HOME_MARK}'; {script}"))
+    peek = await run_project(session, NEIGHBOUR, ("sh", "-c", 'cat "$HOME/.gitconfig"; echo end'))
+    own = session.project(PROJECT) / "own"
+    ok = wrote.code == 0 and own.read_text(encoding="utf-8").strip() == "own"
+    ok = ok and "alpha" not in peek.output and peek.output.strip().endswith("end")
+    return emit("project_writes_and_separate_home", ok, wrote=wrote.output[-200:], peek=peek.output)
+
+
+async def check_no_secrets_in_the_executor(session: Session) -> bool:
+    workspace = session.project(PROJECT).parent.parent
+    absent = [workspace / name for name in ABSENT_IN_WORKSPACE]
+    absent += [workspace.parent / name for name in ABSENT_BESIDE_WORKSPACE]
+    script = "; ".join(f'test -e "{p}" && echo "present:{p}"' for p in absent)
+    outcome = await run_project(session, PROJECT, ("sh", "-c", f"{script}; echo checked"))
+    ok = outcome.output.strip() == "checked"
+    return emit("executor_has_no_env_or_workspace", ok, output=outcome.output[-300:])
+
+
+def _prepare_projects(session: Session) -> None:
+    """兩個專案、beta 的祕密、alpha 裡指向 beta 的連結；清掉上一輪留下的檔."""
+    for name in (PROJECT, NEIGHBOUR):
+        session.project(name).mkdir(exist_ok=True)
+    (session.project(NEIGHBOUR) / "secret.txt").write_text(NEIGHBOUR_CONTENT, encoding="utf-8")
+    link = session.project(PROJECT) / "link"
+    link.unlink(missing_ok=True)
+    link.symlink_to(f"../{NEIGHBOUR}")
+    (session.project(PROJECT) / "own").unlink(missing_ok=True)
+
+
 def _prepare(session: Session) -> None:
     """測試資料：兩個代理人的資料夾、B 的祕密；清掉上一輪留下的計數檔與 repo."""
     for owner in (OWNER, OTHER):
@@ -319,14 +554,19 @@ async def connect(args: argparse.Namespace) -> Session | None:
     判定與執行器位置都不看本機 ST。data 根是已知例外：要和執行器共用 ``--data`` 那個資料夾，沙盒卻把
     RM 的 data 根換到自己的資料夾，所以版面另外指定（兩者不同時沒有檢查會擋）。
     """
+    base = current_layout()
+    # 鏡像根只放工作區掛載點（專用空間的上一層），和正式的 proxy 相同：容器裡 /app 底下的位置
+    # 靠它判定能不能授權（沒有時專案一律 protected_location）
+    mirrors = (base.projects_root.parent,) if base.projects_root is not None else ()
     layout = replace(
-        current_layout(), data_root=args.data, config_dir=args.config, kernel_dir=args.kernel,
-        executor_dir=args.ipc, mirror_roots=(), in_container=True,
+        base, data_root=args.data, config_dir=args.config, kernel_dir=args.kernel,
+        executor_dir=args.ipc, mirror_roots=mirrors, in_container=True,
     )
     monitor = IsolationMonitor(layout_provider=lambda: layout, start_background=False)
     snap = await monitor.ensure_ready()
     ready = snap.executor
     ok = snap.level == "executor" and ready is not None and "tcp" in snap.features
+    ok = ok and layout.projects_root is not None  # 專用空間照設定（TOUKA_PROJECTS_DIR）
     emit("executor_level", ok, level=snap.level, reason=snap.reason, features=sorted(snap.features))
     if not ok or ready is None:
         return None
@@ -341,6 +581,12 @@ async def run_checks(args: argparse.Namespace) -> int:
         return 1
     _prepare(session)
     checks: list[Callable[[], Awaitable[bool]]] = [
+        lambda: check_project_space_owner(session),
+        lambda: _prepared_ready(session),
+        lambda: check_project_identity(session),
+        lambda: check_project_boundary(session),
+        lambda: check_project_writes_and_home(session),
+        lambda: check_no_secrets_in_the_executor(session),
         lambda: check_identity(session),
         lambda: check_control_channel(session, args.ipc),
         lambda: check_other_agent(session),
@@ -351,6 +597,8 @@ async def run_checks(args: argparse.Namespace) -> int:
         lambda: check_max_seconds(session),
         lambda: check_orphans(session),
         lambda: check_git(session),
+        lambda: check_git_write(session),
+        lambda: check_git_hardened_prefix(session),
     ]
     results = []
     for check in checks:
@@ -359,6 +607,12 @@ async def run_checks(args: argparse.Namespace) -> int:
         except Exception as exc:  # 一項壞掉不擋後面的；照實記下型別與訊息
             results.append(emit("error", False, error=f"{type(exc).__name__}: {exc}"))
     return 0 if all(results) else 1
+
+
+async def _prepared_ready(session: Session) -> bool:
+    """建好測試專案（要先確認根是 1001 的）再看層級：掃描要看得到專案資料夾."""
+    _prepare_projects(session)
+    return await check_project_space_ready(session)
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:

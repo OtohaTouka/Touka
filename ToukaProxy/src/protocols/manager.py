@@ -59,7 +59,7 @@ from src.protocols.mcp.header_policy import (
     inspect_tool_header_policy,
     validate_header_arguments,
 )
-from src.protocols.mcp.icons import McpIconService
+from src.protocols.mcp.icons import ICON_HOST_UNREACHABLE, McpIconService
 from src.protocols.mcp.interaction import InProcessMcpInteractionBroker
 from src.protocols.mcp.mrtr import (
     McpMrtrAuthorizationError,
@@ -886,6 +886,7 @@ class ProtocolManager:
         icons, icon_issues = await self._icon_service.sanitize_icons(
             descriptor.icons,
             server_url=config.url,
+            host_down=any(i.code == f"McpIcon:{ICON_HOST_UNREACHABLE}" for i in issues),
         )
         issues.extend(
             McpCatalogIssue(
@@ -1815,6 +1816,8 @@ class ProtocolManager:
         request_context: McpRequestContext,
     ) -> McpCompleteOutcome:
         """在明確 request context 下呼叫工具並回傳 canonical outcome。"""
+        # 只轉送這兩個名字，ToukaIDE 的終端、寫檔、git commit 從這裡叫不到（ADR-0246）。要轉送
+        # 它們時，IDE 的確認畫面要一起改成只顯示 Touka 畫好的字（ADR-0347「不做」第 1 條）。
         if server_name == "ToukaUI" and tool_name in ["openDiff", "closeDiff"]:
             try:
                 result = await call_ide_tool(

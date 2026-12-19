@@ -16,36 +16,38 @@
 
 ADR-0276 移除 SNS gateway 延遲匯入 main 的 `LOCAL_IMPORT_BAN`（26 → 25），以及家查詢改固定 SQL 後的 `S608`（其他合計 326 → 325）；未新增豁免。
 
+ADR-0325 任務看板搬到 `data/missions`、路徑只看編號：刪掉跨身分定址的 `agent_drive_for`（`resource_manager`、`protocols`；以前登記成 `get_vault_path_for_agent`），`IDENTITY_SSOT`（41 → 39）與它延遲匯入 `identity_service` 的 `LOCAL_IMPORT_BAN`（24 → 23）各少；未新增豁免。
+
 ADR-0293 移除個人空間的備援 I/O：`MemoryManager.get_personal_drive_dir` 與 `MissionManager._get_lock` 建資料夾的 `IO_PRISON_VIOLATION`（13 → 11），以及終端工具 `_get_agent_drive_path` 延遲匯入 ResourceManager 的 `LOCAL_IMPORT_BAN`（25 → 24）；新增 3 處測試豁免：`PATH_LITERAL_SSOT`（5 → 6）與 `ENV_SSOT_VIOLATION`（36 → 38），明細見「測試與驗證」。
 
 | 規則 ID | 數量 | 說明 |
 |---------|------|------|
-| `TIME_SSOT_VIOLATION` | 0 | 目前無豁免（原有的本機發版工具的 epoch／clock-port 呼叫已隨 ADR-0238 移除）。 |
-| `B008` | 230 | FastAPI 依賴注入 (Depends) 在參數預設值中的調用（+1 2026-11-09 `routers/heartbeat.py` `test_heartbeat_connectivity` 改要管理員；+1 ADR-0300 `routers/ui_sessions.py` `get_session_activity`；-5 刪掉沒掛載、走不到的排程 CRUD `routers/scheduler.py`；+4 ADR-0249 U4a-1 插話三端點與 `require_human_requester`；+1 ADR-0246 U2c-6 `routers/autonomy.py` `list_reviewer_models`；+1 ADR-0195 `routers/mcp.py` `list_server_tools`；+11 ADR-0203 P5 resources/prompts；+3 ADR-0205 HITL；+21 ADR-0206 P8-A OAuth；query callback runtime 改 route 內解析；+31 ADR-0207 P8-B workload admin/owner control plane；-1 移除 `POST /mcp/scan`）|
-| `LOCAL_IMPORT_BAN` | 24 | 循環匯入與初始化時序的合法延遲匯入；SNS gateway 已改由啟動注入 context，不再列入（ADR-0276）；終端工具改用頂層匯入的區內方法，不再列入（ADR-0293）；+1 ADR-0303 `ResourceManager._is_known_agent` 延遲載入 `agent_service`；−1 ADR-0306 家訊息注入不再自己讀家（拿掉 `get_home_messages` 的延遲匯入）。其餘位置見下方明細。 |
-| `S603` | 31 | （+1 2026-11-09 `tests/lint/test_patrol_notify_workflow.py` 跑假的 gh）子進程調用安全性：固定 argv、`shell=False` 的受控子進程咽喉（測試 harness、CVE audit 守衛、ToukaIDE Marketplace 候選建置、offline npm gate 等；+1 ADR-0251 測試沙盒收尾的子程序 pytest；+1 ADR-0256 記憶庫升級測試寫一半就當掉的子程序；+1 ADR-0278 ruff 棘輪收集；+1 ADR-0278 tests/README 列表核對的 git ls-files；+1 映像授權檢查列出版控中的 Dockerfile 的 git ls-files）。 |
-| `SLF001` | 70 | 跨類別私有成員存取（-2 ADR-0253 `services/legacy_sync.py` 改用公開的 `MemoryManager.get_legacy_dir`；P2 -3：刪除 `_get_effective_permissions` 私有測試接點；P5 +1：`PermissionService.reset_singleton()` 重設不可變 `_permission_config_health` 快照；+1 ADR-0195 tests/unit/test_mcp_server_tools_endpoint.py 注入 `_active_sessions` 建立「已連線」態以做 HTTP 級端點測試；+4 ADR-0195 tests/unit/test_mcp_tool_governance.py 直接注入 ProtocolManager 的 `_active_sessions`／`_circuit_breakers` 以建立不含真實子進程的受控連線態；-1 ADR-0146 test_mission_stop_gate 隨 nudge 退役刪除；+4 ADR-0148 test_skill_registry_rbac 注入/還原 skill_service._metadata 測試 seed；+5 P3 認證縫 test_auth_seam_hardening_p3 顯式建立/毒化沙箱 users.json（_atomic_users_write 清空／注入毒化／改水位／改密碼快照）＋user_service.create_user 單閉包呼叫 _atomic_users_write；+1 G03 test_ldh_cardless_no_type_flag 清空沙箱 users.json 設「未認領」LDH 前提；+1 G05 test_soul_stepup_audit 清空沙箱 users.json 建 admin 驗步升 AUDIT；+4 G07 test_soul_model_registration_cache 存取 model_manager._models_cache／_save_config 與 souls._update_models_config 源碼驗快取權威；+1 G13 test_env_persistence_anchor 讀 config._ENV_PERSISTENCE_PROBE_KEYS 驗 compose environment parity；+3 G20/G22 test_soul_model_registration_cache 讀 model_manager._models_cache 驗冪等/裸條目；-1 ADR-0208 connections status 改用 public diagnostics getter；+1 演化 MCP 驗證沿用 `EvolutionPathGuard._build_rlimit_preexec`，保持直接執行與啟動器的配額同源；+2 ADR-0254 H12 補記：`UserService.rename_owned_agent` 用一次 `_atomic_users_write` 把所有人清單裡的舊 ID 換成新 ID、`claim_owned_agent` 新建時一次換掉這個 ID 的擁有權） |
+| `TIME_SSOT_VIOLATION` | 1 | ADR-0321：`scripts/guard_node_cve.py` 的 `_current_time` 用 `datetime.now(UTC)` 判斷公告例外是否到期；獨立守衛不載入專案程式、拿不到 time_utils，測試以 monkeypatch 換掉。（原有的本機發版工具的 epoch／clock-port 呼叫已隨 ADR-0238 移除。） |
+| `B008` | 280 | FastAPI 依賴注入 (Depends) 在參數預設值中的調用（+2 ADR-0359 PR 2 `routers/subagent_runs.py` 子代理的步驟與完整輸出；+2 ADR-0357 PR-B1 `routers/review_grants.py` 授權清單的看與刪；+10 ADR-0352 PR 2a：`routers/ui_sessions.py` `downgrade_session_to_manual`（切回 Manual）1、`tests/unit/test_step_up_gate.py` 迷你 app 的測試端點 9；+14 ADR-0352 PR 1b：`routers/step_up.py` 13（通行密鑰、恢復、重新確認、移除、關閉的新端點）、`tests/unit/test_step_up_fresh_gate.py` 的測試端點 1；+17 ADR-0352 本人驗證：`routers/step_up.py` 10、`authorization_gateway.require_fresh_verification` 2、`routers/auth.get_current_user_session` 2、`tests/unit/test_step_up_fresh_gate.py` 的測試端點 3；-1 ADR-0343 PR 4 拿掉舊入口 `routers/ui_sessions.py` `get_current_mission`（`/ui/mission`）；+1 ADR-0343 PR 3 `routers/ui_sessions.py` `get_session_task_list`（任務清單讀取入口）；+3 ADR-0340 E3 `routers/project_rules.py` 規則的讀、存、匯入；+1 ADR-0336 `routers/auth.py` `logout_all`（登出所有地方）；+1 ADR-0332 PR B `routers/ui_sessions.py` `download_project`；+1 2026-11-09 `routers/heartbeat.py` `test_heartbeat_connectivity` 改要管理員；+1 ADR-0300 `routers/ui_sessions.py` `get_session_activity`；-5 刪掉沒掛載、走不到的排程 CRUD `routers/scheduler.py`；+4 ADR-0249 U4a-1 插話三端點與 `require_human_requester`；+1 ADR-0246 U2c-6 `routers/autonomy.py` `list_reviewer_models`；+1 ADR-0195 `routers/mcp.py` `list_server_tools`；+11 ADR-0203 P5 resources/prompts；+3 ADR-0205 HITL；+21 ADR-0206 P8-A OAuth；query callback runtime 改 route 內解析；+31 ADR-0207 P8-B workload admin/owner control plane；-1 移除 `POST /mcp/scan`）|
+| `LOCAL_IMPORT_BAN` | 23 | 循環匯入與初始化時序的合法延遲匯入；−1 ADR-0325 刪 `ResourceManager.agent_drive_for`（延遲匯入 `identity_service`）；SNS gateway 已改由啟動注入 context，不再列入（ADR-0276）；終端工具改用頂層匯入的區內方法，不再列入（ADR-0293）；+1 ADR-0303 `ResourceManager._is_known_agent` 延遲載入 `agent_service`；−1 ADR-0306 家訊息注入不再自己讀家（拿掉 `get_home_messages` 的延遲匯入）。其餘位置見下方明細。 |
+| `S603` | 32 | （+1 ADR-0353 PR 3b `tests/unit/local_helper/test_local_helper_real_windows.py` 用 icacls 改測試自己的暫存資料夾權限；+1 2026-11-09 `tests/lint/test_patrol_notify_workflow.py` 跑假的 gh）子進程調用安全性：固定 argv、`shell=False` 的受控子進程咽喉（測試 harness、CVE audit 守衛、ToukaIDE Marketplace 候選建置、offline npm gate 等；+1 ADR-0251 測試沙盒收尾的子程序 pytest；+1 ADR-0256 記憶庫升級測試寫一半就當掉的子程序；+1 ADR-0278 ruff 棘輪收集；+1 ADR-0278 tests/README 列表核對的 git ls-files；+1 映像授權檢查列出版控中的 Dockerfile 的 git ls-files）。 |
+| `SLF001` | 80 | 跨類別私有成員存取（+1 ADR-0352 `services/step_up_service.py` 的 `StepUpService._write` 呼叫 `AuthService._atomic_users_write`；+4 ADR-0326 PR 3a `tests/unit/test_samename_sessions_security.py`，見測試明細；+4 ADR-0326 `tests/unit/test_samename_takeover_security.py`，見測試明細；-2 ADR-0253 `services/legacy_sync.py` 改用公開的 `MemoryManager.get_legacy_dir`；P2 -3：刪除 `_get_effective_permissions` 私有測試接點；P5 +1：`PermissionService.reset_singleton()` 重設不可變 `_permission_config_health` 快照；+1 ADR-0195 tests/unit/test_mcp_server_tools_endpoint.py 注入 `_active_sessions` 建立「已連線」態以做 HTTP 級端點測試；+4 ADR-0195 tests/unit/test_mcp_tool_governance.py 直接注入 ProtocolManager 的 `_active_sessions`／`_circuit_breakers` 以建立不含真實子進程的受控連線態；-1 ADR-0146 test_mission_stop_gate 隨 nudge 退役刪除；+4 ADR-0148 test_skill_registry_rbac 注入/還原 skill_service._metadata 測試 seed；+5 P3 認證縫 test_auth_seam_hardening_p3 顯式建立/毒化沙箱 users.json（_atomic_users_write 清空／注入毒化／改水位／改密碼快照）＋user_service.create_user 單閉包呼叫 _atomic_users_write；+1 G03 test_ldh_cardless_no_type_flag 清空沙箱 users.json 設「未認領」LDH 前提；+1 G05 test_soul_stepup_audit 清空沙箱 users.json 建 admin 驗步升 AUDIT；+4 G07 test_soul_model_registration_cache 存取 model_manager._models_cache／_save_config 與 souls._update_models_config 源碼驗快取權威；+1 G13 test_env_persistence_anchor 讀 config._ENV_PERSISTENCE_PROBE_KEYS 驗 compose environment parity；+3 G20/G22 test_soul_model_registration_cache 讀 model_manager._models_cache 驗冪等/裸條目；-1 ADR-0208 connections status 改用 public diagnostics getter；+1 演化 MCP 驗證沿用 `EvolutionPathGuard._build_rlimit_preexec`，保持直接執行與啟動器的配額同源；+2 ADR-0254 H12 補記：`UserService.rename_owned_agent` 用一次 `_atomic_users_write` 把所有人清單裡的舊 ID 換成新 ID、`claim_owned_agent` 新建時一次換掉這個 ID 的擁有權） |
 | `PTH121` | 1 | 演化技能的實體別名判斷使用 `os.path.samefile`，可對不分大小寫的掛載注入一致的測試接點。 |
-| `ARG002` | 5 | 介面協議規定的未使用參數（+4 ADR-0137 NoopReviewer.review 實作 Reviewer Protocol 對稱簽名，哨兵無條件放行不使用參數） |
-| `TID251` | 3 | 物理路徑禁令 (Path Ban)／受控 `subprocess` 匯入／隔離啟動器組目標環境：僅限明細表所列的基礎建設與測試咽喉（+1 ADR-0275 `sandbox_kernel/launcher.py` `_exec`）。 |
-| `IO_PRISON_VIOLATION` | 11 | I/O 監獄違規（備援實作、引導邏輯或獨立容器存取）；明細見下表（+3 ADR-0272 執行器伺服器；−2 ADR-0293 個人空間與任務鎖的備援建資料夾）。 |
-| `IDENTITY_SSOT` | 40 | 身分物件化違規（獨立容器協約、路由層 URL 參數、回應模型欄位、鎖原語 key 或誤判；含 debug.py `_read_last_payload(agent_id)` 依 payload log 的 agent_id 字串比對；跨身分看板定址修復淨 +1：-1 mission_manager 移除硬編 role="Base" 的 `_PathIdentity`，+2 `resource_manager`/`protocols` 的 `get_vault_path_for_agent(agent_id: str)`——跨身分定址入口以 agent_id 字串為鍵，於函式內查真實註冊身分後才物件化；ADR-0142 soul CRUD 修復 +3：`routers/souls.py` 的 `delete_soul(soul_id)` 端點＋`_remove_from_all_owned_agents(soul_id)`／`_remove_identity_override(soul_id)` 清除輔助，soul_id 為攻擊者可控的 URL path 字串、於函式內過路徑監獄後才操作，同既有 `update_soul(soul_id)` 慣例；hitl-unification H2 +1：`services/approval_service.py` 的 `PendingApproval.agent_id`——待批快照的顯示／owned_agents 比對用字串，授權判定主體是解算端點的已驗證 `AgentIdentity`；ADR-0214 +1：execution context 的 legacy `agent_id` kwargs 是已驗證 identity 的字串投影，不是授權 principal；ADR-0304 +1：`services/identity_service.py` 的 `ldh_identity(target_id)` 把首裝卡上的 id 字串轉成身分物件，是建立 `AgentIdentity` 的入口） |
+| `ARG002` | 4 | 介面協議規定的未使用參數（+4 ADR-0137 NoopReviewer.review 實作 Reviewer Protocol 對稱簽名，哨兵無條件放行不使用參數） |
+| `TID251` | 4 | 物理路徑禁令 (Path Ban)／受控 `subprocess` 匯入／隔離啟動器組目標環境／小幫手的真實時間：僅限明細表所列的基礎建設與測試咽喉（+1 ADR-0275 `sandbox_kernel/launcher.py` `_exec`；+1 ADR-0353 PR 3b `ToukaLocal/touka_local/grants.py` 走訪時間）。 |
+| `IO_PRISON_VIOLATION` | 10 | I/O 監獄違規（備援實作、引導邏輯或獨立容器存取）；明細見下表（+3 ADR-0272 執行器伺服器；−2 ADR-0293 個人空間與任務鎖的備援建資料夾；−1 ADR-0361 記憶診斷讀登記表的備援）。 |
+| `IDENTITY_SSOT` | 39 | 身分物件化違規（ADR-0325 −2：刪 `resource_manager`／`protocols` 的 `agent_drive_for(agent_id: str)`，看板路徑只看編號、不再跨身分查註冊身分；ADR-0315 +1：`memory_server/utils/collection_names.py` 的 `collection_name_for_agent_id(agent_id: str)`——事實庫列出有記憶的 agent 是 id 字串、ToukaMemory 不能建 `AgentIdentity`，只算向量 collection 名稱不做授權；獨立容器協約、路由層 URL 參數、回應模型欄位、鎖原語 key 或誤判；含 debug.py `_read_last_payload(agent_id)` 依 payload log 的 agent_id 字串比對；跨身分看板定址修復淨 +1：-1 mission_manager 移除硬編 role="Base" 的 `_PathIdentity`，+2 `resource_manager`/`protocols` 的 `get_vault_path_for_agent(agent_id: str)`——跨身分定址入口以 agent_id 字串為鍵，於函式內查真實註冊身分後才物件化；ADR-0142 soul CRUD 修復 +3：`routers/souls.py` 的 `delete_soul(soul_id)` 端點＋`_remove_from_all_owned_agents(soul_id)`／`_remove_identity_override(soul_id)` 清除輔助，soul_id 為攻擊者可控的 URL path 字串、於函式內過路徑監獄後才操作，同既有 `update_soul(soul_id)` 慣例；hitl-unification H2 +1：`services/approval_service.py` 的 `PendingApproval.agent_id`——待批快照的顯示／owned_agents 比對用字串，授權判定主體是解算端點的已驗證 `AgentIdentity`；ADR-0214 +1：execution context 的 legacy `agent_id` kwargs 是已驗證 identity 的字串投影，不是授權 principal；ADR-0304 +1：`services/identity_service.py` 的 `ldh_identity(target_id)` 把首裝卡上的 id 字串轉成身分物件，是建立 `AgentIdentity` 的入口） |
 | `TRY003` | 23 | 例外訊息過長或直接寫在 raise 中 (基礎建設底層 + Pydantic 模型驗證器 + setup_service.py 輸入驗證 + embedding_service.py apply_switch 空值檢查；+1 ADR-0137 test_reviewer 測試替身模擬傳輸失敗) |
 | `FETCH_SSOT` | 7 | 前端直接 fetch() 合法豁免（fetchTouka 核心定義、多供應商 SSE 串流、外部 URL 入參、認證續期直呼 refresh 避免遞迴、換網址前不帶憑證的探測） |
 | `BASICCONFIG_BAN` | 2 | MCP 伺服器必須將日誌導向 stderr 以保護 stdout 為 JSON-RPC 通訊通道 |
 | `LOCALSTORAGE_SSOT` | 12 | 前端直接 localStorage 合法豁免：Theme／外觀偏好 SSOT 初始化與寫入（純字串/CSS） |
-| `RAISE_STRING_BAN` | 30 | 後端 raise硬編碼字串合法豁免（已全面重構為自定義異常）；+3 ADR-0135 mission_manager.finalize_mission（空 verdict／無 mission／未全 DONE 校驗，沿用同檔既有慣例）；+7 ADR-0137 mission_manager 互審 gate（_save_mission_unlocked 落盤不變式 review gate＋cmd 鎖 ×2、record_review can_review／review_status／無 mission／自簽／task 不存在 ×5） |
+| `RAISE_STRING_BAN` | 17 | 後端 raise硬編碼字串合法豁免（已全面重構為自定義異常）；+3 ADR-0135 mission_manager.finalize_mission（空 verdict／無 mission／未全 DONE 校驗，沿用同檔既有慣例）；+7 ADR-0137 mission_manager 互審 gate（_save_mission_unlocked 落盤不變式 review gate＋cmd 鎖 ×2、record_review can_review／review_status／無 mission／自簽／task 不存在 ×5）；-7 ADR-0343 PR 2 mission_manager 步驟規則改丟自訂的 `TaskListRuleError`（initialize 相依不存在／成環 ×2、update_task 狀態圖／重設失敗／BLOCKED 原因／相依未完成 ×4、record_review task 不存在 ×1）；-6 ADR-0343 PR 2 審查修正 finalize_mission ×3、record_review review_status／無 mission／自簽 ×3 同樣改丟 `TaskListRuleError`（record_review 的 can_review 是 `PermissionError`，留著） |
 | `BCRYPT_IMPORT_SSOT` | 0 | 目前無豁免（auth_service.py 為白名單，不需 noqa） |
 | `SQLITE3_IMPORT_BAN` | 0 | 目前無豁免（原 container-security runtime smoke 已隨 ADR-0238 移除）。 |
-| `FILELOCK_ASYNC_SSOT` | 5 | 服務層必須使用 AsyncFileLock；mission_lock.py 為既有定義點（ADR-0049）；ADR-0206 keyring atomic writer 與 OAuth profile fence；ADR-0207 workload profile/delegation JSON generation CAS 各一個定義點 |
-| `PATH_LITERAL_SSOT` | 10 | 硬編碼物理路徑合法豁免：`test_io_prison.py` 的惡意攻擊 payload 字面量（`C:\Windows\win.ini`／`Z:\` 跨磁碟逃逸樣本）——path-escape 安全測試本質需要真實注入路徑，非業務路徑；+3 ADR-0303 `test_drive_bound.py` 的 Windows 路徑字串（純字串比對，不碰檔案系統）；+1 ADR-0303 `test_soul_name_path_security.py` 的 `HOST_WORKSPACE`（Docker 裡主機 Windows 路徑的樣本字串，只在 Linux 解析成相對路徑）。 |
+| `FILELOCK_ASYNC_SSOT` | 6 | 服務層必須使用 AsyncFileLock；mission_lock.py 為既有定義點（ADR-0049）；ADR-0206 keyring atomic writer 與 OAuth profile fence；ADR-0207 workload profile/delegation JSON generation CAS 各一個定義點 |
+| `PATH_LITERAL_SSOT` | 21 | 硬編碼物理路徑合法豁免：`test_io_prison.py` 的惡意攻擊 payload 字面量（`C:\Windows\win.ini`／`Z:\` 跨磁碟逃逸樣本）——path-escape 安全測試本質需要真實注入路徑，非業務路徑；+3 ADR-0303 `test_drive_bound.py` 的 Windows 路徑字串（純字串比對，不碰檔案系統）；+1 ADR-0303 `test_soul_name_path_security.py` 的 `HOST_WORKSPACE`（Docker 裡主機 Windows 路徑的樣本字串，只在 Linux 解析成相對路徑）；+9 ADR-0312 `test_local_bridge_service.py` 的掛載路徑樣本（純字串轉換，不碰檔案系統）。 |
 | `CONSOLE_BAN` | 1 | 前端直接 console.log/warn/error 合法豁免：`error_handler.ts` L76 是 `logSSOTError()` 的 SSOT 封裝層 |
 | `ERROR_SSOT_VIOLATION` | 1 | 明示 UI admission 的固定 typed precommit 衝突結果須 HTTP 409；不反射原輸入。 |
 | `PAC_MANUAL_LEVEL_CHECK` | 5 | 安全測試合法豁免：`test_native_tool_payload_contracts.py`（1）、`test_session_persistence_ordering.py`（2）、`test_auth_mode_authority_security.py`（2）讀回被保護的 auth_level 驗證既有安全級或舊值對照，非生產中介層手刻策略判定（ADR-0246 U2c-4：E01 測試改用屬性斷言 -5，舊值讀取對照斷言 +2） |
-| `ENV_SSOT_VIOLATION` | 39 | 測試與開發基礎建設中的環境變數存取限制豁免：setup_service.py os.environ 直讀（ADR-0053）、隔離啟動器組交給目標的環境（ADR-0275，+1）、實際驗證的後端入口（ADR-0295，+1）、ToukaDispatch `_build_child_env`（ADR-0067）與 `_bind_host`（ADR-0082）、offline npm gate CLI 邊界、ADR-0214 manual CLI／sandbox policy 測試、ADR-0218 Marketplace release CLI 子環境、characterization harness 的 CI 缺檔閘（model-p1a）等；明細見下表。 |
+| `ENV_SSOT_VIOLATION` | 42 | 測試與開發基礎建設中的環境變數存取限制豁免：setup_service.py os.environ 直讀（ADR-0053）、隔離啟動器組交給目標的環境（ADR-0275，+1）、實際驗證的後端入口（ADR-0295，+1）、ToukaDispatch `_build_child_env`（ADR-0067）與 `_bind_host`（ADR-0082）、offline npm gate CLI 邊界、ADR-0214 manual CLI／sandbox policy 測試、ADR-0218 Marketplace release CLI 子環境、characterization harness 的 CI 缺檔閘（model-p1a）、小幫手發布檢查的 CI 閘（ADR-0358）等；明細見下表。 |
 | `PLW0603` | 6 | Singleton 模組級變數 global 宣告（dispatch_callback_store.py、ask_user_store.py get/reset；+2 ADR-0137 review/budget.py ReviewBudgetLedger get/reset 單例） |
-| `BLE001` | 17 | 靜默失敗的非同步回呼（ADR-0051：回呼失敗不應中斷主流程）；+2 ADR-0138 subagent_tools 耐久落盤 best-effort（_persist_durable 失敗不得沉掉已交付結果）＋fan-out 隔離（run_subagent_group 一子失敗不沉全組）；+4 軌B Batch 6 DebugAgent 重置 best-effort 容錯（agent_reset：guard.py 列舉失敗保守拒絕、primitives.py 記憶系統不可用降級、orchestrator.py 單 store 失敗收進報告不中斷 ×2）；+1 ADR-0113 guard.py `_is_real_persona_strict` 列舉失敗 fail-closed；+4 bug① embedding_service.py 防禦式降級（下載背景任務落狀態、記憶存在性偵測、目前模型查詢、向量單例重置——記憶系統未載入/異常皆不得逸出）；-1 ADR-0146 mission_stop_gate 隨 nudge 續圈退役刪除（原 board_allows_stop 看板查詢 fail-open 豁免）；+1 ADR-0137 GroundedReviewer completer 傳輸失敗 fail-closed REJECT（審查傳輸壞掉必須擋而非放行）；+3 ADR-0270 清除連備份的三層邊界（`memory_scrub/swap.py` 每一檔、`memory_scrub/orchestrator.py` 每一類別與重查、`run_after_reset` 整個清除的安全網：意外只記日誌、回報原因代碼，不中斷其他檔、端點照常回報告） |
-| 其他 (`S102`, `S104`, `S105`, `S108`, `S602`, `S607`, `TC001/TC002/TC003`, `T201` 等) | 350 | 安全、工具或基礎建設類架構豁免（ADR-0293 用同一掃描法重新清點：dev 上已是 346，先前幾次增減沒有同步改數字；這次測試多 5 個（`test_zone_paths.py` 故意誤用 ZonePath 的寫法：`SIM115`、`PTH123`、`PTH118`、`UP031`×2）、終端工具拿掉備援取個人空間時少 1 個 `S110`，合計 350。以下是先前的紀錄：2026-10-14 實際清點，ADR-0251 重新清點：用 Guard #19 同一掃描法（tokenize 只算行內 noqa、同一組略過資料夾），統計表沒有獨立列、也不是格式類 `E402`／`E501` 的規則合計 325，其中括號列出的 11 個代號共 269（`T201` 144、`TC001` 61、`TC002` 23、`S105` 18、`S607` 8、`TC003` 5、`S104` 4、`S602` 3、`S102` 1、`S108` 1、`S314` 1）；ADR-0251 刪掉讀真 `.env` 的測試時少 1 個 `S105`（19 → 18、合計 327 → 326）；刪掉沒掛載的排程 CRUD `routers/scheduler.py` 時少 1 個 `TC001`（62 → 61、合計 326 → 325）；ADR-0272 的 CI junit 核對腳本 `scripts/ci/isolation_junit_check.py` 只在 CI、只讀同一個 job 剛由 pytest 產生的 junit（輸入可信；腳本不在映像裡），多 1 個 `S314`（合計 325 → 326）；舊值 39 不是掃描數，ADR-0250 已照實更正。這一列不受 Guard #19 檢查。B4 刪 Proxy 排程引擎時 `scheduler_service.py` 的 `S501` 隨 `verify=False` 一起移除；ADR-0082 ToukaDispatch；routers/stats.py runtime `Request`；routers/system.py runtime DI types；ADR-0207 workload models的 Pydantic runtime schema＋workload router 的 FastAPI runtime Request/identity/body models） |
+| `BLE001` | 16 | 靜默失敗的非同步回呼（ADR-0051：回呼失敗不應中斷主流程）；+2 ADR-0138 subagent_tools 耐久落盤 best-effort（_persist_durable 失敗不得沉掉已交付結果）＋fan-out 隔離（run_subagent_group 一子失敗不沉全組）；+4 軌B Batch 6 DebugAgent 重置 best-effort 容錯（agent_reset：guard.py 列舉失敗保守拒絕、primitives.py 記憶系統不可用降級、orchestrator.py 單 store 失敗收進報告不中斷 ×2）；+1 ADR-0113 guard.py `_is_real_persona_strict` 列舉失敗 fail-closed；+4 bug① embedding_service.py 防禦式降級（下載背景任務落狀態、記憶存在性偵測、目前模型查詢、向量單例重置——記憶系統未載入/異常皆不得逸出）；-1 ADR-0146 mission_stop_gate 隨 nudge 續圈退役刪除（原 board_allows_stop 看板查詢 fail-open 豁免）；+1 ADR-0137 GroundedReviewer completer 傳輸失敗 fail-closed REJECT（審查傳輸壞掉必須擋而非放行）；+3 ADR-0270 清除連備份的三層邊界（`memory_scrub/swap.py` 每一檔、`memory_scrub/orchestrator.py` 每一類別與重查、`run_after_reset` 整個清除的安全網：意外只記日誌、回報原因代碼，不中斷其他檔、端點照常回報告）；-1 ADR-0359 fan-out 隔離改由三條派工路共用的 `_settle` 做，不用豁免 |
+| 其他 (`S102`, `S104`, `S105`, `S108`, `S602`, `S607`, `TC001/TC002/TC003`, `T201` 等) | 354 | （+1 ADR-0357 PR-B1 `routers/review_grants.py` 的 `TC001`（同 `project_rules.py`）；+1 ADR-0353 PR 3b 同一行 icacls 的 `S607`）安全、工具或基礎建設類架構豁免（ADR-0352 PR 1a：`routers/setup.py` 的 `Request` 匯入多 1 個 `TC002`（FastAPI 要在執行時解析）、`routers/system.py` 的 `AuthService` 改成執行時也用，拿掉 1 個 `TC001`，合計不變。ADR-0340 E3 `routers/project_rules.py` 與 ADR-0341 PR 2 `routers/project_git.py` 各 1 個 `TC001`（`AgentIdentity` 要留在執行時給 FastAPI 解析依賴；E3 當時沒同步，這次一起補，350 → 352）。ADR-0326：身分對照路由在執行時要用 `AgentOverride` 驗證，拿掉它的 `TC001`；新測試的假心跳金鑰多 1 個 `S105`；合計不變。ADR-0293 用同一掃描法重新清點：dev 上已是 346，先前幾次增減沒有同步改數字；這次測試多 5 個（`test_zone_paths.py` 故意誤用 ZonePath 的寫法：`SIM115`、`PTH123`、`PTH118`、`UP031`×2）、終端工具拿掉備援取個人空間時少 1 個 `S110`，合計 350。以下是先前的紀錄：2026-10-14 實際清點，ADR-0251 重新清點：用 Guard #19 同一掃描法（tokenize 只算行內 noqa、同一組略過資料夾），統計表沒有獨立列、也不是格式類 `E402`／`E501` 的規則合計 325，其中括號列出的 11 個代號共 269（`T201` 144、`TC001` 61、`TC002` 23、`S105` 18、`S607` 8、`TC003` 5、`S104` 4、`S602` 3、`S102` 1、`S108` 1、`S314` 1）；ADR-0251 刪掉讀真 `.env` 的測試時少 1 個 `S105`（19 → 18、合計 327 → 326）；刪掉沒掛載的排程 CRUD `routers/scheduler.py` 時少 1 個 `TC001`（62 → 61、合計 326 → 325）；ADR-0272 的 CI junit 核對腳本 `scripts/ci/isolation_junit_check.py` 只在 CI、只讀同一個 job 剛由 pytest 產生的 junit（輸入可信；腳本不在映像裡），多 1 個 `S314`（合計 325 → 326）；舊值 39 不是掃描數，ADR-0250 已照實更正。這一列不受 Guard #19 檢查。B4 刪 Proxy 排程引擎時 `scheduler_service.py` 的 `S501` 隨 `verify=False` 一起移除；ADR-0082 ToukaDispatch；routers/stats.py runtime `Request`；routers/system.py runtime DI types；ADR-0207 workload models的 Pydantic runtime schema＋workload router 的 FastAPI runtime Request/identity/body models） |
 
 ---
 
@@ -84,13 +86,13 @@ ADR-0293 移除個人空間的備援 I/O：`MemoryManager.get_personal_drive_dir
 |------|------|------|------|
 | (已刪除) | `IO_PRISON_VIOLATION` | 🟢 已修復 | ADR-0293：`get_personal_drive_dir` 改成回 ResourceManager 的區內路徑（`ZonePath`），不建資料夾、沒有備援路徑 |
 | L95 | `IO_PRISON_VIOLATION` | 🔴 不可修復 | `MemoryManager.get_legacy_dir()` 同上，MCP 模式備援 I/O |
-| L149 | `IO_PRISON_VIOLATION` | 🔴 不可修復 | `MemoryManager._load_registry()` 備援讀取：在 `resource_proxy` 不可用時，需直接讀取 registry JSON；此為 ToukaMemory 的底層引導邏輯 |
+| (已刪除) | `IO_PRISON_VIOLATION` | 🟢 已修復 | ADR-0361：`MemoryManager._load_registry()` 只給記憶診斷換名字用，一起刪掉 |
 
 ### `services/legacy_sync.py`
 
 | 行號 | 規則 | 狀態 | 原因 |
 |------|------|------|------|
-| L230 | `ARG002` | 🟡 可修復（低） | `export_session_to_json()` 是未來功能的 stub，`identity`、`session_id` 尚未使用；待實作完整邏輯後自然消除 |
+| (已刪除) | `ARG002` | 🟢 已修復 | ADR-0362：沒人用的 `export_session_to_json()` 一起刪掉 |
 
 ### `services/mission_lock.py`
 
@@ -107,14 +109,14 @@ ADR-0293 移除個人空間的備援 I/O：`MemoryManager.get_personal_drive_dir
 | (已刪除) | `IDENTITY_SSOT` | 🟢 已修復 | 跨身分定址修復：刪除硬編 role="Base" 的 `_PathIdentity`，`_get_mission_path` 跨身分改由 `proxy.get_vault_path_for_agent(agent_id)` 依真實註冊身分決定論定址（ADR-0116 已退役獨立 MCP 模式，原「無 AgentIdentity 可用」前提消失） |
 | L47 | `IDENTITY_SSOT` | 🔴 不可修復 | ADR-0049：`_get_lock(agent_id: str)` 內部輔助方法，`agent_id` 已由呼叫鏈的 `_resolve_target_agent_id` 驗證後傳入 |
 | (已刪除) | `IO_PRISON_VIOLATION` | 🟢 已修復 | ADR-0293：鎖定目錄改在 `temp/locks/missions`、經 `get_resource_proxy().make_dir` 建立 |
-| L138, L155, L232, L240, L244, L252 | `RAISE_STRING_BAN` | 🔴 不可修復 | 獨立 MCP 服務之任務看板依賴、狀態機流轉、特權重置校驗；L244 為 H1 修復新增（BLOCKED 轉換需 blocker_detail）。ADR-0049 移除 `import asyncio` + `_mission_locks` global 後行號 -3 偏移 |
-| `finalize_mission` (×3) | `RAISE_STRING_BAN` | 🔴 不可修復 | ADR-0135 finalize 原語：空 verdict／無 mission／未全 DONE 三重校驗，沿用同檔既有 raise 慣例（TRY003 檔案級豁免） |
+| (已刪除) | `RAISE_STRING_BAN` | 🟢 已修復 | ADR-0343 PR 2：任務看板相依、狀態機流轉、特權重置、BLOCKED 原因的檢查搬到純函式 `check_dependency_graph`／`check_transition`，改丟自訂的 `TaskListRuleError`（繼承 `ValueError`） |
+| (已刪除) `finalize_mission` (×3)、`record_review` (×3) | `RAISE_STRING_BAN` | 🟢 已修復 | ADR-0343 PR 2 審查修正：空 verdict／無 mission／未全 DONE、review_status／無 mission／自簽改丟 `TaskListRuleError`（繼承 `ValueError`） |
 
 ### `protocols.py`
 
 | 行號 | 規則 | 狀態 | 原因 |
 |------|------|------|------|
-| `get_vault_path_for_agent` | `IDENTITY_SSOT` | 🔴 不可修復 | `IResourceProxy` 跨身分定址協約：以 `agent_id: str` 為鍵（呼叫端僅持有 `target_agent_id` 字串），真實身分於實作端（`ResourceManager.get_vault_path_for_agent`）查詢後才物件化；協約簽名須與實作對稱 |
+| (已刪除) `agent_drive_for`（舊名 `get_vault_path_for_agent`） | `IDENTITY_SSOT` | 🟢 已修復 | ADR-0325：看板在 `data/missions`，路徑只看編號，跨身分定址入口沒有呼叫端，刪掉 |
 
 ### `models/mission.py`
 
@@ -123,6 +125,12 @@ ADR-0293 移除個人空間的備援 I/O：`MemoryManager.get_personal_drive_dir
 | L64 | `IDENTITY_SSOT` | 🔴 不可修復 | 任務看板模型需支援 MCP 協定邊界之 JSON 序列化，且 Memory 與 Proxy 程式碼解耦，無法直接使用物件身分。 |
 
 ### `server.py`（ADR-0116：獨立 MCP 進入點 `memory_server/server.py` 已整檔刪除，原 L31/L175 IDENTITY_SSOT 豁免隨之消除）
+
+### `utils/collection_names.py`
+
+| 行號 | 規則 | 狀態 | 原因 |
+|------|------|------|------|
+| `collection_name_for_agent_id` | `IDENTITY_SSOT` | 🔴 不可修復 | ADR-0315：比對嵌入模型時，事實庫列出有記憶的 agent 只有 id 字串，ToukaMemory 不能匯入 Proxy 的 `AgentIdentity`（禁令 14）；函式只把 id 換成向量 collection 名稱（和 `collection_name_for(identity)` 同一條規則），不做授權 |
 
 ### `tools/diag.py`
 
@@ -138,7 +146,8 @@ ADR-0293 移除個人空間的備援 I/O：`MemoryManager.get_personal_drive_dir
 
 | 檔案 | 行號 | 規則 | 狀態 | 原因 |
 |------|------|------|------|------|
-| `routers/auth.py` | L27-L360 | `B008` | 🔴 不可修復 | FastAPI 依賴注入專用模式，將 `Depends()`／`File()` 置於參數預設值符合框架慣例（含 DA25 `/auth/change-password`、P3 自助個資端點 `PATCH /auth/me`、ADR-0106 `/auth/avatar` 上傳/刪除、ADR-0107 `/auth/clear-my-data` 自助清空、ADR-0110 `/auth/export-my-data` 自助 GDPR 匯出）|
+| `routers/auth.py` | L72-L428 | `B008` | 🔴 不可修復 | FastAPI 依賴注入專用模式，將 `Depends()`／`File()` 置於參數預設值符合框架慣例（含 DA25 `/auth/change-password`、P3 自助個資端點 `PATCH /auth/me`、ADR-0106 `/auth/avatar` 上傳/刪除、ADR-0107 `/auth/clear-my-data` 自助清空、ADR-0110 `/auth/export-my-data` 自助 GDPR 匯出、ADR-0336 `/auth/logout/all` 登出所有地方）|
+| `routers/step_up.py` | 本人驗證 16 個端點（ADR-0352 1a 7 個、1b 9 個，PR 2a 掛上） | `B008` | 🔴 不可修復 | FastAPI 依賴注入：`get_current_user_session`、`require_fresh_verification`（來源檢查 `verify_origin` 掛在路由裝飾器的 `dependencies`，不是參數預設值，不算） |
 | `routers/custom_models.py` | L41, L58, L75, L95 | `IDENTITY_SSOT` | 🔴 不可修復 | FastAPI 路由層端點簽章：`model_id: str` 由 URL path parameter 提取，類型轉換在函式體內完成 |
 | `routers/observability.py` | L165 | `LOCAL_IMPORT_BAN` | 🟡 可修復（低） | `get_memory_list` 在函式內 `from memory_server.tools import get_manager`。原本的理由（ToukaProxy 不含 ToukaMemory 時靠 `except ImportError` 降級）已不成立：ADR-0116 後 Proxy 一律整合 ToukaMemory，ADR-0253 起本檔頂層也匯入 `memory_server.factual`，缺 ToukaMemory 時整個模組就載入失敗，走不到這個分支。改成頂層匯入即可拿掉這個 noqa 與 `except ImportError` 分支（`memory_server.tools` 對 `src` 只有型別檢查用的匯入；未實測，待改程式時驗證） |
 | `routers/observability.py` | memory/list、logs（×2 別名＋×2 實體）、events 端點 | `B008` | 🔴 不可修復 | FastAPI 依賴注入：2026-07-07 權限稽查收緊——五端點三元組閘＋`/events` 需已驗證身分的 get_verified_identity 注入 |
@@ -172,6 +181,7 @@ ADR-0293 移除個人空間的備援 I/O：`MemoryManager.get_personal_drive_dir
 | `protocols/mcp/oauth/keyring.py` | L21 | `FILELOCK_ASYNC_SSOT` | 🔴 不可修復 | keyring atomic secret writer 的單一跨 coroutine／process 鎖定邊界；不得退回同步 `FileLock` 阻塞事件迴圈。 |
 | `protocols/mcp/oauth/profile.py` | L17 | `FILELOCK_ASYNC_SSOT` | 🔴 不可修復 | per-profile mutation／egress fence 的單一跨 coroutine／process 鎖定邊界，防止 profile 變更與 discovery/DCR/token request 競態。 |
 | `protocols/mcp/oauth/workload/models.py` | L1 | `TC002` | 🔴 不可修復 | `SecretStr` 與 `OAuthAuthorizationSlotKey` 參與 Pydantic 執行期 schema／nested validation，移入 TYPE_CHECKING 會留下未完成模型。 |
+| `services/local_bridge_pairing.py` | import 區 | `FILELOCK_ASYNC_SSOT` | 🔴 不可修復 | 小幫手配對檔換新與解除的 read-modify-write 要經檔案鎖（禁令 21、37，ADR-0312） |
 | `protocols/mcp/oauth/workload/profile.py` | import 區 | `FILELOCK_ASYNC_SSOT` | 🔴 不可修復 | workload profile JSON generation CAS 的單一跨 coroutine/process mutation lock；同步 FileLock 會阻塞事件迴圈。 |
 | `protocols/mcp/oauth/workload/delegation.py` | import 區 | `FILELOCK_ASYNC_SSOT` | 🔴 不可修復 | owner delegation JSON generation CAS 的單一跨 coroutine/process mutation lock。 |
 | `routers/mcp_oauth_workload.py` | control endpoints（27） | `B008` | 🔴 不可修復 | ADR-0207：admin/owner identity、lifespan control、rotation services 使用 FastAPI `Depends()` 注入。 |
@@ -183,7 +193,8 @@ ADR-0293 移除個人空間的備援 I/O：`MemoryManager.get_personal_drive_dir
 | `routers/setup.py` | L42, L43, L52, L53 | `B008` | 🔴 不可修復 | ADR-0053：Setup 端點的 `require_admin` 與 `get_setup_service` 依賴注入，符合 FastAPI Depends 慣例 |
 | `routers/skills.py` | `export_skill`, `install_skill`, `get_skill_catalog`, `install_catalog_skill` | `B008` | 🔴 不可修復 | ADR-0066/0074：技能 export/install + 真技能策展目錄端點的依賴注入 |
 | `routers/creation.py` | `create_skill_endpoint`, `create_mcp_endpoint`, `scaffold_mcp_endpoint` | `B008` | 🔴 不可修復 | ADR-0069 Phase D：創建端點 Owner/admin 依賴注入（Depends 置於參數預設值） |
-| `routers/ui_sessions.py` | resume_session_stream, list_active_streams, get_session_activity | `B008` | 🔴 不可修復 | ADR-0081 可恢復串流端點與 ADR-0300 側欄工作狀態端點的 `_require_authenticated` 依賴注入（Guard #24 合規） |
+| `routers/project_rules.py` | get_reviewer_rules, save_reviewer_rules, import_reviewer_rules | `B008` | 🔴 不可修復 | ADR-0340 E3 給審查員的規則三端點的 `_require_authenticated` 依賴注入（Guard #24 合規） |
+| `routers/ui_sessions.py` | resume_session_stream, list_active_streams, get_session_activity, get_session_task_list | `B008` | 🔴 不可修復 | ADR-0081 可恢復串流端點、ADR-0300 側欄工作狀態端點與 ADR-0343 PR 3 任務清單讀取入口的 `_require_authenticated` 依賴注入（Guard #24 合規） |
 | `routers/ui_interjections.py` | add_interjection, list_interjections, retract_interjection | `B008` | 🔴 不可修復 | ADR-0249 插話端點的 `_require_human_requester` 依賴注入（Guard #24 合規） |
 | `routers/feedback.py` | `submit_feedback`, `get_session_feedback`, `get_recent_feedback` | `B008` | 🔴 不可修復 | ADR-0084：回饋端點（提交/還原/檢視）的依賴注入（Depends 置於參數預設值；含 owner-gate） |
 | `routers/chat_upload.py` | `upload_chat_file`（`File(...)`／`Form(...)`／`Depends(get_verified_identity)`） | `B008` | 🔴 不可修復 | 聊天上傳 Phase 2：multipart 上傳端點的 FastAPI 依賴注入（File/Form/Depends 置於參數預設值，框架慣例）|
@@ -200,17 +211,19 @@ ADR-0293 移除個人空間的備援 I/O：`MemoryManager.get_personal_drive_dir
 | `config.py` | L107 | `LOCAL_IMPORT_BAN` | 🔴 不可修復 | Bootstrap 循環破壞 |
 | `services/auth_service.py` | L54 | `LOCAL_IMPORT_BAN` | 🔴 不可修復 | `resource_manager` 初始化時序競態破壞 |
 | `services/telemetry.py` | L12 | `TID251` | 🔴 不可修復 | 舊版背景任務的物理路徑定址 (SSOT 豁免) |
-| `services/authorization_gateway.py` | 5 個共用授權函式＋`require_human_requester`（ADR-0249）的 `Depends(get_verified_identity)` | `B008` | 🔴 不可修復 | ADR-0239：Authorization Gateway；各 router 的 `_require_*` 改為指向這 5 個函式的別名，原本分散的 B008 收斂於此 |
+| `ToukaLocal/touka_local/grants.py` | `GrantBook.__init__`（`clock`） | `TID251` | 🔴 不可修復 | ADR-0353 PR 3b：走訪完成時間存進基準、確認時判斷過期，要真實時間；小幫手是獨立的 Windows 程式，載入不到 `time_utils`（同 `operations.py` 的 per-file-ignores，ADR-0312） |
+| `services/authorization_gateway.py` | 5 個共用授權函式＋`require_human_requester`（ADR-0249）的 `Depends(get_verified_identity)`；`require_fresh_verification`（ADR-0352）的 `get_verified_identity` 與 `auth_scheme` | `B008` | 🔴 不可修復 | ADR-0239：Authorization Gateway；各 router 的 `_require_*` 改為指向這 5 個函式的別名，原本分散的 B008 收斂於此 |
 | `services/execution_broker.py` | `run_sync` | `S603` | 🔴 不可修復 | ADR-0239：同步子程序的單一啟動入口，純轉傳 argv／kwargs；TID251 由 `ruff.toml` per-file-ignores 豁免 |
 | `services/permission_service.py` | L76-L89 | `SLF001` | 🔴 不可修復 | 單例模式重設時存取內部屬性；P5 同步清除 `_permission_config_health`，避免測試單例沿用 degraded 快照 |
-| `services/resource_manager.py` | L54, L389, `get_vault_path_for_agent`, `_is_known_agent` | `LOCAL_IMPORT_BAN` | 🔴 不可修復 | `async_db` 反向導入破壞；`get_vault_path_for_agent` 延遲載入 `identity_service`，破 identity_service→permission_service→resource_manager 循環（跨身分看板決定論定址）；`_is_known_agent` 延遲載入 `agent_service`，破 agent_service→soul_io／custom_io→resource_manager 循環（ADR-0303） |
-| `services/resource_manager.py` | `get_vault_path_for_agent` | `IDENTITY_SSOT` | 🔴 不可修復 | 跨身分定址入口以 `agent_id: str` 為鍵——呼叫端（如 `MissionManager._get_mission_path` 的 `target_agent_id`）僅持有字串；本方法即負責於函式內經 `identity_service.get_identity(agent_id)` 查真實註冊身分後才物件化定址 |
+| `services/resource_manager.py` | L54, L389, `_is_known_agent` | `LOCAL_IMPORT_BAN` | 🔴 不可修復 | `async_db` 反向導入破壞；（`agent_drive_for` 延遲載入 `identity_service` 那處已隨 ADR-0325 刪掉）；`_is_known_agent` 延遲載入 `agent_service`，破 agent_service→soul_io／custom_io→resource_manager 循環（ADR-0303） |
+| `services/resource_manager.py` | (已刪除) `agent_drive_for` | `IDENTITY_SSOT` | 🟢 已修復 | ADR-0325：看板路徑只看編號，不再跨身分查註冊身分，方法刪掉 |
 | `services/skill_service.py` | L30 | `SLF001` | 🔴 不可修復 | 單例重設 |
 | `services/sns_gateway.py` | 已移除 | `LOCAL_IMPORT_BAN` | 🟢 已修復 | ADR-0276：啟動時注入服務 context，事件入口不再延遲匯入 main。 |
 | `services/soul_service.py` | `_resource_manager`, `inject_context_summary` | `LOCAL_IMPORT_BAN` | 🔴 不可修復 | `soul_service`/`resource_manager`/`async_db` 循環破壞（含 ADR-0092 context_summary 讀取）；原本 `get_soul_data` 裡的那一處移到 `_resource_manager`，`get_soul_data` 與 `_soul_dir` 共用（ADR-0303，數量不變）；`inject_home_messages` 那一處 ADR-0306 拿掉（主線讀家後交給它） |
 | `services/context_snapshot_service.py` | `get_context_snapshot` harness (×3) | `LOCAL_IMPORT_BAN` | 🔴 不可修復 | ADR-0133：快照 harness 於函式內延遲載入 `AnthropicRequest`／`PipelineContext`／`proxy_service.pipeline`——後者匯入整條中介層 pipeline，頂層匯入會與 services 層形成重循環 |
 | `tools/subagent_tools.py` | `_assemble_subagent_request` | `LOCAL_IMPORT_BAN` | 🔴 不可修復 | Phase 1 in-process 子代理：組裝走真實 `proxy_service.pipeline`（ADR-0133 同款 harness），頂層匯入會經 middleware→tools 形成重循環 |
-| `services/user_service.py` | L80, L104, L141, L226, L265, L283, L292, L307, L322, L336 | `SLF001` | 🔴 不可修復 | 呼叫 `AuthService` 的私有 `_atomic_users_write` 進行 users.json 的安全原子落庫 (N11 fix；含 DA25 `change_own_password` 自助改密碼；L307、L322 是 ADR-0254 H12 補記的 `rename_owned_agent`、`claim_owned_agent`) |
+| `services/user_service.py` | L87, L111, L149, L246, L289, L307, L316, L331, L346, L360 | `SLF001` | 🔴 不可修復 | 呼叫 `AuthService` 的私有 `_atomic_users_write` 進行 users.json 的安全原子落庫 (N11 fix；含 DA25 `change_own_password` 自助改密碼；L307、L322 是 ADR-0254 H12 補記的 `rename_owned_agent`、`claim_owned_agent`) |
+| `services/step_up_service.py` | `StepUpService._write` | `SLF001` | 🔴 不可修復 | ADR-0352：本人驗證的每次寫入在 users.json 的同一把鎖裡判斷與修改（禁令 21），和 `user_service.py` 相同，經 `AuthService._atomic_users_write` |
 | `services/agent_reset/guard.py` | L33 | `BLE001` | 🔴 不可修復 | 軌B Batch 6：`_has_real_persona` 列舉真實 agent 失敗時無法證明目標「非真實 agent」，保守視為有 persona→拒絕重置（fail-closed 安全閘） |
 | `services/agent_reset/primitives.py` | L151 | `BLE001` | 🔴 不可修復 | 軌B Batch 6：同行程記憶模組（ToukaMemory）未載入或初始化失敗時整段不可用，`_memory_manager` 須廣捕優雅降級為「跳過記憶清除」，不得中斷其餘 store 清除 |
 | `services/agent_reset/orchestrator.py` | L169, L180 | `BLE001` | 🔴 不可修復 | 軌B Batch 6：破壞性重置採 best-effort——單一 store 的 purge（L169）或殘留自檢（L180）失敗須收進報告並續清其餘 store，不可因單點失敗中斷整體清除 |
@@ -220,6 +233,7 @@ ADR-0293 移除個人空間的備援 I/O：`MemoryManager.get_personal_drive_dir
 | `services/isolation/executor_server.py` | `make_private_dir`、`_claim_ipc`（×2） | `IO_PRISON_VIOLATION` | 🔴 不可修復 | ADR-0272 §2.1：執行器伺服器跑在獨立的 `touka-executor` 容器，依設計不可載入 `src.config`／ResourceManager（匯入邊界由 `tests/lint/test_executor_server_imports.py` 釘住），同 Heartbeat「獨立容器本地檔案存取」先例。三處：建自己的 state 資料夾（`Path.mkdir`，0700）、ipc 的 flock 鎖檔（`os.open`）、啟動時刪殘留的 socket 與 `alive`（`Path.unlink`）。其餘檔案動作用 mkstemp＋`Path.replace`、umask 建 socket、`os.scandir`、`read_bytes`、`shutil.rmtree`，不需豁免 |
 | `services/identity_service.py` | `ldh_identity` | `IDENTITY_SSOT` | 🔴 不可修復 | ADR-0304：首裝卡發卡（`X-Agent-ID`）與驗卡（JWT 的 `sub`）手上只有 id 字串，這個函式就是把它轉成 `AgentIdentity` 的地方（同檔 `get_identity(identity_id)` 的角色），轉換之前沒有身分物件可傳 |
 | `sandbox_kernel/launcher.py` | `_exec`（`target_env`） | `TID251`、`ENV_SSOT_VIOLATION` | 🔴 不可修復 | ADR-0275 §4：啟動器是信任根，只能用標準函式庫、以 `python -I -S` 依路徑執行（禁令 66②），不能經 `src.config`；`os.environ` 是 spawn 端已經過允許清單的那份環境。只在套完 Landlock、rlimit、關 fd 之後讀一次，和 spec 的 `exec_env`（已驗證、禁令 19 那一套已移除）合併成交給 `execvpe` 的環境，不當設定讀、也不寫回自己的 `os.environ`。同 ToukaDispatch `_build_child_env`「獨立進程無法依賴 `src.config`」先例 |
+| `ToukaLocal/install.py`、`ToukaLocal/touka_local/app.py` | `run`、`main` | `ENV_SSOT_VIOLATION` | 🔴 不可修復 | ADR-0312：小幫手跑在容器外，載入不到 `src.config`；只在入口讀 Windows 的使用者資料夾位置 |
 
 ### 工具與工具箱 (Tools & Utils)
 
@@ -275,7 +289,7 @@ ADR-0293 移除個人空間的備援 I/O：`MemoryManager.get_personal_drive_dir
 
 | 路徑／接點 | 規則 | 原因與限制 |
 | --- | --- | --- |
-| `scripts/lint_ratchet.py::_run_tool_module` | `S603` ×1 | ADR-0278、ADR-0298：ruff、pyrefly、vulture 共用的子程序入口，以 `sys.executable -m <工具>` 跑固定 argv（ruff：四個產品資料夾、`--no-cache`、JSON 輸出；pyrefly：`--config pyproject.toml`、目前的直譯器、JSON 輸出；vulture：四個產品資料夾加白名單、固定門檻與排除的裝飾器），`shell=False`、有逾時；工具異常結束就失敗，不當成 0 個違規。 |
+| `scripts/lint_ratchet.py::_run` | `S603` ×1 | ADR-0278、ADR-0298、ADR-0331：ruff、pyrefly、vulture、複雜度與 git 共用的子程序入口。git 用 `shutil.which` 解析出的執行檔跑固定 argv：比對時只跑 `ls-files`（ADR-0278 §8，找不到 git 或異常結束就失敗），測試在暫存小 repo 另跑 `init`、`add -f`、`hash-object -w`、`update-index`；工具以 `sys.executable -m <工具>` 跑固定 argv（ruff：五個產品資料夾、`--no-cache`、JSON 輸出；pyrefly：`--config pyproject.toml`、目前的直譯器、JSON 輸出；vulture：五個產品資料夾加白名單、固定門檻與排除的裝飾器；複雜度：ruff C901 的固定參數 `COMPLEXITY_ARGS`，可在暫存小專案的資料夾跑），`shell=False`、有逾時；工具異常結束就失敗，不當成 0 個違規。 |
 | `tests/lint/test_tests_readme_listing.py::git_ls_files` | `S603` ×1 | ADR-0278：以 `shutil.which` 解析出的 git 跑固定 argv `ls-files -z -- <pathspec>`（`tests` 或全 repo），`shell=False`、`check=True`；找不到 git 就失敗、不跳過。 |
 | `tests/lint/test_release_licensing.py::_dockerfiles` | `S603` ×1 | 映像授權檢查：以 `shutil.which` 解析出的 git 跑固定 argv `ls-files -z`，從結果挑出版控中的 Dockerfile，`shell=False`、`check=True`；找不到 git 就失敗、不跳過。 |
 | `scripts/list_theme_violations.py`、`scripts/summarize_theme_violations.py` 的固定shell命令 | `S602` ×2 | 保留既有命令／診斷語義；不接收自由shell輸入。 |
@@ -294,6 +308,8 @@ Q12（2026-09-09）新增 1 處 `PATH_LITERAL_SSOT`：本筆 aggregate 315→316
 | `integration/test_session_sandbox_no_residue.py` | `_run_child_pytest` | `S603` | 🔴 不可修復 | ADR-0251：E2E 用子程序跑這個直譯器的 pytest，確認程序結束後系統暫存沒有留下 `touka_test_session_*`；argv 固定、`shell=False`、乾淨環境、有逾時。 |
 | `unit/test_facts_schema_migration.py` | L792（`test_t20_crash_journal_is_rolled_back_on_reopen`） | `S603` | 🔴 不可修復 | ADR-0256：要模擬升級中途當掉、留下殘留 journal，只能讓真的子程序在交易寫到一半時 `os._exit(1)`。子程序只用標準庫（`os`、`sqlite3`、`sys`），以 `sys.executable -I` 啟動（隔離模式：不讀 `PYTHONPATH`、不載入專案程式）；argv 固定、`shell=False`、有逾時，只寫 pytest `tmp_path` 裡合成的 DB。 |
 | `smoke/run_all_smoke_tests.py` | L48 | `S603` | 🔴 不可修復 | 冒煙測試自動化指令執行 |
+| `unit/test_samename_takeover_security.py` | L617、L805、L824、L833 | `SLF001` | 🔴 不可修復 | ADR-0326：用 `_atomic_users_write` 在沙箱 users.json 放擁有清單；呼叫 MonitorLayer 換身分的那一步，鎖住「聊自訂模型時身分仍是人類」；取系統清理用的排程橋（只給 `agent_leftovers` 用，不開放成公開函式）測逐筆刪除 |
+| `unit/test_samename_sessions_security.py` | L243、L320、L321、L654 | `SLF001` | 🔴 不可修復 | ADR-0326 PR 3a：呼叫 GDPR 匯出收集那步，驗原本的人類匯出時還拿得到解除綁定的對話；直接問專案的讀、改權限判斷，驗新擁有者碰不到沒有擁有者的舊專案；包住取消註冊那步，驗解除綁定發生在鎖內、取消註冊之後 |
 | `unit/test_ldh_cardless_no_type_flag.py` | L44 | `SLF001` | 🔴 不可修復 | G03 回歸鎖需直接呼叫 `_atomic_users_write` 清空沙箱 users.json，建立「系統未認領」的 LDH 前提 |
 | `unit/test_soul_stepup_audit.py` | L27 | `SLF001` | 🔴 不可修復 | G05 AUDIT 回歸鎖需直接呼叫 `_atomic_users_write` 清空沙箱 users.json，建立 admin 驗步升稽核軌跡 |
 | `unit/test_soul_model_registration_cache.py` | L34, L40, L43, L54, ＋G20/G22 | `SLF001` | 🔴 不可修復 | G07 快取權威回歸鎖需直接讀 `model_manager._models_cache`／呼叫 `_save_config`、並 `inspect.getsource(souls._update_models_config)` 驗不繞快取直寫；G20/G22 冪等/裸條目驗證亦需讀 `_models_cache` |
@@ -309,9 +325,11 @@ Q12（2026-09-09）新增 1 處 `PATH_LITERAL_SSOT`：本筆 aggregate 315→316
 | `e2e/serve_real_backend.py` | 模組頂層 `os.environ.update` | `ENV_SSOT_VIOLATION` | 🔴 不可修復 | ADR-0295：測試用的後端入口要在沙盒建好之後、載入產品之前設定環境。`enable_smoke_sandbox` 會覆寫 `_SANDBOX_FLAGS`（這四個變數裡只有 `ENABLE_DYNAMIC_MODELS` 在內），所以這一個不能由上層帶進來；其他三個放在一起，讓這個環境的設定集中在一處。 |
 | `unit/test_smoke_sandbox_governance.py` | process environment mutation oracle | `ENV_SSOT_VIOLATION` | 🔴 不可修復 | ADR-0214 回歸鎖須對 sandbox helper 的 process environment mutation 做完整斷言，並在 `finally` 還原原始 mapping。 |
 | `unit/test_isolation_zone_shapes.py` | `test_whitelist_by_shape` 的 `st/proxy/home/x` | `PATH_LITERAL_SSOT` | 🔴 不可修復 | ADR-0293：相對於假 state 根的版面路徑，`home` 是 sandbox state 真實的資料夾名（`isolation/profiles.py`），不是實體路徑；換成別的名字就不是真實版面。 |
+| `unit/test_local_bridge_service.py` | `test_host_mount_roots` | `PATH_LITERAL_SSOT` | 🔴 不可修復 | ADR-0312：驗證 Windows 絕對路徑和各種 POSIX 寫法的 Windows 磁碟會被當成主機路徑送給小幫手，字面量就是測資 |
 | `unit/test_zone_tripwire.py` | `test_the_full_run_flag_is_not_inherited_by_child_runs` | `ENV_SSOT_VIOLATION` | 🔴 不可修復 | ADR-0293 Z9：確認 conftest 已從行程環境移除全量檢查旗標（`TOUKA_Z9_FULL_RUN`），測試再開的 pytest 不會繼承。 |
 | `zone_mutations.py` | `_env` | `ENV_SSOT_VIOLATION` | 🔴 不可修復 | ADR-0293：改壞清單執行器只用標準函式庫，複製目前環境給子 pytest，去掉全量檢查旗標、補上複本的 `PYTHONPATH`。 |
 | `proxy/characterization/harness.py` | `_is_ci` | `ENV_SSOT_VIOLATION` | 🔴 不可修復 | model-p1a U4：讀 `CI`（GitHub Actions 預設 `CI=true`），CI 上缺 golden 改為失敗、本機維持錄製＋skip；測試基建門檻，非產品設定。 |
+| `unit/local_helper/test_local_helper_release.py` | `test_what_this_repository_publishes` | `ENV_SSOT_VIOLATION` | 🔴 不可修復 | ADR-0358：讀 `CI`：本機沒有 `origin/main`、`origin/dev` 時略過版號比較，CI 上缺了要失敗；測試門檻，非產品設定。 |
 | `integration/test_server_lifecycle.py` | L37 | `S603` | 🔴 不可修復 | 啟動與中斷 ToukaProxy 伺服器整合測試，需要呼叫 subprocess.Popen |
 
 ---

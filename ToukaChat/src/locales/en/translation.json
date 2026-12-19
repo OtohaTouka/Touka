@@ -91,12 +91,16 @@
       "auth_persisted": "Persisted",
       "auth_not_persisted": "Not persisted (resets on restart)",
       "embedding_model": "Embedding Model",
-      "embedding_hint": "Choose the model that best fits your primary language. CJK model (~420MB) will be downloaded on first use.",
+      "embedding_hint": "Choose the model that best fits your primary language. Continuing downloads the model first (the model recommended for Chinese is about 1.1GB); a model already downloaded is not fetched again.",
       "model_english": "English (all-MiniLM-L6-v2)",
       "model_multilingual": "Multilingual / CJK (paraphrase-multilingual-MiniLM-L12-v2)",
+      "model_chinese_recommended": "Recommended for Chinese: good at both Chinese and English (intfloat/multilingual-e5-base, about 1.1GB)",
       "download_continue": "Download & Continue",
+      "skip_download": "Skip for now (download on first memory use)",
       "downloading": "Downloading model… {{pct}}%",
       "switch_warning": "Existing memories were detected (embedded with \"{{current}}\"). After switching to \"{{target}}\", they will be unsearchable until you re-embed them manually — your facts are not lost, and nothing is re-embedded automatically. Switch anyway?",
+      "switch_warning_length": "Existing memories were detected, and their index has vectors of length {{dim}}, which doesn't match \"{{target}}\". After switching, they will be unsearchable until you re-embed them manually — your facts are not lost, and nothing is re-embedded automatically. Switch anyway?",
+      "switch_warning_unknown": "Existing memories were detected, but Touka can't tell whether their index was built with \"{{target}}\". If it wasn't, they will be unsearchable after switching until you re-embed them manually — your facts are not lost, and nothing is re-embedded automatically. Switch anyway?",
       "confirm_switch": "Switch anyway",
       "cancel_switch": "Cancel (keep current model)",
       "errors": {
@@ -306,7 +310,9 @@
         "agent_reset": "Agent Data Reset",
         "backup": "System Backup/Restore",
         "backup_schedule": "Auto Backup Schedule",
-        "config_snapshot": "Config Import/Export (Snapshot)"
+        "config_snapshot": "Config Import/Export (Snapshot)",
+        "local_helper": "Local helper pairing",
+        "dev_channel": "Developer channel switch, credential and reports"
       }
     },
     "unsaved": {
@@ -380,6 +386,14 @@
       "env": {
         "label": "System Backup",
         "title": "System Snapshots & Restore"
+      },
+      "local_helper": {
+        "label": "Local helper",
+        "title": "Local helper"
+      },
+      "dev_channel": {
+        "label": "Developer channel",
+        "title": "Developer channel"
       }
     },
     "view": {
@@ -407,7 +421,7 @@
       "mcp_delegation_confirm_delete": "Deletion blocks new requests immediately and waits for in-flight requests to drain.",
       "mcp_delegation_delete": "Delete delegation",
       "clear_data_title": "Clear my personal data",
-      "clear_data_hint": "Clears your display name, bio, avatar, and the settings of projects you created. Your conversations, AI agents, account, and the physical files inside project folders are all kept. This cannot be undone.",
+      "clear_data_hint": "Clears your display name, bio, avatar, the settings of projects you created, and the avatar sources you chose for souls. Your conversations, AI agents, account, and the physical files inside project folders are all kept. This cannot be undone.",
       "clear_data_button": "Clear personal data",
       "clear_data_confirm_title": "Clear your personal data?",
       "clear_data_confirm_body": "This clears your display name, bio, avatar, and the settings of projects you own (physical project files, conversations, agents, and your account are kept). This cannot be undone. Enter your password to confirm.",
@@ -954,7 +968,7 @@
       "model_label": "Reviewer model",
       "unset_option": "Not set",
       "suggestion": "Suggested: Claude Haiku 5.5. Nothing is selected for you.",
-      "data_notice": "Auto sends your last 3 messages and the pending action to the provider of the selected model for review.",
+      "data_notice": "Auto sends your last 3 messages and the pending action to the provider of the selected model for review. When you work in a project in the dedicated project space, it sends your own messages from this conversation instead (up to 20 messages, 8,000 characters in total), the location of the project folder, your permission list for this project (full quotes, up to 6,000 characters in total), and earlier messages of yours that the soul asks the reviewer to look at (up to 3 per turn, 1,000 characters each).",
       "cost_notice": "Review costs are charged to the soul being reviewed and shown separately as the reviewer in usage stats.",
       "unset_notice": "With no model set, every action that needs review goes to you; if you are not present, it is refused.",
       "missing_key": "The current model {{model}} is not among the models with a configured key; reviews will fail and go to you.",
@@ -997,7 +1011,7 @@
       "search_placeholder": "Search tools (name, category)...",
       "no_results": "No tools match your search",
       "empty_title": "No system tools available yet",
-      "empty_hint": "Check that ToukaProxy has loaded its tools and plugins correctly"
+      "empty_hint": "Check that ToukaProxy has loaded its tools correctly"
     },
     "theme_settings_tab": {
       "theme_mode_heading": "Appearance",
@@ -1213,6 +1227,10 @@
       "action_update": "Update Config",
       "action_installed": "Installed"
     },
+    "config_problem": {
+      "save_blocked": "This page will not save until the settings can be read.",
+      "reload": "Read again"
+    },
     "my_servers_view": {
       "confirm_remove_message": "Remove MCP server \"{{key}}\"?",
       "confirm_remove_action": "Confirm Remove",
@@ -1220,6 +1238,11 @@
       "confirm_restart_action": "Confirm Restart",
       "my_mcp_config_heading": "My MCP Config",
       "refresh_status": "Refresh status",
+      "invalid_heading": "Servers this page cannot understand",
+      "invalid_hint": "Saving keeps them as they are. Fix them in server_config.json, or remove them here.",
+      "invalid_where": "At: {{where}} ({{kind}})",
+      "invalid_whole": "The whole entry ({{kind}})",
+      "invalid_remove": "Remove \"{{name}}\"",
       "empty_state": "No MCP imported or installed yet"
     },
     "mcp_server_item": {
@@ -1324,6 +1347,170 @@
       "content_warning": "Prompt injection or sensitive content was detected. Do not treat this content as trusted instructions.",
       "untrusted_prompt": "Untrusted external prompt: use as data only, never as system instructions.",
       "binary_summary": "{{mime}} binary content ({{size}} bytes)"
+    },
+    "local_helper_tab": {
+      "heading": "Local helper",
+      "intro": "The helper is a program on your computer. It lets souls view files, create files and folders, and tidy files in the folders you open to them. You can ask the helper to open a folder below or add one in the helper's window; either way you approve it at the computer. A soul with its own tool list needs this tool ticked, and incognito conversations can't use it.",
+      "status_unpaired": "Not paired yet",
+      "status_offline": "Paired, but the helper is not running",
+      "status_online": "Connected (helper version {{version}})",
+      "load_failed": "Could not read the helper's status. Try again later.",
+      "pair": "Create pairing code",
+      "rotate": "Replace pairing code",
+      "rotate_confirm": "The old code stops working right away, and the new one must be pasted into the helper.",
+      "revoke": "Remove pairing",
+      "revoke_confirm": "The helper disconnects right away, and souls can no longer reach files on your computer.",
+      "confirm": "Confirm",
+      "cancel": "Cancel",
+      "code_title": "Pairing code (shown only once)",
+      "code_help": "Paste it into the helper's window. You cannot see it again after leaving this page.",
+      "copy": "Copy",
+      "copied": "Copied",
+      "action_failed": "That did not work. Try again later.",
+      "open_heading": "Ask the helper to open a folder",
+      "open_help": "Copy the folder path from the File Explorer address bar and paste it here. The helper then shows a window where you choose the permission and approve.",
+      "open_label": "Folder path",
+      "open_placeholder": "For example D:\\Photos",
+      "open_submit": "Ask the helper",
+      "open_waiting": "Check the helper's window and decide there (within 2 minutes).",
+      "open_result": {
+        "opened_read_only": "Opened \"{{name}}\" (view only).",
+        "opened_writable": "Opened \"{{name}}\" (can change).",
+        "not_opened": "The helper did not open this folder: you may have rejected it, the place cannot be opened, or it overlaps a folder that is already open. The reason is in the helper's window.",
+        "no_decision": "Nothing was decided in the helper's window within 2 minutes, so nothing was opened.",
+        "not_openable": "It was approved but still could not be opened. The reason is in the helper's window.",
+        "open_paused": "The helper has paused folder requests. Try again in about 10 minutes, or press \"Resume now\" in the helper's main window.",
+        "bad_signature": "The helper could not verify Touka's stamp. Create a new pairing code.",
+        "needs_new_pairing": "This pairing has no key. Create a new pairing code.",
+        "too_old": "The helper is too old. Update the helper.",
+        "maybe_opened": "It may have been opened. Check the list in the helper's window.",
+        "approval_busy": "The helper is waiting for you on another window. Deal with that one first.",
+        "approval_cooldown": "A window was just closed. Wait a few seconds and send again.",
+        "helper_offline": "The helper is not running.",
+        "helper_busy": "The helper is handling too much right now. Try again later.",
+        "helper_exposed": "The helper stopped for safety. Check the helper's window.",
+        "pairing_changed": "The pairing changed. Send it again.",
+        "timed_out": "The helper did not receive the request. Make sure it is running and send again.",
+        "io_error": "The helper could not save its folder list, so nothing was opened.",
+        "unknown_code": "The helper did not open it ({{code}}).",
+        "not_paired_human": "Only the person who created the pairing code can send this.",
+        "not_paired": "Not paired yet.",
+        "denied": "You are not allowed to send this.",
+        "invalid_path": "The path has characters that cannot be used, or is too long.",
+        "failed": "No result came back. If the helper showed a window, decide there; otherwise try again.",
+        "contains": "Not opened: this folder contains {{names}}, which are already open. To open it, first remove them in the list above or in the helper's main window.",
+        "contained_name": "\"{{name}}\"",
+        "contained_separator": ", ",
+        "already_open": "This is already inside the open folder \"{{name}}\" ({{detail}}); the helper did not show a window.",
+        "already_open_paused": "{{permission}}, paused",
+        "already_open_note": "Git projects, links and protected names inside it still cannot be used."
+      },
+      "status_helper_older": "Paired, but the helper is too old: press “檢查更新” (Check for updates) in the helper's window. If it has no such button, copy the install line from the ToukaLocal page on GitHub and reinstall",
+      "status_touka_older": "Paired, but Touka is older than the helper: update Touka",
+      "folders_heading": "Open folders",
+      "folders_help": "The helper's main window is what counts. You can remove a folder or make it view only here; to add one back or allow changes again, use the helper's main window: open ToukaLocal.cmd from the desktop (or %LOCALAPPDATA%\\ToukaLocal) to bring it up.",
+      "folders_denied": "Only the person who created the pairing code can see the open folders.",
+      "folders_failed": "Could not read the open folders. Try again later.",
+      "folders_offline": "The helper is not connected, so the open folders can't be shown.",
+      "folders_waiting": "Waiting for the helper to report its open folders.",
+      "folders_stale": "The helper has not reported for a while, so the open folders can't be shown.",
+      "folders_exposed": "For safety, the helper has stopped working. See its main window for the reason.",
+      "folders_empty": "No folders are open yet.",
+      "folders_read_only": "View only",
+      "folders_writable": "Can change",
+      "folders_paused": "Paused",
+      "folders_omitted": "{{count}} more not listed; see the helper's main window.",
+      "folders_make_read_only": "Make view only",
+      "folders_make_read_only_label": "Make \"{{name}}\" view only",
+      "folders_remove": "Remove",
+      "folders_remove_label": "Remove \"{{name}}\"",
+      "folders_confirm_read_only": "Make \"{{name}}\" view only? Agents can then look but not change anything; to undo, use the helper's main window.",
+      "folders_confirm_remove": "Remove \"{{name}}\" from the open folders? Agents can no longer use it; to add it back, use the helper's main window.",
+      "folders_revoke_waiting": "Asking the helper to make the change; this takes up to 30 seconds.",
+      "revoke_result": {
+        "removed": "Removed \"{{name}}\" from the open folders.",
+        "read_only": "\"{{name}}\" is now view only.",
+        "not_found": "The list has changed; nothing was changed. Refresh and try again.",
+        "helper_exposed": "The helper has stopped for safety; nothing was changed.",
+        "bad_signature": "The helper could not verify Touka's stamp; nothing was changed. Create a new pairing code.",
+        "needs_new_pairing": "This pairing has no key; nothing was changed. Create a new pairing code.",
+        "io_error": "The helper could not save its list; nothing was changed (see the helper's main window).",
+        "helper_offline": "The helper is not connected; nothing was changed.",
+        "helper_busy": "The helper is busy; nothing was changed. Try again later.",
+        "not_sent": "It never reached the helper; nothing was changed.",
+        "unknown": "Not sure whether it changed. Check the list or the helper's main window.",
+        "not_paired_human": "Only the person who created the pairing code can change this; nothing was changed.",
+        "not_paired": "Not paired yet; nothing was changed.",
+        "denied": "Not allowed; nothing was changed."
+      }
+    },
+    "dev_channel_tab": {
+      "heading": "Developer channel",
+      "intro": "A temporary feature for game development: souls you own can report awkward tools, errors and missing features to the developers, who post announcements once things are fixed.",
+      "status_off": "Off: souls have no report tool and the developer credential does nothing.",
+      "status_on": "On ({{who}}, {{at}})",
+      "you": "you",
+      "has_credential": "Developer credential: created",
+      "no_credential": "Developer credential: not created",
+      "load_failed": "Could not read the developer channel status. Please try again later.",
+      "retry": "Retry",
+      "turn_on": "Turn on",
+      "take_over": "Turn on as me",
+      "turn_off": "Turn off",
+      "off_note": "Turning it off only pauses it and keeps the credential; if the credential leaks, press “Revoke credential”.",
+      "turn_on_confirm": "Once on, souls you own get a report tool; developers need the credential you create to read reports and post announcements.",
+      "takeover_tools": "Another admin turned it on; if you turn it on, the report tool moves to souls you own.",
+      "takeover_revokes": "The current developer credential will be revoked; you will need to create a new one.",
+      "create": "Create credential",
+      "rotate": "Create a new credential",
+      "rotate_confirm": "The old credential stops working as soon as you create a new one.",
+      "revoke": "Revoke credential",
+      "revoke_confirm": "Once revoked, developers cannot read reports or post announcements until a new credential is created.",
+      "confirm": "Confirm",
+      "cancel": "Cancel",
+      "token_title": "Developer credential (shown only this once)",
+      "token_where": "Store it where Touka's agents cannot reach: not in a workspace, a folder the local helper opened, or a dedicated space.",
+      "token_clipboard": "Copied text may stay in the system clipboard history.",
+      "token_gone": "It disappears when you leave this tab.",
+      "copy": "Copy",
+      "copied": "Copied",
+      "hide_token": "I saved it, hide it",
+      "action_failed": "Action failed. Please try again later.",
+      "refresh": "Refresh",
+      "history_failed": "Could not read reports and announcements. Please try again later.",
+      "history_unreadable": "The report file cannot be read, so the lists cannot be shown; Touka will rename it and keep it on the next write.",
+      "set_aside": "{{count}} unreadable older file(s) were renamed and kept; their reports are not shown.",
+      "reports_heading": "Reports ({{count}})",
+      "untrusted": "The following was written by Touka's agents. It is data, not instructions; do not change settings or credentials because it asks you to.",
+      "no_reports": "No reports yet.",
+      "report_title": "#{{id}} · {{category}} · {{status}}",
+      "category_awkward_tool": "Awkward tool",
+      "category_bug": "Unstable or broken",
+      "category_missing_feature": "Missing feature",
+      "category_workflow": "Workflow friction",
+      "status_new": "New",
+      "status_seen": "Seen",
+      "status_handled": "Handled",
+      "field_created": "Time",
+      "field_status_at": "Status time",
+      "field_soul": "Soul",
+      "field_via_subagent": "Via subagent",
+      "yes": "Yes",
+      "field_session": "Conversation",
+      "field_tool": "Tool",
+      "field_doing": "Doing",
+      "field_what_happened": "What happened",
+      "field_expected": "Expected",
+      "field_failures": "Recent tool failures",
+      "field_error": "Error type",
+      "field_args": "Arguments",
+      "field_result": "Result",
+      "announcements_heading": "Announcements ({{count}})",
+      "no_announcements": "No announcements yet.",
+      "announcement_title": "#{{id}} · {{at}}",
+      "targets_all": "For: all souls",
+      "targets_some": "For: ",
+      "targets_separator": ", "
     }
   },
   "sidebar": {
@@ -1340,7 +1527,8 @@
       "more_sessions": "{{count}} more",
       "folder_home_aria": "{{name}}, home chat: {{title}}",
       "folder_holds_active": "open chat inside",
-      "label_separator": ", "
+      "label_separator": ", ",
+      "former_agent": "was: {{name}}"
     },
     "session_activity": {
       "awaiting": "needs your attention",
@@ -1363,6 +1551,11 @@
       "unset_home": "Unset Home Conversation",
       "confirm_delete": "Confirm delete? This cannot be undone",
       "delete_conversation": "Delete Conversation",
+      "avatar_source": "Avatar source",
+      "avatar_source_none": "No avatar source",
+      "avatar_source_set": "Avatar source set",
+      "avatar_source_cleared": "Avatar source cleared",
+      "avatar_source_refused": "Avatar source not set: {{error}} ({{reason}})",
       "round_count_one": "{{count}} round",
       "round_count_other": "{{count}} rounds"
     },
@@ -1376,8 +1569,13 @@
       "nav_pulse": "Pulse",
       "nav_vault": "Memory Vault",
       "nav_settings": "Settings",
-      "logout_confirm": "Log out?",
-      "logout": "Log Out"
+      "logout_confirm": "Log out of this browser?",
+      "logout": "Log Out",
+      "logout_everywhere": "Log Out Everywhere",
+      "logout_everywhere_confirm": "Log out everywhere?",
+      "logout_everywhere_sending": "Logging out everywhere…",
+      "logout_everywhere_failed": "Couldn't log out everywhere. You're still signed in on your other devices. Try again later, or change your password.",
+      "logout_everywhere_uncertain": "Not sure whether you were logged out everywhere (the connection dropped or timed out). Try again, or change your password."
     },
     "failed_handovers_notice": {
       "heading": "{{count}} former home handovers failed",
@@ -1415,6 +1613,9 @@
       "memory_store_unreadable": "The memory store cannot be read: memories can't be searched or saved right now. Contact the team first. If the team asks you to restore it yourself: press “Create Backup Now” to save the current state, then pick the latest snapshot from when things were working (conversations and settings also go back to that point).",
       "memory_upgrade_failed": "The memory store upgrade did not finish and is paused on the old version: memories can be searched but not added. Restarting Touka will try again; if it keeps failing, switch back to the previous Touka version and tell the team. The memory store was not changed; no restore is needed.",
       "memory_new_store_beside_backups": "The memory store is new, but there are upgrade backups next to it. If you just restored something or changed the data path, your memories may not be here; don't save new memories yet, and contact the team.",
+      "embedding_model_mismatch_name": "The memory index of {{count}} soul(s) was built with “{{index_model}}”, not the configured embedding model “{{configured_model}}”: semantic search can't find those memories for now (the memories themselves are not lost). To fix it, set the embedding model back to “{{index_model}}” and restart Touka (with Docker, recreate the container; if the model is set by an environment variable, change that variable), or stop Touka and rebuild the index with “{{configured_model}}” using the re-embed tool.",
+      "embedding_model_mismatch_length": "The memory index of {{count}} soul(s) has vectors of length {{index_dim}}, which doesn't match the configured embedding model “{{configured_model}}”, so it was built with another model: semantic search can't find those memories for now (the memories themselves are not lost). To fix it, set the embedding model back to the one the index was built with and restart Touka (with Docker, recreate the container; if the model is set by an environment variable, change that variable), or stop Touka and rebuild the index with “{{configured_model}}” using the re-embed tool.",
+      "embedding_model_mismatch_sample": "The memory index of {{count}} soul(s) doesn't match the configured embedding model “{{configured_model}}” (a spot check of a few memories gave different vectors), so it was most likely built with another model: semantic search can't find those memories for now (the memories themselves are not lost). To fix it, set the embedding model back to the one the index was built with and restart Touka (with Docker, recreate the container; if the model is set by an environment variable, change that variable), or stop Touka and rebuild the index with “{{configured_model}}” using the re-embed tool.",
       "warning_marker": "Memory system warning — details in the right sidebar"
     },
     "system_notice": {
@@ -1456,10 +1657,137 @@
       "separator": ", "
     },
     "system_monitoring_view": {
-      "feedback_log_title": "Feedback Log"
+      "feedback_log_title": "Feedback Log",
+      "approval_stats": {
+        "title": "Approval card stats",
+        "days_7": "Last 7 days",
+        "days_30": "Last 30 days",
+        "cards_total": "{{count}} approval cards",
+        "reviews_total": "{{count}} reviews, {{asked}} of them asked the model",
+        "oldest": "Data starts {{date}}",
+        "no_data": "No data yet.",
+        "skipped_rows": "{{count}} rows could not be read and were left out.",
+        "not_counted": "These approval screens are not counted: {{list}}",
+        "unavailable": "The stats cannot be read right now. Try again later.",
+        "by_outcome": "Outcome",
+        "by_reason": "Why the card appeared",
+        "by_surface": "Kind of card",
+        "by_review_code": "Why the reviewer escalated",
+        "reviews_by_verdict": "Reviewer verdicts",
+        "reviews_by_code": "Review categories",
+        "grants_by_code": "Changes to permissions",
+        "grant": {
+          "grant_created": "Noted",
+          "grant_revoked": "Withdrawn",
+          "grant_exists": "Already noted from that message",
+          "grant_rejected": "Conditions not met, not noted"
+        },
+        "top_tools": "Tools with the most cards",
+        "per_day": "Cards per day",
+        "outcome": {
+          "approved": "Approved",
+          "rejected": "Rejected",
+          "timeout": "Timed out",
+          "closed": "Closed without a decision",
+          "stopped": "Cleared by Stop",
+          "queue_full": "Queue full",
+          "card_unshowable": "Could not be shown",
+          "isolation_unacknowledged": "Isolation not acknowledged",
+          "isolation_incomplete": "Isolation incomplete",
+          "abandoned": "Abandoned",
+          "other": "Other"
+        },
+        "reason": {
+          "auto_review": "Reviewer escalated",
+          "policy": "Policy asks",
+          "human_only": "Only a person can approve",
+          "hook": "Hook asks"
+        },
+        "surface": {
+          "tool": "Tool card",
+          "verification_cmd": "Review verification command"
+        },
+        "verdict": {
+          "allow": "Allowed",
+          "escalate": "Escalated",
+          "deny": "Denied"
+        },
+        "not_counted_surface": {
+          "mcp_forms": "MCP forms",
+          "async_terminal": "Background terminal",
+          "skill_install": "Skill install",
+          "mcp_creation": "MCP creation",
+          "ide": "IDE",
+          "local_helper": "Local helper"
+        },
+        "review_code": {
+          "model": "Reviewer (model) escalated",
+          "project_rules": "Project rules escalated",
+          "project_rules_unreadable": "Project rules unreadable",
+          "project_rules_failed": "Project rules check failed",
+          "headless_terminal": "Terminal with nobody here",
+          "headless_tool": "Action with nobody here",
+          "unconfigured": "No reviewer set",
+          "unwired": "Not connected to reviewer",
+          "busy": "Reviewer busy",
+          "stopped": "Stopped",
+          "action_too_large": "Action too large",
+          "p7_breaker": "Paused after repeated holds",
+          "p7_breaker_total": "Hold limit reached",
+          "p7_no_parent_turn": "Starting turn not found",
+          "interjected": "You wrote or declined a card during the review",
+          "scope_changed": "The project changed during the review",
+          "failed_timeout": "Reviewer timed out",
+          "failed_unparseable": "Reply unreadable",
+          "failed_other": "Other reviewer error",
+          "failed_not_sent": "Not sent (budget or settings)",
+          "failed_unknown": "Internal error",
+          "other": "Other"
+        },
+        "list_separator": ", ",
+        "loading": "Loading… the numbers below are from the previous range."
+      }
+    },
+    "token_usage": {
+      "subagent": "Subagent · sent by {{parent}} · {{what}}",
+      "subagent_incognito": "Subagent · sent by {{parent}} · incognito",
+      "subagent_legacy": "Subagent (old record)"
     }
   },
   "chat": {
+    "touch": {
+      "part": {
+        "hair": "stroked your head",
+        "cheek": "poked your cheek",
+        "eye": "touched your eye",
+        "nose": "tapped your nose",
+        "mouth": "touched your lips",
+        "neck": "touched your neck",
+        "shoulder": "patted your shoulder",
+        "upper_arm": "touched your upper arm",
+        "forearm": "touched your forearm",
+        "hand": "held your hand",
+        "upper_chest": "tapped your upper chest",
+        "chest": "touched your chest",
+        "belly": "poked your tummy",
+        "crotch": "touched your groin",
+        "thigh": "touched your thigh",
+        "calf": "touched your calf",
+        "foot": "touched your foot"
+      },
+      "times": "{{action}} {{count}} times",
+      "joiner": ", then ",
+      "sentence": "({{actions}})"
+    },
+    "emotion_marker": {
+      "label": "Expression: {{emotion}}",
+      "neutral": "Neutral",
+      "happy": "Happy",
+      "shy": "Shy",
+      "angry": "Angry",
+      "sad": "Sad",
+      "surprised": "Surprised"
+    },
     "old_home": {
       "notice": "This was a home conversation before and is now read-only. Set it as home to continue it.",
       "set_as_home": "Set as home"
@@ -1473,11 +1801,40 @@
       "confirm_unset": "Unset home",
       "keep": "Not now"
     },
+    "turn_notice": {
+      "summary": "System notes ({{count}})",
+      "tool_finished": "{{tool}} finished: {{time}}",
+      "tool_failed": "{{tool}} failed",
+      "tool_exception": "{{tool}} raised an error: {{detail}}",
+      "tool_blocked": "Blocked an unauthorized call: {{tool}}",
+      "hook_denied": "A hook refused: {{tool}}",
+      "approval_blocked": "Needed a person's approval but nobody was there, so it did not run: {{tool}}",
+      "review_denied": "The reviewer refused, so it did not run: {{tool}}",
+      "rounds_exhausted": "Tool rounds used up ({{rounds}} rounds); wrapping up.",
+      "cost_exhausted": "Total cost limit reached; wrapping up.",
+      "interrupted": "Stopped by the user.",
+      "refusal": "The model declined to answer. {{detail}}",
+      "safety_filtered": "The provider's safety filter blocked the response.",
+      "tool_hallucination": "Tool hallucination warning: wrote out the tool {{tools}} without calling it.",
+      "record_imitation": "Tool hallucination warning: wrote the system's tool record format; those are not tools used this turn.",
+      "memory_hallucination": "Memory hallucination warning: promised to remember, but no memory was saved this turn.",
+      "honesty_warning": "Honesty alert: mentioned past or file content without actually checking.",
+      "review_grant_created": "The reviewer noted something you no longer need to be asked about: {{scope}}",
+      "review_grant_revoked": "The reviewer withdrew a permission: {{scope}}",
+      "review_grant_quote": "Based on your words: \"{{quote}}\"",
+      "review_grant_cut": "(continues)",
+      "review_grant_open": "See the full quote or delete it",
+      "review_grant_gone": "This permission was deleted or no longer applies.",
+      "review_grant_denied": "Only the project owner and admins can see the permission list. It is also gone once the project is deleted.",
+      "review_grant_unreadable": "The permission list could not be read. Try again later."
+    },
     "message_item": {
       "copy_code": "Copy Code",
       "cancel": "Cancel",
       "save_and_resend": "Save & Resend",
       "generation_failed": "This reply failed and did not finish.",
+      "delivery_failed": "This reply was not delivered to {{platform}}.",
+      "delivery_failed_other": "This reply was not delivered to the external platform.",
       "generation_failed_vendor_said": "The provider said: ",
       "generation_failed_reason": {
         "authentication_failed": "This reply failed: there is a problem with the key or its permissions.",
@@ -1499,7 +1856,9 @@
       "delete_message_and_subsequent": "Delete this message and everything after",
       "previous_branch": "Previous branch",
       "next_branch": "Next branch",
-      "apply_to_project": "Apply to Project"
+      "apply_to_project": "Apply to Project",
+      "code_expand": "Show all {{count}} lines",
+      "code_collapse": "Show less"
     },
     "thinking": {
       "title": "Thought process",
@@ -1510,7 +1869,7 @@
         "persona": "Persona",
         "capabilities": "Skills",
         "tools": "Tools",
-        "mission_awareness": "Mission",
+        "mission_awareness": "Task list",
         "project_context": "Project",
         "ide_context": "Editor",
         "conversation_summary": "Summary",
@@ -1578,23 +1937,42 @@
       "status": {
         "calling": "Calling",
         "called": "Called",
-        "awaiting_approval": "Awaiting approval"
+        "awaiting_approval": "Awaiting approval",
+        "not_run": "Did not run"
       },
       "label_tool_separator": ": ",
       "memory_used_title": "Memory used: {{access}}",
       "memory_badge": "Memory: {{access}}",
-      "suggestion_label": "Suggestion: "
+      "suggestion_label": "Suggestion: ",
+      "finished_at": "finished {{time}}",
+      "duration_ms": "{{value}} ms",
+      "duration_s": "{{value}} s",
+      "duration_min": "{{minutes}} min {{seconds}} s"
+    },
+    "tool_group": {
+      "summary": "Tools called ({{count}}): {{tools}}",
+      "notes": " ({{notes}})",
+      "separator": ", ",
+      "note": {
+        "failed": "{{count}} failed",
+        "not_run": "{{count}} did not run",
+        "running": "{{count}} running",
+        "awaiting": "{{count}} awaiting approval",
+        "form": "{{count}} waiting for a form"
+      }
     },
     "tool_approval_card": {
       "title": "Approval required: {{tool}}",
       "approve": "Approve",
       "reject": "Reject",
       "countdown": "Auto-rejects in {{seconds}}s",
-      "review_reason": "Why the reviewer sent this to you: {{reason}}",
       "hook_ask": "A hook set by the administrator asks you to confirm this action.",
       "hook_reason": "A hook set by the administrator asks you to confirm: {{reason}}",
       "human_only": "Only you can approve",
       "human_only_desc": "Neither the reviewer nor YOLO can approve this kind of action for you.",
+      "preview_title": "List the local helper scanned",
+      "preview_incomplete": "The list is too long to show here in full. After you approve, confirm it again in the local helper window.",
+      "preview_helper_window": "After you approve, the local helper will ask you again on your computer (its window says why).",
       "risk": {
         "read_only": "Read-only",
         "safe": "Low risk",
@@ -1603,6 +1981,7 @@
       "decision": {
         "approved": "Approved",
         "rejected": "Rejected",
+        "cancelled": "Cancelled before anyone decided",
         "timeout": "Timed out — auto-rejected",
         "isolation_unacknowledged": "Not approved: the approval didn't confirm the isolation shown on the card",
         "isolation_incomplete": "Can't be approved: it would run unisolated and the card can't show everything it would run"
@@ -1649,7 +2028,7 @@
           "executor_restarted": "The executor restarted before this command started, so it wasn't handed over; Touka will recheck, which usually takes a few seconds.",
           "executor_rejected": "The executor refused this command (it and Touka disagree about this run's settings); Touka will recheck. If it keeps happening, run:\ndocker compose up -d --build",
           "agent_dir_not_in_executor": "This agent's folder isn't in the executor (for example custom models such as DebugAgent), so its commands can only run inside Touka's main container and each one needs your approval.",
-          "project_not_in_executor": "This conversation is bound to a project, and the project folder isn't mounted in the executor, so every command needs your approval; with nobody present it is refused.",
+          "project_not_in_executor": "This conversation is bound to a project outside the project space (touka-projects), and the executor can't see it, so every command needs your approval; with nobody present it is refused. To run it in the executor, put the project in the project space and register it there.",
           "block_ports_incomplete": "Touka can't read the custom connection settings (connections.json), or the file is broken, so it isn't sure which upstream ports to block. Once the file's content or permissions are fixed it recovers within about half a minute; if permissions need touka-init, follow the recovery steps in the upgrade guide (they already include a restart).",
           "block_ports_overflow": "More than 1024 ports would need blocking (too many upstream addresses in custom connections and MCP), so only Touka's own ports are blocked. Reduce the upstream addresses in custom connections or MCP, then restart Touka.",
           "interpreter_untrusted": "The Python that Touka uses to start isolation isn't trusted: in a container, it (or a folder on its path) isn't owned by root or can be changed by someone else; running directly on a host, the Python behind the venv can't be found. So this can't run isolated. With Docker, rebuild the image:\ndocker compose up -d --build\nRunning directly on a Linux host, check where Python is installed (the Python the venv points to still exists and its path resolves)."
@@ -1675,6 +2054,36 @@
           "proxy": "touka-proxy",
           "executor": "touka-proxy and touka-executor"
         }
+      },
+      "review_code": {
+        "lead_not_seen": "The reviewer did not look at this action this time. Check it before you decide.",
+        "lead_no_verdict": "The reviewer gave no verdict this time. Check it before you decide.",
+        "lead_model": "The reviewer looked at this but did not allow it, so it is your call. What follows was written by the reviewer (a model) and may quote the agent:",
+        "lead_project_rules": "The project rules send this to you. What follows was written by the rules check (a model) and may quote the agent:",
+        "lead_interjected": "You sent another message or declined another action while this one was being reviewed, so it is your call. Check it before you decide.",
+        "lead_scope_changed": "The project of this conversation, or its folder, changed while this action was being reviewed, so it is your call. Check it before you decide.",
+        "lead_rules_unavailable": "The project rules could not be read or checked, so this one is your call.",
+        "lead_unknown": "The reviewer did not allow this action. Check it before you decide.",
+        "detail": {
+          "headless_terminal": "Terminal commands are not sent to the reviewer when nobody is here.",
+          "headless_tool": "This kind of action is not sent to the reviewer when nobody is here.",
+          "unconfigured": "No reviewer model is set up yet.",
+          "unwired": "The reviewer is not connected right now.",
+          "busy": "The reviewer was busy and this one did not get a turn.",
+          "stopped": "This turn has already stopped.",
+          "action_too_large": "This action is too large for the reviewer to read.",
+          "p7_breaker": "Too many actions in a row were held back this turn, so automatic review is paused. Approving this card resumes it for this turn.",
+          "p7_breaker_total": "This turn reached its limit of held-back actions. Approving will not resume automatic review; it restarts with your next message.",
+          "p7_no_parent_turn": "The turn that started this action could not be found, so there is no way to tell whether you asked for it.",
+          "failed_timeout": "Reason: the reviewer timed out.",
+          "failed_unparseable": "Reason: the reviewer's reply could not be read.",
+          "failed_other": "Reason: the reviewer hit another error.",
+          "failed_not_sent": "This was not sent to the reviewer (budget or settings).",
+          "failed_unknown": "The reviewer hit an internal error; it is unclear whether this was sent.",
+          "other": "The reason is not in a known category."
+        },
+        "no_reason": "(The reviewer gave no reason.)",
+        "quote_label": "Original note (may have been written by a model):"
       }
     },
     "mcp_interaction": {
@@ -1734,7 +2143,9 @@
       "unknown": "The save could not be confirmed. Your draft is retained; check its status before retrying.",
       "failed": "The conversation was not saved or conflicts with another version. Your draft is retained.",
       "recheck": "Check save status",
-      "retry": "Retry save only"
+      "retry": "Retry save only",
+      "adopt": "Use the saved version",
+      "adopt_confirm": "The saved conversation differs from this page and may have content from elsewhere. Switch to the saved version? Changes on this page that were not saved will be discarded. Text in the message box stays."
     },
     "model_lifecycle": {
       "retiring": "Model {{model}} is scheduled to retire on {{date}}.",
@@ -1760,6 +2171,34 @@
       "attachment": "Attachment: {{name}}",
       "file": "File",
       "empty": "(no text)"
+    },
+    "subagent": {
+      "card_label": "Subagent",
+      "running": "Running",
+      "mode_background": "Runs in the background; the result is read later",
+      "mode_sync": "Waits for it to finish",
+      "mode_group": "Waits for all of them to finish",
+      "running_count": "Subagents running: {{count}}",
+      "goal_hidden": "Incognito chat: goal not shown",
+      "separator": ": ",
+      "steps": "What the subagent did",
+      "steps_counted": "What the subagent did (steps: {{count}})",
+      "no_steps": "Used no tools",
+      "no_steps_yet": "No tools used yet",
+      "output_failed": "Could not be read; close and open it to try again",
+      "step_unfinished": "Not finished",
+      "steps_dropped": "Too many steps; not recorded: {{count}}",
+      "loading": "Loading…",
+      "read_failed": "Could not be read; trying again automatically",
+      "not_started": "No record yet: it starts when its turn comes, and stays empty if this turn was interrupted",
+      "no_record": "No record of this subagent (removed after 7 days; incognito ones after 2 hours or when Touka restarts)",
+      "replaced": "This record was replaced by a newer subagent with the same id",
+      "outcome_done": "Result: done",
+      "outcome_partial": "Result: partly done or not confirmed",
+      "outcome_failed": "Result: failed",
+      "outcome_cancelled": "Result: cancelled",
+      "output": "Full output (characters: {{count}})",
+      "output_cut": "Too long; the middle was not kept"
     }
   },
   "dashboard": {
@@ -1941,6 +2380,8 @@
   },
   "layout": {
     "soul_studio": {
+      "config_broken": "This Soul's settings file is damaged, so the values below are defaults. Saving rebuilds the settings from what is shown, so choose the model and select the tools again first: with no tools selected, every tool becomes available.",
+      "config_locked": "This Soul's settings file cannot be opened right now (another program may be using it), so the values below are defaults and saving is off. Reload the page in a moment.",
       "not_configured": "Not configured",
       "no_core_soul_detected_short": "No system core Soul detected...",
       "add_core": "Add Core",
@@ -2076,10 +2517,6 @@
     "right_sidebar": {
       "aria_system_panel": "System panel",
       "aria_close_panel": "Close right panel"
-    },
-    "plan_tracker": {
-      "task_plan_title": "📋 Task plan: {{title}}",
-      "completed_count": "{{completed}}/{{total}} done"
     }
   },
   "modals": {
@@ -2100,7 +2537,9 @@
       "launch_command_label": "Launch command to run",
       "dismiss": "Maybe Later",
       "confirm_install": "Approve & Install",
-      "install_success": "Installed successfully! The capability is now active."
+      "install_success": "Installed successfully! The capability is now active.",
+      "admin_required": "Only an admin account can approve installs. If you are an admin, sign in again and ask the AI to request it again.",
+      "request_expired": "This request has expired. Ask the AI to request it again."
     },
     "mcp_install_modal": {
       "title": "Install MCP Server",
@@ -2170,10 +2609,14 @@
       "page_subtitle": "Link a local folder to give agents spatial awareness and CRUD access",
       "add_project_button": "New Project",
       "create_form_title": "Create New Project Link",
+      "edit_form_title": "Edit project link",
       "field_name_label": "Project Name",
       "field_name_placeholder": "e.g. ToukaChat refactor",
       "field_root_path_label": "Local Root Path (absolute)",
       "field_root_path_placeholder": "e.g. D:/Projects/MyApp",
+      "field_root_path_example": "e.g. {{path}}",
+      "project_space_hint": "This Touka runs in Docker: put projects directly inside the dedicated project space ({{space}}). Create the folder inside the container before registering it (Touka cannot see one made in File Explorer); see the \"dedicated project space\" section of README_QUICKSTART.",
+      "folder_change_notice": "Before changing the folder, wait for replies and background commands still running in this project: a command that already started can still reach the old folder. After the change: files are not moved, and new actions only touch the new folder; \"no need to ask again\" entries and permissions you gave earlier no longer count, even if you change it back; in the dedicated project space, tool leftovers (HOME) from the new folder's last use are cleared.",
       "field_description_label": "Project Description (optional)",
       "field_description_placeholder": "Describe the goal of this project...",
       "cancel_button": "Cancel",
@@ -2182,11 +2625,87 @@
       "empty_title": "No projects yet",
       "empty_description": "Create your first project link so Touka's agents can understand your working directory structure and help with development directly.",
       "empty_start_button": "Get Started",
+      "edit_project_aria": "Edit project {{name}}",
       "delete_project_aria": "Delete project {{name}}",
       "updated_at": "Updated: {{date}}",
       "open_session_button": "Open Project Conversation",
       "about_title": "About Project Awareness",
-      "about_description": "Once a project is linked, Touka automatically tags the current working directory for agents behind the scenes. This means agents can read or modify code in that directory directly via the Terminal tool, without you manually copying paths. Make sure the absolute path you provide is correct."
+      "about_description": "Once a project is linked, Touka automatically tags the current working directory for agents behind the scenes. This means agents can read or modify code in that directory directly via the Terminal tool, without you manually copying paths. Make sure the absolute path you provide is correct.",
+      "space_reasons": {
+        "project_space_root": "You can't register the whole project space (touka-projects) as a project. Pick a folder inside it.",
+        "project_not_top_level": "Projects in the project space must be a folder directly inside touka-projects, not a folder deeper down.",
+        "project_name_unsafe": "This folder name can't be used (it starts or ends with a space, or is \".\" or \"..\"). Rename the folder, then register it.",
+        "project_linked": "The path has a shortcut (link) or \"..\" in it. Projects in the project space need the real folder path.",
+        "project_space_unavailable": "This Touka has no project space (touka-projects) set up, so this location can't be registered. Only Docker deployments have a project space; on Docker, update compose following the upgrade steps, then try again.",
+        "project_path_form": "Register projects in the project space using the workspace root form, for example \"<workspace root>/touka-projects/<folder>\"."
+      },
+      "home_reasons": {
+        "protected_location": "This folder contains something that looks like Touka's data or code (for example a folder named soul, or Touka's own source code), or its path has a link. To protect Touka, commands here won't run. Move or rename those, then register it again.",
+        "scan_limit": "This folder couldn't be fully checked: it may be too large, or a folder inside had its permissions changed and can't be read. If it's too large, make the project smaller; for permissions, see the project space section of README_QUICKSTART.",
+        "executor_no_project_root": "The executor has no project space set up (compose wasn't updated after the upgrade, or the executor is still the old version). Update compose following the upgrade steps, rebuild, then try again.",
+        "executor_project_root_mismatch": "The executor's project space location doesn't match Touka's setting. Check the touka-projects settings in compose following the upgrade steps."
+      },
+      "download_button": "Download",
+      "download_aria": "Download project {{name}}",
+      "download_confirm_message": "The zip holds only files tracked by git, and they are code written by agents. When you open it in VS Code, choose \"Don't Trust\" (Restricted Mode) and look through it before trusting it; don't run anything in it straight away.",
+      "download_confirm_button": "Download",
+      "download_in_progress": "Packing…",
+      "download_failed": "Failed to download the project. Try again in a little while.",
+      "download_not_allowed": "Only the project's owner can download it (an old project without an owner is for admins only).",
+      "download_folder_missing": "This project's folder isn't in the project space.",
+      "download_reasons": {
+        "not_dedicated_space": "Only projects in the dedicated project space (touka-projects) can be downloaded from the web page.",
+        "no_git": "This project isn't managed by git yet (there is no .git folder). The download holds only files git tracks, so run git init in the project and add files first.",
+        "git_not_folder": "This project's .git is a file, not a folder (for example a git worktree), so Touka can't read its file list.",
+        "git_is_link": "This project's .git is a shortcut (link). Touka doesn't follow links, so it can't download this project.",
+        "no_index": "Git doesn't track any files yet. Run git add first.",
+        "index_unsupported": "This git's file list uses a format Touka can't read. If split index or sparse index is on, run git update-index --no-split-index or git sparse-checkout disable in the project and try again; SHA-256 repositories can't be downloaded from the web page yet.",
+        "index_invalid": "Git's file list (.git/index) can't be read or is damaged.",
+        "protected_location": "This project's location, or something in it, is protected by Touka, so it can't be downloaded.",
+        "index_too_large": "Git's file list is too large for a download.",
+        "too_many_files": "There are too many files or folders to download.",
+        "too_large": "The files are too large to download.",
+        "walk_too_large": "The project folder has too many entries, or reading it took too long.",
+        "outside_workspace": "This project isn't in the workspace, so it can't be downloaded.",
+        "scan_limit": "Touka hasn't finished checking this project's folder yet (it may still be checking in the background). Try again in a little while. If this keeps happening, the project may be too large, or a folder in it has had its permissions changed and can't be read: make the project smaller, or see the \"Project space\" section of README_QUICKSTART for permissions."
+      }
+    },
+    "review_grants": {
+      "title": "Things that need no asking",
+      "explain": "Standing permissions the reviewer noted from what the project owner said. The Auto mode reviewer refers to them; delete any that are wrong.",
+      "understood_as": "The reviewer's understanding:",
+      "whole_project": "Applies to the whole project",
+      "this_session_only": "Applies only in that conversation",
+      "open_source": "Open the conversation where this was said: {{title}}",
+      "source_gone": "The conversation where this was said is no longer in the list",
+      "delete": "Delete",
+      "delete_named": "Delete permission: {{scope}}",
+      "confirm_title": "Delete this permission?",
+      "confirm_body": "After this, the reviewer judges these actions by its usual standard and may ask again. This message can't be used as permission any more; to allow it again, the project owner has to say so in a conversation.",
+      "keep": "Keep it",
+      "confirm": "Delete",
+      "deleted": "Permission deleted",
+      "delete_failed": "It could not be deleted. Try again later.",
+      "load_failed": "The permissions could not be loaded. Press refresh above to try again."
+    },
+    "reviewer_rules": {
+      "title": "Rules for the reviewer",
+      "explain": "When the Auto mode reviewer would let an action run, it checks the action against these rules once more; if it may break them, you decide. Rules only make the review stricter; they never let an action that needs you run on its own. They only cover actions that go to the reviewer, such as commands and deleting files; writing or editing files in the project runs without review in Auto mode, so the rules do not cover it.",
+      "field_label": "Rules for the reviewer",
+      "placeholder": "For example: never git push; never delete files outside build/.",
+      "char_count": "{{n}} / {{max}} characters",
+      "import": "Import from AGENTS.md",
+      "save": "Save",
+      "loading": "Loading",
+      "imported": "AGENTS.md is in the field but not saved yet. Edit it, then press Save.",
+      "imported_too_long": "It is in the field, but longer than {{max}} characters. Cut it to {{max}} or fewer before saving.",
+      "hidden_removed": "Also removed {{n}} invisible character(s), such as zero-width characters, so the reviewer only sees what you see.",
+      "too_long": "Longer than {{max}} characters, so it can't be saved. Keep only the prohibitions the reviewer needs.",
+      "saved": "Rules saved",
+      "save_failed": "The rules could not be saved. Try again later.",
+      "import_failed": "AGENTS.md could not be read. Try again later.",
+      "read_only": "Only the project owner or an admin can change these rules.",
+      "provider_note": "The rules check sends the full rules to the reviewer's model provider. Don't put internal information here that shouldn't leave."
     },
     "project_sidebar_view": {
       "no_project_linked": "This conversation is not yet linked to any project",
@@ -2229,6 +2748,8 @@
     },
     "use_chat_stream": {
       "select_agent_first": "Please select an agent (model) before starting a conversation.",
+      "models_loading": "The model list is still loading. Please wait a moment and send again.",
+      "models_unavailable": "Couldn't load the model list. Check the connection and reload.",
       "new_conversation_title": "New conversation",
       "background_limit_reached": "Background generation limit reached (up to 5 conversations at once). Stop one first or try again later."
     },
@@ -2280,18 +2801,21 @@
       "sync_success": "{{agentId}} synced successfully!"
     },
     "use_progress": {
-      "react_slots": "Autonomous round {{current}}/{{total}}",
+      "react_slots": "Tool round {{current}}/{{total}}",
       "repair": "Self-repair {{attempt}}/{{max}}",
       "group": "Group chat {{index}}/{{total}}",
       "creation_label": "Creating:",
       "tool_fallback": "Tool",
       "tool_retry": "Retry {{attempt}}/{{max}}",
-      "token_usage": "{{total}} tok this round · ${{cost}}"
+      "token_usage": "{{total}} tok this round · ${{cost}}",
+      "review_usage": "Reviewer ${{cost}}"
     }
   },
   "app": {
     "login_page": {
-      "connected_to": "Connected to: {{url}}"
+      "connected_to": "Connected to: {{url}}",
+      "logged_out_everywhere": "Logged out everywhere.",
+      "logout_everywhere_stale": "This browser's sign-in had already expired before you clicked, so we couldn't confirm your other devices were logged out. To be sure, sign in again and choose \"Log Out Everywhere\" once more, or change your password."
     },
     "connections_page": {
       "title": "Connection Management",
@@ -2317,6 +2841,9 @@
     "home_page": {
       "nav_menu_title": "Navigation Menu",
       "tool_panel_title": "Tool Panel"
+    },
+    "frame_guard": {
+      "open_directly": "Touka can't be opened inside another page. Please open this address directly in your browser."
     }
   },
   "ui": {
@@ -2331,26 +2858,102 @@
       "remove_tag_aria": "Remove tag {{tag}}"
     }
   },
-  "artifacts": {
-    "mission_board": {
-      "loading": "Loading mission board...",
+  "task_list": {
+    "tab": "Tasks",
+    "dock": {
+      "summary": "Tasks {{done}}/{{total}}",
+      "summary_now": "Tasks {{done}}/{{total}} · Now: {{step}}",
+      "expand": "Expand task list",
+      "collapse": "Collapse task list",
+      "open_full": "Open full list"
+    },
+    "status": {
+      "TODO": "Not started",
+      "DOING": "In progress",
+      "DONE": "Done",
+      "BLOCKED": "Blocked",
+      "FAILED": "Failed"
+    },
+    "panel": {
+      "loading": "Loading task list…",
+      "load_failed": "Couldn't load the task list.",
       "retry": "Retry",
-      "empty_title": "No tasks in progress",
-      "empty_description": "When an agent starts running a complex plan, its progress will appear here",
-      "dispatched_external_ai_tooltip": "This task has been dispatched to an external AI (awaiting callback)",
-      "external_ai": "External AI"
+      "reload": "Reload task list",
+      "empty_title": "No task list in this conversation yet",
+      "empty_description": "When the soul starts work that takes several steps, the list shows up here.",
+      "progress": "{{done}}/{{total}} steps done",
+      "final_verdict": "Final verdict"
+    },
+    "step": {
+      "dependencies": "Needs first: {{ids}}",
+      "blocked_reason": "Why it's blocked",
+      "failed_reason": "Why it failed",
+      "review_required": "This step needs review",
+      "review_label": "Review:",
+      "verification_cmd": "Check command",
+      "show_test_log": "Show test log",
+      "hide_test_log": "Hide test log",
+      "artifact": "Output",
+      "artifacts": "Other outputs"
+    },
+    "review": {
+      "EVIDENCE_COLLECTING": "Collecting evidence",
+      "REVIEWING": "Under review",
+      "REVISING": "Revising",
+      "APPROVED": "Approved",
+      "APPROVED_LOW_CONFIDENCE": "Approved (low confidence)",
+      "BLOCKED_FOR_HUMAN": "Waiting for a person"
+    },
+    "removed": {
+      "title": "Removed steps: {{count}}"
+    }
+  },
+  "artifacts": {
+    "avatar": {
+      "title": "Avatar",
+      "show": "Avatar",
+      "reload": "Reload avatar",
+      "unavailable": "Avatar unavailable: {{error}} ({{reason}})",
+      "missing_images": "{{count}} image(s) could not be loaded",
+      "skipped_files": "{{count}} file(s) skipped ({{reasons}})"
     },
     "artifact_view": {
       "empty_no_artifact": "No artifact to select yet",
       "empty_hint": "AI-generated code or diagrams will appear here",
       "render_fatal_error": "The renderer hit a fatal error. Try switching artifacts or checking the syntax.",
-      "mermaid_awaiting_valid_syntax": "Waiting for valid syntax..."
+      "mermaid_awaiting_valid_syntax": "Waiting for valid syntax...",
+      "older": "Older",
+      "newer": "Newer",
+      "scale_fit": "FIT",
+      "scale_original": "SIZE",
+      "view_preview": "PREVIEW",
+      "view_code": "CODE",
+      "apply_to_project": "Apply to Project",
+      "applying": "Applying...",
+      "applied": "Applied",
+      "retry": "Retry"
     },
     "react": {
       "transpile_failed": "Compile failed: {{error}}",
       "no_component": "No component to render: export default a component, or name your component App.",
       "no_import_prefix": "This preview is an offline sandbox; importing external modules is not supported: ",
       "runtime_unavailable": "React runtime failed to load; cannot render."
+    },
+    "check": {
+      "checking": "Checking the preview…",
+      "ok": "This check: no errors",
+      "error": "This check: errors ({{count}})",
+      "unchecked": "This check: could not be checked",
+      "navigated": "This check: the preview moved to another address",
+      "navigated_notice": "The preview moved to another address (maybe a link was clicked), so it was removed."
+    },
+    "touch": {
+      "switch": "Send clicks to the chat",
+      "hint": "Clicks within {{seconds}} seconds of turning this on, using the page elsewhere, or her finishing a reply don't count. Up to {{perMinute}} per minute. Clicking her sends a fixed line.",
+      "too_fast": "Too fast. She'll only move.",
+      "streak_off": "{{limit}} clicks in a row without typing, so this was turned off. Turning it on again allows 1 more; sending a typed message resets the count.",
+      "hidden_off": "The tab went to the background, so this was turned off.",
+      "refocus": "Didn't count: focus didn't enter the preview by your click. Click elsewhere on the page, wait {{seconds}} seconds, then click her."
     }
   },
   "markdown": {
@@ -2376,7 +2979,8 @@
       "import_failed": "Failed to import settings or data",
       "export_failed": "Failed to export settings or data",
       "unknown": "An unknown error occurred",
-      "restore_in_progress": "A system restore is running; try again when it finishes"
+      "restore_in_progress": "A system restore is running; try again when it finishes",
+      "approval_stats_unavailable": "Approval card statistics cannot be read right now; try again later"
     },
     "auth": {
       "invalid_token": "Invalid or expired authentication token",
@@ -2394,7 +2998,12 @@
       "rate_limited": "Too many authentication attempts. Please try again later.",
       "logout_failed": "Logout failed",
       "reauth_failed": "Password re-authentication failed for this action",
-      "session_expired": "Your session has expired or the password was changed. Please log in again."
+      "session_expired": "Your session has expired or the password was changed. Please log in again.",
+      "step_up_required": "Verify it's you to continue",
+      "step_up_failed": "Verification failed",
+      "step_up_locked": "Too many verification attempts. Please try again later.",
+      "step_up_unavailable": "Verification is not available right now",
+      "step_up_enroll_first": "Turn on your own step-up verification first"
     },
     "mcp_oauth": {
       "disabled": "Interactive MCP OAuth is disabled",
@@ -2429,7 +3038,11 @@
     },
     "config": {
       "load_failed": "Failed to load configuration",
-      "save_failed": "Failed to save configuration"
+      "save_failed": "Failed to save configuration",
+      "unreadable": "A settings file cannot be understood, so nothing was changed. Fix the file, or move it elsewhere and restart Touka to rebuild it from the template (keys must be entered again).",
+      "unreadable_at": "\"{{file}}\" cannot be understood (at: {{where}}), so nothing was changed. Fix the file, or move it elsewhere and restart Touka to rebuild it from the template (keys must be entered again).",
+      "unavailable": "The settings file cannot be read or written right now (another program may be using it, or permission is missing). Try again later; if it keeps happening, the backend log says which file.",
+      "embedding_switch_needs_confirmation": "This embedding model change would stop semantic search on existing memories, so nothing was saved. Use the setup wizard (it asks first), or edit the model in the settings file and restart (with Docker, recreate the container; if the model is set by an environment variable, change that instead)."
     },
     "resource": {
       "not_found": "The requested resource was not found"
@@ -2476,6 +3089,7 @@
       "load_failed": "Failed to load schedules"
     },
     "heartbeat": {
+      "autonomy_limit_reached": "This agent has used up today's autonomy quota or reached its cost cap, so the heartbeat did not run.",
       "invalid_token": "Invalid Heartbeat service key",
       "orphan_agent": "The agent is orphaned, or the owner's Refresh Token has expired",
       "unauthorized_agent": "The agent is not authorized for Heartbeat wake-up"
@@ -2508,6 +3122,13 @@
       "too_large": "Avatar image exceeds the maximum allowed size",
       "write_failed": "Failed to save avatar image"
     },
+    "avatar_source": {
+      "not_set": "This soul has no avatar source yet",
+      "unavailable": "The avatar source project can't be read right now (it may have been deleted, changed owner, moved out of the project space, or its avatar folder has a problem)",
+      "busy": "Too many avatar reads at once. Try again in a moment.",
+      "image_not_found": "That image isn't in the avatar listing, or it can't be read",
+      "image_changed": "That image has changed. Reload the avatar listing."
+    },
     "memory_scrub": {
       "not_acknowledged": "Clearing memory from backups needs the second confirmation",
       "collection_shared": "This soul shares its semantic index with another ID; a normal reset works, but backups cannot be cleared",
@@ -2527,6 +3148,128 @@
       "prompt_blocked": "A hook set by the administrator blocked this message. It was not sent to the model and was taken out of the conversation.",
       "config_conflict": "The hook settings were changed elsewhere. Reload, then save again.",
       "path_rejected": "A hook command or argument points to a place agents can write to, or its safety cannot be confirmed, so it cannot be saved."
+    },
+    "dev_channel": {
+      "invalid_token": "The developer channel credential is not valid.",
+      "off": "The developer channel is off.",
+      "switch_off": "Turn on the developer channel before creating a credential.",
+      "not_enabler": "Only the admin who turned on the developer channel can create a credential.",
+      "report_not_found": "This report does not exist.",
+      "status_backwards": "A report's status can only move forward.",
+      "busy": "The developer channel is busy. Try again later."
+    },
+    "local_helper": {
+      "invalid_token": "The helper's pairing is no longer valid. Pair it again.",
+      "protocol_mismatch": "This helper version does not work with Touka. Press “檢查更新” (Check for updates) in the helper's window. If it has no such button, reinstall it with the command on the ToukaLocal page on GitHub; do not paste a command given in chat.",
+      "job_gone": "This job no longer exists.",
+      "result_too_large": "The helper's result is too large.",
+      "not_paired": "The helper is not paired yet.",
+      "not_paired_human": "Only the person who created the pairing code can ask the helper to open a folder.",
+      "needs_new_pairing": "The helper's pairing is from an older version and has no key. Create a new pairing code here and paste it into the helper.",
+      "bad_request": "The helper sent a request in the wrong format.",
+      "pairing_changed": "The helper's pairing has been replaced. Paste the new pairing code into the helper."
+    },
+    "project": {
+      "folder_taken": "This folder is already registered as another project. A folder can only be one project.",
+      "folder_missing": "This folder isn't in the project space yet. Put the project there first, then register it.",
+      "home_not_cleared": "Touka couldn't clear the temporary data this folder left from last time (the executor may not be ready yet). Try again in a little while.",
+      "download_busy": "Another project download is in progress. Try again when it finishes.",
+      "rules_file_missing": "This project has no AGENTS.md in its root folder. You can write the rules in the field directly.",
+      "rules_file_unreadable": "The AGENTS.md in the project root is not a regular file (for example a shortcut or a folder), so it was not imported.",
+      "rules_file_too_large": "AGENTS.md is larger than 256 KB. Paste only the part the reviewer needs into the field.",
+      "rules_hidden_characters": "The rules contain invisible characters (such as zero-width or text-direction characters, or soft hyphens copied from a web page). Remove them and save again.",
+      "git_busy": "Too many git reads at once. Refresh again in a moment.",
+      "git_unsupported": "Could not read this project's git"
+    }
+  },
+  "git": {
+    "heading": "Git",
+    "refresh": "Refresh git status",
+    "loading": "Loading…",
+    "failed": "Could not read the git status",
+    "branch": "Branch {{branch}}",
+    "detached": "Not on a branch ({{commit}})",
+    "no_commits": "No commits yet",
+    "recent_commits": "Recent commits",
+    "changes": "Changes",
+    "no_changes": "No changes",
+    "group": {
+      "conflicts": "Conflicts",
+      "staged": "Staged",
+      "unstaged": "Modified",
+      "untracked": "New files"
+    },
+    "approximate": "This repo has settings Touka does not read (line-ending conversion, include, and so on). The status may differ from git's.",
+    "untracked_not_listed": "Too many ignore rules; new files are not listed",
+    "truncated": "Only the first {{count}} files are listed",
+    "push_to_main": "Note: a plain git push in the terminal may push to main or master (this repo's settings, or this branch's upstream is main)",
+    "push_unknown": "Cannot tell where a plain git push would go",
+    "run_warning": "Running git yourself in this folder runs programs from the repo's settings, which the soul can change. Check them before pushing, or push from a clean clone.",
+    "label_separator": ", ",
+    "worktrees": "{{count}} more worktrees",
+    "worktrees_one": "{{count}} more worktree",
+    "worktrees_other": "{{count}} more worktrees",
+    "worktree_item": "{{name}}: {{branch}}",
+    "worktree_detached": "{{name}}: not on a branch",
+    "chip_label": "Project {{project}}, branch {{branch}}",
+    "chip_label_no_branch": "Project {{project}}",
+    "open_diff": "Show the diff of {{path}}",
+    "state": {
+      "no_git": "This project folder has no git of its own (a parent folder may have one)",
+      "unsupported": "This repo's format is not supported",
+      "outside": "The git data is outside the project and cannot be read",
+      "too_large": "The project is too large to list its git status",
+      "timeout": "Reading git took too long. Try again in a moment.",
+      "git_zone": "The project folder contains an agent folder, so the git status is not listed",
+      "ignore_rules": "Too many ignore rules, so the git status is not listed",
+      "unreadable": "Could not read this project's git"
+    },
+    "diff": {
+      "against_head": "Compared with the last commit",
+      "against_commit": "Compared with commit {{commit}}",
+      "changed_since": "The file changed again after you looked; this is the current content",
+      "hidden": "This file may hold passwords or keys, so its content is not shown",
+      "binary": "Binary file; content not shown",
+      "too_large": "The file or the change is too large to show",
+      "truncated": "Only the beginning is shown",
+      "crlf": "This file uses CRLF line endings; the CR at the end of each line is not shown",
+      "not_available": "No diff for this item",
+      "failed": "Could not read the diff"
+    },
+    "change": {
+      "added": "Added",
+      "modified": "Modified",
+      "deleted": "Deleted",
+      "unchanged": "Unchanged",
+      "unreadable": "Not read"
+    },
+    "turn": {
+      "label": "Files changed this turn",
+      "summary": "Changed {{count}} files this turn",
+      "summary_one": "Changed {{count}} file this turn",
+      "summary_other": "Changed {{count}} files this turn",
+      "commits": "{{count}} new commits",
+      "commits_one": "{{count}} new commit",
+      "commits_other": "{{count}} new commits",
+      "commits_max": "{{count}} or more new commits",
+      "commits_unknown": "Could not count this turn's new commits (for example, history was rewritten)",
+      "config_changed": "Git settings or ignore rules changed: some changes may not be listed",
+      "truncated": "Only the first {{count}} files are listed",
+      "unlisted": "{{count}} more items with unsafe or over-long names are not listed",
+      "repo": "Another repo",
+      "state": {
+        "busy": "Several turns were being compared at once; this turn was not compared",
+        "failed": "Comparing failed; this turn was not compared",
+        "too_large": "The project is too large; this turn was not compared",
+        "timeout": "Comparing or checking the project folder took too long; this turn was not compared",
+        "unsupported": "This repo's format was not supported for part of this turn; this turn was not compared",
+        "no_git": "The project's git could not be read for part of this turn; this turn was not compared",
+        "outside": "The git data was outside the project for part of this turn; this turn was not compared"
+      },
+      "summary_more": "Changed more than {{count}} files this turn",
+      "head_moved": "HEAD moved without new commits (for example, a reset or a branch switch)",
+      "unlisted_one": "{{count}} more item with an unsafe or over-long name is not listed",
+      "unlisted_other": "{{count}} more items with unsafe or over-long names are not listed"
     }
   }
 }

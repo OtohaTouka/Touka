@@ -2,8 +2,10 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Monitor } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { McpRestartRequest, McpServerStatus } from "@/lib/types";
+import { InvalidMcpServer, McpRestartRequest, McpServerStatus } from "@/lib/types";
 import { Button } from "@/components/ui/button";
+import { ConfigProblemNotice } from "@/components/settings/ConfigProblemNotice";
+import { InvalidMcpServers } from "./InvalidMcpServers";
 import { McpServerItem } from "./McpServerItem";
 import { McpServerForm } from "./McpServerForm";
 import { McpFeatureExplorer } from "./McpFeatureExplorer";
@@ -23,7 +25,10 @@ import {
 interface Props {
   mcpServers: McpServerStatus[];
   mcpConfig: InstalledMcpConfig;
-  saveMcpConfig: (config: InstalledMcpConfig) => Promise<boolean>;
+  invalidServers?: InvalidMcpServer[];
+  loadProblem?: string | null;
+  onReload?: () => void;
+  saveMcpConfig: (config: InstalledMcpConfig, removeInvalid?: string[]) => Promise<boolean>;
   fetchServerTools: (key: string) => Promise<McpServerToolsView | null>;
   fetchServerResources: (key: string) => Promise<McpServerResourcesView | null>;
   fetchServerResourceTemplates: (
@@ -50,6 +55,9 @@ interface Props {
 export function MyServersView({
   mcpServers,
   mcpConfig,
+  invalidServers = [],
+  loadProblem = null,
+  onReload = () => {},
   saveMcpConfig,
   restartMcpServer,
   restartingKeys,
@@ -152,6 +160,12 @@ export function MyServersView({
           </Button>
         </div>
 
+        {loadProblem && <ConfigProblemNotice problem={loadProblem} onReload={onReload} />}
+        <InvalidMcpServers
+          servers={invalidServers}
+          onRemove={(name) => saveMcpConfig(mcpConfig, [name])}
+        />
+
         <div className="space-y-4">
           {Object.keys(mcpConfig).length > 0 ? (
             Object.keys(mcpConfig).map((key) => {
@@ -191,7 +205,7 @@ export function MyServersView({
                 </div>
               );
             })
-          ) : (
+          ) : loadProblem ? null : (
             <div className="border-border text-muted-foreground rounded-3xl border-2 border-dashed py-12 text-center text-xs italic">
               {t("settings.my_servers_view.empty_state")}
             </div>

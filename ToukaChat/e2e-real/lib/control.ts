@@ -1,6 +1,7 @@
 import { expect } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { ENV_SANDBOX_ROOT, FAKE_MODEL_ORIGIN, HOOK_SINK_ORIGIN } from "./constants";
 import type { ModelCall } from "./fake_model";
 import type { ReceivedHook } from "./hook_sink";
@@ -20,19 +21,120 @@ export function sandboxHasFile(fileName: string): boolean {
   return entries.some((entry) => path.basename(entry) === fileName);
 }
 
+/** 在沙盒的 config 資料夾放一份 JSON 設定（例如技能市場；後端每次用到才讀）。 */
+export function writeSandboxConfig(fileName: string, data: unknown): void {
+  const root = process.env[ENV_SANDBOX_ROOT];
+  if (!root) throw new Error(`${ENV_SANDBOX_ROOT} is not set`);
+  fs.writeFileSync(path.join(root, "config", fileName), JSON.stringify(data), "utf8");
+}
+
+/** 沙盒裡某個檔現在的內容；``text`` 有給就先換成它（可以不是 JSON，用來弄壞設定）。 */
+function sandboxText(parts: string[], text?: string): string {
+  const root = process.env[ENV_SANDBOX_ROOT];
+  if (!root) throw new Error(`${ENV_SANDBOX_ROOT} is not set`);
+  const file = path.join(root, ...parts);
+  if (text !== undefined) fs.writeFileSync(file, text, "utf8");
+  return fs.readFileSync(file, "utf8");
+}
+
+export function sandboxConfigText(fileName: string, text?: string): string {
+  return sandboxText(["config", fileName], text);
+}
+
+/** 靈魂資料夾裡的檔（例如它的 ``config.json``）。 */
+export function sandboxSoulText(soulId: string, fileName: string, text?: string): string {
+  return sandboxText(["soul", soulId, fileName], text);
+}
+
+export function removeSandboxConfig(fileName: string): void {
+  const root = process.env[ENV_SANDBOX_ROOT];
+  if (!root) throw new Error(`${ENV_SANDBOX_ROOT} is not set`);
+  fs.rmSync(path.join(root, "config", fileName), { force: true });
+}
+
+function sessionDatabase(): string {
+  const root = process.env[ENV_SANDBOX_ROOT];
+  if (!root) throw new Error(`${ENV_SANDBOX_ROOT} is not set`);
+  const found = fs.readdirSync(root, { recursive: true, encoding: "utf8" }).filter((entry) => path.basename(entry) === "ui_sessions.db");
+  if (found.length !== 1) throw new Error(`expected one ui_sessions.db, found ${found.length}`);
+  return path.join(root, found[0]);
+}
+
+export interface SentRecord {
+  node_id: string;
+  kind: string;
+  edit_root_node_id: string;
+}
+
+/** 這段對話的送出紀錄（ADR-0357）：沒有端點會回，直接唯讀打開沙盒的資料庫看。 */
+export function sentRecords(sessionId: string): SentRecord[] {
+  const db = new DatabaseSync(sessionDatabase(), { readOnly: true });
+  try {
+    return db
+      .prepare("SELECT node_id, kind, edit_root_node_id FROM human_sent_messages WHERE session_id = ? ORDER BY seq")
+      .all(sessionId)
+      .map((row) => ({ node_id: String(row.node_id), kind: String(row.kind), edit_root_node_id: String(row.edit_root_node_id) }));
+  } finally {
+    db.close();
+  }
+}
+
+/**
+ * 把沙盒裡的專案放進專用空間（`tests/e2e/serve_real_backend.py` 的 `TOUKA_PROJECTS_DIR`），審查員才用新標準。
+ * 登記端點要執行器先清資料夾，沙盒沒有執行器，所以直接寫沙盒的資料庫；指令照樣跑不了。
+ */
+export function moveToProjectSpace(projectId: string): void {
+  const root = process.env[ENV_SANDBOX_ROOT];
+  if (!root) throw new Error(`${ENV_SANDBOX_ROOT} is not set`);
+  const folder = path.join(root, "workspace", "touka-projects", projectId);
+  fs.mkdirSync(folder);
+  const db = new DatabaseSync(sessionDatabase(), { timeout: 5_000 });
+  try {
+    const moved = db.prepare("UPDATE projects SET root_path = ?, scope_root = ? WHERE id = ?").run(folder, folder, projectId);
+    expect(moved.changes).toBe(1);
+  } finally {
+    db.close();
+  }
+}
+
+/** 放一筆授權（ADR-0357）：只有審查員能新增、沒有端點，所以直接寫沙盒的資料庫。 */
+export function addReviewGrant(grant: { id: string; projectId: string; sessionId: string; quote: string; scope: string }): void {
+  const db = new DatabaseSync(sessionDatabase(), { timeout: 5_000 });
+  try {
+    const added = db
+      .prepare(
+        "INSERT INTO project_review_grants (id, project_id, scope_token, seq, created_at, created_by, source_session_id, " +
+          "source_node_id, source_root_node_id, quote, scope_text, review_model, reason) " +
+          "SELECT ?, id, scope_token, 1, 1790000000000, owner_user_id, ?, ?, ?, ?, ?, 'fake', 'fake' FROM projects WHERE id = ?",
+      )
+      .run(grant.id, grant.sessionId, grant.id, grant.id, grant.quote, grant.scope, grant.projectId);
+    expect(added.changes).toBe(1);
+  } finally {
+    db.close();
+  }
+}
+
 export async function resetRecorders(): Promise<void> {
   await getJson(`${FAKE_MODEL_ORIGIN}/_reset`);
   await getJson(`${HOOK_SINK_ORIGIN}/_reset`);
 }
 
-/** 從現在算起第 n 次呼叫模型時先不回，等 releaseModel。 */
+/**
+ * 從現在算起第 n 次呼叫模型時先不回，等 releaseModel。Auto 對話裡審查員的呼叫也算一次，而且不會被扣：
+ * 第 n 次剛好是審查員時，這次扣住就不見了。
+ */
 export async function holdModelCall(n: number): Promise<void> {
   await getJson(`${FAKE_MODEL_ORIGIN}/_hold/${n}`);
 }
 
+/** 假模型現在扣住幾個回覆。 */
+export async function modelHeldCount(): Promise<number> {
+  return (await getJson<{ count: number }>(`${FAKE_MODEL_ORIGIN}/_held`)).count;
+}
+
 /** 等到假模型真的扣住 n 個回覆：畫面比請求快，太早放行會放個空，之後到的就一直等。 */
 export async function modelHolding(count = 1): Promise<void> {
-  await expect.poll(async () => (await getJson<{ count: number }>(`${FAKE_MODEL_ORIGIN}/_held`)).count).toBe(count);
+  await expect.poll(modelHeldCount).toBe(count);
 }
 
 export async function releaseModel(): Promise<void> {

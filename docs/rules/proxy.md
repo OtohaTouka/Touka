@@ -21,8 +21,9 @@
 *   **禁令 57（聊天側滑動視窗觸發安全）**：聊天側剪裁觸發（禁令 28 第二觸發點）**必須**非阻塞（`spawn_logged` fire-and-forget、不得阻斷 `stream_buffer_service.finish`）、**必須**排除無痕（incognito）與子對話（僅 `is_home` 家對話、對齊 heartbeat）、**必須**經 `SlidingWindowService` per-session 鎖序列化，且任何失敗（含剪完之後的前情合併）只記 log、不得影響串流終態或回應；前情維護的排程同樣非阻塞、排除無痕，子對話也排（它不剪對話，ADR-0307）。（ADR-0092、ADR-0305）
 *   **禁令 59（工具失敗可見性 / Tool Failure Legibility）**：原生工具執行的失敗一律**結構化且可見**，嚴禁無聲或籠統——(a) 回給模型的工具錯誤**必須**由 `services/tool_errors.py` 的 `build_tool_error()` 產生結構化 JSON（`error_class` 為首鍵，六類：`validation_error`／`permission_denied`／`resource_not_found`／`timeout_exceeded`／`upstream_error`／`internal_error`），**嚴禁**裸中文/emoji 字串或籠統 `not registered`（「查無工具」→ `resource_not_found`；「政策攔截」→ `permission_denied`，二者不得混同）；(b) Gate 1（`ToolLayer`）因政策/角色**過濾**工具時**嚴禁無聲**——必須記錄 `ctx['denied_tools']`／`ctx['tools_filtered']` 並注入 `<tool_availability>` 說明（防模型幻覺被過濾的工具；因 pipeline 中 `ContextLayer` 先於 `ToolLayer`，說明由 `ToolLayer` 自行注入）；(c) 幻覺偵測器（`guard_service.collect_known_tool_names`，SSOT——漂移修復批 C1 自 claude_handler 私有副本下沉；ADR-0156 抽取後唯一呼叫點＝`react_core`，三 handler 為薄殼）的已知工具集**必須涵蓋 MCP 工具**，且 `permission_denied` 不得被當成幻覺；(d) 政策未載入時 `evaluate_policy` 的 fallback **必須為 DENY**（fail-safe，嚴禁偽裝成 CONFIRM）。此為原生工具介面重設計的 **Tier 1**（提案 `docs/architecture/proposals/native-tool-interface-redesign.md`；統一裸動詞＋scope 的 Tier 3 已依 ADR-0119 落地；本輪完整性補強見 ADR-0228）；可靠度量測由 `tests/tool_eval/` 骨架把關。
 *   **禁令 60（LDH 無卡限定 / LDH Containment）**：本機優雅降級（LDH）**僅限「完全未附 Authorization」的本機請求**；帶著**失效 token**（過期/簽章不符）的請求一律回 401 `AUTH_INVALID_TOKEN`（不分本地/外部），**嚴禁**「壞卡當無卡」降級發卡。前端**已登入**（記憶體有 access token）時**嚴禁**採納回應標頭 `X-New-Auth-Token`（僅未登入可採納，維持首裝精靈等 pre-login 領卡相容）；access token 續期唯一路徑為 `connections.ts` 的**送出前 exp 檢查 → single-flight `refreshAccessToken()`**（`/auth/refresh`）。（ADR-0131）
-*   **禁令 64（Auto 與底線 / Auto Mode & Hard Floor）**：①底線（F1–F7，`utils/hard_floor.py`）**必須**寫成程式常數、在 `AuthPoliciesConfig.evaluate` 最前面判斷；**嚴禁**在 `auth_policies.json` 或任何設定檔加入能關掉或放寬底線的欄位。②審查員的核准與 YOLO **都不得**推翻底線：命中底線回 `HUMAN_ONLY`，只認人類審批卡的核准（可信 `_hitl_preapproved`），無人在場直接拒絕；審查員的核准（可信 `_approved_by="auto_reviewer"`）只滿足 `REVIEW`；模型自己在參數裡帶這些欄位無效。③審查員**只看**使用者的要求（最近 3 則人類訊息；心跳用排程時寫的提示；重新觸發用最後一則人類訊息；標成資料）與這個動作（完整參數與執行環境）；**嚴禁**送入工具輸出、代理人的推理、助理文字或轉述（含子代理的派工目標）、System nudge、SNS 外人訊息與前端內嵌的附件。④審查失敗**一律不放行**：沒設模型、逾時、拒答、截斷、超預算、連不上、解析失敗或任何不是 `allow` 的判決，都轉人（有人在場）或拒絕（無人在場）。⑤審查員只經 `complete_once`、只送到所選模型自己的廠商，**嚴禁**跨廠商備援或重試。（ADR-0246）
+*   **禁令 64（Auto 與底線 / Auto Mode & Hard Floor）**：①底線（F1–F8，`utils/hard_floor.py`；F8 的 git 名單在 `utils/git_command.py`）**必須**寫成程式常數、在 `AuthPoliciesConfig.evaluate` 最前面判斷；**嚴禁**在 `auth_policies.json` 或任何設定檔加入能關掉或放寬底線的欄位。②審查員的核准與 YOLO **都不得**推翻底線：命中底線回 `HUMAN_ONLY`，只認人類審批卡的核准（可信 `_hitl_preapproved`），無人在場直接拒絕；審查員的核准（可信 `_approved_by="auto_reviewer"`）只滿足 `REVIEW`；模型自己在參數裡帶這些欄位無效。③審查員**只看**使用者的要求（最近 3 則人類訊息；心跳用排程時寫的提示；重新觸發用最後一則人類訊息；標成資料）與這個動作（完整參數與執行環境）；例外：人在場、在自己的對話裡從網頁開始的那一輪在專用空間的專案裡做事時（條件見 ADR-0356），改看這段對話裡人的訊息最多 20 則、合計 8,000 字，加上專案資料夾的位置、這個專案的授權清單（主人說過的原話，由伺服器存下；審查員記下的範圍只能縮小原話），與代理人指出的、主人在這段對話較早親口說過的話（一輪最多 3 則；代理人只給線索，原文由伺服器找；兩項的條件見 ADR-0357），專案規則檢查只用前面的訊息、看不到授權清單與引用的話；**嚴禁**送入工具輸出、代理人的推理、助理文字或轉述（含子代理的派工目標）、System nudge、SNS 外人訊息與前端內嵌的附件。④審查失敗**一律不放行**：沒設模型、逾時、拒答、截斷、超預算、連不上、解析失敗或任何不是 `allow` 的判決，都轉人（有人在場）或拒絕（無人在場）。⑤審查員只經 `complete_once`、只送到所選模型自己的廠商，**嚴禁**跨廠商備援或重試。（ADR-0246；ADR-0341 加 F8；ADR-0356 加 ③ 的例外；ADR-0357 在例外裡加授權清單）
 *   **禁令 65（插話 / Interjection）**：只有對話的擁有者或管理員能插話；插話**不能**核准任何動作、**不能**改模式；工具輸出等外部內容**永遠不能**走這條路。（ADR-0249）
+*   **禁令 70（專案規則只能讓審查變嚴 / Project Reviewer Rules）**：①專案的「給審查員的規則」（`projects.reviewer_rules`）**只能**把 Auto 審查員的放行改成轉人：只有原本判 `allow`、而且這一輪的專案設了規則時，才另外送一次「專案規則檢查」；**嚴禁**拿規則當放行的理由，也**不得**因規則直接拒絕。②原本審查（禁令 64 ③）的系統提示與輸入**不得**因規則改變；沒設規則時送出的內容逐字不變（`tests/unit/test_project_rules_review_security.py` 釘住）。③規則檢查的輸入只有規則、禁令 64 ③ 列的使用者要求與這個動作，③ 的嚴禁清單同樣適用；只經 `complete_once`、只送審查員那一家，不重試、不換廠商（同 ⑤）。④專案由伺服器依這一輪的情境查（`session_project_id_strict`，ctx 優先，子代理與看板互審的驗證指令也算；資料庫出錯時丟例外、**不得**當成沒有專案），規則只從專案資料表讀；**嚴禁**讀模型參數或代理人能寫的檔案（含專案的 `AGENTS.md`）。欄位只有人類的專案主人或人類管理員能經專用端點寫（`routers/project_rules.py`；管理員代打、靈魂、Debugger、依對話推算出的主人都不行），`/projects/save` 不碰這一欄；「從 AGENTS.md 匯入」只把檔案內容交給畫面，由人刪改後存。換行與 tab 以外的看不見的字元存的時候拒收、匯入時拿掉。⑤違反、格式不對、逾時、設了卻讀不到規則或專案，一律轉人（有人在場跳卡、無人在場拒絕）；轉人算被擋（P7）。（ADR-0340）
 
 ## 小節
 
@@ -30,8 +31,8 @@
 *   **多使用者主權 (Human & Agent Dual-Track)**：系統區分「人類使用者 (Human User)」與「代理人 (Agent)」。人類擁有系統入口權，並透過 `users.json` (SSOT) 綁定其所屬的 Agent 擁有權。
 *   **憑證化認證 (Gate 1)**：全系統採用 JWT (JSON Web Token) 認證機制。
 *   **Bcrypt 安全盾 (Pre-hashing)**：密碼驗證實施 `SHA256 -> Bcrypt` 流程，解決 bcrypt 原生 72-byte 限制並確保密碼處理的強健性。
-*   **Refresh Token 自主閥**：Agent 的背景脈衝 (Heartbeat) 受人類授權效期控制。若使用者超過 30 天未登入，系統將暫停 Agent 的離線自主權。
-*   **Refresh Token Replay 防護 (P13 fix)** ⭐：Refresh token 包含唯一 `jti` claim（UUID）。`users.json` 儲存當前合法 `refresh_token_jti`；重用舊 token 時 jti 不符，系統立即撤銷全部 session，並回傳 `AUTH_REFRESH_TOKEN_REUSE`（HTTP 401）。
+*   **Refresh Token 自主閥**：Agent 的背景脈衝 (Heartbeat) 受人類授權效期控制。若使用者超過 30 天未登入，或帳號停權中，系統將暫停 Agent 的離線自主權（ADR-0334 修訂）。
+*   **Refresh Token Replay 防護 (P13 fix)** ⭐：Refresh token 包含唯一 `jti` claim（UUID）與裝置的 `sid`。`users.json` 為每個裝置各存一個合法 jti（`refresh_sessions`，每帳號最多 10 處）；某處重用舊 token（超過 30 秒寬限）時，系統立即撤銷**全部**裝置的 session，並回傳 `AUTH_REFRESH_TOKEN_REUSE`（HTTP 401）。同一個瀏覽器重新登入換掉它原本那張。別處登入不再讓其他裝置的卡失效：卡被偷而原本那處一直沒再用時，偷到的卡可續用到按「登出所有地方」、改密碼或停權（「登出」只登出那一處，ADR-0336）。重用、停權與解除停權、登出所有地方都經 `revoke_all_sessions` 撤銷全部並設水位；「登出」只拿掉那一處，那一處的 access token 帶 `sid`、跟著立刻失效。兩種登出都只認帳號裡現存那一處的卡，作廢的舊卡不能再拿來把人登出（ADR-0334 修訂、ADR-0336）。
 *   **自動領卡握手 (Auto-Handshake)**：只在系統尚未認領（首次安裝前）時，對完全沒帶 Authorization 的受信任私有網路 (含 Docker 內網) 請求實施「優雅降級」：當場核發通行證（預設 DebugAgent），放在回傳標頭 `X-New-Auth-Token`，讓首裝流程能建立認證鏈。沒登入的聊天見禁令 16。
 *   **身分主權物件 (AgentIdentity)**：認證通過後，系統會生成不可變的 `AgentIdentity` 物件。所有權限判定與路徑解析必須依賴此物件，而非原始字串 ID。
 *   **能力的深度繼承 (Capability Inheritance)**：身分物件不僅代表 ID，還必須同步承載該 Agent 實體 `config.json` 中的技能列表 (`enabled_tools`)。Service 層負有將物理配置資料完整透傳至 JWT 憑證中的 SSOT 義務。
@@ -48,11 +49,11 @@
 *   **安全執行等級 (Security Enforcement - Gate 2 / ABAC)** ⭐：
     - **執行層攔截**：所有工具執行前必經經過驗證的身分對象校驗，確保權限與實體身分深度連動。
     - **三種模式 (Manual／Auto／YOLO，ADR-0246)**：根據環境屬性 `auth_level` 進行即時決策；唯讀類工具三種模式都直接放行。
-        1. **Manual**: 其餘動作都要人在審批卡上核准 (HITL)。
-        2. **Auto**: 安全類動作自動放行；終端指令與高風險工具先交給**審查員**，審查員放行才執行，轉人或審查失敗時有人在場跳卡、無人在場預設直接拒絕（不送審）；含動態 shell 寫法的指令只有人能核准。
+        1. **Manual**: 其餘動作都要人在審批卡上核准 (HITL)；例外是有人在場時改這段對話自己任務清單的四個記帳動作（更新進度、加、改、刪；`safety.MANUAL_NO_CARD_ACTIONS`，ADR-0354）。
+        2. **Auto**: 安全類動作自動放行；終端指令與高風險工具先交給**審查員**，審查員放行才執行，轉人或審查失敗時有人在場跳卡、無人在場預設直接拒絕（不送審；例外是窄開關打開的子代理的指令，照樣送審，見下方專用空間）；含動態 shell 寫法的指令只有人能核准。審查員平常的標準是「使用者的話涵蓋這個動作才放行」；人在場、從網頁自己開始的那一輪在專用空間的專案裡跑指令、用 git 工具或以預設模型派子代理時，改成預設放行、有風險才轉人（刪除、蓋掉沒 commit 的改動、碰專案外、外送、安裝等），人在那一輪又開口（插話、回答提問、送新訊息、拒絕核准卡）就回到平常的標準（ADR-0356）。專案主人說過「以後這類不用問」時，審查員可以記成這個專案的授權清單，之後對得上原話與範圍的動作算明確要求過；只有審查員能記，人只能看與刪（ADR-0357）。
         3. **YOLO**: 除了黑名單與底線外全自動執行。
         - 舊值讀取時對照：`ReadOnly`、`SafeAuto` 與看不懂的值當 `Manual`，`FullYOLO` 當 `YOLO`；寫入只收新名稱。**無痕對話一律 `Manual`**（無痕不留紀錄、無法追溯做過什麼）。
-    - **底線 (Hard Floor)**：刪改 Touka 資料、讀金鑰、改權限設定、改原始碼、系統破壞（F1–F4、F7）三種模式都只有人能核准、無人在場直接拒絕；能力擴張與對外發言（F5、F6）在 Auto 下只有人能核准（禁令 64）。
+    - **底線 (Hard Floor)**：刪改 Touka 資料、讀金鑰、改權限設定、改原始碼、系統破壞（F1–F4、F7），以及終端裡的推送、開 PR 與改 git 紀錄、分支或設定（F8，只有看與整理暫存區的 git 指令不算，ADR-0341）三種模式都只有人能核准、無人在場直接拒絕；能力擴張與對外發言（F5、F6）在 Auto 下只有人能核准（禁令 64）。
     - **模式變更權限 (Auth Mode Authority)**：在 session 寫入時判定（`ui_sessions`）——存檔後是 `Auto` 或 `YOLO` 的對話，只有管理員或該靈魂的擁有者能寫，其他人的寫入存成 `Manual`。請求參數（前端、IDE 帶的 `auth_level`）不是模式來源；例外兩個，都受底線約束：`/debug/execute` 採用 payload 的 `auth_level`，`/v1/heartbeat/retrigger` 固定以 Auto 執行。
     - **優先級**：黑名單攔截 (Regex) > 底線 > 模式決策表。
     - **隔離層級（ADR-0272）**：代理人撰寫或指定的程式（終端、互審驗證指令、演化的建置與驗證、MCP 伺服器與創建試跑）依隔離層級執行，層級只由 `services/isolation` 判定，缺值或看不懂一律當 `none`（第三方／scaffold MCP 的直接啟動例外見禁令 66 ⑩）；依實際執行的內建工具判斷，MCP 工具和隔離動作同名也不算。
@@ -60,7 +61,9 @@
         - 審批卡必須如實標示這次會怎麼執行：「在執行器裡」＝執行器容器（埠擋不全時才會出現）、「隔離降級」＝Touka 容器內的 Landlock，「未隔離」＝Touka 自己的權限；沒接 runner 的工具依工具一律標「未隔離」（創建工具已接線，見禁令 66 ⑩）；核准必須送回卡上的標示（未隔離是 `direct`）才算同意，同意綁定被核准的參數、只能用一次。
         - 有隔離不放寬任何規則：審查員看得到層級，只供參考；不經 runner 的工具（含所有 MCP 工具）審查員看到的是 `none`。
         - YOLO 無人在場時，dangerous 的 MCP 工具只有人能核准（＝拒絕）。
-        - 層級 `executor`（C2-2）：代理人指令在另一個容器 `touka-executor` 裡執行；政策是 `executor` 時，這次不在執行器範圍（綁了專案、代理人資料夾不在執行器裡）或執行器不見了就拒絕，不退回 Touka 容器內的 Landlock；網路設定不安全或封鎖埠擋不全時判 `none`，經人核准後仍優先在執行器裡跑。
+        - 層級 `executor`（C2-2）：代理人指令在另一個容器 `touka-executor` 裡執行；政策是 `executor` 時，這次不在執行器範圍（綁了專用空間以外的專案、代理人資料夾不在執行器裡）或執行器不見了就拒絕，不退回 Touka 容器內的 Landlock；網路設定不安全或封鎖埠擋不全時判 `none`，經人核准後仍優先在執行器裡跑。
+        - 專用空間（ADR-0332）：`touka-projects` 第一層的專案只在執行器裡跑（kind `project`，HOME 依專案分）；檢查沒過一律拒絕，任何模式都不跳卡、不降級；登記時一個資料夾只能是一個專案，第一次綁定先清 HOME。
+        - 子代理的窄開關（ADR-0333）：派它的那一輪是有人在場、有回覆串流的聊天，模式是 Auto 或 YOLO，專案在專用空間，而且子代理不是只能看時，子代理才能在這個專案裡跑指令（只在執行器裡的專用空間專案、只在派它的那一輪還在回覆時，比那一輪自己的串流編號；那一輪結束就收掉；這種子代理一律同步派出）。綁專案、可寫的子代理（就算不能跑指令）也一律同步派出，只能看的才在背景跑、背景那條一律只能看（ADR-0341 修訂）。Auto 一律送審查員（費用記在派它的靈魂上；擋下次數算在派它的那一輪，同一輪的子代理合算，ADR-0354）；底線、黑名單、動態 shell、YOLO 串接照舊被拒；其他情況子代理的指令三種模式都 DENY。開關只在派出時由伺服器算一次，不得改成讀模型或用戶端帶的值。
 
 ### 4. 角色交替原則 (Role Sequence)
 *   為滿足 Claude API 要求，多脈衝執行時必須在 Assistant 回覆間注入 User 提示 (Nudge)。嚴禁移除此邏輯。
@@ -69,7 +72,7 @@
 *   系統採用 Middleware Pipeline 結構處理脈衝生命週期。Context (含已驗證身分) 應由上層注入並傳遞。
 
 ### 8. 大一統工具鏈 (The Grand Unification of Tools) ⭐
-*   **原生合約與執行 grant（ADR-0228）**：七個 typed public tools 使用領域 Pydantic SSOT 同時產生 schema／驗證；Memory合約留Memory。runtime metadata仍由EXECUTION_CONTEXT_KWARG_NAMES分類，模型不能提升為trusted context。執行器依實際native名稱與RoleGrants核對角色權，先於PaC/HITL；schema可見／YOLO不擴角色權。Guard #45核分類與有限consumer形狀，sandbox provider/backend測試驗傳值；新欄位/action不得未分類。research三欄位及handler/schema不改。
+*   **原生合約與執行 grant（ADR-0228）**：typed public tools（`PUBLIC_TOOL_CONTRACTS` 列的工具）使用領域 Pydantic SSOT 同時產生 schema／驗證；Memory合約留Memory。runtime metadata仍由EXECUTION_CONTEXT_KWARG_NAMES分類，模型不能提升為trusted context。執行器依實際native名稱與RoleGrants核對角色權，先於PaC/HITL；schema可見／YOLO不擴角色權。Guard #45核分類與有限consumer形狀，sandbox provider/backend測試驗傳值；新欄位/action不得未分類。research三欄位及handler/schema不改。不廣告的舊名若執行時會改寫參數形狀，必須列進 `LEGACY_TOOL_CONTRACTS`、照後繼工具合約的共同欄位驗證（目前名單只有 `write_mcp_implementation`；其餘舊名尚未逐一核對，見 `docs/handover/proxy.md`）；共同欄位只在父類別定義一次，子類別不得重新宣告、另加檢查、改設定或建構方法（2026-12-05 修訂）。
 *   **整合模式單一部署 (Integration-Only，ADR-0116)**：記憶系統 (ToukaMemory) 以同行程 Python 函式庫整合於 ToukaProxy（`from memory_server...`）。**獨立 MCP 模式已退役**——原 `_FallbackResourceProxy` 降級代理會關閉身分隔離（`get_vault_path→None`）與路徑保護（`is_protected_path→False`），故一併移除；ToukaMemory 不再作為獨立 MCP 伺服器對外。依賴反轉接縫見禁令 6、14。
 *   **領域大管家**：Memory／Mission 保留領域 `action="..."` 分發；Vault／Project 的公開介面已是 9 個裸動詞＋scope，舊工具只保留可執行 shim。〔ADR-0119 的 Tier 1–3 已落地：9 個檔案裸動詞＋scope 取代舊工具廣告，Memory/Mission保留領域action；不是提案中。完整性補強見 ADR-0228。〕
 *   **身份感知**: 工具執行時會自動從 Context 獲取已驗證身分，並落實主權隔離。
@@ -89,16 +92,16 @@
 *   **環境感知**：Agent 透過統一的 **Bridge 適配器** 與環境通訊（Web / IDE）。
 
 ### 11. 系統穩定性與韌性 (Resilience & Self-Healing) ⭐
-* **可靠性來源契約（ADR-0231）**：明示 UI 保存須 strict revision CAS；generation 與 persistence 終態分離，EOF／DONE不證成功。Chat 同 scope/session writer 保留未知富樹，唯讀核對後才可明示僅重試保存；無痕零持久化。任務寫入不明傳固定領域錯誤，原 review／身份／鎖不變。不可把本契約套成所有legacy writer均已改造。
+* **可靠性來源契約（ADR-0231）**：明示 UI 保存須 strict revision CAS；generation 與 persistence 終態分離，EOF／DONE不證成功。Chat 同 scope/session writer 保留未知富樹，唯讀核對後、存檔和失敗那次存檔的底對得上才可明示僅重試保存，對不上改給「改用存檔內容」（ADR-0313）；無痕零持久化。任務寫入不明傳固定領域錯誤，原 review／身份／鎖不變。不可把本契約套成所有legacy writer均已改造。
 *   **設定檔讀不到時不放寬（ADR-0272）**：`.example` 只補不存在的設定檔；存在卻讀不到時不覆寫，也不退回較寬的預設。
 *   **優雅降級意識**: 當記憶系統損壞或整合失敗時，Proxy 應能識別異常並降級至基礎模式，而非持續重試失敗的操作。
 
 ### 12. 群聊別名與身分解耦 (Group Alias & Identity Decoupling) ⭐
-*   **身分解耦與靈魂投影 (Identity Decoupling)** ⭐：系統支援透過 `@別名` 呼叫靈魂。映射由 `group_whitelist.json` 的 `ToukaSoul` 區統籌；群聊成員只限靈魂（別名必須解析到 `agents_registry` 的靈魂），原始模型 ID 與 regex 不再展開，SNS 的 `@別名` 同樣只到靈魂。live 設定裡的舊 `Native`／`Custom` 區讀取時略過並記警告、不改檔（ADR-0245）。
+*   **身分解耦與靈魂投影 (Identity Decoupling)** ⭐：系統支援透過 `@別名` 呼叫靈魂。映射由 `group_whitelist.json` 的 `ToukaSoul` 區統籌；群聊成員只限靈魂（別名必須解析到 `agents_registry` 的靈魂），原始模型 ID 與 regex 不再展開，SNS 的 `@別名` 同樣只到靈魂，而且只到機器人綁的靈魂或它唯一擁有者的靈魂（`sns_may_reach`，ADR-0327）。live 設定裡的舊 `Native`／`Custom` 區讀取時略過並記警告、不改檔（ADR-0245）。
 *   **SSOT 糾偏**：群聊成員 ID 必須是靈魂 ID（與 `agents_registry` 強一致），系統在儲存時自動修正舊格式 ID（如 `ToukaSoulAlice` → `Alice`）。
 
 ### 13. 自主預算大一統與優先級 (Unified Autonomy Budget) ⭐
-*   **預算決策鏈 (Decision Chain)**：系統在執行 ReAct 循環時，其 Slot 輪數必須經由 `AutonomyService` 判定，遵循：**請求指定 (Explicit) > 全域配置 (autonomy.json) > 系統保底 (Default: 5)**。**實施 `smoke_autonomy_enforcement.py` 驗證預算耗盡時的強制攔截與 Nudge 注入。**
+*   **預算決策鏈 (Decision Chain)**：系統在執行 ReAct 循環時，工具輪上限由 `RhythmService.get_effective_rounds()` 判定（全域設定由 `AutonomyService` 讀 `autonomy.json`），遵循：**心跳排程指定的輪數（正整數）> 全域 `react_loop.max_tool_rounds`（0＝不限）> 沒人在場的執行（心跳及其鏈路）保底 `HEADLESS_FALLBACK_ROUNDS`（50）**；互動預設不限。**實施 `smoke_autonomy_enforcement.py` 驗證預算耗盡時的強制攔截。**（2026-11-19 ADR-0323 更正：舊寫「請求指定＞全域＞保底 5」，與程式不符；nudge 已在 ADR-0146 移除。）
 *   **跨場景一致性**：標準對話與主動心跳喚醒共享同一套判定邏輯，確保代理人的行為預期在各類觸發方式下完全一致。
 *   **SSOT 降級 (Fallback)**：心跳排程若未指定輪數，必須自動「優雅降級」吸納使用者在安全設定中定義的全域預算。
 

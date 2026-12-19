@@ -3,6 +3,7 @@
 - 狀態：✅ 已實作。一頁計畫由維護者核准，計畫經多輪審查。
 - 日期：2026-11-06
 - 決策者：維護者
+- 修訂：ADR-0313（2026-11-15）：存檔失敗的畫面在存檔有別人的內容時提供「改用存檔內容」，第 10 點的提示仍不顯示。ADR-0342（2026-12-02）：工作狀態多回還在跑的子代理（第 1 點的 `subagents`）。2026-12-08（live-refresh，ADR-0081 修訂）：查詢結果也拿來讓開著的對話跟上別處——別處正在跑就接上，第 10 點的提示出現時讀單筆存檔換上；換上後提示照版本變化自己消失，存檔和畫面已一樣時清掉，受保護（沒存好、正在寫、停住）時照舊留著給人點。
 - 相關：ADR-0078（失效可觀察）、ADR-0080（背景續跑）、ADR-0081（可恢復串流）、ADR-0086（無痕）、ADR-0231（對話保存可靠性）、ADR-0295（實際驗證）。
 - 影響範圍：`ToukaProxy/src/routers/ui_sessions.py`、`src/models/session_activity.py`（新）、`src/services/activity_registry.py`、`src/services/stream_buffer_service.py`、`src/utils/activity_visibility.py`（新）、`src/routers/heartbeat.py`、`src/routers/stats.py`、`ToukaChat/src/lib/providers/SessionActivityProvider.tsx`（新）、`SessionListProvider.tsx`、`src/lib/session_activity.ts`（新）、`src/hooks/useActivityPoll.ts`（新）、`useSessionDiscovery.ts`（新）、`useUnseenSessions.ts`（新）、`usePendingRequestQueue.ts`（新）、`useReducedMotionPreference.ts`（新）、`src/components/sidebar/left/SessionStatusMark.tsx`（新）、`SessionItem.tsx`、`SessionTree.tsx`、`src/components/chat/SessionUpdatedNotice.tsx`（新）、`src/app/globals.css`。
 
@@ -26,6 +27,7 @@
    - `streams`：呼叫者自己開的串流（別人的不回，管理員也一樣；無痕不回；舊路徑沒有 `started` 的不回）。
    - `background`：看得到的靈魂正在跑的心跳，帶 `current`、`total`。
    - `finished`：`since` 之後結束的心跳，只有編號與時間。
+   - `subagents`（ADR-0342 加）：看得到派它的靈魂、在某段對話裡還在跑的子代理：派工那一步的工具編號、代號與目標前 80 字（無痕對話不回目標，而且只回給送出那一輪的人），不回派它的靈魂與讀結果的憑證。
    - `cursor`：這位呼叫者的下一個 `since`，別人的心跳結束時回應逐字不變，看不出次數。沒帶 `since` 時回目前時間、`finished` 為空。
 2. `activity_registry` 多記最近 200 筆心跳結束紀錄（`MAX_FINISHED_ACTIVITY`），時間保證嚴格遞增。紀錄放在 `heartbeat.py` 內層 `finally` 的最後：前端看到就會下載，放太早會下載到剪裁前的內容。第一輪之前就停的也要記，對話可能已經寫進去了。
 3. 誰看得到哪個靈魂的活動抽成 `utils/activity_visibility.py`，和 `/v1/stats` 共用。
@@ -38,7 +40,7 @@
 7. 本分頁的串流以本地登記為準，結束時呼吸燈馬上停；本地已結束的編號，要結束之後才發出的查詢結果才採用，舊查詢不會讓它多亮一下或留假小點。
 8. 顯示優先序：等您處理（不動的圖示）＞ 工作中（呼吸）＞ 有新內容（小點）。小點只記「工作結束時您沒在看」，存瀏覽器、鍵名含使用者 ID、只存編號；無痕只放記憶體。
 9. `pendingAsk`、`pendingInstall` 改排隊：對外仍是目前那一筆，答完跳下一筆，串流結束的那筆移除。換帳號、登出、換後端時清空，靠的是 `AuthGuard` 卸載整個 Provider。彈窗用請求編號當 key，選項不帶上一筆的；關掉時也依編號（`dismiss(id)`），因為技能安裝在 await 之後才關，那時排第一的可能已經換成下一筆。`ask_user` 的答案憑證改成一律隨機：原本用工具呼叫編號，有些模型是流水號，兩段對話同時問會撞在一起。
-10. 開著的對話被別處寫入（心跳跑完、另一處串流結束），不再工作時在對話區顯示「有新內容，點一下更新」。存檔已失敗時不顯示，點了也不會更新，維持存檔失敗的畫面。
+10. 開著的對話被別處寫入（心跳跑完、另一處串流結束），不再工作時在對話區顯示「有新內容，點一下更新」。存檔已失敗時不顯示，點了也不會更新，維持存檔失敗的畫面；那裡在存檔有別人的內容時提供「改用存檔內容」（ADR-0313）。
 11. 動畫在 `globals.css` 定義 `touka-breathe`（只有明暗，2.4 秒一次，不快於 2 秒）。減少動態要同時看 App 設定與系統設定：App 設定優先，「跟隨系統」才看系統；停掉動畫時改用文字表示狀態。無障礙名稱一律帶狀態，不用每列 live region。
 12. 查詢失敗不轉換狀態；連續 3 次失敗清掉心跳活動、不留小點，記 `logSSOTError`，不跳錯誤視窗（後端降級已有 `DegradedBanner`）。本地串流不受影響。
 

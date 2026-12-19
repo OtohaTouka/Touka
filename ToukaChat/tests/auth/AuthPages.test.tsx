@@ -31,7 +31,7 @@ describe('Auth Pages UI', () => {
       const logger = vi.spyOn(console, 'error').mockImplementation(() => {});
       vi.spyOn(AuthContextModule, 'useAuth').mockReturnValue({
         isAuthenticated: false, isLoading: false, accessToken: null, user: null,
-        login, logout: vi.fn(), refreshUser: vi.fn(),
+        login, logout: vi.fn(), logoutEverywhere: vi.fn(), logoutNotice: null, refreshUser: vi.fn(),
       });
       render(<LoginPage />);
       fireEvent.change(screen.getByPlaceholderText(/email/i), { target: { value: 'test@test.com' } });
@@ -55,7 +55,7 @@ describe('Auth Pages UI', () => {
       user: null,
       login: mockLogin,
       logout: vi.fn(),
-      refreshUser: vi.fn(),
+      logoutEverywhere: vi.fn(), logoutNotice: null, refreshUser: vi.fn(),
     });
 
     render(<LoginPage />);
@@ -85,7 +85,7 @@ describe('Auth Pages UI', () => {
       user: null,
       login: mockLogin,
       logout: vi.fn(),
-      refreshUser: vi.fn(),
+      logoutEverywhere: vi.fn(), logoutNotice: null, refreshUser: vi.fn(),
     });
 
     await act(async () => {
@@ -111,7 +111,7 @@ describe('Auth Pages UI', () => {
     const login = vi.fn(() => new Promise<void>(resolve => { finish = resolve; }));
     vi.spyOn(AuthContextModule, 'useAuth').mockReturnValue({
       isAuthenticated: false, isLoading: false, accessToken: null, user: null,
-      login, logout: vi.fn(), refreshUser: vi.fn(),
+      login, logout: vi.fn(), logoutEverywhere: vi.fn(), logoutNotice: null, refreshUser: vi.fn(),
     });
     render(<LoginPage />);
     fireEvent.change(screen.getByPlaceholderText(/email/i), { target: { value: 'test@test.com' } });

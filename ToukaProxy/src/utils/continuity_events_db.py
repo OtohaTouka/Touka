@@ -36,6 +36,15 @@ _INSERT_TASK = (
     "AND kind IN ('task_todo', 'task_doing', 'task_blocked', 'task_failed', 'task_done') "
     "ORDER BY occurred_at DESC, rowid DESC LIMIT 1), '') <> ?"
 )
+# 心跳在入口被擋：最新一筆心跳事件已經是同一個原因就不記（連續被擋只留第一次，ADR-0318）
+_INSERT_SKIP = (
+    "INSERT OR IGNORE INTO continuity_events "
+    "(event_id, agent_id, kind, occurred_at, session_id, subject, trust, metadata) "
+    "SELECT ?, ?, ?, ?, ?, ?, 'system', ? WHERE COALESCE(("
+    "SELECT kind || ':' || subject FROM continuity_events WHERE agent_id = ? "
+    "AND kind IN ('heartbeat_finished', 'heartbeat_skipped') "
+    "ORDER BY occurred_at DESC, rowid DESC LIMIT 1), '') <> ?"
+)
 _COUNT = "SELECT COUNT(*) FROM continuity_events WHERE agent_id = ?"
 _DELETE = "DELETE FROM continuity_events WHERE agent_id = ?"
 _SET_START = (
@@ -80,6 +89,9 @@ async def insert_event(row: EventRow) -> bool:
     async with get_async_db() as db:
         if row.kind in TASK_KINDS:
             cursor = await db.execute(_INSERT_TASK, (*params, row.agent, row.subject, row.kind))
+        elif row.kind == "heartbeat_skipped":
+            last = f"{row.kind}:{row.subject}"
+            cursor = await db.execute(_INSERT_SKIP, (*params, row.agent, last))
         else:
             cursor = await db.execute(_INSERT, params)
         await db.commit()
@@ -114,18 +126,48 @@ _LAST_TURN_HERE = (
     "SELECT MAX(occurred_at) FROM continuity_events "
     "WHERE agent_id = ? AND kind = 'user_turn' AND session_id = ? AND subject <> ?"
 )
+# 這段對話較早幾輪的時間（continuity 那一行，新到舊取最近幾筆；呼叫端轉成舊到新）
+_TURNS_HERE = (
+    "SELECT occurred_at FROM continuity_events "
+    "WHERE agent_id = ? AND kind = 'user_turn' AND session_id = ? AND subject <> ? "
+    "ORDER BY occurred_at DESC, rowid DESC LIMIT ?"
+)
+# 這段對話最近一次「和前一輪隔了夠久」的那一輪與間隔（清單裡看不到時補在同一行）
+_LATEST_BREAK_HERE = (
+    "SELECT occurred_at, gap FROM ("
+    "SELECT occurred_at, occurred_at - LAG(occurred_at) OVER (ORDER BY occurred_at, rowid) AS gap "
+    "FROM continuity_events "
+    "WHERE agent_id = ? AND kind = 'user_turn' AND session_id = ? AND subject <> ?"
+    ") WHERE gap >= ? ORDER BY occurred_at DESC LIMIT 1"
+)
 _LAST_HUMAN = (
     "SELECT MAX(occurred_at) FROM continuity_events "
     "WHERE agent_id = ? AND kind = 'user_turn' AND subject <> ?"
 )
 _LAST_RUN = (
-    "SELECT occurred_at, metadata FROM continuity_events "
-    "WHERE agent_id = ? AND kind = 'heartbeat_finished' ORDER BY occurred_at DESC LIMIT 1"
+    "SELECT kind, occurred_at, metadata FROM continuity_events "
+    "WHERE agent_id = ? AND kind IN ('heartbeat_finished', 'heartbeat_skipped') "
+    "ORDER BY occurred_at DESC, rowid DESC LIMIT 1"
 )
+# 第 5 欄：是不是這段對話做完的（清單每段對話一張、編號都從 t1 起，ADR-0343 §24）
 _RECENT = (
-    "SELECT kind, occurred_at, subject, metadata FROM continuity_events "
+    "SELECT kind, occurred_at, subject, metadata, session_id IS ? FROM continuity_events "
     "WHERE agent_id = ? AND kind IN ('task_done', 'mission_completed', 'mission_finalized') "
     "AND occurred_at >= ? ORDER BY occurred_at DESC, rowid DESC LIMIT ?"
+)
+# 一般對話只列這段對話記下的完成（ADR-0343 §28）：先濾再取，別段對話較新的很多時這段的不被擠掉。
+# 和 `_RECENT` 同樣的欄位；`session_id = ?` 本來就排除沒有對話的（NULL）
+_RECENT_HERE = (
+    "SELECT kind, occurred_at, subject, metadata, session_id IS ? FROM continuity_events "
+    "WHERE agent_id = ? AND session_id = ? "
+    "AND kind IN ('task_done', 'mission_completed', 'mission_finalized') "
+    "AND occurred_at >= ? ORDER BY occurred_at DESC, rowid DESC LIMIT ?"
+)
+# 最近在群聊與 SNS 說過幾次、最後一次（家裡那一行，ADR-0323）
+_ELSEWHERE = (
+    "SELECT kind, COUNT(*), MAX(occurred_at) FROM continuity_events "
+    "WHERE agent_id = ? AND kind IN ('group_turn', 'sns_turn') AND occurred_at >= ? "
+    "GROUP BY kind ORDER BY kind"
 )
 _STARTS = "SELECT value FROM system_settings WHERE key IN (?, ?)"
 
@@ -136,9 +178,13 @@ class TimelineSnapshot:
 
     last_turn_here_ms: int | None
     last_human_ms: int | None
-    last_run: tuple[int, dict[str, Any]] | None
-    recent: tuple[tuple[str, int, str, dict[str, Any]], ...]
+    last_run: tuple[str, int, dict[str, Any]] | None  # 種類（結束或入口被擋）、毫秒、metadata
+    # 種類、毫秒、主題、metadata、是不是這段對話（沒有對話的請求是 None）
+    recent: tuple[tuple[str, int, str, dict[str, Any], bool | None], ...]
     records_start_ms: int | None
+    elsewhere: tuple[tuple[str, int, int], ...] = ()  # 種類、次數、最後一次的毫秒
+    turns_here_ms: tuple[int, ...] = ()  # 這段對話較早幾輪的 user_turn，舊到新，不含這一輪
+    latest_break_here: tuple[int, int] | None = None  # 最近一次長間隔：那一輪的毫秒、間隔毫秒
 
 
 async def _scalar(db: Any, sql: str, params: tuple[Any, ...]) -> int | None:
@@ -154,9 +200,25 @@ async def read_snapshot(
     exclude_message_id: str | None,
     since_ms: int,
     limit: int,
+    elsewhere_since_ms: int | None = None,
+    turns_here_limit: int = 0,
+    turns_break_ms: int = 0,
+    recent_here_only: bool = False,
 ) -> TimelineSnapshot:
-    """一條連線讀完 continuity 要的事件（不含這一輪的訊息）；讀不到丟例外."""
+    """一條連線讀完 continuity 要的事件（不含這一輪的訊息）；讀不到丟例外.
+
+    ``turns_here_limit`` 大於 0 而且有 session 時，另外讀這段對話最近幾輪的時間；
+    ``turns_break_ms`` 也大於 0 時，再讀最近一次和前一輪隔了這麼久以上的那一輪。
+    ``recent_here_only`` 而且有 session 時，最近完成只讀這段對話的（ADR-0343 §28）；沒有 session
+    （含空字串）時照舊讀每段對話的。
+    """
     agent, skip = identity.agent_id, exclude_message_id or ""
+    if recent_here_only and session_id:
+        recent_query, recent_params = (
+            _RECENT_HERE, (session_id, agent, session_id, since_ms, limit)
+        )
+    else:
+        recent_query, recent_params = _RECENT, (session_id, agent, since_ms, limit)
     async with get_async_db() as db:
         here = (
             await _scalar(db, _LAST_TURN_HERE, (agent, session_id, skip)) if session_id else None
@@ -164,18 +226,56 @@ async def read_snapshot(
         human = await _scalar(db, _LAST_HUMAN, (agent, skip))
         async with db.execute(_LAST_RUN, (agent,)) as cursor:
             run = await cursor.fetchone()
-        async with db.execute(_RECENT, (agent, since_ms, limit)) as cursor:
+        async with db.execute(recent_query, recent_params) as cursor:
             recent = await cursor.fetchall()
-        async with db.execute(
-            _STARTS, (TRUSTED_TIMELINE_EPOCH_KEY, agent_epoch_key(identity))
-        ) as cursor:
-            starts = [int(row[0]) for row in await cursor.fetchall() if str(row[0]).isdigit()]
+        records_start = await _records_start(db, identity)
+        turns: list[Any] = []
+        if session_id and turns_here_limit > 0:
+            params = (agent, session_id, skip, turns_here_limit)
+            async with db.execute(_TURNS_HERE, params) as cursor:
+                turns = list(await cursor.fetchall())
+        latest_break: Any = None
+        if session_id and turns_here_limit > 0 and turns_break_ms > 0:
+            params = (agent, session_id, skip, turns_break_ms)
+            async with db.execute(_LATEST_BREAK_HERE, params) as cursor:
+                latest_break = await cursor.fetchone()
+        elsewhere: list[Any] = []
+        if elsewhere_since_ms is not None:
+            async with db.execute(_ELSEWHERE, (agent, elsewhere_since_ms)) as cursor:
+                elsewhere = list(await cursor.fetchall())
     return TimelineSnapshot(
         last_turn_here_ms=here,
         last_human_ms=human,
-        last_run=(int(run[0]), json.loads(run[1] or "{}")) if run else None,
+        last_run=(run[0], int(run[1]), json.loads(run[2] or "{}")) if run else None,
         recent=tuple(
-            (row[0], int(row[1]), row[2], json.loads(row[3] or "{}")) for row in recent
+            (
+                row[0],
+                int(row[1]),
+                row[2],
+                json.loads(row[3] or "{}"),
+                # 沒有對話（含空字串，和寫入時 `continuity_events._session` 一樣）不標
+                bool(row[4]) if session_id else None,
+            )
+            for row in recent
         ),
-        records_start_ms=max(starts) if starts else None,
+        records_start_ms=records_start,
+        elsewhere=tuple((row[0], int(row[1]), int(row[2])) for row in elsewhere),
+        turns_here_ms=tuple(int(row[0]) for row in reversed(turns)),
+        latest_break_here=(
+            (int(latest_break[0]), int(latest_break[1])) if latest_break else None
+        ),
     )
+
+
+async def _records_start(db: Any, identity: AgentIdentity) -> int | None:
+    async with db.execute(
+        _STARTS, (TRUSTED_TIMELINE_EPOCH_KEY, agent_epoch_key(identity))
+    ) as cursor:
+        starts = [int(row[0]) for row in await cursor.fetchall() if str(row[0]).isdigit()]
+    return max(starts) if starts else None
+
+
+async def read_records_start(identity: AgentIdentity) -> int | None:
+    """某靈魂的可信紀錄起點（全域與重置後兩個鍵取較晚的；毫秒）；讀不到丟例外."""
+    async with get_async_db() as db:
+        return await _records_start(db, identity)

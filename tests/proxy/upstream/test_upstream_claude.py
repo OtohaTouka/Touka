@@ -53,14 +53,15 @@ async def _run(monkeypatch, request, responses, tag, **ctx_extra):
 
 
 @pytest.mark.parametrize(("requested", "sent", "max_tokens"), [
-    ("claude-4-6-opus-20260205", "claude-4-6-opus-20260205", 16000),  # 舊別名不再改寫
-    ("claude-4-5-sonnet", "claude-4-5-sonnet", 16000),
-    ("claude-sonnet-4-5-20250929", "claude-sonnet-4-5-20250929", 16000),
-    ("claude-4-5-haiku-thinking", "claude-4-5-haiku", 16000),  # 只去 -thinking 尾碼
+    # 沒給上限時照官方模型上限（2026-12-10，ADR-0254 修訂）：4.6 以後 128K、4.5 是 64K
+    ("claude-4-6-opus-20260205", "claude-4-6-opus-20260205", 128_000),  # 舊別名不再改寫
+    ("claude-4-5-sonnet", "claude-4-5-sonnet", 64_000),
+    ("claude-sonnet-4-5-20250929", "claude-sonnet-4-5-20250929", 64_000),
+    ("claude-4-5-haiku-thinking", "claude-4-5-haiku", 64_000),  # 只去 -thinking 尾碼
     ("claude-opus-4-1-20250805", "claude-opus-4-1-20250805", 8192),  # SDK 非串流上限
     ("claude-3-5-sonnet", "claude-3-5-sonnet", 8192),
-    ("Claude-Opus-5-5", "claude-opus-5-5", 16000),  # 照原樣小寫
-    ("claude-opus-5-5-thinking", "claude-opus-5-5", 16000),
+    ("Claude-Opus-5-5", "claude-opus-5-5", 128_000),  # 照原樣小寫
+    ("claude-opus-5-5-thinking", "claude-opus-5-5", 128_000),
     ("claude-unrecognized", "claude-unrecognized", 8192),  # 認不出版本：保守預設
 ])
 @pytest.mark.asyncio
@@ -100,18 +101,20 @@ async def test_ui_entry_sends_only_whitelisted_keys(monkeypatch):
     }
 
 
-@pytest.mark.parametrize(("requested", "sent", "thinking"), [
-    ("claude-sonnet-4-6-thinking", "claude-sonnet-4-6", {"type": "adaptive"}),  # 4.6 起 adaptive
-    ("claude-haiku-4-5-thinking", "claude-haiku-4-5", {"type": "enabled", "budget_tokens": 4000}),
-    ("claude-opus-5-5-thinking", "claude-opus-5-5", {"type": "adaptive"}),
+@pytest.mark.parametrize(("requested", "sent", "thinking", "cap"), [
+    ("claude-sonnet-4-6-thinking", "claude-sonnet-4-6", {"type": "adaptive"}, 128_000),  # 4.6 起
+    ("claude-haiku-4-5-thinking", "claude-haiku-4-5", {"type": "enabled", "budget_tokens": 4000},
+     64_000),
+    ("claude-opus-5-5-thinking", "claude-opus-5-5", {"type": "adaptive"}, 128_000),
 ])
 @pytest.mark.asyncio
-async def test_d3_thinking_requests_send_no_temperature(monkeypatch, requested, sent, thinking):
+async def test_d3_thinking_requests_send_no_temperature(monkeypatch, requested, sent, thinking,
+                                                        cap):
     """D-3 守門：UI 預設 temperature 0.7 與 -thinking 同送時，temperature 不外送。"""
     run = await _run(monkeypatch, _ui(requested, temperature=0.7), [claude_text("好")], "d3")
     kwargs = run.snapshots[0]["kwargs"]
     assert sorted(kwargs) == ["max_tokens", "messages", "model", "system", "thinking", "tools"]
-    assert (kwargs["model"], kwargs["max_tokens"], kwargs["thinking"]) == (sent, 16000, thinking)
+    assert (kwargs["model"], kwargs["max_tokens"], kwargs["thinking"]) == (sent, cap, thinking)
 
 
 @pytest.mark.asyncio

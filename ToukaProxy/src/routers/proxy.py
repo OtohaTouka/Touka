@@ -12,13 +12,15 @@ from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity  # noqa: TC001
 from src.models.session_persistence import FailedResult
 from src.routers.models import list_all_models
-from src.routers.ui_sessions import _can_access_session
+from src.routers.ui_sessions import _can_access_project, _can_access_session
 from src.services.authorization_gateway import require_authenticated
+from src.services.auto_reviewer import BreakerScope
 from src.services.completion import PURPOSE_INLINE_COMPLETION, thinking_profile_for
 from src.services.model_manager import model_manager
 from src.services.proxy_service import process_proxy_request
-from src.utils.async_db import SessionPersistenceError, session_service
+from src.utils.async_db import PLACEHOLDER_PROJECT_ID, SessionPersistenceError, session_service
 from src.utils.auth_mode import request_is_incognito
+from src.utils.presence import TURN_BREAKER_SCOPE
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="", tags=["proxy"])
@@ -74,12 +76,44 @@ def _apply_chat_request_context(
     ctx[THINKING_PROFILE_KEY] = _client_thinking_profile(ctx["headers"])  # 只有 ClaudeAdapter 讀
     # ADR-0081：UI 對話端點顯式啟用可恢復串流（heartbeat／內部呼叫不設此旗標）
     ctx["resumable_stream"] = True
+    # ADR-0354：這一輪的審查員擋下次數，建請求時就放；群聊成員與子代理複製 ctx 時共用同一份
+    ctx[TURN_BREAKER_SCOPE] = BreakerScope()
     # ADR-0086：無痕模式旗標（由 request body 帶入，貫穿管線觸發零殘留閘門）；兩欄任一即無痕
     ctx["incognito"] = request_is_incognito(request)
     # ADR-0087：深入研究旗標（由 request body 帶入，SkillLayer 據此注入研究協調 Skill）
     ctx["deep_research"] = request.deep_research
     # ADR-0161：MCP 動態掛載旗標（輸入列 toggle 逐則帶入，tool.py 據此啟用漸進揭露）
     ctx["mcp_dispatcher"] = request.mcp_dispatcher
+
+
+async def _authorize_request_project(
+    request: OpenAIChatRequest | AnthropicRequest,
+    ctx: PipelineContext,
+    identity: AgentIdentity,
+) -> None:
+    """請求帶的專案要請求的人看得到才留下（ADR-0304 2026-11-16 補記）。
+
+    在流程換成靈魂身分之前判斷。看不到、專案不存在、核對出錯都只是這次不帶專案說明，
+    不回錯誤（網頁送的是對話綁定的專案，綁定時已檢查過）。佔位編號一律當沒有專案。
+    """
+    project_id = request.project_id
+    if not project_id:
+        return
+    if project_id == PLACEHOLDER_PROJECT_ID:
+        request.project_id = None
+        return
+    try:
+        readable = await _can_access_project(identity, project_id)
+    except Exception:
+        # 系統失效：留下紀錄，往安全的方向錯（這次不帶專案說明）
+        logger.exception("Request project check failed for %s; dropping it", identity.agent_id)
+        request.project_id = None
+        return
+    if readable:
+        ctx["project_authorized"] = True
+        return
+    logger.warning("Dropped a request project %s cannot read", identity.agent_id)
+    request.project_id = None
 
 
 async def _authorize_ui_persistence(
@@ -114,6 +148,8 @@ async def _authorize_ui_persistence(
             )
         # 記憶來源：這輪已保存的 user 節點（dispatcher 開始生成前會再驗它已保存）；無痕不記
         ctx["source_message_id"] = admission.user_parent_id
+        # 持久模式的檢查都過了：換靈魂後的第一輪，任務清單照這一輪的靈魂用這段對話（ADR-0343）
+        ctx["ui_persistent_turn"] = True
     ctx["ui_requester"] = identity
     ctx["ui_authorized"] = True
 
@@ -130,6 +166,7 @@ async def proxy_anthropic_messages(
     ctx_dict = fast_request.app.state.context.copy()
     ctx = PipelineContext(**ctx_dict)
     _apply_chat_request_context(ctx, request, fast_request, identity)
+    await _authorize_request_project(request, ctx, identity)
 
     await _authorize_ui_persistence(request, ctx, identity)
     response = await process_proxy_request(request, ctx, is_anthropic=True)
@@ -154,6 +191,7 @@ async def proxy_chat_completions(
     ctx_dict = fast_request.app.state.context.copy()
     ctx = PipelineContext(**ctx_dict)
     _apply_chat_request_context(ctx, request, fast_request, identity)
+    await _authorize_request_project(request, ctx, identity)
     await _authorize_ui_persistence(request, ctx, identity)
     return await process_proxy_request(request, ctx, is_anthropic=False)
 

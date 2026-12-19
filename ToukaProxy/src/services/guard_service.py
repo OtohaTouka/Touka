@@ -7,6 +7,7 @@ import logging
 import re
 from typing import Any
 
+from src.utils.tool_record_marks import contains_record_marker
 from src.utils.tool_usage import executed_tools, succeeded_tools
 
 logger = logging.getLogger(__name__)
@@ -53,12 +54,11 @@ class GuardService:
         self,
         tool_registry: dict[str, Any] | None,
         memory_tool_registry: dict[str, Any] | None,
-        plugin_registry: dict[str, Any] | None,
         protocol_manager: Any,
         *,
         extra_names: frozenset[str] | None = None,
     ) -> set[str]:
-        """幻覺偵測的「已知工具」全集（SSOT）：三個靜態 registry ＋ 動態 MCP ＋ ``extra_names``。
+        """幻覺偵測的「已知工具」全集（SSOT）：兩個靜態 registry ＋ 動態 MCP ＋ ``extra_names``。
 
         ``extra_names``：ToolLayer 這一輪為人在場的前景對話列出的使用者授權 MCP（ADR-0281 T1）；
         不收客戶端自帶的工具名，不擴大誤報。
@@ -71,7 +71,7 @@ class GuardService:
         （openai/gemini 過去用靜態三 registry ＝ MCP 盲區，即三份拷貝的漂移）。
         """
         names: set[str] = set()
-        for reg in (tool_registry, memory_tool_registry, plugin_registry):
+        for reg in (tool_registry, memory_tool_registry):
             if reg:
                 names.update(reg.keys())
         names.update(extra_names or ())
@@ -108,6 +108,13 @@ class GuardService:
                 if pattern.search(response_text):
                     hallucination_warnings.append(tool_name)
         return hallucination_warnings
+
+    def detect_record_imitation(self, response_text: str) -> bool:
+        """這一輪的回覆寫出了工具紀錄的標記（ADR-0319）：那是系統依存檔附加的，模型寫出來就是照抄.
+
+        只比對固定的開頭標記，不比對工具名：模型引用上一輪紀錄裡的工具名不算.
+        """
+        return contains_record_marker(response_text)
 
     def check_memory_hallucination(
         self, response_text: str, actually_used_tools: set[str]
@@ -146,6 +153,13 @@ class GuardService:
         if not tool_names:
             return ""
         return f"\n\n⚠️ **[工具幻覺警告]** 您模擬了工具 `{', '.join(tool_names)}` 但未正式呼叫。"
+
+    def get_record_imitation_warning_message(self) -> str:
+        """照抄工具紀錄的警告；和工具幻覺警告同一個標籤與格式，歷史裡也和它一樣處理."""
+        return (
+            "\n\n⚠️ **[工具幻覺警告]** 您寫出了系統附加的工具紀錄格式；"
+            "那是系統依存檔整理的，不是您這一輪用過的工具。"
+        )
 
     def get_memory_warning_message(self) -> str:
         """格式化記憶幻覺警告訊息（C2：文案改引實存工具，勿教已退役名）。

@@ -101,6 +101,9 @@ class OpenAIChatRequest(_PublicModelRequest):
     incognito: bool = False
     deep_research: bool = False  # ADR-0087：深入研究模式（多步搜尋＋引用報告）
     mcp_dispatcher: bool = False  # ADR-0161：MCP 動態掛載模式（漸進揭露＋connect_mcp_server）
+    # ADR-0339：上一則回覆的成品預覽結果（網頁送來）。寬鬆接收、ContextLayer 逐筆驗證，
+    # 不合格只丟那一筆、不讓整則 422；exclude=True：任何 model_dump 都不帶給廠商。
+    artifact_checks: Any = Field(default=None, exclude=True)
 
 
 # --- Anthropic Models (Target) ---
@@ -138,6 +141,9 @@ class AnthropicRequest(_PublicModelRequest):
     incognito: bool = False
     deep_research: bool = False  # ADR-0087：深入研究模式（多步搜尋＋引用報告）
     mcp_dispatcher: bool = False  # ADR-0161：MCP 動態掛載模式（漸進揭露＋connect_mcp_server）
+    # ADR-0339：上一則回覆的成品預覽結果（網頁送來）。寬鬆接收、ContextLayer 逐筆驗證，
+    # 不合格只丟那一筆、不讓整則 422；exclude=True：任何 model_dump 都不帶給廠商。
+    artifact_checks: Any = Field(default=None, exclude=True)
 
 
 class DebugExecuteRequest(BaseModel):

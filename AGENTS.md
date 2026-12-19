@@ -14,6 +14,16 @@
 - `pytest`、Vitest、CI、guard 與 `run_all_smoke_tests.py` 的全部自動化測試一律使用 sandbox／mock；不得套用實體讀取或 `DebugAgent` 寫入例外。
 - `DebugAgent`-scoped 表示可拋棄的受管測試資料，不等於 filesystem sandbox，也不授權代理人自行檢查或清理既有資料。
 
+**開發者通道例外（Owner 2026-11-30；ADR-0335 修訂 ADR-0214）**：遊戲開發期間、Owner 打開開發者通道的開關時，継初、継燈可以帶 Owner 產生的憑證（`X-Touka-Dev-Token`），從本機呼叫正在跑的 Touka 的開發者入口 `/dev-channel/dev/*`（讀回報、標狀態、發公告、查有沒有工作在跑）。開關打開期間這幾個呼叫是常設同意；其他 live probe 照舊逐次同意。
+
+- 只限這幾個入口：不直接讀寫 `data/dev_channel/` 的檔案，不拿憑證打別的入口，憑證不交給子代理或外部工人。
+- 更新 Owner 的 Docker 依開發者通道計畫另外處理，不在本例外內。
+- 開關關掉、憑證作廢，或 Owner 宣布遊戲開發結束，例外就結束；主代理重開後的新對話要先問 Owner。
+
+**代試例外（Owner 2026-12-04；ADR-0344 修訂 ADR-0214）**：Owner 逐批核准（照禁令 61 揭露並寫明寫入範圍）的瀏覽器代試，継初、継燈可用測試帳號經 Touka 網頁寫入 ToukaTester 的對話、清單、記憶與該帳號自己的紀錄；其他靈魂、全域設定、`soul/` 與建立、停用、刪除帳號或改它的權限與密碼不含，也不直接動 `data/`；沒有常設同意。
+
+**彩排代操作例外（Owner 2026-12-08；ADR-0349，暫時）**：遊戲開發彩排期間，継初、継燈可經 Touka 網頁、用 Owner 自己登入的帳號，登記或刪除遊戲專案，並在 ToukaGame 的彩排對話開新對話、送三種訊息（新對話的第一則、修好問題後叫它繼續、轉述 Owner 在聊天裡的話）；花費算在彩排預算，不逐則問。核准卡、計畫核准、對話模式、設定、金鑰、其他靈魂、帳號管理與直接讀寫 `data/` 都不含；密碼由 Owner 自己登入。彩排結束即失效，移除本段。
+
 ## 程式碼修改規則
 - 在修改任何 Python 檔案後，必須檢查**型別標註（Type Hinting）**的匯入：
 - 確認 List, Dict, Any, Optional, Union 等是否已從 typing 正確匯入。
@@ -42,13 +52,11 @@
 ---
 ## 🔄 文件協議：任務前讀 (a) → 任務中查 (b) → 任務後更新 (c)
 
-每個任務的三個階段都有對應的文件動作（對齊標準開發循環）：
-- **(a) 任務前讀**：見下方「任務前文件閱讀協議」——動手前先讀對的文件。
 - **(b) 任務中查**：實作過程中遇到 SSOT / 介面 / 架構疑問，**立即查對應文件或詢問使用者，嚴禁自行假設**；文件有衝突或不清楚時當場提出。
-- **(c) 任務後更新**：見下方「任務後文件更新協議」——改動完成後同步更新文件，並由守衛執法。
 
 **ToukaDev 流程問題紀錄**（只適用於使用 ToukaDev 開發方法論 Skill 的維護者；外部貢獻者不需要。這是開發方法論的 Skill，不是產品的 `config/skills/`）
 - 流程或規則出問題時（照做或沒照做而出重大錯誤或差點出事、問題到合併後或由人類才發現、人類表示流程造成困擾或對同一件事第二次糾正、某個步驟花了成本卻沒有作用），記錄到主要專案資料夾的本機 `.toukadev/lessons/`，格式依 improvement-loop Skill；紀錄不是授權，依紀錄修改規則只能經人類啟動並逐條核准的改進任務進行。
+- 產品程式新增超過 1,000 行（不算測試、文件、lock 與自動產生的檔）的 PR，照 dev-workflow 多一次 Gemini 4 Neon 審查；每次送出前照禁令 61 取得同意。
 
 ---
 
@@ -58,7 +66,7 @@
 
 | 任務類型 | 必讀文件 |
 |---------|---------|
-| **所有任務** | 本檔 **§18 開發禁令**（禁令 1–69，全文或一行索引）＋ `HANDOVER.md`（當前交班現況） |
+| **所有任務** | 本檔 **§18 開發禁令**（禁令 1–70，全文或一行索引）＋ `HANDOVER.md`（當前交班現況） |
 | **開工前、交付前、審查時** | 跑 `python scripts/applicable_rules.py`（計畫階段加 `--paths`，可以給資料夾），讀它列出的規則全文與交班檔 |
 | 新增/修改端點或認證 | `docs/architecture/PROXY_INTERFACE.md` TL;DR 區塊 |
 | 安全弱點修復 | `SECURITY.md`、`docs/architecture/LEGAL_ARCH.md` |
@@ -82,7 +90,7 @@
 | 架構層變動（新 SSOT、新守衛等） | 在 `docs/architecture/adr/` 新建 ADR，並更新 `adr/README.md` |
 | 配給 ADR 編號（在程式/測試/文件引用 `ADR-NNNN`） | **ADR 編號主權**：必須**同步**建立 `docs/architecture/adr/NNNN-*.md` 並補 `adr/README.md` 索引列；編號連續無跳號，**嚴禁**引用尚未建檔的編號（Guard #28 `guard_adr_integrity.py` 自動執法） |
 | API 行為變化（影響前端整合） | 對應 `*_INTERFACE.md` 的相關章節 |
-| 重大功能（影響禁令或核心守則） | `AGENTS.md` 對應章節與 `HANDOVER.md` 對應章節；若是歷史記錄則寫入 `docs/CHANGELOG.md` |
+| 重大功能（影響禁令或核心守則） | `AGENTS.md` 對應章節與 `HANDOVER.md` 對應章節；歷史記錄在 `docs/changelog/entries/` 新增一檔（每個 PR 一檔） |
 | 新增測試檔 | `tests/README.md` 加一列（檔名、說明；不寫案例數，ADR-0278） |
 
 常駐文件上限：`AGENTS.md` 40,000、`HANDOVER.md` 10,240 位元組（Guard #46 只提醒），交班項目 30 天（見 `HANDOVER.md`「交班怎麼寫」）。
@@ -101,10 +109,11 @@ python -m pytest tests/       # 全綠
 cd ToukaChat && npm run test  # vitest auth tests
 ```
 
-**改到 ToukaChat 或會影響畫面的後端行為時再跑實際驗證（真前端、真後端、假模型；全在沙盒、不花額度；ADR-0295）：**
+**改到畫面，或改到要跨前後端、跨回合或重新整理後才組得出來的靈魂輸入時，跑實際驗證（真前端、真後端、假模型；全在沙盒、不花額度；ADR-0295）：**
 ```bash
-cd ToukaChat && npm run test:e2e:real  # 用到埠 4901～4905；截圖在系統暫存的 touka-e2e-real/shots
+cd ToukaChat && npm run test:e2e:real  # 預設埠 4901～4905（E2E_REAL_PORT_BASE 整組換）；截圖在系統暫存的 touka-e2e-real/shots
 ```
+這兩種改動要在同一個 PR 加對應的實際驗證測試（`ToukaChat/e2e-real/`；ADR-0295 決定 14、17）；CI 的實際驗證還不是必過，綠了才開自動合併。
 
 **修改 ToukaIDE 時額外執行（compile／package 必須串行，避免共寫 `dist/`）：**
 ```powershell
@@ -130,11 +139,11 @@ npm run package
 *   **禁令 4**〔全系統〕：嚴禁繞過 `AuthService` 使用原生 `bcrypt` 或 `passlib`。必須維持 `SHA256 -> Bcrypt` 的預雜湊鏈以相容長密碼。
 *   **禁令 5**〔模組：proxy、memory〕：工具執行器與工具都要傳 auth_level，不得忽略。全文：docs/rules/proxy.md
 *   **禁令 6**〔模組：memory〕：Memory 的 I/O 走 get_resource_proxy，不直接匯入。全文：docs/rules/memory.md
-*   **禁令 7**〔全系統〕：**嚴禁**在業務代碼中直接調用 `print()`，必須使用 `logger = logging.getLogger(__name__)`。腳本/CLI 工具（`scripts/` 目錄）除外；`ToukaProxy/plugin_manager.py` 是命令列工具，目前不掃。（PRINT_BAN 規則）
-*   **禁令 8**〔模組：proxy、memory、heartbeat、dispatch、deploy、tests、ide〕：basicConfig 限 logging_config（lint 會擋；noqa、白名單能躲過檢查，但仍算違規）。全文：docs/rules/proxy.md
+*   **禁令 7**〔全系統〕：**嚴禁**在業務代碼中直接調用 `print()`，必須使用 `logger = logging.getLogger(__name__)`。腳本/CLI 工具（`scripts/` 目錄）除外。（PRINT_BAN 規則）
+*   **禁令 8**〔模組：proxy、memory、heartbeat、dispatch、deploy、tests、ide、local〕：basicConfig 限 logging_config（lint 會擋；noqa、白名單能躲過檢查，但仍算違規）。全文：docs/rules/proxy.md
 *   **禁令 9**〔模組：chat〕：前端不直接碰 localStorage，用 useLocalStorage。全文：docs/rules/chat.md
 *   **禁令 10**〔全系統〕：**嚴禁**在業務代碼中用 `raise ValueError("字串")` / `raise RuntimeError("字串")` 帶硬編碼字串，必須改用 `raise ToukaException(ErrorCode.XXX)`。ToukaMemory 等跨服務邊界可加 `# noqa: RAISE_STRING_BAN`。
-*   **禁令 11**〔模組：proxy、memory、heartbeat、dispatch、deploy、tests、ide〕：bcrypt、sqlite3 只准授權檔匯入（lint 會擋；noqa、檔名能躲過檢查，但仍算違規）。全文：docs/rules/proxy.md
+*   **禁令 11**〔模組：proxy、memory、heartbeat、dispatch、deploy、tests、ide、local〕：bcrypt、sqlite3 只准授權檔匯入（lint 會擋；noqa、檔名能躲過檢查，但仍算違規）。全文：docs/rules/proxy.md
 *   **禁令 12**〔全系統〕：**嚴禁**在新增 `# noqa: RULE_ID` 後不同步更新 `NOQA_REGISTRY.md` 的統計表。`guard_noqa_registry.py`（Guard #19）會自動驗證，不一致時 CI 失敗。
 *   **禁令 13**〔模組：chat〕：前端生產程式不得直接 console，用 logSSOTError。全文：docs/rules/chat.md
 *   **禁令 14**〔模組：memory、deploy〕：ToukaMemory 不得匯入 ToukaProxy 內部，只走依賴反轉介面。全文：docs/rules/memory.md
@@ -193,6 +202,7 @@ npm run package
 *   **禁令 67**〔模組：hooks、proxy、memory、tests、chat〕：hook 只能擋或要人確認（部分事件只通知），不得放行或改寫；hook 自己失敗不擋；輸出一律當資料。全文：docs/rules/hooks.md
 *   **禁令 68**〔模組：isolation、memory、proxy、tests〕：代理人資料夾路徑只用 ZonePath、經 RM 區內方法，不跟隨連結。全文：docs/rules/isolation.md
 *   **禁令 69**〔模組：deploy、chat、ide、tests〕：新版本上架滿 3 天才採用；緊急修補只有兩級例外，嚴重的每次先問維護者。全文：docs/rules/deploy.md
+*   **禁令 70**〔模組：proxy、chat、tests〕：專案規則只能把審查員的放行改成轉人，原本審查的輸入不變；只有人類主人或管理員能改。全文：docs/rules/proxy.md
 
 ## 🛡️ Touka系統安全與核心守則 (Core Mandates)
 
@@ -206,15 +216,14 @@ npm run package
 
 ### 3. 來回計算主權 (Round Count SSOT) ⭐
 *   **定義**：1 round = 1 個完整的 user+assistant pair。跳過 system/nudge；末尾未配對 user 不計入。
-*   **唯一 SSOT**：見禁令 27。
-*   **前端對等**：見禁令 27。
+*   **唯一 SSOT 與前端對等**：見禁令 27。
 *   **執法**：三處計算（`async_db.py` round_count、`legacy_store.py` message_count、`export-utils.ts` keepCount）已統一，不得各自為政。（ADR-0036）
 *   **插話**：插話存在 AI 回覆裡，不算回合。（ADR-0249）
 
 ### 4. 時間主權 (Time SSOT) ⭐
 *   **基準定址**: 全系統時間獲取操作必須通過 `src.utils.time_utils` (後端) 或 `src/lib/time_utils.ts` (前端) 的專屬窗口。
 *   **底層標準**：系統內部邏輯運算與資料庫標記一律遵守 **UNIX Epoch Time (int/ms 或 float/s)**。
-*   **執法機制**：由 `lint_ssot.py` (後端) 與 `guard_time.ts` (前端) 進行靜態檢查，嚴禁調用原生 `Date` 或 `datetime` API。
+*   **執法機制**：嚴禁調用原生 `Date` 或 `datetime` API；靜態檢查見禁令 43。
 *   **呈現標準**：僅在 UI、日誌輸出或 Prompt 注入時轉換為台北時間格式。嚴禁在業務邏輯中處理時區偏移。
 
 ### 4. 訊息呈現與 UX 韌性 (UX Continuity) ⭐
@@ -228,8 +237,6 @@ npm run package
 
 ### 6. SOLID 原則與 Middleware 結構
 〔模組：proxy〕脈衝走 Middleware Pipeline，Context 由上層注入。全文：docs/rules/proxy.md
-
-> 📋 歷史更新日誌請見 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
 
 ### 7. 資料結構與主權 (Data Structure & Sovereignty)
 *   **路徑主權隔離 (Path Sovereignty Isolation) ⭐**：系統實施 **「預設監獄」** 原則。
@@ -247,8 +254,6 @@ npm run package
 ### 9. 跨環境通訊適配 (Cross-Platform Adapting) ⭐
 〔模組：proxy、ide〕Agent 透過統一 Bridge 適配器與 Web、IDE 通訊。全文：docs/rules/proxy.md
 
-### 10. 脈衝自主演化 (Pulse-Based Self-Evolution)
-
 ### 11. 系統穩定性與韌性 (Resilience & Self-Healing) ⭐
 *   **配置自癒義務**: 系統支援自動引導 (Bootstrap)，遺失配置將由 `.example` 復原。Agent 嚴禁嘗試刪除這些自癒基準檔。
 *   **併發原子性**: 所有檔案與資料庫操作均受異步佇列與物理鎖定保護，Agent 應優先使用標準 `vault_tools` 以確保資料完整性。
@@ -264,7 +269,7 @@ npm run package
 〔模組：proxy、chat〕其餘子項（群聊別名、ID 糾偏）。全文：docs/rules/proxy.md
 
 ### 13. 自主預算大一統與優先級 (Unified Autonomy Budget) ⭐
-〔模組：proxy、heartbeat、tests〕輪數由 AutonomyService 判定：請求指定＞全域設定＞保底 5。全文：docs/rules/proxy.md
+〔模組：proxy、heartbeat、tests〕工具輪上限：心跳排程指定＞全域 `react_loop.max_tool_rounds`（0＝不限）＞沒人在場的執行保底 50；互動預設不限。全文：docs/rules/proxy.md
 
 ### 13.5 工作分派中介身分與安全邊界 (AI Agent Dispatch & Safety Boundaries) ⭐
 〔模組：dispatch、memory、proxy〕DispatchAgent、任務 FSM、token 委派、Skill 標準。全文：docs/rules/dispatch.md

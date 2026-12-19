@@ -668,7 +668,7 @@ def test_real_routing_matches_the_approved_inventory(
         ("ToukaProxy/src/routers/heartbeat.py", ["禁令 64"]),
         ("ToukaIDE/src/mcp/humanApproval.ts", ["禁令 64"]),
         (
-            "ToukaMemory/src/memory_server/tools/mission_tools.py",
+            "ToukaMemory/src/memory_server/services/mission_manager.py",
             ["禁令 29", "禁令 30", "禁令 31", "禁令 32", "禁令 35"],
         ),
         ("ToukaProxy/src/tools/mission_tools.py", ["禁令 29", "禁令 30", "禁令 31", "禁令 32"]),
@@ -713,7 +713,7 @@ def test_real_hook_ban_lives_in_its_own_rule_file() -> None:
         ("ToukaProxy/src/services/approval_flow.py", "14. 策略即程式碼"),
         ("ToukaHeartbeat/storage_service.py", "11. 系統穩定性"),
         ("ToukaDispatch/server.py", "11. 系統穩定性"),
-        ("ToukaMemory/src/memory_server/tools/mission_tools.py", "13.5 工作分派"),
+        ("ToukaMemory/src/memory_server/services/mission_manager.py", "13.5 工作分派"),
         ("ToukaChat/src/components/chat/ToolApprovalCard.tsx", "2. 身分憑證化"),
     ],
 )

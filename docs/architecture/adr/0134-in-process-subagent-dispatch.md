@@ -1,8 +1,10 @@
 # ADR-0134: In-Process 子代理派發——dispatch_subagent（Phase 1 MVP）
 
-> **現況**：enable_autonomy 改成繼承（ADR-0146 修訂）；後果③「唯讀」本來就不準；子代理改用 Subagent 角色（ADR-0245）。
+> **現況**：enable_autonomy 改成繼承（ADR-0146 修訂）；後果③「唯讀」本來就不準；子代理改用 Subagent 角色（ADR-0245）；「子代理一律沒人在場」對指令有一個窄例外（[ADR-0333](0333-subagent-project-commands.md) 修訂：專用空間的專案、派它的那一輪有人在場且還在回覆、Auto 或 YOLO）。「立即回 callback_token」只剩只能看的子代理：綁專案、可寫的一律等它做完（[ADR-0341](0341-git-visible-and-usable.md) 修訂，2026-12-06）。
 
 ## 狀態
+
+> **現況**：決策 4 的子 loop 硬上限 `asyncio.wait_for(600s)` 改成 `asyncio.timeout` 包住整個子代理（含 SubagentStart hook 與組裝），逾時交回已做到的部分（[ADR-0318](0318-stop-timeout-failure-made-clear.md) 決定 2，2026-11-16）。後果邊界②改了：背景子代理跟著那段對話的停止一起停；邊界①沒人來等的站內憑證超過時限加 30 分鐘會清掉（ADR-0318 決定 5、7，2026-11-17）。
 
 ✅ **已接受（實作與驗證 2026-07-07、全綠——guard_all 39/39、後端 pytest 2745 passed/4 skipped（+11）、前端 vitest 971）**。[in-process 多代理協調提案](../proposals/in-process-subagent-orchestration.md) §9 **Phase 1 MVP**：主 agent 在 ReAct loop 內派「一個」in-process 子代理跑單一任務、拿回結果——補上全庫缺席的「agent-as-tool」原語，驗證「in-process 取代外派」的核心假設。
 

@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from memory_server.factual import FACTS_BACKUP_DIR_NAME
+from memory_server.services.mission_manager import MISSIONS_DIR_NAME, MissionManager
 from memory_server.services.personal_catalog import CATALOG_DIR_NAME, CATALOG_FILE_NAME
 from memory_server.utils.collection_names import fact_point_id
 from memory_server.utils.memory_worker import (
@@ -131,7 +132,6 @@ async def remaining_stats(candidate: str, guard: GuardFn = assert_resettable) ->
 # ADR-0293：個人空間裡的東西都不跟隨連結。outputs／missions 本身是連結只刪連結；裡面的連結也只刪
 # 本身、不進入。
 _PRESERVED_OUTPUT_DIRS = ("uploads",)
-_MISSIONS_DIR = "missions"
 
 
 @dataclass
@@ -266,20 +266,24 @@ async def remaining_memory(candidate: str, guard: GuardFn = assert_resettable) -
     return await run_memory_job(_count_remaining_now, _identity(candidate, guard))
 
 
-# ── mission（personal vault /missions/current_mission.json）──────────
+# ── mission（看板 data/missions/<雜湊>.json，ADR-0325；加個人空間升級前的舊 missions/）──
 def _mission_dir(identity: AgentIdentity) -> ZonePath | None:
     drive = resource_manager.agent_drive(identity)
-    return None if drive is None else drive.child(_MISSIONS_DIR)
+    return None if drive is None else drive.child(MISSIONS_DIR_NAME)
 
 
 async def purge_mission(candidate: str, guard: GuardFn = assert_resettable) -> int:
-    missions = _mission_dir(_identity(candidate, guard))
-    return 0 if missions is None else _purge_folder(missions)
+    identity = _identity(candidate, guard)
+    missions = _mission_dir(identity)
+    legacy = 0 if missions is None else _purge_folder(missions)
+    return legacy + int(await MissionManager().delete_board(identity))
 
 
 async def remaining_mission(candidate: str, guard: GuardFn = assert_resettable) -> int:
-    missions = _mission_dir(_identity(candidate, guard))
-    return 0 if missions is None else _scan(missions).count
+    identity = _identity(candidate, guard)
+    missions = _mission_dir(identity)
+    legacy = 0 if missions is None else _scan(missions).count
+    return legacy + int(await MissionManager().has_board(identity))
 
 
 # ── catalog（personal vault /.touka/catalog.json：個人空間目錄）──────────
@@ -376,11 +380,23 @@ ALL_STORES: tuple[StorePurger, ...] = PROXY_STORES + MEMORY_STORES
 #                註：legacy 亦由 sliding_window 在 home-session 觸發寫入，故並非「永不累積」。
 #   • project_audit — 專案操作審計表（async_db）：審計軌跡，刻意保留完整性（agent-scoped 可查）。
 #   • decisions.csv — 權限決策帳本（audit_service）：跨 agent 共用審計帳本，刻意保留。
+#   • approval_cards.csv — 核准卡統計（approval_stats）：全域、不記靈魂，重置無從分出某個靈魂的列。
 RETAINED_STORES: tuple[tuple[str, str], ...] = (
     ("legacy", "對話庫；受 is_protected_path 保護，不可由 reset 刪除"),
     ("project_audit", "專案操作審計表；刻意保留審計完整性"),
     ("decisions.csv", "權限決策審計帳本（跨 agent 共用）；刻意保留"),
+    ("approval_cards.csv", "核准卡統計（跨 agent 共用、不分靈魂，ADR-0355）；刻意保留"),
     ("outputs/uploads", "聊天上傳檔（使用者資產、非 agent 產出）；reset 保留（ADR-0175）"),
     (FACTS_BACKUP_DIR_NAME, "記憶庫升級備份（所有靈魂共用一個檔）；重置不清除"),
     ("sandbox_home", "隔離環境裡的家目錄與暫存（終端指令的 ~）；刪除靈魂時才清"),
+    (
+        "dispatch_results",
+        "子代理結果暫存（data/temp，ADR-0324）；最多 7 天自動清；"
+        "舊對話庫若還留著憑證，期間內仍讀得到",
+    ),
+    ("subagent_outputs", "子代理的完整結果（data/temp，ADR-0359）；同上，最多 7 天自動清"),
+    (
+        "subagent_runs",
+        "子代理的步驟紀錄（data/temp，ADR-0359）；7 天後讀不到，存下一筆或 Touka 啟動時刪",
+    ),
 )

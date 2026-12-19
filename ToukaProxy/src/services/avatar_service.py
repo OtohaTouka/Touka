@@ -28,6 +28,8 @@ _KNOWN: tuple[tuple[str, str], ...] = (
     ("jpg", "image/jpeg"),
     ("webp", "image/webp"),
 )
+# 回圖片時可能的 media type（形象來源的圖片端點寫進合約，ADR-0351）
+MEDIA_TYPES = tuple(media for _ext, media in _KNOWN)
 
 
 def detect_image(data: bytes) -> tuple[str, str] | None:

@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import hmac
 from inspect import isawaitable
 from pathlib import Path
@@ -333,12 +332,3 @@ class WorkloadDelegationResolver:
             and delegation.required_scopes.issubset(grant.tokens.granted_scopes)
             and grant.tokens.token_type.lower() == "bearer"
         )
-
-
-def delegation_document_fingerprint(document: WorkloadDelegationPolicy) -> str:
-    """Hash a canonical non-secret policy snapshot for audit bindings。"""
-    encoded = document.model_dump_json(
-        exclude_none=True,
-        by_alias=False,
-    ).encode("utf-8")
-    return f"sha256:{hashlib.sha256(encoded).hexdigest()}"

@@ -47,7 +47,7 @@ from src.protocols.mcp.isolated_stdio import (
 from src.protocols.mcp.owner import McpConnectionOwner, root_cause
 from src.protocols.registry import ProtocolRegistry, ProtocolServerConfig
 from src.routers import observability
-from src.services.approval_flow import approval_args_preview, card_isolation
+from src.services.approval_flow import card_arguments, card_isolation
 from src.services.isolation.consent import ConsentKey
 from src.services.isolation.mcp_launch import McpLaunch, McpLaunchBook, McpLauncher, McpLaunchInfo
 from src.services.isolation.runners import (
@@ -545,7 +545,7 @@ async def test_launch_transport_loss_and_public_diagnostics_keep_environment_pri
         isolation = await observability.get_isolation_status(
             AgentIdentity.for_role("Probe", "Debugger")
         )
-        preview = approval_args_preview({"query": "example"})
+        preview = card_arguments({"query": "example"}).preview
         card = await card_isolation(ConsentKey("Probe", "session", "call"), "s__ping")
         public = json.dumps([before, after, isolation.model_dump(), preview]) + repr(card)
         assert CANARY not in public + caplog.text

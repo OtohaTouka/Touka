@@ -24,7 +24,9 @@ from memory_server.utils.zone_paths import is_zone_segment
 from src.adapters.content_normalize import normalize_message_content
 from src.adapters.schemas import OpenAIMessage
 from src.models.identity import AgentIdentity
+from src.services.client_system import split as split_client_system
 from src.services.prompt_blocks import ALL_BLOCK_TAGS, CONVERSATION_SUMMARY, PERSONA, wrap_block
+from src.utils.group_member_view import neutralize_peer_markers
 from src.utils.model_text import blank_control_chars
 from src.utils.time_utils import get_monotonic_ms
 from src.utils.token_estimator import estimate_messages_tokens
@@ -107,11 +109,15 @@ def _add_text(content: Any, text: str, *, before: bool) -> Any:
 
 
 def _neutralize_history(text: str) -> str:
-    """舊紀錄先把控制字元換成空白，再中和界線 tag 與其他 prompt 區塊 tag（ADR-0285）。"""
-    return neutralize_tags(neutralize_historical_tags(blank_control_chars(text)), ALL_BLOCK_TAGS)
+    """舊紀錄先把控制字元換成空白，再中和界線 tag 與其他 prompt 區塊 tag（ADR-0285）。
+
+    群聊成員發言的標記也換掉（ADR-0322）：家原文、舊家與 SNS 頻道歷史都假造不了別人的發言。
+    """
+    text = neutralize_tags(neutralize_historical_tags(blank_control_chars(text)), ALL_BLOCK_TAGS)
+    return neutralize_peer_markers(text)
 
 
-def _stamp_times(msgs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def stamp_message_times(msgs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """每則內容前標台北時間（寫在內容裡，ADR-0260/0305）；先複製，不動到讀出來的樹."""
     return [
         {
@@ -152,12 +158,12 @@ def _old_home_block(
     msgs: list[dict[str, Any]], omitted: int, skipped_note: str | None = None
 ) -> list[dict[str, Any]]:
     """舊家尾端：每則標時間，第一則前面寫說明（另有幾段沒帶、這段前面還有幾則），再包歷史資料界線."""
-    stamped = _stamp_times(msgs)
+    stamped = stamp_message_times(msgs)
     omitted_note = OLD_HOME_OMITTED_NOTE.format(count=omitted) if omitted else None
     note = "".join(text for text in (skipped_note, omitted_note) if text)
     if note:
         stamped[0] = {**stamped[0], "content": _add_text(stamped[0]["content"], note, before=True)}
-    return _mark_home_history(stamped, source=OLD_HOME_HISTORY_SOURCE)
+    return mark_history(stamped, source=OLD_HOME_HISTORY_SOURCE)
 
 
 def _old_home_blocks(old_homes: Sequence[list[dict[str, Any]]]) -> list[list[dict[str, Any]]]:
@@ -176,17 +182,18 @@ def _old_home_blocks(old_homes: Sequence[list[dict[str, Any]]]) -> list[list[dic
             blocks.append(_old_home_block(msgs, omitted, None if blocks else note))
     if note and not blocks:
         blocks.append(
-            _mark_home_history([{"role": "user", "content": note}], source=OLD_HOME_HISTORY_SOURCE)
+            mark_history([{"role": "user", "content": note}], source=OLD_HOME_HISTORY_SOURCE)
         )
     return blocks
 
 
-def _mark_home_history(
+def mark_history(
     home_msgs: list[dict[str, Any]], *, source: str = HOME_HISTORY_SOURCE
 ) -> list[dict[str, Any]]:
-    """家對話第一則前加歷史資料界線開頭、最後一則後加結尾：只加文字，角色與則數不變。
+    """舊訊息第一則前加歷史資料界線開頭、最後一則後加結尾：只加文字，角色與則數不變。
 
-    先複製再改，不動到讀出來的 session 樹；每則文字裡的區塊 tag 先中和。
+    家原文、舊家、SNS 頻道歷史共用（ADR-0319 PR 4）。先複製再改，不動到讀出來的 session 樹；
+    每則文字裡的區塊 tag 先中和。
     """
     marked = [
         {**m, "content": _map_text(m.get("content"), _neutralize_history)}
@@ -399,12 +406,19 @@ class SoulService:
         except Exception:
             return False
 
-    def apply_soul_to_request(self, request: Any, identity: str | AgentIdentity) -> None:
+    def apply_soul_to_request(
+        self,
+        request: Any,
+        identity: str | AgentIdentity,
+        client_system: tuple[str, ...] | None = None,
+    ) -> None:
         """將靈魂與設定強制覆蓋至請求中，並保留技術性指令 (Identity SSOT).
         
         Args:
             request (Any): 模型請求對象 (支援 Anthropic/OpenAI 結構).
             identity (str | AgentIdentity): 經驗證的身分對象或原始 ID.
+            client_system (tuple[str, ...] | None): 流程入口記下的用戶端原 system；
+                去掉這段後多出來的是系統自己加的說明，原樣保留。None＝全部照舊判斷。
         """
         agent_id = identity if isinstance(identity, str) else identity.agent_id
         soul_text, config = self.get_soul_data(identity)
@@ -413,22 +427,12 @@ class SoulService:
 
         # 1. 處理 System Prompt 覆蓋與技術指令保留
         if soul_text and hasattr(request, "messages"):
-            # 提取現有的 system 訊息中的技術內容
+            # 用戶端原本的 system 照舊依字母判斷；系統自己加的說明（入口記下原字串後多出來的）
+            # 一律保留，接在 <persona> 後面（ADR-0316）
+            client_parts, added_parts = split_client_system(request, client_system)
             technical_parts = []
             new_messages = []
-
-            # 從獨立的 system 欄位 (Anthropic) 或 messages 中提取
-            raw_system_content = getattr(request, "system", "")
-            if not raw_system_content:
-                for msg in request.messages:
-                    is_dict = isinstance(msg, dict)
-                    role = msg.get("role") if is_dict else getattr(msg, "role", "")
-                    if role == "system":
-                        content = (
-                            msg.get("content") if is_dict else getattr(msg, "content", "")
-                        )
-                        if content:
-                            raw_system_content += "\n" + content
+            raw_system_content = "\n".join(part for part in client_parts if part)
 
             # 啟發式過濾：尋找工具定義、環境說明等技術關鍵字
             technical_keywords = [
@@ -462,8 +466,8 @@ class SoulService:
 
             # Phase B0（ADR-0092）：外層包 <persona> delimiter，內文逐字不變，
             # 供 context breakdown 以一致 XML 邊界切段。soul 受 AGENT_SOUL_PROTECTION
-            # 僅擁有者可改，內容可信，無需轉義。
-            final_soul = wrap_block(PERSONA, final_soul)
+            # 僅擁有者可改，內容可信，無需轉義。系統自己加的說明接在後面，原樣保留。
+            final_soul = wrap_block(PERSONA, final_soul) + "".join(added_parts)
 
             # 注入回請求
             if hasattr(request, "system"):
@@ -519,7 +523,7 @@ class SoulService:
         blocks = _old_home_blocks(old_homes)
         if home_messages:  # 先標時間再包界線：時間在界線裡面
             blocks.append(
-                _mark_home_history(_stamp_times(home_messages) if stamp_times else home_messages)
+                mark_history(stamp_message_times(home_messages) if stamp_times else home_messages)
             )
         home_msgs = [m for block in blocks for m in block]  # 歷史資料界線，不是指令
         if not home_msgs:

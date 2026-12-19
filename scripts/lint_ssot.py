@@ -858,6 +858,37 @@ class SSOTGuard(ast.NodeVisitor):
         "test_docker_compose_config.py",
         # ADR-0151：.env 錨定 /app/host_root＋幽靈檔守衛（PATH literal 即測試意圖）
         "test_env_persistence_anchor.py",
+        # ADR-0312：小幫手的規則都是 Windows 路徑，路徑字面即測試資料
+        "test_local_helper_paths_rules.py",
+        "test_local_helper_approval_view.py",
+        "test_local_helper_grants.py",
+        "test_local_helper_operations.py",
+        "test_local_helper_connection.py",
+        "test_local_helper_service.py",
+        "test_local_helper_install.py",
+        "test_local_helper_real_windows.py",
+        # ADR-0317：小幫手的底線與照模式決定，同樣以 Windows 路徑為測試資料
+        "test_local_helper_floors.py",
+        "test_local_helper_mode_decisions.py",
+        "test_local_helper_open_request.py",
+        # ADR-0330：開放名單回報，同樣以 Windows 路徑為測試資料
+        "test_local_helper_folder_report.py",
+        # ADR-0330 2b：設定頁縮小開放名單，同樣以 Windows 路徑為測試資料
+        "test_local_helper_revoke.py",
+        # ADR-0353 PR 3b：可以跑程式的資料夾與位置規則，同樣以 Windows 路徑為測試資料
+        "test_local_helper_exec_grants.py",
+        "test_local_helper_exec_locations.py",
+        "test_local_helper_executable_scan.py",
+        "test_local_helper_exec_view.py",
+        # ADR-0353 PR 4a：Touka 資料夾的權限檢查，同樣以 Windows 路徑為測試資料
+        "test_local_helper_touka_folder.py",
+        # ADR-0353 PR 4b：籠子的開放與收回，同樣以 Windows 路徑為測試資料
+        "test_local_helper_cage.py",
+        # ADR-0353 PR 4c-1：跑程式的工作對照開放的資料夾，同樣以 Windows 路徑為測試資料
+        "test_local_helper_run_jobs.py",
+        # ADR-0353 PR 4c-2：在籠子裡開程式，同樣以 Windows 路徑為測試資料
+        "test_local_helper_cage_launch.py",
+        "test_local_helper_runs.py",
     }
 
     def __init__(self, filename: str, ignored_lines: dict[int, set[str]] = None) -> None:

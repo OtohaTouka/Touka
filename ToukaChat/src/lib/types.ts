@@ -3,6 +3,9 @@ import type { components, operations } from '@/types/api';
 export type HeartbeatSchedule = components['schemas']['HeartbeatSchedule'];
 export type SaveResult = components['schemas']['SaveResult'];
 export type SessionActivity = components['schemas']['SessionActivityResponse'];
+export type RunningSubagentActivity = components['schemas']['RunningSubagentActivity'];
+export type SubagentRunResponse = components['schemas']['SubagentRunResponse'];
+export type SubagentOutputResponse = components['schemas']['SubagentOutputResponse'];
 export type SessionSaveResponse = components['schemas']['SessionSaveResponse'];
 export type StreamStartedEvent = components['schemas']['StreamStartedEvent'];
 export type StreamTerminalEvent = components['schemas']['StreamTerminalEvent'];
@@ -10,6 +13,20 @@ export type UiPersistence = components['schemas']['UiPersistence'];
 export type SessionSnapshot = components['schemas']['PresentSessionSnapshot'] | components['schemas']['AbsentSessionSnapshot'];
 export type BufferedStreamState = components['schemas']['BufferedStreamState'];
 export type Interjection = components['schemas']['Interjection'];
+export type ReviewerRulesView = components['schemas']['ReviewerRulesView'];
+export type ReviewerRulesImport = components['schemas']['ReviewerRulesImport'];
+export type ReviewGrantView = components['schemas']['ReviewGrantView'];
+export type ReviewGrantList = components['schemas']['ReviewGrantList'];
+export type GitCommitView = components['schemas']['GitCommitView'];
+export type GitHeadView = components['schemas']['GitHeadView'];
+export type GitStatusView = components['schemas']['GitStatusView'];
+export type GitFileView = components['schemas']['GitFileView'];
+export type GitDiffView = components['schemas']['GitDiffView'];
+// 任務清單（ADR-0343）：串流事件的精簡版、讀取入口的完整版
+export type TaskListSummary = components['schemas']['TaskListSummary'];
+export type TaskListView = components['schemas']['TaskListView'];
+export type TaskListResponse = components['schemas']['TaskListResponse'];
+export type TaskListEvent = components['schemas']['TaskListEvent'];
 export type ModelLifecycleAlert = components['schemas']['ModelLifecycleAlert'];
 export type RestoreStatus = components['schemas']['RestoreStatus'];
 export type AgentResetRequest = components['schemas']['AgentResetRequest'];
@@ -17,6 +34,23 @@ export type AgentResetResponse = components['schemas']['AgentResetResponse'];
 export type LastResetStatus = components['schemas']['LastResetStatus'];
 export type MemoryScrubReport = components['schemas']['MemoryScrubReport'];
 export type ScrubItemResult = components['schemas']['ScrubItemResult'];
+
+// ADR-0312：本機小幫手設定頁
+export type LocalHelperStatus = components['schemas']['LocalHelperStatus'];
+export type LocalPairingCreated = components['schemas']['LocalPairingCreated'];
+export type LocalOpenRequest = components['schemas']['LocalOpenRequest'];
+export type LocalOpenResult = components['schemas']['LocalOpenResult'];
+export type LocalFolderList = components['schemas']['LocalFolderList'];
+export type LocalRevokeRequest = components['schemas']['LocalRevokeRequest'];
+export type LocalRevokeResult = components['schemas']['LocalRevokeResult'];
+export type LocalFolderEntry = components['schemas']['LocalFolderEntry'];
+
+// ADR-0335：開發者通道設定頁
+export type DevChannelStatus = components['schemas']['DevChannelStatus'];
+export type DevChannelHistory = components['schemas']['DevChannelHistory'];
+export type DevCredentialCreated = components['schemas']['DevCredentialCreated'];
+export type DevReport = components['schemas']['DevReport'];
+export type DevAnnouncement = components['schemas']['Announcement'];
 
 // ADR-0292：Hook 設定頁
 export type HooksConfig = components['schemas']['HooksConfig-Input'];
@@ -109,6 +143,7 @@ export interface McpServerStatus {
 
 export type McpHubServer = components["schemas"]["MCPHubServerItem"];
 export type McpConfigSaveResponse = components["schemas"]["McpConfigSaveResponse"];
+export type InvalidMcpServer = components["schemas"]["InvalidMcpServer"];
 export type McpIsolationView = components["schemas"]["McpIsolationView"];
 export type McpRestartRequest = components["schemas"]["McpRestartRequest"];
 export type McpIsolationUpdateRequest = components["schemas"]["McpIsolationUpdateRequest"];
@@ -117,6 +152,13 @@ export type SandboxPathGrant = components["schemas"]["SandboxPathGrant"];
 // /auth/me, /auth/register) — never the internal User with password hash / refresh JTIs.
 export type User = components["schemas"]["UserOut"];
 export type UserCreate = components["schemas"]["UserCreate"];
+// 兩個登出端點的回應：revoked 說有沒有真的登出（ADR-0334 修訂、ADR-0336）
+export type LogoutResult = components["schemas"]["LogoutResult"];
+// 靈魂的形象來源（ADR-0351）
+export type AvatarManifest = components["schemas"]["AvatarManifest"];
+export type AvatarImageInfo = components["schemas"]["AvatarImageInfo"];
+/** 形象圖片端點回的類型（ADR-0351）。 */
+export type AvatarImageMediaType = keyof operations["get_avatar_image_v1_ui_avatar_image_get"]["responses"][200]["content"];
 
 export interface Skill {
     id: string;
@@ -158,6 +200,8 @@ export interface Session {
     /** 舊家（ADR-0306）：後端由交接紀錄推導，只在對話清單有。只能看、不能再聊。 */
     is_old_home?: boolean;
     agent_id?: string | null;
+    /** 解除綁定時綁的是誰（ADR-0326 決定 10）：原本的代理人刪掉或名字給了新代理人；只能看，存檔不收。 */
+    former_agent_id?: string | null;
     project_id?: string | null;
     auth_level?: string;
     active_mcp_servers?: string[];
@@ -280,3 +324,13 @@ export interface CatalogSkill {
     author: string;
     license: string;
 }
+
+// ADR-0355：核准卡統計與卡上的審查員分類碼（後端 review_codes 的封閉集合）
+export type ApprovalStatsResponse = components['schemas']['ApprovalStatsResponse'];
+export type ReviewCode = components['schemas']['ReviewCodeCount']['code'];
+export type CardOutcome = components['schemas']['CardOutcomeCount']['code'];
+export type CardReason = components['schemas']['CardReasonCount']['code'];
+export type CardSurface = components['schemas']['CardSurfaceCount']['code'];
+export type ReviewVerdict = components['schemas']['ReviewVerdictCount']['code'];
+export type GrantCode = components['schemas']['GrantCodeCount']['code'];
+export type NotCountedSurface = ApprovalStatsResponse['not_counted'][number];

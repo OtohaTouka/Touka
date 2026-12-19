@@ -1,7 +1,6 @@
 // 靈魂工具清單（ADR-0281 T2）：`enabled_tools` 存什麼、怎麼算「勾了」。
 // 比對規則以後端 `src/utils/soul_tool_selection.py` 為準（SSOT）；這裡只決定畫面存的格式：
 // 內建與記憶工具存名稱，MCP 存 `伺服器/工具`；舊的長名 `伺服器__工具` 照舊算勾了。
-// 外掛不列：外掛從不列給模型（決定 2 甲），勾了也叫不到。
 
 /** 勾選清單裡的一個工具。 */
 export interface SoulToolEntry {
@@ -23,7 +22,6 @@ interface ToolSchema {
 export interface ToolsStats {
     builtin_schemas?: ToolSchema[];
     memory_schemas?: ToolSchema[];
-    plugin_schemas?: ToolSchema[];
     mcp_schemas?: ToolSchema[];
     /** 勾了左邊就一起開的工具（後端 `TOOL_COMPANIONS`） */
     tool_companions?: Record<string, unknown>;

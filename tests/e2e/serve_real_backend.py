@@ -16,6 +16,7 @@ import os
 import sys
 import threading
 from pathlib import Path
+from urllib.parse import urlsplit
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "tests" / "smoke"))
@@ -33,18 +34,25 @@ parser.add_argument("--fake-model-api-key", required=True)
 parser.add_argument("--web-origin", required=True)
 parser.add_argument("--fake-mcp-port", type=int, required=True)
 parser.add_argument("--heartbeat-token", required=True)
+parser.add_argument("--reviewer-model", required=True)
 args = parser.parse_args()
 
 sandbox_root = Path(enable_smoke_sandbox("e2e_real"))
+# 專用空間（ADR-0332）：放在這裡的專案才走得到審查員的新標準；沒有執行器，指令照樣跑不了
+projects_dir = sandbox_root.resolve() / "workspace" / "touka-projects"
+projects_dir.mkdir()
 os.environ.update(  # noqa: ENV_SSOT_VIOLATION - 沙盒建好之後、載入產品之前
     {
         # 沙盒預設關掉模型探索；假模型要靠它進選單，連線又只有本機假模型（ADR-0295）
         "ENABLE_DYNAMIC_MODELS": "true",
         "SECURE_COOKIES": "false",
         "UI_DEFAULT_URL": args.web_origin,
+        # 後端只信任開在網頁埠的本機網頁（ADR-0337）；localhost 與 127.0.0.1 兩種名字都要能用
+        "CHAT_PORT": str(urlsplit(args.web_origin).port),
         "AUTH_RATE_LIMIT_MAX": AUTH_RATE_LIMIT_MAX_FOR_E2E,
         # 排程服務沒有跑，測試自己帶這個權杖打喚醒端點
         "HEARTBEAT_TOKEN": args.heartbeat_token,
+        "TOUKA_PROJECTS_DIR": str(projects_dir),
     }
 )
 (sandbox_root / "config" / "connections.json").write_text(
@@ -71,6 +79,12 @@ os.environ.update(  # noqa: ENV_SSOT_VIOLATION - 沙盒建好之後、載入產�
     json.dumps({"mcpServers": {"e2e": {"url": f"http://{HOST}:{args.fake_mcp_port}/mcp"}}}),
     encoding="utf-8",
 )
+# Auto 的審查員也用假模型（一律放行，ADR-0295 決定 13）：設定頁的審查員選單只收原生供應商的模型，
+# 只能在載入產品之前改沙盒裡的設定。只有切到 Auto 的對話會送審。
+autonomy_file = sandbox_root / "config" / "autonomy.json"
+autonomy = json.loads(autonomy_file.read_text(encoding="utf-8"))
+autonomy["auto_review"]["model"] = args.reviewer_model
+autonomy_file.write_text(json.dumps(autonomy), encoding="utf-8")
 sys.stdout.write(f"SANDBOX_ROOT={sandbox_root}\n")
 sys.stdout.flush()
 
@@ -87,6 +101,11 @@ for resolved in (Path(get_app_data_dir()), get_config_dir()):
         sys.exit(f"Refusing to serve: {resolved} is outside the sandbox {sandbox_root}")
 
 
+# uvicorn 預設閒置 5 秒就關連線；測試兩次請求剛好隔 5 秒時，會拿正在關的連線送出
+# （socket hang up）。Playwright 的連線整趟共用，所以要比整趟執行長（ADR-0295 決定 15）。
+KEEP_ALIVE_S = 3600
+
+
 def _stop_when_stdin_closes(server: uvicorn.Server) -> None:
     sys.stdin.buffer.read()
     server.should_exit = True
@@ -101,7 +120,13 @@ log_to_stderr.setFormatter(logging.Formatter("%(levelname)s %(name)s: %(message)
 logging.getLogger().addHandler(log_to_stderr)
 
 uvicorn_server = uvicorn.Server(
-    uvicorn.Config(app, host=HOST, port=args.api_port, access_log=False)
+    uvicorn.Config(
+        app,
+        host=HOST,
+        port=args.api_port,
+        access_log=False,
+        timeout_keep_alive=KEEP_ALIVE_S,
+    )
 )
 threading.Thread(target=_stop_when_stdin_closes, args=(uvicorn_server,), daemon=True).start()
 uvicorn_server.run()

@@ -133,10 +133,10 @@ describe('HAX 基線守衛（H3 — G7/G14/G11/G12）', () => {
     expect(tab).toMatch(/即時生效/);
   });
 
-  it('G11：ToolStepTracker 對記憶工具揭露使用了哪些記憶', () => {
-    const tracker = read('components/chat/ToolStepTracker.tsx');
-    expect(tracker).toMatch(/describeMemoryAccess/);
-    expect(tracker).toMatch(/記憶/);
+  it('G11：ToolStepRow 對記憶工具揭露使用了哪些記憶', () => {
+    const row = read('components/chat/ToolStepRow.tsx');
+    expect(row).toMatch(/describeMemoryAccess/);
+    expect(row).toMatch(/記憶/);
   });
 
   it('G12：ContextMeter 提供上下文載入說明面板', () => {

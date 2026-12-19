@@ -86,7 +86,27 @@ def test_builder_delegation_claims_match_recursion_gate():
         model="m", role="Owner", advertised=frozenset({"dispatch_subagent"})
     )
     assert "cannot dispatch further sub-agents" in block
+    # 沒有任務看板工具時派子代理是等做完才回、沒有憑證可等（ADR-0316 PR 2 補記）
+    assert "restart" not in block
+    assert "returns its result directly" in block
+
+
+def test_builder_durable_await_claim_needs_the_mission_board():
+    """耐久交付的承諾（Guard #40）：同時列出 mission_tools 才拿得到憑證、才寫這句。"""
+    block = build_harness_context(
+        model="m", role="Owner", advertised=frozenset({"dispatch_subagent", "mission_tools"})
+    )
+    assert "cannot dispatch further sub-agents" in block
     assert "restart" in block  # 耐久交付：跨重啟可續 await
+
+
+def test_send_message_is_described_as_a_channel_notification():
+    """提示-1（ADR-0316）：send_message 是發 Discord／Telegram 通知，聯絡不到其他靈魂。"""
+    block = build_harness_context(
+        model="m", role="Owner", advertised=frozenset({"send_message"})
+    )
+    assert "Discord or Telegram" in block
+    assert "reach other agents" not in block
 
 
 def test_builder_english_only():
@@ -153,6 +173,20 @@ async def test_injected_for_toukasoul_with_resolved_model():
     assert isinstance(request.system, str)
     assert f"<{HARNESS_CONTEXT}>" in request.system
     assert "claude-resolved-brain" in request.system
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("model", ["ToukaGroup", "toukagroup"])
+async def test_not_injected_for_a_group_round_even_when_the_caller_is_a_soul(model):
+    """SNS 群聊的外層 ctx 帶著 bot 的靈魂：外層組的說明會被複製給每位成員，寫的模型還是
+    ToukaGroup。群聊成員和網頁群聊一樣不帶這個區塊（ADR-0322）；名稱比對和分發器一樣不分大小寫。"""
+    request = _AnthropicStubRequest(
+        tools=None, project_id=None, ide_context=None, system=None,
+        messages=[], model=model,
+    )
+    with patch("src.middleware.layers.tool.permission_service", _perm_mock()):
+        await ToolLayer().process(request, _make_ctx(is_toukasoul=True))
+    assert f"<{HARNESS_CONTEXT}>" not in str(request.system or "")
 
 
 @pytest.mark.asyncio

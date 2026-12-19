@@ -26,7 +26,12 @@ ALLOWLIST: list[dict[str, str]] = [
     # P3（認證縫）：logout 改憑 refresh cookie 撤銷（不再需有效 Bearer）——過期 access
     # 卡也能真正登出（舊制依賴 get_current_user＝過期即 401、後端撤銷從未執行、session
     # 復活）。cookie 為 HttpOnly＋credentials，只能撤銷自己的 token；非破壞性。
+    # 這個前綴也涵蓋「登出所有地方」`/auth/logout/all`（ADR-0336，同樣憑 refresh cookie）。
     {"method": "post", "path_prefix": "/auth/logout"},
+    # 本機小幫手送權杖之前先確認對方是 Touka（協議第 5 版，local_bridge.py）。
+    # 不帶權杖是重點：佔住埠的冒充者拿不到權杖。只回章與版號、不改任何狀態；Host 只收本機
+    # （擋網頁的 DNS 重新綁定）。章用配對鑰匙推導的鑰匙蓋，不能當決定、開放、拿掉或 poll 的章。
+    {"method": "post", "path_prefix": "/local-bridge/hello"},
 
     # ── 觀察性端點（Observability — 健康檢查無需驗證）──────────────────────
     # P22 fix: /logs, /memory, /tools, /tools_stats moved to protected (require auth)

@@ -13,8 +13,9 @@ from src.core.exceptions import ErrorCode, ToukaException
 from src.models.identity import AgentIdentity  # noqa: TC001
 from src.models.user import User  # noqa: TC001
 from src.services import avatar_service
-from src.services.auth_service import AuthService, validate_new_password
+from src.services.auth_service import AuthService, revoke_all_sessions, validate_new_password
 from src.services.resource_manager import resource_manager
+from src.services.step_up_service import check_global_change
 from src.utils.time_utils import get_current_epoch
 
 logger = logging.getLogger(__name__)
@@ -41,8 +42,13 @@ class UserService:
             )
         return user
 
-    def create_user(self, email: str, password: str, **kwargs: Any) -> User:
+    def create_user(
+        self, email: str, password: str, *, actor_id: str | None = None, **kwargs: Any
+    ) -> User:
         """Create a new user with extended profile data.
+
+        ADR-0352：有人打開了本人驗證，執行者自己也要打開（同一次原子寫入裡判斷；找不到執行者一律
+        拒絕）。否則沒打開的管理員能建一個新管理員、替它打開，等於繞過帳號之間的規則。
 
         P3（認證縫）：全欄位一次原子落盤——舊制走 auth_service.create_user 落檔後，再於
         鎖外掛擴充欄位、以整物件覆蓋回寫（兩段非原子）；兩寫之間帳號已存在且可被並發
@@ -58,6 +64,7 @@ class UserService:
         result: list[User] = []
 
         def _mutate(users: list[User]) -> None:
+            check_global_change(users, actor_id)
             if any(u.email == email for u in users):
                 raise ToukaException(
                     ErrorCode.VALIDATION_ERROR, message="Email already registered"
@@ -132,7 +139,9 @@ class UserService:
             if target is not None:
                 target.hashed_password = new_hashed_password
                 target.is_temp_password = False
+                target.step_up.temp_password_set_at = None  # ADR-0352 PR 2a D13
                 target.refresh_token_exp = None  # revoke existing refresh tokens
+                target.refresh_sessions = []  # 每個裝置的續期卡也一起作廢
                 # 修復 1：連既有 access token 一併撤銷（iat < 此戳記＝拒絕）。時間戳
                 # 在鎖內取（而非 bcrypt 前），把「舊密碼並發登入搶到不死 token」的
                 # 競態窗從數百 ms 縮到鎖粒度。
@@ -144,8 +153,13 @@ class UserService:
             with contextlib.suppress(OSError):
                 resource_manager.remove_file(get_initial_admin_password_file())
 
-    def admin_update_user(self, user_id: str, data: dict[str, Any]) -> User:
+    def admin_update_user(
+        self, user_id: str, data: dict[str, Any], *, actor_id: str | None = None
+    ) -> User:
         """Update any user field (Admin only).
+
+        ADR-0352：有人打開了本人驗證，``actor_id``（執行的人類）自己也要打開（同 ``create_user``）。
+        不只登記了的目標：替沒登記的人升權或改密碼，同樣能做出一個自己登記的管理員。
 
         SSOT fix: read, mutate, and write happen inside one _atomic_users_write
         closure — prevents concurrent token rotation from being silently rolled back.
@@ -183,6 +197,7 @@ class UserService:
                     ErrorCode.RESOURCE_NOT_FOUND,
                     detail_override=f"User with ID {user_id} not found",
                 )
+            check_global_change(users, actor_id)
             # P3（認證縫）：改 email 須查唯一性（鎖內）——create_user 有查重、admin 改
             # email 卻無，撞號後 get_user_by_email 恆命中排序在前者 → 另一帳號密碼正確也
             # 登不進（永久遮蔽）＋token 操作可能寫錯帳號。改成自己現有 email＝no-op 放行。
@@ -212,13 +227,20 @@ class UserService:
                         ErrorCode.VALIDATION_ERROR,
                         detail_override="Cannot demote or suspend the last administrator",
                     )
+            was_active = user.is_active
             for field in admin_fields:
                 if field in data:
                     setattr(user, field, data[field])
+            if user.is_active != was_active:
+                # 停權或解除停權都撤銷全部並設水位：解除後，之前被偷的卡與登入卡不會復活
+                #（升級前就停權、session 還留著的帳號也一樣；ADR-0334 修訂）
+                revoke_all_sessions(user, int(get_current_epoch()))
             if new_hashed_password is not None:
                 user.hashed_password = new_hashed_password
                 user.is_temp_password = False
+                user.step_up.temp_password_set_at = None  # ADR-0352 PR 2a D13
                 user.refresh_token_exp = None  # Force logout on password change
+                user.refresh_sessions = []
                 # 修復 1：同步撤銷既有 access token（見 change_own_password 說明）。
                 user.password_changed_at = int(get_current_epoch())
             result.append(user)
@@ -231,8 +253,10 @@ class UserService:
                 resource_manager.remove_file(get_initial_admin_password_file())
         return result[0]
 
-    def delete_user(self, user_id: str) -> None:
+    def delete_user(self, user_id: str, *, actor_id: str | None = None) -> None:
         """Delete a user from the system.
+
+        ADR-0352：有人打開了本人驗證，執行者自己也要打開（同 ``create_user``）。
 
         N11 fix: uses _atomic_users_write to prevent TOCTOU race between the
         last-admin check and the subsequent write.
@@ -244,6 +268,7 @@ class UserService:
                 # raised AttributeError → 500); use the existing 404 resource code.
                 msg = "User not found"
                 raise ToukaException(ErrorCode.RESOURCE_NOT_FOUND, detail_override=msg)
+            check_global_change(users, actor_id)
 
             if user_to_delete.role == "admin":
                 admins = [u for u in users if u.role == "admin"]
@@ -258,6 +283,7 @@ class UserService:
                 if u.id == user_id:
                     users[i].refresh_token_exp = 0
                     users[i].refresh_token_jti = None
+                    users[i].refresh_sessions = []
                     break
 
             users[:] = [u for u in users if u.id != user_id]

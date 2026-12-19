@@ -2,13 +2,24 @@
 
 > **TL;DR** — 整合模式單一部署（Proxy 同行程掛載，ADR-0116 退役獨立 MCP 模式）；工廠函數 `get_resource_proxy()` 是 I/O 唯一入口，回傳 ToukaProxy 真實 `ResourceManager`（取不到即 fail-loud，不再降級）；`sanitize_memory_content()` 防 Prompt Injection；來回計算 SSOT：`count_rounds_from_linear()`。
 
+## 封存與整理重複在 Auto 下直接執行（2026-12-08，ADR-0350）
+
+- `memory_tools` 的 `forget`、`manage_dups`（scan／resolve／supersede）是 safe：Auto、YOLO 直接執行（含沒人在場的心跳），Manual 仍每次要人按；看不懂的動作照舊 dangerous。
+- 封存不刪資料（`memory_archived` 事件、匯出看得到；supersede 的舊版本保留並連到新的），但沒有解除封存的畫面；救回靠自動備份整個還原。
+- Guard #32 只擋這兩個動作被設成 read_only。
+
+## 封存在建立同名靈魂時搬走（2026-11-21，ADR-0328）
+
+- 建立靈魂時名字不屬於任何代理人，殘留的封存 `legacy/<名字>`（刪除靈魂時沒刪成的，或刪掉的自訂模型用「切分存入舊對話」存的）搬到 `data/retired/legacy/<毫秒時間>-<名字>`，新靈魂的封存從空的開始。`data/retired` 是受保護路徑，代理人碰不到，沒有介面。
+- 舊對話庫的讀寫、封存格式不變。
+
 ## 記憶讀寫在哪條執行緒上跑（舊審查報告乙-3，ADR-0288）
 
 - 記憶的讀寫（事實庫、向量庫、嵌入模型、舊對話庫）排在整個行程一條單執行緒的工作者上（`memory_server/utils/memory_worker.py`，執行緒名稱 `touka-memory`），一次只跑一個；不在 Proxy 的事件迴圈上跑。例外：舊對話歸檔 `archive_payload`（滑動視窗與 UI 對話）仍用預設執行緒池；只讀事實庫、本來就用 `asyncio.to_thread` 的（`_scrub_dependencies`、`assert_id_free`）沒改。
 - 主迴圈用 `await run_memory_job(fn, ...)`；不在事件迴圈上的執行緒（記憶清除的工作執行緒）用 `run_memory_job_blocking(fn, ...)` 同步等；在工作者裡呼叫都直接執行。每個工作在呼叫端 contextvars 的複本裡跑（無痕不記事件照樣有效）。
 - 規矩：工作者裡的工作不得同步等主迴圈；主迴圈不得同步等工作者（`run_memory_job_blocking` 在事件迴圈上丟 `MemoryWorkerMisuseError`）；持有工作者裡的工作可能要的鎖（例如 `_UPGRADE_BACKUP_LOCK`）時不得同步等工作者。
-- 包進工作者的：存（查重到寫入一個工作）、查（來源行要 await，留在主迴圈）、forget、`manage_dups`、reindex、診斷、隨機回想、對話搜尋的舊對話庫、匯出；Proxy 的 `GET /v1/memory/list`、切換嵌入模型（偵測與套用是同一個工作 `embedding_service.switch_model`，中間不插進別的記憶操作；寫 `.env` 持 `config.ENV_FILE_LOCK`）、刪除靈魂前記憶檢查（`assert_memory_cleared` 是 async）、重置的清記憶與重算、舊對話統計與同步端點。診斷的資料夾大小、舊版 `facts.jsonl` 與搜尋紀錄用 `asyncio.to_thread`（不碰記憶庫，不佔工作者）。
-- `MemoryManager` 碰儲存的方法（`save_memory`、`query_memory` 以外）仍是同步的；在主迴圈上要經 `run_memory_job` 呼叫，不能直接呼叫或 await。只建物件或正規化 ID 的（`get_legacy_sync_service`、`normalize_agent_id`）照舊直接呼叫。
+- 包進工作者的：存（查重到寫入一個工作）、查（來源行要 await，留在主迴圈）、forget、`manage_dups`、reindex、診斷、隨機回想、對話搜尋的舊對話庫、匯出；Proxy 的 `GET /v1/memory/list`、切換嵌入模型（偵測與套用是同一個工作 `embedding_service.switch_model`，中間不插進別的記憶操作；寫 `.env` 持 `config.ENV_FILE_LOCK`）、設定頁與首裝精靈寫設定時的換模型評估（`embedding_service.model_change_requires_confirmation`，在拿設定檔鎖之前）、`GET /v1/memory` 的語意索引重算（`embedding_index.refresh_index_status`，最多等 `INDEX_CHECK_WAIT_S` 約 2 秒，逾時用上一次的結果；ADR-0315）、刪除靈魂前記憶檢查（`assert_memory_cleared` 是 async）、重置的清記憶與重算、舊對話統計與同步端點。診斷的資料夾大小、舊版 `facts.jsonl` 與搜尋紀錄用 `asyncio.to_thread`（不碰記憶庫，不佔工作者）。
+- `MemoryManager` 碰儲存的方法（`save_memory`、`query_memory` 以外）仍是同步的；在主迴圈上要經 `run_memory_job` 呼叫，不能直接呼叫或 await。只建物件的（`get_legacy_sync_service`）照舊直接呼叫。記憶診斷只用呼叫者自己的 ID，不找相近的名字（ADR-0361）。
 - 等待被取消時，還在排隊的工作不跑，已經開始的會跑完，之後才失敗的記到 log。持鎖做破壞性操作的（重置的清記憶）用 `run_memory_job_to_end`：已經開始的做完才把取消往外丟，鎖不會在做到一半時就放掉。
 
 ## 任務持久化失敗（可靠性 R2 B1，來源階段）
@@ -29,7 +40,7 @@ Memory bootstrap 與 Proxy 既有優先序一致：非空 `TOUKA_ENV_FILE` 只�
 模型端 `memory_tools` schema 與驗證 SSOT 是 `ToukaMemory/src/memory_server/tools/contracts.py`；原 `**kwargs` integration/context橋接維持。
 save 必填 content，save/query 的 emotions 是自由 `list[str]`。query 的 date_start/date_end 僅 YYYY-MM-DD，當成台北的一整天（start＝當天00:00，end含當日末，ADR-0258）；is_recent最近7天，與start同給取較晚起點。query文字「最近」只切策略，不等於七天。
 query 同時顯示 exact id／semantic fact_id 的 factual canonical ID；forget 必填 fact_id_to_archive，不能以列號或vector point ID代替，沿同identity predicate封存。
-manage_dups 使用 operation=scan|resolve|supersede（預設scan）：resolve必填target_id；supersede必填target_id與content，可帶tags/importance/emotions（沒給沿用舊的那筆，tags=[]才清空），其他operation帶這些欄位一律validation_error；外層action統一dangerous，Auto下送審次數和「forget＋save」相同，沒有擴大寫權（ADR-0263）。query 多 include_history（見「記憶會演變與安全標記」）。
+manage_dups 使用 operation=scan|resolve|supersede（預設scan）：resolve必填target_id；supersede必填target_id與content，可帶tags/importance/emotions（沒給沿用舊的那筆，tags=[]才清空），其他operation帶這些欄位一律validation_error；外層action統一一個風險類（2026-12-08 起和 forget 一樣是 safe，Auto 直接執行、Manual 仍要人按，ADR-0350；原本是 dangerous，ADR-0263）。query 多 include_history（見「記憶會演變與安全標記」）。
 Memory只廣告memory_tools；退役vault/mission重複schema不回流，既有internal registry仍供整合。
 Mission初始化tasks[].review_required/review_risk/test_log/artifact_refs沿Task/FSM保存；legacy artifact_ref與plural獨立保真且都驗路徑，不互合。
 公開錯型別、未知欄、非法日期與不安全artifact路徑回安全validation_error；內部export_facts/legacy橋接不套此驗證器。
@@ -57,7 +68,7 @@ Mission初始化tasks[].review_required/review_risk/test_log/artifact_refs沿Tas
 - **Guard #45 的內部 action**：守衛從 `memory_server/tools/contracts.py` 的 AST 讀 `MEMORY_INTERNAL_ACTIONS`，只接受唯一一次、`frozenset({…字串常數…})` 的宣告。確切清單由 `tests/unit/test_native_contract_invariants.py::test_memory_internal_actions_exact` 釘住：新增模型看不到的 action 一定要改這個測試。
 - **直接名收掉**：`random_recall`、`memory_diagnostics` 不再在 `memory_tool_registry` 裡；入口是 `memory_tools(action="random"|"diagnostics")`。
 - **時間一律台北並標時區（ADR-0258）**：給模型看的歷史時間（查舊對話 `memory_tools(action="conversations")`、`memory_tools(action="random")` 的舊對話與事實、`action="query"` 的記憶）都經 `memory_server/utils/legacy_time.py` 的 `format_taipei`，格式 `2026-05-13 18:00 Asia/Taipei`（隨機回想與查記憶只到日期），與 `<continuity>` 同一時區，不看主機時區；讀不出時間的列顯示「未知時間」（查舊對話顯示「未知時間」），不再出現 1970 年。舊對話庫的訊息時間一律毫秒：同步與寫入時換算（小於 1e11 視為秒；數字字串、帶時區 ISO 也收；沒有時區的 ISO 視為讀不出），修正前寫入的秒列在日期篩選與排序時才換算。
-- **模型能走到的對話入口（ADR-0274／0277）**：`memory_tools(action="conversations")` 查聊天與舊對話庫，契約見下節；`memory_tools(action="random")` 隨機抽 3 則。檔案動詞 `read／list／find／grep(scope="legacy")`（舊 `vault_tools(vault="legacy")` shim 同路）只讀 `legacy/<agent>/` 下的原始 JSON（含 `backup/`），`grep` 略過 `.db`，沒有日期篩選；**無痕對話不列 `scope=legacy`、硬叫也擋（讀寫都擋）**。滑動視窗剪下與「切分存入」的內容只在資料庫，檔案動詞看不到（ADR-0264）。
+- **模型能走到的對話入口（ADR-0274／0277）**：`memory_tools(action="conversations")` 查聊天與舊對話庫，契約見下節；`memory_tools(action="random")` 隨機抽 3 則。檔案動詞 `read／list／find／grep(scope="legacy")`（舊 `vault_tools(vault="legacy")` shim 同路）只讀 `legacy/<agent>/` 下的原始 JSON（含 `backup/`），`grep` 略過 `.db`，沒有日期篩選；**無痕對話不列 `scope=legacy`、硬叫也擋（讀寫都擋）**；子代理寫入動詞只列 `scope=project`，寫 `personal`／`legacy` 硬叫也擋（讀照舊；ADR-0309 再修訂）。滑動視窗剪下與「切分存入」的內容只在資料庫，檔案動詞看不到（ADR-0264）。
 - **前情摘要的時間（ADR-0264）**：剪裁摘要第一行是系統寫的時間範圍（最早～最晚、幾則沒有時間、何時摘要，台北時間並註明來自對話紀錄）；送摘要員的每行前面帶台北時間，沒有就 `unknown time`；提示要求有可靠時間戳時把相對時間換成絕對日期。家對話的剪裁摘要寫成靈魂前情的一段，不再替換 `context_summary`（ADR-0305）。
 
 ## 對話搜尋 conversations（ADR-0277）
@@ -90,7 +101,7 @@ Mission初始化tasks[].review_required/review_risk/test_log/artifact_refs沿Tas
 - **語意結果一律回查事實庫**：`query` 與存記憶的語意查重經 `services/index_state.live_semantic_hits` 回查，`manage_dups` 的 scan 用掃描開頭那次 `query_facts` 拿到的未封存事實當回查集合；都只留這個身分、未封存、事實庫裡還在的事實，內容以事實庫為準。`forget` 與 `manage_dups` 的 resolve（同一條 `resolve_duplicate`）時向量庫失敗以事實庫的封存為準；向量沒封存到（取不到、丟錯或回 False）就把那筆標 `failed`，下一次 `reindex` 補上（ADR-0263）。
 - **手動補索引 `memory_tools(action="reindex")`**：沒有參數，只補呼叫者自己、未封存、`unverified` 或 `failed` 的事實，舊的先，一次最多 `MAX_REINDEX_FACTS` 筆。先問向量庫 point 在不在（`VectorStore.indexed_fact_ids`，不算向量），有的直接標 `ready`；沒有的才重算，沿用原本的 `created_at`；逐筆隔離錯誤，寫不進去的標 `failed`。回報各項筆數與剩下待補的筆數。另外處理呼叫者自己、已封存、狀態是 NULL／`unverified`／`failed` 的事實：向量庫沒有那筆就直接標 `ready`，有就把 payload 設成已封存，成功標 `ready`、失敗留 `failed`，回報多一句（ADR-0263）。要過寫入閘；不自動觸發。風險在 `auth_policies.json.example` 與被追蹤的 `ToukaProxy/config/auth_policies.json` 都是 `safe`；設定檔沒列時依「動詞未知一律 dangerous」（Manual 要人核准、Auto 交審查員），有測試釘住。
 - **診斷**：`diagnostics` 只列事實庫記的未封存事實各狀態筆數，不抽查向量庫；還停在 v0（升級失敗）時全部算 `unverified`。有待補時提示用 `reindex`。
-- **不做**：不加欄位或索引、不用 `embedding_model` 判斷待補、不標「換模型過期」。離線 `reembed_memory.py` 重建後不寫回 `embedding_state`，下一次 `reindex` 先問向量庫就會標回 `ready`。
+- **不做**：不加欄位或索引、不用 `embedding_model` 判斷待補、不標「換模型過期」。`embedding_model` 也不拿來判斷記憶用哪個模型（`reindex` 對向量已在的事實會記目前設定的模型）；那個判斷看語意索引的記號與向量長度（ADR-0315）。離線 `reembed_memory.py` 重建後不寫回 `embedding_state`，下一次 `reindex` 先問向量庫就會標回 `ready`。
 
 ## 記憶來源（記憶系統第一批段 4，ADR-0256）
 
@@ -237,12 +248,12 @@ proxy.write_file_text(path, content)
     - **只當快取、讀時以實際檔案為準**：只信任本行程最後一次自己寫出的內容；被終端機等其他方式改過、壞掉、不存在或行程剛啟動時整份重算。實際不存在的項目丟掉、大小或 `mtime_ns` 對不上的重算、不認得的欄位忽略。
     - **更新時機**：personal 的 write／append／str_replace／delete 成功後；根目錄 `list` 時（並附一行「目錄可用：N 個檔，read .touka/catalog.json」）；`read .touka/catalog.json` 時先重建再讀。每個個人空間一把鎖、原子寫入。重置（`agent_reset`）時整個刪掉，下次讀時重建。
     - **範圍**：不列任何深度的 `.touka`／`.git`／`node_modules`／`__pycache__`，根目錄的 `missions`／`dispatch_results`，以及 `.*.tmp`、`*.lock`；不跟隨 symlink／junction（走訪中途才換成連結時的界線見 ADR-0292「已知的界線」）；上限 2000 筆（超過標 `truncated`）。上傳檔（`outputs/uploads/`）照列並標類型。
-    - **權限**：personal 的寫入類動作只要解析後路徑有一段是 `.touka`（不分大小寫）就拋 `CatalogPathDeniedError`，不寫入；Proxy vault 橋接層把它對應成 `build_tool_error(permission_denied)`（只記一行 warning）；`list`／`find`／`grep` 由系統強制隱藏 `.touka`（呼叫端帶的 `exclude` 一律丟棄）。終端機仍寫得進去，所以只靠「讀時以實際檔案為準」防假目錄。
+    - **權限**：personal 的寫入類動作只要解析後路徑有一段是 `.touka`（不分大小寫）就拋 `CatalogPathDeniedError`，不寫入；Proxy vault 橋接層把它對應成 `build_tool_error(permission_denied)`（只記一行 warning）；`list`／`find`／`grep` 由系統強制隱藏 `.touka`（呼叫端帶的 `exclude` 一律丟棄）。終端機仍寫得進去，所以只靠「讀時以實際檔案為準」防假目錄。根目錄的 `missions/`（`SYSTEM_ROOT_DIRS`，名稱共用 `mission_manager.MISSIONS_DIR_NAME`）也一樣拒寫，拋 `SystemFolderDeniedError`，橋接層回 `permission_denied` 並建議改用 mission_tools（ADR-0324）。
     - **I/O**：全部經 `IResourceProxy` 的區內方法（`zone_stat_files`、`zone_read_binary`、`zone_read_text`、`zone_write_text`、`zone_kind`；ADR-0293）；個人空間用 `agent_drive(identity)` 交出的 `ZonePath`。`list_directory`／`glob_search` 的 `exclude` 為選填，預設行為不變。
 - **不跟隨連結（ADR-0292 決定 12；ADR-0293）**：core ops（`tools/core_file_ops.py`）先解析路徑、確認在根底下，開檔與走訪都不跟隨連結。根是代理人資料夾時改用區內方法（下一節）；其他根（專案）用 `utils/no_follow.py`，經 proxy 時用 `IResourceProxy` 的 `ensure_no_links`、`read_file_text_no_follow`、`read_file_binary_no_follow`、`write_file_text_no_follow`、`append_file_text_no_follow`、`remove_file_no_follow` 與 `stat_files`。路上任何一段是 symlink 或 junction 時丟 `LinkRefusedError`（`OSError`；區內是子類別 `ZoneLinkRefusedError`），工具回「the path goes through a symbolic link or junction; links are not followed.」；`list_directory` 把連結列成「名稱 (link, not followed)」、不進入；find、grep 只看一般檔案、不進入讀不到狀態的資料夾。專案根底下走訪中途才換成連結時的界線見 ADR-0292「已知的界線」，代理人資料夾的界線見 ADR-0293。Linux 用 `dir_fd` 加 `O_NOFOLLOW`，失敗時例外帶絕對路徑（權限自癒要用）；Windows 開檔後查連結並比對檔案識別碼（開檔那一刻是連結也擋下），建立或寫入時開檔前也先查。讀不到狀態（EACCES）時不先回「找不到」，交給 proxy 開檔。
 - **代理人資料夾（區）與 `ZonePath`（ADR-0293）**：區是 `personal_drive/<id>`、`custom/<id>/drive`、`mcp_servers/managed/<skill>`、`temp/docgen_output` 與 sandbox state 底下（PR 2 起五個錨點都執法；錨點與判斷在 `memory_server/utils/zone_paths.py`：`Anchor`、`zone_of`、`contains_zone`、`anchor_at`，呼叫端明確傳錨點集合）。
     - **取得**：只由 ResourceManager 交出——`agent_drive(identity)`、`agent_drive_for(agent_id)`、`soul_drive(identity)`、`custom_drive(identity)`、`outputs_dir(identity)`、`uploads_dir(identity)`（`IResourceProxy` 有 `agent_drive`、`agent_drive_for`、`outputs_dir`）；建立、刪除、改名用 `soul_drive`／`custom_drive`，不用依執行期角色判斷的 `agent_drive`；`zone_rel_from_abs(base, text)` 把字面在區底下的絕對路徑換成 `ZonePath`。PR 2 另有 `tool_root(skill_id)`（名稱不合 `is_skill_segment` 回 None）、`sandbox_state_proxy()`／`sandbox_state_dir(kind, owner)`（只在 `isolation/profiles.proxy_state_zone`／`proxy_state_owner` 裡呼叫，ST 沒設回 None）與 `anchor_root(anchor)`（只給 `PERSONAL_DRIVE`、`DOCGEN_OUTPUT`）。`ZonePath` 不能轉成字串或 `Path`（`str()`／`os.fspath()` 丟 `ZonePathRequiredError`），只有 `display()` 給人看的區內形式。
-    - **I/O**：`zone_kind`、`zone_read_text`／`zone_read_binary`／`zone_read_json`、`zone_write_text`／`zone_write_json`／`zone_write_binary`、`zone_append_text`、`zone_make_dir`、`zone_remove_file`／`zone_remove_dir`、`zone_list`、`zone_stat_files`、`zone_walk`／`zone_walk_open`。從錨點逐段不跟隨連結；路上或最後一段是連結丟 `ZoneLinkRefusedError`（訊息固定、`filename` 是區內顯示形式），刪除時最後一段是連結只刪連結本身；`zone_remove_file`／`zone_remove_dir` 拒絕短於代理人深度的路徑（`custom` 照舊）。PR 2 加 `zone_rename(zp, new_name)`（同資料夾改最後一段，必須嚴格深於代理人深度）與 `zone_access(zp, mode)`（最後一段不是連結、存在且 `os.access` 成立；只供狀態判斷）。
+    - **I/O**：`zone_kind`、`zone_read_text`／`zone_read_binary`、`zone_write_text`／`zone_write_binary`、`zone_append_text`、`zone_make_dir`、`zone_remove_file`／`zone_remove_dir`、`zone_list`、`zone_stat_files`、`zone_walk`／`zone_walk_open`。從錨點逐段不跟隨連結；路上或最後一段是連結丟 `ZoneLinkRefusedError`（訊息固定、`filename` 是區內顯示形式），刪除時最後一段是連結只刪連結本身；`zone_remove_file`／`zone_remove_dir` 拒絕短於代理人深度的路徑（`custom` 照舊）。PR 2 加 `zone_rename(zp, new_name)`（同資料夾改最後一段，必須嚴格深於代理人深度）與 `zone_access(zp, mode)`（最後一段不是連結、存在且 `os.access` 成立；只供狀態判斷）。
     - **字串路徑碰區**：RM 的字串方法（`read_file_text`、`list_directory`、`stat_files` 等）收到區裡的路徑丟 `ZonePathRequiredError`（`TypeError`，`except OSError` 接不到）；遞迴的列、找把區剪掉，刪、複製、打包整棵包含區的樹整個拒絕。名稱不能當一段時丟 `ZoneSegmentError`；data 根還沒登記時丟 `ZoneRootsUnavailableError`。
     - **交給子行程或回檔**：只能經 `zone_handoff(zp, kind)`（context manager，交出字串路徑並登記到結束）；檔案下載用 `ZoneFileResponse`；包住的 MCP 的 cwd 經 `handoff_cwd(text)`（不在區裡時交出判斷用的字串：`absolute_text`，絕對、以字面消掉 `..`；字面在區裡經 `zone_handoff`，其他拒絕）。
     - **區字串**：`zone_text(zp)` 回解析後的錨點加字面段落，不做 I/O，只用來組沙盒規則、子行程的 argv 與寫進設定的部署條目；Touka 不拿它做自己的 I/O（`tests/lint/test_zone_path_guard.py` 的 TF／G4 執法）。
@@ -257,20 +268,32 @@ proxy.write_file_text(path, content)
 - **實作**: 模型清單走 `model_manager`；切換走 active-brain SSOT；`get_status` 依 ADR-0146
   從 `rhythm_service.get_total_rounds()`／`get_used_rounds()` 計算剩餘工具輪。
 
-### C-B. 自主任務看板工具 (`mission_tools`)
-- **說明**: 提供任務看板生命週期管理，支援任務樹拆解、進度更新、產出物關聯與多輪 ReAct 進度感知。
+### C-B. 自主任務看板工具 (`mission_tools`)（畫面上叫「任務清單」）
+- **說明**: 提供任務看板生命週期管理，支援任務樹拆解、進度更新、產出物關聯與多輪 ReAct 進度感知。工具是 Proxy 的 `ToukaProxy/src/tools/mission_tools.py`：每個動作一個函式、都回 `ActionOutcome(text, board)`，`mission_tools` 只做字面比對分派（守衛 #45）、錯誤包裝與無條件的收尾 `_finish_action`。Memory 那份同名工具被它蓋掉、從來叫不到，ADR-0343 PR 2 已拆掉（連同沒人用的 Memory 版 `MISSION_TOOLS_SCHEMA`）。
+- **動作**（合約 `MISSION_ACTION_CONTRACTS`）：`initialize`（建一張新清單）、`update_status`、`get_board`、`add_tasks`（加步驟，可用 `after_task_id` 插在某一步後面）、`edit_task`（改寫沒開始過的步驟：`description`、`dependency_task_ids` 至少一個）、`remove_task`（拿掉沒開始過的步驟；開始過、後來不做的標 `FAILED`）。`Task.started_at` 由伺服器在步驟第一次離開 TODO（或 TODO 時帶了產出或紀錄）時記下，改回 TODO 也保留；舊資料沒有這個欄位時照當下狀態判斷、`finalize`（全部做完後記驗收結論）、`request_review`（互審）、`await_dispatch_result`（等子代理或外部派工的結果）。權限設定（`auth_policies.json` 與 `.example`）新三個動作都是 `safe`。規則擋下（`TaskListRuleError`）與新動作缺參數回結構化的 `validation_error`。
 - **輸入參數**:
-    - `action`: "init", "get", "update"。
-    - `goal`: (init) 總體宏觀目標描述。
-    - `tasks`: (init) 初始子任務清單，每個任務項為包含 `description` 與 `dependencies` 的 dict，亦可傳入 `verification_cmd`（選填，驗證命令，如 pytest/npm 測試指令）與 `boundary_rules`（選填，開發法律邊界規則，如 `NO_HARDCODED_PATHS`）。
-    - `task_id`: (update) 欲更新的任務 ID。
-    - `status`: (update) 新的任務狀態（`TODO`, `DOING`, `DONE`, `FAILED`, `BLOCKED`）。狀態流轉強制遵循 FSM 轉換矩陣（例如必須經過 `DOING` 才能到 `DONE`），且一旦進入 `FAILED` 狀態，唯有具特權能力（具有 `can_supervise_dispatch` 特權標籤，或角色為 `Owner`、`Debugger`、`admin` 的 Touka Agent）才能重新重設為 `TODO`，外部 AI coding agent 無法自行重置。
-    - `artifact_ref`: (update) 關聯的單一產出物相對路徑字串。與 `artifact_refs` 獨立，互不踩踏。
-    - `artifact_refs`: (update，實作層透傳) 多個產出物變更檔案相對路徑列表。與 `artifact_ref` 獨立，互不踩踏。
-    - `test_log`: (update，實作層透傳) 測試執行後的日誌 stdOut。
-    - `blocker_detail`: (update，實作層透傳) 任務更新為 `BLOCKED` 或 `FAILED` 時的阻礙細節異常。
+    - `goal`／`tasks`：(initialize) 目標與初始步驟；每步 `task_id`（1～64 字、可印字元、不含空白）、`description`、`dependency_task_ids`（最多 50 個、重複的只留一個），可帶 `verification_cmd`（帶了就上鎖）、`review_required`、`review_risk`、`boundary_rules`（最多 20 筆、每筆 500 字）。
+    - `task_id`／`status`：(update_status) 狀態流轉強制遵循 FSM 轉換矩陣（必須經過 `DOING` 才能到 `DONE`、`DONE` 之後不能改，禁令 30）；`FAILED` 只有 `can_supervise_dispatch` 或 Owner／Debugger／admin 能重設為 `TODO`（禁令 31）；轉 `BLOCKED` 必填 `blocker_detail`（禁令 35）。
+    - `artifact_ref`／`artifact_refs`：單一產出物與多產出物分開存、互不踩踏（禁令 32）。
+    - `test_log`、`blocker_detail`：測試輸出、卡住原因。（update_status 時，空字串、空清單當成沒帶；同一個狀態再標一次、沒帶內容是沒事，不寫）
+- **每段對話一張**（ADR-0343）⭐:
+    - 同一個代理人的清單都在 `<data>/missions/<sha256(逐字編號)>.json`，內容是第 2 版 `{"format": 2, "boards": {對話編號: MissionState}}`；`""` 是不屬於任何對話的那張（直接打 API、外部派工）。第 1 版（整份就是一張）讀成 `""`，下次寫入存成第 2 版。
+    - `MissionManager` 的公開方法都有關鍵字參數 `conversation`（不傳是 `""`）；用哪段對話由 Proxy 的 `services/mission_conversation.board_conversation` 一處決定：對話要存在、綁的是看板擁有者、呼叫者能驅動它，對不上落到 `""`；查詢出錯時工具拒絕、不寫，只讀路徑當成沒有清單。唯一的放寬是持久模式網頁回合的換靈魂第一輪（見 ADR-0343 §3）。
+    - 看板擁有者是 DispatchAgent 時一律用 `""`、照舊整張覆蓋。
+    - 檔案讀不懂、讀不到（連結以外），或正在讀寫的那一張驗不過：丟 `MissionBookUnreadableError`（固定訊息、不含路徑；不繼承 `MissionPersistenceError`），寫入一律不做；只讀路徑當成沒有清單。改名照舊原樣搬讀不懂的檔與那一張。
+    - 新方法：`delete_conversation_board`（刪到最後一張連檔刪）、`move_conversation_board`（來源沒做完、目的地沒有或已做完才搬）、`list_boards`（匯出用，原始內容）、`conversation_keys`（清孤兒用）。刪對話一起刪、換家搬過去、啟動時綁家與清孤兒都在 Proxy 的 `services/mission_boards.py`。
+    - 無痕對話不列 `mission_tools`（`tools/builtin/offered_schemas.py` 的過濾規則）。
+- **加、改、拿掉與換新**（ADR-0343 PR 2）⭐:
+    - 三個動作都要這段對話有清單、還沒做完（總體不是 `DONE`）、沒有驗收結論；改、拿掉只限 `TODO` 的步驟，帶 `verification_cmd` 或 `review_required` 的步驟不能改、不能拿掉（考卷不能自己改，ADR-0137）。
+    - 加步驟的規則和建立一樣（帶驗證指令就上鎖）；`task_id` 必填，不能和現有的、也不能和拿掉過的撞；改相依時重跑相依存在與找環（純函式 `check_dependency_graph`）。
+    - 拿掉：有別的步驟依賴它就拒絕（訊息列出是哪幾步）、只剩一步時不能拿掉；記在 `metadata["removed_tasks"]`（`{id, description, removed_at}`，留最新 50 筆）與 `metadata["removed_task_ids"]`（留最新 500 個，編號不能再用）；它的 `review_fixes:<id>` 一起刪。
+    - 換新（`initialize`，純函式 `can_replace`）：原本沒有、已驗收、全部還沒開始而且沒有考卷、或剩下的都做完或失敗，才能換；否則丟 `TaskListRuleError`，訊息叫靈魂改用加、改、拿掉。看板擁有者是 DispatchAgent 時照舊整張覆蓋。
+    - 總體狀態一處重算（`recompute_status`）：0 步是 `TODO`；全部做完而且審過是 `DONE`；有進行中是 `DOING`；有失敗是 `FAILED`；其他是 `TODO`。
+    - 已做完的步驟：再標一次 `DONE`、沒帶內容時當成沒事（不寫、工具不再發 TaskCompleted、不再記活動）；帶產出、測試紀錄或原因就拒絕；`record_review` 也拒絕；`request_review` 在蒐證與呼叫審查模型之前就擋。
+    - 規則擋下丟 `TaskListRuleError`（繼承 `ValueError`）；檔讀不懂時工具回結構化錯誤（`reason: task_list_unreadable`，建議不要重試）。
+- **存檔上限**（`mission_manager.py` 的命名常數，寫那一張時套用、讀不截）：目標 500 字、驗收結論 2,000 字（截斷）；測試紀錄留開頭 1,000 字與最後 3,000 字；產出檔案 50 個；卡住原因 500 字；每張 50 步、步驟描述 500 字、步驟編號 64 字、驗證指令 2,000 字、每個產出檔案路徑 512 字（超過就拒絕；描述與步數也寫進公開合約的 `max_length`）；每個代理人 200 張、整個檔 2 MiB：先清最舊的已做完清單，還不夠再清超過 30 天沒更新、沒做完的（最舊先；`""` 與這次寫的那張不清；只在放不下時清），還是放不下丟 `MissionBookFullError`（訊息請靈魂告訴使用者）。清掉沒做完的清單時記 WARNING、工具結果寫明張數並請靈魂告訴使用者（回不來，對話還在可以重建）。存檔是緊湊格式（不縮排），大小用每張加總、整個檔只序列化一次（ADR-0343 PR 2）。
 - **跨身分存取特權** ⭐:
-    - 預設下，任何 Agent 只能操作自身的任務看板（受 ResourceManager 物理監獄保護）。
+    - 預設下，任何 Agent 只能操作自身的任務看板。看板不在代理人資料夾裡（ADR-0325）：路徑只看編號，經 RM 不跟隨連結的檔案方法讀寫；個人空間根目錄的 `missions/` 只剩升級前的舊資料夾（檔案動詞照舊不能寫）。
     - 當目標 `target_agent_id="DispatchAgent"`，且呼叫方的 `AgentIdentity` 在 `capabilities` 中包含 `"can_supervise_dispatch"`（或者執行者身分本身即為 `DispatchAgent`）時，系統會放行並代理存取 `DispatchAgent` 的看板。
 - **外部 AI 存取路徑（ToukaDispatch）** ⭐:
     - 外部 AI coding 工具改用專用 ToukaDispatch MCP 伺服器（Port 8083）。原 standalone FastMCP 的自動自癒授權機制已於 ADR-0046 C1 修復中永久移除，`ToukaMemory/server.py` 不再提供任務派發工具。
@@ -331,10 +354,12 @@ index／cache／lock 都算**寫入**。
 ### E. Embedding 模型生命週期（Memory 端契約）⭐（2026-07-02，ADR-0118，延伸 ADR-0070）
 首次啟動精靈（SETUP WIZARD）新增 embedding 模型管理，Memory 端須嚴格區分**三種動作**，彼此互不觸發（實作於 `ToukaProxy/src/services/embedding_service.py`）：
 
-1.  **下載 (DOWNLOAD)** — 僅將模型檔案抓入 HF 快取（背景任務 + 輪詢狀態；逐檔 `hf_hub_download` byte 進度；已有快取則 `snapshot_download(local_files_only=...)` 跳過）。**加法式（additive）**：永不 `force_download`、永不刪除任何既有模型，**完全不動向量與事實**，是安全操作。
-2.  **切換 (SWITCH)** — 寫入 `EMBEDDING_MODEL` 並呼叫 **`MemoryManager.reset_singletons()`**，達成**免重啟**即時生效。`evaluate_switch` 以 `FactualStore.query_all_facts()` 偵測既有記憶；當**已有記憶且目標模型不同**時**要求使用者確認**（`force` 旗標）——避免新舊向量空間不一致而靜默降低檢索品質。
-3.  **重新嵌入 (RE-EMBED)** — 僅離線維運腳本 `reembed_memory.py`，**絕不自動觸發**。其只重建向量索引，**只讀事實、不升級記憶庫結構（版本落後就拒絕執行）**：事實（facts）是**無損 SSOT**，向量僅為**衍生索引（derived index）**，可隨時由事實重建。
+1.  **下載 (DOWNLOAD)** — 僅將模型檔案抓入 HF 快取（背景任務 + 輪詢狀態；逐檔 `hf_hub_download` byte 進度；已有快取則 `snapshot_download(local_files_only=...)` 跳過）。只抓 sentence-transformers 用得到的檔（`select_download_files`，ADR-0314）：排除 `onnx/`、`openvino/` 與 `.h5`、`.ot`、`.msgpack`，最上層有 safetensors 時不抓 `pytorch_model*.bin`；斷詞檔與模組資料夾（如 `2_Dense/`）裡的權重保留。進度按位元組回報（e5 幾乎只剩一個 1.1GB 的檔）；上次下載失敗的，重試時不看快取。精靈選的就是目前的模型時也會先呼叫下載（已下載的直接回完成），失敗可以先略過，第一次用記憶時再下載。**加法式（additive）**：永不 `force_download`、永不刪除任何既有模型，**完全不動向量與事實**，是安全操作。
+2.  **切換 (SWITCH)** — 寫入 `EMBEDDING_MODEL` 並呼叫 **`MemoryManager.reset_singletons()`**，達成**免重啟**即時生效。`evaluate_switch` **預設要使用者確認**（`force` 旗標）：只有目標就是目前生效的模型，或在記憶工作者上即時評估（`embedding_index.evaluate_target`）是「沒有記憶／有記憶但沒有語意索引／有記憶的索引全部相符」才不用；有不符、判斷不了、事實庫或 `meta.json` 讀不到（含不存在）都要確認（ADR-0315 判定表）。回傳多帶記憶實際用的模型 `index_model`、向量長度 `index_dim` 與判定 `index_outcome`，精靈警告用它們、不用目前設定。換成功後把側欄的比對結果標成過期。
+3.  **重新嵌入 (RE-EMBED)** — 僅離線維運腳本 `reembed_memory.py`，**絕不自動觸發**。沒給 `--model` 時用設定的模型（`config_utils.get_embedding_model_and_source`），開跑印出模型與來源，給了和設定不同的照跑並印警告（ADR-0315）。其只重建向量索引，**只讀事實、不升級記憶庫結構（版本落後就拒絕執行）**：事實（facts）是**無損 SSOT**，向量僅為**衍生索引（derived index）**，可隨時由事實重建。
 
+*   **新安裝的預設（ADR-0314）**：範例設定寫 `EMBEDDING_MODEL=intfloat/multilingual-e5-base`；程式內建預設仍是 `all-MiniLM-L6-v2`，設定檔還在的舊安裝不受影響。設定檔不見、照新範例重建時，原本用英文模型、已經有記憶的安裝要把這一行改回原本的模型。
+*   **記憶的語意索引用哪個模型（ADR-0315）**：新建（`VectorStore._ensure_collection`）與重建（`reembed_agent`）的 collection 在 Qdrant metadata 記 `touka_embedding_model`、`touka_embedding_dim`，既有的不補記。比對規則在 `memory_server/utils/embedding_index.py`：有記號比名稱；沒記號比長度（長度不同＝不符，相同且已知長度表只有一個模型是這個長度才算相符；這種只靠長度的相符不算換模型的證據）；模型第一次載入後（只經 `MemoryManager.get_vector_store` 掛上）對還判斷不了或只靠長度判相符的抽查最多 3 筆（`services/index_check.py`）。只看有記憶的靈魂，孤兒 collection 不算。`GET /v1/memory` 有不符時加警告級提示 `embedding_model_mismatch`（欄位 `count`、`basis`＝`name`／`length`／`sample`、`configured_model`、`index_model`、`index_dim`），啟動時也記一行 warning；兩者都不建構事實庫、讀不到保留上一次結果、失敗不擋啟動。`POST /v1/config/env` 與 `POST /v1/admin/setup/apply` 用和精靈同一條確認規則，只在這次寫入真的改了設定檔裡的模型時評估，要確認的整筆拒絕（`EMBEDDING_MODEL_SWITCH_NEEDS_CONFIRMATION`，409）、設定檔不變。
 *   **對應端點**（admin）：`POST /v1/admin/setup/embedding/download`、`GET /v1/admin/setup/embedding/download-status`、`POST /v1/admin/setup/embedding/switch {model, force}`。
 *   **HF 快取持久化**：`docker-compose.yml` 以具名 volume `hf-cache` 掛載於 touka-proxy 的 `/app/hf_cache`，並設 `HF_HOME=/app/hf_cache`（同一變數同時涵蓋**精靈下載**與 `vector.py` 執行期 `SentenceTransformer` 載入，兩者共用 HF hub 快取）。`touka-init` 掛載同 volume 並將 `/app/hf_cache` chown 至 `1001:1001`（新 volume 預設 root 擁有，appuser 需 chown 後才可寫，ADR-0038）。已下載模型可跨 `docker compose up --build` 保留；`docker compose down -v` 才會清除。
 

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import pytest
 from src.models.identity import AgentIdentity
+from src.services.resource_manager import resource_manager
 from src.tools import project_tools as pt
 
 ADMIN = AgentIdentity.for_role(agent_id="admin-id", role="admin", is_human=True, capabilities=[])
@@ -31,7 +32,7 @@ def _patch_common(monkeypatch, tmp_path, core_result, events):
         return core_result
 
     monkeypatch.setattr("src.tools.project_tools.add_project_event", _add_event)
-    monkeypatch.setattr("src.tools.project_tools.resource_manager.get_project_path", _get_path)
+    monkeypatch.setattr(resource_manager, "get_project_path", _get_path)
     monkeypatch.setattr("src.tools.project_tools.core_str_replace", _replace)
 
 

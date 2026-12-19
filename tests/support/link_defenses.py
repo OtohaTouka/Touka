@@ -95,6 +95,11 @@ LINK_SCAN_ALLOWED: dict[str, tuple[int, str, frozenset[str]]] = {
         "session 沙盒的擁有權判斷（RM.is_owner）換成合成的擁有關係，和區無關",
         frozenset({"is_owner"}),
     ),
+    "tests.unit.test_samename_archive_security:test_retire_picks_a_free_name": (
+        1,
+        "固定毫秒時間，測同一毫秒撞名時換名字與試到上限（ADR-0328；搬移與連結判斷照實執行）",
+        frozenset({"get_current_epoch_ms"}),
+    ),
     "tests.unit.test_custom_model_rename_security:"
     "test_a_failed_move_is_an_error_and_moves_no_ownership": (
         1,
@@ -296,6 +301,12 @@ LINK_SCAN_ALLOWED: dict[str, tuple[int, str, frozenset[str]]] = {
     "test_a_drive_met_during_the_walk_refuses_the_whole_delete_and_archive": (
         1,
         "關掉事前的包含判斷，證明走訪途中遇到區根仍整個拒絕（第二道檢查；T3 也列了）",
+        frozenset({"contains_zone"}),
+    ),
+    "tests.unit.test_resource_manager_string_zone:"
+    "test_a_drive_met_during_the_download_walk_refuses_it": (
+        1,
+        "關掉事前的包含判斷，證明下載的走訪途中遇到區根仍整個拒絕（第二道檢查；T3 也列了）",
         frozenset({"contains_zone"}),
     ),
     "tests.unit.test_resource_manager_zone:test_permission_repair_gets_the_absolute_path": (

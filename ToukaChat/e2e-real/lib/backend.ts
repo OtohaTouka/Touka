@@ -8,6 +8,7 @@ import {
   BACKEND_LOG,
   CANARY_API_KEY,
   FAKE_MCP_PORT,
+  FAKE_MODEL_ID,
   FAKE_MODEL_ORIGIN,
   REPO_ROOT,
   WEB_ORIGIN,
@@ -130,6 +131,7 @@ export async function startBackend(heartbeatToken: string): Promise<RunningBacke
       "--web-origin", WEB_ORIGIN,
       "--fake-mcp-port", String(FAKE_MCP_PORT),
       "--heartbeat-token", heartbeatToken,
+      "--reviewer-model", FAKE_MODEL_ID,
     ],
     {
       cwd: path.join(REPO_ROOT, "ToukaProxy"),

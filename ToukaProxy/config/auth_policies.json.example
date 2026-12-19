@@ -27,6 +27,8 @@
       "grep": "read_only",
       "get_command_result": "read_only",
       "ask_user": "read_only",
+      "cite_owner_message": "read_only",
+      "read_subagent_output": "read_only",
       "search_skill_market": "read_only",
       "write": "safe",
       "edit": "safe",
@@ -64,8 +66,8 @@
           "conversations": "read_only",
           "save": "safe",
           "reindex": "safe",
-          "forget": "dangerous",
-          "manage_dups": "dangerous"
+          "forget": "safe",
+          "manage_dups": "safe"
         }
       },
       "vault_tools": {
@@ -79,6 +81,40 @@
           "append": "safe",
           "str_replace": "safe",
           "delete": "dangerous"
+        }
+      },
+      "local_files": {
+        "action_param": "action",
+        "actions": {
+          "list": "read_only",
+          "read": "read_only",
+          "propose": "dangerous",
+          "create_folder": "safe",
+          "create_file": "safe"
+        }
+      },
+      "dev_channel": {
+        "action_param": "action",
+        "actions": {
+          "report": "dangerous",
+          "read_announcements": "read_only",
+          "list_announcements": "read_only"
+        }
+      },
+      "git_write": {
+        "action_param": "action",
+        "actions": {
+          "commit": "dangerous",
+          "new_branch": "dangerous"
+        }
+      },
+      "git": {
+        "action_param": "action",
+        "actions": {
+          "status": "read_only",
+          "diff": "read_only",
+          "log": "read_only",
+          "branches": "read_only"
         }
       },
       "project_tools": {
@@ -98,12 +134,12 @@
         "action_param": "action",
         "actions": {
           "get_board": "read_only",
-          "get": "read_only",
           "await_dispatch_result": "read_only",
           "initialize": "safe",
-          "init": "safe",
           "update_status": "safe",
-          "update": "safe",
+          "add_tasks": "safe",
+          "edit_task": "safe",
+          "remove_task": "safe",
           "finalize": "safe",
           "request_review": "safe"
         }

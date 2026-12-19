@@ -8,8 +8,8 @@
  *
  * 轉譯策略：preset-react（classic runtime → 產出 `React.createElement`，吃 iframe 注入的
  * 全域 `window.React`）＋ preset-typescript（剝型別）＋ transform-modules-commonjs
- * （`export default`→`exports.default`、`import`→`require()`；iframe 的 require shim 會對
- * 任何匯入丟出友善錯誤＝離線不支援外部匯入）。@babel/standalone 採 lazy import，僅在首次
+ * （`export default`→`exports.default`、`import`→`require()`；iframe 的 require shim 只把
+ * `react` 交給框裡已載入的 React，其他匯入丟出友善錯誤＝離線不支援外部匯入；ADR-0114 修訂）。@babel/standalone 採 lazy import，僅在首次
  * 開啟 React artifact 時載入，不進初始 bundle。
  */
 
@@ -59,7 +59,7 @@ export async function transpileArtifact(source: string): Promise<TranspileResult
         ["react", { runtime: "classic" }], // 產出 React.createElement（吃全域 window.React）
         "typescript",
       ],
-      plugins: ["transform-modules-commonjs"], // export/import → exports/require（iframe shim 接手）
+      plugins: ["transform-modules-commonjs"], // export/import → exports/require（iframe shim 接手：react 給框裡的 React，其他丟錯）
       sourceMaps: false,
       babelrc: false,
       configFile: false,

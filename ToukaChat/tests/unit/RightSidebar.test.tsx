@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import React from 'react';
 import RightSidebar from '@/components/RightSidebar';
+import i18n from '@/lib/i18n';
 
 // Mock useArtifacts
 vi.mock('@/hooks/useArtifacts', () => ({
@@ -35,9 +36,9 @@ vi.mock('@/components/projects/ProjectSidebarView', () => ({
   default: () => <div>Project Sidebar</div>
 }));
 
-// Mock MissionBoard
-vi.mock('@/components/artifacts/MissionBoard', () => ({
-  default: () => <div>Mission Board</div>
+// Mock TaskListPanel（ADR-0343 PR 4 取代 MissionBoard）
+vi.mock('@/components/task-list/TaskListPanel', () => ({
+  default: () => <div>Task List Panel</div>
 }));
 
 // Mock ArtifactView
@@ -50,7 +51,7 @@ describe('RightSidebar Tabs Layout', () => {
     const { container } = render(<RightSidebar isOpen={true} onClose={vi.fn()} />);
     
     // 檢查五個 tab 是否存在
-    const tabs = ['ARTIFACTS', 'MISSION', 'PROJECT', 'SYSTEM', 'DEBUG'];
+    const tabs = ['ARTIFACTS', i18n.t('task_list.tab'), 'PROJECT', 'SYSTEM', 'DEBUG'];
     tabs.forEach(tab => {
       const button = screen.getByRole('button', { name: new RegExp(tab, 'i') });
       expect(button).toBeInTheDocument();

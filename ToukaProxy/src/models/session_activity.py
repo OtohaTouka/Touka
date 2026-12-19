@@ -1,6 +1,12 @@
-"""GET /v1/ui/activity 的公開合約（ADR-0300）：只有對話編號與進度，不帶標題、內容與靈魂。"""
+"""GET /v1/ui/activity 的公開合約（ADR-0300）：只有對話編號與進度，不帶標題、內容與靈魂。
 
-from pydantic import BaseModel, ConfigDict
+例外是還在跑的子代理（ADR-0342）：畫面要對上那張卡，回代號與目標前幾個字；無痕對話不回目標。
+"""
+
+from pydantic import BaseModel, ConfigDict, Field
+
+ACTIVITY_LABEL_CHARS = 80
+ACTIVITY_GOAL_CHARS = 80
 
 
 class ActivityModel(BaseModel):
@@ -25,10 +31,21 @@ class FinishedActivity(ActivityModel):
     finished_at: int
 
 
+class RunningSubagentActivity(ActivityModel):
+    """這段對話還在跑的子代理；``call_id`` 是派它的那一步（群組是 ``<編號>#<序號>``）。"""
+
+    call_id: str | None
+    session_id: str
+    label: str = Field(max_length=ACTIVITY_LABEL_CHARS)
+    goal_preview: str | None = Field(max_length=ACTIVITY_GOAL_CHARS)
+    started_at: int
+
+
 class SessionActivityResponse(ActivityModel):
     """側欄的工作狀態；``cursor`` 是下一次查詢帶的 ``since``。"""
 
     streams: list[str]
     background: list[BackgroundActivity]
     finished: list[FinishedActivity]
+    subagents: list[RunningSubagentActivity]
     cursor: int

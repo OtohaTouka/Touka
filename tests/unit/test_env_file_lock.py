@@ -20,6 +20,8 @@ from src.routers import config as config_router
 from src.services import embedding_service
 from src.services.setup_service import SetupService
 
+from tests.helpers.bare_request import bare_request
+
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
@@ -32,7 +34,7 @@ CALLER = AgentIdentity(agent_id="LockAdmin")  # 角色由路由的 Depends 把�
 
 def _settings_page(_env: Path) -> None:
     update = config_router.EnvUpdate(settings={KEY: VALUE})
-    asyncio.run(config_router.update_env(update, CALLER))
+    asyncio.run(config_router.update_env(update, bare_request(), CALLER))
 
 
 def _one_secret(_env: Path) -> None:
@@ -44,7 +46,8 @@ def _secret_set(_env: Path) -> None:
 
 
 def _setup_wizard(env: Path) -> None:
-    SetupService(env_file_path=str(env)).apply(embedding_model=VALUE)
+    # 換模型的評估在路由做（ADR-0315）；這裡只測寫入等鎖
+    SetupService(env_file_path=str(env)).apply(embedding_model=VALUE, embedding_switch_checked=True)
 
 
 def _embedding_switch(_env: Path) -> None:

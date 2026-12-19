@@ -41,7 +41,7 @@
       "messages": {
         "branch": {"id": "branch", "role": "assistant", "content": "other", "parentId": null, "childrenIds": []},
         "user": {"id": "user", "parentId": null, "childrenIds": ["assistant"], "role": "user", "content": "hi", "attachment": {"type": "text", "url": "", "name": "synthetic.txt", "text": "owned", "size": 5}, "timestamp": 1000},
-        "assistant": {"id": "assistant", "parentId": "user", "childrenIds": [], "role": "assistant", "content": "繁體回答", "thinking": "思考", "steps": [{"id": "tool", "tool": "synthetic", "args": {}, "status": "success", "result": {"present": null}}], "timestamp": 1000}
+        "assistant": {"id": "assistant", "parentId": "user", "childrenIds": [], "role": "assistant", "content": "繁體回答", "thinking": "思考", "steps": [{"id": "tool", "tool": "synthetic", "args": {}, "status": "success", "textAt": 0, "result": {"present": null}}], "timestamp": 1000}
       },
       "currentId": "assistant",
       "extension": {"present": null}

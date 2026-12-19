@@ -199,6 +199,19 @@ def test_parse_events_sums_multiturn_token_usage():
     assert pe.cost == 0.003
 
 
+def test_parse_events_counts_only_tools_that_started():
+    """ADR-0342：tool_result 開始帶工具名稱。被擋下的工具（只有結果、沒有開始）不算叫過，
+    叫過一次的工具也不因為結果帶名稱而算兩次."""
+    chunks = [
+        'data: {"type":"tool_start","id":"c1","tool":"read","args":{}}\n\n',
+        'data: {"type":"tool_result","id":"c1","tool":"read","result":"ok","status":"success"}\n\n',
+        'data: {"type":"tool_result","id":"c2","tool":"research","result":"no",'
+        '"status":"error"}\n\n',
+    ]
+    pe = _parse_events(chunks)
+    assert pe.tools == ("read",)
+
+
 def test_parse_events_detects_error_marker():
     chunks = ['data: {"choices":[{"delta":{"content":"Traceback (most recent call last):"}}]}\n\n']
     assert _parse_events(chunks).error

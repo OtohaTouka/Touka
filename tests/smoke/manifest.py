@@ -79,6 +79,15 @@ MANUAL_LIVE_SPECS: tuple[SmokeSpec, ...] = (
         metered_api=True,
         provider_surface="anthropic_complete_once",
     ),
+    # E3 (ADR-0340): the Auto reviewer's project rules check only, 12 fixed synthetic cases
+    # through complete_once (Anthropic only); the normal review is never sent.
+    SmokeSpec(
+        path="manual/project_rules_probe.py",
+        execution_class="MANUAL_LIVE",
+        data_access="TEMP_SANDBOX",
+        metered_api=True,
+        provider_surface="anthropic_complete_once",
+    ),
     # Hugging Face model download only (free, about 1.13 GB, no provider keys). Marked
     # metered so it is listed as human-approval-only like the other manual probes.
     SmokeSpec(

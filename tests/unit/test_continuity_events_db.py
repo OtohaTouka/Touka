@@ -177,6 +177,7 @@ async def test_snapshot_reads_only_this_soul_and_leaves_out_this_turn() -> None:
         _row("t2", "task_doing", at=50, subject="m/T1"),  # 不是完成
         _row("t3", "task_done", at=60, subject="m/T2"),
         _row("t4", "mission_completed", at=70, subject="m"),
+        _row("t5", "task_done", at=65, subject="m/T3", session_id="chat-a"),
         _row("o1", "user_turn", at=99, subject="m-x", session_id="chat-a", agent=OTHER),
     ):
         await db_mod.insert_event(row)
@@ -189,13 +190,135 @@ async def test_snapshot_reads_only_this_soul_and_leaves_out_this_turn() -> None:
 
     assert snapshot.last_turn_here_ms == 10
     assert snapshot.last_human_ms == 20
-    assert snapshot.last_run == (35, {"end": "completed"})
-    assert [(kind, at) for kind, at, _subject, _meta in snapshot.recent] == [
-        ("mission_completed", 70),
-        ("task_done", 60),
+    assert snapshot.last_run == ("heartbeat_finished", 35, {"end": "completed"})
+    # 每段對話的完成都讀，另外標是不是這段對話的（ADR-0343 §24）
+    assert [(kind, at, here) for kind, at, _subject, _meta, here in snapshot.recent] == [
+        ("mission_completed", 70, False),
+        ("task_done", 65, True),
+        ("task_done", 60, False),
     ]
     assert snapshot.records_start_ms == 7  # 全域與這個靈魂的起點取較晚的
+    # 空字串和寫入時一樣當成沒有對話：不標
+    blank = await db_mod.read_snapshot(
+        SOUL, session_id="", exclude_message_id=None, since_ms=6, limit=3
+    )
+    assert [here for *_rest, here in blank.recent] == [None, None, None]
     empty = await db_mod.read_snapshot(
         OTHER, session_id=None, exclude_message_id=None, since_ms=0, limit=3
     )
     assert (empty.last_turn_here_ms, empty.last_human_ms, empty.recent) == (None, 99, ())
+
+
+async def test_snapshot_can_read_only_this_conversations_completions() -> None:
+    """一般對話只讀這段對話的完成（ADR-0343 §28）：先濾再取，上限在過濾之後算.
+
+    沒有對話編號（None 或空字串，和寫入時一樣）時照舊讀每段對話的。
+    """
+    await init_db_async()
+    for row in (
+        _row("a1", "task_done", at=10, subject="m/A1", session_id="chat-a"),
+        _row("a2", "mission_completed", at=12, subject="m-a", session_id="chat-a"),
+        _row("a5", "task_done", at=13, subject="m/A5", session_id="chat-a"),
+        _row("a3", "task_done", at=14, subject="m/A3", session_id="chat-a"),
+        _row("a4", "mission_finalized", at=16, subject="m-a2", session_id="chat-a"),
+        _row("b1", "task_done", at=20, subject="m/B1", session_id="chat-b"),
+        _row("b2", "task_done", at=30, subject="m/B2", session_id="chat-b"),
+        _row("b3", "task_done", at=40, subject="m/B3", session_id="chat-b"),
+        _row("n1", "task_done", at=50, subject="m/N1"),  # 不屬於任何對話
+        _row("o1", "task_done", at=60, subject="m/O1", session_id="chat-a", agent=OTHER),
+        _row("d1", "task_doing", at=70, subject="m/A6", session_id="chat-a"),  # 不是完成
+    ):
+        await db_mod.insert_event(row)
+
+    async def recent(session_id: str | None) -> list[tuple[str, int, bool | None]]:
+        snapshot = await db_mod.read_snapshot(
+            SOUL, session_id=session_id, exclude_message_id=None, since_ms=11, limit=3,
+            recent_here_only=True,
+        )
+        return [(kind, at, here) for kind, at, _subject, _meta, here in snapshot.recent]
+
+    # 時間窗內這段對話有 4 筆（10 在時間窗之前）：只回最新 3 筆
+    assert await recent("chat-a") == [
+        ("mission_finalized", 16, True),
+        ("task_done", 14, True),
+        ("task_done", 13, True),
+    ]
+    assert await recent("chat-c") == []
+    # 沒有對話編號：照舊每段對話的最新 3 筆、不標
+    unscoped = [("task_done", 50, None), ("task_done", 40, None), ("task_done", 30, None)]
+    assert await recent(None) == unscoped
+    assert await recent("") == unscoped
+
+
+async def test_snapshot_lists_the_latest_earlier_turns_in_this_conversation() -> None:
+    """這段對話較早幾輪的 user_turn：舊到新、只取最近幾筆、不含這一輪、別的對話與靈魂不算."""
+    await init_db_async()
+    for row in (
+        _row("u1", "user_turn", at=10, subject="m1", session_id="chat-a"),
+        _row("u2", "user_turn", at=20, subject="m2", session_id="chat-a"),
+        _row("u3", "user_turn", at=30, subject="m3", session_id="chat-a"),
+        _row("u4", "user_turn", at=25, subject="m-b", session_id="chat-b"),
+        _row("u5", "user_turn", at=40, subject="m-now", session_id="chat-a"),  # 這一輪
+        _row("g1", "group_turn", at=35, subject="g1", session_id="chat-a"),
+        _row("o1", "user_turn", at=45, subject="m-x", session_id="chat-a", agent=OTHER),
+    ):
+        await db_mod.insert_event(row)
+
+    snapshot = await db_mod.read_snapshot(
+        SOUL,
+        session_id="chat-a",
+        exclude_message_id="m-now",
+        since_ms=0,
+        limit=3,
+        turns_here_limit=2,
+    )
+    assert snapshot.turns_here_ms == (20, 30)
+
+    no_session = await db_mod.read_snapshot(
+        SOUL, session_id=None, exclude_message_id=None, since_ms=0, limit=3, turns_here_limit=2
+    )
+    not_asked = await db_mod.read_snapshot(
+        SOUL, session_id="chat-a", exclude_message_id="m-now", since_ms=0, limit=3
+    )
+    assert no_session.turns_here_ms == () and not_asked.turns_here_ms == ()
+
+
+async def test_snapshot_finds_the_latest_long_break_in_this_conversation() -> None:
+    """最近一次和前一輪隔了夠久的那一輪：不含這一輪，別的對話與靈魂不算；沒要就不查."""
+    await init_db_async()
+    for row in (
+        _row("u1", "user_turn", at=100, subject="m1", session_id="chat-a"),
+        _row("u2", "user_turn", at=1_000, subject="m2", session_id="chat-a"),  # 隔 900
+        _row("u3", "user_turn", at=1_050, subject="m3", session_id="chat-a"),
+        _row("u4", "user_turn", at=1_500, subject="m4", session_id="chat-a"),  # 隔 450
+        _row("u5", "user_turn", at=9_000, subject="m-now", session_id="chat-a"),  # 這一輪
+        _row("b1", "user_turn", at=1_200, subject="m-b", session_id="chat-b"),
+        _row("o1", "user_turn", at=1_400, subject="m-x", session_id="chat-a", agent=OTHER),
+    ):
+        await db_mod.insert_event(row)
+
+    async def latest(min_gap: int) -> tuple[int, int] | None:
+        snapshot = await db_mod.read_snapshot(
+            SOUL,
+            session_id="chat-a",
+            exclude_message_id="m-now",
+            since_ms=0,
+            limit=3,
+            turns_here_limit=2,
+            turns_break_ms=min_gap,
+        )
+        return snapshot.latest_break_here
+
+    assert await latest(400) == (1_500, 450)  # 最近的那一次
+    assert await latest(450) == (1_500, 450)  # 剛好等於也算
+    assert await latest(500) == (1_000, 900)
+    assert await latest(1_000) is None
+    not_asked = await db_mod.read_snapshot(
+        SOUL,
+        session_id="chat-a",
+        exclude_message_id="m-now",
+        since_ms=0,
+        limit=3,
+        turns_here_limit=2,
+    )
+    assert not_asked.latest_break_here is None

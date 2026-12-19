@@ -6,7 +6,7 @@
  *       其他模組必須透過這兩個函式發送請求。同檔例外：認證續期 refreshAccessToken()
  *       （避免遞迴）與換網址前的探測 isProxyReachable()（不能帶任何憑證）。
  */
-import { BackendProtocol, Connection, StreamStartedEvent, StreamTerminalEvent, UiPersistence } from './types';
+import { BackendProtocol, Connection, LogoutResult, StreamStartedEvent, StreamTerminalEvent, UiPersistence } from './types';
 import { CONFIG } from './config';
 import { logSSOTError, ToukaApiError } from './error_handler';
 import { getLocalStorageItem, replaceLocalStorageItem, setLocalStorageItem } from '../hooks/useLocalStorage';
@@ -15,6 +15,11 @@ import { PROVIDER_CATALOG, buildChatEndpoint } from './providerCatalog';
 import { getSystemEpoch } from './time_utils';
 import { parseSaveResult } from './session_persistence';
 import { INTERJECTION_EVENT_TYPES, ROUND_INTERRUPTED_EVENT } from './chat/interjections';
+import { TURN_NOTICE_EVENT } from './chat/turnNotices';
+import { TURN_FILES_EVENT } from './chat/turnFiles';
+import { TASK_LIST_EVENT } from './chat/taskListEvent';
+import { isReasoning, sseTextDelta } from './chat/streamText';
+import type { ArtifactRenderReports } from './artifacts/renderCheck';
 import { validHealth } from './healthResponse';
 
 // BackendProvider 由供應商目錄 SSOT 衍生（providerCatalog.ts），不再各自維護一份清單。
@@ -284,6 +289,8 @@ export interface ChatOptions {
     deepResearch?: boolean;
     /** ADR-0161：MCP 動態掛載模式——觸發後端漸進揭露＋connect_mcp_server 工具。 */
     mcpDispatcher?: boolean;
+    /** ADR-0339：上一則回覆的成品預覽結果；只送給 Touka 後端。 */
+    artifactChecks?: ArtifactRenderReports;
 }
 
 export const CONNECTIONS_STORAGE_KEY = "touka_connections";
@@ -425,13 +432,17 @@ export async function fetchTouka(
     const cleanPath = path.startsWith('/') ? path : '/' + path;
     const { requestScope, nonStreaming, credentialEpoch: _credentialEpoch, ...requestOptions } = options;
     assertRequestScope(requestScope, proxyUrl, options);
+    // 一個請求只屬於送出它的那次登入：中途登出或換了帳號（別的分頁換的也算），不拿新的卡送出或重送，
+    // 晚到的 401 也不拿來判斷現在的登入（ADR-0144 修訂）。同一個人續期，世代不變。
+    const generation = _tokenGeneration;
+    const sameLogin = () => generation === _tokenGeneration;
 
     // 批1 ①：送出前 token 續期——已登入且 access token（將）過期時，先 single-flight
     // refresh 再送。根因：本機 LDH 對「帶過期人類 token」的請求不回 401，而是靜默降級成
     // DebugAgent；讓 token 永不過期抵達後端，LDH 就永不觸發（比 401-retry 可靠、比定時
     // timer 不受睡眠影響）。refresh 失敗只保留舊卡（由下方領卡防挾持 ② 兜住）。
-    const expiringCard = cardFor(proxyUrl);
-    if (expiringCard && !isAuthEndpoint(cleanPath) && isTokenExpired(expiringCard)) {
+    const cardAtStart = cardFor(proxyUrl);
+    if (cardAtStart && !isAuthEndpoint(cleanPath) && isTokenExpired(cardAtStart)) {
         await refreshAccessToken(proxyUrl);
     }
     assertRequestScope(requestScope, proxyUrl, options);
@@ -442,7 +453,7 @@ export async function fetchTouka(
     // 1. 送卡：從記憶體獲取並注入 Token (P4 fix: no longer localStorage)
     // usedModuleToken＝本請求帶的是「模組管理的人類卡」（呼叫端自帶 Authorization
     // 者除外）——僅這類請求適用修復 2 的 401 續期重送。
-    const moduleToken = cardFor(proxyUrl);
+    const moduleToken = sameLogin() ? cardFor(proxyUrl) : null;
     const usedModuleToken = !!moduleToken && !headers.has('Authorization');
     if (usedModuleToken) {
         headers.set('Authorization', `Bearer ${moduleToken}`);
@@ -492,16 +503,16 @@ export async function fetchTouka(
         // 但已失效，送出前續期攔不到）→ single-flight 續期一次並以新卡重送一次。
         // 續期也被判死時 refreshAccessToken 已清卡＋通知導回登入，這裡原樣回傳 401。
         // auth 端點除外：登入失敗等 401 是正常業務回應，不得觸發續期。
-        if (resp.status === 401 && usedModuleToken && !_retried && !isAuthEndpoint(cleanPath)) {
+        if (resp.status === 401 && usedModuleToken && sameLogin() && !_retried && !isAuthEndpoint(cleanPath)) {
             const freshToken = await refreshAccessToken(proxyUrl);
             assertRequestScope(requestScope, proxyUrl, options);
-            if (freshToken) {
+            if (freshToken && sameLogin()) {
                 return await fetchTouka(proxyUrl, path, options, true);
             }
         }
 
         // 僅在路徑尚未包含 /v1 且發生 404 時嘗試自動回退
-        if (resp.status === 404 && !cleanPath.startsWith('/v1')) {
+        if (resp.status === 404 && !cleanPath.startsWith('/v1') && (!cardAtStart || sameLogin())) {
             return await fetchTouka(proxyUrl, '/v1' + cleanPath, options, _retried);
         }
         return resp;
@@ -518,16 +529,35 @@ export async function fetchToolSchemas(): Promise<Record<string, unknown>[]> {
     return data.tools || [];
 }
 
+/** 登出的範圍：只登出這一處，或這個帳號所有地方（ADR-0336）。 */
+export type LogoutScope = 'here' | 'everywhere';
+
+const LOGOUT_PATHS: Record<LogoutScope, string> = {
+    here: '/v1/auth/logout',
+    everywhere: '/v1/auth/logout/all',
+};
+
+/** 「登出所有地方」最多等多久；連線設定沒有逾時也不會一直轉圈。 */
+export const LOGOUT_EVERYWHERE_TIMEOUT_MS = 10_000;
+
 /**
- * 執行登出邏輯：通知後端廢止 Token 並清除記憶體中的 accessToken。
+ * 執行登出邏輯：通知後端（預設只登出這一處）並清除記憶體中的 accessToken。
+ * 不丟錯、一律清本機：登出不能卡住使用者，失敗只記錄。
  * 導向 /login 的責任由呼叫端 AuthContext.logout() 負責，
  * 確保 React state 正確清空後再觸發 AuthGuard 路由跳轉。
- * 換網址時用 proxyUrl 指定舊後端、用 signal 限制最多等多久。
+ * 換網址時用 proxyUrl 指定舊後端、用 signal 限制最多等多久，scope 用 'everywhere'（ADR-0297）；
+ * 舊版後端沒有 /auth/logout/all（404）時改打 /auth/logout，舊版的登出就是登出所有地方。
  */
-export async function logoutTouka(proxyUrl: string = getActiveProxyUrl(), signal?: AbortSignal): Promise<void> {
+export async function logoutTouka(
+    proxyUrl: string = getActiveProxyUrl(),
+    signal?: AbortSignal,
+    scope: LogoutScope = 'here',
+): Promise<void> {
     const generation = _tokenGeneration;
     try {
-        await fetchTouka(proxyUrl, "/v1/auth/logout", { method: 'POST', ...(signal ? { signal } : {}) });
+        const init = { method: 'POST', ...(signal ? { signal } : {}) };
+        const res = await fetchTouka(proxyUrl, LOGOUT_PATHS[scope], init);
+        if (scope === 'everywhere' && res.status === 404) await fetchTouka(proxyUrl, LOGOUT_PATHS.here, init);
     } catch (e) {
         logSSOTError(e, "Connections:logoutTouka");
     } finally {
@@ -535,6 +565,64 @@ export async function logoutTouka(proxyUrl: string = getActiveProxyUrl(), signal
         // 不再裸設 _accessToken=null——否則登出時的在途 refresh 晚到會復活記憶體卡。
         if (generation === _tokenGeneration && proxyUrl === getActiveProxyUrl()) clearAccessToken();
     }
+}
+
+/**
+ * 「登出所有地方」的結果（ADR-0336）：
+ * - revoked：已登出所有地方；
+ * - stale：這個瀏覽器的登入本來就已失效，沒能登出其他地方；
+ * - failed：沒有成功（網路斷了、後端拒絕、回應看不懂），其他地方都還登入著；
+ * - uncertain：送出後被中止或逾時，不確定後端有沒有處理。
+ */
+export type LogoutEverywhereOutcome = 'revoked' | 'stale' | 'failed' | 'uncertain';
+
+/** 「登出所有地方」的結果，加上這次有沒有清掉本機的卡（送出中重新登入或換後端時不清）。 */
+export interface LogoutEverywhereResult {
+    outcome: LogoutEverywhereOutcome;
+    cleared: boolean;
+}
+
+const isInterrupted = (e: unknown): boolean =>
+    e instanceof DOMException && (e.name === 'AbortError' || e.name === 'TimeoutError');
+
+/** 讀回應內容；讀到一半被中止或逾時要往外丟（後端可能已處理完），看不懂的內容回 null。 */
+async function readLogoutBody(res: Response): Promise<unknown> {
+    try {
+        return await res.json();
+    } catch (e) {
+        if (isInterrupted(e)) throw e;
+        return null;
+    }
+}
+
+function logoutEverywhereOutcome(body: unknown): LogoutEverywhereOutcome {
+    const revoked = typeof body === 'object' && body !== null ? (body as Partial<LogoutResult>).revoked : undefined;
+    if (typeof revoked !== 'boolean') return 'failed';
+    return revoked ? 'revoked' : 'stale';
+}
+
+/**
+ * 登出所有地方（ADR-0336）：和 logoutTouka 不同，失敗不假裝成功——
+ * 只有後端回 revoked（或 stale：這處本來就失效）才清本機的卡，其餘情況留著讓使用者再試。
+ */
+export async function logoutEverywhereTouka(proxyUrl: string = getActiveProxyUrl()): Promise<LogoutEverywhereResult> {
+    const generation = _tokenGeneration;
+    let outcome: LogoutEverywhereOutcome;
+    try {
+        const res = await fetchTouka(proxyUrl, LOGOUT_PATHS.everywhere, {
+            method: 'POST',
+            nonStreaming: true,
+            signal: AbortSignal.timeout(LOGOUT_EVERYWHERE_TIMEOUT_MS),
+        });
+        outcome = res.ok ? logoutEverywhereOutcome(await readLogoutBody(res)) : 'failed';
+    } catch (e) {
+        logSSOTError(e, "Connections:logoutEverywhereTouka");
+        outcome = isInterrupted(e) ? 'uncertain' : 'failed';
+    }
+    const done = outcome === 'revoked' || outcome === 'stale';
+    const cleared = done && generation === _tokenGeneration && proxyUrl === getActiveProxyUrl();
+    if (cleared) clearAccessToken();
+    return { outcome, cleared };
 }
 
 export async function fetchChatStream(
@@ -613,6 +701,7 @@ export async function fetchChatStream(
     }
 
     if (provider === 'proxy' && options.ui_persistence) body.ui_persistence = options.ui_persistence;
+    if (provider === 'proxy' && options.artifactChecks) body.artifact_checks = options.artifactChecks;
 
     // --- [除錯攔截點] ---
     if (onBeforeSend) {
@@ -623,6 +712,7 @@ export async function fetchChatStream(
     try {
         // 批1 ①：proxy 串流送出前 token 續期（同 fetchTouka）——帶過期卡會被本機 LDH 靜默
         // 降級成 DebugAgent，使回合錯記在 DebugAgent 名下、側欄分組錯亂、模型顯示變 DebugAgent。
+        const generation = _tokenGeneration; // 這一則只屬於現在這次登入（同 fetchTouka）
         const expiringCard = cardFor(baseUrl);
         if (provider === 'proxy' && expiringCard && isTokenExpired(expiringCard)) {
             await refreshAccessToken(baseUrl);
@@ -631,7 +721,7 @@ export async function fetchChatStream(
         // 每次送出都重讀卡（修復 2 的 401 續期重送需以新卡重打）。
         const sendStream = async (): Promise<Response> => {
             if (provider === 'proxy') assertRequestScope(requestScope, baseUrl, { headers, signal });
-            const card = cardFor(baseUrl);
+            const card = generation === _tokenGeneration ? cardFor(baseUrl) : null;
             if (card) {
                 headers["Authorization"] = `Bearer ${card}`;
             }
@@ -658,10 +748,10 @@ export async function fetchChatStream(
 
         // 修復 2（ADR-0144）：帶模組卡串流被判 401 → single-flight 續期一次重送
         //（改密碼撤銷等「未過期但已失效」情境）。續期死＝handler 已通知導回登入，
-        // 走下方 !response.ok 的既有錯誤路徑（onError）。
-        if (provider === 'proxy' && response.status === 401 && cardFor(baseUrl)) {
+        // 走下方 !response.ok 的既有錯誤路徑（onError）。換了登入就不續期、不重送（同 fetchTouka）。
+        if (provider === 'proxy' && response.status === 401 && generation === _tokenGeneration && cardFor(baseUrl)) {
             const freshToken = await refreshAccessToken(baseUrl);
-            if (freshToken) {
+            if (freshToken && generation === _tokenGeneration) {
                 response = await sendStream();
             }
         }
@@ -768,7 +858,7 @@ function dispatchSseLine(
         // skill_creation_approval_request（ADR-0149）：演化部署自帶審批卡（帶
         // source_code）。過去不在白名單 → 前端丟棄 → 後端空等 180s 逾時＝互動部署靜默
         // 失敗。與 skill_install_approval_request 同走 onSkillInstallRequest → EvolutionModal。
-        const customEventTypes = ["touka_status", "tool_start", "tool_result", "error", "loop_status", "skill_install_approval_request", "skill_creation_approval_request", "ask_user_request", "touka_progress", "tool_stream", "tool_approval_request", "tool_approval_resolved", "mcp_interaction_request", "mcp_interaction_resolved", ...INTERJECTION_EVENT_TYPES, ROUND_INTERRUPTED_EVENT];
+        const customEventTypes = ["touka_status", "tool_start", "tool_result", "error", "loop_status", "skill_install_approval_request", "skill_creation_approval_request", "ask_user_request", "touka_progress", "tool_stream", "tool_approval_request", "tool_approval_resolved", "mcp_interaction_request", "mcp_interaction_resolved", ...INTERJECTION_EVENT_TYPES, ROUND_INTERRUPTED_EVENT, TURN_NOTICE_EVENT, TURN_FILES_EVENT, TASK_LIST_EVENT];
 
         if (json.type && customEventTypes.includes(json.type) && onEvent) {
             onEvent(json);
@@ -778,20 +868,14 @@ function dispatchSseLine(
         // ADR-0152 思考分頻：後端把思考走獨立 delta.reasoning_content（DeepSeek 串流
         // 慣例）。前端摺疊顯示，不混入正文；未接 onThinking 的呼叫端安全忽略。
         const openaiReasoning = json.choices?.[0]?.delta?.reasoning_content;
-        if (openaiReasoning) {
+        if (isReasoning(openaiReasoning)) {
             onThinking?.(openaiReasoning);
             return;
         }
 
-        const openaiContent = json.choices?.[0]?.delta?.content;
-        if (openaiContent) {
-            onChunk(openaiContent);
-            return;
-        }
-
-        if (json.type === 'content_block_delta' && json.delta?.text) {
-            onChunk(json.delta.text);
-        }
+        // 什麼算回覆文字只有一個規則（chat-readability A2）：工具步驟的文字位置和後端存檔都照它算
+        const text = sseTextDelta(json);
+        if (text) onChunk(text);
     } catch {
         // Ignore JSON parse errors for incomplete lines
     }

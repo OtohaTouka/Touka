@@ -578,7 +578,7 @@ async def _execute_public_call(
     monkeypatch.setattr(
         "src.utils.async_db.session_service.get_session_by_id", AsyncMock(return_value=None)
     )
-    executor = ToolExecutor(None, {"memory_tools": handler}, {}, {}, enforce_advertised=False)
+    executor = ToolExecutor(None, {"memory_tools": handler}, {}, enforce_advertised=False)
     result = await executor.execute_to_queue(
         "memory_tools",
         args,
@@ -668,7 +668,8 @@ async def test_supersede_is_classified_exactly_like_resolve(
 
     assert environments[0] == environments[1]  # the operation never reaches the policy
     assert effects[0].effect == effects[1].effect
-    assert effects[1].effect == {"Manual": "CONFIRM", "Auto": "REVIEW", "YOLO": "ALLOW"}[level]
+    # ADR-0350：manage_dups 是 safe，Auto 直接執行（原本 dangerous 交審查員）
+    assert effects[1].effect == {"Manual": "CONFIRM", "Auto": "ALLOW", "YOLO": "ALLOW"}[level]
 
 
 async def test_gateway_records_the_trusted_source_for_supersede_only(

@@ -54,7 +54,7 @@ def soul_probe(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """讓 PROBE_SOUL 被認成靈魂，並記錄人設、家對話與上游呼叫是否被觸及。"""
     seen: dict[str, Any] = {"persona": [], "home": [], "dispatch": AsyncMock(return_value={})}
 
-    def _apply_persona(_request: Any, agent_id: str) -> None:
+    def _apply_persona(_request: Any, agent_id: str, **_kwargs: Any) -> None:
         seen["persona"].append(agent_id)
 
     async def _inject_home(_request: Any, agent_id: str, **_kwargs: Any) -> None:
@@ -117,7 +117,9 @@ def test_first_install_local_handshake_still_issues_debugagent(
         captured["ctx"] = ctx
         return {"ok": True}
 
-    monkeypatch.setattr(AuthService, "any_claimed_user", lambda _self: False)
+    # 發卡（any_claimed_user）與驗卡（classify_bearer）共用 users_claimed：兩邊都要看到「未認領」，
+    # 不然沙盒裡前面測試留下的已認領使用者會讓剛發的卡驗不過（只在 CI 的測試順序出現）
+    monkeypatch.setattr("src.services.auth_service.users_claimed", lambda _users: False)
     monkeypatch.setattr(identity_router._ldh_limiter, "is_allowed", lambda *_args: True)
     monkeypatch.setattr("src.routers.proxy.process_proxy_request", _spy)
     with TestClient(app, raise_server_exceptions=False) as client:

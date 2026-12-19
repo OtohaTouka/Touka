@@ -15,9 +15,9 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from src.utils.schema_fields import ROOT_COMBINATORS, branch_property_variants
+
 _EMPTY_SCHEMA: dict[str, Any] = {"type": "object", "properties": {}}
-# Anthropic 的 input_schema 根層不收這三個組合子（整包 400）；內層可以。
-_ROOT_COMBINATORS = ("oneOf", "anyOf", "allOf")
 
 
 def _valid_name(name: object) -> bool:
@@ -36,16 +36,9 @@ def _anthropic_input_schema(schema: object) -> dict[str, Any]:
     """
     if not isinstance(schema, dict):
         return {"type": "object", "properties": {}}
-    out = {k: v for k, v in schema.items() if k not in _ROOT_COMBINATORS}
-    variants: dict[str, list[Any]] = {}
-    for key in _ROOT_COMBINATORS:
-        branches = schema.get(key)
-        for branch in branches if isinstance(branches, list) else []:
-            props = branch.get("properties") if isinstance(branch, dict) else None
-            for name, prop in (props if isinstance(props, dict) else {}).items():
-                seen = variants.setdefault(name, [])
-                if prop not in seen:
-                    seen.append(prop)
+    # Anthropic 的 input_schema 根層不收這三個組合子（整包 400）；內層可以。
+    out = {k: v for k, v in schema.items() if k not in ROOT_COMBINATORS}
+    variants = branch_property_variants(schema)
     if variants:
         branch_props = {
             name: seen[0] if len(seen) == 1 else {"anyOf": list(seen)}

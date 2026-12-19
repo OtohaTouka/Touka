@@ -2,6 +2,13 @@
 
 > **TL;DR** — `POST /heartbeat/awaken` 需 `X-Heartbeat-Token` 或 service JWT（`sub=heartbeat, type=service`）；token 驗證唯一入口 `verify_heartbeat_token()` Depends（SOLID-SRP）；滑動視窗在 PostHeartbeat finally 區塊觸發，僅家對話，子對話跳過（ADR-0035）。
 
+## 刪除與建立靈魂時的排程（ADR-0326）
+
+- 刪除靈魂：放開破壞性操作鎖之後，Proxy 經排程橋刪這個名字兩種寫法（`<id>`、`ToukaSoul<id>`）的全部排程（讀、帶版本號刪一筆、再讀；版本衝突與找不到就重讀，次數有上限），整段最多 15 秒。名字又屬於某個代理人時不刪。連不上只記警告，刪除照樣成功；這時排程沒有擁有者，喚醒時被拒絕。
+- 建立靈魂（含用編輯建立新資料夾）：名字不屬於任何代理人時先刪這個名字的舊排程；心跳位址設定了卻連不上就不建立。沒設心跳位址時不檢查。
+- 心跳服務端的 API 不變；Proxy 用的是既有的 `GET /v1/schedules` 與帶 `If-Match` 的 `DELETE /v1/schedules/{id}`。
+- 心跳頻道（PR 3a，決定 10）：刪除靈魂、建立靈魂時，舊靈魂留下的心跳頻道（`touka.hb.v1.*`，編號由名字算出）刪掉，同名新靈魂第一次心跳時建新的空頻道，回報位置也是新的。正常流程下刪除前的重置已經刪了它。
+
 ## Hook（ADR-0292 決定 17）
 
 - 心跳確定要跑之後發 HeartbeatStart，結束時發 HeartbeatStop（`end` 是結束原因；心跳迴圈本身出例外是 `error`；模型失敗（StopFailure 已發，含 dispatcher 補發的 `unknown`：這一輪裡 Touka 自己出的例外）時 `end` 是 `model_error`，失敗那一脈衝照算跑完、剩下的不跑）；都在背景，不影響心跳。沒有走到開始（權限、歸屬被拒）就都不發。重新觸發也算。
@@ -18,25 +25,31 @@
 ## 模型溝通層第 2c 段：心跳模式與工具（ADR-0246）
 
 - `security_level` 對應：`safe`→Auto、`full`→YOLO、其他（含大小寫不對）→Manual；`/awaken` 明確帶 `auth_level`（只收 `Manual`／`Auto`／`YOLO`，舊名稱 422）時優先。UI 重跑 `/retrigger` 固定 Auto。
-- 心跳一律無人在場（`heartbeat_run`）：Auto 心跳的唯讀與 safe 類工具照跑，終端與高風險工具直接拒絕、不叫審查員；YOLO 心跳的底線 F1–F4、F7 指令仍拒絕；Manual 心跳只跑唯讀工具。`ask_user` 不廣告。
+- 心跳一律無人在場（`heartbeat_run`）：Auto 心跳的唯讀與 safe 類工具照跑，終端與高風險工具直接拒絕、不叫審查員；YOLO 心跳的底線 F1–F4、F7、F8 指令仍拒絕；Manual 心跳只跑唯讀工具。`ask_user` 不廣告。
 - KF-4：脈衝在 `dispatch_request` 前跑 ToolLayer，請求第一次帶工具；靈魂 `config.json` 的 `enabled_tools` 照樣收斂。ToolLayer 採排程設定時決定的模式，不採家對話 session row 上人類選的模式；脈衝不跑 MonitorLayer。
 - 心跳看得到 MCP 工具：YOLO 下會在無人在場時執行（MCP 工具不經底線分類），Auto 下未列名 MCP 屬 dangerous、直接拒絕；workload OAuth 仍維持關閉。
 - 原意（審查員的資料）：`/awaken` 用消毒後的 `init_prompt`，`/retrigger` 用 session 樹最後一則人類節點。
+- 被誰叫醒（ADR-0322 PR 3）：`/awaken` 選填 `trigger`（`schedule`／`manual`）與 `schedule_mode`（`interval`／`daily`／`once`），最長 32 字；沒帶或看不懂的字串當沒有說明、記 warning（不含原值）、不回 422（超過 32 字或不是字串仍回 422），`retrigger` 從這裡進不來。ToukaHeartbeat 排程帶 `schedule` 與種類、手動 `/trigger` 帶 `manual`。每個脈衝的 `<continuity>` 寫第幾個、還有幾個、被誰叫醒；`/retrigger` 另寫重跑說明（開始時間在派發前讀出），不寫進對話、不傳初始提示。補充句寫「（第 i／n 個脈衝）」。
 
 ## 沒設主要模型（ADR-0250）
 
 - Proxy `POST /v1/heartbeat/awaken`：排程沒帶 `model_override`、靈魂也沒有主要模型時回 409 `AGENT_BRAIN_NOT_SET`（1215），不啟動背景迴圈。以前這一步的檢查不會擋，背景迴圈到送出時才失敗。探針請求照舊在這之前就回；認證、能力與擁有者效期檢查不變。
+- 先檢查再寫（ADR-0323 PR 2）：`/awaken` 在寫初始提示**之前**檢查模型（和脈衝同一套解析，`model_override` 優先）、每日自主配額與花費上限；跑不了就不寫提示、不啟動背景迴圈，記一筆 `heartbeat_skipped`，回真正的錯誤碼：沒設主要模型 409 `AGENT_BRAIN_NOT_SET`（原因 `no_brain`），名字只差大小寫等解析不出來時回 `request_model_name` 丟出的碼（例如 409 `MODEL_NAME_AMBIGUOUS`，原因 `no_model`），配額用完或到花費上限 429 `AUTONOMY_LIMIT_REACHED`（1121，原因 `quota` 或 `budget`，兩種共用一個碼）。探針照舊先寫再回、不檢查。背景迴圈每個脈衝前照舊再檢查一次（同一組檢查，多脈衝之間仍可能用完）。心跳端收到錯誤只記 log、不重試，下一次排程照常。
 - 背景迴圈每次脈衝前解析模型（和聊天同一個入口 `request_model_name`：自訂連線送原名、其他轉小寫）；拿不到可用的模型（喚醒後主要模型被清掉、經 `/retrigger` 進來、或名字只差大小寫無法判斷）就記 log、結束這次 run，不丟例外、不寫進對話、不送請求。
 - 心跳端只要把 409 當成這次喚醒沒做；靈魂設好主要模型後下一次排程照常。
 
 ## 活動紀錄與時間感（記憶系統第二批段 4，ADR-0267）
 
-- Proxy 的背景迴圈（`/awaken` 與 `/retrigger` 共用）在 in-flight 標記寫入後記一筆 `heartbeat_started`，在 `finally` 記 `heartbeat_finished`（`pulses_total`、`pulses_done`、`turns`，結束原因 `completed`／`interrupted`／`quota`／`budget`／`no_model`／`model_error`／`error`／`cancelled`）；只記靈魂，DebugAgent 的心跳不記。滑動視窗的 finally 觸發點與順序不變。
-- 每個脈衝送出前，靈魂的請求最後一則 user 尾端附 `<continuity>`（心跳模式：人類多久沒來、上一次自主執行、最近完成、任務看板），只在送出的請求、不寫回對話樹；審查員的原意不含它。
+- Proxy 的背景迴圈（`/awaken` 與 `/retrigger` 共用）在 in-flight 標記寫入後記一筆 `heartbeat_started`，在 `finally` 記 `heartbeat_finished`（`pulses_total`、`pulses_done`、`turns`，結束原因 `completed`／`interrupted`／`quota`／`budget`／`no_model`／`model_error`／`error`／`cancelled`；`model_error` 另記 `error` 種類，只用 `retry.KNOWN_ERROR_TYPES`）；只記靈魂，DebugAgent 的心跳不記。Proxy 啟動時掃到的 in-flight 標記各記一筆結束原因 `crashed`（帶 `started_ms`，和正常結束同一個鍵、可信紀錄起點以前的不記）；`/awaken` 被擋時記 `heartbeat_skipped`（`reason` 只有 `no_brain`、`no_model`、`quota`、`budget`、`owner_login_expired`，同一原因連續被擋只記第一次；前四種 ADR-0323 起在寫初始提示之前檢查）；`<continuity>` 的自主執行那一行看最新一筆（ADR-0318）。滑動視窗的 finally 觸發點與順序不變。
+- 每個脈衝送出前，靈魂的請求最後一則 user 尾端附 `<continuity>`（心跳模式：人類多久沒來、上一次自主執行、最近完成、任務看板），只在送出的請求、不寫回對話樹；審查員的原意不含它。心跳另寫一行「沒帶聊天的技能與這段對話的專案說明」（ADR-0323）。不是靈魂的代理人（例如 DebugAgent）拿精簡版：現在時間、沒人在場、第幾個脈衝與被誰叫醒、同一句沒帶技能與專案（只有列出的工具），不讀活動紀錄、看板與家。
 - 原本的時間前綴保留：nudge 前綴格式逐字不變，時間和區塊的 Current time 是同一個值；第一個脈衝的初始提示前綴是 `/awaken` 寫入當下。
 - 靈魂的心跳請求帶主線的前情（`<soul_prelude>`，在家或子對話都帶），不帶家原文（`inject_mainline(mode="heartbeat")`，ADR-0305）。在家時另帶還沒交接完的舊家原文（ADR-0306）。
+- 心跳組這段對話自己的歷史時，助理那則存下的工具步驟寫成工具紀錄（`utils/tool_records.annotate_history`，詳細；最近 10～19 輪詳細、再往前 50 輪簡短），所以在家跑時看得到網頁回合用過的工具與結果開頭；假的紀錄標記換掉（ADR-0319）。
+- 心跳脈衝用過的工具也存下來（ADR-0319 PR 2，`utils/tool_step_collector.py`）：掛在這個脈衝最後寫入的助理節點的 `steps`，只用了工具、沒寫文字的脈衝也寫一則內容空白的回覆；核准只存結果，結果 2,000 字、參數值 500 字、每則 30 步為上限。畫面因此看得到心跳的工具卡，下一個脈衝的工具紀錄也看得到。
+- 失敗怎麼存（ADR-0322 PR 2a）：脈衝的模型失敗時，已經寫出的文字與工具步驟照存，這個脈衝最後寫入的節點加 `generationFailed: true`（一個字都沒寫也留一個空節點），不再把失敗句存成靈魂的回覆；整個心跳出例外時寫一則空的 `System` 節點加同一個旗標，錯誤原文只進 log。組歷史時加「〔本回合出錯，沒有完成〕」（ADR-0318）。
+- 小提示（ADR-0322 PR 2b）：脈衝串流裡的 `turn_notice` 事件不接進回覆文字，存在這個脈衝最後寫入的助理節點的 `notices`；被使用者停止時節點加 `generationStopped: true`，下一個脈衝組歷史時加停止記號（ADR-0318）。組歷史時拿掉舊回覆裡的日誌行。
 - 換家之後的舊家（ADR-0306）：`/awaken`（指定這段、家模式讀到家之後才被換走；獨立模式的預設頻道也查，只是防線，現在離開頻道家不建紀錄）與 `/retrigger` 這段都回 409 `SESSION_OLD_HOME_READ_ONLY`，不寫入、不排背景；讀不到交接紀錄時回 `SESSION_SAVE_FAILED`、不放寬。檢查在選好對話之後、寫初始提示之前，兩者不在同一個交易（中間剛好換家時整次跑在舊家，同 IDE 的已知空檔）；跑到一半才換家時剩下的脈衝照樣寫完（排程設的次數；`/retrigger` 最多 5 個）。`/awaken`（每種模式，含指定一段還沒用過的新家）與 `/retrigger` 開新的一輪之前記「新家開始用」；沒有家時建家和設家走同一套交接紀錄，同一個交易裡確認沒有別的家（有就整筆退回）。升級前就當家的頻道換走時不建紀錄，頻道模式照常。
-- 靈魂的一次心跳結束時（至少完成一個脈衝、開跑之後沒被重置或刪除），在背景排一次前情維護（換家交接、子對話回報，ADR-0307）；這時這次心跳已經拿掉登記，排程不拉長心跳。
+- 靈魂的一次心跳結束時（至少完成一個脈衝、開跑之後沒被重置或刪除），在背景排一次前情維護（換家交接、子對話回報，ADR-0307）；這時這次心跳已經拿掉登記，排程不拉長心跳。跑在獨立頻道（`touka.hb.v1.*`）時，這次維護也替那個頻道寫回報給家；同一頻道上次回報不到 6 小時就等閒置規則補寫，一次只送最近 24 小時（ADR-0319 PR 3）。
 - ToukaHeartbeat 服務本身不變。
 
 ## 刪除、重置、記憶清除期間（舊審查報告丙-4，ADR-0287）
@@ -202,9 +215,10 @@ Proxy 在接收到 `awaken` 請求時，會檢查 `config/identity_map.json`。
 *   **SSOT**：`identity_map.json` 是唯一的身分權限源碼，原有的 `heartbeat_whitelist.json` 已正式廢除。
 
 ### 2. 擁有者 Token 效期檢查 (P26 fix) ⭐
-*   Proxy 在執行 `/heartbeat/awaken` 時，比對擁有者的 `refresh_token_exp` 是否仍有效。
-*   **Grace Period**：比對條件為 `now_sec >= (owner.refresh_token_exp + 30)`（加入 30 秒容錯），避免時鐘偏差（clock skew）在臨界點誤拒合法請求。
+*   Proxy 在執行 `/heartbeat/awaken` 時，比對擁有者最晚的續期卡到期時間（`owner.latest_refresh_exp()`：所有裝置的 session 與升級前的舊欄位取最晚，ADR-0334）是否仍有效。
+*   **Grace Period**：比對條件為 `now_sec >= (owner.latest_refresh_exp() + 30)`（加入 30 秒容錯），避免時鐘偏差（clock skew）在臨界點誤拒合法請求。
 *   超過 grace period 回傳 `HEARTBEAT_ORPHAN_AGENT`（HTTP 403）。
+*   擁有者停權中同樣回 403（原因記成 `owner_login_expired`，日誌寫停權；ADR-0334 修訂）。只看 `users.json` 裡第一位擁有者；只擋新的喚醒，已經在跑的多脈衝會跑完。
 
 ### 3. 診斷日誌等級 (P29 fix)
 *   Heartbeat 流程中的「驗證通過」等正常狀態訊息必須使用 `logger.debug()`，不得使用 `logger.info()`。
@@ -235,12 +249,14 @@ def verify_heartbeat_token(
 
 - 驗證 Agent 所屬人類擁有者（`users.json` SSOT）
 - 驗證 Refresh Token 效期（超過 30 天未登入則拒絕喚醒）
+- 擁有者停權中一律拒絕喚醒（停權會撤銷全部；升級前就停權、session 還留著的帳號也擋下；原因記成 `owner_login_expired`，ADR-0334 修訂）
+- 擁有者只登出一處時，別處還登入著就照常喚醒；登出最後一處或「登出所有地方」之後才擋（ADR-0336）
 - 驗證 Agent 是否具有 `heartbeat_awakening` capability
 
 ### 3. 安全策略映射 (Security Level) — DA24 加固 ⭐
 Heartbeat 呼叫時會根據請求參數與角色定義決定整次 run 的模式。映射由**允許清單** `_SECURITY_LEVEL_TO_AUTH` ＋ `_resolve_auth_level()` 統籌（**SSOT**，ADR-0246）：
 *   **`safe` 模式** ⮕ 脈衝期間是 **`Auto`**（無人在場：唯讀與 safe 類照跑，終端與高風險工具直接拒絕、不叫審查員）。
-*   **`full` 模式** ⮕ 脈衝期間是 **`YOLO`**（僅限已指派為 `owner` 角色的 Agent；底線 F1–F4、F7 仍拒絕）。
+*   **`full` 模式** ⮕ 脈衝期間是 **`YOLO`**（僅限已指派為 `owner` 角色的 Agent；底線 F1–F4、F7、F8 仍拒絕）。
 *   **未知值（typo/亂碼）⮕ fail-safe 回 `Manual`**（最嚴，並記 warning）。**DA24 修正**：原邏輯 `"SafeAuto" if level=="safe" else "FullYOLO"` 會把**任何非 `"safe"` 值都升級為 FullYOLO**（全自動、無 HITL）；後來僅明確的 `"full"` 才給全自動，看不懂的值先退回 SafeAuto，2c 起退回 Manual。
 
 ---
@@ -270,12 +286,12 @@ Heartbeat 呼叫時會根據請求參數與角色定義決定整次 run 的模�
 ## 📡 脈衝通訊協議 (Proxy Awakening)
 
 當排程觸發時，Heartbeat 會向 `ToukaProxy` 發送 `POST /v1/heartbeat/awaken` 請求。Payload 包含：
-- **`init_prompt`**: 自動注入當前時間標記（如 `【目前系統時間：2026-04-01 22:40:00 (週三)】`）。**DA24 加固**：呼叫端可控的 `init_prompt` 在注入 agent 特權 LLM 脈絡前，先經 H3 `sanitize_memory_content`（8000 字截斷＋注入偵測）消毒；傳給背景脈衝 loop 的也是消毒版。
+- **`init_prompt`**: 自動注入當前時間標記（如 `【目前系統時間：2026-04-01 22:40:00 (週三)】`），下一行寫「〔這是排程心跳的預設提示，由系統送出，不是人當下說的話〕」（ADR-0323；開頭那行不變，舊提示不回頭改）。**DA24 加固**：呼叫端可控的 `init_prompt` 在注入 agent 特權 LLM 脈絡前，先經 H3 `sanitize_memory_content`（8000 字截斷＋注入偵測）消毒；傳給背景脈衝 loop 的也是消毒版。
 - **`agent_id`**: 指定要喚醒的代理人。
 - **`pulse_count`**: 該次喚醒允許執行的最大連鎖反應次數。
 - **`session_id`**: 指定對話發生的頻道（通常為 `home`）。
 
-**多脈衝之間的 nudge**：兩種 nudge（脈衝補給、自主行動階段完成）以 user 角色、`name=user_intent.SYSTEM_SPEAKER` 寫進對話樹；審查員據此判斷不是人話，前端的訊息導覽列據此不畫線（雙端常數，`test_system_speaker_contract.py` 核對）。初始提示不帶這個 name。
+**多脈衝之間的 nudge**：脈衝補給以 user 角色、`name=user_intent.SYSTEM_SPEAKER` 寫進對話樹（另一種「自主行動階段完成」是模型寫出「--- … 自主行動」時切段插的，ADR-0323 拿掉切段後不再產生，舊對話裡的照舊帶這個 name；每個脈衝整段存成一則）；審查員據此判斷不是人話，前端的訊息導覽列據此不畫線（雙端常數，`test_system_speaker_contract.py` 核對）。初始提示不帶這個 name。
 
 ## 📦 部署與執行規範 (Deployment) ⭐
 為了確保容器環境的穩定性，ToukaHeartbeat 遵循以下規則：

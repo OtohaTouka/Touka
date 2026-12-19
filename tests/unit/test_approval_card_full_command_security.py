@@ -49,7 +49,6 @@ async def _approval_card(monkeypatch, name: str, args: dict[str, Any]) -> dict[s
         protocol_manager=None,
         tool_registry={name: _never_called},
         memory_tool_registry={},
-        plugin_registry={},
         enforce_advertised=False,
     )
     ctx = {

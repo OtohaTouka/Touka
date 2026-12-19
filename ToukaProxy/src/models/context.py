@@ -44,15 +44,26 @@ class PipelineContext(BaseModel):
 
     # Tier 1（可讀拒絕）：Gate 1 過濾的觀測資料
     denied_tools: list[dict[str, str]] | None = Field(
-        default=None, description="Gate 1 政策拒絕的工具（{tool, reason}）"
+        default=None,
+        description="Gate 1 政策拒絕或暫時用不到的工具（{tool, reason}；後者另帶 kind）",
     )
     tools_filtered: bool = Field(default=False, description="Gate 1 是否過濾了任何 builtin 工具")
 
     # 無痕模式（HAX G17，ADR-0086）：零殘留對話旗標
     incognito: bool = Field(default=False, description="無痕模式：零殘留對話")
 
+    # 請求帶的專案已核對可以看（只有聊天端點的 router 能設；ContextLayer 只認它）。
+    # 子代理從父 ctx 複製會帶著，但子代理的請求不帶 project_id，不會注入。
+    project_authorized: bool = Field(
+        default=False, description="請求帶的專案已核對可以看（只有聊天端點的 router 設）"
+    )
+
     # SNS 閘道建 context 時標記；模型回合失敗時對外只留固定文字
     sns_source: bool = Field(default=False, description="這一輪來自 SNS 頻道（系統寫入）")
+    # SNS 閘道寫入機器人綁的靈魂；群聊沒有呼叫者身分時照它檢查成員（ADR-0327）
+    sns_soul: str | None = Field(
+        default=None, description="SNS 機器人綁的靈魂，正式化過的編號（系統寫入）"
+    )
 
     # Hook（ADR-0292）：只有真的請求執行 UserPromptSubmit hook；上下文預覽不設
     run_hooks: bool = Field(default=False, description="這次請求要不要執行 UserPromptSubmit hook")
@@ -62,6 +73,24 @@ class PipelineContext(BaseModel):
 
     # 這一輪模型失敗、StopFailure 已發；心跳據此以 model_error 結束（ADR-0292 決定 17 修訂）
     model_failed: bool = Field(default=False, description="這一輪模型失敗（系統寫入）")
+    # 失敗的種類（retry.py 的固定名稱）；子代理據此寫出是哪一種（ADR-0318）
+    model_error_type: str | None = Field(
+        default=None, description="這一輪模型失敗的種類（系統寫入）"
+    )
+    # caller_sends_failure_text：模型失敗時不把失敗句當成回覆文字送出，由呼叫端決定怎麼送、
+    # 怎麼存（ADR-0322：群聊分發器替每位成員設）。model_failure_text 一律記下，舊串流存檔靠它
+    # 把失敗句從存下的文字拿掉（ADR-0323）
+    caller_sends_failure_text: bool = Field(
+        default=False, description="失敗句交給呼叫端送出（系統寫入）"
+    )
+    model_failure_text: str | None = Field(
+        default=None, description="這一輪的失敗句，已遮罩（系統寫入）"
+    )
+    # 主迴圈正常結束時最後一次模型回應的停止原因；子代理據此認出寫到上限被切斷（ADR-0254 修訂）
+    final_stop_reason: str | None = Field(
+        default=None,
+        description="最後一次模型回應的停止原因（end／max_tokens／refusal 等；系統寫入）",
+    )
 
     # 深入研究模式（ADR-0087）：旗標啟用時注入研究協調 Skill、引導多步搜尋＋引用報告
     deep_research: bool = Field(default=False, description="深入研究模式")

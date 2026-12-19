@@ -19,13 +19,28 @@ import { errorMsg, getErrorMessage, logSSOTError } from "@/lib/error_handler";
 import type { ToolStep } from "@/lib/tree_history";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { HelperPreview } from "./HelperPreview";
 import { IsolationNotice } from "./IsolationNotice";
+import { reviewCardText } from "@/lib/review_codes";
 
 const RISK_STYLES: Record<string, string> = {
   read_only: "bg-muted text-muted-foreground",
   safe: "bg-status-warning/15 text-status-warning",
   dangerous: "bg-status-error/15 text-status-error",
 };
+
+/**
+ * 核准時送回卡片上顯示的東西，後端對得上才算數：
+ * iso-c2 的隔離去處（none 卡）；ADR-0317 的清單 ack（卡片完整顯示清單時才有）。
+ */
+function approvalPayload(step: ToolStep): Record<string, string> {
+  const payload: Record<string, string> = {};
+  const isolation = step.approval?.isolation;
+  if (isolation?.level === "none" && isolation.fallback) payload.isolation_ack = isolation.fallback;
+  const preview = step.approval?.preview;
+  if (preview?.complete && preview.ack) payload.preview_ack = preview.ack;
+  return payload;
+}
 
 export function ToolApprovalCard({ step }: { step: ToolStep }) {
   const { t } = useTranslation();
@@ -66,14 +81,12 @@ export function ToolApprovalCard({ step }: { step: ToolStep }) {
         action === "approve"
           ? `/v1/tools/approve/${execId}`
           : `/v1/tools/reject/${execId}`;
-      // iso-c2：核准 none 卡時送回卡片上顯示的去處，後端對得上才記同意
-      const isolation = step.approval?.isolation;
-      const ack = action === "approve" && isolation?.level === "none" ? isolation.fallback : null;
-      const init: RequestInit = ack
+      const payload = action === "approve" ? approvalPayload(step) : {};
+      const init: RequestInit = Object.keys(payload).length
         ? {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ payload: { isolation_ack: ack } }),
+            body: JSON.stringify({ payload }),
           }
         : { method: "POST" };
       const res = await fetchTouka(getActiveProxyUrl(), path, init);
@@ -102,6 +115,7 @@ export function ToolApprovalCard({ step }: { step: ToolStep }) {
 
   const risk = step.approval?.risk || "dangerous";
   const isolation = step.approval?.isolation;
+  const reviewText = reviewCardText(step.approval?.reviewCode, step.approval?.reviewReason);
   const isolationUnreadable = isolation?.level === "none" && isolation.fallback === null;
   // C2-3：未隔離卡沒有完整顯示要執行的內容（後端同樣不算核准）
   const isolationIncomplete = isolation?.complete === false;
@@ -136,10 +150,24 @@ export function ToolApprovalCard({ step }: { step: ToolStep }) {
 
       {isolation && <IsolationNotice isolation={isolation} />}
 
-      {step.approval?.reviewReason && (
-        <p className="text-xs whitespace-pre-wrap break-words opacity-80">
-          {t("chat.tool_approval_card.review_reason", { reason: step.approval.reviewReason })}
-        </p>
+      {reviewText && (
+        <div className="text-xs opacity-80 flex flex-col gap-0.5" data-testid="review-code-text">
+          {/* ADR-0355：第一句一律是固定文字；審查員（模型）的原文只附在後面 */}
+          <p className="font-bold">{t(reviewText.lead)}</p>
+          {reviewText.detail && <p>{t(reviewText.detail)}</p>}
+          {reviewText.quote && !step.approval?.reviewReason && (
+            <p className="text-muted-foreground">{t("chat.tool_approval_card.review_code.no_reason")}</p>
+          )}
+          {reviewText.quote && step.approval?.reviewReason && reviewText.quoteLabel && (
+            <p>{t(reviewText.quoteLabel)}</p>
+          )}
+          {reviewText.quote && step.approval?.reviewReason && (
+            // 模型寫的字放進有左邊框的引用區塊：看得出不可信的字從哪裡開始、到哪裡結束
+            <blockquote className="border-l-2 border-border pl-2 whitespace-pre-wrap break-words" data-testid="review-reason-quote">
+              {step.approval.reviewReason}
+            </blockquote>
+          )}
+        </div>
       )}
 
       {step.approval?.hookReason !== undefined && (
@@ -155,6 +183,9 @@ export function ToolApprovalCard({ step }: { step: ToolStep }) {
           {argsPreview}
         </div>
       )}
+
+      {/* 代理人寫的參數可能假造一份清單：小幫手掃到的放在最後、緊接著按鈕 */}
+      {step.approval?.preview && <HelperPreview preview={step.approval.preview} />}
 
       <div className="flex items-center gap-2">
         <Button

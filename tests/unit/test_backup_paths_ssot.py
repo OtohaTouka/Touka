@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import threading
 import types
 import zipfile
 from pathlib import Path
@@ -26,7 +27,7 @@ from src.models.identity import AgentIdentity
 from src.routers import system as system_router
 from src.routers.auth import get_current_user
 from src.services import backup_scheduler_service as scheduler
-from src.services import system_backup
+from src.services import step_up_service, system_backup
 from src.services.agent_reset import orchestrator as O
 from src.services.agent_reset.primitives import StorePurger
 from src.services.auth_service import AuthService
@@ -149,6 +150,8 @@ def test_create_backup_and_restore_pass_the_same_proxy_paths(monkeypatch, proxy_
     restore_seen = _capture_run(monkeypatch, system_router)
     monkeypatch.setattr(system_router.time, "sleep", lambda _s: None)
     monkeypatch.setattr(system_router.os, "_exit", lambda _code: None)
+    # 還原成功時行程會重啟、「還原中」的旗標不清；這裡不重啟，換一個只給這個測試的旗標（ADR-0352）
+    monkeypatch.setattr(step_up_service, "_restore_running", threading.Event())
 
     system_backup.create_backup()
     system_router._execute_restore(system_backup.backup_script(), tmp_path / "b.zip")

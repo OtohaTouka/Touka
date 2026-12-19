@@ -10,7 +10,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from src.models.identity import AgentIdentity
-from src.models.session_persistence import SavedResult
+from src.models.session_persistence import SavedResult, SessionChanges
+from src.tools.builtin import system
 from src.tools.builtin.system import activate_skill
 from src.utils.async_db import SessionSnapshot
 
@@ -126,3 +127,94 @@ async def test_activate_skill_save_contains_skill(mock_skill, mock_perm, mock_se
     assert "biz" in args[2].active_skills
     assert "existing" in args[2].active_skills
     assert args[3] == _IDENTITY
+
+
+# ── connect_mcp_server：同一套規則 ────────────────────────────────────────────
+
+
+@pytest.fixture
+def chat(monkeypatch):
+    """設定裡有一台開、一台關；回 (對話, 存檔的替身)."""
+    servers = {"on": {"command": "x"}, "off": {"command": "x", "enabled": False}}
+    monkeypatch.setattr(system.config_utils, "config_exists", lambda _name: True)
+    monkeypatch.setattr(
+        system.config_utils, "read_config_json", lambda _name: {"mcpServers": servers}
+    )
+    row = {**_session(), "active_mcp_servers": ["first"]}
+    save = AsyncMock(
+        return_value=SavedResult(status="saved", representation="full", revision="next")
+    )
+    monkeypatch.setattr(
+        system.session_service, "read_persistence_snapshot",
+        AsyncMock(return_value=SessionSnapshot(row, "rev")),
+    )
+    monkeypatch.setattr(system.session_service, "conditional_save_session", save)
+    return row, save
+
+
+async def _connect(server_id: str, **extra) -> str:
+    context = {"session_id": "s1", "identity": _IDENTITY, "agent_id": "TestAgent", **extra}
+    return await system.connect_mcp_server(server_id, **context)
+
+
+async def test_connecting_a_server_adds_it_to_this_chat(chat):
+    _row, save = chat
+    assert (await _connect("on")).startswith("Success")
+    [changes] = [arg for arg in save.await_args.args if isinstance(arg, SessionChanges)]
+    assert changes.active_mcp_servers == ["first", "on"]
+    assert changes.model_fields_set == {"active_mcp_servers"}
+
+
+@pytest.mark.parametrize(
+    ("server_id", "extra", "said"),
+    [
+        ("off", {}, "disabled"),
+        ("nope", {}, "not found"),
+        ("first", {}, "not found"),
+        ("on", {"session_id": None}, "No session_id"),
+        ("on", {"agent_id": "Someone"}, "not bound to you"),
+    ],
+)
+async def test_what_cannot_be_connected_changes_nothing(chat, server_id, extra, said):
+    _row, save = chat
+    assert said in await _connect(server_id, **extra)
+    save.assert_not_awaited()
+
+
+async def test_connecting_twice_saves_once(chat):
+    row, save = chat
+    row["active_mcp_servers"].append("on")
+    assert "already connected" in await _connect("on")
+    save.assert_not_awaited()
+
+
+async def test_a_connection_that_was_not_saved_is_not_a_success(chat):
+    _row, save = chat
+    save.side_effect = OSError("db at D drive")
+    result = await _connect("on")
+    assert "Success" not in result
+    assert "drive" not in result
+
+
+# ── agent_control：換模型 ─────────────────────────────────────────────────────
+
+
+async def test_switching_the_model_changes_only_my_own(monkeypatch):
+    switched = []
+    monkeypatch.setattr(system, "get_active_brain", lambda _who: "old-model")
+    monkeypatch.setattr(system, "set_active_brain", lambda who, to: switched.append((who, to)))
+
+    result = await system.agent_control("switch_brain", _IDENTITY, target_model="new-model")
+
+    assert "from old-model to new-model" in result
+    assert switched == [(_IDENTITY, "new-model")]
+
+
+@pytest.mark.parametrize(
+    ("action", "target"), [("switch_brain", None), ("switch_brain", "ToukaSoul"), ("reboot", "x")]
+)
+async def test_a_switch_that_makes_no_sense_is_refused(monkeypatch, action, target):
+    monkeypatch.setattr(
+        system, "set_active_brain", lambda *_args: pytest.fail("不該換模型")
+    )
+    assert (await system.agent_control(action, _IDENTITY, target_model=target)).startswith("Error")

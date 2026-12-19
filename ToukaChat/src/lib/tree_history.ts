@@ -1,6 +1,7 @@
 import type { ChatAttachment } from '@/lib/chat/attachment';
-import type { Interjection } from '@/lib/types';
+import type { Interjection, ReviewCode } from '@/lib/types';
 import type { RoundInterruption } from '@/lib/chat/interjections';
+import type { TurnNotice } from '@/lib/chat/turnNotices';
 
 // iso-c2：審批卡上的隔離狀態。level 為 none 時 fallback 是人核准後的執行方式；
 // 事件看不懂時一律成 level none、fallback null，卡片據此不讓核准（fail-closed）。
@@ -19,16 +20,26 @@ export interface ToolStepIsolation {
 }
 
 // hitl-unification H3：統一審批卡（tool_approval_request/resolved 事件）的步驟附載。
+// ADR-0317：小幫手核准前掃描到的清單。ack 只在卡片完整顯示時有，核准時送回；卡片答完就丟掉
+export interface ToolStepPreview {
+  text: string;
+  complete: boolean;                                // 卡片放得下整份清單
+  helperWindow: boolean;                            // 核准後小幫手還會在電腦上跳視窗
+  ack?: string;
+}
+
 export interface ToolStepApproval {
-  execId: string;                                   // approve/reject 端點的解算鍵
+  execId?: string;                                  // approve/reject 端點的解算鍵；後端存的步驟（心跳、SNS、ADR-0319）沒有
   risk?: string;                                    // read_only | safe | dangerous
   timeout?: number;                                 // 逾時秒數（倒數顯示用）
   // 解算結果（含逾時自動拒；isolation_* 是核准沒算數的兩種隔離結果，approval_flow 的 verdict）
-  decision?: 'approved' | 'rejected' | 'timeout' | 'isolation_unacknowledged' | 'isolation_incomplete';
+  decision?: 'approved' | 'rejected' | 'cancelled' | 'timeout' | 'isolation_unacknowledged' | 'isolation_incomplete';
   reviewReason?: string;                            // Auto 審查員轉人的理由（ADR-0246）
+  reviewCode?: ReviewCode;                          // 審查員分類碼：卡上第一句依它寫（ADR-0355）
   hookReason?: string;                              // 管理員設定的 hook 要人確認（可為空字串，ADR-0292）
   humanOnly?: boolean;                              // 只有人能核准（底線；審查員與 YOLO 不能放行）
   isolation?: ToolStepIsolation;                    // 事件沒帶就照舊顯示（iso-c2）
+  preview?: ToolStepPreview;                        // 小幫手掃描到的清單（ADR-0317）
 }
 
 export interface ToolStepInteraction {
@@ -47,6 +58,17 @@ export interface ToolStep {
   // awaiting_approval：H3 審批卡狀態——人類批准後由 tool_start 就地升級為 running
   status: 'awaiting_approval' | 'running' | 'success' | 'error';
   result?: unknown;
+  /** tool_result 事件的 error_class（ADR-0319：組下一輪的工具紀錄用；舊資料沒有）。 */
+  errorClass?: string;
+  /**
+   * chat-readability A2（舊資料沒有）：textAt＝這一步建立時回覆已經寫了多少字（UTF-16，和字串長度一樣），
+   * 畫面照它把文字和工具穿插；finishedAt＝完成時間（epoch 毫秒）；durationMs＝耗時；
+   * blocked＝沒有對應開始事件的失敗結果——被擋下、沒有執行。
+   */
+  textAt?: number;
+  finishedAt?: number;
+  durationMs?: number;
+  blocked?: boolean;
   approval?: ToolStepApproval;
   interaction?: ToolStepInteraction;
 }
@@ -61,7 +83,7 @@ export interface ContextBreakdown {
 
 // 結構化進度（touka_progress）：Agent 複數行動的可觀察狀態，依 kind 收斂。
 export interface AgentProgress {
-  kind: string;            // react_slots | repair | group | creation_stage | tool_retry | token_usage | generation_failure
+  kind: string;            // react_slots | repair | group | creation_stage | tool_retry | token_usage | review_usage | generation_failure
   current?: number;
   total?: number;
   attempt?: number;
@@ -101,12 +123,25 @@ export interface MessageNode {
    *  隨樹進 session 持久化（後端 MessageNode extra:allow 原樣收存），
    *  MessageItem 以摺疊區塊顯示（預設收合）。 */
   thinking?: string;
+  /** 使用者訊息不是打字送出的：點成品框送出（'touch'）。後端原樣收存，那一輪的審查不放寬；
+   *  重新產生、編輯重送時照抄。打字送出的沒有這個欄位。 */
+  origin?: 'touch';
   /** ADR-0249：這一回合中已送達的插話（第 N 步）；不算回合，組歷史時加成標註。 */
   interjections?: Interjection[];
   /** ADR-0249 第 4b 段：這一回合被 Ctrl+Enter 打斷的那幾輪（第 N 步）。 */
   interruptions?: RoundInterruption[];
-  /** ADR-0292：串流以錯誤結束；只用來顯示，組歷史時不送給模型（後端原樣收存）。 */
+  /** ADR-0292：串流以錯誤結束；畫面標「這一輪回覆失敗」，組歷史時加記號（ADR-0318；後端原樣收存）。 */
   generationFailed?: boolean;
+  /** ADR-0318：使用者停止了這一輪；畫面不變，組歷史時加記號（後端原樣收存）。 */
+  generationStopped?: boolean;
+  /** ADR-0322：SNS 回覆送不出去（後端寫入）；畫面標「沒有送到」，組歷史時加記號。 */
+  deliveryFailed?: boolean;
+  /** ADR-0322：送不出去的平台代號（discord、telegram…）；只用來對到固定名稱。 */
+  deliveryPlatform?: string;
+  /** ADR-0322 PR 2b：這一輪的小提示（工具計時、攔截、中斷、警告）；只給畫面看，不送給模型。 */
+  notices?: TurnNotice[];
+  /** ADR-0341 PR 3：這一回合改了哪些檔（回合卡片）；只給畫面看，不送給模型。顯示前照 parseTurnFiles 讀。 */
+  changedFiles?: unknown;
 }
 
 export interface TreeHistory {
@@ -148,6 +183,12 @@ export const getLinearMessages = (hist: TreeHistory): MessageNode[] => {
   return linear;
 };
 
+/**
+ * 畫面上的最後一則：下一則接在它後面。`currentId` 不一定是它——刪掉重新產生的回覆、切到中間的分支後，
+ * `currentId` 停在有子節點的那一則，畫面卻照預設路徑顯示到底；照它接會讓看得到的回覆從對話裡消失。
+ */
+export const lastVisibleId = (hist: TreeHistory): string | null => getLinearMessages(hist).at(-1)?.id ?? null;
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const migrateFlatToTree = (flatOrTree: any): TreeHistory => {
   if (!flatOrTree) return { messages: {}, currentId: null };
@@ -167,7 +208,7 @@ export const migrateFlatToTree = (flatOrTree: any): TreeHistory => {
         const msg: any = rawMessages[id];
         history[id] = {
           ...msg,
-          id: msg.id || id,
+          id, // 一律用編號本身：節點自己寫的 id 可能指到別則（ADR-0357）
           parentId: msg.parentId || null,
           childrenIds: msg.childrenIds || []
         };

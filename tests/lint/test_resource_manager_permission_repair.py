@@ -43,6 +43,16 @@ EXPECTED_RETRY = {
     "make_dir": True,
     "iter_files": True,
     "stat_files": True,
+    "tree_entries": True,
+    "read_git_index": True,  # 下載專案的名單（ADR-0332 PR B）
+    # 讀 git（ADR-0341）：只讀、不跟隨連結
+    "git_dir_of": True,
+    "git_read": True,
+    "git_list": True,
+    "git_pack": True,
+    "project_lstat": True,
+    "project_read": True,  # 讀 git 的狀態與快照（ADR-0341 PR 1b）
+    "read_project_rules_file": True,  # 給審查員的規則「從 AGENTS.md 匯入」（ADR-0340 E3）
     "list_directory": True,
     "list_child_names": True,
     "glob_search": True,
@@ -75,6 +85,11 @@ EXPECTED_RETRY = {
     "zone_access": True,
     "rename_agent_container": False,
     "remove_custom_model_dir": False,
+    # ADR-0328：建立靈魂時把殘留的封存搬到 retired（改名不重試）
+    "retire_legacy_dir": False,
+    # ADR-0355：核准卡統計檔輪替前看大小、端點只讀尾端
+    "file_size": True,
+    "read_file_tail": True,
 }
 # 方法 → (類別, 理由裡必須出現的摘要)
 EXPECTED_EXEMPT = {
@@ -89,18 +104,26 @@ EXPECTED_EXEMPT = {
     "is_protected_path": ("path_only", "路徑"),
     "get_vault_path": ("path_only", "路徑"),
     "is_within_workspace": ("path_only", "路徑"),
+    "get_retired_dir": ("path_only", "路徑"),
     "read_json": ("delegates", "read_file_text"),
     "write_json": ("delegates", "write_file_text"),
     "query_ui_conversations": ("delegates", "query_ui_conversations"),
-    "zone_read_json": ("delegates", "zone_read_text"),
-    "zone_write_json": ("delegates", "zone_write_text"),
     "zone_walk": ("generator", "走訪"),
     "zone_walk_open": ("generator", "開檔"),
+    "project_walk": ("generator", "開檔"),
+    "git_walk": ("generator", "走訪"),  # ADR-0341 PR 1b
     "zone_handoff": ("generator", "交出"),
     "handoff_cwd": ("generator", "交出"),
 }
 # 有標記的私有方法（retry=True 的區內方法要呼叫它，所以它自己也要 retry=True）
-EXPECTED_PRIVATE_RETRY = {"_zone_target": True}
+EXPECTED_PRIVATE_RETRY = {
+    "_zone_target": True,
+    "_git_file": True,
+    "_git_dirs": True,
+    "_not_a_folder": True,
+    "_repo_path": True,  # 讀 git 路上每一層比對區的身分（ADR-0341 PR 1b）
+    "_zone_checked": True,
+}
 
 IO_MODULES = ("os", "shutil", "tempfile", "zipfile", "io")
 RATCHET_MODULES = frozenset({*IO_MODULES, "os.path"})
@@ -123,11 +146,13 @@ WRITE_ATTRS = frozenset(
 )
 IO_HELPERS = frozenset(
     {"validate_no_symlink_escape", "ensure_no_links", "read_text_no_follow", "read_bytes_no_follow",
-     "kind_no_follow", "open_read_no_follow", "walk_no_follow", "walk_open_no_follow"}
+     "kind_no_follow", "lstat_no_follow", "open_read_no_follow", "walk_no_follow",
+     "walk_open_no_follow", "walk_select_pruned"}
 )
 WRITE_IO_HELPERS = frozenset(
     {"write_text_no_follow", "replace_text_no_follow", "remove_no_follow", "write_bytes_no_follow",
-     "make_dirs_no_follow", "remove_tree_no_follow", "rename_entry_no_follow", "ensure_anchor"}
+     "make_dirs_no_follow", "remove_tree_no_follow", "rename_entry_no_follow", "ensure_anchor",
+     "move_entry_no_follow"}
 )
 EXTERNAL_READ_DELEGATES = frozenset({"self._ui_conversation_reader.query_ui_conversations"})
 CATEGORIES = frozenset({"swap_semantics", "path_only", "delegates", "generator"})

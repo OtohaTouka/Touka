@@ -10,7 +10,7 @@
 2. 伺服器端密碼策略 ``validate_new_password``（非空且 ≥8）：``create_user``／
    ``admin_update_user``／``change_own_password`` 三寫入點共用（自助端點的
    pydantic min_length=8 保留＝縱深防禦）。
-3. 真密碼變更的既有語意保留：強制登出（refresh_token_exp=None）照舊。
+3. 真密碼變更的既有語意保留：強制登出（所有續期卡作廢，`latest_refresh_exp()` 是 None）照舊。
 
 修復 1（事故餘波「一小時後才鎖死」的另一半）：改密碼只清 refresh，**既有 access
 token 仍可存活最長 1 小時**（TTL=3600s 的無狀態 JWT）——被害者前端毫不知情、
@@ -73,7 +73,7 @@ def test_empty_password_in_update_keeps_old_password(services):
 
     refreshed = auth.get_user_by_id(user.id)
     assert auth.verify_password(OLD_PW, refreshed.hashed_password), "空密碼不得覆蓋舊密碼"
-    assert refreshed.refresh_token_exp is not None, "未變更密碼不得強制登出"
+    assert refreshed.latest_refresh_exp() is not None, "未變更密碼不得強制登出"
     assert refreshed.owned_agents == ["Sumi"]  # 其他欄位照常更新
 
 
@@ -108,7 +108,7 @@ def test_real_password_change_still_works_and_forces_logout(services):
     refreshed = auth.get_user_by_id(user.id)
     assert auth.verify_password(NEW_PW, refreshed.hashed_password)
     assert not auth.verify_password(OLD_PW, refreshed.hashed_password)
-    assert refreshed.refresh_token_exp is None, "真密碼變更必須維持強制登出"
+    assert refreshed.latest_refresh_exp() is None, "真密碼變更必須維持強制登出"
 
 
 # ── 伺服器端密碼策略：三寫入點 ───────────────────────────────────────────────────
@@ -140,7 +140,7 @@ def test_change_own_password_valid_still_works(services):
     users.change_own_password(user.id, OLD_PW, NEW_PW)
     refreshed = auth.get_user_by_id(user.id)
     assert auth.verify_password(NEW_PW, refreshed.hashed_password)
-    assert refreshed.refresh_token_exp is None  # 改密碼＝強制重新登入（DA25 語意保留）
+    assert refreshed.latest_refresh_exp() is None  # 改密碼＝強制重新登入（DA25 語意保留）
 
 
 # ── 端點級整合：事故的精確重演（PATCH 帶空密碼）───────────────────────────────────

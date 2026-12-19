@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Any
 from memory_server.utils.no_follow import LinkRefusedError
 
 from src.services.completion import complete_once
+from src.services.hooks.tool_hooks import STOPPED_REASON
 from src.services.review.budget import (
     cost_ceiling_exceeded,
     depth_allows_spawn,
@@ -35,9 +36,12 @@ from src.services.review.budget import (
 from src.services.review.evidence import (
     AGENT_BUSY,
     AWAITING_HUMAN_APPROVAL,
+    CARD_UNSHOWABLE_COMMAND,
     NO_HUMAN_DECISION,
     NO_ISOLATED_ENVIRONMENT,
     REJECTED_BY_HUMAN,
+    STOPPED_BEFORE_FINISH,
+    STOPPED_BEFORE_REVIEW,
     bundle_digest,
     collect_evidence,
     policy_command_gate,
@@ -54,7 +58,8 @@ if TYPE_CHECKING:
     from memory_server.utils.zone_paths import ZonePath
 
     from src.models.identity import AgentIdentity
-    from src.services.review.evidence import CommandApprover, CommandReviewer
+    from src.services.auto_reviewer import CommandReviewer
+    from src.services.review.evidence import CommandApprover
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +74,9 @@ _HUMAN_GATE = {
     REJECTED_BY_HUMAN: "human_rejected_command",
     NO_ISOLATED_ENVIRONMENT: "isolation_unavailable",
     AGENT_BUSY: "agent_busy",
+    CARD_UNSHOWABLE_COMMAND: "approval_card_unshowable",  # ADR-0346
+    STOPPED_BEFORE_REVIEW: STOPPED_REASON,  # ADR-0354：停止不算被拒
+    STOPPED_BEFORE_FINISH: STOPPED_REASON,
 }
 # 個人空間或證據檔的路上有連結（ADR-0293）：這一輪不送審、不計次數，固定原因轉人
 EVIDENCE_REFUSED = "蒐證被拒：個人空間或證據檔的路上有連結，不跟隨；需人工確認"
@@ -142,15 +150,23 @@ async def run_review_round(
     approver: CommandApprover | None = None,
     reviewer: CommandReviewer | None = None,
     project_root: Path | None = None,
+    target_agent_id: str | None = None,
+    conversation: str | None = None,
+    session_id: str | None = None,
+    stopped: Callable[[], bool] = lambda: False,
 ) -> ReviewOutcome:
     """跑一輪審查並把結論落板；回 ReviewOutcome（供主 agent／工具層格式化）.
 
     ``auth_level`` 決定 verification_cmd 走哪一級終端指令政策；CONFIRM 級指令只在有
     ``approver``（有人在場）且人類對該條核准時執行。未帶＝Manual；沒被核准（無人在場、
     逾時、被拒）＝不執行、本輪不送審（B1）。Auto 下 REVIEW 級指令先問 ``reviewer``（審查員）。
+    讀看板和寫結論用同一組 ``target_agent_id``＋``conversation``（呼叫端算一次，ADR-0343）。
+    ``session_id``、``stopped``：按停止時殺得到驗證指令，並且不送審（ADR-0318 2026-12-16 修訂）。
     """
     # --- 以看板新鮮狀態為準（attempts/locked/risk 可能已被前輪更新）---
-    state = await manager.get_current_mission(parent_identity)
+    state = await manager.get_current_mission(
+        parent_identity, target_agent_id, conversation=conversation
+    )
     fresh = next((t for t in state.tasks if t.id == task.id), None) if state else None
     if fresh is None:
         return ReviewOutcome(_BLOCK, None, "", f"task '{task.id}' not found on board")
@@ -181,6 +197,8 @@ async def run_review_round(
             attempts_increment=attempts_increment,
             review_locked=lock,
             stash_fixes=stash,
+            target_agent_id=target_agent_id,
+            conversation=conversation,
         )
 
     # --- 1. 永鎖：不再開審（human-ack 路徑）---
@@ -215,6 +233,8 @@ async def run_review_round(
             identity=parent_identity,
             project_root=project_root,
             consent=approver.take_consent if approver is not None else None,
+            session_id=session_id,
+            stopped=stopped,
         )
     except LinkRefusedError:
         await _record(_BLOCK, reviewer_id=gate_reviewer_id)

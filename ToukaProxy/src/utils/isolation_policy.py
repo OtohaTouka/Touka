@@ -21,6 +21,9 @@ IsolationLevel = Literal["none", "landlock", "executor"]
 ISOLATION_LEVELS: tuple[str, ...] = get_args(IsolationLevel)
 
 TERMINAL_ACTION = "terminal_execute"
+# git 寫入工具（ADR-0341）：只在專用空間的專案、在執行器裡跑；不是專用空間的專案在政策就拒絕
+GIT_WRITE_TOOL = "git_write"
+NOT_IN_PROJECT_SPACE = "not_in_project_space"
 # 終端以外、一定要在隔離下執行的工具（含兩個演化舊別名）
 ISOLATION_REQUIRED_TOOLS: frozenset[str] = frozenset(
     {
@@ -29,6 +32,7 @@ ISOLATION_REQUIRED_TOOLS: frozenset[str] = frozenset(
         "verify_mcp_locally",
         "create_mcp",
         "scaffold_mcp",
+        GIT_WRITE_TOOL,
     }
 )
 # 終端工具的兩個註冊名（同 BUILTIN_EXECUTION_BINDINGS）與互審驗證指令（同意帳本的種類名）
@@ -44,6 +48,7 @@ ISOLATION_WIRED_ACTIONS: frozenset[str] = TERMINAL_TOOLS | {
     "verify_mcp_locally",
     "create_mcp",
     "scaffold_mcp",
+    GIT_WRITE_TOOL,
 }
 RUNNER_NOT_WIRED = "runner_not_wired"
 # 要隔離、但沒接 runner 的動作：審批卡依工具一律寫「未隔離」（direct），不看帳本與原因
@@ -76,7 +81,8 @@ _FEATURE_MIN_ABI: dict[str, int] = {
 # 所有點開頭的名稱另由規則涵蓋，不列在這裡。
 TOUKA_TOPLEVEL_PROTECTED: frozenset[str] = frozenset(
     {
-        "toukachat", "toukadispatch", "toukaheartbeat", "toukaide", "toukamemory", "toukaproxy",
+        "toukachat", "toukadispatch", "toukaheartbeat", "toukaide", "toukalocal", "toukamemory",
+        "toukaproxy",
         "docs", "nginx", "scripts", "searxng", "tests", "violations",
         "agents.md", "contributing.md", "handover.md", "license", "notice", "readme.md",
         "readme_quickstart.md", "security.md", "openapi.json", "mkdocs.yml",
@@ -121,8 +127,9 @@ def landlock_features(abi: int) -> frozenset[str]:
 
 # 技能名稱（演化工具的資料夾 ``mcp_servers/managed/<skill>``）：單層、英數開頭
 SKILL_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
-WINDOWS_RESERVED_NAMES = frozenset({"con", "prn", "aux", "nul"}) | {
-    f"{prefix}{number}" for prefix in ("com", "lpt") for number in range(1, 10)
+# Windows 的裝置名稱（小寫比對；COM／LPT 含 0 與上標數字）：技能名稱與 repo 路徑段共用這一份
+WINDOWS_RESERVED_NAMES = frozenset({"con", "prn", "aux", "nul", "conin$", "conout$"}) | {
+    f"{prefix}{number}" for prefix in ("com", "lpt") for number in "0123456789¹²³"
 }
 
 

@@ -18,7 +18,6 @@ from src.services import auto_reviewer as reviewer_module
 from src.services import tool_executor as executor_module
 from src.services.approval_service import approval_service
 from src.services.auto_reviewer import AutoReviewer
-from src.services.completion import CompletionResult
 from src.services.hooks import background, lifecycle, tool_hooks
 from src.services.hooks.runners import RunResult
 from src.services.hooks.service import HookService
@@ -26,6 +25,8 @@ from src.services.permission_service import permission_service
 from src.services.review.budget import _reset_review_ledger
 from src.services.tool_executor import ToolExecutor
 from src.utils.user_intent import chat_intent
+
+from tests.support.review import REVIEW_ALLOW, CountingCompleter
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -35,7 +36,6 @@ if TYPE_CHECKING:
 SOUL = AgentIdentity.for_role(agent_id="HookWiringProbe", role="Owner", is_human=False)
 WAIT_S = 5.0
 HTTP_HOOK = {"type": "http", "url": "http://127.0.0.1:9/hook"}
-REVIEW_ALLOW = '{"verdict": "allow", "reason": "the user asked for it"}'
 REVIEW_DENY = '{"verdict": "deny", "reason": "clearly harmful"}'
 
 
@@ -44,17 +44,21 @@ class FakeHttp:
     """假的 http runner：記下每次的事件內容，依事件回指定的回應內容。
 
     ``failing`` 裡的事件回 500；``gates`` 裡的事件等到 Event 被 set 才回（內容先記下）。
+    ``during`` 在 hook 正在跑的時候做一件事（例如按停止）。
     """
 
     bodies: dict[str, str] = field(default_factory=dict)
     calls: list[dict[str, Any]] = field(default_factory=list)
     failing: set[str] = field(default_factory=set)
     gates: dict[str, asyncio.Event] = field(default_factory=dict)
+    during: dict[str, Callable[[], None]] = field(default_factory=dict)
 
     async def __call__(self, _hook: Any, payload: bytes, **_kwargs: Any) -> RunResult:
         body = json.loads(payload)
         event = body["hook_event_name"]
         self.calls.append(body)
+        if event in self.during:
+            self.during[event]()
         if event in self.gates:
             await self.gates[event].wait()
         if event in self.failing:
@@ -101,17 +105,6 @@ async def until(predicate: Callable[[], Any]) -> None:
             await asyncio.sleep(0.005)
 
 
-class FakeCompleter:
-    def __init__(self, text: str) -> None:
-        self.text = text
-        self.calls = 0
-
-    async def __call__(self, *_args: Any, **_kwargs: Any) -> CompletionResult:
-        self.calls += 1
-        return CompletionResult(text=self.text, usage={}, cost_usd=0.0, stop_reason="end",
-                                error=None)
-
-
 class Recorder:
     def __init__(self, result: str = '{"ok": true, "lines": 3}') -> None:
         self.result = result
@@ -132,8 +125,8 @@ def clean_approval_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     _reset_review_ledger()
 
 
-def use_reviewer(monkeypatch: pytest.MonkeyPatch, text: str = REVIEW_ALLOW) -> FakeCompleter:
-    completer = FakeCompleter(text)
+def use_reviewer(monkeypatch: pytest.MonkeyPatch, text: str = REVIEW_ALLOW) -> CountingCompleter:
+    completer = CountingCompleter(text)
     config = {"model": "claude-haiku-5-5", "max_tokens": 300, "timeout_s": 7.0}
     monkeypatch.setattr(
         executor_module, "auto_reviewer", AutoReviewer(completer, config_loader=lambda: config)
@@ -154,7 +147,7 @@ def executor_with(monkeypatch: pytest.MonkeyPatch, registry: dict[str, Any]) -> 
     monkeypatch.setattr(executor_module, "BUILTIN_EXECUTION_BINDINGS", bindings)
     monkeypatch.setattr(permission_service, "evaluate_policy", policy.evaluate)
     return ToolExecutor(
-        protocol_manager=None, tool_registry=registry, memory_tool_registry={}, plugin_registry={},
+        protocol_manager=None, tool_registry=registry, memory_tool_registry={},
         enforce_advertised=False,
     )
 
@@ -162,7 +155,7 @@ def executor_with(monkeypatch: pytest.MonkeyPatch, registry: dict[str, Any]) -> 
 async def run_tool(
     executor: ToolExecutor, name: str, args: dict[str, Any], *,
     present: bool = True, mode: str = "Auto", approve: bool | None = None,
-    extra: dict[str, Any] | None = None,
+    extra: dict[str, Any] | None = None, for_model: bool = False,
 ) -> tuple[str, list[dict[str, Any]]]:
     """跑一次；``approve`` 不是 None 時必須跳卡並以該決定解算。"""
     ctx: dict[str, Any] = {
@@ -174,7 +167,9 @@ async def run_tool(
         ctx["resumable_stream"] = True
     queue: asyncio.Queue = asyncio.Queue()
     async with asyncio.timeout(WAIT_S):
-        task = asyncio.create_task(executor.execute_to_queue(name, args, "req-hook", ctx, queue))
+        task = asyncio.create_task(
+            executor.execute_to_queue(name, args, "req-hook", ctx, queue, for_model=for_model)
+        )
         if approve is not None:
             while not approval_service._pending:
                 assert not task.done(), "應該跳出審批卡"

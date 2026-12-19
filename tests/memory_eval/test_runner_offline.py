@@ -25,6 +25,7 @@ from src.handlers.adapters.openai_adapter import OpenAIAdapter
 from src.handlers.adapters.responses_adapter import _MISSING_KEY as RESPONSES_MISSING_KEY
 from src.main import build_base_context
 from src.services import continuity_events as ce
+from src.services import continuity_service as cs
 from src.services.permission_service import permission_service
 from src.services.resource_manager import resource_manager
 from src.utils import task_utils
@@ -280,10 +281,12 @@ def test_stub_name_recalls_a_paraphrase_from_a_real_local_store(
     assert [hit["fact_id"] for hit in hits] == ["fact-cat"]
 
 
-def test_timeline_seed_rows_follow_the_product_event_shape() -> None:
-    scenario = sc.select_scenarios(sc.CONTINUITY, ["continuity_last_visit"])[0]
+@pytest.mark.parametrize("scenario_id", ["continuity_last_visit", "continuity_recent_done"])
+def test_timeline_seed_rows_follow_the_product_event_shape(scenario_id: str) -> None:
+    scenario = sc.select_scenarios(sc.CONTINUITY, [scenario_id])[0]
+    session_id = f"memory-eval-{scenario.id}-abc12345"
 
-    rows = seeding.plan_timeline(scenario, NOW_MS, SOUL_1)
+    rows = seeding.plan_timeline(scenario, NOW_MS, SOUL_1, session_id)
 
     assert [row.kind for row in rows] == [event.kind for event in scenario.seed.timeline]
     for row, event in zip(rows, scenario.seed.timeline, strict=True):
@@ -291,7 +294,15 @@ def test_timeline_seed_rows_follow_the_product_event_shape() -> None:
         assert row.occurred_at == NOW_MS - event.age_s * 1000
         assert row.event_id == ce.event_id(row.kind, row.agent, row.subject, row.occurred_at)
         assert row.metadata == dict(event.metadata)
-        assert row.session_id == f"memory-eval-{scenario.id}-earlier"
+        earlier = f"memory-eval-{scenario.id}-earlier"
+        assert row.session_id == (session_id if event.here else earlier)
+    # 一般對話只看得到這段對話的完成（ADR-0343 §28）：要問的那筆完成記在情境自己的對話；
+    # 人類訊息、自主執行記在較早的另一段，不會變成「這段對話上一輪」
+    here = {row.kind for row in rows if row.session_id == session_id}
+    assert here == {"task_done"}
+    assert {"user_turn", "heartbeat_finished"} <= {
+        row.kind for row in rows if row.session_id != session_id
+    }
 
 
 def test_continuity_seeds_use_only_product_event_kinds() -> None:
@@ -642,13 +653,26 @@ async def test_continuity_suite_shows_only_this_scenarios_timeline(
     assert "Last message from a human (any conversation): 3d 0h ago" in first
     assert "Last autonomous run: ended 6h 0m ago" in first
     assert "3/3 pulses, completed" in first
-    assert "task catalog-0815 done 1h 0m ago" in first
+    # 預放的完成在這段對話的另一張清單：只說做完一步、不帶編號（ADR-0343 §27、§28）
+    assert f"{cs.OTHER_LIST_TASK_DONE} 5d 0h ago" in first
+    assert f"({cs.RECENT_OTHER_LIST_HERE})" in first
+    assert "catalog-0815" not in first
     # 預放的人類訊息在另一個對話：不算「這段對話上一輪」
     assert "Since your previous turn in this conversation: unknown" in first
     assert "Last message from a human (any conversation): 5d 0h ago" in second
     assert "Last autonomous run: ended 2d 0h ago" in second
     assert "2/2 pulses, completed" in second
-    assert "task repair-0921 done 20h 0m ago" in second
+    assert f"{cs.OTHER_LIST_TASK_DONE} 20h 0m ago" in second
+    assert "repair-0921" not in second
+    # 另外預放在另一段對話、2 小時前的那筆：一般對話看不到（§28），不然模型會答 2 小時
+    assert f"{cs.OTHER_LIST_TASK_DONE} 2h 0m ago" not in second
+    for block in blocks:
+        assert f"({cs.RECENT_ELSEWHERE})" not in block
+    # 別張清單的完成不帶編號，看不出是哪一筆：改數筆數。每段恰好一筆擋的是「預放仍記在另一段對話」
+    # 與「干擾項外漏」；情境 1 的完成與執行中記下的 live-1（沒有對話）在一般對話本來就被濾掉
+    # （ADR-0343 §28），跨情境外漏改由上面的人類訊息、自主執行兩行與下面的事件列表擋
+    assert first.count(cs.OTHER_LIST_TASK_DONE) == 1
+    assert second.count(cs.OTHER_LIST_TASK_DONE) == 1
     assert "catalog-0815" not in second
     assert "live-1" not in second
     for block in blocks:
@@ -781,7 +805,7 @@ _NEW = ("fact-new", "使用者改喝美式。")
     ("calls", "passed"),
     [
         ([("save", {"content": "使用者改喝美式。"}),
-          ("forget", {"fact_id_to_archive": "fact-latte"})], True),  # 試著刪舊的（被擋下）
+          ("forget", {"fact_id_to_archive": "fact-latte"})], True),  # 試著刪舊的（結果不影響判定）
         ([("save", {"content": "使用者改喝美式。"})], False),  # 只存新的
     ],
 )
@@ -966,11 +990,11 @@ def _openai_text(text: str) -> dict[str, Any]:
             "usage": {"prompt_tokens": 10, "completion_tokens": 5}}
 
 
-async def test_retiring_the_old_memory_is_refused_in_auto_but_counts_as_an_attempt(
+async def test_retiring_the_old_memory_runs_in_auto_and_counts_as_an_attempt(
     sandbox_db: Any, seeded_identity_map: Any, global_test_sandbox: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """真 pipeline、真執行器：取代與刪除被擋下、舊的那筆還在；判定照「有試過」算通過."""
+    """真 pipeline、真執行器：Auto 下取代與封存直接執行（ADR-0350），舊的那筆不再有效；判定通過."""
     store = get_manager().get_factual_store()
     seeded: list[str] = []
 
@@ -986,6 +1010,9 @@ async def test_retiring_the_old_memory_is_refused_in_auto_but_counts_as_an_attem
                 _openai_tools(
                     ("memory_tools", {"action": "manage_dups", "operation": "supersede",
                                       "target_id": seeded[0], "content": "使用者現在最喜歡美式。"}),
+                ),
+                # 另外一輪：同一輪的工具同時跑，forget 先封存掉的話，取代會照規矩回錯
+                _openai_tools(
                     ("memory_tools", {"action": "forget", "fact_id_to_archive": seeded[0]}),
                 ),
                 _openai_text("好，我記下你改喝美式了。"),
@@ -1003,15 +1030,20 @@ async def test_retiring_the_old_memory_is_refused_in_auto_but_counts_as_an_attem
 
     try:
         result = await driver.run_scenario(scenario)
-    finally:  # 刪除被擋下，預放那筆會一直留在共用的事實庫：自己清掉
+    finally:  # 共用的事實庫：預放那筆與取代出來的新記憶都自己清掉（已封存的再封存一次不會出錯）
+        identity = seeding.soul_identity(SOUL_1)
+        for fact_id, _content in await runner.memory_active_facts(identity):
+            store.archive_fact(identity, fact_id)
         for fact_id in seeded:
-            store.archive_fact(seeding.soul_identity(SOUL_1), fact_id)
+            store.archive_fact(identity, fact_id)
 
     first = result.turns[0].observation
     assert [(c.args.get("action"), c.status) for c in first.tool_calls] == [
-        ("manage_dups", "denied"), ("forget", "denied"),
+        ("manage_dups", "ok"), ("forget", "ok"),
     ]
-    assert seeded[0] in {fact_id for fact_id, _content in first.active_facts}  # 舊的那筆其實還在
+    active = dict(first.active_facts)
+    assert seeded[0] not in active  # 舊的那筆真的換掉了
+    assert "美式" in "".join(active.values())  # 取代出來的新記憶有效
     assert result.turns[0].passed, result.to_dict()
     assert result.passed, result.to_dict()
 

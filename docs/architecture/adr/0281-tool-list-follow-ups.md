@@ -1,6 +1,6 @@
 # ADR-0281：ADR-0269 的後續：工具使用分三種、個人授權的 MCP、工具名稱比對（T1～T3）
 
-- 狀態：✅ 已實作（T3、T1、T2）
+- 狀態：✅ 已實作（T3、T1、T2）；2026-12-16 由 [ADR-0357](0357-sent-message-records.md) 修訂第 3 點：`execute_command` 的配套多 `cite_owner_message`；2026-12-17 由 [ADR-0359](0359-subagent-output-and-steps-visible.md) 修訂第 3 點：兩個派工工具帶上 `read_subagent_output`
 - 日期：2026-10-24
 - 決策者：維護者（2026-10-24 核准 tool-listing 一頁計畫：T3 → T1 → T2 三個 PR）
 - 影響範圍（T3）：ToukaProxy（新 `utils/tool_usage.py`；`services/tool_executor.py`、`services/guard_service.py`、
@@ -118,7 +118,7 @@ ADR-0269 讓模型只能執行這一輪列給它的工具，另開三件事：
    由 `lib/soul_tools.ts` 決定：內建與記憶工具存名稱、MCP 存 `伺服器/工具`，舊長名照舊算勾了，取消勾選兩種寫法一起拿掉；
    名稱含斜線的 MCP 工具不列。清單裡找不到的條目（斷線伺服器的工具、使用者個人授權的工具、舊短名）存檔時保留並標
    「目前不在清單」，要拿掉得自己按。配套工具標「隨 execute_command 一起開」、不能單獨取消。清單是空的（全部可用）時
-   唯讀頁也寫明，編輯時用警告色提醒。外掛不列（維護者決定 2 甲）。原本寫死的「Abilities」「N Active」「系統」改走翻譯
+   唯讀頁也寫明，編輯時用警告色提醒。外掛不列（維護者決定 2 甲；外掛已由 [ADR-0362](0362-plugins-removed.md) 拿掉）。原本寫死的「Abilities」「N Active」「系統」改走翻譯
    或拿掉。
 
 ## 行為改變（T3）

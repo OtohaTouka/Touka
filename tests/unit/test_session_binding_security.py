@@ -60,7 +60,7 @@ def probe(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         soul_service, "is_toukasoul", lambda who: getattr(who, "agent_id", who) in SOULS
     )
     monkeypatch.setattr(soul_service, "get_soul_data", lambda _agent_id: ("PERSONA", {}))
-    monkeypatch.setattr(soul_service, "apply_soul_to_request", lambda *_args: None)
+    monkeypatch.setattr(soul_service, "apply_soul_to_request", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(soul_service, "inject_home_messages", _no_home)
     monkeypatch.setattr(
         "src.middleware.layers.soul.get_active_brain", lambda _identity: "claude-probe"
@@ -285,7 +285,9 @@ async def test_sns_flow_still_replies_on_its_soul(
         "sns", AgentIdentity(agent_id=BOB), "telegram", channel, title="SNS"
     )
     await _make_session(sid, BOB, "SNS-OWN-SUMMARY")
-    adapter = MagicMock(agent_id=BOB, show_typing=AsyncMock(), send_message=AsyncMock())
+    adapter = MagicMock(
+        agent_id=BOB, show_typing=AsyncMock(), send_message=AsyncMock(), retired=False
+    )
     event = SNSIncomingEvent(
         platform="telegram", sender_id="u1", channel_id=channel, content="ping"
     )

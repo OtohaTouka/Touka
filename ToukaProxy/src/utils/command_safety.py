@@ -36,6 +36,16 @@ def effective_shell(env: object = None) -> str:
     return shell if shell in _WINDOWS_SHELLS else f"unsupported:{shell}"
 
 
+def shell_note(shell: str) -> str:
+    """指令工具說明裡的執行環境，照 ``effective_shell`` 給的 shell 寫（開發者通道回報 #1）。"""
+    if shell == "bash":
+        return (
+            "在個人硬碟沙盒中執行 Linux 的 bash 指令（Touka 跑在 Linux，例如 Docker：env 參數"
+            "不影響、一律 bash；不要用 PowerShell 語法或 Windows 磁碟路徑）"
+        )
+    return "在個人硬碟沙盒中執行 PowerShell 或 WSL 指令"
+
+
 def has_chaining_metacharacters(command: str) -> bool:
     """Return True if `command` contains shell chaining/injection metacharacters.
 

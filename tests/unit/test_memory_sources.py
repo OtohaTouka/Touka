@@ -209,7 +209,7 @@ async def _execute(
     permission.evaluate_policy.return_value = SimpleNamespace(effect="ALLOW", reason=None)
     monkeypatch.setattr("src.services.tool_executor.permission_service", permission)
     monkeypatch.setattr("src.services.tool_executor.soul_service.is_toukasoul", lambda _: False)
-    executor = ToolExecutor(None, {"memory_tools": handler}, {}, {}, enforce_advertised=False)
+    executor = ToolExecutor(None, {"memory_tools": handler}, {}, enforce_advertised=False)
     return await executor.execute_to_queue(
         "memory_tools", args, "req-source-1", ctx, asyncio.Queue()
     )
@@ -384,6 +384,9 @@ async def test_ui_persistence_marks_only_the_persistent_user_node(sandbox_db: Pa
 
     assert saved_ctx.get("source_message_id") == "user"
     assert private_ctx.get("source_message_id") is None
+    # 任務清單換靈魂後第一輪的放寬只認持久模式這一輪（ADR-0343）
+    assert saved_ctx.get("ui_persistent_turn") is True
+    assert private_ctx.get("ui_persistent_turn") is None
 
 
 # --- the model cannot provide or change the source ------------------------------

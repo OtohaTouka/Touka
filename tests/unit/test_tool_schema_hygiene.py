@@ -38,8 +38,10 @@ from src.tools.builtin.schemas import (
 )
 from src.tools.mission_tools import MISSION_TOOLS_SCHEMA, mission_tools
 from src.tools.project_tools import PROJECT_TOOLS_SCHEMA
-from src.tools.terminal import EXECUTE_COMMAND_SCHEMA
+from src.tools.terminal import BASH_SCHEMA, EXECUTE_COMMAND_SCHEMA
 from src.tools.vault_tools import VAULT_TOOLS_SCHEMA
+from src.utils import command_safety
+from src.utils.command_safety import effective_shell, shell_note
 from src.utils.permission_grants import NameGrant
 
 # --------------------------------------------------------------------------- #
@@ -66,6 +68,10 @@ _MISSION_ACTION_REQUIRED = {
     "finalize": set(),
     # ADR-0137：request_review 需 task_id
     "request_review": {"task_id"},
+    # ADR-0343 PR 2：加、改、拿掉還沒開始的步驟（edit_task 另由驗證器要求至少改一樣）
+    "add_tasks": {"tasks"},
+    "edit_task": {"task_id"},
+    "remove_task": {"task_id"},
 }
 
 
@@ -204,6 +210,27 @@ def test_execute_command_boundary_notes():
     assert "read" in desc  # 檔案讀寫優先走統一檔案動詞
 
 
+def test_execute_command_describes_the_shell_it_really_runs():
+    """開發者通道回報 #1：說明照 effective_shell 實際用的 shell 寫，舊名 shim 也一樣。"""
+    note = shell_note(effective_shell())
+    assert note in _fn(EXECUTE_COMMAND_SCHEMA)["description"]
+    assert note in _fn(BASH_SCHEMA)["description"]
+
+
+def test_execute_command_says_bash_on_linux(monkeypatch):
+    """Docker（Linux）一律 bash、不看 env：說明不再寫 PowerShell 或 WSL。"""
+    monkeypatch.setattr(command_safety, "sys", SimpleNamespace(platform="linux"))
+    note = shell_note(effective_shell())
+    assert "bash" in note
+    assert "env" in note
+    assert "PowerShell 或 WSL" not in note
+
+
+def test_execute_command_text_is_unchanged_on_windows(monkeypatch):
+    monkeypatch.setattr(command_safety, "sys", SimpleNamespace(platform="win32"))
+    assert shell_note(effective_shell()) == "在個人硬碟沙盒中執行 PowerShell 或 WSL 指令"
+
+
 def test_mission_tools_identity_note_and_intent():
     desc = _fn(MISSION_TOOLS_SCHEMA)["description"]
     assert "自動注入" in desc
@@ -249,6 +276,7 @@ class _StubMissionManager:
     """捕捉 initialize_mission 收到的參數（正規化驗證用）。"""
 
     captured: dict[str, Any] = {}
+    idle_lists_cleared = 0  # 收尾輔助函式讀它（ADR-0343 PR 2）
 
     async def initialize_mission(
         self,
@@ -257,6 +285,7 @@ class _StubMissionManager:
         goal: str,
         initial_tasks: list[dict[str, Any]] | None = None,
         target_agent_id: str | None = None,
+        conversation: str | None = None,
     ) -> Any:
         _StubMissionManager.captured = {"goal": goal, "initial_tasks": initial_tasks}
         return SimpleNamespace(tasks=initial_tasks or [], metadata={})
@@ -271,7 +300,7 @@ async def test_mission_initialize_normalizes_flat_and_legacy_task_keys():
         {"task_id": "t2", "description": "test", "dependency_task_ids": ["t1"]},
         {"id": "t3", "description": "legacy-style", "dependencies": ["t2"]},
     ]
-    with patch("memory_server.services.mission_manager.MissionManager", _StubMissionManager):
+    with patch("src.tools.mission_tools.MissionManager", _StubMissionManager):
         result = await mission_tools(
             action="initialize", identity=identity, goal="ship it", tasks=tasks_in
         )

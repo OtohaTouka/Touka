@@ -88,7 +88,9 @@ class MonitorLayer(ProxyLayer):
         # 使用者原意（U2c-2）：給審查員的資料、只留在記憶體；子代理的原意在派工時設好。
         if not ctx.get("subagent_run"):
             messages = request.get("messages") if isinstance(request, dict) else None
-            ctx["user_intent"] = chat_intent(messages or getattr(request, "messages", None))
+            messages = messages or getattr(request, "messages", None)
+            # 審查員的新標準不看這一份，看開始這一輪時存下的對話（ADR-0357，``SentState.intent``）
+            ctx["user_intent"] = chat_intent(messages)
 
         if session_id and not target_agent_id:
             try:
@@ -130,8 +132,9 @@ class MonitorLayer(ProxyLayer):
                 )
 
         # 3.6 目標是靈魂時先驗呼叫者（ADR-0245 修補），不行就在套人設、家對話之前 403。
-        # 沒有身分只會是不經 HTTP 閘的程式內部路徑（SNS）；HTTP 聊天端點已由
-        # require_authenticated 保證有身分。
+        # 沒有身分只會是不經 HTTP 閘的程式內部路徑（SNS）：單一靈魂的目標已由閘道照
+        # sns_may_reach 決定；「@名字」群聊由群聊分發器照 sns_soul 檢查（ADR-0327）。
+        # HTTP 聊天端點已由 require_authenticated 保證有身分。
         caller = ctx.get("identity")
         if is_toukasoul and caller is not None:
             require_soul_access(caller, AgentIdentity(agent_id=target_agent_id))

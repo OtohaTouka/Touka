@@ -16,7 +16,13 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import StreamingResponse
 from fastapi.routing import APIRoute
 from memory_server.services.manager import VaultPathRefusedError
-from memory_server.services.mission_manager import MissionManager
+from memory_server.services.mission_manager import (
+    DISPATCH_AGENT_ID,
+    ConversationKeyError,
+    MissionBookUnreadableError,
+    MissionManager,
+    is_valid_conversation_key,
+)
 from memory_server.tools import get_manager
 from memory_server.utils.no_follow import LinkRefusedError
 from memory_server.utils.zone_paths import ZoneSegmentError
@@ -25,10 +31,13 @@ from pydantic import BaseModel, Field, ValidationError, field_validator, model_v
 from src.config import DEFAULT_WORKSPACE_ROOT
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.history import TreeHistory
-from src.models.identity import AgentIdentity  # noqa: TC001
+from src.models.identity import SYSTEM_AGENT_IDS, AgentIdentity  # noqa: TC001
 from src.models.session_activity import (
+    ACTIVITY_GOAL_CHARS,
+    ACTIVITY_LABEL_CHARS,
     BackgroundActivity,
     FinishedActivity,
+    RunningSubagentActivity,
     SessionActivityResponse,
 )
 from src.models.session_persistence import (
@@ -36,6 +45,7 @@ from src.models.session_persistence import (
     BufferedStreamState,
     FailedResult,
     PresentSessionSnapshot,
+    SavedResult,
     SessionChanges,
     SessionDocument,
     SessionSaveResponse,
@@ -43,42 +53,56 @@ from src.models.session_persistence import (
     SessionStreamStateResponse,
     UnknownResult,
 )
-from src.services import soul_prelude_service
+from src.models.task_list import TaskListResponse
+from src.routers.subagent_runs import subagent_visible
+from src.services import mission_boards, project_download, soul_prelude_service
 from src.services.activity_registry import activity_registry
 from src.services.agent_service import agent_service
 from src.services.authorization_gateway import (
     can_access_session,
     require_admin_authority,
     require_authenticated,
+    require_fresh_now,
 )
 from src.services.chat_trim_wait import closing_saves
-from src.services.handover_service import handover_service
 from src.services.hooks.lifecycle import notify_config_change
 from src.services.identity_router import get_verified_identity
-from src.services.identity_service import identity_service
-from src.services.isolation import profiles
+from src.services.isolation import profiles, project_binding, project_space
 from src.services.process_registry import process_registry, terminate_processes
+from src.services.project_root_gate import OUTSIDE_WORKSPACE
 from src.services.resource_manager import resource_manager
 from src.services.rhythm_service import rhythm_service
 from src.services.stream_buffer_service import stream_buffer_service
+from src.services.subagent_registry import subagent_registry
 from src.utils.activity_visibility import agent_visibility, record_agent
 from src.utils.async_db import (
+    PLACEHOLDER_PROJECT_ID,
     SessionPersistenceError,
+    forget_project_avatar_sources,
     get_async_db,
     get_project_root_path,
     get_system_setting,
     session_service,
     set_system_setting,
 )
-from src.utils.auth_mode import AuthMode, authorize_auth_mode  # noqa: TC001
+from src.utils.auth_mode import (  # noqa: TC001
+    AuthMode,
+    authorize_auth_mode,
+    normalize_auth_mode,
+    raises_auth_mode,
+)
 from src.utils.history_manager import count_rounds_from_linear, get_linear_messages_from_tree
-from src.utils.path_security import validate_no_symlink_escape
-from src.utils.task_utils import spawn_logged
+from src.utils.mcp_request_identity import is_group_model
+from src.utils.review_grants_db import FOLDER_CHANGED, PROJECT_DELETED, revoke_project
+from src.utils.sent_messages_db import PROJECT_INTERNAL_COLUMNS, scope_for_write
+from src.utils.task_list_events import task_list_view
+from src.utils.temp_file_response import TempFileResponse
 from src.utils.time_utils import get_current_epoch, get_current_epoch_ms
 from src.utils.touka_dirs import SCAN_LIMIT
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/ui", tags=["UI Sessions"])
+_MS_PER_SECOND = 1000
 # 刪除閘回的錯誤碼：檢查之後才變成舊家時照樣回「交接完成前不能刪」（ADR-0306）
 _OLD_HOME_NOT_DELETABLE_ID = ToukaException(ErrorCode.SESSION_OLD_HOME_NOT_DELETABLE).error_id
 
@@ -86,6 +110,8 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
     from starlette.responses import Response
+
+    from src.models.task_list import TaskListView
 
 
 class SessionPersistenceRoute(APIRoute):
@@ -189,7 +215,6 @@ async def _can_modify_project(caller: AgentIdentity, project_id: str | None) -> 
     return not await session_service.project_exists(project_id)
 
 
-_OUTSIDE_WORKSPACE = "outside_workspace"
 _ROOT_REFUSED = (
     "Project root_path must be inside the workspace root and outside the folders Touka protects."
 )
@@ -215,7 +240,7 @@ async def _project_root_problem(caller: AgentIdentity, root_path: str | None) ->
     if caller.is_admin_or_debugger():
         return None
     if not await resource_manager.is_within_workspace(root_path or ""):
-        return _OUTSIDE_WORKSPACE
+        return OUTSIDE_WORKSPACE
     target = Path(await resource_manager.translate_path(root_path or ""))
     return await profiles.project_root_reason(target, profiles.current_layout())
 
@@ -226,7 +251,7 @@ async def _project_root_allowed(caller: AgentIdentity, root_path: str | None) ->
 
 
 async def _check_project_root(caller: AgentIdentity, root_path: str | None) -> None:
-    """登記專案時檢查根目錄；不行就回 422 並說明原因（檢查沒做完和受保護的位置分開說）."""
+    """登記與下載專案時檢查根目錄；不行就回 422 並說明原因（檢查沒做完和受保護的位置分開說）."""
     problem = await _project_root_problem(caller, root_path)
     if problem is not None:
         raise ToukaException(
@@ -425,6 +450,10 @@ async def set_home_session(
     success = await session_service.set_home(req.session_id, req.agent_id, req.is_home)
     if not success:
         raise ToukaException(ErrorCode.SESSION_SAVE_FAILED)
+    # 舊家變唯讀：沒做完的任務清單搬到新家；搬不了不影響設家（ADR-0343）
+    await mission_boards.carry_home_board(
+        req.agent_id, outgoing, req.session_id, is_home=req.is_home
+    )
     # 舊家與新家升級前的舊摘要搬進前情（ADR-0305；只搬一次）；搬不了不影響設家
     for session in (outgoing, target if req.is_home else None):
         if session is None:
@@ -447,9 +476,14 @@ async def set_home_session(
 async def save_session(
     session_id: str,
     session: SessionModel,
+    request: Request,
     identity: AgentIdentity = Depends(_require_authenticated),  # noqa: B008
 ) -> SessionSaveResponse:
-    """Create or update a specific chat session."""
+    """Create or update a specific chat session.
+
+    模式往上切到 Auto／YOLO（對話還不存在時當作從 Manual）要當下驗證（ADR-0352 PR 2a D7-1）；
+    切回 Manual 不用驗，可以用 ``POST /ui/sessions/{id}/manual``。
+    """
     if session_id != session.id:
         raise ToukaException(ErrorCode.SESSION_ID_MISMATCH)
 
@@ -502,6 +536,10 @@ async def save_session(
 
     changes = _authorized_changes(session, existing, identity)
     fields = changes.model_fields_set
+    before_mode = existing["auth_level"] if existing else "Manual"
+    after_mode = changes.auth_level if changes.auth_level is not None else before_mode
+    if raises_auth_mode(before_mode, after_mode):
+        await require_fresh_now(request)
     target_id = (
         (changes.agent_id.agent_id if changes.agent_id else None)
         if "agent_id" in fields
@@ -521,30 +559,6 @@ async def save_session(
     if result.status != "saved":
         return SessionSaveResponse(session_id=session_id, persistence=result)
     closing_saves.saved(session_id)  # 叫醒等畫面收尾保存的剪裁（ADR-0302）
-
-    new_agent_id = (
-        session.agent_id.agent_id
-        if session.agent_id
-        else (existing["agent_id"] if existing else None)
-    )
-    new_project_id = (
-        session.project_id
-        if "project_id" in fields
-        else (existing["project_id"] if existing else None)
-    )
-    old_agent_id = existing["agent_id"] if existing else None
-
-    if new_agent_id and new_project_id and new_agent_id != old_agent_id:
-        # P5d：fire-and-forget 交接檔生成——以 spawn_logged 確保失敗會被記錄而非靜默吞掉
-        spawn_logged(
-            handover_service.generate_handover_file(
-                project_id=new_project_id,
-                new_agent_id=new_agent_id,
-                old_agent_id=old_agent_id,
-            ),
-            name=f"handover:{old_agent_id}->{new_agent_id}",
-        )
-
     return SessionSaveResponse(session_id=session.id, persistence=result)
 
 
@@ -625,6 +639,43 @@ async def get_session_stream_state(
     return SessionStreamStateResponse(
         state=BufferedStreamState.model_validate(state) if state is not None else None
     )
+
+
+@router.post("/sessions/{session_id}/manual", response_model=SessionSaveResponse)
+async def downgrade_session_to_manual(
+    session_id: str,
+    identity: AgentIdentity = Depends(_require_authenticated),  # noqa: B008
+) -> SessionSaveResponse:
+    """把對話切回 Manual（ADR-0352 PR 2a D7-2）：沒驗證也能做（等級 ``NONE``），只會往下降.
+
+    權限同存檔（能寫這段對話；交易內重驗，不通過回 403）。不收前端帶的版本；本來就是 Manual
+    時不寫、回目前的版本；對話不存在（含無痕）回 ``SESSION_NOT_FOUND``。回應的版本可以直接拿來
+    做下一次整份存檔。不影響正在跑的那一輪（模式在每輪開頭讀），要立刻停下來用停止。
+    """
+    try:
+        current = await session_service.read_persistence_snapshot(session_id, identity)
+    except SessionPersistenceError:
+        return SessionSaveResponse(
+            session_id=session_id,
+            persistence=UnknownResult(
+                status="unknown",
+                error_code=ToukaException(ErrorCode.SESSION_SAVE_FAILED).error_id,
+            ),
+        )
+    existing = current.session
+    if existing is None:
+        raise ToukaException(ErrorCode.SESSION_NOT_FOUND)
+    if not _can_access_session(identity, existing.get("agent_id"), existing.get("owner_user_id")):
+        raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
+    if normalize_auth_mode(existing.get("auth_level")) == "Manual":
+        return SessionSaveResponse(
+            session_id=session_id,
+            persistence=SavedResult(
+                status="saved", representation="full", revision=current.revision
+            ),
+        )
+    result = await session_service.downgrade_ui_session(session_id, identity)
+    return SessionSaveResponse(session_id=session_id, persistence=result)
 
 
 @router.post("/sessions/{session_id}/stop")
@@ -756,8 +807,42 @@ async def get_session_activity(
         streams=stream_buffer_service.active_session_ids_of(identity),
         background=background,
         finished=finished,
+        subagents=_running_subagents(identity, can_see),
         cursor=cursor,
     )
+
+
+def _running_subagents(
+    identity: AgentIdentity, can_see: Callable[[object], bool]
+) -> list[RunningSubagentActivity]:
+    """還在跑的子代理（ADR-0342）：看得到派它的靈魂才列；派它的靈魂一律不回。
+
+    無痕對話別人打不開，它的子代理只回給送出那一輪的人（``subagent_visible``），而且不回目標。
+    一列壞掉只略過那一列，工作狀態其他部分照回（同 ``background``）。
+    """
+    rows: list[RunningSubagentActivity] = []
+    for entry in subagent_registry.running():
+        if entry.session_id is None or not subagent_visible(
+            entry.parent_agent_id,
+            identity,
+            can_see,
+            incognito=entry.incognito,
+            requester=entry.requester,
+        ):
+            continue
+        try:
+            rows.append(
+                RunningSubagentActivity(
+                    call_id=entry.call_id,
+                    session_id=entry.session_id,
+                    label=entry.label[:ACTIVITY_LABEL_CHARS],
+                    goal_preview=None if entry.incognito else entry.goal[:ACTIVITY_GOAL_CHARS],
+                    started_at=round(entry.started_at * _MS_PER_SECOND),
+                )
+            )
+        except (ValidationError, TypeError):
+            logger.warning("Skipping malformed running subagent record")
+    return rows
 
 
 @router.delete("/sessions/{session_id}")
@@ -792,6 +877,8 @@ async def delete_session(
         raise ToukaException(ErrorCode.SESSION_SAVE_FAILED)
     if captured_stream is not None:
         stream_buffer_service.retire_persistent(session_id, captured_stream["stream_id"])
+    # 這段對話的任務清單一起刪；失敗只記 log，重開時清孤兒會再清（ADR-0343）
+    await mission_boards.forget_conversation_board(session.get("agent_id"), session_id)
     return {"status": "success", "session_id": session_id}
 
 
@@ -847,13 +934,44 @@ async def list_projects(
 @router.post("/projects/save")
 async def save_project(
     project: ProjectModel,
+    request: Request,
     identity: AgentIdentity = Depends(_require_authenticated),  # noqa: B008
 ) -> dict[str, Any]:
-    """儲存或更新專案。"""
-    if not await _can_modify_project(identity, project.id):
+    """儲存或更新專案。
+
+    新建專案或 ``root_path`` 改變時要當下驗證（ADR-0352 PR 2a D7-5；``root_path`` 決定靈魂碰得到
+    哪個資料夾）；判斷在鎖裡對照當下那一列。只改名稱、說明照路由等級（1 小時）。
+    """
+    # 佔位編號不是專案：誰都不能建立（ADR-0304 2026-11-16 補記）
+    if project.id == PLACEHOLDER_PROJECT_ID or not await _can_modify_project(
+        identity, project.id
+    ):
         raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
     # A-fix: 非 admin 不得把專案根目錄指向工作區 jail 之外 (path disclosure 防護)。
     await _check_project_root(identity, project.root_path)
+    # 專用空間（ADR-0332）：一資料夾一專案、綁定前先清 HOME；檢查到寫入整段一把鎖
+    async with project_binding.binding_lock:
+        # 等鎖時（別人清 HOME 最長 60 秒）同一個編號可能已被別人建好：鎖裡再查一次權限
+        if not await _can_modify_project(identity, project.id):
+            raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
+        # 讀不到當下那一列時 get_project_root_path 回 None，當作新建（往要驗證的方向錯）
+        if await get_project_root_path(project.id) != project.root_path:
+            await require_fresh_now(request)
+        try:
+            await project_binding.prepare_binding(project.id, project.root_path)
+        except project_binding.BindingRefusedError as exc:
+            raise _binding_refused(exc) from exc
+        await _write_project(project, identity)
+    return {"status": "success", "project_id": project.id}
+
+
+def _binding_refused(exc: project_binding.BindingRefusedError) -> ToukaException:
+    """專用空間的登記被拒（ADR-0332）轉成錯誤碼；原因只是代碼，畫面靠它挑說明."""
+    extra = {"reason": exc.reason} if exc.reason else {}
+    return ToukaException(ErrorCode[exc.code], detail_override=exc.detail, **extra)
+
+
+async def _write_project(project: ProjectModel, identity: AgentIdentity) -> None:
     try:
         async with get_async_db() as db:
             updated_at = project.updatedAt or int(get_current_epoch() * 1000)
@@ -861,15 +979,21 @@ async def save_project(
             # ADR-0107: attribute new projects to the creating human (JWT sub == agent_id
             # for humans). On update, owner_user_id is preserved (not in the UPDATE set).
             owner_user_id = identity.agent_id if identity.is_human else None
+            # 換了資料夾就換專案世代，同一個交易裡讀和寫：先前對這個專案說的話不再算
+            await db.execute("BEGIN IMMEDIATE")
+            scope_token, scope_root = await scope_for_write(db, project.id, project.root_path)
             await db.execute(
                 """
-                INSERT INTO projects (id, name, root_path, description, owner_user_id, updatedAt)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO projects (id, name, root_path, description, owner_user_id, updatedAt,
+                    scope_token, scope_root)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     name=excluded.name,
                     root_path=excluded.root_path,
                     description=excluded.description,
-                    updatedAt=excluded.updatedAt
+                    updatedAt=excluded.updatedAt,
+                    scope_token=excluded.scope_token,
+                    scope_root=excluded.scope_root
             """,
                 (
                     project.id,
@@ -878,14 +1002,15 @@ async def save_project(
                     project.description,
                     owner_user_id,
                     updated_at,
+                    scope_token,
+                    scope_root,
                 ),
             )
+            await revoke_project(db, project.id, FOLDER_CHANGED, keep_scope=scope_token)
             await db.commit()
     except Exception as e:
         logger.exception("Failed to save project %s", project.id)
         raise ToukaException(ErrorCode.SYSTEM_ERROR) from e
-    else:
-        return {"status": "success", "project_id": project.id}
 
 
 @router.delete("/projects/{project_id}")
@@ -894,8 +1019,12 @@ async def delete_project(
     identity: AgentIdentity = Depends(_require_authenticated),  # noqa: B008
 ) -> dict[str, Any]:
     """刪除專案標記（不影響實體檔案）。"""
-    if not await _can_modify_project(identity, project_id):
+    # 佔位編號誰都不能刪：刪除會把所有人家對話的專案欄一起清掉（搶建的列反正不會被使用）
+    if project_id == PLACEHOLDER_PROJECT_ID or not await _can_modify_project(
+        identity, project_id
+    ):
         raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
+    root_path = await get_project_root_path(project_id)
     try:
         async with get_async_db() as db:
             await db.execute("DELETE FROM projects WHERE id = ?", (project_id,))
@@ -903,12 +1032,14 @@ async def delete_project(
                 "UPDATE user_sessions SET project_id = NULL WHERE project_id = ?",
                 (project_id,),
             )
+            await forget_project_avatar_sources(db, project_id)  # ADR-0351
+            await revoke_project(db, project_id, PROJECT_DELETED)  # 授權清單（ADR-0357）
             await db.commit()
     except Exception as e:
         logger.exception("Failed to delete project %s", project_id)
         raise ToukaException(ErrorCode.SYSTEM_ERROR) from e
-    else:
-        return {"status": "success", "project_id": project_id}
+    await project_binding.forget_bindings([root_path])  # 專用空間：盡力清 HOME（ADR-0332）
+    return {"status": "success", "project_id": project_id}
 
 
 # --- Project Overview & Files ---
@@ -918,9 +1049,15 @@ async def delete_project(
 async def get_workspace_settings(
     _identity: AgentIdentity = Depends(_require_authenticated),  # noqa: B008
 ) -> dict[str, Any]:
-    """獲取目前的工作區路徑設定。"""
+    """獲取目前的工作區路徑設定。
+
+    ``project_space`` 是登記專用空間的專案時要寫的位置；這個部署沒有專用空間時是 null。
+    """
     root = await get_system_setting("workspace_root", DEFAULT_WORKSPACE_ROOT)
-    return {"workspace_root": root}
+    return {
+        "workspace_root": root,
+        "project_space": await project_binding.space_to_register_under(),
+    }
 
 
 class WorkspaceSettings(BaseModel):
@@ -980,9 +1117,10 @@ async def get_project_overview(
 
             agents = list({s["agent_id"] for s in sessions if s["agent_id"]})
 
-            project_public = {k: v for k, v in dict(project).items() if k != "owner_user_id"}
+            internal = {"owner_user_id", *PROJECT_INTERNAL_COLUMNS}
+            project_public = {k: v for k, v in dict(project).items() if k not in internal}
             return {
-                "project": project_public,  # internal authz field owner_user_id stripped
+                "project": project_public,  # 授權用與專案世代的欄位不給用戶端
                 "recent_audits": [dict(a) for a in audits],
                 "sessions": [dict(s) for s in sessions],
                 "agents": agents,
@@ -990,6 +1128,31 @@ async def get_project_overview(
         except Exception as e:
             logger.exception("Failed to get project overview for %s", project_id)
             raise ToukaException(ErrorCode.SYSTEM_ERROR) from e
+
+
+# 專案檔案清單頁（ADR-0332）：最多四層；這些名稱與點開頭的名稱不列
+FILE_TREE_DEPTH = 4
+_FILE_TREE_SKIPPED = frozenset({"node_modules", "__pycache__", "venv"})
+
+
+def _hidden_in_file_tree(name: str) -> bool:
+    return name.startswith(".") or name in _FILE_TREE_SKIPPED
+
+
+def _file_tree(entries: list[tuple[tuple[str, ...], str, int]]) -> list[dict[str, Any]]:
+    """走訪結果排成檔案樹：資料夾在前、名稱不分大小寫排序；第四層的資料夾 children 是空的."""
+    folders: dict[tuple[str, ...], list[dict[str, Any]]] = {(): []}
+    for parts, kind, size in sorted(entries):  # 上層一定排在它底下的項目前面
+        node: dict[str, Any] = {"name": parts[-1], "path": "/".join(parts)}
+        if kind == "dir":
+            node |= {"type": "directory", "children": []}
+            folders[parts] = node["children"]
+        else:
+            node |= {"type": "file", "size": size}
+        folders.setdefault(parts[:-1], []).append(node)
+    for children in folders.values():
+        children.sort(key=lambda n: (n["type"] != "directory", n["name"].lower()))
+    return folders[()]
 
 
 @router.get("/projects/{project_id}/files")
@@ -1010,6 +1173,10 @@ async def get_project_files(
     # A-fix: workspace 包含性檢查 (對 legacy / 非前端寫入的列做縱深防禦，非 admin 受限)。
     if not await _project_root_allowed(identity, root_path_raw):
         raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
+    # 專用空間的規則（ADR-0332）：錨點本身、第二層以下、路上有連結（含根本身之後被換成連到
+    # 專用空間的連結）一律不列，和終端、檔案工具相同
+    if (await project_binding.project_scope(root_path_raw)).kind == "refused":
+        raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
 
     root_path_str = await resource_manager.translate_path(root_path_raw)
     root_path = Path(root_path_str)
@@ -1020,51 +1187,11 @@ async def get_project_files(
             detail_override=f"Physical path not found: {root_path}",
         )
 
-    def scan_dir(path: Path, relative_prefix: str = "", depth: int = 0) -> list[dict[str, Any]]:
-        """遞迴掃描目錄結構，限制最大深度為 3 且過濾排除項目。"""
-        if depth > 3:
-            return []
-
-        entries = []
-        try:
-            for entry in path.iterdir():
-                # A-fix: 跳過會逃逸出專案根目錄的項目 (symlink 或 Windows junction——
-                # is_symlink() 不認 junction，故以 resolve() 後的包含性檢查為準；指向
-                # jail 內的合法 symlink 仍保留)。
-                if (
-                    not validate_no_symlink_escape(entry, root_path)
-                    or entry.name.startswith(".")
-                    or entry.name in ["node_modules", "__pycache__", "venv", ".git"]
-                ):
-                    continue
-
-                rel_path = f"{relative_prefix}/{entry.name}" if relative_prefix else entry.name
-                if entry.is_dir():
-                    entries.append(
-                        {
-                            "name": entry.name,
-                            "type": "directory",
-                            "path": rel_path,
-                            "children": scan_dir(entry, rel_path, depth + 1),
-                        }
-                    )
-                else:
-                    entries.append(
-                        {
-                            "name": entry.name,
-                            "type": "file",
-                            "path": rel_path,
-                            "size": entry.stat().st_size,
-                        }
-                    )
-        except PermissionError:
-            pass
-
-        entries.sort(key=lambda x: (x["type"] != "directory", x["name"].lower()))
-        return entries
-
     try:
-        tree = scan_dir(root_path)
+        entries = resource_manager.tree_entries(
+            root_path, hidden=_hidden_in_file_tree, list_depth=FILE_TREE_DEPTH
+        )
+        tree = _file_tree(entries)
     except Exception as e:
         logger.exception("Failed to scan files for project %s", project_id)
         raise ToukaException(ErrorCode.SYSTEM_ERROR) from e
@@ -1072,50 +1199,115 @@ async def get_project_files(
         return {"tree": tree, "root_path": str(root_path)}
 
 
-@router.get("/mission")
-async def get_current_mission(
-    request: Request,
+_NOT_DEDICATED = "Only projects in the dedicated project space can be downloaded."
+
+
+async def _can_download_project(caller: AgentIdentity, project_id: str) -> bool:
+    """下載的權限（ADR-0332 PR B）：專案主人本人；沒有主人的舊專案只給人類管理員.
+
+    比讀取窄：管理員看得到別人的專案，但不能整包帶走；管理員代打、靈魂與診斷身分都不行。
+    """
+    if not caller.is_human:
+        return False
+    owner = await session_service.get_project_owner(project_id)
+    if owner:
+        return caller.agent_id == owner
+    return caller.is_admin_human()
+
+
+@router.get("/projects/{project_id}/download")
+async def download_project(
+    project_id: str,
     identity: AgentIdentity = Depends(_require_authenticated),  # noqa: B008
-) -> dict[str, Any]:
-    """(UI 輔助端點) 獲取當前 Agent 的任務看板狀態。"""
-    target_agent_id = request.headers.get("X-Touka-Soul-ID") or identity.agent_id
-
-    # 權限驗證：
-    # 1. 只有當 identity.agent_id == target_agent_id，允許。
-    # 2. 如果 target_agent_id == "DispatchAgent"
-    #    且 identity 具有 "can_supervise_dispatch" 能力，允許。
-    # 3. 如果 identity 為特權身分（人類 admin 或 agent Owner/Debugger），允許。
-    is_authorized = (
-        identity.agent_id == target_agent_id
-        or (
-            target_agent_id == "DispatchAgent" and "can_supervise_dispatch" in identity.capabilities
+) -> TempFileResponse:
+    """下載專用空間的專案（ADR-0332 PR B）：只放 git 名單上的檔案，zip 送完就刪."""
+    if not await _can_download_project(identity, project_id):
+        logger.warning(
+            "AUDIT: %s was refused a download of project %r", identity.agent_id, project_id
         )
-        or identity.is_privileged()
-    )
-    if not is_authorized:
         raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
-
-    # 獲取目標的 Agent 身分物件 (Identity SSOT)
-    if identity.agent_id == target_agent_id:
-        target_identity = identity
-    elif target_agent_id == "DispatchAgent":
-        target_identity = AgentIdentity(
-            agent_id="DispatchAgent", agent_role="base", capabilities=[]
+    root_path = await get_project_root_path(project_id)
+    if not root_path:
+        raise ToukaException(
+            ErrorCode.SESSION_NOT_FOUND, detail_override="Project root path not found"
         )
-    else:
-        target_identity = identity_service.get_identity(target_agent_id)
-
-    manager = MissionManager()
+    scope = await project_binding.project_scope(root_path)
+    if scope.kind == "outside":
+        raise ToukaException(
+            ErrorCode.VALIDATION_ERROR,
+            detail_override=_NOT_DEDICATED,
+            reason=project_download.NOT_DEDICATED_SPACE,
+        )
+    if scope.kind == "refused":
+        raise ToukaException(ErrorCode.VALIDATION_ERROR, reason=scope.reason)
+    if not project_space.is_project_folder(scope) or scope.name is None or scope.path is None:
+        raise ToukaException(ErrorCode.PROJECT_FOLDER_MISSING)  # 先看在不在：不在時掃描也會失敗
+    await _check_project_root(identity, root_path)
+    if not await project_binding.owns_folder(project_id, scope):
+        raise ToukaException(ErrorCode.PROJECT_FOLDER_TAKEN)  # 舊資料裡別的專案也綁著
     try:
-        mission = await manager.get_current_mission(target_identity)
-    except (LinkRefusedError, ZoneSegmentError):  # 看板的資料夾被換成連結（ADR-0293）
-        logger.warning("Mission board for %s refused; shown as no mission", target_agent_id)
-        mission = None
-    if not mission:
-        msg = "No active mission"
-        raise ToukaException(ErrorCode.SESSION_NOT_FOUND, detail_msg=msg)
+        archive = await project_download.download_project_zip(scope.name, scope.path)
+    except ToukaException as exc:
+        logger.warning(
+            "AUDIT: %s download of project %r refused (%s, %s)",
+            identity.agent_id, project_id, exc.code.value, exc.detail.get("reason"),
+        )
+        raise
+    logger.warning(
+        "AUDIT: %s downloaded project %r (%d files, %d skipped, %d bytes)",
+        identity.agent_id, project_id, archive.files, archive.skipped, archive.size,
+    )
+    return TempFileResponse(
+        archive.path,
+        remove=resource_manager.remove_file,
+        media_type="application/zip",
+        filename=f"{scope.name}.zip",
+        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+    )
 
-    return mission.model_dump()
+
+@router.get("/sessions/{session_id}/task-list", response_model=TaskListResponse)
+async def get_session_task_list(
+    session_id: str,
+    identity: AgentIdentity = Depends(_require_authenticated),  # noqa: B008
+) -> TaskListResponse:
+    """這段對話的任務清單完整版（ADR-0343 PR 3）；能看這段對話的人才讀得到（同 ``get_session``）.
+
+    清單擁有者是對話存檔綁的代理人（正規化），不看任何客戶端標頭（禁令 16）。對話不存在、群聊、
+    外部派工、標籤沒人認得、編號不能當清單的鍵、清單檔讀不懂、路上有連結，都回 ``board: null``；
+    清單鎖逾時與其他系統錯誤回固定的 500，不帶細節。
+    """
+    try:
+        binding = await session_service.session_binding(session_id)
+    except SessionPersistenceError:
+        raise ToukaException(ErrorCode.SESSION_SAVE_FAILED) from None
+    if binding is None:
+        return TaskListResponse(board=None)
+    if not _can_access_session(identity, binding.agent_id, binding.owner_user_id):
+        raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
+    return TaskListResponse(board=await _session_task_list(session_id, binding.agent_id))
+
+
+async def _session_task_list(session_id: str, bound: str | None) -> TaskListView | None:
+    passport = agent_service.identify_agent(bound) if bound else None
+    # 沒人認得的標籤不進 MissionManager（每個標籤都會永久多一把鎖）；系統代理人不一定在註冊表
+    owner = passport["agent_id"] if passport else (bound if bound in SYSTEM_AGENT_IDS else None)
+    if (
+        not owner
+        or is_group_model(owner)
+        or owner == DISPATCH_AGENT_ID  # 外部派工一律用不屬於對話的那張，不出現在對話裡
+        or not is_valid_conversation_key(session_id)
+    ):
+        return None
+    try:
+        mission = await MissionManager().get_current_mission(
+            AgentIdentity(agent_id=owner), conversation=session_id
+        )
+    except (LinkRefusedError, ZoneSegmentError, MissionBookUnreadableError, ConversationKeyError):
+        # 看板的資料夾被換成連結（ADR-0293）、清單檔讀不懂（ADR-0343）：當成沒有
+        logger.warning("Task list of a session refused; shown as none")
+        return None
+    return task_list_view(mission) if mission else None
 
 
 router.include_router(persistence_router)

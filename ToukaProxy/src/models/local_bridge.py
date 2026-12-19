@@ -1,0 +1,331 @@
+"""本機小幫手通道的資料合約（ADR-0312）.
+
+小幫手是另一支跑在使用者電腦上的程式，自己有一份 ``protocol.py``；測試核對兩邊相同。
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any, Final, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+PROTOCOL_VERSION: Final = 5
+MAX_JOB_RESULT_BYTES: Final = 1024 * 1024
+MAX_ERROR_MESSAGE_CHARS: Final = 2000
+MAX_REQUESTER_CHARS: Final = 128
+# 開放請求（ADR-0320）：路徑長度和小幫手的請求上限相同（parity 測試核對）
+MAX_OPEN_PATH_CHARS: Final = 1024
+# 資料夾名稱最多 255 字，重名時小幫手會在後面加「 2」之類
+MAX_OPEN_NAME_CHARS: Final = 300
+MAX_RESULT_CODE_CHARS: Final = 64
+# 開放名單的回報（ADR-0330）：只給配對的人在設定頁看，只放記憶體
+MAX_REPORTED_FOLDERS: Final = 64
+MAX_REPORTED_PATH_CHARS: Final = 1024
+# 請求的位置包住了已開放的資料夾時，小幫手回報包住了哪些（ADR-0330 2b）
+MAX_CONTAINED_NAMES: Final = 64
+# 小幫手回的名稱與路徑會顯示在設定頁：不收控制字元與改變顯示方向的字元（小幫手也是這一份）
+UNSAFE_TEXT_PATTERN: Final = r"[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]"
+_UNSAFE_TEXT: Final = re.compile(UNSAFE_TEXT_PATTERN)
+
+_SHA256_HEX = re.compile(r"[0-9a-f]{64}")
+_HEX64_PATTERN: Final = r"^[0-9a-f]{64}$"
+_NONCE_PATTERN: Final = r"^[A-Za-z0-9_-]{22}$"
+# 小幫手每次啟動產生一次（secrets.token_urlsafe(16)），和一次性號碼同樣格式
+INSTANCE_PATTERN: Final = _NONCE_PATTERN
+# 協議第 5 版：打招呼時小幫手帶的鑰匙編號（配對鑰匙單向算出的 16 個十六進位字元）
+_KEY_ID_PATTERN: Final = r"^[0-9a-f]{16}$"
+# 小幫手回報的租約最長 7 天（ADR-0353 PR 3c-2）
+MAX_LEASE_SECONDS: Final = 7 * 24 * 60 * 60
+# poll 回覆裡的帳號標記（ADR-0353 PR 3c-2）：64 個十六進位字元，或這兩個字
+ACCOUNT_BLOCKED: Final = "blocked"
+ACCOUNT_UNKNOWN: Final = "unknown"
+_ACCOUNT_PATTERN: Final = rf"^(?:[0-9a-f]{{64}}|{ACCOUNT_BLOCKED}|{ACCOUNT_UNKNOWN})$"
+# 看得懂帳號標記的第一版小幫手。協議版號不變，更舊的多收到一個欄位就會整個斷線
+_ACCOUNT_HELPER_VERSION: Final = (0, 8, 3)
+_HELPER_VERSION: Final = re.compile(r"([0-9]{1,4})\.([0-9]{1,4})\.([0-9]{1,4})")
+# poll 回覆原文的章放在這個標頭（小幫手 protocol.py 也是這一份，parity 測試核對）
+SIGNATURE_HEADER: Final = "X-Touka-Local-Signature"
+_NO_CONTROL_CHARS: Final = r"^[^\x00-\x1f\x7f]+$"
+
+# request_open、revoke 只從設定頁送（ADR-0320、ADR-0330），模型的工具合約沒有這兩個動作
+LocalAction = Literal[
+    "list", "read", "create_folder", "create_file", "propose", "preview", "request_open", "revoke"
+]
+# 設定頁縮小名單只有這兩種改法（ADR-0330 2b）：拿掉、改成只能讀；沒有讓名單變大的
+RevokeChange = Literal["remove", "read_only"]
+# 照模式的決定只有這三種；在小幫手視窗按的由小幫手自己記（ADR-0317）
+DecidedByMode = Literal["user_card", "auto_review", "yolo"]
+# 開放請求的章（ADR-0320）：只證明是 Touka 送的，小幫手一定跳視窗
+DecidedByOpenRequest = Literal["owner_request"]
+
+
+def helper_reads_account(version: str) -> bool:
+    """這一版小幫手看不看得懂 ``account``。比數字，不比字串；看不懂的版本當成不支援。"""
+    found = _HELPER_VERSION.fullmatch(version)
+    return found is not None and tuple(map(int, found.groups())) >= _ACCOUNT_HELPER_VERSION
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class LocalHelloRequest(_Strict):
+    """小幫手送權杖之前先打招呼（協議第 5 版）。格式永久不變，以後的版本也一樣。
+
+    不帶權杖；Touka 用配對鑰匙推導出的鑰匙蓋章回去，小幫手核對過才送權杖。
+    """
+
+    protocol: int
+    helper_nonce: str = Field(pattern=_NONCE_PATTERN)
+    key_id: str = Field(pattern=_KEY_ID_PATTERN)
+
+
+class LocalHelloResponse(_Strict):
+    """Touka 的版號與章。章只證明 Touka 拿著同一把配對鑰匙，不帶任何其他資料。"""
+
+    protocol: int
+    proof: str = Field(pattern=_HEX64_PATTERN)
+
+
+class LocalLeaseReport(_Strict):
+    """小幫手回報的租約：編號與剩下秒數。只送秒數，Touka 用自己的時鐘算（ADR-0320）。"""
+
+    id: str = Field(pattern=_NONCE_PATTERN)
+    remaining_seconds: int = Field(ge=1, le=MAX_LEASE_SECONDS)
+
+
+class LocalPollRequest(_Strict):
+    """小幫手來要下一件工作時帶的資料。
+
+    第 5 版的欄位在模型裡是選填：舊小幫手送舊格式時要拿到 409（記下版本不符），不能是 422
+    （ADR-0330）。版號對了之後才在端點裡強制。
+    """
+
+    protocol: int
+    helper_version: str = Field(min_length=1, max_length=32)
+    helper_nonce: str | None = Field(default=None, pattern=_NONCE_PATTERN)
+    lease: LocalLeaseReport | None = None
+
+
+class LocalDecision(_Strict):
+    """照模式做的決定和 Touka 蓋的章（ADR-0317），或開放請求的章（ADR-0320）。
+
+    由通道填，模型的參數碰不到。
+    """
+
+    nonce: str = Field(pattern=_NONCE_PATTERN)
+    digest: str = Field(pattern=_HEX64_PATTERN)
+    shown: str = Field(pattern=_HEX64_PATTERN)
+    decided_by: DecidedByMode | DecidedByOpenRequest
+    signature: str = Field(pattern=_HEX64_PATTERN)
+
+
+class LocalJob(_Strict):
+    """交給小幫手的一件工作。``decide_within`` 是小幫手自己要在幾秒內決定。"""
+
+    id: str
+    action: LocalAction
+    args: dict[str, Any]
+    requester: str = Field(max_length=MAX_REQUESTER_CHARS)
+    decide_within: float
+    decision: LocalDecision | None = None
+
+
+class LocalEndLease(_Strict):
+    """配對的人在設定頁要小幫手結束這個租約。"""
+
+    lease_id: str = Field(pattern=_NONCE_PATTERN)
+
+
+class LocalPollResponse(_Strict):
+    """下一件工作、已經不用做的工作編號、主機上已經掛進容器的路徑、要不要結束租約。
+
+    第 5 版起回覆原文由 Touka 蓋章（標頭 ``X-Touka-Local-Signature``），小幫手核對過才照做。
+    ``account`` 是配對的帳號現在的標記，小幫手拿來比和開租約時同不同（ADR-0353 PR 3c-2）；
+    只送給看得懂的小幫手，送給舊的回覆裡沒有這個欄位。
+    """
+
+    job: LocalJob | None = None
+    cancelled: list[str] = Field(default_factory=list)
+    host_mount_roots: list[str] = Field(default_factory=list)
+    end_lease: LocalEndLease | None = None
+    account: str | None = Field(default=None, pattern=_ACCOUNT_PATTERN)
+
+
+class LocalLeaseStatus(_Strict):
+    """設定頁看的租約狀態，只給配對的人。只供參考：真正決定能不能跑的是小幫手。"""
+
+    state: Literal["none", "active"]
+    lease_id: str | None = None
+    remaining_seconds: int | None = None
+
+
+class LocalLeaseEndRequest(_Strict):
+    """配對的人要小幫手結束這個租約。綁編號：舊的要求不會誤殺之後開的新租約。"""
+
+    lease_id: str = Field(pattern=_NONCE_PATTERN)
+
+
+class LocalLeaseEndResult(_Strict):
+    """``ending``：之後每次 poll 都會要小幫手結束；``changed``：租約已經換了或沒了。"""
+
+    status: Literal["ending", "changed"]
+
+
+class LocalJobResult(_Strict):
+    """小幫手回報的結果。``refused`` 是規則不讓做或人拒絕，``error`` 是做的時候出錯。"""
+
+    status: Literal["ok", "refused", "error"]
+    code: str | None = Field(default=None, max_length=MAX_RESULT_CODE_CHARS)
+    message: str | None = Field(default=None, max_length=MAX_ERROR_MESSAGE_CHARS)
+    data: dict[str, Any] | None = None
+
+
+class LocalJobAck(_Strict):
+    """確認收到。"""
+
+    ok: bool = True
+
+
+class LocalPairingCreated(_Strict):
+    """配對碼，只回這一次，Touka 不留明文。"""
+
+    code: str
+
+
+class LocalHelperStatus(_Strict):
+    """設定頁顯示的狀態。
+
+    ``version_problem``：最近被拒絕的輪詢是哪一邊版本舊（ADR-0330）；連線中一律是 None。
+    """
+
+    paired: bool
+    online: bool
+    helper_version: str | None = None
+    version_problem: Literal["helper_older", "touka_older"] | None = None
+
+
+def _displayable(value: str) -> str:
+    """設定頁會顯示的文字：不收控制字元、改變顯示方向的字元與單獨的代理字元。"""
+    if _UNSAFE_TEXT.search(value) is not None or any(0xD800 <= ord(c) <= 0xDFFF for c in value):
+        msg = "contains characters that cannot be shown"
+        raise ValueError(msg)
+    return value
+
+
+class LocalFolderEntry(_Strict):
+    """一個開放的資料夾（ADR-0330）。完整路徑只給配對的人看，不給模型、不寫日誌。"""
+
+    name: str = Field(min_length=1, max_length=MAX_OPEN_NAME_CHARS)
+    path: str = Field(min_length=1, max_length=MAX_REPORTED_PATH_CHARS)
+    writable: bool
+    usable: bool
+    # 可以跑程式的資料夾（本機執行）一定可寫；Touka 只能把它改成不可執行，不能打開
+    executable: bool = False
+
+    @field_validator("name", "path")
+    @classmethod
+    def _shown_safely(cls, value: str) -> str:
+        return _displayable(value)
+
+    @model_validator(mode="after")
+    def _executable_is_writable(self) -> LocalFolderEntry:
+        if self.executable and not self.writable:
+            msg = "an executable folder must be writable"
+            raise ValueError(msg)
+        return self
+
+
+class LocalFolderReport(_Strict):
+    """小幫手回報的開放名單（ADR-0330）。
+
+    ``instance`` 每次啟動不同；同一次啟動裡 ``revision`` 越大越新。
+    """
+
+    protocol: int
+    instance: str = Field(pattern=INSTANCE_PATTERN)
+    revision: int = Field(ge=0)
+    exposed: bool
+    folders: list[LocalFolderEntry] = Field(max_length=MAX_REPORTED_FOLDERS)
+    omitted: int = Field(ge=0)
+
+
+class LocalFolderList(_Strict):
+    """設定頁看的開放名單。只有 ``ok`` 時才有 ``folders``。"""
+
+    state: Literal["offline", "waiting", "stale", "ok"]
+    exposed: bool = False
+    folders: list[LocalFolderEntry] | None = None
+    omitted: int = 0
+
+
+class LocalOpenRequest(_Strict):
+    """設定頁請小幫手開放的資料夾路徑（ADR-0320）。路徑規則都由小幫手判斷，這裡只擋控制字元與長度。"""
+
+    path: str = Field(min_length=1, max_length=MAX_OPEN_PATH_CHARS, pattern=_NO_CONTROL_CHARS)
+
+
+class LocalOpenResult(_Strict):
+    """開放請求的結果。``opened`` 才有名稱與權限；其他只有代碼，前端照代碼顯示。
+
+    ``already_open``：請求的位置已經在開放的資料夾裡（名稱、權限、``usable`` 是不是暫停中）。
+    ``contains``：沒有開放、因為這一層包住了已經開放的這幾個（ADR-0330 2b）。
+    """
+
+    status: Literal["opened", "already_open", "refused", "error"]
+    code: str | None = Field(default=None, max_length=MAX_RESULT_CODE_CHARS)
+    name: str | None = Field(default=None, max_length=MAX_OPEN_NAME_CHARS)
+    writable: bool | None = None
+    usable: bool | None = None
+    contains: list[str] | None = Field(default=None, max_length=MAX_CONTAINED_NAMES)
+
+
+class LocalRevokeRequest(_Strict):
+    """設定頁請小幫手把一個開放的資料夾拿掉或改成只能讀（ADR-0330 2b）。
+
+    名稱與路徑照小幫手回報的那一筆送回去；小幫手兩個都對上同一筆才改。
+    """
+
+    name: str = Field(min_length=1, max_length=MAX_OPEN_NAME_CHARS)
+    path: str = Field(min_length=1, max_length=MAX_REPORTED_PATH_CHARS)
+    change: RevokeChange
+
+    @field_validator("name", "path")
+    @classmethod
+    def _shown_safely(cls, value: str) -> str:
+        return _displayable(value)
+
+
+class LocalRevokeResult(_Strict):
+    """縮小名單的結果。
+
+    ``done`` 才有名稱，拿掉的帶 ``removed``、改成只能讀的帶 ``writable``；``error`` 只有代碼，
+    前端照代碼說有沒有改。
+    """
+
+    status: Literal["done", "error"]
+    code: str | None = Field(default=None, max_length=MAX_RESULT_CODE_CHARS)
+    name: str | None = Field(default=None, max_length=MAX_OPEN_NAME_CHARS)
+    removed: bool | None = None
+    writable: bool | None = None
+
+
+class LocalPairingRecord(_Strict):
+    """配對檔的內容。解除配對時 ``token_hash``、``human_id`` 是空的，世代號繼續往上。"""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    generation: int = Field(ge=0)
+    token_hash: str | None
+    human_id: str | None
+    # 蓋章用的鑰匙（ADR-0317）。舊配對檔沒有這一欄，照樣讀得到，只是不送決定
+    decision_key: str | None = None
+
+    @field_validator("token_hash", "decision_key")
+    @classmethod
+    def _sha256_hex(cls, value: str | None) -> str | None:
+        if value is not None and _SHA256_HEX.fullmatch(value) is None:
+            msg = "must be 64 lowercase hex characters"
+            raise ValueError(msg)
+        return value

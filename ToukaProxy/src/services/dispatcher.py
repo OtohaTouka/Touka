@@ -9,11 +9,12 @@ import contextlib
 import copy
 import json
 import logging
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Mapping
 from typing import Any
 
 from fastapi.responses import JSONResponse, StreamingResponse
 
+from src.adapters.schemas import OpenAIChatRequest
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.identity import AgentIdentity
 from src.models.session_persistence import (
@@ -33,6 +34,7 @@ from src.services.authorization_gateway import can_access_session
 from src.services.chat_trim_wait import ClosingSave, closing_saves
 from src.services.destructive_ops import running_heartbeats
 from src.services.dispatchers import dispatch_group_stream, get_stream_generator
+from src.services.git_turn_changes import NO_TURN_FILES, TurnFilesTracker, turn_files_tracker
 from src.services.hooks import events as hook_events
 from src.services.hooks.lifecycle import notify_stop_failure
 from src.services.hooks.stopping import stopped_since_start
@@ -43,9 +45,16 @@ from src.services.stream_buffer_service import StreamOwnershipError, stream_buff
 from src.utils.async_db import SessionPersistenceError, SessionSnapshot, session_service
 from src.utils.brain_persistence import record_working_brain
 from src.utils.history_manager import TreeMessageManager
+from src.utils.mcp_request_identity import is_group_model
+from src.utils.owner_message import SENT_STATE_KEY
+from src.utils.presence import TURN_STREAM_ID
 from src.utils.session_scope import is_ui_turn_base
+from src.utils.sse import sse_line
 from src.utils.task_utils import spawn_logged
+from src.utils.text_position import utf16_len
 from src.utils.time_utils import get_current_epoch
+from src.utils.tool_step_collector import ToolStepCollector
+from src.utils.turn_notices import TURN_NOTICE_EVENT
 
 logger = logging.getLogger(__name__)
 
@@ -100,6 +109,7 @@ async def _persist_ui_assistant_turn(
     stream_id: str,
     interjections: InterjectionQueue,
     execution: AgentIdentity | None = None,
+    node_fields: dict[str, Any] | None = None,
 ) -> SaveResult:
     tree = TreeMessageManager.append_node(
         copy.deepcopy(snapshot.session["messages"]),
@@ -118,6 +128,9 @@ async def _persist_ui_assistant_turn(
     ]
     if delivered:
         tree["messages"][admission.assistant_node_id]["interjections"] = delivered
+    # ADR-0319 PR 2：這一輪的工具步驟（分頁關掉時也留得下來）；之後的富版存檔照舊整個覆蓋
+    if node_fields:
+        TreeMessageManager.add_new_fields(tree, admission.assistant_node_id, node_fields)
     changes = SessionChanges(messages=tree, updatedAt=int(get_current_epoch() * 1000))
     if execution:
         session_service.require_scope(snapshot.session, execution)
@@ -145,11 +158,16 @@ async def _pump_ui_stream(
     requester: AgentIdentity,
     admission: UiPersistence,
     execution: AgentIdentity | None = None,
+    turn_files: TurnFilesTracker = NO_TURN_FILES,
 ) -> None:
-    """明示 UI 契約：固定基底、獨立生成/保存終態；不自動保存生成失敗的部分。"""
+    """明示 UI 契約：固定基底、獨立生成/保存終態；不自動保存生成失敗的部分。
+
+    ``turn_files``：回合卡片（ADR-0341 PR 3），生成前拍快照；正常結束與出錯時送卡片，按停止不送。
+    """
     result: SaveResult = _unknown_ui_save()
     snapshot: SessionSnapshot | None = None
     full_content = ""
+    tool_steps = ToolStepCollector()
     # 基底與 scope 都驗過才開始生成；之後的失敗後端確定什麼都沒寫，之前的照舊回不確定
     generating = False
     try:
@@ -163,14 +181,24 @@ async def _pump_ui_stream(
             if execution:
                 session_service.require_scope(snapshot.session, execution)
         generating = True
+        await turn_files.start()
         async for chunk in gen:
             if not await stream_buffer_service.append(session_id, chunk, stream_id=stream_id):
                 return
             full_content += _extract_delta_text(chunk)
+            tool_steps.feed_sse(chunk)
     except asyncio.CancelledError:
         await stream_buffer_service.finish(session_id, "cancelled", stream_id=stream_id)
         raise
     except UiGenerationStopped as stopped:
+        await _send_turn_files(
+            turn_files,
+            session_id,
+            stream_id,
+            tool_steps,
+            started=generating,
+            ending=stopped.generation,
+        )
         await stream_buffer_service.finish(
             session_id,
             stopped.generation,
@@ -181,6 +209,9 @@ async def _pump_ui_stream(
         )
         return
     except Exception:
+        await _send_turn_files(
+            turn_files, session_id, stream_id, tool_steps, started=generating, ending="error"
+        )
         await stream_buffer_service.finish(
             session_id,
             "error",
@@ -189,9 +220,13 @@ async def _pump_ui_stream(
         )
         return
     else:
+        await _send_turn_files(
+            turn_files, session_id, stream_id, tool_steps, started=True, ending="done"
+        )
         if admission.mode == "incognito":
             result = SkippedResult(status="skipped", reason="incognito")
-        elif not full_content.strip():
+        elif not full_content.strip() and not tool_steps.node_fields():
+            # 沒文字、也沒有工具步驟（ADR-0319）或小提示（ADR-0322 PR 2b）才不存
             result = SkippedResult(status="skipped", reason="no_text")
         else:
             try:
@@ -205,6 +240,7 @@ async def _pump_ui_stream(
                     stream_id=stream_id,
                     interjections=interjection_queue,
                     execution=execution,
+                    node_fields=tool_steps.node_fields(text_length=utf16_len(full_content)),
                 )
             except asyncio.CancelledError:
                 await stream_buffer_service.finish(session_id, "cancelled", stream_id=stream_id)
@@ -225,6 +261,34 @@ async def _pump_ui_stream(
         )
     finally:
         await gen.aclose()
+
+
+async def _send_turn_files(
+    tracker: TurnFilesTracker,
+    session_id: str,
+    stream_id: str,
+    tool_steps: ToolStepCollector,
+    *,
+    started: bool,
+    ending: str,
+) -> None:
+    """回合卡片：送給畫面，也記進這一輪要存的欄位（無痕照常顯示、不存）.
+
+    還沒開始生成、按停止的不比對；正常結束與出錯照送。送不出去只記 log，這一輪照常收尾。
+    比對中被取消（最多 3 秒）：串流照取消收尾再往外丟，不留下沒收尾的串流。
+    """
+    if not started or ending == "cancelled":
+        return
+    try:
+        event = await tracker.finish()
+        if event is not None:
+            tool_steps.feed(event)
+            await stream_buffer_service.append(session_id, sse_line(event), stream_id=stream_id)
+    except asyncio.CancelledError:
+        await stream_buffer_service.finish(session_id, "cancelled", stream_id=stream_id)
+        raise
+    except Exception:
+        logger.exception("Sending the turn's file card failed; the turn still ends normally.")
 
 
 def _extract_delta_text(line: str) -> str:
@@ -255,7 +319,7 @@ def _extract_delta_text(line: str) -> str:
 
 async def _persist_assistant_turn(
     session_id: str, content: str, model_name: str, identity: AgentIdentity,
-    *, check_access: bool = True,
+    *, check_access: bool = True, node_fields: dict[str, Any] | None = None,
 ) -> bool:
     """伺服器端把完成的 assistant 回覆接進 session 樹（照 heartbeat 既有範式）。
 
@@ -277,6 +341,8 @@ async def _persist_assistant_turn(
     tree = TreeMessageManager.append_node(
         session["messages"], "assistant", content, name=model_name
     )
+    if node_fields:  # 工具步驟、小提示、停止旗標（ADR-0322 PR 2b）
+        TreeMessageManager.add_new_fields(tree, tree["currentId"], node_fields)
     result = await session_service.conditional_save_session(
         session_id, snapshot.revision, SessionChanges(messages=tree), identity,
     )
@@ -407,15 +473,18 @@ async def _pump_stream_to_buffer(
     incognito: bool = False,
     persist: bool = True,
     check_access: bool = False,
+    context: Mapping[str, Any] | None = None,
 ) -> None:
     """producer：抽乾 handler 串流寫入緩衝；正常完成則先持久化再標記終態。
 
     與 HTTP 連線完全解耦——client 斷線只取消訂閱者，本協程續跑（ADR-0081）。
     """
     full_content = ""
+    tool_steps = ToolStepCollector()
     try:
         async for chunk in gen:
             full_content += _extract_delta_text(chunk)
+            tool_steps.feed_sse(chunk)
             await stream_buffer_service.append(session_id, chunk)
     except asyncio.CancelledError:
         # stop 路徑：stream_buffer_service.cancel 已標記終態並喚醒訂閱者
@@ -425,11 +494,26 @@ async def _pump_stream_to_buffer(
         await stream_buffer_service.finish(session_id, "error")
         return
 
-    if identity and full_content.strip() and not incognito and persist:
+    # 模型失敗：節點標出錯、結尾的失敗句不存進文字（ADR-0323）；群聊靠成員的出錯記號，不標整輪
+    failed = (
+        context is not None and context.get("model_failed") and not is_group_model(model_name)
+    )
+    if failed and context is not None:
+        failure = context.get("model_failure_text")
+        kept = full_content.rstrip()
+        if isinstance(failure, str) and failure and kept.endswith(failure):
+            full_content = kept[: -len(failure)].rstrip()
+    # 拿掉失敗句後，落在它裡面的工具位置收到結尾（chat-readability A2）
+    node_fields = tool_steps.node_fields(text_length=utf16_len(full_content))
+    if failed:
+        node_fields["generationFailed"] = True
+    # 沒寫字就被停、只用了工具的回覆也存（ADR-0322 PR 2b）
+    if identity and (full_content.strip() or node_fields) and not incognito and persist:
         persisted = False
         try:
             persisted = await _persist_assistant_turn(
-                session_id, full_content, model_name, identity, check_access=check_access
+                session_id, full_content, model_name, identity, check_access=check_access,
+                node_fields=node_fields,
             )
         except Exception:
             logger.exception("🔥 [Resumable] Persistence failed for %s", session_id)
@@ -450,17 +534,44 @@ async def _pump_stream_to_buffer(
     await stream_buffer_service.finish(session_id, "done")
 
 
-def _reassemble_final_json(last_json: dict[str, Any], full_content: str) -> dict[str, Any]:
+def _reassemble_final_json(
+    last_json: dict[str, Any],
+    full_content: str,
+    *,
+    openai_shape: bool = False,
+    model: str = "",
+    request_id: str = "",
+) -> dict[str, Any]:
     """將串流 Delta 重組為標準 OpenAI 最終響應格式。
 
     部分供應商的終端 chunk 可能是 ``"choices": []``（如用量統計 chunk），
     直接索引 [0] 會 IndexError —— 以 truthy 檢查同時涵蓋缺鍵與空陣列。
+    OpenAI 形狀的請求最後一包沒有 ``choices``（被停、只有用量）時自己組最小的
+    ``chat.completion``，保留用量（ADR-0323）；其他形狀與錯誤原樣回。
     """
     if last_json.get("choices"):
         last_json["choices"][0]["message"] = {"role": "assistant", "content": full_content}
         if "delta" in last_json["choices"][0]:
             del last_json["choices"][0]["delta"]
-    return last_json
+        return last_json
+    if not openai_shape or "error" in last_json:
+        return last_json
+    # 最後一包可能是工具事件（帶工具呼叫的編號）：只有聊天片段才沿用它的 id 與時間
+    chunk = last_json if "choices" in last_json else {}
+    reply: dict[str, Any] = {
+        "id": chunk.get("id") or f"chatcmpl-{request_id}",
+        "object": "chat.completion",
+        "created": chunk.get("created") or int(get_current_epoch()),
+        "model": model,
+        "choices": [{
+            "index": 0,
+            "message": {"role": "assistant", "content": full_content},
+            "finish_reason": "stop",
+        }],
+    }
+    if "usage" in last_json:
+        reply["usage"] = last_json["usage"]
+    return reply
 
 
 async def dispatch_request(
@@ -495,7 +606,7 @@ async def dispatch_request(
         nonlocal model_name
         try:
             # 1. 群聊路由 (Group Routing)
-            if model_name.lower() == "toukagroup":
+            if is_group_model(model_name):
                 async for chunk in dispatch_group_stream(request, request_id, start_time, context):
                     yield chunk
                 return
@@ -540,7 +651,8 @@ async def dispatch_request(
                     continue
                 try:
                     data = json.loads(data_str)
-                    last_json = data
+                    if data.get("type") != TURN_NOTICE_EVENT:  # 小提示不是回覆的外殼
+                        last_json = data
                     # 嘗試提取 content (相容 OpenAI/Anthropic 轉譯格式)
                     if "choices" in data:
                         delta = data["choices"][0].get("delta", {})
@@ -551,7 +663,10 @@ async def dispatch_request(
                     continue
 
         # 如果有完整內容，將其由 Delta 格式重組成標準 OpenAI 最終響應格式
-        return JSONResponse(content=_reassemble_final_json(last_json, full_content))
+        return JSONResponse(content=_reassemble_final_json(
+            last_json, full_content, openai_shape=isinstance(request, OpenAIChatRequest),
+            model=model_name, request_id=request_id,
+        ))
 
     # --- [ADR-0081 可恢復串流：生成與連線解耦] ---
     # 僅 UI 對話端點（proxy.py 設 resumable_stream 旗標）且有 session_id 才走緩衝路徑；
@@ -591,8 +706,12 @@ async def dispatch_request(
                     status_code=409, content={"persistence": snapshot.model_dump()}
                 )
             admission = admission.model_copy(update={"revision": snapshot.revision})
+            # 這一輪那則是不是他親口說的：只有這裡寫，請求本文進不了 ctx
+            context[SENT_STATE_KEY] = snapshot.sent
         else:
             execution = None
+        # 回合卡片的專案在建立串流之前解析：出錯時還沒有收不了尾的串流（ADR-0341 PR 3）
+        turn_files = await turn_files_tracker(context, session_id, identity)
         # 換綁對話的交易期間按的停止在這裡擋下（同一對話之後的請求清不掉，見 hooks.stopping）
         _refuse_if_stopped(context)
         try:
@@ -602,10 +721,11 @@ async def dispatch_request(
             )
         except StreamOwnershipError:
             raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED) from None
+        context[TURN_STREAM_ID] = entry.stream_id  # 子代理只認派它的這一輪（ADR-0333）
         producer = spawn_logged(
             _pump_ui_stream(
                 stream_generator(), session_id, entry.stream_id, model_name, requester, admission,
-                execution,
+                execution, turn_files,
             ),
             name=f"ui-stream-pump:{session_id}",
         )
@@ -623,9 +743,10 @@ async def dispatch_request(
         and await _legacy_write_authorized(context, session_id)
     ):
         try:
-            await stream_buffer_service.create(session_id)
+            entry = await stream_buffer_service.create(session_id)
         except StreamOwnershipError:
             raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED) from None
+        context[TURN_STREAM_ID] = entry.stream_id
         producer = spawn_logged(
             _pump_stream_to_buffer(
                 stream_generator(),
@@ -636,6 +757,7 @@ async def dispatch_request(
                 # 靈魂對話只寫回綁在這個靈魂的 session（SoulLayer 判定，ADR-0245 修補）
                 persist=not context.get("is_toukasoul") or context.get("session_bound") is True,
                 check_access=not context.get("is_toukasoul"),  # 靈魂對話已由綁定涵蓋
+                context=context,
             ),
             name=f"stream-pump:{session_id}",
         )

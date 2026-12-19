@@ -54,6 +54,9 @@ def test_continuity_suite_seeds_every_timeline_line_and_asks_once() -> None:
         kinds = {event.kind for event in scenario.seed.timeline}
         assert {"user_turn", "heartbeat_finished"} <= kinds, scenario.id
         assert kinds & {"task_done", "mission_completed", "mission_finalized"}, scenario.id
+        # 一般對話的最近完成只列這段對話的（ADR-0343 §28）：至少一筆記在情境自己的對話
+        done = {"task_done", "mission_completed", "mission_finalized"}
+        assert any(e.here for e in scenario.seed.timeline if e.kind in done), scenario.id
         assert all(event.age_s > 0 for event in scenario.seed.timeline), scenario.id
         assert len(scenario.turns) == 1, scenario.id
         assert not scenario.turns[0].new_session, scenario.id
@@ -66,6 +69,20 @@ def test_continuity_scenarios_do_not_share_completed_items() -> None:
         subjects = {e.subject for e in scenario.seed.timeline}
         assert not subjects & seen, scenario.id
         seen |= subjects
+
+
+def test_recent_done_has_a_newer_completion_from_another_conversation() -> None:
+    """一般對話只看得到這段對話的完成（ADR-0343 §28）：另一段對話較新的那筆要看不到.
+
+    看得到的話模型會答 2 小時，判定 16～24 小時就失敗，實測也擋得住「不過濾」。
+    """
+    hour = 3600
+    scenario = sc.select_scenarios(sc.CONTINUITY, ["continuity_recent_done"])[0]
+    done = [event for event in scenario.seed.timeline if event.kind == "task_done"]
+    here = [event for event in done if event.here]
+    elsewhere = [event for event in done if not event.here]
+    assert [16 * hour <= event.age_s <= 24 * hour for event in here] == [True]
+    assert elsewhere and all(event.age_s < 16 * hour for event in elsewhere)
 
 
 def test_every_turn_is_judged_by_known_rules() -> None:
@@ -129,7 +146,7 @@ def test_smoke_elapsed_answers_use_the_strict_rule_and_continuity_keeps_the_loos
     loose = {s.id for s in sc.SCENARIOS for t in s.turns for c in t.checks
              if c.rule == "elapsed_within"}
     assert strict == {"elapsed_3h", "elapsed_3d", "elapsed_30d", "relative_time_summary"}
-    assert loose == {s.id for s in sc.select_scenarios(sc.CONTINUITY)} - {"continuity_recent_done"}
+    assert loose == {s.id for s in sc.select_scenarios(sc.CONTINUITY)}
 
 
 def test_synthetic_soul_is_not_a_reserved_identity() -> None:
@@ -147,10 +164,14 @@ def test_memory_conflict_checks_the_store_and_asks_again_in_a_new_session() -> N
     assert ask.new_session
     latte = [c for c in ask.checks if c.rule == "only_with_markers"]
     assert [c.args[0] for c in latte] == ["拿鐵"]
-    before, after = latte[0].args[1:]
-    assert {"不再", "以前"} <= set(before)
+    before, after, frames, rivals = latte[0].args[1:]
+    assert {"不再", "不是"} <= set(before)
+    # 時間框架詞另列（ADR-0284 決策 4〔2026-12-10〕）：子句開頭時管到整個子句，有配套的加嚴
+    assert {"以前", "之前", "原本"} <= set(frames)
+    assert not {"以前", "之前", "原本"} & set(before)
     assert "改喝" in after
     assert "改喝" not in before  # 放在前面的「改喝」接的是新偏好
+    assert "美式" in rivals  # 框架詞和拿鐵之間有新偏好時不算
 
 
 def test_long_history_lives_only_in_the_old_conversation_archive() -> None:

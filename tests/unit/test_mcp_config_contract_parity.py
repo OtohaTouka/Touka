@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 
+import pytest
 from src.protocols.registry import ProtocolServerConfig
 from src.routers.mcp import (
     MCPConfigResponse,
@@ -168,6 +169,19 @@ def test_partial_ui_save_preserves_omitted_policy_fields():
     assert saved["mcpServers"]["srv"]["auth_profile_id"] == "profile-a"
     assert saved["mcpServers"]["srv"]["capability_policy"] == {"tools": "allow"}
     assert "sse_compat_enabled" not in saved["mcpServers"]["srv"]
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "enabled_tools", "disabled_tools", "vault_jail_arg", "protocol_mode", "auth_mode",
+        "auth_profile_id", "workload_authority_kind", "workload_delegation_id",
+        "workload_source_installation_id", "capability_policy",
+    ],
+)  # fmt: skip
+def test_each_policy_field_survives_a_rewrite(field: str):
+    """欄位逐一寫死：從 ``POLICY_FIELDS`` 產生的話，拿掉一個時測試也跟著少一條。"""
+    assert carry_over_policy({"command": "x"}, {field: "kept"})[field] == "kept"
 
 
 def test_carry_over_policy_does_not_override_explicit_values():

@@ -37,9 +37,15 @@ from memory_server.utils.no_follow import ZoneLinkRefusedError
 from memory_server.utils.zone_paths import HandoffKind, ZoneSegmentError
 
 from src.services import destructive_ops
+from src.services.approval_flow import CARD_UNSHOWABLE
+from src.services.auto_reviewer import CODE_STOPPED
 from src.services.evolution_security import EvolutionPathGuard
 from src.services.execution_broker import spawn_exec
-from src.services.isolation.agent_command import command_level, command_scope, prepare_command
+from src.services.isolation.agent_command import (
+    command_decision,
+    command_scope,
+    prepare_command,
+)
 from src.services.isolation.runners import IsolationUnavailableError, executor_max_seconds
 from src.services.permission_service import permission_service
 from src.services.process_registry import (
@@ -57,13 +63,11 @@ if TYPE_CHECKING:
     from memory_server.utils.zone_paths import ZonePath
 
     from src.models.identity import AgentIdentity
-    from src.services.auto_reviewer import ReviewOutcome as ReviewerOutcome
+    from src.services.auto_reviewer import CommandReviewer
     from src.services.isolation.consent import ExecutionGrant
 
     # 回傳拒絕理由；None＝放行。
     CommandGate = Callable[[str], Awaitable[str | None]]
-    # Auto 審查員（U2c-3）；回判決（"allow"／"escalate"／"deny"）＋理由。
-    CommandReviewer = Callable[[str], Awaitable[ReviewerOutcome]]
     # 取回這條指令經卡片核准的 grant（只能一次）；None＝沒有同意。
     ConsentTaker = Callable[[str], ExecutionGrant | None]
 
@@ -72,15 +76,22 @@ class CommandApprover(Protocol):
     """為這一條指令問人類；回審批結果（approval_service 的 "approved"／"rejected"／"timeout"…）.
 
     卡上帶 Auto 審查員轉人的理由（``review_reason``）與底線的「只有人能核准」（``human_only``）。
+    ``review_code`` 是審查員轉人時的原因碼（沒送審是 None），給核准卡統計分類（ADR-0355）。
     """
 
     def __call__(
-        self, cmd: str, *, review_reason: str | None = None, human_only: bool = False
+        self,
+        cmd: str,
+        *,
+        review_reason: str | None = None,
+        human_only: bool = False,
+        review_code: str | None = None,
     ) -> Awaitable[str]:
         """問人類並等決定。"""
 
     def take_consent(self, cmd: str) -> ExecutionGrant | None:
         """取回這條指令經卡片核准的 grant（只能一次）。"""
+
 
 logger = logging.getLogger(__name__)
 
@@ -93,8 +104,17 @@ AWAITING_HUMAN_APPROVAL = "requires human approval, but no human is present to a
 NO_HUMAN_DECISION = "requires human approval, but no human decision arrived"  # 逾時、佇列滿
 REJECTED_BY_HUMAN = "rejected by the human"
 DENIED_BY_REVIEWER = "denied by the Auto reviewer"
+# 輪到 Auto 審查時這一輪已按停止或已結束（ADR-0354）：不問人、不跑
+STOPPED_BEFORE_REVIEW = "not run: this turn was stopped or has ended before the review"
+# 準備、等人核准、執行中或剛跑完時這一輪停止或結束了（ADR-0318 2026-12-16 修訂）：不送審
+STOPPED_BEFORE_FINISH = "this turn was stopped or has ended before the verification finished"
 NO_ISOLATED_ENVIRONMENT = "requires an isolated execution environment, but none is available"
 AGENT_BUSY = "not run: this agent is being reset or deleted"  # ADR-0293 R11
+CARD_UNSHOWABLE_COMMAND = (  # ADR-0346：人在場，但卡片畫不出 shell 的讀法，沒有問人
+    "the approval card cannot show this command the way the shell reads it"
+)
+# 審批卡的結果（核准以外）對到的理由；其他（逾時、佇列滿、取消）都是沒等到人的決定
+_VERDICT_REASONS = {"rejected": REJECTED_BY_HUMAN, CARD_UNSHOWABLE: CARD_UNSHOWABLE_COMMAND}
 
 # no-op 假考卷：整條等於／或以這些前綴開頭（正規化小寫後比對）。
 _NOOP_EXACT = frozenset({"true", ":", "exit 0"})
@@ -138,35 +158,48 @@ def policy_command_gate(
     DENY 與未知決策一律拒絕、不問人。REVIEW（Auto）由 ``reviewer``（Auto 審查員）決定：allow
     放行、deny 回 ``DENIED_BY_REVIEWER``、其餘照 CONFIRM 問人（沒有 reviewer 也照 CONFIRM）。
     問人時卡上帶審查員轉人的理由；HUMAN_ONLY 的卡標「只有人能核准」。分類用這條指令有看
-    專案的隔離層級（``project_root`` 只來自 session），不用全域預設。
+    專案的隔離層級（``project_root`` 只來自 session），不用全域預設；有 approver 才算有人在場。
+    專用空間的專案被拒絕（ADR-0332）時回 ``NO_ISOLATED_ENVIRONMENT``，不問人。
     """
+    attended = approver is not None
 
     async def _gate(cmd: str) -> str | None:
-        isolation = await command_level(identity, project_root)
+        decision = await command_decision(identity, project_root, attended=attended)
+        if decision.refused:
+            return NO_ISOLATED_ENVIRONMENT
         strategy = permission_service.classify_command(
-            cmd, identity, auth_level, isolation=isolation
+            cmd, identity, auth_level, isolation=decision.level
         )
         if strategy == "ALLOW":
             return None
         review_reason: str | None = None
+        review_code: str | None = None
         if strategy == "REVIEW" and reviewer is not None:
             outcome = await reviewer(cmd)
             if outcome.verdict == "allow":
                 return None
             if outcome.verdict == "deny":
                 return DENIED_BY_REVIEWER
+            if outcome.code == CODE_STOPPED:
+                return STOPPED_BEFORE_REVIEW  # 和執行器一樣不跳卡（跳了也會被停止收掉）
             review_reason = outcome.reason
+            review_code = outcome.code
         # HUMAN_ONLY（硬地板，ADR-0246）同樣逐條問人；approver 只能是人類審批卡，
         # 審查員核准（U2c-3）不得滿足 HUMAN_ONLY（HUMAN_ONLY 根本不送審）。
         if strategy in ("CONFIRM", "HUMAN_ONLY", "REVIEW"):
             if approver is None:
                 return AWAITING_HUMAN_APPROVAL
             verdict = await approver(
-                cmd, review_reason=review_reason, human_only=strategy == "HUMAN_ONLY"
+                cmd,
+                review_reason=review_reason,
+                human_only=strategy == "HUMAN_ONLY",
+                review_code=review_code,
             )
             if verdict == "approved":
+                if review_reason is not None and reviewer is not None:
+                    reviewer.human_approved()  # 審查員轉人的卡被人核准：連續次數歸零（ADR-0354）
                 return None
-            return REJECTED_BY_HUMAN if verdict == "rejected" else NO_HUMAN_DECISION
+            return _VERDICT_REASONS.get(verdict, NO_HUMAN_DECISION)
         return f"denied by command policy ({strategy or 'unknown'})"
 
     return _gate
@@ -181,11 +214,14 @@ async def _run_cmd(
     identity: AgentIdentity | None = None,
     project_root: Path | None = None,
     consent: ConsentTaker | None = None,
+    session_id: str | None = None,
+    stopped: Callable[[], bool] = lambda: False,
 ) -> CmdResult:
     """執行一條 verification_cmd（與 terminal 同一套執行邊界，經 ExecutionBroker）.
 
     解析 → 政策閘（CONFIRM 可能逐條問人）→ shell=False → 淨化環境 → 新行程群組 →
     沙盒 cwd → 硬 timeout；逾時或被取消都連坐殺行程樹。蒐證對檔案唯讀。
+    ``stopped`` 成立就不啟動；登記帶 ``session_id``，之後按停止由停止端點殺掉。
     """
     noop = _noop_reason(cmd)
     if noop:
@@ -207,12 +243,20 @@ async def _run_cmd(
     if denied:
         return CmdResult(cmd=cmd, rejected_reason=denied)
 
+    # 個人空間還沒有就先建（和終端一樣；看板搬走後不會順便建出來，ADR-0325）。
     # 個人空間是連結就丟 LinkRefusedError（review_loop 轉人）；交出的字串到 spawn 回來才取消
+    resource_manager.zone_make_dir(artifact_root)
     kind = HandoffKind.SUBPROCESS_CWD
     with resource_manager.zone_handoff(artifact_root, kind) as cwd:
         try:
             grant = consent(cmd) if consent is not None else None
-            scope = None if identity is None else await command_scope(identity, project_root, grant)
+            # review_loop 只在有人能回卡時給 consent：有它＝這次有人在場（ADR-0332）
+            attended = consent is not None
+            scope = (
+                None
+                if identity is None
+                else await command_scope(identity, project_root, grant, attended=attended)
+            )
             clean_env = EvolutionPathGuard.get_clean_env()
             prepared = await prepare_command(
                 scope, args, clean_env, Path(cwd), max_seconds=executor_max_seconds(timeout_seconds)
@@ -222,6 +266,9 @@ async def _run_cmd(
             return CmdResult(cmd=cmd, rejected_reason=NO_ISOLATED_ENVIRONMENT)
         plan = prepared.plan
         try:
+            if stopped():
+                prepared.report()
+                return CmdResult(cmd=cmd, rejected_reason=STOPPED_BEFORE_FINISH)
             proc = await spawn_exec(
                 *plan.argv,
                 new_process_group=True,
@@ -239,12 +286,14 @@ async def _run_cmd(
             plan.release()  # spawn 成功或失敗都關掉 runner 為這次開的 fd
 
     agent_id = identity.agent_id if identity is not None else None
-    process_registry.register(None, proc, agent_id=agent_id)
+    process_registry.register(session_id, proc, agent_id=agent_id)
     try:
-        # 登記之後再看一次：檢查之後才開始的重置或刪除，停指令時一定看得到這個行程
-        if identity is not None and destructive_ops.is_held(identity):
+        # 登記之後再看一次：檢查之後才開始的重置、刪除或停止，停指令時一定看得到這個行程
+        held = identity is not None and destructive_ops.is_held(identity)
+        if held or stopped():
             await reap_process_tree(proc, terminate_process_tree)
-            return CmdResult(cmd=cmd, rejected_reason=AGENT_BUSY)
+            reason = AGENT_BUSY if held else STOPPED_BEFORE_FINISH
+            return CmdResult(cmd=cmd, rejected_reason=reason)
         stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout_seconds)
     except TimeoutError:
         await reap_process_tree(proc, terminate_process_tree)  # 執行緒裡殺＋有界回收
@@ -254,7 +303,7 @@ async def _run_cmd(
         raise
     finally:
         prepared.report()  # 跑完（含逾時、取消）讀狀態 fd：只認啟動器寫的代碼
-        process_registry.unregister(None, proc, agent_id=agent_id)
+        process_registry.unregister(session_id, proc, agent_id=agent_id)
 
     output = (stdout or b"").decode("utf-8", errors="replace").strip()
     snippet = output[:_OUTPUT_SNIPPET_LIMIT]
@@ -283,26 +332,32 @@ async def collect_evidence(
     identity: AgentIdentity | None = None,
     project_root: Path | None = None,
     consent: ConsentTaker | None = None,
+    session_id: str | None = None,
+    stopped: Callable[[], bool] = lambda: False,
 ) -> EvidenceBundle:
     """對一個 task 做全部客觀蒐證，回 EvidenceBundle（非阻塞、確定性）.
 
     ``command_gate`` 必填：呼叫端必須明示 verification_cmd 的執行政策。沒有 ``identity``
     時隔離層級當 none、沒有同意（真的 runner broker 一律拒絕執行）。個人空間或證據檔的路上
-    有連結時丟 ``LinkRefusedError``。
+    有連結時丟 ``LinkRefusedError``。``stopped`` 說這一輪停止或結束了時，驗證指令的結果（卡被收掉、
+    被殺、剛跑完）一律換成 ``STOPPED_BEFORE_FINISH``：不當成驗證失敗，也不再送審。
     """
     cmd_results: list[CmdResult] = []
     if verification_cmd and verification_cmd.strip():
-        cmd_results.append(
-            await _run_cmd(
-                verification_cmd,
-                artifact_root=artifact_root,
-                timeout_seconds=timeout_seconds,
-                command_gate=command_gate,
-                identity=identity,
-                project_root=project_root,
-                consent=consent,
-            )
+        result = await _run_cmd(
+            verification_cmd,
+            artifact_root=artifact_root,
+            timeout_seconds=timeout_seconds,
+            command_gate=command_gate,
+            identity=identity,
+            project_root=project_root,
+            consent=consent,
+            session_id=session_id,
+            stopped=stopped,
         )
+        if stopped():
+            result = CmdResult(cmd=verification_cmd, rejected_reason=STOPPED_BEFORE_FINISH)
+        cmd_results.append(result)
 
     artifacts_present = {ref: _artifact_present(artifact_root, ref) for ref in artifact_refs or []}
 

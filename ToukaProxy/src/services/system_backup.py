@@ -45,6 +45,11 @@ def _forget_backup_job(task: asyncio.Task[Any]) -> None:
         logger.warning("Backup job failed: %r", task.exception())
 
 
+def running_backup_jobs() -> int:
+    """正在跑的備份工作數（開發者通道查工作用，ADR-0335）。"""
+    return len(_backup_jobs)
+
+
 async def run_backup_job[T](job: Callable[[], T]) -> T:
     """在獨立 task 裡持 ``backup_execution_lock`` 並以執行緒跑 ``job``；呼叫端以 shield 等待。
 

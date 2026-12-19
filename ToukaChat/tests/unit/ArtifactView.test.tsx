@@ -146,8 +146,8 @@ describe('ArtifactView (Frontend Sandbox Defense)', () => {
   it('TDD-Red: renders close button with Lucide X icon when error status is active', async () => {
     render(<ArtifactView />);
     
-    // 點擊 "Apply to Project" 以觸發錯誤（因為 mock 設為失敗）
-    const applyButton = screen.getByRole('button', { name: /Apply to Project/i });
+    // 點擊「套用到專案」以觸發錯誤（因為 mock 設為失敗；測試環境固定 zh-TW，按鈕文字走翻譯）
+    const applyButton = screen.getByRole('button', { name: /套用到專案/ });
     fireEvent.click(applyButton);
     
     // 驗證錯誤訊息出現（errorMsg("SYNC_FAILED")，測試環境固定 zh-TW → 在地化中文）

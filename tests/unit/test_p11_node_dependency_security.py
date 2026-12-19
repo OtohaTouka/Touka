@@ -23,8 +23,11 @@ SECURITY_FLOORS = {
     "@humanfs/node": "0.16.8",
     "postcss-selector-parser": "7.1.6",
     "smol-toml": "1.9.0",
-    "engine.io": "6.6.10",
-    "next": "16.4.2",
+    "engine.io": "6.6.12",
+    "ws": "8.23.0",
+    "cross-spawn": "7.1.1",
+    "next": "16.4.6",
+    "i18next": "26.3.4",
     "zod": "4.6.6",
     "baseline-browser-mapping": "2.11.0",
     "vitest": "4.1.11",
@@ -32,6 +35,7 @@ SECURITY_FLOORS = {
     "@modelcontextprotocol/client": "2.3.0",
     "@modelcontextprotocol/node": "2.1.0",
     "@azure/msal-node": "7.1.0",
+    "dompurify": "3.5.0",
 }
 IDE_ONLY_PACKAGES = ("@modelcontextprotocol/client", "@modelcontextprotocol/node", "@azure/msal-node")
 PROJECT_PACKAGES = {
@@ -53,6 +57,7 @@ PROJECT_PACKAGES = {
         "@modelcontextprotocol/node",
         "body-parser",
         "@azure/msal-node",
+        "cross-spawn",
     ),
 }
 
@@ -105,6 +110,12 @@ def test_every_locked_occurrence_meets_captured_security_floor(project: str, nam
 PROJECT_SECURITY_FLOORS = {
     ("ToukaChat", "@hono/node-server"): "2.1.6",
     ("ToukaIDE", "@hono/node-server"): "1.19.18",
+    # Vite 8's side of GHSA-p4f5-76q4-ffq7 is fixed inside Rolldown, so both are floored.
+    # Chat moving to 8.2 or 8.3 needs new floors: only the major is compared.
+    ("ToukaChat", "vite"): "8.1.7",
+    ("ToukaChat", "rolldown"): "1.1.7",
+    ("ToukaIDE", "vite"): "8.3.7",
+    ("ToukaIDE", "rolldown"): "1.2.17",
 }
 
 

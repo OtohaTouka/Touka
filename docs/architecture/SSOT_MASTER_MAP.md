@@ -1,5 +1,61 @@
 # Touka 系統全球單一事實來源 (SSOT Master Map)
 
+## 子代理的結果講清楚（2026-11-16，ADR-0318）
+
+| 事實 | 唯一來源 | 使用者 |
+|---|---|---|
+| 模型失敗的種類（固定名稱，表外的當 `unknown`） | `ToukaProxy/src/handlers/adapters/retry.py` `KNOWN_ERROR_TYPES`（由 `_STATUS_ERROR_TYPES`、`_BODY_ERROR_TYPES` 推導）；這一輪的種類寫在 `ctx.model_error_type`（`react_core.fail_round`） | `subagent_tools.SubagentModelError` |
+| 子代理結果的結局（完成、部分完成或未確認、失敗）與說法 | `tools/subagent_tools.py` `_OUTCOME_WORDS`、`_outcome` | `dispatch_subagent_group`、同步 `dispatch_subagent` |
+| 還在跑與最近結束的子代理（標籤、派它的靈魂、對話、開始或結束時間；結束的另有結果種類、讀結果的憑證、讀過沒有，ADR-0319 PR 4；或讀全文的編號，ADR-0359） | `ToukaProxy/src/services/subagent_registry.py` `subagent_registry`（`FINISHED_PER_CONVERSATION`、`OUTPUTS_PER_CONVERSATION`、`FINISHED_KEEP_SECONDS`） | `subagent_tools._run_subagent`（登記、移除）、`subagent_tools._list_for_next_turn`（背景派出的，以及另存了全文的，結束時記下）、`mission_tools`（`await_dispatch_result` 拿到結果標成讀過）、`continuity_service.running_subagents_line`、`finished_subagents_line` |
+| 子代理給畫面的資料（ADR-0342 PR B）：工作狀態每列的欄位與長度、統計資料夾裡的 `subagent.json` | `ToukaProxy/src/models/session_activity.py` `RunningSubagentActivity`（`ACTIVITY_LABEL_CHARS`、`ACTIVITY_GOAL_CHARS`）；`src/models/subagent_origin.py` `SubagentOrigin`（`ORIGIN_FILE`、`ORIGIN_LABEL_CHARS`、`ORIGIN_GOAL_CHARS`）；登記表留的目標長度 `subagent_registry.GOAL_KEEP_CHARS` | `routers/ui_sessions.py`（`/v1/ui/activity` 的 `subagents`）、`subagent_tools._note_origin`、`routers/stats.py`（`/v1/stats` 的 `subagents`）；前端 `lib/session_activity.ts`、`SubagentCard.tsx`（卡片目標也是前 80 字）、`TokenUsage.tsx` |
+| 工具紀錄（雙端，ADR-0319） | 後端 `utils/tool_records.py`（寫法、視窗、`annotate_history`）＋`utils/tool_record_marks.py`（固定標記、防偽、`SPACE_CLASS`）；前端 `lib/chat/toolRecords.ts`；黃金案例檔 `ToukaChat/src/lib/chat/__tests__/toolRecords.golden.json`，`test_tool_records.py` 另核對常數與 `utils/secrets.py` 樣式（含紀錄專用的 `_RECORD_EXTRA_KEY_RE`、`_RECORD_KEY_VALUE_RE`，樣式一律 `re.ASCII`，ADR-0324）；後端收集工具步驟 `utils/tool_step_collector.py`（心跳、網頁文字版存檔、SNS 存 `steps`，形狀同前端 `ToolStep`） | 前端 `buildApiHistory`、心跳組歷史、家原文 `home_messages_of`、摘要員與 SNS 頻道歷史 `sns_channel_history`（簡短）、滑動視窗本地估算、`guard_service.detect_record_imitation`、`sanitize_history` |
+| 群聊成員看到的訊息（ADR-0322） | `ToukaProxy/src/utils/group_member_view.py`：畫面標籤與分隔（`MEMBER_LABEL_TEMPLATE`、`MEMBER_SEPARATOR`）、群聊成員發言的開頭結尾與防偽（`neutralize_peer_markers`、`peer_marker_index`）、切段與歸屬（`split_group_turn`、`member_messages`）、群聊說明（`awareness_note`、`GROUP_NO_TOOLS_NOTE`）、串流守門（`LabelGuard`）、成員出錯記號（`MEMBER_FAILED_MARK_TEMPLATE`、`member_failed_mark`，ADR-0323）、別名字元（`ALIAS_CHAR_CLASS`）；相鄰 user 合併 `adapters/content_normalize.py` `merge_adjacent_users`（SNS 頻道歷史目前還用自己的合併） | 群聊分發器 `services/dispatchers/group.py`、點名解析 `group_router`、審查員原意 `user_intent`、歷史中和 `soul_service._neutralize_history` |
+| 畫面上的小提示（雙端，ADR-0322 PR 2b） | 後端 `utils/turn_notices.py` `TURN_NOTICE_EVENT`、`NOTICE_KINDS`、`MAX_NOTICES_PER_NODE`、`MAX_NOTICE_CHARS`、舊日誌行樣式 `LEGACY_LOG_LINES`／`LEGACY_LOG_MAX_MIDDLE` 與 `strip_legacy_log_lines()`＋前端 `lib/chat/turnNotices.ts` 同名常數，比對測試 `test_turn_notices.py`；黃金案例 `lib/chat/__tests__/legacyLogLines.golden.json` 前後端共用；單一工具的種類 `PER_TOOL_NOTICE_KINDS`（ADR-0342）同樣兩端同名常數一字不差 |
+| 回合卡片（雙端，ADR-0341 PR 3） | 後端 `utils/turn_files.py` `TURN_FILES_EVENT`、`CHANGED_FILES_FIELD`、`MAX_TURN_FILES`、`MAX_TURN_COMMITS`、`MAX_PATH_CHARS`、`MAX_PROJECT_CHARS`、`TURN_FILES_STATES`、`FILE_CHANGES` 與 `stored_turn_files()`（`services/git_read` 的兩個上限從這裡匯入）＋前端 `lib/chat/turnFiles.ts` 同名常數與 `parseTurnFiles()`（pytest 比對）；事件由 `services/git_turn_changes.py` 組 |
+| 回覆文字與工具步驟的位置（雙端，ADR-0342） | 什麼算回覆文字：後端 `utils/text_position.py` `sse_text_delta`、`utf16_len`＋前端 `lib/chat/streamText.ts` `sseTextDelta`；步驟的 `textAt`／`finishedAt`／`durationMs`／`blocked`：後端 `utils/tool_step_collector.py`（`MAX_BLOCKED_STEPS`、`node_fields(text_shift=, text_length=)`）＋前端 `lib/stream_tree.ts` `applyEventToTree`；黃金案例 `ToukaChat/src/lib/chat/__tests__/toolTimeline.golden.json` 前後端共用（`test_tool_timeline.py`、`toolTimeline.test.ts`）；完成時間 `utils/tool_events.py` `stamp_finished_at` | 畫面 `lib/chat/replyTimeline.ts`（`ReplyTimeline`、`ToolGroupRow`）、心跳／網頁文字版／IDE／SNS 存檔、工具紀錄跳過 `blocked` |
+| 上一輪沒做完的記號（雙端） | 後端 `utils/interjection_notes.py` `TURN_STOPPED_NOTE`、`TURN_FAILED_NOTE`，SNS 沒有送到的 `TURN_UNDELIVERED_NOTE_TEMPLATE`、`DELIVERY_PLATFORM_NAMES`、`OTHER_PLATFORM_NAME`（ADR-0322）＋前端 `lib/chat/turnNotes.ts` 同名常數，純文字比對測試 `test_previous_turn_marks.py`（含 `test_platform_names_are_identical_to_the_frontend`） | `annotate_node`、前端 `buildApiHistory` |
+| 心跳在入口被擋的原因 | `services/continuity_events.py` `HeartbeatSkip` | `routers/heartbeat.py` 的 `/awaken`、`continuity_service._run_line` |
+| 這次請求是不是群聊（模型名 `ToukaGroup` 不分大小寫，ADR-0323） | `ToukaProxy/src/utils/mcp_request_identity.py` `is_group_model`（`GROUP_MODEL`） | `SoulLayer`、`ToolLayer`、`SkillLayer`、`services/dispatcher.py` 群聊路由、`user_scoped_mcp_allowed`、`utils/local_bridge_gate.py` |
+| 對話種類、心跳第幾個脈衝與被誰叫醒（觸發與排程種類只認固定值，ADR-0322 PR 3） | `services/continuity_service.py` `KIND_*`、`HeartbeatWake`、`HEARTBEAT_TRIGGERS`、`SCHEDULE_MODES`、`RETRIGGER` | `routers/heartbeat.py` 的 `/awaken`、`/retrigger`、背景迴圈與補充句 |
+| SNS 訊息開頭的發言者行（名稱中和、代號、附件數） | `utils/sns_sender.py` `sns_message_content`、`SENDER_NAME_MAX` | `services/sns_gateway.py`、`adapters/discord_bot.py`、`adapters/telegram_bot.py` |
+| 誰核准的說明、審查員理由的上限、停止時多久看一次待審的卡 | `services/approval_flow.py` `APPROVED_BY_PERSON_NOTE`、`APPROVED_BY_REVIEWER_NOTE`、`MAX_REVIEW_REASON_CHARS`、`APPROVAL_STOP_CHECK_SECONDS` | `tool_executor` 的核准路徑、`approval_denied_error` |
+| 子代理多久看一次停止 | `tools/subagent_tools.py` `STOP_CHECK_SECONDS` | `_cancel_when_parent_stops` |
+| 站內等結果憑證的壽命 | `services/dispatch_callback_store.py` `IN_PROCESS_TOKEN_GRACE_SECONDS`、`IN_PROCESS_TOKEN_LIFETIME_SECONDS` | `DispatchCallbackStore._drop_expired` |
+| 子代理耐久結果的位置、檔名與保留期限（data 底下的系統暫存，代理人寫不到；ADR-0324） | `services/subagent_results.py`（`_SUBDIR`、`RESULT_RETENTION_SECONDS`、`prune_expired_results`；位置經 `resource_manager.get_temp_path`） | `subagent_tools._persist_durable`、`mission_tools`（`await_dispatch_result`）、`main.py` 啟動時清一次；重置的 `RETAINED_STORES`、GDPR 匯出的 `EXPORT_EXCLUDED` 列出它 |
+| 子代理完整結果的位置、上限與保留（同一種系統暫存；無痕只在記憶體；ADR-0359） | `services/subagent_outputs.py`（`save_output`、`load_output`、`prune_expired_outputs`）；檔名與到期清理的共用做法是 `services/temp_records.py`（`record_name`、`prune_older_than`） | `subagent_tools._put_away`、`tools/builtin/subagent_output.py`（`read_subagent_output`）、`main.py` 啟動時清一次；重置的 `RETAINED_STORES`、GDPR 匯出的 `EXPORT_EXCLUDED` 列出它 |
+| 子代理的步驟紀錄（畫面看的；位置、保留、記憶體筆數；ADR-0359） | `services/subagent_runs.py`（`open_run`、`finish_run`、`abandon_run`、`held_run`、`stored_run`、`prune_expired_runs`）；遮金鑰是 `utils/step_redaction.py` | `subagent_tools._settle`、`_put_away`、`routers/subagent_runs.py`、`main.py` 啟動時清一次；重置的 `RETAINED_STORES`、GDPR 匯出的 `EXPORT_EXCLUDED` 列出它 |
+| 誰看得到一個子代理（在跑的清單、步驟、完整輸出） | `routers/subagent_runs.py` `subagent_visible` | `GET /ui/activity` 的 `subagents`、兩個 `subagent-run` 入口 |
+| 子代理結果的長度上限與省略標示（保留結尾） | `tools/subagent_tools.py` `_RESULT_SUMMARY_MAX`、`OMITTED_HEAD_NOTE`、`_keep_tail` | 子代理的成功、逾時、模型錯誤結果 |
+
+## 系統說明保留、模式與核准說明（2026-11-16，ADR-0316）
+
+| 事實 | 唯一來源 | 使用者 |
+|---|---|---|
+| 用戶端原本送來的 system（入口記一次、每次覆寫）與「系統加的部分」的切分 | `ToukaProxy/src/services/client_system.py` `capture`、`split`、`CLIENT_SYSTEM_KEY`；寫入點 `middleware/pipeline.py` `ProxyPipeline.execute` | `SoulService.apply_soul_to_request`（靈魂層、群聊、心跳） |
+| 系統區塊的分類：不變、會變、接在訊息尾端（`ALL_BLOCK_TAGS` 每個剛好一組） | `services/prompt_blocks.py` `STABLE_SYSTEM_TAGS`、`VOLATILE_SYSTEM_TAGS`、`REQUEST_TAIL_TAGS` | Claude 快取重排、快照、測試 |
+| 模式、在場與核准的說法 | `prompt_blocks.build_approval_context`（區塊 `APPROVAL_CONTEXT`） | ToolLayer（有列工具就注入） |
+| 記憶工具不能用的說明（ADR-0323） | `prompt_blocks.build_degraded_note`（`DEGRADED_NOTE_TEMPLATE`） | 四家轉接器的 `prepare_request`（`convert_to_openai` 不再加） |
+| 給模型的單一工具結果上限與截斷說明（ADR-0323） | `ToukaProxy/src/utils/tool_result_cap.py`（`MAX_TOOL_RESULT_CHARS`、`TRUNCATION_NOTE_TEMPLATE`、`cap_tool_result`） | `tool_executor.execute_to_queue(for_model=True)`（只有 ReAct 迴圈） |
+| 這一輪實際送出的請求有沒有工具（ADR-0323） | `handlers/adapters/base.round_has_tools` | 四家的誠實度檢查、`hold_tool_setting` |
+| 看板每格的圖示、狀態字與原因；清單文字壓成一行、中和區塊標籤（ADR-0343 PR 3 自 `context.py` 搬來） | `ToukaProxy/src/services/mission_status.py` `TASK_ICONS`、`task_status_parts`、`task_reason`、`board_text` | `<mission_awareness>`（`middleware/layers/context.py`）、`mission_tools` 的 `get_board` |
+| 任務清單的畫面資料（精簡版、完整版）、串流事件 `task_list`（ADR-0343 PR 3） | 模型 `ToukaProxy/src/models/task_list.py`（純合約、`SCREEN_LIMITS` 照抄存檔上限，測試釘住）；轉換與事件只在 `ToukaProxy/src/utils/task_list_events.py`（`TASK_LIST_EVENT_TYPE`、`task_list_summary`、`task_list_view`、`task_list_event`）；`TaskListEvent` 登記在 `models/session_persistence.py` `TRANSPORT_MODELS` | `mission_tools` 收尾（`_push_task_list`）、`routers/ui_sessions.py` `GET /v1/ui/sessions/{session_id}/task-list`、前端 `api.ts` |
+| 網頁的任務清單資料（精簡版、完整版、展開狀態、做完的記號；ADR-0343 PR 4） | `ToukaChat/src/lib/chat/taskListStore.ts`（`applyTaskListEvent`、`applyTaskListView`、`needsFullRead`、`clearTaskLists`）；串流事件型別字串 `ToukaChat/src/lib/chat/taskListEvent.ts`（`TASK_LIST_EVENT`，傳輸層不匯入 store）；讀取只在 `ToukaChat/src/hooks/useTaskList.ts`（`loadTaskList`、`useTaskListSync`） | `StreamRegistryProvider`（串流事件）、`connections.ts` 白名單、`SessionListProvider.ensureScope`（清空）、`ChatArea`／`ChatFooter`、`TaskListDock`、`components/task-list/TaskListPanel` |
+| 任務清單的存檔格式與上限（每段對話一張，ADR-0343）：第 2 版、`""` 是不屬於任何對話的那張、對話編號的格式、目標／測試紀錄頭尾／產出檔案／卡住原因／步驟數與描述／每個代理人的張數與檔案大小 | `ToukaMemory/src/memory_server/services/mission_manager.py`（`BOOK_FORMAT`、`NO_CONVERSATION`、`DISPATCH_AGENT_ID`、`MAX_CONVERSATION_KEY_CHARS`、`is_valid_conversation_key`、`MAX_GOAL_CHARS`、`MAX_TASK_DESCRIPTION_CHARS`、`MAX_TASKS_PER_BOARD`、`MAX_TEST_LOG_HEAD_CHARS`、`MAX_TEST_LOG_TAIL_CHARS`、`MAX_ARTIFACT_REFS`、`MAX_BOARDS_PER_AGENT`、`MAX_BOOK_BYTES`、`HOME_BINDING_MARKER`；PR 2：`MAX_TASK_ID_CHARS`、`MAX_VERIFICATION_CMD_CHARS`、`MAX_VERDICT_CHARS`、`MAX_ARTIFACT_REF_CHARS`、`MAX_REMOVED_RECORDS`、`MAX_REMOVED_TASK_IDS`、`REMOVED_TASKS_KEY`、`REMOVED_IDS_KEY`、放不下時可以清的沒做完清單 `STALE_OPEN_BOARD_DAYS`；工具結果那一句是 `tools/mission_tools.py` 的 `IDLE_LISTS_CLEARED_NOTE`）；模型 `models/mission.py` `MissionBook` | `mission_tools`、公開合約 `tools/contracts.py`（描述與步數的 `max_length`）、ToolLayer 注入、現在時間區塊、互審、`services/mission_boards.py`、匯出 |
+| 任務清單的步驟規則（ADR-0343 PR 2）：相依存在與找環、步驟狀態圖與權限、總體狀態、什麼時候可以整張換新 | `ToukaMemory/src/memory_server/services/mission_manager.py` 純函式 `check_dependency_graph`、`check_transition`、`recompute_status`、`can_replace`；規則擋下丟 `TaskListRuleError` | `MissionManager` 的建立、更新、加、改、拿掉；ToukaDispatch 經同一個 `MissionManager` |
+| 任務清單用哪段對話（對話存在、綁看板擁有者、呼叫者能驅動、發請求的人能用這段對話；換靈魂後第一輪的放寬） | `ToukaProxy/src/services/mission_conversation.py` `board_conversation`（查詢 `async_db.session_service.session_binding`；旗標 `ui_persistent_turn` 只由 `routers/proxy._authorize_ui_persistence` 設） | `mission_tools`、`middleware/layers/tool.py`、`continuity_service.inject_continuity`、互審 `run_review_round`（經 `mission_tools` 傳） |
+| 這一輪列出哪些內建工具（過濾規則：開發者通道不能用、無痕不提供任務清單） | `ToukaProxy/src/tools/builtin/offered_schemas.py`（`offered_builtin_schemas`、`_HIDING_RULES`；開發者通道判斷 `dev_channel_tool.dev_channel_offered`） | `middleware/layers/tool.py` `ToolLayer` |
+| 子代理的時限、外部派工沒接通的說法 | `tools/contracts.py` `SUBAGENT_TIMEOUT_SECONDS`、`limit_minutes`（說明用的分鐘數）、`EXTERNAL_DISPATCH_NOTE` | `subagent_tools`（執行與派工情境 `_dispatch_situation`）、`mission_tools`（等候訊息、initialize） |
+| 存下的指令輸出：檔名、上限、保留數、檔頭、指紋、附到結果的寫法（ADR-0340） | `ToukaProxy/src/utils/command_output_file.py`（`MAX_SAVED_OUTPUT_BYTES`、`SAVED_HEAD_BYTES`、`MAX_SAVED_OUTPUT_FILES`、`COMMANDS_DIR`、`saved_file_name`、`attach_save_note`）；存到哪、寫檔與刪舊檔 `services/command_output_store.py`（`resolve_target`、`save_command_output`、重置前等存檔寫完的 `wait_for_saves`） | `tools/terminal.py`（前景、背景、等核准、被停止；`stop_agent_commands`） |
+| 窄開關的子代理算誰的（審查員的費用、存下的指令輸出；ADR-0340）；子代理身分的前綴 | `utils/presence.py` `is_project_subagent`、`project_subagent_parent`、`SUBAGENT_ID_PREFIX` | `tool_executor._review_identity`、`services/command_output_store.py`、`subagent_tools`（派出時產生身分）、`utils/command_output_file.subagent_tag` |
+| 沒人在場時需要核准的動作交給誰、被擋後的建議 | `utils/presence.py` `no_human_followup`、`blocked_call_suggestion` | `<approval_context>`、`ToolExecutor`、`approval_flow`、`tools/terminal.py` |
+
+## 請求帶的專案要核對（2026-11-16，ADR-0304 補記）
+
+| 事實 | 唯一來源 | 使用者 |
+|---|---|---|
+| 心跳建家的佔位專案編號（不是專案） | `ToukaProxy/src/utils/async_db.py` `PLACEHOLDER_PROJECT_ID` | `routers/heartbeat.py`（寫入）、`routers/proxy.py`、`isolation/policy.session_project_id`、`routers/ui_sessions.py`（存、刪） |
+| 聊天請求帶的專案能不能用 | `routers/proxy._authorize_request_project`（規則沿用 `ui_sessions._can_access_project`），結果寫 `PipelineContext.project_authorized` | ContextLayer（只認這個標記注入 `<project_context>`） |
+
 ## 模型輸出的外部資源不自動載入、本機連線資訊只給自己（2026-10-30，ADR-0294）
 
 - Markdown 圖片載不載入：ToukaChat `src/lib/markdownImagePolicy.ts` 的 `decideMarkdownImage`（純函式，解析後比來源；後端來源由呼叫端傳 `getActiveProxyUrl()`）。
@@ -16,7 +72,7 @@
 - 區字串（交給沙盒規則、argv、部署條目的資料）：`ResourceManager.zone_text`；回傳或收區字串的函式由 `tests/lint/test_zone_path_guard.py` 的 TF 算出，釘在 `ZONE_TEXT_PRODUCERS`／`ZONE_TEXT_RECEIVERS`，去處只准 `G4_DESTINATIONS`／`G4_ALLOWED`（ADR-0293 PR 2）。
 - sandbox state 根（ST）：RM 的 `_state_setting_or_default`（`_zone_roots` 用）與 `sandbox_state_root`；Touka 要在 ST 讀寫的路徑只經 `services/isolation/profiles.proxy_state_zone`／`proxy_state_owner`（版面與 RM 不一致時在建資料夾前丟 `ProfileError`）。
 - 技能名稱：`utils/isolation_policy.is_skill_segment`（`validate_skill_id`、`tool_root`、`SkillService._skill_dir` 與 `SkillModel` 都只經它；執行器保留名單引用 `sandbox_kernel/spec.listing_kind`）。`config/skills/<名稱>` 只經 `SkillService._skill_dir` 解析（另擋只差大小寫的別名，目錄名稱用 `ResourceManager.list_child_names`）；更新、安裝、刪除時的系統技能保護只經 `SkillService._refuse_system_skill`（`_is_system_skill`）；內建系統技能名稱 `RESERVED_SYSTEM_SKILL_IDS` 定義在 `skill_service`，`SkillLayer` 引用同一份。演化技能資料夾的 `ZonePath` 由 `EvolutionPathGuard.tool_zone` 交出。
-- 靈魂與代理人名稱（ADR-0303）：拼路徑前一律 `is_zone_segment`。靈魂資料夾只經 `SoulService._soul_dir`，名稱要逐字出現在目錄列表，別名不算靈魂。名稱與別名檢查只經 `soul_io`：新的代理人 ID（靈魂、自訂模型）用 `check_new_agent_name`（`soul`、`legacy`、`custom`、`stats` 與個人空間；不收 `~`），刪除用 `check_soul_name`，編輯既有靈魂用 `check_soul_folder_name`；個人空間用區內走訪。目標代理人的「認得」檢查只經 `agent_service.check_known_target`，內容快照與舊對話端點共用（範圍是代理人清單）。`is_owner` 的「逐字已知」判斷是 `agent_service.is_known_id`（不含群組這類設定項目）。靈魂資料夾名稱以根目錄修改時間為鍵快取，最多沿用 2 秒，只用來確認名稱在列表裡，不在就重列。非人類編輯靈魂的同一擁有者判斷是 `authorization_gateway.shares_human_owner`。解析前比對磁碟或分享開頭，只經 `memory_server.utils.drive_bound.same_drive`（Windows 原樣交給系統的內部路徑寫法一律不收），檔案工具 `_enforce_root_bound` 與 `ResourceManager.is_within_workspace` 共用。
+- 靈魂與代理人名稱（ADR-0303）：拼路徑前一律 `is_zone_segment`。靈魂資料夾只經 `SoulService._soul_dir`，名稱要逐字出現在目錄列表，別名不算靈魂。名稱與別名檢查只經 `soul_io`：新的代理人 ID（靈魂、自訂模型）用 `check_new_agent_name`（`soul`、`legacy`、`custom`、`stats` 與個人空間；不收 `~`），刪除用 `check_soul_name`，編輯既有靈魂用 `check_soul_folder_name`；個人空間用區內走訪。目標代理人的「認得」檢查只經 `agent_service.check_known_target`，內容快照與舊對話端點共用（範圍是代理人清單）。`is_owner` 的「逐字已知」判斷是 `agent_service.is_known_id`（不含群組這類設定項目）。靈魂資料夾名稱以根目錄修改時間為鍵快取，最多沿用 2 秒，只用來確認名稱在列表裡，不在就重列。非人類編輯靈魂的同一擁有者判斷是 `authorization_gateway.shares_human_owner`。SNS 外人叫得到哪些靈魂另見 §3-K（ADR-0327）的 `sns_may_reach`，兩者不能互相替代。解析前比對磁碟或分享開頭，只經 `memory_server.utils.drive_bound.same_drive`（Windows 原樣交給系統的內部路徑寫法一律不收），檔案工具 `_enforce_root_bound` 與 `ResourceManager.is_within_workspace` 共用。
 - 破壞性操作前的連結檢查：`services/agent_reset/orchestrator.refuse_linked_drive`（重置、刪除靈魂、刪除與改名自訂模型共用，錯誤碼 `AGENT_DRIVE_LINKED`）；停掉代理人的指令：`tools/terminal.stop_agent_commands`；改名 `ResourceManager.rename_agent_container`，刪自訂模型資料夾 `ResourceManager.remove_custom_model_dir`；刪除自訂模型資料夾只經 `routers/custom_models._remove_model_dir`（刪除路由、`/v1/models` 的刪除與建立失敗的回滾都經它）。
 - 設了 `vault_jail_arg` 的 MCP 伺服器：`services/mcp_vault_jail.apply` 以固定原因拒絕（`tool_executor` 在審批卡與 hook 之前呼叫）。
 - 例外被產品程式接住也看得到：`zone_paths.add_observer`／`report`（`ZoneEvent`）；測試期間的絆線與紀錄在 `tests/support/`，換 data 根只經 `zone_data_root` fixture 與 `tests/support/zone_roots.point_zone_roots`。
@@ -38,7 +94,7 @@
 
 | 責任 | 唯一來源 | 使用者 |
 |---|---|---|
-| 記憶讀寫排在哪裡跑（整個行程一條單執行緒工作者 `touka-memory`；主迴圈 await、別的執行緒同步等、工作者裡直接跑；帶呼叫端 contextvars；等待被取消後才失敗的記到 log；持鎖做破壞性操作的做完才放手） | `ToukaMemory/src/memory_server/utils/memory_worker.py`（`run_memory_job`、`run_memory_job_to_end`、`run_memory_job_blocking`、`in_memory_worker`、`MemoryWorkerMisuseError`） | 記憶工具（存、查、forget、manage_dups、reindex、診斷、隨機回想、對話搜尋、匯出）、記憶列表與切換嵌入模型端點（偵測與套用一個工作，`embedding_service.switch_model`）、刪除靈魂前的記憶檢查、重置的清記憶（做完才放手）與重算、舊對話統計與同步端點、測試沙盒釋放步驟 |
+| 記憶讀寫排在哪裡跑（整個行程一條單執行緒工作者 `touka-memory`；主迴圈 await、別的執行緒同步等、工作者裡直接跑；帶呼叫端 contextvars；等待被取消後才失敗的記到 log；持鎖做破壞性操作的做完才放手） | `ToukaMemory/src/memory_server/utils/memory_worker.py`（`run_memory_job`、`run_memory_job_to_end`、`run_memory_job_blocking`、`in_memory_worker`、`MemoryWorkerMisuseError`） | 記憶工具（存、查、forget、manage_dups、reindex、診斷、隨機回想、對話搜尋、匯出）、記憶列表與切換嵌入模型端點（偵測與套用一個工作，`embedding_service.switch_model`）、設定介面的換模型評估與 `/v1/memory` 的語意索引重算（ADR-0315）、刪除靈魂前的記憶檢查、重置的清記憶（做完才放手）與重算、舊對話統計與同步端點、測試沙盒釋放步驟 |
 | 向量庫的執行緒保險（公開方法整段持鎖；建單例與重置互斥） | `ToukaMemory/src/memory_server/vector.py` `_STORE_LOCK`；`services/manager.py` `_VECTOR_STORE_LOCK` | `VectorStore` 的公開方法、`MemoryManager.get_vector_store`、`reset_singletons` |
 | 寫 `.env` 的互斥（讀改寫整段持鎖；只管這個行程） | `ToukaProxy/src/config.py` `ENV_FILE_LOCK` | 設定頁 `POST /v1/config/env`（`routers/config.py`）、首裝精靈 `SetupService.apply`、`persist_generated_secret`、`persist_generated_secrets`、切換嵌入模型 `embedding_service.apply_switch` |
 
@@ -89,7 +145,8 @@
 | 自癒白名單、保護層、頻率限制與計數 | `services/isolation/repair.py`（`PermissionRepairService`、`install`） | monitor（`ensure_ready` 安裝、定期修根、`_state_issue`）、`GET /isolation` 的 `repairs` |
 | 隔離狀態端點與通用提示代碼 | `routers/observability.py`（`GET /isolation`、`SYSTEM_NOTICE_*`、`collect_system_notices`）＋`models/observability.py`（`IsolationStatusResponse`、`SystemNotice`） | ToukaChat `useIsolationStatus`、`SystemStatusContext` |
 | 卡片與橫幅的文案規則、原因說明的翻譯位置 | ToukaChat `lib/isolation_wording.ts`、`hooks/useIsolationReasonText.ts`；翻譯 `chat.tool_approval_card.isolation.*`、`sidebar.isolation_banner.*`、`sidebar.system_notice.*` | `IsolationNotice`、`IsolationBanner`、`SystemNoticeBar` |
-| 設定讀不到時的健康度 | `autonomy_service.config_health`（`autonomy_config_unreadable`）、`permission_service.permission_config_health`（`auth_policies_unreadable`）；MCP 寫入端 `mcp_hub_service._read_json_or_raise` | `/health` 的 `status` 與 `system_notices` |
+| 設定讀不到時的健康度 | `autonomy_service.config_health`（`autonomy_config_unreadable`）、`permission_service.permission_config_health`（`auth_policies_unreadable`）；會再寫回的設定 `utils/config_document.read_for_update`（ADR-0361） | `/health` 的 `status` 與 `system_notices`；409 `CONFIG_UNREADABLE`（`file`、`where`）與 `PERSISTENCE_ERROR` |
+| 換掉整個檔（暫存檔、重試、`.env` 的權限位元） | `utils/atomic_file.py`（`swap_in`、`replace_env_text`），一般檔案經 `ResourceManager.write_file_text` | 存設定的每個入口 |
 | 隔離邊界不碰完整環境 | `tests/lint/test_isolation_boundary_no_full_env.py`（`child_python_env`、`get_full_env`、`get_clean_env`）；`utils/child_env.py` 的說明 | `sandbox_kernel/**`、`services/isolation/**` |
 | 執行器容器、ipc 與 state volume | 三份 compose 的 `touka-executor`、volume `touka-exec-ipc`、`touka-executor-state`、網路 `touka-exec-net`；Dockerfile 預建 `/app/ipc/executor`、`/app/executor_state` | `test_executor_compose_security.py` 釘住 |
 | Linux 隔離 CI 的判定 | `.github/workflows/isolation.yml`＋`scripts/ci/isolation_junit_check.py` | GitHub Actions |
@@ -130,6 +187,7 @@
 | 內建價目表、查證日期、家族估價、已公告的漲價（ADR-0311） | `services/providers/pricing.py` `_BUILTIN_PRICING`、`PRICING_VERIFIED_AT`、`_FAMILY_KEYS`、`_EXACT_ONLY_KEYS`、`_SCHEDULED_PRICING` | `telemetry`、`cost_guard`、`services/models/pricing_status.py` |
 | 每日用量與快取命中率（ADR-0311） | `services/telemetry.py` `DAILY_USAGE_RETENTION_DAYS`、`CACHE_HIT_WINDOW_DAYS`、`cache_hit_rates` | `routers/stats.py` |
 | 整次 run 金額（畫面 `token_usage` 與稽核 CSV 同一個值） | `services/telemetry.py` `run_cost_usd`、`is_long_prompt`；`handlers/react_core.py` `_RunUsage.long_totals` | `react_core`、`log_usage_audit(cost_usd=)` |
+| 這一回合 Auto 審查員的花費（畫面另外一顆，不加進 `token_usage`；ADR-0342 PR C） | `services/auto_reviewer.py` `ReviewUsage`、`_usage_of`、`REVIEW_USAGE_CTX`；`services/tool_executor.py` `_report_review_usage`；`utils/progress_events.py` `review_usage_event` | `ToolExecutor` 送審處；子代理（`tools/subagent_tools.py`）與心跳的每個脈衝（`routers/heartbeat.py`）歸零；ToukaChat `useProgress.describeProgress`、`AgentActivityStrip` |
 | 審查員等待預設與上限 | `models/autonomy.py` `AutoReviewConfig.timeout_s`（60，`gt=0, le=120`）＋`config/autonomy.json.example`；前端 `useAutoReviewSettings` `REVIEWER_TIMEOUT_MAX_S`（對齊 `le=120`） | `auto_reviewer._config`；ToukaChat 審查員卡片 |
 | 人工實測的最壞估價取貴檔 | `tests/smoke/manual/memory_eval_probe.py` `_dearest_rate` | 記憶評估工具、`thinking_latency_probe.py` |
 | 記憶評估的價目依據（查不到拒跑、家族估價標示；ADR-0284） | `tests/smoke/manual/memory_eval_probe.py` `_price_basis`（讀 `pricing.resolve` 與價目表私有部分） | 記憶評估工具（延遲實測腳本不用） |
@@ -160,7 +218,9 @@
 
 | 責任 | 唯一來源 | 使用者 |
 |---|---|---|
-| 這一輪實際列給模型的工具（原生工具名；MCP 的（伺服器, 裸工具名）；不可變、不做 I/O） | `ToukaProxy/src/models/advertised_tools.py` `AdvertisedTools`（`from_schemas`、`permits_native`、`permits_mcp`、`has_server`）；存在 `PipelineContext.advertised_tools`（`models/context.py`，`InstanceOf[AdvertisedTools] \| None`） | `services/tool_executor.py` `ToolExecutor._offer_denial`（只讀） |
+| 這一輪實際列給模型的工具（原生工具名；MCP 的（伺服器, 裸工具名）；不可變、不做 I/O） | `ToukaProxy/src/models/advertised_tools.py` `AdvertisedTools`（`from_schemas`、`permits_native`、`permits_mcp`、`has_server`；各工具宣告的欄位 `native_fields`／`mcp_fields`／`fields_of`，不參與相等比較，ADR-0345）；存在 `PipelineContext.advertised_tools`（`models/context.py`，`InstanceOf[AdvertisedTools] \| None`） | `services/tool_executor.py`：`execute_to_queue` 讀一次，交給 `_offer_denial` 核對與 `_card_fields` 查審批卡的欄位（只讀） |
+| 工具參數 schema 宣告的欄位（根層 properties 在前、只在根層 oneOf／anyOf／allOf 分支裡的補在後） | `ToukaProxy/src/utils/schema_fields.py` `declared_fields`、`branch_property_variants`、`ROOT_COMBINATORS` | `models/advertised_tools.py`、`adapters/tool_schema._anthropic_input_schema`、`services/tool_executor._LEGACY_CARD_FIELDS` |
+| 審批卡上的參數（逐一列的欄位、收起的「其他欄位」、截斷判斷一次算出） | `ToukaProxy/src/services/approval_flow.py` `card_arguments`、`CARD_OTHER_FIELDS_KEY`、`NATIVE_CARD_RESERVED`、`MCP_CARD_RESERVED`、`APPROVAL_FULL_PREVIEW_ARGS`（內容欄位）、`APPROVAL_LONG_PREVIEW_ARGS`、`APPROVAL_EXECUTED_ARGS`（會被執行的欄位，`_executed_field`）、`APPROVAL_DEPENDENCY_ARGS`（依賴清單）、`CARD_UNSHOWABLE`（互審的對應理由 `review/evidence.CARD_UNSHOWABLE_COMMAND`）；字怎麼畫、哪些寫法畫不了 `ToukaProxy/src/utils/card_text.py`（`render`、`problems`、`plainly_visible`，ADR-0346）；審批卡以外的核准畫面怎麼套用它 `ToukaProxy/src/utils/approval_window.py`（`shown`、`value_problems`、照 CPython 讀檔換行的 `file_text`／`file_problems`、`usable_as_key`），畫不出來時的拒絕 `approval_flow.window_unshowable`（ADR-0347） | `await_human_approval`、`ToolExecutor._ask_human`、`git_write_tool`（`approval_card_incomplete`）；`tool_events.tool_approval_request_event`（審查員與 hook 理由）、`evolution.request_mcp_creation`（部署視窗）、`system.request_skill_install`（技能安裝視窗）、`terminal.execute_command`（舊終端通道） |
 | 誰能寫這份清單（結構測試 C3 釘住） | 正式程式只有兩處：`middleware/layers/tool.py` `ToolLayer`（由 `_inject_tools` 回傳的實際注入、去重後 schema 算，一律覆寫）、`tools/subagent_tools.py` `_run_subagent`（子代理自己組裝的 `request.tools`）；測試例外只有 `tests/tool_eval/live_episode.py` | 所有經 `run_react_loop` 的模型迴圈 |
 | 舊名工具 → 後繼正式工具（後繼全部列出才放行；鍵＝Guard #45 基準的 `legacy_tools`） | `ToukaProxy/src/tools/builtin/__init__.py` `LEGACY_ADVERTISED_SUCCESSORS`（`MappingProxyType`） | `AdvertisedTools.permits_native` ← `ToolExecutor._offer_denial` |
 | 執行器要不要核對清單（只能用名稱指定、建立後唯讀；預設開，ADR-0285 甲-3；結構測試 C2 只准 `debug_execute_tool` 用字面 `False` 關） | `ToolExecutor(..., *, enforce_advertised=True)`：`handlers/react_core.py` `run_react_loop` 明寫 `True` 並在建好後再檢查一次（沒開就 `SYSTEM_ERROR`）；`routers/debug.py` `debug_execute_tool` 寫 `False` | 模型迴圈與其他建立點；人按的 `/debug/execute` |
@@ -175,7 +235,7 @@
 | MCP 操作的請求上下文（來源、執行種類、原始人類） | `utils/mcp_request_identity.py` `mcp_request_context` | ToolLayer（組清單）、`ToolExecutor`（呼叫 MCP） |
 | 組清單時只為 `oauth_user` 帶身分、先查授權、第一次連線上限、連線中不重開、失敗冷卻 | `protocols/manager.py` `get_all_tools`、`_user_scoped_listing_handle`、`USER_SCOPED_CONNECT_TIMEOUT_S`、`USER_SCOPED_RETRY_COOLDOWN_S` | ToolLayer |
 | 靈魂與自訂模型工具清單（`enabled_tools`）的比對：名稱、`伺服器/工具` 這一對、舊長名；不生效的寫法；終端配套工具 | `ToukaProxy/src/utils/soul_tool_selection.py` `ToolSelection`、`TOOL_COMPANIONS`、`companions_of`（純函式） | ToolLayer（最後過濾、配套、自訂模型連線、`<mcp_unavailable>` 過濾、舊短名警告）；`/v1/tools_stats` 的 `tool_companions` |
-| 畫面存工具清單的格式與「勾了沒」（MCP 存 `伺服器/工具`、舊長名算勾了、不列外掛、保留看不到的條目） | `ToukaChat/src/lib/soul_tools.ts`；讀清單 `hooks/useSoulToolCatalog.ts` | `components/studio/SoulToolPicker.tsx`（SoulStudio 建立與編輯） |
+| 畫面存工具清單的格式與「勾了沒」（MCP 存 `伺服器/工具`、舊長名算勾了、保留看不到的條目） | `ToukaChat/src/lib/soul_tools.ts`；讀清單 `hooks/useSoulToolCatalog.ts` | `components/studio/SoulToolPicker.tsx`（SoulStudio 建立與編輯） |
 | 組清單用的只讀授權查詢（不推進時鐘、不寫、不解密；懸空指標算損毀） | `protocols/mcp/oauth/runtime.py` `has_usable_grant` → `oauth/store.py` `OAuthSqliteStore.has_usable_grant` | `ProtocolManager._user_scoped_listing_handle` |
 | 設定好但沒連上的共用 MCP（只看狀態、不連線）與說明區塊 | `ProtocolManager.unavailable_shared_servers`；區塊 tag `prompt_blocks.MCP_UNAVAILABLE`（在 `ALL_BLOCK_TAGS`、`VOLATILE_SYSTEM_TAGS`） | ToolLayer 依軸 B 過濾後注入 |
 
@@ -185,7 +245,7 @@
 |---|---|---|
 | 可信活動事件表（只有中繼資料、trust 寫死 `'system'`、epoch 毫秒）的結構與讀寫 | 建表 `ToukaProxy/src/utils/async_db.py` `init_db_async`；讀寫 `ToukaProxy/src/utils/continuity_events_db.py`（`EventRow`、`insert_event`、`read_snapshot`、`count_agent_events`、`purge_agent_events`、`list_agent_events`） | 記錄器、continuity、重置、刪除前檢查、GDPR 匯出 |
 | 可信紀錄起點 | `system_settings` 的 `trusted_timeline_epoch`（`async_db.TRUSTED_TIMELINE_EPOCH_KEY`，第一次建表時寫）與 `trusted_timeline_epoch:<靈魂>`（`continuity_events_db.agent_epoch_key`，重置時寫） | continuity 的起點行 |
-| 事件種類、event_id 規則、模型寫的 id 怎麼顯示、誰的事件不記 | `ToukaProxy/src/services/continuity_events.py`（`EVENT_KINDS`、`REPEATABLE_KINDS`、`event_id`、`safe_ref`、`events_scope`、`record_user_turn`、`record_*`） | SoulLayer、心跳迴圈、`mission_tools`、記憶閘道、continuity |
+| 事件種類、event_id 規則、模型寫的 id 怎麼顯示、誰的事件不記 | `ToukaProxy/src/services/continuity_events.py`（`EVENT_KINDS`、`REPEATABLE_KINDS`、`event_id`、`safe_ref`、`hashed_ref`、`events_scope`、`record_user_turn`、`record_*`；群聊與 SNS 說過話 `note_group_member_spoke`、`GROUP_SPOKEN_SOULS`、`GROUP_NO_SESSION_SUBJECT`，ADR-0323） | SoulLayer、心跳迴圈、`mission_tools`、記憶閘道、群聊分發器、SNS 入口、continuity |
 | 唯一的寫入入口（同步、不阻塞、照呼叫順序逐筆寫） | `continuity_events.ContinuityEventRecorder`（`main.py` 啟動時 `start_recording`、關機時 `stop_recording`）；Memory 端只認 `memory_server.protocols.IContinuityEventRecorder`，經 `memory_server/services/event_recorder.py` 登記 | 上面所有掛點；`MemoryManager.save_memory`／`resolve_duplicate`、`lifecycle.supersede_memory` |
 
 ## 記憶系統第二批：段 T4 對話時間戳、摘要時間範圍、舊對話直接歸檔（2026-10-15，ADR-0264）
@@ -199,7 +259,7 @@
 | 前情的顯示規則與組法 | `ToukaProxy/src/services/soul_prelude_service.py`（`visible_segments`、`prelude_view`、`render_prelude`、`summaries_shown_for`、`migrate_legacy_summary`、`trim_segment`、`PRELUDE_MAX_SEGMENTS`、`LEGACY_SUMMARY_MAX_TOKENS`）；合併在 `soul_prelude_merge.py`（`merge_if_needed`、`MERGE_MAX_TOKENS`、`MERGE_MIN_TOKENS`、`MERGE_RETRY_AFTER_MS`） | `mainline_service.inject_mainline`、`SlidingWindowService.check_and_trim`、`routers/ui_sessions` 設家（ADR-0305） |
 | 主線怎麼組（帶不帶前情、家原文） | `ToukaProxy/src/services/mainline_service.py`（`inject_mainline`、`MainlineMode`；`own_summary` 插對話自己的舊摘要） | `SoulLayer`、`dispatchers/group.py`、`routers/heartbeat.py`（ADR-0305） |
 | 換家交接紀錄、舊家的推導與回報位置（ADR-0306） | `ToukaProxy/src/utils/home_transitions.py`（`apply_home_change` 狀態對照表、`is_old_home`、`blocks_delete`、`handover_started`、`mark_started`、`forget_session`、`unfinished_old_homes`、`create_tables`；表 `soul_home_transitions`、`soul_child_report_marks`）；對外經 `async_db.SessionService`（`set_home`、`check_old_home`、`read_unfinished_old_homes`、生命週期的 count／purge／list） | 設家路由、共同入口 `proxy_service._run_request`、准入、存檔閘、刪除閘、插話、心跳、主線、重置與 GDPR 匯出 |
-| 換家交接工作與子對話回報（ADR-0307） | `ToukaProxy/src/services/home_handover.py`（`schedule`、`maintain`；上限常數 `RETIRED_MAX_TOKENS`、`REPORT_MAX_TOKENS`、`REPORTS_PER_PASS`、`CHILD_IDLE_MS`）、`ToukaProxy/src/utils/home_handover_db.py`（`HANDOVER_MAX_FAILURES`、步驟常數、`claim`、`advance`、`finish`、`list_failed_handovers`、`write_report`）；每靈魂一把鎖 `ToukaProxy/src/services/soul_locks.py`（`soul_lock`）；SNS 回覆在跑 `ToukaProxy/src/services/reply_in_flight.py` | 禁令 28 的兩個觸發點（`dispatcher._maybe_trim_after_chat`、心跳 `finally`）、`/v1/stats` |
+| 換家交接工作與子對話回報（ADR-0307） | `ToukaProxy/src/services/home_handover.py`（`schedule`、`maintain`、`unreported_children`；上限常數 `RETIRED_MAX_TOKENS`、`REPORT_MAX_TOKENS`、`REPORTS_PER_PASS`、`CHILD_IDLE_MS`、`CHANNEL_REPORT_EVERY_MS`、`CHANNEL_REPORT_WINDOW_MS`、`UNREPORTED_CACHE_MS`）；回報對象 `ToukaProxy/src/utils/session_scope.py`（`can_be_reported`、`is_heartbeat_channel`，ADR-0319）、`ToukaProxy/src/utils/home_handover_db.py`（`HANDOVER_MAX_FAILURES`、步驟常數、`claim`、`advance`、`finish`、`list_failed_handovers`、`write_report`）；每靈魂一把鎖 `ToukaProxy/src/services/soul_locks.py`（`soul_lock`）；SNS 回覆在跑 `ToukaProxy/src/services/reply_in_flight.py` | 禁令 28 的兩個觸發點（`dispatcher._maybe_trim_after_chat`、心跳 `finally`）、`/v1/stats` |
 | 系統把對話歸檔進舊對話庫（`legacy/` 不寫檔、不搬檔；訊息只新增） | `ToukaMemory/src/memory_server/services/legacy_sync.py` `LegacySyncService.archive_payload` → `legacy_store.py` `LegacyStore.archive`（一個交易） | 滑動視窗剪裁 ACID-A、換家交接（`home_handover`）、`POST /v1/ui/sessions/legacy/export`、`sync_all_json_to_db`；兩個 tools 目錄不得引用（`test_legacy_archive.py` 釘住） |
 | 手動同步的已處理紀錄（檔名, 內容 SHA-256） | 舊對話庫表 `processed_files`（`LegacyStore.processed_keys`、`LegacySyncService.file_status`） | `sync_all_json_to_db`（重跑跳過）、`GET /v1/stats/legacy/{agent_id}`（`archived_files`／`pending_files`） |
 | 聊天側剪裁的身分（家對話所屬的靈魂，不用請求者） | `ToukaProxy/src/services/dispatcher.py` `_home_soul_identity`（`home_for_agent`；判定與設家相同，身分建法與心跳相同） | `_maybe_trim_after_chat` |
@@ -250,10 +310,11 @@
 
 | 責任 | 唯一來源 | 使用者 |
 |---|---|---|
-| `<continuity>` 區塊（現在時間、距這個對話上一輪多久、任務看板時間）的 tag、組字與記憶體紀錄上限 | tag `ToukaProxy/src/services/prompt_blocks.py` `CONTINUITY`（列在 `ALL_BLOCK_TAGS`，不列 `VOLATILE_SYSTEM_TAGS`）；組字 `ToukaProxy/src/services/continuity_service.py`（`build_continuity_block`、`inject_continuity`、`HEADER`、`elapsed_seconds`、`format_elapsed`、`last_backend_timestamp_ms`、`MAX_TRACKED_SESSIONS`） | `middleware/layers/soul.py` `SoulLayer`（靈魂路，`session_bound` 或無痕）；`context_snapshot_service.BLOCK_META`〔ADR-0267：v1 另讀活動事件，心跳由 `routers/heartbeat._execute_single_pulse` 也注入〕 |
-| 只在這一次請求附在最後一則 user 訊息尾端、不進下一輪歷史的區塊 | `ToukaProxy/src/services/prompt_blocks.py` `REQUEST_TAIL_TAGS`（`IDE_CONTEXT`、`CONTINUITY`） | `adapters/openai_to_claude.py` `convert_openai_to_anthropic` 的斷點 2（`_mark_history_breakpoint`、`_split_request_tail`：Claude 歷史快取斷點打在這些區塊之前） |
-| 歷史資料界線的文字與中和規則（安全，禁令 18、20） | `ToukaMemory/src/memory_server/utils/historical_data.py`（`HISTORICAL_DATA_CLOSE`、`historical_data_open`、`neutralize_historical_tags`、`neutralize_tags`（ADR-0285）、`wrap_historical_data`） | `MemoryManager.query_memory`、`tools/recall.random_recall`、`SoulService.inject_context_summary`、`SoulService.inject_home_messages`（`_mark_home_history`）、`soul_prelude_service.render_prelude`（ADR-0305）；Proxy 從這裡匯入 |
-| 模型寫的文字進 prompt 前的單行化與控制字元處理（安全，禁令 18；必須在 tag 中和之前） | `ToukaProxy/src/utils/model_text.py`（`single_line`、`blank_control_chars`、`LINE_BREAK_MARK`，ADR-0285） | `middleware/layers/context.py` 的 `render_mission_block`（ContextLayer／ToolLayer 注入的 `<mission_awareness>`）、`services/soul_service.py` 的前情摘要與家對話、`services/soul_prelude_service.py` 的 `<soul_prelude>`、`services/dialogue_summarizer.py` 送摘要員的每則訊息（ADR-0305） |
+| `<continuity>` 區塊（現在時間、距這個對話上一輪多久、任務看板時間）的 tag、組字與記憶體紀錄上限 | tag `ToukaProxy/src/services/prompt_blocks.py` `CONTINUITY`（列在 `ALL_BLOCK_TAGS`，不列 `VOLATILE_SYSTEM_TAGS`）；組字 `ToukaProxy/src/services/continuity_service.py`（`build_continuity_block`、`inject_continuity`；開頭說明 `HEADER`、時間行與對話種類定義在 `continuity_lines.py`，群聊成員的精簡版 `continuity_lines.build_group_member_continuity`（ADR-0323）、`elapsed_seconds`、`format_elapsed`、`last_backend_timestamp_ms`、`MAX_TRACKED_SESSIONS`、較早幾輪那一行的 `EARLIER_TURNS_SHOWN`、`EARLIER_TURNS_BREAK_SECONDS`、`EARLIER_BREAK_NOTE`，查詢在 `utils/continuity_events_db.py` 的 `_TURNS_HERE`、`_LATEST_BREAK_HERE`） | `middleware/layers/soul.py` `SoulLayer`（靈魂路，`session_bound` 或無痕）；`context_snapshot_service.BLOCK_META`〔ADR-0267：v1 另讀活動事件，心跳由 `routers/heartbeat._execute_single_pulse` 也注入〕 |
+| 只在這一次請求附在最後一則 user 訊息尾端、不進下一輪歷史的區塊 | `ToukaProxy/src/services/prompt_blocks.py` `REQUEST_TAIL_TAGS`（`IDE_CONTEXT`、`CONTINUITY`、`HOOK_OUTPUT`、`DEV_CHANNEL_NOTICE`、`ARTIFACT_CHECKS`） | `adapters/openai_to_claude.py` `convert_openai_to_anthropic` 的斷點 2（`_mark_history_breakpoint`、`_split_request_tail`：Claude 歷史快取斷點打在這些區塊之前） |
+| 成品預覽結果（`<artifact_checks>`）的驗證、上限、說明文字與組字（安全，禁令 18；ADR-0339） | `ToukaProxy/src/utils/artifact_checks.py`（`ArtifactCheck`、`MAX_ITEMS`、`MAX_PROBLEMS`、`MAX_MORE`、`MAX_TITLE_CHARS`、`MAX_PROBLEM_CHARS`、`INTRO`、`parse_artifact_checks`、`build_artifact_checks_text`；文字清理共用 `utils/tool_records.py` 的 `clean_record_text`）；前端訊息格式與時間常數 `ToukaChat/src/lib/artifacts/renderCheck.ts`，回報程式 `sandbox.ts` 的 `buildCheckReporter` | `middleware/layers/context.py` 的 `ContextLayer`；`hooks/useArtifactRenderReport.ts`、`lib/artifacts/renderCheckResults.ts`、`StreamRegistryProvider` |
+| 歷史資料界線的文字與中和規則（安全，禁令 18、20） | `ToukaMemory/src/memory_server/utils/historical_data.py`（`HISTORICAL_DATA_CLOSE`、`historical_data_open`、`neutralize_historical_tags`、`neutralize_tags`（ADR-0285）、`wrap_historical_data`） | `MemoryManager.query_memory`、`tools/recall.random_recall`、`SoulService.inject_context_summary`、`SoulService.inject_home_messages`（`mark_history`）、`sns_channel_history.channel_history`（`mark_history`，ADR-0319 PR 4）、`soul_prelude_service.render_prelude`（ADR-0305）；Proxy 從這裡匯入 |
+| 模型寫的文字進 prompt 前的單行化與控制字元處理（安全，禁令 18；必須在 tag 中和之前） | `ToukaProxy/src/utils/model_text.py`（`single_line`、`blank_control_chars`、`LINE_BREAK_MARK`，ADR-0285） | `middleware/layers/context.py` 的 `render_mission_block`（ToolLayer 注入的 `<mission_awareness>`）、`services/soul_service.py` 的前情摘要與家對話、`services/soul_prelude_service.py` 的 `<soul_prelude>`、`services/dialogue_summarizer.py` 送摘要員的每則訊息（ADR-0305） |
 
 ## 記憶系統第一批：段 2～4 記憶庫升級、事實庫是正本、記憶來源（2026-10-15，ADR-0256）
 
@@ -271,7 +332,7 @@
 
 | 責任 | 唯一來源 | 使用者 |
 |---|---|---|
-| 個人空間目錄（`personal_catalog`，`.touka/catalog.json`）＝衍生快取，正本是檔案系統：記哪些 metadata、只信任自己寫出的內容、隱藏與拒寫的名稱、略過的目錄與檔名、筆數與讀取上限、根目錄 `list` 的提示行 | `ToukaMemory/src/memory_server/services/personal_catalog.py`（常數 `CATALOG_DIR_NAME`、`CATALOG_FILE_NAME`、`CATALOG_HIDDEN_NAMES`、`CATALOG_SKIP_DIR_NAMES`、`CATALOG_SKIP_ROOT_DIRS`、`CATALOG_SKIP_FILE_GLOBS`、`CATALOG_MAX_ENTRIES`、`CATALOG_READ_MAX_BYTES`、`CATALOG_TITLE_MAX_CHARS`、`CATALOG_HINT`；模型 `PersonalCatalog`、`CatalogEntry`；例外 `CatalogPathDeniedError`）；掃描經資源代理 `IResourceProxy.stat_files`、`read_file_binary` | Memory `vault_tools` 的 personal 分支 → `run_vault_action`；Proxy vault 橋接層（`tools/vault_tools.py`，`CatalogPathDeniedError` → `permission_denied`） |
+| 個人空間目錄（`personal_catalog`，`.touka/catalog.json`）＝衍生快取，正本是檔案系統：記哪些 metadata、只信任自己寫出的內容、隱藏與拒寫的名稱、略過的目錄與檔名、筆數與讀取上限、根目錄 `list` 的提示行 | `ToukaMemory/src/memory_server/services/personal_catalog.py`（常數 `CATALOG_DIR_NAME`、`CATALOG_FILE_NAME`、`CATALOG_HIDDEN_NAMES`、`CATALOG_SKIP_DIR_NAMES`、`CATALOG_SKIP_ROOT_DIRS`、`CATALOG_SKIP_FILE_GLOBS`、`CATALOG_MAX_ENTRIES`、`CATALOG_READ_MAX_BYTES`、`CATALOG_TITLE_MAX_CHARS`、`CATALOG_HINT`、`SYSTEM_ROOT_DIRS`；模型 `PersonalCatalog`、`CatalogEntry`；例外 `CatalogPathDeniedError`、`SystemFolderDeniedError`；看板資料夾名稱 `mission_manager.MISSIONS_DIR_NAME`）；掃描經資源代理 `IResourceProxy.stat_files`、`read_file_binary` | Memory `vault_tools` 的 personal 分支 → `run_vault_action`；Proxy vault 橋接層（`tools/vault_tools.py`，`CatalogPathDeniedError`、`SystemFolderDeniedError` → `permission_denied`） |
 
 ## 隔離第一批（iso-c1）：小件修補與執行路徑缺口（2026-10-15，ADR-0254）
 
@@ -296,6 +357,7 @@
 | 重複記憶掃描的上限與門檻 | `ToukaMemory/src/memory_server/services/manager.py`（`MAX_DUPLICATE_SCAN_FACTS`）；相似度門檻 `duplicate_similarity_threshold()`（依嵌入模型家族查表，ADR-0265）與候選數 `DUPLICATE_CANDIDATES_PER_FACT` 在 `services/lifecycle.py`（ADR-0263） | `MemoryManager.find_duplicates` ← `manage_dups` 的 scan；`MemoryManager.save_memory` 的語意查重（ADR-0256） |
 | 嵌入模型家族（要不要加 e5 的 `query:`／`passage:` 前綴、用哪組門檻） | `ToukaMemory/src/memory_server/vector.py` `embedding_family()`（ADR-0265） | `_format_for_embedding`、`query_score_floor`、`lifecycle.duplicate_similarity_threshold` |
 | 語意查詢的相似度下限 | `ToukaMemory/src/memory_server/vector.py`（`DEFAULT_QUERY_SCORE_FLOOR`、`QUERY_SCORE_FLOORS`、`query_score_floor()`；ADR-0265） | `VectorStore.query_vectors`（`score_threshold` 沒給時） |
+| 記憶的語意索引用哪個模型（索引記號鍵名、模型名稱正規化、已知長度表、判定規則、側欄比對狀態、換模型的即時評估） | `ToukaMemory/src/memory_server/utils/embedding_index.py`（ADR-0315）；抽查筆數與門檻在 `services/index_check.py`；`meta.json` 格式在 `utils/qdrant_meta.py`；內建預設模型 `config_utils.DEFAULT_EMBEDDING_MODEL` | `VectorStore._ensure_collection`、`reembed_agent`、`MemoryManager.get_vector_store` 掛的抽查、Proxy `embedding_service`（確認規則、設定檔裡的模型）、`/v1/memory` 提示與啟動檢查、重建工具 |
 | 舊對話目錄的解析 | `MemoryManager.get_legacy_dir(identity, resource_proxy=…)`（資源代理的 `get_vault_path` 解析得到時只回路徑、不建目錄） | `LegacySyncService._legacy_dir`（`get_store`、`sync_all_json_to_db`、`archive_payload`、`file_status`） |
 
 ## Touka 開發環境整理（2026-10-14，ADR-0251）
@@ -335,17 +397,31 @@
 
 | 責任 | 唯一來源 | 使用者 |
 |---|---|---|
-| 硬地板類別（F1–F7）與「只有人能核准」的類別（程式常數，設定檔關不掉） | `src/utils/hard_floor.py`（`classify_hard_floor`、`HUMAN_ONLY_CATEGORIES`） | `AuthPoliciesConfig.evaluate` 最前面（Gate 2、`classify_command`、MCP MRTR、工具廣告都經過它） |
+| git 指令名單：git 2.47 內建子指令、F8 的推送一類與代管平台工具、看與整理暫存區的子指令、每個子指令准許的選項、全域選項、受保護分支名、私鑰與帳密檔名（`PRIVATE_KEY_NAMES`、`PRIVATE_KEY_SUFFIXES`、`CREDENTIAL_FILE_NAMES`、`CREDENTIAL_FILE_SUFFIXES`）、`git_write` 的加固前綴與檢查（ADR-0341） | `src/utils/git_command.py` | `hard_floor` 的 F8；`git_write`（受保護分支名與 `is_writable_branch`、私鑰與不能 commit 的檔名、`has_bidi_control`、`hardened_git_argv`、執行器的固定 PATH `GIT_SEARCH_PATH`）；之後讀 git 的狀態（私鑰與帳密檔名不顯示內容） |
+| 讀專案裡的圖片（ADR-0351）：收哪幾種（副檔名與檔頭同一種）、單張上限、被拒的原因代碼 | `src/services/project_images.py`（`MAX_PROJECT_IMAGE_BYTES`、`image_kind`、`read_project_image`、`ProjectImageError`）；檔頭判斷沿用 `services/avatar_service.detect_image`，看不到的檔沿用 `services/git_read.hidden_file` | 形象來源（`services/avatar_source.py`）；之後生圖的參考圖與看圖 |
+| 形象來源（ADR-0351）：資料夾與入口名稱、入口與張數與合計上限、資料夾第一層項數、略過與讀不了的原因代碼、版本長度；每人同時數 | `src/services/avatar_source.py`（`AVATAR_DIR`、`AVATAR_ENTRY`、`MAX_AVATAR_ENTRY_BYTES`、`MAX_AVATAR_IMAGES`、`MAX_AVATAR_TOTAL_BYTES`、`MAX_AVATAR_DIR_ENTRIES`、`HASH_CACHE_SIZE`、`VERSION_CHARS`）；`src/routers/avatar.py`（`MAX_IMAGE_READS`）；表 `avatar_sources` 的讀寫 `src/utils/avatar_sources_db.py`，建表、失效、家紀錄與刪專案在 `src/utils/async_db.py` | `routers/avatar.py`；前端形象（PR 4） |
+| 硬地板類別（F1–F8）與「只有人能核准」的類別（程式常數，設定檔關不掉） | `src/utils/hard_floor.py`（`classify_hard_floor`、`HUMAN_ONLY_CATEGORIES`） | `AuthPoliciesConfig.evaluate` 最前面（Gate 2、`classify_command`、MCP MRTR、工具廣告都經過它） |
 | `HUMAN_ONLY` 無人在場的錯誤 | `approval_flow.human_only_unavailable_error` | `ToolExecutor` |
 | 三種模式名稱與舊值讀取對照 | `src/utils/auth_mode.py`（`AuthMode`、`AUTH_MODE_READ_MAP`、`normalize_auth_mode`） | 儲存層讀取、ToolLayer、`ui_sessions`、`debug`、`heartbeat`、MCP MRTR；前端型別來自 openapi |
 | 無痕一律 Manual | `auth_mode.enforce_incognito_manual` | ToolLayer（所有模式來源之後最後套一次）、`subagent_tools._run_subagent`（子代理執行 ctx） |
-| 無痕碰不到的檔案範圍（舊對話庫，讀寫都擋；ADR-0274） | `auth_mode.INCOGNITO_HIDDEN_VAULTS`、`auth_mode.incognito_hides_vault` | ToolLayer 改列 `file_verbs.INCOGNITO_FILE_VERB_SCHEMAS`；`file_verbs._scope_error`（九個動詞入口）與 Proxy `vault_tools` 橋（含舊 shim）拒絕 |
+| 無痕碰不到的檔案範圍（舊對話庫，讀寫都擋；ADR-0274） | `auth_mode.INCOGNITO_HIDDEN_VAULTS`、`auth_mode.incognito_hides_vault` | ToolLayer 改列 `file_verbs.file_verb_schema` 投影的版本；`file_verbs._scope_error`（九個動詞入口）與 Proxy `vault_tools` 橋（含舊 shim）拒絕 |
+| 子代理寫不到的檔案範圍（個人空間、舊對話庫，只擋寫；ADR-0309 再修訂） | `presence.SUBAGENT_UNWRITABLE_VAULTS`、`presence.is_subagent_run`、`presence.subagent_cannot_write` | ToolLayer 改列 `file_verbs.file_verb_schema` 投影的版本（寫入動詞只剩 project）；`file_verbs._scope_error`（寫入動詞）與 Proxy `vault_tools` 橋（讀以外的動作）拒絕，句子在 `vault_tools.subagent_scope_error` |
 | 誰能把對話存成 Auto／YOLO | `auth_mode.authorize_auth_mode`，只由 `ui_sessions._authorized_changes`（對話存檔）呼叫 | 對話存檔；MonitorLayer 不再判斷 |
 | 三模式決策表（含 Auto 的 `REVIEW` 與動態 shell `HUMAN_ONLY`） | `AuthPoliciesConfig._evaluate_rules`（`models/safety.py`）；動態 shell 偵測 `command_safety.has_dynamic_shell_syntax` | Gate 1、Gate 2、`classify_command`、MCP MRTR |
 | 有沒有人在場 | `src/utils/presence.py`（`is_human_present`，只看伺服器設的 `heartbeat_run`／`subagent_run`／`dispatch_run`） | ToolExecutor、ToolLayer、MCP 互動出口 |
 | 使用者原意（審查員的資料） | `src/utils/user_intent.py`（`UserIntent`） | MonitorLayer、心跳、UI 重跑、子代理 → 審查員 |
+| 使用者原意（新標準，範圍較大；ADR-0356） | `src/utils/user_intent.py` `chat_intent_attended`（`AttendedIntent`、`ATTENDED_MAX_MESSAGES`、`ATTENDED_TOTAL_CHARS`）；存下的一則話寫成什麼字 `said_in`（只看 `role` 與 `content`）；只在 `sent_messages_db.record_turn` 算，放在 `SentState.intent`，不看請求帶來的訊息（ADR-0357） | `admit_ui_stream` → dispatcher → `attended_review` |
+| Auto 審查員能不能用新標準（ADR-0356） | `src/services/attended_review.py` `attended_context_for`；提示 `auto_reviewer.SYSTEM_PROMPT_ATTENDED`、沙盒暫存名稱 `ATTENDED_ALLOWED_NAMES` | `ToolExecutor._run_auto_review` |
+| 這一輪進行中人又說了幾次話（ADR-0356） | `src/services/stream_buffer_service.py` `StreamEntry.human_inputs`（`note_human_input`、`human_inputs`；不在進行中回 None） | 插話端點、`ask_user` 回答、`pending_request`、拒絕核准卡（`approval_flow.note_human_rejection`） → `attended_review`、`auto_reviewer` |
+| 一則存下的訊息算不算某個人說的（ADR-0357） | 判斷 `src/utils/owner_message.py`（`latest_usable`、`in_current_scope`、`content_fingerprint`、ctx 鍵 `SENT_STATE_KEY`）；紀錄表 `human_sent_messages` 與存取 `src/utils/sent_messages_db.py`（只由 `async_db.admit_ui_stream` 寫、還原失效清） | `dispatcher` → `attended_review` |
+| 專案世代（換資料夾、刪掉重建、還原就換；ADR-0357） | `projects.scope_token`、`scope_root`，`sent_messages_db.scope_for_write`（寫專案）、`prepare_tables`（啟動補）、`scope_of_session`（讀現在的） | `ui_sessions._write_project`、`init_db_async`、`SessionService.project_scope_now` |
+| 先後順序的共用序號（ADR-0357） | 表 `review_seq`（一列），`sent_messages_db.next_seq` | 送出紀錄、授權清單的建立與撤銷 |
+| 專案的授權清單（ADR-0357） | 表 `project_review_grants` 與存取 `src/utils/review_grants_db.py`（撤銷不刪列；上限 `MAX_REVIEW_GRANTS_PER_PROJECT`）；讀寫只走 `SessionService`（`_grants_db` 會看還原標記）；哪些能當依據、給審查員的內容 `src/utils/grant_evidence.py`；判決格式與解析 `src/utils/attended_verdict.py`；「自己的字」`src/utils/own_words.py`；代理人引用較早的話：比對與上限 `src/utils/owner_citation.py`、這一輪引用了哪幾則在 `StreamEntry.citations`、找得到哪幾則 `SentState.earlier`（開始那一輪時算）＋`grant_evidence.citable`（每次現讀）；主人開了口、對話裡卻沒有紀錄時的記號 `src/services/human_voice.py`（列出三種入口與不算開口的） | `routers/review_grants.py`（看與刪）、`services/review_grants.py`（審查員讀、記下、取消）、`services/owner_citation.py`（引用）、`ui_sessions`（換資料夾、刪專案）、`async_db`（清除個人資料、還原）、`gdpr_export_service`（匯出） |
+| 對話資料庫裡的觸發器名單（ADR-0357） | `sent_messages_db.KNOWN_TRIGGERS`；新增觸發器要登記並在 `forget_all` 重建，不然每次還原都失敗；檢視表、虛擬表也不行（`test_sent_messages_security` 掃描） | `invalidate_restored_sessions` |
+| 還原標記的檔名（雙端） | Proxy `async_db.get_restore_pending_path`；腳本 `manage_backup.RESTORE_PENDING_FILENAME`（測試核對一致） | 網頁還原、命令列還原、啟動補做失效、`project_scope_now` |
 | 系統寫進對話的 user 訊息標記（雙端） | 後端 `src/utils/user_intent.py` 的 `SYSTEM_SPEAKER`＋前端 `lib/chat/messageNavigation.ts`（同名常數），跨端測試 `test_system_speaker_contract.py`（也核對心跳寫入端） | 心跳 nudge 寫入（`routers/heartbeat.py`）、審查員原意過濾、前端訊息導覽列 |
-| Auto 審查員（輸入格式、判決解析、P7 計數） | `services/auto_reviewer.py`；設定 `AutoReviewConfig`（`autonomy.json` 的 `auto_review`） | ToolExecutor、互審 `policy_command_gate` |
+| Auto 審查員（輸入格式、判決解析、P7 計數） | `services/auto_reviewer.py`；設定 `AutoReviewConfig`（`autonomy.json` 的 `auto_review`）；P7 的格（ADR-0354）：`BreakerCell`、`BreakerScope`、沒人在場那張表 `ReviewBreaker`（唯一一份是模組層級的 `unattended_breakers`；`AutoReviewer` 不持有計數），取格 `breaker_cell_for`，算哪一種 `utils/presence.breaker_kind`、`attended_turn` | ToolExecutor、互審 `policy_command_gate`（`CommandReviewer.human_approved`）、`subagent_tools._mark_subagent_run`、聊天端點 `_apply_chat_request_context` |
+| Manual 下不跳卡的內部記帳（ADR-0354） | `models/safety.py` `MANUAL_NO_CARD_ACTIONS`、`_manual_own_task_list`；參數判斷 `utils/task_list_bookkeeping.own_task_list_bookkeeping`（和 `MissionManager._resolve_target_agent_id` 一致，測試釘住） | `tool_executor._own_task_list`（environment 的 `own_task_list`、`attended_turn`） |
 | 審查員核准的可信欄位 | `tools/execution_context.py` 的 `_approved_by`＝`APPROVED_BY_AUTO_REVIEWER` | ToolExecutor → terminal（只滿足 `REVIEW`） |
 | 心跳 `security_level` → 模式 | `routers/heartbeat._SECURITY_LEVEL_TO_AUTH` | `/awaken`、`/retrigger`；前端 `heartbeat_mode.ts` 只做顯示對照 |
 | IDE「由人核准」標記格式 | Proxy `utils/ide_human_approval.py`（產生）＋ `ToukaIDE/src/mcp/humanApproval.ts`（驗證），兩邊共用測試向量 | `call_ide_tool`、IDE MCP server |
@@ -389,6 +465,7 @@
 | 備份鎖持有到備份結束 | `system_backup.run_backup_job` | 手動、匯入前、重置前、排程備份 |
 | 取消時殺行程樹並有界回收 | `process_registry.reap_cancelled_process` | terminal、互審蒐證 |
 | 沒設主要模型 | `errors.json.example` `AGENT_BRAIN_NOT_SET`（1215／409）→ `sync_errors.py` | `SoulLayer`、ToukaChat `useAgentBrainNotice` |
+| 心跳因每日配額或花費上限沒跑（ADR-0323） | `errors.json.example` `AUTONOMY_LIMIT_REACHED`（1121／429）→ `sync_errors.py`；檢查 `routers/heartbeat._autonomy_limit`（入口與每個脈衝前共用） | `/awaken`、背景迴圈 |
 
 ## 任務／對話保存結果（可靠性 R2，2026-09-21）
 
@@ -399,7 +476,7 @@
 | 固定ID assistant保存 | Proxy `utils/history_manager.py` | 明示UI producer，非legacy保證 |
 | terminal／stream fence | Proxy `services/stream_buffer_service.py` | UI dispatcher、state／resume／stop |
 | UTF-8／終態解碼 | Chat `lib/connections.ts` | live與cursor resume共用 |
-| 同scope/session writer | Chat `SessionListProvider.tsx` | 純轉換、保留草稿、核對／僅重試保存 |
+| 同scope/session writer | Chat `SessionListProvider.tsx` | 純轉換、保留草稿、核對／僅重試保存（比失敗那次的底，ADR-0313）／改用存檔內容 |
 | 任務保存失敗 | Memory `mission_manager.py` | Proxy `mission_tools.py`安全錯誤映射 |
 
 原session owner授權來源不變；14欄DB revision readset不等於前端可寫欄位集合。
@@ -414,17 +491,21 @@
 | 設定原bytes／原子提交 | `ToukaHeartbeat/storage_service.py` | owned fault injection／舊原件保留 |
 | revision／jobs協調 | `ToukaHeartbeat/schedule_service.py` | 同一transaction lock、precise job snapshot／補償 |
 | token解析 | `ToukaHeartbeat/token_provider.py` | 管理／trigger／client共用；不宣稱遠端ready |
-| 真人排程權限與上游 | `ToukaProxy/src/services/heartbeat_schedule_bridge.py` | human route／old-new owner／If-Match CAS |
-| 出貨錯誤定義 | `ToukaProxy/config/errors.json.example` | sync_errors生成HB／Chat；Proxy既有registry缺項in-memory補齊 |
+| 真人排程權限與上游 | `ToukaProxy/src/services/heartbeat_schedule_bridge.py` | human route／old-new owner／If-Match CAS；系統清理 `delete_for_agent`（刪、建靈魂時用，ADR-0326） |
+| 出貨錯誤定義 | `ToukaProxy/config/errors.json.example` | sync_errors 生成 HB、Chat 與 Proxy 的 `src/core/error_definitions.json`（不讀設定資料夾的範本，ADR-0140）；Proxy 既有 registry 缺項 in-memory 補齊 |
 | 安全設定來源驗證 | Guard32的required examples＋fallback | 不讀取私有現場設定 |
 | 出貨技能MCP宣告 | Guard37的SHIPPED_MCP_DECLARATIONS | required hub example；不glob未列宣告 |
 | 前端 CI | `.github/workflows/native-tool-contracts.yml` 的 `frontend` job；最後一步從 repo 根目錄跑 ESLint 棘輪 Guard #35（ADR-0278） | 每次 PR／push 都跑，不做影響判斷；`tests/lint/test_ci_pr_checks.py` 釘住 Guard #35 那一步 |
-| 後端 pyflakes CI（ADR-0254） | 同一個 workflow 的 `contracts` job：鎖定版 `ruff check --no-cache --select F --config ruff.toml ToukaProxy/src ToukaMemory/src ToukaHeartbeat ToukaDispatch` | 每次 PR／push；`tests/lint/test_ci_pr_checks.py` 釘住 |
-| 完整 ruff 只減不增（ADR-0278） | `scripts/lint_ratchet.py` 收集與重拍；基準 `tests/lint/ruff_baseline.json`；`tests/lint/test_ruff_ratchet.py` 要求每條規則數量完全相等 | 在 `contracts` job 的 pytest 裡執行；改善後同一個 PR 重拍基準 |
-| 型別檢查只減不增（ADR-0278 §7） | pyrefly，範圍與設定在 `pyproject.toml` 的 `[tool.pyrefly]`（平台固定 linux）；`scripts/lint_ratchet.py pyrefly` 收集與重拍；基準 `tests/lint/pyrefly_baseline.json`；`tests/lint/test_pyrefly_ratchet.py` 要求每種錯誤數量完全相等 | 在 `contracts` job 的 pytest 裡執行；改善或升級 pyrefly 後同一個 PR 重拍基準 |
-| 未用定義不得增加（ADR-0298） | vulture，參數在 `scripts/lint_ratchet.py`；基準 `tests/lint/vulture_baseline.json`；`tests/lint/test_vulture_ratchet.py` | 在 `contracts` job 的 pytest 裡執行；只有多出來才紅，少了不紅（和 ruff、pyrefly 的完全相等不同）；基準變長要在 PR 說明逐項列出 |
+| 完整後端測試 CI（ADR-0360） | 同一個 workflow 的 `pytest` job 分 4 份同時跑（`--shard i/4`）；哪個檔歸哪一份只由 `scripts/pytest_shard_plugin.py` 的 `shard_of` 決定；必過檢查 `contracts` 只判定 `lint` 與 `pytest` 都是 success | 每次 PR／push；份數在 workflow 與 `tests/lint/test_ci_pr_checks.py` 的 `SHARDS`，要一起改 |
+| 測試覆蓋率的範圍（ADR-0360 決定 7） | `pyproject.toml` 的 `[tool.coverage]`（和 `lint_ratchet.PRODUCT_SOURCE_ROOTS` 相同，測試釘住）；量與報告在 `scripts/measure_coverage.py` | 只在本機跑，不擋、CI 不跑 |
+| Auto 審查員的測試替身（ADR-0360 決定 8） | `tests/support/review.py` | 審查員的單元測試；假模型的參數取自 `complete_once` |
+| 後端 pyflakes CI（ADR-0254） | 同一個 workflow 的 `lint` job：鎖定版 `ruff check --no-cache --config ruff.toml --select F ToukaProxy/src ToukaMemory/src ToukaHeartbeat ToukaDispatch ToukaLocal`（挑檔參數和完整 ruff 共用 `lint_ratchet.RUFF_CHECK_ARGS`，ADR-0278 §8） | 每次 PR／push；`tests/lint/test_ci_pr_checks.py` 釘住 |
+| 完整 ruff 只減不增（ADR-0278） | `scripts/lint_ratchet.py` 收集與重拍；基準 `tests/lint/ruff_baseline.json`；`tests/lint/test_ruff_ratchet.py` 要求每條規則數量完全相等 | 在 `pytest` job 裡執行；改善後同一個 PR 重拍基準。git 會收的 Python 檔 ruff 都要看得到，由 `tests/lint/test_ruff_sees_every_file.py` 比對（§8，也涵蓋 Guard #44） |
+| 型別檢查只減不增（ADR-0278 §7） | pyrefly，範圍與設定在 `pyproject.toml` 的 `[tool.pyrefly]`（平台固定 linux）；`scripts/lint_ratchet.py pyrefly` 收集與重拍；基準 `tests/lint/pyrefly_baseline.json`；`tests/lint/test_pyrefly_ratchet.py` 要求每種錯誤數量完全相等 | 在 `pytest` job 裡執行；改善或升級 pyrefly 後同一個 PR 重拍基準 |
+| 未用定義不得增加（ADR-0298） | vulture，參數在 `scripts/lint_ratchet.py`；基準 `tests/lint/vulture_baseline.json`；`tests/lint/test_vulture_ratchet.py` | 在 `pytest` job 裡執行；只有多出來才紅，少了不紅（和 ruff、pyrefly 的完全相等不同）；基準變長要在 PR 說明逐項列出 |
+| 函式複雜度只減不增（ADR-0331） | ruff C901，上限與參數在 `scripts/lint_ratchet.py`（`MAX_COMPLEXITY`、`COMPLEXITY_ARGS`）；基準 `tests/lint/complexity_baseline.json`；`tests/lint/test_complexity_ratchet.py` | 在 `pytest` job 裡執行；兩個方向都紅：變多要拆，變少、改名或搬檔要重拍 |
 | 合約同名手寫型別（ADR-0298） | `ToukaChat/scripts/guard_frontend.ts`（Guard #2）與 `ToukaChat/scripts/lib/contract_type_guard_logic.ts`；基準 `ToukaChat/scripts/contract_type_baseline.json` | 在 `frontend` job 的 `guard:api` 執行；要完全相等，重拍用 `npm run guard:api -- --update` |
-| ToukaIDE CI（ADR-0254） | 同一個 workflow 的 `toukaide` job（Node 24.22.1、npm 11.19.1）：`install:controlled`、`test`、`typecheck`、`compile` 依序 | 每次 PR／push；`package` 只在本機；`tests/lint/test_ci_pr_checks.py` 釘住 |
+| ToukaIDE CI（ADR-0254） | 同一個 workflow 的 `toukaide` job（Node 24.22.3、npm 11.19.1）：`install:controlled`、`test`、`typecheck`、`compile` 依序 | 每次 PR／push；`package` 只在本機；`tests/lint/test_ci_pr_checks.py` 釘住 |
 
 詳 [ADR-0230](adr/0230-heartbeat-transaction-and-credential-contracts.md)。
 
@@ -438,6 +519,7 @@
 | 子程序啟動與新行程群組 | `execution_broker.spawn_exec`／`run_sync`（ADR-0239） | 全部子程序（例外見 `tests/lint/test_security_kernel_ratchet.py`） |
 | 連坐殺行程樹 | `process_registry.terminate_process_tree` | terminal、互審蒐證、dispatch supervisor |
 | 政策稽核帳本的 resource 欄（終端指令只記程式名稱和長度，其他列只記工具名稱） | `src/utils/audit_resource.py`（`audit_resource_for`；金鑰樣式仍以 `utils/secrets.py` 為準，ADR-0283） | `PolicyAuditService._sync_log_write`（`stats/decisions.csv`） |
+| 審查員分類碼、卡的分類（為什麼跳卡、哪一種卡）與結局（ADR-0355） | `src/utils/review_codes.py`（前端對照表 `ToukaChat/src/lib/review_codes.ts` 與 `monitoring/ApprovalStats.tsx` 用產生的型別窮舉） | `approval_stats`（`stats/approval_cards.csv`）、`GET /v1/stats/approvals`、卡片事件 `review_code` |
 
 見 SECURITY.md SP1–SP8、[ADR-0239](adr/0239-authorization-gateway-and-execution-broker.md)、[ADR-0283](adr/0283-policy-ledger-command-summary.md) 與 [ADR-0137 補記](adr/0137-adversarial-review-subsystem.md)。
 
@@ -452,10 +534,11 @@ ToolExecutor 只對同一已解析 handler 使用例外，模型參數不參與�
 | 責任 | 唯一來源 | 執法 |
 |---|---|---|
 | Memory公開輸入/action | `ToukaMemory/src/memory_server/tools/contracts.py` | schema生成＋public validation |
-| 其餘六typed原生工具 | `ToukaProxy/src/tools/contracts.py` | schema生成＋executor入口 |
+| 其餘typed原生工具（`PUBLIC_TOOL_CONTRACTS` 除 memory_tools 外） | `ToukaProxy/src/tools/contracts.py` | schema生成＋executor入口 |
+| 有合約的舊名工具（照後繼工具共同欄位） | `ToukaProxy/src/tools/contracts.py` 的 `LEGACY_TOOL_CONTRACTS` | executor入口（不產生schema、不算typed；ADR-0228 修訂） |
 | trusted runtime kwargs | `ToukaProxy/src/tools/execution_context.py` | 移除模型reserved值、Context注入 |
 | native角色grant | PermissionService.resolve_grants／RoleGrants.tools | ToolExecutor執行面，先於PaC/HITL |
-| action風險 | `auth_policies.json.example` 的tool_risk | Guard32＋Guard45；manage_dups保守dangerous |
+| action風險 | `auth_policies.json.example` 的tool_risk | Guard32＋Guard45；記憶的forget、manage_dups是safe、不得read_only（ADR-0350） |
 | 有限consumer分類 | `scripts/native_tool_contract_baseline.json` | Guard45 AST-only，非schema第二份拷貝 |
 
 Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見[ADR-0228](adr/0228-native-tool-public-input-contracts.md)。
@@ -544,13 +627,13 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 | **瀏覽器連線清單的金鑰遮罩** | `ToukaProxy/src/utils/secrets.py` 的 `MASK`（正本）＋`ToukaChat/src/lib/secretMask.ts` 的 `SECRET_MASK`（鏡像） | 字面常數；`tests/lint/test_connection_key_mask_security.py` 釘兩邊逐字相同，也逐行攔下新增的未遮罩寫入點 | 瀏覽器的 `touka_connections` 只存遮罩：`lib/connections.ts` 的 `maskConnectionKeys` 經 `useStoredConnections` 與 `publishConnections` 套在每次讀寫；`StoredConnectionKeyCleanup` 換掉舊版存的真值。後端收到遮罩就保留它存的真值，沒有就存成沒有金鑰。 |
 | **自癒範本** | `ToukaProxy/config/*.json.example` → `${TOUKA_CONFIG_DIR}/*.json` | `Git Tracked → Runtime` | **SSOT 恢復基準（ADR-0209）**：來源範本唯讀且受 Git 追蹤；只在目標缺少時建立 runtime JSON，不覆寫既有設定。Production 來源／目標可同目錄；pytest 目標只能是 session temp sandbox。 |
 | **認證密鑰 (Secret)**| `.env: TOUKA_AUTH_SECRET` | `Sensitive Environment` | **認證 SSOT**: 簽署與驗證 JWT Token 的唯一事實來源。公開值拒用見 ADR-0251（`config.PUBLIC_SECRET_VALUES`）。 |
-| **身分與能力 (Ident)** | `${TOUKA_CONFIG_DIR}/identity_map.json` | `JSON` | 身分標籤規則、個體角色 Override (role)、**心跳喚醒權限 (capabilities: heartbeat_awakening)** 與 **工作分派特權代理 (capabilities: can_supervise_dispatch)** 的權威來源。 |
+| **身分與能力 (Ident)** | `${TOUKA_CONFIG_DIR}/identity_map.json` | `JSON` | 身分標籤規則、個體角色 Override (role)、**心跳喚醒權限 (capabilities: heartbeat_awakening)** 與 **工作分派特權代理 (capabilities: can_supervise_dispatch)** 的權威來源。寫入只經 `permission_service.edit_identity_map`（行程鎖、鎖內重讀磁碟、原子寫入後立刻重載，ADR-0326）。 |
 | **角色權限 (Permissions)** | `${TOUKA_CONFIG_DIR}/permissions.json` | `JSON → PermissionsConfig` | **權限 wire SSOT（ADR-0196）**：角色工具／技能／MCP allow 與 self-only deny、全域 deny 地板。執行期有效答案唯一由 `PermissionService.resolve_grants()` 解析為不可變 `RoleGrants`；bootstrap fallback 原始資料在 `src/utils/permission_defaults.py`，只保留 Owner 修復通道。生產／`.example`／fallback 同受 Guard #32 管制；啟動壞檔 fail-fast，熱重載壞檔保留 last-known-good＋degraded health。 |
 | **群聊白名單 (Alias)**| `${TOUKA_CONFIG_DIR}/group_whitelist.json` | `JSON` | **群聊 SSOT**: 定義 `@別名` (Key) 與 **靈魂 ID** (Value) 的映射關係；只認 `ToukaSoul` 區，舊 `Native`／`Custom` 區讀到就略過並記警告、不改檔（群聊只限靈魂，ADR-0245）。 |
 | **安全策略 (Safety)** | `/app/config/auth_policies.json` | `JSON` | 核心 Regex 黑名單與工具風險分類（`tool_risk`）；三種模式的決策表在 `models/safety.py`，底線是程式常數（`utils/hard_floor.py`），都不在此檔、設定檔關不掉（ADR-0246）。 |
 | **測試基礎設施 (Tests)** | `/tests/` | `Python (Pytest)` | **測試大一統 SSOT**。全系統的所有邏輯、安全性與整合驗證一律在此通過；pytest／Vitest／自動 smoke 均不得依賴實體資料寫入或計量 API。 |
-| **Smoke 執行分類／Live API 人工閘** | `tests/smoke/manifest.py` ＋ `tests/live_api_policy.py` | immutable Python registry | **ADR-0214 執行分類 SSOT**：`manifest.py` 使每個 smoke path 恰好分類一次；`AUTOMATED_SANDBOXED` 只含逐程序 temp write-root sandbox、provider mock／credential-shaped env scrub 與零計量 API 項目，manual／metered 項目永久排除 automation並顯示 `NOT RUN — HUMAN APPROVAL REQUIRED`。`live_api_policy.py` 提供人工 operation 分類、CLI preflight、exact scope capability 與 request budget；改造後的 CLI 每次須先取得人類有界同意再帶 `--human-approved-live-api`，但旗標不是身分認證或不可偽造的人類意志證明。Debug Center endpoint 目前只列分類，後端尚未消費 capability。Credential scrub／offline flags 不等於 OS egress jail。 |
-| **自主任務看板** | `/app/data/personal/{id}/missions/` | `JSON (Pydantic)` | **Mission Board SSOT**: 儲存 Agent 目前進行中的任務樹與進度。`DispatchAgent` 的看板路徑為 `/app/data/personal/DispatchAgent/missions/current_mission.json`，支援具備 `can_supervise_dispatch` 權限的跨身分代理讀寫。任務狀態更新強制執行 FSM 狀態轉換矩陣與 `FAILED` 狀態特權重置限制，且產出物屬性解耦為 `artifact_ref` (str) 與 `artifact_refs` (list[str]) 以防覆蓋踩踏。 |
+| **Smoke 執行分類／Live API 人工閘** | `tests/smoke/manifest.py` ＋ `tests/live_api_policy.py` | immutable Python registry | **ADR-0214 執行分類 SSOT**：`manifest.py` 使每個 smoke path 恰好分類一次，自動的那組由 CI 的 `smoke` job 跑（`tests/lint/test_ci_pr_checks.py` 釘住）；`AUTOMATED_SANDBOXED` 只含逐程序 temp write-root sandbox、provider mock／credential-shaped env scrub 與零計量 API 項目，manual／metered 項目永久排除 automation並顯示 `NOT RUN — HUMAN APPROVAL REQUIRED`。`live_api_policy.py` 提供人工 operation 分類、CLI preflight、exact scope capability 與 request budget；改造後的 CLI 每次須先取得人類有界同意再帶 `--human-approved-live-api`，但旗標不是身分認證或不可偽造的人類意志證明。Debug Center endpoint 目前只列分類，後端尚未消費 capability。Credential scrub／offline flags 不等於 OS egress jail。 |
+| **自主任務看板** | `<data>/missions/<sha256(逐字編號)>.json`（`mission_manager.mission_board_path`） | `JSON (Pydantic)` | **Mission Board SSOT**: 儲存 Agent 目前進行中的任務樹與進度。不在任何代理人資料夾裡，代理人的終端與第三方 MCP 碰不到；只經 `MissionManager` 讀寫，升級前個人空間裡的 `missions/current_mission.json` 在啟動時搬一次（記號 `missions/.migrated`，ADR-0325）。`DispatchAgent` 的看板同一個規則（路徑只看編號），支援具備 `can_supervise_dispatch` 權限的跨身分代理讀寫。任務狀態更新強制執行 FSM 狀態轉換矩陣與 `FAILED` 狀態特權重置限制，且產出物屬性解耦為 `artifact_ref` (str) 與 `artifact_refs` (list[str]) 以防覆蓋踩踏。 |
 | **API 合約 (OpenAPI)**| `openapi.json` | `JSON (Git Tracked)` | **Contract SSOT**: 後端 Pydantic 模型的物理導出基準。由 `test_api_schema_sync.py` (後端) 與 `guard_frontend.ts` (前端) 強制校驗同步性。 |
 | **工具定義 (Schema)** | `schemas.py` | `${TOUKA_MEMORY}/tools/schemas.py` | **Tool SSOT**: 所有記憶與檔案庫工具的參數定義權威來源。 |
 | **工具執行中繼資料** | `ToukaProxy/src/tools/execution_context.py` | `ToolExecutionContextKwargs`＋`EXECUTION_CONTEXT_KWARG_NAMES`＋builder | **Execution metadata SSOT（ADR-0214）**：ToolExecutor 注入的 request／session／model／HITL／event／context kwargs 唯一清單；領域身分 `identity` 不屬於此集合。Memory gateway 必須依此集合剝除中繼資料與 `resource_proxy`，但保留 identity 與記憶領域參數。 |
@@ -564,12 +647,12 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 | **Prompt 區塊邊界** | `prompt_blocks.py`（tag 常數＋`wrap_block`） | `ToukaProxy/src/services/prompt_blocks.py` | **Prompt Delimiter SSOT**（ADR-0092 B0）：各 context 區塊以一致 XML tag 包覆（`<persona>`/`<project_context>`/`<ide_context>`/`<mission_awareness>`/`<capabilities>`/`<conversation_summary>`/`<soul_prelude>`），供 breakdown 單一 parser 切段；`ALL_BLOCK_TAGS` 為列舉來源。soul 外層 `<persona>` 內文逐字不變（不碰 `data/soul`）。 |
 | **對話摘要欄位** | `user_sessions.context_summary` | `ui_sessions.db` | **Context Summary SSOT**（ADR-0092 D）：session 級「被剪舊對話的摘要」（替換式、不進對話訊息樹故不被再剪/再算/再摘要）。ADR-0305 起剪裁不再寫入（摘要改寫進靈魂前情）；家對話的舊摘要在設家、換家或第一次讀前情時搬成前情的 `legacy_summary` 段落（搬過又失效的不再搬）；每段對話（家與子對話一樣）照舊注入自己的這欄為 `<conversation_summary>`，只有這一輪前情原文照登同一段時不注入（SoulLayer 經 `mainline_service.inject_mainline(own_summary=True)`；無痕不注入）。畫面不顯示這欄，存檔時原樣送回。文字第一行是系統寫的時間範圍（ADR-0264）。 |
 | **依賴主權 (Deps)** | root＋四member `pyproject.toml` → 單一`uv.lock` | uv workspace | **Dependency SSOT（ADR-0117／0222）**：人只改root或member的抽象dependency declaration（`~=`／`==`，禁`>=`），`uv.lock`是生成且不可手改的全workspace唯一lock；現行members為Proxy、Memory、Heartbeat、Dispatch，torch CPU來源亦鎖在其中。佈建一律`uv sync --all-packages`，裸`uv sync`會把虛擬root同步成空環境。Guard #16驗current-lock sandbox import與Docker parity，沙盒快取在git common dir（`.git/touka-guard-cache/<platform>/`，所有worktree共用、成員鎖序列化，鍵含uv sync配方與`.python-version`；ADR-0240）；#30離線驗declaration↔lock與Python版本。Guard #22固定把frozen lock匯出成repo外`runtime --no-dev`與`build-test --all-groups`兩scope，再以locked pip-audit fail-closed判讀；缺tool不安裝、空白／非JSON／錯誤exit與無權威severity不得成為clean。 |
-| **Frontend 供應鏈** | `ToukaChat/package.json`＋`package-lock.json`＋`.npmrc`；`ToukaIDE/package.json`＋`package-lock.json` | npm policy／resolution／lifecycle／audit | **ADR-0174／0222**：Chat build toolchain以engines／packageManager／devEngines精確鎖定Node.js／npm（版本以`package.json`為準）；`next`與`eslint-config-next`的direct spec均exact，lock為解析SSOT，專案不維持`sharp` override。IDE以packageManager／devEngines鎖同一build toolchain，但extension runtime/API floor保持Node 20／VS Code 1.90。lock package只允許official registry＋SHA-512 integrity；install永遠`ignore-scripts`／`no-audit`／`no-fund`。`scripts/hermetic_gate/npm_offline_gate.py`是六鍵純policy/parser與offline cache-only lifecycle SSOT（Guard23共用）；bundle allowance僅替補有official／SHA512父tarball明示宣告的缺失child欄位，所有明示URL/integrity先驗；固定NEXT_TELEMETRY_DISABLED=1。`scripts/guard_all.py`在local guards前驗exact Chat runtime與Node user-profile capability。Guard #23由`guard_node_cve.py`直接以絕對Node＋npm-cli argv掃Chat／IDE各runtime與full graph，使用repo外最小無憑證環境與public registry，parser／exit不一致fail-closed，且永不fix／install／retry；ADR-0282起也以`validate_lockfile`驗每個套件的official registry＋SHA-512，掃描途中`.npmrc`、`package.json`或lock被改就中止，失敗時列出阻擋套件與GHSA。Docker build停用Next telemetry，production Chat只用本地`serve`且停用update check。 |
+| **Frontend 供應鏈** | `ToukaChat/package.json`＋`package-lock.json`＋`.npmrc`；`ToukaIDE/package.json`＋`package-lock.json` | npm policy／resolution／lifecycle／audit | **ADR-0174／0222**：Guard #23 的公告例外只在 `scripts/guard_node_cve.py` 的 `ADVISORY_EXCEPTIONS`（ADR-0321，維護者核准、最多 14 天、只限 full 範圍）。Chat build toolchain以engines／packageManager／devEngines精確鎖定Node.js／npm（版本以`package.json`為準）；`next`與`eslint-config-next`的direct spec均exact，lock為解析SSOT，專案不維持`sharp` override。IDE以packageManager／devEngines鎖同一build toolchain，但extension runtime/API floor保持Node 20／VS Code 1.90。lock package只允許official registry＋SHA-512 integrity；install永遠`ignore-scripts`／`no-audit`／`no-fund`。`scripts/hermetic_gate/npm_offline_gate.py`是六鍵純policy/parser與offline cache-only lifecycle SSOT（Guard23共用）；bundle allowance僅替補有official／SHA512父tarball明示宣告的缺失child欄位，所有明示URL/integrity先驗；固定NEXT_TELEMETRY_DISABLED=1。`scripts/guard_all.py`在local guards前驗exact Chat runtime與Node user-profile capability。Guard #23由`guard_node_cve.py`直接以絕對Node＋npm-cli argv掃Chat／IDE各runtime與full graph，使用repo外最小無憑證環境與public registry，parser／exit不一致fail-closed，且永不fix／install／retry；ADR-0282起也以`validate_lockfile`驗每個套件的official registry＋SHA-512，掃描途中`.npmrc`、`package.json`或lock被改就中止，失敗時列出阻擋套件與GHSA。Docker build停用Next telemetry，production Chat只用本地`serve`且停用update check。 |
 | **Production image provenance** | 三產品 Dockerfile（`ToukaProxy/Dockerfile`、`ToukaHeartbeat/Dockerfile`、`ToukaChat/Dockerfile.prod`） | digest 釘版官方 base＋Debian 安全更新 | **ADR-0238**：Python 基底為 digest 釘版的官方 `python:3.12-slim-trixie`；Node／npm 直接由 digest 釘版官方 node 映像複製；Debian 套件以 `apt-get upgrade` 取官方安全更新。Chat 安裝官方原版 npm 套件，不再做 braces 回補（ADR-0282）。不再自編 Node、自組 npm、重編 Debian 套件或做映像 qualification；一般 `docker compose build` 即可建置。三個映像的 `/app` 都帶 repo 根的 LICENSE、NOTICE：Chat 的 build context 只有 `ToukaChat/`，授權檔取自具名 context `touka-root`（compose 的 `additional_contexts`、GHCR 發布的 `build-contexts` 已設好；手動 `docker build` 要加 `--build-context touka-root=.`，沒加時建置失敗）；Chat runner 以 `--omit=optional` 安裝，不帶進 sharp 的 LGPL libvips（`tests/lint/test_release_licensing.py`）。Proxy 映像複製的 node 與 uv 帶著授權檔：Node 的 LICENSE 從同一個 node 映像複製到 `/usr/local/share/doc/node/LICENSE`；官方 uv 映像不帶授權檔，原文放在 `ToukaProxy/licenses/uv`，複製到 `/usr/local/share/doc/uv/`；NOTICE 寫明位置，同一支測試釘住（之後新增複製 node 或 uv 的映像也適用）。 |
-| **Embedding 模型 (ML)** | `.env: EMBEDDING_MODEL` | 環境變數覆蓋 | **Embedding SSOT**（ADR-0053、ADR-0070；download/switch 生命週期 ADR-0118）：ToukaMemory 語意向量化的 SentenceTransformer 模型。**目前為 `intfloat/multilingual-e5-base`（768 維、多語、MIT）**；e5 系列需 `query:`/`passage:` 非對稱前綴，由 `vector._format_for_embedding()` 依模型名自動處理（非 e5 不加、向後相容）。查重門檻與查詢下限用同一個家族判斷（`vector.embedding_family`）查表（ADR-0265；e5 0.93／0.65，其他 0.92／0.3）；換成 e5 以外的模型或 e5 其他尺寸時重跑人工 probe `tests/smoke/manual/embedding_threshold_probe.py`。`EMBEDDING_MODEL` 要寫完整的 `intfloat/multilingual-e5-base`：少了組織時 sentence-transformers 會補成不存在的 `sentence-transformers/multilingual-e5-base` 而載入失敗。程式內建預設仍為 `all-MiniLM-L6-v2`。由 `config_utils.get_embedding_model_name()` 讀取，`VectorStore`/`MemoryManager` 使用。**換模型若維度改變，須以 `ToukaMemory/scripts/reembed_memory.py` 從 FactualStore 重建向量（建新+置換，因 Qdrant local 無法原地改維度）。**<br>**下載／切換生命週期 SSOT（`ToukaProxy/src/services/embedding_service.py`）⭐ — ADR-0118（2026-07-02）**：三動作嚴格分離——**(1) DOWNLOAD**＝抓模型檔至 HF cache（背景任務＋輪詢狀態、逐檔 `hf_hub_download` byte 進度、`snapshot_download local_files_only` 快取跳過；**純加法**，永不 `force_download`、不刪任何模型，不碰向量/事實）；**(2) SWITCH**＝寫 `EMBEDDING_MODEL` ＋ 重置 `MemoryManager` 單例（免重啟），`evaluate_switch` 偵測既有記憶（`FactualStore.query_all_facts`），當有記憶且模型不同時**強制使用者確認（`force` 旗標）**；**(3) RE-EMBED**＝離線維運限定（`reembed_memory.py`），**永不自動觸發**、只讀事實、不升級記憶庫結構（版本落後就拒絕執行；事實為無損 SSOT、向量為衍生索引）。端點：`POST /v1/admin/setup/embedding/download`、`GET /v1/admin/setup/embedding/download-status`、`POST /v1/admin/setup/embedding/switch {model, force}`。 |
+| **Embedding 模型 (ML)** | `.env: EMBEDDING_MODEL` | 環境變數覆蓋 | **Embedding SSOT**（ADR-0053、ADR-0070；download/switch 生命週期 ADR-0118；新安裝預設 ADR-0314）：ToukaMemory 語意向量化的 SentenceTransformer 模型。**新安裝的範例設定（根目錄與 `ToukaProxy/` 的 `.env.example`）寫 `intfloat/multilingual-e5-base`（768 維、多語、MIT），設定精靈的選單也有它（標成中文推薦）**；e5 系列需 `query:`/`passage:` 非對稱前綴，由 `vector._format_for_embedding()` 依模型名自動處理（非 e5 不加、向後相容）。查重門檻與查詢下限用同一個家族判斷（`vector.embedding_family`）查表（ADR-0265；e5 0.93／0.65，其他 0.92／0.3）；換成 e5 以外的模型或 e5 其他尺寸時重跑人工 probe `tests/smoke/manual/embedding_threshold_probe.py`。`EMBEDDING_MODEL` 要寫完整的 `intfloat/multilingual-e5-base`：少了組織時 sentence-transformers 會補成不存在的 `sentence-transformers/multilingual-e5-base` 而載入失敗。程式內建預設仍為 `all-MiniLM-L6-v2`（設定檔沒寫這一行的舊安裝用它，升級不換模型）。由 `config_utils.get_embedding_model_name()` 讀取，`VectorStore`/`MemoryManager` 使用。**換模型若維度改變，須以 `ToukaMemory/scripts/reembed_memory.py` 從 FactualStore 重建向量（建新+置換，因 Qdrant local 無法原地改維度）。**<br>**下載／切換生命週期 SSOT（`ToukaProxy/src/services/embedding_service.py`）⭐ — ADR-0118（2026-07-02）**：三動作嚴格分離——**(1) DOWNLOAD**＝抓模型檔至 HF cache（背景任務＋輪詢狀態、逐檔 `hf_hub_download` byte 進度、只抓 sentence-transformers 用得到的檔（`select_download_files`：排除 ONNX、OpenVINO 等格式，有 safetensors 時不抓 `pytorch_model*.bin`；ADR-0314）、`snapshot_download local_files_only` 快取跳過；**純加法**，永不 `force_download`、不刪任何模型，不碰向量/事實）；**(2) SWITCH**＝寫 `EMBEDDING_MODEL` ＋ 重置 `MemoryManager` 單例（免重啟），`evaluate_switch` **預設要使用者確認（`force` 旗標）**，只有即時評估證明安全（沒有記憶、沒有索引、索引全部相符）才不用；`POST /v1/config/env` 與 `POST /v1/admin/setup/apply` 用同一條規則（要確認的回 409，ADR-0315）；**(3) RE-EMBED**＝離線維運限定（`reembed_memory.py`），**永不自動觸發**、只讀事實、不升級記憶庫結構（版本落後就拒絕執行；事實為無損 SSOT、向量為衍生索引）。端點：`POST /v1/admin/setup/embedding/download`、`GET /v1/admin/setup/embedding/download-status`、`POST /v1/admin/setup/embedding/switch {model, force}`。 |
 | **HF 模型快取 (HF Cache)** | `/app/hf_cache`（`.env: HF_HOME`） | Docker named volume `hf-cache` | **HF Cache SSOT**（ADR-0118 extends ADR-0038，2026-07-02）：HuggingFace hub 快取根，**單一變數 `HF_HOME` 同時涵蓋**首裝精靈的 embedding 下載與 `vector.py` runtime `SentenceTransformer` 載入（兩者共用同一 hub cache）。`docker-compose.yml` 新增頂層 named volume `hf-cache` 掛於 touka-proxy 的 `/app/hf_cache`；`touka-init` 掛同一 volume 並 `chown /app/hf_cache 1001:1001`（新建 named volume 為 root 所有，appuser 需先 chown 方可寫，**強制**）。`docker compose up --build` 保留已下載模型；`docker compose down -v` 清空。無 Dockerfile 變更。 |
 | **向量記憶雙庫** | `vault/core_memory.db` ＋ `vault/_qdrant_db/` | 各 agent 資料目錄 | **Memory SSOT**（ADR-0070）：記憶**雙寫**——`FactualStore`（`core_memory.db`，**無損事實**、SQLite、content 逐字、權威來源）＋ `VectorStore`（Qdrant，語義**索引**）。事實以 FactualStore 為準、可由其重建向量；查詢雙軌（SQL 精確 ＋ 向量語義）。索引可丟可重建，事實不可。結構版本由 `factual.FACTS_SCHEMA_STEPS` ↔ `PRAGMA user_version` 管；只在 Proxy 啟動時經 `FactualStore.shared()` 升級，離線工具 `allow_schema_upgrade=False`、版本落後就拒絕；升級前備份到 vault 裡、`core_memory.db` 旁的 `FACTS_BACKUP_DIR_NAME` 資料夾，份數 `FACTS_BACKUP_KEEP`；失敗狀態 `FactsSchemaStatus` 經 `/v1/memory` 的 `memory_notices` 顯示。向量寫不進去不刪事實：標 `EmbeddingState.FAILED`，語意結果一律回查事實庫，`memory_tools(action="reindex")` 手動補（`services/index_state.py`）（ADR-0256）。 |
-| **人類使用者 (Users)** | `users.json` | `${TOUKA_CONFIG_DIR}/users.json` | **User SSOT**: 全系統人類使用者帳號、密碼 Hash、Refresh Token 效期、`refresh_token_jti`（jti replay 防護）、帳號 `status` 與 **Agent 擁有權 (owned_agents)** 的唯一事實來源。**帳號是否可用**由衍生 property `User.is_active`（`status=="active"`，DA23）判定，於登入/`verify_token`/`get_current_user`/refresh 四閘門強制。 |
+| **人類使用者 (Users)** | `users.json` | `${TOUKA_CONFIG_DIR}/users.json` | **User SSOT**: 全系統人類使用者帳號、密碼 Hash、每個裝置的續期卡（`refresh_sessions`：jti replay 防護與寬限，最晚到期時間只由 `models/user.py` 的 `latest_refresh_exp` 算；升級前的 `refresh_token_jti` 等舊欄位只給舊卡轉換，ADR-0334）、帳號 `status` 與 **Agent 擁有權 (owned_agents)** 的唯一事實來源。重用、停權與解除停權、登出所有地方的撤銷全部只走 `auth_service.revoke_all_sessions`（清 session 並設只往後移的 `tokens_revoked_at` 水位，ADR-0334 修訂）；「登出」只拿掉那一處（`_log_out_place`），兩種登出都由 `_live_place` 驗卡，access token 帶 `sid`（ADR-0336）；心跳守衛 B 另查擁有者 `is_active`。**帳號是否可用**由衍生 property `User.is_active`（`status=="active"`，DA23）判定，於登入/`verify_token`/`get_current_user`/refresh 四閘門強制。 |
 | **專案歸屬 (Projects)** | `projects.owner_user_id`（ui_sessions.db） | `${SANCTUARY_DATA_PATH}/ui_sessions.db` | **Project Ownership SSOT**（ADR-0107）：`projects` 表 `owner_user_id` 欄位＝專案明確人類擁有者（`save_project` 於建立時由人類 JWT sub 設定）。存取控制「明確 owner 優先、無 owner（legacy）退回 session agent 反推」。自助清空（`POST /v1/auth/clear-my-data`）刪 owner 相符的設定列、sessions `project_id` 置 NULL（保留對話）、**不刪 `root_path` 實體資料夾**。 |
 | **會話歸屬 (Sessions)** | `user_sessions.owner_user_id`（ui_sessions.db） | `${SANCTUARY_DATA_PATH}/ui_sessions.db` | **Session Ownership SSOT**（ADR-0132，ADR-0107 同構）：session 明確人類擁有者——human 建立時記錄（`save_session` server-side attribution、client 不可指定）、**僅 INSERT 寫入、UPDATE 永不改**。授權為**聯集通道**（admin/Debugger → owner 本人 → 既有 agent-derived `is_owner`，零縮窄）；NULL＝legacy 行為不變。出口（list/get）一律 pop（internal authz field）。`upsert_session` 的 `identity` 參數語意固定為「session 所屬 agent」（human 呼叫者不再污染 `agent_id`）。legacy NULL rows 由 `scripts/backfill_session_owner.py`（dry-run 預設、只填 NULL、冪等）手動歸屬。 |
 | **首裝 admin 密碼 (DA21)** | `INITIAL_ADMIN_PASSWORD.txt` | `${TOUKA_CONFIG_DIR}/INITIAL_ADMIN_PASSWORD.txt` | **Bootstrap PW SSOT**（路徑＝`config.get_initial_admin_password_file()`）：首次無 admin 時寫入隨機初始密碼的**一次性檔**，供操作者取回，**取代**原本明文寫持久日誌的作法（日誌僅記路徑）。首次改密或啟動時（admin 非臨時密碼）由 `resource_manager.remove_file` 自動清除。 |
@@ -623,6 +706,86 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 
 `session_scope_version` 舊列預設 0、公開投影不回傳、UPDATE 不提升；聊天搜尋須同時驗精確靈魂歸屬，不能把 marker 當授權或逐則作者證明（ADR-0277）。所有 writer 一起升級；舊共享頻道不搬移、不續寫。
 
+### 3-K. 資訊安全守衛層：本機小幫手（ADR-0312、ADR-0317、ADR-0320、ADR-0329、ADR-0338、ADR-0353）
+
+協議的準在 `ToukaProxy/src/models/local_bridge.py`；小幫手不能載入 Touka 的程式，所以 `ToukaLocal/touka_local/protocol.py` 另存一份，`tests/unit/test_local_protocol_parity.py` 核對兩邊相同。
+
+| 項目 | SSOT |
+|---|---|
+| 通道的資料合約 | `ToukaProxy/src/models/local_bridge.py` |
+| 誰拿得到工具 | `ToukaProxy/src/utils/local_bridge_gate.py` |
+| 權杖比對 | `ToukaProxy/src/utils/local_bridge_token.py` |
+| 工作佇列與期限 | `ToukaProxy/src/services/local_bridge.py` |
+| 配對資料 | `ToukaProxy/src/services/local_bridge_pairing.py` |
+| 決定的章、誰決定的 | `ToukaProxy/src/utils/local_bridge_signing.py`；小幫手另存一份 `ToukaLocal/touka_local/signing.py`，兩邊用同一組固定測資 |
+| 開放請求的章（ADR-0320） | 同上兩檔的 `sign_open_request`（`act` 是 `request_open`，和清單的章不能互用）；小幫手核對在 `open_request_signature_ok` |
+| 開放請求的驗章、停收、視窗時間 | `ToukaLocal/touka_local/open_request.py`（`OPEN_DECISION_SECONDS` 與 Touka 的同名常數由 parity 測試核對） |
+| 開放名單回報的欄位、上限、不收的字元（ADR-0330） | `ToukaProxy/src/models/local_bridge.py` 的 `LocalFolderReport`、`MAX_REPORTED_FOLDERS`、`MAX_REPORTED_PATH_CHARS`、`UNSAFE_TEXT_PATTERN`（`services/local_bridge.py` 的結果名稱檢查也用它）；小幫手 `protocol.py` 另存一份，parity 測試核對 |
+| 開放名單什麼時候回報、新舊怎麼比（ADR-0330） | 小幫手 `ToukaLocal/touka_local/folder_report.py`（`FOLDER_REPORT_SECONDS`）與 `grants.py` 的 `revision`、`snapshot()`；Touka `services/local_bridge.py` 的 `accept_report`、`folder_list`（`FOLDER_REPORT_MAX_AGE_SECONDS`）、`version_problem` |
+| 縮小名單的章與驗章（ADR-0330 2b） | Touka `utils/local_bridge_signing.py` 與小幫手 `touka_local/signing.py` 的 `sign_revoke`（`act` 是 `revoke`，三方用同一組固定測資）；小幫手驗章與回報格式在 `touka_local/revoke.py`，縮小在 `grants.py` 的 `shrink`；Touka 怎麼讀回報在 `services/local_bridge.py` 的 `revoke_result_from`、`apply_revoke` |
+| 已開放的直接回、包住上一層（ADR-0330 2b） | 小幫手 `touka_local/open_request.py` 的 `already_open`、`contained_by`、`MAX_CONTAINED_NAMES`（與 Touka `models/local_bridge.py` 的同名常數由 parity 測試核對）；Touka 怎麼讀在 `services/local_bridge.py` 的 `open_result_from` |
+| 一定要帶信任 Origin 的端點 | `ToukaProxy/src/utils/csrf_guard.py` 的 `require_trusted_origin`（開放請求，以及舊的終端核准與拒絕，ADR-0033 修訂 2026-11-24；其他端點照舊 `verify_origin`；信任的來源是 ADR-0337 的 Touka 網頁名單） |
+| 先確認是 Touka、poll 回覆的章（ADR-0353） | 通道鑰匙、鑰匙編號、`sign_hello`、`sign_poll` 在 Touka `utils/local_bridge_signing.py` 與小幫手 `touka_local/signing.py`（小幫手另有 `hello_proof_ok`、`poll_signature_ok`；三方用同一組固定測資）；章的標頭 `SIGNATURE_HEADER` 在兩邊的 `protocol.py`／`models/local_bridge.py`，parity 測試核對；打招呼的格式永久不變 |
+| 打招呼只收本機的 Host（ADR-0353） | `ToukaProxy/src/utils/local_bridge_host.py` 的 `is_loopback_host` |
+| 小幫手回報的租約（Touka 端，只供參考，ADR-0353） | `ToukaProxy/src/services/local_bridge.py` 的 `lease_active`（之後的閘門用它之外，派工當下還要另外嚴格查帳號）、`lease_status`、`request_end_lease`；上限 `MAX_LEASE_SECONDS` 在 `models/local_bridge.py`，小幫手 `protocol.py` 另存一份 |
+| 帳號標記（ADR-0353 PR 3c-2：帳號有沒有變、要不要收回本機租約） | 算法：`ToukaProxy/src/models/user.py` 的 `User.account_mark`；送給小幫手：`services/local_lease_signal.py` 的 `read_paired_account`（只准 `routers/local_bridge.py` 的 poll 用，`tests/unit/test_local_lease_signal.py` 釘住；閘門用嚴格判斷）；哪一版小幫手看得懂：`models/local_bridge.py` 的 `helper_reads_account`；還原的隨機編號 `restore_id` 由 `scripts/manage_backup.py` 寫 |
+| 可以跑程式的位置規則（ADR-0353 PR 3b） | `ToukaLocal/touka_local/exec_locations.py` 的 `ExecLocations`；要讀的系統資訊由 `app.exec_location_sources` 注入，已知資料夾清單 `KNOWN_FOLDERS` |
+| 曾經可以跑程式的位置與自動執行檔基準（ADR-0353 PR 3b） | `ToukaLocal/touka_local/exec_records.py` 的 `ExecRecords`（`exec_revoked.json`，上限 `MAX_REVOKED_RECORDS`；`exec_baseline\`） |
+| 開放前的唯讀走訪與自動執行清單（ADR-0353 PR 3b） | `ToukaLocal/touka_local/executable_scan.py` 的 `scan_folder`、`ScanJob`；哪些算自動執行在 `rules.is_auto_run_entry`、`COMMON_COMMANDS` |
+| 小幫手的租約（真正決定能不能跑的那一份，ADR-0353 PR 3c-1） | `ToukaLocal/touka_local/lease.py` 的 `LeaseBook`（`lease.json`；最長沿用 `protocol.py` 的 `MAX_LEASE_SECONDS`）；service 只拿得到 `LeaseSignal`；兩邊在 `service.py` 的 `connect_lease` 接起來 |
+| 開租約的唯一一條路（ADR-0353 PR 3c-2） | 系統匣 → `ToukaLocal/touka_local/lease_panel.py` 的 `LeasePanel.ask_to_start`（確認框）→ `lease.py` 的 `LeaseBook.start_lease`（`StartTicket`）；`tests/lint/test_touka_local_boundary.py` 釘住 |
+| Touka 資料夾的權限怎樣算太寬、收緊的指令、多久看一次（ADR-0353 PR 4a） | `ToukaLocal/touka_local/touka_folder.py` 的 `FolderCheck`、`tighten_command`、`FolderWatch`；原始資料由 `winapi.file_access` 讀；租約從 `HelperService.lease_problem` 問 |
+| 籠子的資料夾權限表、識別碼怎麼算（ADR-0353 PR 4b） | `ToukaLocal/touka_local/cage_folder.py` 的 `permission_table`、`cage_sid`；系統呼叫只在 `cage_api.py` |
+| 籠子的紀錄、開放與收回的順序（ADR-0353 PR 4b） | `ToukaLocal/touka_local/cages.py` 的 `Cage`、`CageKeeper`；和開放名單一起存，只由 `GrantBook._save` 寫（`grants.json` 的 `cages`） |
+| 跑程式的工作怎麼核對、順序（ADR-0353 PR 4c-1） | `ToukaLocal/touka_local/run_jobs.py` 的 `RunJobs`；指令與輸入內容收不收在 `cage_boot.py` 的 `check_command`、`check_names`；欄位與誰決定的在 `protocol.py` 的 `RUN_FIELDS`、`DECIDED_BY_RUN`；章在 `signing.py` 的 `sign_run`、`sign_run_confirm`（固定測資在 `test_local_helper_run_signing.py`，Touka 端 PR 6 用同一組） |
+| 可以跑到什麼時候（ADR-0353 PR 4c-1） | `ToukaLocal/touka_local/run_until.py` 的 `RunUntil`；三格各由 `LeaseBook`、`HelperService`、`FolderWatch` 寫；哪些籠子現在能跑（`RunCages`）只由 `GrantBook` 寫 |
+| 靈魂的程式：開始、停止、輸出、收乾淨（ADR-0353 PR 4c-2） | `ToukaLocal/touka_local/runs.py` 的 `Runs`；名額、保留多少、多久看一次的數字都在這裡。結束 Job、恢復執行各只有一處，`tests/lint/test_touka_local_boundary.py` 釘住 |
+| 籠子程式怎麼開（ADR-0353 PR 4c-2） | `ToukaLocal/touka_local/cage_launch.py` 的 `Launcher`、`Desks`、`CAPABILITIES`、`environment`；啟動的那一行與 Python 的補丁在 `cage_boot.py` 的 `start_line`、`PYTHON_PATCH`；籠子只能讀的資料夾、要跑的位置在 `cage_folder.py` 的 `SharedFolder`、`place_to_run`；權限表的位元組在 `acl.py`；系統呼叫只在 `cage_launch_api.py` |
+| 籠子停乾淨了沒（ADR-0353 PR 4c-2） | `ToukaLocal/touka_local/cage_sweep.py` 的 `sweep`；系統呼叫只在 `cage_sweep_api.py`（只有它能結束 Job 以外的程式） |
+| 跑程式的紀錄（ADR-0353 PR 4c-2） | `ToukaLocal/touka_local/run_records.py` 的 `CageRuns`（`cage_runs.json`）與 `RunLog`（`runs` 資料夾） |
+| 小幫手能呼叫的 Win32 函式與 DLL（ADR-0353 PR 3b、4b） | `tests/lint/test_touka_local_win32_allowlist.py` 的 `ALLOWED`（`winapi.py`、`cage_api.py` 各一份） |
+| 核准前的預覽 | `ToukaProxy/src/services/tool_previews.py`（註冊表 `PREVIEWERS`） |
+| 小幫手沒做成時的說法 | `ToukaProxy/src/services/local_bridge_results.py` |
+| 風險下限 | `ToukaProxy/src/models/safety.py` 的 `MIN_TOOL_RISK` |
+| 小幫手的底線與總量 | `ToukaLocal/touka_local/floors.py`（數字只在這裡，協議改不到） |
+| 小幫手能用的模組與 Tcl 窄口（ADR-0312、ADR-0338） | `tests/lint/test_touka_local_boundary.py`（允許清單；只有 `touka_local/tray.py` 能叫 `tk systray`、`tk sysnotify`）；按鈕指令名稱的執行時核對在 `touka_local/tray.py` 的 `_checked` |
+| 系統匣的字（ADR-0338） | `ToukaLocal/touka_local/view.py` 的 `TRAY_*`、`_TRAY_SHORT`、`_TRAY_ORDER`、`tray_tooltip`、`tray_notice` |
+| 小幫手要安裝的檔案、版面與格式的號碼 | `ToukaLocal/manifest.json`（`local_helper_pins.py --write` 從原始碼產生）；`LAYOUT` 在 `touka_local/versions.py`，`STATE_FORMAT`、`SECURITY_LEVEL` 在 `touka_local/__init__.py`；怎麼讀與核對只有 `versions.py` 一份（ADR-0358）；`install.ps1` 的雜湊清單由 `scripts/local_helper_pins.py` 產生，測試核對（ADR-0329） |
+| 小幫手發布給使用者的是哪一版 | `ToukaLocal/release.json`（`local_helper_pins.py --commit … --release …` 產生）；README 那一行指同一個 commit；能不能發布看 `touka_local/__init__.py` 的 `RELEASABLE`（ADR-0358） |
+| 一行指令的樣板、釘住的 Python | 樣板在 `scripts/local_helper_pins.py` 的 `ONE_LINE_TEMPLATE`（README 只能有一份）；Python 版本、網址、sha256 在 `ToukaLocal/install.ps1` 頂端（ADR-0329） |
+| 開機啟動的位置 | `ToukaLocal/install.py` 的 `_STARTUP_FOLDER`，小幫手 `settings.py` 的 `STARTUP_FOLDER` 另存一份，測試核對（ADR-0329） |
+
+### 3-K. 資訊安全守衛層：專用空間（ADR-0332）
+
+| 項目 | SSOT |
+|---|---|
+| 專用空間的位置（錨點） | `ToukaProxy/src/config.py` 的 `TOUKA_PROJECTS_DIR`（compose 設）→ `services/isolation/profiles.configured_projects_root()` → `SandboxLayout.projects_root`；資料夾名 `services/isolation/executor_session.PROJECT_ROOT_NAME`。不跟著工作區設定 |
+| 結構層（在不在、被拒的原因） | `services/isolation/project_space.structural_scope`（純函式；原因常數在同檔）、`is_project_folder` |
+| 執行層（執行器、READY 的專案根、掃描、在場） | `services/isolation/status.IsolationMonitor.level_for(..., attended)` 的 `_dedicated_level`、`_dedicated_executor_issue` |
+| 被拒時的政策與給模型的訊息 | `models/safety.PROJECT_SPACE_DENY_PREFIX`、`_refused_project`；`services/isolation/policy.denial_text` |
+| 專案指令的 profile 與 runner 的最後一道 | `services/isolation/profiles.build_project_command_profile`（只有執行器位置）；`runners.ProfileSource.dedicated` |
+| 執行器端的專案根與 kind | `services/isolation/executor_server.checked_project_root`；`executor_session.KIND_LAYOUT["project"]`、`PROJECT_KIND` |
+| 登記規則與順序、清 HOME | `services/isolation/project_binding`（`binding_lock`、`prepare_binding`、`forget_bindings`、`clear_owned_projects`）；清除經 `home_wipe.wipe_project_home` |
+| 底線的掛載證明 | `utils/hard_floor.mounts_separate` 的 `project_space` 參數（呼叫端 `_project_space()`） |
+| 列樹的排版與預設隱藏 | ToukaMemory `utils/no_follow.render_tree`、`LIST_HIDDEN`、`tree_lines`；專案檔案清單頁經 `ResourceManager.tree_entries` |
+| 專案頁的原因說明 | `ToukaChat/src/lib/project_save_wording.ts`（`projectSaveFailureText`） |
+| 下載專案的上限、略過規則與報告（PR B） | `services/project_download.py`（`MAX_*`、`SKIP_*`、`REPORT_NAME`、同時一個的 `_DOWNLOAD_SLOT`）；名稱的判斷、比對鍵與顯示 `utils/archive_names.py`（`name_problem`、`case_key`、`shown`；Windows 名稱與 `.git` 寫法的底層判斷在 `utils/repo_paths.py`）；名單 `utils/git_index.read_index`（index 的原因常數在同檔）；讀名單與走訪 `ResourceManager.read_git_index`、`project_walk`（`no_follow.walk_select_pruned`）；`.env` 判定 `utils/hard_floor.is_env_file_name` |
+| 下載的權限 | `routers/ui_sessions._can_download_project`（比讀取窄）；資料夾只屬於這個專案 `project_binding.owns_folder` |
+| 送完就刪的回應、zip 的時間範圍 | `utils/temp_file_response.TempFileResponse`；ToukaMemory `utils/no_follow._zip_time`（`zip_open_file` 共用） |
+| 下載的說明與檔名 | `ToukaChat/src/lib/project_download.ts`（`projectDownloadFailureText`、`projectDownloadFileName`）；呼叫 `hooks/useProjects.downloadProject` |
+
+### 3-K. 資訊安全守衛層：子代理在專案裡跑指令（ADR-0333）
+
+| 項目 | SSOT |
+|---|---|
+| 窄開關（派出時算一次）與 ctx 欄位名 | `utils/presence.subagent_project_commands`（模式用 `auth_mode.AUTO_MODES`）；`SUBAGENT_PROJECT_COMMANDS`、`PARENT_SESSION_ID`、`PARENT_STREAM_ID`、`PARENT_IDENTITY`；寫入只在 `tools/subagent_tools._mark_subagent_run`（`_subagent_scope` 算；派出前 `_wait_reason` 決定要不要同步：能跑指令或能改專案就同步，ADR-0341 修訂） |
+| 指令算不算有人在場 | `utils/presence.commands_attended`（`policy._decide`、`terminal.execute_command` 用） |
+| 派它的那一輪還在不在 | `services/parent_turn`（`current_stream_id`、`turn_active`、`parent_turn_active`、`subagent_turn_over`、`ParentTurnEndedError`）；這一輪自己的編號 `presence.TURN_STREAM_ID`，只由 `dispatcher.dispatch_request` 建好串流緩衝後寫；底層 `stream_buffer_service.is_stream_active` |
+| 政策的拒絕與原因 | `models/safety._subagent_command_denial`、`SUBAGENT_COMMAND_TOOLS`、`SUBAGENT_DENY_PREFIX` 與原因常數；子代理只在專用空間的專案 `services/isolation/policy._decide`；`PARENT_TURN_ENDED` 在 `utils/presence`；給模型的說法 `services/isolation/policy.denial_text` |
+| 審查員送不送、記在誰身上 | `services/auto_reviewer.ReviewRequest.subagent_command`；`services/tool_executor._review_identity`；擋下次數算在哪一格見 `auto_reviewer.breaker_cell_for`（ADR-0354） |
+| 專案規則檢查（只把放行改成轉人；禁令 70、ADR-0340 E3） | `services/auto_reviewer`（`RULES_SYSTEM_PROMPT`、`RULES_SCHEMA`、`_check_rules`、`AutoReviewer._apply_project_rules`、`ReviewRequest.project_lookup`）；這一輪的專案 `services/isolation/policy.session_project_id_strict`（讀不到丟例外，`project_rules_db.read_session_project`）；規則欄位與上限 `utils/project_rules_db`（`MAX_REVIEWER_RULES_CHARS`、`RULES_ALLOWED_SPACING`、`read_reviewer_rules`、`write_reviewer_rules`）；看不見的字元 `utils/hidden_text`（`has_hidden_characters`、`remove_hidden_characters`）；誰能改 `services/authorization_gateway.can_edit_project_reviewer_rules`；匯入的檔名與讀上限 `utils/project_rules_file`、讀檔 `resource_manager.read_project_rules_file` |
+| 那一輪結束時收指令 | `tools/subagent_tools._TurnCommands`；`tools/terminal.stop_agent_commands(..., error=)`；登記表的鎖 `process_registry.ProcessRegistry._agent_lock` |
+
 ### 3-K. 資訊安全守衛層：登入憑證綁後端（ADR-0297）
 
 | 來源 | 責任與使用邊界 |
@@ -632,6 +795,96 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 | `ToukaChat/src/lib/connections.ts` 的 `publishConnections`、`keepActiveProxy` | 前者是寫入清單並通知的唯一入口（先寫再發）；後者讓後端的清單不能改掉這個瀏覽器的網址。兩者經手的清單金鑰都只有遮罩（`maskConnectionKeys`，見上方「瀏覽器連線清單的金鑰遮罩」）。 |
 | `ToukaChat/src/hooks/settings/useConnectionSettings.ts` 的 `switchProxy` | 設定頁換後端的唯一入口：確認、探測、向舊後端登出、切換；清單不送給任何後端。沒有入口的 `/connections` 舊頁打網址仍到得了，它只走 `publishConnections`，由 `AuthContext` 登出。 |
 | `ToukaChat/src/lib/healthResponse.ts` 的 `validHealth` | `/v1/health` 回應形狀的唯一判斷，系統狀態與換網址前的探測共用。 |
+
+### 3-K. 資訊安全守衛層：刪掉的靈魂留下的東西（ADR-0326）
+
+| 來源 | 責任與使用邊界 |
+|---|---|
+| `ToukaProxy/src/utils/agent_spellings.py` 的 `legacy_spellings` | 一個名字的兩種寫法（`<id>`、`ToukaSoul<id>`；DebugAgent 兩格都是自己）。對話查詢、清排程、清身分對照都用它，SQL 照舊固定 `IN (?, ?)`。 |
+| `ToukaProxy/src/services/agent_leftovers.py` | 清掉以名字為鍵、靈魂刪了還留著的東西：建立時 `clear_for_new_soul`（排程→機器人→身分對照→統計→對話→封存與個人空間〔ADR-0328〕，失敗就不建立）；自訂模型建立與改名前 `clear_for_new_custom_model`、刪除後 `release_after_custom_model_delete`（PR 3a，只做對話）、刪除時 `remove_stats_on_soul_delete`、鎖內取消註冊之後的 `release_sessions_on_soul_delete`（PR 3a）與鎖外的 `clean_up_after_delete`（機器人一律停用→排程→等機器人停下來，沒清成的回給 `skipped`；PR 1 時叫 `remove_schedules_after_delete`）（15 秒，不往外丟）。系統用的排程橋只在這裡建。 |
+| `ToukaProxy/src/services/resource_manager.py` 的 `get_retired_dir`（`RETIRED_DIR_NAME`）、`retire_legacy_dir` | 退役資料夾 `data/retired` 的唯一來源與唯一寫入者（ADR-0328）：建立靈魂時把殘留的 `legacy/<名字>` 不跟隨連結地搬到 `retired/legacy/<毫秒時間>-<名字>`；`is_protected_path` 擋代理人寫入；備份清單 `manage_backup.SANCTUARY_FOLDERS` 收它。什麼時候搬由 `agent_leftovers` 決定。 |
+| `ToukaMemory/src/memory_server/utils/no_follow.py` 的 `move_entry_no_follow` | 不跟隨連結的跨資料夾搬移（只改名、不複製，ADR-0328）；`rename_entry_no_follow` 是它的同資料夾版本。 |
+| `ToukaProxy/src/utils/async_db.py` 的 `release_agent_sessions`、`former_agent_id` | 舊對話解除綁定的唯一入口（ADR-0326 PR 3a）：一個交易刪掉靈魂自己的頻道、其他對話與家的標記解除綁定（`former_agent_id` 記原名字）、回報位置刪掉、前情與換家紀錄設失效；`former_agent_id` 只由它寫。什麼時候呼叫由 `agent_leftovers` 決定（刪除靈魂、刪除自訂模型、建立靈魂、建立與改名自訂模型）。前端顯示原本對象的唯一定義是 `ToukaChat/src/lib/session_tree.ts` 的 `formerAgentName`。 |
+| `ToukaProxy/src/services/bot_service.py` 的 `disable_bots_for`、`stop_adapters`、`locked`、`flatten_agent_id`、`disable_bound` | SNS 機器人的唯一停用入口（PR 2）：鎖內嚴格讀 `bots.json`、純函式 `disable_bound` 關掉綁著兩種寫法的條目、正在跑的標 `retired` 並移出執行清單（沒有 await），再由 `stop_adapters` 平行停（各自 `BOT_STOP_SECONDS`）。`locked()` 是 `bots.json` 讀改寫的程序內鎖，設定頁的讀取遷移、存檔與停用共用；`flatten_agent_id` 是舊格式 `agent_id` 攤平的唯一定義（從 `routers/bots.py` 搬來）。閘道看 `BaseSNSAdapter.retired` 拒絕停用的機器人。 |
+| `ToukaProxy/src/services/mission_boards.py` 的 `is_unclaimed`／`new_board_unclaimed` | 「這個名字沒人用」的唯一判斷，清看板與清殘留共用。 |
+| `ToukaProxy/src/services/permission_service.py` 的 `edit_identity_map`、`remove_agent_overrides` | 身分對照的唯一寫入口：行程鎖內重讀磁碟、改、原子寫入、立刻重載。檔案讀不到或不是物件時，`edit_identity_map` 把 None 交給呼叫端決定（`remove_agent_overrides` 不寫；`/identity` 存檔照寫管理員送來的內容）。 |
+
+### 3-K. 資訊安全守衛層：SNS 外人叫得到的靈魂（ADR-0327）
+
+| 來源 | 責任與使用邊界 |
+|---|---|
+| `ToukaProxy/src/utils/sns_reach.py` 的 `sns_may_reach` | 機器人綁的靈魂的外人能不能叫到某個靈魂：同一個靈魂可以，否則來源要恰好一位人類擁有者、而且這位也擁有目標。閘道「不加 @ 轉給別的靈魂」與群聊分發器共用。和 `authorization_gateway.shares_human_owner` 不同（多了同一個靈魂、來源恰好一位擁有者），不能互相替代。 |
+| `ToukaProxy/src/models/context.py` 的 `PipelineContext.sns_soul` | 只由 SNS 閘道寫入（機器人綁的靈魂，正式化過）；群聊沒有呼叫者身分時的檢查依據，有身分時不讀。 |
+| `ToukaProxy/src/services/dispatchers/group.py` 的 `_refusal` | 群聊名單的唯一放行判斷：有身分用 `can_drive_soul`，沒有身分照 `sns_soul` 用 `sns_may_reach`，兩者都沒有就不派發。 |
+
+### 3-K. 資訊安全守衛層：開發者通道（ADR-0335）
+
+| 來源 | 責任與使用邊界 |
+|---|---|
+| `ToukaProxy/src/services/dev_channel_store.py` 的 `dev_channel_dir`、`get_dev_channel_store` | 通道資料位置（`data/dev_channel/`）與唯一讀寫者：讀不拿鎖、不建資料夾；寫在 `AsyncFileLock` 裡原子置換、不跟隨連結；壞檔改名留著。開關、開啟者、憑證雜湊也在這裡（`state.json`）；開關與開啟者在鎖裡檢查，開發者的標狀態、發公告在鎖裡再確認開關與憑證沒換（PR 1b）。 |
+| `ToukaProxy/src/models/dev_channel.py` | 長度、次數、存量上限的常數；`tools/contracts.py` 與存檔邏輯都引用，不重寫數字。 |
+| `ToukaProxy/src/utils/dev_channel_gate.py` 的 `channel_soul`、`conversation_excluded` | 誰能用通道的唯一判斷（列出、執行、提醒都用它）；無痕、群聊、SNS 的排除條件失敗紀錄也共用。 |
+| `ToukaProxy/src/utils/tool_outcome.py` 的 `result_counts_as_success` | 工具結果算不算成功：畫面、hook、失敗紀錄共用（原本寫在 `tool_executor` 裡）。 |
+| `ToukaProxy/src/utils/dev_channel_redact.py` 的 `redact_report_text` | 回報與失敗片段存下前的遮罩。 |
+| `ToukaProxy/src/services/dev_channel_failures.py` | 最近工具失敗（只在記憶體，以靈魂與對話分開）；只由 `react_core.run_react_loop` 寫。 |
+| `ToukaProxy/src/services/dev_channel_auth.py` 的 `require_dev_channel_token` | 開發者入口唯一的閘：開關檔讀檔出錯時不判斷憑證、一律 503 `DEV_CHANNEL_BUSY`；其餘憑證錯 401、開關關著或開啟者已不是啟用中的管理員 404；只回開關狀態，不產生身分。 |
+| `ToukaProxy/src/services/authorization_gateway.py` 的 `is_active_admin` | 開啟者現在是不是啟用中的管理員（開發者閘與 `owned_only_by_active_admin` 共用）。 |
+| `ToukaProxy/src/utils/hidden_text.py` 的 `has_hidden_characters` | 看不見的字元（控制、格式、私用、代理對、未指派、行與段落分隔）判斷；開發者通道的公告與對象用它拒收；審批卡用單字判斷 `is_hidden_character` 決定哪些字畫成記號（`utils/card_text`，ADR-0346）。另有兩份同樣的類別清單：命令列小工具（只用標準函式庫）與設定頁的 `ToukaChat/src/lib/visible_text.ts`（兩者再加變體選擇符，用來顯示時跳脫）；`test_dev_channel_cli.py` 與 `test_dev_channel_visible_text_sync.py` 比對三份一致。同檔的 `escape_hidden` 是 git 工具的顯示跳脫（見「靈魂看 git 的工具」那列）。 |
+| `ToukaProxy/src/services/active_work.py` 的 `active_work_counts` | 正在跑的工作數量（七類加合計；串流含還沒開始串流的網頁請求，要在事件迴圈上呼叫）；開發者入口與遊戲開發期間更新 Docker 前的檢查都用它，各類數字只從各自的登記表算。 |
+
+### 3-K. 資訊安全守衛層：只信任 Touka 自己的網頁（ADR-0337）
+
+| 來源 | 責任與使用邊界 |
+|---|---|
+| `ToukaProxy/src/utils/ui_origin.py` 的 `is_ui_origin`、`UI_ORIGIN_POLICY` | 哪些網頁算 Touka 自己的唯一判斷：本機或私網、開在 Touka 網頁埠（`CHAT_PORT`，沒設就是 `DEFAULT_UI_PORT`），加上明確設定的 `UI_DEFAULT_URL` 與 `ALLOWED_ORIGINS`。CORS（`middleware/ui_origin_cors.py` 的 `UiOriginCORSMiddleware`）與 `csrf_guard` 的 `verify_origin`、`require_trusted_origin` 都用它，不另外列名單。`UI_DEFAULT_URL` 有沒有明確設定只看 `explicit_ui_default_url`。 |
+| `ToukaProxy/src/utils/ports.py` 的 `parse_port`、`url_port`、`WEB_SCHEMES` | 設定值與網址裡的埠號（範圍上限沿用 `sandbox_kernel/spec.py` 的 `MAX_PORT`；`url_port` 不補預設埠）；名單與隔離層 `profiles.blocked_ports` 共用。`WEB_SCHEMES` 是 http／https 沒寫埠時的預設埠，網頁來源名單與通行密鑰來源（ADR-0352）共用。 |
+| `ToukaChat/src/lib/framed.ts` 的 `isFramed` | 網頁有沒有被放在框裡（不分來源）；`components/security/FrameGuard.tsx` 在模組載入時用它決定要不要掛上整個網頁。正式映像另由 `ToukaChat/public/serve.json` 回不准框住、頁面裡的框不能換網址的標頭（2026-12-08 起 `frame-src 'none'`，ADR-0337 修訂）；它是網頁標頭的唯一來源，實際驗證的網頁伺服器（`e2e-real/lib/static_web.ts`）也照它加。 |
+
+### 3-K. 資訊安全守衛層：本人驗證（ADR-0352）
+
+| 來源 | 責任與使用邊界 |
+|---|---|
+| `ToukaProxy/src/utils/step_up_policy.py` | 常數（票與登記期限、恢復碼數量與長度、TOTP 參數、兩層暫停門檻與上限、恢復嘗試上限、`STEP_UP_TICKET_HEADER`；1b：`WEBAUTHN_*`（RP ID、challenge、期限、把數、大小上限、限速）、`RECOVERY_PENDING_TTL_SEC`、`RECONFIRM_TTL_SEC`、`RESET_REQUEST_DIRNAME`、`RESET_REQUEST_MAX_AGE_SEC`；2a：`VIEW_WINDOW_SEC`、`ACTION_WINDOW_SEC`、`STEP_UP_ENROLLMENT_OPEN`、`DIGEST_CONTEXT_HEADERS`、`STEP_UP_ATTEMPTS_*`）與純判斷：期限（存發出時間）、暫停、計算窗、請求摘要、表單判斷、恢復碼、一次性憑證、TOTP 秘密封存、通行密鑰接受的來源 `webauthn_origins`。只在這裡定義 |
+| `ToukaProxy/src/utils/totp.py` | RFC 6238 的產生、核對（回傳對上的時間步）與 `otpauth://` 網址 |
+| `ToukaProxy/src/utils/step_up_routes.py` | 路由驗證等級表（ADR-0352 PR 2a）：`StepUpLevel`、`ROUTE_LEVELS`（鍵是端點函式的模組加名稱）、端點裡再升級的 `UPGRADES_IN_ENDPOINT`、「只影響自己」的 `SELF_ONLY_ROUTES`。只在這裡定義；守衛 `tests/unit/test_step_up_route_levels.py` 列舉正式 app 的路由核對 |
+| `ToukaProxy/src/services/authorization_gateway.py` 的 `step_up_gate`、`fresh_request_from`、`require_fresh_now` | 全 app 的驗證閘（掛在 `FastAPI(dependencies=...)`）；從請求取當下驗證要看的欄位的唯一一份；端點裡依內容升級成當下驗證 |
+| `ToukaProxy/src/services/identity_service.py` 的 `classify_bearer`、`decode_bearer` | Bearer 卡的分類（人類、代理、首裝卡、無效）的唯一一份，`verify_token` 與驗證閘共用；`decode_bearer` 是驗證閘解卡用的（選項和 `verify_token`、`get_current_user` 一致）。「系統已認領」是 `auth_service.users_claimed` |
+| `ToukaProxy/src/models/step_up.py`、`models/user.py` | users.json 的本人驗證欄位：每處的 `verified_at`、失敗與暫停、恢復嘗試、`fresh_ticket`；帳號層 `User.step_up`。`UserOut` 不帶出 |
+| `ToukaProxy/src/services/step_up_service.py` | TOTP 的登記、確認、驗證、恢復，重發恢復碼、移除 TOTP、關閉、單次票、狀態（經 `_atomic_users_write`）；當下驗證的判斷 `require_fresh_now`（驗證閘、依賴與端點升級共用；讀 users.json 出錯一律拒絕）、時間窗 `require_recent`、有管理員登記後沒打開的帳號受限 `enrollment_blocks`（2a D6）；帳號之間的規則 `check_global_change`（2a 起看管理員、回 1126；管理員對使用者的寫入、還原、下載備份、寫 `.env`）、還原中的旗標 |
+| `ToukaProxy/src/services/step_up_core.py` | 本人驗證服務共用的唯一一份：`FreshVerification`（帶票的方式版本）、已登記 `is_step_up_enrolled`、能用的 `usable_totp`／`usable_keys`／`has_usable`、恢復進行中 `recovery_until`、失效規則 `methods_changed`／`turn_off`／`remove_or_turn_off`（ADR-0352 第 15 點的表）、失敗與暫停、恢復的前半段 |
+| `ToukaProxy/src/services/step_up_webauthn_service.py`、`step_up_reconfirm_service.py`、`step_up_reset_service.py` | 通行密鑰的登記、驗證、恢復、重試、移除；重新確認還原帶回來的方式（兩步）；管理員重設請求的寫入與 Proxy 啟動時套用（`apply_step_up_reset_requests`，只在 `main.py` 的 lifespan 呼叫） |
+| `ToukaProxy/src/utils/webauthn_ceremony.py` | 唯一匯入 py_webauthn 的模組（測試釘住）：選項、登記與驗證的核對；補套件不做的 `crossOrigin`、`credential_id` 長度、RSA 長度檢查；任何例外都轉成失敗 |
+| `ToukaProxy/src/utils/env_line.py` 的 `breaks_env_line`、`safe_env_key`、`safe_env_value`、`safe_model_name` | 寫進 `.env` 的鍵與值：兩個讀者（python-dotenv、Docker compose）都讀成同一行、同一個設定（設定精靈的請求模型與 `SetupService.apply` 經 `setup_value_problem`、設定頁 `EnvUpdate`、換嵌入模型的請求模型與 `apply_switch` 都用它） |
+| `ToukaProxy/src/services/authorization_gateway.py` 的 `require_fresh_verification`、`acting_user_id` | 當下驗證的唯一依賴（只從請求取出欄位，交給 `check_fresh_request`）；帳號之間的規則找執行者（Bearer 的 `sub`） |
+| `ToukaProxy/src/core/security.py` 的 `AuthSecretManager.is_persistent` | 認證金鑰下次重啟還是不是同一把（不是就拒絕登記 TOTP；`.env` 存不存在看 `config.env_file_exists`） |
+| `ToukaProxy/scripts/manage_backup.py` 的 `scrub_step_up_verification`、`STEP_UP_SESSION_FIELDS`、`STEP_UP_USER_FIELDS`、`STEP_UP_MERGE_FIELDS`、`TOTP_FIELDS`、`WEBAUTHN_FIELDS`、`WEBAUTHN_MAX_CREDENTIALS`、`WEBAUTHN_NAME_MAX_CHARS`、`_SEALED`、`_B64URL`、`lock_active`、`_enrolled`、`_usable`、`_snapshot_users`，以及 `safe_text`、`account_fingerprint` | 還原時清掉的欄位、帶回來的方式和還原前的 users.json 比對、帶過來時照模型格式重建，以及還原報告的轉碼與帳號指紋（腳本不載入 Proxy：欄位集合、上限、正規式由測試和 models 與 `step_up_policy` 核對；`lock_active` 照抄 `step_up_policy.lock_active`、`_enrolled`／`_usable` 照抄 `step_up_core.is_step_up_enrolled`／`has_usable`、`_snapshot_users` 的最外層照 `AuthService._read_users`，都由測試逐案比對；`safe_text`、`account_fingerprint` 和 `step_up_reset.py` 的同名函式由測試核對一致） |
+| `ToukaProxy/scripts/step_up_reset.py` | 管理員重設的主機指令：只讀 users.json、寫請求檔，不寫 users.json；`--user-sha` 照指紋選帳號、`--list [--all]` 只讀清單 |
+
+### 3-K. 資訊安全守衛層：讀 git（ADR-0341）
+
+repo 是代理人寫得到的：讀取一律在 proxy 內用純 Python 讀 `.git`，**任何讀取路徑都不啟動子程序**（`tests/unit/test_git_read_no_subprocess_security.py`），每個物件驗 SHA-1，所有 I/O 不跟隨連結。
+
+| 項目 | SSOT |
+|---|---|
+| 讀取的錯誤代碼與例外 | `ToukaProxy/src/utils/git_objects.py` 的 `GIT_*`、`GitReadError`（refs、config 共用）、讀取入口最外層的 `controlled`（RM 另加 `_git_errors`：連結 `GIT_LINK`、代理人資料夾 `GIT_ZONE`、其他 `GIT_INVALID`；時限 `GIT_TIMEOUT`）；讀檔的合約 `GitFiles`（`ResourceManager` 實作） |
+| 物件（loose、pack idx v2、OFS／REF delta、commit、tree）與上限 | `utils/git_objects.py`：`ObjectStore`、`parse_loose`、`apply_delta`、`PackIndex`、`parse_tree`、`flatten_tree`、`parse_commit`；上限 `MAX_OBJECT_BYTES`、`MAX_COMMIT_TEXT_BYTES`（commit 的作者、committer 與訊息第一行各只解碼這麼多；第一行被切過記 `Commit.subject_cut`）、`MAX_CHAIN_BYTES`、`MAX_CHAIN_WORK`（重組前核對）、`MAX_STORE_WORK`、`DELTA_OP_WORK` 與 `_ENTRY_WORK`（一個 store 的工作量；每個 pack 項目與每次查 loose 另記固定成本，每次查 pack 記 pack 數 × `DELTA_OP_WORK`，讀進的 idx 記大小）、`MAX_IDX_TOTAL`、`MAX_FLAT_PATH_BYTES`、`MAX_DELTA_DEPTH`、`MAX_TREE_ENTRIES`、`MAX_TREE_DEPTH`、`MAX_PACKS`、`MAX_IDX_BYTES` |
+| HEAD、分支、gitdir、worktrees | `utils/git_refs.py`：`parse_head`（只接受 `refs/heads/<名稱>`）、`is_branch_name`、`read_branch`（符號 ref 丟 `GIT_SYMBOLIC`）、`list_branches`、`list_worktrees`、`resolve_inside`、`GitDirs` 與 `GITDIR_*` |
+| repo 自己的設定 | `utils/git_config.py` 的 `parse_config`、`RepoConfig.unsupported`、`UNSUPPORTED_*`（不跟隨 include） |
+| index 的每一項 | `utils/git_index.read_index_entries`（`read_index` 給下載專案，不變） |
+| 讀 `.git` 的 I/O（不跟隨連結） | `ResourceManager.git_dir_of`、`git_read`、`git_list`、`git_pack`、`project_lstat`；ToukaMemory `utils/no_follow.lstat_no_follow` |
+| 路徑段的安全判斷 | `utils/repo_paths.py`：`is_safe_part`（RM 的 git 方法每一段都過；控制字元與孤立代理字元也擋）、`split_repo_path`（另擋 `.git` 的各種寫法與像 8.3 短名的段落；`.git` 檔與 `commondir` 寫的位置也照這個擋，`.git` 本身可以）；Windows 名稱與 `.git` 寫法的底層判斷 `is_bad_part`、`is_git_name`、`folded_name` 也給 `archive_names` 用；保留名稱只有 `utils/isolation_policy.WINDOWS_RESERVED_NAMES` 一份（技能名稱共用） |
+| 共用專案根閘門 | `services/project_root_gate.check_project_root`（專案檔案工具已改用；`structural=True` 另看專用空間的結構層）；不能用時給模型的說法是同檔的 `root_refusal`（檔案工具與 `git` 共用；只決定怎麼說，擋不擋看 `ProjectRootVerdict`） |
+| 專案清單（前端） | `ToukaChat/src/lib/providers/ProjectProvider.tsx` 的 `useProjects`（`projects`、`isLoading`、`refreshProjects`）；`hooks/useProjects` 只有動作，存檔或刪除後由專案頁重抓 |
+| 金鑰掃描（commit 前的檢查用） | `utils/secrets.find_secrets`、`SecretHit`、`SecretScanIncompleteError`（逾時或命中太多）；分段與時限 `SECRET_SCAN_*`；樣式仍是同檔的 `_CONTENT_SECRET_PATTERNS`（PRIVATE KEY 那條具名為 `_PRIVATE_KEY_PATTERN`，新掃描改找標記） |
+| 金鑰檔名（`.env` 類、Touka 的密碼檔） | `utils/hard_floor.is_secret_path`（共用 `_SECRET_FILES`、`_SECRET_TAILS`、`is_env_file_name`） |
+| 讀 git 的服務（狀態、diff、log、分支、HEAD、回合快照） | `services/git_read.py`（commit 訊息與作者名的上限 `MAX_SUBJECT_CHARS`、`MAX_AUTHOR_CHARS`）：入口 `head_summary`、`status`、`file_diff`、`log`、`branches`、`snapshot`、`compare_snapshots`；`state` 常數（`OK`、`NO_GIT`、`UNSUPPORTED`、`OUTSIDE`、`TOO_LARGE`、`TIMEOUT`、`BAD_REQUEST`）、`GitBusyError`、`GitStateError`；同時數 `MAX_PARALLEL_READS`（畫面與工具）、`MAX_PARALLEL_SNAPSHOTS`（回合快照），時限 `READ_SECONDS`、`SNAPSHOT_*_SECONDS`、上限 `MAX_STATUS_PATHS`、`MAX_SNAPSHOT_PATHS`、`MAX_DIR_ENTRIES`、`MAX_INDEX_BYTES`、`MAX_INDEX_SEGMENTS`、`MAX_HASH_BYTES`、`MAX_IGNORE_TOTAL`、`MAX_STATUS_FILES`、`MAX_LOG`、`MAX_TURN_FILES`、`MAX_TURN_COMMITS`、`MAX_TURN_ANCESTORS`；一個 store 的讀取次數 `git_objects.MAX_STORE_READS` |
+| gitignore 比對 | `utils/git_ignore.py`：`Ignores`、`IgnoreLimitError`、上限 `MAX_RULE_CHARS`、`MAX_DOUBLE_STARS`、`MAX_RULES`、`MAX_IGNORE_BYTES`、`MAX_IGNORE_WORK`；`core.ignorecase` 由 `git_config.RepoConfig.ignorecase` 讀 |
+| 文字 diff | `utils/git_diff.py`：`text_diff`、`is_binary`、`TextDiff`、上限 `MAX_DIFF_BYTES`、`MAX_DIFF_LINES`、`MAX_EDIT_DISTANCE`、`CONTEXT_LINES` |
+| 不顯示內容的私鑰與帳密檔名 | `utils/git_command.py` 的 `PRIVATE_KEY_NAMES`、`PRIVATE_KEY_SUFFIXES`、`CREDENTIAL_FILE_NAMES`、`CREDENTIAL_FILE_SUFFIXES`（讀 git 不顯示、PR 4a 的 `git_write` 不 commit；比對前 `repo_paths.folded_name`）；另加 `st_nlink > 1` 的檔與私鑰標記從開頭 8 KiB 內開始的檔（`git_read._hidden`；私鑰用 `secrets.find_secrets` 的 `PRIVATE_KEY`） |
+| 讀 git 的專案根、走訪與讀專案檔（帶 stat） | `ResourceManager.git_root`（一個請求一個 `GitRoot`：根與區只驗一次，之後路上每一層比對區的身分）、`git_walk`（走一次專案根、連結也列出、`skip_name` 的名稱不 lstat、資料夾讀到 `max_names` 個名稱算太大、途中遇到區整個拒絕）、`project_read`（附開檔後的 fstat；開檔前後要是同一個檔） |
+| git 寫入（`commit`、`new_branch`，PR 4a） | 檢查與流程 `services/git_write.py`（`commit`、`new_branch`、`GitRunner` 合約、`GitWriteRefused`）；工具與執行器呼叫 `tools/builtin/git_write_tool.py`（`ExecutorGit`）；前綴、分支名、檔名與訊息的判斷 `utils/git_command.py`；風險 `models/safety.py` 的 `BUILTIN_TOOL_RISK`、`MIN_TOOL_RISK`、`SUBAGENT_DENIED_TOOLS`；專用空間以外 DENY `services/isolation/policy.py` |
+| git 畫面（頂列、側欄、diff，PR 2） | 端點 `routers/project_git.py`（`/ui/projects/{id}/git/head`、`/git`、`/git/diff`；回應 `models/project_git.py`）；推到 main 的判斷 `services/git_read._push_to_main`（設定來自 `utils/git_config.py` 的 `push_default`、`merges`、`push_specs`）；前端資料層 `hooks/useProjectGit.ts`、顯示跳脫與狀態說明 `lib/git_display.ts`（`shownGitText`、`gitStateKey`、`gitFileGroups`） |
+| 靈魂看 git 的工具 `git`（PR 4b） | `tools/builtin/git_tool.py`（`git`、`ACTIONS`、`MAX_OUTPUT_BYTES`、`MASK_LOOKAHEAD_BYTES`、每個靈魂同時一個讀取 `_PER_SOUL`，子代理算派它的靈魂）；log 的預設與上限 `services/git_read.py` 的 `DEFAULT_LOG`、`MAX_LOG`；合約 `tools/contracts.py` 的 `GIT_ACTION_CONTRACTS`；顯示跳脫 `utils/hidden_text.escape_hidden`（字元同前端 `lib/git_display.ts`，寫成 `\u{XXXX}`，`test_git_tool.py` 對照）；遮金鑰 `utils/secrets.mask_found_secrets`（`find_secrets` 的樣式；私鑰從開頭標記遮到最後，換成 `PRIVATE_KEY_TO_END`） |
 
 ### 4. 工具調用大一統 (Unified Tooling SSOT)
 *   **調用模式**: 系統全面收攏為 **Command-Action Dispatcher** 模式。

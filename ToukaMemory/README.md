@@ -101,18 +101,16 @@ proxy.read_file_text(path)
 - **`list` / `find` / `grep`**: 瀏覽與搜尋專案代碼。
 - **`read` / `write` / `str_replace`**: 高性能原始碼編輯。
 
-### 4. 自主任務看板工具 (`mission_tools`)
-- **`action="init"`**: 初始化全新目標與子任務樹。支援擴展欄位 `verification_cmd` (驗證命令) 與 `boundary_rules` (法律邊界)。
-- **`action="get"`**: 載入並獲取當前進行中的任務狀態快照 (Pydantic MissionState)。
-- **`action="update"`**: 更新指定子任務狀態。支援透傳 `artifact_ref` (單一產出物)、`artifact_refs` (更動檔案列表)、`test_log` (測試輸出) 與 `blocker_detail` (阻礙說明)。
-  - **FSM 狀態機轉換矩陣**: 狀態更新強制執行 FSM 轉換檢驗（例如 `TODO -> DOING -> DONE`，不允許 `TODO -> DONE` 等非法跳轉；`DONE` 為終端狀態不可被再次變更）。
-  - **FAILED 狀態特權重置限制**: 進入 `FAILED` 狀態後，唯有具特權能力（具有 `can_supervise_dispatch` 特權標籤，或角色為 `Owner`/`Debugger`/`admin` 的 Touka Agent）才能將狀態重新重設為 `TODO`，外部 AI coding agent 無法自己重置。
-  - **產出物欄位解耦**: 產物屬性解耦為獨立的單一產物 `artifact_ref` (str) 與多產物列表 `artifact_refs` (list[str])，兩者獨立寫入，避免了物理覆蓋與踩踏，並皆經過嚴格的路徑安全與路徑穿越防禦。
-- **特權代理標籤 (`can_supervise_dispatch`)** ⭐: 
+### 4. 任務清單（`MissionManager`；工具在 Proxy）
+- ToukaMemory 只提供 `services/mission_manager.py` 的 `MissionManager`（存檔、規則、鎖）。給靈魂用的 `mission_tools` 在 ToukaProxy（`ToukaProxy/src/tools/mission_tools.py`；動作與參數見 `docs/architecture/MEMORY_INTERFACE.md`），Memory 這裡原本同名的工具一直被 Proxy 的蓋掉、從來叫不到，ADR-0343 PR 2 拆掉了。
+- **FSM 狀態機轉換矩陣**：狀態更新強制執行 FSM 轉換檢驗（例如 `TODO -> DOING -> DONE`，不允許 `TODO -> DONE` 等非法跳轉；`DONE` 為終端狀態不可被再次變更）。
+- **FAILED 狀態特權重置限制**：進入 `FAILED` 狀態後，唯有具特權能力（具有 `can_supervise_dispatch` 特權標籤，或角色為 `Owner`/`Debugger`/`admin` 的 Touka Agent）才能將狀態重新重設為 `TODO`，外部 AI coding agent 無法自己重置。
+- **產出物欄位解耦**：產物屬性解耦為獨立的單一產物 `artifact_ref` (str) 與多產物列表 `artifact_refs` (list[str])，兩者獨立寫入，避免了物理覆蓋與踩踏，並皆經過嚴格的路徑安全與路徑穿越防禦。
+- **特權代理標籤 (`can_supervise_dispatch`)** ⭐:
   - 專門為 `DispatchAgent` 協同看板所引進。
-  - 當 AgentIdentity 具有 `"can_supervise_dispatch"` 能力且目標為 `DispatchAgent` 時，系統會代理該身份以存取 `DispatchAgent` 的任務看板目錄，實現安全的跨目錄協作而不破壞路徑監獄。
+  - 當 AgentIdentity 具有 `"can_supervise_dispatch"` 能力且目標為 `DispatchAgent` 時，系統會代理該身份以存取 `DispatchAgent` 的任務看板，實現安全的跨身分協作而不破壞路徑監獄。
   - **⚠️ 注意（C1 安全修復，ADR-0046；後經 ADR-0116 退役 MCP 模式）**：原 Standalone MCP 的自動自癒授權機制早於 ADR-0046 移除（不再有 `access_mission_board_tool`、不讀取 `FORCE_AGENT_ID`）；ADR-0116 進一步整個退役獨立 MCP 模式、刪除 `server.py`。外部 AI 工具的任務派發一律改用 **ToukaDispatch**（Port 8083，Bearer Token 認證）。
-- **H1 安全修復（BLOCKED 必填 blocker_detail）** ⭐（2026-05-26）：任務轉換為 `BLOCKED` 狀態時，`blocker_detail` 欄位為必填。空值或缺失時 `MissionManager.update_task()` 以 `ValueError` 拒絕轉換。
+- **H1 安全修復（BLOCKED 必填 blocker_detail）** ⭐（2026-05-26）：任務轉換為 `BLOCKED` 狀態時，`blocker_detail` 欄位為必填。空值或缺失時 `MissionManager.update_task()` 以 `TaskListRuleError`（`ValueError` 的子類）拒絕轉換。
 - **H2 安全修復（賦值時路徑穿越防禦）** ⭐（2026-05-26）：`Task` Pydantic 模型啟用 `model_config = ConfigDict(validate_assignment=True)`，確保 `@field_validator` 在直接屬性賦值時亦觸發，防止繞過初始化驗證的賦值攻擊面。
 - **ADR-0049 跨進程 FileLock 實作** ⭐（2026-05-26）：`mission_lock.py` 採用 `filelock.AsyncFileLock`（`thread_local=False` 為預設），結合 `asyncio.Lock` 雙重加鎖，消除 ToukaProxy ↔ ToukaDispatch 跨進程 TOCTOU race condition。服務層禁止直接 `from filelock import FileLock`（由 `FILELOCK_ASYNC_SSOT` 守衛靜態攔截）。
 
@@ -150,10 +148,12 @@ pytest tests/unit/memory/
 
 首次啟動精靈（Setup Wizard）新增嵌入模型管理，由 `ToukaProxy/src/services/embedding_service.py` 提供。**三個動作嚴格分離**（延伸 ADR-0070）：
 
-1. **下載 (DOWNLOAD)**：把模型檔抓進 HF 快取（背景任務＋輪詢狀態；`hf_hub_download` 逐檔位元組進度；已在快取者透過 `snapshot_download(local_files_only=...)` 跳過）。**純累加**——不 `force_download`、不刪除任何既有模型；**完全不動向量與事實**。
-2. **切換 (SWITCH)**：寫入 `EMBEDDING_MODEL` 並重置 `MemoryManager` 單例（**免重啟即時生效**）。`evaluate_switch` 會以 `FactualStore.query_all_facts` 偵測既有記憶，當**已有記憶且新模型不同**時，**要求使用者確認**（`force` 旗標）才放行。
-3. **重嵌 (RE-EMBED)**：僅限離線維運（`reembed_memory.py`），**絕不自動觸發**，且**絕不動到 `core_memory.db`**——事實是無損的單一事實來源（SSOT），向量只是可重建的衍生索引。
+1. **下載 (DOWNLOAD)**：把模型檔抓進 HF 快取（背景任務＋輪詢狀態；`hf_hub_download` 逐檔位元組進度；已在快取者透過 `snapshot_download(local_files_only=...)` 跳過；ADR-0314 起只抓 sentence-transformers 用得到的檔，排除 ONNX、OpenVINO 等其他格式）。**純累加**——不 `force_download`、不刪除任何既有模型；**完全不動向量與事實**。
+2. **切換 (SWITCH)**：寫入 `EMBEDDING_MODEL` 並重置 `MemoryManager` 單例（**免重啟即時生效**）。`evaluate_switch` **預設要求使用者確認**（`force` 旗標），只有即時評估證明安全（沒有記憶、沒有語意索引、或記憶的索引全部是用新模型建的）才直接切換；設定頁與首裝精靈的寫設定介面用同一條規則（ADR-0315）。新建與重建的語意索引會記下用的模型，側欄在對不上時提示。
+3. **重嵌 (RE-EMBED)**：僅限離線維運（`reembed_memory.py`；沒給 `--model` 時用設定的模型並印出來源，給了不同的會警告；Docker 裡用 `docker compose exec` 跑讀的是容器建立時的環境，要用目前設定檔的值請用 `docker compose run --rm`；ADR-0315），**絕不自動觸發**，且**絕不動到 `core_memory.db`**——事實是無損的單一事實來源（SSOT），向量只是可重建的衍生索引。
 
+> **新安裝的預設（ADR-0314）**：範例設定寫 `EMBEDDING_MODEL=intfloat/multilingual-e5-base`（中英都好），設定精靈的選單也有它；程式內建預設仍是英文模型 `all-MiniLM-L6-v2`，設定檔還在的舊安裝升級不換模型。
+>
 > **切換模型的提醒**：切到不同嵌入模型後，舊向量與新模型的維度／語意不相容，需離線重跑 `reembed_memory.py` 由 `core_memory.db` 的事實重建向量索引；**期間事實資料（`core_memory.db`）從頭到尾不被觸碰**，重嵌失敗也可安全重試。
 
 新增端點：`POST /v1/admin/setup/embedding/download`、`GET /v1/admin/setup/embedding/download-status`、`POST /v1/admin/setup/embedding/switch {model, force}`。

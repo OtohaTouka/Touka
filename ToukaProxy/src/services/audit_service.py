@@ -91,10 +91,6 @@ class PolicyAuditService:
             "details_digest",
         ]
 
-    def _ensure_file(self) -> None:
-        """已棄用: 由 ResourceManager 處理路徑建立."""
-        pass
-
     def log_decision(self, context: PolicyContext, decision: PolicyDecision) -> None:
         """非同步記錄一筆策略決策，交由背景線程處理.
 

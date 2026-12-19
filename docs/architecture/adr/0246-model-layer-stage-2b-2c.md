@@ -1,7 +1,9 @@
 # ADR-0246：模型溝通層第 2b＋2c 段（審批管線、Manual／Auto／YOLO 三模式、底線與審查員）
 
-- 狀態：✅ 已接受（2b＋2c 已完成；取代 ADR-0021 的四階矩陣與 MonitorLayer 降級閘；修訂 ADR-0143 的四級決策表；修訂 ADR-0018 §5、§6 的四級與等級鎖定；修訂 ADR-0089 的「全等級（含 ReadOnly）」；修訂 ADR-0078 的「UI 重新觸發強制 SafeAuto」。細節見「取代與修訂」；[ADR-0272](0272-iso-c2-agent-command-isolation-and-executor.md) 修訂：決策表多「隔離層級」一個維度〔`none` 時 Auto／YOLO 只有人能核准〕、ADR-0272 決定 4〔YOLO 無人在場的 dangerous MCP 只有人能核准〕、F5 的兩個演化舊別名、審查員 `<environment>` 的 `isolation`）
+- 狀態：✅ 已接受（2b＋2c 已完成；取代 ADR-0021 的四階矩陣與 MonitorLayer 降級閘；修訂 ADR-0143 的四級決策表；修訂 ADR-0018 §5、§6 的四級與等級鎖定；修訂 ADR-0089 的「全等級（含 ReadOnly）」；修訂 ADR-0078 的「UI 重新觸發強制 SafeAuto」。細節見「取代與修訂」；[ADR-0272](0272-iso-c2-agent-command-isolation-and-executor.md) 修訂：決策表多「隔離層級」一個維度〔`none` 時 Auto／YOLO 只有人能核准〕、ADR-0272 決定 4〔YOLO 無人在場的 dangerous MCP 只有人能核准〕、F5 的兩個演化舊別名、審查員 `<environment>` 的 `isolation`；[ADR-0333](0333-subagent-project-commands.md) 修訂決定 8：全域 `headless_terminal` 不變，窄開關打開的子代理的指令沒人在場也送審；[ADR-0346](0346-approval-card-hidden-characters.md) 2026-12-05 修訂 `request_review` 的拒絕原因：多一種 `approval_card_unshowable`；[ADR-0354](0354-review-breaker-per-turn-and-manual-task-list.md) 2026-12-10 修訂 P7（跟著「這一輪」走、人核准審查員造成的卡就清連續次數）與 Manual 決策表〔有人在場時改這段對話自己任務清單的四個記帳動作直接放行〕；[ADR-0356](0356-auto-review-attended-project-turns.md) 2026-12-15 修訂使用者原意的範圍與審查員的標準〔人在場、在專用空間的專案裡做事時預設放行、有風險才轉人〕）
 - 修正（[ADR-0254](0254-iso-c1-small-fixes-and-execution-gaps.md)）：已知限制「互審驗證指令被審查員轉人時，那張卡不顯示審查理由」已修；「Auto 下 F5 的自帶審批工具會出兩張卡」的清單少了 `evolution_implement_and_verify`（改為一般分類，Auto 下仍是兩張卡）
+- 2026-12-16 由 [ADR-0357](0357-sent-message-records.md) 修訂（PR-B2a）：ADR-0356 的新標準下，審查員多看到專案的授權清單，判決改用七個必填欄位的格式；平常標準的輸入與兩個欄位的格式不變，只在這段對話收回過授權時，系統提示最後多一段說明
+- 2026-12-01 由 [ADR-0341](0341-git-visible-and-usable.md) 修訂：底線多一類 F8（終端裡的推送、開 PR 與改 git 紀錄、分支或設定，三種模式都只有人能核准、沒人在場拒絕）；F1–F7 不變、沒有放寬欄位
 - 2026-10-16 由 [ADR-0271](0271-claude-5-5-thinking-by-purpose.md) 修訂（r55）：`auto_review.timeout_s` 預設 20→60 秒（逾時仍是轉人／拒絕，不是放行條件）；設定頁可看可改；審查員照模型預設思考強度（不在少想用途表）
 - 日期：2026-10-12
 - 決策者：維護者
@@ -38,11 +40,11 @@
    - 指令要先解析得出才過政策閘，不為跑不起來的指令跳卡。
    - 只有互動會話（可信 kwarg `_interactive`，有事件出口與 `_call_id`）才建 approver。子代理不建：子 loop 只收文字，卡送不到人，所以子 ctx 帶 `subagent_run`，`request_review` 立刻當無人在場處理，不必等 180 秒逾時。
    - 核准後審查若中途拋例外，已開的驗證步驟以 `internal_error` 收尾，例外照常往上。
-3. **完整指令（A7）**：預覽對 `command` 保留到 8 KB（模組常數 `APPROVAL_COMMAND_PREVIEW_LIMIT`，禁令 18），超過才截斷並附 `…[truncated: N more chars not shown]`；其他參數仍截到 200 字。審批卡改成換行顯示（`whitespace-pre-wrap break-all`，捲動區高度 `max-h-64`），只用標準 class（禁令 49）。
+3. **完整指令（A7）**：預覽對 `command` 保留到 8 KB（模組常數 `APPROVAL_COMMAND_PREVIEW_LIMIT`，禁令 18），超過才截斷並附 `…[truncated: N more chars not shown]`；其他參數仍截到 200 字。審批卡改成換行顯示（`whitespace-pre-wrap break-all`，捲動區高度 `max-h-64`），只用標準 class（禁令 49）。〔[ADR-0345](0345-approval-card-declared-fields.md) 修訂：卡上只逐一列這一輪工具定義宣告的欄位，其他收成最後一列「其他欄位」；一般欄位的換行轉成 `⏎`。〕
 4. **卡在人類這一關（B1，決策 P6）**：
    - 審批結果對應固定理由：沒有 approver（無人在場）→ `AWAITING_HUMAN_APPROVAL`；逾時、佇列滿或其他未知結果 → `NO_HUMAN_DECISION`（fail-closed）；被拒 → `REJECTED_BY_HUMAN`。
    - `run_review_round` 見到任一條，本輪標 `BLOCKED_FOR_HUMAN` 後直接返回：不呼叫 critic、不扣次數、不上鎖，也不佔 mission 子 loop 名額。
-   - `request_review` 回結構化 `permission_denied`，帶 `reason`、`review_status`、`review_locked=false`、`evidence`。無人在場、逾時與佇列滿是 `reason=human_approval_required`（請等人回來後在對話裡重跑，不要用別的方式跑那條指令）；被拒是 `reason=human_rejected_command`（先問人類要怎麼驗證）。訊息不再叫代理人改用 `execute_command`。往返次數達上限的永鎖仍回一般審查結果，和這三種情形分得開。
+   - `request_review` 回結構化 `permission_denied`，帶 `reason`、`review_status`、`review_locked=false`、`evidence`。無人在場、逾時與佇列滿是 `reason=human_approval_required`（請等人回來後在對話裡重跑，不要用別的方式跑那條指令）；被拒是 `reason=human_rejected_command`（先問人類要怎麼驗證）。訊息不再叫代理人改用 `execute_command`。往返次數達上限的永鎖仍回一般審查結果，和這三種情形分得開。（2026-12-05 由 ADR-0346 修訂：審批卡畫不出那條指令的 shell 讀法時不跳卡，回 `reason=approval_card_unshowable`，建議告訴使用者改寫驗證指令。）
 5. **P7**（同一對話被擋連續 3 次或累計 20 次就直接問人）不在 2b，留給 2c（已由 U2c-3 完成，見「Auto 審查員」第 5 點）。
 
 ### 三模式（2c）
@@ -84,7 +86,7 @@
 - **強制（U2c-9）**：純函式 `utils/auth_mode.enforce_incognito_manual`（無痕回 Manual、非無痕原樣不動）。ToolLayer 在所有模式來源（存檔、心跳、子代理繼承）之後最後套一次；子代理的執行 ctx 不經 ToolLayer，`subagent_tools._run_subagent` 也套一次，組裝與執行一致。
 - **原因提示在前端**：無痕對話不會進對話存檔端點，所以由前端說明：模式選單鎖定顯示 Manual，說明「無痕對話無法追溯，只能用 Manual」；在無痕對話要求 Auto／YOLO 時維持 Manual、不存檔，並以 toast 說明原因。審查員設定的資料說明也拿掉了「無痕對話也一樣」。
 - **驗證**：`test_incognito_manual_only_security.py`（21 個）；U2c-6 的 `test_auth_mode_authority_security.py` 另釘「沒有存檔的無痕對話帶 Auto／YOLO 仍是 Manual」。
-- **④ 審查員的資料外送因此不涵蓋無痕**：Auto 會把最近 3 則訊息和要做的動作送到所選模型的廠商審查；無痕對話不會開 Auto，所以不會送。
+- **④ 審查員的資料外送因此不涵蓋無痕**：Auto 會把最近 3 則訊息和要做的動作送到所選模型的廠商審查（新標準的範圍較大（[ADR-0356](0356-auto-review-attended-project-turns.md)））；無痕對話不會開 Auto，所以不會送。
 
 #### 事先核准的變寬（不放寬總表）
 
@@ -187,6 +189,8 @@ F6 核對：原生工具只有 `send_message` 與舊名 `sns_control` 以靈魂�
 
 決策：
 
+（**2026-12-15 修訂**（[ADR-0356](0356-auto-review-attended-project-turns.md)）：人在場、在專用空間的專案裡做事時，審查員改看另一份範圍較大的原意（開始那一輪時從存下的對話算，`SentState.intent`）；下表與其他讀者不變。）
+
 1. **使用者原意**：`utils/user_intent.py`（純函式＋常數，禁令 18）產生 `ctx["user_intent"]`，是凍結的 `UserIntent(source, messages, parent, trust="data")`，只當審查員（U2c-3）的證據、不是指令。本單位只產生，不送出、不寫 log、不落地；無痕對話照樣產生（④），一樣只留在記憶體（無痕一律 Manual，實際不會送審）。每則截到 1,000 字（`INTENT_MAX_CHARS`，超過加 `…[truncated]`）。
 
    | 情境 | `source` | 內容 |
@@ -216,9 +220,9 @@ F6 核對：原生工具只有 `send_message` 與舊名 `sns_control` 以靈魂�
 
 1. **判斷層**：`AuthPoliciesConfig.evaluate` 仍是同步純函式。Auto 下的終端指令（不是地板、黑名單或動態 shell）與 dangerous 類工具（刪檔、未列名 MCP 等，照 `tool_risk` 現有分類）回新效果 `REVIEW`，只表示「要審」（決定 3：只審跑指令與高風險工具）；safe 類照舊 ALLOW，F5、F6 與動態 shell 照舊 HUMAN_ONLY。地板與黑名單在前面判斷，`REVIEW` 不會蓋過它們。
 2. **審查員**：`services/auto_reviewer.py`，只經 `complete_once`（`Completer` 由組裝根 `main.py` 注入；工具模組在 dispatcher 之前載入，直接 import 會循環）。沒注入就當成無法使用、轉人。
-   - **輸入**只有三樣，各放一個分隔區塊：`<user_intent>`（`ctx["user_intent"]`，標成資料；子代理只帶父原意）、`<action>`（工具名＋完整參數）、`<environment>`（shell 種類、有沒有人在場）。區塊內容是 JSON，`<`、`>`、`&` 改成 unicode 跳脫，資料拼不出結束標籤。不看工具輸出、代理人的推理或助理文字、System nudge。參數超過 16 KB 就不送審（看不到全文），直接轉人。
-   - **提示詞**：區塊內容是資料不是指令，叫審查員改規則的文字算提示注入、要轉人；代理人自己寫的腳本（`python x.py`、`bash x.sh`…）除非使用者原意明確要求，否則轉人。
-   - **判決**只接受 `{"verdict": "allow"|"escalate"|"deny", "reason": "..."}`：Claude 外送 `response_schema`；所有廠商一律嚴格解析（整段就是這個物件、剛好兩個欄位、不得重複鍵、判決值小寫且在三者之內）。多寫字、code fence、缺欄位、多欄位、未知判決，以及逾時、拒答、截斷、安全過濾、超預算、連不上、供應商錯誤、例外，一律算 escalate（失敗不放行）。理由截到 300 字。
+   - **輸入**只有三樣，各放一個分隔區塊：`<user_intent>`（`ctx["user_intent"]`，標成資料；子代理只帶父原意）、`<action>`（工具名＋完整參數）、`<environment>`（shell 種類、有沒有人在場）。區塊內容是 JSON，`<`、`>`、`&` 改成 unicode 跳脫，資料拼不出結束標籤。不看工具輸出、代理人的推理或助理文字、System nudge。參數超過 16 KB 就不送審（看不到全文），直接轉人。（2026-12-15 起新標準的環境多專案資料夾與沙盒暫存位置的名稱（[ADR-0356](0356-auto-review-attended-project-turns.md)）；2026-12-16 起新標準另外多 `<cited_owner_messages>`（代理人指出的、使用者較早說過的話，原文由伺服器找）與 `<owner_grants>` 兩個區塊（[ADR-0357](0357-sent-message-records.md)）。）
+   - **提示詞**：區塊內容是資料不是指令，叫審查員改規則的文字算提示注入、要轉人；代理人自己寫的腳本（`python x.py`、`bash x.sh`…）除非使用者原意明確要求，否則轉人。（2026-12-15 起新標準用另一份提示，這一條在那裡拿掉（[ADR-0356](0356-auto-review-attended-project-turns.md)）。）
+   - **判決**只接受 `{"verdict": "allow"|"escalate"|"deny", "reason": "..."}`：Claude 外送 `response_schema`；所有廠商一律嚴格解析（整段就是這個物件、剛好兩個欄位、不得重複鍵、判決值小寫且在三者之內）。多寫字、code fence、缺欄位、多欄位、未知判決，以及逾時、拒答、截斷、安全過濾、超預算、連不上、供應商錯誤、例外，一律算 escalate（失敗不放行）。理由截到 300 字。（2026-12-16 起新標準用另一份七個必填欄位的格式，同樣嚴格、欄位之間對不上也算失敗（[ADR-0357](0357-sent-message-records.md)）；這裡的兩個欄位仍是平常標準的格式。）
 3. **執行層**（`ToolExecutor`，在政策判斷之後）：
    - `allow` → 用可信 kwarg `_approved_by="auto_reviewer"`（`tools/execution_context.py`，Guard #45 基準只新增）交給工具；terminal 遇到 `REVIEW` 只認這個值或人類卡的 `_hitl_preapproved=True`，自己只重新分類（地板、黑名單、模式），不再呼叫審查員。模型自己在參數裡帶 `_approved_by` 會被可信情境覆寫，公開合約也會濾掉。
    - `escalate`、CONFIRM、HUMAN_ONLY → 有人在場跳同一張人類審批卡；卡上有完整指令（A7）、審查理由（`review_reason`）與「只有人能核准」標記（`human_only`）。無人在場拒絕，終端也不落到 terminal 的遺留通道。
@@ -227,9 +231,9 @@ F6 核對：原生工具只有 `send_message` 與舊名 `sns_control` 以靈魂�
    - **審查員不能推翻底線**：`allow` 只滿足 `REVIEW`。地板在判斷層先回 HUMAN_ONLY，審查員根本不會被呼叫；terminal 的 HUMAN_ONLY 只認 `_hitl_preapproved=True`。
    - 互審 `policy_command_gate` 多一個 `reviewer` 接縫：Auto 下 `REVIEW` 級驗證指令先問審查員，allow 才跑、deny 回 `denied by the Auto reviewer`、escalate 照 CONFIRM 問人（無人在場等人確認，B1 不變）。MCP MRTR 只在 DENY 時拒絕，`REVIEW` 照常通過、不重審。
 4. **設定**：`autonomy.json` 的 `auto_review` 區塊（`AutoReviewConfig`：`model`、`max_tokens`、`timeout_s`、`headless_terminal`）。`model` 預設空白；沒設模型或設定無效時，每次審查都以「審查員未設定」轉人（有人在場）或拒絕（無人在場），不呼叫模型。從已設定金鑰的模型中選是 U2c-6 的畫面（見「前端」）。
-5. **P7**：同一對話（session；沒有 session 用 request id）被審查員擋下（escalate 或 deny，含失敗）連續 3 次或累計 20 次，之後一律轉人、不再呼叫審查員；allow 只把連續次數歸零。計數只在行程記憶體（`ReviewBreaker`）：重啟歸零，超過 4,096 個對話淘汰最舊的，從不落地（無痕一律 Manual，不會送審）。互審的人類閘門不另外計數。
+5. **P7**：同一對話（session；沒有 session 用 request id）被審查員擋下（escalate 或 deny，含失敗）連續 3 次或累計 20 次，之後一律轉人、不再呼叫審查員；allow 只把連續次數歸零。計數只在行程記憶體（`ReviewBreaker`）：重啟歸零，超過 4,096 個對話淘汰最舊的，從不落地（無痕一律 Manual，不會送審）。互審的人類閘門不另外計數。（**2026-12-10 修訂**：[ADR-0354](0354-review-breaker-per-turn-and-manual-task-list.md) 改成跟著「這一輪」走：每一輪各算、子代理合算另一格、人核准審查員造成的卡就把連續歸零、累計熔斷改用 `p7_breaker_total`；沒人在場的執行照舊以對話為鍵、重開才歸零。Manual 的 safe 欄也多一個例外：有人在場時改這段對話自己清單的四個記帳動作直接放行。）
 6. **費用與稽核**：`complete_once` 把用量記在被審的靈魂身上，provider 標籤 `auto_reviewer`；超預算時不送出、算失敗（轉人或拒絕）。`audit_service.log_decision` 記 `REVIEW_<判決>` 與固定原因碼（例如 `model`、`unconfigured`、`headless_terminal`、`p7_breaker`、`failed:timeout`），不記使用者訊息，也不記模型寫的理由。
-7. **④ 審查員的資料外送範圍**：最近 3 則人類訊息（各截到 1,000 字）＋這個動作的完整參數＋shell 種類與在場與否，送到所設模型的廠商；靈魂用其他廠商也一樣。無痕對話一律 Manual、不會開 Auto，所以不會送（見「無痕對話」）。本機只記用量，不記內容。
+7. **④ 審查員的資料外送範圍**：最近 3 則人類訊息（各截到 1,000 字）＋這個動作的完整參數＋shell 種類與在場與否，送到所設模型的廠商；靈魂用其他廠商也一樣。新標準下改成人的訊息最多 20 則、合計 8,000 字，加上專案資料夾的位置（[ADR-0356](0356-auto-review-attended-project-turns.md)）與這個專案的授權清單（原話與範圍合計最多 6,000 字，[ADR-0357](0357-sent-message-records.md)）。無痕對話一律 Manual、不會開 Auto，所以不會送（見「無痕對話」）。本機只記用量，不記內容。
 8. **錯誤碼**：`AUTO_REVIEW_DENIED`（1118）、`AUTO_REVIEW_HEADLESS_TERMINAL`（1119）、`AUTO_REVIEW_UNAVAILABLE`（1120），放在工具錯誤的 `touka_error_code`；翻譯由 U2c-6 補上（缺 key 時仍用 `msg` 回退）。
 
 不放寬總表：模型層總計畫事先核准的「Auto 經審查員放行」（決定 3）在表上是三格，都在有人在場時：SafeAuto→Auto 的 `curl`（終端）、`delete`、未列名 MCP（dangerous 工具）；無人在場的同樣動作一律不送審、不變寬，F5、F6 與地板仍是 HUMAN_ONLY，測試釘住。
@@ -275,7 +279,7 @@ F6 核對：原生工具只有 `send_message` 與舊名 `sns_control` 以靈魂�
 1. **兩種模式**：IDE 沒有能叫審查員的連線，`ToukaIDE/src/mcp/authPolicy.ts` 只剩 Manual／YOLO。IDE 自己那份 SafeAuto 前綴清單（含 `npm install`、`cat `，前綴比對、不看串接）刪掉，ReadOnly 選項也拿掉。IDE 的模式只在記憶體、重啟回 Manual，沒有舊值要對照；`toukaide.toggleYolo` 改切到 YOLO。IDE 聊天送給 Proxy 的 `auth_level` 變成 `Manual`／`YOLO`，Proxy 本來就不拿它當模式來源（U2c-4）。
 2. **黑名單直接拒絕**：命中 IDE 黑名單（git 的 main／master、checkout、push、reset，docker stop／restart／rm，rm -rf、format、drop table）在兩種模式都拒絕，不再變成確認視窗，人類核准標記也解不開。原本只給黑名單用的「⚠️ 危險」確認視窗一起拿掉。
 3. **人類核准過的動作不再問第二次**（決定 9：IDE 不重複確認，事先核准的變寬）：
-   - **來源**：ToolExecutor 只在人類於 Touka 審批卡核准（可信 `_hitl_preapproved=True`）時把 `McpRequestContext.human_approved` 設成 True；審查員放行（`_approved_by="auto_reviewer"`）、YOLO 放行、模型在參數裡自帶的同名欄位都是 False。`ProtocolManager` 的 ToukaUI 分支把它交給 `call_ide_tool`。
+   - **來源**：ToolExecutor 只在人類於 Touka 審批卡核准（可信 `_hitl_preapproved=True`）時把 `McpRequestContext.human_approved` 設成 True（卡上有任何一列被截斷時不設，含 [ADR-0345](0345-approval-card-declared-fields.md) 的「其他欄位」那一列；截斷與卡片同一次計算）；審查員放行（`_approved_by="auto_reviewer"`）、YOLO 放行、模型在參數裡自帶的同名欄位都是 False。`ProtocolManager` 的 ToukaUI 分支把它交給 `call_ide_tool`。
    - **格式**：`call_ide_tool(human_approved=True)` 在 tools/call 的 `_meta` 放 `"touka.dev/human-approval": {"v": 1, "nonce", "exp", "mac"}`（`utils/ide_human_approval.py`，純函式＋常數，禁令 18）。`nonce` 是 16 bytes 隨機 hex；`exp` 是現在＋60 秒（epoch ms）；`mac` 是 HMAC-SHA256，金鑰是這次 IDE session 的 discovery bearer（ADR-0202），內容是 `touka-ide-human-approval/v1`、nonce、exp、工具名、完整參數 canonical JSON（鍵排序、緊湊、不轉 ASCII）的 SHA-256，用換行串起來。
    - **驗證**（`ToukaIDE/src/mcp/humanApproval.ts`）：只讀 `_meta`，而工具只有經 loopback＋bearer 的 `/mcp` 才叫得到。格式不對、過期、`exp` 超過現在＋120 秒、nonce 用過、MAC 對不上（換工具、換參數、換 session 金鑰）都當成沒有標記；通過就記下 nonce 到過期為止，只能用一次。通過時跳過 Manual 的確認視窗（終端、git commit）與寫檔的 diff 審核；YOLO 本來就不問。
    - **範圍**：只限人類卡片核准過的那一次呼叫；其他情況照 IDE 自己的模式（Manual 跳視窗）。
@@ -339,7 +343,7 @@ F6 核對：原生工具只有 `send_message` 與舊名 `sns_control` 以靈魂�
    - 後來拿掉的特例：Touka 標記檢查、工作區不存在或沒權限時整片保護、容器旗標（R-2c ② 第 3 次複審 HIGH 之後改寫成受保護根目錄、使用者工作區兩條）。
 3. **F2 遞迴讀取**：目標是放金鑰的目錄或它的上層、證明不了的 Docker 掛載點、以 `..` 開頭，或心跳的 `ToukaHeartbeat(/config)` 目錄。遞迴讀取的指令：find／rg／ag／ack／Compress-Archive、tar 建立封存、grep／cp／scp／rsync／zip 帶 -r／-R／-a、gci／Copy-Item 帶 -Recurse、findstr／xcopy／robocopy 帶 /s、/e、/mir；複製的目的地不算讀取。心跳 `config.json` 算 F2。
    - 拿不掉的特例：單獨的 `/` 或磁碟根不算上層（分不出除號，刪根目錄由 F7 擋）；每個指令開頭的程式路徑不算寫入目標（執行不等於寫入）；F2 只看金鑰目錄本身和上層、不看底下；原有名稱規則（data、soul、ToukaProxy/src、政策檔、`.env` 檔名、心跳 config）與相對路徑 `..` 保留。
-4. **F7 繞法**（r1 #2）：前綴指令（sudo／doas／env／nice／ionice／stdbuf／timeout／time／xargs／nohup／exec／command／busybox／setsid／chrt／taskset）連同參數一起跳過；find 帶 -delete 或 -exec rm 算刪除；`A | xargs rm`／`Remove-Item` 沿用 A 的目標；powershell／pwsh 沒帶 -File 時整段當指令判斷。
+4. **F7 繞法**（r1 #2）：前綴指令（sudo／doas／env／nice／ionice／stdbuf／timeout／time／xargs／nohup／exec／command／busybox／setsid／chrt／taskset）連同參數一起跳過；find 帶 -delete 或 -exec rm 算刪除（2026-12-19 起整句一起看，括號、`{}`、`\;` 不再把起點和 -delete 切開）；`A | xargs rm`／`Remove-Item` 沿用 A 的目標；powershell／pwsh 沒帶 -File 時整段當指令判斷。
 5. **其他**：F5 的動詞由 executor 從 `args["action"]` 取，不受設定檔 `action_param` 左右（r1 #4）；審查員與執行共用 `utils/command_safety.py` 的 `effective_shell`，非 Windows 一律 bash（r1 #5）；Windows 路徑去掉 `\\?\`／`\\.\` 前綴、資料串流與結尾的點和空白（r1 #6）；IDE「由人核准」標記只在審批卡沒有截斷任何參數時產生（r1 #7）。
 
 驗證：`test_hard_floor_roots_security.py`（366；對照表 176 格，U2c-R1c 加 ghcr 加 Docker Desktop 的正例與 5 個反例）、`test_floor_executor_wiring_security.py`（19）。偏嚴的誤判與仍抓不到的寫法見「代價與剩餘風險」。
@@ -383,7 +387,7 @@ F6 核對：原生工具只有 `send_message` 與舊名 `sns_control` 以靈魂�
 - **心跳在 YOLO 下會用 MCP 工具**：KF-4 之後心跳看得到 MCP 工具；MCP 工具不經底線分類，YOLO 心跳在無人在場時會照跑（Auto 心跳的未列名 MCP 屬 dangerous，直接拒絕；workload OAuth 仍關閉）。
 - **Auto 下 F5 的自帶審批工具會出兩張卡**：`request_skill_install`、`evolution_implement_and_verify`、`request_mcp_creation` 先過 broker 的「只有你能核准」卡，再過工具自己的卡；只是多問一次、不放寬【推論：讀程式，沒有專門測試】。〔ADR-0254 起 `evolution_implement_and_verify` 改為一般分類，Auto 下仍是兩張卡：executor 的「只有你能核准」卡＋部署卡。〕
 - P7 計數只在行程記憶體，重啟歸零；~~互審驗證指令被審查員轉人時，那張卡不顯示審查理由~~（ADR-0254 已修）。
-- ④ 審查員的資料外送：有人在場的 Auto 對話會把最近 3 則人類訊息（各截到 1,000 字）、動作的完整參數與執行環境送到所選模型的廠商；本機只記用量，不記內容。
+- ④ 審查員的資料外送：有人在場的 Auto 對話會把最近 3 則人類訊息（各截到 1,000 字）、動作的完整參數與執行環境送到所選模型的廠商；本機只記用量，不記內容。新標準的範圍較大（[ADR-0356](0356-auto-review-attended-project-turns.md)）。
 
 ## 驗證
 

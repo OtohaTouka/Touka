@@ -36,6 +36,7 @@ from src.models.session_persistence import (
     UnknownResult,
 )
 from src.services.interjection_queue import InterjectionQueue, interjection_queue
+from src.utils.owner_citation import TurnCitations
 from src.utils.time_utils import get_current_epoch
 
 logger = logging.getLogger(__name__)
@@ -69,6 +70,10 @@ class StreamEntry:
     hook_fields: Mapping[str, Any] = field(default_factory=dict)
     started: StreamStartedEvent | None = None
     terminal: StreamTerminalEvent | None = None
+    # 這一輪進行中人又說了幾次話（插話、回答提問、送新訊息、拒絕核准卡）：新標準只在 0 時用
+    human_inputs: int = 0
+    # 這一輪請審查員看的話（ADR-0357）；結束就清掉
+    citations: TurnCitations = field(default_factory=TurnCitations)
 
 
 @dataclass(eq=False)
@@ -250,6 +255,7 @@ class StreamBufferService:
         entry.status = status
         entry.finished_at = float(get_current_epoch())
         self._interjections.clear(entry.session_id, entry.stream_id)
+        entry.citations = TurnCitations()
         entry.changed.set()
 
     def is_owned_by(self, session_id: str, identity: AgentIdentity) -> bool:
@@ -257,15 +263,19 @@ class StreamBufferService:
         self._sweep()
         entry = self._streams.get(session_id)
         return bool(
-            entry and entry.admission and entry.owner and _same_requester(entry.owner, identity)
+            entry and entry.admission and entry.owner and same_requester(entry.owner, identity)
         )
 
     @contextmanager
     def pending_request(
         self, session_id: str, requester: AgentIdentity
     ) -> Iterator[PendingRequest]:
-        """登記一則還沒開始串流的 UI 請求，離開時移除（只移除自己這一筆）。"""
+        """登記一則還沒開始串流的 UI 請求，離開時移除（只移除自己這一筆）。
+
+        人在這個對話送了新訊息：進行中的那一輪算人又說了一次話。
+        """
         request = PendingRequest(requester)
+        self.note_human_input(session_id, self.active_stream_id(session_id))
         self._pending.setdefault(session_id, set()).add(request)
         try:
             yield request
@@ -285,9 +295,13 @@ class StreamBufferService:
         if entry is not None and entry.status == "active":
             return False
         return any(
-            _same_requester(request.requester, identity)
+            same_requester(request.requester, identity)
             for request in self._pending.get(session_id, set())
         )
+
+    def pending_total(self) -> int:
+        """全系統還沒開始串流的請求數（開發者通道查工作用，ADR-0335）。"""
+        return sum(len(requests) for requests in self._pending.values())
 
     def is_busy(self, session_id: str) -> bool:
         """這個對話有進行中的串流，或有還沒開始串流的請求（不分是誰送的）。"""
@@ -297,12 +311,44 @@ class StreamBufferService:
             self._pending.get(session_id)
         )
 
+    def active_stream_id(self, session_id: str | None) -> str | None:
+        """這個對話現在正在回覆的那一輪的串流編號；沒有在回覆就是 None（ADR-0333）."""
+        if not session_id:
+            return None
+        self._sweep()
+        entry = self._streams.get(session_id)
+        return entry.stream_id if entry is not None and entry.status == "active" else None
+
+    def is_stream_active(self, session_id: str | None, stream_id: str | None) -> bool:
+        """指定的那一輪是否還在回覆：同一個串流編號、而且還是 active（ADR-0333）.
+
+        新的一輪會換新的串流編號，所以結果只會從真變假，不會再變回真。
+        """
+        return bool(stream_id) and self.active_stream_id(session_id) == stream_id
+
+    def note_human_input(self, session_id: str | None, stream_id: str | None) -> None:
+        """人在指定的那一輪進行中又說了話；那一輪已結束或被取代就不記（不會加到新的一輪）."""
+        if session_id and self.is_stream_active(session_id, stream_id):
+            self._streams[session_id].human_inputs += 1
+
+    def human_inputs(self, session_id: str | None, stream_id: str | None) -> int | None:
+        """指定的那一輪進行中人又說了幾次話；不在進行中回 None，呼叫端要當成「不是 0」."""
+        if not session_id or not self.is_stream_active(session_id, stream_id):
+            return None
+        return self._streams[session_id].human_inputs
+
+    def citations(self, session_id: str | None, stream_id: str | None) -> TurnCitations | None:
+        """指定的那一輪請審查員看的話；不在進行中回 None."""
+        if not session_id or not self.is_stream_active(session_id, stream_id):
+            return None
+        return self._streams[session_id].citations
+
     def stop_pending_requests(self, session_id: str, identity: AgentIdentity) -> bool:
         """把 ``identity`` 在這個對話還在等的請求標成已停止；條件同 ``has_pending_request``。"""
         if not self.has_pending_request(session_id, identity):
             return False
         for request in self._pending[session_id]:
-            if _same_requester(request.requester, identity):
+            if same_requester(request.requester, identity):
                 request.stopped = True
         return True
 
@@ -369,7 +415,7 @@ class StreamBufferService:
             and entry.admission is not None
             and entry.admission.mode != "incognito"
             and entry.owner is not None
-            and _same_requester(entry.owner, identity)
+            and same_requester(entry.owner, identity)
         ]
 
     # ------------------------------------------------------------------
@@ -433,7 +479,8 @@ class StreamBufferService:
             del self._streams[sid]
 
 
-def _same_requester(owner: AgentIdentity, identity: AgentIdentity) -> bool:
+def same_requester(owner: AgentIdentity, identity: AgentIdentity) -> bool:
+    """同一個送出的人（同 ID、同是人或同是代理人）；無痕對話的子代理也用它判斷（ADR-0342）。"""
     return owner.agent_id == identity.agent_id and owner.is_human == identity.is_human
 
 

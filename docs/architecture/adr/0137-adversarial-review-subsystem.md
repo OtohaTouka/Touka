@@ -72,6 +72,7 @@
    terminal 跳過自帶審批。
 3. **完整指令**：審批卡的 `command` 參數不再截到 200 字，上限 8 KB（`APPROVAL_COMMAND_PREVIEW_LIMIT`），
    超過時附明確截斷標示；ToukaChat 審批卡改為換行顯示。
+   〔[ADR-0345](0345-approval-card-declared-fields.md) 修訂：卡上只逐一列工具宣告的欄位，`command` 這類內容欄位排在一般欄位之後；系統鍵、數字鍵與沒宣告的鍵收成最後一列「其他欄位」。〕
 
 使用者看得到的改變：Manual 下互審要跑指令時有兩張卡（先 `request_review`，再那條指令）；
 SafeAuto 互動對話多一張指令卡（以前一定失敗）。無人在場時的收尾（不呼叫 critic、不扣次數）

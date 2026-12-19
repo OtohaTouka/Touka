@@ -9,6 +9,7 @@ from src.models.identity import AgentIdentity
 from src.services.agent_detector import detect_target_agent
 from src.services.agent_service import agent_service
 from src.services.authorization_gateway import can_drive_soul, require_soul_access
+from src.services.client_system import CLIENT_SYSTEM_KEY
 from src.services.continuity_events import record_user_turn
 from src.services.continuity_service import inject_continuity
 from src.services.mainline_service import inject_mainline
@@ -17,6 +18,7 @@ from src.services.soul_service import soul_service
 from src.utils.async_db import session_service
 from src.utils.brain_persistence import get_active_brain
 from src.utils.history_manager import sanitize_history
+from src.utils.mcp_request_identity import is_group_model
 
 logger = logging.getLogger(__name__)
 
@@ -26,8 +28,8 @@ class SoulLayer(ProxyLayer):
     async def process(self, request: Any, ctx: PipelineContext) -> None:
         """執行靈魂注入流程。"""
         model_name = getattr(request, "model", "")
-        # ToukaGroup 擁有獨立的調度與靈魂注入邏輯，中介層應跳過以避免衝突
-        if model_name == "ToukaGroup":
+        # ToukaGroup 擁有獨立的調度與靈魂注入邏輯，中介層應跳過以避免衝突（不分大小寫，ADR-0323）
+        if is_group_model(model_name):
             return
 
         is_anthropic = "anthropic" in str(type(request)).lower()
@@ -62,7 +64,9 @@ class SoulLayer(ProxyLayer):
                 ctx["desired_tools"] = config["enabled_tools"]
                 logger.info(f"  -> Agent (Soul) desired tools: {ctx['desired_tools']}")
 
-            soul_service.apply_soul_to_request(request, agent_id)
+            soul_service.apply_soul_to_request(
+                request, agent_id, client_system=ctx.get(CLIENT_SYSTEM_KEY)
+            )
             ctx["session_bound"] = await self._session_bound(
                 ctx, AgentIdentity(agent_id=agent_id)
             )
@@ -93,8 +97,9 @@ class SoulLayer(ProxyLayer):
     def _sends_own_history(request: Any, ctx: PipelineContext) -> bool:
         """網頁版一般聊天：送的是這個對話自己的完整紀錄（前端存檔時持有整棵樹、revision 已核對）。
 
-        在家對話本身就不再插一份家對話。只看 ctx 旗標不夠：子代理會繼承父 ctx 的
-        ``ui_authorized``；SNS、IDE 只送最新一句，沒有存檔核准欄位。
+        在家對話本身就不再插一份家對話。不只看 ctx 旗標，另外看請求本身當第二道：子代理的 ctx
+        從父 ctx 複製、派工時才重設 ``ui_authorized``（ADR-0318）；
+        SNS、IDE 只送最新一句，沒有存檔核准欄位。
         """
         admission = getattr(request, "ui_persistence", None)
         return (

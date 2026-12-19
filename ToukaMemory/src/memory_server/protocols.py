@@ -172,10 +172,6 @@ class IResourceProxy(IConversationReader, Protocol):
         """代理人的個人空間；``agent_id`` 不能當一段時回 None."""
         ...
 
-    def agent_drive_for(self, agent_id: str) -> ZonePath | None:  # noqa: IDENTITY_SSOT
-        """依 agent_id 找出真實註冊身分後的個人空間（跨身分決定論定址，不臆測角色）."""
-        ...
-
     def outputs_dir(self, identity: Any) -> ZonePath | None:
         """代理人的輸出資料夾."""
         ...
@@ -196,16 +192,8 @@ class IResourceProxy(IConversationReader, Protocol):
         """讀二進位檔（``size`` 給了只讀開頭）."""
         ...
 
-    def zone_read_json(self, zp: ZonePath, encoding: str = "utf-8") -> Any | None:
-        """讀 JSON；不存在或壞檔回 None."""
-        ...
-
     def zone_write_text(self, zp: ZonePath, content: str, encoding: str = "utf-8") -> None:
         """原子寫入文字檔."""
-        ...
-
-    def zone_write_json(self, zp: ZonePath, data: Any, indent: int = 4) -> None:
-        """寫成 JSON."""
         ...
 
     def zone_write_binary(self, zp: ZonePath, content: bytes) -> None:

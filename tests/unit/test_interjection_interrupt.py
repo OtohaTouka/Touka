@@ -96,7 +96,7 @@ def tools(monkeypatch) -> dict[str, Any]:
     fake: dict[str, Any] = {"calls": [], "on_run": None, "usage": [], "audit": []}
 
     async def run(_self, name, args, request_id, ctx, queue, call_id=None,
-                  actually_used_tools=None):
+                  actually_used_tools=None, *, for_model=False):
         fake["calls"].append(name)
         if fake["on_run"] is not None:
             fake["on_run"]()
@@ -113,7 +113,7 @@ def tools(monkeypatch) -> dict[str, Any]:
 
 def _ctx(rid: str, **extra: Any) -> dict:
     return {"protocol_manager": MagicMock(get_all_tools=AsyncMock(return_value=[])),
-            "tool_registry": {}, "memory_tool_registry": {}, "plugin_registry": {},
+            "tool_registry": {}, "memory_tool_registry": {},
             "request_id": rid, "t0": 0.0, "agent_id": "Sumi",
             "identity": AgentIdentity.for_role("Sumi", "Owner"), "provider": "Grok",
             "url": "https://api.x.test/v1/chat/completions", "api_key": "fake-key",

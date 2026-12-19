@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -51,6 +52,8 @@ _SSE = {"content-type": "text/event-stream"}
 _ZERO = {"cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}
 _MODES = ("one", "semantic", "bytes")
 _PING = b": ping\n\n"
+_PING_GAP = 0.01  # Windows 計時器一格約 0.0156 秒，實際約睡這麼久，遠小於閒置的 0.2 秒
+_CLOSE_TURNS = 3
 
 
 
@@ -94,11 +97,24 @@ def _pieces(events: list[bytes], mode: str) -> list[bytes]:
     return {"one": [body], "semantic": list(events), "bytes": byte_cuts(body)}[mode]
 
 
-class _Upstream(httpx2.AsyncByteStream):
-    """腳本化的上游位元組：bytes＝送出、float＝等幾秒、Event＝停住等它；跑完＝連線結束。"""
+@dataclass(frozen=True)
+class _PingsUntil:
+    """腳本步驟：只送 ping，送到請求到上游後第 ``seconds`` 秒（看經過時間，不排固定次數）。"""
 
-    def __init__(self, script: list) -> None:
+    seconds: float
+
+
+class _Upstream(httpx2.AsyncByteStream):
+    """腳本化的上游位元組；跑完＝連線結束。
+
+    bytes＝送出、float＝等幾秒、Event＝停住等它、``_PingsUntil``＝一直送 ping。
+    """
+
+    def __init__(self, script: list, waiting: asyncio.Event) -> None:
         self._script = script
+        self._waiting = waiting
+        loop = asyncio.get_running_loop()
+        self._opened = loop.time()  # 請求到上游的時間
         self.closed = asyncio.Event()
 
     async def __aiter__(self) -> Any:
@@ -106,11 +122,21 @@ class _Upstream(httpx2.AsyncByteStream):
             if isinstance(step, bytes):
                 yield step
             elif isinstance(step, asyncio.Event):
+                # SDK 一段讀完、處理完才要下一段（不預讀）：走到這裡＝前面的事件都已彙整
+                self._waiting.set()
                 await step.wait()
+            elif isinstance(step, _PingsUntil):
+                loop = asyncio.get_running_loop()
+                while loop.time() < self._opened + step.seconds:
+                    await asyncio.sleep(_PING_GAP)
+                    yield _PING
             else:
                 await asyncio.sleep(step)
 
     async def aclose(self) -> None:
+        # 真的連線關閉要等幾輪事件迴圈：取消時 pump 沒等這一輪收尾，取消就會比「已關」先傳回測試
+        for _ in range(_CLOSE_TURNS):
+            await asyncio.sleep(0)
         self.closed.set()
 
 
@@ -121,13 +147,14 @@ class _Wire:
         self.replies = list(replies)
         self.requests: list[httpx2.Request] = []
         self.upstreams: list[_Upstream] = []
+        self.waiting = asyncio.Event()  # 有上游停在 Event 上了
 
     def __call__(self, request: httpx2.Request) -> httpx2.Response:
         self.requests.append(request)
         reply = self.replies.pop(0)
         if isinstance(reply, httpx2.Response):
             return reply
-        upstream = _Upstream(reply)
+        upstream = _Upstream(reply, self.waiting)
         self.upstreams.append(upstream)
         return httpx2.Response(200, headers=_SSE, stream=upstream, request=request)
 
@@ -283,23 +310,39 @@ async def test_streamed_request_matches_the_u4a_wire_fixture(monkeypatch):
 # ── 兩段逾時、整輪上限、取消（D3、附註 27） ──────────────────────────────────
 
 
-@pytest.fixture
-def short(monkeypatch):
+def _shorten(monkeypatch) -> None:
     monkeypatch.setattr(stream_timeout, "FIRST_EVENT_TIMEOUT_S", _FIRST)
     monkeypatch.setattr(stream_timeout, "IDLE_TIMEOUT_S", _IDLE)
     monkeypatch.setattr(stream_timeout, "ROUND_TIMEOUT_S", _ROUND)
+
+
+@pytest.fixture
+def short(monkeypatch):
+    _shorten(monkeypatch)
 
 
 def _timeout(phase: str) -> RoundError:
     return RoundError(f"❌ **OpenAI 連線錯誤**\n\n`上游串流逾時：{phase}`")
 
 
-async def test_pings_keep_a_slow_stream_alive(monkeypatch, short):
-    """只有 ping 的 0.8 秒（超過閒置也超過首事件，沒超過整輪上限）不逾時。"""
+async def test_pings_keep_a_slow_stream_alive(monkeypatch):
+    """只有 ping 的一段撐過首事件期限（也就超過閒置），沒超過整輪上限：不逾時。
+
+    ping 送到請求到上游後「首事件期限＋半個閒置期」；首事件期限從送出前算起，停的時候一定已經
+    過了它。看經過時間、不排固定次數：以前排 16 次 0.05 秒，Windows 計時器一次常睡 0.0625 秒，
+    0.8 秒拖成 1 秒，離 1.2 秒的整輪上限只剩一點。
+
+    先用預設逾時跑一輪暖機才縮短：同一個行程第一次處理這些事件（SDK 第一次處理 completed）在
+    Windows 本機要 0.2 秒以上，比縮短的閒置還久；測試順序是打亂的（pytest-randomly），這條隨時
+    可能是行程裡第一個處理它們的。
+    """
     events = _text_events()
-    alive = [step for _ in range(16) for step in (0.05, _PING)]
-    raw, _, _ = await _round(monkeypatch, [events[0], *alive, *events[1:]])
-    assert raw["output"] == [_MSG]
+    warm, _, _ = await _round(monkeypatch, events)
+    assert warm == _final(output=[_MSG], usage=_USAGE)
+    _shorten(monkeypatch)
+    raw, _, _ = await _round(monkeypatch,
+                             [events[0], _PingsUntil(_FIRST + _IDLE / 2), *events[1:]])
+    assert raw == _final(output=[_MSG], usage=_USAGE)
 
 
 async def test_pings_forever_hit_the_round_cap(monkeypatch, short):
@@ -321,7 +364,12 @@ async def test_no_first_byte_times_out(monkeypatch, short):
     assert raw == _timeout("等不到第一個回應")
 
 
-async def test_cancel_waits_until_upstream_is_closed(monkeypatch, short):
+async def test_cancel_waits_until_upstream_is_closed(monkeypatch):
+    """上游停在半路時取消：取消傳回來時上游已關。
+
+    等上游停住才取消，不睡固定秒數；逾時用預設值（遠大於 ``_GUARD_S``），不會比取消先到。
+    取消被吞掉時只剩守衛能結束這一輪，所以守衛時間到算紅。
+    """
     wire = _Wire([_text_events()[0], asyncio.Event()]).install(monkeypatch)
     adapter = ResponsesAdapter(stream=True)
     state = await adapter.prepare_request(_request(), dict(_CTX))
@@ -330,15 +378,15 @@ async def test_cancel_waits_until_upstream_is_closed(monkeypatch, short):
         async for _ in react_core.pump_send_round(adapter.send_round(state)):
             pass
 
-    async with asyncio.timeout(_GUARD_S):
+    async with asyncio.timeout(_GUARD_S) as guard:
         task = asyncio.create_task(consume())
-        while not wire.upstreams:
-            await asyncio.sleep(0.01)
-        await asyncio.sleep(0.05)
+        await wire.waiting.wait()  # 第一個事件已讀完，上游停住
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
         assert wire.upstreams[0].closed.is_set()  # 取消傳回來時上游已關
+    # 守衛時間到也會從 await task 冒出 CancelledError；取消被吞掉、靠守衛才結束的要算紅
+    assert not guard.expired()
     await adapter.close(state)
 
 
@@ -347,7 +395,7 @@ async def test_cancel_waits_until_upstream_is_closed(monkeypatch, short):
 
 def _loop_ctx(rid: str) -> dict:
     return {**_CTX, "protocol_manager": MagicMock(get_all_tools=AsyncMock(return_value=[])),
-            "tool_registry": {}, "memory_tool_registry": {}, "plugin_registry": {},
+            "tool_registry": {}, "memory_tool_registry": {},
             "request_id": rid, "t0": 0.0, "agent_id": "Sumi",
             "identity": AgentIdentity.for_role("Sumi", "Owner")}
 
@@ -415,15 +463,19 @@ async def test_stream_that_never_opened_books_nothing(monkeypatch, booked):
     assert (booked, events) == ([], [])
 
 
-async def test_cancelled_stream_books_an_estimate(monkeypatch, booked, short):
+async def test_cancelled_stream_books_an_estimate(monkeypatch, booked):
+    """收到「abcdefg」後被取消：照估算記一次。
+
+    等上游停住才取消、逾時用預設值、守衛時間到算紅，理由見
+    ``test_cancel_waits_until_upstream_is_closed``。
+    """
     wire = _Wire([_delta("abcdefg"), asyncio.Event()]).install(monkeypatch)
     loop = react_core.run_react_loop(ResponsesAdapter(stream=True), _request(), _loop_ctx("r-c"))
-    async with asyncio.timeout(_GUARD_S):
+    async with asyncio.timeout(_GUARD_S) as guard:
         task = asyncio.create_task(anext(loop))
-        while not wire.upstreams:
-            await asyncio.sleep(0.01)
-        await asyncio.sleep(0.05)
+        await wire.waiting.wait()  # 「abcdefg」已彙整，上游停住
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
+    assert not guard.expired()  # 同上：是取消結束的，不是守衛
     assert booked == [{"prompt_tokens": 55, **_ZERO, "completion_tokens": 2}]

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { adminLogin, createSoul, disableHooks, latestSessionId, retitleChat, savedMessages, savedSnapshot, setChatHome } from "./lib/api";
-import { CANARY_API_KEY, FAKE_AFTER_TOOL_REPLY, FAKE_TEXT_REPLY, MODEL_400_REQUEST, MODEL_HOLD_REQUEST, SOUL_ID, writeRequest } from "./lib/constants";
+import { CANARY_API_KEY, FAKE_AFTER_TOOL_REPLY, FAKE_BEFORE_TOOL_TEXT, FAKE_TEXT_REPLY, MODEL_400_REQUEST, MODEL_HOLD_REQUEST, SOUL_ID, writeRequest } from "./lib/constants";
 import { modelCalls, modelHolding, releaseModel, resetRecorders } from "./lib/control";
 import { approveButton } from "./lib/hook_checks";
 import {
@@ -10,13 +10,16 @@ import {
   expectLastReplyMarkedFailed,
   expectNoSaveNotice,
   loginInBrowser,
+  newChatWith,
   openChat,
+  reloadAndSettle,
   renameChat,
   selectSoul,
   sendMessage,
   setChatAsHome,
   shot,
   unsetChatHome,
+  waitForModelPicker,
 } from "./lib/ui";
 
 let adminToken = "";
@@ -59,11 +62,6 @@ async function openHome(page: Page, title: string): Promise<void> {
   await page.getByRole("treeitem", { name: new RegExp(`，家對話：${title}`) }).getByTitle(title).click();
 }
 
-async function newChatWith(page: Page, soul: string): Promise<void> {
-  await page.getByRole("button", { name: "新增對話" }).click();
-  await selectSoul(page, soul);
-}
-
 /** 舊家只能看（ADR-0306）：輸入框換成說明和「設為家」。 */
 async function expectOldHomeReadOnly(page: Page): Promise<void> {
   await expect(page.getByTestId("old-home-notice")).toBeVisible();
@@ -85,16 +83,7 @@ async function expectOldHomeRefused(page: Page, sessionId: string, text: string)
   await composer(page).fill("");
 }
 
-/** 重新整理，等畫面查完這段對話的串流狀態、該做的請求都做完。 */
-async function reloadAndSettle(page: Page): Promise<void> {
-  const checked = page.waitForResponse((response) => response.url().includes("/stream/state"));
-  await page.reload();
-  await composer(page).waitFor();
-  await checked;
-  await page.waitForLoadState("networkidle");
-}
-
-// API 準備要排在瀏覽器登入之前：再登入會換掉瀏覽器的 refresh token。
+// API 準備排在瀏覽器登入之前（以前再登入會換掉瀏覽器的 refresh token；ADR-0334 之後每次登入各算一處，順序照舊）。
 test.beforeEach(async ({ page }) => {
   adminToken = await adminLogin();
   await disableHooks(adminToken);
@@ -417,7 +406,7 @@ test("有工具步驟的回覆，重新整理之後內容仍然完整", async ({
   await reloadAndSettle(page);
 
   await expect(page.getByText(FAKE_AFTER_TOOL_REPLY).first()).toBeVisible();
-  await expect(page.locator("[data-index]").last().getByText("write").first()).toBeVisible();
+  await expect(page.locator("[data-index]").last().getByText(/已調用 1 個工具：write/)).toBeVisible();
   await expectNoSaveNotice(page);
   expect((await savedSnapshot(adminToken, id)).revision).toBe(before.revision);
   const replies = (await savedMessages(adminToken, id)).filter((message) => message.role === "assistant");
@@ -425,8 +414,41 @@ test("有工具步驟的回覆，重新整理之後內容仍然完整", async ({
   await shot(page, info, "tool-steps-after-reload");
 });
 
-test("原頁來不及存完整內容就關掉：重新整理時補回工具步驟", async ({ page }) => {
-  // 收尾的完整保存送不出去，存檔只有後端存的文字版
+/**
+ * 最後一則回覆裡，這幾段字照順序出現（找不到算 -1）。跳出來的通知（例如「已切換至…」）也帶
+ * `data-index`、排在對話後面，所以要排除；再重試到順序對為止，和其他斷言一樣會等。
+ */
+async function expectInOrderInLastReply(page: Page, ...texts: (string | RegExp)[]): Promise<void> {
+  const lastItem = page.locator("[data-index]:not([data-sonner-toast])").last();
+  await expect(async () => {
+    const content = (await lastItem.textContent()) ?? "";
+    const positions = texts.map((text) => (typeof text === "string" ? content.indexOf(text) : content.search(text)));
+    expect(positions[0]).toBeGreaterThanOrEqual(0);
+    for (let i = 1; i < positions.length; i += 1) expect(positions[i]).toBeGreaterThan(positions[i - 1]);
+  }).toPass();
+}
+
+test("同一輪先寫字再叫工具：工具排在兩段字中間，重新整理後一樣（chat-readability A2）", async ({ page }, info) => {
+  await sendMessage(page, writeRequest(`session-order-${Date.now()}.txt`));
+  await approveButton(page).click();
+  await expect(page.getByText(FAKE_AFTER_TOOL_REPLY).first()).toBeVisible();
+  await turnEnded(page);
+  const expectInOrder = () =>
+    expectInOrderInLastReply(page, FAKE_BEFORE_TOOL_TEXT, /已調用 1 個工具/, FAKE_AFTER_TOOL_REPLY);
+  await expectInOrder();
+  await shot(page, info, "text-tools-text");
+
+  await reloadAndSettle(page);
+  await expect(page.getByText(FAKE_AFTER_TOOL_REPLY).first()).toBeVisible();
+  await expectInOrder();
+  const id = await latestSessionId(adminToken);
+  const reply = (await savedMessages(adminToken, id)).filter((message) => message.role === "assistant").at(-1);
+  const [step] = (reply?.steps ?? []) as { textAt?: unknown }[];
+  expect(step?.textAt).toBe(FAKE_BEFORE_TOOL_TEXT.length);
+});
+
+test("原頁來不及存完整內容就關掉：後端存的那份已有工具步驟，重新整理後還在", async ({ page }) => {
+  // 收尾的完整保存送不出去，存檔只有後端存的那份；後端連工具步驟一起存（ADR-0319 第 8 點）
   await page.route("**/v1/ui/sessions/*", async (route) => {
     const body = route.request().postData() ?? "";
     if (route.request().method() === "POST" && body.includes(FAKE_AFTER_TOOL_REPLY)) await route.abort();
@@ -437,16 +459,18 @@ test("原頁來不及存完整內容就關掉：重新整理時補回工具步�
   await approveButton(page).click();
   await expect(page.getByRole("button", { name: "重新核對保存結果" })).toBeVisible();
   const id = await latestSessionId(adminToken);
-  const textOnly = await savedSnapshot(adminToken, id);
+  const serverCopy = await savedSnapshot(adminToken, id);
   const stored = (await savedMessages(adminToken, id)).filter((message) => message.role === "assistant");
-  expect(stored.at(-1)?.steps ?? []).toHaveLength(0);
+  expect(stored.at(-1)?.steps?.length ?? 0).toBeGreaterThan(0);
   await page.unroute("**/v1/ui/sessions/*");
 
   await reloadAndSettle(page);
 
   await turnEnded(page);
   await expectNoSaveNotice(page);
-  await expect.poll(async () => (await savedSnapshot(adminToken, id)).revision).not.toBe(textOnly.revision);
+  await expect(page.locator("[data-index]").last().getByText("write").first()).toBeVisible();
+  // 重新整理時從緩衝區重播這一輪，把完整內容（核准卡等）存回去：版本一定會變
+  await expect.poll(async () => (await savedSnapshot(adminToken, id)).revision).not.toBe(serverCopy.revision);
   const replies = (await savedMessages(adminToken, id)).filter((message) => message.role === "assistant");
   expect(replies.at(-1)?.steps?.length ?? 0).toBeGreaterThan(0);
 });
@@ -492,4 +516,29 @@ test("模型失敗前另一個裝置先改過這段對話：照舊提示，失�
   await shot(page, info, "failed-after-other-device");
   expect((await savedMessages(adminToken, id)).some((message) => message.generationFailed)).toBe(false);
   expect((await savedSnapshot(adminToken, id)).session.title).toBe("另一個裝置改過名");
+});
+
+// e2e-hooks-flake：輸入框比模型清單先出現；清單還沒回來就送，不送出、說清楚在等清單，文字留著。
+const MODEL_LIST_DELAY_MS = 2_000;
+
+test("模型清單還沒回來就按送出：提示還在載入、文字留著；清單回來後再送就有回覆", async ({ page }, info) => {
+  // 只延後清單本身（不碰 /v1/models/refresh、/{id}/health、lifecycle-alerts）；換頁那次會打兩次，都延後
+  await page.route((url) => url.pathname === "/v1/models", async (route) => {
+    if (route.request().method() === "GET") await new Promise((resolve) => setTimeout(resolve, MODEL_LIST_DELAY_MS));
+    await route.fallback();
+  });
+  // 不能用 openChat：它會等選單選好，就測不到清單還沒回來的那一段
+  await page.goto("/?view=chat");
+  await composer(page).waitFor();
+  const text = "模型清單還沒回來就送出的這一句";
+  await sendMessage(page, text);
+  await expect(page.getByText("模型清單還在載入，請稍等一下再送出。")).toBeVisible();
+  await expect(composer(page)).toHaveValue(text);
+  await shot(page, info, "models-loading");
+
+  await waitForModelPicker(page);
+  await composer(page).press("Enter");
+  await expect(page.getByText(FAKE_TEXT_REPLY).first()).toBeVisible();
+  // 模型剛好收到一次：第一次按 Enter 真的沒有送出去
+  expect((await modelCalls()).filter((call) => call.lastText.includes(text))).toHaveLength(1);
 });

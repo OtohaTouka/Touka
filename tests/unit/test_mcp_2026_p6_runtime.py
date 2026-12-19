@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from types import SimpleNamespace
 from typing import Any
 
@@ -510,6 +510,168 @@ async def test_icon_remote_fetch_is_same_origin_no_credentials_no_redirect_and_m
             {"Accept": "image/png, image/jpeg"},
         )
     ]
+
+
+def _jpeg(*segments: bytes) -> bytes:
+    return b"\xff\xd8" + b"".join(segments)
+
+
+_APP0 = b"\xff\xe0\x00\x04ab"
+
+
+def _sof0(height: int, width: int) -> bytes:
+    size = height.to_bytes(2, "big") + width.to_bytes(2, "big")
+    return b"\xff\xc0\x00\x0b\x08" + size + b"\x01\x01\x11\x00"
+
+
+_SOF0_32X16 = _sof0(16, 32)
+
+
+async def _icon(payload: bytes, mime: str = "image/jpeg") -> tuple[list[Any], list[Any]]:
+    src = f"data:{mime};base64,{base64.b64encode(payload).decode('ascii')}"
+    return await McpIconService().sanitize_icons([{"src": src}], server_url=None)
+
+
+@pytest.mark.parametrize("frame", [_SOF0_32X16, b"\xff\xc2" + _SOF0_32X16[2:]], ids=["base", "pro"])
+async def test_jpeg_icon_size_is_read_from_the_frame_header(frame: bytes):
+    """一般的與漸進式的 JPEG 都認得."""
+    accepted, issues = await _icon(_jpeg(_APP0, frame))
+    assert (accepted[0]["sizes"], accepted[0]["mimeType"]) == ("32x16", "image/jpeg")
+    assert issues == []
+
+
+@pytest.mark.parametrize(
+    ("payload", "code"),
+    [
+        (_jpeg(), "invalid_magic"),
+        (_jpeg(b"\xff\xe0\x00\x00" + b"\x00" * 32), "invalid_magic"),
+        (_jpeg(b"\xff\xe0\x00\x01" + b"\x00" * 32), "invalid_magic"),
+        (_jpeg(b"\xff\xe0\xff\xff" + b"\x00" * 32), "invalid_magic"),  # 說自己比檔案還長
+        (_jpeg(_APP0, _SOF0_32X16[:-5]), "invalid_magic"),  # 斷在尺寸中間
+        (_jpeg(b"\xff\xd8" * 4000), "invalid_magic"),
+        (_jpeg(b"\x00" * 60_000), "invalid_magic"),
+        (_jpeg(_APP0, _sof0(65_535, 65_535)), "invalid_dimensions"),
+        (_jpeg(_APP0, _sof0(0, 32)), "invalid_dimensions"),
+    ],
+    ids=[
+        "empty", "length-0", "length-1", "longer-than-file", "cut-in-the-size", "only-markers",
+        "only-zeros", "too-big", "no-height",
+    ],
+)
+async def test_a_broken_jpeg_is_refused_without_going_round_in_circles(payload: bytes, code: str):
+    """每個位元組最多看幾次；原地打轉的話，計時器停不了它（同步程式），所以用次數擋."""
+
+    class _Counted(bytes):
+        looks = 0
+
+        def __getitem__(self, where: Any) -> Any:
+            type(self).looks += 1
+            assert self.looks <= 4 * len(self) + 100, "在原地打轉"
+            return super().__getitem__(where)
+
+    async def _fetch(_url: str, _headers: dict[str, str]) -> tuple[int, str, bytes]:
+        return 200, "image/jpeg", _Counted(payload)
+
+    accepted, issues = await McpIconService(fetch=_fetch).sanitize_icons(
+        [{"src": "https://mcp.example.test/icon.jpg"}], server_url="https://mcp.example.test/mcp"
+    )
+    assert accepted == []
+    assert [issue.code for issue in issues] == [code]
+
+
+@pytest.mark.parametrize(
+    ("payload", "mime", "code"),
+    [
+        (_jpeg(_APP0, _SOF0_32X16), "image/png", "mime_mismatch"),
+        (b"GIF89a" + b"\x00" * 40, "image/png", "invalid_magic"),
+        (b"\x89PNG\r\n\x1a\n", "image/png", "invalid_magic"),
+        (b"\x89PNG\r\n\x1a\n" + b"\x00" * (1024 * 1024), "image/png", "too_large"),
+    ],
+    ids=["other-type", "neither", "cut-png", "too-many-bytes"],
+)
+async def test_an_icon_that_is_not_what_it_says_is_refused(payload: bytes, mime: str, code: str):
+    accepted, issues = await _icon(payload, mime)
+    assert accepted == []
+    assert [issue.code for issue in issues] == [code]
+
+
+_HEAD = "HTTP/1.1 {}\r\nConnection: close\r\nContent-Type: image/png\r\n{}\r\n"
+
+
+@asynccontextmanager
+async def _icon_host(head: str, chunk: bytes = b"", *, times: int = 1):
+    """本機的圖示伺服器，把 ``chunk`` 送 ``times`` 次。回 (網址, 收到的路徑)."""
+    paths: list[str] = []
+
+    async def _serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        paths.append((await reader.readuntil(b"\r\n\r\n")).split(b" ")[1].decode())
+        with suppress(ConnectionError):
+            writer.write(head.encode())
+            for _ in range(times):
+                writer.write(chunk)
+                await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_server(_serve, "127.0.0.1", 0)
+    try:
+        yield f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}/icon.png", paths
+    finally:
+        server.close()
+
+
+async def test_fetching_an_icon_does_not_follow_a_redirect(monkeypatch: pytest.MonkeyPatch):
+    """也不走系統設定的代理：那會把內部網址交給別人."""
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")
+    monkeypatch.setenv("NO_PROXY", "")
+    head = _HEAD.format("302 Found", "Location: /secret\r\nContent-Length: 0\r\n")
+    async with _icon_host(head) as (url, paths):
+        status, _mime, _payload = await asyncio.wait_for(McpIconService._fetch_remote(url, {}), 10)
+    assert status == 302
+    assert paths == ["/icon.png"]
+
+
+@pytest.mark.parametrize("how", ["says-so", "keeps-coming"])
+async def test_fetching_an_icon_stops_when_it_is_too_big(how: str):
+    """說自己太大的不下載；沒說的，超過上限就停。伺服器只送上限的兩倍，收得完就是沒停."""
+    says = how == "says-so"
+    head = _HEAD.format("200 OK", "Content-Length: 999999999\r\n" if says else "")
+    async with _icon_host(head, b"" if says else b"x" * 65_536, times=8) as (url, _paths):
+        with pytest.raises(ValueError, match="icon bytes exceed"):
+            await asyncio.wait_for(McpIconService._fetch_remote(url, {}), 10)
+
+
+_GOOD = f"data:image/jpeg;base64,{base64.b64encode(_jpeg(_APP0, _SOF0_32X16)).decode('ascii')}"
+
+
+@pytest.mark.parametrize(
+    "src",
+    [
+        "https://[bad/icon.png",
+        "https://mcp.example.test/icon.png\n",
+        "https://mcp.example.test/i\tcon.png",
+        "https://mcp.example.test/" + "a" * 70_000,
+    ],
+    ids=["bracket", "line-end", "tab", "too-long"],
+)
+async def test_an_icon_with_a_broken_address_is_only_noted(src: str):
+    """網址寫壞只少這一張（用真的抓圖程式：還沒連線就會被 httpx 拒絕）."""
+    accepted, issues = await McpIconService().sanitize_icons(
+        [{"src": src}, {"src": _GOOD}], server_url="https://mcp.example.test/mcp"
+    )
+    assert [issue.code for issue in issues] == ["fetch_failed"]
+    assert len(accepted) == 1
+
+
+async def test_an_icon_fetch_that_is_cancelled_stays_cancelled():
+    """按停止要真的停，不能當成「少一張圖」繼續跑."""
+
+    async def _fetch(_url: str, _headers: dict[str, str]) -> tuple[int, str, bytes]:
+        raise asyncio.CancelledError
+
+    with pytest.raises(asyncio.CancelledError):
+        await McpIconService(fetch=_fetch).sanitize_icons(
+            [{"src": "https://mcp.example.test/a.png"}], server_url="https://mcp.example.test/mcp"
+        )
 
 
 @pytest.mark.parametrize(

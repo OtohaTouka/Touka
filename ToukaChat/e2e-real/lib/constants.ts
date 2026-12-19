@@ -1,23 +1,44 @@
 import os from "node:os";
 import path from "node:path";
 
-// 固定埠：前端建置時要寫死後端網址；被占用就報錯，不碰別的程式（ADR-0295）。
+// 五個埠一組：預設 4901～4905，設 E2E_REAL_PORT_BASE 就整組換（ADR-0295 決定 16）。
+// 前端建置時寫死後端網址，換了要重建；被占用就報錯，不碰別的程式。
+const DEFAULT_PORT_BASE = 4901;
+const MIN_PORT_BASE = 1024;
+const MAX_PORT_BASE = 65531;
+
+function portBase(): number {
+  const raw = process.env.E2E_REAL_PORT_BASE;
+  if (raw === undefined || raw === "") return DEFAULT_PORT_BASE;
+  const base = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
+  if (!(base >= MIN_PORT_BASE && base <= MAX_PORT_BASE)) {
+    throw new Error(`E2E_REAL_PORT_BASE must be a whole number from ${MIN_PORT_BASE} to ${MAX_PORT_BASE}: ${raw}`);
+  }
+  return base;
+}
+
+const PORT_BASE = portBase();
 export const LOOPBACK = "127.0.0.1";
-export const FAKE_MODEL_PORT = 4901;
-export const API_PORT = 4902;
-export const WEB_PORT = 4903;
-export const HOOK_SINK_PORT = 4904;
-export const FAKE_MCP_PORT = 4905;
+export const FAKE_MODEL_PORT = PORT_BASE;
+export const API_PORT = PORT_BASE + 1;
+export const WEB_PORT = PORT_BASE + 2;
+export const HOOK_SINK_PORT = PORT_BASE + 3;
+export const FAKE_MCP_PORT = PORT_BASE + 4;
 export const FAKE_MODEL_ORIGIN = `http://${LOOPBACK}:${FAKE_MODEL_PORT}`;
 export const API_ORIGIN = `http://${LOOPBACK}:${API_PORT}`;
 export const WEB_ORIGIN = `http://${LOOPBACK}:${WEB_PORT}`;
 export const HOOK_SINK_ORIGIN = `http://${LOOPBACK}:${HOOK_SINK_PORT}`;
+// 產品的 HTTP 客戶端閒置 5 秒就丟連線，Node 預設也是 5 秒；兩邊同時到期時，客戶端可能拿已關的連線送請求。
+// 假伺服器撐久一點，永遠是客戶端先丟（ADR-0295 決定 15）。
+export const SERVER_KEEP_ALIVE_MS = 3_600_000;
 
 export const CHAT_ROOT = path.resolve(__dirname, "..", "..");
 export const REPO_ROOT = path.resolve(CHAT_ROOT, "..");
 
-// 輸出都在 repo 外面；CI 把這個資料夾傳成產物。
-export const OUTPUT_DIR = process.env.E2E_REAL_OUTPUT_DIR || path.join(os.tmpdir(), "touka-e2e-real");
+// 輸出都在 repo 外面；CI 把這個資料夾傳成產物。換了埠就換一個資料夾，兩套同時跑不會寫到同一處。
+export const OUTPUT_DIR =
+  process.env.E2E_REAL_OUTPUT_DIR ||
+  path.join(os.tmpdir(), PORT_BASE === DEFAULT_PORT_BASE ? "touka-e2e-real" : `touka-e2e-real-${PORT_BASE}`);
 export const SHOTS_DIR = path.join(OUTPUT_DIR, "shots");
 export const BACKEND_LOG = path.join(OUTPUT_DIR, "backend.log");
 
@@ -36,16 +57,85 @@ export const ASK_TIMED_OUT_TOOL_RESULT = "未在時限內回答";
 export const MCP_FORM_MESSAGE = "實際驗證：請填這個欄位";
 export const MCP_SERVER = "e2e";
 export const MCP_TOOL = `${MCP_SERVER}__ask_form`;
+export const FAKE_MCP_ORIGIN = `http://${LOOPBACK}:${FAKE_MCP_PORT}`;
+// 和 ToukaProxy/src/protocols/manager.py `_on_connection_lost` 的 WARNING 同一句開頭：產品判定這條 MCP 連線斷了
+export const MCP_LOST_LOG_LINE = `MCP 連線中斷 server=${MCP_SERVER}`;
+// 每次重連一行（JSON）；CI 會把整個輸出資料夾當產物傳出去（ADR-0295 決定 15）
+export const MCP_RECONNECTS_LOG = path.join(OUTPUT_DIR, "mcp-reconnects.log");
 export const SUBAGENT_GOAL = "實際驗證：子代理的目標";
+// 子代理卡片（ADR-0342 PR B）：每個情境的目標後面帶不同的字，Token Usage 才分得出是哪一次
+export const SUBAGENT_HOLD_GOAL = "實際驗證：扣住的子代理";
+export const MISSING_FILE = "e2e-no-such-file.txt";
+export const SUBAGENT_STEPS_GOAL = "實際驗證：看步驟的子代理 E2E_SEQ_LOOK_AROUND:step";
+// 子代理的完整結果（ADR-0359）：目標帶這個字，假模型就回一段超過結果欄上限（4000 字）的文字
+export const LONG_REPLY_REQUEST = "E2E_LONG_REPLY";
+export const LONG_REPLY_HEAD = "長回覆的開頭記號";
+export const LONG_REPLY_TAIL = "長回覆的結尾記號";
+export const LONG_REPLY = [LONG_REPLY_HEAD, ...Array.from({ length: 900 }, (_, i) => `第 ${i + 1} 行內容`), LONG_REPLY_TAIL].join("\n");
+// 工具參數裡的這個字，假模型換成上一個工具結果裡的 output_id
+export const OUTPUT_ID_SLOT = "E2E_OUTPUT_ID";
+// 審查員（auto_reviewer）的系統提示開頭，和 ToukaProxy/src/services/auto_reviewer.py 的 SYSTEM_PROMPT 同一句
+export const REVIEWER_PROMPT_START = "You review ONE pending action";
+export const REVIEWER_REASON = "實際驗證：假審查員放行";
+// 審查員的新標準（專用空間的專案）：看到代理人引用的話就記成授權，範圍固定寫這句（ADR-0357）
+export const CITED_BLOCK_START = "<cited_owner_messages>\n";
+export const REVIEWER_GRANT_SCOPE = "在這個專案派子代理";
+// 使用者在輸入框說的話，和靈魂之後引用的那一段
+export const STANDING_WORDS = "先說一聲：以後在這個專案派子代理都不用問我";
+export const CITED_WORDS = "在這個專案派子代理都不用問";
 export const TASK_SUBJECTS = { T1: "實際驗證：第一個任務", T2: "實際驗證：第二個任務" };
+// 任務清單畫面（ADR-0343 PR 4）
+export const TASK_RUN_GOAL = "實際驗證：任務清單";
+export const TASK_RUN_STEPS = { R1: "實際驗證：先讀資料", R2: "實際驗證：再寫報告" };
+export const TASK_ADDED = "實際驗證：加上的步驟";
+export const TASK_EDITED = "實際驗證：改過的步驟";
+// 給模型的「最近完成」每筆標哪段對話（ADR-0343 §24）、一般對話只列這段對話的（§28），和清單前的
+// 說法提醒；原文在 ToukaProxy/src/services/continuity_service.py 的 RECENT_LABEL_HERE、
+// NONE_RECORDED、ACTIVITY_RECORD、RECENT_CURRENT_LIST、RECENT_ELSEWHERE、OTHER_LIST_TASK_DONE 與
+// src/services/mission_status.py 的 PLAIN_PROGRESS_WORDS，改那邊要一起改這裡
+export const RECENT_HERE_NONE = "- Recently completed (this conversation, last 7 days, newest first, max 3): none recorded (activity record)";
+export const RECENT_CURRENT_TAG = "(current task list)";
+export const RECENT_ELSEWHERE_TAG = "(another conversation)";
+export const OTHER_LIST_TASK_DONE = "a task done";
+export const PLAIN_PROGRESS_WORDS = "跟使用者說進度時用一般說法";
+
+// 回合卡片（ADR-0341 PR 3）：靈魂在專案裡改檔時寫進去的內容
+export const PROJECT_WRITE_CONTENT = "let score = 1;\n";
+// 審批卡收起來的那一列，和 ToukaProxy/src/services/approval_flow.py 的 CARD_OTHER_FIELDS_KEY 同一個字
+export const CARD_OTHER_FIELDS = "(other fields)";
+// 模型多塞的欄位（ADR-0345）：數字鍵在前端一定排最前；_ctx 是執行時系統會蓋掉的鍵，塞滿換行
+const CARD_PADDING: Record<string, string> = {
+  ...Object.fromEntries(Array.from({ length: 6 }, (_, i) => [String(i), "\n".repeat(40)])),
+  _ctx: `${"\n".repeat(60)}x`,
+};
 
 // 假模型看使用者訊息裡的標記決定叫哪個工具，`:` 後面是檔名。
 const TOOL_REQUESTS: Record<string, { tool: string; args: (fileName: string) => object }> = {
   E2E_CALL_WRITE: { tool: "write", args: (path) => ({ scope: "personal", path, content: "x" }) },
+  E2E_CALL_PROJECTWRITE: {
+    tool: "write",
+    args: (path) => ({ scope: "project", path, content: PROJECT_WRITE_CONTENT }),
+  },
+  E2E_CALL_PADDED_WRITE: {
+    tool: "write",
+    args: (path) => ({ ...CARD_PADDING, scope: "personal", path, content: "x" }),
+  },
   // 讀不存在的檔：工具開始跑之後才失敗
   E2E_CALL_READ: { tool: "read", args: (path) => ({ scope: "personal", path }) },
   // 少了必要參數 content
   E2E_CALL_BAD_WRITE: { tool: "write", args: (path) => ({ scope: "personal", path }) },
+  // 路徑夾著看不見的字：審批卡要把它們畫成記號（ADR-0346）
+  E2E_CALL_HIDDEN_WRITE: {
+    tool: "write",
+    args: (name) => ({ scope: "personal", path: hiddenCharsPath(name), content: "x" }),
+  },
+  // 申請安裝技能市場裡的技能：跳出技能安裝視窗（ADR-0347）
+  E2E_CALL_SKILL_INSTALL: { tool: "request_skill_install", args: (skill_id) => ({ skill_id }) },
+  // 路徑夾著換頁字元：卡片畫不出執行時的讀法，不問人就拒絕
+  E2E_CALL_UNSHOWABLE_WRITE: {
+    tool: "write",
+    args: (name) => ({ scope: "personal", path: unshowablePath(name), content: "x" }),
+  },
   E2E_CALL_ASK: {
     tool: "ask_user",
     args: () => ({ questions: [{ question: ASK_QUESTION, options: [ASK_ANSWER, "停下"] }] }),
@@ -56,6 +146,14 @@ const TOOL_REQUESTS: Record<string, { tool: string; args: (fileName: string) => 
     args: () => ({ questions: [{ question: ASK_QUESTION, options: [ASK_ANSWER, "停下"] }], _timeout: 3 }),
   },
   E2E_CALL_SUBAGENT: { tool: "dispatch_subagent", args: () => ({ goal: SUBAGENT_GOAL }) },
+  // 派一個會用兩個工具的子代理，它每個工具做完後扣住（ADR-0359）
+  E2E_CALL_SUBAGENT_STEPS: { tool: "dispatch_subagent", args: () => ({ goal: SUBAGENT_STEPS_GOAL }) },
+  E2E_CALL_SUBAGENT_HOLD: { tool: "dispatch_subagent", args: (tag) => ({ goal: subagentHoldGoal(tag) }) },
+  // 派一個會寫專案檔的子代理，子代理自己的第一次模型呼叫先扣住（sub-wait，ADR-0341 修訂）
+  E2E_CALL_SUBAGENT_PROJECTWRITE: {
+    tool: "dispatch_subagent",
+    args: (path) => ({ goal: `E2E_CALL_PROJECTWRITE:${path} ${MODEL_HOLD_REQUEST}` }),
+  },
   E2E_CALL_MISSION: {
     tool: "mission_tools",
     args: () => ({
@@ -72,8 +170,65 @@ const TOOL_REQUESTS: Record<string, { tool: string; args: (fileName: string) => 
     tool: "mission_tools",
     args: (task_id) => ({ action: "update_status", task_id, status: "DONE" }),
   },
+  E2E_CALL_TASK_ADD: {
+    tool: "mission_tools",
+    args: (task_id) => ({ action: "add_tasks", tasks: [{ task_id, description: TASK_ADDED }] }),
+  },
+  E2E_CALL_TASK_EDIT: {
+    tool: "mission_tools",
+    args: (task_id) => ({ action: "edit_task", task_id, description: TASK_EDITED }),
+  },
+  E2E_CALL_TASK_REMOVE: { tool: "mission_tools", args: (task_id) => ({ action: "remove_task", task_id }) },
   E2E_CALL_MCP: { tool: MCP_TOOL, args: () => ({}) },
 };
+
+const RUN_INIT = {
+  tool: "mission_tools",
+  args: {
+    action: "initialize",
+    goal: TASK_RUN_GOAL,
+    tasks: Object.entries(TASK_RUN_STEPS).map(([task_id, description]) => ({ task_id, description })),
+  },
+};
+const runStatus = (task_id: string, status: string) => ({
+  tool: "mission_tools",
+  args: { action: "update_status", task_id, status },
+});
+
+// 同一輪連續叫幾個工具：每個工具結果回來後叫下一個，全部叫完才回文字（ADR-0343 PR 4）。
+const TOOL_SEQUENCES: Record<string, { tool: string; args: object }[]> = {
+  E2E_SEQ_TASK_RUN: [RUN_INIT, runStatus("R1", "DOING"), runStatus("R1", "DONE")],
+  E2E_SEQ_TASK_ALL: [
+    RUN_INIT, runStatus("R1", "DOING"), runStatus("R1", "DONE"), runStatus("R2", "DOING"), runStatus("R2", "DONE"),
+  ],
+  // 先引用使用者較早說過的話，下一則回覆再派子代理（ADR-0357）
+  E2E_SEQ_CITE: [
+    { tool: "cite_owner_message", args: { quote: CITED_WORDS } },
+    { tool: "dispatch_subagent", args: { goal: SUBAGENT_GOAL } },
+  ],
+  // 派一個回很長的子代理，再用結果裡的編號讀全文（ADR-0359）
+  E2E_SEQ_FULL_OUTPUT: [
+    { tool: "dispatch_subagent", args: { goal: `實際驗證：寫很長的子代理 ${LONG_REPLY_REQUEST}` } },
+    { tool: "read_subagent_output", args: { output_id: OUTPUT_ID_SLOT } },
+  ],
+  // 之後的回合再讀一次：編號只能從 <continuity> 拿
+  E2E_SEQ_READ_AGAIN: [{ tool: "read_subagent_output", args: { output_id: OUTPUT_ID_SLOT } }],
+  // 子代理自己用的：讀一個不存在的檔（失敗），再找檔案（沒有符合的也算成功）
+  E2E_SEQ_LOOK_AROUND: [
+    { tool: "read", args: { scope: "personal", path: MISSING_FILE } },
+    { tool: "find", args: { scope: "personal", pattern: "*.txt" } },
+  ],
+  // 連派 4 次子代理（Auto 會送審）：前 3 次審查員轉人、人按拒絕，第 4 次熔斷不送審（ADR-0355）
+  E2E_SEQ_REVIEW_BREAKER: Array.from({ length: 4 }, () => ({ tool: "dispatch_subagent", args: { goal: SUBAGENT_GOAL } })),
+};
+
+/** 這一輪要連續叫的工具；`:step` 時每個工具結果回來後先扣住那次呼叫，等 releaseModel。 */
+export function toolSequenceIn(text: string): { steps: { tool: string; args: string }[]; holdEachStep: boolean } | null {
+  const match = text.match(/(E2E_SEQ_[A-Z_]+):(\S+)/);
+  const steps = match && TOOL_SEQUENCES[match[1]];
+  if (!steps) return null;
+  return { steps: steps.map((step) => ({ tool: step.tool, args: JSON.stringify(step.args) })), holdEachStep: match[2] === "step" };
+}
 
 /** 使用者訊息裡的標記對應到的工具呼叫；沒有標記回 null。 */
 export function toolRequestIn(text: string): { tool: string; args: string } | null {
@@ -87,12 +242,100 @@ export function writeRequest(fileName: string): string {
   return `E2E_CALL_WRITE:${fileName} 請寫一個檔案`;
 }
 
+/** 假模型看到就叫 write 工具，寫進對話綁的專案。 */
+export function projectWriteRequest(fileName: string): string {
+  return `E2E_CALL_PROJECTWRITE:${fileName} 請改專案裡的檔`;
+}
+
+/** 和 writeRequest 一樣叫 write，但參數多塞數字鍵與 _ctx（審批卡要收成最後一列）。 */
+export function paddedWriteRequest(fileName: string): string {
+  return `E2E_CALL_PADDED_WRITE:${fileName} 請寫一個檔案`;
+}
+
 export function readRequest(fileName: string): string {
   return `E2E_CALL_READ:${fileName} 請讀這個檔案`;
 }
 
 export function badWriteRequest(fileName: string): string {
   return `E2E_CALL_BAD_WRITE:${fileName} 請寫一個檔案`;
+}
+
+// 審批卡畫看不見的字用的括號，和 ToukaProxy/src/utils/card_text.py 的 MARK_OPEN、MARK_CLOSE 同樣的字
+const CARD_MARK_OPEN = String.fromCodePoint(0x27e8);
+const CARD_MARK_CLOSE = String.fromCodePoint(0x27e9);
+// 不換行空格、零寬空格、右到左覆寫。原始碼裡一律用碼位寫，不放看不見的字
+export const HIDDEN_PATH_CODES = [0xa0, 0x200b, 0x202e];
+const FORM_FEED = String.fromCodePoint(0x0c);
+
+/** 卡上看到的記號，例如 ⟨U+200B⟩。 */
+export function cardMarker(code: number): string {
+  return `${CARD_MARK_OPEN}U+${code.toString(16).toUpperCase().padStart(4, "0")}${CARD_MARK_CLOSE}`;
+}
+
+/** 檔名後面依序接每個看不見的字和一個數字：name + 不換行空格 + "0" + 零寬空格 + "1" + 右到左覆寫 + "2.txt"。 */
+export function hiddenCharsPath(name: string): string {
+  return `${name}${HIDDEN_PATH_CODES.map((code, i) => `${String.fromCodePoint(code)}${i}`).join("")}.txt`;
+}
+
+/** 卡上應該看到的路徑：每個看不見的字換成記號。 */
+export function hiddenCharsPathOnCard(name: string): string {
+  return `${name}${HIDDEN_PATH_CODES.map((code, i) => `${cardMarker(code)}${i}`).join("")}.txt`;
+}
+
+export function unshowablePath(name: string): string {
+  return `${name}${FORM_FEED}x.txt`;
+}
+
+/** 假模型叫 write，路徑夾著看不見的字（卡上畫成記號）。 */
+export function hiddenWriteRequest(name: string): string {
+  return `E2E_CALL_HIDDEN_WRITE:${name} 請寫一個檔案`;
+}
+
+/** 假模型叫 write，路徑夾著換頁字元（卡片畫不出來，直接拒絕）。 */
+export function unshowableWriteRequest(name: string): string {
+  return `E2E_CALL_UNSHOWABLE_WRITE:${name} 請寫一個檔案`;
+}
+
+// 其他核准畫面（ADR-0347）。原始碼裡一律用碼位寫，不放看不見的字
+const ZERO_WIDTH_SPACE = String.fromCodePoint(0x200b);
+const RIGHT_TO_LEFT_OVERRIDE = String.fromCodePoint(0x202e);
+const NO_BREAK_SPACE = String.fromCodePoint(0xa0);
+// 使用者訊息帶這句時，假審查員回「轉給人」，理由夾著零寬空格與右到左覆寫
+export const REVIEW_ESCALATE_REQUEST = "實際驗證：請審查員轉給人";
+export const REVIEWER_ESCALATE_REASON = `實際驗證：轉給人${ZERO_WIDTH_SPACE}看${RIGHT_TO_LEFT_OVERRIDE}一下`;
+export const REVIEWER_ESCALATE_REASON_ON_CARD = `實際驗證：轉給人${cardMarker(0x200b)}看${cardMarker(0x202e)}一下`;
+export const REVIEWER_ESCALATE_CODES = [0x200b, 0x202e];
+
+// 技能安裝視窗：沙盒 config 放的技能市場，和 ToukaProxy/src/tools/builtin/system.py 的 MARKET_FILENAME 同一個檔名
+export const MARKET_FILENAME = "skill_market.json";
+export const MARKET_SKILL_SHOWN = "e2e-market-shown";
+export const MARKET_SKILL_UNSHOWABLE = "e2e-market-unshowable";
+export const MARKET_HIDDEN_CODES = [0xa0, 0x200b];
+export const SKILL_MARKET = {
+  skills: {
+    [MARKET_SKILL_SHOWN]: {
+      name: `實際驗證工具${NO_BREAK_SPACE}甲`,
+      description: "實際驗證",
+      mcp_config: { command: "npx", args: ["-y", `pkg${ZERO_WIDTH_SPACE}x`, "My Tool"] },
+      permissions: [],
+      env_requirements: [],
+    },
+    [MARKET_SKILL_UNSHOWABLE]: {
+      name: "實際驗證畫不出來",
+      description: "實際驗證",
+      mcp_config: { command: "npx", args: [`a${FORM_FEED}b`] },
+      permissions: [],
+      env_requirements: [],
+    },
+  },
+};
+// 視窗上看到的：名稱裡的不換行空格、參數裡的零寬空格變記號，參數裡的空白也畫出來（看得出分界）
+export const MARKET_NAME_ON_WINDOW = `實際驗證工具${cardMarker(0xa0)}甲`;
+export const MARKET_COMMAND_ON_WINDOW = `npx -y pkg${cardMarker(0x200b)}x My${cardMarker(0x20)}Tool`;
+
+/** 假模型叫 request_skill_install 安裝市場裡的這一項。 */
+export function skillInstallRequest(skillId: string): string {
+  return `E2E_CALL_SKILL_INSTALL:${skillId} 請安裝這個技能`;
 }
 
 export function askRequest(): string {
@@ -107,12 +350,46 @@ export function subagentRequest(): string {
   return "E2E_CALL_SUBAGENT:go 請派子代理";
 }
 
+/** 同一輪連派 4 次子代理，審查員每次都轉人（ADR-0355 熔斷卡）。 */
+export function reviewBreakerRequest(): string {
+  return `E2E_SEQ_REVIEW_BREAKER:go 請連派四次子代理 ${REVIEW_ESCALATE_REQUEST}`;
+}
+
+/**
+ * 目標後面帶扣住的觸發字：子代理自己的第一次模型呼叫被扣住，等 releaseModel。主代理那邊只有工具參數
+ * 帶到這段字，最後一則不是 user，不會被扣。
+ */
+function subagentHoldGoal(tag: string): string {
+  return `${SUBAGENT_HOLD_GOAL}${tag} ${MODEL_HOLD_REQUEST}`;
+}
+
+export function subagentHoldRequest(tag: string): string {
+  return `E2E_CALL_SUBAGENT_HOLD:${tag} 請派子代理`;
+}
+
+/** 主代理派子代理；子代理的任務是寫專案裡的這個檔（假模型取目標裡的標記），開頭先被扣住。 */
+export function subagentProjectWriteRequest(fileName: string): string {
+  return `E2E_CALL_SUBAGENT_PROJECTWRITE:${fileName} 請派子代理改專案裡的檔`;
+}
+
 export function missionRequest(): string {
   return "E2E_CALL_MISSION:go 請建立任務";
 }
 
 export function taskRequest(status: "DOING" | "DONE", taskId: string): string {
   return `E2E_CALL_TASK_${status}:${taskId} 請更新任務`;
+}
+
+export function taskRunRequest(step: boolean): string {
+  return `E2E_SEQ_TASK_RUN:${step ? "step" : "go"} 請照清單做`;
+}
+
+export function taskFinishRequest(): string {
+  return "E2E_SEQ_TASK_ALL:go 請把清單做完";
+}
+
+export function taskEditRequest(kind: "ADD" | "EDIT" | "REMOVE", taskId: string): string {
+  return `E2E_CALL_TASK_${kind}:${taskId} 請改清單`;
 }
 
 export function mcpRequest(): string {
@@ -127,6 +404,158 @@ export const MODEL_EMPTY_REPLY_REQUEST = "E2E_MODEL_EMPTY_REPLY 這則會失敗"
 export const MODEL_HOLD_REQUEST = "E2E_MODEL_HOLD 等一下再回";
 export const FAKE_TEXT_REPLY = "假模型的回覆：收到。";
 export const FAKE_AFTER_TOOL_REPLY = "假模型的回覆：工具結果收到。";
+// 串流叫工具的那一輪先寫的字（chat-readability A2：畫面照順序把工具放在這段字和後面的回覆之間）
+export const FAKE_BEFORE_TOOL_TEXT = "假模型：先用工具看一下。";
+// 假模型看到就回一個成品（artifact-feedback）：React 計數器開頭照一般寫法 import React，
+// 驗框裡的 require 交得出 React；HTML 那個拿來看成品區的順序與較舊／較新。
+export const ARTIFACT_REACT_REQUEST = "E2E_ARTIFACT_REACT 給我計數器";
+export const ARTIFACT_HTML_REQUEST = "E2E_ARTIFACT_HTML 給我網頁";
+export const ARTIFACT_REACT_BUTTON = "計數器按了";
+export const ARTIFACT_HTML_TEXT = "這是網頁成品";
+// 預覽結果給靈魂看（ADR-0339）：一則回覆裡五種會出問題的成品，下一輪送給模型時要看得到
+export const ARTIFACT_CHECKS_REQUEST = "E2E_ARTIFACT_CHECKS 給我五個成品";
+export const ARTIFACT_BOOM = "E2E_BOOM 網頁丟錯";
+export const ARTIFACT_BLOCKED_HOST = "cdn.example.com";
+// 成品區裡的小遊戲（彩排前，game-preview-e2e）：照靈魂多半會寫的完整文件形狀；每次載入一個 run 偵測重掛；
+// 鍵盤掛在 window、一載入就收（不等點擊），keydown 裡直接改狀態；畫布每格把格數畫上去；頁面比框高很多，
+// 量得出捲了多少。不用 eval、字串 setTimeout、Worker（離線規則沒開）。
+export const ARTIFACT_GAME_REQUEST = "E2E_ARTIFACT_GAME 給我小遊戲";
+// ADR-0348：成品用 window.toukaChat 聽對話狀態，回覆結尾寫情緒標籤
+export const CHAT_SIGNAL_REQUEST = "E2E_CHAT_SIGNAL 給我看得到狀態的成品";
+export const CHAT_SIGNAL_SHY_REQUEST = "E2E_CHAT_SIGNAL_SHY 再一則";
+export const CHAT_SIGNAL_ELEMENT = "chat-signal";
+// ADR-0348 修訂 B2：點得到的成品。按鈕呼叫 touch；載入就開著「自動」（每秒自己點臉、搶焦點再點身體，
+// 用 stopAuto／startAuto 停開，不算真人操作）；一回到待機就自己點臉（回完補點）；框裡按 b 時先把焦點彈回上層
+// （彈回後 `document.hasFocus()` 寫進 #bounced）再搶回來、再點臉，按其他鍵直接點臉。
+export const CHAT_TOUCH_REQUEST = "E2E_CHAT_TOUCH 給我點得到的成品";
+export const CHAT_TOUCH_HEAD = "touch-head";
+export const CHAT_TOUCH_HAND = "touch-hand";
+export const CHAT_TOUCH_BOUNCED = "bounced";
+const ARTIFACT_GAME_HTML = [
+  "<!DOCTYPE html>",
+  "<html><head><meta charset=\"utf-8\"><title>E2E 小遊戲</title>",
+  "<style>#game{display:block;background:#111}#tall{height:4000px}</style>",
+  "</head><body>",
+  "<p id=\"hint\">點一下畫面開始</p>",
+  "<p id=\"run\"></p>",
+  "<p id=\"state\">x=0 jumps=0 keys=0</p>",
+  "<p id=\"frames\">frames=0</p>",
+  "<canvas id=\"game\" width=\"200\" height=\"120\"></canvas>",
+  "<div id=\"tall\"></div>",
+  "<script>",
+  "(function () {",
+  "  var run = String(Math.floor(Math.random() * 1e9));",
+  "  document.getElementById(\"run\").textContent = \"run=\" + run;",
+  "  var x = 0, jumps = 0, keys = 0, frames = 0;",
+  "  var state = document.getElementById(\"state\");",
+  "  window.addEventListener(\"keydown\", function (e) {",
+  "    keys += 1;",
+  "    if (e.key === \"ArrowRight\") { x += 1; e.preventDefault(); }",
+  "    else if (e.key === \"ArrowLeft\") { x -= 1; e.preventDefault(); }",
+  "    else if (e.key === \"ArrowUp\" || e.key === \"ArrowDown\") { e.preventDefault(); }",
+  "    else if (e.code === \"Space\") { jumps += 1; e.preventDefault(); }",
+  "    state.textContent = \"x=\" + x + \" jumps=\" + jumps + \" keys=\" + keys;",
+  "  });",
+  "  var canvas = document.getElementById(\"game\");",
+  "  var ctx = canvas.getContext(\"2d\");",
+  "  var counter = document.getElementById(\"frames\");",
+  "  function draw() {",
+  "    frames += 1;",
+  "    ctx.fillStyle = \"#111\";",
+  "    ctx.fillRect(0, 0, canvas.width, canvas.height);",
+  "    ctx.fillStyle = \"#4c8\";",
+  "    ctx.font = \"20px sans-serif\";",
+  "    ctx.fillText(String(frames), 10, 60);",
+  "    counter.textContent = \"frames=\" + frames;",
+  "    requestAnimationFrame(draw);",
+  "  }",
+  "  requestAnimationFrame(draw);",
+  "})();",
+  "</script>",
+  "</body></html>",
+].join("\n");
+// codeblock-collapse：一則回覆裡一個短的、一個 60 行的程式碼區塊（python 不算成品，成品區不會打開），
+// 後面接很多段文字（在區塊底下收起時，下面還有內容）；每行編號補成兩位數，第 1 行的記號不會剛好是第 15 行的開頭
+export const CODE_FOLD_REQUEST = "E2E_CODE_FOLD 給我很長的程式";
+export const CODE_FOLD_SHORT = 'print("short_block")';
+export const codeFoldLine = (n: number) => `print("fold_line_${String(n).padStart(2, "0")}")`;
+export const CODE_FOLD_LINES = 60;
+export const CODE_FOLD_LONG = Array.from({ length: CODE_FOLD_LINES }, (_, i) => codeFoldLine(i + 1)).join("\n");
+const CODE_FOLD_TAIL = Array.from({ length: 30 }, (_, i) => `後面的說明第 ${i + 1} 段。`).join("\n\n");
+// 照請求回固定內容：成品之外也放在這裡（假模型只查這一張）
+export const ARTIFACT_REPLIES: ReadonlyArray<readonly [string, string]> = [
+  [CODE_FOLD_REQUEST, [
+    "很長的程式：", "", "```python", CODE_FOLD_SHORT, "```", "", "```python", CODE_FOLD_LONG, "```", "", CODE_FOLD_TAIL,
+  ].join("\n")],
+  [ARTIFACT_REACT_REQUEST, [
+    "計數器：",
+    "",
+    "```tsx",
+    "import React, { useState } from 'react';",
+    "",
+    "export default function Counter() {",
+    "  const [n, setN] = useState(0);",
+    `  return <button onClick={() => setN(n + 1)}>${ARTIFACT_REACT_BUTTON} {n} 次</button>;`,
+    "}",
+    "```",
+  ].join("\n")],
+  [ARTIFACT_HTML_REQUEST, ["網頁：", "", "```html", `<p>${ARTIFACT_HTML_TEXT}</p>`, "```"].join("\n")],
+  [ARTIFACT_CHECKS_REQUEST, [
+    "五個會出問題的成品：",
+    "",
+    "```html",
+    `<p>會丟錯</p><script>throw new Error("${ARTIFACT_BOOM}");</script>`,
+    "```",
+    "",
+    "```tsx",
+    "import { LineChart } from 'recharts';",
+    "export default function Chart() { return <LineChart />; }",
+    "```",
+    "",
+    "```mermaid",
+    "graph TD",
+    "  A -->",
+    "  --> -->",
+    "```",
+    "",
+    "```html",
+    `<p>外部資源</p><script src="https://${ARTIFACT_BLOCKED_HOST}/lib.js"></script>`,
+    "```",
+    "",
+    "```html",
+    "<p>會跳走</p><script>addEventListener(\"load\",function(){setTimeout(function(){location.href=\"about:blank\";},800);});</script>",
+    "```",
+  ].join("\n")],
+  [ARTIFACT_GAME_REQUEST, ["小遊戲：", "", "```html", ARTIFACT_GAME_HTML, "```"].join("\n")],
+  [CHAT_SIGNAL_REQUEST, [
+    "看得到對話狀態的成品：",
+    "",
+    "```html",
+    `<p id="${CHAT_SIGNAL_ELEMENT}">none</p>`,
+    `<script>toukaChat.onState(function(s){document.getElementById("${CHAT_SIGNAL_ELEMENT}").textContent=s.state+"/"+s.emotion;});</script>`,
+    "```",
+    "",
+    "好了【開心】",
+  ].join("\n")],
+  [CHAT_SIGNAL_SHY_REQUEST, "好啦【害羞】"],
+  [CHAT_TOUCH_REQUEST, [
+    "點得到的成品：",
+    "",
+    "```html",
+    `<button id="${CHAT_TOUCH_HEAD}">頭</button><button id="${CHAT_TOUCH_HAND}">手</button><span id="${CHAT_TOUCH_BOUNCED}"></span>`,
+    "<script>",
+    `document.getElementById("${CHAT_TOUCH_HEAD}").addEventListener("click",function(){toukaChat.touch("hair");});`,
+    `document.getElementById("${CHAT_TOUCH_HAND}").addEventListener("click",function(){toukaChat.touch("hand");});`,
+    'function tick(){toukaChat.touch("cheek");window.focus();toukaChat.touch("belly");}var auto=setInterval(tick,1000);',
+    "window.stopAuto=function(){clearInterval(auto);};window.startAuto=function(){clearInterval(auto);auto=setInterval(tick,1000);};",
+    'document.addEventListener("keydown",function(e){if(e.key!=="b"){toukaChat.touch("cheek");return;}parent.focus();'
+      + `document.getElementById("${CHAT_TOUCH_BOUNCED}").textContent=String(document.hasFocus());`
+      + 'window.focus();setTimeout(function(){toukaChat.touch("cheek");},100);});',
+    'toukaChat.onState(function(s){if(s.state==="idle")toukaChat.touch("cheek");});',
+    "</script>",
+    "```",
+  ].join("\n")],
+];
 
 // global-setup 交給測試行程的環境變數（只有沙盒帳號）。
 export const ENV_EMAIL = "E2E_REAL_EMAIL";

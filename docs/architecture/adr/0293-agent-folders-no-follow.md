@@ -1,6 +1,6 @@
 # ADR-0293：代理人資料夾的讀寫不跟隨連結（ZonePath；PR 1：個人空間；PR 2：其他三個錨點）
 
-- 狀態：✅ 已實作（PR 1：`PERSONAL_DRIVE`、`CUSTOM_DRIVE`；PR 2：`MCP_SERVERS`、`DOCGEN_OUTPUT`、`SANDBOX_STATE`，見「PR 2」一節；後續 PR：授與只用字面位置，見最後一節）。ADR-0292 合併後的後續；一頁計畫與技術設計由維護者核准，設計與交件各經 4 位對抗式複審（PR 2 的設計經三輪複審後改由測試與改壞工具判定，交件仍經 4 位複審）。
+- 狀態：✅ 已實作（PR 1：`PERSONAL_DRIVE`、`CUSTOM_DRIVE`；PR 2：`MCP_SERVERS`、`DOCGEN_OUTPUT`、`SANDBOX_STATE`，見「PR 2」一節；後續 PR：授與只用字面位置，見最後一節）。ADR-0292 合併後的後續；一頁計畫與技術設計由維護者核准，設計與交件各經 4 位對抗式複審（PR 2 的設計經三輪複審後改由測試與改壞工具判定，交件仍經 4 位複審）。〔[ADR-0325](0325-mission-board-system-folder.md) 修訂：任務看板搬到 `data/missions`，不再用區內方法；鎖檔改成 `<雜湊>.lock`〕〔[ADR-0328](0328-retired-archives-for-reused-soul-names.md) 修訂：`no_follow` 多一個跨資料夾的不跟隨搬移 `move_entry_no_follow`，`rename_entry_no_follow` 改成呼叫它；`soul_io._remove_soul_drive` 改名公開為 `remove_soul_drive`〕
 - 日期：2026-10-30
 - 決策者：維護者
 - 相關：ADR-0004（路徑 SSOT）、ADR-0013（時間）、ADR-0115（vault-jailed MCP；本 ADR 起這類伺服器的工具呼叫一律拒絕，D1 的注入不再使用）、ADR-0214（測試沙盒）、ADR-0255（個人空間目錄）、ADR-0270（重置）、ADR-0272、0275（隔離層）、ADR-0292（hook；決定 12 的不跟隨連結）。
@@ -41,7 +41,7 @@
    - 刪樹不跟隨連結、不因深度失敗；同一項被來回換的重試有上限，到上限以固定原因失敗（「可能有這個代理人留下的背景程式還在改檔案；請稍後再試，仍失敗請重啟 Touka」）。
    - 新的自訂模型 ID 要能當成區裡的一段（`is_zone_segment`），不然回 422。
    - 自訂模型改名只用 `rename_agent_container`：只做 `renameat`、不複製（跨磁碟失敗），舊名是連結、新名已存在都拒絕。刪除用 `remove_custom_model_dir`。
-8. **改用區內方法的功能**：檔案動詞、個人空間目錄（`.touka`）、任務板（鎖檔搬到 `data/temp/locks/missions/<id>.lock`，代理人寫不到）、派工結果、互審蒐證、重置、刪除靈魂與自訂模型、改名、上傳（含配額走訪）、`/v1/outputs`、生圖、GDPR 匯出、診斷統計、終端的個人空間根、隔離狀態顯示、建立靈魂、儲存狀態檢查、ToukaMemory `manager`、ToukaDispatch 的看板、備份與還原（`manage_backup.py`：走訪不跟隨、寫回用 `write_stream_no_follow` 從根檢查整條路徑、成員名稱逐段檢查；其他成員與 `config/proxy/` 底下的名稱有空段、`.`、`..` 或從根、磁碟代號開始的略過並列出）。舊的字串產生函式（`get_vault_path("personal")` 一類）與 `text_editor`、`get_physical_path` 刪除。
+8. **改用區內方法的功能**：檔案動詞、個人空間目錄（`.touka`）、任務板（鎖檔搬到 `data/temp/locks/missions/<id>.lock`，代理人寫不到；[ADR-0325](0325-mission-board-system-folder.md) 起看板本身搬到 `data/missions/<雜湊>.json`、鎖檔改成 `<雜湊>.lock`，不再用區內方法）、派工結果、互審蒐證、重置、刪除靈魂與自訂模型、改名、上傳（含配額走訪）、`/v1/outputs`、生圖、GDPR 匯出、診斷統計、終端的個人空間根、隔離狀態顯示、建立靈魂、儲存狀態檢查、ToukaMemory `manager`、ToukaDispatch 的看板、備份與還原（`manage_backup.py`：走訪不跟隨、寫回用 `write_stream_no_follow` 從根檢查整條路徑、成員名稱逐段檢查；其他成員與 `config/proxy/` 底下的名稱有空段、`.`、`..` 或從根、磁碟代號開始的略過並列出）。舊的字串產生函式（`get_vault_path("personal")` 一類）與 `text_editor`、`get_physical_path` 刪除。
 9. **vault-jailed MCP**（docgen 一類，ADR-0115）：這類伺服器的 I/O 不經 RM，而且所有代理人共用同一個程序，交出任何根都無法保證不跟隨連結；`base_dir` 同時是讀與寫的根，交別的資料夾會讓產出落錯地方。所以設了 `vault_jail_arg` 的伺服器，工具呼叫在執行器前段（這一輪清單核對之後、政策與審批卡之前）一律以 `VaultJailedToolUnavailableError` 拒絕、不送出，給模型的是結構化 `permission_denied`（`reason: "vault_jailed_tool_unavailable"`）。上傳 PDF、Office 檔時給模型的提示不再叫它用這類工具讀檔。安全的讀寫做法另開任務。
 10. **隔離層的形狀判斷**改呼叫 `zone_of`／`contains_zone`／`anchor_at`：`profiles._own_drive`（只收自己的 `PERSONAL_DRIVE/<id>` 或 `CUSTOM_DRIVE/<id>/drive`，路上有連結拒絕）、`_in_own_drive`（取代 `grantable_roots`）、`mcp_profiles` 的個人空間引用、`mcp_origin.agent_influenced`、`repair.match_whitelist`。結果和以前相同，只有一處變嚴：Windows 上 `custom/<id>/DRIVE` 以前因大小寫被判成代理人影響不到。隔離狀態顯示先看錨點有沒有掛進執行器，再看 `zone_kind`。
 11. **靜態檢查**（`tests/lint/test_zone_path_guard.py`）：
@@ -53,7 +53,7 @@
     - Z9 絆線（`tests/support/zone_tripwire.py`，conftest 安裝）：audit hook 記下測試期間對區內路徑的直接 I/O（不經 RM 的）。
       - 路徑：事件的字串、bytes、PathLike 參數都當路徑（相對的補上工作目錄），Linux 上 fd 經 `/proc/self/fd` 還原。子行程只看執行檔與工作目錄；`open` 只看第一個參數；socket 只看 AF_UNIX 的字串位址。參數確定不是路徑的事件（屬性存取、環境變數、`import`、`compile`、`exec`）與 Windows 裝置命名空間不看。
       - 呼叫者：往上第一個不是標準函式庫、也不是 site-packages 的 frame。在 `tests/` 底下的、已登記的轉出放行；明列放行的只有不跟隨連結的原語（`no_follow`）與 Linux 的權限自癒（經 `/proc/self/fd` 改剛核對過的 inode）。正式環境在別的行程跑的模組（執行器伺服器）不看；proxy 只從它拿程式雜湊，由測試釘住。
-      - `TOUKA_Z9_FULL_RUN=1`（CI 的全量 pytest）時另檢查每個放行項目都命中過，只在 Linux 用得到的只在 Linux 檢查；旗標只給最外層的 session，測試再開的 pytest 不繼承。
+      - `TOUKA_Z9_FULL_RUN=1`（原本是 CI 的全量 pytest；2026-12-18 起全量分份跑，改由 `lint` job 只跑會用到它們的測試，[ADR-0360](0360-ci-test-shards.md)）時另檢查每個放行項目都命中過，只在 Linux 用得到的只在 Linux 檢查；旗標只給最外層的 session，測試再開的 pytest 不繼承。
     - Z10（`tests/unit/test_isolation_writable_roots.py`）：每個接上 runner 的動作與 MCP 種類都實際建出 profile，每條可寫規則都在區裡或是錨點本身，`SandboxProfile`／`PathRule` 的建構點釘住。
     - 改壞清單 `tests/zone_mutations.json`（執行器 `tests/zone_mutations.py`，改到防線程式、改壞清單或連結掃描範圍內測試的 PR，驗證步驟都手動跑一次；只在 POSIX 判得出的到 Linux 容器跑、只在 Windows 判得出的在 Windows 跑）：每條故意改壞都要讓指定的測試失敗，判定只看 junitxml 失敗的 `message`（traceback 會印出測試原始碼，不算）。一般 pytest 裡另有測試釘住清單：每條的片段在目標檔裡剛好出現一次、列出的測試存在、R1–R14 每條都有（PR 2 起另加 P1–P10、Q10、Q11、G3、G4、TF）。改之前的樹上，連結測試以 `LINK_FOLLOWED` 標記失敗。
 

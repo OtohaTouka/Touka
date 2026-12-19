@@ -45,17 +45,30 @@ _ADMIN = AgentIdentity.for_role(agent_id="zz-config-admin", role="admin", is_hum
 _NOT_SETTINGS: dict[str, set[str]] = {
     "帳號與登入（不含帳號是刻意的，ADR-0292 差別表）": {
         "admin.create_user", "admin.update_user", "admin.delete_user", "auth.register",
-        "auth.login", "auth.refresh", "auth.logout", "auth.change_password", "auth.update_me",
+        "auth.login", "auth.refresh", "auth.logout", "auth.logout_all", "auth.change_password", "auth.update_me",
         "auth.upload_avatar", "auth.remove_avatar", "auth.clear_my_data", "auth.export_my_data",
     },
     "聊天、對話與專案資料": {
         "proxy.proxy_anthropic_messages", "proxy.proxy_chat_completions",
         "chat_upload.upload_chat_file", "ui_sessions.set_home_session",
-        "ui_sessions.save_session", "ui_sessions.stop_session_tasks",
+        "ui_sessions.save_session", "ui_sessions.downgrade_session_to_manual",
+        "ui_sessions.stop_session_tasks",
         "ui_sessions.delete_session", "ui_sessions.export_legacy", "ui_sessions.save_project",
-        "ui_sessions.delete_project", "ui_interjections.add_interjection",
+        "ui_sessions.delete_project", "project_rules.save_reviewer_rules",
+        "review_grants.delete_review_grant",
+        "avatar.put_avatar_source", "avatar.delete_avatar_source",
+        "ui_interjections.add_interjection",
         "ui_interjections.retract_interjection", "feedback.submit_feedback",
         "stats.trigger_legacy_sync",
+    },
+    "本人驗證（帳號自己的驗證方式與單次票，不是系統設定，ADR-0352 PR 2a 掛上）": {
+        "step_up.step_up_totp_begin", "step_up.step_up_totp_confirm", "step_up.step_up_verify",
+        "step_up.step_up_recovery", "step_up.step_up_regenerate_codes",
+        "step_up.step_up_reconfirm_begin", "step_up.step_up_reconfirm_confirm",
+        "step_up.step_up_totp_remove", "step_up.step_up_webauthn_remove",
+        "step_up.step_up_turn_off", "step_up.step_up_webauthn_begin",
+        "step_up.step_up_webauthn_confirm", "step_up.step_up_webauthn_options",
+        "step_up.step_up_recovery_webauthn", "step_up.step_up_recovery_webauthn_retry",
     },
     "審批、回答與派工回呼（一次性的動作）": {
         "ask_user.submit_answer", "terminal.approve_command", "terminal.reject_command",
@@ -78,6 +91,24 @@ _NOT_SETTINGS: dict[str, set[str]] = {
         "setup.download_embedding_model",
     },
     "除錯工具": {"debug.debug_execute_tool", "debug.debug_reset", "debug.scorecard_run"},
+    "本機小幫手的配對與通道（配對是連線憑證，不是設定值，ADR-0312）": {
+        "local_bridge.create_pairing", "local_bridge.delete_pairing", "local_bridge.poll",
+        "local_bridge.confirm_job", "local_bridge.submit_result",
+        "local_bridge.report_folders",  # 小幫手回報開放名單，只放記憶體（ADR-0330）
+        "local_bridge.hello",  # 送權杖之前確認對方是 Touka，不改任何狀態（協議第 5 版）
+    },
+    "請小幫手開放資料夾（人在小幫手視窗核准，改的是小幫手的名單，不是 Touka 設定，ADR-0320）": {
+        "local_bridge.request_open",
+        # 設定頁縮小名單：改的也是小幫手的名單，只能縮小（ADR-0330 2b）
+        "local_bridge.revoke_folder",
+        # 要小幫手結束租約：只能縮小，狀態在小幫手，不是 Touka 設定（協議第 5 版）
+        "local_bridge.end_lease",
+    },
+    "開發者通道（暫時功能；開關與憑證是通道狀態、不在設定檔，回報與公告是通道資料，ADR-0335）": {
+        "dev_channel.set_switch", "dev_channel.create_credential",
+        "dev_channel.revoke_credential", "dev_channel.set_report_status",
+        "dev_channel.add_announcement",
+    },
     "MCP OAuth 的連線與憑證（有自己的稽核紀錄，這批不接，ADR-0292 差別表）": {
         "mcp_oauth.start_mcp_oauth", "mcp_oauth.disconnect_mcp_oauth",
         "mcp_oauth.complete_mcp_oauth_form_post", "mcp_oauth.put_mcp_oauth_profile",

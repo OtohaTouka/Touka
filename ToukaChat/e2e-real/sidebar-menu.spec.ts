@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { adminLogin, savedMessages, sessionIdByTitle } from "./lib/api";
 import { FAKE_TEXT_REPLY } from "./lib/constants";
 import { modelCalls } from "./lib/control";
-import { composer, loginInBrowser, openSideMenu, sendMessage, shot, sideMenuButton } from "./lib/ui";
+import { composer, loginInBrowser, openSideMenu, sendMessage, shot, sideMenuButton, waitForModelPicker } from "./lib/ui";
 
 // 沙盒是整合模式：非整合模式少三項，由 NavigationArea 的單元測試驗。
 const PAGES = ["專案管理", "靈魂核心", "模型工坊", "系統脈搏", "記憶寶庫", "設定"];
@@ -44,7 +44,7 @@ test("底部選單：其他選項都收進去，鍵盤打得開也關得掉", as
   await sideMenuButton(page).focus();
   await page.keyboard.press("Enter");
   const items = page.getByRole("menuitem");
-  await expect(items).toHaveText([...PAGES, "登出"]);
+  await expect(items).toHaveText([...PAGES, "登出", "登出所有地方"]);
   await expect(items.first()).toBeFocused();
   await shot(page, info, "open");
 
@@ -54,6 +54,7 @@ test("底部選單：其他選項都收進去，鍵盤打得開也關得掉", as
 });
 
 test("每個項目都到得了；按鈕標出目前畫面；點對話或新對話回到聊天", async ({ page }, info) => {
+  await waitForModelPicker(page);
   await composer(page).fill("選單實際驗證");
   await composer(page).press("Enter");
   await expect(page.getByText(FAKE_TEXT_REPLY).first()).toBeVisible();
@@ -101,7 +102,7 @@ test("每個項目都到得了；按鈕標出目前畫面；點對話或新對�
 test("登出：第一下不關選單；關掉再開確認就清掉；按兩下才登出", async ({ page }, info) => {
   await openSideMenu(page);
   await page.getByRole("menuitem", { name: "登出", exact: true }).click();
-  const confirm = page.getByRole("menuitem", { name: "確認登出？", exact: true });
+  const confirm = page.getByRole("menuitem", { name: "確認登出這個瀏覽器？", exact: true });
   await expect(confirm).toBeVisible();
   await shot(page, info, "confirm");
   expect(page.url()).not.toContain("login");
@@ -137,7 +138,7 @@ test.describe("手機", () => {
     await header.getByRole("button").first().tap();
     await expect(drawer).toBeVisible();
     await sideMenuButton(page).tap();
-    await expect(page.getByRole("menuitem")).toHaveText([...PAGES, "登出"]);
+    await expect(page.getByRole("menuitem")).toHaveText([...PAGES, "登出", "登出所有地方"]);
     await shot(page, info, "menu");
 
     await page.getByRole("menuitem", { name: "設定", exact: true }).tap();

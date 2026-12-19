@@ -22,8 +22,9 @@ from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity
 from src.models.sns import SNSIncomingEvent
 from src.routers.group_settings import GroupWhitelist, get_whitelist
+from src.services.client_system import CLIENT_SYSTEM_KEY
 from src.services.dispatchers.group import dispatch_group_stream
-from src.services.group_router import parse_group_roster
+from src.services.group_router import make_alias_resolver, parse_group_roster
 from src.services.hooks.events import wrap_hook_output
 from src.services.sns_gateway import SNSGatewayService
 from src.utils.ask_user_stop import mark_unanswered
@@ -71,7 +72,7 @@ def streams(monkeypatch):
     """攔截每位成員的派發；靈魂注入與 brain 讀寫改成假的."""
     calls: list[dict[str, Any]] = []
 
-    async def _fake_gsg(model, req, identity, request_id, start_time, ctx):
+    async def _fake_gsg(model, req, identity, request_id, start_time, ctx, **_kwargs):
         calls.append({"model": model, "identity": identity, "is_toukasoul": ctx["is_toukasoul"]})
 
         async def _gen():
@@ -106,7 +107,9 @@ async def _group_text(text: str) -> str:
         model="ToukaGroup", messages=[OpenAIMessage(role="user", content=text)]
     )
     out = []
-    async for chunk in dispatch_group_stream(request, "req-g", 0.0, PipelineContext()):
+    async for chunk in dispatch_group_stream(
+        request, "req-g", 0.0, PipelineContext(identity=ADMIN)
+    ):
         payload = chunk.removeprefix("data: ").strip()
         if payload.startswith("{"):
             delta = json.loads(payload).get("choices", [{}])[0].get("delta", {})
@@ -169,6 +172,30 @@ def test_latest_message_is_still_validated_strictly(cfg):
     }
 
 
+def test_a_carried_roster_answers_once_per_soul_and_says_it_is_carried(cfg):
+    """這一句沒點名時沿用之前的點名：同一位只回答一次，照第一次出現的順序（ADR-0322）."""
+    history = _history("@阿鮑 @小愛 你好", "@小愛 在嗎", "@Alice @小愛 再一次", "大家早")
+    assert parse_group_roster(history, REGISTRY) == [
+        {"name": "阿鮑", "id": "Bob", "carried": True},
+        {"name": "小愛", "id": "Alice", "carried": True},
+    ]
+
+
+def test_mentioning_someone_twice_in_the_latest_message_still_means_twice(cfg):
+    assert _roster("@小愛 @小愛 說兩次") == [
+        {"name": "小愛", "id": "Alice"},
+        {"name": "小愛", "id": "Alice"},
+    ]
+
+
+def test_old_labels_resolve_through_the_whitelist(cfg):
+    resolve = make_alias_resolver(REGISTRY)
+    assert resolve("小愛") == "Alice"
+    assert resolve("阿鮑") == "Bob"
+    assert resolve("壞") is None  # 指向原始模型
+    assert resolve("沒有這個人") is None
+
+
 def test_regex_value_is_not_expanded(cfg):
     assert _roster("@通配 你好") == {
         "error": "『@通配』指向的『Ali.*』不是靈魂，群聊成員只限靈魂。"
@@ -220,6 +247,19 @@ async def test_group_dispatch_soul_member_uses_soul_identity(cfg, streams):
     assert soul.apply_soul_to_request.call_args[0][1] == AgentIdentity(agent_id="Alice")
 
 
+async def test_group_dispatch_passes_the_recorded_client_system(cfg, streams):
+    # 流程入口記下的用戶端原 system 要交給靈魂設定，才分得出系統自己加的說明（ADR-0316）
+    _, soul = streams
+    request = OpenAIChatRequest(
+        model="ToukaGroup", messages=[OpenAIMessage(role="user", content="@小愛 哈囉")]
+    )
+    ctx = PipelineContext(identity=ADMIN)
+    ctx[CLIENT_SYSTEM_KEY] = ("外面送的說明",)
+    async for _chunk in dispatch_group_stream(request, "req-g", 0.0, ctx):
+        pass
+    assert soul.apply_soul_to_request.call_args.kwargs["client_system"] == ("外面送的說明",)
+
+
 async def test_every_member_speaks_when_no_question_is_left_unanswered(cfg, streams):
     calls, _ = streams
     await _group_text("@小愛 @阿鮑 早")
@@ -232,7 +272,7 @@ async def test_a_question_left_unanswered_stops_the_next_member(cfg, streams, mo
     target = "src.services.dispatchers.group.get_stream_generator"
     fake = pkgutil.resolve_name(target)
 
-    async def asks(model, req, identity, request_id, start_time, ctx):
+    async def asks(model, req, identity, request_id, start_time, ctx, **_kwargs):
         mark_unanswered(ctx, [{"question": "要繼續嗎？"}])
         return await fake(model, req, identity, request_id, start_time, ctx)
 
@@ -255,13 +295,15 @@ async def _sns_reply(content: str) -> str:
 
         resp = MagicMock()
         resp.body_iterator = (
-            dispatch_group_stream(request, "req-sns", 0.0, PipelineContext())
+            dispatch_group_stream(request, "req-sns", 0.0, ctx)
             if request.model == "ToukaGroup"
             else _empty()
         )
         return resp
 
-    adapter = MagicMock(agent_id="Alice", show_typing=AsyncMock(), send_message=AsyncMock())
+    adapter = MagicMock(
+        agent_id="Alice", show_typing=AsyncMock(), send_message=AsyncMock(), retired=False
+    )
     event = SNSIncomingEvent(platform="telegram", sender_id="u1", channel_id="c1", content=content)
     session = MagicMock(
         get_session_by_id=AsyncMock(return_value={"id": "x"}),
@@ -277,6 +319,7 @@ async def _sns_reply(content: str) -> str:
             side_effect=lambda value: AgentIdentity.for_role(value, "Owner"),
         ),
         patch("src.services.sns_gateway.session_service", session),
+        patch("src.services.sns_gateway.record_sns_turn"),
         patch("src.services.sns_gateway.process_proxy_request", side_effect=_proxy),
     ):
         return await SNSGatewayService().on_event(adapter, event)

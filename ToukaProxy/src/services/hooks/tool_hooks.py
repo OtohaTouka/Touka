@@ -13,8 +13,8 @@
 - 補充說明（含 PreToolUse 的）都接在工具結果後面給模型。
 
 沒有設定 hook 時不組事件內容、不改任何結果。hook 服務自己出錯時記 log、當成沒有 hook 結果
-（不擋、不讓這次工具卡住或變成失敗）。等 PreToolUse 的期間使用者按了停止，hook 回來後不執行
-這個工具（停止端點只結束已經在跑的程式，還沒開始的工具要在這裡擋）。
+（不擋、不讓這次工具卡住或變成失敗）。已經按了停止時不跑 PreToolUse，有沒有設 hook 都回「已停止」；
+等 PreToolUse 的期間按了停止，hook 回來後也不執行這個工具（ADR-0318）。
 """
 
 from __future__ import annotations
@@ -108,10 +108,10 @@ def hook_denied_error(name: str, reason: str) -> str:
 
 
 def hook_stopped_error(name: str) -> str:
-    """等 PreToolUse hook 的期間使用者按了停止：不執行這個工具。"""
+    """使用者按了停止（等 hook 的期間或更早）：不執行這個工具。"""
     return tool_errors.build_tool_error(
         tool_errors.PERMISSION_DENIED,
-        f"The user stopped this run while a hook was checking '{name}'; it was not run.",
+        f"The user stopped this run before '{name}' started; it was not run.",
         suggestion="Do not retry; wait for the user's next message.",
         denied_tool=name,
         reason=STOPPED_REASON,
@@ -162,7 +162,9 @@ async def _dispatch(
 
 
 async def run_pre_tool_hooks(ctx: Mapping[str, Any], call: ToolCall) -> PreToolOutcome:
-    """執行 PreToolUse hook。"""
+    """執行 PreToolUse hook；已經按了停止就不跑（ADR-0318 2026-12-16 修訂）。"""
+    if request_stopped(ctx):
+        return PreToolOutcome(denied_text=hook_stopped_error(call.name))
     decision = await _dispatch(PRE_TOOL_EVENT, ctx, call)
     if decision is None:
         return PreToolOutcome()
@@ -210,7 +212,12 @@ async def run_post_tool_failure_hooks(
 
 
 async def run_permission_request_hooks(ctx: Mapping[str, Any], call: ToolCall) -> str | None:
-    """審批卡跳出之前執行 PermissionRequest hook；回傳不是 None 就不跳卡、不執行。"""
+    """審批卡跳出之前執行 PermissionRequest hook；回傳不是 None 就不跳卡、不執行。
+
+    已經按了停止就不問 hook、也不跳卡（例如審查員還在想的時候按的；ADR-0318 2026-12-16 修訂）。
+    """
+    if request_stopped(ctx):
+        return hook_stopped_error(call.name)
     decision = await _dispatch(PERMISSION_REQUEST_EVENT, ctx, call, with_use_id=False)
     if decision is None:
         return None

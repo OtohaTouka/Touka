@@ -133,7 +133,7 @@ async def run_subagent_start_hooks(
 def notify_subagent_stop(
     ctx: Mapping[str, Any], sub_identity: AgentIdentity, last_message: str
 ) -> None:
-    """子代理結束；失敗或逾時沒有回覆時 ``last_message`` 是空字串。"""
+    """子代理結束；逾時、模型失敗或被停時是已做到的部分，其他失敗是空字串（ADR-0318）。"""
     _notify(
         SUBAGENT_STOP_EVENT,
         ctx,
@@ -181,10 +181,14 @@ def _notify_task(event: str, ctx: Mapping[str, Any], mission: Any, task: Any) ->
     )
 
 
-def notify_tasks_created(ctx: Mapping[str, Any], mission: Any) -> None:
-    """任務看板建好了：每個任務各一次。"""
+def notify_tasks_created(
+    ctx: Mapping[str, Any], mission: Any, task_ids: Iterable[str] | None = None
+) -> None:
+    """任務看板建好了（每個任務各一次），或加了步驟（只發 ``task_ids`` 這幾個，ADR-0343）。"""
+    wanted = None if task_ids is None else set(task_ids)
     for task in mission.tasks:
-        _notify_task(TASK_CREATED_EVENT, ctx, mission, task)
+        if wanted is None or task.id in wanted:
+            _notify_task(TASK_CREATED_EVENT, ctx, mission, task)
 
 
 def notify_task_completed(ctx: Mapping[str, Any], mission: Any, task_id: str) -> None:

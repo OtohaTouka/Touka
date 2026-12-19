@@ -134,7 +134,7 @@ def test_create_user_is_single_atomic_write(auth, monkeypatch):
 
 
 def test_revoke_sets_tokens_revoked_at_and_stales_access(auth):
-    """revoke_user_tokens 設 tokens_revoked_at → 既有 access token（iat 較早）即失效。"""
+    """登出（logout_with_refresh_token）設 tokens_revoked_at → 既有 access token（iat 較早）即失效。"""
     user = auth.create_user("seam-revoke@test.com", PW)
     tokens = auth.authenticate_user("seam-revoke@test.com", PW)
     payload = jwt.decode(
@@ -143,7 +143,7 @@ def test_revoke_sets_tokens_revoked_at_and_stales_access(auth):
     fresh = auth.get_user_by_id(user.id)
     assert access_token_is_stale(payload, fresh) is False  # 撤銷前有效
 
-    auth.revoke_user_tokens(user.id)
+    assert auth.logout_with_refresh_token(tokens["refresh_token"], everywhere=True) is True
     revoked = auth.get_user_by_id(user.id)
     assert revoked.tokens_revoked_at is not None
     # 既有 access 於登出前簽發（生產中隔一段使用時間）——iat 早於登出水位即失效。
@@ -155,8 +155,8 @@ def test_revoke_sets_tokens_revoked_at_and_stales_access(auth):
 def test_relogin_after_logout_issues_valid_access(auth):
     """登出設水位後重新登入 → 新 access（iat 較新）不得被水位判死。"""
     user = auth.create_user("seam-relogin@test.com", PW)
-    auth.authenticate_user("seam-relogin@test.com", PW)
-    auth.revoke_user_tokens(user.id)
+    first = auth.authenticate_user("seam-relogin@test.com", PW)
+    assert auth.logout_with_refresh_token(first["refresh_token"], everywhere=True) is True
     new_tokens = auth.authenticate_user("seam-relogin@test.com", PW)
     payload = jwt.decode(
         new_tokens["access_token"], AuthSecretManager.get_secret(), algorithms=["HS256"]
@@ -165,7 +165,9 @@ def test_relogin_after_logout_issues_valid_access(auth):
 
 
 def test_logout_endpoint_revokes_via_refresh_cookie_when_access_expired(auth):
-    """過期 access 卡點登出：logout 端點憑 refresh cookie 撤銷（不再靜默跳過）。
+    """過期 access 卡點登出所有地方：端點憑 refresh cookie 撤銷（不再靜默跳過）。
+
+    session-revoke PR B：撤銷全部改走 /auth/logout/all；/auth/logout 只登出這一處（ADR-0336）。
 
     現況紅：logout 依賴 get_current_user（需有效 Bearer）→ 過期卡得 401 → revoke
     從未執行 → refresh cookie 完好 → 下次開頁 session 復活。
@@ -175,11 +177,13 @@ def test_logout_endpoint_revokes_via_refresh_cookie_when_access_expired(auth):
     with TestClient(app, raise_server_exceptions=False) as c:
         c.cookies.set("refresh_token", tokens["refresh_token"])
         # 不帶 Authorization（模擬 access 已過期）
-        r = c.post("/v1/auth/logout")
+        r = c.post("/v1/auth/logout/all")
         assert r.status_code == 200, r.text
-    # 後端撤銷確有執行：refresh_token_exp 清空、水位已設
+        assert r.json()["revoked"] is True
+    # 後端撤銷確有執行：所有裝置的續期卡清空、水位已設（ADR-0334：登入只建 session，不寫舊欄位）
     after = auth.get_user_by_id(user.id)
-    assert after.refresh_token_exp is None
+    assert after.refresh_sessions == []
+    assert after.latest_refresh_exp() is None
     assert after.tokens_revoked_at is not None
 
 
@@ -218,5 +222,7 @@ def test_authenticate_rejects_if_password_changed_mid_verify(auth, monkeypatch):
     monkeypatch.setattr(auth, "verify_password", _verify_then_change)
     with pytest.raises(ToukaException):
         auth.authenticate_user("seam-midverify@test.com", PW)
-    # 舊密碼未能重新武裝：refresh_token_jti 仍為 None（改密碼那筆 _change 沒設 jti）
-    assert auth.get_user_by_id(user.id).refresh_token_jti is None
+    # 舊密碼未能重新武裝：沒有新增任何裝置的續期卡（ADR-0334），舊欄位也沒寫
+    after = auth.get_user_by_id(user.id)
+    assert after.refresh_sessions == []
+    assert after.refresh_token_jti is None

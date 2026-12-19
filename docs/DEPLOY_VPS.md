@@ -11,7 +11,7 @@
 | 項目 | 建議規格 |
 |------|---------|
 | VPS 系統 | Ubuntu 22.04 LTS（或同等）|
-| CPU / RAM | 2 核心 / 4GB（最低 1 核 / 2GB）|
+| CPU / RAM | 2 核心 / 4GB（最低 1 核 / 2GB；2GB 時把 `.env` 的 `EMBEDDING_MODEL` 改成 `all-MiniLM-L6-v2`，預設的 e5 約多用 1GB 記憶體，推測值，ADR-0314）|
 | 磁碟 | 20GB+ |
 | 對外埠 | 80 (HTTP)、443 (HTTPS) |
 | 已安裝 | Docker、Docker Compose v2、nginx、Certbot |
@@ -61,8 +61,8 @@ HEARTBEAT_TOKEN=
 # ── 雲端模式 ──────────────────────────────────────
 CLOUD_MODE=true
 
-# 你的域名（前端）
-ALLOWED_ORIGINS=https://yourdomain.com
+# 你的域名（前端）；每個用來開網頁的網址都要列，含 www（逗號分隔）。沒列的網址連登入都會被拒（ADR-0337）
+ALLOWED_ORIGINS=https://yourdomain.com,https://www.yourdomain.com
 NEXT_PUBLIC_PROXY_URL=https://api.yourdomain.com
 NEXT_PUBLIC_HEARTBEAT_URL=   # 通常不對外暴露，可留空
 
@@ -113,7 +113,7 @@ docker compose logs --tail=20
 
 ```bash
 curl http://localhost:8000/health   # Proxy
-curl http://localhost:3000          # Chat
+curl http://localhost:3001          # Chat
 ```
 
 ---

@@ -18,15 +18,15 @@ SECURITY_FLOORS = (
     ("h2", "4.4.1"),
     ("setuptools", "84.1.0"),
     ("certifi", "2026.10.19"),
-    ("filelock", "4.2.1"),
+    ("filelock", "4.3.0"),
     ("mkdocs-material", "9.7.7"),
     ("pip", "26.2"),
     ("pymdown-extensions", "11.0.1"),
     ("sentence-transformers", "6.0.0"),
     ("pyjwt", "2.15.1"),
     ("urllib3", "2.8.0"),
-    ("opentelemetry-api", "1.45.1"),
-    ("dnspython", "2.9.0"),
+    ("opentelemetry-api", "1.45.2"),
+    ("dnspython", "2.9.2"),
     ("msgpack", "1.2.3"),
 )
 

@@ -30,6 +30,7 @@ from src.models.identity import AgentIdentity
 from src.services import approval_flow
 from src.services.approval_flow import CommandApprover
 from src.services.approval_service import approval_service
+from src.services.approval_stats import CardStatsTag
 from src.services.identity_router import get_verified_identity
 from src.services.isolation import agent_command
 from src.services.isolation import policy as isolation_policy
@@ -43,6 +44,9 @@ from src.utils.isolation_policy import landlock_features
 
 from tests.support.isolation import fake_kernel_layout, install_real_broker, pinned_snapshot
 from tests.support.zone_roots import point_zone_roots
+
+# 直接呼叫核准函式的測試：統計標成略過，不寫檔（ADR-0355）
+TEST_CARD_STATS = CardStatsTag(reason="policy", surface="tool", skip=True)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -111,7 +115,7 @@ def _isolation(monkeypatch, tmp_path: Path, snap: IsolationSnapshot) -> PinnedMo
     return install_real_broker(monkeypatch, snap, fake_kernel_layout(tmp_path))
 
 
-async def _execute(**overrides: Any) -> str:
+async def _execute(command: str = COMMAND, **overrides: Any) -> str:
     values: dict[str, Any] = {
         "auth_level": "Manual",
         "_hitl_preapproved": True,
@@ -120,7 +124,7 @@ async def _execute(**overrides: Any) -> str:
         "_ctx": {"identity": ALICE},
     }
     values.update(overrides)
-    return await terminal.execute_command(COMMAND, ALICE, **values)
+    return await terminal.execute_command(command, ALICE, **values)
 
 
 async def _record_policy() -> None:
@@ -156,7 +160,13 @@ async def test_background_none_without_consent_never_spawns(monkeypatch, tmp_pat
     assert spawned == []
 
 
-async def test_legacy_channel_refuses_at_none_without_asking(monkeypatch, tmp_path, spawned):
+# 卡片畫不出來的指令也一樣先回未隔離（ADR-0347 的檢查排在這之後）
+@pytest.mark.parametrize(
+    "command", [COMMAND, COMMAND + chr(12) + "# x"], ids=["plain", "unshowable"]
+)
+async def test_legacy_channel_refuses_at_none_without_asking(
+    monkeypatch, tmp_path, spawned, command
+):
     _isolation(monkeypatch, tmp_path, NONE)
     asked: list[str] = []
 
@@ -166,7 +176,7 @@ async def test_legacy_channel_refuses_at_none_without_asking(monkeypatch, tmp_pa
 
     monkeypatch.setattr(terminal, "_is_touka_ui_available", lambda: True)
     monkeypatch.setattr(terminal_router, "request_approval", _request_approval)
-    _assert_isolation_error(await _execute(_hitl_preapproved=False))
+    _assert_isolation_error(await _execute(command, _hitl_preapproved=False))
     await asyncio.sleep(0)
     assert asked == [] and terminal._ASYNC_RESULTS == {}
     assert spawned == []
@@ -275,6 +285,7 @@ async def _open_card(
 
     task = asyncio.create_task(
         approval_flow.await_human_approval(
+            stats=TEST_CARD_STATS,
             name=name, args=args, call_id="c1", agent_id="Alice",
             session_id="s1", risk="dangerous", emit=_emit,
         )

@@ -40,6 +40,11 @@ export function useInterjectionQueue({ sessionId, streamId, requestScope }: Inte
 
   const enqueue = useCallback(async (text: string, urgent: boolean): Promise<QueuedInterjection | null> => {
     const { add } = useInterjectionStore.getState();
+    const keep = (item: QueuedInterjection) => {
+      // 送到一半換了帳號：清單已經清掉，不放回去留給下一個人（ADR-0357）
+      if (!usable || isRequestScopeCurrent(requestScope)) add(sessionId, item);
+      return item;
+    };
     if (usable && base && requestScope) {
       try {
         const res = await fetchTouka(requestScope.proxyOrigin, base + query, {
@@ -47,9 +52,7 @@ export function useInterjectionQueue({ sessionId, streamId, requestScope }: Inte
           body: JSON.stringify({ text, urgent }), requestScope,
         });
         if (res.ok) {
-          const accepted = (await res.json()) as Interjection;
-          add(sessionId, accepted);
-          return accepted;
+          return keep((await res.json()) as Interjection);
         }
         const code = await getResponseErrorCode(res);
         if (code === 'HOOK_PROMPT_BLOCKED') {
@@ -65,9 +68,7 @@ export function useInterjectionQueue({ sessionId, streamId, requestScope }: Inte
         logSSOTError(e, 'useInterjectionQueue:enqueue');
       }
     }
-    const item = localItem(text, urgent);
-    add(sessionId, item);
-    return item;
+    return keep(localItem(text, urgent));
   }, [usable, base, query, requestScope, sessionId, notifyHookBlocked]);
 
   const retract = useCallback(async (item: QueuedInterjection): Promise<boolean> => {

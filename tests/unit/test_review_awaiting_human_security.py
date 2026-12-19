@@ -75,13 +75,13 @@ def critic_calls(monkeypatch) -> list[tuple]:
     return calls
 
 
-async def _board(identity: AgentIdentity) -> MissionManager:
+async def _board(identity: AgentIdentity, cmd: str = _CMD) -> MissionManager:
     manager = MissionManager()
     await manager.initialize_mission(
         identity=identity,
         goal="等人確認",
         initial_tasks=[
-            {"id": "t1", "description": "跑驗證", "review_required": True, "verification_cmd": _CMD}
+            {"id": "t1", "description": "跑驗證", "review_required": True, "verification_cmd": cmd}
         ],
     )
     await manager.update_task(identity=identity, task_id="t1", status=TaskStatus.DOING)
@@ -257,6 +257,29 @@ async def test_rejected_card_skips_critic_attempts_and_lock(critic_calls):
     assert "execute_command" not in result
 
 
+async def test_command_the_card_cannot_show_tells_the_model_why(critic_calls):
+    """卡片畫不出 shell 的讀法（ADR-0346）：不跳卡、不跑、不送審；原因不是「等人回來」."""
+    identity = AgentIdentity.for_role(agent_id="B1Unshowable", role="Owner")
+    manager = await _board(identity, _CMD + " ok" + chr(0xFF0C) + "#x")
+    events, chat = _chat()
+
+    result = await _review(identity, **chat)
+
+    assert not _ran(identity)
+    await _assert_round_cost_nothing(manager, identity, critic_calls)
+    payload = json.loads(result)
+    assert (payload["error_class"], payload["reason"]) == (
+        "permission_denied",
+        "approval_card_unshowable",
+    )
+    assert "cannot show" in payload["message"]
+    assert "not run: not run" not in payload["message"]
+    assert "Tell the user" in payload["suggestion"]
+    assert "Wait for the human" not in payload["suggestion"]
+    assert not any(e["type"] == "tool_approval_request" for e in events)
+    assert "execute_command" not in result
+
+
 async def test_approved_then_rejected_commands_skip_critic(monkeypatch, critic_calls):
     """兩條指令先准後拒：不送審；核准那條的步驟照常收尾、被拒那條以錯誤結束."""
     identity = AgentIdentity.for_role(agent_id="B1Two", role="Owner")
@@ -319,6 +342,7 @@ async def test_attempt_cap_lock_reads_differently(critic_calls):
         ("timeout", "requires human approval, but no human decision arrived"),
         ("queue_full", "requires human approval, but no human decision arrived"),
         ("rejected", "rejected by the human"),
+        ("card_unshowable", evidence.CARD_UNSHOWABLE_COMMAND),
         ("approved", None),
     ],
 )
