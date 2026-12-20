@@ -7452,14 +7452,6 @@
         "kwargs": null,
         "reads": [],
         "dynamic": []
-      },
-      "_stopped_by": {
-        "parameters": [
-          "run"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
       }
     }
   },
