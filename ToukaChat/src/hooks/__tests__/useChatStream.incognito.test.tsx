@@ -48,7 +48,7 @@ vi.mock('@/lib/providers/DebugProvider', () => ({
 vi.mock('@/lib/providers/StreamRegistryProvider', () => ({
   useStreamRegistry: () => ({ startStream: h.startStream, stopStream: vi.fn() }),
 }));
-vi.mock('@/lib/mentions', () => ({ resolveMentions: async (text: string) => ({ text, mentioned: [], notAttached: [] }) }));
+vi.mock('@/lib/mentions', () => ({ resolveMentions: async (text: string) => ({ text, notAttached: [] }) }));
 vi.mock('@/lib/connections', () => ({ getActiveConnection: () => ({}), getActiveProxyUrl: () => 'http://x',
   captureRequestScope: () => ({}), isRequestScopeCurrent: () => h.current }));
 

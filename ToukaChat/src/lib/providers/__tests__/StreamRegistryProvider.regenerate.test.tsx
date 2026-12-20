@@ -101,16 +101,6 @@ describe('重新產生沿用原本那則（ADR-0357）', () => {
   });
 });
 
-describe('用 @檔案 提到的檔記在存檔的那一則（ADR-0363 PR 6）', () => {
-  it('打字送出與重新產生都記', async () => {
-    const typed = await start({ typed: true, userText: '照 @a.md 做', mentionedFiles: ['a.md'], parentId: 'a1' });
-    expect(typed.saved.messages[typed.persistence.user_parent_id].mentionedFiles).toEqual(['a.md']);
-    h.wire.mockClear();
-    const again = await start({ reuseUserId: 'u1', mentionedFiles: ['b.md'] });
-    expect(again.saved.messages.u1.mentionedFiles).toEqual(['b.md']);
-  });
-});
-
 describe('這則怎麼來的送給後端（ADR-0357）', () => {
   it('打字送出：typed', async () => {
     const { persistence, saved } = await start({ typed: true, userText: '新的一句', parentId: 'a1' });

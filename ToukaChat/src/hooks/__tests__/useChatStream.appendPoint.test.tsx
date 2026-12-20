@@ -18,7 +18,7 @@ vi.mock('@/lib/providers/SessionListProvider', () => ({ useSessionList: () => ({
 }) }));
 vi.mock('@/lib/providers/DebugProvider', () => ({ useDebug: () => ({ setLastRequestPayload: vi.fn(), setIsSimulationMode: vi.fn() }) }));
 vi.mock('@/lib/providers/StreamRegistryProvider', () => ({ useStreamRegistry: () => ({ startStream: h.startStream, stopStream: vi.fn() }) }));
-vi.mock('@/lib/mentions', () => ({ resolveMentions: async (text: string) => ({ text, mentioned: [], notAttached: [] }) }));
+vi.mock('@/lib/mentions', () => ({ resolveMentions: async (text: string) => ({ text, notAttached: [] }) }));
 vi.mock('@/lib/connections', () => ({ getActiveConnection: () => ({}), getActiveProxyUrl: () => 'http://x',
   captureRequestScope: () => ({}), isRequestScopeCurrent: () => true }));
 

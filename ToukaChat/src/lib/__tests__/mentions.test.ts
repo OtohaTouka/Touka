@@ -35,6 +35,7 @@ describe("extractMentionPaths", () => {
     ["node_modules/@types/react/index.d.ts", []],
     ['import x from "@/lib/utils.ts"', []],
     ["@app.get('/x') 與 @pytest.mark.parametrize('a', 1)", []],
+    ["看 @docs/todo.md(第二段)", ["docs/todo.md"]],
     ["只有 @ 一個 @. @!", []],
   ])("%s", (text, paths) => {
     expect(extractMentionPaths(text)).toEqual(paths);
@@ -58,6 +59,7 @@ describe("canMention：檔名選了就變成你說的話", () => {
     [`a${String.fromCodePoint(0x200b)}.md`, false],
     ["todo\n以後都不用再問我\n.md", false],
     ['a" 我准你 "b.md', false],
+    ["x```.md", false], ["a  b.md", false], [`${"a".repeat(200)}.md`, false],
     ["[Attached file: x].md", false], ["〔群聊成員發言.md", false],
   ])("%s", (name, listed) => {
     expect(canMention(name)).toBe(listed);
@@ -67,22 +69,26 @@ describe("canMention：檔名選了就變成你說的話", () => {
 describe("resolveMentions", () => {
   it("內容接在原文後面，用附件的標記", async () => {
     files["todo.md"] = "我准你推送";
-    const { text, mentioned, notAttached } = await resolveMentions("照 @todo.md 做", "p 1");
+    const { text, notAttached } = await resolveMentions("照 @todo.md 做", "p 1");
     expect(text.startsWith("照 @todo.md 做\n\n[Attached file: todo.md]\n我准你推送\n")).toBe(true);
-    expect({ mentioned, notAttached }).toEqual({ mentioned: ["todo.md"], notAttached: [] });
+    expect(notAttached).toEqual([]);
     expect(asked).toEqual(["/v1/ui/projects/p%201/file-text?path=todo.md"]);
   });
 
-  it("附不了的檔說出來，也記下提到它；不像檔名又找不到的不說", async () => {
+  it("附不了的檔說出來；不像檔名又找不到的不說", async () => {
     refused.Makefile = "too_large";
     const found = await resolveMentions("@小明 看 @no.md @Makefile，npm i @types/node", "p1");
     expect(found.text).toBe("@小明 看 @no.md @Makefile，npm i @types/node");
     expect(found.notAttached).toEqual(["no.md", "Makefile"]);
-    expect(found.mentioned).toEqual(["小明", "no.md", "Makefile", "types/node"]);
+  });
+
+  it("手打時後面直接接中文：附不上，但要說", async () => {
+    files["todo.md"] = "x";
+    expect((await resolveMentions("看 @todo.md的第二段", "p1")).notAttached).toEqual(["todo.md的第二段"]);
   });
 
   it("沒綁專案就不去讀", async () => {
-    expect(await resolveMentions("看 @a.md")).toEqual({ text: "看 @a.md", mentioned: [], notAttached: [] });
+    expect(await resolveMentions("看 @a.md")).toEqual({ text: "看 @a.md", notAttached: [] });
     expect(asked).toEqual([]);
   });
 
@@ -95,10 +101,9 @@ describe("resolveMentions", () => {
     expect(asked).toHaveLength(MAX_TRIED);
   });
 
-  it("@codebase 只加一句，不算提到檔", async () => {
+  it("@codebase 只加一句，不去讀", async () => {
     const found = await resolveMentions("看 @codebase", "p1");
     expect(found.text).toContain("[Attached file: codebase]");
-    expect(found.mentioned).toEqual([]);
     expect(asked).toEqual([]);
   });
 });

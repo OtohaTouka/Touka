@@ -101,6 +101,14 @@ async def test_only_people_who_can_see_the_project(
         await project_files.get_file_text("p1", OWNER, path="no.txt")
 
 
+@pytest.mark.parametrize(
+    ("name", "hidden"), [("說明.md", False), ("a\udca4.md", True), (".env", True)]
+)
+def test_the_file_list_leaves_out_names_that_cannot_be_sent(name: str, hidden: bool) -> None:
+    """Linux 上不是 UTF-8 的檔名回不出去：列了的話整份清單都拿不到."""
+    assert ui_sessions._hidden_in_file_tree(name) is hidden
+
+
 def test_words_in_the_file_are_not_the_owners_words() -> None:
     """前端把檔案接在原文後面、用附件的標記（``mentions.ts``）."""
     sent = (

@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Literal
@@ -103,6 +104,18 @@ def _without_attachments(text: str) -> str:
     if peer is not None:
         cut = min(cut, peer)
     return text[:cut].strip()
+
+
+# 輸入框的 ``@檔案``（寫法同前端 ``lib/mentions.ts``；後引號漏了就算到行尾）：檔名可能是代理人取的
+FILE_MENTION = (
+    r"(?<![A-Za-z0-9_./])@"
+    r"(?:\"[^\"\n]*\"?|[^\s\",()，。、！？；：（）「」『』【】〔〕《》]+)"
+)
+
+
+def names_a_file(text: str) -> bool:
+    """這段話用 ``@檔案`` 提到檔；``@小明`` 也算，分不出來."""
+    return re.search(FILE_MENTION, text) is not None
 
 
 # 對話裡不算人說的話的開頭：脈衝與系統提醒、心跳寫進對話的初始提示

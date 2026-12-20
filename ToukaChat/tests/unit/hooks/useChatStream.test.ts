@@ -15,6 +15,7 @@ import * as SessionProvider from '@/lib/providers/SessionListProvider';
 import * as DebugProvider from '@/lib/providers/DebugProvider';
 import * as StreamRegistry from '@/lib/providers/StreamRegistryProvider';
 import * as connections from '@/lib/connections';
+import { resolveMentions } from '@/lib/mentions';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 
@@ -26,7 +27,7 @@ vi.mock('react-i18next', async (importOriginal) => ({
 vi.mock('@/lib/connections');
 vi.mock('@/lib/mentions', () => ({
   resolveMentions: vi.fn(async (v: string, projectId?: string | null) => ({
-    text: `resolved:${v}`, mentioned: projectId ? ['a.md', 'b.md'] : [], notAttached: projectId ? ['b.md'] : [],
+    text: `resolved:${v}`, notAttached: projectId ? ['b.md'] : [],
   })),
 }));
 vi.mock('@/lib/providers/ModelProvider');
@@ -92,14 +93,14 @@ describe('useChatStream（委派 StreamRegistry）', () => {
   it.each([
     ['打字', { typed: true }, true], ['改了重送', { editedFrom: { id: 'u', text: 'x' } }, true],
     ['重新產生', { reuseUserId: 'u' }, true], ['點成品框', { origin: 'artifact', typed: true }, false], ['複製靈魂的話', {}, false],
-  ])('@檔案 只看你寫的字，提到的檔交給 startStream：%s', async (_name, source, reads) => {
+  ])('@檔案 只看你寫的字：%s', async (_name, source, reads) => {
     const warn = vi.spyOn(toast, 'warning').mockReturnValue('toast-id');
     vi.spyOn(SessionProvider, 'useSessionList').mockReturnValue({
       sessions: [], setSessions, syncSession, getSession: (id: string) => ({ id, agent_id: 'gpt-4o', project_id: 'p1' }),
     } as never);
     const { result } = renderHook(() => useChatStream(opts()));
     await act(async () => { await result.current.handleSendStream('看 @a.md', null, undefined, undefined, undefined, source as never); });
-    expect(startStream.mock.calls[0][0].mentionedFiles).toEqual(reads ? ['a.md', 'b.md'] : []);
+    expect(resolveMentions).toHaveBeenLastCalledWith('看 @a.md', reads ? 'p1' : null);
     expect(warn).toHaveBeenCalledTimes(reads ? 1 : 0);
   });
 
