@@ -101,7 +101,7 @@ def _calls(name: str, *, imports: bool = True) -> set[str]:
 
 def test_only_the_turn_admission_creates_a_state_or_a_record() -> None:
     """守衛：狀態只在算紀錄的地方建立；寫紀錄只從開始一輪進來；清空只從還原失效進來."""
-    assert len(fields(SentState)) == 11
+    assert len(fields(SentState)) == 13
     assert _calls("SentState", imports=False) == {"utils/sent_messages_db.py"}
     # 開始一輪的入口。多了新的要先決定：主人的話寫送出紀錄，還是經 human_voice 留記號（ADR-0357）
     # SNS 是外人、計分卡與心跳不是人說話；網頁與其他路徑都走 proxy_service 的共同入口

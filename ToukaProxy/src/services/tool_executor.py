@@ -67,6 +67,7 @@ from src.services.isolation.policy import (
     session_project_id_strict,
 )
 from src.services.local_bridge import ACTION_NEEDING_CONFIRM
+from src.services.local_review import local_review_for
 from src.services.mission_conversation import board_conversation
 from src.services.parent_turn import own_turn_over, parent_turn_active, review_should_stop
 from src.services.permission_service import permission_service
@@ -84,6 +85,7 @@ from src.tools.execution_policy import ToolExecutionClass, classify_registered_t
 from src.utils.auth_mode import AUTO_MODES, normalize_auth_mode
 from src.utils.command_safety import effective_shell
 from src.utils.hard_floor import floor_tool_action
+from src.utils.isolation_policy import LOCAL_TERMINAL_TOOL
 from src.utils.mcp_request_identity import mcp_request_context as build_mcp_request_context
 from src.utils.mcp_request_identity import user_scoped_mcp_allowed
 from src.utils.presence import (
@@ -762,8 +764,10 @@ class ToolExecutor:
         能不能用新標準（預設放行、有風險才轉人）只在這裡問一次 ``attended_review``。
         """
         args, session_id = call.args, call.session_id
+        # 在使用者電腦上跑的指令有自己的標準（ADR-0353）；別的伺服器同名的工具不算
+        is_local = call.builtin and call.name == LOCAL_TERMINAL_TOOL
         facts = ActionFacts(call.name, args, builtin=call.builtin, terminal=call.is_terminal)
-        attended = await attended_context_for(call.ctx, facts, session_id)
+        attended = None if is_local else await attended_context_for(call.ctx, facts, session_id)
         cell = breaker_cell_for(call.ctx, unattended_breakers)
         if cell is not None and cell.lock.locked():
             await call.queue.put({"type": "touka_status", "status": f"waiting_review: {call.name}"})
@@ -786,6 +790,8 @@ class ToolExecutor:
                 # 讀不到時丟例外、由審查員轉人，不當成沒有專案
                 project_lookup=lambda: session_project_id_strict(call.ctx, session_id),
                 attended_context=attended,
+                is_local=is_local,
+                local=await local_review_for(call.ctx, session_id) if is_local else None,
                 taken_back=lambda: words_taken_back(call.ctx, session_id),
             ),
         )
@@ -1079,6 +1085,7 @@ class ToolExecutor:
                 "auth_level": ctx.get("auth_level", "Manual"),
                 "session_id": session_id,
                 "mcp_server": mcp_server,
+                "tool": name,
                 "tool_action": policy_action,
                 "floor_action": floor_tool_action(name, args),  # F5 動詞，不看設定檔
                 "isolation": isolation.level,

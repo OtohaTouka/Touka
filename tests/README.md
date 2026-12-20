@@ -78,6 +78,10 @@ tests/
 | `unit/test_mid_turn_human_input_security.py` | 這一輪人又開口的計數：插話在 hook 之前就記、被擋下也算、列出與收回不算；回答提問、別的分頁送新訊息；串流結束或換代回 None，晚到的不加到新的一輪；同時在資料庫記「這時開過口」（無痕不寫、寫不進去不擋人說話），而且只有一個入口 |
 | `unit/test_attended_review_selection_security.py` | 什麼時候能用新標準：每個條件各缺一個都照舊；`refused` 的專案、查詢出錯、指定別的模型（含群組任一個）、形狀不對的參數都照舊；模型的參數改不了 |
 | `unit/test_attended_reviewer_security.py` | 新提示與輸入逐字釘住、規則順序與清單；授權清單只在最後放行才記、取消都照做、舊標準動不到；暫存位置的名稱和沙盒一致；排隊時插話改送舊輸入、審查期間插話轉人、停止不放行，都不記進熔斷；舊標準與互審不受影響 |
+| `unit/test_local_command_security.py` | ADR-0353 PR 5：在使用者電腦上跑的指令看不看得懂：固定表、全部 Unicode 字元各放三個位置、產生 2,000 行再各加一個字、輸入內容與編碼宣告、名單和小幫手相同 |
+| `unit/test_local_policy_security.py` | ADR-0353 PR 5：三種模式各怎麼決定、少給一個值就往嚴、黑名單、設定檔放不寬、只有工具名稱時拒絕、稽核不記指令 |
+| `unit/test_local_words_security.py` | ADR-0353 PR 5：審查員看得到哪些人話：碰到看不到的就停並標出來、上限、重新產生、沒有綁專案、還原中；哪些情況整個不能用 |
+| `unit/test_local_reviewer_security.py` | ADR-0353 PR 5：本機標準的提示與輸入逐字釘住、沒有核對過的話不問模型、中途說話與停止、專案規則照舊、執行器怎麼送審 |
 | `unit/test_attended_review_execution_security.py` | 從執行器走到審查員（真的串流、假模型）：看不到助理文字、工具結果與 @ 檔案內容；審查期間插話跳卡、那一輪結束不執行；拒絕或關掉核准卡之後改用原本的標準（逾時與停止不算） |
 | `unit/test_owner_message_security.py` | 「算不算你說的」的純判斷（ADR-0357）：每個條件各缺一個都不算、空的世代記號永遠不相符；守衛：紀錄表只有自己的模組碰、狀態與紀錄只從開始一輪進來、沒有改寫紀錄的 SQL |
 | `unit/test_sent_messages_security.py` | 送出紀錄與專案世代（真的沙盒資料庫）：網頁沒標、別人存的、重啟過、一次新增太多則都不寫；改過的字、把舊話搬到最後、刪掉較新那則都不算；編輯要是你自己沒被動過的那則；換資料夾、刪掉重建、搬到別的專案；四種刪除一起刪紀錄；樹裡的 `id` 借用別則時整棵不認；還原失效（舊備份、空的專案編號、動過手腳的表、欄位、檢視表與觸發器、記號沒換到） |
@@ -386,6 +390,7 @@ tests/
 | `unit/local_helper/test_local_helper_run_until.py` | ADR-0353 PR 4c-1、4d：「可以跑到什麼時候」：租約、Touka 的消息、Touka 資料夾各寫一格，不會互相蓋掉；很短的暫停也看得出來 |
 | `unit/local_helper/test_local_helper_acl.py` | ADR-0353 PR 4c-2：權限表與識別碼的位元組怎麼拆、怎麼組 |
 | `unit/local_helper/test_local_helper_cage_boot_windows.py` | ADR-0353 PR 4c-2：啟動的那一行在真的 cmd 上：指令一字不差、和直接交給一個 cmd 同一個意思，位置不對不跑、特殊名稱、UTF-8、輸入內容、同名的程式，與 Python 的補丁（只在 Windows、不用籠子） |
+| `unit/local_helper/test_local_command_windows.py` | ADR-0353 PR 5：看得懂的指令在真的 cmd 上開的就是那個程式、收到的就是那些參數（用小幫手啟動的那一行，不在籠子裡） |
 | `unit/local_helper/test_local_helper_cage_launch.py` | ADR-0353 PR 4c-2：在籠子裡開程式的順序與核對、桌面與 WinSta0 的進出、環境變數（假的系統呼叫） |
 | `unit/local_helper/test_local_helper_cage_launch_windows.py` | ADR-0353 PR 4c-2：開程式用的系統呼叫裡不留痕跡的那些（只在 Windows） |
 | `unit/local_helper/test_local_helper_cage_sweep.py` | ADR-0353 PR 4c-2：找籠子還活著的程式、說得準乾不乾淨（假的系統呼叫） |
