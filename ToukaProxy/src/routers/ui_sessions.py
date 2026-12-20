@@ -84,6 +84,7 @@ from src.services.subagent_registry import subagent_registry
 from src.utils.activity_visibility import agent_visibility, record_agent
 from src.utils.async_db import (
     PLACEHOLDER_PROJECT_ID,
+    SessionBinding,
     SessionPersistenceError,
     forget_project_avatar_sources,
     get_async_db,
@@ -1295,27 +1296,21 @@ async def get_session_task_list(
     外部派工、標籤沒人認得、編號不能當清單的鍵、清單檔讀不懂、路上有連結，都回 ``board: null``；
     清單鎖逾時與其他系統錯誤回固定的 500，不帶細節。
     """
-    try:
-        binding = await session_service.session_binding(session_id)
-    except SessionPersistenceError:
-        raise ToukaException(ErrorCode.SESSION_SAVE_FAILED) from None
+    binding = await _visible_binding(session_id, identity)
     if binding is None:
         return TaskListResponse(board=None)
-    if not _can_access_session(identity, binding.agent_id, binding.owner_user_id):
-        raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
     return TaskListResponse(board=await _session_task_list(session_id, binding.agent_id))
 
 
-async def _require_stored_session(session_id: str, identity: AgentIdentity) -> None:
-    """要看得到這段對話；查不到的（無痕、還沒存過）一律拒絕，不說它在不在."""
+async def _visible_binding(session_id: str, identity: AgentIdentity) -> SessionBinding | None:
+    """這段對話屬於誰；看不到的拒絕，沒存過的（無痕、新對話）回 None."""
     try:
         binding = await session_service.session_binding(session_id)
     except SessionPersistenceError:
         raise ToukaException(ErrorCode.SESSION_SAVE_FAILED) from None
-    if binding is None or not _can_access_session(
-        identity, binding.agent_id, binding.owner_user_id
-    ):
+    if binding and not _can_access_session(identity, binding.agent_id, binding.owner_user_id):
         raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
+    return binding
 
 
 @router.get("/sessions/{session_id}/commands", response_model=BackgroundCommandsResponse)
@@ -1323,7 +1318,8 @@ async def get_session_commands(
     session_id: str, identity: Annotated[AgentIdentity, Depends(_require_authenticated)]
 ) -> BackgroundCommandsResponse:
     """這段對話還沒結束的背景指令（ADR-0363 PR 2b）；``activity`` 說有的時候前端才來查."""
-    await _require_stored_session(session_id, identity)
+    if await _visible_binding(session_id, identity) is None:  # 沒存過的也拒絕，不說它在不在
+        raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
     rows = background_commands.commands_of(session_id, _souls_seen_by(identity))
     return BackgroundCommandsResponse(commands=rows)
 
@@ -1335,7 +1331,8 @@ async def stop_session_command(
     identity: Annotated[AgentIdentity, Depends(_require_authenticated)],
 ) -> None:
     """停掉其中一條；已經結束的當成停好了。停止不用本人驗證，所以不回任何內容（ADR-0352）."""
-    await _require_stored_session(session_id, identity)
+    if await _visible_binding(session_id, identity) is None:
+        raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
     await background_commands.stop_command_in(session_id, execution_id, _souls_seen_by(identity))
 
 
