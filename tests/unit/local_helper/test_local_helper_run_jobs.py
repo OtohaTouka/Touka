@@ -806,11 +806,28 @@ def test_a_number_refused_before_asking_can_be_used_again(helper: _Helper) -> No
     assert helper.refusal(reply) == "started"
 
 
-def test_the_same_number_twice_at_the_same_time_only_counts_once(helper: _Helper) -> None:
-    """第一件還在核對，同一件又進來：號碼是當場佔住的，不是最後才記。
+def _same_number(helper: _Helper, job_id: str) -> dict[str, Any]:
+    """一次性號碼相同、工作編號不同；章各自是對的。"""
+    return helper.run(nonce="s" * 22, job_id=job_id)
 
-    工作編號也相同，所以第二件回過之後，第一件就沒有人可以問：兩件都不跑。
-    """
+
+def test_the_same_number_twice_at_the_same_time_only_counts_once(helper: _Helper) -> None:
+    """第一件還在核對，第二件就進來：號碼是當場佔住的，不是最後才記；第一件照跑。"""
+    first, second = (_same_number(helper, job_id) for job_id in ("job-1", "job-2"))
+    codes: list[str] = []
+
+    def again() -> None:
+        helper.looking = lambda: None
+        codes.append(helper.refusal(second))
+
+    helper.looking = again
+    codes.append(helper.refusal(first))
+    assert codes == ["run_repeated", "started"]
+    assert len(helper.client.asked) == 1
+
+
+def test_the_very_same_job_twice_is_only_answered_once(helper: _Helper) -> None:
+    """工作編號也相同：第二件回過之後，第一件就沒有人可以問，兩件都不跑。"""
     reply = helper.run()
     codes: list[str] = []
 
@@ -838,19 +855,17 @@ def test_only_so_many_spent_numbers_are_remembered(helper: _Helper, monkeypatch)
 def test_a_number_being_checked_is_never_forgotten(helper: _Helper, monkeypatch) -> None:
     """上限只算用過的：還在等 Touka 回答的號碼不會被擠掉，同一張章進不來第二次。"""
     monkeypatch.setattr(run_jobs, "REMEMBERED_NUMBERS", 1)
-    first = helper.run()
     codes: list[str] = []
 
     def meanwhile() -> bool:
         helper.client.touka_says = lambda: True
         codes.extend(helper.refusal(helper.run(job_id=f"other-{n}")) for n in range(3))
-        codes.append(helper.refusal(first))
+        codes.append(helper.refusal(_same_number(helper, "job-2")))
         return True
 
     helper.client.touka_says = meanwhile
-    assert helper.maybe_answer(first) is None, "同一個工作編號只回一次"
+    assert helper.refusal(_same_number(helper, "job-1")) == "started"
     assert codes == ["started"] * 3 + ["run_repeated"]
-    assert len(helper.runs.started) == 4
 
 
 @pytest.mark.parametrize("how", ["switch", "stop", "pause", "close"])

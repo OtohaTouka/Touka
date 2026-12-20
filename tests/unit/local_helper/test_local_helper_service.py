@@ -1541,6 +1541,25 @@ def test_another_pairing_hears_nothing_about_an_old_list(
     assert (other.confirmed, other.results, trash.sent) == ([], [], [])
 
 
+def test_another_pairing_does_not_get_a_list_that_was_under_way(
+    service: HelperService, client: _Client, gate: ApprovalGate, fs, trash, clock, monkeypatch
+) -> None:
+    """舊的 Touka 說好、動手途中換了配對：做完不告訴新的，只在這邊說沒送到。"""
+    other, real = _Client(fingerprint="fp-2"), service._operations.apply
+
+    def change_then_apply(*args: Any, **kwargs: Any) -> Any:
+        service.replace_client(other)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(service._operations, "apply", change_then_apply)
+    fs.add_file("D:\\Open\\a.txt")
+    _propose(service, client, DELETE_ONE)
+    _approve(service, gate, clock)
+    assert (client.confirmed, len(trash.sent)) == (["j1"], 1)
+    assert (client.results, other.results) == ([], [])
+    assert service.notice == service_module.NOTICE_NOT_DELIVERED
+
+
 def test_another_port_of_the_same_pairing_still_gets_the_answer(
     service: HelperService, client: _Client, gate: ApprovalGate, fs, clock
 ) -> None:
