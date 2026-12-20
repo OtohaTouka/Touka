@@ -67,7 +67,6 @@ class ProjectRules:
     root: Path
     _seen: set[tuple[str, ...]] = field(default_factory=set)
     _left: int = TURN_FOLDER_BYTES
-    _lock: asyncio.Lock = field(default_factory=asyncio.Lock)  # 同一則回覆裡同時跑的工具
 
     def fresh(self) -> ProjectRules:
         """給子代理：同一個專案，從頭給起."""
@@ -80,21 +79,20 @@ class ProjectRules:
     async def for_file(self, path: object) -> str:
         """這個檔的資料夾一路往上（不含根）還沒給過的，外層在前；沒有就是空字串."""
         blocks = []
-        async with self._lock:
-            for folder in _folders_of(self.root, path):
-                if folder in self._seen:
-                    continue
-                self._seen.add(folder)
-                try:
-                    block = await asyncio.to_thread(self._block, folder, FOLDER_BYTES)
-                except Exception:  # 別層已經讀到的還是要給
-                    logger.exception("The rules of one project folder were skipped.")
-                    continue
-                if (size := len(block.encode())) > self._left:
-                    block = _wrapped(_LEFT_OUT.format(folder="/".join(folder)))
-                else:
-                    self._left -= size
-                blocks.append(block)
+        for folder in _folders_of(self.root, path):
+            if folder in self._seen:
+                continue
+            self._seen.add(folder)  # 先記下再讀：同一則回覆裡同時跑的工具不會給兩次
+            try:
+                block = await asyncio.to_thread(self._block, folder, FOLDER_BYTES)
+            except Exception:  # 別層已經讀到的還是要給
+                logger.exception("The rules of one project folder were skipped.")
+                continue
+            if (size := len(block.encode())) > self._left:
+                block = _wrapped(_LEFT_OUT.format(folder="/".join(folder)))
+            else:
+                self._left -= size
+            blocks.append(block)
         return "\n".join(filter(None, blocks))
 
     def _block(self, folder: tuple[str, ...], limit: int) -> str:
