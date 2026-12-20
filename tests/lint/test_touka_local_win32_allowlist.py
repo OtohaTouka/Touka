@@ -55,6 +55,8 @@ ALLOWED_FUNCTIONS = frozenset(
         "OpenProcessToken",
         "GetTokenInformation",
         "GetVolumeInformationW",
+        # ADR-0353 PR 4e：看磁碟代號時空的讀卡機不跳錯誤框，只影響那條執行緒
+        "SetThreadErrorMode",
         # ADR-0353 PR 4c-1：只讀（使用者環境變數的名稱，不讀值）
         "RegOpenKeyExW",
         "RegEnumValueW",
@@ -69,6 +71,8 @@ CAGE_FUNCTIONS = frozenset(
         "NtOpenFile",
         "RtlNtStatusToDosError",
         "CloseHandle",
+        # ADR-0353 PR 4e：只讀（定期檢查從把手讀內容）
+        "ReadFile",
         "GetFileInformationByHandle",
         "GetFileInformationByHandleEx",
         "GetFinalPathNameByHandleW",

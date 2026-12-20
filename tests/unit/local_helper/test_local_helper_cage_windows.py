@@ -338,7 +338,7 @@ def test_a_name_too_long_for_windows_is_an_error_not_another_file(place) -> None
     longer = name + "x" * 32_768
     with pytest.raises(OSError) as caught, place.api.open_item(longer, CHANGE):
         pass
-    assert caught.value.winerror == 206
+    assert caught.value.errno == 206
 
 
 def test_a_folder_that_was_opened_up_is_reported(place) -> None:

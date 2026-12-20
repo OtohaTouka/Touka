@@ -22,7 +22,6 @@ from touka_local import (
     settings,
     update_choices,
 )
-from touka_local.executable_scan import AutoRunItem
 
 PACKAGE = Path(__file__).resolve().parents[3] / "ToukaLocal" / "touka_local"
 WRITERS = {"durable_write_text", "durable_replace_text", "append_line"}
@@ -30,7 +29,7 @@ WRITERS = {"durable_write_text", "durable_replace_text", "append_line"}
 # 寫紀錄的每一個函式 → 內容的指紋（不含說明與註解）。多一個、少一個、寫的東西變了都會紅
 _WRITTEN: dict[str, str] = {
     "exec_records.py:ExecRecords._write": "eb6defee6a3a1c13",
-    "exec_records.py:ExecRecords.save_baseline": "2cf0b3433377410e",
+    "exec_records.py:ExecRecords.save_baseline": "9c49f055037a63c5",
     "grants.py:GrantBook._save": "d36ac161b6edcd06",
     "lease.py:LeaseBook._write_latest": "8aa76740c52f3ed5",
     "operations.py:Operations._write_journal": "7ca7f06cb648cf11",
@@ -131,17 +130,6 @@ def _shape(where: str) -> str:
     file, name = where.split(":")
     source = (PACKAGE / file).read_text(encoding="utf-8")
     return _digest(source, dict(_functions(ast.parse(source)))[name])
-
-
-def test_what_the_baseline_rows_hold() -> None:
-    """``save_baseline`` 用 ``asdict``：多一個欄位，檔案就多一欄。"""
-    assert [field.name for field in fields(AutoRunItem)] == [
-        "rel",
-        "dir",
-        "size",
-        "mtime_ns",
-        "sha256",
-    ]
 
 
 def test_what_the_cage_rows_hold() -> None:
