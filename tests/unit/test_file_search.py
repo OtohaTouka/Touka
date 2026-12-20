@@ -131,6 +131,10 @@ async def test_other_encodings_are_searched_and_binary_files_are_not(tree: Tree)
         ("(?R)?a", "recursion"),  # 會吃光記憶體
         ("(a(?1)?)", "recursion"),
         ("(?P<x>a(?&x)?)", "recursion"),
+        # (?x) 允許 {} 裡夾空白與註解，次數就看不準了
+        ("(?x)(?:a{3 0 0 0}){3 0 0 0}", "verbose"),
+        ("(?ix:(?:a{3#}\n000}){3000})", "verbose"),
+        ("(?V1x)a", "verbose"),
         ("a" * (file_search.MAX_PATTERN_CHARS + 1), "too long"),
     ],
 )
@@ -147,6 +151,8 @@ async def test_escaped_lookalikes_are_not_mistaken_for_recursion(tree: Tree) -> 
     tree.put("a.txt", "call(1)\nset{1000}{1000}\n")
     assert _rows(await tree.grep(r"call\(?1", regex=True)) == ["a.txt:1: call(1)"]
     assert _rows(await tree.grep(r"\{1000\}\{1000\}", regex=True)) == ["a.txt:2: set{1000}{1000}"]
+    # 名稱裡有 x 的群組、一般的旗標、(?:x) 都不是 (?x)
+    assert _rows(await tree.grep(r"(?i)(?P<x>CALL)(?:x)?", regex=True)) == ["a.txt:1: call(1)"]
 
 
 async def test_empty_query_is_refused(tree: Tree) -> None:

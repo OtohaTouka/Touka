@@ -1,8 +1,8 @@
 """檔案搜尋的比對、翻頁與排版（ADR-0363）；走訪和讀檔由 ``core_file_ops`` 給.
 
 規則式由模型寫。``regex`` 套件的比對可以設時間上限，但有兩種樣式它自己擋不住，先在這裡拒絕：
-重複次數乘起來太大（編譯時就展開，編譯沒有時間上限）、遞迴（會吃光記憶體）。每一行只拿開頭一段
-去比，記憶體才有上限。
+重複次數乘起來太大（編譯時就展開，編譯沒有時間上限）、遞迴（會吃光記憶體）。``(?x)`` 也拒絕：
+它讓 ``{}`` 裡可以夾空白與註解，次數就看不準。每一行只拿開頭一段去比，記憶體才有上限。
 """
 
 from __future__ import annotations
@@ -50,6 +50,7 @@ _SKIPPED_SUFFIXES = frozenset({
 _ESCAPED = regex.compile(r"\\.", regex.DOTALL)
 _BRACES = regex.compile(r"\{([^{}]*)\}")
 _RECURSION = regex.compile(r"\(\?(?:R|&|P>|[+-]?\d)")
+_VERBOSE = regex.compile(r"\(\?[a-zA-Z01]*x")
 
 
 @dataclass(frozen=True)
@@ -72,6 +73,8 @@ def _check_pattern(pattern: str) -> None:
     bare = _ESCAPED.sub("", pattern)
     if _RECURSION.search(bare):
         refuse("The pattern uses recursion, which is not supported.")
+    if _VERBOSE.search(bare):
+        refuse("The pattern uses verbose mode (?x), which is not supported.")
     counts = ([int(n) for n in regex.findall(r"\d+", braces)] for braces in _BRACES.findall(bare))
     if math.prod(max((1, *numbers)) for numbers in counts) > MAX_REPEAT_PRODUCT:
         refuse(
