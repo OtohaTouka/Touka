@@ -462,11 +462,11 @@ def test_settings_git_wrote_for_a_submodule_are_not_marked(fs) -> None:
 @pytest.mark.parametrize("deep", ["a", "z"])
 def test_settings_read_again_from_somewhere_else_keep_what_was_found(fs, deep) -> None:
     """從深的地方算起在裡面，不能蓋掉從最上層算起在外面的；排在哪裡也不能變。"""
-    fs.add_file(f"{ROOT}\\.git\\config", b"[core]\nhooksPath = ../../out\n")
+    fs.add_file(f"{ROOT}\\.git\\config", b"[core]\nhooksPath = ../out\n")
     config = b"[include]\npath = ../../../.git/config\n"
     fs.add_file(f"{ROOT}\\{deep}\\b\\.git\\config", config)
     (top,) = (item for item in _scan(fs).auto_run if item.rel == ".git\\config")
-    assert (top.lines, top.rank) == ((("core.hookspath = ../../out", True),), RANK_TOP_REPO)
+    assert (top.lines, top.rank) == ((("core.hookspath = ../out", True),), RANK_TOP_REPO)
 
 
 def test_a_folder_is_listed_once_however_often_it_is_named(fs) -> None:
@@ -483,6 +483,17 @@ def test_a_folder_is_listed_once_however_often_it_is_named(fs) -> None:
     _scan(Counting(fs))
     # 走訪一次、跟設定一次
     assert asked.count(f"{ROOT}\\tools") == 2
+
+
+def test_a_folder_gone_before_settings_are_followed_is_no_trouble(fs) -> None:
+    class Gone(Fs):
+        def children(self, path: str) -> list[str]:
+            raise FileNotFoundError(path)
+
+    walking = scan_module._Walk(ROOT, Gone(fs), pathext=PATHEXT)
+    walking.leads = [(("tools", "x"), False, ())]
+    walking.follow()
+    assert walking.auto_run == {}
 
 
 def test_names_that_branch_into_too_many_places_refuse(fs) -> None:
