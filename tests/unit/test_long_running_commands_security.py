@@ -418,6 +418,21 @@ async def test_a_restore_stops_everything_and_nothing_starts_until_it_ends(
     assert not _stopped(_command())  # 失敗、沒有重啟：可以再開
 
 
+async def test_a_restore_ends_the_commands_that_are_already_running(
+    shell: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+):
+    """只擋新的不夠：還在跑的會一邊還原一邊寫."""
+    monkeypatch.setattr(system_router, "terminate_processes", lambda _procs, _label: None)
+    shell.make = lambda: _Proc(hold=True)
+    handle = json.loads(await _run(background=True))
+    async with asyncio.timeout(5):
+        while not shell.spawned:
+            await asyncio.sleep(0.01)
+    await system_router._stop_commands_for_restore()
+    assert terminal._ASYNC_RESULTS[handle["execution_id"]]["status"] == "stopped"
+    assert shell.killed == shell.spawned
+
+
 async def test_a_restore_that_is_interrupted_while_stopping_lets_go(
     monkeypatch: pytest.MonkeyPatch
 ):
@@ -533,7 +548,8 @@ async def test_a_command_called_off_while_it_starts_is_ended(
         handle = json.loads(await _run(ctx=ctx, background=True))
         result = (await _settled(handle["execution_id"]))["result"]
     else:
-        result = await _run(ctx=ctx)
+        async with asyncio.timeout(5):  # 沒收掉的話會一直等
+            result = await _run(ctx=ctx)
     assert json.loads(result)["reason"] == "command_called_off"
     assert shell.killed == shell.spawned and len(shell.spawned) == 1
 
@@ -561,8 +577,9 @@ async def test_a_running_command_is_stopped_and_says_why(shell: SimpleNamespace,
     async with asyncio.timeout(5):
         while len(shell.spawned) < 2:
             await asyncio.sleep(0.01)
-    assert await running_commands.stop({scope}) == 2
-    assert json.loads(await foreground)["reason"] == "command_called_off"
+    async with asyncio.timeout(5):  # 沒收掉的話會一直等
+        assert await running_commands.stop({scope}) == 2
+        assert json.loads(await foreground)["reason"] == "command_called_off"
     record = await _settled(handle["execution_id"])
     assert record["status"] == "stopped"
     assert json.loads(record["result"])["reason"] == "command_called_off"

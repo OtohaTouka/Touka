@@ -11,6 +11,7 @@ import asyncio
 import contextlib
 import dataclasses
 import errno
+import functools
 import hashlib
 import inspect
 import json
@@ -1024,6 +1025,16 @@ def test_orphan_sweep_keeps_only_running_commands():
     ) == {1}
 
 
+def test_a_zombie_the_server_has_yet_to_reap_still_counts():
+    """等伺服器回收的殭屍可能剛放出孫行程：這一次還不能說乾淨，收掉之後才算沒了."""
+    table = FakeTable({16: (SERVER_PID, 2, True)})
+    sweep = functools.partial(
+        srv.sweep_orphans, table, SERVER_PID, direct=frozenset(), running=frozenset()
+    )
+    assert sweep() == {2} and table.reaped == [16]
+    assert sweep() == frozenset()
+
+
 LIMITS = """Limit                     Soft Limit           Hard Limit           Units
 Max cpu time              unlimited            unlimited            seconds
 Max resident set          {0:<20} {1:<20} bytes
@@ -1347,8 +1358,10 @@ async def test_stop_needs_the_token():
     await task
 
 
-async def test_the_proxy_client_and_the_server_agree_on_stop(tmp_path):
+async def test_the_proxy_client_and_the_server_agree_on_stop(tmp_path, monkeypatch):
     """兩端真的接起來：proxy 的 ``stop_owner`` 對真的伺服器程式."""
+    monkeypatch.setattr(srv, "STOP_SECONDS", 1.0)
+    monkeypatch.setattr(srv, "SWEEP_PAUSE_SECONDS", 0.005)
     server, spawn = _stoppable()
     task, _writer = await _open(server, _project_start())
     (tmp_path / kfr.TOKEN_NAME).write_text(TOKEN, encoding="ascii")
@@ -1377,8 +1390,11 @@ async def test_the_proxy_client_and_the_server_agree_on_stop(tmp_path):
             tmp_path, sorted(HELLO_PORTS), "project", owner, connect=connect, timeout=15
         )
 
-    assert await ask("Game") is True
+    server.hooks.processes = _Noisy(es.ALTERED)
+    assert await ask("Game") is False  # 停了，但伺服器說還不能確定都沒了：照實回
     assert server.killed == [spawn.procs[0].pid]
+    server.hooks.processes = None
+    assert await ask("Game") is True
     assert await ask("..") is False
     (tmp_path / kfr.TOKEN_NAME).write_text("cd" * 32, encoding="ascii")
     assert await ask("Game") is False
