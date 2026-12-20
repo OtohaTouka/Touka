@@ -10,6 +10,7 @@ import json
 import sys
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
+from typing import Any
 
 import pytest
 from touka_local import versions
@@ -111,6 +112,10 @@ class FakeFs:
 
     def read(self, path: str, limit: int) -> bytes:
         return self.nodes[_key(path)].data[:limit]
+
+    def digest(self, path: str, size: int, beat: Any) -> str:
+        beat()
+        return hashlib.sha256(self.nodes[_key(path)].data[:size]).hexdigest()
 
     def rename(self, source: str, destination: str) -> None:
         if _key(source) in self.fail_rename_for:
