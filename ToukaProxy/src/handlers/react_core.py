@@ -538,8 +538,9 @@ async def run_react_loop(  # noqa: PLR0915
                 deliver(urgent_items, interrupted=True)  # 打斷的範本（不是工具執行期間）
                 continue
             if isinstance(raw, RoundError):
-                if sent_images.refused(raw.error_type):  # 圖都換成一句話了：再送一次
-                    record_partial_usage()
+                if sent_images.to_blame(raw.error_type):  # 圖換成一句話，再送一次
+                    record_partial_usage()  # 先估再換：送出去的那份有圖
+                    sent_images.take_out()
                     logger.warning("%s refused images (%s); resending without them",
                                    usage_model, raw.detail or raw.user_message)
                     yield sse_line({"type": "touka_status",

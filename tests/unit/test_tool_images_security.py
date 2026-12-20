@@ -38,6 +38,7 @@ from src.tools import file_verbs
 from src.tools import project_tools as pt
 from src.tools.builtin import builtin_tools_schema
 from src.utils.token_estimator import IMAGE_TOKENS, estimate_messages_tokens, split_images
+from src.utils.tool_outcome import unstructured_failure
 
 from tests.helpers.stream_transport import FakeUpstream, Reply, sse, status_reply, stream_reply
 
@@ -88,12 +89,15 @@ def test_one_call_brings_at_most_eight():
     assert "at most 8 images" in shown[-1]
 
 
-def test_a_huge_encoded_image_is_refused_before_it_is_decoded(monkeypatch: pytest.MonkeyPatch):
-    decoder = MagicMock()
+def test_a_huge_encoded_image_is_refused_before_all_of_it_is_decoded(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    huge = base64.b64encode(PNG + b"0" * 1_000).decode()
+    decoder = MagicMock(wraps=base64.b64decode)
     monkeypatch.setattr(tool_images.base64, "b64decode", decoder)
-    monkeypatch.setattr(tool_images, "MAX_PROJECT_IMAGE_BYTES", 8)
-    assert "smaller copy" in ToolImages(visible=True).take_encoded(SHOT.data)
-    decoder.assert_not_called()
+    monkeypatch.setattr(tool_images, "MAX_PROJECT_IMAGE_BYTES", 500)
+    assert "smaller copy" in ToolImages(visible=True).take_encoded(huge)
+    assert [len(call.args[0]) for call in decoder.call_args_list] == [64]
 
 
 def test_an_image_is_not_printed_by_accident():
@@ -234,6 +238,22 @@ def test_an_image_in_an_embedded_resource_is_kept_and_sound_is_not():
     assert sound["data"] not in shown
 
 
+def test_a_tool_that_worked_is_not_a_failure_because_its_file_cannot_be_shown():
+    """``Error`` 開頭會被當成失敗：模型會重做一次，有副作用的工具就做了兩次."""
+    sound = {"type": "audio", "mimeType": "audio/wav", "data": base64.b64encode(GIF).decode()}
+    for box in (ToolImages(visible=True), ToolImages(visible=False), None):
+        for content in (sound, _mcp_image(SHOT.data)):
+            assert not unstructured_failure("shot", _render_mcp_complete(_mcp(content), box))
+
+
+def test_text_files_and_links_next_to_an_image_are_kept():
+    log = {"type": "resource", "resource": {"uri": "file:///a.log", "text": "two warnings"}}
+    link = {"type": "resource_link", "uri": "https://example.test/report", "name": "report"}
+    shown = _render_mcp_complete(_mcp(log, link, _mcp_image(SHOT.data)), ToolImages(visible=True))
+    assert "two warnings" in shown
+    assert "https://example.test/report" in shown
+
+
 def test_without_a_box_the_base64_is_not_passed_on_as_text():
     assert _render_mcp_complete(_mcp(_mcp_image(SHOT.data))) == "[binary content not shown]"
 
@@ -357,9 +377,10 @@ def test_the_newest_image_always_stays():
     images, gone = _sent(2, tool_images.MAX_SENT_BYTES + 1)
     window.add(images)
     assert gone == [0]
-    assert window.refused("invalid_request") is True
+    assert window.to_blame("invalid_request")
+    window.take_out()
     assert gone == [0, 1]
-    assert window.refused("invalid_request") is False
+    assert not window.to_blame("invalid_request")
 
 
 def test_only_refusals_that_may_be_about_the_image_take_it_out():
@@ -373,9 +394,9 @@ def test_only_refusals_that_may_be_about_the_image_take_it_out():
         "server_error",
         "unknown",
     ):
-        assert window.refused(other) is False
+        assert not window.to_blame(other)
     assert gone == []
-    assert window.refused("model_not_found") is True
+    assert window.to_blame("model_not_found")
 
 
 @pytest.mark.parametrize("status", [400, 413, 415, 422])
@@ -391,6 +412,7 @@ def test_statuses_that_mean_the_request_was_refused(status: int):
         ({"type": "request_too_large"}, "invalid_request"),
         ({"code": "bio_policy"}, "unknown"),
         ({"code": 413}, "invalid_request"),
+        ({"type": "input-images", "code": "rate_limit_exceeded"}, "rate_limit"),
     ],
 )
 def test_refusals_that_arrive_after_the_stream_started(body: dict[str, Any], kind: str):
@@ -496,7 +518,8 @@ async def test_a_refusal_after_the_stream_started_is_still_counted(monkeypatch: 
     with patch.object(react_core, "accumulate_token_usage") as counted:
         text, _seen = await _reply(monkeypatch, upstream)
     assert "好了" in text
-    assert counted.call_count == 3
+    _first, refused, _last = (call.args[2] for call in counted.call_args_list)
+    assert refused["prompt_tokens"] > IMAGE_TOKENS  # 送出去的那份有圖
 
 
 async def test_a_round_refused_for_another_reason_fails_as_before(

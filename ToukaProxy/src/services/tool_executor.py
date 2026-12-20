@@ -249,27 +249,23 @@ def _unknown_tool_error(name: str) -> str:
     )
 
 
-def _binary_content(item: Mapping[str, Any]) -> str | None:
-    """MCP 內容裡的 base64：圖片、聲音、內嵌資源；沒有回 None。"""
-    resource = item.get("resource")
-    holder, key = (resource, "blob") if isinstance(resource, dict) else (item, "data")
-    data = holder.get(key)
-    return data if isinstance(data, str) else None
-
-
 def _render_mcp_complete(outcome: McpCompleteOutcome, images: ToolImages | None = None) -> str:
     """Canonical complete → 模型可讀文字；projection 只發生在 ToolExecutor 最末端。
 
-    圖片放進 ``images``，文字裡只留一行；收不了的二進位資料說一聲，不把 base64 當文字
-    （ADR-0363 PR 3a）。
+    圖片放進 ``images``，文字裡只留一行；收不了的二進位資料說一聲，不把 base64 當文字；
+    其他種類（連結等）照原樣附上（ADR-0363 PR 3a）。
     """
     parts = []
     for item in outcome.content:
-        kind, text = item.get("type"), item.get("text")
-        if kind == "text" and isinstance(text, str) and text:
-            parts.append(text)
-        elif (data := _binary_content(item)) is not None:
+        resource = item.get("resource")
+        holder = resource if isinstance(resource, dict) else item
+        text, data = holder.get("text"), holder.get("blob", holder.get("data"))
+        if isinstance(text, str):
+            parts += [text] if text else []
+        elif isinstance(data, str):
             parts.append(images.take_encoded(data) if images else "[binary content not shown]")
+        else:
+            parts.append(json.dumps(item, ensure_ascii=False))
     if outcome.structured_content_present or outcome.structured_content is not None:
         parts.append(json.dumps(outcome.structured_content, ensure_ascii=False))
     if parts:

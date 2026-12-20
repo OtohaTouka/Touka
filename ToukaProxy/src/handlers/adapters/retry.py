@@ -228,11 +228,16 @@ def no_reply_error(label: str, raw: Any) -> RoundError:
     return on_error_body(RoundError(f"{label} API Error (200)\n\n`{detail}`"), fields, label)
 
 
-def _body_error_type(value: object) -> str | None:
-    """型別或代碼對應的錯誤類型；OpenAI 圖片類的代碼（``image_too_large`` 等）都是請求的問題。"""
-    if not isinstance(value, str):
-        return None
-    return _BODY_ERROR_TYPES.get(value) or ("invalid_request" if "image" in value else None)
+def _body_error_type(names: list[str], status: int | None) -> str:
+    """錯誤本文的類型：先照表、再照狀態碼；都對不上時，OpenAI 圖片類的代碼
+    （``image_too_large`` 等）是請求的問題。
+    """
+    known = next((_BODY_ERROR_TYPES[name] for name in names if name in _BODY_ERROR_TYPES), None)
+    if known is not None:
+        return known
+    if status is not None:
+        return error_type_for_status(status)
+    return "invalid_request" if any("image" in name for name in names) else "unknown"
 
 
 def on_error_body(error: RoundError, body: Any, label: str) -> RoundError:
@@ -247,9 +252,9 @@ def on_error_body(error: RoundError, body: Any, label: str) -> RoundError:
             or code in _BUSY_ERROR_CODES
             or (isinstance(number, int) and retryable_status(number)))
     kind = body.get("status") or code or body.get("type")
-    named = filter(None, map(_body_error_type, (body.get("type"), body.get("status"), code)))
-    known = error_type_for_status(number) if isinstance(number, int) else "unknown"
-    error = replace(error, error_type=next(named, known))
+    names = [name for name in (body.get("type"), body.get("status"), code) if isinstance(name, str)]
+    error = replace(error, error_type=_body_error_type(
+        names, number if isinstance(number, int) else None))
     return replace(error, retry_note=f"{label} busy ({kind})") if busy else error
 
 

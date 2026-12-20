@@ -10,7 +10,6 @@
 from __future__ import annotations
 
 import base64
-import binascii
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -36,6 +35,10 @@ REFUSED_IMAGE_NOTE = (
     "[The image was removed: the model provider refused the request with images. "
     "If you need it, save a smaller PNG copy and read that.]"
 )
+NOT_AN_IMAGE = (
+    "[The tool returned data that is not a PNG, JPEG or WebP image; it is not shown here.]"
+)
+_HEAD_CHARS = 64  # base64 的開頭：夠看是哪一種檔
 _KB = 1024
 _MB = 1024 * 1024
 
@@ -53,6 +56,14 @@ class ToolImage:
         return f"data:{self.media_type};base64,{self.data}"
 
 
+def _decoded(data: str) -> bytes:
+    """解開 base64；解不開回空的."""
+    try:
+        return base64.b64decode(data, validate=True)
+    except ValueError:
+        return b""
+
+
 class ToolImages:
     """一次工具呼叫的收圖盒；``visible`` 是這個模型看不看得到圖."""
 
@@ -64,18 +75,18 @@ class ToolImages:
         """不能收的原因；可以收回 None."""
         if not self.visible:
             return (
-                f"Error: the image '{name}' was not shown: the current model is not known to "
-                "accept images, or its provider refused them."
+                f"the image '{name}' was not shown: the current model is not known to accept "
+                "images, or its provider refused them."
             )
         if len(self.items) >= MAX_CALL_IMAGES:
             return (
-                f"Error: the image '{name}' was not shown: one tool call can show at most "
+                f"the image '{name}' was not shown: one tool call can show at most "
                 f"{MAX_CALL_IMAGES} images. Ask for fewer at a time."
             )
         if size > MAX_PROJECT_IMAGE_BYTES:
             return (
-                f"Error: '{name}' is {size / _MB:.1f} MB. Images up to "
-                f"{MAX_PROJECT_IMAGE_BYTES // _MB} MB can be shown: save a smaller copy and "
+                f"the image '{name}' was not shown: it is {size / _MB:.1f} MB, and at most "
+                f"{MAX_PROJECT_IMAGE_BYTES // _MB} MB can be shown. Save a smaller copy and "
                 "read that."
             )
         return None
@@ -86,7 +97,7 @@ class ToolImages:
         if found is None:
             return None
         if refusal := self._refusal(name, len(raw)):
-            return refusal
+            return f"Error: {refusal}"
         self.items.append(ToolImage(found[1], base64.b64encode(raw).decode("ascii")))
         return (
             f"'{name}' is an image ({found[1]}, {len(raw) / _KB:.0f} KB). You can see it during "
@@ -94,17 +105,16 @@ class ToolImages:
         )
 
     def take_encoded(self, data: str) -> str:
-        """MCP 工具回的圖（base64）；收不了的說一聲。大小和張數先看，不白解開."""
+        """MCP 工具回的 base64；收不了的寫在括號裡說一聲，整份解開之前先看種類、張數和大小.
+
+        不用 ``Error`` 開頭：開頭是它會被當成工具失敗，但工具本身做成功了。
+        """
         name = "tool image"
+        if detect_image(_decoded(data[:_HEAD_CHARS])) is None:
+            return NOT_AN_IMAGE
         if refusal := self._refusal(name, len(data) * 3 // 4):
-            return refusal
-        try:
-            raw = base64.b64decode(data, validate=True)
-        except (binascii.Error, ValueError):
-            raw = b""
-        return self.take(name, raw) or (
-            "Error: the tool returned data that is not a PNG, JPEG or WebP image; it is not shown."
-        )
+            return f"[{refusal}]"
+        return self.take(name, _decoded(data)) or NOT_AN_IMAGE
 
 
 @dataclass(frozen=True)
@@ -133,19 +143,17 @@ class SentImages:
             while len(self._sent) > 1 and self._over(KEEP_IMAGES, KEEP_BYTES):
                 self._sent.pop(0).replace(OLD_IMAGE_NOTE)
 
-    def refused(self, error_type: str) -> bool:
-        """廠商拒絕了這一輪：可能是圖的問題就全部換成一句話、回 True，請求可以再送一次.
+    def to_blame(self, error_type: str) -> bool:
+        """廠商拒絕這一輪，會不會是圖的問題：圖壞掉、像素太大、模型其實看不到."""
+        return bool(self._sent) and error_type in _IMAGE_REFUSALS
 
-        圖壞掉、像素太大、模型其實看不到都算；沒有圖，或是帳號、忙碌這類問題，回 False。
-        """
-        if not self._sent or error_type not in _IMAGE_REFUSALS:
-            return False
+    def take_out(self) -> None:
+        """廠商不收：全部換成一句話，請求可以再送一次；第二次起，這則回覆不再給圖."""
         sent, self._sent = self._sent, []
         for image in sent:
             image.replace(REFUSED_IMAGE_NOTE)
         self._refusals += 1
-        self.visible = self._refusals < _MAX_REFUSALS
-        return True
+        self.visible = self.visible and self._refusals < _MAX_REFUSALS
 
 
 def swap_for_text(block: dict[str, Any], kind: str = "text") -> Callable[[str], None]:

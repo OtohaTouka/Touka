@@ -175,7 +175,7 @@
 - PR 2a（在真執行器驗：改標記、不停換 pid、主執行緒先結束、別人一直留下行程、改別人的上限）：`tests/unit/test_long_running_commands_security.py`（每個入口停誰、停完才登記的時序、時限、同時數、輸出）、`test_running_commands_security.py`、`test_command_output_buffer.py`、`test_executor_server.py`；真執行器在 `test_isolation_linux.py` 與 `tests/docker/executor_check.py`。
 - `tests/zone_mutations.json`：檔案動詞改讀位元組，「讀檔跟隨連結」那一項跟著移到新的方法。
 - PR 2b：`tests/unit/test_command_preview_security.py`、`tests/proxy/test_ui_background_commands_security.py`；畫面 `BackgroundCommandsDock.test.tsx`；實際驗證 `ToukaChat/e2e-real/background-commands.spec.ts`（真的開行程、停掉）。
-- PR 3a：`tests/unit/test_tool_images_security.py`（收圖、四家的形狀、太多與被拒絕、估算）。
+- PR 3a：`tests/unit/test_tool_images_security.py`（收圖、四家的形狀、太多與被拒絕、估算）；實際驗證 `see-images.spec.ts`。
 
 ## 回復
 
