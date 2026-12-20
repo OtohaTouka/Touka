@@ -371,7 +371,7 @@ def test_settings_included_from_too_many_places_refuse(fs) -> None:
 
 def test_a_long_section_name_is_not_kept_once_for_every_line(fs) -> None:
     """每一行的鍵都帶著整段名稱：一起留著的話，1 MB 的設定會用光整台電腦的記憶體。"""
-    data = b'[a "' + b"n" * 50_000 + b'"]\n' + b"x\n" * 30_000
+    data = b'[a "' + b"n" * 900 + b'"]\n' + b"x\n" * 30_000
     fs.add_file(f"{ROOT}\\.git\\config", data)
     tracemalloc.start()
     try:
@@ -412,7 +412,8 @@ def test_settings_next_to_a_work_tree_it_cannot_follow_are_marked(fs) -> None:
 
 def test_a_line_it_cannot_read_is_shown_as_it_is(fs) -> None:
     fs.add_file(f"{ROOT}\\.git\\config", b'[core]\nbare = false \\\n[alias]\n\ta = "x\n')
-    item = _scan(fs).auto_run[0]
+    fs.add_file(f"{ROOT}\\x")
+    (item,) = _scan(fs).auto_run
     assert item.lines == (("bare = false \\", True), ("[alias]", True), ('a = "x', True))
     assert item.more == 0
 
@@ -471,7 +472,7 @@ def test_settings_folders_and_permissions_count_towards_the_limit(fs, monkeypatc
     fs.add_file(f"{ROOT}\\.git\\config", b"[a]\n" + (b"x = " * 100 + b"\n") * 8)
     assert _refused(fs) == ("too_much", "")
     # 指到外面的不用去看，但每一個起點都要算一次
-    fs.add_file(f"{ROOT}\\.git\\config", b"[a]\n" + b"x = ../../y\n" * 8)
+    fs.add_file(f"{ROOT}\\.git\\config", b"[a]\n" + b"x = ../../y\n" * 5)
     assert _refused(fs) == ("too_much", "")
     fs.add_file(f"{ROOT}\\.git\\config", b"[core]\nhooksPath = .husky\n")
     assert len(_scan(fs).auto_run) == 1

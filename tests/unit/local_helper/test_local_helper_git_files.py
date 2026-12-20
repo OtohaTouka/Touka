@@ -146,6 +146,7 @@ def test_the_plain_ways_a_setting_is_written(text, expected) -> None:
         "name = a # b",
         "bare = true ; \\",
         "name = a\\tb",
+        'name = "a\\\\b"',
         # 區段與設定在同一行、寫到一半的、名稱裡有跳脫的
         "[core]hooksPath = x",
         "[core] # x",
@@ -157,6 +158,8 @@ def test_the_plain_ways_a_setting_is_written(text, expected) -> None:
         "\u3000",
         # 別的程式看起來像換行、空白或什麼都沒有的字；git 讀到 NUL 就停
         *[f"name = a{character}b" for character in "\0\v\f\r\x1c\x85\xa0\u2028\u3000\u200b\ufeff"],
+        # 在結尾的也是值的一部分
+        *[f"name = a{character}" for character in "\v\f\x1c\x85\xa0\u2028\u3000"],
         '[submodule "x.update\0"]',
         '[core "hookspath\0"]',
         # 不合法的 UTF-8
@@ -169,7 +172,7 @@ def test_the_plain_ways_a_setting_is_written(text, expected) -> None:
 )
 def test_from_a_line_it_cannot_read_everything_is_shown_as_it_is(odd) -> None:
     """不猜 git 會怎麼讀：那一行起原樣列出來，後面看起來無害的也是。"""
-    rest = [odd, "[user]", "name = x", "# y"]
+    rest = [odd, "[user]", "name = x", "key = c", "# y"]
     text = "\r\n\t ".join(["[user]", "name = a", "key = b", "", *rest, "", ""])
     assert list(unusual_settings(text)) == [("user.key", "b"), *(("", line) for line in rest)]
 
@@ -202,6 +205,7 @@ def _points(value: str, *bases: tuple[str, ...]):
         # 和這個資料夾同一顆磁碟、沒有根的：從目前的位置算起
         ("D:x", [(".git", "x"), ("x",)]),
         ("/AI/ComfyUI/x", [("x",)]),
+        ("my hooks", [(".git", "my hooks"), (".git", "my"), (".git", "hooks")]),
         # 開頭是減號的也是名稱
         ("-d/extra", [(".git", "-d", "extra")]),
     ],
