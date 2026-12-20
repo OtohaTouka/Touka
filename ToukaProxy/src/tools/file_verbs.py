@@ -29,6 +29,7 @@ from typing import Any
 from memory_server.tools.file_journal import FileJournal, JournalStore
 from memory_server.tools.file_op_args import FileOpError
 from src.services import tool_errors
+from src.services.document_text import ReadSink
 from src.tools.project_tools import FIND_OPTIONS, GREP_OPTIONS, given, project_tools
 from src.tools.vault_tools import incognito_scope_error, subagent_scope_error, vault_tools
 from src.utils.auth_mode import INCOGNITO_HIDDEN_VAULTS, incognito_hides_vault
@@ -150,20 +151,23 @@ async def verb_read(
     scope: str,
     path: str,
     view_range: list[int] | None = None,
+    pages: str | None = None,
     **kwargs: Any,
 ) -> Any:
-    """讀取檔案內容；view_range=[start,end]（1-based 含端）映射引擎 offset/limit；圖交給模型看。"""
+    """讀取檔案內容；view_range=[start,end]（1-based 含端）映射引擎 offset/limit。
+
+    圖交給模型看；PDF 抽成文字、notebook 一格一格列（ADR-0363），``pages`` 選哪幾頁或哪幾格。
+    """
     err = _scope_error(scope, "read", write=False, context=kwargs)
     if err:
         return err
-    params: dict[str, Any] = {
-        "path": path, "journal": _journal(kwargs), "images": kwargs.get("_tool_images"),
-    }
+    sink = ReadSink(kwargs.get("_tool_images"), pages, raw=view_range is not None)
+    params: dict[str, Any] = {"path": path, "journal": _journal(kwargs), "images": sink}
     if isinstance(view_range, (list, tuple)) and len(view_range) == 2:
         start, end = int(view_range[0]), int(view_range[1])
         params["offset"] = max(0, start - 1)
         params["limit"] = max(0, end - start + 1)
-    return await _dispatch(scope, "read", params, _clean(kwargs))
+    return await sink.finish(await _dispatch(scope, "read", params, _clean(kwargs)))
 
 
 async def verb_list(
@@ -353,7 +357,8 @@ _PAGE_PROPS = {
 FILE_VERB_SCHEMAS: list[dict[str, Any]] = [
     _verb_schema(
         "read",
-        "讀取檔案內容；PNG、JPEG、WebP 圖片會直接給你看。"
+        "讀取檔案內容；PNG、JPEG、WebP 圖片會直接給你看，PDF 給文字，"
+        "Jupyter notebook 一格一格列（要改它時給 view_range 讀原文）。"
         "網路資訊請用 research；語意記憶請用 memory_tools。",
         {
             "path": {"type": "string", "description": "相對於該範圍根目錄的路徑"},
@@ -361,6 +366,11 @@ FILE_VERB_SCHEMAS: list[dict[str, Any]] = [
                 "type": "array",
                 "items": {"type": "integer"},
                 "description": "選填 [start,end]（1-based 含端）只讀某行段",
+            },
+            "pages": {
+                "type": "string",
+                "description": "選填，只用在 PDF（第幾頁，一次最多 20 頁）與 notebook（第幾格），"
+                "例如 3 或 5-12",
             },
         },
         ["scope", "path"],

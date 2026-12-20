@@ -4531,7 +4531,8 @@
         "parameters": [
           "scope",
           "path",
-          "view_range"
+          "view_range",
+          "pages"
         ],
         "kwargs": "kwargs",
         "reads": [

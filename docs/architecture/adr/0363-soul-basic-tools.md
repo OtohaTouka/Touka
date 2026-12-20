@@ -1,11 +1,12 @@
 # ADR-0363：靈魂的基本工具做得到、做得準（第一批）
 
-- 狀態：🚧 實作中（PR 1 改檔與搜尋、PR 2a 指令可以跑久、PR 2b 看得到背景指令、PR 3a 看得到圖；後面的 PR 各補一節）
+- 狀態：🚧 實作中（PR 1 改檔與搜尋、PR 2a 指令可以跑久、PR 2b 看得到背景指令、PR 3a 看得到圖、PR 3b 讀 PDF 與 notebook；後面的 PR 各補一節）
 - 日期：2026-12-20
 - 決策者：維護者（總覽板第 275 項定標準與順序、第 278 項核准第一批計畫）
 - 相關：修訂 [ADR-0119](0119-unified-tool-interface-redesign.md)（檔案動詞）；[ADR-0292](0292-hooks.md)、[ADR-0293](0293-agent-folders-no-follow.md)（不跟隨連結，決定不變）；[ADR-0255](0255-personal-drive-catalog.md)（系統資料夾拒寫，多兩個動作）
 - 修訂（PR 2a）：[ADR-0125](0125-long-running-command-monitor.md)（前景 30 秒、背景 600 秒的上限）、[ADR-0272](0272-iso-c2-agent-command-isolation-and-executor.md)（執行器一律 900 秒）、[ADR-0332](0332-dedicated-project-space.md)（刪除或改指專案時不停指令）、[ADR-0333](0333-subagent-project-commands.md)、[ADR-0341](0341-git-visible-and-usable.md)（已知限制裡的秒數）
 - 影響範圍（PR 2a）：ToukaProxy 新 `services/running_commands.py`、`utils/command_limits.py`・`command_output_buffer.py`・`user_access.py`、`services/command_ownership.py`；`tools/terminal.py`・`mission_tools.py`・`git_write_tool.py`、`sandbox_kernel/launcher.py`・`landlock.py`、`services/git_write.py`、`services/isolation/`（`executor_session.py`・`executor_server.py`・`executor_client.py`・`runners.py`・`home_wipe.py`・`project_binding.py`）、`services/auth_service.py`・`identity_router.py`・`process_registry.py`、`routers/ui_sessions.py`・`proxy.py`・`system.py`・`heartbeat.py`、`services/sns_gateway.py`
+- 影響範圍（PR 3b）：ToukaProxy 新 `services/document_text.py`、`utils/pdf_text_child.py`，`tools/file_verbs.py`（`read` 的 `pages`）；依賴 `pypdf`。
 - 影響範圍（PR 3a）：ToukaProxy 新 `services/tool_images.py`；`handlers/adapters/`（四家、`base.py` `ToolResult`、`usage.py`）、`handlers/react_core.py`、`services/tool_executor.py`、`services/models/model_rules.py`（`sees_tool_images`）、`tools/file_verbs.py`・`execution_context.py`、`utils/token_estimator.py`；ToukaMemory `tools/core_file_ops.py`、`protocols.py`（`IImageSink`）。
 - 影響範圍（PR 2b）：ToukaProxy 新 `services/background_commands.py`、`utils/command_preview.py`，`services/command_ownership.py`（`shown_in`）、`tools/terminal.py`、`routers/ui_sessions.py`・`terminal.py`、`models/session_activity.py`、`utils/step_up_routes.py`；ToukaChat 新 `hooks/useBackgroundCommands.ts`、`components/chat/BackgroundCommandsDock.tsx`。修訂 [ADR-0300](0300-session-activity-sidebar.md)（工作狀態多一欄）。
 - 影響範圍（PR 1）：ToukaMemory `tools/core_file_ops.py`、新 `tools/file_op_args.py`・`file_text.py`・`file_journal.py`・`file_search.py`、`utils/no_follow.py`、`protocols.py`、`services/personal_catalog.py`；ToukaProxy `tools/file_verbs.py`・`project_tools.py`・`vault_tools.py`、`services/resource_manager.py`；直接依賴 `regex`
@@ -123,8 +124,16 @@
 
 38. 廠商沒回報用量時，一張圖照 5,000 token 估。以前是把整份請求照字數估：幾 MB 的 base64 會變成幾百萬 token，記成假花費、擋下回覆，估的時候還會卡住整個服務。使用者自己貼的圖也適用。
 
+## 決定（PR 3b：讀 PDF 與 notebook）
+
+39. **`read` 讀到 PDF 就給文字**，一頁一頁標好；`pages` 選哪幾頁，一次最多 20 頁、50 MB。加密的、壞掉的、沒有字的頁照實說。只抽文字，不把頁面變成圖。
+40. **PDF 在另一個行程裡解析**（`utils/pdf_text_child.py`）：外面來的檔可能存心讓解析跑不完或吃光記憶體，執行緒逾時停不掉，行程可以。30 秒、1 GB 記憶體（Linux），內容從標準輸入給、環境變數清過；這次讀取被停掉，行程也一起結束。它跑的是我們自己的程式、不是代理人指定的，所以不經隔離執行器（禁令 66）。
+41. **`.ipynb` 一格一格列**：原始碼、文字輸出、錯誤；輸出的圖照 PR 3a 給模型。`pages` 是第幾格。給了 `view_range` 就照原文讀，因為改檔要比對檔案裡真正的字。看不懂的 notebook 當一般文字檔。
+42. **分頁的輸出一次最多 36,000 字，寫明下一段怎麼看。** 工具結果超過 40,000 字會被砍掉中間（ADR-0323），接著看也拿不回來。
+
 ## 沒選的做法
 
+- **用 `pymupdf`（PR 3b）**：比較快，也能把頁面變成圖，但授權是 AGPL，和 Touka 的授權合不來。`pypdf` 是 BSD、純 Python、沒有其他依賴。
 - **讀圖時另外擋硬連結和金鑰檔名**（PR 3a 計畫原本的寫法）：同一個檔用文字讀得到，只擋圖沒有意義；能不能讀由讀檔引擎統一決定，內容也一定要是圖。
 - **依工具編號存放圖片**（計畫原本的寫法）：每次呼叫給一個收圖盒就夠，不用編號、上限和清除。
 - **收圖時檢查像素、完不完整**：各家規定不同又會變；被拒絕時拿掉圖重送，一次涵蓋全部。
@@ -143,6 +152,8 @@
 
 ## 已知限制
 
+- 掃描的 PDF 沒有字可抽，只會說這一頁沒有文字；Word、Excel 還不能讀（PR 3b）。
+- Windows 沒有行程的記憶體上限，只靠 30 秒逾時；正式環境是 Linux 容器（PR 3b）。
 - 使用者自己貼的圖不算進 14 張（PR 3a）：對話裡已經有很多圖時，廠商可能嚴格限制像素而拒絕，這時工具帶回的圖會被換掉、使用者貼的留著。
 - 自己架的模型、不在規則表的新模型，就算看得到圖也不會給（PR 3a）。
 - Touka 不縮圖：太大的圖要靈魂自己用指令縮小。GIF、BMP、SVG 看不到（PR 3a）。
@@ -176,6 +187,7 @@
 - `tests/zone_mutations.json`：檔案動詞改讀位元組，「讀檔跟隨連結」那一項跟著移到新的方法。
 - PR 2b：`tests/unit/test_command_preview_security.py`、`tests/proxy/test_ui_background_commands_security.py`、`tests/unit/test_step_up_route_levels.py`（停止不用本人驗證）、`tests/unit/test_stop_before_start_security.py`（核准的申請一起收掉）；畫面 `BackgroundCommandsDock.test.tsx`；實際驗證 `ToukaChat/e2e-real/background-commands.spec.ts`（真的開行程、停掉）。
 - PR 3a：`tests/unit/test_tool_images_security.py`（收圖、四家的形狀、太多與被拒絕、估算）；實際驗證 `see-images.spec.ts`。
+- PR 3b：`tests/unit/test_document_text_security.py`（翻頁、壞檔、加密、卡住與被停掉的行程、奇怪的 notebook）。
 
 ## 回復
 

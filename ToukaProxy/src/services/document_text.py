@@ -1,0 +1,191 @@
+"""PDF 與 notebook 變成給模型看的文字（ADR-0363 PR 3b）.
+
+一次最多 ``MAX_PAGE_CHARS`` 字，寫明下一段怎麼看：超過 ``tool_result_cap`` 的上限會被砍掉中間，
+再怎麼接著看也拿不回來。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import sys
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from src.services.evolution_security import EvolutionPathGuard
+from src.services.execution_broker import spawn_exec
+
+if TYPE_CHECKING:
+    from src.services.tool_images import ToolImages
+
+MAX_DOCUMENT_BYTES = 50 * 1024 * 1024
+MAX_PAGE_CHARS = 36_000  # 加上說明仍在 tool_result_cap.MAX_TOOL_RESULT_CHARS（4 萬）以內
+MAX_PDF_PAGES = 20
+MAX_OUTPUT_CHARS = 8_000  # notebook 一個輸出
+PDF_SECONDS = 30
+_PDF_SNIFF_BYTES = 1024  # 規格容許開頭有別的東西
+_CHILD = Path(__file__).resolve().parents[1] / "utils" / "pdf_text_child.py"
+_RANGE = re.compile(r"\s*(\d{1,6})\s*(?:-\s*(\d{1,6})\s*)?")
+_ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+BAD_RANGE = "Error: 'pages' must be one number or a range such as 5-12, counted from 1."
+
+
+def parse_pages(pages: object) -> tuple[int, int | None] | None:
+    """``3`` 或 ``5-12`` → （第一, 最後）；沒給是（1, None），看不懂回 None."""
+    if pages is None or pages == "":
+        return 1, None
+    found = _RANGE.fullmatch(str(pages))
+    if found is None:
+        return None
+    first = int(found[1])
+    last = int(found[2]) if found[2] else first
+    return (first, last) if 1 <= first <= last else None
+
+
+def _more(next_one: int, total: int, unit: str) -> str:
+    if next_one > total:
+        return ""
+    return f'\n({total - next_one + 1} more {unit}. Read again with pages="{next_one}-{total}".)'
+
+
+async def _extract(raw: bytes, first: int, last: int) -> dict[str, Any]:
+    """開一個行程抽字；逾時或這次讀取被取消都殺掉它."""
+    proc = await spawn_exec(
+        sys.executable, "-I", str(_CHILD), str(first), str(last), str(MAX_PAGE_CHARS),
+        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL, env=EvolutionPathGuard.get_clean_env(),
+    )  # fmt: skip
+    try:
+        async with asyncio.timeout(PDF_SECONDS):
+            answer, _ = await proc.communicate(raw)
+        return json.loads(answer)
+    except TimeoutError:
+        return {"error": "slow"}
+    except ValueError:  # 記憶體或 CPU 到上限被系統殺掉，沒有寫出結果
+        return {"error": "unreadable"}
+    finally:
+        if proc.returncode is None:
+            proc.kill()
+            await proc.wait()
+
+
+_PDF_ERRORS = {
+    "encrypted": "is encrypted, so its text cannot be read.",
+    "slow": f"took longer than {PDF_SECONDS} seconds to read. Try fewer pages.",
+    "unreadable": "could not be read as a PDF. It may be damaged.",
+}
+
+
+async def pdf_pages(name: str, raw: bytes, pages: object) -> str:
+    """PDF 幾頁的文字."""
+    if (wanted := parse_pages(pages)) is None:
+        return BAD_RANGE
+    if len(raw) > MAX_DOCUMENT_BYTES:
+        return f"Error: '{name}' is larger than {MAX_DOCUMENT_BYTES // 1024 // 1024} MB."
+    first = wanted[0]
+    last = min(wanted[1] or first + MAX_PDF_PAGES - 1, first + MAX_PDF_PAGES - 1)
+    answer = await _extract(raw, first, last)
+    if problem := _PDF_ERRORS.get(answer.get("error", "")):
+        return f"Error: '{name}' {problem}"
+    total, texts = answer["total"], answer["texts"]
+    if not texts:
+        return f"Error: '{name}' has {total} pages; page {first} does not exist."
+    shown = "\n".join(
+        f"[Page {number}]\n{text.strip() or '(no text: it may be a picture or a scan)'}"
+        for number, text in enumerate(texts, first)
+    )
+    end = first + len(texts) - 1
+    head = f"--- Read {name} (pages {first} to {end} of {total}) ---\n"
+    return head + shown + _more(end + 1, total, "pages")
+
+
+def _joined(value: object) -> str:
+    """Notebook 的文字可以是一個字串或一行一個的清單."""
+    if isinstance(value, list):
+        return "".join(line for line in value if isinstance(line, str))
+    return value if isinstance(value, str) else ""
+
+
+def _output(output: object, images: ToolImages | None) -> str:
+    """一個輸出：文字、錯誤，或放進收圖盒的圖."""
+    if not isinstance(output, dict):
+        return ""
+    data = output.get("data")
+    data = data if isinstance(data, dict) else {}
+    parts = [_joined(output.get("text")), _joined(data.get("text/plain"))]
+    if output.get("output_type") == "error":
+        trace = output.get("traceback")
+        parts.append("\n".join(map(str, trace)) if isinstance(trace, list) else "")
+    for kind in ("image/png", "image/jpeg"):
+        if kind in data:
+            encoded = "".join(_joined(data[kind]).split())
+            parts.append(images.take_encoded(encoded) if images else "[image not shown]")
+    text = _ANSI.sub("", "\n".join(str(part) for part in parts if part)).strip()
+    if len(text) > MAX_OUTPUT_CHARS:
+        text = text[:MAX_OUTPUT_CHARS] + "\n(the rest of this output is not shown)"
+    return text
+
+
+def _cell(number: int, cell: dict[str, Any], images: ToolImages | None) -> str:
+    lines = [f"[Cell {number}, {cell.get('cell_type')}]", _joined(cell.get("source"))]
+    outputs = cell.get("outputs")
+    for output in outputs if isinstance(outputs, list) else []:
+        if shown := _output(output, images):
+            lines += ["[Output]", shown]
+    return "\n".join(lines)
+
+
+def notebook_cells(
+    name: str, raw: bytes, pages: object, images: ToolImages | None
+) -> str | None:
+    """Jupyter notebook 的格子；不是看得懂的 notebook 回 None（照一般文字檔讀）."""
+    try:
+        cells = json.loads(raw)["cells"]
+    except (ValueError, KeyError, TypeError, RecursionError):
+        return None
+    if not isinstance(cells, list) or not all(isinstance(cell, dict) for cell in cells):
+        return None
+    if (wanted := parse_pages(pages)) is None:
+        return BAD_RANGE
+    first, last = wanted[0], min(wanted[1] or len(cells), len(cells))
+    if first > len(cells):
+        return f"Error: '{name}' has {len(cells)} cells; cell {first} does not exist."
+    shown: list[str] = []
+    used = 0
+    for number in range(first, last + 1):
+        text = _cell(number, cells[number - 1], images)
+        if shown and used + len(text) > MAX_PAGE_CHARS:
+            break
+        shown.append(text[:MAX_PAGE_CHARS])
+        used += len(text)
+    end = first + len(shown) - 1
+    head = f"--- Read {name} (cells {first} to {end} of {len(cells)}) ---\n"
+    text = head + "\n\n".join(shown) + _more(end + 1, len(cells), "cells")
+    return text.encode("utf-8", "replace").decode()
+
+
+class ReadSink:
+    """``read`` 交給讀檔引擎的收件人：圖交給收圖盒，notebook 當場變文字，PDF 留到讀完再抽字.
+
+    給了行號（``raw``）就照原文讀：要改 notebook 得先看到檔案裡真正的字。
+    """
+
+    def __init__(self, images: ToolImages | None, pages: object, *, raw: bool) -> None:
+        self._images = images
+        self._pages = pages
+        self._raw = raw
+        self._pdf: tuple[str, bytes] | None = None
+
+    def take(self, name: str, raw: bytes) -> str | None:
+        """看得懂就回給模型看的文字；不是這幾種回 None，引擎照一般檔案讀."""
+        if b"%PDF-" in raw[:_PDF_SNIFF_BYTES]:
+            self._pdf = (name, raw)
+            return ""
+        if name.lower().endswith(".ipynb") and not self._raw:
+            return notebook_cells(name, raw, self._pages, self._images)
+        return self._images.take(name, raw) if self._images else None
+
+    async def finish(self, shown: object) -> object:
+        """引擎讀完之後：是 PDF 就抽字，其他照引擎回的."""
+        return await pdf_pages(*self._pdf, self._pages) if self._pdf else shown
