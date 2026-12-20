@@ -24,6 +24,7 @@ from src.services.running_commands import (
 )
 from src.services.stream_buffer_service import stream_buffer_service
 from src.utils.local_bridge_gate import LOCAL_TURN_KEY, LocalTurn
+from src.utils.secrets import PRIVATE_KEY_TO_END
 
 from tests.support.hook_wiring import SOUL
 from tests.support.local_turn import (
@@ -434,7 +435,8 @@ async def test_a_private_key_that_is_not_finished(running: bool) -> None:
     runs, run, bridge, _ = _alone(half, running=running)
     first = await runs.page(run, 0, seconds=0)
     assert not isinstance(first, LocalJobResult)
-    assert (first.text, first.last.next, first.later) == ("before\n", 7, True)
+    assert first.text == "before\n" + PRIVATE_KEY_TO_END
+    assert first.last.next == (7 if running else len(half))
     second = await runs.page(run, 7, seconds=0)
     assert not isinstance(second, LocalJobResult)
     assert "BODY" not in second.text
@@ -449,23 +451,25 @@ async def test_a_private_key_that_is_not_finished(running: bool) -> None:
 @pytest.mark.parametrize("by_page", [True, False])
 async def test_a_private_key_that_is_still_being_printed(by_page: bool) -> None:
     """一邊印一邊讀，每次都從 Touka 說的位置接下去：整把看不到，後面的一個字都不少."""
-    everything = b"before\n" + _PEM.encode() + b"after\n"
+    everything = b"before\n" + _PEM.encode() + f"key {_KEY} end\nafter\n".encode()
     runs, run, bridge, _shown = _alone(b"", running=True)
 
     async def show(_text: str) -> None:
         return None
 
     text, start = "", 0
-    for printed in (*range(0, len(everything), 333), len(everything)):
+    for printed in (*range(0, len(everything), 7), len(everything)):
         bridge.program.output = everything[:printed]
         bridge.program.running = printed < len(everything)
         seen = await runs.page(run, start, seconds=0)
         latest = await runs.latest(run, seconds=0, show=show)
         assert not isinstance(seen, LocalJobResult) and not isinstance(latest, LocalJobResult)
         assert "BODY" not in seen.text + latest.text
+        assert _KEY[-19:] not in seen.text + latest.text
         text += seen.text
         start = seen.last.next if by_page or latest.last.next < start else latest.last.next
     assert "BODY" not in text
+    assert "key <redacted> end\n" in text
     assert text.endswith("after\n")
 
 
@@ -477,19 +481,46 @@ async def test_a_page_that_is_all_key_does_not_stand_still() -> None:
     assert seen.last.next > 0
 
 
+async def test_half_a_line_is_not_news(rig: LocalRig) -> None:
+    """還在印的那一行下次會整行再給，所以等的時候不能只看到它就馬上回來."""
+    rig.helper.program = Program(b"one\nworking", running=True)
+    assert "start=4;" in await rig.run()
+
+    async def ends() -> None:
+        await asyncio.sleep(0.05)
+        rig.helper.program.output += b" done\n"
+
+    ending = asyncio.create_task(ends())
+    text = await rig.call({"action": "result", "run": "run-1", "start": 4, "wait_seconds": 5})
+    await ending
+    assert "working done" in text
+
+
 async def test_where_to_read_on_is_never_inside_a_character() -> None:
     """還在印：小幫手剛好收到半個字，下一段從那個字的開頭讀."""
-    half = "好了嗎".encode()[:-1]
+    half = "好\n了嗎".encode()[:-1]
     runs, run, bridge, _shown = _alone(half, running=True)
     page = await runs.page(run, 0, seconds=0)
     seen, _, _ = await _latest(half, running=True)
     assert not isinstance(page, LocalJobResult)
-    assert page.last.next == seen.last.next == 6
-    assert page.text == seen.text == "好了"
+    assert page.last.next == seen.last.next == 4
+    assert page.text == seen.text == "好\n了"
     bridge.program.output += "嗎".encode()[-1:]
-    page = await runs.page(run, 6, seconds=0)
+    page = await runs.page(run, 4, seconds=0)
     assert not isinstance(page, LocalJobResult)
-    assert page.text == "嗎"
+    assert page.text == "了嗎"
+
+
+async def test_a_very_long_line_still_moves_on() -> None:
+    """一直沒有換行：不到一頁就停在原地等整行，超過一頁就往下走."""
+    runs, run, bridge, _shown = _alone(b"x" * 100, running=True)
+    seen = await runs.page(run, 0, seconds=0)
+    assert not isinstance(seen, LocalJobResult)
+    assert (len(seen.text), seen.last.next) == (100, 0)
+    bridge.program.output = b"x" * (PAGE_BYTES + 1)
+    seen = await runs.page(run, 0, seconds=0)
+    assert not isinstance(seen, LocalJobResult)
+    assert seen.last.next == PAGE_BYTES
 
 
 async def test_a_program_that_never_stops_printing_does_not_hold_the_call() -> None:
@@ -654,6 +685,59 @@ async def test_stopping_and_something_else_at_once(rig: LocalRig, together: str)
     await rig.run()
     assert "the user stopped it" in await stopping
     assert rig.sent[-1] == ("helper_prompt", "refused")
+
+
+async def test_a_stop_that_comes_while_touka_is_looking(rig: LocalRig) -> None:
+    """指令送出前正在問狀態，停止才進來：一樣等它的回覆，人停的還是算."""
+    run = await _running(rig)
+    _stopped_by_him(rig)
+    asked, let_go = asyncio.Event(), asyncio.Event()
+
+    async def slow(job: LocalJob) -> LocalJobResult:
+        asked.set()
+        await let_go.wait()
+        return rig.helper.output_of(rig.helper.program, job.args["start"])
+
+    rig.helper.on["run_output"] = slow
+    running = asyncio.create_task(rig.run())
+    await asked.wait()
+    stopping = asyncio.create_task(rig.call({"action": "stop", "run": run}))
+    await _until(lambda: rig.helper.named("run_stop"))
+    let_go.set()
+    await asyncio.gather(running, stopping)
+    assert rig.sent[-1] == ("helper_prompt", "refused")
+
+
+async def test_a_stop_that_did_not_arrive_is_not_touka_stopping_it(rig: LocalRig) -> None:
+    """停止沒送到，接著看到它停了：不是 Touka 停的，就是人停的."""
+    run = await _running(rig)
+    _stopped_by_him(rig)
+    rig.helper.on["run_stop"] = lambda _job: LocalJobResult(status="refused", code="helper_busy")
+    await rig.call({"action": "stop", "run": run})
+    assert "the user stopped it" in await rig.call({"action": "result", "run": run})
+    await rig.run()
+    assert rig.sent[-1] == ("helper_prompt", "refused")
+
+
+async def test_looking_while_touka_stops_it_is_nobodys_no(rig: LocalRig) -> None:
+    """Touka 的停止已經停掉它、回覆還在路上，同時看了輸出：不能算成人停的."""
+    run = await _running(rig)
+    usual = rig.helper._usual
+
+    async def slow(job: LocalJob) -> LocalJobResult:
+        answer = usual(job)
+        await asyncio.sleep(0.1)
+        return answer
+
+    rig.helper.on["run_stop"] = slow
+    stopping = asyncio.create_task(rig.call({"action": "stop", "run": run}))
+    await _until(lambda: rig.helper.program.running is False)
+    assert "Touka stopped it" in await rig.call({"action": "result", "run": run})
+    assert "confirmed" in await stopping
+    assert _answers(rig).refused is False
+    rig.helper.program = Program()
+    await rig.run()
+    assert rig.sent[-1] == ("yolo", "")
 
 
 async def test_a_stop_that_is_not_confirmed_leaves_it_open(rig: LocalRig) -> None:

@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from src.models.identity import AgentIdentity
 from src.models.local_bridge import LocalJobResult
-from src.services import human_voice
+from src.services import destructive_ops, human_voice
 from src.services import local_execution as execution_module
 from src.services import tool_executor as executor_module
 from src.services.approval_flow import note_human_rejection
@@ -545,6 +545,16 @@ async def test_another_owner_while_it_waits(
 
     rig.helper.before_confirm = shared
     assert "start_over" in await rig.run(mode=mode)
+    assert rig.helper.answers == [False]
+
+
+@pytest.mark.parametrize("mode", ["Manual", "YOLO"])
+async def test_nothing_starts_while_the_soul_is_being_reset(rig: LocalRig, mode: str) -> None:
+    rig.helper.before_confirm = lambda: destructive_ops.hold(SOUL)
+    try:
+        assert "turn_over" in await rig.run(mode=mode)
+    finally:
+        destructive_ops.release(SOUL)
     assert rig.helper.answers == [False]
 
 

@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 from src.models.local_bridge import MAX_REQUESTER_CHARS, UNSAFE_TEXT_PATTERN
 from src.models.safety import local_level
-from src.services import tool_errors
+from src.services import destructive_ops, tool_errors
 from src.services.attended_review import own_web_turn
 from src.services.authorization_gateway import has_another_owner
 from src.services.human_voice import human_refused
@@ -443,7 +443,8 @@ class StartCheck:
 
     def _decide(self, job: str, mark: str | None) -> bool:
         command, ctx = self._command, self._ctx
-        if own_turn_over(ctx) or not own_web_turn(ctx):
+        held = destructive_ops.is_held(ctx["identity"])  # 正在重置或刪除這個靈魂
+        if held or own_turn_over(ctx) or not own_web_turn(ctx):
             self.why = GONE
         elif not _still_the_same(command.turn, mark, command.owner):
             self.why = CHANGED

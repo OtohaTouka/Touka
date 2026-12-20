@@ -83,8 +83,16 @@ class LocalRun:
     why: str = ""  # 小幫手說的為什麼停下來；看到結束才有
     stopping: asyncio.Event | None = None  # Touka 要它停；第一次送完就設
     stopped: bool = False  # 小幫手確認停了
-    by_person: bool = False  # 在 Touka 要求之前，人在小幫手停掉的
+    ours: bool = False  # 是 Touka 的停止停掉它的
+    unseen: bool = False  # 在 Touka 的停止之前就結束了，卻問不到原因
     counted: bool = False  # 已經算進「不」
+
+    @property
+    def by_person(self) -> bool:
+        """人在小幫手停掉的。Touka 的停止還沒有回覆時先不說；分不出是誰停的就當成是人."""
+        if self.stopping is not None and not self.stopping.is_set():
+            return False
+        return self.unseen or (self.why == STOPPED_IN_HELPER and not self.ours)
 
 
 @dataclass(frozen=True)
@@ -122,6 +130,12 @@ def _open_key(data: bytes) -> int:
     ended = max((found.end() for found in _KEY_END.finditer(data)), default=0)
     started = _KEY_START.search(data, ended)
     return started.start() if started is not None else -1
+
+
+def _read_on(data: bytes) -> int:
+    """還在印：最後一行可能只有一半，私鑰可能還沒印完，下次都從它的開頭讀，才遮得到."""
+    key = _open_key(data)
+    return key if key >= 0 else data.rfind(b"\n") + 1
 
 
 def _redacted(data: bytes) -> str:
@@ -256,8 +270,6 @@ class LocalRuns:
         if not part.running:
             self.close(run)
             run.why = part.why
-            if run.stopping is None and part.why == STOPPED_IN_HELPER:
-                run.by_person = True
         return part
 
     async def latest(
@@ -285,8 +297,7 @@ class LocalRuns:
         text, hidden = _redacted(whole), position > len(kept)
         if hidden:
             text = text[len(_text(kept[:_MARGIN_BYTES])) :]
-        key = _open_key(whole) if part.running else -1
-        read_to = key if key >= 0 else len(whole)  # 私鑰還在印：下次從它的開頭讀
+        read_to = _read_on(kept) if part.running else len(kept)
         last = replace(part, next=position - len(kept) + read_to)
         return Seen(text[-PAGE_BYTES:], last, earlier=hidden or len(text) > PAGE_BYTES)
 
@@ -297,22 +308,23 @@ class LocalRuns:
             part = await self.read(run, start)
             if isinstance(part, LocalJobResult):
                 return part
-            if part.data or not part.running or self._clock() >= deadline:
+            # 只有半行的還不算新的
+            if b"\n" in part.data or not part.running or self._clock() >= deadline:
                 break
             await self._pause(LOOK_AGAIN_SECONDS)
-        data, printing = part.data, part.running and len(part.data) <= PAGE_BYTES
+        data, read_to = part.data, len(part.data)
         if len(data) > PAGE_BYTES:
             # 切在換行，字與金鑰才不會斷在中間；一頁都沒有換行就只顧字
             data = data[:PAGE_BYTES]
             data = data[: data.rfind(b"\n") + 1] or _whole_characters(data)
+            key = _open_key(data)
+            # 下一頁從私鑰的開頭開始，才遮得到整段；整頁都是它就遮掉往下走
+            data = data[:key] if key > 0 else data
+            read_to = len(data)
         elif part.running:
-            data = _whole_characters(data)
-        key = _open_key(data)
-        text = _redacted(data[:key] if key > 0 else data)
-        # 下一頁從私鑰的開頭開始，才遮得到整段；整頁都是它、後面還有，就遮掉往下走
-        read_to = key if key > 0 or (key == 0 and printing) else len(data)
+            data, read_to = _whole_characters(data), _read_on(data)
         last = replace(part, next=start + read_to)
-        return Seen(text, last, earlier=start > 0, later=read_to < len(part.data))
+        return Seen(_redacted(data), last, earlier=start > 0, later=read_to < len(part.data))
 
     # --- 停止 ---
 
@@ -335,11 +347,10 @@ class LocalRuns:
         )
         if result.status != "ok":
             return False
-        if result.data == {"stopped": False} and run.id:
-            # 送到之前它就結束了：看是不是人停的；問不到就當成是
-            part = None if self._over(run) else await self.read(run, MAX_OUTPUT_BYTES)
-            lost = isinstance(part, LocalJobResult) and part.code != _RUN_UNKNOWN
-            run.by_person = run.by_person or lost or run.why == STOPPED_IN_HELPER
+        run.ours = result.data != {"stopped": False}
+        if not run.ours and run.id and not self._over(run):
+            part = await self.read(run, MAX_OUTPUT_BYTES)  # 送到之前它就結束了：看原因
+            run.unseen = isinstance(part, LocalJobResult) and part.code != _RUN_UNKNOWN
         self.close(run)
         run.stopped = True
         return True
@@ -370,11 +381,11 @@ class LocalRuns:
     async def stopped_by_person(self, session_id: str) -> bool | None:
         """這段對話的程式有沒有被人在小幫手停掉的（每個只算一次）；問不到是 ``None``."""
         mine = [run for run in self._runs.values() if run.session_id == session_id]
+        asked = [run for run in mine if run.id and run.stopping is None and not self._over(run)]
+        parts = await asyncio.gather(*(self.read(run, MAX_OUTPUT_BYTES) for run in asked))
         stopping = [run for run in mine if run.stopping is not None]
         for run in stopping:  # 第一次停止的回覆才說得出它是不是早就被人停了
             await self.stop(run)
-        asked = [run for run in mine if run.id and run.stopping is None and not self._over(run)]
-        parts = await asyncio.gather(*(self.read(run, MAX_OUTPUT_BYTES) for run in asked))
         # 每個都要問：問過就不再算。早就看到結束的也算：那時可能沒來得及記
         stopped = [self.take_person_stop(run) for run in mine]
         if any(stopped):
