@@ -160,7 +160,9 @@ tool_registry = {
 
 # 舊名（雙軌 shim，不再列給模型）對應的後繼正式工具：模型叫舊名時，後繼工具要**全部**
 # 在這一輪清單上才放行（不看 action）。鍵＝Guard #45 基準的 legacy_tools。
-_FILE_VERBS = frozenset({"read", "list", "find", "grep", "write", "edit", "delete"})
+_FILE_VERBS = frozenset(
+    {"read", "list", "find", "grep", "write", "edit", "insert", "undo", "delete"}
+)
 LEGACY_ADVERTISED_SUCCESSORS = MappingProxyType(
     {
         "bash": frozenset({"execute_command"}),

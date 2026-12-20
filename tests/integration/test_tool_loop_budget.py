@@ -221,7 +221,7 @@ _PAYLOAD = {
 
 # 舊名 vault_tools 要它的後繼檔案動詞全部列給模型才放行（h2）：授權時一併給後繼工具
 _VAULT_TOOLS_WITH_SUCCESSORS = [
-    "vault_tools", "read", "list", "find", "grep", "write", "edit", "delete",
+    "vault_tools", "read", "list", "find", "grep", "write", "edit", "insert", "undo", "delete",
 ]
 
 

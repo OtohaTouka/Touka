@@ -60,7 +60,7 @@ SYSTEM_ROOT_DIRS = frozenset(_SYSTEM_ROOT_DIR_TOOLS)
 CATALOG_SKIP_FILE_GLOBS = (".*.tmp", "*.lock")
 
 _CATALOG_NOTE = "System-maintained cache, rebuilt from the actual files on every read."
-_WRITE_ACTIONS = frozenset({"write", "append", "str_replace", "delete"})
+_WRITE_ACTIONS = frozenset({"write", "append", "str_replace", "insert", "undo", "delete"})
 _SEARCH_ACTIONS = frozenset({"list", "find", "grep"})
 _MARKDOWN = "markdown"
 _HEADING = re.compile(r"^ {0,3}#{1,6}\s+(.+?)\s*#*\s*$")

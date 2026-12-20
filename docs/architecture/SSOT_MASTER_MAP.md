@@ -88,6 +88,7 @@
 - 回給模型的文字：`<hook_output>` 區塊（`prompt_blocks.HOOK_OUTPUT`，`events.wrap_hook_output`）；工具結果經 `events.attach_to_tool_result`。
 - 執行紀錄：`hook_service.runs()`，只在記憶體、最新 50 筆。
 - 代理人檔案動詞不跟隨連結的 I/O：ToukaMemory `utils/no_follow.py`（`core_file_ops` 直接用；ToukaProxy 的 `ResourceManager` 以 `*_no_follow` 方法包一層，`IResourceProxy` 有對應方法）。根是代理人資料夾時改走區內方法（ADR-0293，見「代理人資料夾不跟隨連結」一節）。和 `core_file_ops.py`、`zone_paths.py`、`resource_manager.py` 一樣列在 `lint_ssot.py` 的 I/O 白名單。
+- 檔案動詞的規則（ADR-0363），都在 ToukaMemory `tools/`：換行與編碼 `file_text.py`；看過哪一版與復原 `file_journal.py`（帳只有 `file_verbs._JOURNALS` 一份）；搜尋的限制、時間上限與翻頁 `file_search.py`；錯誤類別與參數檢查 `file_op_args.py`。
 - 被擋下的一輪在前端怎麼處理：`ToukaChat/src/lib/stream_tree.ts` 的 `dropBlockedTurn`（`StreamRegistryProvider` 存回、`ChatProvider` 放回輸入框）。
 
 ## 舊審查報告乙-3：記憶讀寫在哪條執行緒上跑（2026-10-27，ADR-0288）
