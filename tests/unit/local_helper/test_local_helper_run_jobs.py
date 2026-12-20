@@ -251,7 +251,7 @@ class _Helper:
         scan = ScanResult(ARGS["path"], clock.now, 1, (), (), (), ())
         cage = Cage(new_cage_name(), ARGS["path"], 1, 1)
         self.grants.begin_executable(cage, scan, None)
-        records.save_baseline(scan)
+        records.save_baseline(scan.path, {})
         self.grants.finish_executable(cage.name, None)
         self.watch = FolderWatch(
             look=self._look,

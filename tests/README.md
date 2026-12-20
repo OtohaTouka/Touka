@@ -375,15 +375,19 @@ tests/
 | `unit/local_helper/test_local_helper_real_windows.py` | ADR-0312：只在真 Windows 跑：不覆蓋、連結、隱藏屬性、完整搬移與復原；單一實例鎖與叫出主視窗的命名事件（測試用自己的名稱）、開機收起主視窗、× 收起或最小化、叫出、最小化浮出、結束小幫手；ADR-0338：主視窗和系統匣的接線（左鍵、選單只有兩項、從選單結束先叫出再問、對話框開著只問一次、提示與通知、建不起來時的說明、核准視窗不受影響），真的 `tk systray`（Tk 8.6 安靜地建不起來、Tk 9.0 建得起來）、tkinter 真的取的按鈕名稱過得了核對 |
 | `unit/local_helper/test_local_helper_exec_grants.py` | ADR-0353 PR 3b：可以跑程式的資料夾在名單裡：檔案格式、只能從主視窗開、收回整筆拿掉並記住、曾經可以跑程式的位置要先走訪、基準就是看過的清單、新建空資料夾、檔案工具看不到 |
 | `unit/local_helper/test_local_helper_exec_locations.py` | ADR-0353 PR 3b：可以跑程式的位置規則：使用者與已知資料夾、PATH、工具會自動讀的位置和它們的上層，比實際位置，讀不到就拒絕 |
-| `unit/local_helper/test_local_helper_auto_run.py` | ADR-0353 PR 3b：哪些項目算會被你的身分自動執行或載入（git、編輯器與 AI 工具設定、捷徑、和常用指令同名的程式） |
-| `unit/local_helper/test_local_helper_executable_scan.py` | ADR-0353 PR 3b：開放前的唯讀走訪：遇到連結、硬連結、讀不到就拒絕，上限、取消、進度、雜湊與背景走訪 |
-| `unit/local_helper/test_local_helper_exec_view.py` | ADR-0353 PR 3b：走訪清單、拒絕原因與使用守則的文字 |
+| `unit/local_helper/test_local_helper_auto_run.py` | ADR-0353 PR 3b、4e：哪些項目算會被你的身分自動執行或載入（git、編輯器與 AI 工具設定、捷徑、和常用指令同名的程式） |
+| `unit/local_helper/test_local_helper_git_files.py` | ADR-0353 PR 4e：哪些資料夾 git 會當成倉庫、哪些設定要列給人看、設定指到哪裡（只比字串，不碰磁碟） |
+| `unit/local_helper/test_local_helper_executable_scan.py` | ADR-0353 PR 3b、4e：開放前與定期檢查的唯讀走訪：遇到連結、硬連結、讀不到就拒絕，上限、取消、進度、雜湊與背景走訪 |
+| `unit/local_helper/test_local_helper_exec_view.py` | ADR-0353 PR 3b、4e：走訪清單、要人看的清單、停用的原因、拒絕原因與使用守則的文字 |
 | `unit/local_helper/test_local_helper_lease.py` | ADR-0353 PR 3c-1、3c-2：租約的開始（比對跳框前的狀況）、到期、時鐘撥回、帳號標記、暫停、結束紀錄落盤、看不懂的檔、寫檔競態與給人看的字 |
 | `unit/local_helper/test_local_helper_lease_panel.py` | ADR-0353 PR 3c-2：主視窗租約區（真 Tk、只在 Windows）：開租約的確認框、框開著時情況變了、收回 |
 | `unit/local_helper/test_local_helper_touka_folder.py` | ADR-0353 PR 4a：Touka 資料夾的權限：看哪些位置、怎樣算太寬、給人貼的指令、什麼時候看與結果留多久、主視窗的說明 |
 | `unit/local_helper/test_local_helper_touka_folder_windows.py` | ADR-0353 PR 4a：真的權限表與 Windows PowerShell（只在 Windows、只動暫存資料夾）：貼了指令真的收緊、認不得的識別碼、連結 |
 | `unit/local_helper/test_local_helper_cage.py` | ADR-0353 PR 4b：籠子的開放與收回（假的系統呼叫）：每一步當機一次、每次寫檔與系統呼叫失敗一次，重開後名單、紀錄、身分對得上；PR 4c-2 加籠子只能讀的資料夾與要跑的位置 |
 | `unit/local_helper/test_local_helper_cage_windows.py` | ADR-0353 PR 4b：真的權限表（只在 Windows、只動暫存資料夾、不建身分）：逐項設定與整理、連結、硬連結、裝成連結的資料夾、README 的還原做法、籠子只能讀的資料夾不會開到上一層 |
+| `unit/local_helper/test_local_helper_cage_files.py` | ADR-0353 PR 4e：程式還在跑時用把手看檔案（假的系統呼叫）：連結、不見了、被占住時等多久、開放給別人 |
+| `unit/local_helper/test_local_helper_cage_files_windows.py` | ADR-0353 PR 4e：同上，真的 NTFS（只在 Windows、只動暫存資料夾）：和一般讀法看到的一樣、junction 不走進去、別人占著也讀得到 |
+| `unit/local_helper/test_local_helper_cage_watch.py` | ADR-0353 PR 4e：定期檢查：什麼時候看、和看過的比、通知、「看過了」、三次看不完才停用、看的途中名單變了；記不住權限的磁碟 |
 | `unit/local_helper/test_local_helper_display.py` | ADR-0312：小幫手視窗跟著螢幕縮放的倍數、字型選擇、宣告縮放失敗不影響服務 |
 | `unit/test_local_protocol_parity.py` | ADR-0312：小幫手和 Touka 兩份協議相同 |
 | `unit/test_local_bridge_folders.py` | ADR-0330：Touka 收下的開放名單：離線、等待、過期、新舊與重開、換配對清掉；版本不符說是哪一邊舊 |

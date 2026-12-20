@@ -38,6 +38,7 @@ from touka_local.cage_folder import (
     tidy_folder,
 )
 from touka_local.errors import InUse, Refused
+from touka_local.executable_scan import accepted, shown_items
 from touka_local.paths import is_plain_absolute, same_path
 
 if TYPE_CHECKING:
@@ -165,7 +166,7 @@ class CageKeeper:
             with self._api.open_item(path, HOLD) as root:
                 check(path, "")
                 return self._grants.scan(
-                    path, inspect=check, identity=(root.volume, root.file), **options
+                    path, check_each=check, identity=(root.volume, root.file), **options
                 )
         except OSError as exc:
             raise Refused("in_use" if isinstance(exc, InUse) else "unreadable") from exc
@@ -248,10 +249,11 @@ class CageKeeper:
                 self._now_at = rel
                 check(path, rel)
 
-            again = self._grants.scan(folder, inspect=look, identity=scan.identity, **options)
+            again = self._grants.scan(folder, check_each=look, identity=scan.identity, **options)
             if again.auto_run != scan.auto_run:
                 raise Refused("folder_busy")
-            self._records.save_baseline(again)
+            # 只記清單上顯示得出來的：其餘開放之後再請人看（ADR-0353 PR 4e）
+            self._records.save_baseline(folder, accepted(shown_items(again.auto_run)))
             return self._grants.finish_executable(cage.name, before)
 
     def _opened(self, cage: Cage) -> Table:
