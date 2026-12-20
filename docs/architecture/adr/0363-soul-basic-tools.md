@@ -7,7 +7,7 @@
 - 修訂（PR 2a）：[ADR-0125](0125-long-running-command-monitor.md)（前景 30 秒、背景 600 秒的上限）、[ADR-0272](0272-iso-c2-agent-command-isolation-and-executor.md)（執行器一律 900 秒）、[ADR-0332](0332-dedicated-project-space.md)（刪除或改指專案時不停指令）、[ADR-0333](0333-subagent-project-commands.md)、[ADR-0341](0341-git-visible-and-usable.md)（已知限制裡的秒數）
 - 影響範圍（PR 2a）：ToukaProxy 新 `services/running_commands.py`、`utils/command_limits.py`・`command_output_buffer.py`・`user_access.py`、`services/command_ownership.py`；`tools/terminal.py`・`mission_tools.py`・`git_write_tool.py`、`sandbox_kernel/launcher.py`・`landlock.py`、`services/git_write.py`、`services/isolation/`（`executor_session.py`・`executor_server.py`・`executor_client.py`・`runners.py`・`home_wipe.py`・`project_binding.py`）、`services/auth_service.py`・`identity_router.py`・`process_registry.py`、`routers/ui_sessions.py`・`proxy.py`・`system.py`・`heartbeat.py`、`services/sns_gateway.py`
 - 影響範圍（PR 3a）：ToukaProxy 新 `services/tool_images.py`；`handlers/adapters/`（四家、`base.py` `ToolResult`、`usage.py`）、`handlers/react_core.py`、`services/tool_executor.py`、`services/models/model_rules.py`（`sees_tool_images`）、`tools/file_verbs.py`・`execution_context.py`、`utils/token_estimator.py`；ToukaMemory `tools/core_file_ops.py`、`protocols.py`（`IImageSink`）。
-- 影響範圍（PR 2b）：ToukaProxy 新 `services/background_commands.py`、`utils/command_preview.py`，`services/command_ownership.py`（`shown_in`）、`tools/terminal.py`、`routers/ui_sessions.py`、`models/session_activity.py`；ToukaChat 新 `hooks/useBackgroundCommands.ts`、`components/chat/BackgroundCommandsDock.tsx`。修訂 [ADR-0300](0300-session-activity-sidebar.md)（工作狀態多一欄）。
+- 影響範圍（PR 2b）：ToukaProxy 新 `services/background_commands.py`、`utils/command_preview.py`，`services/command_ownership.py`（`shown_in`）、`tools/terminal.py`、`routers/ui_sessions.py`・`terminal.py`、`models/session_activity.py`、`utils/step_up_routes.py`；ToukaChat 新 `hooks/useBackgroundCommands.ts`、`components/chat/BackgroundCommandsDock.tsx`。修訂 [ADR-0300](0300-session-activity-sidebar.md)（工作狀態多一欄）。
 - 影響範圍（PR 1）：ToukaMemory `tools/core_file_ops.py`、新 `tools/file_op_args.py`・`file_text.py`・`file_journal.py`・`file_search.py`、`utils/no_follow.py`、`protocols.py`、`services/personal_catalog.py`；ToukaProxy `tools/file_verbs.py`・`project_tools.py`・`vault_tools.py`、`services/resource_manager.py`；直接依賴 `regex`
 
 ## 背景
@@ -174,7 +174,7 @@
 - `tests/unit/test_file_edit_safety.py`、`test_file_search.py`：走真的引擎，專案（直接 I/O）與個人空間（經 `ResourceManager`）各跑一次，比的是位元組。
 - PR 2a（在真執行器驗：改標記、不停換 pid、主執行緒先結束、別人一直留下行程、改別人的上限）：`tests/unit/test_long_running_commands_security.py`（每個入口停誰、停完才登記的時序、時限、同時數、輸出）、`test_running_commands_security.py`、`test_command_output_buffer.py`、`test_executor_server.py`；真執行器在 `test_isolation_linux.py` 與 `tests/docker/executor_check.py`。
 - `tests/zone_mutations.json`：檔案動詞改讀位元組，「讀檔跟隨連結」那一項跟著移到新的方法。
-- PR 2b：`tests/unit/test_command_preview_security.py`、`tests/proxy/test_ui_background_commands_security.py`；畫面 `BackgroundCommandsDock.test.tsx`；實際驗證 `ToukaChat/e2e-real/background-commands.spec.ts`（真的開行程、停掉）。
+- PR 2b：`tests/unit/test_command_preview_security.py`、`tests/proxy/test_ui_background_commands_security.py`、`tests/unit/test_step_up_route_levels.py`（停止不用本人驗證）、`tests/unit/test_stop_before_start_security.py`（核准的申請一起收掉）；畫面 `BackgroundCommandsDock.test.tsx`；實際驗證 `ToukaChat/e2e-real/background-commands.spec.ts`（真的開行程、停掉）。
 - PR 3a：`tests/unit/test_tool_images_security.py`（收圖、四家的形狀、太多與被拒絕、估算）；實際驗證 `see-images.spec.ts`。
 
 ## 回復

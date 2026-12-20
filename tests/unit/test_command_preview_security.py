@@ -30,6 +30,7 @@ def test_a_key_is_hidden_before_the_text_is_cut(before: int):
         ("\n \r\n", None),
         ("one\ntwo\n\n", "two"),
         ("10%\r55%\r90%", "90%"),  # 進度列蓋掉自己
+        ("a\x1b7b\x1b8c", "abc"),
         ("\x1b[32mgreen\x1b(B\x1b[m\n\x1b]0;title\x07", "green"),
         (f"token: {KEY}", "[REDACTED]"),
         ("a" * 150 + "b" * SHOWN_CHARS, "b" * SHOWN_CHARS),  # 很長的一行看結尾
