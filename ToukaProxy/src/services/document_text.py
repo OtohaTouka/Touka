@@ -27,7 +27,7 @@ MAX_PDF_PAGES = 20
 MAX_OUTPUT_CHARS = 8_000  # notebook 一個輸出
 PDF_SECONDS = 30
 _SLOTS = asyncio.Semaphore(2)  # 同時幾個行程；每個最多用 1 GB 記憶體，其他的排隊
-_WEB_SLOT = asyncio.Semaphore(1)  # 網頁另外排：一頁拖滿 30 秒，別人的 PDF 不用等
+_WEB_SLOTS = asyncio.Semaphore(2)  # 網路上抓回來的另外排：拖滿 30 秒也不會讓本機的 PDF 等
 _PDF_SNIFF_BYTES = 1024  # 規格容許開頭有別的東西；副檔名不是 .pdf 的不算（程式和筆記會提到它）
 _CHILD = Path(__file__).resolve().parents[1] / "utils" / "document_child.py"
 _RANGE = re.compile(r"\s*(\d{1,6})\s*(?:-\s*(\d{1,6})\s*)?")
@@ -69,7 +69,7 @@ def _more(next_one: int, total: int, unit: str) -> str:
 
 async def read_html(raw: bytes, url: str, charset: str | None, max_chars: int) -> dict[str, Any]:
     """網頁的標題、文字與連結（ADR-0363 PR 5）；讀不了時有 ``error``."""
-    async with _WEB_SLOT:
+    async with _WEB_SLOTS:
         return await _extract(raw, "html", url, charset or "", max_chars)
 
 
@@ -108,7 +108,7 @@ def _page(text: str | None, length: int) -> str:
     return shown or "(no text: it may be a picture or a scan)"
 
 
-async def pdf_pages(name: str, raw: bytes, pages: object) -> str:
+async def pdf_pages(name: str, raw: bytes, pages: object, *, from_web: bool = False) -> str:
     """PDF 幾頁的文字."""
     if (wanted := parse_pages(pages)) is None:
         return BAD_RANGE
@@ -116,7 +116,7 @@ async def pdf_pages(name: str, raw: bytes, pages: object) -> str:
         return f"Error: '{name}' is larger than {MAX_PDF_BYTES // _MB} MB."
     first = wanted[0]
     last = min(wanted[1] or first + MAX_PDF_PAGES - 1, first + MAX_PDF_PAGES - 1)
-    async with _SLOTS:
+    async with _WEB_SLOTS if from_web else _SLOTS:
         answer = await _extract(raw, "pdf", first, last, MAX_PAGE_CHARS)
     if problem := _PDF_ERRORS.get(answer.get("error", "")):
         return f"Error: '{name}' {problem}"

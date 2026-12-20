@@ -29,7 +29,7 @@ MAX_LINKS_FOLLOWED = 5  # 從網頁的連結來的；挑哪一個連結也能帶
 _REST = r"[^\s<>\"'`，。；、！？（）「」『』【】《》]"
 # 沒寫 https 時只認常見的結尾：程式碼裡的 ``self.known``、``README.md`` 不是網址
 _ENDINGS = (
-    "com|net|org|edu|gov|info|io|dev|app|ai|co|me|tv|wiki|blog|xyz|rs|be|so|cc"
+    "com|net|org|edu|gov|info|io|dev|app|ai|co|me|tv|wiki|blog|xyz|be"
     "|tw|jp|hk|cn|sg|kr|uk|de|fr|eu|us|ca|au"
 )
 _URL = re.compile(
