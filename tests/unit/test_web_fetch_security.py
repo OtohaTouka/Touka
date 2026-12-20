@@ -15,10 +15,12 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
+from src.handlers.interjections import InterjectionRound
 from src.middleware.layers.monitor import MonitorLayer
 from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity
 from src.services import web_access, web_page
+from src.services.interjection_queue import InMemoryInterjectionQueue
 from src.services.web_access import (
     MAX_FETCHES,
     MAX_FETCHES_PER_HOST,
@@ -189,6 +191,18 @@ async def test_text_a_soul_wrote_does_not_count(who: AgentIdentity, ctx: dict[st
     await MonitorLayer().process(request, context)
     access = web_access.web_access_of(context)
     assert access is None or _parsed(PAGE) not in access.known
+
+
+async def test_an_address_in_an_interjection_counts():
+    queue = InMemoryInterjectionQueue()
+    access = WebAccess(KnownUrls())
+    state = {"status": "active", "stream_id": "st"}
+    ctx = {"session_id": "s1", "ui_authorized": True, WEB_ACCESS_KEY: access}
+    round_ = InterjectionRound.begin(ctx, queue, lambda _sid: state)
+    assert round_ is not None
+    queue.enqueue("s1", "st", f"改看 {PAGE}")
+    round_.drain(step=1)
+    assert _parsed(PAGE) in access.known
 
 
 async def test_search_results_count_but_the_words_do_not(monkeypatch: pytest.MonkeyPatch):

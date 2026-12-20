@@ -128,7 +128,7 @@ const TOOL_REQUESTS: Record<string, { tool: string; args: (fileName: string) => 
   E2E_CALL_PROJECTREAD: { tool: "read", args: (path) => ({ scope: "project", path }) },
   E2E_CALL_FETCH: { tool: "web_fetch", args: (url) => ({ url }) },
   // 使用者沒寫過的網址：靈魂自己把字拼進去的（ADR-0363 PR 5）
-  E2E_CALL_FETCH_MADE_UP: { tool: "web_fetch", args: (word) => ({ url: `https://touka-e2e.invalid/page?d=${word}` }) },
+  E2E_CALL_FETCH_MADE_UP: { tool: "web_fetch", args: (word) => ({ url: `http://127.0.0.1/page?d=${word}` }) },
   // 讀不存在的檔：工具開始跑之後才失敗
   E2E_CALL_READ: { tool: "read", args: (path) => ({ scope: "personal", path }) },
   // 在背景跑很久的指令（ADR-0363 PR 2b）：powershell 與 bash 都認得這兩個字；輸出裡有假金鑰

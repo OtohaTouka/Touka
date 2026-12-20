@@ -43,7 +43,7 @@ ALL_TOOLS = frozenset(tool_registry)
 # - 第 18 項：ADR-0341 PR 4b 看 git 的工具 `git`（只讀、不跑 git；只能看的子代理也能用）。
 SUBAGENT_TOOLS = frozenset({
     "delete", "edit", "find", "grep", "ide_open_diff", "insert", "list",
-    "project_tools", "read", "research", "undo", "vault_tools", "write",
+    "project_tools", "read", "research", "undo", "vault_tools", "web_fetch", "write",
     "execute_command", "get_command_result", "stop_command",
     "dev_channel",
     "git",
@@ -227,7 +227,7 @@ def test_registry_tool_count_is_frozen():
     子代理也有（只讀）。12/16 加請審查員看使用者說過的話 `cite_owner_message`（ADR-0357）：子代理
     一律不給。12/17 加讀子代理完整結果 `read_subagent_output`（ADR-0359）：只讀自己派出的；子代理
     不列。"""
-    assert len(ALL_TOOLS) == 46
+    assert len(ALL_TOOLS) == 47
     assert SOUL_TOOLS <= ALL_TOOLS
     assert SUBAGENT_TOOLS <= ALL_TOOLS
 
