@@ -12,10 +12,10 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from src.utils.public_url import parse_public_url, site_of
-from src.utils.user_intent import human_words
+from src.utils.user_intent import FILE_MENTION, human_words
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Iterable, Iterator, Mapping
 
     from src.utils.public_url import PublicUrl
 
@@ -44,6 +44,9 @@ _TRAILING = ".,;:!?*_~|"
 _PAIRS = {")": "(", "]": "[", "}": "{"}
 
 
+_NAME = re.compile(FILE_MENTION)
+
+
 def urls_in(text: str) -> list[str]:
     """一段話裡的網址；分不出哪裡結束時，幾種切法都算（都是他寫的字）.
 
@@ -51,8 +54,7 @@ def urls_in(text: str) -> list[str]:
     網址後面；網址裡也可以包著另一個網址。
     """
     found: dict[str, None] = {}
-    for match in _URL.finditer(text):
-        whole = match.group()
+    for whole in _outside_file_names(text):
         if len(found) >= MAX_URLS:
             break
         for part in (whole, *_JOINED.split(whole)):
@@ -61,6 +63,17 @@ def urls_in(text: str) -> list[str]:
                     if one and not one.endswith("://"):
                         found[one if "://" in one else f"https://{one}"] = None
     return list(found)
+
+
+def _outside_file_names(text: str) -> Iterator[str]:
+    """從 ``@檔案`` 裡面才開始的不算；網址中間的 ``?u=@bob`` 是網址的一部分."""
+    names = _NAME.finditer(text)
+    name = next(names, None)
+    for url in _URL.finditer(text):
+        while name and name.end() <= url.start():
+            name = next(names, None)
+        if name is None or url.start() < name.start():
+            yield url.group()
 
 
 def _without_trailing(url: str) -> str:

@@ -234,11 +234,18 @@ async def test_a_note_of_the_system_does_not_hide_anything_but_is_marked() -> No
 
 
 @real_db
-async def test_an_unseen_attachment_is_marked() -> None:
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("attachment", {"type": "text", "name": "a.md", "text": "例外"}),
+        ("content", "照這張圖做 @a.md"),  # 檔名也可能不是他取的（ADR-0363 PR 6）
+    ],
+)
+async def test_an_unseen_attachment_is_marked(field: str, value: object) -> None:
     await seed(tree=EMPTY)
     tree = await _tree()
     _with(tree, "u1", None, "user", "照這張圖做")
-    tree["messages"]["u1"]["attachment"] = {"type": "text", "name": "a.md", "text": "例外"}
+    tree["messages"]["u1"][field] = value
     assert await _start(await _store(tree), "u1", typed=True) is not None
     tree = await _tree()
     _with(tree, "u1-a", "u1", "assistant", "好")
@@ -246,7 +253,8 @@ async def test_an_unseen_attachment_is_marked() -> None:
     state = await _say("繼續", "u2", "u1-a")
     assert state is not None
     assert state.unbroken is not None
-    assert [(one.text, one.has_attachment) for one in state.unbroken] == [("照這張圖做", True)]
+    said = value if field == "content" else "照這張圖做"
+    assert [(one.text, one.has_attachment) for one in state.unbroken] == [(said, True)]
 
 
 # --- 這一輪能不能用 ---------------------------------------------------------------

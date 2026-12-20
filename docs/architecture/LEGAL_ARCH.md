@@ -94,7 +94,6 @@
     - `routers/mcp.py` hub/install — Owner/admin only
     - `routers/ui_sessions.py` project overview — Owner/Debugger/admin only（N10 IDOR fix）
     - `routers/models.py` `_require_models_mgmt()` — refresh/patch/delete/health
-    - `routers/editor.py` `_require_editor_role()` — /files, /read
     - `routers/terminal.py` — history 端點認證 + None bypass 修復
 *   **安全常數 SSOT**（位於 `ToukaProxy/src/config.py` Pydantic Settings）：
     - `TOUKA_AUTH_SECRET`（C1）、`HEARTBEAT_TOKEN`（H5，預設空字串）

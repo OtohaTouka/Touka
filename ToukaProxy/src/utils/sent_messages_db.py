@@ -30,6 +30,7 @@ from src.utils.user_intent import (
     ATTENDED_TOTAL_CHARS,
     TOUCH_ORIGIN,
     chat_intent_attended,
+    names_a_file,
     said_in,
     said_whole,
 )
@@ -302,7 +303,7 @@ async def _record_turn(
         edit_root_node_id=record["edit_root_node_id"],
         written_now=written,
         is_latest=all(other["seq"] <= record["seq"] for other in records.values()),
-        has_attachment=bool(nodes[node_id].get("attachment")),
+        has_attachment=_has_more_than_words(nodes[node_id]),
         intent=chat_intent_attended([nodes[key] for key in reversed(line)]) if line else None,
         earlier=tuple(_said_earlier(nodes, records, line)),
         unbroken=unbroken,
@@ -383,6 +384,14 @@ def _said_earlier(
             yield message
 
 
+def _has_more_than_words(node: dict[str, Any]) -> bool:
+    """那則不全是他寫的字：夾了附件，或用 ``@檔案`` 提到檔（ADR-0363 PR 6）.
+
+    檔的內容審查員看不到，檔名也可能是代理人取的。
+    """
+    return bool(node.get("attachment")) or names_a_file(said_in(node))
+
+
 def _own_message(key: str, node: dict[str, Any], record: Any) -> OwnMessage | None:
     """有紀錄的一則；看不到全文回 ``None``."""
     text = said_whole(node)
@@ -395,7 +404,7 @@ def _own_message(key: str, node: dict[str, Any], record: Any) -> OwnMessage | No
         project_id=record["project_id"],
         scope_token=record["scope_token"],
         text=text,
-        has_attachment=bool(node.get("attachment")),
+        has_attachment=_has_more_than_words(node),
     )
 
 
