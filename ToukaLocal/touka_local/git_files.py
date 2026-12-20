@@ -26,7 +26,7 @@ _LONGEST: Final = 1_000
 _HARMLESS: Final = re.compile(
     r"core\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|autocrlf|eol) = .*"
     r"|core\.(longpaths = .*|symlinks = false|fsmonitor = (true|false))"
-    r"|remote\.\*\.(fetch|gh-resolved) = .*|submodule\.\*\.active = .*|user\.(name|email) = .*"
+    r"|remote\.\*\.(fetch|gh-resolved) = .*|submodule\.(\*\.)?active = .*|user\.(name|email) = .*"
     r"|(remote|submodule)\.\*\.(push)?url = ((https|ssh)://.*|git@[\w.-]+:.*)"
     r"|branch\.\*\.(remote = [\w.-]+|(merge|rebase|(vscode|gh)-merge-base) = .*)"
     r"|lfs\.repositoryformatversion = .*"

@@ -434,6 +434,15 @@ def test_a_place_outside_from_where_git_starts_is_marked(fs) -> None:
     assert _marks(fs, "a.cfg") == {"include.path = b.cfg": False}
 
 
+def test_a_clone_with_its_submodules_is_not_listed_file_by_file(fs) -> None:
+    """``git clone --recurse-submodules`` 自己寫的：值是一個點，不是指到整個資料夾。"""
+    fs.add_file(f"{ROOT}\\x\\.git\\config", b"[core]\n\tbare = false\n[submodule]\n\tactive = .\n")
+    for name in ("x\\.git\\index", "x\\.git\\objects\\aa\\b", "x\\main.py"):
+        fs.add_file(f"{ROOT}\\{name}")
+    assert _rels(_scan(fs)) == ["x\\.git\\config"]
+    assert _marks(fs, "x\\.git\\config") == {}
+
+
 def test_an_included_work_tree_is_counted_from_every_place_it_may_start(fs) -> None:
     """git 用 ``--git-dir`` 開的時候採用 include 進來的，從倉庫的位置算：這裡是外面。"""
     fs.add_file(f"{ROOT}\\.git\\config", b"[include]\npath = x/a.cfg\n")
