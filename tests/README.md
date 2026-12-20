@@ -279,6 +279,7 @@ tests/
 | `unit/test_long_running_commands_security.py` ⭐ | 指令可以跑久（ADR-0363 PR 2a）：刪專案、換資料夾、刪對話、帳號與靈魂主人的每種變動、系統還原各停哪些；被拒絕時不停；開行程途中才叫停也跑不起來；時限、同時數、還在跑的結果不淘汰；輸出留頭尾、一行很長、即時輸出合併 |
 | `unit/test_command_preview_security.py` ⭐ | 背景指令給畫面看的字（ADR-0363 PR 2b）：先遮金鑰再截短、控制字元切不開金鑰、進度列只看最後一次 |
 | `unit/test_tool_images_security.py` ⭐ | 工具帶回的圖（ADR-0363 PR 3a）：`read` 與 MCP 怎麼收、模型塞的同名參數無效、四家請求的形狀、太多時一次換掉、被拒絕時換掉重送、看不到圖的模型、用量估算 |
+| `unit/test_document_text_security.py` ⭐ | `read` 讀 PDF 與 notebook（ADR-0363 PR 3b）：一頁一頁、翻頁、太長先停並說明、壞檔與加密、壞掉的一頁不影響其他頁、卡住或被停掉時行程會結束、同時兩個、奇怪的 notebook 不會弄壞讀取、用格子看過才能接著覆寫 |
 | `unit/test_running_commands_security.py` ⭐ | 指令屬於誰與叫停的純邏輯（ADR-0363 PR 2a）：這一輪與這條指令各自的起點、還原期間全部不開、執行緒裡叫停、使用者檔前後比對 |
 | `unit/test_command_output_buffer.py` | 指令輸出只留頭尾、不切開字元、記憶體有上限；即時輸出照時間合併（ADR-0363 PR 2a） |
 | `unit/test_hook_runners_security.py` | 執行方式：事件內容只從標準輸入、參數不經 shell、子程序環境不含金鑰、結束碼與 stderr、逾時真的結束程式（之後不會再寫檔）、逾時或被取消時在執行緒裡結束程式、超過上限的輸出丟掉、啟動不了算失敗；http 送出事件內容且標頭照字面、不跟隨轉址、非 2xx 算失敗且不讀內容（有壓縮也一樣）、回應讀到上限就停止並關閉連線、慢慢回的伺服器在整次請求的逾時內被切斷、不讀環境裡的憑證與代理設定。 |
