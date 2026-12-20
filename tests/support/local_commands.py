@@ -73,8 +73,9 @@ PROGRAM_CHARACTERS: Final = COMMAND_CHARACTERS - set("/:=+@#,[]")
 
 # 會再解讀一次文字的程式，和既有底線（F8）管的；改過名的擋不到
 INTERPRETERS: Final = (
-    "bash", "cmd", "cscript", "gh", "git", "glab", "installutil", "msbuild", "mshta", "powershell",
-    "powershell_ise", "pwsh", "regsvr32", "rundll32", "sh", "wscript", "wsl",
+    "ash", "bash", "busybox", "cmd", "cscript", "csh", "dash", "fish", "gh", "git", "glab", "hub",
+    "installutil", "ksh", "mksh", "msbuild", "mshta", "powershell", "powershell_ise", "pwsh",
+    "regsvr32", "rundll32", "sh", "tea", "wscript", "wsl", "zsh",
 )  # fmt: skip
 
 # 看不懂的，照為什麼分
@@ -144,7 +145,8 @@ UNCLEAR: Final[dict[str, list[str]]] = {
         command
         for name in INTERPRETERS
         for command in (rf".\{name}.exe x", rf".\tools\{name.upper()}.EXE")
-    ],
+    ]
+    + [r".\git-cmd.exe", r".\PortableGit\Git-Bash.exe x"],
     "spaces": [
         r" .\a.exe",
         r".\a.exe ",

@@ -16,11 +16,13 @@ from typing import Final
 
 MAX_LOCAL_COMMAND_CHARS: Final = 7_000  # 再長 ``cmd`` 就跑不了（和小幫手相同）
 
-# 會再解讀一次文字的程式，與推送、改紀錄的 git 工具（既有底線 F8）
+# 會再解讀一次文字的程式，與推送、改紀錄的 git 工具（既有底線 F8）；``git-`` 開頭的也算
 READS_AGAIN: Final = frozenset(
     {
-        "bash", "cmd", "cscript", "gh", "git", "glab", "installutil", "msbuild", "mshta",
-        "powershell", "powershell_ise", "pwsh", "regsvr32", "rundll32", "sh", "wscript", "wsl",
+        "cmd", "cscript", "installutil", "msbuild", "mshta", "powershell", "powershell_ise", "pwsh",
+        "regsvr32", "rundll32", "wscript", "wsl",
+        "ash", "bash", "busybox", "csh", "dash", "fish", "ksh", "mksh", "sh", "zsh",
+        "gh", "git", "glab", "hub", "tea",
     }
 )  # fmt: skip
 RESERVED_NAMES: Final = frozenset({"con", "prn", "aux", "nul"}) | {
@@ -71,6 +73,7 @@ def _is_program(path: str) -> bool:
         start == "."
         and file is not None
         and file[1].casefold() not in READS_AGAIN
+        and not file[1].casefold().startswith("git-")
         and all(_FOLDER.fullmatch(one) for one in names)
         and not any(one.split(".", 1)[0].rstrip(" ").casefold() in RESERVED_NAMES for one in names)
     )

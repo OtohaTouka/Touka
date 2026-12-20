@@ -176,6 +176,30 @@ async def test_words_in_another_project_hide_everything_before_them() -> None:
 
 
 @real_db
+async def test_the_same_project_with_another_folder_is_another_project() -> None:
+    await _project()
+    await _talk("做一個遊戲", project="game")
+    await _project("/projects/other")
+    state = await _say("繼續", "u2", "u1-a")
+    assert _texts(state) == []
+    assert state is not None
+    assert state.missing_earlier is True
+
+
+@real_db
+async def test_an_interjection_is_marked_even_without_an_earlier_message() -> None:
+    await seed(tree=EMPTY)
+    tree = await _tree()
+    _with(tree, "a", None, "assistant", "好")
+    tree["messages"]["a"]["interjections"] = [{"content": "不要動 saves"}]
+    await _store(tree)
+    state = await _say("做一個遊戲", "u1", "a")
+    assert _texts(state) == []
+    assert state is not None
+    assert state.missing_earlier is True
+
+
+@real_db
 async def test_not_more_than_the_reviewer_gets_to_see() -> None:
     state = await _talk(*(f"第 {number} 句" for number in range(ATTENDED_MAX_MESSAGES + 1)))
     said = _texts(state)

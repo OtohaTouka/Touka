@@ -165,13 +165,22 @@ def test_the_tool_by_its_name_alone_never_runs(mode: str) -> None:
     assert _decide(LOCAL_TERMINAL_TOOL, action="schema_injection").effect != "DENY"
 
 
-def test_it_is_not_one_of_the_container_terminals() -> None:
-    """歸成終端的話，會照容器的規則（底線、隔離層級）決定."""
+@pytest.mark.parametrize("mode", MODES)
+def test_it_is_never_a_container_terminal(mode: str) -> None:
+    """歸成終端的話 resource 是指令：看工具名稱，不照容器的規則（底線、隔離層級）決定."""
+    environment = {"auth_level": mode, "tool": LOCAL_TERMINAL_TOOL, "isolation": "executor"}
+    assert _decide(action="terminal_execute", **environment).effect == "DENY"
+    assert _decide(action="terminal_execute", **{**environment, "tool": "bash"}).effect != "DENY"
     assert LOCAL_TERMINAL_TOOL not in TERMINAL_TOOLS
     assert LOCAL_TERMINAL_TOOL not in BUILTIN_EXECUTION_BINDINGS
     assert not requires_isolation(LOCAL_EXECUTE_ACTION, COMMAND)
 
 
-def test_the_audit_log_has_no_command() -> None:
-    written = audit_resource_for(LOCAL_EXECUTE_ACTION, COMMAND)
-    assert written == f"[resource chars={len(COMMAND)}]"
+@pytest.mark.parametrize(
+    ("command", "program"),
+    [(COMMAND, "python.exe"), ("dir", "dir"), ("token=abc", "?"), ("a:b/c", "c")],
+)
+def test_the_audit_log_has_only_the_program(command: str, program: str) -> None:
+    """和容器的終端指令一樣：程式名稱與長度，沒有參數（ADR-0283）."""
+    written = audit_resource_for(LOCAL_EXECUTE_ACTION, command)
+    assert written == f"[command program={program} chars={len(command)}]"

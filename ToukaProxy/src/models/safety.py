@@ -305,8 +305,9 @@ def _evaluate_local(context: PolicyContext, rules: SafetyRules) -> PolicyDecisio
     """
     environment = context.environment
     if context.action != LOCAL_EXECUTE_ACTION:
-        by_name = context.action == "tool_call" and context.resource == LOCAL_TERMINAL_TOOL
-        if not by_name or environment.get("mcp_server"):
+        # 歸成終端時 resource 是指令，所以也看工具名稱；列出工具（schema_injection）不算
+        by_name = LOCAL_TERMINAL_TOOL in (context.resource, environment.get("tool"))
+        if not by_name or context.action == "schema_injection" or environment.get("mcp_server"):
             return None
         return PolicyDecision(effect="DENY", reason=f"{LOCAL_TERMINAL_TOOL} needs its own action")
     if matched := rules.check_match(context.resource):

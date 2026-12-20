@@ -767,7 +767,7 @@ class ToolExecutor:
         # 在使用者電腦上跑的指令有自己的標準（ADR-0353）；別的伺服器同名的工具不算
         is_local = call.builtin and call.name == LOCAL_TERMINAL_TOOL
         facts = ActionFacts(call.name, args, builtin=call.builtin, terminal=call.is_terminal)
-        attended = await attended_context_for(call.ctx, facts, session_id)
+        attended = None if is_local else await attended_context_for(call.ctx, facts, session_id)
         cell = breaker_cell_for(call.ctx, unattended_breakers)
         if cell is not None and cell.lock.locked():
             await call.queue.put({"type": "touka_status", "status": f"waiting_review: {call.name}"})
@@ -1085,6 +1085,7 @@ class ToolExecutor:
                 "auth_level": ctx.get("auth_level", "Manual"),
                 "session_id": session_id,
                 "mcp_server": mcp_server,
+                "tool": name,
                 "tool_action": policy_action,
                 "floor_action": floor_tool_action(name, args),  # F5 動詞，不看設定檔
                 "isolation": isolation.level,

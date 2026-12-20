@@ -12,7 +12,8 @@ import unicodedata
 from pathlib import Path
 
 import pytest
-from src.utils import local_command
+from src.utils import hard_floor, local_command
+from src.utils.git_command import GIT_COMMON_WORDS, GIT_HOSTING_CLIS
 from src.utils.isolation_policy import WINDOWS_RESERVED_NAMES
 from src.utils.local_command import MAX_LOCAL_COMMAND_CHARS, read_local_command
 from touka_local import cage_boot
@@ -84,6 +85,9 @@ def test_names_windows_keeps_for_itself() -> None:
 
 def test_the_program_list_is_pinned() -> None:
     assert set(INTERPRETERS) == local_command.READS_AGAIN
+    # 底線 F8 認得的都在裡面；它加了新的，這裡也要加
+    shells = hard_floor._SHELL_WORDS | hard_floor._F8_SHELLS
+    assert shells | GIT_HOSTING_CLIS | GIT_COMMON_WORDS <= local_command.READS_AGAIN
 
 
 def test_the_module_stands_alone() -> None:

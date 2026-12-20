@@ -425,8 +425,10 @@ def _in_full_view(
         if len(said) + 2 > ATTENDED_MAX_MESSAGES or total > ATTENDED_TOTAL_CHARS:
             break
         said.append(message)
-    before = sum(nodes[key].get("role") == "user" for key in line[1:])
-    return tuple(said), hidden > 0 or before > len(said)
+    before = [nodes[key] for key in line[1:]]
+    unseen = any(node.get("interjections") for node in before)
+    asked = sum(node.get("role") == "user" for node in before)
+    return tuple(said), hidden > 0 or unseen or asked > len(said)
 
 
 def _unbroken_line(nodes: dict[str, Any], records: dict[str, Any], line: list[str]) -> list[str]:
