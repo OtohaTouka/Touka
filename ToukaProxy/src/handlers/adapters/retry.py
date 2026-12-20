@@ -229,9 +229,7 @@ def no_reply_error(label: str, raw: Any) -> RoundError:
 
 
 def _body_error_type(names: list[str], status: int | None) -> str:
-    """錯誤本文的類型：先照表、再照狀態碼；都對不上時，OpenAI 圖片類的代碼
-    （``image_too_large`` 等）是請求的問題。
-    """
+    """錯誤本文的類型：先照表、再照狀態碼；OpenAI 圖片類的代碼（image_too_large 等）是請求的問題。"""
     known = next((_BODY_ERROR_TYPES[name] for name in names if name in _BODY_ERROR_TYPES), None)
     if known is not None:
         return known
