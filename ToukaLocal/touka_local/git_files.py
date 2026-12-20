@@ -43,8 +43,8 @@ _HARMLESS_VALUES: Final = {
     "submodule.*.url": _SITE,
     "branch.*.remote": re.compile(r"[\w.-]+"),
 }
-# Windows 會當成別的名稱的寫法（短檔名、串流、結尾的點或空白）：不知道真的指到哪裡
-_REWRITTEN: Final = re.compile(r"~[0-9]|:|[. ](\\|$)")
+# 會被當成別的名稱的寫法（短檔名、串流、不合法的字、結尾的點或空白）：不知道真的指到哪裡
+_REWRITTEN: Final = re.compile("~[0-9]|:|\ufffd|[. ](\\\\|$)")
 _ADDRESS: Final = re.compile(r"[\w+.-]{2,}:\\|[\w.-]+@[\w.-]+:")
 # Git Bash 的寫法：/d/x 就是 D:\x
 _SHELL_DRIVE: Final = re.compile(r"\A\\([A-Za-z])(?=\\)")
@@ -72,9 +72,10 @@ def unusual_settings(text: str) -> Iterator[tuple[str, str]]:
         name, _equals, written = line.partition("=")
         name, value = name.strip().lower(), _unquoted(written)
         kind = f"{section}.*.{name}" if inner else f"{section}.{name}"
-        harmless = _HARMLESS_VALUES.get(kind)
-        if not (_HARMLESS.fullmatch(kind) or (harmless and harmless.fullmatch(value))):
-            yield ".".join((section, inner, name) if inner else (section, name)), value
+        rule = _HARMLESS_VALUES.get(kind)
+        # git 只讀到 NUL 為止：看起來無害的鍵，其實是別的；列出來的是它讀到的
+        if "\0" in inner or not (_HARMLESS.fullmatch(kind) or (rule and rule.fullmatch(value))):
+            yield (f"{section}.{inner}.{name}" if inner else kind).split("\0")[0], value
 
 
 def _unquoted(written: str) -> str:
@@ -91,7 +92,7 @@ def _unquoted(written: str) -> str:
         else:
             value.append(plain)
     # git 只拿掉這幾種：別的空白是名稱的一部分
-    return "".join(value).strip(" \t\r\n")
+    return "".join(value).strip(" \t\r\n").split("\0")[0]
 
 
 def points_to(
@@ -105,12 +106,12 @@ def points_to(
     beyond = False
     words = dict.fromkeys((value, *value.split()))
     for word in words:
-        text = word.lstrip("!").strip("'\"").replace("/", "\\")
-        if not text or _ADDRESS.match(text):
+        # 驚嘆號與引號可能是寫法，也可能真的是名稱：兩種都看
+        bare = word.lstrip("!").strip("'\"")
+        texts = [_SHELL_DRIVE.sub(r"\1:", one.replace("/", "\\")) for one in sorted({word, bare})]
+        if not word or any(map(_ADDRESS.match, texts)):
             continue
-        text = _SHELL_DRIVE.sub(r"\1:", text)
-        relative = text[:1] not in "\\~%" and text[1:2] != ":"
-        places = [ntpath.join(root, *base, text) for base in bases] if relative else [text]
+        places = [ntpath.join(root, *base, t) for t in texts for base in bases if t[:1] not in "~%"]
         found = [
             parts_of(place)[len(parts_of(root)) :]
             for place in map(ntpath.normpath, places)

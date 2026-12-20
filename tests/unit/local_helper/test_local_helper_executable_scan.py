@@ -309,6 +309,7 @@ def test_a_repository_inside_another_works_in_its_own_folder(fs, top) -> None:
 def test_a_submodule_is_not_listed_file_by_file(fs) -> None:
     """git 自己寫的 core.worktree 指到整個子模組：只用來算 hook 在哪裡。"""
     config = b"[core]\nworktree = ../../../../ext/lib\nhooksPath = .husky\n"
+    config += b"[extensions]\npartialClone = origin\n"
     fs.add_file(f"{ROOT}\\.git\\modules\\ext\\lib\\config", config)
     fs.add_file(f"{ROOT}\\ext\\lib\\readme.txt")
     fs.add_file(f"{ROOT}\\ext\\lib\\.husky\\pre-commit")
@@ -370,7 +371,7 @@ def test_settings_included_from_too_many_places_refuse(fs) -> None:
 
 def test_a_long_section_name_is_not_kept_once_for_every_line(fs) -> None:
     """每一行的鍵都帶著整段名稱：一起留著的話，1 MB 的設定會用光整台電腦的記憶體。"""
-    data = b'[a "' + b"n" * 50_000 + b'"]\n' + b"x\n" * 2_000
+    data = b'[a "' + b"n" * 50_000 + b'"]\n' + b"x\n" * 30_000
     fs.add_file(f"{ROOT}\\.git\\config", data)
     tracemalloc.start()
     try:

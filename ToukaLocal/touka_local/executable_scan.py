@@ -318,24 +318,23 @@ class _Walk:
             self.settings_left -= len(data)
             if self.settings_left < 0:
                 raise Refused("too_big", rel)
-            lines, more = self._settings_in(data, parts, works_in)
+            lines, more = self._settings_in(data.decode("utf-8", "replace"), parts, works_in)
             digest = hashlib.sha256(data).hexdigest()
             if info.size > len(data):
                 digest, more = self.fs.digest(path, info.size, self._beat), more + 1
         self.auto_run[rel, False] = AutoRunItem(rel, digest, rank, lines=lines, more=more)
 
     def _settings_in(
-        self, data: bytes, parts: tuple[str, ...], works_in: _Places
+        self, whole: str, parts: tuple[str, ...], works_in: _Places
     ) -> tuple[tuple[tuple[str, bool], ...], int]:
         """設定裡要給人看的行，與沒列出來的有幾行；指到這個資料夾裡的先記著。"""
         lines: list[tuple[str, bool]] = []
         more = 0
-        whole = data.decode("utf-8", "replace")
         places, tree = {parts[:-1], *works_in}, ""
         # git 替子模組寫的那種：只有這一份說得到它的 hook 在哪裡，工作資料夾不用整個列出來
         alone = parts[-1].casefold() == "config" and not self.led
         for key, value in unusual_settings(whole):
-            alone = alone and not key.startswith(("include", "extensions."))
+            alone = alone and not key.startswith(("include", "extensions.worktreeconfig"))
             tree = value[:MAX_LINE_CHARS] if key == "core.worktree" else tree
         if tree:
             # hook 改從那裡算起；指到最上層或外面的，從最上層算

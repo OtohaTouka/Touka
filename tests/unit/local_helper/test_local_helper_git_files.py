@@ -162,6 +162,20 @@ def test_a_line_ends_where_git_ends_it(text, expected) -> None:
 
 
 @pytest.mark.parametrize(
+    ("header", "name", "key"),
+    [
+        ('submodule "x.update\0"', "active", "submodule.x.update"),
+        ('remote "o.uploadpack\0"', "fetch", "remote.o.uploadpack"),
+        ('branch "m.remote\0"', "rebase", "branch.m.remote"),
+        ('core "hookspath\0x"', "url", "core.hookspath"),
+    ],
+)
+def test_a_name_git_reads_only_the_start_of_is_listed(header, name, key) -> None:
+    """git 讀到 NUL 就當成名稱結束：看起來無害的，其實是會跑指令的那一個。"""
+    assert _listed(f"[{header}]\n{name} = x\0y") == [f"{key} = x"]
+
+
+@pytest.mark.parametrize(
     "text",
     ["[a" + " " * 200_000 + "!", "[a]" * 300_000, '[a "' + "\\" * 10**6, "a = " + '"\\' * 400_000],
     ids=["spaces", "sections", "backslashes", "quotes"],
@@ -194,6 +208,13 @@ def _points(value: str, *bases: tuple[str, ...]):
         ("/d/ai/comfyui/tools/x.sh", [("tools", "x.sh")]),
         ("!python tools\\a.py", [(".git", "tools", "a.py"), ("tools", "a.py")]),
         ("'D:/AI/ComfyUI/a.exe' -m x", [("a.exe",)]),
+        # 引號與驚嘆號可能是寫法，也可能是名稱的一部分
+        ("'.husky'", [(".git", ".husky"), (".git", "'.husky'")]),
+        ("!.husky", [(".git", ".husky"), (".git", "!.husky")]),
+        ("!", [(".git", "!")]),
+        # 和這個資料夾同一顆磁碟、沒有根的：從目前的位置算起
+        ("D:x", [(".git", "x"), ("x",)]),
+        ("/AI/ComfyUI/x", [("x",)]),
         # 開頭是減號的也是名稱
         ("-d/extra", [(".git", "-d", "extra")]),
     ],
@@ -212,8 +233,10 @@ def test_places_inside_the_folder(value, inside) -> None:
         "~/x",
         "%(prefix)/x",
         "C:/x/y",
-        "D:x",
+        "C:x",
         "/etc/x",
+        # 不合法的 UTF-8：git 會換成別的字再去找
+        "../.hus\ufffdky",
         "\\\\?\\D:\\AI\\ComfyUI\\x",
         "../../x",
         # 指到整個資料夾：列不完，當成看不到
