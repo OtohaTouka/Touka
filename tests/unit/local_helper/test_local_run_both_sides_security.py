@@ -27,7 +27,7 @@ from touka_local import protocol
 from touka_local.connection import ToukaClient
 from touka_local.runs import Output
 
-from tests.support.local_turn import MARK, PERSON, PLAIN, SESSION, VERSION, local_rig
+from tests.support.local_turn import MARK, PERSON, PLAIN, SESSION, TICK, VERSION, local_rig
 from tests.unit.local_helper.test_local_helper_run_jobs import ARGS, _Helper
 
 if TYPE_CHECKING:
@@ -95,7 +95,7 @@ class _Both:
         """人看到小幫手的視窗，按了核准或拒絕."""
         async with asyncio.timeout(5):
             while self.helper.gate.current is None:
-                await asyncio.sleep(0.005)
+                await asyncio.sleep(TICK)
         asked = self.helper.gate.current.plan
         self.helper.clock.now += 2
         if yes:
@@ -138,7 +138,7 @@ async def both(
         try:
             async with asyncio.timeout(5):
                 while rig.bridge.lease_for_run() is None or not rig.bridge.folder_list().folders:
-                    await asyncio.sleep(0.005)
+                    await asyncio.sleep(TICK)
             rig.ctx |= stop_baseline(SESSION)
             await begin_local_turn(rig.ctx, rig.ctx["ui_requester"], PERSON)
             yield made
@@ -175,7 +175,7 @@ async def test_stopping_the_turn_reaches_the_program(both: _Both) -> None:
     rhythm_service.interrupt_session(SESSION)
     async with asyncio.timeout(5):
         while not both.helper.runs.stopped:
-            await asyncio.sleep(0.005)
+            await asyncio.sleep(TICK)
     (approved,) = both.helper.runs.started
     assert both.helper.runs.stopped[0][:2] == ("run-1", approved.job)
 

@@ -23,6 +23,7 @@ from src.services.auto_reviewer import ReviewOutcome
 from src.services.hooks.stopping import stop_baseline
 from src.services.hooks.tool_hooks import PreToolOutcome
 from src.services.interjection_queue import interjection_queue
+from src.services.local_bridge import CODE_OFFLINE
 from src.services.local_execution import (
     LocalCall,
     StartCheck,
@@ -473,7 +474,7 @@ async def test_the_start_is_noted_only_for_the_paired_person_in_his_own_conversa
 async def test_without_a_lease_the_start_says_so(rig: LocalRig) -> None:
     rig.helper.lease = None
     while rig.bridge.lease_for_run() is not None:
-        await asyncio.sleep(0.005)
+        await asyncio.sleep(TICK)
     ctx: dict[str, Any] = {TURN_MARK_KEY: 0}
     await begin_local_turn(ctx, rig.ctx["ui_requester"], PERSON)
     assert ctx[LOCAL_TURN_KEY] == LocalTurn(PERSON, None, None)
@@ -481,7 +482,7 @@ async def test_without_a_lease_the_start_says_so(rig: LocalRig) -> None:
     # 之後才開的租約也不算：要他再說一次話
     rig.helper.lease = LEASE
     while rig.bridge.lease_for_run() is None:
-        await asyncio.sleep(0.005)
+        await asyncio.sleep(TICK)
     rig.ctx[LOCAL_TURN_KEY] = ctx[LOCAL_TURN_KEY]
     assert "start_over" in await rig.run()
     assert rig.sent == []
@@ -629,9 +630,18 @@ async def test_not_knowing_what_happened_counts_as_a_no(rig: LocalRig) -> None:
     text = await rig.run()
     assert "may have started" in text
     while not rig.helper.named("run_stop"):
-        await asyncio.sleep(0.005)
+        await asyncio.sleep(TICK)
     (job,) = rig.helper.named("run")
     assert rig.helper.named("run_stop")[0].args == {"run": "", "job": job.id}
+    del rig.helper.on["run"]
+    await rig.run()
+    assert rig.sent[-1] == ("helper_prompt", "refused")
+
+
+async def test_losing_the_helper_while_it_asks_counts_as_a_no(rig: LocalRig) -> None:
+    """斷線前他可能已經按了「不」，只是沒送到；還沒被拿走就斷線的也分不出來."""
+    rig.helper.on["run"] = lambda _job: LocalJobResult(status="error", code=CODE_OFFLINE)
+    await rig.run(mode="Manual")
     del rig.helper.on["run"]
     await rig.run()
     assert rig.sent[-1] == ("helper_prompt", "refused")
