@@ -197,13 +197,13 @@ class RunningCommands:
     # ── 在跑的指令 ─────────────────────────────────────────────────────────────
 
     def add(self, owner: CommandOwner) -> RunningCommand:
-        """登記一條指令（在事件迴圈上呼叫）；結束時 ``remove``."""
+        """登記一條指令（在事件迴圈上呼叫）；結束時 ``forget``."""
         self._loop = asyncio.get_running_loop()
         command = RunningCommand(owner)
         self._commands.add(command)
         return command
 
-    def remove(self, command: RunningCommand) -> None:
+    def forget(self, command: RunningCommand) -> None:
         """這條指令結束了."""
         self._commands.discard(command)
 
@@ -229,8 +229,10 @@ class RunningCommands:
         前景的行程由 ``process_registry.terminate_agent`` 殺；之後的新指令由呼叫端的標記擋。
         """
         agent = identity.agent_id.casefold()
-        mine = [c for c in self._commands if c.owner.agent == agent and c.task is not None]
-        return await self._stop([(command, reason) for command in mine])
+        mine = [c for c in self._commands if c.owner.agent == agent]
+        # 沒有工作也沒有行程的：在使用者電腦上跑的程式（ADR-0353），由它的 ``on_stop`` 去停
+        ours = [c for c in mine if c.task is not None or c.proc is None]
+        return await self._stop([(command, reason) for command in ours])
 
     async def _stop_called_off(self) -> int:
         found = [(command, self.called_off(command.owner)) for command in self._commands]

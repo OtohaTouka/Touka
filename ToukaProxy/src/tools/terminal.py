@@ -231,7 +231,7 @@ def _in_background(
     _remember_result(exec_id, record)
     running.on_stop = _stopped
     running.task = record["_task"] = asyncio.create_task(work)
-    running.task.add_done_callback(lambda _done: running_commands.remove(running))
+    running.task.add_done_callback(lambda _done: running_commands.forget(running))
 
 
 async def stop_agent_commands(identity: AgentIdentity, *, error: Exception | None = None) -> int:
@@ -1164,7 +1164,7 @@ async def execute_command(
         await _save_once(holder, output=output, exit_code=None, stopped=True)
         raise
     finally:
-        running_commands.remove(running)
+        running_commands.forget(running)
     _push_result_safely(exec_id, identity, command, exit_code, text, duration_ms)
     result = _foreground_result(command, ctx, exit_code, text, duration_ms, dangerous, owner)
     # 結果先定案再存（第 22 項 E2）；派它的那一輪結束或被叫停而收掉的，照「已停止」存

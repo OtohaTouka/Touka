@@ -28,17 +28,19 @@ YOLO 下 dangerous 的 MCP 工具在 ``human_present`` 不是 True 時也是 HUM
 三種模式都一樣（ADR-0309）。
 子代理的指令（environment 的 ``subagent_run``）：窄開關沒打開、派它的那一輪已經結束、或這次不在
 執行器裡跑，一律 DENY，三種模式都一樣（ADR-0333）；打開時照決策表（Auto 送審、YOLO 放行）。
-``SUBAGENT_DENIED_TOOLS``（``git_write``、``cite_owner_message``）子代理一律 DENY
-（ADR-0341、ADR-0357）。
+``SUBAGENT_DENIED_TOOLS``（``git_write``、``cite_owner_message``、``local_terminal``）子代理
+一律 DENY（ADR-0341、ADR-0357、ADR-0353）。
 在使用者電腦上跑的指令（``local_execute``，ADR-0353）不走上面這些：F1–F8 是照容器寫的，改看
 ``utils/local_command`` 的允許名單（``_evaluate_local``），同樣在最前面、設定檔關不掉。
 """
 
 import logging
 import re
-from typing import Literal
+from collections.abc import Mapping
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
+from src.utils.auth_mode import AUTO_MODES
 from src.utils.command_safety import has_dynamic_shell_syntax
 from src.utils.hard_floor import (
     AUTO_HUMAN_ONLY_CATEGORIES,
@@ -80,7 +82,9 @@ MIN_TOOL_RISK: dict[tuple[str, str], RiskClass] = {
 # 子代理一律不能用的工具（程式常數，不只靠 permissions.json；ADR-0341）：列出與執行都拒絕
 # 請審查員看使用者的話（ADR-0357）也不給：審查子代理的動作時不看它
 CITE_TOOL = "cite_owner_message"
-SUBAGENT_DENIED_TOOLS: frozenset[str] = frozenset({GIT_WRITE_TOOL, CITE_TOOL})
+SUBAGENT_DENIED_TOOLS: frozenset[str] = frozenset(
+    {GIT_WRITE_TOOL, CITE_TOOL, LOCAL_TERMINAL_TOOL}
+)
 # Manual 下不跳卡的內部記帳（ADR-0354，程式常數）：有人在場、只改這段對話自己的任務清單時
 TASK_LIST_TOOL = "mission_tools"
 MANUAL_NO_CARD_ACTIONS: frozenset[tuple[str, str]] = frozenset(
@@ -297,11 +301,29 @@ def _require_isolation(context: PolicyContext, decision: PolicyDecision) -> Poli
     )
 
 
+# 看輸出、停止（ADR-0353 PR 6a）：不會多跑什麼，也只碰得到同一個人、同一段對話開的
+LOCAL_FOLLOW_ACTIONS: frozenset[str] = frozenset({"result", "stop"})
+
+
+def local_level(environment: Mapping[str, Any]) -> str:
+    """本機指令實際照哪個模式：YOLO 而不確定人在電腦前時照 Auto（ADR-0353 PR 6a）."""
+    level = environment.get("auth_level", "Manual")
+    return "Auto" if level == "YOLO" and environment.get("person_present") is not True else level
+
+
+def _own_local_turn(environment: Mapping[str, Any]) -> bool:
+    return (
+        environment.get("own_web_turn") is True
+        and not environment.get("subagent_run")
+        and not environment.get("read_only_run")
+    )
+
+
 def _evaluate_local(context: PolicyContext, rules: SafetyRules) -> PolicyDecision | None:
     """在使用者電腦上跑的指令（ADR-0353；禁令 64 ①）；不是的回 ``None``，照原本的規則。
 
     少給的值一律往嚴的方向：動作名稱沒換、不確定是不是本人從網頁開始的那一輪就拒絕；沒給輸入內容、
-    看不懂的指令、沒有核對過的人話，只有人能核准。
+    看不懂的指令、沒有核對過的人話、不確定這一輪有沒有說過「不」，只有人能核准。
     """
     environment = context.environment
     if context.action != LOCAL_EXECUTE_ACTION:
@@ -309,16 +331,18 @@ def _evaluate_local(context: PolicyContext, rules: SafetyRules) -> PolicyDecisio
         by_name = LOCAL_TERMINAL_TOOL in (context.resource, environment.get("tool"))
         if not by_name or context.action == "schema_injection" or environment.get("mcp_server"):
             return None
+        if (
+            (context.action, context.resource) == ("tool_call", LOCAL_TERMINAL_TOOL)
+            and environment.get("tool_action") in LOCAL_FOLLOW_ACTIONS
+            and _own_local_turn(environment)
+        ):
+            return PolicyDecision(effect="ALLOW", reason="Looks at or ends the human's own run")
         return PolicyDecision(effect="DENY", reason=f"{LOCAL_TERMINAL_TOOL} needs its own action")
     if matched := rules.check_match(context.resource):
         return PolicyDecision(
             effect="DENY", reason=f"Matched critical blacklist pattern: {matched}"
         )
-    if (
-        environment.get("own_web_turn") is not True
-        or environment.get("subagent_run")
-        or environment.get("read_only_run")
-    ):
+    if not _own_local_turn(environment):
         return PolicyDecision(
             effect="DENY",
             reason="Programs run on the user's computer only in a web turn that user started",
@@ -329,19 +353,26 @@ def _evaluate_local(context: PolicyContext, rules: SafetyRules) -> PolicyDecisio
         return PolicyDecision(
             effect="HUMAN_ONLY",
             reason="Not a plain local command: only a human can approve",
-            metadata={"local_command": "unclear"},
+            metadata={"local_command": "unclear", "why": "unclear"},
         )
-    level = environment.get("auth_level", "Manual")
-    effect, reason = _PLAIN_LOCAL.get(level, _PLAIN_LOCAL["Manual"])
-    if level == "Auto" and environment.get("own_words") is not True:
+    level = local_level(environment)
+    effect, reason, why = _PLAIN_LOCAL.get(level, _PLAIN_LOCAL["Manual"])
+    if level in AUTO_MODES and environment.get("refused_this_turn") is not False:
+        effect, reason = "HUMAN_ONLY", "The human refused something in this turn"
+        why = "refused"
+    elif level == "Auto" and environment.get("own_words") is not True:
         effect, reason = "HUMAN_ONLY", "No verified words of the human for this local command"
-    return PolicyDecision(effect=effect, reason=reason, metadata={"local_command": "plain"})
+        why = "no_words"
+    # ``why``：要人按時在小幫手的視窗說明原因的代碼
+    return PolicyDecision(
+        effect=effect, reason=reason, metadata={"local_command": "plain", "why": why}
+    )
 
 
 _PLAIN_LOCAL = {
-    "Manual": ("CONFIRM", "Local commands need a human in this mode"),
-    "Auto": ("REVIEW", "Plain local command goes to the Auto reviewer"),
-    "YOLO": ("ALLOW", "YOLO mode permits plain local commands"),
+    "Manual": ("CONFIRM", "Local commands need a human in this mode", "manual"),
+    "Auto": ("REVIEW", "Plain local command goes to the Auto reviewer", "reviewer"),
+    "YOLO": ("ALLOW", "YOLO mode permits plain local commands", "manual"),
 }
 
 
@@ -357,6 +388,11 @@ BUILTIN_TOOL_RISK: dict[str, RiskClass | ToolRiskEntry] = {
             "create_folder": "safe",
             "create_file": "safe",
         },
+    ),
+    # 在使用者電腦上跑程式（ADR-0353）：政策走 ``_evaluate_local``，不看這裡；寫最嚴的
+    LOCAL_TERMINAL_TOOL: ToolRiskEntry(
+        action_param="action",
+        actions={"run": "dangerous", "result": "dangerous", "stop": "dangerous"},
     ),
     # 開發者通道（ADR-0335）：回報 dangerous，Manual 要人按、Auto 交審查員、YOLO 直接送
     "dev_channel": ToolRiskEntry(

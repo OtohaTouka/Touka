@@ -1,0 +1,209 @@
+"""Touka 和小幫手兩邊真的接起來跑一個程式（ADR-0353 PR 6a）.
+
+Touka 這邊是真的執行器、工具、通道與端點；小幫手那邊是真的連線程式、服務、核對與核准視窗的規則，
+只有「開程式」是假的。中間不開連接埠，直接把請求交給端點。
+
+小幫手到 PR 6b 才看得懂「人在不在」、版號才到 0.17.0，這裡先用假的；PR 6b 拿掉。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import io
+import urllib.error
+import urllib.request
+from typing import TYPE_CHECKING, Any
+
+import httpx
+import pytest
+from src.main import app
+from src.routers import local_bridge as router_module
+from src.services import local_execution as execution_module
+from src.services.hooks.stopping import stop_baseline
+from src.services.local_execution import begin_local_turn
+from src.services.rhythm_service import rhythm_service
+from touka_local import protocol
+from touka_local.connection import ToukaClient
+from touka_local.runs import Output
+
+from tests.support.local_turn import MARK, PERSON, PLAIN, SESSION, TICK, VERSION, local_rig
+from tests.unit.local_helper.test_local_helper_run_jobs import ARGS, _Helper
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
+    from pathlib import Path
+
+    from tests.support.local_turn import LocalRig
+
+NAME = "ComfyUI"
+CODE = "print('你好')"
+
+
+class _Reply(io.BytesIO):
+    def __init__(self, answer: httpx.Response) -> None:
+        super().__init__(answer.content)
+        self.status, self.headers = answer.status_code, answer.headers
+
+
+class _StraightToTouka:
+    """取代小幫手的連線：請求原文交給 Touka 的端點，回覆原文交回去."""
+
+    def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
+        self.loop = loop
+        self.http = httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 5000)),
+            follow_redirects=False,
+        )
+
+    def open(self, request: urllib.request.Request, timeout: float) -> Any:
+        sent = self.http.post(request.full_url, content=request.data, headers=dict(request.headers))
+        answer = asyncio.run_coroutine_threadsafe(sent, self.loop).result(timeout)
+        if answer.status_code != 200:
+            raise urllib.error.HTTPError(
+                request.full_url, answer.status_code, "", answer.headers, _Reply(answer)
+            )
+        return _Reply(answer)
+
+
+class _Both:
+    def __init__(self, rig: LocalRig, helper: _Helper) -> None:
+        self.rig, self.helper = rig, helper
+        self.printed, self.running, self.why = "好了\n".encode(), False, "ended"
+        helper.runs.output = self._output  # type: ignore[method-assign]
+        helper.runs.stop_one = self._stop  # type: ignore[method-assign]
+
+    def _output(self, _run: str, start: int, _lease: str) -> Output:
+        ended = not self.running
+        why = self.why if ended else ""
+        code = 0 if ended else None
+        return Output(self.printed[start:], running=self.running, code=code, why=why, cut=False)
+
+    def _stop(self, *, run: str = "", job: str = "", why: str = "stopped") -> bool:
+        self.helper.runs.stopped.append((run, job, why))
+        self.running, self.why = False, why
+        return True
+
+    async def serve(self) -> None:
+        while True:
+            await asyncio.to_thread(self.helper.service.poll_once)
+
+    async def run(self, command: str = PLAIN, **how: Any) -> str:
+        return await self.rig.run(command, folder=NAME, **how)
+
+    async def press(self, *, yes: bool) -> None:
+        """人看到小幫手的視窗，按了核准或拒絕."""
+        async with asyncio.timeout(5):
+            while self.helper.gate.current is None:
+                await asyncio.sleep(TICK)
+        asked = self.helper.gate.current.plan
+        self.helper.clock.now += 2
+        if yes:
+            await asyncio.to_thread(self.helper.press, asked)
+        else:
+            await asyncio.to_thread(self.helper.service.reject, asked.job.id)
+
+
+@pytest.fixture
+async def both(
+    fs: Any, trash: Any, clock: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> AsyncIterator[_Both]:
+    async with local_rig(tmp_path, monkeypatch) as rig:
+        rig.helper.gone = True  # 假的小幫手下線，換真的
+        store = execution_module.get_local_pairing_store()
+        code = (await store.create(PERSON)).code
+        rig.bridge.invalidate(store.generation())
+        monkeypatch.setattr(router_module, "get_local_bridge", lambda: rig.bridge)
+        monkeypatch.setattr(router_module, "get_local_pairing_store", lambda: store)
+        monkeypatch.setattr(router_module, "read_paired_account", lambda _who: rig.mark)
+        monkeypatch.setattr(router_module, "POLL_HOLD_SECONDS", 0.02)
+
+        async def there(*_args: Any) -> bool:
+            return True
+
+        monkeypatch.setattr(execution_module, "_person_present", there)
+        token, _, key_text = code.partition(".")
+        key = base64.urlsafe_b64decode(key_text + "=")
+        helper = await asyncio.to_thread(_Helper, fs, trash, clock, tmp_path / "helper")
+        road = _StraightToTouka(asyncio.get_running_loop())
+        client = ToukaClient(port=8000, token=token, key=key, helper_version=VERSION, opener=road)
+        helper.pairing_key = key
+        helper.service._client = client
+        helper.service._reporter.connection_lost()  # 換了配對，名單要重送
+        await asyncio.to_thread(helper.service.poll_once)
+        helper.watch.tick()  # Touka 回的掛載位置換了，要重看一次
+        await asyncio.to_thread(helper.start_lease)
+        made = _Both(rig, helper)
+        serving = asyncio.create_task(made.serve())
+        try:
+            async with asyncio.timeout(5):
+                while rig.bridge.lease_for_run() is None or not rig.bridge.folder_list().folders:
+                    await asyncio.sleep(TICK)
+            rig.ctx |= stop_baseline(SESSION)
+            await begin_local_turn(rig.ctx, rig.ctx["ui_requester"], PERSON)
+            yield made
+        finally:
+            serving.cancel()
+            await asyncio.sleep(0.1)
+            await road.http.aclose()
+            rhythm_service.reload_all()
+
+
+async def test_the_mode_lets_it_run(both: _Both) -> None:
+    text = await both.run(input=CODE, mode="YOLO")
+    (approved,) = both.helper.runs.started
+    assert (approved.command, approved.given) == (PLAIN, CODE)
+    assert (approved.folder, approved.place) == (ARGS["path"], ARGS["path"])
+    assert approved.lease == both.rig.ctx["local_turn"].lease
+    assert "好了" in text
+    assert "exit code 0" in text
+
+
+@pytest.mark.parametrize("yes", [True, False])
+async def test_the_person_decides_in_the_window(both: _Both, *, yes: bool) -> None:
+    asked = asyncio.create_task(both.run(input=CODE, mode="Manual"))
+    await both.press(yes=yes)
+    text = await asked
+    assert len(both.helper.runs.started) == yes
+    assert ("pressed approve" in text) is yes
+    assert ("rejected" in text or "refused" in text) is not yes
+
+
+async def test_stopping_the_turn_reaches_the_program(both: _Both) -> None:
+    both.running = True
+    assert "still running" in await both.run(input=CODE)
+    rhythm_service.interrupt_session(SESSION)
+    async with asyncio.timeout(5):
+        while not both.helper.runs.stopped:
+            await asyncio.sleep(TICK)
+    (approved,) = both.helper.runs.started
+    assert both.helper.runs.stopped[0][:2] == ("run-1", approved.job)
+
+
+async def test_the_mode_switch_is_off_in_the_helper(both: _Both) -> None:
+    """Touka 說可以，小幫手的開關關著：照樣要人按；靈魂知道是人按的."""
+    both.helper.following = False
+    asked = asyncio.create_task(both.run(input=CODE, mode="YOLO"))
+    await both.press(yes=True)
+    assert "pressed approve" in await asked
+
+
+async def test_another_password_stops_everything(both: _Both) -> None:
+    assert both.rig.mark == MARK
+    both.rig.mark = "b" * 64
+    assert "start_over" in await both.run(input=CODE)
+    assert both.helper.runs.started == []
+
+
+async def test_the_helper_has_the_last_word_about_the_folder(both: _Both) -> None:
+    """Touka 手上的名單還說可以，小幫手自己看到籠子不對：不跑，靈魂讀得到原因."""
+    both.helper.cage_ready = False
+    text = await both.run(input=CODE)
+    assert both.helper.runs.started == []
+    assert "error_class" in text
+    assert "folder" in text
+
+
+def test_this_helper_still_needs_the_next_part() -> None:
+    """6b 合併時這條會紅：到時拿掉上面兩個假的."""
+    assert "run_presence" not in protocol.RUN_ACTIONS

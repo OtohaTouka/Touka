@@ -52,6 +52,14 @@ SUBSCRIBE_KEEPALIVE_SECONDS = 30
 
 
 @dataclass
+class TurnAnswers:
+    """這一輪裡人對「要不要做」的回答（ADR-0353 PR 6a）；只往嚴的方向變，到這一輪結束。"""
+
+    refused: bool = False  # 說過「不」：在他電腦上跑的程式，之後每一個都要他按
+    unanswered: bool = False  # 要他按的沒人按：這一輪不再跳視窗
+
+
+@dataclass
 class StreamEntry:
     """單一進行中串流的緩衝狀態。"""
 
@@ -72,6 +80,7 @@ class StreamEntry:
     terminal: StreamTerminalEvent | None = None
     # 這一輪進行中人又說了幾次話（插話、回答提問、送新訊息、拒絕核准卡）：新標準只在 0 時用
     human_inputs: int = 0
+    answers: TurnAnswers = field(default_factory=TurnAnswers)
     # 這一輪請審查員看的話（ADR-0357）；結束就清掉
     citations: TurnCitations = field(default_factory=TurnCitations)
 
@@ -336,6 +345,12 @@ class StreamBufferService:
         if not session_id or not self.is_stream_active(session_id, stream_id):
             return None
         return self._streams[session_id].human_inputs
+
+    def answers(self, session_id: str | None, stream_id: str | None) -> TurnAnswers | None:
+        """指定的那一輪裡人的回答；不在進行中回 None，呼叫端要當成說過「不」."""
+        if not session_id or not self.is_stream_active(session_id, stream_id):
+            return None
+        return self._streams[session_id].answers
 
     def citations(self, session_id: str | None, stream_id: str | None) -> TurnCitations | None:
         """指定的那一輪請審查員看的話；不在進行中回 None."""

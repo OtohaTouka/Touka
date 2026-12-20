@@ -67,7 +67,7 @@ def failure_text(result: LocalJobResult) -> str:
         return tool_errors.build_tool_error(
             tool_errors.PERMISSION_DENIED,
             result.message or "The local helper refused this request.",
-            suggestion="Do not retry the same request. Tell the user what was refused.",
+            suggestion="Retry only if the message says so. Tell the user what was refused.",
             reason=result.code or "refused",
         )
     return tool_errors.build_tool_error(

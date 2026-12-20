@@ -58,8 +58,14 @@ def _run(place: Path, command: str) -> list[str]:
     head += command[len(head) :][:1].strip(" ")  # 程式外面的引號
     shown = f"{head} show.py{command[len(head) :]}"
     check_command(shown, GIVEN)
-    order = Order("cage", str(place), str(place), shown, GIVEN)
-    done = subprocess.run(
+    done = _by_cmd(place, shown)
+    assert done.returncode == 0, done.stdout
+    return json.loads(done.stdout)
+
+
+def _by_cmd(place: Path, command: str) -> subprocess.CompletedProcess[bytes]:
+    order = Order("cage", str(place), str(place), command, GIVEN)
+    return subprocess.run(
         start_line(f"{WINDOWS}\\System32\\cmd.exe"),
         input=GIVEN.encode(),
         stdout=subprocess.PIPE,
@@ -77,8 +83,17 @@ def _run(place: Path, command: str) -> list[str]:
             patch="",
         ),
     )
-    assert done.returncode == 0, done.stdout
-    return json.loads(done.stdout)
+
+
+def test_a_missing_program_may_be_something_else(place: Path) -> None:
+    """``a.exe`` 不在、``a.exe.bat`` 在的時候，``cmd`` 會跑後面那個：所以啟動前要看 ``.exe`` 真的在.
+
+    小幫手在 ADR-0353 PR 6b 補這個檢查；在那之前 Touka 不給任何小幫手跑程式的工作。
+    """
+    (place / "gone").mkdir()
+    (place / "gone" / "a.exe.bat").write_bytes(b"@echo the other one\r\n")
+    done = _by_cmd(place, r".\gone\a.exe")
+    assert (done.returncode, done.stdout.strip()) == (0, b"the other one")
 
 
 def test_the_program_and_its_arguments_are_what_we_read(place: Path) -> None:

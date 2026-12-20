@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, Final
 from src.models.local_bridge import LocalDecision, LocalJobResult
 from src.services import tool_errors
 from src.services.authorization_gateway import has_another_owner
+from src.services.human_voice import human_refused
 from src.services.local_bridge import (
     ACTION_NEEDING_CONFIRM,
     CODE_OFFLINE,
@@ -29,6 +30,7 @@ from src.utils.local_bridge_gate import (
     local_files_availability,
 )
 from src.utils.local_bridge_signing import sign_decision, text_fingerprint
+from src.utils.presence import TURN_STREAM_ID
 from src.utils.tool_events import tool_stream_event
 
 if TYPE_CHECKING:
@@ -49,6 +51,8 @@ MODE_WAITING_HINT: Final = (
     "⏳ 已送到小幫手，照 Touka 的模式處理中；碰到小幫手的底線時，要使用者在小幫手視窗按"
     f"（最多約 {round(DECISION_WAIT_SECONDS / 60)} 分鐘）…\n"
 )
+
+_REJECTED: Final = "user_rejected"  # 人在小幫手的視窗按了拒絕：這一輪的「不」
 
 # 模型分不出 done 的意思時會亂猜
 PROPOSE_STATUS_NOTE: Final = (
@@ -135,7 +139,7 @@ def decision_signer(preview: object, key: bytes | None) -> Callable[[str], Local
     return sign
 
 
-async def _await_with_waiting_hint(
+async def await_with_waiting_hint(
     submission: Coroutine[Any, Any, LocalJobResult], emit: Any, call_id: str, hint: str
 ) -> LocalJobResult:
     """等人按核准的清單：等一下還沒回來，就在畫面上的這個工具步驟顯示提示。"""
@@ -188,12 +192,14 @@ async def local_files(action: str = "list", **kwargs: Any) -> str:
         submission = bridge.submit(action, args, agent_id, signer=signer)
         if emit is not None and call_id:
             hint = WAITING_HINT if signer is None else MODE_WAITING_HINT
-            result = await _await_with_waiting_hint(submission, emit, str(call_id), hint)
+            result = await await_with_waiting_hint(submission, emit, str(call_id), hint)
         else:
             result = await submission
     else:
         result = await bridge.submit(action, args, agent_id)
     if result.status != "ok":
+        if result.code == _REJECTED:
+            await human_refused(ctx.get("session_id"), ctx.get(TURN_STREAM_ID))
         return failure_text(result)
     data = result.data or {}
     text = json.dumps(data, ensure_ascii=False)

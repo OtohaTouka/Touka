@@ -4,7 +4,7 @@
 依據。入口有三種：網頁送出（``sent_messages_db.record_turn``，寫不出紀錄就在那裡記）、其他開始
 一輪的請求（``spoke_outside_web``）、一輪進行中的插話、回答提問與拒絕核准卡（``human_spoke``，另外
 讓這一輪之後用原本的標準審）。新增讓人說話的方式，都要經過其中一種。MCP 工具自己跳出來的表單、
-審批卡以外的核准畫面不算開口（ADR-0356 已知限制）。
+審批卡以外的核准畫面不算開口（ADR-0356 已知限制）；小幫手視窗的拒絕例外。
 """
 
 from __future__ import annotations
@@ -21,6 +21,14 @@ async def human_spoke(session_id: str | None, stream_id: str | None) -> None:
     """先記計數（這之前沒有 await），再寫資料庫."""
     stream_buffer_service.note_human_input(session_id, stream_id)
     await remember_spoken(session_id, stream_id)
+
+
+async def human_refused(session_id: str | None, stream_id: str | None) -> None:
+    """人說了「不」（拒絕核准、在小幫手按拒絕或停掉程式）：也算開口，另外記在這一輪（ADR-0353）."""
+    answers = stream_buffer_service.answers(session_id, stream_id)
+    if answers is not None:
+        answers.refused = True
+    await human_spoke(session_id, stream_id)
 
 
 async def remember_spoken(session_id: str | None, stream_id: str | None) -> None:

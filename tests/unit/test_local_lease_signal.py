@@ -17,6 +17,7 @@ import pytest
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.local_bridge import ACCOUNT_BLOCKED, ACCOUNT_UNKNOWN
 from src.services import local_lease_signal as module
+from src.services import paired_account as account_module
 from src.services.auth_service import AuthService
 from src.services.local_lease_signal import UNREADABLE_PAUSE_SECONDS, read_paired_account
 from src.services.user_service import UserService
@@ -94,7 +95,7 @@ def mono(monkeypatch: pytest.MonkeyPatch) -> _Clock:
 
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(module, "restore_running", lambda: False)
+    monkeypatch.setattr(account_module, "restore_running", lambda: False)
     monkeypatch.setattr(module, "_last_failure", module._LastFailure())
 
 
@@ -230,7 +231,7 @@ def test_a_missing_person_is_blocked(auth: AuthService) -> None:
 
 def test_a_restore_in_progress_is_unknown(monkeypatch: pytest.MonkeyPatch) -> None:
     users = _Users()
-    monkeypatch.setattr(module, "restore_running", lambda: True)
+    monkeypatch.setattr(account_module, "restore_running", lambda: True)
     assert read_paired_account("owner", users) == ACCOUNT_UNKNOWN
     # 正在還原時不讀使用者檔：檔案可能已經被蓋回
     assert users.reads == 0
@@ -263,7 +264,7 @@ def test_an_unexpected_error_while_checking_restore_is_unknown(
     def _broken() -> bool:
         raise LookupError
 
-    monkeypatch.setattr(module, "restore_running", _broken)
+    monkeypatch.setattr(account_module, "restore_running", _broken)
     assert read_paired_account("owner", _Users()) == ACCOUNT_UNKNOWN
 
 
