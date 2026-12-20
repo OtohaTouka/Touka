@@ -18,13 +18,15 @@ test("web_fetch：使用者寫過的網址才去抓，靈魂自己拼的不抓",
   await resetRecorders();
   await clickChatInList(page, CHAT);
 
+  const toolAnswers = async () =>
+    (await modelCalls()).filter((call) => !call.reviewer && call.lastRole === "tool").map((call) => call.lastText);
   await sendMessage(page, fetchRequest("http://127.0.0.1/page"));
-  await expect(page.getByText(FAKE_AFTER_TOOL_REPLY)).toHaveCount(1);
+  await expect(page.getByText(FAKE_AFTER_TOOL_REPLY)).toBeVisible();
   await sendMessage(page, fetchMadeUpRequest("secret"));
-  await expect(page.getByText(FAKE_AFTER_TOOL_REPLY)).toHaveCount(2);
+  await expect.poll(async () => (await toolAnswers()).length).toBe(2); // 捲出去的訊息不在頁面上，不數畫面上有幾則
+  await expect(page.getByText(FAKE_AFTER_TOOL_REPLY).last()).toBeVisible();
 
-  const answers = (await modelCalls()).filter((call) => !call.reviewer && call.lastRole === "tool").map((call) => call.lastText);
-  expect(answers).toHaveLength(2);
+  const answers = await toolAnswers();
   expect(answers[0]).toContain("127.0.0.1 is not on the public internet");
   expect(answers[1]).toContain("has not come up in this conversation");
   await shot(page, info, "answered");
