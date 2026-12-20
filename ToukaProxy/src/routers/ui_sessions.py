@@ -84,7 +84,6 @@ from src.services.subagent_registry import subagent_registry
 from src.utils.activity_visibility import agent_visibility, record_agent
 from src.utils.async_db import (
     PLACEHOLDER_PROJECT_ID,
-    SessionBinding,
     SessionPersistenceError,
     forget_project_avatar_sources,
     get_async_db,
@@ -120,6 +119,7 @@ if TYPE_CHECKING:
     from starlette.responses import Response
 
     from src.models.task_list import TaskListView
+    from src.utils.async_db import SessionBinding
 
 
 class SessionPersistenceRoute(APIRoute):
