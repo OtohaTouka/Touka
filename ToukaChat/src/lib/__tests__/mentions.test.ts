@@ -35,7 +35,7 @@ describe("extractMentionPaths", () => {
     ["node_modules/@types/react/index.d.ts", []],
     ['import x from "@/lib/utils.ts"', []],
     ["@app.get('/x') 與 @pytest.mark.parametrize('a', 1)", []],
-    ["看 @docs/todo.md(第二段)", ["docs/todo.md"]],
+    ['看 @docs/todo.md(第二段) 和 @"a.md"(第一段)', ["docs/todo.md", "a.md"]],
     ["只有 @ 一個 @. @!", []],
   ])("%s", (text, paths) => {
     expect(extractMentionPaths(text)).toEqual(paths);
