@@ -165,6 +165,7 @@ async def test_patterns_that_cannot_run_safely_are_refused(
         (r"\b(?:\d{1,3}\.){3}\d{1,3}\b", "at 10.0.0.12 now"),
         (r"^\s*(?:export\s+)?(?:async\s+)?function\s+(\w+)", "export async function go()"),
         (r"sk-[A-Za-z0-9_-]{20,200}", "sk-abcdefghijklmnopqrstuvwxyz"),
+        (r"^\d{20}\w{20}\d{20}$", "0" * 60),  # 各自重複，不是一層包一層
     ],
 )
 async def test_everyday_patterns_are_not_refused(tree: Tree, pattern: str, line: str) -> None:

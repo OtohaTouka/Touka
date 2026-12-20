@@ -142,8 +142,9 @@ async def test_replace_all_still_reports_text_that_is_missing(files: Files) -> N
 @pytest.mark.parametrize(("old", "new"), [("", "y"), ("x", "x")])
 async def test_edit_refuses_a_change_that_means_nothing(files: Files, old: str, new: str) -> None:
     files.put("a.py", b"x = 1\n")
-    _error(await files("edit", "a.py", old_str=old, new_str=new))
-    assert files.raw("a.py") == b"x = 1\n"
+    for everywhere in (False, True):
+        _error(await files("edit", "a.py", old_str=old, new_str=new, replace_all=everywhere))
+        assert files.raw("a.py") == b"x = 1\n"
 
 
 # --- 換行 -------------------------------------------------------------------
