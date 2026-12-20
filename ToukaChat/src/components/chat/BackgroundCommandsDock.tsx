@@ -9,13 +9,20 @@ import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 import { useBackgroundCommands } from '@/hooks/useBackgroundCommands';
 import { logSSOTError } from '@/lib/error_handler';
+import { useSessionActivity } from '@/lib/providers/SessionActivityProvider';
 import { formatToTaipeiTime } from '@/lib/time_utils';
 
 const CLOCK = { hour: '2-digit', minute: '2-digit' } as const;
 
+/** 工作狀態說這段對話有，才掛上清單；沒有了或換對話就整個丟掉，不會先畫出舊的。 */
 export function BackgroundCommandsDock({ sessionId }: { sessionId: string }) {
+  const polled = useSessionActivity().commandsOf(sessionId);
+  return polled === null ? null : <CommandList key={sessionId} sessionId={sessionId} polled={polled} />;
+}
+
+function CommandList({ sessionId, polled }: { sessionId: string; polled: number }) {
   const { t } = useTranslation();
-  const { commands, stop } = useBackgroundCommands(sessionId);
+  const { commands, stop } = useBackgroundCommands(sessionId, polled);
   const [stopping, setStopping] = useState<readonly string[]>([]);
   if (commands.length === 0) return null;
 

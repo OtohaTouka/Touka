@@ -5927,7 +5927,7 @@ export interface paths {
         put?: never;
         /**
          * Stop Session Command
-         * @description 停掉其中一條，回剩下的；已經結束的當成停好了。權限和停止整段對話一樣.
+         * @description 停掉其中一條；已經結束的當成停好了。停止不用本人驗證，所以不回任何內容（ADR-0352）.
          */
         post: operations["stop_session_command_v1_ui_sessions__session_id__commands__execution_id__stop_post"];
         delete?: never;
@@ -6368,7 +6368,7 @@ export interface paths {
         put?: never;
         /**
          * Stop Session Command
-         * @description 停掉其中一條，回剩下的；已經結束的當成停好了。權限和停止整段對話一樣.
+         * @description 停掉其中一條；已經結束的當成停好了。停止不用本人驗證，所以不回任何內容（ADR-0352）.
          */
         post: operations["stop_session_command_ui_sessions__session_id__commands__execution_id__stop_post"];
         delete?: never;
@@ -24706,13 +24706,11 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Successful Response */
-            200: {
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["BackgroundCommandsResponse"];
-                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -25425,13 +25423,11 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Successful Response */
-            200: {
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["BackgroundCommandsResponse"];
-                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

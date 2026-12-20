@@ -23,6 +23,7 @@ const row = (id: string, over: Partial<BackgroundCommand> = {}): BackgroundComma
   execution_id: id, command: `run ${id}`, status: 'running', started_at: 1_800_000_000_000, last_line: null, ...over,
 });
 const answer = (commands: BackgroundCommand[], ok = true) => ({ ok, status: ok ? 200 : 500, json: async () => ({ commands }) });
+const stopped = { ok: true, status: 204 };
 const paths = () => fetchTouka.mock.calls.map(call => call[1]);
 const stopButton = (id: string) => screen.getByRole('button', { name: i18n.t('chat.commands.stop_one', { command: `run ${id}` }) });
 
@@ -68,7 +69,7 @@ describe('BackgroundCommandsDock', () => {
     expect(fetchTouka).toHaveBeenCalledTimes(2);
   });
 
-  it('停掉一條：用回來的剩下那幾條，停的時候按鈕不能再按', async () => {
+  it('停掉一條：那一條拿掉、其他留著，停的時候按鈕不能再按', async () => {
     polls.s1 = 1;
     fetchTouka.mockResolvedValueOnce(answer([row('a'), row('b')]));
     render(<BackgroundCommandsDock sessionId="s1" />);
@@ -78,7 +79,7 @@ describe('BackgroundCommandsDock', () => {
     fireEvent.click(stopButton('a'));
     expect((stopButton('a') as HTMLButtonElement).disabled).toBe(true);
     expect((stopButton('b') as HTMLButtonElement).disabled).toBe(false);
-    await act(async () => finish(answer([row('b')])));
+    await act(async () => finish(stopped));
     expect(screen.queryByText('run a')).toBeNull();
     expect(screen.getByText('run b')).toBeTruthy();
     expect(fetchTouka.mock.calls[1][1]).toBe('/v1/ui/sessions/s1/commands/a/stop');
@@ -94,7 +95,7 @@ describe('BackgroundCommandsDock', () => {
     fetchTouka.mockReturnValueOnce(new Promise(resolve => { late = resolve; }));
     polls.s1 = 2;
     view.rerender(<BackgroundCommandsDock sessionId="s1" />);
-    fetchTouka.mockResolvedValueOnce(answer([row('b')]));
+    fetchTouka.mockResolvedValueOnce(stopped);
     fireEvent.click(stopButton('a'));
     await waitFor(() => expect(screen.queryByText('run a')).toBeNull());
     await act(async () => late(answer([row('a'), row('b')])));
@@ -111,6 +112,35 @@ describe('BackgroundCommandsDock', () => {
     fireEvent.click(stopButton('a'));
     await waitFor(() => expect(toastError).toHaveBeenCalledWith(i18n.t('chat.commands.stop_failed')));
     expect((stopButton('a') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('停止還在路上就換對話：新對話的清單照常', async () => {
+    polls.s1 = 1;
+    polls.s2 = 1;
+    fetchTouka.mockResolvedValueOnce(answer([row('a')]));
+    const view = render(<BackgroundCommandsDock sessionId="s1" />);
+    await screen.findByText('run a');
+    let late: (value: unknown) => void = () => {};
+    fetchTouka.mockReturnValueOnce(new Promise(resolve => { late = resolve; }));
+    fireEvent.click(stopButton('a'));
+    fetchTouka.mockResolvedValueOnce(answer([row('c')]));
+    view.rerender(<BackgroundCommandsDock sessionId="s2" />);
+    expect(await screen.findByText('run c')).toBeTruthy();
+    await act(async () => late(stopped));
+    expect(screen.getByText('run c')).toBeTruthy();
+  });
+
+  it('都結束之後又開新的：讀到內容之前不先畫出舊的', async () => {
+    polls.s1 = 1;
+    fetchTouka.mockResolvedValueOnce(answer([row('a')]));
+    const view = render(<BackgroundCommandsDock sessionId="s1" />);
+    await screen.findByText('run a');
+    delete polls.s1;
+    view.rerender(<BackgroundCommandsDock sessionId="s1" />);
+    polls.s1 = 3;
+    fetchTouka.mockReturnValueOnce(new Promise(() => {}));
+    view.rerender(<BackgroundCommandsDock sessionId="s1" />);
+    expect(view.container.innerHTML).toBe('');
   });
 
   it('換對話：不留上一段的', async () => {

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import pytest
+from src.utils import command_preview
 from src.utils.command_preview import READ_CHARS, SHOWN_CHARS, last_line, shown_command
+from src.utils.secrets import SecretScanIncompleteError
 
 KEY = "sk-" + "a1B2c3D4" * 5
 
@@ -28,13 +30,28 @@ def test_a_key_is_hidden_before_the_text_is_cut(before: int):
         ("\n \r\n", None),
         ("one\ntwo\n\n", "two"),
         ("10%\r55%\r90%", "90%"),  # 進度列蓋掉自己
-        ("\x1b[32mgreen\x1b[0m\n\x1b]0;title\x07", "green"),
+        ("\x1b[32mgreen\x1b(B\x1b[m\n\x1b]0;title\x07", "green"),
         (f"token: {KEY}", "[REDACTED]"),
         ("a" * 150 + "b" * SHOWN_CHARS, "b" * SHOWN_CHARS),  # 很長的一行看結尾
     ],
 )
 def test_the_last_line_with_text(output: str, line: str | None):
     assert last_line(output) == line
+
+
+@pytest.mark.parametrize("label", ["RSA PRIVATE KEY", "PGP PRIVATE KEY BLOCK"])
+def test_a_private_key_whose_end_is_out_of_sight_is_hidden(label: str):
+    shown = shown_command(f"cat <<EOF\n-----BEGIN {label}-----\n" + "a1B2c3D4\n" * 1_000)
+    assert shown.startswith("cat <<EOF")
+    assert "a1B2" not in shown
+
+
+def test_text_that_could_not_be_scanned_is_not_shown(monkeypatch: pytest.MonkeyPatch):
+    def _stopped(_text: str) -> str:
+        raise SecretScanIncompleteError
+
+    monkeypatch.setattr(command_preview, "mask_found_secrets", _stopped)
+    assert shown_command("deploy now") == "<redacted>"
 
 
 def test_control_characters_cannot_hide_a_key_from_the_mask():

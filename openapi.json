@@ -13908,7 +13908,7 @@
           "UI Sessions"
         ],
         "summary": "Stop Session Command",
-        "description": "停掉其中一條，回剩下的；已經結束的當成停好了。權限和停止整段對話一樣.",
+        "description": "停掉其中一條；已經結束的當成停好了。停止不用本人驗證，所以不回任何內容（ADR-0352）.",
         "operationId": "stop_session_command_v1_ui_sessions__session_id__commands__execution_id__stop_post",
         "security": [
           {
@@ -13936,15 +13936,8 @@
           }
         ],
         "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BackgroundCommandsResponse"
-                }
-              }
-            }
+          "204": {
+            "description": "Successful Response"
           },
           "422": {
             "description": "Validation Error",
@@ -15053,7 +15046,7 @@
           "UI Sessions"
         ],
         "summary": "Stop Session Command",
-        "description": "停掉其中一條，回剩下的；已經結束的當成停好了。權限和停止整段對話一樣.",
+        "description": "停掉其中一條；已經結束的當成停好了。停止不用本人驗證，所以不回任何內容（ADR-0352）.",
         "operationId": "stop_session_command_ui_sessions__session_id__commands__execution_id__stop_post",
         "security": [
           {
@@ -15081,15 +15074,8 @@
           }
         ],
         "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BackgroundCommandsResponse"
-                }
-              }
-            }
+          "204": {
+            "description": "Successful Response"
           },
           "422": {
             "description": "Validation Error",

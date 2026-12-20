@@ -118,7 +118,9 @@ def test_a_conversation_that_is_not_stored_is_refused(client: TestClient):
 
 def test_stopping_one_leaves_the_others_and_tells_the_soul_who_did_it(client: TestClient):
     _as(_human("user-a"))
-    left = _stop(client, "s-alice", "run1").json()["commands"]
+    answer = _stop(client, "s-alice", "run1")
+    assert (answer.status_code, answer.content) == (204, b"")  # 不用本人驗證：什麼都不說
+    left = _list(client, "s-alice").json()["commands"]
     assert [row["execution_id"] for row in left] == ["wait1"]
     record = terminal._ASYNC_RESULTS["run1"]
     assert record["status"] == "stopped"
@@ -130,8 +132,18 @@ def test_only_commands_of_that_conversation_can_be_stopped(client: TestClient, e
     """編號猜對也停不了別段對話的；已經結束的照原樣."""
     _as(_human("user-a"))
     before = {key: record["status"] for key, record in terminal._ASYNC_RESULTS.items()}
-    assert _stop(client, "s-alice", execution_id).status_code == 200
+    assert _stop(client, "s-alice", execution_id).status_code == 204
     assert {key: r["status"] for key, r in terminal._ASYNC_RESULTS.items()} == before
+
+
+def test_somebody_elses_command_under_this_conversation_is_not_shown(client: TestClient):
+    """對話編號是送請求的人填的：別人的靈魂填了我的編號，不會塞進我的清單，我也停不到."""
+    terminal._ASYNC_RESULTS["bob1"]["_shown_in"] = ("s-alice", "Bob")
+    _as(_human("user-a"))
+    rows = _list(client, "s-alice").json()["commands"]
+    assert [row["execution_id"] for row in rows] == ["run1", "wait1"]
+    _stop(client, "s-alice", "bob1")
+    assert terminal._ASYNC_RESULTS["bob1"]["status"] == "running"
 
 
 def test_activity_says_which_conversations_have_some(client: TestClient):

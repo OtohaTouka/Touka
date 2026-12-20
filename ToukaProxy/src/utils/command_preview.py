@@ -5,20 +5,24 @@ from __future__ import annotations
 import re
 
 from src.utils.secret_text import redact_credentials
-from src.utils.secrets import redact_secrets_from_content
+from src.utils.secrets import SecretScanIncompleteError, mask_found_secrets
 
 SHOWN_CHARS = 200
 READ_CHARS = 4_000  # 只看這麼多：遮金鑰的樣式遇到很長的文字會慢
 _CONTROL = re.compile(
     r"\x1b\[[0-?]*[ -/]*[@-~]"  # 顏色、移動游標
     r"|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?"  # 視窗標題、連結
+    r"|\x1b[ -/]+[0-~]"  # 選字集
     r"|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]"
 )
 
 
 def _clean(text: str) -> str:
-    """拿掉控制字元（會把金鑰切開）再遮金鑰."""
-    return redact_credentials(redact_secrets_from_content(_CONTROL.sub("", text))[0])
+    """拿掉控制字元（會把金鑰切開）再遮金鑰；私鑰從開頭遮到最後，掃不完就整段不給."""
+    try:
+        return redact_credentials(mask_found_secrets(_CONTROL.sub("", text)))
+    except SecretScanIncompleteError:
+        return "<redacted>"
 
 
 def shown_command(command: str) -> str:

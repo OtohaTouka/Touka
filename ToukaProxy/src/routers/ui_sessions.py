@@ -778,6 +778,11 @@ async def list_active_streams(
     return {"streams": items}
 
 
+def _souls_seen_by(identity: AgentIdentity) -> Callable[[object], bool]:
+    """這個人看得到哪些靈魂的活動."""
+    return agent_visibility(lambda agent: _can_access_session(identity, agent))
+
+
 @router.get("/activity", response_model=SessionActivityResponse)
 async def get_session_activity(
     since: int | None = Query(default=None, ge=0),
@@ -788,7 +793,7 @@ async def get_session_activity(
     ``cursor`` 只隨呼叫者看得到的結束紀錄前進：別人的心跳結束時回應逐字不變，不洩漏次數。
     第一次查詢（沒帶 ``since``）只拿游標，之前結束的不算。
     """
-    can_see = agent_visibility(lambda agent: _can_access_session(identity, agent))
+    can_see = _souls_seen_by(identity)
     background: list[BackgroundActivity] = []
     for session_id, record in activity_registry.snapshot().items():
         if not can_see(record_agent(record)) or not isinstance(record, dict):
@@ -1319,22 +1324,19 @@ async def get_session_commands(
 ) -> BackgroundCommandsResponse:
     """這段對話還沒結束的背景指令（ADR-0363 PR 2b）；``activity`` 說有的時候前端才來查."""
     await _require_stored_session(session_id, identity)
-    return BackgroundCommandsResponse(commands=background_commands.commands_of(session_id))
+    rows = background_commands.commands_of(session_id, _souls_seen_by(identity))
+    return BackgroundCommandsResponse(commands=rows)
 
 
-@router.post(
-    "/sessions/{session_id}/commands/{execution_id}/stop",
-    response_model=BackgroundCommandsResponse,
-)
+@router.post("/sessions/{session_id}/commands/{execution_id}/stop", status_code=204)
 async def stop_session_command(
     session_id: str,
     execution_id: str,
     identity: Annotated[AgentIdentity, Depends(_require_authenticated)],
-) -> BackgroundCommandsResponse:
-    """停掉其中一條，回剩下的；已經結束的當成停好了。權限和停止整段對話一樣."""
+) -> None:
+    """停掉其中一條；已經結束的當成停好了。停止不用本人驗證，所以不回任何內容（ADR-0352）."""
     await _require_stored_session(session_id, identity)
-    await background_commands.stop_command_in(session_id, execution_id)
-    return BackgroundCommandsResponse(commands=background_commands.commands_of(session_id))
+    await background_commands.stop_command_in(session_id, execution_id, _souls_seen_by(identity))
 
 
 async def _session_task_list(session_id: str, bound: str | None) -> TaskListView | None:

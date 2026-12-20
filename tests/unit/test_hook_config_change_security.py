@@ -52,7 +52,7 @@ _NOT_SETTINGS: dict[str, set[str]] = {
         "proxy.proxy_anthropic_messages", "proxy.proxy_chat_completions",
         "chat_upload.upload_chat_file", "ui_sessions.set_home_session",
         "ui_sessions.save_session", "ui_sessions.downgrade_session_to_manual",
-        "ui_sessions.stop_session_tasks",
+        "ui_sessions.stop_session_tasks", "ui_sessions.stop_session_command",
         "ui_sessions.delete_session", "ui_sessions.export_legacy", "ui_sessions.save_project",
         "ui_sessions.delete_project", "project_rules.save_reviewer_rules",
         "review_grants.delete_review_grant",

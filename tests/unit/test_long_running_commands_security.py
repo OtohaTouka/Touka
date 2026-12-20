@@ -428,7 +428,8 @@ async def test_a_restore_ends_the_commands_that_are_already_running(
     async with asyncio.timeout(5):
         while not shell.spawned:
             await asyncio.sleep(0.01)
-    await system_router._stop_commands_for_restore()
+    async with asyncio.timeout(5):
+        await system_router._stop_commands_for_restore()
     assert terminal._ASYNC_RESULTS[handle["execution_id"]]["status"] == "stopped"
     assert shell.killed == shell.spawned
 
@@ -627,7 +628,8 @@ async def test_stopped_while_waiting_for_approval_never_runs(
     monkeypatch.setattr(terminal, "_classify_command_strategy", lambda *_a, **_k: "CONFIRM")
     handle = json.loads(await _run(_hitl_preapproved=False))
     await asyncio.wait_for(asked.wait(), 5)
-    await running_commands.stop({project_scope("p1")})
+    async with asyncio.timeout(5):
+        await running_commands.stop({project_scope("p1")})
     answer.set()
     record = await _settled(handle["execution_id"])
     assert record["status"] == "stopped" and shell.spawned == []
