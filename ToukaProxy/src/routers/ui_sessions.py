@@ -966,7 +966,8 @@ async def save_project(
             raise _binding_refused(exc) from exc
         await _write_project(project, identity)
         if old_root != project.root_path:
-            await project_binding.leave_folder(project.id, old_root)  # 停舊的指令（ADR-0363）
+            # 停掉舊資料夾的指令（ADR-0363）
+            await project_binding.leave_folder(project.id, old_root, project.root_path)
     return {"status": "success", "project_id": project.id}
 
 

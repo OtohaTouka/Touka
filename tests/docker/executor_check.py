@@ -367,7 +367,8 @@ async def check_stop_owner(session: Session, ipc: Path) -> bool:
     """清 HOME 之前請執行器停掉一個 owner（ADR-0363）：回「乾淨」時，逃出群組的行程也不在了."""
     beat = session.drive(OWNER) / "stopped"
     loop = _COUNTER.format(name=beat.name)
-    script = f"setsid sh -c '{loop}' </dev/null >/dev/null 2>&1 & sleep {int(COMMAND_SECONDS)}"
+    hidden = f"env -i PATH=/usr/bin:/bin setsid sh -c '{loop}'"  # 脫離群組、清空環境
+    script = f"{hidden} </dev/null >/dev/null 2>&1 & sleep {int(COMMAND_SECONDS)}"
     running = asyncio.create_task(run_agent(session, ("sh", "-c", script)))
     async with asyncio.timeout(COMMAND_SECONDS / 2):
         while not beat.exists():

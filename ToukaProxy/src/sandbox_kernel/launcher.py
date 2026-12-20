@@ -2,7 +2,7 @@
 
 用法::
 
-    launcher.py --spec-fd N [--net-ruleset-fd M] [--status-fd S] -- <argv…>
+    launcher.py --spec-fd N [--net-ruleset-fd M] [--status-fd S] [--mark A:B] -- <argv…>
     launcher.py --self-test [--pin|--no-pin] --dir <DIR>
     launcher.py --probe
 
@@ -17,7 +17,8 @@
 5. **網路層最後套**：有 ``--net-ruleset-fd`` 就套用共用規則集並關掉；沒有、但 spec 有封鎖埠
    且 ABI≥4，就自己建（MCP 用）。先路徑層再網路層，每條指令的核心記憶體約 4.7 MiB
    （反過來約 9.2 MiB，U1a 量測），封鎖效果相同；
-6. ``setrlimit``；關掉 stdio 與 pin 以外的所有 fd；``execvpe``：spec 的 ``exec_env``（條目自己的
+6. ``setrlimit``（``--mark``：執行器給這條指令的標記，見 ``executor_session.mark_argument``）；
+   關掉 stdio 與 pin 以外的所有 fd；``execvpe``：spec 的 ``exec_env``（條目自己的
    環境變數）到這一步才合併進交給目標的環境，啟動器自己的 ``os.environ`` 從頭到尾不變
    （``LD_PRELOAD`` 這類變數不會在限制之前被啟動器讀到）。
 
@@ -102,7 +103,10 @@ _SELFTEST_TIMEOUT_SECONDS = 30.0
 _SYSTEM_EXEC_PATHS = ("/usr", "/bin", "/sbin", "/lib", "/lib64")
 _SCRIPT = b"#!/bin/sh\necho ok > /dev/null\nexit 0\n"
 NET_SYSCTL_PATHS = ("/proc/sys/net/ipv4/tcp_fastopen", "/proc/sys/net/mptcp/enabled")
-_LAUNCH_OPTIONS = frozenset({"--spec-fd", "--net-ruleset-fd", "--status-fd"})
+_LAUNCH_OPTIONS = frozenset({"--spec-fd", "--net-ruleset-fd", "--status-fd", "--mark"})
+_MARK = re.compile(r"([1-9][0-9]{0,15}):([1-9][0-9]{0,15})")
+# 標記用的兩個（Linux 的編號；核心 2.4 之後都不看它們，Python 沒有檔案鎖那個常數）
+_RLIMIT_RSS, _RLIMIT_LOCKS = 5, 10
 
 
 class LaunchError(Exception):
@@ -123,6 +127,7 @@ class Command:
     net_fd: int | None = None
     status_fd: int | None = None
     argv: tuple[str, ...] = ()
+    mark: tuple[tuple[str, int], ...] = ()
     directory: str | None = None
     pin: bool = True
     stage2: str | None = None
@@ -132,6 +137,14 @@ def _fd_arg(value: str | None) -> int:
     if value is None or not _MAX_FD_ARG.fullmatch(value) or int(value) < _FIRST_INHERITED_FD:
         raise spec.SpecError("usage")
     return int(value)
+
+
+def _mark_arg(value: str) -> tuple[tuple[str, int], ...]:
+    match = _MARK.fullmatch(value)
+    if match is None:
+        raise spec.SpecError("usage")
+    # 檔案鎖最後設：它一設好才算有標記，看不到改到一半的值
+    return ("rss", int(match[2])), ("locks", int(match[1]))
 
 
 def _options(tokens: list[str], allowed: frozenset[str]) -> dict[str, str]:
@@ -183,7 +196,10 @@ def parse_cli(argv: Sequence[str]) -> Command:
     fds = [fd for fd in (spec_fd, net_fd, status_fd) if fd is not None]
     if len(set(fds)) != len(fds):
         raise spec.SpecError("usage")
-    return Command("launch", spec_fd=spec_fd, net_fd=net_fd, status_fd=status_fd, argv=command)
+    return Command(
+        "launch", spec_fd=spec_fd, net_fd=net_fd, status_fd=status_fd, argv=command,
+        mark=_mark_arg(values["--mark"]) if "--mark" in values else (),
+    )
 
 
 # ── 路徑規則 ────────────────────────────────────────────────────────────────────
@@ -391,6 +407,7 @@ def _apply_rlimits(limits: tuple[tuple[str, int], ...]) -> None:
     if not limits:
         return
     names = {"cpu": resource.RLIMIT_CPU, "fsize": resource.RLIMIT_FSIZE, "as": resource.RLIMIT_AS}
+    names |= {"rss": _RLIMIT_RSS, "locks": _RLIMIT_LOCKS}
     for name, value in limits:
         try:
             resource.setrlimit(names[name], (value, value))
@@ -448,7 +465,7 @@ def launch(command: Command) -> int:
         raise LaunchError("process_setup", "parent_gone")  # PDEATHSIG 生效前 spawn 端就結束了
     check_net_sysctls(launch_spec, abi, command.net_fd)
     pins = apply_sandbox(launch_spec, abi, command.net_fd, api, PosixOpener())
-    _apply_rlimits(launch_spec.rlimits)
+    _apply_rlimits((*launch_spec.rlimits, *command.mark))
     _close_inherited_fds(pins)
     return _exec(command.argv, launch_spec.exec_env)
 

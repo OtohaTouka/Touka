@@ -9,6 +9,7 @@
 - 人、對話、靈魂從**這一輪請求**通過登入檢查之前起算：登出所有地方不會停掉正在回覆的那一輪，它之後
   再開的指令也不能跑。專案與資料夾從這條指令開始起算：換好資料夾之後，同一輪可以在新的資料夾跑。
 - 還原期間（``hold_everything``）什麼都不開。
+- 互審的驗證指令與 git 寫入只比對（開之前、登記之後、每一步之間），不在這裡登記：一條最多 60 秒。
 
 只在記憶體：Touka 重開時指令本來就全部結束。重置、刪除靈魂照舊經 ``terminal.stop_agent_commands``。
 """
@@ -40,7 +41,7 @@ _WHY: Final = {
         "the person who started it signed out everywhere, changed the password, or lost access"
     ),
     "session": "its conversation was deleted",
-    "soul": "this soul no longer belongs to the same person",
+    "soul": "this soul got another owner, or its owner signed out everywhere or lost access",
     "project": _PROJECT_GONE,
     "folder": _PROJECT_GONE,
     EVERYTHING: "Touka is restoring a backup",
@@ -104,7 +105,7 @@ def command_owner(
 ) -> CommandOwner:
     """組出範圍；沒有的就不放（空值不能對上別人的）.
 
-    ``since`` 要在讀專案**之前**取；``turn_since`` 沒有（心跳、內部執行）時從這條指令起算。
+    ``since`` 要在讀專案**之前**取；``turn_since`` 沒有（內部執行）時從這條指令起算。
     """
     souls = [soul for soul in (identity, dispatcher) if soul is not None]
     turn = {soul_scope(soul) for soul in souls}
@@ -144,7 +145,7 @@ class RunningCommands:
         self._lock = threading.Lock()  # 使用者檔可能在工作執行緒裡改
         self._sequence = 0
         self._called_off: dict[str, int] = {}
-        self._held = False
+        self._held = 0  # 進行中的還原數：兩次還原重疊時，先失敗的不會放開另一個
         self._commands: set[RunningCommand] = set()
         self._loop: asyncio.AbstractEventLoop | None = None
 
@@ -175,21 +176,18 @@ class RunningCommands:
     def hold_everything(self) -> None:
         """系統還原開始：什麼都不開，直到 ``release_everything`` 或程序重啟."""
         with self._lock:
-            self._held = True
+            self._held += 1
 
     def release_everything(self) -> None:
         """還原失敗、Touka 沒有重啟：恢復可以開指令."""
         with self._lock:
-            self._held = False
+            self._held -= 1
 
     # ── 在跑的指令 ─────────────────────────────────────────────────────────────
 
     def add(self, owner: CommandOwner) -> RunningCommand:
         """登記一條指令（在事件迴圈上呼叫）；結束時 ``remove``."""
-        try:
-            self._loop = asyncio.get_running_loop()
-        except RuntimeError:  # 沒有事件迴圈就沒有背景工作可停
-            self._loop = None
+        self._loop = asyncio.get_running_loop()
         command = RunningCommand(owner)
         self._commands.add(command)
         return command
@@ -249,7 +247,7 @@ class RunningCommands:
         self._commands.clear()
         with self._lock:
             self._called_off.clear()
-            self._sequence, self._held = 0, False
+            self._sequence = self._held = 0
 
 
 # 全系統單例

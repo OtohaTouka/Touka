@@ -89,6 +89,18 @@ def test_nothing_runs_while_a_backup_is_restored():
     assert commands.called_off(_owner(commands)) is None
 
 
+def test_a_failed_restore_does_not_let_go_of_another_one():
+    """兩次還原重疊：先失敗的那次放開之後，另一次還在跑，照樣什麼都不開."""
+    commands = RunningCommands()
+    owner = _owner(commands)
+    commands.hold_everything()
+    commands.hold_everything()
+    commands.release_everything()
+    assert commands.called_off(owner) is not None
+    commands.release_everything()
+    assert commands.called_off(owner) is None
+
+
 def test_missing_owners_are_never_matched():
     """沒有人、對話或專案的指令（心跳）不能因為空值對上別人的."""
     commands = RunningCommands()
@@ -170,6 +182,15 @@ def _user(user_id: str = "u1", **fields) -> User:
 LOST = {
     "deleted": ([_user(), _user("u2")], [_user("u2")], {rc.user_scope("u1")}),
     "suspended": ([_user()], [_user(status="suspended")], {rc.user_scope("u1")}),
+    # 心跳用主人的授權跑：帳號不能用了，他的靈魂開的也停
+    "suspended_with_a_soul": (
+        [_user(owned_agents=["Alice"])], [_user(owned_agents=["Alice"], status="suspended")],
+        {rc.user_scope("u1"), rc.soul_scope(ALICE)},
+    ),
+    "no_longer_admin": (
+        [_user(role="admin", owned_agents=["Alice"])], [_user(owned_agents=["Alice"])],
+        {rc.user_scope("u1")},
+    ),
     "signed_out_everywhere": (
         [_user(tokens_revoked_at=5)], [_user(tokens_revoked_at=9)], {rc.user_scope("u1")},
     ),
@@ -199,12 +220,13 @@ def test_what_a_change_to_the_accounts_stops(before, after, scopes):
         ([_user()], [_user(display_name="new")]),
         ([_user()], [_user(), _user("u2")]),
         ([_user()], [_user(owned_agents=["Alice"])]),
+        ([_user()], [_user(role="admin")]),
         (
             [_user(owned_agents=["Alice"])],
             [_user(owned_agents=["Alice"]), _user("u2", owned_agents=["Alice"])],
         ),
     ],
-    ids=["profile", "new_user", "first_owner", "second_owner"],
+    ids=["profile", "new_user", "first_owner", "becomes_admin", "second_owner"],
 )
 def test_changes_that_take_nothing_away_stop_nothing(before, after):
     assert lost_access(access_snapshot(before), access_snapshot(after)) == set()

@@ -38,7 +38,13 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-EXEC_ID_ENV = "TOUKA_EXEC_ID"
+EXEC_ID_ENV = "TOUKA_EXEC_ID"  # 指令自己改得掉，不拿來認行程
+# 每條指令的標記（ADR-0363）：啟動器寫成兩個核心不用的資源硬上限，檔案鎖＝n、常駐記憶體＝
+# ``MARK_TOTAL`` − n。硬上限只能降、不能升，所以行程冒用不了別條指令的標記；脫離行程群組、清空
+# 環境都帶著走，變成殭屍也讀得到。
+MARK_TOTAL = 1 << 50
+ALTERED = 0  # 有人把上限調低過：認不出是哪一條的
+_MARK_LINES = ("Max file locks", "Max resident set")
 MAX_ARGV_ITEMS = 4096
 MAX_ARGV_BYTES = 512 * 1024
 MAX_SECONDS = 900
@@ -335,19 +341,38 @@ class SessionHost(Protocol):
         """共用網路規則集的複本（呼叫端負責關）；不借就回 None."""
         ...
 
+    def new_mark(self) -> int:
+        """下一條指令的標記（不重複）."""
+        ...
+
     async def launch(
-        self, exec_id: str, argv: list[str], *, claim: Claim, **kwargs: object
+        self, mark: int, argv: list[str], *, claim: Claim, **kwargs: object
     ) -> ChildProcess:
-        """先登記 exec id 再啟動啟動器；失敗拋 OSError，期間被停過拋 ``CalledOff``."""
+        """先登記標記再啟動啟動器；失敗拋 OSError，期間被停過拋 ``CalledOff``."""
         ...
 
     def kill_group(self, pid: int) -> None:
         """SIGKILL 整個行程群組."""
         ...
 
-    async def finished(self, exec_id: str) -> None:
+    async def finished(self, mark: int) -> None:
         """這條指令結束：取消登記、收掉它留下的行程."""
         ...
+
+
+def mark_argument(mark: int) -> str:
+    """啟動器 ``--mark`` 的值：檔案鎖與常駐記憶體兩個硬上限."""
+    return f"{mark}:{MARK_TOTAL - mark}"
+
+
+def read_mark(limits: str) -> int | None:
+    """``/proc/<pid>/limits`` 裡的標記；沒打過回 None，被調低過回 ``ALTERED``."""
+    hard = [line.split()[-2] for line in limits.splitlines() if line.startswith(_MARK_LINES)]
+    if len(hard) != len(_MARK_LINES) or hard[1] == "unlimited":  # 依核心的順序：記憶體、檔案鎖
+        return None
+    resident, locks = hard
+    whole = resident.isdecimal() and int(resident) + int(locks) == MARK_TOTAL
+    return int(locks) if whole else ALTERED
 
 
 def safe_segment(name: object) -> TypeGuard[str]:
@@ -685,17 +710,18 @@ async def _send_called_off(host: SessionHost, io: FrameIO, exec_id: str) -> None
 
 async def _run(host: SessionHost, io: FrameIO, plan: StartPlan, claim: Claim) -> None:
     framing, stdio = host.framing, plan.io == "stdio"
-    exec_id = secrets.token_hex(16)
+    exec_id, mark = secrets.token_hex(16), host.new_mark()
     spec_r, spec_w = os.pipe()
     status_r, status_w = os.pipe()
     net_fd = await host.lend_ruleset(plan.ports)
     fds = (spec_r, status_w, *((net_fd,) if net_fd is not None else ()))
     argv = [*host.launcher_prefix, "--spec-fd", str(spec_r), "--status-fd", str(status_w)]
+    argv += ["--mark", mark_argument(mark)]
     argv += ["--net-ruleset-fd", str(net_fd)] if net_fd is not None else []
     threading.Thread(target=_write_all, args=(spec_w, plan.spec), daemon=True).start()
     try:
         proc = await host.launch(
-            exec_id, [*argv, "--", *plan.argv], claim=claim, cwd=plan.cwd,
+            mark, [*argv, "--", *plan.argv], claim=claim, cwd=plan.cwd,
             env={**plan.env, EXEC_ID_ENV: exec_id}, pass_fds=fds, close_fds=True,
             new_process_group=True, stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
@@ -728,7 +754,7 @@ async def _run(host: SessionHost, io: FrameIO, plan: StartPlan, claim: Claim) ->
             await io.send(framing.encode_json(framing.EXIT, document))
     finally:
         _close(status_r)
-        await host.finished(exec_id)
+        await host.finished(mark)
 
 
 async def _kill(host: SessionHost, proc: ChildProcess) -> None:

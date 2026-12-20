@@ -41,6 +41,7 @@ from src.services.command_output_store import (
     save_command_output,
     wait_for_saves,
 )
+from src.services.command_ownership import call_owner
 from src.services.evolution_security import EvolutionPathGuard
 from src.services.execution_broker import spawn_exec
 from src.services.hooks.stopping import request_stopped, stop_marks
@@ -52,8 +53,6 @@ from src.services.isolation.agent_command import (
     take_grant,
 )
 from src.services.isolation.policy import session_project_id, session_project_root
-from src.services.isolation.profiles import configured_projects_root
-from src.services.isolation.project_space import structural_scope
 from src.services.isolation.runners import (
     ISOLATION_UNAVAILABLE,
     IsolationUnavailableError,
@@ -69,11 +68,9 @@ from src.services.process_registry import (
 )
 from src.services.resource_manager import resource_manager
 from src.services.running_commands import (
-    TURN_MARK_KEY,
     CalledOffError,
     CommandOwner,
     RunningCommand,
-    command_owner,
     running_commands,
 )
 from src.tools.execution_context import APPROVED_BY_AUTO_REVIEWER
@@ -94,8 +91,6 @@ from src.utils.command_safety import (
 )
 from src.utils.isolation_policy import IsolationLevel
 from src.utils.presence import (
-    PARENT_IDENTITY,
-    PARENT_SESSION_ID,
     PARENT_TURN_ENDED,
     blocked_call_suggestion,
     commands_attended,
@@ -223,6 +218,7 @@ def _in_background(
             record["status"] = "stopped"
             record["result"] = _not_run(record["command"], reason)
 
+    record["_turn"] = running.owner.turn
     _remember_result(exec_id, record)
     running.on_stop = _stopped
     running.task = record["_task"] = asyncio.create_task(work)
@@ -262,29 +258,37 @@ def _remember_result(exec_id: str, record: dict[str, Any]) -> None:
         del _ASYNC_RESULTS[key]
 
 
-def _too_many_running(identity: AgentIdentity) -> str | None:
-    """這個代理人的背景指令已經到上限：列出正在跑的，讓它等或停掉一個."""
+def _too_many_running(identity: AgentIdentity, owner: CommandOwner) -> str | None:
+    """這個代理人的背景指令（含等核准的）已經到上限：列出正在跑的，讓它等或停掉一個.
+
+    只列同一個人在同一段對話裡開的：別段對話（可能是無痕的，或別人的）只說有幾條。
+    """
     mine = [
         (exec_id, record)
         for exec_id, record in _ASYNC_RESULTS.items()
-        if record.get("agent_id") == identity.agent_id and record["status"] == "running"
+        if record.get("agent_id") == identity.agent_id and record["status"] in _UNFINISHED
     ]
     if len(mine) < MAX_RUNNING_IN_BACKGROUND:
         return None
     now = get_current_epoch()
+    here = [(exec_id, record) for exec_id, record in mine if record["_turn"] == owner.turn]
     return tool_errors.build_tool_error(
         tool_errors.VALIDATION_ERROR,
-        f"Command was not run: {len(mine)} background commands are already running, "
-        f"and {MAX_RUNNING_IN_BACKGROUND} is the most at one time.",
-        suggestion="Wait for one to finish with get_command_result, or end one with stop_command.",
+        f"Command was not run: {len(mine)} background commands are already running or waiting "
+        f"for approval, and {MAX_RUNNING_IN_BACKGROUND} is the most at one time.",
+        suggestion=(
+            "Wait for one to finish with get_command_result, or end one with stop_command. Ones "
+            "from other conversations can only be ended there."
+        ),
         reason="too_many_background_commands",
+        in_other_conversations=len(mine) - len(here),
         running=[
             {
                 "execution_id": exec_id,
                 "command": record.get("command", "")[:_LISTED_COMMAND_CHARS],
                 "elapsed_seconds": int(now - record.get("started_at", now)),
             }
-            for exec_id, record in mine
+            for exec_id, record in here
         ],
     )
 
@@ -365,7 +369,10 @@ def _not_run(command: str, exc: Exception) -> str:
         return tool_errors.build_tool_error(
             tool_errors.PERMISSION_DENIED,
             f"Command was stopped or not run because {exc.why}: {command}",
-            suggestion="Do not retry it in this reply; wait for the user's next message.",
+            suggestion=(
+                "Say that it was stopped and why. Run it again only if it still makes sense after "
+                "that change."
+            ),
             reason="command_called_off",
         )
     if isinstance(exc, CommandStoppedError):
@@ -814,7 +821,7 @@ async def _approve_then_execute(
         approved, _payload = await terminal_router.request_approval(
             exec_id,
             identity,
-            approval_window.shown(command, multiline=True),
+            f"{approval_window.shown(command, multiline=True)}\n# Stops after {seconds} seconds.",
             stopped=lambda: request_stopped(marks),
         )
         if request_stopped(marks):  # 停止之後才按的核准不算
@@ -941,29 +948,6 @@ async def _run_background(
             record["result"] = tool_errors.from_exception(exc, "background command execution")
 
 
-def _owner(
-    identity: AgentIdentity,
-    ctx: Any,
-    session_id: str | None,
-    project_id: str | None,
-    project_root: Path | None,
-    since: int,
-) -> CommandOwner:
-    """這條指令屬於誰（ADR-0363）；子代理的也算在派它的對話、靈魂與人頭上."""
-    space = structural_scope(project_root, configured_projects_root())
-    dispatcher = ctx.get(PARENT_IDENTITY)
-    return command_owner(
-        identity,
-        user_id=ctx.get("human_principal_id"),
-        sessions=(session_id, ctx.get(PARENT_SESSION_ID)),
-        project_id=project_id,
-        folder=space.name if space.dedicated else None,
-        since=since,
-        turn_since=ctx.get(TURN_MARK_KEY),
-        dispatcher=dispatcher if isinstance(dispatcher, AgentIdentity) else None,
-    )
-
-
 def _refused_at_start(
     command: str, identity: AgentIdentity, ctx: Any, owner: CommandOwner, *, background: bool
 ) -> str | None:
@@ -973,7 +957,7 @@ def _refused_at_start(
     called_off = running_commands.called_off(owner)
     if called_off is not None:
         return _not_run(command, called_off)
-    return _too_many_running(identity) if background else None
+    return _too_many_running(identity, owner) if background else None
 
 
 async def execute_command(
@@ -1033,7 +1017,7 @@ async def execute_command(
     )
     project_id = await session_project_id(ctx, session_id)
     project_root = await session_project_root(ctx, session_id)
-    owner = _owner(identity, ctx, session_id, project_id, project_root, since)
+    owner = call_owner(identity, ctx, session_id, project_id, project_root, since)
     scope = await command_scope(identity, project_root, grant, attended=commands_attended(ctx))
 
     # --- 🛡️ 統一安全政策核查 (SSOT Permission Gate) ---

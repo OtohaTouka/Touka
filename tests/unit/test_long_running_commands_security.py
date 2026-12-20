@@ -18,11 +18,14 @@ from unittest.mock import AsyncMock
 
 import pytest
 import src.routers.terminal as terminal_router
+from src.adapters.schemas import OpenAIChatRequest
 from src.core.exceptions import ToukaException
+from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity
+from src.routers import proxy as proxy_router
 from src.routers import system as system_router
 from src.routers import ui_sessions
-from src.services import identity_router
+from src.services import command_ownership, identity_router
 from src.services.auth_service import AuthService
 from src.services.isolation import project_binding
 from src.services.isolation.executor_session import PROJECT_ROOT_NAME
@@ -39,7 +42,7 @@ from src.services.running_commands import (
     user_scope,
 )
 from src.services.user_service import UserService
-from src.tools import terminal
+from src.tools import subagent_tools, terminal
 from src.utils import command_limits
 from src.utils.async_db import get_async_db, init_db_async, session_service
 from src.utils.command_output_buffer import LIVE_MAX_CHARS, MAX_SAVED_OUTPUT_BYTES, CommandOutput
@@ -183,6 +186,7 @@ async def test_renaming_a_project_stops_nothing(space):
     await _save("long-a", root)
     running = _command(folder="a", project_id="long-a")
     await _save("long-a", root)
+    await _save("long-a", f"{root}/")  # 只是換個寫法
     assert not _stopped(running)
 
 
@@ -210,7 +214,7 @@ async def test_a_folder_someone_else_still_uses_is_left_alone(space):
     running = _command(folder="shared")
     moved = _command(folder="shared", project_id="long-a")
     root = str(space.workspace / PROJECT_ROOT_NAME / "shared")
-    await project_binding.leave_folder("long-a", root)
+    await project_binding.leave_folder("long-a", root, None)
     assert _stopped(moved) and not _stopped(running)
 
 
@@ -299,17 +303,17 @@ def _log_out(accounts: SimpleNamespace, *, everywhere: bool) -> None:
 ACCOUNT_CHANGES: dict[str, tuple[Callable[[SimpleNamespace], Any], bool, bool]] = {
     # 名稱 → （動作、停不停他開的、停不停他的靈魂的）
     "change_own_password": (
-        lambda a: a.service.change_own_password(a.user_id, PASSWORD, "Another123!"), True, False
+        lambda a: a.service.change_own_password(a.user_id, PASSWORD, "Another123!"), True, True
     ),
     "admin_sets_password": (
-        lambda a: a.service.admin_update_user(a.user_id, {"password": "Another123!"}), True, False
+        lambda a: a.service.admin_update_user(a.user_id, {"password": "Another123!"}), True, True
     ),
     "suspended": (
-        lambda a: a.service.admin_update_user(a.user_id, {"status": "suspended"}), True, False
+        lambda a: a.service.admin_update_user(a.user_id, {"status": "suspended"}), True, True
     ),
     "deleted": (lambda a: a.service.delete_user(a.user_id), True, True),
-    "log_out_everywhere": (lambda a: _log_out(a, everywhere=True), True, False),
-    "refresh_token_reused": (_reuse_refresh_token, True, False),
+    "log_out_everywhere": (lambda a: _log_out(a, everywhere=True), True, True),
+    "refresh_token_reused": (_reuse_refresh_token, True, True),
     "soul_taken_away": (
         lambda a: a.service.admin_update_user(a.user_id, {"owned_agents": ["Hana"]}), False, True
     ),
@@ -362,6 +366,16 @@ async def test_signing_out_while_the_token_is_checked_still_counts(
     )
     turn = getattr(request.state, TURN_MARK_KEY)
     assert _stopped(_command(user_id="u1", turn_since=turn))
+
+
+def test_the_start_of_the_turn_reaches_the_commands_and_the_sub_agents():
+    """聊天端點把起點放進 ctx，子代理複製 ctx 時跟著走；少了它，登出之後同一輪還能再開."""
+    request, ctx = bare_request(), PipelineContext()
+    setattr(request.state, TURN_MARK_KEY, 41)
+    chat = OpenAIChatRequest(model="Alice", messages=[{"role": "user", "content": "hi"}])
+    proxy_router._apply_chat_request_context(ctx, chat, request, USER)
+    assert ctx.get(TURN_MARK_KEY) == 41
+    assert subagent_tools._derive_context(ctx).get(TURN_MARK_KEY) == 41
 
 
 # ── 系統還原 ─────────────────────────────────────────────────────────────────────
@@ -461,7 +475,7 @@ def shell(monkeypatch: pytest.MonkeyPatch, zone_data_root) -> SimpleNamespace:
     monkeypatch.setattr(session_service, "get_session_by_id", AsyncMock(return_value=None))
     monkeypatch.setattr(terminal, "session_project_id", AsyncMock(return_value="p1"))
     scope = ProjectScope("ok", name="Game")
-    monkeypatch.setattr(terminal, "structural_scope", lambda _root, _anchor: scope)
+    monkeypatch.setattr(command_ownership, "structural_scope", lambda _root, _anchor: scope)
     return state
 
 
@@ -635,9 +649,40 @@ async def test_at_most_four_background_commands_per_agent(shell: SimpleNamespace
     assert [item["execution_id"] for item in refused["running"]] == [
         handle["execution_id"] for handle in started
     ]
+    assert refused["in_other_conversations"] == 0
     assert json.loads(await _run(HANA, background=True))["status"] == "running"  # 各算各的
+    for elsewhere in ({"session_id": "s2"}, {"ctx": {"human_principal_id": "u2"}}):
+        hidden = json.loads(await _run(background=True, **elsewhere))  # 別段對話、別人的只說數量
+        assert (hidden["running"], hidden["in_other_conversations"]) == ([], 4)
     await terminal.stop_command(started[0]["execution_id"], identity=ALICE)
     assert json.loads(await _run(background=True))["status"] == "running"
+
+
+async def test_commands_waiting_for_approval_count_too(
+    shell: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+):
+    """一次排十張核准、再全部按同意，也不能同時跑超過四條；卡上寫得出最多跑多久."""
+    shown: list[str] = []
+
+    async def _wait(_id: str, _who: Any, text: str, **_kwargs: Any) -> tuple[bool, dict[str, Any]]:
+        shown.append(text)
+        await asyncio.sleep(60)
+        return True, {}
+
+    monkeypatch.setattr(terminal_router, "request_approval", _wait)
+    monkeypatch.setattr(terminal, "_is_touka_ui_available", lambda: True)
+    monkeypatch.setattr(terminal, "_classify_command_strategy", lambda *_a, **_k: "CONFIRM")
+    waiting = [
+        json.loads(await _run(
+            background=True, timeout_seconds=28_800, _hitl_preapproved=False
+        ))["status"]
+        for _ in range(4)
+    ]
+    assert waiting == ["approval_pending"] * 4
+    refused = json.loads(await _run(background=True, _hitl_preapproved=False))
+    assert refused["reason"] == "too_many_background_commands"
+    await asyncio.sleep(0.05)
+    assert shown == ["ls\n# Stops after 28800 seconds."] * 4
 
 
 async def test_results_still_running_are_never_dropped(

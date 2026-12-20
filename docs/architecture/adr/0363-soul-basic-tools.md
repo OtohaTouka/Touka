@@ -5,7 +5,7 @@
 - 決策者：維護者（總覽板第 275 項定標準與順序、第 278 項核准第一批計畫）
 - 相關：修訂 [ADR-0119](0119-unified-tool-interface-redesign.md)（檔案動詞）；[ADR-0292](0292-hooks.md)、[ADR-0293](0293-agent-folders-no-follow.md)（不跟隨連結，決定不變）；[ADR-0255](0255-personal-drive-catalog.md)（系統資料夾拒寫，多兩個動作）
 - 修訂（PR 2a）：[ADR-0125](0125-long-running-command-monitor.md)（前景 30 秒、背景 600 秒的上限）、[ADR-0272](0272-iso-c2-agent-command-isolation-and-executor.md)（執行器一律 900 秒）、[ADR-0332](0332-dedicated-project-space.md)（刪除或改指專案時不停指令）、[ADR-0333](0333-subagent-project-commands.md)、[ADR-0341](0341-git-visible-and-usable.md)（已知限制裡的秒數）
-- 影響範圍（PR 2a）：ToukaProxy 新 `services/running_commands.py`、`utils/command_limits.py`・`command_output_buffer.py`・`user_access.py`；`tools/terminal.py`、`services/isolation/`（`executor_session.py`・`executor_server.py`・`executor_client.py`・`runners.py`・`home_wipe.py`・`project_binding.py`）、`services/auth_service.py`・`identity_router.py`・`process_registry.py`、`routers/ui_sessions.py`・`proxy.py`・`system.py`
+- 影響範圍（PR 2a）：ToukaProxy 新 `services/running_commands.py`、`utils/command_limits.py`・`command_output_buffer.py`・`user_access.py`、`services/command_ownership.py`；`tools/terminal.py`・`mission_tools.py`・`git_write_tool.py`、`sandbox_kernel/launcher.py`、`services/isolation/`（`executor_session.py`・`executor_server.py`・`executor_client.py`・`runners.py`・`home_wipe.py`・`project_binding.py`）、`services/auth_service.py`・`identity_router.py`・`process_registry.py`、`routers/ui_sessions.py`・`proxy.py`・`system.py`・`heartbeat.py`、`services/sns_gateway.py`
 - 影響範圍（PR 1）：ToukaMemory `tools/core_file_ops.py`、新 `tools/file_op_args.py`・`file_text.py`・`file_journal.py`・`file_search.py`、`utils/no_follow.py`、`protocols.py`、`services/personal_catalog.py`；ToukaProxy `tools/file_verbs.py`・`project_tools.py`・`vault_tools.py`、`services/resource_manager.py`；直接依賴 `regex`
 
 ## 背景
@@ -55,7 +55,7 @@
 
 13. `execute_command` 多了 `timeout_seconds`：等它跑完的 1～600 秒（沒給 120，以前 30），背景 60～28,800 秒（沒給 600）。子代理與無痕對話的背景照舊最多 600。超過範圍直接拒絕並說可以給多少，不默默縮短。
 14. 執行器沒收到秒數時照舊 900 秒就停；只有代理人與專案的指令明確要求時才到 28,830（多 30 秒讓 Touka 這邊先停）。演化、MCP 照舊。
-15. 每個代理人同時最多 4 個背景指令在跑，再開就拒絕並列出正在跑的。還在跑的結果不會被新結果擠掉。
+15. 每個代理人同時最多 4 個背景指令（含等核准的），再開就拒絕，並列出同一個人在同一段對話開的；別段對話的只說有幾條，無痕對話的指令才不會寫進別的對話。還在跑的結果不會被新結果擠掉。
 
 ### 狀態變了就真的停掉
 
@@ -64,29 +64,38 @@
 | 發生什麼 | 停掉哪些 |
 |---|---|
 | 刪專案 | 那個專案的，停好才清它的 HOME |
-| 專案改指別的資料夾 | 新資料夾的（清 HOME 之前）；寫入之後再停這個專案開的和舊資料夾裡的。登記被拒、或資料夾沒變時都不停 |
+| 專案改指別的資料夾 | 新資料夾的（清 HOME 之前）；寫入之後再停這個專案開的和舊資料夾裡的。登記被拒、或資料夾沒變（只是換個寫法）時都不停。專用空間以外的專案在 Touka 的容器裡跑，只停行程群組 |
 | 刪對話 | 那段對話的，含它派的子代理 |
-| 登出所有地方、登入卡被重複使用、改密碼、停權、刪帳號 | 那個人開的 |
+| 登出所有地方、登入卡被重複使用、改密碼、停權、刪帳號 | 那個人開的，加上他的靈魂開的（心跳用的是他的授權） |
+| 管理員變成一般帳號 | 那個人開的 |
 | 靈魂換主人、主人被刪 | 那個靈魂的 |
 | 系統還原 | 全部；還原期間不開新的 |
 | 重置、刪除靈魂，按停止 | 照舊（按停止會連這段對話的背景指令一起停，ADR-0318） |
 
+互審的驗證指令與 `git_write` 也看同一份紀錄：被叫停或還原中就不開，git 停在下一步之前；已經開的那一條最多 60 秒，不從中間殺（還原時會殺）。
+
 16. **先改好狀態，再停。** 每條指令記下它屬於哪個人、對話、靈魂、專案和資料夾，以及開始時的序號；叫停會留下一個更大的序號（`running_commands`）。開行程之前與登記之後各比對一次，所以叫停那一刻還在準備的指令也跑不起來。
-17. **人、對話、靈魂從這一輪請求驗登入卡之前起算**：登出所有地方不會打斷正在回覆的那一輪，但那一輪之後再開的指令不會跑。專案與資料夾從那條指令起算，同一輪換好資料夾之後可以繼續工作。
+17. **人、對話、靈魂從這一輪請求驗登入卡之前起算**（心跳與外部平台的訊息從入口起算）：登出所有地方不會打斷正在回覆的那一輪，但那一輪之後再開的指令不會跑。專案與資料夾從那條指令起算，同一輪換好資料夾之後可以繼續工作。
 18. **帳號的變動只看一個地方**：`AuthService._atomic_users_write` 是改使用者檔的唯一入口，在那裡比對前後兩份。新的改密碼、停權方式自動算在內，不用每個端點各自記得。
 19. **清 HOME 之前要確定行程真的沒了。** Touka 這邊只看得到轉送程式結束，所以請執行器停掉那個代理人或專案的全部行程，包含自己脫離群組的；停不乾淨就不清，登記或刪除靈魂回「稍後再試」（`commands_still_running`）。這個請求要權杖（指令讀不到）、只收 `agents` 與 `project`。
+20. **執行器靠行程自己改不掉的標記認行程。** 以前看環境變數 `TOUKA_EXEC_ID`，行程可以清空它，或填別條指令的編號來冒充，那樣會一直留著，還被當成「已經停乾淨」。改成啟動器把編號寫進兩個核心不用的資源硬上限（檔案鎖＝n、常駐記憶體＝2⁵⁰−n）：
+    - 硬上限只能調低，調低一個就對不上另一個，所以冒充不了別人；脫離行程群組、清空環境、變成殭屍都還帶著。
+    - 標記屬於這個 owner 的行程（含等回收的殭屍）連續兩輪都看不到，才算停乾淨；第一次沒停乾淨，再問一次也不會變鬆。別人留下的行程認得出來，不會拖住。
+    - 有人把標記調低就認不出是誰的：看到就殺，而且那一輪誰的都不當作停乾淨。
 
 ### 輸出
 
-20. 只留開頭 1 MB 和結尾 4 MB，中間寫省略多少。前景、背景、核准後才跑的與存檔共用一份，跑幾小時也不會越來越慢。
-21. 畫面上的即時輸出最快每 0.5 秒送一次、每次最多最後 8 KB。以前每一行送一個事件，話多的指令會把一則回覆的 5 萬個片段用完，整則回覆以錯誤結束。
-22. 一次讀 64 KB，不靠換行切。以前一行超過 64 KB 會出錯，而且行程沒收掉。
+21. 只留開頭 1 MB 和結尾 4 MB，中間寫省略多少。前景、背景、核准後才跑的與存檔共用一份，跑幾小時也不會越來越慢。
+22. 畫面上的即時輸出最快每 0.5 秒送一次、每次最多最後 8 KB。以前每一行送一個事件，話多的指令會把一則回覆的 5 萬個片段用完，整則回覆以錯誤結束。
+23. 一次讀 64 KB，不靠換行切。以前一行超過 64 KB 會出錯，而且行程沒收掉。
 
 ## 沒選的做法
 
 - **指令登記後重讀資料庫逐項核對**（PR 2a 計畫原本的寫法）：要在同一處查專案、對話、帳號、主人，登出只記到整秒、分不出先後；改成序號之後只比對記憶體，也沒有同一秒的問題。
 - **在每個端點各自接「停掉指令」**：改密碼就有兩條路、停權與刪除又各一條，漏一條就是洞。
-- **切回 Manual 或撤銷授權時停掉在跑的**：只影響之後的指令；要停用停止鈕或 `stop_command`。
+- **切回 Manual 或撤銷授權時停掉在跑的**：只影響之後的指令。
+- **清 HOME 時換一個新資料夾**（讓舊行程的權限跟著舊的走）：專案資料夾換不了，還是得確定行程都停了。
+- **每條指令一個 PID namespace**：最乾淨，但容器沒有建立它的權限。
 - **每個檔一把鎖**（計畫原本的寫法）：要處理鎖的鍵、上限與清除，`write` 又不經過它；引擎裡一次做完就沒有空檔可鎖。
 - **用外部的 `ripgrep`**：它會繞過 Touka 的不跟隨連結與受保護資料夾。
 - **`google-re2`**：天生不會比對不完，但要多一個新的原生套件；加上決定 8 的限制後 `regex` 已經夠用。
@@ -94,7 +103,9 @@
 
 ## 已知限制
 
-- 切回 Manual、撤銷授權清單、人離開，都不停掉已經在跑的指令（PR 2a）。
+- 切回 Manual、撤銷授權清單、人離開，都不停掉已經在跑的指令（PR 2a）。回覆還在進行時按停止；回覆結束後，目前只能叫靈魂停、刪對話或登出所有地方，清單和停止鈕在 PR 2b 補。
+- 存心搗亂的指令可以佔住執行器：行程數（512）、記憶體與連線是全部人共用的；不停產生改過標記的行程，會讓跑過指令的人暫時刪不了靈魂、登記不了專案（寧可不清也不誤報；執行器的 log 會寫 `changed the mark`）。以前十幾分鐘就自己結束，現在最長 8 小時；重開執行器就全部收掉。
+- 專用空間以外的專案與自訂模型在 Touka 的容器裡跑，停掉時只殺得到行程群組；自己脫離群組的會留到容器重開（ADR-0293 的既有限制，現在原本的指令可以活得更久）。
 - 一個專案開在 `127.0.0.1` 的服務別的專案連得到（ADR-0332 的既有限制），現在可以開得更久。不要在專案裡開沒有密碼的服務。
 - 一則回覆從頭到尾超過 1 小時仍會被當成沒收尾而清掉（`STREAM_ACTIVE_MAX_SECONDS`）：前景指令加長之後比較容易碰到，久的請用背景。
 - 同一秒內撤銷兩次登入、或主機時鐘往回跳時，水位沒有變，第二次不會再叫停一次。
@@ -109,7 +120,7 @@
 ## 驗證
 
 - `tests/unit/test_file_edit_safety.py`、`test_file_search.py`：走真的引擎，專案（直接 I/O）與個人空間（經 `ResourceManager`）各跑一次，比的是位元組。
-- PR 2a：`tests/unit/test_long_running_commands_security.py`（每個入口停誰、停完才登記的時序、時限、同時數、輸出）、`test_running_commands_security.py`、`test_command_output_buffer.py`、`test_executor_server.py`；真執行器在 `test_isolation_linux.py` 與 `tests/docker/executor_check.py`。
+- PR 2a（認行程的標記，在真執行器驗：改標記、不停換 pid、別人一直留下行程）：`tests/unit/test_long_running_commands_security.py`（每個入口停誰、停完才登記的時序、時限、同時數、輸出）、`test_running_commands_security.py`、`test_command_output_buffer.py`、`test_executor_server.py`；真執行器在 `test_isolation_linux.py` 與 `tests/docker/executor_check.py`。
 - `tests/zone_mutations.json`：檔案動詞改讀位元組，「讀檔跟隨連結」那一項跟著移到新的方法。
 
 ## 回復

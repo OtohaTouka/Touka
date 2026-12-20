@@ -6466,7 +6466,8 @@
       },
       "_too_many_running": {
         "parameters": [
-          "identity"
+          "identity",
+          "owner"
         ],
         "kwargs": null,
         "reads": [
@@ -6523,24 +6524,6 @@
         ],
         "kwargs": null,
         "reads": [],
-        "dynamic": []
-      },
-      "_owner": {
-        "parameters": [
-          "identity",
-          "ctx",
-          "session_id",
-          "project_id",
-          "project_root",
-          "since"
-        ],
-        "kwargs": null,
-        "reads": [
-          [
-            "ctx",
-            "human_principal_id"
-          ]
-        ],
         "dynamic": []
       },
       "_refused_at_start": {

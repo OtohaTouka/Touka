@@ -2,7 +2,7 @@
 
 登記順序寫死：權限 → 根目錄檢查（呼叫端）→ 結構層 → 寫法 → 資料夾存在 → 重複 → 停掉新資料夾
 的指令 → 清 HOME → 寫入 → 停掉它在舊資料夾的指令（``leave_folder``）。被拒絕時什麼都不停，免得有人
-填別人的資料夾來停掉別人的指令；資料夾沒變也不停（ADR-0363）。
+填別人的資料夾來停掉別人的指令；資料夾沒變（包括只是換個寫法）也不停（ADR-0363）。
 從權限起整段在 ``binding_lock`` 裡（proxy 是單一程序；呼叫端在鎖外先查一次權限、拿到鎖
 再查一次）；清除不放在資料庫交易裡（最長 60 秒，其他存檔要等鎖）。被拒的登記不會清到任何 HOME。
 專用空間外的專案完全照舊。被拒時拋 ``BindingRefusedError``（錯誤碼的名稱與原因），由路由轉成
@@ -98,12 +98,22 @@ async def _stop_and_wipe(scope: ProjectScope) -> None:
     await wipe_project_home(name, scope.path or Path())
 
 
-async def leave_folder(project_id: str, old_root: str | None) -> None:
+async def _same_folder(one: str | None, other: str | None) -> bool:
+    """兩種寫法翻譯成這個部署的路徑後是不是同一個資料夾；沒有或讀不到的不算."""
+    if not one or not other:
+        return False
+    first, second = [Path(await resource_manager.translate_path(p)) for p in (one, other)]
+    return first == second
+
+
+async def leave_folder(project_id: str, old_root: str | None, new_root: str | None) -> None:
     """專案改指別的資料夾、寫入之後：停掉它在舊資料夾的指令（呼叫端拿著 ``binding_lock``）.
 
     這個專案開的一律停（專用空間以外的也拿著舊資料夾的讀寫權）。專用空間的舊資料夾沒有人綁著了，
     裡面其他的也停（舊資料可能有別的專案也綁著）；登記已經改好，出錯只記 log，HOME 等下次登記再清。
     """
+    if await _same_folder(old_root, new_root):
+        return
     await running_commands.stop({project_scope_id(project_id)})
     try:
         scope = await project_scope(old_root)

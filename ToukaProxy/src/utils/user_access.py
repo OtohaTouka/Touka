@@ -1,7 +1,8 @@
 """使用者檔改了之後，誰失去了什麼（ADR-0363 第 2 節；純函式，禁令 18）.
 
 ``AuthService._atomic_users_write`` 是改 ``users.json`` 的唯一入口，在那裡比對前後兩份：帳號刪除、
-停權、登出所有地方（含偵測到登入卡重用）、改密碼，以及靈魂不再屬於某個人。失去的那一方開的指令要停。
+停權、登出所有地方（含偵測到登入卡重用）、改密碼、不再是管理員，以及靈魂不再屬於某個人。失去的
+那一方開的指令要停；帳號不能用時，他的靈魂在心跳裡開的也停（心跳用的是他的授權）。
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ class UserAccess(NamedTuple):
     active: bool
     revoked_at: int | None
     password_changed_at: int | None
+    admin: bool
     souls: frozenset[str]
 
 
@@ -31,7 +33,7 @@ def access_snapshot(users: Iterable[User]) -> dict[str, UserAccess]:
     return {
         user.id: UserAccess(
             user.is_active, user.tokens_revoked_at, user.password_changed_at,
-            frozenset(user.owned_agents),
+            user.role == "admin", frozenset(user.owned_agents),
         )
         for user in users
     }
@@ -44,6 +46,10 @@ def lost_access(before: dict[str, UserAccess], after: dict[str, UserAccess]) -> 
         new = after.get(user_id)
         if new is None or new[:3] != old[:3]:
             scopes.add(user_scope(user_id))
-        for soul in old.souls - (new.souls if new else frozenset()):
-            scopes.add(soul_scope(AgentIdentity(agent_id=soul)))
+            kept: frozenset[str] = frozenset()
+        else:
+            kept = new.souls
+            if old.admin and not new.admin:
+                scopes.add(user_scope(user_id))
+        scopes.update(soul_scope(AgentIdentity(agent_id=soul)) for soul in old.souls - kept)
     return scopes

@@ -17,6 +17,7 @@ from src.services.continuity_events import group_spoken_souls, record_sns_turn
 from src.services.identity_service import identity_service
 from src.services.proxy_service import process_proxy_request
 from src.services.reply_in_flight import replying
+from src.services.running_commands import TURN_MARK_KEY, running_commands
 from src.utils.async_db import SessionPersistenceError, session_service
 from src.utils.sns_reach import sns_may_reach
 from src.utils.sns_sender import sns_message_content
@@ -152,6 +153,7 @@ class SNSGatewayService:
         Returns:
             str: AI 生成的最終回覆內容。
         """
+        turn_mark = running_commands.mark()  # 指令從這裡起算（ADR-0363）
         # 停用或整批重載後的機器人（ADR-0326）：停不下來也不再轉訊息，任何讀寫之前就拒絕
         if adapter.retired:
             raise ToukaException(ErrorCode.SESSION_SCOPE_MISMATCH)
@@ -219,6 +221,7 @@ class SNSGatewayService:
             "sns_soul": source["agent_id"],
             # 失敗句由這裡接在外送文字後面，不當成回覆文字存進對話（ADR-0322 PR 2）
             "caller_sends_failure_text": True,
+            TURN_MARK_KEY: turn_mark,
         })
 
         # 4a. 決定模型：@alias → ToukaGroup 群聊分發器，否則單 Agent
