@@ -153,6 +153,8 @@ def test_the_plain_ways_a_setting_is_written(text, expected) -> None:
         "[ core ]",
         '[a "b\\"c"]',
         "名稱 = a",
+        # 整行只有特殊空白：前面接下來的話，它是值的一部分
+        "\u3000",
         # 別的程式看起來像換行、空白或什麼都沒有的字；git 讀到 NUL 就停
         *[f"name = a{character}b" for character in "\0\v\f\r\x1c\x85\xa0\u2028\u3000\u200b\ufeff"],
         '[submodule "x.update\0"]',
@@ -167,8 +169,8 @@ def test_the_plain_ways_a_setting_is_written(text, expected) -> None:
 )
 def test_from_a_line_it_cannot_read_everything_is_shown_as_it_is(odd) -> None:
     """不猜 git 會怎麼讀：那一行起原樣列出來，後面看起來無害的也是。"""
-    rest = [odd, "[user]", "\tname = x", "# y"]
-    text = "\n".join(["[user]", "name = a", "key = b", "", *rest, "", ""])
+    rest = [odd, "[user]", "name = x", "# y"]
+    text = "\r\n\t ".join(["[user]", "name = a", "key = b", "", *rest, "", ""])
     assert list(unusual_settings(text)) == [("user.key", "b"), *(("", line) for line in rest)]
 
 
@@ -245,6 +247,10 @@ def test_places_that_cannot_be_watched_are_marked(value) -> None:
         "'.husky'",
         ".a$b",
         "(x)",
+        "-x",
+        "ssh -oProxyCommand=sub/a.sh",
+        "python -m x",
+        "a=sub/b",
         "a\u200bb",
     ],
 )
@@ -258,6 +264,6 @@ def test_one_word_that_cannot_be_watched_is_enough_to_be_marked() -> None:
     assert (("ok",) in found, beyond) == (True, True)
 
 
-@pytest.mark.parametrize("value", ["true", "", "-x", "https://host/a", "git@host:a/b"])
+@pytest.mark.parametrize("value", ["true", "", "a-b", "https://host/a", "git@host:a/b"])
 def test_words_and_sites_are_not_marked(value) -> None:
     assert _points(value)[1] is False

@@ -31,8 +31,8 @@ _HARMLESS: Final = re.compile(
     r"|branch\.\*\.(remote = [\w.-]+|(merge|rebase|(vscode|gh)-merge-base) = .*)"
     r"|lfs\.repositoryformatversion = .*"
 )
-# 平常的路徑與字；有別的字（引號、驚嘆號、波浪號、錢號）就不保證看得到它指到哪裡
-_PLAIN: Final = re.compile(r"[\w ./:@+,=-]*")
+# 平常的路徑與字；有別的（引號、驚嘆號、波浪號、等號、減號開頭的選項）就不保證看得到它指到哪裡
+_PLAIN: Final = re.compile(r"(?!-)([\w./:@+,-]| (?!-))*+")
 # Windows 會當成別的名稱的寫法：串流、結尾的點或空白
 _REWRITTEN: Final = re.compile(r":|[. ](\\|$)")
 _ADDRESS: Final = re.compile(r"[\w+.-]{2,}:\\|[\w.-]+@[\w.-]+:")
@@ -49,7 +49,7 @@ def is_git_folder(names: Iterable[str]) -> bool:
 def unusual_settings(text: str) -> Iterator[tuple[str, str]]:
     """一份 git 設定裡，不是常見無害的每一行（完整的鍵、值）。
 
-    看不懂的那一行起都原樣列出來，鍵是空的：它可能接到下一行、換掉區段，後面的意思就不能算數。
+    看不懂的那一行起都照寫的列出來，鍵是空的：它可能接到下一行、換掉區段，後面的意思就不能算數。
     """
     where, kinds = "", ""
     rows = text.split("\n")
@@ -66,7 +66,7 @@ def unusual_settings(text: str) -> Iterator[tuple[str, str]]:
             if not _HARMLESS.fullmatch(f"{kinds}.{name} = {value}"):
                 yield f"{where}.{name}", value
         else:
-            yield from (("", rest) for rest in rows[at:] if rest.strip())
+            yield from (("", rest) for one in rows[at:] if (rest := one.strip(" \t\r")))
             return
 
 

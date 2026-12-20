@@ -413,8 +413,24 @@ def test_settings_next_to_a_work_tree_it_cannot_follow_are_marked(fs) -> None:
 def test_a_line_it_cannot_read_is_shown_as_it_is(fs) -> None:
     fs.add_file(f"{ROOT}\\.git\\config", b'[core]\nbare = false \\\n[alias]\n\ta = "x\n')
     item = _scan(fs).auto_run[0]
-    assert item.lines == (("bare = false \\", True), ("[alias]", True), ('\ta = "x', True))
+    assert item.lines == (("bare = false \\", True), ("[alias]", True), ('a = "x', True))
     assert item.more == 0
+
+
+def test_a_program_a_setting_names_without_its_exe_is_looked_at(fs) -> None:
+    """git 照樣會執行它。"""
+    fs.add_file(
+        f"{ROOT}\\.git\\config", b"[core]\nsshCommand = ./tools/Evil\npager = tools/b.exe\n"
+    )
+    for name in ("evil.EXE", "evil", "b", "evil.txt"):
+        fs.add_file(f"{ROOT}\\tools\\{name}")
+    assert set(_rels(_scan(fs))) >= {"tools\\evil.EXE", "tools\\evil", "tools\\b"}
+    assert "tools\\evil.txt" not in _rels(_scan(fs))
+
+
+def test_a_command_in_the_name_of_a_section_is_marked(fs) -> None:
+    fs.add_file(f"{ROOT}\\.git\\config", b'[url "ext::sh sub/a.sh "]\ninsteadOf = https://\n')
+    assert [beyond for _text, beyond in _scan(fs).auto_run[0].lines] == [True]
 
 
 def test_a_line_it_cannot_read_may_change_what_the_others_mean(fs) -> None:

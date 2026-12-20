@@ -354,7 +354,8 @@ class _Walk:
                 more += len(text) > MAX_LINE_CHARS
             else:
                 inside, beyond = points_to(value, self.root, bases)
-                lines.append((text, beyond or lost or not clear))
+                # 鍵裡也放得下指令：url."ext::指令".insteadOf
+                lines.append((text, beyond or lost or not clear or "::" in key))
                 self._spend((len(inside) + len(places)) * _ITEM_CHARS)
                 # 網址指到的倉庫自己認得出來；有 :: 或驚嘆號的是指令
                 if not key.endswith(skipped) or "::" in value or value[:1] == "!":
@@ -372,9 +373,9 @@ class _Walk:
                 self._led_to(parts, works_in if as_settings else None)
 
     def _spelled(self, asked: tuple[str, ...]) -> list[tuple[str, ...]]:
-        """磁碟上的寫法，長得一樣的可能不只一個；設定指到不存在的檔很常見，不算看不完。"""
+        """磁碟上的寫法（省略 ``.exe`` 也算），可能不只一個；指到不存在的檔很常見，不算看不完。"""
         found: list[tuple[str, ...]] = [()]
-        for wanted in asked:
+        for wanted in (one.casefold().removesuffix(".exe") for one in asked):
             here, found = found, []
             for parts in here:
                 self._beat()
@@ -382,7 +383,8 @@ class _Walk:
                     names = self.fs.children(join(self.root, *parts))
                 except OSError:
                     continue
-                found += [(*parts, one) for one in names if one.casefold() == wanted.casefold()]
+                same = [one for one in names if one.casefold().removesuffix(".exe") == wanted]
+                found += [(*parts, one) for one in same]
         return found
 
     def _led_to(self, start: tuple[str, ...], works_in: _Places | None) -> None:
