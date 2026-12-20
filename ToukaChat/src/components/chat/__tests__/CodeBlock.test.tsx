@@ -28,7 +28,7 @@ function makeProps() {
   return {
     history: history as never,
     isSending: false,
-    isIDE: false,
+    isIDE: true, // 「套用」只有 VS Code 裡有
     editingMessageId: null,
     setEditingMessageId: vi.fn(),
     editValue: '',

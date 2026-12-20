@@ -123,8 +123,8 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (activeSessionId && sessions.length > 0) {
       const sess = sessions.find(s => s.id === activeSessionId);
-      // 還沒有訊息的對話不拉回：第一句前換模型要算數（R-2c ②）
-      if (sess?.agent_id && !isEmptySession(sess)) {
+      // 還沒有訊息的對話不拉回：第一句前換模型要算數（R-2c ②）；家綁著它的靈魂，空的也拉回
+      if (sess?.agent_id && (sess.is_home || !isEmptySession(sess))) {
         setSelectedModel(sess.agent_id);
       }
     }
@@ -175,6 +175,18 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     staticHistory, activeSessionId, setActiveSessionId, enqueueInstall, enqueueAsk,
     isIncognitoSession,
   });
+  // 換了模型：先重綁 agent_id 再送，讓後端照新的 agent 重驗模式，畫面顯示存下的模式（R-2c ②）。已有訊息的也要：
+  // 後端認不出模型名稱時照對話綁的靈魂認人，等這一輪結束才改綁的話，這一則仍由原本的靈魂回
+  const sendBound = useCallback(async (...turn: Parameters<typeof handleSendStream>) => {
+    const sess = sessions.find(s => s.id === activeSessionId);
+    if (sess?.agent_id && selectedModel && !isIncognito && canonicalSoulId(sess.agent_id) !== canonicalSoulId(selectedModel)) {
+      const updatedAt = getSystemEpoch();
+      const saved = await updateSession(activeSessionId, current => ({ ...current, agent_id: selectedModel, updatedAt }));
+      if (saved.status !== 'saved') return;
+      setAuthLevel((await refreshSessions()).find(s => s.id === activeSessionId)?.auth_level || 'Manual');
+    }
+    return handleSendStream(...turn);
+  }, [sessions, activeSessionId, selectedModel, isIncognito, updateSession, refreshSessions, setAuthLevel, handleSendStream]);
   // ADR-0348 修訂 B2：成品框點擊的送出口；打字送出經 trackSend（送出進行中旗標）
   const trackSend = useChatTouchPortSync({ sessionId: activeSessionId, session: storedSession, selectedModel, authLevel,
     incognito: isIncognito, isSending, sendStream: handleSendStream });
@@ -209,15 +221,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     
     useArtifacts.getState().setManuallyClosed(false);
 
-    // 空對話第一句前換了模型：先重綁 agent_id，讓後端照新的 agent 重驗模式，畫面顯示存下的模式（R-2c ②）
-    const sess = sessions.find(s => s.id === activeSessionId);
-    if (sess?.agent_id && selectedModel && sess.agent_id !== selectedModel && !isIncognito && isEmptySession(sess)) {
-      const updatedAt = getSystemEpoch();
-      const saved = await updateSession(activeSessionId, current => ({ ...current, agent_id: selectedModel, updatedAt }));
-      if (saved.status !== 'saved') return;
-      setAuthLevel((await refreshSessions()).find(s => s.id === activeSessionId)?.auth_level || 'Manual');
-    }
-    return handleSendStream(textToSend, attachment, parentIdOverride, () => {
+    return sendBound(textToSend, attachment, parentIdOverride, () => {
         resetTouchStreak(); // 你自己送出了一則：連續點擊次數歸零（ADR-0348 修訂 B2）
         if (!customText) { // 讀檔要一點時間：那時又打的字不清掉；切走了就清那段對話留著的草稿
           if (inputValueRef.current === textToSend) setInputValue("");
@@ -229,8 +233,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         // hook 擋下（ADR-0292）：文字放回還在這個對話、而且還空著的輸入框
         if (!customText && activeIdRef.current === sessionId && !inputValueRef.current) setInputValue(textToSend);
     }, source);
-  }, [isSending, attachment, sessions, activeSessionId, selectedModel, isIncognito, updateSession,
-      refreshSessions, setAuthLevel, handleSendStream, setInputValue]);
+  }, [isSending, attachment, activeSessionId, sendBound, setInputValue]);
   const handleSend = useCallback((customText?: string, parentIdOverride?: string | null) =>
     trackSend(() => sendTurn({ typed: true }, customText, parentIdOverride)), [trackSend, sendTurn]);
 
@@ -457,13 +460,13 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     if (!parentMsg || isSending) return;
     if (parentMsg.role === 'user') { // 沿用原本那則（ADR-0357）：文字、附件照那則的，不動輸入框
       useArtifacts.getState().setManuallyClosed(false);
-      void trackSend(() => handleSendStream(parentMsg.content, parentMsg.attachment ?? null, parentMsg.parentId,
+      void trackSend(() => sendBound(parentMsg.content, parentMsg.attachment ?? null, parentMsg.parentId,
         resetTouchStreak, undefined, { reuseUserId: parentId }));
       return;
     }
     // 上一則不是你的訊息（例如靈魂連續說了兩則）：照舊複製成新的一則，不算你打的字
     void trackSend(() => sendTurn({ origin: parentMsg.origin }, parentMsg.content, msg.parentId));
-  }, [history, isSending, trackSend, handleSendStream, sendTurn]);
+  }, [history, isSending, trackSend, sendBound, sendTurn]);
 
   const handleEditMessage = useCallback((id: string, newContent: string, openedWith: string) => {
     const msg = history.messages[id];

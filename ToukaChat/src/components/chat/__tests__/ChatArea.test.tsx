@@ -12,7 +12,7 @@
  */
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, act } from '@testing-library/react';
+import { render, screen, fireEvent, act, cleanup } from '@testing-library/react';
 
 const translation = vi.hoisted(() => ({ current: (key: string) => key }));
 vi.mock('react-i18next', async (importOriginal) => ({
@@ -174,6 +174,17 @@ describe('ChatArea 輸入列六控制項（P4/ADR-0161）', () => {
     rerender();
     fireEvent.click(screen.getByTestId('model-select'));
     expect(toast.info).toHaveBeenLastCalledWith('after:chat.chat_area.model_switched_style_may_change');
+    expect(setSelectedModel).toHaveBeenLastCalledWith('m1');
+  });
+
+  it('家對話選別的模型：不換，說明原因；選回同一個靈魂照舊', () => {
+    renderChatArea({ is_home: true, agent_id: 'ToukaSoulAlice' });
+    fireEvent.click(screen.getByTestId('model-select'));
+    expect(setSelectedModel).not.toHaveBeenCalled();
+    expect(toast.warning).toHaveBeenLastCalledWith('chat.chat_area.home_keeps_soul');
+    cleanup();
+    renderChatArea({ is_home: true, agent_id: 'ToukaSoulm1' });
+    fireEvent.click(screen.getByTestId('model-select'));
     expect(setSelectedModel).toHaveBeenLastCalledWith('m1');
   });
 

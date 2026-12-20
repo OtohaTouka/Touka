@@ -2,9 +2,8 @@
  * ToukaBridge - 統一的 IDE 與 Web 通訊適配器
  * 
  * 這裡擔任了系統的 Adapter 層，將 VS Code 專屬的 postMessage 
- * 與 Web 端的 fetch 或 Event 通訊邏輯隔離。
+ * 與 Web 端的 Event 通訊邏輯隔離。
  */
-import { logSSOTError } from "./error_handler";
 
 export interface BridgeMessage {
   command?: string;
@@ -43,43 +42,11 @@ export const postToBridge = (message: BridgeMessage) => {
 };
 
 /**
- * 專用的 Apply Artifact 適配器
- * 會根據環境決定是發送給 VS Code 還是透過 Proxy 寫入檔案
+ * 「套用到專案」：交給 VS Code 擴充功能寫進工作區。瀏覽器裡沒有對象（後端沒有這個功能），回 false；
+ * 畫面上的按鈕也只在 VS Code 裡出現。
  */
-export const bridgeApplyArtifact = async (params: {
-  content: string;
-  title: string;
-  type: string;
-  language?: string;
-  proxyUrl: string;
-  fetchTouka: (proxyUrl: string, path: string, options?: RequestInit) => Promise<Response>;
-}) => {
-  if (isIDE()) {
-    postToBridge({
-      command: 'touka.applyArtifact',
-      content: params.content,
-      title: params.title,
-      type: params.type
-    });
-    return true;
-  } else {
-    const filename = params.title.includes('.') 
-      ? params.title 
-      : `${params.title.replace(/\s+/g, '_').toLowerCase()}.${params.language || 'txt'}`;
-    
-    try {
-      const response = await params.fetchTouka(params.proxyUrl, "/editor/write", {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          path: filename,
-          content: params.content
-        })
-      });
-      return response.ok;
-    } catch (e) {
-      logSSOTError(e, "Bridge:bridgeApplyArtifact");
-      return false;
-    }
-  }
+export const bridgeApplyArtifact = (artifact: { content: string; title: string; type: string }): boolean => {
+  if (!isIDE()) return false;
+  postToBridge({ command: 'touka.applyArtifact', ...artifact });
+  return true;
 };

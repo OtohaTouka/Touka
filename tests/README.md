@@ -1618,6 +1618,7 @@ python scripts/guard_all.py
 | `e2e-real/effort.spec.ts` ⭐ | ADR-0363 PR 7 實際驗證：模型不收就沒有選單；選了之後請求帶著它，重新整理後還在，別的對話不受影響 |
 | `src/lib/__tests__/effort.test.ts`、`src/components/chat/__tests__/EffortSelector.test.tsx` | ADR-0363 PR 7：每段對話各記各的、太多時忘掉最舊的；選過的等級這個模型沒有就顯示預設 |
 | `e2e-real/mention-file.spec.ts` ⭐ | ADR-0363 PR 6 實際驗證：輸入 `@` 列得出專案的檔，送出後模型收到內容（接在原文後面），畫面上仍是原文 |
+| `e2e-real/model-switch.spec.ts` ⭐ | 實際驗證：和靈魂聊過的對話換成一般模型，下一則就不帶靈魂的人設；家對話選別的模型只跳說明，照樣能聊 |
 | `src/lib/__tests__/mentions.test.ts`、`src/components/ui/__tests__/MentionInput.test.tsx` | ADR-0363 PR 6：`@檔案` 的寫法、個數、附不了時怎麼說；選單什麼時候去讀清單、沒有符合的項目時 Enter 照常送出 |
 | `e2e-real/web-fetch.spec.ts` ⭐ | ADR-0363 PR 5 實際驗證：使用者寫過的網址才去抓，靈魂自己拼的被拒絕；勾了 `research` 就有 `web_fetch` |
 | `e2e-real/project-rules.spec.ts` ⭐ | ADR-0363 PR 4 實際驗證：專案根的 `AGENTS.md` 第一次請求就有；子資料夾那份等靈魂讀了裡面的檔才有 |

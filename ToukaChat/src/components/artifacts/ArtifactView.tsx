@@ -14,7 +14,6 @@ import { CheckedFrame } from './CheckedFrame';
 import { AvatarBar } from './AvatarBar';
 import { loadAvatarFrameView, useAvatarFrameInput } from '@/hooks/useAvatarFrame';
 import { PreviewCheckStatus } from './PreviewCheckStatus';
-import { getActiveProxyUrl, fetchTouka } from '@/lib/connections';
 import { bridgeApplyArtifact, isIDE } from '@/lib/bridge';
 import { MermaidSyntaxError, renderMermaidInSandbox } from '@/lib/artifacts/mermaidSandbox';
 import { sanitizeMermaidSvg } from '@/lib/artifacts/sanitizeMermaidSvg';
@@ -32,7 +31,7 @@ export default function ArtifactView() {
   
   const [viewMode, setViewMode] = useState<'preview' | 'code'>('preview');
   const [scaleMode, setScaleMode] = useState<'fit' | 'original'>('fit');
-  const [status, setStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
+  const [status, setStatus] = useState<'idle' | 'success' | 'error'>('idle');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   useEffect(() => {
@@ -52,36 +51,11 @@ export default function ArtifactView() {
     );
   }
 
-  const handleApplyToIDE = async () => {
-    setStatus('loading');
-    setErrorMessage(null);
-
-    const content = currentArtifact.content;
-    const title = currentArtifact.title;
-
-    try {
-      const success = await bridgeApplyArtifact({
-        content,
-        title,
-        type: currentArtifact.type,
-        proxyUrl: getActiveProxyUrl(),
-        fetchTouka
-      });
-
-      if (success) {
-        setStatus('success');
-        if (!isIDE()) {
-           setTimeout(() => setStatus('idle'), 2000);
-        }
-      } else {
-        throw new Error(errorMsg("SYNC_FAILED"));
-      }
-    } catch (err) {
-      const error = err as Error;
-      logSSOTError(error, "ArtifactView:handleApplyToIDE");
-      setStatus('error');
-      setErrorMessage(error.message);
-    }
+  const handleApplyToIDE = () => {
+    const { content, title, type } = currentArtifact;
+    const sent = bridgeApplyArtifact({ content, title, type });
+    setStatus(sent ? 'success' : 'error');
+    setErrorMessage(sent ? null : errorMsg("SYNC_FAILED"));
   };
 
   return (
@@ -125,7 +99,8 @@ export default function ArtifactView() {
             </div>
           )}
 
-          <Button 
+          {/* 只有 VS Code 裡有東西可以套用（bridge.ts） */}
+          {isIDE() && <Button 
             variant={status === 'success' ? "ghost" : "outline"}
             size="sm" 
             className={cn(
@@ -135,18 +110,15 @@ export default function ArtifactView() {
               "border-primary/30 hover:bg-primary/10 text-primary"
             )}
             onClick={handleApplyToIDE}
-            disabled={status === 'loading'}
           >
-            {status === 'loading' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> :
-             status === 'success' ? <CheckCircle2 className="w-3.5 h-3.5" /> :
+            {status === 'success' ? <CheckCircle2 className="w-3.5 h-3.5" /> :
              status === 'error' ? <AlertCircle className="w-3.5 h-3.5" /> :
              <Save className="w-3.5 h-3.5" />}
             
-            {status === 'loading' ? t('artifacts.artifact_view.applying') :
-             status === 'success' ? t('artifacts.artifact_view.applied') :
+            {status === 'success' ? t('artifacts.artifact_view.applied') :
              status === 'error' ? t('artifacts.artifact_view.retry') :
              t('artifacts.artifact_view.apply_to_project')}
-          </Button>
+          </Button>}
         </div>
       </div>
 

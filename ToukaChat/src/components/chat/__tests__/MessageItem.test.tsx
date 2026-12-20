@@ -277,9 +277,11 @@ describe('MessageItem', () => {
         content: '```python\nprint("hi")\n```',
         childrenIds: []
     } as any;
-    render(<MessageItem {...defaultProps} msg={msg} />);
+    const { rerender } = render(<MessageItem {...defaultProps} msg={msg} />);
     
     expect(screen.getByText('python')).toBeInTheDocument();
+    expect(screen.queryByText('APPLY')).toBeNull(); // 瀏覽器裡沒有東西可以套用
+    rerender(<MessageItem {...defaultProps} isIDE msg={msg} />);
     const applyBtn = screen.getByText('APPLY');
     fireEvent.click(applyBtn);
     

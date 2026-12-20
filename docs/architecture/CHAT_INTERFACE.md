@@ -26,7 +26,7 @@
 
 ## 成品區的順序與 React 成品（artifact-feedback PR 1）
 
-- 順序：成品清單（`hooks/useArtifacts.ts`）一律舊的在前，編號 1～N 由舊到新；下方左邊「較舊」、右邊「較新」，按鈕與面板上的 FIT／SIZE／PREVIEW／CODE／套用到專案都走翻譯（`artifacts.artifact_view.*`）。串流中的新成品加在最後。
+- 順序：成品清單（`hooks/useArtifacts.ts`）一律舊的在前，編號 1～N 由舊到新；下方左邊「較舊」、右邊「較新」，按鈕與面板上的 FIT／SIZE／PREVIEW／CODE／套用到專案都走翻譯（`artifacts.artifact_view.*`）。「套用到專案」（含程式碼區塊的 APPLY）只在 VS Code 裡出現：交給擴充功能寫進工作區，瀏覽器裡沒有這個功能。串流中的新成品加在最後。
 - 來源：重新擷取（`hooks/useArtifactExtractor.ts`）時每個成品記著來源回覆的節點 id（`nodeId`）。去重只在同一則回覆裡（`extractArtifacts` 做），不同回覆一字不差的成品各留一個。
 - 編號：重新擷取時節點 id、種類、內容（B1 起也比對話）都相同的成品沿用原本的 id，預覽框（`key` 是 id）不重掛，React 成品的狀態不會因為打字等重畫而歸零；什麼都沒變時 `loadArtifacts` 回傳原本的 state，不通知畫面。串流中加的成品沒有節點 id，回覆結束後的第一次重新擷取會換成帶節點 id 的新編號（預覽框重掛一次）。
 - 選取只有一條規則（store 的 `loadArtifacts`）：回覆結束時 `finalizeStream(文字, 節點 id)` 用 `selectWhenLoaded` 指定這則回覆的最後一個成品（連節點 id 一起比），之後的重新擷取出現它就選它，換對話時作廢；沒有指定時，原本選的還在（節點 id、種類、內容都相同，B1 起也比對話）就保留，不在就選最新的。回覆裡沒有成品時不指定，保留原本選的。
@@ -201,6 +201,7 @@ MCP 設定的重啟回應為 `busy`／`waiting` 時，`useMcpSettings` 刷新清
 
 ## 模型溝通層第 2c 段：三種模式的前端（ADR-0246）
 
+- 換模型：對話綁的和選的不一樣時，`ChatProvider` 先存 `agent_id` 再送（打字、改訊息重送、重新產生都一樣），那一則就由新選的回，畫面顯示後端照新綁定重驗後存下的模式。家對話綁著它的靈魂、後端不准換綁，所以選別的模型只跳說明、不換。實際驗證：`e2e-real/model-switch.spec.ts`。
 - `AuthSwitcher` 只剩 Manual／Auto／YOLO，選 YOLO 仍二次確認；看不懂的值顯示 Manual。存檔後 `ChatProvider` 重讀對話清單、顯示後端實際存下的模式，被降成 Manual 時 toast 說明只有管理員或這個靈魂的擁有者能開；較舊的回應晚到時忽略。新對話還沒有 `agent_id`、目前選的是靈魂時，切模式一起帶上它存檔；選一般模型不綁，還沒有訊息的對話換模型也不被拉回；這時送出第一句會先把對話重綁到選的模型、顯示後端存下的模式再送（R-2c）。無痕對話鎖定顯示 Manual 並說明「無痕對話無法追溯，只能用 Manual」；在無痕對話要求 Auto／YOLO 時維持 Manual、不呼叫存檔，toast 說明原因。
 - `ToolApprovalCard`：`tool_approval_request` 的選用欄位 `review_code`（ADR-0355；`stream_tree` 只收 `lib/review_codes.ts` 認得的碼）決定卡上第一句，第一句一律是固定文字：審查員沒看過的碼寫「這次審查員沒有看過這個動作」再說原因，`model` 與專案規則寫明「以下是…（模型）寫的話，可能引用代理人的說法」再附 `review_reason` 原文（放在有左邊框的引用區塊）；不認得的碼、`other`、只有 `review_reason` 沒有碼時寫中性的「審查員沒有放行這個動作」，再附原文並註明「可能是模型寫的」；要附原文但理由是空的時寫「審查員沒有寫理由」；`interjected`（審查期間你又傳了訊息或拒絕了別的卡，ADR-0356）與 `scope_changed`（審查期間這段對話的專案或它的資料夾換了，ADR-0357）只寫固定一句，不附也不提審查員原本怎麼判。`human_only` 顯示「只有你能核准」；欄位在解算事件後保留（`stream_tree`、`tree_history`），型別不對不顯示。沒有新事件種類。
 - 統計頁「核准卡統計」（`monitoring/ApprovalStats.tsx`，資料在 `useApprovalStats`；ADR-0355）：只在登入者是管理員（`useAuth().user.role === "admin"`）時掛上，第一次讀到結果前不畫；讀 `GET /v1/stats/approvals`，7／30 天切換（新數字回來前留著舊的並說明）；收到 401、或「不是管理員」的 403（`AUTH_ADMIN_REQUIRED`、`AUTH_PERMISSION_DENIED`，例如管理員代打）時整塊（含標題）不顯示，其他 403（例如要先完成本人驗證）顯示那個錯誤；各分類用 `Record<碼, 翻譯鍵>` 窮舉對照表。
