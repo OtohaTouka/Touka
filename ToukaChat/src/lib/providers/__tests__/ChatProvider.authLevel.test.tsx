@@ -268,6 +268,8 @@ describe('ChatProvider 換模型後送出（R-2c ② 第 3 次複審；12/20 起
     act(() => { result.current.setActiveSessionId('s1'); });
     await act(async () => { await result.current.handleSend('hi'); });
     expect(handleSendStream).not.toHaveBeenCalled();
+    await act(async () => { await result.current.handleSend('hi'); }); // 這次存得成：照常送
+    expect(handleSendStream).toHaveBeenCalledTimes(1);
   });
 
   it('重新產生也先重綁再送', async () => {
@@ -279,13 +281,14 @@ describe('ChatProvider 換模型後送出（R-2c ② 第 3 次複審；12/20 起
     expect(syncSession.mock.invocationCallOrder[0]).toBeLessThan(handleSendStream.mock.invocationCallOrder[0]);
   });
 
-  it('這一則開了深入研究與 MCP 動態掛載：重綁後重讀清單，旗標還在', async () => {
-    sessions[0] = { ...sessions[0], messages: talked, deepResearch: true, mcpDispatcher: true };
+  it.each([['深入研究', { deepResearch: true }], ['MCP 動態掛載', { mcpDispatcher: true }]])('這一則開了%s：重綁後重讀清單，旗標還在，別的對話沒有', async (_label, flag) => {
+    const other = { id: 's2', title: 's2', messages: {}, updatedAt: 1 };
+    sessions = [{ ...sessions[0], messages: talked, ...flag }, other];
     refreshSessions.mockImplementationOnce(async () => { // 後端的清單沒有這兩個只在記憶體裡的旗標
-      sessions = [{ id: 's1', title: 's1', messages: talked, updatedAt: 2, auth_level: 'Auto', agent_id: 'gpt-x' }];
+      sessions = [{ id: 's1', title: 's1', messages: talked, updatedAt: 2, auth_level: 'Auto', agent_id: 'gpt-x' }, other];
       return sessions;
     });
-    handleSendStream.mockImplementationOnce(() => { expect(sessions[0]).toMatchObject({ deepResearch: true, mcpDispatcher: true }); });
+    handleSendStream.mockImplementationOnce(() => { expect(sessions[0]).toMatchObject(flag); expect(sessions[1]).toEqual(other); });
     const { result } = renderHook(() => useChat(), { wrapper });
     act(() => { result.current.setActiveSessionId('s1'); });
     await act(async () => { await result.current.handleSend('hi'); });
@@ -305,7 +308,8 @@ describe('ChatProvider 換模型後送出（R-2c ② 第 3 次複審；12/20 起
     expect(handleSendStream).toHaveBeenCalledTimes(1);
   });
 
-  it('重綁還沒完又送一次：只送一次（第二次看到的已經是新綁定）', async () => {
+  it('重綁還沒完又送一次：只送一次（第二次看到的已經是新綁定），說明在等什麼；別的對話照常送', async () => {
+    sessions.push({ id: 's2', title: 's2', messages: {}, updatedAt: 1, agent_id: 'gpt-x' });
     let release: (value: typeof sessions) => void = () => {};
     refreshSessions.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
     const { result, rerender } = renderHook(() => useChat(), { wrapper });
@@ -315,10 +319,15 @@ describe('ChatProvider 換模型後送出（R-2c ② 第 3 次複審；12/20 起
     expect(sessions[0].agent_id).toBe('gpt-x');
     await act(async () => { await result.current.handleSend('hi'); });
     expect(handleSendStream).not.toHaveBeenCalled();
-    await act(async () => { release(sessions); });
+    expect(toast.info).toHaveBeenCalledWith('chat.provider.still_switching');
+    act(() => { result.current.setActiveSessionId('s2'); });
+    await act(async () => { await result.current.handleSend('別的對話'); });
     expect(handleSendStream).toHaveBeenCalledTimes(1);
-    await act(async () => { await result.current.handleSend('下一則'); }); // 重綁完了就照常送
+    await act(async () => { release(sessions); });
     expect(handleSendStream).toHaveBeenCalledTimes(2);
+    act(() => { result.current.setActiveSessionId('s1'); });
+    await act(async () => { await result.current.handleSend('下一則'); }); // 重綁完了就照常送
+    expect(handleSendStream).toHaveBeenCalledTimes(3);
   });
 
   it('無痕對話不重綁（它不存檔），直接送出', async () => {
@@ -330,8 +339,8 @@ describe('ChatProvider 換模型後送出（R-2c ② 第 3 次複審；12/20 起
     expect(handleSendStream).toHaveBeenCalledTimes(1);
   });
 
-  it('選好別的模型還沒送：清單更新不拉回；設成家才拉回', () => {
-    sessions[0] = { ...sessions[0], messages: talked };
+  it('選好別的模型還沒送：清單更新不拉回；換對話再回來、別的視窗換了綁定、設成家才拉回', () => {
+    sessions = [{ ...sessions[0], messages: talked }, { id: 's2', title: 's2', messages: talked, updatedAt: 1, agent_id: 'Alice' }];
     const { result, rerender } = renderHook(() => useChat(), { wrapper });
     act(() => { result.current.setActiveSessionId('s1'); });
     expect(setSelectedModel).toHaveBeenLastCalledWith('Alice');
@@ -339,9 +348,20 @@ describe('ChatProvider 換模型後送出（R-2c ② 第 3 次複審；12/20 起
     sessions = sessions.map(s => ({ ...s, updatedAt: 9 })); // 別的對話回完、切模式、開深入研究都會換掉清單
     rerender();
     expect(setSelectedModel).not.toHaveBeenCalled();
+    sessions = sessions.map(s => ({ ...s, agent_id: 'ToukaSoulAlice' })); // 同一個靈魂的舊名字：不算換了
+    rerender();
+    expect(setSelectedModel).not.toHaveBeenCalled();
+    act(() => { result.current.setActiveSessionId('s2'); });
+    expect(setSelectedModel).toHaveBeenCalledTimes(1);
+    act(() => { result.current.setActiveSessionId('s1'); });
+    expect(setSelectedModel).toHaveBeenCalledTimes(2);
+    sessions = sessions.map(s => ({ ...s, agent_id: 'Bob' }));
+    rerender();
+    expect(setSelectedModel).toHaveBeenLastCalledWith('Bob');
+    expect(setSelectedModel).toHaveBeenCalledTimes(3);
     sessions = sessions.map(s => ({ ...s, is_home: true }));
     rerender();
-    expect(setSelectedModel).toHaveBeenLastCalledWith('Alice');
+    expect(setSelectedModel).toHaveBeenCalledTimes(4);
   });
 
   it.each([['家', { is_home: true }], ['心跳頻道', { id: 'touka.hb.v1.abc' }]])('空的%s：選的模型拉回它的靈魂（不能換綁）', (_label, patch) => {

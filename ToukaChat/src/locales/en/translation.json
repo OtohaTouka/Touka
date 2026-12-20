@@ -2151,6 +2151,7 @@
       "label": "Skills"
     },
     "provider": {
+      "still_switching": "Still switching the model; your last message is about to be sent.",
       "model_switched_to_default": "New conversation switched to the default model {{model}}"
     },
     "persistence": {

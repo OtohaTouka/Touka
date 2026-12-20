@@ -122,7 +122,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   // 僅保留外部 Provider 的連動 (如 ModelProvider)，因為在渲染階段修改外部狀態是不安全的
   // 還沒有訊息的對話不拉回：第一句前換模型要算數（R-2c ②）；家和內部頻道不能換綁，空的也拉回
   const fixedSoul = fixedSoulOf(storedSession);
-  const boundAgent = storedSession?.agent_id && (fixedSoul || !isEmptySession(storedSession)) ? storedSession.agent_id : null;
+  const boundAgent = storedSession?.agent_id && (fixedSoul || !isEmptySession(storedSession)) ? canonicalSoulId(storedSession.agent_id) : null;
   useEffect(() => { // 只看這段綁的對象：清單為了別的事更新時，選好還沒送的模型要留著
     if (boundAgent) setSelectedModel(boundAgent);
   }, [activeSessionId, boundAgent, fixedSoul, setSelectedModel]);
@@ -179,7 +179,10 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const rebindingRef = useRef(new Set<string>());
   const sendBound = useCallback(async (...turn: Parameters<typeof handleSendStream>) => {
     const id = activeSessionId;
-    if (rebindingRef.current.has(id)) return; // 上一次送出還在重綁：這次不送，字留在輸入框
+    if (rebindingRef.current.has(id)) { // 上一次送出還在重綁：這次不送，字留在輸入框
+      toast.info(t('chat.provider.still_switching'));
+      return;
+    }
     const sess = sessions.find(s => s.id === id);
     if (sess?.agent_id && selectedModel && !isIncognito && canonicalSoulId(sess.agent_id) !== canonicalSoulId(selectedModel)) {
       rebindingRef.current.add(id);
@@ -196,7 +199,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       }
     }
     return handleSendStream(...turn);
-  }, [sessions, activeSessionId, selectedModel, isIncognito, updateSession, refreshSessions, setSessions, setAuthLevel, handleSendStream]);
+  }, [sessions, activeSessionId, selectedModel, isIncognito, updateSession, refreshSessions, setSessions, setAuthLevel, handleSendStream, t]);
   // ADR-0348 修訂 B2：成品框點擊的送出口；打字送出經 trackSend（送出進行中旗標）
   const trackSend = useChatTouchPortSync({ sessionId: activeSessionId, session: storedSession, selectedModel, authLevel,
     incognito: isIncognito, isSending, sendStream: handleSendStream });
@@ -221,7 +224,6 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       prevStreamRef.current = { had: false, aiText: '' };
     }
   }, [activeStream, activeSessionId, isSending, sessions, processStreamChunk, finalizeStream]);
-
 
   const sendTurn = useCallback(async (source: TurnSource, customText?: string, parentIdOverride?: string | null) => {
     const textToSend = customText ?? inputValueRef.current;
