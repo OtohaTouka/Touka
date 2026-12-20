@@ -37,7 +37,7 @@ from src.services.web_access import (
     urls_in,
     web_access_for,
 )
-from src.utils import time_utils
+from src.utils import document_child, public_url, time_utils
 from src.utils.public_url import is_public, parse_public_url, site_of
 from src.utils.tool_result_cap import MAX_TOOL_RESULT_CHARS
 
@@ -120,6 +120,7 @@ def test_public(address: str):
         ("看一下 docs.example.com/x 的說明", ["https://docs.example.com/x"]),
         ("看example.com的文章", ["https://example.com"]),
         ("https://例え.jp/x", ["https://例え.jp/x"]),
+        ("Read example.com. Or youtu.be", ["https://example.com", "https://youtu.be"]),
         ("寄到 me@example.com，檔案在 src/a.b/c", []),
         ("改 self.known 和 README.md、a.com.py", []),
         ("沒有網址", []),
@@ -137,6 +138,7 @@ def test_addresses_in_what_people_write(said: str, found: list[str]):
         ("https://example.com/Apple_Inc.", ["/Apple_Inc.", "/Apple_Inc"]),
         ("[https://example.com/a](https://example.com/a)", ["/a"]),
         ("https://example.com/a,https://example.com/b|https://example.com/c", ["/a", "/b", "/c"]),
+        ("|https://example.com/a|說明|", ["/a"]),
         ("https://example.com/web/https://other.com/", ["/web/https://other.com/"]),
     ],
 )
@@ -160,6 +162,10 @@ def test_the_newest_addresses_are_kept():
     found = typed_urls(said)
     assert len(found) == MAX_URLS
     assert found[-1] == f"https://example.com/{MAX_URLS - 1}b"
+
+
+def test_the_same_limit_in_the_child_and_outside():
+    assert document_child.MAX_LINK_CHARS == public_url.MAX_URL_CHARS
 
 
 def test_the_list_forgets_the_oldest():
@@ -382,6 +388,13 @@ async def test_only_links_that_lead_somewhere_take_a_place(web: Web, access: Web
     assert not access.known.given(_parsed("https://example.com/real"))
 
 
+async def test_a_link_too_long_to_read_is_not_kept(web: Web, access: WebAccess):
+    web.answer = lambda _r: html(f"<a href='/{'x' * 3_000}'>long</a><a href='/b'>b</a>")
+    await _fetch(access)
+    ((_, page),) = tool._KEPT.values()
+    assert page.links == ("https://example.com/b",)
+
+
 async def test_a_page_read_before_still_gives_its_links(web: Web, access: WebAccess):
     web.answer = lambda _r: html("<a href='/b'>b</a>")
     await _fetch(access)
@@ -498,7 +511,10 @@ async def test_other_files_and_failures_say_why(web: Web, access: WebAccess):
     assert "secret detail" not in shown
 
 
-@pytest.mark.parametrize("charset", ["punycode", "utf-7", "unicode_escape", "idna", "no-such"])
+@pytest.mark.parametrize(
+    "charset",
+    ["punycode", "utf-7", "unicode_escape", "idna", "no-such", '"', "x; charset*=a%00b''x"],
+)
 async def test_the_page_does_not_choose_how_python_reads_it(
     web: Web, access: WebAccess, charset: str
 ):
@@ -546,6 +562,26 @@ async def test_a_pdf_is_read_by_page_and_a_broken_one_fails(
     assert json.loads(shown)["message"] == "'x' is encrypted."
 
 
+async def test_going_on_in_a_pdf_keeps_the_same_pages(
+    web: Web, access: WebAccess, monkeypatch: pytest.MonkeyPatch
+):
+    async def pages(*_args: object) -> str:
+        return "a" * 10
+
+    monkeypatch.setattr(web_page, "pdf_pages", pages)
+    monkeypatch.setattr(tool, "MAX_PAGE_CHARS", 5)
+    web.answer = lambda _r: sent(b"%PDF-1.7", "application/pdf")
+    assert 'Call again with offset=5 and pages="7".' in await _fetch(access, pages="7")
+
+
+async def test_where_a_given_address_leads_is_not_a_followed_link(web: Web, access: WebAccess):
+    moved = httpx.Response(301, headers={"location": "https://www.example.com/b"})
+    web.answer = lambda r: moved if r.url.path == "/a" else html("<a href='/c'>c</a>")
+    await _fetch(access)
+    assert access.known.given(_parsed("https://www.example.com/b"))
+    assert not access.known.given(_parsed("https://www.example.com/c"))
+
+
 async def test_nothing_at_that_place_is_not_an_empty_page(web: Web, access: WebAccess):
     web.answer = lambda _r: sent(b"short")
     assert "the page has 5 characters" in await _fetch(access, offset=10)
@@ -573,36 +609,36 @@ async def test_the_page_cannot_pretend_to_be_touka(web: Web, access: WebAccess):
     assert "</project_rules>" not in shown
 
 
-async def _read(access: WebAccess, urls: list[str]) -> int:
+async def _read(web: Web, access: WebAccess, urls: list[str]) -> int:
+    web.answer = lambda _r: sent(b"hello")  # 純文字不用另開行程
     return sum(["hello" in await _fetch(access, url) for url in urls])
 
 
 async def test_a_limit_per_reply_and_per_site(web: Web):
-    del web
     many = [f"https://site{n % 5}.com/{n}" for n in range(30)]
     one_site = [f"https://s{n}.example.com/{n}" for n in range(12)]  # 子網域算同一個網站
     access, other = WebAccess(KnownUrls()), WebAccess(KnownUrls())
     access.known.add(many)
     other.known.add(one_site)
-    assert await _read(access, many) == MAX_FETCHES
-    assert await _read(other, one_site) == MAX_FETCHES_PER_SITE
+    assert await _read(web, access, many) == MAX_FETCHES
+    assert await _read(web, other, one_site) == MAX_FETCHES_PER_SITE
 
 
 async def test_only_a_few_links_are_followed_in_one_reply(web: Web):
     """挑哪一個連結也帶得出資料：壞網頁列一百個，一則回覆也只跟得了幾個."""
-    del web
     links = [f"https://site{n}.com/" for n in range(MAX_LINKS_FOLLOWED + 2)]
     access = WebAccess(KnownUrls())
     access.known.add(links, linked=True)
-    assert await _read(access, links) == MAX_LINKS_FOLLOWED
+    assert await _read(web, access, links) == MAX_LINKS_FOLLOWED
     access.known.add([PAGE])
-    assert await _read(access, [PAGE]) == 1
+    assert await _read(web, access, [PAGE]) == 1
 
 
 @pytest.mark.parametrize(
     ("host", "site"),
     [("a.b.example.com", "example.com"), ("a.example.com.tw", "example.com.tw"),
-     ("www.example.tw", "example.tw"), (PUBLIC, PUBLIC), ("[2606::1]", "[2606::1]")],
+     ("www.example.tw", "example.tw"), ("x1.abc.io", "abc.io"),
+     (PUBLIC, PUBLIC), ("[2606::1]", "[2606::1]")],
 )  # fmt: skip
 def test_sub_domains_are_one_site(host: str, site: str):
     assert site_of(host) == site

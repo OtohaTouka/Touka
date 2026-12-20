@@ -18,9 +18,9 @@ MAX_HOST_CHARS = 253
 _PORTS = {"http": 80, "https": 443}
 _SAFE = "%/:@!$&'()*+,;=~-._?"
 _ASCII_NAME = re.compile(r"[a-z0-9_-]{1,63}(\.[a-z0-9_-]{1,63})+")  # 實際的網域有底線、連著的連字號
-# IPv6 只准一般的公網位址；這幾段裡面包著 IPv4 或另有用途
 # Azure 的內部服務位址：看起來是公網，其實只有虛擬機自己連得到
 _NOT_PUBLIC = frozenset({ipaddress.ip_address("168.63.129.16")})
+# IPv6 只准一般的公網位址；這幾段裡面包著 IPv4 或另有用途
 _V6_PUBLIC = ipaddress.ip_network("2000::/3")
 _V6_WRAPPED = tuple(ipaddress.ip_network(n) for n in ("2001::/23", "2002::/16"))
 
@@ -90,10 +90,15 @@ def is_public(address: str) -> bool:
     return ip.is_global and not ip.is_multicast and not ip.is_reserved and ip not in _NOT_PUBLIC
 
 
+_SECOND_LEVEL = frozenset(
+    {"com", "net", "org", "gov", "edu", "ac", "co", "ne", "or", "go", "idv"}
+)
+
+
 def site_of(host: str) -> str:
     """算次數用的網站：子網域算同一個；``com.tw``、``co.uk`` 這類多留一段."""
     parts = host.split(".")
     if host.startswith("[") or parts[-1].isdigit():
         return host
-    country = len(parts) > 2 and len(parts[-1]) == 2 and len(parts[-2]) <= 3
+    country = len(parts[-1]) == 2 and len(parts) > 2 and parts[-2] in _SECOND_LEVEL
     return ".".join(parts[-3 if country else -2 :])

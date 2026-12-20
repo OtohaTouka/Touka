@@ -29,17 +29,18 @@ MAX_LINKS_FOLLOWED = 5  # 從網頁的連結來的；挑哪一個連結也能帶
 _REST = r"[^\s<>\"'`，。；、！？（）「」『』【】《》]"
 # 沒寫 https 時只認常見的結尾：程式碼裡的 ``self.known``、``README.md`` 不是網址
 _ENDINGS = (
-    "com|net|org|edu|gov|info|io|dev|app|ai|co|me|tv|wiki|blog|tw|jp|hk|cn|sg|kr|uk|de|fr|eu|us|ca|au"
+    "com|net|org|edu|gov|info|io|dev|app|ai|co|me|tv|wiki|blog|xyz|rs|be|so|cc"
+    "|tw|jp|hk|cn|sg|kr|uk|de|fr|eu|us|ca|au"
 )
 _URL = re.compile(
     rf"https?://{_REST}+"
     # 人常常只寫 example.com/a；前面接著英數字、@、/ 的是信箱或路徑的一部分，接著中文的不是
-    rf"|(?<![a-z0-9_@/.:\\-])(?:[a-z0-9-]{{1,63}}\.){{1,8}}(?:{_ENDINGS})(?![a-z0-9_@.-])(?:/{_REST}*)?",
+    rf"|(?<![a-z0-9_@/.:\\-])(?:[a-z0-9-]{{1,63}}\.){{1,8}}(?:{_ENDINGS})(?![a-z0-9_@-]|\.[a-z0-9])(?:/{_REST}*)?",
     re.IGNORECASE,
 )
 _ASCII = re.compile(r"[\x21-\x7e]*")
 _JOINED = re.compile(r"\]\(|[,|](?=https?://)", re.IGNORECASE)  # [網址](網址)、用逗號連著的兩個
-_TRAILING = ".,;:!?*_~"
+_TRAILING = ".,;:!?*_~|"
 _PAIRS = {")": "(", "]": "[", "}": "{"}
 
 

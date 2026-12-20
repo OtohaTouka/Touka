@@ -35,6 +35,7 @@ _HEADERS = {
     "Accept-Encoding": "gzip",
 }
 _REDIRECTS = frozenset({301, 302, 303, 307, 308})
+_CHARSET = re.compile(r"""charset=["']?([\w.:-]+)""", re.IGNORECASE)
 _KIND = re.compile(r"[a-z0-9.+/-]{0,80}")
 _HTML = frozenset({"text/html", "application/xhtml+xml"})
 _TEXT = frozenset({"application/json", "application/xml", "application/javascript"})
@@ -186,8 +187,7 @@ async def fetch_page(url: PublicUrl, pages: object = None) -> WebPage:
         raise FetchRefusedError("failed", kind=type(exc).__name__) from None
     kind = response.headers.get("content-type", "").partition(";")[0].strip().lower()
     kind = kind if _KIND.fullmatch(kind) else "unknown"
-    charset = (response.charset_encoding or "").lower()
-    charset = charset if charset in _CHARSETS else ""
+    charset = _charset(response)
     if kind == "application/pdf" or data.startswith(b"%PDF-"):
         return WebPage(final.text, "", await _pdf(final.text, data, pages))
     if kind in _HTML or (not kind and data.lstrip()[:1] == b"<"):
@@ -197,6 +197,13 @@ async def fetch_page(url: PublicUrl, pages: object = None) -> WebPage:
         text = data[: MAX_PAGE_TEXT * 4].decode(charset or "utf-8", "replace")
         return WebPage(final.text, "", _trimmed(text))
     raise FetchRefusedError("file_type", kind=kind or "unknown")
+
+
+def _charset(response: httpx.Response) -> str:
+    """自己從標頭讀：httpx 會照對方寫的編碼先解一次，寫壞的還會丟例外."""
+    found = _CHARSET.search(response.headers.get("content-type", ""))
+    name = found[1].lower() if found else ""
+    return name if name in _CHARSETS else ""
 
 
 async def _pdf(url: str, data: bytes, pages: object) -> str:

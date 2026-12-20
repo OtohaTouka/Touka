@@ -31,7 +31,7 @@ _NOT_SEEN = "This address has not come up in this conversation, or Touka no long
 _HOW_TO_GET_ONE = (
     "Only these can be read: addresses the user wrote, results of the research tool, and links "
     "among the first 100 on pages you already read, copied exactly. Use research first, or ask "
-    "the user to write the address again with a space before and after it."
+    "the user for the link: the whole address, https:// included, between spaces."
 )
 # 抓過的頁：接著看下一段不用再抓。鍵有代理人，別人的靈魂看不出這裡抓過什麼
 _KEPT: OrderedDict[tuple[str, str, str], tuple[float, WebPage]] = OrderedDict()
@@ -55,15 +55,14 @@ def _nothing(page: WebPage, offset: int) -> str:
     return "(No text. The page may need JavaScript, which this tool does not run.)"
 
 
-def _shown(page: WebPage, offset: int) -> str:
+def _shown(page: WebPage, offset: int, pages: str | None) -> str:
     text = page.text[offset : offset + MAX_PAGE_CHARS]
     end, total = offset + len(text), len(page.text)
-    more = f"\n({total - end} more characters. Call again with offset={end}.)"
+    again = f"offset={end}" + (f' and pages="{pages}"' if pages else "")
+    more = f"\n({total - end} more characters. Call again with {again}.)" if end < total else ""
     title = f"Title: {page.title}\n\n" if page.title else ""
     head = f"--- Web page <{page.url}> ---\n{_NOTE}\n\n{title}"
-    return neutralize_tags(head + (text or _nothing(page, offset)), ALL_BLOCK_TAGS) + (
-        more if end < total else ""
-    )
+    return neutralize_tags(head + (text or _nothing(page, offset)) + more, ALL_BLOCK_TAGS)
 
 
 async def web_fetch(url: str = "", offset: int = 0, pages: str | None = None, **kwargs: Any) -> str:
@@ -90,5 +89,6 @@ async def web_fetch(url: str = "", offset: int = 0, pages: str | None = None, **
         except FetchRefusedError as refused:
             return tool_errors.build_tool_error(tool_errors.UPSTREAM_ERROR, str(refused))
         _keep(key, page)
-    access.known.add((page.url, *page.links), linked=True)
-    return _shown(page, offset)
+    access.known.add([page.url], linked=not access.known.given(wanted))  # 轉址過去的算同一個
+    access.known.add(page.links, linked=True)
+    return _shown(page, offset, pages)

@@ -7215,7 +7215,8 @@
       "_shown": {
         "parameters": [
           "page",
-          "offset"
+          "offset",
+          "pages"
         ],
         "kwargs": null,
         "reads": [],

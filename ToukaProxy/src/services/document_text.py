@@ -27,6 +27,7 @@ MAX_PDF_PAGES = 20
 MAX_OUTPUT_CHARS = 8_000  # notebook 一個輸出
 PDF_SECONDS = 30
 _SLOTS = asyncio.Semaphore(2)  # 同時幾個行程；每個最多用 1 GB 記憶體，其他的排隊
+_WEB_SLOT = asyncio.Semaphore(1)  # 網頁另外排：一頁拖滿 30 秒，別人的 PDF 不用等
 _PDF_SNIFF_BYTES = 1024  # 規格容許開頭有別的東西；副檔名不是 .pdf 的不算（程式和筆記會提到它）
 _CHILD = Path(__file__).resolve().parents[1] / "utils" / "document_child.py"
 _RANGE = re.compile(r"\s*(\d{1,6})\s*(?:-\s*(\d{1,6})\s*)?")
@@ -68,7 +69,7 @@ def _more(next_one: int, total: int, unit: str) -> str:
 
 async def read_html(raw: bytes, url: str, charset: str | None, max_chars: int) -> dict[str, Any]:
     """網頁的標題、文字與連結（ADR-0363 PR 5）；讀不了時有 ``error``."""
-    async with _SLOTS:
+    async with _WEB_SLOT:
         return await _extract(raw, "html", url, charset or "", max_chars)
 
 

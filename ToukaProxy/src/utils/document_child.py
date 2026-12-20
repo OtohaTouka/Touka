@@ -26,6 +26,7 @@ except ImportError:  # Windows 沒有；只靠呼叫端的逾時
 
 MEMORY_BYTES = 1024 * 1024 * 1024
 CPU_SECONDS = 40  # 比呼叫端的逾時長：太慢的由呼叫端說太慢，不會變成「檔案壞了」
+MAX_LINK_CHARS = 2_000  # 和 ``public_url.MAX_URL_CHARS`` 相同：再長也抓不了
 MAX_LINKS = 100  # 不含同一頁的段落、``mailto:`` 這類
 MAX_TITLE_CHARS = 300
 _NOT_TEXT = ("script", "style", "noscript", "template", "svg", "iframe", "object", "canvas")
@@ -76,7 +77,8 @@ def html_text(data: bytes, base: str, charset: str, max_chars: int) -> dict[str,
     links: dict[str, None] = {}  # 去重，留順序
     for link in soup("a", href=True):
         link["href"], target = _absolute(base, str(link["href"]))
-        if target != base and target.startswith(("http://", "https://")):
+        usable = len(target) <= MAX_LINK_CHARS and target.startswith(("http://", "https://"))
+        if usable and target != base:
             links[target] = None
     try:
         text = MarkdownConverter(heading_style="ATX").convert_soup(soup)
