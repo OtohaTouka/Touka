@@ -162,6 +162,22 @@ def test_one_look_at_a_time_for_each_folder_and_they_do_not_wait_for_each_other(
     assert pc.pass_time(5 * MINUTE) == 1
 
 
+def test_a_look_that_comes_back_while_it_is_being_asked_about_is_fine(pc) -> None:
+    """看它卡了多久的途中剛好做完：不能出錯，那一輪的通知會跟著不見。"""
+    pc.tick()
+    now, work = pc.clock, pc.work.pop(0)
+
+    def finishing() -> float:
+        while pending:
+            pending.pop()()
+        return now()
+
+    pending = [work]
+    pc.watch._clock = finishing
+    pc.tick()
+    assert pc.states() == [READY]
+
+
 def test_a_look_that_never_comes_back_stops_the_folder(pc) -> None:
     """常駐的程式占著一個檔不放就能讓檢查停在那裡：停用它，占住就放開了。"""
     pc.tick()

@@ -727,7 +727,6 @@ class MainWindow:
             look_now=self._look_before_a_lease,
             wrap=_MAIN_WRAP,
         )
-        # 定期檢查的結果（ADR-0353 PR 4e）
         self._watch_panel = WatchPanel(
             root, watch=watch, drives=drives, display=display, dialogs=self._dialogs
         )

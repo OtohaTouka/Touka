@@ -144,6 +144,9 @@ def test_the_ways_a_setting_can_be_written(text, expected) -> None:
         ("[user]\nname = a\\\\\n[core]\nhooksPath = x", ["core.hookspath = x"]),
         ("[core]\nhooksPath = a\\\\\\\nb", ["core.hookspath = a\\b"]),
         ("[core]\nhooksPath = a\\\n\n", ["core.hookspath = a"]),
+        # 結尾的特殊空白是名稱的一部分，git 真的會去那個資料夾
+        ("[core]\nhooksPath = a\u3000 \t\r\n", ["core.hookspath = a\u3000"]),
+        ("[core]\nhooksPath = a\xa0", ["core.hookspath = a\xa0"]),
         # 引號裡的也接，裡面的井字號不是註解
         ('[core]\r\nhooksPath = "a#\\\r\nb;c" ; d', ["core.hookspath = a#b;c"]),
         # git 只認 LF 換行
@@ -183,6 +186,8 @@ def _points(value: str, *bases: tuple[str, ...]):
         ("/d/ai/comfyui/tools/x.sh", [("tools", "x.sh")]),
         ("!python tools\\a.py", [(".git", "tools", "a.py"), ("tools", "a.py")]),
         ("'D:/AI/ComfyUI/a.exe' -m x", [("a.exe",)]),
+        # 開頭是減號的也是名稱
+        ("-d/extra", [(".git", "-d", "extra")]),
     ],
 )
 def test_places_inside_the_folder(value, inside) -> None:

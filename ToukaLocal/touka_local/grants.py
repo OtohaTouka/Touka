@@ -447,10 +447,7 @@ class GrantBook:
             return True
 
     def stop_using(self, cage: Cage) -> bool:
-        """定期檢查看不完：收回這個籠子，名單上那一筆留著，重新開放才能再用。
-
-        和拿掉同一條路：這一刻起就不能用、裡面的程式停掉，名單存不進去也一樣。
-        """
+        """定期檢查看不完：和拿掉一樣收回這個籠子，名單上那一筆留著，重新開放才能再用。"""
         with self._lock:
             records = self._exec_records
             if records is None or cage not in self.watched():

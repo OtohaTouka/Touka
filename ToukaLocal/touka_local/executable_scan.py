@@ -51,6 +51,7 @@ PROGRESS_EVERY: Final = 500
 JOB_RUNNING: Final = "running"
 JOB_DONE: Final = "done"
 JOB_REFUSED: Final = "refused"
+_Places = tuple[tuple[str, ...], ...]
 
 
 @dataclass(frozen=True)
@@ -168,9 +169,9 @@ class _Walk:
     settings_left: int = field(default_factory=lambda: MAX_SETTINGS_BYTES)
     # 走到的地方在哪幾層「git 會當成倉庫」的資料夾裡（各是第幾層）
     repos: list[int] = field(default_factory=list)
-    # 設定指到的：（哪裡, 當成設定再往下看, 那份設定的工作資料夾）；看過的不再看
-    leads: list[tuple[tuple[str, ...], bool, tuple[str, ...]]] = field(default_factory=list)
-    led: set[tuple[str, bool]] = field(default_factory=set)
+    # 設定指到的：（哪裡, 當成設定再往下看, 相對路徑從哪些地方算起）；看過的不再看
+    leads: list[tuple[tuple[str, ...], bool, _Places]] = field(default_factory=list)
+    led: set[tuple[str, _Places | None]] = field(default_factory=set)
 
     # --- 走訪 ---
 
@@ -257,7 +258,7 @@ class _Walk:
                 if rank <= RANK_REPO and name.casefold() in SETTINGS_FILES:
                     # 自己就在 .git 裡的從最裡面那一個算，不然從當成 .git 的資料夾算
                     inner = [at for at, part in enumerate(parts) if part.casefold() == GIT_FOLDER]
-                    works_in = parts[: inner[-1] if inner else self.repos[0]]
+                    works_in = (parts[: inner[-1] if inner else self.repos[0]],)
                 self._keep(path, parts, info, rank, works_in)
         if self.opened is None:
             # 這兩類只有開放前給人看
@@ -296,9 +297,9 @@ class _Walk:
         parts: tuple[str, ...],
         info: EntryInfo,
         rank: int,
-        works_in: tuple[str, ...] | None,
+        works_in: _Places | None,
     ) -> None:
-        """記下一個自動執行的檔。``works_in`` 有給就是 git 設定，值是它的工作資料夾。"""
+        """記下一個自動執行的檔。``works_in`` 有給就是 git 設定，相對路徑也從那些地方算起。"""
         rel = "\\".join(parts)
         before = self.auto_run.get((rel, False))
         if before is not None and works_in is None:
@@ -324,17 +325,23 @@ class _Walk:
         self.auto_run[rel, False] = AutoRunItem(rel, digest, rank, lines=lines, more=more)
 
     def _settings_in(
-        self, data: bytes, parts: tuple[str, ...], works_in: tuple[str, ...]
+        self, data: bytes, parts: tuple[str, ...], works_in: _Places
     ) -> tuple[tuple[tuple[str, bool], ...], int]:
         """設定裡要給人看的行，與沒列出來的有幾行；指到這個資料夾裡的先記著。"""
         lines: list[tuple[str, bool]] = []
         more = 0
-        settings = list(unusual_settings(data.decode("utf-8", "replace")))
-        bases = [parts[:-1], works_in]
-        if trees := [value for key, value in settings if key == "core.worktree"]:
+        whole = data.decode("utf-8", "replace")
+        places, tree = {parts[:-1], *works_in}, ""
+        # git 替子模組寫的那種：只有這一份說得到它的 hook 在哪裡，工作資料夾不用整個列出來
+        alone = parts[-1].casefold() == "config" and not self.led
+        for key, value in unusual_settings(whole):
+            alone = alone and not key.startswith(("include", "extensions."))
+            tree = value[:MAX_LINE_CHARS] if key == "core.worktree" else tree
+        if tree:
             # hook 改從那裡算起；指到最上層或外面的，從最上層算
-            bases += points_to(trees[-1], self.root, bases[:1])[0] or [()]
-        for key, value in settings:
+            places.update((points_to(tree, self.root, sorted(places))[0] or [()])[: len(places)])
+        bases = tuple(sorted(places))
+        for key, value in unusual_settings(whole):
             text = f"{key} = {value}"
             if len(lines) == MAX_SETTING_LINES:
                 more += 1
@@ -345,10 +352,11 @@ class _Walk:
             else:
                 inside, beyond = points_to(value, self.root, bases)
                 lines.append((text, beyond))
-                # 工作資料夾、別的倉庫不整個列出來：裡面的倉庫自己認得出來
-                if not key.endswith((".worktree", "url")) or "::" in value:
-                    self._spend(len(inside) * _ITEM_CHARS)
-                    self.leads += [(one, key.startswith("include"), works_in) for one in inside]
+                self._spend((len(inside) + len(places)) * _ITEM_CHARS)
+                # 網址指到的倉庫自己認得出來；有 :: 或驚嘆號的是指令
+                if not key.endswith("url") or "::" in value or value[:1] == "!":
+                    inside = [] if alone and key == "core.worktree" else inside
+                    self.leads += [(one, key.startswith("include"), bases) for one in inside]
             self._spend(len(text))
         return tuple(lines), more
 
@@ -375,10 +383,10 @@ class _Walk:
                 found += [(*parts, one) for one in names if one.casefold() == wanted.casefold()]
         return found
 
-    def _led_to(self, start: tuple[str, ...], works_in: tuple[str, ...] | None) -> None:
+    def _led_to(self, start: tuple[str, ...], works_in: _Places | None) -> None:
         def visit(path: str, rel: str) -> list[str]:
             parts = (*start, *rel.split("\\")) if rel else start
-            key = ("\\".join(parts), works_in is not None)
+            key = ("\\".join(parts), works_in)
             if key in self.led:
                 return []
             self._beat()

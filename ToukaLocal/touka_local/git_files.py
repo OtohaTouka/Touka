@@ -24,6 +24,8 @@ _SECTION: Final = re.compile(r'\s*+\[\s*+([^\s\]"]++)\s*+(?:"((?:[^"\\]|\\.)*+)"
 _LINE: Final = re.compile(
     r'(?:[^"\\#;\n]++|\\(?:\r?\n|.)?|"(?:[^"\\\n]++|\\(?:\r?\n|.)?)*+"?)*+(?:[#;].*+)?'
 )
+# 每一行的鍵都帶著區段名稱：太長的截短，反正會說沒有列完
+_LONGEST: Final = 1_000
 _PIECE: Final = re.compile(r"\\(\r?\n|.)|(.)")
 _ESCAPES: Final = {"n": "\n", "t": "\t", "b": "", "\n": "", "\r\n": ""}
 _SITE: Final = re.compile(r"(https|ssh)://.*|git@[\w.-]+:.*")
@@ -43,9 +45,9 @@ _HARMLESS_VALUES: Final = {
 }
 # Windows 會當成別的名稱的寫法（短檔名、串流、結尾的點或空白）：不知道真的指到哪裡
 _REWRITTEN: Final = re.compile(r"~[0-9]|:|[. ](\\|$)")
-_ELSEWHERE: Final = re.compile(r"-|[\w+.-]{2,}:\\|[\w.-]+@[\w.-]+:")
+_ADDRESS: Final = re.compile(r"[\w+.-]{2,}:\\|[\w.-]+@[\w.-]+:")
 # Git Bash 的寫法：/d/x 就是 D:\x
-_SHELL_DRIVE: Final = re.compile(r"\\([A-Za-z])(\\.*)")
+_SHELL_DRIVE: Final = re.compile(r"\A\\([A-Za-z])(?=\\)")
 
 
 def is_git_folder(names: Iterable[str]) -> bool:
@@ -60,9 +62,9 @@ def unusual_settings(text: str) -> Iterator[tuple[str, str]]:
     for whole in _LINE.findall(text):
         start = 0
         while (found := _SECTION.match(whole, start)) is not None:
-            section, _dot, inner = found[1].lower().partition(".")
+            section, _dot, inner = found[1][:_LONGEST].lower().partition(".")
             if found[2] is not None:
-                inner = re.sub(r"\\(.)", r"\1", found[2])
+                inner = re.sub(r"\\(.)", r"\1", found[2][:_LONGEST])
             start = found.end()
         line = whole[start:].lstrip()
         if not line or line[0] in "#;":
@@ -88,7 +90,8 @@ def _unquoted(written: str) -> str:
             break
         else:
             value.append(plain)
-    return "".join(value).strip()
+    # git 只拿掉這幾種：別的空白是名稱的一部分
+    return "".join(value).strip(" \t\r\n")
 
 
 def points_to(
@@ -103,11 +106,9 @@ def points_to(
     words = dict.fromkeys((value, *value.split()))
     for word in words:
         text = word.lstrip("!").strip("'\"").replace("/", "\\")
-        if not text or _ELSEWHERE.match(text):
-            # 選項，或網址與 git@主機: 這類
+        if not text or _ADDRESS.match(text):
             continue
-        drive = _SHELL_DRIVE.fullmatch(text)
-        text = text if drive is None else f"{drive[1]}:{drive[2]}"
+        text = _SHELL_DRIVE.sub(r"\1:", text)
         relative = text[:1] not in "\\~%" and text[1:2] != ":"
         places = [ntpath.join(root, *base, text) for base in bases] if relative else [text]
         found = [

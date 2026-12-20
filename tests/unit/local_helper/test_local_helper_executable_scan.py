@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import time
+import tracemalloc
 
 import pytest
 from touka_local import executable_scan as scan_module
@@ -323,13 +325,84 @@ def test_a_work_tree_that_is_the_whole_folder_counts_too(fs) -> None:
     assert ".husky\\pre-commit" in _rels(_scan(fs))
 
 
+@pytest.mark.parametrize(
+    ("config", "other", "text"),
+    [
+        ("worktree = ../sub\n[include]\npath = x.cfg", "x.cfg", "hooksPath = .husky"),
+        ("hooksPath = .husky\n[include]\npath = x/config", "x\\config", "worktree = ../sub"),
+        (
+            "hooksPath = .husky\n[extensions]\nworktreeConfig = true",
+            "config.worktree",
+            "worktree = ../sub",
+        ),
+        (
+            "worktree = ../sub\n[extensions]\nworktreeConfig = true",
+            "config.worktree",
+            "hooksPath = .husky",
+        ),
+    ],
+)
+def test_a_work_tree_and_hooks_set_in_two_files_are_put_together(fs, config, other, text) -> None:
+    """git 兩個檔一起算；hook 在工作資料夾裡，不在原本的位置。"""
+    fs.add_file(f"{ROOT}\\.git\\config", f"[core]\n{config}\n".encode())
+    fs.add_file(f"{ROOT}\\.git\\{other}", f"[core]\n{text}\n".encode())
+    fs.add_file(f"{ROOT}\\sub\\.husky\\pre-commit")
+    assert "sub\\.husky\\pre-commit" in _rels(_scan(fs))
+
+
+def test_a_setting_two_repositories_share_is_followed_from_both(fs) -> None:
+    """只算先看到的那一個的話，多放一個倉庫就能讓真的那個沒有人看。"""
+    fs.add_file(f"{ROOT}\\shared.cfg", b"[core]\nhooksPath = .husky\n")
+    for name in "ab":
+        fs.add_file(f"{ROOT}\\{name}\\.git\\config", b"[include]\npath = ../../shared.cfg\n")
+        fs.add_file(f"{ROOT}\\{name}\\.husky\\pre-commit")
+    assert {"a\\.husky\\pre-commit", "b\\.husky\\pre-commit"} <= set(_rels(_scan(fs)))
+
+
+def test_settings_included_from_too_many_places_refuse(fs) -> None:
+    fs.add_file(f"{ROOT}\\.git\\config", b"[include]\npath = ../0/x.cfg\n")
+    for number in range(400):
+        inside = f"[include]\npath = ../{number + 1}/x.cfg\n"
+        fs.add_file(f"{ROOT}\\{number}\\x.cfg", inside.encode())
+    assert _refused(fs)[0] == "too_much"
+
+
+def test_a_long_section_name_is_not_kept_once_for_every_line(fs) -> None:
+    """每一行的鍵都帶著整段名稱：一起留著的話，1 MB 的設定會用光整台電腦的記憶體。"""
+    data = b'[a "' + b"n" * 50_000 + b'"]\n' + b"x\n" * 2_000
+    fs.add_file(f"{ROOT}\\.git\\config", data)
+    tracemalloc.start()
+    try:
+        item = _scan(fs).auto_run[0]
+        most = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert item.more
+    assert most < 10_000_000
+
+
+def test_many_words_in_a_work_tree_are_one_place(fs) -> None:
+    words = b" ".join(b"%d" % number for number in range(3_000))
+    config = b"[core]\nworktree = " + words + b"\n[a]\n" + b"x = a b c d e f g h\n" * 190
+    fs.add_file(f"{ROOT}\\.git\\modules\\x\\config", config)
+    began = time.perf_counter()
+    assert _scan(fs).auto_run[0].more
+    assert time.perf_counter() - began < 5
+
+
 def test_another_repository_a_setting_names_is_not_listed_file_by_file(fs) -> None:
     """指到的倉庫自己就認得出來；用網址欄位跑指令的寫法照樣跟著看。"""
     config = b'[remote "a"]\nurl = ../other\n[remote "b"]\nurl = ext::python run.py %S\n'
+    config += b"[alias]\ncurl = !tool.sh\n"
     fs.add_file(f"{ROOT}\\.git\\config", config)
-    for rel in ("other\\readme.txt", "other\\.git\\hooks\\pre-push", "run.py"):
+    for rel in ("other\\readme.txt", "other\\.git\\hooks\\pre-push", "run.py", "tool.sh"):
         fs.add_file(f"{ROOT}\\{rel}")
-    assert set(_rels(_scan(fs))) == {".git\\config", "other\\.git\\hooks\\pre-push", "run.py"}
+    assert set(_rels(_scan(fs))) == {
+        ".git\\config",
+        "other\\.git\\hooks\\pre-push",
+        "run.py",
+        "tool.sh",
+    }
 
 
 def test_settings_folders_and_permissions_count_towards_the_limit(fs, monkeypatch) -> None:

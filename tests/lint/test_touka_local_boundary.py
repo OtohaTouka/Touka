@@ -71,6 +71,7 @@ ALLOWED_MODULES = frozenset(
         "dataclasses",
         "hashlib",
         "hmac",
+        "itertools",
         "http",
         "json",
         "logging",

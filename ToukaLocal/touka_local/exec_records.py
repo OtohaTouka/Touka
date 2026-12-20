@@ -27,8 +27,6 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
     from pathlib import Path
 
-# 人看過的：（相對路徑, 是不是「開放給別人」那一筆）→ 雜湊
-Baseline = dict[tuple[str, bool], str]
 REVOKED_FILE: Final = "exec_revoked.json"
 BASELINE_FOLDER: Final = "exec_baseline"
 # 收回過的位置最多記這麼多；滿了不丟舊的，改成拒絕再開放新的可以跑程式資料夾
@@ -159,8 +157,8 @@ class ExecRecords:
             self._baseline_file(path), json.dumps(payload, ensure_ascii=True, indent=1)
         )
 
-    def load_baseline(self, path: str) -> Baseline:
-        """人看過的。讀不懂就當成什麼都沒看過（全部再列一次）；一時讀不到丟 ``OSError``。"""
+    def load_baseline(self, path: str) -> dict[tuple[str, bool], str]:
+        """人看過的（第二格是開放給別人的那一筆）。讀不懂就全部再列；一時讀不到丟 ``OSError``。"""
         try:
             payload = json.loads(read_durable_text(self._baseline_file(path)))
             return {
@@ -171,11 +169,9 @@ class ExecRecords:
             return {}
 
     def has_baseline(self, path: str) -> bool:
-        """基準還在；收回時一定先刪掉它。讀不到就當成沒有。
-
-        寫到一半的一瞬間正式檔不在、換下來的與剛寫好的都在，也算有（只看換下來的不行，它偶爾刪不掉）；
-        再看一次正式檔：剛好在這中間換好了。
-        """
+        """基準還在；收回時一定先刪掉它。讀不到就當成沒有。"""
+        # 寫到一半的一瞬間正式檔不在、換下來的與剛寫好的都在，也算有。只看換下來的不行：它偶爾
+        # 刪不掉。再看一次正式檔：剛好在這中間換好了
         file = self._baseline_file(path)
         try:
             between = previous_path(file), temporary_path(file)

@@ -134,7 +134,7 @@ class CageWatch:
                 self._tell(state)
             events, self._events = self._events, []
         for state in states:
-            if state.since is not None and self._clock() - state.since > _STUCK_SECONDS:
+            if (since := state.since) is not None and self._clock() - since > _STUCK_SECONDS:
                 # 那條執行緒不會回來說看不完；程式停掉，占著的就放開了
                 self._stop(state.cage, Refused("too_slow"))
             running, ended = self._used(state.cage.name)
