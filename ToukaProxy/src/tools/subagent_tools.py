@@ -194,8 +194,9 @@ NO_PROJECT_NOTE = (
 # 窄開關打開時（ADR-0333）：怎麼在專案裡跑指令、什麼情況會被拒
 COMMANDS_NOTE = (
     "這個專案裡可以用 execute_command 跑指令：指令從專案根目錄開始，路徑用相對路徑，子資料夾用"
-    "工具自己的參數（例如 pytest web/tests、npm --prefix web test）；前景指令最多 30 秒，跑測試"
-    "這類長指令加 background=true，再用 get_command_result（可帶 wait_seconds）取結果。"
+    "工具自己的參數（例如 pytest web/tests、npm --prefix web test）；指令沒給 timeout_seconds 時"
+    "最多 120 秒，跑測試這類久一點的自己給（最多 600），或加 background=true（也最多 600 秒），"
+    "再用 get_command_result（可帶 wait_seconds）取結果。"
     "Auto 模式每條指令都先送審查員，被拒絕不要重試，寫進回報交給派你的主代理；"
     "不要用 $(...)、反引號、$變數、> 寫檔，也不要用 ;、|、&& 串接指令。"
     "派你的那一輪結束後就不能再跑指令。"

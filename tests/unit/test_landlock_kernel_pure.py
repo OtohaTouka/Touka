@@ -12,11 +12,13 @@ import hashlib
 import json
 import os
 import stat
+import struct
 import sys
 from pathlib import PurePosixPath
+from types import SimpleNamespace
 
 import pytest
-from src.sandbox_kernel import launcher
+from src.sandbox_kernel import landlock, launcher
 from src.sandbox_kernel import spec as kernel_spec
 from src.services.isolation import profiles
 from src.utils import touka_dirs
@@ -601,7 +603,7 @@ def test_self_test_skips_the_net_check_when_tcp_is_not_restricted(monkeypatch, c
 # ── 每次啟動都讀網路設定（net_strict）：不安全就不執行指令 ───────────────────────────────
 
 
-def _fake_launch(monkeypatch, *, abi=7, sysctls=None, **spec_fields):
+def _fake_launch(monkeypatch, *, abi=7, sysctls=None, mark=(), limits=None, **spec_fields):
     """用假的 Landlock 跑 ``launch``；回（讀了哪些設定、到了哪些步驟、結果或 LaunchError）。"""
     reads: list[str] = []
     steps: list[str] = []
@@ -618,10 +620,10 @@ def _fake_launch(monkeypatch, *, abi=7, sysctls=None, **spec_fields):
     monkeypatch.setattr(launcher, "_set_process_attributes", lambda _api: steps.append("attrs"))
     monkeypatch.setattr(launcher, "_read_sysctl", _read)
     monkeypatch.setattr(launcher, "apply_sandbox", lambda *_a: steps.append("sandbox") or [])
-    monkeypatch.setattr(launcher, "_apply_rlimits", lambda _limits: None)
+    monkeypatch.setattr(launcher, "_apply_rlimits", (limits if limits is not None else []).append)
     monkeypatch.setattr(launcher, "_close_inherited_fds", lambda _pins: None)
     monkeypatch.setattr(launcher, "_exec", lambda _argv, _env: steps.append("exec") or 0)
-    command = launcher.Command("launch", spec_fd=3, net_fd=net_fd, argv=("true",))
+    command = launcher.Command("launch", spec_fd=3, net_fd=net_fd, argv=("true",), mark=mark)
     try:
         outcome: object = launcher.launch(command)
     except launcher.LaunchError as exc:
@@ -672,6 +674,94 @@ def test_shared_net_ruleset_counts_as_tcp_rules(monkeypatch):
     assert isinstance(outcome, launcher.LaunchError) and outcome.code == "net_tcp_fastopen"
 
 
+_OTHER_LIMITS = {"x86_64": (0xC000003E, 302), "aarch64": (0xC00000B7, 261)}
+
+
+def _verdict(machine, *, arch, number, pid=0):
+    """照 BPF 的規則跑一次過濾；回 allow 或 errno."""
+    code = struct.iter_unpack("HBBI", landlock.limits_filter(machine))
+    program, data = list(code), {0: number, 4: arch, 16: pid}
+    at = loaded = 0
+    while True:
+        what, jump_true, jump_false, value = program[at]
+        at += 1
+        if what == 0x20:  # 讀一個欄位
+            loaded = data[value]
+        elif what == 0x06:  # 結果
+            return "allow" if value == 0x7FFF0000 else value - 0x50000
+        else:
+            hit = loaded == value if what == 0x15 else loaded >= value
+            at += jump_true if hit else jump_false
+
+
+@pytest.mark.parametrize("machine", _OTHER_LIMITS)
+def test_only_its_own_limits_can_be_changed(machine):
+    """同一個帳號的行程本來改得到別人的上限：能殺別人的指令、弄壞執行器、改掉標記（ADR-0363）."""
+    arch, prlimit = _OTHER_LIMITS[machine]
+    assert _verdict(machine, arch=arch, number=prlimit, pid=0) == "allow"
+    for pid in (1, 4321):
+        assert _verdict(machine, arch=arch, number=prlimit, pid=pid) == errno.EPERM
+    assert _verdict(machine, arch=arch, number=prlimit + 1, pid=1) == "allow"
+    assert _verdict(machine, arch=0x40000003, number=1) == errno.EPERM  # 32 位元的進入點
+    assert _verdict(machine, arch=arch, number=0x40000000 + 302) == errno.EPERM  # x32
+
+
+def test_an_unknown_machine_is_refused():
+    with pytest.raises(OSError):
+        landlock.limits_filter("riscv64")
+
+
+def test_the_filter_goes_in_right_after_no_new_privs(monkeypatch):
+    calls: list[object] = []
+    api = SimpleNamespace(
+        prctl=lambda option, _value: calls.append(option),
+        install_filter=lambda program: calls.append(program),
+    )
+    def _no_proc(*_args):
+        raise OSError
+
+    monkeypatch.setattr(launcher.platform, "machine", lambda: "x86_64")
+    monkeypatch.setattr(launcher.os, "O_CLOEXEC", 0, raising=False)
+    monkeypatch.setattr(launcher.os, "open", _no_proc)  # 不動測試行程自己的設定
+    monkeypatch.setattr(launcher.os, "umask", lambda _mask: 0)
+    launcher._set_process_attributes(api)
+    assert calls[:2] == [landlock.PR_SET_NO_NEW_PRIVS, landlock.limits_filter("x86_64")]
+
+    def _refuse(_program):
+        raise OSError(errno.EINVAL, "x")
+
+    api.install_filter = _refuse
+    with pytest.raises(launcher.LaunchError) as caught:
+        launcher._set_process_attributes(api)
+    assert caught.value.code == "process_setup"
+
+
+def test_the_mark_is_applied_after_the_limits_with_the_file_locks_last(monkeypatch):
+    """檔案鎖那個一設好才算有標記；設不上去就不執行指令."""
+    calls: list[tuple[int, tuple[int, int]]] = []
+    limits = SimpleNamespace(
+        RLIMIT_CPU=0, RLIMIT_FSIZE=1, RLIMIT_AS=9, setrlimit=lambda *call: calls.append(call)
+    )
+    monkeypatch.setattr(launcher, "resource", limits)
+    mark = launcher.parse_cli(["--spec-fd", "3", "--mark", "7:90", "--", "true"]).mark
+    launcher._apply_rlimits((("cpu", 5), *mark))
+    assert calls == [(0, (5, 5)), (5, (90, 90)), (10, (7, 7))]
+
+    def _refuse(_what, _value):
+        raise ValueError
+
+    limits.setrlimit = _refuse
+    with pytest.raises(launcher.LaunchError) as caught:
+        launcher._apply_rlimits(mark)
+    assert caught.value.code == "rlimit"
+
+
+def test_launch_marks_the_process_before_the_command_runs(monkeypatch):
+    seen: list[object] = []
+    _fake_launch(monkeypatch, mark=(("rss", 90), ("locks", 7)), limits=seen)
+    assert seen == [(("rss", 90), ("locks", 7))]
+
+
 # ── 命令列 ─────────────────────────────────────────────────────────────────────
 
 
@@ -679,7 +769,10 @@ def test_cli_launch_form_reads_spec_from_fd():
     command = launcher.parse_cli(["--spec-fd", "4", "--net-ruleset-fd", "5", "--", "sh", "-c", "x"])
     assert (command.mode, command.spec_fd, command.net_fd) == ("launch", 4, 5)
     assert command.argv == ("sh", "-c", "x")
-    assert launcher.parse_cli(["--spec-fd", "3", "--", "true"]).net_fd is None
+    bare = launcher.parse_cli(["--spec-fd", "3", "--", "true"])
+    assert (bare.net_fd, bare.mark) == (None, ())
+    marked = launcher.parse_cli(["--spec-fd", "3", "--mark", "7:1125899906842617", "--", "true"])
+    assert marked.mark == (("rss", 1125899906842617), ("locks", 7))
 
 
 def test_cli_self_test_and_probe_forms():
@@ -700,6 +793,9 @@ def test_cli_self_test_and_probe_forms():
         ["--spec-fd", "2", "--", "true"],  # stdio 不能當 spec fd
         ["--spec-fd", "4", "--net-ruleset-fd", "4", "--", "true"],
         ["--spec", "{}", "--", "true"],  # 舊的 argv 形式不再接受
+        ["--spec-fd", "4", "--mark", "7", "--", "true"],
+        ["--spec-fd", "4", "--mark", "0:7", "--", "true"],
+        ["--spec-fd", "4", "--mark", "7:-1", "--", "true"],
         ["--self-test"],
         ["--self-test", "--dir", "relative"],
         ["--probe", "extra"],

@@ -365,6 +365,21 @@ def test_runner_time_limit_on_stdio(tmp_path, name, given, expected):
     assert (start["io"], start["max_seconds"]) == ("stdio", expected)
 
 
+@pytest.mark.parametrize(
+    ("name", "given", "expected"),
+    [
+        ("agent_command", 28_830, 28_830), ("agent_command", 99_999, es.LONG_MAX_SECONDS),
+        ("agent_command", None, es.MAX_SECONDS), ("evolution", 28_830, es.MAX_SECONDS),
+    ],
+)
+def test_runner_asks_for_hours_only_for_agent_commands(tmp_path, name, given, expected):
+    """8 小時只給代理人指令而且要明確要求；演化照舊 900（ADR-0363）."""
+    request = ExecRequest(
+        argv=("true",), env={}, profile=_mcp_profile(name), io="merged", max_seconds=given
+    )
+    assert _sent_start(tmp_path, request)["max_seconds"] == expected
+
+
 def _relay_cwd_and_start(tmp_path: Path, profile: SandboxProfile) -> tuple[Path, dict]:
     request = ExecRequest(argv=("python3", "server.py"), env={}, profile=profile, io="stdio")
     plan = _runner(tmp_path).plan(request)

@@ -1,7 +1,9 @@
 """專用空間的專案登記（ADR-0332）：一資料夾一專案、綁定前清 HOME、刪除後盡力清.
 
-登記順序寫死：權限 → 根目錄檢查（呼叫端）→ 結構層 → 寫法 → 資料夾存在 → 重複 → 清 HOME
-→ 寫入。從權限起整段在 ``binding_lock`` 裡（proxy 是單一程序；呼叫端在鎖外先查一次權限、拿到鎖
+登記順序寫死：權限 → 根目錄檢查（呼叫端）→ 結構層 → 寫法 → 資料夾存在 → 重複 → 停掉新資料夾
+的指令 → 清 HOME → 寫入 → 停掉它在舊資料夾的指令（``leave_folder``）。被拒絕時什麼都不停，免得有人
+填別人的資料夾來停掉別人的指令；資料夾沒變（包括只是換個寫法）也不停（ADR-0363）。
+從權限起整段在 ``binding_lock`` 裡（proxy 是單一程序；呼叫端在鎖外先查一次權限、拿到鎖
 再查一次）；清除不放在資料庫交易裡（最長 60 秒，其他存檔要等鎖）。被拒的登記不會清到任何 HOME。
 專用空間外的專案完全照舊。被拒時拋 ``BindingRefusedError``（錯誤碼的名稱與原因），由路由轉成
 ``ToukaException``。
@@ -24,10 +26,12 @@ from src.services.isolation.project_space import (
     structural_scope,
 )
 from src.services.resource_manager import resource_manager
+from src.services.running_commands import folder_scope, running_commands
+from src.services.running_commands import project_scope as project_scope_id
 from src.utils.async_db import get_async_db, session_service
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Mapping
 
     from src.services.isolation.project_space import ProjectScope
 
@@ -82,9 +86,41 @@ async def prepare_binding(project_id: str, root_path: str | None) -> None:
     if await _already_bound(project_id, scope):
         return
     try:
-        await wipe_project_home(scope.name or "", scope.path or Path())
+        await _stop_and_wipe(scope)
     except HomeWipeError as exc:
         raise BindingRefusedError("PROJECT_HOME_NOT_CLEARED", exc.reason) from exc
+
+
+async def _stop_and_wipe(scope: ProjectScope) -> None:
+    """這個資料夾的指令先停（proxy 這邊的紀錄與 relay），再清 HOME（執行器那邊由它停乾淨）."""
+    name = scope.name or ""
+    await running_commands.stop({folder_scope(name)})
+    await wipe_project_home(name, scope.path or Path())
+
+
+async def _same_folder(one: str | None, other: str | None) -> bool:
+    """兩種寫法翻譯成這個部署的路徑後是不是同一個資料夾."""
+    if not one or not other:
+        return (one or "") == (other or "")
+    first, second = [Path(await resource_manager.translate_path(p)) for p in (one, other)]
+    return first == second
+
+
+async def leave_folder(project_id: str, old_root: str | None, new_root: str | None) -> None:
+    """專案改指別的資料夾、寫入之後：停掉它在舊資料夾的指令（呼叫端拿著 ``binding_lock``）.
+
+    這個專案開的一律停（專用空間以外的也拿著舊資料夾的讀寫權）。專用空間的舊資料夾沒有人綁著了，
+    裡面其他的也停（舊資料可能有別的專案也綁著）；登記已經改好，出錯只記 log，HOME 等下次登記再清。
+    """
+    if await _same_folder(old_root, new_root):
+        return
+    await running_commands.stop({project_scope_id(project_id)})
+    try:
+        scope = await project_scope(old_root)
+        if scope.kind == "ok" and not await _claims(scope):
+            await running_commands.stop({folder_scope(scope.name or "")})
+    except Exception:
+        logger.exception("Commands in the previous project folder were not stopped")
 
 
 async def _claims(scope: ProjectScope) -> list[tuple[str, str]]:
@@ -134,7 +170,7 @@ async def forget_bindings(root_paths: Iterable[str | None]) -> None:
             try:
                 if await _claims(scope):
                     continue
-                await wipe_project_home(scope.name or "", scope.path or Path())
+                await _stop_and_wipe(scope)
             except HomeWipeError as exc:
                 logger.warning("Project space home of %s not cleared: %s", scope.name, exc.reason)
             except Exception:
@@ -142,9 +178,18 @@ async def forget_bindings(root_paths: Iterable[str | None]) -> None:
 
 
 async def clear_owned_projects(user_id: str) -> int:
-    """刪掉這個使用者擁有的專案列（``clear_projects_owned_by``），再盡力清專用空間的 HOME."""
+    """刪掉這個使用者擁有的專案列（``clear_projects_owned_by``）、停掉它們的指令、盡力清 HOME."""
     projects = await session_service.get_all_projects() if user_id else []
-    roots = [p.get("root_path") for p in projects if p.get("owner_user_id") == user_id]
+    owned = [p for p in projects if p.get("owner_user_id") == user_id]
     cleared = await session_service.clear_projects_owned_by(user_id)
-    await forget_bindings(roots)
+    await project_deleted({str(p["id"]): p.get("root_path") for p in owned})
     return cleared
+
+
+async def project_deleted(roots: Mapping[str, str | None]) -> None:
+    """專案列刪掉之後（專案編號 → 根目錄）：停掉它們的指令，再清專用空間的 HOME.
+
+    專用空間以外的專案，指令從個人空間開始跑、沒有專案資料夾可以認，所以照專案編號停（ADR-0363）。
+    """
+    await running_commands.stop({project_scope_id(project_id) for project_id in roots})
+    await forget_bindings(roots.values())

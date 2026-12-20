@@ -26,6 +26,7 @@ from src.services.client_system import CLIENT_SYSTEM_KEY
 from src.services.dispatchers.group import dispatch_group_stream
 from src.services.group_router import make_alias_resolver, parse_group_roster
 from src.services.hooks.events import wrap_hook_output
+from src.services.running_commands import TURN_MARK_KEY, running_commands
 from src.services.sns_gateway import SNSGatewayService
 from src.utils.ask_user_stop import mark_unanswered
 
@@ -287,8 +288,10 @@ async def test_a_question_left_unanswered_stops_the_next_member(cfg, streams, mo
     assert [agent for agent, _model in worked] == ["Alice"]  # 這位的模型呼叫是成功的
 
 
-async def _sns_reply(content: str) -> str:
+async def _sns_reply(content: str, seen: list | None = None) -> str:
     async def _proxy(request, ctx, is_anthropic=False):
+        if seen is not None:
+            seen.append(ctx)
         async def _empty():
             return
             yield  # pragma: no cover
@@ -323,6 +326,14 @@ async def _sns_reply(content: str) -> str:
         patch("src.services.sns_gateway.process_proxy_request", side_effect=_proxy),
     ):
         return await SNSGatewayService().on_event(adapter, event)
+
+
+async def test_a_message_from_a_platform_marks_the_start_of_its_turn(cfg, streams):
+    """外人訊息開的指令也從這一輪開頭起算：途中靈魂換了主人，後面的不能再開（ADR-0363）."""
+    seen: list = []
+    before = running_commands.mark()
+    await _sns_reply("@小愛 你好", seen)
+    assert [ctx.get(TURN_MARK_KEY) for ctx in seen] == [before]
 
 
 async def test_sns_alias_reaches_only_souls(cfg, streams):

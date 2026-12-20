@@ -26,6 +26,7 @@ from src.models.identity import AgentIdentity
 from src.services.approval_flow import CommandApprover
 from src.services.approval_service import approval_service
 from src.services.review.budget import _reset_review_ledger
+from src.services.running_commands import TURN_MARK_KEY, running_commands, user_scope
 from src.tools import mission_tools as mt
 
 _PY = sys.executable
@@ -117,6 +118,22 @@ def _verify_trail(
         for e in events
         if step_id in (e.get("id"), e.get("call_id"))
     ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("called_off", [False, True])
+async def test_a_verification_command_is_not_started_once_called_off(called_off: bool):
+    """登出所有地方之後，同一輪不能再靠 request_review 開一條自選指令（ADR-0363）."""
+    identity = AgentIdentity.for_role(agent_id="B2CalledOff", role="Owner")
+    await _board(identity, _marker_cmd())
+    ctx = {TURN_MARK_KEY: running_commands.mark(), "human_principal_id": "u1"}
+    if called_off:
+        running_commands.call_off({user_scope("u1")})
+    try:
+        await _review(identity, _ctx=ctx, auth_level="YOLO")
+    finally:
+        running_commands.reload_all()
+    assert _ran(identity) is not called_off
 
 
 async def _resolve_next(*, approved: bool) -> None:

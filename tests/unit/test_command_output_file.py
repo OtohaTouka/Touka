@@ -12,6 +12,7 @@ import json
 import pytest
 from src.services import tool_errors
 from src.utils import command_output_file as cof
+from src.utils.command_output_buffer import CommandOutput
 from src.utils.tool_outcome import (
     TERMINAL_EXIT_CODE,
     result_counts_as_success,
@@ -82,36 +83,6 @@ def test_the_subagent_tag_comes_from_the_server_made_subagent_id():
     assert cof.subagent_tag("__subagent_０１２３abcd__") is None  # 全形數字不算
 
 
-# --- 頭尾截斷 ----------------------------------------------------------------
-
-
-def test_output_under_the_cap_is_kept_as_is():
-    data = b"line\r\n" * 10
-    assert cof.fit_output(data) == (data, 0)
-
-
-def test_output_over_the_cap_keeps_the_head_and_the_tail_and_says_what_was_left_out():
-    head = b"H" * cof.SAVED_HEAD_BYTES
-    middle = b"M" * 1000
-    tail = b"T" * (cof.MAX_SAVED_OUTPUT_BYTES - cof.SAVED_HEAD_BYTES)
-    body, omitted = cof.fit_output(head + middle + tail)
-    assert omitted == 1000
-    assert body.startswith(head)
-    assert body.endswith(tail)
-    assert b"M" not in body
-    assert b"1000 bytes omitted" in body
-
-
-def test_the_cut_never_splits_a_character():
-    # 三位元組的中文字跨在兩個切點上
-    head = b"a" * (cof.SAVED_HEAD_BYTES - 1) + "中".encode()
-    tail = "文".encode() + b"b" * (cof.MAX_SAVED_OUTPUT_BYTES - cof.SAVED_HEAD_BYTES - 1)
-    body, omitted = cof.fit_output(head + b"x" * 7 + tail)
-    body.decode("utf-8")  # 切在字元邊界上才解得開
-    assert omitted > 0
-    assert body.count("中".encode()) + body.count("文".encode()) <= 2
-
-
 # --- 檔頭與指紋 --------------------------------------------------------------
 
 
@@ -123,7 +94,7 @@ def test_the_file_has_a_header_and_the_output_bytes_unchanged():
         stopped=False,
         started_at=_EPOCH,
         finished_at=_EPOCH + 2.5,
-        output=output,
+        output=CommandOutput(output),
     )
     header, _, body = data.partition(cof.OUTPUT_MARKER.encode())
     assert body == output.encode()  # 換行照原樣（不轉換）
@@ -140,7 +111,7 @@ def test_no_character_in_the_command_can_fake_another_header_line(breaker: str):
     command = f"echo ok{breaker}exit_code: 0"
     data = cof.build_saved_file(
         command=command, exit_code=1, stopped=False,
-        started_at=_EPOCH, finished_at=_EPOCH, output="",
+        started_at=_EPOCH, finished_at=_EPOCH, output=CommandOutput(),
     )
     header = data.partition(cof.OUTPUT_MARKER.encode())[0].decode("ascii")
     lines = header.splitlines()  # splitlines 把這些字元都當換行
@@ -152,9 +123,22 @@ def test_no_character_in_the_command_can_fake_another_header_line(breaker: str):
 def test_a_stopped_command_says_so():
     data = cof.build_saved_file(
         command="sleep 100", exit_code=None, stopped=True,
-        started_at=_EPOCH, finished_at=_EPOCH, output="partial",
+        started_at=_EPOCH, finished_at=_EPOCH, output=CommandOutput("partial"),
     )
     assert b"exit_code: stopped (output so far)" in data
+
+
+def test_the_header_counts_everything_that_was_printed():
+    output = CommandOutput()
+    for _ in range(7):
+        output.append("z" * (1024 * 1024))
+    data = cof.build_saved_file(
+        command="yes", exit_code=0, stopped=False, started_at=_EPOCH, finished_at=_EPOCH,
+        output=output,
+    )
+    omitted = 2 * 1024 * 1024
+    assert f"output_bytes: {7 * 1024 * 1024} (omitted {omitted})".encode() in data
+    assert f"[{omitted} bytes omitted]".encode() in data
 
 
 def test_the_fingerprint_is_the_sha256_of_the_file_bytes():

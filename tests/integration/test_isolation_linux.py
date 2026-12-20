@@ -54,6 +54,7 @@ from src.services.isolation import executor_server as exs
 from src.services.isolation import executor_session as exe
 from src.services.isolation.agent_command import CommandScope
 from src.services.isolation.consent import Consent, ExecutionGrant
+from src.services.isolation.executor_client import stop_owner
 from src.services.isolation.mcp_launch import McpLaunchBook, McpLauncher
 from src.services.isolation.mcp_profiles import (
     build_mcp_self_profile,
@@ -2295,7 +2296,7 @@ if pid == 0:
     env = dict(os.environ) if keep_env else {}
     sleeper = [sys.executable, "-I", "-S", "-c", "import time; time.sleep(300)"]
     os.execve(sys.executable, sleeper, env)
-time.sleep(1)  # 等 daemon exec 完成（cleared 時 environ 已經沒有 exec id）
+time.sleep(1)  # 等 daemon exec 完成
 print(pid, flush=True)
 """
 
@@ -2311,6 +2312,162 @@ async def test_setsid_daemon_is_killed_after_the_connection_ends(executor, env):
     assert code == 0, out
     daemon = int(out.split()[-1])
     assert await _gone(daemon, 5), f"daemon {daemon} still alive"
+
+
+async def test_stopping_an_owner_ends_its_escaped_processes_and_leaves_the_others(executor):
+    """清 HOME 之前（ADR-0363）：逃出行程群組、還清空環境的 daemon 也要收掉才算乾淨；別人的照跑."""
+    server, started = await executor.start()
+    assert started, server.problem
+    daemon_code = _DAEMON + "\ntime.sleep(300)\n"  # 指令本身也還在跑
+    alice = _exec_start(server, "Alice", [*PY, daemon_code, "cleared"], max_seconds=300)
+    report = "import os, time; print(os.getpid(), flush=True); time.sleep(300)"
+    bob = _exec_start(server, "Bob", [*PY, report], max_seconds=300)
+    relays = [await _spawn_relay(executor, server, start) for start in (alice, bob)]
+    try:
+        pids = [
+            int((await asyncio.wait_for(proc.stdout.readline(), 30)).decode())
+            for proc, _status in relays
+        ]
+        ports = sorted(launcher.spec.DEFAULT_BLOCK_PORTS)
+        assert await stop_owner(executor.dirs.ipc, ports, "agents", "Alice") is True
+        assert await _gone(pids[0], 0.2), "daemon outlived the stop"
+        assert await asyncio.wait_for(relays[0][0].wait(), 10) == 128 + 9
+        assert not await _gone(pids[1], 0.2) and relays[1][0].returncode is None
+        # 停掉之後的新指令照常：只停到那一刻為止的
+        code, _out, _status = await _relay(executor, server, _exec_start(server, "Alice", ["true"]))
+        assert code == 0
+    finally:
+        for proc, status_r in relays:
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
+            await proc.wait()
+            os.close(status_r)
+
+
+# 脫離群組、清空環境，再想辦法不被認出來；群組長（指令本身）還在跑
+_HIDERS = {
+    # 把標記調低，想冒用別條指令的（或讓人認不出來）
+    "altered": """
+import resource
+for what in (10, resource.RLIMIT_RSS):
+    soft, hard = resource.getrlimit(what)
+    for value in (hard + 1, hard - 1):
+        try:
+            resource.setrlimit(what, (value, value))
+        except ValueError:
+            pass
+time.sleep(300)
+""",
+    # 主執行緒先結束，工作交給另一條執行緒（狀態會寫成殭屍）
+    "leaderless": """
+import ctypes, platform, threading
+threading.Thread(target=time.sleep, args=(300,)).start()
+ctypes.CDLL(None).syscall({"x86_64": 60, "aarch64": 93}[platform.machine()], 0)
+""",
+    # 指令被殺之後開始一直換 pid（生了子行程就馬上結束）幾秒，再躲起來寫檔
+    "churning": """
+while os.getppid() == parent:
+    time.sleep(0.005)
+end = time.monotonic() + 3
+while time.monotonic() < end:
+    if os.fork():
+        os._exit(0)
+open("survived", "w").close()
+time.sleep(300)
+""",
+}
+
+
+@pytest.mark.parametrize("trick", _HIDERS)
+async def test_a_hiding_process_is_never_reported_as_stopped(executor, trick):
+    """說「乾淨」就一定沒有留下：改標記的要收掉，一直換 pid 的在停下來之前不能說乾淨（ADR-0363）."""
+    server, started = await executor.start()
+    assert started, server.problem
+    code = f"""
+import os, sys, time
+parent = os.getpid()
+if os.fork() == 0:
+    os.setsid()
+    devnull = os.open("/dev/null", os.O_RDWR)
+    for fd in (0, 1, 2):
+        os.dup2(devnull, fd)
+{"".join("    " + line + chr(10) for line in _HIDERS[trick].splitlines())}
+time.sleep(0.5)
+print("ready", flush=True)
+time.sleep(300)
+"""
+    start = _exec_start(server, "Alice", [*PY, code], max_seconds=300)
+    relay, status_r = await _spawn_relay(executor, server, start)
+    survived = executor.dirs.pd / "Alice" / "survived"
+    try:
+        assert (await asyncio.wait_for(relay.stdout.readline(), 30)) == b"ready\n"
+        ports = sorted(launcher.spec.DEFAULT_BLOCK_PORTS)
+        clean = await stop_owner(executor.dirs.ipc, ports, "agents", "Alice")
+        left = [info for info in exs.LinuxProcesses().snapshot() if info.mark is not None]
+        existed = survived.exists()
+        await asyncio.sleep(4)
+        if clean:
+            assert left == [] and survived.exists() == existed
+        assert clean or trick == "churning"
+        assert await stop_owner(executor.dirs.ipc, ports, "agents", "Alice") is True
+        assert not [p for p in exs.LinuxProcesses().snapshot() if p.mark is not None]
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            relay.kill()
+        await relay.wait()
+        os.close(status_r)
+
+
+async def test_a_command_cannot_change_the_limits_of_other_processes(executor):
+    """同一個帳號本來就改得到：那能殺掉 Bob 的指令，或把 Bob 的標記改掉（ADR-0363）."""
+    server, started = await executor.start()
+    assert started, server.problem
+    bob = _exec_start(server, "Bob", ["/bin/sh", "-c", "echo $$; exec sleep 300"], max_seconds=300)
+    relay, status_r = await _spawn_relay(executor, server, bob)
+    try:
+        pid = int((await asyncio.wait_for(relay.stdout.readline(), 30)).decode())
+        code = f"""
+import os, resource
+for what in (resource.RLIMIT_CPU, resource.RLIMIT_RSS, 10):
+    try:
+        resource.prlimit({pid}, what, (1, 1)); print("changed")
+    except PermissionError:
+        print("refused")
+resource.setrlimit(resource.RLIMIT_CORE, (0, 0)); print("own", os.system("true"))
+"""
+        status, out, _code = await _relay(
+            executor, server, _exec_start(server, "Alice", [*PY, code])
+        )
+        assert (status, out.split()) == (0, ["refused"] * 3 + ["own", "0"]), out
+        assert relay.returncode is None
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            relay.kill()
+        await relay.wait()
+        os.close(status_r)
+
+
+async def test_stopping_an_owner_is_not_held_up_by_somebody_elses_orphans(executor):
+    """Bob 的指令一直留下清空環境的孤兒：Alice 照樣停得乾淨，Bob 的指令照跑."""
+    server, started = await executor.start()
+    assert started, server.problem
+    orphan = "(env -i setsid sleep 5 </dev/null >/dev/null 2>&1 &)"
+    loop = f"echo up; while :; do {orphan}; sleep .05; done"
+    bob = _exec_start(server, "Bob", ["/bin/sh", "-c", loop], max_seconds=300)
+    alice = _exec_start(server, "Alice", ["/bin/sh", "-c", "echo up; sleep 300"], max_seconds=300)
+    relays = [await _spawn_relay(executor, server, start) for start in (bob, alice)]
+    try:
+        for proc, _status in relays:
+            assert (await asyncio.wait_for(proc.stdout.readline(), 30)) == b"up\n"
+        ports = sorted(launcher.spec.DEFAULT_BLOCK_PORTS)
+        assert await stop_owner(executor.dirs.ipc, ports, "agents", "Alice") is True
+        assert relays[0][0].returncode is None
+    finally:
+        for proc, status_r in relays:
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
+            await proc.wait()
+            os.close(status_r)
 
 
 async def test_max_seconds_kills_the_remote_group(executor):
@@ -2783,13 +2940,14 @@ async def test_ci_host_reaches_the_landlock_level(
 
 # ── U2e：終端、驗證、演化經真的執行器（in-process 伺服器、真 relay、真啟動器；C2-2 §2.8）──────────
 # proxy 這邊用真 monitor（真健康檢查、伺服器的雜湊 SSOT）與真 broker，版面對上 in-process 執行器的
-# roots 與 ipc。伺服器和 proxy 在同一個行程：proxy 那邊的子行程（relay、自測）沒有 exec id，
+# roots 與 ipc。伺服器和 proxy 在同一個行程：proxy 那邊的子行程（relay、自測）沒有標記，
 # 掃孤兒時不算（正式部署是兩個容器，伺服器看不到 proxy 的行程）。網路設定不安全（不加 sysctl）時
 # 執行器判 none，改用人核准的執行器降級（features 不含 tcp）。
 
 
 def _proxy_side(pid: int) -> bool:
-    return not exs._proc_exec_id(pid)  # 讀不到（None）或沒有 exec id（空字串）
+    info = exs.LinuxProcesses.info(pid)
+    return info is None or info.mark is None
 
 
 async def _executor_wiring(monkeypatch, executor, tmp_path: Path) -> SimpleNamespace:

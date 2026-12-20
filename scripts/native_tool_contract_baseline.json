@@ -5980,15 +5980,6 @@
         "reads": [],
         "dynamic": []
       },
-      "_tail": {
-        "parameters": [
-          "text",
-          "limit"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
       "reset_async_state_for_test": {
         "parameters": [],
         "kwargs": null,
@@ -6000,31 +5991,13 @@
         ],
         "dynamic": []
       },
-      "_track_task": {
-        "parameters": [
-          "identity",
-          "task"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
       "stop_agent_commands": {
         "parameters": [
           "identity",
           "error"
         ],
         "kwargs": null,
-        "reads": [
-          [
-            "record",
-            "agent_id"
-          ],
-          [
-            "record",
-            "command"
-          ]
-        ],
+        "reads": [],
         "dynamic": []
       },
       "_remember_result": {
@@ -6049,7 +6022,8 @@
       "_running_handle_payload": {
         "parameters": [
           "exec_id",
-          "command"
+          "command",
+          "seconds"
         ],
         "kwargs": null,
         "reads": [],
@@ -6085,10 +6059,6 @@
           ],
           [
             "record",
-            "output"
-          ],
-          [
-            "record",
             "started_at"
           ]
         ],
@@ -6111,11 +6081,11 @@
           ],
           [
             "record",
-            "output"
+            "started_at"
           ],
           [
             "record",
-            "started_at"
+            "time_limit"
           ]
         ],
         "dynamic": []
@@ -6124,7 +6094,8 @@
         "parameters": [
           "proc",
           "identity",
-          "marks"
+          "marks",
+          "running"
         ],
         "kwargs": null,
         "reads": [],
@@ -6141,8 +6112,9 @@
           "timeout",
           "record",
           "scope",
-          "parts",
-          "marks"
+          "output",
+          "marks",
+          "running"
         ],
         "kwargs": null,
         "reads": [],
@@ -6170,7 +6142,9 @@
           "drive",
           "session_id",
           "scope",
-          "marks"
+          "marks",
+          "seconds",
+          "running"
         ],
         "kwargs": null,
         "reads": [
@@ -6191,17 +6165,18 @@
           "session_id",
           "dangerous",
           "scope",
-          "marks"
+          "marks",
+          "running"
         ],
         "kwargs": null,
         "reads": [
           [
             "record",
-            "output"
+            "status"
           ],
           [
             "record",
-            "status"
+            "time_limit"
           ]
         ],
         "dynamic": []
@@ -6212,10 +6187,15 @@
           "identity",
           "env",
           "background",
-          "save_output"
+          "save_output",
+          "timeout_seconds"
         ],
         "kwargs": "kwargs",
         "reads": [
+          [
+            "ctx",
+            "incognito"
+          ],
           [
             "ctx",
             "subagent_run"
@@ -6305,10 +6285,6 @@
           ],
           [
             "record",
-            "output"
-          ],
-          [
-            "record",
             "status"
           ]
         ],
@@ -6368,7 +6344,8 @@
           "exit_code",
           "output",
           "duration_ms",
-          "dangerous"
+          "dangerous",
+          "owner"
         ],
         "kwargs": null,
         "reads": [],
@@ -6461,6 +6438,98 @@
             "_saving"
           ]
         ],
+        "dynamic": []
+      },
+      "_output_so_far": {
+        "parameters": [
+          "record"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "record",
+            "output"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_in_background": {
+        "parameters": [
+          "exec_id",
+          "record",
+          "running",
+          "work"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_too_many_running": {
+        "parameters": [
+          "owner"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "record",
+            "command"
+          ],
+          [
+            "record",
+            "started_at"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_kept": {
+        "parameters": [
+          "output",
+          "text"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_called_off": {
+        "parameters": [
+          "identity",
+          "marks",
+          "running"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_collect": {
+        "parameters": [
+          "proc",
+          "output",
+          "record",
+          "send"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_shell_argv": {
+        "parameters": [
+          "shell",
+          "command",
+          "cwd"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_refused_at_start": {
+        "parameters": [
+          "command",
+          "ctx",
+          "owner",
+          "background"
+        ],
+        "kwargs": null,
+        "reads": [],
         "dynamic": []
       }
     },

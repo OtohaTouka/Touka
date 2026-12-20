@@ -41,6 +41,7 @@ from src.services.isolation.executor_session import PROJECT_ROOT_NAME
 from src.services.isolation.status import PROJECT_NOT_IN_EXECUTOR, LevelDecision
 from src.services.parent_turn import ParentTurnEndedError
 from src.services.resource_manager import resource_manager
+from src.services.running_commands import command_owner, running_commands
 from src.services.stream_buffer_service import stream_buffer_service
 from src.tools import subagent_tools, terminal
 from src.tools.builtin import tool_registry
@@ -653,10 +654,18 @@ async def _no_root(_ctx: Any, _session: Any) -> None:
     return None
 
 
+def _in_background(exec_id: str, command: str) -> None:
+    """登記一條子代理正在跑、不會自己結束的背景指令."""
+    record = {"status": "running", "agent_id": SUB.agent_id, "command": command, "result": None}
+    owner = command_owner(
+        SUB, user_id=None, sessions=(), project_id=None, folder=None,
+        since=running_commands.mark(), turn_since=None,
+    )
+    terminal._in_background(exec_id, record, running_commands.add(owner), asyncio.Event().wait())
+
+
 async def test_stop_agent_commands_writes_the_reason_it_was_given():
-    terminal._ASYNC_RESULTS["e-turn"] = {
-        "status": "running", "agent_id": SUB.agent_id, "command": "pytest -q", "result": None,
-    }
+    _in_background("e-turn", "pytest -q")
     try:
         await terminal.stop_agent_commands(SUB, error=ParentTurnEndedError())
         record = terminal._ASYNC_RESULTS["e-turn"]
@@ -667,9 +676,7 @@ async def test_stop_agent_commands_writes_the_reason_it_was_given():
 
 
 async def test_stop_agent_commands_keeps_the_reset_wording_by_default():
-    terminal._ASYNC_RESULTS["e-reset"] = {
-        "status": "running", "agent_id": SUB.agent_id, "command": "ls", "result": None,
-    }
+    _in_background("e-reset", "ls")
     try:
         await terminal.stop_agent_commands(SUB)
         assert "agent_busy" in terminal._ASYNC_RESULTS["e-reset"]["result"]

@@ -102,8 +102,10 @@ def wiring(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):  # noqa: ANN201
     """預期是執行器的部署：替身 monitor、broker 與 spawn（結束碼可改）；ST 是這個測試自己的."""
     # ST 換成這個測試自己的；版面與 RM 用同一個（ADR-0293 P7）
     point_zone_roots(monkeypatch, Path(resource_manager.get_base_path()), tmp_path / "st")
-    layout = current_layout()
+    layout = replace(current_layout(), executor_dir=tmp_path / "ipc")
     monkeypatch.setattr(home_wipe, "current_layout", lambda: layout)
+    stop = AsyncMock(return_value=True)  # 執行器回「都停乾淨了」
+    monkeypatch.setattr(home_wipe, "stop_owner", stop)
     monitor = SimpleNamespace(
         ensure_ready=AsyncMock(return_value=SimpleNamespace(expected="executor")),
         block_ports=Mock(return_value=()),
@@ -117,7 +119,9 @@ def wiring(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):  # noqa: ANN201
     monkeypatch.setattr(home_wipe, "isolation_monitor", monitor)
     monkeypatch.setattr(home_wipe, "runner_broker", broker)
     monkeypatch.setattr(home_wipe, "spawn_exec", spawn)
-    return SimpleNamespace(monitor=monitor, broker=broker, spawn=spawn, proc=proc)
+    return SimpleNamespace(
+        monitor=monitor, broker=broker, spawn=spawn, proc=proc, stop=stop, layout=layout
+    )
 
 
 # ── 清除本身 ──────────────────────────────────────────────────────────────────
@@ -140,6 +144,26 @@ async def test_executor_wipe_runs_the_fixed_script_for_this_soul_only(wiring) ->
     wiring.spawn.assert_awaited_once()
     assert wiring.spawn.await_args.args == ("relay",)
     wiring.broker.runner.plan_obj.release.assert_called_once()
+
+
+async def test_everything_still_running_for_this_soul_is_stopped_before_the_wipe(wiring) -> None:
+    """指令可以跑 8 小時：先請執行器停掉這個靈魂的全部行程，停好了才清（ADR-0363）."""
+    order = Mock()
+    order.attach_mock(wiring.stop, "stop")
+    order.attach_mock(wiring.spawn, "wipe")
+    await home_wipe.wipe_agent_homes(AgentIdentity(agent_id=SOUL))
+    wiring.stop.assert_awaited_once_with(wiring.layout.executor_dir, (), "agents", SOUL)
+    assert [name for name, _args, _kwargs in order.mock_calls[:2]] == ["stop", "wipe"]
+
+
+async def test_a_wipe_is_refused_while_something_is_still_running(wiring) -> None:
+    wiring.stop.return_value = False
+    mine = _proxy_owner(SOUL)
+    with pytest.raises(home_wipe.HomeWipeError) as raised:
+        await home_wipe.wipe_agent_homes(AgentIdentity(agent_id=SOUL))
+    assert raised.value.reason == "commands_still_running"
+    wiring.spawn.assert_not_awaited()
+    assert (mine / "home" / "token").exists()
 
 
 async def test_proxy_state_of_this_soul_is_removed_and_others_are_kept(wiring) -> None:
@@ -483,6 +507,7 @@ def space(wiring, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):  # noqa: ANN
 async def test_project_wipe_runs_the_fixed_script_for_that_project_only(space) -> None:
     await home_wipe.wipe_project_home("repo", space.anchor / "repo")
 
+    space.stop.assert_awaited_once_with(space.layout.executor_dir, (), "project", "repo")
     (request,) = space.broker.runner.requests
     profile = request.profile
     home, tmp = profile.env_set["HOME"], profile.env_set["TMPDIR"]

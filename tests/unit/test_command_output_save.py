@@ -20,6 +20,7 @@ from src.services import destructive_ops, tool_errors
 from src.tools import subagent_tools, terminal
 from src.tools.builtin.schemas import builtin_tools_schema
 from src.utils import command_output_file as cof
+from src.utils.command_output_buffer import CommandOutput
 from src.utils.presence import PARENT_IDENTITY, SUBAGENT_PROJECT_COMMANDS
 
 from tests.support.links import make_dir_link
@@ -131,9 +132,8 @@ async def test_a_model_cannot_pick_the_file_name(alice_drive: Path):
 async def test_a_cancelled_foreground_command_saves_what_it_got(alice_drive: Path):
     started = asyncio.Event()
 
-    async def _core(*_a: Any, parts: list[str] | None = None, **_k: Any) -> tuple[int, str, int]:
-        assert parts is not None
-        parts.append("half of the output\n")
+    async def _core(*_a: Any, output: CommandOutput, **_k: Any) -> tuple[int, str, int]:
+        output.append("half of the output\n")
         started.set()
         await asyncio.Event().wait()
         raise AssertionError
@@ -205,7 +205,7 @@ def _hanging_core(started: asyncio.Event):
         *_a: Any, record: dict[str, Any] | None = None, **_k: Any
     ) -> tuple[int, str, int]:
         assert record is not None
-        record["output"] = "partial line\n"
+        record["output"].append("partial line\n")
         started.set()
         await asyncio.Event().wait()
         raise AssertionError
@@ -272,7 +272,7 @@ async def test_a_failed_write_does_not_change_the_command_result(alice_drive: Pa
 async def _save(target: store.OutputTarget, exec_id: str, at: float = _EPOCH) -> cof.SaveNote:
     return await store.save_command_output(
         target, exec_id=exec_id, command="c", exit_code=0, stopped=False,
-        started_at=at, finished_at=at, output="o",
+        started_at=at, finished_at=at, output=CommandOutput("o"),
     )
 
 
@@ -537,9 +537,8 @@ async def test_stop_while_a_finished_command_is_saving_keeps_its_exit_code(
 async def test_an_approved_command_stopped_mid_run_saves_what_it_got(alice_drive: Path):
     started = asyncio.Event()
 
-    async def _core(*_a: Any, parts: list[str] | None = None, **_k: Any) -> tuple[int, str, int]:
-        assert parts is not None
-        parts.append("approved half\n")
+    async def _core(*_a: Any, output: CommandOutput, **_k: Any) -> tuple[int, str, int]:
+        output.append("approved half\n")
         started.set()
         await asyncio.Event().wait()
         raise AssertionError
@@ -623,7 +622,8 @@ async def test_a_long_command_is_named_by_when_it_finished_and_survives_the_next
         (folder / name).write_bytes(b"old")
     long_run = await store.save_command_output(
         store.OutputTarget(ALICE), exec_id="aaaaaaaa", command="pytest", exit_code=0,
-        stopped=False, started_at=_EPOCH - 3600, finished_at=_EPOCH + 500, output="o",
+        stopped=False, started_at=_EPOCH - 3600, finished_at=_EPOCH + 500,
+        output=CommandOutput("o"),
     )
     assert isinstance(long_run, cof.SavedOutput)
     assert long_run.path.endswith(cof.saved_file_name(_EPOCH + 500, "aaaaaaaa"))

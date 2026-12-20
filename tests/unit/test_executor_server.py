@@ -8,7 +8,10 @@ from __future__ import annotations
 import argparse
 import ast
 import asyncio
+import contextlib
 import dataclasses
+import errno
+import functools
 import hashlib
 import inspect
 import json
@@ -135,7 +138,7 @@ REJECTED = {
     "io_pty": _start(io="pty"),  # C2-3：stdio 改成通過（``test_stdio_is_accepted_like_merged``）
     "io_null": _start(io=None),
     "max_seconds_zero": _start(max_seconds=0),
-    "max_seconds_over": _start(max_seconds=901),
+    "max_seconds_over": _start(max_seconds=es.LONG_MAX_SECONDS + 1),
     "max_seconds_bool": _start(max_seconds=True),
     "argv_empty": _start(argv=[]),
     "argv_nul": _start(argv=["sh", "a\x00b"]),
@@ -376,7 +379,7 @@ class Recorder:
     async def __call__(self, *argv, **kwargs):
         self.calls.append((argv, kwargs))
         if self.server is not None:
-            self.running_at_spawn = dict(self.server._running)
+            self.running_at_spawn = set(self.server._running)
         spec_fd = int(argv[argv.index("--spec-fd") + 1])
         chunks = []
         while chunk := os.read(spec_fd, 65536):
@@ -403,8 +406,8 @@ def _server(spawn=None, *, abi=6, net=None, **config):
     swept = []
 
     class Table(FakeTable):
-        def children(self, parent):
-            swept.append(parent)
+        def snapshot(self):
+            swept.append(SERVER_PID)
             return []
 
     hooks = srv.Hooks(
@@ -674,6 +677,7 @@ async def test_accepted_start_spawns_the_launcher_with_only_its_own_fds():
     env = kwargs["env"]
     exec_id = env.pop(es.EXEC_ID_ENV)
     assert re.fullmatch(r"[0-9a-f]{32}", exec_id) and frames[1][1] == {"exec_id": exec_id}
+    assert argv[argv.index("--mark") + 1] == es.mark_argument(1)
     assert env == _start()["env"]
     sent = spawn.specs[0]
     assert sent["parent_pid"] == os.getpid()
@@ -694,16 +698,16 @@ async def test_each_exec_gets_a_fresh_exec_id():
     await _session(server, _hello(), _start_frame())
     await _session(server, _hello(), _start_frame())
     ids = [kwargs["env"][es.EXEC_ID_ENV] for _argv, kwargs in spawn.calls]
-    assert len(set(ids)) == 2
+    marks = [argv[argv.index("--mark") + 1] for argv, _kwargs in spawn.calls]
+    assert len(set(ids)) == len(set(marks)) == 2
 
 
 async def test_exec_id_is_registered_before_the_spawn_and_released_after():
     spawn = Recorder()
     server = _server(spawn)
     frames = await _session(server, _hello(), _start_frame())
-    exec_id = frames[1][1]["exec_id"]
-    assert spawn.running_at_spawn == {exec_id: None}
-    assert server._running == {} and server.swept  # 結束時取消登記並掃描孤兒
+    assert _kinds(frames)[-1] == "EXIT" and spawn.running_at_spawn == {1}
+    assert server._running == set() and server.swept  # 結束時取消登記並掃描孤兒
 
 
 async def test_launcher_failure_code_comes_back_in_exit():
@@ -729,7 +733,7 @@ async def test_disconnect_before_exit_is_a_stop():
     frames = await _session(server, _hello(), _start_frame(), kfr.encode(kfr.STDIN_EOF), eof=True)
     assert "EXIT" not in _kinds(frames)
     assert server.killed == [PROC_PID]
-    assert spawn.procs[0].returncode == -9 and server._running == {}
+    assert spawn.procs[0].returncode == -9 and server._running == set()
 
 
 async def test_stop_kills_the_group_and_still_reports_exit():
@@ -878,7 +882,7 @@ async def test_blocked_stdin_never_blocks_session_shutdown(ending):
         await task
         assert server.killed == [proc.pid]
         assert proc.returncode == -9
-        assert server._running == {} and server._direct == set()
+        assert server._running == set() and server._direct == {}
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
@@ -891,7 +895,7 @@ async def test_spawn_failure_is_a_rejection():
     server = _server(Recorder())
     server.hooks.spawn = broken
     frames = await _session(server, _hello(), _start_frame())
-    assert frames[-1] == ("ERROR", {"code": "rejected"}) and server._running == {}
+    assert frames[-1] == ("ERROR", {"code": "rejected"}) and server._running == set()
 
 
 def test_exit_document_shapes():
@@ -958,67 +962,470 @@ async def test_ruleset_key_is_the_specs_ports_not_hellos():
 
 
 class FakeTable:
-    """假的 ``ProcessTable``：pid → (exec id, sid, 殭屍)；記下殺掉與回收的."""
+    """假的 ``ProcessTable``：pid → (父行程, 標記, 殭屍)；記下殺掉與回收的."""
 
     def __init__(self, processes):
-        self.processes = dict(processes)  # pid → (exec_id, sid, zombie)
+        self.processes = dict(processes)
         self.killed, self.reaped = [], []
 
-    def children(self, parent):
-        assert parent == SERVER_PID
-        return [(pid, zombie) for pid, (_e, _s, zombie) in self.processes.items()]
+    def _info(self, pid):
+        parent, mark, zombie = self.processes[pid]
+        return srv.ProcInfo(pid, parent, zombie, mark)
+
+    def snapshot(self):
+        return [self._info(pid) for pid in self.processes]
 
     def reap(self, pid):
         self.reaped.append(pid)
         self.processes.pop(pid)
 
-    def kill_unless(self, pid, parent, keep):
-        exec_id, sid, _zombie = self.processes[pid]
-        if keep(exec_id, sid):
+    def kill_if(self, pid, stray):
+        if not stray(self._info(pid)):
             return False
         self.killed.append(pid)
-        self.processes[pid] = (exec_id, sid, True)
+        parent, mark, _zombie = self.processes[pid]
+        self.processes[pid] = (parent, mark, True)
         return True
 
 
 @pytest.mark.parametrize("table", [srv.LinuxProcesses(), FakeTable({})], ids=["linux", "fake"])
 def test_process_tables_have_every_process_table_member(table):
     members = _protocol_members(srv.ProcessTable)
-    assert set(members) == {"children", "reap", "kill_unless"}
+    assert set(members) == {"snapshot", "reap", "kill_if"}
     for member in members:
         assert callable(getattr(table, member, None)), member
 
 
-def test_orphan_sweep_keeps_only_running_execs():
+ELSEWHERE = SERVER_PID + 1  # 不是伺服器的父行程
+
+
+def test_orphan_sweep_keeps_only_running_commands():
     table = FakeTable(
         {
-            10: ("a" * 32, 99, False),  # 執行中的 exec id
-            11: ("", 500, False),  # 讀得到、沒有 exec id，sid 屬於執行中的指令（setsid 前的子行程）
-            12: ("b" * 32, 501, False),  # 已結束的指令
-            13: ("", 777, False),  # 不明
-            14: (None, None, False),  # 兩種都讀不到
-            15: (None, 500, False),  # environ 讀不到、sid 執行中
-            16: ("", 600, False),  # 直接子行程（asyncio 回收）
-            17: ("", 1, True),  # 殭屍
+            10: (SERVER_PID, 1, False),  # 執行中的指令逃出來的
+            11: (SERVER_PID, 2, False),  # 已結束的指令
+            12: (SERVER_PID, None, False),  # 沒有標記
+            13: (SERVER_PID, es.ALTERED, False),  # 改過標記
+            14: (ELSEWHERE, es.ALTERED, False),  # 改過標記：父行程還在也殺
+            15: (SERVER_PID, None, False),  # 直接子行程（asyncio 回收）
+            16: (SERVER_PID, 2, True),  # 殭屍
+            17: (ELSEWHERE, 1, False),  # 父行程還在的不是孤兒
+            18: (ELSEWHERE, 3, True),  # 父行程還在的殭屍：不歸伺服器回收，也不算還在
         }
     )
-    killed = srv.sweep_orphans(
-        table, SERVER_PID, direct=frozenset({16}), running_ids=frozenset({"a" * 32}),
-        running_sids=frozenset({500}),
+    seen = srv.sweep_orphans(
+        table, SERVER_PID, direct=frozenset({15}), running=frozenset({1}),
     )
-    assert sorted(table.killed) == [12, 13, 14] and killed == 3
-    assert sorted(table.reaped) == [12, 13, 14, 17]  # 殺掉的在下一輪回收
-    assert 16 in table.processes
+    assert sorted(table.killed) == [11, 12, 13, 14]
+    assert sorted(table.reaped) == [11, 12, 13, 16]  # 殺掉的在下一輪回收
+    assert 15 in table.processes and 17 in table.processes
+    assert 1 in seen and 3 not in seen
+    assert srv.sweep_orphans(
+        table, SERVER_PID, direct=frozenset({15}), running=frozenset({1}),
+    ) == {1}
 
 
-async def test_sweep_protects_running_execs_sid():
-    table = FakeTable({20: ("", PROC_PID, False), 21: ("", 4, False)})
-    server = _server(Recorder())
+def test_a_zombie_the_server_has_yet_to_reap_still_counts():
+    """等伺服器回收的殭屍可能剛放出孫行程：這一次還不能說乾淨，收掉之後才算沒了."""
+    table = FakeTable({16: (SERVER_PID, 2, True)})
+    sweep = functools.partial(
+        srv.sweep_orphans, table, SERVER_PID, direct=frozenset(), running=frozenset()
+    )
+    assert sweep() == {2} and table.reaped == [16]
+    assert sweep() == frozenset()
+
+
+LIMITS = """Limit                     Soft Limit           Hard Limit           Units
+Max cpu time              unlimited            unlimited            seconds
+Max resident set          {0:<20} {1:<20} bytes
+Max processes             7                    7                    processes
+Max file locks            {2:<20} {3:<20} locks
+"""
+
+
+@pytest.mark.parametrize(
+    ("values", "mark"),
+    [
+        ((es.MARK_TOTAL - 7, es.MARK_TOTAL - 7, 7, 7), 7),
+        ((1, es.MARK_TOTAL - 7, 1, 7), 7),  # 自己調低軟上限不影響
+        (("unlimited",) * 4, None),
+        ((es.MARK_TOTAL - 7, es.MARK_TOTAL - 7, "unlimited", "unlimited"), None),  # 才設一半
+        ((es.MARK_TOTAL - 7, es.MARK_TOTAL - 7, 3, 3), es.ALTERED),  # 想冒用編號小的
+        ((es.MARK_TOTAL - 9, es.MARK_TOTAL - 9, 7, 7), es.ALTERED),  # 想冒用編號大的
+        ((0, 0, 0, 0), es.ALTERED),
+        ((es.MARK_TOTAL, es.MARK_TOTAL, 0, 0), es.ALTERED),
+    ],
+)
+def test_a_mark_is_read_from_the_hard_limits(values, mark):
+    assert es.read_mark(LIMITS.format(*values)) == mark
+
+
+def test_a_process_that_never_had_a_mark_may_set_its_own_limits():
+    """MCP 伺服器沒有標記，自己調低檔案鎖不算改標記（打過標記的調不回 unlimited）."""
+    assert es.read_mark(LIMITS.format("unlimited", "unlimited", 64, 64)) is None
+
+
+def _stat(state, *, parent=7, threads=1):
+    fields = [state, str(parent), *["0"] * 15, str(threads), "0"]
+    return ("42 (a) b) " + " ".join(fields)).encode()
+
+
+def test_a_dead_main_thread_does_not_make_a_live_process_a_zombie():
+    """主執行緒先結束、別的執行緒還在跑：狀態也寫 Z，但要殺得到它."""
+    limits = LIMITS.format(es.MARK_TOTAL - 3, es.MARK_TOTAL - 3, 3, 3).encode()
+    assert srv.parse_process(42, _stat("Z"), limits) == srv.ProcInfo(42, 7, True, 3)
+    assert srv.parse_process(42, _stat("Z", threads=2), limits) == srv.ProcInfo(42, 7, False, 3)
+    assert srv.parse_process(42, _stat("S"), limits) == srv.ProcInfo(42, 7, False, 3)
+    assert srv.parse_process(42, _stat("Z"), b"") is None  # 正在被回收
+
+
+@pytest.mark.parametrize("gone", [errno.ENOENT, errno.ESRCH, errno.EMFILE, errno.EACCES])
+def test_only_a_missing_process_counts_as_gone(monkeypatch, gone):
+    """一時讀不到（例如開太多檔）不能當成行程不在：那會把還活著的說成停乾淨了."""
+
+    def _fail(_path):
+        raise OSError(gone, "x")
+
+    monkeypatch.setattr(srv.Path, "read_bytes", _fail)
+    if gone in {errno.ENOENT, errno.ESRCH}:
+        assert srv.LinuxProcesses.info(42) is None
+    else:
+        with pytest.raises(OSError):
+            srv.LinuxProcesses.info(42)
+
+
+def test_every_mark_the_launcher_gets_reads_back():
+    resident_of = {}
+    for mark in (1, 2, 99_999):
+        locks, resident = es.mark_argument(mark).split(":")
+        resident_of[int(locks)] = int(resident)
+        assert es.read_mark(LIMITS.format(resident, resident, locks, locks)) == mark
+    ordered = [resident_of[mark] for mark in sorted(resident_of)]
+    assert ordered == sorted(ordered, reverse=True)  # 一個變大另一個就變小：只能調低就冒用不了
+
+
+# ── 停掉一個 owner 的全部行程（ADR-0363）────────────────────────────────────────────
+
+
+def _project_start(owner="Game", **overrides):
+    """kind project 的 START（專案根另外掛）."""
+    target = f"/srv/touka-projects/{owner}"
+    home, tmp = LAYOUT.state_dirs("project", owner)
+    document = _start(owner=owner, kind="project", cwd=target, **overrides)
+    rules = [*_system_rules(), *({"path": p, "access": "rwx"} for p in (target, home, tmp))]
+    document["spec"] = {**document["spec"], "rules": rules}
+    return document
+
+
+def _stoppable():
+    """每條指令各有自己的 pid；殺群組只影響那一條."""
+    pids = iter(range(8001, 8100))
+
+    def running():
+        proc = FakeProc()
+        proc.pid = next(pids)
+        return proc
+
+    spawn = Recorder(running)
+    server = _server(spawn)
+    server.layout = es.Layout(
+        rw=(PD, MCP, "/srv/touka-projects"), ro=(SKILLS,), state=STATE, exec_paths=EXEC_PATHS
+    )
     server.server_pid = SERVER_PID
+
+    def kill_group(pid):
+        server.killed.append(pid)
+        next(p for p in spawn.procs if p.pid == pid).finish(-9)
+
+    server.hooks.kill_group = kill_group
+    return server, spawn
+
+
+async def _open(server, document):
+    """開一條還在跑的指令；回（連線的 task、writer）."""
+    reader, writer = asyncio.StreamReader(), FakeWriter()
+    reader.feed_data(_hello() + _start_frame(document))
+    task = asyncio.ensure_future(server.handle(reader, writer))
+    for _ in range(200):
+        await asyncio.sleep(0.005)
+        if "STARTED" in _kinds(writer.frames()):
+            return task, writer
+    raise AssertionError(writer.frames())
+
+
+async def _stop(server, kind="project", owner="Game", **hello):
+    document = {"kind": kind, "owner": owner}
+    return await _session(server, _hello(mode="stop", **hello), _start_frame(document), timeout=15)
+
+
+async def test_stop_ends_every_command_of_one_owner_and_only_those():
+    server, spawn = _stoppable()
+    mine = [await _open(server, _project_start()) for _ in range(2)]
+    others = [
+        await _open(server, _project_start("Other")),
+        await _open(server, _start(owner="Game")),  # 同名的代理人是另一個 kind
+    ]
+    frames = await _stop(server)
+    assert _kinds(frames) == ["READY", "EXIT"]
+    assert frames[1][1] == {"stopped": 2, "clean": True}
+    assert sorted(server.killed) == [p.pid for p in spawn.procs[:2]]
+    for task, writer in mine:
+        await asyncio.wait_for(task, 5)
+        assert writer.frames()[-1][1]["signal"] == 9
+    assert not any(task.done() for task, _writer in others)
+    assert len(server._running) == len(server._owners) == 2
+    for proc in spawn.procs[2:]:
+        proc.finish(0)
+    await asyncio.gather(*(task for task, _writer in others))
+    await server.sweep()
+    assert server._running == set() and server._owners == {}
+
+
+async def test_stop_also_collects_what_left_the_process_group():
+    """setsid 出去的握著輸出不放：先取消登記，孤兒清掃才收得到（不然會一直當成還在跑）."""
+    server, spawn = _stoppable()
+    task, _writer = await _open(server, _project_start())
+    other, _other_writer = await _open(server, _project_start("Other"))
+    mine, theirs = sorted(server._running)
+    table = FakeTable({300: (SERVER_PID, mine, False), 301: (SERVER_PID, theirs, False)})
     server.hooks.processes = table
-    server._running = {"e" * 32: PROC_PID}
-    assert await server.sweep() == 1
-    assert table.killed == [21]
+    frames = await _stop(server)
+    assert frames[1][1] == {"stopped": 1, "clean": True}
+    assert table.killed == [300] and 301 in table.processes
+    await asyncio.wait_for(task, 5)
+    spawn.procs[1].finish(0)
+    await asyncio.wait_for(other, 5)
+
+
+async def test_stop_is_not_clean_while_a_process_still_carries_the_mark(monkeypatch):
+    """父行程還沒死透、孤兒清掃還輪不到它：看得到標記就不能說收乾淨了；再問一次也一樣."""
+    monkeypatch.setattr(srv, "STOP_SECONDS", 0.3)
+    server, _spawn = _stoppable()
+    task, _writer = await _open(server, _project_start())
+    (mark,) = server._running
+    server.hooks.processes = FakeTable({300: (ELSEWHERE, mark, False)})
+    assert (await _stop(server))[1][1] == {"stopped": 1, "clean": False}
+    await asyncio.wait_for(task, 5)
+    assert (await _stop(server))[1][1] == {"stopped": 0, "clean": False}
+    server.hooks.processes.processes.clear()
+    assert (await _stop(server))[1][1] == {"stopped": 0, "clean": True}
+
+
+def test_the_container_init_and_the_server_itself_are_never_looked_at(monkeypatch):
+    """1 號行程殺不掉、伺服器不能殺自己：就算有人改過它們的上限也不能拖住所有人."""
+    names = ["1", str(os.getpid()), "42", "self"]
+    listing = contextlib.nullcontext([SimpleNamespace(name=name) for name in names])
+    monkeypatch.setattr(srv.os, "scandir", lambda _path: listing)
+    altered = staticmethod(lambda pid: srv.ProcInfo(pid, 1, False, es.ALTERED))
+    monkeypatch.setattr(srv.LinuxProcesses, "info", altered)
+    assert [info.pid for info in srv.LinuxProcesses().snapshot()] == [42]
+
+
+class _Blinking(FakeTable):
+    """列行程的途中剛好漏看一次：第一次什麼都沒有，之後才看得到."""
+
+    looks = 0
+
+    def snapshot(self):
+        self.looks += 1
+        return [] if self.looks == 1 else super().snapshot()
+
+
+async def test_one_empty_look_is_not_enough(monkeypatch):
+    monkeypatch.setattr(srv, "STOP_SECONDS", 0.3)
+    server, _spawn = _stoppable()
+    task, _writer = await _open(server, _project_start())
+    (mark,) = server._running
+    server.hooks.processes = _Blinking({300: (ELSEWHERE, mark, False)})
+    server.hooks.kill_group(next(iter(server._direct)))
+    await asyncio.wait_for(task, 5)
+    assert (await _stop(server))[1][1]["clean"] is False
+
+
+async def test_an_altered_look_in_between_starts_the_count_again():
+    """兩次沒看到要連續：中間那一次有人改過標記，就從頭數."""
+    server, _spawn = _stoppable()
+    server._owners = {5: ("project", "Game")}
+    empty = FakeTable({})
+    for table in (empty, _Noisy(es.ALTERED), empty):
+        server.hooks.processes = table
+        await server.sweep()
+        assert server._owners
+    await server.sweep()
+    assert not server._owners
+
+
+async def test_stop_waits_for_the_leader_to_be_reaped(monkeypatch):
+    """卡在核心裡殺不掉的群組長：第一次、第二次問都不能說乾淨."""
+    monkeypatch.setattr(srv, "STOP_SECONDS", 0.3)
+    server, spawn = _stoppable()
+    task, _writer = await _open(server, _project_start())
+    server.hooks.kill_group = server.killed.append  # 殺了但一直沒結束
+    assert (await _stop(server))[1][1]["clean"] is False
+    assert (await _stop(server))[1][1]["clean"] is False
+    spawn.procs[0].finish(-9)
+    await asyncio.wait_for(task, 5)
+    assert (await _stop(server))[1][1]["clean"] is True
+
+
+class _Noisy(FakeTable):
+    """別人的指令一直製造新的孤兒：每看一次就多一個."""
+
+    def __init__(self, mark):
+        super().__init__({})
+        self.mark, self.next_pid = mark, 1000
+
+    def snapshot(self):
+        self.next_pid += 1
+        self.processes[self.next_pid] = (SERVER_PID, self.mark, False)
+        return super().snapshot()
+
+
+async def test_stop_is_not_held_up_by_somebody_elses_orphans():
+    """別人一直留下清空環境的孤兒，不能讓我的專案登記不了（認得出是他的）."""
+    server, spawn = _stoppable()
+    task, _writer = await _open(server, _project_start("Other"))
+    server.hooks.processes = _Noisy(next(iter(server._running)))
+    assert (await _stop(server))[1][1] == {"stopped": 0, "clean": True}
+    server.hooks.processes = None
+    spawn.procs[0].finish(0)
+    await asyncio.wait_for(task, 5)
+
+
+async def test_altered_marks_only_hold_up_owners_who_ran_something(monkeypatch):
+    """改過標記的認不出是誰的：跑過指令的 owner 不能說乾淨，從沒跑過的不受影響."""
+    monkeypatch.setattr(srv, "STOP_SECONDS", 1.0)
+    monkeypatch.setattr(srv, "SWEEP_PAUSE_SECONDS", 0.005)
+    server, spawn = _stoppable()
+    task, _writer = await _open(server, _project_start())
+    server.hooks.processes = _Noisy(es.ALTERED)
+    assert (await _stop(server))[1][1] == {"stopped": 1, "clean": False}
+    assert (await _stop(server, owner="Never"))[1][1] == {"stopped": 0, "clean": True}
+    server.hooks.processes = None
+    await asyncio.wait_for(task, 5)
+    assert (await _stop(server))[1][1]["clean"] is True
+
+
+async def test_a_start_that_passed_before_the_stop_never_launches():
+    """START 通過、資料夾還在準備時被停：不啟動；照「被殺掉」回，不當成執行器拒絕."""
+    server, spawn = _stoppable()
+    preparing, go = asyncio.Event(), asyncio.Event()
+
+    async def prepare(_plan):
+        preparing.set()
+        await go.wait()
+
+    server.prepare = prepare
+    reader, writer = asyncio.StreamReader(), FakeWriter()
+    reader.feed_data(_hello() + _start_frame(_project_start()))
+    task = asyncio.ensure_future(server.handle(reader, writer))
+    await asyncio.wait_for(preparing.wait(), 5)
+    assert (await _stop(server))[1][1] == {"stopped": 0, "clean": True}
+    go.set()
+    await asyncio.wait_for(task, 5)
+    assert spawn.calls == [] and server._running == set() and server._owners == {}
+    assert _kinds(writer.frames()) == ["READY", "STARTED", "EXIT"]
+    assert writer.frames()[-1][1]["signal"] == 9
+    later, _writer = await _open(server, _project_start())  # 之後再開的照常
+    spawn.procs[0].finish(0)
+    await later
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        {"kind": "evolution", "owner": "Game"}, {"kind": "mcp", "owner": "Game"},
+        {"kind": ["project"], "owner": "Game"}, {"kind": "project", "owner": ".."},
+        {"kind": "project", "owner": "a/b"}, {"kind": "project", "owner": None},
+        {"kind": "project"}, {"kind": "project", "owner": "Game", "all": True},
+    ],
+)
+async def test_stop_only_takes_one_agent_or_project(document):
+    server, _spawn = _stoppable()
+    task, _writer = await _open(server, _project_start())
+    frames = await _session(server, _hello(mode="stop"), _start_frame(document))
+    assert frames[-1] == ("ERROR", {"code": "rejected"}) and server.killed == []
+    server.hooks.kill_group(next(iter(server._direct)))
+    await task
+
+
+async def test_stop_needs_the_token():
+    server, _spawn = _stoppable()
+    task, _writer = await _open(server, _project_start())
+    frames = await _stop(server, token="cd" * 32)
+    assert frames == [("ERROR", {"code": "auth"})] and server.killed == []
+    server.hooks.kill_group(next(iter(server._direct)))
+    await task
+
+
+async def test_the_proxy_client_and_the_server_agree_on_stop(tmp_path, monkeypatch):
+    """兩端真的接起來：proxy 的 ``stop_owner`` 對真的伺服器程式."""
+    monkeypatch.setattr(srv, "STOP_SECONDS", 1.0)
+    monkeypatch.setattr(srv, "SWEEP_PAUSE_SECONDS", 0.005)
+    server, spawn = _stoppable()
+    task, _writer = await _open(server, _project_start())
+    (tmp_path / kfr.TOKEN_NAME).write_text(TOKEN, encoding="ascii")
+    sessions = []
+
+    class Pipe(FakeWriter):
+        def __init__(self, reader):
+            super().__init__()
+            self.reader = reader
+
+        def write(self, data):
+            self.reader.feed_data(bytes(data))
+
+        def close(self):
+            if not self.closed:
+                self.closed = True
+                self.reader.feed_eof()
+
+    async def connect(_path):
+        there, back = asyncio.StreamReader(), asyncio.StreamReader()
+        sessions.append(asyncio.ensure_future(server.handle(there, Pipe(back))))
+        return back, Pipe(there)
+
+    async def ask(owner):
+        return await ec.stop_owner(
+            tmp_path, sorted(HELLO_PORTS), "project", owner, connect=connect, timeout=15
+        )
+
+    server.hooks.processes = _Noisy(es.ALTERED)
+    assert await ask("Game") is False  # 停了，但伺服器說還不能確定都沒了：照實回
+    assert server.killed == [spawn.procs[0].pid]
+    server.hooks.processes = None
+    assert await ask("Game") is True
+    assert await ask("..") is False
+    (tmp_path / kfr.TOKEN_NAME).write_text("cd" * 32, encoding="ascii")
+    assert await ask("Game") is False
+    await asyncio.gather(task, *sessions)
+
+
+# ── 時間上限照種類（ADR-0363）───────────────────────────────────────────────────────
+
+
+def _seconds(document, seconds):
+    try:
+        return es.check_start(
+            {**document, "max_seconds": seconds}, spec=kspec, hello_ports=HELLO_PORTS,
+            server_pid=SERVER_PID,
+            layout=es.Layout(
+                rw=(PD, MCP, "/srv/touka-projects"), ro=(SKILLS,), state=STATE,
+                exec_paths=EXEC_PATHS,
+            ),
+        ).max_seconds
+    except es.Rejected as exc:
+        return exc.reason
+
+
+def test_only_agent_and_project_commands_may_run_for_hours():
+    assert es.LONG_MAX_SECONDS == 28_830
+    for document in (_start(), _project_start()):
+        assert _seconds(document, 28_830) == 28_830
+        assert _seconds(document, 28_831) == "max_seconds"
+        assert _seconds({**document, "io": "stdio"}, 901) == "max_seconds"
+    assert _seconds(_start("evolution", "skill"), 900) == 900
+    assert _seconds(_start("evolution", "skill"), 901) == "max_seconds"
 
 
 # ── 其他（頻率、命令列、kernel、啟動失敗時保持存活）──────────────────────────────────
@@ -1468,12 +1875,13 @@ async def test_direct_child_is_skipped_by_the_sweep_until_it_is_reaped():
         return proc
 
     server = _server(spawn)
-    assert await server.launch("e" * 32, ["/launcher"]) is proc
-    assert server._running == {"e" * 32: PROC_PID} and server._direct == {PROC_PID}
+    claim = server.admit("agents", "Alice")
+    assert await server.launch(9, ["/launcher"], claim=claim) is proc
+    assert server._running == {9} and server._direct == {PROC_PID: 9}
     proc.finish(0)
     for _ in range(3):
         await asyncio.sleep(0)
-    assert server._direct == set() and not server._waiters
+    assert server._direct == {} and not server._waiters
 
 
 def _selftest_server(proc):
@@ -1676,8 +2084,8 @@ async def test_spawn_failure_releases_the_exec_id():
 
     server = _server(spawn)
     with pytest.raises(OSError):
-        await server.launch("e" * 32, ["/launcher"])
-    assert server._running == {}
+        await server.launch("e" * 32, ["/launcher"], claim=server.admit("agents", "Alice"))
+    assert server._running == set()
 
 
 def test_an_argparse_that_exits_is_still_a_usage_error(monkeypatch):

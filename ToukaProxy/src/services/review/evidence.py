@@ -107,7 +107,10 @@ DENIED_BY_REVIEWER = "denied by the Auto reviewer"
 # 輪到 Auto 審查時這一輪已按停止或已結束（ADR-0354）：不問人、不跑
 STOPPED_BEFORE_REVIEW = "not run: this turn was stopped or has ended before the review"
 # 準備、等人核准、執行中或剛跑完時這一輪停止或結束了（ADR-0318 2026-12-16 修訂）：不送審
-STOPPED_BEFORE_FINISH = "this turn was stopped or has ended before the verification finished"
+STOPPED_BEFORE_FINISH = (
+    "this turn was stopped or has ended, or the project, the soul or the account it works for "
+    "changed"
+)
 NO_ISOLATED_ENVIRONMENT = "requires an isolated execution environment, but none is available"
 AGENT_BUSY = "not run: this agent is being reset or deleted"  # ADR-0293 R11
 CARD_UNSHOWABLE_COMMAND = (  # ADR-0346：人在場，但卡片畫不出 shell 的讀法，沒有問人

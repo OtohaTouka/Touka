@@ -17,6 +17,7 @@ from src.models.identity import AgentIdentity
 from src.models.policy import PolicyContext
 from src.services import destructive_ops
 from src.services.approval_flow import approval_card_incomplete
+from src.services.command_ownership import call_owner
 from src.services.execution_broker import spawn_exec
 from src.services.git_write import GitStep, GitWriteRefused, commit, new_branch
 from src.services.isolation.agent_command import command_scope, prepare_command, take_grant
@@ -37,6 +38,7 @@ from src.services.process_registry import (
     terminate_process_tree,
 )
 from src.services.project_root_gate import check_project_root
+from src.services.running_commands import running_commands
 from src.services.tool_errors import (
     PERMISSION_DENIED,
     UPSTREAM_ERROR,
@@ -221,15 +223,18 @@ async def git_write(action: str = "", **kwargs: Any) -> str:
         "paths": kwargs.get("paths"),
     }
     branch = str(public["branch"] or "")
+    since = running_commands.mark()  # 讀專案之前（ADR-0363）
     if action not in ACTIONS:
         return build_tool_error(VALIDATION_ERROR, "Use commit or new_branch.", reason="bad_action")
     try:
         identity = _caller(kwargs, action, public)
         root, runner = await _runner(kwargs, identity, public)
-        ctx = kwargs.get("_ctx") or {}
+        ctx, session_id = kwargs.get("_ctx") or {}, kwargs.get("session_id")
+        project_id = await session_project_id(ctx, session_id)
+        owner = call_owner(identity, ctx, session_id, project_id, root, since)
 
         def stopped() -> bool:
-            return own_turn_over(ctx)
+            return own_turn_over(ctx) or running_commands.called_off(owner) is not None
 
         if action == "new_branch":
             await new_branch(str(root), runner, identity, branch=branch, stopped=stopped)

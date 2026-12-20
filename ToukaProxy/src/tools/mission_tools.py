@@ -35,14 +35,20 @@ from src.services import continuity_events
 from src.services.approval_flow import CommandApprover
 from src.services.auto_reviewer import auto_reviewer
 from src.services.autonomy import autonomy_service
+from src.services.command_ownership import call_owner
 from src.services.dispatch_callback_store import get_callback_store
 from src.services.hooks.lifecycle import notify_task_completed, notify_tasks_created
 from src.services.hooks.tool_hooks import STOPPED_REASON
-from src.services.isolation.policy import session_project_id_strict, session_project_root
+from src.services.isolation.policy import (
+    session_project_id,
+    session_project_id_strict,
+    session_project_root,
+)
 from src.services.mission_conversation import ConversationLookupError, board_conversation
 from src.services.mission_status import PLAIN_PROGRESS_WORDS, board_text, task_status_parts
 from src.services.parent_turn import review_should_stop
 from src.services.resource_manager import resource_manager
+from src.services.running_commands import running_commands
 from src.services.subagent_registry import subagent_registry
 from src.services.tool_errors import (
     INTERNAL_ERROR,
@@ -361,6 +367,7 @@ async def _request_review(call: MissionCall, kwargs: dict[str, Any]) -> ActionOu
     request_review；BLOCKED_FOR_HUMAN→human-ack）。已做完的步驟在蒐證、跑驗證指令、呼叫審查
     模型之前就擋（不先花錢才失敗；ADR-0343 PR 2）。
     """
+    since = running_commands.mark()  # 讀專案之前（ADR-0363）
     task_id = kwargs.get("task_id")
     if not task_id:
         return ActionOutcome("Error: 'task_id' is required for request_review.")
@@ -408,6 +415,14 @@ async def _request_review(call: MissionCall, kwargs: dict[str, Any]) -> ActionOu
         project_lookup=lambda: session_project_id_strict(run_ctx, session_id),
     )
 
+    # 驗證指令的專案根只來自 session（不讀 project_id kwarg）
+    project_id = await session_project_id(run_ctx, session_id)
+    project_root = await session_project_root(run_ctx, session_id)
+    owner = call_owner(call.identity, run_ctx, session_id, project_id, project_root, since)
+
+    def _stopped() -> bool:
+        return review_should_stop(run_ctx) or running_commands.called_off(owner) is not None
+
     outcome = None
     try:
         outcome = await run_review_round(
@@ -430,13 +445,12 @@ async def _request_review(call: MissionCall, kwargs: dict[str, Any]) -> ActionOu
             auth_level=kwargs.get("auth_level", "Manual"),
             approver=approver,
             reviewer=reviewer,
-            # 驗證指令的專案根只來自 session（不讀 project_id kwarg）
-            project_root=await session_project_root(run_ctx, session_id),
+            project_root=project_root,
             # 讀和寫審查結論用同一組「目標＋對話」（ADR-0343）
             target_agent_id=call.target_agent_id,
             conversation=call.conversation,
             session_id=session_id,
-            stopped=lambda: review_should_stop(run_ctx),
+            stopped=_stopped,
         )
     finally:
         # 核准後審查若中途拋例外，已開的 verify 步驟以 internal_error 收尾

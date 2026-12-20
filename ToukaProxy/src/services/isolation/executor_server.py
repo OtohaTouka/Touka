@@ -42,9 +42,9 @@ import tempfile
 import time
 from collections import Counter, OrderedDict
 from dataclasses import dataclass
-from itertools import combinations
+from itertools import combinations, count
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Protocol, cast
+from typing import TYPE_CHECKING, NamedTuple, Protocol, cast
 
 from src.services.execution_broker import spawn_exec
 from src.services.isolation import executor_session as es
@@ -72,6 +72,7 @@ MAX_CONNECTIONS, MAX_PENDING = 256, 8  # 全部連線／還沒通過 HELLO 的�
 HELLO_SECONDS = 2.0
 MAINTAIN_SECONDS, ROOT_REPAIR_EVERY = 5.0, 12  # 掛載根每 12 次（約 60 秒）修一次
 SWEEP_SECONDS, SWEEP_PASSES, SWEEP_PAUSE_SECONDS = 30.0, 8, 0.05
+STOP_SECONDS = 10.0  # 停掉一個 owner 最多等多久
 SELFTEST_SECONDS, SELFTEST_RETRY_SECONDS = 30.0, 600.0
 RULESET_CACHE_SIZE = 2
 MAX_SOCKET_PATH_BYTES = 100
@@ -372,39 +373,40 @@ class RulesetCache:
             return os.dup(self._fds[key])
 
 
-def _proc_stat(pid: int) -> tuple[str, int, int] | None:
-    try:  # （狀態、ppid、sid）
-        fields = Path(f"/proc/{pid}/stat").read_bytes().rsplit(b")", 1)[-1].split()
-        return fields[0].decode("ascii"), int(fields[1]), int(fields[3])
-    except (OSError, IndexError, ValueError, UnicodeDecodeError):
-        return None
+class ProcInfo(NamedTuple):
+    """行程表的一列；``mark`` 是哪條指令的（沒打過標記 None、被改過 ``es.ALTERED``）."""
+
+    pid: int
+    parent: int
+    zombie: bool
+    mark: int | None
 
 
-def _proc_exec_id(pid: int) -> str | None:
-    try:  # 讀不到回 None；沒有這個變數回空字串
-        raw = Path(f"/proc/{pid}/environ").read_bytes()
-    except OSError:
+def parse_process(pid: int, stat_line: bytes, limits: bytes) -> ProcInfo | None:
+    """``/proc`` 的 stat 與 limits 兩個檔；正在被回收的（limits 是空的）回 None.
+
+    主執行緒先結束、別的執行緒還在跑的，狀態也寫 ``Z``：執行緒數大於 1 就不是殭屍，要殺。
+    """
+    if not limits:
         return None
-    prefix = es.EXEC_ID_ENV.encode("ascii") + b"="
-    found = next((item for item in raw.split(b"\0") if item.startswith(prefix)), b"")
-    return found[len(prefix) :].decode("ascii", "replace")
+    fields = stat_line.rsplit(b")", 1)[-1].split()
+    zombie = fields[0] == b"Z" and int(fields[17]) <= 1
+    return ProcInfo(pid, int(fields[1]), zombie, es.read_mark(limits.decode("ascii", "replace")))
 
 
 class ProcessTable(Protocol):
     """孤兒清掃看的行程表：真的是 ``LinuxProcesses``（``/proc``），單元測試換成假的."""
 
-    def children(self, parent: int) -> list[tuple[int, bool]]:
-        """父行程是 ``parent`` 的（pid、是不是殭屍）."""
+    def snapshot(self) -> list[ProcInfo]:
+        """看得到的全部行程（含殭屍）."""
         ...
 
     def reap(self, pid: int) -> None:
         """回收這個殭屍（只對這個 pid）."""
         ...
 
-    def kill_unless(
-        self, pid: int, parent: int, keep: Callable[[str | None, int | None], bool]
-    ) -> bool:
-        """``keep(exec id, sid)`` 不成立就殺掉；回傳有沒有殺."""
+    def kill_if(self, pid: int, stray: Callable[[ProcInfo], bool]) -> bool:
+        """``stray`` 還成立就殺掉；回傳有沒有殺."""
         ...
 
 
@@ -414,33 +416,38 @@ class LinuxProcesses:
     def __init__(self, exclude: Callable[[int], bool] | None = None) -> None:
         self._exclude = exclude or (lambda _pid: False)
 
-    def children(self, parent: int) -> list[tuple[int, bool]]:
-        """父行程是 ``parent`` 的（pid、是不是殭屍）。"""
-        found = []
+    @staticmethod
+    def info(pid: int) -> ProcInfo | None:
+        """讀一個行程；不在了回 None，一時讀不到照樣丟出去（不能當成不在）."""
+        try:
+            folder = Path(f"/proc/{pid}")
+            return parse_process(
+                pid, (folder / "stat").read_bytes(), (folder / "limits").read_bytes()
+            )
+        except (FileNotFoundError, ProcessLookupError):
+            return None
+
+    def snapshot(self) -> list[ProcInfo]:
+        """``/proc`` 裡的全部行程；容器的 1 號行程與伺服器自己不看（不能殺，也不是誰的）."""
         with os.scandir("/proc") as entries:
-            pids = [int(e.name) for e in entries if e.name.isdigit()]
-        for pid in pids:
-            info = None if self._exclude(pid) else _proc_stat(pid)
-            if info is not None and info[1] == parent:
-                found.append((pid, info[0] == "Z"))
-        return found
+            pids = {int(e.name) for e in entries if e.name.isdigit()} - {1, os.getpid()}
+        found = (self.info(pid) for pid in sorted(pids) if not self._exclude(pid))
+        return [info for info in found if info is not None]
 
     def reap(self, pid: int) -> None:
         """只對這個 pid ``waitpid(WNOHANG)``（不搶 asyncio 的回收）。"""
         with contextlib.suppress(OSError):
             os.waitpid(pid, os.WNOHANG)
 
-    def kill_unless(
-        self, pid: int, parent: int, keep: Callable[[str | None, int | None], bool]
-    ) -> bool:
-        """先 pidfd 釘住再讀 stat／environ（pid 被重用也不會殺錯）；``keep`` 不成立就 SIGKILL."""
+    def kill_if(self, pid: int, stray: Callable[[ProcInfo], bool]) -> bool:
+        """先 pidfd 釘住再重讀（pid 被重用也不會殺錯）；``stray`` 還成立就 SIGKILL."""
         try:
             pidfd = os.pidfd_open(pid)
         except OSError:
             return False
         try:
-            info = _proc_stat(pid)
-            if info is None or info[1] != parent or keep(_proc_exec_id(pid), info[2]):
+            info = self.info(pid)
+            if info is None or not stray(info):
                 return False
             signal.pidfd_send_signal(pidfd, signal.SIGKILL)
         except OSError:
@@ -451,32 +458,35 @@ class LinuxProcesses:
 
 
 def sweep_orphans(
-    table: ProcessTable, parent: int, *, direct: frozenset[int], running_ids: frozenset[str],
-    running_sids: frozenset[int],
-) -> int:
-    """收孤兒：環境的 exec id 或 sid 屬於仍在執行的指令才保留，結束的、不明的、讀不到的都殺.
+    table: ProcessTable, parent: int, *, direct: frozenset[int], running: frozenset[int],
+) -> frozenset[int]:
+    """收孤兒：標記屬於仍在執行的指令才保留，結束的、不明的都殺；改過標記的不管父行程是誰都殺.
 
-    直接子行程（asyncio 會回收）不碰；殭屍只回收；被殺的行程的子行程會再被收養，所以最多掃
-    ``SWEEP_PASSES`` 輪。回傳殺掉的數量。
+    直接子行程（asyncio 會回收）不當孤兒；殭屍只回收；被殺的行程的子行程會再被收養，所以最多掃
+    ``SWEEP_PASSES`` 輪。回傳最後一輪還看到的標記；父行程還在的殭屍不算（父行程帶著同一個標記）。
     """
 
-    def keep(exec_id: str | None, sid: int | None) -> bool:
-        return exec_id in running_ids or sid in running_sids
+    def stray(proc: ProcInfo) -> bool:
+        orphan = proc.parent == parent and proc.pid not in direct
+        return proc.mark == es.ALTERED or (orphan and proc.mark not in running)
 
-    killed = 0
+    seen: frozenset[int] = frozenset()
     for _ in range(SWEEP_PASSES):
         acted = False
-        for pid, zombie in table.children(parent):
-            if pid in direct:
-                continue
-            if zombie:
-                table.reap(pid)
-            elif table.kill_unless(pid, parent, keep):
-                killed, acted = killed + 1, True
+        processes = table.snapshot()
+        seen = frozenset(
+            proc.mark for proc in processes
+            if proc.mark is not None and (not proc.zombie or proc.parent == parent)
+        )
+        for proc in processes:
+            if not proc.zombie:
+                acted |= stray(proc) and table.kill_if(proc.pid, stray)
+            elif proc.parent == parent and proc.pid not in direct:
+                table.reap(proc.pid)
         if not acted:
             break
         time.sleep(SWEEP_PAUSE_SECONDS)
-    return killed
+    return seen
 
 
 def peer_pid(writer: asyncio.StreamWriter) -> int | None:
@@ -545,8 +555,13 @@ class ExecutorServer:
         self._require_root = require_root_interpreter
         self._token: str | None = None
         self._open = self._pending = 0
-        self._running: dict[str, int | None] = {}  # exec id → sid（＝群組長的 pid）
-        self._direct: set[int] = set()
+        self._marks = count(1)  # 每條指令一個標記（``es.mark_argument``）
+        self._running: set[int] = set()  # 還在跑的標記
+        # 標記 → （kind、owner）；指令結束後，它的行程真的都沒了才忘掉
+        self._owners: dict[int, tuple[str, str]] = {}
+        self._unseen: set[int] = set()  # 上一次清掃沒看到的；連續兩次都沒看到才忘掉
+        self._stops: Counter[tuple[str, str]] = Counter()  # （kind、owner）被停過幾次
+        self._direct: dict[int, int | None] = {}  # 還沒回收的直接子行程 → 標記（自測沒有）
         self._waiters: set[asyncio.Future[int]] = set()
         self._spawn_lock = asyncio.Lock()
         self._tests: dict[str, es.SelfTestLike] = {}
@@ -633,8 +648,12 @@ class ExecutorServer:
             return
         mode, ports = hello
         ready = self.framing.encode_json(self.framing.READY, self.ready(ports))
-        if await io.send(ready) and mode == "exec":
+        if not await io.send(ready):
+            return
+        if mode == "exec":
             await es.serve_exec(self, io, ports)
+        elif mode == "stop":
+            await es.serve_stop(self, io)
 
     # ── 一條指令（``executor_session`` 經 ``SessionHost`` 呼叫）─────────────────────────
 
@@ -695,46 +714,93 @@ class ExecutorServer:
         landlock = self.kernel.landlock
         return landlock.build_net_ruleset(landlock.LinuxLandlock(), ports)
 
-    async def launch(self, exec_id: str, argv: list[str], **kwargs: object) -> es.ChildProcess:
-        """先登記 exec id 再啟動（掃描拿同一把鎖，看不到啟動到一半的行程）。"""
+    def admit(self, kind: str, owner: str) -> es.Claim:
+        """START 通過了：記下這個 owner 到現在被停過幾次，啟動前比對."""
+        return es.Claim(kind, owner, self._stops[kind, owner])
+
+    def new_mark(self) -> int:
+        """下一條指令的標記."""
+        return next(self._marks)
+
+    async def launch(
+        self, mark: int, argv: list[str], *, claim: es.Claim, **kwargs: object
+    ) -> es.ChildProcess:
+        """先登記標記再啟動（掃描與 ``stop_owner`` 拿同一把鎖，看不到啟動到一半的行程）。"""
+        owner = (claim.kind, claim.owner)
         async with self._spawn_lock:
-            self._running[exec_id] = None
+            if self._stops[owner] != claim.stops:
+                raise es.CalledOff
+            self._running.add(mark)
+            self._owners[mark] = owner
             try:
                 proc = await self.hooks.spawn(*argv, **kwargs)
             except BaseException:
-                self._running.pop(exec_id, None)
+                self._running.discard(mark)
+                del self._owners[mark]
                 raise
-            self._running[exec_id] = proc.pid
-            self._track(proc)
+            self._track(proc, mark)
         return proc
 
-    def _track(self, proc: es.ChildProcess) -> None:
+    def _track(self, proc: es.ChildProcess, mark: int | None = None) -> None:
         """直接子行程交給 asyncio 回收；回收之前掃描一律跳過它。"""
         pid, waiter = proc.pid, asyncio.ensure_future(proc.wait())
-        self._direct.add(pid)
+        self._direct[pid] = mark
         self._waiters.add(waiter)
-        waiter.add_done_callback(lambda w: (self._direct.discard(pid), self._waiters.discard(w)))
+        waiter.add_done_callback(lambda w: (self._direct.pop(pid, None), self._waiters.discard(w)))
 
     def kill_group(self, pid: int) -> None:
         """SIGKILL 整個行程群組。"""
         self.hooks.kill_group(pid)
 
-    async def finished(self, exec_id: str) -> None:
+    async def finished(self, mark: int) -> None:
         """取消登記，馬上收掉這條指令留下的行程。"""
-        self._running.pop(exec_id, None)
+        self._running.discard(mark)
         await self.sweep()
 
-    async def sweep(self) -> int:
-        """收孤兒（在執行緒裡；拿著啟動鎖，看到的登記是一致的）。"""
-        if self.hooks.processes is None:
-            return 0
+    async def stop_owner(self, kind: str, owner: str) -> dict[str, object]:
+        """停掉這個 owner 的全部指令，等行程真的沒了（上限 ``STOP_SECONDS``）才回（ADR-0363）.
+
+        先取消登記再殺：逃出行程群組的（setsid）不再算「還在跑的指令」，孤兒清掃才會收掉它們。
+        已經通過 START、還沒啟動的也開不起來（``admit`` 記的次數對不上）。``clean`` 是有沒有收
+        乾淨：連續兩次清掃都看不到帶著這個 owner 標記的行程，標記才會忘掉（``sweep``）。
+        """
+        key = (kind, owner)
         async with self._spawn_lock:
-            sids = frozenset(sid for sid in self._running.values() if sid is not None)
-            return await asyncio.to_thread(
-                sweep_orphans, self.hooks.processes, self.server_pid,
-                direct=frozenset(self._direct), running_ids=frozenset(self._running),
-                running_sids=sids,
-            )
+            self._stops[key] += 1
+            mine = {mark for mark in self._running if self._owners[mark] == key}
+            self._running -= mine
+            for pid, mark in self._direct.items():  # 還沒回收才殺（pgid 不會被重用）
+                if mark is not None and self._owners.get(mark) == key:
+                    self.kill_group(pid)
+        deadline = time.monotonic() + STOP_SECONDS
+        while key in self._owners.values() and time.monotonic() < deadline:
+            await self.sweep()
+            await asyncio.sleep(SWEEP_PAUSE_SECONDS)
+        clean = key not in self._owners.values()
+        if not clean:
+            logger.warning("Executor could not stop every process of one owner in time")
+        return {"stopped": len(mine), "clean": clean}
+
+    async def sweep(self) -> None:
+        """收孤兒（在執行緒裡；拿著啟動鎖，看到的登記是一致的），忘掉已經沒有行程的標記.
+
+        有行程改過標記時認不出是誰的，這一次誰的都不忘：之前跑過指令的 owner 就停不乾淨（偏嚴）。
+        """
+        async with self._spawn_lock:
+            seen: frozenset[int] = frozenset()
+            before, self._unseen = self._unseen, set()  # 中途出錯或有人改過標記，就從頭數
+            if self.hooks.processes is not None:
+                seen = await asyncio.to_thread(
+                    sweep_orphans, self.hooks.processes, self.server_pid,
+                    direct=frozenset(self._direct), running=frozenset(self._running),
+                )
+            if es.ALTERED in seen:
+                logger.warning("Executor found a process that changed the mark of its command")
+                return
+            unseen = self._owners.keys() - self._running - seen - set(self._direct.values())
+            for mark in unseen & before:
+                del self._owners[mark]
+            self._unseen = unseen
 
     # ── 啟動 ─────────────────────────────────────────────────────────────────────────
 
