@@ -279,6 +279,7 @@
 - 檔案動詞的結構化錯誤（ADR-0363）：`edit` 的文字不是剛好一處、`write` 覆寫讀過之後被別人改過的檔、`undo` 時檔案又變過、不是 UTF-8 或二進位檔、搜尋的參數超出範圍或規則式不能用，都回 `validation_error`（`suggestion` 說怎麼做）；沒有可以復原的改動、搜尋的資料夾不存在回 `resource_not_found`。成功的 `edit`、`insert` 照舊回 `{"ok": true, "message", "preview"}`。
 - 工具帶回的圖（ADR-0363 PR 3a，`services/tool_images.py`）：`read` 讀到 PNG／JPEG／WebP（看檔頭，≤ 4 MB）與 MCP 工具的 `image` 內容，由 `execute_to_queue(images=ToolImages(...))` 收下，文字結果只有一行；畫面事件與工具紀錄沒有圖。放進請求的形狀：Claude `tool_result` 裡的 `image`、Responses `function_call_output` 的 `input_image`、Gemini `functionResponse.parts[].inlineData`、Chat 在整組 `tool` 訊息後加一則 `user` 訊息。最多 14 張、12 MB，超過一次降到最新 8 張、6 MB 以下；帶圖的一輪被廠商拒絕（400／404／413／415／422，或 200 之後的同類錯誤）時，全部換成一句話再送一次；同一則回覆第二次被拒絕就不再給圖。只給 `model_rules.sees_tool_images` 的模型。
 - `read` 的 `pages`（ADR-0363 PR 3b，`services/document_text.py`）：`3` 或 `5-12`，用在 PDF（第幾頁，一次最多 20 頁）與 `.ipynb`（第幾格）；寫錯回一句怎麼寫。輸出一次最多 36,000 字，結尾寫下一段的 `pages`。單一頁或單一格太長時只給開頭並註明。`.ipynb` 給了 `view_range` 就照原文讀，超過 10 MB 只能這樣讀；PDF 不看 `view_range`。
+- `web_fetch(url, offset?, pages?)`（ADR-0363 PR 5）：讀一個公開網頁或 PDF。網址寫法不對回 `validation_error`；這段對話沒出現過、一則回覆的次數用完回 `permission_denied`；不是公網、連不上、太大、看不懂的檔回 `upstream_error`，訊息不帶內部位址。成功是純文字，結尾寫下一段的 `offset`。
 - 審批卡事件 `tool_approval_request` 多選填欄位 `hook_reason`：PreToolUse hook 要求確認時才有（沒有理由時是空字串）；這種卡不送審查員，無人在場直接拒絕。
 - 工具結果：PreToolUse hook 擋下時回 `permission_denied`（`reason: "hook_denied"`、`hook_reason`）；工具在等 PreToolUse hook 時這個對話被停止，hook 跑完後不執行，回 `permission_denied`（`reason: "stopped_by_user"`）；hook 的補充說明以 `hook_output` 鍵（JSON 結果，標 `trust: "untrusted"`）或 `<hook_output>` 區塊（文字結果）接在工具結果後面。
 - 模型失敗：OpenAI 相容 API 回 200 但內容讀不懂或不是物件時，這一輪是一般的模型失敗（`RoundError`），UI 串流以 `generation: "error"` 結束。結束前多送一則 `touka_progress`（`kind: generation_failure`，帶 `error_type`；人類 admin 另帶消毒過的廠商原文 `detail`），串流結束事件的欄位不動。
@@ -622,7 +623,7 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 - 使用者各自授權的 MCP（ADR-0281 T1）：只在人在場、和靈魂的前景對話時，ToolLayer 為 `oauth_user` 的伺服器帶身分列出（先做只讀的授權查詢，沒授權不連；第一次連線最多等 5 秒，逾時這一輪不列；連線還在跑或失敗後 60 秒內這一輪直接略過）；其他情況、`oauth_client_credentials` 與 enterprise 一律不列。還沒連線的共享 MCP 不列成工具，名字寫在每輪會變動的 `<mcp_unavailable>` 區塊。
 - 靈魂與自訂模型的工具清單（`enabled_tools`，ADR-0281 T2）：比對只用 `utils/soul_tool_selection.py`。內建與記憶工具比名稱；MCP 只認恰好一個斜線的 `伺服器/工具`，比（伺服器, 工具）這一對；舊長名 `伺服器__工具` 照舊比廣告名；舊短名、只寫伺服器名、含萬用字元、兩個以上斜線都不生效（舊短名只在靈魂自己的執行檢查，每個靈魂記一次警告）。`/v1/tools_stats` 的 MCP 條目附加 `server`、`tool` 欄位給畫面存檔用。
 - 子代理：用自己組裝出的清單，不沿用父代理；`dispatch_subagent` 與 `dispatch_subagent_group` 從請求與清單都拿掉。
-- 成對的工具一起開：`execute_command` 的非同步流程會叫模型之後呼叫 `get_command_result` 取結果（`tools/terminal.py`）。工具清單勾了 `execute_command` 而且它真的列出時，`get_command_result`、`stop_command` 與 `cite_owner_message`（ADR-0357，還要符合它自己的列出條件）一起列出（ADR-0281 T2 的 `TOOL_COMPANIONS`）；它們照樣先經過政策與角色權限，舊名 `bash` 不帶。兩個派工工具同樣帶上 `read_subagent_output`（ADR-0359）。`/v1/tools_stats` 的 `tool_companions` 給畫面標示。
+- 成對的工具一起開：勾了 `research` 就有 `web_fetch`（ADR-0363 PR 5）。`execute_command` 的非同步流程會叫模型之後呼叫 `get_command_result` 取結果（`tools/terminal.py`）。工具清單勾了 `execute_command` 而且它真的列出時，`get_command_result`、`stop_command` 與 `cite_owner_message`（ADR-0357，還要符合它自己的列出條件）一起列出（ADR-0281 T2 的 `TOOL_COMPANIONS`）；它們照樣先經過政策與角色權限，舊名 `bash` 不帶。兩個派工工具同樣帶上 `read_subagent_output`（ADR-0359）。`/v1/tools_stats` 的 `tool_companions` 給畫面標示。
 - `/v1/debug/execute`：人按的執行，不核對清單（行為不變）。
 - 模型迴圈建立的執行器若沒開核對，`run_react_loop` 在送出上游之前以 `ToukaException(SYSTEM_ERROR)`（1000）中止，不執行任何工具。
 - 端點、請求／回應 schema 與 OpenAPI 不變；沒有新錯誤碼。

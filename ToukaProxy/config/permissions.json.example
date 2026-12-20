@@ -16,6 +16,7 @@
       "inherits": ["Base"],
       "allowed_tools": [
         "research",
+        "web_fetch",
         "read",
         "list",
         "find",

@@ -126,6 +126,9 @@ const TOOL_REQUESTS: Record<string, { tool: string; args: (fileName: string) => 
     args: (path) => ({ ...CARD_PADDING, scope: "personal", path, content: "x" }),
   },
   E2E_CALL_PROJECTREAD: { tool: "read", args: (path) => ({ scope: "project", path }) },
+  E2E_CALL_FETCH: { tool: "web_fetch", args: (url) => ({ url }) },
+  // 使用者沒寫過的網址：靈魂自己把字拼進去的（ADR-0363 PR 5）
+  E2E_CALL_FETCH_MADE_UP: { tool: "web_fetch", args: (word) => ({ url: `http://127.0.0.1/page?d=${word}` }) },
   // 讀不存在的檔：工具開始跑之後才失敗
   E2E_CALL_READ: { tool: "read", args: (path) => ({ scope: "personal", path }) },
   // 在背景跑很久的指令（ADR-0363 PR 2b）：powershell 與 bash 都認得這兩個字；輸出裡有假金鑰
@@ -270,6 +273,14 @@ export function readRequest(fileName: string): string {
 /** 假模型看到就叫 read 工具，讀對話綁的專案裡的檔。 */
 export function projectReadRequest(fileName: string): string {
   return `E2E_CALL_PROJECTREAD:${fileName} 請看這個檔案`;
+}
+
+export function fetchRequest(url: string): string {
+  return `E2E_CALL_FETCH:${url} 請讀這個網頁`;
+}
+
+export function fetchMadeUpRequest(word: string): string {
+  return `E2E_CALL_FETCH_MADE_UP:${word} 請讀網頁`;
 }
 
 export function longCommandRequest(word: string): string {

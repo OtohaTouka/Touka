@@ -21,6 +21,7 @@
     "default": "dangerous",
     "tools": {
       "research": "read_only",
+      "web_fetch": "read_only",
       "read": "read_only",
       "list": "read_only",
       "find": "read_only",

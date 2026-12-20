@@ -76,6 +76,7 @@ from src.services.rhythm_service import rhythm_service
 from src.services.running_commands import RUNS_FOR_KEY, TURN_MARK_KEY, running_commands
 from src.services.sliding_window_service import sliding_window_service
 from src.services.soul_service import soul_service
+from src.services.web_access import WEB_ACCESS_KEY, web_access_for
 from src.utils import user_intent
 from src.utils.async_db import (
     PLACEHOLDER_PROJECT_ID,
@@ -464,6 +465,8 @@ async def _execute_single_pulse(
             "session_id": final_session_id,
             "identity": identity,
             "agent_id": agent_id,
+            # 搜尋找到的與讀過的頁裡的連結才抓得到；排程的提示不算人打的字（ADR-0363 PR 5）
+            WEB_ACCESS_KEY: web_access_for((agent_id, final_session_id)),
             "is_model_overridden": bool(model_override),
             "enable_autonomy": True,
             "pulse_rounds": pulse_slots,

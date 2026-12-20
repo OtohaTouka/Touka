@@ -18,6 +18,7 @@ from typing import Any
 
 import httpx
 from src.services import tool_errors
+from src.services.web_access import web_access_of
 from src.utils.progress_events import tool_retry_event
 
 logger = logging.getLogger(__name__)
@@ -284,6 +285,12 @@ _PROVIDERS = {
 }
 
 
+def _remember_urls(ctx: Any, items: list[dict[str, Any]]) -> None:
+    """``web_fetch`` 可以接著讀這些（ADR-0363 PR 5）：只收搜尋引擎的網址欄位，不從文字裡找."""
+    if access := web_access_of(ctx):
+        access.known.add(item.get("url") for item in items)
+
+
 async def research(query: str, source: str = "auto", **kwargs: Any) -> str:
     """整合式外部調研入口（備援鏈，ADR-0091）.
 
@@ -334,6 +341,7 @@ async def research(query: str, source: str = "auto", **kwargs: Any) -> str:
             last_unavailable = prov
             continue
         if normalized.get("items") or normalized.get("answer"):
+            _remember_urls(kwargs.get("_ctx"), normalized.get("items") or [])
             return _format_results(_PROVIDER_LABELS.get(prov, prov), normalized)
         # 有跑但空結果 → auto 模式續試下一個供應者
 
