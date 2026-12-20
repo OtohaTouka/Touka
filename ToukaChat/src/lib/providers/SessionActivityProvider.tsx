@@ -30,10 +30,13 @@ interface SessionActivityValue {
   clearStale: () => void;
   /** 這段對話還在跑的子代理（chat-readability A2 PR B）；靠查詢，最多晚 8 秒。 */
   subagentsOf: (sessionId: string) => readonly RunningSubagentActivity[];
+  /** 這段對話有沒有還沒結束的背景指令：有就回「第幾次查到的」，每次查都會換，拿來重讀內容（ADR-0363）。 */
+  commandsOf: (sessionId: string) => number | null;
 }
 
 const NO_SUBAGENTS: readonly RunningSubagentActivity[] = [];
 const NO_SUBAGENT_SESSIONS: SubagentsBySession = new Map();
+const NO_COMMANDS = { sessionIds: [] as readonly string[], sequence: 0 };
 
 const SessionActivityContext = createContext<SessionActivityValue>({
   statusOf: () => null,
@@ -42,6 +45,7 @@ const SessionActivityContext = createContext<SessionActivityValue>({
   staleSessionId: null,
   clearStale: () => {},
   subagentsOf: () => NO_SUBAGENTS,
+  commandsOf: () => null,
 });
 
 const NO_BACKGROUND: SessionActivity['background'] = [];
@@ -71,6 +75,7 @@ function SessionActivityBody({ userId, chatVisible, children }: SessionActivityP
   const [activityTimes, setActivityTimes] = useState<Record<string, number>>({});
   const [staleSessionId, setStaleSessionId] = useState<string | null>(null);
   const [subagents, setSubagents] = useState(NO_SUBAGENT_SESSIONS);
+  const [commands, setCommands] = useState(NO_COMMANDS);
 
   // 查詢與串流結束的事件都不在 render 裡，讀最新值用這份
   const latest = useRef({ activeSessionId, chatVisible, sessions, streamingSessionIds, background, remoteStreams });
@@ -106,6 +111,7 @@ function SessionActivityBody({ userId, chatVisible, children }: SessionActivityP
     setRemoteStreams(streams);
     setBackground(activity.background);
     setSubagents(previous => groupSubagentsBySession(activity.subagents, previous));
+    setCommands(activity.commands.length ? { sessionIds: activity.commands, sequence } : NO_COMMANDS);
 
     const now = getSystemEpoch();
     const times: Record<string, number> = {};
@@ -129,6 +135,7 @@ function SessionActivityBody({ userId, chatVisible, children }: SessionActivityP
     setRemoteStreams(NO_STREAMS);
     setBackground(NO_BACKGROUND);
     setSubagents(NO_SUBAGENT_SESSIONS);
+    setCommands(NO_COMMANDS);
     logSSOTError(new Error('Session activity query failed'), 'SessionActivityProvider:poll');
   }, []);
 
@@ -193,9 +200,10 @@ function SessionActivityBody({ userId, chatVisible, children }: SessionActivityP
       staleSessionId: staleSessionId !== null && !isBusyStatus(statusOf(staleSessionId)) ? staleSessionId : null,
       clearStale,
       subagentsOf: id => subagents.get(id) ?? NO_SUBAGENTS,
+      commandsOf: id => (commands.sessionIds.includes(id) ? commands.sequence : null),
     };
   }, [awaitingApprovalSessionIds, pendingRequestSessionIds, streamingSessionIds, remoteStreams, background,
-    unseenIds, activityTimes, sessions, staleSessionId, clearStale, subagents]);
+    unseenIds, activityTimes, sessions, staleSessionId, clearStale, subagents, commands]);
 
   // 開著的對話跟上別處：訊號都來自這裡的查詢，不另開計時器（live-refresh）
   useLiveSessionRefresh({ sessionId: activeSessionId, enabled: chatVisible, remoteStreams,

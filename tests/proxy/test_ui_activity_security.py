@@ -164,7 +164,7 @@ def test_only_whitelisted_fields(client: TestClient) -> None:
     )
     activity_registry.record_finished("done-alice", "heartbeat", "Alice")
     body = _activity(client, HUMAN_ADMIN, since=0)
-    assert set(body) == {"streams", "background", "finished", "subagents", "cursor"}
+    assert set(body) == {"streams", "background", "finished", "subagents", "commands", "cursor"}
     assert body["background"] == [
         {"session_id": "sess-alice", "kind": "heartbeat", "current": 2, "total": 5}
     ]

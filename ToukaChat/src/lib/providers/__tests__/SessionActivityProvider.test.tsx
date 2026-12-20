@@ -55,7 +55,7 @@ vi.mock('../ChatProvider', () => ({
 
 const fetchMock = vi.mocked(fetchTouka);
 const session = (id: string, extra: Partial<Session> = {}): Session => ({ id, title: id, messages: [], updatedAt: 1, ...extra });
-const activity = (extra: Partial<SessionActivity> = {}): SessionActivity => ({ streams: [], background: [], finished: [], subagents: [], cursor: 100, ...extra });
+const activity = (extra: Partial<SessionActivity> = {}): SessionActivity => ({ streams: [], background: [], finished: [], subagents: [], commands: [], cursor: 100, ...extra });
 const subagent = (sessionId: string, callId: string) => ({ call_id: callId, session_id: sessionId, label: callId, goal_preview: null, started_at: 1 });
 const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
 const heartbeat = (id: string, current = 2, total = 5) => ({ session_id: id, kind: 'heartbeat', current, total });
@@ -402,6 +402,28 @@ describe('什麼時候留小點', () => {
     await mount();
     await poll({ finished: [{ session_id: 'b', finished_at: 1 }] });
     expect(stored()).toEqual(['b']);
+  });
+});
+
+describe('還沒結束的背景指令（ADR-0363 PR 2b）', () => {
+  it('有的對話每次查到都換一個數（拿來重讀內容）；沒有了就是 null', async () => {
+    await mount({ commands: ['a'] });
+    const first = value.commandsOf('a');
+    expect(first).not.toBeNull();
+    expect(value.commandsOf('b')).toBeNull();
+    await poll({ commands: ['a'] });
+    expect(value.commandsOf('a')).not.toBeNull();
+    expect(value.commandsOf('a')).not.toBe(first);
+    await poll({});
+    expect(value.commandsOf('a')).toBeNull();
+  });
+
+  it(`連續 ${MAX_ACTIVITY_FAILURES} 次查不到就清掉`, async () => {
+    await mount({ commands: ['a'] });
+    for (let attempt = 0; attempt < MAX_ACTIVITY_FAILURES; attempt++) {
+      await poll(new Response('{}', { status: 500 }));
+    }
+    expect(value.commandsOf('a')).toBeNull();
   });
 });
 

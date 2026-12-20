@@ -114,7 +114,8 @@ _ACTION = _levels(
 # ── 不用驗：停止、拒絕、取消、收回、切回 Manual、撤銷類與兩個必要的讀取 ──
 _NONE = _levels(
     _N,
-    "ui_sessions.stop_session_tasks", "ui_sessions.downgrade_session_to_manual",
+    "ui_sessions.stop_session_tasks", "ui_sessions.stop_session_command",
+    "ui_sessions.downgrade_session_to_manual",
     "tools_approval.reject_tool_call", "tools_approval.cancel_tool_interaction",
     "terminal.reject_command", "ui_interjections.retract_interjection",
     "dev_channel.revoke_credential", "local_bridge.delete_pairing", "local_bridge.revoke_folder",

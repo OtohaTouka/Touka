@@ -1061,7 +1061,7 @@ def test_a_mark_is_read_from_the_hard_limits(values, mark):
 
 
 def test_a_process_that_never_had_a_mark_may_set_its_own_limits():
-    """MCP 伺服器沒有標記，自己調低檔案鎖不算改標記（打過標記的調不回 unlimited）."""
+    """沒有標記的行程（例如自測）自己調低檔案鎖不算改標記；打過標記的調不回 unlimited."""
     assert es.read_mark(LIMITS.format("unlimited", "unlimited", 64, 64)) is None
 
 
