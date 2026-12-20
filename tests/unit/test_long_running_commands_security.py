@@ -675,6 +675,7 @@ def test_the_tool_tells_the_model_the_real_limits():
 async def test_at_most_four_background_commands_per_agent(shell: SimpleNamespace):
     shell.make = lambda: _Proc(hold=True)
     started = [json.loads(await _run(background=True)) for _ in range(4)]
+    assert {r["_shown_in"] for r in terminal._ASYNC_RESULTS.values()} == {("parent", "Alice")}
     refused = json.loads(await _run(background=True))
     assert refused["reason"] == "too_many_background_commands"
     assert [item["execution_id"] for item in refused["running"]] == [
