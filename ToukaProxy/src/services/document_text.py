@@ -52,12 +52,12 @@ def _sendable(text: str) -> str:
     return _CONTROL.sub("", _ANSI.sub("", text)).encode("utf-8", "replace").decode()
 
 
-def _clip(text: str, length: int, unit: str) -> str:
+def _clip(text: str, length: int, unit: str, hint: str = "") -> str:
     """太長的一頁或一格只給開頭，而且要說."""
     if length <= MAX_PAGE_CHARS:
         return text
-    note = f"(Only the first {MAX_PAGE_CHARS} of {length} characters of this {unit} are shown.)"
-    return f"{text[:MAX_PAGE_CHARS]}\n{note}"
+    note = f"Only the first {MAX_PAGE_CHARS} of {length} characters of this {unit} are shown."
+    return f"{text[:MAX_PAGE_CHARS]}\n({note}{hint})"
 
 
 def _more(next_one: int, total: int, unit: str) -> str:
@@ -194,7 +194,7 @@ def notebook_cells(
             if images:
                 del images.items[pictures:]  # 這一格沒顯示，它的圖也不送
             break
-        shown.append(_clip(text, len(text), "cell; view_range shows the file itself"))
+        shown.append(_clip(text, len(text), "cell", " view_range shows the file itself."))
         used += len(text) + 2  # 格子之間的空行
     end = first + len(shown) - 1
     head = f"--- Read {name} (cells {first} to {end} of {len(cells)}) ---\n"

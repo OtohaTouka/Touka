@@ -187,7 +187,7 @@ async def test_a_text_file_that_mentions_pdf_is_still_text(project: Path, name: 
 
 async def test_junk_before_the_header_of_a_pdf_is_allowed(project: Path):
     (project / "a.PDF").write_bytes(b"\r\n" + make_pdf("first"))
-    assert "first" in await _read("a.PDF")
+    assert "[Page 1]\nfirst" in await _read("a.PDF")
 
 
 async def test_a_pdf_in_the_personal_space(zone_data_root: Path):
@@ -212,6 +212,9 @@ async def test_only_two_at_the_same_time(project: Path, monkeypatch: pytest.Monk
         return {"total": 1, "texts": [["one", 3]]}
 
     monkeypatch.setattr(document_text, "_extract", extract)
+    # 排過隊的 Semaphore 會綁在那個事件迴圈上：用自己的，不影響別的測試
+    slots = asyncio.Semaphore(document_text._PDF_SLOTS._value)
+    monkeypatch.setattr(document_text, "_PDF_SLOTS", slots)
     (project / "a.pdf").write_bytes(make_pdf("one"))
     await asyncio.gather(*(_read("a.pdf") for _ in range(6)))
     assert max(most) == 2
@@ -323,8 +326,7 @@ async def test_a_cell_that_is_too_long_says_so(project: Path):
         make_notebook({"cell_type": "code", "source": "x" * 50_000})
     )
     shown = await _read("a.ipynb")
-    assert "Only the first 36000 of" in shown
-    assert "view_range" in shown
+    assert "characters of this cell are shown. view_range shows the file itself.)" in shown
     assert len(shown) < MAX_TOOL_RESULT_CHARS
 
 
