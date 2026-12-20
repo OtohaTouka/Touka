@@ -61,8 +61,8 @@ class AttendedContext:
     desk: GrantDesk
 
 
-def _own_web_turn(ctx: Any) -> bool:
-    """你本人從網頁開始、有人在場的那一輪；群聊、無痕的不算（是不是你的對話見 ``_full_intent``）."""
+def own_web_turn(ctx: Any) -> bool:
+    """你本人從網頁開始、有人在場的那一輪；群聊、無痕的不算（是不是你的對話見 ``full_intent``）."""
     requester = ctx.get("ui_requester")
     return (
         attended_turn(ctx)
@@ -75,7 +75,7 @@ def _own_web_turn(ctx: Any) -> bool:
     )
 
 
-def _full_intent(ctx: Any) -> AttendedIntent | None:
+def full_intent(ctx: Any) -> AttendedIntent | None:
     """開始這一輪時算好的原意，而且這一輪那則看得到全文；不是你的對話、點擊送出的沒有原意.
 
     沒有那則、太長或中間有附件標記也不用新標準。
@@ -85,6 +85,19 @@ def _full_intent(ctx: Any) -> AttendedIntent | None:
     if intent is None or intent.latest_missing or intent.latest_truncated:
         return None
     return intent
+
+
+def own_latest(ctx: Any, sent: SentState, text: str) -> OwnMessage:
+    """這一輪那則，寫成和較早的話同一種型別."""
+    return OwnMessage(
+        node_id=ctx["source_message_id"],
+        root_node_id=sent.edit_root_node_id,
+        seq=sent.seq,
+        project_id=sent.project_id,
+        scope_token=sent.scope_token,
+        text=text,
+        has_attachment=sent.has_attachment,
+    )
 
 
 def _default_model(spec: Any, model: str) -> bool:
@@ -139,8 +152,8 @@ def _turn_model(ctx: Any) -> str | None:
 
 async def attended_turn_context(ctx: Any, session_id: str | None) -> AttendedContext | None:
     """不看動作，只看這一輪能不能用新標準；請審查員看較早的話（``owner_citation``）也用這個."""
-    intent = _full_intent(ctx)
-    if intent is None or not _own_web_turn(ctx):
+    intent = full_intent(ctx)
+    if intent is None or not own_web_turn(ctx):
         return None
     try:
         scope = await _turn_project(ctx, session_id)
@@ -163,15 +176,7 @@ async def attended_turn_context(ctx: Any, session_id: str | None) -> AttendedCon
 
     if session_id is None or intent.latest is None or not await still_owned():
         return None
-    latest = OwnMessage(
-        node_id=ctx["source_message_id"],
-        root_node_id=sent.edit_root_node_id,
-        seq=sent.seq,
-        project_id=sent.project_id,
-        scope_token=sent.scope_token,
-        text=intent.latest,
-        has_attachment=sent.has_attachment,
-    )
+    latest = own_latest(ctx, sent, intent.latest)
     stream_id = ctx.get(TURN_STREAM_ID)
 
     def human_inputs() -> int | None:
