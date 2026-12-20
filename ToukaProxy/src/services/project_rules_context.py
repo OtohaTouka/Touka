@@ -26,7 +26,7 @@ from src.utils import project_rules_file as rules_file
 from src.utils.hidden_text import remove_hidden_characters
 from src.utils.project_rules_db import RULES_ALLOWED_SPACING
 from src.utils.repo_paths import MAX_REPO_PATH_BYTES, is_safe_part
-from src.utils.touka_dirs import SCAN_SKIP_NAMES
+from src.utils.touka_dirs import SCAN_LIMIT, SCAN_SKIP_NAMES
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -49,8 +49,8 @@ _NOTE = (
 _CUT = "\n(Only the first {size} KB is shown. Read the file for the rest.)"
 _ODD_TEXT = "\n(This file is not valid UTF-8: characters that could not be read were replaced.)"
 _NOT_OPENED = (
-    "(Touka could not read the project's AGENTS.md this time. Read it yourself before you work "
-    "on the project.)"
+    "(If this project has an AGENTS.md, Touka could not read it this time. Look for it yourself "
+    "before you work on the project.)"
 )
 _LEFT_OUT = (
     "({folder}/ has its own AGENTS.md or CLAUDE.md. It is not shown: this reply already has many "
@@ -85,7 +85,11 @@ class ProjectRules:
                 if folder in self._seen:
                     continue
                 self._seen.add(folder)
-                block = await asyncio.to_thread(self._block, folder, FOLDER_BYTES)
+                try:
+                    block = await asyncio.to_thread(self._block, folder, FOLDER_BYTES)
+                except Exception:  # 別層已經讀到的還是要給
+                    logger.exception("The rules of one project folder were skipped.")
+                    continue
                 if (size := len(block.encode())) > self._left:
                     block = _wrapped(_LEFT_OUT.format(folder="/".join(folder)))
                 else:
@@ -164,7 +168,9 @@ async def open_project_rules(project_id: str, ctx: PipelineContext) -> str:
             return block
     except Exception:
         logger.exception("The project rules could not be opened; this turn goes on without them.")
-    return _NOT_OPENED
+        return _NOT_OPENED
+    # 其他原因不是一時的，檔案工具也會拒絕：請靈魂自己讀也沒用
+    return _NOT_OPENED if verdict.reason == SCAN_LIMIT else ""
 
 
 def attach_rules(result_text: str, rules: str) -> str:

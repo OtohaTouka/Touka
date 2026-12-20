@@ -206,6 +206,21 @@ async def test_only_project_file_calls_that_worked(root: Path, rules: ProjectRul
     assert "NESTED" in await rules_for_call(ctx, "edit", project, "p1", worked=True)
 
 
+async def test_one_bad_folder_does_not_lose_the_others(
+    root: Path, rules: ProjectRules, monkeypatch: pytest.MonkeyPatch
+):
+    _put(root, "a/AGENTS.md", "OUTER")
+    real = ProjectRules._block
+
+    def block(self: ProjectRules, folder: tuple[str, ...], limit: int) -> str:
+        if folder == ("a", "b"):
+            raise RuntimeError
+        return real(self, folder, limit)
+
+    monkeypatch.setattr(ProjectRules, "_block", block)
+    assert "OUTER" in await rules.for_file("a/b/x.py")
+
+
 async def test_a_problem_with_the_rules_does_not_undo_the_work(
     rules: ProjectRules, monkeypatch: pytest.MonkeyPatch
 ):
@@ -321,15 +336,18 @@ async def test_the_rules_sit_inside_the_project_block(monkeypatch: pytest.Monkey
     assert used["project_rules"] > used["project_context"]
 
 
-@pytest.mark.parametrize(("allowed", "reason"), [(False, None), (True, "scan_limit")])
+@pytest.mark.parametrize(
+    ("allowed", "reason", "told"),
+    [(False, None, False), (True, "scan_limit", True), (True, "linked_root", False)],
+)
 async def test_no_rules_when_not_allowed_or_the_folder_is_refused(
-    monkeypatch: pytest.MonkeyPatch, root: Path, allowed: bool, reason: str | None
+    monkeypatch: pytest.MonkeyPatch, root: Path, allowed: bool, reason: str | None, told: bool
 ):
     _put(root, "AGENTS.md", "ROOT-RULES")
     system, ctx = await _layer(monkeypatch, root, allowed=allowed, reason=reason)
     assert "[name]" in system
     assert "ROOT-RULES" not in system
-    assert ("could not read the project's AGENTS.md" in system) is allowed  # 該有卻沒有的才說
+    assert ("could not read it this time" in system) is told  # 等一下就好的才請靈魂自己讀
     assert ctx[PROJECT_RULES_KEY] is None
 
 
@@ -339,7 +357,7 @@ async def test_the_chat_goes_on_when_the_folder_cannot_be_checked(
     await _layer(monkeypatch, root, allowed=True)
     monkeypatch.setattr(rules_module, "check_project_root", AsyncMock(side_effect=RuntimeError))
     ctx = PipelineContext(identity=SOUL, project_rules_allowed=True)
-    assert "could not read" in await rules_module.open_project_rules("p1", ctx)
+    assert "could not read it" in await rules_module.open_project_rules("p1", ctx)
     assert ctx[PROJECT_RULES_KEY] is None
 
 
