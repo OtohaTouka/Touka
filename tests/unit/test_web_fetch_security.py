@@ -554,7 +554,8 @@ async def test_control_characters_and_files_without_a_type(web: Web, access: Web
 async def test_a_pdf_is_read_by_page_and_a_broken_one_fails(
     web: Web, access: WebAccess, monkeypatch: pytest.MonkeyPatch
 ):
-    async def pages(_name: str, _raw: bytes, wanted: object) -> str:
+    async def pages(_name: str, _raw: bytes, wanted: object, *, from_web: bool) -> str:
+        assert from_web  # 不和本機的 PDF 搶名額
         return "Error: 'x' is encrypted." if wanted == "9" else f"pages {wanted}"
 
     monkeypatch.setattr(web_page, "pdf_pages", pages)
@@ -568,7 +569,7 @@ async def test_a_pdf_is_read_by_page_and_a_broken_one_fails(
 async def test_going_on_in_a_pdf_keeps_the_same_pages(
     web: Web, access: WebAccess, monkeypatch: pytest.MonkeyPatch
 ):
-    async def pages(*_args: object) -> str:
+    async def pages(*_args: object, **_kwargs: object) -> str:
         return "a" * 10
 
     monkeypatch.setattr(web_page, "pdf_pages", pages)
@@ -577,12 +578,17 @@ async def test_going_on_in_a_pdf_keeps_the_same_pages(
     assert 'Call again with offset=5 and pages="7".' in await _fetch(access, pages="7")
 
 
-async def test_where_a_given_address_leads_is_not_a_followed_link(web: Web, access: WebAccess):
-    moved = httpx.Response(301, headers={"location": "https://www.example.com/b"})
+@pytest.mark.parametrize(("host", "given"), [("www.example.com", True), ("other.com", False)])
+async def test_a_given_address_stays_given_only_on_its_own_site(
+    web: Web, access: WebAccess, host: str, given: bool
+):
+    """轉去別的網站算連結：不然壞網站每次轉去不同的地方，就繞過了連結的上限."""
+    moved = httpx.Response(301, headers={"location": f"https://{host}/b"})
     web.answer = lambda r: moved if r.url.path == "/a" else html("<a href='/c'>c</a>")
     await _fetch(access)
-    assert access.known.given(_parsed("https://www.example.com/b"))
-    assert not access.known.given(_parsed("https://www.example.com/c"))
+    assert _parsed(f"https://{host}/b") in access.known
+    assert access.known.given(_parsed(f"https://{host}/b")) is given
+    assert not access.known.given(_parsed(f"https://{host}/c"))
 
 
 async def test_nothing_at_that_place_is_not_an_empty_page(web: Web, access: WebAccess):

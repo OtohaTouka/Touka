@@ -207,7 +207,7 @@ def _charset(response: httpx.Response) -> str:
 
 
 async def _pdf(url: str, data: bytes, pages: object) -> str:
-    text = await pdf_pages(url, data, pages)
+    text = await pdf_pages(url, data, pages, from_web=True)
     if text.startswith("Error:"):  # 讀不了要算失敗，不能當成網頁的內容
         raise FetchRefusedError("pdf", problem=text.removeprefix("Error:").strip())
     return text

@@ -11,11 +11,13 @@ from src.services.document_text import MAX_PAGE_CHARS
 from src.services.prompt_blocks import ALL_BLOCK_TAGS
 from src.services.web_access import web_access_of
 from src.services.web_page import FetchRefusedError, fetch_page
-from src.utils.public_url import parse_public_url
+from src.utils.public_url import parse_public_url, site_of
 from src.utils.time_utils import get_current_epoch
 
 if TYPE_CHECKING:
+    from src.services.web_access import WebAccess
     from src.services.web_page import WebPage
+    from src.utils.public_url import PublicUrl
 
 KEEP_SECONDS = 15 * 60
 MAX_KEPT_PAGES = 40  # 全部靈魂合計
@@ -65,6 +67,13 @@ def _shown(page: WebPage, offset: int, pages: str | None) -> str:
     return neutralize_tags(head + (text or _nothing(page, offset)) + more, ALL_BLOCK_TAGS)
 
 
+def _same_place(access: WebAccess, wanted: PublicUrl, url: str) -> bool:
+    """人給的網址在自己的網站裡轉址（加 ``www``、換 ``https``）還算他給的；轉去別的網站當成連結."""
+    moved = parse_public_url(url)
+    same = moved is not None and site_of(moved.host) == site_of(wanted.host)
+    return same and access.known.given(wanted)
+
+
 async def web_fetch(url: str = "", offset: int = 0, pages: str | None = None, **kwargs: Any) -> str:
     """抓一頁給模型看；網址沒出現過、次數用完、不是公網都不抓."""
     wanted, access = parse_public_url(url), web_access_of(kwargs.get("_ctx"))
@@ -89,6 +98,6 @@ async def web_fetch(url: str = "", offset: int = 0, pages: str | None = None, **
         except FetchRefusedError as refused:
             return tool_errors.build_tool_error(tool_errors.UPSTREAM_ERROR, str(refused))
         _keep(key, page)
-    access.known.add([page.url], linked=not access.known.given(wanted))  # 轉址過去的算同一個
+    access.known.add([page.url], linked=not _same_place(access, wanted, page.url))
     access.known.add(page.links, linked=True)
     return _shown(page, offset, pages)
