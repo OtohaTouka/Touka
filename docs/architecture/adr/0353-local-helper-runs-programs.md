@@ -198,7 +198,7 @@
 6. **檔案工具看不到**可以跑程式的資料夾，回既有的錯誤碼。
 7. **Touka 照小幫手回報的 `removed` 更新設定頁的清單**，不再只看請求的改法。
 8. **Win32 函式與 DLL 是白名單**（`tests/lint/test_touka_local_win32_allowlist.py`）；DLL 上只能取名單上的函式，下標、`getattr`、`__getattr__`、`ctypes._*`、函式原型都擋。`ctypes.WinDLL` 只能直接呼叫，DLL 變數換個名字（`k2 = kernel32`）照樣認得；`ctypes` 不能取別名、不能星號匯入（能力邊界 lint）。這是擋不小心的寫法，刻意繞過（例如把 DLL 存進物件屬性）仍要靠審查。帶走訪結果開放（`add(..., scan=...)`）也只准主視窗。群組的 SID 用字串轉換取得。只有小幫手主視窗（`app.py`）能開、建、重設、忘掉可以跑程式的資料夾，靜態測試釘住。
-9. **基準檔** `exec_baseline\<路徑的 sha256>.json`（`v`、`path`、`taken_at`、`acl_applied: false`、`entries`）。3b 只寫不讀，收回時刪掉；PR 4 再接。
+9. **基準檔** `exec_baseline\<路徑的 sha256>.json`（`v`、`path`、`taken_at`、`acl_applied: false`、`entries`）。3b 只寫不讀，收回時刪掉；PR 4e 起只記人看過的（`rel`、`opened`、`sha256`）。
 
 ### 後果
 

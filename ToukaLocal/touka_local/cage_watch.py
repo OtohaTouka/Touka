@@ -201,11 +201,11 @@ class CageWatch:
 
     def _compare(self, state: _State, scan: ScanResult, base: dict[_Key, str]) -> None:
         """和人看過的比：相對路徑與雜湊。"""
-        now = {item.key: item for item in scan.auto_run if base.get(item.key) != item.sha256}
+        now = {item.mark: item for item in scan.auto_run if base.get(item.mark) != item.sha256}
         before = {**state.gone, **state.pending}
         left = shown_items(item for key, item in before.items() if key not in now)
         state.gone_more += len(before.keys() - now.keys()) - len(left)
-        state.gone = {item.key: item for item in left}
+        state.gone = {item.mark: item for item in left}
         state.pending, state.known, state.entries = now, set(base), scan.entries_seen
         state.told &= now.keys() | state.gone.keys()
         if now:

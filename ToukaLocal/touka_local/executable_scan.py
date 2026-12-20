@@ -66,7 +66,7 @@ class AutoRunItem:
     more: int = 0
 
     @property
-    def key(self) -> tuple[str, bool]:
+    def mark(self) -> tuple[str, bool]:
         """基準用這個認。"""
         return self.rel, self.opened
 
@@ -90,7 +90,7 @@ def shown_items(items: Iterable[AutoRunItem]) -> list[AutoRunItem]:
 
 def accepted(items: Iterable[AutoRunItem]) -> dict[tuple[str, bool], str]:
     """按了確認或「看過了」之後，基準要記的。設定有幾行沒列出來的不記：人沒看過整份。"""
-    return {item.key: item.sha256 for item in items if not item.more}
+    return {item.mark: item.sha256 for item in items if not item.more}
 
 
 @dataclass(frozen=True)
