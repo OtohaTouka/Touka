@@ -19,15 +19,19 @@ from src.services.execution_broker import spawn_exec
 if TYPE_CHECKING:
     from src.services.tool_images import ToolImages
 
-MAX_DOCUMENT_BYTES = 50 * 1024 * 1024
+_MB = 1024 * 1024
+MAX_PDF_BYTES = 50 * _MB
+MAX_NOTEBOOK_BYTES = 10 * _MB  # 在服務的行程裡解析：太大會卡住其他請求，也會放大成好幾倍的記憶體
 MAX_PAGE_CHARS = 36_000  # 加上說明仍在 tool_result_cap.MAX_TOOL_RESULT_CHARS（4 萬）以內
 MAX_PDF_PAGES = 20
 MAX_OUTPUT_CHARS = 8_000  # notebook 一個輸出
 PDF_SECONDS = 30
-_PDF_SNIFF_BYTES = 1024  # 規格容許開頭有別的東西
+_PDF_SLOTS = asyncio.Semaphore(2)  # 同時幾個行程；每個最多用 1 GB 記憶體，其他的排隊
+_PDF_SNIFF_BYTES = 1024  # 規格容許開頭有別的東西；副檔名不是 .pdf 的不算（程式和筆記會提到它）
 _CHILD = Path(__file__).resolve().parents[1] / "utils" / "pdf_text_child.py"
 _RANGE = re.compile(r"\s*(\d{1,6})\s*(?:-\s*(\d{1,6})\s*)?")
 _ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 BAD_RANGE = "Error: 'pages' must be one number or a range such as 5-12, counted from 1."
 
 
@@ -41,6 +45,19 @@ def parse_pages(pages: object) -> tuple[int, int | None] | None:
     first = int(found[1])
     last = int(found[2]) if found[2] else first
     return (first, last) if 1 <= first <= last else None
+
+
+def _sendable(text: str) -> str:
+    """拿掉控制字元與半個代理字元：檔案裡的字，不一定存得起來、送得出去."""
+    return _CONTROL.sub("", _ANSI.sub("", text)).encode("utf-8", "replace").decode()
+
+
+def _clip(text: str, length: int, unit: str) -> str:
+    """太長的一頁或一格只給開頭，而且要說."""
+    if length <= MAX_PAGE_CHARS:
+        return text
+    note = f"(Only the first {MAX_PAGE_CHARS} of {length} characters of this {unit} are shown.)"
+    return f"{text[:MAX_PAGE_CHARS]}\n{note}"
 
 
 def _more(next_one: int, total: int, unit: str) -> str:
@@ -73,27 +90,34 @@ async def _extract(raw: bytes, first: int, last: int) -> dict[str, Any]:
 _PDF_ERRORS = {
     "encrypted": "is encrypted, so its text cannot be read.",
     "slow": f"took longer than {PDF_SECONDS} seconds to read. Try fewer pages.",
-    "unreadable": "could not be read as a PDF. It may be damaged.",
+    "unreadable": "could not be read as a PDF. It may be damaged or too complex.",
 }
+
+
+def _page(text: str | None, length: int) -> str:
+    if text is None:
+        return "(this page could not be read)"
+    shown = _clip(_sendable(text), length, "page").strip()
+    return shown or "(no text: it may be a picture or a scan)"
 
 
 async def pdf_pages(name: str, raw: bytes, pages: object) -> str:
     """PDF 幾頁的文字."""
     if (wanted := parse_pages(pages)) is None:
         return BAD_RANGE
-    if len(raw) > MAX_DOCUMENT_BYTES:
-        return f"Error: '{name}' is larger than {MAX_DOCUMENT_BYTES // 1024 // 1024} MB."
+    if len(raw) > MAX_PDF_BYTES:
+        return f"Error: '{name}' is larger than {MAX_PDF_BYTES // _MB} MB."
     first = wanted[0]
     last = min(wanted[1] or first + MAX_PDF_PAGES - 1, first + MAX_PDF_PAGES - 1)
-    answer = await _extract(raw, first, last)
+    async with _PDF_SLOTS:
+        answer = await _extract(raw, first, last)
     if problem := _PDF_ERRORS.get(answer.get("error", "")):
         return f"Error: '{name}' {problem}"
     total, texts = answer["total"], answer["texts"]
     if not texts:
         return f"Error: '{name}' has {total} pages; page {first} does not exist."
     shown = "\n".join(
-        f"[Page {number}]\n{text.strip() or '(no text: it may be a picture or a scan)'}"
-        for number, text in enumerate(texts, first)
+        f"[Page {number}]\n{_page(*page)}" for number, page in enumerate(texts, first)
     )
     end = first + len(texts) - 1
     head = f"--- Read {name} (pages {first} to {end} of {total}) ---\n"
@@ -116,12 +140,15 @@ def _output(output: object, images: ToolImages | None) -> str:
     parts = [_joined(output.get("text")), _joined(data.get("text/plain"))]
     if output.get("output_type") == "error":
         trace = output.get("traceback")
-        parts.append("\n".join(map(str, trace)) if isinstance(trace, list) else "")
+        shown = "\n".join(map(str, trace)) if isinstance(trace, list) else ""
+        parts.append(shown or f"{output.get('ename')}: {output.get('evalue')}")
     for kind in ("image/png", "image/jpeg"):
         if kind in data:
             encoded = "".join(_joined(data[kind]).split())
             parts.append(images.take_encoded(encoded) if images else "[image not shown]")
-    text = _ANSI.sub("", "\n".join(str(part) for part in parts if part)).strip()
+    text = _sendable("\n".join(str(part) for part in parts if part)).strip()
+    if data and not text:
+        text = f"[output not shown: {', '.join(map(str, data))}]"
     if len(text) > MAX_OUTPUT_CHARS:
         text = text[:MAX_OUTPUT_CHARS] + "\n(the rest of this output is not shown)"
     return text
@@ -140,6 +167,11 @@ def notebook_cells(
     name: str, raw: bytes, pages: object, images: ToolImages | None
 ) -> str | None:
     """Jupyter notebook 的格子；不是看得懂的 notebook 回 None（照一般文字檔讀）."""
+    if len(raw) > MAX_NOTEBOOK_BYTES:
+        return (
+            f"Error: '{name}' is larger than {MAX_NOTEBOOK_BYTES // _MB} MB, too large to show "
+            "cell by cell. Use view_range to read some lines of the file itself."
+        )
     try:
         cells = json.loads(raw)["cells"]
     except (ValueError, KeyError, TypeError, RecursionError):
@@ -148,21 +180,25 @@ def notebook_cells(
         return None
     if (wanted := parse_pages(pages)) is None:
         return BAD_RANGE
+    if not cells:
+        return f"--- Read {name} (a notebook without cells) ---\n"
     first, last = wanted[0], min(wanted[1] or len(cells), len(cells))
     if first > len(cells):
         return f"Error: '{name}' has {len(cells)} cells; cell {first} does not exist."
     shown: list[str] = []
     used = 0
     for number in range(first, last + 1):
-        text = _cell(number, cells[number - 1], images)
+        pictures = len(images.items) if images else 0
+        text = _sendable(_cell(number, cells[number - 1], images))
         if shown and used + len(text) > MAX_PAGE_CHARS:
+            if images:
+                del images.items[pictures:]  # 這一格沒顯示，它的圖也不送
             break
-        shown.append(text[:MAX_PAGE_CHARS])
-        used += len(text)
+        shown.append(_clip(text, len(text), "cell; view_range shows the file itself"))
+        used += len(text) + 2  # 格子之間的空行
     end = first + len(shown) - 1
     head = f"--- Read {name} (cells {first} to {end} of {len(cells)}) ---\n"
-    text = head + "\n\n".join(shown) + _more(end + 1, len(cells), "cells")
-    return text.encode("utf-8", "replace").decode()
+    return head + "\n\n".join(shown) + _more(end + 1, len(cells), "cells")
 
 
 class ReadSink:
@@ -179,7 +215,10 @@ class ReadSink:
 
     def take(self, name: str, raw: bytes) -> str | None:
         """看得懂就回給模型看的文字；不是這幾種回 None，引擎照一般檔案讀."""
-        if b"%PDF-" in raw[:_PDF_SNIFF_BYTES]:
+        is_pdf = raw.startswith(b"%PDF-") or (
+            name.lower().endswith(".pdf") and b"%PDF-" in raw[:_PDF_SNIFF_BYTES]
+        )
+        if is_pdf:
             self._pdf = (name, raw)
             return ""
         if name.lower().endswith(".ipynb") and not self._raw:

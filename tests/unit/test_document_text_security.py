@@ -20,6 +20,7 @@ from src.services import document_text
 from src.services.tool_images import ToolImages
 from src.tools import file_verbs
 from src.tools import project_tools as pt
+from src.utils import pdf_text_child
 from src.utils.tool_result_cap import MAX_TOOL_RESULT_CHARS
 
 if TYPE_CHECKING:
@@ -29,8 +30,11 @@ PNG = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\0\1\2\3" * 8).decode()
 SOUL = AgentIdentity.for_role(agent_id="DocumentAgent", role="Owner")
 
 
+BROKEN = "broken"
+
+
 def make_pdf(*pages: str) -> bytes:
-    """手寫的最小 PDF：每頁一行字，空字串是沒有字的頁."""
+    """手寫的最小 PDF：每頁一行字，空字串是沒有字的頁，``BROKEN`` 是解不開的頁."""
     kids = " ".join(f"{4 + 2 * n} 0 R" for n in range(len(pages)))
     objects = [
         "<< /Type /Catalog /Pages 2 0 R >>",
@@ -42,7 +46,8 @@ def make_pdf(*pages: str) -> bytes:
         objects += [
             f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents {5 + 2 * n} 0 R "
             "/Resources << /Font << /F1 3 0 R >> >> >>",
-            f"<< /Length {len(body)} >>\nstream\n{body}\nendstream",
+            f"<< /Length {len(body)} {'/Filter /Odd ' if text == BROKEN else ''}>>\n"
+            f"stream\n{body}\nendstream",
         ]
     out, offsets = b"%PDF-1.4\n", []
     for number, content in enumerate(objects, 1):
@@ -80,11 +85,22 @@ def project(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     return root
 
 
-async def _read(name: str, box: ToolImages | None = None, **extra: Any) -> str:
-    return await file_verbs.verb_read(
+async def _call(verb: Any, name: str, **extra: Any) -> str:
+    return await verb(
         scope="project", path=name, session_id="chat-1", project_id="p1",
-        identity=SOUL, agent_id=SOUL.agent_id, _tool_images=box, **extra,
+        identity=SOUL, agent_id=SOUL.agent_id, **extra,
     )  # fmt: skip
+
+
+async def _read(name: str, box: ToolImages | None = None, **extra: Any) -> str:
+    return await _call(file_verbs.verb_read, name, _tool_images=box, **extra)
+
+
+def _locked(user_password: str) -> bytes:
+    writer, out = PdfWriter(clone_from=PdfReader(io.BytesIO(make_pdf("secret")))), io.BytesIO()
+    writer.encrypt(user_password, "owner", algorithm="RC4-128")
+    writer.write(out)
+    return out.getvalue()
 
 
 # --- PDF --------------------------------------------------------------------
@@ -135,11 +151,86 @@ async def test_a_bad_range_says_how_to_write_it(project: Path, pages: object):
 async def test_damaged_and_encrypted_files_say_so(project: Path):
     (project / "bad.pdf").write_bytes(b"%PDF-1.4 nothing here")
     assert "could not be read as a PDF" in await _read("bad.pdf")
-    writer, out = PdfWriter(clone_from=PdfReader(io.BytesIO(make_pdf("secret")))), io.BytesIO()
-    writer.encrypt("pw", algorithm="RC4-128")
-    writer.write(out)
-    (project / "locked.pdf").write_bytes(out.getvalue())
+    (project / "locked.pdf").write_bytes(_locked("pw"))
     assert "is encrypted" in await _read("locked.pdf")
+
+
+async def test_a_pdf_that_only_forbids_printing_can_be_read(project: Path):
+    (project / "a.pdf").write_bytes(_locked(""))
+    assert "[Page 1]\nsecret" in await _read("a.pdf")
+
+
+async def test_one_broken_page_does_not_hide_the_others(project: Path):
+    (project / "a.pdf").write_bytes(make_pdf("first", BROKEN, "third"))
+    shown = await _read("a.pdf")
+    assert "[Page 1]\nfirst\n[Page 2]\n(this page could not be read)\n[Page 3]\nthird" in shown
+
+
+async def test_a_page_that_is_too_long_says_so(project: Path):
+    (project / "a.pdf").write_bytes(make_pdf("x" * 50_000, "second"))
+    shown = await _read("a.pdf")
+    assert "Only the first 36000 of 50000 characters of this page are shown" in shown
+    assert 'pages="2-2"' in shown
+    assert len(shown) < MAX_TOOL_RESULT_CHARS
+
+
+async def test_control_characters_are_left_out(project: Path):
+    (project / "a.pdf").write_bytes(make_pdf("a\\000b\\033[31mc"))
+    assert "[Page 1]\nabc" in await _read("a.pdf")
+
+
+@pytest.mark.parametrize("name", ["notes.md", "upload.py", "a.ipynb"])
+async def test_a_text_file_that_mentions_pdf_is_still_text(project: Path, name: str):
+    (project / name).write_text("a PDF starts with %PDF-1.7\n", encoding="utf-8")
+    assert "starts with %PDF-1.7" in await _read(name)
+
+
+async def test_junk_before_the_header_of_a_pdf_is_allowed(project: Path):
+    (project / "a.PDF").write_bytes(b"\r\n" + make_pdf("first"))
+    assert "first" in await _read("a.PDF")
+
+
+async def test_a_pdf_in_the_personal_space(zone_data_root: Path):
+    folder = zone_data_root / "personal_drive" / SOUL.agent_id
+    folder.mkdir(parents=True)
+    (folder / "a.pdf").write_bytes(make_pdf("first"))
+    shown = await file_verbs.verb_read(
+        scope="personal", path="a.pdf", identity=SOUL, agent_id=SOUL.agent_id
+    )
+    assert "[Page 1]\nfirst" in shown
+
+
+async def test_only_two_at_the_same_time(project: Path, monkeypatch: pytest.MonkeyPatch):
+    running: list[int] = []
+    most: list[int] = []
+
+    async def extract(*_args: object) -> dict[str, Any]:
+        running.append(1)
+        most.append(len(running))
+        await asyncio.sleep(0.01)
+        running.pop()
+        return {"total": 1, "texts": [["one", 3]]}
+
+    monkeypatch.setattr(document_text, "_extract", extract)
+    (project / "a.pdf").write_bytes(make_pdf("one"))
+    await asyncio.gather(*(_read("a.pdf") for _ in range(6)))
+    assert max(most) == 2
+
+
+def test_the_process_limits_itself_and_outlives_the_timeout(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    """太慢的由呼叫端說太慢：CPU 上限先到的話，會被說成檔案壞了."""
+    limits: dict[str, tuple[int, int]] = {}
+    system = SimpleNamespace(RLIMIT_AS="memory", RLIMIT_CPU="cpu", setrlimit=limits.__setitem__)
+    monkeypatch.setattr(pdf_text_child, "resource", system)
+    monkeypatch.setattr(pdf_text_child.sys, "argv", ["child", "1", "1", "100"])
+    source = SimpleNamespace(buffer=io.BytesIO(make_pdf("one")))
+    monkeypatch.setattr(pdf_text_child.sys, "stdin", source)
+    pdf_text_child.main()
+    assert json.loads(capsys.readouterr().out) == {"total": 1, "texts": [["one", 3]]}
+    assert limits["memory"] == (1024**3, 1024**3)
+    assert limits["cpu"][0] > document_text.PDF_SECONDS
 
 
 async def test_a_file_that_is_too_large_is_not_parsed(
@@ -147,7 +238,7 @@ async def test_a_file_that_is_too_large_is_not_parsed(
 ):
     spawn = AsyncMock()
     monkeypatch.setattr(document_text, "spawn_exec", spawn)
-    monkeypatch.setattr(document_text, "MAX_DOCUMENT_BYTES", 10)
+    monkeypatch.setattr(document_text, "MAX_PDF_BYTES", 10)
     (project / "a.pdf").write_bytes(make_pdf("one"))
     assert "is larger than" in await _read("a.pdf")
     spawn.assert_not_called()
@@ -217,6 +308,74 @@ async def test_a_long_notebook_says_where_to_go_on(project: Path):
     assert 'pages="3-4"' in shown
     assert "c3x" in await _read("a.ipynb", pages="3")
     assert "cell 9 does not exist" in await _read("a.ipynb", pages="9")
+
+
+async def test_pictures_of_a_cell_that_is_not_shown_are_not_sent(project: Path):
+    long = {"cell_type": "markdown", "source": "x" * 35_990}
+    (project / "a.ipynb").write_bytes(make_notebook(long, CODE))
+    box = ToolImages(visible=True)
+    assert "cells 1 to 1 of 2" in await _read("a.ipynb", box)
+    assert box.items == []
+
+
+async def test_a_cell_that_is_too_long_says_so(project: Path):
+    (project / "a.ipynb").write_bytes(
+        make_notebook({"cell_type": "code", "source": "x" * 50_000})
+    )
+    shown = await _read("a.ipynb")
+    assert "Only the first 36000 of" in shown
+    assert "view_range" in shown
+    assert len(shown) < MAX_TOOL_RESULT_CHARS
+
+
+async def test_many_small_cells_stay_under_the_limit(project: Path):
+    (project / "a.ipynb").write_bytes(make_notebook(*[{"cell_type": "code", "source": ""}] * 3_000))
+    assert len(await _read("a.ipynb")) < MAX_TOOL_RESULT_CHARS
+
+
+async def test_outputs_that_cannot_be_shown_are_mentioned(project: Path):
+    cell = {
+        "cell_type": "code", "source": "", "outputs": [
+            {"output_type": "error", "ename": "KeyError", "evalue": "x", "traceback": []},
+            {"output_type": "display_data", "data": {"text/html": "<b>hi</b>"}},
+        ],
+    }  # fmt: skip
+    (project / "a.ipynb").write_bytes(make_notebook(cell))
+    shown = await _read("a.ipynb")
+    assert "KeyError: x" in shown
+    assert "[output not shown: text/html]" in shown
+
+
+async def test_an_empty_notebook_is_not_a_failure(project: Path):
+    (project / "a.ipynb").write_bytes(make_notebook())
+    shown = await _read("a.ipynb")
+    assert "without cells" in shown
+    assert not shown.startswith("Error")
+
+
+async def test_a_notebook_that_is_too_large_is_not_parsed(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(document_text, "MAX_NOTEBOOK_BYTES", 10)
+    (project / "a.ipynb").write_bytes(make_notebook(CODE))
+    assert "too large to show cell by cell" in await _read("a.ipynb")
+    assert "x = 1" in await _read("a.ipynb", view_range=[1, 5])
+
+
+async def test_reading_a_notebook_counts_as_having_seen_it(project: Path):
+    """寫好、被指令改過、讀一次就能再寫；只用格子讀過、之後被改的不覆寫."""
+    path = project / "a.ipynb"
+    await _call(file_verbs.verb_write, "a.ipynb", content=make_notebook().decode())
+    path.write_bytes(make_notebook(CODE))
+    assert "was changed since" in await _call(file_verbs.verb_write, "a.ipynb", content="{}")
+    await _read("a.ipynb", pages="nonsense")
+    assert "was changed since" in await _call(file_verbs.verb_write, "a.ipynb", content="{}")
+    await _read("a.ipynb")
+    path.write_bytes(make_notebook(CODE, CODE))
+    assert "was changed since" in await _call(file_verbs.verb_write, "a.ipynb", content="{}")
+    await _read("a.ipynb")
+    await _call(file_verbs.verb_write, "a.ipynb", content="{}")
+    assert path.read_bytes() == b"{}"
 
 
 async def test_a_huge_output_does_not_hide_the_rest(project: Path):

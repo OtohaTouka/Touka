@@ -21,21 +21,31 @@ except ImportError:  # Windows 沒有；只靠呼叫端的逾時
     resource = None
 
 MEMORY_BYTES = 1024 * 1024 * 1024
-CPU_SECONDS = 30
+CPU_SECONDS = 40  # 比呼叫端的逾時長：太慢的由呼叫端說太慢，不會變成「檔案壞了」
+
+
+def _page_text(reader: PdfReader, number: int) -> str | None:
+    """一頁的字；這一頁壞了回 None，其他頁照樣讀."""
+    try:
+        return reader.pages[number - 1].extract_text()
+    except Exception:  # 壞檔的錯誤種類很多
+        return None
 
 
 def extract(data: bytes, first: int, last: int, max_chars: int) -> dict[str, Any]:
-    """從 ``first`` 頁起抽到 ``last`` 頁或字數滿；至少抽一頁（太長就切斷）."""
+    """從 ``first`` 頁起抽到 ``last`` 頁或字數滿；至少抽一頁。每頁是（開頭那一段, 全長）."""
     reader = PdfReader(io.BytesIO(data))
-    if reader.is_encrypted:
+    # 只限制列印或複製的檔也算加密，但密碼是空的就打得開
+    if reader.is_encrypted and not reader.decrypt(""):
         return {"error": "encrypted"}
     total, used, texts = len(reader.pages), 0, []
     for number in range(first, min(last, total) + 1):
-        text = reader.pages[number - 1].extract_text().encode("utf-8", "replace").decode()
-        if texts and used + len(text) > max_chars:
+        text = _page_text(reader, number)
+        length = len(text or "")
+        if texts and used + length > max_chars:
             break
-        texts.append(text[:max_chars])
-        used += len(text)
+        texts.append((text and text[:max_chars], length))
+        used += length
     return {"total": total, "texts": texts}
 
 
@@ -47,7 +57,7 @@ def main() -> None:
     first, last, max_chars = (int(value) for value in sys.argv[1:4])
     try:
         answer = extract(sys.stdin.buffer.read(), first, last, max_chars)
-    except Exception:  # 壞檔的錯誤種類很多；對使用者都是同一件事
+    except Exception:  # 整個檔打不開；對使用者都是同一件事
         answer = {"error": "unreadable"}
     sys.stdout.write(json.dumps(answer))
 
