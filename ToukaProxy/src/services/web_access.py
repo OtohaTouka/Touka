@@ -15,7 +15,7 @@ from src.utils.public_url import parse_public_url, site_of
 from src.utils.user_intent import FILE_MENTION, human_words
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Iterable, Iterator, Mapping
 
     from src.utils.public_url import PublicUrl
 
@@ -32,10 +32,11 @@ _ENDINGS = (
     "com|net|org|edu|gov|info|io|dev|app|ai|co|me|tv|wiki|blog|xyz|be"
     "|tw|jp|hk|cn|sg|kr|uk|de|fr|eu|us|ca|au"
 )
-_URL = (
+_URL = re.compile(
     rf"https?://{_REST}+"
     # 人常常只寫 example.com/a；前面接著英數字、@、/ 的是信箱或路徑的一部分，接著中文的不是
-    rf"|(?<![a-z0-9_@/.:\\-])(?:[a-z0-9-]{{1,63}}\.){{1,8}}(?:{_ENDINGS})(?![a-z0-9_@-]|\.[a-z0-9])(?:/{_REST}*)?"
+    rf"|(?<![a-z0-9_@/.:\\-])(?:[a-z0-9-]{{1,63}}\.){{1,8}}(?:{_ENDINGS})(?![a-z0-9_@-]|\.[a-z0-9])(?:/{_REST}*)?",
+    re.IGNORECASE,
 )
 _ASCII = re.compile(r"[\x21-\x7e]*")
 _JOINED = re.compile(r"\]\(|[,|](?=https?://)", re.IGNORECASE)  # [網址](網址)、用逗號連著的兩個
@@ -43,8 +44,7 @@ _TRAILING = ".,;:!?*_~|"
 _PAIRS = {")": "(", "]": "[", "}": "{"}
 
 
-# 哪個先開始算哪個：網址中間的 ``?u=@bob`` 是網址的一部分
-_FOUND = re.compile(rf"{FILE_MENTION}|(?P<url>{_URL})", re.IGNORECASE)
+_NAME = re.compile(FILE_MENTION)
 
 
 def urls_in(text: str) -> list[str]:
@@ -54,10 +54,7 @@ def urls_in(text: str) -> list[str]:
     網址後面；網址裡也可以包著另一個網址。
     """
     found: dict[str, None] = {}
-    for match in _FOUND.finditer(text):
-        whole = match["url"]
-        if whole is None:
-            continue
+    for whole in _outside_file_names(text):
         if len(found) >= MAX_URLS:
             break
         for part in (whole, *_JOINED.split(whole)):
@@ -66,6 +63,17 @@ def urls_in(text: str) -> list[str]:
                     if one and not one.endswith("://"):
                         found[one if "://" in one else f"https://{one}"] = None
     return list(found)
+
+
+def _outside_file_names(text: str) -> Iterator[str]:
+    """從 ``@檔案`` 裡面才開始的不算；網址中間的 ``?u=@bob`` 是網址的一部分."""
+    names = _NAME.finditer(text)
+    name = next(names, None)
+    for url in _URL.finditer(text):
+        while name and name.end() <= url.start():
+            name = next(names, None)
+        if name is None or url.start() < name.start():
+            yield url.group()
 
 
 def _without_trailing(url: str) -> str:
