@@ -16,6 +16,7 @@ from touka_local.executable_scan import (
     scan_folder,
     shown_items,
 )
+from touka_local.git_files import points_to
 from touka_local.rules import RANK_REPO, RANK_TOOL, RANK_TOP_REPO
 
 ROOT = "D:\\AI\\ComfyUI"
@@ -381,13 +382,21 @@ def test_a_long_section_name_is_not_kept_once_for_every_line(fs) -> None:
     assert most < 10_000_000
 
 
-def test_many_words_in_a_work_tree_are_one_place(fs) -> None:
+def test_many_words_in_a_work_tree_are_one_place(fs, monkeypatch) -> None:
     words = b" ".join(b"%d" % number for number in range(3_000))
     config = b"[core]\nworktree = " + words + b"\n[a]\n" + b"x = a b c d e f g h\n" * 190
     fs.add_file(f"{ROOT}\\.git\\modules\\x\\config", config)
+    asked: list[int] = []
+
+    def counting(value, root, bases):
+        asked.append(len(value))
+        return points_to(value, root, bases)
+
+    monkeypatch.setattr(scan_module, "points_to", counting)
     began = time.perf_counter()
     assert _scan(fs).auto_run[0].more
     assert time.perf_counter() - began < 5
+    assert max(asked) == scan_module.MAX_LINE_CHARS
 
 
 def test_another_repository_a_setting_names_is_not_listed_file_by_file(fs) -> None:
@@ -407,7 +416,13 @@ def test_another_repository_a_setting_names_is_not_listed_file_by_file(fs) -> No
 
 def test_settings_folders_and_permissions_count_towards_the_limit(fs, monkeypatch) -> None:
     monkeypatch.setattr(scan_module, "MAX_LIST_CHARS", 3_000)
-    fs.add_file(f"{ROOT}\\.git\\config", b"[a]\n" + b"x = -y\n" * 20)
+    # 太長的行只留開頭，留下來的照樣算
+    fs.add_file(f"{ROOT}\\.git\\config", b"[a]\n" + b"x = " * 100 + b"\n")
+    assert len(_scan(fs).auto_run) == 1
+    fs.add_file(f"{ROOT}\\.git\\config", b"[a]\n" + (b"x = " * 100 + b"\n") * 8)
+    assert _refused(fs) == ("too_much", "")
+    # 指到外面的不用去看，但每一個起點都要算一次
+    fs.add_file(f"{ROOT}\\.git\\config", b"[a]\n" + b"x = ../../y\n" * 8)
     assert _refused(fs) == ("too_much", "")
     fs.add_file(f"{ROOT}\\.git\\config", b"[core]\nhooksPath = .husky\n")
     assert len(_scan(fs).auto_run) == 1

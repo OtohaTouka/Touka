@@ -165,12 +165,12 @@ def test_one_look_at_a_time_for_each_folder_and_they_do_not_wait_for_each_other(
 def test_a_look_that_comes_back_while_it_is_being_asked_about_is_fine(pc) -> None:
     """看它卡了多久的途中剛好做完：不能出錯，那一輪的通知會跟著不見。"""
     pc.tick()
-    now, work = pc.clock, pc.work.pop(0)
+    clock, work = pc.clock, pc.work.pop(0)
 
     def finishing() -> float:
         while pending:
             pending.pop()()
-        return now()
+        return clock()
 
     pending = [work]
     pc.watch._clock = finishing
@@ -662,6 +662,19 @@ def test_a_result_for_a_folder_taken_out_meanwhile_is_dropped(pc, again) -> None
         assert pc.name != old
         assert pc.book.snapshot()[1][0][1]
         assert pc.watch._states.get(pc.name) is None or pc.watch._states[pc.name].misses == 0
+
+
+def test_what_was_seen_in_a_folder_that_was_replaced_meanwhile_is_dropped(pc) -> None:
+    """看到一半根目錄被換掉：看到的不是它的東西，不問人，也不算看不完。"""
+
+    def replaced() -> None:
+        pc.put("a.lnk")
+        pc.api.ids[_inside("")] = 999
+
+    pc.before_look = replaced
+    assert pc.pass_time() == 1
+    assert (pc.watch.finding(COMFY), pc.events()) == (None, [])
+    assert pc.watch._states[pc.name].misses == 0
 
 
 def test_seeing_a_list_for_a_folder_taken_out_meanwhile_changes_nothing(pc) -> None:

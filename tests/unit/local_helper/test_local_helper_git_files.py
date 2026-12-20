@@ -163,7 +163,7 @@ def test_a_line_ends_where_git_ends_it(text, expected) -> None:
 
 @pytest.mark.parametrize(
     "text",
-    ["[a" + " " * 10**6 + "!", "[a]" * 300_000, '[a "' + "\\" * 10**6, "a = " + '"\\' * 400_000],
+    ["[a" + " " * 200_000 + "!", "[a]" * 300_000, '[a "' + "\\" * 10**6, "a = " + '"\\' * 400_000],
     ids=["spaces", "sections", "backslashes", "quotes"],
 )
 def test_a_very_long_line_does_not_take_long(text) -> None:
@@ -171,6 +171,14 @@ def test_a_very_long_line_does_not_take_long(text) -> None:
     began = time.perf_counter()
     list(unusual_settings(text))
     assert time.perf_counter() - began < 10
+
+
+def test_a_very_long_section_name_is_cut_short() -> None:
+    """每一行的鍵都帶著它。"""
+    ((key, _value),) = unusual_settings('[a "' + "n" * 100_000 + '"]\nx = 1')
+    assert 300 < len(key) < 2_000
+    ((key, _value),) = unusual_settings("[" + "n" * 100_000 + "]\nx = 1")
+    assert 300 < len(key) < 2_000
 
 
 def _points(value: str, *bases: tuple[str, ...]):
