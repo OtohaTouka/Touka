@@ -20,7 +20,7 @@ SECRET_PATTERNS = ("SECRET", "TOKEN", "KEY", "AUTH", "PASSWORD", "CREDENTIAL")
 
 
 class _FakeStdout:
-    async def readline(self):
+    async def read(self, _size=-1):
         return b""  # 立即 EOF（本測試只關心 env，不關心輸出）
 
 

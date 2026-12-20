@@ -31,6 +31,7 @@ from src.utils.presence import project_subagent_parent
 
 if TYPE_CHECKING:
     from src.models.identity import AgentIdentity
+    from src.utils.command_output_buffer import CommandOutput
 
 logger = logging.getLogger(__name__)
 
@@ -143,7 +144,7 @@ async def save_command_output(
     stopped: bool,
     started_at: float,
     finished_at: float,
-    output: str,
+    output: CommandOutput,
 ) -> cof.SaveNote:
     """存一次；正在重置或刪除時不存，任何失敗都只回原因、不拋例外（取消照常往外傳）."""
     try:

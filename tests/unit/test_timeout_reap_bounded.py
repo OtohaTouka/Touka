@@ -32,7 +32,7 @@ class _Proc:
         self.stdout = self
         self._wait_forever = wait_forever
 
-    async def readline(self) -> bytes:
+    async def read(self, _size: int = -1) -> bytes:
         await asyncio.Event().wait()
         return b""
 

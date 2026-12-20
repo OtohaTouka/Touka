@@ -620,6 +620,9 @@ async def test_legacy_channel_refuses_commands_it_cannot_show(legacy_channel, co
     core.assert_not_awaited()
 
 
+_STOPS = "\n# Stops after 120 seconds."  # 人也要看得到會跑多久（ADR-0363）
+
+
 async def test_legacy_channel_shows_the_drawn_command_and_runs_the_raw_one(legacy_channel):
     command = "rm -rf a" + NBSP + "b"
     approval = AsyncMock(return_value=(True, {}))
@@ -633,7 +636,7 @@ async def test_legacy_channel_shows_the_drawn_command_and_runs_the_raw_one(legac
         )
         exec_id = json.loads(result)["execution_id"]
         await terminal.get_command_result(execution_id=exec_id, wait_seconds=3, identity=_IDENTITY)
-    assert approval.call_args.args[2] == "rm -rf a" + _mark(NBSP) + "b"
+    assert approval.call_args.args[2] == "rm -rf a" + _mark(NBSP) + "b" + _STOPS
     assert core.call_args.args[0] == command
 
 
@@ -649,8 +652,9 @@ async def test_legacy_channel_event_and_history_carry_the_drawn_command(legacy_c
             await _until(lambda: exec_id in terminal_router.pending_approvals)
             events = [queue.get_nowait() for _ in range(queue.qsize())]
             (event,) = [e for e in events if e["type"] == "bash_approval_request"]
-            assert event["command"] == "rm -rf a" + _mark(ZWSP)
-            assert terminal_router.terminal_history[-1]["command"] == "rm -rf a" + _mark(ZWSP)
+            shown = "rm -rf a" + _mark(ZWSP) + _STOPS
+            assert event["command"] == shown
+            assert terminal_router.terminal_history[-1]["command"] == shown
             terminal_router.approval_results[exec_id] = "rejected"
             terminal_router.pending_approvals[exec_id].set()
             await terminal.get_command_result(

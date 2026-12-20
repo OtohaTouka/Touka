@@ -187,6 +187,15 @@ class ProcessRegistry:
         """
         return list(self._session_processes.pop(session_id, None) or ())
 
+    def pop_all(self) -> list[Any]:
+        """取出並移除全部登記中的子進程（系統還原前；在事件迴圈上呼叫，之後才到執行緒裡殺）。"""
+        procs: set[Any] = set().union(*self._session_processes.values())
+        self._session_processes.clear()
+        with self._agent_lock:
+            procs.update(*self._agent_processes.values())
+            self._agent_processes.clear()
+        return list(procs)
+
     def terminate_session(self, session_id: str) -> int:
         """強制終止某會話所有登記中的子進程（同步；事件迴圈上請改用 pop_session＋執行緒）。
 

@@ -58,13 +58,13 @@ async def test_execute_core_streams_output_incrementally_before_timeout(zone_dri
     assert exit_code == -1
     assert "L1" in output  # 逾時前已捕獲的增量輸出
     assert "timed out after 5 seconds" in output
-    assert "L1" in str(record.get("output", ""))  # 逐行寫入 record（get_command_result 資料源）
+    assert "L1" in record["output"].text()  # 邊跑邊寫進 record（get_command_result 資料源）
     assert record.get("last_output_at")  # 停滯偵測時間戳有更新
 
 
 def test_timeout_defaults_pinned():
-    """兩層看門狗預設值釘死：前景 30s／背景 backstop 600s（改 1 或天文數字皆紅）。"""
-    assert terminal._FOREGROUND_TIMEOUT == 30
+    """沒給 timeout_seconds 時的預設釘死：前景 120 秒、背景 600 秒（ADR-0363）。"""
+    assert terminal._FOREGROUND_TIMEOUT == 120
     assert terminal._BACKGROUND_TIMEOUT == 600
     sig = inspect.signature(terminal._execute_core)
     assert sig.parameters["timeout"].default == terminal._FOREGROUND_TIMEOUT

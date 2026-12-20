@@ -14,6 +14,7 @@ from src.core.exceptions import ToukaException
 from src.models.context import PipelineContext
 from src.routers import heartbeat as hb
 from src.routers.auth import get_auth_service
+from src.services.running_commands import RUNS_FOR_KEY, TURN_MARK_KEY, running_commands
 from src.utils import async_db
 from starlette.requests import Request
 from starlette.responses import StreamingResponse
@@ -99,6 +100,40 @@ async def test_default_heartbeat_channel_is_stable_and_per_soul(fields):
     assert (await raw_row(first["session_id"]))["agent_id"] == A.agent_id
     assert (await raw_row(second["session_id"]))["agent_id"] == B.agent_id
     assert await raw_row("pulse_channel_default") == old
+
+
+def _background_ctx(tasks):
+    (task,) = tasks.tasks
+    values = [*task.args, *task.kwargs.values()]
+    return next(value for value in values if isinstance(value, PipelineContext))
+
+
+async def test_both_background_entries_mark_the_turn_before_reading_the_owner(
+    monkeypatch, scope_db
+):
+    """讀主人、讀對話的途中才換主人或登出：這一趟開的指令也要算被叫停（ADR-0363）."""
+    await seed(identity=A)
+    users = scope_db.users
+
+    def _read():
+        running_commands.call_off({"user:somebody"})
+        return users
+
+    monkeypatch.setattr(hb, "get_auth_service", lambda: SimpleNamespace(get_all_users=_read))
+    before = running_commands.mark()
+    _result, tasks = await awaken(A)
+    assert running_commands.mark() > before
+    ctx = _background_ctx(tasks)
+    assert (ctx.get(TURN_MARK_KEY), ctx.get(RUNS_FOR_KEY)) == (before, None)
+
+    tasks, checked = BackgroundTasks(), request()
+    setattr(checked.state, TURN_MARK_KEY, before)  # 驗登入卡之前記下的（進端點之前）
+    checked.state.human_principal_id = "u7"  # 帶 X-Agent-ID 代打時，身分是靈魂，這個才是人
+    again = hb.HeartbeatRetriggerRequest(agent_id=A, session_id="chat")
+    await hb.retrigger_heartbeat(again, checked, tasks, HUMAN)
+    ctx = _background_ctx(tasks)
+    assert (ctx.get(TURN_MARK_KEY), ctx.get(RUNS_FOR_KEY)) == (before, "u7")
+    assert ctx.get("human_principal_id") is None  # 不能因此變成有人在場
 
 
 async def test_schedule_foreign_session_is_rejected_when_it_executes():

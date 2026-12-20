@@ -158,6 +158,7 @@ from src.services.models import model_manager  # noqa: E402
 from src.services.permission_service import permission_service  # noqa: E402
 from src.services.resource_manager import resource_manager  # noqa: E402
 from src.services.rhythm_service import rhythm_service  # noqa: E402
+from src.services.running_commands import running_commands  # noqa: E402
 from src.services.skill_service import skill_service  # noqa: E402
 from src.services.step_up_service import clear_restore_running  # noqa: E402
 from src.services.subagent_registry import subagent_registry  # noqa: E402
@@ -672,6 +673,7 @@ def setup_test_environment(global_test_sandbox):
     rhythm_service.reload_all()
     autonomy_service.reload_all()
     destructive_ops.reload_all()
+    running_commands.reload_all()  # 叫停的紀錄與「還原中」（ADR-0363）
 
     # 5. 還原依賴覆寫狀態，防止 Mock 洩漏且不影響其他隔離 Mock (SSOT)
     app.dependency_overrides.clear()

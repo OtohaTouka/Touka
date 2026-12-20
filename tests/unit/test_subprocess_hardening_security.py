@@ -401,7 +401,7 @@ async def test_execute_core_cancellation_kills_process_tree(zone_drive, monkeypa
     reading = asyncio.Event()
 
     class _HangingStdout:
-        async def readline(self):
+        async def read(self, _size=-1):
             reading.set()
             await asyncio.Event().wait()
 

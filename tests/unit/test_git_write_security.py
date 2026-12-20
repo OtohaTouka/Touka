@@ -42,6 +42,7 @@ from src.services.isolation import policy as isolation_policy_module
 from src.services.isolation.consent import consent_subject
 from src.services.isolation.status import LevelDecision, isolation_monitor
 from src.services.rhythm_service import rhythm_service
+from src.services.running_commands import TURN_MARK_KEY, running_commands, soul_scope
 from src.tools.builtin import git_write_tool
 from src.tools.contracts import validate_native_arguments
 from src.utils import git_command
@@ -480,6 +481,28 @@ async def test_the_tool_commits_in_the_space_through_the_executor(shell, repo):
     )
     assert repo.rev("feature") == out["commit"]
     assert repo.runner.calls[0] == "hash-object" and repo.runner.calls[-1] == "update-ref"
+
+
+@pytest.mark.parametrize("action", ["commit", "new_branch"])
+@pytest.mark.parametrize("why", ["soul_taken_away", "restore"])
+async def test_the_tool_runs_nothing_once_it_was_called_off(shell, repo, action, why):
+    """這一輪開始之後靈魂換了主人，或系統正在還原：一步都不跑（ADR-0363）."""
+    shell.append("executor")
+    repo.write("a.txt", "not this time\n")
+    before, ctx = repo.run("for-each-ref"), {TURN_MARK_KEY: running_commands.mark()}
+    if why == "restore":
+        running_commands.hold_everything()
+    else:
+        running_commands.call_off({soul_scope(SOUL)})
+    try:
+        out = await git_write_tool.git_write(
+            action, identity=SOUL, _ctx=ctx, auth_level="YOLO",
+            branch="feature" if action == "commit" else "g", message="m", paths=["a.txt"],
+        )  # fmt: skip
+    finally:
+        running_commands.reload_all()
+    assert _reason(out) == "stopped_by_user"
+    assert repo.runner.calls == [] and repo.run("for-each-ref") == before
 
 
 @pytest.mark.parametrize("action", ["commit", "new_branch"])

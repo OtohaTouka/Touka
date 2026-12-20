@@ -648,13 +648,13 @@
       "R11"
     ],
     "file": "ToukaProxy/src/tools/terminal.py",
-    "old": "    if identity is not None and destructive_ops.is_held(identity):\n        error: Exception = AgentBusyError()",
-    "new": "    if False:\n        error: Exception = AgentBusyError()",
+    "old": "    if identity is not None and destructive_ops.is_held(identity):\n        return AgentBusyError()",
+    "new": "    if False:\n        return AgentBusyError()",
     "tests": [
       "tests/unit/test_terminal_agent_stop.py::test_a_reset_that_starts_during_spawn_stops_the_command"
     ],
     "posix_only": false,
-    "note": "old 帶下一行，只對到登記後那一處（_end_if_called_off）"
+    "note": "old 帶下一行，只對到登記後那一處（_called_off）"
   },
   {
     "id": "r11_entry_ignores_hold",
@@ -788,8 +788,8 @@
       "R14"
     ],
     "file": "ToukaProxy/src/tools/terminal.py",
-    "old": "    key = identity.agent_id.casefold()\n    for record in _ASYNC_RESULTS.values():",
-    "new": "    resource_manager.agent_drive(identity)\n    key = identity.agent_id.casefold()\n    for record in _ASYNC_RESULTS.values():",
+    "old": "    await running_commands.stop_agent(identity, error if error is not None else AgentBusyError())",
+    "new": "    resource_manager.agent_drive(identity)\n    await running_commands.stop_agent(identity, error if error is not None else AgentBusyError())",
     "tests": [
       "tests/lint/test_zone_path_guard.py::test_tests_do_not_replace_zone_producers_or_the_data_root"
     ],

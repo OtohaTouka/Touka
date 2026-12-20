@@ -41,7 +41,9 @@ from src.services.execution_broker import run_sync
 from src.services.hooks.lifecycle import notify_config_change
 from src.services.memory_scrub import in_progress as memory_scrub_in_progress
 from src.services.models import model_manager
+from src.services.process_registry import process_registry, terminate_processes
 from src.services.resource_manager import resource_manager
+from src.services.running_commands import EVERYTHING, running_commands
 from src.services.settings_snapshot_service import (
     apply_snapshot,
     build_snapshot,
@@ -227,6 +229,22 @@ def _record_restore(state: Literal["running", "failed"]) -> None:
     )
 
 
+async def _stop_commands_for_restore() -> None:
+    """先標上「還原中」再停掉全部指令（ADR-0363）：還在跑的會一邊還原一邊寫，跑完重開也收不到結果.
+
+    標記到程序重啟為止；還原失敗時由 ``_execute_restore`` 放開。停的過程被打斷就不還原。
+    """
+    running_commands.hold_everything()
+    try:
+        await running_commands.stop({EVERYTHING})
+        # 驗證指令與 git 寫入只登記在行程表
+        await asyncio.to_thread(terminate_processes, process_registry.pop_all(), "restore")
+    except BaseException:
+        running_commands.release_everything()
+        _record_restore("failed")
+        raise
+
+
 def _execute_restore(script_path: Path, zip_path: Path) -> None:
     """背景執行系統還原，並於完成後結束進程以利 Docker 重啟服務。"""
     # 給前端一點時間接收 Response
@@ -261,6 +279,7 @@ def _execute_restore(script_path: Path, zip_path: Path) -> None:
         logger.exception("Restore CRITICAL failure")
         _record_restore("failed")
         clear_restore_running()
+        running_commands.release_everything()
         model_manager.reload_connections()
 
 
@@ -300,6 +319,7 @@ async def run_restore(
         raise ToukaException(ErrorCode.MCP_OAUTH_RESTORE_CONFLICT)
 
     _record_restore("running")  # 蓋掉上一次的失敗，前端不會誤判這一次
+    await _stop_commands_for_restore()
     background_tasks.add_task(_execute_restore, script_path, zip_path)
     # 還原完行程就重啟，沒有「成功之後」可發：在接受還原時通知（ADR-0292 決定 17）
     notify_config_change("restore")

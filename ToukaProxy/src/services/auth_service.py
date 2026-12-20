@@ -27,8 +27,10 @@ from src.core.exceptions import ErrorCode, ToukaException, load_error_definition
 from src.core.security import AuthSecretManager
 from src.models.user import RefreshSession, User
 from src.services.resource_manager import resource_manager
+from src.services.running_commands import running_commands
 from src.utils import step_up_policy
 from src.utils.time_utils import get_current_epoch
+from src.utils.user_access import access_snapshot, lost_access
 
 load_error_definitions()  # Trigger loading of errors.json in case it was cached
 
@@ -484,14 +486,21 @@ class AuthService:
 
         Returns:
             Whatever mutate_fn returns.
+
+        ADR-0363：這裡是改使用者檔的唯一入口，所以寫完、放掉鎖之後，在這裡叫停失去存取的人開的指令
+        （刪除、停權、登出所有地方、偵測到登入卡重用、改密碼），以及換了主人的靈魂的指令。
         """
         with _users_file_lock:
             users = self._read_users()
+            access = access_snapshot(users)
             before = _users_snapshot(users) if skip_unchanged else None
             result = mutate_fn(users)
             if before is None or _users_snapshot(users) != before:
                 self._write_users(users)
-            return result
+            lost = lost_access(access, access_snapshot(users))
+        if lost:
+            running_commands.stop_soon(lost)
+        return result
 
     def hash_password(self, password: str) -> str:
         """Hash a password using SHA256 pre-hashing + bcrypt."""

@@ -72,6 +72,7 @@ from src.services.process_registry import process_registry, terminate_processes
 from src.services.project_root_gate import OUTSIDE_WORKSPACE
 from src.services.resource_manager import resource_manager
 from src.services.rhythm_service import rhythm_service
+from src.services.running_commands import running_commands, session_scope
 from src.services.stream_buffer_service import stream_buffer_service
 from src.services.subagent_registry import subagent_registry
 from src.utils.activity_visibility import agent_visibility, record_agent
@@ -877,6 +878,7 @@ async def delete_session(
         raise ToukaException(ErrorCode.SESSION_SAVE_FAILED)
     if captured_stream is not None:
         stream_buffer_service.retire_persistent(session_id, captured_stream["stream_id"])
+    await running_commands.stop({session_scope(session_id)})  # 它的背景指令（ADR-0363）
     # 這段對話的任務清單一起刪；失敗只記 log，重開時清孤兒會再清（ADR-0343）
     await mission_boards.forget_conversation_board(session.get("agent_id"), session_id)
     return {"status": "success", "session_id": session_id}
@@ -955,13 +957,16 @@ async def save_project(
         if not await _can_modify_project(identity, project.id):
             raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
         # 讀不到當下那一列時 get_project_root_path 回 None，當作新建（往要驗證的方向錯）
-        if await get_project_root_path(project.id) != project.root_path:
+        old_root = await get_project_root_path(project.id)
+        if old_root != project.root_path:
             await require_fresh_now(request)
         try:
             await project_binding.prepare_binding(project.id, project.root_path)
         except project_binding.BindingRefusedError as exc:
             raise _binding_refused(exc) from exc
         await _write_project(project, identity)
+        # 換了資料夾就停掉舊的指令（ADR-0363）
+        await project_binding.leave_folder(project.id, old_root, project.root_path)
     return {"status": "success", "project_id": project.id}
 
 
@@ -1038,7 +1043,8 @@ async def delete_project(
     except Exception as e:
         logger.exception("Failed to delete project %s", project_id)
         raise ToukaException(ErrorCode.SYSTEM_ERROR) from e
-    await project_binding.forget_bindings([root_path])  # 專用空間：盡力清 HOME（ADR-0332）
+    # 停掉它的指令（ADR-0363）；專用空間再盡力清 HOME（ADR-0332）
+    await project_binding.project_deleted({project_id: root_path})
     return {"status": "success", "project_id": project_id}
 
 
