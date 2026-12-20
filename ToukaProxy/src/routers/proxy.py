@@ -16,6 +16,7 @@ from src.routers.ui_sessions import _can_access_project, _can_access_session
 from src.services.authorization_gateway import require_authenticated
 from src.services.auto_reviewer import BreakerScope
 from src.services.completion import PURPOSE_INLINE_COMPLETION, thinking_profile_for
+from src.services.local_execution import begin_local_turn
 from src.services.model_manager import model_manager
 from src.services.proxy_service import process_proxy_request
 from src.services.running_commands import TURN_MARK_KEY
@@ -152,6 +153,8 @@ async def _authorize_ui_persistence(
         ctx["source_message_id"] = admission.user_parent_id
         # 持久模式的檢查都過了：換靈魂後的第一輪，任務清單照這一輪的靈魂用這段對話（ADR-0343）
         ctx["ui_persistent_turn"] = True
+        # 在他電腦上跑程式的起點（ADR-0353 PR 6a）：驗過登入卡、這段對話是他的
+        await begin_local_turn(ctx, identity, session.get("owner_user_id"))
     ctx["ui_requester"] = identity
     ctx["ui_authorized"] = True
 

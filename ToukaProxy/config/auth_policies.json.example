@@ -93,6 +93,14 @@
           "create_file": "safe"
         }
       },
+      "local_terminal": {
+        "action_param": "action",
+        "actions": {
+          "run": "dangerous",
+          "result": "dangerous",
+          "stop": "dangerous"
+        }
+      },
       "dev_channel": {
         "action_param": "action",
         "actions": {

@@ -135,7 +135,7 @@ def decision_signer(preview: object, key: bytes | None) -> Callable[[str], Local
     return sign
 
 
-async def _await_with_waiting_hint(
+async def await_with_waiting_hint(
     submission: Coroutine[Any, Any, LocalJobResult], emit: Any, call_id: str, hint: str
 ) -> LocalJobResult:
     """等人按核准的清單：等一下還沒回來，就在畫面上的這個工具步驟顯示提示。"""
@@ -188,7 +188,7 @@ async def local_files(action: str = "list", **kwargs: Any) -> str:
         submission = bridge.submit(action, args, agent_id, signer=signer)
         if emit is not None and call_id:
             hint = WAITING_HINT if signer is None else MODE_WAITING_HINT
-            result = await _await_with_waiting_hint(submission, emit, str(call_id), hint)
+            result = await await_with_waiting_hint(submission, emit, str(call_id), hint)
         else:
             result = await submission
     else:

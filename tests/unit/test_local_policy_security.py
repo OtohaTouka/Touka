@@ -18,6 +18,7 @@ from src.models.policy import PolicyContext
 from src.models.safety import AuthPoliciesConfig, with_builtin_tool_risk
 from src.services import tool_executor as executor_module
 from src.tools.builtin import BUILTIN_EXECUTION_BINDINGS
+from src.tools.execution_policy import ToolExecutionClass
 from src.utils.audit_resource import audit_resource_for
 from src.utils.isolation_policy import (
     LOCAL_EXECUTE_ACTION,
@@ -42,6 +43,8 @@ FINE: dict[str, Any] = {
     "given": "",
     "own_web_turn": True,
     "own_words": True,
+    "person_present": True,
+    "refused_this_turn": False,
     "subagent_run": False,
     "read_only_run": False,
 }
@@ -105,6 +108,47 @@ def test_without_the_persons_own_words_auto_asks(value: object) -> None:
     # 另外兩種模式不看：Manual 本來就問人，YOLO 不看原意
     assert _decide(auth_level="Manual", own_words=value).effect == "CONFIRM"
     assert _decide(auth_level="YOLO", own_words=value).effect == "ALLOW"
+
+
+@pytest.mark.parametrize("value", [False, None, "yes", 1])
+def test_yolo_is_auto_unless_the_person_is_surely_there(value: object) -> None:
+    for away in ({"person_present": value}, {"without": "person_present"}):
+        assert _decide(**away).effect == "REVIEW"
+        assert _decide(**away, own_words=False).effect == "HUMAN_ONLY"
+        # 另外兩種模式不看
+        assert _decide(auth_level="Auto", **away).effect == "REVIEW"
+        assert _decide(auth_level="Manual", **away).effect == "CONFIRM"
+
+
+@pytest.mark.parametrize("mode", ["Auto", "YOLO"])
+@pytest.mark.parametrize("value", [True, None, "no", 0])
+def test_after_a_no_every_command_is_for_the_human(mode: str, value: object) -> None:
+    for refused in ({"refused_this_turn": value}, {"without": "refused_this_turn"}):
+        decision = _decide(auth_level=mode, **refused)
+        assert decision.effect == "HUMAN_ONLY"
+        assert decision.metadata["why"] == "refused"
+
+
+def test_the_window_is_told_why() -> None:
+    assert _decide("dir").metadata["why"] == "unclear"
+    assert _decide(auth_level="Manual").metadata["why"] == "manual"
+    assert _decide(auth_level="Auto", own_words=False).metadata["why"] == "no_words"
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_looking_and_stopping_need_the_exact_action(mode: str) -> None:
+    def follow(action: object, **environment: Any) -> str:
+        facts = {"auth_level": mode, "tool_action": action} | environment
+        return _decide(LOCAL_TERMINAL_TOOL, action="tool_call", **facts).effect
+
+    assert follow("result") == follow("stop") == "ALLOW"
+    for action in ("run", "Stop", "stop ", "", None, "results"):
+        assert follow(action) == "DENY", action
+    for missing in ({"own_web_turn": False}, {"subagent_run": True}, {"read_only_run": True}):
+        assert follow("stop", **missing) == "DENY"
+    # 指令本身不能借這條路
+    borrowed = {"tool": LOCAL_TERMINAL_TOOL, "tool_action": "stop"}
+    assert _decide(COMMAND, action="tool_call", **borrowed).effect == "DENY"
 
 
 @pytest.mark.parametrize("mode", MODES)
@@ -175,7 +219,9 @@ def test_it_is_never_a_container_terminal(mode: str) -> None:
     assert _decide(action="terminal_execute", **environment).effect == "DENY"
     assert _decide(action="terminal_execute", **{**environment, "tool": "bash"}).effect != "DENY"
     assert LOCAL_TERMINAL_TOOL not in TERMINAL_TOOLS
-    assert LOCAL_TERMINAL_TOOL not in BUILTIN_EXECUTION_BINDINGS
+    assert BUILTIN_EXECUTION_BINDINGS[LOCAL_TERMINAL_TOOL].kind is ToolExecutionClass.LOCAL
+    local = [n for n, b in BUILTIN_EXECUTION_BINDINGS.items() if b.kind is ToolExecutionClass.LOCAL]
+    assert local == [LOCAL_TERMINAL_TOOL]
     assert not requires_isolation(LOCAL_EXECUTE_ACTION, COMMAND)
 
 
@@ -195,9 +241,12 @@ async def test_the_executor_never_runs_it_like_another_tool(
         bindings = dict(executor_module.BUILTIN_EXECUTION_BINDINGS)
         bindings[LOCAL_TERMINAL_TOOL] = replace(bindings["bash"], handler=handler)
         monkeypatch.setattr(executor_module, "BUILTIN_EXECUTION_BINDINGS", bindings)
-    result, _ = await run_tool(executor, LOCAL_TERMINAL_TOOL, {"command": COMMAND}, mode="YOLO")
+    args = {"action": "run", "folder": "Games", "command": COMMAND}
+    result, _ = await run_tool(executor, LOCAL_TERMINAL_TOOL, args, mode="YOLO")
     assert ran == []
-    assert "needs its own action" in result
+    # 不是本人從網頁開始的一輪；硬歸成終端也過不了政策
+    expected = "needs its own action" if terminal else "local_terminal_unavailable"
+    assert expected in result
 
 
 @pytest.mark.parametrize(

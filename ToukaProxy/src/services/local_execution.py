@@ -1,0 +1,439 @@
+"""在使用者電腦上跑程式：誰能用、準備、說過「不」、啟動前最後一次確認（ADR-0353 PR 6a）.
+
+一個值走到底：``prepare_local_call`` 在政策之前把參數、資料夾、帳號、租約都核對好，凍結成
+``LocalCall``。政策、審查員、送給小幫手的內容全部從它取，之後不再碰模型送來的參數。
+
+不建立網頁的審批卡：人的核准只在小幫手的視窗。程式開始前小幫手會再問一次，Touka 那一刻用
+``StartCheck`` 全部重看；有一樣不確定就是不要。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, Any, Final
+
+from src.models.local_bridge import MAX_REQUESTER_CHARS, UNSAFE_TEXT_PATTERN
+from src.models.safety import local_level
+from src.services import tool_errors
+from src.services.attended_review import own_web_turn
+from src.services.authorization_gateway import has_another_owner
+from src.services.human_voice import human_refused
+from src.services.local_bridge import ACTION_RUN_PRESENCE, get_local_bridge
+from src.services.local_bridge_pairing import get_local_pairing_store
+from src.services.local_review import local_review_for
+from src.services.local_runs import get_local_runs
+from src.services.paired_account import paired_account_now
+from src.services.parent_turn import own_turn_over
+from src.services.running_commands import TURN_MARK_KEY, command_owner, running_commands
+from src.services.stream_buffer_service import stream_buffer_service
+from src.tools.contracts import validate_native_arguments
+from src.tools.execution_context import APPROVED_BY_AUTO_REVIEWER
+from src.utils.async_db import session_service
+from src.utils.isolation_policy import LOCAL_EXECUTE_ACTION, LOCAL_TERMINAL_TOOL
+from src.utils.local_bridge_gate import (
+    AVAILABILITY_HIDDEN,
+    AVAILABILITY_NO_LEASE,
+    AVAILABILITY_OFFERED,
+    LOCAL_TURN_KEY,
+    LocalTurn,
+    local_run_availability,
+)
+from src.utils.local_bridge_signing import (
+    DECIDED_BY_HELPER_PROMPT,
+    DECIDED_BY_REVIEWER,
+    DECIDED_BY_YOLO,
+)
+from src.utils.presence import TURN_STREAM_ID
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping
+
+    from src.models.identity import AgentIdentity
+    from src.models.local_bridge import LocalFolderEntry
+    from src.models.policy import PolicyContext, PolicyDecision
+    from src.services.local_review import LocalReview
+    from src.services.local_runs import LocalRun
+    from src.services.running_commands import CommandOwner
+    from src.services.stream_buffer_service import TurnAnswers
+
+logger = logging.getLogger(__name__)
+
+RUN: Final = "run"
+RESULT: Final = "result"
+# 為什麼要人按：小幫手的視窗照代碼說明。政策給的是 manual、unclear、no_words、refused
+WHY_HOOK: Final = "hook"
+WHY_REVIEWER: Final = "reviewer"
+WHY_SPOKE: Final = "spoke"
+WHY_REFUSED: Final = "refused"
+WHY_UNSURE: Final = "unsure"
+# 不能開始的原因（``StartCheck.why``；另外有 ``WHY_REFUSED``、``WHY_SPOKE``）
+GONE: Final = "gone"  # 這一輪停止或結束了
+CHANGED: Final = "changed"  # 帳號、租約和這一輪開始時不同，或被叫停
+TOO_MANY: Final = "too_many"  # 還在跑的記不下了
+
+_UNSAFE: Final = re.compile(UNSAFE_TEXT_PATTERN)
+
+
+@dataclass(frozen=True)
+class LocalCommand:
+    """要跑的一個指令。``heard`` 是準備時這一輪人說過幾次話，開始前再比一次."""
+
+    command: str
+    given: str
+    folder: str
+    path: str
+    subfolder: str
+    turn: LocalTurn
+    conversation: str
+    owner: CommandOwner
+    heard: int | None
+    review: LocalReview | None = None
+    decided_by: str = DECIDED_BY_HELPER_PROMPT
+    why: str = ""
+    review_reason: str | None = None
+
+    def shown(self) -> dict[str, str]:
+        """審查員看到的；完整路徑有使用者名稱，不給."""
+        return {
+            "command": self.command,
+            "input": self.given,
+            "folder": self.folder,
+            "subfolder": self.subfolder,
+        }
+
+    def asks(self, why: str) -> LocalCommand:
+        """改成要人在小幫手的視窗按."""
+        return replace(self, decided_by=DECIDED_BY_HELPER_PROMPT, why=why)
+
+
+@dataclass(frozen=True)
+class LocalCall:
+    """核對過的一次呼叫。``facts`` 是政策要看的；``run`` 是看輸出、停止的那一個."""
+
+    facts: Mapping[str, Any]
+    command: LocalCommand | None = None
+    run: LocalRun | None = None
+    action: str = RUN
+    start: int | None = None
+    wait: int = 0
+
+    def seen_by_policy(self, context: PolicyContext) -> PolicyContext:
+        """政策看的是這一份，不是模型送來的參數."""
+        changes: dict[str, Any] = {"environment": {**context.environment, **self.facts}}
+        if self.command is not None:
+            changes |= {"action": LOCAL_EXECUTE_ACTION, "resource": self.command.command}
+        return context.model_copy(update=changes)
+
+    def cleared(
+        self, ask: str | None, approved_by: str | None, review_reason: str | None
+    ) -> LocalCall:
+        """核准段之後填上誰決定的；``ask`` 是要人按的原因."""
+        if self.command is None:
+            return self
+        if ask is not None:
+            command = replace(self.command.asks(ask), review_reason=review_reason)
+        elif approved_by == APPROVED_BY_AUTO_REVIEWER:
+            command = replace(self.command, decided_by=DECIDED_BY_REVIEWER)
+        else:
+            command = replace(self.command, decided_by=DECIDED_BY_YOLO)
+        return replace(self, command=command)
+
+
+def why_ask(decision: PolicyDecision, *, hook: bool, reviewed: bool) -> str:
+    """要人按的原因代碼：hook ＞ 審查員 ＞ 政策."""
+    if hook:
+        return WHY_HOOK
+    return WHY_REVIEWER if reviewed else str(decision.metadata.get("why", "manual"))
+
+
+# --- 誰能用 ---
+
+
+async def begin_local_turn(ctx: Any, requester: AgentIdentity, owner_id: str | None) -> None:
+    """聊天端點驗過登入卡、讀過對話之後記下這一輪的起點；只寫一次。
+
+    起點的標記是驗卡之後才讀的：中間改了密碼，``running_commands`` 從驗卡之前就記著
+    （``TURN_MARK_KEY``），開始前會比出來。沒有登入卡就沒有那個記號，用不到這個工具。
+    """
+    person = requester.agent_id
+    pairing = get_local_pairing_store().current()
+    if pairing is None or pairing.human_id != person or owner_id != person:
+        return
+    if not isinstance(ctx.get(TURN_MARK_KEY), int):
+        return
+    lease = get_local_bridge().lease_for_run()
+    mark = await asyncio.to_thread(paired_account_now, person) if lease is not None else None
+    ctx[LOCAL_TURN_KEY] = LocalTurn(person, mark, lease)
+
+
+def runnable_folders() -> list[LocalFolderEntry]:
+    """小幫手最近回報的名單裡，現在可以跑程式的."""
+    return [
+        folder
+        for folder in get_local_bridge().folder_list().folders or []
+        if folder.executable and folder.usable
+    ]
+
+
+def local_availability(ctx: Any, *, request_model: str | None, own_turn: bool = True) -> str:
+    """這一輪能不能在使用者電腦上跑程式；列工具與每次執行共用."""
+    pairing, bridge = get_local_pairing_store().current(), get_local_bridge()
+    return local_run_availability(
+        ctx,
+        request_model=request_model,
+        human_id=pairing.human_id if pairing is not None else None,
+        helper_version=bridge.helper_version,
+        lease=bridge.lease_for_run(),
+        has_folder=bool(runnable_folders()),
+        has_other_owner=has_another_owner,
+        own_turn=own_turn,
+    )
+
+
+# --- 準備 ---
+
+
+def _refused(message: str, suggestion: str, reason: str) -> str:
+    return tool_errors.build_tool_error(
+        tool_errors.PERMISSION_DENIED,
+        message,
+        suggestion=suggestion,
+        denied_tool=LOCAL_TERMINAL_TOOL,
+        reason=reason,
+    )
+
+
+NOT_OFFERED: Final = _refused(
+    "Programs run on the user's computer only in a turn the paired person started on the web, in "
+    "their own conversation with their own soul.",
+    "Do not try another way to reach the user's computer.",
+    "local_terminal_unavailable",
+)
+NO_LEASE: Final = _refused(
+    "The user has not opened running programs in the local helper (it lasts 7 days at a time).",
+    "Ask the user to open it in the local helper. Do not try another way.",
+    "no_lease",
+)
+NO_FOLDER: Final = _refused(
+    "No folder on the user's computer is open for running programs.",
+    "Ask the user to open one in the local helper. Do not try another way.",
+    "no_folder",
+)
+START_OVER: Final = _refused(
+    "The user's sign-in or the lease in the local helper changed since this turn started, so "
+    "nothing more runs in it.",
+    "Tell the user, and wait for their next message.",
+    "start_over",
+)
+_NO_SUCH_RUN: Final = tool_errors.build_tool_error(
+    tool_errors.RESOURCE_NOT_FOUND,
+    "This conversation has no such run: wrong id, an earlier lease, or Touka was restarted.",
+    suggestion="The user can see what is running in the local helper.",
+)
+
+
+async def prepare_local_call(
+    args: dict[str, Any], ctx: Any, session_id: str | None, *, model: str | None
+) -> LocalCall | str:
+    """政策之前核對一次；不能做就回給模型看的錯誤."""
+    values, error = validate_native_arguments(LOCAL_TERMINAL_TOOL, args)
+    if error is not None:
+        return error
+    state = local_availability(ctx, request_model=model, own_turn=own_web_turn(ctx))
+    turn, identity = ctx.get(LOCAL_TURN_KEY), ctx.get("identity")
+    if state == AVAILABILITY_HIDDEN or session_id is None:
+        return NOT_OFFERED
+    owner = _owner(ctx, identity, turn, session_id)
+    if values["action"] != RUN:
+        return _about_a_run(values, ctx, turn, owner, session_id)
+    if state != AVAILABILITY_OFFERED:
+        return NO_LEASE if state == AVAILABILITY_NO_LEASE else NO_FOLDER
+    folder = _find_folder(values.get("folder", ""))
+    if isinstance(folder, str):
+        return folder
+    mark = await asyncio.to_thread(paired_account_now, turn.person)
+    if not _still_the_same(turn, mark, owner):
+        return START_OVER
+    stream_id, level = ctx.get(TURN_STREAM_ID), ctx.get("auth_level", "Manual")
+    facts: dict[str, Any] = {
+        "auth_level": level,
+        "given": values.get("input", ""),
+        "own_web_turn": own_web_turn(ctx),
+        "person_present": level == "YOLO" and await _person_present(identity.agent_id),
+    }
+    heard = stream_buffer_service.human_inputs(session_id, stream_id)
+    review = await local_review_for(ctx, session_id) if local_level(facts) == "Auto" else None
+    answers = stream_buffer_service.answers(session_id, stream_id)
+    facts["own_words"] = review is not None
+    facts["refused_this_turn"] = answers is None or answers.refused
+    command = LocalCommand(
+        command=values["command"],
+        given=facts["given"],
+        folder=folder.name,
+        path=folder.path,
+        subfolder=values.get("subfolder", ""),
+        turn=turn,
+        conversation=await _conversation_title(session_id),
+        owner=owner,
+        heard=heard,
+        review=review,
+    )
+    return LocalCall(facts, command)
+
+
+def _owner(ctx: Any, identity: AgentIdentity, turn: LocalTurn, session_id: str) -> CommandOwner:
+    """改密碼、停權、刪對話、靈魂換主人、還原都從這一輪驗登入卡之前算起（ADR-0363）."""
+    return command_owner(
+        identity,
+        user_id=turn.person,
+        sessions=(session_id,),
+        project_id=None,
+        folder=None,
+        since=running_commands.mark(),
+        turn_since=ctx.get(TURN_MARK_KEY),
+    )
+
+
+def _still_the_same(turn: LocalTurn, mark: str | None, owner: CommandOwner) -> bool:
+    """帳號、租約都和這一輪開始時相同，中間也沒有被叫停過."""
+    return (
+        turn.mark is not None
+        and turn.lease is not None
+        and mark == turn.mark
+        and get_local_bridge().lease_for_run() == turn.lease
+        and running_commands.called_off(owner) is None
+    )
+
+
+def _about_a_run(
+    values: dict[str, Any], ctx: Any, turn: LocalTurn, owner: CommandOwner, session_id: str
+) -> LocalCall | str:
+    """看輸出、停止：只限同一個人、靈魂、對話開的；看輸出另外要同一個帳號標記與租約."""
+    action = values["action"]
+    run = get_local_runs().find(
+        values["run"],
+        person=turn.person,
+        soul=str(ctx.get("agent_id") or ""),
+        session_id=session_id,
+    )
+    if run is None:
+        return _NO_SUCH_RUN
+    if action == RESULT and (
+        (run.mark, run.lease) != (turn.mark, turn.lease)
+        or not _still_the_same(turn, turn.mark, owner)
+    ):
+        return _NO_SUCH_RUN
+    return LocalCall(
+        {"own_web_turn": own_web_turn(ctx), "tool_action": action},
+        run=run,
+        action=action,
+        start=values.get("start"),
+        wait=values.get("wait_seconds", 0),
+    )
+
+
+def _find_folder(name: str) -> LocalFolderEntry | str:
+    folders = runnable_folders()
+    found = next((one for one in folders if one.name.casefold() == name.casefold()), None)
+    if found is not None:
+        return found
+    return tool_errors.build_tool_error(
+        tool_errors.RESOURCE_NOT_FOUND,
+        "No folder with that name is open for running programs.",
+        suggestion="Use one of open_folders.",
+        open_folders=[one.name for one in folders],
+    )
+
+
+async def _person_present(soul: str) -> bool:
+    """人在不在電腦前；不是明確說在就當成不在。只拿來變嚴，小幫手自己還會再看."""
+    result = await get_local_bridge().submit(ACTION_RUN_PRESENCE, {}, soul)
+    return result.status == "ok" and result.data == {"away": False}
+
+
+async def _conversation_title(session_id: str) -> str:
+    """視窗上顯示是哪一段對話；拿不到就用編號."""
+    try:
+        session = await session_service.get_session_by_id(session_id)
+    except Exception:
+        logger.warning("The conversation title could not be read", exc_info=True)
+        session = None
+    return shown_name((session or {}).get("title"), session_id)
+
+
+def shown_name(value: object, fallback: str) -> str:
+    """小幫手視窗上能顯示的名字：拿掉控制字元與改變顯示方向的字元，限制長度."""
+    text = value if isinstance(value, str) else ""
+    text = _UNSAFE.sub(" ", text).encode("utf-8", errors="ignore").decode("utf-8").strip()
+    return text[:MAX_REQUESTER_CHARS] or fallback[:MAX_REQUESTER_CHARS]
+
+
+# --- 說過「不」 ---
+
+
+def answers_of(ctx: Any) -> TurnAnswers | None:
+    """這一輪裡人的回答；這一輪已經結束是 ``None``."""
+    return stream_buffer_service.answers(ctx.get("session_id"), ctx.get(TURN_STREAM_ID))
+
+
+async def note_no(ctx: Any) -> None:
+    """人說了「不」：這一輪剩下的都要他按，審查員那一套也跟著變嚴."""
+    await human_refused(ctx.get("session_id"), ctx.get(TURN_STREAM_ID))
+
+
+def changed_since(command: LocalCommand, ctx: Any) -> str | None:
+    """照模式放行之後，人說了「不」或又說了話；要人按的不看（他自己會看著視窗決定）."""
+    if command.decided_by == DECIDED_BY_HELPER_PROMPT:
+        return None
+    answers = answers_of(ctx)
+    if answers is None or answers.refused:
+        return WHY_REFUSED
+    heard = stream_buffer_service.human_inputs(ctx.get("session_id"), ctx.get(TURN_STREAM_ID))
+    return WHY_SPOKE if heard is None or heard != command.heard else None
+
+
+class StartCheck:
+    """小幫手要啟動程式了，Touka 最後看一次.
+
+    要等的先做（送出紀錄，最後才讀帳號），``_decide`` 回到事件迴圈後一口氣比完，中間不再等別的。
+    ``why`` 是沒答應的原因，``run`` 是答應時登記的那一個。
+    """
+
+    def __init__(self, command: LocalCommand, ctx: Any) -> None:
+        self._command = command
+        self._ctx = ctx
+        self.why: str | None = None
+        self.run: LocalRun | None = None
+
+    async def __call__(self) -> Callable[[str], bool] | None:
+        """``RunTicket.check``."""
+        command = self._command
+        if command.decided_by == DECIDED_BY_REVIEWER and (
+            command.review is None or not await command.review.still_owned()
+        ):
+            self.why = WHY_SPOKE
+            return None
+        mark = await asyncio.to_thread(paired_account_now, command.turn.person)
+        return lambda job: self._decide(job, mark)
+
+    def _decide(self, job: str, mark: str | None) -> bool:
+        command, ctx = self._command, self._ctx
+        if own_turn_over(ctx) or not own_web_turn(ctx):
+            self.why = GONE
+        elif not _still_the_same(command.turn, mark, command.owner):
+            self.why = CHANGED
+        else:
+            self.why = changed_since(command, ctx)
+        if self.why is None:
+            self.run = get_local_runs().begin(
+                job,
+                person=command.turn.person,
+                mark=str(mark),
+                lease=str(command.turn.lease),
+                ctx=ctx,
+            )
+            self.why = None if self.run is not None else TOO_MANY
+        return self.run is not None

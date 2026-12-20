@@ -221,13 +221,14 @@ def test_mcp_matrix(service, case, server, tool):
 
 
 def test_registry_tool_count_is_frozen():
-    """46 個工具（11/30 加開發者通道，ADR-0335；12/02 加 git 寫入 `git_write`、12/04 加看 git 的
+    """47 個工具（11/30 加開發者通道，ADR-0335；12/02 加 git 寫入 `git_write`、12/04 加看 git 的
     `git`，ADR-0341）。新增工具會讓這條紅——那是提醒你覆核新工具該落在哪些角色，不是誤報。
     `git_write` 照 Owner、Debugger 的開放式授權列得出，子代理不列（程式另外一律拒絕）；`git`
     子代理也有（只讀）。12/16 加請審查員看使用者說過的話 `cite_owner_message`（ADR-0357）：子代理
     一律不給。12/17 加讀子代理完整結果 `read_subagent_output`（ADR-0359）：只讀自己派出的；子代理
-    不列。"""
-    assert len(ALL_TOOLS) == 46
+    不列。12/20 加在使用者電腦上跑程式 `local_terminal`（ADR-0353 PR 6a）：子代理一律不給，其他
+    角色另外要過本機的閘門（配對的人自己從網頁開始的那一輪）。"""
+    assert len(ALL_TOOLS) == 47
     assert SOUL_TOOLS <= ALL_TOOLS
     assert SUBAGENT_TOOLS <= ALL_TOOLS
 

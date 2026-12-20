@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import importlib
 import re
 from pathlib import Path
 from typing import get_args
@@ -25,6 +26,7 @@ from src.models.local_bridge import (
     SIGNATURE_HEADER,
     UNSAFE_TEXT_PATTERN,
     DecidedByMode,
+    DecidedByRun,
     LocalAction,
     LocalDecision,
     LocalEndLease,
@@ -38,8 +40,10 @@ from src.models.local_bridge import (
     LocalPollRequest,
     LocalPollResponse,
     LocalRevokeRequest,
+    LocalRunDecision,
     RevokeChange,
     helper_reads_account,
+    helper_runs_commands,
 )
 from src.services.local_bridge import (
     CODE_ALREADY_OPEN,
@@ -49,8 +53,11 @@ from src.services.local_bridge import (
     MAX_PENDING_JOBS,
     OPEN_DECISION_SECONDS,
     OPEN_WAIT_SECONDS,
+    RUN_DECISION_SECONDS,
 )
+from src.services.local_runs import MAX_OUTPUT_BYTES, STOPPED_IN_HELPER
 from src.tools.builtin.local_helper import PROPOSE_STATUS_NOTE
+from src.tools.contracts import MAX_LOCAL_INPUT_CHARS
 from src.utils import local_bridge_signing as touka_signing
 from src.utils.local_bridge_signing import (
     ACT_REQUEST_OPEN,
@@ -58,9 +65,13 @@ from src.utils.local_bridge_signing import (
     DECIDED_BY_MODES,
     DECIDED_BY_OPEN_REQUEST,
 )
+from src.utils.local_command import MAX_LOCAL_COMMAND_CHARS
 from touka_local import __version__ as helper_version
-from touka_local.protocol import parse_poll_response
+from touka_local.protocol import DECIDED_BY_RUN, parse_poll_response
 
+from tests.unit.test_local_run_channel_security import ARGS as RUN_ARGS
+
+run_tool_module = importlib.import_module("src.tools.builtin.local_terminal")
 _EMPTY_REPLY = {"job": None, "cancelled": [], "host_mount_roots": [], "end_lease": None}
 HELPER = Path(__file__).resolve().parents[2] / "ToukaLocal" / "touka_local"
 
@@ -99,12 +110,41 @@ def test_version_and_limits_match() -> None:
 
 
 def test_actions_match() -> None:
-    assert _constants("protocol.py")["ACTIONS"] == get_args(LocalAction)
+    """``run_presence`` 小幫手要到 ADR-0353 PR 6b 才有；在那之前 Touka 不給它跑程式的工作."""
+    helper = _constants("protocol.py")
+    known = (*helper["ACTIONS"], *helper["RUN_ACTIONS"], "run_presence")
+    assert known == get_args(LocalAction)
+    assert not helper_runs_commands(helper_version)
 
 
-def test_touka_does_not_send_run_jobs_yet() -> None:
-    """跑程式的三個動作先只有小幫手看得懂；Touka 到 PR 6 才加（ADR-0353 PR 4c-1）。"""
-    assert not set(_constants("protocol.py")["RUN_ACTIONS"]) & set(get_args(LocalAction))
+def test_run_fields_and_ways_to_decide_match() -> None:
+    helper = _constants("protocol.py")
+    assert helper["RUN_FIELDS"] == frozenset(RUN_ARGS)
+    assert helper["RUN_DECISION_FIELDS"] == frozenset(LocalRunDecision.model_fields)
+    assert get_args(DecidedByRun) == DECIDED_BY_RUN
+    assert helper["RUN_CONFIRM"] == touka_signing.ACT_RUN_CONFIRM
+    assert _constants("signing.py")["ACT_RUN"] == touka_signing.ACT_RUN
+
+
+def test_run_limits_match() -> None:
+    assert _constants("approval.py")["MAX_DECISION_SECONDS"] == RUN_DECISION_SECONDS
+    runs = _constants("runs.py")
+    assert runs["MAX_OUTPUT_BYTES"] == MAX_OUTPUT_BYTES
+    cage = _constants("cage_boot.py")
+    assert cage["MAX_COMMAND_CHARS"] == MAX_LOCAL_COMMAND_CHARS
+    assert cage["MAX_COMMAND_BYTES"] == MAX_LOCAL_INPUT_CHARS
+    # 沒人按之後給的時間，要短到小幫手不會再開視窗
+    assert _constants("run_request.py")["MIN_ASK_SECONDS"] > run_tool_module._TOO_SHORT_TO_ASK
+
+
+def test_every_reason_a_program_stopped_is_explained() -> None:
+    """``runs.py`` 裡停下來的原因每一個都有說法；``ended`` 是正常結束。"""
+    runs = _constants("runs.py")
+    names = ("NOT_STARTED", "STOPPED", "WITHDRAWN", "PAUSED", "FOLDER", "SCREEN", "CROWDED")
+    reasons = {runs[name] for name in (*names, "UNWATCHED")}
+    assert reasons == set(run_tool_module._STOPPED_BECAUSE)
+    assert runs["ENDED"] not in reasons
+    assert runs["STOPPED"] == STOPPED_IN_HELPER
 
 
 def test_fields_match() -> None:

@@ -91,7 +91,9 @@ _INTERRUPTED_NOTICE = "⏹️ 已由使用者中斷。"
 SNS_FAILURE_NOTICE = "⚠️ 這一輪回覆失敗，請稍後再試。"
 # 人按停止時要一起收掉的工具（ADR-0312）：人放棄之後，使用者電腦上不能再動手。
 # 同步派的子代理也一樣（ADR-0318），不然它照樣跑完、花額度。其他工具維持原本的行為（背景跑完）。
-_TOOLS_TIED_TO_THE_TURN = frozenset({"local_files", "dispatch_subagent", "dispatch_subagent_group"})
+_TOOLS_TIED_TO_THE_TURN = frozenset(
+    {"local_files", "local_terminal", "dispatch_subagent", "dispatch_subagent_group"}
+)
 # 等子代理結果也綁在這一輪（ADR-0323）：沒人收的等候不再空等，被取消時不標讀過；看板其他動作不綁
 _AWAIT_TIED = ("mission_tools", "await_dispatch_result")
 # 寫到輸出上限被切斷的工具呼叫（ADR-0254 2026-12-10 修訂）：參數不完整（Claude SDK 把沒寫完的

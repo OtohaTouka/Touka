@@ -20,6 +20,7 @@ from src.services.agent_service import agent_service
 from src.services.authorization_gateway import has_another_owner
 from src.services.local_bridge import get_local_bridge
 from src.services.local_bridge_pairing import get_local_pairing_store
+from src.services.local_execution import local_availability
 from src.services.mission_conversation import (
     BOARD_NOT_READ_NOTE,
     ConversationLookupError,
@@ -49,7 +50,10 @@ from src.utils.auth_mode import (
     normalize_auth_mode,
     request_is_incognito,
 )
+from src.utils.isolation_policy import LOCAL_TERMINAL_TOOL
 from src.utils.local_bridge_gate import (
+    AVAILABILITY_NO_FOLDER,
+    AVAILABILITY_NO_LEASE,
     AVAILABILITY_OFFERED,
     AVAILABILITY_OFFLINE,
     local_files_availability,
@@ -86,6 +90,36 @@ UNAVAILABLE_TOOLS_HEADING: Final = (
     "以下工具這一輪暫時用不到，不是權限問題——請勿呼叫、也不要聲稱已執行；需要時照原因提醒使用者："
 )
 LOCAL_HELPER_OFFLINE_REASON: Final = "使用者電腦上的本機小幫手沒開；需要時請使用者打開小幫手"
+# 在使用者電腦上跑程式（ADR-0353 PR 6a）：配對的本人才看得到原因
+_LOCAL_RUN_REASONS: Final = {
+    AVAILABILITY_NO_LEASE: "使用者還沒在本機小幫手開放跑程式（一次 7 天）；需要時請使用者去開",
+    AVAILABILITY_NO_FOLDER: "本機小幫手還沒有可以跑程式的資料夾；需要時請使用者去開放一個",
+}
+_LOCAL_TOOLS: Final = frozenset({"local_files", LOCAL_TERMINAL_TOOL})
+
+
+def _local_tool_state(
+    tool_name: str, ctx: Any, request_model: str | None, *, incognito: bool, ticked: bool
+) -> tuple[bool, str]:
+    """動到使用者電腦的工具這一輪列不列；不列但要告訴本人時帶原因（ADR-0312、ADR-0353）。
+
+    ``ticked``：這個靈魂有勾（或沒有自己的清單）；沒勾的開了小幫手也用不到，不要叫人去開。
+    """
+    if incognito:
+        return False, ""
+    if tool_name == LOCAL_TERMINAL_TOOL:
+        state = local_availability(ctx, request_model=request_model)
+        reason = _LOCAL_RUN_REASONS.get(state, "")
+        return state == AVAILABILITY_OFFERED, reason if ticked else ""
+    state = local_files_availability(
+        ctx,
+        request_model=request_model,
+        pairing=get_local_pairing_store().current(),
+        online=get_local_bridge().online,
+        has_other_owner=has_another_owner,
+    )
+    offline = state == AVAILABILITY_OFFLINE and ticked
+    return state == AVAILABILITY_OFFERED, LOCAL_HELPER_OFFLINE_REASON if offline else ""
 
 
 def _schema_names(schemas: Any) -> frozenset[str]:
@@ -232,23 +266,17 @@ class ToolLayer(ProxyLayer):
              # 無真人可問，注入會導致逾時掛住。resumable_stream 旗標僅 proxy.py 的 UI 端點設。
              if tool_name == "ask_user" and not is_human_present(ctx):
                  continue
-             # ADR-0312：只列給配對本人和靈魂的前景對話；小幫手沒開時告訴本人原因
-             helper_offline = False
-             if tool_name == "local_files":
-                 if incognito:
-                     continue
-                 availability = local_files_availability(
+             # ADR-0312：只列給配對本人和靈魂的前景對話；暫時用不到時告訴本人原因
+             not_now = ""
+             if tool_name in _LOCAL_TOOLS:
+                 offered, not_now = _local_tool_state(
+                     tool_name,
                      ctx,
-                     request_model=getattr(request, "model", None),
-                     pairing=get_local_pairing_store().current(),
-                     online=get_local_bridge().online,
-                     has_other_owner=has_another_owner,
+                     getattr(request, "model", None),
+                     incognito=incognito,
+                     ticked=not desired_tools or selection.selects(tool_name),
                  )
-                 # 沒勾的靈魂開了小幫手也用不到，不要叫人去開
-                 helper_offline = availability == AVAILABILITY_OFFLINE and (
-                     not desired_tools or selection.selects(tool_name)
-                 )
-                 if availability != AVAILABILITY_OFFERED and not helper_offline:
+                 if not offered and not not_now:
                      continue
              # 檔案動詞：無痕沒有 legacy（hist-bak b）；子代理寫入只剩 project（第 147 項）
              schema = file_verb_schema(tool_name, schema, incognito=incognito, subagent=subagent)
@@ -281,11 +309,11 @@ class ToolLayer(ProxyLayer):
                  continue
 
              # 政策和角色都放行才說是暫時用不到：否則叫人打開小幫手也沒用
-             if helper_offline:
+             if not_now:
                  denied_tools.append(
                      {
                          "tool": tool_name,
-                         "reason": LOCAL_HELPER_OFFLINE_REASON,
+                         "reason": not_now,
                          "kind": DENIAL_KIND_UNAVAILABLE,
                      }
                  )

@@ -1,0 +1,281 @@
+"""在使用者電腦上跑程式的測試共用（ADR-0353 PR 6a）：配對的人自己從網頁開始的一輪，與假的小幫手.
+
+用真的通道、真的章、真的執行器；小幫手只有假的外殼（收工作、核對章、問 Touka、回報），不啟動任何
+程式。配對檔寫在 tmp_path。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import contextlib
+import importlib
+import inspect
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any, Final
+
+from src.models.identity import AgentIdentity
+from src.models.local_bridge import (
+    LocalFolderReport,
+    LocalJobResult,
+    LocalLeaseReport,
+    LocalRunConfirm,
+)
+from src.services import local_bridge as bridge_module
+from src.services import local_bridge_pairing as pairing_module
+from src.services import local_execution as execution_module
+from src.services import local_runs as runs_module
+from src.services.local_bridge_pairing import LocalPairingStore
+from src.services.local_execution import LocalCommand, begin_local_turn
+from src.services.running_commands import TURN_MARK_KEY, command_owner, running_commands
+from src.services.stream_buffer_service import stream_buffer_service
+from src.utils.isolation_policy import LOCAL_TERMINAL_TOOL
+from src.utils.local_bridge_gate import LocalTurn
+from src.utils.presence import TURN_STREAM_ID
+from touka_local.protocol import Decision
+from touka_local.signing import run_signature_ok
+
+from tests.support.hook_wiring import SOUL, executor_with, run_tool
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+    import pytest
+    from src.models.local_bridge import LocalJob
+    from src.services.local_bridge import LocalBridge
+
+PERSON: Final = "owner-1"
+SESSION: Final = "s-hook"
+LEASE: Final = "L" * 22
+MARK: Final = "a" * 64
+VERSION: Final = "0.17.0"
+PLAIN: Final = r".\.venv\Scripts\python.exe -"
+UNCLEAR: Final = "md saves && echo done"
+FOLDER: Final = "Games"
+PLACE: Final = "相片/家 2026/Games"
+
+
+def local_command(**changes: Any) -> LocalCommand:
+    """一個看得懂的指令；``decided_by`` 預設是要人按."""
+    values: dict[str, Any] = {
+        "command": r".\a.exe",
+        "given": "",
+        "folder": FOLDER,
+        "path": PLACE,
+        "subfolder": "",
+        "turn": LocalTurn(PERSON, MARK, LEASE),
+        "conversation": "對話",
+        "owner": command_owner(
+            SOUL, user_id=PERSON, sessions=(SESSION,), project_id=None, folder=None, since=0,
+            turn_since=0,
+        ),
+        "heard": 0,
+    }  # fmt: skip
+    return LocalCommand(**values | changes)
+
+
+@dataclass
+class Program:
+    """假的程式：印出來的東西與現在的樣子."""
+
+    output: bytes = b""
+    running: bool = False
+    code: int | None = 0
+    why: str = "ended"
+    cut: bool = False
+
+
+@dataclass
+class FakeHelper:
+    """假的小幫手。``on`` 可以換掉某個動作的回法；``confirm`` 為 False 時不問 Touka 就回報."""
+
+    bridge: LocalBridge
+    key: bytes
+    present: bool = True
+    program: Program = field(default_factory=Program)
+    decided_by: str | None = None  # 人在小幫手的視窗按的是 ``helper_window``
+    on: dict[str, Callable[[LocalJob], Any]] = field(default_factory=dict)
+    before_confirm: Callable[[], Any] | None = None
+    jobs: list[LocalJob] = field(default_factory=list)
+    answers: list[bool] = field(default_factory=list)
+    lease: str | None = LEASE
+    _tasks: set[asyncio.Task[None]] = field(default_factory=set)
+
+    def named(self, action: str) -> list[LocalJob]:
+        return [job for job in self.jobs if job.action == action]
+
+    async def serve(self) -> None:
+        while True:
+            lease = LocalLeaseReport(id=self.lease, remaining_seconds=3600) if self.lease else None
+            got = await self.bridge.poll(1, VERSION, hold=0.02, lease=lease)
+            if got is not None and got.job is not None:
+                self.jobs.append(got.job)
+                task = asyncio.create_task(self._do(got.job))
+                self._tasks.add(task)
+                task.add_done_callback(self._tasks.discard)
+            await asyncio.sleep(0)
+
+    async def _do(self, job: LocalJob) -> None:
+        special = self.on.get(job.action)
+        answer = special(job) if special is not None else self._usual(job)
+        if inspect.isawaitable(answer):
+            answer = await answer
+        if answer is not None:
+            self.bridge.deliver(job.id, 1, answer)
+
+    def _usual(self, job: LocalJob) -> Any:
+        if job.action == "run_presence":
+            return LocalJobResult(status="ok", data={"away": not self.present})
+        if job.action == "run_stop":
+            self.program.running, self.program.why = False, "stopped"
+            return LocalJobResult(status="ok", data={"stopped": True})
+        if job.action == "run_output":
+            return self.output_of(self.program, job.args["start"])
+        return self.run(job)
+
+    @staticmethod
+    def output_of(program: Program, start: int) -> LocalJobResult:
+        data = program.output[start : start + 384 * 1024]
+        return LocalJobResult(
+            status="ok",
+            data={
+                "data": base64.b64encode(data).decode("ascii"),
+                "next": start + len(data),
+                "running": program.running,
+                "code": None if program.running else program.code,
+                "why": "" if program.running else program.why,
+                "cut": program.cut,
+            },
+        )
+
+    async def run(self, job: LocalJob) -> LocalJobResult:
+        assert job.decision is not None
+        decision = Decision(**job.decision.model_dump(), shown="")
+        assert run_signature_ok(self.key, job.id, job.args, decision)
+        if self.before_confirm is not None:
+            done = self.before_confirm()
+            if inspect.isawaitable(done):
+                await done
+        if not await self.ask(job):
+            return LocalJobResult(status="refused", code="run_not_confirmed")
+        data = {"run": f"run-{len(self.named('run'))}"}
+        if job.decision.decided_by == "helper_prompt":
+            data["decided_by"] = "helper_window"
+        return LocalJobResult(status="ok", data=data)
+
+    async def ask(self, job: LocalJob) -> bool:
+        assert job.decision is not None
+        asked = LocalRunConfirm(nonce=job.decision.nonce, helper_nonce="h" * 22)
+        self.answers.append(await self.bridge.confirm_run(job.id, 1, asked.nonce))
+        return self.answers[-1]
+
+
+@dataclass
+class LocalRig:
+    """一輪對話與它的小幫手；``mark`` 是帳號現在的標記."""
+
+    helper: FakeHelper
+    bridge: LocalBridge
+    ctx: dict[str, Any]
+    executor: Any
+    stream_id: str
+    mark: str | None = MARK
+    streamed: list[str] = field(default_factory=list)
+
+    async def call(self, args: dict[str, Any], *, mode: str = "YOLO") -> str:
+        """經真的執行器呼叫一次工具."""
+        self.ctx["auth_level"] = mode
+        result, events = await run_tool(
+            self.executor,
+            LOCAL_TERMINAL_TOOL,
+            args,
+            mode=mode,
+            present=bool(self.ctx.get("resumable_stream")),
+            extra=self.ctx,
+        )
+        self.streamed += [e["chunk"] for e in events if e.get("type") == "tool_stream"]
+        return result
+
+    async def run(self, command: str = PLAIN, *, mode: str = "YOLO", **args: Any) -> str:
+        return await self.call(
+            {"action": "run", "folder": FOLDER, "command": command, **args}, mode=mode
+        )
+
+    @property
+    def sent(self) -> list[tuple[str, str]]:
+        """送給小幫手的每一個 ``run``：誰決定的、為什麼要人按."""
+        return [
+            (job.decision.decided_by, job.args["reasons"])
+            for job in self.helper.named("run")
+            if job.decision is not None
+        ]
+
+
+def folder_report(*names: str, executable: bool = True, usable: bool = True) -> LocalFolderReport:
+    return LocalFolderReport(
+        protocol=5, instance="I" * 22, revision=1, exposed=False, omitted=0,
+        folders=[
+            {"name": name, "path": PLACE, "writable": True, "usable": usable,
+             "executable": executable}
+            for name in names
+        ],
+    )  # fmt: skip
+
+
+@contextlib.asynccontextmanager
+async def local_rig(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **ctx: Any) -> Any:
+    """配對、租約、資料夾都好的一輪；小幫手在背景收工作."""
+    bridge = bridge_module.LocalBridge(check_interval=0.002)
+    store = LocalPairingStore(path=tmp_path / "local_bridge" / "pairing.json")
+    await store.create(PERSON)
+    runs = runs_module.LocalRuns(lambda: bridge)
+    for module in (execution_module, runs_module, pairing_module, bridge_module):
+        for name, value in (
+            ("get_local_bridge", lambda: bridge),
+            ("get_local_pairing_store", lambda: store),
+            ("get_local_runs", lambda: runs),
+        ):
+            if hasattr(module, name):
+                monkeypatch.setattr(module, name, value)
+    tool_module = importlib.import_module("src.tools.builtin.local_terminal")
+    monkeypatch.setattr(tool_module, "get_local_bridge", lambda: bridge)
+    monkeypatch.setattr(tool_module, "get_local_pairing_store", lambda: store)
+    monkeypatch.setattr(tool_module, "get_local_runs", lambda: runs)
+    monkeypatch.setattr(tool_module, "FIRST_WAIT_SECONDS", 0.1)
+    monkeypatch.setattr(runs_module, "LOOK_AGAIN_SECONDS", 0.005)
+    monkeypatch.setattr(runs_module, "STOP_AGAIN_SECONDS", 0.005)
+    monkeypatch.setattr(execution_module, "has_another_owner", lambda *_who: False)
+
+    key = store.decision_key()
+    assert key is not None
+    helper = FakeHelper(bridge, key)
+    person = AgentIdentity.for_role(agent_id=PERSON, role="Owner", is_human=True)
+    entry = await stream_buffer_service.create(SESSION, identity=person)
+    rig_ctx: dict[str, Any] = {
+        "identity": SOUL, "agent_id": SOUL.agent_id, "is_toukasoul": True,
+        "resumable_stream": True, "session_id": SESSION, "human_principal_id": PERSON,
+        "ui_requester": person, "ui_authorized": True, "source_message_id": "m1",
+        TURN_MARK_KEY: running_commands.mark(), TURN_STREAM_ID: entry.stream_id, **ctx,
+    }  # fmt: skip
+    rig = LocalRig(
+        helper, bridge, rig_ctx,
+        executor_with(monkeypatch, {LOCAL_TERMINAL_TOOL: tool_module.local_terminal}),
+        entry.stream_id,
+    )  # fmt: skip
+    monkeypatch.setattr(execution_module, "paired_account_now", lambda _who: rig.mark)
+    serving = asyncio.create_task(helper.serve())
+    try:
+        while bridge.lease_for_run() is None:
+            await asyncio.sleep(0.001)
+        bridge.accept_report(1, folder_report(FOLDER))
+        await begin_local_turn(rig_ctx, person, PERSON)
+        yield rig
+    finally:
+        serving.cancel()
+        for task in helper._tasks:
+            task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await serving
+        stream_buffer_service._streams.pop(SESSION, None)
+        running_commands.reload_all()

@@ -67,7 +67,7 @@ from src.services.isolation.policy import (
     session_project_id_strict,
 )
 from src.services.local_bridge import ACTION_NEEDING_CONFIRM
-from src.services.local_review import local_review_for
+from src.services.local_execution import prepare_local_call, why_ask
 from src.services.mission_conversation import board_conversation
 from src.services.parent_turn import own_turn_over, parent_turn_active, review_should_stop
 from src.services.permission_service import permission_service
@@ -85,7 +85,6 @@ from src.tools.execution_policy import ToolExecutionClass, classify_registered_t
 from src.utils.auth_mode import AUTO_MODES, normalize_auth_mode
 from src.utils.command_safety import effective_shell
 from src.utils.hard_floor import floor_tool_action
-from src.utils.isolation_policy import LOCAL_TERMINAL_TOOL
 from src.utils.mcp_request_identity import mcp_request_context as build_mcp_request_context
 from src.utils.mcp_request_identity import user_scoped_mcp_allowed
 from src.utils.presence import (
@@ -141,6 +140,7 @@ if TYPE_CHECKING:
     from src.services.auto_reviewer import ReviewOutcome
     from src.services.hooks.tool_hooks import PreToolOutcome
     from src.services.isolation.status import LevelDecision
+    from src.services.local_execution import LocalCall
     from src.services.tool_previews import ToolPreview
 
 logger = logging.getLogger(__name__)
@@ -356,6 +356,7 @@ class _ApprovalCall:
     # 審批卡逐一列出的欄位（這一輪的定義；None 走保守規則）與執行時系統會蓋掉的鍵（ADR-0345）
     card_fields: tuple[str, ...] | None = None
     card_reserved: frozenset[str] = approval_flow.NATIVE_CARD_RESERVED
+    local: LocalCall | None = None  # 在使用者電腦上跑的指令（ADR-0353）：核對過的那一份
 
 
 @dataclass(frozen=True)
@@ -372,6 +373,7 @@ class _Clearance:
     approved_by: str | None = None
     escalated_reason: str | None = None  # 審查員轉人時的理由（ADR-0318）
     resolution: ApprovalResolution | None = None  # 人按卡片的解算（預覽決定要看誰決定的）
+    ask_in_helper: str | None = None  # 本機指令要人在小幫手的視窗按：為什麼（代碼）
 
 
 def _subagent_commands(ctx: dict[str, Any]) -> bool:
@@ -421,6 +423,26 @@ def _clear_consecutive_blocks(
     cell = attended_cell(ctx, unattended_breakers)
     if cell is not None:
         cell.human_approved()
+
+
+async def _prepared_by_class(
+    execution_class: ToolExecutionClass, name: str, args: dict[str, Any], ctx: Any, model: Any
+) -> LocalCall | str | None:
+    """政策之前照執行類別先看一次：要擋的回錯誤文字，其他工具回 None.
+
+    在使用者電腦上跑的（ADR-0353 PR 6a）在這裡核對好，之後每一關看的都是這一份。
+    """
+    if execution_class == ToolExecutionClass.MISMATCH:
+        return tool_errors.build_tool_error(
+            tool_errors.PERMISSION_DENIED,
+            "Registered handler does not match its trusted execution classification.",
+            suggestion="Report the registration mismatch; do not retry this call.",
+            denied_tool=name,
+            reason="execution_classification_mismatch",
+        )
+    if execution_class != ToolExecutionClass.LOCAL:
+        return None
+    return await prepare_local_call(args, ctx, ctx.get("session_id"), model=model)
 
 
 def _unattended_denial(
@@ -738,6 +760,12 @@ class ToolExecutor:
         # ADR-0292：PermissionRequest hook——要跳卡之前（無人在場沒有卡，也不問 hook）。只能拒絕。
         if needs_human and interactive and denied_text is None:
             denied_text = await run_permission_request_hooks(call.ctx, call.hook_call)
+        if needs_human and denied_text is None and call.local is not None:
+            # 不建立審批卡：網頁的核准對使用者電腦上的指令一律無效（ADR-0353、禁令 64 ②）
+            return _Clearance(
+                escalated_reason=escalated_reason,
+                ask_in_helper=why_ask(decision, hook=pre_hooks.ask, reviewed=review is not None),
+            )
         if needs_human and denied_text is None:
             if interactive:
                 return await self._ask_human(
@@ -764,8 +792,11 @@ class ToolExecutor:
         能不能用新標準（預設放行、有風險才轉人）只在這裡問一次 ``attended_review``。
         """
         args, session_id = call.args, call.session_id
-        # 在使用者電腦上跑的指令有自己的標準（ADR-0353）；別的伺服器同名的工具不算
-        is_local = call.builtin and call.name == LOCAL_TERMINAL_TOOL
+        # 在使用者電腦上跑的指令有自己的標準，看的是核對過的那一份（ADR-0353）
+        local = call.local.command if call.local is not None else None
+        is_local = local is not None
+        if local is not None:
+            args = local.shown()
         facts = ActionFacts(call.name, args, builtin=call.builtin, terminal=call.is_terminal)
         attended = None if is_local else await attended_context_for(call.ctx, facts, session_id)
         cell = breaker_cell_for(call.ctx, unattended_breakers)
@@ -791,7 +822,7 @@ class ToolExecutor:
                 project_lookup=lambda: session_project_id_strict(call.ctx, session_id),
                 attended_context=attended,
                 is_local=is_local,
-                local=await local_review_for(call.ctx, session_id) if is_local else None,
+                local=local.review if local is not None else None,
                 taken_back=lambda: words_taken_back(call.ctx, session_id),
             ),
         )
@@ -1038,26 +1069,21 @@ class ToolExecutor:
             if handler_source == "builtin"
             else ToolExecutionClass.ORDINARY
         )
-        if execution_class == ToolExecutionClass.MISMATCH:
-            result_text = tool_errors.build_tool_error(
-                tool_errors.PERMISSION_DENIED,
-                "Registered handler does not match its trusted execution classification.",
-                suggestion="Report the registration mismatch; do not retry this call.",
-                denied_tool=name,
-                reason="execution_classification_mismatch",
-            )
+        prepared = await _prepared_by_class(execution_class, name, args, ctx, model)
+        if isinstance(prepared, str):
             await queue.put(
                 ToolCallEvent(
                     call_id=call_id,
                     tool_name=name,
                     arguments={},
                     status="error",
-                    error_class=tool_errors.PERMISSION_DENIED,
-                    result_text=result_text,
+                    error_class=tool_errors.extract_error_class(prepared),
+                    result_text=prepared,
                 ).to_result_sse()
             )
             await queue.put(None)
-            return result_text
+            return prepared
+        local: LocalCall | None = prepared
         is_terminal = execution_class == ToolExecutionClass.TERMINAL
 
         # 構建 PaC 上下文（聚合工具抽動詞進 tool_action——審計只記動詞、不記整包 args）
@@ -1101,6 +1127,8 @@ class ToolExecutor:
                 "own_task_list": await _own_task_list(name, policy_action, args, identity, ctx),
             },
         )
+
+        policy_context = local.seen_by_policy(policy_context) if local else policy_context
 
         # 執行策略評估
         decision = permission_service.evaluate_policy(policy_context)
@@ -1249,6 +1277,7 @@ class ToolExecutor:
                 builtin=handler_source == "builtin",
                 card_fields=_card_fields(name, advertised, mcp_server, mcp_tool_name),
                 card_reserved=_card_reserved(mcp_server),
+                local=local,
             )
         )
         if clearance.blocked is not None:
@@ -1257,6 +1286,7 @@ class ToolExecutor:
         card_complete = clearance.card_complete
         approved_by = clearance.approved_by
         escalated_reason = clearance.escalated_reason
+        local = local and local.cleared(clearance.ask_in_helper, approved_by, escalated_reason)
 
         # ADR-0317：誰決定的只看這裡的可信值；回 None 的工具不送決定，小幫手改跳視窗
         if preview is not None:
@@ -1331,6 +1361,7 @@ class ToolExecutor:
                 approved_by=approved_by,
                 # ADR-0317：核准前的預覽與誰決定的（同上，模型送不進來）
                 tool_preview=preview,
+                local_call=local,
                 # ADR-0148：本 run 是否為互動會話（有人在場可回答審批）——自帶審批
                 # 的工具（request_skill_install）據此決定 headless fail-closed。
                 interactive=is_human_present(ctx),

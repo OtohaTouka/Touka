@@ -21,12 +21,14 @@ from src.services.auto_reviewer import (
     AutoReviewer,
     BreakerCell,
 )
+from src.services.local_execution import LocalCall
 from src.services.local_review import LocalReview
 from src.utils.isolation_policy import LOCAL_TERMINAL_TOOL
 from src.utils.owner_message import OwnMessage
 from src.utils.user_intent import chat_intent
 
 from tests.support.hook_wiring import executor_with
+from tests.support.local_turn import local_command
 from tests.support.review import HANG, RecordingCompleter, answered, review_request
 from tests.unit.test_project_rules_review_security import _approval_call
 
@@ -267,24 +269,13 @@ async def test_too_large_to_see_in_full() -> None:
 # --- 執行器怎麼送審 ---------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("name", "builtin", "local"),
-    [
-        (LOCAL_TERMINAL_TOOL, True, True),
-        (LOCAL_TERMINAL_TOOL, False, False),  # 別的伺服器同名的工具
-        ("write_file", True, False),
-    ],
-)
+@pytest.mark.parametrize("local", [True, False])
 async def test_the_executor_asks_for_the_local_standard(
-    monkeypatch: pytest.MonkeyPatch, name: str, builtin: bool, local: bool
+    monkeypatch: pytest.MonkeyPatch, local: bool
 ) -> None:
+    """看的是核對過的那一份（``LocalCall``），不是工具名稱、也不是模型送來的參數."""
     given = LocalReview(_LATEST, _EARLIER, True, lambda: 0, _Turn().still_owned)
     sent: list[ReviewRequest] = []
-    asked: list[Any] = []
-
-    async def words(*which: Any) -> LocalReview:
-        asked.append(which)
-        return given
 
     async def review(_identity: Any, request: ReviewRequest) -> ReviewOutcome:
         sent.append(request)
@@ -293,17 +284,21 @@ async def test_the_executor_asks_for_the_local_standard(
     async def attended(*_which: Any) -> str:
         return "attended"
 
-    monkeypatch.setattr(executor_module, "local_review_for", words)
     monkeypatch.setattr(executor_module, "attended_context_for", attended)
     monkeypatch.setattr(executor_module.auto_reviewer, "review", review)
-    ctx = {"session_id": "s1"}
+    from_model = {"command": "something else", "folder": "x"}
     call = replace(
-        _approval_call("s1", ctx), name=name, args={"command": r".\a.exe"}, is_terminal=False,
-        builtin=builtin,
-    )  # fmt: skip
+        _approval_call("s1", {"session_id": "s1"}),
+        name=LOCAL_TERMINAL_TOOL,
+        args=from_model,
+        is_terminal=False,
+        builtin=local,  # 別的伺服器同名的工具沒有 ``LocalCall``
+        local=LocalCall({}, local_command(review=given)) if local else None,
+    )
     await executor_with(monkeypatch, {})._run_auto_review(call, True)
     (request,) = sent
     assert request.is_local is local
     assert request.local is (given if local else None)
     assert request.attended_context == (None if local else "attended")  # 兩套標準不會同時有
-    assert asked == ([(ctx, "s1")] if local else [])
+    checked = {"command": r".\a.exe", "input": "", "folder": "Games", "subfolder": ""}
+    assert request.arguments == (checked if local else from_model)

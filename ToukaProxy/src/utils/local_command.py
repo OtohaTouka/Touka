@@ -65,6 +65,28 @@ def read_local_command(command: object, given: object) -> tuple[str, ...] | None
     return (program, *(quoted or bare for quoted, bare in _ARGUMENT.findall(line["rest"])))
 
 
+def why_unclear(command: str, given: str) -> str:
+    """看不懂的是哪一部分（給模型改寫用的固定句子，不重複內容）；看得懂回空字串."""
+    if read_local_command(command, given) is not None:
+        return ""
+    if not _is_readable(given):
+        return (
+            "input has characters that cannot be shown for what they are, or declares an encoding "
+            "other than UTF-8"
+        )
+    program = _ARGUMENT.match(command)
+    if program is None or not _is_program(program[1] or program[2]):
+        return (
+            "the command has to start with one .exe inside the folder, written like "
+            r".\.venv\Scripts\python.exe; programs that read commands again (shells, git) always "
+            "need a person"
+        )
+    return (
+        "the arguments have more than plain words: only letters, digits and _-./\\:=+@#,[] with "
+        "one space between them, or that inside double quotes. Put anything else into input"
+    )
+
+
 def _is_program(path: str) -> bool:
     """從資料夾（``.``）開始，一段一段都只有一種讀法，最後是一個 ``.exe``."""
     start, *names = path.split("\\")

@@ -23,6 +23,14 @@ async def human_spoke(session_id: str | None, stream_id: str | None) -> None:
     await remember_spoken(session_id, stream_id)
 
 
+async def human_refused(session_id: str | None, stream_id: str | None) -> None:
+    """人說了「不」（拒絕核准、在小幫手停掉程式）：也算開口，另外記在這一輪（ADR-0353 PR 6a）."""
+    answers = stream_buffer_service.answers(session_id, stream_id)
+    if answers is not None:
+        answers.refused = True
+    await human_spoke(session_id, stream_id)
+
+
 async def remember_spoken(session_id: str | None, stream_id: str | None) -> None:
     """只寫資料庫的記號；無痕不寫，寫不進去只記警告、不擋人說話."""
     if not session_id or not stream_id:

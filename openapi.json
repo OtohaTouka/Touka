@@ -18148,7 +18148,7 @@
           "local-bridge"
         ],
         "summary": "Confirm Job",
-        "description": "人按了核准，問 Touka 還要不要做。不是 200 小幫手就不動手。",
+        "description": "要動手了，問 Touka 還要不要做。不是 200 小幫手就不動手。\n\n本體只有跑程式才看（ADR-0353 PR 6a），回覆原文蓋章。搬移與刪除不看：舊的小幫手送 ``{}``，\n照舊回 ``LocalJobAck``。",
         "operationId": "confirm_job_v1_local_bridge_jobs__job_id__confirm_post",
         "parameters": [
           {
@@ -18171,13 +18171,39 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/LocalJobAck"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/LocalJobAck"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocalRunAnswer"
+                    }
+                  ],
+                  "title": "Response Confirm Job V1 Local Bridge Jobs  Job Id  Confirm Post"
                 }
               }
             }
@@ -18688,7 +18714,7 @@
           "local-bridge"
         ],
         "summary": "Confirm Job",
-        "description": "人按了核准，問 Touka 還要不要做。不是 200 小幫手就不動手。",
+        "description": "要動手了，問 Touka 還要不要做。不是 200 小幫手就不動手。\n\n本體只有跑程式才看（ADR-0353 PR 6a），回覆原文蓋章。搬移與刪除不看：舊的小幫手送 ``{}``，\n照舊回 ``LocalJobAck``。",
         "operationId": "confirm_job_local_bridge_jobs__job_id__confirm_post",
         "parameters": [
           {
@@ -18711,13 +18737,39 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/LocalJobAck"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/LocalJobAck"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocalRunAnswer"
+                    }
+                  ],
+                  "title": "Response Confirm Job Local Bridge Jobs  Job Id  Confirm Post"
                 }
               }
             }
@@ -26996,7 +27048,11 @@
               "propose",
               "preview",
               "request_open",
-              "revoke"
+              "revoke",
+              "run",
+              "run_output",
+              "run_stop",
+              "run_presence"
             ],
             "title": "Action"
           },
@@ -27020,9 +27076,13 @@
                 "$ref": "#/components/schemas/LocalDecision"
               },
               {
+                "$ref": "#/components/schemas/LocalRunDecision"
+              },
+              {
                 "type": "null"
               }
-            ]
+            ],
+            "title": "Decision"
           }
         },
         "additionalProperties": false,
@@ -27515,6 +27575,74 @@
         ],
         "title": "LocalRevokeResult",
         "description": "縮小名單的結果。\n\n``done`` 才有名稱，拿掉的帶 ``removed``、改成只能讀的帶 ``writable``；``error`` 只有代碼，\n前端照代碼說有沒有改。"
+      },
+      "LocalRunAnswer": {
+        "properties": {
+          "job": {
+            "type": "string",
+            "title": "Job"
+          },
+          "nonce": {
+            "type": "string",
+            "title": "Nonce"
+          },
+          "helper_nonce": {
+            "type": "string",
+            "title": "Helper Nonce"
+          },
+          "start": {
+            "type": "boolean",
+            "title": "Start"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "job",
+          "nonce",
+          "helper_nonce",
+          "start"
+        ],
+        "title": "LocalRunAnswer",
+        "description": "Touka 的回答，原文另外蓋章。``start`` 是 False 就不能開始。"
+      },
+      "LocalRunDecision": {
+        "properties": {
+          "nonce": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{22}$",
+            "title": "Nonce"
+          },
+          "digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Digest"
+          },
+          "decided_by": {
+            "type": "string",
+            "enum": [
+              "auto_review",
+              "yolo",
+              "helper_prompt"
+            ],
+            "title": "Decided By"
+          },
+          "signature": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Signature"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "nonce",
+          "digest",
+          "decided_by",
+          "signature"
+        ],
+        "title": "LocalRunDecision",
+        "description": "跑一個程式的決定與章（ADR-0353）：沒有另外給人看的文字，所以沒有 ``shown``。"
       },
       "LoginRequest": {
         "properties": {

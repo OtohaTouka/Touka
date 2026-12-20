@@ -36,18 +36,21 @@ from src.models.local_bridge import (
     LocalOpenResult,
     LocalPollResponse,
     LocalRevokeResult,
+    LocalRunDecision,
 )
 from src.services.local_bridge_log import HelperConnectionLog
 from src.utils.local_bridge_signing import (
     DECIDED_BY_OPEN_REQUEST,
+    run_digest,
     sign_open_request,
     sign_revoke,
+    sign_run,
     text_fingerprint,
 )
 from src.utils.time_utils import get_monotonic_ms
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Awaitable, Callable, Mapping
 
     from src.models.local_bridge import (
         LocalFolderEntry,
@@ -66,6 +69,9 @@ DECISION_WAIT_SECONDS: Final = 600.0
 # 小幫手比 Touka 早放棄，才不會 Touka 回「沒核准」之後小幫手還按得下去
 HELPER_DECISION_MARGIN_SECONDS: Final = 60.0
 HELPER_EXECUTION_LIMIT_SECONDS: Final = 300.0
+# 跑程式（ADR-0353）：小幫手最多等人 540 秒；誰決定的都給一樣久，小幫手自己也可能改成要人按
+RUN_DECISION_SECONDS: Final = 540.0
+RUN_WAIT_SECONDS: Final = 630.0
 # 比小幫手的執行上限寬，結果才送得回來
 EXECUTION_WAIT_SECONDS: Final = 330.0
 # Docker 預設 10 秒就強殺，輪詢結束後還要留時間給關機清理
@@ -89,6 +95,11 @@ ACTION_NEEDING_CONFIRM: Final = "propose"
 ACTION_PREVIEW: Final = "preview"
 ACTION_REQUEST_OPEN: Final = "request_open"
 ACTION_REVOKE: Final = "revoke"
+ACTION_RUN: Final = "run"
+ACTION_RUN_OUTPUT: Final = "run_output"
+ACTION_RUN_STOP: Final = "run_stop"
+ACTION_RUN_PRESENCE: Final = "run_presence"
+_NEEDING_CONFIRM: Final = frozenset({ACTION_NEEDING_CONFIRM, ACTION_RUN})
 # 交給小幫手之後就可能已經做了（開放請求是人在小幫手視窗按的、縮小名單驗章就做，都不經
 # confirm；ADR-0320、ADR-0330）
 _MUTATING_WITHOUT_CONFIRM: Final = frozenset(
@@ -148,11 +159,13 @@ _TOUKA_WAITS: Final = {
     ACTION_NEEDING_CONFIRM: DECISION_WAIT_SECONDS,
     ACTION_PREVIEW: PREVIEW_WAIT_SECONDS,
     ACTION_REQUEST_OPEN: OPEN_WAIT_SECONDS,
+    ACTION_RUN: RUN_WAIT_SECONDS,
 }
 _HELPER_WAITS: Final = {
     ACTION_NEEDING_CONFIRM: DECISION_WAIT_SECONDS - HELPER_DECISION_MARGIN_SECONDS,
     ACTION_PREVIEW: PREVIEW_WAIT_SECONDS,
     ACTION_REQUEST_OPEN: OPEN_DECISION_SECONDS,
+    ACTION_RUN: RUN_DECISION_SECONDS,
 }
 
 
@@ -178,6 +191,19 @@ _REVOKE_TOUKA_CODES: Final = frozenset(
 )
 
 
+@dataclass(frozen=True)
+class RunTicket:
+    """跑一個程式另外要帶的：一次性號碼，與小幫手問「還要不要」時 Touka 怎麼查（ADR-0353）。
+
+    ``check`` 把要等的（讀檔、讀資料庫）做完，回一個馬上就有答案的函式，None 是不要。那個函式收工作
+    編號，答應的同時登記這件工作；它和通道自己的檢查一口氣做完，中間沒有別的事插得進來。
+    """
+
+    nonce: str
+    check: Callable[[], Awaitable[Callable[[str], bool] | None]]
+    decide_within: float = RUN_DECISION_SECONDS
+
+
 @dataclass
 class _Job:
     id: str
@@ -185,8 +211,10 @@ class _Job:
     args: dict[str, Any]
     requester: str
     deadline: float
-    decision: LocalDecision | None = None
+    decision: LocalDecision | LocalRunDecision | None = None
+    run: RunTicket | None = None
     sent: bool = False
+    asked: bool = False  # 小幫手問過了：跑程式只回答一次
     confirmed: bool = False
     result: LocalJobResult | None = field(default=None)
 
@@ -281,6 +309,22 @@ class LocalBridge:
         """
         lease = self._lease
         return self.online and lease is not None and self._clock() < lease[1]
+
+    def lease_for_run(self) -> str | None:
+        """現在可以拿來跑程式的租約編號。配對的人要結束、小幫手還沒回報的，就算沒有了。"""
+        lease = self._lease
+        if lease is None or not self.lease_active() or self._end_lease is not None:
+            return None
+        return lease[0]
+
+    def lease_replaced(self, lease_id: str) -> bool:
+        """小幫手回報的是別的租約了。沒有回報不算：暫停中、剛重開、離線時都不回報。"""
+        return self._lease is not None and self._lease[0] != lease_id
+
+    @property
+    def generation(self) -> int | None:
+        """現在的配對世代；換過就不是同一個小幫手了。"""
+        return self._generation
 
     def lease_status(self) -> LocalLeaseStatus:
         """設定頁看的租約狀態（只給配對的人）。"""
@@ -450,7 +494,7 @@ class LocalBridge:
             action=job.action,
             args=job.args,
             requester=job.requester,
-            decide_within=_helper_wait(job.action),
+            decide_within=job.run.decide_within if job.run else _helper_wait(job.action),
             decision=job.decision,
         )
 
@@ -508,15 +552,18 @@ class LocalBridge:
         args: dict[str, Any],
         requester: str,
         *,
-        signer: Callable[[str], LocalDecision] | None = None,
+        signer: Callable[[str], LocalDecision | LocalRunDecision] | None = None,
+        run: RunTicket | None = None,
     ) -> LocalJobResult:
         """交一件工作給小幫手，等結果。呼叫端被取消時，小幫手下次輪詢會知道。
 
-        ``signer`` 拿到這件工作的編號後蓋章（ADR-0317）；鑰匙不進通道。
+        ``signer`` 拿到這件工作的編號後蓋章（ADR-0317）；鑰匙不進通道。``run`` 只有跑程式才有。
+        停止程式不受件數限制，也排在最前面。
         """
+        stopping = action == ACTION_RUN_STOP
         if not self.online:
             return _failure(CODE_OFFLINE)
-        if len(self._jobs) >= MAX_PENDING_JOBS:
+        if len(self._jobs) >= MAX_PENDING_JOBS and not stopping:
             return _failure(CODE_BUSY)
         job_id = secrets.token_urlsafe(16)
         job = _Job(
@@ -526,9 +573,10 @@ class LocalBridge:
             requester=requester[:MAX_REQUESTER_CHARS],
             deadline=self._clock() + _touka_wait(action),
             decision=signer(job_id) if signer is not None else None,
+            run=run,
         )
         self._jobs[job.id] = job
-        self._queue.append(job)
+        (self._queue.appendleft if stopping else self._queue.append)(job)
         self._notify()
         try:
             return await self._await_outcome(job)
@@ -546,7 +594,7 @@ class LocalBridge:
             if job.may_have_run:
                 return _failure(CODE_RESULT_UNKNOWN)
             return _failure(
-                CODE_NO_DECISION if job.action == ACTION_NEEDING_CONFIRM else CODE_TIMED_OUT
+                CODE_NO_DECISION if job.action in _NEEDING_CONFIRM else CODE_TIMED_OUT
             )
         if not self.online:
             return _failure(CODE_RESULT_UNKNOWN if job.may_have_run else CODE_OFFLINE)
@@ -563,27 +611,59 @@ class LocalBridge:
 
     def confirm(self, job_id: str, generation: int) -> bool:
         """人按了核准。只有還等得到結果的搬移、刪除清單才回 True，回 False 就不能動手。"""
+        job = self._waiting(job_id, generation, ACTION_NEEDING_CONFIRM)
+        if job is None:
+            return False
+        self._confirmed(job)
+        return True
+
+    def is_run(self, job_id: str) -> bool:
+        """這件工作是不是跑程式；確認的問法與回法不同。"""
+        job = self._jobs.get(job_id)
+        return job is not None and job.action == ACTION_RUN
+
+    async def confirm_run(self, job_id: str, generation: int, nonce: str) -> bool:
+        """小幫手要啟動程式了，還要不要（ADR-0353）。只回答一次，有一樣不對就是不要。"""
+        job = self._waiting(job_id, generation, ACTION_RUN)
+        if job is None or job.run is None or job.asked:
+            return False
+        if not secrets.compare_digest(job.run.nonce, nonce):
+            return False
+        job.asked = True
+        final = await job.run.check()
+        # 從這裡到回答之間沒有 await：等的時候被撤回、過期、換配對的都不算
+        if final is None or self._waiting(job_id, generation, ACTION_RUN) is not job:
+            return False
+        if not final(job_id):
+            return False
+        self._confirmed(job)
+        return True
+
+    def _waiting(self, job_id: str, generation: int, action: str) -> _Job | None:
+        """還在等確認的那件工作。"""
         job = self._jobs.get(job_id)
         if (
             job is None
             or generation != self._generation
-            or job.action != ACTION_NEEDING_CONFIRM
+            or job.action != action
             or not job.sent
             or job.confirmed
             or self._clock() >= job.deadline
         ):
-            return False
+            return None
+        return job
+
+    def _confirmed(self, job: _Job) -> None:
         job.confirmed = True
         job.deadline = self._clock() + EXECUTION_WAIT_SECONDS
         self._notify()
-        return True
 
     def deliver(self, job_id: str, generation: int, result: LocalJobResult) -> bool:
-        """小幫手回報結果。清單沒有經過 confirm 就不能回報成功。"""
+        """小幫手回報結果。清單與程式沒有經過 confirm 就不能回報成功。"""
         job = self._jobs.get(job_id)
         if job is None or generation != self._generation or not job.sent:
             return False
-        if job.action == ACTION_NEEDING_CONFIRM and result.status == "ok" and not job.confirmed:
+        if job.action in _NEEDING_CONFIRM and result.status == "ok" and not job.confirmed:
             return False
         job.result = result
         del self._jobs[job_id]
@@ -603,6 +683,25 @@ def open_request_signer(key: bytes, path: str) -> Callable[[str], LocalDecision]
             shown=fingerprint,
             decided_by=DECIDED_BY_OPEN_REQUEST,
             signature=sign_open_request(key, job_id=job_id, nonce=nonce, path=path),
+        )
+
+    return sign
+
+
+def run_signer(
+    key: bytes, args: Mapping[str, str], nonce: str, decided_by: str
+) -> Callable[[str], LocalRunDecision]:
+    """跑一個程式的章（ADR-0353）：拿到工作編號後才蓋。號碼由呼叫端產生，確認時要對同一個。"""
+    digest = run_digest(args)
+
+    def sign(job_id: str) -> LocalRunDecision:
+        return LocalRunDecision(
+            nonce=nonce,
+            digest=digest,
+            decided_by=decided_by,
+            signature=sign_run(
+                key, job_id=job_id, nonce=nonce, digest=digest, decided_by=decided_by
+            ),
         )
 
     return sign

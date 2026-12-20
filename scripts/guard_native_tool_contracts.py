@@ -134,7 +134,9 @@ def execution_binding_metadata(source: str) -> tuple[dict[str, Any], list[str]]:
             and isinstance(kind, ast.Attribute)
             and isinstance(kind.value, ast.Name)
             and kind.value.id == "ToolExecutionClass"
-            and kind.attr in {"TERMINAL", "SELF_APPROVING"}
+            and kind.attr in {"TERMINAL", "SELF_APPROVING", "LOCAL"}
+            # 在使用者電腦上跑的不跳網頁的審批卡（ADR-0353）：只有這一個工具可以
+            and (kind.attr == "LOCAL") == (key.value == "local_terminal")
         ):
             errors.append(f"Invalid execution binding: {key.value}")
             continue

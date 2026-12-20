@@ -1,4 +1,4 @@
-"""誰拿得到本機檔案工具（ADR-0312）.
+"""誰拿得到本機檔案工具（ADR-0312），誰能在使用者電腦上跑程式（ADR-0353 PR 6a）.
 
 條件現在和「使用者各自授權的 MCP」相同，但刻意另寫一份：MCP 那邊放寬時，這裡不跟著放寬。
 只看伺服器設定的 ctx 欄位，不讀模型參數或客戶端標頭。純函式（禁令 18）。
@@ -6,9 +6,11 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
 from src.models.identity import AgentIdentity
+from src.models.local_bridge import helper_runs_commands
 from src.utils.mcp_request_identity import GROUP_MEMBER_FLAG, is_group_model
 from src.utils.presence import is_human_present
 
@@ -18,6 +20,21 @@ if TYPE_CHECKING:
 AVAILABILITY_OFFERED: Final = "offered"
 AVAILABILITY_OFFLINE: Final = "offline"
 AVAILABILITY_HIDDEN: Final = "hidden"
+AVAILABILITY_NO_LEASE: Final = "no_lease"
+AVAILABILITY_NO_FOLDER: Final = "no_folder"
+
+# 這一輪的起點（``LocalTurn``）：只由聊天端點在驗過登入卡、確認對話是他的之後寫一次。群聊成員與
+# 子代理的 ctx 是複製來的，要清成 ``None``
+LOCAL_TURN_KEY: Final = "local_turn"
+
+
+@dataclass(frozen=True)
+class LocalTurn:
+    """配對的人在自己的對話裡開始的一輪。標記與租約是開始時的；沒有租約或讀不到就是 ``None``."""
+
+    person: str
+    mark: str | None
+    lease: str | None
 
 
 def local_files_allowed(ctx: Any, *, request_model: str | None = None) -> bool:
@@ -54,3 +71,39 @@ def local_files_availability(
     ):
         return AVAILABILITY_HIDDEN
     return AVAILABILITY_OFFERED if online else AVAILABILITY_OFFLINE
+
+
+def local_run_availability(
+    ctx: Any,
+    *,
+    request_model: str | None,
+    human_id: str | None,
+    helper_version: str | None,
+    lease: str | None,
+    has_folder: bool,
+    has_other_owner: Callable[[AgentIdentity, str], bool],
+    own_turn: bool = True,
+) -> str:
+    """能不能在使用者電腦上跑程式；列出工具和每次執行都問這一個.
+
+    看登入的那個人（``ui_requester``），不看 ``X-Agent-ID``。``own_turn`` 只有執行時才知道
+    （``own_web_turn``）：列工具的時候，這一輪的串流還沒建好。
+    """
+    turn, requester = ctx.get(LOCAL_TURN_KEY), ctx.get("ui_requester")
+    if (
+        not isinstance(turn, LocalTurn)
+        or human_id is None
+        or turn.person != human_id
+        or not own_turn
+        or not local_files_allowed(ctx, request_model=request_model)
+        or ctx.get("ui_authorized") is not True
+        or not isinstance(requester, AgentIdentity)
+        or not requester.is_human
+        or requester.agent_id != human_id
+        or not helper_runs_commands(helper_version)
+        or has_other_owner(ctx["identity"], human_id)
+    ):
+        return AVAILABILITY_HIDDEN
+    if lease is None:
+        return AVAILABILITY_NO_LEASE
+    return AVAILABILITY_OFFERED if has_folder else AVAILABILITY_NO_FOLDER

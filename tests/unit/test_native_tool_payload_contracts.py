@@ -221,6 +221,7 @@ async def test_complete_native_payload_excludes_legacy_memory_vault() -> None:
     with (
         patch("src.middleware.layers.tool.permission_service", permission),
         patch("src.middleware.layers.tool.local_files_availability", return_value="offered"),
+        patch("src.middleware.layers.tool.local_availability", return_value="offered"),
         patch(
             "src.middleware.layers.tool.offered_builtin_schemas",
             return_value=list(builtin_tools_schema),

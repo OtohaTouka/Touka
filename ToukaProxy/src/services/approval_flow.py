@@ -39,7 +39,7 @@ from src.services.hooks.events import neutralize_hook_text
 from src.services.hooks.notifications import notify_approval_card
 from src.services.hooks.stopping import request_stopped
 from src.services.hooks.tool_hooks import STOPPED_REASON
-from src.services.human_voice import human_spoke, remember_spoken
+from src.services.human_voice import human_refused, remember_spoken
 from src.services.isolation.consent import ConsentKey, consent_ledger, consent_subject
 from src.services.isolation.policy import policy_level
 from src.services.isolation.profiles import authorize_derived_path, current_layout
@@ -843,7 +843,7 @@ async def note_human_rejection(
     stopped = resolution.resolver_id == STOPPED_RESOLVER
     if stopped and not request_stopped(ctx):
         return
-    await (remember_spoken if stopped else human_spoke)(session_id, ctx.get(TURN_STREAM_ID))
+    await (remember_spoken if stopped else human_refused)(session_id, ctx.get(TURN_STREAM_ID))
 
 
 async def _resolution_unless_stopped(
