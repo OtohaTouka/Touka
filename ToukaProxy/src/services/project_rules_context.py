@@ -3,7 +3,7 @@
 - 根目錄那份放進系統提示；子資料夾的，等靈魂讀寫那個資料夾裡的檔時，接在工具結果後面。
 - 同一個資料夾兩份都有時只看 ``AGENTS.md``。
 - 檔案是任何人都可能寫的：開頭說明它改變不了什麼，區塊標籤與看不見的字先處理掉。
-- 能不能帶在聊天端點與 ``ContextLayer`` 決定一次（``rules_for_project``），之後只看 ctx 有沒有這個物件。
+- 能不能帶，聊天端點與 ``ContextLayer`` 決定一次（``rules_for_project``），之後只看 ctx 有沒有。
 """
 
 from __future__ import annotations
@@ -45,6 +45,10 @@ _NOTE = (
     "what the user asks."
 )
 _CUT = "\n(Only the first {size} KB is shown. Read the file for the rest.)"
+_LEFT_OUT = (
+    "({folder}/ has its own AGENTS.md or CLAUDE.md. It is not shown: this reply already has many "
+    "project instructions. Read it before you work there.)"
+)
 _FILE_VERBS = frozenset({"read", "edit", "write", "insert"})
 
 
@@ -56,6 +60,7 @@ class ProjectRules:
     root: Path
     _seen: set[tuple[str, ...]] = field(default_factory=set)
     _left: int = TURN_FOLDER_BYTES
+    _lock: asyncio.Lock = field(default_factory=asyncio.Lock)  # 同一則回覆裡同時跑的工具
 
     def fresh(self) -> ProjectRules:
         """給子代理：同一個專案，從頭給起."""
@@ -67,21 +72,23 @@ class ProjectRules:
 
     async def for_file(self, path: object) -> str:
         """這個檔的資料夾一路往上（不含根）還沒給過的，外層在前；沒有就是空字串."""
-        folders = []
-        for folder in _folders_of(path):
-            if folder not in self._seen:
-                self._seen.add(folder)  # 先記下：同一則回覆裡同時跑的工具不會各給一份
-                folders.append(folder)
         blocks = []
-        for folder in folders:
-            block = await asyncio.to_thread(self._block, folder, min(FOLDER_BYTES, self._left))
-            self._left -= len(block.encode())
-            blocks.append(block)
+        async with self._lock:
+            for folder in _folders_of(path):
+                if folder in self._seen:
+                    continue
+                self._seen.add(folder)
+                block = await asyncio.to_thread(self._block, folder, FOLDER_BYTES)
+                if (size := len(block.encode())) > self._left:
+                    block = neutralize_tags(
+                        _LEFT_OUT.format(folder="/".join(folder)), ALL_BLOCK_TAGS
+                    )
+                else:
+                    self._left -= size
+                blocks.append(block)
         return "\n".join(filter(None, blocks))
 
     def _block(self, folder: tuple[str, ...], limit: int) -> str:
-        if limit <= 0:
-            return ""
         for name in RULE_FILES:
             status, data = self._read(folder, name, limit)
             text = rules_file.decode_rules_file(data).rstrip("\ufffd").strip()
@@ -126,7 +133,9 @@ async def rules_for_project(
 ) -> ProjectRules | None:
     """專案根過得了檢查（工作區外、連結、受保護的位置都不行）才給."""
     verdict = await check_project_root(project_id, identity, structural=True)
-    return None if verdict.reason or not verdict.root else ProjectRules(project_id, Path(verdict.root))
+    if verdict.reason or not verdict.root:
+        return None
+    return ProjectRules(project_id, Path(verdict.root))
 
 
 def attach_rules(result_text: str, rules: str) -> str:

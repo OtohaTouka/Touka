@@ -191,6 +191,7 @@
 ## 請求帶的專案要核對（2026-11-16，ADR-0304 補記）
 
 - `/messages`、`/chat/completions`（含 `/v1`）的 `project_id`：呼叫者看得到（專案主人、管理員或除錯身分；沒主人的舊專案看對話歸屬）才帶專案說明；看不到、不存在或核對出錯，這次不帶，對話照常、不回錯誤。`X-Agent-ID` 代打時照靈魂身分判斷（非管理員代打會拿掉自己的專案，管理員代打照舊）。
+- 專案自己的 `AGENTS.md`（ADR-0363 PR 4）：開口的人就是專案主人、不是群聊時，專案根那份放進 `<project_context>` 裡的 `<project_rules>`；檔案動詞（`scope=project`）讀寫到子資料夾時，那裡的 `<project_rules>` 接在工具結果後面（結構化結果是 `project_rules` 鍵），每則回覆每個資料夾一次。
 - 佔位編號 `default`（心跳建家綁的）不是專案：聊天請求不帶、檔案工具不用；`POST /v1/ui/projects/save`、`DELETE /v1/ui/projects/default` 回 403（`AUTH_PERMISSION_DENIED`，含管理員）。
 - 回應 schema 與 OpenAPI 不變；沒有新錯誤碼。
 

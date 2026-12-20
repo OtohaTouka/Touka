@@ -1,11 +1,12 @@
 # ADR-0363：靈魂的基本工具做得到、做得準（第一批）
 
-- 狀態：🚧 實作中（PR 1 改檔與搜尋、PR 2a 指令可以跑久、PR 2b 看得到背景指令、PR 3a 看得到圖、PR 3b 讀 PDF 與 notebook；後面的 PR 各補一節）
+- 狀態：🚧 實作中（PR 1 改檔與搜尋、PR 2a 指令可以跑久、PR 2b 看得到背景指令、PR 3a 看得到圖、PR 3b 讀 PDF 與 notebook、PR 4 自動讀專案規則；後面的 PR 各補一節）
 - 日期：2026-12-20
 - 決策者：維護者（總覽板第 275 項定標準與順序、第 278 項核准第一批計畫）
 - 相關：修訂 [ADR-0119](0119-unified-tool-interface-redesign.md)（檔案動詞）；[ADR-0292](0292-hooks.md)、[ADR-0293](0293-agent-folders-no-follow.md)（不跟隨連結，決定不變）；[ADR-0255](0255-personal-drive-catalog.md)（系統資料夾拒寫，多兩個動作）
 - 修訂（PR 2a）：[ADR-0125](0125-long-running-command-monitor.md)（前景 30 秒、背景 600 秒的上限）、[ADR-0272](0272-iso-c2-agent-command-isolation-and-executor.md)（執行器一律 900 秒）、[ADR-0332](0332-dedicated-project-space.md)（刪除或改指專案時不停指令）、[ADR-0333](0333-subagent-project-commands.md)、[ADR-0341](0341-git-visible-and-usable.md)（已知限制裡的秒數）
 - 影響範圍（PR 2a）：ToukaProxy 新 `services/running_commands.py`、`utils/command_limits.py`・`command_output_buffer.py`・`user_access.py`、`services/command_ownership.py`；`tools/terminal.py`・`mission_tools.py`・`git_write_tool.py`、`sandbox_kernel/launcher.py`・`landlock.py`、`services/git_write.py`、`services/isolation/`（`executor_session.py`・`executor_server.py`・`executor_client.py`・`runners.py`・`home_wipe.py`・`project_binding.py`）、`services/auth_service.py`・`identity_router.py`・`process_registry.py`、`routers/ui_sessions.py`・`proxy.py`・`system.py`・`heartbeat.py`、`services/sns_gateway.py`
+- 影響範圍（PR 4）：ToukaProxy 新 `services/project_rules_context.py`；`routers/proxy.py`（誰會帶到）、`middleware/layers/context.py`、`services/tool_executor.py`、`services/prompt_blocks.py`（`project_rules`）、`services/resource_manager.py`（`read_project_rules_file` 可以指定資料夾與檔名）、`tools/subagent_tools.py`。審查員的專案規則（[ADR-0340](0340-command-output-files-and-project-reviewer-rules.md) E3、禁令 70）不變。
 - 影響範圍（PR 3b）：ToukaProxy 新 `services/document_text.py`、`utils/pdf_text_child.py`，`tools/file_verbs.py`（`read` 的 `pages`）；依賴 `pypdf`。
 - 影響範圍（PR 3a）：ToukaProxy 新 `services/tool_images.py`；`handlers/adapters/`（四家、`base.py` `ToolResult`、`usage.py`）、`handlers/react_core.py`、`services/tool_executor.py`、`services/models/model_rules.py`（`sees_tool_images`）、`tools/file_verbs.py`・`execution_context.py`、`utils/token_estimator.py`；ToukaMemory `tools/core_file_ops.py`、`protocols.py`（`IImageSink`）。
 - 影響範圍（PR 2b）：ToukaProxy 新 `services/background_commands.py`、`utils/command_preview.py`，`services/command_ownership.py`（`shown_in`）、`tools/terminal.py`、`routers/ui_sessions.py`・`terminal.py`、`models/session_activity.py`、`utils/step_up_routes.py`；ToukaChat 新 `hooks/useBackgroundCommands.ts`、`components/chat/BackgroundCommandsDock.tsx`。修訂 [ADR-0300](0300-session-activity-sidebar.md)（工作狀態多一欄）。
@@ -131,7 +132,19 @@
 41. **`.ipynb` 一格一格列**：原始碼、文字輸出、錯誤；輸出的圖照 PR 3a 給模型。`pages` 是第幾格。給了 `view_range` 就照原文讀，因為改檔要比對檔案裡真正的字。看不懂的 notebook 當一般文字檔。
 42. **分頁的輸出一次最多 36,000 字，寫明下一段怎麼看。** 工具結果超過 40,000 字會被砍掉中間（ADR-0323），接著看也拿不回來。
 
+## 決定（PR 4：自動讀專案規則）
+
+43. **專案根的 `AGENTS.md` 自動帶給靈魂**，沒有（或是空的）才看 `CLAUDE.md`；放在系統提示的專案說明裡，最多 32 KB，超過時給開頭並說明。`@檔案` 匯入不展開。
+44. **子資料夾的等用到才給**：靈魂用檔案動詞讀寫到那個資料夾的檔，才把沿路的 `AGENTS.md` 接在工具結果後面（外層在前）。一則回覆裡每個資料夾只給一次，一份 8 KB、合計 32 KB；放不下的說一聲，不切一半。接在截短之後；結構化結果加成一個鍵，成敗才判得出來。依賴與建置產物的資料夾不看。
+45. **只在專案主人自己開口、單獨和靈魂聊天時帶**（沒有主人的舊專案要管理員）。管理員開別人的專案、群聊、心跳、SNS 都不帶：檔案是別人寫的字，會影響權限比較高的靈魂。專案根還要過檔案工具同一套檢查（`check_project_root`）；不跟隨連結、不讀代理人資料夾。資格在聊天端點與 `ContextLayer` 決定一次，根目錄、子資料夾、子代理都用同一個結果。
+46. **它是資料夾裡的檔案，不是使用者說的話**：開頭固定一句說明它改變不了 Touka 的規則、權限和使用者的要求；區塊標籤跳脫、看不見的字拿掉。Auto 審查員的輸入沒有它；審查員的專案規則仍然只由人匯入（禁令 70）。
+47. **子代理帶同一份根目錄規則**，放在派工指示裡、任務之前；子資料夾的從頭計算，不和主代理共用。
+48. 上下文用量多一類「專案規則檔」。內容不變時留在系統提示的快取裡；改了檔案，下一則訊息會重建一次快取。
+
 ## 沒選的做法
+
+- **把子資料夾的規則一開始就全部放進去**（PR 4）：大專案會有很多份，多半用不到，每則訊息都要付錢。
+- **管理員開別人的專案也帶**（PR 4）：方便，但專案主人就能藉檔案指揮管理員的靈魂。
 
 - **用 `pymupdf`（PR 3b）**：比較快，也能把頁面變成圖，但授權是 AGPL，和 Touka 的授權合不來。`pypdf` 是 BSD、純 Python、沒有其他依賴。
 - **讀圖時另外擋硬連結和金鑰檔名**（PR 3a 計畫原本的寫法）：同一個檔用文字讀得到，只擋圖沒有意義；能不能讀由讀檔引擎統一決定，內容也一定要是圖。
@@ -152,6 +165,8 @@
 
 ## 已知限制
 
+- 靈魂自己寫得到 `AGENTS.md`：寫進去的字會留在這個專案之後的每段對話（PR 4）。它改變不了權限與核准，但可能帶偏靈魂；畫面上看得到它改了哪個檔，也可以用 git 看。
+- 用指令（終端）讀寫子資料夾的檔，不會帶出那裡的規則；只有檔案動詞會（PR 4）。
 - 掃描的 PDF 沒有字可抽，只會說這一頁沒有文字；Word、Excel 還不能讀（PR 3b）。
 - Windows 沒有行程的記憶體上限，只靠 30 秒逾時；正式環境是 Linux 容器（PR 3b）。
 - 使用者自己貼的圖不算進 14 張（PR 3a）：對話裡已經有很多圖時，廠商可能嚴格限制像素而拒絕，這時工具帶回的圖會被換掉、使用者貼的留著。
@@ -187,6 +202,7 @@
 - `tests/zone_mutations.json`：檔案動詞改讀位元組，「讀檔跟隨連結」那一項跟著移到新的方法。
 - PR 2b：`tests/unit/test_command_preview_security.py`、`tests/proxy/test_ui_background_commands_security.py`、`tests/unit/test_step_up_route_levels.py`（停止不用本人驗證）、`tests/unit/test_stop_before_start_security.py`（核准的申請一起收掉）；畫面 `BackgroundCommandsDock.test.tsx`；實際驗證 `ToukaChat/e2e-real/background-commands.spec.ts`（真的開行程、停掉）。
 - PR 3a：`tests/unit/test_tool_images_security.py`（收圖、四家的形狀、太多與被拒絕、估算）；實際驗證 `see-images.spec.ts`。
+- PR 4：`tests/unit/test_project_rules_context_security.py`（誰會帶到、只給一次、合計上限、連結、標籤、審查員看不到、子代理）；實際驗證 `project-rules.spec.ts`。
 - PR 3b：`tests/unit/test_document_text_security.py`（翻頁、壞檔、加密、卡住與被停掉的行程、奇怪的 notebook）。
 
 ## 回復

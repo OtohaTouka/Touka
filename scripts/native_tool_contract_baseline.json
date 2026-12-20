@@ -5249,7 +5249,8 @@
         "parameters": [
           "goal",
           "scope",
-          "situation"
+          "situation",
+          "rules"
         ],
         "kwargs": null,
         "reads": [],

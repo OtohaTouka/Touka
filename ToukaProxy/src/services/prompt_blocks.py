@@ -25,7 +25,8 @@ def build_degraded_note(reason: str) -> str:
 # Context 區塊 tag 名稱（小寫 snake_case，與 breakdown parser 對齊）。
 PERSONA = "persona"
 PROJECT_CONTEXT = "project_context"
-PROJECT_RULES = "project_rules"  # ADR-0363 PR 4：專案自己的 AGENTS.md（在 project_context 裡面，也接在工具結果後）
+# ADR-0363 PR 4：專案自己的 AGENTS.md；在 project_context 裡面，子資料夾的接在工具結果後
+PROJECT_RULES = "project_rules"
 IDE_CONTEXT = "ide_context"
 MISSION_AWARENESS = "mission_awareness"
 CAPABILITIES = "capabilities"
