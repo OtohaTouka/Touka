@@ -14,7 +14,7 @@ from src.adapters.content_normalize import normalize_message_content
 from src.utils.group_member_view import peer_marker_index
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Iterator, Mapping, Sequence
 
 INTENT_MAX_MESSAGES = 3
 INTENT_MAX_CHARS = 1000
@@ -147,13 +147,18 @@ def _human_texts(messages: Any, excluded: tuple[str, ...]) -> list[str]:
     return [_truncate(text) for text in texts if text]
 
 
-def human_words(messages: Any) -> list[str]:
-    """這段對話裡人打的每一則字，不截短（``web_fetch`` 找網址用）；過濾和 ``chat_intent`` 一樣."""
-    return [
-        text
-        for message in _speaker_messages(messages)
-        if (text := _human_text(_field(message, "content"), _CHAT_EXCLUDED))
-    ]
+def human_words(messages: Any, most: int) -> Iterator[str]:
+    """這段對話裡人打的字，從新到舊一則一則給，合計最多 ``most`` 字（``web_fetch`` 找網址用）.
+
+    過濾和 ``chat_intent`` 一樣；夾了圖的訊息先還原成文字。
+    """
+    for message in reversed(_speaker_messages(messages)):
+        if most <= 0:
+            return
+        content = normalize_message_content(_field(message, "content"))
+        if text := _human_text(content, _CHAT_EXCLUDED)[:most]:
+            yield text
+            most -= len(text)
 
 
 def chat_intent(messages: Any) -> UserIntent:

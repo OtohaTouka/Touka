@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import socket
 import zlib
 from dataclasses import dataclass
@@ -16,7 +17,7 @@ from urllib.parse import urljoin
 
 import httpx
 
-from src.services.document_text import pdf_pages, read_html
+from src.services.document_text import pdf_pages, read_html, sendable
 from src.utils.public_url import is_public, parse_public_url
 
 if TYPE_CHECKING:
@@ -34,8 +35,17 @@ _HEADERS = {
     "Accept-Encoding": "gzip",
 }
 _REDIRECTS = frozenset({301, 302, 303, 307, 308})
+_KIND = re.compile(r"[a-z0-9.+/-]{0,80}")
 _HTML = frozenset({"text/html", "application/xhtml+xml"})
 _TEXT = frozenset({"application/json", "application/xml", "application/javascript"})
+# 網頁自己報的編碼只認這些：Python 還認得 punycode、utf-7 這類，解起來要幾十分鐘或解出半個字
+_CHARSETS = frozenset(
+    ["utf-8", "utf8", "utf-16", "utf-16le", "utf-16be", "us-ascii", "ascii"]
+    + ["big5", "big5-hkscs", "gb2312", "gbk", "gb18030", "shift_jis", "euc-jp", "iso-2022-jp"]
+    + ["euc-kr", "koi8-r", "koi8-u"]
+    + [f"iso-8859-{n}" for n in (*range(1, 12), 13, 14, 15, 16)]
+    + [f"windows-{n}" for n in range(1250, 1259)]
+)
 
 
 @dataclass(frozen=True)
@@ -59,6 +69,7 @@ _WHY = {
     "slow": "The page took longer than {seconds} seconds.",
     "failed": "The page could not be read ({kind}).",
     "file_type": "The address is a file of type '{kind}', which cannot be read.",
+    "pdf": "{problem}",
     "unreadable": "The page could not be turned into text.",
 }
 
@@ -118,6 +129,7 @@ async def _download(response: httpx.Response) -> bytes:
 
 async def _get(client: httpx.AsyncClient, url: PublicUrl) -> tuple[httpx.Response, bytes]:
     """連到查過的那個位址；憑證照原本的網域驗."""
+    client.cookies.clear()  # 轉址前後是不同網站，網址裡的主機卻是同一個位址
     address = await _public_address(url)
     host = f"[{address}]" if ":" in address else address
     request = client.build_request(
@@ -137,10 +149,18 @@ async def _get(client: httpx.AsyncClient, url: PublicUrl) -> tuple[httpx.Respons
         await response.aclose()
 
 
+def _next(url: PublicUrl, location: str) -> PublicUrl | None:
+    try:
+        return parse_public_url(urljoin(url.text, location))
+    except ValueError:  # 像 ``http://[bad``
+        return None
+
+
 async def _follow(url: PublicUrl) -> tuple[PublicUrl, httpx.Response, bytes]:
     async with httpx.AsyncClient(
         follow_redirects=False,
         trust_env=False,
+        timeout=FETCH_SECONDS,  # 每一步的上限；整次的由 fetch_page 管
         # 網址用的是位址：連線不留著，才不會拿驗過別的網域的那一條來用
         limits=httpx.Limits(max_keepalive_connections=0),
     ) as client:
@@ -148,7 +168,7 @@ async def _follow(url: PublicUrl) -> tuple[PublicUrl, httpx.Response, bytes]:
             response, data = await _get(client, url)
             if response.status_code not in _REDIRECTS:
                 return url, response, data
-            following = parse_public_url(urljoin(url.text, response.headers.get("location", "")))
+            following = _next(url, response.headers.get("location", ""))
             if following is None:
                 raise FetchRefusedError("redirect")
             url = following
@@ -162,27 +182,40 @@ async def fetch_page(url: PublicUrl, pages: object = None) -> WebPage:
             final, response, data = await _follow(url)
     except TimeoutError:
         raise FetchRefusedError("slow", seconds=FETCH_SECONDS) from None
-    except httpx.HTTPError as exc:
+    except (httpx.HTTPError, httpx.InvalidURL) as exc:
         raise FetchRefusedError("failed", kind=type(exc).__name__) from None
     kind = response.headers.get("content-type", "").partition(";")[0].strip().lower()
-    charset = response.charset_encoding
+    kind = kind if _KIND.fullmatch(kind) else "unknown"
+    charset = (response.charset_encoding or "").lower()
+    charset = charset if charset in _CHARSETS else ""
     if kind == "application/pdf" or data.startswith(b"%PDF-"):
-        return WebPage(final.text, "", await pdf_pages(final.text, data, pages))
+        return WebPage(final.text, "", await _pdf(final.text, data, pages))
     if kind in _HTML or (not kind and data.lstrip()[:1] == b"<"):
-        return _readable(final, await read_html(data, final.text, charset, MAX_PAGE_TEXT))
-    if kind.startswith("text/") or kind in _TEXT or kind.endswith(("+json", "+xml")):
-        return WebPage(final.text, "", _decoded(data, charset)[:MAX_PAGE_TEXT])
-    raise FetchRefusedError("file_type", kind=kind[:80])
+        return _readable(final, await read_html(data, final.text, charset, MAX_PAGE_TEXT + 1))
+    plain = not kind and b"\0" not in data  # 沒說是什麼，看起來是文字
+    if plain or kind.startswith("text/") or kind in _TEXT or kind.endswith(("+json", "+xml")):
+        text = data[: MAX_PAGE_TEXT * 4].decode(charset or "utf-8", "replace")
+        return WebPage(final.text, "", _trimmed(text))
+    raise FetchRefusedError("file_type", kind=kind or "unknown")
 
 
-def _decoded(data: bytes, charset: str | None) -> str:
-    try:
-        return data.decode(charset or "utf-8", "replace")
-    except LookupError:
-        return data.decode("utf-8", "replace")
+async def _pdf(url: str, data: bytes, pages: object) -> str:
+    text = await pdf_pages(url, data, pages)
+    if text.startswith("Error:"):  # 讀不了要算失敗，不能當成網頁的內容
+        raise FetchRefusedError("pdf", problem=text.removeprefix("Error:").strip())
+    return text
+
+
+def _trimmed(text: str) -> str:
+    """拿掉控制字元；太長的只留前面，並說明."""
+    if len(text) <= MAX_PAGE_TEXT:
+        return sendable(text)
+    return sendable(text[:MAX_PAGE_TEXT]) + "\n(The page is longer: the rest is not kept.)"
 
 
 def _readable(final: PublicUrl, answer: dict[str, Any]) -> WebPage:
     if "error" in answer:
         raise FetchRefusedError("unreadable")
-    return WebPage(final.text, answer["title"], answer["text"], tuple(answer["links"]))
+    return WebPage(
+        final.text, sendable(answer["title"]), _trimmed(answer["text"]), tuple(answer["links"])
+    )

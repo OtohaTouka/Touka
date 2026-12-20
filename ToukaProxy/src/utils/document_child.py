@@ -13,7 +13,7 @@ import json
 import re
 import sys
 from typing import Any
-from urllib.parse import urljoin
+from urllib.parse import urldefrag, urljoin
 
 from bs4 import BeautifulSoup
 from markdownify import MarkdownConverter
@@ -26,7 +26,7 @@ except ImportError:  # Windows 沒有；只靠呼叫端的逾時
 
 MEMORY_BYTES = 1024 * 1024 * 1024
 CPU_SECONDS = 40  # 比呼叫端的逾時長：太慢的由呼叫端說太慢，不會變成「檔案壞了」
-MAX_LINKS = 100
+MAX_LINKS = 100  # 不含同一頁的段落、``mailto:`` 這類
 MAX_TITLE_CHARS = 300
 _NOT_TEXT = ("script", "style", "noscript", "template", "svg", "iframe", "object", "canvas")
 
@@ -56,31 +56,34 @@ def extract(data: bytes, first: int, last: int, max_chars: int) -> dict[str, Any
     return {"total": total, "texts": texts}
 
 
-def _absolute(base: str, link: str) -> str:
+def _absolute(base: str, link: str) -> tuple[str, str]:
+    """完整網址，和去掉段落之後的；寫壞的原樣留在文字裡、不算連結."""
     try:
-        return urljoin(base, link)
+        full = urljoin(base, link)
+        return full, urldefrag(full).url
     except ValueError:
-        return link
+        return link, ""
 
 
 def html_text(data: bytes, base: str, charset: str, max_chars: int) -> dict[str, Any]:
     """網頁：標題、Markdown 文字與連結；``base`` 是它的網址，``charset`` 沒有就自己判斷."""
     soup = BeautifulSoup(data, "html.parser", from_encoding=charset or None)
-    title = soup.title.get_text(" ", strip=True)[:MAX_TITLE_CHARS] if soup.title else ""
+    title = " ".join(soup.title.get_text(" ").split())[:MAX_TITLE_CHARS] if soup.title else ""
     for tag in soup((*_NOT_TEXT, "title")):
         tag.decompose()
     for image in soup("img"):
         image.replace_with(str(image.get("alt") or ""))
-    links = []
+    links: dict[str, None] = {}  # 去重，留順序
     for link in soup("a", href=True):
-        link["href"] = _absolute(base, str(link["href"]))
-        links.append(link["href"])
+        link["href"], target = _absolute(base, str(link["href"]))
+        if target != base and target.startswith(("http://", "https://")):
+            links[target] = None
     try:
         text = MarkdownConverter(heading_style="ATX").convert_soup(soup)
     except RecursionError:  # 一層包一層太深：不留格式，只拿字
         text = soup.get_text("\n")
-    text = re.sub(r"\n\s*\n\s*", "\n\n", re.sub(r"[ \t]+\n", "\n", text)).strip()
-    return {"title": title, "text": text[:max_chars], "links": links[:MAX_LINKS]}
+    text = re.sub(r"\n\s*\n\s*", "\n\n", re.sub(r"(?<![ \t])[ \t]+\n", "\n", text)).strip()
+    return {"title": title, "text": text[:max_chars], "links": list(links)[:MAX_LINKS]}
 
 
 def main() -> None:
