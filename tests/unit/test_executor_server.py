@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import ast
 import asyncio
+import contextlib
 import dataclasses
 import errno
 import hashlib
@@ -1192,6 +1193,16 @@ async def test_stop_is_not_clean_while_a_process_still_carries_the_mark(monkeypa
     assert (await _stop(server))[1][1] == {"stopped": 0, "clean": False}
     server.hooks.processes.processes.clear()
     assert (await _stop(server))[1][1] == {"stopped": 0, "clean": True}
+
+
+def test_the_container_init_and_the_server_itself_are_never_looked_at(monkeypatch):
+    """1 號行程殺不掉、伺服器不能殺自己：就算有人改過它們的上限也不能拖住所有人."""
+    names = ["1", str(os.getpid()), "42", "self"]
+    listing = contextlib.nullcontext([SimpleNamespace(name=name) for name in names])
+    monkeypatch.setattr(srv.os, "scandir", lambda _path: listing)
+    altered = staticmethod(lambda pid: srv.ProcInfo(pid, 1, False, es.ALTERED))
+    monkeypatch.setattr(srv.LinuxProcesses, "info", altered)
+    assert [info.pid for info in srv.LinuxProcesses().snapshot()] == [42]
 
 
 class _Blinking(FakeTable):
