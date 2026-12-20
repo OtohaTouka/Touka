@@ -37,6 +37,7 @@ from src.services.prompt_blocks import (
     MISSION_AWARENESS,
     PERSONA,
     PROJECT_CONTEXT,
+    PROJECT_RULES,
     SOUL_PRELUDE,
     TOOL_AVAILABILITY,
     VALIDATION_PROTOCOL,
@@ -81,6 +82,13 @@ BLOCK_META: dict[str, dict[str, str]] = {
         "source": "get_project_context(project_id) (DB)",
         "kind": "mock",
         "mock": "<project_context>…選定專案時注入的專案背景…</project_context>",
+    },
+    PROJECT_RULES: {
+        "name": "Project Rules",
+        "layer": "ContextLayer（在 project_context 裡面；子資料夾的接在工具結果後面）",
+        "source": "AGENTS.md / CLAUDE.md (project folder, ADR-0363)",
+        "kind": "per_request",
+        "mock": "<project_rules>…專案自己的 AGENTS.md…</project_rules>",
     },
     IDE_CONTEXT: {
         "name": "IDE Context",

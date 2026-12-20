@@ -234,7 +234,7 @@ async def test_catalog_read_when_touka_turns_into_a_link(
     monkeypatch.setattr(pc, "_rebuild", swapped_then_rebuilt)
     with expect_zone_refusal("ZoneLinkRefusedError"):
         read = await _vault(drive, "read", path=".touka/catalog.json")
-    assert read == f"Error reading file '.touka/catalog.json': {LINK_REFUSED_MESSAGE}"
+    assert read == f"Error: reading file '.touka/catalog.json': {LINK_REFUSED_MESSAGE}"
     assert {p.name: p.read_bytes() for p in moved.iterdir()} == before
 
 

@@ -129,7 +129,7 @@ async def vault_tools(vault: str, action: str, **kwargs: Any) -> Any:
         )
     except Exception as e:
         logger.exception("🔥 Error in vault_tools bridge for agent %s", agent_id)
-        return f"Error executing {action}: {str(e)}"
+        return f"Error: executing {action}: {str(e)}"
     else:
         # 5. 變更動作的審計日誌 (Audit Trace)
         if action not in _READ_ACTIONS and str(res).startswith("Success"):

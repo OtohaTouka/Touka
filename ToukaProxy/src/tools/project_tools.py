@@ -130,7 +130,7 @@ async def project_tools(action: str, path: str | None = None, **kwargs: Any) -> 
             return await core_grep(query, root_bound, root_is_real=agent, **options)
     except Exception as e:
         logger.exception("🔥 Error in project_tools execution")
-        return f"Error executing {action}: {str(e)}"
+        return f"Error: executing {action}: {str(e)}"
     return f"Error: Unknown action '{action}' for project_tools."
 
 

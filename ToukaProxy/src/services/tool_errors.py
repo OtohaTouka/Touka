@@ -107,6 +107,19 @@ def is_structured_payload(text: str) -> bool:
     return stripped.startswith((_PREFIX, _STATUS_PREFIX, _SUCCESS_PREFIX))
 
 
+def with_field(text: str, key: str, value: object) -> str | None:
+    """結構化 payload 多一個鍵；不是結構化的、讀不進來的（格式壞、巢狀太深）回 None."""
+    if not is_structured_payload(text):
+        return None
+    try:
+        data = json.loads(text)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    return json.dumps({**data, key: value}, ensure_ascii=False)
+
+
 def extract_error_class(text: str) -> str | None:
     """從模型面結構化錯誤字串解析 ``error_class``（供事件封套抬成一級屬性）.
 

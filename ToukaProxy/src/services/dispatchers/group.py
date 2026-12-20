@@ -24,6 +24,7 @@ from src.services.dispatchers.utils import strip_redundant_labels
 from src.services.group_router import make_alias_resolver, parse_group_roster
 from src.services.mainline_service import inject_mainline
 from src.services.model_manager import model_manager
+from src.services.project_rules_context import PROJECT_RULES_KEY
 from src.services.prompt_blocks import IDE_CONTEXT, wrap_block
 from src.services.resource_manager import resource_manager
 from src.services.soul_service import soul_service
@@ -262,6 +263,7 @@ async def dispatch_group_stream(
         # 成員的 ctx 看起來和直接跟靈魂聊天一樣：標成群聊，執行器才不讓它用使用者各自授權的 MCP
         nested_ctx[GROUP_MEMBER_FLAG] = True
         nested_ctx[SENT_STATE_KEY] = None  # 人的話是對整個群聊說的，成員不拿來當授權依據
+        nested_ctx[PROJECT_RULES_KEY] = None  # 專案的 AGENTS.md 不進群聊（ADR-0363 PR 4）
         # 失敗句不混進成員的話：由這裡補給外面，下一位只看到「這一輪出錯」（ADR-0322）
         nested_ctx["caller_sends_failure_text"] = True
 

@@ -17,6 +17,7 @@ from src.services.mission_status import (
     task_reason,
     task_status_parts,
 )
+from src.services.project_rules_context import open_project_rules
 from src.services.prompt_blocks import (
     ALL_BLOCK_TAGS,
     ARTIFACT_CHECKS,
@@ -159,11 +160,12 @@ class ContextLayer(ProxyLayer):
         # 3. 專案上下文注入：只帶聊天端點核對過、請求的人看得到的專案（ADR-0304 2026-11-16 補記）
         project_id = getattr(request, "project_id", None)
         if project_id and ctx.get("project_authorized"):
-            project_ctx = await _project_context(project_id)
-            if project_ctx:
+            # 專案名稱與路徑來自使用者設定，先跳脫系統標籤字元（ADR-0316）
+            project_ctx = neutralize_tags(await _project_context(project_id) or "", ALL_BLOCK_TAGS)
+            rules = await open_project_rules(project_id, ctx)  # 專案自己的 AGENTS.md
+            safe_ctx = "\n".join(filter(None, [project_ctx, rules]))
+            if safe_ctx:
                 logger.info(f"🚀 Injecting project context for project_id={project_id}")
-                # 專案名稱與路徑來自使用者設定，先跳脫系統標籤字元（ADR-0316）
-                safe_ctx = neutralize_tags(project_ctx, ALL_BLOCK_TAGS)
                 wrapped_ctx = "\n" + wrap_block(PROJECT_CONTEXT, safe_ctx)
                 if is_anthropic:
                     self._inject_anthropic_system(request, wrapped_ctx)

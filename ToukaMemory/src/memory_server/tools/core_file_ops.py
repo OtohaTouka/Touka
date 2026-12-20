@@ -87,7 +87,7 @@ def _explained(doing: str) -> Callable[[_Action], _Action]:
             except Exception as e:
                 logger.exception("Error %s", what)
                 reason = _reason(e)
-            return f"Error {what}: {reason}"
+            return f"Error: {what}: {reason}"
 
         return run
 

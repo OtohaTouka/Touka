@@ -25,6 +25,8 @@ def build_degraded_note(reason: str) -> str:
 # Context 區塊 tag 名稱（小寫 snake_case，與 breakdown parser 對齊）。
 PERSONA = "persona"
 PROJECT_CONTEXT = "project_context"
+# ADR-0363 PR 4：專案自己的 AGENTS.md；在 project_context 裡面，子資料夾的接在工具結果後
+PROJECT_RULES = "project_rules"
 IDE_CONTEXT = "ide_context"
 MISSION_AWARENESS = "mission_awareness"
 CAPABILITIES = "capabilities"
@@ -43,6 +45,7 @@ ARTIFACT_CHECKS = "artifact_checks"  # ADR-0339：上一則回覆的成品預覽
 # 全部已知的 system-prompt 區塊 tag（供 Phase B breakdown parser 列舉）。
 ALL_BLOCK_TAGS: tuple[str, ...] = (
     PERSONA,
+    PROJECT_RULES,  # 用量分解照這個順序切：包在裡面的先切，才不會算進外面那一塊
     PROJECT_CONTEXT,
     IDE_CONTEXT,
     MISSION_AWARENESS,
@@ -80,6 +83,7 @@ REQUEST_TAIL_TAGS: tuple[str, ...] = (
 STABLE_SYSTEM_TAGS: tuple[str, ...] = (
     PERSONA,
     PROJECT_CONTEXT,
+    PROJECT_RULES,
     CAPABILITIES,
     SOUL_PRELUDE,
     TOOL_AVAILABILITY,
