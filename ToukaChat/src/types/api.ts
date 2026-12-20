@@ -5896,6 +5896,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/ui/sessions/{session_id}/commands": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Session Commands
+         * @description 這段對話還沒結束的背景指令（ADR-0363 PR 2b）；``activity`` 說有的時候前端才來查.
+         */
+        get: operations["get_session_commands_v1_ui_sessions__session_id__commands_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ui/sessions/{session_id}/commands/{execution_id}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop Session Command
+         * @description 停掉其中一條，回剩下的；已經結束的當成停好了。權限和停止整段對話一樣.
+         */
+        post: operations["stop_session_command_v1_ui_sessions__session_id__commands__execution_id__stop_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ui/sessions": {
         parameters: {
             query?: never;
@@ -6291,6 +6331,46 @@ export interface paths {
         get: operations["get_session_task_list_ui_sessions__session_id__task_list_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/sessions/{session_id}/commands": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Session Commands
+         * @description 這段對話還沒結束的背景指令（ADR-0363 PR 2b）；``activity`` 說有的時候前端才來查.
+         */
+        get: operations["get_session_commands_ui_sessions__session_id__commands_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/sessions/{session_id}/commands/{execution_id}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop Session Command
+         * @description 停掉其中一條，回剩下的；已經結束的當成停好了。權限和停止整段對話一樣.
+         */
+        post: operations["stop_session_command_ui_sessions__session_id__commands__execution_id__stop_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -9683,6 +9763,33 @@ export interface components {
             current: number;
             /** Total */
             total: number;
+        };
+        /**
+         * BackgroundCommand
+         * @description 一條還沒結束的背景指令；指令與輸出都先遮金鑰再截短。
+         */
+        BackgroundCommand: {
+            /** Execution Id */
+            execution_id: string;
+            /** Command */
+            command: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "running" | "approval_pending";
+            /** Started At */
+            started_at: number;
+            /** Last Line */
+            last_line: string | null;
+        };
+        /**
+         * BackgroundCommandsResponse
+         * @description 這段對話還沒結束的背景指令（含它派的子代理開的）。
+         */
+        BackgroundCommandsResponse: {
+            /** Commands */
+            commands: components["schemas"]["BackgroundCommand"][];
         };
         /**
          * BackupDownloadRequest
@@ -13658,6 +13765,11 @@ export interface components {
             finished: components["schemas"]["FinishedActivity"][];
             /** Subagents */
             subagents: components["schemas"]["RunningSubagentActivity"][];
+            /**
+             * Commands
+             * @description 有背景指令還沒結束的對話（ADR-0363）；內容另外查
+             */
+            commands: string[];
             /** Cursor */
             cursor: number;
         };
@@ -24550,6 +24662,69 @@ export interface operations {
             };
         };
     };
+    get_session_commands_v1_ui_sessions__session_id__commands_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackgroundCommandsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stop_session_command_v1_ui_sessions__session_id__commands__execution_id__stop_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+                execution_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackgroundCommandsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_sessions_ui_sessions_get: {
         parameters: {
             query?: never;
@@ -25193,6 +25368,69 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TaskListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_session_commands_ui_sessions__session_id__commands_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackgroundCommandsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stop_session_command_ui_sessions__session_id__commands__execution_id__stop_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+                execution_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackgroundCommandsResponse"];
                 };
             };
             /** @description Validation Error */

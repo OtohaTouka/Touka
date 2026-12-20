@@ -4,6 +4,8 @@
  * Virtuoso 就會把它重新掛上（停靠列的狀態跟著重來）。
  */
 import { createContext, useContext } from 'react';
+import { cn } from '@/lib/utils';
+import { BackgroundCommandsDock } from './BackgroundCommandsDock';
 import { TaskListDock } from './TaskListDock';
 
 interface ChatFooterValue {
@@ -19,8 +21,9 @@ export function ChatFooter() {
   return (
     <div className="flex flex-col gap-4">
       {sessionId && (
-        <div className={isIDE ? 'px-3' : 'px-6'}>
+        <div className={cn('flex flex-col gap-2', isIDE ? 'px-3' : 'px-6')}>
           <TaskListDock sessionId={sessionId} lastUserMessageId={lastUserMessageId} />
+          <BackgroundCommandsDock key={sessionId} sessionId={sessionId} />
         </div>
       )}
       <div className="h-8 w-full" />

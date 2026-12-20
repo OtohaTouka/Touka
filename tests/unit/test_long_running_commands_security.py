@@ -710,6 +710,7 @@ async def test_commands_waiting_for_approval_count_too(
         for _ in range(4)
     ]
     assert waiting == ["approval_pending"] * 4
+    assert {r["_shown_in"] for r in terminal._ASYNC_RESULTS.values()} == {("parent", "Alice")}
     for background in (True, False):  # 沒說要在背景跑，等核准的也是在背景等
         refused = json.loads(await _run(background=background, _hitl_preapproved=False))
         assert refused["reason"] == "too_many_background_commands"

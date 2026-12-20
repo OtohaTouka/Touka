@@ -1,0 +1,49 @@
+"""背景指令給畫面看的文字（ADR-0363 PR 2b）：遮金鑰在截短之前，控制字元不能把金鑰切開."""
+
+from __future__ import annotations
+
+import pytest
+from src.utils.command_preview import READ_CHARS, SHOWN_CHARS, last_line, shown_command
+
+KEY = "sk-" + "a1B2c3D4" * 5
+
+
+def test_the_start_of_the_command_on_one_line():
+    assert shown_command("echo  a \\\n  && ls\n") == "echo a \\ && ls"
+    assert shown_command("x" * 5_000) == "x" * SHOWN_CHARS
+
+
+@pytest.mark.parametrize("before", [0, SHOWN_CHARS - 10])
+def test_a_key_is_hidden_before_the_text_is_cut(before: int):
+    """先截短的話，切在中間的金鑰對不上樣式，前半段就露出來."""
+    shown = shown_command("y" * before + " " + KEY)
+    assert "sk-" not in shown
+    assert "a1B2" not in shown
+
+
+@pytest.mark.parametrize(
+    ("output", "line"),
+    [
+        ("", None),
+        ("\n \r\n", None),
+        ("one\ntwo\n\n", "two"),
+        ("10%\r55%\r90%", "90%"),  # 進度列蓋掉自己
+        ("\x1b[32mgreen\x1b[0m\n\x1b]0;title\x07", "green"),
+        (f"token: {KEY}", "[REDACTED]"),
+        ("a" * 150 + "b" * SHOWN_CHARS, "b" * SHOWN_CHARS),  # 很長的一行看結尾
+    ],
+)
+def test_the_last_line_with_text(output: str, line: str | None):
+    assert last_line(output) == line
+
+
+def test_control_characters_cannot_hide_a_key_from_the_mask():
+    shown = last_line(f"key is {KEY[:10]}\x1b[1m{KEY[10:]}")
+    assert shown is not None
+    assert "a1B2" not in shown
+
+
+def test_a_key_at_the_start_of_the_window_is_never_shown():
+    """很長的一行：視窗切到金鑰中間時，露出來的那段離結尾很遠，不會顯示."""
+    shown = last_line(KEY + "z" * (READ_CHARS - 20))
+    assert shown == "z" * SHOWN_CHARS
