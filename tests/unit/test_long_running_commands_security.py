@@ -40,6 +40,7 @@ from src.services.running_commands import (
     running_commands,
     session_scope,
     soul_scope,
+    unattended_scope,
     user_scope,
 )
 from src.services.user_service import UserService
@@ -580,8 +581,18 @@ async def test_a_rerun_belongs_to_the_person_who_asked_for_it(shell: SimpleNames
     """重新觸發的心跳沒有人在場，但是某個人按的：那個人登出之後，它開的也不能再跑."""
     ctx = {"human_principal_id": None, RUNS_FOR_KEY: "u9", TURN_MARK_KEY: running_commands.mark()}
     assert "[EXIT_CODE: 0]" in await _run(ctx=ctx)
-    running_commands.call_off({user_scope("u9")})
-    assert json.loads(await _run(ctx=ctx))["reason"] == "command_called_off"
+    for scope in (user_scope("u9"), unattended_scope(ALICE)):  # 按的人、原本排的人（主人）
+        ctx[TURN_MARK_KEY] = running_commands.mark()
+        running_commands.call_off({scope})
+        assert json.loads(await _run(ctx=ctx))["reason"] == "command_called_off"
+
+
+def test_a_person_running_a_tool_directly_owns_the_command():
+    """除錯頁直接以管理員的身分執行：上下文裡沒有人，但停權他時也要停."""
+    since = running_commands.mark()
+    owner = command_ownership.call_owner(USER, {}, None, None, None, since)
+    running_commands.call_off({user_scope("u1")})
+    assert _stopped(owner)
 
 
 async def test_stopped_while_waiting_for_approval_never_runs(

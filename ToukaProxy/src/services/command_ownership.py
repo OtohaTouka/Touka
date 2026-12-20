@@ -27,9 +27,11 @@ def call_owner(
     """``since`` 要在讀專案之前取；子代理的也算在派它的對話、靈魂與人頭上."""
     space = structural_scope(project_root, configured_projects_root())
     dispatcher = ctx.get(PARENT_IDENTITY)
+    person = identity.agent_id if identity.is_human else None  # 除錯頁直接以人的身分執行
     return command_owner(
         identity,
-        user_id=ctx.get("human_principal_id") or ctx.get(RUNS_FOR_KEY),
+        user_id=ctx.get("human_principal_id") or person,
+        asked_by=ctx.get(RUNS_FOR_KEY),
         sessions=(session_id, ctx.get(PARENT_SESSION_ID)),
         project_id=project_id,
         folder=space.name if space.dedicated else None,

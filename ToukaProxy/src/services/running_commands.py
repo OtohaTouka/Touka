@@ -109,6 +109,7 @@ def command_owner(
     folder: str | None,
     since: int,
     turn_since: int | None,
+    asked_by: str | None = None,
     dispatcher: AgentIdentity | None = None,
 ) -> CommandOwner:
     """組出範圍；沒有的就不放（空值不能對上別人的）.
@@ -118,7 +119,9 @@ def command_owner(
     souls = [soul for soul in (identity, dispatcher) if soul is not None]
     turn = {soul_scope(soul) for soul in souls}
     turn.update(session_scope(session) for session in sessions if session)
-    turn.update({user_scope(user_id)} if user_id else map(unattended_scope, souls))
+    turn.update(user_scope(person) for person in (user_id, asked_by) if person)
+    if not user_id:  # 重新觸發的也算：內容是原本排的人定的
+        turn.update(map(unattended_scope, souls))
     own = {EVERYTHING}
     if project_id:
         own.add(project_scope(project_id))
