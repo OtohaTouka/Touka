@@ -25,7 +25,14 @@ from src.utils.owner_message import (
     content_fingerprint,
 )
 from src.utils.time_utils import get_current_epoch_ms
-from src.utils.user_intent import TOUCH_ORIGIN, chat_intent_attended, said_in, said_whole
+from src.utils.user_intent import (
+    ATTENDED_MAX_MESSAGES,
+    ATTENDED_TOTAL_CHARS,
+    TOUCH_ORIGIN,
+    chat_intent_attended,
+    said_in,
+    said_whole,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -75,9 +82,10 @@ _INSERT_RECORD = (
     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 )
 _RECORDS_OF_AUTHOR = "SELECT * FROM human_sent_messages WHERE session_id = ? AND author_user_id = ?"
+# IS：沒有專案的對話存的是 NULL，用 = 永遠比不到
 _STILL_SENT = (
     "SELECT 1 FROM human_sent_messages WHERE session_id = ? AND node_id = ? "
-    "AND author_user_id = ? AND project_id = ? AND scope_token = ? AND seq = ? "
+    "AND author_user_id = ? AND project_id IS ? AND scope_token IS ? AND seq = ? "
     "AND edit_root_node_id = ?"
 )
 # 沿用同一張表：刪對話、還原失效、退回舊版都不用另外處理
@@ -284,6 +292,7 @@ async def _record_turn(
         session.get("owner_user_id") == author_id and nodes[node_id].get("origin") != TOUCH_ORIGIN
     )
     line = list(_line_up(nodes, node_id)) if own_words else []
+    unbroken, missing = _in_full_view(nodes, records, line, await last_spoke(db, session_id))
     return SentState(
         author_user_id=author_id,
         content_matches=now is not None and record["content_sha256"] == now,
@@ -296,6 +305,8 @@ async def _record_turn(
         has_attachment=bool(nodes[node_id].get("attachment")),
         intent=chat_intent_attended([nodes[key] for key in reversed(line)]) if line else None,
         earlier=tuple(_said_earlier(nodes, records, line)),
+        unbroken=unbroken,
+        missing_earlier=missing,
     )
 
 
@@ -367,17 +378,55 @@ def _said_earlier(
     sound = _unbroken_line(nodes, records, line)
     hidden = _hidden_since(records, sound)
     for key in sound[1:]:
-        record, text = records[key], said_whole(nodes[key])
-        if text is not None and record["seq"] > hidden:
-            yield OwnMessage(
-                node_id=key,
-                root_node_id=record["edit_root_node_id"],
-                seq=record["seq"],
-                project_id=record["project_id"],
-                scope_token=record["scope_token"],
-                text=text,
-                has_attachment=bool(nodes[key].get("attachment")),
-            )
+        message = _own_message(key, nodes[key], records[key])
+        if message is not None and message.seq > hidden:
+            yield message
+
+
+def _own_message(key: str, node: dict[str, Any], record: Any) -> OwnMessage | None:
+    """有紀錄的一則；看不到全文回 ``None``."""
+    text = said_whole(node)
+    if text is None:
+        return None
+    return OwnMessage(
+        node_id=key,
+        root_node_id=record["edit_root_node_id"],
+        seq=record["seq"],
+        project_id=record["project_id"],
+        scope_token=record["scope_token"],
+        text=text,
+        has_attachment=bool(node.get("attachment")),
+    )
+
+
+def _in_full_view(
+    nodes: dict[str, Any], records: dict[str, Any], line: list[str], spoke: int
+) -> tuple[tuple[OwnMessage, ...] | None, bool]:
+    """這一輪那則之前，他說過的話全部看得到的那一段（新的在前），和更早還有沒有沒列的.
+
+    給審查本機指令用（ADR-0353）。往前碰到第一個審查員看不到的就停：少給一句「不要動那個資料夾」，看
+    起來就像沒說過。``spoke`` 比這一輪那則還新（插過話再按重新產生），整段都不能用，回 ``None``。
+    """
+    if not line or spoke > (now := records[line[0]])["seq"]:
+        return None, True
+    sound = _unbroken_line(nodes, records, line)
+    hidden = max(_hidden_since(records, sound), spoke)
+    said: list[OwnMessage] = []
+    total = len(said_in(nodes[line[0]]))
+    for key in sound[1:]:
+        message = _own_message(key, nodes[key], records[key])
+        if (
+            message is None
+            or message.seq <= hidden
+            or (message.project_id, message.scope_token) != (now["project_id"], now["scope_token"])
+        ):
+            break
+        total += len(message.text)
+        if len(said) + 2 > ATTENDED_MAX_MESSAGES or total > ATTENDED_TOTAL_CHARS:
+            break
+        said.append(message)
+    before = sum(nodes[key].get("role") == "user" for key in line[1:])
+    return tuple(said), hidden > 0 or before > len(said)
 
 
 def _unbroken_line(nodes: dict[str, Any], records: dict[str, Any], line: list[str]) -> list[str]:

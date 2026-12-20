@@ -30,6 +30,8 @@ YOLO 下 dangerous 的 MCP 工具在 ``human_present`` 不是 True 時也是 HUM
 執行器裡跑，一律 DENY，三種模式都一樣（ADR-0333）；打開時照決策表（Auto 送審、YOLO 放行）。
 ``SUBAGENT_DENIED_TOOLS``（``git_write``、``cite_owner_message``）子代理一律 DENY
 （ADR-0341、ADR-0357）。
+在使用者電腦上跑的指令（``local_execute``，ADR-0353）不走上面這些：F1–F8 是照容器寫的，改看
+``utils/local_command`` 的允許名單（``_evaluate_local``），同樣在最前面、設定檔關不掉。
 """
 
 import logging
@@ -46,10 +48,13 @@ from src.utils.hard_floor import (
 )
 from src.utils.isolation_policy import (
     GIT_WRITE_TOOL,
+    LOCAL_EXECUTE_ACTION,
+    LOCAL_TERMINAL_TOOL,
     TERMINAL_TOOLS,
     normalize_isolation,
     requires_isolation,
 )
+from src.utils.local_command import read_local_command
 from src.utils.presence import PARENT_TURN_ENDED
 
 from .permissions import BasePolicyModel
@@ -292,6 +297,53 @@ def _require_isolation(context: PolicyContext, decision: PolicyDecision) -> Poli
     )
 
 
+def _evaluate_local(context: PolicyContext, rules: SafetyRules) -> PolicyDecision | None:
+    """在使用者電腦上跑的指令（ADR-0353；禁令 64 ①）；不是的回 ``None``，照原本的規則。
+
+    少給的值一律往嚴的方向：動作名稱沒換、不確定是不是本人從網頁開始的那一輪就拒絕；沒給輸入內容、
+    看不懂的指令、沒有核對過的人話，只有人能核准。
+    """
+    environment = context.environment
+    if context.action != LOCAL_EXECUTE_ACTION:
+        by_name = context.action == "tool_call" and context.resource == LOCAL_TERMINAL_TOOL
+        if not by_name or environment.get("mcp_server"):
+            return None
+        return PolicyDecision(effect="DENY", reason=f"{LOCAL_TERMINAL_TOOL} needs its own action")
+    if matched := rules.check_match(context.resource):
+        return PolicyDecision(
+            effect="DENY", reason=f"Matched critical blacklist pattern: {matched}"
+        )
+    if (
+        environment.get("own_web_turn") is not True
+        or environment.get("subagent_run")
+        or environment.get("read_only_run")
+    ):
+        return PolicyDecision(
+            effect="DENY",
+            reason="Programs run on the user's computer only in a web turn that user started",
+        )
+    given = environment.get("given")
+    # 黑名單是照 shell 的指令寫的：出現在程式碼裡很常見，所以輸入內容裡有的由人看，不直接拒絕
+    if read_local_command(context.resource, given) is None or rules.check_match(str(given)):
+        return PolicyDecision(
+            effect="HUMAN_ONLY",
+            reason="Not a plain local command: only a human can approve",
+            metadata={"local_command": "unclear"},
+        )
+    level = environment.get("auth_level", "Manual")
+    effect, reason = _PLAIN_LOCAL.get(level, _PLAIN_LOCAL["Manual"])
+    if level == "Auto" and environment.get("own_words") is not True:
+        effect, reason = "HUMAN_ONLY", "No verified words of the human for this local command"
+    return PolicyDecision(effect=effect, reason=reason, metadata={"local_command": "plain"})
+
+
+_PLAIN_LOCAL = {
+    "Manual": ("CONFIRM", "Local commands need a human in this mode"),
+    "Auto": ("REVIEW", "Plain local command goes to the Auto reviewer"),
+    "YOLO": ("ALLOW", "YOLO mode permits plain local commands"),
+}
+
+
 # 舊的設定檔沒有列到的工具仍是 dangerous（fail-safe）。這個工具自己的核准在使用者電腦上的
 # 小幫手視窗（ADR-0312），只有設定檔成功載入、又沒列到它時才併進去；讀不到設定檔不適用。
 BUILTIN_TOOL_RISK: dict[str, RiskClass | ToolRiskEntry] = {
@@ -346,6 +398,9 @@ class AuthPoliciesConfig(BasePolicyModel):
 
     def evaluate(self, context: PolicyContext) -> PolicyDecision:
         """核心決策引擎：硬地板 → 黑名單 → 風險分類 → 四級決策表 → 隔離層級。"""
+        local = _evaluate_local(context, self.policies)
+        if local is not None:
+            return local
         environment = context.environment
         floor = classify_hard_floor(
             context.action,
