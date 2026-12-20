@@ -231,12 +231,13 @@ async def test_one_line_cannot_use_up_the_time_of_the_file(
     assert time.monotonic() - started < 5
 
 
+@pytest.mark.parametrize("verb", ["grep", "find"])
 async def test_the_whole_search_has_a_time_limit(
-    tree: Tree, monkeypatch: pytest.MonkeyPatch
+    tree: Tree, monkeypatch: pytest.MonkeyPatch, verb: str
 ) -> None:
     monkeypatch.setattr(file_search, "SEARCH_SECONDS", 0.0)
     tree.put("a.txt", "needle\n")
-    assert "Stopped after" in await tree.grep("needle")
+    assert "Stopped after" in await getattr(tree, verb)("needle")
 
 
 async def test_searching_does_not_block_other_requests(
@@ -297,7 +298,7 @@ async def test_long_lines_are_only_matched_up_to_a_limit(
     assert len(_rows(await tree.grep("needle", regex=True))) == 1
     result = await tree.grep("needle2", regex=True)
     assert not _rows(result)
-    assert "min.js" not in result.splitlines()[0]
+    assert "1 very long line" in result
 
 
 async def test_files_over_the_size_limit_are_named_not_hidden(
@@ -475,12 +476,31 @@ async def test_pages_cover_every_match_exactly_once(tree: Tree) -> None:
 async def test_a_page_stays_under_what_the_model_is_shown(tree: Tree) -> None:
     """超過給模型的上限會被砍中間，翻頁也拿不回來：快滿時先停，並說從哪裡接。"""
     tree.put("a.txt", ("needle " + "x" * 140 + "\n") * 200)
-    page = await tree.grep("needle", limit=200, context=5)
-    assert len(page) < 36_000
-    shown = sum(line.startswith("a.txt:") for line in _rows(page))
-    assert f"offset={shown}" in page or f"offset={shown - 5}" in page
-    many = await tree.grep("needle", limit=200)
-    assert len(many) < 36_000
+    tree.put("b.txt", ("needle " + "x" * 140 + "\n") * 200)
+    for context in (0, 5):
+        page = await tree.grep("needle", limit=200, context=context, glob="a.txt")
+        rest = await tree.grep("needle", limit=200, context=context)
+        assert len(page) < 36_000
+        assert len(rest) < 36_000
+        assert "offset=" in rest, context
+        shown = sum(line.startswith(("a.txt:", "b.txt:")) for line in _rows(rest))
+        assert f"offset={shown})" in rest, context
+
+
+async def test_pages_with_context_show_every_match_exactly_once(tree: Tree) -> None:
+    """相鄰的命中分在兩頁時，另一頁的那幾行只能是前後文（``-``），不能再算一次命中。"""
+    tree.put("a.txt", "".join(f"needle {n}\n" for n in range(1, 8)) + "end\n")
+    whole = _rows(await tree.grep("needle", context=2))
+    assert whole == [*(f"a.txt:{n}: needle {n}" for n in range(1, 8)), "a.txt-8- end"]
+    first = _rows(await tree.grep("needle", context=2, limit=2))
+    assert first == [
+        "a.txt:1: needle 1", "a.txt:2: needle 2", "a.txt-3- needle 3", "a.txt-4- needle 4",
+    ]
+    second = _rows(await tree.grep("needle", context=2, limit=2, offset=2))
+    assert second == [
+        "a.txt-1- needle 1", "a.txt-2- needle 2", "a.txt:3: needle 3", "a.txt:4: needle 4",
+        "a.txt-5- needle 5", "a.txt-6- needle 6",
+    ]
 
 
 async def test_find_pages_and_shows_sizes(tree: Tree) -> None:

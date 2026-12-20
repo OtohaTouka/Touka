@@ -22,7 +22,7 @@ from memory_server.utils.no_follow import rglob_match
 
 if TYPE_CHECKING:
     import threading
-    from collections.abc import Callable, Iterable, Sequence
+    from collections.abc import Callable, Iterable, Iterator, Sequence
 
     type _Reader = Callable[[str, int], bytes]
 
@@ -172,23 +172,25 @@ class _Page:
         return True
 
     def add_hits(self, rel: str, lines: Sequence[str], hits: Sequence[tuple[int, int]]) -> None:
-        """放進一個檔的命中；前後文重疊的併在一起，不相連的用 ``--`` 隔開."""
-        at = dict(hits)
+        """放進一個檔的命中；前後文重疊的併在一起，不相連的用 ``--`` 隔開.
+
+        別頁的命中落在前後文裡時照前後文印，才不會算兩次。
+        """
         last = -1  # 這個檔印到第幾行
-        for number, _pos in hits:
+        for number, pos in hits:
             if not self.take():
                 if self.more:
                     return
                 continue
+            text = _hit_text(lines[number], pos, keep_indent=self.context > 0)
+            hit = f"{rel}:{number + 1}: {text}"
             start = max(0, number - self.context)
+            if number <= last:  # 剛才當成前一筆的後文印過了
+                self.rows[number - last - 1] = hit
             if self.context and self.rows and (last < 0 or start > last + 1):
                 self._put("--")
             for i in range(max(start, last + 1), min(len(lines), number + self.context + 1)):
-                if i in at:
-                    text = _hit_text(lines[i], at[i], keep_indent=self.context > 0)
-                    self._put(f"{rel}:{i + 1}: {text}")
-                else:
-                    self._put(f"{rel}-{i + 1}- {_context_text(lines[i])}")
+                self._put(hit if i == number else f"{rel}-{i + 1}- {_context_text(lines[i])}")
                 last = i
 
     def add_file(self, row: str) -> None:
@@ -238,12 +240,26 @@ class _Skipped:
         if self.out_of_time:
             notes.append(
                 f"Stopped after {SEARCH_SECONDS:g} seconds without looking at every file; "
-                "narrow it with path or glob."
+                "narrow it with path."
             )
         if self.slow:
             names = ", ".join(self.slow[:5]) + (", ..." if len(self.slow) > 5 else "")
             notes.append(f"The pattern is too slow, so part of these was not searched: {names}")
         return notes
+
+
+def _while_allowed(
+    files: Iterable[tuple[str, int]], stop: threading.Event, skipped: _Skipped
+) -> Iterator[tuple[str, int]]:
+    """一個一個給，到沒有人在等了（``stop``）或整次的時間用完為止."""
+    end = time.monotonic() + SEARCH_SECONDS
+    for item in files:
+        if stop.is_set():
+            return
+        if time.monotonic() >= end:
+            skipped.out_of_time = True
+            return
+        yield item
 
 
 @dataclass
@@ -315,13 +331,7 @@ class Grep:
     ) -> str:
         """照順序看每個檔；``read(路徑, 最多幾個位元組)``。``stop`` 設了就停（沒有人在等了）."""
         page = _Page(self.window, self.context)
-        end = time.monotonic() + SEARCH_SECONDS
-        for rel, size in files:
-            if stop.is_set():
-                break
-            if time.monotonic() >= end:
-                self.skipped.out_of_time = True
-                break
+        for rel, size in _while_allowed(files, stop, self.skipped):
             if self._wants(rel):
                 lines = self._lines(read, rel, size)
                 if self.matcher.is_regex:
@@ -337,12 +347,10 @@ def run_find(
     pattern: str, window: Window, files: Iterable[tuple[str, int]], stop: threading.Event
 ) -> str:
     """照檔名找."""
-    page = _Page(window)
-    for rel, size in files:
-        if stop.is_set():
-            break
+    page, skipped = _Page(window), _Skipped()
+    for rel, size in _while_allowed(files, stop, skipped):
         if rglob_match(rel, pattern):
             page.add_file(f"- {rel} ({size} bytes)")
         if page.more:
             break
-    return page.render("files", f"No files found matching '{pattern}'.", [])
+    return page.render("files", f"No files found matching '{pattern}'.", skipped.notes())

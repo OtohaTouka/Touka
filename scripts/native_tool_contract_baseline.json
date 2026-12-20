@@ -3067,6 +3067,16 @@
         "kwargs": null,
         "reads": [],
         "dynamic": []
+      },
+      "_while_allowed": {
+        "parameters": [
+          "files",
+          "stop",
+          "skipped"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
       }
     },
     "ToukaMemory/src/memory_server/tools/file_text.py": {

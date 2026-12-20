@@ -429,7 +429,8 @@ def _match_lines(text: str, old: str) -> tuple[int, list[int]]:
     while index != -1 and len(starts) < 10:
         starts.append(index)
         index = text.find(old, index + 1)
-    return max(text.count(old), len(starts)), [_line_of(text, start) for start in starts]
+    count = max(text.count(old), len(starts) + (index != -1))
+    return count, [_line_of(text, start) for start in starts]
 
 
 def _replaced(
@@ -489,6 +490,8 @@ async def core_str_replace(
     Returns:
         str: 執行結果。
     """
+    if not isinstance(old_str, str) or not isinstance(new_str, str):
+        refuse("'old_str' and 'new_str' must be text.")
     if not old_str:
         refuse("The text to replace is empty.")
     if old_str == new_str:

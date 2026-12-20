@@ -119,6 +119,16 @@ async def test_overlapping_matches_are_ambiguous(files: Files) -> None:
     files.put("a.txt", b"aaa")
     assert "2 times" in _error(await files("edit", "a.txt", old_str="aa", new_str="b"))
     assert files.raw("a.txt") == b"aaa"
+    files.put("a.txt", b"a" * 12)
+    message = _error(await files("edit", "a.txt", old_str="aa", new_str="b"))
+    assert "1, ..." in message  # 前十個之後還有
+
+
+async def test_edit_needs_text(files: Files) -> None:
+    files.put("a.txt", b"one 1\n")
+    for old, new in ((1, "x"), ("one", None), ("one", 2)):
+        _error(await files("edit", "a.txt", old_str=old, new_str=new))
+    assert files.raw("a.txt") == b"one 1\n"
 
 
 @pytest.mark.parametrize("flag", [True, "true"])
