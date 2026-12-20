@@ -1,9 +1,7 @@
 """可以跑程式的資料夾的唯讀走訪（ADR-0353 PR 3b、4e）：開放之前、設好權限之後、定期檢查都用這一支。
 
-同一支算出來的才比得起來。結果是不可變的物件：人在視窗上看到的清單、算好的雜湊，就是存下來的基準。
-開放之前，確認時不重新走訪內容，只重跑位置規則；中間新放進去的檔，設好權限之後那一次會比對出來。
-
-定期檢查時籠子裡的程式還能寫：看到一半不見的略過，量也都有上限，不能讓它把小幫手拖垮。
+同一支算出來的才比得起來：人在視窗上看到的清單與雜湊，就是存下來的基準。確認到設好權限之間新放進去
+的檔，再走訪那一次會比對出來。定期檢查時籠子裡的程式還能寫，所以量都有上限，不能讓它把小幫手拖垮。
 """
 
 from __future__ import annotations
@@ -60,15 +58,17 @@ class AutoRunItem:
     """一個會被你的身分自動執行或載入的檔，或開放給別人的一項（``opened``，雜湊是權限的內容）。"""
 
     rel: str
-    dir: bool
-    size: int
-    mtime_ns: int
     sha256: str
     rank: int = RANK_TOOL
     opened: bool = False
     # git 設定裡不常見的行（內容, 指到看不到的地方），與沒有列出來的行數
     lines: tuple[tuple[str, bool], ...] = ()
     more: int = 0
+
+    @property
+    def key(self) -> tuple[str, bool]:
+        """基準用這個認。"""
+        return self.rel, self.opened
 
     @property
     def order(self) -> tuple[int, str]:
@@ -90,7 +90,7 @@ def shown_items(items: Iterable[AutoRunItem]) -> list[AutoRunItem]:
 
 def accepted(items: Iterable[AutoRunItem]) -> dict[tuple[str, bool], str]:
     """按了確認或「看過了」之後，基準要記的。設定有幾行沒列出來的不記：人沒看過整份。"""
-    return {(item.rel, item.opened): item.sha256 for item in items if not item.more}
+    return {item.key: item.sha256 for item in items if not item.more}
 
 
 @dataclass(frozen=True)
@@ -179,45 +179,45 @@ class _Walk:
         parts = tuple(rel.split("\\")) if rel else ()
         while self.repos and self.repos[-1] >= len(parts):
             self.repos.pop()
-        if parts:
-            self._beat()
-            try:
-                info = self._checked(path, parts, rel)
-                self.seen += 1
-                if self.seen % PROGRESS_EVERY == 0:
-                    self.progress(self.seen)
-                self.check_each(path, rel)
-                self._note(path, parts, rel, info)
-            except (FileNotFoundError, NotADirectoryError):
-                return self._gone(rel)
-            except OSError as exc:
-                raise Refused("unreadable", rel) from exc
-            if not info.is_dir:
+
+        def look() -> list[str]:
+            if parts and not self._entry(path, parts, rel):
                 return []
-            if len(parts) >= MAX_DEPTH:
-                raise Refused("too_deep", rel)
-        try:
             names = self.fs.children(path)
-        except (FileNotFoundError, NotADirectoryError):
-            return self._gone(rel)
+            self.names_left -= len(names)
+            if self.names_left < 0:
+                raise Refused("too_many", rel)
+            if is_git_folder(names):
+                self.repos.append(len(parts))
+            return names[::-1]
+
+        return self._trying(rel, look)
+
+    def _trying(self, rel: str, look: Callable[[], list[str]]) -> list[str]:
+        """讀不到就整個拒絕。看到一半不見的，定期檢查時略過：籠子還在跑的時候很平常。"""
+        try:
+            return look()
         except OSError as exc:
+            if self.opened and isinstance(exc, (FileNotFoundError, NotADirectoryError)):
+                return []
             raise Refused("unreadable", rel) from exc
-        self.names_left -= len(names)
-        if self.names_left < 0:
-            raise Refused("too_many", rel)
-        if is_git_folder(names):
-            self.repos.append(len(parts))
-        return names[::-1]
 
     def _beat(self) -> None:
         if self.cancelled():
             raise Refused("cancelled")
 
-    def _gone(self, rel: str) -> list[str]:
-        """看到一半不見了：籠子還在跑的時候很平常。"""
-        if self.opened is None:
-            raise Refused("unreadable", rel)
-        return []
+    def _entry(self, path: str, parts: tuple[str, ...], rel: str) -> bool:
+        """核對一個子項、分好類；回它是不是資料夾。"""
+        self._beat()
+        info = self._checked(path, parts, rel)
+        self.seen += 1
+        if self.seen % PROGRESS_EVERY == 0:
+            self.progress(self.seen)
+        self.check_each(path, rel)
+        self._note(path, parts, rel, info)
+        if info.is_dir and len(parts) >= MAX_DEPTH:
+            raise Refused("too_deep", rel)
+        return info.is_dir
 
     def _checked(self, path: str, parts: tuple[str, ...], rel: str) -> EntryInfo:
         """一個子項的資訊；會被 Windows 改寫的名稱、連結、硬連結都拒絕。"""
@@ -268,7 +268,7 @@ class _Walk:
             if permissions := self.opened(path):
                 digest = hashlib.sha256(permissions.encode()).hexdigest()
                 self._spend(len(rel))
-                self.auto_run[rel, True] = AutoRunItem(rel, info.is_dir, 0, 0, digest, opened=True)
+                self.auto_run[rel, True] = AutoRunItem(rel, digest, opened=True)
         elif self._is_special(path):
             self._listed(self.special, rel)
 
@@ -318,16 +318,7 @@ class _Walk:
             digest = hashlib.sha256(data).hexdigest()
             if info.size > len(data):
                 digest, more = self.fs.digest(path, info.size, self._beat), more + 1
-        self.auto_run[rel, False] = AutoRunItem(
-            rel,
-            dir=False,
-            size=info.size,
-            mtime_ns=info.mtime_ns,
-            sha256=digest,
-            rank=rank,
-            lines=lines,
-            more=more,
-        )
+        self.auto_run[rel, False] = AutoRunItem(rel, digest, rank, lines=lines, more=more)
 
     def _settings_in(
         self, data: bytes, parts: tuple[str, ...], works_in: tuple[str, ...]
@@ -384,19 +375,17 @@ class _Walk:
             self._beat()
             self._spend(len(key[0]))
             self.led.add(key)
-            try:
+
+            def look() -> list[str]:
                 info = self.fs.lstat(path)
                 if info is None or info.is_reparse:
                     return []
                 if info.is_dir:
                     return self.fs.children(path)
                 self._keep(path, parts, info, RANK_REPO, works_in)
-            except (FileNotFoundError, NotADirectoryError):
-                pass
-            except OSError as exc:
-                # 在，但是讀不到：和走訪時一樣算看不完，不然占住它就不會被發現改過
-                raise Refused("unreadable", key[0]) from exc
-            return []
+                return []
+
+            return self._trying(key[0], look)
 
         walk(join(self.root, *start), visit)
 

@@ -57,7 +57,6 @@ class Item(Protocol):
     volume: int
     file: int
     size: int
-    mtime_ns: int
 
     def read(self, count: int) -> bytes:
         """接著讀下一段（用 ``READ`` 打開的才行）。"""

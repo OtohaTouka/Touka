@@ -7,21 +7,15 @@
 from __future__ import annotations
 
 import time
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Any, Final
 
-from touka_local.cage_folder import (
-    LOOK,
-    NAME_SURROGATE,
-    READ,
-    given_to_others,
-    permission_table,
-)
+from touka_local.cage_folder import LOOK, NAME_SURROGATE, READ, given_to_others, permission_table
 from touka_local.errors import InUse
 from touka_local.executable_scan import scan_folder
 from touka_local.fsops import EntryInfo, digest_of_parts
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable
 
     from touka_local.cage_folder import CageApi, Item, Table
     from touka_local.cages import Cage
@@ -47,7 +41,8 @@ class CageFiles:
         try:
             with self._api.open_item(path, LOOK) as item:
                 linked = bool(item.tag & NAME_SURROGATE) or item.final != path
-                return EntryInfo(item.is_dir, item.size, item.mtime_ns, linked, is_hidden=False)
+                # 走訪用不到時間與隱藏
+                return EntryInfo(item.is_dir, item.size, 0, linked, is_hidden=False)
         except FileNotFoundError:
             return None
 
@@ -83,24 +78,10 @@ class CageFiles:
             self._sleep(_HELD_SECONDS)
 
 
-def look_inside(
-    api: CageApi,
-    user: str,
-    cage: Cage,
-    *,
-    pathext: Sequence[str],
-    cancelled: Callable[[], bool],
-) -> ScanResult:
+def look_inside(api: CageApi, user: str, cage: Cage, **options: Any) -> ScanResult:
     """把一個籠子的資料夾看一遍。"""
     files = CageFiles(api, permission_table(user, cage.name, api.canonical))
     with api.open_item(cage.path, LOOK) as root:
         # 磁碟上的寫法：每一項都拿真的位置來比
         folder = root.final
-    return scan_folder(
-        folder,
-        fs=files,
-        clock=time.monotonic,
-        pathext=pathext,
-        cancelled=cancelled,
-        opened=files.opened,
-    )
+    return scan_folder(folder, fs=files, clock=time.monotonic, opened=files.opened, **options)

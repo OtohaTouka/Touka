@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import ntpath
+import os
 import re
 import sys
 from ctypes import wintypes
@@ -35,6 +37,7 @@ EXPECTED_STRUCTURE_SIZE: Final = 56
 
 _DRIVE_KINDS: Final = {2: "removable", 3: "fixed", 4: "remote", 5: "cdrom", 6: "ramdisk"}
 _ERROR_ALREADY_EXISTS: Final = 183
+SEM_FAILCRITICALERRORS: Final = 0x0001
 _MUTEX_NAME: Final = "Local\\ToukaLocalHelper"
 # 第二個小幫手用它叫出第一個的主視窗（ADR-0312 修訂，2026-11）；同一個登入工作階段才看得到
 SHOW_EVENT_NAME: Final = "Local\\ToukaLocalHelperShow"
@@ -538,6 +541,21 @@ def drive_type(anchor: str) -> str:
     kernel32.GetDriveTypeW.argtypes = (wintypes.LPCWSTR,)
     kernel32.GetDriveTypeW.restype = wintypes.UINT
     return drive_kind_name(kernel32.GetDriveTypeW(anchor))
+
+
+def drives_without_permissions() -> list[str]:
+    """記不住權限的磁碟代號。網路磁碟不看：可能卡住，籠子也沒有那個網路的權利。"""
+    kernel32 = ctypes.WinDLL("kernel32")
+    kernel32.SetThreadErrorMode.argtypes = (wintypes.DWORD, ctypes.POINTER(wintypes.DWORD))
+    kernel32.SetThreadErrorMode.restype = wintypes.BOOL
+    # 空的讀卡機不跳 Windows 的錯誤框；只影響這條執行緒
+    kernel32.SetThreadErrorMode(SEM_FAILCRITICALERRORS, None)
+    found = []
+    for drive in os.listdrives():
+        with contextlib.suppress(OSError):
+            if drive_type(drive) != "remote" and not keeps_permissions(drive):
+                found.append(drive)
+    return found
 
 
 class RecycleBin:

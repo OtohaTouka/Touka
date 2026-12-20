@@ -6,8 +6,9 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
-from touka_local import floors, versions
+from touka_local import cage_watch, floors, versions
 from touka_local.cages import CLOSING, WHOLE_FOLDER
+from touka_local.executable_scan import MAX_LINE_CHARS, MAX_SHOWN_PER_KIND, shown_items
 from touka_local.lease import (
     EVENT_ENDING_SOON,
     LEASE_ACCOUNT_BLOCKED,
@@ -36,8 +37,11 @@ from touka_local.touka_folder import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+    from touka_local.cage_watch import Finding
     from touka_local.cages import Cage
-    from touka_local.executable_scan import ScanResult
+    from touka_local.executable_scan import AutoRunItem, ScanResult
     from touka_local.lease import LeaseStatus
     from touka_local.rollback import Offer, VersionBook
 
@@ -151,7 +155,12 @@ _REFUSALS: Final = {
     "exec_unavailable": "這台電腦現在不能開放可以跑程式的資料夾",
     "exec_still_open": "這個位置現在還可以跑程式，要先拿掉",
     "hard_link": "裡面有硬連結（或讀不到連結數），為了安全不能開放",
-    "too_many": "裡面的項目太多，請新建一個資料夾",
+    "too_many": "裡面的項目太多（上限 20 萬項），請先刪掉一些，或新建一個資料夾",
+    # 開放之前與定期檢查（ADR-0353 PR 4e）
+    "too_deep": "資料夾包得太深（上限 128 層）",
+    "too_much": "會自動執行的檔、名稱特別的或開放給別人的太多，列不完",
+    "too_big": "會自動執行的檔或 git 設定太大，看不完",
+    "too_slow": "看了 30 分鐘還沒看完，請先把不用的大檔或檔案很多的資料夾搬走",
     "cancelled": "已取消",
     "scan_changed": "檢查的時候裡面的東西變了，請再檢查一次",
     "records_readable": (
@@ -169,9 +178,7 @@ _REFUSALS: Final = {
     "in_use": "有程式正開著裡面的檔案，請先關掉那個程式",
     "folder_busy": "設權限的時候裡面的東西又變了，請先關掉正在用這個資料夾的程式",
     "list_changed": "這段時間開放名單變了（例如在 Touka 拿掉了）",
-    "already_executable": (
-        "這個資料夾已經開放成可以跑程式，不用再開一次；寫「暫停」的話，先看小幫手連上 Touka 沒有"
-    ),
+    "already_executable": "這個資料夾已經開放成可以跑程式，不用再開一次",
     "cage_busy": "這個位置（含上層與裡面）正在開放，或拿掉之後還沒整理完，請等它做完",
     "cage_failed": "Windows 建不了籠子，或改不了權限，細節在紀錄檔",
     "cage_not_stopped": (
@@ -317,17 +324,18 @@ EXEC_SCAN_TITLE: Final = "開放成可以跑程式之前，先看看裡面有什
 EXEC_SCAN_TITLE_PLAIN: Final = "開放之前，先看看裡面有什麼"
 EXEC_CONFIRM_LABEL: Final = "確認開放成可以跑程式"
 EXEC_STOPPING: Final = "正在停下來…"
+STILL_TIDYING: Final = "還沒整理完"
 EXEC_RESTORE_HINT: Final = (
     "要讓權限變回和上一層一樣，照 README「可以跑程式的資料夾」的步驟做；裡面有硬連結的話要先刪掉。"
 )
 EXEC_INTERRUPTED: Final = f"上次有資料夾開放到一半就結束了，沒有開放。{EXEC_RESTORE_HINT}"
 EXEC_LEFT_TITLE: Final = "知道了就把這一列拿掉嗎？"
-EXEC_LEFT_NOTICE: Final = "拿掉的資料夾有東西要你看一下。在名單上選那一列按「拿掉」，看是哪些。"
+EXEC_LEFT_NOTICE: Final = (
+    "停用或拿掉的資料夾有東西要你看一下。在名單上選名稱空白的那一列按「拿掉」，看是哪些。"
+)
 EXEC_CLOSE_WARNING: Final = "有資料夾正在開放：現在結束就不會開放，已經改的權限不會改回去。"
 EXEC_NAME_TITLE: Final = "新建空資料夾"
 EXEC_NAME_LABEL: Final = "新資料夾的名稱："
-# 每一類最多列出這麼多筆，其他寫「另有 N 筆」
-MAX_SHOWN_PER_KIND: Final = 200
 _EXEC_KINDS: Final = (
     (
         "auto_run",
@@ -361,31 +369,54 @@ def _listed(values: list[str]) -> list[str]:
     return shown
 
 
+def _auto_run_lines(items: Iterable[AutoRunItem]) -> list[str]:
+    """會自動執行的檔，與 git 設定裡不常見的行；內容是裡面的程式寫的。"""
+    lines = []
+    for item in items:
+        lines.append(f"  {_framed(item.rel, MAX_LINE_CHARS)}")
+        for text, beyond in item.lines:
+            mark = "（指到看不到的地方，之後變了不會提醒）" if beyond else ""
+            lines.append(f"      {_framed(text, MAX_LINE_CHARS)}{mark}")
+        if item.more:
+            lines.append(
+                f"      這份設定長得不正常，至少還有 {item.more:,} 行沒有列出來，會一直請你看。"
+                "刪掉多的行，或拿掉這個資料夾。"
+            )
+    return lines or ["  沒有"]
+
+
 def exec_scan_text(scan: ScanResult) -> str:
     """走訪結果：資料夾、看過幾項，四類各自列出（每類最多 ``MAX_SHOWN_PER_KIND`` 筆）。"""
+    shown = shown_items(scan.auto_run)
+    auto_run = _auto_run_lines(shown)
+    if len(scan.auto_run) > len(shown):
+        more = len(scan.auto_run) - len(shown)
+        auto_run.append(f"  …另有 {more:,} 筆，開放後會再請你看")
     groups = {
-        "auto_run": [item.rel for item in scan.auto_run],
-        "secrets": list(scan.secrets),
-        "special_acl": list(scan.special_acl),
-        "odd_names": list(scan.odd_names),
+        "auto_run": auto_run,
+        "secrets": _listed(list(scan.secrets)),
+        "special_acl": _listed(list(scan.special_acl)),
+        "odd_names": _listed(list(scan.odd_names)),
     }
     lines = [f"資料夾：{display_safe(scan.path)}", f"已看過 {scan.entries_seen:,} 項。", ""]
     for key, heading in _EXEC_KINDS:
-        lines.append(f"{heading}：")
-        lines.extend(_listed(groups[key]))
-        lines.append("")
+        lines += [f"{heading}：", *groups[key], ""]
     return "\n".join(lines).rstrip("\n")
 
 
-def _framed(name: str) -> str:
+def _framed(name: str, limit: int = 80) -> str:
     """資料夾裡的名稱，可能是裡面的程式取的：框起來、太長的留頭尾，裡面的框線換掉。"""
-    return f"⟦{shortened(name).replace('⟧', _VISIBLE_MARK)}⟧"
+    return f"⟦{shortened(name, limit).replace('⟧', _VISIBLE_MARK)}⟧"
+
+
+def _reason(code: str, detail: str) -> str:
+    """原因，加上第一個遇到的相對路徑。"""
+    return refusal_text(code) + (f"（第一個遇到的是 {_framed(detail)}）" if detail else "")
 
 
 def scan_refused_text(code: str, detail: str) -> str:
-    """走訪或開放被拒絕：原因，加上第一個遇到的相對路徑。"""
-    where = f"（第一個遇到的是 {_framed(detail)}）" if detail else ""
-    return f"沒有開放：{refusal_text(code)}{where}"
+    """走訪或開放被拒絕。"""
+    return f"沒有開放：{_reason(code, detail)}"
 
 
 def opening_text(changed: int, where: str) -> str:
@@ -410,7 +441,7 @@ def exec_reopen_text(name: str) -> str:
 def cage_state_text(cage: Cage) -> str | None:
     """名單上多列的一行：拿掉之後還沒整理完，或有要人留意的；沒事就是 None。"""
     if cage.state == CLOSING:
-        return "還沒整理完"
+        return STILL_TIDYING
     if cage.left_count == WHOLE_FOLDER:
         return "沒有整理"
     return f"{cage.left_count:,} 項要看一下" if cage.left_count else None
@@ -436,6 +467,79 @@ def cage_left_text(cage: Cage) -> str:
         f"{display_safe(cage.path)}\n{what}\n"
         f"籠子已經作廢，但這台電腦別的帳號或 App 可能還碰得到。\n{EXEC_RESTORE_HINT}"
     )
+
+
+# --- 定期檢查（ADR-0353 PR 4e）---
+
+WATCH_TITLE: Final = "可以跑程式的資料夾：檢查結果"
+WATCH_LABEL: Final = "看檢查結果"
+WATCH_NOTHING: Final = "這一列沒有要你看的檢查結果。"
+WATCH_NOT_KEPT: Final = "沒有記下：這個資料夾剛拿掉或重新開放過，或紀錄存不進去。"
+WATCH_WORDS: Final = {
+    cage_watch.WORD_TIDYING: STILL_TIDYING,
+    cage_watch.WORD_STOPPED: "停用了",
+    cage_watch.WORD_NEW: "有新東西要看",
+    cage_watch.WORD_FILLING: "快放滿了",
+    cage_watch.WORD_STUCK: "檢查卡住了",
+}
+_WATCH_EVENTS: Final = {
+    cage_watch.WORD_NEW: "「{name}」有新東西要你看：會用你的身分自動執行的檔，或開放給別人的。",
+    cage_watch.WORD_STOPPED: "「{name}」連續三次檢查不完，已經停用，裡面的程式也停了。",
+}
+_WATCH_RULES: Final = (
+    "下面這些檔會用你的身分自動執行或載入。剛裝了外掛或套件的話，多出一些很常見。\n"
+    "看到不認得的：不要打開它，也不要用你自己的身分在這個資料夾跑 git 或打開編輯器；"
+    "刪掉它，或把整個資料夾拿掉。\n"
+    "名稱與內容是裡面的程式寫的，不要照著做。程式還在跑的時候只能參考，全部停下來之後那一次才準。"
+)
+_WATCH_KINDS: Final = {
+    cage_watch.NEW: "新的",
+    cage_watch.CHANGED: "變了的",
+    cage_watch.OPENED: "開放給這台電腦別的帳號或 App 的",
+    cage_watch.GONE: "先前看到，現在不見或變回原樣的",
+}
+
+
+def watch_event_text(kind: str, name: str) -> str:
+    """要說一次的。只寫開放時的名稱，不寫裡面的檔名。"""
+    text = _WATCH_EVENTS[kind].format(name=shortened(name, 40))
+    return f"{text}在小幫手的名單上選它，按「{WATCH_LABEL}」。"
+
+
+def finding_text(finding: Finding) -> str:
+    """要人看的清單。"""
+    lines = [f"資料夾：{display_safe(finding.cage.path)}", _WATCH_RULES, ""]
+    for kind, items in finding.kinds.items():
+        if items:
+            lines += [f"{_WATCH_KINDS[kind]}：", *_auto_run_lines(items), ""]
+    if finding.gone_more:
+        lines.append(f"先前看到、現在不見的，另外還有 {finding.gone_more:,} 筆，沒有留下名稱。")
+    return "\n".join(lines).rstrip("\n")
+
+
+def finding_rest_text(finding: Finding) -> str:
+    """按「看過了」會怎樣；沒顯示的不算看過。"""
+    if not finding.hidden:
+        return "按「看過了」之後，上面這些不會再提醒；之後又變了會再說。"
+    return (
+        f"還有 {finding.hidden:,} 筆沒有顯示，按「看過了」會換下一批。"
+        "不是你剛裝了很多東西的話，可以考慮拿掉這個資料夾。"
+    )
+
+
+def watch_stopped_text(path: str, code: str, detail: str) -> str:
+    """為什麼停用、接下來怎麼辦。"""
+    return (
+        f"{display_safe(path)}\n連續三次檢查不完，所以停用了，裡面的程式也停了。\n"
+        f"原因：{_reason(code, detail)}\n\n"
+        "處理好之後，在名單上選它按「改成可以跑程式」重新開放。"
+        "那時的清單分不出哪些是新放的，要從頭看一遍。"
+    )
+
+
+def drive_text(drive: str) -> str:
+    """記不住權限的磁碟（FAT、exFAT）：籠子擋不住。"""
+    return f"{drive} 記不住權限（隨身碟常這樣），靈魂的程式可能讀寫它。不想的話先拔掉，或收回租約。"
 
 
 def exec_progress_text(seen: int) -> str:

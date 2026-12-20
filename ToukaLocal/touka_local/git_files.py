@@ -42,10 +42,7 @@ _SHELL_DRIVE: Final = re.compile(r"\\([A-Za-z])(\\.*)")
 
 
 def is_git_folder(names: Iterable[str]) -> bool:
-    """裡面有這些名稱的資料夾，git 會當成倉庫，或當成倉庫共用的那一份（不用叫 ``.git``）。
-
-    是檔案還是資料夾都一樣；git 2.53 逐一試過。
-    """
+    """裡面有這些名稱（檔案或資料夾都一樣），git 就當成倉庫，不用叫 ``.git``；git 2.53 逐一試過。"""
     found = {name.casefold() for name in names}
     return any(shape <= found for shape in _SHAPES)
 

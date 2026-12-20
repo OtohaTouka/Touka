@@ -4,22 +4,29 @@ from __future__ import annotations
 
 import pytest
 from touka_local.cage_folder import new_cage_name
+from touka_local.cage_watch import WORD_NEW, WORD_STOPPED, Finding
 from touka_local.cages import CLOSING, MAKING, READY, SPENT, WHOLE_FOLDER, Cage
-from touka_local.executable_scan import AutoRunItem, ScanResult
+from touka_local.executable_scan import MAX_SHOWN_PER_KIND, AutoRunItem, ScanResult
 from touka_local.view import (
     EXEC_CONFIRM_RULES,
     EXEC_RESTORE_HINT,
     EXEC_SCAN_TITLE,
     EXEC_SCAN_TITLE_PLAIN,
-    MAX_SHOWN_PER_KIND,
+    TRAY_NOTICE_LIMIT,
+    WATCH_LABEL,
     cage_left_text,
     cage_state_text,
+    drive_text,
     exec_progress_text,
     exec_scan_text,
+    finding_rest_text,
+    finding_text,
     open_stopped_text,
     opening_text,
     refusal_text,
     scan_refused_text,
+    watch_event_text,
+    watch_stopped_text,
 )
 
 
@@ -37,8 +44,8 @@ def _scan(**changes) -> ScanResult:
     return ScanResult(**values)
 
 
-def _item(rel: str) -> AutoRunItem:
-    return AutoRunItem(rel=rel, dir=False, size=1, mtime_ns=1, sha256=None)
+def _item(rel: str, **changes) -> AutoRunItem:
+    return AutoRunItem(rel, "x", **changes)
 
 
 def test_an_empty_scan_says_nothing_was_found() -> None:
@@ -199,3 +206,74 @@ def test_every_reason_for_stopping_has_its_own_words() -> None:
     texts = {refusal_text(code) for code in codes}
     assert len(texts) == len(codes)
     assert refusal_text("no such code") not in texts
+
+
+# --- 定期檢查（ADR-0353 PR 4e）---
+
+
+def _finding(gone_more: int = 0, hidden: int = 0, **kinds: list[AutoRunItem]) -> Finding:
+    cage = Cage("n", "D:\\AI\\Comfy", 1, 1, READY)
+    return Finding(
+        cage, {"new": [], "changed": [], "opened": [], "gone": []} | kinds, gone_more, hidden
+    )
+
+
+def test_git_settings_are_listed_under_their_file() -> None:
+    item = _item(".git\\config", lines=(("core.hookspath = x\n⟧y", False), ("a = \\\\h\\s", True)))
+    for text in (exec_scan_text(_scan(auto_run=(item,))), finding_text(_finding(new=[item]))):
+        assert "  ⟦.git\\config⟧\n      ⟦core.hookspath = x⍰⍰y⟧\n" in text
+        assert "⟦a = \\\\h\\s⟧（指到看不到的地方" in text
+
+
+def test_a_settings_file_not_shown_in_full_says_how_to_end_it() -> None:
+    text = finding_text(_finding(changed=[_item("config", more=3)]))
+    assert "還有 3 行沒有列出來" in text
+    assert "拿掉這個資料夾" in text
+
+
+def test_more_than_the_opening_list_shows_is_shown_again_afterwards() -> None:
+    many = tuple(_item(f"{number:03}.lnk") for number in range(MAX_SHOWN_PER_KIND + 1))
+    text = exec_scan_text(_scan(auto_run=many))
+    assert "199.lnk" in text
+    assert "200.lnk" not in text
+    assert "另有 1 筆，開放後會再請你看" in text
+
+
+def test_only_kinds_with_something_are_listed() -> None:
+    text = finding_text(_finding(new=[_item("a\u200b.lnk")], gone=[_item("b")], gone_more=2))
+    assert "新的：\n  ⟦a⍰.lnk⟧" in text
+    assert "現在不見或變回原樣的：\n  ⟦b⟧" in text
+    assert "另外還有 2 筆" in text
+    assert "變了的：" not in text
+    assert "開放給" not in text
+    assert "不要打開它" in text
+
+
+def test_what_was_not_shown_is_counted() -> None:
+    assert "還有 1,234 筆" in finding_rest_text(_finding(hidden=1234))
+    assert "考慮拿掉" in finding_rest_text(_finding(hidden=1))
+    assert "考慮拿掉" not in finding_rest_text(_finding())
+
+
+@pytest.mark.parametrize(
+    "code",
+    ["link", "too_many", "too_deep", "too_much", "too_big", "too_slow", "unreadable", "internal"],
+)
+def test_every_reason_a_check_stops_a_folder_is_said(code) -> None:
+    text = watch_stopped_text("D:\\AI\\Comfy", code, "a\\b")
+    assert refusal_text(code) != refusal_text("?")
+    assert f"{refusal_text(code)}（第一個遇到的是 ⟦a\\b⟧）" in text
+    assert "改成可以跑程式" in text
+
+
+@pytest.mark.parametrize("kind", [WORD_NEW, WORD_STOPPED])
+def test_an_event_fits_in_a_notification(kind) -> None:
+    text = watch_event_text(kind, "\u202e" + "長" * 300)
+    assert "⍰長" in text
+    assert text.endswith(f"按「{WATCH_LABEL}」。")
+    assert len(text) <= TRAY_NOTICE_LIMIT
+
+
+def test_a_drive_is_named() -> None:
+    assert drive_text("E:\\").startswith("E:\\ 記不住權限")
+    assert len(drive_text("E:\\")) <= TRAY_NOTICE_LIMIT

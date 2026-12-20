@@ -1563,6 +1563,10 @@ def test_only_the_main_window_opens_folders_that_run_programs() -> None:
 
 # 建身分、改權限、進名單各只有一處（ADR-0353 PR 4b）：跳過其中一步就不是完整的開放或收回
 _CAGE_STEPS = {
+    # 定期檢查（ADR-0353 PR 4e）：能停用的、能記「看過了」的
+    "stop_using": {("cage_watch.py", "CageWatch._stop")},
+    "accept_baseline": {("cage_watch.py", "CageWatch.accept")},
+    "save_baseline": {("cages.py", "CageKeeper._make"), ("grants.py", "GrantBook.accept_baseline")},
     "start_reopening": {("cages.py", "CageKeeper.open_executable")},
     "begin_executable": {("cages.py", "CageKeeper.open_executable")},
     "finish_executable": {("cages.py", "CageKeeper._make")},

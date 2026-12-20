@@ -97,7 +97,6 @@ class FakeItem:
         self.volume = 7
         self.file = api.ids.setdefault(key, len(api.ids) + 1)
         self.size = len(api.fs.nodes[key].data)
-        self.mtime_ns = api.fs.nodes[key].mtime_ns
         self._at = 0
 
     def read(self, count: int) -> bytes:

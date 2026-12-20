@@ -66,9 +66,6 @@ def test_an_ordinary_clone_is_listed(fs) -> None:
     hook = result.auto_run[1]
     assert hook == AutoRunItem(
         rel=".git\\hooks\\post-checkout",
-        dir=False,
-        size=4,
-        mtime_ns=1,
         sha256=hashlib.sha256(b"hook").hexdigest(),
         rank=RANK_TOP_REPO,
     )
@@ -439,7 +436,7 @@ def test_only_what_fits_is_shown() -> None:
 
     def item(rel: str, rank: int, lines: int = 0) -> AutoRunItem:
         shown = tuple(("x", False) for _ in range(lines))
-        return AutoRunItem(rel, False, 1, 1, "a", rank=rank, lines=shown)
+        return AutoRunItem(rel, "a", rank, lines=shown)
 
     many = [item(f"a{i:03}", RANK_TOOL) for i in range(250)]
     picked = shown_items([*many, item("z", RANK_REPO)])

@@ -1,8 +1,7 @@
 """可以跑程式的資料夾的定期檢查（ADR-0353 PR 4e）：什麼時候看、和基準比、要你看的、看不完就停用。
 
-這是提醒，不是擋：籠子裡的程式改了會用使用者的身分自動執行的檔，通知並等人看過，程式照跑。只有連續
-三次看不完（連結、太多、讀不到……不分原因）才停用：改名、刪除的瞬間也會像連結，一次就停會誤停正在裝
-套件的。看的時候程式還在跑的話，結果只能參考，全部停下來之後那一次才可靠。
+這是提醒，不是擋：有新的、變了的就通知，等人看過，程式照跑。只有連續三次看不完（不分原因）才停用：
+改名、刪除的瞬間也會像連結，一次就停會誤停正在裝套件的。程式還在跑的時候看到的只能參考。
 
 ``tick`` 由主視窗固定叫；每個籠子各一條執行緒，一個卡住不耽誤別的。
 """
@@ -14,12 +13,13 @@ import threading
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final
 
+from touka_local.cages import CLOSING
 from touka_local.errors import Refused
 from touka_local.executable_scan import MAX_EXEC_SCAN_ENTRIES, accepted, shown_items
 from touka_local.rules import RANK_QUIET
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
+    from collections.abc import Callable
 
     from touka_local.cages import Cage
     from touka_local.exec_records import ExecRecords
@@ -43,27 +43,30 @@ _TELL_SECONDS: Final = 60 * _MINUTE
 NEARLY_FULL: Final = MAX_EXEC_SCAN_ENTRIES * 8 // 10
 _DRIVES_SECONDS: Final = 10 * _MINUTE
 
-# 名單那一列要寫的
+# 名單那一列要寫的，照這個先後
+WORD_TIDYING: Final = "tidying"
 WORD_STOPPED: Final = "stopped"
 WORD_NEW: Final = "new"
 WORD_FILLING: Final = "filling"
 WORD_STUCK: Final = "stuck"
+# 要人看的分四類
+NEW: Final = "new"
+CHANGED: Final = "changed"
+OPENED: Final = "opened"
+GONE: Final = "gone"
 
 _Key = tuple[str, bool]
 
 
 @dataclass(frozen=True)
 class Finding:
-    """視窗上的一份：每一類只有顯示得出來的。按「看過了」記下的就是這一份。"""
+    """視窗上的一份，按「看過了」記下的就是它。"""
 
     cage: Cage
-    new: tuple[AutoRunItem, ...]
-    changed: tuple[AutoRunItem, ...]
-    opened: tuple[AutoRunItem, ...]
-    # 先前看到，現在不見或變回原樣了
-    gone: tuple[AutoRunItem, ...]
+    # 每一類只有顯示得出來的；``GONE`` 是先前看到，現在不見或變回原樣的
+    kinds: dict[str, list[AutoRunItem]]
+    # 不見的另外還有幾筆、這一次沒顯示的還有幾筆
     gone_more: int
-    # 這一次沒顯示的還有幾筆
     hidden: int
 
 
@@ -71,6 +74,7 @@ class Finding:
 class _State:
     """一個籠子看得怎麼樣。"""
 
+    cage: Cage
     # 正在看，從什麼時候開始；上一次什麼時候看完（或放棄）
     since: float | None = None
     at: float | None = None
@@ -80,7 +84,7 @@ class _State:
     again: bool = False
     misses: int = 0
     entries: int = 0
-    # 和基準不同的、先前看到但現在不見的（只留前幾筆與總數）、通知過的
+    # 基準有的、和基準不同的、先前看到但現在不見的（只留前幾筆與總數）、通知過的
     known: set[_Key] = field(default_factory=set)
     pending: dict[_Key, AutoRunItem] = field(default_factory=dict)
     gone: dict[_Key, AutoRunItem] = field(default_factory=dict)
@@ -98,12 +102,12 @@ class CageWatch:
         grants: GrantBook,
         records: ExecRecords,
         ready: Callable[[Cage], bool],
-        look: Callable[[Cage, Callable[[], bool]], ScanResult],
+        look: Callable[..., ScanResult],
         used: Callable[[str], tuple[bool, int]],
         clock: Callable[[], float],
         spawn: Callable[[Callable[[], None]], None],
     ) -> None:
-        """``look`` 走訪一遍（籠子, 要不要停）；``used`` 回籠子裡有沒有在跑、跑完過幾個。"""
+        """``look`` 走訪一遍（籠子, cancelled=）；``used`` 回籠子裡有沒有在跑、跑完過幾個。"""
         self._grants, self._records = grants, records
         self._ready, self._look, self._used = ready, look, used
         self._clock, self._spawn = clock, spawn
@@ -116,38 +120,34 @@ class CageWatch:
 
     # --- 主視窗固定叫 ---
 
-    def tick(self) -> None:
-        """該看的開始看，延後的通知到時間就發。"""
-        cages = self._grants.watched()
-        waiting = {grant.path for grant in self._grants.grants() if grant.executable}
-        waiting -= {cage.path for cage in cages}
-        due = []
+    def tick(self) -> list[tuple[str, str]]:
+        """該看的開始看；回要說一次的（哪一種, 開放的名稱），延後的通知到時間才有。"""
         with self._lock:
-            self._states = {cage.name: self._states.get(cage.name, _State()) for cage in cages}
+            # 拿著鎖才看名單：背景剛停用、剛記下原因的，不能用舊的名單把它清掉
+            cages = self._grants.watched()
+            names = {grant.path: grant.name for grant in self._grants.grants() if grant.executable}
+            waiting = names.keys() - {cage.path for cage in cages}
+            self._states = {one.name: self._states.get(one.name, _State(one)) for one in cages}
             self._stopped = {path: why for path, why in self._stopped.items() if path in waiting}
             self._unseen &= waiting
-            for cage in cages:
-                state = self._states[cage.name]
-                running, ended = self._used(cage.name)
-                if self._is_due(state, ended, running=running):
-                    state.since = self._clock()
-                    due.append((cage, state, ended))
-                self._tell(cage, state)
-        for cage, state, ended in due:
-            try:
-                self._spawn(
-                    lambda cage=cage, state=state, ended=ended: self._work(cage, state, ended)
-                )
-            except RuntimeError:
-                # 現在開不了新的執行緒：等一下再試
-                with self._lock:
+            states = list(self._states.values())
+            for state in states:
+                self._tell(state)
+            events, self._events = self._events, []
+        for state in states:
+            running, ended = self._used(state.cage.name)
+            if self._is_due(state, ended, running=running):
+                state.since = self._clock()
+                try:
+                    self._spawn(lambda state=state, ended=ended: self._work(state, ended))
+                except RuntimeError:
+                    # 現在開不了新的執行緒：等一下再試
                     state.since, state.at, state.again = None, self._clock(), True
+        return [(kind, names[path]) for kind, path in events if path in names]
 
     def _is_due(self, state: _State, ended: int, *, running: bool) -> bool:
-        if state.since is not None:
-            return False
-        if state.at is None:
-            return True
+        if state.since is not None or state.at is None:
+            return state.since is None
         wait = _RUNNING_SECONDS if running else _IDLE_SECONDS
         if state.again:
             wait = _RETRY_SECONDS
@@ -157,12 +157,14 @@ class CageWatch:
 
     # --- 看一遍（自己的執行緒）---
 
-    def _work(self, cage: Cage, state: _State, ended: int) -> None:
+    def _work(self, state: _State, ended: int) -> None:
+        cage, deadline = state.cage, self._clock() + _LOOK_SECONDS
         scan, base, problem = None, {}, None
         if self._still(cage):
             try:
-                base = self._records.load_baseline(cage.path)
-                scan = self._look(cage, self._too_late(state))
+                found = self._look(cage, cancelled=lambda: self._clock() > deadline)
+                # 看完才讀：看的途中人按了「看過了」，不再問一次
+                base, scan = self._records.load_baseline(cage.path), found
             except Refused as exc:
                 problem = exc
             except OSError:
@@ -174,27 +176,23 @@ class CageWatch:
             # 拿掉了，或根目錄不在、被換過：看到的不是它的，也不算看不完
             scan = problem = None
         with self._lock:
-            state.since, state.at, state.ended = None, self._clock(), ended
-            state.again = scan is None
+            state.at, state.ended, state.again = self._clock(), ended, scan is None
             if scan is not None:
                 state.misses = 0
                 self._compare(state, scan, base)
             elif problem is not None:
                 state.misses += 1
+            state.since = None
         if problem is not None and state.misses >= _MISSES:
             self._stop(cage, problem)
 
     def _still(self, cage: Cage) -> bool:
         return self._grants.still_watched(cage) and self._ready(cage)
 
-    def _too_late(self, state: _State) -> Callable[[], bool]:
-        deadline = (state.since or 0.0) + _LOOK_SECONDS
-        return lambda: self._clock() > deadline
-
     def _stop(self, cage: Cage, problem: Refused) -> None:
-        code = "too_slow" if problem.code == "cancelled" else problem.code
         if not self._grants.stop_using(cage):
             return
+        code = "too_slow" if problem.code == "cancelled" else problem.code
         logger.warning("a folder that runs programs was stopped: %s", code)
         with self._lock:
             self._stopped[cage.path] = (code, problem.detail)
@@ -202,16 +200,12 @@ class CageWatch:
             self._events.append((WORD_STOPPED, cage.path))
 
     def _compare(self, state: _State, scan: ScanResult, base: dict[_Key, str]) -> None:
-        """和人看過的比：相對路徑與雜湊；大小、時間不比。"""
-        now = {
-            (item.rel, item.opened): item
-            for item in scan.auto_run
-            if base.get((item.rel, item.opened)) != item.sha256
-        }
+        """和人看過的比：相對路徑與雜湊。"""
+        now = {item.key: item for item in scan.auto_run if base.get(item.key) != item.sha256}
         before = {**state.gone, **state.pending}
         left = shown_items(item for key, item in before.items() if key not in now)
         state.gone_more += len(before.keys() - now.keys()) - len(left)
-        state.gone = {(item.rel, item.opened): item for item in left}
+        state.gone = {item.key: item for item in left}
         state.pending, state.known, state.entries = now, set(base), scan.entries_seen
         state.told &= now.keys() | state.gone.keys()
         if now:
@@ -219,21 +213,14 @@ class CageWatch:
 
     # --- 給人看的 ---
 
-    def _tell(self, cage: Cage, state: _State) -> None:
+    def _tell(self, state: _State) -> None:
         """拿著鎖呼叫。還沒通知過的才通知；還沒看過之前隔久一點，期間新的延到那時。"""
         loud = {key for key, item in state.pending.items() if item.rank != RANK_QUIET}
         wait = state.told_at is not None and self._clock() - state.told_at < _TELL_SECONDS
-        if wait or loud <= state.told:
-            return
-        state.told |= loud
-        state.told_at = self._clock()
-        self._events.append((WORD_NEW, cage.path))
-
-    def take_events(self) -> list[tuple[str, str]]:
-        """要說一次的：（哪一種, 資料夾的位置）。"""
-        with self._lock:
-            events, self._events = self._events, []
-        return events
+        if not wait and not loud <= state.told:
+            state.told |= loud
+            state.told_at = self._clock()
+            self._events.append((WORD_NEW, state.cage.path))
 
     def wants_you(self) -> bool:
         """系統匣圖示要不要有記號。"""
@@ -245,73 +232,66 @@ class CageWatch:
             )
 
     def word(self, path: str) -> str | None:
-        """名單那一列要寫什麼；沒事是 None。"""
+        """名單那一列要先寫什麼；沒事是 None。"""
+        if any(cage.state == CLOSING and cage.path == path for cage in self._grants.cages()):
+            return WORD_TIDYING
         with self._lock:
-            if path in self._stopped:
-                return WORD_STOPPED
-            cage = self._cage_at(path)
-            state = None if cage is None else self._states.get(cage.name)
-            if state is None:
-                return None
+            state = self._state_at(path)
+            if path in self._stopped or state is None:
+                return WORD_STOPPED if path in self._stopped else None
             if state.pending or state.gone:
                 return WORD_NEW
             if state.entries > NEARLY_FULL:
                 return WORD_FILLING
-            stuck_at = self._clock() if state.since is None else state.since + _STUCK_SECONDS
-            return WORD_STUCK if self._clock() > stuck_at else None
+            stuck = state.since is not None and self._clock() - state.since > _STUCK_SECONDS
+            return WORD_STUCK if stuck else None
 
-    def stopped(self, path: str) -> tuple[str, str] | None:
-        """停用的原因：（代碼, 相對路徑）。"""
-        return self._stopped.get(path)
-
-    def notice(self, path: str) -> None:
-        """人看過停用的原因了。"""
+    def why_stopped(self, path: str) -> tuple[str, str] | None:
+        """給人看停用的原因（代碼, 相對路徑）；看過就不再有記號。"""
         with self._lock:
             self._unseen.discard(path)
+            return self._stopped.get(path)
 
     def finding(self, path: str) -> Finding | None:
         """這個位置要你看的；沒有是 None。"""
-        cage = self._cage_at(path)
         with self._lock:
-            state = None if cage is None else self._states.get(cage.name)
-            if cage is None or state is None or not (state.pending or state.gone):
+            state = self._state_at(path)
+            if state is None or not (state.pending or state.gone):
                 return None
-            waiting = state.pending
-            opened = [item for item in waiting.values() if item.opened]
-            files = {key: item for key, item in waiting.items() if not item.opened}
-            kinds = [
-                shown_items(item for key, item in files.items() if key not in state.known),
-                shown_items(item for key, item in files.items() if key in state.known),
-                shown_items(opened),
-            ]
-            return Finding(
-                cage,
-                *(tuple(kind) for kind in kinds),
-                gone=tuple(state.gone.values()),
-                gone_more=state.gone_more,
-                hidden=len(waiting) - sum(map(len, kinds)),
-            )
+            kinds: dict[str, list[AutoRunItem]] = {NEW: [], CHANGED: [], OPENED: []}
+            for key, item in state.pending.items():
+                kinds[OPENED if item.opened else CHANGED if key in state.known else NEW].append(
+                    item
+                )
+            kinds = {kind: shown_items(items) for kind, items in kinds.items()}
+            hidden = len(state.pending) - sum(map(len, kinds.values()))
+            kinds[GONE] = list(state.gone.values())
+            return Finding(state.cage, kinds, state.gone_more, hidden)
 
     def accept(self, finding: Finding) -> bool:
         """人按了「看過了」：只有畫面上的算。已經拿掉或重新開放過的不算，回 False。"""
-        seen = accepted((*finding.new, *finding.changed, *finding.opened))
+        gone = accepted(finding.kinds[GONE])
+        seen = accepted(i for kind, items in finding.kinds.items() if kind != GONE for i in items)
         if not self._grants.accept_baseline(finding.cage, seen):
             return False
         with self._lock:
-            state = self._states.get(finding.cage.name)
-            if state is not None:
+            state = self._state_at(finding.cage.path)
+            if state is not None and state.cage == finding.cage:
                 state.known |= seen.keys()
-                # 視窗開著的時候又變了的，還沒看過
-                state.pending = {
-                    key: item for key, item in state.pending.items() if seen.get(key) != item.sha256
-                }
-                state.gone, state.gone_more = {}, 0
+                # 視窗開著的時候又變了的、又不見了的，還沒看過
+                state.pending = _without(state.pending, seen)
+                state.gone = _without(state.gone, seen | gone)
+                state.gone_more = max(0, state.gone_more - finding.gone_more)
                 state.told &= state.pending.keys()
                 state.told_at = None
         return True
 
-    def _cage_at(self, path: str) -> Cage | None:
-        return next((cage for cage in self._grants.watched() if cage.path == path), None)
+    def _state_at(self, path: str) -> _State | None:
+        return next((one for one in self._states.values() if one.cage.path == path), None)
+
+
+def _without(items: dict[_Key, AutoRunItem], seen: dict[_Key, str]) -> dict[_Key, AutoRunItem]:
+    return {key: item for key, item in items.items() if seen.get(key) != item.sha256}
 
 
 class DriveWatch:
@@ -320,40 +300,33 @@ class DriveWatch:
     def __init__(
         self,
         *,
-        look: Callable[[], Iterable[str]],
+        look: Callable[[], list[str]],
         clock: Callable[[], float],
         spawn: Callable[[Callable[[], None]], None],
     ) -> None:
         """``look`` 回現在有哪幾個，會讀磁碟，在背景叫。"""
         self._look, self._clock, self._spawn = look, clock, spawn
-        self._next_at = 0.0
-        self._working = False
-        # 這次看到的；還沒看完是 None
-        self._found: frozenset[str] | None = None
-        self._told: frozenset[str] = frozenset()
+        self._next_at, self._working = 0.0, False
+        self._found: list[str] = []
+        self._told: list[str] = []
 
     def tick(self, *, leased: bool) -> list[str]:
-        """主視窗每一輪叫；回現在要提醒的磁碟。"""
+        """主視窗每一輪叫；回現在要提醒的磁碟。拔掉的忘掉，再插會再說。"""
         if not leased:
-            self._told, self._found, self._next_at = frozenset(), None, 0.0
-            return []
-        found, self._found = self._found, None
-        new = [] if found is None else sorted(found - self._told)
-        if found is not None:
-            # 拔掉的忘掉，再插會再說
-            self._told = found
-        if not self._working and self._clock() >= self._next_at:
-            self._next_at = self._clock() + _DRIVES_SECONDS
-            self._working = True
+            self._found, self._next_at = [], 0.0
+        elif not self._working and self._clock() >= self._next_at:
+            self._next_at, self._working = self._clock() + _DRIVES_SECONDS, True
             try:
                 self._spawn(self._work)
             except RuntimeError:
                 self._working = False
+        new = [drive for drive in self._found if drive not in self._told]
+        self._told = self._found
         return new
 
     def _work(self) -> None:
         try:
-            self._found = frozenset(self._look())
+            self._found = self._look()
         except OSError:
             logger.exception("looking at the drives failed")
         finally:

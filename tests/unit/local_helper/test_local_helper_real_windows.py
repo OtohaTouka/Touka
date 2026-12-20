@@ -17,6 +17,7 @@ if sys.platform == "win32":
 
     # 視窗程式會載入 tkinter，CI 的 Linux 上不一定有，不能在收集測試時就載入
     from touka_local import app as app_module
+    from touka_local import watch_panel as watch_panel_module
     from touka_local.app import ApprovalWindow, MainWindow, OpenRequestWindow, _setup_display
     from touka_local.run_window import RunRequestWindow
 
@@ -33,13 +34,24 @@ from test_local_helper_update_desk import Desk
 from touka_local import grants as grants_module
 from touka_local import settings as settings_module
 from touka_local import tray as tray_module
+from touka_local import winapi as winapi_module
 from touka_local.approval import ApprovalGate, PendingApproval
 from touka_local.cage_folder import new_cage_name
-from touka_local.cages import CLOSING, MAKING, SPENT, Cage, OpenStopped
+from touka_local.cage_watch import (
+    GONE,
+    NEW,
+    WORD_FILLING,
+    WORD_NEW,
+    WORD_STOPPED,
+    WORD_STUCK,
+    WORD_TIDYING,
+    Finding,
+)
+from touka_local.cages import CLOSING, MAKING, READY, SPENT, Cage, OpenStopped
 from touka_local.display import DisplayScale
 from touka_local.errors import Refused
 from touka_local.exec_locations import ExecLocations
-from touka_local.executable_scan import scan_folder
+from touka_local.executable_scan import AutoRunItem, scan_folder
 from touka_local.fsops import RealFs
 from touka_local.grants import LIST_BROKEN, LIST_UNREADABLE, Environment, Grant, GrantBook
 from touka_local.lease import (
@@ -97,6 +109,7 @@ from touka_local.winapi import (
     consume_show_event,
     create_show_event,
     drive_type,
+    drives_without_permissions,
     environment_names,
     expand_environment,
     file_access,
@@ -626,6 +639,57 @@ class _Cages:
         return "venv\\a\u200b.py"
 
 
+class _Watch:
+    """代替 ``CageWatch``：什麼時候看、怎麼比在 test_local_helper_cage_watch.py。"""
+
+    def __init__(self) -> None:
+        self.events: list[tuple[str, str]] = []
+        self.words: dict[str, str] = {}
+        self.stops: dict[str, tuple[str, str]] = {}
+        self.findings: list[Finding] = []
+        self.accepted: list[Finding] = []
+        self.asked_why: list[str] = []
+        self.answer: bool | Exception = True
+        self.ticks = 0
+        self.mark = False
+
+    def tick(self) -> list[tuple[str, str]]:
+        self.ticks += 1
+        events, self.events = self.events, []
+        return events
+
+    def wants_you(self) -> bool:
+        return self.mark
+
+    def word(self, path: str) -> str | None:
+        return self.words.get(path)
+
+    def why_stopped(self, path: str) -> tuple[str, str] | None:
+        self.asked_why.append(path)
+        return self.stops.get(path)
+
+    def finding(self, path: str) -> Finding | None:
+        return next((one for one in self.findings if one.cage.path == path), None)
+
+    def accept(self, finding: Finding) -> bool:
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        self.accepted.append(finding)
+        self.findings.remove(finding)
+        return self.answer
+
+
+class _Drives:
+    def __init__(self) -> None:
+        self.found: list[str] = []
+        self.leased: list[bool] = []
+
+    def tick(self, *, leased: bool) -> list[str]:
+        self.leased.append(leased)
+        found, self.found = self.found, []
+        return found
+
+
 def _build_main_window(
     real,
     tmp_path: Path,
@@ -682,6 +746,8 @@ def _build_main_window(
         folder_watch=FolderWatch(
             look=look, mounts=book.mount_roots, clock=clock, spawn=lambda work: work()
         ),
+        watch=_Watch(),
+        drives=_Drives(),
         updates=update_desk,
     )
     return window, switches, tmp_path / "helper", requests
@@ -1655,6 +1721,30 @@ def test_variables_are_expanded_and_missing_ones_are_left_as_is() -> None:
     assert expand_environment("%TOUKA_NO_SUCH_VARIABLE%") == "%TOUKA_NO_SUCH_VARIABLE%"
 
 
+def test_drives_that_keep_no_permissions_are_found(monkeypatch) -> None:
+    kinds = {"C:\\": "fixed", "E:\\": "removable", "F:\\": "cdrom", "N:\\": "remote"}
+    asked: list[str] = []
+
+    def keeps(drive: str) -> bool:
+        asked.append(drive)
+        if drive == "F:\\":
+            # 空的讀卡機、光碟機
+            raise OSError(21, drive)
+        return drive == "C:\\"
+
+    monkeypatch.setattr(winapi_module.os, "listdrives", lambda: list(kinds))
+    monkeypatch.setattr(winapi_module, "drive_type", kinds.get)
+    monkeypatch.setattr(winapi_module, "keeps_permissions", keeps)
+    assert drives_without_permissions() == ["E:\\"]
+    assert asked == ["C:\\", "E:\\", "F:\\"]
+
+
+def test_the_system_drive_of_this_computer_keeps_permissions() -> None:
+    assert PureWindowsPath(expand_environment("%WINDIR%")).anchor not in (
+        drives_without_permissions()
+    )
+
+
 def test_the_real_location_follows_a_junction(tmp_path: Path) -> None:
     target = tmp_path / "target"
     target.mkdir()
@@ -1853,13 +1943,199 @@ def test_one_without_a_cage_has_to_be_opened_again(main_window, monkeypatch) -> 
     window._grant_table.selection_set(running.name)
     window._make_exec()
     assert started == [running.path]
+    # 沒連上 Touka：不說「已經開放」，開放前的檢查會說是為什麼
     monkeypatch.setattr(book, "needs_reopening", lambda _grant: False)
+    monkeypatch.setattr(book, "is_usable", lambda _grant: False)
     window._refresh_grants()
     assert _rows(window)[0][3] == "暫停"
     window._grant_table.selection_set(running.name)
     window._make_exec()
-    assert started == [running.path]
+    assert started == [running.path] * 2
+    monkeypatch.setattr(book, "is_usable", lambda _grant: True)
+    window._make_exec()
+    assert started == [running.path] * 2
     assert "不用再開一次" in str(window._notice["text"])
+
+
+# --- 定期檢查的結果（ADR-0353 PR 4e）---
+
+WATCHED = "D:\\AI\\Comfy"
+
+
+def _seen(rel: str, **changes) -> AutoRunItem:
+    return AutoRunItem(rel, "x", **changes)
+
+
+def _finding(*rels: str, hidden: int = 0) -> Finding:
+    cage = Cage("n", WATCHED, 1, 1, READY)
+    return Finding(cage, {NEW: list(map(_seen, rels)), GONE: []}, 0, hidden)
+
+
+@pytest.fixture
+def watched(main_window, monkeypatch):
+    """名單上有一個可以跑程式的資料夾，選著它。"""
+    window, _switches, _helper = main_window
+    grant = Grant("Comfy", WATCHED, writable=True, executable=True)
+    monkeypatch.setattr(window._grants, "grants", lambda: [grant])
+    monkeypatch.setattr(window._grants, "paused_names", lambda: ["Comfy"])
+    window._refresh()
+    window._refresh_grants()
+    window._grant_table.selection_set("Comfy")
+    return window, window._watch_panel._watch
+
+
+@pytest.mark.parametrize("shown", ["normal", "iconic", "withdrawn"])
+def test_something_to_look_at_is_said_once_wherever_the_window_is(watched, shown) -> None:
+    window, watch = watched
+    window._root.state(shown)
+    window._tray.notices.clear()
+    watch.words[WATCHED] = WORD_NEW
+    watch.mark = True
+    watch.events = [(WORD_NEW, "Comfy")]
+    before = window._root.state()
+    window._refresh()
+    (notice,) = window._tray.notices
+    assert "「Comfy」有新東西要你看" in notice[1]
+    assert notice[1] == str(window._notice["text"])
+    # 那一列馬上變，選的還是它；圖示有記號，但不叫出主視窗
+    assert _rows(window)[0][3] == "有新東西要看"
+    assert window._selected(window._grant_table) == "Comfy"
+    assert window._tray.updates[-1][1] == ICON_ALERT
+    assert window._root.state() == before
+    window._refresh()
+    assert len(window._tray.notices) == 1
+
+
+def test_quiet_findings_only_change_the_row(watched) -> None:
+    window, watch = watched
+    window._tray.notices.clear()
+    watch.words[WATCHED] = WORD_NEW
+    calm = window._tray.updates[-1][1]
+    window._refresh()
+    window._refresh_grants_status()
+    assert _rows(window)[0][3] == "有新東西要看"
+    assert (window._tray.notices, window._tray.updates[-1][1]) == ([], calm)
+
+
+def test_every_word_has_its_own_text_on_the_row(watched) -> None:
+    window, watch = watched
+    said = []
+    for word in (None, WORD_STUCK, WORD_FILLING, WORD_NEW, WORD_STOPPED, WORD_TIDYING):
+        watch.words = {} if word is None else {WATCHED: word}
+        window._refresh_grants()
+        said.append(_rows(window)[0][3])
+    # 沒有要先寫的才寫原本那幾種；先後在 test_local_helper_cage_watch.py
+    words = ["檢查卡住了", "快放滿了", "有新東西要看", "停用了", "還沒整理完"]
+    assert said == ["暫停", *words]
+
+
+def test_a_drive_without_permissions_is_said(watched) -> None:
+    window, _watch = watched
+    window._tray.notices.clear()
+    window._watch_panel._drives.found = ["E:\\"]
+    window._refresh()
+    assert "E:\\ 記不住權限" in window._tray.notices[0][1]
+    assert window._watch_panel._drives.leased[-1] is False
+
+
+def test_nothing_to_look_at_says_so(watched) -> None:
+    window, _watch = watched
+    for selected in ("Comfy", ""):
+        window._say("")
+        window._grant_table.selection_set(*([selected] if selected else []))
+        window._show_findings()
+        assert "沒有要你看的" in str(window._notice["text"])
+        assert window._watch_panel.shown is None
+
+
+def test_why_it_was_stopped_is_shown(watched, monkeypatch) -> None:
+    window, watch = watched
+    watch.stops[WATCHED] = ("link", "models\u200b")
+    said: list[str] = []
+    show = lambda _title, text, **_options: said.append(text)  # noqa: E731
+    monkeypatch.setattr(watch_panel_module.messagebox, "showinfo", show)
+    window._show_findings()
+    assert "連結" in said[0]
+    assert "⟦models⍰⟧" in said[0]
+    # 問了原因就算看過：只有按了才問
+    assert watch.asked_why == [WATCHED]
+
+
+def _enabled(shown) -> bool:
+    return str(shown.seen["state"]) == "normal"
+
+
+def _wait_until_it_can_be_pressed(window, shown) -> None:
+    deadline = time.monotonic() + 5
+    while not _enabled(shown) and time.monotonic() < deadline:
+        window._root.update()
+        time.sleep(0.02)
+    assert _enabled(shown)
+
+
+def test_seen_goes_through_one_screen_at_a_time(watched) -> None:
+    window, watch = watched
+    first, second = _finding("a.lnk", hidden=1), _finding("b.lnk")
+    watch.findings = [first, second]
+    window._show_findings()
+    shown = window._watch_panel.shown
+    text = shown.list.get("1.0", "end")
+    assert "⟦a.lnk⟧" in text
+    assert "還有 1 筆" in str(shown.status["text"])
+    # 剛出現時不能按：連點兩下不會把下一批也算進去
+    assert not _enabled(shown)
+    _wait_until_it_can_be_pressed(window, shown)
+    shown.seen.invoke()
+    assert watch.accepted == [first]
+    assert "⟦a.lnk⟧" not in shown.list.get("1.0", "end")
+    assert "⟦b.lnk⟧" in shown.list.get("1.0", "end")
+    assert not _enabled(shown)
+    shown.seen.invoke()
+    assert watch.accepted == [first]
+    _wait_until_it_can_be_pressed(window, shown)
+    shown.seen.invoke()
+    assert watch.accepted == [first, second]
+    assert not shown.window.winfo_exists()
+
+
+@pytest.mark.parametrize("answer", [False, OSError()])
+def test_seen_that_was_not_kept_says_so(watched, answer) -> None:
+    window, watch = watched
+    watch.findings = [_finding("a.lnk")]
+    watch.answer = answer
+    window._show_findings()
+    shown = window._watch_panel.shown
+    shown._accept()
+    assert "沒有記下" in str(shown.status["text"])
+    assert shown.window.winfo_exists()
+
+
+def test_closing_the_list_right_away_leaves_no_error_behind(watched) -> None:
+    window, watch = watched
+    watch.findings = [_finding("a.lnk")]
+    window._show_findings()
+    first = window._watch_panel.shown
+    # 再按一次換成最新的；不會留下兩個
+    window._show_findings()
+    assert not first.window.winfo_exists()
+    window._watch_panel.shown.window.destroy()
+    errors: list[object] = []
+    window._root.report_callback_exception = lambda *details: errors.append(details)
+    deadline = time.monotonic() + app_module.APPROVE_DELAY_SECONDS + 0.5
+    while time.monotonic() < deadline:
+        window._root.update()
+        time.sleep(0.02)
+    assert errors == []
+
+
+def test_the_list_opens_while_a_folder_is_being_opened(opening, monkeypatch) -> None:
+    window, shown, _works, _confirm = opening
+    watch = window._watch_panel._watch
+    watch.findings = [_finding("a.lnk")]
+    window._watch_panel.show(WATCHED)
+    assert window._scan_window is shown
+    assert window._watch_panel.shown.window.winfo_exists()
+    window._watch_panel.shown.window.destroy()
 
 
 def _with_cages(window, *cages: Cage) -> None:

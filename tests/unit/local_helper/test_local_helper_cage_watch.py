@@ -10,10 +10,12 @@ from touka_local import cage_watch as watch_module
 from touka_local import executable_scan as scan_module
 from touka_local.cage_files import look_inside
 from touka_local.cage_watch import (
+    GONE,
     WORD_FILLING,
     WORD_NEW,
     WORD_STOPPED,
     WORD_STUCK,
+    WORD_TIDYING,
     CageWatch,
     DriveWatch,
 )
@@ -36,6 +38,7 @@ class Watched(World):
         self.used: dict[str, tuple[bool, int]] = {}
         self.work: list[Callable[[], None]] = []
         self.looks = 0
+        self.said: list[tuple[str, str]] = []
         self.before_look: Callable[[], None] = lambda: None
         self.fail: Exception | None = None
         self.watch = CageWatch(
@@ -59,11 +62,19 @@ class Watched(World):
         """過這麼久、讓檢查做完；回這次看了幾遍。"""
         before = self.looks
         self.clock.now += seconds
-        self.watch.tick()
+        self.tick()
         while self.work:
             self.work.pop(0)()
-        self.watch.tick()
+        self.tick()
         return self.looks - before
+
+    def tick(self) -> None:
+        self.said += self.watch.tick()
+
+    def events(self) -> list[tuple[str, str]]:
+        """上次問之後說了什麼。"""
+        said, self.said = self.said, []
+        return said
 
     @property
     def name(self) -> str:
@@ -84,7 +95,7 @@ class Watched(World):
 
     def rels(self, kind: str) -> list[str]:
         finding = self.watch.finding(COMFY)
-        return [] if finding is None else [item.rel for item in getattr(finding, kind)]
+        return [] if finding is None else [item.rel for item in finding.kinds[kind]]
 
 
 @pytest.fixture
@@ -104,7 +115,7 @@ def pc(fs, tmp_path, clock) -> Watched:
 
 def test_nothing_changed_says_nothing(pc) -> None:
     assert pc.pass_time() == 1
-    assert pc.watch.take_events() == []
+    assert pc.events() == []
     assert pc.watch.word(COMFY) is None
     assert pc.watch.finding(COMFY) is None
     assert not pc.watch.wants_you()
@@ -142,8 +153,8 @@ def test_a_program_that_ends_during_the_look_gets_another_one(pc) -> None:
 def test_one_look_at_a_time_for_each_folder_and_they_do_not_wait_for_each_other(pc) -> None:
     pc.fs.add_dir("D:\\Second")
     pc.open("D:\\Second")
-    pc.watch.tick()
-    pc.watch.tick()
+    pc.tick()
+    pc.tick()
     assert len(pc.work) == 2
     # 第一個一直沒回來，第二個照樣看
     stuck = pc.work.pop(0)
@@ -151,7 +162,7 @@ def test_one_look_at_a_time_for_each_folder_and_they_do_not_wait_for_each_other(
     assert pc.pass_time(DAY) == 1
     assert pc.watch.word(COMFY) == WORD_STUCK
     stuck()
-    pc.watch.tick()
+    pc.tick()
     assert pc.watch.word(COMFY) is None
 
 
@@ -160,7 +171,7 @@ def test_no_new_thread_right_now_is_tried_again(pc) -> None:
         raise RuntimeError
 
     pc.watch._spawn = full
-    pc.watch.tick()
+    pc.tick()
     pc.watch._spawn = pc.work.append
     assert pc.pass_time(MINUTE) == 1
 
@@ -183,8 +194,8 @@ def test_new_and_changed_files_wait_for_you(pc) -> None:
     assert pc.rels("changed") == [".git\\config"]
     assert pc.watch.word(COMFY) == WORD_NEW
     assert pc.watch.wants_you()
-    assert pc.watch.take_events() == [(WORD_NEW, COMFY)]
-    assert pc.watch.take_events() == []
+    assert pc.events() == [(WORD_NEW, "ComfyUI")]
+    assert pc.events() == []
     # 程式照跑
     assert pc.states() == [READY]
 
@@ -223,6 +234,37 @@ def test_what_changed_while_the_window_was_open_is_still_to_be_seen(pc) -> None:
     assert (pc.rels("changed"), pc.rels("new")) == (["a.lnk"], ["b.lnk"])
 
 
+def test_what_came_and_went_while_the_window_was_open_is_still_to_be_seen(pc) -> None:
+    pc.put("a.lnk", b"1")
+    pc.put("b.lnk", b"1")
+    pc.pass_time()
+    pc.drop("b.lnk")
+    pc.pass_time(DAY)
+    on_screen = pc.watch.finding(COMFY)
+    assert [item.rel for item in on_screen.kinds[GONE]] == ["b.lnk"]
+    pc.put("c.lnk")
+    pc.pass_time(DAY)
+    pc.drop("a.lnk")
+    pc.drop("c.lnk")
+    pc.pass_time(DAY)
+    assert pc.watch.accept(on_screen)
+    assert pc.rels("gone") == ["c.lnk"]
+
+
+def test_seeing_it_while_the_next_look_is_under_way_is_enough(pc) -> None:
+    """看一遍要幾秒到幾分鐘，剛好在那時按「看過了」不能又被問一次。"""
+    pc.put("a.lnk")
+    pc.pass_time()
+    pc.events()
+
+    def accept() -> None:
+        pc.watch.accept(pc.watch.finding(COMFY))
+
+    pc.before_look = accept
+    pc.pass_time(DAY)
+    assert (pc.watch.finding(COMFY), pc.events()) == (None, [])
+
+
 def test_only_what_was_on_the_screen_counts_as_seen(pc, monkeypatch) -> None:
     monkeypatch.setattr(scan_module, "MAX_SHOWN_PER_KIND", 2)
     for name in ("a", "b", "c"):
@@ -254,9 +296,9 @@ def test_a_settings_file_not_shown_in_full_is_never_accepted(pc, monkeypatch) ->
     assert pc.watch.accept(pc.watch.finding(COMFY))
     assert pc.rels("changed") == [".git\\config"]
     # 只通知一次
-    pc.watch.take_events()
+    pc.events()
     pc.pass_time(DAY)
-    assert pc.watch.take_events() == []
+    assert pc.events() == []
 
 
 @pytest.mark.parametrize("how", ["deleted", "put back"])
@@ -291,7 +333,10 @@ def test_a_different_batch_of_names_each_time_does_not_pile_up(pc, monkeypatch) 
             pc.drop(f"{round_}{name}.lnk")
     pc.pass_time(DAY)
     finding = pc.watch.finding(COMFY)
-    assert ([item.rel for item in finding.gone], finding.gone_more) == (["0a.lnk", "0b.lnk"], 8)
+    assert ([item.rel for item in finding.kinds[GONE]], finding.gone_more) == (
+        ["0a.lnk", "0b.lnk"],
+        8,
+    )
     state = pc.watch._states[pc.name]
     assert len(state.gone) + len(state.told) <= 4
     assert pc.watch.accept(finding)
@@ -333,37 +378,37 @@ def test_command_names_where_tools_put_them_do_not_notify(pc) -> None:
     pc.put("venv\\Scripts\\python.exe")
     pc.pass_time()
     assert pc.watch.word(COMFY) == WORD_NEW
-    assert pc.watch.take_events() == []
+    assert pc.events() == []
     assert not pc.watch.wants_you()
     pc.put("git.exe")
     pc.pass_time(DAY)
-    assert pc.watch.take_events() == [(WORD_NEW, COMFY)]
+    assert pc.events() == [(WORD_NEW, "ComfyUI")]
     assert pc.watch.wants_you()
 
 
 def test_until_you_look_it_notifies_at_most_once_an_hour_and_forgets_nothing(pc) -> None:
     pc.put("a.lnk")
     pc.pass_time()
-    assert pc.watch.take_events() == [(WORD_NEW, COMFY)]
+    assert pc.events() == [(WORD_NEW, "ComfyUI")]
     pc.put(".git\\hooks\\pre-commit")
     pc.used[pc.name] = (False, 1)
     assert pc.pass_time(10 * MINUTE) == 1
-    assert pc.watch.take_events() == []
+    assert pc.events() == []
     assert pc.pass_time(50 * MINUTE) == 0
-    assert pc.watch.take_events() == [(WORD_NEW, COMFY)]
+    assert pc.events() == [(WORD_NEW, "ComfyUI")]
     pc.pass_time(DAY)
-    assert pc.watch.take_events() == []
+    assert pc.events() == []
 
 
 def test_after_you_look_the_next_one_notifies_right_away(pc) -> None:
     pc.put("a.lnk")
     pc.pass_time()
-    pc.watch.take_events()
+    pc.events()
     pc.watch.accept(pc.watch.finding(COMFY))
     pc.put("b.lnk")
     pc.used[pc.name] = (False, 1)
     pc.pass_time(5 * MINUTE)
-    assert pc.watch.take_events() == [(WORD_NEW, COMFY)]
+    assert pc.events() == [(WORD_NEW, "ComfyUI")]
 
 
 def test_two_folders_notify_on_their_own(pc) -> None:
@@ -371,10 +416,10 @@ def test_two_folders_notify_on_their_own(pc) -> None:
     pc.open("D:\\Second")
     pc.put("a.lnk")
     pc.pass_time()
-    assert pc.watch.take_events() == [(WORD_NEW, COMFY)]
+    assert pc.events() == [(WORD_NEW, "ComfyUI")]
     pc.fs.add_file("D:\\Second\\b.lnk")
     pc.pass_time(DAY)
-    assert (WORD_NEW, "D:\\Second") in pc.watch.take_events()
+    assert (WORD_NEW, "Second") in pc.events()
 
 
 # --- 看不完 ---
@@ -396,30 +441,45 @@ def test_three_looks_in_a_row_that_do_not_finish_stop_the_folder(pc) -> None:
     assert pc.pass_time(DAY) == 1
     assert pc.pass_time(MINUTE) == 1
     # 兩次還不停：改名、刪除的瞬間也會像連結
-    assert (pc.states(), pc.watch.take_events()) == ([READY], [])
+    assert (pc.states(), pc.events()) == ([READY], [])
     assert pc.pass_time(MINUTE) == 1
     assert pc.book.snapshot()[1] == [(grant, False)]
     assert pc.running.number(pc.book.cages()[0].name) is None
-    assert pc.watch.take_events() == [(WORD_STOPPED, COMFY)]
-    assert pc.watch.word(COMFY) == WORD_STOPPED
-    assert pc.watch.stopped(COMFY) == ("link", "models")
+    assert pc.events() == [(WORD_STOPPED, "ComfyUI")]
+    # 還在整理時先寫整理
+    assert pc.watch.word(COMFY) == WORD_TIDYING
     assert pc.watch.wants_you()
     pc.settle()
     assert (pc.pass_time(DAY), pc.watch.word(COMFY)) == (0, WORD_STOPPED)
     # 看過原因就不再有記號；原因留到重新開放為止
-    pc.watch.notice(COMFY)
+    assert pc.watch.why_stopped(COMFY) == ("link", "models")
     assert not pc.watch.wants_you()
-    assert pc.watch.stopped(COMFY) is not None
+    assert pc.watch.why_stopped(COMFY) is not None
     pc.drop("models")
     pc.open()
     pc.pass_time()
     assert pc.watch.word(COMFY) is None
-    assert pc.watch.stopped(COMFY) is None
+    assert pc.watch.why_stopped(COMFY) is None
+
+
+def test_a_stop_that_lands_during_a_tick_keeps_its_reason(pc, monkeypatch) -> None:
+    """tick 用停用之前的名單清的話，剛記下的原因會不見：看名單時要拿著鎖。"""
+    held: list[bool] = []
+    watched, pc.fail = pc.book.watched, PermissionError()
+
+    def asked() -> Any:
+        held.append(pc.watch._lock.locked())
+        return watched()
+
+    monkeypatch.setattr(pc.book, "watched", asked)
+    pc.tick()
+    assert held == [True]
 
 
 def test_taking_a_stopped_folder_out_forgets_why(pc) -> None:
     _link(pc)
     _three_times(pc)
+    pc.settle()
     assert pc.watch.word(COMFY) == WORD_STOPPED
     pc.book.remove("ComfyUI")
     pc.pass_time()
@@ -433,7 +493,7 @@ def test_the_reasons_can_take_turns(pc) -> None:
     for error in (Refused("link", "a"), PermissionError(), RuntimeError()):
         pc.fail = error
         pc.pass_time(DAY)
-    assert pc.watch.stopped(COMFY) == ("internal", "")
+    assert pc.watch.why_stopped(COMFY) == ("internal", "")
 
 
 def test_one_look_that_finishes_starts_the_count_again(pc) -> None:
@@ -453,7 +513,7 @@ def test_a_look_that_takes_too_long_counts_as_not_finished(pc) -> None:
 
     pc.before_look = slow
     _three_times(pc)
-    assert pc.watch.stopped(COMFY) == ("too_slow", "")
+    assert pc.watch.why_stopped(COMFY) == ("too_slow", "")
 
 
 def test_a_baseline_that_cannot_be_read_counts_as_not_finished(pc, monkeypatch) -> None:
@@ -481,7 +541,7 @@ def test_a_folder_that_is_not_there_counts_neither_way(pc) -> None:
     pc.before_look = lambda: None
     pc.api.ids[key] = number
     assert [pc.pass_time(MINUTE), pc.pass_time(MINUTE)] == [1, 1]
-    assert pc.watch.word(COMFY) == WORD_STOPPED
+    assert pc.watch.why_stopped(COMFY) is not None
 
 
 # --- 看的途中名單變了 ---
@@ -504,10 +564,10 @@ def test_a_result_for_a_folder_taken_out_meanwhile_is_dropped(pc, again) -> None
 
     pc.before_look = replaced
     pc.clock.now += MINUTE
-    pc.watch.tick()
+    pc.tick()
     pc.work.pop(0)()
-    assert pc.watch.take_events() == []
-    assert pc.watch.stopped(COMFY) is None
+    assert pc.events() == []
+    assert pc.watch.why_stopped(COMFY) is None
     if again:
         # 新的籠子照樣能用，舊的結果停不掉它
         assert pc.name != old

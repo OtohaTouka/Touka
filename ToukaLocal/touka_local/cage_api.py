@@ -62,8 +62,6 @@ _UNREADABLE_TABLE: Final = "D:(?)"
 _ERROR_SHARING_VIOLATION: Final = 32
 # 正在刪、但還有人開著：換成一般的錯誤碼會變成「拒絕存取」，和真的沒權限分不出來
 _DELETE_PENDING: Final = 0xC0000056
-# 檔案時間從 1601 年起算，一格 100 奈秒
-_FILETIME_AT_1970: Final = 116_444_736_000_000_000
 _LONG_PREFIX: Final = "\\\\?\\"
 _NT_PREFIX: Final = "\\??\\"
 _MAX_NAME_BYTES: Final = 0xFFFE
@@ -270,9 +268,6 @@ class WindowsItem:
         self.volume = int(found.dwVolumeSerialNumber)
         self.file = int(found.nFileIndexHigh) << 32 | int(found.nFileIndexLow)
         self.size = int(found.nFileSizeHigh) << 32 | int(found.nFileSizeLow)
-        written = found.ftLastWriteTime
-        ticks = int(written.dwHighDateTime) << 32 | int(written.dwLowDateTime)
-        self.mtime_ns = (ticks - _FILETIME_AT_1970) * 100
         if found.dwFileAttributes & _FILE_ATTRIBUTE_REPARSE_POINT:
             read_tag = kernel32.GetFileInformationByHandleEx
             size = ctypes.sizeof(tag)

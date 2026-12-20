@@ -47,7 +47,7 @@ def _beat() -> None:
 
 def test_what_a_handle_says_about_a_file(place) -> None:
     info = place.files.lstat(BAT)
-    assert (info.is_dir, info.size, info.mtime_ns, info.is_reparse) == (False, 10, 1, False)
+    assert (info.is_dir, info.size, info.is_reparse) == (False, 10, False)
     assert place.files.lstat(f"{COMFY}\\sub").is_dir
     assert place.files.lstat(f"{COMFY}\\gone") is None
     assert place.files.children(COMFY) == ["git.bat", "sub"]
