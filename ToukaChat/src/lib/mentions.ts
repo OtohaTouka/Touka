@@ -37,7 +37,7 @@ export function extractMentionPaths(text: string): string[] {
   const paths = new Set<string>();
   for (const match of text.matchAll(MENTION)) {
     const path = match[1] ?? match[2].replace(/[.!?;:\]}'`]+$/, "");
-    const called = text[match.index + match[0].length] === "(" && /^[\w.]+$/.test(path);
+    const called = !match[1] && text[match.index + match[0].length] === "(" && /^[\w.]+$/.test(path);
     if (path && !called && !path.startsWith("/")) paths.add(path);
   }
   return [...paths];

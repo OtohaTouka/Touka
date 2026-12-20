@@ -77,8 +77,7 @@ def html_text(data: bytes, base: str, charset: str, max_chars: int) -> dict[str,
     links: dict[str, None] = {}  # 去重，留順序
     for link in soup("a", href=True):
         link["href"], target = _absolute(base, str(link["href"]))
-        usable = len(target) <= MAX_LINK_CHARS and target.startswith(("http://", "https://"))
-        if usable and target != base:
+        if len(target) <= MAX_LINK_CHARS and target.startswith(("http://", "https://")):
             links[target] = None
     try:
         text = MarkdownConverter(heading_style="ATX").convert_soup(soup)

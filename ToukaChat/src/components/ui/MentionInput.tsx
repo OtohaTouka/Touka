@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useRef } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Textarea } from "./textarea";
 import { FileCode2, Globe, Command } from "lucide-react";
@@ -33,6 +33,9 @@ export function MentionInput({ value, onChange, onKeyDown, className, projectId,
   ];
   // 沒有可選的就當沒開：Enter 照常送出。輸入框被外面清空或換掉（送出、切換對話）也算關了
   const menuOpen = showMentions && items.length > 0 && String(value ?? "").includes(`@${mentionQuery}`);
+
+  const selectedRowRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { selectedRowRef.current?.scrollIntoView?.({ block: "nearest" }); }, [selectedIndex, menuOpen]);
 
   const handleInputChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const val = e.target.value;
@@ -108,7 +111,7 @@ export function MentionInput({ value, onChange, onKeyDown, className, projectId,
             {items.map((path, idx) => (
               <div
                 key={path}
-                ref={idx === selectedIndex ? row => row?.scrollIntoView?.({ block: "nearest" }) : undefined}
+                ref={idx === selectedIndex ? selectedRowRef : undefined}
                 onClick={() => insertMention(path)}
                 className={cn(
                   "flex items-center gap-3 px-3 py-2 rounded-lg cursor-pointer transition-colors",
