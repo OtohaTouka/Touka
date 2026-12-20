@@ -240,7 +240,7 @@ async def _run(
         call_id: str | None = None,
         actually_used_tools: Any = None,
         *,
-        for_model: bool = False,
+        for_model: bool = False, images: Any = None,
     ) -> str:
         record_tool_executed(actually_used_tools, name, args)
         result = await tools[name](**args, _emit_event=_emit, _ctx=ctx)

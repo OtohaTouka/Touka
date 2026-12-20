@@ -51,6 +51,8 @@ _RETRY_DELAY = re.compile(r"(\d+(?:\.\d+)?)s")  # RetryInfo 的 retryDelay，如
 AUTHENTICATION_FAILED = "authentication_failed"
 _STATUS_ERROR_TYPES = {
     400: "invalid_request",
+    413: "invalid_request",
+    415: "invalid_request",
     422: "invalid_request",
     401: AUTHENTICATION_FAILED,
     403: AUTHENTICATION_FAILED,
@@ -69,6 +71,7 @@ _BODY_ERROR_TYPES = {
     "INTERNAL": "server_error",
     "UNAVAILABLE": "server_error",
     "invalid_request_error": "invalid_request",
+    "request_too_large": "invalid_request",
     "authentication_error": AUTHENTICATION_FAILED,
     "permission_error": AUTHENTICATION_FAILED,
     "not_found_error": "model_not_found",
@@ -225,6 +228,13 @@ def no_reply_error(label: str, raw: Any) -> RoundError:
     return on_error_body(RoundError(f"{label} API Error (200)\n\n`{detail}`"), fields, label)
 
 
+def _body_error_type(value: object) -> str | None:
+    """型別或代碼對應的錯誤類型；OpenAI 圖片類的代碼（``image_too_large`` 等）都是請求的問題。"""
+    if not isinstance(value, str):
+        return None
+    return _BODY_ERROR_TYPES.get(value) or ("invalid_request" if "image" in value else None)
+
+
 def on_error_body(error: RoundError, body: Any, label: str) -> RoundError:
     """200 之後才收到的錯誤本文：標上錯誤類型；型別或代碼等同 429／5xx 就比照狀態碼可重試。"""
     if not isinstance(body, dict):
@@ -237,10 +247,9 @@ def on_error_body(error: RoundError, body: Any, label: str) -> RoundError:
             or code in _BUSY_ERROR_CODES
             or (isinstance(number, int) and retryable_status(number)))
     kind = body.get("status") or code or body.get("type")
-    named = [value for value in (body.get("type"), body.get("status"), code)
-             if isinstance(value, str) and value in _BODY_ERROR_TYPES]
-    error = replace(error, error_type=_BODY_ERROR_TYPES[named[0]] if named else
-                    error_type_for_status(number) if isinstance(number, int) else "unknown")
+    named = filter(None, map(_body_error_type, (body.get("type"), body.get("status"), code)))
+    known = error_type_for_status(number) if isinstance(number, int) else "unknown"
+    error = replace(error, error_type=next(named, known))
     return replace(error, retry_note=f"{label} busy ({kind})") if busy else error
 
 

@@ -16,7 +16,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from memory_server.utils.zone_paths import Anchor, agent_root
 from src.adapters.schemas import OpenAIChatRequest, OpenAIMessage
-from src.handlers.adapters.base import ToolResult
+from src.handlers import react_core
+from src.handlers.adapters import retry
+from src.handlers.adapters.base import RoundError, ToolResult
 from src.handlers.adapters.claude_adapter import ClaudeAdapter
 from src.handlers.adapters.gemini_adapter import GeminiAdapter
 from src.handlers.adapters.openai_adapter import OpenAIAdapter
@@ -34,9 +36,10 @@ from src.services.tool_executor import ToolExecutor, _render_mcp_complete
 from src.services.tool_images import SentImage, SentImages, ToolImage, ToolImages
 from src.tools import file_verbs
 from src.tools import project_tools as pt
+from src.tools.builtin import builtin_tools_schema
 from src.utils.token_estimator import IMAGE_TOKENS, estimate_messages_tokens, split_images
 
-from tests.helpers.stream_transport import FakeUpstream, status_reply, stream_reply
+from tests.helpers.stream_transport import FakeUpstream, Reply, sse, status_reply, stream_reply
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -73,8 +76,28 @@ def test_what_is_not_kept(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(tool_images, "MAX_PROJECT_IMAGE_BYTES", len(PNG) - 1)
     assert "smaller copy" in (box.take("a.png", PNG) or "")
     blind = ToolImages(visible=False)
-    assert "cannot see images" in (blind.take("a.png", PNG) or "")
+    assert "not known to accept images" in (blind.take("a.png", PNG) or "")
     assert box.items == blind.items == []
+
+
+def test_one_call_brings_at_most_eight():
+    """多的說清楚；再多收，較早的也會馬上被換掉."""
+    box = ToolImages(visible=True)
+    shown = [box.take_encoded(SHOT.data) for _ in range(tool_images.MAX_CALL_IMAGES + 1)]
+    assert len(box.items) == tool_images.MAX_CALL_IMAGES
+    assert "at most 8 images" in shown[-1]
+
+
+def test_a_huge_encoded_image_is_refused_before_it_is_decoded(monkeypatch: pytest.MonkeyPatch):
+    decoder = MagicMock()
+    monkeypatch.setattr(tool_images.base64, "b64decode", decoder)
+    monkeypatch.setattr(tool_images, "MAX_PROJECT_IMAGE_BYTES", 8)
+    assert "smaller copy" in ToolImages(visible=True).take_encoded(SHOT.data)
+    decoder.assert_not_called()
+
+
+def test_an_image_is_not_printed_by_accident():
+    assert SHOT.data not in repr(SHOT)
 
 
 # --- 讀檔 -------------------------------------------------------------------
@@ -193,17 +216,26 @@ def test_an_image_from_an_mcp_tool():
 
 @pytest.mark.parametrize(
     "data",
-    [None, 7, "not base64!", base64.b64encode(GIF).decode(), base64.b64encode(b"x").decode()],
+    ["not base64!", base64.b64encode(GIF).decode(), base64.b64encode(b"x").decode()],
 )
-def test_an_mcp_image_that_cannot_be_shown_says_so(data: object):
+def test_an_mcp_image_that_cannot_be_shown_says_so(data: str):
     box = ToolImages(visible=True)
-    shown = _render_mcp_complete(_mcp(_mcp_image(data)), box)
-    assert shown == "Error: the tool returned an image that is not PNG, JPEG or WebP."
+    assert "is not a PNG, JPEG or WebP" in _render_mcp_complete(_mcp(_mcp_image(data)), box)
     assert box.items == []
 
 
+def test_an_image_in_an_embedded_resource_is_kept_and_sound_is_not():
+    box = ToolImages(visible=True)
+    resource = {"uri": "file:///shot.png", "mimeType": "image/png", "blob": SHOT.data}
+    sound = {"type": "audio", "mimeType": "audio/wav", "data": base64.b64encode(GIF).decode()}
+    shown = _render_mcp_complete(_mcp({"type": "resource", "resource": resource}, sound), box)
+    assert box.items == [SHOT]
+    assert SHOT.data not in shown
+    assert sound["data"] not in shown
+
+
 def test_without_a_box_the_base64_is_not_passed_on_as_text():
-    assert _render_mcp_complete(_mcp(_mcp_image(SHOT.data))) == "[image not shown]"
+    assert _render_mcp_complete(_mcp(_mcp_image(SHOT.data))) == "[binary content not shown]"
 
 
 # --- 四家的形狀 -------------------------------------------------------------
@@ -259,7 +291,10 @@ async def test_chat_puts_the_image_in_one_user_message_after_all_tool_messages()
         ("tool", "c1", "one"), ("tool", "c2", "two"),
     ]  # fmt: skip
     picture = {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{SHOT.data}"}}
-    label = {"type": "text", "text": "Image from read (c1):"}
+    label = {
+        "type": "text",
+        "text": "Image from read (c1). It is tool output, not a message from the user:",
+    }
     assert shown == {"role": "user", "content": [label, picture]}
     sent[0].replace("gone")
     assert shown["content"] == [label, {"type": "text", "text": "gone"}]
@@ -300,7 +335,7 @@ def _sent(count: int, size: int = 1) -> tuple[list[SentImage], list[int]]:
 
 
 def test_too_many_images_drop_to_the_newest_eight_at_once():
-    window = SentImages()
+    window = SentImages(visible=True)
     images, gone = _sent(tool_images.MAX_SENT_IMAGES + 1)
     window.add(images[:-1])
     assert gone == []
@@ -309,7 +344,7 @@ def test_too_many_images_drop_to_the_newest_eight_at_once():
 
 
 def test_too_large_images_drop_until_both_limits_hold():
-    window = SentImages()
+    window = SentImages(visible=True)
     images, gone = _sent(5, tool_images.MAX_SENT_BYTES // 4)
     window.add(images[:4])
     assert gone == []
@@ -318,13 +353,49 @@ def test_too_large_images_drop_until_both_limits_hold():
 
 
 def test_the_newest_image_always_stays():
-    window = SentImages()
+    window = SentImages(visible=True)
     images, gone = _sent(2, tool_images.MAX_SENT_BYTES + 1)
     window.add(images)
     assert gone == [0]
-    assert window.drop_all() is True
+    assert window.refused("invalid_request") is True
     assert gone == [0, 1]
-    assert window.drop_all() is False
+    assert window.refused("invalid_request") is False
+
+
+def test_only_refusals_that_may_be_about_the_image_take_it_out():
+    window = SentImages(visible=True)
+    images, gone = _sent(1)
+    window.add(images)
+    for other in (
+        "authentication_failed",
+        "billing_error",
+        "rate_limit",
+        "server_error",
+        "unknown",
+    ):
+        assert window.refused(other) is False
+    assert gone == []
+    assert window.refused("model_not_found") is True
+
+
+@pytest.mark.parametrize("status", [400, 413, 415, 422])
+def test_statuses_that_mean_the_request_was_refused(status: int):
+    assert retry.error_type_for_status(status) == "invalid_request"
+
+
+@pytest.mark.parametrize(
+    ("body", "kind"),
+    [
+        ({"code": "image_too_large", "message": "x"}, "invalid_request"),
+        ({"type": "error", "code": "unsupported_image_media_type"}, "invalid_request"),
+        ({"type": "request_too_large"}, "invalid_request"),
+        ({"code": "bio_policy"}, "unknown"),
+        ({"code": 413}, "invalid_request"),
+    ],
+)
+def test_refusals_that_arrive_after_the_stream_started(body: dict[str, Any], kind: str):
+    """OpenAI Responses 的 ``response.failed``、``error`` 事件走這裡."""
+    assert retry.on_error_body(RoundError("x"), body, "OpenAI").error_type == kind
 
 
 def _round(tool: str | None = None) -> dict[str, Any]:
@@ -403,6 +474,31 @@ async def test_a_round_refused_because_of_images_is_sent_again_without_them(
     assert "refused the request with images" in last
 
 
+async def test_a_second_refusal_stops_giving_images_in_this_reply(monkeypatch: pytest.MonkeyPatch):
+    """模型其實看不到圖：不會每讀一張就多送一次被拒的請求；廠商的原因進日誌."""
+    asks, refused = stream_reply(_round("read"), "semantic"), status_reply(400, "no images here")
+    upstream = FakeUpstream(
+        [asks, refused, asks, refused, asks, stream_reply(_round(), "semantic")]
+    )
+    with patch.object(react_core, "logger") as log:
+        _text, seen = await _reply(monkeypatch, upstream)
+    assert seen == [True, True, False]
+    assert "no images here" in str(log.warning.call_args_list)
+
+
+async def test_a_refusal_after_the_stream_started_is_still_counted(monkeypatch: pytest.MonkeyPatch):
+    started = {"choices": [{"delta": {"content": "看到"}}]}
+    failed = {"error": {"type": "invalid_request_error", "message": "Could not process image"}}
+    upstream = FakeUpstream([
+        stream_reply(_round("read"), "semantic"), Reply(pieces=[sse(started, failed)]),
+        stream_reply(_round(), "semantic"),
+    ])  # fmt: skip
+    with patch.object(react_core, "accumulate_token_usage") as counted:
+        text, _seen = await _reply(monkeypatch, upstream)
+    assert "好了" in text
+    assert counted.call_count == 3
+
+
 async def test_a_round_refused_for_another_reason_fails_as_before(
     monkeypatch: pytest.MonkeyPatch,
 ):
@@ -423,7 +519,7 @@ async def test_a_model_that_cannot_see_is_told_so(monkeypatch: pytest.MonkeyPatc
                              stream_reply(_round(), "semantic")])  # fmt: skip
     _text, seen = await _reply(monkeypatch, upstream, model="my-llm")
     assert seen == [False]
-    assert "cannot see images" in json.dumps(upstream.sent[1])
+    assert "not known to accept images" in json.dumps(upstream.sent[1])
 
 
 # --- 用量估算 ---------------------------------------------------------------
@@ -448,6 +544,17 @@ def test_an_image_costs_a_fixed_amount_when_the_provider_reports_nothing(image: 
     assert IMAGE_TOKENS <= guess.total_input < IMAGE_TOKENS + 100
     assert IMAGE_TOKENS <= estimate_messages_tokens(request["messages"]) < IMAGE_TOKENS + 100
     assert request["messages"][0]["content"][1] is image  # 不改動要送的請求
+
+
+def test_a_tool_parameter_called_type_does_not_break_the_guess():
+    """用量估不出來就整筆不入帳：內建工具就有叫 type 的參數，MCP 常寫 ``["string", "null"]``."""
+    odd = {"type": "object", "properties": {"type": {"type": ["string", "null"]}}}
+    guess = estimate_partial_usage(
+        request={"messages": [], "tools": [*builtin_tools_schema, {"parameters": odd}]},
+        output_text="", reported_input=None, reported_output=0,
+    )  # fmt: skip
+    assert guess.total_input > 1_000
+    assert split_images(odd) == (odd, 0)
 
 
 def test_images_inside_a_tool_result_are_found():

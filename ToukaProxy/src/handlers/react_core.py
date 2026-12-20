@@ -364,7 +364,7 @@ async def run_react_loop(  # noqa: PLR0915
     provider = adapter.resolve_provider_label(state)
     usage_model = adapter.telemetry_model(state, request)
     run_usage = _RunUsage(model=usage_model)
-    sees_images, sent_images = rules_for(usage_model).sees_tool_images, SentImages()
+    sent_images = SentImages(visible=rules_for(usage_model).sees_tool_images)
     # ADR-0249 第 4a 段：插話只在 UI 對話取出；佇列空的時候什麼都不送（golden 零差異）
     interjection_round = InterjectionRound.begin(context, interjections, stream_state)
     restore_tool_choice: Callable[[], None] | None = None  # urgent 那一輪之後還原
@@ -538,9 +538,10 @@ async def run_react_loop(  # noqa: PLR0915
                 deliver(urgent_items, interrupted=True)  # 打斷的範本（不是工具執行期間）
                 continue
             if isinstance(raw, RoundError):
-                # 帶圖的請求被拒絕（圖壞掉、太大、模型其實看不到）：換成一句話再送，不讓整則回覆失敗
-                if raw.error_type == "invalid_request" and sent_images.drop_all():
-                    logger.warning("%s refused a round with images; resending without", usage_model)
+                if sent_images.refused(raw.error_type):  # 圖都換成一句話了：再送一次
+                    record_partial_usage()
+                    logger.warning("%s refused images (%s); resending without them",
+                                   usage_model, raw.detail or raw.user_message)
                     yield sse_line({"type": "touka_status",
                                     "status": "Images refused, retrying without them..."})
                     continue
@@ -650,7 +651,7 @@ async def run_react_loop(  # noqa: PLR0915
 
             event_queue: asyncio.Queue = asyncio.Queue()
             execution_tasks = []
-            boxes = [ToolImages(visible=sees_images) for _ in turn.tool_calls]
+            boxes = [ToolImages(visible=sent_images.visible) for _ in turn.tool_calls]
             for tc, images in zip(turn.tool_calls, boxes, strict=True):
                 task = asyncio.create_task(
                     _refuse_cut_call(tc, event_queue)

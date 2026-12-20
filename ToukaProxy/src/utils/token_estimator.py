@@ -100,7 +100,8 @@ def truncate_to_tokens(text: str, max_tokens: int, model: str = "") -> str:
 def split_images(value: Any) -> tuple[Any, int]:
     """把請求內容裡的圖（各家寫法）拿掉，回（剩下的, 幾張圖）；不改動原本的."""
     if isinstance(value, dict):
-        if value.get("type") in _IMAGE_TYPES or not _IMAGE_KEYS.isdisjoint(value):
+        kind = value.get("type")  # 工具的參數也可能叫 type，值是一份 schema
+        if (isinstance(kind, str) and kind in _IMAGE_TYPES) or not _IMAGE_KEYS.isdisjoint(value):
             return None, 1
         kept = {key: split_images(item) for key, item in value.items()}
         return {key: item for key, (item, _) in kept.items()}, sum(n for _, n in kept.values())

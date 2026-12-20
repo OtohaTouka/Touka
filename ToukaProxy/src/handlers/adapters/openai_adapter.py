@@ -303,7 +303,8 @@ class OpenAIAdapter:
     ) -> list[SentImage]:
         """工具結果以 role:"tool" 訊息寫回歷史。
 
-        tool 訊息只收文字：圖放在這一組後面的一則 user 訊息，每張前面寫是哪個工具的。
+        tool 訊息只收文字：圖放在這一組後面的一則 user 訊息，每張前面寫明是哪個工具的、
+        不是使用者說的話。
         """
         shown: list[dict] = []
         sent = []
@@ -312,7 +313,8 @@ class OpenAIAdapter:
                                               "name": result.name, "content": result.text})
             for image in result.images:
                 shown.append({"type": "text",
-                              "text": f"Image from {result.name} ({result.call_id}):"})
+                              "text": f"Image from {result.name} ({result.call_id}). "
+                                      "It is tool output, not a message from the user:"})
                 shown.append({"type": "image_url", "image_url": {"url": image.url}})
                 sent.append(SentImage(len(image.data), swap_for_text(shown[-1])))
         if shown:

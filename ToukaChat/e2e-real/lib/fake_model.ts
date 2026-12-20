@@ -7,6 +7,7 @@ import {
   FAKE_BEFORE_TOOL_TEXT,
   FAKE_MODEL_ID,
   FAKE_TEXT_REPLY,
+  FAKE_VISION_MODEL_ID,
   LONG_REPLY,
   LONG_REPLY_REQUEST,
   MODEL_400_REQUEST,
@@ -200,7 +201,7 @@ export function createFakeModel(): http.Server {
         return writeJson(res, {});
       }
       if (url.endsWith("/models")) {
-        return writeJson(res, { object: "list", data: [{ id: FAKE_MODEL_ID, object: "model" }] });
+        return writeJson(res, { object: "list", data: [FAKE_MODEL_ID, FAKE_VISION_MODEL_ID].map((id) => ({ id, object: "model" })) });
       }
       if (!url.endsWith("/chat/completions")) {
         res.statusCode = 404;
