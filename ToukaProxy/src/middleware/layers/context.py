@@ -17,7 +17,7 @@ from src.services.mission_status import (
     task_reason,
     task_status_parts,
 )
-from src.services.project_rules_context import PROJECT_RULES_KEY, rules_for_project
+from src.services.project_rules_context import open_project_rules
 from src.services.prompt_blocks import (
     ALL_BLOCK_TAGS,
     ARTIFACT_CHECKS,
@@ -62,17 +62,6 @@ async def _project_context(project_id: str) -> str:
     if text and await _commands_start_in_project(project_id):
         return text + COMMANDS_START_HERE
     return text
-
-
-async def _project_rules(project_id: str, ctx: PipelineContext) -> str:
-    """專案根的 ``AGENTS.md``（ADR-0363 PR 4）；子資料夾的與子代理之後也用這裡放進 ctx 的那一份."""
-    rules = (
-        await rules_for_project(project_id, ctx.get("identity"))
-        if ctx.get("project_rules_allowed")
-        else None
-    )
-    ctx[PROJECT_RULES_KEY] = rules
-    return await rules.root_block() if rules else ""
 
 
 def inject_anthropic_system(request: Any, ctx_str: str) -> None:
@@ -173,7 +162,8 @@ class ContextLayer(ProxyLayer):
         if project_id and ctx.get("project_authorized"):
             # 專案名稱與路徑來自使用者設定，先跳脫系統標籤字元（ADR-0316）
             project_ctx = neutralize_tags(await _project_context(project_id) or "", ALL_BLOCK_TAGS)
-            safe_ctx = "\n".join(filter(None, [project_ctx, await _project_rules(project_id, ctx)]))
+            rules = await open_project_rules(project_id, ctx)  # 專案自己的 AGENTS.md
+            safe_ctx = "\n".join(filter(None, [project_ctx, rules]))
             if safe_ctx:
                 logger.info(f"🚀 Injecting project context for project_id={project_id}")
                 wrapped_ctx = "\n" + wrap_block(PROJECT_CONTEXT, safe_ctx)

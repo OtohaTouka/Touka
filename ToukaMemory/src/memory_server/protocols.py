@@ -32,10 +32,13 @@ class ISourceResolver(Protocol):
 
 
 class IImageSink(Protocol):
-    """讀檔時收圖的地方（ADR-0363 PR 3a）；由 ToukaProxy 提供，引擎不管圖怎麼給模型."""
+    """讀檔時收圖、PDF 與 notebook 的地方（ADR-0363）；由 ToukaProxy 提供，引擎不管怎麼給模型."""
 
     def take(self, name: str, raw: bytes) -> str | None:
-        """是看得懂的圖就收下（或說明為什麼不收），回給模型看的一行；不是圖回 None."""
+        """看得懂就收下，回給模型看的文字；不是這幾種回 None，引擎照一般檔案讀.
+
+        不收時要用 ``Error`` 開頭：引擎靠它判斷模型沒看到內容，不把這個檔記成看過。
+        """
         ...
 
 

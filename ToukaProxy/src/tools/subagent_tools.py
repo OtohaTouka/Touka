@@ -71,6 +71,7 @@ from src.services.model_manager import model_manager
 from src.services.models.model_rules import claude_rules
 from src.services.parent_turn import ParentTurnEndedError, current_stream_id, turn_active
 from src.services.project_rules_context import PROJECT_RULES_KEY, ProjectRules
+from src.services.prompt_blocks import PROJECT_CONTEXT, wrap_block
 from src.services.resource_manager import resource_manager
 from src.services.rhythm_service import HEADLESS_FALLBACK_ROUNDS
 from src.services.subagent_outputs import save_output
@@ -326,7 +327,7 @@ def _dispatch_situation(base_ctx: Any, parent_label: str) -> str:
 
 
 def _subagent_user_prompt(
-    goal: str, scope: SubagentScope = _NO_SCOPE, situation: str = "", rules: str = ""
+    goal: str, scope: SubagentScope = _NO_SCOPE, situation: str = ""
 ) -> str:
     """子代理的自包含任務指示（子代理看不到主對話上下文）。"""
     # 只能看的子代理只放一句：沒綁專案的寫「沒有專案、交回寫在回報裡」，取代一般那句
@@ -344,7 +345,6 @@ def _subagent_user_prompt(
         "不要提問、不要等待後續指示。\n"
         f"{limits}\n"
         f"{situation}"
-        f"{rules}"
         f"【任務】\n{goal.strip()}\n\n"
         f"{REPORT_INSTRUCTION}"
     )
@@ -435,12 +435,13 @@ async def _assemble_subagent_request(
         raise SubagentStoppedError
 
     # 輸出上限：Claude 照規則表的預設（和主代理一樣），其他家不帶（見 _subagent_request）
-    rules = await scope.rules.root_block() if scope.rules else ""
-    situation = _dispatch_situation(base_ctx, parent_label)
-    prompt = _subagent_user_prompt(goal, scope, situation, rules)
+    prompt = _subagent_user_prompt(goal, scope, _dispatch_situation(base_ctx, parent_label))
     request = _subagent_request(
         (model or "").strip() or sub_identity.agent_id, prompt + started.text
     )
+    # 專案自己的 AGENTS.md 放在系統提示，和主代理一樣（ADR-0363 PR 4）：檔案裡仿不出【任務】
+    if scope.rules and (rules := await scope.rules.root_block()):
+        request.system = wrap_block(PROJECT_CONTEXT, rules)
 
     ctx = _derive_context(base_ctx)
     ctx.identity = sub_identity

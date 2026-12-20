@@ -9,7 +9,7 @@ import asyncio
 import json
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from src.middleware.layers import context as context_layer
@@ -32,8 +32,10 @@ from src.services.project_rules_context import (
     attach_rules,
     rules_for_call,
 )
+from src.services.resource_manager import resource_manager
 from src.services.tool_executor import ToolExecutor
-from src.tools import subagent_tools
+from src.tools import file_verbs, project_tools, subagent_tools
+from src.utils.tool_outcome import result_counts_as_success
 from src.utils.tool_result_cap import MAX_TOOL_RESULT_CHARS
 
 from tests.support.links import make_dir_link
@@ -132,17 +134,40 @@ async def test_two_tools_at_once_get_it_once(root: Path, rules: ProjectRules):
 
 
 @pytest.mark.parametrize(
-    "path", ["x.py", "", None, "/a/x.py", "C:a/x.py", "a/../a/x.py", "a/node_modules/x/i.js"]
-)
-async def test_paths_that_have_no_folder_rules(root: Path, rules: ProjectRules, path: object):
-    for name in ("a", "a/node_modules", "a/node_modules/x"):
-        _put(root, f"{name}/AGENTS.md", "NESTED")
+    "path",
+    [
+        "x.py", "", None, "/a/x.py", "//a/x.py", "//host/share/x.py", "\\\\host\\share\\x.py",
+        "Z:a/x.py", "a/E:/x.py", "a/b:s/x.py", "../outside/x.py", "a/../../outside/x.py",
+        "a/b\nc/x.py", "a/\0/x.py", "a/b./x.py", "a/node_modules/x/i.js", "d/" * 65 + "x.py",
+        "d" * 5_000 + "/x.py",
+    ],
+)  # fmt: skip
+async def test_paths_that_have_no_folder_rules(
+    root: Path, rules: ProjectRules, monkeypatch: pytest.MonkeyPatch, path: object
+):
+    """模型填的路徑：跳得出專案的、怪的、太深的，連讀都不讀."""
+    read = MagicMock()
+    monkeypatch.setattr(ProjectRules, "_read", read)
     assert await rules.for_file(path) == ""
+    read.assert_not_called()
 
 
-async def test_backslashes_work_too(root: Path, rules: ProjectRules):
+async def test_a_folder_outside_the_project_is_never_read(root: Path, rules: ProjectRules):
+    _put(root.parent, "other/AGENTS.md", "SECRET")
+    outside = root.parent / "other" / "x.py"
+    posix = outside.as_posix()
+    for path in (str(outside), posix, f"/{posix}", "../other/x.py", f"{root}/../other/x.py"):
+        assert await rules.for_file(path) == ""
+    for folder in ((posix,), ("..", "other"), ("//", "other")):
+        found = resource_manager.read_project_rules_file(root, 100, folder=folder, head=True)
+        assert found == ("not_file", b"")
+
+
+@pytest.mark.parametrize("path", ["a\\x.py", "./a/x.py", "b/../a/x.py", "{root}/a/x.py"])
+async def test_other_ways_to_write_a_path_inside(root: Path, rules: ProjectRules, path: str):
     _put(root, "a/AGENTS.md", "NESTED")
-    assert "NESTED" in await rules.for_file("a\\x.py")
+    shown = await rules.for_file(path.format(root=root))
+    assert shown.count("NESTED") == 1
 
 
 async def test_folder_rules_have_a_size_limit_per_turn(root: Path, rules: ProjectRules):
@@ -152,7 +177,7 @@ async def test_folder_rules_have_a_size_limit_per_turn(root: Path, rules: Projec
     assert "Only the first 8 KB is shown" in shown[0]
     total = sum(text.count("x") for text in shown)
     assert TURN_FOLDER_BYTES - 2 * FOLDER_BYTES < total <= TURN_FOLDER_BYTES
-    assert shown[-1].startswith("(f7/ has its own AGENTS.md")  # 沒帶的要說
+    assert "(f7/ has its own AGENTS.md" in shown[-1]  # 沒帶的要說
     _put(root, "small/AGENTS.md", "SMALL")
     assert "SMALL" in await rules.for_file("small/a.py")  # 放得下的照樣給
 
@@ -167,28 +192,39 @@ async def test_tools_running_at_once_share_the_limit(root: Path, rules: ProjectR
 # --- 接在工具結果後面 -------------------------------------------------------
 
 
-@pytest.fixture
-def bound(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
-    """這段對話綁的專案."""
-    lookup = AsyncMock(return_value="p1")
-    monkeypatch.setattr(rules_module, "session_project_id", lookup)
-    return lookup
-
-
-async def test_only_project_file_calls_that_worked(
-    root: Path, rules: ProjectRules, bound: AsyncMock
-):
+async def test_only_project_file_calls_that_worked(root: Path, rules: ProjectRules):
     _put(root, "a/AGENTS.md", "NESTED")
-    ctx = {PROJECT_RULES_KEY: rules, "session_id": "s"}
+    ctx = {PROJECT_RULES_KEY: rules}
     project = {"scope": "project", "path": "a/x.py"}
-    assert await rules_for_call(ctx, "read", project, worked=False) == ""
-    assert await rules_for_call(ctx, "grep", project, worked=True) == ""
-    assert await rules_for_call(ctx, "read", {**project, "scope": "personal"}, worked=True) == ""
-    assert await rules_for_call({}, "read", project, worked=True) == ""
-    bound.return_value = "another"
-    assert await rules_for_call(ctx, "read", project, worked=True) == ""
-    bound.return_value = "p1"
-    assert "NESTED" in await rules_for_call(ctx, "edit", project, worked=True)
+    personal = {**project, "scope": "personal"}
+    assert await rules_for_call(ctx, "read", project, "p1", worked=False) == ""
+    assert await rules_for_call(ctx, "grep", project, "p1", worked=True) == ""
+    assert await rules_for_call(ctx, "read", personal, "p1", worked=True) == ""
+    assert await rules_for_call({}, "read", project, "p1", worked=True) == ""
+    assert await rules_for_call(ctx, "read", project, "another", worked=True) == ""
+    assert await rules_for_call(ctx, "read", project, None, worked=True) == ""
+    assert "NESTED" in await rules_for_call(ctx, "edit", project, "p1", worked=True)
+
+
+async def test_a_problem_with_the_rules_does_not_undo_the_work(
+    rules: ProjectRules, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(ProjectRules, "for_file", AsyncMock(side_effect=ValueError))
+    args = {"scope": "project", "path": "a/x.py"}
+    assert await rules_for_call({PROJECT_RULES_KEY: rules}, "write", args, "p1", worked=True) == ""
+
+
+async def test_a_read_that_was_refused_counts_as_failed(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """真的讀檔引擎：跳出專案的路徑被拒絕，畫面和規則都當成失敗."""
+    found = SimpleNamespace(root=str(root), agent=True, reason=None)
+    monkeypatch.setattr(project_tools, "check_project_root", AsyncMock(return_value=found))
+    shown = await file_verbs.verb_read(
+        scope="project", path="../x.py", project_id="p1", identity=SOUL, agent_id=SOUL.agent_id
+    )
+    assert "escape" in shown
+    assert not result_counts_as_success("read", shown)
 
 
 def test_a_structured_result_stays_readable():
@@ -201,10 +237,11 @@ def test_a_structured_result_stays_readable():
 
 
 async def test_the_model_and_the_screen_both_see_them_even_after_a_long_result(
-    root: Path, rules: ProjectRules, bound: AsyncMock, monkeypatch: pytest.MonkeyPatch
+    root: Path, rules: ProjectRules, monkeypatch: pytest.MonkeyPatch
 ):
     """接在截短之後：太長的結果砍掉中間，規則不會一起不見."""
-    _ = bound
+    lookup = AsyncMock(return_value="p1")
+    monkeypatch.setattr("src.services.tool_executor.session_project_id", lookup)
     _put(root, "a/AGENTS.md", "NESTED")
     allowed = PolicyDecision(effect="ALLOW", reason="test")
     monkeypatch.setattr(permission_service, "evaluate_policy", lambda _ctx: allowed)
@@ -234,8 +271,8 @@ async def test_the_model_and_the_screen_both_see_them_even_after_a_long_result(
         (OWNER, "userA", "soulA", True),
         (OWNER, "userA", "ToukaGroup", False),
         (ADMIN, "userA", "soulA", False),  # 管理員開別人的專案
-        (ADMIN, None, "soulA", True),  # 沒有主人的舊專案
-        (OTHER, None, "soulA", False),
+        (ADMIN, None, "soulA", False),  # 沒有主人，或查不到主人
+        (OTHER, "userA", "soulA", False),
         (SOUL, "soulA", "soulA", False),  # 靈魂自己的登入卡
     ],
 )
@@ -284,7 +321,7 @@ async def test_the_rules_sit_inside_the_project_block(monkeypatch: pytest.Monkey
     assert used["project_rules"] > used["project_context"]
 
 
-@pytest.mark.parametrize(("allowed", "reason"), [(False, None), (True, "linked_root")])
+@pytest.mark.parametrize(("allowed", "reason"), [(False, None), (True, "scan_limit")])
 async def test_no_rules_when_not_allowed_or_the_folder_is_refused(
     monkeypatch: pytest.MonkeyPatch, root: Path, allowed: bool, reason: str | None
 ):
@@ -292,6 +329,17 @@ async def test_no_rules_when_not_allowed_or_the_folder_is_refused(
     system, ctx = await _layer(monkeypatch, root, allowed=allowed, reason=reason)
     assert "[name]" in system
     assert "ROOT-RULES" not in system
+    assert ("could not read the project's AGENTS.md" in system) is allowed  # 該有卻沒有的才說
+    assert ctx[PROJECT_RULES_KEY] is None
+
+
+async def test_the_chat_goes_on_when_the_folder_cannot_be_checked(
+    monkeypatch: pytest.MonkeyPatch, root: Path
+):
+    await _layer(monkeypatch, root, allowed=True)
+    monkeypatch.setattr(rules_module, "check_project_root", AsyncMock(side_effect=RuntimeError))
+    ctx = PipelineContext(identity=SOUL, project_rules_allowed=True)
+    assert "could not read" in await rules_module.open_project_rules("p1", ctx)
     assert ctx[PROJECT_RULES_KEY] is None
 
 
@@ -314,8 +362,15 @@ async def test_a_subagent_gets_the_same_rules_but_its_own_count(
     ctx = PipelineContext(**{PROJECT_RULES_KEY: rules})
     subagent_tools._mark_subagent_run(ctx, parent, "goal", scope)
     assert "NESTED" in await ctx[PROJECT_RULES_KEY].for_file("a/y.py")
-    prompt = subagent_tools._subagent_user_prompt("goal", scope, "", await rules.root_block())
-    assert prompt.index("ROOT-RULES") < prompt.index("goal")
+
+    pipeline = SimpleNamespace(execute=AsyncMock())
+    monkeypatch.setattr("src.services.proxy_service.pipeline", pipeline)
+    request = await subagent_tools._assemble_subagent_request(
+        goal="do it", sub_identity=SOUL, base_ctx=parent, model="fake", scope=scope
+    )
+    assert request.system.startswith("<project_context>\n<project_rules>")
+    assert "ROOT-RULES" in request.system
+    assert "ROOT-RULES" not in json.dumps(request.messages[0].model_dump())
 
     rules.project_id = "another"
     scope = await subagent_tools._subagent_scope(parent, SOUL, False, None)

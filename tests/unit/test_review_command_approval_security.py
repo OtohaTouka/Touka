@@ -319,7 +319,7 @@ async def test_review_failure_after_approval_closes_the_verify_step(monkeypatch)
         _call_id="call-r1",
     )
 
-    assert result == "Error executing mission operation: review_crashed"
+    assert result == "Error: executing mission operation: review_crashed"
     assert _verify_trail(events) == [
         ("tool_approval_request", None),
         ("tool_approval_resolved", "approved"),

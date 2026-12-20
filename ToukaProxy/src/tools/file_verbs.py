@@ -161,10 +161,11 @@ async def verb_read(
     err = _scope_error(scope, "read", write=False, context=kwargs)
     if err:
         return err
-    sink = ReadSink(kwargs.get("_tool_images"), pages, raw=view_range is not None)
+    lines = view_range if isinstance(view_range, (list, tuple)) and len(view_range) == 2 else None
+    sink = ReadSink(kwargs.get("_tool_images"), pages, raw=lines is not None)
     params: dict[str, Any] = {"path": path, "journal": _journal(kwargs), "images": sink}
-    if isinstance(view_range, (list, tuple)) and len(view_range) == 2:
-        start, end = int(view_range[0]), int(view_range[1])
+    if lines:
+        start, end = int(lines[0]), int(lines[1])
         params["offset"] = max(0, start - 1)
         params["limit"] = max(0, end - start + 1)
     return await sink.finish(await _dispatch(scope, "read", params, _clean(kwargs)))
@@ -365,7 +366,7 @@ FILE_VERB_SCHEMAS: list[dict[str, Any]] = [
             "view_range": {
                 "type": "array",
                 "items": {"type": "integer"},
-                "description": "選填 [start,end]（1-based 含端）只讀某行段",
+                "description": "選填 [start,end]（1-based 含端）只讀某行段；PDF 用 pages",
             },
             "pages": {
                 "type": "string",

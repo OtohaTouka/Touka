@@ -87,7 +87,7 @@ def _explained(doing: str) -> Callable[[_Action], _Action]:
             except Exception as e:
                 logger.exception("Error %s", what)
                 reason = _reason(e)
-            return f"Error {what}: {reason}"
+            return f"Error: {what}: {reason}"
 
         return run
 
@@ -296,13 +296,15 @@ async def core_read(
     if _not_a_file(safe_path, resource_proxy):
         return _missing_file(path)
     raw = _read_bytes(safe_path, resource_proxy)
-    if images is not None and (shown := images.take(path, raw)) is not None:
-        return shown
-    refuse_binary(path, raw)
-    text = FileText.decode(raw)
+    shown = images.take(path, raw) if images is not None else None
+    if shown is None:
+        refuse_binary(path, raw)
     log = as_journal(journal)
-    if log:
+    if log and not (shown or "").startswith("Error"):  # notebook 看過也算看過，才能接著覆寫
         log.saw(safe_path, raw)
+    if shown is not None:
+        return shown
+    text = FileText.decode(raw)
     lines = text.shown.splitlines(True)
 
     total_lines = len(lines)

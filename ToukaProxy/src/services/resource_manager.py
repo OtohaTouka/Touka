@@ -1748,6 +1748,8 @@ class ResourceManager:
         ``not_file``（連結、資料夾或其他）、``too_large``（超過 ``max_bytes``；``head`` 時仍給
         開頭那一段）。路上是連結、或檢查之後才被換成連結，丟 ``LinkRefusedError``。
         """
+        if not all(is_safe_part(part) for part in (*folder, name)):  # 有一段能跳出專案根
+            return rules_file.RULES_FILE_NOT_FILE, b""
         path = Path(_plain(Path(root, *folder, name), "read_project_rules_file"))
         kind = kind_no_follow(path)
         if kind != "file":

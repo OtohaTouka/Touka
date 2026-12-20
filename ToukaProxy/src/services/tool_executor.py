@@ -1019,7 +1019,8 @@ class ToolExecutor:
                     tool_errors.PERMISSION_DENIED,
                     str(refused),
                     suggestion="Do not retry this tool; tell the user it is switched off for now. "
-                    'Plain-text files can be read with the read tool (scope "personal").',
+                    'Plain-text files, PDFs and images can be read with the read tool '
+                    '(scope "personal").',
                     denied_tool=name,
                     reason=refused.reason,
                 )
@@ -1539,7 +1540,7 @@ class ToolExecutor:
                 review_reason=escalated_reason,
             )
             # 靈魂第一次碰到的子資料夾：它的 AGENTS.md 接在截短之後（ADR-0363 PR 4）
-            rules = await rules_for_call(ctx, name, args, worked=is_success)
+            rules = await rules_for_call(ctx, name, args, project_id, worked=is_success)
             if for_model:
                 model_text = attach_rules(
                     attach_to_tool_result(
