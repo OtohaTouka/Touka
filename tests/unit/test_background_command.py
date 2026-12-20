@@ -20,6 +20,7 @@ from src.services.tool_executor import CRITICAL_TOOLS
 from src.tools import terminal
 from src.tools.builtin import tool_registry
 from src.tools.builtin.schemas import builtin_tools_schema
+from src.utils.command_output_buffer import CommandOutput
 from src.utils.time_utils import get_current_epoch
 
 _IDENTITY = AgentIdentity.for_role(agent_id="DebugAgent", role="Owner")
@@ -43,7 +44,7 @@ def _running_record(**over: Any) -> dict[str, Any]:
         "agent_id": "DebugAgent",
         "command": "pytest -q",
         "result": None,
-        "output": "collecting...\n",
+        "output": CommandOutput("collecting...\n"),
         "started_at": now,
         "last_output_at": now,
         "_proc": None,
@@ -166,7 +167,7 @@ async def test_dangerous_background_preapproved_runs_and_keeps_danger_badge():
 async def test_running_returns_partial_output_and_stall_signal():
     now = get_current_epoch()
     terminal._ASYNC_RESULTS["bg100000"] = _running_record(
-        output="collecting items...\n" * 3,
+        output=CommandOutput("collecting items...\n" * 3),
         started_at=now - 40,
         last_output_at=now - 30,  # 閒置 30s → stalled
     )
@@ -183,7 +184,7 @@ async def test_running_returns_partial_output_and_stall_signal():
 async def test_running_flags_runaway_output():
     now = get_current_epoch()
     terminal._ASYNC_RESULTS["bg200000"] = _running_record(
-        output="x" * (300 * 1024),  # >256KB → runaway
+        output=CommandOutput("x" * (300 * 1024)),  # >256KB → runaway
         started_at=now - 5,
         last_output_at=now,  # 未停滯
     )
@@ -198,7 +199,7 @@ async def test_running_flags_runaway_output():
 async def test_running_no_signals_when_healthy():
     now = get_current_epoch()
     terminal._ASYNC_RESULTS["bg300000"] = _running_record(
-        output="ok\n", started_at=now - 3, last_output_at=now
+        output=CommandOutput("ok\n"), started_at=now - 3, last_output_at=now
     )
     data = json.loads(
         await terminal.get_command_result(execution_id="bg300000", identity=_IDENTITY)
@@ -215,7 +216,7 @@ async def test_running_no_signals_when_healthy():
 async def test_stop_command_kills_and_marks_stopped():
     fake_proc = object()
     terminal._ASYNC_RESULTS["bg400000"] = _running_record(
-        _proc=fake_proc, output="partial so far\n"
+        _proc=fake_proc, output=CommandOutput("partial so far\n")
     )
     with patch.object(terminal, "terminate_process_tree") as term:
         result = await terminal.stop_command(execution_id="bg400000", identity=_IDENTITY)

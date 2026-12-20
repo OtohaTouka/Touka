@@ -11,16 +11,21 @@ execution_id），審批等待與核准後執行移入背景任務；``get_comma
 審批端點／SSE／前端（/terminal/approve、bash_approval_request 事件）完全不變。
 
 ADR-0293：個人空間是 ``ZonePath``；cwd 經 ``zone_handoff`` 交出到 spawn 回來，路上有連結就不執行。
-行程帶 ``agent_id`` 登記，背景與待審批工作以代理人為鍵保留，重置與刪除時由 ``stop_agent_commands``
-全部停掉；代理人正在重置或刪除時不開新指令（R11）。
+行程帶 ``agent_id`` 登記，背景與待審批工作登記在 ``running_commands``，重置與刪除時由
+``stop_agent_commands`` 全部停掉；代理人正在重置或刪除時不開新指令（R11）。
+
+ADR-0363：前景最長 10 分鐘、背景最長 8 小時。每條指令登記它屬於誰（``running_commands``），刪專案、
+換資料夾、刪對話、停權、登出所有地方、改密碼、靈魂換主人、系統還原時會被停掉；開行程之前與登記之後
+各看一次。輸出只留頭尾（``CommandOutput``），即時輸出照時間合併送（``LiveOutput``）。
 """
 
 import asyncio
+import codecs
 import contextlib
 import json
 import logging
 import uuid
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -46,7 +51,9 @@ from src.services.isolation.agent_command import (
     prepare_command,
     take_grant,
 )
-from src.services.isolation.policy import session_project_root
+from src.services.isolation.policy import session_project_id, session_project_root
+from src.services.isolation.profiles import configured_projects_root
+from src.services.isolation.project_space import structural_scope
 from src.services.isolation.runners import (
     ISOLATION_UNAVAILABLE,
     IsolationUnavailableError,
@@ -61,9 +68,24 @@ from src.services.process_registry import (
     terminate_process_tree,
 )
 from src.services.resource_manager import resource_manager
+from src.services.running_commands import (
+    TURN_MARK_KEY,
+    CalledOffError,
+    CommandOwner,
+    RunningCommand,
+    command_owner,
+    running_commands,
+)
 from src.tools.execution_context import APPROVED_BY_AUTO_REVIEWER
 from src.utils import approval_window
 from src.utils import command_output_file as cof
+from src.utils.command_limits import (
+    BACKGROUND_DEFAULT_SECONDS,
+    FOREGROUND_DEFAULT_SECONDS,
+    MAX_RUNNING_IN_BACKGROUND,
+    time_limit,
+)
+from src.utils.command_output_buffer import CommandOutput, LiveOutput
 from src.utils.command_safety import (
     RUNNABLE_STRATEGIES,
     effective_shell,
@@ -72,9 +94,12 @@ from src.utils.command_safety import (
 )
 from src.utils.isolation_policy import IsolationLevel
 from src.utils.presence import (
+    PARENT_IDENTITY,
+    PARENT_SESSION_ID,
     PARENT_TURN_ENDED,
     blocked_call_suggestion,
     commands_attended,
+    is_subagent_run,
     no_human_followup,
 )
 from src.utils.time_utils import get_current_epoch
@@ -153,27 +178,26 @@ def _is_touka_ui_available() -> bool:
 # 以 execution_id 為鍵；每筆記下 status、agent_id、command、result 與 _task
 # status: approval_pending → running → done | rejected | error
 _ASYNC_RESULTS: dict[str, dict[str, Any]] = {}
-_MAX_ASYNC_RESULTS = 100
-# 代理人（不分大小寫）還沒結束的背景與待審批工作，含被擠出結果存放區的（R11：重置時全部取消）
-_AGENT_TASKS: dict[str, set[asyncio.Task[None]]] = {}
+_MAX_ASYNC_RESULTS = 100  # 只淘汰已經結束的
 _UNFINISHED = ("approval_pending", "running")
 _RESULT_POLL_INTERVAL = 0.05
 _MAX_WAIT_SECONDS = 60
 
 # P2b 長指令 during 監控：
-_FOREGROUND_TIMEOUT = 30      # 前景 inline 執行硬逾時（秒；行為不變）
-_BACKGROUND_TIMEOUT = 600     # 背景執行 backstop 硬逾時（秒）＝兩層看門狗的最後防線
+_FOREGROUND_TIMEOUT = FOREGROUND_DEFAULT_SECONDS  # 沒給 timeout_seconds 時（ADR-0363）
+_BACKGROUND_TIMEOUT = BACKGROUND_DEFAULT_SECONDS
+_READ_BYTES = 64 * 1024       # 一次讀多少輸出（不靠換行切段，一行再長也不會出錯）
 _STALL_THRESHOLD_S = 20       # 閒置（無新輸出）達此秒數 → 諮詢訊號 "stalled"
 _RUNAWAY_BYTES = 256 * 1024   # 累積輸出達此位元組 → 諮詢訊號 "runaway_output"
 _PARTIAL_TAIL_CHARS = 2000    # get_command_result 回傳的部分輸出尾段長度
+_LISTED_COMMAND_CHARS = 200   # 背景指令到上限時，列出正在跑的指令各多長
 _SAVE_WAIT_SECONDS = 10       # stop_command 等背景工作存好已收到的輸出（第 22 項 E2）
 
 
-def _tail(text: str, limit: int = _PARTIAL_TAIL_CHARS) -> str:
-    """回傳字串尾段（部分輸出過長時只給末尾，前面標省略）。"""
-    if len(text) <= limit:
-        return text
-    return "…(truncated)…\n" + text[-limit:]
+def _output_so_far(record: Mapping[str, Any]) -> CommandOutput:
+    """這筆紀錄到目前為止的輸出；還沒開始跑的是空的."""
+    output = record.get("output")
+    return output if isinstance(output, CommandOutput) else CommandOutput()
 
 
 def reset_async_state_for_test() -> None:
@@ -183,48 +207,39 @@ def reset_async_state_for_test() -> None:
         if task is not None and not task.done():
             task.cancel()
     _ASYNC_RESULTS.clear()
-    for tasks in _AGENT_TASKS.values():
-        for task in tasks:
-            task.cancel()
-    _AGENT_TASKS.clear()
+    running_commands.reload_all()
 
 
-def _track_task(identity: AgentIdentity, task: asyncio.Task[None]) -> asyncio.Task[None]:
-    """以代理人為鍵保留背景工作到它結束（R11）."""
-    key = identity.agent_id.casefold()
-    tasks = _AGENT_TASKS.setdefault(key, set())
-    tasks.add(task)
+def _in_background(
+    exec_id: str,
+    record: dict[str, Any],
+    running: RunningCommand,
+    work: Coroutine[Any, Any, None],
+) -> None:
+    """登記結果紀錄並開始背景工作；被停掉時紀錄先改成「已停止」，工作結束才取消登記."""
 
-    def _forget(done: asyncio.Task[None]) -> None:
-        tasks.discard(done)
-        if not tasks and _AGENT_TASKS.get(key) is tasks:
-            del _AGENT_TASKS[key]
+    def _stopped(reason: Exception) -> None:
+        if record["status"] in _UNFINISHED:
+            record["status"] = "stopped"
+            record["result"] = _not_run(record["command"], reason)
 
-    task.add_done_callback(_forget)
-    return task
+    _remember_result(exec_id, record)
+    running.on_stop = _stopped
+    running.task = record["_task"] = asyncio.create_task(work)
+    running.task.add_done_callback(lambda _done: running_commands.remove(running))
 
 
 async def stop_agent_commands(identity: AgentIdentity, *, error: Exception | None = None) -> int:
     """停掉這個代理人的全部指令（ADR-0293 R11；重置、刪除靈魂與自訂模型在動手前呼叫）.
 
-    結果存放區裡還沒結束的紀錄改成 ``stopped``；取消還沒結束的背景與待審批工作（含被擠出存放區
-    的）並等它們收掉自己的行程；再殺掉其他登記的行程（前景指令、互審驗證指令）。之後到操作結束
-    之間，新指令由 ``destructive_ops.is_held`` 擋下。回傳送出終止訊號的行程數。
+    還沒結束的背景與待審批工作：紀錄改成 ``stopped``、取消並等它們收掉自己的行程；再殺掉其他登記的
+    行程（前景指令、互審驗證指令）。之後到操作結束之間，新指令由 ``destructive_ops.is_held`` 擋下。
+    回傳送出終止訊號的行程數。
     子代理結束時也呼叫（ADR-0318、ADR-0333）：那時沒有 hold，子代理身分之後也不再用。
     ``error`` 是寫進紀錄的原因，預設是「正在重置或刪除」；派子代理的那一輪結束時用
     ``ParentTurnEndedError``（ADR-0333）。
     """
-    reason = error if error is not None else AgentBusyError()
-    key = identity.agent_id.casefold()
-    for record in _ASYNC_RESULTS.values():
-        if str(record.get("agent_id", "")).casefold() == key and record["status"] in _UNFINISHED:
-            record["status"] = "stopped"
-            record["result"] = _not_run(record.get("command", ""), reason)
-    tasks = _AGENT_TASKS.pop(key, set())
-    for task in tasks:
-        task.cancel()
-    if tasks:
-        await asyncio.gather(*tasks, return_exceptions=True)
+    await running_commands.stop_agent(identity, error if error is not None else AgentBusyError())
     terminated = await asyncio.to_thread(process_registry.terminate_agent, identity)
     # 已經在寫這個個人空間的存檔（前景指令、它派的子代理）先寫完，
     # 清除之後才不會被寫回去（第 22 項 E2）
@@ -236,11 +251,42 @@ async def stop_agent_commands(identity: AgentIdentity, *, error: Exception | Non
 
 
 def _remember_result(exec_id: str, record: dict[str, Any]) -> None:
-    """寫入結果存放區並維持上限（FIFO 淘汰最舊）。"""
+    """寫入結果存放區並維持上限：淘汰最舊的、已經結束的.
+
+    還在跑的不淘汰（ADR-0363）：跑 8 小時的指令被擠掉的話，靈魂就再也查不到、也停不了它。數量由
+    ``MAX_RUNNING_IN_BACKGROUND`` 與等核准的時限管著。
+    """
     _ASYNC_RESULTS[exec_id] = record
-    while len(_ASYNC_RESULTS) > _MAX_ASYNC_RESULTS:
-        oldest = next(iter(_ASYNC_RESULTS))
-        _ASYNC_RESULTS.pop(oldest, None)
+    finished = [key for key, kept in _ASYNC_RESULTS.items() if kept["status"] not in _UNFINISHED]
+    for key in finished[: max(0, len(_ASYNC_RESULTS) - _MAX_ASYNC_RESULTS)]:
+        del _ASYNC_RESULTS[key]
+
+
+def _too_many_running(identity: AgentIdentity) -> str | None:
+    """這個代理人的背景指令已經到上限：列出正在跑的，讓它等或停掉一個."""
+    mine = [
+        (exec_id, record)
+        for exec_id, record in _ASYNC_RESULTS.items()
+        if record.get("agent_id") == identity.agent_id and record["status"] == "running"
+    ]
+    if len(mine) < MAX_RUNNING_IN_BACKGROUND:
+        return None
+    now = get_current_epoch()
+    return tool_errors.build_tool_error(
+        tool_errors.VALIDATION_ERROR,
+        f"Command was not run: {len(mine)} background commands are already running, "
+        f"and {MAX_RUNNING_IN_BACKGROUND} is the most at one time.",
+        suggestion="Wait for one to finish with get_command_result, or end one with stop_command.",
+        reason="too_many_background_commands",
+        running=[
+            {
+                "execution_id": exec_id,
+                "command": record.get("command", "")[:_LISTED_COMMAND_CHARS],
+                "elapsed_seconds": int(now - record.get("started_at", now)),
+            }
+            for exec_id, record in mine
+        ],
+    )
 
 
 def _pending_payload(exec_id: str, command: str, note: str) -> str:
@@ -260,18 +306,21 @@ def _pending_payload(exec_id: str, command: str, note: str) -> str:
     )
 
 
-def _running_handle_payload(exec_id: str, command: str) -> str:
+def _running_handle_payload(exec_id: str, command: str, seconds: int) -> str:
     """背景執行的 running handle（P2b；非錯誤——executor 不注入時間尾綴）。"""
     return json.dumps(
         {
             "status": "running",
             "execution_id": exec_id,
             "command": command,
-            "message": "Started in the background; it is running now and did NOT block you.",
+            "message": (
+                "Started in the background; it is running now and did NOT block you. "
+                f"It is stopped if it is still running after {seconds} seconds."
+            ),
             "next_step": (
                 f"Call get_command_result(execution_id='{exec_id}') to see progress and "
                 f"partial output (with stall/runaway signals), or "
-                f"stop_command(execution_id='{exec_id}') to terminate it. Nothing is auto-killed."
+                f"stop_command(execution_id='{exec_id}') to terminate it."
             ),
         },
         ensure_ascii=False,
@@ -295,7 +344,7 @@ def _isolation_unavailable(command: str, reason: str) -> str:
 # 指令沒有執行的原因（spawn 前拋出；由呼叫端轉成結構化回覆）
 _NOT_RUN = (
     IsolationUnavailableError, LinkRefusedError, AgentBusyError, ZoneSegmentError,
-    CommandStoppedError,
+    CommandStoppedError, CalledOffError,
 )  # fmt: skip
 
 
@@ -312,6 +361,13 @@ def _not_run(command: str, exc: Exception) -> str:
         )
     if isinstance(exc, ParentTurnEndedError):
         return _turn_ended(command)
+    if isinstance(exc, CalledOffError):
+        return tool_errors.build_tool_error(
+            tool_errors.PERMISSION_DENIED,
+            f"Command was stopped or not run because {exc.why}: {command}",
+            suggestion="Do not retry it in this reply; wait for the user's next message.",
+            reason="command_called_off",
+        )
     if isinstance(exc, CommandStoppedError):
         return tool_errors.build_tool_error(
             tool_errors.PERMISSION_DENIED,
@@ -358,10 +414,15 @@ def _foreground_result(
     output: str,
     duration_ms: int,
     dangerous: bool,
+    owner: CommandOwner,
 ) -> str:
-    """前景指令跑完的回覆；派子代理的那一輪結束時被殺掉的，改說原因（ADR-0333）."""
-    if exit_code < 0 and subagent_turn_over(ctx):
-        return _turn_ended(command)
+    """前景指令跑完的回覆；被停掉的改說原因（那一輪結束 ADR-0333、叫停 ADR-0363）."""
+    if exit_code < 0:
+        if subagent_turn_over(ctx):
+            return _turn_ended(command)
+        called_off = running_commands.called_off(owner)
+        if called_off is not None:
+            return _not_run(command, called_off)
     return _wrap_output(
         command,
         f"[EXIT_CODE: {exit_code}]\n" + output,
@@ -383,8 +444,7 @@ def _running_signals(record: dict[str, Any]) -> list[str]:
     last_out = record.get("last_output_at", record.get("started_at", now))
     if now - last_out >= _STALL_THRESHOLD_S:
         signals.append("stalled")
-    output = record.get("output", "")
-    if len(output.encode("utf-8", "ignore")) >= _RUNAWAY_BYTES:
+    if _output_so_far(record).total_bytes >= _RUNAWAY_BYTES:
         signals.append("runaway_output")
     return signals
 
@@ -399,14 +459,16 @@ def _running_status_payload(execution_id: str, record: dict[str, Any]) -> str:
             "status": "running",
             "execution_id": execution_id,
             "command": record.get("command", ""),
-            "partial_output": _tail(record.get("output", "")),
+            "partial_output": _output_so_far(record).tail(_PARTIAL_TAIL_CHARS),
             "signals": _running_signals(record),
             "elapsed_seconds": int(now - started),
             "idle_seconds": int(now - last_out),
+            "time_limit_seconds": record.get("time_limit"),
             "message": (
-                "Still running; nothing is auto-killed. You may keep waiting, poll again "
-                f"later, or call stop_command(execution_id='{execution_id}') if the signals "
-                "suggest it is stuck (stalled) or looping (runaway_output)."
+                "Still running; the signals never stop it, only the time limit does. You may keep "
+                "waiting, poll again later, or call "
+                f"stop_command(execution_id='{execution_id}') if the signals suggest it is stuck "
+                "(stalled) or looping (runaway_output)."
             ),
         },
         ensure_ascii=False,
@@ -430,8 +492,12 @@ def _requested_save_target(
 
 
 def _save_plan(target: Any, exec_id: str, command: str) -> dict[str, Any]:
+    """開始執行時放進紀錄的 ``_save``；沒要求存（None）就什麼都不放."""
+    if target is None:
+        return {}
     started_at = get_current_epoch()
-    return {"target": target, "exec_id": exec_id, "command": command, "started_at": started_at}
+    plan = {"target": target, "exec_id": exec_id, "command": command, "started_at": started_at}
+    return {"_save": plan}
 
 
 def _settled(note: cof.SaveNote) -> asyncio.Future[cof.SaveNote]:
@@ -440,10 +506,15 @@ def _settled(note: cof.SaveNote) -> asyncio.Future[cof.SaveNote]:
     return future
 
 
+def _kept(output: CommandOutput, text: str) -> CommandOutput:
+    """要存的輸出：收到的那一份；什麼都沒收到時用回覆的文字（例如沒開成的說明）."""
+    return output if output.total_bytes else CommandOutput(text)
+
+
 async def _save_once(
     holder: dict[str, Any],
     *,
-    output: str,
+    output: CommandOutput,
     exit_code: int | None,
     stopped: bool,
     attach: bool = False,
@@ -504,18 +575,70 @@ def _attach_note(record: dict[str, Any], note: cof.SaveNote | None) -> None:
     record["result"] = cof.attach_save_note(str(record.get("result") or ""), note)
 
 
-async def _end_if_called_off(
-    proc: Any, identity: AgentIdentity | None, marks: Mapping[str, Any]
-) -> None:
-    """登記之後再看一次：檢查之後、登記之前開始的重置或停止沒看到這個行程，自己收掉."""
+def _called_off(
+    identity: AgentIdentity | None, marks: Mapping[str, Any], running: RunningCommand | None
+) -> Exception | None:
+    """該不該停：代理人正在重置、按了停止，或它屬於的人、對話、專案變了（ADR-0363）."""
     if identity is not None and destructive_ops.is_held(identity):
-        error: Exception = AgentBusyError()
-    elif request_stopped(marks):
-        error = CommandStoppedError()
-    else:
+        return AgentBusyError()
+    if request_stopped(marks):
+        return CommandStoppedError()
+    return running_commands.called_off(running.owner) if running is not None else None
+
+
+async def _end_if_called_off(
+    proc: Any,
+    identity: AgentIdentity | None,
+    marks: Mapping[str, Any],
+    running: RunningCommand | None,
+) -> None:
+    """登記之後再看一次：檢查之後、登記之前開始的重置、停止或叫停沒看到這個行程，自己收掉."""
+    error = _called_off(identity, marks, running)
+    if error is None:
         return
     await reap_process_tree(proc, terminate_process_tree)
     raise error
+
+
+async def _collect(
+    proc: Any,
+    output: CommandOutput,
+    record: dict[str, Any] | None,
+    send: Callable[[str], Awaitable[Any]] | None,
+) -> None:
+    """讀 stdout（含合併的 stderr）到結束：收進 ``output``，有 ``send`` 時照時間合併送到畫面."""
+    decoder = codecs.getincrementaldecoder("utf-8")("replace")
+    live, clock, more = LiveOutput(), asyncio.get_running_loop().time, True
+    while more:
+        data = None
+        try:
+            async with asyncio.timeout(live.due_in(clock())):
+                data = await proc.stdout.read(_READ_BYTES)
+        except TimeoutError:  # 一陣子沒有新的輸出，先送累積的
+            pass
+        if data is not None:
+            more = bool(data)
+            text = decoder.decode(data, final=not more)
+            output.append(text)
+            if send is not None:
+                live.add(text)
+            if record is not None and more:  # get_command_result 的停滯偵測
+                record["last_output_at"] = get_current_epoch()
+        wait = live.due_in(clock())
+        if send is not None and wait is not None and (wait == 0 or not more):
+            await send(live.take(clock()))
+    await proc.wait()
+
+
+def _shell_argv(shell: str, command: str, cwd: str) -> list[str]:
+    """依平台／環境決定實際命令（三分支收斂為單一 async exec 呼叫）."""
+    if shell == "bash":
+        return ["/bin/bash", "-c", command]
+    if shell == "powershell":
+        return ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command]
+    # --exec：不經發行版的預設 shell，指令只被 bash 讀一次（和審批卡的讀法相同）；
+    # --cd 要在它前面（--exec 之後 wsl.exe 不再解析選項）。ADR-0346 修訂。
+    return ["wsl", "--cd", win_to_wsl_path(cwd), "--exec", "bash", "-c", command]
 
 
 async def _execute_core(
@@ -529,14 +652,15 @@ async def _execute_core(
     record: dict[str, Any] | None = None,
     *,
     scope: CommandScope | None = None,
-    parts: list[str] | None = None,
+    output: CommandOutput | None = None,
     marks: Mapping[str, Any] | None = None,
+    running: RunningCommand | None = None,
 ) -> tuple[int, str, int]:
     """實體指令執行核心（非阻塞 async 子進程：可被 /stop 硬終止）。
 
-    ``timeout`` 為硬逾時秒數（前景 30、背景 backstop 600）。``record`` 非 None（背景
-    模式）時逐行寫入 ``output``／``last_output_at`` 並存 ``_proc``，供
-    get_command_result 回部分輸出＋停滯偵測、stop_command 硬終止。
+    ``timeout`` 為硬逾時秒數（``command_limits``）。``record`` 非 None（背景模式）時放進
+    ``output``、更新 ``last_output_at`` 並存 ``_proc``，供 get_command_result 回部分輸出＋
+    停滯偵測、stop_command 硬終止。
     spawn 前才依 ``scope`` 選隔離 runner（沒有 scope＝層級 none、沒有同意）；拿不到就拋
     ``IsolationUnavailableError``，不執行。回傳 ``(exit_code, output, duration_ms)``。
 
@@ -544,10 +668,12 @@ async def _execute_core(
     ``LinkRefusedError``、不執行。行程帶 scope 的代理人登記；代理人正在重置或刪除時拋
     ``AgentBusyError``（spawn 前查一次；登記後再查一次，被持有就停掉這個行程）。
 
-    ``parts`` 給了就把收到的每一行放進這個 list：被取消時呼叫端還拿得到已收到的輸出（第 22 項 E2）。
+    ``output`` 給了就把輸出收進它：被取消時呼叫端還拿得到已收到的（第 22 項 E2）。它只留頭尾，
+    回傳的文字是它組出來的（ADR-0363）。
 
     ``marks``（``stopping.stop_marks``）是這次執行的停止起點：準備期間按了停止就拋
     ``CommandStoppedError``（spawn 前看一次；登記後再看一次）。登記之後按的停止由停止端點殺。
+    ``running`` 是這條指令的登記：它屬於的人、對話、專案變了就拋 ``CalledOffError``（同樣看兩次）。
     """
     t_start = get_current_epoch()
     # Secret-leakage fix: child shells must NOT inherit Touka credentials
@@ -563,53 +689,31 @@ async def _execute_core(
     if identity is not None and destructive_ops.is_held(identity):
         raise AgentBusyError
 
-    output_parts: list[str] = parts if parts is not None else []
+    collected = output if output is not None else CommandOutput()
+    if record is not None:
+        record["output"] = collected
     exit_code = 0
     proc = None
 
-    async def _run() -> None:
-        """逐行讀取 stdout（含合併的 stderr），即時 live 串流並收集完整輸出。"""
-        assert proc is not None and proc.stdout is not None
-        while True:
-            line = await proc.stdout.readline()
-            if not line:
-                break
-            text = line.decode("utf-8", errors="replace")
-            output_parts.append(text)
-            # P2b：逐行 emit tool_stream，前端 ToolStepTracker 即時 append
-            if emit and call_id:
-                await emit(tool_stream_event(call_id=call_id, chunk=text))
-            # P2b：背景模式逐行更新 record，供 get_command_result 回部分輸出＋停滯偵測
-            if record is not None:
-                record["output"] = "".join(output_parts)
-                record["last_output_at"] = get_current_epoch()
-        await proc.wait()
+    async def _send(chunk: str) -> None:  # P2b：前端 ToolStepTracker 即時 append
+        await emit(tool_stream_event(call_id=call_id, chunk=chunk))
 
     with contextlib.ExitStack() as handoff:
         cwd = handoff.enter_context(
             resource_manager.zone_handoff(drive, HandoffKind.SUBPROCESS_CWD)
         )
-        # 依平台/環境決定實際命令（三分支收斂為單一 async exec 呼叫）
-        if shell == "bash":
-            cmd_args = ["/bin/bash", "-c", command]
-        elif shell == "powershell":
-            cmd_args = [
-                "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command,
-            ]
-        else:
-            # --exec：不經發行版的預設 shell，指令只被 bash 讀一次（和審批卡的讀法相同）；
-            # --cd 要在它前面（--exec 之後 wsl.exe 不再解析選項）。ADR-0346 修訂。
-            cmd_args = ["wsl", "--cd", win_to_wsl_path(cwd), "--exec", "bash", "-c", command]
         prepared = await prepare_command(
-            scope, cmd_args, clean_env, Path(cwd), max_seconds=executor_max_seconds(timeout)
+            scope, _shell_argv(shell, command, cwd), clean_env, Path(cwd),
+            max_seconds=executor_max_seconds(timeout),
         )
         plan = prepared.plan
         try:
             # P5d：以新行程群組啟動，讓逾時／`/stop` 能連坐殺掉衍生的孫進程（避免殘留孤兒）。
             # 群組 kwargs 由 ExecutionBroker 單一入口提供（ADR-0239）。
             try:
-                if request_stopped(marks or {}):
-                    raise CommandStoppedError
+                called_off = _called_off(None, marks or {}, running)
+                if called_off is not None:
+                    raise called_off
                 proc = await spawn_exec(
                     *plan.argv,
                     new_process_group=True,
@@ -626,15 +730,18 @@ async def _execute_core(
             # 登記到「執行中子進程登記表」：/stop 依 session、重置與刪除依代理人硬終止
             process_registry.register(session_id, proc, agent_id=agent_id)
             try:
-                await _end_if_called_off(proc, identity, marks or {})
+                if running is not None:
+                    running.proc = proc
+                await _end_if_called_off(proc, identity, marks or {}, running)
                 # P2b：背景模式把 proc 存進 record，讓 stop_command 能硬終止「這一筆」執行
                 if record is not None:
                     record["_proc"] = proc
-                await asyncio.wait_for(_run(), timeout=timeout)
+                send = _send if emit and call_id else None
+                await asyncio.wait_for(_collect(proc, collected, record, send), timeout=timeout)
             finally:
                 process_registry.unregister(session_id, proc, agent_id=agent_id)
             exit_code = proc.returncode if proc.returncode is not None else -1
-        except (AgentBusyError, CommandStoppedError):
+        except (AgentBusyError, CommandStoppedError, CalledOffError):
             prepared.report()
             raise
         except asyncio.CancelledError:
@@ -648,20 +755,21 @@ async def _execute_core(
             if proc is not None:
                 # P5d：連坐殺整個行程群組（含孫進程）；在執行緒裡殺、有界等待回收，被取消時照樣拋出
                 await reap_process_tree(proc, terminate_process_tree)
-            output_parts.append(f"\nError: Command timed out after {timeout} seconds.")
+            collected.append(f"\nError: Command timed out after {timeout} seconds.")
             exit_code = -1
         except Exception as e:
             logger.exception("🔥 Terminal execution exception")
-            output_parts.append(f"Unexpected Error: {str(e)}")
+            if proc is not None and proc.returncode is None:  # 讀到一半出錯，行程不能留著
+                await reap_process_tree(proc, terminate_process_tree)
+            collected.append(f"Unexpected Error: {str(e)}")
             exit_code = -1
 
-    output = "".join(output_parts)
     prepared.report()
-    hint = prepared.port_hint(exit_code, f"{command}\n{output}")
+    hint = prepared.port_hint(exit_code, f"{command}\n{collected.text()}")
     if hint:
-        output += f"\n{hint}\n"
+        collected.append(f"\n{hint}\n")
     duration_ms = int((get_current_epoch() - t_start) * 1000)
-    return (exit_code, output, duration_ms)
+    return (exit_code, collected.text(), duration_ms)
 
 
 def _push_result_safely(
@@ -689,6 +797,8 @@ async def _approve_then_execute(
     session_id: str | None,
     scope: CommandScope,
     marks: Mapping[str, Any],
+    seconds: int,
+    running: RunningCommand,
 ) -> None:
     """背景任務：等待審批（沿用既有 request_approval），核准才執行並存結果。
 
@@ -697,7 +807,7 @@ async def _approve_then_execute(
     record = _ASYNC_RESULTS.get(exec_id)
     if record is None:  # 已被淘汰／重置
         return
-    parts: list[str] = []
+    output = CommandOutput()
     try:
         import src.routers.terminal as terminal_router
         # 送出畫好的指令（看不見的字變記號，ADR-0347）；核准後執行的仍是原字串
@@ -725,30 +835,30 @@ async def _approve_then_execute(
             _push_result_safely(exec_id, identity, command, -1, "rejected or timed out", 0)
             return
 
-        record["status"] = "running"
-        if record.get("_save_target") is not None:
-            record["_save"] = _save_plan(record["_save_target"], exec_id, command)
-        exit_code, output, duration_ms = await _execute_core(
-            command, env, drive, session_id, scope=scope, parts=parts, marks=marks
+        now = get_current_epoch()
+        record.update(status="running", started_at=now, last_output_at=now, time_limit=seconds)
+        record.update(_save_plan(record.get("_save_target"), exec_id, command))
+        exit_code, text, duration_ms = await _execute_core(
+            command, env, drive, session_id, timeout=seconds, record=record, scope=scope,
+            output=output, marks=marks, running=running,
         )
-        _push_result_safely(exec_id, identity, command, exit_code, output, duration_ms)
+        _push_result_safely(exec_id, identity, command, exit_code, text, duration_ms)
         header = f"[EXIT_CODE: {exit_code}]\n"
         record["status"] = "done"
         record["result"] = _wrap_output(
             command,
-            header + output,
+            header + text,
             exit_code=exit_code,
             duration_ms=duration_ms,
             dangerous=True,
             _approved=True,
         )
         # 結果先定案再存（第 22 項 E2）：存檔途中按停止，跑完的指令不會變成「已停止」
-        await _save_once(record, output=output, exit_code=exit_code, stopped=False, attach=True)
+        saved = _kept(output, text)
+        await _save_once(record, output=saved, exit_code=exit_code, stopped=False, attach=True)
     except asyncio.CancelledError:
-        # 被停止（stop_command、重置、派它的那一輪結束）：存下已收到的輸出（第 22 項 E2）
-        await _save_once(
-            record, output="".join(parts), exit_code=None, stopped=True, attach=True
-        )
+        # 被停止（stop_command、重置、派它的那一輪結束、叫停）：存下已收到的輸出（第 22 項 E2）
+        await _save_once(record, output=output, exit_code=None, stopped=True, attach=True)
         raise
     except _NOT_RUN as exc:
         record["status"] = "error"
@@ -769,8 +879,9 @@ async def _run_background(
     dangerous: bool = False,
     scope: CommandScope | None = None,
     marks: Mapping[str, Any] | None = None,
+    running: RunningCommand | None = None,
 ) -> None:
-    """背景任務：執行長指令、逐步更新 record（不阻塞；backstop 硬逾時 600s＝最後防線）。
+    """背景任務：執行長指令、逐步更新 record（不阻塞；硬逾時照紀錄的 ``time_limit``）。
 
     dangerous：透傳危險旗標至完成卡 ``_wrap_output``——互動 CONFIRM 經統一 broker 預核准
     後的背景執行（ADR-0143 H2 × ADR-0125）須於完成卡保留 ⚠️ [危險] 徽章（觀測面誠實、
@@ -780,38 +891,41 @@ async def _run_background(
     if record is None:  # 已被淘汰／重置
         return
     try:
-        exit_code, output, duration_ms = await _execute_core(
+        exit_code, text, duration_ms = await _execute_core(
             command,
             env,
             drive,
             session_id,
-            timeout=_BACKGROUND_TIMEOUT,
+            timeout=record.get("time_limit", _BACKGROUND_TIMEOUT),
             record=record,
             scope=scope,
+            output=_output_so_far(record),
             marks=marks,
+            running=running,
         )
+        saved = _kept(_output_so_far(record), text)
         if record.get("status") == "stopped":
             # 已被 stop_command 終止並定案 → 勿覆寫；要存的話照「已停止」存（第 22 項 E2）
-            await _save_once(record, output=output, exit_code=None, stopped=True, attach=True)
+            await _save_once(record, output=saved, exit_code=None, stopped=True, attach=True)
             return
-        _push_result_safely(exec_id, identity, command, exit_code, output, duration_ms)
+        _push_result_safely(exec_id, identity, command, exit_code, text, duration_ms)
         header = f"[EXIT_CODE: {exit_code}]\n"
         record["status"] = "done"
         record["result"] = _wrap_output(
             command,
-            header + output,
+            header + text,
             exit_code=exit_code,
             duration_ms=duration_ms,
             dangerous=dangerous,
             _approved=True,
         )
         # 結果先定案再存（第 22 項 E2）：存檔途中按停止，跑完的指令不會變成「已停止」
-        await _save_once(record, output=output, exit_code=exit_code, stopped=False, attach=True)
+        await _save_once(record, output=saved, exit_code=exit_code, stopped=False, attach=True)
     except asyncio.CancelledError:
         # 被停止：存下已收到的輸出，附到已定案的結果上（第 22 項 E2）
         await _save_once(
             record,
-            output=str(record.get("output") or ""),
+            output=_output_so_far(record),
             exit_code=None,
             stopped=True,
             attach=True,
@@ -827,12 +941,48 @@ async def _run_background(
             record["result"] = tool_errors.from_exception(exc, "background command execution")
 
 
+def _owner(
+    identity: AgentIdentity,
+    ctx: Any,
+    session_id: str | None,
+    project_id: str | None,
+    project_root: Path | None,
+    since: int,
+) -> CommandOwner:
+    """這條指令屬於誰（ADR-0363）；子代理的也算在派它的對話、靈魂與人頭上."""
+    space = structural_scope(project_root, configured_projects_root())
+    dispatcher = ctx.get(PARENT_IDENTITY)
+    return command_owner(
+        identity,
+        user_id=ctx.get("human_principal_id"),
+        sessions=(session_id, ctx.get(PARENT_SESSION_ID)),
+        project_id=project_id,
+        folder=space.name if space.dedicated else None,
+        since=since,
+        turn_since=ctx.get(TURN_MARK_KEY),
+        dispatcher=dispatcher if isinstance(dispatcher, AgentIdentity) else None,
+    )
+
+
+def _refused_at_start(
+    command: str, identity: AgentIdentity, ctx: Any, owner: CommandOwner, *, background: bool
+) -> str | None:
+    """開指令前再確認一次：審查員回覆期間，派它的那一輪可能結束、它屬於的專案可能變了."""
+    if subagent_turn_over(ctx):  # ADR-0333
+        return _turn_ended(command)
+    called_off = running_commands.called_off(owner)
+    if called_off is not None:
+        return _not_run(command, called_off)
+    return _too_many_running(identity) if background else None
+
+
 async def execute_command(
     command: str,
     identity: AgentIdentity,
     env: str = "powershell",
     background: bool = False,
     save_output: bool = False,
+    timeout_seconds: int | None = None,
     **kwargs: Any,
 ) -> str:
     """終端機指令執行（Identity & Policy Aware、**非同步審批**）.
@@ -849,14 +999,24 @@ async def execute_command(
         background: True＝長指令背景執行、立即回 running handle 不阻塞（P2b）。
         save_output: True＝把 Touka 收到的完整輸出存進個人空間的 ``outputs/commands/``，結果附
             位置、大小與 sha256（第 22 項 E2）；被停止的存下已收到的部分。要不要核准照舊只看指令。
+        timeout_seconds: 跑多久還沒結束就停（``command_limits``，ADR-0363）：前景 1～600、沒給 120；
+            背景 60～28,800、沒給 600，子代理與無痕對話的背景最多 600。
         **kwargs (Any): 其他參數，包含 is_toukasoul (核心標記) 與 is_custom.
 
     Returns:
         str: 執行結果 Markdown、approval_pending JSON 或結構化錯誤.
     """
+    since = running_commands.mark()  # 讀專案之前：之後才換資料夾、刪專案的都算數（ADR-0363）
     if destructive_ops.is_held(identity):  # 正在重置或刪除：不開新指令（R11）
         return _not_run(command, AgentBusyError())
     ctx = kwargs.get("_ctx") or {}
+    short = is_subagent_run(ctx, identity) or bool(ctx.get("incognito"))
+    seconds = time_limit(timeout_seconds, background=background, short=short)
+    if isinstance(seconds, str):
+        return tool_errors.build_tool_error(
+            tool_errors.VALIDATION_ERROR, f"Command was not run: {seconds}",
+            suggestion="Call it again with a value in that range, or leave timeout_seconds out.",
+        )
     try:
         drive = _command_drive(identity, ctx)
     except (LinkRefusedError, ZoneSegmentError) as exc:
@@ -871,7 +1031,9 @@ async def execute_command(
         tool="execute_command",
         args={"command": command, "env": env},
     )
+    project_id = await session_project_id(ctx, session_id)
     project_root = await session_project_root(ctx, session_id)
+    owner = _owner(identity, ctx, session_id, project_id, project_root, since)
     scope = await command_scope(identity, project_root, grant, attended=commands_attended(ctx))
 
     # --- 🛡️ 統一安全政策核查 (SSOT Permission Gate) ---
@@ -898,9 +1060,9 @@ async def execute_command(
             suggestion="Use the file verbs (read/write/edit) or propose a safer command.",
             reason="policy_block",
         )
-    # 開指令前再確認一次：審查員回覆期間派子代理的那一輪結束了，就不開（ADR-0333）
-    if subagent_turn_over(ctx):
-        return _turn_ended(command)
+    refused = _refused_at_start(command, identity, ctx, owner, background=background)
+    if refused:  # 到登記之前沒有 await：同時開好幾個也數得準
+        return refused
 
     dangerous = strategy != "ALLOW"
     exec_id = str(uuid.uuid4())[:8]
@@ -946,15 +1108,11 @@ async def execute_command(
             "result": None,
             "_save_target": save_target,  # 核准後開始執行時才放 _save
         }
-        _remember_result(exec_id, record)
-        record["_task"] = _track_task(
-            identity,
-            asyncio.create_task(
-                _approve_then_execute(
-                    exec_id, command, env, identity, drive, session_id, scope, marks
-                )
-            ),
+        running = running_commands.add(owner)
+        work = _approve_then_execute(
+            exec_id, command, env, identity, drive, session_id, scope, marks, seconds, running
         )
+        _in_background(exec_id, record, running, work)
         return _pending_payload(
             exec_id,
             command,
@@ -970,53 +1128,57 @@ async def execute_command(
             "agent_id": identity.agent_id,
             "command": command,
             "result": None,
-            "output": "",
+            "output": CommandOutput(),
             "started_at": now,
             "last_output_at": now,
+            "time_limit": seconds,
             "_proc": None,
+            **_save_plan(save_target, exec_id, command),
         }
-        if save_target is not None:
-            bg_record["_save"] = _save_plan(save_target, exec_id, command)
-        _remember_result(exec_id, bg_record)
-        bg_record["_task"] = _track_task(
-            identity,
-            asyncio.create_task(
-                _run_background(
-                    exec_id, command, env, identity, drive, session_id, dangerous, scope, marks
-                )
-            ),
+        running = running_commands.add(owner)
+        work = _run_background(
+            exec_id, command, env, identity, drive, session_id, dangerous, scope, marks, running
         )
-        return _running_handle_payload(exec_id, command)
+        _in_background(exec_id, bg_record, running, work)
+        return _running_handle_payload(exec_id, command, seconds)
 
     # 4. 安全指令（前景）：立即執行（行為與舊 bash 相同）
-    holder: dict[str, Any] = {}
-    if save_target is not None:
-        holder["_save"] = _save_plan(save_target, exec_id, command)
-    parts: list[str] = []
+    holder = _save_plan(save_target, exec_id, command)
+    output = CommandOutput()
+    running = running_commands.add(owner)
     try:
-        exit_code, output, duration_ms = await _execute_core(
+        exit_code, text, duration_ms = await _execute_core(
             command,
             env,
             drive,
             session_id,
             emit=kwargs.get("_emit_event"),
             call_id=kwargs.get("_call_id"),
+            timeout=seconds,
             scope=scope,
-            parts=parts,
+            output=output,
             marks=marks,
+            running=running,
         )
     except _NOT_RUN as exc:
         return _not_run(command, exc)
     except asyncio.CancelledError:
         # 整輪被停止：結果不會回給模型，已收到的輸出照樣存（第 22 項 E2）
-        await _save_once(holder, output="".join(parts), exit_code=None, stopped=True)
+        await _save_once(holder, output=output, exit_code=None, stopped=True)
         raise
-    _push_result_safely(exec_id, identity, command, exit_code, output, duration_ms)
-    result = _foreground_result(command, ctx, exit_code, output, duration_ms, dangerous)
-    # 結果先定案再存（第 22 項 E2）；派它的那一輪結束而被收掉的，照「已停止」存
-    stopped = exit_code < 0 and subagent_turn_over(ctx)
+    finally:
+        running_commands.remove(running)
+    _push_result_safely(exec_id, identity, command, exit_code, text, duration_ms)
+    result = _foreground_result(command, ctx, exit_code, text, duration_ms, dangerous, owner)
+    # 結果先定案再存（第 22 項 E2）；派它的那一輪結束或被叫停而收掉的，照「已停止」存
+    stopped = exit_code < 0 and (
+        subagent_turn_over(ctx) or running_commands.called_off(owner) is not None
+    )
     note = await _save_once(
-        holder, output=output, exit_code=None if stopped else exit_code, stopped=stopped
+        holder,
+        output=_kept(output, text),
+        exit_code=None if stopped else exit_code,
+        stopped=stopped,
     )
     return _with_note(result, note)
 
@@ -1105,7 +1267,7 @@ async def stop_command(execution_id: str, **kwargs: Any) -> str:
     record["status"] = "stopped"
     record["result"] = tool_errors.build_tool_success(
         f"Command stopped by request: {record.get('command', '')}",
-        preview=_tail(record.get("output", "")) or None,
+        preview=_output_so_far(record).tail(_PARTIAL_TAIL_CHARS) or None,
         execution_id=execution_id,
     )
     task = record.get("_task")
@@ -1182,9 +1344,12 @@ EXECUTE_COMMAND_SCHEMA = {
             + "。安全指令立即"
             "執行並回結果；危險指令回 approval_pending（含 execution_id）——不會"
             "卡住你，可先做其他事，之後用 get_command_result 取結果（核准與否由"
-            "使用者在 ToukaUI 決定）。長時間指令（測試套件／建置）設 background=true "
-            "於背景執行、立即回 running（含 execution_id）不阻塞你——之後用 "
-            "get_command_result 看進度與部分輸出、必要時 stop_command 終止。跑測試或"
+            "使用者在 ToukaUI 決定）。會等它跑完的指令沒給 timeout_seconds 時最多 120 秒，"
+            "測試或建置要久一點就自己給（最多 600）。更久的指令設 background=true 於背景"
+            "執行、立即回 running（含 execution_id）不阻塞你（沒給 timeout_seconds 時最多 600 "
+            "秒，可以給到 28800），之後用 get_command_result 看進度與部分輸出、必要時 "
+            "stop_command 終止；同時最多 4 個。使用者按停止時，這段對話的背景指令也會一起停。"
+            "跑測試或"
             "需要留證據時一定要設 save_output=true：Touka 把完整輸出存成檔案並附 sha256，"
             "不要自己用 > 導進檔案或手抄。何時不要"
             "用：單純讀寫檔案請優先用檔案動詞（read／write／edit 等——更安全、可審計、免核准）。"
@@ -1205,6 +1370,15 @@ EXECUTE_COMMAND_SCHEMA = {
                     "description": (
                         "長時間指令設 true：背景執行、立即回 running handle 不阻塞；"
                         "用 get_command_result 追蹤、stop_command 終止"
+                    ),
+                },
+                "timeout_seconds": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 28800,
+                    "description": (
+                        "跑這麼久還沒結束就停掉（秒）。一般 1～600、沒給是 120；background=true 時 "
+                        "60～28800、沒給是 600（子代理與無痕對話最多 600）"
                     ),
                 },
                 "save_output": {

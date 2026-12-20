@@ -260,9 +260,10 @@ def test_executor_spec_is_net_strict_exactly_when_it_has_tcp(tmp_path, features,
 
 
 @pytest.mark.parametrize(
-    ("local", "expected"), [(None, MAX_SECONDS), (0.05, 31), (30, 60), (600, 630), (5000, 900)]
+    ("local", "expected"),
+    [(None, MAX_SECONDS), (0.05, 31), (30, 60), (600, 630), (28_800, 28_830), (99_999, 28_830)],
 )
-def test_max_seconds_is_the_local_timeout_plus_30_capped_at_900(local, expected):
+def test_max_seconds_is_the_local_timeout_plus_30_capped_at_eight_hours(local, expected):
     assert executor_max_seconds(local) == expected
 
 
@@ -489,7 +490,7 @@ class _DoneProc:
         self._lines = output.splitlines(keepends=True)
         self._output = output
 
-    async def readline(self) -> bytes:
+    async def read(self, _size: int = -1) -> bytes:
         return self._lines.pop(0) if self._lines else b""
 
     async def wait(self) -> int:
@@ -548,7 +549,7 @@ async def test_terminal_out_of_executor_scope_is_refused_not_downgraded(monkeypa
 
 async def test_terminal_and_verification_tell_the_executor_their_timeout(monkeypatch, tmp_path):
     _monitor_double, spawned = _terminal_in_the_executor(monkeypatch, tmp_path)
-    await _execute()  # 前景 30 秒
+    await _execute()  # 前景沒給秒數：120 秒
 
     async def _allow(_cmd: str) -> None:
         return None
@@ -558,7 +559,7 @@ async def test_terminal_and_verification_tell_the_executor_their_timeout(monkeyp
         artifact_root=resource_manager.agent_drive(ALICE), command_gate=_allow,
         identity=ALICE, timeout_seconds=45,
     )
-    assert [request["start"]["max_seconds"] for _argv, request in spawned.calls] == [60, 75]
+    assert [request["start"]["max_seconds"] for _argv, request in spawned.calls] == [150, 75]
 
 
 # --- 埠提示：代理人自己用封鎖埠起服務失敗時，提示「請換埠」 -----------------------

@@ -5,7 +5,9 @@
 - 執行器那一層（``<state_root>/agents/<id>/{home,tmp}``，只掛在執行器）：proxy 碰不到，走既有的
   START（kind agents、owner 是這個 ID、cwd 是它的 personal_drive）跑固定的清除指令；Landlock 只給它
   自己的 home、tmp 與 personal_drive。不是代理人的程式，所以不需要同意；只用執行器、不降級。
-- 部署預期是執行器時，執行器不能用、清不乾淨或逾時都拋 ``HomeWipeError``，呼叫端擋下刪除。
+- 執行器那一層清之前，先請執行器停掉這個 owner 還在跑的全部行程並等回收（``_stop_running``，
+  ADR-0363）：指令可以跑 8 小時，proxy 等到的又只是 relay 結束，不先停會一邊清一邊又被寫回來。
+- 部署預期是執行器時，執行器不能用、停不掉、清不乾淨或逾時都拋 ``HomeWipeError``，呼叫端擋下刪除。
 - 專用空間的專案（``wipe_project_home``）：只有執行器那一層（``<state_root>/project/<資料夾名>``），
   START 是 kind project（cwd 是專案根）；READY 的專案根不對或掃描不過都拒絕。登記前呼叫（清不掉
   就不登記）。
@@ -24,7 +26,9 @@ from memory_server.utils.no_follow import ZoneLinkRefusedError
 from memory_server.utils.zone_paths import HandoffKind, is_zone_segment
 
 from src.services.execution_broker import spawn_exec
+from src.services.isolation.executor_client import stop_owner
 from src.services.isolation.profiles import (
+    EXECUTOR_KINDS,
     ProfileError,
     build_agent_command_profile,
     build_project_command_profile,
@@ -133,6 +137,7 @@ async def _plan_wipe(
     """取得執行器、組清除指令；組不出來拋 ``HomeWipeError``（``OSError`` 留給呼叫端分類）."""
     try:
         acquired = await runner_broker.acquire_maintenance(source)
+        await _stop_running(acquired.profile)
         if before_plan is not None:
             before_plan()
         env = acquired.profile.env_set
@@ -144,6 +149,16 @@ async def _plan_wipe(
         return acquired, acquired.runner.plan(request)
     except (IsolationUnavailableError, ProfileError) as exc:
         raise HomeWipeError(getattr(exc, "reason", None) or "isolation_unavailable") from exc
+
+
+async def _stop_running(profile: SandboxProfile) -> None:
+    """還在用這個 HOME 的行程全部停掉、等執行器回收；確定沒了才往下清."""
+    directory, kind = current_layout().executor_dir, EXECUTOR_KINDS.get(profile.name)
+    if directory is None or kind is None or profile.owner is None:
+        raise HomeWipeError("isolation_unavailable")
+    ports = isolation_monitor.block_ports("executor")
+    if not await stop_owner(directory, ports, kind, profile.owner):
+        raise HomeWipeError("commands_still_running")
 
 
 async def _spawn_wipe(acquired: Acquired, plan: LaunchPlan) -> asyncio.subprocess.Process:

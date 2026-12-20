@@ -18,6 +18,7 @@ from src.services.auto_reviewer import BreakerScope
 from src.services.completion import PURPOSE_INLINE_COMPLETION, thinking_profile_for
 from src.services.model_manager import model_manager
 from src.services.proxy_service import process_proxy_request
+from src.services.running_commands import TURN_MARK_KEY
 from src.utils.async_db import PLACEHOLDER_PROJECT_ID, SessionPersistenceError, session_service
 from src.utils.auth_mode import request_is_incognito
 from src.utils.presence import TURN_BREAKER_SCOPE
@@ -72,6 +73,7 @@ def _apply_chat_request_context(
             identity.agent_id if identity.is_human else None,
         ),
     )
+    ctx[TURN_MARK_KEY] = getattr(fast_request.state, TURN_MARK_KEY, None)  # 指令的起點（ADR-0363）
     ctx["headers"] = {k.lower(): v for k, v in fast_request.headers.items()}
     ctx[THINKING_PROFILE_KEY] = _client_thinking_profile(ctx["headers"])  # 只有 ClaudeAdapter 讀
     # ADR-0081：UI 對話端點顯式啟用可恢復串流（heartbeat／內部呼叫不設此旗標）

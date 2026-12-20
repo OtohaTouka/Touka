@@ -1,8 +1,8 @@
 """指令輸出存成檔案的純函式（第 22 項 E2；禁令 18）.
 
-靈魂跑測試要留證據時，叫 Touka 把那次指令的完整輸出存成檔案，證據不經過模型的手。這裡組檔名、
-頭尾截斷、檔頭、算指紋、挑要刪的舊檔，以及把存檔位置附到工具結果上；寫檔在
-``services/command_output_store.py``。
+靈魂跑測試要留證據時，叫 Touka 把那次指令的完整輸出存成檔案，證據不經過模型的手。這裡
+組檔名與檔頭（頭尾截斷在 ``command_output_buffer``）、算指紋、挑要刪的舊檔，以及把存檔位置
+附到工具結果上；寫檔在 ``services/command_output_store.py``。
 """
 
 from __future__ import annotations
@@ -11,14 +11,15 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
 from src.services import tool_errors
 from src.utils.presence import SUBAGENT_ID_PREFIX
 from src.utils.time_utils import format_epoch_to_compact_utc, format_epoch_to_iso
 
-MAX_SAVED_OUTPUT_BYTES: Final = 5 * 1024 * 1024  # 單一檔案的輸出上限
-SAVED_HEAD_BYTES: Final = 1024 * 1024  # 超過時保留的開頭；其餘留給結尾（測試摘要通常在最後）
+if TYPE_CHECKING:
+    from src.utils.command_output_buffer import CommandOutput
+
 MAX_SAVED_OUTPUT_FILES: Final = 50  # 每個個人空間保留最新的這麼多個
 COMMANDS_DIR: Final = "commands"  # 在個人空間的 outputs 底下
 OUTPUT_MARKER: Final = "----- output -----\n"
@@ -80,31 +81,6 @@ def subagent_tag(agent_id: str) -> str | None:
     return match.group(1) if match else None
 
 
-def _char_start(data: bytes, index: int) -> int:
-    """往後找到 UTF-8 字元的開頭（略過接續位元組）."""
-    while index < len(data) and data[index] & 0xC0 == 0x80:
-        index += 1
-    return index
-
-
-def _char_end(data: bytes, index: int) -> int:
-    """往前退到 UTF-8 字元的開頭，讓 ``data[:index]`` 不會切開字元."""
-    while index > 0 and data[index] & 0xC0 == 0x80:
-        index -= 1
-    return index
-
-
-def fit_output(data: bytes) -> tuple[bytes, int]:
-    """超過上限時保留開頭與結尾、中間註明省略多少；回（內容, 省略的位元組數）."""
-    if len(data) <= MAX_SAVED_OUTPUT_BYTES:
-        return data, 0
-    head_end = _char_end(data, SAVED_HEAD_BYTES)
-    tail_start = _char_start(data, len(data) - (MAX_SAVED_OUTPUT_BYTES - SAVED_HEAD_BYTES))
-    omitted = tail_start - head_end
-    marker = f"\n…[{omitted} bytes omitted]…\n".encode()
-    return data[:head_end] + marker + data[tail_start:], omitted
-
-
 def build_saved_file(
     *,
     command: str,
@@ -112,14 +88,13 @@ def build_saved_file(
     stopped: bool,
     started_at: float,
     finished_at: float,
-    output: str,
+    output: CommandOutput,
 ) -> bytes:
-    """檔頭（指令、結束碼、開始與結束時間、位元組數）＋ Touka 收到的輸出（位元組照原樣）.
+    """檔頭（指令、結束碼、開始與結束時間、位元組數）＋ Touka 收到的輸出（太長時只有頭尾）.
 
     指令用 ASCII 跳脫寫成一行：U+2028 這類會被當成換行的字元偽造不了檔頭的其他行。
     """
-    raw = output.encode("utf-8", errors="replace")
-    body, omitted = fit_output(raw)
+    body, omitted = output.body()
     status = "stopped (output so far)" if stopped else str(exit_code)
     lines = [
         "Touka command output",
@@ -127,7 +102,7 @@ def build_saved_file(
         f"exit_code: {status}",
         f"started_at: {format_epoch_to_iso(started_at)}",
         f"finished_at: {format_epoch_to_iso(finished_at)}",
-        f"output_bytes: {len(raw)} (omitted {omitted})",
+        f"output_bytes: {output.total_bytes} (omitted {omitted})",
     ]
     return ("\n".join(lines) + "\n" + OUTPUT_MARKER).encode("ascii") + body
 

@@ -30,7 +30,7 @@ import threading
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Protocol, TypeGuard
+from typing import TYPE_CHECKING, NamedTuple, Protocol, TypeGuard
 
 if TYPE_CHECKING:
     import re
@@ -48,7 +48,7 @@ CHUNK_BYTES = 64 * 1024
 MAX_STDIN_FRAMES = 16
 HELLO_KEYS = frozenset({"v", "token", "block_ports", "mode"})
 type Hello = tuple[str, frozenset[int]]  # 通過的 HELLO：（mode、封鎖埠）
-MODES = frozenset({"health", "exec"})
+MODES = frozenset({"health", "exec", "stop"})
 START_KEYS = frozenset({"argv", "cwd", "env", "spec", "kind", "owner", "io", "max_seconds"})
 # merged：stderr 併進 stdout（指令）；stdio：stdin 照轉、stderr 另外送 ERR（MCP 伺服器、演化驗證）
 IO_MODES = frozenset({"merged", "stdio"})
@@ -65,6 +65,11 @@ KIND_LAYOUT: dict[str, tuple[str, tuple[str, ...]]] = {
     "project": (PROJECT_ROOT_NAME, ()),
 }
 PROJECT_KIND = "project"
+# 代理人與專案的指令明確要求時可以跑到背景上限 8 小時（加 proxy 逾時的 30 秒緩衝，ADR-0363）；沒給
+# 秒數、演化與 MCP 照舊 ``MAX_SECONDS``。也只有這兩種能由 proxy 整個停掉（``serve_stop``）
+LONG_MAX_SECONDS = 8 * 3600 + 30
+LONG_KINDS = frozenset({"agents", PROJECT_KIND})
+STOP_KEYS = frozenset({"kind", "owner"})
 MCP_KIND = "mcp"  # 沒有資料的目標（見模組說明）；程式資料夾和 kind evolution 的目標同一個位置
 CODE_KIND = "evolution"
 KINDS = (*KIND_LAYOUT, MCP_KIND)
@@ -189,6 +194,18 @@ class SpecModule(Protocol):
         ...
 
 
+class CalledOff(Exception):
+    """START 通過之後、啟動之前，proxy 已經要求停掉這個 kind＋owner 的全部指令."""
+
+
+class Claim(NamedTuple):
+    """一條指令算在誰頭上；``stops`` 是通過 START 時這個 owner 被停過幾次."""
+
+    kind: str
+    owner: str
+    stops: int
+
+
 class Rejected(Exception):
     """START 不合格；``reason`` 只寫進 log，回給 relay 的一律是 ERROR rejected。"""
 
@@ -225,7 +242,7 @@ class StartPlan:
     """驗證過的 START（spec 已改寫 ``parent_pid``；``root`` 是目標所在的讀寫 root）.
 
     ``max_seconds`` 0 是沒有時限；``code`` 是 kind ``mcp`` 的程式資料夾（唯讀＋執行），
-    ``code_root`` 是它所在的讀寫 root（``managed``）；``kind`` 是 START 的 kind。
+    ``code_root`` 是它所在的讀寫 root（``managed``）；``kind``、``owner`` 照 START。
     """
 
     argv: tuple[str, ...]
@@ -241,6 +258,7 @@ class StartPlan:
     code: str | None = None
     code_root: str | None = None
     kind: str = ""
+    owner: str = ""
 
 
 # ── 伺服器的型別 ──────────────────────────────────────────────────────────────────────
@@ -301,6 +319,14 @@ class SessionHost(Protocol):
         """HELLO 的權杖對不對（常數時間比對）."""
         ...
 
+    def admit(self, kind: str, owner: str) -> Claim:
+        """START 通過了：記下這個 owner 到現在被停過幾次."""
+        ...
+
+    async def stop_owner(self, kind: str, owner: str) -> dict[str, object]:
+        """停掉這個 kind＋owner 的全部行程並等回收（回 EXIT 的內容）."""
+        ...
+
     async def prepare(self, plan: StartPlan) -> None:
         """START 前修路徑鏈、建 home／tmp；不行拋 ``Rejected``."""
         ...
@@ -309,8 +335,10 @@ class SessionHost(Protocol):
         """共用網路規則集的複本（呼叫端負責關）；不借就回 None."""
         ...
 
-    async def launch(self, exec_id: str, argv: list[str], **kwargs: object) -> ChildProcess:
-        """先登記 exec id 再啟動啟動器；失敗拋 OSError."""
+    async def launch(
+        self, exec_id: str, argv: list[str], *, claim: Claim, **kwargs: object
+    ) -> ChildProcess:
+        """先登記 exec id 再啟動啟動器；失敗拋 OSError，期間被停過拋 ``CalledOff``."""
         ...
 
     def kill_group(self, pid: int) -> None:
@@ -412,13 +440,18 @@ def _spec(
     return parsed, code
 
 
+def seconds_limit(kind: str, io: str) -> int:
+    """明確要求時最多幾秒：代理人與專案的指令（merged）8 小時，其他 900 秒."""
+    return LONG_MAX_SECONDS if kind in LONG_KINDS and io == "merged" else MAX_SECONDS
+
+
 def _seconds_allowed(seconds: object, kind: str, io: str) -> bool:
-    """1～900；0（沒有時限）只准常駐的 kind ``mcp`` 加 ``stdio``（演化驗證走 stdio 也要時限）。"""
+    """1～``seconds_limit``；0（沒有時限）只准常駐的 kind ``mcp`` 加 ``stdio``."""
     if type(seconds) is not int:
         return False
     if seconds == 0:
         return kind == MCP_KIND and io == "stdio"
-    return 1 <= seconds <= MAX_SECONDS
+    return 1 <= seconds <= seconds_limit(kind, io)
 
 
 def check_start(
@@ -460,7 +493,7 @@ def check_start(
     code_root, folder = code or (None, None)
     return StartPlan(
         argv, target, environment, data, parsed.block_ports, root, home, tmp, seconds, io,
-        folder, code_root, kind,
+        folder, code_root, kind, owner,
     )
 
 
@@ -548,30 +581,56 @@ async def handshake(host: SessionHost, io: FrameIO) -> Hello | None:
     return hello
 
 
-async def serve_exec(host: SessionHost, io: FrameIO, ports: frozenset[int]) -> None:
-    """READY 之後：收 START、驗證、準備資料夾，跑完一條指令。"""
-    framing = host.framing
+async def _start_document(io: FrameIO) -> dict[str, object] | None:
+    """READY 之後的 START；斷線、逾時或格式不對回 None（後兩種已回 ERROR）."""
+    framing = io.framing
     try:
         frame = await asyncio.wait_for(io.read(), START_SECONDS)
         if frame is None:
-            return
-        document = framing.decode_json(frame) if frame.kind == framing.START else None
+            return None
+        if frame.kind == framing.START:
+            return framing.decode_json(frame)
     except (TimeoutError, framing.FrameError):
-        document = None
+        pass
+    await io.error(framing.ERROR_PROTOCOL)
+    return None
+
+
+async def serve_stop(host: SessionHost, io: FrameIO) -> None:
+    """Mode ``stop``：停掉一個 owner 的全部行程，等它們真的沒了才回 EXIT（ADR-0363）.
+
+    清 HOME、把資料夾交給別人之前用：proxy 只等得到 relay 結束，等不到這裡的行程。權杖檔只有 proxy
+    讀得到，代理人的指令送不了這個請求；只收 ``LONG_KINDS``。
+    """
+    document = await _start_document(io)
     if document is None:
-        await io.error(framing.ERROR_PROTOCOL)
+        return
+    kind, owner = document.get("kind"), document.get("owner")
+    valid = set(document) == STOP_KEYS and isinstance(kind, str) and kind in LONG_KINDS
+    if not valid or not isinstance(kind, str) or not safe_segment(owner):
+        await io.error(io.framing.ERROR_REJECTED)
+        return
+    await io.send(io.framing.encode_json(io.framing.EXIT, await host.stop_owner(kind, owner)))
+
+
+async def serve_exec(host: SessionHost, io: FrameIO, ports: frozenset[int]) -> None:
+    """READY 之後：收 START、驗證、準備資料夾，跑完一條指令。"""
+    framing = host.framing
+    document = await _start_document(io)
+    if document is None:
         return
     try:
         plan = check_start(
             document, spec=host.spec, layout=host.layout, hello_ports=ports,
             server_pid=host.server_pid,
         )
+        claim = host.admit(plan.kind, plan.owner)
         await host.prepare(plan)
     except Rejected as exc:
         logger.warning("Executor START rejected (%s)", exc.reason)
         await io.error(framing.ERROR_REJECTED)
         return
-    await _run(host, io, plan)
+    await _run(host, io, plan, claim)
 
 
 def _write_all(fd: int, data: bytes) -> None:
@@ -616,7 +675,15 @@ def exit_document(
     return {"code": code, "signal": sig, "timed_out": timed_out, "launcher_error": launcher_error}
 
 
-async def _run(host: SessionHost, io: FrameIO, plan: StartPlan) -> None:
+async def _send_called_off(host: SessionHost, io: FrameIO, exec_id: str) -> None:
+    """啟動前就被停掉：照「開了馬上被殺」回，不回 ERROR（proxy 會把拒絕當成執行器壞了）."""
+    framing = host.framing
+    await io.send(framing.encode_json(framing.STARTED, {"exec_id": exec_id}))
+    document = exit_document(None, None, timed_out=False, failure_exit=host.spec.FAILURE_EXIT)
+    await io.send(framing.encode_json(framing.EXIT, document))
+
+
+async def _run(host: SessionHost, io: FrameIO, plan: StartPlan, claim: Claim) -> None:
     framing, stdio = host.framing, plan.io == "stdio"
     exec_id = secrets.token_hex(16)
     spec_r, spec_w = os.pipe()
@@ -628,12 +695,16 @@ async def _run(host: SessionHost, io: FrameIO, plan: StartPlan) -> None:
     threading.Thread(target=_write_all, args=(spec_w, plan.spec), daemon=True).start()
     try:
         proc = await host.launch(
-            exec_id, [*argv, "--", *plan.argv], cwd=plan.cwd,
+            exec_id, [*argv, "--", *plan.argv], claim=claim, cwd=plan.cwd,
             env={**plan.env, EXEC_ID_ENV: exec_id}, pass_fds=fds, close_fds=True,
             new_process_group=True, stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE if stdio else asyncio.subprocess.STDOUT,
         )
+    except CalledOff:
+        _close(status_r)
+        await _send_called_off(host, io, exec_id)
+        return
     except OSError:
         logger.warning("Executor could not start the launcher", exc_info=True)
         proc = None

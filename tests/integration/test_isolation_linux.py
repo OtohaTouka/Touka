@@ -54,6 +54,7 @@ from src.services.isolation import executor_server as exs
 from src.services.isolation import executor_session as exe
 from src.services.isolation.agent_command import CommandScope
 from src.services.isolation.consent import Consent, ExecutionGrant
+from src.services.isolation.executor_client import stop_owner
 from src.services.isolation.mcp_launch import McpLaunchBook, McpLauncher
 from src.services.isolation.mcp_profiles import (
     build_mcp_self_profile,
@@ -2311,6 +2312,36 @@ async def test_setsid_daemon_is_killed_after_the_connection_ends(executor, env):
     assert code == 0, out
     daemon = int(out.split()[-1])
     assert await _gone(daemon, 5), f"daemon {daemon} still alive"
+
+
+async def test_stopping_an_owner_ends_its_escaped_processes_and_leaves_the_others(executor):
+    """清 HOME 之前（ADR-0363）：逃出行程群組、還清空環境的 daemon 也要收掉才算乾淨；別人的照跑."""
+    server, started = await executor.start()
+    assert started, server.problem
+    daemon_code = _DAEMON + "\ntime.sleep(300)\n"  # 指令本身也還在跑
+    alice = _exec_start(server, "Alice", [*PY, daemon_code, "cleared"], max_seconds=300)
+    report = "import os, time; print(os.getpid(), flush=True); time.sleep(300)"
+    bob = _exec_start(server, "Bob", [*PY, report], max_seconds=300)
+    relays = [await _spawn_relay(executor, server, start) for start in (alice, bob)]
+    try:
+        pids = [
+            int((await asyncio.wait_for(proc.stdout.readline(), 30)).decode())
+            for proc, _status in relays
+        ]
+        ports = sorted(launcher.spec.DEFAULT_BLOCK_PORTS)
+        assert await stop_owner(executor.dirs.ipc, ports, "agents", "Alice") is True
+        assert await _gone(pids[0], 0.2), "daemon outlived the stop"
+        assert await asyncio.wait_for(relays[0][0].wait(), 10) == 128 + 9
+        assert not await _gone(pids[1], 0.2) and relays[1][0].returncode is None
+        # 停掉之後的新指令照常：只停到那一刻為止的
+        code, _out, _status = await _relay(executor, server, _exec_start(server, "Alice", ["true"]))
+        assert code == 0
+    finally:
+        for proc, status_r in relays:
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
+            await proc.wait()
+            os.close(status_r)
 
 
 async def test_max_seconds_kills_the_remote_group(executor):

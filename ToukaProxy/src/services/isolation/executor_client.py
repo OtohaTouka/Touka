@@ -1,4 +1,4 @@
-"""proxy 端的執行器健康檢查用戶端（iso-c2 C2-2）.
+"""proxy 端的執行器用戶端：健康檢查（iso-c2 C2-2）與停掉一個 owner 的全部行程（ADR-0363）.
 
 ``check_health`` 連 ``<ipc>/ctl.sock``，送 ``HELLO{v, token, block_ports, mode:"health"}``，
 收 ``READY`` 後就關掉連線：
@@ -28,7 +28,7 @@ from src.sandbox_kernel.spec import NET_SYSCTL_CODES
 from src.utils.isolation_policy import EXECUTOR_LAYER_MIN_ABI
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import AsyncIterator, Sequence
     from pathlib import Path
 
 EXECUTOR_UNREACHABLE = "executor_unreachable"
@@ -39,6 +39,7 @@ EXECUTOR_SELFTEST_FAILED = "executor_selftest_failed"
 KERNEL_OUTDATED = "kernel_outdated"
 LANDLOCK_ABI_TOO_OLD = "landlock_abi_too_old"
 HEALTH_TIMEOUT_SECONDS = 2.0
+STOP_TIMEOUT_SECONDS = 20.0  # 執行器自己最多等 10 秒（``STOP_SECONDS``），加上握手與啟動鎖
 READ_CHUNK_BYTES = 64 * 1024
 
 RootAccess = Literal["rw", "ro"]
@@ -201,14 +202,12 @@ def ready_issue(ready: ExecutorReady, expected: ExecutorExpectation) -> str | No
     return None if ready.enforced else EXECUTOR_SELFTEST_FAILED
 
 
-async def _first_frame(reader: asyncio.StreamReader) -> framing.Frame | None:
-    """讀到第一個完整的 frame；在那之前 EOF（含截斷）回 None。"""
+async def _frames(reader: asyncio.StreamReader) -> AsyncIterator[framing.Frame]:
+    """逐個給出完整的 frame，直到 EOF（截斷的不算）。"""
     decoder = framing.FrameDecoder()
     while chunk := await reader.read(READ_CHUNK_BYTES):
-        frames = decoder.feed(chunk)
-        if frames:
-            return frames[0]
-    return None
+        for frame in decoder.feed(chunk):
+            yield frame
 
 
 def _health_from(frame: framing.Frame | None) -> ExecutorHealth:
@@ -223,6 +222,14 @@ def _health_from(frame: framing.Frame | None) -> ExecutorHealth:
     return ExecutorHealth(ready)
 
 
+async def _send_hello(
+    writer: asyncio.StreamWriter, token: str, block_ports: Sequence[int], mode: str
+) -> None:
+    hello = {"v": framing.PROTOCOL_VERSION, "token": token, "block_ports": list(block_ports)}
+    writer.write(framing.encode_json(framing.HELLO, {**hello, "mode": mode}))
+    await writer.drain()
+
+
 async def _exchange(
     ipc_dir: Path, block_ports: Sequence[int], connect: Connector
 ) -> ExecutorHealth:
@@ -235,10 +242,8 @@ async def _exchange(
             token = await asyncio.to_thread(read_token, str(ipc_dir))
         except RelayError:
             return ExecutorHealth(None, EXECUTOR_AUTH_FAILED)
-        hello = {"v": framing.PROTOCOL_VERSION, "token": token, "block_ports": list(block_ports)}
-        writer.write(framing.encode_json(framing.HELLO, {**hello, "mode": "health"}))
-        await writer.drain()
-        return _health_from(await _first_frame(reader))
+        await _send_hello(writer, token, block_ports, "health")
+        return _health_from(await anext(_frames(reader), None))
     except OSError:
         return ExecutorHealth(None, EXECUTOR_UNREACHABLE)
     except framing.FrameError:  # 看不懂的類型、超過上限、JSON 不合格：兩邊的協定不同
@@ -261,3 +266,48 @@ async def check_health(
         return await asyncio.wait_for(_exchange(ipc_dir, block_ports, connect), timeout)
     except TimeoutError:
         return ExecutorHealth(None, EXECUTOR_UNREACHABLE)
+
+
+async def _stop_exchange(
+    ipc_dir: Path, block_ports: Sequence[int], target: dict[str, object], connect: Connector
+) -> bool:
+    token = await asyncio.to_thread(read_token, str(ipc_dir))
+    reader, writer = await connect(ipc_dir / framing.SOCKET_NAME)
+    try:
+        await _send_hello(writer, token, block_ports, "stop")
+        frames = _frames(reader)
+        ready = await anext(frames, None)
+        if ready is None or ready.kind != framing.READY:
+            return False
+        writer.write(framing.encode_json(framing.START, target))
+        await writer.drain()
+        done = await anext(frames, None)
+        if done is None or done.kind != framing.EXIT:
+            return False
+        return framing.decode_json(done).get("clean") is True
+    finally:
+        writer.close()
+        with contextlib.suppress(OSError):
+            await writer.wait_closed()
+
+
+async def stop_owner(
+    ipc_dir: Path,
+    block_ports: Sequence[int],
+    kind: str,
+    owner: str,
+    *,
+    timeout: float = STOP_TIMEOUT_SECONDS,
+    connect: Connector = open_unix_socket,
+) -> bool:
+    """請執行器停掉這個 kind＋owner 的全部行程；確定都沒了才回 True（ADR-0363）.
+
+    連不上、權杖不對、逾時或收不乾淨都回 False，由呼叫端決定要不要擋下後面的動作。
+    """
+    target: dict[str, object] = {"kind": kind, "owner": owner}
+    try:
+        return await asyncio.wait_for(
+            _stop_exchange(ipc_dir, block_ports, target, connect), timeout
+        )
+    except (OSError, AttributeError, TimeoutError, RelayError, framing.FrameError):
+        return False
