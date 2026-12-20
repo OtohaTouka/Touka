@@ -8,6 +8,7 @@ from src.utils.command_preview import READ_CHARS, SHOWN_CHARS, last_line, shown_
 from src.utils.secrets import SecretScanIncompleteError
 
 KEY = "sk-" + "a1B2c3D4" * 5
+WHOLE_ONLY = "AKIA" + "A1B2" * 4  # 長度剛好才認得：切掉一點就對不上樣式
 
 
 def test_the_start_of_the_command_on_one_line():
@@ -15,12 +16,13 @@ def test_the_start_of_the_command_on_one_line():
     assert shown_command("x" * 5_000) == "x" * SHOWN_CHARS
 
 
+@pytest.mark.parametrize("key", [KEY, WHOLE_ONLY])
 @pytest.mark.parametrize("before", [0, SHOWN_CHARS - 10])
-def test_a_key_is_hidden_before_the_text_is_cut(before: int):
+def test_a_key_is_hidden_before_the_text_is_cut(before: int, key: str):
     """先截短的話，切在中間的金鑰對不上樣式，前半段就露出來."""
-    shown = shown_command("y" * before + " " + KEY)
-    assert "sk-" not in shown
-    assert "a1B2" not in shown
+    shown = shown_command("y" * before + " " + key)
+    assert key[:4] not in shown
+    assert "1B2" not in shown
 
 
 @pytest.mark.parametrize(

@@ -886,9 +886,11 @@ class SSOTGuard(ast.NodeVisitor):
         "test_local_helper_cage.py",
         # ADR-0353 PR 4c-1：跑程式的工作對照開放的資料夾，同樣以 Windows 路徑為測試資料
         "test_local_helper_run_jobs.py",
-        # ADR-0353 PR 4c-2：在籠子裡開程式，同樣以 Windows 路徑為測試資料
+        # ADR-0353 PR 4c-2、4e：在籠子裡開程式、定期檢查，同樣以 Windows 路徑為測試資料
         "test_local_helper_cage_launch.py",
         "test_local_helper_runs.py",
+        "test_local_helper_cage_watch.py",
+        "test_local_helper_git_files.py",
     }
 
     def __init__(self, filename: str, ignored_lines: dict[int, set[str]] = None) -> None:

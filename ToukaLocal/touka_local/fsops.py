@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import os
 import stat
 from collections.abc import Callable
@@ -18,6 +19,7 @@ Clock = Callable[[], float]
 TEMPORARY_SUFFIX: Final = ".new"
 _PREVIOUS_SUFFIX: Final = ".old"
 _INVALID: Final = 22
+_READ_BYTES: Final = 1024**2
 # 附加的紀錄一行最長多少：指令與輸入內容 16 KiB，跳脫後最多三倍，加上路徑
 _LONGEST_LINE: Final = 256 * 1024
 # 雲端佔位檔：內容不在這台電腦上，一碰就開始下載
@@ -37,8 +39,8 @@ class EntryInfo:
     links: int = 1
 
 
-class Fs(Protocol):
-    """小幫手會用到的檔案操作。``rename`` 和 ``create_new`` 都不能覆蓋既有的檔案。"""
+class ReadFs(Protocol):
+    """走訪用的唯讀檔案操作（ADR-0353 PR 4e）。"""
 
     def lstat(self, path: str) -> EntryInfo | None:
         """目標不存在時回傳 None，不跟隨連結。"""
@@ -46,14 +48,21 @@ class Fs(Protocol):
     def children(self, path: str) -> list[str]:
         """資料夾裡的名稱。"""
 
+    def read(self, path: str, limit: int) -> bytes:
+        """讀檔案開頭。"""
+
+    def digest(self, path: str, size: int, beat: Callable[[], None]) -> str:
+        """開頭這麼多的 SHA-256。一段一段讀，每一段之前叫 ``beat``（可以丟例外停下來）。"""
+
+
+class Fs(ReadFs, Protocol):
+    """小幫手會用到的檔案操作。``rename`` 和 ``create_new`` 都不能覆蓋既有的檔案。"""
+
     def mkdir(self, path: str) -> None:
         """建立資料夾，已存在就丟 FileExistsError。"""
 
     def create_new(self, path: str, data: bytes) -> None:
         """建立新檔，已存在就丟 FileExistsError。"""
-
-    def read(self, path: str, limit: int) -> bytes:
-        """讀檔案開頭。"""
 
     def rename(self, source: str, destination: str) -> None:
         """改名或搬移，目的地已存在就丟 FileExistsError。"""
@@ -106,9 +115,27 @@ class RealFs:
         with Path(path).open("rb") as handle:
             return handle.read(limit)
 
+    def digest(self, path: str, size: int, beat: Callable[[], None]) -> str:
+        """開頭這麼多的 SHA-256。"""
+        with Path(path).open("rb") as handle:
+            return digest_of_parts(handle.read, size, beat)
+
     def rename(self, source: str, destination: str) -> None:
         """Windows 上目的地已存在時會失敗，不會覆蓋（``Path.replace`` 才會）。"""
         Path(source).rename(destination)
+
+
+def digest_of_parts(read: Callable[[int], bytes], size: int, beat: Callable[[], None]) -> str:
+    """一段一段讀，最多 ``size``：一直變長的檔也讀得完。"""
+    digest = hashlib.sha256()
+    while size > 0:
+        beat()
+        data = read(min(size, _READ_BYTES))
+        if not data:
+            break
+        digest.update(data)
+        size -= len(data)
+    return digest.hexdigest()
 
 
 def temporary_path(path: Path) -> Path:
