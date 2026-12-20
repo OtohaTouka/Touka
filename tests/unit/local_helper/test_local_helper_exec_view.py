@@ -222,7 +222,7 @@ def test_git_settings_are_listed_under_their_file() -> None:
     item = _item(".git\\config", lines=(("core.hookspath = x\n⟧y", False), ("a = \\\\h\\s", True)))
     for text in (exec_scan_text(_scan(auto_run=(item,))), finding_text(_finding(new=[item]))):
         assert "  ⟦.git\\config⟧\n      ⟦core.hookspath = x⍰⍰y⟧\n" in text
-        assert "⟦a = \\\\h\\s⟧（指到看不到的地方" in text
+        assert "⟦a = \\\\h\\s⟧（看不懂或看不到它指到哪裡，那裡變了不會提醒）" in text
 
 
 def test_a_settings_file_not_shown_in_full_says_how_to_end_it() -> None:

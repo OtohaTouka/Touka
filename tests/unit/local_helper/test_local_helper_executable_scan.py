@@ -384,7 +384,7 @@ def test_a_long_section_name_is_not_kept_once_for_every_line(fs) -> None:
 
 
 def test_many_words_in_a_work_tree_are_one_place(fs, monkeypatch) -> None:
-    words = b" ".join(b"%d" % number for number in range(3_000))
+    words = b" ".join(b"%d" % number for number in range(240))
     config = b"[core]\nworktree = " + words + b"\n[a]\n" + b"x = a b c d e f g h\n" * 190
     fs.add_file(f"{ROOT}\\.git\\modules\\x\\config", config)
     asked: list[int] = []
@@ -398,6 +398,38 @@ def test_many_words_in_a_work_tree_are_one_place(fs, monkeypatch) -> None:
     assert _scan(fs).auto_run[0].more
     assert time.perf_counter() - began < 5
     assert max(asked) == scan_module.MAX_LINE_CHARS
+
+
+def test_settings_next_to_a_work_tree_it_cannot_follow_are_marked(fs) -> None:
+    """不知道從哪裡算起，那一份裡看起來找得到的也不保證對。"""
+    tree = f"{ROOT}\\'sub'".replace("\\", "/")
+    config = f"[core]\nworktree = {tree}\nhooksPath = .husky\n".encode()
+    fs.add_file(f"{ROOT}\\.git\\modules\\x\\config", config)
+    fs.add_file(f"{ROOT}\\'sub'\\.husky\\pre-commit")
+    (item,) = _scan(fs).auto_run
+    assert [beyond for _text, beyond in item.lines] == [True, True]
+
+
+def test_a_line_it_cannot_read_is_shown_as_it_is(fs) -> None:
+    fs.add_file(f"{ROOT}\\.git\\config", b'[core]\nbare = false \\\n[alias]\n\ta = "x\n')
+    item = _scan(fs).auto_run[0]
+    assert item.lines == (("bare = false \\", True), ("[alias]", True), ('\ta = "x', True))
+    assert item.more == 0
+
+
+def test_a_line_it_cannot_read_may_change_what_the_others_mean(fs) -> None:
+    """後面看不懂的可能就是工作資料夾或 include：前面找得到的也不保證對，子模組的也照樣整個看。"""
+    config = b"[core]\nhooksPath = .husky\nworktree = ../../../lib\n"
+    fs.add_file(f"{ROOT}\\.git\\modules\\x\\config", config)
+    fs.add_file(f"{ROOT}\\lib\\a.txt")
+    fs.add_file(f"{ROOT}\\lib\\.husky\\pre-commit")
+    items = {item.rel: item for item in _scan(fs).auto_run}
+    assert [beyond for _text, beyond in items[".git\\modules\\x\\config"].lines] == [False, False]
+    assert "lib\\a.txt" not in items
+    fs.add_file(f"{ROOT}\\.git\\modules\\x\\config", config + b"[a] # b\n")
+    items = {item.rel: item for item in _scan(fs).auto_run}
+    assert [beyond for _text, beyond in items[".git\\modules\\x\\config"].lines] == [True] * 3
+    assert {"lib\\a.txt", "lib\\.husky\\pre-commit"} <= items.keys()
 
 
 def test_another_repository_a_setting_names_is_not_listed_file_by_file(fs) -> None:

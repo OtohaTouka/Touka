@@ -29,7 +29,7 @@ def test_the_shapes_git_accepts(names, expected) -> None:
 
 
 def _listed(text: str) -> list[str]:
-    return [f"{key} = {value}" for key, value in unusual_settings(text)]
+    return [f"{key} = {value}" if key else value for key, value in unusual_settings(text)]
 
 
 ORDINARY = """
@@ -115,64 +115,61 @@ def test_everything_not_known_to_be_harmless_is_listed(line) -> None:
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
-        ("[core]hooksPath=x", ["core.hookspath = x"]),
         ("[CORE]\r\n  HooksPath   =  x  \r\n", ["core.hookspath = x"]),
-        ("[core]\nhooksPath = a\\\nb", ["core.hookspath = ab"]),
-        ('[core]\nhooksPath = "a b" # c', ["core.hookspath = a b"]),
         ('[core]\nhooksPath = "a#b;c"', ["core.hookspath = a#b;c"]),
-        ('[core]\nhooksPath = a\\\\b\\"c', ['core.hookspath = a\\b"c']),
         ("[core]\nfoo", ["core.foo = "]),
-        ('[a "b\\"]c"]\nx = 1', ['a.b"]c.x = 1']),
-        # 舊寫法的子區段
-        ("[remote.origin]\nurl = https://x/y\nvcs = z", ["remote.origin.vcs = z"]),
-        ("# a = b\n; [core]\n[core] # x\n\n", []),
-        ("x = 1\n[unfinished\ny = 2", [".x = 1", ".[unfinished = ", ".y = 2"]),
+        ('[core]\nfoo = ""\n\tbar =', ["core.foo = ", "core.bar = "]),
+        # 舊寫法的子區段；名稱照原樣，區段不分大小寫
+        ("[Remote.origin]\nurl = https://x/y\nvcs = z", ["remote.origin.vcs = z"]),
+        ('[Remote "A.b"]\nvcs = z', ["remote.A.b.vcs = z"]),
+        # 註解裡寫什麼都不算，也不接下一行
+        (
+            "# a = b \\\n; [core] \x0b[x]\n\n[core]\n\t# \u3000 \\\nhooksPath = x",
+            ["core.hookspath = x"],
+        ),
         ("", []),
     ],
 )
-def test_the_ways_a_setting_can_be_written(text, expected) -> None:
+def test_the_plain_ways_a_setting_is_written(text, expected) -> None:
     assert _listed(text) == expected
 
 
 @pytest.mark.parametrize(
-    ("text", "expected"),
+    "odd",
     [
-        # 註解裡的反斜線不接下一行
-        ("[core]\n# a \\\nhooksPath = x", ["core.hookspath = x"]),
-        ("[core]\nbare = true ; a \\\nhooksPath = x", ["core.hookspath = x"]),
-        # 兩個反斜線是一個字，不接下一行；三個才接
-        ("[user]\nname = a\\\\\n[core]\nhooksPath = x", ["core.hookspath = x"]),
-        ("[core]\nhooksPath = a\\\\\\\nb", ["core.hookspath = a\\b"]),
-        ("[core]\nhooksPath = a\\\n\n", ["core.hookspath = a"]),
-        # 結尾的特殊空白是名稱的一部分，git 真的會去那個資料夾
-        ("[core]\nhooksPath = a\u3000 \t\r\n", ["core.hookspath = a\u3000"]),
-        ("[core]\nhooksPath = a\xa0", ["core.hookspath = a\xa0"]),
-        # 引號裡的也接，裡面的井字號不是註解
-        ('[core]\r\nhooksPath = "a#\\\r\nb;c" ; d', ["core.hookspath = a#b;c"]),
-        # git 只認 LF 換行
-        *[
-            (f'[core]\n# a{other}[branch "a"]\nrebase = x', ["core.rebase = x"])
-            for other in "\v\f\r\x1c\x1d\x1e\x85\u2028\u2029"
-        ],
+        # 接到下一行的、引號只有一半的：下一行的意思會變
+        "name = a\\",
+        "name = a\\\\",
+        'name = "a',
+        'name = "a" b',
+        'name = a "b" c',
+        "name = a # b",
+        "bare = true ; \\",
+        "name = a\\tb",
+        # 區段與設定在同一行、寫到一半的、名稱裡有跳脫的
+        "[core]hooksPath = x",
+        "[core] # x",
+        "[unfinished",
+        "[ core ]",
+        '[a "b\\"c"]',
+        "名稱 = a",
+        # 別的程式看起來像換行、空白或什麼都沒有的字；git 讀到 NUL 就停
+        *[f"name = a{character}b" for character in "\0\v\f\r\x1c\x85\xa0\u2028\u3000\u200b\ufeff"],
+        '[submodule "x.update\0"]',
+        '[core "hookspath\0"]',
+        # 不合法的 UTF-8
+        "name = a\ufffd",
+        # 太長的
+        "name = " + "a" * 1_000,
+        '[remote "' + "o" * 1_000 + '.uploadpack\0"]',
     ],
+    ids=ascii,
 )
-def test_a_line_ends_where_git_ends_it(text, expected) -> None:
-    """接錯行的話，git 會照做的設定就不列出來；2026-12-20 用 git 2.53 逐一試過。"""
-    assert _listed(text) == expected
-
-
-@pytest.mark.parametrize(
-    ("header", "name", "key"),
-    [
-        ('submodule "x.update\0"', "active", "submodule.x.update"),
-        ('remote "o.uploadpack\0"', "fetch", "remote.o.uploadpack"),
-        ('branch "m.remote\0"', "rebase", "branch.m.remote"),
-        ('core "hookspath\0x"', "url", "core.hookspath"),
-    ],
-)
-def test_a_name_git_reads_only_the_start_of_is_listed(header, name, key) -> None:
-    """git 讀到 NUL 就當成名稱結束：看起來無害的，其實是會跑指令的那一個。"""
-    assert _listed(f"[{header}]\n{name} = x\0y") == [f"{key} = x"]
+def test_from_a_line_it_cannot_read_everything_is_shown_as_it_is(odd) -> None:
+    """不猜 git 會怎麼讀：那一行起原樣列出來，後面看起來無害的也是。"""
+    rest = [odd, "[user]", "\tname = x", "# y"]
+    text = "\n".join(["[user]", "name = a", "key = b", "", *rest, "", ""])
+    assert list(unusual_settings(text)) == [("user.key", "b"), *(("", line) for line in rest)]
 
 
 @pytest.mark.parametrize(
@@ -183,16 +180,8 @@ def test_a_name_git_reads_only_the_start_of_is_listed(header, name, key) -> None
 def test_a_very_long_line_does_not_take_long(text) -> None:
     """正規式算的時候整個小幫手都停著：不能隨長度平方變慢。"""
     began = time.perf_counter()
-    list(unusual_settings(text))
+    assert len(list(unusual_settings(text))) == 1
     assert time.perf_counter() - began < 10
-
-
-def test_a_very_long_section_name_is_cut_short() -> None:
-    """每一行的鍵都帶著它。"""
-    ((key, _value),) = unusual_settings('[a "' + "n" * 100_000 + '"]\nx = 1')
-    assert 300 < len(key) < 2_000
-    ((key, _value),) = unusual_settings("[" + "n" * 100_000 + "]\nx = 1")
-    assert 300 < len(key) < 2_000
 
 
 def _points(value: str, *bases: tuple[str, ...]):
@@ -208,10 +197,6 @@ def _points(value: str, *bases: tuple[str, ...]):
         ("/d/ai/comfyui/tools/x.sh", [("tools", "x.sh")]),
         ("!python tools\\a.py", [(".git", "tools", "a.py"), ("tools", "a.py")]),
         ("'D:/AI/ComfyUI/a.exe' -m x", [("a.exe",)]),
-        # 引號與驚嘆號可能是寫法，也可能是名稱的一部分
-        ("'.husky'", [(".git", ".husky"), (".git", "'.husky'")]),
-        ("!.husky", [(".git", ".husky"), (".git", "!.husky")]),
-        ("!", [(".git", "!")]),
         # 和這個資料夾同一顆磁碟、沒有根的：從目前的位置算起
         ("D:x", [(".git", "x"), ("x",)]),
         ("/AI/ComfyUI/x", [("x",)]),
@@ -230,19 +215,14 @@ def test_places_inside_the_folder(value, inside) -> None:
     [
         "\\\\host\\share\\x",
         "//host/share/x",
-        "~/x",
-        "%(prefix)/x",
         "C:/x/y",
         "C:x",
         "/etc/x",
-        # 不合法的 UTF-8：git 會換成別的字再去找
-        "../.hus\ufffdky",
         "\\\\?\\D:\\AI\\ComfyUI\\x",
         "../../x",
         # 指到整個資料夾：列不完，當成看不到
         "..",
         # Windows 會改寫成別的名稱：不知道真的指到哪裡
-        "../HUSKYF~1",
         "../.husky./x",
         "../.husky.",
         "../.husky::$INDEX_ALLOCATION",
@@ -252,6 +232,25 @@ def test_places_inside_the_folder(value, inside) -> None:
 def test_places_that_cannot_be_watched_are_marked(value) -> None:
     found, beyond = _points(value, (".git",))
     assert (found, beyond) == ([], True)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "~/x",
+        "%(prefix)/x",
+        "../HUSKYF~1",
+        "!x",
+        "!../../../x.sh",
+        "'.husky'",
+        ".a$b",
+        "(x)",
+        "a\u200bb",
+    ],
+)
+def test_anything_but_plain_names_is_marked(value) -> None:
+    """照樣試著看，但不保證就是 git 用的那一個。"""
+    assert _points(value)[1] is True
 
 
 def test_one_word_that_cannot_be_watched_is_enough_to_be_marked() -> None:

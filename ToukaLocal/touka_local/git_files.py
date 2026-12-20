@@ -18,33 +18,23 @@ if TYPE_CHECKING:
 # git 只讀這兩個名稱的設定
 SETTINGS_FILES: Final = frozenset({"config", "config.worktree"})
 _SHAPES: Final = (frozenset({"objects", "refs"}), frozenset({"head", "commondir"}))
-# 這兩個都寫成不回頭的：一行可以很長，回頭算的話 Python 整個程式會停在那裡
-_SECTION: Final = re.compile(r'\s*+\[\s*+([^\s\]"]++)\s*+(?:"((?:[^"\\]|\\.)*+)"\s*+)?\]')
-# git 算的一行：反斜線接下一行，註解裡的不算；只有 LF 換行
-_LINE: Final = re.compile(
-    r'(?:[^"\\#;\n]++|\\(?:\r?\n|.)?|"(?:[^"\\\n]++|\\(?:\r?\n|.)?)*+"?)*+(?:[#;].*+)?'
-)
-# 每一行的鍵都帶著區段名稱：太長的截短，反正會說沒有列完
+# 只認得最單純的寫法：git 讀起來只有一個意思，不用猜。每一種都不回頭，一行再長也只走一遍
+_HEADER: Final = re.compile(r'\[([A-Za-z0-9.-]++)(?: ++"([^"\\]*+)")?\]')
+_SETTING: Final = re.compile(r'([A-Za-z][A-Za-z0-9-]*+) *+(?:= *+(?:"([^"\\]*+)"|([^"\\#;]*+)))?')
 _LONGEST: Final = 1_000
-_PIECE: Final = re.compile(r"\\(\r?\n|.)|(.)")
-_ESCAPES: Final = {"n": "\n", "t": "\t", "b": "", "\n": "", "\r\n": ""}
-_SITE: Final = re.compile(r"(https|ssh)://.*|git@[\w.-]+:.*")
-# git、gh、VS Code 自己會寫、看了沒有用的：整個鍵都要對，值也要對。不認得的一律列：漏列比較危險
+# git、gh、VS Code 自己會寫、看了沒有用的（* 是名稱）：鍵與值都要對。不認得的一律列：漏列比較危險
 _HARMLESS: Final = re.compile(
-    r"core\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|autocrlf|eol|longpaths)"
-    r"|remote\.\*\.(fetch|gh-resolved)|branch\.\*\.(merge|rebase|(vscode|gh)-merge-base)"
-    r"|submodule\.\*\.active|user\.(name|email)|lfs\.repositoryformatversion"
+    r"core\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|autocrlf|eol) = .*"
+    r"|core\.(longpaths = .*|symlinks = false|fsmonitor = (true|false))"
+    r"|remote\.\*\.(fetch|gh-resolved) = .*|submodule\.\*\.active = .*|user\.(name|email) = .*"
+    r"|(remote|submodule)\.\*\.(push)?url = ((https|ssh)://.*|git@[\w.-]+:.*)"
+    r"|branch\.\*\.(remote = [\w.-]+|(merge|rebase|(vscode|gh)-merge-base) = .*)"
+    r"|lfs\.repositoryformatversion = .*"
 )
-_HARMLESS_VALUES: Final = {
-    "core.symlinks": re.compile("false"),
-    "core.fsmonitor": re.compile("true|false"),
-    "remote.*.url": _SITE,
-    "remote.*.pushurl": _SITE,
-    "submodule.*.url": _SITE,
-    "branch.*.remote": re.compile(r"[\w.-]+"),
-}
-# 會被當成別的名稱的寫法（短檔名、串流、不合法的字、結尾的點或空白）：不知道真的指到哪裡
-_REWRITTEN: Final = re.compile("~[0-9]|:|\ufffd|[. ](\\\\|$)")
+# 平常的路徑與字；有別的字（引號、驚嘆號、波浪號、錢號）就不保證看得到它指到哪裡
+_PLAIN: Final = re.compile(r"[\w ./:@+,=-]*")
+# Windows 會當成別的名稱的寫法：串流、結尾的點或空白
+_REWRITTEN: Final = re.compile(r":|[. ](\\|$)")
 _ADDRESS: Final = re.compile(r"[\w+.-]{2,}:\\|[\w.-]+@[\w.-]+:")
 # Git Bash 的寫法：/d/x 就是 D:\x
 _SHELL_DRIVE: Final = re.compile(r"\A\\([A-Za-z])(?=\\)")
@@ -57,42 +47,27 @@ def is_git_folder(names: Iterable[str]) -> bool:
 
 
 def unusual_settings(text: str) -> Iterator[tuple[str, str]]:
-    """一份 git 設定裡，不是常見無害的每一行（完整的鍵、值）。"""
-    section, inner = "", ""
-    for whole in _LINE.findall(text):
-        start = 0
-        while (found := _SECTION.match(whole, start)) is not None:
-            section, _dot, inner = found[1][:_LONGEST].lower().partition(".")
-            if found[2] is not None:
-                inner = re.sub(r"\\(.)", r"\1", found[2][:_LONGEST])
-            start = found.end()
-        line = whole[start:].lstrip()
+    """一份 git 設定裡，不是常見無害的每一行（完整的鍵、值）。
+
+    看不懂的那一行起都原樣列出來，鍵是空的：它可能接到下一行、換掉區段，後面的意思就不能算數。
+    """
+    where, kinds = "", ""
+    rows = text.split("\n")
+    for at, row in enumerate(rows):
+        line = row.removesuffix("\r").replace("\t", " ").strip(" ")
         if not line or line[0] in "#;":
             continue
-        name, _equals, written = line.partition("=")
-        name, value = name.strip().lower(), _unquoted(written)
-        kind = f"{section}.*.{name}" if inner else f"{section}.{name}"
-        rule = _HARMLESS_VALUES.get(kind)
-        # git 只讀到 NUL 為止：看起來無害的鍵，其實是別的；列出來的是它讀到的
-        if "\0" in inner or not (_HARMLESS.fullmatch(kind) or (rule and rule.fullmatch(value))):
-            yield (f"{section}.{inner}.{name}" if inner else kind).split("\0")[0], value
-
-
-def _unquoted(written: str) -> str:
-    """拿掉引號、反斜線與後面的註解。"""
-    value, quoted = [], False
-    for piece in _PIECE.finditer(written):
-        escaped, plain = piece.groups()
-        if escaped is not None:
-            value.append(_ESCAPES.get(escaped, escaped))
-        elif plain == '"':
-            quoted = not quoted
-        elif plain in "#;" and not quoted:
-            break
+        plain = line.isprintable() and "\ufffd" not in line and len(line) <= _LONGEST
+        if plain and (found := _HEADER.fullmatch(line)):
+            where = found[1].lower() + ("" if found[2] is None else f".{found[2]}")
+            kinds = where.partition(".")[0] + (".*" if "." in where else "")
+        elif plain and (found := _SETTING.fullmatch(line)):
+            name, value = found[1].lower(), found[2] or (found[3] or "").strip(" ")
+            if not _HARMLESS.fullmatch(f"{kinds}.{name} = {value}"):
+                yield f"{where}.{name}", value
         else:
-            value.append(plain)
-    # git 只拿掉這幾種：別的空白是名稱的一部分
-    return "".join(value).strip(" \t\r\n").split("\0")[0]
+            yield from (("", rest) for rest in rows[at:] if rest.strip())
+            return
 
 
 def points_to(
@@ -103,18 +78,14 @@ def points_to(
     整個值與用空白拆開的每一段都看；相對路徑從每一個 ``bases`` 算起。在不在由走訪去看。
     """
     inside: list[tuple[str, ...]] = []
-    beyond = False
-    words = dict.fromkeys((value, *value.split()))
-    for word in words:
-        # 驚嘆號與引號可能是寫法，也可能真的是名稱：兩種都看
-        bare = word.lstrip("!").strip("'\"")
-        texts = [_SHELL_DRIVE.sub(r"\1:", one.replace("/", "\\")) for one in sorted({word, bare})]
-        if not word or any(map(_ADDRESS.match, texts)):
+    beyond = _PLAIN.fullmatch(value) is None
+    for word in dict.fromkeys((value, *value.split())):
+        text = _SHELL_DRIVE.sub(r"\1:", word.strip("!'\"").replace("/", "\\"))
+        if not text or _ADDRESS.match(text):
             continue
-        places = [ntpath.join(root, *base, t) for t in texts for base in bases if t[:1] not in "~%"]
         found = [
             parts_of(place)[len(parts_of(root)) :]
-            for place in map(ntpath.normpath, places)
+            for place in (ntpath.normpath(ntpath.join(root, *base, text)) for base in bases)
             if is_plain_absolute(place)
             and is_same_or_inside(place, root)
             and not same_path(place, root)

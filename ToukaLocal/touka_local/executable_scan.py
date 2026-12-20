@@ -330,28 +330,31 @@ class _Walk:
         """設定裡要給人看的行，與沒列出來的有幾行；指到這個資料夾裡的先記著。"""
         lines: list[tuple[str, bool]] = []
         more = 0
-        places, tree = {parts[:-1], *works_in}, ""
+        places, tree, clear = {parts[:-1], *works_in}, "", True
         # git 替子模組寫的那種：只有這一份說得到它的 hook 在哪裡，工作資料夾不用整個列出來
         alone = parts[-1].casefold() == "config" and not self.led
         for key, value in unusual_settings(whole):
-            alone = alone and not key.startswith(("include", "extensions.worktreeconfig"))
+            clear = clear and bool(key)
+            alone = alone and clear and not key.startswith(("include", "extensions.worktreeconfig"))
             tree = value[:MAX_LINE_CHARS] if key == "core.worktree" else tree
+        # hook 改從那裡算起；指到最上層或外面的從最上層算，這時和有看不懂的行時整份都標
+        inside, lost = points_to(tree, self.root, sorted(places))
         if tree:
-            # hook 改從那裡算起；指到最上層或外面的，從最上層算
-            places.update((points_to(tree, self.root, sorted(places))[0] or [()])[: len(places)])
+            places.update((inside or [()])[: len(places)])
         bases = tuple(sorted(places))
         skipped = ("url", "core.worktree") if alone else ("url",)
         for key, value in unusual_settings(whole):
-            text = f"{key} = {value}"
+            text = f"{key} = {value}" if key else value
             if len(lines) == MAX_SETTING_LINES:
                 more += 1
                 continue
-            if len(text) > MAX_LINE_CHARS:
+            if not key or len(text) > MAX_LINE_CHARS:
+                # 看不懂的、太長的：不猜它指到哪裡
                 lines.append((text[:MAX_LINE_CHARS], True))
-                more += 1
+                more += len(text) > MAX_LINE_CHARS
             else:
                 inside, beyond = points_to(value, self.root, bases)
-                lines.append((text, beyond))
+                lines.append((text, beyond or lost or not clear))
                 self._spend((len(inside) + len(places)) * _ITEM_CHARS)
                 # 網址指到的倉庫自己認得出來；有 :: 或驚嘆號的是指令
                 if not key.endswith(skipped) or "::" in value or value[:1] == "!":

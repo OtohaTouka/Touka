@@ -375,7 +375,7 @@ def _auto_run_lines(items: Iterable[AutoRunItem]) -> list[str]:
     for item in items:
         lines.append(f"  {_framed(item.rel, MAX_LINE_CHARS)}")
         for text, beyond in item.lines:
-            mark = "（指到看不到的地方，之後變了不會提醒）" if beyond else ""
+            mark = "（看不懂或看不到它指到哪裡，那裡變了不會提醒）" if beyond else ""
             lines.append(f"      {_framed(text, MAX_LINE_CHARS)}{mark}")
         if item.more:
             lines.append(
