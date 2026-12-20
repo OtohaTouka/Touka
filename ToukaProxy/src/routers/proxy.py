@@ -21,6 +21,7 @@ from src.services.proxy_service import process_proxy_request
 from src.services.running_commands import TURN_MARK_KEY
 from src.utils.async_db import PLACEHOLDER_PROJECT_ID, SessionPersistenceError, session_service
 from src.utils.auth_mode import request_is_incognito
+from src.utils.mcp_request_identity import is_group_model
 from src.utils.presence import TURN_BREAKER_SCOPE
 
 logger = logging.getLogger(__name__)
@@ -88,6 +89,18 @@ def _apply_chat_request_context(
     ctx["mcp_dispatcher"] = request.mcp_dispatcher
 
 
+async def _speaks_as_project_owner(identity: AgentIdentity, project_id: str) -> bool:
+    """開口的人是不是專案主人（沒有主人的舊專案要管理員）.
+
+    專案的 ``AGENTS.md`` 會進靈魂的系統提示：管理員開別人的專案時不帶，別人寫的字才不會影響
+    權限比較高的靈魂（ADR-0363 PR 4）。
+    """
+    owner = await session_service.get_project_owner(project_id)
+    if owner:
+        return identity.is_human and identity.agent_id == owner
+    return identity.is_human and identity.is_admin_or_debugger()
+
+
 async def _authorize_request_project(
     request: OpenAIChatRequest | AnthropicRequest,
     ctx: PipelineContext,
@@ -113,6 +126,9 @@ async def _authorize_request_project(
         return
     if readable:
         ctx["project_authorized"] = True
+        ctx["project_rules_allowed"] = not is_group_model(request.model) and (
+            await _speaks_as_project_owner(identity, project_id)
+        )
         return
     logger.warning("Dropped a request project %s cannot read", identity.agent_id)
     request.project_id = None

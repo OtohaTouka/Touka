@@ -7,7 +7,6 @@ hook 給模型的文字一律包成 ``<hook_output>`` 資料區塊：先說明�
 
 from __future__ import annotations
 
-import json
 from typing import TYPE_CHECKING, Any, Final
 
 from memory_server.utils.historical_data import neutralize_historical_tags, neutralize_tags
@@ -42,23 +41,18 @@ def attach_to_tool_result(result_text: str, outputs: Sequence[tuple[str, str]]) 
     """把 hook 輸出接在工具結果後面；結構化 JSON 結果改加 ``hook_output`` 鍵。"""
     if not outputs:
         return result_text
-    if tool_errors.is_structured_payload(result_text):
-        try:
-            data = json.loads(result_text)
-            if isinstance(data, dict):
-                data["hook_output"] = [
-                    {
-                        "event": event,
-                        "trust": "untrusted",
-                        "note": HOOK_DATA_NOTE.format(event=event),
-                        "text": neutralize_hook_text(text),
-                    }
-                    for event, text in outputs
-                ]
-                return json.dumps(data, ensure_ascii=False)
-        except (ValueError, RecursionError):
-            # 讀不進來（格式壞、巢狀太深）就照文字結果處理
-            pass
+    entries = [
+        {
+            "event": event,
+            "trust": "untrusted",
+            "note": HOOK_DATA_NOTE.format(event=event),
+            "text": neutralize_hook_text(text),
+        }
+        for event, text in outputs
+    ]
+    structured = tool_errors.with_field(result_text, "hook_output", entries)
+    if structured is not None:
+        return structured
     return result_text + "".join("\n\n" + wrap_hook_output(event, text) for event, text in outputs)
 
 

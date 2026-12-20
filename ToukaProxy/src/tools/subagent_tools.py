@@ -70,6 +70,7 @@ from src.services.isolation.project_space import structural_scope
 from src.services.model_manager import model_manager
 from src.services.models.model_rules import claude_rules
 from src.services.parent_turn import ParentTurnEndedError, current_stream_id, turn_active
+from src.services.project_rules_context import PROJECT_RULES_KEY, ProjectRules
 from src.services.resource_manager import resource_manager
 from src.services.rhythm_service import HEADLESS_FALLBACK_ROUNDS
 from src.services.subagent_outputs import save_output
@@ -226,6 +227,7 @@ class SubagentScope:
     read_only: bool = False
     project_commands: bool = False
     parent_stream_id: str | None = None
+    rules: ProjectRules | None = None  # 派它那一輪可以帶的專案規則（ADR-0363 PR 4）
 
 
 _NO_SCOPE = SubagentScope()
@@ -324,7 +326,7 @@ def _dispatch_situation(base_ctx: Any, parent_label: str) -> str:
 
 
 def _subagent_user_prompt(
-    goal: str, scope: SubagentScope = _NO_SCOPE, situation: str = ""
+    goal: str, scope: SubagentScope = _NO_SCOPE, situation: str = "", rules: str = ""
 ) -> str:
     """子代理的自包含任務指示（子代理看不到主對話上下文）。"""
     # 只能看的子代理只放一句：沒綁專案的寫「沒有專案、交回寫在回報裡」，取代一般那句
@@ -342,6 +344,7 @@ def _subagent_user_prompt(
         "不要提問、不要等待後續指示。\n"
         f"{limits}\n"
         f"{situation}"
+        f"{rules}"
         f"【任務】\n{goal.strip()}\n\n"
         f"{REPORT_INSTRUCTION}"
     )
@@ -372,6 +375,7 @@ def _mark_subagent_run(
     # 專案只來自對話的綁定，不收模型填的值；工具清單（組裝）與權限判定（執行）都讀這裡
     ctx["project_id"] = scope.project_id
     ctx["subagent_read_only"] = scope.read_only
+    ctx[PROJECT_RULES_KEY] = scope.rules.fresh() if scope.rules else None  # 不和父代理共用
     # 窄開關（ADR-0333）：每次都覆寫，不從父 ctx 繼承；記帳身分只收真的身分物件
     parent_identity = base_ctx.get("identity")
     ctx[SUBAGENT_PROJECT_COMMANDS] = scope.project_commands
@@ -431,7 +435,9 @@ async def _assemble_subagent_request(
         raise SubagentStoppedError
 
     # 輸出上限：Claude 照規則表的預設（和主代理一樣），其他家不帶（見 _subagent_request）
-    prompt = _subagent_user_prompt(goal, scope, _dispatch_situation(base_ctx, parent_label))
+    rules = await scope.rules.root_block() if scope.rules else ""
+    situation = _dispatch_situation(base_ctx, parent_label)
+    prompt = _subagent_user_prompt(goal, scope, situation, rules)
     request = _subagent_request(
         (model or "").strip() or sub_identity.agent_id, prompt + started.text
     )
@@ -671,7 +677,11 @@ async def _subagent_scope(
     commands = subagent_project_commands(
         base_ctx, dedicated=usable, read_only=read_only, stream_id=parent_stream_id
     )
-    return SubagentScope(project_id, bool(root), read_only, commands, parent_stream_id)
+    rules = base_ctx.get(PROJECT_RULES_KEY)
+    same = bool(root) and isinstance(rules, ProjectRules) and rules.project_id == project_id
+    return SubagentScope(
+        project_id, bool(root), read_only, commands, parent_stream_id, rules if same else None
+    )
 
 
 def _turn_commands(

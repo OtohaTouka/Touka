@@ -1871,6 +1871,7 @@
         "tools": "Tools",
         "mission_awareness": "Task list",
         "project_context": "Project",
+        "project_rules": "Project rules",
         "ide_context": "Editor",
         "conversation_summary": "Summary",
         "soul_prelude": "Earlier context",

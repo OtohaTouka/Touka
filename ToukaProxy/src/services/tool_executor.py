@@ -71,6 +71,7 @@ from src.services.local_review import local_review_for
 from src.services.mission_conversation import board_conversation
 from src.services.parent_turn import own_turn_over, parent_turn_active, review_should_stop
 from src.services.permission_service import permission_service
+from src.services.project_rules_context import attach_rules, rules_for_call
 from src.services.review_grants import words_taken_back
 from src.services.soul_service import soul_service
 from src.tools.builtin import BUILTIN_EXECUTION_BINDINGS, LEGACY_ADVERTISED_SUCCESSORS
@@ -1537,13 +1538,21 @@ class ToolExecutor:
                 reviewer=approved_by == APPROVED_BY_AUTO_REVIEWER,
                 review_reason=escalated_reason,
             )
+            # 靈魂第一次碰到的子資料夾：它的 AGENTS.md 接在截短之後（ADR-0363 PR 4）
+            rules = await rules_for_call(ctx, name, args, worked=is_success)
             if for_model:
-                model_text = attach_to_tool_result(
-                    approval_flow.with_approval_note(cap_tool_result(result_text), note),
-                    hook_outputs,
+                model_text = attach_rules(
+                    attach_to_tool_result(
+                        approval_flow.with_approval_note(cap_tool_result(result_text), note),
+                        hook_outputs,
+                    ),
+                    rules,
                 )
-            result_text = attach_to_tool_result(
-                approval_flow.with_approval_note(result_text, note), hook_outputs
+            result_text = attach_rules(
+                attach_to_tool_result(
+                    approval_flow.with_approval_note(result_text, note), hook_outputs
+                ),
+                rules,
             )
 
             # 2. 發送 tool_result 事件（封套 SSOT：success/error 投影 ＋ additive
