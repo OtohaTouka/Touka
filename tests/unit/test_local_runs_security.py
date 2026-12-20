@@ -411,6 +411,21 @@ _PEM = (
 )
 
 
+async def test_a_private_key_just_before_what_is_shown() -> None:
+    """遮掉的比原本短：後面的輸出照樣一個字都不少，開頭切一半的金鑰還是露不出來."""
+    front = f"{_KEY[-30:]}\n{_PEM}".encode()
+    rest = front + (b"after\n" * 7_000)[-(module._KEPT_BYTES - len(front)) :]
+    seen, _shown, _bridge = await _latest(b"x" * 9 + _KEY[:-30].encode() + rest)
+    same = seen.text == rest[-PAGE_BYTES:].decode()  # 三萬字的差異 pytest 要比很久
+    assert (same, len(seen.text), seen.earlier) == (True, PAGE_BYTES, True)
+
+
+async def test_a_private_key_that_covers_everything_shown() -> None:
+    """私鑰在顯示的那一段之前就開始、還沒結束：說明遮掉了，不能看起來像沒有輸出."""
+    seen, _shown, _bridge = await _latest(b"old\n" * 3_000 + _PEM[:900].encode() + b"q\n" * 18_000)
+    assert seen.text == PRIVATE_KEY_TO_END
+
+
 @pytest.mark.parametrize("before", [0, 100, PAGE_BYTES - 1_000, PAGE_BYTES - 40, PAGE_BYTES])
 async def test_a_private_key_across_two_pages(before: int) -> None:
     """照 ``next`` 一頁一頁翻到最後，整把私鑰都看不到；其他的一個字都不少."""

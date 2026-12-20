@@ -177,16 +177,17 @@ async def _run(command: LocalCommand, ctx: Any, screen: _Screen) -> str:
         return _NOT_STARTED[GONE]
     if key is None or get_local_bridge().lease_for_run() != command.turn.lease:
         return START_OVER  # 配對或租約換了：內容不送給新的那一個
-    asking = command.decided_by == DECIDED_BY_HELPER_PROMPT
-    if asking and answers.unanswered:
+    # 同一輪的另一個指令會改它：送出去的和說明的用同一個
+    asking, hurry = command.decided_by == DECIDED_BY_HELPER_PROMPT, answers.unanswered
+    if asking and hurry:
         return _NOBODY_THERE
     if asking:
         notify_approval_card(ctx, LOCAL_TERMINAL_TOOL)
-    result, check = await _send(command, ctx, key, screen, hurry=answers.unanswered)
+    result, check = await _send(command, ctx, key, screen, hurry=hurry)
     if result.status != "ok":
         if result.code in _A_NO or result.code == _NOBODY_ANSWERED:
             notify_permission_denied(ctx, hooked, result.code)
-        return await _did_not_start(result, check, ctx, hurry=answers.unanswered)
+        return await _did_not_start(result, check, ctx, hurry=hurry)
     run, data = check.run, result.data or {}
     run_id = data.get("run")
     if run is None or not isinstance(run_id, str) or not 1 <= len(run_id) <= 64:
@@ -267,7 +268,7 @@ async def _send(
 
 
 def _is_a_no(result: LocalJobResult) -> bool:
-    """人說了「不」，或不知道他按了沒有（小幫手的回報沒送到、斷線）：從嚴。沒送出去的不算."""
+    """人說了「不」，或不知道他按了沒有（回報沒送到、斷線）：從嚴。工作太多沒送出去的不算."""
     if result.status == "refused":
         return result.code in _A_NO
     return result.code != CODE_BUSY

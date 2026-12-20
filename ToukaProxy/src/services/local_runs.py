@@ -300,7 +300,8 @@ class LocalRuns:
         whole = _whole_characters(kept) if part.running else kept
         text, hidden = _redacted(whole), position > len(kept)
         if hidden:
-            text = text[len(_text(kept[:_MARGIN_BYTES])) :]
+            # 照遮過的長度切：遮掉的比原本短，照原本的長度會把後面的輸出也切掉
+            text = text[len(_redacted(kept[:_MARGIN_BYTES])) :] or PRIVATE_KEY_TO_END
         read_to = _read_on(kept) if part.running else len(kept)
         last = replace(part, next=position - len(kept) + read_to)
         return Seen(text[-PAGE_BYTES:], last, earlier=hidden or len(text) > PAGE_BYTES)

@@ -58,6 +58,7 @@ from tests.support.local_turn import (
     PERSON,
     PLAIN,
     SESSION,
+    TICK,
     UNCLEAR,
     folder_report,
     local_command,
@@ -858,6 +859,25 @@ async def test_when_nobody_answers_the_window_is_not_asked_again(rig: LocalRig) 
     assert rig.helper.named("run")[-1].decide_within == 30
     rig.helper.on["run"] = _refuse("bad_request")
     assert "nobody_answered" in await rig.run()
+
+
+async def test_another_command_nobody_answered_does_not_change_the_reason(rig: LocalRig) -> None:
+    """兩個一起跑：這一個是被退回的，不能因為另一個沒人按就說成沒人按."""
+    other = asyncio.Event()
+
+    async def answer(_job: LocalJob) -> LocalJobResult:
+        if len(rig.helper.named("run")) == 1:
+            await other.wait()
+            return LocalJobResult(status="refused", code="bad_request")
+        return LocalJobResult(status="refused", code="run_no_answer")
+
+    rig.helper.on["run"] = answer
+    first = asyncio.create_task(rig.run())
+    while not rig.helper.named("run"):
+        await asyncio.sleep(TICK)
+    await rig.run(mode="Manual")
+    other.set()
+    assert "nobody_answered" not in await first
 
 
 async def test_nobody_answering_is_not_a_no(rig: LocalRig) -> None:
