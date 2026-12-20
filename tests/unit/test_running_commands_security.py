@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import pytest
@@ -111,6 +112,19 @@ def test_only_unattended_commands_are_in_the_unattended_scope():
     assert commands.called_off(attended) is None
     for owner in (alone, sub_agent):
         assert "an owner of this soul" in commands.called_off(owner).why
+
+
+def test_a_loop_that_closes_in_between_does_not_fail_the_change():
+    """使用者檔已經寫好了：Touka 剛好在關閉，不能讓改帳號的人看到錯誤."""
+    commands = RunningCommands()
+
+    def _closed(*_args):
+        raise RuntimeError
+
+    commands._loop = SimpleNamespace(is_closed=lambda: False, call_soon_threadsafe=_closed)
+    owner = _owner(commands)
+    commands.stop_soon({rc.user_scope("u1")})
+    assert commands.called_off(owner) is not None
 
 
 def test_letting_go_without_holding_does_not_break_the_next_restore():
@@ -257,12 +271,13 @@ def test_what_a_change_to_the_accounts_stops(before, after, scopes):
         ([_user()], [_user(), _user("u2")]),
         ([_user()], [_user(owned_agents=["Alice"])]),
         ([_user()], [_user(role="admin")]),
+        ([_user(owned_agents=["Alice"], status="suspended")], [_user(owned_agents=["Alice"])]),
         (
             [_user(owned_agents=["Alice"])],
             [_user(owned_agents=["Alice"]), _user("u2", owned_agents=["Alice"])],
         ),
     ],
-    ids=["profile", "new_user", "first_owner", "becomes_admin", "second_owner"],
+    ids=["profile", "new_user", "first_owner", "becomes_admin", "let_back_in", "second_owner"],
 )
 def test_changes_that_take_nothing_away_stop_nothing(before, after):
     assert lost_access(access_snapshot(before), access_snapshot(after)) == set()

@@ -258,7 +258,7 @@ def _remember_result(exec_id: str, record: dict[str, Any]) -> None:
         del _ASYNC_RESULTS[key]
 
 
-def _too_many_running(identity: AgentIdentity, owner: CommandOwner) -> str | None:
+def _too_many_running(owner: CommandOwner) -> str | None:
     """這個代理人的背景指令（含等核准的）已經到上限：列出正在跑的，讓它等或停掉一個.
 
     只列同一個人在同一段對話裡開的：別段對話（可能是無痕的，或別人的）只說有幾條。
@@ -266,7 +266,7 @@ def _too_many_running(identity: AgentIdentity, owner: CommandOwner) -> str | Non
     mine = [
         (exec_id, record)
         for exec_id, record in _ASYNC_RESULTS.items()
-        if record.get("agent_id") == identity.agent_id and record["status"] in _UNFINISHED
+        if record["agent_id"].casefold() == owner.agent and record["status"] in _UNFINISHED
     ]
     if len(mine) < MAX_RUNNING_IN_BACKGROUND:
         return None
@@ -949,7 +949,7 @@ async def _run_background(
 
 
 def _refused_at_start(
-    command: str, identity: AgentIdentity, ctx: Any, owner: CommandOwner, *, background: bool
+    command: str, ctx: Any, owner: CommandOwner, *, background: bool
 ) -> str | None:
     """開指令前再確認一次：審查員回覆期間，派它的那一輪可能結束、它屬於的專案可能變了."""
     if subagent_turn_over(ctx):  # ADR-0333
@@ -957,7 +957,7 @@ def _refused_at_start(
     called_off = running_commands.called_off(owner)
     if called_off is not None:
         return _not_run(command, called_off)
-    return _too_many_running(identity, owner) if background else None
+    return _too_many_running(owner) if background else None
 
 
 async def execute_command(
@@ -1044,11 +1044,12 @@ async def execute_command(
             suggestion="Use the file verbs (read/write/edit) or propose a safer command.",
             reason="policy_block",
         )
-    refused = _refused_at_start(command, identity, ctx, owner, background=background)
+    dangerous = strategy != "ALLOW"
+    waits = dangerous and not (kwargs.get("_hitl_preapproved") or reviewer_approved)
+    refused = _refused_at_start(command, ctx, owner, background=background or waits)
     if refused:  # 到登記之前沒有 await：同時開好幾個也數得準
         return refused
 
-    dangerous = strategy != "ALLOW"
     exec_id = str(uuid.uuid4())[:8]
     save_target = _requested_save_target(save_output, identity, ctx)
     marks = stop_marks(ctx)  # 背景工作帶著走：之後按停止也認得
@@ -1065,7 +1066,7 @@ async def execute_command(
     # 在 Gate-2 取得人類核准並帶 _hitl_preapproved=True 進來——跳過本段自帶審批
     # （遺留 ToukaUI 通道），直接依 background/前景正常執行；dangerous 標記保留
     # （bash_start 事件與輸出 meta 的事實）。headless 情境維持遺留通道語意。
-    if dangerous and not (kwargs.get("_hitl_preapproved") or reviewer_approved):
+    if waits:
         if scope.grant.policy_level == "none":
             # 舊通道的卡片顯示不出「未隔離」、也記不了同意：none 時直接拒絕
             return _isolation_unavailable(command, "legacy_approval_channel")

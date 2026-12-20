@@ -6466,15 +6466,10 @@
       },
       "_too_many_running": {
         "parameters": [
-          "identity",
           "owner"
         ],
         "kwargs": null,
         "reads": [
-          [
-            "record",
-            "agent_id"
-          ],
           [
             "record",
             "command"
@@ -6529,7 +6524,6 @@
       "_refused_at_start": {
         "parameters": [
           "command",
-          "identity",
           "ctx",
           "owner",
           "background"

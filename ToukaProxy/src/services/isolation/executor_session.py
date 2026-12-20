@@ -368,9 +368,9 @@ def mark_argument(mark: int) -> str:
 def read_mark(limits: str) -> int | None:
     """``/proc/<pid>/limits`` 裡的標記；沒打過回 None，被調低過回 ``ALTERED``."""
     hard = [line.split()[-2] for line in limits.splitlines() if line.startswith(_MARK_LINES)]
-    if len(hard) != len(_MARK_LINES) or hard[1] == "unlimited":  # 依核心的順序：記憶體、檔案鎖
+    if len(hard) != len(_MARK_LINES) or "unlimited" in hard:  # 打過標記的兩個都調不回去
         return None
-    resident, locks = hard
+    resident, locks = hard  # 依核心的順序：記憶體、檔案鎖
     whole = resident.isdecimal() and int(resident) + int(locks) == MARK_TOTAL
     return int(locks) if whole else ALTERED
 

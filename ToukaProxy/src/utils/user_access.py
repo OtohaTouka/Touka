@@ -45,7 +45,7 @@ def lost_access(before: dict[str, UserAccess], after: dict[str, UserAccess]) -> 
     scopes: set[str] = set()
     for user_id, old in before.items():
         new = after.get(user_id)
-        if new is None or new[:3] != old[:3]:
+        if new is None or (old.active and new[:3] != old[:3]):  # 停權中的早就停了
             scopes.add(user_scope(user_id))
             scopes.update(unattended_scope(AgentIdentity(agent_id=soul)) for soul in old.souls)
         elif old.admin and not new.admin:

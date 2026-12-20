@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import threading
 from dataclasses import dataclass, field
@@ -215,7 +216,9 @@ class RunningCommands:
         """同 ``stop``，但不等（同步程式與工作執行緒用）；沒有事件迴圈時就是沒有在跑的指令."""
         self.call_off(scopes)
         loop = self._loop
-        if loop is not None and not loop.is_closed():
+        if loop is None:
+            return
+        with contextlib.suppress(RuntimeError):  # 事件迴圈關了：Touka 正在結束
             loop.call_soon_threadsafe(
                 lambda: spawn_logged(self._stop_called_off(), name="stop-called-off-commands")
             )
