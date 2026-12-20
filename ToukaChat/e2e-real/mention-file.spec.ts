@@ -27,7 +27,9 @@ test("@檔案：從清單選一個檔，模型收到內容", async ({ page }, in
   await clickChatInList(page, CHAT);
 
   await composer(page).pressSequentially("照這個做 @todo");
-  await page.getByText("docs/todo.md").click();
+  await expect(page.getByText("docs/todo.md")).toBeVisible();
+  await shot(page, info, "list");
+  await page.getByText("docs/todo.md").click(); // 點得到才算：以前整個清單被輸入框的外框切掉
   await expect(composer(page)).toHaveValue("照這個做 @docs/todo.md ");
   await shot(page, info, "picked");
   await composer(page).press("Enter");
