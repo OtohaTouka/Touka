@@ -187,6 +187,16 @@ async def test_two_questions_at_once_get_one_yes(bridge: LocalBridge) -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_no_stays_a_no(bridge: LocalBridge) -> None:
+    """回過「不要」，之後情況又好了也不改口：小幫手只問一次，再問的不是它原本那一次."""
+    answers = iter([False, True])
+    task, job = await _send(bridge, _ticket(bridge, lambda _job: next(answers)))
+    assert await bridge.confirm_run(job, 1, NONCE) is False
+    assert await bridge.confirm_run(job, 1, NONCE) is False
+    task.cancel()
+
+
+@pytest.mark.asyncio
 async def test_the_other_confirm_does_not_start_a_command(bridge: LocalBridge) -> None:
     task, job = await _send(bridge, _ticket(bridge))
     assert bridge.confirm(job, 1) is False
