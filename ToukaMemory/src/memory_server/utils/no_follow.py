@@ -412,22 +412,33 @@ def move_entry_no_follow(
 
 
 def write_text_no_follow(
-    path: Path | str, text: str, encoding: str = "utf-8", *, append: bool = False
+    path: Path | str,
+    text: str,
+    encoding: str = "utf-8",
+    *,
+    append: bool = False,
+    newline: str | None = None,
 ) -> None:
-    """就地寫入或追加文字（需要時建上層資料夾）；路上有連結就拒絕，不截斷任何檔案。"""
+    """就地寫入或追加文字（需要時建上層資料夾）；路上有連結就拒絕，不截斷任何檔案。
+
+    ``newline`` 同 ``open``：給空字串時照原文寫，不給時 Windows 會把 LF 寫成 CRLF。
+    """
     flags = os.O_WRONLY | os.O_CREAT | _NONBLOCK | (os.O_APPEND if append else 0)
     fd = open_no_follow(path, flags, make_parents=True)
-    with os.fdopen(fd, "a" if append else "w", encoding=encoding) as f:
+    with os.fdopen(fd, "a" if append else "w", encoding=encoding, newline=newline) as f:
         _require_regular(f.fileno(), path)
         if not append:
             f.truncate(0)
         f.write(text)
 
 
-def replace_text_no_follow(path: Path | str, text: str, encoding: str = "utf-8") -> None:
+def replace_text_no_follow(
+    path: Path | str, text: str, encoding: str = "utf-8", *, newline: str | None = None
+) -> None:
     """原子寫入：同資料夾的暫存檔寫完、fsync 後改名蓋過去；路上有連結就拒絕。
 
-    和 ``ResourceManager.write_file_text`` 一樣，寫出的檔案權限是 0600。
+    和 ``ResourceManager.write_file_text`` 一樣，寫出的檔案權限是 0600。``newline`` 見
+    ``write_text_no_follow``。
     """
     p = Path(path)
     tmp_name = f".{p.name}.{secrets.token_hex(6)}.tmp"
@@ -445,7 +456,7 @@ def replace_text_no_follow(path: Path | str, text: str, encoding: str = "utf-8")
             except OSError as exc:
                 raise _with_paths(exc, tmp) from None
             try:
-                _write_synced(fd, text, encoding)
+                _write_synced(fd, text, encoding, newline)
                 os.replace(tmp_name, p.name, src_dir_fd=parent, dst_dir_fd=parent)
             except BaseException as exc:
                 with contextlib.suppress(OSError):
@@ -462,7 +473,7 @@ def replace_text_no_follow(path: Path | str, text: str, encoding: str = "utf-8")
     # 暫存檔開檔前後都查：開在連結另一端時寫入內容前就擋下
     fd = open_no_follow(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
-        _write_synced(fd, text, encoding)
+        _write_synced(fd, text, encoding, newline)
         ensure_no_links(p)
         tmp.replace(p)
     except BaseException:
@@ -471,8 +482,8 @@ def replace_text_no_follow(path: Path | str, text: str, encoding: str = "utf-8")
         raise
 
 
-def _write_synced(fd: int, text: str, encoding: str) -> None:
-    with os.fdopen(fd, "w", encoding=encoding) as f:
+def _write_synced(fd: int, text: str, encoding: str, newline: str | None) -> None:
+    with os.fdopen(fd, "w", encoding=encoding, newline=newline) as f:
         f.write(text)
         f.flush()
         os.fsync(f.fileno())
@@ -1239,8 +1250,8 @@ def rglob_match(rel: str, pattern: str) -> bool:
 
 def iter_regular_files(
     root: Path, exclude_names: frozenset[str] = frozenset()
-) -> Iterator[tuple[str, Path]]:
-    """遞迴列出 ``root`` 底下的一般檔案（相對 POSIX 路徑, 路徑），同層依名稱排序。
+) -> Iterator[tuple[str, int]]:
+    """遞迴列出 ``root`` 底下的一般檔案（相對 POSIX 路徑, 位元組數），同層依名稱排序。
 
     建在 ``walk_pruned`` 上：不進入、也不列出 symlink 與 junction，讀不到的資料夾（含根）不進入，
     代理人資料夾剪掉；``exclude_names`` 依資料夾名稱在任何深度剪除。根或上層是連結照樣拒絕。
@@ -1251,7 +1262,7 @@ def iter_regular_files(
     try:
         for entry in walk:
             if entry.kind == "file":
-                yield "/".join(entry.parts), root.joinpath(*entry.parts)
+                yield "/".join(entry.parts), entry.info.st_size
     except LinkRefusedError:
         raise
     except OSError:

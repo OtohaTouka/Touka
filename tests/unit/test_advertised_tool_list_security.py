@@ -154,7 +154,9 @@ def test_context_field_accepts_instance_and_defaults_to_none():
 
 # --- 2. 舊名工具的後繼對應表（C7） ------------------------------------------
 
-_FILE_VERBS = frozenset({"read", "list", "find", "grep", "write", "edit", "delete"})
+_FILE_VERBS = frozenset(
+    {"read", "list", "find", "grep", "write", "edit", "insert", "undo", "delete"}
+)
 
 
 def test_legacy_successors_are_pinned():

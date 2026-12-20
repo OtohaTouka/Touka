@@ -236,17 +236,27 @@ proxy.write_file_text(path, content)
 - **說明**: 提供物理隔離的實體檔案存取介面。其**物理引擎已下沉至 Memory 端**實作。
 - **輸入參數**:
     - `vault`: "personal" (私有磁碟), "legacy" (舊紀錄), "soul" (靈魂腳本)。
-    - `action`: "read", "write", "append", "str_replace", "list", "find", "grep", "delete"。
+    - `action`: "read", "write", "append", "str_replace", "insert", "undo", "list", "find", "grep", "delete"。
     - `path`: 目錄相對路徑。
     - `content`: (write/append) 寫入內容。
-    - `old_str`: (str_replace) 欲替換的舊字串。
+    - `old_str`: (str_replace) 欲替換的舊字串；不是剛好出現一次就拒絕，除非 `replace_all`。
+    - `replace_all`: (str_replace) 每一處都換。
+    - `line`／`text`: (insert) 插入後文字所在的行號與內容。
     - `new_str`: (str_replace) 替換後的新字串。
-    - `query`: (grep) 搜尋關鍵字。
+    - `query`: (grep) 要找的文字；`regex` 為真時是規則式（逐行比對）。另有 `case_sensitive`、`glob`、`context`（0～5 行）。
     - `pattern`: (find) 檔名匹配模式。
+    - `path`／`limit`（1～200，預設 50）／`offset`: (grep/find) 只找這個資料夾（grep 也可以是一個檔）、最多幾筆、略過前幾筆。
+    - `journal`: 只由檔案動詞給的 `FileJournal`；其他型別不看。
     - `max_depth`: (list/find) 目錄遞迴深度。
+- **改檔與搜尋的規則（ADR-0363）**：
+    - 讀、比對、寫、記帳在 `core_file_ops` 的同一個函式裡做完，中間不 `await`；要改檔的新動作照這個寫法，不要在呼叫端先讀再寫。寫入類的新動作要同時進 `personal_catalog._WRITE_ACTIONS` 與 `project_tools._CHANGE_EVENTS`。
+    - 換行與編碼的判斷只在 `tools/file_text.py`：整檔 CRLF 就寫 CRLF、混用照原文、BOM 保留；不是 UTF-8 的檔可以讀、不能改；二進位檔拒絕。寫檔一律帶 `newline=""`。
+    - `tools/file_journal.py` 記每段對話看過哪一版（覆寫前比對）與最近一次改動（復原）；只在記憶體，鍵是解析後的檔案。
+    - `tools/file_search.py` 管規則式的限制、時間上限（一行 0.25 秒、一檔 1 秒、整次 20 秒）、翻頁與排版；搜尋在另一個執行緒跑。
+    - 新的錯誤是 `FileOpError`（字串，另帶 `kind`、`hint`），檔案動詞換成結構化錯誤。
 - **個人空間目錄 (`.touka/catalog.json`，ADR-0255)**：`memory_server.services.personal_catalog` 為每個個人空間維護檔案目錄，只放能由檔案系統重建的 metadata（相對路徑、類型、大小、`mtime_ns`、≤1 MiB 檔的 SHA-256、Markdown 標題），不含摘要。
     - **只當快取、讀時以實際檔案為準**：只信任本行程最後一次自己寫出的內容；被終端機等其他方式改過、壞掉、不存在或行程剛啟動時整份重算。實際不存在的項目丟掉、大小或 `mtime_ns` 對不上的重算、不認得的欄位忽略。
-    - **更新時機**：personal 的 write／append／str_replace／delete 成功後；根目錄 `list` 時（並附一行「目錄可用：N 個檔，read .touka/catalog.json」）；`read .touka/catalog.json` 時先重建再讀。每個個人空間一把鎖、原子寫入。重置（`agent_reset`）時整個刪掉，下次讀時重建。
+    - **更新時機**：personal 的 write／append／str_replace／insert／undo／delete 成功後；根目錄 `list` 時（並附一行「目錄可用：N 個檔，read .touka/catalog.json」）；`read .touka/catalog.json` 時先重建再讀。每個個人空間一把鎖、原子寫入。重置（`agent_reset`）時整個刪掉，下次讀時重建。
     - **範圍**：不列任何深度的 `.touka`／`.git`／`node_modules`／`__pycache__`，根目錄的 `missions`／`dispatch_results`，以及 `.*.tmp`、`*.lock`；不跟隨 symlink／junction（走訪中途才換成連結時的界線見 ADR-0292「已知的界線」）；上限 2000 筆（超過標 `truncated`）。上傳檔（`outputs/uploads/`）照列並標類型。
     - **權限**：personal 的寫入類動作只要解析後路徑有一段是 `.touka`（不分大小寫）就拋 `CatalogPathDeniedError`，不寫入；Proxy vault 橋接層把它對應成 `build_tool_error(permission_denied)`（只記一行 warning）；`list`／`find`／`grep` 由系統強制隱藏 `.touka`（呼叫端帶的 `exclude` 一律丟棄）。終端機仍寫得進去，所以只靠「讀時以實際檔案為準」防假目錄。根目錄的 `missions/`（`SYSTEM_ROOT_DIRS`，名稱共用 `mission_manager.MISSIONS_DIR_NAME`）也一樣拒寫，拋 `SystemFolderDeniedError`，橋接層回 `permission_denied` 並建議改用 mission_tools（ADR-0324）。
     - **I/O**：全部經 `IResourceProxy` 的區內方法（`zone_stat_files`、`zone_read_binary`、`zone_read_text`、`zone_write_text`、`zone_kind`；ADR-0293）；個人空間用 `agent_drive(identity)` 交出的 `ZonePath`。`list_directory`／`glob_search` 的 `exclude` 為選填，預設行為不變。

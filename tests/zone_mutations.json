@@ -332,6 +332,20 @@
     "note": "前綴與長度仍對；第二次搬移撞名，重試到上限後 _busy"
   },
   {
+    "id": "r6_read_file_binary_no_follow_follows",
+    "rule": [
+      "R6"
+    ],
+    "file": "ToukaProxy/src/services/resource_manager.py",
+    "old": "        return read_bytes_no_follow(_plain(path, \"read_file_binary_no_follow\"), size)",
+    "new": "        return Path(_plain(path, \"read_file_binary_no_follow\")).read_bytes()",
+    "tests": [
+      "tests/unit/test_file_ops_no_follow_security.py::test_file_ops_refuse_a_directory_swapped_to_a_link_after_the_check"
+    ],
+    "posix_only": false,
+    "note": "proxy 參數的 read 紅；ADR 歸 R6（*_no_follow 一律不跟隨），任務說明列在 R9"
+  },
+  {
     "id": "r6_read_file_text_no_follow_follows",
     "rule": [
       "R6"
@@ -340,10 +354,10 @@
     "old": "        return read_text_no_follow(_plain(path, \"read_file_text_no_follow\"), encoding=encoding)",
     "new": "        return Path(_plain(path, \"read_file_text_no_follow\")).read_text(encoding=encoding)",
     "tests": [
-      "tests/unit/test_file_ops_no_follow_security.py::test_file_ops_refuse_a_directory_swapped_to_a_link_after_the_check"
+      "tests/unit/test_mission_board_links_security.py::test_a_linked_board_folder_is_refused"
     ],
     "posix_only": false,
-    "note": "proxy 參數的 read 紅；ADR 歸 R6（*_no_follow 一律不跟隨），任務說明列在 R9"
+    "note": "檔案動詞改讀位元組（ADR-0363）後，文字版只剩看板等呼叫端；ADR 歸 R6（*_no_follow 一律不跟隨），任務說明列在 R9"
   },
   {
     "id": "r6_posix_dir_flags_follow",
@@ -831,8 +845,8 @@
       "Z6"
     ],
     "file": "ToukaMemory/src/memory_server/tools/core_file_ops.py",
-    "old": "            resource_proxy.zone_remove_file(safe_path, missing_ok=False)",
-    "new": "            for _p in sorted(Path(resource_proxy._zone_target(safe_path, \"zone_remove_file\")).rglob(\"*\"), reverse=True):\n                _p.unlink() if _p.is_file() else _p.rmdir()",
+    "old": "        resource_proxy.zone_remove_file(safe_path, missing_ok=False)",
+    "new": "        for _p in sorted(Path(resource_proxy._zone_target(safe_path, \"zone_remove_file\")).rglob(\"*\"), reverse=True):\n            _p.unlink() if _p.is_file() else _p.rmdir()",
     "tests": [
       "tests/unit/test_personal_drive_links_security.py::test_deleting_a_link_removes_only_the_link"
     ],

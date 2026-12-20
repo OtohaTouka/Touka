@@ -873,31 +873,44 @@ class ResourceManager:
         return read_text_no_follow(_plain(path, "read_file_text_no_follow"), encoding=encoding)
 
     @permission_repair(retry=True)
-    def read_file_binary_no_follow(self, path: Path | str) -> bytes:
-        """讀二進位檔；路上任何一段是 symlink 或 junction 就丟 ``LinkRefusedError``."""
-        return read_bytes_no_follow(_plain(path, "read_file_binary_no_follow"))
+    def read_file_binary_no_follow(self, path: Path | str, size: int = -1) -> bytes:
+        """讀二進位檔（``size`` 給了只讀開頭）；路上任何一段是連結就丟 ``LinkRefusedError``."""
+        return read_bytes_no_follow(_plain(path, "read_file_binary_no_follow"), size)
 
     @permission_repair(retry=False)
     def write_file_text_no_follow(
-        self, path: Path | str, content: str, encoding: str = "utf-8"
+        self,
+        path: Path | str,
+        content: str,
+        encoding: str = "utf-8",
+        *,
+        newline: str | None = None,
     ) -> None:
-        """同 ``write_file_text``（受保護路徑拒絕、原子寫入、0600），路上有連結就拒絕."""
+        """同 ``write_file_text``（受保護路徑拒絕、原子寫入、0600），路上有連結就拒絕.
+
+        ``newline`` 給空字串時照原文寫（檔案動詞用）；不給時 Windows 會把 LF 寫成 CRLF。
+        """
         text = _plain(path, "write_file_text_no_follow")
         if self.is_protected_path(text):
             msg = "Soul Protection Error: Automated modification of protected files is prohibited."
             raise PermissionError(msg)
-        replace_text_no_follow(text, content, encoding=encoding)
+        replace_text_no_follow(text, content, encoding=encoding, newline=newline)
 
     @permission_repair(retry=False)
     def append_file_text_no_follow(
-        self, path: Path | str, content: str, encoding: str = "utf-8"
+        self,
+        path: Path | str,
+        content: str,
+        encoding: str = "utf-8",
+        *,
+        newline: str | None = None,
     ) -> None:
-        """同 ``append_file_text``，路上有連結就拒絕."""
+        """同 ``append_file_text``，路上有連結就拒絕（``newline`` 同上）."""
         text = _plain(path, "append_file_text_no_follow")
         if self.is_protected_path(text):
             msg = "Soul Protection Error: Cannot append to a protected path."
             raise PermissionError(msg)
-        write_text_no_follow(text, content, encoding=encoding, append=True)
+        write_text_no_follow(text, content, encoding=encoding, append=True, newline=newline)
 
     @permission_repair(retry=False)
     def remove_file_no_follow(self, path: Path | str) -> None:
@@ -953,13 +966,18 @@ class ResourceManager:
             return open_read_no_follow(target)
 
     @permission_repair(retry=False)
-    def zone_write_text(self, zp: ZonePath, content: str, encoding: str = "utf-8") -> None:
-        """原子寫入（同資料夾暫存檔、fsync 後改名，0600），需要時建上層資料夾；連結就拒絕."""
+    def zone_write_text(
+        self, zp: ZonePath, content: str, encoding: str = "utf-8", *, newline: str | None = None
+    ) -> None:
+        """原子寫入（同資料夾暫存檔、fsync 後改名，0600），需要時建上層資料夾；連結就拒絕.
+
+        ``newline`` 同 ``write_file_text_no_follow``。
+        """
         target = self._zone_target(zp, "zone_write_text", create=True)
         with zone_errors(zp.display()):
             if kind_no_follow(target) == "link":  # 改名會蓋掉連結本身；照表拒絕
                 raise ZoneLinkRefusedError(zp.display(), str(target))
-            replace_text_no_follow(target, content, encoding=encoding)
+            replace_text_no_follow(target, content, encoding=encoding, newline=newline)
 
     # retry=True 的前提同 write_file_binary：權限錯誤只在建資料夾或開檔時、截斷之前
     @permission_repair(retry=True)
@@ -970,11 +988,15 @@ class ResourceManager:
             write_bytes_no_follow(target, content)
 
     @permission_repair(retry=False)
-    def zone_append_text(self, zp: ZonePath, content: str, encoding: str = "utf-8") -> None:
-        """追加文字（需要時建上層資料夾）；連結就拒絕."""
+    def zone_append_text(
+        self, zp: ZonePath, content: str, encoding: str = "utf-8", *, newline: str | None = None
+    ) -> None:
+        """追加文字（需要時建上層資料夾）；連結就拒絕（``newline`` 同上）."""
         target = self._zone_target(zp, "zone_append_text", create=True)
         with zone_errors(zp.display()):
-            write_text_no_follow(target, content, encoding=encoding, append=True)
+            write_text_no_follow(
+                target, content, encoding=encoding, append=True, newline=newline
+            )
 
     @permission_repair(retry=True)
     def zone_make_dir(self, zp: ZonePath) -> None:
