@@ -88,11 +88,15 @@ class LocalRun:
     counted: bool = False  # 已經算進「不」
 
     @property
+    def answered(self) -> bool:
+        """沒有要它停，或第一次已經有結果."""
+        return self.stopping is None or self.stopping.is_set()
+
+    @property
     def by_person(self) -> bool:
         """人在小幫手停掉的。Touka 的停止還沒有回覆時先不說；分不出是誰停的就當成是人."""
-        if self.stopping is not None and not self.stopping.is_set():
-            return False
-        return self.unseen or (self.why == STOPPED_IN_HELPER and not self.ours)
+        seen = self.unseen or (self.why == STOPPED_IN_HELPER and not self.ours)
+        return seen and self.answered
 
 
 @dataclass(frozen=True)
@@ -383,15 +387,15 @@ class LocalRuns:
         mine = [run for run in self._runs.values() if run.session_id == session_id]
         asked = [run for run in mine if run.id and run.stopping is None and not self._over(run)]
         parts = await asyncio.gather(*(self.read(run, MAX_OUTPUT_BYTES) for run in asked))
-        stopping = [run for run in mine if run.stopping is not None]
-        for run in stopping:  # 第一次停止的回覆才說得出它是不是早就被人停了
-            await self.stop(run)
+        # 第一次停止的回覆才說得出它是不是早就被人停了；等的時候又有新的停止就繼續等
+        while waiting := [one.stopping for one in mine if one.stopping and not one.answered]:
+            await waiting[0].wait()
         # 每個都要問：問過就不再算。早就看到結束的也算：那時可能沒來得及記
         stopped = [self.take_person_stop(run) for run in mine]
         if any(stopped):
             return True
         if any(isinstance(part, LocalJobResult) for part in parts) or any(
-            not run.stopped and not self._over(run) for run in stopping
+            run.stopping and not run.stopped and not self._over(run) for run in mine
         ):
             return None
         return False

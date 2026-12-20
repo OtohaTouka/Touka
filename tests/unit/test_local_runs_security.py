@@ -708,6 +708,36 @@ async def test_a_stop_that_comes_while_touka_is_looking(rig: LocalRig) -> None:
     assert rig.sent[-1] == ("helper_prompt", "refused")
 
 
+async def test_a_second_stop_while_waiting_for_the_first(rig: LocalRig) -> None:
+    """等 A 的停止回覆時，人早就停掉的 C 又被叫停：兩個的回覆都等到才決定."""
+    first, second = await _running(rig), await _running(rig)
+    let_go = {first: asyncio.Event(), second: asyncio.Event()}
+
+    async def stop(job: LocalJob) -> LocalJobResult:
+        await let_go[job.args["run"]].wait()
+        return LocalJobResult(status="ok", data={"stopped": job.args["run"] == first})
+
+    def output(job: LocalJob) -> LocalJobResult:
+        his = job.args["run"] == second
+        return rig.helper.output_of(Program(running=not his, why="stopped"), job.args["start"])
+
+    rig.helper.on |= {"run_stop": stop, "run_output": output}
+    stops = [asyncio.create_task(rig.call({"action": "stop", "run": first}))]
+    await _until(lambda: len(rig.helper.named("run_stop")) == 1)
+    asked = len(rig.helper.named("run_output"))
+    third = asyncio.create_task(rig.run())
+    await _until(lambda: len(rig.helper.named("run_output")) > asked)
+    await asyncio.sleep(0.02)
+    stops.append(asyncio.create_task(rig.call({"action": "stop", "run": second})))
+    await _until(lambda: len(rig.helper.named("run_stop")) == 2)
+    let_go[first].set()
+    await asyncio.sleep(0.05)
+    assert len(rig.sent) == 2  # 還在等第二個
+    let_go[second].set()
+    await asyncio.gather(third, *stops)
+    assert rig.sent[-1] == ("helper_prompt", "refused")
+
+
 async def test_a_stop_that_did_not_arrive_is_not_touka_stopping_it(rig: LocalRig) -> None:
     """停止沒送到，接著看到它停了：不是 Touka 停的，就是人停的."""
     run = await _running(rig)
