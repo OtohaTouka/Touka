@@ -323,6 +323,20 @@ def test_something_that_came_and_went_still_waits_for_you(pc, how) -> None:
     assert pc.watch.finding(COMFY) is None
 
 
+def test_something_seen_only_after_it_went_is_new_again_when_it_comes_back(pc) -> None:
+    """不見了才看到的不算看過：不然放一下、拿走、等人按過，再放回來就沒有人知道。"""
+    pc.put("a.lnk", b"1")
+    pc.pass_time()
+    pc.drop("a.lnk")
+    pc.pass_time(DAY)
+    assert pc.rels("gone") == ["a.lnk"]
+    pc.watch.accept(pc.watch.finding(COMFY))
+    assert pc.watch.finding(COMFY) is None
+    pc.put("a.lnk", b"1")
+    pc.pass_time(DAY)
+    assert pc.rels("new") == ["a.lnk"]
+
+
 def test_a_different_batch_of_names_each_time_does_not_pile_up(pc, monkeypatch) -> None:
     monkeypatch.setattr(scan_module, "MAX_SHOWN_PER_KIND", 2)
     for round_ in range(5):
@@ -542,6 +556,12 @@ def test_a_folder_that_is_not_there_counts_neither_way(pc) -> None:
     pc.api.ids[key] = number
     assert [pc.pass_time(MINUTE), pc.pass_time(MINUTE)] == [1, 1]
     assert pc.watch.why_stopped(COMFY) is not None
+
+
+def test_a_folder_that_was_replaced_is_not_even_looked_into(pc) -> None:
+    """根目錄不是原來那一個：可能連到別的地方，不走進去。"""
+    pc.api.ids[_inside("")] = 999
+    assert pc.pass_time() == 0
 
 
 # --- 看的途中名單變了 ---

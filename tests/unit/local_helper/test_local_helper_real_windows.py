@@ -1978,7 +1978,10 @@ def watched(main_window, monkeypatch):
     grant = Grant("Comfy", WATCHED, writable=True, executable=True)
     monkeypatch.setattr(window._grants, "grants", lambda: [grant])
     monkeypatch.setattr(window._grants, "paused_names", lambda: ["Comfy"])
+    # 沒有別的事要提醒：圖示變了就是因為檢查結果
+    monkeypatch.setattr(app_module, "attention_reasons", lambda **_options: frozenset())
     window._refresh()
+    assert window._tray.updates[-1][1] != ICON_ALERT
     window._refresh_grants()
     window._grant_table.selection_set("Comfy")
     return window, window._watch_panel._watch
@@ -2052,7 +2055,10 @@ def test_why_it_was_stopped_is_shown(watched, monkeypatch) -> None:
     window, watch = watched
     watch.stops[WATCHED] = ("link", "models\u200b")
     said: list[str] = []
-    show = lambda _title, text, **_options: said.append(text)  # noqa: E731
+
+    def show(_title, text, **_options) -> None:
+        said.append(text)
+
     monkeypatch.setattr(watch_panel_module.messagebox, "showinfo", show)
     window._show_findings()
     assert "連結" in said[0]

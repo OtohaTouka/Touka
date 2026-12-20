@@ -5,15 +5,15 @@ CI 只有 Linux，這些在本機跑，結果附在審查資料裡；規則在 t
 
 from __future__ import annotations
 
+import ctypes
 import hashlib
 import os
-import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 from touka_local.cage_files import CageFiles
-from touka_local.cage_folder import LOOK, READ, new_cage_name, permission_table
+from touka_local.cage_folder import CHANGE, LOOK, READ, new_cage_name, permission_table
 from touka_local.errors import InUse
 from touka_local.executable_scan import scan_folder
 from touka_local.fsops import RealFs
@@ -25,6 +25,9 @@ if sys.platform == "win32":
     from touka_local.cage_api import WindowsCageApi
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="只測真 Windows")
+
+
+_HIDDEN = 0x2
 
 
 def _long(path: Path | str) -> str:
@@ -66,8 +69,7 @@ def test_both_ways_of_looking_see_the_same_tree(place) -> None:
     place.put("store/config", b"[alias]\nx = !y\n")
     place.put("名稱/捷徑.lnk", b"")
     hidden = place.put(".vscode/tasks.json")
-    # 固定的系統工具、參數是測試自己的暫存路徑
-    subprocess.run(["attrib", "+h", str(hidden)[4:]], check=True)  # noqa: S603, S607
+    assert ctypes.windll.kernel32.SetFileAttributesW(str(hidden), _HIDDEN)
     before, now = place.scan(RealFs()), place.scan(place.files, opened=lambda _path: "")
     assert before.auto_run == now.auto_run
     assert len(now.auto_run) == 6
@@ -144,8 +146,8 @@ def test_a_file_being_deleted_counts_as_gone(place) -> None:
 
 def test_a_folder_opened_to_everyone_is_noticed(place) -> None:
     place.put("sub/x")
-    grant = ["icacls", str(place.root / "sub"), "/grant", "*S-1-1-0:(M)"]
-    subprocess.run(grant, check=True, capture_output=True)  # noqa: S603
+    with place.api.open_item(str(place.root / "sub"), CHANGE) as item:
+        item.set_permissions(f"D:P(A;OICI;FA;;;{current_user_sid()})(A;;FR;;;WD)")
     assert "WD" in place.files.opened(str(place.root / "sub"))
 
 

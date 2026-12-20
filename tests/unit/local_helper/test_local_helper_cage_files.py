@@ -61,7 +61,7 @@ def test_only_a_link_or_another_place_counts_as_a_link(place) -> None:
     place.api.tags[key] = JUNCTION
     assert place.files.lstat(BAT).is_reparse
     place.api.tags[key] = 0
-    place.api.final[key] = "D:\\elsewhere\\git.bat"
+    place.api.final[key] = BAT + ".moved"
     assert place.files.lstat(BAT).is_reparse
 
 
