@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { rememberEffort } from "@/lib/effort";
 import { EffortSelector } from "../EffortSelector";
 
-const server = vi.hoisted(() => ({ levels: [] as string[], asked: [] as string[] }));
+const server = vi.hoisted(() => ({ levels: [] as string[] | undefined, asked: [] as string[] }));
 
 vi.mock("@/lib/connections", () => ({
   getActiveProxyUrl: () => "http://x",
@@ -24,6 +24,13 @@ describe("EffortSelector", () => {
     server.levels = [];
     const { container } = render(<EffortSelector session={{ id: "s" }} model="gemini 4" />);
     await waitFor(() => expect(server.asked).toEqual(["/v1/ui/effort-levels?model=gemini%204"]));
+    expect(container.textContent).toBe("");
+  });
+
+  it("回應少了等級：當成不收，不壞掉", async () => {
+    server.levels = undefined;
+    const { container } = render(<EffortSelector session={{ id: "s" }} model="m" />);
+    await waitFor(() => expect(server.asked).toHaveLength(1));
     expect(container.textContent).toBe("");
   });
 

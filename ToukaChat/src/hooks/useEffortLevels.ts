@@ -14,8 +14,8 @@ export function useEffortLevels(model: string): string[] {
     void (async () => {
       try {
         const res = await fetchTouka(getActiveProxyUrl(), `/v1/ui/effort-levels?model=${encodeURIComponent(model)}`);
-        const found: EffortLevels = res.ok ? await res.json() : { levels: [] };
-        if (!stale) setLevels(found.levels);
+        const found: Partial<EffortLevels> = res.ok ? await res.json() : {};
+        if (!stale) setLevels(found.levels ?? []); // 少了這一欄也不能讓整個聊天區壞掉
       } catch (err) {
         logSSOTError(err, "useEffortLevels");
       }

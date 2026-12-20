@@ -40,6 +40,7 @@ vi.mock('@/lib/providers/ProjectProvider', () => ({ useProjects: () => ({ projec
 vi.mock('@/hooks/useFeedback', () => ({ useFeedback: () => ({ feedbackState: {}, submit: vi.fn() }) }));
 vi.mock('../AuthSwitcher', () => ({ AuthSwitcher: () => null }));
 vi.mock('../SkillSelector', () => ({ SkillSelector: () => null }));
+vi.mock('../EffortSelector', () => ({ EffortSelector: () => null }));
 vi.mock('../ContextMeter', () => ({ ContextMeter: () => null }));
 vi.mock('../SessionPersistenceNotice', () => ({ SessionPersistenceNotice: () => null }));
 vi.mock('../SessionUpdatedNotice', () => ({ SessionUpdatedNotice: () => null }));
