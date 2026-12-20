@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildUserTurnTree } from "../stream_tree";
+import { buildUserTurnTree, continueFromUserNode } from "../stream_tree";
 import type { ChatAttachment } from "../chat/attachment";
 import type { TreeHistory } from "../tree_history";
 
@@ -30,5 +30,25 @@ describe("buildUserTurnTree — attachment preservation (chat upload Phase 1)", 
   it("omits attachment when null", () => {
     const { tree, userMsgId } = buildUserTurnTree(empty, { userText: "hi", attachment: null, parentId: null });
     expect(tree.messages[userMsgId].attachment).toBeUndefined();
+  });
+});
+
+describe("用 @檔案 附上內容的檔", () => {
+  const sent = (attachedFiles?: string[]) =>
+    buildUserTurnTree(empty, { userText: "看 @a.md", attachedFiles, attachment: null, parentId: null });
+
+  it("記在 user 節點；沒有就沒有這個欄位", () => {
+    const { tree, userMsgId } = sent(["a.md"]);
+    expect(tree.messages[userMsgId].attachedFiles).toEqual(["a.md"]);
+    const plain = sent([]);
+    expect(plain.tree.messages[plain.userMsgId]).not.toHaveProperty("attachedFiles");
+  });
+
+  it("重新產生時補記這次才附上的，以前的不拿掉", () => {
+    const { tree, userMsgId } = sent(["a.md"]);
+    const files = (attached?: string[]) =>
+      continueFromUserNode(tree, userMsgId, "看 @a.md", attached).messages[userMsgId].attachedFiles;
+    expect(files()).toEqual(["a.md"]);
+    expect(files(["a.md", "b.md"])).toEqual(["a.md", "b.md"]);
   });
 });

@@ -302,7 +302,7 @@ async def _record_turn(
         edit_root_node_id=record["edit_root_node_id"],
         written_now=written,
         is_latest=all(other["seq"] <= record["seq"] for other in records.values()),
-        has_attachment=bool(nodes[node_id].get("attachment")),
+        has_attachment=_has_more_than_words(nodes[node_id]),
         intent=chat_intent_attended([nodes[key] for key in reversed(line)]) if line else None,
         earlier=tuple(_said_earlier(nodes, records, line)),
         unbroken=unbroken,
@@ -383,6 +383,11 @@ def _said_earlier(
             yield message
 
 
+def _has_more_than_words(node: dict[str, Any]) -> bool:
+    """那則另外夾了審查員看不到的：附件，或 ``@檔案`` 附上的內容（ADR-0363 PR 6）."""
+    return bool(node.get("attachment") or node.get("attachedFiles"))
+
+
 def _own_message(key: str, node: dict[str, Any], record: Any) -> OwnMessage | None:
     """有紀錄的一則；看不到全文回 ``None``."""
     text = said_whole(node)
@@ -395,7 +400,7 @@ def _own_message(key: str, node: dict[str, Any], record: Any) -> OwnMessage | No
         project_id=record["project_id"],
         scope_token=record["scope_token"],
         text=text,
-        has_attachment=bool(node.get("attachment")),
+        has_attachment=_has_more_than_words(node),
     )
 
 

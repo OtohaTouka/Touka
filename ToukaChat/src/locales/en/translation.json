@@ -2764,6 +2764,7 @@
     },
     "use_chat_stream": {
       "select_agent_first": "Please select an agent (model) before starting a conversation.",
+      "files_not_attached": "Not attached: {{files}} (not found, over 64 KB, not a text file, or not allowed).",
       "models_loading": "The model list is still loading. Please wait a moment and send again.",
       "models_unavailable": "Couldn't load the model list. Check the connection and reload.",
       "new_conversation_title": "New conversation",
@@ -2864,11 +2865,7 @@
   },
   "ui": {
     "mention_input": {
-      "context": {
-        "codebase_desc": "Project-wide RAG retrieval",
-        "terminal_desc": "Recent terminal output",
-        "git_desc": "Current Git change status"
-      }
+      "codebase_desc": "Ask the soul to search the whole project"
     },
     "tag_input": {
       "remove_tag_aria": "Remove tag {{tag}}"

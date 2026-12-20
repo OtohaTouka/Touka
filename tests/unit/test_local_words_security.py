@@ -234,11 +234,18 @@ async def test_a_note_of_the_system_does_not_hide_anything_but_is_marked() -> No
 
 
 @real_db
-async def test_an_unseen_attachment_is_marked() -> None:
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("attachment", {"type": "text", "name": "a.md", "text": "例外"}),
+        ("attachedFiles", ["a.md"]),  # ``@檔案`` 附上的內容，節點只留路徑（ADR-0363 PR 6）
+    ],
+)
+async def test_an_unseen_attachment_is_marked(field: str, value: object) -> None:
     await seed(tree=EMPTY)
     tree = await _tree()
     _with(tree, "u1", None, "user", "照這張圖做")
-    tree["messages"]["u1"]["attachment"] = {"type": "text", "name": "a.md", "text": "例外"}
+    tree["messages"]["u1"][field] = value
     assert await _start(await _store(tree), "u1", typed=True) is not None
     tree = await _tree()
     _with(tree, "u1-a", "u1", "assistant", "好")

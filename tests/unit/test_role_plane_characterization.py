@@ -40,7 +40,6 @@ from src.routers.connections import _require_connections_role
 from src.routers.creation import _require_creation_role
 from src.routers.custom_models import _require_models_role
 from src.routers.debug import _require_debug_role, _require_reset_role
-from src.routers.editor import _require_editor_role
 from src.routers.feedback import _require_authenticated as g_feedback_authenticated
 from src.routers.feedback import _require_owner_role as g_feedback_owner
 from src.routers.identity import _require_admin_only, _require_identity_role
@@ -90,7 +89,6 @@ _ADMIN_ONLY_ALLOW = frozenset({"human_admin", "assumed_admin"})
 # 閘 → 允許集合。key 用 "module:helper" 便於失敗定位。
 GATES: dict[str, tuple[object, frozenset[str]]] = {
     # ── 三元組 {Owner, Debugger, admin}（10 個；排程 CRUD 的閘隨 routers/scheduler.py 刪除）──
-    "editor:_require_editor_role": (_require_editor_role, _TRIAD_ALLOW),
     "connections:_require_connections_role": (_require_connections_role, _TRIAD_ALLOW),
     "autonomy:_require_autonomy_role": (_require_autonomy_role, _TRIAD_ALLOW),
     "custom_models:_require_models_role": (_require_models_role, _TRIAD_ALLOW),
@@ -158,9 +156,9 @@ def test_gate_denies_none_identity(gate_key: str):
 
 
 def test_gate_deny_codes_are_pinned_per_family():
-    """錯誤碼分佈拍照：15 個 PD（三元組 10＋{Owner,admin} 5）、6 個 ADM（admin-only）。"""
+    """錯誤碼分佈拍照：14 個 PD（三元組 9＋{Owner,admin} 5）、6 個 ADM（admin-only）。"""
     codes = list(GATE_DENY_CODE.values())
-    assert codes.count(_PD) == 15
+    assert codes.count(_PD) == 14
     assert codes.count(_ADM) == 6
 
 
@@ -248,7 +246,7 @@ def test_assumed_admin_conflation_is_captured():
     P5 的驗收＝admin 代打**仍**通過管理閘（保權）；P6-d 落地後此形態不可建構。
     """
     art = SHAPES["assumed_admin"]
-    _require_editor_role(art)      # 三元組：通過
+    _require_mcp_role(art)         # 三元組：通過
     _require_creation_role(art)    # {Owner,admin}：通過
     g_admin_require_admin(art)     # admin-only：通過（role=="admin"，不看 is_human）
 

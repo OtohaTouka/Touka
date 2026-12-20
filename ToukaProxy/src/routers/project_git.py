@@ -41,7 +41,7 @@ OID_CHARS = 40
 _PER_PERSON = OneAtATime()
 
 
-async def _root(project_id: str, identity: AgentIdentity) -> str:
+async def readable_root(project_id: str, identity: AgentIdentity) -> str:
     """看得到專案、而且專案根過了共用閘門，才回專案根."""
     if not await _can_access_project(identity, project_id):
         raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
@@ -55,7 +55,7 @@ async def _root(project_id: str, identity: AgentIdentity) -> str:
 async def _read[T](
     project_id: str, identity: AgentIdentity, work: Callable[[str], Awaitable[T]]
 ) -> T:
-    root = await _root(project_id, identity)
+    root = await readable_root(project_id, identity)
     try:
         return await _PER_PERSON.run(identity.agent_id, work(root))
     except (KeyBusyError, git_read.GitBusyError) as exc:

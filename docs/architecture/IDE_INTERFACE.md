@@ -12,31 +12,6 @@ IDE 工具系統（`vault_tools`, `project_tools` 等）由 ToukaMemory 提供�
 
 ---
 
-## 📁 檔案與編輯器介面 (Editor API)
-
-檔案服務定義了對工作區物理檔案的讀取與列舉權限。
-
-### 1. 檔案列舉與發現
-- **端點**: `GET /editor/files`
-- **參數**: `path` (相對路徑，預設為 `.`)
-- **說明**: 用於前端 `@Mentions` 檔案連結或側邊欄瀏覽。支援專案過濾 (如排除 `node_modules`, `.git`)。
-- **格式**:
-  ```json
-  {
-    "path": "current/path",
-    "items": [
-      { "name": "file.py", "path": "path/file.py", "is_dir": false, "size": 1024 }
-    ]
-  }
-  ```
-
-### 2. 內容讀取
-- **端點**: `GET /editor/read`
-- **參數**: `path` (必填)
-- **輸出**: `{"path": "...", "content": "..."}`
-
----
-
 ## 💻 終端與執行介面 (Terminal API)
 
 終端介面負責 Bash 指令執行過程的串流推送、審核流程與歷史紀錄。

@@ -41,6 +41,8 @@ export function markGenerationStopped(tree: TreeHistory, assistantId: string): T
 
 export interface BuildStreamNodesParams {
   userText: string;
+  /** `@檔案` 附上內容的檔（路徑）：寫在 user 節點上。 */
+  attachedFiles?: string[];
   attachment: ChatAttachment | null;
   parentId: string | null;
   /** 受控寫入重播時沿用同一操作建立的 ID。 */
@@ -65,7 +67,7 @@ export interface BuildStreamNodesResult {
  */
 export function buildUserTurnTree(
   baseTree: TreeHistory,
-  { userText, attachment, parentId, userMsgId = crypto.randomUUID(), timestamp = getSystemEpoch(), origin }: BuildStreamNodesParams,
+  { userText, attachedFiles, attachment, parentId, userMsgId = crypto.randomUUID(), timestamp = getSystemEpoch(), origin }: BuildStreamNodesParams,
 ): { tree: TreeHistory; userMsgId: string } {
   if (parentId && !baseTree.messages[parentId]) throw new Error('Stream parent is no longer present');
   if (baseTree.messages[userMsgId]) throw new Error('Stream node already exists');
@@ -78,6 +80,7 @@ export function buildUserTurnTree(
     // 保留全部欄位（name/text/size…）——text 附件需在送出時 fork 內嵌（不可只留 type/url）。
     attachment: attachment ? { ...attachment } : undefined,
     timestamp,
+    ...(attachedFiles?.length && { attachedFiles }),
     ...(origin && { origin }),
   };
 
@@ -95,11 +98,16 @@ export function buildUserTurnTree(
   return { tree: { ...baseTree, messages, currentId: userMsgId }, userMsgId };
 }
 
-/** 重新產生（ADR-0357）：沿用原本那則 user 訊息當這一輪的基底，不建新節點。`text` 是要送給模型的文字，和那則不同就不送。 */
-export function continueFromUserNode(tree: TreeHistory, userId: string, text: string): TreeHistory {
+/** 重新產生（ADR-0357）：沿用原本那則 user 訊息當這一輪的基底，不建新節點。`text` 是要送給模型的文字，和那則不同就不送。
+ *  這次才附得上的 `@檔案`（例如當時還沒有那個檔）補記在那則上；以前附過的不拿掉。 */
+export function continueFromUserNode(tree: TreeHistory, userId: string, text: string, attachedFiles: string[] = []): TreeHistory {
   const node = tree.messages[userId];
   if (node?.role !== 'user' || node.content !== text) throw new Error('Stream parent is no longer present');
-  return { ...tree, currentId: userId };
+  const before = node.attachedFiles ?? [];
+  const added = attachedFiles.filter(path => !before.includes(path));
+  if (!added.length) return { ...tree, currentId: userId };
+  const marked = { ...node, attachedFiles: [...before, ...added] };
+  return { ...tree, messages: { ...tree.messages, [userId]: marked }, currentId: userId };
 }
 
 /** 就地改一則的文字（ADR-0357：改 AI 的回覆）。工具步驟記的位置是照舊文字算的，拿掉、照舊版面排在文字之後。 */

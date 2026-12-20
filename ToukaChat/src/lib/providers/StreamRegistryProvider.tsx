@@ -72,6 +72,8 @@ export interface StartStreamParams {
   baseTree: TreeHistory;
   userText: string;
   resolvedInput: string; // resolveMentions 後的文字，送 API 用（樹存原文 userText）
+  /** `@檔案` 附上內容的檔：記在 user 節點上，後端才知道這則另外夾了審查員看不到的字。 */
+  attachedFiles?: string[];
   attachment: ChatAttachment | null;
   parentId: string | null;
   model: string;
@@ -322,7 +324,7 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
   }, [commit, persistDone, notifyBrainNotSet, notifyHookBlocked, notifyOldHome, notifyPromptStopped]);
 
   const startStream = useCallback(async (params: StartStreamParams): Promise<boolean> => {
-    const { sessionId, baseTree, userText, resolvedInput, attachment, parentId,
+    const { sessionId, baseTree, userText, resolvedInput, attachedFiles, attachment, parentId,
       model, protocol, proxyUrl, projectId, authLevel, activeSkills,
       onBeforeSend, onSkillInstallRequest, onAskUser, onHookBlocked, incognito, deepResearch, mcpDispatcher,
       skipArtifactChecks, origin, typed, editedFrom, reuseUserId } = params;
@@ -344,8 +346,8 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
     const sentAt = getSystemEpoch();
     const initial = getSession(sessionId);
     const initialTree = initial ? migrateFlatToTree(initial.messages) : baseTree;
-    const withUserTurn = (base: TreeHistory) => reuseUserId ? continueFromUserNode(base, reuseUserId, userText)
-      : buildUserTurnTree(base, { userText, attachment, parentId, userMsgId, timestamp: sentAt, origin }).tree;
+    const withUserTurn = (base: TreeHistory) => reuseUserId ? continueFromUserNode(base, reuseUserId, userText, attachedFiles)
+      : buildUserTurnTree(base, { userText, attachedFiles, attachment, parentId, userMsgId, timestamp: sentAt, origin }).tree;
     let userTree: TreeHistory;
     try { userTree = withUserTurn(initialTree); }
     catch { toast.error(errorMsg('SESSION_SAVE_FAILED')); return false; }

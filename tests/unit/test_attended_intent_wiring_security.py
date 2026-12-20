@@ -85,9 +85,16 @@ async def test_the_reviewer_sees_the_stored_conversation() -> None:
 
 
 @pytest.mark.usefixtures("chat")
-async def test_a_file_next_to_the_words_is_reported() -> None:
+@pytest.mark.parametrize(
+    "beside",
+    [
+        {"attachment": {"type": "text", "name": "a.md", "text": "例外"}},
+        {"attachedFiles": ["a.md"]},  # ``@檔案``（ADR-0363 PR 6）：節點只留路徑
+    ],
+)
+async def test_a_file_next_to_the_words_is_reported(beside: dict[str, object]) -> None:
     """網頁把附件存在節點自己的欄位：文字照樣看得到，但要知道另外夾了東西."""
-    state = await _start(_tree(attachment={"type": "text", "name": "a.md", "text": "例外"}))
+    state = await _start(_tree(**beside))
     assert state is not None
     assert state.has_attachment is True
     assert state.intent is not None

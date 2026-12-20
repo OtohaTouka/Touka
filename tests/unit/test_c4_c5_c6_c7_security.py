@@ -22,7 +22,6 @@ from mcp import types
 from src.main import app
 from src.models.identity import AgentIdentity
 from src.models.sns import SNSIncomingEvent
-from src.routers.editor import _require_editor_role
 from src.services.sns_gateway import SNSGatewayService
 from src.tools.builtin import evolution
 from src.tools.terminal import (
@@ -64,53 +63,6 @@ def test_is_relative_to_rejects_parent_escape():
     base = Path("/workspace/Touka").resolve()
     evil = (base / "../../etc/passwd").resolve()
     assert evil.is_relative_to(base) is False
-
-
-# Note: the GET /editor/read endpoint was removed (dead route, no caller); its
-# path-traversal protection lived in is_relative_to, still covered by the logic
-# tests above. /editor/files retains the same is_relative_to guard.
-
-
-# E21（ADR-0033，批⑤-A）：上面三個 C4 測試只驗 pathlib 的 is_relative_to 純邏輯，
-# 從不驅動 /editor/files 端點——刪 editor.py:50-52 的夾制（讓 target_path_obj 直接用
-# 解析後的穿越路徑）在那三個測試下全綠。以下經 TestClient 驅動端點，證明夾制真的接上。
-
-
-def test_editor_files_endpoint_clamps_traversal_to_cwd(tmp_path, monkeypatch):
-    """/editor/files 對 ``../`` payload 必須夾制回 cwd、不得列出父目錄檔案。
-
-    刪 editor.py:50-52 的 is_relative_to 夾制 → ``../`` 解析到父層 → 回應列出
-    父目錄的 outside_secret.txt → 本測試紅（純邏輯 C4 測試抓不到此接線迴歸）。
-    """
-    workspace = (tmp_path / "workspace").resolve()
-    workspace.mkdir()
-    (workspace / "inside.txt").write_text("ok", encoding="utf-8")
-    # cwd 之外（父層）種一個哨兵：夾制在位時永遠看不到它
-    (tmp_path / "outside_secret.txt").write_text("SECRET", encoding="utf-8")
-
-    # 端點以 Path.cwd() 為 base_path；導向受控的 workspace
-    monkeypatch.setattr("src.routers.editor.Path.cwd", lambda: workspace)
-    app.dependency_overrides[_require_editor_role] = lambda: AgentIdentity.for_role(
-        agent_id="DebugAgent", role="Owner"
-    )
-    try:
-        client = TestClient(app, raise_server_exceptions=False)
-        # 正常路徑：cwd 內檔可見（證明端點確實在列 workspace）
-        resp_ok = client.get("/editor/files", params={"path": "."})
-        assert resp_ok.status_code == 200, resp_ok.text
-        names_ok = [item["name"] for item in resp_ok.json()["items"]]
-        assert "inside.txt" in names_ok
-
-        # 穿越路徑：../ 應夾制回 cwd
-        resp_esc = client.get("/editor/files", params={"path": "../"})
-        assert resp_esc.status_code == 200, resp_esc.text
-        names_esc = [item["name"] for item in resp_esc.json()["items"]]
-        assert "outside_secret.txt" not in names_esc, (
-            "路徑穿越夾制失效：../ 逃出 cwd、列出了父目錄的機密檔"
-        )
-        assert "inside.txt" in names_esc  # 夾制回 cwd → 仍列 cwd 內容
-    finally:
-        app.dependency_overrides.clear()
 
 
 # ---------------------------------------------------------------------------
