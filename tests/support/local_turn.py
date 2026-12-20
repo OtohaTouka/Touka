@@ -45,6 +45,9 @@ if TYPE_CHECKING:
     from src.models.local_bridge import LocalJob
     from src.services.local_bridge import LocalBridge
 
+# 每一圈等多久。Windows 的計時約 16 毫秒一格，比它短的等待馬上返回：整個迴圈空轉，讀資料庫的執行緒
+# 會等上好幾秒
+TICK: Final = 0.02
 PERSON: Final = "owner-1"
 SESSION: Final = "s-hook"
 LEASE: Final = "L" * 22
@@ -109,7 +112,7 @@ class FakeHelper:
     async def serve(self) -> None:
         while not self.gone:
             lease = LocalLeaseReport(id=self.lease, remaining_seconds=3600) if self.lease else None
-            got = await self.bridge.poll(1, VERSION, hold=0.02, lease=lease)
+            got = await self.bridge.poll(1, VERSION, hold=TICK, lease=lease)
             if got is not None and got.job is not None:
                 self.jobs.append(got.job)
                 task = asyncio.create_task(self._do(got.job))
@@ -229,7 +232,7 @@ def folder_report(*names: str, executable: bool = True, usable: bool = True) -> 
 @contextlib.asynccontextmanager
 async def local_rig(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **ctx: Any) -> Any:
     """配對、租約、資料夾都好的一輪；小幫手在背景收工作."""
-    bridge = bridge_module.LocalBridge(check_interval=0.002)
+    bridge = bridge_module.LocalBridge(check_interval=TICK)
     store = LocalPairingStore(path=tmp_path / "local_bridge" / "pairing.json")
     await store.create(PERSON)
     runs = runs_module.LocalRuns(lambda: bridge)
@@ -246,8 +249,8 @@ async def local_rig(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **ctx: Any)
     monkeypatch.setattr(tool_module, "get_local_pairing_store", lambda: store)
     monkeypatch.setattr(tool_module, "get_local_runs", lambda: runs)
     monkeypatch.setattr(tool_module, "FIRST_WAIT_SECONDS", 0.1)
-    monkeypatch.setattr(runs_module, "LOOK_AGAIN_SECONDS", 0.005)
-    monkeypatch.setattr(runs_module, "STOP_AGAIN_SECONDS", 0.005)
+    monkeypatch.setattr(runs_module, "LOOK_AGAIN_SECONDS", TICK)
+    monkeypatch.setattr(runs_module, "STOP_AGAIN_SECONDS", TICK)
     monkeypatch.setattr(execution_module, "has_another_owner", lambda *_who: False)
 
     key = store.decision_key()

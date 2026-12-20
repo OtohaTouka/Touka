@@ -34,6 +34,7 @@ from tests.support.local_turn import (
     PERSON,
     PLAIN,
     SESSION,
+    TICK,
     FakeHelper,
     Program,
     local_rig,
@@ -70,7 +71,7 @@ async def _running(rig: LocalRig) -> str:
 async def _until(done: Any, seconds: float = 2.0) -> None:
     async with asyncio.timeout(seconds):
         while not done():
-            await asyncio.sleep(0.002)
+            await asyncio.sleep(TICK)
 
 
 async def _rest(rig: LocalRig) -> int:
