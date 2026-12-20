@@ -96,6 +96,7 @@ def _start_turn(
     request = MagicMock()
     request.model = "claude-3-5-sonnet"
     request.max_tokens = None
+    request.effort = None
     request.pulse_slots = None
     request.model_dump.return_value = {
         "model": "claude-3-5-sonnet",

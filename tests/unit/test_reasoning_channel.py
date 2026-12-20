@@ -212,6 +212,7 @@ async def test_claude_thinking_block_to_channel(ctx):
     request = MagicMock()
     request.model = "claude-test"
     request.max_tokens = None  # 真實請求的預設（3a 起轉換器會讀）
+    request.effort = None
     request.pulse_slots = None
     request.model_dump.return_value = {
         "model": "claude-test", "max_tokens": 64,

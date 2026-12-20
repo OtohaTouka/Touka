@@ -1,33 +1,24 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { fetchTouka, getActiveProxyUrl } from "@/lib/connections";
+import { useEffortLevels } from "@/hooks/useEffortLevels";
 import { effortOf, rememberEffort } from "@/lib/effort";
-import { logSSOTError } from "@/lib/error_handler";
+import type { Session } from "@/lib/types";
 
 const DEFAULT = "default";
 
-/** 思考強度選單（ADR-0363 PR 7）：模型收得了才出現。換對話或換模型時用新的 `key` 重新掛上。 */
-export function EffortSelector({ sessionId, model }: { sessionId: string; model: string }) {
-  const { t } = useTranslation();
-  const [levels, setLevels] = useState<string[]>([]);
-  const [chosen, setChosen] = useState(() => effortOf(sessionId));
+/** 思考強度選單（ADR-0363 PR 7）：模型收得了才出現。無痕對話不留紀錄，所以不能選（選了要記在瀏覽器）。 */
+export function EffortSelector({ session, model }: { session?: Pick<Session, "id" | "incognito">; model: string }) {
+  if (!session || session.incognito || !model) return null;
+  return <EffortMenu key={`${session.id}|${model}`} sessionId={session.id} model={model} />;
+}
 
-  useEffect(() => {
-    let stale = false;
-    void (async () => {
-      try {
-        const res = await fetchTouka(getActiveProxyUrl(), `/v1/ui/effort-levels?model=${encodeURIComponent(model)}`);
-        const found: { levels?: string[] } = res.ok ? await res.json() : {};
-        if (!stale) setLevels(found.levels ?? []);
-      } catch (err) {
-        logSSOTError(err, "EffortSelector");
-      }
-    })();
-    return () => { stale = true; };
-  }, [model]);
+function EffortMenu({ sessionId, model }: { sessionId: string; model: string }) {
+  const { t } = useTranslation();
+  const levels = useEffortLevels(model);
+  const [chosen, setChosen] = useState(() => effortOf(sessionId));
 
   if (!levels.length) return null;
   const choose = (value: string) => {
@@ -44,7 +35,7 @@ export function EffortSelector({ sessionId, model }: { sessionId: string; model:
         {[DEFAULT, ...levels].map(level => (
           <SelectItem key={level} value={level}>{t(`chat.effort.levels.${level}`, level)}</SelectItem>
         ))}
-        <p className="px-2 py-1.5 text-xs text-muted-foreground">{t("chat.effort.hint")}</p>
+        <p className="max-w-64 px-2 py-1.5 text-xs text-muted-foreground">{t("chat.effort.hint")}</p>
       </SelectContent>
     </Select>
   );

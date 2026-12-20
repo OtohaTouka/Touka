@@ -491,7 +491,7 @@ export function ChatArea({
               )}
             />
             <div className="flex items-center justify-between px-3 py-2 bg-transparent border-t border-border/30 overflow-hidden">
-              <div className="flex items-center gap-1">
+              <div className="flex flex-wrap items-center gap-1">
                 <input type="file" ref={fileInputRef} className="hidden" accept="image/*,text/*,.md,.markdown,.csv,.tsv,.json,.log,.xml,.yml,.yaml,.toml,.ini,.html,.css,.js,.jsx,.ts,.tsx,.py,.go,.rs,.java,.sh,.sql,.vue,.svelte,.pdf,.docx,.xlsx,.pptx" onChange={handleFileChange} />
                 <Button 
                   variant="ghost" 
@@ -573,10 +573,7 @@ export function ChatArea({
                     ))}
                   </SelectContent>
                 </Select>
-                {/* 無痕對話不留任何紀錄，所以不能選（選了要記在瀏覽器） */}
-                {activeSessionId && selectedModel && !currentSession?.incognito && (
-                  <EffortSelector key={`${activeSessionId}|${selectedModel}`} sessionId={activeSessionId} model={selectedModel} />
-                )}
+                <EffortSelector session={currentSession} model={selectedModel} />
               </div>
               
               <div className="flex items-center gap-2">

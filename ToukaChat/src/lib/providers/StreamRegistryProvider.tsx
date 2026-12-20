@@ -405,7 +405,8 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
     void fetchChatStream(
       messagesForStream,
       { provider: "proxy", baseUrl: proxyUrl, model, protocol, project_id: projectId, session_id: sessionId,
-        auth_level: authLevel, active_skills: activeSkills, incognito, deepResearch, mcpDispatcher, effort, requestScope, artifactChecks,
+        auth_level: authLevel, active_skills: activeSkills, incognito, deepResearch, mcpDispatcher, requestScope, artifactChecks,
+        effort: isGroup ? undefined : effort, // 群聊沒有選單：換過去之前選的不能套到每一位成員
         ui_persistence: incognito ? { mode: 'incognito', user_parent_id: userMsgId, assistant_node_id: assistantMsgId } :
           { mode: 'persistent', revision: saved.status === 'saved' ? saved.revision : '',
             user_parent_id: userMsgId, assistant_node_id: assistantMsgId,

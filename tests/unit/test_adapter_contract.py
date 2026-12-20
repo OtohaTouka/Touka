@@ -242,6 +242,7 @@ def _claude_request(model: str = "claude-3-5-sonnet") -> MagicMock:
     request.top_p = None
     request.top_k = None
     request.max_tokens = None  # OpenAIChatRequest 預設；3a 起轉換器會讀它（ADR-0247）
+    request.effort = None
     return request
 
 

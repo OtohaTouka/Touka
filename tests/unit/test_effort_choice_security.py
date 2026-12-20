@@ -2,7 +2,7 @@
 
 - 能選哪些看真正送出去的模型：靈魂看目前在用的、自訂模型看它的基礎模型；不收的一律空的。
 - 只有自己的靈魂看得到（等級會透露它用哪種模型）。
-- 只送給 Claude 原生介面；其他家的請求裡沒有這一欄；子代理不沿用。
+- 只送給 Claude 原生介面；其他家的請求裡沒有這一欄。
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ def test_models_that_take_it_list_every_level(model: str):
 
 
 @pytest.mark.parametrize(
-    "model", ["claude-opus-5", "gemini-4-pro", "gpt-6-sol", "group_chat", "no-such-model", ""]
+    "model", ["claude-opus-5", "gemini-4-pro", "gpt-6-sol", "ToukaGroup", "no-such-model", ""]
 )
 def test_other_models_list_nothing(model: str):
     assert _levels(model) == []
@@ -63,8 +63,10 @@ def test_someone_elses_soul_shows_nothing(monkeypatch: pytest.MonkeyPatch):
 
 def test_a_custom_model_shows_the_levels_of_its_base_model(monkeypatch: pytest.MonkeyPatch):
     _target(monkeypatch, agent_id="writer", is_custom=True)
-    data = ("", {"base_model": CLAUDE})
-    monkeypatch.setattr(effort.custom_model_service, "get_model_data", lambda _who: data)
+    data = {"writer": ("", {"base_model": CLAUDE})}
+    monkeypatch.setattr(
+        effort.custom_model_service, "get_model_data", lambda who: data[who.agent_id]
+    )
     assert _levels("writer") == list(CLAUDE_EFFORT_LEVELS)
 
 

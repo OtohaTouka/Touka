@@ -22,15 +22,21 @@ beforeEach(() => {
 describe("EffortSelector", () => {
   it("模型不收就不顯示", async () => {
     server.levels = [];
-    const { container } = render(<EffortSelector sessionId="s" model="gemini 4" />);
+    const { container } = render(<EffortSelector session={{ id: "s" }} model="gemini 4" />);
     await waitFor(() => expect(server.asked).toEqual(["/v1/ui/effort-levels?model=gemini%204"]));
     expect(container.textContent).toBe("");
+  });
+
+  it("無痕對話、清單裡找不到的對話：不問也不顯示", () => {
+    const { container } = render(<><EffortSelector session={{ id: "s", incognito: true }} model="m" /><EffortSelector model="m" /></>);
+    expect(container.textContent).toBe("");
+    expect(server.asked).toEqual([]);
   });
 
   it("顯示這段對話選過的；這個模型沒有那一級就顯示預設", async () => {
     rememberEffort("s", "high");
     rememberEffort("t", "max");
-    render(<><EffortSelector sessionId="s" model="m" /><EffortSelector sessionId="t" model="m" /></>);
+    render(<><EffortSelector session={{ id: "s" }} model="m" /><EffortSelector session={{ id: "t" }} model="m" /></>);
     const [first, second] = await screen.findAllByRole("combobox");
     expect(first.textContent).toBe("思考：高");
     expect(second.textContent).toBe("思考：預設");
