@@ -5,7 +5,7 @@
 - 決策者：維護者（總覽板第 275 項定標準與順序、第 278 項核准第一批計畫）
 - 相關：修訂 [ADR-0119](0119-unified-tool-interface-redesign.md)（檔案動詞）；[ADR-0292](0292-hooks.md)、[ADR-0293](0293-agent-folders-no-follow.md)（不跟隨連結，決定不變）；[ADR-0255](0255-personal-drive-catalog.md)（系統資料夾拒寫，多兩個動作）
 - 修訂（PR 2a）：[ADR-0125](0125-long-running-command-monitor.md)（前景 30 秒、背景 600 秒的上限）、[ADR-0272](0272-iso-c2-agent-command-isolation-and-executor.md)（執行器一律 900 秒）、[ADR-0332](0332-dedicated-project-space.md)（刪除或改指專案時不停指令）、[ADR-0333](0333-subagent-project-commands.md)、[ADR-0341](0341-git-visible-and-usable.md)（已知限制裡的秒數）
-- 影響範圍（PR 2a）：ToukaProxy 新 `services/running_commands.py`、`utils/command_limits.py`・`command_output_buffer.py`・`user_access.py`、`services/command_ownership.py`；`tools/terminal.py`・`mission_tools.py`・`git_write_tool.py`、`sandbox_kernel/launcher.py`、`services/isolation/`（`executor_session.py`・`executor_server.py`・`executor_client.py`・`runners.py`・`home_wipe.py`・`project_binding.py`）、`services/auth_service.py`・`identity_router.py`・`process_registry.py`、`routers/ui_sessions.py`・`proxy.py`・`system.py`・`heartbeat.py`、`services/sns_gateway.py`
+- 影響範圍（PR 2a）：ToukaProxy 新 `services/running_commands.py`、`utils/command_limits.py`・`command_output_buffer.py`・`user_access.py`、`services/command_ownership.py`；`tools/terminal.py`・`mission_tools.py`・`git_write_tool.py`、`sandbox_kernel/launcher.py`・`landlock.py`、`services/git_write.py`、`services/isolation/`（`executor_session.py`・`executor_server.py`・`executor_client.py`・`runners.py`・`home_wipe.py`・`project_binding.py`）、`services/auth_service.py`・`identity_router.py`・`process_registry.py`、`routers/ui_sessions.py`・`proxy.py`・`system.py`・`heartbeat.py`、`services/sns_gateway.py`
 - 影響範圍（PR 1）：ToukaMemory `tools/core_file_ops.py`、新 `tools/file_op_args.py`・`file_text.py`・`file_journal.py`・`file_search.py`、`utils/no_follow.py`、`protocols.py`、`services/personal_catalog.py`；ToukaProxy `tools/file_verbs.py`・`project_tools.py`・`vault_tools.py`、`services/resource_manager.py`；直接依賴 `regex`
 
 ## 背景
@@ -66,7 +66,7 @@
 | 刪專案 | 那個專案的，停好才清它的 HOME |
 | 專案改指別的資料夾 | 新資料夾的（清 HOME 之前）；寫入之後再停這個專案開的和舊資料夾裡的。登記被拒、或資料夾沒變（只是換個寫法）時都不停。專用空間以外的專案在 Touka 的容器裡跑，只停行程群組 |
 | 刪對話 | 那段對話的，含它派的子代理 |
-| 登出所有地方、登入卡被重複使用、改密碼、停權、刪帳號 | 那個人開的，加上他的靈魂開的（心跳用的是他的授權） |
+| 登出所有地方、登入卡被重複使用、改密碼、停權、刪帳號 | 那個人開的（含用他的授權跑的心跳與重跑），加上他的靈魂開的；那個靈魂本來就還有別的能用的主人時，只停他自己的 |
 | 管理員變成一般帳號 | 那個人開的 |
 | 靈魂換主人、主人被刪 | 那個靈魂的 |
 | 系統還原 | 全部；還原期間不開新的 |
@@ -109,6 +109,9 @@
 - 存心搗亂的指令可以佔住執行器：行程數（512）、記憶體與連線是全部人共用的；不停產生改過標記的行程，會讓跑過指令的人在那段時間刪不了靈魂、登記不了專案（寧可不清也不誤報；執行器的 log 會寫 `changed the mark`）。以前十幾分鐘就自己結束，現在最長 8 小時；重開執行器就全部收掉。
 - 不停換 pid 的行程（生了子行程就馬上結束），執行器殺不到，要等它停下來；清 HOME 會照實擋下，但停止、登出這些不會另外說它還在。重開執行器就收掉。
 - 隔離內不能跑 32 位元程式；`prlimit --pid` 指定任何行程（包括自己）都會被拒絕，`ulimit` 照常。
+- 同一個帳號還改得到別的行程的排程（優先順序、綁在哪顆 CPU，實測過）：能拖慢別人的指令與執行器，讓停止變慢或停不乾淨（照實說沒停乾淨），不會誤報。以前就有，沒有擋。
+- 信號要 Landlock ABI 6 才隔得開（ADR-0272 限制 14）：比較舊的核心上，指令還是能直接殺掉別人的行程。
+- 同一個人的另一條指令（不屬於這個專案）如果先收下這個專案開好的檔案，專案停乾淨之後還讀寫得到那幾個檔（推論，沒有實測；以前就有）。
 - 專用空間以外的專案與自訂模型在 Touka 的容器裡跑，停掉時只殺得到行程群組；自己脫離群組的會留到容器重開（ADR-0293 的既有限制，現在原本的指令可以活得更久）。
 - 一個專案開在 `127.0.0.1` 的服務別的專案連得到（ADR-0332 的既有限制），現在可以開得更久。不要在專案裡開沒有密碼的服務。
 - 一則回覆從頭到尾超過 1 小時仍會被當成沒收尾而清掉（`STREAM_ACTIVE_MAX_SECONDS`）：前景指令加長之後比較容易碰到，久的請用背景。

@@ -99,9 +99,9 @@ async def _stop_and_wipe(scope: ProjectScope) -> None:
 
 
 async def _same_folder(one: str | None, other: str | None) -> bool:
-    """兩種寫法翻譯成這個部署的路徑後是不是同一個資料夾；沒有或讀不到的不算."""
+    """兩種寫法翻譯成這個部署的路徑後是不是同一個資料夾."""
     if not one or not other:
-        return False
+        return (one or "") == (other or "")
     first, second = [Path(await resource_manager.translate_path(p)) for p in (one, other)]
     return first == second
 

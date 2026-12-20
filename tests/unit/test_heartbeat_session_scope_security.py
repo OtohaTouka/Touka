@@ -14,7 +14,7 @@ from src.core.exceptions import ToukaException
 from src.models.context import PipelineContext
 from src.routers import heartbeat as hb
 from src.routers.auth import get_auth_service
-from src.services.running_commands import TURN_MARK_KEY, running_commands
+from src.services.running_commands import RUNS_FOR_KEY, TURN_MARK_KEY, running_commands
 from src.utils import async_db
 from starlette.requests import Request
 from starlette.responses import StreamingResponse
@@ -123,13 +123,17 @@ async def test_both_background_entries_mark_the_turn_before_reading_the_owner(
     before = running_commands.mark()
     _result, tasks = await awaken(A)
     assert running_commands.mark() > before
-    assert _background_ctx(tasks).get(TURN_MARK_KEY) == before
+    ctx = _background_ctx(tasks)
+    owner = next(user for user in users if A.agent_id in user.owned_agents)
+    assert (ctx.get(TURN_MARK_KEY), ctx.get(RUNS_FOR_KEY)) == (before, owner.id)
+    assert ctx.get("human_principal_id") is None  # 不能因此變成有人在場
 
     tasks, checked = BackgroundTasks(), request()
     setattr(checked.state, TURN_MARK_KEY, before)  # 驗登入卡之前記下的（進端點之前）
     again = hb.HeartbeatRetriggerRequest(agent_id=A, session_id="chat")
     await hb.retrigger_heartbeat(again, checked, tasks, HUMAN)
-    assert _background_ctx(tasks).get(TURN_MARK_KEY) == before
+    ctx = _background_ctx(tasks)
+    assert (ctx.get(TURN_MARK_KEY), ctx.get(RUNS_FOR_KEY)) == (before, HUMAN.agent_id)
 
 
 async def test_schedule_foreign_session_is_rejected_when_it_executes():

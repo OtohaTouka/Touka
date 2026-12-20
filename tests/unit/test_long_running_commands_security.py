@@ -32,6 +32,7 @@ from src.services.isolation.executor_session import PROJECT_ROOT_NAME
 from src.services.isolation.project_space import ProjectScope
 from src.services.process_registry import process_registry
 from src.services.running_commands import (
+    RUNS_FOR_KEY,
     TURN_MARK_KEY,
     command_owner,
     folder_scope,
@@ -187,6 +188,8 @@ async def test_renaming_a_project_stops_nothing(space):
     running = _command(folder="a", project_id="long-a")
     await _save("long-a", root)
     await _save("long-a", f"{root}/")  # 只是換個寫法
+    assert not _stopped(running)
+    await project_binding.leave_folder("long-a", "", None)  # 沒有根目錄的專案只改名稱
     assert not _stopped(running)
 
 
@@ -562,6 +565,14 @@ async def test_signing_out_everywhere_also_stops_the_rest_of_that_reply(shell: S
     assert json.loads(await _run(ctx={TURN_MARK_KEY: turn}))["reason"] == "command_called_off"
     assert shell.spawned == []
     assert "[EXIT_CODE: 0]" in await _run(ctx={TURN_MARK_KEY: running_commands.mark()})
+
+
+async def test_an_unattended_command_belongs_to_the_person_it_runs_for(shell: SimpleNamespace):
+    """心跳沒有人在場，但用的是某個人的授權：那個人登出之後，它開的也不能再跑."""
+    ctx = {"human_principal_id": None, RUNS_FOR_KEY: "u9", TURN_MARK_KEY: running_commands.mark()}
+    assert "[EXIT_CODE: 0]" in await _run(ctx=ctx)
+    running_commands.call_off({user_scope("u9")})
+    assert json.loads(await _run(ctx=ctx))["reason"] == "command_called_off"
 
 
 async def test_stopped_while_waiting_for_approval_never_runs(

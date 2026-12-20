@@ -1226,6 +1226,19 @@ async def test_one_empty_look_is_not_enough(monkeypatch):
     assert (await _stop(server))[1][1]["clean"] is False
 
 
+async def test_an_altered_look_in_between_starts_the_count_again():
+    """兩次沒看到要連續：中間那一次有人改過標記，就從頭數."""
+    server, _spawn = _stoppable()
+    server._owners = {5: ("project", "Game")}
+    empty = FakeTable({})
+    for table in (empty, _Noisy(es.ALTERED), empty):
+        server.hooks.processes = table
+        await server.sweep()
+        assert server._owners
+    await server.sweep()
+    assert not server._owners
+
+
 async def test_stop_waits_for_the_leader_to_be_reaped(monkeypatch):
     """卡在核心裡殺不掉的群組長：第一次、第二次問都不能說乾淨."""
     monkeypatch.setattr(srv, "STOP_SECONDS", 0.3)

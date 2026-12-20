@@ -34,6 +34,8 @@ logger = logging.getLogger(__name__)
 
 # 這一輪請求的起點：驗登入卡之前記下，聊天端點放進 ctx；子代理與群聊成員複製 ctx 時跟著走
 TURN_MARK_KEY: Final = "command_turn_mark"
+# 沒人在場時算誰的：心跳是靈魂的主人、重跑是按的人（``human_principal_id`` 表示有人在場）
+RUNS_FOR_KEY: Final = "command_runs_for"
 EVERYTHING: Final = "everything"
 _PROJECT_GONE: Final = "its project was deleted or now points to another folder"
 _WHY: Final = {

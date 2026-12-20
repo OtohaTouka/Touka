@@ -788,6 +788,7 @@ class ExecutorServer:
         """
         async with self._spawn_lock:
             seen: frozenset[int] = frozenset()
+            before, self._unseen = self._unseen, set()  # 中途出錯或有人改過標記，就從頭數
             if self.hooks.processes is not None:
                 seen = await asyncio.to_thread(
                     sweep_orphans, self.hooks.processes, self.server_pid,
@@ -797,7 +798,7 @@ class ExecutorServer:
                 logger.warning("Executor found a process that changed the mark of its command")
                 return
             unseen = self._owners.keys() - self._running - seen - set(self._direct.values())
-            for mark in unseen & self._unseen:
+            for mark in unseen & before:
                 del self._owners[mark]
             self._unseen = unseen
 

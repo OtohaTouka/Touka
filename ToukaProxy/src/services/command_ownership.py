@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 from src.models.identity import AgentIdentity
 from src.services.isolation.profiles import configured_projects_root
 from src.services.isolation.project_space import structural_scope
-from src.services.running_commands import TURN_MARK_KEY, command_owner
+from src.services.running_commands import RUNS_FOR_KEY, TURN_MARK_KEY, command_owner
 from src.utils.presence import PARENT_IDENTITY, PARENT_SESSION_ID
 
 if TYPE_CHECKING:
@@ -29,7 +29,7 @@ def call_owner(
     dispatcher = ctx.get(PARENT_IDENTITY)
     return command_owner(
         identity,
-        user_id=ctx.get("human_principal_id"),
+        user_id=ctx.get("human_principal_id") or ctx.get(RUNS_FOR_KEY),
         sessions=(session_id, ctx.get(PARENT_SESSION_ID)),
         project_id=project_id,
         folder=space.name if space.dedicated else None,
