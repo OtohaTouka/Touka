@@ -131,7 +131,7 @@ async def vault_tools(vault: str, action: str, **kwargs: Any) -> Any:
         return f"Error executing {action}: {str(e)}"
     else:
         # 5. 變更動作的審計日誌 (Audit Trace)
-        if "Success" in str(res) and action in ["write", "append", "str_replace", "delete"]:
+        if action not in _READ_ACTIONS and str(res).startswith("Success"):
             logger.info("Audit: Agent '%s' modified vault '%s' via %s", agent_id, vault, action)
         return res
 

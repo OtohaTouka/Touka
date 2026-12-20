@@ -12,6 +12,8 @@ dependencies = [
     "python-dotenv~=1.2.2",
     "pydantic~=2.12.5",
     "filelock~=4.3.2",
+    # 檔案搜尋的規則式：比對可以設時間上限，標準庫的 re 不行（ADR-0363）。
+    "regex~=2026.6",
     # torch：經 root [tool.uv.sources] 綁 pytorch-cpu index 納入鎖檔（ADR-0117）。
     "torch==2.13.0",
 ]

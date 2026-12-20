@@ -126,16 +126,20 @@ class IResourceProxy(IConversationReader, Protocol):
         """讀文字檔，不跟隨連結."""
         ...
 
-    def read_file_binary_no_follow(self, path: Any) -> bytes:
-        """讀二進位檔，不跟隨連結."""
+    def read_file_binary_no_follow(self, path: Any, size: int = -1) -> bytes:
+        """讀二進位檔（``size`` 給了只讀開頭），不跟隨連結."""
         ...
 
-    def write_file_text_no_follow(self, path: Any, content: str, encoding: str = "utf-8") -> None:
-        """原子寫入文字檔（受保護路徑拒絕），不跟隨連結."""
+    def write_file_text_no_follow(
+        self, path: Any, content: str, encoding: str = "utf-8", *, newline: str | None = None
+    ) -> None:
+        """原子寫入文字檔（受保護路徑拒絕），不跟隨連結；``newline`` 空字串＝照原文寫."""
         ...
 
-    def append_file_text_no_follow(self, path: Any, content: str, encoding: str = "utf-8") -> None:
-        """追加文字（受保護路徑拒絕），不跟隨連結."""
+    def append_file_text_no_follow(
+        self, path: Any, content: str, encoding: str = "utf-8", *, newline: str | None = None
+    ) -> None:
+        """追加文字（受保護路徑拒絕），不跟隨連結；``newline`` 同上."""
         ...
 
     def remove_file_no_follow(self, path: Any) -> None:
@@ -192,16 +196,20 @@ class IResourceProxy(IConversationReader, Protocol):
         """讀二進位檔（``size`` 給了只讀開頭）."""
         ...
 
-    def zone_write_text(self, zp: ZonePath, content: str, encoding: str = "utf-8") -> None:
-        """原子寫入文字檔."""
+    def zone_write_text(
+        self, zp: ZonePath, content: str, encoding: str = "utf-8", *, newline: str | None = None
+    ) -> None:
+        """原子寫入文字檔；``newline`` 空字串＝照原文寫."""
         ...
 
     def zone_write_binary(self, zp: ZonePath, content: bytes) -> None:
         """就地寫入二進位檔."""
         ...
 
-    def zone_append_text(self, zp: ZonePath, content: str, encoding: str = "utf-8") -> None:
-        """追加文字."""
+    def zone_append_text(
+        self, zp: ZonePath, content: str, encoding: str = "utf-8", *, newline: str | None = None
+    ) -> None:
+        """追加文字；``newline`` 同上."""
         ...
 
     def zone_make_dir(self, zp: ZonePath) -> None:

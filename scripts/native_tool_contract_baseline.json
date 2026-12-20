@@ -104,7 +104,7 @@
         "ImportFrom(module='typing', names=[alias(name='TYPE_CHECKING'), alias(name='Any')], level=0)",
         "ImportFrom(module='memory_server.config_utils', names=[alias(name='get_resource_proxy')], level=0)",
         "ImportFrom(module='memory_server.services.personal_catalog', names=[alias(name='run_vault_action')], level=0)",
-        "ImportFrom(module='memory_server.tools.core_file_ops', names=[alias(name='PathGuardError'), alias(name='core_delete'), alias(name='core_find'), alias(name='core_grep'), alias(name='core_list'), alias(name='core_read'), alias(name='core_str_replace'), alias(name='core_write'), alias(name='drive_target')], level=0)",
+        "ImportFrom(module='memory_server.tools.core_file_ops', names=[alias(name='PathGuardError'), alias(name='core_delete'), alias(name='core_find'), alias(name='core_grep'), alias(name='core_insert'), alias(name='core_list'), alias(name='core_read'), alias(name='core_str_replace'), alias(name='core_undo'), alias(name='core_write'), alias(name='drive_target')], level=0)",
         "ImportFrom(module='memory_server.tools.diag', names=[alias(name='manage_duplicate_memories'), alias(name='memory_diagnostics'), alias(name='reindex_memories')], level=0)",
         "ImportFrom(module='memory_server.tools.legacy_vault', names=[alias(name='search_conversations')], level=0)",
         "ImportFrom(module='memory_server.tools.recall', names=[alias(name='random_recall')], level=0)",
@@ -2272,16 +2272,6 @@
         "reads": [],
         "dynamic": []
       },
-      "_read": {
-        "parameters": [
-          "target",
-          "resource_proxy",
-          "errors"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
       "_write": {
         "parameters": [
           "target",
@@ -2310,7 +2300,8 @@
           "offset",
           "limit",
           "resource_proxy",
-          "root_is_real"
+          "root_is_real",
+          "journal"
         ],
         "kwargs": "_kwargs",
         "reads": [],
@@ -2323,7 +2314,9 @@
           "content",
           "mode",
           "resource_proxy",
-          "root_is_real"
+          "root_is_real",
+          "journal",
+          "create_only"
         ],
         "kwargs": "_kwargs",
         "reads": [],
@@ -2336,7 +2329,9 @@
           "old_str",
           "new_str",
           "resource_proxy",
-          "root_is_real"
+          "root_is_real",
+          "replace_all",
+          "journal"
         ],
         "kwargs": "_kwargs",
         "reads": [],
@@ -2347,7 +2342,8 @@
           "path",
           "root_bound",
           "resource_proxy",
-          "root_is_real"
+          "root_is_real",
+          "journal"
         ],
         "kwargs": "_kwargs",
         "reads": [],
@@ -2372,7 +2368,10 @@
           "root_bound",
           "resource_proxy",
           "exclude",
-          "root_is_real"
+          "root_is_real",
+          "path",
+          "limit",
+          "offset"
         ],
         "kwargs": "_kwargs",
         "reads": [],
@@ -2384,9 +2383,209 @@
           "root_bound",
           "resource_proxy",
           "exclude",
-          "root_is_real"
+          "root_is_real",
+          "path"
+        ],
+        "kwargs": "options",
+        "reads": [],
+        "dynamic": []
+      },
+      "_read_bytes": {
+        "parameters": [
+          "target",
+          "resource_proxy",
+          "size"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_missing_file": {
+        "parameters": [
+          "path"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_refuse_stale": {
+        "parameters": [
+          "log",
+          "target",
+          "raw",
+          "path"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_addition": {
+        "parameters": [
+          "path",
+          "before",
+          "content"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_replacement": {
+        "parameters": [
+          "before",
+          "content"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_change_file": {
+        "parameters": [
+          "path",
+          "target",
+          "resource_proxy",
+          "journal",
+          "change"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_line_of": {
+        "parameters": [
+          "text",
+          "index"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_match_lines": {
+        "parameters": [
+          "text",
+          "old"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_replaced": {
+        "parameters": [
+          "path",
+          "text",
+          "old_str",
+          "new_str",
+          "everywhere"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_inserted": {
+        "parameters": [
+          "text",
+          "line",
+          "addition"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "core_insert": {
+        "parameters": [
+          "path",
+          "root_bound",
+          "line",
+          "text",
+          "resource_proxy",
+          "root_is_real",
+          "journal"
         ],
         "kwargs": "_kwargs",
+        "reads": [],
+        "dynamic": []
+      },
+      "core_undo": {
+        "parameters": [
+          "path",
+          "root_bound",
+          "resource_proxy",
+          "root_is_real",
+          "journal"
+        ],
+        "kwargs": "_kwargs",
+        "reads": [],
+        "dynamic": []
+      },
+      "_SearchArea.__init__": {
+        "parameters": [
+          "self",
+          "root_bound",
+          "path",
+          "skipped",
+          "resource_proxy",
+          "root_is_real"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_SearchArea._prefix": {
+        "parameters": [
+          "self"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_SearchArea.files": {
+        "parameters": [
+          "self"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_SearchArea._target": {
+        "parameters": [
+          "self",
+          "rel"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_SearchArea.read": {
+        "parameters": [
+          "self",
+          "rel",
+          "size"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_SearchArea.size_of": {
+        "parameters": [
+          "self",
+          "rel"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_search": {
+        "parameters": [
+          "work"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_SearchArea._kind": {
+        "parameters": [
+          "self"
+        ],
+        "kwargs": null,
         "reads": [],
         "dynamic": []
       }
@@ -2445,6 +2644,487 @@
             "importance2"
           ]
         ],
+        "dynamic": []
+      }
+    },
+    "ToukaMemory/src/memory_server/tools/file_journal.py": {
+      "_digest": {
+        "parameters": [
+          "raw"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "JournalStore.clear": {
+        "parameters": [
+          "self"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "FileJournal.__init__": {
+        "parameters": [
+          "self",
+          "store",
+          "conversation"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "FileJournal._key": {
+        "parameters": [
+          "self",
+          "target"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "FileJournal._note_seen": {
+        "parameters": [
+          "self",
+          "target",
+          "digest"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "FileJournal.saw": {
+        "parameters": [
+          "self",
+          "target",
+          "raw"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "FileJournal.changed_elsewhere": {
+        "parameters": [
+          "self",
+          "target",
+          "raw"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "FileJournal.wrote": {
+        "parameters": [
+          "self",
+          "target",
+          "before",
+          "after",
+          "whole"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "FileJournal.changed": {
+        "parameters": [
+          "self",
+          "target",
+          "raw",
+          "change"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "FileJournal.undoable": {
+        "parameters": [
+          "self",
+          "target"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "FileJournal.changed_since_edit": {
+        "parameters": [
+          "self",
+          "target",
+          "raw"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "FileJournal.undone": {
+        "parameters": [
+          "self",
+          "target",
+          "before",
+          "after"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "FileJournal.forget": {
+        "parameters": [
+          "self",
+          "target"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "as_journal": {
+        "parameters": [
+          "value"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      }
+    },
+    "ToukaMemory/src/memory_server/tools/file_op_args.py": {
+      "FileOpError.__new__": {
+        "parameters": [
+          "cls",
+          "message",
+          "kind",
+          "hint"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "FileOpRefusedError.__init__": {
+        "parameters": [
+          "self",
+          "message",
+          "kind",
+          "hint"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "refuse": {
+        "parameters": [
+          "message",
+          "kind",
+          "hint"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "as_flag": {
+        "parameters": [
+          "value"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "whole_number": {
+        "parameters": [
+          "name",
+          "value",
+          "low",
+          "high"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      }
+    },
+    "ToukaMemory/src/memory_server/tools/file_search.py": {
+      "Window.of": {
+        "parameters": [
+          "cls",
+          "limit",
+          "offset"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_check_pattern": {
+        "parameters": [
+          "pattern"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "Matcher.__init__": {
+        "parameters": [
+          "self",
+          "query",
+          "is_regex",
+          "case_sensitive"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "Matcher.find": {
+        "parameters": [
+          "self",
+          "line",
+          "seconds"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_hit_text": {
+        "parameters": [
+          "line",
+          "pos",
+          "keep_indent"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_context_text": {
+        "parameters": [
+          "line"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_Page.wanted": {
+        "parameters": [
+          "self"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_Page._put": {
+        "parameters": [
+          "self",
+          "row"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_Page.take": {
+        "parameters": [
+          "self"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_Page.add_hits": {
+        "parameters": [
+          "self",
+          "rel",
+          "lines",
+          "hits"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_Page.add_file": {
+        "parameters": [
+          "self",
+          "row"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_Page.render": {
+        "parameters": [
+          "self",
+          "what",
+          "nothing",
+          "notes"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_Skipped.notes": {
+        "parameters": [
+          "self"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "Grep.of": {
+        "parameters": [
+          "cls",
+          "query",
+          "options"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "options",
+            "case_sensitive"
+          ],
+          [
+            "options",
+            "context"
+          ],
+          [
+            "options",
+            "glob"
+          ],
+          [
+            "options",
+            "limit"
+          ],
+          [
+            "options",
+            "offset"
+          ],
+          [
+            "options",
+            "regex"
+          ]
+        ],
+        "dynamic": []
+      },
+      "Grep._wants": {
+        "parameters": [
+          "self",
+          "rel"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "Grep._lines": {
+        "parameters": [
+          "self",
+          "read",
+          "rel",
+          "size"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "Grep._hits": {
+        "parameters": [
+          "self",
+          "rel",
+          "lines",
+          "wanted"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "Grep.run": {
+        "parameters": [
+          "self",
+          "files",
+          "read",
+          "stop"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "run_find": {
+        "parameters": [
+          "pattern",
+          "window",
+          "files",
+          "size_of",
+          "stop"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      }
+    },
+    "ToukaMemory/src/memory_server/tools/file_text.py": {
+      "is_binary": {
+        "parameters": [
+          "raw"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "refuse_binary": {
+        "parameters": [
+          "path",
+          "raw"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "FileText.decode": {
+        "parameters": [
+          "cls",
+          "raw"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "FileText.shown": {
+        "parameters": [
+          "self"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "FileText.windows": {
+        "parameters": [
+          "self"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "FileText.mixed": {
+        "parameters": [
+          "self"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "FileText.fit": {
+        "parameters": [
+          "self",
+          "text"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "FileText.with_body": {
+        "parameters": [
+          "self",
+          "body"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "FileText.refuse_lossy": {
+        "parameters": [
+          "self",
+          "path"
+        ],
+        "kwargs": null,
+        "reads": [],
         "dynamic": []
       }
     },
@@ -3805,39 +4485,6 @@
         ],
         "dynamic": []
       },
-      "_undo_key": {
-        "parameters": [
-          "scope",
-          "path",
-          "kwargs"
-        ],
-        "kwargs": null,
-        "reads": [
-          [
-            "kwargs",
-            "agent_id"
-          ],
-          [
-            "kwargs",
-            "identity"
-          ],
-          [
-            "kwargs",
-            "project_id"
-          ]
-        ],
-        "dynamic": []
-      },
-      "_read_raw": {
-        "parameters": [
-          "scope",
-          "path",
-          "kwargs"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
       "_applied_hunk": {
         "parameters": [
           "content",
@@ -3902,7 +4549,8 @@
           "scope",
           "path",
           "old_str",
-          "new_str"
+          "new_str",
+          "replace_all"
         ],
         "kwargs": "kwargs",
         "reads": [],
@@ -3982,6 +4630,44 @@
           "schema",
           "incognito",
           "subagent"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_journal": {
+        "parameters": [
+          "kwargs"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "kwargs",
+            "agent_id"
+          ],
+          [
+            "kwargs",
+            "identity"
+          ],
+          [
+            "kwargs",
+            "session_id"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_given": {
+        "parameters": [
+          "kwargs",
+          "names"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_preview": {
+        "parameters": [
+          "journal"
         ],
         "kwargs": null,
         "reads": [],
@@ -4456,23 +5142,11 @@
         "reads": [
           [
             "kwargs",
-            "content"
-          ],
-          [
-            "kwargs",
             "identity"
           ],
           [
             "kwargs",
             "max_depth"
-          ],
-          [
-            "kwargs",
-            "new_str"
-          ],
-          [
-            "kwargs",
-            "old_str"
           ],
           [
             "kwargs",
@@ -4488,7 +5162,57 @@
           ]
         ],
         "dynamic": [
-          "Name(id='kwargs', ctx=Load())"
+          "Name(id='area', ctx=Load())",
+          "Name(id='kwargs', ctx=Load())",
+          "Name(id='options', ctx=Load())"
+        ]
+      },
+      "_given": {
+        "parameters": [
+          "kwargs",
+          "names"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_run_change": {
+        "parameters": [
+          "action",
+          "path",
+          "root",
+          "agent",
+          "kwargs"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "kwargs",
+            "content"
+          ],
+          [
+            "kwargs",
+            "journal"
+          ],
+          [
+            "kwargs",
+            "line"
+          ],
+          [
+            "kwargs",
+            "new_str"
+          ],
+          [
+            "kwargs",
+            "old_str"
+          ],
+          [
+            "kwargs",
+            "text"
+          ]
+        ],
+        "dynamic": [
+          "Name(id='common', ctx=Load())"
         ]
       }
     },

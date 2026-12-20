@@ -89,8 +89,13 @@ def _verbs(identity: AgentIdentity, prefix: str) -> dict[str, Callable[[], Await
         "edit": lambda: file_verbs.verb_edit(
             path=prefix + "hooks.json", old_str="hooks", new_str="PWNED", **kw
         ),
+        "insert": lambda: file_verbs.verb_insert(
+            path=prefix + "hooks.json", line=1, text="PWNED", **kw
+        ),
         "delete": lambda: file_verbs.verb_delete(path=prefix + "users.json", **kw),
         "list": lambda: file_verbs.verb_list(path=prefix or None, depth=3, **kw),
+        "find_in": lambda: file_verbs.verb_find(pattern="*.json", path=prefix or None, **kw),
+        "grep_in": lambda: file_verbs.verb_grep(query="CANARY", path=prefix or None, **kw),
     }
 
 
@@ -104,7 +109,7 @@ def _whole_drive_verbs(identity: AgentIdentity) -> dict[str, Callable[[], Awaita
     }
 
 
-LISTING_VERBS = frozenset({"list", "find", "grep", "catalog"})
+LISTING_VERBS = frozenset({"list", "find", "grep", "find_in", "grep_in", "catalog"})
 
 
 def _assert_not_followed(
@@ -164,7 +169,7 @@ async def test_a_link_in_the_middle_of_the_path_is_refused(world, target_key, ve
     with expect_zone_refusal("ZoneLinkRefusedError"):
         result = await _verbs(ALICE, "sub/")[verb]()
 
-    _assert_not_followed(result, target, before, listing=verb == "list")
+    _assert_not_followed(result, target, before, listing=verb in LISTING_VERBS)
     assert LINK_REFUSED_MESSAGE in str(result)
 
 
@@ -172,7 +177,10 @@ LAST_SEGMENT = {
     "read": lambda kw: file_verbs.verb_read(path="peek", **kw),
     "write": lambda kw: file_verbs.verb_write(path="peek", content="PWNED", **kw),
     "append": lambda kw: file_verbs.verb_write(path="peek", content="PWNED", mode="append", **kw),
+    "insert": lambda kw: file_verbs.verb_insert(path="peek", line=1, text="PWNED", **kw),
     "list": lambda kw: file_verbs.verb_list(path="peek", **kw),
+    "find": lambda kw: file_verbs.verb_find(pattern="*.json", path="peek", **kw),
+    "grep": lambda kw: file_verbs.verb_grep(query="CANARY", path="peek", **kw),
 }
 
 
@@ -186,7 +194,7 @@ async def test_a_link_as_the_last_segment_is_refused(world, target_key, verb):
     with expect_zone_refusal("ZoneLinkRefusedError"):
         result = await LAST_SEGMENT[verb]({"scope": "personal", "identity": ALICE})
 
-    _assert_not_followed(result, target, before, listing=verb == "list")
+    _assert_not_followed(result, target, before, listing=verb in LISTING_VERBS)
     assert "Error" in str(result)
 
 

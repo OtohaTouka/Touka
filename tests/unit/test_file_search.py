@@ -1,0 +1,377 @@
+"""搜尋（grep、find；ADR-0363）：規則式、前後文、範圍、翻頁，以及不能把服務卡住.
+
+經檔案動詞走真的引擎，``project``（直接 I/O）和 ``personal``（經 ``ResourceManager``）各跑一次。
+規則式由模型寫，可能寫出比對不完的樣式：要有時間上限，而且不能擋住其他請求。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import threading
+import time
+from contextlib import nullcontext
+from dataclasses import dataclass
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any
+
+import pytest
+from memory_server.tools import core_file_ops as cfo
+from memory_server.tools import file_search
+from memory_server.utils.zone_paths import Anchor, agent_root
+from src.models.identity import AgentIdentity
+from src.services import tool_errors
+from src.tools import file_verbs
+from src.tools import project_tools as pt
+
+from tests.support.zone_records import expect_zone_refusal
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+AGENT = "SearchAgent"
+IDENTITY = AgentIdentity.for_role(agent_id=AGENT, role="Owner")
+
+
+class _Manager:
+    """只提供個人空間根目錄的假 MemoryManager。"""
+
+    def get_personal_drive_dir(self, identity: Any, resource_proxy: Any = None) -> Any:
+        _ = identity, resource_proxy
+        return agent_root(Anchor.PERSONAL_DRIVE, AGENT)
+
+
+@dataclass
+class Tree:
+    """一個範圍的真資料夾，和對它搜尋。"""
+
+    scope: str
+    root: Path
+
+    def put(self, rel: str, content: str | bytes) -> None:
+        target = self.root / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content.encode() if isinstance(content, str) else content)
+
+    async def grep(self, query: str, **args: Any) -> str:
+        return await file_verbs.verb_grep(
+            scope=self.scope, query=query, **args,
+            identity=IDENTITY, agent_id=AGENT, project_id="p1", manager=_Manager(),
+        )
+
+    async def find(self, pattern: str, **args: Any) -> str:
+        return await file_verbs.verb_find(
+            scope=self.scope, pattern=pattern, **args,
+            identity=IDENTITY, agent_id=AGENT, project_id="p1", manager=_Manager(),
+        )
+
+
+@pytest.fixture(params=["project", "personal"])
+def tree(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Tree:
+    if request.param == "personal":
+        root = request.getfixturevalue("zone_data_root") / "personal_drive" / AGENT
+    else:
+        root = tmp_path.resolve() / "project"
+
+        async def _root(*_args: Any, **_kwargs: Any) -> SimpleNamespace:
+            return SimpleNamespace(root=str(root), agent=True, reason=None)
+
+        monkeypatch.setattr(pt, "check_project_root", _root)
+    root.mkdir(parents=True)
+    return Tree(request.param, root)
+
+
+def _refused(result: str) -> str:
+    assert tool_errors.is_tool_error(result), result
+    body = json.loads(result)
+    assert body["error_class"] == tool_errors.VALIDATION_ERROR, result
+    return body["message"]
+
+
+def _rows(result: str) -> list[str]:
+    """命中與前後文那幾行（去掉開頭那一行與結尾的說明）。"""
+    return [line for line in result.splitlines()[1:] if line[:1] not in {"", "("}]
+
+
+# --- 比對 -------------------------------------------------------------------
+
+
+async def test_query_is_plain_text_unless_regex_is_asked_for(tree: Tree) -> None:
+    tree.put("a.py", "a.c\nabc\n")
+    assert _rows(await tree.grep("a.c")) == ["a.py:1: a.c"]
+    assert _rows(await tree.grep("a.c", regex=True)) == ["a.py:1: a.c", "a.py:2: abc"]
+    assert _rows(await tree.grep(r"^ab+c$", regex="true")) == ["a.py:2: abc"]
+
+
+async def test_case_is_ignored_by_default(tree: Tree) -> None:
+    tree.put("a.py", "Total\ntotal\n")
+    for regex in (False, True):
+        assert len(_rows(await tree.grep("total", regex=regex))) == 2
+        assert _rows(await tree.grep("total", regex=regex, case_sensitive=True)) == [
+            "a.py:2: total"
+        ]
+
+
+async def test_windows_line_endings_do_not_hide_the_end_of_a_line(tree: Tree) -> None:
+    tree.put("a.txt", b"one\r\ntwo\r\n")
+    assert _rows(await tree.grep("one$", regex=True)) == ["a.txt:1: one"]
+
+
+async def test_other_encodings_are_searched_and_binary_files_are_not(tree: Tree) -> None:
+    tree.put("big5.txt", "設定\nneedle\n".encode("big5"))
+    tree.put("data.bin", b"needle\x00\x01")
+    assert _rows(await tree.grep("needle")) == ["big5.txt:2: needle"]
+
+
+@pytest.mark.parametrize(
+    ("pattern", "reason"),
+    [
+        ("(", "not a valid regular expression"),
+        ("(?:(?:a{1000}){1000}){1000}", "repeat"),  # 光是編譯就會卡住，逾時管不到
+        ("(?R)?a", "recursion"),  # 會吃光記憶體
+        ("(a(?1)?)", "recursion"),
+        ("(?P<x>a(?&x)?)", "recursion"),
+        ("a" * (file_search.MAX_PATTERN_CHARS + 1), "too long"),
+    ],
+)
+async def test_patterns_that_cannot_run_safely_are_refused(
+    tree: Tree, pattern: str, reason: str
+) -> None:
+    tree.put("a.txt", "aaa\n")
+    started = time.monotonic()
+    assert reason in _refused(await tree.grep(pattern, regex=True))
+    assert time.monotonic() - started < 2
+
+
+async def test_escaped_lookalikes_are_not_mistaken_for_recursion(tree: Tree) -> None:
+    tree.put("a.txt", "call(1)\nset{1000}{1000}\n")
+    assert _rows(await tree.grep(r"call\(?1", regex=True)) == ["a.txt:1: call(1)"]
+    assert _rows(await tree.grep(r"\{1000\}\{1000\}", regex=True)) == ["a.txt:2: set{1000}{1000}"]
+
+
+async def test_empty_query_is_refused(tree: Tree) -> None:
+    _refused(await tree.grep(""))
+
+
+# --- 不能把服務卡住 ---------------------------------------------------------
+
+
+async def test_a_pattern_that_never_finishes_only_costs_that_file(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(file_search, "FILE_SECONDS", 0.2)
+    tree.put("slow.txt", "a" * 5000 + "!\n")
+    tree.put("z.txt", "aaa\n")
+    started = time.monotonic()
+    result = await tree.grep(r"^(a|aa)+$", regex=True)
+    assert time.monotonic() - started < 5
+    assert _rows(result) == ["z.txt:1: aaa"]
+    assert "slow.txt" in result.splitlines()[-1]
+
+
+async def test_the_whole_search_has_a_time_limit(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(file_search, "SEARCH_SECONDS", 0.0)
+    tree.put("a.txt", "needle\n")
+    assert "Stopped after" in await tree.grep("needle")
+
+
+async def test_searching_does_not_block_other_requests(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for n in range(5):
+        tree.put(f"{n}.txt", "needle\n")
+    threads: set[int] = set()
+    original = cfo._read_bytes
+
+    def slow_read(*args: Any, **kwargs: Any) -> bytes:
+        threads.add(threading.get_ident())
+        time.sleep(0.05)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(cfo, "_read_bytes", slow_read)
+    search = asyncio.create_task(tree.grep("needle"))
+    ticks = 0
+    while not search.done():
+        await asyncio.sleep(0.01)
+        ticks += 1
+    assert len(_rows(search.result())) == 5
+    assert ticks > 5
+    assert threading.get_ident() not in threads
+
+
+async def test_a_cancelled_search_stops_reading(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for n in range(60):
+        tree.put(f"{n:02}.txt", "x\n")
+    reads: list[float] = []
+    original = cfo._read_bytes
+
+    def slow_read(*args: Any, **kwargs: Any) -> bytes:
+        reads.append(time.monotonic())
+        time.sleep(0.02)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(cfo, "_read_bytes", slow_read)
+    search = asyncio.create_task(tree.grep("needle"))
+    while not reads:
+        await asyncio.sleep(0.005)
+    search.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await search
+    await asyncio.sleep(0.1)
+    stopped_at = len(reads)
+    await asyncio.sleep(0.2)
+    assert len(reads) == stopped_at < 60
+
+
+async def test_long_lines_are_only_matched_up_to_a_limit(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(file_search, "MAX_LINE_CHARS", 100)
+    tree.put("min.js", "x" * 90 + "needle" + "x" * 200 + "needle2\n")
+    assert len(_rows(await tree.grep("needle", regex=True))) == 1
+    result = await tree.grep("needle2", regex=True)
+    assert not _rows(result)
+    assert "min.js" not in result.splitlines()[0]
+
+
+async def test_files_over_the_size_limit_are_named_not_hidden(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(file_search, "MAX_FILE_BYTES", 10)
+    tree.put("big.txt", "needle needle needle\n")
+    tree.put("ok.txt", "needle\n")
+    result = await tree.grep("needle")
+    assert _rows(result) == ["ok.txt:1: needle"]
+    assert "Skipped 1 file" in result
+
+
+# --- 前後文 -----------------------------------------------------------------
+
+
+async def test_context_lines_are_merged_and_groups_are_separated(tree: Tree) -> None:
+    tree.put("a.py", "".join(f"line{n}\n" for n in range(1, 13)))
+    result = await tree.grep(r"line(3|4|10)$", regex=True, context=1)
+    assert _rows(result) == [
+        "a.py-2- line2", "a.py:3: line3", "a.py:4: line4", "a.py-5- line5",
+        "--",
+        "a.py-9- line9", "a.py:10: line10", "a.py-11- line11",
+    ]
+
+
+async def test_context_keeps_indentation(tree: Tree) -> None:
+    tree.put("a.py", "def f():\n    return 1\n")
+    result = await tree.grep("return", context=1)
+    assert "a.py:2:     return 1" in result.splitlines()
+
+
+# --- 範圍 -------------------------------------------------------------------
+
+
+async def test_path_limits_the_search(tree: Tree) -> None:
+    for rel in ("src/a.py", "src/deep/b.py", "docs/a.py"):
+        tree.put(rel, "needle\n")
+    assert _rows(await tree.grep("needle", path="src")) == [
+        "src/a.py:1: needle", "src/deep/b.py:1: needle",
+    ]
+    assert _rows(await tree.grep("needle", path="docs/a.py")) == ["docs/a.py:1: needle"]
+    assert _rows(await tree.grep("needle", path="./src/../docs")) == ["docs/a.py:1: needle"]
+    found = await tree.find("*.py", path="src")
+    assert "src/a.py" in found
+    assert "docs/a.py" not in found
+
+
+async def test_glob_limits_the_files(tree: Tree) -> None:
+    for rel in ("a.py", "a.md", "src/b.py"):
+        tree.put(rel, "needle\n")
+    assert _rows(await tree.grep("needle", glob="*.py")) == ["a.py:1: needle", "src/b.py:1: needle"]
+    assert _rows(await tree.grep("needle", glob="src/*.py")) == ["src/b.py:1: needle"]
+
+
+@pytest.mark.parametrize("verb", ["grep", "find"])
+async def test_path_cannot_reach_folders_the_search_skips(tree: Tree, verb: str) -> None:
+    tree.put("node_modules/x/a.txt", "needle\n")
+    tree.put(".git/config", "needle\n")
+    for path in ("node_modules", "node_modules/x", "node_modules/x/a.txt", ".git", ".git/config"):
+        assert "not searched" in _refused(await getattr(tree, verb)("needle", path=path)), path
+
+
+@pytest.mark.parametrize("verb", ["grep", "find"])
+async def test_path_cannot_leave_the_scope(tree: Tree, verb: str) -> None:
+    (tree.root.parent / "outside").mkdir()
+    (tree.root.parent / "outside" / "secret.txt").write_text("needle\n", encoding="utf-8")
+    personal = tree.scope == "personal"
+    wanted = "*.txt" if verb == "find" else "needle"
+    with expect_zone_refusal("ZoneSegmentError") if personal else nullcontext():
+        result = await getattr(tree, verb)(wanted, path="../outside")
+    assert "secret" not in result
+    assert result.startswith("Error") or tool_errors.is_tool_error(result)
+
+
+async def test_missing_path_is_said_plainly(tree: Tree) -> None:
+    result = await tree.grep("needle", path="nope")
+    assert json.loads(result)["error_class"] == tool_errors.RESOURCE_NOT_FOUND
+
+
+async def test_personal_search_never_shows_the_system_folder(zone_data_root: Path) -> None:
+    personal = Tree("personal", zone_data_root / "personal_drive" / AGENT)
+    personal.put(".touka/catalog.json", "needle\n")
+    personal.put("a.txt", "needle\n")
+    assert _rows(await personal.grep("needle")) == ["a.txt:1: needle"]
+    assert ".touka" not in await personal.find("*.json")
+    assert "not searched" in _refused(await personal.grep("needle", path=".touka"))
+
+
+# --- 上限與翻頁 -------------------------------------------------------------
+
+
+async def test_pages_cover_every_match_exactly_once(tree: Tree) -> None:
+    for name in ("a.txt", "b.txt", "c.txt"):
+        tree.put(name, "needle\n" * 7)
+    everything = _rows(await tree.grep("needle", limit=200))
+    assert len(everything) == 21
+    paged: list[str] = []
+    for offset in (0, 8, 16):
+        page = await tree.grep("needle", limit=8, offset=offset)
+        assert (f"offset={offset + 8}" in page) == (offset < 16)
+        paged += _rows(page)
+    assert paged == everything
+
+
+async def test_a_page_stays_under_what_the_model_is_shown(tree: Tree) -> None:
+    """超過給模型的上限會被砍中間，翻頁也拿不回來：快滿時先停，並說從哪裡接。"""
+    tree.put("a.txt", ("needle " + "x" * 140 + "\n") * 200)
+    page = await tree.grep("needle", limit=200, context=5)
+    assert len(page) < 36_000
+    shown = sum(line.startswith("a.txt:") for line in _rows(page))
+    assert f"offset={shown}" in page or f"offset={shown - 5}" in page
+    many = await tree.grep("needle", limit=200)
+    assert len(many) < 36_000
+
+
+async def test_find_pages_and_shows_sizes(tree: Tree) -> None:
+    for n in range(5):
+        tree.put(f"f{n}.txt", "x" * (n + 1))
+    first = await tree.find("*.txt", limit=3)
+    assert first.startswith("Found 3+ files")
+    assert "- f0.txt (1 bytes)" in first
+    assert "offset=3" in first
+    rest = await tree.find("*.txt", limit=3, offset=3)
+    assert "- f4.txt (5 bytes)" in rest
+    assert "offset=" not in rest
+
+
+@pytest.mark.parametrize(
+    "args", [{"limit": 0}, {"limit": 201}, {"offset": -1}, {"context": 6}, {"limit": "many"}]
+)
+async def test_numbers_out_of_range_are_refused(tree: Tree, args: dict[str, Any]) -> None:
+    tree.put("a.txt", "needle\n")
+    assert next(iter(args)) in _refused(await tree.grep("needle", **args))
+
+
+async def test_whole_number_text_is_accepted(tree: Tree) -> None:
+    tree.put("a.txt", "needle\nneedle\n")
+    assert len(_rows(await tree.grep("needle", limit="1"))) == 1

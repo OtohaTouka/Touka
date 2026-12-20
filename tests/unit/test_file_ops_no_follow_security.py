@@ -121,6 +121,13 @@ async def test_list_find_grep_do_not_enter_links(layout, proxy):
     assert "guard.py" not in listing
     assert found == "No files found matching '*.py'."
     assert grep == "No occurrences of 'SECRET' found."
+    # 直接把連結當起點：解析後在根外面，一樣拒絕
+    for result in (
+        await cfo.core_find("*.py", str(root), resource_proxy=proxy, path="peek"),
+        await cfo.core_grep("SECRET", str(root), resource_proxy=proxy, path="peek"),
+    ):
+        assert result.startswith("Error"), result
+        assert "guard.py" not in result
     # 根裡的一般檔案照常
     assert "notes.txt" in listing
     assert "- sub/notes.txt" in await cfo.core_find("*.txt", str(root), resource_proxy=proxy)
@@ -471,11 +478,12 @@ class _HealingProxy:
     def ensure_no_links(self, path: str) -> None:
         self.calls.append(("ensure_no_links", path))
 
-    def read_file_text_no_follow(self, path: str) -> str:
+    def read_file_binary_no_follow(self, path: str, _size: int = -1) -> bytes:
         self.calls.append(("read", path))
-        return "healed\n"
+        return b"healed\n"
 
-    def write_file_text_no_follow(self, path: str, _content: str) -> None:
+    def write_file_text_no_follow(self, path: str, _content: str, *, newline: str) -> None:
+        assert newline == ""  # 換行照原文寫
         self.calls.append(("write", path))
 
     def remove_file_no_follow(self, path: str) -> None:
@@ -536,7 +544,7 @@ async def test_walks_check_links_through_the_proxy(layout, walk):
 
 @pytest.mark.parametrize("walk", ["find", "grep"])
 async def test_find_and_grep_stop_walking_at_the_limit(layout, monkeypatch, walk):
-    """找到 50 筆就停，不先走完整棵樹."""
+    """找到 50 筆、知道後面還有（第 51 筆）就停，不先走完整棵樹."""
     root, _outside = layout
     hit = root / "hit.txt"
     hit.write_text("needle\n", encoding="utf-8")
