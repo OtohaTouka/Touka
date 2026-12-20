@@ -101,6 +101,14 @@ def test_a_failed_restore_does_not_let_go_of_another_one():
     assert commands.called_off(owner) is None
 
 
+def test_letting_go_without_holding_does_not_break_the_next_restore():
+    commands = RunningCommands()
+    commands.release_everything()
+    assert commands.called_off(_owner(commands)) is None
+    commands.hold_everything()
+    assert commands.called_off(_owner(commands)) is not None
+
+
 def test_missing_owners_are_never_matched():
     """沒有人、對話或專案的指令（心跳）不能因為空值對上別人的."""
     commands = RunningCommands()
@@ -185,6 +193,18 @@ LOST = {
     # 心跳用主人的授權跑：帳號不能用了，他的靈魂開的也停
     "suspended_with_a_soul": (
         [_user(owned_agents=["Alice"])], [_user(owned_agents=["Alice"], status="suspended")],
+        {rc.user_scope("u1"), rc.soul_scope(ALICE)},
+    ),
+    # 同一個靈魂還有別的主人：只停自己開的，不停另一位的
+    "suspended_but_shared": (
+        [_user(owned_agents=["Alice", "Hana"]), _user("u2", owned_agents=["Alice"])],
+        [_user(owned_agents=["Alice", "Hana"], status="suspended"),
+         _user("u2", owned_agents=["Alice"])],
+        {rc.user_scope("u1"), rc.soul_scope(HANA)},
+    ),
+    "suspended_and_handed_over": (
+        [_user(owned_agents=["Alice"]), _user("u2")],
+        [_user(status="suspended"), _user("u2", owned_agents=["Alice"])],
         {rc.user_scope("u1"), rc.soul_scope(ALICE)},
     ),
     "no_longer_admin": (

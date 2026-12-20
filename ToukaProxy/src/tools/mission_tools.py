@@ -416,11 +416,9 @@ async def _request_review(call: MissionCall, kwargs: dict[str, Any]) -> ActionOu
     )
 
     # 驗證指令的專案根只來自 session（不讀 project_id kwarg）
+    project_id = await session_project_id(run_ctx, session_id)
     project_root = await session_project_root(run_ctx, session_id)
-    owner = call_owner(
-        call.identity, run_ctx, session_id, await session_project_id(run_ctx, session_id),
-        project_root, since,
-    )  # fmt: skip
+    owner = call_owner(call.identity, run_ctx, session_id, project_id, project_root, since)
 
     def _stopped() -> bool:
         return review_should_stop(run_ctx) or running_commands.called_off(owner) is not None

@@ -1061,7 +1061,7 @@ async def retrigger_heartbeat(
     上一則為 assistant 時自動補 user nudge 以續跑）。供「上次有 N 個未完成」通知的
     一鍵重跑按鈕使用。
     """
-    turn_mark = running_commands.mark()  # 同 awaken
+    turn_mark = getattr(request.state, TURN_MARK_KEY, None)  # 驗登入卡之前記下的
     if not identity:
         raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
     agent_id = req.agent_id.agent_id

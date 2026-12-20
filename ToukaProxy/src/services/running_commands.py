@@ -181,7 +181,7 @@ class RunningCommands:
     def release_everything(self) -> None:
         """還原失敗、Touka 沒有重啟：恢復可以開指令."""
         with self._lock:
-            self._held -= 1
+            self._held = max(0, self._held - 1)
 
     # ── 在跑的指令 ─────────────────────────────────────────────────────────────
 

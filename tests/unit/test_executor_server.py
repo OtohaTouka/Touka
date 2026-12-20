@@ -9,6 +9,7 @@ import argparse
 import ast
 import asyncio
 import dataclasses
+import errno
 import hashlib
 import inspect
 import json
@@ -1047,8 +1048,33 @@ def test_a_mark_is_read_from_the_hard_limits(values, mark):
     assert es.read_mark(LIMITS.format(*values)) == mark
 
 
-def test_a_process_that_is_gone_has_no_mark():
-    assert es.read_mark("") is None
+def _stat(state, *, parent=7, threads=1):
+    fields = [state, str(parent), *["0"] * 15, str(threads), "0"]
+    return ("42 (a) b) " + " ".join(fields)).encode()
+
+
+def test_a_dead_main_thread_does_not_make_a_live_process_a_zombie():
+    """主執行緒先結束、別的執行緒還在跑：狀態也寫 Z，但要殺得到它."""
+    limits = LIMITS.format(es.MARK_TOTAL - 3, es.MARK_TOTAL - 3, 3, 3).encode()
+    assert srv.parse_process(42, _stat("Z"), limits) == srv.ProcInfo(42, 7, True, 3)
+    assert srv.parse_process(42, _stat("Z", threads=2), limits) == srv.ProcInfo(42, 7, False, 3)
+    assert srv.parse_process(42, _stat("S"), limits) == srv.ProcInfo(42, 7, False, 3)
+    assert srv.parse_process(42, _stat("Z"), b"") is None  # 正在被回收
+
+
+@pytest.mark.parametrize("gone", [errno.ENOENT, errno.ESRCH, errno.EMFILE, errno.EACCES])
+def test_only_a_missing_process_counts_as_gone(monkeypatch, gone):
+    """一時讀不到（例如開太多檔）不能當成行程不在：那會把還活著的說成停乾淨了."""
+
+    def _fail(_path):
+        raise OSError(gone, "x")
+
+    monkeypatch.setattr(srv.Path, "read_bytes", _fail)
+    if gone in {errno.ENOENT, errno.ESRCH}:
+        assert srv.LinuxProcesses.info(42) is None
+    else:
+        with pytest.raises(OSError):
+            srv.LinuxProcesses.info(42)
 
 
 def test_every_mark_the_launcher_gets_reads_back():
@@ -1166,6 +1192,27 @@ async def test_stop_is_not_clean_while_a_process_still_carries_the_mark(monkeypa
     assert (await _stop(server))[1][1] == {"stopped": 0, "clean": False}
     server.hooks.processes.processes.clear()
     assert (await _stop(server))[1][1] == {"stopped": 0, "clean": True}
+
+
+class _Blinking(FakeTable):
+    """列行程的途中剛好漏看一次：第一次什麼都沒有，之後才看得到."""
+
+    looks = 0
+
+    def snapshot(self):
+        self.looks += 1
+        return [] if self.looks == 1 else super().snapshot()
+
+
+async def test_one_empty_look_is_not_enough(monkeypatch):
+    monkeypatch.setattr(srv, "STOP_SECONDS", 0.3)
+    server, _spawn = _stoppable()
+    task, _writer = await _open(server, _project_start())
+    (mark,) = server._running
+    server.hooks.processes = _Blinking({300: (ELSEWHERE, mark, False)})
+    server.hooks.kill_group(next(iter(server._direct)))
+    await asyncio.wait_for(task, 5)
+    assert (await _stop(server))[1][1]["clean"] is False
 
 
 async def test_stop_waits_for_the_leader_to_be_reaped(monkeypatch):

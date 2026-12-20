@@ -72,7 +72,7 @@ MAX_CONNECTIONS, MAX_PENDING = 256, 8  # 全部連線／還沒通過 HELLO 的�
 HELLO_SECONDS = 2.0
 MAINTAIN_SECONDS, ROOT_REPAIR_EVERY = 5.0, 12  # 掛載根每 12 次（約 60 秒）修一次
 SWEEP_SECONDS, SWEEP_PASSES, SWEEP_PAUSE_SECONDS = 30.0, 8, 0.05
-STOP_SECONDS, STOP_QUIET_PASSES = 10.0, 2  # 停掉一個 owner：最多等多久、連續幾輪沒有才算乾淨
+STOP_SECONDS = 10.0  # 停掉一個 owner 最多等多久
 SELFTEST_SECONDS, SELFTEST_RETRY_SECONDS = 30.0, 600.0
 RULESET_CACHE_SIZE = 2
 MAX_SOCKET_PATH_BYTES = 100
@@ -382,6 +382,18 @@ class ProcInfo(NamedTuple):
     mark: int | None
 
 
+def parse_process(pid: int, stat_line: bytes, limits: bytes) -> ProcInfo | None:
+    """``/proc`` 的 stat 與 limits 兩個檔；正在被回收的（limits 是空的）回 None.
+
+    主執行緒先結束、別的執行緒還在跑的，狀態也寫 ``Z``：執行緒數大於 1 就不是殭屍，要殺。
+    """
+    if not limits:
+        return None
+    fields = stat_line.rsplit(b")", 1)[-1].split()
+    zombie = fields[0] == b"Z" and int(fields[17]) <= 1
+    return ProcInfo(pid, int(fields[1]), zombie, es.read_mark(limits.decode("ascii", "replace")))
+
+
 class ProcessTable(Protocol):
     """孤兒清掃看的行程表：真的是 ``LinuxProcesses``（``/proc``），單元測試換成假的."""
 
@@ -406,19 +418,20 @@ class LinuxProcesses:
 
     @staticmethod
     def info(pid: int) -> ProcInfo | None:
-        """讀一個行程；已經不在就回 None."""
+        """讀一個行程；不在了回 None，一時讀不到照樣丟出去（不能當成不在）."""
         try:
-            stats = Path(f"/proc/{pid}/stat").read_bytes().rsplit(b")", 1)[-1].split()
-            mark = es.read_mark(Path(f"/proc/{pid}/limits").read_bytes().decode("ascii", "replace"))
-            return ProcInfo(pid, int(stats[1]), stats[0] == b"Z", mark)
-        except (OSError, IndexError, ValueError):
+            folder = Path(f"/proc/{pid}")
+            return parse_process(
+                pid, (folder / "stat").read_bytes(), (folder / "limits").read_bytes()
+            )
+        except (FileNotFoundError, ProcessLookupError):
             return None
 
     def snapshot(self) -> list[ProcInfo]:
-        """``/proc`` 裡的全部行程."""
+        """``/proc`` 裡的全部行程；容器的 1 號行程與伺服器自己不看（不能殺，也不是誰的）."""
         with os.scandir("/proc") as entries:
-            pids = [int(e.name) for e in entries if e.name.isdigit()]
-        found = (self.info(pid) for pid in pids if not self._exclude(pid))
+            pids = {int(e.name) for e in entries if e.name.isdigit()} - {1, os.getpid()}
+        found = (self.info(pid) for pid in sorted(pids) if not self._exclude(pid))
         return [info for info in found if info is not None]
 
     def reap(self, pid: int) -> None:
@@ -546,6 +559,7 @@ class ExecutorServer:
         self._running: set[int] = set()  # 還在跑的標記
         # 標記 → （kind、owner）；指令結束後，它的行程真的都沒了才忘掉
         self._owners: dict[int, tuple[str, str]] = {}
+        self._unseen: set[int] = set()  # 上一次清掃沒看到的；連續兩次都沒看到才忘掉
         self._stops: Counter[tuple[str, str]] = Counter()  # （kind、owner）被停過幾次
         self._direct: dict[int, int | None] = {}  # 還沒回收的直接子行程 → 標記（自測沒有）
         self._waiters: set[asyncio.Future[int]] = set()
@@ -748,7 +762,7 @@ class ExecutorServer:
 
         先取消登記再殺：逃出行程群組的（setsid）不再算「還在跑的指令」，孤兒清掃才會收掉它們。
         已經通過 START、還沒啟動的也開不起來（``admit`` 記的次數對不上）。``clean`` 是有沒有收
-        乾淨：連續兩輪都確定沒有帶著這個 owner 標記的行程（``sweep``）。
+        乾淨：連續兩次清掃都看不到帶著這個 owner 標記的行程，標記才會忘掉（``sweep``）。
         """
         key = (kind, owner)
         async with self._spawn_lock:
@@ -758,12 +772,11 @@ class ExecutorServer:
             for pid, mark in self._direct.items():  # 還沒回收才殺（pgid 不會被重用）
                 if mark is not None and self._owners.get(mark) == key:
                     self.kill_group(pid)
-        deadline, quiet = time.monotonic() + STOP_SECONDS, 0
-        while quiet < STOP_QUIET_PASSES and time.monotonic() < deadline:
+        deadline = time.monotonic() + STOP_SECONDS
+        while key in self._owners.values() and time.monotonic() < deadline:
             await self.sweep()
-            quiet = 0 if key in self._owners.values() else quiet + 1
             await asyncio.sleep(SWEEP_PAUSE_SECONDS)
-        clean = quiet >= STOP_QUIET_PASSES
+        clean = key not in self._owners.values()
         if not clean:
             logger.warning("Executor could not stop every process of one owner in time")
         return {"stopped": len(mine), "clean": clean}
@@ -783,8 +796,10 @@ class ExecutorServer:
             if es.ALTERED in seen:
                 logger.warning("Executor found a process that changed the mark of its command")
                 return
-            alive = self._running | seen | set(self._direct.values())
-            self._owners = {mark: key for mark, key in self._owners.items() if mark in alive}
+            unseen = self._owners.keys() - self._running - seen - set(self._direct.values())
+            for mark in unseen & self._unseen:
+                del self._owners[mark]
+            self._unseen = unseen
 
     # ── 啟動 ─────────────────────────────────────────────────────────────────────────
 

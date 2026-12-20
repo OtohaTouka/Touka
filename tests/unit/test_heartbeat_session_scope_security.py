@@ -125,9 +125,10 @@ async def test_both_background_entries_mark_the_turn_before_reading_the_owner(
     assert running_commands.mark() > before
     assert _background_ctx(tasks).get(TURN_MARK_KEY) == before
 
-    tasks, before = BackgroundTasks(), running_commands.mark()
+    tasks, checked = BackgroundTasks(), request()
+    setattr(checked.state, TURN_MARK_KEY, before)  # 驗登入卡之前記下的（進端點之前）
     again = hb.HeartbeatRetriggerRequest(agent_id=A, session_id="chat")
-    await hb.retrigger_heartbeat(again, request(), tasks, HUMAN)
+    await hb.retrigger_heartbeat(again, checked, tasks, HUMAN)
     assert _background_ctx(tasks).get(TURN_MARK_KEY) == before
 
 

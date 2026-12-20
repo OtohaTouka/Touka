@@ -1386,7 +1386,7 @@ openai SDK 3.24 為 Responses API 新加入（3b）；建構前就照 Claude 的
 
 ### 失去資格之後指令還在跑（2026-12-20，ADR-0363 PR 2a）
 
-以前刪除或改指專案、登出所有地方、改密碼、停權、刪對話、靈魂換主人時，已經在跑的指令不會停，只靠最多 15 分鐘的逾時收掉；這段時間舊指令還讀寫得到新擁有者放進同一個資料夾的檔案，也能在清除之後再寫進 HOME。指令可以跑 8 小時之後不能再靠逾時，改成先改好狀態再停掉，開到一半的也跑不起來，執行器確認行程都沒了才清 HOME；認行程改看啟動器打的、行程自己改不掉的標記（以前看環境變數，清空或冒用別條指令的編號就認不出來）。不停的情形與其他已知限制見 [ADR-0363](docs/architecture/adr/0363-soul-basic-tools.md)。測試：`test_long_running_commands_security.py`、`test_running_commands_security.py`、`test_executor_server.py`、`test_soul_delete_sandbox_home_security.py`。
+以前刪除或改指專案、登出所有地方、改密碼、停權、刪對話、靈魂換主人時，已經在跑的指令不會停，只靠最多 15 分鐘的逾時收掉；這段時間舊指令還讀寫得到新擁有者放進同一個資料夾的檔案，也能在清除之後再寫進 HOME。指令可以跑 8 小時之後不能再靠逾時，改成先改好狀態再停掉，開到一半的也跑不起來，執行器確認行程都沒了才清 HOME；認行程改看啟動器打的、行程自己改不掉的標記（以前看環境變數，清空或冒用別條指令的編號就認不出來）。同時補上隔離原本就有的洞：指令可以用 `prlimit` 改同一個帳號其他行程的資源上限，殺掉別人的指令或弄壞執行器；啟動器現在裝系統呼叫過濾擋掉。不停的情形與其他已知限制見 [ADR-0363](docs/architecture/adr/0363-soul-basic-tools.md)。測試：`test_long_running_commands_security.py`、`test_running_commands_security.py`、`test_executor_server.py`、`test_soul_delete_sandbox_home_security.py`。
 
 ### 底線少認的寫法：`find` 的括號與 `{}`（ADR-0246）、`git` 選項的短縮寫（ADR-0341）（2026-12-19）
 

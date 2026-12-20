@@ -545,7 +545,8 @@ def _unless_stopped(runner: GitRunner, stopped: Callable[[], bool] | None) -> Gi
             raise _refuse(
                 PERMISSION_DENIED,
                 STOPPED_REASON,
-                "This turn was stopped or has ended; git_write did not go on.",
+                "git_write did not go on: this turn was stopped or has ended, or the project, "
+                "the soul or the account it works for changed.",
             )
         return await runner(argv)
 

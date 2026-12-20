@@ -9,7 +9,8 @@
 啟動步驟（``--spec-fd``）：
 
 1. 從繼承來的 pipe fd 讀 spec（上限 1 MiB，讀完就關），用 ``spec.parse_spec`` 驗證；
-2. ``NO_NEW_PRIVS``、``PDEATHSIG(SIGKILL)``、``oom_score_adj=500``（失敗只略過）、``umask(022)``；
+2. ``NO_NEW_PRIVS``、不准改別的行程的資源上限（``landlock.limits_filter``）、
+   ``PDEATHSIG(SIGKILL)``、``oom_score_adj=500``（失敗只略過）、``umask(022)``；
 3. 查 ABI：沒有 Landlock 或 ABI<3 就失敗；超過 7 當 7；``net_strict`` 而且有 TCP 規則時，每次都讀
    Fast Open／MPTCP 設定，不安全就以 ``net_*`` 拒絕（``check_net_sysctls``）；
 4. **路徑層**：每條規則從 ``/`` 逐段用 ``O_PATH|O_NOFOLLOW`` 開啟（中間段加 ``O_DIRECTORY``），
@@ -391,6 +392,7 @@ def _linux_landlock() -> tuple[landlock.LinuxLandlock, int]:
 def _set_process_attributes(api: landlock.LinuxLandlock) -> None:
     try:
         api.prctl(landlock.PR_SET_NO_NEW_PRIVS, 1)
+        api.install_filter(landlock.limits_filter(platform.machine()))
         api.prctl(landlock.PR_SET_PDEATHSIG, landlock.SIGKILL)
     except OSError as exc:
         raise LaunchError("process_setup") from exc

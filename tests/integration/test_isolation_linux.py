@@ -2358,6 +2358,12 @@ for what in (10, resource.RLIMIT_RSS):
             pass
 time.sleep(300)
 """,
+    # 主執行緒先結束，工作交給另一條執行緒（狀態會寫成殭屍）
+    "leaderless": """
+import ctypes, platform, threading
+threading.Thread(target=time.sleep, args=(300,)).start()
+ctypes.CDLL(None).syscall({"x86_64": 60, "aarch64": 93}[platform.machine()], 0)
+""",
     # 指令被殺之後開始一直換 pid（生了子行程就馬上結束）幾秒，再躲起來寫檔
     "churning": """
 while os.getppid() == parent:
@@ -2405,6 +2411,35 @@ time.sleep(300)
         assert clean or trick == "churning"
         assert await stop_owner(executor.dirs.ipc, ports, "agents", "Alice") is True
         assert not [p for p in exs.LinuxProcesses().snapshot() if p.mark is not None]
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            relay.kill()
+        await relay.wait()
+        os.close(status_r)
+
+
+async def test_a_command_cannot_change_the_limits_of_other_processes(executor):
+    """同一個帳號本來就改得到：那能殺掉 Bob 的指令，或把 Bob 的標記改掉（ADR-0363）."""
+    server, started = await executor.start()
+    assert started, server.problem
+    bob = _exec_start(server, "Bob", ["/bin/sh", "-c", "echo $$; exec sleep 300"], max_seconds=300)
+    relay, status_r = await _spawn_relay(executor, server, bob)
+    try:
+        pid = int((await asyncio.wait_for(relay.stdout.readline(), 30)).decode())
+        code = f"""
+import os, resource
+for what in (resource.RLIMIT_CPU, resource.RLIMIT_RSS, 10):
+    try:
+        resource.prlimit({pid}, what, (1, 1)); print("changed")
+    except PermissionError:
+        print("refused")
+resource.setrlimit(resource.RLIMIT_CORE, (0, 0)); print("own", os.system("true"))
+"""
+        status, out, _code = await _relay(
+            executor, server, _exec_start(server, "Alice", [*PY, code])
+        )
+        assert (status, out.split()) == (0, ["refused"] * 3 + ["own", "0"]), out
+        assert relay.returncode is None
     finally:
         with contextlib.suppress(ProcessLookupError):
             relay.kill()

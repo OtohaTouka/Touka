@@ -12,12 +12,13 @@ import hashlib
 import json
 import os
 import stat
+import struct
 import sys
 from pathlib import PurePosixPath
 from types import SimpleNamespace
 
 import pytest
-from src.sandbox_kernel import launcher
+from src.sandbox_kernel import landlock, launcher
 from src.sandbox_kernel import spec as kernel_spec
 from src.services.isolation import profiles
 from src.utils import touka_dirs
@@ -671,6 +672,68 @@ def test_launch_skips_the_net_check_without_strict_tcp_rules(monkeypatch, case):
 def test_shared_net_ruleset_counts_as_tcp_rules(monkeypatch):
     _, _, outcome = _fake_launch(monkeypatch, sysctls=("1\n", None), block_ports=[], _net_fd=9)
     assert isinstance(outcome, launcher.LaunchError) and outcome.code == "net_tcp_fastopen"
+
+
+_OTHER_LIMITS = {"x86_64": (0xC000003E, 302), "aarch64": (0xC00000B7, 261)}
+
+
+def _verdict(machine, *, arch, number, pid=0):
+    """照 BPF 的規則跑一次過濾；回 allow 或 errno."""
+    code = struct.iter_unpack("HBBI", landlock.limits_filter(machine))
+    program, data = list(code), {0: number, 4: arch, 16: pid}
+    at = loaded = 0
+    while True:
+        what, jump_true, jump_false, value = program[at]
+        at += 1
+        if what == 0x20:  # 讀一個欄位
+            loaded = data[value]
+        elif what == 0x06:  # 結果
+            return "allow" if value == 0x7FFF0000 else value - 0x50000
+        else:
+            hit = loaded == value if what == 0x15 else loaded >= value
+            at += jump_true if hit else jump_false
+
+
+@pytest.mark.parametrize("machine", _OTHER_LIMITS)
+def test_only_its_own_limits_can_be_changed(machine):
+    """同一個帳號的行程本來改得到別人的上限：能殺別人的指令、弄壞執行器、改掉標記（ADR-0363）."""
+    arch, prlimit = _OTHER_LIMITS[machine]
+    assert _verdict(machine, arch=arch, number=prlimit, pid=0) == "allow"
+    for pid in (1, 4321):
+        assert _verdict(machine, arch=arch, number=prlimit, pid=pid) == errno.EPERM
+    assert _verdict(machine, arch=arch, number=prlimit + 1, pid=1) == "allow"
+    assert _verdict(machine, arch=0x40000003, number=1) == errno.EPERM  # 32 位元的進入點
+    assert _verdict(machine, arch=arch, number=0x40000000 + 302) == errno.EPERM  # x32
+
+
+def test_an_unknown_machine_is_refused():
+    with pytest.raises(OSError):
+        landlock.limits_filter("riscv64")
+
+
+def test_the_filter_goes_in_right_after_no_new_privs(monkeypatch):
+    calls: list[object] = []
+    api = SimpleNamespace(
+        prctl=lambda option, _value: calls.append(option),
+        install_filter=lambda program: calls.append(program),
+    )
+    def _no_proc(*_args):
+        raise OSError
+
+    monkeypatch.setattr(launcher.platform, "machine", lambda: "x86_64")
+    monkeypatch.setattr(launcher.os, "O_CLOEXEC", 0, raising=False)
+    monkeypatch.setattr(launcher.os, "open", _no_proc)  # 不動測試行程自己的設定
+    monkeypatch.setattr(launcher.os, "umask", lambda _mask: 0)
+    launcher._set_process_attributes(api)
+    assert calls[:2] == [landlock.PR_SET_NO_NEW_PRIVS, landlock.limits_filter("x86_64")]
+
+    def _refuse(_program):
+        raise OSError(errno.EINVAL, "x")
+
+    api.install_filter = _refuse
+    with pytest.raises(launcher.LaunchError) as caught:
+        launcher._set_process_attributes(api)
+    assert caught.value.code == "process_setup"
 
 
 def test_the_mark_is_applied_after_the_limits_with_the_file_locks_last(monkeypatch):
