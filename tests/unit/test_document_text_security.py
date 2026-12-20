@@ -220,6 +220,19 @@ async def test_only_two_at_the_same_time(project: Path, monkeypatch: pytest.Monk
     assert max(most) == 2
 
 
+@pytest.mark.parametrize(("busy", "from_web"), [("_SLOTS", True), ("_WEB_SLOTS", False)])
+async def test_web_and_local_files_do_not_wait_for_each_other(
+    monkeypatch: pytest.MonkeyPatch, busy: str, from_web: bool
+):
+    async def extract(*_args: object) -> dict[str, Any]:
+        return {"total": 1, "texts": [["one", 3]]}
+
+    monkeypatch.setattr(document_text, "_extract", extract)
+    monkeypatch.setattr(document_text, busy, asyncio.Semaphore(0))  # 那一邊全部占滿
+    reading = document_text.pdf_pages("a.pdf", make_pdf("one"), None, from_web=from_web)
+    assert "one" in await asyncio.wait_for(reading, 5)
+
+
 def test_the_process_limits_itself_and_outlives_the_timeout(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ):
