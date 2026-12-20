@@ -28,6 +28,7 @@ from src.tools.execution_context import EXECUTION_CONTEXT_KWARG_NAMES
 from src.utils.git_command import MAX_COMMIT_MESSAGE_CHARS, MAX_COMMIT_PATHS
 from src.utils.git_diff import MAX_DIFF_LINES
 from src.utils.git_refs import MAX_REF_NAME
+from src.utils.local_command import MAX_LOCAL_COMMAND_CHARS
 from src.utils.owner_citation import MAX_QUOTE_CHARS, MIN_QUOTE_CHARS
 from src.utils.repo_paths import MAX_REPO_PATH_BYTES
 
@@ -54,6 +55,8 @@ MAX_LOCAL_FILE_CHARS = 256 * 1024
 MAX_LOCAL_PROPOSE_ITEMS = 200
 MAX_LOCAL_REASON_CHARS = 300
 MAX_LOCAL_LIST_DEPTH = 3
+MAX_LOCAL_INPUT_CHARS = 16 * 1024  # 小幫手連指令一起算，最多 16 KB
+MAX_LOCAL_RUN_WAIT_SECONDS = 60
 
 
 class MissionTaskInput(PublicToolInput):
@@ -451,6 +454,50 @@ class LocalProposeInput(PublicToolInput):
     )
 
 
+class LocalRunInput(PublicToolInput):
+    """Public input model for LocalRun（ADR-0353 PR 6a）."""
+
+    action: Literal["run"]
+    folder: str = Field(
+        "", max_length=MAX_LOCAL_PATH_CHARS, description="開放名稱；省略時只列出可以用的，不會跑"
+    )
+    command: str = Field(
+        min_length=1,
+        max_length=MAX_LOCAL_COMMAND_CHARS,
+        description="一行指令，從資料夾裡的程式開始，例如 .\\.venv\\Scripts\\python.exe -",
+    )
+    input: str = Field(
+        "",
+        max_length=MAX_LOCAL_INPUT_CHARS,
+        description="送進那個程式的標準輸入（UTF-8），例如 Python 程式碼；連 command 最多 16 KB",
+    )
+    subfolder: str = Field(
+        "",
+        max_length=MAX_LOCAL_PATH_CHARS,
+        description="從哪個子資料夾開始，寫成 a/b；省略是最上層",
+    )
+
+
+class LocalResultInput(PublicToolInput):
+    """Public input model for LocalResult（ADR-0353 PR 6a）."""
+
+    action: Literal["result"]
+    run: str = Field(min_length=1, max_length=64, description="run 回的執行編號")
+    start: int | None = Field(
+        None, ge=0, description="從第幾個位元組往後看一頁；省略是看最後面的"
+    )
+    wait_seconds: int = Field(
+        0, ge=0, le=MAX_LOCAL_RUN_WAIT_SECONDS, description="還沒跑完時最多等幾秒"
+    )
+
+
+class LocalStopInput(PublicToolInput):
+    """Public input model for LocalStop（ADR-0353 PR 6a）."""
+
+    action: Literal["stop"]
+    run: str = Field(min_length=1, max_length=64, description="run 回的執行編號")
+
+
 class DevReportInput(PublicToolInput):
     """Public input model for DevReport（開發者通道，ADR-0335）。"""
 
@@ -610,6 +657,13 @@ LOCAL_FILES_ACTION_CONTRACTS = {
 }
 
 
+LOCAL_TERMINAL_ACTION_CONTRACTS = {
+    "run": LocalRunInput,
+    "result": LocalResultInput,
+    "stop": LocalStopInput,
+}
+
+
 PUBLIC_TOOL_CONTRACTS = {
     "memory_tools": MEMORY_ACTION_CONTRACTS,
     "mission_tools": MISSION_ACTION_CONTRACTS,
@@ -619,6 +673,7 @@ PUBLIC_TOOL_CONTRACTS = {
     "edit_soul": SOUL_ACTION_CONTRACTS,
     "dispatch_subagent_group": SubagentGroupInput,
     "local_files": LOCAL_FILES_ACTION_CONTRACTS,
+    "local_terminal": LOCAL_TERMINAL_ACTION_CONTRACTS,
     "dev_channel": DEV_CHANNEL_ACTION_CONTRACTS,
     "git_write": GIT_WRITE_ACTION_CONTRACTS,
     "git": GIT_ACTION_CONTRACTS,

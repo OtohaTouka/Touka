@@ -7638,7 +7638,10 @@ export interface paths {
         put?: never;
         /**
          * Confirm Job
-         * @description 人按了核准，問 Touka 還要不要做。不是 200 小幫手就不動手。
+         * @description 要動手了，問 Touka 還要不要做。不是 200 小幫手就不動手。
+         *
+         *     本體只有跑程式才看（ADR-0353 PR 6a），回覆原文蓋章。搬移與刪除不看：舊的小幫手送 ``{}``，
+         *     照舊回 ``LocalJobAck``。
          */
         post: operations["confirm_job_v1_local_bridge_jobs__job_id__confirm_post"];
         delete?: never;
@@ -7888,7 +7891,10 @@ export interface paths {
         put?: never;
         /**
          * Confirm Job
-         * @description 人按了核准，問 Touka 還要不要做。不是 200 小幫手就不動手。
+         * @description 要動手了，問 Touka 還要不要做。不是 200 小幫手就不動手。
+         *
+         *     本體只有跑程式才看（ADR-0353 PR 6a），回覆原文蓋章。搬移與刪除不看：舊的小幫手送 ``{}``，
+         *     照舊回 ``LocalJobAck``。
          */
         post: operations["confirm_job_local_bridge_jobs__job_id__confirm_post"];
         delete?: never;
@@ -11644,7 +11650,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "list" | "read" | "create_folder" | "create_file" | "propose" | "preview" | "request_open" | "revoke";
+            action: "list" | "read" | "create_folder" | "create_file" | "propose" | "preview" | "request_open" | "revoke" | "run" | "run_output" | "run_stop" | "run_presence";
             /** Args */
             args: {
                 [key: string]: unknown;
@@ -11653,7 +11659,8 @@ export interface components {
             requester: string;
             /** Decide Within */
             decide_within: number;
-            decision?: components["schemas"]["LocalDecision"] | null;
+            /** Decision */
+            decision?: components["schemas"]["LocalDecision"] | components["schemas"]["LocalRunDecision"] | null;
         };
         /**
          * LocalJobAck
@@ -11841,6 +11848,37 @@ export interface components {
             removed?: boolean | null;
             /** Writable */
             writable?: boolean | null;
+        };
+        /**
+         * LocalRunAnswer
+         * @description Touka 的回答，原文另外蓋章。``start`` 是 False 就不能開始。
+         */
+        LocalRunAnswer: {
+            /** Job */
+            job: string;
+            /** Nonce */
+            nonce: string;
+            /** Helper Nonce */
+            helper_nonce: string;
+            /** Start */
+            start: boolean;
+        };
+        /**
+         * LocalRunDecision
+         * @description 跑一個程式的決定與章（ADR-0353）：沒有另外給人看的文字，所以沒有 ``shown``。
+         */
+        LocalRunDecision: {
+            /** Nonce */
+            nonce: string;
+            /** Digest */
+            digest: string;
+            /**
+             * Decided By
+             * @enum {string}
+             */
+            decided_by: "auto_review" | "yolo" | "helper_prompt";
+            /** Signature */
+            signature: string;
         };
         /**
          * LoginRequest
@@ -27661,7 +27699,13 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                } | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -27669,7 +27713,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LocalJobAck"];
+                    "application/json": components["schemas"]["LocalJobAck"] | components["schemas"]["LocalRunAnswer"];
                 };
             };
             /** @description Validation Error */
@@ -28033,7 +28077,13 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                } | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -28041,7 +28091,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LocalJobAck"];
+                    "application/json": components["schemas"]["LocalJobAck"] | components["schemas"]["LocalRunAnswer"];
                 };
             };
             /** @description Validation Error */

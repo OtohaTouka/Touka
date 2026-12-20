@@ -50,6 +50,7 @@ from .git_tool import git as git
 from .git_write_tool import git_write as git_write
 from .interaction import ask_user as ask_user
 from .local_helper import local_files as local_files
+from .local_terminal import local_terminal as local_terminal
 from .memory import memory_tools as memory_tools
 from .research import research as research
 from .schemas import (
@@ -111,6 +112,7 @@ tool_registry = {
     "cite_owner_message": cite_owner_message,
     "read_subagent_output": read_subagent_output,
     "local_files": local_files,
+    "local_terminal": local_terminal,
     "dev_channel": dev_channel,
     "vault_tools": vault_tools,
     "project_tools": project_tools,
@@ -201,6 +203,9 @@ BUILTIN_EXECUTION_BINDINGS = MappingProxyType(
             "request_mcp_creation",
             tool_registry["request_mcp_creation"],
             ToolExecutionClass.SELF_APPROVING,
+        ),
+        "local_terminal": ExecutionBinding(
+            "local_terminal", tool_registry["local_terminal"], ToolExecutionClass.LOCAL
         ),
     }
 )

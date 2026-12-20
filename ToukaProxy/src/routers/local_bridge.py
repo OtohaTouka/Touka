@@ -13,9 +13,10 @@
 
 import asyncio
 import hmac
-from typing import Annotated, Final
+from typing import Annotated, Any, Final
 
-from fastapi import APIRouter, Depends, Header, Request, Response
+from fastapi import APIRouter, Body, Depends, Header, Request, Response
+from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from src.config import settings
@@ -45,6 +46,8 @@ from src.models.local_bridge import (
     LocalPollResponse,
     LocalRevokeRequest,
     LocalRevokeResult,
+    LocalRunAnswer,
+    LocalRunConfirm,
     helper_reads_account,
 )
 from src.services.authorization_gateway import require_admin_human
@@ -65,7 +68,13 @@ from src.services.local_bridge_pairing import get_local_pairing_store
 from src.services.local_lease_signal import read_paired_account
 from src.utils.csrf_guard import require_trusted_origin, verify_origin
 from src.utils.local_bridge_host import is_loopback_host
-from src.utils.local_bridge_signing import decision_key_from_hex, key_id, sign_hello, sign_poll
+from src.utils.local_bridge_signing import (
+    decision_key_from_hex,
+    key_id,
+    sign_hello,
+    sign_poll,
+    sign_run_confirm,
+)
 
 router = APIRouter(prefix="/local-bridge", tags=["local-bridge"])
 
@@ -332,15 +341,45 @@ async def report_folders(
     return LocalJobAck()
 
 
-@router.post("/jobs/{job_id}/confirm", response_model=LocalJobAck)
+@router.post("/jobs/{job_id}/confirm", response_model=LocalJobAck | LocalRunAnswer)
 async def confirm_job(
     job_id: str,
     pairing: Annotated[LocalPairingRecord, Depends(_require_local_helper_token)],
-) -> LocalJobAck:
-    """人按了核准，問 Touka 還要不要做。不是 200 小幫手就不動手。"""
-    if not get_local_bridge().confirm(job_id, pairing.generation):
+    body: Annotated[dict[str, Any] | None, Body()] = None,
+) -> Any:
+    """要動手了，問 Touka 還要不要做。不是 200 小幫手就不動手。
+
+    本體只有跑程式才看（ADR-0353 PR 6a），回覆原文蓋章。搬移與刪除不看：舊的小幫手送 ``{}``，
+    照舊回 ``LocalJobAck``。
+    """
+    bridge = get_local_bridge()
+    if bridge.is_run(job_id):
+        return await _answer_run(job_id, pairing, body)
+    if not bridge.confirm(job_id, pairing.generation):
         raise ToukaException(ErrorCode.LOCAL_HELPER_JOB_GONE)
     return LocalJobAck()
+
+
+async def _answer_run(
+    job_id: str, pairing: LocalPairingRecord, body: dict[str, Any] | None
+) -> Response:
+    """小幫手要啟動程式了：Touka 現在再看一次，蓋章回「要」或「不要」。"""
+    key = decision_key_from_hex(pairing.decision_key)
+    try:
+        asked = LocalRunConfirm.model_validate(body or {})
+    except ValidationError:
+        raise ToukaException(ErrorCode.LOCAL_HELPER_BAD_REQUEST) from None
+    if key is None:
+        raise ToukaException(ErrorCode.LOCAL_HELPER_NEEDS_NEW_PAIRING)
+    start = await get_local_bridge().confirm_run(job_id, pairing.generation, asked.nonce)
+    raw = LocalRunAnswer(
+        job=job_id, nonce=asked.nonce, helper_nonce=asked.helper_nonce, start=start
+    ).raw()
+    return Response(
+        content=raw,
+        media_type="application/json",
+        headers={SIGNATURE_HEADER: sign_run_confirm(key, nonce=asked.helper_nonce, body=raw)},
+    )
 
 
 @router.post("/jobs/{job_id}/result", response_model=LocalJobAck)

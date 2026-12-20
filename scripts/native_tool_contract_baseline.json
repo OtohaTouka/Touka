@@ -28,6 +28,7 @@
         "cite_owner_message": "Name(id='cite_owner_message', ctx=Load())",
         "read_subagent_output": "Name(id='read_subagent_output', ctx=Load())",
         "local_files": "Name(id='local_files', ctx=Load())",
+        "local_terminal": "Name(id='local_terminal', ctx=Load())",
         "dev_channel": "Name(id='dev_channel', ctx=Load())",
         "vault_tools": "Name(id='vault_tools', ctx=Load())",
         "project_tools": "Name(id='project_tools', ctx=Load())",
@@ -79,6 +80,7 @@
         "ImportFrom(module='git_write_tool', names=[alias(name='git_write', asname='git_write')], level=1)",
         "ImportFrom(module='interaction', names=[alias(name='ask_user', asname='ask_user')], level=1)",
         "ImportFrom(module='local_helper', names=[alias(name='local_files', asname='local_files')], level=1)",
+        "ImportFrom(module='local_terminal', names=[alias(name='local_terminal', asname='local_terminal')], level=1)",
         "ImportFrom(module='memory', names=[alias(name='memory_tools', asname='memory_tools')], level=1)",
         "ImportFrom(module='research', names=[alias(name='research', asname='research')], level=1)",
         "ImportFrom(module='schemas', names=[alias(name='UPDATE_MY_SOUL_SCHEMA', asname='UPDATE_MY_SOUL_SCHEMA')], level=1)",
@@ -162,7 +164,8 @@
     "write": "existing_public",
     "write_mcp_implementation": "legacy",
     "read_subagent_output": "typed",
-    "web_fetch": "typed"
+    "web_fetch": "typed",
+    "local_terminal": "typed"
   },
   "legacy_tools": [
     "bash",
@@ -850,6 +853,26 @@
         "LocalCreateFolderInput",
         "LocalCreateFileInput",
         "LocalProposeInput"
+      ],
+      "aliases": {},
+      "trusted": [
+        "self",
+        "identity",
+        "manager",
+        "resource_proxy"
+      ],
+      "receivers": [
+        "kwargs"
+      ],
+      "parameters": true
+    },
+    {
+      "source": "ToukaProxy/src/tools/builtin/local_terminal.py",
+      "function": "local_terminal",
+      "models": [
+        "LocalRunInput",
+        "LocalResultInput",
+        "LocalStopInput"
       ],
       "aliases": {},
       "trusted": [
@@ -3752,7 +3775,7 @@
         "reads": [],
         "dynamic": []
       },
-      "_await_with_waiting_hint": {
+      "await_with_waiting_hint": {
         "parameters": [
           "submission",
           "emit",
@@ -3772,6 +3795,10 @@
           [
             "ctx",
             "agent_id"
+          ],
+          [
+            "ctx",
+            "session_id"
           ],
           [
             "data",
@@ -4500,6 +4527,7 @@
           "context",
           "approved_by",
           "tool_preview",
+          "local_call",
           "tool_images"
         ],
         "kwargs": null,
@@ -7260,6 +7288,179 @@
         "reads": [],
         "dynamic": []
       }
+    },
+    "ToukaProxy/src/tools/builtin/local_terminal.py": {
+      "local_terminal": {
+        "parameters": [
+          "action"
+        ],
+        "kwargs": "kwargs",
+        "reads": [
+          [
+            "kwargs",
+            "_call_id"
+          ],
+          [
+            "kwargs",
+            "_ctx"
+          ],
+          [
+            "kwargs",
+            "_emit_event"
+          ],
+          [
+            "kwargs",
+            "_local_call"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_Screen.__init__": {
+        "parameters": [
+          "self",
+          "emit",
+          "call_id"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_Screen.show": {
+        "parameters": [
+          "self",
+          "text"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_run": {
+        "parameters": [
+          "command",
+          "ctx",
+          "screen"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "data",
+            "decided_by"
+          ],
+          [
+            "data",
+            "run"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_look_again": {
+        "parameters": [
+          "command",
+          "ctx",
+          "hooked"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "ctx",
+            "session_id"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_send": {
+        "parameters": [
+          "command",
+          "ctx",
+          "key",
+          "screen",
+          "hurry"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "ctx",
+            "agent_id"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_is_a_no": {
+        "parameters": [
+          "result"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_did_not_start": {
+        "parameters": [
+          "result",
+          "check",
+          "ctx",
+          "hurry"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_who_allowed": {
+        "parameters": [
+          "command",
+          "decided_by",
+          "ctx"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_count_stop": {
+        "parameters": [
+          "run",
+          "ctx"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_stop": {
+        "parameters": [
+          "run",
+          "ctx"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_result": {
+        "parameters": [
+          "call",
+          "run",
+          "ctx",
+          "screen"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_describe": {
+        "parameters": [
+          "run",
+          "seen",
+          "notes"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_stopped_by": {
+        "parameters": [
+          "run"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      }
     }
   },
   "execution_bindings": {
@@ -7282,6 +7483,11 @@
       "canonical_name": "request_mcp_creation",
       "registry_name": "request_mcp_creation",
       "kind": "SELF_APPROVING"
+    },
+    "local_terminal": {
+      "canonical_name": "local_terminal",
+      "registry_name": "local_terminal",
+      "kind": "LOCAL"
     }
   }
 }

@@ -477,6 +477,29 @@ LOCAL_FILES_SCHEMA = {
     },
 }
 
+LOCAL_TERMINAL_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": "local_terminal",
+        "description": (
+            "在使用者自己的 Windows 電腦上跑程式：run 跑一行指令、result 看輸出、stop 停掉。"
+            "只在使用者開放成可以跑程式的資料夾裡，碰不到資料夾外的檔案，可以上網；"
+            "local_files 看不到這種資料夾，裡面的檔案要用程式看、寫。"
+            "核准只在使用者電腦上的小幫手視窗，最多等 9 分鐘；沒人按、拒絕都不會跑。"
+            "少讓人按：用資料夾裡的一個 .exe 加普通參數，程式碼放 input，例如 command 是 "
+            ".\\.venv\\Scripts\\python.exe - 、input 是 Python 程式碼；&&、for、重新導向、批次檔、"
+            "引號裡的中文每次都要人按，而且 command 加 input 最多 4,000 字、input 最多 120 行。"
+            "第一次用：.\\touka-python\\python.exe -m venv .venv，之後用 .venv 裡的；裝套件寫明版本"
+            "（==）。不能用：dir、del、>nul、PowerShell、git、用 curl 連 https；列檔、刪檔、寫檔、連網"
+            "都用 Python，不要改用 http 或關掉憑證檢查，不想看的輸出寫到 %TEMP% 裡的檔。"
+            "more、findstr 看不懂中文，findstr \"^\" 會弄丟沒有換行的最後一行。"
+            "Python 開頭多印一行 Failed to find real location 是正常的。結束碼 0 不代表真的做到了；"
+            "190 可能是位置不對，也可能是程式自己回的，不要自動重跑。"
+        ),
+        "parameters": native_parameters("local_terminal"),
+    },
+}
+
 DEV_CHANNEL_SCHEMA = {
     "type": "function",
     "function": {
@@ -726,6 +749,7 @@ builtin_tools_schema = [
     ASK_USER_SCHEMA,
     CITE_OWNER_MESSAGE_SCHEMA,
     LOCAL_FILES_SCHEMA,
+    LOCAL_TERMINAL_SCHEMA,
     DEV_CHANNEL_SCHEMA,
     DISPATCH_SUBAGENT_SCHEMA,
     DISPATCH_SUBAGENT_GROUP_SCHEMA,

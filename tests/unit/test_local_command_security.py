@@ -15,7 +15,11 @@ import pytest
 from src.utils import hard_floor, local_command
 from src.utils.git_command import GIT_COMMON_WORDS, GIT_HOSTING_CLIS
 from src.utils.isolation_policy import WINDOWS_RESERVED_NAMES
-from src.utils.local_command import MAX_LOCAL_COMMAND_CHARS, read_local_command
+from src.utils.local_command import (
+    MAX_LOCAL_COMMAND_CHARS,
+    read_local_command,
+    why_unclear,
+)
 from touka_local import cage_boot
 
 from tests.support.local_commands import (
@@ -27,6 +31,25 @@ from tests.support.local_commands import (
 )
 
 ALL_CHARACTERS = [chr(point) for point in range(sys.maxunicode + 1)]
+
+
+@pytest.mark.parametrize(
+    ("command", "given", "about"),
+    [
+        (r".\a.exe x", "", ""),
+        (r".\a.exe 中", "", "the arguments"),
+        (r".\a.exe  x", "", "the arguments"),
+        (r".\a.exe x && y", "", "the arguments"),
+        ("python x", "", "the command has to start"),
+        (r".\cmd.exe /c x", "", "the command has to start"),
+        ("", "", "the command has to start"),
+        (r".\a.exe -", "x\u200by", "input has"),
+    ],
+)
+def test_the_soul_is_told_which_part_was_unclear(command: str, given: str, about: str) -> None:
+    said = why_unclear(command, given)
+    assert said.startswith(about)
+    assert bool(said) is (read_local_command(command, given) is None)
 
 
 @pytest.mark.parametrize(("command", "arguments"), PLAIN.items(), ids=list(PLAIN))

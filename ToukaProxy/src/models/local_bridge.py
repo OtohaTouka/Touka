@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any, Final, Literal
 
@@ -43,27 +44,52 @@ ACCOUNT_UNKNOWN: Final = "unknown"
 _ACCOUNT_PATTERN: Final = rf"^(?:[0-9a-f]{{64}}|{ACCOUNT_BLOCKED}|{ACCOUNT_UNKNOWN})$"
 # 看得懂帳號標記的第一版小幫手。協議版號不變，更舊的多收到一個欄位就會整個斷線
 _ACCOUNT_HELPER_VERSION: Final = (0, 8, 3)
+# 會自己再核一次指令的第一版小幫手（ADR-0353 PR 6b）：更舊的一律不給它跑程式的工作
+_RUNNING_HELPER_VERSION: Final = (0, 17, 0)
 _HELPER_VERSION: Final = re.compile(r"([0-9]{1,4})\.([0-9]{1,4})\.([0-9]{1,4})")
 # poll 回覆原文的章放在這個標頭（小幫手 protocol.py 也是這一份，parity 測試核對）
 SIGNATURE_HEADER: Final = "X-Touka-Local-Signature"
 _NO_CONTROL_CHARS: Final = r"^[^\x00-\x1f\x7f]+$"
 
-# request_open、revoke 只從設定頁送（ADR-0320、ADR-0330），模型的工具合約沒有這兩個動作
+# request_open、revoke 只從設定頁送（ADR-0320、ADR-0330），模型的工具合約沒有這兩個動作。
+# run 開頭的是跑程式（ADR-0353 PR 6a），只送給 ``helper_runs_commands`` 的小幫手
 LocalAction = Literal[
-    "list", "read", "create_folder", "create_file", "propose", "preview", "request_open", "revoke"
+    "list",
+    "read",
+    "create_folder",
+    "create_file",
+    "propose",
+    "preview",
+    "request_open",
+    "revoke",
+    "run",
+    "run_output",
+    "run_stop",
+    "run_presence",
 ]
 # 設定頁縮小名單只有這兩種改法（ADR-0330 2b）：拿掉、改成只能讀；沒有讓名單變大的
 RevokeChange = Literal["remove", "read_only"]
 # 照模式的決定只有這三種；在小幫手視窗按的由小幫手自己記（ADR-0317）
 DecidedByMode = Literal["user_card", "auto_review", "yolo"]
+# 跑程式（ADR-0353）：沒有網頁的卡片；``helper_prompt`` 是要人在小幫手的視窗按
+DecidedByRun = Literal["auto_review", "yolo", "helper_prompt"]
 # 開放請求的章（ADR-0320）：只證明是 Touka 送的，小幫手一定跳視窗
 DecidedByOpenRequest = Literal["owner_request"]
 
 
 def helper_reads_account(version: str) -> bool:
     """這一版小幫手看不看得懂 ``account``。比數字，不比字串；看不懂的版本當成不支援。"""
+    return _at_least(version, _ACCOUNT_HELPER_VERSION)
+
+
+def helper_runs_commands(version: str | None) -> bool:
+    """這一版小幫手能不能跑程式；離線、看不懂的版本都當成不能。"""
+    return version is not None and _at_least(version, _RUNNING_HELPER_VERSION)
+
+
+def _at_least(version: str, wanted: tuple[int, ...]) -> bool:
     found = _HELPER_VERSION.fullmatch(version)
-    return found is not None and tuple(map(int, found.groups())) >= _ACCOUNT_HELPER_VERSION
+    return found is not None and tuple(map(int, found.groups())) >= wanted
 
 
 class _Strict(BaseModel):
@@ -121,6 +147,36 @@ class LocalDecision(_Strict):
     signature: str = Field(pattern=_HEX64_PATTERN)
 
 
+class LocalRunDecision(_Strict):
+    """跑一個程式的決定與章（ADR-0353）：沒有另外給人看的文字，所以沒有 ``shown``。"""
+
+    nonce: str = Field(pattern=_NONCE_PATTERN)
+    digest: str = Field(pattern=_HEX64_PATTERN)
+    decided_by: DecidedByRun
+    signature: str = Field(pattern=_HEX64_PATTERN)
+
+
+class LocalRunConfirm(_Strict):
+    """小幫手啟動程式之前問的：工作的一次性號碼，與它這一次的隨機數。"""
+
+    nonce: str = Field(pattern=_NONCE_PATTERN)
+    helper_nonce: str = Field(pattern=_NONCE_PATTERN)
+
+
+class LocalRunAnswer(_Strict):
+    """Touka 的回答，原文另外蓋章。``start`` 是 False 就不能開始。"""
+
+    job: str
+    nonce: str
+    helper_nonce: str
+    start: bool
+
+    def raw(self) -> bytes:
+        """送出去的就是這些位元組，蓋章的也是。"""
+        fields = {"act": "run_confirm", **self.model_dump()}
+        return json.dumps(fields, sort_keys=True, separators=(",", ":")).encode("ascii")
+
+
 class LocalJob(_Strict):
     """交給小幫手的一件工作。``decide_within`` 是小幫手自己要在幾秒內決定。"""
 
@@ -129,7 +185,7 @@ class LocalJob(_Strict):
     args: dict[str, Any]
     requester: str = Field(max_length=MAX_REQUESTER_CHARS)
     decide_within: float
-    decision: LocalDecision | None = None
+    decision: LocalDecision | LocalRunDecision | None = None
 
 
 class LocalEndLease(_Strict):

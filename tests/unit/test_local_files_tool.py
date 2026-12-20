@@ -638,7 +638,7 @@ def test_bad_hot_reload_never_loosens(tmp_path: Path) -> None:
 
 def test_builtin_only_covers_this_tool() -> None:
     expected = {"local_files", "dev_channel", "git_write", "git", "cite_owner_message"}
-    expected |= {"read_subagent_output", "web_fetch"}
+    expected |= {"read_subagent_output", "web_fetch", "local_terminal"}
     assert set(BUILTIN_TOOL_RISK) == expected
 
 
@@ -650,6 +650,7 @@ def test_shipped_example_matches_builtin() -> None:
             )
         )
     )
+    assert example.tool_risk.tools["local_terminal"] == BUILTIN_TOOL_RISK["local_terminal"]
     entry = example.tool_risk.tools["local_files"]
     assert entry == BUILTIN_TOOL_RISK["local_files"]
     assert entry.actions == EXPECTED_RISK
