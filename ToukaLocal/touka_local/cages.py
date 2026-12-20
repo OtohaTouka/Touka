@@ -43,6 +43,7 @@ from touka_local.paths import is_plain_absolute, same_path
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from contextlib import AbstractContextManager
 
     from touka_local.cage_folder import CageApi, Item, Table
     from touka_local.exec_records import ExecRecords
@@ -159,6 +160,10 @@ class CageKeeper:
 
     # --- 開放 ---
 
+    def held(self, path: str) -> AbstractContextManager[Item]:
+        """不跟隨連結地打開一個資料夾；開著的時候它換不掉。"""
+        return self._api.open_item(path, HOLD)
+
     def scan(
         self, path: str, *, prepare: Callable[..., None] | None = None, **options: Any
     ) -> ScanResult:
@@ -184,12 +189,13 @@ class CageKeeper:
         *,
         cancelled: Callable[[], bool],
         progress: Callable[[int], None],
-        verify: Callable[[], None] = lambda: None,
+        verify: Callable[[Callable[[], bool]], None] = lambda _cancelled: None,
         **options: Any,
     ) -> Grant:
         """人看過 ``scan``、按了確認：建籠子、設權限、再走訪一次，最後才進名單。
 
-        ``verify`` 在權限設好之後再看一次自己放的東西，不對就丟 ``Refused``。
+        ``verify`` 在權限設好之後再看一次自己放的東西，不對就丟 ``Refused``；拿到的是
+        「按了取消沒有」，要看很久的中途就看。
         """
         path = self._grants.check_can_add_executable(scan.path)
         before, spent = self._grants.start_reopening(path)
@@ -242,7 +248,7 @@ class CageKeeper:
         before: Grant | None,
         scan: ScanResult,
         done: Progress,
-        verify: Callable[[], None],
+        verify: Callable[[Callable[[], bool]], None],
         **options: Any,
     ) -> Grant:
         if self._api.create_identity(cage.name) != cage_sid(cage.name):
@@ -264,7 +270,9 @@ class CageKeeper:
             again = self._grants.scan(folder, check_each=look, identity=scan.identity, **options)
             if again.auto_run != scan.auto_run:
                 raise Refused("folder_busy")
-            verify()
+            verify(options["cancelled"])
+            if options["cancelled"]():
+                raise Refused("cancelled")
             # 只記清單上顯示得出來的：其餘開放之後再請人看（ADR-0353 PR 4e）
             self._records.save_baseline(folder, accepted(shown_items(again.auto_run)))
             return self._grants.finish_executable(cage.name, before)

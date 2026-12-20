@@ -315,6 +315,8 @@ _TOKEN_USER_CLASS: Final = 1
 FILE_PERSISTENT_ACLS: Final = 0x00000008
 _DESKTOP_READOBJECTS: Final = 0x0001
 _OBJECT_NAME: Final = 2
+_THIS_SESSION: Final = 0xFFFFFFFF
+_SESSION_INFO_EX: Final = 25
 
 
 class _AclSizeInformation(ctypes.Structure):
@@ -554,8 +556,47 @@ def idle_seconds() -> float | None:
     return ((kernel32.GetTickCount() - last.ticks) & 0xFFFFFFFF) / 1000
 
 
-def screen_is_unlocked() -> bool:
-    """現在收鍵盤的是平常的桌面；鎖著、問系統管理員密碼的那一層打不開，或名稱不同。"""
+class _SessionInfo(ctypes.Structure):
+    """``WTSINFOEXW`` 開頭到 ``SessionFlags``；後面的用不到。"""
+
+    _fields_ = (
+        ("level", wintypes.DWORD),
+        ("gap", wintypes.DWORD),
+        ("session", wintypes.ULONG),
+        ("state", ctypes.c_int),
+        ("flags", wintypes.LONG),
+    )
+
+
+def session_state() -> tuple[int, int, int] | None:
+    """這次登入的（版本、連線狀態、有沒有鎖），照 Windows 的數字；問不到是 None。"""
+    wtsapi32 = ctypes.WinDLL("wtsapi32")
+    wtsapi32.WTSQuerySessionInformationW.argtypes = (
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        ctypes.c_int,
+        ctypes.POINTER(ctypes.c_void_p),
+        ctypes.POINTER(wintypes.DWORD),
+    )
+    wtsapi32.WTSQuerySessionInformationW.restype = wintypes.BOOL
+    wtsapi32.WTSFreeMemory.argtypes = (ctypes.c_void_p,)
+    wtsapi32.WTSFreeMemory.restype = None
+    found, size = ctypes.c_void_p(), wintypes.DWORD()
+    if not wtsapi32.WTSQuerySessionInformationW(
+        None, _THIS_SESSION, _SESSION_INFO_EX, ctypes.byref(found), ctypes.byref(size)
+    ):
+        return None
+    try:
+        if size.value < ctypes.sizeof(_SessionInfo):
+            return None
+        info = ctypes.cast(found, ctypes.POINTER(_SessionInfo)).contents
+        return info.level, info.state, info.flags
+    finally:
+        wtsapi32.WTSFreeMemory(found)
+
+
+def usual_desk_is_open() -> bool:
+    """現在收鍵盤的是平常的桌面；輸入密碼、問系統管理員的那一層打不開，或名稱不同。"""
     user32 = ctypes.WinDLL("user32")
     user32.OpenInputDesktop.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
     user32.OpenInputDesktop.restype = wintypes.HANDLE

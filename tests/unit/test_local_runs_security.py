@@ -703,6 +703,17 @@ async def test_stopping_and_something_else_at_once(rig: LocalRig, together: str)
     assert rig.sent[-1] == ("helper_prompt", "refused")
 
 
+async def test_the_person_pressed_stop_just_before_touka_did(rig: LocalRig) -> None:
+    """人按了、程式還沒收完，Touka 也叫停：小幫手說是人先停的，就算他說了不（ADR-0353 PR 6b）。"""
+    run = await _running(rig)
+    rig.helper.on["run_stop"] = lambda _job: LocalJobResult(
+        status="ok", data={"stopped": True, "by_person": True}
+    )
+    assert "the user stopped it" in await rig.call({"action": "stop", "run": run})
+    await rig.run()
+    assert rig.sent[-1] == ("helper_prompt", "refused")
+
+
 async def test_a_stop_that_comes_while_touka_is_looking(rig: LocalRig) -> None:
     """指令送出前正在問狀態，停止才進來：一樣等它的回覆，人停的還是算."""
     run = await _running(rig)

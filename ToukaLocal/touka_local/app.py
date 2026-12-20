@@ -5,7 +5,6 @@ from __future__ import annotations
 import logging
 import logging.handlers
 import os
-import platform
 import sys
 import threading
 import time
@@ -125,6 +124,7 @@ from touka_local.view import (
     QUIT_LABEL,
     STARTER_ASK,
     STARTER_THERE,
+    STARTER_TIDYING,
     TRAY_TITLE,
     WATCH_LABEL,
     WATCH_NOTHING,
@@ -163,6 +163,7 @@ from touka_local.view import (
     row_values,
     scan_refused_text,
     starter_left_text,
+    starter_progress_text,
     tray_notice,
     tray_tooltip,
     undo_result_text,
@@ -205,6 +206,8 @@ REASON_FINDINGS: Final = "findings"
 _MAIN_WRAP: Final = 740
 _FRAME_PADDING: Final = 12
 _NAMED_FONTS: Final = ("TkDefaultFont", "TkTextFont", "TkHeadingFont", "TkMenuFont")
+# 結束小幫手時，最多等背景停下來這麼久
+_LEAVE_SECONDS: Final = 10.0
 _CLOSE_CONFIRM_TITLE: Final = "結束小幫手"
 _CLOSE_CONFIRM_TEXT: Final = "結束之後，靈魂就不能用你電腦上的檔案。確定要結束嗎？"
 _CLOSE_CANCELLED: Final = "有視窗在等你決定，小幫手先不關。"
@@ -503,9 +506,11 @@ class ExecScanWindow:
         on_opened: Callable[[Grant], None],
         on_close: Callable[[], None],
         where: Callable[[], str],
+        copying: Callable[[], bool] = lambda: False,
         display: DisplayScale,
     ) -> None:
         self._job = job
+        self._copying = copying
         self._on_confirm = on_confirm
         self._on_opened = on_opened
         self._on_close = on_close
@@ -553,7 +558,8 @@ class ExecScanWindow:
             return
         state, seen, result, refused = self._job.state()
         if state == JOB_RUNNING:
-            text = opening_text(seen, self._where()) if self._opening else exec_progress_text(seen)
+            looking = starter_progress_text if self._copying() else exec_progress_text
+            text = opening_text(seen, self._where()) if self._opening else looking(seen)
             self._status.configure(text=EXEC_STOPPING if self._stopping else text)
             self._window.after(_SCAN_POLL_MS, self._poll)
         elif refused is not None:
@@ -592,6 +598,10 @@ class ExecScanWindow:
         """已經開著時叫到前面。"""
         self._window.deiconify()
         self._window.lift()
+
+    def stop(self) -> None:
+        """要走訪或開放停下來，不等它。"""
+        self._job.cancel()
 
     def close(self) -> None:
         """取消走訪、關掉視窗。正在設權限時第一下只停下來。"""
@@ -670,6 +680,7 @@ class MainWindow:
         self._watch = watch
         self._pathext = pathext
         self._own_python = own_python
+        self._starter: Starter | None = None
         self._left_behind: list[str] = []
         self._scan_window: ExecScanWindow | None = None
         # 曾經可以跑程式的紀錄讀不讀得懂；讀不懂只在變成讀不懂時說一次，不蓋掉別的訊息
@@ -1072,6 +1083,9 @@ class MainWindow:
 
     def _check_then_scan(self, path: str) -> None:
         """位置、紀錄、掛載不行的，走訪之前就說，不白等。"""
+        if self._starter is not None and not self._starter.over and self._scan_window is None:
+            self._say(STARTER_TIDYING)
+            return
         try:
             checked = self._grants.check_can_add_executable(path)
         except Refused as exc:
@@ -1092,7 +1106,7 @@ class MainWindow:
             return None
         with self._dialogs.showing():
             ok = messagebox.askyesno(TRAY_TITLE, STARTER_ASK, parent=self._root)
-        return Starter(python, self._cages) if ok else None
+        return Starter(python, self._cages.held) if ok else None
 
     def _new_exec_folder(self) -> None:
         with self._dialogs.showing():
@@ -1130,16 +1144,31 @@ class MainWindow:
             self._scan_window.lift()
             return
         options = {"pathext": self._pathext, "special_acl": winapi.acl_is_special}
-        cages = starter or self._cages
-        look = cages.scan if executable else self._grants.scan
-        job = ScanJob(lambda **progress: look(path, **options, **progress), spawn=_spawn)
+        self._starter = starter
+
+        def look(**progress: Any) -> ScanResult:
+            if not executable:
+                return self._grants.scan(path, **options, **progress)
+            if starter is None:
+                return self._cages.scan(path, **options, **progress)
+            with starter.working:
+                return self._cages.scan(path, prepare=starter.put, **options, **progress)
+
+        def make(scan: ScanResult, **progress: Any) -> Grant:
+            if starter is None:
+                return self._cages.open_executable(scan, **options, **progress)
+            with starter.working:
+                grant = self._cages.open_executable(
+                    scan, verify=starter.check, **options, **progress
+                )
+                starter.kept = True
+                return grant
+
+        job = ScanJob(look, spawn=_spawn)
 
         def confirm(scan: ScanResult) -> str | ScanJob | None:
             if executable:
-                return ScanJob(
-                    lambda **progress: cages.open_executable(scan, **options, **progress),
-                    spawn=_spawn,
-                )
+                return ScanJob(lambda **progress: make(scan, **progress), spawn=_spawn)
             try:
                 grant = self._grants.add(path, writable=writable, scan=scan)
             except Refused as exc:
@@ -1157,6 +1186,7 @@ class MainWindow:
             on_opened=self._opened,
             on_close=lambda: self._scan_closed(starter),
             where=self._cages.working_at,
+            copying=lambda: starter is not None and starter.copying,
             display=self._display,
         )
 
@@ -1400,12 +1430,21 @@ class MainWindow:
             return
         decision = self._service.request_close()
         if decision == CLOSE_NOW:
-            self._root.destroy()
+            self._leave()
         elif decision == CLOSE_WAIT:
             self._closing = True
             self._say("做完手上這項就會關閉。")
         else:
             self._say(_CLOSE_BLOCKED_TEXT)
+
+    def _leave(self) -> None:
+        """真的結束。沒開成的 Python 先拿掉；背景停不下來的不一直等。"""
+        if self._scan_window is not None:
+            self._scan_window.stop()
+        if self._starter is not None and (left := self._starter.take_away(_LEAVE_SECONDS)):
+            with self._dialogs.showing():
+                messagebox.showwarning(TRAY_TITLE, starter_left_text(left), parent=self._root)
+        self._root.destroy()
 
     def _tick(self) -> None:
         self._service.window_alive()
@@ -1414,7 +1453,7 @@ class MainWindow:
         finally:
             decision = self._service.request_close() if self._closing else None
             if decision == CLOSE_NOW:
-                self._root.destroy()
+                self._leave()
             else:
                 # 等著關閉的時候又來了一份清單：人要先決定，決定完不該自己關掉
                 if decision == CLOSE_BLOCKED:
@@ -1834,7 +1873,9 @@ def main() -> int:
         spawn=_spawn,
         folder_problem=folder_watch.problem,
         folder_now=folder_watch.look_for_a_job,
-        away=lambda: is_away(winapi.idle_seconds, winapi.screen_is_unlocked),
+        away=lambda: is_away(
+            winapi.idle_seconds, winapi.usual_desk_is_open, winapi.session_state
+        ),
         decision_key=switches.decision_key,
         following=switches.following,
         mode_reset=switches.reset_at,
@@ -1896,7 +1937,7 @@ def main() -> int:
             look=winapi.drives_without_permissions, clock=time.monotonic, spawn=_spawn
         ),
         pathext=pathext,
-        own_python=own_python(helper_dir, Path(sys.base_prefix), platform.python_version()),
+        own_python=own_python(helper_dir, Path(sys.base_prefix)),
     )
     # 有視窗能按停止了，才開始對帳與收上次沒收乾淨的
     runs.work()

@@ -707,7 +707,7 @@ def test_what_was_put_in_is_looked_at_after_the_permissions(world) -> None:
     scan = world.scan()
     seen: list[str] = []
 
-    def changed() -> None:
+    def changed(_cancelled) -> None:
         seen.append(world.perm("main.py"))
         raise Refused("folder_busy")
 
@@ -723,6 +723,24 @@ def test_what_was_put_in_is_looked_at_after_the_permissions(world) -> None:
     assert seen != [BEFORE]
     world.settle()
     assert (world.book.grants(), world.book.cages()) == ([], [])
+
+
+def test_cancelling_during_that_look_does_not_open_it(world) -> None:
+    """看自己放的東西要幾秒：這時按取消，照樣不開放（一般審查）。"""
+    scan = world.scan()
+    pressed: list[bool] = []
+    with pytest.raises(OpenStopped, match="cancelled"):
+        world.keeper.open_executable(
+            scan,
+            verify=lambda cancelled: pressed.append(cancelled()) or pressed.append(True),
+            pathext=(),
+            special_acl=lambda _path: False,
+            cancelled=lambda: len(pressed) > 1,
+            progress=lambda _seen: None,
+        )
+    assert pressed == [False, True]
+    world.settle()
+    assert world.book.grants() == []
 
 
 def test_a_link_made_while_setting_is_noticed(world) -> None:

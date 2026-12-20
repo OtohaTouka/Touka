@@ -395,10 +395,18 @@ def test_a_helper_that_cannot_run_programs_says_so(helper: _Helper) -> None:
         assert (payload["status"], payload["code"]) == ("refused", "not_supported")
 
 
-@pytest.mark.parametrize("action", ["run_output", "run_stop", "run_presence"])
-def test_only_run_itself_may_carry_a_decision(helper: _Helper, action: str) -> None:
-    payload = helper.answer(_reply(action, {"run": "r1"}, {"nonce": "x"}))
-    assert payload["code"] == "bad_request"
+def test_only_run_itself_may_carry_a_decision(helper: _Helper) -> None:
+    current = helper.lease.current()
+    assert current is not None
+    output = {"run": "run-1", "start": 0, "lease": current[0], "account": current[1]}
+    for action, args in (
+        ("run_output", output),
+        ("run_stop", {"run": "run-1", "job": ""}),
+        ("run_presence", {}),
+    ):
+        assert helper.answer(_reply(action, args))["status"] == "ok"
+        payload = helper.answer(_reply(action, args, {"nonce": "x"}))
+        assert payload["code"] == "bad_request"
 
 
 def test_other_unknown_actions_are_still_turned_away() -> None:

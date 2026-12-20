@@ -343,6 +343,7 @@ STARTER_ASK: Final = (
     "放了，靈魂才能在裡面跑 Python、裝套件（放在 touka-python 裡，檔案不少，要等一下）。"
     "裡面已經有能用的程式就不用。沒有開成的話會拿掉。"
 )
+STARTER_TIDYING: Final = "上一次放進去的 Python 還在收拾，等幾秒再試。"
 STARTER_THERE: Final = "裡面已經有 touka-python，沒有動它。"
 EXEC_NAME_TITLE: Final = "新建空資料夾"
 EXEC_NAME_LABEL: Final = "新資料夾的名稱："
@@ -426,6 +427,11 @@ def _reason(code: str, detail: str) -> str:
 def scan_refused_text(code: str, detail: str) -> str:
     """走訪或開放被拒絕。"""
     return f"沒有開放：{_reason(code, detail)}"
+
+
+def starter_progress_text(count: int) -> str:
+    """正在把 Python 複製進去。"""
+    return f"正在放 Python：{count:,} 項。放完就檢查整個資料夾。"
 
 
 def starter_left_text(place: str) -> str:

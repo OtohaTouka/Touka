@@ -25,6 +25,7 @@ import base64
 import logging
 import time
 import uuid
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import PureWindowsPath
 from types import SimpleNamespace
@@ -75,7 +76,13 @@ from touka_local.run_request import (
 from touka_local.run_text import run_notice_text
 from touka_local.run_until import RunUntil, RunWindow
 from touka_local.runs import Running
-from touka_local.service import CLOSE_BLOCKED, CLOSE_WAIT, STATE_UNPAIRED, HelperService
+from touka_local.service import (
+    CLOSE_BLOCKED,
+    CLOSE_NOW,
+    CLOSE_WAIT,
+    STATE_UNPAIRED,
+    HelperService,
+)
 from touka_local.settings import ModeSwitches, Settings, load_settings
 from touka_local.starter_python import PYTHON_FOLDER, Starter
 from touka_local.touka_folder import (
@@ -97,11 +104,14 @@ from touka_local.view import (
     QUIT_LABEL,
     STARTER_ASK,
     STARTER_THERE,
+    STARTER_TIDYING,
     TRAY_TITLE,
     close_hint_text,
     connection_text,
     lease_close_warning,
     lease_revoke_pending_text,
+    starter_left_text,
+    starter_progress_text,
     tray_notice,
     tray_tooltip,
 )
@@ -1918,6 +1928,13 @@ def test_cancelling_waits_so_it_can_say_how_much_changed(opening) -> None:
     assert window._scan_window is None
 
 
+@contextmanager
+def _held(path: str):
+    """代替 ``CageKeeper.held``。"""
+    info = os.lstat(path)
+    yield SimpleNamespace(is_dir=True, tag=0, volume=info.st_dev, file=info.st_ino)
+
+
 def test_a_python_is_offered_only_where_it_can_go(main_window, monkeypatch, tmp_path) -> None:
     """安裝程式放的那一份才有得放；已經有的不動；正在用的籠子裡不放（ADR-0353 PR 6b）。"""
     window, _switches, _helper = main_window
@@ -1932,6 +1949,7 @@ def test_a_python_is_offered_only_where_it_can_go(main_window, monkeypatch, tmp_
 
     monkeypatch.setattr(app_module.messagebox, "askyesno", ask)
     assert window._ask_starter(str(folder)) is None
+    window._cages.held = _held
     window._own_python = tmp_path / "python"
     assert window._ask_starter(str(folder)) is None
     assert isinstance(window._ask_starter(str(folder)), Starter)
@@ -1963,15 +1981,20 @@ def test_the_python_stays_only_if_the_folder_opened(
         return window._grants.scan(path, **options)
 
     def make(_scan, *, verify, **_options):
-        checked.append(verify())
+        checked.append(verify(lambda: False))
         if not opened:
             raise OpenStopped("cage_failed", "", 0)
         return Grant("Comfy", str(folder), writable=True, executable=True)
 
     window._cages.scan, window._cages.open_executable = scan, make
-    window._scan_then(str(folder), executable=True, starter=Starter(source, window._cages))
-    works.pop(0)()
+    starter = Starter(source, _held)
+    window._scan_then(str(folder), executable=True, starter=starter)
     shown = window._scan_window
+    starter.copying = True
+    shown._poll()
+    assert str(shown._status["text"]) == starter_progress_text(0)
+    works.pop(0)()
+    assert starter.copying is False
     shown._poll()
     assert (folder / PYTHON_FOLDER / "python.exe").exists()
     shown._confirmed()
@@ -1985,6 +2008,53 @@ def test_the_python_stays_only_if_the_folder_opened(
     assert checked == [None]
     assert (folder / PYTHON_FOLDER / "python.exe").exists() is opened
     assert ("請自己刪掉" in str(window._notice["text"])) is not opened
+
+
+@pytest.mark.parametrize("left", [False, True])
+def test_quitting_takes_the_python_away_first(
+    main_window, monkeypatch, tmp_path, left: bool
+) -> None:
+    """人還在看清單就結束小幫手：拿掉它；拿不乾淨就說留在哪裡。"""
+    window, _switches, _helper = main_window
+    source, folder = tmp_path / "python", tmp_path / "Comfy"
+    for made in (source, folder):
+        made.mkdir()
+    (source / "python.exe").write_bytes(b"MZ")
+    works: list = []
+    monkeypatch.setattr(app_module, "_spawn", works.append)
+
+    def scan(path: str, *, prepare, **options):
+        prepare(path, cancelled=options["cancelled"], progress=options["progress"])
+        return window._grants.scan(path, **options)
+
+    window._cages.scan = scan
+    window._scan_then(str(folder), executable=True, starter=Starter(source, _held))
+    works.pop(0)()
+    if left:
+        (folder / PYTHON_FOLDER / "mine.txt").write_bytes(b"mine")
+    said: list[str] = []
+    monkeypatch.setattr(
+        app_module.messagebox, "showwarning", lambda _title, text, **_options: said.append(text)
+    )
+    monkeypatch.setattr(app_module.messagebox, "askokcancel", lambda *_a, **_k: True)
+    monkeypatch.setattr(window._service, "request_close", lambda: CLOSE_NOW)
+    gone: list[bool] = []
+    monkeypatch.setattr(window._root, "destroy", lambda: gone.append(True))
+    window._close()
+    assert gone == [True]
+    assert (folder / PYTHON_FOLDER).exists() is left
+    assert said == ([starter_left_text(str(folder / PYTHON_FOLDER))] if left else [])
+
+
+def test_the_last_python_is_tidied_up_before_another_folder(
+    main_window, monkeypatch, tmp_path
+) -> None:
+    window, _switches, _helper = main_window
+    window._starter = Starter(tmp_path / "python", _held)
+    asked: list[str] = []
+    monkeypatch.setattr(window._grants, "check_can_add_executable", asked.append)
+    window._check_then_scan(str(tmp_path))
+    assert (str(window._notice["text"]), asked) == (STARTER_TIDYING, [])
 
 
 def test_a_second_close_does_not_wait(opening) -> None:

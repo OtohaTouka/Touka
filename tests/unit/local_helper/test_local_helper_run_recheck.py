@@ -84,22 +84,41 @@ def _broken() -> Any:
 
 
 @pytest.mark.parametrize(
-    ("idle", "open_", "away"),
+    ("idle", "desk", "session", "away"),
     [
-        (lambda: 0.0, lambda: True, False),
-        (lambda: 599.9, lambda: True, False),
-        (lambda: 600.0, lambda: True, True),
-        (lambda: 0.0, lambda: False, True),
-        (lambda: None, lambda: True, True),
-        (_broken, lambda: True, True),
-        (lambda: 0.0, _broken, True),
+        (0.0, True, (1, 0, 1), False),
+        (599.9, True, (1, 0, 1), False),
+        (600.0, True, (1, 0, 1), True),
+        (None, True, (1, 0, 1), True),
+        (0.0, False, (1, 0, 1), True),
+        (0.0, True, (1, 0, 0), True),
+        (0.0, True, (1, 0, -1), True),
+        (0.0, True, (1, 4, 1), True),
+        (0.0, True, (2, 0, 1), True),
+        (0.0, True, None, True),
     ],
-    ids=["just now", "almost", "ten minutes", "locked", "unknown", "idle fails", "lock fails"],
+    ids=[
+        "just now",
+        "almost",
+        "ten minutes",
+        "idle unknown",
+        "asking for the administrator",
+        "locked but no password box yet",
+        "lock unknown",
+        "disconnected",
+        "another layout",
+        "session unknown",
+    ],
 )
-def test_when_a_person_is_away(
-    idle: Callable[[], float | None], open_: Callable[[], bool], away: bool
-) -> None:
-    assert presence.is_away(idle, open_) is away
+def test_when_a_person_is_away(idle: Any, desk: bool, session: Any, away: bool) -> None:
+    assert presence.is_away(lambda: idle, lambda: desk, lambda: session) is away
+
+
+def test_a_question_that_fails_means_away() -> None:
+    fine: tuple[Any, ...] = (lambda: 0.0, lambda: True, lambda: (1, 0, 1))
+    assert presence.is_away(*fine) is False
+    for broken in range(3):
+        assert presence.is_away(*(_broken if n == broken else one for n, one in enumerate(fine)))
 
 
 # --- 程式真的在 ---
@@ -193,8 +212,12 @@ def test_the_words_shown_are_ours() -> None:
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="asks Windows")
-def test_windows_answers_both_questions() -> None:
+def test_windows_answers_every_question() -> None:
     idle = winapi.idle_seconds()
     assert idle is not None
     assert 0 <= idle < 2**32 / 1000
-    assert isinstance(winapi.screen_is_unlocked(), bool)
+    assert isinstance(winapi.usual_desk_is_open(), bool)
+    session = winapi.session_state()
+    assert session is not None
+    assert session[0] == 1
+    assert session[2] in {-1, 0, 1}
