@@ -287,7 +287,7 @@ describe('請求只屬於送出它的那次登入（ADR-0144 2026-12-17 修訂�
     const held = Promise.withResolvers<Response>();
     fetchMock.mockReturnValueOnce(held.promise).mockResolvedValue(status(404));
     setAccessToken(makeJwt(nowSec() - 10));
-    const late = fetchTouka('http://x', '/ui/projects');
+    const late = fetchTouka('http://x', '/terminal/history');
     switchAccount();
     held.resolve(status(401));
 
@@ -316,7 +316,7 @@ describe('請求只屬於送出它的那次登入（ADR-0144 2026-12-17 修訂�
 
   it('舊路徑 404：等回應時換了帳號就不改打 /v1', async () => {
     const held = heldRequest();
-    const late = fetchTouka('http://x', '/ui/projects');
+    const late = fetchTouka('http://x', '/terminal/history');
     const second = switchAccount();
     held.resolve(status(404));
 
@@ -327,14 +327,14 @@ describe('請求只屬於送出它的那次登入（ADR-0144 2026-12-17 修訂�
   it('舊路徑 404：沒換帳號照舊帶卡改打 /v1；沒帶卡的請求不受影響', async () => {
     const held = heldRequest();
     fetchMock.mockReset().mockReturnValueOnce(held.promise).mockResolvedValue(okResponse());
-    const late = fetchTouka('http://x', '/ui/projects');
+    const late = fetchTouka('http://x', '/terminal/history');
     held.resolve(status(404));
     expect((await late).ok).toBe(true);
 
     clearAccessToken();
     const heldCardless = Promise.withResolvers<Response>();
     fetchMock.mockReset().mockReturnValueOnce(heldCardless.promise).mockResolvedValue(okResponse());
-    const cardless = fetchTouka('http://x', '/ui/projects');
+    const cardless = fetchTouka('http://x', '/terminal/history');
     setAccessToken(makeJwt(nowSec() + 3600));
     heldCardless.resolve(status(404));
     expect((await cardless).ok).toBe(true);
