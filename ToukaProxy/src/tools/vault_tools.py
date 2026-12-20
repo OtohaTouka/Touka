@@ -65,7 +65,8 @@ async def vault_tools(vault: str, action: str, **kwargs: Any) -> Any:
 
     Args:
         vault (str): 目標檔案庫類型 ('personal', 'legacy', 'soul')。
-        action (str): 執行動作 (read, write, append, str_replace, list, find, grep, delete)。
+        action (str): 執行動作 (read, write, append, str_replace, insert, undo, list, find, grep,
+            delete)。
         **kwargs (Any): 動作所需參數。
                         必須包含 'identity' (AgentIdentity) 以進行身分鎖定。
 
@@ -131,7 +132,7 @@ async def vault_tools(vault: str, action: str, **kwargs: Any) -> Any:
         return f"Error executing {action}: {str(e)}"
     else:
         # 5. 變更動作的審計日誌 (Audit Trace)
-        if "Success" in str(res) and action in ["write", "append", "str_replace", "delete"]:
+        if action not in _READ_ACTIONS and str(res).startswith("Success"):
             logger.info("Audit: Agent '%s' modified vault '%s' via %s", agent_id, vault, action)
         return res
 
