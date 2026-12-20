@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import logging.handlers
 import os
+import platform
 import sys
 import threading
 import time
@@ -38,7 +39,7 @@ from touka_local.exec_locations import ExecLocations, LocationSources
 from touka_local.exec_records import ExecRecords, RecordsUnreadable
 from touka_local.executable_scan import JOB_RUNNING, ScanJob
 from touka_local.folder_panel import FolderPanel
-from touka_local.fsops import RealFs
+from touka_local.fsops import RealFs, is_link
 from touka_local.grants import GrantBook
 from touka_local.lease import LEASE_FILE, REASON_STOPPED
 from touka_local.lease_panel import LeasePanel
@@ -89,6 +90,7 @@ from touka_local.settings import (
     save_settings,
 )
 from touka_local.signing import split_pairing_code
+from touka_local.starter_python import PYTHON_FOLDER, Starter, own_python
 from touka_local.touka_folder import FOLDER_UNCHECKED, Access, FolderCheck, FolderWatch
 from touka_local.tray import MENU, STEP_LEASE, STEP_QUIT, STEP_SHOW, STEP_STOP_ALL, Tray, icon_kind
 from touka_local.update_choices import UpdateChoices
@@ -121,6 +123,8 @@ from touka_local.view import (
     OPEN_WRITABLE,
     OPEN_WRITABLE_WARNING,
     QUIT_LABEL,
+    STARTER_ASK,
+    STARTER_THERE,
     TRAY_TITLE,
     WATCH_LABEL,
     WATCH_NOTHING,
@@ -158,6 +162,7 @@ from touka_local.view import (
     requester_text,
     row_values,
     scan_refused_text,
+    starter_left_text,
     tray_notice,
     tray_tooltip,
     undo_result_text,
@@ -657,12 +662,15 @@ class MainWindow:
         drives: DriveWatch,
         updates: UpdateDesk | None = None,
         pathext: tuple[str, ...] = (),
+        own_python: Path | None = None,
     ) -> None:
         self._root = root
         self._lease = lease
         self._folder_watch = folder_watch
         self._watch = watch
         self._pathext = pathext
+        self._own_python = own_python
+        self._left_behind: list[str] = []
         self._scan_window: ExecScanWindow | None = None
         # 曾經可以跑程式的紀錄讀不讀得懂；讀不懂只在變成讀不懂時說一次，不蓋掉別的訊息
         self._exec_records_ok = True
@@ -1072,7 +1080,19 @@ class MainWindow:
         except OSError:
             self._say("這個資料夾讀不到，沒有開放。")
             return
-        self._scan_then(checked, executable=True)
+        self._scan_then(checked, executable=True, starter=self._ask_starter(checked))
+
+    def _ask_starter(self, path: str) -> Starter | None:
+        """要不要順便放一份 Python。已經有的不動；重新開放的裡面可能還有程式，也不放。"""
+        python, there = self._own_python, Path(path, PYTHON_FOLDER)
+        if python is None or self._scan_window is not None or self._grants.cage_at(path):
+            return None
+        if there.exists() or is_link(there):
+            self._say(STARTER_THERE)
+            return None
+        with self._dialogs.showing():
+            ok = messagebox.askyesno(TRAY_TITLE, STARTER_ASK, parent=self._root)
+        return Starter(python, self._cages) if ok else None
 
     def _new_exec_folder(self) -> None:
         with self._dialogs.showing():
@@ -1095,21 +1115,29 @@ class MainWindow:
         except OSError:
             self._say("這個位置讀不到，沒有建立資料夾。")
             return
-        self._scan_then(made, executable=True)
+        self._scan_then(made, executable=True, starter=self._ask_starter(made))
 
-    def _scan_then(self, path: str, *, executable: bool, writable: bool = False) -> None:
-        """先走訪、人看過清單再開放。一次只開一個走訪視窗。"""
+    def _scan_then(
+        self,
+        path: str,
+        *,
+        executable: bool,
+        writable: bool = False,
+        starter: Starter | None = None,
+    ) -> None:
+        """先走訪、人看過清單再開放。一次只開一個走訪視窗。``starter`` 在走訪之前放進去。"""
         if self._scan_window is not None:
             self._scan_window.lift()
             return
         options = {"pathext": self._pathext, "special_acl": winapi.acl_is_special}
-        look = self._cages.scan if executable else self._grants.scan
+        cages = starter or self._cages
+        look = cages.scan if executable else self._grants.scan
         job = ScanJob(lambda **progress: look(path, **options, **progress), spawn=_spawn)
 
         def confirm(scan: ScanResult) -> str | ScanJob | None:
             if executable:
                 return ScanJob(
-                    lambda **progress: self._cages.open_executable(scan, **options, **progress),
+                    lambda **progress: cages.open_executable(scan, **options, **progress),
                     spawn=_spawn,
                 )
             try:
@@ -1127,7 +1155,7 @@ class MainWindow:
             executable=executable,
             on_confirm=confirm,
             on_opened=self._opened,
-            on_close=self._scan_closed,
+            on_close=lambda: self._scan_closed(starter),
             where=self._cages.working_at,
             display=self._display,
         )
@@ -1151,6 +1179,9 @@ class MainWindow:
     def _refresh_cages(self) -> None:
         """要收回的開始做、做不成的再試（ADR-0353 PR 4b）；該看的去看；要人知道的各說一次。"""
         self._cages.tick()
+        while self._left_behind:
+            if place := self._left_behind.pop():
+                self._say(starter_left_text(place))
         for text in self._watch_panel.tick(leased=self._lease.status() is not None):
             self._say(text)
             self._notify(text)
@@ -1160,8 +1191,11 @@ class MainWindow:
                 self._cages_said.add(cage.name)
                 self._say(EXEC_LEFT_NOTICE)
 
-    def _scan_closed(self) -> None:
+    def _scan_closed(self, starter: Starter | None) -> None:
         self._scan_window = None
+        if starter is not None:
+            # 背景的工作可能還沒停：等它停了再拿掉，留下什麼由下一輪說
+            _spawn(lambda: self._left_behind.append(starter.take_away()))
 
     def _forget_exec_record(self, path: str) -> None:
         with self._dialogs.showing():
@@ -1862,6 +1896,7 @@ def main() -> int:
             look=winapi.drives_without_permissions, clock=time.monotonic, spawn=_spawn
         ),
         pathext=pathext,
+        own_python=own_python(helper_dir, Path(sys.base_prefix), platform.python_version()),
     )
     # 有視窗能按停止了，才開始對帳與收上次沒收乾淨的
     runs.work()

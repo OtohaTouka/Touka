@@ -677,6 +677,54 @@ def test_a_change_while_locking_stops_it(world, spoil, code) -> None:
     assert world.api.perms.get(bad) == before.get(bad)
 
 
+def test_what_is_put_in_first_is_on_the_list(world) -> None:
+    """放的時候資料夾開著、換不掉；擁有者不對的話什麼都不放（ADR-0353 PR 6b）。"""
+    options = {
+        "pathext": (),
+        "special_acl": lambda _path: False,
+        "cancelled": lambda: False,
+        "progress": lambda _seen: None,
+    }
+    calls: list[str] = []
+
+    def put(path: str, *, cancelled, progress) -> None:
+        assert [cancelled(), progress(0)] == [False, None]
+        assert [_key(path)] == world.api.held
+        calls.append(path)
+        world.fs.add_file(_inside(".vscode\\tasks.json"), b"{}")
+
+    scan = world.keeper.scan(COMFY, prepare=put, **options)
+    assert calls == [COMFY]
+    assert any(".vscode" in item.rel for item in scan.auto_run)
+    world.api.perms[_inside("")] = "O:BAD:(A;;FA;;;BA)"
+    with pytest.raises(Refused, match="not_yours"):
+        world.keeper.scan(COMFY, prepare=put, **options)
+    assert calls == [COMFY]
+
+
+def test_what_was_put_in_is_looked_at_after_the_permissions(world) -> None:
+    """對不上就不開放，什麼都不留在名單上。"""
+    scan = world.scan()
+    seen: list[str] = []
+
+    def changed() -> None:
+        seen.append(world.perm("main.py"))
+        raise Refused("folder_busy")
+
+    with pytest.raises(OpenStopped, match="folder_busy"):
+        world.keeper.open_executable(
+            scan,
+            verify=changed,
+            pathext=(),
+            special_acl=lambda _path: False,
+            cancelled=lambda: False,
+            progress=lambda _seen: None,
+        )
+    assert seen != [BEFORE]
+    world.settle()
+    assert (world.book.grants(), world.book.cages()) == ([], [])
+
+
 def test_a_link_made_while_setting_is_noticed(world) -> None:
     scan = world.scan()
 

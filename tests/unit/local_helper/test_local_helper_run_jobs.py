@@ -43,11 +43,11 @@ from touka_local.run_request import (
 from touka_local.run_until import HOLD_SECONDS, RunUntil
 from touka_local.runs import Approved, Output, Running, Unclean
 from touka_local.service import (
-    MAX_JOB_THREADS,
     CLOSE_BLOCKED,
     CLOSE_NOW,
     CLOSE_WAIT,
     CONTACT_LIMIT_SECONDS,
+    MAX_JOB_THREADS,
     RUN_ASKING,
     RUN_NOT_TOLD,
     RUN_STARTED,

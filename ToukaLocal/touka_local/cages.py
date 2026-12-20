@@ -159,12 +159,19 @@ class CageKeeper:
 
     # --- 開放 ---
 
-    def scan(self, path: str, **options: Any) -> ScanResult:
-        """給人看清單之前的走訪：擁有者不對、有程式開著寫的，這時就說，什麼都還沒改。"""
+    def scan(
+        self, path: str, *, prepare: Callable[..., None] | None = None, **options: Any
+    ) -> ScanResult:
+        """給人看清單之前的走訪：擁有者不對、有程式開著寫的，這時就說，什麼都還沒改。
+
+        ``prepare`` 在走訪之前往裡面放東西：清單上就看得到它（ADR-0353 PR 6b）。
+        """
         check = item_check(self._api, self._closed.owner)
         try:
             with self._api.open_item(path, HOLD) as root:
                 check(path, "")
+                if prepare is not None:
+                    prepare(path, cancelled=options["cancelled"], progress=options["progress"])
                 return self._grants.scan(
                     path, check_each=check, identity=(root.volume, root.file), **options
                 )
@@ -177,9 +184,13 @@ class CageKeeper:
         *,
         cancelled: Callable[[], bool],
         progress: Callable[[int], None],
+        verify: Callable[[], None] = lambda: None,
         **options: Any,
     ) -> Grant:
-        """人看過 ``scan``、按了確認：建籠子、設權限、再走訪一次，最後才進名單。"""
+        """人看過 ``scan``、按了確認：建籠子、設權限、再走訪一次，最後才進名單。
+
+        ``verify`` 在權限設好之後再看一次自己放的東西，不對就丟 ``Refused``。
+        """
         path = self._grants.check_can_add_executable(scan.path)
         before, spent = self._grants.start_reopening(path)
         for old in spent:
@@ -196,7 +207,7 @@ class CageKeeper:
         done = Progress(step)
         try:
             options |= {"cancelled": cancelled, "progress": progress}
-            return self._make(cage, before, scan, done, **options)
+            return self._make(cage, before, scan, done, verify, **options)
         except Refused as exc:
             raise OpenStopped(exc.code, exc.detail, done.changed) from exc
         except InUse as exc:
@@ -231,6 +242,7 @@ class CageKeeper:
         before: Grant | None,
         scan: ScanResult,
         done: Progress,
+        verify: Callable[[], None],
         **options: Any,
     ) -> Grant:
         if self._api.create_identity(cage.name) != cage_sid(cage.name):
@@ -252,6 +264,7 @@ class CageKeeper:
             again = self._grants.scan(folder, check_each=look, identity=scan.identity, **options)
             if again.auto_run != scan.auto_run:
                 raise Refused("folder_busy")
+            verify()
             # 只記清單上顯示得出來的：其餘開放之後再請人看（ADR-0353 PR 4e）
             self._records.save_baseline(folder, accepted(shown_items(again.auto_run)))
             return self._grants.finish_executable(cage.name, before)
