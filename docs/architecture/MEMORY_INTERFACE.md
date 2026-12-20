@@ -247,6 +247,7 @@ proxy.write_file_text(path, content)
     - `pattern`: (find) 檔名匹配模式。
     - `path`／`limit`（1～200，預設 50）／`offset`: (grep/find) 只找這個資料夾（grep 也可以是一個檔）、最多幾筆、略過前幾筆。
     - `journal`: 只由檔案動詞給的 `FileJournal`；其他型別不看。
+    - `images`（`read`）: 只由檔案動詞給的收圖盒（`protocols.IImageSink`，ADR-0363 PR 3a）：是看得懂的圖就收下、回它寫的那一行；沒給時圖片照舊是二進位檔。
     - `max_depth`: (list/find) 目錄遞迴深度。
 - **改檔與搜尋的規則（ADR-0363）**：
     - 讀、比對、寫、記帳在 `core_file_ops` 的同一個函式裡做完，中間不 `await`；要改檔的新動作照這個寫法，不要在呼叫端先讀再寫。寫入類的新動作要同時進 `personal_catalog._WRITE_ACTIONS` 與 `project_tools._CHANGE_EVENTS`。

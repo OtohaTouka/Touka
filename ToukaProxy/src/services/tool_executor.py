@@ -141,6 +141,7 @@ if TYPE_CHECKING:
     from src.services.auto_reviewer import ReviewOutcome
     from src.services.hooks.tool_hooks import PreToolOutcome
     from src.services.isolation.status import LevelDecision
+    from src.services.tool_images import ToolImages
     from src.services.tool_previews import ToolPreview
 
 logger = logging.getLogger(__name__)
@@ -248,16 +249,18 @@ def _unknown_tool_error(name: str) -> str:
     )
 
 
-def _render_mcp_complete(outcome: McpCompleteOutcome) -> str:
-    """Canonical complete → 模型可讀文字；projection 只發生在 ToolExecutor 最末端。"""
-    texts = [
-        item.get("text", "")
-        for item in outcome.content
-        if isinstance(item, dict)
-        and item.get("type") == "text"
-        and isinstance(item.get("text"), str)
-    ]
-    parts = [text for text in texts if text]
+def _render_mcp_complete(outcome: McpCompleteOutcome, images: ToolImages | None = None) -> str:
+    """Canonical complete → 模型可讀文字；projection 只發生在 ToolExecutor 最末端。
+
+    圖片放進 ``images``，文字裡只留一行；沒有收圖盒時也不把 base64 當文字（ADR-0363 PR 3a）。
+    """
+    parts = []
+    for item in outcome.content:
+        kind, text = item.get("type"), item.get("text")
+        if kind == "text" and isinstance(text, str) and text:
+            parts.append(text)
+        elif kind == "image":
+            parts.append(images.take_encoded(item.get("data")) if images else "[image not shown]")
     if outcome.structured_content_present or outcome.structured_content is not None:
         parts.append(json.dumps(outcome.structured_content, ensure_ascii=False))
     if parts:
@@ -879,6 +882,7 @@ class ToolExecutor:
         actually_used_tools: set[str] | None = None,
         *,
         for_model: bool = False,
+        images: ToolImages | None = None,
     ) -> str:
         """執行工具並推送到隊列.
 
@@ -894,6 +898,7 @@ class ToolExecutor:
             call_id: 調用 ID.
             actually_used_tools: 工具追蹤.
             for_model: 回傳給模型迴圈時為 True（太長的輸出只截這一份）.
+            images: 收圖盒；工具帶回的圖放進去，文字結果裡只有一行.
 
         Returns:
             str: 最終回傳文字.
@@ -1331,6 +1336,7 @@ class ToolExecutor:
                 approved_by=approved_by,
                 # ADR-0317：核准前的預覽與誰決定的（同上，模型送不進來）
                 tool_preview=preview,
+                tool_images=images,
                 # ADR-0148：本 run 是否為互動會話（有人在場可回答審批）——自帶審批
                 # 的工具（request_skill_install）據此決定 headless fail-closed。
                 interactive=is_human_present(ctx),
@@ -1472,7 +1478,7 @@ class ToolExecutor:
                                 kind=McpErrorKind.TOOL_RESULT,
                             )
                         else:
-                            result_text = _render_mcp_complete(res_data)
+                            result_text = _render_mcp_complete(res_data, images)
                 else:
                     ran_tool = False
                     result_text = _unknown_tool_error(name)

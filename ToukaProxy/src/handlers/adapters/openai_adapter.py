@@ -21,6 +21,7 @@ from src.services.guard_service import guard_service
 from src.services.models.model_rules import COMPAT_STREAM_PROVIDERS, rules_for
 from src.services.prompt_blocks import build_degraded_note
 from src.services.rhythm_service import WRAP_UP_NOTE, build_denied_tool_result
+from src.services.tool_images import SentImage, swap_for_text
 from src.utils.reasoning import split_reasoning
 from src.utils.turn_notices import NOTICE_HONESTY, turn_notice_event
 
@@ -45,7 +46,7 @@ if TYPE_CHECKING:
 
     from src.models.interjection import Interjection
 
-    from .base import StopReason
+    from .base import StopReason, ToolResult
     from .usage import PartialUsage
 
 logger = logging.getLogger(__name__)
@@ -298,18 +299,30 @@ class OpenAIAdapter:
         state.payload["messages"].append(turn.raw_assistant)
 
     async def append_tool_results(
-        self, state: _State, results: list[tuple[str | None, str, str]]
-    ) -> None:
-        """工具結果以 role:"tool" 訊息寫回歷史。"""
-        for call_id, name, text in results:
-            state.payload["messages"].append(
-                {"role": "tool", "tool_call_id": call_id, "name": name, "content": text}
-            )
+        self, state: _State, results: list[ToolResult]
+    ) -> list[SentImage]:
+        """工具結果以 role:"tool" 訊息寫回歷史。
+
+        tool 訊息只收文字：圖放在這一組後面的一則 user 訊息，每張前面寫是哪個工具的。
+        """
+        shown: list[dict] = []
+        sent = []
+        for result in results:
+            state.payload["messages"].append({"role": "tool", "tool_call_id": result.call_id,
+                                              "name": result.name, "content": result.text})
+            for image in result.images:
+                shown.append({"type": "text",
+                              "text": f"Image from {result.name} ({result.call_id}):"})
+                shown.append({"type": "image_url", "image_url": {"url": image.url}})
+                sent.append(SentImage(len(image.data), swap_for_text(shown[-1])))
+        if shown:
+            state.payload["messages"].append({"role": "user", "content": shown})
         # ADR-0157 K2：誠實矯正輪的強制 tool_choice 用畢即解除（只解除自己設的，
         # 不碰呼叫端原生 tool_choice；不解除＝之後每輪都被迫調工具直到額度耗盡）。
         if state.honesty_forced:
             state.payload["tool_choice"] = "auto"
             state.honesty_forced = False
+        return sent
 
     def build_denied_turn(self, state: _State, turn: Turn, reason: str) -> None:
         """耗盡輪：assistant＋denied tool 佔位＋WRAP_UP_NOTE（openai 方言形狀）。"""

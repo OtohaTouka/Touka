@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import copy
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Literal, Protocol
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, Protocol
 
 from src.utils.secret_text import sanitize_error_text
 
@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
     from src.models.interjection import Interjection
+    from src.services.tool_images import SentImage, ToolImage
 
     from .usage import PartialUsage
 
@@ -90,6 +91,15 @@ class ToolCall:
     id: str | None
     name: str
     args: dict
+
+
+class ToolResult(NamedTuple):
+    """一個工具的結果：給模型的文字，和它帶回的圖（ADR-0363 PR 3a）。"""
+
+    call_id: str | None
+    name: str
+    text: str
+    images: tuple[ToolImage, ...] = ()
 
 
 @dataclass
@@ -178,9 +188,9 @@ class ProviderAdapter(Protocol):
         ...
 
     async def append_tool_results(
-        self, state: Any, results: list[tuple[str | None, str, str]]
-    ) -> None:
-        """把工具結果（call_id, name, text）寫回歷史（wire 方言形狀）。
+        self, state: Any, results: list[ToolResult]
+    ) -> list[SentImage]:
+        """把工具結果寫回歷史（wire 方言形狀），回傳放進去的圖（核心太多時換成文字）。
 
         async 介面保留給需要在此做 I/O 的方言；gemini 於此處做條件式
         tool_config AUTO 重置；assistant 原形若該方言慣例是「與結果同時寫回」

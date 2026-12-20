@@ -2301,7 +2301,8 @@
           "limit",
           "resource_proxy",
           "root_is_real",
-          "journal"
+          "journal",
+          "images"
         ],
         "kwargs": "_kwargs",
         "reads": [],
@@ -4459,7 +4460,8 @@
           "call_id",
           "context",
           "approved_by",
-          "tool_preview"
+          "tool_preview",
+          "tool_images"
         ],
         "kwargs": null,
         "reads": [],
@@ -4532,7 +4534,12 @@
           "view_range"
         ],
         "kwargs": "kwargs",
-        "reads": [],
+        "reads": [
+          [
+            "kwargs",
+            "_tool_images"
+          ]
+        ],
         "dynamic": []
       },
       "verb_list": {
@@ -6265,23 +6272,7 @@
           ],
           [
             "record",
-            "_proc"
-          ],
-          [
-            "record",
-            "_save"
-          ],
-          [
-            "record",
-            "_task"
-          ],
-          [
-            "record",
             "agent_id"
-          ],
-          [
-            "record",
-            "command"
           ],
           [
             "record",
@@ -6530,6 +6521,44 @@
         ],
         "kwargs": null,
         "reads": [],
+        "dynamic": []
+      },
+      "listed_commands": {
+        "parameters": [],
+        "kwargs": null,
+        "reads": [
+          [
+            "record",
+            "_shown_in"
+          ]
+        ],
+        "dynamic": []
+      },
+      "stop_recorded": {
+        "parameters": [
+          "execution_id",
+          "record",
+          "message"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "record",
+            "_proc"
+          ],
+          [
+            "record",
+            "_save"
+          ],
+          [
+            "record",
+            "_task"
+          ],
+          [
+            "record",
+            "command"
+          ]
+        ],
         "dynamic": []
       }
     },

@@ -21,6 +21,8 @@ claude-api skill（2026-10-06 快取）；GPT-6 兩列取自模型層研究 [S36
 - ``stream``：主迴圈走上游串流（3b，ADR-0248 D6）；要關＝改本表＋重建映像，不是執行期開關。
   相容 Chat 另外只限 ``COMPAT_STREAM_PROVIDERS``，自訂連線一律不串流（裁定 5）。
 - ``effort_levels``：收的 ``output_config.effort``，低到高；空＝一律不送（r55，只列 5.5 三型號）。
+- ``sees_tool_images``：工具帶回的圖給不給它看（ADR-0363 PR 3a）；放在請求的哪裡由各 adapter
+  決定。官方寫明看得到圖的才列（2026-12-20 查證），認不出的一律不給。
 - ``thinking_off_mode``：怎麼關思考——disabled（Haiku 5.5）、between_tools（Sonnet 5.5，只收這個）、
   unsupported（Opus 5.5 關不掉）；None＝Touka 不調整。關思考都要 effort ≤ high（官方 2026-10-16）。
 
@@ -84,6 +86,7 @@ class ModelRules:
     stream: bool = False
     effort_levels: tuple[str, ...] = ()
     thinking_off_mode: ThinkingOffMode | None = None
+    sees_tool_images: bool = False
 
 
 @dataclass(frozen=True)
@@ -101,6 +104,7 @@ _NO_BUDGET = frozenset({"budget_tokens"})
 _CLAUDE = ModelRules(
     thinking="budget", default_max_output=8_192,
     nonstreaming_max_tokens=CLAUDE_NONSTREAMING_MAX_TOKENS, cache_min_tokens=1_024, stream=True,
+    sees_tool_images=True,
 )
 _CLAUDE_5 = replace(  # 5.x、Fable、Mythos：不帶參數也思考，故不能強制工具
     _CLAUDE,
@@ -158,14 +162,22 @@ _FAMILY_FIRST = re.compile(r"claude-(?:opus|sonnet|haiku)-(\d+)(?:[-.](\d{1,2})(
 # 舊命名 claude-M[-m]-系列（如 claude-3-5-sonnet-20241022）。
 _VERSION_FIRST = re.compile(r"claude-(\d+)(?:[-.](\d{1,2})(?!\d))?(?!\d)")
 
-_GEMINI = ModelRules(stream=True)  # 送出時不補輸出上限、不調思考；門檻未確認；主迴圈串流
+# 送出時不補輸出上限、不調思考；門檻未確認；主迴圈串流。工具結果帶圖要 Gemini 3 以後
+_GEMINI = ModelRules(stream=True, sees_tool_images=True)
+_GEMINI_BEFORE_3 = replace(_GEMINI, sees_tool_images=False)
+_GEMINI_OLD = re.compile(r"gemini-[12](?!\d)")
 # 相容 Chat 走串流的已知廠商（route.provider＝Provider Registry 的 label；其餘照非串流）。
 COMPAT_STREAM_PROVIDERS = frozenset({"OpenAI", "DeepSeek", "Grok"})
 # OpenAI 家族（樣式，容許日期等尾碼）：[S36] 這兩組帶工具時的規則。
 _OPENAI_ROWS: tuple[tuple[re.Pattern[str], ModelRules], ...] = (
-    (re.compile(r"gpt-6-astra|gpt-6\.1-sol"), ModelRules(uses_responses_api=True, stream=True)),
+    (re.compile(r"gpt-6-astra|gpt-6\.1-sol"),
+     ModelRules(uses_responses_api=True, stream=True, sees_tool_images=True)),
     (re.compile(r"gpt-6-(?:sol|luna)"),
-     ModelRules(required_params_with_tools=(("reasoning_effort", "none"),), stream=True)),
+     ModelRules(required_params_with_tools=(("reasoning_effort", "none"),), stream=True,
+                sees_tool_images=True)),
+    # 相容 Chat：圖放進 user 訊息（tool 訊息只收文字）
+    (re.compile(r"gpt-(?:4o|4\.1|5)|grok-4\.[67]|deepseek-flash"),
+     ModelRules(stream=True, sees_tool_images=True)),
 )
 _GENERIC = ModelRules(stream=True)  # 相容 Chat 預設串流（仍受廠商清單與自訂連線限制）
 
@@ -208,7 +220,7 @@ def rules_for(model: str) -> ModelRules:
     if "claude" in name:
         return claude_rules(name)
     if "gemini" in name:
-        return _GEMINI
+        return _GEMINI_BEFORE_3 if _GEMINI_OLD.search(name) else _GEMINI
     return next((rules for pattern, rules in _OPENAI_ROWS if pattern.search(name)), _GENERIC)
 
 
