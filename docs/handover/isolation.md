@@ -6,6 +6,7 @@
 
 ## 現況
 
+- **指令可以跑久（2026-12-20，ADR-0363 PR 2a；在 `dev`，等下一版）**：前景最長 10 分鐘、背景最長 8 小時；刪專案、換資料夾、刪對話、登出所有地方、改密碼、停權、靈魂換主人、系統還原時會真的停掉。新增會讓人、對話、靈魂或專案失去資格的入口時，要先改好狀態再呼叫 `running_commands.stop`（改 `users.json` 的不用，經 `_atomic_users_write` 就算）。新的清 HOME 方式要先過 `home_wipe._stop_running`。更新時 Touka 與執行器要一起重建。
 - **子代理在專用空間的專案裡跑指令（2026-11-26，ADR-0333；在 `dev`，等下一版）**：有人在場、Auto 或 YOLO 的聊天派出的子代理，專案在專用空間而且不是只能看時，能在執行器裡跑指令（Auto 送審查員），只在派它的那一輪還在回覆時；靈魂一律等它做完。權限檔兩份一起改，更新 Docker 後就生效、不用自己勾；要關掉時切 Manual（不要在設定頁改權限表，會弄髒被追蹤的檔）。未解限制：Auto 審查員預設會擋「跑代理人自己寫的程式」，子代理跑測試可能被擋、3 次後整段對話跳卡，要不要調整待維護者決定；子代理整趟 10 分鐘、前景指令 30 秒夠不夠跑測試，第 7 項驗收時看；子代理自己的模型費用仍記在臨時身分上（候選）。
 - **新的不跟隨搬移與退役資料夾（2026-11-21，ADR-0328；在 `dev`，等下一版）**：`no_follow.move_entry_no_follow` 跨資料夾搬（`rename_entry_no_follow` 改成呼叫它）；`data/retired` 是受保護路徑，只有建立靈魂時搬殘留封存的 `retire_legacy_dir` 寫。`soul_io._remove_soul_drive` 改名 `remove_soul_drive`。
 - **代理人資料夾不跟隨連結 PR 2（2026-10-30，ADR-0293）**：演化的工具資料夾（`data/mcp_servers/managed`）、文件輸出（`data/temp/docgen_output`）與 sandbox state 也只經區內方法讀寫，路上有連結就以固定原因拒絕（演化回 `skill_changed`，清除沙盒 home 回 `proxy_state_link`）；計分卡只讀輸出區裡的產出檔；靈魂檔名只能是單層；還原只寫回備份會寫的 data 資料夾。執行器改成只掛 `data/mcp_servers/managed`：**GHCR 安裝升級前先建好這個資料夾**（擁有者與 `data` 相同），`docker-compose.yml` 的 `touka-init` 會自動建；單獨開發用的 `ToukaProxy/docker-compose.yml` 沒有 `touka-init`，Linux 上也要先建（擁有者 1001；這份 compose 的資料夾是 `${MEMORY_APP_DATA_DIR:-./data}`，相對於 `ToukaProxy/`）。技能名稱不能再用執行器保留的 7 個名字（`soul`、`personal_drive` 等，見 ADR-0293「PR 2」的後果）。測試多了 TF、G3、G4 三道靜態檢查。ADR-0292 的「暫時不要啟用 command hook」解除。

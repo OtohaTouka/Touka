@@ -1,9 +1,11 @@
 # ADR-0363：靈魂的基本工具做得到、做得準（第一批）
 
-- 狀態：🚧 實作中（PR 1 改檔與搜尋；後面的 PR 各補一節）
+- 狀態：🚧 實作中（PR 1 改檔與搜尋、PR 2a 指令可以跑久；後面的 PR 各補一節）
 - 日期：2026-12-20
 - 決策者：維護者（總覽板第 275 項定標準與順序、第 278 項核准第一批計畫）
 - 相關：修訂 [ADR-0119](0119-unified-tool-interface-redesign.md)（檔案動詞）；[ADR-0292](0292-hooks.md)、[ADR-0293](0293-agent-folders-no-follow.md)（不跟隨連結，決定不變）；[ADR-0255](0255-personal-drive-catalog.md)（系統資料夾拒寫，多兩個動作）
+- 修訂（PR 2a）：[ADR-0125](0125-long-running-command-monitor.md)（前景 30 秒、背景 600 秒的上限）、[ADR-0272](0272-iso-c2-agent-command-isolation-and-executor.md)（執行器一律 900 秒）、[ADR-0332](0332-dedicated-project-space.md)（刪除或改指專案時不停指令）、[ADR-0333](0333-subagent-project-commands.md)、[ADR-0341](0341-git-visible-and-usable.md)（已知限制裡的秒數）
+- 影響範圍（PR 2a）：ToukaProxy 新 `services/running_commands.py`、`utils/command_limits.py`・`command_output_buffer.py`・`user_access.py`；`tools/terminal.py`、`services/isolation/`（`executor_session.py`・`executor_server.py`・`executor_client.py`・`runners.py`・`home_wipe.py`・`project_binding.py`）、`services/auth_service.py`・`identity_router.py`・`process_registry.py`、`routers/ui_sessions.py`・`proxy.py`・`system.py`
 - 影響範圍（PR 1）：ToukaMemory `tools/core_file_ops.py`、新 `tools/file_op_args.py`・`file_text.py`・`file_journal.py`・`file_search.py`、`utils/no_follow.py`、`protocols.py`、`services/personal_catalog.py`；ToukaProxy `tools/file_verbs.py`・`project_tools.py`・`vault_tools.py`、`services/resource_manager.py`；直接依賴 `regex`
 
 ## 背景
@@ -45,8 +47,46 @@
 
 12. 引擎的新錯誤是帶類別的字串（`FileOpError`），檔案動詞換成結構化錯誤（禁令 59）；舊 shim 當一般字串用，不受影響。系統錯誤只留說明，不帶絕對路徑。
 
+## 決定（PR 2a：指令可以跑久）
+
+以前一般指令 30 秒、背景指令 10 分鐘就被殺：跑一次完整測試或建置都不夠。
+
+### 時間
+
+13. `execute_command` 多了 `timeout_seconds`：等它跑完的 1～600 秒（沒給 120，以前 30），背景 60～28,800 秒（沒給 600）。子代理與無痕對話的背景照舊最多 600。超過範圍直接拒絕並說可以給多少，不默默縮短。
+14. 執行器沒收到秒數時照舊 900 秒就停；只有代理人與專案的指令明確要求時才到 28,830（多 30 秒讓 Touka 這邊先停）。演化、MCP 照舊。
+15. 每個代理人同時最多 4 個背景指令在跑，再開就拒絕並列出正在跑的。還在跑的結果不會被新結果擠掉。
+
+### 狀態變了就真的停掉
+
+以前靠「反正十幾分鐘就會逾時」；現在一條指令可以活 8 小時，所以逐項改成真的停：
+
+| 發生什麼 | 停掉哪些 |
+|---|---|
+| 刪專案 | 那個專案的，停好才清它的 HOME |
+| 專案改指別的資料夾 | 新資料夾的（清 HOME 之前）；寫入之後再停舊資料夾的。登記被拒、或資料夾沒變時都不停 |
+| 刪對話 | 那段對話的，含它派的子代理 |
+| 登出所有地方、登入卡被重複使用、改密碼、停權、刪帳號 | 那個人開的 |
+| 靈魂換主人、主人被刪 | 那個靈魂的 |
+| 系統還原 | 全部；還原期間不開新的 |
+| 重置、刪除靈魂，按停止 | 照舊（按停止會連這段對話的背景指令一起停，ADR-0318） |
+
+16. **先改好狀態，再停。** 每條指令記下它屬於哪個人、對話、靈魂、專案和資料夾，以及開始時的序號；叫停會留下一個更大的序號（`running_commands`）。開行程之前與登記之後各比對一次，所以叫停那一刻還在準備的指令也跑不起來。
+17. **人、對話、靈魂從這一輪請求驗登入卡之前起算**：登出所有地方不會打斷正在回覆的那一輪，但那一輪之後再開的指令不會跑。專案與資料夾從那條指令起算，同一輪換好資料夾之後可以繼續工作。
+18. **帳號的變動只看一個地方**：`AuthService._atomic_users_write` 是改使用者檔的唯一入口，在那裡比對前後兩份。新的改密碼、停權方式自動算在內，不用每個端點各自記得。
+19. **清 HOME 之前要確定行程真的沒了。** Touka 這邊只看得到轉送程式結束，所以請執行器停掉那個代理人或專案的全部行程，包含自己脫離群組的；停不乾淨就不清，登記或刪除靈魂回「稍後再試」（`commands_still_running`）。這個請求要權杖（指令讀不到）、只收 `agents` 與 `project`。
+
+### 輸出
+
+20. 只留開頭 1 MB 和結尾 4 MB，中間寫省略多少。前景、背景、核准後才跑的與存檔共用一份，跑幾小時也不會越來越慢。
+21. 畫面上的即時輸出最快每 0.5 秒送一次、每次最多最後 8 KB。以前每一行送一個事件，話多的指令會把一則回覆的 5 萬個片段用完，整則回覆以錯誤結束。
+22. 一次讀 64 KB，不靠換行切。以前一行超過 64 KB 會出錯，而且行程沒收掉。
+
 ## 沒選的做法
 
+- **指令登記後重讀資料庫逐項核對**（PR 2a 計畫原本的寫法）：要在同一處查專案、對話、帳號、主人，登出只記到整秒、分不出先後；改成序號之後只比對記憶體，也沒有同一秒的問題。
+- **在每個端點各自接「停掉指令」**：改密碼就有兩條路、停權與刪除又各一條，漏一條就是洞。
+- **切回 Manual 或撤銷授權時停掉在跑的**：只影響之後的指令；要停用停止鈕或 `stop_command`。
 - **每個檔一把鎖**（計畫原本的寫法）：要處理鎖的鍵、上限與清除，`write` 又不經過它；引擎裡一次做完就沒有空檔可鎖。
 - **用外部的 `ripgrep`**：它會繞過 Touka 的不跟隨連結與受保護資料夾。
 - **`google-re2`**：天生不會比對不完，但要多一個新的原生套件；加上決定 8 的限制後 `regex` 已經夠用。
@@ -54,6 +94,12 @@
 
 ## 已知限制
 
+- 切回 Manual、撤銷授權清單、人離開，都不停掉已經在跑的指令（PR 2a）。
+- 一個專案開在 `127.0.0.1` 的服務別的專案連得到（ADR-0332 的既有限制），現在可以開得更久。不要在專案裡開沒有密碼的服務。
+- 一則回覆從頭到尾超過 1 小時仍會被當成沒收尾而清掉（`STREAM_ACTIVE_MAX_SECONDS`）：前景指令加長之後比較容易碰到，久的請用背景。
+- 同一秒內撤銷兩次登入、或主機時鐘往回跳時，水位沒有變，第二次不會再叫停一次。
+- 原生 Windows（沒有執行器）前景指令被停掉時，結果可能寫成結束碼 1，而不是原因。
+- 背景指令在 Touka 重開時全部結束（執行器看到斷線就收掉）。
 - 帳本只在記憶體：重開 Touka 之後，沒有重讀的檔可以直接覆寫，也不能復原。
 - 指令（終端）改檔不經過引擎：改動會被認出來，但指令和檔案動詞同一瞬間寫同一個檔，還是後寫的贏。
 - 比對是逐行的，規則式不能跨行；不看 `.gitignore`。
@@ -63,8 +109,9 @@
 ## 驗證
 
 - `tests/unit/test_file_edit_safety.py`、`test_file_search.py`：走真的引擎，專案（直接 I/O）與個人空間（經 `ResourceManager`）各跑一次，比的是位元組。
+- PR 2a：`tests/unit/test_long_running_commands_security.py`（每個入口停誰、停完才登記的時序、時限、同時數、輸出）、`test_running_commands_security.py`、`test_command_output_buffer.py`、`test_executor_server.py`；真執行器在 `test_isolation_linux.py` 與 `tests/docker/executor_check.py`。
 - `tests/zone_mutations.json`：檔案動詞改讀位元組，「讀檔跟隨連結」那一項跟著移到新的方法。
 
 ## 回復
 
-還原程式即可，沒有改任何資料格式。
+還原程式即可，沒有改任何資料格式。Touka 與執行器要同一版（本來就會核對）。
