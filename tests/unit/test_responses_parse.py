@@ -22,7 +22,7 @@ import openai
 import pytest
 from src.adapters.schemas import OpenAIChatRequest
 from src.handlers.adapters import responses_adapter
-from src.handlers.adapters.base import ProviderAdapter, RoundError, ToolCall, Turn
+from src.handlers.adapters.base import ProviderAdapter, RoundError, ToolCall, ToolResult, Turn
 from src.handlers.adapters.responses_adapter import ResponsesAdapter
 from src.services.guard_service import guard_service
 from src.services.models.model_rules import rules_for
@@ -178,7 +178,7 @@ async def test_honesty_guard_forces_then_releases_tool_choice():
         claim, {"role": "user", "content": guard_service.get_honesty_correction_prompt()}]
     assert state.kwargs["tool_choice"] == "required"
     assert adapter.mid_loop_hook(state, turn, set(), True) is None  # 一次性閂鎖
-    await adapter.append_tool_results(state, [("call_1", "memory_tools", "紅茶")])
+    await adapter.append_tool_results(state, [ToolResult("call_1", "memory_tools", "紅茶")])
     assert state.kwargs["tool_choice"] == "auto"
 
 

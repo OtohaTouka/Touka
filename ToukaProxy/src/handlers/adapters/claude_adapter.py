@@ -40,6 +40,7 @@ from src.services.models.model_rules import (
 )
 from src.services.prompt_blocks import VOLATILE_SYSTEM_TAGS, build_degraded_note
 from src.services.rhythm_service import WRAP_UP_NOTE, build_denied_tool_result
+from src.services.tool_images import SentImage, swap_for_text
 from src.utils.turn_notices import NOTICE_HONESTY, turn_notice_event
 
 from . import retry
@@ -62,7 +63,7 @@ if TYPE_CHECKING:
 
     from src.models.interjection import Interjection
 
-    from .base import StopReason
+    from .base import StopReason, ToolResult
     from .usage import PartialUsage
 
 logger = logging.getLogger(__name__)
@@ -311,20 +312,19 @@ class ClaudeAdapter:
         state.kwargs["messages"].append({"role": "assistant", "content": turn.raw_assistant})
 
     async def append_tool_results(
-        self, state: _State, results: list[tuple[str | None, str, str]]
-    ) -> None:
+        self, state: _State, results: list[ToolResult]
+    ) -> list[SentImage]:
         """工具結果以 tool_result user message 寫回＋ephemeral 快取斷點輪替。"""
-        user_msg = {
-            "role": "user",
-            "content": [
-                {
-                    "type": "tool_result",
-                    "tool_use_id": call_id,
-                    "content": [{"type": "text", "text": text}],
-                }
-                for call_id, _name, text in results
-            ],
-        }
+        user_msg: dict[str, Any] = {"role": "user", "content": []}
+        sent = []
+        for result in results:
+            content: list[dict] = [{"type": "text", "text": result.text}]
+            for image in result.images:
+                content.append({"type": "image", "source": {
+                    "type": "base64", "media_type": image.media_type, "data": image.data}})
+                sent.append(SentImage(len(image.data), swap_for_text(content[-1])))
+            user_msg["content"].append(
+                {"type": "tool_result", "tool_use_id": result.call_id, "content": content})
 
         # [安全修正] 防止超過 Anthropic 4 個快取斷點的限制（tools 1＋system ≤2＋訊息 1）：
         # 1. 清掉先前所有 user 訊息的斷點——含呼叫端放在非最後一塊或 tool_result 內層的
@@ -343,6 +343,7 @@ class ClaudeAdapter:
         if state.honesty_forced:
             state.kwargs["tool_choice"] = {"type": "auto"}
             state.honesty_forced = False
+        return sent
 
     def build_denied_turn(self, state: _State, turn: Turn, reason: str) -> None:
         """耗盡輪：assistant 原形＋denied tool_result＋WRAP_UP text（同一 user 訊息）。"""

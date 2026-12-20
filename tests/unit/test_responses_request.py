@@ -27,7 +27,7 @@ import openai
 import pytest
 from src.adapters.schemas import OpenAIChatRequest
 from src.handlers.adapters import responses_adapter
-from src.handlers.adapters.base import ToolCall, Turn
+from src.handlers.adapters.base import ToolCall, ToolResult, Turn
 from src.handlers.adapters.responses_adapter import ResponsesAdapter
 from src.handlers.adapters.stream_timeout import liveness_event_hooks
 from src.services.prompt_blocks import build_degraded_note
@@ -109,7 +109,7 @@ async def test_three_rounds_match_the_wire_fixture(wire):
                  stop=["END"]), dict(_CTX))
     await _send(state)
     adapter.append_assistant_turn(state, Turn(raw_assistant=[_REASONING, _CALL]))
-    await adapter.append_tool_results(state, [("call_1", "vault_tools", "a.md")])
+    await adapter.append_tool_results(state, [ToolResult("call_1", "vault_tools", "a.md")])
     await _send(state)
     second_call = {**_CALL, "id": "fc_2", "call_id": "call_2", "arguments": "{}"}
     adapter.build_denied_turn(state, Turn(raw_assistant=[second_call], tool_calls=[

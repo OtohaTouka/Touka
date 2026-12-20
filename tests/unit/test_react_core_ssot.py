@@ -135,6 +135,7 @@ async def test_true_react_failure_reaches_ui_terminal_without_partial_save(
     adapter.extract_usage.return_value = ({}, 0, 0)
     adapter.finalize.return_value = {}
     adapter.resolve_provider_label = Mock(return_value="test")
+    adapter.telemetry_model.return_value = "test"
 
     async def send(_state):
         yield RoundError("synthetic-private upstream error") if failure == "round_error" else {}

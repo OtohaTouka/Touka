@@ -15,7 +15,11 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from src.models.identity import AgentIdentity
 from src.models.policy import PolicyContext
-from src.models.safety import AuthPoliciesConfig, with_builtin_tool_risk
+from src.models.safety import (
+    SUBAGENT_DENIED_TOOLS,
+    AuthPoliciesConfig,
+    with_builtin_tool_risk,
+)
 from src.services import tool_executor as executor_module
 from src.tools.builtin import BUILTIN_EXECUTION_BINDINGS
 from src.tools.execution_policy import ToolExecutionClass
@@ -133,6 +137,11 @@ def test_the_window_is_told_why() -> None:
     assert _decide("dir").metadata["why"] == "unclear"
     assert _decide(auth_level="Manual").metadata["why"] == "manual"
     assert _decide(auth_level="Auto", own_words=False).metadata["why"] == "no_words"
+
+
+def test_subagents_are_on_the_fixed_list_too() -> None:
+    """政策、閘門都擋得住子代理；這份程式寫死的名單是第三道，不能因為別的擋得住就拿掉."""
+    assert LOCAL_TERMINAL_TOOL in SUBAGENT_DENIED_TOOLS
 
 
 @pytest.mark.parametrize("mode", MODES)

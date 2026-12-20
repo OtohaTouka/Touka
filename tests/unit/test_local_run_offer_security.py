@@ -128,6 +128,13 @@ async def test_not_listed_in_other_kinds_of_turns(
     assert await _listed(ctx) == (False, "")
 
 
+async def test_not_listed_when_this_message_is_incognito(
+    rig: LocalRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """這一則送出時選了無痕，只有請求上有記號的時候也算."""
+    assert await _listed(await _started(rig, monkeypatch), incognito=True) == (False, "")
+
+
 async def test_a_soul_that_did_not_tick_it(rig: LocalRig, monkeypatch: pytest.MonkeyPatch) -> None:
     ctx = await _started(rig, monkeypatch)
     ctx["desired_tools"] = ["read"]

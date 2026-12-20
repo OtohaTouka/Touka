@@ -69,14 +69,14 @@ def _args_text(args: Any) -> str:
     return json.dumps(masked, ensure_ascii=False, default=str)
 
 
-def _record(ctx: Any, tool_calls: Sequence[Any], results: Sequence[tuple[str, str, str]]) -> None:
+def _record(ctx: Any, tool_calls: Sequence[Any], results: Sequence[tuple[Any, ...]]) -> None:
     excluded = conversation_excluded(ctx, request_model=None, request_incognito=False)
     key = None if excluded else conversation_of(ctx)
     if key is None:
         return
     args_by_call = {getattr(call, "id", None): getattr(call, "args", None) for call in tool_calls}
     now = get_current_epoch()
-    for call_id, name, text in results:
+    for call_id, name, text, *_images in results:
         if name == DEV_CHANNEL_TOOL or result_counts_as_success(name, text):
             continue
         note = FailureNote(
@@ -94,7 +94,7 @@ def _record(ctx: Any, tool_calls: Sequence[Any], results: Sequence[tuple[str, st
 
 
 def record_tool_outcomes(
-    ctx: Any, tool_calls: Sequence[Any], results: Sequence[tuple[str, str, str]]
+    ctx: Any, tool_calls: Sequence[Any], results: Sequence[tuple[Any, ...]]
 ) -> None:
     """記下這一輪沒成功的工具結果；出錯只記 log，不影響對話。"""
     try:

@@ -25,6 +25,11 @@ _OTHER_CHARS_PER_TOKEN = 3.5
 # 每則訊息的結構性 overhead（role 標記、分隔符等）。
 _PER_MESSAGE_OVERHEAD_TOKENS = 4
 
+# 一張圖：各家最多約 4,800（Anthropic 新模型），寧高估。base64 不是文字，不能照字數估
+IMAGE_TOKENS = 5_000
+_IMAGE_TYPES = frozenset({"image", "image_url", "input_image"})
+_IMAGE_KEYS = frozenset({"inlineData", "inline_data"})
+
 # 最終 fallback：當啟發式本身出錯時，以極粗略的長度估替代。
 _FALLBACK_CHARS_PER_TOKEN = 3
 
@@ -92,11 +97,25 @@ def truncate_to_tokens(text: str, max_tokens: int, model: str = "") -> str:
     return cut
 
 
+def split_images(value: Any) -> tuple[Any, int]:
+    """把請求內容裡的圖（各家寫法）拿掉，回（剩下的, 幾張圖）；不改動原本的."""
+    if isinstance(value, dict):
+        kind = value.get("type")  # 工具的參數也可能叫 type，值是一份 schema
+        if (isinstance(kind, str) and kind in _IMAGE_TYPES) or not _IMAGE_KEYS.isdisjoint(value):
+            return None, 1
+        kept = {key: split_images(item) for key, item in value.items()}
+        return {key: item for key, (item, _) in kept.items()}, sum(n for _, n in kept.values())
+    if isinstance(value, list):
+        items = [split_images(item) for item in value]
+        return [item for item, _ in items], sum(n for _, n in items)
+    return value, 0
+
+
 def _coerce_content(content: Any) -> str:
     """把訊息 ``content`` 攤平成可估算的文字。
 
     支援純字串與 Anthropic 風格的 content block 陣列（text / tool_use /
-    tool_result / image…）；非文字 block 以其 JSON 文字長度近似。
+    tool_result…）；非文字 block 以其 JSON 文字長度近似，圖先由 ``split_images`` 拿掉。
     """
     if content is None:
         return ""
@@ -130,7 +149,8 @@ def estimate_messages_tokens(
     for msg in messages:
         content: Any = None
         if isinstance(msg, dict):
-            content = msg.get("content")
+            content, images = split_images(msg.get("content"))
+            total += images * IMAGE_TOKENS
         total += estimate_tokens(_coerce_content(content), model)
         total += _PER_MESSAGE_OVERHEAD_TOKENS
     return total

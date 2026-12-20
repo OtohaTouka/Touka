@@ -1081,7 +1081,7 @@ async def test_b14_same_round_runs_only_the_listed_call(gates, quiet_loop):
     read.assert_awaited_once()
     write.assert_not_awaited()
     sent_back = adapter.append_tool_results.await_args.args[1]
-    results = {call_id: text for call_id, _name, text in sent_back}
+    results = {call_id: text for call_id, _name, text, *_images in sent_back}
     assert json.loads(results["c2"])["reason"] == "not_advertised"
 
 

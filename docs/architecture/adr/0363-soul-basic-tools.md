@@ -1,11 +1,12 @@
 # ADR-0363：靈魂的基本工具做得到、做得準（第一批）
 
-- 狀態：🚧 實作中（PR 1 改檔與搜尋、PR 2a 指令可以跑久、PR 2b 看得到背景指令；後面的 PR 各補一節）
+- 狀態：🚧 實作中（PR 1 改檔與搜尋、PR 2a 指令可以跑久、PR 2b 看得到背景指令、PR 3a 看得到圖；後面的 PR 各補一節）
 - 日期：2026-12-20
 - 決策者：維護者（總覽板第 275 項定標準與順序、第 278 項核准第一批計畫）
 - 相關：修訂 [ADR-0119](0119-unified-tool-interface-redesign.md)（檔案動詞）；[ADR-0292](0292-hooks.md)、[ADR-0293](0293-agent-folders-no-follow.md)（不跟隨連結，決定不變）；[ADR-0255](0255-personal-drive-catalog.md)（系統資料夾拒寫，多兩個動作）
 - 修訂（PR 2a）：[ADR-0125](0125-long-running-command-monitor.md)（前景 30 秒、背景 600 秒的上限）、[ADR-0272](0272-iso-c2-agent-command-isolation-and-executor.md)（執行器一律 900 秒）、[ADR-0332](0332-dedicated-project-space.md)（刪除或改指專案時不停指令）、[ADR-0333](0333-subagent-project-commands.md)、[ADR-0341](0341-git-visible-and-usable.md)（已知限制裡的秒數）
 - 影響範圍（PR 2a）：ToukaProxy 新 `services/running_commands.py`、`utils/command_limits.py`・`command_output_buffer.py`・`user_access.py`、`services/command_ownership.py`；`tools/terminal.py`・`mission_tools.py`・`git_write_tool.py`、`sandbox_kernel/launcher.py`・`landlock.py`、`services/git_write.py`、`services/isolation/`（`executor_session.py`・`executor_server.py`・`executor_client.py`・`runners.py`・`home_wipe.py`・`project_binding.py`）、`services/auth_service.py`・`identity_router.py`・`process_registry.py`、`routers/ui_sessions.py`・`proxy.py`・`system.py`・`heartbeat.py`、`services/sns_gateway.py`
+- 影響範圍（PR 3a）：ToukaProxy 新 `services/tool_images.py`；`handlers/adapters/`（四家、`base.py` `ToolResult`、`usage.py`）、`handlers/react_core.py`、`services/tool_executor.py`、`services/models/model_rules.py`（`sees_tool_images`）、`tools/file_verbs.py`・`execution_context.py`、`utils/token_estimator.py`；ToukaMemory `tools/core_file_ops.py`、`protocols.py`（`IImageSink`）。
 - 影響範圍（PR 2b）：ToukaProxy 新 `services/background_commands.py`、`utils/command_preview.py`，`services/command_ownership.py`（`shown_in`）、`tools/terminal.py`、`routers/ui_sessions.py`・`terminal.py`、`models/session_activity.py`、`utils/step_up_routes.py`；ToukaChat 新 `hooks/useBackgroundCommands.ts`、`components/chat/BackgroundCommandsDock.tsx`。修訂 [ADR-0300](0300-session-activity-sidebar.md)（工作狀態多一欄）。
 - 影響範圍（PR 1）：ToukaMemory `tools/core_file_ops.py`、新 `tools/file_op_args.py`・`file_text.py`・`file_journal.py`・`file_search.py`、`utils/no_follow.py`、`protocols.py`、`services/personal_catalog.py`；ToukaProxy `tools/file_verbs.py`・`project_tools.py`・`vault_tools.py`、`services/resource_manager.py`；直接依賴 `regex`
 
@@ -101,7 +102,32 @@
 29. **停止不用本人驗證（和停止整段對話一樣），所以不回任何內容**，不能拿它繞過讀取要的驗證。已經結束、不是這段對話的編號都當成停好了，不說它在不在。靈魂下次查這條時，看得到是使用者停的。
 30. 停掉還在等核准的指令，核准的申請一起收掉：之後按核准會說過期，也不佔名額。
 
+## 決定（PR 3a：看得到圖）
+
+以前讀圖片檔只會說「這是二進位檔」，MCP 工具回的圖不是被丟掉、就是把 base64 當文字塞給模型。現在做畫面、看截圖全靠猜。
+
+### 怎麼收
+
+31. **`read` 讀到 PNG、JPEG、WebP 就把圖交給模型。** 看檔頭不看副檔名，單張最多 4 MB。專案、個人空間、靈魂範圍、舊對話走同一個讀檔引擎，邊界和不跟隨連結都和讀文字一樣。引擎只把內容交給系統給的「收圖盒」（`IImageSink`），不管圖怎麼給模型；模型自己塞的同名參數會被蓋掉。
+32. **MCP 工具回的圖也收**（含內嵌資源），檢查相同；收不了的（其他格式、聲音）說一聲，不再把 base64 當文字。一次呼叫最多 8 張。
+33. 圖不進畫面事件、工具紀錄和日誌，那裡只有一行文字。**只有這一則回覆看得到**，下一輪要看就再讀一次。
+
+### 怎麼送
+
+34. 各家放的地方不同：Claude 與 OpenAI Responses 放進工具結果，Gemini 放進 `functionResponse.parts`，OpenAI Chat 的工具訊息只收文字，所以放在這一組工具訊息後面的一則 user 訊息，每張前面寫明是哪個工具的輸出、不是使用者說的話。
+35. **只給官方寫明看得到圖的模型**（規則表 `sees_tool_images`，2026-12-20 查證），其他的告訴它「沒確認這個模型收圖，所以沒給」。
+36. **請求裡最多 14 張、12 MB。** 超過時一次換到剩最新 8 張、6 MB 以下，其餘換成一句「要看請重讀」。不是多一張換一張：每改一次前面的訊息，快取就失效一次。
+37. **帶圖的請求被拒絕時，把圖全部換成一句話再送一次**，不讓整則回覆失敗。圖壞掉、像素太大、模型其實看不到，都是這一條接住；帳號、額度、忙碌的問題照舊。同一則回覆第二次被拒絕，之後就不再給圖。廠商的原因寫進日誌。
+
+### 用量
+
+38. 廠商沒回報用量時，一張圖照 5,000 token 估。以前是把整份請求照字數估：幾 MB 的 base64 會變成幾百萬 token，記成假花費、擋下回覆，估的時候還會卡住整個服務。使用者自己貼的圖也適用。
+
 ## 沒選的做法
+
+- **讀圖時另外擋硬連結和金鑰檔名**（PR 3a 計畫原本的寫法）：同一個檔用文字讀得到，只擋圖沒有意義；能不能讀由讀檔引擎統一決定，內容也一定要是圖。
+- **依工具編號存放圖片**（計畫原本的寫法）：每次呼叫給一個收圖盒就夠，不用編號、上限和清除。
+- **收圖時檢查像素、完不完整**：各家規定不同又會變；被拒絕時拿掉圖重送，一次涵蓋全部。
 
 - **把指令內容直接放進工作狀態查詢**（PR 2b）：每 8 秒、每個分頁都帶著全部對話的內容，管理員還會收到別人的。
 
@@ -117,6 +143,10 @@
 
 ## 已知限制
 
+- 使用者自己貼的圖不算進 14 張（PR 3a）：對話裡已經有很多圖時，廠商可能嚴格限制像素而拒絕，這時工具帶回的圖會被換掉、使用者貼的留著。
+- 自己架的模型、不在規則表的新模型，就算看得到圖也不會給（PR 3a）。
+- Touka 不縮圖：太大的圖要靈魂自己用指令縮小。GIF、BMP、SVG 看不到（PR 3a）。
+- Grok 與 DeepSeek 的工具結果也許能直接帶圖，官方說法不一致，一律用 user 訊息。各家的寫法照官方文件，還沒有實際呼叫過（PR 3a）。
 - 遮金鑰只認得出有固定樣子的（`sk-`、`ghp_`、`key=` 這類、私鑰標記）；`--password 某字`、`curl -u 帳號:密碼` 認不出來，會照原樣顯示給看得到這段對話的人（PR 2b）。
 - 切回 Manual、撤銷授權清單、人離開，都不停掉已經在跑的指令（PR 2a）。要停的話按那一條的「停止」（PR 2b）。
 - 背景指令最多晚 8 秒才出現在畫面上；無痕對話不列，只能按停止或叫靈魂停。編輯器擴充不查工作狀態，也不顯示（PR 2b）。
@@ -145,6 +175,7 @@
 - PR 2a（在真執行器驗：改標記、不停換 pid、主執行緒先結束、別人一直留下行程、改別人的上限）：`tests/unit/test_long_running_commands_security.py`（每個入口停誰、停完才登記的時序、時限、同時數、輸出）、`test_running_commands_security.py`、`test_command_output_buffer.py`、`test_executor_server.py`；真執行器在 `test_isolation_linux.py` 與 `tests/docker/executor_check.py`。
 - `tests/zone_mutations.json`：檔案動詞改讀位元組，「讀檔跟隨連結」那一項跟著移到新的方法。
 - PR 2b：`tests/unit/test_command_preview_security.py`、`tests/proxy/test_ui_background_commands_security.py`、`tests/unit/test_step_up_route_levels.py`（停止不用本人驗證）、`tests/unit/test_stop_before_start_security.py`（核准的申請一起收掉）；畫面 `BackgroundCommandsDock.test.tsx`；實際驗證 `ToukaChat/e2e-real/background-commands.spec.ts`（真的開行程、停掉）。
+- PR 3a：`tests/unit/test_tool_images_security.py`（收圖、四家的形狀、太多與被拒絕、估算）；實際驗證 `see-images.spec.ts`。
 
 ## 回復
 

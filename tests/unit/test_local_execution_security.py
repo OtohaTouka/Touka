@@ -484,6 +484,16 @@ async def test_a_helper_that_is_full_is_not_a_no(
     assert answers is not None and answers.refused is False
 
 
+async def test_a_no_belongs_to_its_own_turn(rig: LocalRig) -> None:
+    """舊的那一輪晚一步才處理完的「不」，不能記到新的那一輪；反過來也問不到新的."""
+    await human_voice.human_refused(SESSION, rig.stream_id)
+    entry = await stream_buffer_service.create(SESSION, identity=rig.ctx["ui_requester"])
+    assert stream_buffer_service.answers(SESSION, rig.stream_id) is None
+    await human_voice.human_refused(SESSION, rig.stream_id)
+    fresh = stream_buffer_service.answers(SESSION, entry.stream_id)
+    assert fresh is not None and fresh.refused is False
+
+
 @pytest.mark.parametrize("mode", ["Auto", "YOLO"])
 async def test_a_program_the_person_stopped_counts(
     rig: LocalRig, mode: str, reviewed: Any

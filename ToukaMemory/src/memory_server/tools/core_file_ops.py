@@ -49,6 +49,7 @@ from memory_server.utils.zone_paths import ZonePath, ZoneSegmentError
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Iterator
 
+    from memory_server.protocols import IImageSink
     from memory_server.tools.file_journal import FileJournal
 
     type _Action = Callable[..., Awaitable[str]]
@@ -272,6 +273,7 @@ async def core_read(
     resource_proxy: Any = None,
     root_is_real: bool = False,
     journal: Any = None,
+    images: IImageSink | None = None,
     **_kwargs: Any
 ) -> str:
     """安全讀取檔案內容（換行一律顯示成 LF）.
@@ -284,6 +286,7 @@ async def core_read(
         resource_proxy (Any): 注入的 IResourceProxy。
         root_is_real (bool): 見 ``_enforce_root_bound``。
         journal (Any): 系統給的 ``FileJournal``。
+        images (IImageSink | None): 系統給的收圖盒；圖片交給它，回它寫的那一行。
         **_kwargs (Any): 其他參數。
 
     Returns:
@@ -293,6 +296,8 @@ async def core_read(
     if _not_a_file(safe_path, resource_proxy):
         return _missing_file(path)
     raw = _read_bytes(safe_path, resource_proxy)
+    if images is not None and (shown := images.take(path, raw)) is not None:
+        return shown
     refuse_binary(path, raw)
     text = FileText.decode(raw)
     log = as_journal(journal)
@@ -663,6 +668,8 @@ class _SearchArea:
                 f"'{start}' is in a folder that is not searched.",
                 hint="Read a file there directly with read or list.",
             )
+        if self.prefix and not isinstance(self.start, ZonePath):
+            _check_no_links(self.start, resource_proxy)  # 讀不到狀態的先自癒，才看得出是不是檔案
         # 起點是連結或其他東西時當成資料夾走訪，走訪會拒絕
         self.is_file = bool(self.prefix) and not _not_a_file(self.start, resource_proxy)
         if self.prefix and not self.is_file and self._is_missing():

@@ -14,7 +14,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
-from src.handlers.adapters.base import ToolCall, Turn
+from src.handlers.adapters.base import ToolCall, ToolResult, Turn
 from src.handlers.adapters.claude_adapter import ClaudeAdapter
 from src.handlers.adapters.gemini_adapter import GeminiAdapter
 from src.handlers.adapters.openai_adapter import OpenAIAdapter
@@ -184,7 +184,7 @@ async def test_denied_turn_wire_shape(adapter):
 async def test_tool_results_wire_shape(adapter):
     request = _request([{"role": "user", "content": "hi"}])
     state = await adapter.prepare_request(request, _ctx())
-    await adapter.append_tool_results(state, [("c1", "vault_tools", "OK")])
+    await adapter.append_tool_results(state, [ToolResult("c1", "vault_tools", "OK")])
     assert state.payload["messages"][-1] == {
         "role": "tool", "tool_call_id": "c1", "name": "vault_tools", "content": "OK",
     }
@@ -378,20 +378,20 @@ async def test_claude_tool_result_cache_breakpoint_rotates():
 
     # round 1：user＋assistant＝2 → 也打上斷點
     state.kwargs["messages"].append({"role": "assistant", "content": []})
-    await adapter.append_tool_results(state, [("c1", "vault_tools", "OK1")])
+    await adapter.append_tool_results(state, [ToolResult("c1", "vault_tools", "OK1")])
     first = state.kwargs["messages"][-1]
     assert first["content"][-1]["cache_control"] == {"type": "ephemeral"}
 
     # round 2：round 1 的斷點被輪替移除、round 2 打上
     state.kwargs["messages"].append({"role": "assistant", "content": []})
-    await adapter.append_tool_results(state, [("c2", "vault_tools", "OK2")])
+    await adapter.append_tool_results(state, [ToolResult("c2", "vault_tools", "OK2")])
     second = state.kwargs["messages"][-1]
     assert second["content"][-1]["cache_control"] == {"type": "ephemeral"}
     assert "cache_control" not in first["content"][-1]
 
     # round 3：round 2 的斷點被輪替移除、round 3 打上（恆只留最新一組）
     state.kwargs["messages"].append({"role": "assistant", "content": []})
-    await adapter.append_tool_results(state, [("c3", "vault_tools", "OK3")])
+    await adapter.append_tool_results(state, [ToolResult("c3", "vault_tools", "OK3")])
     third = state.kwargs["messages"][-1]
     assert third["content"][-1]["cache_control"] == {"type": "ephemeral"}
     assert "cache_control" not in second["content"][-1]
@@ -467,7 +467,7 @@ async def test_openai_honesty_hook_injects_corrects_and_latches(adapter):
     assert adapter.mid_loop_hook(state, turn2, set(), True) is None
 
     # 工具輪寫回後強制解除（不解除＝之後每輪被迫調工具直到額度耗盡）
-    await adapter.append_tool_results(state, [("c1", "memory_tools", "ok")])
+    await adapter.append_tool_results(state, [ToolResult("c1", "memory_tools", "ok")])
     assert state.payload["tool_choice"] == "auto"
     await adapter.close(state)
 
@@ -502,7 +502,7 @@ async def test_claude_honesty_hook_forces_any_and_resets():
     assert "memory_tools" in msgs[-1]["content"]
     assert state.kwargs["tool_choice"] == {"type": "any"}
     assert adapter.mid_loop_hook(state, turn, set(), True) is None  # 閂鎖
-    await adapter.append_tool_results(state, [("c1", "memory_tools", "ok")])
+    await adapter.append_tool_results(state, [ToolResult("c1", "memory_tools", "ok")])
     assert state.kwargs["tool_choice"] == {"type": "auto"}
 
 

@@ -61,12 +61,14 @@ export const SOUL_TOOLS = ["read", "write", "list", "ask_user", "dispatch_subage
  * 新靈魂預設 Base 沒有工具，要指定 Owner 才看得到工具。工具清單有 `mission_tools` 時派子代理走背景，
  * 沒有就等它做完。
  */
-export async function createSoul(token: string, soulId: string = SOUL_ID, tools: readonly string[] = SOUL_TOOLS): Promise<void> {
+export async function createSoul(
+  token: string, soulId: string = SOUL_ID, tools: readonly string[] = SOUL_TOOLS, model: string = FAKE_MODEL_ID,
+): Promise<void> {
   await call("POST", "/v1/souls", token, {
     agent_id: soulId,
     name: soulId,
     persona: "實際驗證用",
-    config: { base_model: FAKE_MODEL_ID, enabled_tools: tools },
+    config: { base_model: model, enabled_tools: tools },
   });
   const identity = await call<{ agent_overrides?: Record<string, unknown> }>("GET", "/v1/identity", token);
   await call("POST", "/v1/identity", token, {
