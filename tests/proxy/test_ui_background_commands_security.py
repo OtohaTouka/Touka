@@ -146,6 +146,16 @@ def test_somebody_elses_command_under_this_conversation_is_not_shown(client: Tes
     assert terminal._ASYNC_RESULTS["bob1"]["status"] == "running"
 
 
+def test_another_conversation_with_the_same_soul_is_kept_apart(client: TestClient):
+    """同一個人、同一個靈魂的兩段對話：各列各的，也停不到另一段的."""
+    terminal._ASYNC_RESULTS["other1"] = _record(("s-other", "Alice"))
+    _as(_human("user-a"))
+    rows = _list(client, "s-alice").json()["commands"]
+    assert [row["execution_id"] for row in rows] == ["run1", "wait1"]
+    assert _stop(client, "s-alice", "other1").status_code == 204
+    assert terminal._ASYNC_RESULTS["other1"]["status"] == "running"
+
+
 def test_activity_says_which_conversations_have_some(client: TestClient):
     expected = {"user-a": ["s-alice"], "user-b": ["s-bob"]}
     for user, sessions in expected.items():
