@@ -420,11 +420,14 @@ def test_refusals_that_arrive_after_the_stream_started(body: dict[str, Any], kin
     assert retry.on_error_body(RoundError("x"), body, "OpenAI").error_type == kind
 
 
-def _round(tool: str | None = None) -> dict[str, Any]:
+def _round(*tools: str) -> dict[str, Any]:
     message: dict[str, Any] = {"content": "好了。"}
-    if tool:
-        call = {"id": "c1", "type": "function", "function": {"name": tool, "arguments": "{}"}}
-        message = {"content": None, "tool_calls": [call]}
+    if tools:
+        calls = [
+            {"id": f"c{n}", "type": "function", "function": {"name": tool, "arguments": "{}"}}
+            for n, tool in enumerate(tools, 1)
+        ]
+        message = {"content": None, "tool_calls": calls}
     return {
         "choices": [{"message": message}],
         "usage": {"prompt_tokens": 1, "completion_tokens": 1},
@@ -434,7 +437,7 @@ def _round(tool: str | None = None) -> dict[str, Any]:
 async def _reply(
     monkeypatch: pytest.MonkeyPatch, upstream: FakeUpstream, model: str = "gpt-6-luna"
 ) -> tuple[str, list[bool]]:
-    """跑一則回覆，工具每次都帶回一張圖；回（串流全文, 收圖盒看不看得到圖）."""
+    """跑一則回覆，叫 ``read`` 的每次都帶回一張圖；回（串流全文, 收圖盒看不看得到圖）."""
     context = {
         "api_key": "k",
         "url": "http://fake-api.test",
@@ -461,7 +464,7 @@ async def _reply(
     async def execute(*args: Any, images: ToolImages, **_kwargs: Any) -> str:
         seen.append(images.visible)
         await args[4].put(None)
-        return images.take("shot.png", PNG) or ""
+        return (images.take("shot.png", PNG) or "") if args[0] == "read" else "no picture"
 
     upstream.install(monkeypatch)
     with patch("src.handlers.react_core.ToolExecutor") as executor:
@@ -480,6 +483,15 @@ async def test_the_picture_reaches_the_next_round(monkeypatch: pytest.MonkeyPatc
     assert seen == [True]
     assert SHOT.data in json.dumps(upstream.sent[1])
     assert SHOT.data not in text
+
+
+async def test_a_picture_stays_with_the_tool_that_brought_it(monkeypatch: pytest.MonkeyPatch):
+    upstream = FakeUpstream([stream_reply(_round("list", "read"), "semantic"),
+                             stream_reply(_round(), "semantic")])  # fmt: skip
+    await _reply(monkeypatch, upstream)
+    shown = upstream.sent[1]["messages"][-1]["content"]
+    assert [part["type"] for part in shown] == ["text", "image_url"]
+    assert shown[0]["text"].startswith("Image from read (c2)")
 
 
 async def test_a_round_refused_because_of_images_is_sent_again_without_them(
