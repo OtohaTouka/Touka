@@ -19,7 +19,7 @@ import { ChatProvider, useChat } from '@/lib/providers/ChatProvider';
 import type { Session, SaveResult, StreamStartedEvent, StreamTerminalEvent } from '@/lib/types';
 import type { SessionChange } from '@/lib/session_persistence';
 
-const mocks = vi.hoisted(() => ({ syncSession: vi.fn(), simHandlers: { current: null as null | { onChunk: (c: string) => void } } }));
+const mocks = vi.hoisted(() => ({ syncSession: vi.fn(), readFile: vi.fn(), simHandlers: { current: null as null | { onChunk: (c: string) => void } } }));
 
 let sessionsArr: Session[] = [];
 
@@ -74,7 +74,8 @@ vi.mock('@/lib/connections', () => ({
   getActiveProxyUrl: () => 'http://localhost:8000',
   captureRequestScope: () => ({ proxyOrigin: 'http://localhost:8000', authenticatedPrincipalId: 'a', authEpoch: 1 }),
   isRequestScopeCurrent: () => true,
-  fetchTouka: vi.fn(async () => ({ ok: true, json: async () => ({ state: null, streams: [] }) })),
+  fetchTouka: vi.fn(async (_base: string, path: string) => (path.includes('/file-text') ? mocks.readFile()
+    : { ok: true, json: async () => ({ state: null, streams: [] }) })),
   fetchChatStream: vi.fn((_m: unknown, opts: { session_id?: string; ui_persistence: { user_parent_id: string; assistant_node_id: string } }, onChunk: Cap['onChunk'], onDone: Cap['onDone'], _onError: unknown, onEvent: (event: Record<string, unknown>) => void) => {
     const started: StreamStartedEvent = { type: 'touka_stream_started', session_id: opts.session_id!, stream_id: `stream-${opts.session_id}`,
       user_parent_id: opts.ui_persistence.user_parent_id, assistant_node_id: opts.ui_persistence.assistant_node_id };
@@ -151,6 +152,34 @@ describe('ChatProvider × StreamRegistry 背景續跑整合（ADR-0080）', () =
     expect(assistantContent(syncedA.messages)).toBe('部分A更多A');
     expect(result.current.streamingSessionIds).not.toContain('sess-A');
     expect(result.current.isSending).toBe(false);
+  });
+
+  describe('送出時要先讀 @檔案（ADR-0363 PR 6）', () => {
+    const sendWhileReading = async (meanwhile: (chat: { current: ReturnType<typeof useChat> }) => Promise<void> | void) => {
+      let found!: (answer: Response) => void;
+      mocks.readFile.mockReturnValue(new Promise<Response>(resolve => { found = resolve; }));
+      sessionsArr = sessionsArr.map(session => ({ ...session, project_id: 'p1' }));
+      const { result } = renderHook(() => useChat(), { wrapper });
+      act(() => { result.current.setActiveSessionId('sess-A'); });
+      act(() => { result.current.setInputValue('看 @a.md'); });
+      let sent: Promise<unknown> | undefined;
+      act(() => { sent = result.current.handleSend() as Promise<unknown>; });
+      await act(async () => { await meanwhile(result); });
+      await act(async () => { found(Response.json({ path: 'a.md', text: 'x' })); await sent; });
+      expect(captures.map(capture => capture.sessionId)).toEqual(['sess-A']);
+      return result;
+    };
+
+    it('這時又打的字留著', async () => {
+      const chat = await sendWhileReading(result => { result.current.setInputValue('下一句'); });
+      expect(chat.current.inputValue).toBe('下一句');
+    });
+
+    it('這時切到別的對話：送出的字不留在原本那段的草稿', async () => {
+      const chat = await sendWhileReading(result => result.current.handleSwitchSession('sess-B'));
+      await act(async () => { await chat.current.handleSwitchSession('sess-A'); });
+      expect(chat.current.inputValue).toBe('');
+    });
   });
 
   it('兩個對話可同時背景生成（per-session 隔離，不互相污染）', async () => {
