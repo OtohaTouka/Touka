@@ -1871,6 +1871,7 @@
         "tools": "Tools",
         "mission_awareness": "Task list",
         "project_context": "Project",
+        "project_rules": "Project rules",
         "ide_context": "Editor",
         "conversation_summary": "Summary",
         "soul_prelude": "Earlier context",
@@ -2107,6 +2108,18 @@
       "textarea_placeholder": "e.g. inaccurate answer, inappropriate tone, harmful content…",
       "cancel": "Cancel",
       "submit": "Submit Feedback"
+    },
+    "effort": {
+      "label": "Thinking effort",
+      "hint": "Higher thinks longer and spends more on output. Kept for this conversation.",
+      "levels": {
+        "default": "Effort: default",
+        "low": "Effort: low",
+        "medium": "Effort: medium",
+        "high": "Effort: high",
+        "xhigh": "Effort: very high",
+        "max": "Effort: max"
+      }
     },
     "auth_switcher": {
       "levels": {
@@ -2763,6 +2776,7 @@
     },
     "use_chat_stream": {
       "select_agent_first": "Please select an agent (model) before starting a conversation.",
+      "files_not_attached": "Not attached: {{files}}. They may be missing, over 64 KB, not text, not allowed, or more than 5 in one message.",
       "models_loading": "The model list is still loading. Please wait a moment and send again.",
       "models_unavailable": "Couldn't load the model list. Check the connection and reload.",
       "new_conversation_title": "New conversation",
@@ -2863,11 +2877,8 @@
   },
   "ui": {
     "mention_input": {
-      "context": {
-        "codebase_desc": "Project-wide RAG retrieval",
-        "terminal_desc": "Recent terminal output",
-        "git_desc": "Current Git change status"
-      }
+      "title": "Attach a file",
+      "codebase_desc": "Ask the soul to search the whole project"
     },
     "tag_input": {
       "remove_tag_aria": "Remove tag {{tag}}"

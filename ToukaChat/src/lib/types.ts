@@ -1,5 +1,6 @@
 import type { components, operations } from '@/types/api';
 
+export type EffortLevels = components['schemas']['EffortLevels'];
 export type HeartbeatSchedule = components['schemas']['HeartbeatSchedule'];
 export type SaveResult = components['schemas']['SaveResult'];
 export type SessionActivity = components['schemas']['SessionActivityResponse'];

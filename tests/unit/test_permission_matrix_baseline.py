@@ -41,12 +41,14 @@ ALL_TOOLS = frozenset(tool_registry)
 # - 第 17 項：ADR-0335 的開發者通道（暫時功能）。程式另外限制：只有開關打開、派它的靈魂能用時
 #   列得出，只能回報、讀不到公告；只能看的子代理不列。
 # - 第 18 項：ADR-0341 PR 4b 看 git 的工具 `git`（只讀、不跑 git；只能看的子代理也能用）。
+# - `web_fetch`：ADR-0363 PR 5 讀網頁（只讀、只讀這段對話出現過的網址；只能看的子代理也能用）。
 SUBAGENT_TOOLS = frozenset({
     "delete", "edit", "find", "grep", "ide_open_diff", "insert", "list",
     "project_tools", "read", "research", "undo", "vault_tools", "write",
     "execute_command", "get_command_result", "stop_command",
     "dev_channel",
     "git",
+    "web_fetch",
 })
 
 ROLES = ["Owner", "Debugger", "Subagent", "Base", None]
@@ -226,9 +228,10 @@ def test_registry_tool_count_is_frozen():
     `git_write` 照 Owner、Debugger 的開放式授權列得出，子代理不列（程式另外一律拒絕）；`git`
     子代理也有（只讀）。12/16 加請審查員看使用者說過的話 `cite_owner_message`（ADR-0357）：子代理
     一律不給。12/17 加讀子代理完整結果 `read_subagent_output`（ADR-0359）：只讀自己派出的；子代理
-    不列。12/20 加在使用者電腦上跑程式 `local_terminal`（ADR-0353 PR 6a）：子代理一律不給，其他
-    角色另外要過本機的閘門（配對的人自己從網頁開始的那一輪）。"""
-    assert len(ALL_TOOLS) == 47
+    不列。12/20 加讀網頁 `web_fetch`（ADR-0363）：只讀；子代理也有。12/20 加在使用者電腦上跑程式
+    `local_terminal`（ADR-0353 PR 6a）：子代理一律不給，其他角色另外要過本機的閘門（配對的人自己從
+    網頁開始的那一輪）。"""
+    assert len(ALL_TOOLS) == 48
     assert SOUL_TOOLS <= ALL_TOOLS
     assert SUBAGENT_TOOLS <= ALL_TOOLS
 

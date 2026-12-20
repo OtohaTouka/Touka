@@ -1,8 +1,9 @@
-import { useCallback } from 'react';
+import { useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { getSystemEpoch } from '../lib/time_utils';
 import { toast } from 'sonner';
 import { getActiveConnection, getActiveProxyUrl, captureRequestScope, isRequestScopeCurrent } from '../lib/connections';
+import { effortOf } from '@/lib/effort';
 import { resolveMentions } from '../lib/mentions';
 import { lastVisibleId, migrateFlatToTree, type TreeHistory } from '../lib/tree_history';
 import type { ChatAttachment } from '../lib/chat/attachment';
@@ -49,6 +50,8 @@ export function useChatStream({
   const handleStopGeneration = useCallback(() => {
     if (activeSessionId) stopStream(activeSessionId);
   }, [activeSessionId, stopStream]);
+
+  const readingFor = useRef(new Set<string>()); // 這些對話正在讀 `@檔案`，還沒開始送
 
   const handleSendStream = useCallback(async (
     textToSend: string,
@@ -106,10 +109,17 @@ export function useChatStream({
     const conn = getActiveConnection();
     const proxyUrl = getActiveProxyUrl();
     const protocol = (conn?.protocol as BackendProtocol) || 'openai';
-    const resolvedInput = await resolveMentions(textToSend);
+    // 只有你寫的字才去讀檔：點成品框送出的、複製靈魂的話重送的都不算
+    const yours = !source.origin && (source.typed || source.editedFrom || source.reuseUserId);
+    const readingId = sessionId;
+    if (readingFor.current.has(readingId)) return; // 前一則還在讀檔：這次不送，字留在輸入框
+    readingFor.current.add(readingId);
+    const mentions = await resolveMentions(textToSend, yours ? getSession(sessionId)?.project_id : null)
+      .finally(() => readingFor.current.delete(readingId));
     if (!isRequestScopeCurrent(scope)) return;
+    if (mentions.notAttached.length) toast.warning(t('hooks.use_chat_stream.files_not_attached', { files: mentions.notAttached.join(', ') }));
 
-    const currentSess = getSession(sessionId);
+    const currentSess = getSession(sessionId); // 讀檔時可能改了模式或技能：用現在的
     const projectId = currentSess?.project_id;
     const authLevel = currentSess?.auth_level || "Manual";
     const activeSkills = currentSess?.active_skills ?? [];
@@ -130,9 +140,9 @@ export function useChatStream({
 
     const sentSessionId = sessionId;
     const started = await startStream({
-      sessionId, baseTree, userText: textToSend, resolvedInput, attachment, parentId: finalParentId,
+      sessionId, baseTree, userText: textToSend, resolvedInput: mentions.text, attachment, parentId: finalParentId,
       model: selectedModel, protocol, proxyUrl, projectId: projectId ?? undefined, authLevel, activeSkills,
-      onBeforeSend, incognito, deepResearch, mcpDispatcher, ...source,
+      onBeforeSend, incognito, deepResearch, mcpDispatcher, effort: effortOf(sessionId), ...source,
       onSkillInstallRequest: request => enqueueInstall(sentSessionId, request),
       onAskUser: request => enqueueAsk(sentSessionId, request),
       onHookBlocked: onHookBlocked ? () => onHookBlocked(sentSessionId) : undefined,

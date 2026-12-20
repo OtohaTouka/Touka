@@ -12,6 +12,7 @@ declare global {
 }
 import { Button } from '@/components/ui/button';
 import { MentionInput } from '@/components/ui/MentionInput';
+import { EffortSelector } from '@/components/chat/EffortSelector';
 import Image from 'next/image';
 import { ChatFooter, ChatFooterContext } from "./ChatFooter";
 import { useTaskListSync } from "@/hooks/useTaskList";
@@ -443,7 +444,7 @@ export function ChatArea({
              isModelOffline ? "opacity-10" : "opacity-20 group-focus-within:opacity-40"
           )}></div>
           <div className={cn(
-            "relative border border-border rounded-2xl bg-background overflow-hidden transition-all",
+            "relative border border-border rounded-2xl bg-background transition-all", // 不能切掉超出的部分：@檔案 的清單往上開
             isModelOffline ? "opacity-60 cursor-not-allowed" : "focus-within:border-primary"
           )}>
             {attachment && (
@@ -480,6 +481,7 @@ export function ChatArea({
               onChange={e => !isModelOffline && setInputValue(e.target.value)}
               onPaste={handlePaste}
               onKeyDown={composer.onKeyDown}
+              projectId={currentSession?.project_id ?? undefined}
               placeholder={isModelOffline ? t('chat.chat_area.placeholder_model_offline') : isSending ? t('chat.interjection.generating_hint') : (isIDE ? t('chat.chat_area.placeholder_enter_command') : t('chat.chat_area.placeholder_enter_command_or_chat'))}
               disabled={isModelOffline}
               className={cn(
@@ -488,8 +490,8 @@ export function ChatArea({
                 isModelOffline && "cursor-not-allowed"
               )}
             />
-            <div className="flex items-center justify-between px-3 py-2 bg-transparent border-t border-border/30">
-              <div className="flex items-center gap-1">
+            <div className="flex items-center justify-between px-3 py-2 bg-transparent border-t border-border/30 overflow-hidden">
+              <div className="flex flex-wrap items-center gap-1">
                 <input type="file" ref={fileInputRef} className="hidden" accept="image/*,text/*,.md,.markdown,.csv,.tsv,.json,.log,.xml,.yml,.yaml,.toml,.ini,.html,.css,.js,.jsx,.ts,.tsx,.py,.go,.rs,.java,.sh,.sql,.vue,.svelte,.pdf,.docx,.xlsx,.pptx" onChange={handleFileChange} />
                 <Button 
                   variant="ghost" 
@@ -571,6 +573,7 @@ export function ChatArea({
                     ))}
                   </SelectContent>
                 </Select>
+                <EffortSelector session={currentSession} model={selectedModel} />
               </div>
               
               <div className="flex items-center gap-2">

@@ -58,6 +58,11 @@ class PipelineContext(BaseModel):
         default=False, description="請求帶的專案已核對可以看（只有聊天端點的 router 設）"
     )
 
+    # 專案自己的規則檔可不可以帶（ADR-0363 PR 4）：開口的人就是專案主人才行
+    project_rules_allowed: bool = Field(
+        default=False, description="可以帶專案的 AGENTS.md（只有聊天端點的 router 設）"
+    )
+
     # SNS 閘道建 context 時標記；模型回合失敗時對外只留固定文字
     sns_source: bool = Field(default=False, description="這一輪來自 SNS 頻道（系統寫入）")
     # SNS 閘道寫入機器人綁的靈魂；群聊沒有呼叫者身分時照它檢查成員（ADR-0327）

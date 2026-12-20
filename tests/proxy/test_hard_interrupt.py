@@ -92,6 +92,7 @@ async def test_claude_handler_stops_before_llm_when_interrupted():
         request = MagicMock()
         request.model = "claude-3-5-sonnet"
         request.max_tokens = None  # 真實請求的預設（3a 起轉換器會讀）
+        request.effort = None
         request.pulse_slots = None
         request.model_dump.return_value = {
             "model": "claude-3-5-sonnet",

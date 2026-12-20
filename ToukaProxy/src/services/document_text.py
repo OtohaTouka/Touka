@@ -1,4 +1,4 @@
-"""PDF 與 notebook 變成給模型看的文字（ADR-0363 PR 3b）.
+"""PDF、notebook 與網頁變成給模型看的文字（ADR-0363 PR 3b、PR 5）.
 
 一次最多 ``MAX_PAGE_CHARS`` 字，寫明下一段怎麼看：超過 ``tool_result_cap`` 的上限會被砍掉中間，
 再怎麼接著看也拿不回來。
@@ -26,9 +26,10 @@ MAX_PAGE_CHARS = 36_000  # 加上說明仍在 tool_result_cap.MAX_TOOL_RESULT_CH
 MAX_PDF_PAGES = 20
 MAX_OUTPUT_CHARS = 8_000  # notebook 一個輸出
 PDF_SECONDS = 30
-_PDF_SLOTS = asyncio.Semaphore(2)  # 同時幾個行程；每個最多用 1 GB 記憶體，其他的排隊
+_SLOTS = asyncio.Semaphore(2)  # 同時幾個行程；每個最多用 1 GB 記憶體，其他的排隊
+_WEB_SLOTS = asyncio.Semaphore(2)  # 網路上抓回來的另外排：拖滿 30 秒也不會讓本機的 PDF 等
 _PDF_SNIFF_BYTES = 1024  # 規格容許開頭有別的東西；副檔名不是 .pdf 的不算（程式和筆記會提到它）
-_CHILD = Path(__file__).resolve().parents[1] / "utils" / "pdf_text_child.py"
+_CHILD = Path(__file__).resolve().parents[1] / "utils" / "document_child.py"
 _RANGE = re.compile(r"\s*(\d{1,6})\s*(?:-\s*(\d{1,6})\s*)?")
 _ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
@@ -47,7 +48,7 @@ def parse_pages(pages: object) -> tuple[int, int | None] | None:
     return (first, last) if 1 <= first <= last else None
 
 
-def _sendable(text: str) -> str:
+def sendable(text: str) -> str:
     """拿掉控制字元與半個代理字元：檔案裡的字，不一定存得起來、送得出去."""
     return _CONTROL.sub("", _ANSI.sub("", text)).encode("utf-8", "replace").decode()
 
@@ -66,10 +67,16 @@ def _more(next_one: int, total: int, unit: str) -> str:
     return f'\n({total - next_one + 1} more {unit}. Read again with pages="{next_one}-{total}".)'
 
 
-async def _extract(raw: bytes, first: int, last: int) -> dict[str, Any]:
+async def read_html(raw: bytes, url: str, charset: str | None, max_chars: int) -> dict[str, Any]:
+    """網頁的標題、文字與連結（ADR-0363 PR 5）；讀不了時有 ``error``."""
+    async with _WEB_SLOTS:
+        return await _extract(raw, "html", url, charset or "", max_chars)
+
+
+async def _extract(raw: bytes, *args: object) -> dict[str, Any]:
     """開一個行程抽字；逾時或這次讀取被取消都殺掉它."""
     proc = await spawn_exec(
-        sys.executable, "-I", str(_CHILD), str(first), str(last), str(MAX_PAGE_CHARS),
+        sys.executable, "-I", str(_CHILD), *map(str, args),
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL, env=EvolutionPathGuard.get_clean_env(),
     )  # fmt: skip
@@ -97,11 +104,11 @@ _PDF_ERRORS = {
 def _page(text: str | None, length: int) -> str:
     if text is None:
         return "(this page could not be read)"
-    shown = _clip(_sendable(text), length, "page").strip()
+    shown = _clip(sendable(text), length, "page").strip()
     return shown or "(no text: it may be a picture or a scan)"
 
 
-async def pdf_pages(name: str, raw: bytes, pages: object) -> str:
+async def pdf_pages(name: str, raw: bytes, pages: object, *, from_web: bool = False) -> str:
     """PDF 幾頁的文字."""
     if (wanted := parse_pages(pages)) is None:
         return BAD_RANGE
@@ -109,8 +116,8 @@ async def pdf_pages(name: str, raw: bytes, pages: object) -> str:
         return f"Error: '{name}' is larger than {MAX_PDF_BYTES // _MB} MB."
     first = wanted[0]
     last = min(wanted[1] or first + MAX_PDF_PAGES - 1, first + MAX_PDF_PAGES - 1)
-    async with _PDF_SLOTS:
-        answer = await _extract(raw, first, last)
+    async with _WEB_SLOTS if from_web else _SLOTS:
+        answer = await _extract(raw, "pdf", first, last, MAX_PAGE_CHARS)
     if problem := _PDF_ERRORS.get(answer.get("error", "")):
         return f"Error: '{name}' {problem}"
     total, texts = answer["total"], answer["texts"]
@@ -146,7 +153,7 @@ def _output(output: object, images: ToolImages | None) -> str:
         if kind in data:
             encoded = "".join(_joined(data[kind]).split())
             parts.append(images.take_encoded(encoded) if images else "[image not shown]")
-    text = _sendable("\n".join(str(part) for part in parts if part)).strip()
+    text = sendable("\n".join(str(part) for part in parts if part)).strip()
     if data and not text:
         text = f"[output not shown: {', '.join(map(str, data))}]"
     if len(text) > MAX_OUTPUT_CHARS:
@@ -189,7 +196,7 @@ def notebook_cells(
     used = 0
     for number in range(first, last + 1):
         pictures = len(images.items) if images else 0
-        text = _sendable(_cell(number, cells[number - 1], images))
+        text = sendable(_cell(number, cells[number - 1], images))
         if shown and used + len(text) > MAX_PAGE_CHARS:
             if images:
                 del images.items[pictures:]  # 這一格沒顯示，它的圖也不送

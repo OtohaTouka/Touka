@@ -676,7 +676,7 @@ def _error_result(exc: Exception) -> str:
         logger.info("mission_tools refused by a task list rule")
         return build_tool_error(VALIDATION_ERROR, str(exc), suggestion=RULE_REFUSED_SUGGESTION)
     logger.exception("🔥 Error in mission_tools logic execution")
-    return f"Error executing mission operation: {exc!s}"
+    return f"Error: executing mission operation: {exc!s}"
 
 
 def _with_note(text: str, note: str) -> str:

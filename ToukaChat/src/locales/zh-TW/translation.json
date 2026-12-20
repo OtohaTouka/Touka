@@ -1863,6 +1863,7 @@
         "tools": "工具",
         "mission_awareness": "任務清單",
         "project_context": "專案",
+        "project_rules": "專案規則檔",
         "ide_context": "編輯器",
         "conversation_summary": "摘要",
         "soul_prelude": "前情",
@@ -2099,6 +2100,18 @@
       "textarea_placeholder": "例如：答案不準確、語氣不恰當、包含有害內容…",
       "cancel": "取消",
       "submit": "送出回饋"
+    },
+    "effort": {
+      "label": "思考強度",
+      "hint": "越高想得越久，輸出的花費也越多；會記在這段對話。",
+      "levels": {
+        "default": "思考：預設",
+        "low": "思考：低",
+        "medium": "思考：中",
+        "high": "思考：高",
+        "xhigh": "思考：很高",
+        "max": "思考：最高"
+      }
     },
     "auth_switcher": {
       "levels": {
@@ -2837,11 +2850,8 @@
   },
   "ui": {
     "mention_input": {
-      "context": {
-        "codebase_desc": "全專案 RAG 檢索",
-        "terminal_desc": "最近的終端機輸出",
-        "git_desc": "目前的 Git 變更狀態"
-      }
+      "title": "附上檔案",
+      "codebase_desc": "請靈魂用搜尋工具看整個專案"
     },
     "tag_input": {
       "remove_tag_aria": "移除標籤 {{tag}}"
@@ -2898,6 +2908,7 @@
     },
     "use_chat_stream": {
       "select_agent_first": "請先選擇一個代理人（模型）後再開始對話。",
+      "files_not_attached": "沒有附上：{{files}}。可能是找不到、超過 64 KB、不是文字檔、不能看，或一則超過 5 個。",
       "models_loading": "模型清單還在載入，請稍等一下再送出。",
       "models_unavailable": "讀不到模型清單，請確認連線後重新整理。",
       "new_conversation_title": "新對話",

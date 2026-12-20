@@ -6665,6 +6665,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/ui/projects/{project_id}/file-text": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get File Text
+         * @description 一個檔的全文，最多 64 KB.
+         */
+        get: operations["get_file_text_v1_ui_projects__project_id__file_text_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/projects/{project_id}/file-text": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get File Text
+         * @description 一個檔的全文，最多 64 KB.
+         */
+        get: operations["get_file_text_ui_projects__project_id__file_text_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ui/effort-levels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Effort Levels
+         * @description 這個模型（或靈魂目前用的模型）收哪些等級，低到高；空的就不顯示選單.
+         */
+        get: operations["get_effort_levels_v1_ui_effort_levels_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/effort-levels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Effort Levels
+         * @description 這個模型（或靈魂目前用的模型）收哪些等級，低到高；空的就不顯示選單.
+         */
+        get: operations["get_effort_levels_ui_effort_levels_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/ui/avatar-source": {
         parameters: {
             query?: never;
@@ -8979,26 +9059,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/editor/files": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Files
-         * @description 列出指定路徑下的檔案與資料夾，用於前端 @Mentions 功能。
-         */
-        get: operations["list_files_editor_files_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/terminal/stream": {
         parameters: {
             query?: never;
@@ -10382,6 +10442,14 @@ export interface components {
              * @default
              */
             result_summary: string;
+        };
+        /**
+         * EffortLevels
+         * @description 能選的等級，低到高.
+         */
+        EffortLevels: {
+            /** Levels */
+            levels: string[];
         };
         /**
          * EmbeddingModelRequest
@@ -13131,6 +13199,8 @@ export interface components {
             /** Stop */
             stop?: string | string[] | null;
             thinking?: components["schemas"]["AnthropicThinking"] | null;
+            /** Effort */
+            effort?: string | null;
             /** Safety Mode */
             safety_mode?: string | null;
             /** Safety Settings */
@@ -13287,6 +13357,16 @@ export interface components {
             /** Revision */
             revision: string;
             session: components["schemas"]["SessionDocument"];
+        };
+        /**
+         * ProjectFileText
+         * @description 一個檔的全文；``path`` 照請求的寫法.
+         */
+        ProjectFileText: {
+            /** Path */
+            path: string;
+            /** Text */
+            text: string;
         };
         /**
          * ProjectModel
@@ -26000,6 +26080,134 @@ export interface operations {
             };
         };
     };
+    get_file_text_v1_ui_projects__project_id__file_text_get: {
+        parameters: {
+            query: {
+                path: string;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectFileText"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_file_text_ui_projects__project_id__file_text_get: {
+        parameters: {
+            query: {
+                path: string;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectFileText"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_effort_levels_v1_ui_effort_levels_get: {
+        parameters: {
+            query: {
+                model: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EffortLevels"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_effort_levels_ui_effort_levels_get: {
+        parameters: {
+            query: {
+                model: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EffortLevels"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     put_avatar_source_v1_ui_avatar_source_put: {
         parameters: {
             query?: never;
@@ -29626,38 +29834,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StepUpStatus"];
-                };
-            };
-        };
-    };
-    list_files_editor_files_get: {
-        parameters: {
-            query?: {
-                /** @description 相對路徑 */
-                path?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

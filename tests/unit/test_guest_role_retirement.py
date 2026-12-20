@@ -38,6 +38,8 @@ SUBAGENT_COMMAND_TOOLS = frozenset({"execute_command", "get_command_result", "st
 SUBAGENT_DEV_CHANNEL = frozenset({"dev_channel"})
 # ADR-0341 PR 4b：看 git 的工具（只讀、不跑 git；只能看的子代理也能用）
 SUBAGENT_GIT = frozenset({"git"})
+# ADR-0363 PR 5：讀這段對話出現過的公開網頁（只讀；次數和派它的那一輪合算）
+SUBAGENT_WEB_FETCH = frozenset({"web_fetch"})
 
 # 改名前的出貨版面（Owner 繼承 Guest），代表尚未手動更新的 live 設定。
 _LEGACY_ROLES = {
@@ -90,8 +92,9 @@ def _retirement_warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
 
 
 def test_subagent_tools_equal_pre_rename_guest_list(build):
-    """P4 照抄 Guest，再加 ADR-0333 的三個指令工具、ADR-0335 的開發者通道與 ADR-0341 的 git."""
-    expected = PRE_RENAME_GUEST_TOOLS | SUBAGENT_COMMAND_TOOLS | SUBAGENT_DEV_CHANNEL | SUBAGENT_GIT
+    """P4 照抄 Guest，再加之後的 ADR 給子代理的工具（上面的常數）."""
+    expected = PRE_RENAME_GUEST_TOOLS | SUBAGENT_COMMAND_TOOLS | SUBAGENT_DEV_CHANNEL
+    expected |= SUBAGENT_GIT | SUBAGENT_WEB_FETCH
     svc = build(_layout("example"))
     grants = svc.resolve_grants("Subagent")
     assert grants.tools.open_ended is False

@@ -1732,15 +1732,25 @@ class ResourceManager:
         return lstat_no_follow(_repo_path(root, parts, "project_lstat"))
 
     @permission_repair(retry=True)
-    def read_project_rules_file(self, root: Path | str, max_bytes: int) -> tuple[str, bytes]:
-        """讀專案根的 ``AGENTS.md``（給審查員的規則「從 AGENTS.md 匯入」，ADR-0340 E3）.
+    def read_project_rules_file(
+        self,
+        root: Path | str,
+        max_bytes: int,
+        *,
+        folder: tuple[str, ...] = (),
+        name: str = rules_file.PROJECT_RULES_FILE,
+        head: bool = False,
+    ) -> tuple[str, bytes]:
+        """讀專案裡的一份規則檔，預設是根的 ``AGENTS.md``（審查員的規則匯入、自動帶給靈魂）.
 
         只看這一個檔：路徑在區裡就拒絕，但專案根含有區（例如 Touka 自己的資料夾）照樣能讀。
         根不解析、不跟隨連結。回（狀態, 內容），``ok`` 才有內容；其他狀態：``missing``、
-        ``not_file``（連結、資料夾或其他）、``too_large``（超過 ``max_bytes``）。路上是連結、
-        或檢查之後才被換成連結，丟 ``LinkRefusedError``。
+        ``not_file``（連結、資料夾或其他）、``too_large``（超過 ``max_bytes``；``head`` 時仍給
+        開頭那一段）。路上是連結、或檢查之後才被換成連結，丟 ``LinkRefusedError``。
         """
-        path = Path(_plain(Path(root) / rules_file.PROJECT_RULES_FILE, "read_project_rules_file"))
+        if not all(is_safe_part(part) for part in (*folder, name)):  # 有一段能跳出專案根
+            return rules_file.RULES_FILE_NOT_FILE, b""
+        path = Path(_plain(Path(root, *folder, name), "read_project_rules_file"))
         kind = kind_no_follow(path)
         if kind != "file":
             status = rules_file.RULES_FILE_MISSING
@@ -1749,11 +1759,11 @@ class ResourceManager:
             return status, b""
         handle, info = open_read_no_follow(path)
         with handle:
-            if info.st_size > max_bytes:
+            if info.st_size > max_bytes and not head:
                 return rules_file.RULES_FILE_TOO_LARGE, b""
             data = handle.read(max_bytes + 1)
         if len(data) > max_bytes:
-            return rules_file.RULES_FILE_TOO_LARGE, b""
+            return rules_file.RULES_FILE_TOO_LARGE, data[:max_bytes] if head else b""
         return rules_file.RULES_FILE_OK, data
 
     @permission_repair_exempt(category="generator", reason="走訪時才開檔，開不了的記進統計")

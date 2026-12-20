@@ -125,6 +125,13 @@ def route_family(model_name: str | None) -> str | None:
     return spec.id if spec else None
 
 
+def effort_levels(model_name: str | None) -> tuple[str, ...]:
+    """這個模型收哪些思考強度，低到高（ADR-0363 PR 7）；只有走 Anthropic 原生介面的送得出去。"""
+    if not model_name or route_family(model_name) != ANTHROPIC_FAMILY:
+        return ()
+    return rules_for(model_name).effort_levels
+
+
 def is_selectable_brain(model_name: str, *, manager: RouteCatalog) -> bool:
     """這個名字能不能當靈魂的主要模型（ADR-0250）：比只看 ``route_family`` 嚴。
 

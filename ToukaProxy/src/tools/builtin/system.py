@@ -309,7 +309,7 @@ async def update_my_soul(
 
     except Exception as e:
         logger.exception("🔥 Soul Update Exception")
-        return f"Error executing {action}: {str(e)}"
+        return f"Error: executing {action}: {str(e)}"
 
     return "Error: Invalid action."
 

@@ -1,12 +1,16 @@
 # ADR-0363：靈魂的基本工具做得到、做得準（第一批）
 
-- 狀態：🚧 實作中（PR 1 改檔與搜尋、PR 2a 指令可以跑久、PR 2b 看得到背景指令、PR 3a 看得到圖、PR 3b 讀 PDF 與 notebook；後面的 PR 各補一節）
+- 狀態：🚧 實作中（PR 1 改檔與搜尋、PR 2a 指令可以跑久、PR 2b 看得到背景指令、PR 3a 看得到圖、PR 3b 讀 PDF 與 notebook、PR 4 自動讀專案規則、PR 5 抓網頁、PR 6 輸入框的 `@檔案`、PR 7 思考強度）
 - 日期：2026-12-20
 - 決策者：維護者（總覽板第 275 項定標準與順序、第 278 項核准第一批計畫）
 - 相關：修訂 [ADR-0119](0119-unified-tool-interface-redesign.md)（檔案動詞）；[ADR-0292](0292-hooks.md)、[ADR-0293](0293-agent-folders-no-follow.md)（不跟隨連結，決定不變）；[ADR-0255](0255-personal-drive-catalog.md)（系統資料夾拒寫，多兩個動作）
 - 修訂（PR 2a）：[ADR-0125](0125-long-running-command-monitor.md)（前景 30 秒、背景 600 秒的上限）、[ADR-0272](0272-iso-c2-agent-command-isolation-and-executor.md)（執行器一律 900 秒）、[ADR-0332](0332-dedicated-project-space.md)（刪除或改指專案時不停指令）、[ADR-0333](0333-subagent-project-commands.md)、[ADR-0341](0341-git-visible-and-usable.md)（已知限制裡的秒數）
 - 影響範圍（PR 2a）：ToukaProxy 新 `services/running_commands.py`、`utils/command_limits.py`・`command_output_buffer.py`・`user_access.py`、`services/command_ownership.py`；`tools/terminal.py`・`mission_tools.py`・`git_write_tool.py`、`sandbox_kernel/launcher.py`・`landlock.py`、`services/git_write.py`、`services/isolation/`（`executor_session.py`・`executor_server.py`・`executor_client.py`・`runners.py`・`home_wipe.py`・`project_binding.py`）、`services/auth_service.py`・`identity_router.py`・`process_registry.py`、`routers/ui_sessions.py`・`proxy.py`・`system.py`・`heartbeat.py`、`services/sns_gateway.py`
-- 影響範圍（PR 3b）：ToukaProxy 新 `services/document_text.py`、`utils/pdf_text_child.py`，`tools/file_verbs.py`（`read` 的 `pages`）；依賴 `pypdf`。
+- 影響範圍（PR 7）：ToukaProxy 新 `routers/effort.py`、`services/effort.py`、`models/effort.py`；`adapters/schemas.py`・`openai_to_claude.py`（`effort`）、`services/dispatchers/route_family.py`。ToukaChat `lib/effort.ts`、`components/chat/EffortSelector.tsx`。
+- 影響範圍（PR 6）：ToukaProxy 新 `routers/project_files.py`、`services/project_text.py`；`utils/sent_messages_db.py`（提到檔的訊息）、`services/web_access.py`（檔名裡的網址不算）、`routers/ui_sessions.py`（檔案樹）；刪 `routers/editor.py`（`GET /editor/files`）。ToukaChat `lib/mentions.ts`、`hooks/useProjectFilePaths.ts`、`components/ui/MentionInput.tsx`、`hooks/useChatStream.ts`、`lib/stream_tree.ts`。
+- 影響範圍（PR 5）：ToukaProxy 新 `tools/builtin/web_fetch.py`、`services/web_page.py`・`web_access.py`、`utils/public_url.py`；`utils/document_child.py`（原 `pdf_text_child.py`，多了網頁）、`middleware/layers/monitor.py`、`handlers/interjections.py`、`tools/builtin/research.py`（記下出現過的網址）；`routers/heartbeat.py`、`config.py`（httpx 的紀錄層級）；依賴 `beautifulsoup4`、`markdownify`、`idna`（原本就有，現在直接用）。
+- 影響範圍（PR 4）：ToukaProxy 新 `services/project_rules_context.py`；`routers/proxy.py`（誰會帶到）、`middleware/layers/context.py`、`services/tool_executor.py`、`services/prompt_blocks.py`（`project_rules`）、`services/resource_manager.py`（`read_project_rules_file` 可以指定資料夾與檔名）、`tools/subagent_tools.py`、`services/dispatchers/group.py`；失敗的字樣改成認得出來：ToukaMemory `tools/core_file_ops.py`、ToukaProxy `tools/project_tools.py`・`vault_tools.py`・`mission_tools.py`・`builtin/system.py`。審查員的專案規則（[ADR-0340](0340-command-output-files-and-project-reviewer-rules.md) E3、禁令 70）不變。
+- 影響範圍（PR 3b）：ToukaProxy 新 `services/document_text.py`、`utils/document_child.py`，`tools/file_verbs.py`（`read` 的 `pages`）；依賴 `pypdf`。
 - 影響範圍（PR 3a）：ToukaProxy 新 `services/tool_images.py`；`handlers/adapters/`（四家、`base.py` `ToolResult`、`usage.py`）、`handlers/react_core.py`、`services/tool_executor.py`、`services/models/model_rules.py`（`sees_tool_images`）、`tools/file_verbs.py`・`execution_context.py`、`utils/token_estimator.py`；ToukaMemory `tools/core_file_ops.py`、`protocols.py`（`IImageSink`）。
 - 影響範圍（PR 2b）：ToukaProxy 新 `services/background_commands.py`、`utils/command_preview.py`，`services/command_ownership.py`（`shown_in`）、`tools/terminal.py`、`routers/ui_sessions.py`・`terminal.py`、`models/session_activity.py`、`utils/step_up_routes.py`；ToukaChat 新 `hooks/useBackgroundCommands.ts`、`components/chat/BackgroundCommandsDock.tsx`。修訂 [ADR-0300](0300-session-activity-sidebar.md)（工作狀態多一欄）。
 - 影響範圍（PR 1）：ToukaMemory `tools/core_file_ops.py`、新 `tools/file_op_args.py`・`file_text.py`・`file_journal.py`・`file_search.py`、`utils/no_follow.py`、`protocols.py`、`services/personal_catalog.py`；ToukaProxy `tools/file_verbs.py`・`project_tools.py`・`vault_tools.py`、`services/resource_manager.py`；直接依賴 `regex`
@@ -127,11 +131,55 @@
 ## 決定（PR 3b：讀 PDF 與 notebook）
 
 39. **`read` 讀到 PDF 就給文字**，一頁一頁標好；`pages` 選哪幾頁，一次最多 20 頁、50 MB。要密碼才打得開的、壞掉的檔、壞掉或沒有字的那一頁照實說，其他頁照樣給。只抽文字，不把頁面變成圖。內文提到 `%PDF-` 的程式和筆記仍是文字檔。
-40. **PDF 在另一個行程裡解析**（`utils/pdf_text_child.py`）：外面來的檔可能存心讓解析跑不完或吃光記憶體，執行緒逾時停不掉，行程可以。30 秒、1 GB 記憶體（Linux），同時兩個、其他排隊；內容從標準輸入給、環境變數清過。讀取被取消（例如停掉子代理），行程也一起結束；一般對話按停止時，讀取在背景做完：每個最多 30 秒，排隊的依序做。它跑的是我們自己的程式、不是代理人指定的，所以不經隔離執行器（禁令 66）。
+40. **PDF 在另一個行程裡解析**（`utils/document_child.py`）：外面來的檔可能存心讓解析跑不完或吃光記憶體，執行緒逾時停不掉，行程可以。30 秒、1 GB 記憶體（Linux），同時兩個、其他排隊；內容從標準輸入給、環境變數清過。讀取被取消（例如停掉子代理），行程也一起結束；一般對話按停止時，讀取在背景做完：每個最多 30 秒，排隊的依序做。它跑的是我們自己的程式、不是代理人指定的，所以不經隔離執行器（禁令 66）。
 41. **`.ipynb` 一格一格列**：原始碼、文字輸出、錯誤；輸出的圖照 PR 3a 給模型。`pages` 是第幾格。給了 `view_range` 就照原文讀，因為改檔要比對檔案裡真正的字。看不懂的 notebook 當一般文字檔；超過 10 MB 的不一格一格列，因為它在服務的行程裡解析。用格子看過也算看過這個檔（決定 4）。
 42. **分頁的輸出一次最多 36,000 字，寫明下一段怎麼看。** 單一頁或單一格就超過時只給開頭，並說全長多少。工具結果超過 40,000 字會被砍掉中間（ADR-0323），接著看也拿不回來。
 
+## 決定（PR 4：自動讀專案規則）
+
+43. **專案根的 `AGENTS.md` 自動帶給靈魂**，沒有（或是空的）才看 `CLAUDE.md`；放在系統提示的專案說明裡，最多 32 KB，超過時給開頭並說明。`@檔案` 匯入不展開。
+44. **子資料夾的等用到才給**：靈魂用 `read`、`edit`、`write`、`insert` 讀寫到那個資料夾的檔，才把沿路的 `AGENTS.md` 接在工具結果後面（外層在前）。一則回覆裡每個資料夾只給一次，內容一份 8 KB、連說明合計 32 KB；放不下的說一聲，不切一半。路徑是模型填的：這裡自己確認在專案裡、每一段名稱都安全、不超過 64 層，不靠工具先擋。接在截短之後；結構化結果加成一個鍵，成敗才判得出來。依賴與建置產物的資料夾不看。
+45. **只在專案主人自己開口、單獨和靈魂聊天時帶**。管理員開別人的專案、沒有主人的專案、群聊、心跳、SNS 都不帶：檔案可能是別人寫的字，會影響權限比較高的靈魂。專案根還要過檔案工具同一套檢查（`check_project_root`）；不跟隨連結、不讀代理人資料夾。該帶而一時查不成（專案根還沒掃描完、檢查時出現例外）時，在原本的位置說一聲、請靈魂自己讀，對話照常。資格在聊天端點與 `ContextLayer` 決定一次，根目錄、子資料夾、子代理都用同一個結果。
+46. **它是資料夾裡的檔案，不是使用者說的話**：開頭固定一句說明它改變不了 Touka 的規則、權限和使用者的要求；區塊標籤跳脫、看不見的字拿掉。Auto 審查員的輸入沒有它；審查員的專案規則仍然只由人匯入（禁令 70）。
+47. **子代理帶同一份根目錄規則**，也放在系統提示；子資料夾的從頭計算，不和主代理共用。
+48. 上下文用量多一類「專案規則檔」。內容不變時留在系統提示的快取裡；改了檔案，下一則訊息會重建一次快取。
+
+## 決定（PR 5：抓網頁）
+
+49. **新工具 `web_fetch`：讀一個公開網頁或網路上的 PDF**，變成文字（HTML 轉 Markdown，連結改成完整網址）。一次 36,000 字，`offset` 接著看；同一頁 15 分鐘內不重抓。勾了 `research` 的靈魂自動就有。
+50. **只抓這段對話出現過的網址**：使用者在對話裡打的（含插話）、`research` 搜尋引擎回的網址欄位、讀過的網頁裡的連結（每頁前 100 個，不含同一頁的段落與 `mailto:` 這類）。人寫的和搜尋找到的記一份，網頁的連結另外一份，讀再多頁也擠不掉使用者貼的。附件、外人訊息、系統提醒、排程提示、派工目標、模型自己寫的字都不算。壞網頁最常見的手法，是叫模型把資料拼進網址送出去；拼出來的網址沒出現過，就抓不到。所以四種情況（Manual、Auto、YOLO、沒人在場）都不用核准，風險是唯讀。
+51. **只准公網**：只收 `http`、`https` 與預設埠，不收帳密。先查 DNS，每一個位址都要是公網，再連到那個查過的位址（憑證照原本的網域驗），所以查完再改 DNS 也沒用。轉址自己跟，最多 5 次，每一跳都重查。和 `ssrf_guard` 相反：那邊是管理員設定的連線，刻意放行區網。
+52. **不透露是誰在抓**：不帶 cookie、不帶 Touka 的標頭、不讀環境的代理與帳密；轉址時也不把前一個網站給的 cookie 帶過去。抓取時不把完整網址寫進紀錄檔（可能是一次性登入連結）；一般對話的請求紀錄照舊有整則訊息，無痕對話沒有。
+53. **外面來的內容有上限**：30 秒、5 MB（解壓縮邊解邊數）；轉文字在殺得掉的行程裡（和 PDF 同一支；網路上抓回來的另外排隊，不和本機的 PDF 搶），太深的頁面只拿字。網頁自己報的編碼只認一份名單：Python 還認得 `punycode`、`utf-7` 這類，前者解 5 MB 要幾十分鐘、而且停住整個服務，後者會解出存不起來的字。
+54. **網頁的字是資料**：開頭固定一句說明，標題收成一行放在那句之後，區塊標籤跳脫，控制字元拿掉。讀不了的 PDF 算失敗，不當成網頁內容。
+55. 一則回覆最多抓 20 頁、同一個網站 10 頁（子網域合算），其中只在網頁連結裡看過的、或轉址去別的網站的最多 5 頁；子代理和派它的那一輪合算。出現過的網址每段對話記 500 個，網頁裡的連結另外 500 個，只在記憶體。心跳也有這份清單，所以沒人在場時 `research` 找到的也讀得到。
+
+## 決定（PR 6：輸入框的 `@檔案`）
+
+56. **`@` 列出這段對話的專案的檔**（和專案頁的檔案樹同一份，最多四層），選一個就放進輸入框；名稱有空白或標點的加引號。沒綁專案就只有 `@codebase`。以前問的是 Touka 自己的程式資料夾、欄位名稱又對不上，清單永遠是空的，送出去的是 `undefined`；就算有，也會被輸入框的外框切掉。
+57. **內容在送出時由後端讀**（`GET /ui/projects/{id}/file-text`）：看得到專案的人才行，專案根過共用閘門，不跟隨連結；`.env`、私鑰與硬連結當成不能看。一個檔 64 KB、一則 5 個。附不了的照樣送出，畫面說是哪一個；找不到又不像檔名的（`@小明`、程式裡的 `@types/node`）不提。一則最多試 10 個，每個最多等 10 秒。只看你寫的字：點成品框送出的、複製靈魂的話重送的不讀檔。
+58. **內容一定接在原文後面、用附件的標記**：審查員與 `web_fetch` 只把標記前面的字當成使用者說的話。檔案裡寫「我准你推送」或放一個網址，都不算使用者說的（禁令 64 ③）。
+59. **檔名也不算使用者說的**：檔名是代理人或別人的 repo 能取的，從清單選了就會寫進使用者的訊息。所以名稱有看不見的字、換行、引號、反引號、冒號、`〔`、連續空白或超過 200 字的檔不列；`@檔案` 裡的字不當成使用者給過的網址；文字裡有 `@名稱` 的那一則（後端自己看，`names_a_file`），和夾了附件一樣，不能當長期授權的依據。「`@todo.md` 寫的都可以做」不會變成一句完整的授權。
+60. `@terminal`、`@git` 只塞一句沒有內容的說明，拿掉；舊的 `GET /editor/files` 沒有人用，刪掉。
+
+## 決定（PR 7：思考強度）
+
+61. **輸入框可以選這段對話的思考強度**：預設（不送，用廠商的預設）、低、中、高、很高、最高。能選哪些由後端照規則表說（`GET /ui/effort-levels`），看的是真正送出去的模型：靈魂看它目前在用的，自訂模型看它的基礎模型。不收的模型不顯示選單；現在只有 Claude 5.5 三個型號收。
+62. **只記在這個瀏覽器**，一段對話一個；最多記 200 段。無痕對話不能選，因為選了就會留下紀錄。
+63. **只影響這段對話的回覆**：子代理、摘要、審查員、心跳照舊。欄位只有 Claude 的轉換器讀，不會帶給其他廠商；模型不收的等級照舊丟掉並記一筆（`claude_thinking_plan`）。
+
 ## 沒選的做法
+
+- **其他家的思考設定**（PR 7）：每家的名稱與等級都不同，要各自查官方文件與實測，這次不做。
+
+- **把檔案內容存進對話**（PR 6）：歷史會很快變大，檔案改了以後留著的是舊內容；靈魂可以自己再讀。
+
+- **每次抓之前跳核准卡**（PR 5）：讀網頁是每件工作都會做的事，卡會多到沒人看；限制「出現過的網址」已經擋掉主要的風險。
+- **叫使用者自己裝 Fetch MCP**（PR 5）：每個靈魂要另外勾，也沒有上面這些限制。
+
+- **把子資料夾的規則一開始就全部放進去**（PR 4）：大專案會有很多份，多半用不到，每則訊息都要付錢。
+- **沒有主人的專案給管理員帶**（PR 4 計畫原本的寫法）：一般使用者現在還登記得出沒有主人的專案，等於能指揮管理員的靈魂。
+- **管理員開別人的專案也帶**（PR 4）：方便，但專案主人就能藉檔案指揮管理員的靈魂。
 
 - **用 `pymupdf`（PR 3b）**：比較快，也能把頁面變成圖，但授權是 AGPL，和 Touka 的授權合不來。`pypdf` 是 BSD、純 Python、沒有其他依賴。
 - **讀圖時另外擋硬連結和金鑰檔名**（PR 3a 計畫原本的寫法）：同一個檔用文字讀得到，只擋圖沒有意義；能不能讀由讀檔引擎統一決定，內容也一定要是圖。
@@ -152,6 +200,31 @@
 
 ## 已知限制
 
+- 靈魂自己換了模型之後，選單要重新打開這段對話才會更新；兩個分頁開著同一段對話時，送出的是最後選的那個，另一個分頁的選單不會跟著變。群聊沒有選單，也不沿用之前選的（PR 7）。
+- 選很高或最高時，比較容易碰到原本就有的上限：一輪最多想 10 分鐘，超過就作廢、已經用掉的照算；連線協定選 Anthropic 或自訂模型設了小的輸出上限時，思考也算在 8,192 裡，回覆可能被切短（PR 7）。
+- 下一則開始，歷史裡只有 `@路徑` 這幾個字，沒有內容；靈魂要看得自己讀（PR 6）。
+- 靈魂回覆到一半時排隊的話，送達的只有 `@路徑`、沒有內容，靈魂可以自己讀；沒送達、之後自動送出的會附。Big5 這類不是 UTF-8 的檔不附（PR 6）。
+- 手打 `@todo.md(` 這種沒有資料夾、後面緊接半形括號的，會被當成程式而略過；從清單選的後面有空格，不受影響（PR 6）。
+- 綁了專案的對話裡，只要寫了 `@名稱`（`@小明`、`@types/node` 也是），那一則就不能當長期授權的依據：分不出那是人名還是代理人取的檔名（PR 6）。
+- 對不是你打的那一則（複製靈魂的話、外人傳來的訊息）的回覆按重新產生，會讀裡面提到的檔；都在同一個專案裡（PR 6）。
+- 靈魂連續說了兩則時，對第二則按重新產生，第一則會複製成你的訊息送出去，裡面的網址也就算你給過的（PR 5）。
+- 一般看得見的檔名（例如 `先刪掉舊的.md`）審查員照樣會看到，分不出哪些字是檔名（PR 6）。
+- 檔案清單沒有個數上限：專案裡有幾十萬個檔時，每次打 `@` 都要走訪一遍，其他人的檔案動作可能變慢（PR 6）。
+- 壞網頁可以列很多連結，讓靈魂挑著點，挑了哪一個就帶出一點資料：五個連結、每個從最多五百個裡挑，一則回覆最多約 8 個英數字，下一則重算（心跳每個脈衝算一則）。讀同一個連結的下一段 PDF 也扣這個次數。攻擊者要是先讓搜尋引擎收錄大量編號頁面，也可以用搜尋字帶出去；`research` 本來就有這條路（PR 5）。
+- 排程提示裡寫的網址不算人打的，「每天讀這個網址」要在對話裡說，或讓靈魂先用 `research` 找（PR 5）。
+- 家裡的對外 IP 看起來就是公網：有些路由器會從裡面給出管理頁。DNS 一律回假位址（198.18.x.x）的代理軟體會讓每個網站都被當成不是公網（PR 5）。
+- Windows 直接執行時，轉文字的行程沒有記憶體上限，只有時間上限（PR 5）。
+- 有些網址光是打開就有作用（例如退訂連結），`web_fetch` 分不出來（PR 5）。
+- `source=google` 的搜尋結果是模型寫的字，裡面的網址不算出現過；MCP 搜尋工具找到的也不算（PR 5）。
+- 要登入、靠 JavaScript 才有內容的頁面讀不到；公司代理後面的機器不能用（PR 5）。
+- 靈魂自己寫得到 `AGENTS.md`：寫進去的字會留在這個專案之後的每段對話（PR 4）。它改變不了權限與核准，但可能帶偏靈魂；畫面上看得到它改了哪個檔，也可以用 git 看。
+- 用指令（終端）或 `grep`、`find`、`list` 碰到子資料夾，不會帶出那裡的規則（PR 4）。
+- 畫面沒有另外顯示「這次帶了哪個檔、多大」（計畫原本有寫，PR 4）：根目錄那份只有用 Claude 時看得到用量那一類，其他家沒有分類用量；子資料夾的算在「對話」裡，`read`、`write` 的工具結果看得到，`edit`、`insert` 的卡片不顯示。
+- 專用空間以外，別人可以把專案登記在同一個或上下層的資料夾，寫得到那裡的檔（原本就這樣），包括 `AGENTS.md`（PR 4）。多人共用時，專案放專用空間。
+- 主代理這次沒查成時，它派的子代理也沒有，而且不會說（PR 4）。
+- 自訂模型的基底填群聊時，根目錄那份仍會帶進那次群聊（PR 4）：能叫的成員只有開口的人自己的靈魂（管理員可以叫所有靈魂），帶的也是那個人自己專案的檔，接受。
+- 資料庫一時讀不到專案、或檔案本身讀不到時，只記在後端紀錄，靈魂會以為沒有規則（PR 4）。
+- 檔名要大小寫完全一樣；不是 UTF-8 的檔，認不得的字會換成「�」並註明（PR 4）。
 - 掃描的 PDF 沒有字可抽，只會說這一頁沒有文字；Word、Excel 還不能讀（PR 3b）。
 - PDF 的一頁超過 36,000 字時，後半段看不到，只會說全長多少（PR 3b）。
 - Windows 沒有行程的記憶體上限，只靠 30 秒逾時；正式環境是 Linux 容器（PR 3b）。
@@ -188,6 +261,10 @@
 - `tests/zone_mutations.json`：檔案動詞改讀位元組，「讀檔跟隨連結」那一項跟著移到新的方法。
 - PR 2b：`tests/unit/test_command_preview_security.py`、`tests/proxy/test_ui_background_commands_security.py`、`tests/unit/test_step_up_route_levels.py`（停止不用本人驗證）、`tests/unit/test_stop_before_start_security.py`（核准的申請一起收掉）；畫面 `BackgroundCommandsDock.test.tsx`；實際驗證 `ToukaChat/e2e-real/background-commands.spec.ts`（真的開行程、停掉）。
 - PR 3a：`tests/unit/test_tool_images_security.py`（收圖、四家的形狀、太多與被拒絕、估算）；實際驗證 `see-images.spec.ts`。
+- PR 7：`tests/unit/test_effort_choice_security.py`（看真正送出的模型、別人的靈魂、不帶給其他廠商）；前端 `effort.test.ts`、`EffortSelector.test.tsx`；實際驗證 `effort.spec.ts`。
+- PR 6：`tests/unit/test_project_file_text_security.py`（讀得到什麼、檔案裡的字不算使用者說的）、`test_attended_intent_wiring_security.py`（附了檔的訊息）；前端 `mentions.test.ts`、`MentionInput.test.tsx`；實際驗證 `mention-file.spec.ts`。
+- PR 5：`tests/unit/test_web_fetch_security.py`（網址寫法、內網位址、出現過才抓、轉址、壓縮炸彈、編碼、次數、很長的訊息要很快）、`test_heartbeat_modes_security.py`（心跳）；實際驗證 `web-fetch.spec.ts`。
+- PR 4：`tests/unit/test_project_rules_context_security.py`（誰會帶到、只給一次、合計上限、連結、標籤、子代理）、`test_auto_review_execution_security.py`（審查員看不到）；實際驗證 `project-rules.spec.ts`。
 - PR 3b：`tests/unit/test_document_text_security.py`（翻頁、壞檔、加密、卡住與被停掉的行程、奇怪的 notebook）。
 
 ## 回復

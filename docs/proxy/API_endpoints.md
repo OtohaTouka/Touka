@@ -41,10 +41,8 @@
 - `DELETE /ui/projects/{project_id}` - 刪除專案標記
 - `GET /ui/projects/{project_id}/overview` - 取得專案概觀 (審計、參與者、相關對話)
 - `GET /ui/projects/{project_id}/files` - 取得專案檔案樹 (支援 4 層遞迴)
-
-### 編輯器服務 (Editor Service)
-- `GET /editor/files` - 列出工作區實體檔案 (用於 @Mentions)
-- `GET /editor/read` - 讀取實體檔案內容
+- `GET /ui/effort-levels?model=` - 模型收哪些思考強度（聊天輸入框的選單）
+- `GET /ui/projects/{project_id}/file-text?path=` - 一個文字檔的全文（輸入框的 `@檔案`，最多 64 KB）
 
 ### 系統設定 (UI Settings) ⭐
 - `GET /ui/settings/workspace` - 獲取主機工作區路徑設定；`project_space` 是登記專用空間的專案時要寫的位置（沒有專用空間時是 null）

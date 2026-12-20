@@ -93,6 +93,7 @@ WIRED_ONLY: dict[str, str] = {
     "evolution_implement_and_verify": "演化（產生程式碼＋執行子程序）",
     "ide_open_diff": "需 IDE bridge；非核心系統功能",
     "research": "真實網路搜尋（耗費 API credit）",
+    "web_fetch": "真實連外",
 }
 
 # schema 由 memory_tools_schema 提供或動態注入（dispatcher-gated），不在 builtin_tools_schema。

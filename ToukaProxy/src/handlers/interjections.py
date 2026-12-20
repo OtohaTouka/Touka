@@ -17,6 +17,7 @@ from src.services.interjection_queue import (
     interjection_delivered_event,
     interjection_undelivered_event,
 )
+from src.services.web_access import urls_in, web_access_of
 from src.utils.sse import sse_line
 
 if TYPE_CHECKING:
@@ -25,13 +26,21 @@ if TYPE_CHECKING:
 
     from src.models.interjection import Interjection
     from src.services.interjection_queue import InterjectionQueue
+    from src.services.web_access import WebAccess
 
 
 class InterjectionRound:
     """一個回合的插話：取出（pending）→ 送達（delivered）或收尾（undelivered）。"""
 
-    def __init__(self, queue: InterjectionQueue, session_id: str, stream_id: str) -> None:
+    def __init__(
+        self,
+        queue: InterjectionQueue,
+        session_id: str,
+        stream_id: str,
+        web_access: WebAccess | None = None,
+    ) -> None:
         self._queue = queue
+        self._web_access = web_access
         self._session_id, self._stream_id = session_id, stream_id
         self._pending: list[Interjection] = []
         self._finished = False
@@ -51,7 +60,7 @@ class InterjectionRound:
         state = stream_state(session_id)
         if not state or state.get("status") != "active" or not state.get("stream_id"):
             return None
-        return cls(queue, session_id, state["stream_id"])
+        return cls(queue, session_id, state["stream_id"], web_access_of(context))
 
     def drain(self, step: int, *, urgent_first: bool = False) -> list[Interjection]:
         """取出全部排隊中的，改成 pending(step)；``urgent_first``＝打斷時 urgent 優先。"""
@@ -59,6 +68,9 @@ class InterjectionRound:
         if urgent_first:
             items.sort(key=lambda item: not item.urgent)  # 穩定排序：其餘照順序
         self._pending += items
+        if self._web_access:  # 人插話裡的網址也算出現過（ADR-0363 PR 5）
+            for item in items:
+                self._web_access.known.add(urls_in(item.text))
         return items
 
     def urgent_signal(self) -> asyncio.Event:

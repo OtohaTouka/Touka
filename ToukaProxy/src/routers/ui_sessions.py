@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any
 
@@ -1151,10 +1152,13 @@ async def get_project_overview(
 
 # 專案檔案清單頁（ADR-0332）：最多四層；這些名稱與點開頭的名稱不列
 FILE_TREE_DEPTH = 4
+_NOT_UTF8 = re.compile("[\ud800-\udfff]")
 _FILE_TREE_SKIPPED = frozenset({"node_modules", "__pycache__", "venv"})
 
 
 def _hidden_in_file_tree(name: str) -> bool:
+    if _NOT_UTF8.search(name):  # 回應編不出這種檔名，列了整份清單都拿不到
+        return True
     return name.startswith(".") or name in _FILE_TREE_SKIPPED
 
 
@@ -1207,8 +1211,9 @@ async def get_project_files(
         )
 
     try:
-        entries = resource_manager.tree_entries(
-            root_path, hidden=_hidden_in_file_tree, list_depth=FILE_TREE_DEPTH
+        entries = await asyncio.to_thread(  # 輸入框每次打 @ 都會叫：走訪時不能停住別人的請求
+            resource_manager.tree_entries,
+            root_path, hidden=_hidden_in_file_tree, list_depth=FILE_TREE_DEPTH,
         )
         tree = _file_tree(entries)
     except Exception as e:

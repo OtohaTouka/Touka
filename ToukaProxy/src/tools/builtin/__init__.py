@@ -81,6 +81,7 @@ from .system import (
 from .system import (
     update_my_soul as update_my_soul,
 )
+from .web_fetch import web_fetch as web_fetch
 
 # --- 映射表 ---
 # 注意：一律用「字面鍵」——Guard #32（permissions↔registry）以 AST 靜態抽取鍵名。
@@ -106,6 +107,7 @@ tool_registry = {
     "update_my_soul": update_my_soul,
     "agent_control": agent_control,
     "research": research,
+    "web_fetch": web_fetch,
     "ask_user": ask_user,
     "cite_owner_message": cite_owner_message,
     "read_subagent_output": read_subagent_output,

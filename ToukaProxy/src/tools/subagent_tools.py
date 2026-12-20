@@ -70,6 +70,8 @@ from src.services.isolation.project_space import structural_scope
 from src.services.model_manager import model_manager
 from src.services.models.model_rules import claude_rules
 from src.services.parent_turn import ParentTurnEndedError, current_stream_id, turn_active
+from src.services.project_rules_context import PROJECT_RULES_KEY, ProjectRules
+from src.services.prompt_blocks import PROJECT_CONTEXT, wrap_block
 from src.services.resource_manager import resource_manager
 from src.services.rhythm_service import HEADLESS_FALLBACK_ROUNDS
 from src.services.subagent_outputs import save_output
@@ -227,6 +229,7 @@ class SubagentScope:
     read_only: bool = False
     project_commands: bool = False
     parent_stream_id: str | None = None
+    rules: ProjectRules | None = None  # 派它那一輪可以帶的專案規則（ADR-0363 PR 4）
 
 
 _NO_SCOPE = SubagentScope()
@@ -374,6 +377,7 @@ def _mark_subagent_run(
     # 專案只來自對話的綁定，不收模型填的值；工具清單（組裝）與權限判定（執行）都讀這裡
     ctx["project_id"] = scope.project_id
     ctx["subagent_read_only"] = scope.read_only
+    ctx[PROJECT_RULES_KEY] = scope.rules.fresh() if scope.rules else None  # 不和父代理共用
     # 窄開關（ADR-0333）：每次都覆寫，不從父 ctx 繼承；記帳身分只收真的身分物件
     parent_identity = base_ctx.get("identity")
     ctx[SUBAGENT_PROJECT_COMMANDS] = scope.project_commands
@@ -437,6 +441,9 @@ async def _assemble_subagent_request(
     request = _subagent_request(
         (model or "").strip() or sub_identity.agent_id, prompt + started.text
     )
+    # 專案自己的 AGENTS.md 放在系統提示，和主代理一樣（ADR-0363 PR 4）：檔案裡仿不出【任務】
+    if scope.rules and (rules := await scope.rules.root_block()):
+        request.system = wrap_block(PROJECT_CONTEXT, rules)
 
     ctx = _derive_context(base_ctx)
     ctx.identity = sub_identity
@@ -673,7 +680,11 @@ async def _subagent_scope(
     commands = subagent_project_commands(
         base_ctx, dedicated=usable, read_only=read_only, stream_id=parent_stream_id
     )
-    return SubagentScope(project_id, bool(root), read_only, commands, parent_stream_id)
+    rules = base_ctx.get(PROJECT_RULES_KEY)
+    same = bool(root) and isinstance(rules, ProjectRules) and rules.project_id == project_id
+    return SubagentScope(
+        project_id, bool(root), read_only, commands, parent_stream_id, rules if same else None
+    )
 
 
 def _turn_commands(

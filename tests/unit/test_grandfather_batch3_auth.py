@@ -1,7 +1,6 @@
 """Unit/integration tests for Grandfather Batch-3 auth fixes (TDD).
 
 Covers third-priority endpoints from the grandfather list:
-  - editor.py   : GET /editor/files
   - models.py   : POST /models/refresh, PATCH /models/{id}/settings,
                   DELETE /models/{id}, POST /models/{id}/health
   - terminal.py : GET /terminal/history, GET /terminal/stream
@@ -44,24 +43,6 @@ def _no_auth():
 def _as_owner():
     _override(OWNER)
     return TestClient(app, raise_server_exceptions=False)
-
-
-# ---------------------------------------------------------------------------
-# /editor endpoints
-# ---------------------------------------------------------------------------
-
-def test_editor_files_requires_auth():
-    c = _no_auth()
-    resp = c.get("/editor/files")
-    _clear()
-    assert resp.status_code in (401, 403), f"Got {resp.status_code}"
-
-
-def test_editor_files_owner_passes():
-    c = _as_owner()
-    resp = c.get("/editor/files")
-    _clear()
-    assert resp.status_code not in (401, 403), f"Owner must pass, got {resp.status_code}"
 
 
 # ---------------------------------------------------------------------------

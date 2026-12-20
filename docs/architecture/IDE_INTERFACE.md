@@ -1,6 +1,6 @@
 # ToukaIDE 介面文件 (Standardized IDE Interface)
 
-> **TL;DR** — ToukaIDE 只綁 `127.0.0.1`；modern-only 只提供 `/mcp`，每個 request 都須帶 discovery Bearer，空 token fail-closed，modern request-scoped SSE 保留。舊 `/mcp/sse`＋`/mcp/messages` 回 404（ADR-0221）。Webview只載入VSIX內script/style，Extension→Webview動態值固定純文字、保留換行，不解析Markdown／HTML（ADR-0219）。Marketplace 發行沿 ADR-0218 路徑；`npm run package` 只驗 bundle，不是 VSIX／Marketplace 安裝資格。Terminal只剩Manual／YOLO兩種AuthLevel（黑名單兩種都拒絕）＋VS Code modal HITL；tools/call的`_meta`帶合法「由人核准」HMAC標記（人類在Touka卡片核准過的那一次呼叫，60秒、nonce只用一次）時免第二次確認（ADR-0246）；檔案路徑必須留在`vscode.workspace.workspaceFolders`。Proxy `/editor/files`仍需`_require_editor_role()`。
+> **TL;DR** — ToukaIDE 只綁 `127.0.0.1`；modern-only 只提供 `/mcp`，每個 request 都須帶 discovery Bearer，空 token fail-closed，modern request-scoped SSE 保留。舊 `/mcp/sse`＋`/mcp/messages` 回 404（ADR-0221）。Webview只載入VSIX內script/style，Extension→Webview動態值固定純文字、保留換行，不解析Markdown／HTML（ADR-0219）。Marketplace 發行沿 ADR-0218 路徑；`npm run package` 只驗 bundle，不是 VSIX／Marketplace 安裝資格。Terminal只剩Manual／YOLO兩種AuthLevel（黑名單兩種都拒絕）＋VS Code modal HITL；tools/call的`_meta`帶合法「由人核准」HMAC標記（人類在Touka卡片核准過的那一次呼叫，60秒、nonce只用一次）時免第二次確認（ADR-0246）；檔案路徑必須留在`vscode.workspace.workspaceFolders`。
 
 本文件定義了 Touka 系統中與 IDE 功能（檔案編輯、終端執行、工具管理、VSCode 整合）相關的對外介面與資料來源。本文件不包含內部實作，旨在提供開發者整合與呼叫的基準。
 
@@ -9,31 +9,6 @@
 IDE 工具系統（`vault_tools`, `project_tools` 等）由 ToukaMemory 提供，透過 Proxy 呼叫：
 - **唯一整合路徑（ADR-0116：整合模式單一部署）**：Proxy 同行程掛載 ToukaMemory；`get_resource_proxy()` 只取得注入的真實 `ResourceManager`，取不到即 fail-loud。
 - **IDE 邊界**：`ResourceManager` 注入是 Proxy／ToukaMemory 的內部實作；IDE 只依賴工具合約，不感知也不選擇注入方式。
-
----
-
-## 📁 檔案與編輯器介面 (Editor API)
-
-檔案服務定義了對工作區物理檔案的讀取與列舉權限。
-
-### 1. 檔案列舉與發現
-- **端點**: `GET /editor/files`
-- **參數**: `path` (相對路徑，預設為 `.`)
-- **說明**: 用於前端 `@Mentions` 檔案連結或側邊欄瀏覽。支援專案過濾 (如排除 `node_modules`, `.git`)。
-- **格式**:
-  ```json
-  {
-    "path": "current/path",
-    "items": [
-      { "name": "file.py", "path": "path/file.py", "is_dir": false, "size": 1024 }
-    ]
-  }
-  ```
-
-### 2. 內容讀取
-- **端點**: `GET /editor/read`
-- **參數**: `path` (必填)
-- **輸出**: `{"path": "...", "content": "..."}`
 
 ---
 

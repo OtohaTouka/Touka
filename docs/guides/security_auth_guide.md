@@ -164,7 +164,7 @@ ABAC／HITL 即時決策。`auth_level` 不儲存在 `permissions.json`：
 |---------|------|-------------|---------|
 | `get_verified_identity()` | 有效 token（無效回 401） | `AUTH_INVALID_TOKEN` | — |
 | `require_authenticated` | 已登入 | `AUTH_PERMISSION_DENIED` | `_require_authenticated` |
-| `require_privileged` | Owner／Debugger／admin | `AUTH_PERMISSION_DENIED` | `_require_mcp_role`、`_require_editor_role`、`_require_models_mgmt`、`_require_connections_role` |
+| `require_privileged` | Owner／Debugger／admin | `AUTH_PERMISSION_DENIED` | `_require_mcp_role`、`_require_models_mgmt`、`_require_connections_role` |
 | `require_owner_or_admin` | Owner／admin | `AUTH_PERMISSION_DENIED` | `_require_creation_role`、`_require_bots_role` |
 | `require_admin_authority` | admin | `AUTH_ADMIN_REQUIRED` | `require_admin`、`_require_admin_role`、`_require_config_role` |
 | `require_admin_human` | 人類 admin（不含代打） | `AUTH_ADMIN_REQUIRED` | MCP OAuth 管理、Hook 設定、本機小幫手、舊的終端核准與事件串流（`/terminal/*`）等 |

@@ -22,6 +22,7 @@ from src.services.proxy_service import process_proxy_request
 from src.services.running_commands import TURN_MARK_KEY
 from src.utils.async_db import PLACEHOLDER_PROJECT_ID, SessionPersistenceError, session_service
 from src.utils.auth_mode import request_is_incognito
+from src.utils.mcp_request_identity import is_group_model
 from src.utils.presence import TURN_BREAKER_SCOPE
 
 logger = logging.getLogger(__name__)
@@ -114,6 +115,12 @@ async def _authorize_request_project(
         return
     if readable:
         ctx["project_authorized"] = True
+        # 專案的 AGENTS.md 只在專案主人自己開口、不是群聊時帶（ADR-0363 PR 4）：管理員開別人的
+        # 專案時不帶，別人寫的字才不會影響權限比較高的靈魂；查不到主人（含查詢失敗）也不帶
+        owner = await session_service.get_project_owner(project_id)
+        ctx["project_rules_allowed"] = (
+            identity.is_human and identity.agent_id == owner and not is_group_model(request.model)
+        )
         return
     logger.warning("Dropped a request project %s cannot read", identity.agent_id)
     request.project_id = None
