@@ -55,9 +55,9 @@ class Files:
     async def __call__(self, verb: str, path: str, *, chat: str = "chat-1", **args: Any) -> str:
         handler = getattr(file_verbs, f"verb_{verb}")
         return await handler(
-            scope=self.scope, path=path, **args,
-            identity=IDENTITY, agent_id=AGENT, session_id=chat, project_id="p1",
-            manager=_Manager(),
+            scope=self.scope, path=path,
+            session_id=chat, project_id="p1", manager=_Manager(),
+            **{"identity": IDENTITY, "agent_id": AGENT, **args},
         )
 
 
@@ -222,6 +222,46 @@ async def test_byte_order_mark_is_kept_and_not_shown(files: Files) -> None:
     assert files.raw("a.txt") == b"\xef\xbb\xbfnew\n"
 
 
+async def test_undo_gives_back_a_doubled_byte_order_mark(files: Files) -> None:
+    raw = b"\xef\xbb\xbf\xef\xbb\xbfone\n"
+    files.put("a.txt", raw)
+    _ok(await files("insert", "a.txt", line=5, text="two"))
+    assert "Success" in await files("undo", "a.txt")
+    assert files.raw("a.txt") == raw
+
+
+async def test_changing_only_the_line_endings_is_not_reported_as_done(files: Files) -> None:
+    """檔案的換行一律保留：只想改換行時要說做不到，不能回成功。"""
+    files.put("a.sh", b"one\r\ntwo\r\n")
+    message = _error(await files("edit", "a.sh", old_str="one\r\n", new_str="one\n"))
+    assert "CRLF" in message
+    result = await files("write", "a.sh", content="one\ntwo\n")
+    assert "CRLF" in result
+    assert files.raw("a.sh") == b"one\r\ntwo\r\n"
+
+
+async def test_text_that_cannot_be_saved_leaves_the_file_alone(files: Files) -> None:
+    """JSON 的 ``\\ud83d`` 是半個字元、存不成 UTF-8：要在清空檔案之前就拒絕。"""
+    files.put("a.txt", b"one\n")
+    half = "\ud83d"
+    for verb, args in (
+        ("write", {"content": half}),
+        ("write", {"content": half, "mode": "append"}),
+        ("edit", {"old_str": "one", "new_str": half}),
+        ("insert", {"line": 1, "text": half}),
+    ):
+        _error(await files(verb, "a.txt", **args))
+        assert files.raw("a.txt") == b"one\n", verb
+    _error(await files("write", "new.txt", content=half))
+    assert not files.root.joinpath("new.txt").exists()
+
+
+async def test_insert_needs_text(files: Files) -> None:
+    files.put("a.txt", b"one\n")
+    _error(await files("insert", "a.txt", line=1, text=None))
+    assert files.raw("a.txt") == b"one\n"
+
+
 async def test_other_encodings_can_be_read_but_not_edited(files: Files) -> None:
     files.put("a.txt", BIG5)
     shown = await files("read", "a.txt")
@@ -266,6 +306,19 @@ async def test_another_conversation_counts_as_someone_else(files: Files) -> None
     _ok(await files("edit", "a.py", chat="two", old_str="v1", new_str="v2"))
     _error(await files("write", "a.py", chat="one", content="mine\n"))
     assert files.raw("a.py") == b"v2\n"
+
+
+async def test_agents_without_a_conversation_do_not_share_a_journal(files: Files) -> None:
+    """子代理沒有對話編號：各用自己的身分分開，不會把別人看過的當成自己看過。"""
+    files.put("a.txt", b"one\n")
+    await files("read", "a.txt", chat="", agent_id="sub-1")
+    files.put("a.txt", b"two\n")
+    await files("read", "a.txt", chat="", agent_id="sub-2")
+    _error(await files("write", "a.txt", chat="", agent_id="sub-1", content="three\n"))
+    _ok(await files("edit", "a.txt", chat="", agent_id="sub-2", old_str="two", new_str="2"))
+    _error(
+        await files("undo", "a.txt", chat="", agent_id="sub-1"), tool_errors.RESOURCE_NOT_FOUND
+    )
 
 
 async def test_editing_does_not_hide_a_change_it_never_saw(files: Files) -> None:
@@ -341,6 +394,19 @@ async def test_undo_history_is_bounded(files: Files, monkeypatch: pytest.MonkeyP
         _ok(await files("edit", name, old_str="1", new_str="x"))
     _error(await files("undo", "a.txt"), tool_errors.RESOURCE_NOT_FOUND)  # 擠掉最舊的
     assert "Success" in await files("undo", "b.txt")
+
+
+async def test_a_huge_edit_does_not_push_out_the_others(
+    files: Files, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(file_journal, "MAX_UNDO_CHARS", 10)
+    for name, raw in (("a.txt", b"1234567\n"), ("big.txt", b"1234567890\n")):
+        files.put(name, raw)
+        _ok(await files("edit", name, old_str="1", new_str="x"))
+    refused = await files("undo", "big.txt")
+    _error(refused, tool_errors.RESOURCE_NOT_FOUND)
+    assert "too large" in refused
+    assert "Success" in await files("undo", "a.txt")
 
 
 # --- 同時改同一個檔 ---------------------------------------------------------

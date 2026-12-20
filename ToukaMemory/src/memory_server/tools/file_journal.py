@@ -90,8 +90,10 @@ class FileJournal:
         self.wrote(target, raw, change.after)
         self.change = change
         undo = self._store.undo
+        undo.pop(self._key(target), None)
+        if len(change.before) > MAX_UNDO_CHARS:  # 放不下：別把其他檔的都擠掉
+            return
         undo[self._key(target)] = (change.before, _digest(change.after.encode("utf-8")))
-        undo.move_to_end(self._key(target))
         while len(undo) > MAX_UNDO or sum(len(b) for b, _ in undo.values()) > MAX_UNDO_CHARS:
             undo.popitem(last=False)
 

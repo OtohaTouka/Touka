@@ -127,14 +127,21 @@ async def test_other_encodings_are_searched_and_binary_files_are_not(tree: Tree)
     ("pattern", "reason"),
     [
         ("(", "not a valid regular expression"),
-        ("(?:(?:a{1000}){1000}){1000}", "repeat"),  # 光是編譯就會卡住，逾時管不到
+        # 下面的大小照樣要拒絕，但沒擋住時只是慢一點。再大就會卡死、吃光記憶體（{316}{316}）、
+        # 讓整個行程結束（{50000}）：編譯沒有時間上限，別放進測試
+        ("(?:(?:a{50}){20}){10}", "too much"),
         ("(?R)?a", "recursion"),  # 會吃光記憶體
         ("(a(?1)?)", "recursion"),
         ("(?P<x>a(?&x)?)", "recursion"),
         # (?x) 允許 {} 裡夾空白與註解，次數就看不準了
-        ("(?x)(?:a{3 0 0 0}){3 0 0 0}", "verbose"),
-        ("(?ix:(?:a{3#}\n000}){3000})", "verbose"),
+        ("(?x)(?:a{3 0 0}){3 0 0}", "verbose"),
+        ("(?ix:(?:a{3#}\n00}){300})", "verbose"),
         ("(?V1x)a", "verbose"),
+        ("(?:ab|cd){8000}", "too much"),
+        (f"(?:{'|'.join(['abcdefg'] * 92)}){{20}}{{20}}", "too much"),
+        ("(" * 14 + "a" + ")+" * 14, "too much"),  # 每多一層 + 就多一倍
+        ("(" * 9 + "a" + "){2}" * 9, "too much"),
+        (r"(?:a{300}\{){300}", "too much"),
         ("a" * (file_search.MAX_PATTERN_CHARS + 1), "too long"),
     ],
 )
@@ -145,6 +152,42 @@ async def test_patterns_that_cannot_run_safely_are_refused(
     started = time.monotonic()
     assert reason in _refused(await tree.grep(pattern, regex=True))
     assert time.monotonic() - started < 2
+
+
+@pytest.mark.parametrize(
+    ("pattern", "line"),
+    [
+        (
+            r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "123e4567-e89b-12d3-a456-426614174000",
+        ),
+        (r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$", "2026-12-20T09:29:33.5Z"),
+        (r"\b(?:\d{1,3}\.){3}\d{1,3}\b", "at 10.0.0.12 now"),
+        (r"^\s*(?:export\s+)?(?:async\s+)?function\s+(\w+)", "export async function go()"),
+        (r"sk-[A-Za-z0-9_-]{20,200}", "sk-abcdefghijklmnopqrstuvwxyz"),
+    ],
+)
+async def test_everyday_patterns_are_not_refused(tree: Tree, pattern: str, line: str) -> None:
+    tree.put("a.txt", f"other\n{line}\n")
+    assert _rows(await tree.grep(pattern, regex=True)) == [f"a.txt:2: {line}"]
+
+
+async def test_patterns_are_compiled_off_the_main_thread_and_not_kept(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """編譯也要時間和記憶體：不擋住其他請求，用完就放掉。"""
+    tree.put("a.txt", "needle\n")
+    seen: list[tuple[bool, Any]] = []
+    compile_pattern = file_search.regex.compile
+
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        on_main = threading.current_thread() is threading.main_thread()
+        seen.append((on_main, kwargs.get("cache_pattern")))
+        return compile_pattern(*args, **kwargs)
+
+    monkeypatch.setattr(file_search.regex, "compile", spy)
+    assert _rows(await tree.grep("nee+dle", regex=True)) == ["a.txt:1: needle"]
+    assert seen == [(False, False)]
 
 
 async def test_escaped_lookalikes_are_not_mistaken_for_recursion(tree: Tree) -> None:
@@ -255,6 +298,25 @@ async def test_files_over_the_size_limit_are_named_not_hidden(
     assert "Skipped 1 file" in result
 
 
+async def test_files_that_cannot_be_read_are_counted(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """權限不足、被別的程式占用：不能說成「沒有找到」。"""
+    tree.put("busy.txt", "needle\n")
+    tree.put("ok.txt", "needle\n")
+    read = cfo._read_bytes
+
+    def locked(target: Any, *args: Any) -> bytes:
+        if target.name == "busy.txt":
+            raise PermissionError
+        return read(target, *args)
+
+    monkeypatch.setattr(cfo, "_read_bytes", locked)
+    result = await tree.grep("needle")
+    assert _rows(result) == ["ok.txt:1: needle"]
+    assert "Could not read 1 file" in result
+
+
 # --- 前後文 -----------------------------------------------------------------
 
 
@@ -315,6 +377,20 @@ async def test_path_cannot_leave_the_scope(tree: Tree, verb: str) -> None:
         result = await getattr(tree, verb)(wanted, path="../outside")
     assert "secret" not in result
     assert result.startswith("Error") or tool_errors.is_tool_error(result)
+
+
+async def test_path_can_name_a_folder_that_is_searched_by_default(tree: Tree) -> None:
+    tree.put("Build/a.txt", "needle\n")
+    assert _rows(await tree.grep("needle")) == ["Build/a.txt:1: needle"]
+    assert _rows(await tree.grep("needle", path="Build")) == ["Build/a.txt:1: needle"]
+
+
+async def test_errors_do_not_show_where_the_folder_is(tree: Tree) -> None:
+    tree.put("a.txt", "needle\n")
+    for path in ("x" * 300, "x" * 300 + "/a.txt"):
+        for result in (await tree.grep("needle", path=path), await tree.find("*", path=path)):
+            assert tree.root.name not in result
+            assert str(tree.root.parent) not in result
 
 
 async def test_missing_path_is_said_plainly(tree: Tree) -> None:

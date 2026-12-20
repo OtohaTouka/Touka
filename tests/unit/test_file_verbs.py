@@ -390,3 +390,15 @@ async def test_vault_bridge_injects_resource_proxy_and_anchors_agent_id(monkeypa
     assert captured["resource_proxy"] is resource_manager  # DI 注入（記憶引擎唯一路徑源）
     assert captured["agent_id"] == "RealVaultAgent"  # 呼叫者傳入的偽 agent_id 被驗證身分蓋掉
     assert captured["vault"] == "personal" and captured["action"] == "list"
+
+@pytest.mark.parametrize("action", ["insert", "undo", "write", "str_replace", "delete"])
+async def test_old_vault_shim_never_changes_the_soul_folder(monkeypatch, action):
+    """soul 唯讀在引擎之前就擋：ADR-0363 搬進引擎的 insert、undo 也一樣。"""
+    engine = AsyncMock(return_value="Success")
+    monkeypatch.setattr(vault_bridge, "memory_vault_impl", engine)
+    ident = AgentIdentity.for_role(agent_id="RealVaultAgent", role="Base")
+    res = await vault_bridge.vault_tools(
+        vault="soul", action=action, path="soul.md", line=1, text="x", identity=ident
+    )
+    assert "read-only" in res
+    engine.assert_not_awaited()

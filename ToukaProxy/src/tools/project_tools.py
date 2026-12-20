@@ -40,13 +40,13 @@ _CHANGE_EVENTS = {
     "undo": ("write", "Wrote to"),
     "delete": ("delete", "Deleted"),
 }
-_FIND_OPTIONS = ("limit", "offset")
-_GREP_OPTIONS = ("regex", "case_sensitive", "glob", "context", *_FIND_OPTIONS)
+FIND_OPTIONS = ("path", "limit", "offset")
+GREP_OPTIONS = ("regex", "case_sensitive", "glob", "context", *FIND_OPTIONS)
 
 
-def _given(kwargs: dict[str, Any], names: tuple[str, ...]) -> dict[str, Any]:
-    """呼叫端有給的選填參數；沒給的用引擎的預設."""
-    return {name: kwargs[name] for name in names if name in kwargs}
+def given(kwargs: dict[str, Any], names: tuple[str, ...]) -> dict[str, Any]:
+    """有給的選填參數（範圍與型別由引擎檢查）；沒給的用引擎的預設."""
+    return {name: kwargs[name] for name in names if kwargs.get(name) is not None}
 
 
 async def _run_change(
@@ -56,10 +56,10 @@ async def _run_change(
     common = {"root_is_real": agent, "journal": kwargs.get("journal")}
     if action in {"write", "append"}:
         mode = "a" if action == "append" else "w"
-        common |= _given(kwargs, ("create_only",))
+        common |= given(kwargs, ("create_only",))
         return await core_write(path, root, content=kwargs.get("content"), mode=mode, **common)
     if action == "str_replace":
-        common |= _given(kwargs, ("replace_all",))
+        common |= given(kwargs, ("replace_all",))
         old_str, new_str = kwargs.get("old_str"), kwargs.get("new_str")
         return await core_str_replace(path, root, old_str=old_str, new_str=new_str, **common)
     if action == "insert":
@@ -120,13 +120,14 @@ async def project_tools(action: str, path: str | None = None, **kwargs: Any) -> 
             return await core_list(
                 path or ".", root_bound, max_depth=kwargs.get("max_depth", 2), root_is_real=agent
             )
-        area = {"path": path or "", "root_is_real": agent}
         if action == "find":
-            options = _given(kwargs, _FIND_OPTIONS)
-            return await core_find(kwargs.get("pattern", "*"), root_bound, **area, **options)
+            options = given({**kwargs, "path": path}, FIND_OPTIONS)
+            pattern = kwargs.get("pattern", "*")
+            return await core_find(pattern, root_bound, root_is_real=agent, **options)
         if action == "grep":
-            options = _given(kwargs, _GREP_OPTIONS)
-            return await core_grep(kwargs.get("query", ""), root_bound, **area, **options)
+            options = given({**kwargs, "path": path}, GREP_OPTIONS)
+            query = kwargs.get("query", "")
+            return await core_grep(query, root_bound, root_is_real=agent, **options)
     except Exception as e:
         logger.exception("🔥 Error in project_tools execution")
         return f"Error executing {action}: {str(e)}"

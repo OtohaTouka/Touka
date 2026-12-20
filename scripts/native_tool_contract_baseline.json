@@ -2545,29 +2545,11 @@
         "reads": [],
         "dynamic": []
       },
-      "_SearchArea._target": {
-        "parameters": [
-          "self",
-          "rel"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
       "_SearchArea.read": {
         "parameters": [
           "self",
           "rel",
           "size"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
-      "_SearchArea.size_of": {
-        "parameters": [
-          "self",
-          "rel"
         ],
         "kwargs": null,
         "reads": [],
@@ -2581,7 +2563,38 @@
         "reads": [],
         "dynamic": []
       },
-      "_SearchArea._kind": {
+      "_reason": {
+        "parameters": [
+          "error"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_explained": {
+        "parameters": [
+          "doing"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "kwargs",
+            "path"
+          ]
+        ],
+        "dynamic": [
+          "Name(id='kwargs', ctx=Load())"
+        ]
+      },
+      "_SearchArea._is_missing": {
+        "parameters": [
+          "self"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_SearchArea._file_size": {
         "parameters": [
           "self"
         ],
@@ -3041,8 +3054,15 @@
           "pattern",
           "window",
           "files",
-          "size_of",
           "stop"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_expanded_chars": {
+        "parameters": [
+          "bare"
         ],
         "kwargs": null,
         "reads": [],
@@ -4656,15 +4676,6 @@
         ],
         "dynamic": []
       },
-      "_given": {
-        "parameters": [
-          "kwargs",
-          "names"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
       "_preview": {
         "parameters": [
           "journal"
@@ -5162,19 +5173,9 @@
           ]
         ],
         "dynamic": [
-          "Name(id='area', ctx=Load())",
           "Name(id='kwargs', ctx=Load())",
           "Name(id='options', ctx=Load())"
         ]
-      },
-      "_given": {
-        "parameters": [
-          "kwargs",
-          "names"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
       },
       "_run_change": {
         "parameters": [
@@ -5214,6 +5215,15 @@
         "dynamic": [
           "Name(id='common', ctx=Load())"
         ]
+      },
+      "given": {
+        "parameters": [
+          "kwargs",
+          "names"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
       }
     },
     "ToukaProxy/src/tools/subagent_tools.py": {

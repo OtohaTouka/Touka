@@ -29,7 +29,7 @@ from typing import Any
 from memory_server.tools.file_journal import FileJournal, JournalStore
 from memory_server.tools.file_op_args import FileOpError
 from src.services import tool_errors
-from src.tools.project_tools import project_tools
+from src.tools.project_tools import FIND_OPTIONS, GREP_OPTIONS, given, project_tools
 from src.tools.vault_tools import incognito_scope_error, subagent_scope_error, vault_tools
 from src.utils.auth_mode import INCOGNITO_HIDDEN_VAULTS, incognito_hides_vault
 from src.utils.presence import SUBAGENT_UNWRITABLE_VAULTS, subagent_cannot_write
@@ -182,21 +182,12 @@ async def verb_list(
     return await _dispatch(scope, "list", params, _clean(kwargs))
 
 
-_FIND_OPTIONS = ("path", "limit", "offset")
-_GREP_OPTIONS = ("regex", "case_sensitive", "glob", "context", *_FIND_OPTIONS)
-
-
-def _given(kwargs: dict[str, Any], names: tuple[str, ...]) -> dict[str, Any]:
-    """模型有給的選填參數（範圍與型別由引擎檢查）；沒給的用引擎的預設。"""
-    return {name: kwargs[name] for name in names if kwargs.get(name) is not None}
-
-
 async def verb_find(scope: str, pattern: str, **kwargs: Any) -> Any:
     """按檔名模式搜尋檔案。"""
     err = _scope_error(scope, "find", write=False, context=kwargs)
     if err:
         return err
-    params = {"pattern": pattern, **_given(kwargs, _FIND_OPTIONS)}
+    params = {"pattern": pattern, **given(kwargs, FIND_OPTIONS)}
     return await _dispatch(scope, "find", params, _clean(kwargs))
 
 
@@ -205,7 +196,7 @@ async def verb_grep(scope: str, query: str, **kwargs: Any) -> Any:
     err = _scope_error(scope, "grep", write=False, context=kwargs)
     if err:
         return err
-    params = {"query": query, **_given(kwargs, _GREP_OPTIONS)}
+    params = {"query": query, **given(kwargs, GREP_OPTIONS)}
     return await _dispatch(scope, "grep", params, _clean(kwargs))
 
 

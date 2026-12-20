@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import errno
+import functools
 import logging
 import re
 import threading
@@ -29,7 +30,7 @@ from memory_server.tools.file_op_args import (
     whole_number,
 )
 from memory_server.tools.file_search import DEFAULT_LIMIT, Grep, Window, run_find
-from memory_server.tools.file_text import FileText, is_binary, refuse_binary
+from memory_server.tools.file_text import BOM, FileText, is_binary, refuse_binary
 from memory_server.utils.drive_bound import same_drive
 from memory_server.utils.no_follow import (
     LINK_REFUSED_MESSAGE,
@@ -46,9 +47,11 @@ from memory_server.utils.no_follow import (
 from memory_server.utils.zone_paths import ZonePath, ZoneSegmentError
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Awaitable, Callable, Iterator
 
     from memory_server.tools.file_journal import FileJournal
+
+    type _Action = Callable[..., Awaitable[str]]
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +59,35 @@ logger = logging.getLogger(__name__)
 class PathGuardError(Exception):
     """路徑安全守衛異常：當嘗試存取沙盒外的路徑時拋出。"""
     pass
+
+
+def _reason(error: Exception) -> str:
+    """給模型看的原因；系統錯誤的全文帶著絕對路徑，只留說明."""
+    return error.strerror if isinstance(error, OSError) and error.strerror else str(error)
+
+
+def _explained(doing: str) -> Callable[[_Action], _Action]:
+    """動作丟的例外換成一句錯誤；``doing`` 裡的 ``{}`` 是路徑."""
+
+    def wrap(action: _Action) -> _Action:
+        @functools.wraps(action)
+        async def run(*args: Any, **kwargs: Any) -> str:
+            what = doing.format(args[0] if args else kwargs.get("path"))
+            try:
+                return await action(*args, **kwargs)
+            except FileOpRefusedError as e:
+                return e.result
+            except LinkRefusedError:
+                logger.warning("Refused %s: the path goes through a link", what)
+                reason = LINK_REFUSED_MESSAGE
+            except Exception as e:
+                logger.exception("Error %s", what)
+                reason = _reason(e)
+            return f"Error {what}: {reason}"
+
+        return run
+
+    return wrap
 
 
 def _enforce_root_bound(
@@ -102,7 +134,7 @@ def _enforce_root_bound(
         target = Path(target_path_str)
         target = (root / target).resolve() if not target.is_absolute() else target.resolve()
     except Exception as e:
-        msg = f"Invalid path: {e}"
+        msg = f"Invalid path: {_reason(e)}"
         raise PathGuardError(msg) from e
 
     try:
@@ -184,7 +216,11 @@ def _read_bytes(target: Path | ZonePath, resource_proxy: Any, size: int = -1) ->
 def _write(
     target: Path | ZonePath, content: str, resource_proxy: Any, *, append: bool = False
 ) -> None:
-    """寫入或追加文字（換行照原文）、不跟隨連結."""
+    """寫入或追加文字（換行照原文）、不跟隨連結；存不成 UTF-8 的在動到檔案之前就拒絕."""
+    try:
+        content.encode("utf-8")
+    except UnicodeEncodeError:
+        refuse("The text has half of a character (a lone surrogate), so it cannot be saved.")
     if isinstance(target, ZonePath):
         if append:
             resource_proxy.zone_append_text(target, content, newline="")
@@ -200,12 +236,11 @@ def _write(
 
 def _regular_files(
     root: Path | ZonePath, skipped: frozenset[str], resource_proxy: Any
-) -> Iterator[tuple[str, int | None]]:
-    """``root`` 底下一般檔案的（相對 POSIX 路徑, 位元組數）；直接 I/O 時邊走邊給、沒有大小.
+) -> Iterator[tuple[str, int]]:
+    """``root`` 底下一般檔案的（相對 POSIX 路徑, 位元組數）；直接 I/O 時邊走邊給.
 
     不進入、不列出連結；路徑任一段在 ``skipped`` 就略過。同層依名稱排序，翻頁才接得上。
     """
-    files: Iterator[tuple[str, int | None]]
     if isinstance(root, ZonePath):
         rows = resource_proxy.zone_stat_files(root, exclude_names=skipped)
         files = ((rel, size) for rel, size, _mtime in rows)
@@ -215,7 +250,7 @@ def _regular_files(
         files = ((rel, size) for rel, size, _mtime in rows)
     else:
         ensure_no_links(root)
-        files = ((rel, None) for rel, _path in iter_regular_files(root, skipped))
+        files = iter_regular_files(root, skipped)
     for rel, size in files:
         if not skipped.intersection(PurePosixPath(rel).parts):
             yield rel, size
@@ -225,6 +260,7 @@ def _missing_file(path: str) -> str:
     return f"Error: File not found or is a directory: {path}"
 
 
+@_explained("reading file '{}'")
 async def core_read(
     path: str, 
     root_bound: str | ZonePath, 
@@ -250,38 +286,28 @@ async def core_read(
     Returns:
         str: 檔案內容或錯誤訊息。
     """
-    try:
-        safe_path = _place(path, root_bound, root_is_real, resource_proxy)
-        if _not_a_file(safe_path, resource_proxy):
-            return _missing_file(path)
-        raw = _read_bytes(safe_path, resource_proxy)
-        refuse_binary(path, raw)
-        text = FileText.decode(raw)
-        log = as_journal(journal)
-        if log:
-            log.saw(safe_path, raw)
-        lines = text.shown.splitlines(True)
+    safe_path = _place(path, root_bound, root_is_real, resource_proxy)
+    if _not_a_file(safe_path, resource_proxy):
+        return _missing_file(path)
+    raw = _read_bytes(safe_path, resource_proxy)
+    refuse_binary(path, raw)
+    text = FileText.decode(raw)
+    log = as_journal(journal)
+    if log:
+        log.saw(safe_path, raw)
+    lines = text.shown.splitlines(True)
 
-        total_lines = len(lines)
-        start = max(0, offset)
-        end = total_lines if limit == -1 else min(total_lines, start + limit)
+    total_lines = len(lines)
+    start = max(0, offset)
+    end = total_lines if limit == -1 else min(total_lines, start + limit)
 
-        content = "".join(lines[start:end])
-        note = " (not valid UTF-8: unreadable bytes are replaced, editing is refused)"
-        header = (
-            f"--- Read {path} (Lines {start+1} to {end} of {total_lines}) ---"
-            f"{note if text.lossy else ''}\n"
-        )
-    except FileOpRefusedError as e:
-        return e.result
-    except LinkRefusedError:
-        logger.warning("Refused to read %s: the path goes through a link", path)
-        return f"Error reading file '{path}': {LINK_REFUSED_MESSAGE}"
-    except Exception as e:
-        logger.exception("Error reading %s", path)
-        return f"Error reading file '{path}': {str(e)}"
-    else:
-        return header + content
+    content = "".join(lines[start:end])
+    note = " (not valid UTF-8: unreadable bytes are replaced, editing is refused)"
+    header = (
+        f"--- Read {path} (Lines {start+1} to {end} of {total_lines}) ---"
+        f"{note if text.lossy else ''}\n"
+    )
+    return header + content
 
 
 def _refuse_stale(log: FileJournal | None, target: Path | ZonePath, raw: bytes, path: str) -> None:
@@ -308,9 +334,12 @@ def _replacement(before: bytes | None, content: str) -> str:
     if before is None or is_binary(before):
         return content
     text = FileText.decode(before)
-    return content if text.lossy else text.with_body(text.fit(content))
+    if text.lossy:
+        return content
+    return text.with_body(text.fit(content.removeprefix(BOM) if text.bom else content))
 
 
+@_explained("writing file '{}'")
 async def core_write(
     path: str, 
     root_bound: str | ZonePath, 
@@ -338,41 +367,32 @@ async def core_write(
     Returns:
         str: 執行結果。
     """
-    try:
-        if not isinstance(content, str):
-            refuse("'content' must be text.")
-        log = as_journal(journal)
-        safe_path = _place(path, root_bound, root_is_real, resource_proxy)
-        exists = not _not_a_file(safe_path, resource_proxy)
-        if exists and create_only:
-            refuse(
-                f"'{path}' already exists; create_only refuses to overwrite.",
-                hint="Use mode=overwrite to replace it, or edit for in-place changes.",
-            )
-        before = _read_bytes(safe_path, resource_proxy) if exists else None
-        if mode == 'a':
-            added = _addition(path, before, content)
-            _write(safe_path, added, resource_proxy, append=True)
-            after = (before or b"").decode("utf-8") + added
-            action = "Appended to"
-        else:
-            if before is not None:
-                _refuse_stale(log, safe_path, before, path)
-            after = _replacement(before, content)
-            _write(safe_path, after, resource_proxy)
-            action = "Wrote to"
-        if log:
-            log.wrote(safe_path, before, after, whole=mode != 'a')
-    except FileOpRefusedError as e:
-        return e.result
-    except LinkRefusedError:
-        logger.warning("Refused to write %s: the path goes through a link", path)
-        return f"Error writing file '{path}': {LINK_REFUSED_MESSAGE}"
-    except Exception as e:
-        logger.exception("Error writing %s", path)
-        return f"Error writing file '{path}': {str(e)}"
+    if not isinstance(content, str):
+        refuse("'content' must be text.")
+    log = as_journal(journal)
+    safe_path = _place(path, root_bound, root_is_real, resource_proxy)
+    exists = not _not_a_file(safe_path, resource_proxy)
+    if exists and create_only:
+        refuse(
+            f"'{path}' already exists; create_only refuses to overwrite.",
+            hint="Use mode=overwrite to replace it, or edit for in-place changes.",
+        )
+    before = _read_bytes(safe_path, resource_proxy) if exists else None
+    if mode == 'a':
+        written = _addition(path, before, content)
+        _write(safe_path, written, resource_proxy, append=True)
+        after = (before or b"").decode("utf-8") + written
+        action = "Appended to"
     else:
-        return f"Success: {action} {path}"
+        if before is not None:
+            _refuse_stale(log, safe_path, before, path)
+        written = after = _replacement(before, content)
+        _write(safe_path, written, resource_proxy)
+        action = "Wrote to"
+    if log:
+        log.wrote(safe_path, before, after, whole=mode != 'a')
+    kept = "\r\n" in written and "\r\n" not in content
+    return f"Success: {action} {path}{' (kept its CRLF line endings)' if kept else ''}"
 
 
 def _change_file(
@@ -414,6 +434,11 @@ def _replaced(
 ) -> tuple[str, int, int]:
     """替換後的內容；不是剛好一個地方時，沒有說要全部替換就拒絕."""
     old, new = text.fit(old_str), text.fit(new_str)
+    if old == new:
+        refuse(
+            f"{path} uses CRLF line endings and edit keeps them, so this would change nothing.",
+            hint="Use a command to change the line endings of a file.",
+        )
     count, lines = _match_lines(text.body, old)
     if not count:
         missing = f"String '{old_str}' not found in {path}."
@@ -433,6 +458,7 @@ def _replaced(
     return text.body.replace(old, new), lines[0], text.body.count(old)
 
 
+@_explained("replacing in '{}'")
 async def core_str_replace(
     path: str, 
     root_bound: str | ZonePath, 
@@ -460,30 +486,20 @@ async def core_str_replace(
     Returns:
         str: 執行結果。
     """
-    try:
-        if not old_str:
-            refuse("The text to replace is empty.")
-        if old_str == new_str:
-            refuse("The new text is the same as the old text, so there is nothing to change.")
-        safe_path = _place(path, root_bound, root_is_real, resource_proxy)
-        if _not_a_file(safe_path, resource_proxy):
-            return f"Error: File not found: {path}"
-        everywhere = as_flag(replace_all)
-        done = _change_file(
-            path, safe_path, resource_proxy, journal,
-            lambda text: _replaced(path, text, old_str, new_str, everywhere=everywhere),
-        )
-    except FileOpRefusedError as e:
-        return e.result
-    except LinkRefusedError:
-        logger.warning("Refused to edit %s: the path goes through a link", path)
-        return f"Error replacing in '{path}': {LINK_REFUSED_MESSAGE}"
-    except Exception as e:
-        logger.exception("Error replacing in %s", path)
-        return f"Error replacing in '{path}': {str(e)}"
-    else:
-        where = f" ({done.places} places)" if done.places > 1 else ""
-        return f"Success: Replaced '{old_str}' in {path}{where}"
+    if not old_str:
+        refuse("The text to replace is empty.")
+    if old_str == new_str:
+        refuse("The new text is the same as the old text, so there is nothing to change.")
+    safe_path = _place(path, root_bound, root_is_real, resource_proxy)
+    if _not_a_file(safe_path, resource_proxy):
+        return f"Error: File not found: {path}"
+    everywhere = as_flag(replace_all)
+    done = _change_file(
+        path, safe_path, resource_proxy, journal,
+        lambda text: _replaced(path, text, old_str, new_str, everywhere=everywhere),
+    )
+    where = f" ({done.places} places)" if done.places > 1 else ""
+    return f"Success: Replaced '{old_str}' in {path}{where}"
 
 
 def _inserted(text: FileText, line: int, addition: str) -> tuple[str, int, int]:
@@ -498,6 +514,7 @@ def _inserted(text: FileText, line: int, addition: str) -> tuple[str, int, int]:
     return "".join(lines), index + 1, 1
 
 
+@_explained("inserting into '{}'")
 async def core_insert(
     path: str,
     root_bound: str | ZonePath,
@@ -509,31 +526,24 @@ async def core_insert(
     **_kwargs: Any,
 ) -> str:
     """在第 ``line`` 行插入文字（參數同 ``core_str_replace``）."""
-    try:
-        number = max(1, whole_number("line", line, 0))
-        safe_path = _place(path, root_bound, root_is_real, resource_proxy)
-        if _not_a_file(safe_path, resource_proxy):
-            refuse(
-                f"File not found: {path}",
-                NOT_FOUND,
-                "Use write with mode=create_only to create it first.",
-            )
-        done = _change_file(
-            path, safe_path, resource_proxy, journal,
-            lambda content: _inserted(content, number, str(text)),
+    if not isinstance(text, str):
+        refuse("'text' must be text.")
+    number = max(1, whole_number("line", line, 0))
+    safe_path = _place(path, root_bound, root_is_real, resource_proxy)
+    if _not_a_file(safe_path, resource_proxy):
+        refuse(
+            f"File not found: {path}",
+            NOT_FOUND,
+            "Use write with mode=create_only to create it first.",
         )
-    except FileOpRefusedError as e:
-        return e.result
-    except LinkRefusedError:
-        logger.warning("Refused to insert into %s: the path goes through a link", path)
-        return f"Error inserting into '{path}': {LINK_REFUSED_MESSAGE}"
-    except Exception as e:
-        logger.exception("Error inserting into %s", path)
-        return f"Error inserting into '{path}': {str(e)}"
-    else:
-        return f"Success: Inserted text at line {done.line} of {path}"
+    done = _change_file(
+        path, safe_path, resource_proxy, journal,
+        lambda content: _inserted(content, number, text),
+    )
+    return f"Success: Inserted text at line {done.line} of {path}"
 
 
+@_explained("undoing in '{}'")
 async def core_undo(
     path: str,
     root_bound: str | ZonePath,
@@ -543,37 +553,29 @@ async def core_undo(
     **_kwargs: Any,
 ) -> str:
     """復原這段對話對這個檔最近一次的 ``str_replace`` 或 ``insert``."""
-    try:
-        log = as_journal(journal)
-        safe_path = _place(path, root_bound, root_is_real, resource_proxy)
-        before = log.undoable(safe_path) if log else None
-        if log is None or before is None:
-            refuse(
-                f"There is no edit or insert of '{path}' in this conversation to undo.",
-                NOT_FOUND,
-                "Read the file, then edit it to fix it.",
-            )
-        missing = _not_a_file(safe_path, resource_proxy)
-        now = b"" if missing else _read_bytes(safe_path, resource_proxy)
-        if missing or log.changed_since_edit(safe_path, now):
-            refuse(
-                f"'{path}' was changed since that edit, so undoing it would lose the change.",
-                hint="Read the file, then edit it to fix it.",
-            )
-        _write(safe_path, before, resource_proxy)
-        log.undone(safe_path, now, before)
-    except FileOpRefusedError as e:
-        return e.result
-    except LinkRefusedError:
-        logger.warning("Refused to undo in %s: the path goes through a link", path)
-        return f"Error undoing in '{path}': {LINK_REFUSED_MESSAGE}"
-    except Exception as e:
-        logger.exception("Error undoing in %s", path)
-        return f"Error undoing in '{path}': {str(e)}"
-    else:
-        return f"Success: Reverted last edit for {path}."
+    log = as_journal(journal)
+    safe_path = _place(path, root_bound, root_is_real, resource_proxy)
+    before = log.undoable(safe_path) if log else None
+    if log is None or before is None:
+        refuse(
+            f"There is no edit or insert of '{path}' in this conversation that can be undone.",
+            NOT_FOUND,
+            "Only the latest one is kept, until Touka restarts, and not if it is too large. "
+            "Read the file, then edit it to fix it.",
+        )
+    missing = _not_a_file(safe_path, resource_proxy)
+    now = b"" if missing else _read_bytes(safe_path, resource_proxy)
+    if missing or log.changed_since_edit(safe_path, now):
+        refuse(
+            f"'{path}' was changed since that edit, so undoing it would lose the change.",
+            hint="Read the file, then edit it to fix it.",
+        )
+    _write(safe_path, before, resource_proxy)
+    log.undone(safe_path, now, before)
+    return f"Success: Reverted last edit for {path}."
 
 
+@_explained("deleting file '{}'")
 async def core_delete(
     path: str, 
     root_bound: str | ZonePath, 
@@ -583,29 +585,22 @@ async def core_delete(
     **_kwargs: Any
 ) -> str:
     """安全刪除檔案."""
-    try:
-        safe_path = _place(path, root_bound, root_is_real, resource_proxy)
-        if _not_a_file(safe_path, resource_proxy):
-            return f"Error: File not found: {path}"
-        if isinstance(safe_path, ZonePath):
-            resource_proxy.zone_remove_file(safe_path, missing_ok=False)
-        elif resource_proxy:
-            resource_proxy.remove_file_no_follow(str(safe_path))
-        else:
-            remove_no_follow(safe_path)
-        log = as_journal(journal)
-        if log:
-            log.forget(safe_path)
-    except LinkRefusedError:
-        logger.warning("Refused to delete %s: the path goes through a link", path)
-        return f"Error deleting file '{path}': {LINK_REFUSED_MESSAGE}"
-    except Exception as e:
-        logger.exception("Error deleting %s", path)
-        return f"Error deleting file '{path}': {str(e)}"
+    safe_path = _place(path, root_bound, root_is_real, resource_proxy)
+    if _not_a_file(safe_path, resource_proxy):
+        return f"Error: File not found: {path}"
+    if isinstance(safe_path, ZonePath):
+        resource_proxy.zone_remove_file(safe_path, missing_ok=False)
+    elif resource_proxy:
+        resource_proxy.remove_file_no_follow(str(safe_path))
     else:
-        return f"Success: Deleted {path}"
+        remove_no_follow(safe_path)
+    log = as_journal(journal)
+    if log:
+        log.forget(safe_path)
+    return f"Success: Deleted {path}"
 
 
+@_explained("listing {}")
 async def core_list(
     path: str, 
     root_bound: str | ZonePath, 
@@ -616,26 +611,20 @@ async def core_list(
     **_kwargs: Any
 ) -> str:
     """以 Tree 結構列出目錄內容（exclude：額外隱藏的名稱，預設不額外隱藏；連結只列名稱、不進入）."""
-    try:
-        safe_path = _place(path, root_bound, root_is_real, resource_proxy)
-        if isinstance(safe_path, ZonePath):
-            return "\n".join(resource_proxy.zone_list(safe_path, max_depth, exclude=exclude))
-        _check_no_links(safe_path, resource_proxy)
+    safe_path = _place(path, root_bound, root_is_real, resource_proxy)
+    if isinstance(safe_path, ZonePath):
+        return "\n".join(resource_proxy.zone_list(safe_path, max_depth, exclude=exclude))
+    _check_no_links(safe_path, resource_proxy)
 
-        if resource_proxy and hasattr(resource_proxy, "list_directory"):
-            lines = resource_proxy.list_directory(str(safe_path), max_depth, exclude=exclude)
-            return "\n".join(lines)
-            
-        # 沒有 proxy（專案工具）：走訪本身不跟隨連結、代理人資料夾剪掉（ADR-0332）
-        if not safe_path.is_dir():
-            return f"Error: Directory not found: {path}"
-        tree = tree_lines(safe_path, max_depth, LIST_HIDDEN | exclude)
-        return "\n".join([f"📁 {path or '/'}:", *tree])
+    if resource_proxy and hasattr(resource_proxy, "list_directory"):
+        lines = resource_proxy.list_directory(str(safe_path), max_depth, exclude=exclude)
+        return "\n".join(lines)
 
-    except LinkRefusedError:
-        return f"Error listing {path}: {LINK_REFUSED_MESSAGE}"
-    except Exception as e:
-        return f"Error listing {path}: {str(e)}"
+    # 沒有 proxy（專案工具）：走訪本身不跟隨連結、代理人資料夾剪掉（ADR-0332）
+    if not safe_path.is_dir():
+        return f"Error: Directory not found: {path}"
+    tree = tree_lines(safe_path, max_depth, LIST_HIDDEN | exclude)
+    return "\n".join([f"📁 {path or '/'}:", *tree])
 
 
 _FIND_SKIPPED = frozenset({'.git', 'node_modules', '__pycache__'})
@@ -661,16 +650,17 @@ class _SearchArea:
         if start:
             self.start = _place(start, root_bound, root_is_real, resource_proxy)
             self.prefix = self._prefix()
-        # 走訪比的是名稱、起點自己不會被比到；不分大小寫比，同一個資料夾的另一種寫法也擋
-        if {part.casefold() for part in self.prefix} & {name.casefold() for name in skipped}:
+        # 走訪比的是名稱、起點自己不會被比到；``.`` 開頭的不分大小寫，另一種寫法也擋
+        hidden = {name.casefold() for name in skipped if name.startswith(".")}
+        if any(part in skipped or part.casefold() in hidden for part in self.prefix):
             refuse(
                 f"'{start}' is in a folder that is not searched.",
                 hint="Read a file there directly with read or list.",
             )
-        kind = self._kind() if self.prefix else "dir"
-        if kind == "missing":
+        # 起點是連結或其他東西時當成資料夾走訪，走訪會拒絕
+        self.size = self._file_size() if self.prefix else None
+        if self.size is None and self.prefix and self._is_missing():
             refuse(f"'{start}' does not exist.", NOT_FOUND)
-        self.is_file = kind == "file"
 
     def _prefix(self) -> tuple[str, ...]:
         """起點相對根的段落."""
@@ -681,40 +671,34 @@ class _SearchArea:
             raise LinkRefusedError(errno.ELOOP, message, str(self.root))
         return self.start.relative_to(self.root).parts
 
-    def _kind(self) -> str:
-        """起點是 ``missing``、``file``，或其他；其他當成資料夾走訪，是連結時走訪會拒絕."""
+    def _is_missing(self) -> bool:
         if isinstance(self.start, ZonePath):
-            return self.proxy.zone_kind(self.start)
-        _check_no_links(self.start, self.proxy)
-        if lstat_no_follow(self.start) is None:
-            return "missing"
-        return "dir" if _not_a_file(self.start, self.proxy) else "file"
+            return self.proxy.zone_kind(self.start) == "missing"
+        return lstat_no_follow(self.start) is None
 
-    def files(self) -> Iterator[tuple[str, int | None]]:
-        """（相對根的 POSIX 路徑, 位元組數或 None）."""
-        if self.is_file:
-            yield "/".join(self.prefix), None
+    def _file_size(self) -> int | None:
+        """起點是一個檔案時的位元組數；不是檔案是 None."""
+        if _not_a_file(self.start, self.proxy):
+            return None
+        if isinstance(self.start, ZonePath):
+            return len(_read_bytes(self.start, self.proxy))
+        info = lstat_no_follow(self.start)
+        return info.st_size if info else None
+
+    def files(self) -> Iterator[tuple[str, int]]:
+        """（相對根的 POSIX 路徑, 位元組數）."""
+        if self.size is not None:
+            yield "/".join(self.prefix), self.size
             return
         for rel, size in _regular_files(self.start, self.skipped, self.proxy):
             yield "/".join((*self.prefix, rel)), size
 
-    def _target(self, rel: str) -> Path | ZonePath:
-        parts = rel.split("/")
-        if isinstance(self.root, ZonePath):
-            return self.root.child(*parts)
-        return self.root.joinpath(*parts)
-
     def read(self, rel: str, size: int) -> bytes:
         """讀一個檔的開頭；走訪之後才換成連結的讀不到."""
-        return _read_bytes(self._target(rel), self.proxy, size)
-
-    def size_of(self, rel: str) -> int | None:
-        """走訪沒給大小時才問；不見了是 None."""
-        target = self._target(rel)
-        if isinstance(target, ZonePath):
-            return len(self.read(rel, -1))
-        info = lstat_no_follow(target)
-        return None if info is None else info.st_size
+        parts = rel.split("/")
+        zone = isinstance(self.root, ZonePath)
+        target = self.root.child(*parts) if zone else self.root.joinpath(*parts)
+        return _read_bytes(target, self.proxy, size)
 
 
 async def _search(work: Callable[[threading.Event], str]) -> str:
@@ -726,6 +710,7 @@ async def _search(work: Callable[[threading.Event], str]) -> str:
         stop.set()
 
 
+@_explained("finding files")
 async def core_find(
     pattern: str, 
     root_bound: str | ZonePath, 
@@ -741,20 +726,12 @@ async def core_find(
 
     比對方式同 ``root.rglob(pattern)``；不進入、也不列出連結。
     """
-    try:
-        window = Window.of(limit, offset)
-        area = _SearchArea(root_bound, path, _FIND_SKIPPED | exclude, resource_proxy, root_is_real)
-        return await _search(
-            lambda stop: run_find(pattern, window, area.files(), area.size_of, stop)
-        )
-    except FileOpRefusedError as e:
-        return e.result
-    except LinkRefusedError:
-        return f"Error finding files: {LINK_REFUSED_MESSAGE}"
-    except Exception as e:
-        return f"Error finding files: {str(e)}"
+    window = Window.of(limit, offset)
+    area = _SearchArea(root_bound, path, _FIND_SKIPPED | exclude, resource_proxy, root_is_real)
+    return await _search(lambda stop: run_find(pattern, window, area.files(), stop))
 
 
+@_explained("executing grep")
 async def core_grep(
     query: str, 
     root_bound: str | ZonePath, 
@@ -769,13 +746,5 @@ async def core_grep(
     ``path`` 只找這個資料夾或檔案；``options`` 是 ``regex``、``case_sensitive``、``glob``、
     ``context``、``limit``、``offset``（``file_search.Grep``），其他鍵不看。
     """
-    try:
-        grep = Grep.of(query, options)
-        area = _SearchArea(root_bound, path, _GREP_SKIPPED | exclude, resource_proxy, root_is_real)
-        return await _search(lambda stop: grep.run(area.files(), area.read, stop))
-    except FileOpRefusedError as e:
-        return e.result
-    except LinkRefusedError:
-        return f"Error executing grep: {LINK_REFUSED_MESSAGE}"
-    except Exception as e:
-        return f"Error executing grep: {str(e)}"
+    area = _SearchArea(root_bound, path, _GREP_SKIPPED | exclude, resource_proxy, root_is_real)
+    return await _search(lambda stop: Grep.of(query, options).run(area.files(), area.read, stop))

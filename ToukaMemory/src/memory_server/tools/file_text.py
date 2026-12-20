@@ -72,7 +72,7 @@ class FileText:
 
     def with_body(self, body: str) -> str:
         """換掉內容後整個檔案的文字（BOM 照原本的）."""
-        return f"{BOM}{body.removeprefix(BOM)}" if self.bom else body
+        return f"{BOM}{body}" if self.bom else body
 
     def refuse_lossy(self, path: str) -> None:
         """不是 UTF-8 的檔案不改：替代字元寫回去就救不回來."""

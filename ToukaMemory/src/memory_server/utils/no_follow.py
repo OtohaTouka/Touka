@@ -1250,8 +1250,8 @@ def rglob_match(rel: str, pattern: str) -> bool:
 
 def iter_regular_files(
     root: Path, exclude_names: frozenset[str] = frozenset()
-) -> Iterator[tuple[str, Path]]:
-    """遞迴列出 ``root`` 底下的一般檔案（相對 POSIX 路徑, 路徑），同層依名稱排序。
+) -> Iterator[tuple[str, int]]:
+    """遞迴列出 ``root`` 底下的一般檔案（相對 POSIX 路徑, 位元組數），同層依名稱排序。
 
     建在 ``walk_pruned`` 上：不進入、也不列出 symlink 與 junction，讀不到的資料夾（含根）不進入，
     代理人資料夾剪掉；``exclude_names`` 依資料夾名稱在任何深度剪除。根或上層是連結照樣拒絕。
@@ -1262,7 +1262,7 @@ def iter_regular_files(
     try:
         for entry in walk:
             if entry.kind == "file":
-                yield "/".join(entry.parts), root.joinpath(*entry.parts)
+                yield "/".join(entry.parts), entry.info.st_size
     except LinkRefusedError:
         raise
     except OSError:

@@ -1,14 +1,14 @@
 """檔案搜尋的比對、翻頁與排版（ADR-0363）；走訪和讀檔由 ``core_file_ops`` 給.
 
-規則式由模型寫。``regex`` 套件的比對可以設時間上限，但有兩種樣式它自己擋不住，先在這裡拒絕：
-重複次數乘起來太大（編譯時就展開，編譯沒有時間上限）、遞迴（會吃光記憶體）。``(?x)`` 也拒絕：
-它讓 ``{}`` 裡可以夾空白與註解，次數就看不準。每一行只拿開頭一段去比，記憶體才有上限。
+規則式由模型寫。``regex`` 套件的比對可以設時間上限，但有些樣式它自己擋不住，先在這裡拒絕：
+展開後太大（編譯時就把重複的部分複製好，會卡死、吃光記憶體，或讓整個行程結束）、遞迴（會吃光
+記憶體）。``(?x)`` 也拒絕：它讓 ``{}`` 裡可以夾空白與註解，次數就看不準。每一行只拿開頭一段去比，
+記憶體才有上限。
 """
 
 from __future__ import annotations
 
 import logging
-import math
 import time
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
@@ -33,7 +33,7 @@ MAX_LIMIT = 200
 MAX_CONTEXT = 5
 MAX_FILE_BYTES = 5 * 1024 * 1024
 MAX_PATTERN_CHARS = 1000
-MAX_REPEAT_PRODUCT = 100_000
+MAX_EXPANDED_CHARS = 50_000
 MAX_LINE_CHARS = 20_000  # 規則式只比每一行的開頭這麼多
 FILE_SECONDS = 1.0
 SEARCH_SECONDS = 20.0
@@ -48,7 +48,7 @@ _SKIPPED_SUFFIXES = frozenset({
 })  # fmt: skip
 
 _ESCAPED = regex.compile(r"\\.", regex.DOTALL)
-_BRACES = regex.compile(r"\{([^{}]*)\}")
+_COPIES = regex.compile(r"\+|\{[^{}]*\}")
 _RECURSION = regex.compile(r"\(\?(?:R|&|P>|[+-]?\d)")
 _VERBOSE = regex.compile(r"\(\?[a-zA-Z01]*x")
 
@@ -66,20 +66,35 @@ class Window:
         return cls(whole_number("limit", limit, 1, MAX_LIMIT), whole_number("offset", offset, 0))
 
 
+def _expanded_chars(bare: str) -> int:
+    """編譯後大小的上界.
+
+    ``x+`` 和 ``x{n}`` 會把 x 複製幾份。接在群組（或另一個次數）後面的會一層乘一層；其他的只複製
+    一個字元，取最大的就夠。
+    """
+    single = nested = 1
+    for found in _COPIES.finditer(bare):
+        copies = 1 + max(map(int, regex.findall(r"\d+", found[0])), default=1)
+        if bare[max(0, found.start() - 1) : found.start()] in ")}?*+":
+            nested *= copies
+        else:
+            single = max(single, copies)
+    return len(bare) * single * nested
+
+
 def _check_pattern(pattern: str) -> None:
-    """拒絕跑起來沒有上限的規則式（先去掉跳脫的字元再看）."""
+    """拒絕跑起來沒有上限的規則式（跳脫的字元先換成一般字元再看）."""
     if len(pattern) > MAX_PATTERN_CHARS:
         refuse(f"The pattern is too long (the limit is {MAX_PATTERN_CHARS} characters).")
-    bare = _ESCAPED.sub("", pattern)
+    bare = _ESCAPED.sub("a", pattern)
     if _RECURSION.search(bare):
         refuse("The pattern uses recursion, which is not supported.")
     if _VERBOSE.search(bare):
         refuse("The pattern uses verbose mode (?x), which is not supported.")
-    counts = ([int(n) for n in regex.findall(r"\d+", braces)] for braces in _BRACES.findall(bare))
-    if math.prod(max((1, *numbers)) for numbers in counts) > MAX_REPEAT_PRODUCT:
+    if _expanded_chars(bare) > MAX_EXPANDED_CHARS:
         refuse(
-            "The repeat counts in the pattern multiply to too much.",
-            hint="Use * or + instead of large {n} counts.",
+            "The repeats in the pattern multiply to too much.",
+            hint="Use * instead of large {n} counts or + on nested groups.",
         )
 
 
@@ -96,8 +111,9 @@ class Matcher:
         if is_regex:
             _check_pattern(query)
             try:
-                self._regex = regex.compile(query, 0 if case_sensitive else regex.IGNORECASE)
-            except (regex.error, OverflowError, RecursionError) as exc:
+                flags = 0 if case_sensitive else regex.IGNORECASE
+                self._regex = regex.compile(query, flags, cache_pattern=False)
+            except (regex.error, ValueError, KeyError, OverflowError, RecursionError) as exc:
                 refuse(f"The query is not a valid regular expression: {exc}")
 
     def find(self, line: str, seconds: float) -> int:
@@ -199,6 +215,7 @@ class _Skipped:
     """沒看的部分：都要在結果裡說出來."""
 
     too_big: int = 0
+    unreadable: int = 0
     long_lines: int = 0
     slow: list[str] = field(default_factory=list)
     out_of_time: bool = False
@@ -210,6 +227,8 @@ class _Skipped:
             plural = "" if self.too_big == 1 else "s"
             limit = f"{MAX_FILE_BYTES / 1024 / 1024:g} MB"
             notes.append(f"Skipped {self.too_big} file{plural} over {limit}.")
+        if self.unreadable:
+            notes.append(f"Could not read {self.unreadable} file(s).")
         if self.long_lines:
             notes.append(
                 f"{self.long_lines} very long line(s): only the first {MAX_LINE_CHARS} "
@@ -258,18 +277,18 @@ class Grep:
             return False
         return not self.glob or rglob_match(rel, self.glob)
 
-    def _lines(self, read: _Reader, rel: str, size: int | None) -> list[str]:
-        """一個檔的每一行；太大的記下來，二進位檔和走訪之後才讀不到的是空的."""
-        if size is None or size <= MAX_FILE_BYTES:
-            try:
-                raw = read(rel, MAX_FILE_BYTES + 1)
-            except Exception:
-                logger.debug("Could not read %s during grep", rel)
-                return []
-            if len(raw) <= MAX_FILE_BYTES:
-                return [] if is_binary(raw) else FileText.decode(raw).shown.splitlines()
-        self.skipped.too_big += 1
-        return []
+    def _lines(self, read: _Reader, rel: str, size: int) -> list[str]:
+        """一個檔的每一行；二進位檔是空的，太大、讀不到的記下來."""
+        if size > MAX_FILE_BYTES:
+            self.skipped.too_big += 1
+            return []
+        try:
+            raw = read(rel, MAX_FILE_BYTES)
+        except Exception:
+            logger.debug("Could not read %s during grep", rel)
+            self.skipped.unreadable += 1
+            return []
+        return [] if is_binary(raw) else FileText.decode(raw).shown.splitlines()
 
     def _hits(self, rel: str, lines: Sequence[str], wanted: int) -> list[tuple[int, int]]:
         """命中的（第幾行, 位置），最多 ``wanted`` 筆；這個檔花太久時記下來、交出已經找到的."""
@@ -291,7 +310,7 @@ class Grep:
         return hits
 
     def run(
-        self, files: Iterable[tuple[str, int | None]], read: _Reader, stop: threading.Event
+        self, files: Iterable[tuple[str, int]], read: _Reader, stop: threading.Event
     ) -> str:
         """照順序看每個檔；``read(路徑, 最多幾個位元組)``。``stop`` 設了就停（沒有人在等了）."""
         page = _Page(self.window, self.context)
@@ -314,20 +333,15 @@ class Grep:
 
 
 def run_find(
-    pattern: str,
-    window: Window,
-    files: Iterable[tuple[str, int | None]],
-    size_of: Callable[[str], int | None],
-    stop: threading.Event,
+    pattern: str, window: Window, files: Iterable[tuple[str, int]], stop: threading.Event
 ) -> str:
-    """照檔名找；``size_of`` 只在走訪沒給大小時才問."""
+    """照檔名找."""
     page = _Page(window)
     for rel, size in files:
         if stop.is_set():
             break
         if rglob_match(rel, pattern):
-            known = size_of(rel) if size is None else size
-            page.add_file(f"- {rel}" if known is None else f"- {rel} ({known} bytes)")
+            page.add_file(f"- {rel} ({size} bytes)")
         if page.more:
             break
     return page.render("files", f"No files found matching '{pattern}'.", [])

@@ -845,8 +845,8 @@
       "Z6"
     ],
     "file": "ToukaMemory/src/memory_server/tools/core_file_ops.py",
-    "old": "            resource_proxy.zone_remove_file(safe_path, missing_ok=False)",
-    "new": "            for _p in sorted(Path(resource_proxy._zone_target(safe_path, \"zone_remove_file\")).rglob(\"*\"), reverse=True):\n                _p.unlink() if _p.is_file() else _p.rmdir()",
+    "old": "        resource_proxy.zone_remove_file(safe_path, missing_ok=False)",
+    "new": "        for _p in sorted(Path(resource_proxy._zone_target(safe_path, \"zone_remove_file\")).rglob(\"*\"), reverse=True):\n            _p.unlink() if _p.is_file() else _p.rmdir()",
     "tests": [
       "tests/unit/test_personal_drive_links_security.py::test_deleting_a_link_removes_only_the_link"
     ],
