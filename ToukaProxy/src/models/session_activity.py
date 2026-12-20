@@ -3,6 +3,8 @@
 例外是還在跑的子代理（ADR-0342）：畫面要對上那張卡，回代號與目標前幾個字；無痕對話不回目標。
 """
 
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field
 
 ACTIVITY_LABEL_CHARS = 80
@@ -48,4 +50,21 @@ class SessionActivityResponse(ActivityModel):
     background: list[BackgroundActivity]
     finished: list[FinishedActivity]
     subagents: list[RunningSubagentActivity]
+    commands: list[str] = Field(description="有背景指令還沒結束的對話（ADR-0363）；內容另外查")
     cursor: int
+
+
+class BackgroundCommand(ActivityModel):
+    """一條還沒結束的背景指令；指令與輸出都先遮金鑰再截短。"""
+
+    execution_id: str
+    command: str
+    status: Literal["running", "approval_pending"]
+    started_at: int
+    last_line: str | None
+
+
+class BackgroundCommandsResponse(ActivityModel):
+    """這段對話還沒結束的背景指令（含它派的子代理開的）。"""
+
+    commands: list[BackgroundCommand]

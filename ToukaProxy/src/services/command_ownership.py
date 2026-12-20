@@ -16,6 +16,21 @@ if TYPE_CHECKING:
     from src.services.running_commands import CommandOwner
 
 
+def shown_in(
+    identity: AgentIdentity, ctx: Any, session_id: str | None
+) -> tuple[str, str] | None:
+    """畫面把這條指令列在哪段對話、看得到哪個靈魂的人才列；子代理的列在派它的那段對話.
+
+    無痕對話的不列（None）：別人打不開那段對話，也查不到它是誰的。
+    """
+    session = ctx.get(PARENT_SESSION_ID) or session_id
+    if not session or ctx.get("incognito"):
+        return None
+    dispatcher = ctx.get(PARENT_IDENTITY)
+    soul = dispatcher if isinstance(dispatcher, AgentIdentity) else identity
+    return session, soul.agent_id
+
+
 def call_owner(
     identity: AgentIdentity,
     ctx: Any,

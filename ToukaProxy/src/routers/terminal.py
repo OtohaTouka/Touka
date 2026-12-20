@@ -171,6 +171,9 @@ async def request_approval(
             )
             _withdraw(exec_id, identity, command)
             return False, {}
+        except asyncio.CancelledError:  # 指令先被停掉了：卡片不能還在等人按
+            _withdraw(exec_id, identity, command)
+            raise
         else:
             if not answered:
                 _withdraw(exec_id, identity, command)

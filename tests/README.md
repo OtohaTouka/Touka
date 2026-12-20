@@ -282,6 +282,7 @@ tests/
 | `unit/test_file_edit_safety.py` | 改檔（ADR-0363；真的引擎，專案與個人空間各跑一次，比位元組）：唯一與全部替換、CRLF／LF／混用／BOM、不是 UTF-8 與二進位檔、被別人或別段對話改過不覆寫、復原、同一則回覆裡同時改、`create_only`、系統資料夾照樣拒寫 |
 | `unit/test_file_search.py` | 搜尋（ADR-0363；同上兩個範圍）：規則式與字面、不能安全執行的樣式先拒絕、時間上限、不擋其他請求、取消就停、前後文、資料夾與檔名限制、翻頁不漏不重、輸出不超過給模型的上限 |
 | `unit/test_long_running_commands_security.py` ⭐ | 指令可以跑久（ADR-0363 PR 2a）：刪專案、換資料夾、刪對話、帳號與靈魂主人的每種變動、系統還原各停哪些；被拒絕時不停；開行程途中才叫停也跑不起來；時限、同時數、還在跑的結果不淘汰；輸出留頭尾、一行很長、即時輸出合併 |
+| `unit/test_command_preview_security.py` ⭐ | 背景指令給畫面看的字（ADR-0363 PR 2b）：先遮金鑰再截短、控制字元切不開金鑰、進度列只看最後一次 |
 | `unit/test_running_commands_security.py` ⭐ | 指令屬於誰與叫停的純邏輯（ADR-0363 PR 2a）：這一輪與這條指令各自的起點、還原期間全部不開、執行緒裡叫停、使用者檔前後比對 |
 | `unit/test_command_output_buffer.py` | 指令輸出只留頭尾、不切開字元、記憶體有上限；即時輸出照時間合併（ADR-0363 PR 2a） |
 | `unit/test_hook_runners_security.py` | 執行方式：事件內容只從標準輸入、參數不經 shell、子程序環境不含金鑰、結束碼與 stderr、逾時真的結束程式（之後不會再寫檔）、逾時或被取消時在執行緒裡結束程式、超過上限的輸出丟掉、啟動不了算失敗；http 送出事件內容且標頭照字面、不跟隨轉址、非 2xx 算失敗且不讀內容（有壓縮也一樣）、回應讀到上限就停止並關閉連線、慢慢回的伺服器在整次請求的逾時內被切斷、不讀環境裡的憑證與代理設定。 |
@@ -375,15 +376,19 @@ tests/
 | `unit/local_helper/test_local_helper_real_windows.py` | ADR-0312：只在真 Windows 跑：不覆蓋、連結、隱藏屬性、完整搬移與復原；單一實例鎖與叫出主視窗的命名事件（測試用自己的名稱）、開機收起主視窗、× 收起或最小化、叫出、最小化浮出、結束小幫手；ADR-0338：主視窗和系統匣的接線（左鍵、選單只有兩項、從選單結束先叫出再問、對話框開著只問一次、提示與通知、建不起來時的說明、核准視窗不受影響），真的 `tk systray`（Tk 8.6 安靜地建不起來、Tk 9.0 建得起來）、tkinter 真的取的按鈕名稱過得了核對 |
 | `unit/local_helper/test_local_helper_exec_grants.py` | ADR-0353 PR 3b：可以跑程式的資料夾在名單裡：檔案格式、只能從主視窗開、收回整筆拿掉並記住、曾經可以跑程式的位置要先走訪、基準就是看過的清單、新建空資料夾、檔案工具看不到 |
 | `unit/local_helper/test_local_helper_exec_locations.py` | ADR-0353 PR 3b：可以跑程式的位置規則：使用者與已知資料夾、PATH、工具會自動讀的位置和它們的上層，比實際位置，讀不到就拒絕 |
-| `unit/local_helper/test_local_helper_auto_run.py` | ADR-0353 PR 3b：哪些項目算會被你的身分自動執行或載入（git、編輯器與 AI 工具設定、捷徑、和常用指令同名的程式） |
-| `unit/local_helper/test_local_helper_executable_scan.py` | ADR-0353 PR 3b：開放前的唯讀走訪：遇到連結、硬連結、讀不到就拒絕，上限、取消、進度、雜湊與背景走訪 |
-| `unit/local_helper/test_local_helper_exec_view.py` | ADR-0353 PR 3b：走訪清單、拒絕原因與使用守則的文字 |
+| `unit/local_helper/test_local_helper_auto_run.py` | ADR-0353 PR 3b、4e：哪些項目算會被你的身分自動執行或載入（git、編輯器與 AI 工具設定、捷徑、和常用指令同名的程式） |
+| `unit/local_helper/test_local_helper_git_files.py` | ADR-0353 PR 4e：哪些資料夾 git 會當成倉庫、哪些設定要列給人看、設定指到哪裡（只比字串，不碰磁碟） |
+| `unit/local_helper/test_local_helper_executable_scan.py` | ADR-0353 PR 3b、4e：開放前與定期檢查的唯讀走訪：遇到連結、硬連結、讀不到就拒絕，上限、取消、進度、雜湊與背景走訪 |
+| `unit/local_helper/test_local_helper_exec_view.py` | ADR-0353 PR 3b、4e：走訪清單、要人看的清單、停用的原因、拒絕原因與使用守則的文字 |
 | `unit/local_helper/test_local_helper_lease.py` | ADR-0353 PR 3c-1、3c-2：租約的開始（比對跳框前的狀況）、到期、時鐘撥回、帳號標記、暫停、結束紀錄落盤、看不懂的檔、寫檔競態與給人看的字 |
 | `unit/local_helper/test_local_helper_lease_panel.py` | ADR-0353 PR 3c-2：主視窗租約區（真 Tk、只在 Windows）：開租約的確認框、框開著時情況變了、收回 |
 | `unit/local_helper/test_local_helper_touka_folder.py` | ADR-0353 PR 4a：Touka 資料夾的權限：看哪些位置、怎樣算太寬、給人貼的指令、什麼時候看與結果留多久、主視窗的說明 |
 | `unit/local_helper/test_local_helper_touka_folder_windows.py` | ADR-0353 PR 4a：真的權限表與 Windows PowerShell（只在 Windows、只動暫存資料夾）：貼了指令真的收緊、認不得的識別碼、連結 |
 | `unit/local_helper/test_local_helper_cage.py` | ADR-0353 PR 4b：籠子的開放與收回（假的系統呼叫）：每一步當機一次、每次寫檔與系統呼叫失敗一次，重開後名單、紀錄、身分對得上；PR 4c-2 加籠子只能讀的資料夾與要跑的位置 |
 | `unit/local_helper/test_local_helper_cage_windows.py` | ADR-0353 PR 4b：真的權限表（只在 Windows、只動暫存資料夾、不建身分）：逐項設定與整理、連結、硬連結、裝成連結的資料夾、README 的還原做法、籠子只能讀的資料夾不會開到上一層 |
+| `unit/local_helper/test_local_helper_cage_files.py` | ADR-0353 PR 4e：程式還在跑時用把手看檔案（假的系統呼叫）：連結、不見了、被占住時等多久、開放給別人 |
+| `unit/local_helper/test_local_helper_cage_files_windows.py` | ADR-0353 PR 4e：同上，真的 NTFS（只在 Windows、只動暫存資料夾）：和一般讀法看到的一樣、junction 不走進去、別人占著也讀得到 |
+| `unit/local_helper/test_local_helper_cage_watch.py` | ADR-0353 PR 4e：定期檢查：什麼時候看、和看過的比、通知、「看過了」、三次看不完才停用、看的途中名單變了；記不住權限的磁碟 |
 | `unit/local_helper/test_local_helper_display.py` | ADR-0312：小幫手視窗跟著螢幕縮放的倍數、字型選擇、宣告縮放失敗不影響服務 |
 | `unit/test_local_protocol_parity.py` | ADR-0312：小幫手和 Touka 兩份協議相同 |
 | `unit/test_local_bridge_folders.py` | ADR-0330：Touka 收下的開放名單：離線、等待、過期、新舊與重開、換配對清掉；版本不符說是哪一邊舊 |
@@ -1077,6 +1082,7 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_dispatcher_resumable.py` ⭐ | ADR-0081／0231 dispatcher 解耦與 UI 持久化：resumable_stream 旗標+session_id → producer 入緩衝、回應改訂閱者；不消費/中途斷線 producer 仍跑完並伺服器端持久化 assistant（驗 sandbox DB 樹）；無旗標原路徑零緩衝零雙寫；無身分跳過持久化不崩潰；還沒開始串流就被停止的請求不換綁對話、不建立串流，換綁期間按的停止也一樣（ADR-0292）；基底與 scope 驗過後模型失敗回 `generation_failed`，按停止、讀基底失敗、scope 不對、無痕照舊（ADR-0231） |
 | `test_stream_resume_endpoints.py` ⭐ | ADR-0081 resume 端點：starting_after 切片重播、無緩衝 STREAM_NOT_FOUND、非擁有者 IDOR 拒絕、active 清單擁有權過濾、stop 擴充取消緩衝串流；還沒開始串流的請求（hook 執行中）由請求者本人不指名停止，只停自己的請求、對話存在時要有存取權才停整個對話（沒有回 403）、查詢期間串流開始了仍要指名（ADR-0292） |
 | `test_ui_activity_security.py` ⭐ | ADR-0300 側欄工作狀態端點：登入、別人的靈魂與串流、對不到靈魂的紀錄只給管理員、無痕、白名單欄位、別人的心跳結束時回應逐字不變、`since` 與上限、不碰對話資料庫；ADR-0342 PR B：子代理只列看得到的靈魂、欄位白名單與長度、無痕不回目標、沒有對話的不列 |
+| `test_ui_background_commands_security.py` ⭐ | 畫面列出與停掉背景指令（ADR-0363 PR 2b）：別人與沒登入的查不到也停不了、無痕與沒存過的 403、別段對話的編號不動、停掉一條其他照跑、`activity` 只回編號 |
 | `test_subagent_runs_security.py` ⭐ | ADR-0359 PR 2 子代理步驟的兩個讀取入口：看得到派它的靈魂才看得到、看不到和沒有紀錄逐字相同、無痕只給送出的人（其他主人、管理員、診斷員、代理人都不給）、跑的時候也遮金鑰、沒登入 401、`call_id` 長度 422 |
 | `test_code_review_fixes.py` ⭐ | 2026-06-11 code review 修復 TDD：AgentIdentity 欄位 `validate_default`（heartbeat/debug 請求模型）、`_extract_response_text` content=None 安全、三家 handler System 豁免一致（結構性）、Gemini finish_reason 對映（length/content_filter/tool_calls/fallback + model 透傳）、`ModelHealthResponse.model_id` 為 str、`reset_quota` 持鎖、`_reassemble_final_json` 空 choices 防禦、MCP Hub 缺鍵條目跳過/拒絕、`get_secret` double-checked locking（結構性＋16 執行緒並行）、custom_models per-model-id 鎖 TOCTOU 串行化（update/delete/rename 雙鎖排序取得）、npm 下載量誠實化（`fetch_npm_downloads` None=未知／真 0 保留／hub 不偽造 downloads、排序退回 popularity；前端對應 `formatHubDownloads` 測試在 `mcp_version.test.ts`） |
 | `test_blank_assistant_turns.py` | ADR-0231 決定 6：送給模型前拿掉空白的助理訊息（失敗那一輪存下的空回覆），前後兩則 user 併成一則；有工具呼叫或其他區塊的不算空白、原本相鄰的 user 不動、不改動輸入；四條送往各家的路都收到清過的前文，Claude、Gemini 轉換後沒有空白回覆 |
@@ -1611,6 +1617,7 @@ python scripts/guard_all.py
 | `e2e-real/local-helper.spec.ts` ⭐ | ADR-0312 實際驗證：設定頁產生配對碼只顯示一次、小幫手連上看得到、解除後舊碼失效；ADR-0320：設定頁請小幫手開放資料夾，用配對鑰匙驗章，開放與沒開放都照實顯示 |
 | `e2e-real/sidebar-menu.spec.ts` ⭐ | ADR-0295 實際驗證：底部選單列出全部項目、鍵盤開關、每個項目到得了（看畫面標題）並標出目前畫面、點對話或新對話回聊天、回聊天後內容還在且再送一則存得進去、登出第一下不關選單；手機頂列沒有設定鈕，選單選了之後抽屜關掉、畫面還點得動，選單開著按 Esc 只關選單，新對話回聊天時抽屜關掉 |
 | `e2e-real/task-list.spec.ts` ⭐ | ADR-0343 PR 4 實際驗證：同一輪連續改清單（假模型 `E2E_SEQ_TASK_RUN:step` 逐步扣住），停靠列在最新訊息下面、看得到進行中、回覆結束前打勾、收合展開、右欄按「看完整版」才打開；加、改、拿掉一步，重新整理後還在；兩段對話各一張，做完的到你下一則訊息前還看得到 |
+| `e2e-real/background-commands.spec.ts` ⭐ | ADR-0363 PR 2b 實際驗證：真的在背景跑兩條很久的指令，列在最新訊息下面、看得到最後一行、金鑰被遮、重新整理後還在、一條一條停 |
 | `e2e-real/subagent-cards.spec.ts` ⭐ | ADR-0342 PR B 實際驗證：背景派工時把子代理自己的第一次模型呼叫扣住，卡片寫代號、還在跑、目標、背景執行，最新回覆上方「目前 1 個子代理在跑」點開看得到代號與目標；放行後那一組自己收起，按開後不再寫還在跑，Token Usage 寫「子代理・派它的：靈魂・目標」；工具清單沒有 `mission_tools` 的靈魂派工，做完寫等它做完；子代理用兩個工具（一個失敗、一個成功）時，步驟跑的時候自己打開並跟上，做完與重新整理後都還看得到，主代理的工具組仍只有派工那一步（ADR-0359） |
 | `e2e-real/subagent-full-output.spec.ts` ⭐ | ADR-0359 PR 1 實際驗證：子代理回得很長，派工結果只有結尾和編號，靈魂接著用編號讀到開頭（不跳卡、子代理自己沒有這個工具），畫面展開看得到，重新整理後一樣 |
 | `e2e-real/reviewer-cost.spec.ts` ⭐ | ADR-0342 PR C 實際驗證：Auto 派子代理會送審（測試後端的審查員是假模型、一律放行，ADR-0295 決定 13），活動列本回合花費後面有不是零的審查員花費、不跳批准、假模型收到審查員的呼叫；重新整理後還在 |

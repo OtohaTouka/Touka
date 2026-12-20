@@ -3,6 +3,8 @@ import type { components, operations } from '@/types/api';
 export type HeartbeatSchedule = components['schemas']['HeartbeatSchedule'];
 export type SaveResult = components['schemas']['SaveResult'];
 export type SessionActivity = components['schemas']['SessionActivityResponse'];
+export type BackgroundCommand = components['schemas']['BackgroundCommand'];
+export type BackgroundCommandsResponse = components['schemas']['BackgroundCommandsResponse'];
 export type RunningSubagentActivity = components['schemas']['RunningSubagentActivity'];
 export type SubagentRunResponse = components['schemas']['SubagentRunResponse'];
 export type SubagentOutputResponse = components['schemas']['SubagentOutputResponse'];

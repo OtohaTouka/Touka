@@ -428,7 +428,8 @@ async def test_a_restore_ends_the_commands_that_are_already_running(
     async with asyncio.timeout(5):
         while not shell.spawned:
             await asyncio.sleep(0.01)
-    await system_router._stop_commands_for_restore()
+    async with asyncio.timeout(5):
+        await system_router._stop_commands_for_restore()
     assert terminal._ASYNC_RESULTS[handle["execution_id"]]["status"] == "stopped"
     assert shell.killed == shell.spawned
 
@@ -627,7 +628,8 @@ async def test_stopped_while_waiting_for_approval_never_runs(
     monkeypatch.setattr(terminal, "_classify_command_strategy", lambda *_a, **_k: "CONFIRM")
     handle = json.loads(await _run(_hitl_preapproved=False))
     await asyncio.wait_for(asked.wait(), 5)
-    await running_commands.stop({project_scope("p1")})
+    async with asyncio.timeout(5):
+        await running_commands.stop({project_scope("p1")})
     answer.set()
     record = await _settled(handle["execution_id"])
     assert record["status"] == "stopped" and shell.spawned == []
@@ -692,6 +694,7 @@ def test_the_tool_tells_the_model_the_real_limits():
 async def test_at_most_four_background_commands_per_agent(shell: SimpleNamespace):
     shell.make = lambda: _Proc(hold=True)
     started = [json.loads(await _run(background=True)) for _ in range(4)]
+    assert {r["_shown_in"] for r in terminal._ASYNC_RESULTS.values()} == {("parent", "Alice")}
     refused = json.loads(await _run(background=True))
     assert refused["reason"] == "too_many_background_commands"
     assert [item["execution_id"] for item in refused["running"]] == [
@@ -727,6 +730,7 @@ async def test_commands_waiting_for_approval_count_too(
         for _ in range(4)
     ]
     assert waiting == ["approval_pending"] * 4
+    assert {r["_shown_in"] for r in terminal._ASYNC_RESULTS.values()} == {("parent", "Alice")}
     for background in (True, False):  # 沒說要在背景跑，等核准的也是在背景等
         refused = json.loads(await _run(background=background, _hitl_preapproved=False))
         assert refused["reason"] == "too_many_background_commands"

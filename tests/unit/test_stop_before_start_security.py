@@ -765,6 +765,27 @@ async def test_a_verification_card_closes_when_its_turn_was_replaced(
 # ── 自帶核准的工具與演化 ────────────────────────────────────────────────────────
 
 
+async def test_a_command_stopped_while_it_waits_takes_its_card_back(monkeypatch):
+    """從清單停掉等核准的指令：申請一起收掉，按核准會說過期，也不會佔著名額（ADR-0363 PR 2b）."""
+    monkeypatch.setattr(terminal_router, "require_trusted_origin", lambda _request: None)
+    shown = asyncio.Event()
+
+    async def emit(_event: dict[str, Any]) -> None:
+        shown.set()
+
+    waiting = asyncio.create_task(terminal_router.request_approval("cmd_x", _SOUL, "ls", emit=emit))
+    async with asyncio.timeout(_WAIT_S):
+        await shown.wait()
+        assert "cmd_x" in terminal_router.pending_approvals
+        waiting.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiting
+    assert "cmd_x" not in terminal_router.pending_approvals
+    with pytest.raises(ToukaException) as refused:
+        await terminal_router.approve_command("cmd_x", MagicMock(), identity=_SOUL)
+    assert refused.value.code == ErrorCode.TERMINAL_APPROVAL_NOT_FOUND
+
+
 async def test_stop_withdraws_an_approval_window(monkeypatch):
     """視窗上的申請收掉：之後按核准拿到「申請已過期」，不會說成功（畫面照這個回應寫）."""
     monkeypatch.setattr(terminal_router, "STOP_CHECK_SECONDS", 0.01)

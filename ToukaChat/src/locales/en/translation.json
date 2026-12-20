@@ -2172,6 +2172,17 @@
       "file": "File",
       "empty": "(no text)"
     },
+    "commands": {
+      "title": "Background commands",
+      "count": "Commands not finished yet: {{count}}",
+      "running": "Started {{time}}, still running",
+      "approval_pending": "Sent {{time}}, waiting for approval",
+      "separator": ": ",
+      "stop": "Stop",
+      "stop_one": "Stop command: {{command}}",
+      "stopping": "Stopping",
+      "stop_failed": "It was not stopped. Please press again."
+    },
     "subagent": {
       "card_label": "Subagent",
       "running": "Running",

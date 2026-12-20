@@ -2164,6 +2164,17 @@
       "file": "檔案",
       "empty": "（沒有文字）"
     },
+    "commands": {
+      "title": "背景指令",
+      "count": "{{count}} 條指令還沒結束",
+      "running": "{{time}} 開始，還在跑",
+      "approval_pending": "{{time}} 送出，等核准",
+      "separator": "：",
+      "stop": "停止",
+      "stop_one": "停止指令：{{command}}",
+      "stopping": "正在停",
+      "stop_failed": "沒有停掉，請再按一次"
+    },
     "subagent": {
       "card_label": "子代理",
       "running": "還在跑",

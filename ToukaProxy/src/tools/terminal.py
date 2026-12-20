@@ -41,7 +41,7 @@ from src.services.command_output_store import (
     save_command_output,
     wait_for_saves,
 )
-from src.services.command_ownership import call_owner
+from src.services.command_ownership import call_owner, shown_in
 from src.services.evolution_security import EvolutionPathGuard
 from src.services.execution_broker import spawn_exec
 from src.services.hooks.stopping import request_stopped, stop_marks
@@ -193,6 +193,15 @@ def _output_so_far(record: Mapping[str, Any]) -> CommandOutput:
     """這筆紀錄到目前為止的輸出；還沒開始跑的是空的."""
     output = record.get("output")
     return output if isinstance(output, CommandOutput) else CommandOutput()
+
+
+def listed_commands() -> dict[str, dict[str, Any]]:
+    """還沒結束、畫面上可以列的（``shown_in``）；是紀錄本身，只給 ``background_commands`` 用."""
+    return {
+        exec_id: record
+        for exec_id, record in _ASYNC_RESULTS.items()
+        if record["status"] in _UNFINISHED and record.get("_shown_in")
+    }
 
 
 def reset_async_state_for_test() -> None:
@@ -1091,6 +1100,8 @@ async def execute_command(
             "agent_id": identity.agent_id,
             "command": command,
             "result": None,
+            "started_at": get_current_epoch(),
+            "_shown_in": shown_in(identity, ctx, session_id),
             "_save_target": save_target,  # 核准後開始執行時才放 _save
         }
         running = running_commands.add(owner)
@@ -1117,6 +1128,7 @@ async def execute_command(
             "started_at": now,
             "last_output_at": now,
             "time_limit": seconds,
+            "_shown_in": shown_in(identity, ctx, session_id),
             "_proc": None,
             **_save_plan(save_target, exec_id, command),
         }
@@ -1248,10 +1260,16 @@ async def stop_command(execution_id: str, **kwargs: Any) -> str:
             final_status=status,
         )
 
+    await stop_recorded(execution_id, record, "Command stopped by request")
+    return record["result"]
+
+
+async def stop_recorded(execution_id: str, record: dict[str, Any], message: str) -> None:
+    """停掉一筆還沒結束的；``message`` 寫進它的結果，靈魂下次查的時候看得到."""
     # 先同步定案為 stopped（附已收集的部分輸出），再硬終止——避免背景任務覆寫。
     record["status"] = "stopped"
     record["result"] = tool_errors.build_tool_success(
-        f"Command stopped by request: {record.get('command', '')}",
+        f"{message}: {record.get('command', '')}",
         preview=_output_so_far(record).tail(_PARTIAL_TAIL_CHARS) or None,
         execution_id=execution_id,
     )
@@ -1269,7 +1287,6 @@ async def stop_command(execution_id: str, **kwargs: Any) -> str:
         if task is not None and not task.done():
             await asyncio.wait({task}, timeout=_SAVE_WAIT_SECONDS)
         await _wait_for_save(record)
-    return record["result"]
 
 
 async def bash(

@@ -13854,6 +13854,104 @@
         }
       }
     },
+    "/v1/ui/sessions/{session_id}/commands": {
+      "get": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "Get Session Commands",
+        "description": "這段對話還沒結束的背景指令（ADR-0363 PR 2b）；``activity`` 說有的時候前端才來查.",
+        "operationId": "get_session_commands_v1_ui_sessions__session_id__commands_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackgroundCommandsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/ui/sessions/{session_id}/commands/{execution_id}/stop": {
+      "post": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "Stop Session Command",
+        "description": "停掉其中一條；已經結束的當成停好了。停止不用本人驗證，所以不回任何內容（ADR-0352）.",
+        "operationId": "stop_session_command_v1_ui_sessions__session_id__commands__execution_id__stop_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "execution_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Execution Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/ui/sessions": {
       "get": {
         "tags": [
@@ -14880,6 +14978,104 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/sessions/{session_id}/commands": {
+      "get": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "Get Session Commands",
+        "description": "這段對話還沒結束的背景指令（ADR-0363 PR 2b）；``activity`` 說有的時候前端才來查.",
+        "operationId": "get_session_commands_ui_sessions__session_id__commands_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackgroundCommandsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/sessions/{session_id}/commands/{execution_id}/stop": {
+      "post": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "Stop Session Command",
+        "description": "停掉其中一條；已經結束的當成停好了。停止不用本人驗證，所以不回任何內容（ADR-0352）.",
+        "operationId": "stop_session_command_ui_sessions__session_id__commands__execution_id__stop_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "execution_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Execution Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
           },
           "422": {
             "description": "Validation Error",
@@ -23273,6 +23469,70 @@
         ],
         "title": "BackgroundActivity",
         "description": "正在跑的背景工作（心跳第幾輪）。"
+      },
+      "BackgroundCommand": {
+        "properties": {
+          "execution_id": {
+            "type": "string",
+            "title": "Execution Id"
+          },
+          "command": {
+            "type": "string",
+            "title": "Command"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "running",
+              "approval_pending"
+            ],
+            "title": "Status"
+          },
+          "started_at": {
+            "type": "integer",
+            "title": "Started At"
+          },
+          "last_line": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Line"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "execution_id",
+          "command",
+          "status",
+          "started_at",
+          "last_line"
+        ],
+        "title": "BackgroundCommand",
+        "description": "一條還沒結束的背景指令；指令與輸出都先遮金鑰再截短。"
+      },
+      "BackgroundCommandsResponse": {
+        "properties": {
+          "commands": {
+            "items": {
+              "$ref": "#/components/schemas/BackgroundCommand"
+            },
+            "type": "array",
+            "title": "Commands"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "commands"
+        ],
+        "title": "BackgroundCommandsResponse",
+        "description": "這段對話還沒結束的背景指令（含它派的子代理開的）。"
       },
       "BackupDownloadRequest": {
         "properties": {
@@ -32203,6 +32463,14 @@
             "type": "array",
             "title": "Subagents"
           },
+          "commands": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Commands",
+            "description": "有背景指令還沒結束的對話（ADR-0363）；內容另外查"
+          },
           "cursor": {
             "type": "integer",
             "title": "Cursor"
@@ -32215,6 +32483,7 @@
           "background",
           "finished",
           "subagents",
+          "commands",
           "cursor"
         ],
         "title": "SessionActivityResponse",

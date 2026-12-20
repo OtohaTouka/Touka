@@ -9,7 +9,7 @@ import asyncio
 import contextlib
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
 from fastapi import APIRouter, Depends, Header, Query, Request  # noqa: TC002
 from fastapi.exceptions import RequestValidationError
@@ -36,6 +36,7 @@ from src.models.session_activity import (
     ACTIVITY_GOAL_CHARS,
     ACTIVITY_LABEL_CHARS,
     BackgroundActivity,
+    BackgroundCommandsResponse,
     FinishedActivity,
     RunningSubagentActivity,
     SessionActivityResponse,
@@ -55,7 +56,12 @@ from src.models.session_persistence import (
 )
 from src.models.task_list import TaskListResponse
 from src.routers.subagent_runs import subagent_visible
-from src.services import mission_boards, project_download, soul_prelude_service
+from src.services import (
+    background_commands,
+    mission_boards,
+    project_download,
+    soul_prelude_service,
+)
 from src.services.activity_registry import activity_registry
 from src.services.agent_service import agent_service
 from src.services.authorization_gateway import (
@@ -113,6 +119,7 @@ if TYPE_CHECKING:
     from starlette.responses import Response
 
     from src.models.task_list import TaskListView
+    from src.utils.async_db import SessionBinding
 
 
 class SessionPersistenceRoute(APIRoute):
@@ -772,6 +779,11 @@ async def list_active_streams(
     return {"streams": items}
 
 
+def _souls_seen_by(identity: AgentIdentity) -> Callable[[object], bool]:
+    """這個人看得到哪些靈魂的活動."""
+    return agent_visibility(lambda agent: _can_access_session(identity, agent))
+
+
 @router.get("/activity", response_model=SessionActivityResponse)
 async def get_session_activity(
     since: int | None = Query(default=None, ge=0),
@@ -782,7 +794,7 @@ async def get_session_activity(
     ``cursor`` 只隨呼叫者看得到的結束紀錄前進：別人的心跳結束時回應逐字不變，不洩漏次數。
     第一次查詢（沒帶 ``since``）只拿游標，之前結束的不算。
     """
-    can_see = agent_visibility(lambda agent: _can_access_session(identity, agent))
+    can_see = _souls_seen_by(identity)
     background: list[BackgroundActivity] = []
     for session_id, record in activity_registry.snapshot().items():
         if not can_see(record_agent(record)) or not isinstance(record, dict):
@@ -809,6 +821,7 @@ async def get_session_activity(
         background=background,
         finished=finished,
         subagents=_running_subagents(identity, can_see),
+        commands=background_commands.sessions_with_commands(can_see),
         cursor=cursor,
     )
 
@@ -1283,15 +1296,44 @@ async def get_session_task_list(
     外部派工、標籤沒人認得、編號不能當清單的鍵、清單檔讀不懂、路上有連結，都回 ``board: null``；
     清單鎖逾時與其他系統錯誤回固定的 500，不帶細節。
     """
+    binding = await _visible_binding(session_id, identity)
+    if binding is None:
+        return TaskListResponse(board=None)
+    return TaskListResponse(board=await _session_task_list(session_id, binding.agent_id))
+
+
+async def _visible_binding(session_id: str, identity: AgentIdentity) -> SessionBinding | None:
+    """這段對話屬於誰；看不到的拒絕，沒存過的（無痕、新對話）回 None."""
     try:
         binding = await session_service.session_binding(session_id)
     except SessionPersistenceError:
         raise ToukaException(ErrorCode.SESSION_SAVE_FAILED) from None
-    if binding is None:
-        return TaskListResponse(board=None)
-    if not _can_access_session(identity, binding.agent_id, binding.owner_user_id):
+    if binding and not _can_access_session(identity, binding.agent_id, binding.owner_user_id):
         raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
-    return TaskListResponse(board=await _session_task_list(session_id, binding.agent_id))
+    return binding
+
+
+@router.get("/sessions/{session_id}/commands", response_model=BackgroundCommandsResponse)
+async def get_session_commands(
+    session_id: str, identity: Annotated[AgentIdentity, Depends(_require_authenticated)]
+) -> BackgroundCommandsResponse:
+    """這段對話還沒結束的背景指令（ADR-0363 PR 2b）；``activity`` 說有的時候前端才來查."""
+    if await _visible_binding(session_id, identity) is None:  # 沒存過的也拒絕，不說它在不在
+        raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
+    rows = background_commands.commands_of(session_id, _souls_seen_by(identity))
+    return BackgroundCommandsResponse(commands=rows)
+
+
+@router.post("/sessions/{session_id}/commands/{execution_id}/stop", status_code=204)
+async def stop_session_command(
+    session_id: str,
+    execution_id: str,
+    identity: Annotated[AgentIdentity, Depends(_require_authenticated)],
+) -> None:
+    """停掉其中一條；已經結束的當成停好了。停止不用本人驗證，所以不回任何內容（ADR-0352）."""
+    if await _visible_binding(session_id, identity) is None:
+        raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
+    await background_commands.stop_command_in(session_id, execution_id, _souls_seen_by(identity))
 
 
 async def _session_task_list(session_id: str, bound: str | None) -> TaskListView | None:
