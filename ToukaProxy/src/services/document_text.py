@@ -27,6 +27,7 @@ MAX_PDF_PAGES = 20
 MAX_OUTPUT_CHARS = 8_000  # notebook 一個輸出
 PDF_SECONDS = 30
 _SLOTS = asyncio.Semaphore(2)  # 同時幾個行程；每個最多用 1 GB 記憶體，其他的排隊
+_WEB_SLOT = asyncio.Semaphore(1)  # 網頁另外排：一頁拖滿 30 秒，別人的 PDF 不用等
 _PDF_SNIFF_BYTES = 1024  # 規格容許開頭有別的東西；副檔名不是 .pdf 的不算（程式和筆記會提到它）
 _CHILD = Path(__file__).resolve().parents[1] / "utils" / "document_child.py"
 _RANGE = re.compile(r"\s*(\d{1,6})\s*(?:-\s*(\d{1,6})\s*)?")
@@ -47,7 +48,7 @@ def parse_pages(pages: object) -> tuple[int, int | None] | None:
     return (first, last) if 1 <= first <= last else None
 
 
-def _sendable(text: str) -> str:
+def sendable(text: str) -> str:
     """拿掉控制字元與半個代理字元：檔案裡的字，不一定存得起來、送得出去."""
     return _CONTROL.sub("", _ANSI.sub("", text)).encode("utf-8", "replace").decode()
 
@@ -68,7 +69,7 @@ def _more(next_one: int, total: int, unit: str) -> str:
 
 async def read_html(raw: bytes, url: str, charset: str | None, max_chars: int) -> dict[str, Any]:
     """網頁的標題、文字與連結（ADR-0363 PR 5）；讀不了時有 ``error``."""
-    async with _SLOTS:
+    async with _WEB_SLOT:
         return await _extract(raw, "html", url, charset or "", max_chars)
 
 
@@ -103,7 +104,7 @@ _PDF_ERRORS = {
 def _page(text: str | None, length: int) -> str:
     if text is None:
         return "(this page could not be read)"
-    shown = _clip(_sendable(text), length, "page").strip()
+    shown = _clip(sendable(text), length, "page").strip()
     return shown or "(no text: it may be a picture or a scan)"
 
 
@@ -152,7 +153,7 @@ def _output(output: object, images: ToolImages | None) -> str:
         if kind in data:
             encoded = "".join(_joined(data[kind]).split())
             parts.append(images.take_encoded(encoded) if images else "[image not shown]")
-    text = _sendable("\n".join(str(part) for part in parts if part)).strip()
+    text = sendable("\n".join(str(part) for part in parts if part)).strip()
     if data and not text:
         text = f"[output not shown: {', '.join(map(str, data))}]"
     if len(text) > MAX_OUTPUT_CHARS:
@@ -195,7 +196,7 @@ def notebook_cells(
     used = 0
     for number in range(first, last + 1):
         pictures = len(images.items) if images else 0
-        text = _sendable(_cell(number, cells[number - 1], images))
+        text = sendable(_cell(number, cells[number - 1], images))
         if shown and used + len(text) > MAX_PAGE_CHARS:
             if images:
                 del images.items[pictures:]  # 這一格沒顯示，它的圖也不送

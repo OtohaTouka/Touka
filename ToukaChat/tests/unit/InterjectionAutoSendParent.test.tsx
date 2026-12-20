@@ -53,7 +53,6 @@ vi.mock('@/hooks/useArtifactExtractor', () => ({
 vi.mock('@/hooks/useArtifacts', () => ({
   useArtifacts: { getState: () => ({ setManuallyClosed: vi.fn(), setActiveTab: vi.fn(), setIsOpen: vi.fn() }) },
 }));
-vi.mock('@/lib/mentions', () => ({ resolveMentions: vi.fn((v: string) => Promise.resolve(v)) }));
 vi.mock('@/lib/error_handler', () => ({
   logSSOTError: vi.fn(), errorMsg: vi.fn(() => 'e'), getErrorMessage: vi.fn(async () => 'e'),
 }));

@@ -17,9 +17,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from fastapi.testclient import TestClient
 from mcp import types
-from src.main import app
 from src.models.identity import AgentIdentity
 from src.models.sns import SNSIncomingEvent
 from src.services.sns_gateway import SNSGatewayService

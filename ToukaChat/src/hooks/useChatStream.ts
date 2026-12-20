@@ -106,11 +106,13 @@ export function useChatStream({
     const conn = getActiveConnection();
     const proxyUrl = getActiveProxyUrl();
     const protocol = (conn?.protocol as BackendProtocol) || 'openai';
-    const currentSess = getSession(sessionId);
-    const mentions = await resolveMentions(textToSend, currentSess?.project_id);
+    // 只有你寫的字才去讀檔：點成品框送出的、複製靈魂的話重送的都不算
+    const yours = !source.origin && (source.typed || source.editedFrom || source.reuseUserId);
+    const mentions = await resolveMentions(textToSend, yours ? getSession(sessionId)?.project_id : null);
     if (!isRequestScopeCurrent(scope)) return;
-    if (mentions.notAttached.length) toast.warning(t('hooks.use_chat_stream.files_not_attached', { files: mentions.notAttached.join('、') }));
+    if (mentions.notAttached.length) toast.warning(t('hooks.use_chat_stream.files_not_attached', { files: mentions.notAttached.join(', ') }));
 
+    const currentSess = getSession(sessionId); // 讀檔時可能改了模式或技能：用現在的
     const projectId = currentSess?.project_id;
     const authLevel = currentSess?.auth_level || "Manual";
     const activeSkills = currentSess?.active_skills ?? [];
@@ -131,7 +133,7 @@ export function useChatStream({
 
     const sentSessionId = sessionId;
     const started = await startStream({
-      sessionId, baseTree, userText: textToSend, resolvedInput: mentions.text, attachedFiles: mentions.attached, attachment, parentId: finalParentId,
+      sessionId, baseTree, userText: textToSend, resolvedInput: mentions.text, mentionedFiles: mentions.mentioned, attachment, parentId: finalParentId,
       model: selectedModel, protocol, proxyUrl, projectId: projectId ?? undefined, authLevel, activeSkills,
       onBeforeSend, incognito, deepResearch, mcpDispatcher, ...source,
       onSkillInstallRequest: request => enqueueInstall(sentSessionId, request),

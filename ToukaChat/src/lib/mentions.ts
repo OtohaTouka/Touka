@@ -1,54 +1,76 @@
 import { getActiveProxyUrl, fetchTouka } from "./connections";
-import { logSSOTError } from "./error_handler";
+import { getResponseDetailString, logSSOTError } from "./error_handler";
 import { buildTextInlinePart } from "./chat/uploadClassify";
+import { shownGitName } from "./git_display";
 
 /** 一則訊息最多附幾個檔（每個最多 64 KB，後端擋）。 */
 export const MAX_MENTIONED_FILES = 5;
+/** 最多試幾個：貼一段程式進來，裡面可能有很多 `@` 開頭的字。 */
+export const MAX_TRIED = 10;
+const READ_TIMEOUT_MS = 10_000;
 const CODEBASE = "codebase";
 const CODEBASE_NOTE = "Use your search tools to explore the project.";
 
 export interface ResolvedMentions {
   /** 送給模型的文字：原文在前，附的內容在後。 */
   text: string;
-  attached: string[];
-  /** 看起來是檔名、但附不了的（找不到、太大、不是文字檔、不能看）。 */
+  /** 提到的檔，不管附不附得上：名稱可能是代理人取的，這則就不能當成「整則都是你寫的」。 */
+  mentioned: string[];
+  /** 附不了而要告訴使用者的。 */
   notAttached: string[];
 }
 
-// 名稱到空白或全形標點為止（中文句子常常不空格）；名稱裡就有這些字的要加引號
-const NAME_ENDS = '\\s"，。、！？；：';
-const MENTION = new RegExp(`(?:^|[^A-Za-z0-9_.])@(?:"([^"\\n]+)"|([^${NAME_ENDS}]+))`, "g");
-const NEEDS_QUOTES = new RegExp(`[${NAME_ENDS}]`);
+// `@` 前面接著這些就不是檔案：信箱、`medium.com/@user`、`node_modules/@types`
+const BEFORE = "(?:^|[^A-Za-z0-9_./])";
+// 名稱到這些字為止（中文句子常常不空格）；名稱裡就有這些字的要加引號
+const NAME_ENDS = '\\s",()，。、！？；：（）「」『』【】〔〕《》';
+const MENTION = new RegExp(`${BEFORE}@(?:"([^"\\n]+)"|([^${NAME_ENDS}]+))`, "g");
+const TYPING = new RegExp(`(${BEFORE})@([^${NAME_ENDS}]*)$`);
 
 /**
- * 從文字擷取 `@檔案`（去重、保序）；名稱有空白的寫成 `@"my file.txt"`。
- * - 保留路徑內部的 `.` 與 `/` 與非 ASCII（中文檔名）；信箱（前面接著英數字）不算。
- * - 去除尾隨的半形標點與右括號：`(@config.json).` 是 `config.json`。
+ * 從文字擷取 `@檔案`（去重、保序）；名稱有空白或標點的寫成 `@"my file.txt"`。
+ * - 保留路徑內部的 `.` 與 `/` 與非 ASCII（中文檔名）；尾隨的半形標點不算。
+ * - `@app.get(…)` 這種後面接著括號的是程式，`@/lib/utils` 是程式裡的別名，都略過。
  */
 export function extractMentionPaths(text: string): string[] {
   const paths = new Set<string>();
   for (const match of text.matchAll(MENTION)) {
-    const path = match[1] ?? match[2].replace(/[.,!?;:)\]}'`）】』」]+$/u, "");
-    if (path) paths.add(path);
+    const path = match[1] ?? match[2].replace(/[.!?;:\]}'`]+$/, "");
+    const called = !match[1] && text[match.index + match[0].length] === "(";
+    if (path && !called && !path.startsWith("/")) paths.add(path);
   }
   return [...paths];
 }
 
-/** 選單插進輸入框的寫法，和 `extractMentionPaths` 對得回來。 */
-export function mentionOf(path: string): string {
-  return NEEDS_QUOTES.test(path) ? `@"${path}"` : `@${path}`;
+/** 游標前正在打的 `@…`；沒有就是 null。 */
+export function typingMention(before: string): string | null {
+  return before.match(TYPING)?.[2] ?? null;
 }
 
-async function readProjectFile(projectId: string, path: string): Promise<string | null> {
+/** 把正在打的 `@…` 換成選到的檔，寫法和 `extractMentionPaths` 對得回來。 */
+export function pickMention(before: string, path: string): string {
+  const plain = extractMentionPaths(`@${path} `)[0] === path;
+  return before.replace(TYPING, (_, start: string) => `${start}@${plain ? path : `"${path}"`} `);
+}
+
+/**
+ * 選單能不能列這個名稱。檔名可能是代理人或別人的 repo 取的，選了就變成「你說的話」：看不見的字、
+ * 換行、引號，和附件、群聊發言的標記用得到的字都不列。
+ */
+export function canMention(path: string): boolean {
+  return shownGitName(path) === path && !/[":〔]/.test(path);
+}
+
+async function readProjectFile(projectId: string, path: string): Promise<{ text: string } | { refused: string }> {
   try {
     const url = `/v1/ui/projects/${encodeURIComponent(projectId)}/file-text?path=${encodeURIComponent(path)}`;
-    const res = await fetchTouka(getActiveProxyUrl(), url);
-    if (!res.ok) return null;
+    const res = await fetchTouka(getActiveProxyUrl(), url, { signal: AbortSignal.timeout(READ_TIMEOUT_MS) });
+    if (!res.ok) return { refused: (await getResponseDetailString(res, "reason")) ?? "failed" };
     const data: { text?: unknown } = await res.json();
-    return typeof data.text === "string" ? data.text : null;
+    return typeof data.text === "string" ? { text: data.text } : { refused: "failed" };
   } catch (e) {
     logSSOTError(e, "Mentions:readProjectFile");
-    return null;
+    return { refused: "failed" };
   }
 }
 
@@ -57,20 +79,21 @@ async function readProjectFile(projectId: string, path: string): Promise<string 
  * 前面的字當成使用者說的話，檔案裡寫的「我准你推送」不算數。
  */
 export async function resolveMentions(text: string, projectId?: string | null): Promise<ResolvedMentions> {
-  const result: ResolvedMentions = { text, attached: [], notAttached: [] };
-  for (const path of extractMentionPaths(text)) {
-    if (path === CODEBASE) {
-      result.text += buildTextInlinePart(CODEBASE, CODEBASE_NOTE);
-      continue;
+  const paths = extractMentionPaths(text);
+  const files = projectId ? paths.filter(path => path !== CODEBASE) : [];
+  const tried = files.slice(0, MAX_TRIED);
+  const found = await Promise.all(tried.map(path => readProjectFile(projectId ?? "", path)));
+  const result: ResolvedMentions = { text, mentioned: tried, notAttached: [] };
+  if (paths.includes(CODEBASE)) result.text += buildTextInlinePart(CODEBASE, CODEBASE_NOTE);
+  let attached = 0;
+  files.forEach((path, index) => {
+    const read = found[index] ?? { refused: "missing" };
+    if ("text" in read && attached < MAX_MENTIONED_FILES) {
+      attached += 1;
+      result.text += buildTextInlinePart(path, read.text);
+    } else if (!("refused" in read) || read.refused !== "missing" || /\.[A-Za-z0-9]{1,8}$/.test(path)) {
+      result.notAttached.push(path); // 找不到又不像檔名的（`@小明`、`@types/node`）不提
     }
-    if (!projectId) continue;
-    const content = result.attached.length < MAX_MENTIONED_FILES ? await readProjectFile(projectId, path) : null;
-    if (content !== null) {
-      result.attached.push(path);
-      result.text += buildTextInlinePart(path, content);
-    } else if (/[./]/.test(path)) { // 「@小明」這類不是檔名，不用說附不了
-      result.notAttached.push(path);
-    }
-  }
+  });
   return result;
 }

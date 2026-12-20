@@ -56,7 +56,7 @@
 - 動態生成程式碼（如 evolution jail）**必須**用 `json.dumps()` 轉義所有外部輸入。
 - 反序列化來自磁碟的設定檔**必須**透過 Pydantic `model_validate()` 並含 `field_validator`。
 
-**SSOT**：[`ToukaProxy/src/routers/editor.py`](../../../ToukaProxy/src/routers/editor.py)、[`ToukaProxy/src/tools/terminal.py`](../../../ToukaProxy/src/tools/terminal.py) `_classify_command_strategy()`、[`ToukaProxy/src/tools/builtin/evolution.py`](../../../ToukaProxy/src/tools/builtin/evolution.py) `_build_jail_code()`
+**SSOT**：`ToukaProxy/src/routers/editor.py`（ADR-0363 PR 6 已刪）、[`ToukaProxy/src/tools/terminal.py`](../../../ToukaProxy/src/tools/terminal.py) `_classify_command_strategy()`、[`ToukaProxy/src/tools/builtin/evolution.py`](../../../ToukaProxy/src/tools/builtin/evolution.py) `_build_jail_code()`
 
 ### 4. 統一安全守衛層 (Unified Security Guards)
 

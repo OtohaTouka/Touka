@@ -11,9 +11,9 @@ from src.services.agent_service import agent_service
 from src.services.authorization_gateway import require_soul_access
 from src.services.hooks.stopping import stop_baseline
 from src.services.rhythm_service import rhythm_service
-from src.services.web_access import WEB_ACCESS_KEY, urls_in, web_access_for
+from src.services.web_access import WEB_ACCESS_KEY, typed_urls, web_access_for
 from src.utils.time_utils import get_current_epoch
-from src.utils.user_intent import chat_intent, human_words
+from src.utils.user_intent import chat_intent
 
 logger = logging.getLogger(__name__)
 
@@ -33,15 +33,19 @@ def turn_session_id(request: Any, headers: dict[str, str]) -> str | None:
     return None
 
 
-def _open_web_access(
-    ctx: PipelineContext, conversation: tuple[str, str] | None, messages: Any
-) -> None:
-    """``web_fetch`` 只抓這段對話出現過的網址：人在聊天端點打的字裡的先記下（ADR-0363 PR 5）."""
-    access = web_access_for(conversation)
-    caller = ctx.get("identity")
+def _open_web_access(ctx: PipelineContext, request: Any, soul: str | None) -> None:
+    """``web_fetch`` 只抓這段對話出現過的網址：先記下人在聊天裡打的（ADR-0363 PR 5）.
+
+    要在確認呼叫者用得了這個靈魂之後：清單照靈魂與對話分，沒有靈魂的照人分。
+    """
+    if ctx.get("subagent_run"):  # 子代理沿用派它那一輪的同一份
+        return
+    caller, session_id = ctx.get("identity"), ctx.get("session_id")
+    whose = soul or (caller.agent_id if caller else "")
+    access = web_access_for((whose, session_id) if session_id else None)
     if ctx.get("resumable_stream") and caller is not None and caller.is_human:
-        for text in human_words(messages):
-            access.known.add(urls_in(text))
+        messages = request.get("messages") if isinstance(request, dict) else request.messages
+        access.known.add(typed_urls(messages))
     ctx[WEB_ACCESS_KEY] = access
 
 
@@ -104,8 +108,6 @@ class MonitorLayer(ProxyLayer):
             messages = messages or getattr(request, "messages", None)
             # 審查員的新標準不看這一份，看開始這一輪時存下的對話（ADR-0357，``SentState.intent``）
             ctx["user_intent"] = chat_intent(messages)
-            conversation = (target_agent_id or "", session_id) if session_id else None
-            _open_web_access(ctx, conversation, messages)
 
         if session_id and not target_agent_id:
             try:
@@ -153,6 +155,8 @@ class MonitorLayer(ProxyLayer):
         caller = ctx.get("identity")
         if is_toukasoul and caller is not None:
             require_soul_access(caller, AgentIdentity(agent_id=target_agent_id))
+
+        _open_web_access(ctx, request, target_agent_id if is_toukasoul else None)
 
         # 中斷旗標：foreground 每則新訊息起點清除殘留（ADR-0245：移到授權之後，被 403
         # 的請求不再清旗標；heartbeat 自設 session_id、不經此層）。

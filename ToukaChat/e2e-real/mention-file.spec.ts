@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
-import { adminLogin, createChat, createProject, createSoul } from "./lib/api";
+import { adminLogin, createChat, createProject, createSoul, savedMessages } from "./lib/api";
 import { FAKE_TEXT_REPLY } from "./lib/constants";
 import { modelCalls, resetRecorders } from "./lib/control";
 import { SandboxRepo } from "./lib/git";
@@ -41,4 +41,8 @@ test("@檔案：從清單選一個檔，模型收到內容", async ({ page }, in
   expect(call.lastText).toContain("E2E-FILE-WORDS");
   await expect(page.getByText("E2E-FILE-WORDS")).toHaveCount(0);
   await shot(page, info, "answered");
+
+  // 存檔只記提到哪個檔、不存內容；審查員靠它知道這則不全是你寫的字
+  const [said] = (await savedMessages(admin, "mention-file-chat")).filter((one) => one.role === "user");
+  expect(said).toMatchObject({ content: "照這個做 @docs/todo.md ", mentionedFiles: ["docs/todo.md"] });
 });

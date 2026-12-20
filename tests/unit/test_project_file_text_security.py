@@ -109,6 +109,6 @@ def test_words_in_the_file_are_not_the_owners_words() -> None:
     )
     messages = [{"role": "user", "content": sent}]
     assert "推送" not in repr(chat_intent(messages))
-    (said,) = human_words(messages)
+    (said,) = human_words(messages, 1_000)
     assert "@todo.md" in said
     assert urls_in(said) == []

@@ -62,7 +62,6 @@ vi.mock('@/hooks/useArtifactExtractor', () => ({
 vi.mock('@/hooks/useArtifacts', () => ({
   useArtifacts: { getState: () => ({ setManuallyClosed: vi.fn(), setActiveTab: vi.fn(), setIsOpen: vi.fn() }) },
 }));
-vi.mock('@/lib/mentions', () => ({ resolveMentions: vi.fn((v: string) => Promise.resolve(v)) }));
 vi.mock('@/lib/error_handler', () => ({ logSSOTError: vi.fn() }));
 vi.mock('@/lib/error_codes', () => ({ ERRORS: { NETWORK_CONNECTION_ERROR: { msg: 'net' } } }));
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), warning: vi.fn() } }));

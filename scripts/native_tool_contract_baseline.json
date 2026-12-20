@@ -161,7 +161,8 @@
     "verify_mcp_locally": "legacy",
     "write": "existing_public",
     "write_mcp_implementation": "legacy",
-    "read_subagent_output": "typed"
+    "read_subagent_output": "typed",
+    "web_fetch": "typed"
   },
   "legacy_tools": [
     "bash",
@@ -945,6 +946,24 @@
       "function": "read_subagent_output",
       "models": [
         "ReadSubagentOutputInput"
+      ],
+      "aliases": {},
+      "trusted": [
+        "self",
+        "identity",
+        "manager",
+        "resource_proxy"
+      ],
+      "receivers": [
+        "kwargs"
+      ],
+      "parameters": true
+    },
+    {
+      "source": "ToukaProxy/src/tools/builtin/web_fetch.py",
+      "function": "web_fetch",
+      "models": [
+        "WebFetchInput"
       ],
       "aliases": {},
       "trusted": [
@@ -7196,7 +7215,8 @@
       "_shown": {
         "parameters": [
           "page",
-          "offset"
+          "offset",
+          "pages"
         ],
         "kwargs": null,
         "reads": [],
@@ -7219,6 +7239,15 @@
             "agent_id"
           ]
         ],
+        "dynamic": []
+      },
+      "_nothing": {
+        "parameters": [
+          "page",
+          "offset"
+        ],
+        "kwargs": null,
+        "reads": [],
         "dynamic": []
       }
     }

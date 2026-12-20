@@ -12,6 +12,7 @@ vi.mock("@/lib/connections", () => ({
     const tree = [
       { path: "src", type: "directory", children: [{ path: "src/main.ts", type: "file" }] },
       { path: "my notes.md", type: "file" },
+      { path: "notes\u200b.md", type: "file" }, // 名稱有看不見的字：不列
     ];
     return { ok: true, json: async () => ({ tree }) };
   },
@@ -19,7 +20,12 @@ vi.mock("@/lib/connections", () => ({
 
 function Box({ projectId, onKeyDown }: { projectId?: string; onKeyDown?: () => void }) {
   const [value, setValue] = useState("");
-  return <MentionInput value={value} onChange={e => setValue(e.target.value)} projectId={projectId} onKeyDown={onKeyDown} />;
+  return (
+    <>
+      <MentionInput value={value} onChange={e => setValue(e.target.value)} projectId={projectId} onKeyDown={onKeyDown} />
+      <button onClick={() => setValue("")}>clear</button>
+    </>
+  );
 }
 
 function type(text: string): HTMLTextAreaElement {
@@ -43,8 +49,22 @@ describe("MentionInput", () => {
   it("名稱有空白的檔加引號", async () => {
     render(<Box projectId="p1" />);
     const box = type("@notes");
-    fireEvent.click((await screen.findAllByText("my notes.md"))[0]);
+    const listed = await screen.findAllByText(/notes.*md$/);
+    expect(listed.map(one => one.textContent)).toEqual(["my notes.md", "my notes.md"]); // 名稱與路徑各一次
+    fireEvent.click(listed[0]);
     await waitFor(() => expect(box.value).toBe('@"my notes.md" '));
+  });
+
+  it("輸入框被清空（送出）或失焦，清單就收起來", async () => {
+    render(<Box projectId="p1" />);
+    type("@main");
+    await screen.findByText("src/main.ts");
+    fireEvent.click(screen.getByText("clear"));
+    expect(screen.queryByText("src/main.ts")).toBeNull();
+    const box = type("@main");
+    await screen.findByText("src/main.ts");
+    fireEvent.blur(box);
+    expect(screen.queryByText("src/main.ts")).toBeNull();
   });
 
   it("沒綁專案只有 @codebase", () => {

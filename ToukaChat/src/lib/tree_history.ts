@@ -117,8 +117,9 @@ export interface MessageNode {
    *  後端寫的節點（心跳等）也用這個欄位。已有的值寫回時一律保留；匯入舊檔可能是秒。 */
   timestamp?: number;
   attachment?: ChatAttachment;
-  /** 送出時用 `@檔案` 附了內容的檔（路徑；內容不存）。後端原樣收存，當成另外夾了審查員看不到的字（ADR-0363 PR 6）。 */
-  attachedFiles?: string[];
+  /** 送出時用 `@檔案` 提到的檔（路徑；內容不存）。後端原樣收存：檔名可能不是你取的，內容審查員也看不到，
+   *  所以這則不當成「整則都是你寫的」（ADR-0363 PR 6）。 */
+  mentionedFiles?: string[];
   steps?: ToolStep[];
   progress?: ProgressMap;
   /** ADR-0152 思考分頻：SSE delta.reasoning_content 的累積思考內容。

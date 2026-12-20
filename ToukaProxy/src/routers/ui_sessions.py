@@ -1207,8 +1207,9 @@ async def get_project_files(
         )
 
     try:
-        entries = resource_manager.tree_entries(
-            root_path, hidden=_hidden_in_file_tree, list_depth=FILE_TREE_DEPTH
+        entries = await asyncio.to_thread(  # 輸入框每次打 @ 都會叫：走訪時不能停住別人的請求
+            resource_manager.tree_entries,
+            root_path, hidden=_hidden_in_file_tree, list_depth=FILE_TREE_DEPTH,
         )
         tree = _file_tree(entries)
     except Exception as e:

@@ -89,7 +89,7 @@ async def test_the_reviewer_sees_the_stored_conversation() -> None:
     "beside",
     [
         {"attachment": {"type": "text", "name": "a.md", "text": "例外"}},
-        {"attachedFiles": ["a.md"]},  # ``@檔案``（ADR-0363 PR 6）：節點只留路徑
+        {"mentionedFiles": ["a.md"]},  # ``@檔案``（ADR-0363 PR 6）：檔名也可能不是他取的
     ],
 )
 async def test_a_file_next_to_the_words_is_reported(beside: dict[str, object]) -> None:

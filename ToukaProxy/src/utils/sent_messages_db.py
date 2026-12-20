@@ -384,8 +384,11 @@ def _said_earlier(
 
 
 def _has_more_than_words(node: dict[str, Any]) -> bool:
-    """那則另外夾了審查員看不到的：附件，或 ``@檔案`` 附上的內容（ADR-0363 PR 6）."""
-    return bool(node.get("attachment") or node.get("attachedFiles"))
+    """那則不全是他寫的字：夾了附件，或用 ``@檔案`` 提到檔（ADR-0363 PR 6）.
+
+    檔的內容審查員看不到，檔名也可能是代理人取的。
+    """
+    return bool(node.get("attachment") or node.get("mentionedFiles"))
 
 
 def _own_message(key: str, node: dict[str, Any], record: Any) -> OwnMessage | None:

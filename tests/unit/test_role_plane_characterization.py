@@ -88,7 +88,7 @@ _ADMIN_ONLY_ALLOW = frozenset({"human_admin", "assumed_admin"})
 
 # 閘 → 允許集合。key 用 "module:helper" 便於失敗定位。
 GATES: dict[str, tuple[object, frozenset[str]]] = {
-    # ── 三元組 {Owner, Debugger, admin}（10 個；排程 CRUD 的閘隨 routers/scheduler.py 刪除）──
+    # ── 三元組 {Owner, Debugger, admin}（9 個；排程 CRUD 的閘隨 routers/scheduler.py 刪除）──
     "connections:_require_connections_role": (_require_connections_role, _TRIAD_ALLOW),
     "autonomy:_require_autonomy_role": (_require_autonomy_role, _TRIAD_ALLOW),
     "custom_models:_require_models_role": (_require_models_role, _TRIAD_ALLOW),

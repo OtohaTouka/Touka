@@ -219,7 +219,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     }
     return handleSendStream(textToSend, attachment, parentIdOverride, () => {
         resetTouchStreak(); // 你自己送出了一則：連續點擊次數歸零（ADR-0348 修訂 B2）
-        if (!customText) setInputValue("");
+        if (!customText && inputValueRef.current === textToSend) setInputValue(""); // 讀檔時又打的字不清掉
         setAttachment(null);
     }, sessionId => {
         // hook 擋下（ADR-0292）：文字放回還在這個對話、而且還空著的輸入框

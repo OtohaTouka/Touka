@@ -728,7 +728,7 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_guard_endpoint_auth.py` | `guard_endpoint_auth.py` 掃描器邏輯單元測試 |
 | `test_grandfather_batch1_auth.py` | Batch-1（22 端點）：system/identity/permissions/scheduler/autonomy/skills/souls（scheduler 路由沒有掛載、ADR-0254 已刪，這幾個案例接受 401／403／404，現在拿到 404） |
 | `test_grandfather_batch2_auth.py` | Batch-2（17 端點；`/mcp/scan` 已移除）：bots/custom_models/mcp/ui_sessions/settings |
-| `test_grandfather_batch3_auth.py` | Batch-3（12 端點）：editor/models/terminal/stats/group_settings |
+| `test_grandfather_batch3_auth.py` | Batch-3：models/terminal/stats/group_settings |
 | `test_heartbeat_token_depends.py` | `verify_heartbeat_token()` Depends 純函式：reject、accept 與 SOLID-SRP 靜態確認 |
 
 ### SSOT 靜態守衛
@@ -1492,7 +1492,6 @@ python scripts/guard_all.py
 | `src/components/sidebar/left/__tests__/SessionItem.closeFocus.test.tsx` | 對話清單「⋯」選單關掉後的焦點：焦點沒被移走或還在那一列裡（例如「⋯」）時回到那一列；選單淡出期間焦點已經移到輸入框時留在輸入框（Radix 的預設仍擋下）；選了重命名給改名輸入框 |
 | `unit/lib/tree_history.test.ts` | `migrateFlatToTree`／`getLinearMessages`；含環路防禦（parent/children/self-loop 成環皆安全終止、正常深鏈不被誤砍）|
 | `unit/hooks/useMediaQuery.test.tsx` | `useMediaQuery` 改訂閱 MediaQueryList `change`（非 window `resize`）：初值取自 mql.matches、change 更新、卸載移除監聽、query 變更重新同步 |
-| `unit/lib/mentions.test.ts` | `extractMentionPaths` 純函式：去尾隨句末標點（半形＋全形 CJK）、保留路徑內部 `.`/`/` 與中文、去重保序 |
 | `unit/ToolStepTracker.test.tsx` | HAX G11：記憶/檔案庫工具顯示「記憶：<query/path>」徽章、非記憶工具不顯示 |
 | `unit/ContextMeter.test.tsx` | HAX G12：context % 標示點擊開啟說明面板（揭露載入則數/上限/滑動視窗），空對話不顯示 |
 | `unit/connections.deepResearch.test.ts` | ADR-0087：`deepResearch` 旗標於 openai/anthropic 兩協定皆 threading 至 body `deep_research`（以 onBeforeSend 攔截斷言） |

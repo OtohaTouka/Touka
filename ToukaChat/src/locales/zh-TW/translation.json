@@ -2838,6 +2838,7 @@
   },
   "ui": {
     "mention_input": {
+      "title": "附上檔案",
       "codebase_desc": "請靈魂用搜尋工具看整個專案"
     },
     "tag_input": {
@@ -2895,7 +2896,7 @@
     },
     "use_chat_stream": {
       "select_agent_first": "請先選擇一個代理人（模型）後再開始對話。",
-      "files_not_attached": "沒有附上：{{files}}（找不到、超過 64 KB、不是文字檔，或是不能看的檔）。",
+      "files_not_attached": "沒有附上：{{files}}。可能是找不到、超過 64 KB、不是文字檔、不能看，或一則超過 5 個。",
       "models_loading": "模型清單還在載入，請稍等一下再送出。",
       "models_unavailable": "讀不到模型清單，請確認連線後重新整理。",
       "new_conversation_title": "新對話",

@@ -6,7 +6,7 @@ import { Textarea } from "./textarea";
 import { FileCode2, Globe, Command } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useProjectFilePaths } from "@/hooks/useProjectFilePaths";
-import { mentionOf } from "@/lib/mentions";
+import { pickMention, typingMention } from "@/lib/mentions";
 
 interface MentionInputProps extends React.TextareaHTMLAttributes<HTMLTextAreaElement> {
   /** 這段對話的專案：`@` 列出它的檔案；沒綁就只有 `@codebase`。 */
@@ -31,7 +31,8 @@ export function MentionInput({ value, onChange, onKeyDown, className, projectId,
     ...(CODEBASE.includes(query) ? [CODEBASE] : []),
     ...projectFiles.filter(path => path.toLowerCase().includes(query)).slice(0, MAX_SHOWN_FILES),
   ];
-  const menuOpen = showMentions && items.length > 0; // 沒有可選的就當沒開：Enter 照常送出
+  // 沒有可選的就當沒開：Enter 照常送出。輸入框被外面清空或換掉（送出、切換對話）也算關了
+  const menuOpen = showMentions && items.length > 0 && String(value ?? "").includes(`@${mentionQuery}`);
 
   const handleInputChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const val = e.target.value;
@@ -39,11 +40,11 @@ export function MentionInput({ value, onChange, onKeyDown, className, projectId,
 
     const selectionStart = e.target.selectionStart;
     const textBeforeCursor = val.slice(0, selectionStart);
-    const mentionMatch = textBeforeCursor.match(/@(\S*)$/);
+    const typing = typingMention(textBeforeCursor);
 
-    if (mentionMatch) {
+    if (typing !== null) {
       setShowMentions(true);
-      setMentionQuery(mentionMatch[1]);
+      setMentionQuery(typing);
       setSelectedIndex(0);
       
       // 計算彈出視窗位置 (簡化版：僅放在上方)
@@ -60,7 +61,7 @@ export function MentionInput({ value, onChange, onKeyDown, className, projectId,
     const textBeforeCursor = val.slice(0, selectionStart);
     const textAfterCursor = val.slice(selectionStart);
     
-    const newTextBefore = textBeforeCursor.replace(/@(\S*)$/, () => `${mentionOf(path)} `);
+    const newTextBefore = pickMention(textBeforeCursor, path);
     const newValue = newTextBefore + textAfterCursor;
 
     // 模擬 Event 調用 onChange
@@ -100,12 +101,13 @@ export function MentionInput({ value, onChange, onKeyDown, className, projectId,
         >
           <div className="p-2 border-b border-border bg-muted flex items-center gap-2">
             <Command size={12} className="text-muted-foreground" />
-            <span className="text-xs font-black uppercase tracking-widest text-muted-foreground">Context Mentions</span>
+            <span className="text-xs font-bold text-muted-foreground">{t("ui.mention_input.title")}</span>
           </div>
           <div className="max-h-60 overflow-y-auto p-1 custom-scrollbar">
             {items.map((path, idx) => (
               <div
                 key={path}
+                onMouseDown={e => e.preventDefault()} // 不讓輸入框失焦，清單才不會先關掉
                 onClick={() => insertMention(path)}
                 className={cn(
                   "flex items-center gap-3 px-3 py-2 rounded-lg cursor-pointer transition-colors",
@@ -132,6 +134,7 @@ export function MentionInput({ value, onChange, onKeyDown, className, projectId,
         value={value}
         onChange={handleInputChange}
         onKeyDown={handleCustomKeyDown}
+        onBlur={() => setShowMentions(false)}
         className={className}
       />
     </div>

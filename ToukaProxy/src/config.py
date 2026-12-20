@@ -402,7 +402,8 @@ _announced_sdk_env_overrides: set[str] = set()
 # SDK 依 ANTHROPIC_LOG 調整層級的 logger（anthropic._utils._logs）；清除時還原。
 _ANTHROPIC_SDK_LOGGERS = ("anthropic",)
 # D4：openai 與 httpx2 的 logger 一律釘在 WARNING（debug 會記下請求內容與完整 URL）。
-SDK_WARNING_LOGGERS = ("openai", "httpx2")
+# httpx 每次請求都把完整網址記成 info：可能是一次性登入連結，無痕對話也不該留下（ADR-0363 PR 5）。
+SDK_WARNING_LOGGERS = ("openai", "httpx2", "httpx")
 
 
 def pin_sdk_loggers() -> None:

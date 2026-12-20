@@ -238,7 +238,7 @@ async def test_a_note_of_the_system_does_not_hide_anything_but_is_marked() -> No
     ("field", "value"),
     [
         ("attachment", {"type": "text", "name": "a.md", "text": "例外"}),
-        ("attachedFiles", ["a.md"]),  # ``@檔案`` 附上的內容，節點只留路徑（ADR-0363 PR 6）
+        ("mentionedFiles", ["a.md"]),  # ``@檔案`` 附上的內容，檔名也可能不是他取的（ADR-0363 PR 6）
     ],
 )
 async def test_an_unseen_attachment_is_marked(field: str, value: object) -> None:

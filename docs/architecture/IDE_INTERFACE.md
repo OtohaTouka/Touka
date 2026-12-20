@@ -1,6 +1,6 @@
 # ToukaIDE 介面文件 (Standardized IDE Interface)
 
-> **TL;DR** — ToukaIDE 只綁 `127.0.0.1`；modern-only 只提供 `/mcp`，每個 request 都須帶 discovery Bearer，空 token fail-closed，modern request-scoped SSE 保留。舊 `/mcp/sse`＋`/mcp/messages` 回 404（ADR-0221）。Webview只載入VSIX內script/style，Extension→Webview動態值固定純文字、保留換行，不解析Markdown／HTML（ADR-0219）。Marketplace 發行沿 ADR-0218 路徑；`npm run package` 只驗 bundle，不是 VSIX／Marketplace 安裝資格。Terminal只剩Manual／YOLO兩種AuthLevel（黑名單兩種都拒絕）＋VS Code modal HITL；tools/call的`_meta`帶合法「由人核准」HMAC標記（人類在Touka卡片核准過的那一次呼叫，60秒、nonce只用一次）時免第二次確認（ADR-0246）；檔案路徑必須留在`vscode.workspace.workspaceFolders`。Proxy `/editor/files`仍需`_require_editor_role()`。
+> **TL;DR** — ToukaIDE 只綁 `127.0.0.1`；modern-only 只提供 `/mcp`，每個 request 都須帶 discovery Bearer，空 token fail-closed，modern request-scoped SSE 保留。舊 `/mcp/sse`＋`/mcp/messages` 回 404（ADR-0221）。Webview只載入VSIX內script/style，Extension→Webview動態值固定純文字、保留換行，不解析Markdown／HTML（ADR-0219）。Marketplace 發行沿 ADR-0218 路徑；`npm run package` 只驗 bundle，不是 VSIX／Marketplace 安裝資格。Terminal只剩Manual／YOLO兩種AuthLevel（黑名單兩種都拒絕）＋VS Code modal HITL；tools/call的`_meta`帶合法「由人核准」HMAC標記（人類在Touka卡片核准過的那一次呼叫，60秒、nonce只用一次）時免第二次確認（ADR-0246）；檔案路徑必須留在`vscode.workspace.workspaceFolders`。
 
 本文件定義了 Touka 系統中與 IDE 功能（檔案編輯、終端執行、工具管理、VSCode 整合）相關的對外介面與資料來源。本文件不包含內部實作，旨在提供開發者整合與呼叫的基準。
 

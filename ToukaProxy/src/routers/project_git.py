@@ -47,7 +47,7 @@ async def readable_root(project_id: str, identity: AgentIdentity) -> str:
         raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
     verdict = await check_project_root(project_id, identity, structural=True)
     if verdict.reason or not verdict.root:
-        logger.info("Git view of project %s refused (%s).", project_id, verdict.reason)
+        logger.info("Files of project %s refused (%s).", project_id, verdict.reason)
         raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
     return verdict.root
 
