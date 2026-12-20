@@ -479,7 +479,7 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 
 - 模式值：對話存檔（`POST /v1/ui/sessions/{session_id}`）、`/debug/execute`、`/heartbeat/awaken` 的 `auth_level` 只收 `Manual`／`Auto`／`YOLO`，舊名稱回 422。讀取已存的舊值時 `ReadOnly`、`SafeAuto` 與看不懂的值當 `Manual`、`FullYOLO` 當 `YOLO`；快照、清單、ToolLayer、MCP MRTR 都只看到新名稱，下一次存檔自然寫回新名稱。
 - 模式授權在對話存檔時判定：存檔後是 Auto／YOLO 的對話，只有 admin 或該靈魂的擁有者能寫；能存取這個對話、但兩者都不是的人，寫入照樣成功、模式存成 `Manual`（前端重讀後顯示）。請求 body 的 `auth_level`（聊天、IDE 帶的）不是模式來源，MonitorLayer 不再處理模式。無痕請求一律 `Manual`，即使帶著已存成 Auto／YOLO 的 session id（ToolLayer 在所有模式來源之後最後套 `enforce_incognito_manual`，子代理執行 ctx 也套）。
-- 決策：`AuthPoliciesConfig.evaluate` 先看程式常數底線（F1–F8；F8 見 ADR-0341），再看黑名單、風險分類與三模式表。新效果 `HUMAN_ONLY`（只有人能核准）與 `REVIEW`（Auto 的終端與 dangerous 工具交審查員）。
+- 決策：`AuthPoliciesConfig.evaluate` 先看程式常數底線（F1–F8；F8 見 ADR-0341），再看黑名單、風險分類與三模式表。新效果 `HUMAN_ONLY`（只有人能核准）與 `REVIEW`（Auto 的終端與 dangerous 工具交審查員）。在使用者電腦上跑的指令（`local_execute`，ADR-0353）不走這條：看 `utils/local_command.py` 的允許名單，看不懂的三種模式都是 `HUMAN_ONLY`；還沒有工具會用到。
 - 工具錯誤：無人在場遇到 `HUMAN_ONLY` 回 `permission_denied`（`reason=human_only`）；審查員拒絕、無人在場不跑終端、需要人但沒人在場分別帶 `touka_error_code` 1118 `AUTO_REVIEW_DENIED`、1119 `AUTO_REVIEW_HEADLESS_TERMINAL`、1120 `AUTO_REVIEW_UNAVAILABLE`。
 - 審批事件：`tool_approval_request` 多兩個選用欄位，`review_reason`（審查員轉人的理由，截到 300 字）與 `human_only: true`（只有人能核准）；沒有新事件種類，核准仍走 `/v1/tools/approve/{exec_id}`，只有人類核准能滿足 `HUMAN_ONLY`。
 - 審查員設定：`GET`／`POST /v1/autonomy` 多 `auto_review` 區塊（`model`、`max_tokens`、`timeout_s`、`headless_terminal`；`model` 預設空白＝每次轉人或拒絕）。`auto_review` 有變更時只有人類 admin 能改（其他回 403 `AUTH_ADMIN_REQUIRED`，其他欄位照舊 Owner／Debugger／admin）；新設定的 `model` 必須空白或在 reviewer-models 清單內，否則 422 `VALIDATION_ERROR`（R-2c）。新端點 `GET /v1/autonomy/reviewer-models`（Owner／Debugger／admin）回 `{"models":[{"id","name","provider"}]}`，只列供應商金鑰已設定、啟用中的一般模型。費用經 `complete_once` 記在被審的靈魂、provider 標籤 `auto_reviewer`。
@@ -1132,10 +1132,10 @@ edit_soul沿既有0-based/min50/protected delete，五個動作共用檔名與�
 ### 1. 工具執行安全與三種模式 (HITL & Auth Modes) ⭐
 所有具備執行能力的工具調用都會觸發二次攔截與 ABAC 策略判定：
 1. **策略決策與參數透傳**：執行器構造 `PolicyContext`（包含 `AgentIdentity` 與這次執行的 `auth_level`：對話讀 session row，子代理沿用父代理，心跳用排程設定的模式；不採請求參數）。
-2. **三種模式（ADR-0246）**：唯讀類工具三種模式都 `ALLOW`；黑名單恆 `DENY`；底線 F1–F4、F7、F8 三種模式都是 `HUMAN_ONLY`。
+2. **三種模式（ADR-0246）**：唯讀類工具三種模式都 `ALLOW`；黑名單恆 `DENY`（例外：在使用者電腦上跑的指令，輸入內容命中時改成 `HUMAN_ONLY`，ADR-0353）；底線 F1–F4、F7、F8 三種模式都是 `HUMAN_ONLY`。
     - **Manual**: 其餘工具與指令都要使用者確認（`CONFIRM`）；例外：有人在場的聊天那一輪、改這段對話自己任務清單的 `update_status`、`add_tasks`（沒帶考卷）、`edit_task`、`remove_task` 直接放行（`reason=manual_own_task_list`，ADR-0354）。
     - **Auto**: safe 類 `ALLOW`；終端與 dangerous 工具 `REVIEW`（交審查員）；F5、F6 與動態 shell 寫法 `HUMAN_ONLY`。輪到審查時這一輪已按停止或已結束：不問審查員、不跳卡，工具結果 `reason=stopped_by_user`（ADR-0354）。
-      - 審查標準有兩種（ADR-0356）：平常是「使用者的話涵蓋這個動作才放行」；有人在場、在自己的對話裡從網頁開始的那一輪在專用空間的專案裡跑指令、`git_write` 或以主代理的模型派子代理時，改成預設放行、有風險才轉人，審查員看得到人的訊息最多 20 則（合計 8,000 字；取自開始這一輪時伺服器存下的對話，不看請求的 `messages`）與專案位置。條件見 `services/attended_review.py`，缺一個就照平常的；其中一條是這一輪那則要有請求者自己的送出紀錄，而且說那句話之後這段對話的專案與它的資料夾都沒換、沒有還原還沒收尾（ADR-0357）。
+      - 審查標準有兩種（ADR-0356；在使用者電腦上跑的指令另有一套，見 ADR-0353 PR 5）：平常是「使用者的話涵蓋這個動作才放行」；有人在場、在自己的對話裡從網頁開始的那一輪在專用空間的專案裡跑指令、`git_write` 或以主代理的模型派子代理時，改成預設放行、有風險才轉人，審查員看得到人的訊息最多 20 則（合計 8,000 字；取自開始這一輪時伺服器存下的對話，不看請求的 `messages`）與專案位置。條件見 `services/attended_review.py`，缺一個就照平常的；其中一條是這一輪那則要有請求者自己的送出紀錄，而且說那句話之後這段對話的專案與它的資料夾都沒換、沒有還原還沒收尾（ADR-0357）。
       - 授權清單（ADR-0357 PR-B2a）：新標準下請求者是專案主人時，審查員另外看得到這個專案的授權清單，動作同時落在一筆的原話與範圍裡就算明確要求過；審查員也能記下一筆（最後放行才記）或取消一筆。記下與取消不改判決，寫不進去也照判決走。這段對話記下過的授權有收回的，之後用平常標準審時系統提示最後多一段說明（`WITHDRAWN_NOTE`；子代理看派它的對話）。每次變動送 `turn_notice`（`review_grant_created`、`review_grant_revoked`，`params` 是 `project_id`、`grant_id`、`scope`、`quote` 前 300 字、`quote_cut`）。
       - 內建工具 `cite_owner_message(quote)`（ADR-0357 PR-B2b，唯讀類、不送審）：代理人抄使用者較早那則訊息的一段（8～200 字），伺服器在這一輪那則往上的線上找剛好一則本人親口說的、還能當依據的話，放進這一輪；那之後的話有一則看不到、沒有送出紀錄或被動過（拿掉、改字、對調、在別的分支、夾了別人的話），或他說過不在對話裡的話（編輯器擴充、直接呼叫端點、插話、回答提問、拒絕核准卡或看著工具的核准卡按停止，漏記的情況見 ADR）就不算；之後送審的動作審查員看得到完整原文（`<cited_owner_messages>`）。一輪最多 3 則、試 10 次。失敗的 `reason`：`unavailable`、`not_found`、`ambiguous`、`full`、`too_many_attempts`。只在 Auto、有人在場、對話掛著專案時列出，是 `execute_command` 的配套；子代理一律拒絕。
       - 人在那一輪又開口（插話、回答 `ask_user`、同一段對話送新訊息、拒絕或關掉核准卡）就回到平常的標準；審查期間才開口的，放行改成跳卡，`review_code=interjected`。審查期間專案或它的資料夾換了也一樣，`review_code=scope_changed`。

@@ -64,7 +64,7 @@ if TYPE_CHECKING:
     from src.models.session_persistence import PersistedStreamAdmission, SaveResult
 
     from .grant_evidence import GrantState
-    from .owner_message import ProjectScopeNow, SentState
+    from .owner_message import OwnMessage, ProjectScopeNow, SentState
 
     # 和對話列同一個交易裡的額外寫入（剪裁寫前情段落，ADR-0305）
     type AfterWrite = Callable[[aiosqlite.Connection], Awaitable[object]]
@@ -1026,6 +1026,13 @@ class SessionService:
         async with get_async_db() as db:
             scope = await sent_messages_db.scope_of_session(db, session_id)
         return None if resource_manager.exists(get_restore_pending_path()) else scope
+
+    @staticmethod
+    async def still_sent(session_id: str, author_id: str, message: OwnMessage) -> bool:
+        """這一則的送出紀錄還在，也沒有還沒收尾的還原（先讀再看標記）；讀不到時丟例外."""
+        async with get_async_db() as db:
+            found = await sent_messages_db.still_sent(db, session_id, author_id, message)
+        return found and not resource_manager.exists(get_restore_pending_path())
 
     @staticmethod
     async def current_review_grants(project_id: str) -> list[ReviewGrantView]:

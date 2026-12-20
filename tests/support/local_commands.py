@@ -1,0 +1,275 @@
+"""本機指令的固定表（ADR-0353 PR 5）：哪些看得懂、程式真的會收到什麼參數，哪些看不懂.
+
+``PLAIN`` 的參數是在 Windows 上用真的 ``cmd`` 量過的（``test_local_command_windows.py`` 用小幫手啟動
+的那一行重量一次）；CI 只有 Linux，拿同一份表驗。
+"""
+
+from __future__ import annotations
+
+from typing import Final
+
+# 指令 → 那個程式收到的參數
+PLAIN: Final[dict[str, list[str]]] = {
+    r".\main.exe": [],
+    r".\python\python.exe main.py": ["main.py"],
+    r".\.venv\Scripts\python.exe -m pytest -q": ["-m", "pytest", "-q"],
+    r".\.venv\Scripts\python.exe -": ["-"],
+    r".\venv\Scripts\python.exe -I -X utf8 -": ["-I", "-X", "utf8", "-"],
+    r".\python_embeded\python.exe -s ComfyUI\main.py --port=8188": [
+        "-s",
+        r"ComfyUI\main.py",
+        "--port=8188",
+    ],
+    r".\venv\Scripts\PYTHON.EXE -m pip install torch==2.9.1 --index-url https://example.org/whl": [
+        "-m",
+        "pip",
+        "install",
+        "torch==2.9.1",
+        "--index-url",
+        "https://example.org/whl",
+    ],
+    r".\venv\Scripts\python.exe -m pip install uvicorn[standard] -r requirements.txt": [
+        "-m",
+        "pip",
+        "install",
+        "uvicorn[standard]",
+        "-r",
+        "requirements.txt",
+    ],
+    # 開頭是符號的參數：有些 cmd 指令會當成別的意思，交給程式的是原樣
+    r".\a.exe =x ,y @z /w :v +u #t [s] -r .q \p": [
+        "=x",
+        ",y",
+        "@z",
+        "/w",
+        ":v",
+        "+u",
+        "#t",
+        "[s]",
+        "-r",
+        ".q",
+        r"\p",
+    ],
+    r".\a.exe x=1,y=2 a:b c+d": ["x=1,y=2", "a:b", "c+d"],
+    r".\a.exe x\ \\y\ z\\ w": ["x\\", "\\\\y\\", "z\\\\", "w"],
+    r'.\a.exe "two words" "one"': ["two words", "one"],
+    r'.\a.exe " x " "a\b c" "="': [" x ", r"a\b c", "="],
+    r'.\a.exe "W:\Program Files\x" next': [
+        r"W:\Program Files\x",  # noqa: PATH_LITERAL_SSOT - 純字串比對的測試資料，不碰檔案系統
+        "next",
+    ],
+    r'".\my tools\run it.exe" now': ["now"],
+    r'".\a.exe"': [],
+    r".\_x\y.exe-dir\b.exe": [],
+    r".\a..b\c.d.exe": [],
+    r".\v1.2\tool-x_64.exe --help": ["--help"],
+    r".\com10\consol.exe": [],
+    # 只有程式的位置才看名稱：當參數的字沒有意思
+    r".\a.exe cmd git rd /s /q": ["cmd", "git", "rd", "/s", "/q"],
+}
+
+# 整行只能有這些字；引號只能包住一整個參數
+COMMAND_CHARACTERS: Final = frozenset(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789" + r"_-./\:=+@#,[] "
+)
+PROGRAM_CHARACTERS: Final = COMMAND_CHARACTERS - set("/:=+@#,[]")
+
+# 會再解讀一次文字的程式，和既有底線（F8）管的；改過名的擋不到
+INTERPRETERS: Final = (
+    "ash", "bash", "busybox", "cmd", "cscript", "csh", "dash", "fish", "gh", "git", "glab", "hub",
+    "installutil", "ksh", "mksh", "msbuild", "mshta", "powershell", "powershell_ise", "pwsh",
+    "regsvr32", "rundll32", "sh", "tea", "wscript", "wsl", "zsh",
+)  # fmt: skip
+
+# 看不懂的，照為什麼分
+UNCLEAR: Final[dict[str, list[str]]] = {
+    "nothing to run": ["", " ", ".", ".\\", ".exe", "exe"],
+    "not a program in the folder": [
+        "python main.py",
+        "python.exe main.py",
+        r"python\python.exe main.py",
+        r"W:\Python\python.exe main.py",  # noqa: PATH_LITERAL_SSOT - 純字串比對的測試資料
+        r'"W:\Program Files\Git\bin\git.exe" status',
+        r"\tools\a.exe",
+        r"\\server\share\a.exe",
+        r".\\server\share\a.exe",
+        r"..\a.exe",
+        r".\..\a.exe",
+        r".\a\..\..\b.exe",
+        r".\.\a.exe",
+        r".\...\a.exe",
+        r".\a\\b.exe",
+        "./a.exe",
+        r".\a/b.exe",
+        "a.exe",
+        r"-\a.exe",
+        r"~\a.exe",
+        r"%CD%\a.exe",
+    ],
+    "the extension is not .exe": [
+        r".\run",
+        r".\run.bat",
+        r".\run.cmd",
+        r".\run.com",
+        r".\run.py",
+        r".\run.ps1",
+        r".\run.vbs",
+        r".\run.lnk",
+        r".\run.exe.bat",
+        r".\run.exe.",
+        r".\a.exe\b",
+    ],
+    "a name Windows reads in another way": [
+        r".\a.\b.exe",
+        r'".\a \b.exe"',
+        r'".\ a\b.exe"',
+        r".\-a\b.exe",
+        r".\..a\b.exe",
+        r".\.exe",
+        r".\a\.exe",
+        r".\a\.b.exe",
+        r".\PYTHON~1.EXE",
+        r".\con\a.exe",
+        r".\nul.exe",
+        r".\a\AUX.txt\b.exe",
+        r".\com1.exe",
+        r".\LPT9\a.exe",
+        r'".\con .x\a.exe"',
+        r".\a.exe:b.exe",
+        r".\a:b\c.exe",
+        r".\a=b.exe",
+        r".\a=b\c.exe",
+        r".\a,b.exe",
+        r".\a[1].exe",
+        r'".\a .exe"',
+        r".\a..exe",
+    ],
+    "a program that reads the text once more": [
+        command
+        for name in INTERPRETERS
+        for command in (rf".\{name}.exe x", rf".\tools\{name.upper()}.EXE")
+    ]
+    + [r".\git-cmd.exe", r".\PortableGit\Git-Bash.exe x"],
+    "spaces": [
+        r" .\a.exe",
+        r".\a.exe ",
+        r".\a.exe  x",
+        ".\\a.exe\tx",
+        ".\\a.exe\nx",
+        ".\\a.exe\r\nx",
+        ".\\a.exe x\n",
+        ".\\a.exe\u3000x",
+        ".\\a.exe\u00a0x",
+    ],
+    "quotes": [
+        r'.\a.exe "',
+        r'.\a.exe ""',
+        r'.\a.exe "x',
+        r'.\a.exe x"',
+        r'.\a.exe x"y"',
+        r'.\a.exe "x"y',
+        r'.\a.exe "x""y"',
+        r'.\a.exe "x"  "y"',
+        r'.\a.exe --x="y z"',
+        r'.\a.exe "x\"',
+        r'.\a.exe "x\" y"',
+        r".\a.exe \"x\"",
+        r'.\a.exe "a" b" "c"',
+        r'.\a".exe"',
+        r'".\a.exe',
+        r'".\a.exe"x',
+        r'"".\a.exe""',
+        ".\\a.exe \u201cx\u201d",
+        r".\a.exe 'x'",
+        r".\a.exe `x`",
+    ],
+    "symbols cmd reads": [
+        r".\a.exe && .\b.exe",
+        r".\a.exe&.\b.exe",
+        r".\a.exe & echo x",
+        r".\a.exe || .\b.exe",
+        r".\a.exe | .\b.exe",
+        r".\a.exe > x.txt",
+        r".\a.exe 2>&1",
+        r".\a.exe < x.txt",
+        r".\a.exe ^& echo x",
+        r".\a.exe x^",
+        r".\a.exe %PATH%",
+        r".\a.exe %1",
+        r".\a.exe !PATH!",
+        r'.\a.exe "%PATH%"',
+        r'.\a.exe "x & y"',
+        r"(.\a.exe)",
+        r".\a.exe )",
+        r"@.\a.exe",
+        r":.\a.exe",
+        r".\a.exe ; .\b.exe",
+        r".\a.exe $x",
+        r".\a.exe {x}",
+        r".\a.exe *.txt",
+        r".\a.exe a?.txt",
+        r".\a.exe ~\x",
+        r".\a.exe torch>=2",
+        r".\a.exe 中文",
+        ".\\a.exe \u2014x",
+        ".\\a.exe \uff0dx",
+    ],
+    "commands of cmd itself": [
+        "dir",
+        "cd ..",
+        "md a",
+        "mkdir a",
+        "rd /s /q a",
+        "rd build/s/q",
+        "rmdir a",
+        "del a",
+        "del.x",
+        r"rd\a.exe",
+        r"rd.\a.exe",
+        "copy a b",
+        "copy a+b c",
+        "move a b",
+        "ren a b",
+        "type a",
+        "echo x",
+        "echo.x",
+        "set X=1",
+        "start a.exe",
+        r"start .\a.exe",
+        r"call .\a.bat",
+        "if 1==1 echo x",
+        "for %i in (*) do echo %i",
+        "rem x",
+        ":: x",
+        "mklink a b",
+        "assoc .x=y",
+    ],
+    # 計畫列的每一個：提權、常駐、關防護、系統、憑證、會再解讀一次的。規則只看程式那個位置，所以只寫
+    # 名稱；寫出整行真的用法會讓防毒軟體把這個檔當成惡意程式
+    "programs of Windows": [
+        f"{name} x"
+        for name in (
+            *INTERPRETERS,
+            "runas",
+            "sudo",
+            "gsudo",
+            "schtasks",
+            "sc",
+            "sc.exe",
+            "reg",
+            "netsh",
+            "bcdedit",
+            "vssadmin",
+            "cipher",
+            "cmdkey",
+            "vaultcmd",
+            "wmic",
+            "bitsadmin",
+            "certutil",
+            "curl",
+            "findstr",
+            "fc",
+            "explorer",
+        )
+    ],
+}

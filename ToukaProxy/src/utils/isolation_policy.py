@@ -38,6 +38,9 @@ ISOLATION_REQUIRED_TOOLS: frozenset[str] = frozenset(
 # 終端工具的兩個註冊名（同 BUILTIN_EXECUTION_BINDINGS）與互審驗證指令（同意帳本的種類名）
 TERMINAL_TOOLS: frozenset[str] = frozenset({"execute_command", "bash"})
 VERIFY_ACTION = "verify"
+# 在使用者電腦上的籠子裡跑指令（ADR-0353）：政策的動作名稱與工具名稱。不是終端、不看容器的隔離層級
+LOCAL_EXECUTE_ACTION = "local_execute"
+LOCAL_TERMINAL_TOOL = "local_terminal"
 # 這個版本「真的經過 runner」的動作。要隔離、但不在這裡的動作，
 # 政策層級一律 none（RUNNER_NOT_WIRED）：Auto／YOLO 要人核准，無人在場拒絕，卡片照實寫「未隔離」。
 # 新增動作前必須先在同一個 PR 把它接上 runner，不能只改這份清單。

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, TypeGuard
 
 if TYPE_CHECKING:
     from src.utils.user_intent import AttendedIntent
@@ -35,6 +35,10 @@ class SentState:
     has_attachment: bool = False  # 那則另外夾了檔案或圖片（審查員看不到）
     intent: AttendedIntent | None = None  # 不是他自己的對話、點對話裡的東西送出的就沒有
     earlier: tuple[OwnMessage, ...] = ()  # 這之前他親口說的、請得了審查員看的，新的在前
+    # 審查本機指令看的（ADR-0353）：這之前他說過的話審查員全部看得到的那一段，新的在前。None＝這一輪
+    # 那則之後他又說過看不到的話，或沒有原意
+    unbroken: tuple[OwnMessage, ...] | None = None
+    missing_earlier: bool = True  # 更早還有上面沒列的話
 
 
 @dataclass(frozen=True)
@@ -80,8 +84,8 @@ def in_current_scope(state: SentState | OwnMessage, scope: ProjectScopeNow | Non
     )
 
 
-def latest_usable(state: object, requester_id: str, scope: ProjectScopeNow | None) -> bool:
-    """這一輪那則能不能當成請求者自己說的話.
+def said_by(state: object, requester_id: str) -> TypeGuard[SentState]:
+    """這一輪那則是不是請求者自己說的（不看專案）.
 
     這一輪沒有寫新紀錄的（重新產生沿用原本那則），要是他在這段對話最新的一筆才算：不然別人把他
     很久以前的一句話搬到最後、再誘他按重新產生，就能讓那句話重新生效。
@@ -92,5 +96,9 @@ def latest_usable(state: object, requester_id: str, scope: ProjectScopeNow | Non
         and state.author_user_id == requester_id
         and state.content_matches
         and (state.written_now or state.is_latest)
-        and in_current_scope(state, scope)
     )
+
+
+def latest_usable(state: object, requester_id: str, scope: ProjectScopeNow | None) -> bool:
+    """這一輪那則是請求者自己說的，而且說那句話時的專案世代就是現在的."""
+    return said_by(state, requester_id) and in_current_scope(state, scope)
