@@ -253,7 +253,7 @@ class LocalRuns:
         """知道它結束了."""
         run.finished = True
         if run.entry is not None:
-            running_commands.remove(run.entry)
+            running_commands.forget(run.entry)
 
     # --- 輸出 ---
 

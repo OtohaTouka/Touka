@@ -197,13 +197,13 @@ class RunningCommands:
     # ── 在跑的指令 ─────────────────────────────────────────────────────────────
 
     def add(self, owner: CommandOwner) -> RunningCommand:
-        """登記一條指令（在事件迴圈上呼叫）；結束時 ``remove``."""
+        """登記一條指令（在事件迴圈上呼叫）；結束時 ``forget``."""
         self._loop = asyncio.get_running_loop()
         command = RunningCommand(owner)
         self._commands.add(command)
         return command
 
-    def remove(self, command: RunningCommand) -> None:
+    def forget(self, command: RunningCommand) -> None:
         """這條指令結束了."""
         self._commands.discard(command)
 

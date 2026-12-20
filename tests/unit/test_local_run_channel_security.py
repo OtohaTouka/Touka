@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 import pytest
 from src.models.local_bridge import (
     LocalJobResult,
+    LocalLeaseReport,
     LocalRunAnswer,
     LocalRunConfirm,
     helper_runs_commands,
@@ -311,8 +312,6 @@ async def test_a_stop_is_not_held_back_by_waiting_jobs(bridge: LocalBridge) -> N
 
 
 async def _with_lease(bridge: LocalBridge, lease_id: str = "L" * 22) -> None:
-    from src.models.local_bridge import LocalLeaseReport  # noqa: LOCAL_IMPORT_BAN
-
     await bridge.poll(
         1, "0.17.0", hold=0, lease=LocalLeaseReport(id=lease_id, remaining_seconds=100)
     )
