@@ -252,7 +252,7 @@ proxy.write_file_text(path, content)
     - 讀、比對、寫、記帳在 `core_file_ops` 的同一個函式裡做完，中間不 `await`；要改檔的新動作照這個寫法，不要在呼叫端先讀再寫。寫入類的新動作要同時進 `personal_catalog._WRITE_ACTIONS` 與 `project_tools._CHANGE_EVENTS`。
     - 換行與編碼的判斷只在 `tools/file_text.py`：整檔 CRLF 就寫 CRLF、混用照原文、BOM 保留；不是 UTF-8 的檔可以讀、不能改；二進位檔拒絕。寫檔一律帶 `newline=""`。
     - `tools/file_journal.py` 記每段對話看過哪一版（覆寫前比對）與最近一次改動（復原）；只在記憶體，鍵是解析後的檔案。
-    - `tools/file_search.py` 管規則式的限制、時間上限（一檔 1 秒、整次 20 秒）、翻頁與排版；搜尋在另一個執行緒跑。
+    - `tools/file_search.py` 管規則式的限制、時間上限（一行 0.25 秒、一檔 1 秒、整次 20 秒）、翻頁與排版；搜尋在另一個執行緒跑。
     - 新的錯誤是 `FileOpError`（字串，另帶 `kind`、`hint`），檔案動詞換成結構化錯誤。
 - **個人空間目錄 (`.touka/catalog.json`，ADR-0255)**：`memory_server.services.personal_catalog` 為每個個人空間維護檔案目錄，只放能由檔案系統重建的 metadata（相對路徑、類型、大小、`mtime_ns`、≤1 MiB 檔的 SHA-256、Markdown 標題），不含摘要。
     - **只當快取、讀時以實際檔案為準**：只信任本行程最後一次自己寫出的內容；被終端機等其他方式改過、壞掉、不存在或行程剛啟動時整份重算。實際不存在的項目丟掉、大小或 `mtime_ns` 對不上的重算、不認得的欄位忽略。

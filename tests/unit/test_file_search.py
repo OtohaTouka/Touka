@@ -237,7 +237,9 @@ async def test_the_whole_search_has_a_time_limit(
 ) -> None:
     monkeypatch.setattr(file_search, "SEARCH_SECONDS", 0.0)
     tree.put("a.txt", "needle\n")
-    assert "Stopped after" in await getattr(tree, verb)("needle")
+    result = await getattr(tree, verb)("needle" if verb == "grep" else "*")
+    assert "Stopped after" in result
+    assert "a.txt" not in result  # 真的停了，不是只說停了
 
 
 async def test_searching_does_not_block_other_requests(
@@ -485,6 +487,7 @@ async def test_a_page_stays_under_what_the_model_is_shown(tree: Tree) -> None:
         assert "offset=" in rest, context
         shown = sum(line.startswith(("a.txt:", "b.txt:")) for line in _rows(rest))
         assert f"offset={shown})" in rest, context
+        assert shown < 200, context  # 是快滿了才停，不是筆數到了
 
 
 async def test_pages_with_context_show_every_match_exactly_once(tree: Tree) -> None:
