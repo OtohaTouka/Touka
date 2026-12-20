@@ -20,7 +20,7 @@ from src.services import document_text
 from src.services.tool_images import ToolImages
 from src.tools import file_verbs
 from src.tools import project_tools as pt
-from src.utils import pdf_text_child
+from src.utils import document_child
 from src.utils.tool_result_cap import MAX_TOOL_RESULT_CHARS
 
 if TYPE_CHECKING:
@@ -213,8 +213,8 @@ async def test_only_two_at_the_same_time(project: Path, monkeypatch: pytest.Monk
 
     monkeypatch.setattr(document_text, "_extract", extract)
     # 排過隊的 Semaphore 會綁在那個事件迴圈上：用自己的，不影響別的測試
-    slots = asyncio.Semaphore(document_text._PDF_SLOTS._value)
-    monkeypatch.setattr(document_text, "_PDF_SLOTS", slots)
+    slots = asyncio.Semaphore(document_text._SLOTS._value)
+    monkeypatch.setattr(document_text, "_SLOTS", slots)
     (project / "a.pdf").write_bytes(make_pdf("one"))
     await asyncio.gather(*(_read("a.pdf") for _ in range(6)))
     assert max(most) == 2
@@ -226,11 +226,11 @@ def test_the_process_limits_itself_and_outlives_the_timeout(
     """太慢的由呼叫端說太慢：CPU 上限先到的話，會被說成檔案壞了."""
     limits: dict[str, tuple[int, int]] = {}
     system = SimpleNamespace(RLIMIT_AS="memory", RLIMIT_CPU="cpu", setrlimit=limits.__setitem__)
-    monkeypatch.setattr(pdf_text_child, "resource", system)
-    monkeypatch.setattr(pdf_text_child.sys, "argv", ["child", "1", "1", "100"])
+    monkeypatch.setattr(document_child, "resource", system)
+    monkeypatch.setattr(document_child.sys, "argv", ["child", "pdf", "1", "1", "100"])
     source = SimpleNamespace(buffer=io.BytesIO(make_pdf("one")))
-    monkeypatch.setattr(pdf_text_child.sys, "stdin", source)
-    pdf_text_child.main()
+    monkeypatch.setattr(document_child.sys, "stdin", source)
+    document_child.main()
     assert json.loads(capsys.readouterr().out) == {"total": 1, "texts": [["one", 3]]}
     assert limits["memory"] == (1024**3, 1024**3)
     assert limits["cpu"][0] > document_text.PDF_SECONDS

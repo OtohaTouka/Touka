@@ -23,8 +23,10 @@
         "update_my_soul": "Name(id='update_my_soul', ctx=Load())",
         "agent_control": "Name(id='agent_control', ctx=Load())",
         "research": "Name(id='research', ctx=Load())",
+        "web_fetch": "Name(id='web_fetch', ctx=Load())",
         "ask_user": "Name(id='ask_user', ctx=Load())",
         "cite_owner_message": "Name(id='cite_owner_message', ctx=Load())",
+        "read_subagent_output": "Name(id='read_subagent_output', ctx=Load())",
         "local_files": "Name(id='local_files', ctx=Load())",
         "dev_channel": "Name(id='dev_channel', ctx=Load())",
         "vault_tools": "Name(id='vault_tools', ctx=Load())",
@@ -53,8 +55,7 @@
         "request_mcp_creation": "Name(id='request_mcp_creation', ctx=Load())",
         "create_skill": "Name(id='create_skill', ctx=Load())",
         "create_mcp": "Name(id='create_mcp', ctx=Load())",
-        "scaffold_mcp": "Name(id='scaffold_mcp', ctx=Load())",
-        "read_subagent_output": "Name(id='read_subagent_output', ctx=Load())"
+        "scaffold_mcp": "Name(id='scaffold_mcp', ctx=Load())"
       },
       "imports": [
         "ImportFrom(module='types', names=[alias(name='MappingProxyType')], level=0)",
@@ -89,7 +90,8 @@
         "ImportFrom(module='system', names=[alias(name='edit_soul', asname='edit_soul')], level=1)",
         "ImportFrom(module='system', names=[alias(name='request_skill_install', asname='request_skill_install')], level=1)",
         "ImportFrom(module='system', names=[alias(name='search_skill_market', asname='search_skill_market')], level=1)",
-        "ImportFrom(module='system', names=[alias(name='update_my_soul', asname='update_my_soul')], level=1)"
+        "ImportFrom(module='system', names=[alias(name='update_my_soul', asname='update_my_soul')], level=1)",
+        "ImportFrom(module='web_fetch', names=[alias(name='web_fetch', asname='web_fetch')], level=1)"
       ]
     },
     "ToukaMemory/src/memory_server/tools/__init__.py": {
@@ -4040,6 +4042,10 @@
         "reads": [
           [
             "kwargs",
+            "_ctx"
+          ],
+          [
+            "kwargs",
             "_emit_event"
           ],
           [
@@ -4053,6 +4059,20 @@
           [
             "normalized",
             "items"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_remember_urls": {
+        "parameters": [
+          "ctx",
+          "items"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "item",
+            "url"
           ]
         ],
         "dynamic": []
@@ -7150,6 +7170,53 @@
           [
             "kwargs",
             "identity"
+          ]
+        ],
+        "dynamic": []
+      }
+    },
+    "ToukaProxy/src/tools/builtin/web_fetch.py": {
+      "_kept": {
+        "parameters": [
+          "key"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_keep": {
+        "parameters": [
+          "key",
+          "page"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_shown": {
+        "parameters": [
+          "page",
+          "offset"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "web_fetch": {
+        "parameters": [
+          "url",
+          "offset",
+          "pages"
+        ],
+        "kwargs": "kwargs",
+        "reads": [
+          [
+            "kwargs",
+            "_ctx"
+          ],
+          [
+            "kwargs",
+            "agent_id"
           ]
         ],
         "dynamic": []

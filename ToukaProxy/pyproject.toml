@@ -43,8 +43,12 @@ dependencies = [
     "cryptography~=50.0.0",
     # ADR-0352：本人驗證的通行密鑰（WebAuthn）核對；只經 utils/webauthn_ceremony.py 匯入。
     "webauthn~=3.0.1",
-    # ADR-0363：讀 PDF 的文字；只在 utils/pdf_text_child.py（獨立行程）匯入。
+    # ADR-0363：讀 PDF 與網頁的文字；只在 utils/document_child.py（獨立行程）匯入。
     "pypdf~=7.4.0",
+    "beautifulsoup4~=4.15.0",
+    "markdownify~=1.2.4",
+    # 網域的國際化寫法（utils/public_url.py）；httpx 本來就帶著
+    "idna~=3.18",
     # torch：經 root [tool.uv.sources] 綁 pytorch-cpu index 納入鎖檔
     #（ADR-0117 Phase 0 實測 2.12.1+cpu、零 nvidia-*；取代 ADR-0071「鎖檔外單獨裝」特例）。
     "torch==2.13.0",

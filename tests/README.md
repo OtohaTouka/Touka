@@ -279,6 +279,7 @@ tests/
 | `unit/test_long_running_commands_security.py` ⭐ | 指令可以跑久（ADR-0363 PR 2a）：刪專案、換資料夾、刪對話、帳號與靈魂主人的每種變動、系統還原各停哪些；被拒絕時不停；開行程途中才叫停也跑不起來；時限、同時數、還在跑的結果不淘汰；輸出留頭尾、一行很長、即時輸出合併 |
 | `unit/test_command_preview_security.py` ⭐ | 背景指令給畫面看的字（ADR-0363 PR 2b）：先遮金鑰再截短、控制字元切不開金鑰、進度列只看最後一次 |
 | `unit/test_tool_images_security.py` ⭐ | 工具帶回的圖（ADR-0363 PR 3a）：`read` 與 MCP 怎麼收、模型塞的同名參數無效、四家請求的形狀、太多時一次換掉、被拒絕時換掉重送、看不到圖的模型、用量估算 |
+| `unit/test_web_fetch_security.py` ⭐ | 抓網頁（ADR-0363 PR 5）：網址寫法、內網與包著內網的位址、只有人打的與搜尋結果算出現過、連到查過的位址、轉址重查、解壓縮上限、次數、網頁不能冒充系統區塊 |
 | `unit/test_project_rules_context_security.py` ⭐ | 專案自己的 `AGENTS.md` 自動帶給靈魂（ADR-0363 PR 4）：只有專案主人單獨聊天時帶、連結不跟隨、關不掉自己的區塊、跳得出專案的路徑連讀都不讀、子資料夾只給一次與合計上限、結構化結果仍讀得懂、子代理各算各的（審查員看不到在 `test_auto_review_execution_security.py`） |
 | `unit/test_document_text_security.py` ⭐ | `read` 讀 PDF 與 notebook（ADR-0363 PR 3b）：一頁一頁、翻頁、太長先停並說明、壞檔與加密、壞掉的一頁不影響其他頁、卡住或被停掉時行程會結束、同時兩個、奇怪的 notebook 不會弄壞讀取、用格子看過才能接著覆寫 |
 | `unit/test_running_commands_security.py` ⭐ | 指令屬於誰與叫停的純邏輯（ADR-0363 PR 2a）：這一輪與這條指令各自的起點、還原期間全部不開、執行緒裡叫停、使用者檔前後比對 |
@@ -1609,6 +1610,7 @@ python scripts/guard_all.py
 | `e2e-real/local-helper.spec.ts` ⭐ | ADR-0312 實際驗證：設定頁產生配對碼只顯示一次、小幫手連上看得到、解除後舊碼失效；ADR-0320：設定頁請小幫手開放資料夾，用配對鑰匙驗章，開放與沒開放都照實顯示 |
 | `e2e-real/sidebar-menu.spec.ts` ⭐ | ADR-0295 實際驗證：底部選單列出全部項目、鍵盤開關、每個項目到得了（看畫面標題）並標出目前畫面、點對話或新對話回聊天、回聊天後內容還在且再送一則存得進去、登出第一下不關選單；手機頂列沒有設定鈕，選單選了之後抽屜關掉、畫面還點得動，選單開著按 Esc 只關選單，新對話回聊天時抽屜關掉 |
 | `e2e-real/task-list.spec.ts` ⭐ | ADR-0343 PR 4 實際驗證：同一輪連續改清單（假模型 `E2E_SEQ_TASK_RUN:step` 逐步扣住），停靠列在最新訊息下面、看得到進行中、回覆結束前打勾、收合展開、右欄按「看完整版」才打開；加、改、拿掉一步，重新整理後還在；兩段對話各一張，做完的到你下一則訊息前還看得到 |
+| `e2e-real/web-fetch.spec.ts` ⭐ | ADR-0363 PR 5 實際驗證：使用者寫過的網址才去抓，靈魂自己拼的被拒絕；勾了 `research` 就有 `web_fetch` |
 | `e2e-real/project-rules.spec.ts` ⭐ | ADR-0363 PR 4 實際驗證：專案根的 `AGENTS.md` 第一次請求就有；子資料夾那份等靈魂讀了裡面的檔才有 |
 | `e2e-real/see-images.spec.ts` ⭐ | ADR-0363 PR 3a 實際驗證：靈魂讀專案裡的圖，看得到圖的模型下一次請求裡有那張圖，看不到的只收到一句話；畫面上沒有圖的內容 |
 | `e2e-real/background-commands.spec.ts` ⭐ | ADR-0363 PR 2b 實際驗證：真的在背景跑兩條很久的指令，列在最新訊息下面、看得到最後一行、金鑰被遮、重新整理後還在、一條一條停 |

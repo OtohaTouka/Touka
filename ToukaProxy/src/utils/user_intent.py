@@ -147,6 +147,15 @@ def _human_texts(messages: Any, excluded: tuple[str, ...]) -> list[str]:
     return [_truncate(text) for text in texts if text]
 
 
+def human_words(messages: Any) -> list[str]:
+    """這段對話裡人打的每一則字，不截短（``web_fetch`` 找網址用）；過濾和 ``chat_intent`` 一樣."""
+    return [
+        text
+        for message in _speaker_messages(messages)
+        if (text := _human_text(_field(message, "content"), _CHAT_EXCLUDED))
+    ]
+
+
 def chat_intent(messages: Any) -> UserIntent:
     """對話：最後 3 則人類 user 訊息；nudge 與心跳寫進對話的 init_prompt 都不算。"""
     texts = _human_texts(messages, _CHAT_EXCLUDED)[-INTENT_MAX_MESSAGES:]

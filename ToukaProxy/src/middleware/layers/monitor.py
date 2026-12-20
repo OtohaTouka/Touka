@@ -11,8 +11,9 @@ from src.services.agent_service import agent_service
 from src.services.authorization_gateway import require_soul_access
 from src.services.hooks.stopping import stop_baseline
 from src.services.rhythm_service import rhythm_service
+from src.services.web_access import WEB_ACCESS_KEY, urls_in, web_access_for
 from src.utils.time_utils import get_current_epoch
-from src.utils.user_intent import chat_intent
+from src.utils.user_intent import chat_intent, human_words
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +31,18 @@ def turn_session_id(request: Any, headers: dict[str, str]) -> str | None:
         if isinstance(value, str) and value:
             return value
     return None
+
+
+def _open_web_access(
+    ctx: PipelineContext, conversation: tuple[str, str] | None, messages: Any
+) -> None:
+    """``web_fetch`` 只抓這段對話出現過的網址：人在聊天端點打的字裡的先記下（ADR-0363 PR 5）."""
+    access = web_access_for(conversation)
+    caller = ctx.get("identity")
+    if ctx.get("resumable_stream") and caller is not None and caller.is_human:
+        for text in human_words(messages):
+            access.known.add(urls_in(text))
+    ctx[WEB_ACCESS_KEY] = access
 
 
 class MonitorLayer(ProxyLayer):
@@ -91,6 +104,8 @@ class MonitorLayer(ProxyLayer):
             messages = messages or getattr(request, "messages", None)
             # 審查員的新標準不看這一份，看開始這一輪時存下的對話（ADR-0357，``SentState.intent``）
             ctx["user_intent"] = chat_intent(messages)
+            conversation = (target_agent_id or "", session_id) if session_id else None
+            _open_web_access(ctx, conversation, messages)
 
         if session_id and not target_agent_id:
             try:
