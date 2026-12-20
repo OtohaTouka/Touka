@@ -1,4 +1,4 @@
-// 「套用到專案」：只有 VS Code 收得到；瀏覽器裡沒有對象，不假裝成功，也不打後端沒有的端點。
+// 「套用到專案」：瀏覽器裡沒有對象，不假裝成功，也不打後端沒有的端點。
 import { afterEach, expect, it, vi } from 'vitest';
 import { bridgeApplyArtifact } from '../bridge';
 
@@ -7,7 +7,7 @@ const host = window as unknown as { vscode?: { postMessage: (message: unknown) =
 
 afterEach(() => { delete host.vscode; vi.unstubAllGlobals(); });
 
-it('VS Code 裡：交給擴充功能', () => {
+it('有 VS Code 的接口時：訊息送給它', () => {
   const postMessage = vi.fn();
   host.vscode = { postMessage };
   expect(bridgeApplyArtifact(apply)).toBe(true);

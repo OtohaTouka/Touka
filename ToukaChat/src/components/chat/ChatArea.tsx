@@ -52,7 +52,7 @@ import { Virtuoso, VirtuosoHandle } from 'react-virtuoso';
 import { RunningSubagentsScope } from './RunningSubagentsContext';
 import { getSystemEpoch } from '@/lib/time_utils';
 import { bridgeApplyArtifact } from '@/lib/bridge';
-import { canonicalSoulId } from '@/lib/session_tree';
+import { canonicalSoulId, fixedSoulOf } from '@/lib/session_tree';
 import { logSSOTError } from '@/lib/error_handler';
 import { toast } from 'sonner';
 import {
@@ -262,18 +262,19 @@ export function ChatArea({
     send: handleSend, stop: handleStopGeneration, oldHome: !!currentSession?.is_old_home,
   });
 
-  // 家對話綁著它的靈魂，換了存不進去：說明原因、不換
-  const homeOf = currentSession?.is_home && currentSession.agent_id ? canonicalSoulId(currentSession.agent_id) : null;
+  // 家和內部頻道綁著它的靈魂，換了存不進去：說明原因、不換
+  const fixedSoul = fixedSoulOf(currentSession);
+  const isHome = !!currentSession?.is_home;
   // HAX G14（H3）：切換模型即提示「回應風格可能改變」——讓行為變動對使用者透明（謹慎更新）。
   const handleModelChange = React.useCallback((id: string) => {
-    if (homeOf && canonicalSoulId(id) !== homeOf) {
-      toast.warning(t('chat.chat_area.home_keeps_soul', { name: homeOf }));
+    if (fixedSoul && canonicalSoulId(id) !== fixedSoul) {
+      toast.warning(t(isHome ? 'chat.chat_area.home_keeps_soul' : 'chat.chat_area.channel_keeps_soul', { name: fixedSoul }));
       return;
     }
     setSelectedModel(id);
     const m = availableModels.find(x => x.id === id);
     toast.info(t('chat.chat_area.model_switched_style_may_change', { model: m?.name || id }));
-  }, [homeOf, setSelectedModel, availableModels, t]);
+  }, [fixedSoul, isHome, setSelectedModel, availableModels, t]);
 
   // ADR-0087：深入研究切換＝**逐則**（per-message）語意——旗標僅存於記憶體內的
   // 當前 session（切走／重整歸零），語意上每則昂貴的多步研究都由使用者顯式開關。

@@ -42,8 +42,8 @@ export const postToBridge = (message: BridgeMessage) => {
 };
 
 /**
- * 「套用到專案」：交給 VS Code 擴充功能寫進工作區。瀏覽器裡沒有對象（後端沒有這個功能），回 false；
- * 畫面上的按鈕也只在 VS Code 裡出現。
+ * 「套用到專案」：把內容送給 VS Code 那一側；瀏覽器裡沒有對象（後端沒有這個功能），回 false，按鈕也不出現。
+ * 目前沒有地方用得到：擴充功能用自己的畫面，不載入這個前端，而且它認的是 `type`、不是 `command`。
  */
 export const bridgeApplyArtifact = (artifact: { content: string; title: string; type: string }): boolean => {
   if (!isIDE()) return false;

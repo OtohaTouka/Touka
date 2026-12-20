@@ -99,7 +99,7 @@ export default function ArtifactView() {
             </div>
           )}
 
-          {/* 只有 VS Code 裡有東西可以套用（bridge.ts） */}
+          {/* 瀏覽器裡沒有東西可以套用（bridge.ts） */}
           {isIDE() && <Button 
             variant={status === 'success' ? "ghost" : "outline"}
             size="sm" 

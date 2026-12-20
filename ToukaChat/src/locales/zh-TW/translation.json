@@ -1897,6 +1897,7 @@
     },
     "chat_area": {
       "home_keeps_soul": "這段是 {{name}} 的家對話，一直由 {{name}} 回覆。想用別的模型，請開一段新對話。",
+      "channel_keeps_soul": "這段是心跳或通知用的對話，一直由 {{name}} 回覆。想用別的模型，請開一段新對話。",
       "model_switched_style_may_change": "已切換至 {{model}} — 回應風格可能改變",
       "conversation_linked_project": "目前對話已關聯專案：<1>{{name}}</1>",
       "model_offline_history_only": "目前模型 <1>{{model}}</1> 處於離線狀態，僅供查看歷史紀錄。",

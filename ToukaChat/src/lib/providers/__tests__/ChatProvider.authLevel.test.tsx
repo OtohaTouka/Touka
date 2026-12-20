@@ -279,10 +279,75 @@ describe('ChatProvider 換模型後送出（R-2c ② 第 3 次複審；12/20 起
     expect(syncSession.mock.invocationCallOrder[0]).toBeLessThan(handleSendStream.mock.invocationCallOrder[0]);
   });
 
-  it('空的家對話：選的模型拉回它的靈魂（家不能換綁）', () => {
-    sessions[0] = { ...sessions[0], is_home: true };
+  it('這一則開了深入研究與 MCP 動態掛載：重綁後重讀清單，旗標還在', async () => {
+    sessions[0] = { ...sessions[0], messages: talked, deepResearch: true, mcpDispatcher: true };
+    refreshSessions.mockImplementationOnce(async () => { // 後端的清單沒有這兩個只在記憶體裡的旗標
+      sessions = [{ id: 's1', title: 's1', messages: talked, updatedAt: 2, auth_level: 'Auto', agent_id: 'gpt-x' }];
+      return sessions;
+    });
+    handleSendStream.mockImplementationOnce(() => { expect(sessions[0]).toMatchObject({ deepResearch: true, mcpDispatcher: true }); });
     const { result } = renderHook(() => useChat(), { wrapper });
     act(() => { result.current.setActiveSessionId('s1'); });
+    await act(async () => { await result.current.handleSend('hi'); });
+    expect(handleSendStream).toHaveBeenCalledTimes(1);
+  });
+
+  it('重綁期間切到別的對話：不改那一段顯示的模式', async () => {
+    sessions.push({ id: 's2', title: 's2', messages: {}, updatedAt: 1, auth_level: 'YOLO' });
+    let release: (value: typeof sessions) => void = () => {};
+    refreshSessions.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    const { result } = renderHook(() => useChat(), { wrapper });
+    act(() => { result.current.setActiveSessionId('s1'); });
+    await act(async () => { void result.current.handleSend('hi'); });
+    act(() => { result.current.setActiveSessionId('s2'); });
+    await act(async () => { release([{ ...sessions[0], auth_level: 'Manual' }, sessions[1]]); });
+    expect(result.current.authLevel).toBe('YOLO');
+    expect(handleSendStream).toHaveBeenCalledTimes(1);
+  });
+
+  it('重綁還沒完又送一次：只送一次（第二次看到的已經是新綁定）', async () => {
+    let release: (value: typeof sessions) => void = () => {};
+    refreshSessions.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    const { result, rerender } = renderHook(() => useChat(), { wrapper });
+    act(() => { result.current.setActiveSessionId('s1'); });
+    await act(async () => { void result.current.handleSend('hi'); });
+    rerender();
+    expect(sessions[0].agent_id).toBe('gpt-x');
+    await act(async () => { await result.current.handleSend('hi'); });
+    expect(handleSendStream).not.toHaveBeenCalled();
+    await act(async () => { release(sessions); });
+    expect(handleSendStream).toHaveBeenCalledTimes(1);
+    await act(async () => { await result.current.handleSend('下一則'); }); // 重綁完了就照常送
+    expect(handleSendStream).toHaveBeenCalledTimes(2);
+  });
+
+  it('無痕對話不重綁（它不存檔），直接送出', async () => {
+    sessions[0] = { ...sessions[0], incognito: true };
+    const { result } = renderHook(() => useChat(), { wrapper });
+    act(() => { result.current.setActiveSessionId('s1'); });
+    await act(async () => { await result.current.handleSend('hi'); });
+    expect(updateSession).not.toHaveBeenCalled();
+    expect(handleSendStream).toHaveBeenCalledTimes(1);
+  });
+
+  it('選好別的模型還沒送：清單更新不拉回；設成家才拉回', () => {
+    sessions[0] = { ...sessions[0], messages: talked };
+    const { result, rerender } = renderHook(() => useChat(), { wrapper });
+    act(() => { result.current.setActiveSessionId('s1'); });
+    expect(setSelectedModel).toHaveBeenLastCalledWith('Alice');
+    setSelectedModel.mockClear();
+    sessions = sessions.map(s => ({ ...s, updatedAt: 9 })); // 別的對話回完、切模式、開深入研究都會換掉清單
+    rerender();
+    expect(setSelectedModel).not.toHaveBeenCalled();
+    sessions = sessions.map(s => ({ ...s, is_home: true }));
+    rerender();
+    expect(setSelectedModel).toHaveBeenLastCalledWith('Alice');
+  });
+
+  it.each([['家', { is_home: true }], ['心跳頻道', { id: 'touka.hb.v1.abc' }]])('空的%s：選的模型拉回它的靈魂（不能換綁）', (_label, patch) => {
+    sessions[0] = { ...sessions[0], ...patch };
+    const { result } = renderHook(() => useChat(), { wrapper });
+    act(() => { result.current.setActiveSessionId(String(sessions[0].id)); });
     expect(setSelectedModel).toHaveBeenCalledWith('Alice');
   });
 
