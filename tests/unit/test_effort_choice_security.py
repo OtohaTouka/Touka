@@ -17,6 +17,7 @@ from src.core.exceptions import ErrorCode, ToukaException
 from src.models.identity import AgentIdentity
 from src.routers.effort import get_effort_levels
 from src.services import effort
+from src.services.dispatchers import route_family
 from src.services.models.model_rules import CLAUDE_EFFORT_LEVELS
 
 HUMAN = AgentIdentity.for_role("userA", "Base", is_human=True, capabilities=[])
@@ -38,6 +39,12 @@ def test_models_that_take_it_list_every_level(model: str):
 )
 def test_other_models_list_nothing(model: str):
     assert _levels(model) == []
+
+
+def test_a_claude_behind_another_connection_lists_nothing(monkeypatch: pytest.MonkeyPatch):
+    """自己接的連線走 OpenAI 相容格式，欄位帶不過去."""
+    monkeypatch.setattr(route_family, "route_family", lambda _name: "custom:conn-1")
+    assert _levels(CLAUDE) == []
 
 
 def _target(monkeypatch: pytest.MonkeyPatch, **found: Any) -> None:
