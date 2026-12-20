@@ -31,9 +31,8 @@ ACTIONS: Final = (
     "request_open",
     "revoke",
 )
-# 跑程式的工作（ADR-0353 PR 4c-1）：先只有小幫手看得懂，Touka 到 PR 6 才送，所以不放進上面
-# 兩邊相同的那一份
-RUN_ACTIONS: Final = ("run", "run_output", "run_stop")
+# 跑程式的工作（ADR-0353）：Touka 只送給 0.17.0 以上的小幫手，所以不放進上面兩邊相同的那一份
+RUN_ACTIONS: Final = ("run", "run_output", "run_stop", "run_presence")
 RESULT_STATUSES: Final = ("ok", "refused", "error")
 POLL_REQUEST_FIELDS: Final = frozenset({"protocol", "helper_version", "helper_nonce", "lease"})
 POLL_RESPONSE_FIELDS: Final = frozenset({"job", "cancelled", "host_mount_roots", "end_lease"})

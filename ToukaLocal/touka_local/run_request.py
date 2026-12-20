@@ -27,6 +27,19 @@ RUN_NOT_TOLD: Final = "not_told"
 
 WHY_TOUKA: Final = "Touka 要你看過這一個。"
 WHY_SWITCH: Final = "你在主視窗關掉了「照 Touka 的模式核准」。"
+WHY_UNREADABLE: Final = "小幫手看不懂這個指令會跑什麼，或輸入內容裡有看不清楚的字。"
+WHY_AWAY: Final = "Touka 想直接跑，但你 10 分鐘沒有碰滑鼠和鍵盤，或螢幕鎖著。"
+# Touka 送來的是代碼，這裡是固定的句子（ADR-0353 PR 6b）：靈魂或審查員寫的字不會出現在視窗上
+WHY_CODES: Final = {
+    "manual": "現在的模式是每個指令都要你看過。",
+    "unclear": "Touka 看不懂這個指令會跑什麼，或輸入內容裡有要人看的字。",
+    "no_words": "Touka 找不到你叫靈魂做這件事的話。",
+    "refused": "你這一輪拒絕過，或停掉過程式，之後的都要你按。",
+    "spoke": "Touka 決定之後你又說了話。",
+    "reviewer": "審查員沒有放行，要你決定。",
+    "hook": "你設定的 hook 要你看過這一個。",
+    "unsure": "Touka 不確定你這一輪有沒有停掉過程式。",
+}
 
 
 @dataclass(frozen=True)
@@ -53,6 +66,12 @@ class RunRequest:
     def digest(self) -> str:
         """整張卡的指紋：指令、輸入內容、資料夾、租約、帳號、靈魂、對話、理由都在裡面。"""
         return run_digest(self.args)
+
+
+def why_text(reasons: str) -> str:
+    """Touka 給的代碼（逗號隔開）換成句子；不認得的不說，一個都不認得就只說要看過。"""
+    known = [WHY_CODES[code] for code in reasons.split(",") if code in WHY_CODES]
+    return "".join(known) or WHY_TOUKA
 
 
 def check_askable(job: Job, args: Mapping[str, str]) -> None:

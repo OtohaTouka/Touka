@@ -125,8 +125,8 @@ _NOT_STARTED: Final[dict[str, str]] = {
 
 # 小幫手說的「為什麼停下來」；跑完的另外寫結束碼
 _STOPPED_BECAUSE: Final[dict[str, str]] = {
-    STOPPED_IN_HELPER: "it was stopped",
-    "withdrawn": "Touka took it back",
+    STOPPED_IN_HELPER: "the user stopped it in the local helper. Do not start it again on your own",
+    "withdrawn": "Touka stopped it",
     "paused": "the lease ended or the local helper lost touch with Touka",
     "folder": "its folder is no longer open for running programs",
     "screen": "the user's screen was locked or switched",
@@ -325,7 +325,7 @@ async def _stop(run: LocalRun, ctx: Any) -> str:
     confirmed = await get_local_runs().stop(run)
     await _count_stop(run, ctx)
     if run.by_person:
-        return f"Run {run.id} is not running: {_stopped_by(run)}."
+        return f"Run {run.id} is not running: {_STOPPED_BECAUSE[STOPPED_IN_HELPER]}."
     if confirmed:
         return f"Run {run.id} was told to stop and the local helper confirmed it."
     return (
@@ -353,8 +353,7 @@ def _describe(run: LocalRun, seen: Seen, notes: list[str]) -> str:
             "it keeps running after this turn until it ends, is stopped, or the lease ends."
         )
     elif last.why in _STOPPED_BECAUSE:
-        who = _stopped_by(run) if last.why == STOPPED_IN_HELPER else _STOPPED_BECAUSE[last.why]
-        state = f"❌ Run {run.id} did not finish: {who}."
+        state = f"❌ Run {run.id} did not finish: {_STOPPED_BECAUSE[last.why]}."
     else:
         state = f"{'' if last.code == 0 else '❌ '}Run {run.id} ended with exit code {last.code}."
     lines = [state, *notes]
@@ -365,9 +364,3 @@ def _describe(run: LocalRun, seen: Seen, notes: list[str]) -> str:
     if seen.later and not last.running:
         lines.append(f"There is more output after this; read on with start={last.next}.")
     return "\n".join([*lines, OUTPUT_NOTICE, seen.text or "(no output)"])
-
-
-def _stopped_by(run: LocalRun) -> str:
-    if run.by_person:
-        return "the user stopped it in the local helper. Do not start it again on your own"
-    return "Touka stopped it"

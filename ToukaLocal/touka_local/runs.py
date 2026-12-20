@@ -449,15 +449,18 @@ class Runs:
         self._guarded("stopping all", self._end_where_needed)
         self._until.changed.set()
 
-    def stop_one(self, *, run: str = "", job: str = "", why: str = STOPPED) -> bool:
-        """停一個，用執行編號或 Touka 的工作編號找；已經結束或沒有這個回 False。"""
+    def stop_one(self, *, run: str = "", job: str = "", why: str = STOPPED) -> str | None:
+        """停一個，用執行編號或 Touka 的工作編號找；已經結束或沒有這個回 None。
+
+        回它為什麼停的：先來的算，人剛按過就還是人。
+        """
         with self._lock:
             found = [
                 one for one in self._active() if one.id == run or (job and one.approved.job == job)
             ]
             for one in found:
                 self._mark(one, why)
-        return bool(found)
+            return found[0].why if found else None
 
     def watch_once(self) -> None:
         """停止那條執行緒的一圈：有人停下來就馬上醒，不然每秒一次。"""

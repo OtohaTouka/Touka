@@ -85,6 +85,7 @@ _NOT_RUN: Final = (
         "那個資料夾現在不能跑程式。原因在主視窗",
     ),
     (("run_no_subfolder",), "找不到要跑的位置"),
+    (("run_no_program",), "資料夾裡沒有那個程式，或它是連結"),
     (("run_command_names",), "資料夾的路徑裡有符號，指令裡的 % 會出錯"),
     (("run_not_confirmed", "run_withdrawn", "run_repeated"), "Touka 不要了，或現在問不到"),
     (("run_cut_off",), "配對換了、失效了，或小幫手為了安全停止服務。看主視窗最上面那一行"),

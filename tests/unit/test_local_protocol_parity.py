@@ -59,6 +59,7 @@ from src.services.local_runs import MAX_OUTPUT_BYTES, OUTPUT_PART_BYTES, STOPPED
 from src.tools.builtin.local_helper import PROPOSE_STATUS_NOTE
 from src.tools.contracts import MAX_LOCAL_INPUT_CHARS
 from src.utils import local_bridge_signing as touka_signing
+from src.utils import local_command
 from src.utils.local_bridge_signing import (
     ACT_REQUEST_OPEN,
     ACT_REVOKE,
@@ -110,11 +111,15 @@ def test_version_and_limits_match() -> None:
 
 
 def test_actions_match() -> None:
-    """``run_presence`` 小幫手要到 ADR-0353 PR 6b 才有；在那之前 Touka 不給它跑程式的工作."""
     helper = _constants("protocol.py")
-    known = (*helper["ACTIONS"], *helper["RUN_ACTIONS"], "run_presence")
-    assert known == get_args(LocalAction)
-    assert not helper_runs_commands(helper_version)
+    assert (*helper["ACTIONS"], *helper["RUN_ACTIONS"]) == get_args(LocalAction)
+    assert helper_runs_commands(helper_version)
+
+
+def test_both_read_a_command_with_the_same_file() -> None:
+    """看不看得懂，兩邊是同一份程式（ADR-0353 PR 6b）：改一邊要一起改。"""
+    touka = Path(local_command.__file__).read_bytes().replace(b"\r\n", b"\n")
+    assert (HELPER / "local_command.py").read_bytes().replace(b"\r\n", b"\n") == touka
 
 
 def test_run_fields_and_ways_to_decide_match() -> None:

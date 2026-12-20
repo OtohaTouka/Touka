@@ -25,6 +25,9 @@ if TYPE_CHECKING:
 # 只有開機啟動檔帶這個旗標
 BACKGROUND_FLAG: Final = "--background"
 
+# 這麼久沒碰滑鼠和鍵盤就算不在（ADR-0353 PR 6b）
+AWAY_SECONDS: Final = 600
+
 # 同一種狀況消失後又出現，距上次提醒滿這麼久才再提醒（Touka 觸發得到其中幾種）
 ATTENTION_COOLDOWN_SECONDS: Final = 600
 
@@ -79,6 +82,15 @@ def second_instance(*, background: bool, signal: Callable[[], bool]) -> str:
     if background:
         return QUIET
     return SHOWN if signal() else ALREADY_OPEN
+
+
+def is_away(idle: Callable[[], float | None], unlocked: Callable[[], bool]) -> bool:
+    """人不在電腦前：太久沒動，或螢幕鎖著；查不到也算。``idle`` 是幾秒沒動。"""
+    try:
+        seconds = idle()
+        return seconds is None or seconds >= AWAY_SECONDS or not unlocked()
+    except OSError:
+        return True
 
 
 def attention_reasons(
