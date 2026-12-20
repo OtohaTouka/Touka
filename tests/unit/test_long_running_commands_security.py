@@ -167,6 +167,17 @@ async def test_moving_a_project_stops_the_new_folder_first_and_the_old_one_last(
     assert _stopped(space.watched["old"])
 
 
+async def test_moving_a_project_outside_the_dedicated_space_stops_its_commands(space):
+    """專用空間以外的指令拿著舊資料夾的讀寫權：照專案編號停."""
+    old, new = space.workspace / "old", space.workspace / "new"
+    old.mkdir()
+    new.mkdir()
+    await _save("long-out", str(old))
+    running, other = _command(project_id="long-out"), _command(project_id="long-b")
+    await _save("long-out", str(new))
+    assert _stopped(running) and not _stopped(other)
+
+
 async def test_renaming_a_project_stops_nothing(space):
     root = space.folder("a")
     await _save("long-a", root)
@@ -197,8 +208,10 @@ async def test_a_folder_someone_else_still_uses_is_left_alone(space):
         )
         await db.commit()
     running = _command(folder="shared")
-    await project_binding.leave_folder(str(space.workspace / PROJECT_ROOT_NAME / "shared"))
-    assert not _stopped(running)
+    moved = _command(folder="shared", project_id="long-a")
+    root = str(space.workspace / PROJECT_ROOT_NAME / "shared")
+    await project_binding.leave_folder("long-a", root)
+    assert _stopped(moved) and not _stopped(running)
 
 
 async def test_clearing_a_persons_projects_stops_those_projects(space):
