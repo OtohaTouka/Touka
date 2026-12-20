@@ -511,6 +511,21 @@ async def test_a_command_called_off_while_it_starts_is_ended(
     assert shell.killed == shell.spawned and len(shell.spawned) == 1
 
 
+async def test_a_command_called_off_while_the_sandbox_is_prepared_never_starts(
+    shell: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+):
+    """挑執行器、掃專案可能要好幾秒：這期間被叫停，行程根本不開."""
+    prepare = terminal.prepare_command
+
+    async def _prepare(*args: Any, **kwargs: Any) -> Any:
+        running_commands.call_off({user_scope("u1")})
+        return await prepare(*args, **kwargs)
+
+    monkeypatch.setattr(terminal, "prepare_command", _prepare)
+    assert json.loads(await _run())["reason"] == "command_called_off"
+    assert shell.spawned == []
+
+
 @pytest.mark.parametrize("scope", CALLED_OFF_BY.values(), ids=CALLED_OFF_BY)
 async def test_a_running_command_is_stopped_and_says_why(shell: SimpleNamespace, scope: str):
     shell.make = lambda: _Proc((b"so far\n",), hold=True)
