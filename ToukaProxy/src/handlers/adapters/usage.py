@@ -21,7 +21,7 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
-from src.utils.token_estimator import estimate_tokens
+from src.utils.token_estimator import IMAGE_TOKENS, estimate_tokens, split_images
 
 
 def usage_count(value: Any) -> int:
@@ -73,8 +73,9 @@ def estimate_partial_usage(
     """取消、逾時、半截串流（R2、裁定 6）：廠商回報照記；沒回報的輸入用請求、輸出用收到的文字估。"""
     estimated = reported_input is None or reported_output is None
     if reported_input is None:  # 整份請求估（快取記 0；token_estimator 寧高估）
-        request_text = json.dumps(request, ensure_ascii=False, default=str)
-        reported_input = (estimate_tokens(request_text), 0, 0)
+        rest, images = split_images(request)
+        request_text = json.dumps(rest, ensure_ascii=False, default=str)
+        reported_input = (estimate_tokens(request_text) + images * IMAGE_TOKENS, 0, 0)
     uncached, cache_read, cache_write = reported_input
     output = estimate_tokens(output_text) if reported_output is None else reported_output
     usage, total_input, _ = normalized_usage(

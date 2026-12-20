@@ -2301,7 +2301,8 @@
           "limit",
           "resource_proxy",
           "root_is_real",
-          "journal"
+          "journal",
+          "images"
         ],
         "kwargs": "_kwargs",
         "reads": [],
@@ -4459,7 +4460,8 @@
           "call_id",
           "context",
           "approved_by",
-          "tool_preview"
+          "tool_preview",
+          "tool_images"
         ],
         "kwargs": null,
         "reads": [],
@@ -4532,7 +4534,12 @@
           "view_range"
         ],
         "kwargs": "kwargs",
-        "reads": [],
+        "reads": [
+          [
+            "kwargs",
+            "_tool_images"
+          ]
+        ],
         "dynamic": []
       },
       "verb_list": {

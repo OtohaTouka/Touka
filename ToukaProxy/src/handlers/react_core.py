@@ -38,6 +38,7 @@ from src.services.interjection_queue import (
     interjection_queue,
     round_interrupted_by_user_event,
 )
+from src.services.models.model_rules import rules_for
 from src.services.permission_service import permission_service
 from src.services.rhythm_service import rhythm_service
 from src.services.stream_buffer_service import stream_buffer_service
@@ -48,6 +49,7 @@ from src.services.telemetry import (
     run_cost_usd,
 )
 from src.services.tool_executor import ToolExecutor
+from src.services.tool_images import SentImages, ToolImages
 from src.utils.ask_user_stop import ask_user_stop_text
 from src.utils.progress_events import (
     generation_failure_event,
@@ -71,7 +73,14 @@ from src.utils.turn_notices import (
 )
 
 from .adapters import retry
-from .adapters.base import ProviderAdapter, RoundError, StopReason, ToolCall, Turn  # noqa: TC001
+from .adapters.base import (  # noqa: TC001
+    ProviderAdapter,
+    RoundError,
+    StopReason,
+    ToolCall,
+    ToolResult,
+    Turn,
+)
 from .adapters.usage import PartialUsage
 from .interjections import InterjectionRound
 
@@ -122,6 +131,16 @@ def _cancel_turn_bound_tools(
     for _call_id, _name, task, tied in tasks:
         if (everything or tied) and not task.done():
             task.cancel()
+
+
+async def _collect_results(
+    tasks: list[tuple[str, str, asyncio.Task[Any], bool]], boxes: list[ToolImages]
+) -> list[ToolResult]:
+    """照呼叫的順序收結果，每個配上它帶回的圖（ADR-0363 PR 3a）。"""
+    return [
+        ToolResult(call_id, name, await task, tuple(images.items))
+        for (call_id, name, task, _tied), images in zip(tasks, boxes, strict=True)
+    ]
 
 
 def _read_stop_reason(adapter: ProviderAdapter, state: Any, raw: Any) -> StopReason:
@@ -345,6 +364,7 @@ async def run_react_loop(  # noqa: PLR0915
     provider = adapter.resolve_provider_label(state)
     usage_model = adapter.telemetry_model(state, request)
     run_usage = _RunUsage(model=usage_model)
+    sent_images = SentImages(visible=rules_for(usage_model).sees_tool_images)
     # ADR-0249 第 4a 段：插話只在 UI 對話取出；佇列空的時候什麼都不送（golden 零差異）
     interjection_round = InterjectionRound.begin(context, interjections, stream_state)
     restore_tool_choice: Callable[[], None] | None = None  # urgent 那一輪之後還原
@@ -518,6 +538,14 @@ async def run_react_loop(  # noqa: PLR0915
                 deliver(urgent_items, interrupted=True)  # 打斷的範本（不是工具執行期間）
                 continue
             if isinstance(raw, RoundError):
+                if sent_images.to_blame(raw.error_type):  # 圖換成一句話，再送一次
+                    record_partial_usage()  # 先估再換：送出去的那份有圖
+                    sent_images.take_out()
+                    logger.warning("%s refused images (%s); resending without them",
+                                   usage_model, raw.detail or raw.user_message)
+                    yield sse_line({"type": "touka_status",
+                                    "status": "Images refused, retrying without them..."})
+                    continue
                 async for _line in fail_round(raw):
                     yield _line
                 return
@@ -624,7 +652,8 @@ async def run_react_loop(  # noqa: PLR0915
 
             event_queue: asyncio.Queue = asyncio.Queue()
             execution_tasks = []
-            for tc in turn.tool_calls:
+            boxes = [ToolImages(visible=sent_images.visible) for _ in turn.tool_calls]
+            for tc, images in zip(turn.tool_calls, boxes, strict=True):
                 task = asyncio.create_task(
                     _refuse_cut_call(tc, event_queue)
                     if tc is cut_off
@@ -637,6 +666,7 @@ async def run_react_loop(  # noqa: PLR0915
                         call_id=tc.id,
                         actually_used_tools=actually_used_tools,
                         for_model=True,  # 太長的結果只截給模型的這份（ADR-0323）
+                        images=images,
                     )
                 )
                 execution_tasks.append((tc.id, tc.name, task, _tied_to_the_turn(tc.name, tc.args)))
@@ -655,17 +685,14 @@ async def run_react_loop(  # noqa: PLR0915
                     yield sse_line(stamp_finished_at(event, int(get_current_epoch() * 1000)))
 
                 # 收集結果並回報給模型
-                results = []
-                for call_id, target_name, task, _tied in execution_tasks:
-                    res_text = await task
-                    results.append((call_id, target_name, res_text))
+                results = await _collect_results(execution_tasks, boxes)
             finally:
                 _cancel_turn_bound_tools(
                     execution_tasks, everything=bool(context.get("subagent_run"))
                 )
             # 開發者通道的最近工具失敗（ADR-0335）：不看開關、自己接住例外
             record_tool_outcomes(context, turn.tool_calls, results)
-            await adapter.append_tool_results(state, results)
+            sent_images.add(await adapter.append_tool_results(state, results))
             # 問使用者問題沒等到回答：這一輪到此為止，不再呼叫模型（沒回覆不算同意）
             ask_stop = ask_user_stop_text(context, executed_tools(actually_used_tools))
             if ask_stop is not None:

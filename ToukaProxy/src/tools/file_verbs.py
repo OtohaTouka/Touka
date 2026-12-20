@@ -44,7 +44,7 @@ _RESERVED_KEYS = frozenset({
     "scope", "action", "vault", "path", "content", "old_str", "new_str",
     "query", "pattern", "max_depth", "offset", "limit", "mode",
     "view_range", "line", "text", "depth",
-    "replace_all", "create_only", "regex", "case_sensitive", "glob", "context", "journal",
+    "replace_all", "create_only", "regex", "case_sensitive", "glob", "context", "journal", "images",
 })
 
 # 全部對話的帳本（看過哪一版、最近一次改動怎麼復原）：行程內、重啟即清、不落任何 .bak 檔。
@@ -152,11 +152,13 @@ async def verb_read(
     view_range: list[int] | None = None,
     **kwargs: Any,
 ) -> Any:
-    """讀取檔案內容；view_range=[start,end]（1-based 含端）映射引擎 offset/limit。"""
+    """讀取檔案內容；view_range=[start,end]（1-based 含端）映射引擎 offset/limit；圖交給模型看。"""
     err = _scope_error(scope, "read", write=False, context=kwargs)
     if err:
         return err
-    params: dict[str, Any] = {"path": path, "journal": _journal(kwargs)}
+    params: dict[str, Any] = {
+        "path": path, "journal": _journal(kwargs), "images": kwargs.get("_tool_images"),
+    }
     if isinstance(view_range, (list, tuple)) and len(view_range) == 2:
         start, end = int(view_range[0]), int(view_range[1])
         params["offset"] = max(0, start - 1)
@@ -351,7 +353,8 @@ _PAGE_PROPS = {
 FILE_VERB_SCHEMAS: list[dict[str, Any]] = [
     _verb_schema(
         "read",
-        "讀取檔案內容。網路資訊請用 research；語意記憶請用 memory_tools。",
+        "讀取檔案內容；PNG、JPEG、WebP 圖片會直接給你看。"
+        "網路資訊請用 research；語意記憶請用 memory_tools。",
         {
             "path": {"type": "string", "description": "相對於該範圍根目錄的路徑"},
             "view_range": {

@@ -27,6 +27,7 @@ from src.adapters.schemas import (
     OpenAIChatRequest,
     OpenAIMessage,
 )
+from src.handlers.adapters.base import ToolResult
 from src.handlers.adapters.claude_adapter import ClaudeAdapter
 from src.middleware.layers import soul as soul_mod
 from src.models.context import PipelineContext
@@ -400,7 +401,7 @@ async def test_continuity_not_injected_via_interjection(
 
     adapter = ClaudeAdapter()
     state = await adapter.prepare_request(request, {})
-    await adapter.append_tool_results(state, [("call-1", "read", "result")])
+    await adapter.append_tool_results(state, [ToolResult("call-1", "read", "result")])
     item = Interjection(id="i1", text="human note", status="pending", created_at=NOW)
     adapter.append_interjection(state, [item])
     dumped = json.dumps(state.kwargs["messages"], ensure_ascii=False, default=str)

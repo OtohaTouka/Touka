@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, TypedDict
 
 if TYPE_CHECKING:
     from src.models.identity import AgentIdentity
+    from src.services.tool_images import ToolImages
     from src.services.tool_previews import ToolPreview
 
 EventEmitter = Callable[[dict[str, Any]], Awaitable[None]]
@@ -30,6 +31,8 @@ class ToolExecutionContextKwargs(TypedDict):
     _approved_by: str | None
     # 核准前的預覽與誰決定的（ADR-0317）；沒有預覽時是 None
     _tool_preview: ToolPreview | None
+    # 收圖盒（ADR-0363 PR 3a）；不是給模型迴圈用的呼叫是 None
+    _tool_images: ToolImages | None
     _interactive: bool
     _emit_event: EventEmitter
     _call_id: str
@@ -55,6 +58,7 @@ def build_execution_context_kwargs(
     context: dict[str, Any],
     approved_by: str | None = None,
     tool_preview: ToolPreview | None = None,
+    tool_images: ToolImages | None = None,
 ) -> ToolExecutionContextKwargs:
     """建立 ToolExecutor 注入的完整中繼 kwargs。"""
     return {
@@ -68,6 +72,7 @@ def build_execution_context_kwargs(
         "_hitl_preapproved": hitl_preapproved,
         "_approved_by": approved_by,
         "_tool_preview": tool_preview,
+        "_tool_images": tool_images,
         "_interactive": interactive,
         "_emit_event": emit_event,
         "_call_id": call_id,

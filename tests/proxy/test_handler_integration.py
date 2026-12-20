@@ -103,7 +103,7 @@ async def test_gemini_handler_tool_call_integration(mock_context):
 async def test_openai_handler_tool_call_integration(mock_context):
     """TDD: 驗證 OpenAI Handler 是否將正確的 context 物件傳給 ToolExecutor
     """
-    request = MagicMock()
+    request = MagicMock(model="gpt-4")
     # 模擬真實的 OpenAIChatRequest 結構
     request.model_dump.return_value = {
         "model": "gpt-4",

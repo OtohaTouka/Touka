@@ -45,6 +45,7 @@ from src.services.guard_service import guard_service
 from src.services.models.model_rules import rules_for
 from src.services.prompt_blocks import build_degraded_note
 from src.services.rhythm_service import WRAP_UP_NOTE, build_denied_tool_result
+from src.services.tool_images import SentImage, swap_for_text
 from src.utils.turn_notices import NOTICE_HONESTY, turn_notice_event
 
 from . import retry
@@ -65,7 +66,7 @@ if TYPE_CHECKING:
 
     from src.models.interjection import Interjection
 
-    from .base import StopReason
+    from .base import StopReason, ToolResult
     from .usage import PartialUsage
 
 logger = logging.getLogger(__name__)
@@ -268,16 +269,23 @@ class ResponsesAdapter:
         state.kwargs["input"].extend(turn.raw_assistant)
 
     async def append_tool_results(
-        self, state: _State, results: list[tuple[str | None, str, str]]
-    ) -> None:
+        self, state: _State, results: list[ToolResult]
+    ) -> list[SentImage]:
         """工具結果寫成 function_call_output（對應 function_call 的 call_id，不是 item id）。"""
-        state.kwargs["input"].extend(
-            {"type": "function_call_output", "call_id": call_id, "output": text}
-            for call_id, _name, text in results
-        )
+        sent = []
+        for result in results:
+            output: Any = result.text  # 沒有圖照舊是字串
+            if result.images:
+                output = [{"type": "input_text", "text": result.text}]
+            for image in result.images:
+                output.append({"type": "input_image", "image_url": image.url})
+                sent.append(SentImage(len(image.data), swap_for_text(output[-1], "input_text")))
+            state.kwargs["input"].append(
+                {"type": "function_call_output", "call_id": result.call_id, "output": output})
         if state.honesty_forced:  # ADR-0157 K2：矯正輪的強制 tool_choice 用畢即解除
             state.kwargs["tool_choice"] = "auto"
             state.honesty_forced = False
+        return sent
 
     def build_denied_turn(self, state: _State, turn: Turn, reason: str) -> None:
         """耗盡輪：output items＋拒絕的 function_call_output＋WRAP_UP_NOTE。"""

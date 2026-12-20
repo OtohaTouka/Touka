@@ -35,6 +35,7 @@ from src.services.models.model_lifecycle import model_lifecycle_service, parse_g
 from src.services.models.model_rules import rules_for
 from src.services.prompt_blocks import build_degraded_note
 from src.services.rhythm_service import WRAP_UP_NOTE, build_denied_tool_result
+from src.services.tool_images import SentImage
 from src.utils.sse import sse_line
 from src.utils.turn_notices import NOTICE_HONESTY, turn_notice_event
 
@@ -57,7 +58,7 @@ if TYPE_CHECKING:
 
     from src.models.interjection import Interjection
 
-    from .base import StopReason
+    from .base import StopReason, ToolResult
     from .usage import PartialUsage
 
 logger = logging.getLogger(__name__)
@@ -142,6 +143,18 @@ def _note_model_status(state: _State, raw: Any) -> None:
     status = parse_gemini_status(state.resolved_model, raw)
     if status is not None:
         model_lifecycle_service.record(status)
+
+
+def _part_swapper(answer: dict[str, Any], part: dict[str, Any]) -> Callable[[str], None]:
+    """拿掉 functionResponse 裡的一張圖、把話接在文字結果後面（``parts`` 裡不能放文字）。"""
+
+    def replace(note: str) -> None:
+        answer["parts"] = [kept for kept in answer["parts"] if kept is not part]
+        if not answer["parts"]:
+            del answer["parts"]
+        answer["response"]["result"] += "\n" + note
+
+    return replace
 
 
 class GeminiAdapter:
@@ -318,21 +331,24 @@ class GeminiAdapter:
         state.last_parts = turn.raw_assistant  # type: ignore[attr-defined]
 
     async def append_tool_results(
-        self, state: _State, results: list[tuple[str | None, str, str]]
-    ) -> None:
+        self, state: _State, results: list[ToolResult]
+    ) -> list[SentImage]:
         """Model parts＋functionResponse 寫回＋條件式 AUTO 重置。"""
         parts = getattr(state, "last_parts", [])
         state.payload["contents"].append({"role": "model", "parts": parts})
-        state.payload["contents"].append({
-            "role": "user",
-            "parts": [
-                {"functionResponse": {"name": name, "response": {"result": text}}}
-                for _cid, name, text in results
-            ],
-        })
+        answers, sent = [], []
+        for result in results:
+            answer: dict[str, Any] = {"name": result.name, "response": {"result": result.text}}
+            for image in result.images:
+                part = {"inlineData": {"mimeType": image.media_type, "data": image.data}}
+                answer.setdefault("parts", []).append(part)
+                sent.append(SentImage(len(image.data), _part_swapper(answer, part)))
+            answers.append({"functionResponse": answer})
+        state.payload["contents"].append({"role": "user", "parts": answers})
         # 條件式 AUTO 重置（僅曾設 tool_config 才重置——強制工具語意保持）
         if "tool_config" in state.payload:
             state.payload["tool_config"] = {"function_calling_config": {"mode": "AUTO"}}
+        return sent
 
     def build_denied_turn(self, state: _State, turn: Turn, reason: str) -> None:
         """耗盡輪：model parts＋denied functionResponse＋WRAP_UP text part。"""

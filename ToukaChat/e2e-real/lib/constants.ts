@@ -44,6 +44,8 @@ export const BACKEND_LOG = path.join(OUTPUT_DIR, "backend.log");
 
 export const SOUL_ID = "Alice";
 export const FAKE_MODEL_ID = "fake-chat";
+// 名字對得上後端的規則表（model_rules.py）：看得到工具帶回的圖（ADR-0363 PR 3a）
+export const FAKE_VISION_MODEL_ID = "fake-gpt-5";
 // 不是真的金鑰：用來確認設定值不會出現在 hook 的事件內容裡。
 export const CANARY_API_KEY = "e2e-canary-not-a-real-key";
 export const CANARY_HOOK_HEADER = "e2e-canary-hook-header";
@@ -123,6 +125,7 @@ const TOOL_REQUESTS: Record<string, { tool: string; args: (fileName: string) => 
     tool: "write",
     args: (path) => ({ ...CARD_PADDING, scope: "personal", path, content: "x" }),
   },
+  E2E_CALL_PROJECTREAD: { tool: "read", args: (path) => ({ scope: "project", path }) },
   // 讀不存在的檔：工具開始跑之後才失敗
   E2E_CALL_READ: { tool: "read", args: (path) => ({ scope: "personal", path }) },
   // 在背景跑很久的指令（ADR-0363 PR 2b）：powershell 與 bash 都認得這兩個字；輸出裡有假金鑰
@@ -262,6 +265,11 @@ export function paddedWriteRequest(fileName: string): string {
 
 export function readRequest(fileName: string): string {
   return `E2E_CALL_READ:${fileName} 請讀這個檔案`;
+}
+
+/** 假模型看到就叫 read 工具，讀對話綁的專案裡的檔。 */
+export function projectReadRequest(fileName: string): string {
+  return `E2E_CALL_PROJECTREAD:${fileName} 請看這個檔案`;
 }
 
 export function longCommandRequest(word: string): string {

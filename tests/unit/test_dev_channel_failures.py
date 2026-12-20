@@ -169,5 +169,5 @@ def test_react_loop_records_every_turn_of_results() -> None:
     source = inspect.getsource(react_core.run_react_loop)
     assert "record_tool_outcomes(context, turn.tool_calls, results)" in source
     record_at = source.index("record_tool_outcomes(context, turn.tool_calls, results)")
-    assert source.index("res_text = await task") < record_at
+    assert source.index("results = await _collect_results(") < record_at
     assert record_at < source.index("await adapter.append_tool_results(state, results)")

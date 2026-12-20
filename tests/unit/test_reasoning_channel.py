@@ -73,7 +73,7 @@ def ctx():
 
 
 def _openai_request(messages=None):
-    request = MagicMock()
+    request = MagicMock(model="grok-4.5")
     request.model_dump.return_value = {
         "model": "grok-4.5",
         "messages": messages or [{"role": "user", "content": "hi"}],

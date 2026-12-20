@@ -31,6 +31,14 @@ class ISourceResolver(Protocol):
         ...
 
 
+class IImageSink(Protocol):
+    """讀檔時收圖的地方（ADR-0363 PR 3a）；由 ToukaProxy 提供，引擎不管圖怎麼給模型."""
+
+    def take(self, name: str, raw: bytes) -> str | None:
+        """是看得懂的圖就收下（或說明為什麼不收），回給模型看的一行；不是圖回 None."""
+        ...
+
+
 class IContinuityEventRecorder(Protocol):
     """可信活動事件的記錄器：Proxy 實作並在啟動時登記（``services.event_recorder``）.
 

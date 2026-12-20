@@ -529,3 +529,13 @@ async def test_numbers_out_of_range_are_refused(tree: Tree, args: dict[str, Any]
 async def test_whole_number_text_is_accepted(tree: Tree) -> None:
     tree.put("a.txt", "needle\nneedle\n")
     assert len(_rows(await tree.grep("needle", limit="1"))) == 1
+
+
+def test_a_single_file_is_looked_at_through_the_proxy_first(tmp_path: Path) -> None:
+    """讀不到狀態的檔（Linux 的權限）由 proxy 先修好，不然單一個檔會被當成資料夾走訪."""
+    (tmp_path / "a.txt").write_bytes(b"x")
+    looked: list[str] = []
+    proxy = SimpleNamespace(ensure_no_links=looked.append)
+    area = cfo._SearchArea(str(tmp_path), "a.txt", frozenset(), proxy, False)
+    assert area.is_file
+    assert str(tmp_path.resolve() / "a.txt") in looked
