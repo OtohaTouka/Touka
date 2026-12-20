@@ -33,7 +33,8 @@ test("思考強度：不收的模型沒有選單；選了之後每則都帶著�
   await shot(page, info, "menu");
   await page.getByRole("option", { name: "思考：高", exact: true }).click();
 
-  const sent = page.waitForRequest((one) => one.method() === "POST" && "messages" in (one.postDataJSON() ?? {}));
+  // 存對話的請求也有 messages（一棵樹），聊天的是一串
+  const sent = page.waitForRequest((one) => one.method() === "POST" && Array.isArray(one.postDataJSON()?.messages));
   await sendMessage(page, "想久一點");
   expect((await sent).postDataJSON()).toMatchObject({ effort: "high" });
   await expect(page.getByText(FAKE_TEXT_REPLY).first()).toBeVisible();
