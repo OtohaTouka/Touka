@@ -20,6 +20,7 @@ from memory_server.tools import diag
 from memory_server.tools.contracts import public_parameters
 from src.models.identity import AgentIdentity
 from src.services.creation.models import CommitResult, CreationResult, ValidationReport
+from src.services.review.review_loop import ReviewOutcome
 from src.services.tool_executor import ToolExecutor
 from src.tools import editor, mission_tools, subagent_tools
 from src.tools.builtin import creation, evolution, memory, system
@@ -374,9 +375,7 @@ async def _mission_observation(
     monkeypatch.setattr(mission_tools, "get_callback_store", lambda: callbacks)
     monkeypatch.setattr("src.services.subagent_results.read_result", lambda *_: None)
     review = AsyncMock(
-        return_value=SimpleNamespace(
-            review_status="APPROVED", note="reviewed", evidence_digest="digest"
-        )
+        return_value=ReviewOutcome("APPROVED", None, evidence_digest="digest", note="reviewed")
     )
     monkeypatch.setattr("src.services.review.review_loop.run_review_round", review)
     result = await _execute(monkeypatch, "mission_tools", mission_tools.mission_tools, args)
