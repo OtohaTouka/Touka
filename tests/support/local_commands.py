@@ -54,7 +54,10 @@ PLAIN: Final[dict[str, list[str]]] = {
     r".\a.exe x\ \\y\ z\\ w": ["x\\", "\\\\y\\", "z\\\\", "w"],
     r'.\a.exe "two words" "one"': ["two words", "one"],
     r'.\a.exe " x " "a\b c" "="': [" x ", r"a\b c", "="],
-    r'.\a.exe "C:\Program Files\x" next': [r"C:\Program Files\x", "next"],
+    r'.\a.exe "W:\Program Files\x" next': [
+        r"W:\Program Files\x",  # noqa: PATH_LITERAL_SSOT - 純字串比對的測試資料，不碰檔案系統
+        "next",
+    ],
     r'".\my tools\run it.exe" now': ["now"],
     r'".\a.exe"': [],
     r".\_x\y.exe-dir\b.exe": [],
@@ -85,8 +88,8 @@ UNCLEAR: Final[dict[str, list[str]]] = {
         "python main.py",
         "python.exe main.py",
         r"python\python.exe main.py",
-        r"C:\Python\python.exe main.py",
-        r'"C:\Program Files\Git\bin\git.exe" status',
+        r"W:\Python\python.exe main.py",  # noqa: PATH_LITERAL_SSOT - 純字串比對的測試資料
+        r'"W:\Program Files\Git\bin\git.exe" status',
         r"\tools\a.exe",
         r"\\server\share\a.exe",
         r".\\server\share\a.exe",

@@ -8,13 +8,15 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
-from typing import Any, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from src.models.identity import AgentIdentity
 from src.models.policy import PolicyContext
 from src.models.safety import AuthPoliciesConfig, with_builtin_tool_risk
+from src.services import tool_executor as executor_module
 from src.tools.builtin import BUILTIN_EXECUTION_BINDINGS
 from src.utils.audit_resource import audit_resource_for
 from src.utils.isolation_policy import (
@@ -24,6 +26,7 @@ from src.utils.isolation_policy import (
     requires_isolation,
 )
 
+from tests.support.hook_wiring import executor_with, run_tool
 from tests.support.local_commands import PLAIN, UNCLEAR
 
 if TYPE_CHECKING:
@@ -174,6 +177,27 @@ def test_it_is_never_a_container_terminal(mode: str) -> None:
     assert LOCAL_TERMINAL_TOOL not in TERMINAL_TOOLS
     assert LOCAL_TERMINAL_TOOL not in BUILTIN_EXECUTION_BINDINGS
     assert not requires_isolation(LOCAL_EXECUTE_ACTION, COMMAND)
+
+
+@pytest.mark.parametrize("terminal", [False, True])
+async def test_the_executor_never_runs_it_like_another_tool(
+    monkeypatch: pytest.MonkeyPatch, terminal: bool
+) -> None:
+    """真的執行器：還沒用自己的動作名稱接好之前，當成一般工具或終端都不跑，YOLO 也一樣."""
+    ran: list[Any] = []
+
+    async def handler(**given: Any) -> str:
+        ran.append(given)
+        return "ran"
+
+    executor = executor_with(monkeypatch, {LOCAL_TERMINAL_TOOL: handler})
+    if terminal:
+        bindings = dict(executor_module.BUILTIN_EXECUTION_BINDINGS)
+        bindings[LOCAL_TERMINAL_TOOL] = replace(bindings["bash"], handler=handler)
+        monkeypatch.setattr(executor_module, "BUILTIN_EXECUTION_BINDINGS", bindings)
+    result, _ = await run_tool(executor, LOCAL_TERMINAL_TOOL, {"command": COMMAND}, mode="YOLO")
+    assert ran == []
+    assert "needs its own action" in result
 
 
 @pytest.mark.parametrize(
