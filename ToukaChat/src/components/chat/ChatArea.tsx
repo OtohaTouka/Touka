@@ -12,6 +12,7 @@ declare global {
 }
 import { Button } from '@/components/ui/button';
 import { MentionInput } from '@/components/ui/MentionInput';
+import { EffortSelector } from '@/components/chat/EffortSelector';
 import Image from 'next/image';
 import { ChatFooter, ChatFooterContext } from "./ChatFooter";
 import { useTaskListSync } from "@/hooks/useTaskList";
@@ -572,6 +573,10 @@ export function ChatArea({
                     ))}
                   </SelectContent>
                 </Select>
+                {/* 無痕對話不留任何紀錄，所以不能選（選了要記在瀏覽器） */}
+                {activeSessionId && selectedModel && !currentSession?.incognito && (
+                  <EffortSelector key={`${activeSessionId}|${selectedModel}`} sessionId={activeSessionId} model={selectedModel} />
+                )}
               </div>
               
               <div className="flex items-center gap-2">

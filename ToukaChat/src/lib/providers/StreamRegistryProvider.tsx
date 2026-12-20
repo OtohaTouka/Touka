@@ -90,6 +90,8 @@ export interface StartStreamParams {
   incognito?: boolean;
   deepResearch?: boolean;
   mcpDispatcher?: boolean;
+  /** 這段對話選的思考強度（ADR-0363 PR 7）。 */
+  effort?: string;
   /** 成品框的點擊送出（ADR-0348 修訂 B2）：不附預覽結果，框寫得到的錯誤文字不能借點擊送進模型。 */
   skipArtifactChecks?: boolean;
   /** 不是打字送出的（點成品框）：寫在這一輪的 user 節點上。 */
@@ -326,7 +328,7 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
   const startStream = useCallback(async (params: StartStreamParams): Promise<boolean> => {
     const { sessionId, baseTree, userText, resolvedInput, mentionedFiles, attachment, parentId,
       model, protocol, proxyUrl, projectId, authLevel, activeSkills,
-      onBeforeSend, onSkillInstallRequest, onAskUser, onHookBlocked, incognito, deepResearch, mcpDispatcher,
+      onBeforeSend, onSkillInstallRequest, onAskUser, onHookBlocked, incognito, deepResearch, mcpDispatcher, effort,
       skipArtifactChecks, origin, typed, editedFrom, reuseUserId } = params;
 
     const existing = streamsRef.current;
@@ -405,7 +407,7 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
     void fetchChatStream(
       messagesForStream,
       { provider: "proxy", baseUrl: proxyUrl, model, protocol, project_id: projectId, session_id: sessionId,
-        auth_level: authLevel, active_skills: activeSkills, incognito, deepResearch, mcpDispatcher, requestScope, artifactChecks,
+        auth_level: authLevel, active_skills: activeSkills, incognito, deepResearch, mcpDispatcher, effort, requestScope, artifactChecks,
         ui_persistence: incognito ? { mode: 'incognito', user_parent_id: userMsgId, assistant_node_id: assistantMsgId } :
           { mode: 'persistent', revision: saved.status === 'saved' ? saved.revision : '',
             user_parent_id: userMsgId, assistant_node_id: assistantMsgId,

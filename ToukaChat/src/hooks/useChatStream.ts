@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { getSystemEpoch } from '../lib/time_utils';
 import { toast } from 'sonner';
 import { getActiveConnection, getActiveProxyUrl, captureRequestScope, isRequestScopeCurrent } from '../lib/connections';
+import { effortOf } from '@/lib/effort';
 import { resolveMentions } from '../lib/mentions';
 import { lastVisibleId, migrateFlatToTree, type TreeHistory } from '../lib/tree_history';
 import type { ChatAttachment } from '../lib/chat/attachment';
@@ -135,7 +136,7 @@ export function useChatStream({
     const started = await startStream({
       sessionId, baseTree, userText: textToSend, resolvedInput: mentions.text, mentionedFiles: mentions.mentioned, attachment, parentId: finalParentId,
       model: selectedModel, protocol, proxyUrl, projectId: projectId ?? undefined, authLevel, activeSkills,
-      onBeforeSend, incognito, deepResearch, mcpDispatcher, ...source,
+      onBeforeSend, incognito, deepResearch, mcpDispatcher, effort: effortOf(sessionId), ...source,
       onSkillInstallRequest: request => enqueueInstall(sentSessionId, request),
       onAskUser: request => enqueueAsk(sentSessionId, request),
       onHookBlocked: onHookBlocked ? () => onHookBlocked(sentSessionId) : undefined,

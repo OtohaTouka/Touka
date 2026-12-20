@@ -2101,6 +2101,18 @@
       "cancel": "取消",
       "submit": "送出回饋"
     },
+    "effort": {
+      "label": "思考強度",
+      "hint": "越高想得越久，輸出的花費也越多；會記在這段對話。",
+      "levels": {
+        "default": "思考：預設",
+        "low": "思考：低",
+        "medium": "思考：中",
+        "high": "思考：高",
+        "xhigh": "思考：很高",
+        "max": "思考：最高"
+      }
+    },
     "auth_switcher": {
       "levels": {
         "manual_desc": "唯讀以外，每項操作需你批准",

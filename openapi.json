@@ -16100,6 +16100,104 @@
         }
       }
     },
+    "/v1/ui/effort-levels": {
+      "get": {
+        "tags": [
+          "Chat"
+        ],
+        "summary": "Get Effort Levels",
+        "description": "這個模型（或靈魂目前用的模型）收哪些等級，低到高；空的就不顯示選單.",
+        "operationId": "get_effort_levels_v1_ui_effort_levels_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "model",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 256,
+              "title": "Model"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EffortLevels"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/effort-levels": {
+      "get": {
+        "tags": [
+          "Chat"
+        ],
+        "summary": "Get Effort Levels",
+        "description": "這個模型（或靈魂目前用的模型）收哪些等級，低到高；空的就不顯示選單.",
+        "operationId": "get_effort_levels_ui_effort_levels_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "model",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 256,
+              "title": "Model"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EffortLevels"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/ui/avatar-source": {
       "put": {
         "tags": [
@@ -24643,6 +24741,23 @@
         "title": "DispatchCallbackPayload",
         "description": "ToukaDispatch 任務完成通知的 payload 結構。"
       },
+      "EffortLevels": {
+        "properties": {
+          "levels": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Levels"
+          }
+        },
+        "type": "object",
+        "required": [
+          "levels"
+        ],
+        "title": "EffortLevels",
+        "description": "能選的等級，低到高."
+      },
       "EmbeddingModelRequest": {
         "properties": {
           "model": {
@@ -30945,6 +31060,18 @@
                 "type": "null"
               }
             ]
+          },
+          "effort": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 16
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effort"
           },
           "safety_mode": {
             "anyOf": [
