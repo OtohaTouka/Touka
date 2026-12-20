@@ -18,11 +18,13 @@ from touka_local import __version__, versions, winapi
 from touka_local.approval import APPROVE_DELAY_SECONDS, ApprovalGate
 from touka_local.cage_api import WindowsCageApi
 from touka_local.cage_boot import PYTHON_PATCH
+from touka_local.cage_files import look_inside
 from touka_local.cage_folder import SharedFolder, place_to_run
 from touka_local.cage_launch import Desks, Launcher
 from touka_local.cage_launch_api import WindowsLaunchApi
 from touka_local.cage_sweep import sweep
 from touka_local.cage_sweep_api import WindowsSweepApi
+from touka_local.cage_watch import CageWatch, DriveWatch
 from touka_local.cages import MAKING, CageKeeper, OpenStopped, cage_is_ready
 from touka_local.connection import ToukaClient, check_port
 from touka_local.display import (
@@ -119,6 +121,9 @@ from touka_local.view import (
     OPEN_WRITABLE_WARNING,
     QUIT_LABEL,
     TRAY_TITLE,
+    WATCH_LABEL,
+    WATCH_NOTHING,
+    WATCH_WORDS,
     WINDOW_OPEN,
     WINDOW_RUN,
     all_paths_text,
@@ -158,6 +163,8 @@ from touka_local.view import (
     unreadable_records_text,
     window_reason_text,
 )
+from touka_local.watch_panel import WatchPanel
+from touka_local.widgets import put_text, scrolled_text
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -187,6 +194,8 @@ _SCAN_POLL_MS: Final = 200
 _RECORD_ROW: Final = "?"
 # 同上：拿掉之後還沒整理完、或有沒整理到的（ADR-0353 PR 4b）
 _CAGE_ROW: Final = "*"
+# 有檢查結果要看（ADR-0353 PR 4e）
+REASON_FINDINGS: Final = "findings"
 _MAIN_WRAP: Final = 740
 _FRAME_PADDING: Final = 12
 _NAMED_FONTS: Final = ("TkDefaultFont", "TkTextFont", "TkHeadingFont", "TkMenuFont")
@@ -336,15 +345,7 @@ class ApprovalWindow:
         """每一項的完整路徑，可以捲動。文字由程式放進去，人和代理人都改不了。"""
         holder = ttk.Frame(frame)
         holder.pack(side="bottom", fill="x", pady=(8, 0))
-        scrollbar = ttk.Scrollbar(holder, orient="vertical")
-        self._paths = tk.Text(
-            holder, height=_PATHS_PANEL_LINES, wrap="char", yscrollcommand=scrollbar.set
-        )
-        scrollbar.configure(command=self._paths.yview)
-        self._paths.insert("1.0", all_paths_text(rows))
-        self._paths.configure(state="disabled")
-        scrollbar.pack(side="right", fill="y")
-        self._paths.pack(side="left", fill="x", expand=True)
+        self._paths = scrolled_text(holder, height=_PATHS_PANEL_LINES, text=all_paths_text(rows))
 
     def _add_table(self, frame: ttk.Frame, rows: list[ApprovalRow]) -> None:
         holder = ttk.Frame(frame)
@@ -448,15 +449,7 @@ class OpenRequestWindow:
         """完整路徑，可以捲動。文字由程式放進去，改不了。"""
         holder = ttk.Frame(frame)
         holder.pack(side="top", fill="x", pady=(4, 0))
-        scrollbar = ttk.Scrollbar(holder, orient="vertical")
-        self.path_box = tk.Text(
-            holder, height=_OPEN_PATH_LINES, wrap="char", yscrollcommand=scrollbar.set
-        )
-        scrollbar.configure(command=self.path_box.yview)
-        self.path_box.insert("1.0", text)
-        self.path_box.configure(state="disabled")
-        scrollbar.pack(side="right", fill="y")
-        self.path_box.pack(side="left", fill="x", expand=True)
+        self.path_box = scrolled_text(holder, height=_OPEN_PATH_LINES, text=text)
 
     def _add_permission(self, frame: ttk.Frame, wrap: int) -> None:
         self._warning = ttk.Label(frame, text="", foreground=_WARNING_COLOR, wraplength=wrap)
@@ -539,12 +532,7 @@ class ExecScanWindow:
         self._status.pack(anchor="w")
         holder = ttk.Frame(frame)
         holder.pack(fill="both", expand=True, pady=(8, 0))
-        scrollbar = ttk.Scrollbar(holder, orient="vertical")
-        self._list = tk.Text(holder, wrap="char", yscrollcommand=scrollbar.set)
-        scrollbar.configure(command=self._list.yview)
-        self._list.configure(state="disabled")
-        scrollbar.pack(side="right", fill="y")
-        self._list.pack(side="left", fill="both", expand=True)
+        self._list = scrolled_text(holder)
         cancel = ttk.Button(buttons, text="取消", command=self.close)
         cancel.pack(side="right")
         label = EXEC_CONFIRM_LABEL if executable else "確認開放"
@@ -573,9 +561,7 @@ class ExecScanWindow:
         elif result is not None:
             self._result = result
             self._status.configure(text="檢查完了，請看完清單再確認。")
-            self._list.configure(state="normal")
-            self._list.insert("1.0", exec_scan_text(result))
-            self._list.configure(state="disabled")
+            put_text(self._list, exec_scan_text(result))
             self._window.after(int(APPROVE_DELAY_SECONDS * 1000), self._enable)
 
     def _enable(self) -> None:
@@ -666,12 +652,15 @@ class MainWindow:
         lease: LeaseBook,
         version_book: VersionBook,
         folder_watch: FolderWatch,
+        watch: CageWatch,
+        drives: DriveWatch,
         updates: UpdateDesk | None = None,
         pathext: tuple[str, ...] = (),
     ) -> None:
         self._root = root
         self._lease = lease
         self._folder_watch = folder_watch
+        self._watch = watch
         self._pathext = pathext
         self._scan_window: ExecScanWindow | None = None
         # 曾經可以跑程式的紀錄讀不讀得懂；讀不懂只在變成讀不懂時說一次，不蓋掉別的訊息
@@ -737,6 +726,9 @@ class MainWindow:
             programs=lambda: programs_text(service.not_stopped()),
             look_now=self._look_before_a_lease,
             wrap=_MAIN_WRAP,
+        )
+        self._watch_panel = WatchPanel(
+            root, watch=watch, drives=drives, display=display, dialogs=self._dialogs
         )
         # 靈魂正在跑的程式，沒有的時候不見（ADR-0353 PR 4d）
         self._programs_panel = ProgramsPanel(
@@ -873,6 +865,7 @@ class MainWindow:
             ("開放成可以跑程式", self._add_exec),
             ("改成可以跑程式", self._make_exec),
             ("新建空資料夾並開放成可以跑程式", self._new_exec_folder),
+            (WATCH_LABEL, self._show_findings),
             ("重設紀錄", self._reset_exec_records),
         ):
             ttk.Button(running, text=text, command=command).pack(side="left", padx=(0, 4))
@@ -1056,10 +1049,17 @@ class MainWindow:
     def _make_exec(self) -> None:
         name = self._selected(self._grant_table)
         grant = next((g for g in self._grants.grants() if g.name == name), None)
-        if grant is not None and grant.executable and not self._grants.needs_reopening(grant):
+        if grant is not None and grant.executable and self._grants.is_usable(grant):
             self._say(refusal_text("already_executable"))
         elif grant is not None:
+            # 停用了、還在整理、沒連上 Touka……都由開放前的檢查說是為什麼
             self._check_then_scan(grant.path)
+
+    def _show_findings(self) -> None:
+        name = self._selected(self._grant_table)
+        path = next((grant.path for grant in self._grants.grants() if grant.name == name), "")
+        if not self._watch_panel.show(path):
+            self._say(WATCH_NOTHING)
 
     def _check_then_scan(self, path: str) -> None:
         """位置、紀錄、掛載不行的，走訪之前就說，不白等。"""
@@ -1148,8 +1148,12 @@ class MainWindow:
             self._refresh_grants()
 
     def _refresh_cages(self) -> None:
-        """要收回的開始做、做不成的再試（ADR-0353 PR 4b）；要人知道的各說一次。"""
+        """要收回的開始做、做不成的再試（ADR-0353 PR 4b）；該看的去看；要人知道的各說一次。"""
         self._cages.tick()
+        for text in self._watch_panel.tick(leased=self._lease.status() is not None):
+            self._say(text)
+            self._notify(text)
+            self._refresh_grants_status()
         for cage in self._grants.cages():
             if cage.left_count and cage.name not in self._cages_said:
                 self._cages_said.add(cage.name)
@@ -1236,8 +1240,9 @@ class MainWindow:
             table.insert("", "end", iid=_RECORD_ROW + path, values=("", path, "", "曾經可以跑程式"))
 
     def _grant_state(self, grant: Grant, *, paused: bool) -> str:
-        if not paused:
-            return "開放中"
+        word = self._watch.word(grant.path)
+        if word is not None or not paused:
+            return WATCH_WORDS.get(word or "", "開放中")
         if not self._grants.needs_reopening(grant):
             return "暫停"
         if grant.path not in self._cages_said:
@@ -1409,9 +1414,10 @@ class MainWindow:
         self._folder_panel.tick(loud=self._folder_alert())
         self._refresh_lease()
         # 系統匣排最後：它出了什麼事都擋不到上面的叫出主視窗與核准視窗
+        # 有檢查結果要看只讓圖示變樣子：通知另外發過了，也不把收著的主視窗叫出來
+        reasons = self._attention | ({REASON_FINDINGS} if self._watch.wants_you() else set())
         self._tray.update(
-            tray_tooltip(self._service.state, self._attention, self._lease.status()),
-            icon_kind(self._attention),
+            tray_tooltip(self._service.state, reasons, self._lease.status()), icon_kind(reasons)
         )
 
     def _folder_alert(self) -> bool:
@@ -1812,6 +1818,7 @@ def main() -> int:
     root.report_callback_exception = _log_window_error
     running = versions.running_digest(helper_dir, Path(versions.__file__))
     version_book = VersionBook(helper_dir, running)
+    pathext = tuple(ext for ext in environ.get("PATHEXT", "").split(";") if ext)
     MainWindow(
         root,
         service=service,
@@ -1839,7 +1846,20 @@ def main() -> int:
         version_book=version_book,
         folder_watch=folder_watch,
         updates=_make_update_desk(helper_dir, version_book) if running is not None else None,
-        pathext=tuple(ext for ext in environ.get("PATHEXT", "").split(";") if ext),
+        watch=CageWatch(
+            grants=grants,
+            records=exec_records,
+            ready=cage_is_ready(cage_api, user),
+            look=lambda cage, **more: look_inside(cage_api, user, cage, pathext=pathext, **more),
+            used=runs.used,
+            # 電腦睡著的時間不算：不然睡醒會以為檢查卡住了
+            clock=lambda: winapi.awake_seconds() or time.monotonic(),
+            spawn=_spawn,
+        ),
+        drives=DriveWatch(
+            look=winapi.drives_without_permissions, clock=time.monotonic, spawn=_spawn
+        ),
+        pathext=pathext,
     )
     # 有視窗能按停止了，才開始對帳與收上次沒收乾淨的
     runs.work()

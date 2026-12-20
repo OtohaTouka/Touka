@@ -302,6 +302,15 @@ def test_the_window_can_list_what_is_running(world: World) -> None:
     assert [one.id for one in world.runs.running()] == [first]
 
 
+def test_the_check_is_told_what_runs_and_how_many_have_ended(world: World) -> None:
+    """定期檢查問的（ADR-0353 PR 4e）：每個籠子各算各的，停掉的也算跑完。"""
+    run = world.start()
+    assert (world.runs.used(ONE), world.runs.used(TWO)) == ((True, 0), (False, 0))
+    world.runs.stop_one(run=run)
+    world.step()
+    assert (world.runs.used(ONE), world.runs.used(TWO)) == ((False, 1), (False, 0))
+
+
 def test_it_is_written_down_before_anything_starts(world: World) -> None:
     seen = []
 
