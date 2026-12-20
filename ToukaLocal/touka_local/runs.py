@@ -237,6 +237,8 @@ class Runs:
         self._lock = threading.Lock()
         self._runs: dict[str, _Run] = {}
         self._starts: collections.deque[float] = collections.deque()
+        # 每個籠子跑完過幾個（定期檢查用，ADR-0353 PR 4e）
+        self._ended: collections.Counter[str] = collections.Counter()
         # 跑完的程式的權杖：收乾淨的時候關
         self._tokens: list[int] = []
         self._stops = 0
@@ -308,6 +310,11 @@ class Runs:
                 )
                 for run in self._active()
             ]
+
+    def used(self, cage: str) -> tuple[bool, int]:
+        """這個籠子裡現在有沒有程式，與跑完過幾個：很短的程式也數得到。"""
+        with self._lock:
+            return any(run.approved.cage == cage for run in self._active()), self._ended[cage]
 
     def at_rest(self) -> bool:
         """沒有程式，也沒有要收的：現在結束小幫手，不會留東西給下次。"""
@@ -560,6 +567,7 @@ class Runs:
         with self._lock:
             # 先算結束：把手關了之後，不能再有人拿來問
             run.why, run.running = why, False
+            self._ended[run.approved.cage] += 1
             for handle in filter(None, (*run.handles, run.job)):
                 self._api.close(handle)
             if run.launched is not None:

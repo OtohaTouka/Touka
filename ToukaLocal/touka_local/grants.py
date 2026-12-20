@@ -37,7 +37,7 @@ from touka_local.rules import GIT_FOLDER, is_protected_name
 from touka_local.run_until import RunCages
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Iterator, Sequence
+    from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
     from pathlib import Path
 
     from touka_local.cages import Cage
@@ -302,29 +302,9 @@ class GrantBook:
             raise Refused("once_executable")
         return normalized
 
-    def scan(
-        self,
-        path: str,
-        *,
-        pathext: Sequence[str],
-        special_acl: Callable[[str], bool],
-        cancelled: Callable[[], bool],
-        progress: Callable[[int], None],
-        inspect: Callable[[str, str], None] | None = None,
-        identity: tuple[int, int] = (0, 0),
-    ) -> ScanResult:
+    def scan(self, path: str, **options: Any) -> ScanResult:
         """開放前的唯讀走訪；用名單自己的檔案系統與時鐘，確認時才比得出有沒有過期。"""
-        return scan_folder(
-            normalize_folder(path),
-            fs=self._fs,
-            clock=self._clock,
-            pathext=pathext,
-            special_acl=special_acl,
-            cancelled=cancelled,
-            progress=progress,
-            inspect=inspect,
-            identity=identity,
-        )
+        return scan_folder(normalize_folder(path), fs=self._fs, clock=self._clock, **options)
 
     def add(self, path: str, *, writable: bool, scan: ScanResult | None = None) -> Grant:
         """開放一個資料夾（只能看或可以改）。
@@ -439,6 +419,46 @@ class GrantBook:
             if self.unsaved:
                 with contextlib.suppress(OSError):
                     self._commit(self._grants, self._cages)
+
+    # --- 定期檢查（cage_watch.py，ADR-0353 PR 4e）：認的是籠子，同一個位置可能已經換了一個 ---
+
+    def watched(self) -> list[Cage]:
+        """要定期看的：能用的籠子，名單上也有。只看記憶體。"""
+        now = self._list
+        listed = [grant.path for grant in now.grants if grant.executable]
+        return [
+            cage
+            for cage in now.cages
+            if cage.state == READY and any(same_path(cage.path, path) for path in listed)
+        ]
+
+    def still_watched(self, cage: Cage) -> bool:
+        """還是同一個、還能用。沒有基準就是收回過，名單沒存進去也一樣。"""
+        records = self._exec_records
+        return cage in self.watched() and records is not None and records.has_baseline(cage.path)
+
+    def accept_baseline(self, cage: Cage, seen: Mapping[tuple[str, bool], str]) -> bool:
+        """人按了「看過了」：記下畫面上的那幾筆。已經收回過的不寫，基準不能被寫回來。"""
+        with self._lock:
+            records = self._exec_records
+            if records is None or not self.still_watched(cage):
+                return False
+            records.save_baseline(cage.path, {**records.load_baseline(cage.path), **seen})
+            return True
+
+    def stop_using(self, cage: Cage) -> bool:
+        """定期檢查看不完：收回這個籠子，名單上那一筆留著，重新開放才能再用。
+
+        和拿掉同一條路：這一刻起就不能用、裡面的程式停掉，名單存不進去也一樣。
+        """
+        with self._lock:
+            records = self._exec_records
+            if records is None or cage not in self.watched():
+                return False
+            self._put(self._grants, self._closing(cage.path))
+            self._commit_anyway(self._grants, self._cages)
+            records.drop_baseline(cage.path)
+            return True
 
     def may_close(self, path: str) -> bool:
         """收回時能不能動這個資料夾的權限。不看 Touka 回報的掛載位置：它不能讓收回被跳過。"""

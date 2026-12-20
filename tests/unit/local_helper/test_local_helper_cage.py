@@ -23,6 +23,7 @@ import pytest
 from touka_local import cage_api
 from touka_local import cages as cages_module
 from touka_local import exec_records as records_module
+from touka_local import executable_scan as scan_module
 from touka_local import grants as grants_module
 from touka_local.cage_folder import (
     CHANGE,
@@ -30,15 +31,16 @@ from touka_local.cage_folder import (
     HOLD,
     LOOK,
     MAX_LEFT_NAMES,
+    READ,
     Progress,
     SharedFolder,
-    _walk,
     cage_sid,
     is_cage_name,
     lock_folder,
     new_cage_name,
     permission_table,
     place_to_run,
+    walk,
 )
 from touka_local.cages import (
     CLOSING,
@@ -94,6 +96,13 @@ class FakeItem:
         self.tag = api.tags.get(key, 0)
         self.volume = 7
         self.file = api.ids.setdefault(key, len(api.ids) + 1)
+        self.size = len(api.fs.nodes[key].data)
+        self.mtime_ns = api.fs.nodes[key].mtime_ns
+        self._at = 0
+
+    def read(self, count: int) -> bytes:
+        start, self._at = self._at, self._at + count
+        return self._api.fs.nodes[self._key].data[start : self._at]
 
     def links(self) -> int:
         return self._api.fs.nodes[self._key].links
@@ -123,6 +132,8 @@ class FakeApi:
         self.ids: dict[str, int] = {}
         self.final: dict[str, str] = {}
         self.in_use: set[str] = set()
+        # 不准別人讀的
+        self.locked: set[str] = set()
         self.held: list[str] = []
         self.denied: set[str] = set()
         self.log: list[tuple[str, str]] = []
@@ -149,7 +160,7 @@ class FakeApi:
             raise FileNotFoundError(path)
         if key in self.denied:
             raise PermissionError(path)
-        if how == CHECK and key in self.in_use:
+        if (how == CHECK and key in self.in_use) or (how == READ and key in self.locked):
             raise InUse(32, path)
         if how != HOLD:
             yield FakeItem(self, key)
@@ -535,19 +546,21 @@ def test_a_record_that_was_tampered_with_is_not_used(field, value) -> None:
     assert parse_cage({**entry, field: value}) is None
 
 
-def test_the_four_ways_to_open_something() -> None:
-    """沒有一種能寫內容、刪除或改擁有者；連結打開的是它自己。"""
+def test_the_five_ways_to_open_something() -> None:
+    """沒有一種能寫內容、刪除或改擁有者；連結打開的是它自己（0x00200000）。"""
     look, change = 0x20000 | 0x80 | 0x1, 0x20000 | 0x40000 | 0x80
+    itself = 0x00200000
     assert {
         # 看一眼：不讀內容（1），別人拿著不放也不用等
-        LOOK: (0x20000 | 0x80, 1 | 2 | 4),
+        LOOK: (0x20000 | 0x80, 1 | 2 | 4, itself),
         # 拿著：不准別人刪除或改名（4）
-        HOLD: (look, 1 | 2),
+        HOLD: (look, 1 | 2, itself),
         # 核對：不准別人開著寫（2）
-        CHECK: (look, 1 | 4),
-        CHANGE: (change, 1 | 2 | 4),
+        CHECK: (look, 1 | 4, itself),
+        CHANGE: (change, 1 | 2 | 4, itself),
+        # 讀內容：什麼都准別人做；能一段一段讀的把手要多一個權利與一個選項（實測少了會錯誤 87）
+        READ: (0x80 | 0x1 | 0x100000, 1 | 2 | 4, itself | 0x20),
     } == cage_api.OPEN_MODES
-    assert cage_api.OPEN_OPTIONS == 0x00200000
     # 只換權限表（4）：擁有者（1）與完整性標籤（0x10）不動
     assert cage_api.DACL_SECURITY_INFORMATION == 4
 
@@ -1134,7 +1147,7 @@ def test_deep_names_do_not_pile_up_in_memory() -> None:
 
     tracemalloc.start()
     try:
-        _walk("D:\\x", visit)
+        walk("D:\\x", visit)
         peak = tracemalloc.get_traced_memory()[1]
     finally:
         tracemalloc.stop()
@@ -2082,3 +2095,93 @@ def test_reopening_gives_another_cage_another_number(world) -> None:
     world.api.perms[_inside("")] = world.table().root
     world.open()
     assert _number(world) not in {None, first}
+
+
+# --- 定期檢查要的：看過了、停用（ADR-0353 PR 4e）-----------------------------
+
+
+def _watched(world: World) -> Cage:
+    (cage,) = world.book.watched()
+    return cage
+
+
+def test_only_what_fits_in_the_window_becomes_the_baseline(world, monkeypatch) -> None:
+    """按確認只認得清單上顯示的；籠子裡的程式能放很多、再故意讓自己被停用，等人重新開放。"""
+    monkeypatch.setattr(scan_module, "MAX_SHOWN_PER_KIND", 2)
+    for name in ("a", "b", "c"):
+        world.fs.add_file(f"{COMFY}\\{name}.lnk")
+    world.open()
+    assert set(world.records.load_baseline(COMFY)) == {("a.lnk", False), ("b.lnk", False)}
+
+
+def test_what_you_have_seen_is_added_to_what_you_saw_before(world) -> None:
+    world.fs.add_file(f"{COMFY}\\a.lnk", b"1")
+    world.open()
+    cage = _watched(world)
+    before = world.records.load_baseline(COMFY)
+    assert world.book.accept_baseline(cage, {("b.lnk", False): "2"})
+    assert world.records.load_baseline(COMFY) == {**before, ("b.lnk", False): "2"}
+
+
+@pytest.mark.parametrize("how", ["taken out", "opened again", "no baseline"])
+def test_a_result_that_came_too_late_changes_nothing(world, how) -> None:
+    """檢查或視窗開著的時候，人可能已經拿掉、又在同一個位置重新開放。"""
+    world.open()
+    old = _watched(world)
+    if how == "no baseline":
+        world.records.drop_baseline(COMFY)
+    else:
+        world.book.remove("ComfyUI")
+        world.settle()
+    if how == "opened again":
+        world.open()
+        assert _watched(world) != old
+    saved = world.records.load_baseline(COMFY) if how == "opened again" else None
+    assert not world.book.still_watched(old)
+    assert not world.book.accept_baseline(old, {("x", False): "1"})
+    if how != "no baseline":
+        assert not world.book.stop_using(old)
+    if saved is None:
+        assert not world.records.has_baseline(COMFY)
+    else:
+        assert world.records.load_baseline(COMFY) == saved
+        assert world.book.usable() == []
+        assert world.book.snapshot()[1][0][1]
+
+
+def test_stopping_takes_the_cage_back_but_keeps_the_folder_on_the_list(world) -> None:
+    grant = world.open()
+    cage = _watched(world)
+    assert world.running.number(cage.name) is not None
+    assert world.book.stop_using(cage)
+    # 這一刻起就不能跑，裡面的程式也停（號碼不見了）
+    assert world.running.number(cage.name) is None
+    assert world.book.snapshot()[1] == [(grant, False)]
+    assert world.states() == [CLOSING]
+    assert not world.records.has_baseline(COMFY)
+    world.settle()
+    assert world.book.cages() == []
+    assert world.perm() == world.table().root
+    assert world.api.identities == set()
+    assert world.book.needs_reopening(grant)
+    assert world.open() == grant
+
+
+@pytest.mark.parametrize("full", [False, True])
+def test_stopping_holds_after_a_restart(world, monkeypatch, full) -> None:
+    grant = world.open()
+    with monkeypatch.context() as patch:
+        if full:
+            patch.setattr(grants_module, "durable_replace_text", _full)
+        assert world.book.stop_using(_watched(world))
+    world.restart()
+    assert world.book.snapshot()[1] == [(grant, False)]
+    assert world.book.needs_reopening(grant) or world.states() == [CLOSING]
+
+
+def test_stopping_twice_or_after_taking_out_does_nothing(world) -> None:
+    world.open()
+    cage = _watched(world)
+    assert world.book.stop_using(cage)
+    assert not world.book.stop_using(cage)
+    assert world.book.watched() == []

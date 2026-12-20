@@ -69,6 +69,8 @@ CAGE_FUNCTIONS = frozenset(
         "NtOpenFile",
         "RtlNtStatusToDosError",
         "CloseHandle",
+        # ADR-0353 PR 4e：只讀（定期檢查從把手讀內容）
+        "ReadFile",
         "GetFileInformationByHandle",
         "GetFileInformationByHandleEx",
         "GetFinalPathNameByHandleW",

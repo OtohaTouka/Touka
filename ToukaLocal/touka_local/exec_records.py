@@ -2,7 +2,8 @@
 
 - **曾經可以跑程式的位置**：開放確認時、名單存檔之前就記下；收回後同一個位置（相同、裡面、
   上層）要再開放都要先走訪。紀錄滿了不丟舊的，讀不懂一律往拒絕的方向。
-- **自動執行檔的基準**：走訪時算好、顯示給人看的那一份，給 PR 4 比對有沒有新出現或被改。
+- **自動執行檔的基準**：人在視窗上看過的那幾個檔與雜湊；定期檢查（``cage_watch.py``）拿來比有沒有
+  新出現或被改。沒有基準就是收回過，不能再用。
 
 每次都重新讀檔，不在記憶體留一份：檔案在執行中壞掉也會馬上看到。
 """
@@ -11,7 +12,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import asdict
 from typing import TYPE_CHECKING, Final
 
 from touka_local.errors import Refused
@@ -24,11 +24,11 @@ from touka_local.fsops import (
 from touka_local.paths import is_same_or_inside, related, same_path
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Mapping
     from pathlib import Path
 
-    from touka_local.executable_scan import ScanResult
-
+# 人看過的：（相對路徑, 是不是「開放給別人」那一筆）→ 雜湊
+Baseline = dict[tuple[str, bool], str]
 REVOKED_FILE: Final = "exec_revoked.json"
 BASELINE_FOLDER: Final = "exec_baseline"
 # 收回過的位置最多記這麼多；滿了不丟舊的，改成拒絕再開放新的可以跑程式資料夾
@@ -144,28 +144,47 @@ class ExecRecords:
         digest = hashlib.sha256(path.casefold().encode("utf-8", "surrogatepass")).hexdigest()
         return self._folder / BASELINE_FOLDER / f"{digest}.json"
 
-    def save_baseline(self, scan: ScanResult) -> None:
-        """開放時存下走訪看到的自動執行檔（設好權限之後那一次）。"""
+    def save_baseline(self, path: str, seen: Mapping[tuple[str, bool], str]) -> None:
+        """存下人看過的自動執行檔。"""
         payload = {
             "v": _FORMAT,
-            "path": scan.path,
-            "taken_at": scan.finished_at,
+            "path": path,
             "acl_applied": True,
-            "entries": [asdict(item) for item in scan.auto_run],
+            "entries": [
+                {"rel": rel, "opened": opened, "sha256": digest}
+                for (rel, opened), digest in seen.items()
+            ],
         }
         durable_write_text(
-            self._baseline_file(scan.path), json.dumps(payload, ensure_ascii=True, indent=1)
+            self._baseline_file(path), json.dumps(payload, ensure_ascii=True, indent=1)
         )
 
-    def has_baseline(self, path: str) -> bool:
-        """開放時存的基準還在；收回時一定先刪掉它。讀不到就當成沒有。"""
+    def load_baseline(self, path: str) -> Baseline:
+        """人看過的。讀不懂就當成什麼都沒看過（全部再列一次）；一時讀不到丟 ``OSError``。"""
         try:
-            return self._baseline_file(path).exists()
+            payload = json.loads(read_durable_text(self._baseline_file(path)))
+            return {
+                (str(one["rel"]), one["opened"] is True): str(one["sha256"])
+                for one in payload["entries"]
+            }
+        except (ValueError, TypeError, KeyError, RecursionError):
+            return {}
+
+    def has_baseline(self, path: str) -> bool:
+        """基準還在；收回時一定先刪掉它。讀不到就當成沒有。
+
+        寫的時候有一瞬間正式檔不在，換下來的與剛寫好的都在：那也算有，不然正在核對的指令會被拒絕。
+        只看換下來的那一份不行，它偶爾刪不掉。最後再看一次：剛好在這中間換好了。
+        """
+        file = self._baseline_file(path)
+        try:
+            between = previous_path(file), temporary_path(file)
+            return file.exists() or all(one.exists() for one in between) or file.exists()
         except OSError:
             return False
 
     def drop_baseline(self, path: str) -> None:
-        """收回時刪掉基準；刪不掉不影響收回（PR 4 讀到沒有名單的基準不會用）。"""
+        """收回時刪掉基準；刪不掉不影響收回（沒有名單的基準不會用）。"""
         file = self._baseline_file(path)
         for leftover in (file, temporary_path(file), previous_path(file)):
             try:

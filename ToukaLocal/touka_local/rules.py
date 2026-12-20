@@ -29,8 +29,8 @@ _PROTECTED_NAMES: Final = frozenset(
     }
 )
 _CREATABLE_EXTENSIONS: Final = frozenset({".txt", ".md", ".log"})
-# AI 工具會自動讀的指示檔，不讓代理人寫進去
-_FORBIDDEN_FILE_NAMES: Final = frozenset(
+# AI 工具會自動讀的指示檔
+_AI_GUIDES: Final = frozenset(
     {
         "claude.md",
         "claude.local.md",
@@ -38,10 +38,10 @@ _FORBIDDEN_FILE_NAMES: Final = frozenset(
         "agents.override.md",
         "agent.md",
         "gemini.md",
-        "skill.md",
-        "cmakelists.txt",  # 建置工具會當程式執行
     }
 )
+# 不讓代理人寫進去的；cmakelists.txt 建置工具會當程式執行
+_FORBIDDEN_FILE_NAMES: Final = _AI_GUIDES | {"skill.md", "cmakelists.txt"}
 # 只減少誤讀，不是邊界：邊界是使用者開放了哪些資料夾
 _SECRET_NAMES: Final = frozenset(
     {
@@ -216,9 +216,10 @@ def is_unusual_file(name: str) -> bool:
 
 # --- 會被你的身分自動執行或載入的項目（ADR-0353 PR 3b）：開放成可以跑程式之前列給你看 ---
 
-# 這些資料夾本身與裡面的檔（編輯器與 AI 工具打開資料夾時會讀、會跑）
+# 這些資料夾裡的檔（編輯器與 AI 工具打開資料夾時會讀、會跑）
 _AUTO_RUN_FOLDERS: Final = frozenset(
     {
+        ".vs",
         ".vscode",
         ".idea",
         ".claude",
@@ -232,20 +233,20 @@ _AUTO_RUN_FOLDERS: Final = frozenset(
         ".zed",
     }
 )
-# AI 工具打開資料夾時會讀的指示與會啟動的 MCP 伺服器、MSBuild 自動匯入的檔
-_AUTO_RUN_FILES: Final = frozenset(
-    {
-        ".gitmodules",
-        "desktop.ini",
-        "autorun.inf",
-        ".mcp.json",
-        "claude.md",
-        "agents.md",
-        "gemini.md",
-        "directory.build.props",
-        "directory.build.targets",
-    }
-)
+# 打開資料夾或在裡面下指令時，AI 工具、MSBuild、npm 這些會自己讀的檔
+_AUTO_RUN_FILES: Final = _AI_GUIDES | {
+    ".gitmodules",
+    "desktop.ini",
+    "autorun.inf",
+    ".mcp.json",
+    "directory.build.props",
+    "directory.build.targets",
+    "directory.build.rsp",
+    ".npmrc",
+    ".yarnrc.yml",
+    ".pnpmfile.cjs",
+    "profile.ps1",
+}
 _AUTO_RUN_EXTENSIONS: Final = frozenset(
     {
         ".lnk",
@@ -253,6 +254,7 @@ _AUTO_RUN_EXTENSIONS: Final = frozenset(
         ".website",
         ".scf",
         ".library-ms",
+        ".code-workspace",
         ".searchconnector-ms",
         ".theme",
         ".themepack",
@@ -276,60 +278,70 @@ COMMON_COMMANDS: Final = frozenset(
         "where",
         "curl",
         "uv",
+        "uvx",
         "conda",
+        "gh",
+        "ssh",
+        "code",
+        "claude",
+        "codex",
+        "dotnet",
     }
 )
 _COMMAND_EXTENSIONS: Final = frozenset(
     {".com", ".exe", ".bat", ".cmd", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".msc"}
 )
+# 這些工具把程式放在這裡：每個 Python 環境都有 python.exe、pip.exe
+_COMMAND_FOLDERS: Final = frozenset({"scripts", "bin", ".bin"})
 _GIT_HOOKS: Final = "hooks"
 _GIT_CONFIG: Final = "config"
+_GIT_COMMON: Final = "commondir"
+# 範例 git 不會跑；改了名字就是新的一項
 _SAMPLE_SUFFIX: Final = ".sample"
+# PowerShell 啟動時會跑的（profile.ps1、Microsoft.PowerShell_profile.ps1）
+_PROFILE_SUFFIX: Final = "_profile.ps1"
+
+# 顯示的順序：一類只列前幾百筆，放一堆不重要的也擠不掉真的 hook
+RANK_TOP_REPO: Final = 0
+RANK_REPO: Final = 1
+RANK_COMMAND: Final = 2
+RANK_TOOL: Final = 3
+# 不跳通知的
+RANK_QUIET: Final = 4
 
 
-def _inside_git(folded: Sequence[str]) -> bool:
-    """``.git`` 底下會被 git 用你的身分執行或讀的：任何深度的 hooks 與 config*（含子模組）。"""
-    index = folded.index(GIT_FOLDER)
-    rest = folded[index + 1 :]
-    return not rest or _GIT_HOOKS in rest or rest[-1].startswith(_GIT_CONFIG)
-
-
-def is_auto_run_entry(parts: Sequence[str], *, is_dir: bool, pathext: Sequence[str]) -> bool:
-    """這一項（資料夾裡的相對路徑）會不會被你的身分自動執行或載入。
+def auto_run_rank(parts: Sequence[str], *, pathext: Sequence[str]) -> int | None:
+    """這個檔（資料夾裡的相對路徑）會不會被你的身分自動執行或載入；不會是 None。
 
     ``pathext`` 是這台電腦的 PATHEXT，和固定清單合併：和常用指令同名的程式不論副檔名大小寫都算。
     """
     folded = [part.casefold() for part in parts]
     name = folded[-1]
     if GIT_FOLDER in folded:
-        return _inside_git(folded)
-    if any(part in _AUTO_RUN_FOLDERS for part in folded[:-1]):
-        return True
-    if is_dir:
-        return name in _AUTO_RUN_FOLDERS
-    if name in _AUTO_RUN_FILES or _extension(name) in _AUTO_RUN_EXTENSIONS:
-        return True
+        return _git_rank(folded)
+    if (
+        any(part in _AUTO_RUN_FOLDERS for part in folded[:-1])
+        or name in _AUTO_RUN_FILES
+        or _extension(name) in _AUTO_RUN_EXTENSIONS
+        or name.endswith(_PROFILE_SUFFIX)
+    ):
+        return RANK_TOOL
     stem, dot, _suffix = name.rpartition(".")
     extensions = _COMMAND_EXTENSIONS | {ext.casefold() for ext in pathext}
-    return bool(dot) and stem in COMMON_COMMANDS and _extension(name) in extensions
+    if not dot or stem not in COMMON_COMMANDS or _extension(name) not in extensions:
+        return None
+    return RANK_QUIET if _COMMAND_FOLDERS.intersection(folded[-2:-1]) else RANK_COMMAND
 
 
-def auto_run_sort_key(rel: str) -> tuple[bool, int, str]:
-    """顯示順序：最上層 repo 的 hooks 與 config 最前，接著任何一層 repo 真的 hook 與 config.
-
-    最上層 repo 自己的 ``.git`` 也排最前；git 範例排最後。其他 git 的與和常用指令同名的
-    再其次。一類只列前幾百筆：幾十個 clone 的 ``.git`` 資料夾與 venv 裡的程式也擠不掉
-    真的 hook。
-    """
-    folded = rel.casefold()
-    parts = folded.split("\\")
-    if GIT_FOLDER in parts:
-        rest = parts[parts.index(GIT_FOLDER) + 1 :]
-        top = parts[0] == GIT_FOLDER and (not rest or rest[0] in (_GIT_HOOKS, _GIT_CONFIG))
-        real = bool(rest) and (rest[-1].startswith(_GIT_CONFIG) or _GIT_HOOKS in rest[:-1])
-        tier = 0 if top else 1 if real else 2
-    elif parts[-1].rpartition(".")[0] in COMMON_COMMANDS:
-        tier = 2
-    else:
-        tier = 3
-    return (folded.endswith(_SAMPLE_SUFFIX), tier, folded)
+def _git_rank(folded: Sequence[str]) -> int | None:
+    """``.git`` 底下會被 git 用你的身分執行或讀的：任何深度的 hooks 與 config*（含子模組）。"""
+    rest = folded[folded.index(GIT_FOLDER) + 1 :]
+    if not rest:
+        # .git 是檔案：寫著倉庫在哪裡
+        return RANK_COMMAND
+    last = rest[-1]
+    read = _GIT_HOOKS in rest[:-1] or last.startswith(_GIT_CONFIG) or last == _GIT_COMMON
+    if not read or last.endswith(_SAMPLE_SUFFIX):
+        return None
+    top = folded[0] == GIT_FOLDER and rest[0] in (_GIT_HOOKS, _GIT_CONFIG)
+    return RANK_TOP_REPO if top else RANK_REPO
