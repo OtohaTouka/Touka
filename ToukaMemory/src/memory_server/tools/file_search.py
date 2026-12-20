@@ -2,8 +2,8 @@
 
 規則式由模型寫。``regex`` 套件的比對可以設時間上限，但有些樣式它自己擋不住，先在這裡拒絕：
 展開後太大（編譯時就把重複的部分複製好，會卡死、吃光記憶體，或讓整個行程結束）、遞迴（會吃光
-記憶體）。``(?x)`` 也拒絕：它讓 ``{}`` 裡可以夾空白與註解，次數就看不準。每一行只拿開頭一段去比，
-記憶體才有上限。
+記憶體）。``(?x)``、``(?V1)``、``(?f)`` 也拒絕：前兩個讓大小算不準，``(?f)`` 會把一個字元集合展開
+成很多份。比對中的記憶體會隨時間長，所以一行能用的時間比一個檔短。
 """
 
 from __future__ import annotations
@@ -35,6 +35,7 @@ MAX_FILE_BYTES = 5 * 1024 * 1024
 MAX_PATTERN_CHARS = 1000
 MAX_EXPANDED_CHARS = 50_000
 MAX_LINE_CHARS = 20_000  # 規則式只比每一行的開頭這麼多
+LINE_SECONDS = 0.25
 FILE_SECONDS = 1.0
 SEARCH_SECONDS = 20.0
 # 給模型的工具結果超過 40,000 字會砍掉中間（tool_result_cap），所以快滿時先停、請它翻頁
@@ -50,7 +51,7 @@ _SKIPPED_SUFFIXES = frozenset({
 _ESCAPED = regex.compile(r"\\.", regex.DOTALL)
 _COPIES = regex.compile(r"\+|\{[^{}]*\}")
 _RECURSION = regex.compile(r"\(\?(?:R|&|P>|[+-]?\d)")
-_VERBOSE = regex.compile(r"\(\?[a-zA-Z01]*x")
+_UNSUPPORTED_FLAGS = regex.compile(r"\(\?[a-zA-Z01]*(?:x|f|V1)")
 
 
 @dataclass(frozen=True)
@@ -89,8 +90,8 @@ def _check_pattern(pattern: str) -> None:
     bare = _ESCAPED.sub("a", pattern)
     if _RECURSION.search(bare):
         refuse("The pattern uses recursion, which is not supported.")
-    if _VERBOSE.search(bare):
-        refuse("The pattern uses verbose mode (?x), which is not supported.")
+    if _UNSUPPORTED_FLAGS.search(bare):
+        refuse("The flags (?x), (?f) and (?V1) are not supported.")
     if _expanded_chars(bare) > MAX_EXPANDED_CHARS:
         refuse(
             "The repeats in the pattern multiply to too much.",
@@ -117,10 +118,10 @@ class Matcher:
                 refuse(f"The query is not a valid regular expression: {exc}")
 
     def find(self, line: str, seconds: float) -> int:
-        """規則式超過 ``seconds`` 秒丟 ``TimeoutError``."""
+        """規則式超過 ``seconds`` 或 ``LINE_SECONDS`` 秒丟 ``TimeoutError``."""
         if not self.is_regex:
             return (line.lower() if self._fold else line).find(self._text)
-        found = self._regex.search(line[:MAX_LINE_CHARS], timeout=seconds)
+        found = self._regex.search(line[:MAX_LINE_CHARS], timeout=min(seconds, LINE_SECONDS))
         return found.start() if found else -1
 
 

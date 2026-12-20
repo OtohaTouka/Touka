@@ -80,6 +80,9 @@ def _explained(doing: str) -> Callable[[_Action], _Action]:
             except LinkRefusedError:
                 logger.warning("Refused %s: the path goes through a link", what)
                 reason = LINK_REFUSED_MESSAGE
+            except (PathGuardError, ZoneSegmentError) as e:
+                logger.warning("Refused %s: %s", what, e)
+                reason = str(e)
             except Exception as e:
                 logger.exception("Error %s", what)
                 reason = _reason(e)
@@ -134,7 +137,7 @@ def _enforce_root_bound(
         target = Path(target_path_str)
         target = (root / target).resolve() if not target.is_absolute() else target.resolve()
     except Exception as e:
-        msg = f"Invalid path: {_reason(e)}"
+        msg = "Invalid path."  # 原因裡有絕對路徑
         raise PathGuardError(msg) from e
 
     try:
@@ -658,8 +661,8 @@ class _SearchArea:
                 hint="Read a file there directly with read or list.",
             )
         # 起點是連結或其他東西時當成資料夾走訪，走訪會拒絕
-        self.size = self._file_size() if self.prefix else None
-        if self.size is None and self.prefix and self._is_missing():
+        self.is_file = bool(self.prefix) and not _not_a_file(self.start, resource_proxy)
+        if self.prefix and not self.is_file and self._is_missing():
             refuse(f"'{start}' does not exist.", NOT_FOUND)
 
     def _prefix(self) -> tuple[str, ...]:
@@ -676,19 +679,19 @@ class _SearchArea:
             return self.proxy.zone_kind(self.start) == "missing"
         return lstat_no_follow(self.start) is None
 
-    def _file_size(self) -> int | None:
-        """起點是一個檔案時的位元組數；不是檔案是 None."""
-        if _not_a_file(self.start, self.proxy):
-            return None
+    def _file_size(self) -> int:
+        """起點是一個檔案時的位元組數."""
         if isinstance(self.start, ZonePath):
-            return len(_read_bytes(self.start, self.proxy))
-        info = lstat_no_follow(self.start)
-        return info.st_size if info else None
+            handle, info = self.proxy.zone_open_read(self.start)
+            handle.close()
+        else:
+            info = lstat_no_follow(self.start)
+        return info.st_size if info else 0
 
     def files(self) -> Iterator[tuple[str, int]]:
         """（相對根的 POSIX 路徑, 位元組數）."""
-        if self.size is not None:
-            yield "/".join(self.prefix), self.size
+        if self.is_file:
+            yield "/".join(self.prefix), self._file_size()
             return
         for rel, size in _regular_files(self.start, self.skipped, self.proxy):
             yield "/".join((*self.prefix, rel)), size

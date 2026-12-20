@@ -221,6 +221,8 @@ async def test_byte_order_mark_is_kept_and_not_shown(files: Files) -> None:
     assert files.raw("a.txt") == b"\xef\xbb\xbf0\n1\ntwo\n"
     assert "Success" in await files("write", "a.txt", content="new\n")
     assert files.raw("a.txt") == b"\xef\xbb\xbfnew\n"
+    assert "Success" in await files("write", "a.txt", content="\ufeffagain\n")
+    assert files.raw("a.txt") == b"\xef\xbb\xbfagain\n"  # 給的內容自己帶了 BOM：不會變兩個
 
 
 async def test_undo_gives_back_a_doubled_byte_order_mark(files: Files) -> None:

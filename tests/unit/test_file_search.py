@@ -133,10 +133,11 @@ async def test_other_encodings_are_searched_and_binary_files_are_not(tree: Tree)
         ("(?R)?a", "recursion"),  # 會吃光記憶體
         ("(a(?1)?)", "recursion"),
         ("(?P<x>a(?&x)?)", "recursion"),
-        # (?x) 允許 {} 裡夾空白與註解，次數就看不準了
-        ("(?x)(?:a{3 0 0}){3 0 0}", "verbose"),
-        ("(?ix:(?:a{3#}\n00}){300})", "verbose"),
-        ("(?V1x)a", "verbose"),
+        # (?x) 允許 {} 裡夾空白與註解，次數就看不準了；(?f) 會把一個字元集合展開成很多份
+        ("(?x)(?:a{3 0 0}){3 0 0}", "(?x)"),
+        ("(?ix:(?:a{3#}\n00}){300})", "(?x)"),
+        ("(?V1)a", "(?x)"),
+        ("(?if:a)", "(?x)"),
         ("(?:ab|cd){8000}", "too much"),
         (f"(?:{'|'.join(['abcdefg'] * 92)}){{20}}{{20}}", "too much"),
         ("(" * 14 + "a" + ")+" * 14, "too much"),  # 每多一層 + 就多一倍
@@ -219,6 +220,17 @@ async def test_a_pattern_that_never_finishes_only_costs_that_file(
     assert "slow.txt" in result.splitlines()[-1]
 
 
+async def test_one_line_cannot_use_up_the_time_of_the_file(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """比對中的記憶體會一直長：一行能用的時間要比一個檔短。"""
+    monkeypatch.setattr(file_search, "FILE_SECONDS", 30.0)
+    tree.put("slow.txt", "a" * 5000 + "!\n")
+    started = time.monotonic()
+    assert "too slow" in await tree.grep(r"^(a|aa)+$", regex=True)
+    assert time.monotonic() - started < 5
+
+
 async def test_the_whole_search_has_a_time_limit(
     tree: Tree, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -299,6 +311,23 @@ async def test_files_over_the_size_limit_are_named_not_hidden(
     assert "Skipped 1 file" in result
 
 
+async def test_a_single_file_is_not_read_whole_just_to_know_its_size(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tree.put("a.txt", "needle\n")
+    sizes: list[int] = []
+    read = cfo._read_bytes
+
+    def spy(target: Any, proxy: Any, size: int = -1) -> bytes:
+        sizes.append(size)
+        return read(target, proxy, size)
+
+    monkeypatch.setattr(cfo, "_read_bytes", spy)
+    assert _rows(await tree.grep("needle", path="a.txt")) == ["a.txt:1: needle"]
+    assert await tree.find("*", path="a.txt") == "Found 1 files:\n- a.txt (7 bytes)"
+    assert sizes == [file_search.MAX_FILE_BYTES]
+
+
 async def test_files_that_cannot_be_read_are_counted(
     tree: Tree, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -364,7 +393,7 @@ async def test_glob_limits_the_files(tree: Tree) -> None:
 async def test_path_cannot_reach_folders_the_search_skips(tree: Tree, verb: str) -> None:
     tree.put("node_modules/x/a.txt", "needle\n")
     tree.put(".git/config", "needle\n")
-    for path in ("node_modules", "node_modules/x", "node_modules/x/a.txt", ".git", ".git/config"):
+    for path in ("node_modules", "node_modules/x/a.txt", ".git", ".git/config", ".GIT/config"):
         assert "not searched" in _refused(await getattr(tree, verb)("needle", path=path)), path
 
 
@@ -394,6 +423,24 @@ async def test_errors_do_not_show_where_the_folder_is(tree: Tree) -> None:
             assert str(tree.root.parent) not in result
 
 
+async def test_a_link_to_itself_does_not_show_where_the_folder_is(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """指向自己的連結：Python 3.12 丟的是帶絕對路徑的 ``RuntimeError``。"""
+    resolve = type(tree.root).resolve
+
+    def looped(self: Any, strict: bool = False) -> Any:
+        if self.name == "loop":
+            msg = f"Symlink loop from {str(self)!r}"
+            raise RuntimeError(msg)
+        return resolve(self, strict)
+
+    monkeypatch.setattr(type(tree.root), "resolve", looped)
+    result = await tree.grep("needle", path="loop")
+    assert result.startswith("Error") or tool_errors.is_tool_error(result)
+    assert tree.root.name not in result
+
+
 async def test_missing_path_is_said_plainly(tree: Tree) -> None:
     result = await tree.grep("needle", path="nope")
     assert json.loads(result)["error_class"] == tool_errors.RESOURCE_NOT_FOUND
@@ -405,7 +452,8 @@ async def test_personal_search_never_shows_the_system_folder(zone_data_root: Pat
     personal.put("a.txt", "needle\n")
     assert _rows(await personal.grep("needle")) == ["a.txt:1: needle"]
     assert ".touka" not in await personal.find("*.json")
-    assert "not searched" in _refused(await personal.grep("needle", path=".touka"))
+    for path in (".touka", ".TOUKA", ".Touka/catalog.json"):
+        assert "not searched" in _refused(await personal.grep("needle", path=path))
 
 
 # --- 上限與翻頁 -------------------------------------------------------------

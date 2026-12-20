@@ -196,6 +196,10 @@ class IResourceProxy(IConversationReader, Protocol):
         """讀二進位檔（``size`` 給了只讀開頭）."""
         ...
 
+    def zone_open_read(self, zp: ZonePath) -> tuple[IO[bytes], os.stat_result]:
+        """開檔讀（呼叫端關），附開檔後的狀態."""
+        ...
+
     def zone_write_text(
         self, zp: ZonePath, content: str, encoding: str = "utf-8", *, newline: str | None = None
     ) -> None:
