@@ -126,6 +126,7 @@ from touka_local.view import (
     approval_rows,
     approval_title,
     approval_window_kind,
+    asks_paused_text,
     cage_left_text,
     cage_state_text,
     clean_reason,
@@ -150,7 +151,6 @@ from touka_local.view import (
     report_text,
     requester_text,
     row_values,
-    run_paused_text,
     scan_refused_text,
     tray_notice,
     tray_tooltip,
@@ -1452,7 +1452,7 @@ class MainWindow:
         reasons = attention_reasons(
             state=self._service.state,
             open_paused=self._service.open_paused_until is not None,
-            runs_paused=self._service.run_paused_until is not None,
+            asks_paused=self._service.asks_paused_until is not None,
             records_readable=self._records_readable,
             folder_problem=self._folder_alert(),
         )
@@ -1486,7 +1486,7 @@ class MainWindow:
             self._refresh_grants_status()
         waits = (
             (self._service.open_paused_until, open_paused_text),
-            (self._service.run_paused_until, run_paused_text),
+            (self._service.asks_paused_until, asks_paused_text),
         )
         now = time.monotonic()
         text = "\n".join(words(until - now) for until, words in waits if until is not None)

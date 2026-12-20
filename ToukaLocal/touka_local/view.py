@@ -251,9 +251,9 @@ _OPEN_PAUSED: Final = (
     "從 Touka 送來的開放請求連續 3 次沒有核准，暫停接收，約 {minutes} 分鐘後恢復。"
     "可以按「現在恢復」，或按「結束小幫手」再重新開啟。"
 )
-_RUNS_PAUSED: Final = (
-    "要你按的指令連續 3 次被你拒絕、或還沒按就被收掉，暫停跳視窗，約 {minutes} 分鐘後恢復；"
-    "照模式核准的照跑。"
+_ASKS_PAUSED: Final = (
+    "上次核准之後，要你按的清單或指令有 3 次還沒按就被收掉（指令被你拒絕也算），"
+    "暫停跳視窗，約 {minutes} 分鐘後恢復；照模式核准的照做。"
     "可以按「現在恢復」。"
 )
 # 主視窗常駐的說明：按 × 收起來還是縮到工作列，看叫不叫得出來
@@ -731,7 +731,7 @@ _TRAY_SHORT: Final = {
     "upgrade_needed": "版本對不上",
     "exposed": "為了安全已停止服務",
     "open_paused": "開放請求暫停中",
-    "runs_paused": "要你按的指令暫停中",
+    "asks_paused": "要你按的清單與指令暫停中",
     "records_unreadable": "有紀錄檔讀不懂",
     "touka_folder": "Touka 資料夾的權限要處理",
 }
@@ -744,7 +744,7 @@ _TRAY_ORDER: Final = (
     "upgrade_needed",
     "exposed",
     "open_paused",
-    "runs_paused",
+    "asks_paused",
     "records_unreadable",
     "touka_folder",
 )
@@ -786,9 +786,9 @@ def open_paused_text(remaining_seconds: float) -> str:
     return _OPEN_PAUSED.format(minutes=_minutes_left(remaining_seconds))
 
 
-def run_paused_text(remaining_seconds: float) -> str:
-    """要人按的指令停收中的提示。"""
-    return _RUNS_PAUSED.format(minutes=_minutes_left(remaining_seconds))
+def asks_paused_text(remaining_seconds: float) -> str:
+    """要人按的清單與指令停收中的提示。"""
+    return _ASKS_PAUSED.format(minutes=_minutes_left(remaining_seconds))
 
 
 def _minutes_left(seconds: float) -> int:

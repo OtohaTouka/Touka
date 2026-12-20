@@ -44,7 +44,7 @@ MINIMIZE: Final = "minimize"
 
 # 需要人處理的狀況：服務狀態之外的
 REASON_OPEN_PAUSED: Final = "open_paused"
-REASON_RUNS_PAUSED: Final = "runs_paused"
+REASON_ASKS_PAUSED: Final = "asks_paused"
 REASON_RECORDS_UNREADABLE: Final = "records_unreadable"
 # Touka 資料夾的權限有問題，而且有可以跑程式的資料夾或租約（ADR-0353 PR 4a）
 REASON_TOUKA_FOLDER: Final = "touka_folder"
@@ -85,7 +85,7 @@ def attention_reasons(
     *,
     state: str,
     open_paused: bool,
-    runs_paused: bool,
+    asks_paused: bool,
     records_readable: bool,
     folder_problem: bool,
 ) -> frozenset[str]:
@@ -93,8 +93,8 @@ def attention_reasons(
     reasons = {state} & _ATTENTION_STATES
     if open_paused:
         reasons.add(REASON_OPEN_PAUSED)
-    if runs_paused:
-        reasons.add(REASON_RUNS_PAUSED)
+    if asks_paused:
+        reasons.add(REASON_ASKS_PAUSED)
     if not records_readable:
         reasons.add(REASON_RECORDS_UNREADABLE)
     if folder_problem:

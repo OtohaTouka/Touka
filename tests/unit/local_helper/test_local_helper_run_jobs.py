@@ -79,11 +79,13 @@ ARGS = {
 }
 
 
-def _reply(action: str, args: dict[str, Any], decision: object = None) -> dict[str, Any]:
+def _reply(
+    action: str, args: dict[str, Any], decision: object = None, job_id: str = "job-1"
+) -> dict[str, Any]:
     """Touka 回 poll 的原始內容，經真的解析。帳號標記每次都帶。"""
     return {
         "job": {
-            "id": "job-1",
+            "id": job_id,
             "action": action,
             "args": args,
             "requester": "soul",
@@ -98,14 +100,18 @@ def _reply(action: str, args: dict[str, Any], decision: object = None) -> dict[s
 
 
 def _run(
-    by: str = "auto_review", nonce: str = "n" * 22, key: bytes = KEY, **changes: str
+    by: str = "auto_review",
+    nonce: str = "n" * 22,
+    key: bytes = KEY,
+    job_id: str = "job-1",
+    **changes: str,
 ) -> dict[str, Any]:
     """Touka 蓋好章的 ``run``。``changes`` 改 ``args``，章跟著重蓋。"""
     args = {**ARGS, **changes}
     digest = run_digest(args)
-    stamp = sign_run(key, job_id="job-1", nonce=nonce, digest=digest, decided_by=by)
+    stamp = sign_run(key, job_id=job_id, nonce=nonce, digest=digest, decided_by=by)
     decision = {"nonce": nonce, "digest": digest, "decided_by": by, "signature": stamp}
-    return _reply("run", args, decision)
+    return _reply("run", args, decision, job_id)
 
 
 @dataclass
@@ -800,8 +806,28 @@ def test_a_number_refused_before_asking_can_be_used_again(helper: _Helper) -> No
     assert helper.refusal(reply) == "started"
 
 
+def _same_number(helper: _Helper, job_id: str) -> dict[str, Any]:
+    """一次性號碼相同、工作編號不同；章各自是對的。"""
+    return helper.run(nonce="s" * 22, job_id=job_id)
+
+
 def test_the_same_number_twice_at_the_same_time_only_counts_once(helper: _Helper) -> None:
-    """第一件還在核對，第二件就進來：號碼是當場佔住的，不是最後才記。"""
+    """第一件還在核對，第二件就進來：號碼是當場佔住的，不是最後才記；第一件照跑。"""
+    first, second = (_same_number(helper, job_id) for job_id in ("job-1", "job-2"))
+    codes: list[str] = []
+
+    def again() -> None:
+        helper.looking = lambda: None
+        codes.append(helper.refusal(second))
+
+    helper.looking = again
+    codes.append(helper.refusal(first))
+    assert codes == ["run_repeated", "started"]
+    assert len(helper.client.asked) == 1
+
+
+def test_the_very_same_job_twice_is_only_answered_once(helper: _Helper) -> None:
+    """工作編號也相同：第二件回過之後，第一件就沒有人可以問，兩件都不跑。"""
     reply = helper.run()
     codes: list[str] = []
 
@@ -810,9 +836,9 @@ def test_the_same_number_twice_at_the_same_time_only_counts_once(helper: _Helper
         codes.append(helper.refusal(reply))
 
     helper.looking = again
-    codes.append(helper.refusal(reply))
-    assert codes == ["run_repeated", "started"]
-    assert len(helper.client.asked) == 1
+    assert helper.maybe_answer(reply) is None
+    assert codes == ["run_repeated"]
+    assert (helper.client.asked, helper.runs.started) == ([], [])
 
 
 def test_only_so_many_spent_numbers_are_remembered(helper: _Helper, monkeypatch) -> None:
@@ -829,17 +855,16 @@ def test_only_so_many_spent_numbers_are_remembered(helper: _Helper, monkeypatch)
 def test_a_number_being_checked_is_never_forgotten(helper: _Helper, monkeypatch) -> None:
     """上限只算用過的：還在等 Touka 回答的號碼不會被擠掉，同一張章進不來第二次。"""
     monkeypatch.setattr(run_jobs, "REMEMBERED_NUMBERS", 1)
-    first = helper.run()
     codes: list[str] = []
 
     def meanwhile() -> bool:
         helper.client.touka_says = lambda: True
-        codes.extend(helper.refusal(helper.run()) for _ in range(3))
-        codes.append(helper.refusal(first))
+        codes.extend(helper.refusal(helper.run(job_id=f"other-{n}")) for n in range(3))
+        codes.append(helper.refusal(_same_number(helper, "job-2")))
         return True
 
     helper.client.touka_says = meanwhile
-    assert helper.refusal(first) == "started"
+    assert helper.refusal(_same_number(helper, "job-1")) == "started"
     assert codes == ["started"] * 3 + ["run_repeated"]
 
 
@@ -1037,7 +1062,7 @@ def test_one_program_is_stopped(helper: _Helper) -> None:
 
 def test_stopping_one_that_is_still_being_checked(helper: _Helper) -> None:
     """還在等 Touka 回答就送停止：現在沒有東西可以停，但它之後也不能開始（資安審查 M2）。"""
-    stop = _reply("run_stop", {"run": "", "job": "job-1"})
+    stop = _reply("run_stop", {"run": "", "job": "job-1"}, job_id="job-2")
     answers: list[dict[str, Any]] = []
 
     def meanwhile() -> bool:
@@ -1430,9 +1455,7 @@ def test_touka_taking_it_back_closes_the_window(helper: _Helper) -> None:
 
 def test_stopping_the_job_closes_the_window_and_says_so(helper: _Helper) -> None:
     helper.ask()
-    payload = helper.maybe_answer(
-        {**_reply("run_stop", {"run": "", "job": "job-1"}), "account": MARK}
-    )
+    payload = helper.maybe_answer(_reply("run_stop", {"run": "", "job": "job-1"}, job_id="job-2"))
     assert payload is not None
     assert payload["data"] == {"stopped": True}
     assert helper.codes() == ["run_withdrawn"]
@@ -1466,11 +1489,11 @@ def _say_no(helper: _Helper, how: str) -> None:
 @pytest.mark.parametrize("how", ["reject", "taken back"])
 def test_three_times_no_pauses_what_a_person_has_to_press(helper: _Helper, how: str) -> None:
     for _ in range(3):
-        assert helper.service.run_paused_until is None
+        assert helper.service.asks_paused_until is None
         _say_no(helper, how)
-    assert helper.service.run_paused_until is not None
+    assert helper.service.asks_paused_until is not None
     assert helper.service.open_paused_until is None
-    assert helper.refusal(helper.run("helper_prompt")) == "run_windows_paused"
+    assert helper.refusal(helper.run("helper_prompt")) == "asks_paused"
     assert helper.refusal(helper.run("yolo")) == "started", "照模式的照跑"
     helper.service.resume_requests()
     helper.ask()
@@ -1504,10 +1527,10 @@ def _flash(helper: _Helper, how: str) -> None:
 def test_touka_cannot_keep_the_window_flashing(helper: _Helper, how: str) -> None:
     """不計次的話，置頂的視窗每 5 秒跳一次，也一直佔住關卡；關掉一定說一聲（DEV-B）。"""
     for times in range(3):
-        assert helper.service.run_paused_until is None
+        assert helper.service.asks_paused_until is None
         _flash(helper, how)
         assert len(helper.told()) == times + 1
-    assert helper.service.run_paused_until is not None
+    assert helper.service.asks_paused_until is not None
 
 
 @pytest.mark.parametrize("what", ["stop", "lease ended", "new lease"])
@@ -1520,13 +1543,13 @@ def test_what_a_person_did_is_not_counted(helper: _Helper, what: str) -> None:
         if helper.lease.current() is None:
             helper.start_lease()
         helper.clock.now += REJECT_COOLDOWN_SECONDS
-    assert helper.service.run_paused_until is None
+    assert helper.service.asks_paused_until is None
 
 
 def test_nobody_there_is_not_a_no(helper: _Helper) -> None:
     for _ in range(4):
         _say_no(helper, "nobody")
-    assert helper.service.run_paused_until is None
+    assert helper.service.asks_paused_until is None
     assert helper.codes() == ["run_no_answer"] * 4
     assert helper.told() == ["run_no_answer"] * 4
 
@@ -1567,7 +1590,7 @@ def test_an_approval_starts_the_count_again(helper: _Helper) -> None:
     helper.press(helper.ask())
     for _ in range(2):
         _say_no(helper, "reject")
-    assert helper.service.run_paused_until is None
+    assert helper.service.asks_paused_until is None
     assert helper.codes() == ["run_rejected"] * 2 + [None] + ["run_rejected"] * 2
 
 
@@ -1617,6 +1640,15 @@ def test_another_pairing_hears_nothing_about_the_old_job(helper: _Helper) -> Non
     helper.press(request)
     assert helper.runs.started == []
     assert (other.results, helper.client.results) == ([], [])
+
+
+def test_another_pairing_is_not_asked_about_an_old_job(helper: _Helper) -> None:
+    """換配對時指令先停掉了；剛好走到要問的那一步，也不問新的。"""
+    helper.ask()
+    other = _Client(fingerprint="fp-2")
+    helper.service.replace_client(other)  # type: ignore[arg-type]
+    assert not helper.service._confirm_run("job-1", "n" * 22)
+    assert other.asked == []
 
 
 def test_another_pairing_does_not_get_what_had_to_wait(helper: _Helper) -> None:
