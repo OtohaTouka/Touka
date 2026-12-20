@@ -361,7 +361,7 @@ def _describe(run: LocalRun, seen: Seen, notes: list[str]) -> str:
         lines.append("The program printed more than the local helper keeps (8 MB).")
     if seen.earlier:
         lines.append("There is earlier output that is not shown; read it with start=0.")
-    if seen.later:
+    if seen.later and not last.running:
         lines.append(f"There is more output after this; read on with start={last.next}.")
     return "\n".join([*lines, OUTPUT_NOTICE, seen.text or "(no output)"])
 

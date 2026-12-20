@@ -299,6 +299,12 @@ async def test_it_stops_with_everything_else_of_that_owner(rig: LocalRig, scope:
     assert running_commands._commands == set()
 
 
+async def test_resetting_the_soul_stops_it(rig: LocalRig) -> None:
+    await _running(rig)
+    await running_commands.stop_agent(SOUL, ValueError())
+    await _until(lambda: rig.helper.named("run_stop"))
+
+
 async def test_somebody_elses_scope_leaves_it_running(rig: LocalRig) -> None:
     await _running(rig)
     await running_commands.stop([session_scope("other"), user_scope("other")])
@@ -438,6 +444,37 @@ async def test_a_private_key_that_is_not_finished(running: bool) -> None:
     assert not isinstance(third, LocalJobResult)
     assert "BODY" not in third.text
     assert "after\n" in third.text
+
+
+@pytest.mark.parametrize("by_page", [True, False])
+async def test_a_private_key_that_is_still_being_printed(by_page: bool) -> None:
+    """一邊印一邊讀，每次都從 Touka 說的位置接下去：整把看不到，後面的一個字都不少."""
+    everything = b"before\n" + _PEM.encode() + b"after\n"
+    runs, run, bridge, _shown = _alone(b"", running=True)
+
+    async def show(_text: str) -> None:
+        return None
+
+    text, start = "", 0
+    for printed in (*range(0, len(everything), 333), len(everything)):
+        bridge.program.output = everything[:printed]
+        bridge.program.running = printed < len(everything)
+        seen = await runs.page(run, start, seconds=0)
+        latest = await runs.latest(run, seconds=0, show=show)
+        assert not isinstance(seen, LocalJobResult) and not isinstance(latest, LocalJobResult)
+        assert "BODY" not in seen.text + latest.text
+        text += seen.text
+        start = seen.last.next if by_page or latest.last.next < start else latest.last.next
+    assert "BODY" not in text
+    assert text.endswith("after\n")
+
+
+async def test_a_page_that_is_all_key_does_not_stand_still() -> None:
+    """一頁裡只有開頭、沒有結尾，後面還有：遮掉往下走，不會一直停在同一個地方."""
+    runs, run, _bridge, _shown = _alone(_PEM[:40].encode() + b"q\n" * PAGE_BYTES, running=True)
+    seen = await runs.page(run, 0, seconds=0)
+    assert not isinstance(seen, LocalJobResult)
+    assert seen.last.next > 0
 
 
 async def test_where_to_read_on_is_never_inside_a_character() -> None:
@@ -596,6 +633,57 @@ async def test_stopping_after_the_person_did_is_still_his_no(rig: LocalRig) -> N
     assert _answers(rig).refused is True
     await rig.run()
     assert rig.sent[-1] == ("helper_prompt", "refused")
+
+
+@pytest.mark.parametrize("together", ["stop and run", "stop and look"])
+async def test_stopping_and_something_else_at_once(rig: LocalRig, together: str) -> None:
+    """人停掉之後，同一則回覆同時叫了停止和別的：他的「不」還是算，指令等停止有回覆才決定."""
+    run = await _running(rig)
+    _stopped_by_him(rig)
+    usual = rig.helper._usual
+
+    async def slow(job: LocalJob) -> LocalJobResult:
+        await asyncio.sleep(0.05)
+        return usual(job)
+
+    rig.helper.on["run_stop"] = slow
+    stopping = asyncio.create_task(rig.call({"action": "stop", "run": run}))
+    await _until(lambda: rig.helper.named("run_stop"))
+    if together == "stop and look":
+        await rig.call({"action": "result", "run": run})
+    await rig.run()
+    assert "the user stopped it" in await stopping
+    assert rig.sent[-1] == ("helper_prompt", "refused")
+
+
+async def test_a_stop_that_is_not_confirmed_leaves_it_open(rig: LocalRig) -> None:
+    """停止還沒送到：不知道它是不是早就被人停了，下一個要他按；送到之後就不用."""
+    run = await _running(rig)
+    rig.helper.on["run_stop"] = lambda _job: LocalJobResult(status="refused", code="helper_busy")
+    assert "has not answered yet" in await rig.call({"action": "stop", "run": run})
+    await rig.run()
+    assert rig.sent[-1] == ("helper_prompt", "unsure")
+    del rig.helper.on["run_stop"]
+    (record, _later) = execution_module.get_local_runs()._runs.values()
+    await _until(lambda: record.stopped)
+    rig.helper.program = Program(running=True)  # 假的小幫手只有一份狀態：第二個還在跑
+    await rig.run()
+    assert rig.sent[-1] == ("yolo", "")
+
+
+@pytest.mark.parametrize("how", ["seen before", "another lease"])
+async def test_what_was_already_over_is_not_called_his(rig: LocalRig, how: str) -> None:
+    """Touka 看過它正常結束，或租約換過了：問不到也不能說成是人停的."""
+    run = await _running(rig)
+    rig.helper.program.running = False
+    if how == "seen before":
+        await rig.call({"action": "result", "run": run})
+    else:
+        rig.helper.lease = "M" * 22
+        await _until(lambda: rig.bridge.lease_for_run() == "M" * 22)
+    rig.helper.on["run_output"] = lambda _job: LocalJobResult(status="refused", code="helper_busy")
+    assert "the user stopped it" not in await rig.call({"action": "stop", "run": run})
+    assert _answers(rig).refused is False
 
 
 @pytest.mark.parametrize(("code", "counted"), [("helper_busy", True), ("run_unknown", False)])

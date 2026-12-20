@@ -308,7 +308,7 @@ async def test_a_check_that_breaks_runs_nothing(
         raise OSError
 
     monkeypatch.setattr(execution_module, "has_another_owner", broken)
-    assert "local_terminal_unavailable" in await rig.run()
+    assert "not_checked" in await rig.run()
     assert rig.sent == []
 
 

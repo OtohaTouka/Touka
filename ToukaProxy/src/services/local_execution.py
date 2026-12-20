@@ -219,6 +219,11 @@ NOT_OFFERED: Final = refused(
     "local_terminal_unavailable",
     "Do not try another way to reach the user's computer.",
 )
+NOT_CHECKED: Final = refused(
+    "Touka could not check this request just now, so nothing was done.",
+    "not_checked",
+    "Tell the user. Do not try another way to reach the user's computer.",
+)
 NO_LEASE: Final = refused(
     "The user has not opened running programs in the local helper (it lasts 7 days at a time).",
     "no_lease",

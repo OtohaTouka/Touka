@@ -80,6 +80,7 @@ class LocalRun:
     id: str = ""
     entry: RunningCommand | None = None  # 停止名單上的那一筆
     finished: bool = False
+    why: str = ""  # 小幫手說的為什麼停下來；看到結束才有
     stopping: asyncio.Event | None = None  # Touka 要它停；第一次送完就設
     stopped: bool = False  # 小幫手確認停了
     by_person: bool = False  # 在 Touka 要求之前，人在小幫手停掉的
@@ -254,6 +255,7 @@ class LocalRuns:
             return LocalJobResult(status="error", code=CODE_BAD_RESULT)
         if not part.running:
             self.close(run)
+            run.why = part.why
             if run.stopping is None and part.why == STOPPED_IN_HELPER:
                 run.by_person = True
         return part
@@ -283,7 +285,9 @@ class LocalRuns:
         text, hidden = _redacted(whole), position > len(kept)
         if hidden:
             text = text[len(_text(kept[:_MARGIN_BYTES])) :]
-        last = replace(part, next=position - len(kept) + len(whole))
+        key = _open_key(whole) if part.running else -1
+        read_to = key if key >= 0 else len(whole)  # 私鑰還在印：下次從它的開頭讀
+        last = replace(part, next=position - len(kept) + read_to)
         return Seen(text[-PAGE_BYTES:], last, earlier=hidden or len(text) > PAGE_BYTES)
 
     async def page(self, run: LocalRun, start: int, *, seconds: float) -> Seen | LocalJobResult:
@@ -296,7 +300,7 @@ class LocalRuns:
             if part.data or not part.running or self._clock() >= deadline:
                 break
             await self._pause(LOOK_AGAIN_SECONDS)
-        data = part.data
+        data, printing = part.data, part.running and len(part.data) <= PAGE_BYTES
         if len(data) > PAGE_BYTES:
             # 切在換行，字與金鑰才不會斷在中間；一頁都沒有換行就只顧字
             data = data[:PAGE_BYTES]
@@ -304,10 +308,11 @@ class LocalRuns:
         elif part.running:
             data = _whole_characters(data)
         key = _open_key(data)
-        if key > 0:
-            data = data[:key]  # 下一頁從私鑰的開頭開始，才遮得到整段
-        shown = replace(part, data=data, next=start + len(data))
-        return Seen(_redacted(data), shown, earlier=start > 0, later=len(data) < len(part.data))
+        text = _redacted(data[:key] if key > 0 else data)
+        # 下一頁從私鑰的開頭開始，才遮得到整段；整頁都是它、後面還有，就遮掉往下走
+        read_to = key if key > 0 or (key == 0 and printing) else len(data)
+        last = replace(part, next=start + read_to)
+        return Seen(text, last, earlier=start > 0, later=read_to < len(part.data))
 
     # --- 停止 ---
 
@@ -330,13 +335,11 @@ class LocalRuns:
         )
         if result.status != "ok":
             return False
-        if result.data == {"stopped": False} and run.id and not run.by_person:
+        if result.data == {"stopped": False} and run.id:
             # 送到之前它就結束了：看是不是人停的；問不到就當成是
-            part = await self.read(run, MAX_OUTPUT_BYTES)
-            if isinstance(part, LocalJobResult):
-                run.by_person = part.code != _RUN_UNKNOWN
-            else:
-                run.by_person = part.why == STOPPED_IN_HELPER
+            part = None if self._over(run) else await self.read(run, MAX_OUTPUT_BYTES)
+            lost = isinstance(part, LocalJobResult) and part.code != _RUN_UNKNOWN
+            run.by_person = run.by_person or lost or run.why == STOPPED_IN_HELPER
         self.close(run)
         run.stopped = True
         return True
@@ -367,13 +370,18 @@ class LocalRuns:
     async def stopped_by_person(self, session_id: str) -> bool | None:
         """這段對話的程式有沒有被人在小幫手停掉的（每個只算一次）；問不到是 ``None``."""
         mine = [run for run in self._runs.values() if run.session_id == session_id]
+        stopping = [run for run in mine if run.stopping is not None]
+        for run in stopping:  # 第一次停止的回覆才說得出它是不是早就被人停了
+            await self.stop(run)
         asked = [run for run in mine if run.id and run.stopping is None and not self._over(run)]
         parts = await asyncio.gather(*(self.read(run, MAX_OUTPUT_BYTES) for run in asked))
         # 每個都要問：問過就不再算。早就看到結束的也算：那時可能沒來得及記
         stopped = [self.take_person_stop(run) for run in mine]
         if any(stopped):
             return True
-        if any(isinstance(part, LocalJobResult) for part in parts):
+        if any(isinstance(part, LocalJobResult) for part in parts) or any(
+            not run.stopped and not self._over(run) for run in stopping
+        ):
             return None
         return False
 

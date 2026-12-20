@@ -67,7 +67,7 @@ from src.services.isolation.policy import (
     session_project_id_strict,
 )
 from src.services.local_bridge import ACTION_NEEDING_CONFIRM
-from src.services.local_execution import NOT_OFFERED, prepare_local_call, why_ask
+from src.services.local_execution import NOT_CHECKED, prepare_local_call, why_ask
 from src.services.mission_conversation import board_conversation
 from src.services.parent_turn import own_turn_over, parent_turn_active, review_should_stop
 from src.services.permission_service import permission_service
@@ -458,7 +458,7 @@ async def _prepared_by_class(
         return await prepare_local_call(args, ctx, ctx.get("session_id"), model=model)
     except Exception:
         logger.exception("A local command could not be checked, so it does not run")
-        return NOT_OFFERED
+        return NOT_CHECKED
 
 
 def _unattended_denial(
