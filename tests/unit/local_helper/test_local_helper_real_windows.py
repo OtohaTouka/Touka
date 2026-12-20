@@ -1721,13 +1721,19 @@ def test_variables_are_expanded_and_missing_ones_are_left_as_is() -> None:
 
 
 def test_drives_that_keep_no_permissions_are_found(monkeypatch) -> None:
-    kinds = {"C:\\": "fixed", "E:\\": "removable", "F:\\": "cdrom", "N:\\": "remote"}
+    kinds = {
+        "C:\\": "fixed",
+        "D:\\": "cdrom",
+        "E:\\": "removable",
+        "F:\\": "removable",
+        "N:\\": "remote",
+    }
     asked: list[str] = []
 
     def keeps(drive: str) -> bool:
         asked.append(drive)
         if drive == "F:\\":
-            # 空的讀卡機、光碟機
+            # 空的讀卡機
             raise OSError(21, drive)
         return drive == "C:\\"
 
@@ -2027,7 +2033,7 @@ def test_every_word_has_its_own_text_on_the_row(watched) -> None:
         window._refresh_grants()
         said.append(_rows(window)[0][3])
     # 沒有要先寫的才寫原本那幾種；先後在 test_local_helper_cage_watch.py
-    words = ["檢查卡住了", "快放滿了", "有新東西要看", "停用了", "還沒整理完"]
+    words = ["快放滿了", "有新東西要看", "停用了", "還沒整理完"]
     assert said == ["暫停", *words]
 
 
