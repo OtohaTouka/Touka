@@ -101,6 +101,18 @@ def test_a_failed_restore_does_not_let_go_of_another_one():
     assert commands.called_off(owner) is None
 
 
+def test_only_unattended_commands_are_in_the_unattended_scope():
+    """有人在場的指令只跟著那個人：別的主人登出時不停；子代理連派它的靈魂一起算."""
+    commands = RunningCommands()
+    attended = _owner(commands)
+    alone = _owner(commands, user_id=None)
+    sub_agent = _owner(commands, identity=HANA, user_id=None, dispatcher=ALICE)
+    commands.call_off({rc.unattended_scope(AgentIdentity.from_str("ALICE"))})
+    assert commands.called_off(attended) is None
+    for owner in (alone, sub_agent):
+        assert "an owner of this soul" in commands.called_off(owner).why
+
+
 def test_letting_go_without_holding_does_not_break_the_next_restore():
     commands = RunningCommands()
     commands.release_everything()
@@ -193,19 +205,23 @@ LOST = {
     # 心跳用主人的授權跑：帳號不能用了，他的靈魂開的也停
     "suspended_with_a_soul": (
         [_user(owned_agents=["Alice"])], [_user(owned_agents=["Alice"], status="suspended")],
-        {rc.user_scope("u1"), rc.soul_scope(ALICE)},
+        {rc.user_scope("u1"), rc.unattended_scope(ALICE)},
     ),
-    # 同一個靈魂還有別的主人：只停自己開的，不停另一位的
+    # 同一個靈魂還有別的主人：沒有人的時候開的照樣停，另一位自己開的不停（沒有靈魂的範圍）
     "suspended_but_shared": (
         [_user(owned_agents=["Alice", "Hana"]), _user("u2", owned_agents=["Alice"])],
         [_user(owned_agents=["Alice", "Hana"], status="suspended"),
          _user("u2", owned_agents=["Alice"])],
-        {rc.user_scope("u1"), rc.soul_scope(HANA)},
+        {rc.user_scope("u1"), rc.unattended_scope(ALICE), rc.unattended_scope(HANA)},
     ),
     "suspended_and_handed_over": (
         [_user(owned_agents=["Alice"]), _user("u2")],
         [_user(status="suspended"), _user("u2", owned_agents=["Alice"])],
-        {rc.user_scope("u1"), rc.soul_scope(ALICE)},
+        {rc.user_scope("u1"), rc.unattended_scope(ALICE), rc.soul_scope(ALICE)},
+    ),
+    "deleted_with_a_soul": (
+        [_user(owned_agents=["Alice"]), _user("u2")], [_user("u2")],
+        {rc.user_scope("u1"), rc.unattended_scope(ALICE), rc.soul_scope(ALICE)},
     ),
     "no_longer_admin": (
         [_user(role="admin", owned_agents=["Alice"])], [_user(owned_agents=["Alice"])],

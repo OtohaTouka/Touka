@@ -124,16 +124,16 @@ async def test_both_background_entries_mark_the_turn_before_reading_the_owner(
     _result, tasks = await awaken(A)
     assert running_commands.mark() > before
     ctx = _background_ctx(tasks)
-    owner = next(user for user in users if A.agent_id in user.owned_agents)
-    assert (ctx.get(TURN_MARK_KEY), ctx.get(RUNS_FOR_KEY)) == (before, owner.id)
-    assert ctx.get("human_principal_id") is None  # 不能因此變成有人在場
+    assert (ctx.get(TURN_MARK_KEY), ctx.get(RUNS_FOR_KEY)) == (before, None)
 
     tasks, checked = BackgroundTasks(), request()
     setattr(checked.state, TURN_MARK_KEY, before)  # 驗登入卡之前記下的（進端點之前）
+    checked.state.human_principal_id = "u7"  # 帶 X-Agent-ID 代打時，身分是靈魂，這個才是人
     again = hb.HeartbeatRetriggerRequest(agent_id=A, session_id="chat")
     await hb.retrigger_heartbeat(again, checked, tasks, HUMAN)
     ctx = _background_ctx(tasks)
-    assert (ctx.get(TURN_MARK_KEY), ctx.get(RUNS_FOR_KEY)) == (before, HUMAN.agent_id)
+    assert (ctx.get(TURN_MARK_KEY), ctx.get(RUNS_FOR_KEY)) == (before, "u7")
+    assert ctx.get("human_principal_id") is None  # 不能因此變成有人在場
 
 
 async def test_schedule_foreign_session_is_rejected_when_it_executes():

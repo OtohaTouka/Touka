@@ -2,8 +2,8 @@
 
 ``AuthService._atomic_users_write`` 是改 ``users.json`` 的唯一入口，在那裡比對前後兩份：帳號刪除、
 停權、登出所有地方（含偵測到登入卡重用）、改密碼、不再是管理員，以及靈魂不再屬於某個人。失去的
-那一方開的指令要停；帳號不能用時，他的靈魂在心跳裡開的也停（心跳用的是他的授權），除非那個靈魂
-本來就還有另一個能用的主人。
+那一方開的指令要停。帳號不能用時，他的靈魂在沒有人的時候開的也停（可能是他排的），就算那個靈魂還有
+別的主人；別的主人自己開的不停。
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, NamedTuple
 
 from src.models.identity import AgentIdentity
-from src.services.running_commands import soul_scope, user_scope
+from src.services.running_commands import soul_scope, unattended_scope, user_scope
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -47,13 +47,9 @@ def lost_access(before: dict[str, UserAccess], after: dict[str, UserAccess]) -> 
         new = after.get(user_id)
         if new is None or new[:3] != old[:3]:
             scopes.add(user_scope(user_id))
-            kept: set[str] | frozenset[str] = {
-                soul for other, now in after.items() if other != user_id and now.active
-                for soul in now.souls & (before[other].souls if other in before else frozenset())
-            }
-        else:
-            kept = new.souls
-            if old.admin and not new.admin:
-                scopes.add(user_scope(user_id))
-        scopes.update(soul_scope(AgentIdentity(agent_id=soul)) for soul in old.souls - kept)
+            scopes.update(unattended_scope(AgentIdentity(agent_id=soul)) for soul in old.souls)
+        elif old.admin and not new.admin:
+            scopes.add(user_scope(user_id))
+        gone = old.souls - (new.souls if new else frozenset())
+        scopes.update(soul_scope(AgentIdentity(agent_id=soul)) for soul in gone)
     return scopes

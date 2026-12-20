@@ -341,6 +341,15 @@ def test_what_each_account_change_stops(name: str, accounts: SimpleNamespace):
     assert not _stopped(someone_else)
 
 
+def test_losing_one_owner_of_a_shared_soul_stops_what_ran_unattended(accounts: SimpleNamespace):
+    """第二位主人被停權：他排的心跳開的要停，第一位自己開的照跑."""
+    first = next(user.id for user in accounts.auth.get_all_users() if user.id != accounts.user_id)
+    accounts.service.add_owned_agent(first, ALICE)
+    unattended, attended = _command(), _command(user_id=first)
+    accounts.service.admin_update_user(accounts.user_id, {"status": "suspended"})
+    assert (_stopped(unattended), _stopped(attended)) == (True, False)
+
+
 def test_a_write_that_fails_stops_nothing(accounts: SimpleNamespace):
     running = _command(user_id=accounts.user_id)
 
@@ -567,8 +576,8 @@ async def test_signing_out_everywhere_also_stops_the_rest_of_that_reply(shell: S
     assert "[EXIT_CODE: 0]" in await _run(ctx={TURN_MARK_KEY: running_commands.mark()})
 
 
-async def test_an_unattended_command_belongs_to_the_person_it_runs_for(shell: SimpleNamespace):
-    """心跳沒有人在場，但用的是某個人的授權：那個人登出之後，它開的也不能再跑."""
+async def test_a_rerun_belongs_to_the_person_who_asked_for_it(shell: SimpleNamespace):
+    """重新觸發的心跳沒有人在場，但是某個人按的：那個人登出之後，它開的也不能再跑."""
     ctx = {"human_principal_id": None, RUNS_FOR_KEY: "u9", TURN_MARK_KEY: running_commands.mark()}
     assert "[EXIT_CODE: 0]" in await _run(ctx=ctx)
     running_commands.call_off({user_scope("u9")})

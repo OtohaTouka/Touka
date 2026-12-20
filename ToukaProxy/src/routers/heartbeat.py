@@ -880,7 +880,7 @@ async def awaken_agent(
     auth_level = _resolve_request_auth_level(req)
     ctx.auth_level = auth_level
     ctx.identity = identity
-    ctx[TURN_MARK_KEY], ctx[RUNS_FOR_KEY] = turn_mark, owner.id
+    ctx[TURN_MARK_KEY] = turn_mark
     ctx.t0 = t0
     ctx.agent_id = agent_id
     logger.info(f"💓 [Heartbeat] Context Security Level mapped to: {auth_level}")
@@ -1107,7 +1107,8 @@ async def retrigger_heartbeat(
     ctx = PipelineContext(**ctx_dict)
     ctx.auth_level = _SECURITY_LEVEL_TO_AUTH["safe"]  # UI 重跑＝safe（Auto），不升級自主權
     ctx.identity = target_identity
-    ctx[TURN_MARK_KEY], ctx[RUNS_FOR_KEY] = turn_mark, identity.agent_id
+    ctx[TURN_MARK_KEY] = turn_mark
+    ctx[RUNS_FOR_KEY] = getattr(request.state, "human_principal_id", None)  # 代打時也是真正的人
     ctx["heartbeat_run"] = True  # 背景脈衝無人在場；原意＝最後一則人類節點（U2c-2）
     linear = TreeMessageManager.get_linear_path(session_data.get("messages") or {})
     ctx["user_intent"] = user_intent.retrigger_intent(linear)

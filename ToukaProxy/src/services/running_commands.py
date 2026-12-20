@@ -34,7 +34,7 @@ logger = logging.getLogger(__name__)
 
 # 這一輪請求的起點：驗登入卡之前記下，聊天端點放進 ctx；子代理與群聊成員複製 ctx 時跟著走
 TURN_MARK_KEY: Final = "command_turn_mark"
-# 沒人在場時算誰的：心跳是靈魂的主人、重跑是按的人（``human_principal_id`` 表示有人在場）
+# 重新觸發心跳的是誰（那一趟沒有人在場，所以不放進 ``human_principal_id``）
 RUNS_FOR_KEY: Final = "command_runs_for"
 EVERYTHING: Final = "everything"
 _PROJECT_GONE: Final = "its project was deleted or now points to another folder"
@@ -43,7 +43,8 @@ _WHY: Final = {
         "the person who started it signed out everywhere, changed the password, or lost access"
     ),
     "session": "its conversation was deleted",
-    "soul": "this soul got another owner, or its owner signed out everywhere or lost access",
+    "soul": "this soul got another owner, or its owner was deleted",
+    "unattended": "an owner of this soul signed out everywhere or lost access",
     "project": _PROJECT_GONE,
     "folder": _PROJECT_GONE,
     EVERYTHING: "Touka is restoring a backup",
@@ -73,6 +74,11 @@ def folder_scope(name: str) -> str:
 def soul_scope(identity: AgentIdentity) -> str:
     """這個靈魂（含它派的子代理）的指令；不分大小寫."""
     return f"soul:{identity.agent_id.casefold()}"
+
+
+def unattended_scope(identity: AgentIdentity) -> str:
+    """這個靈魂在沒有人的時候（心跳、外部平台的訊息）開的指令."""
+    return f"unattended:{identity.agent_id.casefold()}"
 
 
 class CalledOffError(Exception):
@@ -112,8 +118,7 @@ def command_owner(
     souls = [soul for soul in (identity, dispatcher) if soul is not None]
     turn = {soul_scope(soul) for soul in souls}
     turn.update(session_scope(session) for session in sessions if session)
-    if user_id:
-        turn.add(user_scope(user_id))
+    turn.update({user_scope(user_id)} if user_id else map(unattended_scope, souls))
     own = {EVERYTHING}
     if project_id:
         own.add(project_scope(project_id))

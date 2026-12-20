@@ -108,8 +108,8 @@ DENIED_BY_REVIEWER = "denied by the Auto reviewer"
 STOPPED_BEFORE_REVIEW = "not run: this turn was stopped or has ended before the review"
 # 準備、等人核准、執行中或剛跑完時這一輪停止或結束了（ADR-0318 2026-12-16 修訂）：不送審
 STOPPED_BEFORE_FINISH = (
-    "the verification did not finish: this turn was stopped or has ended, or the project, the soul "
-    "or the account it works for changed"
+    "this turn was stopped or has ended, or the project, the soul or the account it works for "
+    "changed"
 )
 NO_ISOLATED_ENVIRONMENT = "requires an isolated execution environment, but none is available"
 AGENT_BUSY = "not run: this agent is being reset or deleted"  # ADR-0293 R11
