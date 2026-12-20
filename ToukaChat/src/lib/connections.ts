@@ -289,6 +289,8 @@ export interface ChatOptions {
     deepResearch?: boolean;
     /** ADR-0161：MCP 動態掛載模式——觸發後端漸進揭露＋connect_mcp_server 工具。 */
     mcpDispatcher?: boolean;
+    /** ADR-0363 PR 7：思考強度；沒選就不送（廠商預設）。 */
+    effort?: string;
     /** ADR-0339：上一則回覆的成品預覽結果；只送給 Touka 後端。 */
     artifactChecks?: ArtifactRenderReports;
 }
@@ -679,11 +681,12 @@ export async function fetchChatStream(
                     auth_level,
                     incognito,
                     deep_research: deepResearch,
-                    mcp_dispatcher: mcpDispatcher
+                    mcp_dispatcher: mcpDispatcher,
+                    ...(options.effort && { output_config: { effort: options.effort } }),
                 };
             } else {
                 if (apiKey) headers["Authorization"] = "Bearer " + apiKey;
-                body = { model: model, messages, stream: true, project_id, session_id, auth_level, incognito, deep_research: deepResearch, mcp_dispatcher: mcpDispatcher };
+                body = { model: model, messages, stream: true, project_id, session_id, auth_level, incognito, deep_research: deepResearch, mcp_dispatcher: mcpDispatcher, effort: options.effort };
             }
             break;
         case "openai":

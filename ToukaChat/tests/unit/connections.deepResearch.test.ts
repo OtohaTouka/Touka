@@ -39,6 +39,13 @@ describe('fetchChatStream — ADR-0087 deep_research 旗標 threading', () => {
     expect(body.deep_research).toBe(true);
   });
 
+  it('思考強度（ADR-0363 PR 7）：兩種協定各有各的欄位，沒選就不帶', async () => {
+    expect((await captureBody({ protocol: 'openai', effort: 'high' })).effort).toBe('high');
+    expect((await captureBody({ protocol: 'anthropic', effort: 'high' })).output_config).toEqual({ effort: 'high' });
+    expect((await captureBody({ protocol: 'openai' })).effort).toBeUndefined();
+    expect(await captureBody({ protocol: 'anthropic' })).not.toHaveProperty('output_config');
+  });
+
   it('未設 deepResearch → body.deep_research 為 undefined', async () => {
     const body = await captureBody({ protocol: 'openai' });
     expect(body.deep_research).toBeUndefined();

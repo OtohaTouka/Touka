@@ -12,6 +12,7 @@ declare global {
 }
 import { Button } from '@/components/ui/button';
 import { MentionInput } from '@/components/ui/MentionInput';
+import { EffortSelector } from '@/components/chat/EffortSelector';
 import Image from 'next/image';
 import { ChatFooter, ChatFooterContext } from "./ChatFooter";
 import { useTaskListSync } from "@/hooks/useTaskList";
@@ -490,7 +491,7 @@ export function ChatArea({
               )}
             />
             <div className="flex items-center justify-between px-3 py-2 bg-transparent border-t border-border/30 overflow-hidden">
-              <div className="flex items-center gap-1">
+              <div className="flex flex-wrap items-center gap-1">
                 <input type="file" ref={fileInputRef} className="hidden" accept="image/*,text/*,.md,.markdown,.csv,.tsv,.json,.log,.xml,.yml,.yaml,.toml,.ini,.html,.css,.js,.jsx,.ts,.tsx,.py,.go,.rs,.java,.sh,.sql,.vue,.svelte,.pdf,.docx,.xlsx,.pptx" onChange={handleFileChange} />
                 <Button 
                   variant="ghost" 
@@ -572,6 +573,7 @@ export function ChatArea({
                     ))}
                   </SelectContent>
                 </Select>
+                <EffortSelector session={currentSession} model={selectedModel} />
               </div>
               
               <div className="flex items-center gap-2">

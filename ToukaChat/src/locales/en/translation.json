@@ -2109,6 +2109,18 @@
       "cancel": "Cancel",
       "submit": "Submit Feedback"
     },
+    "effort": {
+      "label": "Thinking effort",
+      "hint": "Higher thinks longer and spends more on output. Kept for this conversation.",
+      "levels": {
+        "default": "Effort: default",
+        "low": "Effort: low",
+        "medium": "Effort: medium",
+        "high": "Effort: high",
+        "xhigh": "Effort: very high",
+        "max": "Effort: max"
+      }
+    },
     "auth_switcher": {
       "levels": {
         "manual_desc": "Every non-read action needs your approval",

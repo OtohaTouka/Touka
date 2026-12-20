@@ -9,7 +9,13 @@ from src.services.prompt_blocks import REQUEST_TAIL_TAGS
 
 from . import tool_schema
 from .content_normalize import normalize_message_content
-from .schemas import AnthropicMessage, AnthropicRequest, AnthropicThinking, OpenAIChatRequest
+from .schemas import (
+    AnthropicMessage,
+    AnthropicOutputConfig,
+    AnthropicRequest,
+    AnthropicThinking,
+    OpenAIChatRequest,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -155,6 +161,7 @@ def convert_openai_to_anthropic(request: OpenAIChatRequest) -> AnthropicRequest:
         top_p=request.top_p,
         top_k=request.top_k,
         thinking=thinking_config,
+        output_config=AnthropicOutputConfig(effort=request.effort) if request.effort else None,
     )
 
 

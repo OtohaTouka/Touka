@@ -6705,6 +6705,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/ui/effort-levels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Effort Levels
+         * @description 這個模型（或靈魂目前用的模型）收哪些等級，低到高；空的就不顯示選單.
+         */
+        get: operations["get_effort_levels_v1_ui_effort_levels_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/effort-levels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Effort Levels
+         * @description 這個模型（或靈魂目前用的模型）收哪些等級，低到高；空的就不顯示選單.
+         */
+        get: operations["get_effort_levels_ui_effort_levels_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/ui/avatar-source": {
         parameters: {
             query?: never;
@@ -10398,6 +10438,14 @@ export interface components {
             result_summary: string;
         };
         /**
+         * EffortLevels
+         * @description 能選的等級，低到高.
+         */
+        EffortLevels: {
+            /** Levels */
+            levels: string[];
+        };
+        /**
          * EmbeddingModelRequest
          * @description 觸發嵌入模型下載的請求。
          */
@@ -13113,6 +13161,8 @@ export interface components {
             /** Stop */
             stop?: string | string[] | null;
             thinking?: components["schemas"]["AnthropicThinking"] | null;
+            /** Effort */
+            effort?: string | null;
             /** Safety Mode */
             safety_mode?: string | null;
             /** Safety Settings */
@@ -26045,6 +26095,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectFileText"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_effort_levels_v1_ui_effort_levels_get: {
+        parameters: {
+            query: {
+                model: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EffortLevels"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_effort_levels_ui_effort_levels_get: {
+        parameters: {
+            query: {
+                model: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EffortLevels"];
                 };
             };
             /** @description Validation Error */

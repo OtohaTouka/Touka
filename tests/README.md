@@ -279,6 +279,7 @@ tests/
 | `unit/test_long_running_commands_security.py` ⭐ | 指令可以跑久（ADR-0363 PR 2a）：刪專案、換資料夾、刪對話、帳號與靈魂主人的每種變動、系統還原各停哪些；被拒絕時不停；開行程途中才叫停也跑不起來；時限、同時數、還在跑的結果不淘汰；輸出留頭尾、一行很長、即時輸出合併 |
 | `unit/test_command_preview_security.py` ⭐ | 背景指令給畫面看的字（ADR-0363 PR 2b）：先遮金鑰再截短、控制字元切不開金鑰、進度列只看最後一次 |
 | `unit/test_tool_images_security.py` ⭐ | 工具帶回的圖（ADR-0363 PR 3a）：`read` 與 MCP 怎麼收、模型塞的同名參數無效、四家請求的形狀、太多時一次換掉、被拒絕時換掉重送、看不到圖的模型、用量估算 |
+| `unit/test_effort_choice_security.py` ⭐ | 思考強度（ADR-0363 PR 7）：照真正送出的模型列等級、別人的靈魂看不到、只帶給 Claude |
 | `unit/test_project_file_text_security.py` ⭐ | 輸入框的 `@檔案`（ADR-0363 PR 6）：讀得到什麼、看不到專案的人不行、檔案裡的字與網址不算使用者說的 |
 | `unit/test_web_fetch_security.py` ⭐ | 抓網頁（ADR-0363 PR 5）：網址寫法、內網與包著內網的位址、只有人打的與搜尋結果算出現過、連到查過的位址、轉址重查、解壓縮上限、次數、網頁不能冒充系統區塊 |
 | `unit/test_project_rules_context_security.py` ⭐ | 專案自己的 `AGENTS.md` 自動帶給靈魂（ADR-0363 PR 4）：只有專案主人單獨聊天時帶、連結不跟隨、關不掉自己的區塊、跳得出專案的路徑連讀都不讀、子資料夾只給一次與合計上限、結構化結果仍讀得懂、子代理各算各的（審查員看不到在 `test_auto_review_execution_security.py`） |
@@ -1614,6 +1615,8 @@ python scripts/guard_all.py
 | `e2e-real/local-helper.spec.ts` ⭐ | ADR-0312 實際驗證：設定頁產生配對碼只顯示一次、小幫手連上看得到、解除後舊碼失效；ADR-0320：設定頁請小幫手開放資料夾，用配對鑰匙驗章，開放與沒開放都照實顯示 |
 | `e2e-real/sidebar-menu.spec.ts` ⭐ | ADR-0295 實際驗證：底部選單列出全部項目、鍵盤開關、每個項目到得了（看畫面標題）並標出目前畫面、點對話或新對話回聊天、回聊天後內容還在且再送一則存得進去、登出第一下不關選單；手機頂列沒有設定鈕，選單選了之後抽屜關掉、畫面還點得動，選單開著按 Esc 只關選單，新對話回聊天時抽屜關掉 |
 | `e2e-real/task-list.spec.ts` ⭐ | ADR-0343 PR 4 實際驗證：同一輪連續改清單（假模型 `E2E_SEQ_TASK_RUN:step` 逐步扣住），停靠列在最新訊息下面、看得到進行中、回覆結束前打勾、收合展開、右欄按「看完整版」才打開；加、改、拿掉一步，重新整理後還在；兩段對話各一張，做完的到你下一則訊息前還看得到 |
+| `e2e-real/effort.spec.ts` ⭐ | ADR-0363 PR 7 實際驗證：模型不收就沒有選單；選了之後請求帶著它，重新整理後還在，別的對話不受影響 |
+| `src/lib/__tests__/effort.test.ts`、`src/components/chat/__tests__/EffortSelector.test.tsx` | ADR-0363 PR 7：每段對話各記各的、太多時忘掉最舊的；選過的等級這個模型沒有就顯示預設 |
 | `e2e-real/mention-file.spec.ts` ⭐ | ADR-0363 PR 6 實際驗證：輸入 `@` 列得出專案的檔，送出後模型收到內容（接在原文後面），畫面上仍是原文 |
 | `src/lib/__tests__/mentions.test.ts`、`src/components/ui/__tests__/MentionInput.test.tsx` | ADR-0363 PR 6：`@檔案` 的寫法、個數、附不了時怎麼說；選單什麼時候去讀清單、沒有符合的項目時 Enter 照常送出 |
 | `e2e-real/web-fetch.spec.ts` ⭐ | ADR-0363 PR 5 實際驗證：使用者寫過的網址才去抓，靈魂自己拼的被拒絕；勾了 `research` 就有 `web_fetch` |

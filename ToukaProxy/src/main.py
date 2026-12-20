@@ -80,6 +80,7 @@ from .routers.custom_models import router as custom_models_router
 from .routers.debug import router as debug_router
 from .routers.dev_channel import router as dev_channel_router
 from .routers.dispatch_callback import router as dispatch_callback_router
+from .routers.effort import router as effort_router
 from .routers.feedback import router as feedback_router
 from .routers.group_settings import router as group_settings_router
 from .routers.heartbeat import router as heartbeat_router
@@ -785,6 +786,7 @@ CORE_ROUTERS = [
     review_grants_router,  # ADR-0357：專案的授權清單（看與刪）
     project_git_router,  # ADR-0341 PR 2：專案的 git 畫面（只讀）
     project_files_router,  # ADR-0363 PR 6：輸入框的 @檔案（只讀）
+    effort_router,  # ADR-0363 PR 7：思考強度選單（只讀）
     avatar_router,  # ADR-0351：靈魂的形象來源
     subagent_runs_router,  # ADR-0359：子代理做了什麼（只讀）
     ui_interjections_router,
