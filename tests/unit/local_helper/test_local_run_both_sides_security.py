@@ -23,7 +23,7 @@ from src.services import local_execution as execution_module
 from src.services.hooks.stopping import stop_baseline
 from src.services.local_execution import begin_local_turn
 from src.services.rhythm_service import rhythm_service
-from touka_local import run_jobs
+from touka_local import protocol
 from touka_local.connection import ToukaClient
 from touka_local.runs import Output
 
@@ -206,4 +206,4 @@ async def test_the_helper_has_the_last_word_about_the_folder(both: _Both) -> Non
 
 def test_this_helper_still_needs_the_next_part() -> None:
     """6b 合併時這條會紅：到時拿掉上面兩個假的."""
-    assert not hasattr(run_jobs, "_PRESENCE")
+    assert "run_presence" not in protocol.RUN_ACTIONS

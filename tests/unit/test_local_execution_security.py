@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib
+import json
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
@@ -21,7 +22,13 @@ from src.services.approval_service import ApprovalResolution, approval_service
 from src.services.auto_reviewer import ReviewOutcome
 from src.services.hooks.stopping import stop_baseline
 from src.services.hooks.tool_hooks import PreToolOutcome
-from src.services.local_execution import StartCheck, begin_local_turn, prepare_local_call
+from src.services.interjection_queue import interjection_queue
+from src.services.local_execution import (
+    LocalCall,
+    StartCheck,
+    begin_local_turn,
+    prepare_local_call,
+)
 from src.services.local_review import LocalReview
 from src.services.rhythm_service import rhythm_service
 from src.services.running_commands import (
@@ -37,7 +44,13 @@ from src.utils.mcp_request_identity import GROUP_MEMBER_FLAG
 from src.utils.owner_message import OwnMessage
 from src.utils.presence import TURN_STREAM_ID
 
-from tests.support.hook_wiring import SOUL
+from tests.support.hook_wiring import (
+    SOUL,
+    group,
+    install_hooks,
+    run_tool,
+    until,
+)
 from tests.support.local_turn import (
     FOLDER,
     LEASE,
@@ -47,6 +60,7 @@ from tests.support.local_turn import (
     SESSION,
     UNCLEAR,
     folder_report,
+    local_command,
     local_rig,
 )
 
@@ -60,6 +74,14 @@ if TYPE_CHECKING:
 
 
 TOOL_MODULE = importlib.import_module("src.tools.builtin.local_terminal")
+DENY_REQUEST = json.dumps(
+    {
+        "hookSpecificOutput": {
+            "hookEventName": "PermissionRequest",
+            "decision": {"behavior": "deny", "message": "不行"},
+        }
+    }
+)
 
 
 @pytest.fixture
@@ -204,6 +226,121 @@ async def test_a_hook_that_asks_is_asked_in_the_window(
     await rig.run()
     assert rig.sent == [("helper_prompt", "hook")]
     _no_web_card()
+
+
+@pytest.mark.parametrize("action", ["result", "stop"])
+@pytest.mark.parametrize("approve", [True, False])
+async def test_a_hook_that_asks_about_looking_or_stopping_asks_on_the_web(
+    rig: LocalRig, monkeypatch: pytest.MonkeyPatch, action: str, approve: bool
+) -> None:
+    """看輸出、停止不是指令：hook 要人確認就照一般跳卡，沒有按就不做."""
+    rig.helper.program.running = True
+    await rig.run()
+
+    async def ask(*_which: Any) -> PreToolOutcome:
+        return PreToolOutcome(ask=True, ask_reason="看一下")
+
+    monkeypatch.setattr(executor_module, "run_pre_tool_hooks", ask)
+    before = len(rig.helper.jobs)
+    text, _events = await run_tool(
+        rig.executor, "local_terminal", {"action": action, "run": "run-1"},
+        mode="YOLO", approve=approve, extra=rig.ctx,
+    )  # fmt: skip
+    assert (len(rig.helper.jobs) > before) is approve
+    assert ("run-1" in text) is approve
+    _no_web_card()
+
+
+async def test_a_hook_hears_about_a_no(
+    rig: LocalRig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """人在小幫手按拒絕、沒有人按：和網頁的卡一樣通知 PermissionDenied."""
+    hooks = install_hooks(tmp_path, monkeypatch)
+    hooks.configure({"PermissionDenied": [group()]})
+    for count, code in enumerate(["run_no_answer", "run_rejected", "run_stopped"], start=1):
+        rig.helper.on["run"] = _refuse(code)
+        rig.ctx["auth_level"] = "Manual"
+        answers = stream_buffer_service.answers(SESSION, rig.stream_id)
+        assert answers is not None
+        answers.unanswered = False
+        await rig.run(mode="Manual")
+        await until(lambda seen=count: len(hooks.http.calls) == seen)
+        assert hooks.http.calls[-1]["reason"] == code
+        assert hooks.http.calls[-1]["tool_input"]["command"] == PLAIN
+    rig.helper.on["run"] = _refuse("run_settling")
+    await rig.run(mode="Manual")
+    await asyncio.sleep(0.05)
+    assert len(hooks.http.calls) == 3
+
+
+@pytest.mark.parametrize("denies", [True, False])
+async def test_a_late_change_to_asking_goes_through_the_hook_first(
+    rig: LocalRig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, denies: bool
+) -> None:
+    """審查員放行之後才改成要人按：一樣先問 PermissionRequest hook，它能拒絕."""
+    hooks = install_hooks(tmp_path, monkeypatch)
+    hooks.configure({"PermissionRequest": [group()]})
+    if denies:
+        hooks.http.bodies["PermissionRequest"] = DENY_REQUEST
+    rig.helper.program.running = True
+    await rig.run()
+    assert hooks.http.calls == []
+    rig.helper.program.running, rig.helper.program.why = False, "stopped"
+    await rig.run()
+    assert hooks.http.events() == ["PermissionRequest"]
+    assert rig.sent[1:] == ([] if denies else [("helper_prompt", "refused")])
+
+
+async def test_only_a_plain_yes_from_the_policy_goes_without_asking() -> None:
+    call = LocalCall({}, local_command())
+    for approved_by in (None, "someone"):
+        cleared = call.cleared(None, approved_by, None, allowed=False)
+        assert cleared.command is not None
+        assert (cleared.command.decided_by, cleared.command.why) == ("helper_prompt", "unsure")
+
+
+async def test_a_check_that_breaks_runs_nothing(
+    rig: LocalRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """使用者檔剛好讀不到：回錯誤、這一步照樣結束，不會一直等."""
+
+    def broken(*_who: Any) -> bool:
+        raise OSError
+
+    monkeypatch.setattr(execution_module, "has_another_owner", broken)
+    assert "local_terminal_unavailable" in await rig.run()
+    assert rig.sent == []
+
+
+# --- 誰放行的，只說一次 -------------------------------------------------------------
+
+_BY_REVIEWER = "the Auto reviewer approved"
+_BY_PERSON = "The user pressed approve"
+
+
+@pytest.mark.parametrize("code", [0, 3])
+async def test_who_allowed_it_is_said_once(rig: LocalRig, reviewed: Any, code: int) -> None:
+    rig.helper.program.code = code
+    text = await rig.run(mode="Auto")
+    assert (text.count(_BY_REVIEWER), text.count(_BY_PERSON)) == (1, 0)
+    assert _BY_REVIEWER not in await rig.run()
+
+
+@pytest.mark.parametrize("code", [0, 3])
+async def test_the_helper_may_still_ask_after_the_reviewer(
+    rig: LocalRig, reviewed: Any, code: int
+) -> None:
+    """審查員放行，小幫手的開關關著、人按了核准：不能同時說「沒有人核准」."""
+
+    async def pressed(job: LocalJob) -> LocalJobResult:
+        await rig.helper.ask(job)
+        return LocalJobResult(status="ok", data={"run": "run-1", "decided_by": "helper_window"})
+
+    rig.helper.on["run"] = pressed
+    rig.helper.program.code = code
+    text = await rig.run(mode="Auto")
+    assert (text.count(_BY_REVIEWER), text.count(_BY_PERSON)) == (0, 1)
+    assert "no person approved" not in text
 
 
 # --- 誰能用 -----------------------------------------------------------------------
@@ -399,6 +536,31 @@ async def test_everything_is_called_off_under_the_turns_start(rig: LocalRig) -> 
     assert "exit code 0" in await rig.run()
 
 
+@pytest.mark.parametrize("mode", ["Manual", "YOLO"])
+async def test_another_owner_while_it_waits(
+    rig: LocalRig, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    def shared() -> None:
+        monkeypatch.setattr(execution_module, "has_another_owner", lambda *_who: True)
+
+    rig.helper.before_confirm = shared
+    assert "start_over" in await rig.run(mode=mode)
+    assert rig.helper.answers == [False]
+
+
+async def test_another_helper_never_sees_the_command(rig: LocalRig, reviewed: Any) -> None:
+    """審查期間換了配對或租約：指令、路徑、對話標題都不送過去."""
+
+    async def swap() -> None:
+        rig.helper.lease = "M" * 22
+        while rig.bridge.lease_for_run() != "M" * 22:
+            await asyncio.sleep(0.001)
+
+    reviewed["during"] = swap
+    assert "start_over" in await rig.run(mode="Auto")
+    assert rig.helper.named("run") == []
+
+
 # --- 說過「不」 -------------------------------------------------------------------
 
 
@@ -421,6 +583,23 @@ async def test_after_a_no_the_rest_of_the_turn_is_asked(
     await rig.run(mode=mode)
     assert rig.sent == [("helper_prompt", "manual"), ("helper_prompt", "refused")]
     assert reviewed["requests"] == []
+
+
+@pytest.mark.parametrize(("code", "counted"), [("user_rejected", True), ("not_opened", False)])
+async def test_a_refused_file_list_counts_too(
+    rig: LocalRig, monkeypatch: pytest.MonkeyPatch, code: str, counted: bool
+) -> None:
+    """同一輪在小幫手的視窗拒絕了搬移、刪除清單：之後的指令也要他按."""
+    files = importlib.import_module("src.tools.builtin.local_helper")
+    monkeypatch.setattr(files, "get_local_bridge", lambda: rig.bridge)
+    monkeypatch.setattr(files, "get_local_pairing_store", execution_module.get_local_pairing_store)
+    monkeypatch.setattr(files, "has_another_owner", lambda *_who: False)
+    rig.helper.on["propose"] = _refuse(code)
+    item = {"op": "delete", "path": "下載/a.txt"}
+    text = await files.local_files(action="propose", items=[item], reason="清", _ctx=rig.ctx)
+    assert code in text
+    await rig.run()
+    assert rig.sent == [("helper_prompt", "refused") if counted else ("yolo", "")]
 
 
 async def test_a_refused_web_card_counts_too(rig: LocalRig) -> None:
@@ -469,6 +648,7 @@ async def test_after_a_yes_only_a_clear_refusal_means_it_did_not_start(
     rig.helper.on["run"] = answered
     text = await rig.run()
     assert ("may have started" in text) is bool(stopped)
+    await asyncio.sleep(0.05)
     assert len(rig.helper.named("run_stop")) == stopped
     answers = stream_buffer_service.answers(SESSION, rig.stream_id)
     assert answers is not None and answers.refused is bool(stopped)
@@ -556,6 +736,52 @@ async def test_words_on_the_way_hold_it_back(rig: LocalRig, mode: str, reviewed:
     text = await rig.run(mode=mode)
     assert rig.helper.answers == [False]
     assert "user_spoke" in text
+
+
+async def test_words_the_soul_has_not_read_hold_it_back(rig: LocalRig) -> None:
+    """靈魂寫這個呼叫的時候人插了話，還排在佇列裡：先讀再決定，不是「不」."""
+    await _say(rig)
+    interjection_queue.enqueue(SESSION, rig.stream_id, "等一下，先別跑")
+    try:
+        assert "user_spoke" in await rig.run()
+        assert rig.sent == []
+        interjection_queue.drain(SESSION, rig.stream_id, step=1)
+        await rig.run()
+        assert rig.sent == [("yolo", "")]
+    finally:
+        interjection_queue.clear(SESSION)
+
+
+@pytest.mark.parametrize("when", ["before sending", "before starting"])
+async def test_words_that_join_the_queue_late_hold_it_back(
+    rig: LocalRig, monkeypatch: pytest.MonkeyPatch, when: str
+) -> None:
+    """插話先記一次、過了 hook 才進佇列：準備時已經數到它，後面兩次檢查還是看得到."""
+    await _say(rig)
+
+    def join(*_which: Any) -> None:
+        interjection_queue.enqueue(SESSION, rig.stream_id, "等一下")
+
+    if when == "before starting":
+        rig.helper.before_confirm = join
+    else:
+        usual = TOOL_MODULE.ToolCall
+        monkeypatch.setattr(TOOL_MODULE, "ToolCall", lambda *a: join() or usual(*a))
+    try:
+        assert "user_spoke" in await rig.run()
+        assert rig.helper.answers == ([False] if when == "before starting" else [])
+    finally:
+        interjection_queue.clear(SESSION)
+
+
+async def test_words_while_touka_looks_whether_he_is_there(rig: LocalRig) -> None:
+    async def slow(_job: LocalJob) -> LocalJobResult:
+        await _say(rig)
+        return LocalJobResult(status="ok", data={"away": False})
+
+    rig.helper.on["run_presence"] = slow
+    assert "user_spoke" in await rig.run()
+    assert rig.sent == []
 
 
 async def test_words_in_yolo_are_not_a_no(rig: LocalRig) -> None:

@@ -129,8 +129,10 @@ class FakeHelper:
         if job.action == "run_presence":
             return LocalJobResult(status="ok", data={"away": not self.present})
         if job.action == "run_stop":
-            self.program.running, self.program.why = False, "stopped"
-            return LocalJobResult(status="ok", data={"stopped": True})
+            was = self.program.running
+            if was:
+                self.program.running, self.program.why = False, "stopped"
+            return LocalJobResult(status="ok", data={"stopped": was})
         if job.action == "run_output":
             return self.output_of(self.program, job.args["start"])
         return self.run(job)

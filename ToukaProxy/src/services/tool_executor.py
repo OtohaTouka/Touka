@@ -67,7 +67,7 @@ from src.services.isolation.policy import (
     session_project_id_strict,
 )
 from src.services.local_bridge import ACTION_NEEDING_CONFIRM
-from src.services.local_execution import prepare_local_call, why_ask
+from src.services.local_execution import NOT_OFFERED, prepare_local_call, why_ask
 from src.services.mission_conversation import board_conversation
 from src.services.parent_turn import own_turn_over, parent_turn_active, review_should_stop
 from src.services.permission_service import permission_service
@@ -85,6 +85,7 @@ from src.tools.execution_policy import ToolExecutionClass, classify_registered_t
 from src.utils.auth_mode import AUTO_MODES, normalize_auth_mode
 from src.utils.command_safety import effective_shell
 from src.utils.hard_floor import floor_tool_action
+from src.utils.isolation_policy import LOCAL_TERMINAL_TOOL
 from src.utils.mcp_request_identity import mcp_request_context as build_mcp_request_context
 from src.utils.mcp_request_identity import user_scoped_mcp_allowed
 from src.utils.presence import (
@@ -309,7 +310,10 @@ def _approval_note(
     """誰放行的（ADR-0318）。
 
     小幫手的 propose 成功時自己寫了誰核准，只補審查員轉人的理由；失敗時沒有，照一般附。
+    ``local_terminal`` 自己寫（審查員放行的，小幫手仍可能問人）；只有網頁的卡按過的照一般附。
     """
+    if name == LOCAL_TERMINAL_TOOL and not person:
+        return ""
     if not failed and name == "local_files" and args.get("action") == ACTION_NEEDING_CONFIRM:
         return (approval_flow.escalation_note(review_reason) or "") if person else ""
     return approval_flow.approval_note(
@@ -450,7 +454,11 @@ async def _prepared_by_class(
         )
     if execution_class != ToolExecutionClass.LOCAL:
         return None
-    return await prepare_local_call(args, ctx, ctx.get("session_id"), model=model)
+    try:
+        return await prepare_local_call(args, ctx, ctx.get("session_id"), model=model)
+    except Exception:
+        logger.exception("A local command could not be checked, so it does not run")
+        return NOT_OFFERED
 
 
 def _unattended_denial(
@@ -768,8 +776,9 @@ class ToolExecutor:
         # ADR-0292：PermissionRequest hook——要跳卡之前（無人在場沒有卡，也不問 hook）。只能拒絕。
         if needs_human and interactive and denied_text is None:
             denied_text = await run_permission_request_hooks(call.ctx, call.hook_call)
-        if needs_human and denied_text is None and call.local is not None:
-            # 不建立審批卡：網頁的核准對使用者電腦上的指令一律無效（ADR-0353、禁令 64 ②）
+        if needs_human and denied_text is None and call.local and call.local.command:
+            # 不建立審批卡：網頁的核准對使用者電腦上的指令一律無效（ADR-0353、禁令 64 ②）。
+            # 看輸出、停止不是指令：hook 要人確認時照一般跳卡
             return _Clearance(
                 escalated_reason=escalated_reason,
                 ask_in_helper=why_ask(decision, hook=pre_hooks.ask, reviewed=review is not None),
@@ -1296,7 +1305,12 @@ class ToolExecutor:
         card_complete = clearance.card_complete
         approved_by = clearance.approved_by
         escalated_reason = clearance.escalated_reason
-        local = local and local.cleared(clearance.ask_in_helper, approved_by, escalated_reason)
+        local = local and local.cleared(
+            clearance.ask_in_helper,
+            approved_by,
+            escalated_reason,
+            allowed=decision.effect == "ALLOW",
+        )
 
         # ADR-0317：誰決定的只看這裡的可信值；回 None 的工具不送決定，小幫手改跳視窗
         if preview is not None:

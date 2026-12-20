@@ -24,7 +24,7 @@ async def human_spoke(session_id: str | None, stream_id: str | None) -> None:
 
 
 async def human_refused(session_id: str | None, stream_id: str | None) -> None:
-    """人說了「不」（拒絕核准、在小幫手停掉程式）：也算開口，另外記在這一輪（ADR-0353 PR 6a）."""
+    """人說了「不」（拒絕核准、在小幫手按拒絕或停掉程式）：也算開口，另外記在這一輪（ADR-0353）."""
     answers = stream_buffer_service.answers(session_id, stream_id)
     if answers is not None:
         answers.refused = True

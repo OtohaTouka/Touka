@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import secrets
 from typing import TYPE_CHECKING, Any, Final
 
@@ -13,6 +14,11 @@ from src.models.local_bridge import LocalJobResult
 from src.services import approval_flow, tool_errors
 from src.services.auto_reviewer import attended_cell, unattended_breakers
 from src.services.hooks.notifications import notify_approval_card
+from src.services.hooks.tool_hooks import (
+    ToolCall,
+    notify_permission_denied,
+    run_permission_request_hooks,
+)
 from src.services.local_bridge import (
     ACTION_RUN,
     CODE_BUSY,
@@ -39,11 +45,16 @@ from src.services.local_execution import (
     answers_of,
     changed_since,
     note_no,
+    refused,
     shown_name,
 )
 from src.services.local_runs import STOPPED_IN_HELPER, get_local_runs
 from src.utils.isolation_policy import LOCAL_TERMINAL_TOOL
-from src.utils.local_bridge_signing import DECIDED_BY_HELPER_PROMPT, DECIDED_BY_YOLO
+from src.utils.local_bridge_signing import (
+    DECIDED_BY_HELPER_PROMPT,
+    DECIDED_BY_REVIEWER,
+    DECIDED_BY_YOLO,
+)
 from src.utils.local_command import why_unclear
 from src.utils.tool_events import tool_stream_event
 
@@ -79,20 +90,11 @@ _NOBODY_ANSWERED: Final = "run_no_answer"
 _TALK_FIRST: Final = "Stop sending commands in this turn. Tell the user where things stand."
 
 
-def _not_run(message: str, reason: str, suggestion: str = _TALK_FIRST) -> str:
-    return tool_errors.build_tool_error(
-        tool_errors.PERMISSION_DENIED,
-        message,
-        suggestion=suggestion,
-        denied_tool=LOCAL_TERMINAL_TOOL,
-        reason=reason,
-    )
-
-
-_NOBODY_THERE: Final = _not_run(
+_NOBODY_THERE: Final = refused(
     "Nobody answered the local helper window in this turn, so it is not asked again. "
     "This command was not run.",
     "nobody_answered",
+    _TALK_FIRST,
 )
 _UNKNOWN_START: Final = tool_errors.build_tool_error(
     tool_errors.TIMEOUT_EXCEEDED,
@@ -102,19 +104,19 @@ _UNKNOWN_START: Final = tool_errors.build_tool_error(
 )
 # Touka 在啟動前說了「不要」的原因
 _NOT_STARTED: Final[dict[str, str]] = {
-    GONE: _not_run("This turn is over, so the command was not run.", "turn_over"),
-    WHY_REFUSED: _not_run(
+    GONE: refused("This turn is over, so the command was not run.", "turn_over", _TALK_FIRST),
+    WHY_REFUSED: refused(
         "The user just refused something, so this command was not run.",
         "refused",
         "Read what the user said. Anything you still send will need them to press approve.",
     ),
-    WHY_SPOKE: _not_run(
+    WHY_SPOKE: refused(
         "The user said something while this was on its way, so it was not run.",
         "user_spoke",
         "Read what they said first, then decide whether the command is still right.",
     ),
     CHANGED: START_OVER,
-    TOO_MANY: _not_run(
+    TOO_MANY: refused(
         "Too many programs started earlier are still running, so this command was not run.",
         "too_many",
         "Stop the ones that are no longer needed first.",
@@ -145,7 +147,7 @@ async def local_terminal(action: str = "", **kwargs: Any) -> str:
     if call.run is None:
         return NOT_OFFERED
     if call.action == "stop":
-        return await _stop(call.run)
+        return await _stop(call.run, ctx)
     return await _result(call, call.run, ctx, screen)
 
 
@@ -165,13 +167,16 @@ class _Screen:
 
 
 async def _run(command: LocalCommand, ctx: Any, screen: _Screen) -> str:
-    command, held = await _look_again(command, ctx)
+    hooked = ToolCall(LOCAL_TERMINAL_TOOL, {"action": "run", **command.shown()}, screen.call_id)
+    command, held = await _look_again(command, ctx, hooked)
     if held is not None:
         return held
     key = get_local_pairing_store().decision_key()
     answers = answers_of(ctx)
-    if key is None or answers is None:
-        return NOT_OFFERED if key is None else _NOT_STARTED[GONE]
+    if answers is None:
+        return _NOT_STARTED[GONE]
+    if key is None or get_local_bridge().lease_for_run() != command.turn.lease:
+        return START_OVER  # 配對或租約換了：內容不送給新的那一個
     asking = command.decided_by == DECIDED_BY_HELPER_PROMPT
     if asking and answers.unanswered:
         return _NOBODY_THERE
@@ -179,6 +184,8 @@ async def _run(command: LocalCommand, ctx: Any, screen: _Screen) -> str:
         notify_approval_card(ctx, LOCAL_TERMINAL_TOOL)
     result, check = await _send(command, ctx, key, screen, hurry=answers.unanswered)
     if result.status != "ok":
+        if result.code in _A_NO or result.code == _NOBODY_ANSWERED:
+            notify_permission_denied(ctx, hooked, result.code)
         return await _did_not_start(result, check, ctx, hurry=answers.unanswered)
     run, data = check.run, result.data or {}
     run_id = data.get("run")
@@ -189,11 +196,20 @@ async def _run(command: LocalCommand, ctx: Any, screen: _Screen) -> str:
     run.id = run_id
     notes = _who_allowed(command, data.get("decided_by"), ctx)
     seen = await get_local_runs().latest(run, seconds=FIRST_WAIT_SECONDS, show=screen.show)
-    return await _describe(run, seen, ctx, notes)
+    await _count_stop(run, ctx)
+    if isinstance(seen, LocalJobResult):
+        started = (
+            f"Run {run_id} has started, but its output could not be read yet ({seen.code}). Read "
+            "it with action=result; do not send the command again."
+        )
+        return "\n".join([started, *notes])
+    return _describe(run, seen, notes)
 
 
-async def _look_again(command: LocalCommand, ctx: Any) -> tuple[LocalCommand, str | None]:
-    """送出前再看一次：照模式放行之後人說了「不」、停掉了程式，就改成要他按."""
+async def _look_again(
+    command: LocalCommand, ctx: Any, hooked: ToolCall
+) -> tuple[LocalCommand, str | None]:
+    """送出前再看一次：照模式放行之後人說了「不」、停掉了程式，就改成要他按（先問 hook）."""
     if command.decided_by == DECIDED_BY_HELPER_PROMPT:
         return command, None
     stopped = await get_local_runs().stopped_by_person(str(ctx.get("session_id") or ""))
@@ -202,9 +218,12 @@ async def _look_again(command: LocalCommand, ctx: Any) -> tuple[LocalCommand, st
     changed = changed_since(command, ctx)
     if changed == WHY_SPOKE and command.decided_by == DECIDED_BY_YOLO:
         return command, _NOT_STARTED[WHY_SPOKE]
-    if changed is not None:
-        return command.asks(changed), None
-    return (command.asks(WHY_UNSURE) if stopped is None else command), None
+    if changed is None and stopped is not None:
+        return command, None
+    denied = await run_permission_request_hooks(ctx, hooked)
+    if denied is not None:
+        notify_permission_denied(ctx, hooked, tool_errors.extract_field(denied, "reason"))
+    return command.asks(changed or WHY_UNSURE), denied
 
 
 async def _send(
@@ -236,10 +255,15 @@ async def _send(
         ),
     )
     asking = command.decided_by == DECIDED_BY_HELPER_PROMPT
-    if screen.emit is None or not screen.call_id:
-        return await submission, check
     hint = WAITING_FOR_PERSON if asking else WAITING_BY_MODE
-    return await await_with_waiting_hint(submission, screen.emit, screen.call_id, hint), check
+    try:
+        if screen.emit is None or not screen.call_id:
+            return await submission, check
+        return await await_with_waiting_hint(submission, screen.emit, screen.call_id, hint), check
+    except asyncio.CancelledError:
+        if check.run is not None:  # 答應了、還沒拿到編號：之後沒有人停得了它
+            get_local_runs().stop_soon(check.run)
+        raise
 
 
 def _is_a_no(result: LocalJobResult) -> bool:
@@ -255,14 +279,14 @@ async def _did_not_start(
     """沒有開始，或不知道有沒有開始."""
     if check.why is not None:
         return _NOT_STARTED[check.why]
+    # Touka 答應了，小幫手卻沒有明確說沒開始：可能已經在跑。先叫停，再等別的
+    unknown = check.run is not None and result.status != "refused"
+    if check.run is not None:
+        (get_local_runs().stop_soon if unknown else get_local_runs().close)(check.run)
     if _is_a_no(result):
         await note_no(ctx)
-    if check.run is not None and result.status != "refused":
-        # Touka 答應了，小幫手卻沒有明確說沒開始：可能已經在跑
-        await get_local_runs().stop(check.run)
+    if unknown:
         return _UNKNOWN_START
-    if check.run is not None:
-        check.run.finished = True
     answers = answers_of(ctx)
     if result.code == _NOBODY_ANSWERED and answers is not None:
         answers.unanswered = True
@@ -274,7 +298,8 @@ async def _did_not_start(
 def _who_allowed(command: LocalCommand, decided_by: object, ctx: Any) -> list[str]:
     """誰放行的；人核准了審查員轉來的，「連續被擋」歸零（和網頁的卡同一個範圍，ADR-0354）."""
     if decided_by != "helper_window":
-        return []
+        reviewed = command.decided_by == DECIDED_BY_REVIEWER
+        return [approval_flow.APPROVED_BY_REVIEWER_NOTE] if reviewed else []
     notes = [APPROVED_IN_HELPER]
     if command.why == WHY_REVIEWER:
         cell = attended_cell(ctx, unattended_breakers)
@@ -289,8 +314,18 @@ def _who_allowed(command: LocalCommand, decided_by: object, ctx: Any) -> list[st
     return notes
 
 
-async def _stop(run: LocalRun) -> str:
-    if await get_local_runs().stop(run):
+async def _count_stop(run: LocalRun, ctx: Any) -> None:
+    """人在小幫手停掉的，算一次「不」."""
+    if get_local_runs().take_person_stop(run):
+        await note_no(ctx)
+
+
+async def _stop(run: LocalRun, ctx: Any) -> str:
+    confirmed = await get_local_runs().stop(run)
+    await _count_stop(run, ctx)
+    if run.by_person:
+        return f"Run {run.id} is not running: {_stopped_by(run)}."
+    if confirmed:
         return f"Run {run.id} was told to stop and the local helper confirmed it."
     return (
         f"Run {run.id}: the local helper has not answered yet. Touka keeps asking until it stops; "
@@ -304,19 +339,12 @@ async def _result(call: LocalCall, run: LocalRun, ctx: Any, screen: _Screen) -> 
         seen = await runs.latest(run, seconds=wait, show=screen.show)
     else:
         seen = await runs.page(run, call.start, seconds=wait)
-    return await _describe(run, seen, ctx, [])
+    await _count_stop(run, ctx)
+    return failure_text(seen) if isinstance(seen, LocalJobResult) else _describe(run, seen, [])
 
 
-async def _describe(
-    run: LocalRun, seen: Seen | LocalJobResult, ctx: Any, notes: list[str]
-) -> str:
+def _describe(run: LocalRun, seen: Seen, notes: list[str]) -> str:
     """現在的狀態加輸出。沒有正常結束的用 ❌ 開頭，畫面才會算成失敗."""
-    if isinstance(seen, LocalJobResult):
-        if seen.code == CODE_BUSY:
-            return f"Run {run.id} started; read it later with action=result.\n" + "\n".join(notes)
-        return failure_text(seen)
-    if get_local_runs().take_person_stop(run):
-        await note_no(ctx)
     last = seen.last
     if last.running:
         state = (
@@ -333,10 +361,12 @@ async def _describe(
         lines.append("The program printed more than the local helper keeps (8 MB).")
     if seen.earlier:
         lines.append("There is earlier output that is not shown; read it with start=0.")
+    if seen.later:
+        lines.append(f"There is more output after this; read on with start={last.next}.")
     return "\n".join([*lines, OUTPUT_NOTICE, seen.text or "(no output)"])
 
 
 def _stopped_by(run: LocalRun) -> str:
-    if run.stop_asked:
-        return "Touka stopped it"
-    return "the user stopped it in the local helper. Do not start it again on your own"
+    if run.by_person:
+        return "the user stopped it in the local helper. Do not start it again on your own"
+    return "Touka stopped it"

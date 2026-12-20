@@ -215,7 +215,7 @@
 - 在使用者電腦上跑程式（2026-12-20，ADR-0353 PR 6a；協議版號不變，只給 0.17.0 以上的小幫手）：
   - 工具 `local_terminal`：`run`（`folder`、`command`、`input`、`subfolder`）、`result`（`run`、`start`、`wait_seconds`）、`stop`（`run`）。只列給配對的人自己從網頁開始、自己的對話，而且有租約、有可以跑程式的資料夾；少後兩樣時經 `<tool_availability>` 告訴本人。不建網頁的審批卡，人的核准只在小幫手的視窗。
   - 工作多四種動作：`run`（帶 `decision`：一次性號碼、指紋、誰決定的、章；`decided_by` 是 `auto_review`、`yolo` 或 `helper_prompt`，網頁按的不能用）、`run_output`、`run_stop`（不佔名額、排在最前面）、`run_presence`。
-  - 確認 `POST /v1/local-bridge/jobs/{id}/confirm`：先看那件工作是哪一種。搬移、刪除照舊，送什麼都行、回 `{"ok": true}`；`run` 要 `{nonce, helper_nonce}`（少一個或格式不對 400 `LOCAL_HELPER_BAD_REQUEST`），回 `{act, job, nonce, helper_nonce, start}`，原文的章在 `X-Touka-Local-Signature`。`start` 是 `true` 只會有一次，之後一律 `false`。
+  - 確認 `POST /v1/local-bridge/jobs/{id}/confirm`：先看那件工作是哪一種。搬移、刪除照舊，不看本體的內容（不送，或任何 JSON 物件），回 `{"ok": true}`；`run` 要 `{nonce, helper_nonce}`（少一個或格式不對 400 `LOCAL_HELPER_BAD_REQUEST`），回 `{act, job, nonce, helper_nonce, start}`，原文的章在 `X-Touka-Local-Signature`。`start` 是 `true` 只會有一次，之後一律 `false`。
 
 ## 開發者通道的入口（暫時功能，2026-11-30，ADR-0335 PR 1b）
 

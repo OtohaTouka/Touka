@@ -21,6 +21,7 @@ from src.services import tool_errors
 from src.services.attended_review import own_web_turn
 from src.services.authorization_gateway import has_another_owner
 from src.services.human_voice import human_refused
+from src.services.interjection_queue import interjection_queue
 from src.services.local_bridge import ACTION_RUN_PRESENCE, get_local_bridge
 from src.services.local_bridge_pairing import get_local_pairing_store
 from src.services.local_review import local_review_for
@@ -128,17 +129,22 @@ class LocalCall:
         return context.model_copy(update=changes)
 
     def cleared(
-        self, ask: str | None, approved_by: str | None, review_reason: str | None
+        self,
+        ask: str | None,
+        approved_by: str | None,
+        review_reason: str | None,
+        *,
+        allowed: bool,
     ) -> LocalCall:
-        """核准段之後填上誰決定的；``ask`` 是要人按的原因."""
+        """核准段之後填上誰決定的；``ask`` 是要人按的原因，``allowed`` 是政策直接放行."""
         if self.command is None:
             return self
-        if ask is not None:
-            command = replace(self.command.asks(ask), review_reason=review_reason)
-        elif approved_by == APPROVED_BY_AUTO_REVIEWER:
+        if ask is None and approved_by == APPROVED_BY_AUTO_REVIEWER:
             command = replace(self.command, decided_by=DECIDED_BY_REVIEWER)
-        else:
+        elif ask is None and allowed:
             command = replace(self.command, decided_by=DECIDED_BY_YOLO)
+        else:
+            command = replace(self.command.asks(ask or WHY_UNSURE), review_reason=review_reason)
         return replace(self, command=command)
 
 
@@ -196,7 +202,8 @@ def local_availability(ctx: Any, *, request_model: str | None, own_turn: bool = 
 # --- 準備 ---
 
 
-def _refused(message: str, suggestion: str, reason: str) -> str:
+def refused(message: str, reason: str, suggestion: str) -> str:
+    """沒有做，以及接下來該怎麼辦."""
     return tool_errors.build_tool_error(
         tool_errors.PERMISSION_DENIED,
         message,
@@ -206,27 +213,27 @@ def _refused(message: str, suggestion: str, reason: str) -> str:
     )
 
 
-NOT_OFFERED: Final = _refused(
+NOT_OFFERED: Final = refused(
     "Programs run on the user's computer only in a turn the paired person started on the web, in "
     "their own conversation with their own soul.",
-    "Do not try another way to reach the user's computer.",
     "local_terminal_unavailable",
+    "Do not try another way to reach the user's computer.",
 )
-NO_LEASE: Final = _refused(
+NO_LEASE: Final = refused(
     "The user has not opened running programs in the local helper (it lasts 7 days at a time).",
-    "Ask the user to open it in the local helper. Do not try another way.",
     "no_lease",
+    "Ask the user to open it in the local helper. Do not try another way.",
 )
-NO_FOLDER: Final = _refused(
+NO_FOLDER: Final = refused(
     "No folder on the user's computer is open for running programs.",
-    "Ask the user to open one in the local helper. Do not try another way.",
     "no_folder",
+    "Ask the user to open one in the local helper. Do not try another way.",
 )
-START_OVER: Final = _refused(
-    "The user's sign-in or the lease in the local helper changed since this turn started, so "
-    "nothing more runs in it.",
-    "Tell the user, and wait for their next message.",
+START_OVER: Final = refused(
+    "The user's sign-in, this soul's owners or the lease in the local helper changed since this "
+    "turn started, so nothing more runs in it.",
     "start_over",
+    "Tell the user, and wait for their next message.",
 )
 _NO_SUCH_RUN: Final = tool_errors.build_tool_error(
     tool_errors.RESOURCE_NOT_FOUND,
@@ -246,6 +253,8 @@ async def prepare_local_call(
     turn, identity = ctx.get(LOCAL_TURN_KEY), ctx.get("identity")
     if state == AVAILABILITY_HIDDEN or session_id is None:
         return NOT_OFFERED
+    # 在等任何東西之前數：準備的期間人說了話，開始前才比得出來
+    heard = stream_buffer_service.human_inputs(session_id, ctx.get(TURN_STREAM_ID))
     owner = _owner(ctx, identity, turn, session_id)
     if values["action"] != RUN:
         return _about_a_run(values, ctx, turn, owner, session_id)
@@ -264,7 +273,6 @@ async def prepare_local_call(
         "own_web_turn": own_web_turn(ctx),
         "person_present": level == "YOLO" and await _person_present(identity.agent_id),
     }
-    heard = stream_buffer_service.human_inputs(session_id, stream_id)
     review = await local_review_for(ctx, session_id) if local_level(facts) == "Auto" else None
     answers = stream_buffer_service.answers(session_id, stream_id)
     facts["own_words"] = review is not None
@@ -385,14 +393,16 @@ async def note_no(ctx: Any) -> None:
 
 
 def changed_since(command: LocalCommand, ctx: Any) -> str | None:
-    """照模式放行之後，人說了「不」或又說了話；要人按的不看（他自己會看著視窗決定）."""
+    """照模式放行之後，人說了「不」、又說了話，或說過的話靈魂還沒讀到；要人按的不看."""
     if command.decided_by == DECIDED_BY_HELPER_PROMPT:
         return None
     answers = answers_of(ctx)
     if answers is None or answers.refused:
         return WHY_REFUSED
-    heard = stream_buffer_service.human_inputs(ctx.get("session_id"), ctx.get(TURN_STREAM_ID))
-    return WHY_SPOKE if heard is None or heard != command.heard else None
+    turn = (str(ctx.get("session_id")), str(ctx.get(TURN_STREAM_ID)))
+    unread = any(one.status == "queued" for one in interjection_queue.list_items(*turn))
+    heard = stream_buffer_service.human_inputs(*turn)
+    return WHY_SPOKE if unread or heard is None or heard != command.heard else None
 
 
 class StartCheck:
@@ -416,8 +426,15 @@ class StartCheck:
         ):
             self.why = WHY_SPOKE
             return None
-        mark = await asyncio.to_thread(paired_account_now, command.turn.person)
+        mark = await asyncio.to_thread(self._account_now)
         return lambda job: self._decide(job, mark)
+
+    def _account_now(self) -> str | None:
+        """帳號現在的標記；靈魂多了別的擁有者就當成沒有."""
+        person = self._command.turn.person
+        if has_another_owner(self._ctx["identity"], person):
+            return None
+        return paired_account_now(person)
 
     def _decide(self, job: str, mark: str | None) -> bool:
         command, ctx = self._command, self._ctx
@@ -433,6 +450,7 @@ class StartCheck:
                 person=command.turn.person,
                 mark=str(mark),
                 lease=str(command.turn.lease),
+                owner=command.owner,
                 ctx=ctx,
             )
             self.why = None if self.run is not None else TOO_MANY

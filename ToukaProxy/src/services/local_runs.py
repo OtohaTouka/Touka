@@ -4,8 +4,9 @@
 
 - 主人：執行編號只給開它的那個人、那個靈魂、那段對話用。
 - 停止一定送到：小幫手沒有明確回成功就一直重送，直到它回成功、換配對、換租約或租約到期。小幫手離線、
-  滿了、電腦睡著都不算送到。
+  滿了、電腦睡著都不算送到。重送在背景，叫它停的那一輪被收掉也照樣送。
 - 人按了聊天的停止，這一輪開始的都停；這一輪正常結束、被新的一輪取代都不停。
+- 刪對話、靈魂換主人、停權、還原也停，和容器裡的指令同一份名單（ADR-0363）。
 """
 
 from __future__ import annotations
@@ -14,7 +15,8 @@ import asyncio
 import base64
 import binascii
 import codecs
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any, Final
 
@@ -26,9 +28,10 @@ from src.services.local_bridge import (
     CODE_BAD_RESULT,
     get_local_bridge,
 )
+from src.services.running_commands import running_commands
 from src.services.stream_buffer_service import stream_buffer_service
 from src.utils.presence import TURN_STREAM_ID
-from src.utils.secrets import redact_secrets_from_content
+from src.utils.secrets import PRIVATE_KEY_TO_END, redact_secrets_from_content
 from src.utils.task_utils import spawn_logged
 from src.utils.time_utils import get_monotonic_ms
 
@@ -36,14 +39,20 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
     from src.services.local_bridge import LocalBridge
+    from src.services.running_commands import CommandOwner, RunningCommand
 
 MAX_REMEMBERED_RUNS: Final = 200
 # 小幫手每一份輸出最多留這麼多（和它相同，parity 測試核對）；從這裡讀只拿得到狀態
 MAX_OUTPUT_BYTES: Final = 8 * 1024 * 1024
 # 給模型的一頁；模型看的工具結果上限是 40,000 字，一個字至少一個位元組
 PAGE_BYTES: Final = 30_000
-# 先遮金鑰再截：多留一段，切在開頭的金鑰離給模型的那一頁很遠
-_KEPT_BYTES: Final = PAGE_BYTES + 10_000
+# 小幫手一次最多回這麼多（和它相同，parity 測試核對）；不到就是追上了
+OUTPUT_PART_BYTES: Final = 384 * 1024
+# 先遮金鑰再截：開頭多留一段不給模型，切成一半的金鑰在那一段裡
+_MARGIN_BYTES: Final = 10_000
+_KEPT_BYTES: Final = PAGE_BYTES + _MARGIN_BYTES
+_KEY_START: Final = re.compile(rb"-----BEGIN [A-Z ]*PRIVATE KEY-----")
+_KEY_END: Final = re.compile(rb"-----END [A-Z ]*PRIVATE KEY-----")
 # 一次呼叫最多給畫面這麼多；分小段遮，碰到特別慢的內容也不會卡住別人（見 ``utils/secrets``）
 MAX_STREAMED_CHARS: Final = 100_000
 _STREAMED_PIECE: Final = 16_000
@@ -52,6 +61,8 @@ STOP_AGAIN_SECONDS: Final = 2.0
 
 # 小幫手說的「為什麼停下來」裡，人在小幫手的視窗按了停止
 STOPPED_IN_HELPER: Final = "stopped"
+# 小幫手沒有這一個：它重開過（程式都停了），或輸出太舊丟掉了
+_RUN_UNKNOWN: Final = "run_unknown"
 
 
 @dataclass(eq=False)
@@ -67,10 +78,12 @@ class LocalRun:
     generation: int | None
     until: float
     id: str = ""
+    entry: RunningCommand | None = None  # 停止名單上的那一筆
     finished: bool = False
-    stop_asked: bool = False
-    person_stopped: bool = False  # 人在小幫手停掉的，還沒算進「不」
-    retrying: bool = False
+    stopping: asyncio.Event | None = None  # Touka 要它停；第一次送完就設
+    stopped: bool = False  # 小幫手確認停了
+    by_person: bool = False  # 在 Touka 要求之前，人在小幫手停掉的
+    counted: bool = False  # 已經算進「不」
 
 
 @dataclass(frozen=True)
@@ -87,19 +100,35 @@ class OutputPart:
 
 @dataclass(frozen=True)
 class Seen:
-    """這次看到的：``text`` 已經遮過金鑰、截過長度；``earlier`` 是前面還有沒顯示的."""
+    """這次看到的：``text`` 已經遮過金鑰、截過長度；``earlier``、``later`` 是前後還有沒顯示的."""
 
     text: str
     last: OutputPart
     earlier: bool
+    later: bool = False
 
 
 def _seconds() -> float:
     return get_monotonic_ms() / 1000
 
 
+def _text(data: bytes) -> str:
+    return data.decode("utf-8", errors="replace")
+
+
+def _open_key(data: bytes) -> int:
+    """還沒印完的私鑰從哪裡開始；沒有是 -1."""
+    ended = max((found.end() for found in _KEY_END.finditer(data)), default=0)
+    started = _KEY_START.search(data, ended)
+    return started.start() if started is not None else -1
+
+
 def _redacted(data: bytes) -> str:
-    return redact_secrets_from_content(data.decode("utf-8", errors="replace"))[0]
+    """遮掉像金鑰的字；沒有結尾的私鑰遮到最後."""
+    key = _open_key(data)
+    if key >= 0:
+        return _redacted(data[:key]) + PRIVATE_KEY_TO_END
+    return redact_secrets_from_content(_text(data))[0]
 
 
 def _parsed(data: Any, start: int) -> OutputPart | None:
@@ -141,7 +170,9 @@ class LocalRuns:
 
     # --- 誰的 ---
 
-    def begin(self, job: str, *, person: str, mark: str, lease: str, ctx: Any) -> LocalRun | None:
+    def begin(
+        self, job: str, *, person: str, mark: str, lease: str, owner: CommandOwner, ctx: Any
+    ) -> LocalRun | None:
         """Touka 答應開始的那一刻登記，並跟著這一輪；記不下回 ``None``，就不能開始."""
         if not self._make_room():
             return None
@@ -157,6 +188,8 @@ class LocalRuns:
             until=self._clock() + (bridge.lease_status().remaining_seconds or 0),
         )
         self._runs[job] = run
+        run.entry = running_commands.add(owner)
+        run.entry.on_stop = lambda _reason: self.stop_soon(run)
         spawn_logged(
             self._follow_turn(run, stop_marks(ctx), ctx.get(TURN_STREAM_ID)),
             name=f"local-run-turn:{job}",
@@ -194,8 +227,14 @@ class LocalRuns:
             or bridge.lease_replaced(run.lease)
             or self._clock() >= run.until
         ):
-            run.finished = True
+            self.close(run)
         return run.finished
+
+    def close(self, run: LocalRun) -> None:
+        """知道它結束了."""
+        run.finished = True
+        if run.entry is not None:
+            running_commands.remove(run.entry)
 
     # --- 輸出 ---
 
@@ -207,13 +246,16 @@ class LocalRuns:
             run.soul,
         )
         if result.status != "ok":
+            if result.code == _RUN_UNKNOWN:
+                self.close(run)  # 以後也問不到，別每次都當成不確定
             return result
         part = _parsed(result.data, start)
         if part is None:
             return LocalJobResult(status="error", code=CODE_BAD_RESULT)
-        if not part.running and not run.finished:
-            run.finished = True
-            run.person_stopped = part.why == STOPPED_IN_HELPER and not run.stop_asked
+        if not part.running:
+            self.close(run)
+            if run.stopping is None and part.why == STOPPED_IN_HELPER:
+                run.by_person = True
         return part
 
     async def latest(
@@ -232,13 +274,17 @@ class LocalRuns:
             streamed += len(fresh)
             for at in range(0, len(fresh), _STREAMED_PIECE):
                 await show(redact_secrets_from_content(fresh[at : at + _STREAMED_PIECE])[0])
-            if not part.data:
-                if not part.running or self._clock() >= deadline:
-                    break
-                await self._pause(LOOK_AGAIN_SECONDS)
-        text = _redacted(kept)
-        hidden = position > len(kept) or len(text) > PAGE_BYTES
-        return Seen(text[-PAGE_BYTES:], part, earlier=hidden)
+            if len(part.data) >= OUTPUT_PART_BYTES:
+                continue
+            if not part.running or self._clock() >= deadline:
+                break
+            await self._pause(LOOK_AGAIN_SECONDS)
+        whole = _whole_characters(kept) if part.running else kept
+        text, hidden = _redacted(whole), position > len(kept)
+        if hidden:
+            text = text[len(_text(kept[:_MARGIN_BYTES])) :]
+        last = replace(part, next=position - len(kept) + len(whole))
+        return Seen(text[-PAGE_BYTES:], last, earlier=hidden or len(text) > PAGE_BYTES)
 
     async def page(self, run: LocalRun, start: int, *, seconds: float) -> Seen | LocalJobResult:
         """從 ``start`` 往後的一頁；還沒有新的就等，最多 ``seconds``."""
@@ -255,20 +301,27 @@ class LocalRuns:
             # 切在換行，字與金鑰才不會斷在中間；一頁都沒有換行就只顧字
             data = data[:PAGE_BYTES]
             data = data[: data.rfind(b"\n") + 1] or _whole_characters(data)
-        shown = OutputPart(data, start + len(data), part.running, part.code, part.why, part.cut)
-        return Seen(_redacted(data), shown, earlier=start > 0)
+        elif part.running:
+            data = _whole_characters(data)
+        key = _open_key(data)
+        if key > 0:
+            data = data[:key]  # 下一頁從私鑰的開頭開始，才遮得到整段
+        shown = replace(part, data=data, next=start + len(data))
+        return Seen(_redacted(data), shown, earlier=start > 0, later=len(data) < len(part.data))
 
     # --- 停止 ---
 
+    def stop_soon(self, run: LocalRun) -> asyncio.Event:
+        """停掉它：在背景一直送，叫它停的人被取消也照樣送。回的訊號在第一次送完就設."""
+        if run.stopping is None:
+            run.stopping = asyncio.Event()
+            spawn_logged(self._keep_stopping(run, run.stopping), name=f"local-run-stop:{run.job}")
+        return run.stopping
+
     async def stop(self, run: LocalRun) -> bool:
-        """停掉它；這一次就送到了回 True，沒送到就一直重送."""
-        run.stop_asked = True
-        if await self._stop_once(run):
-            return True
-        if not run.retrying:
-            run.retrying = True
-            spawn_logged(self._keep_stopping(run), name=f"local-run-stop:{run.job}")
-        return False
+        """停掉它，等第一次送完；小幫手確認停了回 True."""
+        await self.stop_soon(run).wait()
+        return run.stopped
 
     async def _stop_once(self, run: LocalRun) -> bool:
         """``helper_busy`` 也是回覆，但什麼都沒停：只認成功."""
@@ -277,14 +330,26 @@ class LocalRuns:
         )
         if result.status != "ok":
             return False
-        run.finished = True
+        if result.data == {"stopped": False} and run.id and not run.by_person:
+            # 送到之前它就結束了：看是不是人停的；問不到就當成是
+            part = await self.read(run, MAX_OUTPUT_BYTES)
+            if isinstance(part, LocalJobResult):
+                run.by_person = part.code != _RUN_UNKNOWN
+            else:
+                run.by_person = part.why == STOPPED_IN_HELPER
+        self.close(run)
+        run.stopped = True
         return True
 
-    async def _keep_stopping(self, run: LocalRun) -> None:
-        while not self._over(run):
-            await self._pause(STOP_AGAIN_SECONDS)
-            if await self._stop_once(run):
-                return
+    async def _keep_stopping(self, run: LocalRun, tried: asyncio.Event) -> None:
+        try:
+            while not await self._stop_once(run):
+                tried.set()
+                await self._pause(STOP_AGAIN_SECONDS)
+                if self._over(run):
+                    return
+        finally:
+            tried.set()
 
     async def _follow_turn(self, run: LocalRun, marks: dict[str, Any], stream_id: Any) -> None:
         """這一輪被人按了停止，就停掉它開始的這一個."""
@@ -295,22 +360,17 @@ class LocalRuns:
         ):
             await self._pause(LOOK_AGAIN_SECONDS)
         if stopped_since_start(marks) and not run.finished:
-            await self.stop(run)
+            self.stop_soon(run)
 
     # --- 人在小幫手停掉的 ---
 
     async def stopped_by_person(self, session_id: str) -> bool | None:
         """這段對話的程式有沒有被人在小幫手停掉的（每個只算一次）；問不到是 ``None``."""
-        asked = [
-            run
-            for run in self._runs.values()
-            if run.session_id == session_id
-            and run.id
-            and not run.stop_asked
-            and not self._over(run)
-        ]
+        mine = [run for run in self._runs.values() if run.session_id == session_id]
+        asked = [run for run in mine if run.id and run.stopping is None and not self._over(run)]
         parts = await asyncio.gather(*(self.read(run, MAX_OUTPUT_BYTES) for run in asked))
-        stopped = [self.take_person_stop(run) for run in asked]  # 每個都要問：問過就不再算
+        # 每個都要問：問過就不再算。早就看到結束的也算：那時可能沒來得及記
+        stopped = [self.take_person_stop(run) for run in mine]
         if any(stopped):
             return True
         if any(isinstance(part, LocalJobResult) for part in parts):
@@ -319,13 +379,14 @@ class LocalRuns:
 
     def take_person_stop(self, run: LocalRun) -> bool:
         """這個是不是人在小幫手停掉的；問過就不再算."""
-        stopped, run.person_stopped = run.person_stopped, False
-        return stopped
+        fresh = run.by_person and not run.counted
+        run.counted = run.counted or fresh
+        return fresh
 
 
 def _whole_characters(data: bytes) -> bytes:
     """去掉最後一個只有一半的 UTF-8 字；本來就不是 UTF-8 的照原樣."""
-    for cut in range(1, 4):
+    for cut in range(1, min(4, len(data) + 1)):
         last = data[-cut]
         if last & 0xC0 == 0x80:
             continue

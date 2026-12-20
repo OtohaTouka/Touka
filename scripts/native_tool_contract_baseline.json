@@ -3776,6 +3776,10 @@
             "agent_id"
           ],
           [
+            "ctx",
+            "session_id"
+          ],
+          [
             "data",
             "decided_by"
           ],
@@ -7179,16 +7183,6 @@
       }
     },
     "ToukaProxy/src/tools/builtin/local_terminal.py": {
-      "_not_run": {
-        "parameters": [
-          "message",
-          "reason",
-          "suggestion"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
       "local_terminal": {
         "parameters": [
           "action"
@@ -7255,7 +7249,8 @@
       "_look_again": {
         "parameters": [
           "command",
-          "ctx"
+          "ctx",
+          "hooked"
         ],
         "kwargs": null,
         "reads": [
@@ -7312,9 +7307,19 @@
         "reads": [],
         "dynamic": []
       },
+      "_count_stop": {
+        "parameters": [
+          "run",
+          "ctx"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
       "_stop": {
         "parameters": [
-          "run"
+          "run",
+          "ctx"
         ],
         "kwargs": null,
         "reads": [],
@@ -7335,7 +7340,6 @@
         "parameters": [
           "run",
           "seen",
-          "ctx",
           "notes"
         ],
         "kwargs": null,

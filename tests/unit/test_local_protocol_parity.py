@@ -55,7 +55,7 @@ from src.services.local_bridge import (
     OPEN_WAIT_SECONDS,
     RUN_DECISION_SECONDS,
 )
-from src.services.local_runs import MAX_OUTPUT_BYTES, STOPPED_IN_HELPER
+from src.services.local_runs import MAX_OUTPUT_BYTES, OUTPUT_PART_BYTES, STOPPED_IN_HELPER
 from src.tools.builtin.local_helper import PROPOSE_STATUS_NOTE
 from src.tools.contracts import MAX_LOCAL_INPUT_CHARS
 from src.utils import local_bridge_signing as touka_signing
@@ -130,6 +130,7 @@ def test_run_limits_match() -> None:
     assert _constants("approval.py")["MAX_DECISION_SECONDS"] == RUN_DECISION_SECONDS
     runs = _constants("runs.py")
     assert runs["MAX_OUTPUT_BYTES"] == MAX_OUTPUT_BYTES
+    assert runs["OUTPUT_PART_BYTES"] == OUTPUT_PART_BYTES
     cage = _constants("cage_boot.py")
     assert cage["MAX_COMMAND_CHARS"] == MAX_LOCAL_COMMAND_CHARS
     assert cage["MAX_COMMAND_BYTES"] == MAX_LOCAL_INPUT_CHARS
