@@ -15,6 +15,7 @@ import * as SessionProvider from '@/lib/providers/SessionListProvider';
 import * as DebugProvider from '@/lib/providers/DebugProvider';
 import * as StreamRegistry from '@/lib/providers/StreamRegistryProvider';
 import * as connections from '@/lib/connections';
+import { rememberEffort } from '@/lib/effort';
 import { resolveMentions } from '@/lib/mentions';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
@@ -76,7 +77,8 @@ describe('useChatStream（委派 StreamRegistry）', () => {
     enqueueAsk: vi.fn(),
   });
 
-  it('既有 session：委派 startStream 帶正確 sessionId/model/resolvedInput/skills', async () => {
+  it('既有 session：委派 startStream 帶正確 sessionId/model/resolvedInput/skills/effort', async () => {
+    rememberEffort('sess-1', 'high');
     const { result } = renderHook(() => useChatStream(opts()));
     await act(async () => { await result.current.handleSendStream('hello', null); });
 
@@ -88,6 +90,8 @@ describe('useChatStream（委派 StreamRegistry）', () => {
     expect(arg.userText).toBe('hello');
     expect(arg.authLevel).toBe('Auto');
     expect(arg.activeSkills).toEqual(['s1']);
+    expect(arg.effort).toBe('high');
+    rememberEffort('sess-1');
   });
 
   it.each([
