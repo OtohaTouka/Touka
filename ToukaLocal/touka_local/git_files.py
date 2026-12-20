@@ -35,7 +35,8 @@ _HARMLESS: Final = re.compile(
 _PLAIN: Final = re.compile(r"(?!-)([\w./:@+,-]| (?!-))*+")
 # Windows 會當成別的名稱的寫法：串流、結尾的點或空白
 _REWRITTEN: Final = re.compile(r":|[. ](\\|$)")
-_ADDRESS: Final = re.compile(r"[\w+.-]{2,}:\\|[\w.-]+@[\w.-]+:")
+# 連到別的電腦的；file:// 是這台電腦的檔，別的寫法叫得出指令
+_ADDRESS: Final = re.compile(r"(https?|ssh|git):\\|[\w.-]+@[\w.-]+:")
 # Git Bash 的寫法：/d/x 就是 D:\x
 _SHELL_DRIVE: Final = re.compile(r"\A\\([A-Za-z])(?=\\)")
 
@@ -75,7 +76,7 @@ def points_to(
 ) -> tuple[list[tuple[str, ...]], bool]:
     """設定的值指到 ``root`` 裡的哪些位置（相對路徑），與有沒有指到看不到的地方。
 
-    整個值與用空白拆開的每一段都看；相對路徑從每一個 ``bases`` 算起。在不在由走訪去看。
+    整個值與用空白拆開的每一段都看；相對路徑從每一個 ``bases`` 算起，有一個在外面就算看不到。
     """
     inside: list[tuple[str, ...]] = []
     beyond = _PLAIN.fullmatch(value) is None
@@ -92,5 +93,5 @@ def points_to(
             and not _REWRITTEN.search(place[len(root) :])
         ]
         inside += found
-        beyond = beyond or not found
+        beyond = beyond or len(found) < len(bases)
     return inside, beyond

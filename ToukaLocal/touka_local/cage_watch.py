@@ -314,9 +314,10 @@ class DriveWatch:
                 self._spawn(self._work)
             except RuntimeError:
                 self._working = False
-        new = [drive for drive in self._found if drive not in self._told]
-        self._told = self._found
-        return new
+        # 只讀一次：背景隨時會換掉它
+        found, told = self._found, self._told
+        self._told = found
+        return [drive for drive in found if drive not in told]
 
     def _work(self) -> None:
         found, _problem = tried(self._look)

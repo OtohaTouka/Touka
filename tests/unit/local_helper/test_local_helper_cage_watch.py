@@ -717,6 +717,20 @@ def drives(clock) -> Drives:
     return Drives(clock)
 
 
+def test_a_drive_found_while_the_list_is_read_is_said_next_time(drives) -> None:
+    """背景剛好在主視窗讀到一半時寫進新的：不能記成已經說過。"""
+
+    class Slow(list):
+        def __iter__(self):
+            drives.watch._found = ["E:\\"]
+            return iter(())
+
+    drives.tick()
+    drives.watch._found = Slow()
+    assert drives.watch.tick(leased=True) == []
+    assert drives.watch.tick(leased=True) == ["E:\\"]
+
+
 def test_a_drive_without_permissions_is_said_once_for_each_lease(drives) -> None:
     drives.there = ["E:\\"]
     assert drives.tick(leased=False) == []

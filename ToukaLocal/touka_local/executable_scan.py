@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import logging
 import threading
@@ -172,6 +173,8 @@ class _Walk:
     # 設定指到的：（哪裡, 當成設定再往下看, 相對路徑從哪些地方算起）；看過的不再看
     leads: list[tuple[tuple[str, ...], bool, _Places]] = field(default_factory=list)
     led: set[tuple[str, _Places | None]] = field(default_factory=set)
+    # 跟設定時列過的資料夾：小寫的名稱對到磁碟上的寫法
+    listed: dict[tuple[str, ...], dict[str, list[str]]] = field(default_factory=dict)
 
     # --- 走訪 ---
 
@@ -322,6 +325,10 @@ class _Walk:
             digest = hashlib.sha256(data).hexdigest()
             if info.size > len(data):
                 digest, more = self.fs.digest(path, info.size, self._beat), more + 1
+        if before is not None:
+            # 同一份從別處又指到：哪一次看不到都算
+            rank, marked = min(rank, before.rank), {text for text, beyond in before.lines if beyond}
+            lines = tuple((text, beyond or text in marked) for text, beyond in lines)
         self.auto_run[rel, False] = AutoRunItem(rel, digest, rank, lines=lines, more=more)
 
     def _settings_in(
@@ -330,17 +337,19 @@ class _Walk:
         """設定裡要給人看的行，與沒列出來的有幾行；指到這個資料夾裡的先記著。"""
         lines: list[tuple[str, bool]] = []
         more = 0
-        places, tree, clear = {parts[:-1], *works_in}, "", True
+        here, places, tree, clear = (parts[:-1],), {parts[:-1], *works_in}, "", True
         # git 替子模組寫的那種：只有這一份說得到它的 hook 在哪裡，工作資料夾不用整個列出來
         alone = parts[-1].casefold() == "config" and not self.led
         for key, value in unusual_settings(whole):
             clear = clear and bool(key)
             alone = alone and clear and not key.startswith(("include", "extensions.worktreeconfig"))
             tree = value[:MAX_LINE_CHARS] if key == "core.worktree" else tree
+        # 它從倉庫算起：走訪到的就在這裡，include 進來的可能是任何一個
+        tops = sorted(places) if self.led else here
         # hook 改從那裡算起；指到最上層或外面的從最上層算，這時和有看不懂的行時整份都標
-        inside, lost = points_to(tree, self.root, sorted(places))
+        inside, lost = points_to(tree, self.root, tops)
         if tree:
-            places.update((inside or [()])[: len(places)])
+            places.update((inside or [()])[: len(tops)])
         bases = tuple(sorted(places))
         skipped = ("url", "core.worktree") if alone else ("url",)
         for key, value in unusual_settings(whole):
@@ -353,7 +362,10 @@ class _Walk:
                 lines.append((text[:MAX_LINE_CHARS], True))
                 more += len(text) > MAX_LINE_CHARS
             else:
-                inside, beyond = points_to(value, self.root, bases)
+                # include 從這一份的位置算起，別的多半從工作資料夾
+                starts = here if key.startswith("include") else bases
+                starts = tops if key == "core.worktree" else starts
+                inside, beyond = points_to(value, self.root, starts)
                 # 鍵裡也放得下指令：url."ext::指令".insteadOf
                 lines.append((text, beyond or lost or not clear or "::" in key))
                 self._spend((len(inside) + len(places)) * _ITEM_CHARS)
@@ -373,19 +385,25 @@ class _Walk:
                 self._led_to(parts, works_in if as_settings else None)
 
     def _spelled(self, asked: tuple[str, ...]) -> list[tuple[str, ...]]:
-        """磁碟上的寫法（省略 ``.exe`` 也算），可能不只一個；指到不存在的檔很常見，不算看不完。"""
+        """磁碟上的寫法，可能不只一個（程式可以省略 ``.exe``）；指到不存在的很常見，不算看不完。"""
         found: list[tuple[str, ...]] = [()]
-        for wanted in (one.casefold().removesuffix(".exe") for one in asked):
+        for at, name in enumerate(asked, 1):
+            wanted = [name.casefold(), *([f"{name.casefold()}.exe"] if at == len(asked) else [])]
             here, found = found, []
             for parts in here:
                 self._beat()
-                try:
-                    names = self.fs.children(join(self.root, *parts))
-                except OSError:
-                    continue
-                same = [one for one in names if one.casefold().removesuffix(".exe") == wanted]
-                found += [(*parts, one) for one in same]
+                self._spend(0)
+                names = self._names_in(parts)
+                found += [(*parts, one) for want in wanted for one in names.get(want, ())]
         return found
+
+    def _names_in(self, parts: tuple[str, ...]) -> dict[str, list[str]]:
+        if parts not in self.listed:
+            names = self.listed[parts] = {}
+            with contextlib.suppress(OSError):
+                for one in self.fs.children(join(self.root, *parts)):
+                    names.setdefault(one.casefold(), []).append(one)
+        return self.listed[parts]
 
     def _led_to(self, start: tuple[str, ...], works_in: _Places | None) -> None:
         def visit(path: str, rel: str) -> list[str]:

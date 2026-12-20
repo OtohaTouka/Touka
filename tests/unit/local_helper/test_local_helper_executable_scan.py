@@ -418,14 +418,97 @@ def test_a_line_it_cannot_read_is_shown_as_it_is(fs) -> None:
     assert item.more == 0
 
 
+def _marks(fs, rel: str = ".git\\config") -> dict[str, bool]:
+    return dict(next(item for item in _scan(fs).auto_run if item.rel == rel).lines)
+
+
+def test_a_place_outside_from_where_git_starts_is_marked(fs) -> None:
+    """hook 與指令從工作資料夾算起，include 與工作資料夾從那一份設定自己的位置算起。"""
+    config = b"[core]\nhooksPath = ../out\n[include]\npath = ../a.cfg\n"
+    fs.add_file(f"{ROOT}\\.git\\config", config)
+    fs.add_file(f"{ROOT}\\a.cfg", b"[include]\npath = b.cfg\n")
+    fs.add_file(f"{ROOT}\\b.cfg", b"[core]\npager = x\n")
+    fs.add_file(f"{ROOT}\\out\\pre-commit")
+    assert _marks(fs) == {"core.hookspath = ../out": True, "include.path = ../a.cfg": False}
+    assert {"out\\pre-commit", "a.cfg", "b.cfg"} <= set(_rels(_scan(fs)))
+    assert _marks(fs, "a.cfg") == {"include.path = b.cfg": False}
+
+
+def test_an_included_work_tree_is_counted_from_every_place_it_may_start(fs) -> None:
+    """git 用 ``--git-dir`` 開的時候採用 include 進來的，從倉庫的位置算：這裡是外面。"""
+    fs.add_file(f"{ROOT}\\.git\\config", b"[include]\npath = x/a.cfg\n")
+    fs.add_file(f"{ROOT}\\.git\\x\\a.cfg", b"[core]\nworktree = ../../sub\nhooksPath = .h\n")
+    assert _marks(fs, ".git\\x\\a.cfg") == {
+        "core.worktree = ../../sub": True,
+        "core.hookspath = .h": True,
+    }
+
+
+def test_settings_git_wrote_for_a_submodule_are_not_marked(fs) -> None:
+    config = b"[core]\nworktree = ../../../../ext/lib\n"
+    fs.add_file(f"{ROOT}\\.git\\modules\\ext\\lib\\config", config)
+    assert list(_marks(fs, ".git\\modules\\ext\\lib\\config").values()) == [False]
+
+
+@pytest.mark.parametrize("deep", ["a", "z"])
+def test_settings_read_again_from_somewhere_else_keep_what_was_found(fs, deep) -> None:
+    """從深的地方算起在裡面，不能蓋掉從最上層算起在外面的；排在哪裡也不能變。"""
+    fs.add_file(f"{ROOT}\\.git\\config", b"[core]\nhooksPath = ../../out\n")
+    config = b"[include]\npath = ../../../.git/config\n"
+    fs.add_file(f"{ROOT}\\{deep}\\b\\.git\\config", config)
+    (top,) = (item for item in _scan(fs).auto_run if item.rel == ".git\\config")
+    assert (top.lines, top.rank) == ((("core.hookspath = ../../out", True),), RANK_TOP_REPO)
+
+
+def test_a_folder_is_listed_once_however_often_it_is_named(fs) -> None:
+    names = b"".join(b"x = tools/n%d\n" % number for number in range(50))
+    fs.add_file(f"{ROOT}\\.git\\config", b"[a]\n" + names)
+    fs.add_dir(f"{ROOT}\\tools")
+    asked: list[str] = []
+
+    class Counting(Fs):
+        def children(self, path: str) -> list[str]:
+            asked.append(path)
+            return fs.children(path)
+
+    _scan(Counting(fs))
+    # 走訪一次、跟設定一次
+    assert asked.count(f"{ROOT}\\tools") == 2
+
+
+def test_names_that_branch_into_too_many_places_refuse(fs) -> None:
+    """區分大小寫的資料夾裡同一個名稱可以有好幾個，每一層都乘二：照額度停下來。"""
+
+    class Twins(Fs):
+        def children(self, path: str) -> list[str]:
+            return ["a", "A"]
+
+    tries = iter(range(300_000))
+    walking = scan_module._Walk(
+        ROOT, Twins(fs), pathext=PATHEXT, cancelled=lambda: next(tries, None) is None
+    )
+    walking.leads = [((*["a"] * 40, "missing"), False, ())]
+    with pytest.raises(Refused) as caught:
+        walking.follow()
+    assert caught.value.code == "too_much"
+
+
+def test_only_the_program_itself_may_leave_out_exe(fs) -> None:
+    fs.add_file(f"{ROOT}\\.git\\config", b"[core]\npager = tools/a/b\n")
+    fs.add_file(f"{ROOT}\\tools.exe\\a\\b")
+    fs.add_file(f"{ROOT}\\tools\\a.exe\\b")
+    fs.add_file(f"{ROOT}\\tools\\a\\b.exe")
+    assert [rel for rel in _rels(_scan(fs)) if rel.startswith("tools")] == ["tools\\a\\b.exe"]
+
+
 def test_a_program_a_setting_names_without_its_exe_is_looked_at(fs) -> None:
     """git 照樣會執行它。"""
     fs.add_file(
         f"{ROOT}\\.git\\config", b"[core]\nsshCommand = ./tools/Evil\npager = tools/b.exe\n"
     )
-    for name in ("evil.EXE", "evil", "b", "evil.txt"):
+    for name in ("evil.EXE", "evil", "b.exe", "evil.txt"):
         fs.add_file(f"{ROOT}\\tools\\{name}")
-    assert set(_rels(_scan(fs))) >= {"tools\\evil.EXE", "tools\\evil", "tools\\b"}
+    assert set(_rels(_scan(fs))) >= {"tools\\evil.EXE", "tools\\evil", "tools\\b.exe"}
     assert "tools\\evil.txt" not in _rels(_scan(fs))
 
 

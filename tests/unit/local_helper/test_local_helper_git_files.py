@@ -226,6 +226,11 @@ def test_places_inside_the_folder(value, inside) -> None:
         "/etc/x",
         "\\\\?\\D:\\AI\\ComfyUI\\x",
         "../../x",
+        # 從一個地方算起在裡面、從另一個算起在外面：git 用的可能是外面那個
+        "../x",
+        # 只有這幾種網址是連到別的電腦；別的是這台電腦的檔，或叫得出指令
+        "file:///D:/AI/ComfyUI/x",
+        "custom://x",
         # 指到整個資料夾：列不完，當成看不到
         "..",
         # Windows 會改寫成別的名稱：不知道真的指到哪裡
@@ -236,8 +241,8 @@ def test_places_inside_the_folder(value, inside) -> None:
     ],
 )
 def test_places_that_cannot_be_watched_are_marked(value) -> None:
-    found, beyond = _points(value, (".git",))
-    assert (found, beyond) == ([], True)
+    found, beyond = _points(value)
+    assert (found, beyond) == ([("x",)] if value == "../x" else [], True)
 
 
 @pytest.mark.parametrize(
@@ -268,6 +273,8 @@ def test_one_word_that_cannot_be_watched_is_enough_to_be_marked() -> None:
     assert (("ok",) in found, beyond) == (True, True)
 
 
-@pytest.mark.parametrize("value", ["true", "", "a-b", "https://host/a", "git@host:a/b"])
+@pytest.mark.parametrize(
+    "value", ["true", "", "a-b", "https://host/a", "http://h/a", "ssh://h/a", "git@host:a/b"]
+)
 def test_words_and_sites_are_not_marked(value) -> None:
     assert _points(value)[1] is False
