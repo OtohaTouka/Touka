@@ -148,10 +148,7 @@ def test_copied_contexts_drop_the_start() -> None:
     """子代理的 ctx 從父 ctx 複製，要清掉；群聊成員的在 ``test_group_round_tools.py``."""
     ctx = PipelineContext(identity=SOUL)
     ctx[LOCAL_TURN_KEY] = LocalTurn(PERSON, MARK, LEASE)
-    scope = SimpleNamespace(
-        project_id=None, read_only=False, project_commands=False, parent_stream_id=None
-    )
-    subagent_tools._mark_subagent_run(ctx, {}, "goal", scope)
+    subagent_tools._mark_subagent_run(ctx, {}, "goal", subagent_tools._NO_SCOPE)
     assert ctx[LOCAL_TURN_KEY] is None
 
 
