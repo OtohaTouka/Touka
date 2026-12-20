@@ -224,7 +224,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
           const draft = draftsRef.current.get(activeSessionId);
           if (draft?.text === textToSend) draft.text = "";
         }
-        setAttachment(null);
+        setAttachment(current => (current === attachment ? null : current));
     }, sessionId => {
         // hook 擋下（ADR-0292）：文字放回還在這個對話、而且還空著的輸入框
         if (!customText && activeIdRef.current === sessionId && !inputValueRef.current) setInputValue(textToSend);

@@ -30,6 +30,7 @@ from src.utils.user_intent import (
     ATTENDED_TOTAL_CHARS,
     TOUCH_ORIGIN,
     chat_intent_attended,
+    names_a_file,
     said_in,
     said_whole,
 )
@@ -388,7 +389,7 @@ def _has_more_than_words(node: dict[str, Any]) -> bool:
 
     檔的內容審查員看不到，檔名也可能是代理人取的。
     """
-    return bool(node.get("attachment") or node.get("mentionedFiles"))
+    return bool(node.get("attachment")) or names_a_file(said_in(node))
 
 
 def _own_message(key: str, node: dict[str, Any], record: Any) -> OwnMessage | None:

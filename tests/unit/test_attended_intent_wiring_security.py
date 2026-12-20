@@ -89,7 +89,7 @@ async def test_the_reviewer_sees_the_stored_conversation() -> None:
     "beside",
     [
         {"attachment": {"type": "text", "name": "a.md", "text": "例外"}},
-        {"mentionedFiles": ["a.md"]},  # ``@檔案``（ADR-0363 PR 6）：檔名也可能不是他取的
+        {"content": "跑測試 @docs/a.md"},  # 檔名也可能不是他取的（ADR-0363 PR 6）
     ],
 )
 async def test_a_file_next_to_the_words_is_reported(beside: dict[str, object]) -> None:
@@ -98,7 +98,7 @@ async def test_a_file_next_to_the_words_is_reported(beside: dict[str, object]) -
     assert state is not None
     assert state.has_attachment is True
     assert state.intent is not None
-    assert state.intent.latest == "跑測試"
+    assert state.intent.latest == beside.get("content", "跑測試")
 
 
 @pytest.mark.usefixtures("chat")

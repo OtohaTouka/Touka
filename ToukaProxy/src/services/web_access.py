@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from src.utils.public_url import parse_public_url, site_of
-from src.utils.user_intent import human_words
+from src.utils.user_intent import FILE_MENTION, human_words
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -32,11 +32,10 @@ _ENDINGS = (
     "com|net|org|edu|gov|info|io|dev|app|ai|co|me|tv|wiki|blog|xyz|be"
     "|tw|jp|hk|cn|sg|kr|uk|de|fr|eu|us|ca|au"
 )
-_URL = re.compile(
+_URL = (
     rf"https?://{_REST}+"
     # 人常常只寫 example.com/a；前面接著英數字、@、/ 的是信箱或路徑的一部分，接著中文的不是
-    rf"|(?<![a-z0-9_@/.:\\-])(?:[a-z0-9-]{{1,63}}\.){{1,8}}(?:{_ENDINGS})(?![a-z0-9_@-]|\.[a-z0-9])(?:/{_REST}*)?",
-    re.IGNORECASE,
+    rf"|(?<![a-z0-9_@/.:\\-])(?:[a-z0-9-]{{1,63}}\.){{1,8}}(?:{_ENDINGS})(?![a-z0-9_@-]|\.[a-z0-9])(?:/{_REST}*)?"
 )
 _ASCII = re.compile(r"[\x21-\x7e]*")
 _JOINED = re.compile(r"\]\(|[,|](?=https?://)", re.IGNORECASE)  # [網址](網址)、用逗號連著的兩個
@@ -44,11 +43,8 @@ _TRAILING = ".,;:!?*_~|"
 _PAIRS = {")": "(", "]": "[", "}": "{"}
 
 
-# ``@檔案``（寫法同前端 ``lib/mentions.ts``）：檔名可能是代理人取的，裡面的網址不算他給的
-_FILE_MENTION = re.compile(
-    r"(?<![A-Za-z0-9_./])@"
-    r"(?:\"[^\"\n]*\"|[^\s\",()，。、！？；：（）「」『』【】〔〕《》]+)"
-)
+# 哪個先開始算哪個：網址中間的 ``?u=@bob`` 是網址的一部分
+_FOUND = re.compile(rf"{FILE_MENTION}|(?P<url>{_URL})", re.IGNORECASE)
 
 
 def urls_in(text: str) -> list[str]:
@@ -58,8 +54,10 @@ def urls_in(text: str) -> list[str]:
     網址後面；網址裡也可以包著另一個網址。
     """
     found: dict[str, None] = {}
-    for match in _URL.finditer(_FILE_MENTION.sub(" ", text)):
-        whole = match.group()
+    for match in _FOUND.finditer(text):
+        whole = match["url"]
+        if whole is None:
+            continue
         if len(found) >= MAX_URLS:
             break
         for part in (whole, *_JOINED.split(whole)):

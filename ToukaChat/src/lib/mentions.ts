@@ -7,6 +7,7 @@ import { shownGitName } from "./git_display";
 export const MAX_MENTIONED_FILES = 5;
 /** 最多試幾個：貼一段程式進來，裡面可能有很多 `@` 開頭的字。 */
 export const MAX_TRIED = 10;
+const MAX_NAME_CHARS = 200;
 const READ_TIMEOUT_MS = 10_000;
 const CODEBASE = "codebase";
 const CODEBASE_NOTE = "Use your search tools to explore the project.";
@@ -14,8 +15,6 @@ const CODEBASE_NOTE = "Use your search tools to explore the project.";
 export interface ResolvedMentions {
   /** 送給模型的文字：原文在前，附的內容在後。 */
   text: string;
-  /** 提到的檔，不管附不附得上：名稱可能是代理人取的，這則就不能當成「整則都是你寫的」。 */
-  mentioned: string[];
   /** 附不了而要告訴使用者的。 */
   notAttached: string[];
 }
@@ -25,6 +24,8 @@ const BEFORE = "(?:^|[^A-Za-z0-9_./])";
 // 名稱到這些字為止（中文句子常常不空格）；名稱裡就有這些字的要加引號
 const NAME_ENDS = '\\s",()，。、！？；：（）「」『』【】〔〕《》';
 const MENTION = new RegExp(`${BEFORE}@(?:"([^"\\n]+)"|([^${NAME_ENDS}]+))`, "g");
+// 名稱後面直接接著中文的（`@todo.md的第二段`）也算：附不上，但要說
+const LOOKS_LIKE_FILE = /\.[A-Za-z0-9]{1,8}(?![A-Za-z0-9])/;
 const TYPING = new RegExp(`(${BEFORE})@([^${NAME_ENDS}]*)$`);
 
 /**
@@ -36,7 +37,7 @@ export function extractMentionPaths(text: string): string[] {
   const paths = new Set<string>();
   for (const match of text.matchAll(MENTION)) {
     const path = match[1] ?? match[2].replace(/[.!?;:\]}'`]+$/, "");
-    const called = !match[1] && text[match.index + match[0].length] === "(";
+    const called = text[match.index + match[0].length] === "(" && /^[\w.]+$/.test(path);
     if (path && !called && !path.startsWith("/")) paths.add(path);
   }
   return [...paths];
@@ -55,10 +56,10 @@ export function pickMention(before: string, path: string): string {
 
 /**
  * 選單能不能列這個名稱。檔名可能是代理人或別人的 repo 取的，選了就變成「你說的話」：看不見的字、
- * 換行、引號，和附件、群聊發言的標記用得到的字都不列。
+ * 換行、引號、反引號（後面的話會被當成程式碼）、很長的名稱，和附件、群聊發言的標記用得到的字都不列。
  */
 export function canMention(path: string): boolean {
-  return shownGitName(path) === path && !/[":〔]/.test(path);
+  return path.length <= MAX_NAME_CHARS && shownGitName(path) === path && !/[":〔`]|\s{2}/.test(path);
 }
 
 async function readProjectFile(projectId: string, path: string): Promise<{ text: string } | { refused: string }> {
@@ -81,9 +82,8 @@ async function readProjectFile(projectId: string, path: string): Promise<{ text:
 export async function resolveMentions(text: string, projectId?: string | null): Promise<ResolvedMentions> {
   const paths = extractMentionPaths(text);
   const files = projectId ? paths.filter(path => path !== CODEBASE) : [];
-  const tried = files.slice(0, MAX_TRIED);
-  const found = await Promise.all(tried.map(path => readProjectFile(projectId ?? "", path)));
-  const result: ResolvedMentions = { text, mentioned: tried, notAttached: [] };
+  const found = await Promise.all(files.slice(0, MAX_TRIED).map(path => readProjectFile(projectId ?? "", path)));
+  const result: ResolvedMentions = { text, notAttached: [] };
   if (paths.includes(CODEBASE)) result.text += buildTextInlinePart(CODEBASE, CODEBASE_NOTE);
   let attached = 0;
   files.forEach((path, index) => {
@@ -91,7 +91,7 @@ export async function resolveMentions(text: string, projectId?: string | null): 
     if ("text" in read && attached < MAX_MENTIONED_FILES) {
       attached += 1;
       result.text += buildTextInlinePart(path, read.text);
-    } else if (!("refused" in read) || read.refused !== "missing" || /\.[A-Za-z0-9]{1,8}$/.test(path)) {
+    } else if (!("refused" in read) || read.refused !== "missing" || LOOKS_LIKE_FILE.test(path)) {
       result.notAttached.push(path); // 找不到又不像檔名的（`@小明`、`@types/node`）不提
     }
   });

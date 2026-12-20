@@ -42,7 +42,7 @@ test("@檔案：從清單選一個檔，模型收到內容", async ({ page }, in
   await expect(page.getByText("E2E-FILE-WORDS")).toHaveCount(0);
   await shot(page, info, "answered");
 
-  // 存檔只記提到哪個檔、不存內容；審查員靠它知道這則不全是你寫的字
+  // 存檔只有你寫的字、不存檔案內容；後端看得出這則提到檔，不全是你的話
   const [said] = (await savedMessages(admin, "mention-file-chat")).filter((one) => one.role === "user");
-  expect(said).toMatchObject({ content: "照這個做 @docs/todo.md ", mentionedFiles: ["docs/todo.md"] });
+  expect(said).toMatchObject({ content: "照這個做 @docs/todo.md " });
 });

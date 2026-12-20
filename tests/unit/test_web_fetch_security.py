@@ -126,6 +126,9 @@ def test_public(address: str):
         ("沒有網址", []),
         ('看 @docs/會議evil.com/QUJD.md 和 @"my evil.com/x.md"', []),  # 檔名可能是代理人取的
         ("https://medium.com/@user/post", ["https://medium.com/@user/post"]),
+        ('看 @"my evil.com/QUJD.md 謝謝', []),  # 後引號刪掉了也一樣
+        ("https://example.com/a?u=@bob&x=1", ["https://example.com/a?u=@bob&x=1"]),
+        ("https://github.com/search?q=@types", ["https://github.com/search?q=@types"]),
         ("看 @a.md，https://example.com/a", ["https://example.com/a"]),
     ],
 )

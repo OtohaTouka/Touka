@@ -96,7 +96,8 @@ export function MentionInput({ value, onChange, onKeyDown, className, projectId,
   return (
     <div className="relative w-full" ref={containerRef}>
       {menuOpen && (
-        <div 
+        <div
+          onMouseDown={e => e.preventDefault()} // 不讓輸入框失焦，清單才不會先關掉
           className="absolute bottom-full left-0 mb-2 w-full max-w-md bg-popover border border-border rounded-xl shadow-2xl z-[500] overflow-hidden animate-in fade-in slide-in-from-bottom-2 duration-200"
         >
           <div className="p-2 border-b border-border bg-muted flex items-center gap-2">
@@ -107,7 +108,7 @@ export function MentionInput({ value, onChange, onKeyDown, className, projectId,
             {items.map((path, idx) => (
               <div
                 key={path}
-                onMouseDown={e => e.preventDefault()} // 不讓輸入框失焦，清單才不會先關掉
+                ref={idx === selectedIndex ? row => row?.scrollIntoView?.({ block: "nearest" }) : undefined}
                 onClick={() => insertMention(path)}
                 className={cn(
                   "flex items-center gap-3 px-3 py-2 rounded-lg cursor-pointer transition-colors",

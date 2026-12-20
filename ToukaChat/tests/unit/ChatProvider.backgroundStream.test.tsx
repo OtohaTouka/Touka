@@ -175,6 +175,21 @@ describe('ChatProvider × StreamRegistry 背景續跑整合（ADR-0080）', () =
       expect(chat.current.inputValue).toBe('下一句');
     });
 
+    it('這時再按一次送出：不送、字留著，前一則照送', async () => {
+      const chat = await sendWhileReading(async result => {
+        act(() => { result.current.setInputValue('下一句'); });
+        await act(async () => { await result.current.handleSend(); });
+        expect(captures).toEqual([]);
+      });
+      expect(chat.current.inputValue).toBe('下一句');
+    });
+
+    it('這時換的附件留著', async () => {
+      const next = { type: 'image', url: 'data:image/png;base64,AA==', name: 'next.png' } as never;
+      const chat = await sendWhileReading(result => { result.current.setAttachment(next); });
+      expect(chat.current.attachment).toBe(next);
+    });
+
     it('這時切到別的對話：送出的字不留在原本那段的草稿', async () => {
       const chat = await sendWhileReading(result => result.current.handleSwitchSession('sess-B'));
       await act(async () => { await chat.current.handleSwitchSession('sess-A'); });
