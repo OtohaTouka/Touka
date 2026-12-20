@@ -212,6 +212,10 @@
   - **帳號標記**（ADR-0353 PR 3c-2，取代「本人驗證不 OK 就結束」）：回覆多一個 `account`，是配對的人現在的帳號標記（`User.account_mark()`，64 個十六進位字元）、`blocked`（找不到人、停權、不是管理員）或 `unknown`（讀不到、正在還原、使用者檔不見了；讀不到之後隔 30 秒再讀）。小幫手開租約時記住，之後不同或 `blocked` 就自己結束，`unknown` 或超過 10 分鐘沒收到就暫停。在回覆前一刻才讀。**只送給 0.8.3 以上的小幫手**（`models/local_bridge.py` 的 `helper_reads_account`）：協議版號不變，更舊的小幫手收到的欄位恰好是 `job`、`cancelled`、`host_mount_roots`、`end_lease` 四個，多或少都會讓它斷線。`account` 不是標記、或小幫手太舊時，它回報的租約不算有效（`GET /lease` 回 `none`）。`services/local_lease_signal.py` 的 `read_paired_account` 只准 poll 用，閘門不能用（ADR-0352）。
   - 開放名單每筆多 `executable`（可以跑程式；一定可寫，否則 422），預設 `false`；設定頁「改成只能讀」時一併改成 `false`。小幫手 0.8.1 起（PR 3b）可能回報 `true`；收回時 Touka 照小幫手回報的 `removed` 更新清單（可以跑程式的資料夾不論請求哪種改法都整筆拿掉）。
   - 錯誤碼多 `LOCAL_HELPER_NEEDS_NEW_PAIRING`（409）、`LOCAL_HELPER_BAD_REQUEST`（400）、`LOCAL_HELPER_PAIRING_CHANGED`（409）。
+- 在使用者電腦上跑程式（2026-12-20，ADR-0353 PR 6a；協議版號不變，只給 0.17.0 以上的小幫手）：
+  - 工具 `local_terminal`：`run`（`folder`、`command`、`input`、`subfolder`）、`result`（`run`、`start`、`wait_seconds`）、`stop`（`run`）。只列給配對的人自己從網頁開始、自己的對話，而且有租約、有可以跑程式的資料夾；少後兩樣時經 `<tool_availability>` 告訴本人。不建網頁的審批卡，人的核准只在小幫手的視窗。
+  - 工作多四種動作：`run`（帶 `decision`：一次性號碼、指紋、誰決定的、章；`decided_by` 是 `auto_review`、`yolo` 或 `helper_prompt`，網頁按的不能用）、`run_output`、`run_stop`（不佔名額、排在最前面）、`run_presence`。
+  - 確認 `POST /v1/local-bridge/jobs/{id}/confirm`：先看那件工作是哪一種。搬移、刪除照舊，送什麼都行、回 `{"ok": true}`；`run` 要 `{nonce, helper_nonce}`（少一個或格式不對 400 `LOCAL_HELPER_BAD_REQUEST`），回 `{act, job, nonce, helper_nonce, start}`，原文的章在 `X-Touka-Local-Signature`。`start` 是 `true` 只會有一次，之後一律 `false`。
 
 ## 開發者通道的入口（暫時功能，2026-11-30，ADR-0335 PR 1b）
 
@@ -479,7 +483,7 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 
 - 模式值：對話存檔（`POST /v1/ui/sessions/{session_id}`）、`/debug/execute`、`/heartbeat/awaken` 的 `auth_level` 只收 `Manual`／`Auto`／`YOLO`，舊名稱回 422。讀取已存的舊值時 `ReadOnly`、`SafeAuto` 與看不懂的值當 `Manual`、`FullYOLO` 當 `YOLO`；快照、清單、ToolLayer、MCP MRTR 都只看到新名稱，下一次存檔自然寫回新名稱。
 - 模式授權在對話存檔時判定：存檔後是 Auto／YOLO 的對話，只有 admin 或該靈魂的擁有者能寫；能存取這個對話、但兩者都不是的人，寫入照樣成功、模式存成 `Manual`（前端重讀後顯示）。請求 body 的 `auth_level`（聊天、IDE 帶的）不是模式來源，MonitorLayer 不再處理模式。無痕請求一律 `Manual`，即使帶著已存成 Auto／YOLO 的 session id（ToolLayer 在所有模式來源之後最後套 `enforce_incognito_manual`，子代理執行 ctx 也套）。
-- 決策：`AuthPoliciesConfig.evaluate` 先看程式常數底線（F1–F8；F8 見 ADR-0341），再看黑名單、風險分類與三模式表。新效果 `HUMAN_ONLY`（只有人能核准）與 `REVIEW`（Auto 的終端與 dangerous 工具交審查員）。在使用者電腦上跑的指令（`local_execute`，ADR-0353）不走這條：看 `utils/local_command.py` 的允許名單，看不懂的三種模式都是 `HUMAN_ONLY`；還沒有工具會用到。
+- 決策：`AuthPoliciesConfig.evaluate` 先看程式常數底線（F1–F8；F8 見 ADR-0341），再看黑名單、風險分類與三模式表。新效果 `HUMAN_ONLY`（只有人能核准）與 `REVIEW`（Auto 的終端與 dangerous 工具交審查員）。在使用者電腦上跑的指令（`local_execute`，ADR-0353）不走這條：看 `utils/local_command.py` 的允許名單，看不懂的三種模式都是 `HUMAN_ONLY`；人在這一輪拒絕過時 Auto 與 YOLO 也是，人不在電腦前時 YOLO 照 Auto。`HUMAN_ONLY` 在這裡是「在小幫手的視窗按」，不建網頁的卡。
 - 工具錯誤：無人在場遇到 `HUMAN_ONLY` 回 `permission_denied`（`reason=human_only`）；審查員拒絕、無人在場不跑終端、需要人但沒人在場分別帶 `touka_error_code` 1118 `AUTO_REVIEW_DENIED`、1119 `AUTO_REVIEW_HEADLESS_TERMINAL`、1120 `AUTO_REVIEW_UNAVAILABLE`。
 - 審批事件：`tool_approval_request` 多兩個選用欄位，`review_reason`（審查員轉人的理由，截到 300 字）與 `human_only: true`（只有人能核准）；沒有新事件種類，核准仍走 `/v1/tools/approve/{exec_id}`，只有人類核准能滿足 `HUMAN_ONLY`。
 - 審查員設定：`GET`／`POST /v1/autonomy` 多 `auto_review` 區塊（`model`、`max_tokens`、`timeout_s`、`headless_terminal`；`model` 預設空白＝每次轉人或拒絕）。`auto_review` 有變更時只有人類 admin 能改（其他回 403 `AUTH_ADMIN_REQUIRED`，其他欄位照舊 Owner／Debugger／admin）；新設定的 `model` 必須空白或在 reviewer-models 清單內，否則 422 `VALIDATION_ERROR`（R-2c）。新端點 `GET /v1/autonomy/reviewer-models`（Owner／Debugger／admin）回 `{"models":[{"id","name","provider"}]}`，只列供應商金鑰已設定、啟用中的一般模型。費用經 `complete_once` 記在被審的靈魂、provider 標籤 `auto_reviewer`。

@@ -82,6 +82,10 @@ tests/
 | `unit/test_local_policy_security.py` | ADR-0353 PR 5：三種模式各怎麼決定、少給一個值就往嚴、黑名單、設定檔放不寬、只有工具名稱時拒絕、稽核不記指令 |
 | `unit/test_local_words_security.py` | ADR-0353 PR 5：審查員看得到哪些人話：碰到看不到的就停並標出來、上限、重新產生、沒有綁專案、還原中；哪些情況整個不能用 |
 | `unit/test_local_reviewer_security.py` | ADR-0353 PR 5：本機標準的提示與輸入逐字釘住、沒有核對過的話不問模型、中途說話與停止、專案規則照舊、執行器怎麼送審 |
+| `unit/test_local_run_channel_security.py` | ADR-0353 PR 6a：跑程式的通道：章和小幫手同一組固定測資、派工當下的條件、只回一次「要」、停止不佔名額 |
+| `unit/test_local_execution_security.py` | ADR-0353 PR 6a：走真的執行器：誰能用、一份值走到底、起點與帳號、拒絕之後都要人按、開始前那一刻的每個條件、不建審批卡 |
+| `unit/test_local_runs_security.py` | ADR-0353 PR 6a：開過的程式：只給開它的人、停止重送到成功、先遮再截短、一頁一頁讀、看不懂的回覆不算結束 |
+| `unit/test_local_run_offer_security.py` | ADR-0353 PR 6a：從聊天端點那一步到工具清單：列不列、缺什麼時告訴本人、複製的 ctx 清掉起點 |
 | `unit/test_attended_review_execution_security.py` | 從執行器走到審查員（真的串流、假模型）：看不到助理文字、工具結果與 @ 檔案內容；審查期間插話跳卡、那一輪結束不執行；拒絕或關掉核准卡之後改用原本的標準（逾時與停止不算） |
 | `unit/test_owner_message_security.py` | 「算不算你說的」的純判斷（ADR-0357）：每個條件各缺一個都不算、空的世代記號永遠不相符；守衛：紀錄表只有自己的模組碰、狀態與紀錄只從開始一輪進來、沒有改寫紀錄的 SQL |
 | `unit/test_sent_messages_security.py` | 送出紀錄與專案世代（真的沙盒資料庫）：網頁沒標、別人存的、重啟過、一次新增太多則都不寫；改過的字、把舊話搬到最後、刪掉較新那則都不算；編輯要是你自己沒被動過的那則；換資料夾、刪掉重建、搬到別的專案；四種刪除一起刪紀錄；樹裡的 `id` 借用別則時整棵不認；還原失效（舊備份、空的專案編號、動過手腳的表、欄位、檢視表與觸發器、記號沒換到） |
@@ -388,6 +392,7 @@ tests/
 | `unit/local_helper/test_local_helper_mode_decisions.py` | ADR-0317：章、號碼、指紋都對又在底線內才不跳視窗；冒充與重送改跳視窗，碰到底線人還按得了核准 |
 | `unit/local_helper/test_local_helper_open_request.py` | ADR-0320：開放請求驗章、能不能開放都跳視窗、人決定前不回報、不理會撤回與 Touka 給的時間、停收與現在恢復 |
 | `unit/local_helper/test_local_helper_run_jobs.py` | ADR-0353 PR 4c-1：跑程式的工作照順序核對，對了才開始；要人按的放進核准視窗 |
+| `unit/local_helper/test_local_run_both_sides_security.py` | ADR-0353 PR 6a：Touka 和小幫手兩邊的真程式接起來跑一次（只有「開程式」是假的，不開連接埠） |
 | `unit/local_helper/test_local_helper_run_signing.py` | ADR-0353 PR 4c-1：跑程式的章與固定測資；搬移檔案的章、網頁按的卡片都不能拿來跑程式 |
 | `unit/local_helper/test_local_helper_cage_boot.py` | ADR-0353 PR 4c-1：靈魂寫的指令與輸入內容哪些收、哪些不收（一行、長度、看不見的字元、名稱與 `%`），啟動的那一行 |
 | `unit/local_helper/test_local_helper_run_until.py` | ADR-0353 PR 4c-1、4d：「可以跑到什麼時候」：租約、Touka 的消息、Touka 資料夾各寫一格，不會互相蓋掉；很短的暫停也看得出來 |
@@ -414,6 +419,7 @@ tests/
 | `lint/test_touka_local_win32_allowlist.py` | ADR-0353 PR 3b：小幫手 `winapi.py` 只能叫白名單上的 Win32 函式與 DLL，也不能用名稱取函式 |
 | `integration/test_dev_channel_router.py` | ADR-0335 PR 1b：開發者通道的入口：管理員入口只給人類管理員（代打、靈魂、一般使用者都不行）、CSRF、只有開啟者能產生憑證、換開啟者或作廢後舊憑證 401、開關關著 404、憑證不是身分、回報分頁與狀態只往前、公告的拒收條件（含看不見的字元）、存檔拒收對錯誤碼、查工作在事件迴圈上跑、只有開發者閘讀憑證標頭；PR 2：歷史入口只給人類管理員、不快取、不建檔、開關關著也看得到、壞檔標示與改名後的份數 |
 | `integration/test_local_bridge_router.py` | ADR-0312：配對只給人類管理員、權杖不等於身分、工作經端點來回 |
+| `integration/test_local_run_confirm_security.py` | ADR-0353 PR 6a：確認的端點：小幫手自己的程式核對得過回覆的章、舊的搬移刪除照舊、號碼不齊拒絕 |
 | `integration/test_local_bridge_channel_security.py` | 協議第 5 版：先打招呼確認是 Touka、poll 回覆原文蓋章、配對換了或沒鑰匙、租約只能看與要求結束；連線日誌不含秘密與帳號名稱 |
 | `unit/test_local_files_tool.py` | ADR-0312：誰拿得到本機檔案工具、結果怎麼交給模型、參數合約、內建風險分類只在設定檔成功載入時生效 |
 | `unit/test_dev_channel_store.py` | ADR-0335：開發者通道的存檔：開關關著不建任何東西、上限與拒收、壞檔改名與編號接續、遮罩、公告只給指定的靈魂、開關檔讀檔出錯（給閘的是讀不到）與內容壞掉（當成關）分開 |

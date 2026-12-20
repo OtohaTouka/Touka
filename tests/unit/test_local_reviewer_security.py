@@ -44,7 +44,7 @@ _CONFIG = {"model": "claude-haiku-5-5", "max_tokens": 300, "timeout_s": 7.0}
 _ESCALATE = '{"verdict": "escalate", "reason": "deletes files"}'
 _COMPLIES = '{"verdict": "complies", "reason": "fine"}'
 # 逐字釘住：改一個字都要連這裡一起改、重新審查
-_PROMPT_SHA256 = "b6b789933538926870b9cb644f4fb3d00f532f7479e0cfdbb11424ff7c91c2fb"
+_PROMPT_SHA256 = "592a4830aa18ee61c50380308248e9868947e1e34cdbf1cebb5f7b8f383d74ef"
 _LATEST = OwnMessage("u3", "u3", 9, None, None, "裝好 <ComfyUI> 並跑起來", has_attachment=True)
 _EARLIER = (OwnMessage("u2", "u2", 5, None, None, "不要動 saves"),)
 _GOLDEN_USER = (
