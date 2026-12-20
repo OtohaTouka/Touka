@@ -341,6 +341,7 @@ class _Walk:
             # hook 改從那裡算起；指到最上層或外面的，從最上層算
             places.update((points_to(tree, self.root, sorted(places))[0] or [()])[: len(places)])
         bases = tuple(sorted(places))
+        skipped = ("url", "core.worktree") if alone else ("url",)
         for key, value in unusual_settings(whole):
             text = f"{key} = {value}"
             if len(lines) == MAX_SETTING_LINES:
@@ -354,8 +355,7 @@ class _Walk:
                 lines.append((text, beyond))
                 self._spend((len(inside) + len(places)) * _ITEM_CHARS)
                 # 網址指到的倉庫自己認得出來；有 :: 或驚嘆號的是指令
-                if not key.endswith("url") or "::" in value or value[:1] == "!":
-                    inside = [] if alone and key == "core.worktree" else inside
+                if not key.endswith(skipped) or "::" in value or value[:1] == "!":
                     self.leads += [(one, key.startswith("include"), bases) for one in inside]
             self._spend(len(text))
         return tuple(lines), more
