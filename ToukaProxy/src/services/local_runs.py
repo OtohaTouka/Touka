@@ -237,7 +237,8 @@ class LocalRuns:
                     break
                 await self._pause(LOOK_AGAIN_SECONDS)
         text = _redacted(kept)
-        return Seen(text[-PAGE_BYTES:], part, earlier=position > PAGE_BYTES)
+        hidden = position > len(kept) or len(text) > PAGE_BYTES
+        return Seen(text[-PAGE_BYTES:], part, earlier=hidden)
 
     async def page(self, run: LocalRun, start: int, *, seconds: float) -> Seen | LocalJobResult:
         """從 ``start`` 往後的一頁；還沒有新的就等，最多 ``seconds``."""

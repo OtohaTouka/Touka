@@ -14,11 +14,9 @@ from src.middleware.layers import tool as layer_module
 from src.middleware.layers.tool import ToolLayer
 from src.models.context import PipelineContext
 from src.routers import proxy as proxy_router
-from src.services.dispatchers import group as group_module
 from src.services.running_commands import TURN_MARK_KEY
 from src.tools import subagent_tools
 from src.utils.local_bridge_gate import LOCAL_TURN_KEY, LocalTurn
-from src.utils.owner_message import SENT_STATE_KEY
 from src.utils.presence import TURN_STREAM_ID
 
 from tests.support.hook_wiring import SOUL
@@ -140,10 +138,7 @@ async def test_a_soul_that_did_not_tick_it(rig: LocalRig, monkeypatch: pytest.Mo
 
 
 def test_copied_contexts_drop_the_start() -> None:
-    """群聊成員與子代理的 ctx 從父 ctx 複製：和送出紀錄一樣要清掉，兩個地方都不能漏."""
-    for module in (group_module, subagent_tools):
-        assert module.LOCAL_TURN_KEY == LOCAL_TURN_KEY
-        assert module.SENT_STATE_KEY == SENT_STATE_KEY
+    """子代理的 ctx 從父 ctx 複製，要清掉；群聊成員的在 ``test_group_round_tools.py``."""
     ctx = PipelineContext(identity=SOUL)
     ctx[LOCAL_TURN_KEY] = LocalTurn(PERSON, MARK, LEASE)
     scope = SimpleNamespace(

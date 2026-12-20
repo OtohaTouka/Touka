@@ -84,6 +84,7 @@ tests/
 | `unit/test_local_reviewer_security.py` | ADR-0353 PR 5：本機標準的提示與輸入逐字釘住、沒有核對過的話不問模型、中途說話與停止、專案規則照舊、執行器怎麼送審 |
 | `unit/test_local_run_channel_security.py` | ADR-0353 PR 6a：跑程式的通道：章和小幫手同一組固定測資、派工當下的條件、只回一次「要」、停止不佔名額 |
 | `unit/test_local_execution_security.py` | ADR-0353 PR 6a：走真的執行器：誰能用、一份值走到底、起點與帳號、拒絕之後都要人按、開始前那一刻的每個條件、不建審批卡 |
+| `unit/test_local_run_gate_security.py` | ADR-0353 PR 6a：誰能用的每一個條件一次改一個；嚴格查帳號：讀不到、還原中、停權、降級都不能跑 |
 | `unit/test_local_runs_security.py` | ADR-0353 PR 6a：開過的程式：只給開它的人、停止重送到成功、先遮再截短、一頁一頁讀、看不懂的回覆不算結束 |
 | `unit/test_local_run_offer_security.py` | ADR-0353 PR 6a：從聊天端點那一步到工具清單：列不列、缺什麼時告訴本人、複製的 ctx 清掉起點 |
 | `unit/test_attended_review_execution_security.py` | 從執行器走到審查員（真的串流、假模型）：看不到助理文字、工具結果與 @ 檔案內容；審查期間插話跳卡、那一輪結束不執行；拒絕或關掉核准卡之後改用原本的標準（逾時與停止不算） |

@@ -287,6 +287,13 @@ async def test_a_character_cut_between_two_parts() -> None:
     assert "\ufffd" not in seen.text
 
 
+async def test_nothing_earlier_is_claimed_when_all_of_it_is_shown() -> None:
+    all_of_it = "中\n".encode() * 8_000  # 超過 30,000 位元組，不到 30,000 字
+    seen, _shown, _bridge = await _latest(all_of_it)
+    assert seen.text == all_of_it.decode()
+    assert seen.earlier is False
+
+
 async def test_bytes_that_are_not_text() -> None:
     seen, shown, _bridge = await _latest(b"ok \xff\xfe end")
     assert seen.text == shown == "ok \ufffd\ufffd end"
