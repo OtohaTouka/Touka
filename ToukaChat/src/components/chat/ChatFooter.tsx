@@ -23,7 +23,7 @@ export function ChatFooter() {
       {sessionId && (
         <div className={cn('flex flex-col gap-2', isIDE ? 'px-3' : 'px-6')}>
           <TaskListDock sessionId={sessionId} lastUserMessageId={lastUserMessageId} />
-          <BackgroundCommandsDock key={sessionId} sessionId={sessionId} />
+          <BackgroundCommandsDock sessionId={sessionId} />
         </div>
       )}
       <div className="h-8 w-full" />

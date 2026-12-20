@@ -85,6 +85,23 @@ describe('BackgroundCommandsDock', () => {
     expect(fetchTouka.mock.calls[1][2]).toMatchObject({ method: 'POST' });
   });
 
+  it('停掉之前就發出的查詢晚到：不會讓那一條又出現', async () => {
+    polls.s1 = 1;
+    fetchTouka.mockResolvedValueOnce(answer([row('a'), row('b')]));
+    const view = render(<BackgroundCommandsDock sessionId="s1" />);
+    await screen.findByText('run a');
+    let late: (value: unknown) => void = () => {};
+    fetchTouka.mockReturnValueOnce(new Promise(resolve => { late = resolve; }));
+    polls.s1 = 2;
+    view.rerender(<BackgroundCommandsDock sessionId="s1" />);
+    fetchTouka.mockResolvedValueOnce(answer([row('b')]));
+    fireEvent.click(stopButton('a'));
+    await waitFor(() => expect(screen.queryByText('run a')).toBeNull());
+    await act(async () => late(answer([row('a'), row('b')])));
+    expect(screen.queryByText('run a')).toBeNull();
+    expect(screen.getByText('run b')).toBeTruthy();
+  });
+
   it('停不掉：說出來，那一條還在、可以再按', async () => {
     polls.s1 = 1;
     fetchTouka.mockResolvedValueOnce(answer([row('a')]));

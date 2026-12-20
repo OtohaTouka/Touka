@@ -22,11 +22,17 @@ def _clean(text: str) -> str:
 
 
 def shown_command(command: str) -> str:
-    """指令的開頭，換行與連續空白併成一格."""
-    return " ".join(_clean(command[:READ_CHARS]).split())[:SHOWN_CHARS]
+    """指令的開頭，換行與連續空白併成一格；很長的不看最後一個字（可能是切了一半的金鑰）."""
+    words = _clean(command[:READ_CHARS]).split()
+    if len(command) > READ_CHARS and len(words) > 1:
+        words.pop()
+    return " ".join(words)[:SHOWN_CHARS]
 
 
 def last_line(tail: str) -> str | None:
     """輸出最後一行有字的（進度列用歸位字元蓋掉自己，只看最後一次）；很長的看結尾，沒有就是 None."""
-    lines = [line.strip() for line in re.split(r"[\r\n]+", _clean(tail[-READ_CHARS:]))]
+    text = _clean(tail[-READ_CHARS:])
+    if len(tail) >= READ_CHARS:
+        text = re.sub(r"\A\S+\s", "", text)  # 前面被切掉了：第一個字可能是半截金鑰
+    lines = [line.strip() for line in re.split(r"[\r\n]+", text)]
     return next((line[-SHOWN_CHARS:] for line in reversed(lines) if line), None)

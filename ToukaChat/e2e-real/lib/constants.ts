@@ -109,6 +109,9 @@ const CARD_PADDING: Record<string, string> = {
   _ctx: `${"\n".repeat(60)}x`,
 };
 
+// 背景指令印出來的假金鑰：畫面上不能出現（ADR-0363 PR 2b）
+export const FAKE_KEY_IN_OUTPUT = `sk-${"e2e0".repeat(8)}`;
+
 // 假模型看使用者訊息裡的標記決定叫哪個工具，`:` 後面是檔名。
 const TOOL_REQUESTS: Record<string, { tool: string; args: (fileName: string) => object }> = {
   E2E_CALL_WRITE: { tool: "write", args: (path) => ({ scope: "personal", path, content: "x" }) },
@@ -122,6 +125,11 @@ const TOOL_REQUESTS: Record<string, { tool: string; args: (fileName: string) => 
   },
   // 讀不存在的檔：工具開始跑之後才失敗
   E2E_CALL_READ: { tool: "read", args: (path) => ({ scope: "personal", path }) },
+  // 在背景跑很久的指令（ADR-0363 PR 2b）：powershell 與 bash 都認得這兩個字；輸出裡有假金鑰
+  E2E_CALL_LONG_COMMAND: {
+    tool: "execute_command",
+    args: (word) => ({ command: `echo "${word} ${FAKE_KEY_IN_OUTPUT}"; sleep 300`, background: true }),
+  },
   // 少了必要參數 content
   E2E_CALL_BAD_WRITE: { tool: "write", args: (path) => ({ scope: "personal", path }) },
   // 路徑夾著看不見的字：審批卡要把它們畫成記號（ADR-0346）
@@ -254,6 +262,10 @@ export function paddedWriteRequest(fileName: string): string {
 
 export function readRequest(fileName: string): string {
   return `E2E_CALL_READ:${fileName} 請讀這個檔案`;
+}
+
+export function longCommandRequest(word: string): string {
+  return `E2E_CALL_LONG_COMMAND:${word} 請跑一條很久的指令`;
 }
 
 export function badWriteRequest(fileName: string): string {

@@ -43,7 +43,14 @@ def test_control_characters_cannot_hide_a_key_from_the_mask():
     assert "a1B2" not in shown
 
 
-def test_a_key_at_the_start_of_the_window_is_never_shown():
-    """很長的一行：視窗切到金鑰中間時，露出來的那段離結尾很遠，不會顯示."""
-    shown = last_line(KEY + "z" * (READ_CHARS - 20))
-    assert shown == "z" * SHOWN_CHARS
+@pytest.mark.parametrize(
+    ("after", "line"),
+    [("z" * (READ_CHARS - 20), "z" * SHOWN_CHARS), (" " * (READ_CHARS - 20), None)],
+)
+def test_half_a_key_at_the_start_of_the_window_is_never_shown(after: str, line: str | None):
+    """只看結尾一段：視窗切到金鑰中間，半截對不上樣式，也不能顯示（後面全是空白也一樣）."""
+    assert last_line(KEY + after) == line
+
+
+def test_half_a_key_at_the_end_of_a_long_command_is_never_shown():
+    assert shown_command("run" + " " * (READ_CHARS - 13) + KEY) == "run"

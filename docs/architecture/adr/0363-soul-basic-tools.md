@@ -1,11 +1,12 @@
 # ADR-0363：靈魂的基本工具做得到、做得準（第一批）
 
-- 狀態：🚧 實作中（PR 1 改檔與搜尋、PR 2a 指令可以跑久；後面的 PR 各補一節）
+- 狀態：🚧 實作中（PR 1 改檔與搜尋、PR 2a 指令可以跑久、PR 2b 看得到背景指令；後面的 PR 各補一節）
 - 日期：2026-12-20
 - 決策者：維護者（總覽板第 275 項定標準與順序、第 278 項核准第一批計畫）
 - 相關：修訂 [ADR-0119](0119-unified-tool-interface-redesign.md)（檔案動詞）；[ADR-0292](0292-hooks.md)、[ADR-0293](0293-agent-folders-no-follow.md)（不跟隨連結，決定不變）；[ADR-0255](0255-personal-drive-catalog.md)（系統資料夾拒寫，多兩個動作）
 - 修訂（PR 2a）：[ADR-0125](0125-long-running-command-monitor.md)（前景 30 秒、背景 600 秒的上限）、[ADR-0272](0272-iso-c2-agent-command-isolation-and-executor.md)（執行器一律 900 秒）、[ADR-0332](0332-dedicated-project-space.md)（刪除或改指專案時不停指令）、[ADR-0333](0333-subagent-project-commands.md)、[ADR-0341](0341-git-visible-and-usable.md)（已知限制裡的秒數）
 - 影響範圍（PR 2a）：ToukaProxy 新 `services/running_commands.py`、`utils/command_limits.py`・`command_output_buffer.py`・`user_access.py`、`services/command_ownership.py`；`tools/terminal.py`・`mission_tools.py`・`git_write_tool.py`、`sandbox_kernel/launcher.py`・`landlock.py`、`services/git_write.py`、`services/isolation/`（`executor_session.py`・`executor_server.py`・`executor_client.py`・`runners.py`・`home_wipe.py`・`project_binding.py`）、`services/auth_service.py`・`identity_router.py`・`process_registry.py`、`routers/ui_sessions.py`・`proxy.py`・`system.py`・`heartbeat.py`、`services/sns_gateway.py`
+- 影響範圍（PR 2b）：ToukaProxy 新 `services/background_commands.py`、`utils/command_preview.py`，`services/command_ownership.py`（`shown_in`）、`tools/terminal.py`、`routers/ui_sessions.py`、`models/session_activity.py`；ToukaChat 新 `hooks/useBackgroundCommands.ts`、`components/chat/BackgroundCommandsDock.tsx`。修訂 [ADR-0300](0300-session-activity-sidebar.md)（工作狀態多一欄）。
 - 影響範圍（PR 1）：ToukaMemory `tools/core_file_ops.py`、新 `tools/file_op_args.py`・`file_text.py`・`file_journal.py`・`file_search.py`、`utils/no_follow.py`、`protocols.py`、`services/personal_catalog.py`；ToukaProxy `tools/file_verbs.py`・`project_tools.py`・`vault_tools.py`、`services/resource_manager.py`；直接依賴 `regex`
 
 ## 背景
@@ -91,7 +92,17 @@
 23. 畫面上的即時輸出最快每 0.5 秒送一次、每次最多最後 8 KB。以前每一行送一個事件，話多的指令會把一則回覆的 5 萬個片段用完，整則回覆以錯誤結束。
 24. 一次讀 64 KB，不靠換行切。以前一行超過 64 KB 會出錯，而且行程沒收掉。
 
+## 決定（PR 2b：看得到背景指令）
+
+25. **列在最新訊息下面**（任務清單下方），沒有就不顯示：指令前 200 字、開始時間、還在跑或等核准、最後一行輸出，每條一個「停止」。子代理開的列在派它的那段對話。
+26. **不另開計時器。** 每 8 秒一次的工作狀態查詢多回「哪些對話有」（`commands`，只有編號），開著的那段對話有時才去讀內容。
+27. **只有看得到這段對話的人讀得到、停得掉**，和停止整段對話同一個判斷。對話查不到（無痕、還沒存過）一律 403，無痕對話的指令連編號都不回。
+28. **先遮金鑰再截短**，指令與輸出都遮；控制字元先拿掉，免得把金鑰切開、對不上樣式。
+29. 停掉一條回剩下的清單；已經結束的當成停好了。靈魂下次查這條時，看得到是使用者停的。
+
 ## 沒選的做法
+
+- **把指令內容直接放進工作狀態查詢**（PR 2b）：每 8 秒、每個分頁都帶著全部對話的內容，管理員還會收到別人的。
 
 - **指令登記後重讀資料庫逐項核對**（PR 2a 計畫原本的寫法）：要在同一處查專案、對話、帳號、主人，登出只記到整秒、分不出先後；改成序號之後只比對記憶體，也沒有同一秒的問題。
 - **在每個端點各自接「停掉指令」**：改密碼就有兩條路、停權與刪除又各一條，漏一條就是洞。
@@ -105,7 +116,8 @@
 
 ## 已知限制
 
-- 切回 Manual、撤銷授權清單、人離開，都不停掉已經在跑的指令（PR 2a）。回覆還在進行時按停止；回覆結束後，目前只能叫靈魂停、刪對話或登出所有地方，清單和停止鈕在 PR 2b 補。
+- 切回 Manual、撤銷授權清單、人離開，都不停掉已經在跑的指令（PR 2a）。要停的話按那一條的「停止」（PR 2b）。
+- 背景指令最多晚 8 秒才出現在畫面上；無痕對話不列，只能按停止或叫靈魂停。編輯器擴充不查工作狀態，也不顯示（PR 2b）。
 - 存心搗亂的指令可以佔住執行器：行程數（512）、記憶體與連線是全部人共用的；不停產生改過標記的行程，會讓跑過指令的人在那段時間刪不了靈魂、登記不了專案（寧可不清也不誤報；執行器的 log 會寫 `changed the mark`）。以前十幾分鐘就自己結束，現在最長 8 小時；重開執行器就全部收掉。
 - 不停換 pid 的行程（生了子行程就馬上結束），執行器殺不到，要等它停下來；清 HOME 會照實擋下，但停止、登出這些不會另外說它還在。重開執行器就收掉。
 - 隔離內不能跑 32 位元程式；`prlimit --pid` 指定任何行程（包括自己）都會被拒絕，`ulimit` 照常。
@@ -130,6 +142,7 @@
 - `tests/unit/test_file_edit_safety.py`、`test_file_search.py`：走真的引擎，專案（直接 I/O）與個人空間（經 `ResourceManager`）各跑一次，比的是位元組。
 - PR 2a（在真執行器驗：改標記、不停換 pid、主執行緒先結束、別人一直留下行程、改別人的上限）：`tests/unit/test_long_running_commands_security.py`（每個入口停誰、停完才登記的時序、時限、同時數、輸出）、`test_running_commands_security.py`、`test_command_output_buffer.py`、`test_executor_server.py`；真執行器在 `test_isolation_linux.py` 與 `tests/docker/executor_check.py`。
 - `tests/zone_mutations.json`：檔案動詞改讀位元組，「讀檔跟隨連結」那一項跟著移到新的方法。
+- PR 2b：`tests/unit/test_command_preview_security.py`、`tests/proxy/test_ui_background_commands_security.py`；畫面 `BackgroundCommandsDock.test.tsx`；實際驗證 `ToukaChat/e2e-real/background-commands.spec.ts`（真的開行程、停掉）。
 
 ## 回復
 

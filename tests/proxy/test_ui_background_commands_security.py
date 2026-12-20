@@ -50,13 +50,15 @@ def client(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
     monkeypatch.setattr(AuthService, "get_user_by_id", lambda _self, user_id: USERS.get(user_id))
     monkeypatch.setattr(session_service, "session_binding", AsyncMock(side_effect=SESSIONS.get))
     terminal.reset_async_state_for_test()
-    terminal._ASYNC_RESULTS.update({
-        "run1": _record(("s-alice", "Alice")),
-        "wait1": _record(("s-alice", "Alice"), status="approval_pending", output=None),
-        "done1": _record(("s-alice", "Alice"), status="done"),
-        "bob1": _record(("s-bob", "Bob"), agent_id="Bob"),
-        "secret1": _record(None),
-    })
+    terminal._ASYNC_RESULTS.update(
+        {
+            "run1": _record(("s-alice", "Alice")),
+            "wait1": _record(("s-alice", "Alice"), status="approval_pending", output=None),
+            "done1": _record(("s-alice", "Alice"), status="done"),
+            "bob1": _record(("s-bob", "Bob"), agent_id="Bob"),
+            "secret1": _record(None),
+        }
+    )
     with TestClient(app) as test_client:
         try:
             yield test_client
