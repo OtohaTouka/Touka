@@ -71,9 +71,9 @@ class AutoRunItem:
         return self.rel, self.opened
 
     @property
-    def order(self) -> tuple[int, str]:
-        """顯示的順序。"""
-        return self.rank, self.rel.casefold()
+    def order(self) -> tuple[bool, int, str]:
+        """顯示的順序。沒列完的設定永遠不算看過，排最後才不會一直擋著別的。"""
+        return bool(self.more), self.rank, self.rel.casefold()
 
 
 def shown_items(items: Iterable[AutoRunItem]) -> list[AutoRunItem]:
@@ -254,14 +254,17 @@ class _Walk:
             rank = min((one for one in ranks if one is not None), default=None)
             if rank is not None:
                 works_in = None
-                folded = [part.casefold() for part in seen_as[-1]]
-                if rank <= RANK_REPO and folded[-1] in SETTINGS_FILES:
-                    works_in = parts[: folded.index(GIT_FOLDER)]
+                if rank <= RANK_REPO and name.casefold() in SETTINGS_FILES:
+                    # 自己就在 .git 裡的從最裡面那一個算，不然從當成 .git 的資料夾算
+                    inner = [at for at, part in enumerate(parts) if part.casefold() == GIT_FOLDER]
+                    works_in = parts[: inner[-1] if inner else self.repos[0]]
                 self._keep(path, parts, info, rank, works_in)
-            if is_secret_name(name):
+        if self.opened is None:
+            # 這兩類只有開放前給人看
+            if not info.is_dir and is_secret_name(name):
                 self._listed(self.secrets, rel)
-        if any(is_hidden_character(c) or is_misleading_character(c) for c in name):
-            self._listed(self.odd, rel)
+            if any(is_hidden_character(c) or is_misleading_character(c) for c in name):
+                self._listed(self.odd, rel)
         if not info.is_dir and rank is None:
             return
         if self.opened is not None:
@@ -326,7 +329,12 @@ class _Walk:
         """設定裡要給人看的行，與沒列出來的有幾行；指到這個資料夾裡的先記著。"""
         lines: list[tuple[str, bool]] = []
         more = 0
-        for key, value in unusual_settings(data.decode("utf-8", "replace")):
+        settings = list(unusual_settings(data.decode("utf-8", "replace")))
+        bases = [parts[:-1], works_in]
+        if trees := [value for key, value in settings if key == "core.worktree"]:
+            # hook 改從那裡算起；指到最上層或外面的，從最上層算
+            bases += points_to(trees[-1], self.root, bases[:1])[0] or [()]
+        for key, value in settings:
             text = f"{key} = {value}"
             if len(lines) == MAX_SETTING_LINES:
                 more += 1
@@ -335,9 +343,12 @@ class _Walk:
                 lines.append((text[:MAX_LINE_CHARS], True))
                 more += 1
             else:
-                inside, beyond = points_to(value, self.root, (parts[:-1], works_in))
+                inside, beyond = points_to(value, self.root, bases)
                 lines.append((text, beyond))
-                self.leads += [(one, key.startswith("include"), works_in) for one in inside]
+                # 工作資料夾、別的倉庫不整個列出來：裡面的倉庫自己認得出來
+                if not key.endswith((".worktree", "url")) or "::" in value:
+                    self._spend(len(inside) * _ITEM_CHARS)
+                    self.leads += [(one, key.startswith("include"), works_in) for one in inside]
             self._spend(len(text))
         return tuple(lines), more
 
@@ -347,24 +358,22 @@ class _Walk:
         """設定指到的檔與資料夾也要看。走訪時已經確認過這個資料夾裡沒有連結。"""
         while self.leads:
             asked, as_settings, works_in = self.leads.pop()
-            parts = self._spelled(asked)
-            if parts:
+            for parts in self._spelled(asked):
                 self._led_to(parts, works_in if as_settings else None)
 
-    def _spelled(self, asked: tuple[str, ...]) -> tuple[str, ...]:
-        """磁碟上的寫法；不在就是空的。設定寫錯大小寫、指到不存在的檔都很常見，不算看不完。"""
-        parts: tuple[str, ...] = ()
+    def _spelled(self, asked: tuple[str, ...]) -> list[tuple[str, ...]]:
+        """磁碟上的寫法，長得一樣的可能不只一個；設定指到不存在的檔很常見，不算看不完。"""
+        found: list[tuple[str, ...]] = [()]
         for wanted in asked:
-            self._beat()
-            try:
-                names = self.fs.children(join(self.root, *parts))
-            except OSError:
-                return ()
-            found = [name for name in names if name.casefold() == wanted.casefold()]
-            if not found:
-                return ()
-            parts = (*parts, found[0])
-        return parts
+            here, found = found, []
+            for parts in here:
+                self._beat()
+                try:
+                    names = self.fs.children(join(self.root, *parts))
+                except OSError:
+                    continue
+                found += [(*parts, one) for one in names if one.casefold() == wanted.casefold()]
+        return found
 
     def _led_to(self, start: tuple[str, ...], works_in: tuple[str, ...] | None) -> None:
         def visit(path: str, rel: str) -> list[str]:
@@ -388,6 +397,19 @@ class _Walk:
             return self._trying(key[0], look)
 
         walk(join(self.root, *start), visit)
+
+
+def tried[T](work: Callable[[], T]) -> tuple[T | None, Refused | None]:
+    """做一件走訪的事；做不成的回原因，不往外丟。"""
+    try:
+        return work(), None
+    except Refused as exc:
+        return None, exc
+    except OSError:
+        return None, Refused("unreadable")
+    except Exception:
+        logger.exception("looking through a folder failed")
+        return None, Refused("internal")
 
 
 class ScanJob:
@@ -430,20 +452,10 @@ class ScanJob:
             self._seen = seen
 
     def _run(self) -> None:
-        try:
-            result = self._scan(cancelled=self._cancel.is_set, progress=self._note)
-        except Refused as exc:
-            refused = exc
-        except OSError:
-            refused = Refused("unreadable")
-        except Exception:
-            logger.exception("scanning a folder failed")
-            refused = Refused("internal")
-        else:
-            with self._lock:
-                if isinstance(result, ScanResult):
-                    self._seen = result.entries_seen
-                self._result = result
-            return
+        result, refused = tried(
+            lambda: self._scan(cancelled=self._cancel.is_set, progress=self._note)
+        )
         with self._lock:
-            self._refused = refused
+            if isinstance(result, ScanResult):
+                self._seen = result.entries_seen
+            self._result, self._refused = result, refused

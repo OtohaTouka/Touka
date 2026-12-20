@@ -544,7 +544,7 @@ def drive_type(anchor: str) -> str:
 
 
 def drives_without_permissions() -> list[str]:
-    """記不住權限的磁碟代號。網路磁碟不看：可能卡住，籠子也沒有那個網路的權利。"""
+    """記不住權限的磁碟代號。網路磁碟不看：可能卡住，籠子也沒有那個網路的權利；光碟寫不進去。"""
     kernel32 = ctypes.WinDLL("kernel32")
     kernel32.SetThreadErrorMode.argtypes = (wintypes.DWORD, ctypes.POINTER(wintypes.DWORD))
     kernel32.SetThreadErrorMode.restype = wintypes.BOOL
@@ -553,7 +553,7 @@ def drives_without_permissions() -> list[str]:
     found = []
     for drive in os.listdrives():
         with contextlib.suppress(OSError):
-            if drive_type(drive) != "remote" and not keeps_permissions(drive):
+            if drive_type(drive) not in ("remote", "cdrom") and not keeps_permissions(drive):
                 found.append(drive)
     return found
 

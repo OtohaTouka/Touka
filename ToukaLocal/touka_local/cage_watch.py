@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Final
 
 from touka_local.cages import CLOSING
 from touka_local.errors import Refused
-from touka_local.executable_scan import MAX_EXEC_SCAN_ENTRIES, accepted, shown_items
+from touka_local.executable_scan import MAX_EXEC_SCAN_ENTRIES, accepted, shown_items, tried
 from touka_local.rules import RANK_QUIET
 
 if TYPE_CHECKING:
@@ -36,7 +36,7 @@ _RETRY_SECONDS: Final = _MINUTE
 # 連續幾次看不完就停用；一次最多看多久
 _MISSES: Final = 3
 _LOOK_SECONDS: Final = 30 * _MINUTE
-# 過了期限還沒停下來的：真的卡在 Windows 裡
+# 過了期限還沒停下來的：卡在 Windows 裡，占著檔不放的程式做得到
 _STUCK_SECONDS: Final = _LOOK_SECONDS + 5 * _MINUTE
 # 還沒看過之前，同一個資料夾最多多久通知一次
 _TELL_SECONDS: Final = 60 * _MINUTE
@@ -48,7 +48,6 @@ WORD_TIDYING: Final = "tidying"
 WORD_STOPPED: Final = "stopped"
 WORD_NEW: Final = "new"
 WORD_FILLING: Final = "filling"
-WORD_STUCK: Final = "stuck"
 # 要人看的分四類
 NEW: Final = "new"
 CHANGED: Final = "changed"
@@ -135,6 +134,9 @@ class CageWatch:
                 self._tell(state)
             events, self._events = self._events, []
         for state in states:
+            if state.since is not None and self._clock() - state.since > _STUCK_SECONDS:
+                # 那條執行緒不會回來說看不完；程式停掉，占著的就放開了
+                self._stop(state.cage, Refused("too_slow"))
             running, ended = self._used(state.cage.name)
             if self._is_due(state, ended, running=running):
                 state.since = self._clock()
@@ -159,29 +161,25 @@ class CageWatch:
 
     def _work(self, state: _State, ended: int) -> None:
         cage, deadline = state.cage, self._clock() + _LOOK_SECONDS
-        scan, base, problem = None, {}, None
-        if self._still(cage):
-            try:
-                found = self._look(cage, cancelled=lambda: self._clock() > deadline)
-                # 看完才讀：看的途中人按了「看過了」，不再問一次
-                base, scan = self._records.load_baseline(cage.path), found
-            except Refused as exc:
-                problem = exc
-            except OSError:
-                problem = Refused("unreadable")
-            except Exception:
-                logger.exception("looking through a folder that runs programs failed")
-                problem = Refused("internal")
-        if not self._still(cage):
+
+        def look() -> bool:
+            if not self._still(cage):
+                return False
+            scan = self._look(cage, cancelled=lambda: self._clock() > deadline)
             # 拿掉了，或根目錄不在、被換過：看到的不是它的，也不算看不完
-            scan = problem = None
+            if not self._still(cage):
+                return False
+            with self._lock:
+                # 看完才讀、比完才放：途中人按了「看過了」，不再問一次
+                self._compare(state, scan, self._records.load_baseline(cage.path))
+            return True
+
+        done, problem = tried(look)
+        if not self._still(cage):
+            problem = None
         with self._lock:
-            state.at, state.ended, state.again = self._clock(), ended, scan is None
-            if scan is not None:
-                state.misses = 0
-                self._compare(state, scan, base)
-            elif problem is not None:
-                state.misses += 1
+            state.at, state.ended, state.again = self._clock(), ended, not done
+            state.misses = 0 if done else state.misses + (problem is not None)
             state.since = None
         if problem is not None and state.misses >= _MISSES:
             self._stop(cage, problem)
@@ -208,8 +206,6 @@ class CageWatch:
         state.gone = {item.mark: item for item in left}
         state.pending, state.known, state.entries = now, set(base), scan.entries_seen
         state.told &= now.keys() | state.gone.keys()
-        if now:
-            logger.info("%d new or changed files that run by themselves", len(now))
 
     # --- 給人看的 ---
 
@@ -241,10 +237,7 @@ class CageWatch:
                 return WORD_STOPPED if path in self._stopped else None
             if state.pending or state.gone:
                 return WORD_NEW
-            if state.entries > NEARLY_FULL:
-                return WORD_FILLING
-            stuck = state.since is not None and self._clock() - state.since > _STUCK_SECONDS
-            return WORD_STUCK if stuck else None
+            return WORD_FILLING if state.entries > NEARLY_FULL else None
 
     def why_stopped(self, path: str) -> tuple[str, str] | None:
         """給人看停用的原因（代碼, 相對路徑）；看過就不再有記號。"""
@@ -270,7 +263,8 @@ class CageWatch:
 
     def accept(self, finding: Finding) -> bool:
         """人按了「看過了」：只有畫面上的算。已經拿掉或重新開放過的不算，回 False。"""
-        gone = accepted(finding.kinds[GONE])
+        # 不見的不進基準，沒列完的也按得掉
+        gone = {item.mark: item.sha256 for item in finding.kinds[GONE]}
         seen = accepted(i for kind, items in finding.kinds.items() if kind != GONE for i in items)
         if not self._grants.accept_baseline(finding.cage, seen):
             return False
@@ -325,9 +319,5 @@ class DriveWatch:
         return new
 
     def _work(self) -> None:
-        try:
-            self._found = self._look()
-        except OSError:
-            logger.exception("looking at the drives failed")
-        finally:
-            self._working = False
+        found, _problem = tried(self._look)
+        self._found, self._working = found or [], False

@@ -231,12 +231,12 @@ def test_a_settings_file_not_shown_in_full_says_how_to_end_it() -> None:
     assert "拿掉這個資料夾" in text
 
 
-def test_more_than_the_opening_list_shows_is_shown_again_afterwards() -> None:
+def test_more_than_the_opening_list_shows_is_said() -> None:
     many = tuple(_item(f"{number:03}.lnk") for number in range(MAX_SHOWN_PER_KIND + 1))
     text = exec_scan_text(_scan(auto_run=many))
     assert "199.lnk" in text
     assert "200.lnk" not in text
-    assert "另有 1 筆，開放後會再請你看" in text
+    assert "另有 1 筆沒有列出來" in text
 
 
 def test_only_kinds_with_something_are_listed() -> None:

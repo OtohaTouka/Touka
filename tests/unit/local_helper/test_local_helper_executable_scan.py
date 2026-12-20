@@ -270,6 +270,102 @@ def test_what_a_git_setting_points_to_is_seen_too(fs) -> None:
     assert result.entries_seen == _scan(fs).entries_seen == 10
 
 
+def test_every_name_that_looks_the_same_is_followed(fs) -> None:
+    """只看第一個的話，放一個長得一樣的當幌子，git 真的會跑的那個就沒有人看。"""
+    other = ".hus\u212ay"
+    fs.add_file(f"{ROOT}\\x\\.git\\config", f"[core]\nhooksPath = {other}\n".encode())
+    fs.add_file(f"{ROOT}\\x\\.husky\\pre-commit")
+
+    class Twins(Fs):
+        """假檔案系統分不出這兩個名稱：第二個借第一個的內容。"""
+
+        def __getattr__(self, name):
+            return lambda path, *rest: getattr(fs, name)(path.replace(other, ".husky"), *rest)
+
+        def children(self, path: str) -> list[str]:
+            names = fs.children(path.replace(other, ".husky"))
+            return [*names, other] if ".husky" in names else names
+
+    assert set(_rels(_scan(Twins(fs)))) == {
+        "x\\.git\\config",
+        "x\\.husky\\pre-commit",
+        f"x\\{other}\\pre-commit",
+    }
+
+
+@pytest.mark.parametrize("top", ["", "a\\", "a\\.git\\b\\"])
+def test_a_repository_inside_another_works_in_its_own_folder(fs, top) -> None:
+    """外面那一層多放兩個空檔，不能讓裡面的設定被當成從外面算起。"""
+    for name in ("objects", "refs"):
+        fs.add_file(f"{ROOT}\\{name}")
+    fs.add_file(f"{ROOT}\\{top}x\\.git\\config", b"[core]\nhooksPath = .husky\n")
+    fs.add_file(f"{ROOT}\\{top}x\\.husky\\pre-commit")
+    assert f"{top}x\\.husky\\pre-commit" in _rels(_scan(fs))
+
+
+def test_a_submodule_is_not_listed_file_by_file(fs) -> None:
+    """git 自己寫的 core.worktree 指到整個子模組：只用來算 hook 在哪裡。"""
+    config = b"[core]\nworktree = ../../../../ext/lib\nhooksPath = .husky\n"
+    fs.add_file(f"{ROOT}\\.git\\modules\\ext\\lib\\config", config)
+    fs.add_file(f"{ROOT}\\ext\\lib\\readme.txt")
+    fs.add_file(f"{ROOT}\\ext\\lib\\.husky\\pre-commit")
+    assert set(_rels(_scan(fs))) == {
+        ".git\\modules\\ext\\lib\\config",
+        "ext\\lib\\.husky\\pre-commit",
+    }
+
+
+def test_a_work_tree_that_is_the_whole_folder_counts_too(fs) -> None:
+    fs.add_file(f"{ROOT}\\a\\b\\HEAD")
+    fs.add_file(f"{ROOT}\\a\\b\\commondir")
+    fs.add_file(f"{ROOT}\\a\\b\\config", b"[core]\nhooksPath = .husky\nworktree = ../..\n")
+    fs.add_file(f"{ROOT}\\.husky\\pre-commit")
+    assert ".husky\\pre-commit" in _rels(_scan(fs))
+
+
+def test_another_repository_a_setting_names_is_not_listed_file_by_file(fs) -> None:
+    """指到的倉庫自己就認得出來；用網址欄位跑指令的寫法照樣跟著看。"""
+    config = b'[remote "a"]\nurl = ../other\n[remote "b"]\nurl = ext::python run.py %S\n'
+    fs.add_file(f"{ROOT}\\.git\\config", config)
+    for rel in ("other\\readme.txt", "other\\.git\\hooks\\pre-push", "run.py"):
+        fs.add_file(f"{ROOT}\\{rel}")
+    assert set(_rels(_scan(fs))) == {".git\\config", "other\\.git\\hooks\\pre-push", "run.py"}
+
+
+def test_settings_folders_and_permissions_count_towards_the_limit(fs, monkeypatch) -> None:
+    monkeypatch.setattr(scan_module, "MAX_LIST_CHARS", 3_000)
+    fs.add_file(f"{ROOT}\\.git\\config", b"[a]\n" + b"x = -y\n" * 20)
+    assert _refused(fs) == ("too_much", "")
+    fs.add_file(f"{ROOT}\\.git\\config", b"[core]\nhooksPath = .husky\n")
+    assert len(_scan(fs).auto_run) == 1
+    for number in range(20):
+        fs.add_dir(f"{ROOT}\\.husky\\{number}")
+    assert _refused(fs) == ("too_much", "")
+    fs.add_file(f"{ROOT}\\.git\\config")
+    assert len(_scan(fs).auto_run) == 1
+    assert _refused(fs, opened=lambda _path: "to A") == ("too_much", "")
+
+
+def test_looking_for_where_settings_lead_can_be_stopped(fs) -> None:
+    fs.add_file(f"{ROOT}\\.git\\config", b"[core]\nhooksPath = a/b\n")
+    fs.add_dir(f"{ROOT}\\a")
+    asked: list[str] = []
+
+    class Counting(Fs):
+        def children(self, path: str) -> list[str]:
+            asked.append(path)
+            return fs.children(path)
+
+    assert _refused(Counting(fs), cancelled=lambda: asked.count(ROOT) > 1) == ("cancelled", "")
+
+
+def test_where_settings_lead_has_a_limit_too(fs, monkeypatch) -> None:
+    """很多短短的字，每一個都要記著去看：一樣算進額度。"""
+    monkeypatch.setattr(scan_module, "MAX_LIST_CHARS", 10_000)
+    fs.add_file(f"{ROOT}\\.git\\config", b"[a]\nb = " + b" ".join([b"%d" % n for n in range(60)]))
+    assert _refused(fs) == ("too_much", "")
+
+
 def test_settings_that_point_at_each_other_end(fs) -> None:
     fs.add_file(f"{ROOT}\\.git\\config", b"[include]\npath = ../a.cfg")
     fs.add_file(f"{ROOT}\\a.cfg", b"[include]\npath = b.cfg\npath = a.cfg\npath = .")
@@ -349,7 +445,12 @@ def test_hard_links_and_odd_names_are_fine_while_a_cage_can_write(fs) -> None:
     fs.add_file(f"{ROOT}\\model.bin", links=2)
     fs.add_file(f"{ROOT}\\git.bat", links=2)
     fs.add_file(f"{ROOT}\\aux")
-    assert _rels(_live(fs)) == ["git.bat"]
+    fs.add_file(f"{ROOT}\\a\u3000b.png")
+    fs.add_file(f"{ROOT}\\.env")
+    result = _live(fs)
+    assert _rels(result) == ["git.bat"]
+    # 這兩類只有開放前給人看；定期檢查也收的話，幾萬張圖就會用完額度
+    assert (result.odd_names, result.secrets) == ((), ())
 
 
 class Vanishing(Fs):

@@ -487,16 +487,11 @@ class GrantBook:
 
     def _may_run(self) -> list[str]:
         """可以跑的籠子：名單上有、能用，而且不在容器碰得到的地方。只看記憶體。"""
-        now, mounts = self._list, self._mounts
-        listed = [grant.path for grant in now.grants if grant.executable]
-        if mounts is None:
-            return []
+        mounts = self._mounts
         return [
             cage.name
-            for cage in now.cages
-            if cage.state == READY
-            and any(same_path(cage.path, path) for path in listed)
-            and not any(related(cage.path, root) for root in mounts.roots)
+            for cage in self.watched()
+            if mounts and not any(related(cage.path, root) for root in mounts.roots)
         ]
 
     def _closing(self, *paths: str) -> list[Cage]:

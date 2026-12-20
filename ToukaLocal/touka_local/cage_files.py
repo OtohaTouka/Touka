@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 from touka_local.cage_folder import LOOK, NAME_SURROGATE, READ, given_to_others, permission_table
 from touka_local.errors import InUse
-from touka_local.executable_scan import scan_folder
+from touka_local.executable_scan import MAX_EXEC_SCAN_ENTRIES, scan_folder
 from touka_local.fsops import EntryInfo, digest_of_parts
 
 if TYPE_CHECKING:
@@ -47,8 +47,8 @@ class CageFiles:
             return None
 
     def children(self, path: str) -> list[str]:
-        """資料夾裡的名稱。"""
-        return self._api.children(path)
+        """資料夾裡的名稱；太多的列到看得出太多就停，全部列出來會先用完記憶體。"""
+        return self._api.children(path, MAX_EXEC_SCAN_ENTRIES + 1)
 
     def read(self, path: str, limit: int) -> bytes:
         """讀檔案開頭。"""

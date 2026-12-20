@@ -83,8 +83,8 @@ class CageApi(Protocol):
     def open_item(self, path: str, how: str) -> AbstractContextManager[Item]:
         """打開一項，不跟隨連結。"""
 
-    def children(self, path: str) -> list[str]:
-        """資料夾裡的名稱；名稱再長、結尾是點的也列得到。"""
+    def children(self, path: str, limit: int | None = None) -> list[str]:
+        """資料夾裡的名稱，最多 ``limit`` 個；名稱再長、結尾是點的也列得到。"""
 
     def canonical(self, text: str) -> str:
         """SDDL 的標準寫法，才能逐字比對。"""

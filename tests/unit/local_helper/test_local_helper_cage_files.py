@@ -18,8 +18,10 @@ from test_local_helper_cage import (
     FakeApi,
     _inside,
 )
-from touka_local.cage_files import CageFiles
+from touka_local import cage_files as cage_files_module
+from touka_local.cage_files import CageFiles, look_inside
 from touka_local.cage_folder import new_cage_name, permission_table
+from touka_local.cages import Cage
 from touka_local.errors import InUse, Refused
 
 BAT = f"{COMFY}\\git.bat"
@@ -51,6 +53,24 @@ def test_what_a_handle_says_about_a_file(place) -> None:
     assert place.files.lstat(f"{COMFY}\\sub").is_dir
     assert place.files.lstat(f"{COMFY}\\gone") is None
     assert place.files.children(COMFY) == ["git.bat", "sub"]
+
+
+def test_the_way_you_wrote_the_folder_does_not_look_like_a_link(place) -> None:
+    """大小寫和磁碟上不同時，每一項真的位置都「不一樣」。"""
+    cage = Cage(new_cage_name(), COMFY.upper(), 7, 1)
+    for rel in ("", "git.bat", "sub"):
+        place.api.perms[_inside(rel)] = place.table.file
+    scan = look_inside(place.api, ME, cage, pathext=(".BAT",))
+    assert "git.bat" in [item.rel for item in scan.auto_run]
+
+
+def test_listing_stops_once_it_is_too_many(place, monkeypatch) -> None:
+    """幾百萬個名稱全部列出來才說太多的話，記憶體先用完。"""
+    monkeypatch.setattr(cage_files_module, "MAX_EXEC_SCAN_ENTRIES", 2)
+    for name in "abcde":
+        place.fs.add_file(f"{COMFY}\\{name}")
+    assert len(place.files.children(COMFY)) == 3
+    assert len(place.api.children(COMFY)) == 7
 
 
 def test_only_a_link_or_another_place_counts_as_a_link(place) -> None:

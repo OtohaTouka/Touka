@@ -729,11 +729,7 @@ class MainWindow:
         )
         # 定期檢查的結果（ADR-0353 PR 4e）
         self._watch_panel = WatchPanel(
-            root,
-            watch=watch,
-            drives=drives,
-            display=display,
-            dialogs=self._dialogs,
+            root, watch=watch, drives=drives, display=display, dialogs=self._dialogs
         )
         # 靈魂正在跑的程式，沒有的時候不見（ADR-0353 PR 4d）
         self._programs_panel = ProgramsPanel(
@@ -1054,11 +1050,9 @@ class MainWindow:
     def _make_exec(self) -> None:
         name = self._selected(self._grant_table)
         grant = next((g for g in self._grants.grants() if g.name == name), None)
-        if grant is None:
-            return
-        if grant.executable and self._grants.is_usable(grant):
+        if grant is not None and grant.executable and self._grants.is_usable(grant):
             self._say(refusal_text("already_executable"))
-        else:
+        elif grant is not None:
             # 停用了、還在整理、沒連上 Touka……都由開放前的檢查說是為什麼
             self._check_then_scan(grant.path)
 
@@ -1859,7 +1853,8 @@ def main() -> int:
             ready=cage_is_ready(cage_api, user),
             look=lambda cage, **more: look_inside(cage_api, user, cage, pathext=pathext, **more),
             used=runs.used,
-            clock=time.monotonic,
+            # 電腦睡著的時間不算：不然睡醒會以為檢查卡住了
+            clock=lambda: winapi.awake_seconds() or time.monotonic(),
             spawn=_spawn,
         ),
         drives=DriveWatch(

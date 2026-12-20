@@ -160,7 +160,7 @@ _REFUSALS: Final = {
     "too_deep": "資料夾包得太深（上限 128 層）",
     "too_much": "會自動執行的檔、名稱特別的或開放給別人的太多，列不完",
     "too_big": "會自動執行的檔或 git 設定太大，看不完",
-    "too_slow": "看了 30 分鐘還沒看完，請先把不用的大檔或檔案很多的資料夾搬走",
+    "too_slow": "看了 30 分鐘還沒看完：檔案太多、太大，或有程式占著不放",
     "cancelled": "已取消",
     "scan_changed": "檢查的時候裡面的東西變了，請再檢查一次",
     "records_readable": (
@@ -379,7 +379,7 @@ def _auto_run_lines(items: Iterable[AutoRunItem]) -> list[str]:
             lines.append(f"      {_framed(text, MAX_LINE_CHARS)}{mark}")
         if item.more:
             lines.append(
-                f"      這份設定長得不正常，至少還有 {item.more:,} 行沒有列出來，會一直請你看。"
+                f"      這份設定長得不正常，至少還有 {item.more:,} 行沒有列出來。"
                 "刪掉多的行，或拿掉這個資料夾。"
             )
     return lines or ["  沒有"]
@@ -389,9 +389,8 @@ def exec_scan_text(scan: ScanResult) -> str:
     """走訪結果：資料夾、看過幾項，四類各自列出（每類最多 ``MAX_SHOWN_PER_KIND`` 筆）。"""
     shown = shown_items(scan.auto_run)
     auto_run = _auto_run_lines(shown)
-    if len(scan.auto_run) > len(shown):
-        more = len(scan.auto_run) - len(shown)
-        auto_run.append(f"  …另有 {more:,} 筆，開放後會再請你看")
+    if more := len(scan.auto_run) - len(shown):
+        auto_run.append(f"  …另有 {more:,} 筆沒有列出來")
     groups = {
         "auto_run": auto_run,
         "secrets": _listed(list(scan.secrets)),
@@ -473,18 +472,17 @@ def cage_left_text(cage: Cage) -> str:
 
 WATCH_TITLE: Final = "可以跑程式的資料夾：檢查結果"
 WATCH_LABEL: Final = "看檢查結果"
-WATCH_NOTHING: Final = "這一列沒有要你看的檢查結果。"
+WATCH_NOTHING: Final = "這一列沒有要你看的。寫「快放滿了」的，裡面滿 20 萬項會停用，先刪掉一些。"
 WATCH_NOT_KEPT: Final = "沒有記下：這個資料夾剛拿掉或重新開放過，或紀錄存不進去。"
 WATCH_WORDS: Final = {
     cage_watch.WORD_TIDYING: STILL_TIDYING,
     cage_watch.WORD_STOPPED: "停用了",
     cage_watch.WORD_NEW: "有新東西要看",
     cage_watch.WORD_FILLING: "快放滿了",
-    cage_watch.WORD_STUCK: "檢查卡住了",
 }
 _WATCH_EVENTS: Final = {
     cage_watch.WORD_NEW: "「{name}」有新東西要你看：會用你的身分自動執行的檔，或開放給別人的。",
-    cage_watch.WORD_STOPPED: "「{name}」連續三次檢查不完，已經停用，裡面的程式也停了。",
+    cage_watch.WORD_STOPPED: "「{name}」一直檢查不完，已經停用，裡面的程式也停了。",
 }
 _WATCH_RULES: Final = (
     "下面這些檔會用你的身分自動執行或載入。剛裝了外掛或套件的話，多出一些很常見。\n"
@@ -520,7 +518,7 @@ def finding_text(finding: Finding) -> str:
 def finding_rest_text(finding: Finding) -> str:
     """按「看過了」會怎樣；沒顯示的不算看過。"""
     if not finding.hidden:
-        return "按「看過了」之後，上面這些不會再提醒；之後又變了會再說。"
+        return "按「看過了」之後，上面這些不會再提醒（沒列完的設定除外）；之後又變了會再說。"
     return (
         f"還有 {finding.hidden:,} 筆沒有顯示，按「看過了」會換下一批。"
         "不是你剛裝了很多東西的話，可以考慮拿掉這個資料夾。"
@@ -530,7 +528,7 @@ def finding_rest_text(finding: Finding) -> str:
 def watch_stopped_text(path: str, code: str, detail: str) -> str:
     """為什麼停用、接下來怎麼辦。"""
     return (
-        f"{display_safe(path)}\n連續三次檢查不完，所以停用了，裡面的程式也停了。\n"
+        f"{display_safe(path)}\n一直檢查不完，所以停用了，裡面的程式也停了。\n"
         f"原因：{_reason(code, detail)}\n\n"
         "處理好之後，在名單上選它按「改成可以跑程式」重新開放。"
         "那時的清單分不出哪些是新放的，要從頭看一遍。"

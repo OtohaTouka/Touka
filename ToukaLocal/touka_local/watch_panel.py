@@ -7,6 +7,7 @@ from tkinter import messagebox, ttk
 from typing import TYPE_CHECKING, Final
 
 from touka_local.approval import APPROVE_DELAY_SECONDS
+from touka_local.executable_scan import tried
 from touka_local.view import (
     APPROVAL_WINDOW_WIDTH,
     WATCH_NOT_KEPT,
@@ -60,10 +61,7 @@ class FindingWindow:
         self.window.after(delay, lambda: self.seen.configure(state="normal"))
 
     def _accept(self) -> None:
-        try:
-            kept = self._watch.accept(self._finding)
-        except OSError:
-            kept = False
+        kept, _problem = tried(lambda: self._watch.accept(self._finding))
         following = self._watch.finding(self._finding.cage.path)
         if not kept:
             self.status.configure(text=WATCH_NOT_KEPT)

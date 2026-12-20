@@ -18,16 +18,20 @@ if TYPE_CHECKING:
 # git 只讀這兩個名稱的設定
 SETTINGS_FILES: Final = frozenset({"config", "config.worktree"})
 _SHAPES: Final = (frozenset({"objects", "refs"}), frozenset({"head", "commondir"}))
-_SECTION: Final = re.compile(r'\[\s*([^\s\]"]+)\s*(?:"((?:[^"\\]|\\.)*)")?\s*\]')
-_CONTINUED: Final = re.compile(r"\\\r?\n")
-_PIECE: Final = re.compile(r"\\(.)|(.)")
-_ESCAPES: Final = {"n": "\n", "t": "\t", "b": ""}
+# 這兩個都寫成不回頭的：一行可以很長，回頭算的話 Python 整個程式會停在那裡
+_SECTION: Final = re.compile(r'\s*+\[\s*+([^\s\]"]++)\s*+(?:"((?:[^"\\]|\\.)*+)"\s*+)?\]')
+# git 算的一行：反斜線接下一行，註解裡的不算；只有 LF 換行
+_LINE: Final = re.compile(
+    r'(?:[^"\\#;\n]++|\\(?:\r?\n|.)?|"(?:[^"\\\n]++|\\(?:\r?\n|.)?)*+"?)*+(?:[#;].*+)?'
+)
+_PIECE: Final = re.compile(r"\\(\r?\n|.)|(.)")
+_ESCAPES: Final = {"n": "\n", "t": "\t", "b": "", "\n": "", "\r\n": ""}
 _SITE: Final = re.compile(r"(https|ssh)://.*|git@[\w.-]+:.*")
-# git 自己會寫、看了也沒有用的：要整個鍵都對，值也要對。不認得的一律列給人看，漏列比較危險
+# git、gh、VS Code 自己會寫、看了沒有用的：整個鍵都要對，值也要對。不認得的一律列：漏列比較危險
 _HARMLESS: Final = re.compile(
     r"core\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|autocrlf|eol|longpaths)"
-    r"|remote\.\*\.fetch|submodule\.\*\.active|branch\.\*\.(merge|rebase)|user\.(name|email)"
-    r"|lfs\.repositoryformatversion"
+    r"|remote\.\*\.(fetch|gh-resolved)|branch\.\*\.(merge|rebase|(vscode|gh)-merge-base)"
+    r"|submodule\.\*\.active|user\.(name|email)|lfs\.repositoryformatversion"
 )
 _HARMLESS_VALUES: Final = {
     "core.symlinks": re.compile("false"),
@@ -37,6 +41,9 @@ _HARMLESS_VALUES: Final = {
     "submodule.*.url": _SITE,
     "branch.*.remote": re.compile(r"[\w.-]+"),
 }
+# Windows 會當成別的名稱的寫法（短檔名、串流、結尾的點或空白）：不知道真的指到哪裡
+_REWRITTEN: Final = re.compile(r"~[0-9]|:|[. ](\\|$)")
+_ELSEWHERE: Final = re.compile(r"-|[\w+.-]{2,}:\\|[\w.-]+@[\w.-]+:")
 # Git Bash 的寫法：/d/x 就是 D:\x
 _SHELL_DRIVE: Final = re.compile(r"\\([A-Za-z])(\\.*)")
 
@@ -50,17 +57,18 @@ def is_git_folder(names: Iterable[str]) -> bool:
 def unusual_settings(text: str) -> Iterator[tuple[str, str]]:
     """一份 git 設定裡，不是常見無害的每一行（完整的鍵、值）。"""
     section, inner = "", ""
-    for raw in _CONTINUED.sub("", text).splitlines():
-        line = raw.strip()
-        while (found := _SECTION.match(line)) is not None:
+    for whole in _LINE.findall(text):
+        start = 0
+        while (found := _SECTION.match(whole, start)) is not None:
             section, _dot, inner = found[1].lower().partition(".")
             if found[2] is not None:
                 inner = re.sub(r"\\(.)", r"\1", found[2])
-            line = line[found.end() :].strip()
+            start = found.end()
+        line = whole[start:].lstrip()
         if not line or line[0] in "#;":
             continue
         name, _equals, written = line.partition("=")
-        name, value = name.strip().lower(), _unquoted(written.strip())
+        name, value = name.strip().lower(), _unquoted(written)
         kind = f"{section}.*.{name}" if inner else f"{section}.{name}"
         harmless = _HARMLESS_VALUES.get(kind)
         if not (_HARMLESS.fullmatch(kind) or (harmless and harmless.fullmatch(value))):
@@ -95,7 +103,7 @@ def points_to(
     words = dict.fromkeys((value, *value.split()))
     for word in words:
         text = word.lstrip("!").strip("'\"").replace("/", "\\")
-        if not text or text.startswith("-") or re.match(r"[^\\]{2,}:", text):
+        if not text or _ELSEWHERE.match(text):
             # 選項，或網址與 git@主機: 這類
             continue
         drive = _SHELL_DRIVE.fullmatch(text)
@@ -108,6 +116,7 @@ def points_to(
             if is_plain_absolute(place)
             and is_same_or_inside(place, root)
             and not same_path(place, root)
+            and not _REWRITTEN.search(place[len(root) :])
         ]
         inside += found
         beyond = beyond or not found

@@ -144,6 +144,19 @@ def test_a_file_being_deleted_counts_as_gone(place) -> None:
         _winapi.CloseHandle(second)
 
 
+def test_two_folders_that_look_the_same_are_both_followed(place) -> None:
+    other = ".hus\u212ay"
+    place.put(".git/config", f"[core]\nhooksPath = {other}\n".encode())
+    place.put(".husky/pre-commit", b"1")
+    place.put(f"{other}/pre-commit", b"2")
+    found = place.scan(place.files, opened=lambda _path: "").auto_run
+    assert {item.rel for item in found} == {
+        ".git\\config",
+        ".husky\\pre-commit",
+        f"{other}\\pre-commit",
+    }
+
+
 def test_a_folder_opened_to_everyone_is_noticed(place) -> None:
     place.put("sub/x")
     with place.api.open_item(str(place.root / "sub"), CHANGE) as item:
@@ -156,3 +169,10 @@ def test_listing_a_folder_keeps_only_the_names(place) -> None:
     place.put("sub/dot.")
     place.put("sub/aux")
     assert sorted(place.files.children(str(place.root / "sub"))) == ["aux", "dot."]
+    assert len(place.api.children(str(place.root / "sub"), 1)) == 1
+
+
+def test_a_path_too_long_for_windows_is_not_mistaken_for_gone(place) -> None:
+    with pytest.raises(OSError) as caught:
+        place.files.lstat(str(place.root) + "\\d" * 20_000)
+    assert not isinstance(caught.value, FileNotFoundError)

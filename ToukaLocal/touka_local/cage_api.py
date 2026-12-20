@@ -10,6 +10,7 @@ import ctypes
 import os
 from contextlib import contextmanager
 from ctypes import wintypes
+from itertools import islice
 from typing import TYPE_CHECKING, Any, Final
 
 from touka_local.cage_folder import CHANGE, CHECK, HOLD, LOOK, READ
@@ -195,7 +196,8 @@ class WindowsCageApi:
         access, share, options = OPEN_MODES[how]
         size = len((_NT_PREFIX + path).encode("utf-16-le", "surrogatepass"))
         if size > _MAX_NAME_BYTES:
-            raise ctypes.WinError(_ERROR_NAME_TOO_LONG)
+            # 不用 WinError：這個代碼會變成「找不到」，被當成剛好不見了
+            raise OSError(_ERROR_NAME_TOO_LONG, "the path is too long")
         name = _UnicodeString(size, size, _NT_PREFIX + path)
         wanted = _ObjectAttributes(
             ctypes.sizeof(_ObjectAttributes), None, ctypes.pointer(name), _CASE_INSENSITIVE
@@ -214,11 +216,11 @@ class WindowsCageApi:
         finally:
             kernel32.CloseHandle(handle)
 
-    def children(self, path: str) -> list[str]:
+    def children(self, path: str, limit: int | None = None) -> list[str]:
         """資料夾裡的名稱。加了前綴，超長的路徑、結尾是點的名稱都照原樣。"""
         with os.scandir(_LONG_PREFIX + path) as found:
             # 只留名稱：每一項都帶著完整路徑的話，籠子做得出讓記憶體撐爆的資料夾
-            return [child.name for child in found]
+            return [child.name for child in islice(found, limit)]
 
     # --- 權限的文字 ---
 

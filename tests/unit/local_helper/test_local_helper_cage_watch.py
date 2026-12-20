@@ -14,7 +14,6 @@ from touka_local.cage_watch import (
     WORD_FILLING,
     WORD_NEW,
     WORD_STOPPED,
-    WORD_STUCK,
     WORD_TIDYING,
     CageWatch,
     DriveWatch,
@@ -157,13 +156,26 @@ def test_one_look_at_a_time_for_each_folder_and_they_do_not_wait_for_each_other(
     pc.tick()
     assert len(pc.work) == 2
     # 第一個一直沒回來，第二個照樣看
-    stuck = pc.work.pop(0)
+    pc.work.pop(0)
     pc.work.pop(0)()
-    assert pc.pass_time(DAY) == 1
-    assert pc.watch.word(COMFY) == WORD_STUCK
-    stuck()
+    pc.used[pc.book.watched()[1].name] = (False, 1)
+    assert pc.pass_time(5 * MINUTE) == 1
+
+
+def test_a_look_that_never_comes_back_stops_the_folder(pc) -> None:
+    """常駐的程式占著一個檔不放就能讓檢查停在那裡：停用它，占住就放開了。"""
     pc.tick()
-    assert pc.watch.word(COMFY) is None
+    stuck = pc.work.pop(0)
+    assert pc.pass_time(35 * MINUTE) == 0
+    assert (pc.states(), pc.events()) == ([READY], [])
+    pc.pass_time(1)
+    assert (pc.states() != [READY], pc.events()) == (True, [(WORD_STOPPED, "ComfyUI")])
+    assert pc.watch.why_stopped(COMFY) == ("too_slow", "")
+    # 後來才回來的不算數
+    stuck()
+    pc.settle()
+    pc.pass_time(DAY)
+    assert (pc.watch.word(COMFY), pc.events()) == (WORD_STOPPED, [])
 
 
 def test_no_new_thread_right_now_is_tried_again(pc) -> None:
@@ -265,6 +277,20 @@ def test_seeing_it_while_the_next_look_is_under_way_is_enough(pc) -> None:
     assert (pc.watch.finding(COMFY), pc.events()) == (None, [])
 
 
+def test_seeing_it_right_when_the_look_is_compared_is_enough(pc, monkeypatch) -> None:
+    """讀好基準、還沒比完的那一下按的也算：比的時候拿著鎖，按的人等它比完。"""
+    held: list[bool] = []
+    load = pc.records.load_baseline
+
+    def loading(path: str) -> Any:
+        held.append(pc.watch._lock.locked())
+        return load(path)
+
+    monkeypatch.setattr(pc.records, "load_baseline", loading)
+    pc.pass_time()
+    assert held == [True]
+
+
 def test_only_what_was_on_the_screen_counts_as_seen(pc, monkeypatch) -> None:
     monkeypatch.setattr(scan_module, "MAX_SHOWN_PER_KIND", 2)
     for name in ("a", "b", "c"):
@@ -299,6 +325,12 @@ def test_a_settings_file_not_shown_in_full_is_never_accepted(pc, monkeypatch) ->
     pc.events()
     pc.pass_time(DAY)
     assert pc.events() == []
+    # 畫面叫人去刪掉它：刪了之後按得掉
+    pc.drop(".git\\config")
+    pc.pass_time(DAY)
+    assert pc.rels("gone") == [".git\\config"]
+    assert pc.watch.accept(pc.watch.finding(COMFY))
+    assert pc.watch.finding(COMFY) is None
 
 
 @pytest.mark.parametrize("how", ["deleted", "put back"])
@@ -423,6 +455,27 @@ def test_after_you_look_the_next_one_notifies_right_away(pc) -> None:
     pc.used[pc.name] = (False, 1)
     pc.pass_time(5 * MINUTE)
     assert pc.events() == [(WORD_NEW, "ComfyUI")]
+
+
+def test_something_you_have_seen_that_changes_notifies_again(pc) -> None:
+    pc.put("a.lnk", b"1")
+    pc.pass_time()
+    pc.watch.accept(pc.watch.finding(COMFY))
+    pc.events()
+    pc.put("a.lnk", b"2")
+    pc.pass_time(DAY)
+    assert pc.events() == [(WORD_NEW, "ComfyUI")]
+
+
+def test_settings_never_shown_in_full_do_not_hide_what_comes_after(pc, monkeypatch) -> None:
+    """永遠不算看過的排在最後：不然下一批一直是它們，後面真的 hook 看不到。"""
+    monkeypatch.setattr(scan_module, "MAX_SETTING_LINES", 1)
+    monkeypatch.setattr(scan_module, "MAX_SHOWN_PER_KIND", 2)
+    for name in "abc":
+        pc.put(f"{name}\\.git\\config", b"[alias]\na = 1\nb = 2\n")
+    pc.put("z\\.git\\hooks\\pre-commit")
+    pc.pass_time()
+    assert pc.rels("new") == ["z\\.git\\hooks\\pre-commit", "a\\.git\\config"]
 
 
 def test_two_folders_notify_on_their_own(pc) -> None:

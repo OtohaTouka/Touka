@@ -43,7 +43,6 @@ from touka_local.cage_watch import (
     WORD_FILLING,
     WORD_NEW,
     WORD_STOPPED,
-    WORD_STUCK,
     WORD_TIDYING,
     Finding,
 )
@@ -2023,7 +2022,7 @@ def test_quiet_findings_only_change_the_row(watched) -> None:
 def test_every_word_has_its_own_text_on_the_row(watched) -> None:
     window, watch = watched
     said = []
-    for word in (None, WORD_STUCK, WORD_FILLING, WORD_NEW, WORD_STOPPED, WORD_TIDYING):
+    for word in (None, WORD_FILLING, WORD_NEW, WORD_STOPPED, WORD_TIDYING):
         watch.words = {} if word is None else {WATCHED: word}
         window._refresh_grants()
         said.append(_rows(window)[0][3])

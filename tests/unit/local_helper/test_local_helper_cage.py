@@ -170,8 +170,8 @@ class FakeApi:
         finally:
             self.held.remove(key)
 
-    def children(self, path: str) -> list[str]:
-        return self.fs.children(path)
+    def children(self, path: str, limit: int | None = None) -> list[str]:
+        return self.fs.children(path)[:limit]
 
     def canonical(self, text: str) -> str:
         return text
