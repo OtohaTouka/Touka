@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import React from 'react';
 import ArtifactView from '@/components/artifacts/ArtifactView';
+import { isIDE } from '@/lib/bridge';
 
 // 使用 vi.hoisted 確保變數在 mock 載入前已正確初始化
 const { mockArtifactsState } = vi.hoisted(() => {
@@ -42,7 +43,7 @@ vi.mock('@/lib/connections', () => ({
 
 // Mock bridge.ts
 vi.mock('@/lib/bridge', () => ({
-  bridgeApplyArtifact: vi.fn(() => Promise.resolve(false)), // 預設失敗以測試錯誤條
+  bridgeApplyArtifact: vi.fn(() => false), // 預設失敗以測試錯誤條
   isIDE: vi.fn(() => false),
 }));
 
@@ -54,6 +55,7 @@ vi.mock('@/lib/artifacts/mermaidSandbox', () => ({
 describe('ArtifactView (Frontend Sandbox Defense)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(isIDE).mockReturnValue(false);
     // 次序污染修復：mockArtifactsState 為共享可變物件，DA10/Markdown 測試會改寫它；
     // 隨機次序下（vitest sequence.shuffle）若 Markdown 先跑，iframe 測試就找不到
     // Web Artifact。每測試前重置為預設 web artifact，使所有測試自足、與次序無關。
@@ -143,7 +145,13 @@ describe('ArtifactView (Frontend Sandbox Defense)', () => {
     expect(rootDiv.className).not.toContain('bg-white');
   });
 
+  it('瀏覽器裡沒有「套用到專案」：後端沒有這個功能', () => {
+    render(<ArtifactView />);
+    expect(screen.queryByRole('button', { name: /套用到專案/ })).toBeNull();
+  });
+
   it('TDD-Red: renders close button with Lucide X icon when error status is active', async () => {
+    vi.mocked(isIDE).mockReturnValue(true);
     render(<ArtifactView />);
     
     // 點擊「套用到專案」以觸發錯誤（因為 mock 設為失敗；測試環境固定 zh-TW，按鈕文字走翻譯）

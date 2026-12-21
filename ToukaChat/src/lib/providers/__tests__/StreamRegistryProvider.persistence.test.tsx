@@ -227,6 +227,24 @@ describe('actual registry user-turn persistence barrier', () => {
     expect(change(h.sessions[0]).messages.messages[state.assistantMsgId])
       .toMatchObject({ content: 'part', generationStopped: true });
   });
+  // 後端遇到同一個靈魂的舊名字會留著原字串；本機寫成別的字串，剪裁之後就接不上（trim_graft 比 agent_id）
+  it.each([['ToukaSoulAlice', 'Alice', 'ToukaSoulAlice'], ['Bob', 'Alice', 'Alice'], [undefined, 'Alice', 'Alice']])(
+    '收尾存檔：原本綁 %s、這一輪用 %s，存成 %s', async (bound, model, expected) => {
+      h.sessions = [{ ...h.sessions[0], agent_id: bound }];
+      const { result } = renderHook(() => useStreamRegistry(), { wrapper });
+      await act(async () => { await result.current.startStream({ ...params(), model }); });
+      const state = result.current.getStream('s1')!;
+      const started = { type: 'touka_stream_started', session_id: 's1', stream_id: 'stream',
+        user_parent_id: state.tree.messages[state.assistantMsgId].parentId, assistant_node_id: state.assistantMsgId };
+      await act(async () => {
+        h.wire.mock.calls[0][5](started);
+        h.wire.mock.calls[0][2]('answer');
+        await h.wire.mock.calls[0][3]({ ...started, type: 'touka_stream_terminal', generation: 'completed',
+          persistence: { status: 'saved', representation: 'text', revision: 'text' } });
+      });
+      const change: SessionChange = h.complete.mock.calls[0][1];
+      expect(change(h.sessions[0]).agent_id).toBe(expected);
+    });
   // 自己中止算停止；網路錯誤不標（不知道後端有沒有跑完）
   it.each([['AbortError', true], ['TypeError', undefined]] as const)('onError %s marks stopped=%s', async (name, stopped) => {
     const { result } = renderHook(() => useStreamRegistry(), { wrapper });

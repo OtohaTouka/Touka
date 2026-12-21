@@ -40,6 +40,7 @@ import { buildApiHistory } from "@/lib/chat/buildApiMessage";
 import { GROUP_CHAT_ID } from "@/lib/chat/messageNavigation";
 import { renderChecksBefore } from "@/lib/artifacts/renderCheckResults";
 import { isSaved, isOldHomeRefused, unknownSave, parseBufferedStreamState, savedPastTerminal } from '../session_persistence';
+import { canonicalSoulId } from '../session_tree';
 import { useTranslation } from 'react-i18next';
 
 /** 同時可背景生成的對話數上限（溫和上限，SSOT）。 */
@@ -175,8 +176,10 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
     const retitle = (title: string) => title === '新對話' ||
       (blockedText !== undefined && title === blockedText.slice(0, 20));
     if (!s.producer) return unknownSave();
+    // 同一個靈魂的舊名字留著原字串，和後端存的一樣；不一樣的話剪裁之後接不上（trim_graft）
+    const bound = (id?: string | null) => id && canonicalSoulId(id) === canonicalSoulId(s.model) ? id : s.model;
     return completeProducer(s.producer, current => ({ ...current, messages: treeMessages,
-      title: retitle(current.title) ? firstUserTitle : current.title, agent_id: s.model, updatedAt }), terminal, generation);
+      title: retitle(current.title) ? firstUserTitle : current.title, agent_id: bound(current.agent_id), updatedAt }), terminal, generation);
   }, [completeProducer]);
 
   // 共用回調（一般串流與 ADR-0081 resume 接回都走同一套，解析語意一致）

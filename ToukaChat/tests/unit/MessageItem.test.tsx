@@ -31,7 +31,7 @@ describe('MessageItem ApplyButton', () => {
     msg: mockMsg,
     history: mockHistory,
     isSending: false,
-    isIDE: false,
+    isIDE: true, // 「套用」只有 VS Code 裡有
     editingMessageId: null,
     setEditingMessageId: vi.fn(),
     editValue: '',
