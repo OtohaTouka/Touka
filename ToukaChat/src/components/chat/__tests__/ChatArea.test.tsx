@@ -154,10 +154,12 @@ function linearHistory(userCount: number) {
   return { messages, currentId: ids[ids.length - 1] };
 }
 
+// 測試順序會打亂（vitest.config 的 shuffle）：每一條都從同一段對話開始
+beforeEach(() => { chat.activeSessionId = 's1'; });
+
 describe('ChatArea 輸入列六控制項（P4/ADR-0161）', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    chat.activeSessionId = 's1';
     translation.current = (key: string) => key;
     chat.history = [];
     media.mobile = false;
