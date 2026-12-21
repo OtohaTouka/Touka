@@ -116,13 +116,13 @@ export const MessageItem = React.memo(({
           className={className}
           foldKey={offset === undefined ? undefined : `${msg.id}:${offset}`}
           onCopy={handleCopy}
-          onApply={handleApplyCode}
+          onApply={isIDE ? handleApplyCode : undefined}
         >
           {children}
         </CodeBlock>
       );
     }
-  }), [handleCopy, handleApplyCode, msg.id]);
+  }), [handleCopy, handleApplyCode, isIDE, msg.id]);
   const renderReplyText = React.useCallback((text: string) => (
     <div className={REPLY_TEXT_CLASS} style={{ fontSize: 'inherit' }}>
       <SafeMarkdown components={markdownComponents}>

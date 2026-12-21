@@ -12,7 +12,7 @@
  */
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, act } from '@testing-library/react';
+import { render, screen, fireEvent, act, cleanup } from '@testing-library/react';
 
 const translation = vi.hoisted(() => ({ current: (key: string) => key }));
 vi.mock('react-i18next', async (importOriginal) => ({
@@ -40,7 +40,7 @@ vi.mock('react-virtuoso', async () => {
   Virtuoso.displayName = 'Virtuoso';
   return { Virtuoso };
 });
-const chat = vi.hoisted(() => ({ history: [] as unknown, isSending: false }));
+const chat = vi.hoisted(() => ({ history: [] as unknown, isSending: false, activeSessionId: 's1' }));
 const media = vi.hoisted(() => ({ mobile: false }));
 const models = vi.hoisted(() => ({ selected: 'm1' }));
 vi.mock('@/hooks/useMediaQuery', () => ({ useMediaQuery: () => media.mobile }));
@@ -57,7 +57,7 @@ vi.mock('@/lib/providers/ChatProvider', () => ({
     handleSend: vi.fn(), handleStopGeneration: vi.fn(),
     handleDeleteMessage: vi.fn(), handleSwitchMessage: vi.fn(),
     handleRegenerate: vi.fn(), handleEditMessage: vi.fn(),
-    activeSessionId: 's1',
+    activeSessionId: chat.activeSessionId,
   }),
 }));
 vi.mock('@/lib/providers/ModelProvider', () => ({
@@ -154,6 +154,9 @@ function linearHistory(userCount: number) {
   return { messages, currentId: ids[ids.length - 1] };
 }
 
+// 測試順序會打亂（vitest.config 的 shuffle）：每一條都從同一段對話開始
+beforeEach(() => { chat.activeSessionId = 's1'; });
+
 describe('ChatArea 輸入列六控制項（P4/ADR-0161）', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -174,6 +177,21 @@ describe('ChatArea 輸入列六控制項（P4/ADR-0161）', () => {
     rerender();
     fireEvent.click(screen.getByTestId('model-select'));
     expect(toast.info).toHaveBeenLastCalledWith('after:chat.chat_area.model_switched_style_may_change');
+    expect(setSelectedModel).toHaveBeenLastCalledWith('m1');
+  });
+
+  it.each([
+    ['家對話', { is_home: true }, 'home_keeps_soul'],
+    ['心跳頻道', { id: 'touka.hb.v1.abc' }, 'channel_keeps_soul'],
+  ])('%s選別的模型：不換，說明原因；選回同一個靈魂照舊', (_label, patch: { id?: string; is_home?: boolean }, key) => {
+    chat.activeSessionId = patch.id ?? 's1';
+    renderChatArea({ ...patch, agent_id: 'ToukaSoulAlice' });
+    fireEvent.click(screen.getByTestId('model-select'));
+    expect(setSelectedModel).not.toHaveBeenCalled();
+    expect(toast.warning).toHaveBeenLastCalledWith(`chat.chat_area.${key}`);
+    cleanup();
+    renderChatArea({ ...patch, agent_id: 'ToukaSoulm1' });
+    fireEvent.click(screen.getByTestId('model-select'));
     expect(setSelectedModel).toHaveBeenLastCalledWith('m1');
   });
 

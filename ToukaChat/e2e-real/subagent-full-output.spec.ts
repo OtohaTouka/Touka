@@ -53,9 +53,10 @@ test("子代理回得很長：結果欄只有結尾，靈魂用編號讀得到�
   }
 
   // 下一輪：工具紀錄只留結果的開頭，編號要從 <continuity> 拿得到
+  const nextCalls = async () => (await modelCalls()).filter((call) => call.turnText.includes(AGAIN));
   await sendMessage(page, AGAIN);
-  await expect(page.getByText(FAKE_AFTER_TOOL_REPLY)).toHaveCount(2);
-  const next = (await modelCalls()).filter((call) => call.turnText.includes(AGAIN));
+  await expect.poll(async () => (await nextCalls()).length).toBe(2); // 捲出去的訊息不在頁面上，不數畫面上有幾則
+  const next = await nextCalls();
   expect(next.map((call) => call.toolResults)).toEqual([0, 1]);
   expect(next[1].lastText).toContain(LONG_REPLY_HEAD);
 });

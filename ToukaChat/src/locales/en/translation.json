@@ -1904,6 +1904,8 @@
       "round_interrupted_at_step": "Step {{step}}: you interrupted this round"
     },
     "chat_area": {
+      "home_keeps_soul": "This is {{name}}'s home conversation, so {{name}} always answers here. Start a new conversation to use another model.",
+      "channel_keeps_soul": "This is a heartbeat or notification channel, so {{name}} always answers here. Start a new conversation to use another model.",
       "model_switched_style_may_change": "Switched to {{model}} — the response style may change",
       "conversation_linked_project": "This conversation is linked to project: <1>{{name}}</1>",
       "model_offline_history_only": "The current model <1>{{model}}</1> is offline; history is view-only.",
@@ -2149,6 +2151,7 @@
       "label": "Skills"
     },
     "provider": {
+      "still_switching": "Still switching the model; your last message is about to be sent.",
       "model_switched_to_default": "New conversation switched to the default model {{model}}"
     },
     "persistence": {
@@ -2955,7 +2958,6 @@
       "view_preview": "PREVIEW",
       "view_code": "CODE",
       "apply_to_project": "Apply to Project",
-      "applying": "Applying...",
       "applied": "Applied",
       "retry": "Retry"
     },

@@ -26,7 +26,7 @@
 
 ## 成品區的順序與 React 成品（artifact-feedback PR 1）
 
-- 順序：成品清單（`hooks/useArtifacts.ts`）一律舊的在前，編號 1～N 由舊到新；下方左邊「較舊」、右邊「較新」，按鈕與面板上的 FIT／SIZE／PREVIEW／CODE／套用到專案都走翻譯（`artifacts.artifact_view.*`）。串流中的新成品加在最後。
+- 順序：成品清單（`hooks/useArtifacts.ts`）一律舊的在前，編號 1～N 由舊到新；下方左邊「較舊」、右邊「較新」，按鈕與面板上的 FIT／SIZE／PREVIEW／CODE／套用到專案都走翻譯（`artifacts.artifact_view.*`）。「套用到專案」（含程式碼區塊的 APPLY）瀏覽器裡不顯示：後端沒有這個功能。程式只留著送給 VS Code 的那一條，但擴充功能用自己的畫面、不載入這個前端，所以目前沒有地方用得到。串流中的新成品加在最後。
 - 來源：重新擷取（`hooks/useArtifactExtractor.ts`）時每個成品記著來源回覆的節點 id（`nodeId`）。去重只在同一則回覆裡（`extractArtifacts` 做），不同回覆一字不差的成品各留一個。
 - 編號：重新擷取時節點 id、種類、內容（B1 起也比對話）都相同的成品沿用原本的 id，預覽框（`key` 是 id）不重掛，React 成品的狀態不會因為打字等重畫而歸零；什麼都沒變時 `loadArtifacts` 回傳原本的 state，不通知畫面。串流中加的成品沒有節點 id，回覆結束後的第一次重新擷取會換成帶節點 id 的新編號（預覽框重掛一次）。
 - 選取只有一條規則（store 的 `loadArtifacts`）：回覆結束時 `finalizeStream(文字, 節點 id)` 用 `selectWhenLoaded` 指定這則回覆的最後一個成品（連節點 id 一起比），之後的重新擷取出現它就選它，換對話時作廢；沒有指定時，原本選的還在（節點 id、種類、內容都相同，B1 起也比對話）就保留，不在就選最新的。回覆裡沒有成品時不指定，保留原本選的。
@@ -179,7 +179,7 @@
 - **舊家（ADR-0306）**：換家或取消家之後，原來的家（用過的，或升級前就是家）是舊家（`GET /v1/ui/sessions` 每段的 `is_old_home`；從沒用過的家，也就是設成家之後沒聊過、以前也不是用過的家，換走回到普通對話；設回本來用過的家，沒聊過就換走照樣是舊家）：送出、新增插話、換靈魂回 409 `SESSION_OLD_HOME_READ_ONLY`（1223）。送出時有兩種形狀：大多是共同入口在送模型之前回的一般錯誤（錯誤碼在一般錯誤格式裡，前端 `getErrorCode` 讀得到）；只有准入那一刻才剛換家的競態，才在 `detail.persistence.error_code` 裡帶。前端收到一般錯誤時照 hook 擋下的做法（`useOldHomeNotice`，`StreamRegistryProvider`）：顯示專屬訊息、把這一輪從樹裡拿掉再存回、文字放回輸入框，不顯示成連線錯誤。交接完成前刪除回 409 `SESSION_OLD_HOME_NOT_DELETABLE`（1224）。要繼續那段就把它設回家。交接開始前改名、收尾保存照舊；交接開始後（這段舊家最新一筆紀錄交接中、完成、失敗或做到某一步）存檔也擋：`SESSION_OLD_HOME_READ_ONLY`（1223）的存檔失敗跳舊家提示、內容退回已存的樣子，不留等人核對的保存失敗，送出時文字放回輸入框（ADR-0307）。插話的列出與收回照常。內部頻道不能設成家（`canSetHome` 不給選，規則同後端 `can_be_home`）。兩個錯誤碼已有 zh-TW／en 翻譯。畫面：`is_old_home` 的對話輸入框換成 `OldHomeNotice`（還有回覆在跑時留著輸入框），`MessageItem` 的 `readOnly` 拿掉編輯、重新生成、刪除、切分支；側欄標「舊家」、不給切分存入舊對話庫；設家、取消家都經 `useHomeConfirm`＋`HomeConfirmDialog` 確認，成功後 `refreshSessions` 重讀清單（正在存檔的對話也更新這個標記，`mergeSessionRefresh`）。交接失敗顯示在系統監控（`FailedHandoversNotice`）。
 - `touka.` 是內部頻道保留空間，UI 不能冒名建立或換綁；舊 `pulse_channel_default`／`sns_*` 保留可讀、不續寫、不遷移。心跳與 SNS 使用每靈魂的新頻道，不把舊共享內容當成新歷史。
 - `SESSION_SCOPE_MISMATCH`（1221）已有 zh-TW／en 翻譯。一般 HTTP 歸屬錯誤回 403；條件存檔仍看 `persistence.status="failed"` 與 `error_code=1221`，不能只看 HTTP 成功。stale／unknown／saved 與串流生成終態維持原型別合約。
-- 持久串流在生成前完成人類准入與換綁，buffer／producer 採提交後的新 revision；最後保存不能再換綁。`persistDone` 仍用本輪模型存富樹，`completeProducer` 採終態 revision，沒有新增前端換綁流程。
+- 持久串流在生成前完成人類准入與換綁，buffer／producer 採提交後的新 revision；最後保存不能再換綁。`persistDone` 仍用本輪模型存富樹，`completeProducer` 採終態 revision。前端在送出前先存新的綁定，見「換模型」。
 - `session_scope_version` 不在 list／GET／snapshot 的公開內容中。部署加欄及重啟會讓舊 revision 失效一次，應重讀 snapshot；生成失敗、取消或 no_text 不回滾已提交的換綁，舊畫面保存可能衝突，不能自動重送模型。家候選矛盾時不注入歷史；這次沒有新增修復舊資料的 UI。
 
 ## MCP 隔離設定與啟動（C2-3）
@@ -201,6 +201,7 @@ MCP 設定的重啟回應為 `busy`／`waiting` 時，`useMcpSettings` 刷新清
 
 ## 模型溝通層第 2c 段：三種模式的前端（ADR-0246）
 
+- 換模型：對話綁的和選的不一樣時，`ChatProvider` 先存 `agent_id` 再送（打字、改訊息重送、重新產生都一樣），那一則就由新選的回，畫面顯示後端照新綁定重驗後存下的模式（不是管理員的人換到一般模型或別人的靈魂會變回 Manual）。綁定存好之後那一則才沒送成（例如背景生成滿了），綁定不退回。選好還沒送的模型一直留著，到送出、換對話或這段的綁定變了為止。家和內部頻道（心跳、通知）綁著它的靈魂、後端不准換綁，選別的模型只跳說明、不換。實際驗證：`e2e-real/model-switch.spec.ts`。
 - `AuthSwitcher` 只剩 Manual／Auto／YOLO，選 YOLO 仍二次確認；看不懂的值顯示 Manual。存檔後 `ChatProvider` 重讀對話清單、顯示後端實際存下的模式，被降成 Manual 時 toast 說明只有管理員或這個靈魂的擁有者能開；較舊的回應晚到時忽略。新對話還沒有 `agent_id`、目前選的是靈魂時，切模式一起帶上它存檔；選一般模型不綁，還沒有訊息的對話換模型也不被拉回；這時送出第一句會先把對話重綁到選的模型、顯示後端存下的模式再送（R-2c）。無痕對話鎖定顯示 Manual 並說明「無痕對話無法追溯，只能用 Manual」；在無痕對話要求 Auto／YOLO 時維持 Manual、不呼叫存檔，toast 說明原因。
 - `ToolApprovalCard`：`tool_approval_request` 的選用欄位 `review_code`（ADR-0355；`stream_tree` 只收 `lib/review_codes.ts` 認得的碼）決定卡上第一句，第一句一律是固定文字：審查員沒看過的碼寫「這次審查員沒有看過這個動作」再說原因，`model` 與專案規則寫明「以下是…（模型）寫的話，可能引用代理人的說法」再附 `review_reason` 原文（放在有左邊框的引用區塊）；不認得的碼、`other`、只有 `review_reason` 沒有碼時寫中性的「審查員沒有放行這個動作」，再附原文並註明「可能是模型寫的」；要附原文但理由是空的時寫「審查員沒有寫理由」；`interjected`（審查期間你又傳了訊息或拒絕了別的卡，ADR-0356）與 `scope_changed`（審查期間這段對話的專案或它的資料夾換了，ADR-0357）只寫固定一句，不附也不提審查員原本怎麼判。`human_only` 顯示「只有你能核准」；欄位在解算事件後保留（`stream_tree`、`tree_history`），型別不對不顯示。沒有新事件種類。
 - 統計頁「核准卡統計」（`monitoring/ApprovalStats.tsx`，資料在 `useApprovalStats`；ADR-0355）：只在登入者是管理員（`useAuth().user.role === "admin"`）時掛上，第一次讀到結果前不畫；讀 `GET /v1/stats/approvals`，7／30 天切換（新數字回來前留著舊的並說明）；收到 401、或「不是管理員」的 403（`AUTH_ADMIN_REQUIRED`、`AUTH_PERMISSION_DENIED`，例如管理員代打）時整塊（含標題）不顯示，其他 403（例如要先完成本人驗證）顯示那個錯誤；各分類用 `Record<碼, 翻譯鍵>` 窮舉對照表。
@@ -487,7 +488,7 @@ SNS 設定由單一 `useSnsBotSettings` 實例管理純記憶體表單。只有�
 所有的環境判定與訊息發送統一透過 `src/lib/bridge.ts`：
 *   **`isIDE()`**: 判定目前是否運行於 VS Code 擴充功能環境。
 *   **`postToBridge(message)`**: 統一訊息發送入口。
-*   **`bridgeApplyArtifact(...)`**: 針對 Artifact 的環境感知型套用邏輯。
+*   **`bridgeApplyArtifact(...)`**: 把成品或程式碼送給 VS Code 那一側；瀏覽器裡回 `false`（按鈕也不顯示）。
 
 ## ⚙️ 模組化設定架構 (Modular Settings Architecture)
 
