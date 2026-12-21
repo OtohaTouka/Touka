@@ -123,6 +123,7 @@ from touka_local.view import (
     OPEN_WRITABLE_WARNING,
     QUIT_LABEL,
     STARTER_ASK,
+    STARTER_LEAVING,
     STARTER_THERE,
     STARTER_TIDYING,
     TRAY_TITLE,
@@ -1143,8 +1144,10 @@ class MainWindow:
         if self._scan_window is not None:
             self._scan_window.lift()
             return
+        if self._starter is not None and not self._starter.over:
+            self._say(STARTER_TIDYING)
+            return
         options = {"pathext": self._pathext, "special_acl": winapi.acl_is_special}
-        self._starter = starter
 
         def look(**progress: Any) -> ScanResult:
             if not executable:
@@ -1189,6 +1192,9 @@ class MainWindow:
             copying=lambda: starter is not None and starter.copying,
             display=self._display,
         )
+        # 視窗建好、背景開始了才記：建不成的沒有東西要收；不放的不蓋掉還沒收完的
+        if starter is not None:
+            self._starter = starter
 
     def _opened(self, grant: Grant) -> None:
         self._refresh_grants()
@@ -1225,7 +1231,10 @@ class MainWindow:
         self._scan_window = None
         if starter is not None:
             # 背景的工作可能還沒停：等它停了再拿掉，留下什麼由下一輪說
-            _spawn(lambda: self._left_behind.append(starter.take_away()))
+            try:
+                _spawn(lambda: self._left_behind.append(starter.take_away()))
+            except RuntimeError:
+                self._left_behind.append(starter.take_away(_LEAVE_SECONDS))
 
     def _forget_exec_record(self, path: str) -> None:
         with self._dialogs.showing():
@@ -1441,9 +1450,13 @@ class MainWindow:
         """真的結束。沒開成的 Python 先拿掉；背景停不下來的不一直等。"""
         if self._scan_window is not None:
             self._scan_window.stop()
-        if self._starter is not None and (left := self._starter.take_away(_LEAVE_SECONDS)):
-            with self._dialogs.showing():
-                messagebox.showwarning(TRAY_TITLE, starter_left_text(left), parent=self._root)
+        starter = self._starter
+        if starter is not None and not starter.over:
+            self._say(STARTER_LEAVING)
+            self._root.update_idletasks()
+            if left := starter.take_away(_LEAVE_SECONDS):
+                with self._dialogs.showing():
+                    messagebox.showwarning(TRAY_TITLE, starter_left_text(left), parent=self._root)
         self._root.destroy()
 
     def _tick(self) -> None:

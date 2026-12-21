@@ -344,6 +344,7 @@ STARTER_ASK: Final = (
     "裡面已經有能用的程式就不用。沒有開成的話會拿掉。"
 )
 STARTER_TIDYING: Final = "上一次放進去的 Python 還在收拾，等幾秒再試。"
+STARTER_LEAVING: Final = "正在拿掉放進去的 Python，拿掉就結束……"
 STARTER_THERE: Final = "裡面已經有 touka-python，沒有動它。"
 EXEC_NAME_TITLE: Final = "新建空資料夾"
 EXEC_NAME_LABEL: Final = "新資料夾的名稱："
@@ -436,7 +437,10 @@ def starter_progress_text(count: int) -> str:
 
 def starter_left_text(place: str) -> str:
     """沒開成，放進去的 Python 卻拿不乾淨。"""
-    return f"沒有開放，但放進去的 Python 還有東西留著，請自己刪掉：{_framed(place)}"
+    return (
+        "沒有開放，但放進去的 Python 沒有拿乾淨，或那個位置被換成了別的東西（可能是連結），"
+        f"小幫手沒有再動它。請先看清楚再處理；是連結的話只刪連結本身：{_framed(place)}"
+    )
 
 
 def opening_text(changed: int, where: str) -> str:

@@ -10,7 +10,7 @@
   "files": {
     "touka_local/__init__.py": "8c68c06ee2b60bc371dbdf535d717bb482b6ffc10d1355a355231d4991c2aa01",
     "touka_local/acl.py": "6badb14e0efa04e41b39bca6ae72335f7831dd237aae6b07ee9d7a76fb373fba",
-    "touka_local/app.py": "20756869fb42faad16788d2d0667a5958cb9325cbc24b611250818aa7b17e632",
+    "touka_local/app.py": "86395725002410b2793133e5ec97be5a57615ba974dacfb48457340383c3d976",
     "touka_local/approval.py": "59aa42d9c8ee3bdfc621a592836966aefcd4fd0239f34c5373f90323a5eee2a8",
     "touka_local/cage_api.py": "9edf41969cdaa9be993c78a20b7ec7641c57ad773d0d87ebf637567b764c081a",
     "touka_local/cage_boot.py": "e194d42ecc03f0310316fdb3ce66c74e7e1cea8547a3d1e8387f8ca9a8781972",
@@ -58,7 +58,7 @@
     "touka_local/service.py": "93357569717ebd8982aa868102a6c79a95378a5ca9db79283fe99f838b3739af",
     "touka_local/settings.py": "7cb908082dd8daa1d128f9eeffb15f8b5888ca3266d7b4e46e94a7b23779453a",
     "touka_local/signing.py": "34ac34f26313290997273c638c87a15206473cdad83952e44a4a3ee26063495b",
-    "touka_local/starter_python.py": "f0e01460971e4a174587eadb0319e1f0f76d06faed318ec7a80f1026b9f3e900",
+    "touka_local/starter_python.py": "d02fe9d957aeebd69a91ea05c3d868dc1a2080f4b0930131fd18677aac82a558",
     "touka_local/touka_folder.py": "db7070cd41320d5ea446fc0098d1c9170b2a63452939ea23e96483b143cdc697",
     "touka_local/tray.py": "c9503f0fd9603d94e4774ed13ea008613eb0977282ec0c4d3b8c989fce7adac0",
     "touka_local/update_choices.py": "ecf95d6a777345b8e964970ed6f85bd2008af3c0f731202f2ca28e85041e433b",
@@ -67,7 +67,7 @@
     "touka_local/update_text.py": "8512cfb8855ba8ed22d25c1679d32d8085987b05f1db6dfe026de6cd314fd9c7",
     "touka_local/updater.py": "79a711d52a8ca0e52097795ee2a87d4285a8e8e8c2c699f7aad65136f2b6813b",
     "touka_local/versions.py": "9a1a8d8ca8ee37d9e6f36fcde5d2718de2744e1606434395ccd016acab4d29db",
-    "touka_local/view.py": "17fc0d79cd214789cbdd8c6b08ad31700381f1eac179319499f6bc15478bbd1e",
+    "touka_local/view.py": "6099ab42220f7d4420d6bdd1c6e882d2aca0f42e36e4e45898262d7c13f076b6",
     "touka_local/watch_panel.py": "cff3b18082f8f4d7a6f2e9c4ed58825328d37e72239fb3a8cc30cfbc0c547a71",
     "touka_local/widgets.py": "c69ecac253b736335244535ce67eadd80f8e5c6c503ad3fe02b265f0a1a69afc",
     "touka_local/winapi.py": "4ac342ea4c988753510174011edef0a496cf17b8af00ba8a04af9144c130c707"

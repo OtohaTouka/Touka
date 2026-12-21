@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from touka_local import starter_python as module
 from touka_local.errors import Refused
+from touka_local.fsops import temporary_path
 from touka_local.starter_python import PYTHON_FOLDER, Starter, own_python
 
 if TYPE_CHECKING:
@@ -236,6 +237,19 @@ def test_a_link_put_in_its_place_is_not_followed(
         pytest.skip("this account may not make links")
     assert starter.take_away() == str(folder / PYTHON_FOLDER)
     assert _files(outside) == theirs
+
+
+def test_nothing_is_written_through_a_link_made_at_once(source: Path, folder: Path) -> None:
+    """剛建好、還沒拿住就被換成連結：不往裡面寫，也不往裡面刪。"""
+
+    @contextmanager
+    def linked(path: str) -> Iterator[Any]:
+        with HELD(path) as item:
+            yield SimpleNamespace(**{**vars(item), "tag": 1})
+
+    with pytest.raises(Refused, match="python_copy"):
+        _put(Starter(source, linked), folder)
+    assert _files(folder / temporary_path(Path(PYTHON_FOLDER)).name) == {}
 
 
 def test_another_folder_in_its_place_is_not_emptied(

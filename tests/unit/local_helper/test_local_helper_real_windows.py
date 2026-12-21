@@ -103,6 +103,7 @@ from touka_local.view import (
     LEASE_STOPPED_TEXT,
     QUIT_LABEL,
     STARTER_ASK,
+    STARTER_LEAVING,
     STARTER_THERE,
     STARTER_TIDYING,
     TRAY_TITLE,
@@ -2007,7 +2008,7 @@ def test_the_python_stays_only_if_the_folder_opened(
     window._refresh_cages()
     assert checked == [None]
     assert (folder / PYTHON_FOLDER / "python.exe").exists() is opened
-    assert ("請自己刪掉" in str(window._notice["text"])) is not opened
+    assert ("沒有拿乾淨" in str(window._notice["text"])) is not opened
 
 
 @pytest.mark.parametrize("left", [False, True])
@@ -2044,17 +2045,47 @@ def test_quitting_takes_the_python_away_first(
     assert gone == [True]
     assert (folder / PYTHON_FOLDER).exists() is left
     assert said == ([starter_left_text(str(folder / PYTHON_FOLDER))] if left else [])
+    assert str(window._notice["text"]) == STARTER_LEAVING
+    # 已經收過的不再收、不再說
+    said.clear()
+    window._say("")
+    window._close()
+    assert (said, str(window._notice["text"])) == ([], "")
 
 
 def test_the_last_python_is_tidied_up_before_another_folder(
     main_window, monkeypatch, tmp_path
 ) -> None:
+    """每一條開放的路都等上一份收完；不放 Python 的開放也不會忘掉它（一般複查）。"""
     window, _switches, _helper = main_window
-    window._starter = Starter(tmp_path / "python", _held)
+    last = Starter(tmp_path / "python", _held)
+    window._starter = last
     asked: list[str] = []
     monkeypatch.setattr(window._grants, "check_can_add_executable", asked.append)
     window._check_then_scan(str(tmp_path))
     assert (str(window._notice["text"]), asked) == (STARTER_TIDYING, [])
+    window._say("")
+    window._scan_then(str(tmp_path), executable=False)
+    assert (str(window._notice["text"]), window._scan_window) == (STARTER_TIDYING, None)
+    last.take_away()
+    monkeypatch.setattr(app_module, "_spawn", lambda _work: None)
+    window._scan_then(str(tmp_path), executable=False)
+    assert window._scan_window is not None
+    assert window._starter is last
+
+
+def test_a_python_is_still_taken_away_without_a_thread(
+    main_window, monkeypatch, tmp_path
+) -> None:
+    window, _switches, _helper = main_window
+    starter = Starter(tmp_path / "python", _held)
+
+    def no_thread(_work) -> None:
+        raise RuntimeError
+
+    monkeypatch.setattr(app_module, "_spawn", no_thread)
+    window._scan_closed(starter)
+    assert starter.over is True
 
 
 def test_a_second_close_does_not_wait(opening) -> None:

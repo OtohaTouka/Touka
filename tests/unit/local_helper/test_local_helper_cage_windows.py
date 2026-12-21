@@ -35,7 +35,7 @@ from touka_local.cage_folder import (
 from touka_local.cages import WHOLE_FOLDER, CageKeeper, OpenStopped, cage_is_ready
 from touka_local.errors import InUse, Refused
 from touka_local.exec_records import ExecRecords
-from touka_local.fsops import RealFs
+from touka_local.fsops import RealFs, temporary_path
 from touka_local.grants import Environment, GrantBook
 from touka_local.starter_python import PYTHON_FOLDER, Starter
 from touka_local.winapi import (
@@ -621,6 +621,25 @@ def test_a_folder_opens_with_a_python_in_it(flow, starter) -> None:
     opened = permission_table(flow.user, cage.name, flow.api.canonical)
     assert flow.text(flow.work / PYTHON_FOLDER / "python.exe") == opened.file
     assert flow.text(flow.work / PYTHON_FOLDER) == opened.folder
+
+
+def test_the_copy_and_the_folders_above_cannot_be_swapped_while_it_is_made(
+    flow, starter, tmp_path
+) -> None:
+    """複製到一半想把暫存資料夾或上一層改名：拿著的時候都不行（資安複查）。"""
+    staged = temporary_path(flow.work / PYTHON_FOLDER)
+    tried: list[str] = []
+
+    def swap(_seen: int) -> None:
+        for one in (staged, flow.work):
+            try:
+                one.rename(tmp_path / "moved")
+            except PermissionError:
+                tried.append(one.name)
+
+    starter.put(str(flow.work), cancelled=lambda: False, progress=swap)
+    assert set(tried) == {staged.name, flow.work.name}
+    assert (flow.work / PYTHON_FOLDER / "python.exe").exists()
 
 
 @pytest.mark.parametrize("rel", ["", "Lib"])

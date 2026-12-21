@@ -86,9 +86,7 @@ class Starter:
             # 只有自己的帳號進得去：不然別人能在中途把裡面換成連結，檔案就寫到別處
             staged.mkdir(mode=0o700)
             self._at = staged
-            with self._held(str(staged)) as item:
-                self._identity = (item.volume, item.file)
-            self._copy(staged, cancelled, progress)
+            self._fill(staged, cancelled, progress)
             self._rename(staged, final)
             self._at = final
         except Refused:
@@ -101,6 +99,16 @@ class Starter:
             raise Refused("python_copy") from exc
         finally:
             self.copying = False
+
+    def _fill(
+        self, staged: Path, cancelled: Callable[[], bool], progress: Callable[[int], None]
+    ) -> None:
+        """複製時一直拿著：它和上層都換不掉。拿著的時候也改不了名，所以放開才改。"""
+        with self._held(str(staged)) as item:
+            if item.tag or not item.is_dir:
+                raise Refused("python_copy")
+            self._identity = (item.volume, item.file)
+            self._copy(staged, cancelled, progress)
 
     def _rename(self, staged: Path, final: Path) -> None:
         """剛寫好的檔可能正被防毒開著：改不了就等一下再試。"""
