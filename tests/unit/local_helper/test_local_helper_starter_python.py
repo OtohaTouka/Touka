@@ -305,6 +305,18 @@ def test_leaving_does_not_wait_forever(source: Path, folder: Path) -> None:
     _put(starter, folder)
     with starter.working:
         assert starter.take_away(wait=0.01) == str(folder / PYTHON_FOLDER)
+    waited: list[float] = []
+
+    class Busy:
+        def acquire(self, timeout: float) -> bool:
+            waited.append(timeout)
+            return False
+
+    real, starter.working = starter.working, Busy()
+    for wait in (0.01, -1):
+        assert starter.take_away(wait) == str(folder / PYTHON_FOLDER)
+    assert waited == [0.01, -1]
+    starter.working = real
     assert starter.over is False
     assert starter.take_away(wait=0.01) == ""
     assert starter.over is True
