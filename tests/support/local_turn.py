@@ -134,8 +134,8 @@ class FakeHelper:
         if job.action == "run_stop":
             was = self.program.running
             if was:
-                self.program.running, self.program.why = False, "stopped"
-            return LocalJobResult(status="ok", data={"stopped": was})
+                self.program.running, self.program.why = False, "withdrawn"
+            return LocalJobResult(status="ok", data={"stopped": was, "by_person": False})
         if job.action == "run_output":
             return self.output_of(self.program, job.args["start"])
         return self.run(job)

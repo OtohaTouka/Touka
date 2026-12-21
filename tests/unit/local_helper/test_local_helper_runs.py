@@ -456,16 +456,18 @@ def test_it_is_ended_again_until_nothing_is_left(world: World) -> None:
 
 def test_one_run_is_stopped_by_either_number(world: World) -> None:
     first, second = world.start(), world.start()
-    assert world.runs.stop_one(run=first)
+    assert world.runs.stop_one(run=first) == "stopped"
+    # 還沒收完，Touka 也叫停：先來的算
+    assert world.runs.stop_one(run=first, why="withdrawn") == "stopped"
     assert world.job(first).alive == set()
     assert world.job(second).alive
-    assert world.runs.stop_one(job="job-2", why="withdrawn")
+    assert world.runs.stop_one(job="job-2", why="withdrawn") == "withdrawn"
     assert world.job(second).alive == set()
     world.step()
     assert world.ends() == [("stopped", 1), ("withdrawn", 1)]
     for run in (first, "nothing", ""):
-        assert not world.runs.stop_one(run=run)
-    assert not world.runs.stop_one()
+        assert world.runs.stop_one(run=run) is None
+    assert world.runs.stop_one() is None
 
 
 def test_not_being_looked_at_for_too_long_stops_it(world: World) -> None:

@@ -601,6 +601,14 @@ class GrantBook:
         """這一筆現在能不能用（讀磁碟：它本身與每一層上層）。"""
         return self._is_usable(grant)
 
+    def has_program(self, grant: Grant, names: Sequence[str]) -> bool:
+        """資料夾裡的這個檔真的在：一路都是資料夾、最後是一般檔，沒有一層是連結。"""
+        seen = [self._fs.lstat(join(grant.path, *names[:n])) for n in range(len(names) + 1)]
+        return all(
+            info is not None and not info.is_reparse and info.is_dir == (n < len(names))
+            for n, info in enumerate(seen)
+        )
+
     def remove(self, name: str) -> None:
         """從名單拿掉；可以跑程式的先確定記著這個位置、拿掉後刪基準。"""
         key = name.casefold()

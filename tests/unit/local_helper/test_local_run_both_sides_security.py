@@ -1,9 +1,7 @@
 """Touka 和小幫手兩邊真的接起來跑一個程式（ADR-0353 PR 6a）.
 
 Touka 這邊是真的執行器、工具、通道與端點；小幫手那邊是真的連線程式、服務、核對與核准視窗的規則，
-只有「開程式」是假的。中間不開連接埠，直接把請求交給端點。
-
-小幫手到 PR 6b 才看得懂「人在不在」、版號才到 0.17.0，這裡先用假的；PR 6b 拿掉。
+只有「開程式」和「人在不在」是假的。中間不開連接埠，直接把請求交給端點。
 """
 
 from __future__ import annotations
@@ -23,11 +21,11 @@ from src.services import local_execution as execution_module
 from src.services.hooks.stopping import stop_baseline
 from src.services.local_execution import begin_local_turn
 from src.services.rhythm_service import rhythm_service
-from touka_local import protocol
+from touka_local import __version__
 from touka_local.connection import ToukaClient
 from touka_local.runs import Output
 
-from tests.support.local_turn import MARK, PERSON, PLAIN, SESSION, TICK, VERSION, local_rig
+from tests.support.local_turn import MARK, PERSON, PLAIN, SESSION, TICK, local_rig
 from tests.unit.local_helper.test_local_helper_run_jobs import ARGS, _Helper
 
 if TYPE_CHECKING:
@@ -79,10 +77,10 @@ class _Both:
         code = 0 if ended else None
         return Output(self.printed[start:], running=self.running, code=code, why=why, cut=False)
 
-    def _stop(self, *, run: str = "", job: str = "", why: str = "stopped") -> bool:
+    def _stop(self, *, run: str = "", job: str = "", why: str = "stopped") -> str:
         self.helper.runs.stopped.append((run, job, why))
         self.running, self.why = False, why
-        return True
+        return why
 
     async def serve(self) -> None:
         while True:
@@ -117,16 +115,12 @@ async def both(
         monkeypatch.setattr(router_module, "get_local_pairing_store", lambda: store)
         monkeypatch.setattr(router_module, "read_paired_account", lambda _who: rig.mark)
         monkeypatch.setattr(router_module, "POLL_HOLD_SECONDS", 0.02)
-
-        async def there(*_args: Any) -> bool:
-            return True
-
-        monkeypatch.setattr(execution_module, "_person_present", there)
         token, _, key_text = code.partition(".")
         key = base64.urlsafe_b64decode(key_text + "=")
         helper = await asyncio.to_thread(_Helper, fs, trash, clock, tmp_path / "helper")
+        fs.add_file(ARGS["path"] + PLAIN.split(" ", 1)[0].removeprefix("."))
         road = _StraightToTouka(asyncio.get_running_loop())
-        client = ToukaClient(port=8000, token=token, key=key, helper_version=VERSION, opener=road)
+        client = ToukaClient(port=8000, token=token, key=key, helper_version=__version__, opener=road)
         helper.pairing_key = key
         helper.service._client = client
         helper.service._reporter.connection_lost()  # 換了配對，名單要重送
@@ -204,6 +198,24 @@ async def test_the_helper_has_the_last_word_about_the_folder(both: _Both) -> Non
     assert "folder" in text
 
 
-def test_this_helper_still_needs_the_next_part() -> None:
-    """6b 合併時這條會紅：到時拿掉上面兩個假的."""
-    assert "run_presence" not in protocol.RUN_ACTIONS
+async def test_the_person_left_after_touka_asked(
+    both: _Both, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Touka 問的時候人還在、指令到小幫手時已經不在：小幫手自己再看，YOLO 也要人按."""
+    looks = [False, True]
+    monkeypatch.setattr(_Helper, "away", property(lambda _self: looks.pop(0)), raising=False)
+    asked = asyncio.create_task(both.run(input=CODE, mode="YOLO"))
+    await both.press(yes=True)
+    assert "pressed approve" in await asked
+    assert looks == []
+
+
+async def test_a_person_stopping_it_counts_as_a_no(both: _Both) -> None:
+    """人在小幫手按了停止：靈魂下一個指令要他按，不照模式跑."""
+    both.running = True
+    assert "still running" in await both.run(input=CODE, mode="YOLO")
+    both._stop(run="run-1")
+    asked = asyncio.create_task(both.run(input=CODE, mode="YOLO"))
+    await both.press(yes=False)
+    await asked
+    assert len(both.helper.runs.started) == 1

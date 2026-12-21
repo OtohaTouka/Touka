@@ -168,6 +168,10 @@ _REFUSALS: Final = {
     ),
     "not_real_place": "這個路徑不是資料夾實際所在的位置（例如 subst 的磁碟代號），請改選實際位置",
     "exists": "已經有同名的檔案或資料夾",
+    "python_copy": (
+        "Python 放不進去：磁碟滿了、讀不到，或裡面有上次沒放完的 touka-python 暫存資料夾"
+        "（刪掉它再試）"
+    ),
     "mkdir_failed": "建不了這個資料夾（可能沒有權限）",
     "open_failed": "小幫手現在開不了新的工作，沒有開放，細節在紀錄檔",
     # 籠子與資料夾的權限（ADR-0353 PR 4b）
@@ -334,6 +338,14 @@ EXEC_LEFT_NOTICE: Final = (
     "停用或拿掉的資料夾有東西要你看一下。在名單上選名稱空白的那一列按「拿掉」，看是哪些。"
 )
 EXEC_CLOSE_WARNING: Final = "有資料夾正在開放：現在結束就不會開放，已經改的權限不會改回去。"
+STARTER_ASK: Final = (
+    "要順便放一份 Python 到這個資料夾嗎？\n\n"
+    "放了，靈魂才能在裡面跑 Python、裝套件（放在 touka-python 裡，檔案不少，要等一下）。"
+    "裡面已經有能用的程式就不用。沒有開成的話會拿掉。"
+)
+STARTER_TIDYING: Final = "上一次放進去的 Python 還在收拾，等幾秒再試。"
+STARTER_LEAVING: Final = "正在拿掉放進去的 Python，拿掉就結束……"
+STARTER_THERE: Final = "裡面已經有 touka-python，沒有動它。"
 EXEC_NAME_TITLE: Final = "新建空資料夾"
 EXEC_NAME_LABEL: Final = "新資料夾的名稱："
 _EXEC_KINDS: Final = (
@@ -416,6 +428,19 @@ def _reason(code: str, detail: str) -> str:
 def scan_refused_text(code: str, detail: str) -> str:
     """走訪或開放被拒絕。"""
     return f"沒有開放：{_reason(code, detail)}"
+
+
+def starter_progress_text(count: int) -> str:
+    """正在把 Python 複製進去。"""
+    return f"正在放 Python：{count:,} 項。放完就檢查整個資料夾。"
+
+
+def starter_left_text(place: str) -> str:
+    """沒開成，放進去的 Python 卻拿不乾淨。"""
+    return (
+        "沒有開放，但放進去的 Python 沒有拿乾淨，或那個位置被換成了別的東西（可能是連結），"
+        f"小幫手沒有再動它。請先看清楚再處理；是連結的話只刪連結本身：{_framed(place)}"
+    )
 
 
 def opening_text(changed: int, where: str) -> str:

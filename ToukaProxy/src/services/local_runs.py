@@ -83,7 +83,6 @@ class LocalRun:
     why: str = ""  # 小幫手說的為什麼停下來；看到結束才有
     stopping: asyncio.Event | None = None  # Touka 要它停；第一次送完就設
     stopped: bool = False  # 小幫手確認停了
-    ours: bool = False  # 是 Touka 的停止停掉它的
     unseen: bool = False  # 在 Touka 的停止之前就結束了，卻問不到原因
     counted: bool = False  # 已經算進「不」
 
@@ -94,9 +93,8 @@ class LocalRun:
 
     @property
     def by_person(self) -> bool:
-        """人在小幫手停掉的。Touka 的停止還沒有回覆時先不說；分不出是誰停的就當成是人."""
-        seen = self.unseen or (self.why == STOPPED_IN_HELPER and not self.ours)
-        return seen and self.answered
+        """人在小幫手停掉的；分不出是誰停的就當成是人."""
+        return self.unseen or self.why == STOPPED_IN_HELPER
 
 
 @dataclass(frozen=True)
@@ -352,8 +350,10 @@ class LocalRuns:
         )
         if result.status != "ok":
             return False
-        run.ours = result.data != {"stopped": False}
-        if not run.ours and run.id and not self._over(run):
+        data = result.data or {}
+        if data.get("by_person"):
+            run.why = STOPPED_IN_HELPER  # 人先按了，程式還沒收完
+        elif data.get("stopped") is False and run.id and not self._over(run):
             part = await self.read(run, MAX_OUTPUT_BYTES)  # 送到之前它就結束了：看原因
             run.unseen = isinstance(part, LocalJobResult) and part.code != _RUN_UNKNOWN
         self.close(run)

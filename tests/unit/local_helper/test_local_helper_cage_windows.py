@@ -35,8 +35,9 @@ from touka_local.cage_folder import (
 from touka_local.cages import WHOLE_FOLDER, CageKeeper, OpenStopped, cage_is_ready
 from touka_local.errors import InUse, Refused
 from touka_local.exec_records import ExecRecords
-from touka_local.fsops import RealFs
+from touka_local.fsops import RealFs, temporary_path
 from touka_local.grants import Environment, GrantBook
+from touka_local.starter_python import PYTHON_FOLDER, Starter
 from touka_local.winapi import (
     acl_is_special,
     current_user_sid,
@@ -584,6 +585,78 @@ def test_a_link_put_in_meanwhile_stops_a_real_opening(flow, tmp_path) -> None:
     assert (flow.text(outside), flow.text(outside / "o.txt")) == before
     assert (flow.book.grants(), flow.book.cages(), flow.identities) == ([], [], set())
     (flow.work / "j").rmdir()
+
+
+# --- 放進去的那一份 Python（ADR-0353 PR 6b） ---
+
+
+@pytest.fixture
+def starter(flow, tmp_path) -> Starter:
+    source = tmp_path / "python-3.14.10"
+    (source / "Lib").mkdir(parents=True)
+    (source / "python.exe").write_bytes(b"MZ")
+    (source / "Lib" / "os.py").write_text("x", encoding="utf-8")
+    return Starter(source, flow.keeper.held)
+
+
+_FREE: dict[str, Any] = {"cancelled": lambda: False, "progress": lambda _seen: None}
+
+
+def test_only_this_account_gets_in_while_a_python_is_put(flow, starter) -> None:
+    """系統、系統管理員、擁有者；上一層給別的帳號的不往下傳，裡面的也一樣。"""
+    starter.put(str(flow.work), **_FREE)
+    top = flow.work / PYTHON_FOLDER
+    inside = flow.text(top / "Lib" / "os.py")
+    assert "D:P" in flow.text(top)
+    for text in (flow.text(top), inside):
+        who = set(re.findall(r"\(A;[^)]*;([^;)]+)\)", text))
+        assert who <= {"SY", "BA", "OW", flow.user}
+
+
+def test_a_folder_opens_with_a_python_in_it(flow, starter) -> None:
+    options = {"pathext": (), "special_acl": acl_is_special, **_FREE}
+    scan = flow.keeper.scan(str(flow.work), prepare=starter.put, **options)
+    flow.keeper.open_executable(scan, verify=starter.check, **options)
+    (cage,) = flow.book.cages()
+    opened = permission_table(flow.user, cage.name, flow.api.canonical)
+    assert flow.text(flow.work / PYTHON_FOLDER / "python.exe") == opened.file
+    assert flow.text(flow.work / PYTHON_FOLDER) == opened.folder
+
+
+def test_the_copy_and_the_folders_above_cannot_be_swapped_while_it_is_made(
+    flow, starter, tmp_path
+) -> None:
+    """複製到一半想把暫存資料夾或上一層改名：拿著的時候都不行（資安複查）。"""
+    staged = temporary_path(flow.work / PYTHON_FOLDER)
+    tried: list[str] = []
+
+    def swap(_seen: int) -> None:
+        for one in (staged, flow.work):
+            try:
+                one.rename(tmp_path / "moved")
+            except PermissionError:
+                tried.append(one.name)
+
+    starter.put(str(flow.work), cancelled=lambda: False, progress=swap)
+    assert set(tried) == {staged.name, flow.work.name}
+    assert (flow.work / PYTHON_FOLDER / "python.exe").exists()
+
+
+@pytest.mark.parametrize("rel", ["", "Lib"])
+def test_taking_a_python_away_never_follows_a_junction(flow, starter, tmp_path, rel) -> None:
+    """整個、或裡面一層被換成 junction，指到的地方有同名的檔：一個都不能少（兩位審查員）。"""
+    starter.put(str(flow.work), **_FREE)
+    there, outside = flow.work / PYTHON_FOLDER, tmp_path / "outside"
+    swapped = there / rel
+    swapped.rename(outside)
+    before = sorted(str(one) for one in outside.rglob("*"))
+    _winapi.CreateJunction(str(outside), str(swapped))
+    left = starter.take_away()
+    assert sorted(str(one) for one in outside.rglob("*")) == before
+    # 裡面那一個連結自己拿掉；整個被換掉的不是自己建的，不動並說出來
+    assert left == ("" if rel else str(there))
+    if not rel:
+        there.rmdir()
 
 
 def test_a_program_still_writing_stops_a_real_opening(flow) -> None:

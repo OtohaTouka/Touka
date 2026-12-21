@@ -374,6 +374,7 @@ tests/
 | `unit/local_helper/test_local_helper_update_panel.py` | ADR-0358 B：主視窗的更新列（真 Tk、只在 Windows） |
 | `unit/local_helper/test_local_helper_release.py` | ADR-0358 B：`release.json` 指的那一版真的可以發布（`RELEASABLE`、版號、README 同一個 commit）；規則先用小的假 repo 驗證 |
 | `unit/local_helper/test_local_helper_rollback_panel.py` | ADR-0358：主視窗的版本列與確認框（真 Tk、只在 Windows） |
+| `unit/local_helper/test_local_helper_starter_python.py` | ADR-0353 PR 6b：開放資料夾時放一份 Python：放什麼、斷在中間、被改過、沒開成時只拿掉自己放的 |
 | `unit/local_helper/test_local_helper_state_format.py` | ADR-0358：小幫手寫在磁碟上的每一種紀錄，和 `STATE_FORMAT` 一起釘住（寫檔的函式、決定內容的函式、檔名與格式號） |
 | `unit/local_helper/test_local_helper_presence.py` | ADR-0312 補註（2026-11-24）：小幫手退到背景，什麼時候顯示、叫出或最小化浮出主視窗，按 × 收起或最小化；ADR-0338：原生對話框開著的標記 |
 | `unit/local_helper/test_local_helper_folder_report.py` | ADR-0330：小幫手回報開放名單：內容、壞資料只少那一筆、什麼時候送、修改次數、送失敗不影響輪詢、回報端點 |
@@ -407,6 +408,7 @@ tests/
 | `unit/local_helper/test_local_run_both_sides_security.py` | ADR-0353 PR 6a：Touka 和小幫手兩邊的真程式接起來跑一次（只有「開程式」是假的，不開連接埠） |
 | `unit/local_helper/test_local_helper_run_signing.py` | ADR-0353 PR 4c-1：跑程式的章與固定測資；搬移檔案的章、網頁按的卡片都不能拿來跑程式 |
 | `unit/local_helper/test_local_helper_cage_boot.py` | ADR-0353 PR 4c-1：靈魂寫的指令與輸入內容哪些收、哪些不收（一行、長度、看不見的字元、名稱與 `%`），啟動的那一行 |
+| `unit/local_helper/test_local_helper_run_recheck.py` | ADR-0353 PR 6b：小幫手自己再核一次：看不懂的、YOLO 而人不在的改成要人按；程式不在或是連結就不跑；原因只有固定的句子 |
 | `unit/local_helper/test_local_helper_run_until.py` | ADR-0353 PR 4c-1、4d：「可以跑到什麼時候」：租約、Touka 的消息、Touka 資料夾各寫一格，不會互相蓋掉；很短的暫停也看得出來 |
 | `unit/local_helper/test_local_helper_acl.py` | ADR-0353 PR 4c-2：權限表與識別碼的位元組怎麼拆、怎麼組 |
 | `unit/local_helper/test_local_helper_cage_boot_windows.py` | ADR-0353 PR 4c-2：啟動的那一行在真的 cmd 上：指令一字不差、和直接交給一個 cmd 同一個意思，位置不對不跑、特殊名稱、UTF-8、輸入內容、同名的程式，與 Python 的補丁（只在 Windows、不用籠子） |

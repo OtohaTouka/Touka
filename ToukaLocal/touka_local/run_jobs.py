@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any, Final
 from touka_local.approval import MAX_DECISION_SECONDS
 from touka_local.cage_boot import check_command, check_names
 from touka_local.errors import Refused
+from touka_local.local_command import read_local_command
 from touka_local.paths import MAX_REQUEST_PATH_CHARS, check_segment_syntax, join, same_path
 from touka_local.protocol import (
     ACCOUNT_MARK,
@@ -30,8 +31,15 @@ from touka_local.protocol import (
     RUN_FIELDS,
     is_reportable_text,
 )
-from touka_local.run_request import WHY_SWITCH, WHY_TOUKA, RunRequest, check_askable
-from touka_local.runs import Approved
+from touka_local.run_request import (
+    WHY_AWAY,
+    WHY_SWITCH,
+    WHY_UNREADABLE,
+    RunRequest,
+    check_askable,
+    why_text,
+)
+from touka_local.runs import STOPPED, WITHDRAWN, Approved
 from touka_local.signing import run_signature_ok
 
 if TYPE_CHECKING:
@@ -44,12 +52,15 @@ if TYPE_CHECKING:
 
 _RUN: Final = "run"
 _OUTPUT: Final = "run_output"
+RUN_STOP: Final = "run_stop"
+_PRESENCE: Final = "run_presence"
+_YOLO: Final = "yolo"
 _OUTPUT_FIELDS: Final = frozenset({"run", "start", "lease", "account"})
 # 停一個：執行編號或工作編號。``run`` 的回覆送丟時，Touka 只有工作編號
 _STOP_FIELDS: Final = frozenset({"run", "job"})
 # 用過的一次性號碼記這麼多個；忘掉的再送來，Touka 的確認也會說不要
 REMEMBERED_NUMBERS: Final = 1024
-# 人按了核准之後，這麼久還沒開始就不跑了
+# 人按了核准、或照模式的 Touka 答應之後，這麼久還沒開始就不跑了
 START_SECONDS: Final = 60.0
 # 為什麼要人按：Touka 給的代碼，用逗號隔開；沒有就是空字串
 _REASONS: Final = re.compile(r"(?:[a-z_]{1,64}(?:,[a-z_]{1,64}){0,7})?")
@@ -61,6 +72,8 @@ class RunSources:
 
     key: Callable[[], bytes | None]
     following: Callable[[], bool]
+    # 人不在電腦前；查不到也算不在
+    away: Callable[[], bool]
     until: RunUntil
     # 開著的租約的（編號、帳號標記）
     lease: Callable[[], tuple[str, str] | None]
@@ -81,7 +94,7 @@ class RunSources:
 
 
 class RunJobs:
-    """``run``、``run_output``、``run_stop``。每件工作各在自己的執行緒叫 ``handle``。"""
+    """``RUN_ACTIONS`` 的每一種。每件工作各在自己的執行緒叫 ``handle``。"""
 
     def __init__(self, sources: RunSources) -> None:
         self._from = sources
@@ -103,11 +116,17 @@ class RunJobs:
             return self._run(job, runs)
         if job.action == _OUTPUT:
             return self._output(job.args, runs)
-        if set(job.args) != _STOP_FIELDS or not all(isinstance(v, str) for v in job.args.values()):
+        if job.action == _PRESENCE:
+            if job.args:
+                raise Refused("bad_request")
+            return {"away": self._from.away()}
+        texts = all(isinstance(value, str) for value in job.args.values())
+        if job.action != RUN_STOP or set(job.args) != _STOP_FIELDS or not texts:
             raise Refused("bad_request")
         # 可能還在核對、還在等人按、還沒開始：先記下，再找
         closed = bool(job.args["job"]) and self._from.withdraw(job.args["job"])
-        return {"stopped": runs.stop_one(run=job.args["run"], job=job.args["job"]) or closed}
+        why = runs.stop_one(run=job.args["run"], job=job.args["job"], why=WITHDRAWN)
+        return {"stopped": closed or why is not None, "by_person": why == STOPPED}
 
     def start(self, request: RunRequest) -> dict[str, Any]:
         """人按了核准：全部重看一次，問過 Touka，開始。"""
@@ -178,10 +197,14 @@ class RunJobs:
             self._let_go(decision.nonce, spent=used)
 
     def _why_ask(self, decision: Decision, args: Mapping[str, str]) -> str | None:
-        """為什麼要人按。理由的代碼現在一個都不認得，有就是要人按；不顯示 Touka 送來的字。"""
+        """為什麼要人按；照模式可以跑的，小幫手自己也要看得懂，YOLO 還要有人在。"""
         if decision.decided_by == DECIDED_BY_HELPER_PROMPT or args["reasons"]:
-            return WHY_TOUKA
-        return None if self._from.following() else WHY_SWITCH
+            return why_text(args["reasons"])
+        if not self._from.following():
+            return WHY_SWITCH
+        if read_local_command(args["command"], args["input"]) is None:
+            return WHY_UNREADABLE
+        return WHY_AWAY if decision.decided_by == _YOLO and self._from.away() else None
 
     def _check(self, args: Mapping[str, str], runs: Runs) -> tuple[RunWindow, Grant]:
         """現在能不能跑，與名單上的那一筆。要讀磁碟的也看；不問 Touka。"""
@@ -191,6 +214,7 @@ class RunJobs:
         check_names(args["command"], place)
         self._check_closing()
         runs.check_room(place)
+        self._check_program(grant, args)
         return window, grant
 
     def _check_same(self, request: RunRequest) -> None:
@@ -211,9 +235,11 @@ class RunJobs:
         job, args = request.job, request.args
         if not self._from.confirm(job.id, request.decision.nonce):
             raise Refused("run_not_confirmed")
+        deadline = min(deadline, self._from.clock() + START_SECONDS)
         # 等 Touka 回答可能要半分鐘，人在這段時間做的事都算。要讀磁碟的先看；其他只讀
         # 記憶體的，恢復執行之前在鎖裡再看一次
         grant = self._check_folder(args)
+        self._check_program(grant, args)
         asked = request.why is not None
         if asked:
             self._check_same(request)
@@ -302,6 +328,17 @@ class RunJobs:
         if not window.allowed:
             raise Refused("run_paused")
         return window
+
+    def _check_program(self, grant: Grant, args: Mapping[str, str]) -> None:
+        """看得懂的，那個程式真的在、一路都不是連結；看不懂的人看過，交給 cmd。
+
+        不是保證：看完到啟動之間，同一個籠子裡的程式換得掉。
+        """
+        words = read_local_command(args["command"], args["input"])
+        if words is not None:
+            names = [*filter(None, args["subfolder"].split("/")), *words[0].split("\\")[1:]]
+            if not self._from.grants.has_program(grant, names):
+                raise Refused("run_no_program")
 
     def _check_whose(self, args: Mapping[str, Any]) -> None:
         lease = self._from.lease()

@@ -313,6 +313,10 @@ TOKEN_QUERY: Final = 0x0008
 _TOKEN_USER_CLASS: Final = 1
 # 這顆磁碟記得住權限（NTFS 有，FAT、exFAT 沒有）
 FILE_PERSISTENT_ACLS: Final = 0x00000008
+_DESKTOP_READOBJECTS: Final = 0x0001
+_OBJECT_NAME: Final = 2
+_THIS_SESSION: Final = 0xFFFFFFFF
+_SESSION_INFO_EX: Final = 25
 
 
 class _AclSizeInformation(ctypes.Structure):
@@ -533,6 +537,90 @@ def awake_seconds() -> float | None:
     if not kernel32.QueryUnbiasedInterruptTime(ctypes.byref(ticks)):
         return None
     return ticks.value / 10_000_000
+
+
+class _LastInput(ctypes.Structure):
+    _fields_ = (("size", wintypes.UINT), ("ticks", wintypes.DWORD))
+
+
+def idle_seconds() -> float | None:
+    """多久沒碰滑鼠和鍵盤；問不到是 None。程式模擬的也算碰過，籠子裡的程式送不了。"""
+    user32, kernel32 = ctypes.WinDLL("user32"), ctypes.WinDLL("kernel32")
+    user32.GetLastInputInfo.argtypes = (ctypes.POINTER(_LastInput),)
+    user32.GetLastInputInfo.restype = wintypes.BOOL
+    kernel32.GetTickCount.restype = wintypes.DWORD
+    last = _LastInput(size=ctypes.sizeof(_LastInput))
+    if not user32.GetLastInputInfo(ctypes.byref(last)):
+        return None
+    # 兩個都是 32 位元的毫秒數，49.7 天繞一圈
+    return ((kernel32.GetTickCount() - last.ticks) & 0xFFFFFFFF) / 1000
+
+
+class _SessionInfo(ctypes.Structure):
+    """``WTSINFOEXW`` 開頭到 ``SessionFlags``；後面的用不到。"""
+
+    _fields_ = (
+        ("level", wintypes.DWORD),
+        ("gap", wintypes.DWORD),
+        ("session", wintypes.ULONG),
+        ("state", ctypes.c_int),
+        ("flags", wintypes.LONG),
+    )
+
+
+def session_state() -> tuple[int, int, int] | None:
+    """這次登入的（版本、連線狀態、有沒有鎖），照 Windows 的數字；問不到是 None。"""
+    wtsapi32 = ctypes.WinDLL("wtsapi32")
+    wtsapi32.WTSQuerySessionInformationW.argtypes = (
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        ctypes.c_int,
+        ctypes.POINTER(ctypes.c_void_p),
+        ctypes.POINTER(wintypes.DWORD),
+    )
+    wtsapi32.WTSQuerySessionInformationW.restype = wintypes.BOOL
+    wtsapi32.WTSFreeMemory.argtypes = (ctypes.c_void_p,)
+    wtsapi32.WTSFreeMemory.restype = None
+    found, size = ctypes.c_void_p(), wintypes.DWORD()
+    if not wtsapi32.WTSQuerySessionInformationW(
+        None, _THIS_SESSION, _SESSION_INFO_EX, ctypes.byref(found), ctypes.byref(size)
+    ):
+        return None
+    try:
+        if size.value < ctypes.sizeof(_SessionInfo):
+            return None
+        info = ctypes.cast(found, ctypes.POINTER(_SessionInfo)).contents
+        return info.level, info.state, info.flags
+    finally:
+        wtsapi32.WTSFreeMemory(found)
+
+
+def usual_desk_is_open() -> bool:
+    """現在收鍵盤的是平常的桌面；輸入密碼、問系統管理員的那一層打不開，或名稱不同。"""
+    user32 = ctypes.WinDLL("user32")
+    user32.OpenInputDesktop.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    user32.OpenInputDesktop.restype = wintypes.HANDLE
+    user32.GetUserObjectInformationW.argtypes = (
+        wintypes.HANDLE,
+        ctypes.c_int,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+    )
+    user32.GetUserObjectInformationW.restype = wintypes.BOOL
+    user32.CloseDesktop.argtypes = (wintypes.HANDLE,)
+    desk = user32.OpenInputDesktop(0, False, _DESKTOP_READOBJECTS)
+    if not desk:
+        return False
+    try:
+        name, needed = ctypes.create_unicode_buffer(64), wintypes.DWORD()
+        size = ctypes.sizeof(name)
+        done = user32.GetUserObjectInformationW(
+            desk, _OBJECT_NAME, name, size, ctypes.byref(needed)
+        )
+        return bool(done) and name.value.casefold() == "default"
+    finally:
+        user32.CloseDesktop(desk)
 
 
 def drive_type(anchor: str) -> str:

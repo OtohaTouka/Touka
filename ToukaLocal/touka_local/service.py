@@ -62,7 +62,7 @@ from touka_local.protocol import (
     result_payload,
 )
 from touka_local.revoke import revoke_data, verify_revoke
-from touka_local.run_jobs import RunJobs, RunSources
+from touka_local.run_jobs import RUN_STOP, RunJobs, RunSources
 from touka_local.run_request import (
     MIN_ASK_SECONDS,
     RUN_ASKING,
@@ -228,6 +228,10 @@ _MODEL_MESSAGES: Final = {
     "run_settling": (
         "What the last command in that folder started is still being cleaned up. "
         "Wait a few seconds and try again."
+    ),
+    "run_no_program": (
+        "The .exe in this command is not in the folder, or it or a folder on the way is a link. "
+        "Nothing was run."
     ),
     "run_too_many": "Four programs are already running. Wait for one to end or stop one.",
     "run_too_often": "Too many commands were started in the last hour. Try again later.",
@@ -419,6 +423,7 @@ class HelperService:
         mode_reset: Callable[[], float | None] = lambda: None,
         until: RunUntil | None = None,
         folder_now: Callable[[], str | None] = lambda: FOLDER_UNCHECKED,
+        away: Callable[[], bool] = lambda: True,
         runs: Runs | None = None,
     ) -> None:
         self._client = client
@@ -440,6 +445,7 @@ class HelperService:
             RunSources(
                 key=decision_key,
                 following=following,
+                away=away,
                 until=self.until,
                 lease=self._current_lease,
                 grants=grants,
@@ -459,6 +465,8 @@ class HelperService:
         self._previews: dict[str, _Preview] = {}
         self._lock = threading.Lock()
         self._job_slots = threading.BoundedSemaphore(MAX_JOB_THREADS)
+        # 停止另外算：別的工作占滿了也停得掉（ADR-0353 PR 6b）
+        self._stop_slots = threading.BoundedSemaphore(MAX_JOB_THREADS)
         self._running: _Running | None = None
         self._cancelled: list[str] = []
         # 開放請求（ADR-0320）與縮小名單（ADR-0330 2b）用過的一次性號碼、開放請求的停收規則，
@@ -784,13 +792,14 @@ class HelperService:
             self._start_job(response.job)
 
     def _start_job(self, job: Job) -> None:
-        if not self._job_slots.acquire(blocking=False):
+        slots = self._stop_slots if job.action == RUN_STOP else self._job_slots
+        if not slots.acquire(blocking=False):
             self._send(job.id, _refused_payload(Refused("helper_busy")))
             return
         try:
-            self._spawn(lambda: self._run_job(job))
+            self._spawn(lambda: self._run_job(job, slots))
         except RuntimeError:
-            self._job_slots.release()
+            slots.release()
             raise
 
     def _abandon_work(self) -> None:
@@ -847,11 +856,11 @@ class HelperService:
 
     # --- 工作 ---
 
-    def _run_job(self, job: Job) -> None:
+    def _run_job(self, job: Job, slots: threading.BoundedSemaphore) -> None:
         try:
             self._dispatch(job)
         finally:
-            self._job_slots.release()
+            slots.release()
 
     def _dispatch(self, job: Job) -> None:
         payload = self._outcome(lambda: self._do(job))

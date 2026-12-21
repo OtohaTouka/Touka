@@ -47,6 +47,7 @@ from touka_local.service import (
     CLOSE_NOW,
     CLOSE_WAIT,
     CONTACT_LIMIT_SECONDS,
+    MAX_JOB_THREADS,
     RUN_ASKING,
     RUN_NOT_TOLD,
     RUN_STARTED,
@@ -66,7 +67,7 @@ if TYPE_CHECKING:
 KEY = bytes(range(32))
 MARK = "a" * 64
 ARGS = {
-    "command": "python main.py",
+    "command": r".\python.exe main.py",
     "input": "",
     "folder": "ComfyUI",
     "path": "D:\\ComfyUI",
@@ -157,6 +158,8 @@ class _Runs:
         self.stops = 0
         self.started: list[Approved] = []
         self.stopped: list[tuple[str, str, str]] = []
+        # 之前就因為這個原因要停、還沒停完
+        self.stopped_before = ""
         self.full: str | None = None
         # 問過哪些位置能不能跑
         self.places: list[str] = []
@@ -181,9 +184,9 @@ class _Runs:
     def window_alive(self) -> None:
         self.alive = True
 
-    def stop_one(self, *, run: str = "", job: str = "", why: str = "stopped") -> bool:
+    def stop_one(self, *, run: str = "", job: str = "", why: str = "stopped") -> str | None:
         self.stopped.append((run, job, why))
-        return run == "run-1"
+        return (self.stopped_before or why) if run == "run-1" else None
 
     def count(self) -> int:
         return self.left
@@ -217,6 +220,7 @@ class _Helper:
         self.made = 0
         self.pairing_key: bytes | None = KEY
         self.following = True
+        self.away = False
         self.no_threads = False
         env = Environment(
             user_profile="C:\\Users\\Me",
@@ -246,6 +250,8 @@ class _Helper:
         self.grants.set_mount_roots(self.mounts)
         for path in (ARGS["path"], "D:\\Photos"):
             fs.add_dir(path)
+        for place in ("", r"\custom", r"\custom_nodes\my node"):
+            fs.add_file(ARGS["path"] + place + r"\python.exe", b"x")
         self.grants.add("D:\\Photos", writable=True)
         # 開放成可以跑程式：名單這一半做的事（籠子那一半在 test_local_helper_cage.py）
         scan = ScanResult(ARGS["path"], clock.now, 1, (), (), (), ())
@@ -273,6 +279,7 @@ class _Helper:
             folder_now=self.watch.look_for_a_job,
             decision_key=lambda: self.pairing_key,
             following=lambda: self.following,
+            away=lambda: self.away,
             until=until,
             runs=self.runs,  # type: ignore[arg-type]
         )
@@ -377,7 +384,7 @@ def helper(fs, trash, clock, tmp_path: Path) -> _Helper:
 
 
 def test_the_run_actions_are_kept_apart_from_the_shared_list() -> None:
-    assert RUN_ACTIONS == ("run", "run_output", "run_stop")
+    assert RUN_ACTIONS == ("run", "run_output", "run_stop", "run_presence")
     assert not set(RUN_ACTIONS) & set(ACTIONS)
 
 
@@ -388,10 +395,18 @@ def test_a_helper_that_cannot_run_programs_says_so(helper: _Helper) -> None:
         assert (payload["status"], payload["code"]) == ("refused", "not_supported")
 
 
-@pytest.mark.parametrize("action", ["run_output", "run_stop"])
-def test_only_run_itself_may_carry_a_decision(helper: _Helper, action: str) -> None:
-    payload = helper.answer(_reply(action, {"run": "r1"}, {"nonce": "x"}))
-    assert payload["code"] == "bad_request"
+def test_only_run_itself_may_carry_a_decision(helper: _Helper) -> None:
+    current = helper.lease.current()
+    assert current is not None
+    output = {"run": "run-1", "start": 0, "lease": current[0], "account": current[1]}
+    for action, args in (
+        ("run_output", output),
+        ("run_stop", {"run": "run-1", "job": ""}),
+        ("run_presence", {}),
+    ):
+        assert helper.answer(_reply(action, args))["status"] == "ok"
+        payload = helper.answer(_reply(action, args, {"nonce": "x"}))
+        assert payload["code"] == "bad_request"
 
 
 def test_other_unknown_actions_are_still_turned_away() -> None:
@@ -423,14 +438,14 @@ def test_a_good_job_starts_with_exactly_what_was_checked(helper: _Helper) -> Non
         stops=0,
         folder="D:\\ComfyUI",
         place="D:\\ComfyUI\\custom_nodes\\my node",
-        command="python main.py",
+        command=r".\python.exe main.py",
         given="1\n2",
-        deadline=helper.clock() + 540,
+        deadline=helper.clock() + START_SECONDS,
         details={
             "job": "job-1",
             "folder": "D:\\ComfyUI",
             "subfolder": "custom_nodes/my node",
-            "command": "python main.py",
+            "command": r".\python.exe main.py",
             "input": "1\n2",
             "decided_by": "auto_review",
             "reasons": "",
@@ -1054,10 +1069,35 @@ def test_taking_back_does_not_wait_for_the_lease_file(helper: _Helper, monkeypat
 def test_one_program_is_stopped(helper: _Helper) -> None:
     for args, stopped in (({"run": "run-1", "job": ""}, True), ({"run": "", "job": "j"}, False)):
         payload = helper.answer(_reply("run_stop", args))
-        assert (payload["status"], payload["data"]) == ("ok", {"stopped": stopped})
-    assert helper.runs.stopped == [("run-1", "", "stopped"), ("", "j", "stopped")]
+        assert payload["status"] == "ok"
+        assert payload["data"] == {"stopped": stopped, "by_person": False}
+    assert helper.runs.stopped == [("run-1", "", "withdrawn"), ("", "j", "withdrawn")]
     for odd in ({}, {"run": "run-1"}, {"run": 1, "job": ""}, {"run": "", "job": "", "all": "x"}):
         assert helper.answer(_reply("run_stop", odd))["code"] == "bad_request"
+
+
+def test_touka_is_told_when_a_person_was_first(helper: _Helper) -> None:
+    """人剛按了停止、程式還沒收完，Touka 也來叫停：是人停的，Touka 要當成他說了「不」。"""
+    helper.runs.stopped_before = "stopped"
+    payload = helper.answer(_reply("run_stop", {"run": "run-1", "job": ""}))
+    assert payload["data"] == {"stopped": True, "by_person": True}
+
+
+def test_a_stop_gets_in_when_everything_else_is_full(helper: _Helper) -> None:
+    for slots, action, args, code in (
+        ("_job_slots", "run_stop", {"run": "run-1", "job": ""}, None),
+        ("_job_slots", "run_presence", {}, "helper_busy"),
+        # 停止自己也有上限，Touka 會再送
+        ("_stop_slots", "run_stop", {"run": "run-1", "job": ""}, "helper_busy"),
+    ):
+        held = getattr(helper.service, slots)
+        while held.acquire(blocking=False):
+            pass
+        assert helper.answer(_reply(action, args))["code"] == code
+        held.release(MAX_JOB_THREADS)
+    # 用完會還
+    for _ in range(MAX_JOB_THREADS + 1):
+        assert helper.answer(_reply("run_stop", {"run": "run-1", "job": ""}))["status"] == "ok"
 
 
 def test_stopping_one_that_is_still_being_checked(helper: _Helper) -> None:
@@ -1071,16 +1111,25 @@ def test_stopping_one_that_is_still_being_checked(helper: _Helper) -> None:
 
     helper.client.touka_says = meanwhile
     assert helper.refusal(helper.run()) == "run_withdrawn"
-    assert answers[0]["data"] == {"stopped": False}
+    assert answers[0]["data"] == {"stopped": False, "by_person": False}
     assert helper.runs.started == []
 
 
-def test_the_time_to_start_has_a_limit(helper: _Helper) -> None:
-    """期限不在章裡：太長的照小幫手自己的上限算。"""
+@pytest.mark.parametrize(("within", "left"), [(1e6, START_SECONDS), (90.0, 30.0)])
+def test_the_time_to_start_has_a_limit(helper: _Helper, within: float, left: float) -> None:
+    """照模式的，Touka 答應之後 60 秒內要開始；Touka 給得更短就照它的。"""
+
+    def slowly() -> bool:
+        helper.clock.now += 60
+        helper.service.until.contact.allow_for(600)
+        helper.watch.look_now()
+        return True
+
+    helper.client.touka_says = slowly
     reply = helper.run()
-    reply["job"]["decide_within"] = 1e6
+    reply["job"]["decide_within"] = within
     assert helper.refusal(reply) == "started"
-    assert helper.runs.started[0].deadline == helper.clock() + 540
+    assert helper.runs.started[0].deadline == helper.clock() + left
 
 
 def _ask_output(helper: _Helper, **changes: Any) -> dict[str, Any]:
@@ -1218,7 +1267,8 @@ def test_a_person_presses_and_only_then_touka_is_asked(
 
 
 def test_by_the_mode_nothing_is_asked(helper: _Helper) -> None:
-    long = {"command": "x" * (MAX_ASKED_CHARS + 1), "input": "\n" * MAX_ASKED_LINES}
+    command = r".\python.exe " + "x" * MAX_ASKED_CHARS
+    long = {"command": command, "input": "\n" * MAX_ASKED_LINES}
     reply = helper.run("yolo", **long)
     reply["job"]["decide_within"] = MIN_ASK_SECONDS - 1
     assert helper.refusal(reply) == "started"
@@ -1457,7 +1507,7 @@ def test_stopping_the_job_closes_the_window_and_says_so(helper: _Helper) -> None
     helper.ask()
     payload = helper.maybe_answer(_reply("run_stop", {"run": "", "job": "job-1"}, job_id="job-2"))
     assert payload is not None
-    assert payload["data"] == {"stopped": True}
+    assert payload["data"] == {"stopped": True, "by_person": False}
     assert helper.codes() == ["run_withdrawn"]
     assert helper.gate.current is None
 

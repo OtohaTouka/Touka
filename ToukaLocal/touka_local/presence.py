@@ -25,6 +25,11 @@ if TYPE_CHECKING:
 # 只有開機啟動檔帶這個旗標
 BACKGROUND_FLAG: Final = "--background"
 
+# 這麼久沒碰滑鼠和鍵盤就算不在（ADR-0353 PR 6b）
+AWAY_SECONDS: Final = 600
+# Windows 說這次登入連著畫面、沒有鎖（``WTSINFOEX``：第 1 版、``WTSActive``、``UNLOCK``）
+_SESSION_IN_USE: Final = (1, 0, 1)
+
 # 同一種狀況消失後又出現，距上次提醒滿這麼久才再提醒（Touka 觸發得到其中幾種）
 ATTENTION_COOLDOWN_SECONDS: Final = 600
 
@@ -79,6 +84,27 @@ def second_instance(*, background: bool, signal: Callable[[], bool]) -> str:
     if background:
         return QUIET
     return SHOWN if signal() else ALREADY_OPEN
+
+
+def is_away(
+    idle: Callable[[], float | None],
+    usual_desk: Callable[[], bool],
+    session: Callable[[], tuple[int, int, int] | None],
+) -> bool:
+    """人不在電腦前：太久沒動，或螢幕鎖著、沒連著；查不到也算。``idle`` 是幾秒沒動。
+
+    兩個都要問：鎖定畫面還沒叫出密碼框時，收鍵盤的可能仍是平常的桌面；問系統管理員密碼時沒有鎖。
+    """
+    try:
+        seconds = idle()
+        return (
+            seconds is None
+            or seconds >= AWAY_SECONDS
+            or not usual_desk()
+            or session() != _SESSION_IN_USE
+        )
+    except OSError:
+        return True
 
 
 def attention_reasons(
