@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 from src.models.identity import AgentIdentity
 from src.protocols.mcp.canonical import ExecutionKind, McpRequestContext, McpRequestOrigin
-from src.utils.presence import is_human_present
+from src.utils.presence import attended_now, is_human_present
 
 if TYPE_CHECKING:
     from src.models.policy import PolicyContext
@@ -26,8 +26,10 @@ def is_group_model(name: str | None) -> bool:
     return isinstance(name, str) and name.lower() == GROUP_MODEL.lower()
 
 
-def user_scoped_mcp_allowed(ctx: Any, *, request_model: str | None = None) -> bool:
+def user_scoped_mcp_allowed(ctx: Any, *, now: float, request_model: str | None = None) -> bool:
     """這次執行能不能用使用者各自授權的 MCP：已驗證的靈魂身分、人在場、不是群聊、有原始人類。
+
+    人在場看最後一次操作（ADR-0366）：超過 1 小時沒操作就不算。
 
     執行身分必須就是對話目標（前景代打後兩者相同）；X-Agent-ID 切成別的代理人來驅動靈魂時不算。
     """
@@ -37,7 +39,7 @@ def user_scoped_mcp_allowed(ctx: Any, *, request_model: str | None = None) -> bo
         and not identity.is_human
         and identity.agent_id == ctx.get("agent_id")
         and bool(ctx.get("is_toukasoul"))
-        and is_human_present(ctx)
+        and attended_now(ctx, now)
         and not is_group_model(request_model)
         and not ctx.get(GROUP_MEMBER_FLAG)
         and bool(ctx.get("human_principal_id"))
@@ -52,8 +54,12 @@ def mcp_request_context(
     installation_id: str,
     policy_context: PolicyContext | None = None,
     human_approved: bool = False,
+    auth_level: str | None = None,
 ) -> McpRequestContext:
-    """一次 MCP 操作的請求上下文；派工（子代理）優先於心跳：心跳派出的子代理算派工（U2c-2）。"""
+    """一次 MCP 操作的請求上下文；派工（子代理）優先於心跳：心跳派出的子代理算派工（U2c-2）。
+
+    ``auth_level`` 由執行器傳降級後封頂的模式（ADR-0366）；列清單時不傳，用 ctx 的原值。
+    """
     origin = ctx.get("request_origin")
     if origin is None:
         origin = (
@@ -73,7 +79,7 @@ def mcp_request_context(
             ctx.get("human_principal_id") or (identity.agent_id if identity.is_human else None)
         ),
         installation_id=installation_id,
-        auth_level=ctx.get("auth_level") or "Manual",
+        auth_level=auth_level or ctx.get("auth_level") or "Manual",
         execution_kind=(
             ExecutionKind.DISPATCH
             if ctx.get("dispatch_run")

@@ -99,6 +99,7 @@ from src.utils.owner_message import SENT_STATE_KEY
 from src.utils.presence import (
     PARENT_BREAKER_SCOPE,
     PARENT_IDENTITY,
+    PARENT_PRESENCE,
     PARENT_SESSION_ID,
     PARENT_STREAM_ID,
     RUN_BREAKER_SCOPE,
@@ -106,6 +107,8 @@ from src.utils.presence import (
     SUBAGENT_PROJECT_COMMANDS,
     SUBAGENT_ROLE,
     TURN_BREAKER_SCOPE,
+    TURN_PRESENCE,
+    clock_for_subagent,
     is_human_present,
     subagent_project_commands,
     subagent_writes_held,
@@ -385,6 +388,9 @@ def _mark_subagent_run(
     ctx[PARENT_SESSION_ID] = base_ctx.get("session_id")
     ctx[PARENT_STREAM_ID] = scope.parent_stream_id
     ctx[PARENT_IDENTITY] = parent_identity if isinstance(parent_identity, AgentIdentity) else None
+    # 「在場」（ADR-0366）：看派它那一輪的同一個時鐘，自己那一格清掉（不從父 ctx 繼承）
+    ctx[PARENT_PRESENCE] = clock_for_subagent(base_ctx)
+    ctx[TURN_PRESENCE] = None
     # 審查員擋下次數（ADR-0354）：算在派它那一輪（或那次沒人在場的執行）的子代理那一格，同一輪的
     # 子代理合算；父 ctx 還沒有就先建在父 ctx 上。自己的兩個鍵清掉，不從父 ctx 繼承
     ctx[PARENT_BREAKER_SCOPE] = breaker_scope_for(base_ctx, unattended_breakers)
@@ -680,7 +686,11 @@ async def _subagent_scope(
     # 專用空間裡被拒的形狀（路上有連結、第二層以下…）不打開：每條指令都會被拒
     usable = bool(root) and structural_scope(Path(root), configured_projects_root()).kind == "ok"
     commands = subagent_project_commands(
-        base_ctx, dedicated=usable, read_only=read_only, stream_id=parent_stream_id
+        base_ctx,
+        dedicated=usable,
+        read_only=read_only,
+        stream_id=parent_stream_id,
+        now=get_current_epoch(),
     )
     rules = base_ctx.get(PROJECT_RULES_KEY)
     same = bool(root) and isinstance(rules, ProjectRules) and rules.project_id == project_id

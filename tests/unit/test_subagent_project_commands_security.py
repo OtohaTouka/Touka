@@ -49,14 +49,17 @@ from src.tools.terminal import APPROVED_BY_AUTO_REVIEWER
 from src.utils.presence import (
     PARENT_BREAKER_SCOPE,
     PARENT_IDENTITY,
+    PARENT_PRESENCE,
     PARENT_SESSION_ID,
     PARENT_STREAM_ID,
     PARENT_TURN_ENDED,
     SUBAGENT_PROJECT_COMMANDS,
+    TURN_PRESENCE,
     TURN_STREAM_ID,
     commands_attended,
     subagent_project_commands,
 )
+from src.utils.time_utils import get_current_epoch
 from src.utils.user_intent import chat_intent
 
 from tests.helpers.claude_stream import delegate_stream_to_create
@@ -67,6 +70,7 @@ from tests.support.hook_wiring import (
     clean_approval_state,
     executor_with,
 )
+from tests.support.presence import fresh, never_lapses
 from tests.support.review import REVIEW_ALLOW, CountingCompleter, review_request
 from tests.support.session_scope import A, seed
 from tests.support.session_scope import scope_db as scope_db
@@ -113,14 +117,19 @@ def stream():
 
 def _parent(**extra: Any) -> dict[str, Any]:
     """派子代理的那一輪：網頁對話、有 session、Auto。"""
-    return {"resumable_stream": True, "session_id": "s-parent", "auth_level": "Auto", **extra}
+    return {
+        "resumable_stream": True, "session_id": "s-parent", "auth_level": "Auto",
+        TURN_PRESENCE: fresh(), **extra,
+    }
 
 
 # ── 派出時的判斷（SSOT，純函式）─────────────────────────────────────
 
 
 def test_a_subagent_from_an_attended_streaming_turn_may_run_project_commands():
-    assert subagent_project_commands(_parent(), dedicated=True, read_only=False, stream_id="t1")
+    assert subagent_project_commands(
+        _parent(), dedicated=True, read_only=False, stream_id="t1", now=get_current_epoch()
+    )
 
 
 @pytest.mark.parametrize(
@@ -140,28 +149,36 @@ def test_a_subagent_from_an_attended_streaming_turn_may_run_project_commands():
 )
 def test_any_missing_condition_turns_it_off(change, kwargs):
     args = {"dedicated": True, "read_only": False, "stream_id": "t1", **kwargs}
-    assert not subagent_project_commands(_parent(**change), **args)
+    assert not subagent_project_commands(_parent(**change), **args, now=get_current_epoch())
 
 
 def test_yolo_counts_like_auto():
     assert subagent_project_commands(
-        _parent(auth_level="YOLO"), dedicated=True, read_only=False, stream_id="t1"
+        _parent(auth_level="YOLO"), dedicated=True, read_only=False, stream_id="t1",
+        now=get_current_epoch(),
     )
 
 
 @pytest.mark.parametrize(
     ("ctx", "attended"),
     [
-        ({"resumable_stream": True}, True),
-        ({"resumable_stream": True, "heartbeat_run": True}, False),
-        ({"subagent_run": True, SUBAGENT_PROJECT_COMMANDS: True}, True),
+        ({"resumable_stream": True, TURN_PRESENCE: never_lapses()}, True),
+        ({"resumable_stream": True, "heartbeat_run": True, TURN_PRESENCE: never_lapses()}, False),
+        (
+            {
+                "subagent_run": True,
+                SUBAGENT_PROJECT_COMMANDS: True,
+                PARENT_PRESENCE: never_lapses(),
+            },
+            True,
+        ),
         ({"subagent_run": True, SUBAGENT_PROJECT_COMMANDS: "yes"}, False),  # 只認 True
         ({SUBAGENT_PROJECT_COMMANDS: True}, False),  # 不是子代理就不看這個欄位
         ({"subagent_run": True}, False),
     ],
 )
 def test_commands_attended(ctx, attended):
-    assert commands_attended(ctx) is attended
+    assert commands_attended(ctx, get_current_epoch()) is attended
 
 
 # ── 那一輪還在不在（比對串流編號）──────────────────────────────────
@@ -207,6 +224,7 @@ def _sub_ctx(stream_id: str | None, **extra: Any) -> dict[str, Any]:
         PARENT_SESSION_ID: "s-parent",
         PARENT_STREAM_ID: stream_id,
         PARENT_IDENTITY: SOUL,
+        PARENT_PRESENCE: fresh(),
         **extra,
     }
 
@@ -244,7 +262,10 @@ def _policy() -> AuthPoliciesConfig:
 
 def _decide(action: str, **env: Any):
     resource = "git status" if action == "terminal_execute" else "execute_command"
-    base = {"auth_level": "Auto", "subagent_run": True, "isolation": "executor"}
+    # 派它的那一輪沒降級（ADR-0366）；降級的另外測
+    base = {
+        "auth_level": "Auto", "subagent_run": True, "isolation": "executor", "parent_present": True,
+    }
     return _policy().evaluate(
         PolicyContext(actor=SUB, resource=resource, action=action, environment={**base, **env})
     )
@@ -300,6 +321,7 @@ def test_the_switch_does_not_relax_hard_limits(command, mode):
             environment={
                 "auth_level": mode, "subagent_run": True, "isolation": "executor",
                 "subagent_project_commands": True, "parent_turn_active": True,
+                "parent_present": True,
             },
         )
     )
@@ -317,6 +339,7 @@ def test_dynamic_shell_still_needs_a_human_in_auto():
             environment={
                 "auth_level": "Auto", "subagent_run": True, "isolation": "executor",
                 "subagent_project_commands": True, "parent_turn_active": True,
+                "parent_present": True,
             },
         )
     )
@@ -374,7 +397,9 @@ async def test_a_subagent_never_runs_outside_a_dedicated_project(monkeypatch, tm
     )
     assert (decision.level, decision.reason, root) == ("none", PROJECT_NOT_IN_EXECUTOR, None)
     level_for.assert_not_called()
-    await policy_module._decide(SOUL, {"resumable_stream": True}, None, "execute_command", True)
+    await policy_module._decide(
+        SOUL, {"resumable_stream": True, TURN_PRESENCE: fresh()}, None, "execute_command", True
+    )
     level_for.assert_awaited_once()  # 靈魂照舊
 
 
@@ -867,7 +892,7 @@ async def _advertised_for(session_id: str, mode: str, *, read_only: bool = False
         protocol_manager=MagicMock(get_all_tools=AsyncMock(return_value=[])),
         tool_registry=tool_registry, memory_tool_registry={},
         request_id="parent", t0=0.0, agent_id=A.agent_id, identity=A, session_id=session_id,
-        auth_level=mode, resumable_stream=True,
+        auth_level=mode, resumable_stream=True, turn_presence=fresh(),
         turn_stream_id=stream_buffer_service.active_stream_id(session_id), **extra,
     )
     stream_id = parent_turn.current_stream_id(parent)

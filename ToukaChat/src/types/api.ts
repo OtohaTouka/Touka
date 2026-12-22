@@ -6985,6 +6985,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/ui/sessions/{session_id}/presence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Presence
+         * @description 「我還在」：這一輪的請求者本人重新計時（ADR-0366）。
+         *
+         *     只做這件事：不送給模型、不寫資料庫、不進插話佇列，也不算人又說了話（ADR-0356）。
+         *     別人的串流回 403；``stream_id`` 不對或已結束回 404。
+         */
+        post: operations["confirm_presence_v1_ui_sessions__session_id__presence_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/ui/sessions/{session_id}/interjections/{interjection_id}": {
         parameters: {
             query?: never;
@@ -7023,6 +7046,29 @@ export interface paths {
          * @description 把一則補充排進目前串流。
          */
         post: operations["add_interjection_ui_sessions__session_id__interjections_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/sessions/{session_id}/presence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Presence
+         * @description 「我還在」：這一輪的請求者本人重新計時（ADR-0366）。
+         *
+         *     只做這件事：不送給模型、不寫資料庫、不進插話佇列，也不算人又說了話（ADR-0356）。
+         *     別人的串流回 403；``stream_id`` 不對或已結束回 404。
+         */
+        post: operations["confirm_presence_ui_sessions__session_id__presence_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -10091,6 +10137,10 @@ export interface components {
             started_at: number;
             started?: components["schemas"]["StreamStartedEvent"] | null;
             terminal?: components["schemas"]["StreamTerminalEvent"] | null;
+            /** Lapse In Seconds */
+            lapse_in_seconds?: number | null;
+            /** Presence Touch */
+            presence_touch?: number | null;
         };
         /**
          * CapConfig
@@ -10120,7 +10170,7 @@ export interface components {
              * Code
              * @enum {string}
              */
-            code: "approved" | "rejected" | "stopped" | "closed" | "timeout" | "queue_full" | "card_unshowable" | "isolation_unacknowledged" | "isolation_incomplete" | "abandoned" | "other";
+            code: "approved" | "rejected" | "stopped" | "closed" | "timeout" | "queue_full" | "card_unshowable" | "isolation_unacknowledged" | "isolation_incomplete" | "lapsed" | "abandoned" | "other";
         };
         /**
          * CardReasonCount
@@ -13388,6 +13438,16 @@ export interface components {
             typed: boolean;
             /** Edited From */
             edited_from?: string | null;
+        };
+        /**
+         * PresenceTouchResponse
+         * @description 按「我還在」之後的倒數（ADR-0366）：還有幾秒降級、時鐘記過幾次。
+         */
+        PresenceTouchResponse: {
+            /** Lapse In Seconds */
+            lapse_in_seconds: number;
+            /** Touch */
+            touch: number;
         };
         /**
          * PresentSessionSnapshot
@@ -26718,6 +26778,39 @@ export interface operations {
             };
         };
     };
+    confirm_presence_v1_ui_sessions__session_id__presence_post: {
+        parameters: {
+            query: {
+                stream_id: string;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PresenceTouchResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     retract_interjection_v1_ui_sessions__session_id__interjections__interjection_id__delete: {
         parameters: {
             query: {
@@ -26809,6 +26902,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Interjection"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_presence_ui_sessions__session_id__presence_post: {
+        parameters: {
+            query: {
+                stream_id: string;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PresenceTouchResponse"];
                 };
             };
             /** @description Validation Error */

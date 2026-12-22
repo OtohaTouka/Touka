@@ -48,6 +48,7 @@ from src.utils.user_intent import chat_intent
 
 from tests.helpers.claude_stream import delegate_stream_to_create
 from tests.proxy.characterization.harness import drain, make_ctx, msg
+from tests.support.presence import attended
 from tests.support.review import CountingCompleter, answered, review_request
 from tests.support.session_db import empty_session_db as empty_session_db
 
@@ -210,6 +211,7 @@ def _turn_ctx(*, present: bool = True) -> dict[str, Any]:
     }
     if present:
         ctx["resumable_stream"] = True
+        attended(ctx)  # 剛操作過（ADR-0366）
     return ctx
 
 

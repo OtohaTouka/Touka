@@ -3643,6 +3643,10 @@
             "identity"
           ],
           [
+            "kwargs",
+            "session_id"
+          ],
+          [
             "spec",
             "name"
           ]
@@ -4381,6 +4385,10 @@
           [
             "kwargs",
             "identity"
+          ],
+          [
+            "kwargs",
+            "session_id"
           ],
           [
             "payload",
@@ -6228,7 +6236,8 @@
           "scope",
           "marks",
           "seconds",
-          "running"
+          "running",
+          "lapsed"
         ],
         "kwargs": null,
         "reads": [
@@ -6606,6 +6615,20 @@
         ],
         "kwargs": null,
         "reads": [],
+        "dynamic": []
+      },
+      "_lapsed": {
+        "parameters": [
+          "command",
+          "ctx"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "ctx",
+            "subagent_run"
+          ]
+        ],
         "dynamic": []
       },
       "listed_commands": {
@@ -7061,6 +7084,10 @@
           [
             "kwargs",
             "_approved_by"
+          ],
+          [
+            "kwargs",
+            "_ctx"
           ],
           [
             "kwargs",

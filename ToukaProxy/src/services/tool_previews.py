@@ -20,6 +20,7 @@ from src.services.local_bridge_results import failure_text
 from src.tools.contracts import validate_native_arguments
 from src.utils.local_bridge_gate import AVAILABILITY_OFFERED, local_files_availability
 from src.utils.local_bridge_signing import derive_decided_by
+from src.utils.time_utils import get_current_epoch
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Mapping
@@ -140,6 +141,7 @@ class LocalFilesPreviewer:
         pairing = get_local_pairing_store().current()
         availability = local_files_availability(
             ctx,
+            now=get_current_epoch(),
             request_model=request_model,
             pairing=pairing,
             online=bridge.online,

@@ -227,7 +227,8 @@ async def test_policy_command_gate_maps_terminal_strategy(
     monkeypatch.setattr(permission_module.permission_service, "classify_command", _fake_classify)
 
     gate = evidence.policy_command_gate(
-        _OWNER, auth_level="Auto", approver=None if human is None else _approver
+        _OWNER, auth_level="Auto", approver=None if human is None else _approver,
+        still_attended=lambda: True,
     )
     reason = await gate("pytest -q")
 
@@ -249,7 +250,10 @@ async def test_policy_command_gate_uses_real_terminal_policy():
     async def _always_yes(_cmd: str, **_card: object) -> str:
         return "approved"
 
-    yolo = evidence.policy_command_gate(_OWNER, auth_level="YOLO", approver=_always_yes)
+    yolo = evidence.policy_command_gate(
+        _OWNER, auth_level="YOLO", approver=_always_yes,
+        still_attended=lambda: True,
+    )
     assert await yolo(f'"{_PY}" -m pytest') is None
     assert await yolo("sudo ls") is not None
 
@@ -291,6 +295,8 @@ async def test_review_round_applies_command_policy_fail_closed(zone_drive):
         completer=None,
         critic_model="critic",
         producer_model="producer",
+        still_attended=lambda: False,
+        mode=lambda: "Manual",
     )
 
     assert mt.resource_manager.zone_kind(marker) == "missing"

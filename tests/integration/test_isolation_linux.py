@@ -3054,6 +3054,7 @@ async def test_verification_command_runs_inside_the_executor(tmp_path, monkeypat
         artifact_refs=[], verification_cmd="cat ../Bob/secret.txt", test_log=None,
         artifact_root=resource_manager.agent_drive(ALICE), command_gate=_allow, identity=ALICE,
         consent=lambda _cmd: wiring.grant,
+        still_attended=lambda: True,
     )
     (result,) = bundle.cmd_results
     assert result.rejected_reason is None and result.exit_code != 0  # 讀不到別人的資料夾

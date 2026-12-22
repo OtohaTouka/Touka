@@ -111,3 +111,7 @@
 - 改壞驗證（先跑綠基準）：49 處逐一改壞，結果記在段 3 的進度紀錄。
 - 照新行為更新的既有測試：`test_permission_matrix_baseline.py`、`test_guest_role_retirement.py`（多三個工具）、`test_subagent_stop.py`（做完也收）、`test_user_intent_presence_security.py`（沒有窄開關時任何指令都 DENY）。
 - 隔離本身沒變（同一個 kind `project`），容器與 Linux 真核心測試沿用段 2。
+
+## 2026-12-22 修訂（[ADR-0366](0366-presence-lapse.md)）
+
+- 窄開關派出時要 `attended_now`（派它的那一輪沒降級）；`commands_attended` 也要沒降級。還在跑的子代理看派它那一輪的同一個時鐘（`PARENT_PRESENCE`）：降級後新的終端指令被拒（`parent_presence_lapsed`），審查員放行之後才降級的那一條也不跑；`get_command_result`、`stop_command` 照常；你一操作就恢復。

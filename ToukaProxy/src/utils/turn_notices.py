@@ -48,6 +48,10 @@ NOTICE_HONESTY = "honesty_warning"
 # 審查員改了授權清單（ADR-0357）；參數帶編號，畫面展開時去取完整原話
 NOTICE_GRANT_CREATED = "review_grant_created"
 NOTICE_GRANT_REVOKED = "review_grant_revoked"
+# 「在場」（ADR-0366）：超過 1 小時沒操作改用沒人在場的規則、操作後恢復、降級後的工具輪用完
+NOTICE_PRESENCE_LAPSED = "presence_lapsed"
+NOTICE_PRESENCE_RESTORED = "presence_restored"
+NOTICE_PRESENCE_ROUNDS_EXHAUSTED = "presence_rounds_exhausted"
 # 一輪裡清掉較早的工具結果以騰出空間（ADR-0368）；參數 count＝這一輪到目前為止清掉的總數
 # （i18next 用 count 選單複數）；整回合的提示，一輪只留一則
 NOTICE_CONTEXT_TRIMMED = "context_trimmed"
@@ -77,6 +81,9 @@ NOTICE_KINDS = (
     NOTICE_HONESTY,
     NOTICE_GRANT_CREATED,
     NOTICE_GRANT_REVOKED,
+    NOTICE_PRESENCE_LAPSED,
+    NOTICE_PRESENCE_RESTORED,
+    NOTICE_PRESENCE_ROUNDS_EXHAUSTED,
     NOTICE_CONTEXT_TRIMMED,
     NOTICE_CONTEXT_COMPACTED,
     NOTICE_CONTEXT_STUCK,

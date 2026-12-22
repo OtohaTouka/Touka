@@ -91,7 +91,8 @@ _ACTION = _levels(
     _A,
     # 聊天
     "proxy.proxy_anthropic_messages", "proxy.proxy_chat_completions",
-    "ui_interjections.add_interjection", "ui_sessions.save_session",
+    "ui_interjections.add_interjection", "ui_interjections.confirm_presence",
+    "ui_sessions.save_session",
     "ui_sessions.set_home_session", "ui_sessions.delete_session", "ui_sessions.export_legacy",
     "ui_sessions.delete_project", "ui_sessions.save_project", "chat_upload.upload_chat_file",
     # 核准與回答（隔離外、碰到底線的卡在 PR 2c 升級）

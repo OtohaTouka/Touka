@@ -47,7 +47,10 @@ from src.services.permission_service import permission_service
 from src.services.tool_executor import ToolExecutor
 from src.tools.builtin import LEGACY_ADVERTISED_SUCCESSORS
 from src.tools.builtin.schemas import LEGACY_SHIM_SCHEMAS, builtin_tools_schema
+from src.utils.presence import TURN_PRESENCE
 from src.utils.schema_fields import declared_fields
+
+from tests.support.presence import fresh
 
 _IDENTITY = AgentIdentity.for_role(agent_id="CardFieldsProbe", role="Owner", is_human=False)
 OTHER = CARD_OTHER_FIELDS_KEY
@@ -394,6 +397,7 @@ async def _card(
         "auth_level": "Manual",
         "session_id": "sess-card",
         "resumable_stream": True,
+        TURN_PRESENCE: fresh(),
         "advertised_tools": AdvertisedTools.from_schemas(schemas),
     }
     queue: asyncio.Queue = asyncio.Queue()
@@ -450,6 +454,7 @@ async def test_memory_tool_card_follows_its_advertised_schema(monkeypatch):
         "auth_level": "Manual",
         "session_id": "sess-plug",
         "resumable_stream": True,
+        TURN_PRESENCE: fresh(),
         "advertised_tools": AdvertisedTools.from_schemas([schema]),
     }
     queue: asyncio.Queue = asyncio.Queue()
@@ -527,6 +532,7 @@ async def _mcp_run(
         "auth_level": "Manual",
         "session_id": "s-mcp",
         "resumable_stream": True,
+        TURN_PRESENCE: fresh(),
         "advertised_tools": AdvertisedTools.from_schemas([_MCP_SCHEMA]),
     }
     queue: asyncio.Queue = asyncio.Queue()

@@ -57,7 +57,7 @@ from src.utils.isolation_policy import (
     requires_isolation,
 )
 from src.utils.local_command import read_local_command
-from src.utils.presence import PARENT_TURN_ENDED
+from src.utils.presence import PARENT_PRESENCE_LAPSED, PARENT_TURN_ENDED
 from src.utils.review_codes import HUMAN_ONLY_KEY, HUMAN_ONLY_UNISOLATED
 
 from .permissions import BasePolicyModel
@@ -263,6 +263,9 @@ def _subagent_command_denial(context: PolicyContext, terminal: bool) -> PolicyDe
         reason = SUBAGENT_COMMANDS_NOT_ALLOWED
     elif environment.get("parent_turn_active") is not True:
         reason = PARENT_TURN_ENDED
+    elif terminal and environment.get("parent_present") is not True:
+        # 派它的那一輪超過 1 小時沒操作（ADR-0366）：只擋新的指令，取結果、停指令照常
+        reason = PARENT_PRESENCE_LAPSED
     elif (
         terminal
         and not environment.get("isolation_refused")
