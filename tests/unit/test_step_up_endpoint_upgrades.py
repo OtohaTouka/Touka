@@ -383,6 +383,24 @@ def test_access_token_principal_refuses_a_card_issued_in_the_future():
     assert access_token_principal(future) is None
 
 
+@pytest.mark.parametrize("card_type", ["refresh", "service", None])
+def test_access_token_principal_refuses_cards_that_are_not_access(card_type):
+    """只有 access 卡算人類：續期卡、服務卡、沒帶 type 的卡都不回 (sub, sid)。
+
+    同一組欄位只改 type="access" 時會回 (sub, sid)（對照組），所以差別只在 type。
+    """
+    user_id, sid, _token = real_login("type@test.com")
+    now = int(get_current_epoch())
+    claims: dict[str, Any] = {"sub": user_id, "sid": sid, "iat": now, "exp": now + 600, "jti": "x"}
+    secret = AuthSecretManager.get_secret()
+    access = jwt.encode({**claims, "type": "access"}, secret, algorithm="HS256")
+    assert access_token_principal(access) == (user_id, sid)
+    if card_type is not None:
+        claims["type"] = card_type
+    card = jwt.encode(claims, secret, algorithm="HS256")
+    assert access_token_principal(card) is None
+
+
 @pytest.mark.parametrize("role", ["admin", "normal"])
 @pytest.mark.parametrize(
     "path", ["/v1/auth/step-up/totp/begin", "/v1/auth/step-up/webauthn/register/begin"]

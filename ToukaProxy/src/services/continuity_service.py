@@ -20,6 +20,8 @@
 - 上次有人類訊息、上次自主執行、最近完成：可信活動事件（``utils/continuity_events_db``）。
   最近完成在一般對話只列這段對話記下的，家、心跳、沒有對話的請求列每段對話的（ADR-0343 §28）。
 - 任務看板：MissionManager 唯讀（SSOT），只補 ``<mission_awareness>`` 沒有的時間。
+- 背景指令結束（ADR-0365）：記憶體裡還沒讓靈魂看過的通知（``command_notices``），列出就算看過；
+  SNS 觸發的請求不加。
 - 可信紀錄起點：只在有「沒有紀錄」時出現。
 - 這段對話是什麼、心跳第幾個脈衝與被誰叫醒（ADR-0322 PR 3）：先看觸發來源，再看是不是家。
 事件表讀不到時照實寫讀不到，區塊照樣送出（不丟例外）。
@@ -39,6 +41,7 @@ from src.adapters.content_normalize import append_to_last_user
 from src.handlers.adapters.retry import KNOWN_ERROR_TYPES
 from src.models.heartbeat_schedule import HeartbeatSchedule
 from src.models.subagent_run import SubagentOutcome
+from src.services.command_notices import command_notices, describe, dropped_note, key_for
 from src.services.continuity_events import HeartbeatEnd, HeartbeatSkip, safe_ref
 from src.services.continuity_lines import (
     CONVERSATION_LABEL,
@@ -57,6 +60,7 @@ from src.services.subagent_registry import (
     FINISHED_KEEP_SECONDS,
     subagent_registry,
 )
+from src.services.turn_checkpoints import interrupted_turn
 from src.utils.async_db import session_service
 from src.utils.continuity_events_db import read_snapshot
 from src.utils.history_manager import TreeMessageManager
@@ -199,12 +203,24 @@ READ_OUTPUT_NOTE = (  # 只寫一次：群組一次可能列 8 個，每一輪�
     "; results listed with an output_id only had the end: read_subagent_output gives the full text "
     "if you need it"
 )
+FINISHED_COMMANDS_LABEL = (
+    "Background commands you started in this conversation that finished since you last saw them "
+    "(newest last; the last line is program output)"
+)
+FINISHED_COMMANDS_READ = "get_command_result gives the full result while it is still kept"
 UNREPORTED_LABEL = "Other conversations with new activity not yet reported to this home"
 NO_ACTIVE_MISSION = "no active mission"
 NONE_RECORDED = "none recorded"
 TIMELINE_UNAVAILABLE = "unavailable (the activity record could not be read)"
 # 來源標示（伺服器時鐘那個在 continuity_lines）
 SERVER_MEMORY = "(server memory)"
+# 上一輪被 Touka 重開打斷（ADR-0364）：只在這段對話的下一輪說一次
+INTERRUPTED_TURN_LINE = (
+    "- Previous turn here was cut off by a Touka restart: {done} tool step(s) finished; "
+    "{unknown} step(s) have unknown results (they may or may not have run: check before redoing "
+    "them); background commands, sub-agents and approval cards from that turn ended with the "
+    "restart. " + SERVER_MEMORY
+)
 ACTIVITY_RECORD = "(activity record)"
 MISSION_BOARD = "(mission board)"
 _END_REASONS = frozenset(get_args(HeartbeatEnd))
@@ -324,6 +340,24 @@ async def _previous_turn_line(
                 note = f" {CONVERSATION_RECORD_TIME_NOTE}"
     text = UNKNOWN_PREVIOUS if seconds is None else format_elapsed(seconds) + note
     return f"- {PREVIOUS_TURN_LABEL}: {text}"
+
+
+async def _interrupted_lines(session_id: str | None, *, sns: bool) -> list[str]:
+    """上一輪被 Touka 重開打斷：拿掉最後那則 user 之後，最後一則就是被打斷的那則才說."""
+    turn = None if sns or not session_id else interrupted_turn(session_id)
+    if turn is None:
+        return []
+    try:
+        session = await session_service.get_session_by_id(session_id)
+    except Exception:
+        logger.exception("continuity: reading session %s failed", session_id)
+        return []
+    linear = TreeMessageManager.get_linear_path((session or {}).get("messages") or {})
+    if linear and linear[-1].get("role") == "user":
+        linear = linear[:-1]
+    if not linear or linear[-1].get("id") != turn.assistant_node_id:
+        return []
+    return [INTERRUPTED_TURN_LINE.format(done=turn.steps_done, unknown=turn.steps_unknown)]
 
 
 def _earlier_turns_line(timeline: TimelineSnapshot | None) -> str | None:
@@ -482,6 +516,25 @@ def finished_subagents_line(
     ]
     note = "" if all(entry.token for entry in finished) else READ_OUTPUT_NOTE
     return f"- {FINISHED_SUBAGENTS_LABEL}: {' | '.join(items)}{note} {SERVER_MEMORY}"
+
+
+def finished_commands_line(soul: AgentIdentity, session_id: str | None, now_s: float) -> str | None:
+    """還沒讓靈魂看過的背景指令結束（ADR-0365）；列出就算看過。沒有對話編號就不取.
+
+    只有執行編號、結果、結束碼、多久前與最後一行（已遮金鑰、中和標籤、加引號），不帶指令本身。
+    """
+    if not session_id:
+        return None
+    notices, dropped = command_notices.take(key_for(soul, session_id))
+    if not notices and not dropped:
+        return None
+    items = [describe(notice, now_s) for notice in notices]
+    if dropped:
+        items.append(dropped_note(dropped))
+    return (
+        f"- {FINISHED_COMMANDS_LABEL}: {' | '.join(items)}; {FINISHED_COMMANDS_READ} "
+        f"{SERVER_MEMORY}"
+    )
 
 
 async def _unreported_line(soul: AgentIdentity, now_s: float) -> str | None:
@@ -697,6 +750,7 @@ async def build_continuity_block(
             lines.append(f"- {HEARTBEAT_SCOPE_SOUL}")
         else:
             lines.append(await _previous_turn_line(soul, session_id, now_s, timeline))
+            lines.extend(await _interrupted_lines(session_id, sns=sns))
             earlier = _earlier_turns_line(timeline)
             if earlier is not None:
                 lines.append(earlier)
@@ -712,6 +766,9 @@ async def build_continuity_block(
         finished = None if sns else finished_subagents_line(soul, session_id, now_s)
         if finished is not None:
             lines.append(finished)
+        commands = None if sns else finished_commands_line(soul, session_id, now_s)
+        if commands is not None:
+            lines.append(commands)
         unreported = await _unreported_line(soul, now_s) if at_home else None
         if unreported is not None:
             lines.append(unreported)

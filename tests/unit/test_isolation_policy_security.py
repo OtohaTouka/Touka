@@ -594,15 +594,22 @@ def test_hard_floor_and_isolation_stack():
     floor = _evaluate("YOLO", "reboot", isolation="none", terminal=True)
     assert floor.effect == "HUMAN_ONLY"
     assert floor.reason.startswith("Hard floor F7")
-    assert floor.metadata == {"hard_floor": "F7", "isolation": "none"}
+    # human_only：只有人能核准的原因（第二批 A3，給核准卡統計）；底線優先
+    assert floor.metadata == {"hard_floor": "F7", "isolation": "none", "human_only": "F7"}
     # 隔離可用時只有底線
     assert _evaluate("YOLO", "reboot", isolation="landlock", terminal=True).metadata == {
-        "hard_floor": "F7"
+        "hard_floor": "F7",
+        "human_only": "F7",
     }
     # F5 在 YOLO 本來放行；沒有隔離時改成只有人能核准，底線標記照留
     evolution = _evaluate("YOLO", "evolution_implement_and_verify", isolation="none")
     assert evolution.effect == "HUMAN_ONLY"
-    assert evolution.metadata == {"hard_floor": "F5", "isolation": "none"}
+    # 真正的原因是沒有隔離（YOLO 下 F5 本身不是只有人能核准）
+    assert evolution.metadata == {
+        "hard_floor": "F5",
+        "isolation": "none",
+        "human_only": "unisolated",
+    }
 
 
 @pytest.mark.parametrize("tool", ["create_mcp", "scaffold_mcp"])

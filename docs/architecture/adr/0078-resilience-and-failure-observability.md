@@ -4,6 +4,8 @@
 **日期 (Date):** 2026-06-09
 **決策者 (Deciders):** 維護者
 
+> 🔧 **P5c 已被 [ADR-0364](0364-turn-checkpoints.md) 修訂**（2026-12-22）：`heartbeat_in_flight` 改成每次心跳一個鍵（`{run_key: info}`，只清自己那一鍵；舊形狀照樣掃得到），掃描攤平成每次一筆、帶 `kind: "heartbeat"`；`/stats` 的 `interrupted_runs` 另有 `kind: "turn"`（網頁那一輪被重開打斷，只給那一輪的請求者本人看）。
+
 > 🔧 **心跳重新觸發的「強制 SafeAuto」已被 [ADR-0246](0246-model-layer-stage-2b-2c.md)（Manual／Auto／YOLO 三模式）修訂**：改為照心跳 `safe` 對應的 Auto（無人在場不跑終端、不叫審查員），永不升級 YOLO；擁有者守衛、`can_awaken`、pulse 夾 1..5 與每日配額不變。
 
 ## 上下文 (Context)

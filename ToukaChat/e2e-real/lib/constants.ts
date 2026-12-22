@@ -139,6 +139,17 @@ const TOOL_REQUESTS: Record<string, { tool: string; args: (fileName: string) => 
     tool: "execute_command",
     args: (word) => ({ command: `echo "${word} ${FAKE_KEY_IN_OUTPUT}"; sleep 300`, background: true }),
   },
+  // 幾秒就結束、結束碼 3 的背景指令（ADR-0365）：powershell 與 bash 都認得；輸出裡有假金鑰。
+  // 先等 3 秒：execute_command 還沒回就結束的話，通知會接在它自己的工具結果上，不是下一輪
+  E2E_CALL_SHORT_COMMAND: {
+    tool: "execute_command",
+    args: (word) => ({
+      command: `echo "${word} ${FAKE_KEY_IN_OUTPUT}"; sleep 3; exit 3`,
+      background: true,
+    }),
+  },
+  // Auto 下只有人能核准的指令（寫進檔案的 >；沒有隔離時是「沒有隔離」）：第二批 A3 的統計
+  E2E_CALL_DYNAMIC_COMMAND: { tool: "execute_command", args: (name) => ({ command: `echo e2e > ${name}` }) },
   // 少了必要參數 content
   E2E_CALL_BAD_WRITE: { tool: "write", args: (path) => ({ scope: "personal", path }) },
   // 路徑夾著看不見的字：審批卡要把它們畫成記號（ADR-0346）
@@ -237,8 +248,8 @@ const TOOL_SEQUENCES: Record<string, { tool: string; args: object }[]> = {
   ],
   // 連派 4 次子代理（Auto 會送審）：前 3 次審查員轉人、人按拒絕，第 4 次熔斷不送審（ADR-0355）
   E2E_SEQ_REVIEW_BREAKER: Array.from({ length: 4 }, () => ({ tool: "dispatch_subagent", args: { goal: SUBAGENT_GOAL } })),
-  // 同一個大檔讀兩次：上限設小時，第二次之後較早的那份要被清掉（ADR-0366）
-  E2E_SEQ_FILL_CONTEXT: Array.from({ length: 2 }, () => ({ tool: "read", args: { scope: "project", path: "big.txt" } })),
+  // 同一個大檔讀三次：上限設小時，每一步都清掉上一份，提示只有一則、帶總數（ADR-0366）
+  E2E_SEQ_FILL_CONTEXT: Array.from({ length: 3 }, () => ({ tool: "read", args: { scope: "project", path: "big.txt" } })),
   // 讀 4 個小檔再讀一個大檔：清不掉的小結果加上大檔超過上限，較早的內容換成摘要（ADR-NNNN）
   E2E_SEQ_SMALL_READS: [
     ...[1, 2, 3, 4].map((n) => ({ tool: "read", args: { scope: "project", path: `small${n}.txt` } })),
@@ -276,6 +287,11 @@ export function paddedWriteRequest(fileName: string): string {
   return `E2E_CALL_PADDED_WRITE:${fileName} 請寫一個檔案`;
 }
 
+/** 假模型看到就叫 execute_command，指令把輸出寫進檔案（Auto 下只有人能核准）。 */
+export function dynamicCommandRequest(fileName: string): string {
+  return `E2E_CALL_DYNAMIC_COMMAND:${fileName} 請把結果存成檔案`;
+}
+
 export function readRequest(fileName: string): string {
   return `E2E_CALL_READ:${fileName} 請讀這個檔案`;
 }
@@ -295,6 +311,10 @@ export function fetchMadeUpRequest(word: string): string {
 
 export function longCommandRequest(word: string): string {
   return `E2E_CALL_LONG_COMMAND:${word} 請跑一條很久的指令`;
+}
+
+export function shortCommandRequest(word: string): string {
+  return `E2E_CALL_SHORT_COMMAND:${word} 請在背景跑一條很快結束的指令`;
 }
 
 export function badWriteRequest(fileName: string): string {

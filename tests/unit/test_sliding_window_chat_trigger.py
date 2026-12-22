@@ -15,7 +15,7 @@ import json
 import uuid
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import pytest
 from src.models.identity import AgentIdentity
@@ -28,7 +28,12 @@ from src.services.chat_trim_wait import closing_saves
 from src.services.dispatcher import _maybe_trim_after_chat
 from src.services.resource_manager import resource_manager
 from src.services.stream_buffer_service import stream_buffer_service
-from src.utils.async_db import SessionPersistenceError, init_db_async, session_service
+from src.utils.async_db import (
+    SessionPersistenceError,
+    SessionSnapshot,
+    init_db_async,
+    session_service,
+)
 from src.utils.soul_prelude_db import list_live_segments
 
 from tests.helpers.bare_request import bare_request
@@ -364,6 +369,73 @@ async def test_chat_trim_checks_again_before_the_summary_and_the_commit(
         await asyncio.wait_for(task, 5)
     assert "n0" in (await session_service.get_session_by_id(sid))["messages"]["messages"]
     assert home_trim["summarize"].await_count == (0 if stage == "summary" else 1)
+
+
+def _fake_archive(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
+    """記錄歸檔呼叫（不真的寫舊對話庫）。"""
+    manager = MagicMock()
+    archive = manager.get_legacy_sync_service.return_value.archive_payload
+    archive.return_value = 4
+    monkeypatch.setattr(sliding, "get_manager", lambda: manager)
+    return archive
+
+
+async def test_an_abandoned_trim_stops_before_the_archive_and_the_pre_compact_hook(
+    home_trim: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """讀到存檔時聊天側就說放棄：不算切點、不歸檔、不送 PreCompact（後面的重查救不回這兩件）。"""
+    service = dispatcher_mod.sliding_window_service
+    archive = _fake_archive(monkeypatch)
+    pre = Mock()
+    monkeypatch.setattr(sliding, "notify_pre_compact", pre)
+    abandon = Mock(return_value=True)
+
+    assert await service.check_and_trim(home_trim["soul"], home_trim["sid"], abandon) is False
+
+    archive.assert_not_called()
+    pre.assert_not_called()
+    assert abandon.call_count == 1 and abandon.call_args.args[0]["is_home"]
+    home_trim["summarize"].assert_not_awaited()
+
+
+def _reread_on_second_read(monkeypatch: pytest.MonkeyPatch, second: Any) -> list[int]:
+    """第二次讀存檔（寫摘要前的重讀）改成 ``second(snapshot)``；第一次照真的讀。"""
+    original = sliding.session_service.read_persistence_snapshot
+    calls: list[int] = []
+
+    async def reread(session_id: str, identity: AgentIdentity) -> SessionSnapshot:
+        snapshot = await original(session_id, identity)
+        calls.append(1)
+        return second(snapshot) if len(calls) == 2 else snapshot
+
+    monkeypatch.setattr(sliding.session_service, "read_persistence_snapshot", reread)
+    return calls
+
+
+def _raise_unreadable(_snapshot: SessionSnapshot) -> SessionSnapshot:
+    raise SessionPersistenceError()
+
+
+@pytest.mark.parametrize(
+    "second",
+    [lambda snap: SessionSnapshot(snap.session, "changed"), _raise_unreadable],
+    ids=["revision_changed", "unreadable"],
+)
+async def test_the_reread_before_the_summary_gives_up_without_a_model_call(
+    home_trim: dict[str, Any], monkeypatch: pytest.MonkeyPatch, second: Any
+) -> None:
+    """寫摘要前重讀：版本已變或讀不到，就算聊天側沒說放棄也不叫摘要、不剪."""
+    _fake_archive(monkeypatch)
+    calls = _reread_on_second_read(monkeypatch, second)
+    service = dispatcher_mod.sliding_window_service
+
+    trimmed = await service.check_and_trim(home_trim["soul"], home_trim["sid"], lambda _s: False)
+
+    assert trimmed is False
+    assert len(calls) == 2  # 真的走到寫摘要前的那次重讀
+    home_trim["summarize"].assert_not_awaited()
+    kept = await session_service.get_session_by_id(home_trim["sid"])
+    assert "n0" in kept["messages"]["messages"]
 
 
 async def test_trims_that_lose_twice_do_not_duplicate_the_archive(

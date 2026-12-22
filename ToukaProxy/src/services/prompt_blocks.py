@@ -43,6 +43,7 @@ HOOK_OUTPUT = "hook_output"  # ADR-0292：管理員設定的 hook 給模型的�
 APPROVAL_CONTEXT = "approval_context"  # ADR-0316：這一輪的模式、在場與核准（有列工具就有）
 DEV_CHANNEL_NOTICE = "dev_channel_notice"  # ADR-0335：有沒看的開發者公告時一行提醒（只有則數）
 ARTIFACT_CHECKS = "artifact_checks"  # ADR-0339：上一則回覆的成品預覽有沒有出錯（網頁送來的資料）
+COMMAND_NOTICES = "command_notices"  # A5：背景指令結束的通知（資料，接在給模型的工具結果後面）
 
 # 全部已知的 system-prompt 區塊 tag（供 Phase B breakdown parser 列舉）。
 ALL_BLOCK_TAGS: tuple[str, ...] = (
@@ -63,6 +64,7 @@ ALL_BLOCK_TAGS: tuple[str, ...] = (
     APPROVAL_CONTEXT,
     DEV_CHANNEL_NOTICE,
     ARTIFACT_CHECKS,
+    COMMAND_NOTICES,
 )
 
 # 每回合會變動的區塊（P4c 穩定前綴細分用）：只有排在「最早一個波動區塊」**之前**的
@@ -75,9 +77,10 @@ VOLATILE_SYSTEM_TAGS: tuple[str, ...] = (
 )
 
 # 只在這一次請求附在最後一則 user 訊息尾端（"\n\n<tag>…</tag>"）、不進下一輪歷史的區塊：
-# Claude 的對話歷史快取斷點要打在它們之前，下一輪的前綴才對得上。
+# Claude 的對話歷史快取斷點要打在它們之前，下一輪的前綴才對得上。HOOK_OUTPUT 與
+# COMMAND_NOTICES 也會接在這一次的工具結果後面，同樣不進下一輪歷史（工具紀錄由事件組成）。
 REQUEST_TAIL_TAGS: tuple[str, ...] = (
-    IDE_CONTEXT, CONTINUITY, HOOK_OUTPUT, DEV_CHANNEL_NOTICE, ARTIFACT_CHECKS,
+    IDE_CONTEXT, CONTINUITY, HOOK_OUTPUT, DEV_CHANNEL_NOTICE, ARTIFACT_CHECKS, COMMAND_NOTICES,
 )
 
 # 不隨回合變動、可跨回合快取的 system 區塊。ALL_BLOCK_TAGS 每個標籤都要剛好歸進
@@ -266,8 +269,8 @@ def build_harness_context(
         )
     if "execute_command" in advertised:
         lines.append(
-            "- Long commands can run with background=true and their outcome fetched "
-            "later with get_command_result."
+            "- Long commands can run with background=true; Touka tells you in this conversation "
+            "when they end."
         )
     if "mission_tools" in advertised:
         lines += [

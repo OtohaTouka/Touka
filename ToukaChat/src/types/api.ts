@@ -5905,7 +5905,9 @@ export interface paths {
         };
         /**
          * Get Session Commands
-         * @description 這段對話還沒結束的背景指令（ADR-0363 PR 2b）；``activity`` 說有的時候前端才來查.
+         * @description 這段對話還沒結束、或 10 分鐘內結束的背景指令（ADR-0363 PR 2b、ADR-0365）.
+         *
+         *     ``activity`` 說有的時候前端才來查。
          */
         get: operations["get_session_commands_v1_ui_sessions__session_id__commands_get"];
         put?: never;
@@ -5927,7 +5929,9 @@ export interface paths {
         put?: never;
         /**
          * Stop Session Command
-         * @description 停掉其中一條；已經結束的當成停好了。停止不用本人驗證，所以不回任何內容（ADR-0352）.
+         * @description 停掉其中一條；已經結束的（清單上也會列，ADR-0365）當成停好了、不動.
+         *
+         *     停止不用本人驗證，所以不回任何內容（ADR-0352）。
          */
         post: operations["stop_session_command_v1_ui_sessions__session_id__commands__execution_id__stop_post"];
         delete?: never;
@@ -6346,7 +6350,9 @@ export interface paths {
         };
         /**
          * Get Session Commands
-         * @description 這段對話還沒結束的背景指令（ADR-0363 PR 2b）；``activity`` 說有的時候前端才來查.
+         * @description 這段對話還沒結束、或 10 分鐘內結束的背景指令（ADR-0363 PR 2b、ADR-0365）.
+         *
+         *     ``activity`` 說有的時候前端才來查。
          */
         get: operations["get_session_commands_ui_sessions__session_id__commands_get"];
         put?: never;
@@ -6368,7 +6374,9 @@ export interface paths {
         put?: never;
         /**
          * Stop Session Command
-         * @description 停掉其中一條；已經結束的當成停好了。停止不用本人驗證，所以不回任何內容（ADR-0352）.
+         * @description 停掉其中一條；已經結束的（清單上也會列，ADR-0365）當成停好了、不動.
+         *
+         *     停止不用本人驗證，所以不回任何內容（ADR-0352）。
          */
         post: operations["stop_session_command_ui_sessions__session_id__commands__execution_id__stop_post"];
         delete?: never;
@@ -9634,6 +9642,8 @@ export interface components {
             by_surface: components["schemas"]["CardSurfaceCount"][];
             /** By Review Code */
             by_review_code: components["schemas"]["ReviewCodeCount"][];
+            /** By Human Only Detail */
+            by_human_only_detail: components["schemas"]["HumanOnlyDetailCount"][];
             /** Top Tools */
             top_tools: components["schemas"]["ToolCount"][];
             /** Reviews Total */
@@ -9646,6 +9656,8 @@ export interface components {
             reviews_by_verdict: components["schemas"]["ReviewVerdictCount"][];
             /** Grants By Code */
             grants_by_code: components["schemas"]["GrantCodeCount"][];
+            /** Blocks By Code */
+            blocks_by_code: components["schemas"]["BlockCodeCount"][];
             /** Per Day */
             per_day: components["schemas"]["DayCount"][];
             /** Skipped Rows */
@@ -9832,7 +9844,10 @@ export interface components {
         };
         /**
          * BackgroundCommand
-         * @description 一條還沒結束的背景指令；指令與輸出都先遮金鑰再截短。
+         * @description 一條還沒結束、或 10 分鐘內結束的背景指令；指令與輸出都先遮金鑰再截短。
+         *
+         *     結束的 ``status`` 是 ``succeeded`` 或 ``failed``（沒跑完、被拒也算失敗），帶結束時間，停不了
+         *     （ADR-0365）；``exit_code`` 只有真的跑完才有。
          */
         BackgroundCommand: {
             /** Execution Id */
@@ -9843,15 +9858,19 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "running" | "approval_pending";
+            status: "running" | "approval_pending" | "succeeded" | "failed";
             /** Started At */
             started_at: number;
             /** Last Line */
             last_line: string | null;
+            /** Exit Code */
+            exit_code: number | null;
+            /** Finished At */
+            finished_at: number | null;
         };
         /**
          * BackgroundCommandsResponse
-         * @description 這段對話還沒結束的背景指令（含它派的子代理開的）。
+         * @description 這段對話還沒結束、或 10 分鐘內結束的背景指令（含它派的子代理開的）。
          */
         BackgroundCommandsResponse: {
             /** Commands */
@@ -9968,6 +9987,19 @@ export interface components {
              * @description 備份磁碟可用空間 (MB)
              */
             free_disk_mb: number;
+        };
+        /**
+         * BlockCodeCount
+         * @description 沒有跳卡就被擋的次數（舊終端通道，第二批 A3）。
+         */
+        BlockCodeCount: {
+            /** Count */
+            count: number;
+            /**
+             * Code
+             * @enum {string}
+             */
+            code: "yolo_chained" | "no_approval_channel" | "legacy_unisolated";
         };
         /** Body_upload_avatar_auth_avatar_post */
         Body_upload_avatar_auth_avatar_post: {
@@ -11162,6 +11194,19 @@ export interface components {
             headers?: {
                 [key: string]: string;
             };
+        };
+        /**
+         * HumanOnlyDetailCount
+         * @description 只有人能核准的卡，原因的次數（第二批 A3）。
+         */
+        HumanOnlyDetailCount: {
+            /** Count */
+            count: number;
+            /**
+             * Code
+             * @enum {string}
+             */
+            code: "F1" | "F2" | "F3" | "F4" | "F5" | "F6" | "F7" | "F8" | "unisolated" | "eval" | "substitution" | "variable" | "write_redirect" | "other";
         };
         /**
          * IdentityMapConfig
@@ -13885,7 +13930,7 @@ export interface components {
             subagents: components["schemas"]["RunningSubagentActivity"][];
             /**
              * Commands
-             * @description 有背景指令還沒結束的對話（ADR-0363）；內容另外查
+             * @description 有還沒結束、或 10 分鐘內結束的背景指令的對話（ADR-0363、ADR-0365）；內容另外查
              */
             commands: string[];
             /** Cursor */
@@ -14197,8 +14242,9 @@ export interface components {
          * SkippedResult
          * @description 刻意不寫，不得表示成已保存。
          *
-         *     generation_failed：基底與 scope 都驗過之後模型失敗，後端沒寫這一輪的回覆（ADR-0231 決定 2）。
-         *     生成中工具改過這段對話（例如啟用技能）時版本已不同，畫面以原版本存會被擋下。
+         *     generation_failed：基底與 scope 都驗過之後模型失敗，後端想存失敗那則，但版本已經對不上，沒寫
+         *     （ADR-0364 修訂 ADR-0231 決定 2）；畫面以原版本存一次。生成中工具改過這段對話（例如啟用技能）
+         *     時就是這種，畫面以原版本存也會被擋下。
          */
         SkippedResult: {
             /**

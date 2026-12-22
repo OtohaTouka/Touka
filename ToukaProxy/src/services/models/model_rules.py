@@ -26,8 +26,9 @@ claude-api skill（2026-10-06 快取）；GPT-6 兩列取自模型層研究 [S36
 - ``thinking_off_mode``：怎麼關思考——disabled（Haiku 5.5）、between_tools（Sonnet 5.5，只收這個）、
   unsupported（Opus 5.5 關不掉）；None＝Touka 不調整。關思考都要 effort ≤ high（官方 2026-10-16）。
 - ``binds_thinking``：思考區塊的簽章綁著它之前的整段對話（Claude 5.5 三型號、Fable／Mythos
-  5.1、5.2）；一輪內把較早的歷史換成摘要後，保留下來的思考區塊要拿掉，不然可能 400（ADR-NNNN）。
-  5.6 以後與認不出的照這張表的慣例保守處理（不拿）。
+  5.1、5.2）；一輪內改了較早的內容（換成摘要、清掉結果、換掉圖）後，之後的思考區塊要拿掉，
+  不然可能 400（ADR-NNNN）。5.6 以後與認不出的照這張表的慣例保守處理（不拿）；之後的型號
+  很可能也綁定，加新型號的列時要對照官方的 preserved thinking 名單決定這一欄。
 
 context window 不在本表：沿用 ``context_window_registry``（含使用者覆蓋），避免兩個來源。
 """
@@ -127,6 +128,7 @@ _CLAUDE_5_5 = replace(_CLAUDE_5_MAX, effort_levels=CLAUDE_EFFORT_LEVELS, binds_t
 # (版本下限, 系列〔None＝任一〕, 規則)：由上而下取第一個符合的列。
 _CLAUDE_ROWS: tuple[tuple[tuple[int, int], str | None, ModelRules], ...] = (
     ((5, 6), None, _CLAUDE_5),  # 5.6 以後等查過官方再加，先照舊（不送 effort、不改寫 disabled）
+    # ↑ 加 5.6 以後的列時也要查 binds_thinking（官方 preserved thinking 名單）
     ((5, 5), "opus", replace(_CLAUDE_5_5, thinking_off_mode="unsupported")),
     ((5, 5), "sonnet", replace(_CLAUDE_5_5, thinking_off_mode="between_tools")),
     ((5, 5), "haiku", replace(_CLAUDE_5_5, thinking_off_mode="disabled")),

@@ -2,7 +2,8 @@
 
 四家都強制整理：整理後每一次交給傳輸層的請求仍是廠商收得下的形狀——系統提示在原位、第一則是
 user、角色交替、工具呼叫與結果的編號成對、Claude 的快取斷點不超過 4 個；思考區塊綁定歷史的
-Claude 型號（5.5）拿掉保留步驟的思考區塊，較舊的型號原樣保留。沒到門檻時不叫摘要員、不換。
+Claude 型號（5.5）拿掉保留步驟的思考區塊，較舊的型號原樣保留；只有 ADR-0366 的清理時，拿掉被清的
+那一步之後的思考區塊。沒到門檻時不叫摘要員、不換。
 
 錄製台只換 ``send_round``（不 patch httpx、不連外）；摘要員是假的（禁令 61）。
 """
@@ -19,8 +20,9 @@ from src.handlers.adapters.claude_adapter import ClaudeAdapter
 from src.handlers.adapters.gemini_adapter import GeminiAdapter
 from src.handlers.adapters.openai_adapter import OpenAIAdapter
 from src.handlers.adapters.responses_adapter import ResponsesAdapter
-from src.services import compactor
+from src.services import compactor, context_room
 from src.services.compactor import BLOCK_NOTE
+from src.services.context_room import CLEARED_RESULT_NOTE
 
 from tests.support.review import RecordingCompleter, answered
 
@@ -220,6 +222,24 @@ async def test_claude_drops_bound_thinking_only(monkeypatch, model, kept):
     last = json.dumps(snapshots[-1])
     steps = [n for n in range(1, _STEPS + 1) if f"toolu_{n}" in last]
     assert steps and all((f"THOUGHT{n}" in last) == bool(kept) for n in steps)
+
+
+@pytest.mark.parametrize(
+    ("model", "kept"), [("claude-opus-5-5", [1]), ("claude-opus-4-8", [1, 2, 3, 4, 5])]
+)
+async def test_claude_clearing_drops_thinking_after_the_first_cleared_step(
+    monkeypatch, model, kept
+):
+    """只有清理、不整理：每一步都清掉上一步的結果，被清的那一步之後的思考都拿掉."""
+    monkeypatch.setattr(context_room, "MIN_CLEARED_CHARS", 0)  # 假執行器的結果很短
+    monkeypatch.setattr(react_core, "worth_compacting", lambda _cut: False)
+    snapshots, summarizer = await _run(monkeypatch, "claude", window=20, claude_model=model)
+    assert summarizer.calls == []
+    last = json.dumps(snapshots[-1])
+    assert last.count(CLEARED_RESULT_NOTE) == _STEPS - 1
+    assert [n for n in range(1, _STEPS + 1) if f"THOUGHT{n}" in last] == kept
+    for snap in snapshots:
+        _check_claude(snap)
 
 
 @pytest.mark.parametrize("provider", PROVIDERS)

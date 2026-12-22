@@ -295,8 +295,11 @@ def running_commands(context: dict[str, Any], identity: AgentIdentity) -> list[s
     except Exception:  # 列不出來就不列，整理照常
         logger.exception("Running commands could not be listed for compaction")
         return []
+    # commands_of 也給 10 分鐘內結束的（ADR-0365）；那些停不了，只留還在跑的
+    running = [row for row in rows if row.finished_at is None]
     return [
-        single_line(f"{row.execution_id}: {row.command}") for row in rows[-RUNNING_COMMANDS_SHOWN:]
+        single_line(f"{row.execution_id}: {row.command}")
+        for row in running[-RUNNING_COMMANDS_SHOWN:]
     ]
 
 

@@ -48,7 +48,8 @@ NOTICE_HONESTY = "honesty_warning"
 # 審查員改了授權清單（ADR-0357）；參數帶編號，畫面展開時去取完整原話
 NOTICE_GRANT_CREATED = "review_grant_created"
 NOTICE_GRANT_REVOKED = "review_grant_revoked"
-# 一輪裡清掉較早的工具結果以騰出空間（ADR-0366）；參數 cleared＝個數；整回合的提示
+# 一輪裡清掉較早的工具結果以騰出空間（ADR-0366）；參數 count＝這一輪到目前為止清掉的總數
+# （i18next 用 count 選單複數）；整回合的提示，一輪只留一則
 NOTICE_CONTEXT_TRIMMED = "context_trimmed"
 CONTEXT_TRIMMED_TEXT = "🧹 已清掉較早的工具結果以騰出空間。"
 # 一輪裡把較早的內容換成摘要（ADR-NNNN）；參數 before_k、after_k＝前後的千 token；畫成分隔線
@@ -94,6 +95,9 @@ PER_TOOL_NOTICE_KINDS = (
 
 # 審查員改了授權清單：滿了也要放得進去，這是你發現記錯的唯一即時提示
 _GRANT_NOTICE_KINDS = (NOTICE_GRANT_CREATED, NOTICE_GRANT_REVOKED)
+# 後一則帶到目前為止的總數，蓋掉同種類的前一則（位置不變，滿了也照樣更新）：一輪只留一則。
+# 和前端 ``turnNotices.ts`` 同名常數一字不差（測試比對）。
+REPLACED_NOTICE_KINDS = (NOTICE_CONTEXT_TRIMMED,)
 
 # 舊對話裡的日誌行：(開頭, 結尾)。從開頭比對到它產生時自帶的結尾為止（不比到行尾，模型在同一行
 # 引用時後面自己寫的字才不會被吃掉），不要求在行首（模型先寫字再呼叫工具時，日誌行直接黏在後面）。
@@ -175,7 +179,15 @@ def review_grant_notice(change: GrantChange) -> dict[str, Any] | None:
 
 
 def add_notice(notices: list[dict[str, Any]], notice: dict[str, Any]) -> None:
-    """收進一個節點的小提示，有上限；滿了只有授權清單的變動還進得去，擠掉最舊的單一工具小提示（先擠計時）."""
+    """收進一個節點的小提示，有上限；滿了只有授權清單的變動還進得去，擠掉最舊的單一工具小提示（先擠計時）.
+
+    ``REPLACED_NOTICE_KINDS`` 的種類蓋掉同種類的前一則，不另加一則。
+    """
+    if notice["kind"] in REPLACED_NOTICE_KINDS:
+        for index, kept in enumerate(notices):
+            if kept["kind"] == notice["kind"]:
+                notices[index] = notice
+                return
     if len(notices) >= MAX_NOTICES_PER_NODE:
         kinds = [kept["kind"] for kept in notices]
         spare = [i for i, kind in enumerate(kinds) if kind in PER_TOOL_NOTICE_KINDS]

@@ -42,6 +42,7 @@ from src.utils.tool_events import ToolCallEvent
 from src.utils.turn_notices import (
     NOTICE_CONTEXT_TRIMMED,
     PER_TOOL_NOTICE_KINDS,
+    add_notice,
     stored_notice,
     turn_notice_event,
 )
@@ -111,6 +112,20 @@ def test_cleared_results_are_not_counted_again():
     assert room.keep_last_to_fit() == 1  # 只剩 B 可以清
     room.cleared(1)
     assert room.keep_last_to_resend(has_images=False) is None  # 最近一步以外沒有了
+
+
+def test_keeping_more_than_were_added_changes_nothing():
+    """要留的比登記的多：和 ``ResultSlots.clear`` 一樣全部留著，估計與位置都不動."""
+    room = ContextRoom(window=3_000)
+    room.add_step([_big("A")])
+    room.add_step([_big("B")])
+    guess = room.guess
+    room.cleared(5)
+    assert room.guess == guess
+    assert room.keep_last_to_fit() == 1  # 之後照常清 A
+    room.cleared(1)
+    room.cleared(5)  # 清過一部分之後也一樣
+    assert room._cleared == 1
 
 
 def test_a_new_report_resets_the_guess_and_the_resend():
@@ -259,6 +274,7 @@ class _Run:
 async def _reply(
     monkeypatch: pytest.MonkeyPatch, upstream: FakeUpstream, *, window: int,
     model: str = "gpt-6-luna", images: bool = False, extra: dict | None = None,
+    opening: str = "hi",
 ) -> _Run:
     """跑一則回覆：第 n 個 ``read`` 帶回 ``MARKn``＋一大段文字（``images`` 時另帶一張圖）."""
     run = _Run()
@@ -271,9 +287,9 @@ async def _reply(
         **(extra or {}),
     }
     request = MagicMock(model=model, pulse_slots=None)
-    request.messages = [SimpleNamespace(role="user", content="hi", tool_calls=None)]
+    request.messages = [SimpleNamespace(role="user", content=opening, tool_calls=None)]
     request.model_dump.return_value = {"model": model,
-                                       "messages": [{"role": "user", "content": "hi"}]}
+                                       "messages": [{"role": "user", "content": opening}]}
 
     async def execute(name: str, args: Any, _rid: Any, ctx: Any, queue: Any, **kwargs: Any) -> str:
         run.calls.append((name, json.dumps(args), ctx.get("user_intent"), ctx.get("session_id")))
@@ -315,8 +331,61 @@ async def test_a_turn_full_of_big_results_clears_and_finishes(monkeypatch: pytes
     third = json.dumps(upstream.sent[2], ensure_ascii=False)
     assert CLEARED_RESULT_NOTE in third and "MARK1" not in third and "MARK2" in third
     (notice,) = _notices(run.text)
-    assert notice["type"] == "turn_notice" and notice["params"] == {"cleared": 1}
+    assert notice["type"] == "turn_notice" and notice["params"] == {"count": 1}
     assert "好了" in run.text
+
+
+async def test_clearing_every_step_keeps_one_notice_with_the_total(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """每一步都清時，小提示帶到目前為止的總數；存起來只有一則（後一則蓋掉前一則）."""
+    upstream = FakeUpstream([stream_reply(_round("read"), "semantic"),
+                             stream_reply(_round("read"), "semantic"),
+                             stream_reply(_round("read"), "semantic"),
+                             stream_reply(_round(), "semantic")])  # fmt: skip
+    run = await _reply(monkeypatch, upstream, window=1_200)
+    events = _notices(run.text)
+    assert [event["params"] for event in events] == [{"count": 1}, {"count": 2}]
+    stored: list[dict[str, Any]] = []
+    for event in events:
+        notice = stored_notice(event)
+        assert notice is not None
+        add_notice(stored, notice)
+    assert stored == [{"kind": NOTICE_CONTEXT_TRIMMED, "params": {"count": 2}}]
+
+
+def _round_without_usage(*tools: str) -> dict[str, Any]:
+    reply = _round(*tools)
+    del reply["usage"]
+    return reply
+
+
+async def test_without_reported_usage_the_whole_request_is_estimated(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """廠商沒回報用量：用估計的整份請求（含系統提示與歷史），不只算這一輪接進來的結果."""
+    upstream = FakeUpstream([stream_reply(_round_without_usage("read"), "semantic"),
+                             stream_reply(_round_without_usage("read"), "semantic"),
+                             stream_reply(_round_without_usage(), "semantic")])  # fmt: skip
+    run = await _reply(monkeypatch, upstream, window=4_000, opening="y" * 7_000)
+    third = json.dumps(upstream.sent[2], ensure_ascii=False)
+    assert CLEARED_RESULT_NOTE in third and "MARK1" not in third and "MARK2" in third
+    assert [event["params"] for event in _notices(run.text)] == [{"count": 1}]
+
+
+async def test_without_reported_usage_a_later_resend_is_allowed(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """再送成功、廠商沒回報用量，也算成功的一輪：之後太長還能再自救一次."""
+    upstream = FakeUpstream([stream_reply(_round("read"), "semantic"),
+                             stream_reply(_round("read"), "semantic"), _TOO_LONG,
+                             stream_reply(_round_without_usage("read"), "semantic"), _TOO_LONG,
+                             stream_reply(_round(), "semantic")])  # fmt: skip
+    run = await _reply(monkeypatch, upstream, window=10**9)
+    assert len(upstream.requests) == 6
+    last = json.dumps(upstream.sent[5], ensure_ascii=False)
+    assert "MARK2" not in last and "MARK3" in last
+    assert "好了" in run.text and not run.context.get("model_failed")
 
 
 async def test_too_long_clears_and_resends_once(monkeypatch: pytest.MonkeyPatch):
@@ -416,8 +485,8 @@ async def test_the_stored_result_is_not_cleared(monkeypatch: pytest.MonkeyPatch)
 
 
 def test_trimmed_notice_is_stored_and_whole_turn():
-    event = turn_notice_event(NOTICE_CONTEXT_TRIMMED, "x", cleared=3)
-    assert stored_notice(event) == {"kind": NOTICE_CONTEXT_TRIMMED, "params": {"cleared": 3}}
+    event = turn_notice_event(NOTICE_CONTEXT_TRIMMED, "x", count=3)
+    assert stored_notice(event) == {"kind": NOTICE_CONTEXT_TRIMMED, "params": {"count": 3}}
     assert NOTICE_CONTEXT_TRIMMED not in PER_TOOL_NOTICE_KINDS
 
 

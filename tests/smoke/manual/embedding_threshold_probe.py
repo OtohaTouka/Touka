@@ -429,6 +429,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         cache_folder=str(args.cache_root.resolve() / "sentence-transformers"),
         local_files_only=True,
         trust_remote_code=False,
+        model_kwargs={"use_kernels": False},  # 和 VectorStore 一樣不載入 Hub kernels
     )
     report = "\n".join(_report(model, _load_groups(), files))
     _write(report)

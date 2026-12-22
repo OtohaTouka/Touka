@@ -3,8 +3,9 @@
  * chat-readability A2：整回合的警告（工具輪或花費用完、中斷、拒答、幻覺警告等）用醒目的顏色、一律顯示；
  * 單一工具的灰字可收合，已經有同一個工具編號的工具列時不重複列出（對不上的照列，舊資料沒有編號照列）。
  */
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
+import i18n from '@/lib/i18n';
 import { TurnNoticeList } from '../TurnNoticeList';
 
 describe('TurnNoticeList', () => {
@@ -83,7 +84,7 @@ describe('TurnNoticeList', () => {
   });
 
   it('shows how many earlier tool results were cleared to make room (ADR-0366)', () => {
-    render(<TurnNoticeList notices={[{ kind: 'context_trimmed', params: { cleared: 3 } }]} />);
+    render(<TurnNoticeList notices={[{ kind: 'context_trimmed', params: { count: 3 } }]} />);
     expect(screen.getByTestId('turn-warning-list')).toHaveTextContent(
       '已清掉較早的 3 個工具結果，騰出空間讓這一輪繼續做。',
     );
@@ -100,6 +101,21 @@ describe('TurnNoticeList', () => {
   it('warns when condensing did not make it fit (ADR-NNNN)', () => {
     render(<TurnNoticeList notices={[{ kind: 'context_compaction_stuck', params: {} }]} />);
     expect(screen.getByTestId('turn-warning-list')).toHaveTextContent('整理過較早的內容仍然放不下');
+  });
+
+  describe('in English', () => {
+    afterEach(async () => {
+      await i18n.changeLanguage('zh-TW');
+    });
+
+    it.each([
+      [1, 'Cleared 1 earlier tool result to make room; this turn goes on.'],
+      [3, 'Cleared 3 earlier tool results to make room; this turn goes on.'],
+    ])('says one or many cleared results (%i)', async (count, text) => {
+      await i18n.changeLanguage('en');
+      render(<TurnNoticeList notices={[{ kind: 'context_trimmed', params: { count } }]} />);
+      expect(screen.getByTestId('turn-warning-list')).toHaveTextContent(text);
+    });
   });
 
   it('renders nothing without notices', () => {

@@ -223,18 +223,32 @@ def _failed_round(
     return None
 
 
+def _estimated_size(partial: PartialUsage | None) -> tuple[int, int]:
+    """廠商沒回報用量時給 ContextRoom 的總輸入與輸出：估計的整份請求（ADR-0366）；估不出來 (0, 0).
+
+    主動清理才看得到系統提示與歷史；這也是成功的一輪，被動自救之後可以再來一次。
+    """
+    if partial is None:
+        return 0, 0
+    return partial.total_input, partial.usage.get("completion_tokens", 0)
+
+
 def _clear_results(
     adapter: ProviderAdapter, state: Any, room: ContextRoom, context: dict[str, Any],
     keep_last: int,
 ) -> str | None:
-    """清掉較早的工具結果；有清才重設已帶過的子資料夾規則，回小提示那一行（ADR-0366）."""
+    """清掉較早的工具結果；有清才重設已帶過的子資料夾規則，回小提示那一行（ADR-0366）.
+
+    小提示帶這一輪到目前為止的總數，存檔與畫面用它蓋掉前一則（``REPLACED_NOTICE_KINDS``）。
+    """
     cleared = adapter.clear_old_tool_results(state, keep_last)
     room.cleared(keep_last)
     if not cleared:
         return None
+    room.trimmed += cleared
     forget_shown_rules(context)  # 規則接在被清掉的結果後面：用到時再帶
     return sse_line(turn_notice_event(NOTICE_CONTEXT_TRIMMED, CONTEXT_TRIMMED_TEXT,
-                                      cleared=cleared))
+                                      count=room.trimmed))
 
 
 def _clear_to_fit(
@@ -830,7 +844,7 @@ async def run_react_loop(  # noqa: PLR0915
                 accumulate_token_usage(identity, provider, round_usage, model=usage_model)
                 run_usage.add(round_usage, round_input)
             else:  # 串流完成卻沒回報用量：照裁定 6 估算，不靜默不入帳（裁定 5）
-                record_partial_usage()
+                round_input, round_output = _estimated_size(record_partial_usage())
             # 沒有回覆、或讀到上限被切斷：用量照記，插話算沒送到，半截回覆不顯示也不執行
             failure = _failed_round(adapter, state, raw, turn, provider)
             if failure is not None:

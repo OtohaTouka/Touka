@@ -18,6 +18,7 @@ import signal
 import subprocess
 import sys
 import threading
+import weakref
 from typing import TYPE_CHECKING, Any
 
 from src.utils.task_utils import spawn_logged
@@ -137,6 +138,7 @@ class ProcessRegistry:
     Attributes:
         _session_processes (dict[str, set[Any]]): session_id → 執行中子進程集合。
         _agent_processes (dict[str, set[Any]]): agent_id（casefold）→ 執行中子進程集合。
+        _stopped_by_session (weakref.WeakSet[Any]): ``/stop`` 取出時還在跑的子進程（ADR-0365）。
     """
 
     def __init__(self) -> None:
@@ -145,6 +147,8 @@ class ProcessRegistry:
         self._agent_processes: dict[str, set[Any]] = {}
         # terminate_agent 在執行緒裡取出、register 在事件迴圈上加入：不鎖會加進已取出的集合
         self._agent_lock = threading.Lock()
+        # 背景指令結束時分得出「真的被整段對話的停止殺掉」與「自己失敗」（行程不在了就自動忘掉）
+        self._stopped_by_session: weakref.WeakSet[Any] = weakref.WeakSet()
 
     def register(self, session_id: str | None, proc: Any, *, agent_id: str | None = None) -> None:
         """登記一個執行中子進程到指定會話與代理人（兩者都為空則略過）。
@@ -179,13 +183,24 @@ class ProcessRegistry:
     def pop_session(self, session_id: str) -> list[Any]:
         """取出並移除某會話登記中的子進程（在事件迴圈上呼叫；之後才到執行緒裡殺）。
 
+        給 ``/stop`` 與 ``terminate_session`` 用：取出時還在跑的記成「被這段對話的停止
+        殺掉」（``stopped_by_session``）；已經自己結束、還沒註銷的不算（ADR-0365）。
+
         Args:
             session_id (str): 會話識別碼。
 
         Returns:
             list[Any]: 原本登記的子進程（沒有則為空串列）。
         """
-        return list(self._session_processes.pop(session_id, None) or ())
+        procs = list(self._session_processes.pop(session_id, None) or ())
+        for proc in procs:
+            if getattr(proc, "returncode", None) is None:
+                self._stopped_by_session.add(proc)
+        return procs
+
+    def stopped_by_session(self, proc: Any) -> bool:
+        """這個子進程是不是被 ``/stop``（整段對話按停止）取出去殺的；``None`` 一律不是。"""
+        return proc is not None and proc in self._stopped_by_session
 
     def pop_all(self) -> list[Any]:
         """取出並移除全部登記中的子進程（系統還原前；在事件迴圈上呼叫，之後才到執行緒裡殺）。"""
@@ -236,6 +251,7 @@ class ProcessRegistry:
         """清空所有登記（SSOT：供測試環境重置）。"""
         self._session_processes.clear()
         self._agent_processes.clear()
+        self._stopped_by_session.clear()
 
 
 def _discard(table: dict[str, set[Any]], key: str, proc: Any) -> None:

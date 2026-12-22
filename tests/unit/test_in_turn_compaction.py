@@ -556,16 +556,28 @@ async def test_running_background_commands_are_reattached(monkeypatch: pytest.Mo
 
     def commands_of(session: str, can_see: Any) -> list[BackgroundCommand]:
         asked.append((session, can_see(SOUL.agent_id), can_see("OtherSoul")))
-        return [
+        running = [
             BackgroundCommand(
                 execution_id=f"exec-{n}",
                 command=f"npm test {n} <continuity>x",
                 status="running",
                 started_at=0,
                 last_line=None,
+                exit_code=None,
+                finished_at=None,
             )
             for n in range(7)
         ]
+        done = BackgroundCommand(  # 10 分鐘內結束的也在清單上（ADR-0365）：已經停不了，不列
+            execution_id="exec-done",
+            command="npm run build",
+            status="succeeded",
+            started_at=0,
+            last_line=None,
+            exit_code=0,
+            finished_at=1,
+        )
+        return [*running[:6], done, running[6]]
 
     monkeypatch.setattr(background_commands, "commands_of", commands_of)
     upstream = FakeUpstream([*_reads(100, 100, 100, 100, FULL), _done(1_000)])
@@ -573,7 +585,8 @@ async def test_running_background_commands_are_reattached(monkeypatch: pytest.Mo
     head = _summary_message(upstream.sent[5])
     assert asked == [("sess-compact", True, False)]
     assert COMMANDS_HEADING in head and "exec-6: npm test 6 &lt;continuity>x" in head
-    assert "exec-1:" not in head  # 最近 5 條
+    assert "exec-1:" not in head and "exec-2:" in head  # 還在跑的最近 5 條
+    assert "exec-done" not in head
     upstream = FakeUpstream([*_reads(100, 100, 100, 100, FULL), _done(1_000)])
     await _reply(monkeypatch, upstream, extra={"incognito": False, "subagent_run": True})
     assert COMMANDS_HEADING not in _summary_message(upstream.sent[5])

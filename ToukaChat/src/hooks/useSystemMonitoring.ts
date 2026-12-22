@@ -64,6 +64,8 @@ export interface FailedHandover {
 
 // P5c：上次未完成的背景任務（當機/被強制關閉時殘留的 in-flight 標記）。
 export interface InterruptedRun {
+  /** heartbeat＝背景心跳；turn＝網頁那一輪（ADR-0364，畫面在 A2 才做，現在先濾掉）。 */
+  kind?: 'heartbeat' | 'turn';
   session_id?: string;
   agent?: string;
   total?: number;
@@ -156,7 +158,9 @@ export function useSystemMonitoring(isActive: boolean) {
         newStats.pricing = data.pricing || null;
         newStats.dailyQuota = data.daily_quota || null;
         newStats.backgroundActivity = data.background_activity || {};
-        newStats.interruptedRuns = data.interrupted_runs || [];
+        // 網頁那一輪沒有「重新觸發」：交給現在的通知會對它顯示心跳的按鈕（A2 再顯示）
+        newStats.interruptedRuns = ((data.interrupted_runs || []) as InterruptedRun[])
+          .filter((run) => run.kind !== "turn");
         newStats.failedHandovers = data.failed_handovers || [];
       }
 

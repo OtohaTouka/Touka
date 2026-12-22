@@ -1667,6 +1667,29 @@
         "by_review_code": "審查員轉人的原因",
         "reviews_by_verdict": "審查員判決",
         "reviews_by_code": "審查分類",
+        "by_human_only_detail": "只有人能核准的原因",
+        "human_only_detail": {
+          "F1": "底線 F1：Touka 的資料",
+          "F2": "底線 F2：金鑰",
+          "F3": "底線 F3：權限設定",
+          "F4": "底線 F4：Touka 原始碼",
+          "F5": "底線 F5：能力或身分",
+          "F6": "底線 F6：對外發言",
+          "F7": "底線 F7：系統破壞",
+          "F8": "底線 F8：推送或改寫 git 紀錄",
+          "unisolated": "沒有隔離環境",
+          "eval": "eval 或編碼指令",
+          "substitution": "反引號、$(…)",
+          "variable": "變數（$X、%X%）",
+          "write_redirect": "> 寫進檔案",
+          "other": "其他"
+        },
+        "blocks_by_code": "沒有跳卡就被擋（舊終端通道）",
+        "block": {
+          "yolo_chained": "YOLO 串接指令被擋",
+          "no_approval_channel": "沒有人能核准",
+          "legacy_unisolated": "沒有隔離，舊通道不能問"
+        },
         "grants_by_code": "授權清單的變動",
         "grant": {
           "grant_created": "記下一筆",
@@ -1706,7 +1729,7 @@
         },
         "not_counted_surface": {
           "mcp_forms": "MCP 表單",
-          "async_terminal": "背景終端",
+          "async_terminal": "舊終端通道的核准（被擋的另外算）",
           "skill_install": "技能安裝",
           "mcp_creation": "MCP 建立",
           "ide": "IDE",
@@ -1813,7 +1836,7 @@
       "honesty_warning": "誠實度警報：提到了過去或檔案內容，卻沒有實際查閱。",
       "review_grant_created": "審查員記下了以後不用再問的事：{{scope}}",
       "review_grant_revoked": "審查員取消了一筆授權：{{scope}}",
-      "context_trimmed": "已清掉較早的 {{cleared}} 個工具結果，騰出空間讓這一輪繼續做。",
+      "context_trimmed": "已清掉較早的 {{count}} 個工具結果，騰出空間讓這一輪繼續做。",
       "context_compacted": "較早的內容已整理（約 {{before_k}}K→{{after_k}}K token）",
       "context_compaction_stuck": "整理過較早的內容仍然放不下，這一輪先停在這裡。",
       "review_grant_quote": "依據的原話：「{{quote}}」",
@@ -1937,7 +1960,8 @@
         "calling": "正在調用",
         "called": "已調用",
         "awaiting_approval": "等待審批",
-        "not_run": "沒有執行"
+        "not_run": "沒有執行",
+        "result_unknown": "結果不明"
       },
       "label_tool_separator": "：",
       "memory_used_title": "使用了記憶：{{access}}",
@@ -1955,6 +1979,7 @@
       "note": {
         "failed": "{{count}} 個失敗",
         "not_run": "{{count}} 個沒有執行",
+        "unknown": "{{count}} 個結果不明",
         "running": "{{count}} 個執行中",
         "awaiting": "{{count}} 個等待審批",
         "form": "{{count}} 個等待填寫"
@@ -2193,7 +2218,11 @@
       "stop": "停止",
       "stop_one": "停止指令：{{command}}",
       "stopping": "正在停",
-      "stop_failed": "沒有停掉，請再按一次"
+      "stop_failed": "沒有停掉，請再按一次",
+      "recent_title": "最近結束的背景指令",
+      "succeeded": "{{time}} 結束，成功",
+      "failed_code": "{{time}} 結束，失敗（結束碼 {{code}}）",
+      "failed": "{{time}} 結束，沒跑成"
     },
     "subagent": {
       "card_label": "子代理",

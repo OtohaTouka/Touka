@@ -407,6 +407,38 @@ def test_split_by_tokens_exact_retained_pairs(monkeypatch):
     assert svc.count_rounds(kept2) == 4
 
 
+@pytest.mark.parametrize(
+    ("current_total", "kept_pairs"),
+    [
+        (None, 5),  # 沒有權威用量：overhead 0，預算 100 → 5 對
+        (50, 5),  # 權威用量比對話還小：overhead 不會變負，預算仍 100
+        (160, 3),  # overhead 40：預算 100 − 40 = 60 → 正好 3 對
+        (400, 2),  # overhead 280：預算為負 → 保底 min_keep_pairs
+    ],
+)
+def test_split_by_tokens_subtracts_the_authoritative_overhead_exactly(
+    monkeypatch, current_total, kept_pairs
+):
+    """預算 = 地板 − overhead（overhead = 權威用量 − 對話估算，不小於 0），釘死確切對數.
+
+    每則 10 tok、6 對 = 對話 120；窗 200 × 地板 50% = 100。
+    overhead 不扣（一律 0）時 160 與 400 都會留 5 對；
+    反向加進預算時 160 與 400 都留 6 對（不剪）。
+    """
+    monkeypatch.setattr(
+        "src.services.sliding_window_service.estimate_messages_tokens",
+        lambda msgs, model: 10 * len(msgs),
+    )
+    svc = SlidingWindowService()
+    msgs = _msgs(*(["user", "assistant"] * 6))
+    cfg = _cfg_pct(target_floor_pct=50, min_keep_pairs=2)
+    legacy, kept = svc.compute_split_by_tokens(
+        msgs, "", window=200, config=cfg, current_total=current_total
+    )
+    assert svc.count_rounds(kept) == kept_pairs
+    assert len(legacy) == 2 * (6 - kept_pairs)
+
+
 # ── 換模型冷卻 ───────────────────────────────────────────────────────────────
 
 
@@ -416,6 +448,36 @@ def test_check_model_cooldown():
     assert svc._check_model_cooldown("s1", "claude") is False  # 同模型：無冷卻
     assert svc._check_model_cooldown("s1", "gemini") is True  # 換模型：冷卻
     assert svc._check_model_cooldown("s1", "gemini") is False  # 已穩定：恢復
+
+
+@pytest.mark.asyncio
+async def test_check_and_trim_skips_the_round_right_after_a_model_switch(archive: MagicMock):
+    """主流程照冷卻的結果走：剛換模型那輪不剪、不歸檔，下一輪同模型才剪."""
+    svc = SlidingWindowService()
+    cfg = SlidingWindowConfig(enabled=True, trigger_pct=90, target_floor_pct=50)
+    linear = _msgs(*(["user", "assistant"] * 4))
+    linear[-1]["model"] = "new-model"
+    session = _make_session(linear)
+    svc._last_seen_model["sess-1"] = "old-model"
+
+    with (
+        patch.object(svc, "load_config", return_value=cfg),
+        patch("src.services.sliding_window_service.session_service") as mock_ss,
+        patch("src.services.sliding_window_service.get_home_window", return_value=10),
+    ):
+        mock_ss.read_persistence_snapshot = AsyncMock(
+            return_value=SessionSnapshot(session, "before")
+        )
+        mock_ss.conditional_save_session = AsyncMock(return_value=_SAVED)
+
+        assert await svc.check_and_trim(DEBUG_IDENTITY, "sess-1") is False  # 冷卻這輪
+        archive.assert_not_called()
+        mock_ss.conditional_save_session.assert_not_called()
+        assert svc._last_seen_model["sess-1"] == "new-model"
+
+        assert await svc.check_and_trim(DEBUG_IDENTITY, "sess-1") is True  # 同模型：照剪
+    archive.assert_called_once()
+    mock_ss.conditional_save_session.assert_awaited_once()
 
 
 # ── per-session 鎖（ADR-0092 Phase D / 禁令 57）───────────────────────────────
@@ -892,6 +954,8 @@ async def test_the_local_estimate_counts_the_tool_records(monkeypatch, total):
         messages, sent = seen["split"]
         assert [m["content"] for m in messages] == [m["content"] for m in linear]
         assert sent[1]["content"].startswith(TOOL_RECORD_HEADER)
+    else:  # 用量沒到觸發點：連切點都不算
+        assert "split" not in seen
 
 
 @pytest.mark.asyncio

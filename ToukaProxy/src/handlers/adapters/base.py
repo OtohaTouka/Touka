@@ -111,6 +111,8 @@ class ResultSlots:
     steps: list[tuple[int, int, int]] = field(default_factory=list)
     images: int = 0
     summary_at: int | None = None
+    # 思考區塊綁定歷史的型號：這一輪的訊息（改了較早的結果或圖，之後的思考區塊拿掉；ADR-NNNN）
+    bound: list[Any] | None = None
 
     def add(self, put: Callable[[str], None], result: ToolResult) -> None:
         """記下一個結果怎麼換成一句話；不能清的記 None."""
@@ -132,12 +134,35 @@ class ResultSlots:
 
     def clear(self, keep_last: int) -> int:
         """最新的 ``keep_last`` 個以外、還沒清的可清結果換成一句話；回清了幾個."""
-        end = len(self._puts) - keep_last
-        puts = [put for put in self._puts[self._cleared:end] if put is not None]
-        for put in puts:
+        end = max(len(self._puts) - keep_last, 0)  # 要留的比登記的多就全部留著（同 ContextRoom）
+        puts = [(index, put) for index, put in enumerate(self._puts[self._cleared:end],
+                                                         self._cleared) if put is not None]
+        for _, put in puts:
             put(CLEARED_RESULT_NOTE)
         self._cleared = max(self._cleared, end)
+        if puts:
+            self.edited(puts[0][0])
         return len(puts)
+
+    def watch(self, put: Callable[[str], None]) -> Callable[[str], None]:
+        """最新那個結果裡的圖：換成一句話時也算改了那一步."""
+        index = self.count - 1
+
+        def swap(note: str) -> None:
+            put(note)
+            self.edited(index)
+
+        return swap
+
+    def edited(self, index: int) -> None:
+        """第 ``index`` 個結果改了：``bound`` 時那一步之後的思考區塊全部拿掉（ADR-NNNN）.
+
+        官方（preserved thinking）：改了較早的內容，之後的思考區塊都失效；拿掉最後一段思考區塊，
+        前面的仍然有效。那一步的模型訊息在被改的結果之前，留著。沒記到步就全部拿掉。
+        """
+        if self.bound is not None:
+            step = max((at for at, before, _ in self.steps if before <= index), default=-1)
+            drop_thinking(self.bound, step + 1)
 
 
 _TEXT_PARTS = frozenset({"text", "input_text", "output_text"})
@@ -246,7 +271,6 @@ def drop_thinking(messages: list[Any], start: int) -> None:
 def cut_history(
     messages: list[Any], results: ResultSlots, keep_steps: int, *, head: int,
     normalize: Callable[[Any], list[HistoryItem]], user_message: Callable[[str], Any],
-    after_replace: Callable[[list[Any], int], None] | None = None,
 ) -> HistoryCut | None:
     """從哪裡切（ADR-NNNN）；切點不大於 ``head``（系統提示之後）回 None.
 
@@ -274,8 +298,8 @@ def cut_history(
         results.steps = [(at - shift, r, i) for at, r, i in results.steps if at >= cut]
         results.summary_at = head
         results.skip_to(dropped)
-        if after_replace is not None:
-            after_replace(messages, head + 1)
+        if results.bound is not None:  # 思考區塊綁定歷史：保留步驟的思考拿掉
+            drop_thinking(messages, head + 1)
 
     return HistoryCut(items, dropped, images, apply)
 

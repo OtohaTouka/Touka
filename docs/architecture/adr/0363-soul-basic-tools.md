@@ -6,7 +6,7 @@
 - 相關：修訂 [ADR-0119](0119-unified-tool-interface-redesign.md)（檔案動詞）；[ADR-0292](0292-hooks.md)、[ADR-0293](0293-agent-folders-no-follow.md)（不跟隨連結，決定不變）；[ADR-0255](0255-personal-drive-catalog.md)（系統資料夾拒寫，多兩個動作）
 - 修訂（PR 2a）：[ADR-0125](0125-long-running-command-monitor.md)（前景 30 秒、背景 600 秒的上限）、[ADR-0272](0272-iso-c2-agent-command-isolation-and-executor.md)（執行器一律 900 秒）、[ADR-0332](0332-dedicated-project-space.md)（刪除或改指專案時不停指令）、[ADR-0333](0333-subagent-project-commands.md)、[ADR-0341](0341-git-visible-and-usable.md)（已知限制裡的秒數）
 - 2026-12-22 由 [ADR-0366](0366-in-turn-tool-result-clearing.md) 修訂：PR 3a 的圖：廠商說內容太長時圖全部換成 `OLD_IMAGE_NOTE` 再送一次，不算拒絕，之後的工具照樣收圖
-- 2026-12-22 由 [ADR-NNNN](NNNN-in-turn-compaction.md) 修訂：PR 3a 的圖：跟著較早的內容被換成摘要的圖從 `SentImages` 拿掉（`forget_first`），不再換、不再怪到圖頭上。
+- 2026-12-22 由 [ADR-NNNN](NNNN-in-turn-compaction.md) 修訂：PR 3a 的圖：跟著較早的內容被換成摘要的圖從 `SentImages` 拿掉（`forget_first`），不再換、不再怪到圖頭上；思考區塊綁定歷史的 Claude 型號（規則表 `binds_thinking`）換掉圖時，那一步之後的思考區塊一起拿掉（決定 11）。
 - 影響範圍（PR 2a）：ToukaProxy 新 `services/running_commands.py`、`utils/command_limits.py`・`command_output_buffer.py`・`user_access.py`、`services/command_ownership.py`；`tools/terminal.py`・`mission_tools.py`・`git_write_tool.py`、`sandbox_kernel/launcher.py`・`landlock.py`、`services/git_write.py`、`services/isolation/`（`executor_session.py`・`executor_server.py`・`executor_client.py`・`runners.py`・`home_wipe.py`・`project_binding.py`）、`services/auth_service.py`・`identity_router.py`・`process_registry.py`、`routers/ui_sessions.py`・`proxy.py`・`system.py`・`heartbeat.py`、`services/sns_gateway.py`
 - 影響範圍（PR 7）：ToukaProxy 新 `routers/effort.py`、`services/effort.py`、`models/effort.py`；`adapters/schemas.py`・`openai_to_claude.py`（`effort`）、`services/dispatchers/route_family.py`。ToukaChat `lib/effort.ts`、`components/chat/EffortSelector.tsx`。
 - 影響範圍（PR 6）：ToukaProxy 新 `routers/project_files.py`、`services/project_text.py`；`utils/sent_messages_db.py`（提到檔的訊息）、`services/web_access.py`（檔名裡的網址不算）、`routers/ui_sessions.py`（檔案樹）；刪 `routers/editor.py`（`GET /editor/files`）。ToukaChat `lib/mentions.ts`、`hooks/useProjectFilePaths.ts`、`components/ui/MentionInput.tsx`、`hooks/useChatStream.ts`、`lib/stream_tree.ts`。
@@ -101,6 +101,8 @@
 24. 一次讀 64 KB，不靠換行切。以前一行超過 64 KB 會出錯，而且行程沒收掉。
 
 ## 決定（PR 2b：看得到背景指令）
+
+> 決定 25、26 由 [ADR-0365](0365-background-command-notices.md) 修訂（2026-12-22）：10 分鐘內結束的也列，標成功或失敗、沒有停止鈕；`commands` 改成「有還沒結束、或 10 分鐘內結束的背景指令的對話」。
 
 25. **列在最新訊息下面**（任務清單下方），沒有就不顯示：指令前 200 字、開始時間、還在跑或等核准、最後一行輸出，每條一個「停止」。子代理開的列在派它的那段對話。
 26. **不另開計時器。** 每 8 秒一次的工作狀態查詢多回「哪些對話有」（`commands`，只有編號），開著的那段對話有時才去讀內容。

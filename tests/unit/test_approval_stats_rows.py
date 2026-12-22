@@ -8,8 +8,10 @@ import io
 import pytest
 from src.utils.approval_stats_rows import (
     HEADERS,
+    LEGACY_HEADERS,
     MAX_APPROVAL_STATS_LINE,
     StatsRow,
+    block_row,
     card_row,
     grant_row,
     minute_of,
@@ -22,11 +24,13 @@ NOW = 1_800_000_000.0
 DAY = 86_400
 
 
-def _csv(*rows: list[str], header: bool = True, bom: bool = True) -> bytes:
+def _csv(
+    *rows: list[str], header: bool = True, bom: bool = True, headers: list[str] = HEADERS
+) -> bytes:
     buffer = io.StringIO()
     writer = csv.writer(buffer)
     if header:
-        writer.writerow(HEADERS)
+        writer.writerow(headers)
     for row in rows:
         writer.writerow(row)
     text = buffer.getvalue()
@@ -40,6 +44,7 @@ def _card(epoch: float = NOW - 60, **kw: str) -> list[str]:
         "surface": "tool",
         "review_code": "p7_breaker",
         "outcome": "approved",
+        "detail": "",
     }
     base.update(kw)
     return card_row(
@@ -49,6 +54,7 @@ def _card(epoch: float = NOW - 60, **kw: str) -> list[str]:
         surface=base["surface"],  # type: ignore[arg-type]
         review_code=base["review_code"] or None,  # type: ignore[arg-type]
         outcome=base["outcome"],  # type: ignore[arg-type]
+        detail=base["detail"] or None,  # type: ignore[arg-type]
     )
 
 
@@ -63,7 +69,9 @@ def test_headers_are_fixed() -> None:
         "reason",
         "surface",
         "outcome",
+        "detail",
     ]
+    assert HEADERS[:-1] == LEGACY_HEADERS  # 第二批 A3 之前的表頭
 
 
 def test_minute_rounds_down() -> None:
@@ -72,7 +80,7 @@ def test_minute_rounds_down() -> None:
 
 def test_review_row_columns_and_stopped_has_no_verdict() -> None:
     row = review_row(120, "execute_command", "model", "allow")
-    assert row == ["120", "review", "execute_command", "model", "1", "allow", "", "", ""]
+    assert row == ["120", "review", "execute_command", "model", "1", "allow", "", "", "", ""]
     assert review_row(120, "execute_command", "stopped", "escalate")[5] == ""
     assert review_row(120, "execute_command", "p7_breaker", "escalate")[4] == "0"
 
@@ -90,7 +98,52 @@ def test_card_row_columns() -> None:
         review_code=None,
         outcome="stopped",
     )
-    assert row == ["180", "card", "git_write", "", "", "", "hook", "tool", "stopped"]
+    assert row == ["180", "card", "git_write", "", "", "", "hook", "tool", "stopped", ""]
+
+
+def test_card_row_writes_the_human_only_reason_only_for_human_only_cards() -> None:
+    row = card_row(
+        180,
+        "execute_command",
+        reason="human_only",
+        surface="tool",
+        review_code=None,
+        outcome="rejected",
+        detail="write_redirect",
+    )
+    assert row[-1] == "write_redirect"
+    other = card_row(
+        180,
+        "execute_command",
+        reason="policy",
+        surface="tool",
+        review_code=None,
+        outcome="rejected",
+        detail="write_redirect",
+    )
+    assert other[-1] == ""
+
+
+def test_block_row_columns() -> None:
+    row = block_row(240, "execute_command", "yolo_chained")
+    assert row == ["240", "block", "execute_command", "", "", "", "", "", "yolo_chained", ""]
+    assert grant_row(240, "execute_command", "grant_created")[-1] == ""
+
+
+def test_rows_written_before_the_new_column_still_read() -> None:
+    """舊檔（9 欄表頭與列）照讀，表頭不算略過；新舊表頭混在同一個檔也一樣."""
+    legacy_card = ["120", "card", "execute_command", "", "", "", "human_only", "tool", "rejected"]
+    legacy_review = ["120", "review", "execute_command", "model", "1", "allow", "", "", ""]
+    legacy_grant = ["120", "grant", "execute_command", "", "", "", "", "", "grant_created"]
+    old = _csv(legacy_card, legacy_review, legacy_grant, headers=LEGACY_HEADERS)
+    rows, skipped = parse_lines(old, from_start=True, now=NOW)
+    assert skipped == 0
+    assert [r.kind for r in rows] == ["card", "review", "grant"]
+    assert rows[0].detail == ""
+    mixed = old + _csv(_card(reason="human_only", detail="F8"), bom=False)
+    rows, skipped = parse_lines(mixed, from_start=True, now=NOW)
+    assert skipped == 0
+    assert [r.detail for r in rows] == ["", "", "", "F8"]
 
 
 def test_parse_round_trip_and_header_not_counted() -> None:
@@ -120,6 +173,16 @@ def test_parse_round_trip_and_header_not_counted() -> None:
         ["120", "grant", "execute_command", "", "", "", "", "", "approved"],
         ["120", "grant", "execute_command", "", "", "", "policy", "", "grant_created"],
         ["120", "card", "execute_command", "", "", "", "policy", "tool", "grant_created"],
+        # 第二批 A3：只有人能核准的原因只收在 human_only 的卡、碼要認得
+        ["120", "card", "execute_command", "", "", "", "policy", "tool", "approved", "F8"],
+        ["120", "card", "execute_command", "", "", "", "human_only", "tool", "approved", "F9"],
+        ["120", "review", "execute_command", "model", "1", "allow", "", "", "", "F8"],
+        ["120", "grant", "execute_command", "", "", "", "", "", "grant_created", "F8"],
+        ["120", "block", "execute_command", "", "", "", "", "", "yolo_chained", "F8"],
+        ["120", "block", "execute_command", "", "", "", "", "", "approved", ""],
+        ["120", "block", "execute_command", "", "", "", "policy", "", "yolo_chained", ""],
+        ["120", "block", "execute_command", "model", "", "", "", "", "yolo_chained", ""],
+        ["120", "card", "execute_command", "", "", "", "policy", "tool", "approved", "", ""],
     ],
 )
 def test_bad_rows_are_skipped_and_counted(bad: list[str]) -> None:
@@ -187,6 +250,7 @@ def _row(**kw: object) -> StatsRow:
         "reason": "policy",
         "surface": "tool",
         "outcome": "approved",
+        "detail": "",
     }
     values.update(kw)
     return StatsRow(**values)  # type: ignore[arg-type]
@@ -275,3 +339,28 @@ def test_oldest_epoch_is_none_without_rows() -> None:
 def test_top_tools_capped() -> None:
     rows = [_row(tool=f"tool_{i}") for i in range(30)]
     assert len(summarize(rows, days=7, now=NOW, skipped_rows=0)["top_tools"]) == 20
+
+
+def test_summarize_counts_human_only_reasons_and_blocks_apart() -> None:
+    """原因只算 human_only 的卡；沒跳卡就被擋的另外算，不混進卡數、每天與工具排行."""
+    rows = [
+        _row(reason="human_only", detail="write_redirect"),
+        _row(reason="human_only", detail="write_redirect"),
+        _row(reason="human_only", detail="F8"),
+        _row(reason="human_only"),  # 舊列：沒有原因
+        _row(kind="block", tool="execute_command", reason="", surface="", outcome="yolo_chained"),
+        _row(kind="block", tool="other_tool", reason="", surface="", outcome="yolo_chained"),
+        _row(kind="block", reason="", surface="", outcome="legacy_unisolated"),
+    ]
+    summary = summarize(rows, days=7, now=NOW, skipped_rows=0)
+    assert summary["by_human_only_detail"] == [
+        {"code": "F8", "count": 1},
+        {"code": "write_redirect", "count": 2},
+    ]
+    assert summary["blocks_by_code"] == [
+        {"code": "yolo_chained", "count": 2},
+        {"code": "legacy_unisolated", "count": 1},
+    ]
+    assert summary["cards_total"] == 4
+    assert sum(day["count"] for day in summary["per_day"]) == 4
+    assert summary["top_tools"] == [{"tool": "execute_command", "count": 4}]
