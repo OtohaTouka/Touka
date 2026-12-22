@@ -1,5 +1,10 @@
 # ADR-0218：ToukaIDE Marketplace 發行邊界
 
+## 2026-12-23 修訂：打包工具改用 vsce 4.1.1
+
+`@vscode/vsce` 的 exact pin 從 3.9.2 改成 4.1.1（下面寫 3.9.2 的地方是當時的版本）。起因是 `domutils` 的兩則公告：vsce 3.9.2 經 cheerio 帶它進來，
+修正版 4.1.0 和 cheerio 一起用會讓打包失敗，vsce 4 已拿掉 cheerio。其他約束不變；3.9.2 與 4.1.1 各打包一次，10 個成員相同，內容只有 `package.json` 的版本那幾行不同。
+
 ## 現行0.3.0發行批次（2026-09-15）
 
 維護者要求更新MCP計畫並處理ToukaIDE新版發行；本輪技術審查
