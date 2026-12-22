@@ -19,6 +19,9 @@ from src.services.tool_previews import (
     decide,
     tool_preview,
 )
+from src.utils.presence import TURN_PRESENCE
+
+from tests.support.presence import fresh
 
 SOUL = AgentIdentity.for_role(agent_id="Soul", role="Owner")
 PAIRED = MagicMock(human_id="Owner", generation=1)
@@ -41,6 +44,7 @@ def _ctx(**overrides: Any) -> dict[str, Any]:
         "agent_id": "Soul",
         "is_toukasoul": True,
         "resumable_stream": True,
+        TURN_PRESENCE: fresh(),
         "human_principal_id": "Owner",
     }
     ctx.update(overrides)

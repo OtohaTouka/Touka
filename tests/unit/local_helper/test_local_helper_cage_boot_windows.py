@@ -27,6 +27,8 @@ from touka_local.cage_launch import Order, environment
 from touka_local.cage_launch_api import WindowsLaunchApi
 from touka_local.errors import Refused
 
+from tests.support.links import make_dir_link
+
 NO_WINDOW = 0x08000000
 WINDOWS = WindowsLaunchApi().windows_folder()
 SHELL = f"{WINDOWS}\\System32\\cmd.exe"
@@ -327,6 +329,87 @@ def test_the_python_patch_works_in_a_real_python(cage: Cage) -> None:
     assert _python(cage, check, made) == f"sitecustomize {os.path.realpath(made)}\n"
 
 
+# 籠子裡 Windows 不說檔案在哪個磁碟代號：Python 自己的那一個一律「沒有權限」，
+# 補丁才會用到自己的做法。用 ``-S`` 開：補丁要在換掉之後才裝。
+# ctypes 載入到一半會問 Python 自己在哪裡：3.14.10 的第一件事就是這個，舊的版本不會，所以補上
+_IN_A_CAGE = """
+import ntpath, os, sys
+def refused(path):
+    raise PermissionError(13, 'Permission denied', os.fspath(path), 5)
+ntpath._getfinalpathname = refused
+class Asks:
+    def find_spec(self, name, path=None, target=None):
+        if name == '_ctypes' and sys.argv[2] == 'missing':
+            raise ImportError(name)
+        if name == '_ctypes':
+            os.path.realpath(sys.executable)
+sys.meta_path.insert(0, Asks())
+patch = os.path.join(os.environ['PYTHONPATH'].split(';')[0], 'sitecustomize.py')
+with open(patch, 'rb') as file:
+    code = compile(file.read(), patch, 'exec')
+exec(code, {'__name__': 'sitecustomize', '__file__': patch})
+link = sys.argv[1]
+"""
+
+
+def _in_a_cage(cage: Cage, code: str, ctypes: str = "there") -> list[str]:
+    """回印出來的每一行。``link`` 是指到 ``target`` 的資料夾連結。"""
+    target, link = cage.root / "target", cage.root / "link"
+    target.mkdir()
+    make_dir_link(link, target)
+    drives = WindowsLaunchApi().drives()
+    done = subprocess.run(
+        [sys.executable, "-S", "-c", _IN_A_CAGE + code, str(link), ctypes],
+        env=cage.values("") | {"TOUKA_DRIVES": ";".join(f"{d}={one}" for one, d in drives.items())},
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert (done.returncode, done.stderr) == (0, "")
+    return done.stdout.splitlines()
+
+
+_TOGETHER = """
+import importlib
+from concurrent.futures import ThreadPoolExecutor
+with ThreadPoolExecutor(3) as pool:
+    names = ['ctypes', 'ctypes.wintypes', 'sysconfig']
+    [*pool.map(importlib.import_module, names), *pool.map(os.path.realpath, [link] * 3)]
+"""
+
+
+@pytest.mark.parametrize(
+    "first",
+    ["import ctypes", "os.path.realpath(link)", _TOGETHER],
+    ids=["ctypes", "a place", "threads"],
+)
+def test_the_patch_finds_where_a_file_really_is(cage: Cage, first: str) -> None:
+    """程式先載入 ctypes、先問位置、好幾個執行緒一起，都不會當掉，問到的也對。"""
+    ask = """
+print(os.path.realpath(link, strict=True))
+print(os.fsdecode(os.path.realpath(os.fsencode(link), strict=True)))
+"""
+    assert _in_a_cage(cage, f"{first}\n{ask}") == [os.path.realpath(cage.root / "target")] * 2
+
+
+def test_ctypes_is_whole_before_any_program_asks_for_it(cage: Cage) -> None:
+    """等程式要用才載入，別的執行緒會等在一半：開始之前就要載入完。"""
+    assert _in_a_cage(cage, "print({'ctypes', 'ctypes.wintypes'} <= set(sys.modules))") == ["True"]
+
+
+def test_without_ctypes_the_patch_says_what_windows_said(cage: Cage) -> None:
+    """沒有 ctypes 的 Python：照 Windows 說的「沒有權限」；不嚴格的問法照樣跟著連結走。"""
+    ask = """
+print(os.path.basename(os.path.realpath(link)))
+try:
+    os.path.realpath(link, strict=True)
+except PermissionError as error:
+    print(error.winerror)
+"""
+    assert _in_a_cage(cage, ask, "missing") == ["target", "5"]
+
+
 def test_python_makes_the_folders_it_needs(cage: Cage) -> None:
     """暫存與模型快取：指令清掉了也會回來。``.gitignore`` 只放一次。"""
     temp, cache = cage.home / "Temp", cage.work / ".touka-cache"
@@ -387,3 +470,15 @@ def test_programs_started_by_python_get_the_patch_too(cage: Cage, changed: str) 
         f"subprocess.run([sys.executable, '-c', {again!r}], check=True, {changed})"
     )
     assert _python(cage, start, other).split() == ["sitecustomize", str("other" in changed)]
+
+
+def test_a_search_path_written_another_way_is_kept(cage: Cage) -> None:
+    """Windows 的變數名稱不分大小寫：自己寫的 ``PythonPath`` 不能被補丁的蓋掉。"""
+    mine = cage.root / "mine"
+    ask = "import os, sys; print(os.mkdir.__module__, sys.argv[1] in sys.path)"
+    start = (
+        "import os, subprocess, sys; gone = dict(os.environ); del gone['PYTHONPATH'];"
+        f"subprocess.run([sys.executable, '-c', {ask!r}, sys.argv[1]], check=True,"
+        " env={**gone, 'PythonPath': sys.argv[1]})"
+    )
+    assert _python(cage, start, mine).split() == ["sitecustomize", "True"]

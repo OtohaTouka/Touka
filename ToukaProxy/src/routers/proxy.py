@@ -23,7 +23,8 @@ from src.services.running_commands import TURN_MARK_KEY
 from src.utils.async_db import PLACEHOLDER_PROJECT_ID, SessionPersistenceError, session_service
 from src.utils.auth_mode import request_is_incognito
 from src.utils.mcp_request_identity import is_group_model
-from src.utils.presence import TURN_BREAKER_SCOPE
+from src.utils.presence import TURN_BREAKER_SCOPE, TURN_PRESENCE, TurnPresence
+from src.utils.time_utils import get_current_epoch
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="", tags=["proxy"])
@@ -82,6 +83,8 @@ def _apply_chat_request_context(
     ctx["resumable_stream"] = True
     # ADR-0354：這一輪的審查員擋下次數，建請求時就放；群聊成員與子代理複製 ctx 時共用同一份
     ctx[TURN_BREAKER_SCOPE] = BreakerScope()
+    # ADR-0366：「在場」看最後一次操作；送出這則訊息就是一次操作，各入口經串流緩衝更新同一個物件
+    ctx[TURN_PRESENCE] = TurnPresence(last_action_at=float(get_current_epoch()))
     # ADR-0086：無痕模式旗標（由 request body 帶入，貫穿管線觸發零殘留閘門）；兩欄任一即無痕
     ctx["incognito"] = request_is_incognito(request)
     # ADR-0087：深入研究旗標（由 request body 帶入，SkillLayer 據此注入研究協調 Skill）

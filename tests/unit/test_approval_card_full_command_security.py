@@ -21,6 +21,9 @@ from src.services import tool_executor as executor_module
 from src.services.approval_service import approval_service
 from src.services.permission_service import permission_service
 from src.services.tool_executor import ToolExecutor
+from src.utils.presence import TURN_PRESENCE
+
+from tests.support.presence import fresh
 
 _IDENTITY = AgentIdentity.for_role(agent_id="A7Probe", role="Owner", is_human=False)
 
@@ -56,6 +59,7 @@ async def _approval_card(monkeypatch, name: str, args: dict[str, Any]) -> dict[s
         "auth_level": "Manual",
         "session_id": "sess-a7",
         "resumable_stream": True,
+        TURN_PRESENCE: fresh(),  # 剛操作過（ADR-0366）
     }
     queue: asyncio.Queue = asyncio.Queue()
     task = asyncio.create_task(executor.execute_to_queue(name, args, "req-a7", ctx, queue))

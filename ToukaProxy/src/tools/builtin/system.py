@@ -16,7 +16,11 @@ from src.models.session_persistence import SavedResult, SessionChanges
 from src.protocols.registry import ProtocolServerConfig
 from src.routers.terminal import request_approval
 from src.services import tool_errors
-from src.services.approval_flow import turn_stopped_error, window_unshowable
+from src.services.approval_flow import (
+    presence_lapsed_error,
+    turn_stopped_error,
+    window_unshowable,
+)
 from src.services.mcp_isolation_store import McpIsolationStore, assign, bound_of
 from src.services.models import model_manager
 from src.services.parent_turn import own_turn_over
@@ -27,6 +31,7 @@ from src.utils import approval_window, config_document, config_utils, mcp_tool_p
 from src.utils.async_db import session_service
 from src.utils.brain_persistence import get_active_brain, set_active_brain
 from src.utils.config_utils import MCP_CONFIG_FILENAME
+from src.utils.presence import turn_lapsed
 from src.utils.time_utils import get_current_epoch
 
 logger = logging.getLogger(__name__)
@@ -672,10 +677,13 @@ async def request_skill_install(
             # 但過去只推 /terminal/stream＝沒人聽 → 空等 180s 後拒絕）
             emit=kwargs.get("_emit_event"),
             extra_data=window,
-            stopped=lambda: own_turn_over(ctx),
+            stopped=lambda: own_turn_over(ctx) or turn_lapsed(ctx, get_current_epoch()),
+            session_id=kwargs.get("session_id"),
         )
         if own_turn_over(ctx):  # 停止之後才按的核准不算（ADR-0318 2026-12-16 修訂）
             return turn_stopped_error("request_skill_install")
+        if turn_lapsed(ctx, get_current_epoch()):  # 等卡時超過 1 小時沒操作（ADR-0366）
+            return presence_lapsed_error("request_skill_install", ctx)
         
         if not approved:
             return f"Rejected: User denied the installation of skill '{skill_id}'."

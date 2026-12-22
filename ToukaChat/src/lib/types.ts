@@ -17,6 +17,8 @@ export type UiPersistence = components['schemas']['UiPersistence'];
 export type SessionSnapshot = components['schemas']['PresentSessionSnapshot'] | components['schemas']['AbsentSessionSnapshot'];
 export type BufferedStreamState = components['schemas']['BufferedStreamState'];
 export type Interjection = components['schemas']['Interjection'];
+// 「我還在」的回應（ADR-0366）
+export type PresenceTouchResponse = components['schemas']['PresenceTouchResponse'];
 export type ReviewerRulesView = components['schemas']['ReviewerRulesView'];
 export type ReviewerRulesImport = components['schemas']['ReviewerRulesImport'];
 export type ReviewGrantView = components['schemas']['ReviewGrantView'];

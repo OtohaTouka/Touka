@@ -27,6 +27,9 @@ from src.services.tool_executor import ToolExecutor
 from src.services.tool_previews import PREVIEW_ACK_FIELD, ToolPreview
 from src.tools.builtin import local_helper as tool_module
 from src.utils.local_bridge_signing import sign_decision, text_fingerprint
+from src.utils.presence import TURN_PRESENCE
+
+from tests.support.presence import fresh
 
 REPO = Path(__file__).resolve().parents[2]
 SOUL = AgentIdentity.for_role(agent_id="Soul", role="Owner")
@@ -91,6 +94,7 @@ def _ctx(mode: str) -> dict[str, Any]:
         "auth_level": mode,
         "session_id": "sess-local",
         "resumable_stream": True,
+        TURN_PRESENCE: fresh(),
         "is_toukasoul": True,
         "human_principal_id": "Owner",
         "model": "Soul",

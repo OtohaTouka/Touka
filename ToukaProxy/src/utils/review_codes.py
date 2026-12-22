@@ -104,6 +104,7 @@ CardOutcome = Literal[
     "card_unshowable",
     "isolation_unacknowledged",
     "isolation_incomplete",
+    "lapsed",  # 超過 1 小時沒操作而收回（ADR-0366）
     "abandoned",
     "other",
 ]

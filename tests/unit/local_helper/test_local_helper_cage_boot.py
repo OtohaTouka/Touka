@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
+from pathlib import Path
+
 import pytest
 from touka_local.cage_boot import (
     MAX_COMMAND_BYTES,
     MAX_COMMAND_CHARS,
+    PYTHON_PATCH,
     check_command,
     check_names,
     start_line,
@@ -147,3 +152,49 @@ def test_the_line_is_always_the_same() -> None:
         "&chcp.com 65001|findstr.exe /c:touka"
         '&"!ComSpec!" /d /s /e:on /v:off /c "!TOUKA_COMMAND!""'
     )
+
+
+# 不是 Windows 的也能跑：缺的名稱補成假的。``ctypes`` 裡 Windows 才有的，補丁到真的要問時才用
+_ASK = """
+import ntpath, sys, types
+def refused(path):
+    raise PermissionError(path)
+ntpath._getfinalpathname = refused
+if sys.platform != 'win32':
+    sys.modules['_winapi'] = types.SimpleNamespace(CreateProcess=None)
+order = []
+class Asks:
+    def find_spec(self, name, path=None, target=None):
+        if name == '_ctypes':
+            order.append(ntpath._getfinalpathname is refused)
+sys.meta_path.insert(0, Asks())
+if sys.argv[2] == 'missing':
+    sys.modules['ctypes'] = None
+exec(open(sys.argv[1], encoding='utf-8').read(), {'__name__': 'patch', '__file__': sys.argv[1]})
+if sys.argv[2] == 'missing':
+    try:
+        ntpath._getfinalpathname('asked')
+    except PermissionError as error:
+        order.append(str(error))
+print(ntpath._getfinalpathname is not refused, order, 'ctypes.wintypes' in sys.modules)
+"""
+
+
+@pytest.mark.parametrize(
+    ("ctypes", "said"), [("there", "True [True] True"), ("missing", "True ['asked'] False")]
+)
+def test_the_python_patch_has_ctypes_whole_before_it_changes_anything(
+    tmp_path: Path, ctypes: str, said: str
+) -> None:
+    """ctypes 載入到一半會問 Python 在哪裡（3.14.10）：那時補丁還不能換上去，不然程式會當掉。"""
+    patch = tmp_path / "patch.py"
+    patch.write_text(PYTHON_PATCH, encoding="utf-8")
+    done = subprocess.run(
+        [sys.executable, "-S", "-c", _ASK, str(patch), ctypes],
+        env={},
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert (done.returncode, done.stderr, done.stdout.strip()) == (0, "", said)

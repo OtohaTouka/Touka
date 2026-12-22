@@ -113,6 +113,8 @@ async def _run(
         completer=completer,
         critic_model=critic_model,
         producer_model=producer_model,
+        still_attended=lambda: False,  # 沒有 approver：沒人在場（ADR-0366）
+        mode=lambda: "Manual",
     )
 
 

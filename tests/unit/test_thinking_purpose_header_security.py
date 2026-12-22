@@ -54,7 +54,7 @@ from src.services.models.routes import CustomRouteDisposition, CustomRouteResolu
 from src.services.permission_service import permission_service
 from src.services.review.budget import _reset_review_ledger
 from src.services.web_access import WEB_ACCESS_KEY
-from src.utils.presence import TURN_BREAKER_SCOPE
+from src.utils.presence import TURN_BREAKER_SCOPE, TURN_PRESENCE
 from src.utils.user_intent import chat_intent
 from starlette.requests import Request
 
@@ -123,7 +123,8 @@ def _ctx_items(ctx: PipelineContext) -> dict[str, Any]:
 
 
 # 每個請求都不同；熔斷的格（ADR-0354，下面另外比型別）與 web_fetch 的次數（ADR-0363）每個請求一份
-_VOLATILE = {"request_id", "t0", TURN_BREAKER_SCOPE, WEB_ACCESS_KEY}
+# 這一輪的「在場」時鐘每個請求各一個（ADR-0366）
+_VOLATILE = {"request_id", "t0", TURN_BREAKER_SCOPE, WEB_ACCESS_KEY, TURN_PRESENCE}
 # 任務清單對話的快取鍵含 request_id（ADR-0343）；結果另外比
 _VOLATILE_WITH_RESULT = {MISSION_CONVERSATION_CACHE}
 _EXPECTED_DIFF = {"headers", THINKING_PROFILE_KEY}

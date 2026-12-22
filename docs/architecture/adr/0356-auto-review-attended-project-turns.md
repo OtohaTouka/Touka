@@ -61,3 +61,7 @@
 `test_user_intent_attended_security`、`test_attended_intent_wiring_security`、`test_mid_turn_human_input_security`、`test_attended_review_selection_security`、`test_attended_reviewer_security`、`test_attended_review_execution_security`；前端 `stream_tree.origin`、`ChatProvider.touchPort`、`StreamRegistryProvider.toolRecords`；`e2e-real/auto-review-notice.spec.ts`。全部用假模型。
 
 回復：撤掉 `_run_auto_review` 裡的 `attended_context` 就回到原本的標準，其餘新鍵沒有人讀。
+
+## 2026-12-22 修訂（[ADR-0366](0366-presence-lapse.md)）
+
+- 新標準多一個條件：這一輪沒降級（`attended_context_for` 在 `turn_lapsed` 時回 None）。`attended_turn_context`（`cite_owner_message` 也用）不變；「我還在」與按核准不算人又說了話（`note_owner_action` 和 `note_human_input` 分開）。

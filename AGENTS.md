@@ -258,7 +258,7 @@ npm run package
 *   **配置自癒義務**: 系統支援自動引導 (Bootstrap)，遺失配置將由 `.example` 復原。Agent 嚴禁嘗試刪除這些自癒基準檔。
 *   **併發原子性**: 所有檔案與資料庫操作均受異步佇列與物理鎖定保護，Agent 應優先使用標準 `vault_tools` 以確保資料完整性。
 *   **路徑執法 (Path Enforcement)**：禁止直接存取 `soul_service.base_dir` 等屬性，所有路徑存取必須透過 `resource_manager` 解析。
-*   **失效可觀察性與當機復原 (Failure Observability) — ADR-0078** ⭐：失效不沉默——工具/網路/API 錯誤與降級都在介面或回覆中明示（降級時側欄常駐 `DegradedBanner`）；寫檔採**原子置換**（`tempfile`+`fsync`+`os.replace`）防寫一半損毀、壞檔有 corrupt 告警；當機後 `/v1/stats` 的 `interrupted_runs` 列「上次未完成」：背景心跳一鍵重新觸發（`POST /v1/heartbeat/retrigger`，強制 Auto、限擁有者），網頁那一輪在原對話按「繼續」（`POST /v1/ui/sessions/{id}/continue`，限對話主人、照對話模式，ADR-0367）。
+*   **失效可觀察性與當機復原 (Failure Observability) — ADR-0078** ⭐：失效不沉默——工具/網路/API 錯誤與降級都在介面或回覆中明示（降級時側欄常駐 `DegradedBanner`）；寫檔採**原子置換**（`tempfile`+`fsync`+`os.replace`）防寫一半損毀、壞檔有 corrupt 告警；當機後 `/v1/stats` 的 `interrupted_runs` 列「上次未完成」：背景心跳一鍵重新觸發（`POST /v1/heartbeat/retrigger`，強制 Auto、限擁有者），網頁那輪在原對話按「繼續」（限對話主人、照對話模式，ADR-0367）。
 〔模組：proxy、chat、memory、heartbeat、dispatch、ide〕其餘子項（ADR-0231 可靠性契約、設定檔讀不到不放寬、優雅降級）。全文：docs/rules/proxy.md
 
 ### 12. 群聊別名與身分解耦 (Group Alias & Identity Decoupling) ⭐
@@ -269,7 +269,7 @@ npm run package
 〔模組：proxy、chat〕其餘子項（群聊別名、ID 糾偏）。全文：docs/rules/proxy.md
 
 ### 13. 自主預算大一統與優先級 (Unified Autonomy Budget) ⭐
-〔模組：proxy、heartbeat、tests〕工具輪上限：心跳排程指定＞全域 `react_loop.max_tool_rounds`（0＝不限）＞沒人在場的執行保底 50；互動預設不限。全文：docs/rules/proxy.md
+〔模組：proxy、heartbeat、tests〕工具輪上限：心跳排程指定＞全域 `react_loop.max_tool_rounds`（0＝不限）＞沒人在場的執行保底 50；互動預設不限，超過 1 小時沒操作後最多再 50 輪（ADR-0366）。全文：docs/rules/proxy.md
 
 ### 13.5 工作分派中介身分與安全邊界 (AI Agent Dispatch & Safety Boundaries) ⭐
 〔模組：dispatch、memory、proxy〕DispatchAgent、任務 FSM、token 委派、Skill 標準。全文：docs/rules/dispatch.md

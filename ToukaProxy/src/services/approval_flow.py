@@ -54,8 +54,9 @@ from src.utils.isolation_policy import (
     VERIFY_ACTION,
 )
 from src.utils.model_text import single_line
-from src.utils.presence import TURN_STREAM_ID
+from src.utils.presence import PRESENCE_LAPSED, TURN_STREAM_ID, no_human_followup, turn_lapsed
 from src.utils.review_codes import card_outcome, card_reason, normalize_review_code
+from src.utils.time_utils import get_current_epoch
 from src.utils.tool_events import (
     ToolCallEvent,
     tool_approval_request_event,
@@ -478,6 +479,9 @@ MAX_REVIEW_REASON_CHARS: Final = 300
 # 這一輪被停止時，還在等人的卡多久看一次（ADR-0318 決定 11）
 APPROVAL_STOP_CHECK_SECONDS: Final = 0.5
 STOPPED_RESOLVER: Final = "touka:turn-stopped"
+# 超過 1 小時沒操作而收回的卡（ADR-0366）：不算人說「不」，統計記 lapsed，和停止分開
+LAPSED_RESOLVER: Final = "touka:presence-lapsed"
+PRESENCE_LAPSED_VERDICT: Final = "lapsed"  # 等於核准卡統計的結局 ``lapsed``
 
 
 def escalation_note(reason: str | None) -> str | None:
@@ -567,6 +571,21 @@ def approval_denied_error(
         ),
         denied_tool=name,
         reason=f"approval_{verdict}",
+    )
+
+
+def presence_lapsed_error(name: str, ctx: Mapping[str, Any]) -> str:
+    """這一輪超過 1 小時沒有操作（ADR-0366）：改用沒人在場的規則，不跳卡、不等人.
+
+    不是使用者拒絕；使用者下一次操作就恢復。建議照沒人在場的說法（子代理交回派它的主代理）。
+    """
+    return tool_errors.build_tool_error(
+        tool_errors.PERMISSION_DENIED,
+        f"Tool '{name}' was not run: the user has not done anything in this conversation for "
+        "over an hour, so this turn now follows the rules for when nobody is present.",
+        suggestion=f"Do not retry or work around this call; {no_human_followup(ctx)}.",
+        denied_tool=name,
+        reason=PRESENCE_LAPSED,
     )
 
 
@@ -685,8 +704,9 @@ async def await_human_approval(
     card_fields: tuple[str, ...] | None = None,
     card_reserved: frozenset[str] = NATIVE_CARD_RESERVED,
     on_card_truncated: Callable[[bool], None] | None = None,
+    lapsed: Callable[[], bool] | None = None,
 ) -> str:
-    """回 "approved"|"rejected"|"cancelled"|"timeout"|"queue_full"|"card_unshowable"。
+    """回 "approved"|"rejected"|"cancelled"|"timeout"|"queue_full"|"card_unshowable"|"lapsed"。
 
     卡片畫不出執行端讀法時（``CardArguments.unshowable``，ADR-0346）不登記、不推卡，直接回
     ``card_unshowable``，和佇列滿一樣。
@@ -702,9 +722,14 @@ async def await_human_approval(
 
     每張卡的結局記進核准卡統計（``stats`` 必填：為什麼跳卡、哪一種卡、無痕略過；ADR-0355）。
     推卡之後被取消記 ``abandoned``；推卡之前被取消不記。統計本身從不往外丟。
+
+    ``lapsed`` 說這一輪超過 1 小時沒操作（ADR-0366）：一開始就成立時不登記、不推卡、不記統計，
+    回 ``lapsed``；等著的卡在成立那一刻收回（解算者 ``LAPSED_RESOLVER``），也回 ``lapsed``。
     """
     if stopped is not None and stopped():
         return "cancelled"
+    if lapsed is not None and lapsed():
+        return PRESENCE_LAPSED_VERDICT
     trace = _CardTrace()
     try:
         verdict = await _card_round_trip(
@@ -727,6 +752,7 @@ async def await_human_approval(
             on_card_truncated=on_card_truncated,
             review_code=stats.review_code,
             trace=trace,
+            lapsed=lapsed,
         )
     except BaseException as exc:
         if trace.shown:
@@ -762,6 +788,7 @@ async def _card_round_trip(
     on_card_truncated: Callable[[bool], None] | None,
     review_code: str | None,
     trace: _CardTrace,
+    lapsed: Callable[[], bool] | None = None,
 ) -> str:
     """登記、推卡、等人決定（``await_human_approval`` 的本體）。"""
     default = card_arguments(args, tool=name, fields=card_fields, reserved=card_reserved)
@@ -816,11 +843,13 @@ async def _card_round_trip(
         on_card_shown()
     await emit({"type": "touka_status", "status": f"awaiting_approval: {name}"})
 
-    resolution = await _resolution_unless_stopped(exec_id, stopped)
+    resolution = await _resolution_unless_stopped(exec_id, stopped, lapsed)
     trace.resolver_id = resolution.resolver_id
     if on_resolved is not None:
         await on_resolved(resolution)
     verdict = APPROVAL_VERDICTS[resolution.decision]
+    if resolution.resolver_id == LAPSED_RESOLVER:
+        verdict = PRESENCE_LAPSED_VERDICT
     if verdict == "approved" and isolation is not None:
         verdict = _isolation_verdict(key, isolation, resolution.response_payload)
     await emit(
@@ -840,6 +869,8 @@ async def note_human_rejection(
     """
     if resolution.decision not in ("declined", "cancelled"):
         return
+    if resolution.resolver_id == LAPSED_RESOLVER:  # 超過 1 小時沒操作而收回：沒有人說「不」
+        return
     stopped = resolution.resolver_id == STOPPED_RESOLVER
     if stopped and not request_stopped(ctx):
         return
@@ -847,18 +878,29 @@ async def note_human_rejection(
 
 
 async def _resolution_unless_stopped(
-    exec_id: str, stopped: Callable[[], bool] | None
+    exec_id: str,
+    stopped: Callable[[], bool] | None,
+    lapsed: Callable[[], bool] | None = None,
 ) -> ApprovalResolution:
-    """等人決定；這一輪被停止時把卡收成「已取消」，不再空等到逾時。"""
-    if stopped is None:
+    """等人決定；這一輪被停止時把卡收成「已取消」，不再空等到逾時。
+
+    超過 1 小時沒操作（``lapsed``，ADR-0366）也收回，解算者另記 ``LAPSED_RESOLVER``；停止優先。
+    """
+    if stopped is None and lapsed is None:
         return await approval_service.wait_for_resolution(exec_id)
     waiter = asyncio.create_task(approval_service.wait_for_resolution(exec_id))
     try:
         while not waiter.done():
             await asyncio.wait({waiter}, timeout=APPROVAL_STOP_CHECK_SECONDS)
-            if not waiter.done() and stopped():
+            if waiter.done():
+                break
+            if stopped is not None and stopped():
                 await approval_service.resolve(
                     exec_id, resolver=STOPPED_RESOLVER, decision="cancelled"
+                )
+            elif lapsed is not None and lapsed():
+                await approval_service.resolve(
+                    exec_id, resolver=LAPSED_RESOLVER, decision="cancelled"
                 )
         return waiter.result()
     finally:
@@ -957,12 +999,17 @@ class CommandApprover:
             on_card_shown=lambda: notify_approval_card(self._ctx, self.tool_name),
             on_resolved=lambda done: note_human_rejection(self._ctx, self._session_id, done),
             stopped=lambda: own_turn_over(self._ctx),
+            lapsed=lambda: turn_lapsed(self._ctx, get_current_epoch()),
         )
         if verdict == "approved":
             self._open.append((call_id, cmd))
             await self._emit(tool_start_event(call_id=call_id, tool=self.tool_name, args=args))
             return verdict
-        denied = approval_denied_error(self.tool_name, verdict)
+        denied = (
+            presence_lapsed_error(self.tool_name, self._ctx)
+            if verdict == PRESENCE_LAPSED_VERDICT
+            else approval_denied_error(self.tool_name, verdict)
+        )
         await self._emit(self._result(call_id, cmd, tool_errors.PERMISSION_DENIED, denied))
         return verdict
 

@@ -366,6 +366,7 @@ async def test_gate_passes_the_review_code(monkeypatch, strategy, outcome, expec
         auth_level="Auto",
         approver=approver,
         reviewer=Reviewer() if outcome else None,  # type: ignore[arg-type]
+        still_attended=lambda: True,
     )
     await gate("pytest -q")
     assert seen == [expected]
