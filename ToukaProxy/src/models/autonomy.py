@@ -1,8 +1,6 @@
 """自主行為配置模型 (Autonomy Models)."""
 
-from typing import Any
-
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from .permissions import BasePolicyModel
 
@@ -66,18 +64,33 @@ class AutoReviewConfig(BaseModel):
         return value.strip()
 
 class RelaxationsConfig(BaseModel):
-    """C 段放寬的開關（ADR-0371）：關掉就回到放寬前的行為；只有人類 admin 能改。
+    """放寬類的開關（第二批 C 段，ADR-0370）：每一欄一個，全部同一條規則.
 
-    readonly_commands：執行器裡、可放寬的一輪，只看不改的指令在 Auto 不送審、
-    YOLO 的串接照跑（C1、C5）。寫了但不是 true 一律當作關，不擋啟動也不擋設定頁；讀設定降級時也
-    當作關（``autonomy_service.readonly_commands_enabled``）。
+    值不是剛好 true 就是關，沒寫的欄位用預設（開），不認得的鍵算寫壞。加一項只要加一個欄位。
+    只有人類管理員能改；關掉就回到原本的行為。這是收緊用的開關，不能放寬底線（禁令 64 ①）。
     """
-    readonly_commands: bool = True
 
-    @field_validator("readonly_commands", mode="before")
+    model_config = ConfigDict(extra="forbid")
+    card_waits_for_owner: bool = True  # C4：有人在場的網頁那一輪，卡片等到你回來
+    readonly_commands: bool = True  # C1、C5：只看不改的指令免審、YOLO 串接照跑（ADR-0371）
+
+    @field_validator("*", mode="before")
     @classmethod
-    def _only_true_is_on(cls, value: Any) -> bool:
+    def _only_true_is_on(cls, value: object) -> bool:
         return value is True
+
+    @classmethod
+    def all_off(cls) -> "RelaxationsConfig":
+        """每一項都關。"""
+        return cls.model_validate(dict.fromkeys(cls.model_fields, False))
+
+    @classmethod
+    def effective(cls, stored: object) -> "RelaxationsConfig":
+        """設定檔裡這一段實際生效的值；不是物件或有不認得的鍵時全關（打錯字的「關」不會變成開）。"""
+        try:
+            return cls.model_validate(stored)
+        except ValidationError:
+            return cls.all_off()
 
 class ReviewerModelOption(BaseModel):
     """審查員選單的一個選項（ADR-0246）。"""
@@ -100,8 +113,10 @@ class AutonomyConfigModel(BasePolicyModel):
     auto_review: AutoReviewConfig = Field(default_factory=AutoReviewConfig)
     relaxations: RelaxationsConfig = Field(default_factory=RelaxationsConfig)
 
+class StoredAutonomyConfig(AutonomyConfigModel):
+    """autonomy.json 的啟動健檢用（ADR-0370）：放寬那一段寫錯只當作關，不中止啟動；請求照舊 422。"""
+
     @field_validator("relaxations", mode="before")
     @classmethod
-    def _unreadable_relaxations_are_off(cls, value: Any) -> Any:
-        readable = isinstance(value, dict | RelaxationsConfig)
-        return value if readable else {"readonly_commands": False}
+    def _as_in_effect(cls, value: object) -> RelaxationsConfig:
+        return RelaxationsConfig.effective(value)

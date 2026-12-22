@@ -261,6 +261,7 @@ MCP 設定的重啟回應為 `busy`／`waiting` 時，`useMcpSettings` 刷新清
 ## 審查員等待秒數、IDE 行內補全（ADR-0271）
 
 - 安全設定「Auto 審查員」卡片多一欄「審查員等待秒數」（數字輸入 1～120、步進 1），寫進 `auto_review.timeout_s`，其他欄位原樣；仍經 `POST /v1/autonomy` 存檔，權限不變（`auto_review` 有變更走人類 admin）。空白、0 以下或超過 120 時顯示提示、存檔鈕停用（對齊後端 `gt=0, le=120`）。上限常數 `REVIEWER_TIMEOUT_MAX_S` 在 `useAutoReviewSettings`，元件經 hook 回傳的 `timeoutMaxS` 取用。新翻譯 key `settings.auto_reviewer.timeout_label`／`timeout_help`／`timeout_invalid`。新安裝預設 60；live 設定若已存 20 會照顯示 20，要自己改成 60。
+- 安全設定的「少按卡」（放寬類的開關；`RelaxationSwitches`，資料存取在 `useRelaxationSettings`，ADR-0370）：清單常數一列一個開關（OCP，之後的放寬加列），現在兩列：「核准卡等你回來」`card_waits_for_owner`（ADR-0370）、「只看不改的指令直接跑，YOLO 的串接指令照跑」`readonly_commands`（ADR-0371），每列一句說明寫關掉之後會怎樣，用 `@/components/ui/switch`；只改 `relaxations` 的那一欄、其他設定原樣，經 `saveAutonomy`（`POST /v1/autonomy`）存。審查員與預算那兩區存檔時不送 `relaxations`（後端沿用現值，畫面上的值留著），早先開著的分頁不會把關掉的開關又打開。顯示的是後端給的實際生效值；整個安全設定分頁是 `adminOnly`，不是管理員的人看不到；後端另外擋：不是人類管理員改了開關回 403。設定沒有這一段時不能改。
 - ToukaIDE 行內補全送 `X-Touka-Purpose: inline-completion`（Proxy 只拿來讓 Claude 5.5 少想），10 秒逾時與 VS Code 取消合成同一個 signal，取消時回 null，逾時與取消不印錯誤。IDE 中止後 Proxy 端的非串流請求不會跟著停（已知限制）。
 
 ## 隔離第二批（iso-c2）第一段：審批卡的隔離標示（ADR-0272）
@@ -550,6 +551,7 @@ SNS 設定由單一 `useSnsBotSettings` 實例管理純記憶體表單。只有�
 當工具狀態為 `CONFIRM` (需人工確認) 時，對話流會暫停並渲染專屬的 **Approval Node**，使用者必須點擊確認後，指令才會發送至 `ToukaProxy` 執行。
 
 - `ToolApprovalCard` 的參數換行完整顯示（`command` 後端最多送 8 KB），不再單行省略。互審 `request_review` 要跑的驗證指令各自是一個步驟（`call_id`＝`<request_review 的 call_id>:verify:<n>`），所以 Manual 下會先後出現兩張卡（ADR-0246）。
+- 卡片等你回來（ADR-0370）：`tool_approval_request` 帶 `waits_for_owner: true`（`timeout` 是 null）時，`stream_tree` 存成 `approval.waitsForOwner`，`timeout` 只收數字；`ToolApprovalCard` 不倒數，改寫「會等你回來：你按停止、這一輪結束，或你先離開、超過 1 小時沒有操作才收回」（`chat.tool_approval_card.waits_for_you`）。結局多 `card_stale`（徽章「等待期間情況變了，卡片作廢，沒有執行」，工具紀錄同一句，`toolRecords.ts` 與後端一字不差），`lapsed` 改成兩種原因都通的說法。統計（`ApprovalStats`）多 `card_stale`。
 
 #### MCP multi-round interaction（ADR-0205）
 
@@ -569,6 +571,7 @@ SNS 設定由單一 `useSnsBotSettings` 實例管理純記憶體表單。只有�
 - 最新訊息下面：`components/chat/TaskListDock.tsx`，經固定的 Virtuoso Footer `components/chat/ChatFooter.tsx`（值走 `ChatFooterContext`，Footer 不會每次重畫都重新掛上），只讀 store。收合時一行（做完幾步／共幾步、正在做哪一步，`aria-live="polite"`）；展開逐步列狀態圖示（`components/task-list/TaskStatusIcon.tsx`，狀態字走翻譯，不認得的用後備圖示、照原文標示）、描述、卡住或失敗的原因，一律有高度上限、在清單裡捲動，0 步不畫清單。沒做完預設展開、做完的預設收合；展開狀態放 store。做完的清單只在你下一則訊息之前顯示；重新整理後只從讀取入口讀到做完的，不顯示（右欄照樣看得到）。「看完整版」打開右欄的任務清單分頁。
 - 它下面是還沒結束的背景指令 `components/chat/BackgroundCommandsDock.tsx`（ADR-0363 PR 2b）：`useSessionActivity().commandsOf(id)` 不是 null 才掛上清單，`hooks/useBackgroundCommands.ts` 每次工作狀態查詢重讀一次內容，不另開計時器；每條一個「停止」，停掉就從清單拿掉，停不掉跳提示。ADR-0365 起 10 分鐘內結束的也列：成功、失敗（有結束碼就寫）各一個圖示與結束時間，沒有「停止」；標題只數還沒結束的，全部結束時改成「最近結束的背景指令」。
 - 再下面是「在場」提醒 `components/chat/PresenceReminder.tsx`（ADR-0366）：距離你最後一次操作快滿 1 小時，剩 5 分鐘（`PRESENCE_WARN_SECONDS`）以下才顯示「再 N 分鐘沒操作，就停止跑指令」與「我還在」；到點後改說已改用沒人在場的規則，「我還在」照樣在。資料在 `lib/chat/presenceStore.ts`（zustand，以對話編號為 key：截止時間、`touch`、這一輪的串流編號），同一輪只收 `touch` 較大的（接回串流時重播的舊事件不會把倒數設回去），換了一輪就重來，這一輪結束（`onDone`、`onError`）就清掉。截止時間＝收到時的 `getSystemEpoch()`（毫秒）＋`lapse_in_seconds × 1000`，用戶端時鐘偏差不影響。串流事件 `presence_touched`（常數在 `lib/chat/presence.ts`，傳輸層不匯入 store）由 `connections.ts` 白名單轉給 `StreamRegistryProvider`，只寫 store、不進對話樹；接回串流（`resumeStream`，重新整理走 `/streams/active`、`checkSessionStream` 走 `/stream/state`）先用狀態帶的 `lapse_in_seconds`、`presence_touch` 設起點再重播。按鈕經 `hooks/usePresenceConfirm.ts`（`fetchTouka` POST `/v1/ui/sessions/{id}/presence?stream_id=`），用回應的倒數更新；送不出去跳提示。小提示多 `presence_lapsed`、`presence_restored`、`presence_rounds_exhausted`；核准卡的 `decision` 多 `lapsed`（超過 1 小時沒操作而收回），統計的結局多 `lapsed`。
+- 「我先離開」（ADR-0370）：`usePresenceConfirm` 多 `leave()`，經 `fetchTouka` 打 `POST /v1/ui/sessions/{id}/presence/leave?stream_id=`（帶 `requestScope`），回應的 0 秒照樣交給 `applyPresenceTouch`，馬上變成已降級。`PresenceReminder` 剩 5 分鐘以上只放一顆 ghost 按鈕「我先離開」（沒有 `role=status`）；剩 5 分鐘以內和「我還在」並列；已降級時只留「我還在」，說法改成兩種原因都通（`chat.presence.lapsed`）。只在人按時送，不自動送。
 - 右欄：`components/task-list/TaskListPanel.tsx`（props `sessionId`、`isOpen`，由 `page.tsx` 經 `RightSidebar` 傳，不用 `useChat()`；分頁名 `task_list.tab`，取代舊的 MISSION 分頁與 `MissionBoard`）：目標、總體狀態、進度（0 步不畫進度條、不算百分比）、驗收結論；每步的編號、描述、相依、卡住原因全文、失敗原因、審查（只有 `REVIEW_STATES` 走 `task_list.review.<狀態>`，其他照原文、不經過 `t()`）、驗證指令、測試紀錄（預設收起）、產出路徑（`artifact_ref` 與 `artifact_refs` 分開，禁令 32）；已拿掉的步驟。步驟卡包 `React.memo`。沒有清單、讀取中、讀不到可重試各有畫面；有舊的完整版時讀不到，照樣畫舊的、標頭下面提示可以重試。
 - 清單是模型寫的，一律當純文字：不經 Markdown、不放連結（產出路徑可能是 `javascript:`、`%2e%2e` 這類字串，只顯示）。右欄不會因為清單自動打開。
 - 拿掉的：`PlanTracker`（等 VS Code 擴充的 `plan_created`，網頁收不到）、`MissionBoard` 與「外部 AI」標記、`lib/mission_utils.ts`、`useArtifacts` 的 `missionData`。進度提示「自主回合 x/y」改叫「工具輪 x/y」（`hooks.use_progress.react_slots`）；用量分類 `mission_awareness` 改叫「任務清單」。

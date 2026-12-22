@@ -42,6 +42,10 @@ from src.utils.tool_result_cap import MAX_TOOL_RESULT_CHARS, cap_tool_result
 from tests.helpers.stream_transport import FakeUpstream, status_reply, stream_reply
 from tests.proxy.characterization.harness import drain, install_clock, make_clock, make_ctx, msg
 from tests.support.hook_wiring import executor_with, group, install_hooks, run_tool
+from tests.support.session_db import empty_session_db as empty_session_db
+
+# 核准那一刻要讀這一輪的專案（C4，ADR-0370）：沙盒預設的資料庫單獨跑時還沒有表，讀不到會作廢卡片
+pytestmark = pytest.mark.usefixtures("empty_session_db")
 
 _SOUL = AgentIdentity.for_role("Sumi", "Owner", capabilities=["*"])
 _BRAG = "根據過去的記憶系統內容，你上次說喜歡紅茶。"

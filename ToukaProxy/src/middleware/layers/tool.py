@@ -530,7 +530,7 @@ class ToolLayer(ProxyLayer):
                     auth_level,
                     human_present=is_human_present(ctx),
                     followup=no_human_followup(ctx),
-                    attended_relaxation=autonomy_service.readonly_commands_enabled(),
+                    attended_relaxation=autonomy_service.relaxations().readonly_commands,
                 ),
             )
 

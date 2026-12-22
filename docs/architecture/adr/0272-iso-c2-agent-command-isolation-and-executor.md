@@ -420,6 +420,10 @@ scaffold 在隔離試跑時將 APPDATA 參數對映到 personal_drive 根，與�
 
 - 層級的在場（`commands_attended`）要這一輪沒降級，並在執行當下重算：專用空間的專案降級後是 `none`；同意帳本裡政策當下記的是 `executor` 也一樣（`agent_command.command_scope`）。
 
+## 2026-12-22 修訂（[ADR-0370](0370-card-waits-for-owner.md)）
+
+- 核准那一刻重記帳本（`policy_level`）：長等的卡不受 10 分鐘有效期影響，同意照卡上的 features 記。重記後的 `(level, fallback)` 和卡上不同（執行器掉線、降級去處變了）就作廢，不記同意。
+
 ## 2026-12-22 修訂（[ADR-0371](0371-readonly-commands-and-yolo-chaining.md)）
 
 - 「有隔離不放寬任何規則」多兩項例外，都只在層級是 `executor`、可放寬的一輪、開關開著時：只看不改的指令在 Auto 不送審（C1），YOLO 的串接（`;`、`|`、`&&`、`||`、換行）在終端不升級（C5，嵌入照舊升級）。`landlock`、`none` 照舊。

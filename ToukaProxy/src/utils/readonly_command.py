@@ -4,7 +4,8 @@ r"""只看不改的指令（ADR-0371，C1）：整條指令每一句都只讀專
 「不算」：不算的照舊交給審查員或跳卡，算錯了才是放寬。依序：
 
 0. 動態 shell（``dynamic_shell_kind``）一律不算：Auto 下它們只有人能核准，這裡不能把它改成放行。
-1. 長度 1～``MAX_READONLY_COMMAND_CHARS``；看不見的字元與一般空白以外的空白一律不算。
+1. 長度 1～``MAX_READONLY_COMMAND_CHARS``、最多 ``MAX_READONLY_STATEMENTS`` 句；看不見的字元與一般
+   空白以外的空白一律不算。
 2. 原文出現 ``$``、反引號、``< > ( ) { } \ ~ # !``、換行、``\r``，或拿掉 ``&&`` 後還有
    ``&``，不管在不在引號裡都不算（``grep "a>b"`` 交給審查員）。
 3. 照 POSIX 拆句（執行器一律是 Linux 的 bash）；每一句的第一個字正好是
@@ -15,7 +16,8 @@ r"""只看不改的指令（ADR-0371，C1）：整條指令每一句都只讀專
    或前面有 ``--``）；沒加引號的 ``[`` 一律不算。
 6. 路徑不以 ``/`` 開頭、沒有 ``..`` 這一段、沒有磁碟代號；``cd`` 只收一個相對路徑。
 7. 底線（F1～F7）看的是原文，這裡再拿 bash 真的會看到的字看一次：去掉引號、接上 ``cd`` 過的資料夾、
-   拆開黏在短旗標上的值；讀內容的程式帶的萬用字元展開後可能是金鑰檔的也不算（``_touches_floor``）。
+   拆開黏在短旗標上的值（``_touches_floor``）。讀內容的程式碰到隱藏檔、私鑰與帳密檔、放金鑰的
+   資料夾，或萬用字元展開後可能是金鑰檔的也不算（``_needs_review``）。
 
 不收 ``git``（ADR-0341：repo 設定可能讓 git 執行程式；看 git 用唯讀的 git 工具）。
 """
@@ -29,11 +31,13 @@ from itertools import combinations
 from typing import Final
 
 from src.utils.command_safety import dynamic_shell_kind
+from src.utils.git_command import blocked_commit_name
 from src.utils.hard_floor import classify_hard_floor, may_match_secret
 from src.utils.hidden_text import has_hidden_characters
 from src.utils.shell_parse import ShellWord, shell_words
 
 MAX_READONLY_COMMAND_CHARS: Final = 10_000
+MAX_READONLY_STATEMENTS: Final = 50  # 一條管線同時開這麼多行程
 READONLY_PROGRAMS: Final[frozenset[str]] = frozenset(
     {"ls", "cat", "head", "tail", "wc", "grep", "rg", "find", "pwd", "echo", "stat", "du"}
     | {"which", "diff", "file", "sort", "uniq", "cut", "tr", "cd"}
@@ -44,10 +48,11 @@ READONLY_COMMAND_REASON: Final = "readonly_command"  # 稽核原因、metadata �
 _RAW_REJECT: Final = frozenset("$`<>(){}\\~#!\n\r")
 _EXPLICIT_PATTERN_FLAGS: Final = frozenset({"-e", "-f", "--regexp", "--file"})
 _FILE_GLOB_FLAGS: Final = frozenset({"--include", "-g", "--glob", "--iglob"})  # 挑檔案的樣式
-_NAMES_ONLY: Final = frozenset({"ls", "du", "stat", "echo"})  # 萬用字元只列出檔名與大小，不讀內容
+_NAMES_ONLY: Final = frozenset({"ls", "du", "stat", "echo", "find", "cd"})  # 不讀檔案內容
 _MAX_CDS: Final = 3  # 每個 cd 成不成功都要看，組合數是 2 的次方
 _LOOKS_BLANK: Final = frozenset({chr(0x2800), chr(0xFE0E), chr(0xFE0F)})
-_NUMBER_RE: Final = re.compile(r"[+-]?\d+[A-Za-z]?")
+_NUMBER_RE: Final = re.compile(r"[+-]?[0-9]+[bcwkKMGTPE]?")
+_LEGACY_COUNT_RE: Final = re.compile(r"-[0-9]+")  # head -20
 _DRIVE_RE: Final = re.compile(r"[A-Za-z]:")
 
 
@@ -218,9 +223,12 @@ _FIND_PATHS: Final = _set("-newer")
 
 def is_readonly_command(command: str) -> bool:
     """整條指令每一句都只看不改（見模組說明）；拆不了或有任何疑問都回 False."""
-    if dynamic_shell_kind(command) is not None or not _raw_ok(command):
+    # 長度先看：動態 shell 的比對對很長的指令是平方時間
+    if not _raw_ok(command) or dynamic_shell_kind(command) is not None:
         return False
     parsed = [(words, _statement_reads(words)) for words in shell_words(command) or []]
+    if len(parsed) > MAX_READONLY_STATEMENTS:
+        return False
     checked = [(words, paths) for words, paths in parsed if paths is not None]
     return bool(parsed) and len(checked) == len(parsed) and not _touches_floor(checked)
 
@@ -252,7 +260,7 @@ def _statement_reads(words: list[ShellWord]) -> list[ShellWord] | None:
 
 
 def _touches_floor(parsed: list[tuple[list[ShellWord], list[ShellWord]]]) -> bool:
-    """去引號、接上 ``cd`` 之後（bash 真的會看到的字）碰不碰底線 F1～F7，或展開後可能是金鑰檔.
+    """去引號、接上 ``cd`` 之後（bash 真的會看到的字）碰不碰底線 F1～F7，或讀到不免審的檔.
 
     ``cd`` 不一定成功，在管線裡也只影響那一段，所以每一種「哪幾個成功」都看；太多或太長就當作碰到。
     F8 不看：每一句的程式都在名單裡，沒有 git。
@@ -269,10 +277,17 @@ def _touches_floor(parsed: list[tuple[list[ShellWord], list[ShellWord]]]) -> boo
         ]
         if classify_hard_floor("terminal_execute", "\n".join(lines)) not in {None, "F8"}:
             return True
-        globs = (p for words, paths in parsed if words[0].text not in _NAMES_ONLY for p in paths)
-        if any(p.globbed and may_match_secret((base + p.text).split("/")) for p in globs):
+        reads = (p for words, paths in parsed if words[0].text not in _NAMES_ONLY for p in paths)
+        if any(_needs_review(base + p.text) for p in reads):
             return True
     return False
+
+
+def _needs_review(path: str) -> bool:
+    """讀內容時不免審的路徑：隱藏檔與隱藏資料夾、私鑰與帳密檔名，或（含萬用字元）可能是金鑰檔."""
+    parts = path.split("/")
+    hidden = any(part.startswith(".") and part != "." for part in parts)
+    return hidden or blocked_commit_name(parts) or may_match_secret(parts)
 
 
 def _args_ok(spec: _Spec, words: list[ShellWord], reads: _Reads) -> bool:
@@ -309,7 +324,7 @@ def _flag_ok(spec: _Spec, word: ShellWord, reads: _Reads) -> bool | str:
         if not equals:
             return name in spec.flags
         return name in spec.valued and _value_ok(spec, name, _plain(value), reads)
-    if spec.legacy_count and text[1:].isdigit():
+    if spec.legacy_count and _LEGACY_COUNT_RE.fullmatch(text):
         return True
     for index, char in enumerate(text[1:], start=1):
         flag = f"-{char}"
@@ -332,7 +347,7 @@ def _value_ok(spec: _Spec, flag: str, word: ShellWord, reads: _Reads) -> bool:
     reads.explicit = reads.explicit or flag in _EXPLICIT_PATTERN_FLAGS
     if flag in spec.numeric:
         return _NUMBER_RE.fullmatch(word.text) is not None
-    if flag in _FILE_GLOB_FLAGS and ("[" in word.text or may_match_secret(word.text.split("/"))):
+    if flag in _FILE_GLOB_FLAGS and ("[" in word.text or _needs_review(word.text)):
         return False  # rg -g '*' 連隱藏檔也搜；[ ] 各家的寫法不同，不猜
     return flag in spec.pattern_values or _path_ok(word, reads)
 

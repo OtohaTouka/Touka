@@ -13,7 +13,7 @@ import pytest
 from src.models import safety
 from src.models.identity import AgentIdentity
 from src.models.policy import PolicyContext
-from src.models.safety import AuthPoliciesConfig
+from src.models.safety import YOLO_CHAIN_REASON, AuthPoliciesConfig
 from src.sandbox_kernel.spec import EXECUTOR_ENV_ALLOWED
 from src.utils.command_safety import dynamic_shell_kind
 from src.utils.hard_floor import classify_hard_floor, is_secret_path, may_match_secret
@@ -71,6 +71,14 @@ ALLOWED = [
     "tail -n 5 -- a.log",
     "wc -l a.txt b.txt",
     "diff -uw a b",
+    # 只列檔名的程式不看是不是隱藏檔、金鑰資料夾
+    "ls -la .github",
+    "find .github -name '*.yml'",
+    "cd ToukaHeartbeat && ls",
+    "cd ToukaHeartbeat && cat README.md",
+    "tail -c 20K a.log",
+    "find . -size +5M -mtime -3",
+    "head -n -5 a",
 ]
 
 BYPASSES = [
@@ -192,6 +200,36 @@ BYPASSES = [
     "cat Touka*/config.json",
     "cd Touka && cat l*/pairing.json",
     "wc -l ./*.json",
+    # 路徑裡多一個 . 或 /，或萬用字元展開成放金鑰的資料夾
+    "cd ToukaHeartbeat && cat ./conf*",
+    "cd ToukaHeartbeat/ && cat conf*",
+    "cat Touka*/./config.json",
+    "cat Touka*//config.json",
+    "cat ToukaHeartbeat/./conf*",
+    "cat ToukaHeartbeat//conf*",
+    "cat local_bridge/./p*",
+    "cd local_bridge && cat ./pair*",
+    "grep -rn token ToukaHeartbea?",
+    "grep -rn x local_brid*",
+    # diff 的檔案對資料夾、資料夾對資料夾都會讀到裡面的金鑰檔
+    "diff config.json ToukaHeartbeat",
+    "diff ToukaHeartbeat sub",
+    "diff ./config.json ToukaHeartbeat/config",
+    "cd ToukaHeartbeat && diff . sub",
+    # 讀隱藏檔、私鑰與帳密檔
+    "cat .git/config",
+    "cd .git && cat config",
+    "grep -rn url .git",
+    "cat .npmrc",
+    "head -c 4000 .npmrc",
+    "cat .git-credentials",
+    "cat ./.netrc",
+    "cat sub/.aws/credentials",
+    "cat id_rsa",
+    "cat ID_RSA",
+    "cat certs/server.key",
+    "cat -- *.pem",
+    "grep -f .hidden x",
     # echo 的萬用字元會列出那裡的檔名
     "echo ../*",
     "echo /etc/*",
@@ -205,6 +243,13 @@ BYPASSES = [
     "tail +1f -- a.log",
     "tail -- +1f",
     "tail +5 a.log",
+    # 數字只收 ASCII，字尾只收大小單位
+    "tail -５ a",
+    "tail -c5f a",
+    "tail -n 5f a",
+    "head -n ５ a",
+    # 句數太多：同時開幾千個行程
+    "ls" + "|ls" * 50,
     # 搜得到隱藏檔、或遞迴比對時跟著連結走的
     "rg --hidden x",
     "rg --no-ignore x",
@@ -215,6 +260,11 @@ BYPASSES = [
     "grep -r --include='.en*' x .",
     "grep -r --include='[.]env' x .",
     "grep -r --include='[[:punct:]]env' x .",
+    "rg x -g '*.staging'",
+    "rg x -g '*.prod'",
+    "rg x -g '.env.s*'",
+    "rg x -g '.*rc'",
+    "grep -r x --include='.env.s*' .",
     "diff -r a b",
     "diff -N . sub",
     "diff --recursive a b",
@@ -265,6 +315,12 @@ def test_raw_characters_are_refused_on_their_own(char: str):
     assert not _raw_ok(f"grep 'x{char}y' a")
 
 
+def test_fifty_statements_is_the_limit():
+    """上限寫字面值：50 句還算，51 句就交給審查員（一條管線會同時開那麼多行程）。"""
+    assert is_readonly_command("ls" + "|ls" * 49) is True
+    assert is_readonly_command("ls" + ";ls" * 50) is False
+
+
 def test_ten_thousand_characters_is_the_limit():
     """上限寫字面值：剛好 10,000 字還算，多一個字就交給審查員。"""
     assert is_readonly_command("ls " + "a" * 9_997) is True
@@ -278,8 +334,9 @@ def test_ten_thousand_characters_is_the_limit():
         "cd a;cd b;cd c;" + "cat x;" * 1_600 + "ls",
         "cat " + "a " * 4_900 + "b",
         f"cd {'d' * 4_000};" + "cat x;" * 900 + "ls",
+        "cd a;cd b;cd c;cat " + " ".join(f"{i:x}*" for i in range(2_000)),
     ],
-    ids=["many-statements", "three-cds", "many-paths", "long-cd"],
+    ids=["many-statements", "three-cds", "many-paths", "long-cd", "many-globs"],
 )
 def test_long_commands_are_judged_quickly(command: str):
     """上限內最費工的寫法（很多句、cd 的每種組合）也在幾秒內判完。"""
@@ -299,6 +356,11 @@ def test_long_commands_are_judged_quickly(command: str):
         ("Touka*/config.json", True),
         ("toukaheartbeat/*/config.json", True),
         ("l*/pairing.json", True),
+        ("Touka*/./config.json", True),
+        ("toukaheartbeat//conf*", True),
+        ("ToukaHeartbea?", True),
+        ("toukaheartbeat/c?nfig", True),
+        ("*.staging", True),
         ("*.py", False),
         ("config.*", False),  # 上一層不是心跳的資料夾
         ("src/*.md", False),
@@ -391,6 +453,49 @@ def test_yolo_chain_checks_the_blacklist_on_every_statement(command: str):
     """``^kill`` 這種規則比整串只比得到第一句；串接照跑之後每一句都要比（黑名單恆拒）。"""
     decision = _policy().evaluate(_relaxed("YOLO", command))
     assert (decision.effect, "kill" in decision.reason) == ("DENY", True)
+
+
+@pytest.mark.parametrize(
+    "command", ["cat customers.csv", "pwd; cat customers.csv", "ls | cat 'customers.csv'"]
+)
+def test_auto_readonly_chain_checks_the_blacklist_on_every_statement(command: str):
+    """Auto 免審的串接不經審查員，所以黑名單也要每一句各比一次。"""
+    config = _policy()
+    assert config.evaluate(_relaxed("Auto", command)).effect == "ALLOW"
+    config.policies.critical_blacklist.append(r"^cat\s+.*customers")
+    decision = config.evaluate(_relaxed("Auto", command))
+    assert (decision.effect, "customers" in decision.reason) == ("DENY", True)
+
+
+def test_auto_chain_that_goes_to_the_reviewer_is_not_split_for_the_blacklist():
+    """送審的照舊只比整串：heredoc 內文以 ``format `` 開頭這類不會因為拆句變成 DENY。"""
+    command = "cat <<'EOF'\nformat of the file\nEOF"
+    assert _policy().evaluate(_relaxed("Auto", command)).effect == "REVIEW"
+
+
+@pytest.mark.parametrize("mode", ["Auto", "YOLO"])
+@pytest.mark.parametrize(
+    ("command", "floor"),
+    [
+        ("true; time { git commit -m x; }", "F8"),
+        ("cd a && exec -a x git commit -m x", "F8"),
+        ("cd a && env -a x git commit -m x", "F8"),
+        ("for i in 1; do rm -rf ~; done", "F7"),
+        ("if true; then docker compose down; fi", "F7"),
+        ("while true; do cp x ToukaProxy/src/a.py; done", "F4"),
+    ],
+)
+def test_the_floor_sees_the_command_after_a_reserved_word(mode: str, command: str, floor: str):
+    """串接照跑之後，``do``、``then``、``time {`` 後面那一條也要看得到。"""
+    decision = _policy().evaluate(_relaxed(mode, command))
+    assert (decision.effect, decision.metadata.get("hard_floor")) == ("HUMAN_ONLY", floor)
+
+
+def test_a_yolo_chain_has_its_own_audit_reason():
+    """稽核只記第一個程式名：放寬後照跑的串接另外標明，才查得到。"""
+    chain, single = (_policy().evaluate(_relaxed("YOLO", c)) for c in ("cd x && make", "make"))
+    assert (chain.effect, chain.reason) == ("ALLOW", YOLO_CHAIN_REASON)
+    assert single.effect == "ALLOW" and single.reason != YOLO_CHAIN_REASON
 
 
 def test_yolo_chain_checks_a_custom_anchored_rule():

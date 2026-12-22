@@ -206,8 +206,9 @@ def build_approval_context(
     if mode == "YOLO" and human_present and attended_relaxation:
         lines.append(
             "In the executor, chained shell commands (;, |, &&, ||, line breaks) run; commands "
-            "that embed other commands (backticks, $(...)), chains with a variable as a command "
-            "name, and chains outside the executor are not run automatically."
+            "that embed other commands (backticks, $(...)), chains that hide which command runs "
+            "(a variable as its name, eval, trap, a here-document, piping into a shell), and "
+            "chains outside the executor are not run automatically."
         )
     elif mode == "YOLO":
         lines.append(

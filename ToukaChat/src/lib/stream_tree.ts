@@ -419,7 +419,9 @@ export function applyEventToTree(
       approval: {
         execId: (event.id as string) || '',
         risk: event.risk as string | undefined,
-        timeout: event.timeout as number | undefined,
+        timeout: typeof event.timeout === 'number' ? event.timeout : undefined,
+        // C4：等到你回來的卡（timeout 是 null）
+        ...(event.waits_for_owner === true ? { waitsForOwner: true } : {}),
         // ADR-0246：只在有值時帶；非預期型別一律不顯示
         ...(typeof event.review_reason === 'string' ? { reviewReason: event.review_reason } : {}),
         // ADR-0355：只收已知的分類碼；其他一律當沒有碼（卡上寫中性的第一句）

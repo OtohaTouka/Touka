@@ -7,6 +7,7 @@
 - 加入前經 UserPromptSubmit hook（ADR-0292）：擋下就不加入；等過 hook 後重新驗證串流。
 - 驗證錯誤一律回 ``VALIDATION_ERROR``（沿用 ``SessionPersistenceRoute``）。
 - 「我還在」（ADR-0366）：請求者本人重新計時；不送給模型、不寫資料庫、不算插話。
+- 「我先離開」（C4，ADR-0370）：這一輪立刻改用沒人在場的規則，等著的卡收回；不重新計時。
 """
 
 from fastapi import APIRouter, Depends, Request
@@ -103,6 +104,29 @@ async def confirm_presence(
     verify_origin(http_request)
     await _ensure_current_stream(session_id, stream_id, identity, active=True)
     clock = stream_buffer_service.note_owner_action(session_id, stream_id, identity)
+    if clock is None:
+        raise ToukaException(ErrorCode.STREAM_NOT_FOUND)
+    return PresenceTouchResponse(
+        lapse_in_seconds=lapse_in_seconds(clock, float(get_current_epoch())),
+        touch=clock.touches,
+    )
+
+
+@router.post("/{session_id}/presence/leave")
+async def leave_for_now(
+    session_id: str,
+    stream_id: str,
+    http_request: Request,
+    identity: AgentIdentity = Depends(_require_human_requester),  # noqa: B008
+) -> PresenceTouchResponse:
+    """「我先離開」：這一輪立刻改用沒人在場的規則，等著的卡收回（C4，ADR-0370）.
+
+    不重新計時、不送給模型、不寫資料庫，也不算插話或人又說了話。別人的串流回 403；
+    ``stream_id`` 不對或已結束回 404。等著的卡由等待迴圈看到降級後收回（ADR-0366）。
+    """
+    verify_origin(http_request)
+    await _ensure_current_stream(session_id, stream_id, identity, active=True)
+    clock = stream_buffer_service.note_owner_left(session_id, stream_id, identity)
     if clock is None:
         raise ToukaException(ErrorCode.STREAM_NOT_FOUND)
     return PresenceTouchResponse(

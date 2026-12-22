@@ -36,6 +36,7 @@ from src.services.review.budget import (
 from src.services.review.evidence import (
     AGENT_BUSY,
     AWAITING_HUMAN_APPROVAL,
+    CARD_STALE_COMMAND,
     CARD_UNSHOWABLE_COMMAND,
     NO_HUMAN_DECISION,
     NO_ISOLATED_ENVIRONMENT,
@@ -75,6 +76,7 @@ _HUMAN_GATE = {
     NO_ISOLATED_ENVIRONMENT: "isolation_unavailable",
     AGENT_BUSY: "agent_busy",
     CARD_UNSHOWABLE_COMMAND: "approval_card_unshowable",  # ADR-0346
+    CARD_STALE_COMMAND: "approval_card_stale",  # C4，ADR-0370
     STOPPED_BEFORE_REVIEW: STOPPED_REASON,  # ADR-0354：停止不算被拒
     STOPPED_BEFORE_FINISH: STOPPED_REASON,
 }

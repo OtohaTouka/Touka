@@ -1261,7 +1261,7 @@ async def execute_command(
         isolation=scope.grant.policy_level,
         relaxation={
             RELAXABLE_TURN: relaxable_turn(ctx, now),
-            READONLY_COMMANDS: autonomy_service.readonly_commands_enabled(),
+            READONLY_COMMANDS: autonomy_service.relaxations().readonly_commands,
         },
     )
 

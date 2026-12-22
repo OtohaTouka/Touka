@@ -36,6 +36,7 @@ const OUTCOME_KEYS: Record<CardOutcome, string> = {
   isolation_unacknowledged: `${KEY}.outcome.isolation_unacknowledged`,
   isolation_incomplete: `${KEY}.outcome.isolation_incomplete`,
   lapsed: `${KEY}.outcome.lapsed`,
+  card_stale: `${KEY}.outcome.card_stale`,
   abandoned: `${KEY}.outcome.abandoned`,
   other: `${KEY}.outcome.other`,
 };

@@ -179,7 +179,8 @@ def test_with_the_relaxation_yolo_says_chains_run_and_embedding_does_not() -> No
     text = _block("YOLO", True, relaxed=True)
     assert "chained shell commands (;, |, &&, ||, line breaks) run" in text
     assert "embed other commands (backticks, $(...))" in text
-    assert "chains with a variable as a command name" in text
+    for hidden in ("a variable as its name", "eval", "trap", "here-document", "into a shell"):
+        assert hidden in text
     assert "outside the executor are not run automatically" in text
     assert "chain or embed other commands" not in text
     # 沒人在場或開關關掉時照舊

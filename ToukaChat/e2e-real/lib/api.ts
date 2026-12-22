@@ -1,5 +1,5 @@
 import path from "node:path";
-import type { ApprovalStatsResponse, McpServerStatus, SessionActivity } from "@/lib/types";
+import type { ApprovalStatsResponse, AutonomyConfig, McpServerStatus, SessionActivity } from "@/lib/types";
 import {
   API_ORIGIN,
   ENV_EMAIL,
@@ -175,6 +175,11 @@ export async function awakenSoulOf(agentId: string, options: { pulseCount?: numb
     init_prompt: options.initPrompt ?? "實際驗證：心跳",
     ...(options.sessionId ? { session_id: options.sessionId } : {}),
   });
+}
+
+/** 自主行為設定（生效中的值，ADR-0370）。 */
+export function autonomyConfig(token: string): Promise<AutonomyConfig> {
+  return call("GET", "/v1/autonomy", token);
 }
 
 /** 核准卡統計（ADR-0355，只給人類管理員）。 */

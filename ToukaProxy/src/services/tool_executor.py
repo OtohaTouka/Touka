@@ -378,6 +378,8 @@ class _ApprovalCall:
     card_fields: tuple[str, ...] | None = None
     card_reserved: frozenset[str] = approval_flow.NATIVE_CARD_RESERVED
     local: LocalCall | None = None  # 在使用者電腦上跑的指令（ADR-0353）：核對過的那一份
+    # 政策評估的那一份情境（套過 ``seen_by_policy``）：核准那一刻重跑政策用（C4）
+    policy_context: PolicyContext | None = None
 
 
 @dataclass(frozen=True)
@@ -713,6 +715,8 @@ class ToolExecutor:
         card_reserved: frozenset[str] = approval_flow.NATIVE_CARD_RESERVED,
         on_card_truncated: Callable[[bool], None] | None = None,
         lapsed: Callable[[], bool] | None = None,
+        waits_for_owner: bool = False,
+        recheck: Callable[[], Awaitable[str | None]] | None = None,
     ) -> str:
         """統一審批 broker（H2）：委派 ``approval_flow.await_human_approval``。
 
@@ -743,7 +747,38 @@ class ToolExecutor:
             card_reserved=card_reserved,
             on_card_truncated=on_card_truncated,
             lapsed=lapsed,
+            waits_for_owner=waits_for_owner,
+            recheck=recheck,
         )
+
+    async def _card_recheck(self, call: _ApprovalCall, project_at_card: object) -> str | None:
+        """核准那一刻重算（C4）：專案（含資料夾）和跳卡時一樣，重記帳本並重跑政策（底線、黑名單、隔離）.
+
+        只看變嚴：政策變成拒絕、或新變成「只有人能核准」就作廢。只換會隨時間變的兩個隔離欄位，
+        在場與模式照政策時（請求者本人按核准會先重新計時；到點的情況在核准判斷的第一步處理）。
+        """
+        project = await approval_flow.card_project(call.ctx, call.session_id)
+        if project is approval_flow.PROJECT_UNREAD or project != project_at_card:
+            return "project"
+        level = await policy_level(  # 同時重記帳本：卡片的隔離紀錄、執行時的 grant 都是新的
+            call.identity, call.ctx, call.session_id, call.call_id,
+            tool=call.name, args=call.args, builtin=call.builtin,
+        )
+        if call.policy_context is None:
+            return "policy_missing"
+        environment = {
+            **call.policy_context.environment,
+            "isolation": level.level,
+            "isolation_refused": level.refused_reason,
+        }
+        decision = permission_service.evaluate_policy(
+            call.policy_context.model_copy(update={"environment": environment})
+        )
+        if decision.effect == "DENY":
+            return "policy_deny"
+        if decision.effect == "HUMAN_ONLY" and call.decision.effect != "HUMAN_ONLY":
+            return "human_only"
+        return None
 
     async def _clear_unless_stopped(self, call: _ApprovalCall) -> _Clearance:
         """核准段放行之後再看一次停止：還沒開始的工具不開始（ADR-0318 2026-12-16 修訂）。
@@ -918,6 +953,8 @@ class ToolExecutor:
             resolutions.append(done)
             await approval_flow.note_human_rejection(ctx, call.session_id, done)
 
+        project_at_card = await approval_flow.card_project(ctx, call.session_id)
+
         verdict = await self._await_human_approval(
             stats=_card_stats(call, human_only=human_only, review=review),
             name=name,
@@ -938,6 +975,9 @@ class ToolExecutor:
             card_reserved=call.card_reserved,
             on_card_truncated=card_truncated.append,
             lapsed=lambda: turn_lapsed(ctx, get_current_epoch()),
+            # 小幫手的清單號碼 9 分鐘就過期（ADR-0317）：等更久的核准不算數，照舊逾時
+            waits_for_owner=call.preview is None and approval_flow.card_waits_for_owner(ctx),
+            recheck=lambda: self._card_recheck(call, project_at_card),
         )
         resolution = resolutions[-1] if resolutions else None
         if verdict == "approved":
@@ -1211,7 +1251,7 @@ class ToolExecutor:
                 "attended_turn": attended_turn(ctx),
                 # C 段的放寬（ADR-0371）：可以放寬的這一輪、只看不改指令的開關（只由伺服器算）
                 RELAXABLE_TURN: relaxable_turn(ctx, now),
-                READONLY_COMMANDS: autonomy_service.readonly_commands_enabled(),
+                READONLY_COMMANDS: autonomy_service.relaxations().readonly_commands,
                 "own_task_list": await _own_task_list(name, policy_action, args, identity, ctx),
             },
         )
@@ -1366,6 +1406,7 @@ class ToolExecutor:
                 card_fields=_card_fields(name, advertised, mcp_server, mcp_tool_name),
                 card_reserved=_card_reserved(mcp_server),
                 local=local,
+                policy_context=policy_context,
             )
         )
         if clearance.blocked is not None:

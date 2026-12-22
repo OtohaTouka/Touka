@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from src.config import get_config_dir, is_bootstrap_enabled
+from src.models.autonomy import RelaxationsConfig
 from src.models.identity import AgentIdentity
 from src.services.resource_manager import resource_manager
 from src.utils.time_utils import get_current_taipei_iso
@@ -33,7 +34,7 @@ class AutonomyConfigHealth:
     reason: str = ""
 
 
-def _read_config_file(target: Path) -> Any | None:
+def _read_config_file(target: Path) -> dict[str, Any] | None:
     """讀設定檔：不存在或壞檔回 None（同 read_json）；存在卻讀不到時拋 OSError。"""
     if not resource_manager.exists(target):
         return None
@@ -41,6 +42,9 @@ def _read_config_file(target: Path) -> Any | None:
         data = json.loads(resource_manager.read_file_text(target))
     except ValueError:
         logger.warning("⚠️ Corrupt JSON detected at %s; treating as empty.", target)
+        return None
+    if not isinstance(data, dict):
+        logger.warning("⚠️ %s does not hold a JSON object; treating as empty.", target)
         return None
     return data
 
@@ -78,6 +82,12 @@ class AutonomyService:
     def config_health(self) -> AutonomyConfigHealth:
         """autonomy.json 讀取健康快照：讀不到時 degraded，自主執行停止。"""
         return self._config_health
+
+    def relaxations(self) -> RelaxationsConfig:
+        """實際生效的放寬開關：讀不到（degraded）、整份壞掉或這一段寫壞時全關（§11）。"""
+        if self._config_health.degraded:
+            return RelaxationsConfig.all_off()
+        return RelaxationsConfig.effective(self.config.get("relaxations", {}))
 
     def _load_config(self, config_file: Path | None = None) -> None:
         """從物理檔案載入自主權配置並正規化為新制形狀 (SSOT).
@@ -126,10 +136,21 @@ class AutonomyService:
                 # 總量上限閘（opt-in，預設關閉）：累計成本超過上限即停自主行動。
                 "cap": {"enabled": False, "max_total_cost_usd": None},
             }
+            if resource_manager.exists(target):
+                # 壞檔：不知道管理員有沒有關掉，放寬的開關全關（不退回較寬的預設，ADR-0370）
+                self.config["relaxations"] = RelaxationsConfig.all_off().model_dump()
             return
 
         migrated = self._normalize_config(data)
         self.config = data
+        relaxations = self.relaxations()
+        if relaxations.model_dump(exclude_unset=True) != data.get("relaxations", {}):
+            logger.warning(
+                "AUDIT: the relaxations section of the autonomy config has a value that is not "
+                "true or false, or a key this version does not know; in effect until a human "
+                "admin saves it again: %s",
+                relaxations.model_dump(),
+            )
         if migrated and config_file is None and is_bootstrap_enabled():
             try:
                 resource_manager.write_json(CONFIG_FILE, self.config)
@@ -499,21 +520,6 @@ class AutonomyService:
         return attempt, max_attempts
 
 
-    def readonly_commands_enabled(self) -> bool:
-        """只看不改的指令免審、YOLO 串接照跑（ADR-0371）開著沒.
-
-        讀不到或值不對一律當作關（ADR-0272「讀不到不放寬」）。
-
-        直接看原始值：沒寫這個鍵用預設（開），寫了就一定要是 true 或 false。
-        """
-        if self._config_health.degraded:
-            return False
-        relaxations = self.config.get("relaxations", {})
-        if not isinstance(relaxations, dict):
-            return False
-        value = relaxations.get("readonly_commands", True)
-        return value is True
-
     def update_config(self, new_config: dict[str, Any]) -> bool:
         """動態更新自主權配置並持久化.
 
@@ -523,13 +529,13 @@ class AutonomyService:
         Returns:
             bool: 若成功儲存則回傳 True。
         """
-        self.config = new_config
         try:
-            resource_manager.write_json(CONFIG_FILE, self.config)
+            resource_manager.write_json(CONFIG_FILE, new_config)
         except Exception:
             logger.exception("Failed to save updated config")
             return False
         else:
+            self.config = new_config  # 寫成功才換：回報失敗時舊設定照舊生效
             self._config_health = AutonomyConfigHealth()
             logger.info("⚙️ [Autonomy] Configuration updated and saved.")
             return True

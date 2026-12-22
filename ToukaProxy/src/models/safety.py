@@ -103,6 +103,7 @@ MANUAL_NO_CARD_ACTIONS: frozenset[tuple[str, str]] = frozenset(
     for action in ("update_status", "add_tasks", "edit_task", "remove_task")
 )
 MANUAL_OWN_TASK_LIST_REASON = "manual_own_task_list"
+YOLO_CHAIN_REASON = "yolo_chain_in_executor"  # C5 放寬後照跑的串接（ADR-0371），稽核看得出來
 _raised_once: set[tuple[str, str]] = set()
 
 
@@ -124,6 +125,10 @@ class SafetyRules(BaseModel):
             except Exception:
                 logger.exception(f"Invalid regex pattern '{pattern}'")
         return None
+
+    def check_statements(self, command: str) -> str | None:
+        """不經審查員就照跑的串接，每一句各比一次（ADR-0371）：``^kill`` 比整串只比得到第一句."""
+        return next(filter(None, map(self.check_match, chained_statements(command))), None)
 
 
 class ToolRiskEntry(BaseModel):
@@ -304,11 +309,26 @@ def attended_executor_relaxation(environment: Mapping[str, Any], *, switch: str)
     )
 
 
-def _readonly_command(context: PolicyContext, terminal: bool) -> PolicyDecision | None:
+def _blacklisted(pattern: str) -> PolicyDecision:
+    return PolicyDecision(effect="DENY", reason=f"Matched critical blacklist pattern: {pattern}")
+
+
+def _relaxed_chain(context: PolicyContext) -> bool:
+    """可以放寬的那一輪在執行器裡的串接（ADR-0371）；沒有放寬時串接在終端照舊升級."""
+    return (
+        context.action == "terminal_execute"
+        and attended_executor_relaxation(context.environment, switch=READONLY_COMMANDS)
+        and has_chaining_metacharacters(context.resource)
+    )
+
+
+def _readonly_command(
+    context: PolicyContext, terminal: bool, rules: SafetyRules
+) -> PolicyDecision | None:
     """整條都只看不改的終端指令，在可以放寬的那一輪直接放行（ADR-0371）；其他回 None.
 
-    只換掉送審：底線之後在 ``evaluate`` 照樣覆蓋（``cat .env`` 仍是 F2），動態 shell 寫法
-    ``is_readonly_command`` 一律不算，所以 Auto 的「只有人能核准」不會被這裡蓋掉。
+    只換掉送審：黑名單逐句再比一次；底線之後在 ``evaluate`` 照樣覆蓋（``cat .env`` 仍是 F2），動態
+    shell 寫法 ``is_readonly_command`` 一律不算，所以 Auto 的「只有人能核准」不會被這裡蓋掉。
     """
     if not (
         terminal
@@ -316,6 +336,8 @@ def _readonly_command(context: PolicyContext, terminal: bool) -> PolicyDecision 
         and is_readonly_command(context.resource)
     ):
         return None
+    if matched := rules.check_statements(context.resource):
+        return _blacklisted(matched)
     level = context.environment.get("auth_level")
     return PolicyDecision(
         effect="ALLOW",
@@ -394,9 +416,7 @@ def _evaluate_local(context: PolicyContext, rules: SafetyRules) -> PolicyDecisio
             return PolicyDecision(effect="ALLOW", reason="Looks at or ends the human's own run")
         return PolicyDecision(effect="DENY", reason=f"{LOCAL_TERMINAL_TOOL} needs its own action")
     if matched := rules.check_match(context.resource):
-        return PolicyDecision(
-            effect="DENY", reason=f"Matched critical blacklist pattern: {matched}"
-        )
+        return _blacklisted(matched)
     if not _own_local_turn(environment):
         return PolicyDecision(
             effect="DENY",
@@ -521,21 +541,6 @@ class AuthPoliciesConfig(BasePolicyModel):
             )
         return _require_isolation(context, decision.model_copy(update={"metadata": metadata}))
 
-    def _chain_blacklisted(self, context: PolicyContext, level: str) -> str | None:
-        """YOLO 的串接照跑時（C5 放寬，ADR-0371），黑名單每一句各比一次，回命中的規則.
-
-        ``^kill`` 這種規則比整串只比得到第一句；沒有放寬時串接本來就跑不了，不另外比。
-        """
-        if not (
-            context.action == "terminal_execute"
-            and level == "YOLO"
-            and attended_executor_relaxation(context.environment, switch=READONLY_COMMANDS)
-            and has_chaining_metacharacters(context.resource)
-        ):
-            return None
-        found = map(self.policies.check_match, chained_statements(context.resource))
-        return next(filter(None, found), None)
-
     def _evaluate_rules(self, context: PolicyContext) -> PolicyDecision:
         """設定檔規則：黑名單先行 → 風險分類 → 三模式決策表。"""
         resource = context.resource
@@ -543,14 +548,12 @@ class AuthPoliciesConfig(BasePolicyModel):
         level = context.environment.get("auth_level", "Manual")
 
         # --- 第一防禦線：黑名單攔截 (最高優先級，凌駕 YOLO 與 read_only 類) ---
-        matched_blacklist = self.policies.check_match(resource) or self._chain_blacklisted(
-            context, level
-        )
-        if matched_blacklist:
-            return PolicyDecision(
-                effect="DENY",
-                reason=f"Matched critical blacklist pattern: {matched_blacklist}",
-            )
+        yolo_chain = level == "YOLO" and _relaxed_chain(context)  # C5 放寬後照跑的
+        matched = self.policies.check_match(resource)
+        if matched is None and yolo_chain:
+            matched = self.policies.check_statements(resource)
+        if matched:
+            return _blacklisted(matched)
 
         # --- 風險分類（決策表的行）---
         terminal = context.action == "terminal_execute"
@@ -595,7 +598,7 @@ class AuthPoliciesConfig(BasePolicyModel):
             )
 
         # --- 執行器裡、可以放寬的那一輪：只看不改的指令不送審（ADR-0371，C1）---
-        if (readonly := _readonly_command(context, terminal)) is not None:
+        if (readonly := _readonly_command(context, terminal, self.policies)) is not None:
             return readonly
 
         if level == "Auto":
@@ -626,7 +629,8 @@ class AuthPoliciesConfig(BasePolicyModel):
                     reason="Dangerous MCP tool in YOLO mode with no human present: only a "
                     "human can approve",
                 )
-            return PolicyDecision(effect="ALLOW", reason="YOLO mode permits non-blacklist actions")
+            why = YOLO_CHAIN_REASON if yolo_chain else "YOLO mode permits non-blacklist actions"
+            return PolicyDecision(effect="ALLOW", reason=why)
 
         # 預設保險（含已退役的舊名稱）
         return PolicyDecision(

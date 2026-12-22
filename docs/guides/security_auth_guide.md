@@ -140,7 +140,7 @@ ABAC／HITL 即時決策。`auth_level` 不儲存在 `permissions.json`：
 |---------|---------|------|
 | [`utils/csrf_guard.py`](../../ToukaProxy/src/utils/csrf_guard.py) `verify_origin()` | M1 | 終端機審核端點的 CSRF Origin 標頭白名單驗證 |
 | [`utils/rate_limiter.py`](../../ToukaProxy/src/utils/rate_limiter.py) `RateLimiter` | H2 | `/auth/login` IP 滑動視窗速率限制 |
-| `tools/terminal.py` `_classify_command_strategy()` | C5 | Shell metachar 偵測；ALLOW 遇串接字元升級為 CONFIRM（三種模式下只在 YOLO 碰得到；執行器裡、可放寬的一輪只升級嵌入 `$(…)`、反引號、指令字是變數與拆不了的，其他串接照跑，ADR-0371） |
+| `tools/terminal.py` `_classify_command_strategy()` | C5 | Shell metachar 偵測；ALLOW 遇串接字元升級為 CONFIRM（三種模式下只在 YOLO 碰得到；執行器裡、可放寬的一輪只升級嵌入 `$(…)`、反引號、看不出要跑什麼的（指令字是變數、`eval`、`trap`、接進 shell）、heredoc 與拆不了的，其他串接照跑，ADR-0371） |
 | `tools/builtin/evolution.py` `_build_jail_code()` | C6 | 演化沙箱動態程式碼用 `json.dumps()` 轉義 |
 | `services/sns_gateway.py` `_warn_if_unverified()` + `_guard_content_length()` | C7, M3 | SNS event 來源驗證 + 內容長度上限 |
 | `routers/mcp.py` `MCPServerItem.command` validator | M4 | MCP config 反序列化拒絕 shell 注入字元 |

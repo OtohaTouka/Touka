@@ -212,6 +212,12 @@ export function ToolApprovalCard({ step }: { step: ToolStep }) {
             {t("chat.tool_approval_card.countdown", { seconds: secondsLeft })}
           </span>
         )}
+        {/* C4：有人在場的網頁那一輪，卡片等到你回來（後端給的 timeout 是 null，不倒數） */}
+        {step.approval?.waitsForOwner && (
+          <span className="ml-auto text-xs opacity-50">
+            {t("chat.tool_approval_card.waits_for_you")}
+          </span>
+        )}
       </div>
     </div>
   );

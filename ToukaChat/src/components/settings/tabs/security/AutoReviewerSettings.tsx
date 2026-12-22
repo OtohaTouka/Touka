@@ -36,7 +36,8 @@ export function AutoReviewerSettings({ autonomyConfig, setAutonomyConfig, isSavi
           <p className="text-xs text-muted-foreground">{t('settings.auto_reviewer.description')}</p>
         </div>
         <Button
-          onClick={() => void saveAutonomy(autonomyConfig)}
+          // 不送放寬開關：舊分頁手上的值會把別處關掉的又打開；沒送的後端沿用現值
+          onClick={() => void saveAutonomy({ ...autonomyConfig, relaxations: undefined })}
           disabled={isSavingAutonomy || !editable || !timeoutValid}
           className="bg-primary-button text-white rounded-xl text-xs font-bold hover:opacity-90 transition-all shadow-lg shadow-primary/20"
         >

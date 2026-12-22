@@ -6,16 +6,20 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
+from src.models.safety import AuthPoliciesConfig
 from src.services import tool_executor as executor_module
+from src.services.approval_service import approval_service
 from src.services.approval_stats import approval_stats
 from src.services.auto_reviewer import BreakerScope
 from src.services.autonomy import autonomy_service
 from src.services.isolation.status import LevelDecision, isolation_monitor
+from src.services.permission_service import permission_service
 from src.services.stream_buffer_service import stream_buffer_service
 from src.tools import terminal
 from src.tools.execution_context import APPROVED_BY_AUTO_REVIEWER
@@ -28,6 +32,7 @@ from src.utils.presence import (
 
 from tests.support.hook_wiring import (
     SOUL,
+    WAIT_S,
     cards,
     clean_approval_state,
     executor_with,
@@ -356,6 +361,95 @@ async def test_incognito_yolo_chain_is_not_recorded_and_not_run(executor, own_sp
     assert _reason(result) == "ui_unavailable"
     assert stats.blocks == [("execute_command", "yolo_chained", True)]  # 無痕：skip，服務不寫
     assert stats.auto_allows == []
+
+
+# --- 和審批卡長等、「我先離開」一起（ADR-0370，C4）-------------------------------------
+
+
+@pytest.mark.parametrize(("mode", "command"), [("Auto", "ls"), ("YOLO", "cd a && ls")])
+async def test_leaving_for_now_ends_the_relaxation_at_once(
+    monkeypatch, executor, own_space, stats, mode: str, command: str
+):
+    """按「我先離開」不必等滿 1 小時：免審與串接照跑都立刻停，也不轉去問審查員。"""
+    completer = use_reviewer(monkeypatch)
+    clock = fresh()
+    clock.left = True
+    result, events = await _run(executor, mode, command, **{TURN_PRESENCE: clock})
+    assert _reason(result) == PRESENCE_LAPSED
+    assert _ran(own_space) == [] and completer.calls == 0 and cards(events) == []
+    assert stats.auto_allows == []
+
+
+async def _approve_after(executor: Any, mode: str, command: str, change: Any) -> str:
+    """hook 要人確認、跳了卡；等卡期間 ``change()``，人才按核准。"""
+    task = asyncio.create_task(_run(executor, mode, command))
+    async with asyncio.timeout(WAIT_S):
+        while not approval_service._pending:
+            assert not task.done(), "應該跳出審批卡"
+            await asyncio.sleep(0.005)
+    change()
+    exec_id = next(iter(approval_service._pending))
+    await approval_service.resolve(exec_id, approved=True, resolver="tester")
+    return (await asyncio.wait_for(task, WAIT_S))[0]
+
+
+@pytest.fixture
+def hook_asks(monkeypatch, tmp_path) -> None:
+    hooks = install_hooks(tmp_path, monkeypatch)
+    hooks.http.bodies["PreToolUse"] = json.dumps(
+        {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask"}}
+    )
+    hooks.configure({"PreToolUse": [group()]})
+
+
+@pytest.mark.usefixtures("hook_asks")
+async def test_the_recheck_still_matches_the_blacklist_against_each_statement(
+    monkeypatch, executor, own_space
+):
+    """等卡期間黑名單多了一條，只比得到串接的第二句：核准那一刻重算也要逐句比，卡作廢。"""
+
+    def _reload() -> None:
+        rules = {"policies": {"critical_blacklist": ["^touch"]}}
+        stricter = AuthPoliciesConfig.model_validate(rules)
+        monkeypatch.setattr(permission_service, "evaluate_policy", stricter.evaluate)
+
+    result = await _approve_after(executor, "YOLO", "cd a && touch b.txt", _reload)
+    assert _reason(result) == "approval_card_stale"
+    assert _ran(own_space) == []
+
+
+@pytest.mark.usefixtures("hook_asks")
+async def test_a_readonly_card_is_void_once_the_executor_is_gone(
+    monkeypatch, executor, own_space
+):
+    """免審靠的是執行器：等卡期間掉線，核准的不再是同一件事。"""
+
+    async def _gone(*_args: Any, **_kwargs: Any) -> LevelDecision:
+        return LevelDecision("none", "executor_unreachable")
+
+    result = await _approve_after(
+        executor, "Auto", "ls", lambda: monkeypatch.setattr(executor_module, "policy_level", _gone)
+    )
+    assert _reason(result) == "approval_card_stale"
+    assert _ran(own_space) == []
+
+
+@pytest.mark.usefixtures("hook_asks")
+@pytest.mark.parametrize(("mode", "command"), [("Auto", "ls"), ("YOLO", "cd a && ls")])
+async def test_a_human_approval_counts_after_the_switch_is_turned_off(
+    monkeypatch, executor, own_space, mode: str, command: str
+):
+    """等卡期間管理員關掉開關：人按過的那一條照跑（關掉只是回到要人或審查員決定）。"""
+    result = await _approve_after(
+        executor,
+        mode,
+        command,
+        lambda: monkeypatch.setitem(
+            autonomy_service.config, "relaxations", {"readonly_commands": False}
+        ),
+    )
+    assert _RAN in result
+    assert _ran(own_space) == [command]
 
 
 # --- 窄開關打開的子代理：照舊送審、照舊擋串接 ---------------------------------------------------

@@ -24,6 +24,10 @@ from src.tools.builtin import tool_registry
 from src.utils.presence import TURN_PRESENCE
 
 from tests.support.presence import fresh
+from tests.support.session_db import empty_session_db as empty_session_db
+
+# 核准那一刻要讀這一輪的專案（C4，ADR-0370）：沙盒預設的資料庫單獨跑時還沒有表，讀不到會作廢卡片
+pytestmark = pytest.mark.usefixtures("empty_session_db")
 
 ROOT = Path(__file__).resolve().parents[2]
 IDENTITY = AgentIdentity.for_role(agent_id="ClassificationProbe", role="Owner")

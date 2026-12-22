@@ -18,7 +18,7 @@ const DATA = {
   days: 7,
   oldest_epoch: 1_765_000_000,
   cards_total: 5,
-  by_outcome: [{ code: 'rejected', count: 3 }, { code: 'approved', count: 2 }, { code: 'lapsed', count: 1 }],
+  by_outcome: [{ code: 'rejected', count: 3 }, { code: 'approved', count: 2 }, { code: 'lapsed', count: 1 }, { code: 'card_stale', count: 1 }],
   by_reason: [{ code: 'auto_review', count: 4 }, { code: 'human_only', count: 1 }],
   by_surface: [{ code: 'tool', count: 5 }],
   by_review_code: [{ code: 'p7_breaker', count: 1 }, { code: 'model', count: 3 }],
@@ -63,7 +63,8 @@ describe('ApprovalStats', () => {
     expect(screen.getByTestId('approval-stats-auto-allows')).toHaveTextContent('只看不改的指令（沒問審查員）');
     expect(screen.getByTestId('approval-stats-auto-allows')).toHaveTextContent('6');
     // ADR-0366：超過 1 小時沒操作而收回的卡
-    expect(screen.getByTestId('approval-stats-outcome')).toHaveTextContent('沒操作而收回');
+    expect(screen.getByTestId('approval-stats-outcome')).toHaveTextContent('沒人在場而收回');
+    expect(screen.getByTestId('approval-stats-outcome')).toHaveTextContent('情況變了而作廢');
   });
 
   it('切 30 天重讀；新數字回來前整塊還在、說明還是舊的數字', () => {

@@ -69,7 +69,7 @@ class TurnPresence:
     """
 
     last_action_at: float
-    left: bool = False  # 按了「我先離開」：立刻降級（C4 才會設成 True；這裡只會清掉）
+    left: bool = False  # 按了「我先離開」：立刻降級（``note_owner_left`` 設成 True，C4）
     touches: int = 0  # 每記一次加 1；前端用來分辨接回串流時重播的舊事件
 
     def __copy__(self) -> "TurnPresence":

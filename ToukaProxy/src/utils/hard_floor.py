@@ -122,7 +122,8 @@ _PREFIX_VALUE_OPTIONS: Final = {
     for name, options in {
         "sudo": "-u -g -h -p -C -D -r -t -U -T --user --group --host --prompt --chdir",
         "doas": "-u -C",
-        "env": "-u -C -S --unset --chdir --split-string",
+        "env": "-u -C -S -a --unset --chdir --split-string --argv0",
+        "exec": "-a",
         "nice": "-n --adjustment",
         "ionice": "-c -n -p -P -u --class --classdata",
         "stdbuf": "-i -o -e --input --output --error",
@@ -132,7 +133,7 @@ _PREFIX_VALUE_OPTIONS: Final = {
     }.items()
 }
 _PREFIX_WORDS: Final = frozenset(
-    {*_PREFIX_VALUE_OPTIONS, *_PS_WORDS, "nohup", "exec", "command", "busybox", "setsid"}
+    {*_PREFIX_VALUE_OPTIONS, *_PS_WORDS, "nohup", "command", "busybox", "setsid"}
     | {"chrt", "taskset", "builtin"}
 )
 _HEDGES: Final = 2  # 帶值選項後面的字也當指令試，每段最多試幾次（ADR-0341）
@@ -178,7 +179,10 @@ _COPY_WORDS: Final = frozenset({"cp", "scp", "rsync", "copy-item", "cpi", "xcopy
 _DATA_PARTS: Final = frozenset({"data", "soul", "legacy"})
 # hooks.json：http hook 的標頭照字面存，可能有權杖（ADR-0292），讀和寫都算金鑰
 _SECRET_FILES: Final = frozenset({"users.json", "connections.json", "hooks.json"})
-_ENV_SAMPLES: Final = (".env", ".env.local", ".env.development", ".env.production")
+_ENV_SAMPLES: Final = frozenset(
+    {".env", ".env.local", ".env.development", ".env.production"}
+    | {".env.dev", ".env.test", ".env.staging", ".env.prod"}
+)
 # 心跳存 heartbeat_token 的 config.json：awaken._resolve_config_file 的預設位置
 # ToukaHeartbeat/config.json，與 compose 掛進心跳容器的 ToukaHeartbeat/config/
 _HB: Final = "toukaheartbeat"
@@ -214,6 +218,7 @@ _HEREDOC_RE: Final = re.compile(  # 引號、跳脫、註解裡的 << 不算（�
     r"\\.|'[^']*(?:'|\Z)|\"(?:[^\"\\]|\\.)*(?:\"|\Z)|(?<![^\s;&|()])#[^\n]*"
     r"|(?<!<)<<(?!<)-?[ \t]*(['\"]?)([\w.-]+)\1(?![^\s;&|<>()])"
 )
+_OPAQUE_COMMANDS: Final = frozenset({"eval", "trap"})  # 參數本身就是要跑的指令文字
 _SHELL_RESERVED: Final = frozenset({"if", "then", "else", "elif", "do", "while", "until", "!", "{"})
 _F8_SHELLS: Final = _SHELL_WORDS | frozenset(
     {"dash", "ksh", "mksh", "ash", "fish", "csh", "busybox"}
@@ -316,7 +321,7 @@ def _command_candidates(segment: str) -> list[list[str]]:
 
 
 def _candidates(tokens: list[str]) -> list[list[str]]:
-    """去掉 VAR=x 與 sudo／timeout 等前綴（連同參數），回可能的指令開頭。
+    """去掉 VAR=x、保留字（``do``、``then``）與 sudo／timeout 等前綴（連同參數），回可能的指令開頭。
 
     帶值選項後面那個字照「是值」往下找，前 ``_HEDGES`` 個也當指令試（選項表可能不準）。照（位置、
     前綴指令、前一個是不是帶值選項）記住走過的地方：一長串前綴也是線性時間、不遞迴（原本兩種
@@ -343,7 +348,7 @@ def _candidates(tokens: list[str]) -> list[list[str]]:
             if not maybe or hedges > 0:
                 todo.append((i, "", False))
                 hedges -= maybe
-        elif "=" in token and not token.startswith("-"):
+        elif ("=" in token and not token.startswith("-")) or token in _SHELL_RESERVED:
             todo.append((i + 1, "", False))
         else:
             flags = flags or _flag_positions(tokens)
@@ -760,12 +765,13 @@ def is_secret_path(parts: Sequence[str]) -> bool:
 
 
 def may_match_secret(pattern: Sequence[str]) -> bool:
-    """帶萬用字元的路徑（段落）會不會比對到金鑰檔（只看不改的指令，ADR-0371）；寧可多算.
+    """路徑（段落，可帶萬用字元）會不會比對到金鑰檔或放金鑰的資料夾（ADR-0371）；寧可多算.
 
-    ``.env.<任何字>`` 列不完，只拿常見的幾個比。
+    空的一段與 ``.`` 不算一段（``a/./b``、``a//b``）。``.env.<任何字>`` 列不完，只拿常見的幾個比。
     """
-    folded = [folded_name(part) for part in pattern]
-    tails = (*((name,) for name in (*_ENV_SAMPLES, *_SECRET_FILES)), *_SECRET_TAILS)
+    folded = [name for name in map(folded_name, pattern) if name]
+    names = ((name,) for name in (*_ENV_SAMPLES, *_SECRET_FILES))
+    tails = (*names, *_SECRET_TAILS, *_SECRET_DIR_TAILS)
     return any(
         len(folded) >= len(tail) and all(map(fnmatch.fnmatchcase, tail, folded[-len(tail) :]))
         for tail in tails
@@ -779,15 +785,22 @@ def _chain(command: str) -> list[list[str]] | None:
 
 
 def hides_command_word(command: str, depth: int = 0) -> bool:
-    """有一句的指令字是變數（``G=git; $G push``），或拆不了（C5 放寬時照舊升級，ADR-0371）.
+    """有一句看不出要跑什麼，或拆不了（C5 放寬時照舊升級，ADR-0371）.
 
-    底線 F8 不追變數（ADR-0341），所以串接裡看不出要跑什麼的照舊要人按。前綴、包裝與內嵌指令也看。
+    底線 F8 不追變數（ADR-0341），所以這幾種照舊要人按：指令字是變數（``G=git; $G push``）、前綴指令
+    （``time``、``exec -a x``…）後面有變數、``eval``／``trap``、從標準輸入讀指令的 shell
+    （``… | sh``）。包裝與內嵌指令也看。
     """
     statements = _chain(command)
     if statements is None or depth > _F8_DEPTH:
         return True
+    for words in ([t for t in _after_reserved(s) if "=" not in t] for s in statements):
+        if words and _command_name(words[0]) in _PREFIX_WORDS and "$" in "".join(words[1:]):
+            return True
     found = [c for s in statements for c in _f8_candidates(s)]
     found += [w for c in found for w in _f8_wrapped(c)]
+    if any(c[0] in _OPAQUE_COMMANDS or _reads_stdin(c) for c in found):
+        return True
     # 名字裡有空白的是 bash -c 後面那一整段，留給下面拆開看（echo $X 不算）
     return any("$" in c[0] and len(c[0].split()) == 1 for c in found) or any(
         hides_command_word(t, depth + 1) for s in statements for t in _inline_commands(s)
@@ -925,7 +938,7 @@ def _executed_text(text: str) -> str:
 
 
 def _inline_commands(tokens: list[str]) -> list[str]:
-    """交給 shell 執行的指令字串（``bash -lc``、``cmd /c``、``env -S``；``grep -c`` 不算）。"""
+    """交給 shell 跑的指令字串（``bash -lc``、``cmd /c``、``env -S``；``grep -c`` 不算），去重。"""
     found, owner = [], ""
     for i, token in enumerate(tokens):
         name = _command_name(token)
@@ -933,7 +946,7 @@ def _inline_commands(tokens: list[str]) -> list[str]:
             owner = name
         elif value := _inline_value(owner, token, tokens[i + 1 : i + 1 + _F8_SCAN_MAX]):
             found.append(value)
-    return found
+    return list(dict.fromkeys(found))  # ``-c -c -c x`` 每個都指到 x：不去重，三層就乘成幾千次
 
 
 def _inline_value(owner: str, token: str, following: list[str]) -> str:

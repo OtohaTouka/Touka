@@ -9,7 +9,8 @@ Gate-2 全家族（原生／memory／MCP／終端）共用的同步 HITL 通道�
   該通道＝Sumi 診斷的 ui_unavailable 根因）。
 - **解算面**：人類以 ``POST /v1/tools/approve|reject/{exec_id}`` 解算（is_human 硬性
   要求——agent token 不可自批；admin 或 agent/session 擁有者）。
-- **逾時**：``wait`` 逾時自動視同拒絕（fail-closed）。
+- **逾時**：``wait`` 逾時自動視同拒絕（fail-closed）。有人在場的網頁那一輪的卡可以登記成長等
+  （``claim_long_wait``，C4，ADR-0370）：不設時限，只在解算時結束；每段對話與全系統有上限，超過的照舊。
 - **作用域**：行程內、重啟即清（與 terminal 審批同語意）；headless（無互動串流）
   由各 broker fail-closed 拒絕（H1 錨「未決不執行」永遠成立）。
 """
@@ -19,7 +20,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any, Final, Literal
 
 from src.utils.time_utils import get_current_epoch
 
@@ -28,6 +29,10 @@ logger = logging.getLogger(__name__)
 # 與 terminal 審批同量級：總等待 180s（terminal 為 60s×3 重推；聊天卡片常駐不需重推）
 DEFAULT_TIMEOUT_S = 180.0
 MAX_PENDING = 50  # M2 同款：防審批洪水撐爆記憶體
+# 同時在長等的卡（C4）：平行的工具呼叫各跳一張，一段對話與全系統各有上限，超過的照舊逾時；
+# 開很多段對話也佔不滿全域的格子，別人的卡還排得進來
+MAX_LONG_WAIT_CARDS_PER_SESSION: Final = 8
+MAX_LONG_WAIT_CARDS: Final = 25
 
 ApprovalDecision = Literal["accepted", "declined", "cancelled"]
 # 解算結果 → 呼叫端看到的審批結果
@@ -58,6 +63,7 @@ class PendingApproval:
     decision: ApprovalDecision | None = None
     response_payload: dict[str, Any] | None = None
     resolver_id: str | None = None
+    long_wait: bool = False  # 等到人回來（C4）：不設時限
 
 
 @dataclass(frozen=True)
@@ -116,6 +122,34 @@ class ApprovalService:
             )
             return True
 
+    async def claim_long_wait(self, exec_id: str) -> bool:
+        """C4：這張卡改成等到人回來（不設時限）.
+
+        沒有這張卡、已解算、沒有對話，或這段對話、全系統已有上限張在長等時回 False，照舊逾時。
+        在登記的鎖裡數：平行跳的卡不會同時過關。
+        """
+        async with self._lock:
+            pending = self._pending.get(exec_id)
+            if pending is None or pending.decision is not None or not pending.session_id:
+                return False
+            waiting = [
+                other.session_id
+                for other in self._pending.values()
+                if other.long_wait and other.decision is None
+            ]
+            here = waiting.count(pending.session_id)
+            if here >= MAX_LONG_WAIT_CARDS_PER_SESSION or len(waiting) >= MAX_LONG_WAIT_CARDS:
+                logger.warning(
+                    "⏳ [Approval] %d cards already wait for the owner (%d in this conversation); "
+                    "%s keeps the usual timeout.",
+                    len(waiting),
+                    here,
+                    exec_id,
+                )
+                return False
+            pending.long_wait = True
+            return True
+
     def get(self, exec_id: str) -> PendingApproval | None:
         """查一筆待決審批（供端點做所有權檢查；已解算/不存在 → None）。"""
         pending = self._pending.get(exec_id)
@@ -160,15 +194,16 @@ class ApprovalService:
         exec_id: str,
         timeout_s: float | None = None,
     ) -> ApprovalResolution:
-        """等待結構化 interaction；逾時 fail-closed，取消會清除 pending。"""
+        """等待結構化 interaction；逾時 fail-closed，取消會清除 pending。長等的卡不設時限（C4）。"""
         pending = self._pending.get(exec_id)
         if pending is None:  # 已經收掉或從沒登記：不執行，但不是使用者拒絕（ADR-0318）
             return ApprovalResolution(decision="cancelled")
+        if pending.long_wait:
+            timeout = None
+        else:
+            timeout = timeout_s if timeout_s is not None else DEFAULT_TIMEOUT_S
         try:
-            await asyncio.wait_for(
-                pending.event.wait(),
-                timeout=timeout_s if timeout_s is not None else DEFAULT_TIMEOUT_S,
-            )
+            await asyncio.wait_for(pending.event.wait(), timeout=timeout)
         except TimeoutError:
             logger.warning(
                 "⏰ [Approval] %s timed out (tool=%s) — auto-rejecting (fail-closed).",
