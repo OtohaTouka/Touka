@@ -33,9 +33,10 @@
    - 沒寫原因的（YOLO 沒人在場的危險 MCP、使用者電腦上的指令：這兩種不會跳網頁的卡）落 `other`。
    - 統計檔多第 10 欄 `detail`，只寫在 `reason` 是 `human_only` 的工具卡；端點多 `by_human_only_detail`。互審驗證指令卡不分原因（要動指令分類的回傳與互審的介面，這次不做），升級前寫的卡也沒有原因，所以細分的加總可能比 `by_reason` 的 `human_only` 少。
    - 舊的 9 欄檔（表頭與列）照讀，缺的那一欄當空的；新舊表頭混在同一個檔、輪替留下的舊 `.1` 都一樣。退回第二批之前的版本時，10 欄的列（含新表頭）會被當成壞列略過並計數，不會壞掉。
-10. **舊終端通道的拒絕另外記**：`execute_command` 走舊通道（YOLO 的串接字元升級、Manual 的直接呼叫）而沒有人能核准時，記一列 `kind=block`（碼放在結局那一欄）：`yolo_chained`（YOLO 下會走到這裡的一定是串接升級，C5）、`no_approval_channel`、`legacy_unisolated`（隔離層級 none）。block 不算進卡數、每天的卡數與工具排行；端點多 `blocks_by_code`。
+10. **舊終端通道的拒絕另外記**：`execute_command` 走舊通道而沒有人能核准時（三種來源：YOLO 的串接字元升級，有人在場、子代理、心跳、派工都一樣；Manual 沒人在場的心跳、子代理、派工，執行器的 `_unattended_denial` 對 Manual 不送審的終端指令放行給舊通道；以及不經執行器的直接呼叫。Manual 有人在場的網頁對話在執行器就先跳卡，核准後不走到這裡），記一列 `kind=block`（碼放在結局那一欄）：`yolo_chained`（YOLO 下會走到這裡的一定是串接升級，C5）、`no_approval_channel`、`legacy_unisolated`（隔離層級 none）。block 不算進卡數、每天的卡數與工具排行；端點多 `blocks_by_code`。
    - 舊通道的「核准」仍然不算（決定 4 的背景終端照列，畫面改寫成「舊終端通道的核准（被擋的另外算）」）；已經回 `approval_pending` 之後的拒絕（排隊滿、訂閱者斷線、逾時）也不算。
-   - 不算進來的被擋還有：互審驗證指令在沒人在場時直接回 `AWAITING_HUMAN_APPROVAL`、執行器在沒人在場時直接拒絕的只有人能核准與要問人的動作（`_unattended_denial`）。C 段只放寬有人在場的情況，所以基準只看有人在場的那一半；D 段（沒人在場）開工前再決定要不要補。
+   - 不算進來的被擋還有：互審驗證指令在沒人在場時直接回 `AWAITING_HUMAN_APPROVAL`、執行器在沒人在場時直接拒絕的只有人能核准與要問人的動作（`_unattended_denial`）。這兩種擋法這次不記，D 段（沒人在場）開工前再決定要不要補。
+   - **block 沒有分有人在場和沒人在場**：`yolo_chained` 混著有人在場的對話與子代理、心跳、派工的串接指令，`no_approval_channel` 幾乎全是 Manual 沒人在場的心跳、子代理、派工。C 段只放寬有人在場的情況，所以 C 段合併後這兩個碼不會整個歸零，沒人在場的那部分照樣會記；比較前後時要把這點算進去，不能拿碼的總數當「有人在場被擋」的次數。所謂基準，有人在場的部分看卡（`reason`、`by_human_only_detail`），block 只看得出舊通道整體被擋了多少。要分開的話，候選做法是 block 列多記一個「是否有人在場」的欄位（本 PR 不做）。
    - 舊通道的拒絕都移到廣播 `bash_start` 之前：沒跑的指令不出現在畫面上。說法改成「這一輪沒有核准卡」，不再叫人去開 ToukaUI（網頁聊天沒有那個通道）；YOLO 串接另外說明是串接要人核准。`reason` 照舊是 `ui_unavailable`、`isolation_unavailable`。給代理人的建議照舊（`blocked_call_suggestion`），不教它把指令拆開繞過。
    - `execute_command` 的說明補一句：Auto 下有 `$`、寫進檔案的 `>`、反引號、eval 時只有人能核准，寫檔用 write、長指令用 background。
 

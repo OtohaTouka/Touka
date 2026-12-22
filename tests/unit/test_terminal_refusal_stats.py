@@ -68,6 +68,8 @@ async def _run(command: str, mode: str, ctx: dict[str, Any]) -> dict[str, Any]:
         ("mkdir thing", "Manual", _HEADLESS, "no_approval_channel"),
         ("mkdir thing", "Manual", _PRESENT, "no_approval_channel"),
         ("mkdir thing", "Manual", _SUBAGENT, "no_approval_channel"),
+        # 串接字元只在 YOLO 下算串接升級：Manual 沒人在場的串接指令仍是沒有人能核准
+        (_CHAINED, "Manual", _HEADLESS, "no_approval_channel"),
     ],
 )
 async def test_refusals_are_counted_and_not_broadcast(
