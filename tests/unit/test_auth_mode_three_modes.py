@@ -226,7 +226,7 @@ def test_split_kinds_keep_the_same_scope(command: str):
         ("pytest 2> err.txt", "write_redirect"),
         # 12/22 試用第 3、6 則
         ("cat > make_chart.py <<'EOF'\nprint(1)\nEOF", "write_redirect"),
-        ("python run.py > /tmp/x 2>&1 & PID=$!; kill $PID", "variable"),
+        ("python run.py > out.log 2>&1 & PID=$!; kill $PID", "variable"),
         # 好幾種同時出現時取最強的：eval ＞ 替換 ＞ 變數 ＞ 寫檔
         ("eval `x` $Y > f", "eval"),
         ("echo `x` $Y > f", "substitution"),
