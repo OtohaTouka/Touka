@@ -1813,7 +1813,7 @@
       "honesty_warning": "誠實度警報：提到了過去或檔案內容，卻沒有實際查閱。",
       "review_grant_created": "審查員記下了以後不用再問的事：{{scope}}",
       "review_grant_revoked": "審查員取消了一筆授權：{{scope}}",
-      "context_trimmed": "已清掉較早的 {{cleared}} 個工具結果，騰出空間讓這一輪繼續做。",
+      "context_trimmed": "已清掉較早的 {{count}} 個工具結果，騰出空間讓這一輪繼續做。",
       "review_grant_quote": "依據的原話：「{{quote}}」",
       "review_grant_cut": "（後面還有）",
       "review_grant_open": "看完整原話或刪除",

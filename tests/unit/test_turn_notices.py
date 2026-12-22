@@ -25,13 +25,16 @@ from src.utils.turn_notices import (
     MAX_NOTICE_CHARS,
     MAX_NOTICES_PER_NODE,
     NOTICE_APPROVAL_BLOCKED,
+    NOTICE_CONTEXT_TRIMMED,
     NOTICE_HOOK_DENIED,
     NOTICE_KINDS,
     NOTICE_TOOL_BLOCKED,
     NOTICE_TOOL_EXCEPTION,
     NOTICE_TOOL_FAILED,
     NOTICE_TOOL_FINISHED,
+    REPLACED_NOTICE_KINDS,
     TURN_NOTICE_EVENT,
+    add_notice,
     strip_legacy_log_lines,
     tool_exception_notice,
     turn_notice_event,
@@ -95,6 +98,23 @@ def test_event_name_kinds_and_caps_are_identical_to_the_frontend() -> None:
     assert _frontend_number("MAX_NOTICES_PER_NODE") == MAX_NOTICES_PER_NODE
     assert _frontend_number("MAX_NOTICE_CHARS") == MAX_NOTICE_CHARS
     assert _frontend_number("LEGACY_LOG_MAX_MIDDLE") == LEGACY_LOG_MAX_MIDDLE
+    assert re.findall(r"'([^']*)'", _frontend_list("REPLACED_NOTICE_KINDS")) == list(
+        REPLACED_NOTICE_KINDS
+    )
+
+
+def test_a_later_trimmed_notice_replaces_the_earlier_one() -> None:
+    """一輪裡清很多次只留一則（ADR-0366）：後一則帶總數，蓋掉前一則、位置不變，滿了也更新."""
+    first = {"kind": NOTICE_CONTEXT_TRIMMED, "params": {"count": 1}}
+    later = {"kind": NOTICE_CONTEXT_TRIMMED, "params": {"count": 3}}
+    timing = {"kind": NOTICE_TOOL_FINISHED, "params": {"tool": "read"}}
+    notices = [first, timing]
+    add_notice(notices, later)
+    assert notices == [later, timing]
+    full = [first] + [timing] * (MAX_NOTICES_PER_NODE - 1)
+    add_notice(full, later)
+    assert full[0] == later and len(full) == MAX_NOTICES_PER_NODE
+    assert REPLACED_NOTICE_KINDS == (NOTICE_CONTEXT_TRIMMED,)
 
 
 def test_legacy_log_line_patterns_are_identical_to_the_frontend() -> None:
@@ -214,4 +234,6 @@ def test_every_notice_kind_has_a_screen_text_in_both_languages() -> None:
     for language in ("en", "zh-TW"):
         catalog = json.loads((locales / language / "translation.json").read_text(encoding="utf-8"))
         texts = catalog["chat"]["turn_notice"]
-        assert set(NOTICE_KINDS) <= set(texts), language
+        # i18next 複數鍵（``kind_one``／``kind_other``）也算有（英文的 context_trimmed）
+        shown = set(texts) | {key.removesuffix("_other") for key in texts if key.endswith("_other")}
+        assert set(NOTICE_KINDS) <= shown, language

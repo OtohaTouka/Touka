@@ -88,6 +88,23 @@ describe('a full list of notices', () => {
   });
 });
 
+describe('clearing earlier tool results many times in one turn (ADR-0366)', () => {
+  it('keeps one notice: a later one replaces the earlier in place, even when the list is full', () => {
+    const start: TreeHistory = {
+      messages: { reply: { id: 'reply', role: 'assistant', content: '', parentId: null, childrenIds: [] } },
+      currentId: 'reply',
+    };
+    const events = [notice('context_trimmed', { count: 1 }), notice('tool_finished', { tool: 'read' }), notice('context_trimmed', { count: 3 })];
+    const notices = events.reduce((tree, event) => applyEventToTree(tree, 'reply', event), start).messages.reply.notices;
+    expect(notices).toEqual([{ kind: 'context_trimmed', params: { count: 3 } }, { kind: 'tool_finished', params: { tool: 'read' } }]);
+    const full = [notice('context_trimmed', { count: 1 }), ...Array.from({ length: MAX_NOTICES_PER_NODE - 1 }, () => notice('tool_finished', { tool: 'read' })),
+      notice('context_trimmed', { count: 2 })];
+    const kept = full.reduce((tree, event) => applyEventToTree(tree, 'reply', event), start).messages.reply.notices ?? [];
+    expect(kept).toHaveLength(MAX_NOTICES_PER_NODE);
+    expect(kept[0]).toEqual({ kind: 'context_trimmed', params: { count: 2 } });
+  });
+});
+
 describe('turn_notice passes the SSE event whitelist', () => {
   const fetchMock = vi.fn();
   beforeEach(() => {

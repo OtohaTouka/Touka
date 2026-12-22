@@ -112,7 +112,7 @@ class ResultSlots:
 
     def clear(self, keep_last: int) -> int:
         """最新的 ``keep_last`` 個以外、還沒清的可清結果換成一句話；回清了幾個."""
-        end = len(self._puts) - keep_last
+        end = max(len(self._puts) - keep_last, 0)  # 要留的比登記的多就全部留著（同 ContextRoom）
         puts = [put for put in self._puts[self._cleared:end] if put is not None]
         for put in puts:
             put(CLEARED_RESULT_NOTE)

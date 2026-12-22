@@ -750,3 +750,16 @@ async def test_responses_clearing_keeps_the_image_list():
     first = state.kwargs["input"][0]["output"]
     assert first[0] == {"type": "input_text", "text": CLEARED_RESULT_NOTE}
     assert first[1]["type"] == "input_image"  # 圖由 SentImages 管
+
+
+@pytest.mark.parametrize("kind", _ALL_ADAPTERS, ids=_ADAPTER_IDS)
+async def test_keeping_more_than_were_added_clears_nothing(kind: type):
+    """要留的比登記的多（例如 B4 換掉歷史後）：全部留著，不能被負數切片清掉最舊的."""
+    adapter = kind()
+    state = await _clearing_state(adapter)
+    for mark in ("FIRST", "SECOND", "THIRD"):
+        await adapter.append_tool_results(state, [_big_result(mark)])
+    before = json.dumps(_sent(adapter, state), ensure_ascii=False)
+    assert adapter.clear_old_tool_results(state, 5) == 0
+    assert json.dumps(_sent(adapter, state), ensure_ascii=False) == before
+    assert adapter.clear_old_tool_results(state, 1) == 2  # 之後照常清
