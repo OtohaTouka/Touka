@@ -37,7 +37,7 @@ from memory_server.utils.no_follow import ZoneLinkRefusedError
 from memory_server.utils.zone_paths import HandoffKind, ZoneSegmentError
 
 from src.services import destructive_ops
-from src.services.approval_flow import CARD_UNSHOWABLE
+from src.services.approval_flow import CARD_STALE, CARD_UNSHOWABLE
 from src.services.auto_reviewer import CODE_STOPPED
 from src.services.evolution_security import EvolutionPathGuard
 from src.services.execution_broker import spawn_exec
@@ -116,8 +116,16 @@ AGENT_BUSY = "not run: this agent is being reset or deleted"  # ADR-0293 R11
 CARD_UNSHOWABLE_COMMAND = (  # ADR-0346：人在場，但卡片畫不出 shell 的讀法，沒有問人
     "the approval card cannot show this command the way the shell reads it"
 )
+CARD_STALE_COMMAND = (  # C4：人按了核准，但等卡期間專案、隔離或政策變了，什麼都沒執行
+    "the project, the isolation or the policy changed while the card was waiting, so the "
+    "approval no longer matches what the card showed"
+)
 # 審批卡的結果（核准以外）對到的理由；其他（逾時、佇列滿、取消）都是沒等到人的決定
-_VERDICT_REASONS = {"rejected": REJECTED_BY_HUMAN, CARD_UNSHOWABLE: CARD_UNSHOWABLE_COMMAND}
+_VERDICT_REASONS = {
+    "rejected": REJECTED_BY_HUMAN,
+    CARD_UNSHOWABLE: CARD_UNSHOWABLE_COMMAND,
+    CARD_STALE: CARD_STALE_COMMAND,
+}
 
 # no-op 假考卷：整條等於／或以這些前綴開頭（正規化小寫後比對）。
 _NOOP_EXACT = frozenset({"true", ":", "exit 0"})
@@ -143,6 +151,33 @@ def _noop_reason(cmd: str) -> str | None:
     if any(normalized.startswith(p) for p in _NOOP_PREFIXES):
         return f"no-op command rejected: '{cmd.strip()}'"
     return None
+
+
+# 要問人的政策結果；ALLOW 直接放行，其他（DENY、未知）一律拒絕
+_ASKS_HUMAN = frozenset({"CONFIRM", "HUMAN_ONLY", "REVIEW"})
+
+
+def _denied_by_policy(strategy: str | None) -> str:
+    return f"denied by command policy ({strategy or 'unknown'})"
+
+
+async def _command_strategy(
+    cmd: str, identity: AgentIdentity, project_root: Path | None, level: str, *, attended: bool
+) -> str | None:
+    """這條指令現在的政策結果；專用空間拒絕時是 ``NO_ISOLATED_ENVIRONMENT``."""
+    decision = await command_decision(identity, project_root, attended=attended)
+    if decision.refused:
+        return NO_ISOLATED_ENVIRONMENT
+    return permission_service.classify_command(cmd, identity, level, isolation=decision.level)
+
+
+def _voided(now: str | None, asked: str) -> str | None:
+    """人核准之後重判（C4）：比問人時嚴就回不執行的理由；沒變嚴回 None."""
+    if now == NO_ISOLATED_ENVIRONMENT:
+        return now
+    if now == "HUMAN_ONLY" and asked != now:
+        return CARD_STALE_COMMAND
+    return None if now == "ALLOW" or now in _ASKS_HUMAN else _denied_by_policy(now)
 
 
 def _not_attended() -> bool:
@@ -173,17 +208,19 @@ def policy_command_gate(
     在場與模式每一條指令重算（ADR-0366）：``still_attended`` 不成立時當成沒有 approver（沒給＝
     沒人在場，忘了傳不會放寬）；``mode`` 給降級後封頂的模式，沒給用 ``auth_level``。審查員用
     在場的標準放行、放行時已降級的，照沒人在場收掉（和執行器的終端一樣）。
+    人核准之後再判一次（C4，ADR-0370）：等卡期間黑名單可能重新載入過，變成拒絕或新
+    變成「只有人能核准」就不執行；只看變嚴。
     """
+
+    async def _judge(cmd: str, attended: bool) -> str | None:
+        level = mode() if mode is not None else auth_level
+        return await _command_strategy(cmd, identity, project_root, level, attended=attended)
 
     async def _gate(cmd: str) -> str | None:
         attended = approver is not None and still_attended()
-        level = mode() if mode is not None else auth_level
-        decision = await command_decision(identity, project_root, attended=attended)
-        if decision.refused:
-            return NO_ISOLATED_ENVIRONMENT
-        strategy = permission_service.classify_command(
-            cmd, identity, level, isolation=decision.level
-        )
+        strategy = await _judge(cmd, attended)
+        if strategy == NO_ISOLATED_ENVIRONMENT:
+            return strategy
         if strategy == "ALLOW":
             return None
         review_reason: str | None = None
@@ -201,7 +238,7 @@ def policy_command_gate(
             review_code = outcome.code
         # HUMAN_ONLY（硬地板，ADR-0246）同樣逐條問人；approver 只能是人類審批卡，
         # 審查員核准（U2c-3）不得滿足 HUMAN_ONLY（HUMAN_ONLY 根本不送審）。
-        if strategy in ("CONFIRM", "HUMAN_ONLY", "REVIEW"):
+        if strategy in _ASKS_HUMAN:
             if approver is None or not attended:
                 return AWAITING_HUMAN_APPROVAL
             verdict = await approver(
@@ -211,11 +248,13 @@ def policy_command_gate(
                 review_code=review_code,
             )
             if verdict == "approved":
+                if (voided := _voided(await _judge(cmd, still_attended()), strategy)) is not None:
+                    return voided
                 if review_reason is not None and reviewer is not None:
                     reviewer.human_approved()  # 審查員轉人的卡被人核准：連續次數歸零（ADR-0354）
                 return None
             return _VERDICT_REASONS.get(verdict, NO_HUMAN_DECISION)
-        return f"denied by command policy ({strategy or 'unknown'})"
+        return _denied_by_policy(strategy)
 
     return _gate
 

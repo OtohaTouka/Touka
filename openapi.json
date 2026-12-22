@@ -17067,6 +17067,63 @@
         }
       }
     },
+    "/v1/ui/sessions/{session_id}/presence/leave": {
+      "post": {
+        "tags": [
+          "UI Interjections"
+        ],
+        "summary": "Leave For Now",
+        "description": "「我先離開」：這一輪立刻改用沒人在場的規則，等著的卡收回（C4，ADR-0370）.\n\n不重新計時、不送給模型、不寫資料庫，也不算插話或人又說了話。別人的串流回 403；\n``stream_id`` 不對或已結束回 404。等著的卡由等待迴圈看到降級後收回（ADR-0366）。",
+        "operationId": "leave_for_now_v1_ui_sessions__session_id__presence_leave_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "stream_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Stream Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresenceTouchResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/ui/sessions/{session_id}/interjections/{interjection_id}": {
       "delete": {
         "tags": [
@@ -17263,6 +17320,63 @@
         "summary": "Confirm Presence",
         "description": "「我還在」：這一輪的請求者本人重新計時（ADR-0366）。\n\n只做這件事：不送給模型、不寫資料庫、不進插話佇列，也不算人又說了話（ADR-0356）。\n別人的串流回 403；``stream_id`` 不對或已結束回 404。",
         "operationId": "confirm_presence_ui_sessions__session_id__presence_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "stream_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Stream Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresenceTouchResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/sessions/{session_id}/presence/leave": {
+      "post": {
+        "tags": [
+          "UI Interjections"
+        ],
+        "summary": "Leave For Now",
+        "description": "「我先離開」：這一輪立刻改用沒人在場的規則，等著的卡收回（C4，ADR-0370）.\n\n不重新計時、不送給模型、不寫資料庫，也不算插話或人又說了話。別人的串流回 403；\n``stream_id`` 不對或已結束回 404。等著的卡由等待迴圈看到降級後收回（ADR-0366）。",
+        "operationId": "leave_for_now_ui_sessions__session_id__presence_leave_post",
         "security": [
           {
             "HTTPBearer": []
@@ -23720,6 +23834,9 @@
           },
           "auto_review": {
             "$ref": "#/components/schemas/AutoReviewConfig"
+          },
+          "relaxations": {
+            "$ref": "#/components/schemas/RelaxationsConfig"
           }
         },
         "type": "object",
@@ -24467,6 +24584,7 @@
               "isolation_unacknowledged",
               "isolation_incomplete",
               "lapsed",
+              "card_stale",
               "abandoned",
               "other"
             ],
@@ -32265,6 +32383,19 @@
         ],
         "title": "RecoveryCodesResult",
         "description": "新的 10 組恢復碼（只給這一次）。"
+      },
+      "RelaxationsConfig": {
+        "properties": {
+          "card_waits_for_owner": {
+            "type": "boolean",
+            "title": "Card Waits For Owner",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "RelaxationsConfig",
+        "description": "放寬類的開關（第二批 C 段，ADR-0370）：每一欄一個，全部同一條規則.\n\n值不是剛好 true 就是關，沒寫的欄位用預設（開），不認得的鍵算寫壞。加一項只要加一個欄位。\n只有人類管理員能改；關掉就回到原本的行為。這是收緊用的開關，不能放寬底線（禁令 64 ①）。"
       },
       "ResetRetained": {
         "properties": {
