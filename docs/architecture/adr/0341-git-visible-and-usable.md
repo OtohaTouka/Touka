@@ -350,4 +350,4 @@
 
 ## 2026-12-22 修訂（[ADR-0366](0366-presence-lapse.md)）
 
-- git 寫入的在場改看 `attended_now`：降級後照沒人在場的層級。
+- git 寫入的在場改看 `attended_now`：降級後照沒人在場的層級，回 `presence_lapsed`；審查員放行之後才降級的也不 commit。

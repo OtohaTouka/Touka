@@ -914,7 +914,8 @@ repo 是代理人寫得到的：讀取一律在 proxy 內用純 Python 讀 `.git
 
 - `utils/presence.PRESENCE_LAPSE_SECONDS`（3600，程式常數，設定檔改不到）與 `TurnPresence`（這一輪的時鐘，只由伺服器寫；複製回傳自己）。降級的判斷只經 `presence_lapsed`／`attended_now`／`turn_lapsed`，YOLO 封頂只經 `effective_auth_level`；`now` 由呼叫端用 `get_current_epoch()` 取。
 - 時鐘只由聊天端點建（`routers/proxy._apply_chat_request_context` 的 `TURN_PRESENCE`），子代理看 `PARENT_PRESENCE`；更新只經 `stream_buffer_service.note_owner_action`（請求者本人、這段對話、這一輪）。設 `resumable_stream` 的地方都要放時鐘（`tests/unit/test_presence_clock_security.py` 的 AST 守衛）。
-- 收回的卡的解算者只有 `approval_flow.LAPSED_RESOLVER`，結果是 `PRESENCE_LAPSED_VERDICT`（＝統計的 `lapsed`）；給模型的錯誤只經 `approval_flow.presence_lapsed_error`（`reason: presence_lapsed`）。
+- 收回的卡的解算者只有 `approval_flow.LAPSED_RESOLVER`，結果是 `PRESENCE_LAPSED_VERDICT`（＝統計的 `lapsed`）；給模型的錯誤只經 `approval_flow.presence_lapsed_error`（`reason: presence_lapsed`）；窄開關子代理的指令是 `parent_presence_lapsed`（`isolation/policy.py`、`tools/terminal.py`）。
+- 政策放行之後才降級的，執行前擋兩層：`ToolExecutor._clear_unless_stopped`（用在場標準審過的，不分工具）、`agent_command.command_scope`（專用空間的 executor grant 降成 `none`）。
 
 ### 4. 工具調用大一統 (Unified Tooling SSOT)
 *   **調用模式**: 系統全面收攏為 **Command-Action Dispatcher** 模式。

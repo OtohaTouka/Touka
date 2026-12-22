@@ -114,4 +114,4 @@
 
 ## 2026-12-22 修訂（[ADR-0366](0366-presence-lapse.md)）
 
-- 窄開關派出時要 `attended_now`（派它的那一輪沒降級）；`commands_attended` 也要沒降級。還在跑的子代理看派它那一輪的同一個時鐘（`PARENT_PRESENCE`）：降級後新的終端指令被拒（`parent_presence_lapsed`），`get_command_result`、`stop_command` 照常；你一操作就恢復。
+- 窄開關派出時要 `attended_now`（派它的那一輪沒降級）；`commands_attended` 也要沒降級。還在跑的子代理看派它那一輪的同一個時鐘（`PARENT_PRESENCE`）：降級後新的終端指令被拒（`parent_presence_lapsed`），審查員放行之後才降級的那一條也不跑；`get_command_result`、`stop_command` 照常；你一操作就恢復。

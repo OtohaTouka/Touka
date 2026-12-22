@@ -6,11 +6,13 @@
 
 from __future__ import annotations
 
-import math
 from typing import Any
 
 from src.utils.presence import PRESENCE_LAPSE_SECONDS, TURN_PRESENCE, TurnPresence
 from src.utils.time_utils import get_current_epoch
+
+# 夠大的有限值（不用 ``math.inf``：倒數會寫進 JSON，``Infinity`` 不是合法的 JSON）
+_FAR_FUTURE = 1e12
 
 
 def fresh(*, idle: float = 0) -> TurnPresence:
@@ -23,7 +25,7 @@ def never_lapses() -> TurnPresence:
 
     跑全套時，收集到執行之間可能已經超過 1 小時，``fresh()`` 會變成已降級；這個永遠不降級。
     """
-    return TurnPresence(last_action_at=math.inf)
+    return TurnPresence(last_action_at=_FAR_FUTURE)
 
 
 def attended(ctx: Any, *, idle: float = 0) -> TurnPresence:
