@@ -25,6 +25,8 @@ import { applyInterjectionEvent } from "../chat/interjectionStore";
 import { rememberFailureDetail } from "../chat/failureDetailStore";
 import { applyTaskListEvent } from "../chat/taskListStore";
 import { TASK_LIST_EVENT } from "../chat/taskListEvent";
+import { PRESENCE_TOUCHED_EVENT, parsePresenceTouched } from "../chat/presence";
+import { applyPresenceTouch, clearPresence } from "../chat/presenceStore";
 import { INTERJECTION_EVENT_TYPES } from "../chat/interjections";
 import { getLinearMessages, migrateFlatToTree, MessageNode, TreeHistory } from "../tree_history";
 import { getSystemEpoch } from "../time_utils";
@@ -245,6 +247,13 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
         onAskUser?.(event as unknown as AskUserRequest);
         return;
       }
+      // ADR-0366：「在場」倒數只進倒數 store（不進對話樹）；舊的（重播）由 store 擋掉
+      if (event.type === PRESENCE_TOUCHED_EVENT) {
+        const touched = parsePresenceTouched(event);
+        const streamId = streamsRef.current[sessionId]?.started?.stream_id;
+        if (touched && streamId) applyPresenceTouch(sessionId, streamId, touched);
+        return;
+      }
       // ADR-0343 PR 4：任務清單事件只進清單 store（不進對話樹、不存進回覆）；不是這段對話的丟掉。
       // 做完時記下這一輪你的訊息（助理節點的 parent），停靠列在你下一則訊息之前才顯示做完的清單。
       if (event.type === TASK_LIST_EVENT) {
@@ -269,6 +278,7 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
       if (terminal && (!latest.started || terminal.stream_id !== latest.started.stream_id ||
           terminal.session_id !== sessionId || terminal.assistant_node_id !== latest.assistantMsgId ||
           terminal.user_parent_id !== latest.started.user_parent_id)) return;
+      clearPresence(sessionId);
       // 後端說這一輪失敗（模型回錯、例外）或被停止：標在回覆上，保存狀態另外算（ADR-0231、0318）
       const s = terminal?.generation === 'error'
         ? { ...latest, tree: markGenerationFailed(latest.tree, latest.assistantMsgId) }
@@ -290,6 +300,7 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
     const onError = async (err: unknown) => {
       const current = streamsRef.current[sessionId];
       if (!current || !ownsStream() || current.settling) return;
+      clearPresence(sessionId);
       const aborted = (err as { name?: string })?.name === "AbortError";
       // 別處停止了這個對話、這一則還沒開始串流（PROMPT_STOPPED，ADR-0292）：和自己按停止一樣
       // 當成中止，只顯示一次停止的提示。
@@ -454,6 +465,10 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
     }));
 
     const { onChunk, onThinking, onEvent, onDone, onError } = createStreamCallbacks(sessionId, controller);
+    // ADR-0366：先用狀態帶的倒數設起點，重播的舊事件（touch 較小）不會再把它設回去
+    if (typeof state.lapse_in_seconds === 'number' && typeof state.presence_touch === 'number') {
+      applyPresenceTouch(sessionId, state.stream_id, { lapseInSeconds: state.lapse_in_seconds, touch: state.presence_touch });
+    }
     // 從頭重播（前端記憶體已因重整丟失，需完整重建），之後跟流至終態
     void resumeChatStream(
       requestScope!.proxyOrigin, sessionId, -1,

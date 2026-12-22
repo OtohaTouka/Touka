@@ -33,7 +33,7 @@ from memory_server.utils.no_follow import LINK_REFUSED_MESSAGE, LinkRefusedError
 from memory_server.utils.zone_paths import HandoffKind, ZonePath, ZoneSegmentError
 from src.models.identity import AgentIdentity  # noqa: TC001, TC002
 from src.services import destructive_ops, tool_errors
-from src.services.approval_flow import window_unshowable
+from src.services.approval_flow import presence_lapsed_error, window_unshowable
 from src.services.approval_stats import approval_stats, skip_for
 from src.services.command_output_store import (
     SAVE_OUTPUT_NOT_BOOL,
@@ -95,8 +95,10 @@ from src.utils.presence import (
     PARENT_TURN_ENDED,
     blocked_call_suggestion,
     commands_attended,
+    commands_lapsed,
     is_subagent_run,
     no_human_followup,
+    turn_lapsed,
 )
 from src.utils.time_utils import get_current_epoch
 from src.utils.tool_events import tool_stream_event
@@ -851,10 +853,12 @@ async def _approve_then_execute(
     marks: Mapping[str, Any],
     seconds: int,
     running: RunningCommand,
+    lapsed: Callable[[], bool],
 ) -> None:
     """背景任務：等待審批（沿用既有 request_approval），核准才執行並存結果。
 
     ``marks`` 是派它的那次執行的停止起點：等待時按了停止，申請收掉、指令不跑。
+    ``lapsed`` 說這一輪超過 1 小時沒操作（ADR-0366）：申請一樣收掉，之後誰按的核准都不算。
     """
     record = _ASYNC_RESULTS.get(exec_id)
     if record is None:  # 已被淘汰／重置
@@ -867,11 +871,16 @@ async def _approve_then_execute(
             exec_id,
             identity,
             f"{approval_window.shown(command, multiline=True)}\n# Stops after {seconds} seconds.",
-            stopped=lambda: request_stopped(marks),
+            stopped=lambda: request_stopped(marks) or lapsed(),
+            session_id=session_id,
         )
         if request_stopped(marks):  # 停止之後才按的核准不算
             record["status"] = "error"
             record["result"] = _not_run(command, CommandStoppedError())
+            return
+        if lapsed():  # 等核准時降級：別的管理員按的核准也不算（ADR-0366）
+            record["status"] = "error"
+            record["result"] = presence_lapsed_error("execute_command", {})
             return
         if not approved:
             record["status"] = "rejected"
@@ -1063,7 +1072,9 @@ async def execute_command(
     project_id = await session_project_id(ctx, session_id)
     project_root = await session_project_root(ctx, session_id)
     owner = call_owner(identity, ctx, session_id, project_id, project_root, since)
-    scope = await command_scope(identity, project_root, grant, attended=commands_attended(ctx))
+    # 在場在執行當下重算（ADR-0366）：沒經政策的直接呼叫，降級後專用空間的層級變 none
+    now = get_current_epoch()
+    scope = await command_scope(identity, project_root, grant, attended=commands_attended(ctx, now))
 
     # --- 🛡️ 統一安全政策核查 (SSOT Permission Gate) ---
     auth_level = kwargs.get("auth_level", "Manual")
@@ -1083,6 +1094,9 @@ async def execute_command(
     )
     human_approved = strategy in ("HUMAN_ONLY", "REVIEW") and preapproved
     if strategy not in RUNNABLE_STRATEGIES and not (human_approved or reviewer_approved):
+        if scope.grant.policy_level == "none" and commands_lapsed(ctx, now):
+            # 降級才變 none 的（ADR-0366）：說超過 1 小時沒操作，不說是危險指令
+            return presence_lapsed_error("execute_command", ctx)
         return tool_errors.build_tool_error(
             tool_errors.PERMISSION_DENIED,
             f"Command blocked by security policy (dangerous operation): {command}",
@@ -1127,7 +1141,8 @@ async def execute_command(
         }
         running = running_commands.add(owner)
         work = _approve_then_execute(
-            exec_id, command, env, identity, drive, session_id, scope, marks, seconds, running
+            exec_id, command, env, identity, drive, session_id, scope, marks, seconds, running,
+            lambda: turn_lapsed(ctx, get_current_epoch()),
         )
         _in_background(exec_id, record, running, work)
         return _pending_payload(

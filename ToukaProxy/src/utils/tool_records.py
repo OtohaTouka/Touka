@@ -85,6 +85,7 @@ _NOT_RUN = {
     "timeout": "沒有執行（核准逾時）",
     "isolation_unacknowledged": "沒有執行（隔離條件不符）",
     "isolation_incomplete": "沒有執行（隔離條件不符）",
+    "lapsed": "沒有執行（超過 1 小時沒有操作）",
 }
 _UNFINISHED = "沒有結果（這一輪先結束了）"
 _UNFINISHED_STATUSES = ("running", "awaiting_approval")

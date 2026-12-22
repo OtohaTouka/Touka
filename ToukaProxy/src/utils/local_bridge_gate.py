@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any, Final
 from src.models.identity import AgentIdentity
 from src.models.local_bridge import helper_runs_commands
 from src.utils.mcp_request_identity import GROUP_MEMBER_FLAG, is_group_model
-from src.utils.presence import is_human_present
+from src.utils.presence import is_human_present, turn_lapsed
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -56,14 +56,19 @@ def local_files_allowed(ctx: Any, *, request_model: str | None = None) -> bool:
 def local_files_availability(
     ctx: Any,
     *,
+    now: float,
     request_model: str | None,
     pairing: Any,
     online: bool,
     has_other_owner: Callable[[AgentIdentity, str], bool],
 ) -> str:
-    """列出工具（offered）、不列但告訴配對本人原因（offline）、什麼都不說（hidden）。"""
+    """列出工具（offered）、不列但告訴配對本人原因（offline）、什麼都不說（hidden）。
+
+    這一輪超過 1 小時沒操作（ADR-0366）時 hidden：降級後不碰使用者電腦上的檔案。
+    """
     if (
         pairing is None
+        or turn_lapsed(ctx, now)
         or not local_files_allowed(ctx, request_model=request_model)
         or ctx.get("human_principal_id") != pairing.human_id
         # 別人擁有的靈魂看得到自己的對話和記憶，讀進來的檔案就等於給了那個人

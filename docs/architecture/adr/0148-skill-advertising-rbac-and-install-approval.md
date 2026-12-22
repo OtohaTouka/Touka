@@ -99,3 +99,7 @@ Sumi/grok-4.5 診斷的「看得到用不了」第三例，以及 skill 安裝�
 - [ADR-0147](0147-soul-role-type-binding.md)（先修 B：souls→Owner 後 A1 只剩 Base/Guest）
 - [ADR-0066](0066-skill-system-anthropic-standard-migration.md)（技能 Pull 模式 dispatcher）
 - 診斷：平行調查（skill-advertising / skill-install-approval facets）
+
+## 2026-12-22 修訂（[ADR-0366](0366-presence-lapse.md)）
+
+- `_interactive` 改由執行器以 `attended_now` 給：降級後自帶審批的工具 headless fail-closed。等卡時才降級的，卡收回、回來後回 `presence_lapsed`。

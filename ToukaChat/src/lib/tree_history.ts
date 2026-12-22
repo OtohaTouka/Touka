@@ -33,7 +33,8 @@ export interface ToolStepApproval {
   risk?: string;                                    // read_only | safe | dangerous
   timeout?: number;                                 // 逾時秒數（倒數顯示用）
   // 解算結果（含逾時自動拒；isolation_* 是核准沒算數的兩種隔離結果，approval_flow 的 verdict）
-  decision?: 'approved' | 'rejected' | 'cancelled' | 'timeout' | 'isolation_unacknowledged' | 'isolation_incomplete';
+  // lapsed：超過 1 小時沒有操作而收回（ADR-0366）
+  decision?: 'approved' | 'rejected' | 'cancelled' | 'timeout' | 'isolation_unacknowledged' | 'isolation_incomplete' | 'lapsed';
   reviewReason?: string;                            // Auto 審查員轉人的理由（ADR-0246）
   reviewCode?: ReviewCode;                          // 審查員分類碼：卡上第一句依它寫（ADR-0355）
   hookReason?: string;                              // 管理員設定的 hook 要人確認（可為空字串，ADR-0292）

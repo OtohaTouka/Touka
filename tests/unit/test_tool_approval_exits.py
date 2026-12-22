@@ -28,6 +28,7 @@ from src.services.approval_service import ApprovalResolution, approval_service
 from src.services.auto_reviewer import AutoReviewer
 from src.services.hooks.tool_hooks import HOOK_DENIED_REASON, STOPPED_REASON
 from src.services.permission_service import permission_service
+from src.utils.presence import TURN_PRESENCE
 from src.utils.tool_events import TOOL_RESULT
 from src.utils.turn_notices import (
     NOTICE_APPROVAL_BLOCKED,
@@ -47,6 +48,7 @@ from tests.support.hook_wiring import (
     group,
     install_hooks,
 )
+from tests.support.presence import fresh
 from tests.support.review import REVIEW_ALLOW, CountingCompleter
 from tests.support.session_db import empty_session_db as empty_session_db
 
@@ -171,6 +173,7 @@ async def _run(
     }
     if setup.present:
         ctx["resumable_stream"] = True
+        ctx[TURN_PRESENCE] = fresh()
     queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
     denials: list[tuple[str | None, int]] = []
 

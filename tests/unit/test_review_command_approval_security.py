@@ -28,6 +28,9 @@ from src.services.approval_service import approval_service
 from src.services.review.budget import _reset_review_ledger
 from src.services.running_commands import TURN_MARK_KEY, running_commands, user_scope
 from src.tools import mission_tools as mt
+from src.utils.presence import TURN_PRESENCE
+
+from tests.support.presence import fresh
 
 _PY = sys.executable
 _VERIFY_ID = "call-r1:verify:1"
@@ -85,7 +88,8 @@ def _collector() -> tuple[list[dict[str, Any]], Any]:
 
 
 async def _review(identity: AgentIdentity, **extra: Any) -> str:
-    call = {"_ctx": None, **extra}
+    # 這一輪有人在場、剛操作過（ADR-0366：互審每條指令重算在場）；_interactive 決定有沒有 approver
+    call = {"_ctx": {"resumable_stream": True, TURN_PRESENCE: fresh()}, **extra}
     return str(
         await mt.mission_tools(action="request_review", task_id="t1", identity=identity, **call)
     )

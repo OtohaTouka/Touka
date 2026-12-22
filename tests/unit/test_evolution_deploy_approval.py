@@ -38,6 +38,9 @@ from src.services.permission_service import permission_service
 from src.services.tool_executor import _SELF_APPROVING_TOOLS, ToolExecutor
 from src.tools.builtin import evolution
 from src.tools.builtin.evolution import request_mcp_creation
+from src.utils.presence import TURN_PRESENCE
+
+from tests.support.presence import fresh
 
 _IDENTITY = AgentIdentity.for_role(agent_id="Evolver", role="Owner", is_human=False)
 
@@ -147,6 +150,7 @@ def _ctx(*, interactive: bool) -> dict[str, Any]:
     }
     if interactive:
         ctx["resumable_stream"] = True
+        ctx[TURN_PRESENCE] = fresh()
     return ctx
 
 

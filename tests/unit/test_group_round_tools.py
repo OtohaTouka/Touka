@@ -52,6 +52,10 @@ from src.utils.group_member_view import (
 from src.utils.local_bridge_gate import LOCAL_TURN_KEY, LocalTurn, local_files_allowed
 from src.utils.mcp_request_identity import is_group_model, user_scoped_mcp_allowed
 from src.utils.permission_grants import NameGrant
+from src.utils.presence import TURN_PRESENCE
+from src.utils.time_utils import get_current_epoch
+
+from tests.support.presence import fresh
 
 GROUP_NAMES = ["ToukaGroup", "toukagroup", "TOUKAGROUP"]
 _SOUL = AgentIdentity.for_role(agent_id="Bot", role="Owner")
@@ -95,15 +99,18 @@ def _foreground() -> PipelineContext:
     ctx = PipelineContext(identity=_SOUL, agent_id=_SOUL.agent_id)
     ctx["is_toukasoul"] = True
     ctx["resumable_stream"] = True
+    ctx[TURN_PRESENCE] = fresh()
     ctx["human_principal_id"] = "human-a"
     return ctx
 
 
 @pytest.mark.parametrize("model", GROUP_NAMES)
 def test_user_scoped_mcp_and_local_files_refuse_a_group_in_any_case(model: str) -> None:
-    assert user_scoped_mcp_allowed(_foreground()) is True
+    assert user_scoped_mcp_allowed(_foreground(), now=get_current_epoch()) is True
     assert local_files_allowed(_foreground()) is True
-    assert user_scoped_mcp_allowed(_foreground(), request_model=model) is False
+    assert user_scoped_mcp_allowed(
+        _foreground(), now=get_current_epoch(), request_model=model
+    ) is False
     assert local_files_allowed(_foreground(), request_model=model) is False
 
 
@@ -205,6 +212,7 @@ def _layer_ctx() -> PipelineContext:
     ctx = PipelineContext(identity=_SOUL, agent_id=_SOUL.agent_id)
     ctx["is_toukasoul"] = True
     ctx["resumable_stream"] = True
+    ctx[TURN_PRESENCE] = fresh()
     ctx["protocol_manager"] = _Protocols()
     ctx["memory_tools_schema"] = [dict(_MEMORY_TOOL)]
     return ctx

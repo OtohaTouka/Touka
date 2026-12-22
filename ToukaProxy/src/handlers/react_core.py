@@ -40,7 +40,7 @@ from src.services.interjection_queue import (
 )
 from src.services.models.model_rules import rules_for
 from src.services.permission_service import permission_service
-from src.services.rhythm_service import rhythm_service
+from src.services.rhythm_service import HEADLESS_FALLBACK_ROUNDS, rhythm_service
 from src.services.stream_buffer_service import stream_buffer_service
 from src.services.telemetry import (
     accumulate_token_usage,
@@ -51,6 +51,7 @@ from src.services.telemetry import (
 from src.services.tool_executor import ToolExecutor
 from src.services.tool_images import SentImages, ToolImages
 from src.utils.ask_user_stop import ask_user_stop_text
+from src.utils.presence import turn_lapsed
 from src.utils.progress_events import (
     generation_failure_event,
     react_slots_event,
@@ -64,6 +65,9 @@ from src.utils.turn_notices import (
     NOTICE_COST_EXHAUSTED,
     NOTICE_INTERRUPTED,
     NOTICE_MEMORY_HALLUCINATION,
+    NOTICE_PRESENCE_LAPSED,
+    NOTICE_PRESENCE_RESTORED,
+    NOTICE_PRESENCE_ROUNDS_EXHAUSTED,
     NOTICE_RECORD_IMITATION,
     NOTICE_REFUSAL,
     NOTICE_ROUNDS_EXHAUSTED,
@@ -96,6 +100,11 @@ _FINISH_REASONS = {"max_tokens": "length", "safety": "content_filter", "refusal"
 _SAFETY_NOTICE = "⚠️ 回應被廠商的安全過濾擋下。"
 _REFUSAL_NOTICE = "⚠️ 模型拒絕回答。"
 _INTERRUPTED_NOTICE = "⏹️ 已由使用者中斷。"
+# 「在場」降級與恢復（ADR-0366）：給擴充顯示的那一行，網頁照種類翻譯
+_PRESENCE_NOTICES = {
+    NOTICE_PRESENCE_LAPSED: "⏸️ 超過 1 小時沒有操作，改用沒人在場的規則。",
+    NOTICE_PRESENCE_RESTORED: "▶️ 你回來了，恢復有人在場的規則。",
+}
 # SNS 頻道裡是外人：不帶廠商名稱、狀態碼與原文，想知道原因看 hook 或本機紀錄
 SNS_FAILURE_NOTICE = "⚠️ 這一輪回覆失敗，請稍後再試。"
 # 人按停止時要一起收掉的工具（ADR-0312）：人放棄之後，使用者電腦上不能再動手。
@@ -234,6 +243,58 @@ class _RunUsage:
         return sum(self.totals.values())
 
 
+@dataclass
+class _LapseWatch:
+    """上一個工具輪是不是已降級（ADR-0366）：轉換時才送一則小提示。"""
+
+    lapsed: bool = False
+
+
+def _round_budget(
+    identity: AgentIdentity, request_id: str, context: dict[str, Any], watch: _LapseWatch
+) -> tuple[list[str], str | None]:
+    """工具輪預算閘＋進度事件：回要送的 SSE 行與收尾原因（None＝這一輪的工具照跑）.
+
+    成本閘同點檢查；耗盡／超額＝本輪工具零執行（fail-closed），改走最後一次無工具收尾呼叫。
+    降級（ADR-0366）時從那一刻起最多再跑沒人在場的 ``HEADLESS_FALLBACK_ROUNDS`` 輪。
+    """
+    lines: list[str] = []
+    lapsed = turn_lapsed(context, get_current_epoch())
+    if lapsed != watch.lapsed:
+        watch.lapsed = lapsed
+        kind = NOTICE_PRESENCE_LAPSED if lapsed else NOTICE_PRESENCE_RESTORED
+        lines.append(sse_line(turn_notice_event(kind, _PRESENCE_NOTICES[kind])))
+    lapse_cap = HEADLESS_FALLBACK_ROUNDS if lapsed else None
+    over_budget = autonomy_service.is_over_budget(identity)
+    if over_budget:
+        reason = "已達總量上限（累計成本）"
+        notice = turn_notice_event(NOTICE_COST_EXHAUSTED, f"⚠️ {reason}，進行最後總結。")
+        lines.append(sse_line(notice))
+        return lines, reason
+    if not rhythm_service.consume_round(request_id, lapse_cap=lapse_cap):
+        if lapse_cap is not None and rhythm_service.lapse_used(request_id) >= lapse_cap:
+            reason = f"超過 1 小時沒有操作，沒人在場的 {lapse_cap} 輪已用完"
+            kind, rounds = NOTICE_PRESENCE_ROUNDS_EXHAUSTED, lapse_cap
+        else:
+            rounds = rhythm_service.get_total_rounds(request_id)
+            reason = f"工具輪額度已盡（{rounds} 輪）"
+            kind = NOTICE_ROUNDS_EXHAUSTED
+        notice = turn_notice_event(kind, f"⚠️ {reason}，進行最後總結。", rounds=rounds)
+        lines.append(sse_line(notice))
+        return lines, reason
+    # 有限 run 的結構化進度事件（wire 形狀沿用；不限 run 不發）
+    total_rounds = rhythm_service.get_total_rounds(request_id)
+    if total_rounds > 0:
+        lines.append(
+            sse_line(
+                react_slots_event(
+                    current=rhythm_service.get_used_rounds(request_id), total=total_rounds
+                )
+            )
+        )
+    return lines, None
+
+
 @dataclass(frozen=True)
 class RoundInterrupted:
     """pump 的最後一項：Ctrl+Enter 打斷這一輪（第 4b 段）；``started``＝已經送出。"""
@@ -359,6 +420,7 @@ async def run_react_loop(  # noqa: PLR0915
         autonomy_service.config, context.get("pulse_rounds"), headless=_headless
     )
     rhythm_service.initialize_session(request_id, _rounds)
+    lapse_watch = _LapseWatch()  # 降級與恢復的小提示只在轉換時送（ADR-0366）
 
     state = await adapter.prepare_request(request, context)
     # 遙測/計費標籤歸 adapter（claude＝ingress 轉換後的實名，餘家＝request.model）；
@@ -616,38 +678,15 @@ async def run_react_loop(  # noqa: PLR0915
                 final_raw = raw
                 break
 
-            # 工具輪預算閘：每輪（一次含工具的模型回合）扣 1；成本閘同點檢查。
-            # 耗盡/超額＝本輪工具零執行（fail-closed），改走最後一次無工具收尾呼叫。
-            over_budget = autonomy_service.is_over_budget(identity)
-            if over_budget or not rhythm_service.consume_round(request_id):
-                reason = (
-                    "已達總量上限（累計成本）"
-                    if over_budget
-                    else f"工具輪額度已盡（{rhythm_service.get_total_rounds(request_id)} 輪）"
-                )
-                yield sse_line(
-                    turn_notice_event(NOTICE_COST_EXHAUSTED, f"⚠️ {reason}，進行最後總結。")
-                    if over_budget
-                    else turn_notice_event(
-                        NOTICE_ROUNDS_EXHAUSTED,
-                        f"⚠️ {reason}，進行最後總結。",
-                        rounds=rhythm_service.get_total_rounds(request_id),
-                    )
-                )
+            # 工具輪預算閘：每輪（一次含工具的模型回合）扣 1；成本閘與降級同點檢查（ADR-0366）
+            budget_lines, reason = _round_budget(identity, request_id, context, lapse_watch)
+            for _line in budget_lines:
+                yield _line
+            if reason is not None:
                 adapter.build_denied_turn(state, turn, reason)
                 adapter.set_tool_choice(state, "none")
                 wrapping_up = True
                 continue
-
-            # 有限 run 的結構化進度事件（wire 形狀沿用；不限 run 不發）
-            total_rounds = rhythm_service.get_total_rounds(request_id)
-            if total_rounds > 0:
-                yield sse_line(
-                    react_slots_event(
-                        current=rhythm_service.get_used_rounds(request_id),
-                        total=total_rounds,
-                    )
-                )
 
             adapter.append_assistant_turn(state, turn)
             cut_off = _cut_off_call(adapter, state, raw, turn)  # 寫到上限被切斷的那一個不執行
@@ -708,6 +747,7 @@ async def run_react_loop(  # noqa: PLR0915
                 deliver(interjection_round.drain(step=tool_step))
             continue
     finally:
+        rhythm_service.forget_lapse(request_id)
         await adapter.close(state)
 
     for _line in interjection_finish():  # 回合結束：還沒送達的回給前端（[DONE] 之前）

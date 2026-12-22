@@ -95,3 +95,7 @@
 - [ADR-0143](0143-hitl-unification.md)（HITL——互動煞車的另一半）
 - 診斷全文：當時 HANDOVER 的「07-11 事故餘波」節（現在只留在開源前的私人歷史）；業界對照見對話（Claude Agent SDK／
   LangGraph／Anthropic long-running agents）
+
+## 2026-12-22 修訂（[ADR-0366](0366-presence-lapse.md)）
+
+- 有人在場、不限輪數的一輪，降級後從那一刻起最多再跑 `HEADLESS_FALLBACK_ROUNDS`（50）輪：`consume_round(..., lapse_cap=)` 在不限輪數的判斷之前檢查，原本的額度照扣；恢復就清掉，再降級重新給。用完時的提示是 `presence_rounds_exhausted`。

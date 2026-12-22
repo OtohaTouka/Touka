@@ -402,3 +402,7 @@ F6 核對：原生工具只有 `send_message` 與舊名 `sns_control` 以靈魂�
 不要整個 revert 合併（之後的 ADR 會讓 Guard #28 變紅）。2b 依相依倒序撤：先撤 U2b-2（B1：固定理由、等人確認分支、結構化回傳），再撤 U2b-1（approval_flow、逐條審批、8 KB 預覽、卡片換行）；SECURITY.md 的 B2、B1、A7 三列與 ADR-0137 的 2026-10-12 補記一起撤，本 ADR 註明撤回哪一節，CHANGELOG 加一列。撤 U2b-1 會帶回 B2（人沒看過指令就執行），不建議。
 
 2c 依相依倒序撤：U2c-9（無痕強制）→ U2c-6（前端）→ U2c-7（IDE）→ U2c-5（心跳）→ U2c-3（審查員）→ U2c-2（原意與在場）→ U2c-4（改名與授權）→ U2c-1（底線），各單位的做法見各小節的「回復」。撤到 U2c-4 時舊程式讀不到 Auto／YOLO（當時只有測試資料，維護者已同意）。文件一起撤：SECURITY.md 本段各列、介面文件的「第 2c 段」小段、SSOT_MASTER_MAP 的 2c 列、ADR-0018、0021、0078、0089、0143 的反向註記與索引列（本 ADR 的「取代與修訂」同時標已撤回，否則 Guard #28 會紅）、AGENTS.md §2 回到四級；禁令 64 不刪號，比照禁令 54、62 留墓碑。撤 U2c-1 會讓地板消失，不建議。
+
+## 2026-12-22 修訂（[ADR-0366](0366-presence-lapse.md)）
+
+- U2c-2 決定 2 的在場判斷：權限點改用 `attended_now`（看這一輪請求者最後一次操作，滿 1 小時降級，讀不到時鐘也算）。`is_human_present` 照舊管這一輪結束了沒與擋下計數用哪一格；ToolExecutor 的人類審批、`_interactive`、MCP 互動出口改看 `attended_now`。降級時 YOLO 封頂成 Auto。

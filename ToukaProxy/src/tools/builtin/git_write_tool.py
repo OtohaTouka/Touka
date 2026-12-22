@@ -49,7 +49,8 @@ from src.services.tool_errors import (
 from src.tools.execution_context import APPROVED_BY_AUTO_REVIEWER
 from src.utils.git_command import GIT_SEARCH_PATH, GIT_STEP_SECONDS
 from src.utils.isolation_policy import GIT_WRITE_TOOL, NOT_IN_PROJECT_SPACE
-from src.utils.presence import is_human_present
+from src.utils.presence import attended_now
+from src.utils.time_utils import get_current_epoch
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -208,7 +209,8 @@ async def _runner(
         identity, kwargs.get("session_id"), kwargs.get("_call_id"), tool=GIT_WRITE_TOOL, args=public
     )
     ctx = kwargs.get("_ctx") or {}
-    scope = await command_scope(identity, root, grant, attended=is_human_present(ctx))
+    attended = attended_now(ctx, get_current_epoch())  # 降級後照沒人在場（ADR-0366）
+    scope = await command_scope(identity, root, grant, attended=attended)
     if scope.grant.policy_level != "executor":
         raise IsolationUnavailableError(ISOLATION_UNAVAILABLE)
     return root, ExecutorGit(scope, root)

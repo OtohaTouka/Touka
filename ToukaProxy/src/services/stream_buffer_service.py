@@ -7,6 +7,8 @@
   並以 ``asyncio.Event`` 跟流，與 producer（生成）完全解耦——client 斷線只
   取消訂閱者，生成續跑（Vercel resumable-stream 藍圖的 Touka 對應）。
 - 同 session 開新串流時取消舊串流（防接到過期串流的競態，對應 activeStreamId 守則）。
+- 這一輪的「在場」時鐘（ADR-0366）：請求者本人在這段對話的操作經 ``note_owner_action`` 更新，
+  每次往緩衝推一個 ``presence_touched`` 事件（帶還有幾秒降級），畫面據此倒數。
 - 記下還沒開始串流的 UI 請求是誰送的（UserPromptSubmit hook 執行中、組上下文中），讓停止端點
   在還沒有串流、無痕查不到對話時也認得請求者；停止只標這個人在等的那幾則請求，之後的請求
   清不掉（ADR-0292）。
@@ -37,6 +39,7 @@ from src.models.session_persistence import (
 )
 from src.services.interjection_queue import InterjectionQueue, interjection_queue
 from src.utils.owner_citation import TurnCitations
+from src.utils.presence import TurnPresence, lapse_in_seconds
 from src.utils.time_utils import get_current_epoch
 
 logger = logging.getLogger(__name__)
@@ -49,6 +52,8 @@ STREAM_BUFFER_MAX_CHUNKS = 50_000
 STREAM_ACTIVE_MAX_SECONDS = 3600
 # 訂閱者無新事件時的 SSE 保活間隔（照 terminal.py /stream 範本）
 SUBSCRIBE_KEEPALIVE_SECONDS = 30
+# 「在場」時鐘更新時推給畫面的事件（ADR-0366）
+PRESENCE_TOUCHED_EVENT = "presence_touched"
 
 
 @dataclass
@@ -83,6 +88,8 @@ class StreamEntry:
     answers: TurnAnswers = field(default_factory=TurnAnswers)
     # 這一輪請審查員看的話（ADR-0357）；結束就清掉
     citations: TurnCitations = field(default_factory=TurnCitations)
+    # 這一輪的「在場」時鐘（ADR-0366）：和 ctx 裡的是同一個物件；舊路徑（IDE）沒有入口能更新
+    presence: TurnPresence | None = None
 
 
 @dataclass(eq=False)
@@ -121,8 +128,13 @@ class StreamBufferService:
         identity: AgentIdentity | None = None,
         admission: UiPersistence | None = None,
         hook_fields: Mapping[str, Any] | None = None,
+        presence: TurnPresence | None = None,
     ) -> StreamEntry:
-        """單 event-loop 無 await 的替換；不留舊／新 entry 交錯建立窗口。"""
+        """單 event-loop 無 await 的替換；不留舊／新 entry 交錯建立窗口。
+
+        網頁串流（有 ``admission``）帶時鐘時，緊接在開始那一格之後推一個起始 ``presence_touched``，
+        第一次操作之前畫面就有倒數。
+        """
         if admission is not None and identity is None:
             raise StreamOwnershipError
         existing = self._streams.get(session_id)
@@ -155,6 +167,7 @@ class StreamBufferService:
             owner=identity,
             admission=admission,
             hook_fields=dict(hook_fields or {}),
+            presence=presence,
         )
         if admission is not None:
             entry.started = StreamStartedEvent(
@@ -164,6 +177,8 @@ class StreamBufferService:
                 assistant_node_id=admission.assistant_node_id,
             )
             entry.chunks.append(self._frame(entry.started))
+            if presence is not None:
+                self._push_presence(entry)
         self._interjections.clear(session_id)
         self._streams[session_id] = entry
         return entry
@@ -284,7 +299,9 @@ class StreamBufferService:
         人在這個對話送了新訊息：進行中的那一輪算人又說了一次話。
         """
         request = PendingRequest(requester)
-        self.note_human_input(session_id, self.active_stream_id(session_id))
+        active = self.active_stream_id(session_id)
+        self.note_human_input(session_id, active)
+        self.note_owner_action(session_id, active, requester)
         self._pending.setdefault(session_id, set()).add(request)
         try:
             yield request
@@ -334,6 +351,43 @@ class StreamBufferService:
         新的一輪會換新的串流編號，所以結果只會從真變假，不會再變回真。
         """
         return bool(stream_id) and self.active_stream_id(session_id) == stream_id
+
+    def note_owner_action(
+        self, session_id: str | None, stream_id: str | None, identity: AgentIdentity
+    ) -> TurnPresence | None:
+        """這一輪的請求者本人在這段對話操作了一次：重新計時，推給畫面（ADR-0366）.
+
+        別人（管理員代打、同一個 token 的別人）、別段對話、已結束或被取代的那一輪、沒有時鐘的
+        （舊路徑）都不算，回 None。和 ``note_human_input`` 分開：按「我還在」與按核准不讓
+        ADR-0356 的寬鬆標準失效。
+        """
+        if not session_id or not self.is_stream_active(session_id, stream_id):
+            return None
+        entry = self._streams[session_id]
+        if entry.owner is None or not same_requester(entry.owner, identity):
+            return None
+        clock = entry.presence
+        if clock is None:
+            return None
+        clock.last_action_at = float(get_current_epoch())
+        clock.left = False
+        clock.touches += 1
+        self._push_presence(entry)
+        return clock
+
+    def _push_presence(self, entry: StreamEntry) -> None:
+        """把現在的倒數推進緩衝；緩衝快滿時不推，也不結束串流（時鐘照樣更新）。"""
+        clock = entry.presence
+        reserved = 1 if entry.admission is not None else 0
+        if clock is None or len(entry.chunks) >= STREAM_BUFFER_MAX_CHUNKS - reserved:
+            return
+        event = {
+            "type": PRESENCE_TOUCHED_EVENT,
+            "lapse_in_seconds": lapse_in_seconds(clock, float(get_current_epoch())),
+            "touch": clock.touches,
+        }
+        entry.chunks.append(f"data: {json.dumps(event, ensure_ascii=False)}\n\n")
+        entry.changed.set()
 
     def note_human_input(self, session_id: str | None, stream_id: str | None) -> None:
         """人在指定的那一輪進行中又說了話；那一輪已結束或被取代就不記（不會加到新的一輪）."""
@@ -393,6 +447,7 @@ class StreamBufferService:
     # ------------------------------------------------------------------
 
     def _state_of(self, entry: StreamEntry) -> dict[str, Any]:
+        clock = entry.presence
         return {
             "session_id": entry.session_id,
             "stream_id": entry.stream_id,
@@ -405,6 +460,14 @@ class StreamBufferService:
                     "terminal": entry.terminal.model_dump(mode="json") if entry.terminal else None,
                 }
                 if entry.started is not None
+                else {}
+            ),
+            **(
+                {
+                    "lapse_in_seconds": lapse_in_seconds(clock, float(get_current_epoch())),
+                    "presence_touch": clock.touches,
+                }
+                if clock is not None
                 else {}
             ),
         }

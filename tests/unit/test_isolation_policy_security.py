@@ -51,8 +51,10 @@ from src.tools import terminal
 from src.tools.execution_policy import ToolExecutionClass
 from src.utils import isolation_policy as policy
 from src.utils.hard_floor import classify_hard_floor
+from src.utils.presence import TURN_PRESENCE
 
 from tests.support.isolation import PinnedMonitor, pinned_snapshot
+from tests.support.presence import fresh, never_lapses
 from tests.support.review import FakeCompleter, make_command_reviewer, review_request
 
 if TYPE_CHECKING:
@@ -292,7 +294,10 @@ async def _run(executor: ToolExecutor, name: str, args: dict[str, Any], ctx: dic
         return await executor.execute_to_queue(name, dict(args), "req-iso", ctx, queue, "call-iso")
 
 
-@pytest.mark.parametrize(("flags", "present"), [({}, False), ({"resumable_stream": True}, True)])
+@pytest.mark.parametrize(
+    ("flags", "present"),
+    [({}, False), ({"resumable_stream": True, TURN_PRESENCE: never_lapses()}, True)],
+)
 async def test_executor_environment_ignores_model_args(
     monkeypatch, agent_level_none, flags, present
 ):
@@ -643,6 +648,7 @@ async def test_unwired_or_local_none_is_human_only_in_yolo(
     ctx = {
         "identity": _ACTOR, "auth_level": "YOLO", "session_id": "s-yolo-none",
         "resumable_stream": human_present,
+        TURN_PRESENCE: fresh(),
     }
     result = await _run(executor, tool, {"name": "x"}, ctx)
     assert seen_policy[0].environment["isolation"] == "none"
@@ -716,7 +722,10 @@ async def _rejecting_approver_calls(
         calls.append(human_only)
         return "rejected"
 
-    gate = policy_command_gate(_ACTOR, approver=_approver, **gate_kwargs)
+    gate = policy_command_gate(
+        _ACTOR, approver=_approver, **gate_kwargs,
+        still_attended=lambda: True,
+    )
     return await gate(command), calls
 
 

@@ -3643,6 +3643,10 @@
             "identity"
           ],
           [
+            "kwargs",
+            "session_id"
+          ],
+          [
             "spec",
             "name"
           ]
@@ -4381,6 +4385,10 @@
           [
             "kwargs",
             "identity"
+          ],
+          [
+            "kwargs",
+            "session_id"
           ],
           [
             "payload",
@@ -6219,7 +6227,8 @@
           "scope",
           "marks",
           "seconds",
-          "running"
+          "running",
+          "lapsed"
         ],
         "kwargs": null,
         "reads": [

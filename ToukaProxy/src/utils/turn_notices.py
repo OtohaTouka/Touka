@@ -48,6 +48,10 @@ NOTICE_HONESTY = "honesty_warning"
 # 審查員改了授權清單（ADR-0357）；參數帶編號，畫面展開時去取完整原話
 NOTICE_GRANT_CREATED = "review_grant_created"
 NOTICE_GRANT_REVOKED = "review_grant_revoked"
+# 「在場」（ADR-0366）：超過 1 小時沒操作改用沒人在場的規則、操作後恢復、降級後的工具輪用完
+NOTICE_PRESENCE_LAPSED = "presence_lapsed"
+NOTICE_PRESENCE_RESTORED = "presence_restored"
+NOTICE_PRESENCE_ROUNDS_EXHAUSTED = "presence_rounds_exhausted"
 NOTICE_KINDS = (
     NOTICE_TOOL_FINISHED,
     NOTICE_TOOL_FAILED,
@@ -67,6 +71,9 @@ NOTICE_KINDS = (
     NOTICE_HONESTY,
     NOTICE_GRANT_CREATED,
     NOTICE_GRANT_REVOKED,
+    NOTICE_PRESENCE_LAPSED,
+    NOTICE_PRESENCE_RESTORED,
+    NOTICE_PRESENCE_ROUNDS_EXHAUSTED,
 )
 # 只講單一工具的小提示（帶 ``call_id``）：畫面上那個工具已經有一列時不重複列出；其他種類是整回合的
 # 警告，醒目顯示。和前端 ``turnNotices.ts`` 同名常數一字不差（測試比對）。

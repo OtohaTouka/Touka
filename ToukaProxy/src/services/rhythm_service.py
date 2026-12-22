@@ -48,6 +48,8 @@ class RhythmService:
         self._session_totals: dict[str, int] = {}
         self._interrupted_sessions: set[str] = set()
         self._stop_counts: dict[str, int] = {}
+        # 降級之後用掉的工具輪（ADR-0366）：從降級那一刻算，恢復就清掉，再降級重新給
+        self._lapse_rounds: dict[str, int] = {}
 
     def get_effective_rounds(
         self,
@@ -98,12 +100,22 @@ class RhythmService:
             max_rounds if max_rounds > 0 else "unlimited",
         )
 
-    def consume_round(self, request_id: str) -> bool:
+    def consume_round(self, request_id: str, *, lapse_cap: int | None = None) -> bool:
         """進入一輪「含工具調用的模型回合」前扣 1；回傳是否仍有額度.
 
         不限（total=0）或未初始化（防禦性——絕不把正常請求誤判為耗盡）一律 True。
         耗盡後持續回 False（黏著），由 handler 走「最後一次無工具收尾呼叫」。
+
+        ``lapse_cap``：這一輪已降級（ADR-0366）時沒人在場的上限，先在不限輪數的判斷之前檢查，
+        不然不限輪數的一輪永遠不停；原本的額度照扣。None＝沒降級，清掉降級後的計數。
         """
+        if lapse_cap is None:
+            self._lapse_rounds.pop(request_id, None)
+        else:
+            used = self._lapse_rounds.get(request_id, 0)
+            if used >= lapse_cap:
+                return False
+            self._lapse_rounds[request_id] = used + 1
         total = self._session_totals.get(request_id, 0)
         if total <= 0:
             return True
@@ -116,6 +128,14 @@ class RhythmService:
     def get_total_rounds(self, request_id: str) -> int:
         """本次 run 的工具輪總額（0＝不限；供進度 current/total 顯示）。"""
         return self._session_totals.get(request_id, 0)
+
+    def lapse_used(self, request_id: str) -> int:
+        """降級之後用掉幾輪（沒降級是 0）。"""
+        return self._lapse_rounds.get(request_id, 0)
+
+    def forget_lapse(self, request_id: str) -> None:
+        """這一輪結束：降級後的計數不留。"""
+        self._lapse_rounds.pop(request_id, None)
 
     def get_used_rounds(self, request_id: str) -> int:
         """已消耗的工具輪數（僅有限 run 有意義）。"""
@@ -177,6 +197,7 @@ class RhythmService:
         self._session_totals.clear()
         self._interrupted_sessions.clear()
         self._stop_counts.clear()
+        self._lapse_rounds.clear()
         logger.debug("🔄 [Rhythm] All rhythm states reloaded/cleared.")
 
 

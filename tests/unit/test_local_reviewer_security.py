@@ -33,11 +33,12 @@ from tests.support.review import HANG, RecordingCompleter, answered, review_requ
 from tests.unit.test_project_rules_review_security import _approval_call
 
 if TYPE_CHECKING:
-    from tests.support.review import FakeCompleter
     from collections.abc import Callable
 
     from src.services.auto_reviewer import ReviewOutcome, ReviewRequest
     from src.services.completion import CompletionResult
+
+    from tests.support.review import FakeCompleter
 
 _SOUL = AgentIdentity.for_role(agent_id="ReviewProbe", role="Owner", is_human=False)
 _CONFIG = {"model": "claude-haiku-5-5", "max_tokens": 300, "timeout_s": 7.0}
@@ -281,7 +282,7 @@ async def test_the_executor_asks_for_the_local_standard(
         sent.append(request)
         return reviewer_module.ReviewOutcome("allow", "ok", "model")
 
-    async def attended(*_which: Any) -> str:
+    async def attended(*_which: Any, **_kw: Any) -> str:
         return "attended"
 
     monkeypatch.setattr(executor_module, "attended_context_for", attended)

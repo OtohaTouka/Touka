@@ -6,6 +6,7 @@
 
 ## 現況
 
+- **「在場」改看最後一次操作（2026-12-22，ADR-0366，第二批 B1a；分支 `b2-b1a`）**：權限點一律用 `utils/presence.attended_now`／`turn_lapsed`（`now` 由呼叫端用 `get_current_epoch()` 取），模式用 `effective_auth_level`；不要改 `is_human_present`（它也管這一輪結束了沒與擋下計數）。新開「一輪」的入口（例如之後的「繼續」）要在 ctx 放 `TURN_PRESENCE`，`test_presence_clock_security.py` 的 AST 守衛會擋漏放的。互審接縫的 `still_attended`、`mode` 在 `run_review_round`、`command_reviewer` 是必填，底下的 `policy_command_gate`、`collect_evidence` 沒給就當沒人在場。拆 1 小時牆（B1b）之前看不到效果，真機驗收等 B1b；「我先離開」（`note_owner_left`、`/presence/leave`）等 C4。
 - **設定檔讀不出來時不蓋掉（2026-12-19，ADR-0361；#300 與分支 `wt/soul-files`）**：新的「讀出來、改一點、整份寫回」一律用 `utils/config_document.read_for_update`，不要 `read_json(...) or {}`。更新 Docker 後才生效。整份存回的設定頁另外用 `require_any_key` 擋打錯字的主要欄位。靈魂改自己的檔要新增動作時，走 `tools/builtin/system.py` 的 `_save_soul_file`。
 - **子代理的完整結果與步驟（2026-12-17，ADR-0359；在 `dev`）**：放不下的全文存在 `data/temp/subagent_outputs` 7 天，靈魂用 `read_subagent_output` 讀，編號只在 `<continuity>` 留 2 小時；步驟與給畫面看的輸出（遮過金鑰）在 `data/temp/subagent_runs`，經 `GET /ui/sessions/{id}/subagent-run` 讀。三條派工路都經 `_settle` 與 `_put_away`，新的派工路也要。誰看得到只改 `routers/subagent_runs.subagent_visible`。遮金鑰只改 `utils/step_redaction`，樣式都要線性時間（它的測試有長文字）。畫面見 [Chat 交班](chat.md)。
 - **審查員的熔斷跟著「這一輪」走、Manual 記帳不跳卡（2026-12-10，ADR-0354 PR-1）**：P7 的格放在請求 ctx（有人在場的聊天那一輪 `TURN_BREAKER_SCOPE`；子代理用派它那一輪的 `subagents`；沒人在場的執行用 `ReviewBreaker` 表、以對話為鍵）。同一格一次只問一個，等太久（300 秒）轉人。人核准審查員造成的卡只清連續次數。Manual 下有人在場、改這段對話自己清單的四個記帳動作不跳卡。

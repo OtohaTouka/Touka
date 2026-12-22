@@ -47,7 +47,7 @@ from src.utils.brain_persistence import record_working_brain
 from src.utils.history_manager import TreeMessageManager
 from src.utils.mcp_request_identity import is_group_model
 from src.utils.owner_message import SENT_STATE_KEY
-from src.utils.presence import TURN_STREAM_ID
+from src.utils.presence import TURN_PRESENCE, TURN_STREAM_ID
 from src.utils.session_scope import is_ui_turn_base
 from src.utils.sse import sse_line
 from src.utils.task_utils import spawn_logged
@@ -718,6 +718,7 @@ async def dispatch_request(
             entry = await stream_buffer_service.create(
                 session_id, identity=requester, admission=admission,
                 hook_fields=hook_events.base_payload(context),
+                presence=context.get(TURN_PRESENCE),  # 同一個物件：各入口更新它（ADR-0366）
             )
         except StreamOwnershipError:
             raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED) from None
@@ -743,7 +744,9 @@ async def dispatch_request(
         and await _legacy_write_authorized(context, session_id)
     ):
         try:
-            entry = await stream_buffer_service.create(session_id)
+            entry = await stream_buffer_service.create(
+                session_id, presence=context.get(TURN_PRESENCE)
+            )
         except StreamOwnershipError:
             raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED) from None
         context[TURN_STREAM_ID] = entry.stream_id

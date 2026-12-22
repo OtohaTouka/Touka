@@ -31,11 +31,12 @@ from src.services.running_commands import TURN_MARK_KEY, command_owner, running_
 from src.services.stream_buffer_service import stream_buffer_service
 from src.utils.isolation_policy import LOCAL_TERMINAL_TOOL
 from src.utils.local_bridge_gate import LocalTurn
-from src.utils.presence import TURN_STREAM_ID
+from src.utils.presence import TURN_PRESENCE, TURN_STREAM_ID
 from touka_local.protocol import Decision
 from touka_local.signing import run_signature_ok
 
 from tests.support.hook_wiring import SOUL, executor_with, run_tool
+from tests.support.presence import fresh
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -260,7 +261,8 @@ async def local_rig(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **ctx: Any)
     entry = await stream_buffer_service.create(SESSION, identity=person)
     rig_ctx: dict[str, Any] = {
         "identity": SOUL, "agent_id": SOUL.agent_id, "is_toukasoul": True,
-        "resumable_stream": True, "session_id": SESSION, "human_principal_id": PERSON,
+        "resumable_stream": True, TURN_PRESENCE: fresh(),
+        "session_id": SESSION, "human_principal_id": PERSON,
         "ui_requester": person, "ui_authorized": True, "source_message_id": "m1",
         TURN_MARK_KEY: running_commands.mark(), TURN_STREAM_ID: entry.stream_id, **ctx,
     }  # fmt: skip

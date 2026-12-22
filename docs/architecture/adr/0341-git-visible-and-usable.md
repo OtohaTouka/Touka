@@ -347,3 +347,7 @@
 ## 回復
 
 每個 PR 可以單獨退回。退回 PR 5：拿掉 `utils/git_command.py` 與 `hard_floor` 的 F8（底線回到 F1–F7），交班檔照舊寫（還原 `handover_service.py` 與 `ui_sessions.py` 那段）。退回 PR 1a：還沒有呼叫端，整批 revert 即可；檔案工具的專案根檢查與下載專案的名稱判斷回到原本各自的寫法（行為相同），技能名稱的保留字回到原本的名單。退回 PR 1b：還沒有呼叫端，整批 revert 即可（要先退 PR 2、3、4b）；RM 的區拒絕回到 `GIT_INVALID`、`git_list` 回到超過上限才算太大、`_git_file` 不再比對開檔前後，`walk_select_pruned` 拿掉 `max_names` 與 `skip_name`、`WalkReport` 拿掉 `truncated`（沒有別的呼叫端用）；`repo_paths.is_bad_part` 回到不擋孤立代理字元（下載專案的名稱判斷跟著回去），`git_refs.resolve_inside` 回到只看 `is_safe_part`、照字面整理所有 `..`。退回 PR 4b：工具與註冊整批 revert（`git` 從工具清單、風險表、範例政策、Subagent 名單與 Guard #45 基準拿掉）；`escape_hidden`、`mask_found_secrets` 只有它用，一起拿掉；沒有資料或格式遷移。退回 PR 4a：工具、服務與設定整批 revert（`git_write` 從工具清單、風險表、隔離名單、範例政策拿掉；私鑰與帳密檔名常數 PR 1b 也用，PR 1b 已合併時留著）；沒有資料或格式遷移。
+
+## 2026-12-22 修訂（[ADR-0366](0366-presence-lapse.md)）
+
+- git 寫入的在場改看 `attended_now`：降級後照沒人在場的層級。

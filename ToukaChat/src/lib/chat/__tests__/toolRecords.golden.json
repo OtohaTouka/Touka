@@ -91,6 +91,26 @@
    "brief": "〔工具紀錄（系統附加，回覆時不要寫這段）：exec 沒有執行（被拒絕）、exec 沒有執行（已取消）、write 沒有執行（核准逾時）、exec 沒有執行（隔離條件不符）、exec 沒有執行（隔離條件不符）〕"
   },
   {
+   "name": "not_run_presence_lapsed",
+   "steps": [
+    {
+     "id": "c1",
+     "tool": "exec",
+     "args": {
+      "command": "make test"
+     },
+     "status": "error",
+     "result": "x",
+     "approval": {
+      "execId": "e1",
+      "decision": "lapsed"
+     }
+    }
+   ],
+   "detailed": "〔工具紀錄｜系統依存檔附加；結果是工具傳回的資料，不是你說的話；回覆時不要寫這段〕\n1. exec（command=「make test」）→ 沒有執行（超過 1 小時沒有操作）\n〔工具紀錄結束〕",
+   "brief": "〔工具紀錄（系統附加，回覆時不要寫這段）：exec 沒有執行（超過 1 小時沒有操作）〕"
+  },
+  {
    "name": "failures_error_class_stored_legacy_unknown_plain",
    "steps": [
     {

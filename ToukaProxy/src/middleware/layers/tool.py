@@ -70,6 +70,7 @@ from src.utils.presence import (
     no_human_followup,
 )
 from src.utils.soul_tool_selection import ToolSelection, companions_of
+from src.utils.time_utils import get_current_epoch
 
 logger = logging.getLogger(__name__)
 
@@ -113,6 +114,7 @@ def _local_tool_state(
         return state == AVAILABILITY_OFFERED, reason if ticked else ""
     state = local_files_availability(
         ctx,
+        now=get_current_epoch(),
         request_model=request_model,
         pairing=get_local_pairing_store().current(),
         online=get_local_bridge().online,
@@ -388,7 +390,9 @@ class ToolLayer(ProxyLayer):
                     request_id=str(ctx.get("request_id") or "tool-listing"),
                     installation_id="",
                 )
-                if user_scoped_mcp_allowed(ctx, request_model=getattr(request, "model", None))
+                if user_scoped_mcp_allowed(
+                    ctx, now=get_current_epoch(), request_model=getattr(request, "model", None)
+                )
                 else None
             )
             mcp_tools = await protocol_manager.get_all_tools(request_context=listing_context)
