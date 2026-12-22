@@ -79,6 +79,11 @@ class RelaxationsConfig(BaseModel):
     def _only_true_is_on(cls, value: object) -> bool:
         return value is True
 
+    @field_validator("*", mode="before")
+    @classmethod
+    def _only_true_is_on(cls, value: object) -> bool:
+        return value is True
+
     @classmethod
     def all_off(cls) -> "RelaxationsConfig":
         """每一項都關。"""

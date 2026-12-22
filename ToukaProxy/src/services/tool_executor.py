@@ -382,6 +382,15 @@ class _ApprovalCall:
     policy_context: PolicyContext | None = None
 
 
+def _role_allows(
+    identity: AgentIdentity, name: str, server: str | None = None, bare: str | None = None
+) -> bool:
+    """角色現在能不能呼叫這個工具（``bare`` 是 MCP 的裸工具名）；跳卡前與核准那一刻共用（C4）."""
+    if server:
+        return permission_service.is_mcp_tool_allowed(server, bare or name, identity)
+    return permission_service.resolve_grants(identity.agent_role).tools.allows(name)
+
+
 @dataclass(frozen=True)
 class _Clearance:
     """核准段的結果。
@@ -676,10 +685,14 @@ class ToolExecutor:
             reason="not_advertised",
         )
 
+    def _server_config(self, server: str | None) -> Any:
+        """這台 MCP 現在的設定；不是 MCP 或沒有這台是 None."""
+        registry = getattr(self.protocol_manager, "registry", None)
+        return registry.get_server(server) if server and registry is not None else None
+
     def _user_scope_denial(self, name: str, ctx: dict[str, Any], server: str | None) -> str | None:
         """使用者各自授權的 MCP 只給人在場、和靈魂的前景對話（ToolLayer 之外的第二層防線）."""
-        registry = getattr(self.protocol_manager, "registry", None)
-        config = registry.get_server(server) if server and registry is not None else None
+        config = self._server_config(server)
         if getattr(config, "auth_mode", None) != "oauth_user" or user_scoped_mcp_allowed(
             ctx, now=get_current_epoch()
         ):
@@ -751,26 +764,32 @@ class ToolExecutor:
             recheck=recheck,
         )
 
-    async def _card_recheck(self, call: _ApprovalCall, project_at_card: object) -> str | None:
-        """核准那一刻重算（C4）：專案（含資料夾）和跳卡時一樣，重記帳本並重跑政策（底線、黑名單、隔離）.
-
-        只看變嚴：政策變成拒絕、或新變成「只有人能核准」就作廢。只換會隨時間變的兩個隔離欄位，
-        在場與模式照政策時（請求者本人按核准會先重新計時；到點的情況在核准判斷的第一步處理）。
-        """
+    async def _card_target(self, call: _ApprovalCall) -> tuple[object, object]:
+        """卡片講的專案（含資料夾）與那一台 MCP 的設定：送審前讀一次，核准那一刻再比（C4）."""
         project = await approval_flow.card_project(call.ctx, call.session_id)
-        if project is approval_flow.PROJECT_UNREAD or project != project_at_card:
-            return "project"
+        return project, self._server_config(call.hook_call.mcp_server)
+
+    async def _card_recheck(self, call: _ApprovalCall, target: object) -> str | None:
+        """核准那一刻重算（C4）：專案與 MCP 沒換、角色還有授權，再重記帳本、重跑政策.
+
+        政策（底線、黑名單、隔離）只看變嚴：變成拒絕、或新變成「只有人能核准」就作廢。
+        只換會隨時間變的兩個隔離欄位，在場與模式照政策時（請求者本人按核准會先重新計時；
+        到點的情況在核准判斷的第一步處理）。
+        """
+        now = await self._card_target(call)
+        if now[0] is approval_flow.PROJECT_UNREAD or now != target:
+            return "project or MCP server"
+        server, bare = call.hook_call.mcp_server, call.hook_call.mcp_tool
+        if not _role_allows(call.identity, call.name, server, bare):
+            return "role"
         level = await policy_level(  # 同時重記帳本：卡片的隔離紀錄、執行時的 grant 都是新的
             call.identity, call.ctx, call.session_id, call.call_id,
             tool=call.name, args=call.args, builtin=call.builtin,
         )
         if call.policy_context is None:
             return "policy_missing"
-        environment = {
-            **call.policy_context.environment,
-            "isolation": level.level,
-            "isolation_refused": level.refused_reason,
-        }
+        changed = {"isolation": level.level, "isolation_refused": level.refused_reason}
+        environment = {**call.policy_context.environment, **changed}
         decision = permission_service.evaluate_policy(
             call.policy_context.model_copy(update={"environment": environment})
         )
@@ -834,6 +853,8 @@ class ToolExecutor:
         )
         # 有人在場而且沒降級（ADR-0366）：降級後照沒人在場的規則
         interactive = attended_now(call.ctx, get_current_epoch())
+        may_ask = interactive and (needs_human or decision.effect == "REVIEW")
+        target = await self._card_target(call) if may_ask else None
         review: ReviewOutcome | None = None
         escalated_reason: str | None = None  # 審查員轉人時的理由（ADR-0318）
         denied_text: str | None = None
@@ -874,6 +895,7 @@ class ToolExecutor:
                     review=review,
                     approved_by=approved_by,
                     escalated_reason=escalated_reason,
+                    target=target,
                 )
             denied_text = _unattended_denial(call, review, human_only=human_only)
         if denied_text is not None:
@@ -943,6 +965,7 @@ class ToolExecutor:
         review: ReviewOutcome | None,
         approved_by: str | None,
         escalated_reason: str | None,
+        target: object,
     ) -> _Clearance:
         """跳審批卡等人決定；沒核准時送錯誤事件與結束記號（不送小提示）再發 PermissionDenied。"""
         name, args, ctx = call.name, call.args, call.ctx
@@ -952,8 +975,6 @@ class ToolExecutor:
         async def settled(done: ApprovalResolution) -> None:
             resolutions.append(done)
             await approval_flow.note_human_rejection(ctx, call.session_id, done)
-
-        project_at_card = await approval_flow.card_project(ctx, call.session_id)
 
         verdict = await self._await_human_approval(
             stats=_card_stats(call, human_only=human_only, review=review),
@@ -977,7 +998,7 @@ class ToolExecutor:
             lapsed=lambda: turn_lapsed(ctx, get_current_epoch()),
             # 小幫手的清單號碼 9 分鐘就過期（ADR-0317）：等更久的核准不算數，照舊逾時
             waits_for_owner=call.preview is None and approval_flow.card_waits_for_owner(ctx),
-            recheck=lambda: self._card_recheck(call, project_at_card),
+            recheck=lambda: self._card_recheck(call, target),
         )
         resolution = resolutions[-1] if resolutions else None
         if verdict == "approved":
@@ -1090,9 +1111,7 @@ class ToolExecutor:
         else:
             handler_source, resolved_handler = None, None
         is_native = handler_source in {"builtin", "memory"}
-        if is_native and not permission_service.resolve_grants(identity.agent_role).tools.allows(
-            name
-        ):
+        if is_native and not _role_allows(identity, name):
             result_text = tool_errors.build_tool_error(
                 tool_errors.PERMISSION_DENIED,
                 "Native tool is not granted to the verified role.",
@@ -1181,8 +1200,8 @@ class ToolExecutor:
         # Gate 2a（ADR-0195 軸 B）：MCP 工具面 RBAC。模型迴圈裡廣告面（這一輪的清單）也是
         # 執行條件（上面的核對），但列出不等於有權限：角色授權仍在這裡獨立核對，執行面
         # 才是執法。
-        mcp_rbac_denied = bool(mcp_server) and not permission_service.is_mcp_tool_allowed(
-            mcp_server, mcp_tool_name or name, identity
+        mcp_rbac_denied = bool(mcp_server) and not _role_allows(
+            identity, name, mcp_server, mcp_tool_name
         )
 
         execution_class = (

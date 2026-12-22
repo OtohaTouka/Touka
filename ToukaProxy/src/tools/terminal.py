@@ -597,15 +597,15 @@ def _turn_ended(command: str) -> str:
 
 
 def _lapsed(command: str, ctx: Any) -> str:
-    """這一輪（子代理看派它那一輪）超過 1 小時沒操作（ADR-0366）：說降級，不說是危險指令."""
+    """這一輪（子代理看派它那一輪）降級（ADR-0366）：說降級，不說是危險指令."""
     if ctx.get("subagent_run") is not True:
         return presence_lapsed_error("execute_command", ctx)
     if subagent_turn_over(ctx):  # 同時結束了：結束優先，和政策的順序一樣
         return _turn_ended(command)
     return tool_errors.build_tool_error(
         tool_errors.PERMISSION_DENIED,
-        "Command was not run: nobody has done anything in the conversation that dispatched you "
-        f"for over an hour: {command}",
+        "Command was not run: the user stepped away, or has not done anything in the "
+        f"conversation that dispatched you for over an hour: {command}",
         suggestion=f"Do not retry it; {no_human_followup({'subagent_run': True})}.",
         reason=PARENT_PRESENCE_LAPSED,
     )

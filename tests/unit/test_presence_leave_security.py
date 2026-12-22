@@ -24,6 +24,7 @@ from src.services.interjection_queue import InMemoryInterjectionQueue
 from src.services.isolation.policy import denial_text
 from src.services.local_execution import PRESENCE_LAPSED_RUN
 from src.services.stream_buffer_service import PRESENCE_TOUCHED_EVENT
+from src.tools import terminal
 from src.utils.presence import (
     PARENT_PRESENCE_LAPSED,
     PRESENCE_LAPSE_SECONDS,
@@ -222,9 +223,10 @@ async def test_leaving_caps_yolo_and_stops_commands(buffer):
     [
         approval_flow.presence_lapsed_error("write", {}),
         PRESENCE_LAPSED_RUN,
+        terminal._lapsed("pytest -q", {"subagent_run": True}),
         denial_text("bash", "Subagent", f"{SUBAGENT_DENY_PREFIX}{PARENT_PRESENCE_LAPSED}")[0],
     ],
-    ids=["tool", "local", "subagent"],
+    ids=["tool", "local", "subagent-command", "subagent"],
 )
 def test_the_model_hears_both_reasons(text):
     """按了「我先離開」也是這幾句：不能只說「超過 1 小時沒有操作」。"""

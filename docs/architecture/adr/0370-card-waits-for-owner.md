@@ -4,13 +4,13 @@
 - 日期：2026-12-22
 - 決策者：維護者（第二批計畫第 6 版，第 290 項「全部照建議」）
 - 修訂：[ADR-0143](0143-hitl-unification.md)（180 秒自動拒）、[ADR-0318](0318-stop-timeout-failure-made-clear.md)（卡片的出口）、[ADR-0355](0355-approval-card-stats.md)（結局多 `card_stale`）、[ADR-0272](0272-iso-c2-agent-command-isolation-and-executor.md)（核准時重記帳本、比對降級去處）、[ADR-0366](0366-presence-lapse.md)（決定 3 的 `left`、降級的說法）、[ADR-0096](0096-live-config-boot-validation.md)（啟動健檢的例外：放寬那一段寫錯不中止啟動）
-- 影響範圍：ToukaProxy `services/approval_service.py`（`claim_long_wait`、`MAX_LONG_WAIT_CARDS_PER_SESSION`、`MAX_LONG_WAIT_CARDS`）、`services/approval_flow.py`（`card_waits_for_owner`、`_approved_verdict`、`CARD_STALE`、`card_project`、`CommandApprover._recheck`）、`services/tool_executor.py`（`_card_recheck`、`_ApprovalCall.policy_context`）、`services/stream_buffer_service.py`（`note_owner_left`、`owner_clock`）、`routers/ui_interjections.py`（`leave_for_now`）、`models/autonomy.py`（`RelaxationsConfig`、`StoredAutonomyConfig`）、`utils/bootstrap.py`（啟動健檢改用 `StoredAutonomyConfig`）、`services/autonomy.py`（`relaxations()`）、`routers/autonomy.py`（`_current_config`）、`utils/project_rules_db.py`（`read_project_generation`）、`services/isolation/consent.py`（`record_policy` 重記時更新時間戳）、`services/review/evidence.py`（`policy_command_gate` 核准後重判、`CARD_STALE_COMMAND`）・`review_loop.py`、`tools/mission_tools.py`（互審卡作廢的說法）、`services/local_execution.py` 與 `services/isolation/policy.py`（降級的說法）、`utils/tool_events.py`・`review_codes.py`・`tool_records.py`・`step_up_routes.py`・`presence.py`、`handlers/react_core.py`、`config/autonomy.json.example`；ToukaChat `hooks/usePresenceConfirm.ts`、`components/chat/PresenceReminder.tsx`・`ToolApprovalCard.tsx`、`lib/stream_tree.ts`・`tree_history.ts`・`chat/toolRecords.ts`、`ApprovalStats.tsx`、新 `hooks/settings/useRelaxationSettings.ts`・`components/settings/tabs/security/RelaxationSwitches.tsx`
+- 影響範圍：ToukaProxy `services/approval_service.py`（`claim_long_wait`、`MAX_LONG_WAIT_CARDS_PER_SESSION`、`MAX_LONG_WAIT_CARDS`）、`services/approval_flow.py`（`card_waits_for_owner`、`_approved_verdict`、`CARD_STALE`、`card_project`、`CommandApprover._recheck`）、`services/tool_executor.py`（`_card_target`、`_card_recheck`、`_role_allows`、`_ApprovalCall.policy_context`）、`tools/terminal.py`（子代理指令降級的說法）、`services/stream_buffer_service.py`（`note_owner_left`、`owner_clock`）、`routers/ui_interjections.py`（`leave_for_now`）、`models/autonomy.py`（`RelaxationsConfig`、`StoredAutonomyConfig`）、`utils/bootstrap.py`（啟動健檢改用 `StoredAutonomyConfig`）、`services/autonomy.py`（`relaxations()`）、`routers/autonomy.py`（`_current_config`）、`utils/project_rules_db.py`（`read_project_generation`）、`services/isolation/consent.py`（`record_policy` 重記時更新時間戳）、`services/review/evidence.py`（`policy_command_gate` 核准後重判、`CARD_STALE_COMMAND`）・`review_loop.py`、`tools/mission_tools.py`（互審卡作廢的說法）、`services/local_execution.py` 與 `services/isolation/policy.py`（降級的說法）、`utils/tool_events.py`・`review_codes.py`・`tool_records.py`・`step_up_routes.py`・`presence.py`、`handlers/react_core.py`、`config/autonomy.json.example`；ToukaChat `hooks/usePresenceConfirm.ts`、`components/chat/PresenceReminder.tsx`・`ToolApprovalCard.tsx`、`lib/stream_tree.ts`・`tree_history.ts`・`chat/toolRecords.ts`、`ApprovalStats.tsx`、新 `hooks/settings/useRelaxationSettings.ts`・`components/settings/tabs/security/RelaxationSwitches.tsx`
 
 ## 背景
 
 審批卡等 180 秒沒人按就自動拒絕（ADR-0143）。你在場、只是去倒杯水，回來卡已經沒了，代理人照「沒人回答」收尾。B1a（ADR-0366）把「在場」改成看你最後一次操作，降級時等著的卡會收回，所以卡片可以安全地等更久：在場時等你，不在場時照沒人在場的規則。
 
-卡片等得久，等待期間情況可能變了：對話換綁了專案、專案改指別的資料夾、執行器掉線、政策重新載入、同意帳本的紀錄過了 10 分鐘有效期。原本核准只看卡片當初的樣子，核准後照新狀態執行，和卡上寫的不符。
+卡片等得久，等待期間情況可能變了：對話換綁了專案、專案改指別的資料夾、執行器掉線、政策重新載入、管理員把工具從角色拿掉、同名的 MCP 換成另一台、同意帳本的紀錄過了 10 分鐘有效期。原本核准只看卡片當初的樣子，核准後照新狀態執行，和卡上寫的不符。
 
 ## 決定
 
@@ -22,7 +22,7 @@
 6. **核准那一刻重算**（`approval_flow._approved_verdict`，對所有卡都做，包括 180 秒的卡與開關關掉時；只會收緊）：
    1. 已降級：照降級收回（輪詢還沒看到降級之前、別人在到點那一刻按的核准；請求者本人按會先重新計時）。
    2. 參數的 subject（`consent_subject`）和跳卡時不同：作廢。核准的一定是卡上那條。
-   3. `recheck`：執行器的工具（`ToolExecutor._card_recheck`）重讀這一輪的專案（`card_project`：編號、專案世代 `scope_token`、資料夾；讀不到算作廢。只比編號不夠：`/projects/save` 可以把同一個專案改指別的資料夾，刪掉也能用同一個編號重建，核准的動作會在新的資料夾執行）、重記同意帳本（`policy_level`）、用政策時那一份情境換上新的隔離欄位重跑政策；變成拒絕、或新變成「只有人能核准」就作廢。互審的驗證指令（`CommandApprover._recheck`）重讀專案、重算層級；核准之後互審的閘（`policy_command_gate`）用現在的層級再判一次指令政策（黑名單、角色政策會熱重載），變成拒絕或未知就不執行，新變成「只有人能核准」照作廢處理。
+   3. `recheck`：執行器的工具（`ToolExecutor._card_recheck`）重讀這一輪的專案（`card_project`：編號、專案世代 `scope_token`、資料夾；讀不到算作廢。只比編號不夠：`/projects/save` 可以把同一個專案改指別的資料夾，刪掉也能用同一個編號重建，核准的動作會在新的資料夾執行）、這台 MCP 的設定（同名的換成別的網址或指令、拿掉、改了設定都作廢，參數只能送到卡片跳出時的那一台；重新連線或重新載入同一份設定不算變）、角色授權（`tool_executor._role_allows`，和跳卡前那一關是同一支：角色的允許與拒絕清單、MCP 清單、全域拒絕清單；政策引擎不看角色，只重跑政策看不到）、重記同意帳本（`policy_level`）、用政策時那一份情境換上新的隔離欄位重跑政策；變成拒絕、或新變成「只有人能核准」就作廢。專案與 MCP 在送審查員之前就讀（`_card_target`）：審查理由講的是那時候的專案，審查期間換了，之後的卡核准也不算數。互審的驗證指令（`CommandApprover._recheck`）重讀專案、看角色還能不能用互審（`mission_tools`）、重算層級；核准之後互審的閘（`policy_command_gate`）用現在的層級再判一次指令政策（黑名單會熱重載），變成拒絕或未知就不執行，新變成「只有人能核准」照作廢處理。
    4. 卡上有隔離標示的呼叫（帳本記過層級的工具）：重記後的 `(level, fallback)` 和卡上不同就作廢（執行器掉線、降級去處變了、紀錄過期而沒人重記）。一般工具的層級只是全域快照，不比對，執行器重啟不讓 `write` 的卡作廢。
    5. 都一樣才照卡上的 features 記同意。重記帳本會更新時間戳（`record_policy`，包括還沒過期的紀錄），長等不受帳本 10 分鐘有效期影響。
    作廢的結局是 `card_stale`（原因碼 `approval_card_stale`，什麼都不執行），模型的建議是「還需要就再呼叫一次，讓新的卡顯示現在的情況」。終端執行當下照舊再算一次層級與底線（第二道防線）。
@@ -51,5 +51,8 @@
 - **互審核准後才發現政策變了**：卡片上已經顯示核准，結果寫明是指令政策拒絕；重判在卡片結束之後才做。
 - **稽核**：核准的卡在稽核紀錄裡多一筆重算的政策決定。
 - **背景執行時的說法**：「我先離開」之後在跑的背景指令照常跑，同 ADR-0366；降級的說法不分是按了離開還是時間到。
+- **hook 不重跑**：等卡期間新增、會擋這個工具的 PreToolUse hook 對已經跳出的卡沒有作用，核准後照跑；hook 可能有副作用，重跑不安全。下一次呼叫就會被擋。
+- **換角色**：這一輪的角色在開始時就決定；等卡期間管理員把這個靈魂換成別的角色，這一輪照舊用原本的角色，下一輪才生效（改角色本身的授權則馬上算數）。
+- **互審審查期間換專案**：互審的驗證指令在審查員看完、跳卡之前才讀專案；審查那一段時間改指資料夾，卡片照新的資料夾，不作廢。
 - **專案讀不到**：核准那一刻讀不到這一輪的專案（資料庫錯誤）一律作廢，連跳卡時也讀不到的也一樣，要等資料庫恢復再呼叫一次。
 - 「等你回來」的清單（D4a）不在這一項。

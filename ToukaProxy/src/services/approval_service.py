@@ -132,19 +132,13 @@ class ApprovalService:
             pending = self._pending.get(exec_id)
             if pending is None or pending.decision is not None or not pending.session_id:
                 return False
-            waiting = [
-                other.session_id
-                for other in self._pending.values()
-                if other.long_wait and other.decision is None
-            ]
+            cards = self._pending.values()
+            waiting = [card.session_id for card in cards if card.long_wait and not card.decision]
             here = waiting.count(pending.session_id)
             if here >= MAX_LONG_WAIT_CARDS_PER_SESSION or len(waiting) >= MAX_LONG_WAIT_CARDS:
                 logger.warning(
-                    "⏳ [Approval] %d cards already wait for the owner (%d in this conversation); "
-                    "%s keeps the usual timeout.",
-                    len(waiting),
-                    here,
-                    exec_id,
+                    "⏳ [Approval] %s keeps the usual timeout: %d cards already wait (%d here).",
+                    exec_id, len(waiting), here,
                 )
                 return False
             pending.long_wait = True
@@ -198,10 +192,8 @@ class ApprovalService:
         pending = self._pending.get(exec_id)
         if pending is None:  # 已經收掉或從沒登記：不執行，但不是使用者拒絕（ADR-0318）
             return ApprovalResolution(decision="cancelled")
-        if pending.long_wait:
-            timeout = None
-        else:
-            timeout = timeout_s if timeout_s is not None else DEFAULT_TIMEOUT_S
+        usual = timeout_s if timeout_s is not None else DEFAULT_TIMEOUT_S
+        timeout = None if pending.long_wait else usual
         try:
             await asyncio.wait_for(pending.event.wait(), timeout=timeout)
         except TimeoutError:
