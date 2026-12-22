@@ -9642,6 +9642,8 @@ export interface components {
             by_surface: components["schemas"]["CardSurfaceCount"][];
             /** By Review Code */
             by_review_code: components["schemas"]["ReviewCodeCount"][];
+            /** By Human Only Detail */
+            by_human_only_detail: components["schemas"]["HumanOnlyDetailCount"][];
             /** Top Tools */
             top_tools: components["schemas"]["ToolCount"][];
             /** Reviews Total */
@@ -9654,6 +9656,8 @@ export interface components {
             reviews_by_verdict: components["schemas"]["ReviewVerdictCount"][];
             /** Grants By Code */
             grants_by_code: components["schemas"]["GrantCodeCount"][];
+            /** Blocks By Code */
+            blocks_by_code: components["schemas"]["BlockCodeCount"][];
             /** Per Day */
             per_day: components["schemas"]["DayCount"][];
             /** Skipped Rows */
@@ -9983,6 +9987,19 @@ export interface components {
              * @description 備份磁碟可用空間 (MB)
              */
             free_disk_mb: number;
+        };
+        /**
+         * BlockCodeCount
+         * @description 沒有跳卡就被擋的次數（舊終端通道，第二批 A3）。
+         */
+        BlockCodeCount: {
+            /** Count */
+            count: number;
+            /**
+             * Code
+             * @enum {string}
+             */
+            code: "yolo_chained" | "no_approval_channel" | "legacy_unisolated";
         };
         /** Body_upload_avatar_auth_avatar_post */
         Body_upload_avatar_auth_avatar_post: {
@@ -11177,6 +11194,19 @@ export interface components {
             headers?: {
                 [key: string]: string;
             };
+        };
+        /**
+         * HumanOnlyDetailCount
+         * @description 只有人能核准的卡，原因的次數（第二批 A3）。
+         */
+        HumanOnlyDetailCount: {
+            /** Count */
+            count: number;
+            /**
+             * Code
+             * @enum {string}
+             */
+            code: "F1" | "F2" | "F3" | "F4" | "F5" | "F6" | "F7" | "F8" | "unisolated" | "eval" | "substitution" | "variable" | "write_redirect" | "other";
         };
         /**
          * IdentityMapConfig

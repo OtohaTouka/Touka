@@ -91,13 +91,44 @@ def test_record_never_raises_when_submit_fails(
     with caplog.at_level(logging.WARNING):
         service.record_review("execute_command", "model", "allow")
         service.record_card(TAG, "execute_command", "approved")
-    assert "not recorded" in caplog.text
+        service.record_block("execute_command", "yolo_chained", skip=False)
+    assert caplog.text.count("not recorded") == 3
 
 
 def test_record_never_raises_on_odd_input(service: ApprovalStatsService) -> None:
     service.record_review(object(), object(), object())
     service.record_card(TAG, object(), "approved")
+    service.record_block(object(), "yolo_chained", skip=False)
     _drain()
+
+
+async def test_records_human_only_reason_and_blocks(service: ApprovalStatsService) -> None:
+    """第二批 A3：只有人能核准的原因跟著卡寫；沒跳卡就被擋的另外記，無痕不記."""
+    human_only = CardStatsTag(reason="human_only", surface="tool", skip=False, detail="F8")
+    service.record_card(human_only, "git_write", "rejected")
+    service.record_block("execute_command", "yolo_chained", skip=False)
+    service.record_block("execute_command", "no_approval_channel", skip=True)
+    _drain()
+    summary = await service.summary(7)
+    assert summary["by_human_only_detail"] == [{"code": "F8", "count": 1}]
+    assert summary["blocks_by_code"] == [{"code": "yolo_chained", "count": 1}]
+    assert summary["cards_total"] == 1
+
+
+async def test_reads_a_rotated_file_from_before_the_new_column(
+    service: ApprovalStatsService, tmp_path: Path
+) -> None:
+    """升級前的 9 欄檔輪替成 .1、新檔是 10 欄：兩個一起讀，一列都不略過."""
+    legacy = (
+        "\ufeffminute_epoch,kind,tool,review_code,asked_model,verdict,reason,surface,outcome\n"
+        "120,card,execute_command,,,,human_only,tool,rejected\n"
+    )
+    (tmp_path / ROTATED_FILE).write_text(legacy, encoding="utf-8")
+    service.record_card(TAG, "execute_command", "approved")
+    _drain()
+    summary = await service.summary(30)
+    assert summary["skipped_rows"] == 0
+    assert summary["oldest_epoch"] == 120
 
 
 def test_background_write_failure_only_warns(

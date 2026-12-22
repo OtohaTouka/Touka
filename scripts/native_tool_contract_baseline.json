@@ -6281,10 +6281,6 @@
             "incognito"
           ],
           [
-            "ctx",
-            "subagent_run"
-          ],
-          [
             "kwargs",
             "_approved_by"
           ],
@@ -6799,6 +6795,22 @@
           [
             "ctx",
             "session_id"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_legacy_channel_refusal": {
+        "parameters": [
+          "command",
+          "scope",
+          "ctx",
+          "auth_level"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "ctx",
+            "subagent_run"
           ]
         ],
         "dynamic": []

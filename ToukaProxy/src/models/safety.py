@@ -41,7 +41,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 from src.utils.auth_mode import AUTO_MODES
-from src.utils.command_safety import has_dynamic_shell_syntax
+from src.utils.command_safety import dynamic_shell_kind
 from src.utils.hard_floor import (
     AUTO_HUMAN_ONLY_CATEGORIES,
     FLOOR_LABELS,
@@ -58,6 +58,7 @@ from src.utils.isolation_policy import (
 )
 from src.utils.local_command import read_local_command
 from src.utils.presence import PARENT_TURN_ENDED
+from src.utils.review_codes import HUMAN_ONLY_KEY, HUMAN_ONLY_UNISOLATED
 
 from .permissions import BasePolicyModel
 from .policy import PolicyContext, PolicyDecision
@@ -69,6 +70,7 @@ RiskClass = Literal["read_only", "safe", "dangerous"]
 _RISK_ORDER: tuple[str, ...] = ("read_only", "safe", "dangerous")
 # 沒有隔離環境時改成只有人能核准的模式（程式常數，設定檔改不鬆）
 _UNISOLATED_HUMAN_ONLY_MODES: frozenset[str] = frozenset({"Auto", "YOLO"})
+_FLOOR_CATEGORIES: frozenset[str] = HUMAN_ONLY_CATEGORIES | AUTO_HUMAN_ONLY_CATEGORIES
 # 執行時的風險至少是這一級，設定檔寫得再鬆也一樣（ADR-0317）：小幫手照 Touka 的模式核准，
 # 清單在 Manual 要跳卡、在 Auto 要給審查員。廣告不套，list、read 照樣看得到
 # 開發者通道的回報同理（ADR-0335）：Manual 每則要人按、Auto 交審查員
@@ -293,11 +295,14 @@ def _require_isolation(context: PolicyContext, decision: PolicyDecision) -> Poli
         return decision
     metadata = {**decision.metadata, "isolation": "none"}
     if decision.effect == "HUMAN_ONLY":
+        # 底線的原因保留；其他（動態 shell）在有隔離時才會放寬，所以記成沒有隔離
+        if decision.metadata.get(HUMAN_ONLY_KEY) not in _FLOOR_CATEGORIES:
+            metadata[HUMAN_ONLY_KEY] = HUMAN_ONLY_UNISOLATED
         return decision.model_copy(update={"metadata": metadata})
     return PolicyDecision(
         effect="HUMAN_ONLY",
         reason="No isolated execution environment for this action: only a human can approve",
-        metadata=metadata,
+        metadata={**metadata, HUMAN_ONLY_KEY: HUMAN_ONLY_UNISOLATED},
     )
 
 
@@ -461,7 +466,7 @@ class AuthPoliciesConfig(BasePolicyModel):
                 PolicyDecision(
                     effect="HUMAN_ONLY",
                     reason=f"Hard floor {floor} ({FLOOR_LABELS[floor]}): only a human can approve",
-                    metadata=metadata,
+                    metadata={**metadata, HUMAN_ONLY_KEY: floor},
                 ),
             )
         return _require_isolation(context, decision.model_copy(update={"metadata": metadata}))
@@ -523,11 +528,12 @@ class AuthPoliciesConfig(BasePolicyModel):
             )
 
         if level == "Auto":
-            if terminal and has_dynamic_shell_syntax(resource):
+            if terminal and (shell := dynamic_shell_kind(resource)) is not None:
                 return PolicyDecision(
                     effect="HUMAN_ONLY",
                     reason="Command uses dynamic shell syntax in Auto mode: only a human "
                     "can approve",
+                    metadata={HUMAN_ONLY_KEY: shell},
                 )
             if risk == "safe":
                 return PolicyDecision(
