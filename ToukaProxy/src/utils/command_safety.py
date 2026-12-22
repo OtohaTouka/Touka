@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import sys
-from typing import Final, Literal, get_args
+from typing import Final, Literal
 
 # C5 fix: detect shell chaining/injection metacharacters
 # Matches: ; | ` \n \r && || $(...) <(...) >(...)
@@ -20,7 +20,6 @@ _WINDOWS_SHELLS = frozenset({"powershell", "wsl"})  # Windows 上 execute_comman
 # 分成幾類給統計用（ADR-0355 第二批 A3）；順序就是優先順序，C2 放寬後仍擋的排前面。
 # 幾類合起來認得的範圍和拆開前一字不差（測試用舊的整串字面值核對）。
 DynamicShellKind = Literal["eval", "substitution", "variable", "write_redirect"]
-DYNAMIC_SHELL_KINDS: Final[tuple[DynamicShellKind, ...]] = get_args(DynamicShellKind)
 _DYNAMIC_SHELL_PATTERNS: Final[tuple[tuple[DynamicShellKind, str], ...]] = (
     (
         "eval",

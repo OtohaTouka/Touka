@@ -1365,9 +1365,9 @@ EXECUTE_COMMAND_SCHEMA = {
             "指令執行："
             + _SHELL_NOTE
             + "。安全指令立即"
-            "執行並回結果；危險指令回 approval_pending（含 execution_id）——不會"
-            "卡住你，可先做其他事，之後用 get_command_result 取結果（核准與否由"
-            "使用者在聊天的核准卡決定）。會等它跑完的指令沒給 timeout_seconds 時最多 120 秒，"
+            "執行並回結果；聊天中要人核准的指令會先跳核准卡，核准後才執行。只有舊終端通道會回 "
+            "approval_pending（含 execution_id）——不會卡住你，可先做其他事，之後用 "
+            "get_command_result 取結果。會等它跑完的指令沒給 timeout_seconds 時最多 120 秒，"
             "測試或建置要久一點就自己給（最多 600）。更久的指令設 background=true 於背景"
             "執行、立即回 running（含 execution_id）不阻塞你（沒給 timeout_seconds 時最多 600 "
             "秒，可以給到 28800），之後用 get_command_result 看進度與部分輸出、必要時 "

@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, get_args
 
 import pytest
 from src.models.identity import AgentIdentity
@@ -17,7 +17,7 @@ from src.models.policy import PolicyContext
 from src.models.safety import AuthPoliciesConfig, SafetyRules
 from src.protocols.manager import _stricter_auth_level
 from src.utils.auth_mode import authorize_auth_mode, normalize_auth_mode
-from src.utils.command_safety import DYNAMIC_SHELL_KINDS, dynamic_shell_kind
+from src.utils.command_safety import DynamicShellKind, dynamic_shell_kind
 
 if TYPE_CHECKING:
     from src.models.policy import PolicyDecision
@@ -238,7 +238,7 @@ def test_dynamic_shell_kind(command: str, kind: str):
 
 
 def test_dynamic_shell_kinds_are_in_priority_order():
-    assert DYNAMIC_SHELL_KINDS == ("eval", "substitution", "variable", "write_redirect")
+    assert get_args(DynamicShellKind) == ("eval", "substitution", "variable", "write_redirect")
 
 
 # ── 只有人能核准的原因寫在決策裡（第二批 A3：統計分得出為什麼要按）───────────────

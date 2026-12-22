@@ -11,7 +11,7 @@ from src.services import completion
 from src.services.approval_flow import CARD_UNSHOWABLE, STOPPED_RESOLVER
 from src.services.approval_service import APPROVAL_VERDICTS
 from src.utils import review_codes
-from src.utils.command_safety import DYNAMIC_SHELL_KINDS
+from src.utils.command_safety import DynamicShellKind
 from src.utils.hard_floor import FloorCategory
 from src.utils.review_codes import (
     ASKED_MODEL,
@@ -257,7 +257,7 @@ def test_card_reason_priority(human_only: bool, hook: bool, reviewed: bool, expe
 def test_human_only_details_cover_floors_isolation_and_dynamic_shell() -> None:
     assert HUMAN_ONLY_DETAILS[:8] == get_args(FloorCategory)
     assert HUMAN_ONLY_DETAILS[8] == "unisolated"
-    assert HUMAN_ONLY_DETAILS[9:-1] == DYNAMIC_SHELL_KINDS
+    assert HUMAN_ONLY_DETAILS[9:-1] == get_args(DynamicShellKind)
     assert HUMAN_ONLY_DETAILS[-1] == "other"
     assert len(set(HUMAN_ONLY_DETAILS)) == len(HUMAN_ONLY_DETAILS)
 

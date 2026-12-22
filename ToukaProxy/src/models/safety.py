@@ -84,7 +84,9 @@ MIN_TOOL_RISK: dict[tuple[str, str], RiskClass] = {
 # 子代理一律不能用的工具（程式常數，不只靠 permissions.json；ADR-0341）：列出與執行都拒絕
 # 請審查員看使用者的話（ADR-0357）也不給：審查子代理的動作時不看它
 CITE_TOOL = "cite_owner_message"
-SUBAGENT_DENIED_TOOLS: frozenset[str] = frozenset({GIT_WRITE_TOOL, CITE_TOOL, LOCAL_TERMINAL_TOOL})
+SUBAGENT_DENIED_TOOLS: frozenset[str] = frozenset(
+    {GIT_WRITE_TOOL, CITE_TOOL, LOCAL_TERMINAL_TOOL}
+)
 # Manual 下不跳卡的內部記帳（ADR-0354，程式常數）：有人在場、只改這段對話自己的任務清單時
 TASK_LIST_TOOL = "mission_tools"
 MANUAL_NO_CARD_ACTIONS: frozenset[tuple[str, str]] = frozenset(

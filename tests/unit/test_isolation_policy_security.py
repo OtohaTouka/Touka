@@ -712,7 +712,6 @@ async def _rejecting_approver_calls(
         review_reason: str | None = None,
         human_only: bool = False,
         review_code: str | None = None,
-        human_only_detail: str | None = None,
     ):
         calls.append(human_only)
         return "rejected"

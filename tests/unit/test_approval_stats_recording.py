@@ -299,7 +299,7 @@ async def test_verification_card_uses_the_same_classification(monkeypatch, spy) 
         session_id="s1",
         ctx={"incognito": False},
     )
-    task = asyncio.create_task(approver("pytest -q", human_only=True, human_only_detail="F8"))
+    task = asyncio.create_task(approver("pytest -q", human_only=True))
     await _wait_pending()
     await _resolve_pending(approved=False)
     await task
@@ -308,17 +308,14 @@ async def test_verification_card_uses_the_same_classification(monkeypatch, spy) 
     await _resolve_pending(approved=False)
     await task
     [(first, *_), (second, *_)] = spy.cards
-    assert (first.reason, first.surface, first.review_code, first.detail) == (
+    assert (first.reason, first.surface, first.review_code) == (
         "human_only",
         "verification_cmd",
         None,
-        "F8",
     )
-    assert (second.reason, second.review_code, second.detail) == (
-        "auto_review",
-        "failed_not_sent",
-        None,
-    )
+    assert (second.reason, second.review_code) == ("auto_review", "failed_not_sent")
+    # 互審驗證指令卡不分只有人能核准的原因（第二批 A3，ADR-0355 決定 9）
+    assert (first.detail, second.detail) == (None, None)
 
 
 async def test_verification_card_without_ctx_is_skipped(spy) -> None:
@@ -335,18 +332,16 @@ async def test_verification_card_without_ctx_is_skipped(spy) -> None:
 @pytest.mark.parametrize(
     ("strategy", "outcome", "expected"),
     [
-        ("HUMAN_ONLY", None, (True, None, "write_redirect")),
-        ("REVIEW", ReviewOutcome("escalate", "why", "p7_breaker"), (False, "p7_breaker", None)),
-        ("CONFIRM", None, (False, None, None)),
+        ("HUMAN_ONLY", None, (True, None)),
+        ("REVIEW", ReviewOutcome("escalate", "why", "p7_breaker"), (False, "p7_breaker")),
+        ("CONFIRM", None, (False, None)),
     ],
 )
 async def test_gate_passes_the_review_code(monkeypatch, strategy, outcome, expected) -> None:
-    seen: list[tuple[bool, str | None, str | None]] = []
+    seen: list[tuple[bool, str | None]] = []
 
-    async def approver(
-        _cmd: str, *, review_reason=None, human_only=False, review_code=None, human_only_detail=None
-    ):
-        seen.append((human_only, review_code, human_only_detail))
+    async def approver(_cmd: str, *, review_reason=None, human_only=False, review_code=None):
+        seen.append((human_only, review_code))
         return "rejected"
 
     class Reviewer:
@@ -358,10 +353,8 @@ async def test_gate_passes_the_review_code(monkeypatch, strategy, outcome, expec
             return None
 
     monkeypatch.setattr(
-        "src.services.review.evidence.permission_service.classify_command_decision",
-        lambda *_a, **_k: SimpleNamespace(
-            effect=strategy, metadata={"human_only": "write_redirect"}
-        ),
+        "src.services.review.evidence.permission_service.classify_command",
+        lambda *_a, **_k: strategy,
     )
 
     async def decision(*_a: object, **_k: object) -> SimpleNamespace:

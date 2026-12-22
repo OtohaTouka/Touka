@@ -708,18 +708,6 @@ class PermissionService:
         *,
         isolation: IsolationLevel | None = None,
     ) -> str:
-        """獲取執行策略的效果（見 ``_strategy_decision``）."""
-        return self._strategy_decision(tool_name, args, identity, ctx, isolation=isolation).effect
-
-    def _strategy_decision(
-        self,
-        tool_name: str,
-        args: dict[str, Any],
-        identity: AgentIdentity,
-        ctx: dict[str, Any],
-        *,
-        isolation: IsolationLevel | None = None,
-    ) -> PolicyDecision:
         """獲取執行策略與決議 (Identity SSOT).
 
         Args:
@@ -730,7 +718,7 @@ class PermissionService:
             isolation: 政策當下的隔離層級；沒給時取代理人層級（monitor 目前的判定，不看專案）.
 
         Returns:
-            PolicyDecision: 完整決議（效果與 metadata）.
+            str: 決策效果 (如 'CONFIRM', 'REJECT', 'NEED_APPROVAL').
         """
         # 構建策略上下文（PolicyContext）
         context = PolicyContext(
@@ -746,7 +734,8 @@ class PermissionService:
             },
         )
 
-        return self.evaluate_policy(context)
+        decision = self.evaluate_policy(context)
+        return decision.effect
 
     def classify_command(
         self,
@@ -755,36 +744,26 @@ class PermissionService:
         auth_level: str = "Manual",
         isolation: IsolationLevel | None = None,
     ) -> str:
-        """代理人撰寫指令的終端政策效果（execute_command 與互審蒐證共用 SSOT）."""
-        return self.classify_command_decision(command, identity, auth_level, isolation).effect
-
-    def classify_command_decision(
-        self,
-        command: str,
-        identity: AgentIdentity,
-        auth_level: str = "Manual",
-        isolation: IsolationLevel | None = None,
-    ) -> PolicyDecision:
-        """``classify_command`` 的完整決議（metadata 帶只有人能核准的原因，給核准卡統計）.
+        """代理人撰寫指令的終端政策（execute_command 與互審蒐證共用 SSOT）.
 
         基礎政策回 ALLOW 但含 shell 串接字元時升級為 CONFIRM（C5）。``isolation`` 沒給時取
         代理人層級（見 ``get_execution_strategy``）。
         """
-        decision = self._strategy_decision(
+        strategy = self.get_execution_strategy(
             tool_name="bash",
             args={"command": command},
             identity=identity,
             ctx={"auth_level": auth_level},
             isolation=isolation,
         )
-        if decision.effect == "ALLOW" and has_chaining_metacharacters(command):
+        if strategy == "ALLOW" and has_chaining_metacharacters(command):
             # 只記長度不記內容：代理人的指令可能帶著金鑰（禁令 23 同類）。
             logger.info(
                 "[Security] Escalating a %d-char command to CONFIRM: shell metacharacters detected",
                 len(command),
             )
-            return decision.model_copy(update={"effect": "CONFIRM"})
-        return decision
+            return "CONFIRM"
+        return strategy
 
     def get_tool_action_param(self, tool_name: str) -> str | None:
         """聚合多動詞工具的動詞參數名（非聚合／未列名 → None）.
