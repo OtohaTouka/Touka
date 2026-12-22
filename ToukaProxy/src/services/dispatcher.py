@@ -124,10 +124,10 @@ def _refuse_if_stopped(context: dict[str, Any]) -> None:
 
 
 def _turn_scopes(context: dict[str, Any]) -> frozenset[str]:
-    """這一輪屬於誰：真正開它的人與它的靈魂（群聊只看人）；失去存取時照它停（ADR-NNNN）."""
+    """這一輪屬於誰：真正開它的人與做事的靈魂（群聊的成員不看）；失去存取時照它停（ADR-NNNN）."""
     person, soul = context.get("human_principal_id"), context.get("identity")
     scopes = {user_scope(person)} if person else set()
-    if context.get("is_toukasoul") and isinstance(soul, AgentIdentity):
+    if isinstance(soul, AgentIdentity) and (context.get("is_toukasoul") or not soul.is_human):
         scopes.add(soul_scope(soul))
     return frozenset(scopes)
 
@@ -169,6 +169,7 @@ async def _persist_ui_assistant_turn(
     execution: AgentIdentity | None = None,
     node_fields: dict[str, Any] | None = None,
     after_write: "AfterWrite | None" = None,
+    follower: str | None = None,
 ) -> SaveResult:
     tree = TreeMessageManager.append_node(
         copy.deepcopy(snapshot.session["messages"]),
@@ -178,6 +179,9 @@ async def _persist_ui_assistant_turn(
         parent_id=admission.user_parent_id,
         node_id=admission.assistant_node_id,
     )
+    if follower:  # 後面已經有訊息：插在中間，人看著的位置不動
+        TreeMessageManager.move_before(tree, admission.assistant_node_id, follower)
+        tree["currentId"] = snapshot.session["messages"]["currentId"]
     # ADR-0249：這個串流已送達的插話存進同一個助理節點（不算回合）；沒有就不加欄位。
     # 串流結束才清空佇列（StreamBufferService._complete），這裡在 finish 之前讀。
     delivered = [
@@ -215,17 +219,17 @@ async def _save_turn(
 ) -> SaveResult:
     """存這一輪；進行中對話在別處改過（標題、模式）時接在最新的存檔上再存一次（ADR-NNNN）.
 
-    擁有者、靈魂、範圍都沒變，目前位置也還是那則才再存，只再試一次。存進去了仍回原本的「被拒」：
-    開著的分頁拿到 saved 會用整份對話蓋回去，別處剛切的 Manual 又變回原本的模式；它看到被拒會自己
-    換上存檔。
+    擁有者、靈魂、範圍都沒變，目前位置還是那則、或那則後面只是多了別處寫進來的訊息（SNS 在家
+    模式）才再存，只再試一次。存進去了仍回原本的「被拒」：開著的分頁拿到 saved 會用整份對話蓋
+    回去，別處剛切的 Manual 又變回原本的模式；它看到被拒會自己換上存檔。
     """
-    async def save(base: SessionSnapshot) -> SaveResult:
+    async def save(base: SessionSnapshot, follower: str | None = None) -> SaveResult:
         return await _persist_ui_assistant_turn(
             turn.session_id, content, turn.model_name, turn.requester, base,
             turn.admission.model_copy(update={"revision": base.revision}),
             stream_id=turn.stream_id, interjections=interjection_queue,
             execution=turn.execution, node_fields=node_fields,
-            after_write=turn.checkpoint.delete_with_save(),
+            after_write=turn.checkpoint.delete_with_save(), follower=follower,
         )
 
     result = await save(snapshot)
@@ -234,22 +238,39 @@ async def _save_turn(
             latest = await session_service.read_persistence_snapshot(
                 turn.session_id, turn.requester
             )
-            if _same_ui_base(snapshot, latest, turn.admission):
-                await save(latest)
+            if _same_scope(snapshot, latest):
+                follower = _late_follower(turn, snapshot, latest)
+                if follower or is_ui_turn_base(latest.session, turn.admission.user_parent_id,
+                                               turn.admission.assistant_node_id):
+                    await save(latest, follower)
         except Exception:
             logger.exception("The turn could not be saved onto the changed conversation")
     return result
 
 
-def _same_ui_base(
-    before: SessionSnapshot, latest: SessionSnapshot, admission: UiPersistence
-) -> bool:
+def _same_scope(before: SessionSnapshot, latest: SessionSnapshot) -> bool:
     scope = ("owner_user_id", "agent_id", "session_scope_version")
-    return (
-        latest.session is not None
-        and all(latest.session[key] == before.session[key] for key in scope)
-        and is_ui_turn_base(latest.session, admission.user_parent_id, admission.assistant_node_id)
+    return latest.session is not None and all(
+        latest.session[key] == before.session[key] for key in scope
     )
+
+
+def _late_follower(
+    turn: _UiTurn, before: SessionSnapshot, latest: SessionSnapshot
+) -> str | None:
+    """這一輪進行中才接在那則問題後面的訊息；沒有、或不該插在它前面回 None.
+
+    開始時就在的是舊的回覆（重新產生後人又切回去）。已經有下一個請求時不插：版本一動，那個請求
+    就會因為對不上而開不了頭。
+    """
+    stored, old = latest.session["messages"], before.session["messages"]["messages"]
+    if turn.admission.assistant_node_id in stored["messages"] or (
+        not stream_buffer_service.is_latest_request(turn.session_id, turn.stream_id)
+    ):
+        return None
+    asked = turn.admission.user_parent_id
+    return next((node["id"] for node in TreeMessageManager.get_linear_path(stored)
+                 if node.get("parentId") == asked and node["id"] not in old), None)
 
 
 async def _pump_ui_stream(
@@ -537,7 +558,7 @@ async def _legacy_write_authorized(context: dict[str, Any], session_id: str) -> 
 
     靈魂對話沿用 SoulLayer 的綁定判定；一般模型對話照 session 存取規則。既有 session
     且呼叫者不能存取 → False（不建 buffer、不寫回、改走一般串流）；新 session（尚未建立）
-    → True，維持首次建立的既有行為。
+    → True，但內部頻道（``touka.``）的編號算得出來，先佔住會讓那個靈魂的心跳一直略過（ADR-NNNN）。
     """
     if context.get("is_toukasoul"):
         return context.get("session_bound") is True
@@ -546,7 +567,7 @@ async def _legacy_write_authorized(context: dict[str, Any], session_id: str) -> 
         return True
     session = await session_service.get_session_by_id(session_id)
     if not session:
-        return True
+        return not session_id.startswith("touka.")
     return can_access_session(identity, session.get("agent_id"), session.get("owner_user_id"))
 
 
@@ -944,6 +965,7 @@ async def dispatch_request(
         try:
             entry = await stream_buffer_service.create(
                 session_id, presence=context.get(TURN_PRESENCE), scopes=_turn_scopes(context),
+                incognito=bool(context.get("incognito")),
             )
         except StreamOwnershipError:
             raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED) from None

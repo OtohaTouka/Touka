@@ -124,7 +124,8 @@ async def test_a_busy_home_is_not_trimmed(busy: tuple[bool, ...], trims: int):
         patch("src.routers.heartbeat.asyncio.sleep", new=AsyncMock()),
         patch(
             "src.routers.heartbeat.stream_buffer_service.is_busy",
-            side_effect=lambda _sid: answers.pop(0) if answers else busy[-1],
+            side_effect=lambda _sid, *, incognito: not incognito and (
+                answers.pop(0) if answers else busy[-1]),
         ),
         patch(
             "src.routers.heartbeat.sliding_window_service.check_and_trim",

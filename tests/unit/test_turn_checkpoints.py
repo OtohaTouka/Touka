@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import copy
 import json
 import uuid
@@ -756,21 +757,20 @@ async def test_changed_title_or_mode_does_not_lose_the_turn(
     assert await rows() == []
 
 
-@pytest.mark.parametrize("change", ["base", "scope", "owner", "agent"])
-async def test_a_turn_whose_base_or_scope_moved_is_not_saved_again(
+@pytest.mark.parametrize("change", ["scope", "owner", "owner_still_readable", "agent"])
+async def test_a_turn_whose_scope_moved_is_not_saved_again(
     chat: StreamBufferService, monkeypatch: pytest.MonkeyPatch, change: str
 ) -> None:
     held = Held([text("partial")], after=[])
     await start(chat, monkeypatch, held)
-    if change == "base":
-        moved = TreeMessageManager.append_node(await tree(), "assistant", "from elsewhere")
-        await edit(messages=moved)
-    else:
-        column = {"scope": "session_scope_version = 0", "owner": "owner_user_id = 'someone'",
-                  "agent": "agent_id = 'someone'"}[change]
-        async with async_db.get_async_db() as db:
-            await db.execute(f"UPDATE user_sessions SET {column}")  # noqa: S608
-            await db.commit()
+    await arrives("user", "from outside")  # 對話也往下走了：不能因此改走插入那一路
+    if change == "owner_still_readable":  # 他是那個靈魂的共同主人：還讀得到，也不接著存
+        monkeypatch.setattr(async_db, "can_access_session", lambda *_args: True)
+    column = {"scope": "session_scope_version = 0", "agent": "agent_id = 'someone'"}.get(
+        change, "owner_user_id = 'someone'")
+    async with async_db.get_async_db() as db:
+        await db.execute(f"UPDATE user_sessions SET {column}")  # noqa: S608
+        await db.commit()
     held.gate.set()
     await settled(chat)
     assert terminal_of(chat)["persistence"]["status"] == "failed"
@@ -778,6 +778,136 @@ async def test_a_turn_whose_base_or_scope_moved_is_not_saved_again(
         cursor = await db.execute("SELECT messages FROM user_sessions WHERE id = ?", (SID,))
         (messages,) = await cursor.fetchone()
     assert "assistant" not in json.loads(messages)["messages"]
+
+
+async def arrives(*messages: str) -> None:
+    """SNS 在家模式：和 ``sns_gateway`` 同一個入口，接在當時的目前位置後面；``角色, 內容`` 成對."""
+    for role, content in zip(messages[::2], messages[1::2], strict=True):
+        assert await async_db.session_service.append_message_to_session(SID, role, content)
+
+
+async def shape() -> tuple[list[tuple[str, str]], dict[str, list[str]]]:
+    """（主線上的角色與內容, 每一則的 childrenIds 換成內容）."""
+    stored = await tree()
+    nodes = stored["messages"]
+    line = [(n["role"], n["content"]) for n in TreeMessageManager.get_linear_path(stored)]
+    children = {
+        node["content"]: [nodes[child]["content"] for child in node.get("childrenIds", [])]
+        for node in nodes.values()
+    }
+    return line, children
+
+
+SNS_CASES = {
+    # 外人的訊息在這一輪進行中到，回覆也寫完了
+    "message": ("user", "from outside", "assistant", "to outside"),
+    # 外人的訊息在這一輪之前就到了，回覆在進行中才寫進來
+    "late_reply": ("assistant", "to outside"),
+    # 同上，別的分頁讀到之後又整份存過一次（切模式）：那則問題的 childrenIds 已經補上它
+    "relinked": ("assistant", "to outside"),
+}
+
+
+@pytest.mark.parametrize("ending", ["completed", "model_error", "time_limit"])
+@pytest.mark.parametrize("case", SNS_CASES)
+async def test_an_sns_message_during_the_turn_does_not_lose_it(
+    chat: StreamBufferService, monkeypatch: pytest.MonkeyPatch, case: str, ending: str
+) -> None:
+    """回覆插在那則問題與後來的訊息之間：主線不分岔、目前位置不動，做過的事都在."""
+    fail = UiGenerationStopped("error") if ending == "model_error" else None
+    held = Held([text("partial"), tool_start("c1"), tool_result("c1")], after=[], fail=fail)
+    stream_id = await start(chat, monkeypatch, held)
+    item = interjection_queue.enqueue(SID, stream_id, "also check the logs")
+    interjection_queue.drain(SID, stream_id, step=1)
+    interjection_queue.mark_delivered(SID, stream_id, [item.id])
+    await arrives(*SNS_CASES[case])
+    before = await tree()
+    if case == "relinked":
+        before["messages"]["user"]["childrenIds"] = [before["currentId"]]
+        await edit(messages=before)
+    if ending == "time_limit":
+        out_of_time(chat)
+        chat._sweep()
+    held.gate.set()
+    await settled(chat)
+    # 開著的分頁照舊看到被拒，自己換上存檔
+    persistence = terminal_of(chat)["persistence"]
+    assert persistence["status"] == ("failed" if ending == "completed" else "skipped")
+    stored = await tree()
+    assert stored["currentId"] == before["currentId"]
+    line, children = await shape()
+    later = list(zip(SNS_CASES[case][::2], SNS_CASES[case][1::2], strict=True))
+    assert line == [("user", "hi"), ("assistant", "partial"), *later]
+    assert children["hi"] == ["partial"] and children["partial"] == [later[0][1]]
+    rounds = 2 if case == "message" else 1  # 多出來的那則回覆不算一輪
+    assert count_rounds_from_linear(TreeMessageManager.get_linear_path(stored)) == rounds
+    node = stored["messages"]["assistant"]
+    assert (node["parentId"], node["name"]) == ("user", "test-model")
+    assert [step["id"] for step in node["steps"]] == ["c1"]
+    assert [said["text"] for said in node["interjections"]] == ["also check the logs"]
+    assert ("generationFailed" in node) is (ending != "completed")
+    assert (node.get("endedBy") == "turn_time_limit") is (ending == "time_limit")
+    assert not continuable(stored, "assistant")  # 後面已經有訊息：不能再從這裡繼續
+    for key, old in before["messages"].items():  # 別的訊息只動了接的位置
+        moved = {"parentId", "childrenIds"}
+        assert {k: v for k, v in stored["messages"][key].items() if k not in moved} == {
+            k: v for k, v in old.items() if k not in moved
+        }
+    assert await rows() == []
+
+
+@pytest.mark.parametrize(
+    "case", ["other_branch", "old_reply", "stored_already", "waiting", "changed_again"]
+)
+async def test_a_turn_is_not_put_where_it_does_not_belong(
+    chat: StreamBufferService, monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture, case: str,
+) -> None:
+    """人選了別的分支、切回舊的回覆、這則已經在、已經送出下一則、存之前又被改一次：照舊不存."""
+    if case == "old_reply":  # 重新產生：同一則問題底下原本就有一則回覆
+        first = TreeMessageManager.append_node(
+            await tree(), "assistant", "old reply", parent_id="user", node_id="old"
+        )
+        first["currentId"] = "user"
+        await edit(messages=first)
+    held = Held([text("partial")], after=[])
+    await start(chat, monkeypatch, held)
+    if case == "other_branch":
+        moved = await tree()
+        moved["messages"]["edited"] = {
+            "id": "edited", "role": "user", "content": "hi again", "parentId": None
+        }
+        await edit(messages={**moved, "currentId": "edited"})
+    elif case == "old_reply":
+        await edit(messages={**await tree(), "currentId": "old"})
+    elif case == "stored_already":
+        await edit(messages=TreeMessageManager.append_node(
+            await tree(), "assistant", "already here", parent_id="user", node_id="assistant"
+        ))
+        await arrives("user", "from outside")
+    else:
+        await arrives("user", "from outside")
+    before = await tree()
+    read = async_db.session_service.read_persistence_snapshot
+
+    async def read_then_changed(*args: Any, **kwargs: Any) -> Any:
+        found = await read(*args, **kwargs)
+        monkeypatch.setattr(async_db.session_service, "read_persistence_snapshot", read)
+        await edit(title="Renamed")
+        return found
+
+    if case == "changed_again":
+        monkeypatch.setattr(
+            async_db.session_service, "read_persistence_snapshot", read_then_changed
+        )
+    waiting = chat.pending_request(SID, OWNER) if case == "waiting" else contextlib.nullcontext()
+    with waiting:
+        held.gate.set()
+        await settled(chat)
+    assert terminal_of(chat)["persistence"]["status"] == "failed"
+    assert await tree() == before
+    assert await rows() == []
+    assert "could not be saved onto" not in caplog.text
 
 
 # --- 收尾期間的競態 ---

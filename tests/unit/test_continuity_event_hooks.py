@@ -289,7 +289,8 @@ async def test_a_model_error_run_records_only_a_known_error_kind(
 def _busy(monkeypatch: pytest.MonkeyPatch, *answers: bool) -> None:
     left = list(answers)
     monkeypatch.setattr(
-        hb.stream_buffer_service, "is_busy", lambda _sid: left.pop(0) if left else False
+        hb.stream_buffer_service, "is_busy",
+        lambda _sid, *, incognito: not incognito and bool(left) and left.pop(0),
     )
 
 

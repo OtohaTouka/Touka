@@ -114,7 +114,7 @@ from .adapters.base import (  # noqa: TC001
     Turn,
     interjection_text,
 )
-from .adapters.usage import PartialUsage, estimate_unreported
+from .adapters.usage import PartialUsage, estimate_unreported, input_reported
 from .interjections import InterjectionRound
 
 logger = logging.getLogger(__name__)
@@ -578,11 +578,11 @@ class _RunUsage:
     ) -> None:
         """這一步成功卻不知道用了多少，也估不出來（非串流的自訂連線）：估一個，只記進這一輪的帳.
 
-        回報全是 0 的等於沒回報，不然上限永遠不動。
+        回報輸入是 0 的等於沒回報，不然上限永遠不動。
         """
-        if partial is None and self.spend is not None and not any((reported or {}).values()):
+        if partial is None and self.spend is not None and not input_reported(reported):
             said = f"{turn.reasoning_text}{turn.visible_text}{[c.args for c in turn.tool_calls]}"
-            self.spend.book_usage(estimate_unreported(state, said), model=self.model)
+            self.spend.book_usage(estimate_unreported(state, said, reported), model=self.model)
 
     @property
     def cost_usd(self) -> float:

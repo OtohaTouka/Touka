@@ -34,7 +34,7 @@
 ## 沒設主要模型（ADR-0250）
 
 - Proxy `POST /v1/heartbeat/awaken`：排程沒帶 `model_override`、靈魂也沒有主要模型時回 409 `AGENT_BRAIN_NOT_SET`（1215），不啟動背景迴圈。以前這一步的檢查不會擋，背景迴圈到送出時才失敗。探針請求照舊在這之前就回；認證、能力與擁有者效期檢查不變。
-- 對話忙時略過（ADR-NNNN）：這段對話有一輪正在跑或有請求在等時，`/awaken` 不寫初始提示、不啟動背景迴圈，回 202 `{"status": "skipped", "message", "session_id"}`，記一筆 `heartbeat_skipped`（原因 `busy`）。背景迴圈（含 `/retrigger`）每個脈衝之前再看一次：忙就略過那個脈衝、不扣配額，剩下的照樣輪到。
+- 對話忙時略過（ADR-NNNN）：這段對話有一輪正在跑或有請求在等時（無痕的不算：它不存檔，也不該讓別人擋住你的心跳），`/awaken` 不寫初始提示、不啟動背景迴圈，回 202 `{"status": "skipped", "message", "session_id"}`，記一筆 `heartbeat_skipped`（原因 `busy`）。背景迴圈（含 `/retrigger`）每個脈衝之前再看一次：忙就略過那個脈衝、不扣配額，剩下的照樣輪到。
 - 先檢查再寫（ADR-0323 PR 2）：`/awaken` 在寫初始提示**之前**檢查模型（和脈衝同一套解析，`model_override` 優先）、每日自主配額與花費上限；跑不了就不寫提示、不啟動背景迴圈，記一筆 `heartbeat_skipped`，回真正的錯誤碼：沒設主要模型 409 `AGENT_BRAIN_NOT_SET`（原因 `no_brain`），名字只差大小寫等解析不出來時回 `request_model_name` 丟出的碼（例如 409 `MODEL_NAME_AMBIGUOUS`，原因 `no_model`），配額用完或到花費上限 429 `AUTONOMY_LIMIT_REACHED`（1121，原因 `quota` 或 `budget`，兩種共用一個碼）。探針照舊先寫再回、不檢查。背景迴圈每個脈衝前照舊再檢查一次（同一組檢查，多脈衝之間仍可能用完）。心跳端收到錯誤只記 log、不重試，下一次排程照常。
 - 背景迴圈每次脈衝前解析模型（和聊天同一個入口 `request_model_name`：自訂連線送原名、其他轉小寫）；拿不到可用的模型（喚醒後主要模型被清掉、經 `/retrigger` 進來、或名字只差大小寫無法判斷）就記 log、結束這次 run，不丟例外、不寫進對話、不送請求。
 - 心跳端只要把 409 當成這次喚醒沒做；靈魂設好主要模型後下一次排程照常。
@@ -276,7 +276,7 @@ Heartbeat 呼叫時會根據請求參數與角色定義決定整次 run 的模�
 - **安全**：**強制 `Auto`**（UI 重新觸發永不升級 `YOLO`；無人在場不跑終端、不叫審查員）；`pulse_count` 夾在 `1..5`；仍受每日配額約束。
 - **刪除、重置、清除期間**：回 409 `AGENT_RESET_IN_PROGRESS`、不派發，「上次未完成」照留（ADR-0287）。
 - **這段對話有一輪正在跑時**：回 409 `SESSION_TURN_RUNNING`（1235）、不派發，「上次未完成」照留（ADR-NNNN）。
-- **語意**：不新建會話、不重寫 init prompt——對既有（中斷）會話派發延續脈衝，沿用既有歷史（`_execute_single_pulse` 於上一則為 assistant 時自動補 user nudge 續跑）。成功後自 `interrupted_runs` 移除（`clear_interrupted_run`），免下次輪詢復現。
+- **語意**：不新建會話、不重寫 init prompt——對既有（中斷）會話派發延續脈衝，沿用既有歷史（`_execute_single_pulse` 於上一則為 assistant 時自動補 user nudge 續跑）。第一個脈衝真的開始時（不忙、有額度、有模型）才自 `interrupted_runs` 移除（`clear_interrupted_run`）；全部略過就留著，可以再按一次（面板收到 202 就先把那筆藏起來，重新整理後才看得到；ADR-NNNN）。
 - **輸入**:
   ```json
   { "agent_id": "Charlie", "session_id": "home_Charlie_xxxx", "pulse_count": 1 }

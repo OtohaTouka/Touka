@@ -109,12 +109,15 @@ async def test_cross_family_fallback_is_off(monkeypatch, dispatch, caplog, prima
     assert "跨廠商備援已關閉" in caplog.text
 
 
-async def test_a_stopped_request_is_not_retried_on_another_model(monkeypatch, dispatch, caplog):
-    """使用者按了停止（ADR-0292）不是模型失敗：不改用上次能用的模型、不記成主要模型失敗。"""
-    dispatch.side_effect = [ToukaException(ErrorCode.PROMPT_STOPPED), "fallback-response"]
+@pytest.mark.parametrize("code", [ErrorCode.PROMPT_STOPPED, ErrorCode.AUTH_PERMISSION_DENIED])
+async def test_a_stopped_request_is_not_retried_on_another_model(
+    monkeypatch, dispatch, caplog, code
+):
+    """按了停止（ADR-0292）、失去存取（ADR-NNNN）不是模型失敗：不換模型再試、不記成模型失敗。"""
+    dispatch.side_effect = [ToukaException(code), "fallback-response"]
     caplog.set_level(logging.INFO, logger=proxy_service.logger.name)
     with pytest.raises(ToukaException) as raised:
         await _run(monkeypatch, "claude-opus-4-8", "claude-sonnet-4-6")
-    assert raised.value.code is ErrorCode.PROMPT_STOPPED
+    assert raised.value.code is code
     assert dispatch.await_count == 1
     assert "Primary brain" not in caplog.text

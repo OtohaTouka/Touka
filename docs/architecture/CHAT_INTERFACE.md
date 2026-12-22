@@ -226,7 +226,7 @@ MCP 設定的重啟回應為 `busy`／`waiting` 時，`useMcpSettings` 刷新清
   - `{"type":"interjection_delivered","interjection_id","step","urgent","text"}`：取出後的下一輪送出成功才送，位置在那一輪送出之後、該輪文字之前；`text` 是使用者自己寫的原文。前端從佇列移除，並寫進該助理節點的 `interjections[]`（文字優先用事件的 `text`，沒帶才退回本地佇列的原文）（欄位同 API `Interjection`：`id`、`text`、`urgent`、`status:"delivered"`、`step`、`created_at`）；`InterjectionMarker` 在工具時間軸下標出「你的補充在第 N 步送達」。
   - `{"type":"interjection_undelivered","interjection_ids":[…]}`：回合結束時（[DONE] 或停止之前）送一次，列出還沒送達的（含下一輪重試全部失敗退回的），前端標成未送達。串流任務被取消時兩個事件都不送，前端照下面的回合結束規則處理本地佇列。
   - 兩個事件都在 `connections.ts` 的自訂事件白名單；重整後從頭重播時，送達事件的 `text` 讓節點與下一輪標註仍有原文。
-- 回合結束（`useInterjectionComposer`，同一對話 isSending 由真轉假）：正常完成 → 佇列裡未送達的（含 local、還在排的）用空行合成下一則自動送出，父節點是剛答完的 assistant 節點（`handleSend(text, assistantId)`），附件區暫存的附件會一起送出；按停止、出錯或被系統停下（`replyFailed`：最後一則有 `generationFailed`，存好之後那筆串流已經刪掉）→ 不自動送出，放回輸入框（接在原本的草稿後面）。串流剛結束時插話被拒（404）同樣放回輸入框。切到別的對話不算回合結束（停止旗標歸零）；背景對話的項目留在佇列，回來時可收回或修改。
+- 回合結束（`useInterjectionComposer`，同一對話 isSending 由真轉假）：正常完成 → 佇列裡未送達的（含 local、還在排的）用空行合成下一則自動送出，父節點是剛答完的 assistant 節點（`handleSend(text, assistantId)`），附件區暫存的附件會一起送出；按停止、出錯或被系統停下（主線最後一則 `lastMessage` 有 `generationFailed`；存好之後那筆串流已經刪掉），或最後一則不是這一輪的回覆（後面已經有外人的訊息，ADR-NNNN：掛在回覆下面會把它們岔到別的分支）→ 不自動送出，放回輸入框（接在原本的草稿後面）。串流剛結束時插話被拒（404）同樣放回輸入框。切到別的對話不算回合結束（停止旗標歸零）；背景對話的項目留在佇列，回來時可收回或修改。
 - 歷史重組（裁定 7，`buildApiHistory`）：組下一輪 API 訊息時，帶 `interjections[]` 的助理節點在 content 前面加固定標註 `〔本回合中使用者補充（第 N 步）：…〕`（只取已送達、有文字的，照步數排、每則一行，與原文以空行分隔），角色仍是 assistant。回合數不變（`countRounds` 兩處、`splitSessionMessages` 都只看角色）。
 - 錯誤碼 1216～1219 的畫面文字在 `error.session.interjection_*`。不做心跳插話與 /btw（DB-22）。伺服器存檔時也在助理節點存同一形狀的 `interjections[]`（只有已送達的），伺服器組給模型的歷史用同一個標註（ADR-0249）。
 

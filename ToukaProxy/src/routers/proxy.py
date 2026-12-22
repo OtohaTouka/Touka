@@ -165,6 +165,13 @@ async def _authorize_ui_persistence(
         ctx["ui_persistent_turn"] = True
         # 在他電腦上跑程式的起點（ADR-0353 PR 6a）：驗過登入卡、這段對話是他的
         await begin_local_turn(ctx, identity, session.get("owner_user_id"))
+    else:  # 無痕不存檔，但會佔住這個編號：別人的對話一樣不行（ADR-NNNN）
+        try:
+            bound = await session_service.session_binding(request.session_id)
+        except SessionPersistenceError:
+            raise ToukaException(ErrorCode.SESSION_SAVE_FAILED) from None
+        if bound and not _can_access_session(identity, bound.agent_id, bound.owner_user_id):
+            raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
     ctx["ui_requester"] = identity
     ctx["ui_authorized"] = True
 

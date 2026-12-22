@@ -658,6 +658,22 @@ async def test_the_presence_frame_leaves_room_for_the_ending(svc, monkeypatch):
     assert len(entry.chunks) == 2 and presence.touches == 5
 
 
+@pytest.mark.asyncio
+async def test_incognito_does_not_count_when_only_saved_turns_matter(svc):
+    """心跳要問的是「有沒有會存檔的一輪」：無痕的沒有會被移走的基底（ADR-NNNN）."""
+    await svc.create("ui", identity=OWNER, admission=_ui_admission(incognito=True))
+    await svc.create("ide", incognito=True)
+    with svc.pending_request("waiting", OWNER, incognito=True):
+        for sid in ("ui", "ide", "waiting"):
+            assert svc.is_busy(sid)
+            assert not svc.is_busy(sid, incognito=False)
+            with svc.pending_request(sid, OTHER):  # 同一段對話另外有會存檔的：照樣算
+                assert svc.is_busy(sid, incognito=False)
+    await svc.create("saved", identity=OWNER, admission=_ui_admission())
+    await svc.create("ide-saved")
+    assert svc.is_busy("saved", incognito=False) and svc.is_busy("ide-saved", incognito=False)
+
+
 def test_the_limits_are_pinned():
     assert STREAM_ACTIVE_MAX_SECONDS == 43_200
     assert buffer_module.STREAM_RESERVED_FRAMES == 3

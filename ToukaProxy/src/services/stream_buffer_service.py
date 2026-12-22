@@ -113,6 +113,7 @@ class StreamEntry:
     system_end: dict[str, object] | None = None  # 系統結束的原因事件
     # 開始收尾的時間（正常做完、失敗、系統結束都用它）：之後不看時間與大小上限
     settling_since: float | None = None
+    incognito: bool = False
 
 
 @dataclass(eq=False)
@@ -121,6 +122,7 @@ class PendingRequest:
 
     requester: AgentIdentity
     stopped: bool = False
+    incognito: bool = False
 
 
 class StreamOwnershipError(ValueError):
@@ -154,6 +156,7 @@ class StreamBufferService:
         hook_fields: Mapping[str, Any] | None = None,
         presence: TurnPresence | None = None,
         scopes: frozenset[str] = frozenset(),
+        incognito: bool = False,
     ) -> StreamEntry:
         """單 event-loop 無 await 的替換；不留舊／新 entry 交錯建立窗口。
 
@@ -195,6 +198,7 @@ class StreamBufferService:
             hook_fields=dict(hook_fields or {}),
             presence=presence,
             scopes=scopes,
+            incognito=incognito or (admission is not None and admission.mode == "incognito"),
         )
         if admission is not None:
             entry.started = StreamStartedEvent(
@@ -402,13 +406,13 @@ class StreamBufferService:
 
     @contextmanager
     def pending_request(
-        self, session_id: str, requester: AgentIdentity
+        self, session_id: str, requester: AgentIdentity, *, incognito: bool = False
     ) -> Iterator[PendingRequest]:
         """登記一則還沒開始串流的 UI 請求，離開時移除（只移除自己這一筆）。
 
         人在這個對話送了新訊息：進行中的那一輪算人又說了一次話。
         """
-        request = PendingRequest(requester)
+        request = PendingRequest(requester, incognito=incognito)
         active = self.active_stream_id(session_id)
         self.note_human_input(session_id, active)
         self.note_owner_action(session_id, active, requester)
@@ -439,13 +443,22 @@ class StreamBufferService:
         """全系統還沒開始串流的請求數（開發者通道查工作用，ADR-0335）。"""
         return sum(len(requests) for requests in self._pending.values())
 
-    def is_busy(self, session_id: str) -> bool:
-        """這個對話有進行中的串流，或有還沒開始串流的請求（不分是誰送的）。"""
+    def is_busy(self, session_id: str, *, incognito: bool = True) -> bool:
+        """這個對話有進行中的串流，或有還沒開始串流的請求（不分是誰送的）。
+
+        ``incognito=False``（心跳用，ADR-NNNN）：無痕的不算；它不存檔，沒有會被移走的基底，算進去
+        的話別人填這個對話編號開一輪無痕，就能讓心跳一直被略過。
+        """
         self._sweep()
         entry = self._streams.get(session_id)
-        return (entry is not None and entry.status == "active") or bool(
-            self._pending.get(session_id)
-        )
+        found: list[PendingRequest | StreamEntry] = [*self._pending.get(session_id, ())]
+        if entry is not None and entry.status == "active":
+            found.append(entry)
+        return any(incognito or not item.incognito for item in found)
+
+    def is_latest_request(self, session_id: str, stream_id: str) -> bool:
+        """指定的那一輪沒有被取代，後面也沒有還沒開始串流的請求."""
+        return bool(self._entry_for(session_id, stream_id)) and not self._pending.get(session_id)
 
     def active_stream_id(self, session_id: str | None) -> str | None:
         """這個對話現在正在回覆的那一輪的串流編號；沒有在回覆就是 None（ADR-0333）.
