@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING
 from src.utils.token_estimator import IMAGE_TOKENS, estimate_tokens
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
     from src.handlers.adapters.base import ToolResult
 
@@ -76,7 +76,11 @@ class ContextRoom:
     @property
     def guess(self) -> int:
         """下一次送出的估計 token 數."""
-        return self._base + self._delta
+        return max(self._base + self._delta, 0)
+
+    def seed(self, opening: Callable[[], int]) -> None:
+        """還沒有任何一輪的大小（第一次送出就太長、廠商不回報）：用開始那份請求的估計當底（ADR-NNNN）."""
+        self._base = self._base or opening()
 
     def reported(self, total_input: int, output: int) -> None:
         """這一次成功的一輪的用量：廠商回報的，沒回報時由 react_core 給估計值."""
@@ -111,10 +115,6 @@ class ContextRoom:
         self._before = self.ineffective
         if not self._reported:  # 不回報用量的廠商：估計仍超過門檻就算沒效
             self.ineffective += self._over()
-
-    def compaction_failed(self) -> None:
-        """摘要失敗或沒東西可整理."""
-        self.ineffective += 1
 
     def too_long_after_compaction(self) -> None:
         """剛整理過、廠商仍說太長."""

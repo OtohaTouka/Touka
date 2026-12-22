@@ -21,6 +21,7 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from src.adapters.content_normalize import drop_blank_assistant_turns
 from src.handlers import react_core
 from src.handlers.adapters.base import HistoryCut, HistoryItem
 from src.handlers.adapters.openai_adapter import OpenAIAdapter
@@ -39,6 +40,7 @@ from src.services.compactor import (
     CompactionMemo,
     CompactionUsage,
     clean_summary,
+    earlier_words,
     human_words_in,
     kept_words,
     render_items,
@@ -48,6 +50,7 @@ from src.services.context_room import ContextRoom
 from src.services.rhythm_service import rhythm_service
 from src.services.soul_service import mark_history, stamp_message_times
 from src.services.tool_images import SentImage, SentImages
+from src.utils.token_estimator import IMAGE_TOKENS
 from src.utils.tool_events import ToolCallEvent
 from src.utils.turn_notices import (
     NOTICE_CONTEXT_COMPACTED,
@@ -208,6 +211,12 @@ def _events(text: str, needle: str) -> list[dict[str, Any]]:
     ]
 
 
+def _divider(text: str) -> list[tuple[int, int]]:
+    """每條分隔線的（整理前, 整理後）千 token."""
+    rows = [e for e in _events(text, '"turn_notice"') if e["kind"] == NOTICE_CONTEXT_COMPACTED]
+    return [(row["params"]["before_k"], row["params"]["after_k"]) for row in rows]
+
+
 def _notice_kinds(text: str) -> list[str]:
     return [event["kind"] for event in _events(text, '"turn_notice"')]
 
@@ -352,15 +361,65 @@ async def test_too_long_with_nothing_to_clear_summarizes_and_resends(
         {"role": "user" if n % 2 == 0 else "assistant", "content": f"OLD{n} {SMALL}"}
         for n in range(6)
     ]
+    history[1]["content"] += "z" * 14_000  # 約 4,000 token
     upstream = FakeUpstream([_TOO_LONG_REPLY, _done()])
     summarizer = _summarizer()
-    run = await _reply(monkeypatch, upstream, summarizer=summarizer, history=history)
+    run = await _reply(
+        monkeypatch, upstream, summarizer=summarizer, history=history, extra={"incognito": False}
+    )
+    ((before, after),) = _divider(run.text)
+    assert run.pre[0]["pre_tokens"] > 5_000 and before == round(run.pre[0]["pre_tokens"] / 1000)
+    assert 0 < after < before - 3  # 還沒有任何一輪回報：用整份請求的估計，不是 0K→負數
     assert len(upstream.requests) == 2 and len(summarizer.calls) == 1
     resent = upstream.sent[1]["messages"]
     assert len(resent) == 1 and SUMMARY in resent[0]["content"]
     assert "請整理一下" in resent[0]["content"] and "OLD5" not in json.dumps(resent)
     assert "OLD0" in resent[0]["content"]  # 較早的人話原樣留著
     assert "好了" in run.text and not run.context.get("model_failed")
+
+
+async def test_size_before_counts_the_request_when_usage_is_never_reported(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """自訂連線可能從不回報用量：整理前的大小也要算歷史，不是只有這一輪的工具結果."""
+    silent = [{**_round("read"), "usage": None} for _ in range(8)]
+    replies = [status_reply(200, json.dumps(body)) for body in [*silent, _round()]]
+    run = await _reply(
+        monkeypatch,
+        FakeUpstream(replies),
+        window=2_400,  # 每一步約 260 token，第 8 步超過 75%
+        history=[{"role": "user", "content": "OLD " + "z" * 14_000}],
+        extra={"incognito": False, "custom_connection": True},
+    )
+    assert run.pre[0]["pre_tokens"] > 5_500 and "好了" in run.text
+    ((before, after),) = _divider(run.text)
+    assert before == round(run.pre[0]["pre_tokens"] / 1000) and 0 < after < before - 3
+
+
+async def test_a_summary_with_nothing_new_after_it_is_not_summarized_again(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """換掉歷史之後、步數還不到保留的步數：只剩上一次的摘要可換，不再花一次，也不算沒效."""
+    history = [{"role": "user", "content": f"OLD {SMALL}"}]
+    summarizer = _summarizer(answered("FIRST-SUMMARY"), answered("SECOND-SUMMARY"))
+    upstream = FakeUpstream([*_reads(FULL, FULL, FULL, FULL), _done(1_000)])
+    run = await _reply(monkeypatch, upstream, summarizer=summarizer, history=history)
+    assert len(summarizer.calls) == 2 and "好了" in run.text  # 第 2、3 步沒叫、沒提早停下
+    assert "MARK1" in summarizer.calls[1]["user"]  # 第 4 步有新的東西可換才再整理
+    upstream = FakeUpstream([_TOO_LONG_REPLY, _TOO_LONG_REPLY])  # 一步都還沒有：同樣不重做
+    summarizer = _summarizer()
+    run = await _reply(monkeypatch, upstream, summarizer=summarizer, history=history)
+    assert len(summarizer.calls) == 1 and run.context["model_error_type"] == "context_too_long"
+    assert _notice_kinds(run.text)[-1] == NOTICE_CONTEXT_STUCK
+
+
+async def test_steps_with_nothing_to_replace_do_not_use_up_the_attempts(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    summarizer = _summarizer()
+    upstream = FakeUpstream([*_reads(FULL, FULL, FULL, FULL), _done(1_000)])
+    run = await _reply(monkeypatch, upstream, summarizer=summarizer, min_tokens=200)
+    assert len(summarizer.calls) == 1 and "好了" in run.text  # 前 3 步沒得換，第 4 步照樣整理
 
 
 async def test_failed_passive_compaction_books_usage_once(monkeypatch: pytest.MonkeyPatch):
@@ -444,27 +503,82 @@ def test_human_words_limits():
     lines, omitted = kept_words(words)
     assert lines[0] == "W0" and lines[-1] == "W24" and 3 <= len(lines) <= 20
     assert omitted == 25 - len(lines)
+    added = "使用者在工具執行期間補充：INTERJECTED"
     items = [
-        HistoryItem("user", "OLD-ASK"),
-        HistoryItem("user", f"{SNS_MESSAGE_PREFIX}外人"),
-        HistoryItem("user", "看這個 [Attached file: x.txt] 內容"),
         HistoryItem("user", "THIS-TURN"),
         HistoryItem("assistant", "", "ask_user", {"question": "要嗎"}),
         HistoryItem("tool", json.dumps([{"question": "MODEL-Q", "answer": ["ANSWER-YES"]}])),
         HistoryItem("assistant", "", "ask_user", {"question": "還要嗎"}),
         HistoryItem("tool", "No answer was given (NOT-AN-ANSWER)."),
         HistoryItem("user", "TOOL-IMAGE-INTRO"),
-        HistoryItem("user", "使用者在工具執行期間補充：INTERJECTED"),
+        HistoryItem("system", added),  # Claude 5 系列把插話放在中途的 system
+        HistoryItem("system", "使用者在工具執行期間補充：NOT-DELIVERED"),  # 沒有接過這一句
         HistoryItem("assistant", "", "read", {}),
         HistoryItem("tool", "FILE-TEXT"),
     ]
-    found = human_words_in(items)
-    assert "OLD-ASK" in found and "看這個" in found and "ANSWER-YES" in found
-    assert not any("MODEL-Q" in w or "NOT-AN-ANSWER" in w for w in found)  # 問題是模型寫的
-    assert not any(SNS_MESSAGE_PREFIX in w or "Attached" in w for w in found)
-    assert any("INTERJECTED" in w for w in found)
-    assert "THIS-TURN" not in found  # 這一輪那則另外放
-    assert "FILE-TEXT" not in found and "TOOL-IMAGE-INTRO" not in found  # 系統寫的不算
+    waiting = [added, "使用者在工具執行期間補充：STILL-IN-A-KEPT-STEP"]
+    # 問題是模型寫的、這一輪那則另外放、工具結果與系統寫的不算
+    assert human_words_in(items, waiting) == ["ANSWER-YES", added]
+    assert waiting == ["使用者在工具執行期間補充：STILL-IN-A-KEPT-STEP"]  # 收過的不再收
+
+
+def test_earlier_words_follow_the_roles_in_the_request():
+    def said(*messages: tuple[str, Any]) -> list[str]:
+        rows = [SimpleNamespace(role=role, content=content) for role, content in messages]
+        return earlier_words(SimpleNamespace(messages=rows))
+
+    picture = [
+        {"type": "text", "text": "看圖"},
+        {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}},
+    ]
+    result = [{"type": "tool_result", "tool_use_id": "t1", "content": "TOOL-TEXT"}]
+    assert said(
+        ("system", '<historical_data source="x">'),  # 系統提示開不了也關不掉歷史資料的界線
+        ("user", "OLD-ASK"),
+        ("user", f"{SNS_MESSAGE_PREFIX}外人"),
+        ("user", "看這個 [Attached file: x.txt] 內容"),
+        ("system", "SYSTEM-TEXT"),
+        ("developer", "DEVELOPER-TEXT"),
+        ("user", json.dumps(picture)),
+        ("user", result),
+        ("tool", "TOOL-TEXT"),
+        ("assistant", "REPLY"),
+        ("user", "THIS-TURN"),
+        ("developer", "TRAILING"),
+    ) == ["OLD-ASK", "看這個", "看圖"]
+    # 原生用戶端帶工具結果的那一輪：最後一則 user 沒有字，真正的要求是前一則
+    assert said(("user", "REAL-ASK"), ("assistant", "叫工具"), ("user", result)) == ["REAL-ASK"]
+    assert said(("system", "ONLY")) == [] and earlier_words(None) == []
+
+
+def test_turn_message_reads_the_text_of_a_picture_message():
+    picture = [
+        {"type": "text", "text": "看圖"},
+        {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}},
+    ]  # 網頁帶圖的訊息是 JSON 字串；沒有接尾端區塊時還沒還原
+    request = SimpleNamespace(messages=[{"role": "user", "content": json.dumps(picture)}])
+    assert compactor.turn_message(request, WINDOW) == ("看圖", "")
+
+
+def test_opening_size_counts_everything_and_pictures_by_the_piece():
+    def size(text: str, **extra: Any) -> int:
+        content = json.dumps(
+            [
+                {"type": "text", "text": text},
+                {
+                    "type": "image_url",
+                    "image_url": {"url": "data:image/png;base64," + "A" * 70_000},
+                },
+            ]
+        )
+        message = SimpleNamespace(role="user", content=content)
+        return compactor.opening_tokens(SimpleNamespace(messages=[message], **extra))
+
+    small = size("hi")
+    assert IMAGE_TOKENS < small < IMAGE_TOKENS + 200  # 圖照張數，不照 base64 的字數
+    assert size("z" * 7_000) > small + 1_900
+    assert size("hi", system="z" * 7_000) > small + 1_900
+    assert size("hi", tools=[{"description": "z" * 7_000}]) > small + 1_900
 
 
 async def test_home_history_is_not_taken_as_human_words(monkeypatch: pytest.MonkeyPatch):
@@ -522,17 +636,29 @@ async def test_sns_turn_is_never_compacted(monkeypatch: pytest.MonkeyPatch):
     assert summarizer.calls == [] and run.context["model_error_type"] == "context_too_long"
 
 
-@pytest.mark.parametrize("shape", ["text", "parts"])
+@pytest.mark.parametrize("shape", ["text", "parts", "glued"])
 async def test_request_tail_blocks_survive_once(monkeypatch: pytest.MonkeyPatch, shape: str):
     tail = "\n\n<continuity>CONT-BLOCK</continuity>"
     last: Any = f"hello{tail}"
     if shape == "parts":
         last = [{"type": "text", "text": "hello"}, {"type": "text", "text": tail}]
+    if shape == "glued":  # 上一輪帶圖而模型沒回話：分流前空回覆拿掉、兩則 user 併成一則
+        picture = {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}
+        before = [{"type": "text", "text": "看圖"}, picture]
+        (merged,) = drop_blank_assistant_turns(
+            [
+                {"role": "user", "content": before},
+                {"role": "assistant", "content": ""},
+                {"role": "user", "content": last},
+            ]
+        )
+        last = merged["content"]
     upstream = FakeUpstream([*_reads(100, 100, 100, 100, FULL), _done(1_000)])
     await _reply(monkeypatch, upstream, last=last)
     wire = json.dumps(upstream.sent[5], ensure_ascii=False)
-    assert wire.count("<continuity>CONT-BLOCK</continuity>") == 1
-    assert _summary_message(upstream.sent[5]).endswith(tail)
+    assert wire.count("CONT-BLOCK") == 1
+    head = _summary_message(upstream.sent[5])
+    assert head.endswith(tail) and "hello" in head and "image_url" not in head
 
 
 async def test_recent_files_and_task_list_pointer_are_reattached(
@@ -621,7 +747,8 @@ async def test_compaction_takes_replaced_images_off_the_books(monkeypatch: pytes
     adapter = SimpleNamespace(replace_history=lambda _state, _keep: cut)
     space = react_core._Room(adapter, None, ContextRoom(window=WINDOW), images, {}, SOUL, None, "m")
     monkeypatch.setattr(compactor, "complete_once", _summarizer())
-    lines = [line async for line in react_core._compact(space, record_partial=None, outcome=None)]
+    job = react_core._compact(space, react_core._Recovery(), record_partial=None)
+    lines = [line async for line in job]
     assert any(NOTICE_CONTEXT_COMPACTED in line for line in lines)
     assert not images.has_any()  # 被動自救不會再怪到已經不在請求裡的圖
 
@@ -726,7 +853,7 @@ def test_room_counts_ineffective_compactions():
     room.compacted(dropped_results=0, freed=0)
     room.too_long_after_compaction()
     room.too_long_after_compaction()  # 只算一次
-    room.compaction_failed()
+    room.ineffective += 1  # 摘要失敗
     assert room.ineffective == 2 and not room.may_compact() and not room.needs_compaction()
     assert room.compactions == 3
 
@@ -766,6 +893,20 @@ async def test_stuck_round_is_not_cleared_or_booked():
     ]
     assert booked == [] and not outcome.go_on and images.has_any()
     assert len(lines) == 1 and NOTICE_CONTEXT_STUCK in lines[0]
+
+
+def test_room_starts_from_the_opening_size_until_a_round_reports():
+    room = ContextRoom(window=1_000)
+    room.seed(lambda: 900)
+    room.seed(lambda: 5_000)  # 只算一次
+    assert room.guess == 900
+    room.compacted(dropped_results=0, freed=100)
+    assert room.guess == 800 and room.ineffective == 1  # 估計仍超過 75%：先算一次沒效
+    room.compacted(dropped_results=0, freed=2_000)
+    assert room.guess == 0  # 估計對不上時不會變負數
+    room.reported(300, 0)
+    room.seed(lambda: 5_000)
+    assert room.guess == 300  # 有回報就照回報
 
 
 def test_room_compacted_skips_dropped_results():

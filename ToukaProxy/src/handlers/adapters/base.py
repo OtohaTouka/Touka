@@ -174,9 +174,9 @@ _DROPPED_THINKING = frozenset({"thinking", "redacted_thinking"})
 
 @dataclass(frozen=True)
 class HistoryItem:
-    """請求裡的一則攤平成文字（ADR-NNNN）：圖與文件只記張數，思考不收，中途的 system 算 user."""
+    """請求裡的一則攤平成文字（ADR-NNNN）：圖與文件只記張數，思考不收，developer 算 system."""
 
-    role: Literal["user", "assistant", "tool", "summary"]
+    role: Literal["user", "assistant", "tool", "system", "summary"]
     text: str
     tool: str | None = None
     args: Mapping[str, Any] | None = None
@@ -185,16 +185,12 @@ class HistoryItem:
 
 @dataclass
 class HistoryCut:
-    """要換掉的那一段（由舊到新）；建立時不改請求，``replace`` 才改（只呼叫一次）."""
+    """要換掉的那一段（由舊到新）；``replace(text)`` 才改請求、換成一則 user（只呼叫一次）."""
 
     items: list[HistoryItem]
     dropped_results: int
     dropped_images: int
-    _apply: Callable[[str], None]
-
-    def replace(self, text: str) -> None:
-        """那一段換成一則 user 訊息 ``text``."""
-        self._apply(text)
+    replace: Callable[[str], None]
 
 
 def field_of(obj: Any, key: str) -> Any:
@@ -239,7 +235,8 @@ def message_items(message: Any) -> list[HistoryItem]:
     if kind == "function_call_output":
         text, files = parts_text(field_of(message, "output"))
         return [HistoryItem("tool", text, attachments=files)]
-    role = {"assistant": "assistant", "tool": "tool"}.get(field_of(message, "role"), "user")
+    role = {"assistant": "assistant", "tool": "tool", "system": "system",
+            "developer": "system"}.get(field_of(message, "role"), "user")
     content = field_of(message, "content")
     calls: list[HistoryItem] = []
     for block in content if isinstance(content, list) else ():

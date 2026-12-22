@@ -163,7 +163,7 @@ def _part_swapper(answer: dict[str, Any], part: dict[str, Any]) -> Callable[[str
 
 
 def _content_items(content: dict[str, Any]) -> list[HistoryItem]:
-    """一則 contents 攤平（ADR-NNNN）：思考 part 不收，inlineData 只記張數."""
+    """一則 contents 攤平（ADR-NNNN）：思考 part 不收，圖只記張數."""
     role = "assistant" if content.get("role") == "model" else "user"
     texts, files, calls = [], 0, []
     for part in content.get("parts") or []:
@@ -179,7 +179,7 @@ def _content_items(content: dict[str, Any]) -> list[HistoryItem]:
             text = result if isinstance(result, str) else json.dumps(result, ensure_ascii=False)
             calls.append(HistoryItem("tool", text, answer.get("name"),
                                      attachments=len(answer.get("parts") or [])))
-        files += "inlineData" in part
+        files += "inlineData" in part or "inline_data" in part  # 歷史裡的圖用後者
     head = [HistoryItem(role, "\n".join(texts), attachments=files)] if texts or files else []
     return head + calls
 

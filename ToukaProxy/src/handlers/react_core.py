@@ -34,6 +34,7 @@ from src.services.compactor import (
     NO_COMPACTION_USAGE,
     CompactionMemo,
     compact,
+    opening_tokens,
     worth_compacting,
 )
 from src.services.context_breakdown import compute_context_breakdown
@@ -102,6 +103,7 @@ from .adapters.base import (  # noqa: TC001
     ToolCall,
     ToolResult,
     Turn,
+    interjection_text,
 )
 from .adapters.usage import PartialUsage
 from .interjections import InterjectionRound
@@ -349,14 +351,14 @@ async def _await_summary(space: _Room, job: Any, found: list[Any]) -> AsyncGener
 
 
 async def _compact(
-    space: _Room, *, record_partial: Callable[[], object] | None, outcome: _Recovery | None,
+    space: _Room, outcome: _Recovery, *, record_partial: Callable[[], object] | None,
 ) -> AsyncGenerator[str]:
     """把較早的內容換成摘要（ADR-NNNN）；沒東西可整理、失敗或按停止時請求不改."""
     room, context = space.room, space.context
     cut = space.adapter.replace_history(space.state, KEEP_STEPS)
-    if cut is None or not worth_compacting(cut):
-        room.compaction_failed()
+    if cut is None or not worth_compacting(cut):  # 沒花錢，不算沒效：步數多了還能整理
         return
+    room.seed(lambda: opening_tokens(space.request))
     yield sse_line(compaction_event("running"))
     session_id, before = context.get("session_id"), room.guess
     # 無痕與子代理不發 PreCompact／PostCompact（ADR-0292）
@@ -373,14 +375,13 @@ async def _compact(
     if not found:  # 按了停止：交給迴圈開頭的停止處理
         if record_partial is not None:
             record_partial()
-        if outcome is not None:
-            outcome.go_on = True
+        outcome.go_on = True
         return
     done, usage = found[0]
     spent = context.get(COMPACTION_USAGE_CTX, NO_COMPACTION_USAGE)  # 這一輪整理的累計（B1b 用）
     context[COMPACTION_USAGE_CTX] = spent.plus(usage)  # 讀、加、存之間沒有 await
     if done is None:
-        room.compaction_failed()
+        room.ineffective += 1
         yield sse_line(compaction_event("failed"))
         return
     room.compacted(dropped_results=cut.dropped_results, freed=done[1])
@@ -392,8 +393,7 @@ async def _compact(
     yield sse_line(compaction_event("done"))
     if hooks:
         notify_post_compact(space.identity, session_id, done[0])
-    if outcome is not None:
-        outcome.go_on = True
+    outcome.go_on = True
 
 
 async def _make_room(space: _Room) -> AsyncGenerator[str]:
@@ -402,7 +402,7 @@ async def _make_room(space: _Room) -> AsyncGenerator[str]:
     if trimmed is not None:
         yield trimmed
     if space.room.needs_compaction() and not space.context.get("sns_source"):  # SNS 不整理
-        async for _line in _compact(space, record_partial=None, outcome=None):
+        async for _line in _compact(space, _Recovery(), record_partial=None):
             yield _line
 
 
@@ -426,7 +426,7 @@ async def _recover(
         return
     space.room.too_long_after_compaction()
     if space.room.may_compact() and not space.context.get("sns_source"):
-        async for _line in _compact(space, record_partial=record_partial, outcome=outcome):
+        async for _line in _compact(space, outcome, record_partial=record_partial):
             yield _line
     if not outcome.go_on and space.room.compactions > 0:
         yield sse_line(turn_notice_event(NOTICE_CONTEXT_STUCK, CONTEXT_STUCK_TEXT))
@@ -673,6 +673,7 @@ async def run_react_loop(  # noqa: PLR0915
         if not items:
             return
         adapter.append_interjection(state, items, interrupted=interrupted)
+        space.memo.interjections += [interjection_text([i], interrupted=interrupted) for i in items]
         if restore_tool_choice is None and any(item.urgent for item in items):
             restore_tool_choice = adapter.hold_tool_choice(state, "none")
 

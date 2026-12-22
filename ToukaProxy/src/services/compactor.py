@@ -23,18 +23,14 @@ from memory_server.utils.historical_data import (
     wrap_historical_data,
 )
 
-from src.handlers.adapters.base import (
-    INTERJECTION_TEMPLATE,
-    INTERRUPT_TEMPLATE,
-    field_of,
-    parts_text,
-)
+from src.adapters.content_normalize import message_text, normalize_message_content
+from src.handlers.adapters.base import field_of, parts_text, user_text_message
 from src.services import background_commands
 from src.services.prompt_blocks import ALL_BLOCK_TAGS, is_request_tail_part, split_request_tail
 from src.utils.group_member_view import neutralize_peer_markers
 from src.utils.model_text import blank_control_chars, single_line
 from src.utils.secrets import redact_secrets_from_content
-from src.utils.token_estimator import IMAGE_TOKENS, estimate_tokens
+from src.utils.token_estimator import IMAGE_TOKENS, estimate_tokens, split_images
 from src.utils.tool_record_marks import neutralize_record_markers
 from src.utils.user_intent import INTENT_TRUNCATION_MARK, chat_intent_attended, said_in
 
@@ -66,7 +62,6 @@ _LINE_START = re.compile(r"^\[", re.MULTILINE)  # 給摘要員的紀錄裡，內
 SUMMARY_SOURCE = "in_turn_summary"
 # ctx 裡這一輪整理的累計花費（CompactionUsage）；子代理與心跳的每個脈衝歸零（同 REVIEW_USAGE_CTX）
 COMPACTION_USAGE_CTX = "compaction_usage_total"
-_INTERJECTION_STARTS = tuple(t.split("{")[0] for t in (INTERJECTION_TEMPLATE, INTERRUPT_TEMPLATE))
 
 COMPACTOR_PROMPT_START = "You condense the earlier part of an AI agent's ongoing work."
 SYSTEM_PROMPT = (
@@ -114,9 +109,10 @@ NO_COMPACTION_USAGE = CompactionUsage()
 
 @dataclass
 class CompactionMemo:
-    """一輪一份：已被換掉的人話（舊到新，不含這一輪那則）、寫過的檔、上一次的摘要."""
+    """一輪一份：已被換掉的人話（舊到新，不含這一輪那則）、還沒收的插話、寫過的檔、上一次的摘要."""
 
     words: list[str] = field(default_factory=list)
+    interjections: list[str] = field(default_factory=list)
     files: list[str] = field(default_factory=list)
     summary: str | None = None
 
@@ -175,8 +171,20 @@ def _item_tokens(items: Sequence[HistoryItem]) -> int:
 
 
 def worth_compacting(cut: HistoryCut) -> bool:
-    """被換掉那段夠大才叫摘要員."""
-    return _item_tokens(cut.items) >= COMPACT_MIN_TOKENS
+    """被換掉那段夠大才叫摘要員；上一次的摘要不算（只剩它時重寫一次騰不出空間）."""
+    return _item_tokens([i for i in cut.items if i.role != "summary"]) >= COMPACT_MIN_TOKENS
+
+
+def opening_tokens(request: Any) -> int:
+    """這一輪開始那份請求的估計 token：系統提示、工具、訊息（圖照張數，估法同沒回報用量的一輪）."""
+    messages = [
+        [normalize_message_content(field_of(message, key)) for key in ("content", "tool_calls")]
+        for message in getattr(request, "messages", None) or []
+    ]
+    sent = [field_of(request, "system"), field_of(request, "tools"), messages]
+    rest, images = split_images(sent)
+    text = json.dumps(rest, ensure_ascii=False, default=str)
+    return estimate_tokens(text) + images * IMAGE_TOKENS
 
 
 def clean_summary(text: str) -> str:
@@ -189,15 +197,33 @@ def _neutral(text: str) -> str:
     return neutralize_tags(neutralize_historical_tags(text), ALL_BLOCK_TAGS)
 
 
-def _outside_history(items: Sequence[HistoryItem]) -> list[bool]:
-    """每則在不在歷史資料界線外：界線裡的（家原文、舊家、頻道歷史）只給摘要員讀，不算人話."""
-    inside, flags = False, []
-    for item in items:
-        own = item.role != "tool"
-        inside = inside or (own and item.text.lstrip().startswith(_HISTORY_OPEN))
-        flags.append(not inside)
-        inside = inside and not (own and HISTORICAL_DATA_CLOSE in item.text)
-    return flags
+def _before_turn(request: Any) -> tuple[list[Any], Any]:
+    """請求的訊息：這一輪那則（最後一則 user）之前的，和那一則的內容；沒有 user 就是空的."""
+    messages = list(getattr(request, "messages", None) or [])
+    while messages:
+        message = messages.pop()
+        if field_of(message, "role") == "user":
+            return messages, normalize_message_content(field_of(message, "content"))
+    return [], ""
+
+
+def earlier_words(request: Any) -> list[str]:
+    """這一輪之前人打的字：照請求原本的角色收（各家攤平之後，developer 可能變成 user）.
+
+    外人、脈衝與系統提醒、心跳提示、附件、成員發言照 ``said_in`` 排除；歷史資料界線裡的
+    （家原文、舊家、頻道歷史）只給摘要員讀，不算人話。
+    """
+    words, inside = [], False
+    for message in _before_turn(request)[0]:
+        role = field_of(message, "role")
+        if role not in ("user", "assistant"):
+            continue
+        text = message_text(field_of(message, "content"))
+        inside = inside or text.lstrip().startswith(_HISTORY_OPEN)
+        if role == "user" and not inside:
+            words.append(said_in(user_text_message(text)))
+        inside = inside and HISTORICAL_DATA_CLOSE not in text
+    return [word for word in words if word]
 
 
 def _answers(text: str) -> str:
@@ -206,37 +232,29 @@ def _answers(text: str) -> str:
         rows = json.loads(text)
     except ValueError:
         return ""
-    picked = (
-        [row.get("answer") for row in rows if isinstance(row, dict)]
-        if isinstance(rows, list)
-        else []
-    )
+    rows = rows if isinstance(rows, list) else []
+    picked = [row.get("answer") for row in rows if isinstance(row, dict)]
     flat = [one for got in picked for one in (got if isinstance(got, list) else [got])]
     return " / ".join(one for one in flat if isinstance(one, str) and one.strip())
 
 
-def human_words_in(items: Sequence[HistoryItem]) -> list[str]:
-    """被換掉那段裡人打的字：這一輪之前的 user 訊息（不含這一輪那則）、插話、``ask_user`` 的回答.
+def human_words_in(items: Sequence[HistoryItem], interjections: list[str]) -> list[str]:
+    """這一輪裡被換掉的人話：插話與 ``ask_user`` 的回答（工具結果與系統寫的不算）.
 
-    外人、脈衝與系統提醒、心跳提示、附件、成員發言照 ``said_in`` 排除；歷史資料界線裡的、
-    工具結果與系統寫的不算。
+    插話各家接的地方不同（user、中途的 system、併在別則後面），照接進去時記下的原文找；收過的從
+    ``interjections`` 拿掉，還在保留步驟裡的下一次再收。
     """
-    calls = [n for n, item in enumerate(items) if item.role == "assistant" and item.tool]
-    summarized = bool(items) and items[0].role == "summary"  # 上一次的摘要之後都是這一輪
-    turn_start = 0 if summarized else next(iter(calls), len(items))
-    earlier = [n for n in range(turn_start) if items[n].role == "user"]
-    current = earlier[-1] if earlier else None
-    words, pending, outside = [], [], _outside_history(items)
-    for n, item in enumerate(items):
-        spoken = outside[n] and (n < turn_start or item.text.startswith(_INTERJECTION_STARTS))
+    words, pending = [], []
+    for item in items:
         if item.role == "assistant" and item.tool:
             pending.append(item.tool)
         elif item.role == "tool":
-            name = pending.pop(0) if pending else None
-            if name == _ASK_USER:
+            if (pending.pop(0) if pending else None) == _ASK_USER:
                 words.append(_answers(item.text))
-        elif item.role == "user" and n != current and spoken:
-            words.append(said_in({"role": "user", "content": item.text}))
+        else:
+            found = [text for text in interjections if text in item.text]
+            interjections[:] = [text for text in interjections if text not in found]
+            words += [said_in(user_text_message(text)) for text in found]
     return [word for word in words if word]
 
 
@@ -259,25 +277,21 @@ def _written_files(items: Sequence[HistoryItem]) -> list[str]:
     return found
 
 
-def _last_user(request: Any) -> Any:
-    users = [m for m in getattr(request, "messages", None) or [] if field_of(m, "role") == "user"]
-    return field_of(users[-1], "content") if users else ""
-
-
 def _split_tail(content: Any) -> tuple[str, str]:
-    """字串用 ``split_request_tail``；多模態清單收尾端整塊都是尾端區塊的 text part."""
+    """字串用 ``split_request_tail``；多模態清單先收整塊都是的 text part，再切最後一段文字的尾端."""
     if not isinstance(content, list):
-        return split_request_tail(content if isinstance(content, str) else "")
+        return split_request_tail(content)  # 不是字串回空的
     end = len(content)
     while end > 0 and is_request_tail_part(content[end - 1]):
         end -= 1
-    return parts_text(content[:end])[0], parts_text(content[end:])[0]  # 每塊本來就以空行開頭
+    text, tail = split_request_tail(parts_text(content[:end])[0])
+    return text, tail + parts_text(content[end:])[0]  # 每塊本來就以空行開頭
 
 
 def turn_message(request: Any, window: int) -> tuple[str, str]:
     """這一輪開始那則：(原文, 尾端區塊)；太長才截短，讀不到回空的，不拋例外."""
     try:
-        text, tail = _split_tail(_last_user(request))
+        text, tail = _split_tail(_before_turn(request)[1])
     except Exception:
         logger.exception("The request message could not be read for compaction")
         return "", ""
@@ -296,11 +310,8 @@ def running_commands(context: dict[str, Any], identity: AgentIdentity) -> list[s
         logger.exception("Running commands could not be listed for compaction")
         return []
     # commands_of 也給 10 分鐘內結束的（ADR-0365）；那些停不了，只留還在跑的
-    running = [row for row in rows if row.finished_at is None]
-    return [
-        single_line(f"{row.execution_id}: {row.command}")
-        for row in running[-RUNNING_COMMANDS_SHOWN:]
-    ]
+    running = [f"{row.execution_id}: {row.command}" for row in rows if row.finished_at is None]
+    return [single_line(line) for line in running[-RUNNING_COMMANDS_SHOWN:]]
 
 
 def compaction_text(
@@ -359,7 +370,9 @@ async def compact(
         logger.warning("In-turn summary not used for %s", model)
         return None, usage
     summary = clean_summary(result.text.strip())
-    memo.words += human_words_in(cut.items)
+    if memo.summary is None:  # 第一次整理才換到這一輪之前的
+        memo.words += earlier_words(request)
+    memo.words += human_words_in(cut.items, memo.interjections)
     memo.files += _written_files(cut.items)
     memo.summary = summary
     # 同 ToolLayer 帶清單的條件；子代理不帶看板

@@ -228,7 +228,8 @@ def reset_rhythm(*ids: str) -> None:
 
 
 async def drive(monkeypatch, adapter: Any, request: Any, responses: list, *,
-                tag: str, ctx_extra: dict | None = None) -> Run:
+                tag: str, ctx_extra: dict | None = None,
+                loop_extra: dict | None = None) -> Run:
     """以 RecordingAdapter 包住 adapter 跑完整迴圈（假時鐘、假執行器）。"""
     clock = make_clock()
     install_clock(monkeypatch, CORE, clock)
@@ -245,7 +246,7 @@ async def drive(monkeypatch, adapter: Any, request: Any, responses: list, *,
             executor.return_value.execute_to_queue = AsyncMock(
                 side_effect=make_mock_executor(clock)
             )
-            chunks = await drain(run_react_loop(recorder, request, ctx))
+            chunks = await drain(run_react_loop(recorder, request, ctx, **(loop_extra or {})))
     finally:
         reset_rhythm(rid, sid)
     return Run(recorder.snapshots, chunks)

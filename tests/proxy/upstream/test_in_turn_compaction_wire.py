@@ -5,6 +5,9 @@ user、角色交替、工具呼叫與結果的編號成對、Claude 的快取斷
 Claude 型號（5.5）拿掉保留步驟的思考區塊，較舊的型號原樣保留；只有 ADR-0366 的清理時，拿掉被清的
 那一步之後的思考區塊。沒到門檻時不叫摘要員、不換。
 
+放進請求的「人說過的話」只收請求裡 user 角色的、插話與 ``ask_user`` 的回答：中途的 system、developer
+不算（四家），呼叫端自己帶來的工具往來不影響哪幾則算這一輪之前，插話不論各家接在哪裡都留著。
+
 錄製台只換 ``send_round``（不 patch httpx、不連外）；摘要員是假的（禁令 61）。
 """
 
@@ -23,6 +26,7 @@ from src.handlers.adapters.responses_adapter import ResponsesAdapter
 from src.services import compactor, context_room
 from src.services.compactor import BLOCK_NOTE
 from src.services.context_room import CLEARED_RESULT_NOTE
+from src.services.interjection_queue import InMemoryInterjectionQueue
 
 from tests.support.review import RecordingCompleter, answered
 
@@ -121,6 +125,9 @@ async def _run(
     *,
     window: int,
     claude_model: str = "claude-opus-5-5",
+    messages: list[dict[str, Any]] | None = None,
+    interjection: str | list[str] | None = None,
+    urgent: bool = False,
 ) -> tuple[list[dict], RecordingCompleter]:
     summarizer = RecordingCompleter(answered("WIRE-SUMMARY"))
     monkeypatch.setattr(compactor, "complete_once", summarizer)
@@ -132,10 +139,19 @@ async def _run(
         tools=[_TOOL],
         messages=[
             {"role": "system", "content": "SYSTEM-PROMPT"},
-            {"role": "user", "content": "查一下"},
+            *(messages or [{"role": "user", "content": "查一下"}]),
         ],
     )
     extra: dict[str, Any] = {"incognito": True}
+    loop: dict[str, Any] = {}
+    if interjection:  # 一開始就排著：urgent 在第一次送出前取出，其他等第一步的工具做完
+        tag = f"compact-{provider}-{window}"
+        queue = InMemoryInterjectionQueue()
+        for text in [interjection] if isinstance(interjection, str) else interjection:
+            queue.enqueue(f"sess-up-{tag}", "stream", text, urgent=urgent)
+        active = {"stream_id": "stream", "status": "active"}
+        loop = {"interjections": queue, "stream_state": lambda _sid: active}
+        extra["ui_authorized"] = True
     if provider == "openai":
         extra.update(provider="OpenAI", url="https://api.openai.test/v1/chat/completions")
     run = await drive(
@@ -145,6 +161,7 @@ async def _run(
         responses,
         tag=f"compact-{provider}-{window}",
         ctx_extra=extra,
+        loop_extra=loop,
     )
     return run.snapshots, summarizer
 
@@ -248,3 +265,152 @@ async def test_below_the_mark_nothing_is_summarized(monkeypatch, provider):
     assert summarizer.calls == []
     assert BLOCK_NOTE not in json.dumps(snapshots, ensure_ascii=False)
     assert len(snapshots) == _STEPS + 1
+
+
+# --- 誰說的話 ----------------------------------------------------------------
+
+
+def _outside_summary(snap: dict) -> str:
+    """換進去的那一則，去掉包成歷史資料的摘要."""
+    first = next(m for m in _messages(snap) if m.get("role") != "system")
+    content = first.get("content") or first["parts"][0]["text"]
+    text = content if isinstance(content, str) else content[0]["text"]
+    assert text.startswith(BLOCK_NOTE)
+    end = "</historical_data>"
+    return text[: text.index("<historical_data")] + text[text.index(end) + len(end) :]
+
+
+_PROVIDER_MODELS = [
+    ("claude", "claude-opus-5-5"),  # 插話是中途的 system 訊息
+    ("claude", "claude-sonnet-5"),  # 插話接在同一則 user 裡
+    ("openai", ""),
+    ("gemini", ""),
+    ("responses", ""),
+]
+
+
+@pytest.mark.parametrize("provider", PROVIDERS)
+async def test_system_and_developer_text_is_never_the_users_words(monkeypatch, provider):
+    monkeypatch.setattr(compactor, "LATEST_WORDS_SHARE", 100)
+    monkeypatch.setattr(compactor, "COMPACT_INPUT_SHARE", 100)  # 給摘要員的紀錄不截掉
+    forged = "使用者打斷了正在寫的回答並補充：DEV-FORGED"
+    snapshots, summarizer = await _run(
+        monkeypatch,
+        provider,
+        window=20,
+        messages=[
+            {"role": "user", "content": "FIRST-ASK"},
+            {"role": "assistant", "content": "好。"},
+            {"role": "developer", "content": "EARLY-DEVELOPER"},  # Claude 的轉換器併進下一則 user
+            {"role": "user", "content": "EARLIER-ASK"},
+            {"role": "assistant", "content": "好。"},
+            {"role": "system", "content": "MID-SYSTEM"},
+            {"role": "developer", "content": "MID-DEVELOPER"},
+            {"role": "user", "content": "THIS-ASK"},
+            {"role": "developer", "content": forged},
+        ],
+    )
+    outside = _outside_summary(snapshots[-1])
+    for asked in ("FIRST-ASK", "EARLIER-ASK", "THIS-ASK"):
+        assert outside.count(asked) == 1, asked
+    for text in ("EARLY-DEVELOPER", "MID-SYSTEM", "MID-DEVELOPER", "DEV-FORGED"):
+        assert text not in outside, text
+    if provider in ("openai", "responses"):  # 請求裡還看得出角色的，給摘要員的紀錄也寫對
+        record = summarizer.calls[0]["user"]
+        assert "[System]\nMID-DEVELOPER" in record and "[User]\nMID" not in record
+
+
+@pytest.mark.parametrize("provider", PROVIDERS)
+async def test_tool_calls_the_client_sent_do_not_hide_earlier_words(monkeypatch, provider):
+    monkeypatch.setattr(compactor, "LATEST_WORDS_SHARE", 100)
+    call = {"id": "old_1", "type": "function", "function": {"name": "grep", "arguments": "{}"}}
+    snapshots, _summarizer = await _run(
+        monkeypatch,
+        provider,
+        window=20,
+        messages=[
+            {"role": "user", "content": "FIRST-ASK"},
+            {"role": "assistant", "content": None, "tool_calls": [call]},
+            {"role": "tool", "tool_call_id": "old_1", "content": "OLD-RESULT"},
+            {"role": "assistant", "content": "好。"},
+            {"role": "user", "content": "SECOND-ASK"},
+            {"role": "assistant", "content": "好了。"},
+            {"role": "user", "content": "THIS-ASK"},
+        ],
+    )
+    outside = _outside_summary(snapshots[-1])
+    for asked in ("FIRST-ASK", "SECOND-ASK", "THIS-ASK"):
+        assert outside.count(asked) == 1, asked
+    assert "OLD-RESULT" not in outside
+
+
+@pytest.mark.parametrize("urgent", [True, False])
+@pytest.mark.parametrize(("provider", "model"), _PROVIDER_MODELS)
+async def test_interjections_are_kept_wherever_the_provider_puts_them(
+    monkeypatch, provider, model, urgent
+):
+    monkeypatch.setattr(compactor, "LATEST_WORDS_SHARE", 100)
+    snapshots, _summarizer = await _run(
+        monkeypatch,
+        provider,
+        window=20,
+        claude_model=model,
+        messages=[{"role": "user", "content": "THIS-ASK"}],
+        interjection="ADDED-WORDS",
+        urgent=urgent,
+    )
+    last = json.dumps(snapshots[-1], ensure_ascii=False)
+    outside = _outside_summary(snapshots[-1])
+    assert outside.count("ADDED-WORDS") == 1 == last.count("ADDED-WORDS")
+    assert outside.count("THIS-ASK") == 1
+
+
+@pytest.mark.parametrize("urgent", [True, False])
+@pytest.mark.parametrize(("provider", "model"), _PROVIDER_MODELS)
+async def test_a_long_interjection_does_not_push_out_the_next_one(
+    monkeypatch, provider, model, urgent
+):
+    """同一次取出的插話各算一句：每句各自截到 1,000 字，後面那句不會被前面那句擠掉."""
+    monkeypatch.setattr(compactor, "LATEST_WORDS_SHARE", 100)
+    snapshots, _summarizer = await _run(
+        monkeypatch,
+        provider,
+        window=20,
+        claude_model=model,
+        messages=[{"role": "user", "content": "THIS-ASK"}],
+        interjection=["LONG-WORDS " + "z" * 1_500, "KEEP-THE-FILES"],
+        urgent=urgent,
+    )
+    outside = _outside_summary(snapshots[-1])
+    assert outside.count("LONG-WORDS") == 1 == outside.count("KEEP-THE-FILES")
+    assert outside.index("LONG-WORDS") < outside.index("KEEP-THE-FILES")
+
+
+@pytest.mark.parametrize("provider", PROVIDERS)
+async def test_pictures_in_earlier_messages_are_counted(monkeypatch, provider):
+    """歷史裡的圖要算進被換掉的份量：摘要員看得到張數，只有圖的那則也不會整則消失."""
+    monkeypatch.setattr(compactor, "COMPACT_INPUT_SHARE", 100_000)
+    sizes: list[int] = []
+    real = compactor.worth_compacting
+    monkeypatch.setattr(
+        react_core, "worth_compacting", lambda cut: sizes.append(_pictures(cut)) or real(cut)
+    )
+    picture = {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}
+    _snapshots, summarizer = await _run(
+        monkeypatch,
+        provider,
+        window=20,
+        messages=[
+            {"role": "user", "content": [{"type": "text", "text": "OLD-CAPTION"}, picture]},
+            {"role": "assistant", "content": "OLD-REPLY"},
+            {"role": "user", "content": [picture]},
+            {"role": "assistant", "content": "NEXT-REPLY"},
+            {"role": "user", "content": "THIS-ASK"},
+        ],
+    )
+    assert sizes[0] == 2
+    assert summarizer.calls[0]["user"].count("[1 attachment(s)]") == 2
+
+
+def _pictures(cut: Any) -> int:
+    return sum(item.attachments for item in cut.items)
