@@ -523,6 +523,15 @@ async def test_every_kind_of_private_key_is_covered(kind: str) -> None:
     assert "BODY" not in shown
 
 
+@pytest.mark.parametrize("kind", ["putty", "putty 1"])
+async def test_half_an_ending_line_is_not_an_ending(kind: str) -> None:
+    """PuTTY 的最後一行還沒印完：還在私鑰裡，下次從它的開頭讀."""
+    output = f"before\n{_key(kind)}".encode()[:-12]
+    seen, _shown, _bridge = await _latest(output, running=True)
+    assert seen.text == f"before\n{PRIVATE_KEY_TO_END}"
+    assert seen.last.next == len(b"before\n")
+
+
 @pytest.mark.parametrize("other", _KINDS[1:])
 async def test_only_its_own_ending_ends_a_private_key(other: str) -> None:
     """夾在中間的別種結尾不算：算了的話，後半把會露出來."""
@@ -576,6 +585,42 @@ async def test_a_private_key_longer_than_what_is_kept(kind: str) -> None:
 
 
 @pytest.mark.parametrize("kind", _KINDS)
+@pytest.mark.parametrize("into", [3, 12, 24])
+async def test_what_is_kept_never_starts_inside_a_marker(kind: str, into: int) -> None:
+    """保留的那一段剛好從標記中間開始：開頭認不出來會露出本體，結尾認不出來會吃掉後面的."""
+    key = _key(kind, 400).encode()  # 比開頭不給看的那一段長
+    after = b"a\n" * ((module._KEPT_BYTES + into - len(key)) // 2)
+    seen, shown, _bridge = await _latest(b"x\n" * 9_000 + key + after)
+    assert "BODY" not in seen.text + shown
+    assert seen.text.endswith("a\n" * 1_000)
+    last = key.splitlines(keepends=True)[-1]
+    seen, _shown, _bridge = await _latest(
+        b"x\n" * 9_000 + key + b"z" * (module._KEPT_BYTES + into - len(last) - 6) + b"\nafter"
+    )
+    assert "BODY" not in seen.text
+    assert seen.text.endswith("zz\nafter")
+
+
+@pytest.mark.parametrize("into", [3, 12, 24])
+async def test_the_hidden_front_never_ends_inside_a_marker(into: int) -> None:
+    """不給看的那一段剛好停在標記中間：算錯長度的話，後面的輸出會少掉幾個字."""
+    key = _key("pem", 300).encode()
+    front = b"x" * (module._MARGIN_BYTES - into - 1) + b"\n"
+    after = b"a" * (module._KEPT_BYTES - len(front) - len(key))
+    seen, _shown, _bridge = await _latest(b"hidden\n" * 100 + front + key + after)
+    assert seen.text == "<redacted>\n" + after.decode()
+
+
+async def test_a_short_key_on_one_line_at_the_very_end() -> None:
+    """整把都在最後一行、沒有換行：扣著的那一段也要遮."""
+    line = b"before\n-----BEGIN PRIVATE KEY-----\\nBODY00001"
+    for running in (True, False):
+        seen, shown, _bridge = await _latest(line, running=running)
+        assert "BODY" not in seen.text + shown
+        assert shown == "before\n<redacted>"
+
+
+@pytest.mark.parametrize("kind", _KINDS)
 @pytest.mark.parametrize("running", [True, False])
 async def test_a_private_key_longer_than_a_page(kind: str, running: bool) -> None:
     """一頁放不下的：照 ``next`` 翻下去，中間幾頁沒有任何標記，也要記得還在裡面."""
@@ -592,6 +637,32 @@ async def test_a_private_key_longer_than_a_page(kind: str, running: bool) -> Non
     assert "BODY" not in text
     assert text.startswith("before\n")
     assert text.endswith("after\n")
+
+
+async def test_a_key_that_crosses_a_page_moves_to_the_next_one() -> None:
+    """放得下一頁的：整把留給下一頁，讀得出它在哪裡結束."""
+    front = "x\n" * (PAGE_BYTES // 2 - 100)
+    runs, run, _bridge, _shown = _alone(f"{front}{_key('pem')}after\n".encode())
+    first = await runs.page(run, 0, seconds=0)
+    assert not isinstance(first, LocalJobResult)
+    assert first.text == front
+    second = await runs.page(run, first.last.next, seconds=0)
+    assert not isinstance(second, LocalJobResult)
+    assert second.text == "<redacted>\nafter\n"
+
+
+@pytest.mark.parametrize("into", [3, 12, 24])
+async def test_a_page_without_line_breaks_never_ends_inside_a_marker(into: int) -> None:
+    """整份輸出只有一行（例如 JSON 裡的私鑰）：下一頁認不出半個標記，就會露出本體."""
+    key = _key("pem").replace("\n", "\\n")
+    output = "x" * (PAGE_BYTES - into) + key + "y" * 100
+    runs, run, _bridge, _shown = _alone(output.encode())
+    text, start, later = "", 0, True
+    while later:
+        seen = await runs.page(run, start, seconds=0)
+        assert not isinstance(seen, LocalJobResult)
+        text, start, later = text + seen.text, seen.last.next, seen.later
+    assert text == "x" * (PAGE_BYTES - into) + "<redacted>\\n" + "y" * 100
 
 
 async def test_reading_on_inside_a_key_that_is_still_being_printed() -> None:
