@@ -23,10 +23,11 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from src.core.bootstrap import hydrate_config_examples
 from src.core.exceptions import ErrorCode, ToukaException
-from src.models.autonomy import AutoReviewConfig
+from src.models.autonomy import AutoReviewConfig, RelaxationsConfig
 from src.models.identity import AgentIdentity
 from src.models.policy import PolicyContext
 from src.protocols.registry import ProtocolRegistry
+from src.routers import autonomy as autonomy_router
 from src.routers import observability
 from src.services import auto_reviewer as auto_reviewer_module
 from src.services import autonomy as autonomy_module
@@ -441,6 +442,46 @@ def test_autonomy_saved_by_a_human_clears_the_unreadable_state(
 
     assert service.config_health.degraded is False
     assert service.is_over_budget(mock_identity(agent_id="U2iAutonomyProbe")) is False
+
+
+def test_autonomy_unreadable_turns_every_relaxation_off(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """放寬類的開關（ADR-0370）讀不到時全關，畫面（GET）也照實顯示關。"""
+    config = _copy_example(tmp_path, "autonomy.json")
+    monkeypatch.setattr(autonomy_module, "CONFIG_FILE", config)
+    readable = AutonomyService()
+    assert readable.relaxations() == RelaxationsConfig()
+
+    _deny_reads(monkeypatch, config)
+    service = AutonomyService()
+    assert service.config_health.degraded is True
+    assert service.relaxations() == RelaxationsConfig.all_off()
+    monkeypatch.setattr(autonomy_router, "autonomy_service", service)
+    assert autonomy_router._current_config().relaxations == RelaxationsConfig.all_off()
+
+
+@pytest.mark.parametrize("text", ["{ broken", "", "[]", "null", '"on"'])
+def test_a_corrupt_autonomy_file_turns_every_relaxation_off(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str
+) -> None:
+    """檔案在但內容壞了：管理員關掉的開關不能因此打開；其他欄位照舊用預設。"""
+    config = tmp_path / "autonomy.json"
+    config.write_text(text, encoding="utf-8")
+    monkeypatch.setattr(autonomy_module, "CONFIG_FILE", config)
+    service = AutonomyService()
+    assert service.relaxations() == RelaxationsConfig.all_off()
+    assert service.config_health.degraded is False
+    assert service.config["quota"]["daily_max"] == 50
+    monkeypatch.setattr(autonomy_router, "autonomy_service", service)
+    assert autonomy_router._current_config().relaxations == RelaxationsConfig.all_off()
+
+
+def test_a_missing_autonomy_file_uses_the_default_switches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(autonomy_module, "CONFIG_FILE", tmp_path / "autonomy.json")
+    assert AutonomyService().relaxations() == RelaxationsConfig()
 
 
 # ── group whitelist：讀不到就沒有別名 ───────────────────────────────────────────

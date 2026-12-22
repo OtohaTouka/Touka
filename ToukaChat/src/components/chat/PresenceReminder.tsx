@@ -2,7 +2,8 @@
 /**
  * 「在場」提醒（ADR-0366）：距離你最後一次操作快滿 1 小時時，先說「再幾分鐘沒操作就停止跑指令」，
  * 給一個「我還在」；到點之後改說已改用沒人在場的規則，「我還在」照樣在（按了就恢復）。
- * 剩 5 分鐘以上不顯示。倒數只用本機時鐘（後端給的是「還有幾秒」）。
+ * 「我先離開」（C4）：這一輪立刻改用沒人在場的規則、等著的卡收回；剩 5 分鐘以上只放這一顆小按鈕，
+ * 快到點時和「我還在」並列，已降級時不放。倒數只用本機時鐘（後端給的是「還有幾秒」）。
  */
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
@@ -18,7 +19,7 @@ const TICK_MS = 1000;
 
 export function PresenceReminder({ sessionId }: { sessionId: string }) {
   const { t } = useTranslation();
-  const { entry, confirm } = usePresenceConfirm(sessionId);
+  const { entry, confirm, leave } = usePresenceConfirm(sessionId);
   const [now, setNow] = useState(() => getSystemEpoch());
   const [sending, setSending] = useState(false);
 
@@ -35,19 +36,26 @@ export function PresenceReminder({ sessionId }: { sessionId: string }) {
 
   if (!entry) return null;
   const left = secondsLeft(entry.deadline, now);
-  if (left > PRESENCE_WARN_SECONDS) return null;
 
-  const onConfirm = async () => {
+  const press = async (action: () => Promise<boolean>, where: string) => {
     setSending(true);
     try {
-      await confirm();
+      await action();
     } catch (error) {
-      logSSOTError(error, 'PresenceReminder:confirm');
+      logSSOTError(error, `PresenceReminder:${where}`);
       toast.error(t('chat.presence.failed'));
     } finally {
       setSending(false);
     }
   };
+  const leaveButton = (
+    <Button type="button" size="sm" variant="ghost" disabled={sending} onClick={() => { void press(leave, 'leave'); }}>
+      {t('chat.presence.leave')}
+    </Button>
+  );
+  if (left > PRESENCE_WARN_SECONDS) {
+    return <div className="flex justify-end">{leaveButton}</div>;
+  }
 
   return (
     <section
@@ -60,9 +68,10 @@ export function PresenceReminder({ sessionId }: { sessionId: string }) {
           ? t('chat.presence.warning', { minutes: Math.max(1, Math.ceil(left / 60)) })
           : t('chat.presence.lapsed')}
       </p>
-      <Button type="button" size="sm" variant="outline" disabled={sending} onClick={() => { void onConfirm(); }}>
+      <Button type="button" size="sm" variant="outline" disabled={sending} onClick={() => { void press(confirm, 'confirm'); }}>
         {t('chat.presence.still_here')}
       </Button>
+      {left > 0 && leaveButton}
     </section>
   );
 }

@@ -106,7 +106,8 @@ describe('ToolApprovalCard (H3)', () => {
     ['cancelled', /已取消，沒有人決定/, /Cancelled before anyone decided/],  // 這一輪被停止或卡片被關（ADR-0318）
     ['isolation_unacknowledged', /沒有確認卡上的隔離標示/, /didn't confirm the isolation shown on the card/],
     ['isolation_incomplete', /卡上看不到完整的執行內容/, /card can't show everything it would run/],
-    ['lapsed', /超過 1 小時沒有操作，已收回/, /no activity for over an hour/],  // ADR-0366
+    ['lapsed', /改用沒人在場的規則，已收回/, /rules for when nobody is here/],  // ADR-0366、C4
+    ['card_stale', /等待期間情況變了，卡片作廢/, /things changed while it waited/],  // C4
   ] as const)('resolved %s shows its translated badge in both languages', (decision, zhText, enText) => {
     const resolved: ToolStep = {
       ...awaitingStep,
@@ -117,6 +118,24 @@ describe('ToolApprovalCard (H3)', () => {
     expect(screen.getByText(zhText)).toBeInTheDocument();
     const enDecisions = en.chat.tool_approval_card.decision as Record<string, string>;
     expect(enDecisions[decision]).toMatch(enText);
+  });
+});
+
+describe('ToolApprovalCard waits for you (C4)', () => {
+  it('a card that waits for the owner shows no countdown and says when it is withdrawn', () => {
+    const waiting: ToolStep = {
+      ...awaitingStep,
+      approval: { execId: 'ex-9', risk: 'dangerous', waitsForOwner: true },
+    };
+    render(<ToolApprovalCard step={waiting} />);
+    expect(screen.getByText(zhTW.chat.tool_approval_card.waits_for_you)).toBeInTheDocument();
+    expect(screen.queryByText(/秒後自動拒絕/)).not.toBeInTheDocument();
+  });
+
+  it('a card with a timeout still counts down and does not say it waits', () => {
+    render(<ToolApprovalCard step={awaitingStep} />);
+    expect(screen.getByText(/180 秒後自動拒絕/)).toBeInTheDocument();
+    expect(screen.queryByText(zhTW.chat.tool_approval_card.waits_for_you)).not.toBeInTheDocument();
   });
 });
 

@@ -55,3 +55,6 @@
 - 子代理派出時，父一輪有人在場卻讀不到時鐘（不該發生，有 AST 守衛）時，給它一個已降級的時鐘（`clock_for_subagent`），不給 None。
 - 測試不 patch 時間，改把時鐘的最後一次操作往回撥（`tests/support/presence.py`）：1 小時牆從串流開始時間算，把時間往前 patch 會把串流收掉。
 - 之後另開「繼續」入口（A2）時要照放時鐘：`tests/unit/test_presence_clock_security.py` 的 AST 守衛擋漏放的（下標、屬性、關鍵字參數、字典、`setdefault`、`setattr` 幾種寫法都認得）。
+## 2026-12-22 修訂（[ADR-0370](0370-card-waits-for-owner.md)）
+- 決定 3 的 `left` 由 C4 做完：`stream_buffer_service.note_owner_left` 與 `POST /ui/sessions/{id}/presence/leave`，按了這一輪立刻降級、不重新計時。已知限制「我先離開等 C4」已完成。
+- 降級的說法改成兩種原因都通（你先離開了，或超過 1 小時沒有操作）：模型的錯誤、小提示、卡片徽章、工具紀錄、統計與 50 輪用完那句。原因碼不變。
