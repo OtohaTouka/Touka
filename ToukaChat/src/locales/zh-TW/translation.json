@@ -2964,7 +2964,8 @@
       "models_loading": "模型清單還在載入，請稍等一下再送出。",
       "models_unavailable": "讀不到模型清單，請確認連線後重新整理。",
       "new_conversation_title": "新對話",
-      "background_limit_reached": "背景生成已達上限（同時最多 5 個對話），請先停止其中一個或稍候再試。"
+      "background_limit_reached": "背景生成已達上限（同時最多 5 個對話），請先停止其中一個或稍候再試。",
+      "stop_not_sent": "停止沒有送到，靈魂可能還在做。請重新整理頁面，還在跑的話再按一次停止。"
     },
     "use_agent_brain_notice": {
       "message": "這個代理人還沒設定主要模型，請選一個。",

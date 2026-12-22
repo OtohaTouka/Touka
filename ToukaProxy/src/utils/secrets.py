@@ -11,9 +11,12 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from src.utils.time_utils import get_monotonic_ms
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 # 遮罩標記：GET 回傳 secret 類值時以此取代真值（非空＝已設定，但不洩漏內容）。
 MASK = "••••••••"
@@ -163,6 +166,39 @@ _LABEL_WINDOW = 64 + len("PRIVATE KEY BLOCK-----")
 # 遮私鑰（``mask_found_secrets``）：從開頭標記遮到最後，換成這句說明。結尾標記不可靠：diff 裡它
 # 可能是被刪掉的舊行或別的區塊（公鑰）的結尾，夾在私鑰開頭與本體之間（ADR-0341 PR 4b）
 PRIVATE_KEY_TO_END = "<redacted to the end: a private key starts here>"
+# 一段一段來的輸出裡的私鑰（本機程式，ADR-0353）：每一種配自己的結尾，遮完那一段，後面的照給。
+# PuTTY 的最後一行（舊版是 Private-Hash）要整行都到了才算
+_KEY_LABEL = rb"[A-Z0-9_ -]{0,64}PRIVATE KEY"
+_KEY_BLOCKS: dict[str, tuple[bytes, bytes]] = {
+    "pem": (rb"-----BEGIN " + _KEY_LABEL + rb"-----", rb"-----END " + _KEY_LABEL + rb"-----"),
+    "pgp": (
+        rb"-----BEGIN " + _KEY_LABEL + rb" BLOCK-----",
+        rb"-----END " + _KEY_LABEL + rb" BLOCK-----",
+    ),
+    "ssh2": (
+        rb"---- BEGIN SSH2 " + _KEY_LABEL + rb" ----",
+        rb"---- END SSH2 " + _KEY_LABEL + rb" ----",
+    ),
+    "putty": (
+        rb"PuTTY-User-Key-File-[0-9]{1,3}: ",
+        rb"Private-(?:MAC|Hash): [0-9a-fA-F]{1,128}(?=[\r\n])",
+    ),
+}
+_KEY_START = re.compile(
+    b"|".join(b"(?P<%s>%s)" % (kind.encode(), start) for kind, (start, _end) in _KEY_BLOCKS.items())
+)
+_KEY_ENDS = {kind: re.compile(end) for kind, (_start, end) in _KEY_BLOCKS.items()}
+# 開頭與結尾標記的第一段字，與整個標記最長多少：只來了一半的靠它認
+_KEY_MARK_HEADS = (
+    b"-----BEGIN ",
+    b"-----END ",
+    b"---- BEGIN SSH2 ",
+    b"---- END SSH2 ",
+    b"PuTTY-User-Key-File-",
+    b"Private-MAC: ",
+    b"Private-Hash: ",
+)
+_KEY_MARK_BYTES = 160
 # 樣式開頭 → 種類（看樣式的字，不看在 tuple 裡的位置）；認不得的是 secret
 _KIND_BY_PREFIX = (
     (r"\bBearer", "bearer_token"),
@@ -266,6 +302,70 @@ def find_secrets(text: str) -> list[SecretHit]:
     if len(found) > MAX_SECRET_HITS:
         raise SecretScanIncompleteError
     return _with_lines(text, found)
+
+
+def private_key_spans(data: bytes, inside: str = "") -> Iterator[tuple[int, int, str]]:
+    """輸出裡每一把私鑰的（開頭, 結尾, 種類）；還沒印完的結尾是 -1，後面都算它的.
+
+    ``inside``：一開始就已經在哪一種裡面。
+    """
+    start, look = 0, 0
+    while True:
+        if not inside:
+            found = _KEY_START.search(data, look)
+            if found is None:
+                return
+            start, look, inside = found.start(), found.end(), found.lastgroup or ""
+        ended = _KEY_ENDS[inside].search(data, look)
+        yield start, ended.end() if ended else -1, inside
+        if ended is None:
+            return
+        look, inside = ended.end(), ""
+
+
+def half_key_mark(data: bytes) -> int:
+    """最後一行的結尾可能是只來了一半的私鑰標記：它從哪裡開始；不是的話回 ``len(data)``."""
+    for at in range(max(len(data) - _KEY_MARK_BYTES, data.rfind(b"\n") + 1), len(data)):
+        rest = data[at:]
+        if any(rest.startswith(head) or head.startswith(rest) for head in _KEY_MARK_HEADS):
+            return at
+    return len(data)
+
+
+def cover_private_keys(data: bytes, inside: str = "") -> tuple[bytes, str]:
+    """把私鑰換成 ``<redacted>``；回（換好的, 結尾還在哪一種裡面）.
+
+    ``inside`` 的那一把在前一段換過了，這裡不再寫一次。
+    """
+    out, shown_to = [], 0
+    for start, end, kind in private_key_spans(data, inside):
+        out.append(data[shown_to:start])
+        if not inside:
+            out.append(b"<redacted>")
+        if end < 0:
+            return b"".join(out), kind
+        shown_to, inside = end, ""
+    return b"".join([*out, data[shown_to:]]), ""
+
+
+class PrivateKeyCover:
+    """一段一段來的輸出，遮掉私鑰再給畫面；標記切在兩段中間、中間隔很多段都算."""
+
+    def __init__(self) -> None:
+        self._inside = ""
+        self._held = b""
+
+    def feed(self, data: bytes) -> bytes:
+        """這一段可以給畫面的；可能是半個標記的先扣著，下一段再一起看."""
+        data = self._held + data
+        cut = half_key_mark(data)
+        shown, self._inside = cover_private_keys(data[:cut], self._inside)
+        self._held = data[cut:]
+        return shown
+
+    def rest(self) -> bytes:
+        """不會再來了：扣著的也給."""
+        return cover_private_keys(self._held, self._inside)[0]
 
 
 def mask_found_secrets(text: str) -> str:

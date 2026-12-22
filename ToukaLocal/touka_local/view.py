@@ -535,8 +535,9 @@ def finding_text(finding: Finding) -> str:
     for kind, items in finding.kinds.items():
         if items:
             lines += [f"{_WATCH_KINDS[kind]}：", *_auto_run_lines(items), ""]
-    if finding.gone_more:
-        lines.append(f"先前看到、現在不見的，另外還有 {finding.gone_more:,} 筆，沒有留下名稱。")
+    if count := len(finding.unnamed):
+        more = "以上" if count >= cage_watch.MAX_UNNAMED else ""
+        lines.append(f"先前看到、現在不見的，另外還有 {count:,} 筆{more}，沒有留下名稱。")
     return "\n".join(lines).rstrip("\n")
 
 

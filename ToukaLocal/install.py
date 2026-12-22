@@ -14,6 +14,7 @@ import json
 import os
 import re
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, Final
@@ -57,6 +58,9 @@ from touka_local import fsops, versions
 _HELPER_FOLDER: Final = "ToukaLocal"
 _LAUNCHER_NAME: Final = "ToukaLocal.cmd"
 _SETTINGS_NAME: Final = "settings.json"
+# 設定檔讀不到時隔多久、試幾次（防毒掃一下、小幫手正在換檔）
+_RETRY_SECONDS: Final = 0.1
+_READ_TRIES: Final = 30
 # 和 settings.py 的 DECISION_KEY_FILE 相同（同下，測試釘住）
 _KEY_FILE_NAME: Final = "decision_key"
 _KEY_HEX: Final = re.compile(r"[0-9a-f]{64}")
@@ -273,14 +277,31 @@ def clean_up(helper: Path) -> str:
 
 
 def _read_settings(file: Path) -> object:
-    """小幫手當機在換檔中途時，設定只留在暫存檔。"""
-    for candidate in (file, file.with_name(f"{file.name}.new")):
-        try:
-            return json.loads(candidate.read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            continue
-        except (OSError, ValueError):
+    """小幫手當機在換檔中途時，設定只留在暫存檔。
+
+    防毒會短暫占住檔案，正在跑的小幫手可能剛好在換檔：等一下再試。一直讀不到就不裝，拿空的去蓋會清掉
+    配對；一直讀不懂的，小幫手自己也讀不懂，當成沒有。
+    """
+    problem: Exception | None = None
+    for attempt in range(_READ_TRIES):
+        if attempt:
+            time.sleep(_RETRY_SECONDS)
+        for candidate in (file, file.with_name(f"{file.name}.new")):
+            try:
+                return json.loads(candidate.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                continue
+            except (OSError, ValueError) as exc:
+                problem = exc
+                break
+        else:
             return {}
+    if isinstance(problem, OSError):
+        msg = (
+            f"讀不到設定檔 {file}（{problem}），可能被防毒或備份程式占住。配對沒有動，"
+            "請等一下再安裝一次；一直這樣的話，刪掉這個檔再安裝，之後要重新配對。"
+        )
+        raise InstallRefused(msg)
     return {}
 
 

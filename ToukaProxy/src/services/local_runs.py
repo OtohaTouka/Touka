@@ -15,8 +15,7 @@ import asyncio
 import base64
 import binascii
 import codecs
-import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any, Final
 
@@ -31,7 +30,14 @@ from src.services.local_bridge import (
 from src.services.running_commands import running_commands
 from src.services.stream_buffer_service import stream_buffer_service
 from src.utils.presence import TURN_STREAM_ID
-from src.utils.secrets import PRIVATE_KEY_TO_END, redact_secrets_from_content
+from src.utils.secrets import (
+    PRIVATE_KEY_TO_END,
+    PrivateKeyCover,
+    cover_private_keys,
+    half_key_mark,
+    private_key_spans,
+    redact_secrets_from_content,
+)
 from src.utils.task_utils import spawn_logged
 from src.utils.time_utils import get_monotonic_ms
 
@@ -51,8 +57,6 @@ OUTPUT_PART_BYTES: Final = 384 * 1024
 # 先遮金鑰再截：開頭多留一段不給模型，切成一半的金鑰在那一段裡
 _MARGIN_BYTES: Final = 10_000
 _KEPT_BYTES: Final = PAGE_BYTES + _MARGIN_BYTES
-_KEY_START: Final = re.compile(rb"-----BEGIN [A-Z ]*PRIVATE KEY-----")
-_KEY_END: Final = re.compile(rb"-----END [A-Z ]*PRIVATE KEY-----")
 # 一次呼叫最多給畫面這麼多；分小段遮，碰到特別慢的內容也不會卡住別人（見 ``utils/secrets``）
 MAX_STREAMED_CHARS: Final = 100_000
 _STREAMED_PIECE: Final = 16_000
@@ -85,6 +89,8 @@ class LocalRun:
     stopped: bool = False  # 小幫手確認停了
     unseen: bool = False  # 在 Touka 的停止之前就結束了，卻問不到原因
     counted: bool = False  # 已經算進「不」
+    # Touka 說過「從這裡接著讀」、而那裡在一把私鑰裡面的：位置 → 哪一種。那一頁沒有開頭標記
+    inside: dict[int, str] = field(default_factory=dict)
 
     @property
     def answered(self) -> bool:
@@ -127,25 +133,38 @@ def _text(data: bytes) -> str:
     return data.decode("utf-8", errors="replace")
 
 
-def _open_key(data: bytes) -> int:
-    """還沒印完的私鑰從哪裡開始；沒有是 -1."""
-    ended = max((found.end() for found in _KEY_END.finditer(data)), default=0)
-    started = _KEY_START.search(data, ended)
-    return started.start() if started is not None else -1
+def _open_key(data: bytes, inside: str) -> int:
+    """還沒印完的私鑰從哪裡開始；沒有是 -1。``inside``：一開始就在哪一種裡面."""
+    return next((start for start, end, _kind in private_key_spans(data, inside) if end < 0), -1)
 
 
-def _read_on(data: bytes) -> int:
+def _read_on(data: bytes, inside: str) -> int:
     """還在印：最後一行可能只有一半，私鑰可能還沒印完，下次都從它的開頭讀，才遮得到."""
-    key = _open_key(data)
+    key = _open_key(data, inside)
     return key if key >= 0 else data.rfind(b"\n") + 1
 
 
-def _redacted(data: bytes) -> str:
-    """遮掉像金鑰的字；沒有結尾的私鑰遮到最後."""
-    key = _open_key(data)
-    if key >= 0:
-        return _redacted(data[:key]) + PRIVATE_KEY_TO_END
-    return redact_secrets_from_content(_text(data))[0]
+def _covered(data: bytes, inside: str) -> str:
+    """遮掉像金鑰的字."""
+    return redact_secrets_from_content(_text(cover_private_keys(data, inside)[0]))[0]
+
+
+def _redacted(data: bytes, inside: str) -> str:
+    """遮掉像金鑰的字；沒有結尾的私鑰遮到最後，並說明."""
+    key = _open_key(data, inside)
+    return _covered(data, inside) if key < 0 else _covered(data[:key], inside) + PRIVATE_KEY_TO_END
+
+
+def _last_part(data: bytes, inside: str) -> tuple[bytes, str]:
+    """只留最後一段；丟掉的那一段停在私鑰裡的話，記得是哪一種。不從標記中間切."""
+    cut = half_key_mark(data[: max(0, len(data) - _KEPT_BYTES)])
+    return data[cut:], cover_private_keys(data[:cut], inside)[1]
+
+
+def _remember(run: LocalRun, at: int, before: bytes, inside: str) -> None:
+    """下次從 ``at`` 讀的話，那裡在不在一把私鑰裡面。"""
+    if kind := cover_private_keys(before, inside)[1]:
+        run.inside[at] = kind
 
 
 def _parsed(data: Any, start: int) -> OutputPart | None:
@@ -280,28 +299,38 @@ class LocalRuns:
         """看到最後，最多等 ``seconds``；新的輸出一邊給畫面."""
         deadline = self._clock() + seconds
         decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
-        kept, position, streamed = b"", 0, 0
+        cover, streamed = PrivateKeyCover(), 0
+
+        async def tell(data: bytes) -> None:
+            nonlocal streamed
+            fresh = decoder.decode(data)[: MAX_STREAMED_CHARS - streamed]
+            streamed += len(fresh)
+            for at in range(0, len(fresh), _STREAMED_PIECE):
+                await show(redact_secrets_from_content(fresh[at : at + _STREAMED_PIECE])[0])
+
+        kept, inside, position = b"", "", 0
         while True:
             part = await self.read(run, position)
             if isinstance(part, LocalJobResult):
                 return part
-            kept, position = (kept + part.data)[-_KEPT_BYTES:], part.next
-            fresh = decoder.decode(part.data)[: MAX_STREAMED_CHARS - streamed]
-            streamed += len(fresh)
-            for at in range(0, len(fresh), _STREAMED_PIECE):
-                await show(redact_secrets_from_content(fresh[at : at + _STREAMED_PIECE])[0])
+            (kept, inside), position = _last_part(kept + part.data, inside), part.next
+            await tell(cover.feed(part.data))
             if len(part.data) >= OUTPUT_PART_BYTES:
                 continue
             if not part.running or self._clock() >= deadline:
                 break
             await self._pause(LOOK_AGAIN_SECONDS)
+        await tell(cover.rest())
         whole = _whole_characters(kept) if part.running else kept
-        text, hidden = _redacted(whole), position > len(kept)
+        text, hidden = _redacted(whole, inside), position > len(kept)
         if hidden:
             # 照遮過的長度切：遮掉的比原本短，照原本的長度會把後面的輸出也切掉
-            text = text[len(_redacted(kept[:_MARGIN_BYTES])) :] or PRIVATE_KEY_TO_END
-        read_to = _read_on(kept) if part.running else len(kept)
+            front = kept[: half_key_mark(kept[:_MARGIN_BYTES])]
+            all_key = 0 <= _open_key(whole, inside) < len(front)
+            text = PRIVATE_KEY_TO_END if all_key else text[len(_covered(front, inside)) :]
+        read_to = _read_on(kept, inside) if part.running else len(kept)
         last = replace(part, next=position - len(kept) + read_to)
+        _remember(run, last.next, kept[:read_to], inside)
         return Seen(text[-PAGE_BYTES:], last, earlier=hidden or len(text) > PAGE_BYTES)
 
     async def page(self, run: LocalRun, start: int, *, seconds: float) -> Seen | LocalJobResult:
@@ -315,19 +344,22 @@ class LocalRuns:
             if b"\n" in part.data or not part.running or self._clock() >= deadline:
                 break
             await self._pause(LOOK_AGAIN_SECONDS)
-        data, read_to = part.data, len(part.data)
+        data, read_to, inside = part.data, len(part.data), run.inside.get(start, "")
         if len(data) > PAGE_BYTES:
-            # 切在換行，字與金鑰才不會斷在中間；一頁都沒有換行就只顧字
+            # 切在換行，字與金鑰才不會斷在中間；一頁都沒有換行就只顧字和私鑰的標記
             data = data[:PAGE_BYTES]
-            data = data[: data.rfind(b"\n") + 1] or _whole_characters(data)
-            key = _open_key(data)
+            line_end = data.rfind(b"\n") + 1
+            data = data[:line_end] or _whole_characters(data[: half_key_mark(data)])
+            key = _open_key(data, inside)
             # 下一頁從私鑰的開頭開始，才遮得到整段；整頁都是它就遮掉往下走
             data = data[:key] if key > 0 else data
             read_to = len(data)
         elif part.running:
-            data, read_to = _whole_characters(data), _read_on(data)
+            data, read_to = _whole_characters(data), _read_on(data, inside)
         last = replace(part, next=start + read_to)
-        return Seen(_redacted(data), last, earlier=start > 0, later=read_to < len(part.data))
+        _remember(run, last.next, part.data[:read_to], inside)
+        text = _redacted(data, inside)
+        return Seen(text, last, earlier=start > 0, later=read_to < len(part.data))
 
     # --- 停止 ---
 
