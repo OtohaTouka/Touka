@@ -374,7 +374,7 @@ index／cache／lock 都算**寫入**。
 *   **對應端點**（admin）：`POST /v1/admin/setup/embedding/download`、`GET /v1/admin/setup/embedding/download-status`、`POST /v1/admin/setup/embedding/switch {model, force}`。
 *   **HF 快取持久化**：`docker-compose.yml` 以具名 volume `hf-cache` 掛載於 touka-proxy 的 `/app/hf_cache`，並設 `HF_HOME=/app/hf_cache`（同一變數同時涵蓋**精靈下載**與 `vector.py` 執行期 `SentenceTransformer` 載入，兩者共用 HF hub 快取）。`touka-init` 掛載同 volume 並將 `/app/hf_cache` chown 至 `1001:1001`（新 volume 預設 root 擁有，appuser 需 chown 後才可寫，ADR-0038）。已下載模型可跨 `docker compose up --build` 保留；`docker compose down -v` 才會清除。
 
-*   **模型程式碼載入限制（安全修補候選）**：`vector.py` 明示傳入 `trust_remote_code=False`；workspace 將 Sentence Transformers 固定於 6.0 修正版線。遠端或本機模型要求執行自訂 Python module 時均須拒絕，不能因模型已在本機快取就放行。相容驗證使用 sandbox 的本機小模型與 CPU，涵蓋單一字串／字串列表的浮點向量；不讀使用者本機的模型快取、不重新嵌入既有資料。來源／依賴驗證與實際產品發布分別驗收。
+*   **模型程式碼載入限制（安全修補候選）**：`vector.py` 明示傳入 `trust_remote_code=False`；workspace 將 Sentence Transformers 固定於 6.2 修正版線（2026-12-22 為 transformers CVE-2026-145808 從 6.0 升上來），並傳 `model_kwargs={"use_kernels": False}`，不載入 transformers 5.25 起預設開啟的 Hub kernels（可能下載原生程式，部分帶 trust_remote_code）。遠端或本機模型要求執行自訂 Python module 時均須拒絕，不能因模型已在本機快取就放行。相容驗證使用 sandbox 的本機小模型與 CPU，涵蓋單一字串／字串列表的浮點向量；不讀使用者本機的模型快取、不重新嵌入既有資料。來源／依賴驗證與實際產品發布分別驗收。
 
 ## 4. 錯誤處理 (Error Handling)
 當記憶系統未正確掛載或整合失敗時：

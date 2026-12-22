@@ -5,8 +5,12 @@
 """
 from __future__ import annotations
 
+import logging
+from types import SimpleNamespace
+
 import pytest
 from dotenv import get_key
+from huggingface_hub.utils._xet_progress_reporting import XetDownloadProgressReporter
 from memory_server.utils.embedding_index import TargetEvaluation, TargetOutcome
 from src.services import embedding_service as es
 
@@ -180,7 +184,7 @@ def test_perform_download_reports_bytes_inside_a_large_file(monkeypatch):
 
 
 def test_perform_download_counts_initial_bytes(monkeypatch):
-    # huggingface_hub 1.21 一律傳 initial=0；之後的版本若帶已有的位元組也照算
+    # huggingface_hub 1.21、2.8 一律傳 initial=0；之後的版本若帶已有的位元組也照算
     monkeypatch.setattr(es, "list_model_files", lambda repo: [("model.safetensors", 100)])
     seen = {}
 
@@ -213,6 +217,61 @@ def test_perform_download_handles_rejected_resume(monkeypatch):
     es.perform_download("m")
     assert seen["after_reset"] == 0
     assert es.get_download_state("m")["downloaded"] == 100
+
+
+def _xet_report(done: int, transferred: int, total: int) -> SimpleNamespace:
+    return SimpleNamespace(
+        total_bytes=total, total_bytes_completed=done, total_bytes_completion_rate=None,
+        total_transfer_bytes_completed=transferred, total_transfer_bytes_completion_rate=None)
+
+
+def test_perform_download_survives_hub2_xet_progress_reporter(monkeypatch):
+    # huggingface_hub 2.x 的 Xet 下載用真的 XetDownloadProgressReporter 驅動進度物件：
+    # 每次回報都會呼叫 set_postfix_str 等方法；只算寫進磁碟的位元組，不把網路位元組重複加進去
+    monkeypatch.setattr(es, "list_model_files", lambda repo: [("model.safetensors", 100)])
+    seen = {}
+
+    def fake_dl(**kw):
+        with XetDownloadProgressReporter(
+            reconstruction_desc="model.safetensors: reconstructing file", total=100,
+            log_level=logging.WARNING, name="huggingface_hub.xet_get",
+            tqdm_class=kw["tqdm_class"],
+        ) as progress:
+            progress.update_progress(_xet_report(40, 90, 100))
+            seen["mid"] = es.get_download_state("m")["downloaded"]
+            progress.update_progress(_xet_report(100, 100, 100))
+        return "/cache/model.safetensors"
+
+    monkeypatch.setattr(es, "hf_hub_download", fake_dl)
+    es.perform_download("m")
+    st = es.get_download_state("m")
+    assert seen["mid"] == 40
+    assert st["status"] == "done"
+    assert st["downloaded"] == 100
+
+
+def test_perform_download_ignores_hub2_transfer_counts_on_http(monkeypatch):
+    # huggingface_hub 2.x 的一般下載在 update 之後還會呼叫 update_transfer（重試時是負數）
+    monkeypatch.setattr(es, "list_model_files", lambda repo: [("model.safetensors", 100)])
+    seen = {}
+
+    def fake_dl(**kw):
+        with kw["tqdm_class"](total=100, initial=0, desc=kw["filename"]) as bar:
+            bar.update(60)
+            bar.update_transfer(60)
+            bar.update(-60)
+            bar.update_transfer(-60)
+            seen["after_reset"] = es.get_download_state("m")["downloaded"]
+            bar.update(100)
+            bar.update_transfer(100)
+        return "/cache/model.safetensors"
+
+    monkeypatch.setattr(es, "hf_hub_download", fake_dl)
+    es.perform_download("m")
+    assert seen["after_reset"] == 0
+    st = es.get_download_state("m")
+    assert st["status"] == "done"
+    assert st["downloaded"] == 100
 
 
 @pytest.mark.parametrize("fails", [False, True], ids=["done", "error"])
