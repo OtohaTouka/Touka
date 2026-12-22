@@ -420,7 +420,7 @@
 | 無痕碰不到的檔案範圍（舊對話庫，讀寫都擋；ADR-0274） | `auth_mode.INCOGNITO_HIDDEN_VAULTS`、`auth_mode.incognito_hides_vault` | ToolLayer 改列 `file_verbs.file_verb_schema` 投影的版本；`file_verbs._scope_error`（九個動詞入口）與 Proxy `vault_tools` 橋（含舊 shim）拒絕 |
 | 子代理寫不到的檔案範圍（個人空間、舊對話庫，只擋寫；ADR-0309 再修訂） | `presence.SUBAGENT_UNWRITABLE_VAULTS`、`presence.is_subagent_run`、`presence.subagent_cannot_write` | ToolLayer 改列 `file_verbs.file_verb_schema` 投影的版本（寫入動詞只剩 project）；`file_verbs._scope_error`（寫入動詞）與 Proxy `vault_tools` 橋（讀以外的動作）拒絕，句子在 `vault_tools.subagent_scope_error` |
 | 誰能把對話存成 Auto／YOLO | `auth_mode.authorize_auth_mode`，只由 `ui_sessions._authorized_changes`（對話存檔）呼叫 | 對話存檔；MonitorLayer 不再判斷 |
-| 三模式決策表（含 Auto 的 `REVIEW` 與動態 shell `HUMAN_ONLY`） | `AuthPoliciesConfig._evaluate_rules`（`models/safety.py`）；動態 shell 偵測 `command_safety.has_dynamic_shell_syntax` | Gate 1、Gate 2、`classify_command`、MCP MRTR |
+| 三模式決策表（含 Auto 的 `REVIEW` 與動態 shell `HUMAN_ONLY`） | `AuthPoliciesConfig._evaluate_rules`（`models/safety.py`）；動態 shell 偵測與分類 `command_safety.dynamic_shell_kind`（ADR-0355 決定 9） | Gate 1、Gate 2、`classify_command`、MCP MRTR |
 | 有沒有人在場 | `src/utils/presence.py`（`is_human_present`，只看伺服器設的 `heartbeat_run`／`subagent_run`／`dispatch_run`） | ToolExecutor、ToolLayer、MCP 互動出口 |
 | 使用者原意（審查員的資料） | `src/utils/user_intent.py`（`UserIntent`） | MonitorLayer、心跳、UI 重跑、子代理 → 審查員 |
 | 使用者原意（新標準，範圍較大；ADR-0356） | `src/utils/user_intent.py` `chat_intent_attended`（`AttendedIntent`、`ATTENDED_MAX_MESSAGES`、`ATTENDED_TOTAL_CHARS`）；存下的一則話寫成什麼字 `said_in`（只看 `role` 與 `content`）；只在 `sent_messages_db.record_turn` 算，放在 `SentState.intent`，不看請求帶來的訊息（ADR-0357） | `admit_ui_stream` → dispatcher → `attended_review` |

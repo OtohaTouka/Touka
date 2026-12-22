@@ -7,7 +7,9 @@ safe_whitelist 退役、MCP MRTR 等級排序。
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
+from typing import TYPE_CHECKING, get_args
 
 import pytest
 from src.models.identity import AgentIdentity
@@ -15,7 +17,10 @@ from src.models.policy import PolicyContext
 from src.models.safety import AuthPoliciesConfig, SafetyRules
 from src.protocols.manager import _stricter_auth_level
 from src.utils.auth_mode import authorize_auth_mode, normalize_auth_mode
-from src.utils.command_safety import has_dynamic_shell_syntax
+from src.utils.command_safety import DynamicShellKind, dynamic_shell_kind
+
+if TYPE_CHECKING:
+    from src.models.policy import PolicyDecision
 
 _EXAMPLE = (
     Path(__file__).resolve().parents[2] / "ToukaProxy" / "config" / "auth_policies.json.example"
@@ -37,13 +42,23 @@ def _effect(
     tool_action: str | None = None,
     config: AuthPoliciesConfig | None = None,
 ) -> str:
-    environment: dict[str, object] = {"auth_level": level, "isolation": "landlock"}
+    return _decide(level, resource, action=action, tool_action=tool_action, config=config).effect
+
+
+def _decide(
+    level: str,
+    resource: str,
+    *,
+    action: str = "tool_call",
+    tool_action: str | None = None,
+    config: AuthPoliciesConfig | None = None,
+    isolation: str = "landlock",
+) -> PolicyDecision:
+    environment: dict[str, object] = {"auth_level": level, "isolation": isolation}
     if tool_action is not None:
         environment["tool_action"] = tool_action
-    context = PolicyContext(
-        actor=_ACTOR, resource=resource, action=action, environment=environment
-    )
-    return (config or _config()).evaluate(context).effect
+    context = PolicyContext(actor=_ACTOR, resource=resource, action=action, environment=environment)
+    return (config or _config()).evaluate(context)
 
 
 # ── 讀取時對照（不遷移資料庫；存檔時自然寫新名稱）─────────────────────────────
@@ -113,7 +128,7 @@ def test_authorize_auth_mode(requested: str, is_admin: bool, owns_agent: bool, e
     ],
 )
 def test_dynamic_shell_syntax_detected(command: str):
-    assert has_dynamic_shell_syntax(command) is True
+    assert dynamic_shell_kind(command) is not None
 
 
 @pytest.mark.parametrize(
@@ -132,7 +147,142 @@ def test_dynamic_shell_syntax_detected(command: str):
     ],
 )
 def test_plain_commands_are_not_dynamic(command: str):
-    assert has_dynamic_shell_syntax(command) is False
+    assert dynamic_shell_kind(command) is None
+
+
+# 拆成幾類之前的整串寫法（第二批 A3）：拆開後認得的範圍必須一字不差
+_OLD_DYNAMIC_SHELL = (
+    r"\$[\w{(?$@*#!]"
+    r"|%\w+%"
+    r"|`"
+    r"|[<>]\("
+    r"|>(?!&|\s*(?:/dev/null|nul)(?:$|[\s;&|)]))"
+    r"|(?:^|[\s;&|(])(?:eval|invoke-expression|iex)(?=$|[\s;&|)])"
+    r"|\b(?:powershell|pwsh)(?:\.exe)?\b.*?\s[-/]{1,2}e(?:c|n[a-z]*)?(?=$|\s)"
+)
+_SAME_SCOPE_CORPUS = [
+    "echo $HOME",
+    "echo ${PATH}",
+    "ls $(pwd)",
+    "echo `id`",
+    "echo %USERPROFILE%",
+    "diff <(ls a) <(ls b)",
+    "ls > out.txt",
+    "ls >> log.txt",
+    "pytest 2> err.txt",
+    "eval ls",
+    "Invoke-Expression 'ls'",
+    "iex 'ls'",
+    "Write-Output $env:PATH",
+    "powershell -enc ZQ=",
+    "pwsh -NoProfile -EncodedCommand ZQ=",
+    "powershell.exe -e ZQ=",
+    "ls -la",
+    "git status | head -5",
+    "grep -r 'foo bar' *.py",
+    "pytest tests/ 2>&1",
+    "ls > /dev/null",
+    "dir > nul",
+    "grep -e pattern file.txt",
+    "python evaluate.py",
+    "powershell -ExecutionPolicy Bypass -File build.ps1",
+    "grep 'end$' notes.txt",
+    "$(eval x)",
+    "<(eval x)",
+    "echo $x; powershell -enc ZQ=",
+    "echo $?",
+    "echo $@",
+    "a>b",
+    "cat <<'EOF' > f.py",
+    "x >(tee log)",
+    "echo 100%",
+    "echo 50% off 20%",
+]
+
+
+@pytest.mark.parametrize("command", _SAME_SCOPE_CORPUS)
+def test_split_kinds_keep_the_same_scope(command: str):
+    """拆成幾類之後，哪些指令算動態 shell 和拆之前完全一樣（不放寬也不收緊）。"""
+    old = bool(re.search(_OLD_DYNAMIC_SHELL, command, re.IGNORECASE))
+    assert (dynamic_shell_kind(command) is not None) is old
+
+
+@pytest.mark.parametrize(
+    ("command", "kind"),
+    [
+        ("eval ls", "eval"),
+        ("iex 'ls'", "eval"),
+        ("powershell -enc ZQ=", "eval"),
+        ("$(eval x)", "eval"),  # eval 在替換裡面：仍算 eval
+        ("<(eval x)", "eval"),
+        ("echo `id`", "substitution"),
+        ("ls $(pwd)", "substitution"),
+        ("diff <(ls a) <(ls b)", "substitution"),
+        ("x >(tee log)", "substitution"),
+        ("echo $HOME", "variable"),
+        ("echo %USERPROFILE%", "variable"),
+        ("Write-Output $env:PATH", "variable"),
+        ("ls > out.txt", "write_redirect"),
+        ("pytest 2> err.txt", "write_redirect"),
+        # 12/22 試用第 3、6 則
+        ("cat > make_chart.py <<'EOF'\nprint(1)\nEOF", "write_redirect"),
+        ("python run.py > out.log 2>&1 & PID=$!; kill $PID", "variable"),
+        # 好幾種同時出現時取最強的：eval ＞ 替換 ＞ 變數 ＞ 寫檔
+        ("eval `x` $Y > f", "eval"),
+        ("echo `x` $Y > f", "substitution"),
+        ("echo $Y > f", "variable"),
+    ],
+)
+def test_dynamic_shell_kind(command: str, kind: str):
+    assert dynamic_shell_kind(command) == kind
+
+
+def test_dynamic_shell_kinds_are_in_priority_order():
+    assert get_args(DynamicShellKind) == ("eval", "substitution", "variable", "write_redirect")
+
+
+# ── 只有人能核准的原因寫在決策裡（第二批 A3：統計分得出為什麼要按）───────────────
+
+
+@pytest.mark.parametrize(
+    ("level", "resource", "action", "isolation", "expected"),
+    [
+        ("Auto", "ls > out.txt", "terminal_execute", "landlock", "write_redirect"),
+        ("Auto", "echo $HOME", "terminal_execute", "landlock", "variable"),
+        ("Auto", "eval ls", "terminal_execute", "landlock", "eval"),
+        ("Auto", "send_message", "tool_call", "landlock", "F6"),
+        ("Auto", "request_skill_install", "tool_call", "landlock", "F5"),
+        # 沒有隔離時，動態 shell 那張卡在 C2 之後仍會跳：記沒有隔離
+        ("Auto", "ls > out.txt", "terminal_execute", "none", "unisolated"),
+        ("Auto", "ls -la", "terminal_execute", "none", "unisolated"),
+        ("YOLO", "ls -la", "terminal_execute", "none", "unisolated"),
+        # YOLO 下 F5 不是只有人能核准；真正的原因是沒有隔離（不是底線）
+        ("YOLO", "create_mcp", "tool_call", "none", "unisolated"),
+        # 底線優先於沒有隔離
+        ("Auto", "request_skill_install", "tool_call", "none", "F5"),
+    ],
+)
+def test_human_only_reason_is_in_metadata(
+    level: str, resource: str, action: str, isolation: str, expected: str
+):
+    decision = _decide(level, resource, action=action, isolation=isolation)
+    assert decision.effect == "HUMAN_ONLY"
+    assert decision.metadata["human_only"] == expected
+
+
+@pytest.mark.parametrize(
+    ("level", "resource", "action"),
+    [
+        ("Auto", "ls -la", "terminal_execute"),  # REVIEW
+        ("YOLO", "ls -la", "terminal_execute"),  # ALLOW
+        ("Manual", "echo $HOME", "terminal_execute"),  # CONFIRM
+        ("YOLO", "create_mcp", "tool_call"),  # 有隔離時 ALLOW，帶 hard_floor 但不是只有人能核准
+    ],
+)
+def test_no_human_only_reason_when_not_human_only(level: str, resource: str, action: str):
+    decision = _decide(level, resource, action=action)
+    assert decision.effect != "HUMAN_ONLY"
+    assert "human_only" not in decision.metadata
 
 
 # ── Auto 決策（U2c-3：終端與 dangerous 工具交給審查員＝REVIEW）─────────────────────

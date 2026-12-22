@@ -27,6 +27,8 @@ const DATA = {
   reviews_asked_model: 7,
   reviews_by_code: [{ code: 'model', count: 7 }, { code: 'p7_breaker', count: 2 }],
   grants_by_code: [{ code: 'grant_created', count: 4 }],
+  by_human_only_detail: [{ code: 'F8', count: 1 }, { code: 'write_redirect', count: 2 }],
+  blocks_by_code: [{ code: 'yolo_chained', count: 3 }],
   reviews_by_verdict: [{ code: 'allow', count: 4 }, { code: 'escalate', count: 5 }],
   per_day: [{ date: '2026-12-15', count: 5 }],
   skipped_rows: 0,
@@ -50,6 +52,11 @@ describe('ApprovalStats', () => {
     expect(screen.getByTestId('approval-stats-tools')).toHaveTextContent('execute_command');
     expect(screen.getByTestId('approval-stats-oldest')).toHaveTextContent('資料從 2025/12/6 開始');
     expect(screen.getByTestId('approval-stats-not-counted')).toHaveTextContent('MCP 表單、本機小幫手');
+    // 第二批 A3：只有人能核准的原因、沒跳卡就被擋的次數
+    expect(screen.getByTestId('approval-stats-human-only-detail')).toHaveTextContent('只有人能核准的原因');
+    expect(screen.getByTestId('approval-stats-human-only-detail')).toHaveTextContent('底線 F8：推送或改寫 git 紀錄');
+    expect(screen.getByTestId('approval-stats-human-only-detail')).toHaveTextContent('> 寫進檔案');
+    expect(screen.getByTestId('approval-stats-blocks')).toHaveTextContent('YOLO 串接指令被擋');
   });
 
   it('切 30 天重讀；新數字回來前整塊還在、說明還是舊的數字', () => {
@@ -83,14 +90,34 @@ describe('ApprovalStats', () => {
   });
 
   it('沒有資料時說還沒有資料；有讀不懂的列也要看得到', () => {
-    hook.state = { status: 'ready', data: { ...DATA, cards_total: 0, reviews_total: 0 } as never };
+    const empty = { cards_total: 0, reviews_total: 0, grants_by_code: [], blocks_by_code: [] };
+    hook.state = { status: 'ready', data: { ...DATA, ...empty } as never };
     const { unmount } = show();
     expect(screen.getByText('還沒有資料。')).toBeInTheDocument();
     expect(screen.queryByTestId('approval-stats-skipped')).toBeNull();
     unmount();
-    hook.state = { status: 'ready', data: { ...DATA, cards_total: 0, reviews_total: 0, skipped_rows: 4 } as never };
+    hook.state = { status: 'ready', data: { ...DATA, ...empty, skipped_rows: 4 } as never };
     show();
     expect(screen.getByTestId('approval-stats-skipped')).toHaveTextContent('有 4 列讀不懂，沒算進來。');
+  });
+
+  it('只有被擋或授權清單的資料也照常顯示，不說還沒有資料', () => {
+    const empty = { cards_total: 0, reviews_total: 0, grants_by_code: [], blocks_by_code: [] };
+    hook.state = {
+      status: 'ready',
+      data: { ...DATA, ...empty, blocks_by_code: [{ code: 'no_approval_channel', count: 2 }] } as never,
+    };
+    const { unmount } = show();
+    expect(screen.queryByText('還沒有資料。')).toBeNull();
+    expect(screen.getByTestId('approval-stats-blocks')).toHaveTextContent('沒有人能核准');
+    unmount();
+    hook.state = {
+      status: 'ready',
+      data: { ...DATA, ...empty, grants_by_code: [{ code: 'grant_created', count: 1 }] } as never,
+    };
+    show();
+    expect(screen.queryByText('還沒有資料。')).toBeNull();
+    expect(screen.getByTestId('approval-stats-grants')).toBeInTheDocument();
   });
 
   it('還在讀取：先不畫，避免管理員代打看到標題閃一下', () => {
