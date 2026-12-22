@@ -4,9 +4,9 @@
 - 編號：0364 已由 A1（回合存檔點）、0365 由 A5（背景指令提示）取用；本 PR 要在兩者之後合併，否則 Guard #28 報跳號
 - 日期：2026-12-22
 - 決策者：維護者（總覽板第 290 項「全部照建議」核准第二批計畫第 6 版；一頁計畫第 2 題甲：一輪之內只整理送給模型的那一份，存檔不動，禁令 28 補一句）
-- 修訂：[ADR-0092](0092-context-window-token-sliding-window.md)／禁令 28 的範圍（一輪中只整理送給模型的副本不算剪裁）；[ADR-0244](0244-model-layer-stage-1b.md)（`StopReason` 多 `context_too_long`）；[ADR-0248](0248-model-layer-stage-3b.md)（retry 多一種分類、清掉後只再送一次）；[ADR-0254](0254-iso-c1-small-fixes-and-execution-gaps.md)（讀到 context window 上限不再當成寫到輸出上限）；[ADR-0318](0318-stop-timeout-failure-made-clear.md)（Claude 子代理讀到上限改報模型失敗）；[ADR-0363](0363-soul-basic-tools.md) PR 3a（內容太長時圖也換掉，不算拒絕）
+- 修訂：[ADR-0092](0092-context-window-token-sliding-window.md)／禁令 28 的範圍（一輪中只整理送給模型的副本不算剪裁）；[ADR-0244](0244-model-layer-stage-1b.md)（`StopReason` 多 `context_too_long`）；[ADR-0248](0248-model-layer-stage-3b.md)（retry 多一種分類、清掉後只再送一次）；[ADR-0254](0254-iso-c1-small-fixes-and-execution-gaps.md)（讀到 context window 上限不再當成寫到輸出上限）；[ADR-0318](0318-stop-timeout-failure-made-clear.md)（Claude 子代理讀到上限改報模型失敗）；[ADR-0363](0363-soul-basic-tools.md) PR 3a（內容太長時圖也換掉，不算拒絕）；[ADR-0365](0365-background-command-notices.md)（已知限制：清掉時通知留著；`execute_to_queue` 多 `notices`、`take_and_attach`）
 - 相關：[ADR-0292](0292-hooks.md)（StopFailure 對外名稱照舊）、[ADR-0322](0322-who-said-it-and-which-conversation.md)（新的小提示種類）、[ADR-0331](0331-complexity-ratchet.md)（從 `run_react_loop` 抽出函式，基準 70 → 69）
-- 影響範圍：ToukaProxy 新 `services/context_room.py`；`handlers/adapters/base.py`（`ResultSlots`、`text_setter`、`clear_old_tool_results`、`StopReason`）、四家 adapter、`handlers/adapters/retry.py`、`handlers/react_core.py`、`services/tool_images.py`、`services/project_rules_context.py`、`services/completion.py`、`utils/turn_notices.py`、`utils/review_codes.py`；ToukaChat `lib/chat/turnNotices.ts`、`components/chat/GenerationFailedNotice.tsx`、翻譯
+- 影響範圍：ToukaProxy 新 `services/context_room.py`；`handlers/adapters/base.py`（`ResultSlots`、`text_setter`、`clear_old_tool_results`、`StopReason`、`ToolResult.notices`）、`services/command_notices.py`（`take_and_attach`）、`services/tool_executor.py`（`execute_to_queue` 的 `notices`）、四家 adapter、`handlers/adapters/retry.py`、`handlers/react_core.py`、`services/tool_images.py`、`services/project_rules_context.py`、`services/completion.py`、`utils/turn_notices.py`、`utils/review_codes.py`；ToukaChat `lib/chat/turnNotices.ts`、`components/chat/GenerationFailedNotice.tsx`、翻譯
 
 ## 背景
 
@@ -27,7 +27,9 @@
 5. **錯誤分類。** `retry.py` 新增 `context_too_long`，只從本文的代碼或原文認出來，狀態碼表不變（400／413／415／422 仍是 `invalid_request`，圖片前例照舊；413 是位元組超過上限，照圖片前例）。`on_status` 多一個只能用關鍵字給的 `code`，不改成傳 `body`（OpenAI 系傳了 body，429 沒有 retry-after 時會改讀 Google 式 RetryInfo，改變等待秒數）。`context_too_long` 加進 `KNOWN_ERROR_TYPES`。
 6. **StopFailure hook 對外名稱不變。** `context_too_long` 對 hook 仍是 `invalid_request`（`retry.stop_failure_type`），使用者對 `invalid_request` 設的 hook 照樣收到。Claude 200 讀到上限、沒得清而失敗是新增的一次 StopFailure（以前算正常結束），名稱也是 `invalid_request`。`context["model_error_type"]` 與畫面的 `generation_failure` 用新的 `context_too_long`。
 7. **清理之後**，這一輪已帶過的子資料夾專案規則重設（`forget_shown_rules`：清空「已帶過」，每輪 32KB 的合計額度也重新算），用到時再帶：規則接在被清掉的結果後面。全部重設比較保守，不漏帶，代價是可能重複：每次重設之後，同一份規則最多再帶一次；帶規則的那個結果如果很短（合起來不到 `MIN_CLEARED_CHARS`）或在最近一步，不會被清，原來那份還在，所以清很多次時請求裡可能留著好幾份相同的規則（見已知限制）。重設後要等下一次碰到那個資料夾的工具結果才會再帶，可能在寫入之後；這和每一輪開始時的語意相同。根目錄那份在系統提示裡，不受影響；子代理用自己的 `fresh()`。
-   - 和 A5（背景指令提示，編號 0365；本 PR 排在它之後合併）一起時：背景指令結束的通知接在下一個工具結果的文字後面，取走就算看過。那個結果之後被清掉時，通知跟著換成那句話，而且不像子資料夾規則那樣重設、再帶一次。模型至少看過一次：通知所在的結果送出時一定是最近一步，主動清理與被動自救都留最近一步。之後同一輪要再看，用背景清單或 `get_command_result`（通知本身也指向它）。
+   - 和 A5（背景指令提示，[ADR-0365](0365-background-command-notices.md)；本 PR 排在它之後合併）一起時：背景指令結束的通知接在下一個工具結果後面，取走就算看過，同一輪不會再給、下一輪的 `<continuity>` 也不再列。所以那個結果被清掉時**通知留著**：換成那句話，後面接著原本那一段通知（`context_room.cleared_text`），執行編號、結果、結束碼、最後一行與「用 `get_command_result` 看全文」都還在。不留的話，模型只在清掉前看過一次；開指令那一步的結果（帶執行編號）也可能已經清掉，模型就不知道哪條指令結束、失敗了沒有。
+   - 留的那一段由 `tool_executor` 交出來（`execute_to_queue` 的 `notices` 收下 `take_and_attach` 接上的那一段，`react_core` 放進 `ToolResult.notices`），**不從結果文字裡找**：工具輸出可以自己寫一段假的 `<command_notices>`，那種照樣整段清掉。通知是 Touka 產生的資料（最後一行已遮金鑰、中和區塊標籤），最多 10 筆，留著不多佔空間。
+   - 結果本身的長短才算：`result_clearable` 扣掉通知的長度，結果本身不到 `MIN_CLEARED_CHARS` 的，接了很長的通知也不清（通知反正留著，省不到）；`ContextRoom` 的估計也不把通知算成清得掉。JSON 結果的通知原本是 `command_notices` 鍵，清掉後是接在那句話後面的同一段文字；JSON 結果的長短是約略算的：通知是重新組 JSON 接上的，鍵名、換行與引號的跳脫會多出幾十字，所以本身約 950～999 字的 JSON 結果仍可能被當成可以清（清了照樣省得到空間，沒有害處）。只改送給模型的那份（禁令 28），存檔與畫面不帶通知，照舊；小提示照樣一輪一則。
 8. **小提示。** `turn_notice` 新種類 `context_trimmed`（參數 `count`＝這一輪到目前為止清掉的總數；用 `count` 是因為 i18next 只看這個名字選單複數），整回合的提示。一輪只留一則：每清一次照樣送一個事件，但帶的是總數，存檔（`turn_notices.add_notice`）與畫面（`turnNotices.addNotice`）用後一則蓋掉同種類的前一則、位置不變，清單滿了也照樣更新（兩邊的 `REPLACED_NOTICE_KINDS` 一字不差，測試比對）；所以每一步都清時網頁不會出現幾十行，也不吃掉每個節點 50 則的上限（VS Code 擴充照舊逐則顯示）。蓋掉而不是相加，重送或重播同一個事件也不會算兩次。前端翻譯「已清掉較早的 {{count}} 個工具結果，騰出空間讓這一輪繼續做。」；英文分 `context_trimmed_one`／`context_trimmed_other`。
 9. **其他呼叫點。** `complete_once` 的 `_FAILURES` 加 `context_too_long`（不然會 KeyError）；審查員統計 `FAILURE_CODES` 加 `context_too_long → failed_other`（和原本的 `max_tokens` 同一類）。子代理讀到上限改走 `SubagentModelError("context_too_long")`，不再是 `SubagentCutOffError`。
 
@@ -58,7 +60,7 @@
 - 沒有回報用量的廠商只能靠估計：主動清理用估計的整份請求（`estimate_tokens` 寧高估，所以會比有回報的廠商早一點清），被動自救照樣只在下一次成功之後才能再來一次。
 - Claude 讀到上限、沒得清時，原本會顯示的半截文字改成失敗訊息。
 - 子資料夾規則：每次重設之後最多再帶一次；帶規則的結果很短（合起來不到 1,000 字）或在最近一步時不會被清，清很多次時請求裡可能留著好幾份相同的規則，每輪 32KB 的合計額度也跟著重新算。只多佔空間，不是安全問題（規則本來就要給）。精確的做法是只重設規則接在被清掉結果上的那些資料夾，要在登記結果時記下它帶了哪些資料夾，跨 `tool_executor` 與四家 adapter，留到 B4 一起看。
-- 和 A5 一起時，被清掉的背景指令通知同一輪不會再給（見決定 7）。
+- 和 A5 一起時，清掉的結果後面的背景指令通知留著，同一輪之後的每一次送出都帶著同一段（見決定 7）；清很多次也不會變多，因為清過的不再清。
 - 群聊時每位成員各算各的，存檔與畫面只留最後一位成員的數字。
 - `resent` 在現在的做法下也是多一道保險：一次自救已把最近一步以外的全部清掉、圖全部換掉，再送一次之前不會出現新的可清內容。
 
@@ -67,4 +69,5 @@
 - 先寫會失敗的測試：`tests/unit/test_tool_result_clearing.py`、`tests/proxy/upstream/test_tool_result_clearing_wire.py`、`tests/unit/test_project_rules_context_security.py` 新增三題；對原本的程式跑時都在收集階段因為缺少功能而失敗。第 2 輪審查的修正也先寫會失敗的測試：四家 `keep_last` 比登記的多、每一步都清時小提示帶總數且只存一則（後端 `add_notice`、前端 `addNotice`）、英文單複數、沒回報用量時用估計的整份請求與之後還能再自救。
 - 沒到門檻時四家每一輪送出的內容和不清理時一字不差（wire golden）；characterization goldens 一行都沒改。
 - 改壞驗證（先跑綠基準）：拿掉「留最近一步」、拿掉 `resent`、`model_context_window_exceeded` 改回 `max_tokens`、不呼叫 `forget_shown_rules`、兩個門檻寫成 0、被動自救不換圖、`stop_failure_type` 直接回原值、拿掉 `ask_user` 例外，各自讓對應的測試變紅。第 2 輪：`ResultSlots.clear` 拿掉夾 0、`add_notice`／`addNotice` 不蓋掉前一則、小提示帶這一次的個數而不是總數、沒回報用量時不給估計、英文少了單數鍵、前端 `REPLACED_NOTICE_KINDS` 和後端不一致，各自讓對應的測試變紅；`ContextRoom.cleared` 拿掉夾 0 不會變紅，因為負數結尾在那裡本來就是空範圍、`max` 也不會往回走，夾 0 是為了和 `ResultSlots` 寫法一致。
+- A5 合進來之後（背景指令通知留著）：先寫會失敗的測試——四家 adapter 合約（文字、帶圖）、`ResultSlots` 文字與 JSON 結果、假的 `<command_notices>` 不留、短結果不因通知變成可清、估計不把通知算成清得掉、`tool_executor` 交出接上的那一段、整輪（OpenAI 相容、假上游）清掉後下一次送出還帶著通知。對原本的程式跑時，通知留著的那幾題因為缺少欄位與參數失敗；另把整輪那題的假執行器改成不靠新參數，確認原本的程式確實把通知一起清掉（斷言失敗）。改壞驗證：`ResultSlots.clear` 不留通知（11 題紅）、`react_core` 不把通知放進 `ToolResult`、`take_and_attach` 不交出、長短照算通知、估計把通知算成清得掉，各自讓對應的測試變紅。
 - 實際驗證：`ToukaChat/e2e-real/context-trim.spec.ts`。

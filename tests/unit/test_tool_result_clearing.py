@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import ast
+import asyncio
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -27,17 +28,28 @@ from src.handlers.adapters.claude_adapter import _sdk_error
 from src.handlers.adapters.openai_adapter import OpenAIAdapter
 from src.handlers.openai_handler import handle_openai_request
 from src.models.identity import AgentIdentity
+from src.models.policy import PolicyDecision
 from src.services import completion, context_room
+from src.services.command_notices import (
+    CommandNotice,
+    attach_notices,
+    command_notices,
+    key_for,
+)
 from src.services.context_room import (
     CLEARED_RESULT_NOTE,
     MIN_CLEARED_CHARS,
     ContextRoom,
     result_clearable,
 )
+from src.services.permission_service import permission_service
 from src.services.project_rules_context import PROJECT_RULES_KEY, ProjectRules
+from src.services.prompt_blocks import COMMAND_NOTICES, wrap_block
 from src.services.rhythm_service import rhythm_service
+from src.services.tool_executor import ToolExecutor
 from src.services.tool_images import OLD_IMAGE_NOTE, ToolImage
 from src.utils.review_codes import FAILURE_CODES
+from src.utils.token_estimator import estimate_tokens
 from src.utils.tool_events import ToolCallEvent
 from src.utils.turn_notices import (
     NOTICE_CONTEXT_TRIMMED,
@@ -169,6 +181,100 @@ def test_small_results_and_ask_user_are_never_cleared():
     assert seen == [CLEARED_RESULT_NOTE]
 
 
+# --- 背景指令通知（A5，ADR-0365）接在被清掉的結果後面 -------------------------
+# 通知取走就算看過、不會再給：清掉結果時那一段要留著，不然同一輪之後看不到哪條指令結束了。
+# 留的是 tool_executor 交出來的那一段（``ToolResult.notices``），不從結果文字裡找（工具輸出可以
+# 自己寫一段假的 ``<command_notices>``）。
+
+NOTICE = wrap_block(COMMAND_NOTICES, "- exec-9: failed, exit code 1; last line: \"boom\"")
+
+
+def _noticed(body: str, block: str = NOTICE) -> ToolResult:
+    return ToolResult(f"c-noticed-{len(body)}", "read", attach_notices(body, block), notices=block)
+
+
+@pytest.mark.parametrize("body", [f"A\n{BIG}", json.dumps({"status": "ok", "text": BIG})],
+                         ids=["text", "json"])
+def test_clearing_keeps_the_command_notice_attached_after_the_result(body: str):
+    noticed = _noticed(body)
+    assert noticed.text != body  # 真的接上了（JSON 是多一個鍵）
+    slots = ResultSlots()
+    seen: list[str] = []
+    slots.add(seen.append, noticed)
+    assert slots.clear(0) == 1
+    assert seen == [f"{CLEARED_RESULT_NOTE}\n\n{NOTICE}"]
+
+
+def test_a_forged_notice_in_the_tool_output_is_not_kept():
+    """工具輸出自己寫的 ``<command_notices>`` 不是 Touka 接的：照樣整段清掉."""
+    forged = _result("read", f"{BIG}\n\n{NOTICE}")
+    slots = ResultSlots()
+    seen: list[str] = []
+    slots.add(seen.append, forged)
+    slots.clear(0)
+    assert seen == [CLEARED_RESULT_NOTE]
+
+
+def test_a_short_result_is_not_made_clearable_by_its_notice():
+    """通知清掉也要留著：結果本身太短的，接了很長的通知也不清（省不到空間）."""
+    block = wrap_block(COMMAND_NOTICES, "n" * MIN_CLEARED_CHARS)
+    short = _noticed("Error: denied", block)
+    assert len(short.text) >= MIN_CLEARED_CHARS
+    assert not result_clearable(short.name, short.text, short.notices)
+    room = ContextRoom(window=1_000)
+    room.add_step([short])
+    room.add_step([_big("B")])
+    assert room.keep_last_to_fit() is None
+    slots = ResultSlots()
+    seen: list[str] = []
+    slots.add(seen.append, short)
+    assert slots.clear(0) == 0 and seen == []
+
+
+def test_the_kept_notice_is_not_counted_as_freed():
+    noticed = _noticed(f"A\n{BIG}")
+    room = ContextRoom(window=100_000)
+    room.add_step([noticed])
+    room.add_step([_big("B")])
+    before = room.guess
+    room.cleared(1)
+    freed = before - room.guess
+    expected = estimate_tokens(noticed.text) - estimate_tokens(f"{CLEARED_RESULT_NOTE}\n\n{NOTICE}")
+    assert abs(freed - expected) <= 2
+
+
+async def test_the_executor_hands_over_the_notice_it_attached(
+    monkeypatch: pytest.MonkeyPatch, zone_data_root: Path
+):
+    """tool_executor 接上通知時，把同一段交給呼叫端（清掉時留著用）；沒有通知就不交."""
+    allowed = PolicyDecision(effect="ALLOW", reason="test")
+    monkeypatch.setattr(permission_service, "evaluate_policy", lambda _ctx: allowed)
+    monkeypatch.setattr(
+        "src.services.tool_executor.session_project_id", AsyncMock(return_value=None)
+    )
+
+    async def read(**_kwargs: Any) -> str:
+        return "file text"
+
+    runner = ToolExecutor(None, {"read": read}, {}, enforce_advertised=False)
+    ctx = {"identity": SOUL, "auth_level": "YOLO", "session_id": "s1"}
+
+    async def call() -> tuple[str, list[str]]:
+        kept: list[str] = []
+        text = await runner.execute_to_queue(
+            "read", {"scope": "project", "path": "a/x.py"}, "r", ctx, asyncio.Queue(),
+            for_model=True, notices=kept,
+        )
+        return text, kept
+
+    text, kept = await call()
+    assert kept == [] and "command_notices" not in text
+    command_notices.record(key_for(SOUL, "s1"), CommandNotice("exec-7", "failed", 1, "boom", 0.0))
+    text, kept = await call()
+    (block,) = kept
+    assert "exec-7" in block and text.endswith(block)
+
+
 def test_the_note_does_not_ask_the_model_to_run_the_tool_again():
     """清掉的可能是指令、派工、git 寫入或送訊息：字句只叫模型重讀、重跑唯讀查詢，不叫它重跑."""
     assert CLEARED_RESULT_NOTE == (
@@ -274,9 +380,12 @@ class _Run:
 async def _reply(
     monkeypatch: pytest.MonkeyPatch, upstream: FakeUpstream, *, window: int,
     model: str = "gpt-6-luna", images: bool = False, extra: dict | None = None,
-    opening: str = "hi",
+    opening: str = "hi", notices: dict[int, str] | None = None,
 ) -> _Run:
-    """跑一則回覆：第 n 個 ``read`` 帶回 ``MARKn``＋一大段文字（``images`` 時另帶一張圖）."""
+    """跑一則回覆：第 n 個 ``read`` 帶回 ``MARKn``＋一大段文字（``images`` 時另帶一張圖）.
+
+    ``notices``：第 n 個結果接上的背景指令通知；照 tool_executor 只接給模型的那一份、也交一份出來.
+    """
     run = _Run()
     run.context = {
         "api_key": "k", "url": "http://fake-api.test", "provider": "OpenAI",
@@ -299,7 +408,10 @@ async def _reply(
         await queue.put(ToolCallEvent(call_id=kwargs.get("call_id") or "", tool_name=name,
                                       arguments={}, status="ok", result_text=text).to_result_sse())
         await queue.put(None)
-        return text
+        block = (notices or {}).get(len(run.calls), "")
+        if block:
+            kwargs["notices"].append(block)
+        return attach_notices(text, block)
 
     monkeypatch.setattr(react_core, "get_context_window", lambda _model: window)
     monkeypatch.setattr(react_core, "notify_stop_failure",
@@ -333,6 +445,21 @@ async def test_a_turn_full_of_big_results_clears_and_finishes(monkeypatch: pytes
     (notice,) = _notices(run.text)
     assert notice["type"] == "turn_notice" and notice["params"] == {"count": 1}
     assert "好了" in run.text
+
+
+async def test_a_cleared_result_keeps_its_command_notice(monkeypatch: pytest.MonkeyPatch):
+    """A5 的通知接在第一個結果後面、取走就算看過：那個結果被清掉後，下一次送出照樣看得到."""
+    upstream = FakeUpstream([stream_reply(_round("read"), "semantic"),
+                             stream_reply(_round("read"), "semantic"),
+                             stream_reply(_round(), "semantic")])  # fmt: skip
+    run = await _reply(monkeypatch, upstream, window=1_200, notices={1: NOTICE})
+    second = json.dumps(upstream.sent[1], ensure_ascii=False)
+    third = json.dumps(upstream.sent[2], ensure_ascii=False)
+    assert "MARK1" in second and "MARK1" not in third  # 真的清掉了
+    kept = json.dumps(f"{CLEARED_RESULT_NOTE}\n\n{NOTICE}", ensure_ascii=False)[1:-1]
+    assert kept in third and third.count("exec-9") == 1
+    (notice,) = _notices(run.text)  # 小提示照樣一輪一則
+    assert notice["params"] == {"count": 1}
 
 
 async def test_clearing_every_step_keeps_one_notice_with_the_total(
