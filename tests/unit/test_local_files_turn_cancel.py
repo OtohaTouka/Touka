@@ -68,7 +68,7 @@ def _start_turn(
         call_id: str | None = None,
         actually_used_tools: Any = None,
         *,
-        for_model: bool = False, images: Any = None,
+        for_model: bool = False, images: Any = None, notices: Any = None,
     ) -> str:
         result = await tool()
         await queue.put(None)
