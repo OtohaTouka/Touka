@@ -45,7 +45,7 @@ from src.services.auto_reviewer import (
     unattended_breakers,
 )
 from src.services.autonomy import autonomy_service
-from src.services.command_notices import attach_notices, take_block
+from src.services.command_notices import take_and_attach
 from src.services.hooks.events import attach_to_tool_result, legacy_aliases
 from src.services.hooks.lifecycle import run_elicitation_hooks
 from src.services.hooks.notifications import notify_approval_card, notify_mcp_input
@@ -1007,6 +1007,7 @@ class ToolExecutor:
         *,
         for_model: bool = False,
         images: ToolImages | None = None,
+        notices: list[str] | None = None,
     ) -> str:
         """執行工具並推送到隊列.
 
@@ -1023,6 +1024,7 @@ class ToolExecutor:
             actually_used_tools: 工具追蹤.
             for_model: 回傳給模型迴圈時為 True（太長的輸出只截這一份）.
             images: 收圖盒；工具帶回的圖放進去，文字結果裡只有一行.
+            notices: 接上的背景指令通知也放一份進去；這個結果被清掉時留著（ADR-0368）.
 
         Returns:
             str: 最終回傳文字.
@@ -1750,9 +1752,10 @@ class ToolExecutor:
         finally:
             await queue.put(None)
 
-        # 背景指令結束的通知只接在真的回給模型的那一份（ADR-0365）：取走與回傳之間沒有 await
+        # 背景指令結束的通知只接在真的回給模型的那一份（ADR-0365）：取走與回傳之間沒有 await；
+        # 接上的那一段也交給呼叫端，這個結果被清掉時留著（ADR-0368）
         return (
             result_text
             if model_text is None
-            else attach_notices(model_text, take_block(identity, ctx, session_id))
+            else take_and_attach(model_text, identity, ctx, session_id, notices)
         )

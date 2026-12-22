@@ -507,8 +507,8 @@
         "StopFailure": "一輪回覆因錯誤結束時（重試都用完才算），在背景通知。這一輪不跑 Stop。錯誤內容會先遮掉憑證與本機路徑；比對規則看錯誤類型。",
         "SubagentStart": "子代理開始前。可以補充說明給子代理（當資料），不能擋。內容不含派工目標。",
         "SubagentStop": "子代理結束後，在背景通知；不能叫它繼續。失敗或逾時時回覆是空的。",
-        "PreCompact": "滑動視窗剪裁前，在背景通知；不能擋，也不會拖住對話。",
-        "PostCompact": "滑動視窗剪裁存好後，在背景通知；內容含剪裁的摘要（有長度上限）。",
+        "PreCompact": "滑動視窗剪裁前，或一輪中整理較早的內容之前，在背景通知；內容多 pre_tokens（整理前的 token 數）；不能擋，也不會拖住對話。",
+        "PostCompact": "滑動視窗剪裁存好後，或一輪中整理好的內容換進去之後，在背景通知；內容含摘要（有長度上限）。",
         "TaskCreated": "任務看板建立時，每個任務各通知一次；不能擋。外部 AI 經派工伺服器的操作不觸發。",
         "TaskCompleted": "任務變成完成時，在背景通知；不能擋。外部 AI 經派工伺服器的操作不觸發。",
         "Elicitation": "MCP 工具用表單向人要資料、表單跳出之前。可以拒絕；不能替人回答，回 accept 或 content 時表單照樣跳。比對規則看 MCP 伺服器名稱。逾時最多 30 秒（和等人填表算在同一段時間）。",
@@ -1857,6 +1857,9 @@
       "presence_lapsed": "改用沒人在場的規則（你先離開了，或超過 1 小時沒有操作）：要人核准的動作不跳卡，直接不做。",
       "presence_restored": "你回來了，恢復有人在場的規則。",
       "presence_rounds_exhausted": "改用沒人在場的規則後，沒人在場的 {{rounds}} 輪已用完，進行最後總結。",
+      "context_trimmed": "已清掉較早的 {{count}} 個工具結果，騰出空間讓這一輪繼續做。",
+      "context_compacted": "較早的內容已整理（約 {{before_k}}K→{{after_k}}K token）",
+      "context_compaction_stuck": "整理過較早的內容仍然放不下，這一輪先停在這裡。",
       "review_grant_quote": "依據的原話：「{{quote}}」",
       "review_grant_cut": "（後面還有）",
       "review_grant_open": "看完整原話或刪除",
@@ -1887,7 +1890,8 @@
         "overloaded": "這一輪回覆失敗：廠商目前很忙。",
         "server_error": "這一輪回覆失敗：廠商那邊出錯了。",
         "model_not_found": "這一輪回覆失敗：找不到這個模型，可能已下架或名稱不對。",
-        "invalid_request": "這一輪回覆失敗：廠商拒絕了這次請求。"
+        "invalid_request": "這一輪回覆失敗：廠商拒絕了這次請求。",
+        "context_too_long": "這一輪回覆失敗：內容超過模型能讀的範圍。"
       },
       "save_edit": "儲存修改",
       "copy": "複製",
@@ -3032,7 +3036,10 @@
       "tool_fallback": "工具",
       "tool_retry": "重試 {{attempt}}/{{max}}",
       "token_usage": "本回合 {{total}} tok · ${{cost}}",
-      "review_usage": "審查員 ${{cost}}"
+      "review_usage": "審查員 ${{cost}}",
+      "compaction_running": "正在整理較早的對話…",
+      "compaction_done": "已整理較早的對話",
+      "compaction_failed": "沒能整理較早的對話，這一輪照常繼續"
     }
   },
   "markdown": {

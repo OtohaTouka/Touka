@@ -590,8 +590,8 @@
         "StopFailure": "When a reply ends with an error (only once retries are used up); notifies in the background. Stop does not run for that reply. Credentials and local paths are removed from the error first. The matcher looks at the error type.",
         "SubagentStart": "Before a subagent starts. Can add context for the subagent (as data); cannot block. The content does not include the subagent's goal.",
         "SubagentStop": "After a subagent ends; notifies in the background and cannot make it continue. The reply is empty when it failed or timed out.",
-        "PreCompact": "Before the sliding window trims a chat; notifies in the background. Cannot block and never holds up the chat.",
-        "PostCompact": "After a trim is saved; notifies in the background. Includes the trim summary, up to a limit.",
+        "PreCompact": "Before the sliding window trims a chat, or before earlier content is condensed during a turn; notifies in the background and includes pre_tokens (tokens before). Cannot block and never holds up the chat.",
+        "PostCompact": "After a trim is saved, or after the condensed content is put in during a turn; notifies in the background. Includes the summary, up to a limit.",
         "TaskCreated": "When a mission board is created, once per task; cannot block. Changes made by external AI through the dispatch server do not fire it.",
         "TaskCompleted": "When a task becomes done; notifies in the background and cannot block. Changes made by external AI through the dispatch server do not fire it.",
         "Elicitation": "When an MCP tool asks a person for data, before the form shows. Can refuse; cannot answer for the person, so accept or content still shows the form. The matcher looks at the MCP server name. Timeout is at most 30 seconds (it shares its time with the person filling in the form).",
@@ -1865,6 +1865,10 @@
       "presence_lapsed": "Now following the rules for when nobody is here (you stepped away, or no activity for over an hour): anything that needs your approval is skipped, with no approval card.",
       "presence_restored": "You're back: the rules for when you're here apply again.",
       "presence_rounds_exhausted": "Following the rules for when nobody is here, the {{rounds}} unattended rounds are used up; wrapping up.",
+      "context_trimmed_one": "Cleared {{count}} earlier tool result to make room; this turn goes on.",
+      "context_trimmed_other": "Cleared {{count}} earlier tool results to make room; this turn goes on.",
+      "context_compacted": "Earlier content condensed (about {{before_k}}K→{{after_k}}K tokens)",
+      "context_compaction_stuck": "Earlier content was condensed and still doesn't fit, so this turn stops here.",
       "review_grant_quote": "Based on your words: \"{{quote}}\"",
       "review_grant_cut": "(continues)",
       "review_grant_open": "See the full quote or delete it",
@@ -1895,7 +1899,8 @@
         "overloaded": "This reply failed: the provider is busy right now.",
         "server_error": "This reply failed: something went wrong at the provider.",
         "model_not_found": "This reply failed: this model was not found. It may have been retired, or the name is wrong.",
-        "invalid_request": "This reply failed: the provider refused this request."
+        "invalid_request": "This reply failed: the provider refused this request.",
+        "context_too_long": "This reply failed: the content is more than the model can read at once."
       },
       "save_edit": "Save Edit",
       "copy": "Copy",
@@ -2901,7 +2906,10 @@
       "tool_fallback": "Tool",
       "tool_retry": "Retry {{attempt}}/{{max}}",
       "token_usage": "{{total}} tok this round · ${{cost}}",
-      "review_usage": "Reviewer ${{cost}}"
+      "review_usage": "Reviewer ${{cost}}",
+      "compaction_running": "Condensing the earlier conversation…",
+      "compaction_done": "Earlier conversation condensed",
+      "compaction_failed": "Couldn't condense the earlier conversation; this turn goes on"
     }
   },
   "app": {
