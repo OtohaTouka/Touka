@@ -2,8 +2,9 @@
 
 - 配對、解除、狀態：只給人類管理員（admin 代打不算）。
 - 請小幫手開放資料夾：只給配對的人本人，一定要帶信任的 Origin（ADR-0320）。
-- 看開放名單（含完整路徑）、拿掉或改成只能讀：只給配對的人本人（ADR-0330）。
-- 輪詢、確認、回報結果、回報開放名單：只給帶權杖的小幫手。
+- 看開放名單（含完整路徑）、拿掉或改成只能讀：只給配對的人本人（ADR-0330）。看程式、停程式也是
+  （ADR-0353 PR 7a）。
+- 輪詢、確認、回報結果、回報開放名單、回報租約與程式：只給帶權杖的小幫手。
   權杖只代表這條通道，不會變成任何身分（禁令 16）。
 - 協議第 5 版：小幫手送權杖之前先打招呼，Touka 用配對鑰匙推導的鑰匙蓋章回去；poll 回覆原文
   也蓋章（標頭 ``X-Touka-Local-Signature``），小幫手核對過才照做。
@@ -48,7 +49,13 @@ from src.models.local_bridge import (
     LocalRevokeResult,
     LocalRunAnswer,
     LocalRunConfirm,
+    LocalRunList,
+    LocalRunReport,
+    LocalRunStopRequest,
+    LocalRunStopResult,
     helper_reads_account,
+    helper_reports_runs,
+    helper_runs_commands,
 )
 from src.services.authorization_gateway import require_admin_human
 from src.services.local_bridge import (
@@ -62,10 +69,12 @@ from src.services.local_bridge import (
     open_result_from,
     revoke_result_from,
     revoke_signer,
+    shown_run_report,
 )
 from src.services.local_bridge_log import Refusal
 from src.services.local_bridge_pairing import get_local_pairing_store
 from src.services.local_lease_signal import read_paired_account
+from src.services.local_runs import get_local_runs
 from src.utils.csrf_guard import require_trusted_origin, verify_origin
 from src.utils.local_bridge_host import is_loopback_host
 from src.utils.local_bridge_signing import (
@@ -145,11 +154,14 @@ async def helper_status(
 ) -> LocalHelperStatus:
     """設定頁顯示的狀態。"""
     bridge = get_local_bridge()
+    version = bridge.helper_version
     return LocalHelperStatus(
         paired=get_local_pairing_store().current() is not None,
         online=bridge.online,
-        helper_version=bridge.helper_version,
+        helper_version=version,
         version_problem=bridge.version_problem,
+        runs_programs=helper_runs_commands(version),
+        reports_runs=helper_reports_runs(version),
     )
 
 
@@ -313,7 +325,7 @@ async def lease_status(
     """配對的人本人看小幫手回報的租約。只供參考：真正決定能不能跑的是小幫手。"""
     _pairing_of(admin)
     response.headers["Cache-Control"] = _NO_STORE
-    return get_local_bridge().lease_status()
+    return get_local_bridge().lease_view()
 
 
 @router.post("/lease/end", response_model=LocalLeaseEndResult)
@@ -339,6 +351,43 @@ async def report_folders(
         raise ToukaException(ErrorCode.LOCAL_HELPER_PROTOCOL_MISMATCH)
     get_local_bridge().accept_report(pairing.generation, report)
     return LocalJobAck()
+
+
+@router.post("/run-report", response_model=LocalJobAck)
+async def report_runs(
+    report: LocalRunReport,
+    pairing: Annotated[LocalPairingRecord, Depends(_require_local_helper_token)],
+) -> LocalJobAck:
+    """小幫手回報租約與程式（ADR-0353 PR 7a）。指令先遮再收，只放記憶體；較舊的照樣回成功、不存。"""
+    if report.protocol != PROTOCOL_VERSION:
+        raise ToukaException(ErrorCode.LOCAL_HELPER_PROTOCOL_MISMATCH)
+    shown = await asyncio.to_thread(shown_run_report, report)
+    # 遮的時候可能換了配對、更新的那份先到：收下的這一刻才比
+    get_local_bridge().accept_run_report(pairing.generation, shown)
+    return LocalJobAck()
+
+
+@router.get("/runs", response_model=LocalRunList)
+async def list_runs(
+    response: Response,
+    admin: Annotated[AgentIdentity, Depends(_require_admin_human)],
+) -> LocalRunList:
+    """配對的人本人看正在跑的與最近跑完的程式（ADR-0353 PR 7a）。以小幫手主視窗為準。"""
+    _pairing_of(admin)
+    response.headers["Cache-Control"] = _NO_STORE
+    return get_local_runs().listed(admin.agent_id)
+
+
+@router.post("/runs/stop", response_model=LocalRunStopResult)
+async def stop_run(
+    body: LocalRunStopRequest,
+    request: Request,
+    admin: Annotated[AgentIdentity, Depends(_require_admin_human)],
+) -> LocalRunStopResult:
+    """配對的人本人停掉一個程式。只能停，所以不要求本人驗證；沒確認的 Touka 會一直送。"""
+    require_trusted_origin(request)
+    _pairing_of(admin)
+    return LocalRunStopResult(status=await get_local_runs().stop_from_page(body.id, admin.agent_id))
 
 
 @router.post("/jobs/{job_id}/confirm", response_model=LocalJobAck | LocalRunAnswer)

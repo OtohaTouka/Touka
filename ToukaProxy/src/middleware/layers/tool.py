@@ -56,6 +56,7 @@ from src.utils.local_bridge_gate import (
     AVAILABILITY_NO_LEASE,
     AVAILABILITY_OFFERED,
     AVAILABILITY_OFFLINE,
+    AVAILABILITY_OLD_HELPER,
     local_files_availability,
 )
 from src.utils.mcp_request_identity import (
@@ -93,7 +94,11 @@ UNAVAILABLE_TOOLS_HEADING: Final = (
 LOCAL_HELPER_OFFLINE_REASON: Final = "使用者電腦上的本機小幫手沒開；需要時請使用者打開小幫手"
 # 在使用者電腦上跑程式（ADR-0353 PR 6a）：配對的本人才看得到原因
 _LOCAL_RUN_REASONS: Final = {
-    AVAILABILITY_NO_LEASE: "使用者還沒在本機小幫手開放跑程式（一次 7 天）；需要時請使用者去開",
+    AVAILABILITY_OLD_HELPER: "使用者的本機小幫手版本太舊，還不能跑程式；需要時請使用者更新小幫手",
+    AVAILABILITY_NO_LEASE: (
+        "使用者還沒讓靈魂跑程式（一次 7 天）；"
+        "需要時請使用者在電腦右下角的小幫手圖示按右鍵，選「開始租約」"
+    ),
     AVAILABILITY_NO_FOLDER: "本機小幫手還沒有可以跑程式的資料夾；需要時請使用者去開放一個",
 }
 _LOCAL_TOOLS: Final = frozenset({"local_files", LOCAL_TERMINAL_TOOL})

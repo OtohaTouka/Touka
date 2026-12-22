@@ -35,6 +35,8 @@ from src.utils.local_bridge_signing import key_id, sign_hello, sign_poll
 from src.utils.local_bridge_token import hash_token
 from touka_local.protocol import SIGNATURE_HEADER, error_name
 
+from tests.support.local_turn import lease_seen, run_report
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
     from pathlib import Path
@@ -278,15 +280,38 @@ def test_a_keyless_pairing_never_gets_an_unsigned_reply(client: TestClient, tmp_
 
 def test_the_lease_seen_from_settings(client: TestClient) -> None:
     token, _key = _pair(client)
-    assert client.get(LEASE_URL).json() == {
-        "state": "none",
+    nothing = {
+        "state": "unknown",
         "lease_id": None,
         "remaining_seconds": None,
+        "paused": [],
+        "last_end": None,
+        "blocked": [],
     }
+    assert client.get(LEASE_URL).json() == nothing
     _poll(client, token, lease={"id": LEASE_ID, "remaining_seconds": 3600})
     status = client.get(LEASE_URL)
     assert status.headers["Cache-Control"] == "no-store"
-    assert status.json() == {"state": "active", "lease_id": LEASE_ID, "remaining_seconds": 3600}
+    assert status.json() == {
+        **nothing,
+        "state": "active",
+        "lease_id": LEASE_ID,
+        "remaining_seconds": 3600,
+    }
+
+
+def test_a_paused_lease_can_be_ended_from_settings(client: TestClient) -> None:
+    """暫停中的小幫手 poll 不帶租約，靠回報才知道是哪一個（ADR-0353 PR 7a）."""
+    token, _key = _pair(client)
+    _poll(client, token, lease=None)
+    report = run_report(lease=lease_seen("paused")).model_dump()
+    client.post("/v1/local-bridge/run-report", json=report, headers={HEADER: token})
+    seen = client.get(LEASE_URL).json()
+    assert (seen["state"], seen["paused"]) == ("paused", ["locked"])
+    ended = client.post(END_URL, json={"lease_id": LEASE_ID}, headers=ORIGIN)
+    assert ended.json() == {"status": "ending"}
+    assert client.get(LEASE_URL).json()["state"] == "ending"
+    assert _poll(client, token, lease=None).json()["end_lease"] == {"lease_id": LEASE_ID}
 
 
 def test_ending_the_lease_reaches_the_helper(client: TestClient) -> None:
@@ -450,7 +475,7 @@ def test_a_lease_without_a_usable_account_is_not_active(
     asked = _answering(monkeypatch, account)
     reply = _poll(client, token, lease=LEASE)
     assert reply.json()["end_lease"] is None
-    assert client.get(LEASE_URL).json()["state"] == "none"
+    assert client.get(LEASE_URL).json()["state"] == "unknown"
     assert asked == [ADMIN.agent_id] * 2
     _answering(monkeypatch, MARK)
     _poll(client, token, lease=LEASE)
@@ -476,7 +501,7 @@ def test_a_lease_from_an_older_helper_is_never_active(client: TestClient) -> Non
     """舊的小幫手收不到標記，改了密碼也不會自己結束。"""
     token, _key = _pair(client)
     _poll(client, token, lease=LEASE, version="0.8.2")
-    assert client.get(LEASE_URL).json()["state"] == "none"
+    assert client.get(LEASE_URL).json()["state"] == "unknown"
 
 
 def test_the_account_sent_is_read_after_the_wait(

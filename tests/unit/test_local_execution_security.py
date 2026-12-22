@@ -64,6 +64,7 @@ from tests.support.local_turn import (
     folder_report,
     local_command,
     local_rig,
+    run_report,
 )
 
 if TYPE_CHECKING:
@@ -964,3 +965,100 @@ async def test_a_turn_that_is_gone_starts_nothing(rig: LocalRig, mode: str) -> N
     text = await rig.run(mode=mode)
     assert rig.helper.answers == [False]
     assert "turn_over" in text
+
+
+# --- 「在小幫手等你按」（ADR-0353 PR 7a）：只給畫面看 ---
+
+
+@pytest.fixture
+def flags(rig: LocalRig, monkeypatch: pytest.MonkeyPatch) -> list[bool]:
+    """畫面收到的旗標，照順序."""
+    seen: list[bool] = []
+    tool = importlib.import_module("src.tools.builtin.local_terminal")
+    monkeypatch.setattr(tool, "_LOOK_AT_WINDOW_SECONDS", 0.01)
+    show = tool.tool_waiting_event
+
+    def noted(*, call_id: str, waiting: bool) -> dict[str, Any]:
+        seen.append(waiting)
+        return show(call_id=call_id, waiting=waiting)
+
+    monkeypatch.setattr(tool, "tool_waiting_event", noted)
+    return seen
+
+
+async def _held_up(rig: LocalRig) -> asyncio.Event:
+    """小幫手拿著工作不回，直到放行."""
+    let_go = asyncio.Event()
+    rig.helper.before_confirm = let_go.wait
+    return let_go
+
+
+@pytest.mark.parametrize("answer", ["yes", "no", "cancelled"])
+async def test_the_page_knows_the_window_is_waiting(
+    rig: LocalRig, flags: list[bool], answer: str
+) -> None:
+    let_go = await _held_up(rig)
+    if answer == "no":
+        rig.helper.on["run"] = lambda _job: _refused_later(let_go)
+    asked = asyncio.create_task(rig.run(mode="Manual"))
+    await until(lambda: flags == [True])
+    if answer == "cancelled":
+        asked.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asked
+    else:
+        let_go.set()
+        await asked
+    assert flags == [True, False]
+
+
+async def _refused_later(let_go: asyncio.Event) -> LocalJobResult:
+    await let_go.wait()
+    return LocalJobResult(status="refused", code="run_rejected")
+
+
+async def test_a_mode_only_waits_when_the_helper_says_so(rig: LocalRig, flags: list[bool]) -> None:
+    """照模式放行、小幫手自己要人按的：要是這一件才算，搬移清單的視窗不算."""
+    let_go = await _held_up(rig)
+    asked = asyncio.create_task(rig.run())
+    await until(lambda: rig.sent)
+    rig.bridge.accept_run_report(1, run_report(waiting="another-job"))
+    await asyncio.sleep(0.05)
+    assert flags == []
+    (job,) = rig.helper.named("run")
+    rig.bridge.accept_run_report(1, run_report(revision=2, waiting=job.id))
+    await until(lambda: flags == [True])
+    rig.bridge.accept_run_report(1, run_report(revision=3))
+    await until(lambda: flags == [True, False])
+    let_go.set()
+    assert "exit code 0" in await asked
+    assert flags == [True, False]
+
+
+async def test_a_screen_that_is_gone_does_not_hide_the_answer(
+    rig: LocalRig, flags: list[bool], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tool = importlib.import_module("src.tools.builtin.local_terminal")
+
+    async def broken(_self: object, *, on: bool) -> None:
+        flags.append(on)
+        raise RuntimeError("gone")
+
+    monkeypatch.setattr(tool._Screen, "waiting", broken)
+    let_go = await _held_up(rig)
+    asked = asyncio.create_task(rig.run(mode="Manual"))
+    await until(lambda: bool(flags))
+    let_go.set()
+    assert "pressed approve" in await asked
+
+
+@pytest.mark.parametrize("action", ["run", "result", "stop"])
+async def test_an_older_helper_is_named_as_the_reason(rig: LocalRig, action: str) -> None:
+    """看輸出、停止它也看不懂：一件工作都不送，靈魂知道要請人更新."""
+    rig.helper.gone = True
+    rig.bridge._helper_version = "0.16.0"
+    rig.bridge._last_poll = rig.bridge._clock()
+    args = {"run": {"folder": FOLDER, "command": PLAIN}}.get(action, {"run": "run-1"})
+    asked = len(rig.helper.jobs)
+    assert "old_helper" in await rig.call({"action": action, **args})
+    assert len(rig.helper.jobs) == asked

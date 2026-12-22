@@ -31,6 +31,7 @@ from src.services.soul_service import SoulService
 from src.services.stream_buffer_service import StreamBufferService
 from src.utils.async_db import SessionSnapshot, init_db_async, session_service
 from src.utils.history_manager import TreeMessageManager
+from src.utils.interrupted_turn import interrupted_node_fields
 from src.utils.secrets import MASK, mask_record_secret_keys
 from src.utils.tool_events import (
     ToolCallEvent,
@@ -41,6 +42,7 @@ from src.utils.tool_events import (
     tool_error_event,
     tool_start_event,
     tool_stream_event,
+    tool_waiting_event,
 )
 from src.utils.tool_records import RECORD_DETAILED, render_tool_record
 from src.utils.tool_step_collector import (
@@ -124,6 +126,21 @@ def test_pairs_starts_and_results_like_the_frontend():
          "result": "不行", "errorClass": "permission_denied", "textAt": 0},
     ]
     assert collector.node_fields() == {"steps": collector.steps}
+
+
+def test_waiting_in_the_helper_window_is_still_running():
+    """在小幫手的視窗等人按（ADR-0353 PR 7a）只給畫面看：存檔照舊是執行中.
+
+    Touka 重開就是結果不明，不能說成「沒有執行」：人可能剛好按了核准。
+    """
+    collector = _collect(
+        tool_start_event(call_id="c1", tool="local_terminal", args={}),
+        tool_waiting_event(call_id="c1", waiting=True),
+    )
+    (step,) = collector.steps
+    assert (step["status"], "approval" in step, "waiting" in step) == ("running", False, False)
+    (stopped,) = interrupted_node_fields(collector.node_fields())["steps"]
+    assert (stopped.get("resultUnknown"), "notRun" in stopped) == (True, False)
 
 
 def test_approvals_keep_only_the_decision_and_render_as_not_run():

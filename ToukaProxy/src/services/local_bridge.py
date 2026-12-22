@@ -37,8 +37,12 @@ from src.models.local_bridge import (
     LocalPollResponse,
     LocalRevokeResult,
     LocalRunDecision,
+    LocalRunEndedView,
+    LocalRunList,
+    LocalRunView,
 )
 from src.services.local_bridge_log import HelperConnectionLog
+from src.utils.command_preview import shown_command
 from src.utils.local_bridge_signing import (
     DECIDED_BY_OPEN_REQUEST,
     run_digest,
@@ -57,6 +61,7 @@ if TYPE_CHECKING:
         LocalFolderReport,
         LocalLeaseReport,
         LocalRevokeRequest,
+        LocalRunReport,
     )
 
 MAX_PENDING_JOBS: Final = 8
@@ -236,6 +241,14 @@ class _FolderReport:
     received_at: float
 
 
+@dataclass(frozen=True)
+class _RunReport:
+    """小幫手最近一次回報的租約與程式，指令已經遮過；只在記憶體。"""
+
+    told: LocalRunReport
+    received_at: float
+
+
 class LocalBridge:
     """一次只服務一個小幫手；後來的輪詢取代先前的。"""
 
@@ -258,6 +271,8 @@ class LocalBridge:
         # 開放名單與版本不符（ADR-0330），都只在記憶體；換配對時清掉
         self._report: _FolderReport | None = None
         self._mismatch: tuple[float, int] | None = None
+        # 租約與程式現在怎麼樣（ADR-0353 PR 7a），只拿來顯示
+        self._run_report: _RunReport | None = None
         # 小幫手回報的租約（編號, 用 Touka 時鐘算的到期時間）與「要結束哪個」，只在記憶體。
         # 只供參考：真正決定能不能跑的是小幫手；有權杖的人也能假造回報。
         self._lease: tuple[str, float] | None = None
@@ -325,18 +340,49 @@ class LocalBridge:
         """現在的配對世代；換過就不是同一個小幫手了。"""
         return self._generation
 
-    def lease_status(self) -> LocalLeaseStatus:
-        """設定頁看的租約狀態（只給配對的人）。"""
+    def lease_seconds_left(self) -> int:
+        """租約還剩幾秒；只看 poll 回報的，沒有是 0。"""
         lease = self._lease
-        if lease is None or not self.lease_active():
-            return LocalLeaseStatus(state="none")
-        remaining = math.ceil(lease[1] - self._clock())
-        return LocalLeaseStatus(state="active", lease_id=lease[0], remaining_seconds=remaining)
+        return math.ceil(lease[1] - self._clock()) if lease and self.lease_active() else 0
+
+    def _held_lease(self) -> tuple[str, float] | None:
+        """現在開著的租約：poll 帶的，沒帶就看回報（暫停中的不帶）。只給人看、只能要求結束。"""
+        if self.lease_active():
+            return self._lease
+        fresh = self._fresh_run_report()
+        if fresh is None or fresh.told.lease.id is None:
+            return None
+        end = fresh.received_at + (fresh.told.lease.remaining_seconds or 0)
+        return (fresh.told.lease.id, end) if self.online and self._clock() < end else None
+
+    def lease_view(self) -> LocalLeaseStatus:
+        """設定頁看的租約狀態（只給配對的人）。poll 說有就有；它沒說時，回報才說得出是哪一種。"""
+        if not self.online:
+            return LocalLeaseStatus(state="unknown")
+        fresh, held, polled = self._fresh_run_report(), self._held_lease(), self.lease_active()
+        seen = None if fresh is None else fresh.told.lease
+        asked = None if self._end_lease is None else self._end_lease[0]
+        status = LocalLeaseStatus(
+            state="unknown",
+            last_end=None if seen is None else seen.last_end,
+            blocked=[] if fresh is None else list(fresh.told.blocked),
+        )
+        # 手上可能還是上一次 poll 的租約：小幫手說結束了，就不能又說有效
+        if seen and seen.last_end and seen.last_end.id == asked and seen.state != "unsaved":
+            status.state, status.lease_id = "ended", asked
+        elif held is not None and (polled or (seen is not None and seen.state == "paused")):
+            status.state = "ending" if asked == held[0] else "active" if polled else "paused"
+            status.lease_id = held[0]
+            status.remaining_seconds = math.ceil(held[1] - self._clock())
+            status.paused = [] if polled or seen is None else list(seen.paused)
+        elif seen is not None and seen.id is None:
+            status.state = seen.state
+        return status
 
     def request_end_lease(self, lease_id: str) -> bool:
-        """配對的人要小幫手結束這個租約。不是目前有效的那個就不記，回 False。"""
-        lease = self._lease
-        if lease is None or lease[0] != lease_id or not self.lease_active():
+        """配對的人要小幫手結束這個租約（暫停中的也可以）。不是目前這一個就不記，回 False。"""
+        lease = self._held_lease()
+        if lease is None or lease[0] != lease_id:
             return False
         if self._end_lease is None:
             self.log.write("was asked to end lease %.6s from the settings page", lease_id)
@@ -367,14 +413,7 @@ class LocalBridge:
 
     def accept_report(self, generation: int, report: LocalFolderReport) -> None:
         """收下小幫手回報的開放名單。別的配對的、同一次啟動裡較舊的都不收。"""
-        if generation != self._generation:
-            return
-        current = self._report
-        if (
-            current is not None
-            and current.instance == report.instance
-            and report.revision < current.revision
-        ):
+        if generation != self._generation or _is_older(report, self._report):
             return
         self._report = _FolderReport(
             generation=generation,
@@ -398,6 +437,44 @@ class LocalBridge:
         return LocalFolderList(
             state="ok", exposed=report.exposed, folders=list(report.folders), omitted=report.omitted
         )
+
+    def accept_run_report(self, generation: int, report: LocalRunReport) -> None:
+        """收下回報的租約與程式（指令要先遮過）。不收的和 ``accept_report`` 一樣。"""
+        current = self._run_report
+        if generation != self._generation or _is_older(report, current.told if current else None):
+            return
+        self._run_report = _RunReport(report, self._clock())
+
+    def _fresh_run_report(self) -> _RunReport | None:
+        """這個配對的、沒有過時的回報。"""
+        report = self._run_report
+        if report is None or self._clock() - report.received_at > FOLDER_REPORT_MAX_AGE_SECONDS:
+            return None
+        return report
+
+    @property
+    def waiting_job(self) -> str | None:
+        """小幫手的視窗正在等人按的工作編號。只影響畫面，不能當成有沒有核准。"""
+        fresh = self._fresh_run_report()
+        return None if fresh is None else fresh.told.waiting
+
+    def run_list(self) -> LocalRunList:
+        """設定頁看的程式：離線、還沒回報、太久沒回報都不給清單。"""
+        if not self.online:
+            return LocalRunList(state="offline")
+        if self._run_report is None:
+            return LocalRunList(state="waiting")
+        fresh = self._fresh_run_report()
+        if fresh is None:
+            return LocalRunList(state="stale")
+        passed = int(self._clock() - fresh.received_at)
+        running = [LocalRunView(**row.model_dump()) for row in fresh.told.running]
+        recent = [LocalRunEndedView(**row.model_dump()) for row in fresh.told.recent]
+        for row in running:
+            row.seconds += passed
+        for row in recent:
+            row.ended_seconds_ago += passed
+        return LocalRunList(state="ok", waiting=fresh.told.waiting, running=running, recent=recent)
 
     def _notify(self) -> None:
         for waiter in self._waiters:
@@ -462,6 +539,7 @@ class LocalBridge:
         self._last_poll = None
         self._helper_version = None
         self._report = None
+        self._run_report = None
         self._mismatch = None
         self._lease = None
         self._end_lease = None
@@ -592,9 +670,7 @@ class LocalBridge:
         if self._clock() >= job.deadline:
             if job.may_have_run:
                 return _failure(CODE_RESULT_UNKNOWN)
-            return _failure(
-                CODE_NO_DECISION if job.action in _NEEDING_CONFIRM else CODE_TIMED_OUT
-            )
+            return _failure(CODE_NO_DECISION if job.action in _NEEDING_CONFIRM else CODE_TIMED_OUT)
         if not self.online:
             return _failure(CODE_RESULT_UNKNOWN if job.may_have_run else CODE_OFFLINE)
         return None
@@ -668,6 +744,35 @@ class LocalBridge:
         del self._jobs[job_id]
         self._notify()
         return True
+
+
+def _is_older(
+    report: LocalFolderReport | LocalRunReport, current: _FolderReport | LocalRunReport | None
+) -> bool:
+    """同一次啟動裡，比手上這份舊。"""
+    return (
+        current is not None
+        and current.instance == report.instance
+        and report.revision < current.revision
+    )
+
+
+def shown_run_report(report: LocalRunReport) -> LocalRunReport:
+    """指令換成給人看的開頭（遮過金鑰、沒有怪字元）：收下之前就換，原文不留。可能慢，放執行緒。"""
+
+    def shown(command: str) -> str:
+        return _UNSAFE_NAME_CHAR.sub(" ", shown_command(command)) or " "
+
+    return report.model_copy(
+        update={
+            "running": [
+                row.model_copy(update={"command": shown(row.command)}) for row in report.running
+            ],
+            "recent": [
+                row.model_copy(update={"command": shown(row.command)}) for row in report.recent
+            ],
+        }
+    )
 
 
 def open_request_signer(key: bytes, path: str) -> Callable[[str], LocalDecision]:

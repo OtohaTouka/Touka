@@ -23,7 +23,10 @@ from src.routers import local_bridge as router_module
 from src.services.identity_router import get_verified_identity
 from src.services.local_bridge import OPEN_DECISION_SECONDS, LocalBridge
 from src.services.local_bridge_pairing import LocalPairingStore
+from src.services.local_runs import LocalRuns
 from src.utils.local_bridge_signing import sign_open_request, sign_revoke, text_fingerprint
+
+from tests.support.local_turn import ended_row, lease_seen, run_report, run_row
 
 ADMIN = AgentIdentity.for_role("Owner", "admin", is_human=True)
 POLL = {"protocol": PROTOCOL_VERSION, "helper_version": "1.0", "helper_nonce": "N" * 22}
@@ -37,6 +40,8 @@ def wired(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> Iterator[LocalBridg
     monkeypatch.setattr(router_module, "get_local_bridge", lambda: bridge)
     monkeypatch.setattr(router_module, "get_local_pairing_store", lambda: store)
     monkeypatch.setattr(router_module, "POLL_HOLD_SECONDS", 0)
+    runs = LocalRuns(lambda: bridge)
+    monkeypatch.setattr(router_module, "get_local_runs", lambda: runs)
     yield bridge
     app.dependency_overrides.clear()
 
@@ -80,6 +85,9 @@ def _poll(client: TestClient, token: str | None, body: dict[str, Any] | None = N
         ("delete", "/v1/local-bridge/pairing"),
         ("get", "/v1/local-bridge/status"),
         ("get", "/v1/local-bridge/folders"),
+        ("get", "/v1/local-bridge/lease"),
+        ("get", "/v1/local-bridge/runs"),
+        ("post", "/v1/local-bridge/runs/stop"),
     ],
 )
 def test_human_endpoints_are_for_human_admins_only(
@@ -106,6 +114,8 @@ def test_pairing_code_is_shown_once(client: TestClient) -> None:
         "online": False,
         "helper_version": None,
         "version_problem": None,
+        "runs_programs": False,
+        "reports_runs": False,
     }
     assert token not in str(status)
     assert key_text not in str(status)
@@ -141,7 +151,21 @@ def test_poll_marks_online(client: TestClient) -> None:
         "online": True,
         "helper_version": "1.0",
         "version_problem": None,
+        "runs_programs": False,
+        "reports_runs": False,
     }
+
+
+@pytest.mark.parametrize(
+    ("version", "runs", "reports"),
+    [("0.11.0", False, False), ("0.17.0", True, False), ("0.18.0", True, True)],
+)
+def test_the_page_knows_what_this_helper_can_do(
+    client: TestClient, version: str, *, runs: bool, reports: bool
+) -> None:
+    _poll(client, _pair(client), {**POLL, "helper_version": version})
+    status = client.get("/v1/local-bridge/status").json()
+    assert (status["runs_programs"], status["reports_runs"]) == (runs, reports)
 
 
 def test_rotated_token_is_refused(client: TestClient) -> None:
@@ -1347,3 +1371,185 @@ def test_revoke_paths_are_not_logged(client: TestClient, caplog: pytest.LogCaptu
 def test_revoke_is_in_the_api_contract() -> None:
     paths = app.openapi()["paths"]
     assert "post" in paths["/v1/local-bridge/folders/revoke"]
+
+
+# --- 租約與程式的回報（ADR-0353 PR 7a） ---
+
+RUN_REPORT_URL = "/v1/local-bridge/run-report"
+RUNS_URL = "/v1/local-bridge/runs"
+STOP_RUN_URL = "/v1/local-bridge/runs/stop"
+
+
+def _tell(client: TestClient, token: str | None, **changes: Any) -> Any:
+    """一份回報；格式不對的也送得出去."""
+    body = run_report().model_dump() | changes
+    headers = {HEADER: token} if token is not None else {}
+    return client.post(RUN_REPORT_URL, json=body, headers=headers)
+
+
+@pytest.fixture
+def online(client: TestClient) -> str:
+    """配對好、來過一次的小幫手的權杖."""
+    token = _pair(client)
+    _poll(client, token)
+    return token
+
+
+@pytest.mark.parametrize("token", [None, "", "wrong"])
+def test_telling_about_programs_needs_the_helper_token(
+    client: TestClient, online: str, token: str | None
+) -> None:
+    assert _tell(client, token, running=[run_row()]).status_code == 401
+    assert client.get(RUNS_URL).json()["state"] == "waiting"
+
+
+def test_the_person_who_paired_sees_the_programs(client: TestClient, online: str) -> None:
+    answer = _tell(client, online, running=[run_row()], recent=[ended_row()], waiting="job-9")
+    assert (answer.status_code, answer.json()) == (200, {"ok": True})
+    listed = client.get(RUNS_URL)
+    assert listed.headers["cache-control"] == "no-store"
+    assert listed.json() == {
+        "state": "ok",
+        "waiting": "job-9",
+        "running": [{**run_row(), "session_id": None}],
+        "recent": [{**ended_row(), "session_id": None}],
+    }
+
+
+def test_nobody_else_sees_or_stops_them(client: TestClient, online: str) -> None:
+    _tell(client, online, running=[run_row()])
+    other = AgentIdentity.for_role("Other", "admin", is_human=True)
+    app.dependency_overrides[get_verified_identity] = lambda: other
+    for answer in (
+        client.get(RUNS_URL),
+        client.post(STOP_RUN_URL, json={"id": "job-1"}, headers=ORIGIN),
+    ):
+        assert answer.status_code == 403
+        assert answer.json()["detail"]["code"] == "LOCAL_HELPER_NOT_PAIRED_HUMAN"
+        assert "a.exe" not in answer.text
+
+
+def test_programs_before_pairing(client: TestClient) -> None:
+    for answer in (
+        client.get(RUNS_URL),
+        client.post(STOP_RUN_URL, json={"id": "job-1"}, headers=ORIGIN),
+    ):
+        assert answer.status_code == 409
+        assert answer.json()["detail"]["code"] == "LOCAL_HELPER_NOT_PAIRED"
+
+
+def test_a_new_pairing_forgets_the_programs(client: TestClient, online: str) -> None:
+    _tell(client, online, running=[run_row()])
+    _poll(client, _pair(client))
+    assert client.get(RUNS_URL).json()["running"] is None
+    assert _tell(client, online).status_code == 401
+
+
+def test_telling_in_another_protocol_is_refused(client: TestClient, online: str) -> None:
+    assert _tell(client, online, protocol=PROTOCOL_VERSION + 1).status_code == 409
+
+
+@pytest.mark.parametrize(
+    "wrong",
+    [
+        {"extra": 1},
+        {"instance": "short"},
+        {"revision": -1},
+        {"waiting": "a b"},
+        {"blocked": ["Not A Code"]},
+        {"blocked": ["x"] * 9},
+        {"lease": lease_seen("active", id=None)},
+        {"running": [run_row(f"job-{i}") for i in range(5)]},
+        {"recent": [ended_row(f"job-{i}") for i in range(11)]},
+        {"running": [run_row(session_id="s-1")]},
+        {"running": [run_row(command="x" * 4_002)]},
+        {"running": [run_row(soul="A\u202e")]},
+        {"running": [run_row(conversation="A\x07")]},
+        {"running": [run_row(folder="A\u061c")]},
+        {"running": [run_row(subfolder="a\nb")]},
+        {"running": [run_row(decided_by="owner")]},
+        {"recent": [ended_row(why="Not A Code")]},
+        {"recent": [ended_row(code=2**32)]},
+    ],
+    ids=lambda wrong: "-".join(wrong),
+)
+def test_a_report_with_something_else_in_it_is_refused(
+    client: TestClient, online: str, wrong: dict[str, Any]
+) -> None:
+    assert _tell(client, online, **wrong).status_code == 422
+    assert client.get(RUNS_URL).json()["state"] == "waiting"
+
+
+def test_what_a_program_was_called_with_is_covered_and_not_logged(
+    client: TestClient, online: str, wired: LocalBridge, caplog: pytest.LogCaptureFixture
+) -> None:
+    secret = "sk-" + "a1B2" * 12
+    with caplog.at_level("DEBUG"):
+        rows = [run_row(command=f"a.exe {secret}", folder="Private Notes 2026")]
+        assert _tell(client, online, running=rows).status_code == 200
+        shown = client.get(RUNS_URL)
+    assert shown.json()["running"][0]["command"].startswith("a.exe ")
+    assert secret not in shown.text
+    assert secret not in repr(wired._run_report)
+    assert "a.exe" not in caplog.text
+    assert "Private Notes" not in caplog.text
+
+
+def test_an_odd_character_does_not_hide_the_list(client: TestClient, online: str) -> None:
+    rows = [run_row(command="a.exe \u202egnp.exe")]
+    assert _tell(client, online, running=rows).status_code == 200
+    assert client.get(RUNS_URL).json()["running"][0]["command"] == "a.exe  gnp.exe"
+
+
+def test_a_report_that_is_overtaken_while_it_is_covered(
+    client: TestClient, online: str, wired: LocalBridge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """遮指令的時候換了配對：收下的那一刻才比，舊的那份不能留下來."""
+    cover = router_module.shown_run_report
+
+    def slow(report: Any) -> Any:
+        wired.invalidate(99)
+        return cover(report)
+
+    monkeypatch.setattr(router_module, "shown_run_report", slow)
+    assert _tell(client, online, running=[run_row()]).status_code == 200
+    assert wired._run_report is None
+
+
+def test_stopping_a_program_from_the_page(client: TestClient, online: str) -> None:
+    assert client.post(STOP_RUN_URL, json={"id": "job-1"}, headers=ORIGIN).json() == {
+        "status": "gone"
+    }
+    _tell(client, online, running=[run_row()])
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(client.post, STOP_RUN_URL, json={"id": "run-1"}, headers=ORIGIN)
+        job = None
+        for _ in range(200):
+            job = _poll(client, online).json()["job"]
+            if job is not None:
+                break
+            time.sleep(0.01)
+        assert job is not None
+        assert (job["action"], job["args"]["job"]) == ("run_stop", "job-1")
+        client.post(
+            f"/v1/local-bridge/jobs/{job['id']}/result",
+            json={"status": "ok", "data": {"stopped": True, "by_person": False}},
+            headers={HEADER: online},
+        )
+        assert pending.result(10).json() == {"status": "stopped"}
+
+
+@pytest.mark.parametrize("headers", [{}, {"Origin": "https://evil.example"}])
+def test_stopping_needs_a_trusted_origin(
+    client: TestClient, online: str, headers: dict[str, str]
+) -> None:
+    _tell(client, online, running=[run_row()])
+    assert client.post(STOP_RUN_URL, json={"id": "job-1"}, headers=headers).status_code == 403
+    assert _poll(client, online).json()["job"] is None
+
+
+@pytest.mark.parametrize(
+    "body", [{}, {"id": ""}, {"id": "a b"}, {"id": "x" * 65}, {"id": "a", "b": 1}]
+)
+def test_stopping_needs_one_id(client: TestClient, online: str, body: dict[str, Any]) -> None:
+    assert client.post(STOP_RUN_URL, json=body, headers=ORIGIN).status_code == 422
