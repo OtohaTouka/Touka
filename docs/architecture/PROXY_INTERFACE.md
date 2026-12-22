@@ -753,7 +753,7 @@ Dispatch 使用同一 Memory 保存入口，失敗先於 mission token 輪替與
 ## 對話保存／終態模型（可靠性 R2，來源候選）
 
 `src/models/session_persistence.py` 是純Pydantic SSOT；saved含representation／revision，skipped分incognito／no_text（沒有文字也沒有工具步驟；只用了工具的一輪後端照存，含 `steps`，ADR-0319 PR 2）／generation_failed（基底與scope驗過後模型失敗，後端想存失敗那則但版本已經對不上、沒寫；生成中工具改過對話時就是這種。版本對得上時後端照存、終態 saved＋text，畫面在那個版本補存富版；提交結果不明回 unknown，ADR-0364），failed／unknown只回固定error_code。
-網頁持久對話的一輪另有存檔點（`turn_checkpoints`，ADR-0364）：開始一輪時在 `admit_ui_stream` 同一個交易建一列，工具邊界與至少每 30 秒寫一次，正常存檔、完成沒存成、生成失敗、按停止、取代時刪；刪對話由觸發器一起刪，還原失效時整張表換新。不寫進對話樹（版本不變、不算剪裁點）。Touka 重開時（`main.py`，開始服務之前）合併成 `generationFailed`＋`interrupted` 的助理節點，重開時正在跑的步驟標 `resultUnknown`；擁有者、靈魂、範圍版本或基底變了、舊家不合併；重置在 sessions 那一步刪掉的對話，列由觸發器一起刪（重開時沒有進行中的重置，所以不另看）。登出所有地方、停權、刪帳號不刪列。
+網頁持久對話的一輪另有存檔點（`turn_checkpoints`，ADR-0364）：開始一輪時在 `admit_ui_stream` 同一個交易建一列，工具邊界與至少每 30 秒寫一次，正常存檔、完成沒存成、生成失敗、按停止、取代時刪；刪對話由觸發器一起刪，還原失效時整張表換新。不寫進對話樹（版本不變、不算剪裁點）。Touka 重開時（`main.py`，開始服務之前）合併成 `generationFailed`＋`interrupted` 的助理節點，重開時正在跑的步驟（含已核准還沒開始的）標 `resultUnknown`、還在等核准的標 `notRun`；對話列本身讀不了（strict 讀取失敗、JSON 或驗證錯誤）丟列並記固定 warning，暫時性讀寫錯誤才留列；擁有者、靈魂、範圍版本或基底變了、舊家不合併；重置在 sessions 那一步刪掉的對話，列由觸發器一起刪（重開時沒有進行中的重置，所以不另看）。登出所有地方、停權、刪帳號不刪列。
 同一生成helper登錄模型並拒絕重名差異；snapshot exists為必要boolean，present／absent內容互斥。
 正常GET保持原形並含revision／derived round_count；`?snapshot=true`回strict typed存在或缺席，讀錯不發token。
 POST必帶revision；existing DELETE需If-Match，strict absent仍200。SQLite同transaction read／compare／write，

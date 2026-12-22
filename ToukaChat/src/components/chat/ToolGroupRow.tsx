@@ -36,7 +36,8 @@ interface GroupCounts {
 function countSteps(steps: readonly ToolStep[], subagentBusy: (step: ToolStep) => boolean): GroupCounts {
   const counts: GroupCounts = { failed: 0, notRun: 0, unknown: 0, running: 0, awaiting: 0, form: 0 };
   for (const step of steps) {
-    if (step.status === 'awaiting_approval') {
+    if (step.notRun === true) counts.notRun += 1; // 核准卡隨 Touka 重開結束（ADR-0364）
+    else if (step.status === 'awaiting_approval') {
       if (step.interaction) counts.form += 1;
       else counts.awaiting += 1;
     } else if (step.resultUnknown === true) counts.unknown += 1;

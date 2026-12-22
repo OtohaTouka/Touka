@@ -315,7 +315,7 @@ SystemStatus 與登入共用 `getActiveProxyUrl()`，支援預設／同源且未
 
 `SaveResult`／snapshot／started／terminal 以 Pydantic→OpenAPI→api.ts→types.ts alias 為唯一型別。
 `syncSession`／`updateSession` 回 typed 結果；只有 saved(full) 或無痕 skipped(incognito) 完成前端保存屏障。
-text／no_text／generation_failed 不是 full；completed no_text 與 error generation_failed 的富內容由畫面以 user 保存的版本存一次；error＋saved（後端已存失敗那則，ADR-0364）和 completed＋saved 一樣在那個文字版的版本上補存富版，存失敗時「僅重試保存」比版本；其他 error／cancelled 不自動保存部分結果（ADR-0231 決定 6）。Touka 重開時被打斷的那一輪由後端合併回來（節點 `generationFailed`＋`interrupted`，步驟 `resultUnknown`；`tree_history.ts` 有欄位；`ToolStepRow` 把 `resultUnknown` 的步驟標「結果不明」（警告色、不轉圈），`ToolGroupRow` 摘要多「N 個結果不明」；專屬畫面在 A2）；`/stats` 的 `interrupted_runs` 裡 `kind: "turn"` 的 `useSystemMonitoring` 先濾掉。
+text／no_text／generation_failed 不是 full；completed no_text 與 error generation_failed 的富內容由畫面以 user 保存的版本存一次；error＋saved（後端已存失敗那則，ADR-0364）和 completed＋saved 一樣在那個文字版的版本上補存富版，存失敗時「僅重試保存」比版本；其他 error／cancelled 不自動保存部分結果（ADR-0231 決定 6）。Touka 重開時被打斷的那一輪由後端合併回來（節點 `generationFailed`＋`interrupted`，步驟 `resultUnknown` 或 `notRun`；`tree_history.ts` 有欄位；`ToolStepRow` 把 `resultUnknown` 的步驟標「結果不明」（警告色、不轉圈）、`notRun`（重開時還在等核准）標「沒有執行」（不閃、沒有核准卡），`ToolGroupRow` 摘要多「N 個結果不明」、算進「N 個沒有執行」；`SubagentCard` 不把 `resultUnknown` 的派工當成還在派出、`notRun` 的不畫卡片；專屬畫面在 A2）；`/stats` 的 `interrupted_runs` 裡 `kind: "turn"` 的 `useSystemMonitoring` 先濾掉。
 同 scope/session writer 按已確認樹套用純語意命令，logical operation 去重；React updater 不做 HTTP。
 純轉換例外回 failed、釋放 pending／producer 並保留草稿，不讓 rejected promise 永久阻斷後續操作。
 

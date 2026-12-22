@@ -36,6 +36,17 @@ describe('ToolStepTracker — P2b live output', () => {
     expect(screen.queryByText(/正在調用/)).not.toBeInTheDocument();
   });
 
+  it('shows a card that a Touka restart ended as not run, not as a card still waiting (ADR-0364)', () => {
+    const steps: ToolStep[] = [
+      { id: 't4', tool: 'write', args: { path: 'a.md' }, status: 'awaiting_approval', notRun: true },
+    ];
+    const { container } = render(<ToolStepTracker steps={steps} />);
+    expect(screen.getByText(/沒有執行/)).toBeInTheDocument();
+    expect(screen.queryByText(/等待審批/)).not.toBeInTheDocument();
+    expect(container.querySelector('.animate-pulse')).toBeNull();
+    expect(container.querySelector('.text-status-warning')).toBeNull();
+  });
+
   it('renders nothing for empty steps', () => {
     const { container } = render(<ToolStepTracker steps={[]} />);
     expect(container).toBeEmptyDOMElement();

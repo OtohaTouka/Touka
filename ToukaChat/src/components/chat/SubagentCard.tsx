@@ -58,10 +58,10 @@ function cardItems(step: ToolStep): CardItem[] {
   });
 }
 
-/** 被擋下、核准被拒、參數不對：子代理沒有派出去，不畫卡片（那一列自己寫了原因）。 */
+/** 被擋下、核准被拒、參數不對、核准卡隨 Touka 重開結束：子代理沒有派出去，不畫卡片（那一列自己寫了原因）。 */
 function neverDispatched(step: ToolStep): boolean {
   const kind = parseToolResult(step.result).kind;
-  return step.blocked === true || kind === 'error' || kind === 'denied';
+  return step.blocked === true || step.notRun === true || kind === 'error' || kind === 'denied';
 }
 
 /** 背景跑、等它做完或等全部做完；結果還沒回來的單一派工不寫。 */
@@ -84,14 +84,15 @@ function SubagentLine({ item, running, step }: { item: CardItem; running: boolea
         {running && <span className="text-primary">{t('chat.subagent.running')}</span>}
         {item.goal && <span className="min-w-0 break-words text-muted-foreground">{item.goal}</span>}
       </div>
-      {/* 還在等人核准時沒有派出去：編號會重複的連線，這時查到的是上一次的紀錄 */}
+      {/* 還在等人核准時沒有派出去：編號會重複的連線，這時查到的是上一次的紀錄。
+          Touka 重開時正在派工的（結果不明，ADR-0364）不會再有進展，不算還在派出 */}
       {sessionId && step.status !== 'awaiting_approval' && (
         <SubagentSteps
           sessionId={sessionId}
           callId={item.callId}
           label={item.label}
           running={running}
-          dispatching={step.status === 'running'}
+          dispatching={step.status === 'running' && step.resultUnknown !== true}
           dispatchedAt={step.finishedAt}
         />
       )}
