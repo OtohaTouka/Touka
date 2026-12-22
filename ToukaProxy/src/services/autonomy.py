@@ -11,7 +11,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from pydantic import ValidationError
+
 from src.config import get_config_dir, is_bootstrap_enabled
+from src.models.autonomy import RelaxationsConfig
 from src.models.identity import AgentIdentity
 from src.services.resource_manager import resource_manager
 from src.utils.time_utils import get_current_taipei_iso
@@ -33,7 +36,7 @@ class AutonomyConfigHealth:
     reason: str = ""
 
 
-def _read_config_file(target: Path) -> Any | None:
+def _read_config_file(target: Path) -> dict[str, Any] | None:
     """讀設定檔：不存在或壞檔回 None（同 read_json）；存在卻讀不到時拋 OSError。"""
     if not resource_manager.exists(target):
         return None
@@ -41,6 +44,9 @@ def _read_config_file(target: Path) -> Any | None:
         data = json.loads(resource_manager.read_file_text(target))
     except ValueError:
         logger.warning("⚠️ Corrupt JSON detected at %s; treating as empty.", target)
+        return None
+    if not isinstance(data, dict):
+        logger.warning("⚠️ %s does not hold a JSON object; treating as empty.", target)
         return None
     return data
 
@@ -78,6 +84,19 @@ class AutonomyService:
     def config_health(self) -> AutonomyConfigHealth:
         """autonomy.json 讀取健康快照：讀不到時 degraded，自主執行停止。"""
         return self._config_health
+
+    def relaxations(self) -> RelaxationsConfig:
+        """實際生效的放寬開關：讀不到（degraded）、整份壞掉或這一段寫壞時全關（§11）。"""
+        if self._config_health.degraded:
+            return RelaxationsConfig.all_off()
+        try:
+            return RelaxationsConfig.model_validate(self.config.get("relaxations", {}))
+        except ValidationError:
+            logger.warning(
+                "AUDIT: autonomy config has a malformed relaxations section; every relaxation "
+                "is off until a human admin saves it again."
+            )
+            return RelaxationsConfig.all_off()
 
     def _load_config(self, config_file: Path | None = None) -> None:
         """從物理檔案載入自主權配置並正規化為新制形狀 (SSOT).
@@ -126,6 +145,9 @@ class AutonomyService:
                 # 總量上限閘（opt-in，預設關閉）：累計成本超過上限即停自主行動。
                 "cap": {"enabled": False, "max_total_cost_usd": None},
             }
+            if resource_manager.exists(target):
+                # 壞檔：不知道管理員有沒有關掉，放寬的開關全關（不退回較寬的預設，ADR-0370）
+                self.config["relaxations"] = RelaxationsConfig.all_off().model_dump()
             return
 
         migrated = self._normalize_config(data)

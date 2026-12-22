@@ -102,7 +102,7 @@ _REFUSAL_NOTICE = "⚠️ 模型拒絕回答。"
 _INTERRUPTED_NOTICE = "⏹️ 已由使用者中斷。"
 # 「在場」降級與恢復（ADR-0366）：給擴充顯示的那一行，網頁照種類翻譯
 _PRESENCE_NOTICES = {
-    NOTICE_PRESENCE_LAPSED: "⏸️ 超過 1 小時沒有操作，改用沒人在場的規則。",
+    NOTICE_PRESENCE_LAPSED: "⏸️ 改用沒人在場的規則（你先離開了，或超過 1 小時沒有操作）。",
     NOTICE_PRESENCE_RESTORED: "▶️ 你回來了，恢復有人在場的規則。",
 }
 # SNS 頻道裡是外人：不帶廠商名稱、狀態碼與原文，想知道原因看 hook 或本機紀錄
@@ -273,7 +273,7 @@ def _round_budget(
         return lines, reason
     if not rhythm_service.consume_round(request_id, lapse_cap=lapse_cap):
         if lapse_cap is not None and rhythm_service.lapse_used(request_id) >= lapse_cap:
-            reason = f"超過 1 小時沒有操作，沒人在場的 {lapse_cap} 輪已用完"
+            reason = f"改用沒人在場的規則後，沒人在場的 {lapse_cap} 輪已用完"
             kind, rounds = NOTICE_PRESENCE_ROUNDS_EXHAUSTED, lapse_cap
         else:
             rounds = rhythm_service.get_total_rounds(request_id)

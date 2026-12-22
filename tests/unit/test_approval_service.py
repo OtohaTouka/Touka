@@ -172,3 +172,47 @@ async def test_cancelled_waiter_cleans_ephemeral_interaction(service):
         await waiter
 
     assert service.pending_count() == 0
+
+
+# --- C4（ADR-0370）：長等由服務登記，每段對話有上限 ---
+
+
+@pytest.mark.asyncio
+async def test_a_long_wait_card_has_no_timeout(service, monkeypatch):
+    monkeypatch.setattr(approval_module, "DEFAULT_TIMEOUT_S", 0.01)
+    exec_id = await _register(service)
+    assert await service.claim_long_wait(exec_id) is True
+    waiter = asyncio.create_task(service.wait(exec_id, timeout_s=0.01))
+    await asyncio.sleep(0.1)
+    assert not waiter.done()  # 傳進來的時限也不看：長等只有解算會結束
+    await service.resolve(exec_id, resolver="admin", approved=True)
+    assert await waiter == "approved"
+
+
+@pytest.mark.asyncio
+async def test_the_long_wait_cap_is_per_conversation(service):
+    cap = approval_module.MAX_LONG_WAIT_CARDS_PER_SESSION
+    assert cap == 8
+    for n in range(cap):
+        await _register(service, f"e{n}")
+        assert await service.claim_long_wait(f"e{n}") is True
+    await _register(service, "extra")
+    assert await service.claim_long_wait("extra") is False  # 照舊 180 秒
+    ok = await service.register(
+        "other", tool_name="write", agent_id="Sumi", session_id="sess-2", arguments_preview={}
+    )
+    assert ok and await service.claim_long_wait("other") is True
+    await service.resolve("e0", resolver="admin", approved=True)
+    assert await service.claim_long_wait("extra") is True  # 解算過的不佔名額
+
+
+@pytest.mark.asyncio
+async def test_a_long_wait_needs_a_conversation_and_an_open_card(service):
+    ok = await service.register(
+        "no-session", tool_name="write", agent_id="Sumi", session_id=None, arguments_preview={}
+    )
+    assert ok and await service.claim_long_wait("no-session") is False
+    assert await service.claim_long_wait("never-registered") is False
+    await _register(service, "done")
+    await service.resolve("done", resolver="admin", approved=False)
+    assert await service.claim_long_wait("done") is False

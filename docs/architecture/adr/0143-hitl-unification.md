@@ -118,3 +118,7 @@ AuthSwitcher 四級 desc 對齊決策表＋SECURITY.md HITL 節＋本 ADR。
 - [ADR-0123](0123-verification-convention.md)（validation_protocol；本案對齊其 Manual 句）
 - [ADR-0139](0139-harness-context-block.md)（harness_context；本案更新審批承諾句＋Guard #40 新釘）
 - diag 記錄：Sumi/grok-4.5 三症狀（2026-07-11；當時記在 HANDOVER，現在只留在開源前的私人歷史）
+
+## 2026-12-22 修訂（[ADR-0370](0370-card-waits-for-owner.md)）
+
+- 180 秒自動拒改成：有人在場的網頁那一輪，卡片等到人按、按停止、這一輪結束或降級（`waits_for_owner`，事件的 `timeout` 是 null）；其他卡照舊 180 秒。核准那一刻重算，等待期間情況變了就作廢（`card_stale`）。

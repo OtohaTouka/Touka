@@ -32,9 +32,10 @@ export interface ToolStepApproval {
   execId?: string;                                  // approve/reject 端點的解算鍵；後端存的步驟（心跳、SNS、ADR-0319）沒有
   risk?: string;                                    // read_only | safe | dangerous
   timeout?: number;                                 // 逾時秒數（倒數顯示用）
+  waitsForOwner?: boolean;                          // 等到你回來、不倒數（C4）
   // 解算結果（含逾時自動拒；isolation_* 是核准沒算數的兩種隔離結果，approval_flow 的 verdict）
-  // lapsed：超過 1 小時沒有操作而收回（ADR-0366）
-  decision?: 'approved' | 'rejected' | 'cancelled' | 'timeout' | 'isolation_unacknowledged' | 'isolation_incomplete' | 'lapsed';
+  // lapsed：改用沒人在場的規則而收回（ADR-0366）；card_stale：等待期間情況變了而作廢（C4）
+  decision?: 'approved' | 'rejected' | 'cancelled' | 'timeout' | 'isolation_unacknowledged' | 'isolation_incomplete' | 'lapsed' | 'card_stale';
   reviewReason?: string;                            // Auto 審查員轉人的理由（ADR-0246）
   reviewCode?: ReviewCode;                          // 審查員分類碼：卡上第一句依它寫（ADR-0355）
   hookReason?: string;                              // 管理員設定的 hook 要人確認（可為空字串，ADR-0292）

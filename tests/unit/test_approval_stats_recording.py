@@ -33,6 +33,10 @@ from tests.support.hook_wiring import (
     use_reviewer,
 )
 from tests.support.review import review_request
+from tests.support.session_db import empty_session_db as empty_session_db
+
+# 核准那一刻要讀這一輪的專案（C4，ADR-0370）：沙盒預設的資料庫單獨跑時還沒有表，讀不到會作廢卡片
+pytestmark = pytest.mark.usefixtures("empty_session_db")
 
 _WRITE = {"scope": "personal", "path": "a.txt", "content": "x"}
 REVIEW_ESCALATE = '{"verdict": "escalate", "reason": "not sure what this is for"}'

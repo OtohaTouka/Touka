@@ -119,6 +119,7 @@ _NONE = _levels(
     "ui_sessions.downgrade_session_to_manual",
     "tools_approval.reject_tool_call", "tools_approval.cancel_tool_interaction",
     "terminal.reject_command", "ui_interjections.retract_interjection",
+    "ui_interjections.leave_for_now",
     "dev_channel.revoke_credential", "local_bridge.delete_pairing", "local_bridge.revoke_folder",
     "local_bridge.end_lease", "mcp_oauth.disconnect_mcp_oauth",
     "mcp_oauth_workload.revoke_workload_credential", "mcp_oauth_workload.delete_owner_delegation",

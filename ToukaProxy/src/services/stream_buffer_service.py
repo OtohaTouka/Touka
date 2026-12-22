@@ -8,7 +8,8 @@
   取消訂閱者，生成續跑（Vercel resumable-stream 藍圖的 Touka 對應）。
 - 同 session 開新串流時取消舊串流（防接到過期串流的競態，對應 activeStreamId 守則）。
 - 這一輪的「在場」時鐘（ADR-0366）：請求者本人在這段對話的操作經 ``note_owner_action`` 更新，
-  每次往緩衝推一個 ``presence_touched`` 事件（帶還有幾秒降級），畫面據此倒數。
+  每次往緩衝推一個 ``presence_touched`` 事件（帶還有幾秒降級），畫面據此倒數。按「我先離開」
+  （``note_owner_left``，C4）立刻降級、不重新計時；``owner_clock`` 給審批卡判斷能不能等到你回來。
 - 記下還沒開始串流的 UI 請求是誰送的（UserPromptSubmit hook 執行中、組上下文中），讓停止端點
   在還沒有串流、無痕查不到對話時也認得請求者；停止只標這個人在等的那幾則請求，之後的請求
   清不掉（ADR-0292）。
@@ -365,19 +366,52 @@ class StreamBufferService:
         （舊路徑）都不算，回 None。和 ``note_human_input`` 分開：按「我還在」與按核准不讓
         ADR-0356 的寬鬆標準失效。
         """
-        if not session_id or not self.is_stream_active(session_id, stream_id):
-            return None
-        entry = self._streams[session_id]
-        if entry.owner is None or not same_requester(entry.owner, identity):
+        entry = self._owned_entry(session_id, stream_id, identity)
+        if entry is None or entry.presence is None:
             return None
         clock = entry.presence
-        if clock is None:
-            return None
         clock.last_action_at = float(get_current_epoch())
         clock.left = False
         clock.touches += 1
         self._push_presence(entry)
         return clock
+
+    def note_owner_left(
+        self, session_id: str | None, stream_id: str | None, identity: AgentIdentity
+    ) -> TurnPresence | None:
+        """「我先離開」（C4）：這一輪立刻降級，推給畫面；不算操作、不重新計時.
+
+        條件同 ``note_owner_action``，不符回 None。已經離開時什麼都不做（連按不會把緩衝塞滿）。
+        """
+        entry = self._owned_entry(session_id, stream_id, identity)
+        if entry is None or entry.presence is None:
+            return None
+        clock = entry.presence
+        if not clock.left:
+            clock.left = True
+            clock.touches += 1
+            self._push_presence(entry)
+        return clock
+
+    def owner_clock(self, session_id: str | None, stream_id: str | None) -> TurnPresence | None:
+        """這一輪網頁串流（有入場資料與擁有者）的時鐘；舊路徑、已結束或被取代的回 None（C4）."""
+        if not session_id or not self.is_stream_active(session_id, stream_id):
+            return None
+        entry = self._streams[session_id]
+        if entry.admission is None or entry.owner is None:
+            return None
+        return entry.presence
+
+    def _owned_entry(
+        self, session_id: str | None, stream_id: str | None, identity: AgentIdentity
+    ) -> StreamEntry | None:
+        """進行中、這一輪的請求者本人的那一條串流；別人、別段對話、已結束或舊路徑回 None."""
+        if not session_id or not self.is_stream_active(session_id, stream_id):
+            return None
+        entry = self._streams[session_id]
+        if entry.owner is None or not same_requester(entry.owner, identity):
+            return None
+        return entry
 
     def _push_presence(self, entry: StreamEntry) -> None:
         """把現在的倒數推進緩衝；緩衝快滿時不推，也不結束串流（時鐘照樣更新）。"""

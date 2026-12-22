@@ -103,6 +103,7 @@ tests/
 | `ToukaChat/e2e-real/regenerate-edit.spec.ts` | 實際驗證：送出、重新產生、刪掉新回覆再接著說、改 AI 的回覆、改自己的話，並核對沙盒資料庫裡的送出紀錄 |
 | `ToukaChat/e2e-real/cite-owner-message.spec.ts` | 實際驗證：在輸入框說過「以後都不用問」，之後靈魂引用那句、審查員看到完整原文並記下，聊天有提示、側欄看得到；Manual 與子代理看不到這個工具 |
 | `ToukaChat/e2e-real/review-grants.spec.ts` | 實際驗證：專案側欄看授權的原話、打開出處、刪掉一筆後重讀也不回來 |
+| `ToukaChat/e2e-real/card-wait.spec.ts` | 實際驗證（ADR-0370）：你在場時審批卡不倒數、寫「會等你回來」，重新整理後一樣；按「我先離開」卡片收回、顯示收回的徽章，提醒列改說已降級、只留「我還在」；按「我還在」收起、只剩「我先離開」；最後沒有留下在跑的串流 |
 | `ToukaChat/e2e-real/login-page.spec.ts` | 實際驗證：登入頁與註冊頁重新整理後還在、表單在畫面中間；打錯網址會回到首頁或登入頁 |
 | `ToukaChat/e2e-real/tools-page.spec.ts` | 實際驗證：拿掉外掛後，工具頁照常列出內建與記憶工具，也搜尋得到（ADR-0362） |
 | `ToukaChat/src/hooks/__tests__/useProjectReviewGrants.test.ts`、`src/components/projects/__tests__/ProjectReviewGrants.test.tsx` | 授權清單的讀與刪、403 不當錯誤、讀不到要說、晚到的舊回應不蓋過；完整原話、看不見的字元標出來、刪之前確認 |
@@ -262,7 +263,7 @@ tests/
 | `unit/test_conversations_sources_contract.py` | ui／legacy／all／省略／null 選來源、壞參數與 both 拒絕、欄位及分頁上限不變、驗證錯誤指出欄位、role 說明不宣稱作者。 |
 | `unit/test_conversations_resource_seam.py` | 真 reader 綁定／未綁定、原 identity 與完整參數透傳、只見 SELECT 與普通交易、缺庫空頁與無效資料庫錯誤分開。 |
 | `support/conversation_search.py` | 合成樹、真雙庫 fixture、Proxy 閘道與結果斷言、SQL／legacy 查詢觀察；無獨立測試。 |
-| `support/session_db.py` | （ADR-0340 E3）`empty_session_db`：`tmp_path` 裡表都建好、沒有資料的對話資料庫。Auto 審查員放行後會查這一輪的專案、讀不到就轉人，會經過審查員放行的測試檔用它，不靠測試先後順序（`test_approval_wording.py`、`test_auto_review_execution_security.py`、`test_hook_wiring_security.py`、`test_ide_human_approval_security.py`、`test_tool_approval_exits.py`）；無獨立測試。 |
+| `support/session_db.py` | （ADR-0340 E3）`empty_session_db`：`tmp_path` 裡表都建好、沒有資料的對話資料庫。Auto 審查員放行後會查這一輪的專案、讀不到就轉人，會經過審查員放行的測試檔用它，不靠測試先後順序（`test_approval_wording.py`、`test_auto_review_execution_security.py`、`test_hook_wiring_security.py`、`test_ide_human_approval_security.py`、`test_tool_approval_exits.py`）。C4（ADR-0370）起審批卡核准那一刻也讀這一輪的專案、讀不到就作廢，跳卡並核准的測試檔也用它（`test_approval_card_fields_security.py`、`test_approval_stats_recording.py`、`test_evolution_deploy_approval.py`、`test_ext_review_fixes.py`、`test_floor_executor_wiring_security.py`、`test_hard_floor_security.py`、`test_hitl_broker_executor.py`、`test_hook_tool_events_security.py`、`test_isolation_unavailable_fail_closed_security.py`、`test_local_execution_security.py`、`test_local_files_mode_approval.py`、`test_review_awaiting_human_security.py`、`test_review_command_approval_security.py`、`test_tool_info_and_other_paths.py`、`test_unisolated_card_completeness_security.py`，以及 C4 的三個新測試檔）；無獨立測試。 |
 
 ### 規則與交班分流（ADR-0296）
 
@@ -547,6 +548,9 @@ tests/
 | `test_presence_lapse_rounds.py` | **ADR-0366・降級後的工具輪**：不限輪數的一輪降級後第 51 輪收尾、恢復回到不限、再降級重新給；上限 200 時第 201 輪收尾；設定的額度照扣；結束就清掉；react_core 的小提示（降級、恢復、`presence_rounds_exhausted`）與收尾說法；心跳、子代理不受影響 |
 | `test_presence_lapse_local_security.py` | **ADR-0366・降級後的本機執行**：三種模式的 RUN 在讀模式之前就拒絕（`presence_lapsed`）、不送給小幫手；看輸出、停止照常；要人在小幫手按的，等的時候到 1 小時就不開始（`_decide` 回 GONE），1 小時內照常開始 |
 | `test_presence_lapse_unaffected_security.py` | **ADR-0366・降級不影響的與互審接線**：降級的一輪串流結束時 `own_turn_over` 仍是 True、之前不是；等著的提問不收回、回答就恢復；降級後 MCP 表單不綁出口、decline，已跳出的不收回；`request_review` 交給互審的在場、模式與審查員每次重算（審查員拿到沒人在場、YOLO 變 Auto），驗證指令的政策閘看當下的在場與模式 |
+| `test_card_wait_security.py` | **ADR-0370・卡片等到這一輪結束**：有人在場的網頁那一輪（Manual、Auto、無痕）卡片過了舊的時限還在、核准後照常執行；事件 `timeout` 是 null、帶 `waits_for_owner`；停止、這一輪結束或被取代、滿 1 小時都收回；到點那一刻別人按的核准照降級收回；舊路徑、沒有回覆串流、時鐘不是同一個、心跳／派工／子代理、開關關掉／讀不到／寫壞都照舊逾時；兩個出口缺一個不長等；同一段對話第 9 張、全系統第 26 張照舊逾時、別段對話照樣長等；附小幫手清單的卡照舊逾時；互審驗證指令也長等；逾時說法（沙盒：新的串流緩衝、0.05 秒時限、空白對話資料庫） |
+| `test_card_recheck_security.py` ⭐ | **ADR-0370・核准那一刻重算（SECURITY 列）**：等卡期間換綁專案、專案改指別的資料夾或刪掉用同編號重建（終端、`git_write`、`write` 與互審，走真的沙盒資料庫和產品存專案的那一段；只改名稱不作廢）、專案讀不到（含跳卡時就讀不到）、執行器掉線、降級去處變了、政策變成拒絕或新變成「只有人能核准」、參數被改，核准都作廢（`card_stale`／`approval_card_stale`，什麼都不執行、統計與 PermissionDenied 都記）；`write` 的卡不因全域層級改變作廢；過了帳本有效期的卡核准時重記、執行時取得到同意；沒變的照卡上那條執行；互審驗證指令重算層級與專案、核准後再判一次指令政策；作廢的建議（沙盒：層級、專案、監看、政策在測試裡指定） |
+| `test_presence_leave_security.py` | **ADR-0370・「我先離開」**（經 HTTP 層）：立刻降級、不重新計時、事件與回應 0 秒、不算人說話也不進插話佇列、連按不再推事件；只有這一輪的請求者（陌生人、管理員、靈魂 token、管理員代打靈魂 403，不對的那一輪、已結束、沒有時鐘 404，跨站 403）；收回等著的卡（`lapsed`，不算人說「不」）；按「我還在」恢復；YOLO 封頂、專案指令改用沒人在場；三處給模型的降級說法兩種原因都說 |
 | `test_tool_step_collector.py` | **ADR-0319 PR 2・後端記下工具步驟**：收集器照前端規則配對（核准只存結果、等核准沒有核准資料、既有步驟的核准請求、串流與例外、MCP 表單不存、帶 NaN 的事件略過、存檔上限含名稱與整組參數、截成字串的參數先照鍵名遮蔽（紀錄專用的 `secrets.mask_record_secret_keys`，含 `Authorization`，ADR-0324）、丟掉的步驟數）；心跳脈衝的步驟掛在最後一則回覆、只用工具也寫一則、參數帶 NaN 照存；網頁文字版存檔存步驟、只用工具也存、參數帶 NaN 照存；SNS 存步驟、只用工具不往外送；`append_message_to_session` 存額外欄位、不蓋掉節點本身的欄位；**ADR-0322 PR 2b** 小提示存在 `notices`（照順序、有上限、壞的略過）、中斷標 `generationStopped`、心跳文字不含小提示與舊 `log` 事件、網頁文字版存檔只有小提示也存、SNS 被停時不外送中斷那行、VS Code 擴充與 API 的舊串流存檔存小提示與停止旗標（沒寫字就被停也存）、非串流請求不會回小提示 |
 | `test_turn_checkpoints.py` ⭐ | **ADR-0364・回合存檔點**：開始一輪時建列、工具邊界與 30 秒寫入、遮蔽和正式存檔一樣、關機留列、停止／取代／刪除與完成沒存成都刪、舊 producer 動不到重送的那一輪、生成失敗由後端存、系統結束存失敗那則、重開合併（被打斷、結果不明、等核准的標沒有執行、已核准沒開始的算結果不明、插話、冪等、新的先、讀不懂的丟、對話列讀不了也丟且 log 不帶內容、暫時讀不到留列、回合數、不剪裁）、新的一輪清掉「上次未完成」、寫入失敗不影響這一輪 |
 | `test_turn_checkpoints_security.py` ⭐ | **ADR-0364・回合存檔點的資安邊界**：刪對話、重置靈魂、解除綁定、還原失效清掉；還原沒收尾時不建不合；照擁有權合併（管理員在別人對話裡）、擁有者／靈魂／範圍改變與舊家不合、登出所有地方／停權／刪帳號不刪列（照擁有權合併）；`/stats` 不帶內容與請求者 |
@@ -626,6 +630,7 @@ tests/
 | `test_review_card_reason_security.py` ⭐ | **H4**（ADR-0254；ADR-0246）：審查員對互審驗證指令回判決＋理由；轉人時卡上有 `review_reason`；Manual 的 CONFIRM 卡沒有理由也不是 `human_only`；底線指令卡上 `human_only=true`、不送審查員，審查員的核准不能滿足底線；`CommandApprover` 把兩個欄位放上卡；經真 `request_review` 端到端各驗一次。假 Completer、不打 API |
 | `support/review.py` | （ADR-0360 決定 8）Auto 審查員的測試共用：`review_request`（審查請求）、`make_command_reviewer`（互審接縫）、假模型 `FakeCompleter`／`CountingCompleter`／`RecordingCompleter`（參數和 `complete_once` 一模一樣，不合就讓測試失敗）。審查員的介面變了大多只改這裡 |
 | `support/presence.py` | （ADR-0366）「在場」時鐘：`fresh`（幾秒前操作過的時鐘）、`attended`（放進 ctx）、`lapse`（往回撥 1 小時）、`never_lapses`（參數化用：收集時建好、跑全套也不會過期）。不 patch 時間：1 小時牆從串流開始時間算，往前 patch 會把串流收掉 |
+| `support/web_turn.py` | （ADR-0370）有人在場的網頁那一輪：`install_buffer` 把新的串流緩衝換進所有用它的產品模組，`web_turn` 開一條有擁有者、入場資料與 ctx 同一個時鐘的串流並回傳要併進 ctx 的欄位；無獨立測試。 |
 | `test_review_support.py` | 上一列的工具不能比產品寬鬆：參數不合時測試會紅、審查員吞不掉；依序回答、最後一個重複；審查請求收得下任何欄位、每次有自己的格；互審接縫用這一輪的 session，明給的優先 |
 | `test_restore_status_security.py` ⭐ | **H1**（ADR-0254）：`GET /system/restore/status`（`/v1` 與根路徑）沒登入 401、非 admin 403；admin 在沒有還原時看到 `idle`；背景還原失敗時回 `failed`＋錯誤碼、不帶路徑或例外原文；接受新的還原回 `running` 並蓋掉上一次的失敗。還原腳本換成假的 `run_sync`，不碰真資料、不結束進程 |
 | `test_historical_data_boundary_security.py` ⭐ | **歷史資料界線**（ADR-0257 S1；ADR-0285 起前情摘要與家對話也中和其他 prompt 區塊 tag、`neutralize_tags` 的字界，摘要經 Claude 重排後注入文字不留在穩定前綴；家對話的多模態 JSON 字串用 JSON 跳脫寫的 tag 解開後也被中和、巢狀工具結果與思考內容也中和、控制字元不能重組 tag、每個區塊 tag 各一個案例、長空白不會變慢；tmp 事實庫、沙盒裡合成的舊對話 DB、autospec 向量替身，不載入嵌入模型）：界線 tag 的各種寫法（不分大小寫、帶屬性、自閉合、`<`／`/` 前後空白或換行）都被中和，相似但不是界線的字不動；查記憶有結果時整段包成歷史資料、沒結果時不包；隨機回想不再寫成「腦中閃過」、部分來源讀不到的提示在界線外、什麼都沒有時是一句平述；前情摘要在原位置包起來、角色不變；家對話包起來、角色與則數不變、不改到讀出來的 session 樹、帶圖片的訊息圖片完整；查記憶、隨機回想、前情摘要、家對話（字串與 list 兩種內容）裡的舊內容都不能提早關閉界線 |

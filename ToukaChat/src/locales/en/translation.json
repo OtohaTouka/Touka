@@ -962,6 +962,13 @@
       "cost_cap_enable_label": "Enable cost cap",
       "cost_cap_limit_label": "Max total cost (USD)"
     },
+    "relaxations": {
+      "title": "Relaxation switches",
+      "description": "Only a human admin can change these; turning one off restores the original behavior.",
+      "save_button": "Save switches",
+      "card_waits_for_owner": "Approval cards wait for you",
+      "card_waits_for_owner_help": "In a turn you are present for, approval cards no longer auto-reject after 3 minutes: they wait until you decide, press stop, the turn ends, or you step away or do nothing for over an hour. Turned off, new cards go back to 3 minutes."
+    },
     "auto_reviewer": {
       "title": "Auto reviewer",
       "description": "In Auto mode, before the agent runs a command or a high-risk tool, this model checks whether it matches what you asked for.",
@@ -1717,7 +1724,8 @@
           "card_unshowable": "Could not be shown",
           "isolation_unacknowledged": "Isolation not acknowledged",
           "isolation_incomplete": "Isolation incomplete",
-          "lapsed": "Withdrawn after no activity",
+          "lapsed": "Withdrawn when nobody was here",
+          "card_stale": "Void: things changed",
           "abandoned": "Abandoned",
           "other": "Other"
         },
@@ -1827,8 +1835,9 @@
     },
     "presence": {
       "warning": "No activity for {{minutes}} more minutes and commands stop running.",
-      "lapsed": "No activity for over an hour: now following the rules for when nobody is here.",
+      "lapsed": "Now following the rules for when nobody is here (you stepped away, or no activity for over an hour).",
       "still_here": "I'm still here",
+      "leave": "I'm stepping away",
       "failed": "Couldn't reach Touka. Try again."
     },
     "turn_notice": {
@@ -1851,9 +1860,9 @@
       "honesty_warning": "Honesty alert: mentioned past or file content without actually checking.",
       "review_grant_created": "The reviewer noted something you no longer need to be asked about: {{scope}}",
       "review_grant_revoked": "The reviewer withdrew a permission: {{scope}}",
-      "presence_lapsed": "No activity for over an hour: now following the rules for when nobody is here (anything that needs your approval is skipped, with no approval card).",
+      "presence_lapsed": "Now following the rules for when nobody is here (you stepped away, or no activity for over an hour): anything that needs your approval is skipped, with no approval card.",
       "presence_restored": "You're back: the rules for when you're here apply again.",
-      "presence_rounds_exhausted": "No activity for over an hour and the {{rounds}} unattended rounds are used up; wrapping up.",
+      "presence_rounds_exhausted": "Following the rules for when nobody is here, the {{rounds}} unattended rounds are used up; wrapping up.",
       "review_grant_quote": "Based on your words: \"{{quote}}\"",
       "review_grant_cut": "(continues)",
       "review_grant_open": "See the full quote or delete it",
@@ -2004,6 +2013,7 @@
       "approve": "Approve",
       "reject": "Reject",
       "countdown": "Auto-rejects in {{seconds}}s",
+      "waits_for_you": "Waits for you: withdrawn only when you press stop, the turn ends, or you step away or do nothing for over an hour",
       "hook_ask": "A hook set by the administrator asks you to confirm this action.",
       "hook_reason": "A hook set by the administrator asks you to confirm: {{reason}}",
       "human_only": "Only you can approve",
@@ -2023,7 +2033,8 @@
         "timeout": "Timed out — auto-rejected",
         "isolation_unacknowledged": "Not approved: the approval didn't confirm the isolation shown on the card",
         "isolation_incomplete": "Can't be approved: it would run unisolated and the card can't show everything it would run",
-        "lapsed": "Withdrawn without running: no activity for over an hour"
+        "lapsed": "Withdrawn without running: now following the rules for when nobody is here",
+        "card_stale": "Void without running: things changed while it waited"
       },
       "isolation": {
         "degraded_title": "Reduced isolation",

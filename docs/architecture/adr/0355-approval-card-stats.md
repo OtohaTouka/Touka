@@ -53,3 +53,7 @@
 ## 2026-12-22 修訂（[ADR-0366](0366-presence-lapse.md)）
 
 - 卡的結局多 `lapsed`：超過 1 小時沒操作而收回的卡（解算者 `touka:presence-lapsed`），和停止的 `stopped`、關掉的 `closed` 分開。一開始就已降級的卡不登記、不記。
+
+## 2026-12-22 修訂（[ADR-0370](0370-card-waits-for-owner.md)）
+
+- 卡的結局多 `card_stale`：核准那一刻情況變了而作廢。`lapsed` 的說法改成「改用沒人在場的規則而收回」（先離開或滿 1 小時）。

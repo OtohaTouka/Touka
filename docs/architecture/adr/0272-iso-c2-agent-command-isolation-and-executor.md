@@ -417,3 +417,7 @@ scaffold 在隔離試跑時將 APPDATA 參數對映到 personal_drive 根，與�
 ## 2026-12-22 修訂（[ADR-0366](0366-presence-lapse.md)）
 
 - 層級的在場（`commands_attended`）要這一輪沒降級，並在執行當下重算：專用空間的專案降級後是 `none`。
+
+## 2026-12-22 修訂（[ADR-0370](0370-card-waits-for-owner.md)）
+
+- 核准那一刻重記帳本（`policy_level`）：長等的卡不受 10 分鐘有效期影響，同意照卡上的 features 記。重記後的 `(level, fallback)` 和卡上不同（執行器掉線、降級去處變了）就作廢，不記同意。

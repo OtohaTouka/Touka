@@ -7008,6 +7008,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/ui/sessions/{session_id}/presence/leave": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Leave For Now
+         * @description 「我先離開」：這一輪立刻改用沒人在場的規則，等著的卡收回（C4，ADR-0370）.
+         *
+         *     不重新計時、不送給模型、不寫資料庫，也不算插話或人又說了話。別人的串流回 403；
+         *     ``stream_id`` 不對或已結束回 404。等著的卡由等待迴圈看到降級後收回（ADR-0366）。
+         */
+        post: operations["leave_for_now_v1_ui_sessions__session_id__presence_leave_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/ui/sessions/{session_id}/interjections/{interjection_id}": {
         parameters: {
             query?: never;
@@ -7069,6 +7092,29 @@ export interface paths {
          *     別人的串流回 403；``stream_id`` 不對或已結束回 404。
          */
         post: operations["confirm_presence_ui_sessions__session_id__presence_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/sessions/{session_id}/presence/leave": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Leave For Now
+         * @description 「我先離開」：這一輪立刻改用沒人在場的規則，等著的卡收回（C4，ADR-0370）.
+         *
+         *     不重新計時、不送給模型、不寫資料庫，也不算插話或人又說了話。別人的串流回 403；
+         *     ``stream_id`` 不對或已結束回 404。等著的卡由等待迴圈看到降級後收回（ADR-0366）。
+         */
+        post: operations["leave_for_now_ui_sessions__session_id__presence_leave_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -9797,6 +9843,7 @@ export interface components {
             cap?: components["schemas"]["CapConfig"];
             sandbox_limits?: components["schemas"]["SandboxLimits"];
             auto_review?: components["schemas"]["AutoReviewConfig"];
+            relaxations?: components["schemas"]["RelaxationsConfig"];
         };
         /**
          * AvatarImageInfo
@@ -10170,7 +10217,7 @@ export interface components {
              * Code
              * @enum {string}
              */
-            code: "approved" | "rejected" | "stopped" | "closed" | "timeout" | "queue_full" | "card_unshowable" | "isolation_unacknowledged" | "isolation_incomplete" | "lapsed" | "abandoned" | "other";
+            code: "approved" | "rejected" | "stopped" | "closed" | "timeout" | "queue_full" | "card_unshowable" | "isolation_unacknowledged" | "isolation_incomplete" | "lapsed" | "card_stale" | "abandoned" | "other";
         };
         /**
          * CardReasonCount
@@ -13576,6 +13623,19 @@ export interface components {
         RecoveryCodesResult: {
             /** Recovery Codes */
             recovery_codes: string[];
+        };
+        /**
+         * RelaxationsConfig
+         * @description 放寬類的開關（第二批 C 段，ADR-0370）.
+         *
+         *     只有人類管理員能改；關掉就回到原本的行為。這是收緊用的開關，不能放寬底線（禁令 64 ①）。
+         */
+        RelaxationsConfig: {
+            /**
+             * Card Waits For Owner
+             * @default true
+             */
+            card_waits_for_owner: boolean;
         };
         /**
          * ResetRetained
@@ -26811,6 +26871,39 @@ export interface operations {
             };
         };
     };
+    leave_for_now_v1_ui_sessions__session_id__presence_leave_post: {
+        parameters: {
+            query: {
+                stream_id: string;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PresenceTouchResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     retract_interjection_v1_ui_sessions__session_id__interjections__interjection_id__delete: {
         parameters: {
             query: {
@@ -26916,6 +27009,39 @@ export interface operations {
         };
     };
     confirm_presence_ui_sessions__session_id__presence_post: {
+        parameters: {
+            query: {
+                stream_id: string;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PresenceTouchResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    leave_for_now_ui_sessions__session_id__presence_leave_post: {
         parameters: {
             query: {
                 stream_id: string;

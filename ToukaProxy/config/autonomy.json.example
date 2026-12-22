@@ -22,5 +22,8 @@
     "max_tokens": 512,
     "timeout_s": 60,
     "headless_terminal": false
+  },
+  "relaxations": {
+    "card_waits_for_owner": true
   }
 }

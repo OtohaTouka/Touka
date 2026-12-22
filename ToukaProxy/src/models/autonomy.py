@@ -1,6 +1,6 @@
 """自主行為配置模型 (Autonomy Models)."""
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .permissions import BasePolicyModel
 
@@ -63,6 +63,21 @@ class AutoReviewConfig(BaseModel):
     def _strip_model(cls, value: str) -> str:
         return value.strip()
 
+class RelaxationsConfig(BaseModel):
+    """放寬類的開關（第二批 C 段，ADR-0370）.
+
+    只有人類管理員能改；關掉就回到原本的行為。這是收緊用的開關，不能放寬底線（禁令 64 ①）。
+    """
+
+    # 只收真正的布林值（"yes"、1 都不算）；不認得的鍵算寫壞，打錯字的「關」不會變成開
+    model_config = ConfigDict(strict=True, extra="forbid")
+    card_waits_for_owner: bool = True  # C4：有人在場的網頁那一輪，卡片等到你回來
+
+    @classmethod
+    def all_off(cls) -> "RelaxationsConfig":
+        """每一項都關（之後加的欄位也一樣，不必另外記得關）。"""
+        return cls.model_validate(dict.fromkeys(cls.model_fields, False))
+
 class ReviewerModelOption(BaseModel):
     """審查員選單的一個選項（ADR-0246）。"""
     id: str
@@ -82,3 +97,4 @@ class AutonomyConfigModel(BasePolicyModel):
     cap: CapConfig = Field(default_factory=CapConfig)
     sandbox_limits: SandboxLimits = Field(default_factory=SandboxLimits)
     auto_review: AutoReviewConfig = Field(default_factory=AutoReviewConfig)
+    relaxations: RelaxationsConfig = Field(default_factory=RelaxationsConfig)

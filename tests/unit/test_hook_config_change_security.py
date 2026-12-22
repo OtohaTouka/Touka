@@ -72,7 +72,7 @@ _NOT_SETTINGS: dict[str, set[str]] = {
     },
     "審批、回答與派工回呼（一次性的動作）": {
         "ask_user.submit_answer", "terminal.approve_command", "terminal.reject_command",
-        "ui_interjections.confirm_presence",
+        "ui_interjections.confirm_presence", "ui_interjections.leave_for_now",
         "tools_approval.approve_tool_call", "tools_approval.reject_tool_call",
         "tools_approval.cancel_tool_interaction", "dispatch_callback.receive_dispatch_callback",
     },

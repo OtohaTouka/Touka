@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -22,6 +23,7 @@ import src.routers.autonomy as autonomy_router
 import src.services.autonomy as autonomy_mod
 from fastapi.testclient import TestClient
 from src.main import app
+from src.models.autonomy import AutonomyConfigModel, RelaxationsConfig
 from src.models.identity import AgentIdentity
 from src.services.autonomy import autonomy_service
 from src.services.identity_router import get_verified_identity
@@ -156,3 +158,62 @@ def test_admin_may_toggle_the_switch_while_an_old_model_lost_its_key(client, mon
     response = _post(client, "admin", auto_review=change)
     assert response.status_code == 200, response.text
     assert _stored_review()["headless_terminal"] is True
+
+
+# --- 放寬類的開關（第二批 C 段；C4 卡片等到這一輪結束，ADR-0370）---
+
+
+def _switches(client: TestClient) -> dict[str, Any]:
+    _Caller.identity = WHO["admin"]
+    response = client.get("/v1/autonomy")
+    assert response.status_code == 200, response.text
+    return response.json()["relaxations"]
+
+
+def test_relaxations_are_on_by_default(client):
+    assert _switches(client) == {"card_waits_for_owner": True}
+    assert autonomy_service.relaxations().card_waits_for_owner is True
+
+
+@pytest.mark.parametrize(
+    "who", ["owner_via_x_agent_id", "soul_itself", "debugger", "admin_assuming_soul"]
+)
+def test_only_a_human_admin_may_change_the_relaxations(client, who):
+    response = _post(client, who, relaxations={"card_waits_for_owner": False})
+    assert response.status_code == 403, response.text
+    assert response.json()["detail"]["code"] == "AUTH_ADMIN_REQUIRED"
+    assert "relaxations" not in autonomy_service.config
+    assert autonomy_service.relaxations().card_waits_for_owner is True
+
+
+def test_a_human_admin_may_turn_a_relaxation_off(client):
+    response = _post(client, "admin", relaxations={"card_waits_for_owner": False})
+    assert response.status_code == 200, response.text
+    assert autonomy_service.config["relaxations"] == {"card_waits_for_owner": False}
+    assert _switches(client) == {"card_waits_for_owner": False}
+
+
+@pytest.mark.parametrize("who", ["owner_via_x_agent_id", "soul_itself", "debugger"])
+def test_budget_saves_do_not_need_the_relaxation_authority(client, who):
+    """前端整份送回生效中的值（或舊客戶端沒送這一段）：預算照舊 Owner／Debugger／admin 能改。"""
+    echoed = _post(client, who, quota={"daily_max": 7}, relaxations={"card_waits_for_owner": True})
+    assert echoed.status_code == 200, echoed.text
+    assert _post(client, who, quota={"daily_max": 8}).status_code == 200
+    assert autonomy_service.config["quota"]["daily_max"] == 8
+
+
+@pytest.mark.parametrize("section", ["yes", None, [], {"card_waits_for_owner": "yes"}])
+def test_get_shows_the_switches_that_are_in_effect(client, monkeypatch, section):
+    """這一段寫壞：全關，GET 照實顯示，不會 500。"""
+    monkeypatch.setattr(
+        autonomy_service, "config", {**autonomy_service.config, "relaxations": section}
+    )
+    assert _switches(client) == {"card_waits_for_owner": False}
+
+
+def test_the_example_template_turns_the_switches_on():
+    example_path = Path(__file__).resolve().parents[2] / "ToukaProxy" / "config"
+    example = json.loads((example_path / "autonomy.json.example").read_text(encoding="utf-8"))
+    assert example["relaxations"] == {"card_waits_for_owner": True}
+    assert AutonomyConfigModel.model_validate(example).relaxations.card_waits_for_owner is True
+    assert RelaxationsConfig.all_off().model_dump() == {"card_waits_for_owner": False}
