@@ -40,7 +40,7 @@ from src.handlers.adapters.claude_adapter import ClaudeAdapter
 from src.handlers.adapters.gemini_adapter import GeminiAdapter
 from src.handlers.adapters.openai_adapter import OpenAIAdapter
 from src.handlers.adapters.responses_adapter import ResponsesAdapter
-from src.handlers.adapters.usage import estimate_unreported, sent_request
+from src.handlers.adapters.usage import estimate_unreported, input_reported, sent_request
 from src.services.autonomy import autonomy_service
 from src.services.cost_guard import worst_case_call_usd
 from src.services.dispatchers.route_family import (
@@ -275,12 +275,12 @@ def _book_unreported(
     adapter: ProviderAdapter, state: Any, request: Any, raw: Any = None,
     reported: dict[str, int] | None = None,
 ) -> None:
-    """已送出卻不知道用了多少（沒回報、全是 0、逾時）：估一個，只記進這一輪的帳；還沒送出不記。"""
-    if state is None or any((reported or {}).values()):
+    """已送出卻不知道用了多少（沒回報、輸入是 0、逾時）：估一個，只記進這一輪的帳；還沒送出不記。"""
+    if state is None or input_reported(reported):
         return
     try:
         text = adapter.parse_round(state, raw).visible_text if raw is not None else ""
-        book_side_call(estimate_unreported(state, text or ""),
+        book_side_call(estimate_unreported(state, text or "", reported),
                        model=adapter.telemetry_model(state, request))
     except Exception:
         logger.exception("The unreported usage of a side call could not be estimated")

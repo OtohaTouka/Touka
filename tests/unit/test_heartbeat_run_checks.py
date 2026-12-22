@@ -128,7 +128,8 @@ def test_a_conversation_with_a_turn_running_is_left_alone(
     """有一輪正在跑：初始提示寫進去會移走它的基底、做過的事存不進去，所以整次略過（ADR-NNNN）."""
     asked: list[str] = []
 
-    def is_busy(session_id: str) -> bool:
+    def is_busy(session_id: str, *, incognito: bool) -> bool:
+        assert incognito is False  # 無痕的不存檔，不算忙
         asked.append(session_id)
         return busy
 

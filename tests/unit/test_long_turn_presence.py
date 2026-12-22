@@ -351,6 +351,39 @@ async def test_the_stream_remembers_the_real_person(
     await settled(chat)
 
 
+async def test_a_soul_talking_to_a_plain_model_still_stops_with_its_owner(
+    chat: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """用 X-Agent-ID 換成自己的靈魂、模型卻不是靈魂：做事的還是它，換主人時一樣停（ADR-NNNN）."""
+    use(monkeypatch, Held([text("a")]).gen)
+    soul = AgentIdentity.for_role("HookSoul", "Owner")
+    ctx = PipelineContext(session_id=SID, identity=soul, human_principal_id=OWNER.agent_id)
+    ctx.update({"resumable_stream": True, "is_toukasoul": False})
+    plain = (await request()).model_copy(update={"ui_persistence": None})
+    monkeypatch.setattr(dispatcher_mod, "_legacy_write_authorized", AsyncMock(return_value=True))
+    await dispatcher_mod.dispatch_request("test-model", plain, soul, "ide", 0.0, ctx)
+    entry = chat._streams[SID]
+    assert entry.scopes == {f"user:{OWNER.agent_id}", "soul:hooksoul"}
+    chat.end_turns_soon({"soul:hooksoul"})
+    await asyncio.sleep(0)
+    assert not chat.is_stream_active(SID, entry.stream_id)
+
+
+@pytest.mark.parametrize("incognito", [True, False])
+async def test_an_ide_incognito_stream_is_marked(
+    chat: Any, monkeypatch: pytest.MonkeyPatch, incognito: bool
+) -> None:
+    """舊串流路徑的無痕也不擋心跳（ADR-NNNN）；沒有 ``ui_persistence``，只有請求本文的旗標."""
+    use(monkeypatch, Held([text("a")]).gen)
+    monkeypatch.setattr(dispatcher_mod, "_legacy_write_authorized", AsyncMock(return_value=True))
+    ctx = PipelineContext(session_id=SID, identity=OWNER, incognito=incognito)
+    ctx["resumable_stream"] = True
+    plain = (await request()).model_copy(update={"ui_persistence": None})
+    await dispatcher_mod.dispatch_request("test-model", plain, OWNER, "ide", 0.0, ctx)
+    assert chat.is_busy(SID) and chat.is_busy(SID, incognito=False) is not incognito
+    await chat.cancel(SID, stream_id=chat._streams[SID].stream_id)
+
+
 # --- 「繼續」、前後端對照、常數 ---
 
 

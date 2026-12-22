@@ -3,7 +3,7 @@
  *
  * - Enter＝排隊、Ctrl／Cmd+Enter＝優先排隊（第 4b 段：立即中斷正在寫的回答）、Esc＝停止；沒在生成時 Enter 照舊送出。
  *   （@ 選單開著時 Esc 由 MentionInput 先關選單、訊息導覽列的預覽開著時由 MessageNavigator 先收預覽，那一下都不會傳到這裡。）
- * - 回合結束：正常完成 → 未送達的合成下一則自動送出；按停止或出錯 → 放回輸入框，不自動送出。
+ * - 回合結束：正常完成 → 未送達的合成下一則自動送出；按停止、出錯，或回覆後面已經有別人的訊息 → 放回輸入框，不自動送出。
  * - 切到別的對話不算回合結束（停止旗標歸零）；背景對話的未送達項目留在佇列，回來時可收回或修改。
  * - 自動送出掛在剛答完的 assistant 節點下（handleSend 的 parentIdOverride），不用尚未更新的舊樹。
  */
@@ -24,25 +24,25 @@ interface ComposerParams {
   stop: () => void;
   /** 這段已經是舊家（ADR-0306）：回合結束不自動送出，文字放回輸入框，設回家就看得到。 */
   oldHome?: boolean;
-  /** 最後一則回覆失敗或被系統停下（ADR-NNNN）：存好之後那筆串流已經刪掉，只能看那則的標記。 */
-  replyFailed?: boolean;
+  /** 主線最後一則（ADR-NNNN）：存好之後那筆串流已經刪掉，失敗、後面有沒有別人的訊息只能看它。 */
+  lastMessage: { id: string; generationFailed?: boolean } | undefined;
 }
 
 const appendText = (current: string, text: string) => (current ? `${current}\n${text}` : text);
 
 export function useInterjectionComposer(params: ComposerParams) {
   const { sessionId, isSending, disabled, inputValue, setInputValue, send, stop, oldHome = false,
-    replyFailed = false } = params;
+    lastMessage } = params;
   const stream = useStreamRegistry().getStream(sessionId);
   const queue = useInterjectionQueue({
     sessionId, streamId: stream?.started?.stream_id, requestScope: stream?.requestScope ?? null,
   });
   const stoppedRef = useRef(false);
-  const latest = useRef({ inputValue, setInputValue, send, failed: false, sending: isSending, sessionId, oldHome });
+  const latest = useRef({ inputValue, setInputValue, send, failed: false, sending: isSending, sessionId, oldHome, lastMessage });
   const lastAssistant = useRef<{ sessionId: string; id: string } | null>(null);
   useEffect(() => {
-    latest.current = { inputValue, setInputValue, send, failed: replyFailed || stream?.status === 'error', sending: isSending,
-      sessionId, oldHome };
+    latest.current = { inputValue, setInputValue, send, failed: stream?.status === 'error', sending: isSending,
+      sessionId, oldHome, lastMessage };
     if (stream?.assistantMsgId) lastAssistant.current = { sessionId, id: stream.assistantMsgId };
   });
 
@@ -93,15 +93,15 @@ export function useInterjectionComposer(params: ComposerParams) {
       return;
     }
     if (!was.isSending || isSending) return;
-    const interrupted = stoppedRef.current || latest.current.failed || latest.current.oldHome;
+    const replyId = lastAssistant.current?.sessionId === sessionId ? lastAssistant.current.id : undefined;
+    // 回覆後面已經有別人的訊息（SNS，ADR-NNNN）：接在回覆下面會把它們岔到別的分支
+    const interrupted = stoppedRef.current || latest.current.failed || latest.current.oldHome ||
+      !!latest.current.lastMessage?.generationFailed || (replyId !== undefined && latest.current.lastMessage?.id !== replyId);
     stoppedRef.current = false;
     const text = joinUndeliveredText(useInterjectionStore.getState().take(sessionId));
     if (!text) return;
     if (interrupted) latest.current.setInputValue(appendText(latest.current.inputValue, text));
-    else {
-      const parentId = lastAssistant.current?.sessionId === sessionId ? lastAssistant.current.id : undefined;
-      void latest.current.send(text, parentId);
-    }
+    else void latest.current.send(text, replyId);
   }, [sessionId, isSending]);
 
   return { items: queue.items, onKeyDown, queueInput, stop: stopGeneration, retract: queue.retract, edit };

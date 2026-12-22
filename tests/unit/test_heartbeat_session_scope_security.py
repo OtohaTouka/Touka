@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 from types import SimpleNamespace
@@ -13,11 +14,16 @@ from httpx import ASGITransport, AsyncClient
 from src.adapters.schemas import OpenAIChatRequest
 from src.core.exceptions import ToukaException
 from src.models.context import PipelineContext
+from src.models.identity import AgentIdentity
+from src.models.session_persistence import IncognitoStreamAdmission, PersistedStreamAdmission
 from src.routers import heartbeat as hb
 from src.routers.auth import get_auth_service
 from src.services import dispatcher as dispatcher_mod
 from src.services.running_commands import RUNS_FOR_KEY, TURN_MARK_KEY, running_commands
+from src.services.sns_gateway import SNSGatewayService
+from src.services.stream_buffer_service import StreamBufferService
 from src.utils import async_db
+from src.utils.history_manager import TreeMessageManager
 from starlette.requests import Request
 from starlette.responses import StreamingResponse
 
@@ -437,8 +443,8 @@ async def test_the_default_heartbeat_channel_is_checked_too():
     assert result.code.name == "SESSION_OLD_HOME_READ_ONLY"
 
 
-async def test_a_running_reply_is_saved_after_a_heartbeat_wanted_the_same_home(monkeypatch):
-    """真的緩衝、dispatcher 與 ``/awaken``：忙時一個字都不寫，那一輪照樣存得進去（ADR-NNNN）."""
+async def web_turn_in_the_home(monkeypatch):
+    """主人在靈魂的家開一輪網頁回覆，停在做到一半；回（放行用的 Held, 緩衝）."""
     user_only = {
         "messages": {"u": {"id": "u", "role": "user", "content": "hi", "parentId": None}},
         "currentId": "u",
@@ -446,8 +452,6 @@ async def test_a_running_reply_is_saved_after_a_heartbeat_wanted_the_same_home(m
     await seed(tree=user_only, is_home=True, home_for_agent=A.agent_id)
     monkeypatch.setattr(dispatcher_mod, "record_working_brain", Mock())
     monkeypatch.setattr(dispatcher_mod, "_maybe_trim_after_chat", AsyncMock())
-    skipped = Mock()
-    monkeypatch.setattr(hb, "record_heartbeat_skipped", skipped)
     held = Held([text("half")])
     use(monkeypatch, held.gen)
     revision = (await async_db.session_service.read_persistence_snapshot("chat", HUMAN)).revision
@@ -464,10 +468,17 @@ async def test_a_running_reply_is_saved_after_a_heartbeat_wanted_the_same_home(m
             "revision": revision,
         },
     )
-    buffer = hb.stream_buffer_service
+    await dispatcher_mod.dispatch_request("synthetic-model", reply, A, "r", 0.0, ctx)
+    await held.reached.wait()
+    return held, hb.stream_buffer_service
+
+
+async def test_a_running_reply_is_saved_after_a_heartbeat_wanted_the_same_home(monkeypatch):
+    """真的緩衝、dispatcher 與 ``/awaken``：忙時一個字都不寫，那一輪照樣存得進去（ADR-NNNN）."""
+    held, buffer = await web_turn_in_the_home(monkeypatch)
+    skipped = Mock()
+    monkeypatch.setattr(hb, "record_heartbeat_skipped", skipped)
     try:
-        await dispatcher_mod.dispatch_request("synthetic-model", reply, A, "r", 0.0, ctx)
-        await held.reached.wait()
         before = await raw_row()
         result, tasks = await awaken(A, session_id="chat")
         assert result["status"] == "skipped" and tasks.tasks == []
@@ -482,3 +493,97 @@ async def test_a_running_reply_is_saved_after_a_heartbeat_wanted_the_same_home(m
     assert stored["currentId"] == "reply" and set(stored["messages"]) == {"u", "reply"}
     result, tasks = await awaken(A, session_id="chat")  # 做完之後照常
     assert result["status"] == "accepted" and len(tasks.tasks) == 1
+
+
+@pytest.mark.parametrize("case", ["starts", "busy", "no_model", "ordinary"])
+async def test_the_unfinished_entry_goes_when_its_rerun_really_starts(monkeypatch, case):
+    """回了 202 之後才忙起來（或沒有模型）：一個脈衝都沒跑，「上次沒做完」那筆留著可以再按."""
+    await seed()
+    monkeypatch.delattr(hb.autonomy_service, "clear_interrupted_run")  # 用真的那一個
+    runs = [{"session_id": "chat", "agent": "ScopeA"}, {"session_id": None, "agent": "ScopeB"}]
+    monkeypatch.setattr(hb.autonomy_service, "_interrupted_runs", list(runs))
+    seen = []
+
+    async def body():
+        # 送給模型之前就拿掉了：跑很久時畫面不會叫人再按一次
+        seen.append(hb.autonomy_service.get_interrupted_runs())
+        yield 'data: {"choices":[{"delta":{"content":"synthetic response"}}]}\n\n'
+
+    pulse_dependencies(monkeypatch, body)
+    monkeypatch.setattr(hb.asyncio, "sleep", AsyncMock())
+    monkeypatch.setattr(hb, "record_heartbeat_skipped", Mock())
+    buffer = StreamBufferService()
+    monkeypatch.setattr(hb, "stream_buffer_service", buffer)
+    if case == "ordinary":  # 一般的心跳不是重跑那一筆
+        _result, tasks = await awaken(A, session_id="chat")
+    else:
+        tasks = BackgroundTasks()
+        result = await hb.retrigger_heartbeat(
+            hb.HeartbeatRetriggerRequest(agent_id=A, session_id="chat", pulse_count=2),
+            request(), tasks, HUMAN,
+        )
+        assert result["status"] == "accepted"
+    assert hb.autonomy_service.get_interrupted_runs() == runs
+    if case == "no_model":
+        monkeypatch.setattr(hb, "_pulse_model_name", lambda *_: None)
+    waiting = buffer.pending_request("chat", HUMAN) if case == "busy" else contextlib.nullcontext()
+    with waiting:
+        await tasks()
+    left = runs[1:] if case == "starts" else runs
+    assert hb.autonomy_service.get_interrupted_runs() == left
+    assert seen == [left] * {"starts": 2, "ordinary": 1}.get(case, 0)
+
+
+@pytest.mark.parametrize("stage", ["streaming", "waiting"])
+@pytest.mark.parametrize("incognito", [True, False])
+async def test_somebodys_incognito_turn_does_not_hold_a_heartbeat(monkeypatch, stage, incognito):
+    """無痕不存檔，沒有會被移走的基底：填心跳頻道編號的無痕請求不能讓別人的靈魂一直被略過."""
+    await seed()
+    dispatch = pulse_dependencies(monkeypatch, text_body)
+    monkeypatch.setattr(hb, "record_heartbeat_skipped", Mock())
+    stranger = AgentIdentity.for_role("stranger", "normal", is_human=True)
+    buffer = StreamBufferService()
+    monkeypatch.setattr(hb, "stream_buffer_service", buffer)
+    fields = {"mode": "incognito", "user_parent_id": "x", "assistant_node_id": "y"}
+    if stage == "streaming":
+        await buffer.create("chat", identity=stranger, admission=(
+            IncognitoStreamAdmission(**fields) if incognito
+            else PersistedStreamAdmission(**{**fields, "mode": "persistent"}, revision="r")
+        ))
+        waiting = contextlib.nullcontext()
+    else:
+        waiting = buffer.pending_request("chat", stranger, incognito=incognito)
+    rerun = BackgroundTasks()
+    with waiting:
+        result, tasks = await awaken(A, session_id="chat")
+        await tasks()
+        again = await attempt(hb.retrigger_heartbeat(
+            hb.HeartbeatRetriggerRequest(agent_id=A, session_id="chat"), request(), rerun, HUMAN
+        ))
+    if incognito:
+        assert result["status"] == "accepted" and dispatch.await_count == 1
+        assert "synthetic response" in (await raw_row())["messages"]
+        assert again["status"] == "accepted" and len(rerun.tasks) == 1
+    else:
+        assert result["status"] == "skipped" and dispatch.await_count == 0
+        assert again.code.name == "SESSION_TURN_RUNNING" and rerun.tasks == []
+
+
+async def test_a_running_reply_is_saved_after_an_outsider_wrote_into_the_same_home(monkeypatch):
+    """SNS 在家模式用靈魂的身分寫進家：歸屬與範圍都不變，那一輪插在外人的訊息之前（ADR-NNNN）."""
+    held, buffer = await web_turn_in_the_home(monkeypatch)
+    try:
+        await SNSGatewayService._save_user_message("chat", "from outside", A)
+        await SNSGatewayService._save_reply("chat", "to outside", A, {})
+        outside = json.loads((await raw_row())["messages"])
+        held.gate.set()
+        await settled(buffer, "chat")
+        assert terminal_of(buffer, "chat")["persistence"]["status"] == "failed"
+    finally:
+        buffer._streams.pop("chat", None)
+    row = await raw_row()
+    stored = json.loads(row["messages"])
+    line = TreeMessageManager.get_linear_path(stored)
+    assert [node["content"] for node in line] == ["hi", "half done", "from outside", "to outside"]
+    assert stored["currentId"] == outside["currentId"] and row["is_home"] == 1
+    assert (row["agent_id"], row["owner_user_id"]) == (A.agent_id, HUMAN.agent_id)

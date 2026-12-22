@@ -253,6 +253,7 @@ def _resolve_request_auth_level(req: HeartbeatAwakenRequest) -> str:
 WAKE_FIELD_MAX = 32  # /awaken 的 trigger、schedule_mode 最長幾個字（ADR-0322 PR 3）
 # 補充句在固定開頭之後寫第幾個脈衝（ADR-0322 PR 3 心跳-2）
 PULSE_NUDGE_COUNT = "（第 {pulse}／{total} 個脈衝）"
+RERUN_SESSION = "rerun_session"  # ctx 的鍵：重新觸發的是哪段對話；只有 /retrigger 會寫
 
 
 class HeartbeatAwakenRequest(BaseModel):
@@ -332,11 +333,11 @@ def _autonomy_limit(identity: AgentIdentity) -> Literal["quota", "budget"] | Non
 
 
 def _skipped_as_busy(identity: AgentIdentity, session_id: str) -> bool:
-    """這段對話有一輪正在跑（或有請求在等）：這次心跳略過，不寫進去，記下原因（ADR-NNNN）.
+    """這段對話有一輪會存檔的正在跑（或在等）：這次心跳略過，不寫進去，記下原因（ADR-NNNN）.
 
     寫進去會移走那一輪的基底，它做過的事就存不進去；一輪現在最久 12 小時。
     """
-    if not stream_buffer_service.is_busy(session_id):
+    if not stream_buffer_service.is_busy(session_id, incognito=False):
         return False
     logger.info("💓 [Heartbeat] %s skipped: %s has a turn running.", identity.agent_id, session_id)
     record_heartbeat_skipped(identity, "busy", session_id=session_id)
@@ -413,6 +414,8 @@ async def _execute_single_pulse(
     model_name = _pulse_model_name(identity, model_override)
     if model_name is None:
         return None
+    # 重新觸發的第一個脈衝真的開始了，「上次沒做完」那筆才拿掉：全部略過時還能再按（ADR-NNNN）
+    autonomy_service.clear_interrupted_run(str(ctx.get(RERUN_SESSION) or ""))
 
     # 0. 載入最新會話狀態
     snapshot = await session_service.read_execution_snapshot(final_session_id, identity)
@@ -781,7 +784,7 @@ async def _process_heartbeat_loop(
             # 有一輪正在跑時也不寫：寫了會移走它的基底（ADR-NNNN）
             quiet = destructive_ops.disturbed(
                 identity, started_at
-            ) or stream_buffer_service.is_busy(final_session_id)
+            ) or stream_buffer_service.is_busy(final_session_id, incognito=False)
             if not quiet and not await session_service.append_message_to_session(
                 final_session_id,
                 "assistant",
@@ -826,7 +829,8 @@ async def _process_heartbeat_loop(
                 try:
                     await sliding_window_service.check_and_trim(
                         identity, final_session_id,
-                        lambda _stored: stream_buffer_service.is_busy(final_session_id),
+                        lambda _stored: stream_buffer_service.is_busy(
+                            final_session_id, incognito=False),
                     )
                 except Exception:
                     logger.exception(
@@ -1154,11 +1158,12 @@ async def retrigger_heartbeat(
         raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
     await _refuse_old_home(req.session_id, identity)  # 舊家不重跑；新家記開始用（ADR-0306）
     # 丙-4：正在重置、清除或刪除這個靈魂時不重跑，「上次未完成」照留。放在最後一個 await 之後，
-    # 從這裡到派發、清「上次未完成」之間沒有 await。
+    # 從這裡到派發之間沒有 await。
     since = destructive_ops.generation(target_identity)
     if since is None:
         raise ToukaException(ErrorCode.AGENT_RESET_IN_PROGRESS)
-    if stream_buffer_service.is_busy(req.session_id):  # 派了也只會略過：照實說，那一筆留著
+    if stream_buffer_service.is_busy(req.session_id, incognito=False):
+        # 派了也只會略過：照實說，那一筆留著
         raise ToukaException(ErrorCode.SESSION_TURN_RUNNING)
 
     t0 = get_current_epoch()
@@ -1169,6 +1174,7 @@ async def retrigger_heartbeat(
     ctx[TURN_MARK_KEY] = turn_mark
     ctx[RUNS_FOR_KEY] = getattr(request.state, "human_principal_id", None)  # 代打時也是真正的人
     ctx["heartbeat_run"] = True  # 背景脈衝無人在場；原意＝最後一則人類節點（U2c-2）
+    ctx[RERUN_SESSION] = req.session_id
     linear = TreeMessageManager.get_linear_path(session_data.get("messages") or {})
     ctx["user_intent"] = user_intent.retrigger_intent(linear)
     started = [
@@ -1205,8 +1211,6 @@ async def retrigger_heartbeat(
         is_home_mode,
         not_disturbed_since=since,
     )
-    # 已重新觸發 → 自「上次未完成」清單移除，避免下次 /stats 輪詢又冒出來
-    autonomy_service.clear_interrupted_run(req.session_id)
     return {
         "status": "accepted",
         "message": f"已重新觸發 {agent_id} 的背景脈衝（{pulse_count}）。",

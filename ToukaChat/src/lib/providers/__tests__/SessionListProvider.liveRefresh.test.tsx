@@ -7,7 +7,7 @@ import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fetchTouka, isRequestScopeCurrent } from '@/lib/connections';
 import { ERRORS } from '@/lib/error_codes';
-import type { TreeHistory } from '@/lib/tree_history';
+import { getLinearMessages, migrateFlatToTree, type TreeHistory } from '@/lib/tree_history';
 import type { Session } from '@/lib/types';
 import { SessionListProvider, useSessionList } from '../SessionListProvider';
 
@@ -421,14 +421,15 @@ describe('兩個視窗接著同一輪（live-refresh 3.6）', () => {
 describe('這一輪進行中別處改過標題或模式（ADR-NNNN）：後端接在最新的存檔上存好、仍回被拒', () => {
   const refused = { status: 'failed', error_code: ERRORS.SESSION_SAVE_FAILED.id } as const;
 
-  async function finishRefused(stored: Session | null, generation: 'completed' | 'cancelled' = 'completed') {
+  async function finishRefused(stored: Session | null, generation: 'completed' | 'cancelled' | 'error' = 'completed') {
     const rendered = await mountConfirmed(session(turn()));
     serve({ post: conflict, snapshot: () => snapshot(stored, 'r3') });
     const producer = rendered.result.current.beginProducer('s1')!;
     let outcome: unknown;
     await act(async () => {
       outcome = await rendered.result.current.completeProducer(producer,
-        current => ({ ...current, messages: turn('hello') }), refused, generation);
+        current => ({ ...current, messages: turn('hello') }),
+        generation === 'error' ? { status: 'skipped', reason: 'generation_failed' } : refused, generation);
     });
     return { result: rendered.result, outcome };
   }
@@ -438,6 +439,19 @@ describe('這一輪進行中別處改過標題或模式（ADR-NNNN）：後端�
     expect(outcome).toEqual({ status: 'saved', representation: 'full', revision: 'r3' });
     expect(result.current.getSession('s1')).toMatchObject({ title: 'renamed', auth_level: 'Manual', revision: 'r3' });
   });
+
+  it.each(['completed', 'error'] as const)(
+    '回覆插在後來的外人訊息之前（SNS 在家模式；%s）：換上整份存檔，後來的訊息接在回覆後面、不多一個分支', async generation => {
+      const stored = { currentId: 's2', messages: {
+        u1: node('u1', 'user', 'hi', null, ['a1']), a1: node('a1', 'assistant', 'hello', 'u1', ['s1']),
+        s1: node('s1', 'user', 'from outside', 'a1'), s2: node('s2', 'assistant', 'to outside', 's1'),
+      } } as unknown as TreeHistory;
+      const { result, outcome } = await finishRefused(session(stored), generation);
+      expect(outcome).toEqual({ status: 'saved', representation: 'full', revision: 'r3' });
+      const shown = migrateFlatToTree(result.current.getSession('s1')!.messages);
+      expect(getLinearMessages(shown).map(message => message.id)).toEqual(['u1', 'a1', 's1', 's2']);
+      expect(shown.messages.u1.childrenIds).toEqual(['a1']);
+    });
 
   it('存檔沒有這個回覆（真的沒存進去）：照舊保存失敗', async () => {
     const { outcome } = await finishRefused(session(turn()));

@@ -24,7 +24,7 @@ from src.handlers import react_core
 from src.handlers.adapters import retry
 from src.handlers.adapters.base import HistoryCut, HistoryItem, RoundError
 from src.handlers.adapters.openai_adapter import OpenAIAdapter
-from src.handlers.adapters.usage import PartialUsage
+from src.handlers.adapters.usage import PartialUsage, estimate_partial_usage
 from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity
 from src.models.session_persistence import UiGenerationStopped
@@ -314,6 +314,45 @@ async def test_a_vendor_that_reports_zeros_is_estimated(turn: Turn, side: SideCa
 
     assert (await asyncio.create_task(call())).ok
     assert ledger.spent_usd > 0
+
+
+@pytest.mark.parametrize("cached", [0, 600])
+async def test_an_input_of_zero_is_not_a_report(
+    turn: Turn, side: SideCalls, cached: int
+) -> None:
+    """只回報輸出的連線：輸入照送出的估，輸出不重複記；輸入全部來自快取的是真的有回報."""
+    usage = {"prompt_tokens": cached, "completion_tokens": 5,
+             "prompt_tokens_details": {"cached_tokens": cached}}
+    ctx = await turn.run(Upstream([{**openai_text("答案" * 500), "usage": usage}]))
+    side.answers = [{**side.answer(), "usage": usage}]
+    ledger = TurnSpend(None)
+
+    async def call() -> Any:
+        turn_spend.bind_turn_spend({TURN_SPEND: ledger})
+        return await side.ask()
+
+    assert (await asyncio.create_task(call())).ok
+    reported = usage_cost_usd(side.booked[0], model="deepseek-chat")
+    main = ctx[TURN_SPEND].spent_usd
+    if cached:
+        assert main == pytest.approx(total(turn.booked)) and ledger.spent_usd == reported
+    else:
+        assert ledger.spent_usd > 5 * reported
+        assert total(turn.booked) < main
+        # 回覆有一千個字，但輸出已經回報 5：不照文字再估一次
+        assert main < usage_cost_usd({"completion_tokens": 900}, model=MODEL)
+
+
+@pytest.mark.parametrize("cached", [0, 900])
+def test_a_cut_round_that_reported_no_input_is_estimated_too(cached: int) -> None:
+    """被停止、逾時的那一步走另一條路：回報輸入 0 一樣照送出的估；快取也算輸入."""
+    cut = estimate_partial_usage(
+        request={"messages": "word " * 400}, output_text="", reported_input=(0, cached, 0),
+        reported_output=3,
+    )
+    assert cut.usage["completion_tokens"] == 3
+    assert cut.estimated is (cached == 0)
+    assert cut.total_input == 900 if cached else cut.total_input > 300
 
 
 def test_a_cost_that_is_not_a_number_stops_the_turn() -> None:

@@ -11,14 +11,16 @@ import pytest
 from src.adapters.schemas import OpenAIChatRequest
 from src.core.exceptions import ToukaException
 from src.models.context import PipelineContext
+from src.models.identity import AgentIdentity
 from src.models.sliding_window import SlidingWindowConfig
+from src.routers import proxy as proxy_router
 from src.services import dispatcher
 from src.services import sliding_window_service as sliding
 from src.services.stream_buffer_service import StreamBufferService
 from src.tools.builtin import system
 from src.utils import async_db
 
-from tests.support.session_scope import HUMAN, TREE, A, B, C, attempt, raw_row, seed
+from tests.support.session_scope import ADMIN, HUMAN, TREE, A, B, C, attempt, raw_row, seed
 from tests.support.session_scope import scope_db as scope_db
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("scope_db")]
@@ -272,3 +274,57 @@ async def test_admitted_switch_keeps_marker_revoked_after_generation(ui_runtime,
         assert terminal["persistence"]["status"] == "failed"
     else:
         assert row["agent_id"] == B.agent_id
+
+
+STRANGER = AgentIdentity.for_role("other-human", "normal", is_human=True, owned_agents=[C.agent_id])
+WITHOUT_SOULS = AgentIdentity.for_role(HUMAN.agent_id, "normal", is_human=True)
+
+
+async def ask_ui(who, *, sid="chat", mode="incognito"):
+    """兩個聊天端點共用的那道檢查；回（結果, ctx）."""
+    fields = {"mode": mode, "user_parent_id": "u", "assistant_node_id": "new"}
+    if mode == "persistent":
+        fields["revision"] = "stale"
+    req = OpenAIChatRequest(
+        model="m", messages=[{"role": "user", "content": "hi"}], stream=True, session_id=sid,
+        incognito=mode == "incognito", ui_persistence=fields,
+    )
+    ctx = PipelineContext()
+    return await attempt(proxy_router._authorize_ui_persistence(req, ctx, who)), ctx
+
+
+@pytest.mark.parametrize("who", [STRANGER, B], ids=["person", "another_soul"])
+async def test_incognito_cannot_sit_on_somebody_elses_conversation(who):
+    """無痕不存檔，但會佔住那個編號：主人自己送訊息會被擋最久 12 小時（ADR-NNNN）.
+
+    回的和一般模式完全一樣（同一個代碼、不帶別的內容），沒有多透露什麼.
+    """
+    await seed()
+    before = await raw_row()
+    refused, ctx = await ask_ui(who)
+    assert isinstance(refused, ToukaException), refused
+    usual, _ctx = await ask_ui(who, mode="persistent")
+    assert refused.code.name == usual.code.name == "AUTH_PERMISSION_DENIED"
+    assert (refused.status_code, refused.detail) == (usual.status_code, usual.detail)
+    assert refused.status_code == 403
+    assert ctx.get("ui_authorized") is not True and ctx.get("ui_requester") is None
+    assert await raw_row() == before
+
+
+@pytest.mark.parametrize(
+    ("who", "sid"),
+    [(HUMAN, "chat"), (WITHOUT_SOULS, "chat"), (ADMIN, "chat"), (A, "chat"),
+     (STRANGER, "brand-new")],
+)
+async def test_incognito_still_works_where_the_person_may_read(who, sid):
+    await seed()
+    result, ctx = await ask_ui(who, sid=sid)
+    assert result is None and ctx.get("ui_authorized") is True and ctx.get("ui_requester") == who
+
+
+async def test_incognito_is_refused_when_the_owner_cannot_be_read(monkeypatch):
+    """讀不到是誰的：不放寬，錯誤碼和一般模式讀不到時一樣."""
+    failing = AsyncMock(side_effect=async_db.SessionPersistenceError)
+    monkeypatch.setattr(async_db.session_service, "session_binding", failing)
+    result, ctx = await ask_ui(HUMAN)
+    assert result.code.name == "SESSION_SAVE_FAILED" and ctx.get("ui_authorized") is not True

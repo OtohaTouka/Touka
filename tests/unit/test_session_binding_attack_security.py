@@ -42,6 +42,7 @@ from src.services.stream_buffer_service import StreamBufferService
 from src.tools.builtin import system as system_tools
 from src.utils.async_db import init_db_async, session_service
 from src.utils.history_manager import TreeMessageManager
+from src.utils.session_scope import channel_session_id
 
 PLAIN = "rus-plain-model"
 VICTIM_USER = "rus-victim-user"
@@ -203,12 +204,8 @@ async def test_connect_mcp_on_own_session_still_works(mcp_seam: None, sandbox_db
 # --------------------------------------------------------------------------- #
 
 
-async def test_unauthorized_plain_write_leaves_no_buffer(
-    monkeypatch: pytest.MonkeyPatch, sandbox_db: Any, fresh_buffer: StreamBufferService
-) -> None:
-    """Owner 代理帶別人一般模型 session 送串流 → 不以該 sid 建 buffer、不寫回。"""
-    sid = await _plain_session(VICTIM_USER)
-
+async def _plain_stream(monkeypatch: pytest.MonkeyPatch, sid: str) -> str:
+    """用一般模型走舊串流路徑（沒帶 ``ui_persistence``）送一則，讀完整個回應."""
     async def _fake_stream(*_a: Any, **_k: Any) -> Any:
         async def _gen() -> Any:
             yield f'data: {{"choices": [{{"delta": {{"content": "{REPLY}"}}}}]}}\n\n'
@@ -224,9 +221,28 @@ async def test_unauthorized_plain_write_leaves_no_buffer(
     ctx = PipelineContext(session_id=sid, identity=BOB_AGENT)
     ctx["resumable_stream"] = True
     ctx["human_principal_id"] = OWNER_HUMAN.agent_id
-
     resp = await dispatcher_mod.dispatch_request(PLAIN, request, BOB_AGENT, "rus-req", 0.0, ctx)
-    _ = [c async for c in resp.body_iterator]
+    return "".join([str(c) async for c in resp.body_iterator])
+
+
+@pytest.mark.parametrize("kind", ["heartbeat", "sns", None])
+async def test_a_channel_that_does_not_exist_yet_cannot_be_taken(
+    monkeypatch: pytest.MonkeyPatch, sandbox_db: Any, fresh_buffer: StreamBufferService,
+    kind: str | None,
+) -> None:
+    """心跳頻道的編號算得出來：還沒建立時拿它開一輪，不能讓那個靈魂的心跳一直被略過（ADR-NNNN）."""
+    room = ["x"] if kind == "sns" else []
+    sid = channel_session_id(kind, "Victim", *room) if kind else "new-one"
+    assert REPLY in await _plain_stream(monkeypatch, sid)  # 回覆照給，只是不佔編號
+    assert (fresh_buffer.get_state(sid) is None) is (kind is not None)
+
+
+async def test_unauthorized_plain_write_leaves_no_buffer(
+    monkeypatch: pytest.MonkeyPatch, sandbox_db: Any, fresh_buffer: StreamBufferService
+) -> None:
+    """Owner 代理帶別人一般模型 session 送串流 → 不以該 sid 建 buffer、不寫回。"""
+    sid = await _plain_session(VICTIM_USER)
+    await _plain_stream(monkeypatch, sid)
 
     after = await session_service.get_session_by_id(sid)
     assert REPLY not in TreeMessageManager.get_linear_path(after["messages"]).__str__()
