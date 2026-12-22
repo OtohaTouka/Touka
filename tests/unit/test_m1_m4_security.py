@@ -21,6 +21,7 @@ from src.routers.mcp import MCPServerItem
 from src.routers.terminal import pending_approvals
 from src.services.identity_router import get_verified_identity as global_get_verified_identity
 from src.utils.csrf_guard import verify_origin
+from src.utils.mcp_security import is_command_safe
 
 OWNER = AgentIdentity.for_role(agent_id="DebugAgent", role="Owner", capabilities=[])
 # /terminal/approve 只收人類管理員本人（2026-11-24，外部審查第 12 項）。
@@ -139,6 +140,16 @@ def test_mcp_server_item_rejects_dollar_subshell():
     """command containing '$(' must be rejected."""
     with pytest.raises(ValidationError, match="shell injection"):
         MCPServerItem(command="$(malicious)", args=[])
+
+
+@pytest.mark.parametrize(
+    "command", ["node & calc", "node && whoami", "node\nrm -rf /", "node\rcalc"]
+)
+def test_mcp_server_item_rejects_ampersand_and_newline_injection(command):
+    """'&' and CR/LF chain commands too; the SSOT blacklist and the model must both refuse them."""
+    assert not is_command_safe(command)
+    with pytest.raises(ValidationError, match="shell injection"):
+        MCPServerItem(command=command, args=[])
 
 
 def test_get_mcp_config_validates_through_pydantic(auth_client):

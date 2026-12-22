@@ -547,17 +547,20 @@ async def test_ui_failure_never_reports_saved_or_trims_partial(
         (event for event in events if event.get("type") == "touka_stream_terminal"), None
     )
     assert terminal is not None
+    after = await session_service.read_persistence_snapshot("ui", UI_OWNER)
     if fault.startswith("generation"):
-        # 基底與 scope 都驗過才開始生成；生成失敗時後端什麼都沒寫（ADR-0231 決定 2）
+        # 基底與 scope 都驗過才開始生成；生成失敗時後端存失敗那則（ADR-0364 修訂 ADR-0231 決定 2）
         assert terminal["generation"] == "error"
-        assert terminal["persistence"] == {"status": "skipped", "reason": "generation_failed"}
+        assert terminal["persistence"]["status"] == "saved"
+        assert after.revision == terminal["persistence"]["revision"]
+        node = after.session["messages"]["messages"]["assistant"]
+        assert node["generationFailed"] is True
+        assert node["content"] == ("partial" if fault == "generation_iter" else "")
     else:
         assert terminal["generation"] == "completed"
         assert terminal["persistence"]["status"] == "unknown"
+        assert after.revision == before.revision
     assert "synthetic-secret" not in json.dumps(events)
-    assert (
-        await session_service.read_persistence_snapshot("ui", UI_OWNER)
-    ).revision == before.revision
     trim.assert_not_awaited()
 
 
@@ -582,18 +585,18 @@ async def _pump_directly(buffer, sid, gen, admission, *, execution=None):
 @pytest.mark.parametrize(
     ("fault", "generation", "persistence"),
     [
-        ("model_error", "error", {"status": "skipped", "reason": "generation_failed"}),
+        ("model_error", "error", "saved"),
         ("cancelled", "cancelled", None),
         ("base_read", "error", None),
         ("scope", "error", None),
     ],
 )
 @pytest.mark.asyncio
-async def test_only_a_failed_generation_after_checked_base_reports_nothing_written(
+async def test_only_a_failed_generation_after_checked_base_is_saved_by_the_backend(
     sandbox_db, fresh_buffer, monkeypatch, fault, generation, persistence
 ):
-    """模型失敗（react_core 丟 UiGenerationStopped）才回「生成失敗、沒寫」；
-    按停止、讀基底失敗、scope 不對都不知道寫到哪，照舊是不確定。"""
+    """模型失敗（react_core 丟 UiGenerationStopped）才由後端存失敗那則（ADR-0364）；
+    按停止、讀基底失敗、scope 不對都不知道寫到哪，照舊是不確定、什麼都沒寫。"""
     await _ui_seed("ui")
     read_back = session_service.read_persistence_snapshot
     before = await read_back("ui", UI_OWNER)
@@ -626,9 +629,12 @@ async def test_only_a_failed_generation_after_checked_base_reports_nothing_writt
     assert terminal["generation"] == generation
     if persistence is None:
         assert terminal["persistence"]["status"] == "unknown"
+        assert (await read_back("ui", UI_OWNER)).revision == before.revision
     else:
-        assert terminal["persistence"] == persistence
-    assert (await read_back("ui", UI_OWNER)).revision == before.revision
+        assert terminal["persistence"]["status"] == persistence
+        after = await read_back("ui", UI_OWNER)
+        assert after.revision == terminal["persistence"]["revision"] != before.revision
+        assert after.session["messages"]["messages"]["assistant"]["generationFailed"] is True
     trim.assert_not_awaited()
 
 

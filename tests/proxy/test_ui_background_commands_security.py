@@ -1,7 +1,11 @@
-"""畫面列出與停掉背景指令（ADR-0363 PR 2b）：只有看得到這段對話的人，無痕的查不到."""
+"""畫面列出與停掉背景指令（ADR-0363 PR 2b）：只有看得到這段對話的人，無痕的查不到.
+
+10 分鐘內結束的也列，標成功或失敗、停不了（ADR-0365）。
+"""
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock
 
@@ -17,6 +21,7 @@ from src.tools import terminal
 from src.utils.async_db import SessionBinding, session_service
 from src.utils.command_output_buffer import CommandOutput
 from src.utils.presence import PARENT_IDENTITY, PARENT_SESSION_ID
+from src.utils.time_utils import get_current_epoch
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -84,9 +89,11 @@ def test_the_owner_sees_what_is_still_running(client: TestClient):
     body = _list(client, "s-alice").json()
     assert body == {"commands": [
         {"execution_id": "run1", "command": "npm run build", "status": "running",
-         "started_at": 1_800_000_000_500, "last_line": "built 2"},
+         "started_at": 1_800_000_000_500, "last_line": "built 2", "exit_code": None,
+         "finished_at": None},
         {"execution_id": "wait1", "command": "npm run build", "status": "approval_pending",
-         "started_at": 1_800_000_000_500, "last_line": None},
+         "started_at": 1_800_000_000_500, "last_line": None, "exit_code": None,
+         "finished_at": None},
     ]}  # fmt: skip
 
 
@@ -174,3 +181,88 @@ def test_where_a_command_is_shown():
     assert command_ownership.shown_in(ALICE, {"incognito": True}, "s-alice") is None
     assert command_ownership.shown_in(worker, {**sent, "incognito": True}, "sub-1") is None
     assert command_ownership.shown_in(ALICE, {}, None) is None
+
+
+# ── 最近結束的（ADR-0365）──────────────────────────────────────────────────────────
+
+
+def _finished(outcome: str | None, *, ago: float = 30.0, **fields: Any) -> dict[str, Any]:
+    """結束時記下的樣子：輸出緩衝已放掉，最後一行另外記."""
+    now = get_current_epoch()
+    values = {
+        "status": "done", "outcome": outcome, "exit_code": 0, "finished_at": now - ago,
+        "output": None, "last_line": "all good", "started_at": 1_800_000_001.0,
+    }  # fmt: skip
+    values.update(fields)
+    return _record(("s-alice", "Alice"), **values)
+
+
+def test_recently_finished_are_listed_with_their_outcome(client: TestClient):
+    terminal._ASYNC_RESULTS["ok1"] = _finished("succeeded")
+    terminal._ASYNC_RESULTS["bad1"] = _finished("failed", exit_code=2, last_line="1 failed")
+    terminal._ASYNC_RESULTS["no1"] = _finished("not_run", status="error", exit_code=None)
+    _as(_human("user-a"))
+    rows = {row["execution_id"]: row for row in _list(client, "s-alice").json()["commands"]}
+    assert (rows["ok1"]["status"], rows["ok1"]["exit_code"]) == ("succeeded", 0)
+    assert rows["ok1"]["last_line"] == "all good" and rows["ok1"]["finished_at"] > 0
+    assert (rows["bad1"]["status"], rows["bad1"]["exit_code"]) == ("failed", 2)
+    assert rows["bad1"]["last_line"] == "1 failed"
+    assert (rows["no1"]["status"], rows["no1"]["exit_code"]) == ("failed", None)
+    assert list(rows)[:2] == ["run1", "wait1"]  # 先開的在前
+
+
+def test_older_than_ten_minutes_or_stopped_are_not_listed(client: TestClient):
+    terminal._ASYNC_RESULTS["old1"] = _finished("succeeded", ago=601)
+    terminal._ASYNC_RESULTS["stop1"] = _finished("stopped_by_user", status="stopped")
+    terminal._ASYNC_RESULTS["quiet1"] = _finished(None, status="stopped")
+    _as(_human("user-a"))
+    rows = [row["execution_id"] for row in _list(client, "s-alice").json()["commands"]]
+    assert rows == ["run1", "wait1"]
+
+
+def test_one_that_just_ended_stays_listed_until_its_outcome_is_recorded(client: TestClient):
+    """跑完了、還在存檔（結果還沒記下）：照舊列成還在跑，不會從清單消失又出現."""
+    task = SimpleNamespace(done=lambda: False, cancel=lambda: None)
+    terminal._ASYNC_RESULTS["saving1"] = _record(
+        ("s-alice", "Alice"), status="done", exit_code=1, _task=task
+    )
+    _as(_human("user-a"))
+    rows = {row["execution_id"]: row for row in _list(client, "s-alice").json()["commands"]}
+    assert rows["saving1"]["status"] == "running" and "done1" not in rows
+    assert rows["saving1"]["exit_code"] is None  # 列成還在跑的不帶結束碼（PROXY_INTERFACE）
+    terminal._ASYNC_RESULTS["saving1"].update(
+        outcome="succeeded", exit_code=0, finished_at=get_current_epoch(), last_line="ok"
+    )
+    rows = {row["execution_id"]: row for row in _list(client, "s-alice").json()["commands"]}
+    assert rows["saving1"]["status"] == "succeeded"
+
+
+def test_activity_lists_a_conversation_with_only_finished_ones(client: TestClient):
+    terminal._ASYNC_RESULTS["done2"] = _finished("failed", exit_code=1)
+    terminal._ASYNC_RESULTS["done2"]["_shown_in"] = ("s-done", "Alice")
+    _as(_human("user-a"))
+    assert client.get("/v1/ui/activity").json()["commands"] == ["s-alice", "s-done"]
+
+
+def test_keys_hidden_in_a_finished_last_line(client: TestClient):
+    terminal._ASYNC_RESULTS["ok1"] = _finished(
+        "succeeded", command=f"deploy --token {KEY}", last_line=None
+    )
+    _as(_human("user-a"))
+    assert "a1B2" not in _list(client, "s-alice").text
+
+
+def test_a_listed_finished_one_cannot_be_stopped(client: TestClient):
+    """結束的當成停好了（ADR-0363 決定 29）：按停止不會把「完成」改寫成「已停止」."""
+    terminal._ASYNC_RESULTS["ok1"] = _finished("succeeded", result="the result")
+    _as(_human("user-a"))
+    assert _stop(client, "s-alice", "ok1").status_code == 204
+    record = terminal._ASYNC_RESULTS["ok1"]
+    assert (record["status"], record["result"]) == ("done", "the result")
+    assert "_notify_stop" not in record
+
+
+def test_an_incognito_finished_one_is_not_listed(client: TestClient):
+    terminal._ASYNC_RESULTS["ok1"] = _finished("succeeded")
+    terminal._ASYNC_RESULTS["ok1"]["_shown_in"] = None
+    assert "ok1" not in terminal.listed_commands()

@@ -136,6 +136,15 @@ const TOOL_REQUESTS: Record<string, { tool: string; args: (fileName: string) => 
     tool: "execute_command",
     args: (word) => ({ command: `echo "${word} ${FAKE_KEY_IN_OUTPUT}"; sleep 300`, background: true }),
   },
+  // 幾秒就結束、結束碼 3 的背景指令（ADR-0365）：powershell 與 bash 都認得；輸出裡有假金鑰。
+  // 先等 3 秒：execute_command 還沒回就結束的話，通知會接在它自己的工具結果上，不是下一輪
+  E2E_CALL_SHORT_COMMAND: {
+    tool: "execute_command",
+    args: (word) => ({
+      command: `echo "${word} ${FAKE_KEY_IN_OUTPUT}"; sleep 3; exit 3`,
+      background: true,
+    }),
+  },
   // Auto 下只有人能核准的指令（寫進檔案的 >；沒有隔離時是「沒有隔離」）：第二批 A3 的統計
   E2E_CALL_DYNAMIC_COMMAND: { tool: "execute_command", args: (name) => ({ command: `echo e2e > ${name}` }) },
   // 少了必要參數 content
@@ -292,6 +301,10 @@ export function fetchMadeUpRequest(word: string): string {
 
 export function longCommandRequest(word: string): string {
   return `E2E_CALL_LONG_COMMAND:${word} 請跑一條很久的指令`;
+}
+
+export function shortCommandRequest(word: string): string {
+  return `E2E_CALL_SHORT_COMMAND:${word} 請在背景跑一條很快結束的指令`;
 }
 
 export function badWriteRequest(fileName: string): string {

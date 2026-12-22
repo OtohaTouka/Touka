@@ -45,6 +45,19 @@ def _read_config_file(target: Path) -> Any | None:
     return data
 
 
+def _in_flight_runs(marker: Any) -> list[dict[str, Any]]:
+    """殘留標記攤平成每次心跳一筆：舊形狀（整格就是一次）與新形狀（run key → 一次）都認."""
+    if not isinstance(marker, dict):
+        runs: list[Any] = [{"raw": marker}]
+    elif "session_id" in marker:
+        runs = [marker]
+    else:
+        runs = list(marker.values())
+    return [
+        {**(run if isinstance(run, dict) else {"raw": run}), "kind": "heartbeat"} for run in runs
+    ]
+
+
 class AutonomyService:
     """管理代理人自主預算與配置的核心服務.
 
@@ -321,35 +334,46 @@ class AutonomyService:
     # --- [P5c 當機復原可見化：背景迴圈 in-flight 標記] ---
 
     def mark_heartbeat_in_flight(
-        self, identity: AgentIdentity, info: dict[str, Any]
+        self, identity: AgentIdentity, run_key: str, info: dict[str, Any]
     ) -> None:
         """背景多脈衝迴圈起點：落盤 in-flight 標記 (Identity SSOT).
 
         當機/被強制關閉時，此標記會殘留在 autonomy_log.json，供下次啟動掃描偵測
         「上次有未跑完的背景任務」。正常結束時由 clear_heartbeat_in_flight 清除。
-        以 _autonomy_lock 串行化、不覆蓋既有配額欄位。
+        以 _autonomy_lock 串行化、不覆蓋既有配額欄位。每次心跳一個鍵（ADR-0364）：同一個靈魂
+        並行的兩次心跳，一個結束不會清掉另一個；舊形狀（整格就是一次）先換成空的。
 
         Args:
             identity (AgentIdentity): 經驗證的身分對象。
+            run_key (str): 這次心跳的鍵（``heartbeat_run_key``）。
             info (dict[str, Any]): 標記內容（如 session_id/agent/total/started_at）。
         """
         with _autonomy_lock:
             agent_logs = self._load_logs(identity)
-            agent_logs["heartbeat_in_flight"] = info
+            runs = agent_logs.get("heartbeat_in_flight")
+            if not isinstance(runs, dict) or "session_id" in runs:
+                runs = {}
+            runs[run_key] = info
+            agent_logs["heartbeat_in_flight"] = runs
             self._save_logs(identity, agent_logs)
 
-    def clear_heartbeat_in_flight(self, identity: AgentIdentity) -> None:
-        """背景迴圈結束（finally）：清除 in-flight 標記 (Identity SSOT).
+    def clear_heartbeat_in_flight(self, identity: AgentIdentity, run_key: str) -> None:
+        """背景迴圈結束（finally）：只清掉自己這次的標記 (Identity SSOT).
 
-        只移除 heartbeat_in_flight 一個鍵，其餘欄位（daily_count 等）保留。
+        都清完才移除 heartbeat_in_flight 這個鍵，其餘欄位（daily_count 等）保留。
 
         Args:
             identity (AgentIdentity): 經驗證的身分對象。
+            run_key (str): 這次心跳的鍵（``heartbeat_run_key``）。
         """
         with _autonomy_lock:
             agent_logs = self._load_logs(identity)
-            if agent_logs.pop("heartbeat_in_flight", None) is not None:
-                self._save_logs(identity, agent_logs)
+            runs = agent_logs.get("heartbeat_in_flight")
+            if not isinstance(runs, dict) or runs.pop(run_key, None) is None:
+                return
+            if not runs:
+                agent_logs.pop("heartbeat_in_flight")
+            self._save_logs(identity, agent_logs)
 
     def scan_and_clear_interrupted(self) -> list[dict[str, Any]]:
         """啟動掃描：找出所有 agent 殘留的 in-flight 標記並清除 (Crash Recovery 可見化).
@@ -359,7 +383,8 @@ class AutonomyService:
         範圍＝偵測＋顯示＋清 stale（非自動續跑）。
 
         Returns:
-            list[dict[str, Any]]: 偵測到的未完成背景任務清單。
+            list[dict[str, Any]]: 偵測到的未完成背景任務清單（每次心跳一筆，``kind`` 是
+            ``heartbeat``；網頁那一輪的在 ``turn_checkpoints``，ADR-0364）。
         """
         interrupted: list[dict[str, Any]] = []
         stats_root = Path(resource_manager.get_base_path()) / "stats"
@@ -378,9 +403,9 @@ class AutonomyService:
                 marker = data.get("heartbeat_in_flight")
                 if not marker:
                     continue
-                entry = dict(marker) if isinstance(marker, dict) else {"raw": marker}
-                entry.setdefault("agent", agent_dir.name)
-                interrupted.append(entry)
+                for entry in _in_flight_runs(marker):
+                    entry.setdefault("agent", agent_dir.name)
+                    interrupted.append(entry)
                 # 清除 stale 標記（其餘欄位保留），失敗不影響其他 agent 的掃描
                 data.pop("heartbeat_in_flight", None)
                 try:

@@ -25,6 +25,7 @@ from src.services.models.routes import (
     CustomRouteDisposition,
     CustomRouteResolution,
 )
+from src.utils.url_redaction import sanitized_url_origin
 
 _IDENTITY = AgentIdentity.for_role(
     agent_id="DebugAgent",
@@ -563,6 +564,25 @@ async def test_model_fetch_logs_only_sanitized_origin(monkeypatch, caplog):
     assert "sk-url-leak" not in caplog.text
     assert "alice:" not in caplog.text
     assert "models.example.test" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (
+            "https://alice:pw@models.example.test:8443/v1?token=sk-x#f",
+            "https://models.example.test:8443",
+        ),
+        ("http://[::1]:8080/x", "http://[::1]:8080"),
+        # 只收 http／https：其他 scheme 有 host 也不記
+        ("ftp://h.example.test/x", "invalid-origin"),
+        ("file://h.example.test/etc/passwd", "invalid-origin"),
+        ("https:///no-host", "invalid-origin"),
+    ],
+)
+def test_sanitized_url_origin_keeps_only_http_origin(value: str, expected: str):
+    """記錄邊界本身就是純函式：不靠呼叫端先驗過 URL。"""
+    assert sanitized_url_origin(value) == expected
 
 
 @pytest.mark.parametrize(

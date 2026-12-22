@@ -10,7 +10,9 @@ import copy
 import json
 import logging
 from collections.abc import AsyncGenerator, Mapping
-from typing import Any
+from dataclasses import dataclass
+from functools import partial
+from typing import TYPE_CHECKING, Any
 
 from fastapi.responses import JSONResponse, StreamingResponse
 
@@ -42,9 +44,16 @@ from src.services.identity_service import identity_service
 from src.services.interjection_queue import InterjectionQueue, interjection_queue
 from src.services.sliding_window_service import sliding_window_service
 from src.services.stream_buffer_service import StreamOwnershipError, stream_buffer_service
+from src.services.turn_checkpoints import (
+    NO_CHECKPOINT,
+    TurnCheckpoint,
+    forget_interrupted_turn,
+    turn_checkpoint,
+)
 from src.utils.async_db import SessionPersistenceError, SessionSnapshot, session_service
 from src.utils.brain_persistence import record_working_brain
 from src.utils.history_manager import TreeMessageManager
+from src.utils.interrupted_turn import GENERATION_FAILED_FIELD
 from src.utils.mcp_request_identity import is_group_model
 from src.utils.owner_message import SENT_STATE_KEY
 from src.utils.presence import TURN_PRESENCE, TURN_STREAM_ID
@@ -56,7 +65,23 @@ from src.utils.time_utils import get_current_epoch
 from src.utils.tool_step_collector import ToolStepCollector
 from src.utils.turn_notices import TURN_NOTICE_EVENT
 
+if TYPE_CHECKING:
+    from src.utils.async_db import AfterWrite
+
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class _UiTurn:
+    """一輪網頁串流不變的部分（``_pump_ui_stream`` 與它的收尾共用）."""
+
+    session_id: str
+    stream_id: str
+    model_name: str
+    requester: AgentIdentity
+    admission: UiPersistence
+    execution: AgentIdentity | None
+    checkpoint: TurnCheckpoint
 
 
 def _unknown_ui_save() -> UnknownResult:
@@ -81,9 +106,9 @@ def _refuse_if_stopped(context: dict[str, Any]) -> None:
 
 
 def _failed_generation(admission: UiPersistence) -> SkippedResult | None:
-    """模型失敗、後端沒寫：持久對話回略過，由畫面以原版本存一次（ADR-0231 決定 6）。
+    """模型失敗、後端想存失敗那則但版本已經對不上：持久對話回略過，由畫面以原版本存一次.
 
-    無痕交給終態的預設。
+    ADR-0231 決定 6（ADR-0364 修訂）。無痕交給終態的預設。
     """
     if admission.mode == "persistent":
         return SkippedResult(status="skipped", reason="generation_failed")
@@ -110,6 +135,7 @@ async def _persist_ui_assistant_turn(
     interjections: InterjectionQueue,
     execution: AgentIdentity | None = None,
     node_fields: dict[str, Any] | None = None,
+    after_write: "AfterWrite | None" = None,
 ) -> SaveResult:
     tree = TreeMessageManager.append_node(
         copy.deepcopy(snapshot.session["messages"]),
@@ -141,6 +167,7 @@ async def _persist_ui_assistant_turn(
         changes,
         requester,
         representation="text",
+        after_write=after_write,
     )
     # bool False 及其他未驗證回覆不能表示已保存。
     return (
@@ -159,108 +186,167 @@ async def _pump_ui_stream(
     admission: UiPersistence,
     execution: AgentIdentity | None = None,
     turn_files: TurnFilesTracker = NO_TURN_FILES,
+    checkpoint: TurnCheckpoint = NO_CHECKPOINT,
 ) -> None:
-    """明示 UI 契約：固定基底、獨立生成/保存終態；不自動保存生成失敗的部分。
+    """明示 UI 契約：固定基底、獨立生成/保存終態.
 
+    生成失敗由後端存失敗那則（ADR-0364 修訂 ADR-0231 決定 2、6）；``checkpoint``：這一輪的
+    存檔點，工具邊界與每 30 秒寫一次，關機被取消時留著、重開時合併。
     ``turn_files``：回合卡片（ADR-0341 PR 3），生成前拍快照；正常結束與出錯時送卡片，按停止不送。
     """
-    result: SaveResult = _unknown_ui_save()
+    turn = _UiTurn(session_id, stream_id, model_name, requester, admission, execution, checkpoint)
     snapshot: SessionSnapshot | None = None
     full_content = ""
     tool_steps = ToolStepCollector()
-    # 基底與 scope 都驗過才開始生成；之後的失敗後端確定什麼都沒寫，之前的照舊回不確定
+    # 基底與 scope 都驗過才開始生成；之後的失敗後端存失敗那則，之前的照舊回不確定
     generating = False
+    generation = "completed"
     try:
-        if admission.mode == "persistent":
-            snapshot = await session_service.read_persistence_snapshot(session_id, requester)
-            if not _valid_ui_base(snapshot, admission):
-                await stream_buffer_service.finish(
-                    session_id, "error", stream_id=stream_id, persistence=_reject_ui_save()
-                )
-                return
-            if execution:
-                session_service.require_scope(snapshot.session, execution)
-        generating = True
-        await turn_files.start()
-        async for chunk in gen:
-            if not await stream_buffer_service.append(session_id, chunk, stream_id=stream_id):
-                return
-            full_content += _extract_delta_text(chunk)
-            tool_steps.feed_sse(chunk)
-    except asyncio.CancelledError:
-        await stream_buffer_service.finish(session_id, "cancelled", stream_id=stream_id)
-        raise
-    except UiGenerationStopped as stopped:
-        await _send_turn_files(
-            turn_files,
-            session_id,
-            stream_id,
-            tool_steps,
-            started=generating,
-            ending=stopped.generation,
-        )
-        await stream_buffer_service.finish(
-            session_id,
-            stopped.generation,
-            stream_id=stream_id,
-            persistence=_failed_generation(admission)
-            if generating and stopped.generation == "error"
-            else None,
-        )
-        return
-    except Exception:
-        await _send_turn_files(
-            turn_files, session_id, stream_id, tool_steps, started=generating, ending="error"
-        )
-        await stream_buffer_service.finish(
-            session_id,
-            "error",
-            stream_id=stream_id,
-            persistence=_failed_generation(admission) if generating else None,
-        )
-        return
-    else:
-        await _send_turn_files(
-            turn_files, session_id, stream_id, tool_steps, started=True, ending="done"
-        )
-        if admission.mode == "incognito":
-            result = SkippedResult(status="skipped", reason="incognito")
-        elif not full_content.strip() and not tool_steps.node_fields():
-            # 沒文字、也沒有工具步驟（ADR-0319）或小提示（ADR-0322 PR 2b）才不存
-            result = SkippedResult(status="skipped", reason="no_text")
+        try:
+            if admission.mode == "persistent":
+                snapshot = await session_service.read_persistence_snapshot(session_id, requester)
+                if not _valid_ui_base(snapshot, admission):
+                    await checkpoint.discard()
+                    await stream_buffer_service.finish(
+                        session_id, "error", stream_id=stream_id, persistence=_reject_ui_save()
+                    )
+                    return
+                if execution:
+                    session_service.require_scope(snapshot.session, execution)
+            generating = True
+            await checkpoint.begin()
+            await turn_files.start()
+            async for chunk in gen:
+                if not await stream_buffer_service.append(session_id, chunk, stream_id=stream_id):
+                    await checkpoint.end_abruptly(
+                        checkpoint.ending(), full_content, tool_steps,
+                        partial(_failed_persistence, turn, "error", generating, snapshot,
+                                full_content, tool_steps),
+                    )
+                    return
+                full_content += _extract_delta_text(chunk)
+                tool_steps.feed_sse(chunk)
+                await checkpoint.progress(full_content, tool_steps)
+        except UiGenerationStopped as stopped:
+            generation = stopped.generation
+        except Exception:
+            generation = "error"
+        if generation == "completed":
+            await _finish_completed_turn(turn, snapshot, full_content, tool_steps, turn_files)
         else:
-            try:
-                result = await _persist_ui_assistant_turn(
-                    session_id,
-                    full_content,
-                    model_name,
-                    requester,
-                    snapshot,
-                    admission,
-                    stream_id=stream_id,
-                    interjections=interjection_queue,
-                    execution=execution,
-                    node_fields=tool_steps.node_fields(text_length=utf16_len(full_content)),
-                )
-            except asyncio.CancelledError:
-                await stream_buffer_service.finish(session_id, "cancelled", stream_id=stream_id)
-                raise
-            except Exception:
-                result = _unknown_ui_save()
-        if isinstance(result, SavedResult):
-            # 畫面收到終態才補存富版：剪裁在送出終態前先登記等它，中間不經 await（ADR-0302）
-            closing_save = closing_saves.register(
-                session_id, result.revision, admission.assistant_node_id, requester
+            await _send_turn_files(
+                turn_files, session_id, stream_id, tool_steps, started=generating,
+                ending=generation,
             )
-            spawn_logged(
-                _maybe_trim_after_chat(session_id, closing_save),
-                f"sliding_window_chat:{session_id}",
+            persistence = await _failed_persistence(
+                turn, generation, generating, snapshot, full_content, tool_steps
             )
-        await stream_buffer_service.finish(
-            session_id, "done", stream_id=stream_id, persistence=result
+            await stream_buffer_service.finish(
+                session_id, generation, stream_id=stream_id, persistence=persistence
+            )
+    except asyncio.CancelledError:
+        ending = checkpoint.ending()  # 在自己收尾之前讀：之後狀態都是 cancelled
+        await stream_buffer_service.finish(session_id, "cancelled", stream_id=stream_id)
+        await checkpoint.end_abruptly(
+            ending, full_content, tool_steps,
+            partial(_failed_persistence, turn, "error", generating, snapshot, full_content,
+                    tool_steps),
         )
+        raise
     finally:
         await gen.aclose()
+
+
+async def _finish_completed_turn(
+    turn: _UiTurn,
+    snapshot: SessionSnapshot | None,
+    content: str,
+    steps: ToolStepCollector,
+    turn_files: TurnFilesTracker,
+) -> None:
+    """生成正常結束：送卡片、存文字版、登記剪裁、送終態；沒存成也刪存檔點."""
+    await _send_turn_files(
+        turn_files, turn.session_id, turn.stream_id, steps, started=True, ending="done"
+    )
+    if turn.admission.mode == "incognito":
+        result: SaveResult = SkippedResult(status="skipped", reason="incognito")
+    elif not content.strip() and not steps.node_fields():
+        # 沒文字、也沒有工具步驟（ADR-0319）或小提示（ADR-0322 PR 2b）才不存
+        result = SkippedResult(status="skipped", reason="no_text")
+    else:
+        try:
+            result = await _persist_ui_assistant_turn(
+                turn.session_id,
+                content,
+                turn.model_name,
+                turn.requester,
+                snapshot,
+                turn.admission,
+                stream_id=turn.stream_id,
+                interjections=interjection_queue,
+                execution=turn.execution,
+                node_fields=steps.node_fields(text_length=utf16_len(content)),
+                after_write=turn.checkpoint.delete_with_save(),
+            )
+        except Exception:
+            result = _unknown_ui_save()
+    if isinstance(result, SavedResult):
+        # 畫面收到終態才補存富版：剪裁在送出終態前先登記等它，中間不經 await（ADR-0302）
+        closing_save = closing_saves.register(
+            turn.session_id, result.revision, turn.admission.assistant_node_id, turn.requester
+        )
+        spawn_logged(
+            _maybe_trim_after_chat(turn.session_id, closing_save),
+            f"sliding_window_chat:{turn.session_id}",
+        )
+    else:
+        # 完成但沒存成（沒文字、版本對不上、不明）：留著會在重開時被誤當成被打斷
+        await turn.checkpoint.discard()
+    await stream_buffer_service.finish(
+        turn.session_id, "done", stream_id=turn.stream_id, persistence=result
+    )
+
+
+async def _failed_persistence(
+    turn: _UiTurn,
+    generation: str,
+    generating: bool,
+    snapshot: SessionSnapshot | None,
+    content: str,
+    steps: ToolStepCollector,
+) -> SaveResult | None:
+    """生成失敗的終態：開始生成之後模型失敗，後端存失敗那則（同一個交易刪存檔點）.
+
+    版本對不上回 ``generation_failed``（畫面照舊用原版本存）；提交結果不明回 unknown。
+    按停止、還沒開始生成與無痕回 None（交給終態的預設）。失敗那則不排剪裁、不登記收尾存檔
+    （禁令 28、57）。
+    """
+    if not (generating and generation == "error" and snapshot is not None):
+        await turn.checkpoint.discard()
+        return None
+    try:
+        result = await _persist_ui_assistant_turn(
+            turn.session_id,
+            content,
+            turn.model_name,
+            turn.requester,
+            snapshot,
+            turn.admission,
+            stream_id=turn.stream_id,
+            interjections=interjection_queue,
+            execution=turn.execution,
+            node_fields={
+                **steps.node_fields(text_length=utf16_len(content)),
+                GENERATION_FAILED_FIELD: True,
+            },
+            after_write=turn.checkpoint.delete_with_save(),
+        )
+    except Exception:
+        result = _unknown_ui_save()
+    if isinstance(result, SavedResult):
+        return result
+    await turn.checkpoint.discard()
+    return _failed_generation(turn.admission) if isinstance(result, FailedResult) else result
 
 
 async def _send_turn_files(
@@ -695,7 +781,7 @@ async def dispatch_request(
                     raise ToukaException(ErrorCode.SESSION_SCOPE_MISMATCH)
                 execution = identity
             snapshot = await session_service.admit_ui_stream(
-                session_id, admission, requester, execution
+                session_id, admission, requester, execution, turn_model=model_name
             )
             if isinstance(snapshot, UnknownResult):
                 return JSONResponse(
@@ -708,8 +794,11 @@ async def dispatch_request(
             admission = admission.model_copy(update={"revision": snapshot.revision})
             # 這一輪那則是不是他親口說的：只有這裡寫，請求本文進不了 ctx
             context[SENT_STATE_KEY] = snapshot.sent
+            checkpoint_token = snapshot.checkpoint
+            forget_interrupted_turn(session_id)  # 開了新的一輪，「上次未完成」不再列
         else:
             execution = None
+            checkpoint_token = None
         # 回合卡片的專案在建立串流之前解析：出錯時還沒有收不了尾的串流（ADR-0341 PR 3）
         turn_files = await turn_files_tracker(context, session_id, identity)
         # 換綁對話的交易期間按的停止在這裡擋下（同一對話之後的請求清不掉，見 hooks.stopping）
@@ -727,6 +816,9 @@ async def dispatch_request(
             _pump_ui_stream(
                 stream_generator(), session_id, entry.stream_id, model_name, requester, admission,
                 execution, turn_files,
+                turn_checkpoint(
+                    session_id, admission.assistant_node_id, entry, token=checkpoint_token
+                ),
             ),
             name=f"ui-stream-pump:{session_id}",
         )

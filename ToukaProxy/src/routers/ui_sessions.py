@@ -1322,7 +1322,10 @@ async def _visible_binding(session_id: str, identity: AgentIdentity) -> SessionB
 async def get_session_commands(
     session_id: str, identity: Annotated[AgentIdentity, Depends(_require_authenticated)]
 ) -> BackgroundCommandsResponse:
-    """這段對話還沒結束的背景指令（ADR-0363 PR 2b）；``activity`` 說有的時候前端才來查."""
+    """這段對話還沒結束、或 10 分鐘內結束的背景指令（ADR-0363 PR 2b、ADR-0365）.
+
+    ``activity`` 說有的時候前端才來查。
+    """
     if await _visible_binding(session_id, identity) is None:  # 沒存過的也拒絕，不說它在不在
         raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
     rows = background_commands.commands_of(session_id, _souls_seen_by(identity))
@@ -1335,7 +1338,10 @@ async def stop_session_command(
     execution_id: str,
     identity: Annotated[AgentIdentity, Depends(_require_authenticated)],
 ) -> None:
-    """停掉其中一條；已經結束的當成停好了。停止不用本人驗證，所以不回任何內容（ADR-0352）."""
+    """停掉其中一條；已經結束的（清單上也會列，ADR-0365）當成停好了、不動.
+
+    停止不用本人驗證，所以不回任何內容（ADR-0352）。
+    """
     if await _visible_binding(session_id, identity) is None:
         raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
     await background_commands.stop_command_in(session_id, execution_id, _souls_seen_by(identity))

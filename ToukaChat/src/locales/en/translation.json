@@ -1974,7 +1974,8 @@
         "calling": "Calling",
         "called": "Called",
         "awaiting_approval": "Awaiting approval",
-        "not_run": "Did not run"
+        "not_run": "Did not run",
+        "result_unknown": "Result unknown"
       },
       "label_tool_separator": ": ",
       "memory_used_title": "Memory used: {{access}}",
@@ -1992,6 +1993,7 @@
       "note": {
         "failed": "{{count}} failed",
         "not_run": "{{count}} did not run",
+        "unknown": "{{count}} result unknown",
         "running": "{{count}} running",
         "awaiting": "{{count}} awaiting approval",
         "form": "{{count}} waiting for a form"
@@ -2231,7 +2233,11 @@
       "stop": "Stop",
       "stop_one": "Stop command: {{command}}",
       "stopping": "Stopping",
-      "stop_failed": "It was not stopped. Please press again."
+      "stop_failed": "It was not stopped. Please press again.",
+      "recent_title": "Recently finished background commands",
+      "succeeded": "Finished {{time}}, succeeded",
+      "failed_code": "Finished {{time}}, failed (exit code {{code}})",
+      "failed": "Ended {{time}}, did not run"
     },
     "subagent": {
       "card_label": "Subagent",

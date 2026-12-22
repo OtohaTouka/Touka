@@ -1966,7 +1966,8 @@
         "calling": "正在調用",
         "called": "已調用",
         "awaiting_approval": "等待審批",
-        "not_run": "沒有執行"
+        "not_run": "沒有執行",
+        "result_unknown": "結果不明"
       },
       "label_tool_separator": "：",
       "memory_used_title": "使用了記憶：{{access}}",
@@ -1984,6 +1985,7 @@
       "note": {
         "failed": "{{count}} 個失敗",
         "not_run": "{{count}} 個沒有執行",
+        "unknown": "{{count}} 個結果不明",
         "running": "{{count}} 個執行中",
         "awaiting": "{{count}} 個等待審批",
         "form": "{{count}} 個等待填寫"
@@ -2223,7 +2225,11 @@
       "stop": "停止",
       "stop_one": "停止指令：{{command}}",
       "stopping": "正在停",
-      "stop_failed": "沒有停掉，請再按一次"
+      "stop_failed": "沒有停掉，請再按一次",
+      "recent_title": "最近結束的背景指令",
+      "succeeded": "{{time}} 結束，成功",
+      "failed_code": "{{time}} 結束，失敗（結束碼 {{code}}）",
+      "failed": "{{time}} 結束，沒跑成"
     },
     "subagent": {
       "card_label": "子代理",

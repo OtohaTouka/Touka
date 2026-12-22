@@ -284,6 +284,9 @@ tests/
 | `unit/test_file_search.py` | 搜尋（ADR-0363；同上兩個範圍）：規則式與字面、不能安全執行的樣式先拒絕、時間上限、不擋其他請求、取消就停、前後文、資料夾與檔名限制、翻頁不漏不重、輸出不超過給模型的上限 |
 | `unit/test_long_running_commands_security.py` ⭐ | 指令可以跑久（ADR-0363 PR 2a）：刪專案、換資料夾、刪對話、帳號與靈魂主人的每種變動、系統還原各停哪些；被拒絕時不停；開行程途中才叫停也跑不起來；時限、同時數、還在跑的結果不淘汰；輸出留頭尾、一行很長、即時輸出合併 |
 | `unit/test_command_preview_security.py` ⭐ | 背景指令給畫面看的字（ADR-0363 PR 2b）：先遮金鑰再截短、控制字元切不開金鑰、進度列只看最後一次 |
+| `unit/test_command_notices.py` | 背景指令結束的通知（ADR-0365）：登記表只給那個靈魂在那段對話、取一次就沒有、每段對話的上限與丟掉的數量、對話數上限、重置清掉；結束結果怎麼算（誰停的、叫停與重置不算）；SNS、無痕與沒有對話不記；區塊是資料、關不掉自己、偽造不了結束碼；接在 JSON 與文字結果後面 |
+| `unit/test_command_notices_security.py` ⭐ | 背景指令做完會通知（ADR-0365；替身行程）：結束碼與遮過金鑰的最後一行、不帶指令；等核准、被拒的也通知；只告訴開指令的那段對話；只接在真的回給模型的工具結果（除錯頁、丟例外不取，畫面事件不帶）；不走插話；自己讀過就不說、別段對話讀的不算；靈魂自己停的不說、從畫面停與整段對話按停止說使用者停的（只算停止真的殺掉的，只中斷或已經自己結束的照樣是失敗）；叫停、重置、正在重置不說；子代理照舊收掉；SNS、無痕與預覽不取 |
+| `unit/test_command_result_wait.py` | `get_command_result` 的等待與存放區（ADR-0365）：指令結束、按停止、串流不在了、派子代理的那一輪結束就回；最多等 600 秒（子代理 60 秒）；每個靈魂各自的上限（子代理算派它的）、全系統上限不淘汰還在跑的；被淘汰的只告訴開它的人；結束後放掉輸出 |
 | `unit/test_tool_images_security.py` ⭐ | 工具帶回的圖（ADR-0363 PR 3a）：`read` 與 MCP 怎麼收、模型塞的同名參數無效、四家請求的形狀、太多時一次換掉、被拒絕時換掉重送、看不到圖的模型、用量估算 |
 | `unit/test_effort_choice_security.py` ⭐ | 思考強度（ADR-0363 PR 7）：照真正送出的模型列等級、別人的靈魂看不到、只帶給 Claude |
 | `unit/test_project_file_text_security.py` ⭐ | 輸入框的 `@檔案`（ADR-0363 PR 6）：讀得到什麼、看不到專案的人不行、檔案裡的字與網址不算使用者說的 |
@@ -545,6 +548,8 @@ tests/
 | `test_presence_lapse_local_security.py` | **ADR-0366・降級後的本機執行**：三種模式的 RUN 在讀模式之前就拒絕（`presence_lapsed`）、不送給小幫手；看輸出、停止照常；要人在小幫手按的，等的時候到 1 小時就不開始（`_decide` 回 GONE），1 小時內照常開始 |
 | `test_presence_lapse_unaffected_security.py` | **ADR-0366・降級不影響的與互審接線**：降級的一輪串流結束時 `own_turn_over` 仍是 True、之前不是；等著的提問不收回、回答就恢復；降級後 MCP 表單不綁出口、decline，已跳出的不收回；`request_review` 交給互審的在場、模式與審查員每次重算（審查員拿到沒人在場、YOLO 變 Auto），驗證指令的政策閘看當下的在場與模式 |
 | `test_tool_step_collector.py` | **ADR-0319 PR 2・後端記下工具步驟**：收集器照前端規則配對（核准只存結果、等核准沒有核准資料、既有步驟的核准請求、串流與例外、MCP 表單不存、帶 NaN 的事件略過、存檔上限含名稱與整組參數、截成字串的參數先照鍵名遮蔽（紀錄專用的 `secrets.mask_record_secret_keys`，含 `Authorization`，ADR-0324）、丟掉的步驟數）；心跳脈衝的步驟掛在最後一則回覆、只用工具也寫一則、參數帶 NaN 照存；網頁文字版存檔存步驟、只用工具也存、參數帶 NaN 照存；SNS 存步驟、只用工具不往外送；`append_message_to_session` 存額外欄位、不蓋掉節點本身的欄位；**ADR-0322 PR 2b** 小提示存在 `notices`（照順序、有上限、壞的略過）、中斷標 `generationStopped`、心跳文字不含小提示與舊 `log` 事件、網頁文字版存檔只有小提示也存、SNS 被停時不外送中斷那行、VS Code 擴充與 API 的舊串流存檔存小提示與停止旗標（沒寫字就被停也存）、非串流請求不會回小提示 |
+| `test_turn_checkpoints.py` ⭐ | **ADR-0364・回合存檔點**：開始一輪時建列、工具邊界與 30 秒寫入、遮蔽和正式存檔一樣、關機留列、停止／取代／刪除與完成沒存成都刪、舊 producer 動不到重送的那一輪、生成失敗由後端存、系統結束存失敗那則、重開合併（被打斷、結果不明、等核准的標沒有執行、已核准沒開始的算結果不明、插話、冪等、新的先、讀不懂的丟、對話列讀不了也丟且 log 不帶內容、暫時讀不到留列、回合數、不剪裁）、新的一輪清掉「上次未完成」、寫入失敗不影響這一輪 |
+| `test_turn_checkpoints_security.py` ⭐ | **ADR-0364・回合存檔點的資安邊界**：刪對話、重置靈魂、解除綁定、還原失效清掉；還原沒收尾時不建不合；照擁有權合併（管理員在別人對話裡）、擁有者／靈魂／範圍改變與舊家不合、登出所有地方／停權／刪帳號不刪列（照擁有權合併）；`/stats` 不帶內容與請求者 |
 | `test_turn_notices.py` | **ADR-0322 PR 2b・畫面上的小提示**：事件格式與上限、工具例外原文消毒、事件名稱、種類、上限與舊日誌行樣式和前端 `turnNotices.ts` 一字不差、舊日誌行黃金案例（前後端共用 `legacyLogLines.golden.json`；含在全文最後、固定整行後面模型自己寫的字）、組歷史拿掉舊日誌行而不碰使用者的話、`sanitize_history` 不留殘渣；工具執行器的完成、失敗、例外、政策攔截、hook 拒絕、沒人在場都送小提示；每種都有兩種語言的畫面文字 |
 | `test_tool_timeline.py` | **ADR-0342・回覆的文字和工具照順序**：前後端共用的黃金案例 `toolTimeline.golden.json`（後端用 `ToolStepCollector` 算）；什麼算回覆文字與 UTF-16 長度和網頁一樣、Touka 送的事件都不帶文字；被擋下的步驟另有上限、不擠掉執行過的、不進工具紀錄，已丟掉的步驟結果來了也不建，成功的孤兒結果不標沒有執行；存檔位置跟著存下的文字（收集器、心跳開頭與結尾空白、網頁文字版、舊串流拿掉失敗句）；`tool_result` 帶工具名稱、只有結果與工具例外蓋完成時間、轉發時蓋的是工具都跑完的時間（假時鐘）；單一工具的小提示帶工具編號（完成、政策攔截）、種類和前端一字不差；備用工具編號同一毫秒也不重複 |
 | `test_subagent_visibility.py` | **ADR-0342 PR B・子代理看得見**：背景與群組的子代理登記工具編號（群組 `<編號>#<序號>`）、目標與無痕；`subagent.json` 的內容（無痕只有誰派的與時間）、寫不進去子代理照跑；目標不進 `<continuity>`、審查員不讀登記表 |
@@ -793,7 +798,7 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_sqlite3_import_rule.py` | `Sqlite3ImportRule`：封鎖非授權白名單的 sqlite3 直接匯入 |
 | `test_guard_python_cve.py` ⭐ | （實數；這次偶發修正 +13：pip-audit 的 stdout 是空的就重跑一次、兩次各留證據；兩次都空回報「掃描沒跑成」，仍判紅、和有漏洞與證據無效分開；有內容的輸出不重跑；啟動失敗或逾時也算沒跑成、不重跑）：ADR-0222／0223、Guard #22：runtime／build-test frozen exports、全部 marker query pairing、來源身分與 first-party coverage；保留原 parser／skip／timeout／raw evidence／無憑證 child 界線。缺列、錯配、skip、工具錯誤與 findings 均 fail-closed。 |
 | `test_guard_node_cve.py` ⭐ | ADR-0222／Guard #23：ToukaChat／ToukaIDE各runtime／full四scope aggregate；以絕對Node直接啟動`npm-cli.js`，驗證tracked `.npmrc`、official-registry lock entries與npm JSON v2 count；禁止shell shim、fix／force／retry／install與dependency mutation；零fetch retry與解析前原始證據保存；ADR-0282：lock缺SHA-512就擋、掃描途中`.npmrc`／`package.json`／lock被改就中止（快照在讀policy之前）、full範圍的非braces high照常阻擋並掃完四個範圍、失敗時列出套件與GHSA且`via`形狀怪也不改判定、SHA-512錯誤指出是哪個lock entry、缺來源檔時回固定訊息不帶路徑、沒有`--profile`；ADR-0321：維護者核准的公告例外只在 full 範圍、核准到到期之間、原因全在例外內且不比核准時嚴重才放行，讀不懂、格式不對、到期照擋，每日檢查只數擋下的，四個範圍用同一個時間。 |
-| `test_p11_python_dependency_security.py` | Python 安全下限、完整同名 lock rows、宣告與獨立 build pin；PyJWT 下限與兩個宣告期望同步為 2.15.1，Azure extra 維持 dormant。合成 TOML 拒絕 mixed-old-row、缺失／pre-release；版本測試不冒充 fresh audit。 |
+| `test_p11_python_dependency_security.py` | Python 安全下限、完整同名 lock rows、宣告與獨立 build pin；PyJWT 下限與兩個宣告期望同步為 2.15.1，Azure extra 維持 dormant。transformers 下限 5.25.0、sentence-transformers 下限與兩個宣告期望同步為 6.2.0（CVE-2026-145808）。合成 TOML 拒絕 mixed-old-row、缺失／pre-release；版本測試不冒充 fresh audit。 |
 | `test_python_transport_token_security.py` | 保留既有合成 key／stream／無網路案例；新增 padded／unpadded HS256 token 正常解碼及錯誤簽章拒絕。新增案例取自已審普通相容測試，不納入新 depth／junk cases；本列不宣稱整個模組已實跑。 |
 | `test_p11_build_tool_compatibility.py` | 更新後既有 build/test 工具的實際功能相容性；與上述版本模組共 23 passed，納入本批 162 focused GREEN。 |
 | `test_dependency_audit_coverage.py` | ADR-0223 完整 query pairing、跨平台 marker、first-party runtime／build 第三方依賴、CPU advisory 來源、畸形輸入零回顯與空 query 拒絕。 |
@@ -1097,7 +1102,7 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_mission_concurrency.py` | MissionManager 並發寫入原子性驗證：asyncio.gather 下兩個 update_task coroutine 透過 MissionLock 序列化，確保無 TOCTOU 資料覆寫（ADR-0049） |
 | `test_mission_filelock.py` ⭐ | MissionLock 跨平台 FileLock 行為 TDD 測試（ADR-0049）：async context manager、asyncio.Lock 取得/釋放、FileLock `.json.lock` 路徑驗證、exception safety（FileLock 失敗時 asyncio.Lock 必須釋放）、concurrent coroutine 序列化、cache reset |
 | `test_stream_buffer_service.py` ⭐ | ADR-0081 串流緩衝 SSOT：create/append seq、subscribe 重播（從 0/從 N）與 Condition 跟流、雙訂閱者一致、cancel 連坐 producer、同 session 新建取代舊、TTL 清掃、MAX_CHUNKS 超限終結 error、終態 append no-op |
-| `test_dispatcher_resumable.py` ⭐ | ADR-0081／0231 dispatcher 解耦與 UI 持久化：resumable_stream 旗標+session_id → producer 入緩衝、回應改訂閱者；不消費/中途斷線 producer 仍跑完並伺服器端持久化 assistant（驗 sandbox DB 樹）；無旗標原路徑零緩衝零雙寫；無身分跳過持久化不崩潰；還沒開始串流就被停止的請求不換綁對話、不建立串流，換綁期間按的停止也一樣（ADR-0292）；基底與 scope 驗過後模型失敗回 `generation_failed`，按停止、讀基底失敗、scope 不對、無痕照舊（ADR-0231） |
+| `test_dispatcher_resumable.py` ⭐ | ADR-0081／0231 dispatcher 解耦與 UI 持久化：resumable_stream 旗標+session_id → producer 入緩衝、回應改訂閱者；不消費/中途斷線 producer 仍跑完並伺服器端持久化 assistant（驗 sandbox DB 樹）；無旗標原路徑零緩衝零雙寫；無身分跳過持久化不崩潰；還沒開始串流就被停止的請求不換綁對話、不建立串流，換綁期間按的停止也一樣（ADR-0292）；基底與 scope 驗過後模型失敗由後端存失敗那則（ADR-0364 修訂 ADR-0231），按停止、讀基底失敗、scope 不對、無痕照舊什麼都不寫 |
 | `test_stream_resume_endpoints.py` ⭐ | ADR-0081 resume 端點：starting_after 切片重播、無緩衝 STREAM_NOT_FOUND、非擁有者 IDOR 拒絕、active 清單擁有權過濾、stop 擴充取消緩衝串流；還沒開始串流的請求（hook 執行中）由請求者本人不指名停止，只停自己的請求、對話存在時要有存取權才停整個對話（沒有回 403）、查詢期間串流開始了仍要指名（ADR-0292） |
 | `test_ui_activity_security.py` ⭐ | ADR-0300 側欄工作狀態端點：登入、別人的靈魂與串流、對不到靈魂的紀錄只給管理員、無痕、白名單欄位、別人的心跳結束時回應逐字不變、`since` 與上限、不碰對話資料庫；ADR-0342 PR B：子代理只列看得到的靈魂、欄位白名單與長度、無痕不回目標、沒有對話的不列 |
 | `test_ui_background_commands_security.py` ⭐ | 畫面列出與停掉背景指令（ADR-0363 PR 2b）：別人與沒登入的查不到也停不了、無痕與沒存過的 403、別段對話的編號不動、停掉一條其他照跑、`activity` 只回編號 |
@@ -1105,7 +1110,7 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_code_review_fixes.py` ⭐ | 2026-06-11 code review 修復 TDD：AgentIdentity 欄位 `validate_default`（heartbeat/debug 請求模型）、`_extract_response_text` content=None 安全、三家 handler System 豁免一致（結構性）、Gemini finish_reason 對映（length/content_filter/tool_calls/fallback + model 透傳）、`ModelHealthResponse.model_id` 為 str、`reset_quota` 持鎖、`_reassemble_final_json` 空 choices 防禦、MCP Hub 缺鍵條目跳過/拒絕、`get_secret` double-checked locking（結構性＋16 執行緒並行）、custom_models per-model-id 鎖 TOCTOU 串行化（update/delete/rename 雙鎖排序取得）、npm 下載量誠實化（`fetch_npm_downloads` None=未知／真 0 保留／hub 不偽造 downloads、排序退回 popularity；前端對應 `formatHubDownloads` 測試在 `mcp_version.test.ts`） |
 | `test_blank_assistant_turns.py` | ADR-0231 決定 6：送給模型前拿掉空白的助理訊息（失敗那一輪存下的空回覆），前後兩則 user 併成一則；有工具呼叫或其他區塊的不算空白、原本相鄰的 user 不動、不改動輸入；四條送往各家的路都收到清過的前文，Claude、Gemini 轉換後沒有空白回覆 |
 | `test_factory_live_keys.py` ⭐ | **ADR-0118（extends ADR-0099）供應商金鑰免重啟即時生效**：dispatcher `factory.py` gemini 分支改讀即時 `src.config.GEMINI_API_KEY`（非 from-import 快照）、claude 分支以 `with_options(api_key=…)` 每請求套即時金鑰（回副本、不污染啟動快照 client）；無即時金鑰時不以空值覆寫既有 client（monkeypatch 模擬 `apply_runtime_env` 執行期改鍵）；ADR-0247：換金鑰後沿用注入的 no-redirect http client |
-| `test_embedding_service.py` ⭐ | **ADR-0118（extends ADR-0070）嵌入模型生命週期**：`embedding_service` 三動作嚴格分離——DOWNLOAD（repo id 解析、已快取/下載中防重、逐檔進度、additive 絕不 `force_download`、失敗轉 error 狀態）、SWITCH（`evaluate_switch` 偵測既有記憶＋換模型才要求確認）、APPLY（寫 `EMBEDDING_MODEL` 走 SSOT resolve＋重置向量單例免重啟）；ADR-0314：下載只抓用得到的檔（排除 ONNX、OpenVINO、TensorFlow、Rust、Flax；有 safetensors 時排除含分片的 `pytorch_model*.bin`；斷詞檔與模組資料夾裡的權重保留；e5 約 1.1GB）、大檔內按位元組回報進度（含伺服器不接受續傳時扣回；下載結束後晚到的回報不蓋掉結果）、上次失敗的重試不看快取；全程 mock huggingface_hub 與記憶系統，不下真模型、不碰真 `data/` |
+| `test_embedding_service.py` ⭐ | **ADR-0118（extends ADR-0070）嵌入模型生命週期**：`embedding_service` 三動作嚴格分離——DOWNLOAD（repo id 解析、已快取/下載中防重、逐檔進度、additive 絕不 `force_download`、失敗轉 error 狀態）、SWITCH（`evaluate_switch` 偵測既有記憶＋換模型才要求確認）、APPLY（寫 `EMBEDDING_MODEL` 走 SSOT resolve＋重置向量單例免重啟）；ADR-0314：下載只抓用得到的檔（排除 ONNX、OpenVINO、TensorFlow、Rust、Flax；有 safetensors 時排除含分片的 `pytorch_model*.bin`；斷詞檔與模組資料夾裡的權重保留；e5 約 1.1GB）、大檔內按位元組回報進度（含伺服器不接受續傳時扣回；下載結束後晚到的回報不蓋掉結果；huggingface_hub 2.x 用真的 Xet 進度回報器驅動、`update_transfer` 不重複計算）、上次失敗的重試不看快取；全程 mock huggingface_hub 與記憶系統，不下真模型、不碰真 `data/` |
 
 ### 技能系統標準化 (Skill System — ADR-0066 / ADR-0067)
 
@@ -1229,7 +1234,7 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_background_pulse.py` | `_execute_single_pulse` 單次脈衝執行：ReAct 輸出 mock、autonomy 攔截；ADR-0250 A3 起 setup 讓靈魂有主要模型（沒有可用模型的脈衝會直接結束），斷言不變 |
 | `test_heartbeat_sliding_window.py` | PostHeartbeat hook 行為：子對話完全跳過、hook 失敗隔離不影響心跳結果 |
 | `test_heartbeat_token_consistency.py` | Heartbeat 共用憑證經真的入口與對外邊界（合成 token）；三個全新子行程各自匯入 Proxy 與 Heartbeat，確認讀到持久化的輪替、不靠指派常數。子行程逾時是 300 秒卡死保護（一個子行程約 20 秒，機器忙時會超過原本的 30 秒），結果只看 exit code 與通過標記；手動觸發帶 `trigger=manual`（ADR-0322 PR 3） |
-| `test_interrupted_runs.py` ⭐ | ADR-0078 P5c：in-flight 標記 set/clear、啟動掃描偵測＋清 stale、結果存服務（當機復原可見化） |
+| `test_interrupted_runs.py` ⭐ | ADR-0078 P5c：in-flight 標記 set/clear、啟動掃描偵測＋清 stale、結果存服務（當機復原可見化）；每次心跳一個鍵，並行兩次互不清掉、舊形狀照樣掃得到、舊形狀上再標記先換成空的（ADR-0364） |
 
 ### 模型與資料
 
@@ -1283,7 +1288,7 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_sovereign_identity_chain.py` | 身分提升與路徑隔離：低權限 Caller 呼叫 Actor（Owner）時工具環境自動提升至 Owner 路徑 |
 | `test_token_resilience.py` | Token 韌性：脈衝執行期間 Token 過期不影響任務完成（Lifecycle Atomicity）；過期卡再請求 → 401 不降級（ADR-0131 翻轉）|
 | `test_failure_visibility.py` ⭐ | ADR-0078 P5b 失效可見化：工具例外帶真錯誤、OpenAI 網路錯誤可見、Claude/OpenAI/Gemini 三家 degraded 注入 |
-| `test_interrupted_runs_stats.py` ⭐ | ADR-0078 P5c：`/stats` 折入 `interrupted_runs`（當機復原可見化） |
+| `test_interrupted_runs_stats.py` ⭐ | ADR-0078 P5c：`/stats` 折入 `interrupted_runs`（當機復原可見化）；網頁那一輪（`kind: "turn"`，ADR-0364）只給請求者本人看 |
 | `test_subagent_stats.py` | ADR-0342 PR B：`/v1/stats` 的 `subagents`（一般、無痕、沒有或讀不懂的不列），沒有用量權限的人拿不到 |
 | `test_daily_quota.py` | P3/P4：`/stats` 折入 `daily_quota` 與 `background_activity` |
 | `test_stats_scope_security.py` | `/stats` 依身分過濾：背景紀錄與 token 用量只列看得到的靈魂，用量紀錄與派工伺服器 pid 只給 admin（2026-10-28、10-29） |
@@ -1674,6 +1679,7 @@ python scripts/guard_all.py
 | `e2e-real/hooks-lifecycle.spec.ts` ⭐ | ADR-0295 實際驗證（`npm run test:e2e:real`，不是 Vitest）：其餘十一個事件走到底（設定走畫面、hook 收到的內容鍵固定、紀錄看得到）；模型失敗時畫面標示且不跑 Stop；hook 回代填時 MCP 表單照樣跳、回拒絕不跳；PreCompact 卡住不拖住聊天與 PostCompact；聊天側剪裁真的存好、摘要只叫一次、下一則不用恢復，收尾保存拖慢在上限內與超過上限各一條（ADR-0302）；ConfigChange 回擋下設定照樣存好、關閉 hooks 成功；心跳；無痕提示 |
 | `e2e-real/mcp-recovery.spec.ts` ⭐ | ADR-0295 決定 15 實際驗證：假 MCP 斷在健康檢查、斷在工具呼叫中，產品都停在失聯（後端紀錄多一行斷線、狀態 error），測試端重新啟動後工具照常用、表單答案回到模型；釘住產品斷線不自動重連的現況 |
 | `e2e-real/session-save.spec.ts` ⭐ | ADR-0295 實際驗證：這一頁新建的對話點一下再送、切走再點回來再送、設家後下一則與改名、設家又取消、輪流換家後舊家再送、連續換兩次家（清單只剩最後一段是家）、回覆還在跑時設家或把家換走、收尾保存延後期間設家（都不跳提示，ADR-0301）、回覆後重新整理（存檔不變、沒有提示、下一則直接送出）、有工具步驟的回覆重新整理後完整、原頁沒存完整內容時重播補回、模型失敗恢復後重新整理、模型清單延後 2 秒時先按送出（提示還在載入、文字留著），清單回來再送才有回覆且模型只收到一次 |
+| `e2e-real/interrupted-turn.spec.ts` ⭐ | ADR-0364 實際驗證：直接存一段 Touka 重開時被打斷、已合併回來的對話（`generationFailed`＋`interrupted`），打開後跑到一半的步驟寫「結果不明」、等核准的寫「沒有執行」，工具組摘要照實寫、整組沒有轉圈或閃爍、沒有可以按的核准卡 |
 | `src/lib/__tests__/visible_text.test.ts`、`src/hooks/settings/__tests__/useDevChannel.test.ts`、`useDevChannelHistory.test.ts`、`src/components/settings/tabs/__tests__/DevChannelSwitchCard.test.tsx`、`DevChannelReports.test.tsx`、`DevChannelAnnouncements.test.tsx`、`DevChannelTab.test.tsx` | ADR-0335 PR 2：開發者通道設定頁：每一類看不見的字元跳脫、回報與公告保留的空白不同；憑證只在記憶體、作廢或換人時清掉；打開與換人的確認文案條件、關閉直接送；錯誤碼對到訊息；不可信標示、純文字、最新的在上；讀不到或壞檔照實顯示；晚回來的舊請求不蓋新結果 |
 | `src/components/chat/__tests__/IncognitoHookNotice.test.tsx` ⭐ | ADR-0292 無痕提示：有 hook 才提示、一般對話不查、中途打開下一則就提示、查不到維持上次 |
 | `e2e/mcp-oauth.spec.ts` ⭐ | ADR-0206 P8-A Playwright：callback 當前 URL 無 state/code canary、local/session storage 與 console/message surface 無秘密、exact origin/source opaque message。 |

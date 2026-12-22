@@ -118,6 +118,10 @@ def test_authorize_auth_mode(requested: str, is_admin: bool, owns_agent: bool, e
         "ls > out.txt",
         "ls >> log.txt",
         "pytest 2> err.txt",
+        # 檔名只是以 nul、/dev/null 開頭：仍是寫進真的檔案（/dev/null 的例外要看到名字結尾）
+        "ls > nul.txt",
+        "dir >nul_backup.log",
+        "echo x > /dev/nullified",
         "eval ls",
         "Invoke-Expression 'ls'",
         "iex 'ls'",
@@ -197,6 +201,11 @@ _SAME_SCOPE_CORPUS = [
     "x >(tee log)",
     "echo 100%",
     "echo 50% off 20%",
+    "ls > nul.txt",
+    "dir >nul_backup.log",
+    "echo x > /dev/nullified",
+    "ls > nul; pwd",
+    "ls > /dev/null)",
 ]
 
 
@@ -224,9 +233,11 @@ def test_split_kinds_keep_the_same_scope(command: str):
         ("Write-Output $env:PATH", "variable"),
         ("ls > out.txt", "write_redirect"),
         ("pytest 2> err.txt", "write_redirect"),
+        ("ls > nul.txt", "write_redirect"),
+        ("echo x > /dev/nullified", "write_redirect"),
         # 12/22 試用第 3、6 則
         ("cat > make_chart.py <<'EOF'\nprint(1)\nEOF", "write_redirect"),
-        ("python run.py > /tmp/x 2>&1 & PID=$!; kill $PID", "variable"),
+        ("python run.py > out.log 2>&1 & PID=$!; kill $PID", "variable"),
         # 好幾種同時出現時取最強的：eval ＞ 替換 ＞ 變數 ＞ 寫檔
         ("eval `x` $Y > f", "eval"),
         ("echo `x` $Y > f", "substitution"),
@@ -305,6 +316,8 @@ def test_no_human_only_reason_when_not_human_only(level: str, resource: str, act
         ("pytest tests/", "terminal_execute", None, "REVIEW"),
         ("echo $HOME", "terminal_execute", None, "HUMAN_ONLY"),  # ADR-0246 決定 4
         ("ls > out.txt", "terminal_execute", None, "HUMAN_ONLY"),
+        ("ls > nul.txt", "terminal_execute", None, "HUMAN_ONLY"),  # 不是 nul 裝置，是檔案
+        ("echo x > /dev/nullified", "terminal_execute", None, "HUMAN_ONLY"),
         ("sudo echo $HOME", "terminal_execute", None, "DENY"),  # 黑名單仍優先
     ],
 )

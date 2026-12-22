@@ -87,6 +87,12 @@ describe('子代理卡片（chat-readability A2 PR B）', () => {
     expect(screen.queryByTestId('steps')).not.toBeInTheDocument();
   });
 
+  it('Touka 重開時正在派工（結果不明）：不再當成還在派出，打開也不一直重讀（ADR-0364）', () => {
+    const step: ToolStep = { id: 'c', tool: 'dispatch_subagent', args: { goal: 'g' }, status: 'running', resultUnknown: true };
+    render(<SubagentSessionContext.Provider value="s1"><ToolStepTracker steps={[step]} /></SubagentSessionContext.Provider>);
+    expect(JSON.parse(screen.getByTestId('steps').textContent ?? '')).toMatchObject({ dispatching: false, running: false });
+  });
+
   it('不在訊息列表裡（不知道是哪一段對話）就沒有步驟', () => {
     renderWith([background('call_1', 'g')], []);
     expect(screen.queryByTestId('steps')).not.toBeInTheDocument();
@@ -113,6 +119,8 @@ describe('子代理卡片（chat-readability A2 PR B）', () => {
       { ...background('call_1', 'g'), status: 'error', blocked: true, result: '{"status":"error","error_class":"permission_denied","message":"no"}' },
       { ...background('call_2', 'g'), status: 'error', result: '{"status":"error","error_class":"validation_error","message":"bad"}' },
       { ...background('call_3', 'g'), status: 'success' },
+      // 核准卡隨 Touka 重開結束（ADR-0364）：沒有派出去
+      { ...background('call_4', 'g'), status: 'awaiting_approval', result: undefined, notRun: true },
     ], []);
     expect(screen.getAllByRole('group', { name: '子代理' })).toHaveLength(1);
   });
