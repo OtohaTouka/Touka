@@ -42,7 +42,7 @@ ADR-0364 讓 Touka 重開時做到一半的一輪合併回對話（`generationFa
 - 本人驗證等級和送聊天同級（`step_up_routes._ACTION` 的 `ui_continue.continue_interrupted_turn`）。
 - 端點掛 `require_authenticated`（Guard #24）；錯誤經 `ToukaException` 與 `{persistence}`，不用 `HTTPException(detail=...)`。
 - `/stats` 的 `kind: "turn"`：`interrupted_turns_for` 改成 async，逐筆查 `session_binding`：對話已刪就從記憶體清掉、不列；請求者已經不能存取（`can_access_session`）或讀不到時不列（讀不到不放寬）。解除 ADR-0364 已知限制最後一條。
-- 回合數照禁令 27 現行 SSOT（只看角色）：被打斷那則一輪，提示＋接著的回覆再一輪（`test_rounds_after_continue` 釘住）。這和計畫附錄 §3 第 6 條「『繼續』的提示照 §3 不算一輪」不同：三處 SSOT 只跳過非 user／assistant 的角色，提示是 user 角色，心跳補的「請繼續」（同樣是 user 角色）現在也算一輪；要照計畫，三處 SSOT 都得跳過 `name="System"` 的 user 節點，會連帶改心跳的算法，不在本 PR 範圍。這是實作者的判斷，**尚待主代理確認**；確認前計畫條文不改。
+- 回合數照禁令 27 現行 SSOT（只看角色）：被打斷那則一輪，提示＋接著的回覆再一輪（`test_rounds_after_continue` 釘住）。這和計畫附錄 §3 第 6 條「『繼續』的提示照 §3 不算一輪」不同：三處 SSOT 只跳過非 user／assistant 的角色，提示是 user 角色，心跳補的「請繼續」（同樣是 user 角色）現在也算一輪；要照計畫，三處 SSOT 都得跳過 `name="System"` 的 user 節點，會連帶改心跳的算法，不在本 PR 範圍。主代理 2026-12-22 確認照現行（計畫附錄 §3 第 6 條同日補更正）：「繼續」的提示和心跳補的提示同一種算法，回合數規則不在 A2 改。
 - 畫面：被打斷那則上方顯示「Touka 重開，這一輪做到一半」、結果不明的步驟、「繼續」（能繼續、不是群聊、不是舊家、沒在送出時才有）與「也可以直接打字」，不再另標「回覆失敗」；提示那則畫成一行小字「已按『繼續』」、不給編輯，那一輪沒開始時旁邊有「繼續」可以再按；直接打字時接在被打斷那則底下（`typedParentOf`）。側欄「上次未完成」列互動回合，按「開啟對話」切過去。
 - 實際驗證：`restart-continue.spec.ts` 在同一個沙盒重開後端（`enable_smoke_sandbox(root=, resume=)`：沙盒改由 harness 建、harness 清；重開不再洗設定）。假模型的 `/_backend/restart` 讓測試行程請 global setup 重開。
 
