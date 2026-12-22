@@ -34,6 +34,7 @@ from memory_server.utils.zone_paths import HandoffKind, ZonePath, ZoneSegmentErr
 from src.models.identity import AgentIdentity  # noqa: TC001, TC002
 from src.services import destructive_ops, tool_errors
 from src.services.approval_flow import window_unshowable
+from src.services.approval_stats import approval_stats, skip_for
 from src.services.command_output_store import (
     SAVE_OUTPUT_NOT_BOOL,
     OutputTarget,
@@ -337,6 +338,41 @@ def _running_handle_payload(exec_id: str, command: str, seconds: int) -> str:
             ),
         },
         ensure_ascii=False,
+    )
+
+
+def _legacy_channel_refusal(command: str, scope: Any, ctx: Any, auth_level: str) -> str | None:
+    """舊終端通道不能問人時的拒絕；沒跳卡就被擋的都記進核准卡統計（ADR-0355 第二批 A3）。
+
+    YOLO 的終端基礎決策只有 ALLOW、HUMAN_ONLY、DENY，所以會走到這裡（CONFIRM）的 YOLO 指令
+    一定是串接字元升級（C5）。
+    """
+    if scope.grant.policy_level == "none":
+        # 舊通道的卡片顯示不出「未隔離」、也記不了同意：none 時直接拒絕
+        approval_stats.record_block("execute_command", "legacy_unisolated", skip=skip_for(ctx))
+        return _isolation_unavailable(command, "legacy_approval_channel")
+    # 子代理不走舊通道：派它的那一輪結束後才按的核准不會再檢查（ADR-0333）
+    if ctx.get("subagent_run") is True or not _is_touka_ui_available():
+        chained = auth_level == "YOLO" and _has_chaining_metacharacters(command)
+        approval_stats.record_block(
+            "execute_command",
+            "yolo_chained" if chained else "no_approval_channel",
+            skip=skip_for(ctx),
+        )
+        why = (
+            "in YOLO mode a command that chains or substitutes commands needs a human approval"
+            if chained
+            else "it needs a human approval"
+        )
+        return tool_errors.build_tool_error(
+            tool_errors.PERMISSION_DENIED,
+            f"Command was not run: {why}, and this run has no approval card for it: {command}",
+            suggestion=blocked_call_suggestion(ctx),
+            reason="ui_unavailable",
+        )
+    # 外部程式看到的指令畫不出 shell 讀法就不送出（和聊天卡同一條規則，ADR-0347）
+    return window_unshowable(
+        "execute_command", approval_window.value_problems(command, executed=True)
     )
 
 
@@ -1058,6 +1094,10 @@ async def execute_command(
     refused = _refused_at_start(command, ctx, owner, background=background or waits)
     if refused:  # 到登記之前沒有 await：同時開好幾個也數得準
         return refused
+    if waits:  # 舊通道的拒絕都在廣播 bash_start 之前：沒跑的指令不出現在畫面上（第二批 A3）
+        refused = _legacy_channel_refusal(command, scope, ctx, auth_level)
+        if refused:
+            return refused
 
     exec_id = str(uuid.uuid4())[:8]
     save_target = _requested_save_target(save_output, identity, ctx)
@@ -1076,25 +1116,6 @@ async def execute_command(
     # （遺留 ToukaUI 通道），直接依 background/前景正常執行；dangerous 標記保留
     # （bash_start 事件與輸出 meta 的事實）。headless 情境維持遺留通道語意。
     if waits:
-        if scope.grant.policy_level == "none":
-            # 舊通道的卡片顯示不出「未隔離」、也記不了同意：none 時直接拒絕
-            return _isolation_unavailable(command, "legacy_approval_channel")
-        # 子代理不走舊通道：派它的那一輪結束後才按的核准不會再檢查（ADR-0333）
-        if ctx.get("subagent_run") is True or not _is_touka_ui_available():
-            return tool_errors.build_tool_error(
-                tool_errors.PERMISSION_DENIED,
-                f"Dangerous command requires human approval, but no ToukaUI is "
-                f"connected to approve it: {command}",
-                suggestion=blocked_call_suggestion(kwargs.get("_ctx") or {}),
-                reason="ui_unavailable",
-            )
-        # 外部程式看到的指令畫不出 shell 讀法就不送出（和聊天卡同一條規則，ADR-0347）
-        refused = window_unshowable(
-            "execute_command", approval_window.value_problems(command, executed=True)
-        )
-        if refused:
-            return refused
-
         record: dict[str, Any] = {
             "status": "approval_pending",
             "agent_id": identity.agent_id,
@@ -1344,16 +1365,18 @@ EXECUTE_COMMAND_SCHEMA = {
             "指令執行："
             + _SHELL_NOTE
             + "。安全指令立即"
-            "執行並回結果；危險指令回 approval_pending（含 execution_id）——不會"
-            "卡住你，可先做其他事，之後用 get_command_result 取結果（核准與否由"
-            "使用者在 ToukaUI 決定）。會等它跑完的指令沒給 timeout_seconds 時最多 120 秒，"
+            "執行並回結果；聊天中要人核准的指令會先跳核准卡，核准後才執行。只有舊終端通道會回 "
+            "approval_pending（含 execution_id）——不會卡住你，可先做其他事，之後用 "
+            "get_command_result 取結果。會等它跑完的指令沒給 timeout_seconds 時最多 120 秒，"
             "測試或建置要久一點就自己給（最多 600）。更久的指令設 background=true 於背景"
             "執行、立即回 running（含 execution_id）不阻塞你（沒給 timeout_seconds 時最多 600 "
             "秒，可以給到 28800），之後用 get_command_result 看進度與部分輸出、必要時 "
             "stop_command 終止；同時最多 4 個。使用者按停止時，這段對話的背景指令也會一起停。"
             "跑測試或"
             "需要留證據時一定要設 save_output=true：Touka 把完整輸出存成檔案並附 sha256，"
-            "不要自己用 > 導進檔案或手抄。何時不要"
+            "不要自己用 > 導進檔案或手抄。Auto 模式下，指令裡有 $（變數、$(…)）、寫進檔案的 > 或 "
+            ">>、反引號、eval 時只有人能核准，沒人在場就會被拒：寫檔請用 write，長指令請用 "
+            "background=true（不要用 & 或 $!），停止用 stop_command。何時不要"
             "用：單純讀寫檔案請優先用檔案動詞（read／write／edit 等——更安全、可審計、免核准）。"
         ),
         "parameters": {

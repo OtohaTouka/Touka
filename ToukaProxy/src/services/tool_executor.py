@@ -98,7 +98,7 @@ from src.utils.presence import (
     project_subagent_parent,
 )
 from src.utils.progress_events import repair_event, review_usage_event
-from src.utils.review_codes import card_reason, normalize_review_code
+from src.utils.review_codes import card_reason, human_only_detail, normalize_review_code
 from src.utils.schema_fields import declared_fields
 from src.utils.secret_text import sanitize_error_text
 from src.utils.task_list_bookkeeping import own_task_list_bookkeeping
@@ -567,6 +567,7 @@ def _card_stats(
         surface="tool",
         skip=skip_for(call.ctx),
         review_code=normalize_review_code(review.code) if review is not None else None,
+        detail=human_only_detail(call.decision.metadata) if human_only else None,
     )
 
 

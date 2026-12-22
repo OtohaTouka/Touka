@@ -81,7 +81,6 @@
   "ToukaProxy/src/services/user_service.py:method:_update_user_in_list": 1,
   "ToukaProxy/src/services/user_service.py:method:add_owned_agent": 1,
   "ToukaProxy/src/tools/file_verbs.py:function:reset_undo_for_test": 1,
-  "ToukaProxy/src/tools/terminal.py:function:_has_chaining_metacharacters": 1,
   "ToukaProxy/src/tools/terminal.py:function:reset_async_state_for_test": 1,
   "ToukaProxy/src/utils/async_db.py:method:delete_session": 1,
   "ToukaProxy/src/utils/async_db.py:method:upsert_session": 1,
