@@ -6,7 +6,7 @@
 
 > 🗑️ **非同步審批機制已被 [ADR-0143](0143-hitl-unification.md)（HITL 統一，2026-07-11）反轉（含行為回退）**：互動路徑改由統一聊天審批 broker（`tool_executor._await_human_approval`，Gate 2）在 `execute_command` 被呼叫**之前**同步阻塞等待審批（最多 `approval_service.DEFAULT_TIMEOUT_S=180s`），通過後才以 `_hitl_preapproved=True` 執行；terminal 自帶的 `approval_pending → get_command_result` 流在正常互動下不再被觸及（headless 因前端不訂閱 `/terminal/stream` 而 fast-fail）。**故本 ADR 的兩項核心後果——「不阻塞 ReAct 迴圈」與「前端零改動」——已不成立**（0143 新增 `ToolApprovalCard.tsx` 及相關前端接線）。`execute_command` / `get_command_result` / 背景執行（`background=true`）工具面本身仍有效。
 
-> 🔁 **決策 2 由 [ADR-0365](0365-background-command-notices.md) 修訂（2026-12-22）**：`get_command_result` 最多等 600 秒、指令結束或這一輪被停止就回；結果存放區改成每個靈魂各自 100 筆、另有全系統 1000 筆上限，被淘汰的和找不到的分得出來。
+> 🔁 **決策 2 由 [ADR-0365](0365-background-command-notices.md) 修訂（2026-12-22）**：`get_command_result` 最多等 600 秒（子代理一次最多 60 秒），指令結束、這一輪被停止、派子代理的那一輪結束或這一輪有人插話就提早回；結果存放區改成每個靈魂各自 100 筆，另有全系統 1000 筆上限與合計 64 Mi 字的結果預算（都只淘汰已經結束的），被淘汰的和找不到的分得出來。細節見 ADR-0365 決定 6、7。
 
 ## 日期
 

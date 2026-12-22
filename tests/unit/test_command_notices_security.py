@@ -359,6 +359,31 @@ async def test_the_conversation_stop_button_is_told_as_stopped_not_failed(
     assert execution_id not in terminal.listed_commands()
 
 
+async def test_a_stop_that_did_not_kill_it_leaves_its_own_failure_a_failure(
+    shell: SimpleNamespace,
+):
+    """只算停止端點真的殺掉的：對話只被中斷（例如刪靈魂被心跳擋下回 409），或行程已經自己結束
+    之後才按停止，自己失敗的照樣是失敗，也照樣列著."""
+    shell.make = lambda: _Proc(hold=True)
+    interrupted_only = await _start(ctx=stop_baseline("s1"))
+    proc = await _spawned(shell)
+    rhythm_service.interrupt_session("s1")  # 次數加 1，沒有殺任何行程
+    proc.finish(1)
+    record = await _settled(interrupted_only)
+    assert (record["status"], record["outcome"]) == ("done", "failed")
+    assert f"{interrupted_only}: failed" in take_block(ALICE, {}, "s1")
+    assert interrupted_only in terminal.listed_commands()
+
+    already_over = await _start(session="s2", ctx=stop_baseline("s2"))  # s1 的旗標還在
+    proc = await _spawned(shell, 2)
+    proc.finish(1)  # 自己結束了、還沒從登記表拿掉的那一下按了停止
+    rhythm_service.interrupt_session("s2")
+    assert proc in process_registry.pop_session("s2")
+    record = await _settled(already_over)
+    assert (record["status"], record["outcome"]) == ("done", "failed")
+    assert f"{already_over}: failed" in take_block(ALICE, {}, "s2")
+
+
 async def test_called_off_reset_or_deleted_is_not_noticed(shell: SimpleNamespace):
     shell.make = _Proc
     earlier = await _start()
@@ -427,4 +452,14 @@ async def test_sns_turn_records_nothing(shell: SimpleNamespace):
     record = await _settled(execution_id)
     assert record["outcome"] == "succeeded" and record["_notify"] is None
     assert take_block(ALICE, {}, "s1") == ""
+    assert command_notices.take(("alice", "s1")) == ([], 0)
+
+
+async def test_incognito_turn_records_nothing(shell: SimpleNamespace):
+    """無痕的對話編號是請求自己帶的：別人帶同一個編號也拿不到這裡的通知."""
+    execution_id = await _start(ctx={"incognito": True})
+    record = await _settled(execution_id)
+    assert record["outcome"] == "succeeded" and record["_notify"] is None
+    assert take_block(ALICE, {}, "s1") == ""
+    assert take_block(ALICE, {"incognito": True}, "s1") == ""
     assert command_notices.take(("alice", "s1")) == ([], 0)

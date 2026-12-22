@@ -53,7 +53,7 @@ from src.services.command_output_store import (
 from src.services.command_ownership import call_owner, shown_in
 from src.services.evolution_security import EvolutionPathGuard
 from src.services.execution_broker import spawn_exec
-from src.services.hooks.stopping import request_stopped, stop_marks, stopped_since_start
+from src.services.hooks.stopping import request_stopped, stop_marks
 from src.services.hooks.tool_hooks import STOPPED_REASON
 from src.services.interjection_queue import interjection_queue
 from src.services.isolation.agent_command import (
@@ -196,6 +196,9 @@ _EVICTED: OrderedDict[str, str] = OrderedDict()  # 執行編號 → 開它的 ag
 _UNFINISHED = ("approval_pending", "running")
 _RESULT_POLL_INTERVAL = 0.05
 _MAX_WAIT_SECONDS = 600
+# 子代理整段最多 SUBAGENT_TIMEOUT_SECONDS（600），等待中通常也沒有提早回的理由：一次最多等這麼久，
+# 總時限到之前一定交回控制權，報告才寫得出來（ADR-0365 決定 7）
+_SUBAGENT_MAX_WAIT_SECONDS = 60
 _FINISHED_LISTED_SECONDS = 600  # 結束的在畫面清單上多留多久
 
 # P2b 長指令 during 監控：
@@ -282,12 +285,8 @@ def _in_background(
     record: dict[str, Any],
     running: RunningCommand,
     work: Coroutine[Any, Any, None],
-    marks: Mapping[str, Any],
 ) -> None:
-    """登記結果紀錄並開始背景工作；被停掉時紀錄先改成「已停止」，工作結束才取消登記.
-
-    ``marks`` 是派它的那次執行的停止起點：結束時用來認出「整段對話按了停止」（ADR-0365）。
-    """
+    """登記結果紀錄並開始背景工作；被停掉時紀錄先改成「已停止」，工作結束才取消登記."""
 
     def _stopped(reason: Exception) -> None:
         if record["status"] in _UNFINISHED:
@@ -296,7 +295,7 @@ def _in_background(
 
     def _done(_task: asyncio.Task[None]) -> None:
         running_commands.forget(running)
-        _on_finished(exec_id, record, running, marks)
+        _on_finished(exec_id, record, running)
 
     record["_turn"] = running.owner.turn
     _remember_result(exec_id, record)
@@ -305,16 +304,14 @@ def _in_background(
     running.task.add_done_callback(_done)
 
 
-def _on_finished(
-    exec_id: str, record: dict[str, Any], running: RunningCommand, marks: Mapping[str, Any]
-) -> None:
+def _on_finished(exec_id: str, record: dict[str, Any], running: RunningCommand) -> None:
     """背景工作收掉時（存檔已結束）：記下結束時間、結果、最後一行；該讓靈魂知道的記成通知.
 
     之後一定放掉輸出緩衝（最多約 5 MB）：結果已經定案，還沒結束的才要看輸出（ADR-0365）。
     """
     record["finished_at"] = get_current_epoch()
     record["last_line"] = last_line(_output_so_far(record).tail(READ_CHARS))
-    record["outcome"] = _outcome(record, running, marks)
+    record["outcome"] = _outcome(record, running)
     record["output"] = None
     _evict_over_budget()  # 結果定案了才知道多大；先淘汰，被淘汰的就不說「讀得到全文」
     if (
@@ -334,14 +331,18 @@ def _on_finished(
         )
 
 
-def _outcome(
-    record: Mapping[str, Any], running: RunningCommand, marks: Mapping[str, Any]
-) -> NoticeOutcome | None:
-    """結束結果的唯一來源（通知、清單、畫面都看它）；叫停的一律 None."""
+def _outcome(record: Mapping[str, Any], running: RunningCommand) -> NoticeOutcome | None:
+    """結束結果的唯一來源（通知、清單、畫面都看它）；叫停的一律 None.
+
+    人停的只算真的停到它的：從清單按停止，或整段對話的停止殺掉了它的行程。只是對話的停止次數變多
+    （例如刪靈魂被心跳擋下、行程已經自己結束才按停止）不算，自己失敗的照樣是失敗（ADR-0365）。
+    """
     if running_commands.called_off(running.owner) is not None:
         return None
     reason = tool_errors.extract_field(str(record.get("result") or ""), "reason")
-    by_person = record.get("_notify_stop") is True or stopped_since_start(marks)
+    by_person = record.get("_notify_stop") is True or process_registry.stopped_by_session(
+        record.get("_proc")
+    )
     return outcome_of(record["status"], record.get("exit_code"), reason, by_person=by_person)
 
 
@@ -1242,7 +1243,7 @@ async def execute_command(
         work = _approve_then_execute(
             exec_id, command, env, identity, drive, session_id, scope, marks, seconds, running
         )
-        _in_background(exec_id, record, running, work, marks)
+        _in_background(exec_id, record, running, work)
         return _pending_payload(
             exec_id,
             command,
@@ -1267,7 +1268,7 @@ async def execute_command(
         work = _run_background(
             exec_id, command, env, identity, drive, session_id, dangerous, scope, marks, running
         )
-        _in_background(exec_id, bg_record, running, work, marks)
+        _in_background(exec_id, bg_record, running, work)
         return _running_handle_payload(exec_id, command, seconds)
 
     # 4. 安全指令（前景）：立即執行（行為與舊 bash 相同）
@@ -1320,8 +1321,8 @@ async def get_command_result(
 
     Args:
         execution_id: execute_command 回傳的執行識別碼.
-        wait_seconds: 最多等待秒數（0=只查詢不等待；上限 600；指令一結束、這一輪被停止或有人插話
-            就回）.
+        wait_seconds: 最多等待秒數（0=只查詢不等待；上限 600、子代理 60；指令一結束、這一輪被停止或
+            有人插話就回）.
         **kwargs (Any): 注入脈絡（identity 用於結果隔離）.
 
     Returns:
@@ -1334,7 +1335,7 @@ async def get_command_result(
         return _no_result(execution_id, identity)
 
     ctx = kwargs.get("_ctx") or {}
-    await _wait_until_settled(record, ctx, wait_seconds)
+    await _wait_until_settled(record, ctx, identity, wait_seconds)
     status = record["status"]
     if status == "approval_pending":
         return _pending_payload(
@@ -1376,14 +1377,15 @@ def _no_result(execution_id: str, identity: AgentIdentity | None) -> str:
 
 
 async def _wait_until_settled(
-    record: dict[str, Any], ctx: Mapping[str, Any], wait_seconds: int
+    record: dict[str, Any], ctx: Mapping[str, Any], identity: object, wait_seconds: int
 ) -> None:
-    """有界等待（最多 ``_MAX_WAIT_SECONDS``、預設不等）；結束、這一輪不在了或有人插話就回.
+    """有界等待（最多 ``_MAX_WAIT_SECONDS``，子代理 ``_SUBAGENT_MAX_WAIT_SECONDS``、預設不等）.
 
     指令結束、這一輪按了停止或串流不在了、派子代理的那一輪結束、這一輪有還沒交給模型的插話就回
     （ADR-0365）。這個工具不隨串流取消，插話也要等工具結果回來才交得出去，所以要自己看。
     """
-    remaining = min(max(int(wait_seconds), 0), _MAX_WAIT_SECONDS)
+    cap = _SUBAGENT_MAX_WAIT_SECONDS if is_subagent_run(ctx, identity) else _MAX_WAIT_SECONDS
+    remaining = min(max(int(wait_seconds), 0), cap)
     for _ in range(int(remaining / _RESULT_POLL_INTERVAL)):
         if (
             record["status"] not in _UNFINISHED
@@ -1585,8 +1587,8 @@ GET_COMMAND_RESULT_SCHEMA = {
             "＝running（回 partial_output 部分輸出＋signals 諮詢訊號 stalled/runaway_output"
             "＋elapsed/idle 秒數——據此判斷是否 stop_command，系統不會自動 kill）、完成＝"
             "完整輸出、被拒＝permission_denied。預設立即回覆；wait_seconds 可有界等待"
-            "（上限 600），指令一結束、這一輪被停止或有人插話就回。背景指令結束時 Touka 也會在你"
-            "下一個工具結果後面或下一輪告訴你。"
+            "（上限 600，子代理 60），指令一結束、這一輪被停止或有人插話就回。背景指令結束時"
+            " Touka 也會在你下一個工具結果後面或下一輪告訴你（無痕、SNS 觸發的不會，要自己查）。"
         ),
         "parameters": {
             "type": "object",
@@ -1597,7 +1599,7 @@ GET_COMMAND_RESULT_SCHEMA = {
                 },
                 "wait_seconds": {
                     "type": "integer",
-                    "description": "最多等待秒數（0=只查詢；上限 600，結束就提早回）",
+                    "description": "最多等待秒數（0=只查詢；上限 600、子代理 60，結束就提早回）",
                 },
             },
             "required": ["execution_id"],

@@ -223,10 +223,13 @@ def test_older_than_ten_minutes_or_stopped_are_not_listed(client: TestClient):
 def test_one_that_just_ended_stays_listed_until_its_outcome_is_recorded(client: TestClient):
     """跑完了、還在存檔（結果還沒記下）：照舊列成還在跑，不會從清單消失又出現."""
     task = SimpleNamespace(done=lambda: False, cancel=lambda: None)
-    terminal._ASYNC_RESULTS["saving1"] = _record(("s-alice", "Alice"), status="done", _task=task)
+    terminal._ASYNC_RESULTS["saving1"] = _record(
+        ("s-alice", "Alice"), status="done", exit_code=1, _task=task
+    )
     _as(_human("user-a"))
     rows = {row["execution_id"]: row for row in _list(client, "s-alice").json()["commands"]}
     assert rows["saving1"]["status"] == "running" and "done1" not in rows
+    assert rows["saving1"]["exit_code"] is None  # 列成還在跑的不帶結束碼（PROXY_INTERFACE）
     terminal._ASYNC_RESULTS["saving1"].update(
         outcome="succeeded", exit_code=0, finished_at=get_current_epoch(), last_line="ok"
     )

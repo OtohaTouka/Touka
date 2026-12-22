@@ -2,7 +2,8 @@
 
 - **只在記憶體**：重開就清空；不寫資料庫、不存進對話。
 - **鍵**：（開指令的靈魂 ``agent_id.casefold()``, 開指令的對話）。同一個靈魂在別段對話拿不到，
-  別的靈魂在同一段對話也拿不到；SNS 觸發的那一輪與沒有對話的不記。子代理的鍵是子代理自己，
+  別的靈魂在同一段對話也拿不到；SNS 觸發的那一輪、無痕對話（對話編號是請求自己帶的，可能撞到
+  別人的；同 ``shown_in``）與沒有對話的不記。子代理的鍵是子代理自己，
   派它的那一輪結束時由 ``terminal.stop_agent_commands`` 一起清掉。
 - **送到哪**：接在下一個真的回給模型的工具結果後面（``<command_notices>``，JSON 結果改加
   ``command_notices`` 鍵），或下一輪 ``<continuity>`` 的一行；取走就算看過。**不走插話**
@@ -62,9 +63,13 @@ class CommandNotice:
 def notice_key(
     identity: AgentIdentity, ctx: Mapping[str, Any], session_id: str | None
 ) -> NoticeKey | None:
-    """SNS 觸發的那一輪、沒有對話的不記；對話是 ``session_id``，沒有時用派它的那段."""
+    """SNS 觸發的那一輪、無痕、沒有對話的不記；對話是 ``session_id``，沒有時用派它的那段.
+
+    無痕的對話編號是請求自己帶的、可能是別人的（同 ``shown_in``）：不記也不取，靠
+    ``get_command_result`` 自己查。子代理的 ctx 從派它的那一輪複製，無痕照樣帶著。
+    """
     session = session_id or ctx.get(PARENT_SESSION_ID)
-    if ctx.get("sns_source") or not isinstance(session, str) or not session:
+    if ctx.get("sns_source") or ctx.get("incognito") or not isinstance(session, str) or not session:
         return None
     return key_for(identity, session)
 
@@ -79,8 +84,8 @@ def outcome_of(
 ) -> NoticeOutcome | None:
     """結束的結果；``None`` 是不通知也不列（還沒結束、靈魂自己停的、叫停、重置、那一輪結束）.
 
-    ``by_person`` 是人停的：從清單按停止，或開指令之後這段對話被按了停止（行程被殺，結束碼是
-    負的訊號或 1）。
+    ``by_person`` 是人停的：從清單按停止，或整段對話的停止真的殺掉了它的行程（結束碼是負的訊號
+    或 1）；只是對話被中斷不算（``terminal._outcome``）。
     """
     if status == "done":
         if exit_code == 0:

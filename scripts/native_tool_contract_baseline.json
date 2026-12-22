@@ -6538,8 +6538,7 @@
           "exec_id",
           "record",
           "running",
-          "work",
-          "marks"
+          "work"
         ],
         "kwargs": null,
         "reads": [],
@@ -6693,8 +6692,7 @@
         "parameters": [
           "exec_id",
           "record",
-          "running",
-          "marks"
+          "running"
         ],
         "kwargs": null,
         "reads": [
@@ -6716,14 +6714,17 @@
       "_outcome": {
         "parameters": [
           "record",
-          "running",
-          "marks"
+          "running"
         ],
         "kwargs": null,
         "reads": [
           [
             "record",
             "_notify_stop"
+          ],
+          [
+            "record",
+            "_proc"
           ],
           [
             "record",
@@ -6758,6 +6759,7 @@
         "parameters": [
           "record",
           "ctx",
+          "identity",
           "wait_seconds"
         ],
         "kwargs": null,

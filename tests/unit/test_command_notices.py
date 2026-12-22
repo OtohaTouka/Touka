@@ -121,14 +121,17 @@ def test_outcomes(status, code, reason, by_person, expected):
     assert outcome_of(status, code, reason, by_person=by_person) == expected
 
 
-def test_no_key_for_sns_or_without_a_conversation():
+def test_no_key_for_sns_incognito_or_without_a_conversation():
     assert notice_key(ALICE, {"sns_source": "discord"}, "s1") is None
     assert notice_key(ALICE, {}, None) is None
+    # 無痕的對話編號是請求自己帶的，可能撞到別人的（同 ``shown_in``）：不記也不取
+    assert notice_key(ALICE, {"incognito": True}, "s1") is None
     worker = AgentIdentity(agent_id="__subagent_0123abcd__", agent_role="Subagent")
     assert notice_key(worker, {PARENT_SESSION_ID: "s-parent"}, None) == (
         "__subagent_0123abcd__",
         "s-parent",
     )
+    assert notice_key(worker, {PARENT_SESSION_ID: "s-parent", "incognito": True}, None) is None
 
 
 def test_the_block_is_data_and_cannot_close_itself():

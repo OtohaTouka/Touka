@@ -60,7 +60,7 @@ def _row(execution_id: str, record: dict[str, Any]) -> BackgroundCommand:
         status=status,
         started_at=round(record["started_at"] * _MS_PER_SECOND),
         last_line=line,
-        exit_code=record.get("exit_code"),
+        exit_code=None if outcome is None else record.get("exit_code"),  # 結束的才有
         finished_at=finished_at,
     )
 

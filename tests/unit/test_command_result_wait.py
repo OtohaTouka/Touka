@@ -1,6 +1,7 @@
 """get_command_result 的等待與結果存放區（A5）.
 
-- 最多等 600 秒；指令一結束、這一輪被停止或串流不在了、派子代理的那一輪結束就回。
+- 最多等 600 秒（子代理 60 秒，不能等過自己的總時限）；指令一結束、這一輪被停止或串流不在了、
+  派子代理的那一輪結束就回。
 - 每個靈魂各自的上限（子代理算在派它的靈魂頭上），另有全系統安全上限；還在跑的不淘汰。
 - 被淘汰的和找不到的分得出來，但只告訴開指令的那個代理人。
 
@@ -21,6 +22,7 @@ from src.services.hooks.stopping import stop_baseline
 from src.services.interjection_queue import interjection_queue
 from src.services.rhythm_service import rhythm_service
 from src.tools import terminal
+from src.tools.contracts import SUBAGENT_TIMEOUT_SECONDS
 from src.utils.presence import (
     PARENT_IDENTITY,
     PARENT_SESSION_ID,
@@ -169,9 +171,37 @@ async def test_wait_is_capped_at_600(
     _clean.set()
 
 
+@pytest.mark.parametrize("flagged", [True, False])
+async def test_a_subagents_wait_hands_control_back_well_before_its_deadline(
+    _clean: asyncio.Event, monkeypatch: pytest.MonkeyPatch, flagged: bool
+):
+    """子代理整段最多 ``SUBAGENT_TIMEOUT_SECONDS``，等待中通常也沒有提早回的理由（沒有自己的對話、
+    派它的那一輪還在等它）：一次最多等 60 秒，報告才寫得出來；角色是子代理也算."""
+    _clean.clear()
+    sent = {"subagent_run": True, PARENT_SESSION_ID: "s1", PARENT_IDENTITY: ALICE}
+    execution_id = await _start(WORKER, sent)
+    count = {"n": 0}
+    original = asyncio.sleep
+
+    async def _sleep(_seconds: float) -> None:
+        count["n"] += 1
+
+    monkeypatch.setattr(asyncio, "sleep", _sleep)
+    try:
+        await terminal.get_command_result(
+            execution_id, wait_seconds=600, identity=WORKER, _ctx=sent if flagged else {}
+        )
+    finally:
+        monkeypatch.setattr(asyncio, "sleep", original)
+    assert count["n"] == 1_200  # 60 秒
+    assert count["n"] * terminal._RESULT_POLL_INTERVAL * 5 <= SUBAGENT_TIMEOUT_SECONDS
+    _clean.set()
+
+
 def test_get_command_result_schema_says_600():
     schema = terminal.GET_COMMAND_RESULT_SCHEMA["function"]
     assert "600" in schema["description"] and "60 秒" not in schema["description"]
+    assert "子代理 60" in schema["description"]
     assert "600" in schema["parameters"]["properties"]["wait_seconds"]["description"]
 
 
