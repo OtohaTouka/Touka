@@ -146,9 +146,6 @@ async function readActiveStart(scope: RequestScope, sessionId: string): Promise<
  */
 async function sendStop(s: StreamState): Promise<boolean> {
   const scope = s.requestScope!;
-  const post = (streamId?: string) => fetchTouka(scope.proxyOrigin,
-    `/v1/ui/sessions/${encodeURIComponent(s.sessionId)}/stop${streamId ? `?stream_id=${encodeURIComponent(streamId)}` : ''}`,
-    { method: 'POST', requestScope: scope });
   let started = s.started;
   if (!started) {
     let active = await readActiveStart(scope, s.sessionId);
@@ -156,7 +153,8 @@ async function sendStop(s: StreamState): Promise<boolean> {
       // 還沒有進行中的串流（例如 UserPromptSubmit hook 還在跑；無痕查不到對話、上一則的
       // 結束登記還留著也一樣）：送不指名的停止，後端認這個人還沒開始的請求（ADR-0292）。
       // 回 404 表示兩次呼叫之間串流開始了：再讀一次，是這一輪才指名停止。
-      const response = await post();
+      const response = await fetchTouka(scope.proxyOrigin,
+        `/v1/ui/sessions/${encodeURIComponent(s.sessionId)}/stop`, { method: 'POST', requestScope: scope });
       if (response.status !== 404) return response.ok;
       active = await readActiveStart(scope, s.sessionId);
       if (active === null) return true;
@@ -166,7 +164,9 @@ async function sendStop(s: StreamState): Promise<boolean> {
   }
   if (started.assistant_node_id !== s.assistantMsgId ||
       started.user_parent_id !== s.tree.messages[s.assistantMsgId]?.parentId || !isRequestScopeCurrent(scope)) return false;
-  const response = await post(started.stream_id);
+  const response = await fetchTouka(scope.proxyOrigin,
+    `/v1/ui/sessions/${encodeURIComponent(s.sessionId)}/stop?stream_id=${encodeURIComponent(started.stream_id)}`,
+    { method: 'POST', requestScope: scope });
   // 現在是別的一輪在跑：這一輪早就結束了。別的 404（不是 Touka 回的）不算
   return response.ok || await getResponseErrorCode(response) === 'STREAM_NOT_FOUND';
 }
