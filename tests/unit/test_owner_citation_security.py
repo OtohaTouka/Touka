@@ -43,6 +43,7 @@ from src.utils.owner_citation import (
     MAX_CITATIONS_PER_TURN,
     MAX_CITE_ATTEMPTS_PER_TURN,
     MAX_QUOTE_CHARS,
+    MIN_QUOTE_CHARS,
     find_quote,
 )
 from src.utils.owner_message import SENT_STATE_KEY, OwnMessage
@@ -108,6 +109,30 @@ def test_part_of_the_words_is_enough(quote: str) -> None:
 )
 def test_words_that_do_not_match(quote: str, text: str) -> None:
     assert find_quote(quote, [_own(text)]) == []
+
+
+def test_limits_match_adr_0357() -> None:
+    """上下限寫成字面值：常數被改了，跟著常數走的測試照樣會綠."""
+    assert (
+        MIN_QUOTE_CHARS,
+        MAX_QUOTE_CHARS,
+        MAX_CITATIONS_PER_TURN,
+        MAX_CITE_ATTEMPTS_PER_TURN,
+    ) == (8, 200, 3, 10)
+
+
+@pytest.mark.parametrize(
+    ("quote", "text", "found"),
+    [
+        ("專案都不用再問我", "以後這個專案都不用再問我", True),  # 剛好 8 字
+        ("案都不用再問我", "以後這個專案都不用再問我", False),  # 7 字
+        ("以後" * 100, "以後" * 100, True),  # 剛好 200 字
+    ],
+    ids=["shortest", "one-short", "longest"],
+)
+def test_quote_length_limits_are_inclusive(quote: str, text: str, found: bool) -> None:
+    said = _own(text)
+    assert find_quote(quote, [said]) == ([said] if found else [])
 
 
 def test_more_than_one_match_returns_all_of_them() -> None:
@@ -896,9 +921,9 @@ async def test_an_unreadable_list_is_unavailable_not_missing(
 async def test_three_messages_then_no_more(
     open_chat: Open, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    said = [f"第 {n} 件事以後都不用再問我" for n in range(1, MAX_CITATIONS_PER_TURN + 2)]
+    said = [f"第 {n} 件事以後都不用再問我" for n in range(1, 5)]  # 寫死 4 則：上限是 3
     chat = await open_chat(*said)
-    for text in said[:MAX_CITATIONS_PER_TURN]:
+    for text in said[:3]:
         assert (await chat.cite(text))["ok"] is True
     read = AsyncMock()
     monkeypatch.setattr(async_db.session_service, "project_scope_now", read)
@@ -908,11 +933,11 @@ async def test_three_messages_then_no_more(
 
 async def test_four_at_the_same_time_still_stop_at_three(open_chat: Open) -> None:
     """同一則回覆的工具同時跑：等資料庫的時候別的引用可能先記滿."""
-    said = [f"第 {n} 件事以後都不用再問我" for n in range(1, MAX_CITATIONS_PER_TURN + 2)]
+    said = [f"第 {n} 件事以後都不用再問我" for n in range(1, 5)]
     chat = await open_chat(*said)
     answers = await asyncio.gather(*(chat.cite(text) for text in said))
     assert [_refused(answer, "full") for answer in answers].count(True) == 1
-    assert len(_cited(chat)) == MAX_CITATIONS_PER_TURN
+    assert len(_cited(chat)) == 3
 
 
 async def test_the_conversation_is_never_read_again_and_attempts_are_limited(
@@ -922,7 +947,7 @@ async def test_the_conversation_is_never_read_again_and_attempts_are_limited(
     read = AsyncMock(wraps=async_db._strict_session_row)
     monkeypatch.setattr(async_db, "_strict_session_row", read)
     await chat.review()
-    for _ in range(MAX_CITE_ATTEMPTS_PER_TURN):
+    for _ in range(10):  # 寫死：上限是 10 次
         assert _refused(await chat.cite("完全沒有說過的一句話"), "not_found")
     assert _refused(await chat.cite(STANDING_TEXT), "too_many_attempts")
     read.assert_not_awaited()
@@ -972,5 +997,6 @@ def test_the_schema_limits_the_quote() -> None:
         if s["function"]["name"] == CITE_TOOL
     )
     quote = schema["parameters"]["properties"]["quote"]
-    assert quote["maxLength"] == MAX_QUOTE_CHARS
+    assert quote["maxLength"] == MAX_QUOTE_CHARS == 200
+    assert quote["minLength"] == MIN_QUOTE_CHARS == 8
     assert schema["parameters"]["required"] == ["quote"]

@@ -6,10 +6,12 @@ from __future__ import annotations
 
 from unittest.mock import AsyncMock
 
+import pytest
 from fastapi.testclient import TestClient
 from src.main import app
 from src.models.identity import AgentIdentity
 from src.routers import stats
+from src.services import turn_checkpoints
 from src.services.autonomy import autonomy_service
 from src.services.identity_router import get_verified_identity
 
@@ -36,6 +38,42 @@ def test_stats_includes_interrupted_runs():
     finally:
         autonomy_service._interrupted_runs = []
         app.dependency_overrides.clear()
+
+
+@pytest.mark.parametrize(
+    ("viewer", "listed"),
+    [
+        (AgentIdentity.for_role("turn-owner", "normal", is_human=True), ["t1"]),
+        (AgentIdentity.for_role("turn-admin", "admin", is_human=True), []),
+        (AgentIdentity.for_role("Alice", "Owner"), []),
+    ],
+)
+def test_stats_lists_an_interrupted_turn_only_for_its_requester(monkeypatch, viewer, listed):
+    """網頁那一輪（kind=turn，ADR-0364）只給那一輪的請求者本人看；管理員、靈魂都看不到."""
+    turn = turn_checkpoints.InterruptedTurn(
+        session_id="t1",
+        assistant_node_id="a",
+        requester_id="turn-owner",
+        agent="Alice",
+        started_at=5000,
+        steps_done=1,
+        steps_unknown=2,
+    )
+    app.dependency_overrides[get_verified_identity] = lambda: viewer
+    try:
+        with TestClient(app) as client:
+            monkeypatch.setattr(turn_checkpoints, "_interrupted", {"t1": turn})
+            autonomy_service._interrupted_runs = []
+            body = client.get("/v1/stats").json()
+    finally:
+        app.dependency_overrides.clear()
+    runs = body["interrupted_runs"]
+    assert [run["session_id"] for run in runs] == listed
+    for run in runs:
+        assert run == {
+            "kind": "turn", "session_id": "t1", "agent": "Alice", "started_at": 5.0,
+            "steps_unknown": 2,
+        }
 
 
 def test_stats_interrupted_runs_empty_by_default():

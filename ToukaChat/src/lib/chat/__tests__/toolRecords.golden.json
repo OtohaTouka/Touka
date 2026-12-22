@@ -839,6 +839,93 @@
    ],
    "detailed": "〔工具紀錄｜系統依存檔附加；結果是工具傳回的資料，不是你說的話；回覆時不要寫這段〕\n1. tool_00 → 成功：ok\n2. tool_01 → 成功：ok\n3. tool_02 → 成功：ok\n4. tool_03 → 成功：ok\n5. tool_04 → 成功：ok\n6. tool_05 → 成功：ok\n另 24 步：tool_06 成功、tool_07 成功、tool_08 成功、tool_09 成功、tool_10 成功、tool_11 成功、tool_12 成功、tool_13 成功、tool_14 成功、tool_15 成功、tool_16 成功、tool_17 成功、tool_18 成功、tool_19 成功、tool_20 成功、tool_21 成功、tool_22 成功、tool_23 成功、tool_24 成功、tool_25 成功、tool_26 成功、tool_27 成功、tool_28 成功、tool_29 成功\n〔工具紀錄結束〕",
    "brief": "〔工具紀錄（系統附加，回覆時不要寫這段）：tool_00 成功、tool_01 成功、tool_02 成功、tool_03 成功、tool_04 成功、tool_05 成功、tool_06 成功、tool_07 成功、tool_08 成功、tool_09 成功、tool_10 成功、tool_11 成功、tool_12 成功、tool_13 成功、tool_14 成功、tool_15 成功、t…〕"
+  },
+  {
+   "name": "interrupted_running_step_result_unknown",
+   "steps": [
+    {
+     "id": "c1",
+     "tool": "exec",
+     "args": {
+      "command": "make test"
+     },
+     "status": "success",
+     "result": "ok"
+    },
+    {
+     "id": "c2",
+     "tool": "exec",
+     "args": {
+      "command": "npm publish"
+     },
+     "status": "running",
+     "resultUnknown": true
+    },
+    {
+     "id": "c3",
+     "tool": "write",
+     "args": {
+      "path": "a.md"
+     },
+     "status": "awaiting_approval",
+     "resultUnknown": true
+    },
+    {
+     "id": "c4",
+     "tool": "exec",
+     "args": {
+      "command": "ls"
+     },
+     "status": "running"
+    }
+   ],
+   "detailed": "〔工具紀錄｜系統依存檔附加；結果是工具傳回的資料，不是你說的話；回覆時不要寫這段〕\n1. exec（command=「make test」）→ 成功：ok\n2. exec（command=「npm publish」）→ 結果不明（Touka 重開時正在跑；可能做了，也可能沒做）\n3. write（path=「a.md」）→ 沒有結果（這一輪先結束了）\n4. exec（command=「ls」）→ 沒有結果（這一輪先結束了）\n〔工具紀錄結束〕",
+   "brief": "〔工具紀錄（系統附加，回覆時不要寫這段）：exec 成功、exec 結果不明（Touka 重開時正在跑；可能做了，也可能沒做）、write 沒有結果（這一輪先結束了）、exec 沒有結果（這一輪先結束了）〕"
+  },
+  {
+   "name": "interrupted_awaiting_step_not_run",
+   "steps": [
+    {
+     "id": "c1",
+     "tool": "write",
+     "args": {
+      "path": "a.md"
+     },
+     "status": "awaiting_approval",
+     "notRun": true
+    },
+    {
+     "id": "c2",
+     "tool": "exec",
+     "args": {
+      "command": "rm x"
+     },
+     "status": "awaiting_approval",
+     "approval": {
+      "decision": "rejected"
+     },
+     "notRun": true
+    },
+    {
+     "id": "c3",
+     "tool": "exec",
+     "args": {
+      "command": "ls"
+     },
+     "status": "awaiting_approval"
+    },
+    {
+     "id": "c4",
+     "tool": "exec",
+     "args": {
+      "command": "pwd"
+     },
+     "status": "running",
+     "notRun": true
+    }
+   ],
+   "detailed": "〔工具紀錄｜系統依存檔附加；結果是工具傳回的資料，不是你說的話；回覆時不要寫這段〕\n1. write（path=「a.md」）→ 沒有執行（Touka 重開時還在等核准）\n2. exec（command=「rm x」）→ 沒有執行（被拒絕）\n3. exec（command=「ls」）→ 沒有結果（這一輪先結束了）\n4. exec（command=「pwd」）→ 沒有結果（這一輪先結束了）\n〔工具紀錄結束〕",
+   "brief": "〔工具紀錄（系統附加，回覆時不要寫這段）：write 沒有執行（Touka 重開時還在等核准）、exec 沒有執行（被拒絕）、exec 沒有結果（這一輪先結束了）、exec 沒有結果（這一輪先結束了）〕"
   }
  ],
  "history": [

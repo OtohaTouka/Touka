@@ -170,6 +170,7 @@
     "caniuse-lite": "1.0.30001816",
     "node-releases": "2.0.59",
     "electron-to-chromium": "1.5.458",
-    "baseline-browser-mapping": "2.11.29"
+    "baseline-browser-mapping": "2.11.29",
+    "parse5": "8.1.1"
   }
 }

@@ -445,13 +445,15 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
       let grafted = false;
       try { intended = applySessionChange(writer.confirmed, change); }
       catch { return rejectChange(token.sessionId, writer); }
+      // 後端已存文字版：正常結束的那則，或模型失敗時存的失敗那則（ADR-0364）
+      const backendSaved = terminal.status === 'saved' && (generation === 'completed' || generation === 'error');
       let result: SaveResult = writer.confirmed.incognito ? { status: 'skipped', reason: 'incognito' } :
-        generation === 'completed' || terminal.status === 'unknown' || terminal.status === 'failed' ? terminal : unknownSave();
-      // 後端沒寫這一輪（沒有文字、Hook 擋下、模型失敗）：用 user 保存拿到的版本把畫面這一則存一次（ADR-0231 決定 6）
+        generation === 'completed' || backendSaved || terminal.status === 'unknown' || terminal.status === 'failed' ? terminal : unknownSave();
+      // 後端沒寫這一輪（沒有文字、Hook 擋下、模型失敗但版本已對不上）：用 user 保存拿到的版本把畫面這一則存一次（ADR-0231 決定 6）
       const backendSkipped = terminal.status === 'skipped' && (generation === 'completed'
         ? terminal.reason === 'no_text' || writer.confirmed.incognito
         : generation === 'error' && terminal.reason === 'generation_failed');
-      if ((generation === 'completed' && terminal.status === 'saved') || backendSkipped) {
+      if (backendSaved || backendSkipped) {
         if (terminal.status === 'saved') intended.revision = terminal.revision;
         result = await save(intended, token.scope);
         const sent = intended;
@@ -469,7 +471,7 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
       writer.halted = !isSaved(result);
       // 後端已存回覆文字版：畫面拿不到文字版的內容，只能比版本號；其他情況根據的是最後確認的版本（ADR-0313）
       writer.failedBase = !writer.halted || grafted ? undefined
-        : generation === 'completed' && terminal.status === 'saved' ? { kind: 'revision', revision: terminal.revision }
+        : backendSaved ? { kind: 'revision', revision: terminal.revision }
           : { kind: 'content', session: sentBase };
       if (isSaved(result)) writer.confirmed = { ...intended,
         ...(result.status === 'saved' ? { revision: result.revision } : {}) };

@@ -1675,6 +1675,29 @@
         "by_review_code": "Why the reviewer escalated",
         "reviews_by_verdict": "Reviewer verdicts",
         "reviews_by_code": "Review categories",
+        "by_human_only_detail": "Why only a human could approve",
+        "human_only_detail": {
+          "F1": "Floor F1: Touka data",
+          "F2": "Floor F2: secrets",
+          "F3": "Floor F3: permission settings",
+          "F4": "Floor F4: Touka source code",
+          "F5": "Floor F5: capabilities or identity",
+          "F6": "Floor F6: external messages",
+          "F7": "Floor F7: system damage",
+          "F8": "Floor F8: git push or history changes",
+          "unisolated": "No isolated environment",
+          "eval": "eval or encoded command",
+          "substitution": "Backticks, $(…)",
+          "variable": "Variables ($X, %X%)",
+          "write_redirect": "> into a file",
+          "other": "Other"
+        },
+        "blocks_by_code": "Blocked without a card (old terminal channel)",
+        "block": {
+          "yolo_chained": "YOLO chained command blocked",
+          "no_approval_channel": "No one could approve",
+          "legacy_unisolated": "No isolation, old channel cannot ask"
+        },
         "grants_by_code": "Changes to permissions",
         "grant": {
           "grant_created": "Noted",
@@ -1714,7 +1737,7 @@
         },
         "not_counted_surface": {
           "mcp_forms": "MCP forms",
-          "async_terminal": "Background terminal",
+          "async_terminal": "Approvals on the old terminal channel (blocks counted separately)",
           "skill_install": "Skill install",
           "mcp_creation": "MCP creation",
           "ide": "IDE",
@@ -1944,7 +1967,8 @@
         "calling": "Calling",
         "called": "Called",
         "awaiting_approval": "Awaiting approval",
-        "not_run": "Did not run"
+        "not_run": "Did not run",
+        "result_unknown": "Result unknown"
       },
       "label_tool_separator": ": ",
       "memory_used_title": "Memory used: {{access}}",
@@ -1962,6 +1986,7 @@
       "note": {
         "failed": "{{count}} failed",
         "not_run": "{{count}} did not run",
+        "unknown": "{{count}} result unknown",
         "running": "{{count}} running",
         "awaiting": "{{count}} awaiting approval",
         "form": "{{count}} waiting for a form"
@@ -2200,7 +2225,11 @@
       "stop": "Stop",
       "stop_one": "Stop command: {{command}}",
       "stopping": "Stopping",
-      "stop_failed": "It was not stopped. Please press again."
+      "stop_failed": "It was not stopped. Please press again.",
+      "recent_title": "Recently finished background commands",
+      "succeeded": "Finished {{time}}, succeeded",
+      "failed_code": "Finished {{time}}, failed (exit code {{code}})",
+      "failed": "Ended {{time}}, did not run"
     },
     "subagent": {
       "card_label": "Subagent",

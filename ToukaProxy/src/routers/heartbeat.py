@@ -622,6 +622,7 @@ async def _process_heartbeat_loop(
         # P5c：落盤 in-flight 標記——當機/被強制關閉時殘留，供啟動掃描偵測未跑完的背景迴圈
         autonomy_service.mark_heartbeat_in_flight(
             identity,
+            run_key,
             {
                 "session_id": final_session_id,
                 "agent": agent_id,
@@ -769,7 +770,7 @@ async def _process_heartbeat_loop(
                     error=error_kind,
                 )
             # P5c：背景迴圈結束（正常或例外），清除 in-flight 標記（不再算「未完成」）
-            autonomy_service.clear_heartbeat_in_flight(identity)
+            autonomy_service.clear_heartbeat_in_flight(identity, run_key)
             # PostHeartbeat hook：僅家對話觸發滑動視窗（子對話排除）
             # hook 失敗不影響 heartbeat 整體結果
             if is_home_mode and end != "error" and not blocked:

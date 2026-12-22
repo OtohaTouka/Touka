@@ -8,7 +8,15 @@
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
-from src.utils.review_codes import CardOutcome, CardReason, CardSurface, GrantCode, ReviewCode
+from src.utils.review_codes import (
+    BlockCode,
+    CardOutcome,
+    CardReason,
+    CardSurface,
+    GrantCode,
+    HumanOnlyDetail,
+    ReviewCode,
+)
 
 NotCountedSurface = Literal[
     "mcp_forms", "async_terminal", "skill_install", "mcp_creation", "ide", "local_helper"
@@ -58,6 +66,18 @@ class GrantCodeCount(_Count):
     code: GrantCode
 
 
+class HumanOnlyDetailCount(_Count):
+    """只有人能核准的卡，原因的次數（第二批 A3）。"""
+
+    code: HumanOnlyDetail
+
+
+class BlockCodeCount(_Count):
+    """沒有跳卡就被擋的次數（舊終端通道，第二批 A3）。"""
+
+    code: BlockCode
+
+
 class ToolCount(_Count):
     """某個工具跳卡的次數（工具名已過固定樣式）。"""
 
@@ -84,12 +104,14 @@ class ApprovalStatsResponse(BaseModel):
     by_reason: list[CardReasonCount]
     by_surface: list[CardSurfaceCount]
     by_review_code: list[ReviewCodeCount]
+    by_human_only_detail: list[HumanOnlyDetailCount]
     top_tools: list[ToolCount] = Field(max_length=20)
     reviews_total: int = Field(ge=0)
     reviews_asked_model: int = Field(ge=0)
     reviews_by_code: list[ReviewCodeCount]
     reviews_by_verdict: list[ReviewVerdictCount]
     grants_by_code: list[GrantCodeCount]
+    blocks_by_code: list[BlockCodeCount]
     per_day: list[DayCount]
     skipped_rows: int = Field(ge=0)
     not_counted: list[NotCountedSurface]

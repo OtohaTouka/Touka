@@ -50,21 +50,29 @@ class SessionActivityResponse(ActivityModel):
     background: list[BackgroundActivity]
     finished: list[FinishedActivity]
     subagents: list[RunningSubagentActivity]
-    commands: list[str] = Field(description="有背景指令還沒結束的對話（ADR-0363）；內容另外查")
+    commands: list[str] = Field(
+        description="有還沒結束、或 10 分鐘內結束的背景指令的對話（ADR-0363、ADR-0365）；內容另外查"
+    )
     cursor: int
 
 
 class BackgroundCommand(ActivityModel):
-    """一條還沒結束的背景指令；指令與輸出都先遮金鑰再截短。"""
+    """一條還沒結束、或 10 分鐘內結束的背景指令；指令與輸出都先遮金鑰再截短。
+
+    結束的 ``status`` 是 ``succeeded`` 或 ``failed``（沒跑完、被拒也算失敗），帶結束時間，停不了
+    （ADR-0365）；``exit_code`` 只有真的跑完才有。
+    """
 
     execution_id: str
     command: str
-    status: Literal["running", "approval_pending"]
+    status: Literal["running", "approval_pending", "succeeded", "failed"]
     started_at: int
     last_line: str | None
+    exit_code: int | None
+    finished_at: int | None
 
 
 class BackgroundCommandsResponse(ActivityModel):
-    """這段對話還沒結束的背景指令（含它派的子代理開的）。"""
+    """這段對話還沒結束、或 10 分鐘內結束的背景指令（含它派的子代理開的）。"""
 
     commands: list[BackgroundCommand]

@@ -152,6 +152,7 @@ from src.services import (  # noqa: E402
 from src.services.audit_service import PolicyAuditService  # noqa: E402
 from src.services.auto_reviewer import unattended_breakers  # noqa: E402
 from src.services.autonomy import autonomy_service  # noqa: E402
+from src.services.command_notices import command_notices  # noqa: E402
 from src.services.identity_router import get_verified_identity  # noqa: E402
 from src.services.identity_service import identity_service  # noqa: E402
 from src.services.models import model_manager  # noqa: E402
@@ -674,6 +675,7 @@ def setup_test_environment(global_test_sandbox):
     autonomy_service.reload_all()
     destructive_ops.reload_all()
     running_commands.reload_all()  # 叫停的紀錄與「還原中」（ADR-0363）
+    command_notices.reset_for_test()  # 背景指令結束的通知（ADR-0365）
 
     # 5. 還原依賴覆寫狀態，防止 Mock 洩漏且不影響其他隔離 Mock (SSOT)
     app.dependency_overrides.clear()

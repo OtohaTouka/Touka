@@ -13,9 +13,13 @@ import { subagentCallIds } from './SubagentCard';
 /** 收成一行時摘要最多列幾個工具名稱。 */
 const MAX_SUMMARY_TOOLS = 5;
 
-/** 還在等人：等核准的卡片（還沒決定）或等填寫的表單。收起來時照樣露在外面。 */
+/** 還在等人：等核准的卡片（還沒決定）或等填寫的表單；重開結束的（notRun）不算。收起來時照樣露在外面。 */
 function waitingForPerson(step: ToolStep): boolean {
-  return step.status === 'awaiting_approval' && (!!step.interaction || (!!step.approval && !step.approval.decision));
+  return (
+    step.status === 'awaiting_approval' &&
+    step.notRun !== true &&
+    (!!step.interaction || (!!step.approval && !step.approval.decision))
+  );
 }
 
 /** 沒有執行：被擋下（沒有開始事件的失敗結果），或核准卡被拒絕、逾時。 */
@@ -26,6 +30,7 @@ function neverRan(step: ToolStep): boolean {
 interface GroupCounts {
   failed: number;
   notRun: number;
+  unknown: number;
   running: number;
   awaiting: number;
   form: number;
@@ -33,12 +38,14 @@ interface GroupCounts {
 
 /** `subagentBusy`：派出的子代理還在跑（背景派出的那一步早就回成功了，chat-readability A2 PR B）。 */
 function countSteps(steps: readonly ToolStep[], subagentBusy: (step: ToolStep) => boolean): GroupCounts {
-  const counts: GroupCounts = { failed: 0, notRun: 0, running: 0, awaiting: 0, form: 0 };
+  const counts: GroupCounts = { failed: 0, notRun: 0, unknown: 0, running: 0, awaiting: 0, form: 0 };
   for (const step of steps) {
-    if (step.status === 'awaiting_approval') {
+    if (step.notRun === true) counts.notRun += 1; // 核准卡隨 Touka 重開結束（ADR-0364）
+    else if (step.status === 'awaiting_approval') {
       if (step.interaction) counts.form += 1;
       else counts.awaiting += 1;
-    } else if (step.status === 'running' || subagentBusy(step)) counts.running += 1;
+    } else if (step.resultUnknown === true) counts.unknown += 1;
+    else if (step.status === 'running' || subagentBusy(step)) counts.running += 1;
     else if (neverRan(step)) counts.notRun += 1;
     else if (step.status === 'error') counts.failed += 1;
   }
@@ -70,6 +77,7 @@ export function ToolGroupRow({ steps, notes }: ToolGroupRowProps) {
   const counted = ([
     ['failed', counts.failed],
     ['not_run', counts.notRun],
+    ['unknown', counts.unknown],
     ['running', counts.running],
     ['awaiting', counts.awaiting],
     ['form', counts.form],

@@ -78,7 +78,7 @@ def test_adapters_contain_no_loop_logic(adapter_file: str):
 @pytest.mark.parametrize("explicit_ui", [True, False])
 @pytest.mark.parametrize("ingress", ["direct", "converted"])
 @pytest.mark.asyncio
-async def test_true_react_failure_reaches_ui_terminal_without_partial_save(
+async def test_true_react_failure_reaches_ui_terminal_without_trim(
     tmp_path, monkeypatch, failure, explicit_ui, ingress
 ):
     monkeypatch.setattr(async_db, "get_db_path", lambda: tmp_path / "react.db")
@@ -171,22 +171,28 @@ async def test_true_react_failure_reaches_ui_terminal_without_partial_save(
     if explicit_ui:
         terminal = next(event for event in events if event.get("type") == "touka_stream_terminal")
         assert terminal["generation"] == ("error" if failure == "round_error" else "cancelled")
-        # 模型失敗：基底驗過、後端沒寫，畫面自己存（ADR-0231 決定 6）；按停止照舊回不確定
+        # 模型失敗：基底驗過，後端存失敗那則（ADR-0364 修訂 ADR-0231 決定 6）；
+        # 按停止照舊回不確定、什麼都沒寫
+        after = await async_db.session_service.read_persistence_snapshot("react", owner)
         if failure == "round_error":
-            assert terminal["persistence"] == {"status": "skipped", "reason": "generation_failed"}
+            assert terminal["persistence"]["status"] == "saved"
+            assert after.revision == terminal["persistence"]["revision"]
+            node = after.session["messages"]["messages"]["assistant"]
+            assert node["generationFailed"] is True
+            assert "synthetic-private" not in json.dumps(node)
+            save.assert_awaited_once()
         else:
             assert terminal["persistence"]["status"] == "unknown"
+            assert after.revision == snapshot.revision
+            save.assert_not_awaited()
         assert "synthetic-private" not in "".join(chunks)
-        assert (
-            await async_db.session_service.read_persistence_snapshot("react", owner)
-        ).revision == snapshot.revision
     else:
         assert not any(event.get("type") == "touka_stream_terminal" for event in events)
         assert "data: [DONE]\n\n" in chunks
         assert (
             "synthetic-private upstream error" if failure == "round_error" else "已由使用者中斷"
         ) in "".join(chunks)
-    save.assert_not_awaited()
+        save.assert_not_awaited()
     trim.assert_not_awaited()
     adapter.close.assert_awaited_once()
     if ingress == "converted":
