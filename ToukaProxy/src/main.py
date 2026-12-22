@@ -142,6 +142,7 @@ from .services.step_up_reset_service import apply_step_up_reset_requests
 from .services.subagent_outputs import prune_expired_outputs
 from .services.subagent_results import prune_expired_results
 from .services.subagent_runs import prune_expired_runs
+from .services.turn_checkpoints import merge_interrupted_turns
 from .services.zone_file_response import zone_file_response
 from .tools.builtin import builtin_tools_schema, tool_registry
 from .utils.async_db import init_db_async, session_service
@@ -577,6 +578,8 @@ async def _lifespan_runtime(
     spawn_logged(initialize_and_verify_models(), name="initialize_and_verify_models")
     await init_db_async()
     await session_service.recover_pending_restore()
+    # ADR-0364：上次重開時沒做完的一輪接回對話；開始服務之前做，不會和請求競爭、不丟例外
+    await merge_interrupted_turns()
     # ADR-0343：任務清單要查對話，所以排在資料庫準備好之後（綁家一次、清孤兒每次；錯誤只記 log）
     await prepare_conversation_boards()
     resource_manager.bind_ui_conversation_reader(session_service)

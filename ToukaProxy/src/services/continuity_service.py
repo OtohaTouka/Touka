@@ -57,6 +57,7 @@ from src.services.subagent_registry import (
     FINISHED_KEEP_SECONDS,
     subagent_registry,
 )
+from src.services.turn_checkpoints import interrupted_turn
 from src.utils.async_db import session_service
 from src.utils.continuity_events_db import read_snapshot
 from src.utils.history_manager import TreeMessageManager
@@ -205,6 +206,13 @@ NONE_RECORDED = "none recorded"
 TIMELINE_UNAVAILABLE = "unavailable (the activity record could not be read)"
 # 來源標示（伺服器時鐘那個在 continuity_lines）
 SERVER_MEMORY = "(server memory)"
+# 上一輪被 Touka 重開打斷（ADR-0364）：只在這段對話的下一輪說一次
+INTERRUPTED_TURN_LINE = (
+    "- Previous turn here was cut off by a Touka restart: {done} tool step(s) finished; "
+    "{unknown} step(s) have unknown results (they may or may not have run: check before redoing "
+    "them); background commands, sub-agents and approval cards from that turn ended with the "
+    "restart. " + SERVER_MEMORY
+)
 ACTIVITY_RECORD = "(activity record)"
 MISSION_BOARD = "(mission board)"
 _END_REASONS = frozenset(get_args(HeartbeatEnd))
@@ -324,6 +332,24 @@ async def _previous_turn_line(
                 note = f" {CONVERSATION_RECORD_TIME_NOTE}"
     text = UNKNOWN_PREVIOUS if seconds is None else format_elapsed(seconds) + note
     return f"- {PREVIOUS_TURN_LABEL}: {text}"
+
+
+async def _interrupted_lines(session_id: str | None, *, sns: bool) -> list[str]:
+    """上一輪被 Touka 重開打斷：拿掉最後那則 user 之後，最後一則就是被打斷的那則才說."""
+    turn = None if sns or not session_id else interrupted_turn(session_id)
+    if turn is None:
+        return []
+    try:
+        session = await session_service.get_session_by_id(session_id)
+    except Exception:
+        logger.exception("continuity: reading session %s failed", session_id)
+        return []
+    linear = TreeMessageManager.get_linear_path((session or {}).get("messages") or {})
+    if linear and linear[-1].get("role") == "user":
+        linear = linear[:-1]
+    if not linear or linear[-1].get("id") != turn.assistant_node_id:
+        return []
+    return [INTERRUPTED_TURN_LINE.format(done=turn.steps_done, unknown=turn.steps_unknown)]
 
 
 def _earlier_turns_line(timeline: TimelineSnapshot | None) -> str | None:
@@ -697,6 +723,7 @@ async def build_continuity_block(
             lines.append(f"- {HEARTBEAT_SCOPE_SOUL}")
         else:
             lines.append(await _previous_turn_line(soul, session_id, now_s, timeline))
+            lines.extend(await _interrupted_lines(session_id, sns=sns))
             earlier = _earlier_turns_line(timeline)
             if earlier is not None:
                 lines.append(earlier)

@@ -92,6 +92,26 @@ describe("useSystemMonitoring", () => {
     expect(result.current.memStats).toEqual({ memory_load: 3, status: "Connected" });
   });
 
+  // ADR-0364：網頁那一輪（kind=turn）沒有「重新觸發」，A2 才顯示；現在不交給心跳的通知
+  it("keeps interrupted web turns out of the heartbeat notice", async () => {
+    const mockFetch = connections.fetchTouka as any;
+    const heartbeat = { kind: "heartbeat", session_id: "h1", agent: "Alice", total: 2 };
+    const bodies: Record<string, unknown> = {
+      "/v1/stats": {
+        interrupted_runs: [heartbeat, { kind: "turn", session_id: "t1", agent: "Alice" }, { session_id: "old" }],
+      },
+    };
+    mockFetch.mockImplementation(async (_url: string, path: string) => ({
+      ok: true,
+      json: async () => bodies[path] ?? {},
+    }));
+
+    const { result } = renderHook(() => useSystemMonitoring(true));
+    await act(async () => {});
+
+    expect(result.current.interruptedRuns).toEqual([heartbeat, { session_id: "old" }]);
+  });
+
   it("should clear interval on unmount or deactivation", () => {
     const clearIntervalSpy = vi.spyOn(global, "clearInterval");
     const { unmount } = renderHook(() => useSystemMonitoring(true));

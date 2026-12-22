@@ -1115,6 +1115,42 @@ describe('R2 controlled session writes', () => {
     expect(result.current.getPersistence('s1')).toMatchObject({ status: 'failed' });
     expect(vi.mocked(toast.error)).toHaveBeenCalledTimes(1);
   });
+  // ADR-0364：模型失敗時後端已存失敗那則的文字版，畫面在那個版本上補存富版（帶前端才有的失敗原因）
+  it('a failed generation the backend already saved gets its rich turn saved over the text revision', async () => {
+    const { result } = await mount();
+    act(() => result.current.setSessions([sess({ revision: 'user' })]));
+    const token = result.current.beginProducer('s1')!;
+    const failed = { messages: { a: { content: 'part', generationFailed: true } }, currentId: 'a' };
+    fetchToukaMock.mockResolvedValue(saved('full'));
+    await act(async () => { await result.current.completeProducer(token, current => ({ ...current, messages: failed }),
+      { status: 'saved', representation: 'text', revision: 'text' }, 'error'); });
+    expect(fetchToukaMock).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(fetchToukaMock.mock.calls[0][2]!.body as string)).toMatchObject({ revision: 'text', messages: failed });
+    expect(result.current.getPersistence('s1')).toMatchObject({ status: 'saved', representation: 'full' });
+    expect(vi.mocked(toast.error)).not.toHaveBeenCalled();
+    expect(result.current.beginProducer('s1')).not.toBeNull();
+  });
+  it.each([['text', true], ['someone-else', false]] as const)(
+    'a refused rich save over a backend-saved failed turn compares the stored revision (%s → retry %s)', async (stored, retry) => {
+      const { result } = await mount();
+      act(() => result.current.setSessions([sess({ revision: 'user' })]));
+      const token = result.current.beginProducer('s1')!;
+      const textOnly = { id: 'a', role: 'assistant', content: 'part', parentId: null, childrenIds: [], generationFailed: true };
+      const failed = { messages: { a: { ...textOnly, steps: ['rich'] } }, currentId: 'a' };
+      // 存檔裡是後端存的文字版（沒有富版的欄位），和畫面不同
+      const snapshot = okJson({ exists: true, revision: stored, session: { id: 's1', title: 't',
+        messages: { messages: { a: textOnly }, currentId: 'a' },
+        updatedAt: 1, is_home: false, home_for_agent: null, agent_id: null, project_id: null, auth_level: 'Manual',
+        active_mcp_servers: [], active_skills: [], context_summary: null, last_activity_at: 1 } });
+      fetchToukaMock.mockImplementation(async (_scope, path, options) => options?.method === 'POST'
+        ? okJson({ status: 'success', session_id: 's1', persistence: { status: 'failed', error_code: ERRORS.SESSION_SAVE_FAILED.id } })
+        : String(path).includes('snapshot=true') ? snapshot : okJson([]));
+      await act(async () => { await result.current.completeProducer(token, current => ({ ...current, messages: failed }),
+        { status: 'saved', representation: 'text', revision: 'text' }, 'error'); });
+      expect(result.current.getPersistence('s1')).toMatchObject({ status: 'failed' });
+      await act(async () => { await result.current.recheckSession('s1'); });
+      expect(result.current.canRetrySave('s1')).toBe(retry);
+    });
   it.each(['completed', 'cancelled'] as const)('generation_failed only saves with an error generation (%s does not)', async generation => {
     const { result } = await mount();
     const token = result.current.beginProducer('s1')!;
