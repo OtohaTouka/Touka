@@ -283,6 +283,7 @@ def _read_settings(file: Path) -> object:
     配對；一直讀不懂的，小幫手自己也讀不懂，當成沒有。
     """
     problem: Exception | None = None
+    missing = 0
     for attempt in range(_READ_TRIES):
         if attempt:
             time.sleep(_RETRY_SECONDS)
@@ -295,7 +296,10 @@ def _read_settings(file: Path) -> object:
                 problem = exc
                 break
         else:
-            return {}
+            # 換檔的那一瞬間兩個都看不到：再看一次才當成沒有
+            missing += 1
+            if missing > 1:
+                return {}
     if isinstance(problem, OSError):
         msg = (
             f"讀不到設定檔 {file}（{problem}），可能被防毒或備份程式占住。配對沒有動，"

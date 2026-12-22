@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({
   sessions: [] as Session[], save: vi.fn(), wire: vi.fn(), fetch: vi.fn(),
   register: vi.fn(), complete: vi.fn(), begin: vi.fn(), prepare: vi.fn(), resume: vi.fn(),
   scope: { proxyOrigin: 'http://x', authenticatedPrincipalId: 'a', authEpoch: 1 },
+  known: { status: 'unknown', error_code: 1307 } as Record<string, unknown>,
 }));
 vi.mock('../SessionListProvider', () => ({ useSessionList: () => ({
   sessions: h.sessions,
@@ -26,7 +27,7 @@ vi.mock('../SessionListProvider', () => ({ useSessionList: () => ({
     return h.save(first);
   },
   beginProducer: h.begin, completeProducer: h.complete, prepareResume: h.prepare, scopeKey: 'scope-a',
-  getPersistence: () => ({ status: 'unknown', error_code: 1307 }),
+  getPersistence: () => h.known,
 }) }));
 vi.mock('../DebugProvider', () => ({ useDebug: () => ({ registerSimHandlers: h.register }) }));
 vi.mock('../../connections', () => ({
@@ -36,7 +37,7 @@ vi.mock('../../connections', () => ({
 vi.mock('@/hooks/useArtifacts', () => ({ useArtifacts: { getState: () => ({}) } }));
 vi.mock('@/lib/error_handler', () => ({ logSSOTError: vi.fn(), errorMsg: (code: string) => code, getErrorCode: () => undefined,
   getResponseErrorCode: async (res: { errorCode?: string }) => res.errorCode }));
-vi.mock('sonner', () => ({ toast: { error: vi.fn() } }));
+vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 
 import { toast } from 'sonner';
 import { StreamRegistryProvider, useStreamRegistry } from '../StreamRegistryProvider';
@@ -50,6 +51,7 @@ const wrapper = ({ children }: { children: React.ReactNode }) => <StreamRegistry
 describe('actual registry user-turn persistence barrier', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    h.known = { status: 'unknown', error_code: 1307 };
     h.sessions = [{ id: 's1', title: 'title', messages: [], updatedAt: 1 }];
     h.fetch.mockResolvedValue({ ok: true, json: async () => ({ streams: [] }) });
     h.wire.mockResolvedValue(undefined);
@@ -366,38 +368,54 @@ describe('actual registry user-turn persistence barrier', () => {
     const NOT_SENT = /^停止沒有送到/;
     const ok = { ok: true, status: 200, json: async () => ({ status: 'success' }) };
     const failed = { ok: false, status: 500, json: async () => ({}) };
+    const notFound = { ...failed, status: 404 };
+    type Turn = { user: string; assistant: string };
+    const other: Turn = { user: 'x', assistant: 'y' };
+    /** 依序讀到的登記；函式收到這一輪的座標。 */
     const reads = (...states: unknown[]) => {
       let next = 0;
-      return () => ({ ok: true, status: 200, json: async () => ({ state: states[Math.min(next++, states.length - 1)] }) });
+      return (turn: Turn) => {
+        const state = states[Math.min(next++, states.length - 1)];
+        return { ok: true, status: 200, json: async () => ({ state: typeof state === 'function' ? state(turn) : state }) };
+      };
     };
-    const running = (assistant: string, user: string) => ({ session_id: 's1', stream_id: 'other', status: 'active', last_seq: 0,
-      started_at: 1, terminal: null, started: { type: 'touka_stream_started', session_id: 's1', stream_id: 'other',
+    const stream = (status: string, { user, assistant }: Turn) => ({ session_id: 's1', stream_id: 'found', status, last_seq: 0,
+      started_at: 1, terminal: null, started: { type: 'touka_stream_started', session_id: 's1', stream_id: 'found',
         user_parent_id: user, assistant_node_id: assistant } });
     /** 送一則、按停止；`known` 是這一頁已經收到開始座標。回停止之後說了什麼。 */
-    async function stop(known: boolean, answers: { state?: () => unknown; stop: (path: string) => unknown }) {
+    let registry: ReturnType<typeof useStreamRegistry>;
+    type Answers = { state?: (turn: Turn) => unknown; stop: (path: string, signal: AbortSignal) => unknown };
+    async function stop(known: boolean, answers: Answers) {
       const { result } = renderHook(() => useStreamRegistry(), { wrapper });
       await act(async () => { await result.current.startStream(params()); });
       const state = result.current.getStream('s1')!;
+      const turn = { user: state.tree.messages[state.assistantMsgId].parentId!, assistant: state.assistantMsgId };
       if (known) act(() => { h.wire.mock.calls[0][5]({ type: 'touka_stream_started', session_id: 's1', stream_id: 'stream',
-        user_parent_id: state.tree.messages[state.assistantMsgId].parentId, assistant_node_id: state.assistantMsgId }); });
-      h.fetch.mockClear().mockImplementation(async (_origin: string, path: string) =>
-        path.endsWith('/stream/state') ? answers.state!() : answers.stop(path));
+        user_parent_id: turn.user, assistant_node_id: turn.assistant }); });
+      h.fetch.mockClear().mockImplementation(async (_origin: string, path: string, options: { signal: AbortSignal }) =>
+        path.endsWith('/stream/state') ? answers.state!(turn) : answers.stop(path, options.signal));
       await act(async () => { result.current.stopStream('s1'); });
       // 不管有沒有送到，畫面都先停下來
       expect(result.current.activeCount).toBe(0);
+      registry = result.current;
       return vi.mocked(toast.error).mock.calls;
     }
     const offline = () => { throw new TypeError('Failed to fetch'); };
-    it.each<[string, boolean, Parameters<typeof stop>[1]]>([
+    const clickAgain = () => act(async () => {
+      (vi.mocked(toast.error).mock.lastCall![1]!.action as unknown as { onClick: () => void }).onClick();
+    });
+    it.each<[string, boolean, Answers]>([
       ['the network is down', true, { stop: offline }],
       ['the server answers with an error', true, { stop: () => failed }],
-      ['something that is not Touka answers 404', true, { stop: () => ({ ...failed, status: 404 }) }],
+      ['something that is not Touka answers 404', true, { stop: () => notFound }],
       ['nothing had started and the network is down', false, { state: offline, stop: offline }],
       ['nothing had started and the server answers with an error', false, { state: reads(null), stop: () => failed }],
       ['the state cannot be understood', false, { state: reads({ odd: true }), stop: () => ok }],
       ['the state cannot be understood after the server says something is running', false,
-        { state: reads(null, { odd: true }), stop: () => ({ ...failed, status: 404 }) }],
-      ['another turn is running, so nothing was sent', false, { state: reads(running('x', 'y')), stop: () => ok }],
+        { state: reads(null, { odd: true }), stop: () => notFound }],
+      ['another turn is running, so nothing was sent', false, { state: reads(stream('active', other)), stop: () => ok }],
+      ['something that is not Touka answers 404 to everything', false, { state: () => notFound, stop: () => notFound }],
+      ['only the turn before this one is known to be over', false, { state: reads(stream('done', other)), stop: () => notFound }],
     ])('says so when %s', async (_case, known, answers) => {
       const said = await stop(known, answers);
       expect(said).toHaveLength(1);
@@ -405,13 +423,47 @@ describe('actual registry user-turn persistence barrier', () => {
       // 要人看到：不會自己消失
       expect(said[0][1]).toMatchObject({ duration: Infinity, closeButton: true });
     });
-    it.each<[string, boolean, Parameters<typeof stop>[1]]>([
+    it('says so when nothing answers at all', async () => {
+      const limit = new AbortController();
+      const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(limit.signal);
+      try {
+        const said = await stop(true, { stop: (_path, signal) => new Promise((_done, fail) => {
+          signal.addEventListener('abort', () => fail(new DOMException('timed out', 'TimeoutError')));
+        }) });
+        expect(said).toHaveLength(0);
+        await act(async () => { limit.abort(); });
+        expect(said).toHaveLength(1);
+        expect(timeout).toHaveBeenCalledWith(15_000);
+      } finally { timeout.mockRestore(); }
+    });
+    it('the button sends the stop again until it arrives', async () => {
+      const answers = { stop: vi.fn<Answers['stop']>(() => failed) };
+      const said = await stop(true, answers);
+      await clickAgain();
+      expect(said).toHaveLength(2);
+      expect(toast.success).not.toHaveBeenCalled();
+      answers.stop.mockReturnValue(ok);
+      await clickAgain();
+      expect(said).toHaveLength(2);
+      expect(toast.success).toHaveBeenCalledTimes(1);
+      expect(answers.stop.mock.calls.map(([path]) => path)).toEqual(Array(3).fill('/v1/ui/sessions/s1/stop?stream_id=stream'));
+    });
+    it('the button of an old notice never stops a newer turn', async () => {
+      const answers = { state: reads(null), stop: vi.fn<Answers['stop']>(() => failed) };
+      await stop(false, answers);
+      h.known = { status: 'saved', representation: 'full', revision: 'r2' }; // 人核對過保存結果了
+      await act(async () => { expect(await registry.startStream(params())).toBe(true); });
+      await clickAgain();
+      expect(answers.stop).toHaveBeenCalledTimes(1);
+    });
+    it.each<[string, boolean, Answers]>([
       ['it arrived', true, { stop: () => ok }],
       ['it arrived before anything had started', false, { state: reads(null), stop: () => ok }],
-      ['this turn was already over and another one runs', true, { stop: () => ({ ...failed, status: 404, errorCode: 'STREAM_NOT_FOUND' }) }],
-      ['this turn ended between reading and stopping', false, { state: reads(null, null), stop: () => ({ ...failed, status: 404 }) }],
+      ['this turn was already over and another one runs', true, { stop: () => ({ ...notFound, errorCode: 'STREAM_NOT_FOUND' }) }],
+      ['this turn ended between reading and stopping', false, { state: reads(null, (turn: Turn) => stream('done', turn)), stop: () => notFound }],
     ])('says nothing when %s', async (_case, known, answers) => {
       expect(await stop(known, answers)).toHaveLength(0);
+      expect(toast.success).not.toHaveBeenCalled();
     });
     it('says nothing about an account that is no longer signed in here', async () => {
       const scope = h.scope;

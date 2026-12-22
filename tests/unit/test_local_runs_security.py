@@ -611,6 +611,22 @@ async def test_the_hidden_front_never_ends_inside_a_marker(into: int) -> None:
     assert seen.text == "<redacted>\n" + after.decode()
 
 
+@pytest.mark.parametrize("kind", _KINDS)
+async def test_a_long_key_at_the_very_end_does_not_look_like_nothing(kind: str) -> None:
+    """只印了一把很長的私鑰：看得出有東西被遮掉，不能像沒有輸出."""
+    output = _key(kind, 1_500).encode()
+    seen, _shown, _bridge = await _latest(output)
+    assert seen.text == "<redacted>\n"
+    runs, run, _bridge, _shown = _alone(output)
+    pages, start, later = [], 0, True
+    while later:
+        part = await runs.page(run, start, seconds=0)
+        assert not isinstance(part, LocalJobResult)
+        pages, start, later = [*pages, part.text], part.last.next, part.later
+    assert pages == [PRIVATE_KEY_TO_END] * (len(pages) - 1) + ["<redacted>\n"]
+    assert len(pages) > 2
+
+
 async def test_a_short_key_on_one_line_at_the_very_end() -> None:
     """整把都在最後一行、沒有換行：扣著的那一段也要遮."""
     line = b"before\n-----BEGIN PRIVATE KEY-----\\nBODY00001"

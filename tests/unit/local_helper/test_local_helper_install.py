@@ -318,17 +318,24 @@ def _held(monkeypatch: pytest.MonkeyPatch, times: int, error: Exception) -> list
     return waits
 
 
-@pytest.mark.parametrize("error", [PermissionError(13, "in use"), ValueError("half written")])
+@pytest.mark.parametrize(
+    ("times", "error"),
+    [
+        (3, PermissionError(13, "in use")),
+        (3, ValueError("half written")),
+        (1, FileNotFoundError(2, "between the two names")),
+    ],
+)
 def test_a_settings_file_that_is_busy_for_a_moment_keeps_the_pairing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: Exception
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, times: int, error: Exception
 ) -> None:
     """防毒掃一下，或小幫手正好在換檔：等一下再讀，不拿空的去蓋。"""
     file = tmp_path / "settings.json"
     save_settings(file, Settings(port=8123, token="t" * 43, touka_folder="D:\\Old"))
     with monkeypatch.context() as patch:
-        waits = _held(patch, 3, error)
+        waits = _held(patch, times, error)
         installer.update_settings(file, "D:\\Touka")
-    assert len(waits) == 3
+    assert len(waits) == times
     assert load_settings(file) == Settings(port=8123, token="t" * 43, touka_folder="D:\\Touka")
 
 

@@ -145,8 +145,9 @@ def _read_on(data: bytes, inside: str) -> int:
 
 
 def _covered(data: bytes, inside: str) -> str:
-    """遮掉像金鑰的字."""
-    return redact_secrets_from_content(_text(cover_private_keys(data, inside)[0]))[0]
+    """遮掉像金鑰的字；從一把私鑰裡面開始的也寫一次 ``<redacted>``，看得出前面有東西."""
+    hidden = "<redacted>" if inside and data else ""
+    return hidden + redact_secrets_from_content(_text(cover_private_keys(data, inside)[0]))[0]
 
 
 def _redacted(data: bytes, inside: str) -> str:
@@ -328,6 +329,8 @@ class LocalRuns:
             front = kept[: half_key_mark(kept[:_MARGIN_BYTES])]
             all_key = 0 <= _open_key(whole, inside) < len(front)
             text = PRIVATE_KEY_TO_END if all_key else text[len(_covered(front, inside)) :]
+            if not all_key and cover_private_keys(front, inside)[1]:
+                text = "<redacted>" + text  # 停在一把私鑰裡：別讓後面只剩空白，看起來像沒有輸出
         read_to = _read_on(kept, inside) if part.running else len(kept)
         last = replace(part, next=position - len(kept) + read_to)
         _remember(run, last.next, kept[:read_to], inside)
