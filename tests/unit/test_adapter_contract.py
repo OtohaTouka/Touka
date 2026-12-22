@@ -3,25 +3,33 @@
 本套件＝Protocol 語意的 SSOT：每個 adapter 都必須通過同一組義務。E1 掛上
 OpenAIAdapter；E3 補 ClaudeAdapter 專屬義務（雙 egress、斷點輪替、ingress
 對映實名）；ADR-0157 補三家 Honesty Guard（K2 推廣）＋gemini thought 分頻
-（K3）。keepalive 已升核心（K1）＝tests/proxy/test_core_keepalive.py。核心
+（K3）；ADR-0368 補四家 `clear_old_tool_results`（換成那句話、
+配對編號不動、清過不再清）。keepalive 已升核心（K1）＝tests/proxy/test_core_keepalive.py。核心
 行為（迴圈/中斷/保險絲/SSE 時序）由特徵化 golden 套件把關，此處專測 adapter
 的 wire 職責（request 整備/回合解析/歷史寫回/終端包裝）。
 """
 
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
-from src.handlers.adapters.base import ToolCall, ToolResult, Turn
+from src.adapters.schemas import OpenAIChatRequest, OpenAIMessage
+from src.handlers.adapters.base import ResultSlots, ToolCall, ToolResult, Turn
 from src.handlers.adapters.claude_adapter import ClaudeAdapter
 from src.handlers.adapters.gemini_adapter import GeminiAdapter
 from src.handlers.adapters.openai_adapter import OpenAIAdapter
+from src.handlers.adapters.responses_adapter import ResponsesAdapter
 from src.handlers.adapters.sampling import SAMPLING_PARAM_NAMES
+from src.services.command_notices import attach_notices
+from src.services.context_room import CLEARED_RESULT_NOTE
 from src.services.guard_service import guard_service
-from src.services.prompt_blocks import build_degraded_note
+from src.services.prompt_blocks import COMMAND_NOTICES, build_degraded_note, wrap_block
 from src.services.rhythm_service import WRAP_UP_NOTE
+from src.services.tool_images import ToolImage
 from src.utils.turn_notices import NOTICE_HONESTY, turn_notice_event
 
 
@@ -664,3 +672,115 @@ async def test_gemini_call_ids_differ_between_runs():
     ids = [call.id for call in (*first.tool_calls, *second.tool_calls)]
     assert len(set(ids)) == len(ids)
     assert all(call_id.startswith("gcall_") for call_id in ids)
+
+
+# ── clear_old_tool_results（ADR-0368）：四家同一組義務 ──────────────────────
+# 換成那句話、配對的編號與工具名不動、清過的不再清；只改這一輪送出去的那份。
+
+_BIG = "x" * 4_000  # 比 MIN_CLEARED_CHARS 長
+
+
+def _big_result(mark: str) -> ToolResult:
+    return ToolResult(f"c-{mark.lower()}", "read", f"{mark}\n{_BIG}")  # 編號裡不放記號
+
+
+async def _clearing_state(adapter: Any) -> Any:
+    if isinstance(adapter, ClaudeAdapter):
+        request = OpenAIChatRequest(model="claude-sonnet-5-5",
+                                    messages=[OpenAIMessage(role="user", content="看一下")])
+        return await adapter.prepare_request(request, {"anthropic_client": MagicMock()})
+    if isinstance(adapter, GeminiAdapter):
+        return SimpleNamespace(payload={"contents": []}, last_parts=[], results=ResultSlots())
+    if isinstance(adapter, OpenAIAdapter):
+        return SimpleNamespace(payload={"messages": []}, honesty_forced=False,
+                               results=ResultSlots())
+    return SimpleNamespace(kwargs={"input": []}, honesty_forced=False, results=ResultSlots())
+
+
+def _sent(adapter: Any, state: Any) -> Any:
+    if isinstance(adapter, ClaudeAdapter):
+        return state.kwargs["messages"]
+    if isinstance(adapter, GeminiAdapter):
+        return state.payload["contents"]
+    if isinstance(adapter, OpenAIAdapter):
+        return state.payload["messages"]
+    return state.kwargs["input"]
+
+
+_ALL_ADAPTERS = [ClaudeAdapter, OpenAIAdapter, GeminiAdapter, ResponsesAdapter]
+_ADAPTER_IDS = ["claude", "openai", "gemini", "responses"]
+
+
+@pytest.mark.parametrize("kind", _ALL_ADAPTERS, ids=_ADAPTER_IDS)
+async def test_clear_old_tool_results_swaps_old_results_for_the_note(kind: type):
+    adapter = kind()
+    state = await _clearing_state(adapter)
+    for mark in ("FIRST", "SECOND", "THIRD"):
+        await adapter.append_tool_results(state, [_big_result(mark)])
+    before = json.dumps(_sent(adapter, state), ensure_ascii=False)
+    ids = [key for key in ("tool_use_id", "tool_call_id", '"name"', "call_id")
+           if key in before]
+    assert adapter.clear_old_tool_results(state, 1) == 2
+    after = json.dumps(_sent(adapter, state), ensure_ascii=False)
+    assert "FIRST" not in after and "SECOND" not in after and "THIRD" in after
+    assert after.count(CLEARED_RESULT_NOTE) == 2
+    for key in ids:  # 配對的編號與工具名不動
+        assert before.count(key) == after.count(key)
+    assert len(state.results._puts) == 3  # 登記的個數＝結果的個數
+    if kind is ClaudeAdapter:
+        assert after.count("cache_control") <= 4
+        assert '"cache_control"' in json.dumps(_sent(adapter, state)[-1])
+
+
+@pytest.mark.parametrize("kind", _ALL_ADAPTERS, ids=_ADAPTER_IDS)
+async def test_clear_old_tool_results_again_touches_nothing_new(kind: type):
+    adapter = kind()
+    state = await _clearing_state(adapter)
+    for mark in ("FIRST", "SECOND"):
+        await adapter.append_tool_results(state, [_big_result(mark)])
+    assert adapter.clear_old_tool_results(state, 1) == 1
+    assert adapter.clear_old_tool_results(state, 1) == 0
+
+
+_NOTICE = wrap_block(COMMAND_NOTICES, "- exec-9: failed, exit code 1")
+
+
+@pytest.mark.parametrize("kind", _ALL_ADAPTERS, ids=_ADAPTER_IDS)
+@pytest.mark.parametrize("images", [0, 1], ids=["text", "image"])
+async def test_clearing_keeps_the_command_notice_after_the_result(kind: type, images: int):
+    """A5 的通知（取走就算看過）接在被清掉的結果後面：四家都換成那句話＋同一段通知（ADR-0368）."""
+    adapter = kind()
+    state = await _clearing_state(adapter)
+    shots = tuple(ToolImage("image/png", "AAAA") for _ in range(images))
+    noticed = ToolResult("c-first", "read", attach_notices(f"FIRST\n{_BIG}", _NOTICE), shots,
+                         notices=_NOTICE)
+    await adapter.append_tool_results(state, [noticed])
+    await adapter.append_tool_results(state, [_big_result("SECOND")])
+    assert adapter.clear_old_tool_results(state, 1) == 1
+    after = json.dumps(_sent(adapter, state), ensure_ascii=False)
+    kept = json.dumps(f"{CLEARED_RESULT_NOTE}\n\n{_NOTICE}", ensure_ascii=False)[1:-1]
+    assert "FIRST" not in after and kept in after and after.count("exec-9") == 1
+
+
+async def test_responses_clearing_keeps_the_image_list():
+    adapter = ResponsesAdapter()
+    state = await _clearing_state(adapter)
+    with_image = ToolResult("c-img", "read", _BIG, (ToolImage("image/png", "AAAA"),))
+    await adapter.append_tool_results(state, [with_image, _big_result("NEW")])
+    adapter.clear_old_tool_results(state, 1)
+    first = state.kwargs["input"][0]["output"]
+    assert first[0] == {"type": "input_text", "text": CLEARED_RESULT_NOTE}
+    assert first[1]["type"] == "input_image"  # 圖由 SentImages 管
+
+
+@pytest.mark.parametrize("kind", _ALL_ADAPTERS, ids=_ADAPTER_IDS)
+async def test_keeping_more_than_were_added_clears_nothing(kind: type):
+    """要留的比登記的多（例如 B4 換掉歷史後）：全部留著，不能被負數切片清掉最舊的."""
+    adapter = kind()
+    state = await _clearing_state(adapter)
+    for mark in ("FIRST", "SECOND", "THIRD"):
+        await adapter.append_tool_results(state, [_big_result(mark)])
+    before = json.dumps(_sent(adapter, state), ensure_ascii=False)
+    assert adapter.clear_old_tool_results(state, 5) == 0
+    assert json.dumps(_sent(adapter, state), ensure_ascii=False) == before
+    assert adapter.clear_old_tool_results(state, 1) == 2  # 之後照常清

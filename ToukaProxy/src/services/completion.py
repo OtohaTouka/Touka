@@ -87,6 +87,7 @@ _FAILURES: dict[str, tuple[str, str]] = {
     REASON_TIMEOUT: (TIMEOUT_EXCEEDED, "The call exceeded its total time budget."),
     REASON_UPSTREAM: (UPSTREAM_ERROR, "The provider request failed."),
     "max_tokens": (UPSTREAM_ERROR, "The output was truncated at max_tokens."),
+    "context_too_long": (UPSTREAM_ERROR, "The request did not fit in the model's context window."),
     "refusal": (UPSTREAM_ERROR, "The model refused to answer."),
     "safety": (UPSTREAM_ERROR, "The provider safety filter blocked the output."),
     REASON_UNKNOWN_STOP: (UPSTREAM_ERROR, "The provider returned an unrecognized stop reason."),

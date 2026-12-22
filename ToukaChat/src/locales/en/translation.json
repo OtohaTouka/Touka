@@ -1856,6 +1856,8 @@
       "presence_lapsed": "No activity for over an hour: now following the rules for when nobody is here (anything that needs your approval is skipped, with no approval card).",
       "presence_restored": "You're back: the rules for when you're here apply again.",
       "presence_rounds_exhausted": "No activity for over an hour and the {{rounds}} unattended rounds are used up; wrapping up.",
+      "context_trimmed_one": "Cleared {{count}} earlier tool result to make room; this turn goes on.",
+      "context_trimmed_other": "Cleared {{count}} earlier tool results to make room; this turn goes on.",
       "review_grant_quote": "Based on your words: \"{{quote}}\"",
       "review_grant_cut": "(continues)",
       "review_grant_open": "See the full quote or delete it",
@@ -1886,7 +1888,8 @@
         "overloaded": "This reply failed: the provider is busy right now.",
         "server_error": "This reply failed: something went wrong at the provider.",
         "model_not_found": "This reply failed: this model was not found. It may have been retired, or the name is wrong.",
-        "invalid_request": "This reply failed: the provider refused this request."
+        "invalid_request": "This reply failed: the provider refused this request.",
+        "context_too_long": "This reply failed: the content is more than the model can read at once."
       },
       "save_edit": "Save Edit",
       "copy": "Copy",

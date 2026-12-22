@@ -34,7 +34,8 @@ const TURN_NOTICE_KINDS = [
   'review_grant_revoked',
   'presence_lapsed',
   'presence_restored',
-  'presence_rounds_exhausted'
+  'presence_rounds_exhausted',
+  'context_trimmed'
 ] as const;
 
 /** 審查員改了授權清單（ADR-0357）：不是警告，另外顯示，也能展開。 */
@@ -61,8 +62,20 @@ export interface TurnNotice {
   params: Record<string, string | number>;
 }
 
-/** 有上限；滿了只有授權清單的變動還進得去，擠掉最舊的單一工具小提示、先擠計時（同後端 `add_notice`）。 */
+/** 後一則帶到目前為止的總數，蓋掉同種類的前一則（位置不變，滿了也照樣更新）：一輪只留一則（ADR-0368）。 */
+const REPLACED_NOTICE_KINDS = [
+  'context_trimmed'
+] as const;
+
+/**
+ * 有上限；滿了只有授權清單的變動還進得去，擠掉最舊的單一工具小提示、先擠計時（同後端 `add_notice`）。
+ * REPLACED_NOTICE_KINDS 的種類蓋掉同種類的前一則，不另加一則。
+ */
 export function addNotice(notices: TurnNotice[], notice: TurnNotice): TurnNotice[] {
+  const earlier = (REPLACED_NOTICE_KINDS as readonly string[]).includes(notice.kind)
+    ? notices.findIndex((kept) => kept.kind === notice.kind)
+    : -1;
+  if (earlier >= 0) return notices.map((kept, index) => (index === earlier ? notice : kept));
   if (notices.length < MAX_NOTICES_PER_NODE) return [...notices, notice];
   const timing = notices.findIndex((kept) => kept.kind === 'tool_finished');
   const spare = timing >= 0 ? timing : notices.findIndex((kept) => (PER_TOOL_NOTICE_KINDS as readonly string[]).includes(kept.kind));

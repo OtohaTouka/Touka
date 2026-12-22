@@ -1848,6 +1848,7 @@
       "presence_lapsed": "超過 1 小時沒有操作，改用沒人在場的規則：要人核准的動作不跳卡，直接不做。",
       "presence_restored": "你回來了，恢復有人在場的規則。",
       "presence_rounds_exhausted": "超過 1 小時沒有操作，沒人在場的 {{rounds}} 輪已用完，進行最後總結。",
+      "context_trimmed": "已清掉較早的 {{count}} 個工具結果，騰出空間讓這一輪繼續做。",
       "review_grant_quote": "依據的原話：「{{quote}}」",
       "review_grant_cut": "（後面還有）",
       "review_grant_open": "看完整原話或刪除",
@@ -1878,7 +1879,8 @@
         "overloaded": "這一輪回覆失敗：廠商目前很忙。",
         "server_error": "這一輪回覆失敗：廠商那邊出錯了。",
         "model_not_found": "這一輪回覆失敗：找不到這個模型，可能已下架或名稱不對。",
-        "invalid_request": "這一輪回覆失敗：廠商拒絕了這次請求。"
+        "invalid_request": "這一輪回覆失敗：廠商拒絕了這次請求。",
+        "context_too_long": "這一輪回覆失敗：內容超過模型能讀的範圍。"
       },
       "save_edit": "儲存修改",
       "copy": "複製",

@@ -18,7 +18,7 @@ from memory_server.utils.zone_paths import Anchor, agent_root
 from src.adapters.schemas import OpenAIChatRequest, OpenAIMessage
 from src.handlers import react_core
 from src.handlers.adapters import retry
-from src.handlers.adapters.base import RoundError, ToolResult
+from src.handlers.adapters.base import ResultSlots, RoundError, ToolResult
 from src.handlers.adapters.claude_adapter import ClaudeAdapter
 from src.handlers.adapters.gemini_adapter import GeminiAdapter
 from src.handlers.adapters.openai_adapter import OpenAIAdapter
@@ -290,7 +290,7 @@ async def test_claude_puts_the_image_in_the_tool_result():
 
 async def test_gemini_puts_the_image_in_the_function_response():
     adapter = GeminiAdapter()
-    state = SimpleNamespace(payload={"contents": []}, last_parts=[])
+    state = SimpleNamespace(payload={"contents": []}, last_parts=[], results=ResultSlots())
     sent = await adapter.append_tool_results(state, RESULTS)
     part = {"inlineData": {"mimeType": "image/png", "data": SHOT.data}}
     answers = state.payload["contents"][-1]["parts"]
@@ -304,7 +304,7 @@ async def test_gemini_puts_the_image_in_the_function_response():
 
 async def test_chat_puts_the_image_in_one_user_message_after_all_tool_messages():
     adapter = OpenAIAdapter()
-    state = SimpleNamespace(payload={"messages": []}, honesty_forced=False)
+    state = SimpleNamespace(payload={"messages": []}, honesty_forced=False, results=ResultSlots())
     sent = await adapter.append_tool_results(state, RESULTS)
     *tools, shown = state.payload["messages"]
     assert [(m["role"], m["tool_call_id"], m["content"]) for m in tools] == [
@@ -322,7 +322,7 @@ async def test_chat_puts_the_image_in_one_user_message_after_all_tool_messages()
 
 async def test_responses_puts_the_image_in_the_function_output():
     adapter = ResponsesAdapter()
-    state = SimpleNamespace(kwargs={"input": []}, honesty_forced=False)
+    state = SimpleNamespace(kwargs={"input": []}, honesty_forced=False, results=ResultSlots())
     sent = await adapter.append_tool_results(state, RESULTS)
     picture = {"type": "input_image", "image_url": f"data:image/png;base64,{SHOT.data}"}
     one, two = state.kwargs["input"]

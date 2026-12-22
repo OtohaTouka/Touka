@@ -147,6 +147,16 @@ class SentImages:
         """廠商拒絕這一輪，會不會是圖的問題：圖壞掉、像素太大、模型其實看不到."""
         return bool(self._sent) and error_type in _IMAGE_REFUSALS
 
+    def has_any(self) -> bool:
+        """請求裡現在還有沒有圖."""
+        return bool(self._sent)
+
+    def drop_all(self) -> None:
+        """內容太長（ADR-0368）：全部換成一句話；是空間問題，不算拒絕，之後的工具照樣收圖."""
+        sent, self._sent = self._sent, []
+        for image in sent:
+            image.replace(OLD_IMAGE_NOTE)
+
     def take_out(self) -> None:
         """廠商不收：全部換成一句話，請求可以再送一次；第二次起，這則回覆不再給圖."""
         sent, self._sent = self._sent, []

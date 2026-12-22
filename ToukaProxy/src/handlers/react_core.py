@@ -29,6 +29,7 @@ from src.models.session_persistence import UiGenerationStopped
 from src.services import tool_errors
 from src.services.autonomy import autonomy_service
 from src.services.context_breakdown import compute_context_breakdown
+from src.services.context_room import ContextRoom
 from src.services.dev_channel_failures import record_tool_outcomes
 from src.services.guard_service import guard_service
 from src.services.hooks.lifecycle import notify_stop_failure
@@ -38,8 +39,10 @@ from src.services.interjection_queue import (
     interjection_queue,
     round_interrupted_by_user_event,
 )
+from src.services.models.context_window_registry import get_context_window
 from src.services.models.model_rules import rules_for
 from src.services.permission_service import permission_service
+from src.services.project_rules_context import forget_shown_rules
 from src.services.rhythm_service import HEADLESS_FALLBACK_ROUNDS, rhythm_service
 from src.services.stream_buffer_service import stream_buffer_service
 from src.services.telemetry import (
@@ -62,6 +65,8 @@ from src.utils.time_utils import get_current_epoch
 from src.utils.tool_events import ToolCallEvent, stamp_finished_at
 from src.utils.tool_usage import ToolUsage, executed_tools
 from src.utils.turn_notices import (
+    CONTEXT_TRIMMED_TEXT,
+    NOTICE_CONTEXT_TRIMMED,
     NOTICE_COST_EXHAUSTED,
     NOTICE_INTERRUPTED,
     NOTICE_MEMORY_HALLUCINATION,
@@ -145,12 +150,13 @@ def _cancel_turn_bound_tools(
 
 
 async def _collect_results(
-    tasks: list[tuple[str, str, asyncio.Task[Any], bool]], boxes: list[ToolImages]
+    tasks: list[tuple[str, str, asyncio.Task[Any], bool]], boxes: list[ToolImages],
+    handed: list[list[str]],
 ) -> list[ToolResult]:
-    """照呼叫的順序收結果，每個配上它帶回的圖（ADR-0363 PR 3a）。"""
+    """照呼叫的順序收結果，每個配上它帶回的圖（ADR-0363 PR 3a）與接上的背景指令通知（ADR-0368）。"""
     return [
-        ToolResult(call_id, name, await task, tuple(images.items))
-        for (call_id, name, task, _tied), images in zip(tasks, boxes, strict=True)
+        ToolResult(call_id, name, await task, tuple(images.items), "".join(notices))
+        for (call_id, name, task, _tied), images, notices in zip(tasks, boxes, handed, strict=True)
     ]
 
 
@@ -197,6 +203,133 @@ def _no_reply(adapter: ProviderAdapter, state: Any, raw: Any, turn: Turn) -> boo
     if (turn.visible_text or "").strip() or turn.tool_calls:
         return False
     return _read_stop_reason(adapter, state, raw) == "error"
+
+
+def _failed_round(
+    adapter: ProviderAdapter, state: Any, raw: Any, turn: Turn, provider: str
+) -> RoundError | None:
+    """回 200 卻算失敗：沒有回覆，或讀到 context window 上限被切斷（ADR-0368）；其他 None."""
+    if _no_reply(adapter, state, raw, turn):
+        return retry.no_reply_error(provider, raw)
+    if _read_stop_reason(adapter, state, raw) == "context_too_long":
+        return retry.context_full_error(provider)
+    return None
+
+
+def _estimated_size(partial: PartialUsage | None) -> tuple[int, int]:
+    """廠商沒回報用量時給 ContextRoom 的總輸入與輸出：估計的整份請求（ADR-0368）；估不出來 (0, 0).
+
+    主動清理才看得到系統提示與歷史；這也是成功的一輪，被動自救之後可以再來一次。
+    """
+    if partial is None:
+        return 0, 0
+    return partial.total_input, partial.usage.get("completion_tokens", 0)
+
+
+def _clear_results(
+    adapter: ProviderAdapter, state: Any, room: ContextRoom, context: dict[str, Any],
+    keep_last: int,
+) -> str | None:
+    """清掉較早的工具結果；有清才重設已帶過的子資料夾規則，回小提示那一行（ADR-0368）.
+
+    小提示帶這一輪到目前為止的總數，存檔與畫面用它蓋掉前一則（``REPLACED_NOTICE_KINDS``）。
+    """
+    cleared = adapter.clear_old_tool_results(state, keep_last)
+    room.cleared(keep_last)
+    if not cleared:
+        return None
+    room.trimmed += cleared
+    forget_shown_rules(context)  # 規則接在被清掉的結果後面：用到時再帶
+    return sse_line(turn_notice_event(NOTICE_CONTEXT_TRIMMED, CONTEXT_TRIMMED_TEXT,
+                                      count=room.trimmed))
+
+
+def _clear_to_fit(
+    adapter: ProviderAdapter, state: Any, room: ContextRoom, context: dict[str, Any]
+) -> str | None:
+    """估計下一次送出超過門檻時，從最舊的開始清（一次清一大段）."""
+    keep_last = room.keep_last_to_fit()
+    if keep_last is None:
+        return None
+    return _clear_results(adapter, state, room, context, keep_last)
+
+
+def _resend_lines(
+    error: RoundError, *, adapter: ProviderAdapter, state: Any, room: ContextRoom,
+    sent_images: SentImages, context: dict[str, Any], model: str,
+    record_partial: Callable[[], object] | None,
+) -> list[str] | None:
+    """廠商拒絕、換掉一部分可以再送一次時：先記用量、換掉，回要先發的幾行；不行回 None.
+
+    ``record_partial`` 是 None＝這一輪已經入帳（200 之後才算失敗）：只處理內容太長，圖片前例
+    照舊只看送出失敗。內容太長時最近一步以外可以清的全部清掉、圖也換掉（不算拒絕），只再送一次。
+    """
+    if record_partial is not None and sent_images.to_blame(error.error_type):
+        record_partial()  # 先估再換：送出去的那份有圖
+        sent_images.take_out()
+        logger.warning("%s refused images (%s); resending without them",
+                       model, error.detail or error.user_message)
+        return [sse_line({"type": "touka_status",
+                          "status": "Images refused, retrying without them..."})]
+    if error.error_type != retry.CONTEXT_TOO_LONG:
+        return None
+    keep_last = room.keep_last_to_resend(has_images=sent_images.has_any())
+    if keep_last is None:
+        return None
+    if record_partial is not None:
+        record_partial()
+    trimmed = _clear_results(adapter, state, room, context, keep_last)
+    sent_images.drop_all()
+    room.resent = True
+    logger.warning("%s said the request is too long (%s); resending with older tool results "
+                   "cleared", model, error.detail or error.user_message)
+    status = sse_line({"type": "touka_status",
+                       "status": "Context too long, retrying with older tool results cleared..."})
+    return [status] if trimmed is None else [trimmed, status]
+
+
+async def _guard_notice_lines(
+    allow_react: bool, adapter: ProviderAdapter, state: Any, final_raw: Any,
+    actually_used_tools: ToolUsage, tool_registry: Any, memory_tool_registry: Any,
+    protocol_manager: Any, context: dict[str, Any],
+) -> list[str]:
+    """防幻覺打臉機制（Guard Service）的三種小提示；不允許 ReAct 時沒有."""
+    if not allow_react:
+        return []
+    lines: list[str] = []
+    response_text = adapter.extract_final_text(state, final_raw)
+    # 已知工具集走 guard_service SSOT——涵蓋動態 MCP 工具（禁令 59(c)）。
+    all_known_tools = await guard_service.collect_known_tool_names(
+        tool_registry, memory_tool_registry, protocol_manager,
+        extra_names=context.get("user_scoped_tool_names"),
+    )
+    hallucination_warnings = guard_service.detect_tool_hallucinations(
+        response_text, actually_used_tools, all_known_tools
+    )
+    if hallucination_warnings:
+        lines.append(sse_line(turn_notice_event(
+            NOTICE_TOOL_HALLUCINATION,
+            guard_service.get_hallucination_warning_message(hallucination_warnings),
+            tools=", ".join(hallucination_warnings),
+        )))
+    if guard_service.detect_record_imitation(response_text):  # ADR-0319：照抄工具紀錄
+        lines.append(sse_line(turn_notice_event(
+            NOTICE_RECORD_IMITATION, guard_service.get_record_imitation_warning_message()
+        )))
+    if guard_service.check_memory_hallucination(response_text, actually_used_tools):
+        lines.append(sse_line(turn_notice_event(
+            NOTICE_MEMORY_HALLUCINATION, guard_service.get_memory_warning_message()
+        )))
+    return lines
+
+
+async def _stopped_lines(context: dict[str, Any], unsent: list[str]) -> AsyncGenerator[str]:
+    """使用者按停：先回還沒送達的插話；UI 對話收流（拋 UiGenerationStopped），其他回中斷小提示."""
+    for _line in unsent:
+        yield _line
+    if context.get("ui_authorized") is True:
+        raise UiGenerationStopped("cancelled")
+    yield sse_line(turn_notice_event(NOTICE_INTERRUPTED, _INTERRUPTED_NOTICE))
 
 
 async def _retry_sleep(seconds: float) -> None:
@@ -429,6 +562,7 @@ async def run_react_loop(  # noqa: PLR0915
     usage_model = adapter.telemetry_model(state, request)
     run_usage = _RunUsage(model=usage_model)
     sent_images = SentImages(visible=rules_for(usage_model).sees_tool_images)
+    room = ContextRoom(window=get_context_window(usage_model))  # 一輪內清舊工具結果（ADR-0368）
     # ADR-0249 第 4a 段：插話只在 UI 對話取出；佇列空的時候什麼都不送（golden 零差異）
     interjection_round = InterjectionRound.begin(context, interjections, stream_state)
     restore_tool_choice: Callable[[], None] | None = None  # urgent 那一輪之後還原
@@ -508,7 +642,8 @@ async def run_react_loop(  # noqa: PLR0915
 
         UI 由 producer 標失敗，其他路徑把訊息當回覆。
         """
-        notify_stop_failure(context, error.error_type, error.user_message)
+        notify_stop_failure(context, retry.stop_failure_type(error.error_type),
+                            error.user_message)
         context["model_failed"] = True
         context["model_error_type"] = error.error_type
         partial = None if booked else record_partial_usage()
@@ -536,11 +671,8 @@ async def run_react_loop(  # noqa: PLR0915
             # 硬中斷：使用者按停 → 在呼叫 LLM 前就停（**刻意不發遙測**，凍結語意）
             # 不只看旗標：同一段對話的下一則訊息會清掉它，心跳照樣要認得自己被停止過
             if request_stopped(context):
-                for _line in interjection_finish():
+                async for _line in _stopped_lines(context, interjection_finish()):
                     yield _line
-                if context.get("ui_authorized") is True:
-                    raise UiGenerationStopped("cancelled")
-                yield sse_line(turn_notice_event(NOTICE_INTERRUPTED, _INTERRUPTED_NOTICE))
                 yield "data: [DONE]\n\n"
                 return
 
@@ -602,13 +734,12 @@ async def run_react_loop(  # noqa: PLR0915
                 deliver(urgent_items, interrupted=True)  # 打斷的範本（不是工具執行期間）
                 continue
             if isinstance(raw, RoundError):
-                if sent_images.to_blame(raw.error_type):  # 圖換成一句話，再送一次
-                    record_partial_usage()  # 先估再換：送出去的那份有圖
-                    sent_images.take_out()
-                    logger.warning("%s refused images (%s); resending without them",
-                                   usage_model, raw.detail or raw.user_message)
-                    yield sse_line({"type": "touka_status",
-                                    "status": "Images refused, retrying without them..."})
+                resend = _resend_lines(  # 圖或較早的工具結果換成一句話，再送一次
+                    raw, adapter=adapter, state=state, room=room, sent_images=sent_images,
+                    context=context, model=usage_model, record_partial=record_partial_usage)
+                if resend is not None:
+                    for _line in resend:
+                        yield _line
                     continue
                 async for _line in fail_round(raw):
                     yield _line
@@ -618,17 +749,26 @@ async def run_react_loop(  # noqa: PLR0915
             turn = adapter.parse_round(state, raw)
             # 每輪 parse 後就入帳（ADR-0244）：下方成本閘看得到本次 run 正在花的錢。
             # 同步寫檔＝讀改寫之間不讓出事件迴圈，同行程的並行 run 不互蓋。
-            round_usage, round_input, _ = adapter.extract_usage(state, raw)
+            round_usage, round_input, round_output = adapter.extract_usage(state, raw)
             if round_usage:
                 accumulate_token_usage(identity, provider, round_usage, model=usage_model)
                 run_usage.add(round_usage, round_input)
             else:  # 串流完成卻沒回報用量：照裁定 6 估算，不靜默不入帳（裁定 5）
-                record_partial_usage()
-            if _no_reply(adapter, state, raw, turn):  # 用量照記，插話算沒送到
-                failure = retry.no_reply_error(provider, raw)
+                round_input, round_output = _estimated_size(record_partial_usage())
+            # 沒有回覆、或讀到上限被切斷：用量照記，插話算沒送到，半截回覆不顯示也不執行
+            failure = _failed_round(adapter, state, raw, turn, provider)
+            if failure is not None:
+                resend = _resend_lines(
+                    failure, adapter=adapter, state=state, room=room, sent_images=sent_images,
+                    context=context, model=usage_model, record_partial=None)
+                for _line in resend or ():
+                    yield _line
+                if resend is not None:
+                    continue
                 async for _line in fail_round(failure, booked=True):
                     yield _line
                 return
+            room.reported(round_input, round_output)
             # 插話：下一輪送出成功才算送達；urgent 的 tool_choice=none 只維持這一輪
             if interjection_round is not None:
                 for _line in interjection_round.delivered():
@@ -651,11 +791,8 @@ async def run_react_loop(  # noqa: PLR0915
 
             # 中斷：使用者按停 → 不再執行工具、不再續呼下一輪（發遙測收尾）
             if request_stopped(context):
-                for _line in interjection_finish():
+                async for _line in _stopped_lines(context, interjection_finish()):
                     yield _line
-                if context.get("ui_authorized") is True:
-                    raise UiGenerationStopped("cancelled")
-                yield sse_line(turn_notice_event(NOTICE_INTERRUPTED, _INTERRUPTED_NOTICE))
                 final_raw = raw
                 break
 
@@ -694,7 +831,8 @@ async def run_react_loop(  # noqa: PLR0915
             event_queue: asyncio.Queue = asyncio.Queue()
             execution_tasks = []
             boxes = [ToolImages(visible=sent_images.visible) for _ in turn.tool_calls]
-            for tc, images in zip(turn.tool_calls, boxes, strict=True):
+            handed: list[list[str]] = [[] for _ in turn.tool_calls]  # 接上的通知，清掉時留著
+            for tc, images, notices in zip(turn.tool_calls, boxes, handed, strict=True):
                 task = asyncio.create_task(
                     _refuse_cut_call(tc, event_queue)
                     if tc is cut_off
@@ -708,6 +846,7 @@ async def run_react_loop(  # noqa: PLR0915
                         actually_used_tools=actually_used_tools,
                         for_model=True,  # 太長的結果只截給模型的這份（ADR-0323）
                         images=images,
+                        notices=notices,
                     )
                 )
                 execution_tasks.append((tc.id, tc.name, task, _tied_to_the_turn(tc.name, tc.args)))
@@ -726,7 +865,7 @@ async def run_react_loop(  # noqa: PLR0915
                     yield sse_line(stamp_finished_at(event, int(get_current_epoch() * 1000)))
 
                 # 收集結果並回報給模型
-                results = await _collect_results(execution_tasks, boxes)
+                results = await _collect_results(execution_tasks, boxes, handed)
             finally:
                 _cancel_turn_bound_tools(
                     execution_tasks, everything=bool(context.get("subagent_run"))
@@ -734,12 +873,16 @@ async def run_react_loop(  # noqa: PLR0915
             # 開發者通道的最近工具失敗（ADR-0335）：不看開關、自己接住例外
             record_tool_outcomes(context, turn.tool_calls, results)
             sent_images.add(await adapter.append_tool_results(state, results))
+            room.add_step(results)
             # 問使用者問題沒等到回答：這一輪到此為止，不再呼叫模型（沒回覆不算同意）
             ask_stop = ask_user_stop_text(context, executed_tools(actually_used_tools))
             if ask_stop is not None:
                 yield yield_delta(ask_stop)
                 final_raw = raw
                 break
+            trimmed = _clear_to_fit(adapter, state, room, context)  # 太多就清掉較早的（ADR-0368）
+            if trimmed is not None:
+                yield trimmed
             # 取出點（ADR-0249 裁定 4）：工具結果寫回之後、進下一輪之前；不在迴圈頂端、
             # 不在重試迴圈裡（重試會重複附加）
             tool_step += 1
@@ -767,30 +910,11 @@ async def run_react_loop(  # noqa: PLR0915
         yield sse_line(turn_notice_event(NOTICE_SAFETY, _SAFETY_NOTICE))
 
     # === [防幻覺打臉機制 (Guard Service)] ===
-    if allow_react:
-        response_text = adapter.extract_final_text(state, final_raw)
-        # 已知工具集走 guard_service SSOT——涵蓋動態 MCP 工具（禁令 59(c)）。
-        all_known_tools = await guard_service.collect_known_tool_names(
-            tool_registry, memory_tool_registry, protocol_manager,
-            extra_names=context.get("user_scoped_tool_names"),
-        )
-        hallucination_warnings = guard_service.detect_tool_hallucinations(
-            response_text, actually_used_tools, all_known_tools
-        )
-        if hallucination_warnings:
-            yield sse_line(turn_notice_event(
-                NOTICE_TOOL_HALLUCINATION,
-                guard_service.get_hallucination_warning_message(hallucination_warnings),
-                tools=", ".join(hallucination_warnings),
-            ))
-        if guard_service.detect_record_imitation(response_text):  # ADR-0319：照抄工具紀錄
-            yield sse_line(turn_notice_event(
-                NOTICE_RECORD_IMITATION, guard_service.get_record_imitation_warning_message()
-            ))
-        if guard_service.check_memory_hallucination(response_text, actually_used_tools):
-            yield sse_line(turn_notice_event(
-                NOTICE_MEMORY_HALLUCINATION, guard_service.get_memory_warning_message()
-            ))
+    for _line in await _guard_notice_lines(
+        allow_react, adapter, state, final_raw, actually_used_tools, tool_registry,
+        memory_tool_registry, protocol_manager, context,
+    ):
+        yield _line
 
     # ADR-0292：Stop hook 在背景執行，回覆不等它
     schedule_stop_hooks(context, lambda: adapter.extract_final_text(state, final_raw))

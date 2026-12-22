@@ -15,6 +15,7 @@ import copy
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, Protocol
 
+from src.services.context_room import cleared_text, result_clearable
 from src.utils.secret_text import sanitize_error_text
 
 if TYPE_CHECKING:
@@ -26,8 +27,10 @@ if TYPE_CHECKING:
     from .usage import PartialUsage
 
 # 正規化停止原因（ADR-0244）：end＝模型自己正常收尾（含工具輪）；max_tokens＝輸出被截斷；
-# refusal＝模型拒答；safety＝廠商安全過濾；error＝其他一切（未知值、缺欄、形狀異常）。
-StopReason = Literal["end", "max_tokens", "refusal", "safety", "error"]
+# refusal＝模型拒答；safety＝廠商安全過濾；error＝其他一切（未知值、缺欄、形狀異常）；
+# context_too_long＝模型讀到 context window 上限、回覆被切斷（Claude
+# ``model_context_window_exceeded``，ADR-0368）。
+StopReason = Literal["end", "max_tokens", "refusal", "safety", "error", "context_too_long"]
 
 # 思考強度（r55）：只讓 Claude 5.5 少想；不影響路由、工具、權限、花費上限、身分。主迴圈由
 # routers/proxy.py、complete_once 由用途表放進 adapter context 的同一個鍵，只有 ClaudeAdapter 讀。
@@ -84,6 +87,41 @@ def only_keys(messages: list[Any], keys: frozenset[str]) -> list[Any]:
             for m in messages]
 
 
+def text_setter(holder: dict[str, Any], key: str) -> Callable[[str], None]:
+    """``holder[key]`` 換成一句話（工具結果的文字在哪一格，各家不同）."""
+
+    def put(note: str) -> None:
+        holder[key] = note
+
+    return put
+
+
+@dataclass
+class ResultSlots:
+    """這一輪放進請求的工具結果，舊的在前；清掉時換成 CLEARED_RESULT_NOTE，清過的不再清（ADR-0368）.
+
+    不能清的（``result_clearable`` 為假）記 None，和 ``ContextRoom`` 保持同樣的順序。接在結果
+    後面的背景指令通知（``ToolResult.notices``）清掉時留著：取走就算看過，不會再給。
+    """
+
+    _puts: list[tuple[Callable[[str], None], str] | None] = field(default_factory=list)
+    _cleared: int = 0
+
+    def add(self, put: Callable[[str], None], result: ToolResult) -> None:
+        """記下一個結果怎麼換成一句話（和要留著的通知）；不能清的記 None."""
+        clearable = result_clearable(result.name, result.text, result.notices)
+        self._puts.append((put, result.notices) if clearable else None)
+
+    def clear(self, keep_last: int) -> int:
+        """最新的 ``keep_last`` 個以外、還沒清的可清結果換成一句話；回清了幾個."""
+        end = max(len(self._puts) - keep_last, 0)  # 要留的比登記的多就全部留著（同 ContextRoom）
+        slots = [slot for slot in self._puts[self._cleared:end] if slot is not None]
+        for put, notices in slots:
+            put(cleared_text(notices))
+        self._cleared = max(self._cleared, end)
+        return len(slots)
+
+
 @dataclass
 class ToolCall:
     """正規化的工具呼叫（fan-out 用；歷史寫回不用它——見 raw_assistant 不變式）。"""
@@ -94,12 +132,17 @@ class ToolCall:
 
 
 class ToolResult(NamedTuple):
-    """一個工具的結果：給模型的文字，和它帶回的圖（ADR-0363 PR 3a）。"""
+    """一個工具的結果：給模型的文字，和它帶回的圖（ADR-0363 PR 3a）。
+
+    ``notices``：``text`` 尾端接上的背景指令通知（ADR-0365），由 tool_executor 交出來；這個結果
+    被清掉時留著（ADR-0368）。不從 ``text`` 裡找：工具輸出可以自己寫一段假的。
+    """
 
     call_id: str | None
     name: str
     text: str
     images: tuple[ToolImage, ...] = ()
+    notices: str = ""
 
 
 @dataclass
@@ -195,6 +238,13 @@ class ProviderAdapter(Protocol):
         async 介面保留給需要在此做 I/O 的方言；gemini 於此處做條件式
         tool_config AUTO 重置；assistant 原形若該方言慣例是「與結果同時寫回」
         （gemini），append_assistant_turn 可為 no-op、由本方法一併寫回。
+        """
+        ...
+
+    def clear_old_tool_results(self, state: Any, keep_last: int) -> int:
+        """只改這一輪要送出的請求：最新 keep_last 個以外的工具結果換成一句話.
+
+        回清了幾個；存檔與畫面不動（ADR-0368）。
         """
         ...
 

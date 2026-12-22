@@ -22,6 +22,7 @@ describe('GenerationFailedNotice', () => {
     ['server_error', '廠商那邊出錯'],
     ['model_not_found', '可能已下架或名稱不對'],
     ['invalid_request', '廠商拒絕了這次請求'],
+    ['context_too_long', '超過模型能讀的範圍'],
   ])('%s 講得出原因', (errorType, text) => {
     render(<GenerationFailedNotice messageId="m1" failure={failure(errorType)} />);
     const alert = screen.getByRole('alert');
