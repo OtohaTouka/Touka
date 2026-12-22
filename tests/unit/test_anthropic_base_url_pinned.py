@@ -135,7 +135,7 @@ async def test_factory_live_key_swap_keeps_touka_base_url(monkeypatch):
 @pytest.mark.parametrize(("stop", "normalized", "text"), [
     ("end_turn", "end", "通過"),
     ("refusal", "refusal", ""),
-    ("model_context_window_exceeded", "context_too_long", ""),  # 讀到上限（ADR-0366）
+    ("model_context_window_exceeded", "context_too_long", ""),  # 讀到上限（ADR-0368）
 ])
 async def test_complete_once_claude_on_sdk_1x(monkeypatch, stop, normalized, text):
     wire = _Wire(stop)

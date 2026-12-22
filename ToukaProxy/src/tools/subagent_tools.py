@@ -396,7 +396,7 @@ def _mark_subagent_run(
     ctx["model_error_type"] = None
     ctx["final_stop_reason"] = None  # 主代理那份不帶過來，不然正常做完也像被切斷
     ctx[REVIEW_USAGE_CTX] = NO_REVIEW_USAGE  # 審查員花費從零算，不帶父代理那份（ADR-0342 PR C）
-    ctx[COMPACTION_USAGE_CTX] = NO_COMPACTION_USAGE  # 一輪內整理的花費也是（ADR-NNNN）
+    ctx[COMPACTION_USAGE_CTX] = NO_COMPACTION_USAGE  # 一輪內整理的花費也是（ADR-0369）
     # 主代理的看板不給子代理（子代理的任務已寫在派工情境裡；看板只由 ToolLayer 讀自己的身分注入）
     ctx["mission_awareness"] = None
 

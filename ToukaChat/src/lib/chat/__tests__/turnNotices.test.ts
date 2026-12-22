@@ -89,7 +89,7 @@ describe('a full list of notices', () => {
   });
 });
 
-describe('clearing earlier tool results many times in one turn (ADR-0366)', () => {
+describe('clearing earlier tool results many times in one turn (ADR-0368)', () => {
   it('keeps one notice: a later one replaces the earlier in place, even when the list is full', () => {
     const start: TreeHistory = {
       messages: { reply: { id: 'reply', role: 'assistant', content: '', parentId: null, childrenIds: [] } },
@@ -133,7 +133,7 @@ describe('turn_notice passes the SSE event whitelist', () => {
 describe('splitNotices (chat-readability A2)', () => {
   const kinds = (list: { kind: string }[]) => list.map(n => n.kind);
 
-  it('puts condensed-content notices in dividers, the stuck one stays a warning (ADR-NNNN)', () => {
+  it('puts condensed-content notices in dividers, the stuck one stays a warning (ADR-0369)', () => {
     const notices: TurnNotice[] = [
       { kind: 'context_compacted', params: { before_k: 9, after_k: 3 } },
       { kind: 'context_compaction_stuck', params: {} },

@@ -104,7 +104,7 @@ def test_event_name_kinds_and_caps_are_identical_to_the_frontend() -> None:
 
 
 def test_a_later_trimmed_notice_replaces_the_earlier_one() -> None:
-    """一輪裡清很多次只留一則（ADR-0366）：後一則帶總數，蓋掉前一則、位置不變，滿了也更新."""
+    """一輪裡清很多次只留一則（ADR-0368）：後一則帶總數，蓋掉前一則、位置不變，滿了也更新."""
     first = {"kind": NOTICE_CONTEXT_TRIMMED, "params": {"count": 1}}
     later = {"kind": NOTICE_CONTEXT_TRIMMED, "params": {"count": 3}}
     timing = {"kind": NOTICE_TOOL_FINISHED, "params": {"tool": "read"}}

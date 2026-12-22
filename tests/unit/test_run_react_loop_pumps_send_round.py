@@ -10,7 +10,7 @@
     包裹仍逐位元相同）。若重構把包裹拿掉或新增旁路，心跳靜默消失、前端久候斷線回歸。
 
 源碼守衛：送出只有一條路——``react_core`` 裡唯一的 ``send_round`` 在 ``_Room.send``（整理過仍放不下時
-它不送，ADR-NNNN），而 ``_Room.send`` 只在 run_react_loop 裡、
+它不送，ADR-0369），而 ``_Room.send`` 只在 run_react_loop 裡、
 直接當 ``pump_send_round(`` 的第一個引數
 呼叫。移除包裹、多一處直接送出，或別處另外呼叫，都變紅。
 """

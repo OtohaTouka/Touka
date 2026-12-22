@@ -948,7 +948,7 @@ class ToolExecutor:
             actually_used_tools: 工具追蹤.
             for_model: 回傳給模型迴圈時為 True（太長的輸出只截這一份）.
             images: 收圖盒；工具帶回的圖放進去，文字結果裡只有一行.
-            notices: 接上的背景指令通知也放一份進去；這個結果被清掉時留著（ADR-0366）.
+            notices: 接上的背景指令通知也放一份進去；這個結果被清掉時留著（ADR-0368）.
 
         Returns:
             str: 最終回傳文字.
@@ -1668,7 +1668,7 @@ class ToolExecutor:
             await queue.put(None)
 
         # 背景指令結束的通知只接在真的回給模型的那一份（ADR-0365）：取走與回傳之間沒有 await；
-        # 接上的那一段也交給呼叫端，這個結果被清掉時留著（ADR-0366）
+        # 接上的那一段也交給呼叫端，這個結果被清掉時留著（ADR-0368）
         return (
             result_text
             if model_text is None

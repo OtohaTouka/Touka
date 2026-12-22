@@ -173,7 +173,7 @@ anthropic_client = _build_anthropic_client()
 
 # Auto 審查員經 complete_once（ADR-0246 U2c-3）；組裝根注入，避免工具模組循環 import
 auto_reviewer.set_completer(complete_once)
-compactor.set_completer(complete_once)  # 一輪內摘要整理（ADR-NNNN），同上
+compactor.set_completer(complete_once)  # 一輪內摘要整理（ADR-0369），同上
 
 
 def _configure_eval_judge(enabled: str | None, model: str | None) -> None:

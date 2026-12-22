@@ -100,7 +100,7 @@ PURPOSE_INLINE_COMPLETION = "inline_completion"  # IDE 行內補全（經 router
 _THINKING_PROFILES: dict[str, ThinkingProfile] = {
     "judge": "minimal",
     "summarizer": "minimal",
-    "compactor": "minimal",  # 一輪內整理（ADR-NNNN）
+    "compactor": "minimal",  # 一輪內整理（ADR-0369）
     PURPOSE_INLINE_COMPLETION: "minimal",
 }
 _NATIVE_KEY_REQUIRED = frozenset({ANTHROPIC_FAMILY, GEMINI_FAMILY, RESPONSES_ROUTE})

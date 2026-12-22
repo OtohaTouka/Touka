@@ -83,14 +83,14 @@ describe('TurnNoticeList', () => {
     expect(container.querySelector('img')).toBeNull();
   });
 
-  it('shows how many earlier tool results were cleared to make room (ADR-0366)', () => {
+  it('shows how many earlier tool results were cleared to make room (ADR-0368)', () => {
     render(<TurnNoticeList notices={[{ kind: 'context_trimmed', params: { count: 3 } }]} />);
     expect(screen.getByTestId('turn-warning-list')).toHaveTextContent(
       '已清掉較早的 3 個工具結果，騰出空間讓這一輪繼續做。',
     );
   });
 
-  it('draws a divider when earlier content was condensed, not a warning (ADR-NNNN)', () => {
+  it('draws a divider when earlier content was condensed, not a warning (ADR-0369)', () => {
     render(<TurnNoticeList notices={[{ kind: 'context_compacted', params: { before_k: 180, after_k: 40 } }]} />);
     const divider = screen.getByTestId('turn-compaction-divider');
     expect(divider).toHaveAttribute('role', 'separator');
@@ -98,7 +98,7 @@ describe('TurnNoticeList', () => {
     expect(screen.queryByTestId('turn-warning-list')).toBeNull();
   });
 
-  it('warns when condensing did not make it fit (ADR-NNNN)', () => {
+  it('warns when condensing did not make it fit (ADR-0369)', () => {
     render(<TurnNoticeList notices={[{ kind: 'context_compaction_stuck', params: {} }]} />);
     expect(screen.getByTestId('turn-warning-list')).toHaveTextContent('整理過較早的內容仍然放不下');
   });

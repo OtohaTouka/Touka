@@ -66,7 +66,7 @@ describe('AgentActivityStrip', () => {
     ['running', '正在整理較早的對話…'],
     ['done', '已整理較早的對話'],
     ['failed', '沒能整理較早的對話，這一輪照常繼續'],
-  ])('一輪內整理較早的對話：%s（ADR-NNNN）', (state, text) => {
+  ])('一輪內整理較早的對話：%s（ADR-0369）', (state, text) => {
     render(<AgentActivityStrip progress={{ compaction: { kind: 'compaction', state } }} />);
     expect(screen.getByText(text)).toBeInTheDocument();
   });

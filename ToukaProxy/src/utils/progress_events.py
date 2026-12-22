@@ -151,7 +151,7 @@ def token_usage_event(
 
 
 def compaction_event(state: Literal["running", "done", "failed"]) -> dict[str, object]:
-    """一輪中把較早的內容換成摘要（ADR-NNNN）：開始、換好了、沒成功."""
+    """一輪中把較早的內容換成摘要（ADR-0369）：開始、換好了、沒成功."""
     return _progress("compaction", state=state)
 
 

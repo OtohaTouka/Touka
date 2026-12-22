@@ -7,7 +7,7 @@ import { modelCalls, removeSandboxConfig, resetRecorders, writeSandboxConfig } f
 import { SandboxRepo } from "./lib/git";
 import { clickChatInList, loginInBrowser, sendMessage, shot } from "./lib/ui";
 
-// 一輪內摘要整理（ADR-NNNN）：上限設小，先讀 4 個小檔（太短、清不掉），再讀一個大檔，清完還太滿，
+// 一輪內摘要整理（ADR-0369）：上限設小，先讀 4 個小檔（太短、清不掉），再讀一個大檔，清完還太滿，
 // 較早的內容（含之前很長的一段對話）換成摘要＋使用者原話，這一輪照樣做完，畫面出現分隔線，
 // 重新整理後還在。假模型回報的用量是 1，觸發靠估計量；被換掉那段要夠大才叫摘要員，所以先放一段長對話。
 

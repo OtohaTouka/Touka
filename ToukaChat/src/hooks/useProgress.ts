@@ -45,7 +45,7 @@ export function describeProgress(p: AgentProgress, t: TFunction): string {
       // Auto 審查員這一回合的花費（ADR-0342 PR C）：不算在本回合的數字裡，另外一顆
       return t('hooks.use_progress.review_usage', { cost: (p.cost ?? 0).toFixed(4) });
     case 'compaction':
-      // 一輪內整理較早的對話（ADR-NNNN）：running／done／failed
+      // 一輪內整理較早的對話（ADR-0369）：running／done／failed
       return t(`hooks.use_progress.compaction_${p.state === 'done' || p.state === 'failed' ? p.state : 'running'}`);
     default:
       return String(p.kind);

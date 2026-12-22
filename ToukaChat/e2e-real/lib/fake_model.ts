@@ -44,7 +44,7 @@ export interface ModelCall {
   toolResults: number;
   /** Auto 審查員的呼叫（系統提示是審查員的、沒帶工具）。 */
   reviewer: boolean;
-  /** 一輪內整理的摘要員（系統提示是摘要員的、沒帶工具；ADR-NNNN）。 */
+  /** 一輪內整理的摘要員（系統提示是摘要員的、沒帶工具；ADR-0369）。 */
   compactor: boolean;
   /** 已經叫過的工具編號最大是幾（較早的內容換成摘要之後，最後一則 user 之後的結果數會變少）。 */
   lastCallNumber: number;

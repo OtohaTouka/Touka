@@ -1,4 +1,4 @@
-"""一輪內清掉較早的工具結果（ADR-0366）：什麼時候清、清到哪裡、不清哪些.
+"""一輪內清掉較早的工具結果（ADR-0368）：什麼時候清、清到哪裡、不清哪些.
 
 同一則回覆裡每呼叫一次模型就把前面全部重送，工具用得多時會超過模型能讀的範圍。這裡只記帳：
 上一次廠商回報的總輸入＋輸出，加上之後新接的估計量。超過 context window 的
@@ -14,7 +14,7 @@
 - 廠商說太長時（``context_too_long``）把最近一步以外可以清的全部清掉，只再送一次；
   下一次成功的一輪（廠商回報用量，沒回報時用估計值）之後才能再來一次。
 
-清完還太滿或說太長而沒得清，就換成摘要（``compactor``，ADR-NNNN）；連續沒效兩次就不再整理，
+清完還太滿或說太長而沒得清，就換成摘要（``compactor``，ADR-0369）；連續沒效兩次就不再整理，
 整理過而還是太滿就停下這一輪（``stuck``）。
 """
 
@@ -41,7 +41,7 @@ CLEARED_RESULT_NOTE = (
     "need them.]"
 )
 _NOTE_TOKENS = estimate_tokens(CLEARED_RESULT_NOTE)
-COMPACT_AT_SHARE = CLEAR_AT_SHARE  # 清完還超過同一條線才整理（ADR-NNNN）
+COMPACT_AT_SHARE = CLEAR_AT_SHARE  # 清完還超過同一條線才整理（ADR-0369）
 MAX_INEFFECTIVE_COMPACTIONS = 2  # 同一輪連續這麼多次沒效就不再整理
 
 
@@ -67,7 +67,7 @@ class ContextRoom:
     _last_step: int = 0  # 最近一步有幾個結果
     resent: bool = False  # 「太長」之後已清過、再送了一次
     trimmed: int = 0  # 這一輪總共清掉幾個（小提示帶總數，一輪只留一則）
-    ineffective: int = 0  # 連續沒效的整理次數（ADR-NNNN）
+    ineffective: int = 0  # 連續沒效的整理次數（ADR-0369）
     compactions: int = 0  # 這一輪成功換進去幾次
     _before: int | None = None  # 剛整理過：整理前的沒效次數，下一次回報以回報為準
     # 這一輪有過成功一輪的大小（廠商回報的，或 react_core 給的估計值）；都沒有時整理當下用估計判斷
@@ -79,7 +79,7 @@ class ContextRoom:
         return max(self._base + self._delta, 0)
 
     def seed(self, opening: Callable[[], int]) -> None:
-        """還沒有任何一輪的大小（第一次送出就太長、廠商不回報）：用開始那份請求的估計當底（ADR-NNNN）."""
+        """還沒有任何一輪的大小（第一次送出就太長、廠商不回報）：用開始那份請求的估計當底（ADR-0369）."""
         self._base = self._base or opening()
 
     def reported(self, total_input: int, output: int) -> None:
@@ -87,7 +87,7 @@ class ContextRoom:
         if total_input <= 0:
             return
         self._base, self._delta, self.resent, self._reported = total_input + output, 0, False, True
-        if self._before is not None:  # 整理後廠商回報仍超過門檻＝沒效（ADR-NNNN）
+        if self._before is not None:  # 整理後廠商回報仍超過門檻＝沒效（ADR-0369）
             over = self._base > self.window * COMPACT_AT_SHARE
             self.ineffective = self._before + 1 if over else 0
             self._before = None
@@ -101,7 +101,7 @@ class ContextRoom:
         return self.ineffective < MAX_INEFFECTIVE_COMPACTIONS
 
     def stuck(self) -> bool:
-        """整理過、連續沒效到上限，而且還超過門檻：這一輪不再送（ADR-NNNN）."""
+        """整理過、連續沒效到上限，而且還超過門檻：這一輪不再送（ADR-0369）."""
         return self.compactions > 0 and not self.may_compact() and self._over()
 
     def _over(self) -> bool:

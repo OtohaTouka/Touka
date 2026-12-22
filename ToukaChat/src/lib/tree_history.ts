@@ -102,7 +102,7 @@ export interface AgentProgress {
   usage_pct?: number;              // ADR-0092 Phase B：context window 占用百分比
   context_breakdown?: ContextBreakdown; // 分類別 token 分解（Claude 路徑提供）
   error_type?: string;             // generation_failure：失敗類型
-  state?: string;                  // compaction：running | done | failed（ADR-NNNN）
+  state?: string;                  // compaction：running | done | failed（ADR-0369）
 }
 
 // 以 kind 為鍵的進度表（每種機制只保留最新狀態）。

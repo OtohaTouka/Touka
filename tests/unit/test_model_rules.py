@@ -668,7 +668,7 @@ async def test_honesty_guard_still_forces_on_legacy_model():
     assert state.kwargs["tool_choice"] == {"type": "any"}
 
 
-# ── 思考區塊綁定歷史（ADR-NNNN）：換掉較早的歷史後，保留的思考區塊要拿掉 ─────────────
+# ── 思考區塊綁定歷史（ADR-0369）：換掉較早的歷史後，保留的思考區塊要拿掉 ─────────────
 
 
 @pytest.mark.parametrize("model", [

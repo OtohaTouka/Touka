@@ -155,11 +155,11 @@ class SentImages:
         return bool(self._sent)
 
     def forget_first(self, count: int) -> None:
-        """這一輪放進去的前 ``count`` 張已經跟著較早的內容被換掉（ADR-NNNN）：從帳上拿掉，不再換."""
+        """這一輪放進去的前 ``count`` 張已經跟著較早的內容被換掉（ADR-0369）：從帳上拿掉，不再換."""
         del self._sent[:max(count - (self._added - len(self._sent)), 0)]
 
     def drop_all(self) -> None:
-        """內容太長（ADR-0366）：全部換成一句話；是空間問題，不算拒絕，之後的工具照樣收圖."""
+        """內容太長（ADR-0368）：全部換成一句話；是空間問題，不算拒絕，之後的工具照樣收圖."""
         sent, self._sent = self._sent, []
         for image in sent:
             image.replace(OLD_IMAGE_NOTE)

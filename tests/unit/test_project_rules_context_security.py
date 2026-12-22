@@ -129,7 +129,7 @@ async def test_folder_rules_come_once_outer_first(root: Path, rules: ProjectRule
 
 
 async def test_folder_rules_come_again_after_results_are_cleared(root: Path, rules: ProjectRules):
-    """一輪內清掉較早的工具結果時，接在後面的規則也不見了：用到時要再帶（ADR-0366）."""
+    """一輪內清掉較早的工具結果時，接在後面的規則也不見了：用到時要再帶（ADR-0368）."""
     _put(root, "a/AGENTS.md", "OUTER")
     shown = await rules.for_file("a/x.py")
     assert "OUTER" in shown

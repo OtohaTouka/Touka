@@ -48,11 +48,11 @@ NOTICE_HONESTY = "honesty_warning"
 # 審查員改了授權清單（ADR-0357）；參數帶編號，畫面展開時去取完整原話
 NOTICE_GRANT_CREATED = "review_grant_created"
 NOTICE_GRANT_REVOKED = "review_grant_revoked"
-# 一輪裡清掉較早的工具結果以騰出空間（ADR-0366）；參數 count＝這一輪到目前為止清掉的總數
+# 一輪裡清掉較早的工具結果以騰出空間（ADR-0368）；參數 count＝這一輪到目前為止清掉的總數
 # （i18next 用 count 選單複數）；整回合的提示，一輪只留一則
 NOTICE_CONTEXT_TRIMMED = "context_trimmed"
 CONTEXT_TRIMMED_TEXT = "🧹 已清掉較早的工具結果以騰出空間。"
-# 一輪裡把較早的內容換成摘要（ADR-NNNN）；參數 before_k、after_k＝前後的千 token；畫成分隔線
+# 一輪裡把較早的內容換成摘要（ADR-0369）；參數 before_k、after_k＝前後的千 token；畫成分隔線
 NOTICE_CONTEXT_COMPACTED = "context_compacted"
 CONTEXT_COMPACTED_TEXT = "🧹 較早的內容已整理。"
 # 這一輪整理過、廠商仍說太長：失敗前送出

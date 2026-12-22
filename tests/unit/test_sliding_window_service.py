@@ -962,7 +962,7 @@ async def test_the_local_estimate_counts_the_tool_records(monkeypatch, total):
 @pytest.mark.parametrize(("model", "trims"), [("claude-opus-4-8", True),
                                               ("gemini-2.5-pro", False)])
 async def test_home_trim_uses_home_window_for_claude_1m(monkeypatch, model, trims):
-    """Claude 1M 型號的家對話照 200K 剪（ADR-NNNN）：185K 時剪，同樣的量換成 Gemini 不剪."""
+    """Claude 1M 型號的家對話照 200K 剪（ADR-0369）：185K 時剪，同樣的量換成 Gemini 不剪."""
     svc = SlidingWindowService()
     windows: list[int] = []
 

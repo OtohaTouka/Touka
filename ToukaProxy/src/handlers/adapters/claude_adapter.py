@@ -83,7 +83,7 @@ _STOP_REASONS: dict[str, StopReason] = {
     "stop_sequence": "end",
     "tool_use": "end",
     "max_tokens": "max_tokens",
-    "model_context_window_exceeded": "context_too_long",  # 讀到上限，不是輸出上限（ADR-0366）
+    "model_context_window_exceeded": "context_too_long",  # 讀到上限，不是輸出上限（ADR-0368）
     "refusal": "refusal",
 }
 
@@ -166,7 +166,7 @@ class _State:
     honesty_forced: bool = False  # ADR-0157：矯正輪曾強制 tool_choice（工具輪後解除）
     stream: bool = False  # ADR-0248 D2：送出當下才選 stream()／create()，不寫進 kwargs
     progress: _StreamProgress | None = None  # 目前這一輪串流（非串流路徑恆為 None）
-    results: ResultSlots = field(default_factory=ResultSlots)  # 這一輪接進去的工具結果（ADR-0366）
+    results: ResultSlots = field(default_factory=ResultSlots)  # 這一輪接進去的工具結果（ADR-0368）
 
     @property
     def chunk_model(self) -> str:
@@ -244,7 +244,7 @@ class ClaudeAdapter:
             client=context.get("anthropic_client"),
             is_native_anthropic=is_native_anthropic,
             stream=self._stream and rules.stream,  # D6：規則表開關
-            # 思考綁定歷史：一輪內改了較早的結果、圖或換成摘要，之後的思考區塊拿掉（ADR-NNNN）
+            # 思考綁定歷史：一輪內改了較早的結果、圖或換成摘要，之後的思考區塊拿掉（ADR-0369）
             results=ResultSlots(bound=kwargs["messages"] if rules.binds_thinking else None),
         )
 
@@ -359,12 +359,12 @@ class ClaudeAdapter:
     def clear_old_tool_results(self, state: _State, keep_last: int) -> int:
         """較早的 tool_result 文字換成一句話（快取斷點在外層區塊，不受影響）。
 
-        思考區塊綁定歷史的型號，被改的那一步之後的思考區塊一起拿掉（``ResultSlots.bound``，ADR-NNNN）。
+        思考區塊綁定歷史的型號，被改的那一步之後的思考區塊一起拿掉（``ResultSlots.bound``，ADR-0369）。
         """
         return state.results.clear(keep_last)
 
     def replace_history(self, state: _State, keep_steps: int) -> HistoryCut | None:
-        """系統提示在 kwargs["system"]；思考區塊綁定歷史的型號拿掉保留步驟的思考（ADR-NNNN）。"""
+        """系統提示在 kwargs["system"]；思考區塊綁定歷史的型號拿掉保留步驟的思考（ADR-0369）。"""
         return cut_history(state.kwargs["messages"], state.results, keep_steps, head=0,
                            normalize=message_items, user_message=user_text_message)
 

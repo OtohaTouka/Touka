@@ -72,7 +72,7 @@ _MCP_TOOL_KEYS = ("server", "tool", "category")
 # 會帶 UI 樹欄位。OpenAIMessage 的 name 也濾掉：沒有路徑需要送，留著只會外送說話者標記。
 _MESSAGE_KEYS = frozenset({"role", "content", "tool_calls", "tool_call_id"})
 _STREAM_FIELDS = {"stream": True, "stream_options": {"include_usage": True}}  # 只在送出當下合併
-_SYSTEM_ROLES = frozenset({"system", "developer"})  # 開頭的系統提示（一輪內整理不換，ADR-NNNN）
+_SYSTEM_ROLES = frozenset({"system", "developer"})  # 開頭的系統提示（一輪內整理不換，ADR-0369）
 
 
 @dataclass
@@ -101,7 +101,7 @@ class _State:
     client: httpx.AsyncClient = field(
         default_factory=lambda: httpx.AsyncClient(follow_redirects=False)  # 禁令 22
     )
-    results: ResultSlots = field(default_factory=ResultSlots)  # 這一輪接進去的工具結果（ADR-0366）
+    results: ResultSlots = field(default_factory=ResultSlots)  # 這一輪接進去的工具結果（ADR-0368）
 
     @property
     def chunk_model(self) -> str:
@@ -342,7 +342,7 @@ class OpenAIAdapter:
         return state.results.clear(keep_last)
 
     def replace_history(self, state: _State, keep_steps: int) -> HistoryCut | None:
-        """開頭連續的 system／developer 是系統提示，不換（ADR-NNNN）。"""
+        """開頭連續的 system／developer 是系統提示，不換（ADR-0369）。"""
         messages = state.payload["messages"]
         head = next((index for index, message in enumerate(messages)
                      if message.get("role") not in _SYSTEM_ROLES), len(messages))

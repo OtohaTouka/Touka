@@ -7,7 +7,7 @@ import { modelCalls, removeSandboxConfig, resetRecorders, writeSandboxConfig } f
 import { SandboxRepo } from "./lib/git";
 import { clickChatInList, loginInBrowser, sendMessage, shot } from "./lib/ui";
 
-// 一輪內清掉較早的工具結果（ADR-0366）：上限設小，同一個大檔讀三次，每一步都把上一份換成
+// 一輪內清掉較早的工具結果（ADR-0368）：上限設小，同一個大檔讀三次，每一步都把上一份換成
 // 一句話，這一輪照樣做完；畫面只有一則提示、帶總數，重新整理後還是一則。假模型回報的用量是 1，
 // 觸發靠估計量。
 

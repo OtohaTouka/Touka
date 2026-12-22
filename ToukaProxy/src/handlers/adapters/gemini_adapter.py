@@ -118,7 +118,7 @@ class _State:
     client: httpx.AsyncClient = field(
         default_factory=lambda: httpx.AsyncClient(follow_redirects=False)  # 禁令 22
     )
-    results: ResultSlots = field(default_factory=ResultSlots)  # 這一輪接進去的工具結果（ADR-0366）
+    results: ResultSlots = field(default_factory=ResultSlots)  # 這一輪接進去的工具結果（ADR-0368）
 
     @property
     def chunk_model(self) -> str:
@@ -163,7 +163,7 @@ def _part_swapper(answer: dict[str, Any], part: dict[str, Any]) -> Callable[[str
 
 
 def _content_items(content: dict[str, Any]) -> list[HistoryItem]:
-    """一則 contents 攤平（ADR-NNNN）：思考 part 不收，圖只記張數."""
+    """一則 contents 攤平（ADR-0369）：思考 part 不收，圖只記張數."""
     role = "assistant" if content.get("role") == "model" else "user"
     texts, files, calls = [], 0, []
     for part in content.get("parts") or []:
@@ -384,7 +384,7 @@ class GeminiAdapter:
         return state.results.clear(keep_last)
 
     def replace_history(self, state: _State, keep_steps: int) -> HistoryCut | None:
-        """系統提示在 system_instruction；保留步驟的 thought signature 原樣（ADR-NNNN）。"""
+        """系統提示在 system_instruction；保留步驟的 thought signature 原樣（ADR-0369）。"""
         return cut_history(state.payload["contents"], state.results, keep_steps, head=0,
                            normalize=_content_items,
                            user_message=lambda text: {"role": "user", "parts": [{"text": text}]})

@@ -346,7 +346,7 @@ def test_a_subagent_starts_its_own_reviewer_total_from_zero():
     child = subagent_tools._derive_context(parent)
     subagent_tools._mark_subagent_run(child, parent, "goal", subagent_tools._NO_SCOPE)
     assert child.get(REVIEW_USAGE_CTX) == NO_REVIEW_USAGE
-    assert child.get(COMPACTION_USAGE_CTX) == NO_COMPACTION_USAGE  # 一輪內整理也從零（ADR-NNNN）
+    assert child.get(COMPACTION_USAGE_CTX) == NO_COMPACTION_USAGE  # 一輪內整理也從零（ADR-0369）
     assert parent[COMPACTION_USAGE_CTX] == CompactionUsage(40, 0.01)
     assert parent[REVIEW_USAGE_CTX] == ReviewUsage(30, 0.0075)  # 父代理那份不動
 

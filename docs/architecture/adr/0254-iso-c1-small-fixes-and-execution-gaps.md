@@ -5,7 +5,7 @@
 - 狀態：✅ 已接受（維護者 2026-10-15 核准隔離計畫第一批與各項做法；U1～U6 各單位已驗收，跨單位最終審查見文末驗證；[ADR-0272](0272-iso-c2-agent-command-isolation-and-executor.md) 補註：缺口 2〔第三方 MCP 讀得到 `.env` 檔〕寫的「要等第二批」指的是 MCP 伺服器的隔離〔第二批第三段 C2-3，另一份 ADR〕；ADR-0272 只隔離代理人指令，這個缺口在 C2-3 合併前仍在）
 - 2026-10-16 由 [ADR-0271](0271-claude-5-5-thinking-by-purpose.md) 修訂（r55）：O20 的評分卡情境上限送 Claude 時，碰到 5.x（default_on 思考）照實際值補到 8,192（`_scenario_request` 不標 fields_set 的做法不變，其他家照舊不帶上限）
 - 2026-12-10 修訂（文末「修訂：寫到輸出上限」一節）：沒給上限時 Claude 照官方的模型上限，子代理也照它（修訂 [ADR-0247](0247-model-layer-stage-3a.md) 的規則表預設值）；寫到上限被切斷的工具呼叫不執行；子代理沒做完不回 DONE
-- 2026-12-22 由 [ADR-0366](0366-in-turn-tool-result-clearing.md) 修訂：讀到 context window 上限（`model_context_window_exceeded`）不再當成寫到輸出上限，不會叫模型分段重寫，改走清掉較早的工具結果再送一次
+- 2026-12-22 由 [ADR-0368](0368-in-turn-tool-result-clearing.md) 修訂：讀到 context window 上限（`model_context_window_exceeded`）不再當成寫到輸出上限，不會叫模型分段重寫，改走清掉較早的工具結果再送一次
 - 日期：2026-10-15
 - 決策者：維護者
 - 影響範圍：

@@ -147,7 +147,7 @@ def notify_subagent_stop(
 
 
 def notify_pre_compact(identity: Any, session_id: str, *, pre_tokens: int) -> None:
-    """滑動視窗要剪裁了，或一輪中要整理較早的內容（ADR-NNNN）；``pre_tokens``＝整理前；不等 hook."""
+    """滑動視窗要剪裁了，或一輪中要整理較早的內容（ADR-0369）；``pre_tokens``＝整理前；不等 hook."""
     _notify(
         PRE_COMPACT_EVENT,
         {"session_id": session_id, "identity": identity},

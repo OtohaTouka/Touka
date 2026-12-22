@@ -1,10 +1,10 @@
-# ADR-NNNN：一輪內摘要整理，Claude 規格表改成 1M、家對話另設上限
+# ADR-0369：一輪內摘要整理，Claude 規格表改成 1M、家對話另設上限
 
-- 狀態：🚧 實作中（第二批第 ② 條線的 B4；接在 A4〔ADR-0366〕之後）
-- 編號：commit 時配給，NNNN 是佔位；0364～0366 已由 A1、A5、A4 取用
+- 狀態：🚧 實作中（第二批第 ② 條線的 B4；接在 A4〔ADR-0368〕之後）
+- 編號：commit 時配給，0369 是佔位；0364～0366 已由 A1、A5、A4 取用
 - 日期：2026-12-22
-- 決策者：維護者（總覽板第 290 項「全部照建議」核准第二批計畫第 6 版：問題 2 甲＝禁令 28 補一句、問題 4 甲＝摘要用同一個模型與連線）；規格表與家對話上限依 ADR-0366「Context window 規格表」継初的決定
-- 修訂：[ADR-0366](0366-in-turn-tool-result-clearing.md)（規格表已改；綁定歷史的型號清掉結果時，之後的思考區塊一起拿掉）；[ADR-0092](0092-context-window-token-sliding-window.md)（家對話的分母改用 `get_home_window`）；[ADR-0292](0292-hooks.md)（PreCompact／PostCompact 多一個觸發點、多 `pre_tokens`）；[ADR-0244](0244-model-layer-stage-1b.md)（`complete_once` 多一個用途 `compactor`，思考強度 minimal）；[ADR-0285](0285-prompt-boundaries-for-model-written-text.md)（新來源 `in_turn_summary`）；[ADR-0363](0363-soul-basic-tools.md) PR 3a（被換掉的圖從帳上拿掉；綁定歷史的型號換掉圖也算改了那一步）；[ADR-0342](0342-reply-text-and-tools-in-order.md) PR C（多一份花費帳，歸零的位置相同）；[ADR-0247](0247-model-layer-stage-3a.md)（規則表多 `binds_thinking`）
+- 決策者：維護者（總覽板第 290 項「全部照建議」核准第二批計畫第 6 版：問題 2 甲＝禁令 28 補一句、問題 4 甲＝摘要用同一個模型與連線）；規格表與家對話上限依 ADR-0368「Context window 規格表」継初的決定
+- 修訂：[ADR-0368](0368-in-turn-tool-result-clearing.md)（規格表已改；綁定歷史的型號清掉結果時，之後的思考區塊一起拿掉）；[ADR-0092](0092-context-window-token-sliding-window.md)（家對話的分母改用 `get_home_window`）；[ADR-0292](0292-hooks.md)（PreCompact／PostCompact 多一個觸發點、多 `pre_tokens`）；[ADR-0244](0244-model-layer-stage-1b.md)（`complete_once` 多一個用途 `compactor`，思考強度 minimal）；[ADR-0285](0285-prompt-boundaries-for-model-written-text.md)（新來源 `in_turn_summary`）；[ADR-0363](0363-soul-basic-tools.md) PR 3a（被換掉的圖從帳上拿掉；綁定歷史的型號換掉圖也算改了那一步）；[ADR-0342](0342-reply-text-and-tools-in-order.md) PR C（多一份花費帳，歸零的位置相同）；[ADR-0247](0247-model-layer-stage-3a.md)（規則表多 `binds_thinking`）
 - 相關：[ADR-0246](0246-model-layer-stage-2b-2c.md)（審查員的輸入不變）、[ADR-0331](0331-complexity-ratchet.md)（`run_react_loop` 複雜度不增加）
 - 影響範圍：ToukaProxy 新 `services/compactor.py`；`handlers/adapters/base.py`（`HistoryItem`、`HistoryCut`、`cut_history`、`replace_history`、`ResultSlots` 記步與 `bound`／`watch`／`edited`）、四家 adapter、`handlers/react_core.py`、`services/context_room.py`、`services/models/context_window_registry.py`、`services/models/model_rules.py`、`services/sliding_window_service.py`、`services/hooks/lifecycle.py`、`services/tool_images.py`、`services/prompt_blocks.py`（從 `adapters/openai_to_claude.py` 搬來請求尾端的兩個函式）、`routers/heartbeat.py`、`tools/subagent_tools.py`、`utils/turn_notices.py`、`utils/progress_events.py`；ToukaChat `lib/chat/turnNotices.ts`、`TurnNoticeList.tsx`、`useProgress.ts`、`AgentActivityStrip.tsx`、翻譯
 
@@ -48,14 +48,14 @@
 8. **用量只記一次。** 被動路徑送出失敗那次的估計用量，只在確定要換進去之前才記；整理失敗時由原本的 `fail_round` 記。
 9. **Hook（ADR-0292 修訂）。** PreCompact 的內容多 `pre_tokens`（整理前估計的 token 數），滑動視窗與一輪內整理都帶。一輪內的數字（和分隔線的前後數字同一個來源）是上一次成功那輪的用量加上之後新接的估計；還沒有任何一輪的大小時（第一次送出就太長，或自訂連線不回報用量），用開始那份請求的估計當底（`opening_tokens`：系統提示、工具、訊息，圖照張數；`ContextRoom.seed`），不會是 0 或負數。一輪內整理只在真的要叫摘要員時發 PreCompact、換進去了才發 PostCompact（摘要已遮金鑰、限長）；兩個觸發點不重複。無痕與子代理不發，所以「無痕不會觸發這兩個事件」仍成立；SNS 不整理也不發。ctx 仍只傳 `session_id` 與 `identity`，內容沒有 `permission_mode`。仍然只通知（禁令 67）。
 10. **畫面。** 進度事件 `compaction`（`running`／`done`／`failed`），活動列顯示「正在整理較早的對話…」；整回合小提示 `context_compacted`（`before_k`、`after_k`＝前後估計的千 token）畫成分隔線，存在節點裡，重新整理後還在；`context_compaction_stuck` 是警告。
-11. **思考區塊綁定歷史（修訂 ADR-0366、ADR-0363 PR 3a）。** 規則表 `binds_thinking`：Claude 5.5 三型號與 Fable／Mythos 5.1、5.2 為真。Claude adapter 在整備請求時決定一次：為真時 `ResultSlots.bound` 指向這一輪的訊息，其他型號與其他三家是 None，什麼都不動（較舊的思考模式可能要求 assistant 以思考區塊開頭）。
+11. **思考區塊綁定歷史（修訂 ADR-0368、ADR-0363 PR 3a）。** 規則表 `binds_thinking`：Claude 5.5 三型號與 Fable／Mythos 5.1、5.2 為真。Claude adapter 在整備請求時決定一次：為真時 `ResultSlots.bound` 指向這一輪的訊息，其他型號與其他三家是 None，什麼都不動（較舊的思考模式可能要求 assistant 以思考區塊開頭）。
     - 換掉較早的歷史後：拿掉保留步驟 assistant 訊息裡的 `thinking`／`redacted_thinking`。
     - A4 清掉較早的工具結果：`ResultSlots.clear` 記下這次第一個被換掉的結果，拿掉那一步的模型訊息**之後**每一則 assistant 訊息裡的思考區塊（`edited`）。那一步自己的思考在被改的結果之前，和更早的一起留著，是從頭開始連續的一段。之後再清時，從那次第一個被換掉的結果算起，所以第一次清理之後才產生的思考，只要在被改的結果之後，也一樣拿掉。
     - 換掉圖（3a 張數或大小超過上限、廠商不收、A4 內容太長時全部換掉）：Claude 放圖時用 `ResultSlots.watch` 包住換圖的函式，換掉時同樣從那個結果所在的步算起。
     - **和官方建議不同、記錄過的決定：** 官方建議不在工具往來中拿掉思考（最新那一步的工具結果接在請求尾端、還在等模型接著做時，那一步要留著思考）。一輪內的清理、換圖與整理本質上就在工具往來中：送給模型的請求尾端一定是最新那一步的工具結果，所以被改的位置在最新那一步之前時，最新那一步的思考也會拿掉。它在被改之後本來就失效了，留著會 400；官方的另外兩種做法（全部拿掉後重送、`drop_block`）也一樣會拿掉它。代價是最新那一步的推理模型讀不到，提示快取從被改的位置起失效。**還沒用真的廠商驗證**（拿掉工具往來中那一步的思考會不會被擋）；要驗證是會計量的實測，照禁令 61 先問。
     - 拿掉的是這一輪的請求本身，之後每一次送出都一樣，不是每次送出前臨時拿。
     - 沒採用：伺服器端的 context editing（`clear_tool_uses_20250919`）與 `prefix_mismatch_behavior: "drop_block"` 都要測試版標頭，`drop_block` 還要 adaptive thinking，只有 Claude 有，會改掉 A4 四家同一套的清法。
-12. **規格表（CTO 決定，修訂 ADR-0366）。** 還是一張表：每列多一欄家對話上限（`Window(tokens, home)`）。Opus 4.6／4.7／4.8、Sonnet 4.6、Opus／Sonnet／Haiku 5.x、Fable 5.x、Mythos 5.x 改成 1M，家對話 200K（`CLAUDE_HOME_WINDOW`）。沒查證的照舊落到 `claude` 的 200K：Mythos Preview、6.x、OpenRouter 的點號寫法（`claude-opus-4.8`）。`[1m]` 標記與 JSON 覆蓋是使用者明確設的，家對話也照它。滑動視窗改用 `get_home_window`；ContextMeter、管理員的 context 快照與一輪內清理用真的 1M。
+12. **規格表（CTO 決定，修訂 ADR-0368）。** 還是一張表：每列多一欄家對話上限（`Window(tokens, home)`）。Opus 4.6／4.7／4.8、Sonnet 4.6、Opus／Sonnet／Haiku 5.x、Fable 5.x、Mythos 5.x 改成 1M，家對話 200K（`CLAUDE_HOME_WINDOW`）。沒查證的照舊落到 `claude` 的 200K：Mythos Preview、6.x、OpenRouter 的點號寫法（`claude-opus-4.8`）。`[1m]` 標記與 JSON 覆蓋是使用者明確設的，家對話也照它。滑動視窗改用 `get_home_window`；ContextMeter、管理員的 context 快照與一輪內清理用真的 1M。
 13. **禁令 28（問題 2 甲）。** 規則全文那句的括號補上「把較早的內容換成摘要」：一輪中只整理送給模型的副本不算剪裁。
 
 ## 已知限制

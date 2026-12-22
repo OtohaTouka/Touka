@@ -415,7 +415,7 @@ class SlidingWindowService:
 
         # ── 2. 計算 context 占用百分比（token）─────────────────────────────
         model = self._resolve_model(linear)
-        window = get_home_window(model)  # 家對話另有上限（ADR-NNNN）
+        window = get_home_window(model)  # 家對話另有上限（ADR-0369）
 
         # 換模型冷卻：剛換模型本輪不剪，下輪 model 相符才剪。
         if self._check_model_cooldown(session_id, model):

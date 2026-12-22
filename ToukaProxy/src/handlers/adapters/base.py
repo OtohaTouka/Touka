@@ -31,7 +31,7 @@ if TYPE_CHECKING:
 # 正規化停止原因（ADR-0244）：end＝模型自己正常收尾（含工具輪）；max_tokens＝輸出被截斷；
 # refusal＝模型拒答；safety＝廠商安全過濾；error＝其他一切（未知值、缺欄、形狀異常）；
 # context_too_long＝模型讀到 context window 上限、回覆被切斷（Claude
-# ``model_context_window_exceeded``，ADR-0366）。
+# ``model_context_window_exceeded``，ADR-0368）。
 StopReason = Literal["end", "max_tokens", "refusal", "safety", "error", "context_too_long"]
 
 # 思考強度（r55）：只讓 Claude 5.5 少想；不影響路由、工具、權限、花費上限、身分。主迴圈由
@@ -100,7 +100,7 @@ def text_setter(holder: dict[str, Any], key: str) -> Callable[[str], None]:
 
 @dataclass
 class ResultSlots:
-    """這一輪放進請求的工具結果，舊的在前；清掉時換成 CLEARED_RESULT_NOTE，清過的不再清（ADR-0366）.
+    """這一輪放進請求的工具結果，舊的在前；清掉時換成 CLEARED_RESULT_NOTE，清過的不再清（ADR-0368）.
 
     不能清的（``result_clearable`` 為假）記 None，和 ``ContextRoom`` 保持同樣的順序。接在結果
     後面的背景指令通知（``ToolResult.notices``）清掉時留著：取走就算看過，不會再給。
@@ -108,11 +108,11 @@ class ResultSlots:
 
     _puts: list[tuple[Callable[[str], None], str] | None] = field(default_factory=list)
     _cleared: int = 0
-    # 一輪內整理（ADR-NNNN）：每一步開頭的訊息位置、在那之前的結果數與圖數；換進去的摘要在哪
+    # 一輪內整理（ADR-0369）：每一步開頭的訊息位置、在那之前的結果數與圖數；換進去的摘要在哪
     steps: list[tuple[int, int, int]] = field(default_factory=list)
     images: int = 0
     summary_at: int | None = None
-    # 思考區塊綁定歷史的型號：這一輪的訊息（改了較早的結果或圖，之後的思考區塊拿掉；ADR-NNNN）
+    # 思考區塊綁定歷史的型號：這一輪的訊息（改了較早的結果或圖，之後的思考區塊拿掉；ADR-0369）
     bound: list[Any] | None = None
 
     def add(self, put: Callable[[str], None], result: ToolResult) -> None:
@@ -157,7 +157,7 @@ class ResultSlots:
         return swap
 
     def edited(self, index: int) -> None:
-        """第 ``index`` 個結果改了：``bound`` 時那一步之後的思考區塊全部拿掉（ADR-NNNN）.
+        """第 ``index`` 個結果改了：``bound`` 時那一步之後的思考區塊全部拿掉（ADR-0369）.
 
         官方（preserved thinking）：改了較早的內容，之後的思考區塊都失效；拿掉最後一段思考區塊，
         前面的仍然有效。那一步的模型訊息在被改的結果之前，留著。沒記到步就全部拿掉。
@@ -174,7 +174,7 @@ _DROPPED_THINKING = frozenset({"thinking", "redacted_thinking"})
 
 @dataclass(frozen=True)
 class HistoryItem:
-    """請求裡的一則攤平成文字（ADR-NNNN）：圖與文件只記張數，思考不收，developer 算 system."""
+    """請求裡的一則攤平成文字（ADR-0369）：圖與文件只記張數，思考不收，developer 算 system."""
 
     role: Literal["user", "assistant", "tool", "system", "summary"]
     text: str
@@ -259,7 +259,7 @@ def user_text_message(text: str) -> dict[str, Any]:
 
 
 def drop_thinking(messages: list[Any], start: int) -> None:
-    """``start`` 之後的 assistant 訊息拿掉思考區塊（文字與工具呼叫留著；ADR-NNNN）."""
+    """``start`` 之後的 assistant 訊息拿掉思考區塊（文字與工具呼叫留著；ADR-0369）."""
     for message in messages[start:]:
         content = field_of(message, "content")
         if field_of(message, "role") == "assistant" and isinstance(content, list):
@@ -271,7 +271,7 @@ def cut_history(
     messages: list[Any], results: ResultSlots, keep_steps: int, *, head: int,
     normalize: Callable[[Any], list[HistoryItem]], user_message: Callable[[str], Any],
 ) -> HistoryCut | None:
-    """從哪裡切（ADR-NNNN）；切點不大於 ``head``（系統提示之後）回 None.
+    """從哪裡切（ADR-0369）；切點不大於 ``head``（系統提示之後）回 None.
 
     超過 ``keep_steps`` 步切在倒數第 ``keep_steps`` 步的開頭，不超過切在第一步的開頭，一步都沒有
     整段換掉。
@@ -316,7 +316,7 @@ class ToolResult(NamedTuple):
     """一個工具的結果：給模型的文字，和它帶回的圖（ADR-0363 PR 3a）。
 
     ``notices``：``text`` 尾端接上的背景指令通知（ADR-0365），由 tool_executor 交出來；這個結果
-    被清掉時留著（ADR-0366）。不從 ``text`` 裡找：工具輸出可以自己寫一段假的。
+    被清掉時留著（ADR-0368）。不從 ``text`` 裡找：工具輸出可以自己寫一段假的。
     """
 
     call_id: str | None
@@ -425,12 +425,12 @@ class ProviderAdapter(Protocol):
     def clear_old_tool_results(self, state: Any, keep_last: int) -> int:
         """只改這一輪要送出的請求：最新 keep_last 個以外的工具結果換成一句話.
 
-        回清了幾個；存檔與畫面不動（ADR-0366）。
+        回清了幾個；存檔與畫面不動（ADR-0368）。
         """
         ...
 
     def replace_history(self, state: Any, keep_steps: int) -> HistoryCut | None:
-        """這一輪的請求裡，最近 keep_steps 步以前（系統提示除外）換成一則 user 訊息（ADR-NNNN）."""
+        """這一輪的請求裡，最近 keep_steps 步以前（系統提示除外）換成一則 user 訊息（ADR-0369）."""
         ...
 
     def build_denied_turn(self, state: Any, turn: Turn, reason: str) -> None:

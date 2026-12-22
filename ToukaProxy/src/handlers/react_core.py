@@ -163,7 +163,7 @@ async def _collect_results(
     tasks: list[tuple[str, str, asyncio.Task[Any], bool]], boxes: list[ToolImages],
     handed: list[list[str]],
 ) -> list[ToolResult]:
-    """照呼叫的順序收結果，每個配上它帶回的圖（ADR-0363 PR 3a）與接上的背景指令通知（ADR-0366）。"""
+    """照呼叫的順序收結果，每個配上它帶回的圖（ADR-0363 PR 3a）與接上的背景指令通知（ADR-0368）。"""
     return [
         ToolResult(call_id, name, await task, tuple(images.items), "".join(notices))
         for (call_id, name, task, _tied), images, notices in zip(tasks, boxes, handed, strict=True)
@@ -218,7 +218,7 @@ def _no_reply(adapter: ProviderAdapter, state: Any, raw: Any, turn: Turn) -> boo
 def _failed_round(
     adapter: ProviderAdapter, state: Any, raw: Any, turn: Turn, provider: str
 ) -> RoundError | None:
-    """回 200 卻算失敗：沒有回覆，或讀到 context window 上限被切斷（ADR-0366）；其他 None."""
+    """回 200 卻算失敗：沒有回覆，或讀到 context window 上限被切斷（ADR-0368）；其他 None."""
     if _no_reply(adapter, state, raw, turn):
         return retry.no_reply_error(provider, raw)
     if _read_stop_reason(adapter, state, raw) == "context_too_long":
@@ -227,7 +227,7 @@ def _failed_round(
 
 
 def _estimated_size(partial: PartialUsage | None) -> tuple[int, int]:
-    """廠商沒回報用量時給 ContextRoom 的總輸入與輸出：估計的整份請求（ADR-0366）；估不出來 (0, 0).
+    """廠商沒回報用量時給 ContextRoom 的總輸入與輸出：估計的整份請求（ADR-0368）；估不出來 (0, 0).
 
     主動清理才看得到系統提示與歷史；這也是成功的一輪，被動自救之後可以再來一次。
     """
@@ -240,7 +240,7 @@ def _clear_results(
     adapter: ProviderAdapter, state: Any, room: ContextRoom, context: dict[str, Any],
     keep_last: int,
 ) -> str | None:
-    """清掉較早的工具結果；有清才重設已帶過的子資料夾規則，回小提示那一行（ADR-0366）.
+    """清掉較早的工具結果；有清才重設已帶過的子資料夾規則，回小提示那一行（ADR-0368）.
 
     小提示帶這一輪到目前為止的總數，存檔與畫面用它蓋掉前一則（``REPLACED_NOTICE_KINDS``）。
     """
@@ -300,7 +300,7 @@ def _resend_lines(
 
 @dataclass(frozen=True)
 class _Room:
-    """一輪內騰空間（清理與整理，ADR-0366、ADR-NNNN）要用到的東西."""
+    """一輪內騰空間（清理與整理，ADR-0368、ADR-0369）要用到的東西."""
 
     adapter: ProviderAdapter
     state: Any
@@ -313,7 +313,7 @@ class _Room:
     memo: CompactionMemo = field(default_factory=CompactionMemo)
 
     def send(self) -> AsyncGenerator[Any]:
-        """送出這一步；整理過仍降不下來就不送，當成內容太長（不記用量，ADR-NNNN）."""
+        """送出這一步；整理過仍降不下來就不送，當成內容太長（不記用量，ADR-0369）."""
         return _single(_stuck()) if self.room.stuck() else self.adapter.send_round(self.state)
 
 
@@ -353,7 +353,7 @@ async def _await_summary(space: _Room, job: Any, found: list[Any]) -> AsyncGener
 async def _compact(
     space: _Room, outcome: _Recovery, *, record_partial: Callable[[], object] | None,
 ) -> AsyncGenerator[str]:
-    """把較早的內容換成摘要（ADR-NNNN）；沒東西可整理、失敗或按停止時請求不改."""
+    """把較早的內容換成摘要（ADR-0369）；沒東西可整理、失敗或按停止時請求不改."""
     room, context = space.room, space.context
     cut = space.adapter.replace_history(space.state, KEEP_STEPS)
     if cut is None or not worth_compacting(cut):  # 沒花錢，不算沒效：步數多了還能整理
@@ -397,7 +397,7 @@ async def _compact(
 
 
 async def _make_room(space: _Room) -> AsyncGenerator[str]:
-    """工具結果接完：太多就清掉較早的（ADR-0366），清完還太滿就整理（ADR-NNNN）."""
+    """工具結果接完：太多就清掉較早的（ADR-0368），清完還太滿就整理（ADR-0369）."""
     trimmed = _clear_to_fit(space.adapter, space.state, space.room, space.context)
     if trimmed is not None:
         yield trimmed
@@ -653,7 +653,7 @@ async def run_react_loop(  # noqa: PLR0915
     usage_model = adapter.telemetry_model(state, request)
     run_usage = _RunUsage(model=usage_model)
     sent_images = SentImages(visible=rules_for(usage_model).sees_tool_images)
-    room = ContextRoom(window=get_context_window(usage_model))  # 一輪內清舊工具結果（ADR-0366）
+    room = ContextRoom(window=get_context_window(usage_model))  # 一輪內清舊工具結果（ADR-0368）
     space = _Room(adapter, state, room, sent_images, context, identity, request, usage_model)
     # ADR-0249 第 4a 段：插話只在 UI 對話取出；佇列空的時候什麼都不送（golden 零差異）
     interjection_round = InterjectionRound.begin(context, interjections, stream_state)

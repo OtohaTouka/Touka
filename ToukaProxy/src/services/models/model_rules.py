@@ -27,7 +27,7 @@ claude-api skill（2026-10-06 快取）；GPT-6 兩列取自模型層研究 [S36
   unsupported（Opus 5.5 關不掉）；None＝Touka 不調整。關思考都要 effort ≤ high（官方 2026-10-16）。
 - ``binds_thinking``：思考區塊的簽章綁著它之前的整段對話（Claude 5.5 三型號、Fable／Mythos
   5.1、5.2）；一輪內改了較早的內容（換成摘要、清掉結果、換掉圖）後，之後的思考區塊要拿掉，
-  不然可能 400（ADR-NNNN）。5.6 以後與認不出的照這張表的慣例保守處理（不拿）；之後的型號
+  不然可能 400（ADR-0369）。5.6 以後與認不出的照這張表的慣例保守處理（不拿）；之後的型號
   很可能也綁定，加新型號的列時要對照官方的 preserved thinking 名單決定這一欄。
 
 context window 不在本表：沿用 ``context_window_registry``（含使用者覆蓋），避免兩個來源。
@@ -160,7 +160,7 @@ _ALWAYS_THINKING_LINES = ("fable", "mythos")
 # Fable／Mythos 只有官方表上的版本用官方上限，之後的版本照舊（認不出不猜）
 _ALWAYS_THINKING_VERSION = re.compile(r"(?:fable|mythos)-(\d+)(?:[-.](\d{1,2})(?!\d))?(?!\d)")
 _LISTED_ALWAYS_THINKING = frozenset({(5, 0), (5, 1), (5, 2)})
-_BINDS_THINKING_ALWAYS = frozenset({(5, 1), (5, 2)})  # 5.1 起思考區塊綁定歷史（ADR-NNNN）
+_BINDS_THINKING_ALWAYS = frozenset({(5, 1), (5, 2)})  # 5.1 起思考區塊綁定歷史（ADR-0369）
 # prompt-caching 門檻 2,048；不在官方中途 system 支援名單（M9-R1a，見 ADR-0249）
 _MYTHOS_PREVIEW = replace(_CLAUDE_5, cache_min_tokens=2_048, mid_conversation_system=False)
 _CLAUDE_LINES = ("opus", "sonnet", "haiku")

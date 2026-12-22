@@ -693,7 +693,7 @@ async def _process_heartbeat_loop(
             ctx["model_failed"] = False
             ctx["model_error_type"] = None
             ctx[REVIEW_USAGE_CTX] = NO_REVIEW_USAGE
-            ctx[COMPACTION_USAGE_CTX] = NO_COMPACTION_USAGE  # 一輪內整理的花費也一樣（ADR-NNNN）
+            ctx[COMPACTION_USAGE_CTX] = NO_COMPACTION_USAGE  # 一輪內整理的花費也一樣（ADR-0369）
             turns = await _execute_single_pulse(
                 final_session_id,
                 identity,

@@ -23,7 +23,7 @@ _PATCH_TARGET = "src.utils.config_utils.read_config_json"
 
 def test_builtin_claude():
     with patch(_PATCH_TARGET, return_value=None):
-        assert get_context_window("claude-opus-4-8") == 1_000_000  # 官方表 2026-12-22（ADR-NNNN）
+        assert get_context_window("claude-opus-4-8") == 1_000_000  # 官方表 2026-12-22（ADR-0369）
         assert get_context_window("claude-opus-4-5") == 200_000
 
 
@@ -151,7 +151,7 @@ def test_builtin_table_representative_values():
             assert get_context_window(model) == window, f"{model} 內建值漂移"
 
 
-# ── Claude 1M 列與家對話上限（ADR-NNNN；官方模型表 2026-12-22）─────────────────
+# ── Claude 1M 列與家對話上限（ADR-0369；官方模型表 2026-12-22）─────────────────
 
 
 @pytest.mark.parametrize("model", [

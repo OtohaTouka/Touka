@@ -2,7 +2,7 @@
 
 提供 ``get_context_window(model_id) -> int``：回傳模型的最大 context window
 （token 數），作為 context 百分比量測的分母 SSOT；``get_home_window`` 是家對話滑動視窗（禁令 28）
-的上限：Claude 1M 型號仍照 200K 剪，家對話不跟著變 5 倍（ADR-NNNN）；其他與覆蓋值同 context window。
+的上限：Claude 1M 型號仍照 200K 剪，家對話不跟著變 5 倍（ADR-0369）；其他與覆蓋值同 context window。
 
 來源優先序：
   1. ``config/model_context_windows.json`` 的 ``windows`` 覆蓋（人改／fetcher 補）。
@@ -35,7 +35,7 @@ class Window(NamedTuple):
     home: int | None = None
 
 
-# 家對話滑動視窗的 Claude 上限（ADR-NNNN）：1M 型號的家對話照舊在 200K 的比例剪
+# 家對話滑動視窗的 Claude 上限（ADR-0369）：1M 型號的家對話照舊在 200K 的比例剪
 CLAUDE_HOME_WINDOW = 200_000
 # Claude 官方模型表（https://platform.claude.com/docs/en/about-claude/models/overview，
 # 2026-12-22 查證）：Opus 4.6 起、Sonnet 4.6 起與 5.x 全系列（含 Fable、Mythos 5.x）是 1M；

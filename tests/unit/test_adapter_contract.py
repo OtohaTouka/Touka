@@ -3,7 +3,7 @@
 本套件＝Protocol 語意的 SSOT：每個 adapter 都必須通過同一組義務。E1 掛上
 OpenAIAdapter；E3 補 ClaudeAdapter 專屬義務（雙 egress、斷點輪替、ingress
 對映實名）；ADR-0157 補三家 Honesty Guard（K2 推廣）＋gemini thought 分頻
-（K3）；ADR-0366 補四家 `clear_old_tool_results`（換成那句話、
+（K3）；ADR-0368 補四家 `clear_old_tool_results`（換成那句話、
 配對編號不動、清過不再清）。keepalive 已升核心（K1）＝tests/proxy/test_core_keepalive.py。核心
 行為（迴圈/中斷/保險絲/SSE 時序）由特徵化 golden 套件把關，此處專測 adapter
 的 wire 職責（request 整備/回合解析/歷史寫回/終端包裝）。
@@ -677,7 +677,7 @@ async def test_gemini_call_ids_differ_between_runs():
     assert all(call_id.startswith("gcall_") for call_id in ids)
 
 
-# ── clear_old_tool_results（ADR-0366）：四家同一組義務 ──────────────────────
+# ── clear_old_tool_results（ADR-0368）：四家同一組義務 ──────────────────────
 # 換成那句話、配對的編號與工具名不動、清過的不再清；只改這一輪送出去的那份。
 
 _BIG = "x" * 4_000  # 比 MIN_CLEARED_CHARS 長
@@ -751,7 +751,7 @@ _NOTICE = wrap_block(COMMAND_NOTICES, "- exec-9: failed, exit code 1")
 @pytest.mark.parametrize("kind", _ALL_ADAPTERS, ids=_ADAPTER_IDS)
 @pytest.mark.parametrize("images", [0, 1], ids=["text", "image"])
 async def test_clearing_keeps_the_command_notice_after_the_result(kind: type, images: int):
-    """A5 的通知（取走就算看過）接在被清掉的結果後面：四家都換成那句話＋同一段通知（ADR-0366）."""
+    """A5 的通知（取走就算看過）接在被清掉的結果後面：四家都換成那句話＋同一段通知（ADR-0368）."""
     adapter = kind()
     state = await _clearing_state(adapter)
     shots = tuple(ToolImage("image/png", "AAAA") for _ in range(images))
@@ -789,7 +789,7 @@ async def test_keeping_more_than_were_added_clears_nothing(kind: type):
     assert adapter.clear_old_tool_results(state, 1) == 2  # 之後照常清
 
 
-# ── replace_history（ADR-NNNN）：四家同一組義務 ─────────────────────────────
+# ── replace_history（ADR-0369）：四家同一組義務 ─────────────────────────────
 # 最近 keep_steps 步以前的歷史（系統提示除外）換成一則 user 訊息；保留的步驟原樣、配對不斷。
 
 
@@ -925,7 +925,7 @@ async def test_replace_history_counts_dropped_images(kind: type):
     assert cut is not None and (cut.dropped_results, cut.dropped_images) == (2, 2)
 
 
-# ── 改了較早的內容之後的思考區塊（ADR-NNNN 修訂 ADR-0366、ADR-0363 PR 3a）──────────────────
+# ── 改了較早的內容之後的思考區塊（ADR-0369 修訂 ADR-0368、ADR-0363 PR 3a）──────────────────
 # 官方 preserved thinking：改了較早的內容，之後的思考區塊都失效；拿掉最後一段，前面的仍然有效。
 # 綁定歷史的 Claude 拿掉被改的那一步之後的思考，那一步與之前的留著；其他家與舊型號一律不動。
 
