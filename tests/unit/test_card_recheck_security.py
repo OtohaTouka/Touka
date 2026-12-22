@@ -1,9 +1,10 @@
 """核准那一刻重算（C4，ADR-0370）：核准的一定是卡上那條，等待期間情況變了卡就作廢.
 
-等卡期間對話換綁了專案、專案改指別的資料夾（編號不變）、專案讀不到、執行器掉線、降級去處變了、政策變成拒絕或「只有人能核准」、
-參數被改，人按了核准也不執行：結局 ``card_stale``（原因碼 ``approval_card_stale``）。沒有變的照常
-放行，長等也不受同意帳本 10 分鐘有效期的影響（核准時重記帳本）。不是隔離工具（``write``）的層級
-只是全域快照，執行器重啟不讓它的卡作廢。
+等卡期間對話換綁了專案、專案改指別的資料夾（編號不變）、專案讀不到、執行器掉線、降級去處變了、
+政策變成拒絕或「只有人能核准」、角色授權被收回、MCP 換成另一台、參數被改，人按了核准也不執行：
+結局 ``card_stale``（原因碼 ``approval_card_stale``）。沒有變的照常放行，長等也不受同意帳本
+10 分鐘有效期的影響（核准時重記帳本）。不是隔離工具（``write``）的層級只是全域快照，執行器重啟
+不讓它的卡作廢。
 
 全部沙盒：卡經真的 ``approval_service``；層級、專案、監看與政策在測試裡指定，不連任何外部服務。
 資料夾改指的測試不換掉專案查詢：走 ``tmp_path`` 的真資料庫和產品存專案的那一段。
@@ -17,11 +18,17 @@ from typing import Any
 
 import pytest
 from src.models.identity import AgentIdentity
+from src.models.permissions import PermissionsConfig, RoleConfig
 from src.models.policy import PolicyDecision
+from src.protocols.manager import ProtocolManager
+from src.protocols.mcp.canonical import McpCompleteOutcome
+from src.protocols.mcp.sdk_adapter import UNKNOWN_PROTOCOL_VERSION
+from src.protocols.registry import ProtocolRegistry, ProtocolServerConfig
 from src.routers import ui_sessions
 from src.services import approval_flow
 from src.services import tool_executor as executor_module
 from src.services.approval_service import approval_service
+from src.services.auto_reviewer import ReviewOutcome
 from src.services.isolation import consent as consent_mod
 from src.services.isolation.consent import ConsentKey, consent_ledger, consent_subject
 from src.services.isolation.status import FallbackPlan, LevelDecision, isolation_monitor
@@ -328,13 +335,15 @@ async def test_a_write_card_survives_an_executor_restart(monkeypatch):
     assert len(recorder.calls) == 1, result
 
 
-def _policy_turns(monkeypatch, later: PolicyDecision) -> list[PolicyDecision]:
-    """政策第一次照範例檔判，之後回 ``later``（例如等卡期間黑名單重新載入）。"""
-    first = permission_service.evaluate_policy
+def _policy_turns(
+    monkeypatch, later: PolicyDecision, *, first: PolicyDecision | None = None
+) -> list[PolicyDecision]:
+    """政策第一次照範例檔判（或 ``first``），之後回 ``later``（例如等卡期間黑名單重新載入）。"""
+    evaluate = permission_service.evaluate_policy
     seen: list[PolicyDecision] = []
 
     def _evaluate(context):
-        decision = first(context) if not seen else later
+        decision = later if seen else first or evaluate(context)
         seen.append(decision)
         return decision
 
@@ -382,6 +391,153 @@ async def test_a_new_human_only_floor_voids_an_unmarked_card(monkeypatch):
     executor = executor_with(monkeypatch, {"write": recorder})
     _policy_turns(monkeypatch, PolicyDecision(effect="HUMAN_ONLY", reason="floor"))
     result, _events = await _approve_after(_start(executor, "write", dict(_WRITE)))
+    _stale(result, recorder)
+
+
+class _Roles:
+    """權限表：``set`` 換掉整份（管理員在等卡期間存檔）；查授權走真的 ``resolve_grants``。"""
+
+    def __init__(self, monkeypatch) -> None:
+        self.monkeypatch = monkeypatch
+        monkeypatch.setattr(permission_service, "_auto_reload_check", lambda: None)
+        self.set(RoleConfig(allowed_tools=["*"], allowed_mcp_servers=["*"]))
+
+    def set(self, owner: RoleConfig, **floor: list[str]) -> None:
+        config = PermissionsConfig(roles={"Owner": owner}, **floor)
+        self.monkeypatch.setattr(permission_service, "roles_config", config)
+
+
+_FULL_ROLE = {"allowed_tools": ["*"], "allowed_mcp_servers": ["*"]}
+_REVOKED = {
+    "role-list": ({"allowed_tools": ["read"]}, {}),
+    "role-denied": ({**_FULL_ROLE, "denied_tools": ["write"]}, {}),
+    "global-denied": (_FULL_ROLE, {"global_denied_tools": ["write"]}),
+}
+
+
+@pytest.mark.parametrize("registry", ["builtin", "memory"])
+@pytest.mark.parametrize("case", list(_REVOKED))
+async def test_a_native_tool_taken_from_the_role_voids_the_card(
+    monkeypatch, denied, case, registry
+):
+    """等卡期間權限表收回這個工具：核准不能繞過同一輪再呼叫一次會碰到的那一關。"""
+    _projects(monkeypatch)
+    roles = _Roles(monkeypatch)
+    recorder = Recorder()
+    executor = executor_with(monkeypatch, {"write": recorder})
+    if registry == "memory":
+        executor.memory_tool_registry, executor.tool_registry = executor.tool_registry, {}
+    owner, floor = _REVOKED[case]
+    result, events = await _approve_after(
+        _start(executor, "write", dict(_WRITE)), lambda: roles.set(RoleConfig(**owner), **floor)
+    )
+    _stale(result, recorder)
+    assert _decisions(events) == [approval_flow.CARD_STALE]
+    assert denied == ["approval_card_stale"]
+    again, _events = await run_tool(executor, "write", dict(_WRITE), mode="Manual")
+    assert json.loads(again)["reason"] == "native_tool_rbac"
+
+
+async def test_taking_away_another_tool_keeps_the_card(monkeypatch):
+    _projects(monkeypatch)
+    roles = _Roles(monkeypatch)
+    recorder = Recorder()
+    executor = executor_with(monkeypatch, {"write": recorder})
+    result, events = await _approve_after(
+        _start(executor, "write", dict(_WRITE)),
+        lambda: roles.set(RoleConfig(**_FULL_ROLE), global_denied_tools=["delete"]),
+    )
+    assert _decisions(events) == ["approved"], result
+    assert len(recorder.calls) == 1
+
+
+def _mcp(monkeypatch, tmp_path) -> tuple[Any, ProtocolManager, list[tuple[str, str]]]:
+    """真的 ``ProtocolManager``（設定在 ``tmp_path``），送出那一步換成記錄，不連任何伺服器。"""
+    path = tmp_path / "server_config.json"
+    server = {"url": "https://notes.example/mcp"}
+    path.write_text(json.dumps({"mcpServers": {"notes": server}}), encoding="utf-8")
+    manager = ProtocolManager(ProtocolRegistry(str(path)))
+    sent: list[tuple[str, str]] = []
+
+    async def _send(server_id, tool, _args, **_kwargs):
+        sent.append((server_id, tool))
+        return McpCompleteOutcome(
+            source_protocol_version=UNKNOWN_PROTOCOL_VERSION,
+            content=[{"type": "text", "text": "sent"}],
+        )
+
+    monkeypatch.setattr(manager, "call_tool_on_server", _send)
+    executor = executor_with(monkeypatch, {})
+    executor.protocol_manager = manager
+    return executor, manager, sent
+
+
+_MCP_REVOKED = {
+    "server": ({"allowed_tools": ["*"]}, {}),
+    "tool": ({**_FULL_ROLE, "denied_mcp_tools": ["notes/send_mail"]}, {}),
+    "global": (_FULL_ROLE, {"global_denied_mcp_tools": ["notes/send_mail"]}),
+}
+
+
+@pytest.mark.parametrize("case", list(_MCP_REVOKED))
+async def test_an_mcp_tool_taken_from_the_role_voids_the_card(monkeypatch, tmp_path, case):
+    _projects(monkeypatch)
+    roles = _Roles(monkeypatch)
+    executor, _manager, sent = _mcp(monkeypatch, tmp_path)
+    owner, floor = _MCP_REVOKED[case]
+    result, events = await _approve_after(
+        _start(executor, "notes__send_mail", {"to": "a"}),
+        lambda: roles.set(RoleConfig(**owner), **floor),
+    )
+    assert json.loads(result)["reason"] == "approval_card_stale"
+    assert _decisions(events) == [approval_flow.CARD_STALE]
+    assert sent == []
+
+
+@pytest.mark.parametrize(
+    ("url", "expected", "calls"),
+    [
+        ("https://other.example/mcp", approval_flow.CARD_STALE, []),
+        (None, approval_flow.CARD_STALE, []),
+        ("https://notes.example/mcp", "approved", [("notes", "send_mail")]),
+    ],
+    ids=["another-address", "removed", "reconnected"],
+)
+async def test_an_mcp_server_swapped_under_the_same_name_voids_the_card(
+    monkeypatch, tmp_path, url, expected, calls
+):
+    """參數只能送到卡片跳出時的那一台；只是重新載入同一份設定不作廢。"""
+    _projects(monkeypatch)
+    _Roles(monkeypatch)
+    executor, manager, sent = _mcp(monkeypatch, tmp_path)
+
+    def _swap():
+        servers = {} if url is None else {"notes": ProtocolServerConfig(url=url)}
+        monkeypatch.setattr(manager.registry, "servers", servers)
+
+    task = _start(executor, "notes__send_mail", {"to": "a"})
+    result, events = await _approve_after(task, _swap)
+    assert _decisions(events) == [expected], result
+    assert sent == calls
+
+
+async def test_a_project_moved_while_the_reviewer_thinks_voids_the_card(monkeypatch):
+    """審查理由講的是送審那一刻的專案：審查期間改指，之後的卡核准也不算數。"""
+    projects = _projects(monkeypatch)
+    recorder = Recorder()
+    executor = executor_with(monkeypatch, {"write": recorder})
+    _policy_turns(
+        monkeypatch, PolicyDecision(effect="CONFIRM"), first=PolicyDecision(effect="REVIEW")
+    )
+
+    async def _review(_call, _interactive):
+        projects.value = "proj-2"
+        return ReviewOutcome("escalate", "ask the human", code="test")
+
+    monkeypatch.setattr(executor, "_run_auto_review", _review)
+    result, events = await _approve_after(_start(executor, "write", dict(_WRITE)))
+    (card,) = cards(events)
+    assert "ask the human" in card["review_reason"]
     _stale(result, recorder)
 
 
@@ -492,6 +648,20 @@ async def test_a_verification_command_card_rechecks_its_project(monkeypatch):
     assert json.loads(result["result"])["reason"] == "approval_card_stale"
 
 
+async def test_a_verification_command_card_rechecks_the_role(monkeypatch):
+    """互審是 ``mission_tools`` 的動作：等卡期間角色拿掉它，驗證指令的核准也不算數。"""
+    monkeypatch.setattr(approval_flow, "policy_level", _Levels(LevelDecision("executor")))
+    monkeypatch.setattr(approval_flow, "session_project_id_strict", _Projects("proj-1"))
+    roles = _Roles(monkeypatch)
+    emitted: list[dict[str, Any]] = []
+    task = asyncio.create_task(_approver(emitted)("pytest -q"))
+
+    def _revoke():
+        roles.set(RoleConfig(allowed_tools=["*"], denied_tools=["mission_tools"]))
+
+    assert await _approve_after(task, _revoke) == approval_flow.CARD_STALE
+
+
 async def test_a_verification_command_whose_project_was_never_readable_is_void(monkeypatch):
     monkeypatch.setattr(approval_flow, "policy_level", _Levels(LevelDecision("executor")))
     projects = _Projects("proj-1")
@@ -528,7 +698,7 @@ async def test_an_unchanged_verification_command_card_is_approved(monkeypatch):
 async def test_a_verification_command_is_judged_again_after_approval(
     monkeypatch, strategies, level, expected
 ):
-    """黑名單、角色政策會熱重載：人核准之後、執行之前再看一次政策（C4）。"""
+    """黑名單會熱重載：人核准之後、執行之前再看一次政策（C4）。"""
     seen = iter(strategies)
     monkeypatch.setattr(permission_service, "classify_command", lambda *_a, **_k: next(seen))
     refused = LevelDecision("none", "check_failed", refused=True)

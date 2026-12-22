@@ -1,10 +1,10 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import { newSoulAccount, PASSWORD, seedChats } from "./lib/activity";
 import { adminLogin, sessionActivity, stopChat } from "./lib/api";
 import { paddedWriteRequest } from "./lib/constants";
 import { holdModelCall, modelHolding, releaseModel } from "./lib/control";
 import { approveButton } from "./lib/hook_checks";
-import { clickChatInList, loginInBrowser, sendMessage, shot } from "./lib/ui";
+import { clickChatInList, loginInBrowser, openChat, openSideMenu, sendMessage, shot } from "./lib/ui";
 
 // ADR-0370（第二批 C4）：你在場的網頁那一輪，審批卡不倒數，寫「會等你回來」；重新整理後一樣。
 // 按「我先離開」卡片收回（顯示收回的徽章），提醒列改說已降級、只留「我還在」；按「我還在」就收起，
@@ -60,4 +60,35 @@ test("審批卡等你回來；按「我先離開」收回，按「我還在」�
     await Promise.allSettled([releaseModel(), stopChat(token, "card-wait")]);
   }
   await expect.poll(async () => (await sessionActivity(token)).streams).toEqual([]);
+});
+
+/** 重新開頁再走到安全設定，回傳每一個放寬類的開關（之後加的也算）。 */
+async function relaxationSwitches(page: Page) {
+  await openChat(page);
+  await openSideMenu(page);
+  await page.getByRole("menuitem", { name: "設定", exact: true }).click();
+  await page.getByText("系統管理", { exact: true }).first().click();
+  await page.getByText("安全設定", { exact: true }).first().click();
+  const switches = page.locator('[role="switch"][id^="relaxation-"]');
+  await expect(switches.first()).toBeVisible();
+  return switches.all();
+}
+
+test("放寬類的開關：全部關掉存檔，重新開頁還是關；再打開也一樣", async ({ page }, info) => {
+  await loginInBrowser(page);
+  for (const on of [false, true]) {
+    for (const toggle of await relaxationSwitches(page)) {
+      await expect(toggle).toBeChecked({ checked: !on });
+      await toggle.click();
+    }
+    const saved = page.waitForResponse(
+      (response) => /\/autonomy$/.test(response.url()) && response.request().method() === "POST",
+    );
+    await page.getByRole("button", { name: "儲存開關", exact: true }).click();
+    expect((await saved).status()).toBe(200);
+    const [first, ...rest] = await relaxationSwitches(page);
+    for (const toggle of [first, ...rest]) await expect(toggle).toBeChecked({ checked: on });
+    await first.scrollIntoViewIfNeeded();
+    await shot(page, info, on ? "switches-on" : "switches-off");
+  }
 });

@@ -11,8 +11,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from pydantic import ValidationError
-
 from src.config import get_config_dir, is_bootstrap_enabled
 from src.models.autonomy import RelaxationsConfig
 from src.models.identity import AgentIdentity
@@ -89,14 +87,7 @@ class AutonomyService:
         """實際生效的放寬開關：讀不到（degraded）、整份壞掉或這一段寫壞時全關（§11）。"""
         if self._config_health.degraded:
             return RelaxationsConfig.all_off()
-        try:
-            return RelaxationsConfig.model_validate(self.config.get("relaxations", {}))
-        except ValidationError:
-            logger.warning(
-                "AUDIT: autonomy config has a malformed relaxations section; every relaxation "
-                "is off until a human admin saves it again."
-            )
-            return RelaxationsConfig.all_off()
+        return RelaxationsConfig.effective(self.config.get("relaxations", {}))
 
     def _load_config(self, config_file: Path | None = None) -> None:
         """從物理檔案載入自主權配置並正規化為新制形狀 (SSOT).
@@ -152,6 +143,14 @@ class AutonomyService:
 
         migrated = self._normalize_config(data)
         self.config = data
+        relaxations = self.relaxations()
+        if relaxations.model_dump(exclude_unset=True) != data.get("relaxations", {}):
+            logger.warning(
+                "AUDIT: the relaxations section of the autonomy config has a value that is not "
+                "true or false, or a key this version does not know; in effect until a human "
+                "admin saves it again: %s",
+                relaxations.model_dump(),
+            )
         if migrated and config_file is None and is_bootstrap_enabled():
             try:
                 resource_manager.write_json(CONFIG_FILE, self.config)

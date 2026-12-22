@@ -9,7 +9,8 @@ from fastapi import APIRouter, Depends
 
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.autonomy import (
-    AutonomyConfigModel,  # noqa: TC001
+    AutonomyConfigModel,
+    RelaxationsConfig,
     ReviewerModelOption,
     ReviewerModelsResponse,
 )
@@ -104,10 +105,14 @@ async def update_autonomy_config(
         model = new_config.auto_review.model
         if model != current.model and model not in {"", *(o.id for o in _reviewer_options())}:
             raise ToukaException(ErrorCode.VALIDATION_ERROR, field="auto_review.model")
-    # 放寬類的開關（ADR-0370）只有人類管理員能改；和生效中的值比
-    if new_config.relaxations != effective.relaxations:
+    # 放寬類的開關（ADR-0370）：沒送的鍵（或整段）沿用生效中的值；有變只有人類管理員能改
+    sent = new_config.relaxations.model_dump(exclude_unset=True)
+    relaxations = RelaxationsConfig.model_validate({**effective.relaxations.model_dump(), **sent})
+    if relaxations != effective.relaxations:
         _require_relaxation_admin(_identity)
-    success = autonomy_service.update_config(new_config.model_dump())
+    success = autonomy_service.update_config(
+        {**new_config.model_dump(), "relaxations": relaxations.model_dump()}
+    )
     if success:
         notify_config_change("autonomy")
         return {"status": "success", "message": "Autonomy configuration updated and saved."}

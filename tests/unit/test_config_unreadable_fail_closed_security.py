@@ -447,11 +447,11 @@ def test_autonomy_saved_by_a_human_clears_the_unreadable_state(
 def test_autonomy_unreadable_turns_every_relaxation_off(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """放寬類的開關（C4，ADR-0370）讀不到時全關，畫面（GET）也照實顯示關。"""
+    """放寬類的開關（ADR-0370）讀不到時全關，畫面（GET）也照實顯示關。"""
     config = _copy_example(tmp_path, "autonomy.json")
     monkeypatch.setattr(autonomy_module, "CONFIG_FILE", config)
     readable = AutonomyService()
-    assert readable.relaxations().card_waits_for_owner is True
+    assert readable.relaxations() == RelaxationsConfig()
 
     _deny_reads(monkeypatch, config)
     service = AutonomyService()

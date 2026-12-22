@@ -17,7 +17,7 @@
 
 卡片等到這一輪結束（C4，ADR-0370）：有人在場的網頁那一輪（``card_waits_for_owner``），卡片不設時限，
 等到人按、按停止、這一輪結束或降級；核准那一刻重算（``_approved_verdict``），等待期間參數、專案、
-政策或隔離變了就作廢（``card_stale``），什麼都不執行。
+授權、政策或隔離變了就作廢（``card_stale``），什麼都不執行。
 """
 
 from __future__ import annotations
@@ -33,6 +33,7 @@ from functools import partial
 from typing import TYPE_CHECKING, Any, Final
 
 from src.core.exceptions import ErrorCode
+from src.models.safety import TASK_LIST_TOOL
 from src.services import tool_errors
 from src.services.approval_service import (
     APPROVAL_VERDICTS,
@@ -51,6 +52,7 @@ from src.services.isolation.policy import policy_level, session_project_id_stric
 from src.services.isolation.profiles import authorize_derived_path, current_layout
 from src.services.isolation.status import isolation_monitor
 from src.services.parent_turn import own_turn_over
+from src.services.permission_service import permission_service
 from src.services.stream_buffer_service import stream_buffer_service
 from src.tools.execution_context import EXECUTION_CONTEXT_KWARG_NAMES
 from src.utils import card_text
@@ -600,9 +602,8 @@ def approval_denied_error(
     """審批未通過的模型面結構化錯誤.
 
     verdict ∈ rejected/cancelled/timeout/queue_full/isolation_*/card_unshowable/card_stale；
-    審查員轉人時附上
-    它的理由（ADR-0318）。``detail`` 換掉預設說明：審批卡以外的核准畫面（演化部署、技能安裝）
-    畫不出來時，要改的不是這次呼叫的參數（ADR-0347）。
+    審查員轉人時附上它的理由（ADR-0318）。``detail`` 換掉預設說明：審批卡以外的核准畫面
+    （演化部署、技能安裝）畫不出來時，要改的不是這次呼叫的參數（ADR-0347）。
     """
     detail = detail or {
         "rejected": "The user rejected this tool call.",
@@ -623,9 +624,9 @@ def approval_denied_error(
         ),
         CARD_UNSHOWABLE: _CARD_UNSHOWABLE_DETAIL,
         CARD_STALE: (
-            "While the card was waiting, the conversation's project, the isolation, or the "
-            "policy result changed, so this approval no longer matches what the card showed; "
-            "nothing ran."
+            "While the card was waiting, the conversation's project, the tool's permission or "
+            "server, the isolation, or the policy result changed, so this approval no longer "
+            "matches what the card showed; nothing ran."
         ),
     }.get(verdict, "Approval was not granted.")
     escalation = escalation_note(review_reason)
@@ -775,9 +776,7 @@ async def await_human_approval(
     waits_for_owner: bool = False,
     recheck: Callable[[], Awaitable[str | None]] | None = None,
 ) -> str:
-    """回 "approved"|"rejected"|"cancelled"|"timeout"|"queue_full"|"card_unshowable"|"lapsed"|…。
-
-    另有 ``card_stale``（C4）：核准那一刻情況變了。
+    """回 "approved" 或沒核准的原因（``approval_denied_error`` 的 verdict，或 "lapsed"）。
 
     卡片畫不出執行端讀法時（``CardArguments.unshowable``，ADR-0346）不登記、不推卡，直接回
     ``card_unshowable``，和佇列滿一樣。
@@ -901,12 +900,8 @@ async def _card_round_trip(
     if not registered:
         return "queue_full"
     # 兩個出口缺一個就不長等，免得卡片永遠等下去（C4）
-    long_wait = (
-        waits_for_owner
-        and stopped is not None
-        and lapsed is not None
-        and await approval_service.claim_long_wait(exec_id)
-    )
+    exits = stopped is not None and lapsed is not None
+    long_wait = waits_for_owner and exits and await approval_service.claim_long_wait(exec_id)
 
     await emit(
         tool_approval_request_event(
@@ -976,11 +971,8 @@ async def _approved_verdict(
     if consent_subject(name, args) != digest:
         return CARD_STALE
     if recheck is not None and (why := await recheck()) is not None:
-        logger.warning(
-            "Approval card for %s is void: %s changed while it waited",
-            single_line(name)[:_FOLDED_LOG_NAME_CHARS],
-            why,
-        )
+        label = single_line(name)[:_FOLDED_LOG_NAME_CHARS]
+        logger.warning("Approval card for %s is void: %s changed while it waited", label, why)
         return CARD_STALE
     if isolation is None:
         return "approved"
@@ -1152,16 +1144,14 @@ class CommandApprover:
         )
 
     async def _recheck(
-        self,
-        identity: AgentIdentity,
-        call_id: str,
-        args: dict[str, Any],
-        before: tuple[object, object, object],
+        self, identity: AgentIdentity, call_id: str, args: dict[str, Any], before: tuple[Any, ...]
     ) -> str | None:
-        """核准那一刻（C4）：專案和跳卡時一樣，重記帳本並重算層級；政策由互審的閘接著重跑."""
+        """核准那一刻（C4）：專案沒換、角色還能用互審，重記帳本並重算層級；政策由互審的閘接著重跑."""
         project = await card_project(self._ctx, self._session_id)
         if project is PROJECT_UNREAD or project != before[2]:
             return "project"
+        if not permission_service.resolve_grants(identity.agent_role).tools.allows(TASK_LIST_TOOL):
+            return "role"
         # 同時重記帳本，take_consent 之後拿得到
         decision = await self._level(identity, call_id, args)
         if (decision.level, decision.refused_reason) != before[:2]:

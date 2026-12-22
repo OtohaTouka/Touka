@@ -13687,8 +13687,9 @@ export interface components {
         };
         /**
          * RelaxationsConfig
-         * @description 放寬類的開關（第二批 C 段，ADR-0370）.
+         * @description 放寬類的開關（第二批 C 段，ADR-0370）：每一欄一個，全部同一條規則.
          *
+         *     值不是剛好 true 就是關，沒寫的欄位用預設（開），不認得的鍵算寫壞。加一項只要加一個欄位。
          *     只有人類管理員能改；關掉就回到原本的行為。這是收緊用的開關，不能放寬底線（禁令 64 ①）。
          */
         RelaxationsConfig: {
