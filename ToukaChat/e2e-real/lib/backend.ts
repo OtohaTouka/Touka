@@ -1,5 +1,6 @@
 import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -7,6 +8,7 @@ import {
   API_PORT,
   BACKEND_LOG,
   CANARY_API_KEY,
+  LOOPBACK,
   FAKE_MCP_PORT,
   FAKE_MODEL_ID,
   FAKE_MODEL_ORIGIN,
@@ -18,6 +20,7 @@ const START_TIMEOUT_MS = 240_000;
 const STOP_TIMEOUT_MS = 60_000;
 const FORCE_KILL_WAIT_MS = 10_000;
 const POLL_MS = 500;
+const PORT_FREE_TIMEOUT_MS = 30_000;
 const IS_WINDOWS = process.platform === "win32";
 const SANDBOX_MARKER = "SANDBOX_ROOT=";
 const SANDBOX_PREFIX = "touka_smoke_e2e_real_";
@@ -27,6 +30,8 @@ const NETWORK_VIOLATION_MARK = "自動化測試企圖連到外部網路";
 export interface RunningBackend {
   sandboxRoot: string;
   stop: () => Promise<void>;
+  /** 同一個沙盒、同一組埠關掉再起（A2：Touka 中途重開）；記憶體裡的狀態都會不見。 */
+  restart: () => Promise<void>;
 }
 
 function venvPython(): string {
@@ -94,32 +99,34 @@ async function waitForHealth(child: ChildProcessWithoutNullStreams): Promise<voi
   }
   throw new Error(`Backend did not become healthy; see ${BACKEND_LOG}`);
 }
-
-/**
- * 正常結束靠關掉標準輸入：後端的 atexit 清沙盒、把外連違規變成非 0 結束碼，所以這裡看結束碼。
- * 等 close 不是 exit：輸出讀完才關記錄檔，違規訊息才不會漏掉。
- * 逾時才強制結束，此時算失敗，也只刪後端自己印出來的沙盒路徑。
- */
-async function stopBackend(
-  child: ChildProcessWithoutNullStreams,
-  closed: Promise<number | null>,
-  sandboxRoot: string,
-  log: fs.WriteStream,
-): Promise<void> {
-  child.stdin.end();
-  const code = await closedWithin(closed, STOP_TIMEOUT_MS);
-  if (code === "timeout") {
-    forceKill(child);
-    await closedWithin(closed, FORCE_KILL_WAIT_MS);
-    await endLog(log);
-    removeSandbox(sandboxRoot);
-    throw new Error(`Backend did not stop in time; see ${BACKEND_LOG}`);
+/** 埠空出來才重開（Windows 上關掉的埠可能要一下子才放）。 */
+async function waitPortFree(port: number): Promise<void> {
+  const deadline = Date.now() + PORT_FREE_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    const free = await new Promise<boolean>((resolve) => {
+      const probe = net.createServer();
+      probe.once("error", () => resolve(false));
+      probe.listen(port, LOOPBACK, () => probe.close(() => resolve(true)));
+    });
+    if (free) return;
+    await new Promise((resolve) => setTimeout(resolve, POLL_MS));
   }
-  await endLog(log);
-  if (code !== 0) throw new Error(`Backend exited with ${code}: ${nonZeroExitReason()}`);
+  throw new Error(`Port ${port} was not freed after the backend stopped`);
 }
 
-export async function startBackend(heartbeatToken: string): Promise<RunningBackend> {
+/** 跑著的一個後端行程：子行程、它結束的 promise、記錄檔、它印出的沙盒路徑。 */
+interface Process {
+  child: ChildProcessWithoutNullStreams;
+  closed: Promise<number | null>;
+  log: fs.WriteStream;
+  sandboxLine: Promise<string>;
+}
+
+/**
+ * 沙盒由這裡建、這裡清（A2：重開後端要沿用同一個沙盒），後端只在裡面寫。
+ * 第一次起截斷記錄檔；重開帶 `--resume`、記錄檔接著寫（本機重跑時上一輪的紀錄才不會混進來）。
+ */
+function launch(heartbeatToken: string, sandboxRoot: string, resume: boolean): Process {
   const script = path.join(REPO_ROOT, "tests", "e2e", "serve_real_backend.py");
   const child = spawn(
     venvPython(),
@@ -132,6 +139,8 @@ export async function startBackend(heartbeatToken: string): Promise<RunningBacke
       "--fake-mcp-port", String(FAKE_MCP_PORT),
       "--heartbeat-token", heartbeatToken,
       "--reviewer-model", FAKE_MODEL_ID,
+      "--sandbox-root", sandboxRoot,
+      ...(resume ? ["--resume"] : []),
     ],
     {
       cwd: path.join(REPO_ROOT, "ToukaProxy"),
@@ -140,7 +149,7 @@ export async function startBackend(heartbeatToken: string): Promise<RunningBacke
     },
   );
   const closed = new Promise<number | null>((resolve) => child.once("close", resolve));
-  const log = fs.createWriteStream(BACKEND_LOG);
+  const log = fs.createWriteStream(BACKEND_LOG, { flags: resume ? "a" : "w" });
   // 記錄檔出問題不蓋掉測試結果，但要看得到；強制結束後才到的輸出直接丟掉
   log.on("error", (error) => console.error(`Cannot write ${BACKEND_LOG}: ${error.message}`));
   const writeLog = (data: Buffer) => {
@@ -157,23 +166,68 @@ export async function startBackend(heartbeatToken: string): Promise<RunningBacke
       if (line) resolve(line.slice(SANDBOX_MARKER.length));
     });
   });
-  let startedRoot: string | undefined;
+  return { child, closed, log, sandboxLine };
+}
+
+/** 等它印出沙盒路徑（要是給它的那個）、health 通過；失敗就強制結束、關記錄檔，丟出原因。 */
+async function ready(running: Process, sandboxRoot: string): Promise<void> {
   try {
-    const sandboxRoot = checkedSandboxRoot(await sandboxLine);
-    startedRoot = sandboxRoot;
-    await waitForHealth(child);
-    return { sandboxRoot, stop: () => stopBackend(child, closed, sandboxRoot, log) };
+    if (checkedSandboxRoot(await running.sandboxLine) !== sandboxRoot) {
+      throw new Error(`Backend used a different sandbox than ${sandboxRoot}`);
+    }
+    await waitForHealth(running.child);
   } catch (error) {
-    forceKill(child);
-    await closedWithin(closed, FORCE_KILL_WAIT_MS);
-    await endLog(log);
-    if (startedRoot) {
-      try {
-        removeSandbox(startedRoot);
-      } catch (cleanupError) {
-        throw new AggregateError([error, cleanupError], "Backend failed to start and its sandbox was not removed");
-      }
+    forceKill(running.child);
+    await closedWithin(running.closed, FORCE_KILL_WAIT_MS);
+    await endLog(running.log);
+    throw error;
+  }
+}
+
+/**
+ * 正常結束靠關掉標準輸入：後端把外連違規變成非 0 結束碼，所以這裡看結束碼。
+ * 等 close 不是 exit：輸出讀完才關記錄檔，違規訊息才不會漏掉。逾時才強制結束，此時算失敗。
+ * 沙盒不在這裡刪：重開要沿用；整個結束時由 `stop` 刪。
+ */
+async function stopProcess(running: Process): Promise<void> {
+  running.child.stdin.end();
+  const code = await closedWithin(running.closed, STOP_TIMEOUT_MS);
+  if (code === "timeout") {
+    forceKill(running.child);
+    await closedWithin(running.closed, FORCE_KILL_WAIT_MS);
+    await endLog(running.log);
+    throw new Error(`Backend did not stop in time; see ${BACKEND_LOG}`);
+  }
+  await endLog(running.log);
+  if (code !== 0) throw new Error(`Backend exited with ${code}: ${nonZeroExitReason()}`);
+}
+
+export async function startBackend(heartbeatToken: string): Promise<RunningBackend> {
+  const sandboxRoot = checkedSandboxRoot(fs.mkdtempSync(path.join(os.tmpdir(), SANDBOX_PREFIX)));
+  let current = launch(heartbeatToken, sandboxRoot, false);
+  try {
+    await ready(current, sandboxRoot);
+  } catch (error) {
+    try {
+      removeSandbox(sandboxRoot);
+    } catch (cleanupError) {
+      throw new AggregateError([error, cleanupError], "Backend failed to start and its sandbox was not removed");
     }
     throw error;
   }
+  const restart = async () => {
+    await stopProcess(current);
+    await waitPortFree(API_PORT);
+    await waitPortFree(FAKE_MCP_PORT);
+    current = launch(heartbeatToken, sandboxRoot, true);
+    await ready(current, sandboxRoot);
+  };
+  const stop = async () => {
+    try {
+      if (current.child.exitCode === null && current.child.signalCode === null) await stopProcess(current);
+    } finally {
+      removeSandbox(sandboxRoot);
+    }
+  };
+  return { sandboxRoot, stop, restart };
 }

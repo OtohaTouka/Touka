@@ -53,7 +53,11 @@ from src.services.turn_checkpoints import (
 from src.utils.async_db import SessionPersistenceError, SessionSnapshot, session_service
 from src.utils.brain_persistence import record_working_brain
 from src.utils.history_manager import TreeMessageManager
-from src.utils.interrupted_turn import GENERATION_FAILED_FIELD
+from src.utils.interrupted_turn import (
+    CONTINUE_TURN_KEY,
+    GENERATION_FAILED_FIELD,
+    continue_turn_intent,
+)
 from src.utils.mcp_request_identity import is_group_model
 from src.utils.owner_message import SENT_STATE_KEY
 from src.utils.presence import TURN_STREAM_ID
@@ -94,6 +98,16 @@ def _reject_ui_save() -> FailedResult:
     return FailedResult(
         status="failed", error_code=ToukaException(ErrorCode.SESSION_SAVE_FAILED).error_id
     )
+
+
+def _mark_continue_turn(context: dict[str, Any], snapshot: SessionSnapshot) -> None:
+    """按「繼續」開始的一輪（ADR-0367）：標旗標，審查員的原意換成存檔裡最後一則人話.
+
+    在 pipeline 之後、producer 開始之前：MonitorLayer 依請求本文算的原意在這裡被蓋掉。
+    """
+    if snapshot.continued:
+        context[CONTINUE_TURN_KEY] = True
+        context["user_intent"] = continue_turn_intent(snapshot.session or {"messages": {}})
 
 
 def _refuse_if_stopped(context: dict[str, Any]) -> None:
@@ -794,6 +808,7 @@ async def dispatch_request(
             admission = admission.model_copy(update={"revision": snapshot.revision})
             # 這一輪那則是不是他親口說的：只有這裡寫，請求本文進不了 ctx
             context[SENT_STATE_KEY] = snapshot.sent
+            _mark_continue_turn(context, snapshot)
             checkpoint_token = snapshot.checkpoint
             forget_interrupted_turn(session_id)  # 開了新的一輪，「上次未完成」不再列
         else:

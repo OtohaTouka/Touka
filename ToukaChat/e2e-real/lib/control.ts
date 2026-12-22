@@ -163,3 +163,25 @@ export function receivedHooks(): Promise<ReceivedHook[]> {
 export async function receivedFor(event: string): Promise<ReceivedHook[]> {
   return (await receivedHooks()).filter((hook) => hook.payload.hook_event_name === event);
 }
+
+/**
+ * 同一個沙盒重開後端（A2，Touka 中途重開）：先讓頁面離開對話（開著的串流會讓後端關不掉）。
+ * 沙盒裡的登入密鑰每個行程不同，重開後要重新登入。
+ */
+export async function restartBackend(): Promise<void> {
+  const result = await getJson<{ ok: boolean; error?: string }>(`${FAKE_MODEL_ORIGIN}/_backend/restart`);
+  if (!result.ok) throw new Error(`Backend restart failed: ${result.error}`);
+}
+
+/** 這段對話存檔點裡的步驟（ADR-0364）：沒有端點會回，直接唯讀打開沙盒的資料庫看。 */
+export function turnCheckpointSteps(sessionId: string): { tool: string; status: string }[] {
+  const db = new DatabaseSync(sessionDatabase(), { readOnly: true });
+  try {
+    return db
+      .prepare("SELECT node_fields FROM turn_checkpoints WHERE session_id = ?")
+      .all(sessionId)
+      .flatMap((row) => (JSON.parse(String(row.node_fields)) as { steps?: { tool: string; status: string }[] }).steps ?? []);
+  } finally {
+    db.close();
+  }
+}

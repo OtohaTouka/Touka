@@ -53,7 +53,7 @@
 
 三種模式（Manual／Auto／YOLO）取代四級（ReadOnly／Manual／SafeAuto／FullYOLO）。一次工具呼叫依序經過下面五步，後面各小節依這個順序各管一段：
 
-1. **模式從哪來**（U2c-4、U2c-2、U2c-5）：互動對話讀 session row，經 `normalize_auth_mode` 對照舊值，存下的 Auto／YOLO 只在 session 綁的 agent 就是這次執行的 agent 時採用（R-2c）；子代理沿用父代理的模式；心跳用排程設定時決定的模式，不採 session row；請求參數裡的 `auth_level`（前端、IDE 帶的）不是來源。例外兩個，都受底線約束：`/debug/execute` 採用 payload 的 `auth_level`；`/retrigger` 固定 Auto。無痕對話一律 Manual，蓋過上面所有來源（見「無痕對話」）。
+1. **模式從哪來**（U2c-4、U2c-2、U2c-5）：互動對話讀 session row，經 `normalize_auth_mode` 對照舊值，存下的 Auto／YOLO 只在 session 綁的 agent 就是這次執行的 agent 時採用（R-2c）；子代理沿用父代理的模式；心跳用排程設定時決定的模式，不採 session row；請求參數裡的 `auth_level`（前端、IDE 帶的）不是來源。例外兩個，都受底線約束：`/debug/execute` 採用 payload 的 `auth_level`；`/retrigger` 固定 Auto。無痕對話一律 Manual，蓋過上面所有來源（見「無痕對話」）。（**2026-12-22 修訂**，[ADR-0367](0367-continue-interrupted-turn.md)：按「繼續」被打斷的那一輪不收模式，照對話設定的模式，不是例外。）
 2. **誰能設 Auto／YOLO**（U2c-4）：在 session 寫入時判定，只有 admin 或該靈魂的擁有者；其他人的寫入存成 Manual。前端存檔後立即顯示實際存下的模式（U2c-6）。`/retrigger` 用同一個判斷（R-2c）。
 3. **判斷層**（`AuthPoliciesConfig.evaluate`，同步純函式）：底線（U2c-1）→ 黑名單 → 風險分類 → 三模式決策表（U2c-4 改名，U2c-3 加 `REVIEW`）。
 4. **執行層**（`ToolExecutor`）：依效果與在場判斷（U2c-2）處理；`REVIEW` 交給審查員（U2c-3）；人類審批卡沿用 2b 的 `approval_flow`。
@@ -198,6 +198,7 @@ F6 核對：原生工具只有 `send_message` 與舊名 `sns_control` 以靈魂�
    | 一般對話（MonitorLayer） | `chat` | 最後 3 則人類 user 訊息；`name="System"` 的 nudge、心跳寫進對話的 user 訊息（`【脈衝能量補給：`、`【系統】`、`【目前系統時間：` 開頭；前端送來時會剝掉 name，所以也比對開頭）、SNS 外人訊息（`【SNS 外部訊息】` 開頭）、前端內嵌的附件（從 `[Attached file: `／`[Uploaded file: ` 起整段）與 tool_result、圖片區塊都不算（後兩項 R-2c） |
    | 心跳 `/awaken` | `heartbeat_init_prompt` | 消毒後的 `init_prompt` |
    | UI 重跑 `/retrigger` | `retrigger_last_human` | session 樹最後一則非 `System` 的人類節點（那次背景任務的 init_prompt 也算） |
+   | 按「繼續」被打斷的那一輪（**2026-12-22 修訂**，[ADR-0367](0367-continue-interrupted-turn.md)） | `retrigger_last_human` | 同上，從伺服器存檔的線性路徑取（不看請求本文）；伺服器寫的繼續提示是 `System`，不算 |
    | 子代理 | `subagent` | 沒有訊息，`parent` 帶父代理的原意；派工目標是代理人轉述，不收（R-2c，原本收進 `agent_relayed_goal`） |
 
    三個開頭字串是 `heartbeat.py` 組 nudge 時用的同一組常數。子代理組裝也跑 MonitorLayer，帶 `subagent_run` 時不覆寫派工時設好的原意。

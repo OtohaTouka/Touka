@@ -167,8 +167,11 @@ function grantFields(call: ModelCall, escalate: boolean): object {
   };
 }
 
-/** OpenAI 相容的假模型。後端每輪一次拿完整回覆（一般 JSON），串流也支援。`/_calls` 給測試核對。 */
-export function createFakeModel(): http.Server {
+/**
+ * OpenAI 相容的假模型。後端每輪一次拿完整回覆（一般 JSON），串流也支援。`/_calls` 給測試核對。
+ * `/_backend/restart`：測試行程拿不到 global-setup 起的後端，經這裡請它重開（A2，同一個沙盒）。
+ */
+export function createFakeModel(options: { onRestartBackend?: () => Promise<void> } = {}): http.Server {
   let calls: ModelCall[] = [];
   // 「第幾次呼叫才等」：心跳的 init_prompt 只進第一輪，第二輪之後認不出來，只能數次數
   let holdAtCall = 0;
@@ -179,6 +182,15 @@ export function createFakeModel(): http.Server {
     req.on("end", () => {
       const url = req.url ?? "";
       if (url === "/_calls") return writeJson(res, calls);
+      if (url === "/_backend/restart") {
+        const restart = options.onRestartBackend;
+        if (!restart) return writeJson(res, { ok: false, error: "no backend to restart" });
+        void restart().then(
+          () => writeJson(res, { ok: true }),
+          (error: unknown) => writeJson(res, { ok: false, error: String(error) }),
+        );
+        return;
+      }
       if (url === "/_reset") {
         // 上一條留下的「第幾次才扣」也清掉，不然會扣到這一條的呼叫。還扣著的直接斷線：
         // 後端對讀到一半斷線不重試，那一輪馬上結束；回應的話那一輪會接著跑、再呼叫模型。

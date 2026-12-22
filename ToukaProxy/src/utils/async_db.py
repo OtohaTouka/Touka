@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import hashlib
 import json
 import logging
@@ -42,7 +43,14 @@ from .history_manager import (
     count_rounds_from_linear,
     get_linear_messages_from_tree,
 )
-from .interrupted_turn import interrupted_node_fields
+from .interrupted_turn import (
+    CONTINUE_ORIGIN,
+    CONTINUE_PROMPT,
+    continuable,
+    interrupted_node_fields,
+    is_continue_prompt,
+)
+from .mcp_request_identity import is_group_model
 from .session_scope import (
     can_be_home,
     can_rebind_session,
@@ -57,6 +65,7 @@ from .session_scope import (
 )
 from .time_utils import get_current_epoch, get_current_epoch_ms
 from .tool_records import RECORD_BRIEF, annotate_history
+from .user_intent import SYSTEM_SPEAKER
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
@@ -160,12 +169,14 @@ class SessionSnapshot:
 
     ``sent``：只有開始一輪（``admit_ui_stream``）時有，這一輪那則的送出紀錄狀態。
     ``checkpoint``：同上，這一輪存檔點的 token（ADR-0364）；沒建就是 None。
+    ``continued``：同上，這一輪那則是「繼續」的提示（ADR-0367）；這時 ``sent`` 一定是 None。
     """
 
     session: dict[str, Any] | None
     revision: str
     sent: SentState | None = None
     checkpoint: str | None = None
+    continued: bool = False
 
 
 @dataclass(frozen=True)
@@ -542,6 +553,15 @@ def new_home_after_write(identity: AgentIdentity, session_id: str) -> AfterWrite
     return _after_write
 
 
+def _owned_by(row: dict[str, Any] | None, requester: AgentIdentity) -> dict[str, Any]:
+    """這段對話存在、而且是請求者本人的（「繼續」只限主人，ADR-0367）；否則 404／403."""
+    if row is None:
+        raise ToukaException(ErrorCode.SESSION_NOT_FOUND)
+    if row["owner_user_id"] != requester.agent_id:
+        raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
+    return row
+
+
 def _get_session_lock(session_id: str) -> asyncio.Lock:
     if session_id not in _session_locks:
         _session_locks[session_id] = asyncio.Lock()
@@ -776,20 +796,81 @@ class SessionService:
                     await _move_report_mark(db, updated, turn.get("parentId"))
                 else:
                     updated = row
+                continued = is_continue_prompt(updated["messages"], admission.user_parent_id)
+                # 「繼續」的提示不是人打的：一律不寫送出紀錄；沒有紀錄的一輪照舊記開過口
+                # （模型看到的是瀏覽器組的請求本文，伺服器不核對，ADR-0367）
+                plain = (
+                    admission.model_copy(update={"typed": False, "edited_from": None})
+                    if continued
+                    else admission
+                )
                 sent = await sent_messages_db.record_turn(
-                    db, updated, admission, requester.agent_id, _fresh_saves.get(session_id)
+                    db, updated, plain, requester.agent_id, _fresh_saves.get(session_id)
                 )
                 checkpoint = await _open_turn_checkpoint(
                     db, updated, admission, requester.agent_id, turn_model
                 )
                 result = SessionSnapshot(
-                    updated, _session_revision(session_id, updated, requester), sent, checkpoint
+                    updated,
+                    _session_revision(session_id, updated, requester),
+                    None if continued else sent,
+                    checkpoint,
+                    continued=continued,
                 )
                 await db.commit()
                 return result
         except ToukaException:
             raise
         except Exception:
+            return _persistence_unknown()
+
+    @staticmethod
+    async def continue_interrupted_turn(
+        session_id: str, expected_revision: str, node_id: str, requester: AgentIdentity
+    ) -> SessionSnapshot | SaveResult:
+        """在被打斷那則底下接「繼續」的提示（ADR-0367）；只限對話主人本人，同一交易驗基底.
+
+        擁有權先判（不給版本對不對的提示）；版本、目前位置、群聊不符回 failed（409），舊家回唯讀。
+        不記成網頁存檔、不建存檔點：那一輪照一般網頁串流開始，``admit_ui_stream`` 認得出這則。
+        """
+        if not requester.is_human:
+            raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
+        try:
+            async with _get_session_lock(session_id), get_async_db() as db:
+                await db.execute("BEGIN IMMEDIATE")
+                row = _owned_by(await _strict_session_row(db, session_id), requester)
+                if (
+                    expected_revision != _session_revision(session_id, row, requester)
+                    or is_group_model(row["agent_id"])
+                    or not continuable(row["messages"], node_id)
+                ):
+                    return _persistence_rejected()
+                if await home_transitions.is_old_home(db, session_id):
+                    return _persistence_rejected(ErrorCode.SESSION_OLD_HOME_READ_ONLY)
+                tree = TreeMessageManager.append_node(
+                    copy.deepcopy(row["messages"]),
+                    "user",
+                    CONTINUE_PROMPT,
+                    name=SYSTEM_SPEAKER,
+                    parent_id=node_id,
+                    node_id=str(uuid.uuid4()),
+                )
+                TreeMessageManager.add_new_fields(
+                    tree, tree["currentId"], {"origin": CONTINUE_ORIGIN}
+                )
+                TreeHistory.model_validate(tree)
+                updated = {**row, "messages": tree, "updatedAt": get_current_epoch_ms()}
+                _check_session_write(row, updated, requester, ui=True)
+                await _write_session_row(db, updated)
+                result = SessionSnapshot(
+                    updated, _session_revision(session_id, updated, requester)
+                )
+                await db.commit()
+                return result
+        except ToukaException:
+            raise
+        except Exception:
+            logger.exception("The continue prompt could not be confirmed")
             return _persistence_unknown()
 
     @staticmethod

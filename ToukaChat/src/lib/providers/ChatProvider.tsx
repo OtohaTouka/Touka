@@ -16,6 +16,9 @@ import { useChatSignalSync } from "@/hooks/useChatSignal";
 import { useChatStream } from "@/hooks/useChatStream";
 import { resetTouchStreak, useChatTouchPortSync } from "@/hooks/useChatTouchPort";
 import { useAvatarSync } from "@/hooks/useAvatarSync";
+import { useContinueTurn } from "@/hooks/useContinueTurn";
+import { CONTINUE_ORIGIN, canContinue, isContinuePrompt } from "@/lib/chat/interruptedTurn";
+import type { ErrorCode } from "@/lib/error_codes";
 import { usePendingRequestQueue } from "@/hooks/usePendingRequestQueue";
 import { useStreamRegistry, type TurnSource } from "./StreamRegistryProvider";
 import { logSSOTError, errorMsg, getResponseErrorCode } from "@/lib/error_handler";
@@ -45,6 +48,8 @@ interface ChatContextType {
   handleDeleteMessage: (id: string) => void;
   handleSwitchMessage: (id: string) => void;
   handleRegenerate: (id: string) => void;
+  /** 按「繼續」被打斷的那一輪（ADR-0367）；`id` 是被打斷那則或沒送成的提示那則。 */
+  handleContinue: (id: string) => Promise<void>;
   /** `openedWith`：打開編輯框時看到的原文。 */
   handleEditMessage: (id: string, newContent: string, openedWith: string) => void;
   handleUpdateSessionMessages: (id: string, newMessages: MessageNode[], expectedBase?: Session) => Promise<SaveResult>;
@@ -74,7 +79,8 @@ const isEmptySession = (sess?: Session) => Object.keys(migrateFlatToTree(sess?.m
 export function ChatProvider({ children }: { children: React.ReactNode }) {
   const { t } = useTranslation();
   const { availableModels, selectedModel, setSelectedModel } = useModels();
-  const { sessions, setSessions, applySavedHome, syncSession, updateSession, refreshSessions } = useSessionList();
+  const { sessions, setSessions, applySavedHome, syncSession, updateSession, refreshSessions, prepareResume } = useSessionList();
+  const requestContinue = useContinueTurn();
 
   const { getStream, streamingSessionIds, checkSessionStream } = useStreamRegistry();
 
@@ -478,6 +484,39 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     void trackSend(() => sendTurn({ origin: parentMsg.origin }, parentMsg.content, msg.parentId));
   }, [history, isSending, trackSend, sendBound, sendTurn]);
 
+  // 按「繼續」（ADR-0367）：先讀存檔拿版本（清單沒有版本），請伺服器接好提示，再讀一次、照重新產生
+  // 沿用那則送出；`id` 是被打斷那則，或上次沒送成的提示那則（只做最後一步）
+  const continuingRef = useRef(false);
+  const handleContinue = useCallback(async (id: string) => {
+    const sessionId = activeSessionId;
+    if (!sessionId || isSending || continuingRef.current) return;
+    continuingRef.current = true;
+    const fail = (code: ErrorCode = 'SESSION_SAVE_FAILED') => {
+      toast.error(code === 'SESSION_SAVE_FAILED' ? t('chat.interrupted_turn.continue_failed') : errorMsg(code));
+    };
+    try {
+      const before = await prepareResume(sessionId);
+      if (!before) return fail();
+      let promptId = id;
+      const saved = migrateFlatToTree(before.messages);
+      if (!isContinuePrompt(saved, id)) {
+        if (!before.revision || !canContinue(saved, id)) return fail();
+        const asked = await requestContinue(sessionId, before.revision, id);
+        if (!asked.ok) return fail(asked.code);
+        promptId = asked.userParentId;
+      }
+      const after = promptId === id ? before : await prepareResume(sessionId);
+      const afterTree = after && migrateFlatToTree(after.messages);
+      const prompt = afterTree && afterTree.messages[promptId];
+      if (!afterTree || !prompt || !isContinuePrompt(afterTree, promptId) || activeIdRef.current !== sessionId) return fail();
+      // 帶 origin：不是你打的字，不讀 `@檔案`；不帶 hook 擋下的處理：提示不倒回輸入框
+      await trackSend(() => sendBound(prompt.content, null, prompt.parentId, resetTouchStreak, undefined,
+        { reuseUserId: prompt.id, origin: CONTINUE_ORIGIN }));
+    } finally {
+      continuingRef.current = false;
+    }
+  }, [activeSessionId, isSending, prepareResume, requestContinue, trackSend, sendBound, t]);
+
   const handleEditMessage = useCallback((id: string, newContent: string, openedWith: string) => {
     const msg = history.messages[id];
     if (!msg) return;
@@ -501,7 +540,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     isSending, isWaiting, inputValue, setInputValue, attachment, setAttachment,
     handleSend, handleStopGeneration, handleNewSession, handleSwitchSession,
     handleSetHome, handleUnsetHome,
-    handleDeleteMessage, handleSwitchMessage, handleRegenerate, handleEditMessage,
+    handleDeleteMessage, handleSwitchMessage, handleRegenerate, handleContinue, handleEditMessage,
     handleUpdateSessionMessages, handleSetProject,
     authLevel, isIncognito, handleSetAuthLevel, pendingInstall, dismissPendingInstall,
     pendingAsk, dismissPendingAsk, pendingRequestSessionIds,
@@ -510,7 +549,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     activeSessionId, history, isSending, isWaiting, inputValue, attachment, setInputValue, setHistory,
     setAttachment, handleSend, handleStopGeneration, handleNewSession, handleSwitchSession,
     handleSetHome, handleUnsetHome,
-    handleDeleteMessage, handleSwitchMessage, handleRegenerate, handleEditMessage,
+    handleDeleteMessage, handleSwitchMessage, handleRegenerate, handleContinue, handleEditMessage,
     handleUpdateSessionMessages, handleSetProject,
     authLevel, isIncognito, handleSetAuthLevel, pendingInstall, dismissPendingInstall,
     pendingAsk, dismissPendingAsk, pendingRequestSessionIds,

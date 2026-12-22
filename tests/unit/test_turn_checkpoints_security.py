@@ -169,8 +169,9 @@ async def test_admin_turn_in_someone_elses_chat_merges_by_ownership() -> None:
     row = await raw_row()
     assert row["owner_user_id"] == HUMAN.agent_id and row["agent_id"] == A.agent_id
     assert (await nodes())["a"]["interrupted"] is True
-    assert [run["session_id"] for run in turn_checkpoints.interrupted_turns_for(ADMIN)] == ["chat"]
-    assert turn_checkpoints.interrupted_turns_for(HUMAN) == []
+    runs = await turn_checkpoints.interrupted_turns_for(ADMIN)
+    assert [run["session_id"] for run in runs] == ["chat"]
+    assert await turn_checkpoints.interrupted_turns_for(HUMAN) == []
 
 
 @pytest.mark.parametrize(
@@ -256,9 +257,9 @@ async def test_stats_never_exposes_content_or_requester() -> None:
     await start_chat()
     await begun()
     await turn_checkpoints.merge_interrupted_turns()
-    (run,) = turn_checkpoints.interrupted_turns_for(HUMAN)
+    (run,) = await turn_checkpoints.interrupted_turns_for(HUMAN)
     assert set(run) == {"kind", "session_id", "agent", "started_at", "steps_unknown"}
     assert run["kind"] == "turn" and run["agent"] == A.agent_id and run["steps_unknown"] == 1
     assert "half an answer" not in json.dumps(run) and HUMAN.agent_id not in json.dumps(run)
-    assert turn_checkpoints.interrupted_turns_for(A) == []  # 不是人
-    assert turn_checkpoints.interrupted_turns_for(ADMIN) == []  # 管理員也看不到別人的
+    assert await turn_checkpoints.interrupted_turns_for(A) == []  # 不是人
+    assert await turn_checkpoints.interrupted_turns_for(ADMIN) == []  # 管理員也看不到別人的

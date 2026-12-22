@@ -19,6 +19,7 @@ from src.services.isolation.project_space import structural_scope
 from src.services.review_grants import GrantDesk
 from src.services.stream_buffer_service import stream_buffer_service
 from src.utils.async_db import session_service
+from src.utils.interrupted_turn import CONTINUE_TURN_KEY
 from src.utils.isolation_policy import GIT_WRITE_TOOL
 from src.utils.mcp_request_identity import GROUP_MEMBER_FLAG
 from src.utils.owner_message import SENT_STATE_KEY, OwnMessage, SentState, latest_usable
@@ -78,8 +79,11 @@ def own_web_turn(ctx: Any) -> bool:
 def full_intent(ctx: Any) -> AttendedIntent | None:
     """開始這一輪時算好的原意，而且這一輪那則看得到全文；不是你的對話、點擊送出的沒有原意.
 
-    沒有那則、太長或中間有附件標記也不用新標準。
+    沒有那則、太長或中間有附件標記也不用新標準。按「繼續」開始的一輪一律不用（ADR-0367）：那則是
+    伺服器寫的提示，送出紀錄本來就沒有，這裡再擋一次。
     """
+    if ctx.get(CONTINUE_TURN_KEY):
+        return None
     sent = ctx.get(SENT_STATE_KEY)
     intent = sent.intent if isinstance(sent, SentState) else None
     if intent is None or intent.latest_missing or intent.latest_truncated:

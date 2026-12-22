@@ -158,7 +158,7 @@ async def get_touka_stats(
     # 網頁那一輪（kind=turn，ADR-0364）只給那一輪的請求者本人看
     stats_data["interrupted_runs"] = [
         run for run in autonomy_service.get_interrupted_runs() if _can_see(record_agent(run))
-    ] + interrupted_turns_for(identity)
+    ] + await interrupted_turns_for(identity)
 
     # 交接失敗的紀錄（ADR-0307）：舊家留在唯讀、會自動重試，要看得到
     stats_data["failed_handovers"] = [

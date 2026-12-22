@@ -1,17 +1,35 @@
-"""被 Touka 重開打斷的那一輪（A1，ADR-0364）：合併回對話時節點多的欄位（純函式）.
+"""被 Touka 重開打斷的那一輪（A1，ADR-0364；「繼續」是 A2，ADR-0367）：純函式.
 
-- 沿用失敗標示 ``generationFailed``，另加 ``interrupted``（A2 再做專屬畫面）。
+- 沿用失敗標示 ``generationFailed``，另加 ``interrupted``；畫面在那則上方標示，可以按「繼續」。
 - 重開時正在跑的步驟（``running``）標 ``resultUnknown``：可能做了，也可能沒做；工具紀錄照這個寫
   「結果不明」。等核准的步驟本來就沒執行，照舊是「沒有結果」。
+- 「繼續」：伺服器在被打斷那則底下接一則固定的系統提示（``CONTINUE_PROMPT``），之後照一般網頁串流
+  開始一輪。那則不是人打的：不寫送出紀錄、不套 ADR-0356 的寬鬆標準，審查員的原意取最後一則人話。
 """
 
 from __future__ import annotations
 
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
+
+from .history_manager import TreeMessageManager
+from .mcp_request_identity import is_group_model
+from .user_intent import SYSTEM_NUDGE_PREFIX, SYSTEM_SPEAKER, retrigger_intent
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from .user_intent import UserIntent
 
 GENERATION_FAILED_FIELD: Final = "generationFailed"
 INTERRUPTED_FIELD: Final = "interrupted"
 RESULT_UNKNOWN_FIELD: Final = "resultUnknown"
+
+CONTINUE_ORIGIN: Final = "continue"
+CONTINUE_TURN_KEY: Final = "continue_turn"  # ctx 旗標：這一輪是按「繼續」開始的
+CONTINUE_PROMPT: Final = (
+    SYSTEM_NUDGE_PREFIX + "上一輪被 Touka 重開打斷了。請從中斷的地方接著做；結果不明的步驟先確認"
+    "有沒有做過，再決定要不要重做。（這則是使用者按「繼續」時系統送的，不是使用者說的話。）"
+)
 
 _RUNNING: Final = "running"
 _FINISHED: Final = frozenset({"success", "error"})
@@ -44,3 +62,55 @@ def step_counts(steps: Any) -> tuple[int, int]:
         sum(status in _FINISHED for status in statuses),
         sum(status == _RUNNING for status in statuses),
     )
+
+
+def _is_interrupted_reply(node: Any) -> bool:
+    return (
+        isinstance(node, dict)
+        and node.get("role") == "assistant"
+        and node.get(INTERRUPTED_FIELD) is True
+    )
+
+
+def continuable(tree: Mapping[str, Any], node_id: str) -> bool:
+    """這則可以按「繼續」：目前位置就是它、是被打斷的回覆、底下沒有任何節點、不是群聊寫的.
+
+    B1b 的「花費上限停下」之後在這裡擴充。
+    """
+    messages = tree.get("messages")
+    if not isinstance(messages, dict) or tree.get("currentId") != node_id:
+        return False
+    node = messages.get(node_id)
+    return (
+        _is_interrupted_reply(node)
+        and not node.get("childrenIds")
+        and not is_group_model(node.get("name"))
+        and not any(
+            isinstance(other, dict) and other.get("parentId") == node_id
+            for other in messages.values()
+        )
+    )
+
+
+def is_continue_prompt(tree: Mapping[str, Any], user_id: str) -> bool:
+    """這則是「繼續」的提示：字一字不差、標了來源與系統發言者，接在被打斷的回覆底下.
+
+    瀏覽器也能自己存一則一樣的；認成提示的效果全是收緊（不寫送出紀錄、原意變窄、不用寬鬆標準）。
+    """
+    messages = tree.get("messages")
+    if not isinstance(messages, dict):
+        return False
+    node = messages.get(user_id)
+    return (
+        isinstance(node, dict)
+        and node.get("role") == "user"
+        and node.get("name") == SYSTEM_SPEAKER
+        and node.get("origin") == CONTINUE_ORIGIN
+        and node.get("content") == CONTINUE_PROMPT
+        and _is_interrupted_reply(messages.get(node.get("parentId") or ""))
+    )
+
+
+def continue_turn_intent(session: Mapping[str, Any]) -> UserIntent:
+    """「繼續」那一輪給審查員的原意：存檔裡最後一則人話（不看請求本文）."""
+    return retrigger_intent(TreeMessageManager.get_linear_path(session["messages"]))

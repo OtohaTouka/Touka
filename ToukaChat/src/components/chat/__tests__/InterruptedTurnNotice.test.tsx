@@ -1,0 +1,100 @@
+/**
+ * 被 Touka 重開打斷的那一輪（ADR-0364）與「繼續」（ADR-0367）：標示在那則上方、列出結果不明的步驟；
+ * 按鈕只在能繼續、而且現在能按時出現（送出中、群聊、舊家都沒有）；提示那則畫成一行小字。
+ */
+import { describe, it, expect, vi } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
+import React from 'react';
+import { MessageItem } from '../MessageItem';
+import type { MessageNode, TreeHistory } from '@/lib/tree_history';
+
+vi.mock('next/image', () => ({ default: () => null }));
+
+const node = (id: string, role: MessageNode['role'], parentId: string | null, extra: Partial<MessageNode> = {}): MessageNode => ({
+  id, role, parentId, childrenIds: [], content: `${id} text`, ...extra,
+});
+
+function cutTree(): TreeHistory {
+  const reply = node('a', 'assistant', 'u', {
+    interrupted: true, generationFailed: true,
+    steps: [
+      { id: 's1', tool: 'read', args: {}, status: 'success' },
+      { id: 's2', tool: 'exec_command', args: {}, status: 'running', resultUnknown: true },
+    ],
+  });
+  return { messages: { u: node('u', 'user', null, { childrenIds: ['a'] }), a: reply }, currentId: 'a' };
+}
+
+function withPrompt(): TreeHistory {
+  const tree = cutTree();
+  tree.messages.a = { ...tree.messages.a, childrenIds: ['p'] };
+  tree.messages.p = node('p', 'user', 'a', { name: 'System', origin: 'continue' });
+  return { ...tree, currentId: 'p' };
+}
+
+function renderItem(history: TreeHistory, id: string, props: Partial<React.ComponentProps<typeof MessageItem>> = {}) {
+  const handleContinue = vi.fn();
+  render(
+    <MessageItem
+      msg={history.messages[id]} history={history} isSending={false} isIDE={false}
+      editingMessageId={null} setEditingMessageId={vi.fn()} editValue="" setEditValue={vi.fn()}
+      handleCopy={vi.fn()} handleEditMessage={vi.fn()} openedWith={{ current: '' }}
+      handleDeleteMessage={vi.fn()} handleRegenerate={vi.fn()} handleSwitchMessage={vi.fn()}
+      handleApplyCode={vi.fn().mockResolvedValue(true)} handleContinue={handleContinue} {...props}
+    />,
+  );
+  return handleContinue;
+}
+
+describe('InterruptedTurnNotice', () => {
+  it('marks the interrupted reply and lists only the steps whose result is unknown', () => {
+    renderItem(cutTree(), 'a');
+    const notice = screen.getByRole('status');
+    expect(notice).toHaveTextContent('Touka 重開，這一輪做到一半');
+    expect(notice).toHaveTextContent('exec_command');
+    expect(notice).not.toHaveTextContent('read');
+    expect(notice).toHaveTextContent('也可以直接打字');
+    expect(screen.queryByRole('alert')).toBeNull(); // 不再另外標「回覆失敗」
+  });
+
+  it('continues from the interrupted reply', () => {
+    const handleContinue = renderItem(cutTree(), 'a');
+    fireEvent.click(screen.getByRole('button', { name: '繼續' }));
+    expect(handleContinue).toHaveBeenCalledWith('a');
+  });
+
+  it.each([
+    ['while sending', { isSending: true }],
+    ['in a group chat', { groupChat: true }],
+    ['in a read-only former home', { readOnly: true }],
+  ])('has no button %s', (_label, props) => {
+    renderItem(cutTree(), 'a', props);
+    expect(screen.getByRole('status')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '繼續' })).toBeNull();
+  });
+
+  it('has no button and no typing hint once something follows the reply', () => {
+    renderItem(withPrompt(), 'a');
+    expect(screen.getByRole('status')).toHaveTextContent('Touka 重開，這一輪做到一半');
+    expect(screen.queryByRole('button', { name: '繼續' })).toBeNull();
+    expect(screen.getByRole('status')).not.toHaveTextContent('也可以直接打字');
+  });
+
+  it('draws the prompt as a small line without editing, and offers a retry while it is dangling', () => {
+    const handleContinue = renderItem(withPrompt(), 'p');
+    expect(screen.getByText('已按「繼續」')).toBeInTheDocument();
+    expect(screen.queryByText('p text')).toBeNull();
+    expect(screen.queryByTitle('編輯')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '繼續' }));
+    expect(handleContinue).toHaveBeenCalledWith('p');
+  });
+
+  it('offers no retry once the continued turn has a reply', () => {
+    const tree = withPrompt();
+    tree.messages.p = { ...tree.messages.p, childrenIds: ['r'] };
+    tree.messages.r = node('r', 'assistant', 'p');
+    renderItem({ ...tree, currentId: 'r' }, 'p');
+    expect(screen.getByText('已按「繼續」')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '繼續' })).toBeNull();
+  });
+});

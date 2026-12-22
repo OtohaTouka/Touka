@@ -29,6 +29,7 @@ from src.services import proxy_service
 from src.services.resource_manager import resource_manager
 from src.utils import async_db
 from src.utils.history_manager import TreeMessageManager
+from src.utils.interrupted_turn import interrupted_node_fields
 
 from tests.support.session_scope import ADMIN, DEBUG, HUMAN, TREE, A, B, attempt, raw_row, seed
 from tests.support.session_scope import scope_db as scope_db
@@ -260,6 +261,22 @@ async def test_web_admission_refuses_the_old_home_and_marks_the_new_home_started
     admitted = await admit("B")
     assert admitted.session["id"] == "B"
     assert await started("B") == [1]
+
+
+async def test_continue_in_the_old_home_is_refused():
+    """被打斷的那一輪在舊家：按「繼續」也是唯讀（ADR-0367），提示不會接上去."""
+    cut = copy.deepcopy(TREE)
+    cut["messages"]["a"].update(interrupted_node_fields({}))
+    await seed("A", tree=cut)
+    await seed("B", tree=WAITING_TREE)
+    assert await service.set_home("A", A, True)
+    await service.check_old_home("A", mark_started=True, requester=None)
+    assert await service.set_home("B", A, True)
+    snapshot = await service.read_persistence_snapshot("A", HUMAN)
+    refused = await service.continue_interrupted_turn("A", snapshot.revision, "a", HUMAN)
+    assert refused.status == "failed"
+    assert refused.error_code == READ_ONLY
+    assert (await service.read_persistence_snapshot("A", HUMAN)).session["messages"] == cut
 
 
 @pytest.mark.usefixtures("moved")

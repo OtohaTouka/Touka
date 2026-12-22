@@ -4,7 +4,7 @@ import type http from "node:http";
 import net from "node:net";
 import path from "node:path";
 import { adminLogin, createSoul, replaceInitialPassword } from "./lib/api";
-import { startBackend } from "./lib/backend";
+import { startBackend, type RunningBackend } from "./lib/backend";
 import {
   API_PORT,
   BACKEND_LOG,
@@ -69,8 +69,10 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   // 重連紀錄只算這一輪（本機重跑時上一輪的不能混進來）
   fs.rmSync(MCP_RECONNECTS_LOG, { force: true });
   fs.mkdirSync(OUTPUT_DIR, { recursive: true });
+  let running: RunningBackend | undefined;
   const servers: [http.Server, number][] = [
-    [createFakeModel(), FAKE_MODEL_PORT],
+    // 假模型先起、後端後起：重開的函式等後端起來才有（A2）
+    [createFakeModel({ onRestartBackend: () => (running ? running.restart() : Promise.reject(new Error("backend not started"))) }), FAKE_MODEL_PORT],
     [createHookSink(), HOOK_SINK_PORT],
     [createStaticWeb(), WEB_PORT],
   ];
@@ -84,6 +86,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     const heartbeatToken = crypto.randomBytes(24).toString("hex");
     process.env[ENV_HEARTBEAT_TOKEN] = heartbeatToken;
     const backend = await startBackend(heartbeatToken);
+    running = backend;
     process.env[ENV_SANDBOX_ROOT] = backend.sandboxRoot;
     let passwords: string[];
     try {

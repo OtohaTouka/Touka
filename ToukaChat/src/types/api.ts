@@ -7041,6 +7041,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/ui/sessions/{session_id}/continue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Continue Interrupted Turn
+         * @description 在被打斷那則底下接「繼續」的提示；回提示那則的編號，畫面用它開始一般的一輪.
+         */
+        post: operations["continue_interrupted_turn_v1_ui_sessions__session_id__continue_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/sessions/{session_id}/continue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Continue Interrupted Turn
+         * @description 在被打斷那則底下接「繼續」的提示；回提示那則的編號，畫面用它開始一般的一輪.
+         */
+        post: operations["continue_interrupted_turn_ui_sessions__session_id__continue_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/setup/status": {
         parameters: {
             query?: never;
@@ -10196,6 +10236,27 @@ export interface components {
              * @default true
              */
             enabled: boolean;
+        };
+        /**
+         * ContinueTurnRequest
+         * @description 按「繼續」：只帶基底；不收文字、模式或其他欄位（``extra=forbid``）.
+         */
+        ContinueTurnRequest: {
+            /** Revision */
+            revision: string;
+            /** Interrupted Node Id */
+            interrupted_node_id: string;
+        };
+        /**
+         * ContinueTurnResponse
+         * @description 伺服器接好的提示那則；畫面再讀一次存檔，沿用這則開始一般的網頁串流.
+         */
+        ContinueTurnResponse: {
+            /** Session Id */
+            session_id: string;
+            /** User Parent Id */
+            user_parent_id: string;
+            persistence: components["schemas"]["SavedResult"];
         };
         /**
          * CreationResponse
@@ -26807,6 +26868,112 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    continue_interrupted_turn_v1_ui_sessions__session_id__continue_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContinueTurnRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContinueTurnResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FailedResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnknownResult"];
+                };
+            };
+        };
+    };
+    continue_interrupted_turn_ui_sessions__session_id__continue_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContinueTurnRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContinueTurnResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FailedResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnknownResult"];
                 };
             };
         };

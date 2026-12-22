@@ -5,7 +5,8 @@ import { toast } from 'sonner';
 import { getActiveConnection, getActiveProxyUrl, captureRequestScope, isRequestScopeCurrent } from '../lib/connections';
 import { effortOf } from '@/lib/effort';
 import { resolveMentions } from '../lib/mentions';
-import { lastVisibleId, migrateFlatToTree, type TreeHistory } from '../lib/tree_history';
+import { migrateFlatToTree, type TreeHistory } from '../lib/tree_history';
+import { typedParentOf } from '../lib/chat/interruptedTurn';
 import type { ChatAttachment } from '../lib/chat/attachment';
 import { Session, BackendProtocol, SkillInstallRequest, AskUserRequest } from '../lib/types';
 import { useModels } from '../lib/providers/ModelProvider';
@@ -68,7 +69,8 @@ export function useChatStream({
     const stored = sessionId ? getSession(sessionId) : undefined;
     const baseTree: TreeHistory = stored ? migrateFlatToTree(stored.messages)
       : sessionId ? staticHistory : { messages: {}, currentId: null };
-    const finalParentId = parentIdOverride !== undefined ? parentIdOverride : lastVisibleId(baseTree);
+    // 「繼續」的提示沒送成時，打字接在被打斷那則底下（ADR-0367）
+    const finalParentId = parentIdOverride !== undefined ? parentIdOverride : typedParentOf(baseTree);
 
     // 還不知道要用哪個模型就不送（不管有沒有開著對話）：剛載入時清單還沒回來、剛開的新對話也還沒綁模型。
     // 不建對話、不寫回空白模型、不清輸入框；提示照清單狀態說清楚是哪一種。

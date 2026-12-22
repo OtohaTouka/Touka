@@ -319,6 +319,78 @@ def test_standalone_cleanup_failure_exits_nonzero(
     assert caught.value.code == 1
 
 
+def _given_root_sandbox(monkeypatch: pytest.MonkeyPatch, label: str) -> tuple[ModuleType, list]:
+    """e2e 重開後端用的模式（A2）：網路防護不真的裝、結束時的登記記下來看."""
+    sandbox = _load_module(f"smoke_given_{label}", SMOKE_DIR / "lib" / "sandbox_env.py")
+    registered: list = []
+    monkeypatch.setattr(sandbox.network_guard, "install", lambda: None)
+    monkeypatch.setattr(sandbox.atexit, "register", lambda *args: registered.append(args))
+    monkeypatch.delenv("TOUKA_SMOKE_SANDBOX_ROOT", raising=False)
+    return sandbox, registered
+
+
+@pytest.mark.parametrize("where", ["missing", "wrong_prefix", "outside_temp"])
+def test_given_root_must_be_an_existing_named_temp_folder(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, where: str
+) -> None:
+    sandbox, _ = _given_root_sandbox(monkeypatch, where)
+    wrong = tmp_path / "someone_else"
+    wrong.mkdir()
+    root = {
+        "missing": tmp_path / "touka_smoke_given_missing",
+        "wrong_prefix": wrong,
+        "outside_temp": PROJECT_ROOT / "touka_smoke_given_x",
+    }[where]
+    with pytest.raises(sandbox.SmokeSandboxError):
+        sandbox.enable_smoke_sandbox("given", root=str(root))
+
+
+def test_resume_needs_a_given_root(monkeypatch: pytest.MonkeyPatch) -> None:
+    sandbox, _ = _given_root_sandbox(monkeypatch, "resume_alone")
+    with pytest.raises(sandbox.SmokeSandboxError):
+        sandbox.enable_smoke_sandbox("given", resume=True)
+
+
+def test_given_root_cannot_be_combined_with_an_inherited_one(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    sandbox, _ = _given_root_sandbox(monkeypatch, "both")
+    given = tmp_path / "touka_smoke_given_both"
+    given.mkdir()
+    monkeypatch.setenv("TOUKA_SMOKE_SANDBOX_ROOT", str(tmp_path / "runner"))
+    with pytest.raises(sandbox.SmokeSandboxError):
+        sandbox.enable_smoke_sandbox("given", root=str(given))
+
+
+def test_resume_keeps_the_settings_and_never_cleans_up(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """第一次起照常初始化；重開不再洗設定、不寫身分與 .env；兩次都不在結束時清（harness 清）."""
+    sandbox, registered = _given_root_sandbox(monkeypatch, "resume")
+    given = tmp_path / "touka_smoke_given_resume"
+    given.mkdir()
+    original_env = dict(_PROCESS_ENVIRONMENT)
+    try:
+        assert Path(sandbox.enable_smoke_sandbox("given", root=str(given))) == given.resolve()
+        autonomy = given / "config" / "autonomy.json"
+        assert autonomy.is_file() and (given / "config" / "identity_map.json").is_file()
+        autonomy.write_text('{"changed": "by an earlier spec"}', encoding="utf-8")
+        (given / "config" / "identity_map.json").unlink()
+        (given / ".env").write_text("# kept\n", encoding="utf-8")
+        _PROCESS_ENVIRONMENT.pop("TOUKA_SMOKE_SANDBOX_ROOT")  # 重開是新的行程
+        resumed = sandbox.enable_smoke_sandbox("given", root=str(given), resume=True)
+        assert Path(resumed) == given.resolve()
+        assert Path(_PROCESS_ENVIRONMENT["TOUKA_CONFIG_DIR"]) == given.resolve() / "config"
+        assert autonomy.read_text(encoding="utf-8") == '{"changed": "by an earlier spec"}'
+        assert not (given / "config" / "identity_map.json").exists()
+        assert (given / ".env").read_text(encoding="utf-8") == "# kept\n"
+    finally:
+        _PROCESS_ENVIRONMENT.clear()
+        _PROCESS_ENVIRONMENT.update(original_env)
+    cleanups = [args for args in registered if args[0] is sandbox._cleanup_standalone_at_exit]
+    assert cleanups == []
+
+
 def test_swallowed_network_violation_fails_the_smoke_at_exit(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],

@@ -243,6 +243,8 @@ export interface SavedMessage {
   steps?: unknown[];
   generationFailed?: boolean;
   origin?: string;
+  name?: string;
+  interrupted?: boolean;
 }
 
 /** 存檔裡這段對話的訊息節點（不是畫面上的）。 */
