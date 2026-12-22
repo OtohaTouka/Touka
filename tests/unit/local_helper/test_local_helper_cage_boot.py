@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
+from pathlib import Path
+
 import pytest
 from touka_local.cage_boot import (
     MAX_COMMAND_BYTES,
     MAX_COMMAND_CHARS,
+    PYTHON_PATCH,
     check_command,
     check_names,
     start_line,
@@ -147,3 +152,40 @@ def test_the_line_is_always_the_same() -> None:
         "&chcp.com 65001|findstr.exe /c:touka"
         '&"!ComSpec!" /d /s /e:on /v:off /c "!TOUKA_COMMAND!""'
     )
+
+
+# Windows 說「沒有權限」、而 ctypes 還不能用的時候。不是 Windows 的也能跑：缺的兩個名稱補成假的
+_ASK = """
+import importlib.util, ntpath, sys, types
+def refused(path):
+    raise PermissionError(path)
+ntpath._getfinalpathname = refused
+if sys.platform != 'win32':
+    sys.modules['_winapi'] = types.SimpleNamespace(CreateProcess=None)
+half = types.ModuleType('ctypes')
+half.__path__ = list(importlib.util.find_spec('ctypes').submodule_search_locations)
+sys.modules['ctypes'] = half if sys.argv[2] == 'half loaded' else None
+exec(open(sys.argv[1], encoding='utf-8').read(), {'__name__': 'patch', '__file__': sys.argv[1]})
+try:
+    ntpath._getfinalpathname('asked')
+except PermissionError as error:
+    print(ntpath._getfinalpathname is not refused, error)
+"""
+
+
+@pytest.mark.parametrize("ctypes", ["half loaded", "missing"])
+def test_the_python_patch_never_turns_no_permission_into_another_error(
+    tmp_path: Path, ctypes: str
+) -> None:
+    """ctypes 載入到一半會問 Python 在哪裡（3.14.10）：回別的錯，那個程式就當掉。"""
+    patch = tmp_path / "patch.py"
+    patch.write_text(PYTHON_PATCH, encoding="utf-8")
+    done = subprocess.run(
+        [sys.executable, "-S", "-c", _ASK, str(patch), ctypes],
+        env={},
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert (done.returncode, done.stderr, done.stdout.split()) == (0, "", ["True", "asked"])

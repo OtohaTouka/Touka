@@ -65,6 +65,8 @@ def start_line(shell: str) -> str:
 
 # 籠子裡的 Python 有兩件事做不了，pip、venv 都會因此失敗（12/09 第 0 步）：
 # 權限 0o700 的資料夾連自己都進不去；查不了檔案在哪個磁碟代號，realpath 會出錯。
+# ctypes 自己載入到一半時也會問 Python 在哪裡（3.14.10），那時它還不能用：
+# 照 Windows 說的「沒有權限」。
 # venv 與 pip 開子程式時會拿掉或換掉 PYTHONPATH，補丁就不見了：開的時候補回去。pip 也用
 # sitecustomize.py 隔離它的建置程式，所以做完自己的，接著做下一個。
 # 順便建好暫存與模型快取的資料夾：指令清掉了也會回來，少了暫存 pip 就不能用
@@ -76,10 +78,13 @@ def mkdir(path, mode=0o777, *, dir_fd=None):
 def final(path):
     try:
         return _final(path)
-    except PermissionError:
-        import ctypes
-        from ctypes import wintypes as w
-        k = ctypes.WinDLL('kernel32', use_last_error=True)
+    except PermissionError as refused:
+        try:
+            import ctypes
+            from ctypes import wintypes as w
+            k = ctypes.WinDLL('kernel32', use_last_error=True)
+        except (AttributeError, ImportError):
+            raise refused
         k.CreateFileW.restype = ctypes.c_void_p
         p, n = ctypes.c_void_p, w.DWORD
         k.CreateFileW.argtypes = [w.LPCWSTR, n, n, p, n, n, p]

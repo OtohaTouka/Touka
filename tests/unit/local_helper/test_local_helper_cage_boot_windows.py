@@ -7,6 +7,7 @@ import random
 import shutil
 import subprocess
 import sys
+from _winapi import CreateJunction
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -325,6 +326,75 @@ def test_the_python_patch_works_in_a_real_python(cage: Cage) -> None:
     )
     made = cage.root / "private"
     assert _python(cage, check, made) == f"sitecustomize {os.path.realpath(made)}\n"
+
+
+# 籠子裡 Windows 不說檔案在哪個磁碟代號：Python 自己的那一個一律「沒有權限」，
+# 補丁才會用到自己的做法。用 ``-S`` 開：補丁要在換掉之後才裝
+_IN_A_CAGE = """
+import ntpath, os, sys
+def refused(path):
+    raise PermissionError(13, 'Permission denied', os.fspath(path), 5)
+ntpath._getfinalpathname = refused
+patch = os.path.join(os.environ['PYTHONPATH'].split(';')[0], 'sitecustomize.py')
+with open(patch, 'rb') as file:
+    code = compile(file.read(), patch, 'exec')
+exec(code, {'__name__': 'sitecustomize', '__file__': patch})
+link = sys.argv[1]
+"""
+# ctypes 載入到一半時問 Python 自己在哪裡：3.14.10 的 ctypes 第一件事就是這個，
+# 舊的版本不會，所以在這裡補上
+_ASKS_WHILE_LOADING = """
+asked = []
+class Asks:
+    def find_spec(self, name, path=None, target=None):
+        if name == '_ctypes':
+            asked.append(os.path.realpath(sys.executable))
+sys.meta_path.insert(0, Asks())
+"""
+_NO_CTYPES = """
+class Missing:
+    def find_spec(self, name, path=None, target=None):
+        if name == '_ctypes':
+            raise ImportError(name)
+sys.meta_path.insert(0, Missing())
+"""
+
+
+def _in_a_cage(cage: Cage, code: str) -> list[str]:
+    """回印出來的每一行。``link`` 是指到 ``target`` 的資料夾連結。"""
+    target, link = cage.root / "target", cage.root / "link"
+    target.mkdir()
+    CreateJunction(str(target), str(link))
+    drives = WindowsLaunchApi().drives()
+    done = subprocess.run(
+        [sys.executable, "-S", "-c", _IN_A_CAGE + code, str(link)],
+        env=cage.values("") | {"TOUKA_DRIVES": ";".join(f"{d}={one}" for one, d in drives.items())},
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert (done.returncode, done.stderr) == (0, "")
+    return done.stdout.splitlines()
+
+
+@pytest.mark.parametrize("first", ["import ctypes", "os.path.realpath(link)"])
+def test_the_patch_finds_where_a_file_really_is(cage: Cage, first: str) -> None:
+    """程式先載入 ctypes、或先問位置，都不會當掉，問到的也對。"""
+    code = f"{_ASKS_WHILE_LOADING}{first}\nprint(os.path.realpath(link, strict=True), len(asked))"
+    assert _in_a_cage(cage, code) == [f"{os.path.realpath(cage.root / 'target')} 1"]
+
+
+def test_without_ctypes_the_patch_says_what_windows_said(cage: Cage) -> None:
+    """沒有 ctypes 的 Python：照 Windows 說的「沒有權限」；不嚴格的問法照樣跟著連結走。"""
+    ask = """
+print(os.path.basename(os.path.realpath(link)))
+try:
+    os.path.realpath(link, strict=True)
+except PermissionError as error:
+    print(error.winerror)
+"""
+    assert _in_a_cage(cage, _NO_CTYPES + ask) == ["target", "5"]
 
 
 def test_python_makes_the_folders_it_needs(cage: Cage) -> None:
