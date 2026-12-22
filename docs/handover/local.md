@@ -44,7 +44,7 @@
 - 0.15.0（ADR-0353 PR 4d，2026-12-19，核准視窗與正在跑的清單，**不發布**）：要人按的指令跳視窗，主視窗列出正在跑的、各有「停止」。給人看的固定文字只說可能會發生什麼，不寫「不會跑」「安全」，測試釘住。新增沒有跑的原因代碼時，同時加到 `run_text.py` 的 `_NOT_RUN` 與 `service.py` 的 `_MODEL_MESSAGES`。清單與指令的視窗共用一個停收次數；回報與詢問 Touka 一律經 `_client_of`，不直接用 `self._client`（會送給換過配對的）。改 `run_window.py`、`programs_panel.py` 時，測試要在 Windows 用 Tk 8.6 與 9.0 各跑一次（小幫手是 Python 3.14、Tk 9.0）。實測還差打字與睡眠兩項，發布前要補（ADR-0353 PR 4d 的「實測」）。
 - 0.16.0（ADR-0353 PR 4e，2026-12-20，定期檢查，**不發布**）：可以跑程式的資料夾定期再看一遍，有新的、變了的自動執行檔請人看，連續三次看不完、或一次看太久停不下來就停用。要多認得一種自動執行檔，改 `rules.py` 的 `auto_run_rank`。開放前與定期檢查是同一支走訪，改上限或列法時兩邊一起變。改 `cage_files.py`、`cage_api.py` 時 `*_windows.py` 要在 Windows 本機跑，改 `watch_panel.py` 要用 Tk 8.6 與 9.0 各跑一次。PR 4 到這裡做完。
 - Touka 這一半的工具與閘門（ADR-0353 PR 6a，2026-12-20；在 `dev`，等小幫手 0.17.0 才會用到）：`local_terminal`。新增「這一輪不能跑」的原因時，`local_run_availability` 與 `StartCheck` 兩處都要看。
-- 0.17.0（ADR-0353 PR 6b，2026-12-20，小幫手再核一次、放一份 Python，**不發布**）：`local_command.py` 兩邊要一模一樣，改一份就改兩份（測試比對）。新的原因代碼要同時加到 `run_request.py` 的 `WHY_CODES`。放 Python 的 `starter_python.py` 會刪檔：刪之前一定先拿住、對過是自己建的那一個；改了要在 Windows 本機跑 `test_local_helper_cage_windows.py`。接著做 PR 7：條件在 ADR-0353「之後的 PR」；真機實測（PR 6b「後果」最後一項）先問維護者。
+- 0.17.0（ADR-0353 PR 6b，2026-12-20，小幫手再核一次、放一份 Python，**不發布**）：`local_command.py` 兩邊要一模一樣，改一份就改兩份（測試比對）。新的原因代碼要同時加到 `run_request.py` 的 `WHY_CODES`。放 Python 的 `starter_python.py` 會刪檔：刪之前一定先拿住、對過是自己建的那一個；改了要在 Windows 本機跑 `test_local_helper_cage_windows.py`。真機實測 12/23 做完（結果與沒測到的在 ADR-0353 PR 6b「後果」）。接著做 PR 7：條件在 ADR-0353「之後的 PR」。
 - OneDrive 資料夾本身會不會帶雲端佔位屬性沒有實測。如果會，整個 OneDrive 底下都會當連結拒絕，試行時留意。
 
 ## 也和這裡有關

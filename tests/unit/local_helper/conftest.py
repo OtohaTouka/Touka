@@ -9,12 +9,18 @@ import hashlib
 import json
 import sys
 from dataclasses import dataclass
-from pathlib import Path, PureWindowsPath
-from typing import Any
+from pathlib import PureWindowsPath
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from touka_local import versions
 from touka_local.fsops import EntryInfo
+
+from tests.support.unseen_windows import unseen_windows
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+    from pathlib import Path
 
 
 @dataclass
@@ -161,6 +167,13 @@ class FakeClock:
 
     def __call__(self) -> float:
         return self.now
+
+
+@pytest.fixture(autouse=True)
+def _unseen_windows() -> Iterator[None]:
+    """每個測試開的視窗桌面上都看不到；比測試自己的 fixture 晚收，漏關的由它關掉。"""
+    with unseen_windows():
+        yield
 
 
 @pytest.fixture(autouse=True)
