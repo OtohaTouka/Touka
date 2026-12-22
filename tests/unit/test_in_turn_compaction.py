@@ -733,7 +733,7 @@ def test_room_counts_ineffective_compactions():
 
 def test_room_without_usage_reports_judges_by_estimate():
     room = ContextRoom(window=1_000)
-    room.add_step([SimpleNamespace(name="read", text="x" * 4_000, images=())])
+    room.add_step([SimpleNamespace(name="read", text="x" * 4_000, images=(), notices="")])
     room.compacted(dropped_results=0, freed=0)  # 廠商不回報用量：估計仍超過就算沒效
     assert room.ineffective == 1
     room.compacted(dropped_results=0, freed=0)
@@ -745,7 +745,7 @@ def test_room_without_usage_reports_judges_by_estimate():
     reported.reported(900, 0)
     assert reported.ineffective == 1
     late = ContextRoom(window=1_000)  # 第一次送出就太長：整理時還沒有回報
-    late.add_step([SimpleNamespace(name="read", text="x" * 4_000, images=())])
+    late.add_step([SimpleNamespace(name="read", text="x" * 4_000, images=(), notices="")])
     late.compacted(dropped_results=0, freed=0)
     late.reported(900, 0)
     assert late.ineffective == 1  # 估計算過的，回報到了不再多算一次
@@ -770,7 +770,7 @@ async def test_stuck_round_is_not_cleared_or_booked():
 
 def test_room_compacted_skips_dropped_results():
     room = ContextRoom(window=1_000)
-    big = SimpleNamespace(name="read", text="x" * 4_000, images=())
+    big = SimpleNamespace(name="read", text="x" * 4_000, images=(), notices="")
     for _ in range(3):
         room.add_step([big])
     before = room.guess
