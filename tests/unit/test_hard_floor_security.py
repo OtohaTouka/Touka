@@ -36,6 +36,9 @@ from src.tools.builtin import tool_registry as builtin_registry
 from src.utils.command_safety import RUNNABLE_STRATEGIES
 from src.utils.hard_floor import classify_hard_floor
 from src.utils.permission_grants import NameGrant
+from src.utils.presence import TURN_PRESENCE
+
+from tests.support.presence import fresh
 
 _EXAMPLE = (
     Path(__file__).resolve().parents[2] / "ToukaProxy" / "config" / "auth_policies.json.example"
@@ -295,6 +298,7 @@ def _ctx(*, interactive: bool) -> dict[str, Any]:
     ctx: dict[str, Any] = {"identity": _ACTOR, "auth_level": "YOLO", "session_id": "s-floor"}
     if interactive:
         ctx["resumable_stream"] = True
+        ctx[TURN_PRESENCE] = fresh()
     return ctx
 
 
@@ -451,14 +455,20 @@ async def test_review_gate_asks_human_for_floor_command(verdict, expected):
         asked.append(cmd)
         return verdict
 
-    gate = policy_command_gate(_ACTOR, auth_level="YOLO", approver=_approver)
+    gate = policy_command_gate(
+        _ACTOR, auth_level="YOLO", approver=_approver,
+        still_attended=lambda: True,
+    )
     assert await gate("cat .env") == expected
     assert asked == ["cat .env"]
 
 
 @pytest.mark.asyncio
 async def test_review_gate_without_human_waits_for_one():
-    gate = policy_command_gate(_ACTOR, auth_level="YOLO", approver=None)
+    gate = policy_command_gate(
+        _ACTOR, auth_level="YOLO", approver=None,
+        still_attended=lambda: True,
+    )
     expected = "requires human approval, but no human is present to approve it"
     assert await gate("cat .env") == expected
 

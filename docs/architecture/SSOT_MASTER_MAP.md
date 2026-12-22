@@ -910,6 +910,13 @@ repo 是代理人寫得到的：讀取一律在 proxy 內用純 Python 讀 `.git
 | git 畫面（頂列、側欄、diff，PR 2） | 端點 `routers/project_git.py`（`/ui/projects/{id}/git/head`、`/git`、`/git/diff`；回應 `models/project_git.py`）；推到 main 的判斷 `services/git_read._push_to_main`（設定來自 `utils/git_config.py` 的 `push_default`、`merges`、`push_specs`）；前端資料層 `hooks/useProjectGit.ts`、顯示跳脫與狀態說明 `lib/git_display.ts`（`shownGitText`、`gitStateKey`、`gitFileGroups`） |
 | 靈魂看 git 的工具 `git`（PR 4b） | `tools/builtin/git_tool.py`（`git`、`ACTIONS`、`MAX_OUTPUT_BYTES`、`MASK_LOOKAHEAD_BYTES`、每個靈魂同時一個讀取 `_PER_SOUL`，子代理算派它的靈魂）；log 的預設與上限 `services/git_read.py` 的 `DEFAULT_LOG`、`MAX_LOG`；合約 `tools/contracts.py` 的 `GIT_ACTION_CONTRACTS`；顯示跳脫 `utils/hidden_text.escape_hidden`（字元同前端 `lib/git_display.ts`，寫成 `\u{XXXX}`，`test_git_tool.py` 對照）；遮金鑰 `utils/secrets.mask_found_secrets`（`find_secrets` 的樣式；私鑰從開頭標記遮到最後，換成 `PRIVATE_KEY_TO_END`） |
 
+### 3-K. 資訊安全守衛層：「在場」看最後一次操作（ADR-0366）
+
+- `utils/presence.PRESENCE_LAPSE_SECONDS`（3600，程式常數，設定檔改不到）與 `TurnPresence`（這一輪的時鐘，只由伺服器寫；複製回傳自己）。降級的判斷只經 `presence_lapsed`／`attended_now`／`turn_lapsed`，YOLO 封頂只經 `effective_auth_level`；`now` 由呼叫端用 `get_current_epoch()` 取。
+- 時鐘只由聊天端點建（`routers/proxy._apply_chat_request_context` 的 `TURN_PRESENCE`），子代理看 `PARENT_PRESENCE`；更新只經 `stream_buffer_service.note_owner_action`（請求者本人、這段對話、這一輪）。設 `resumable_stream` 的地方都要放時鐘（`tests/unit/test_presence_clock_security.py` 的 AST 守衛）。
+- 收回的卡的解算者只有 `approval_flow.LAPSED_RESOLVER`，結果是 `PRESENCE_LAPSED_VERDICT`（＝統計的 `lapsed`）；給模型的錯誤只經 `approval_flow.presence_lapsed_error`（`reason: presence_lapsed`）；窄開關子代理的指令是 `parent_presence_lapsed`（`isolation/policy.py`、`tools/terminal.py`）。
+- 政策放行之後才降級的，執行前擋兩層：`ToolExecutor._clear_unless_stopped`（用在場標準審過的，不分工具）、`agent_command.command_scope`（專用空間的 executor grant 降成 `none`）。
+
 ### 4. 工具調用大一統 (Unified Tooling SSOT)
 *   **調用模式**: 系統全面收攏為 **Command-Action Dispatcher** 模式。
 *   **身份感知執行**: 所有工具執行前必須通過 `PermissionService` 的二次驗證，並強制將 `AgentIdentity` 注入操作上下文，防止參數劫持。

@@ -47,8 +47,10 @@ from src.utils.owner_citation import (
     find_quote,
 )
 from src.utils.owner_message import SENT_STATE_KEY, OwnMessage
-from src.utils.presence import TURN_STREAM_ID
+from src.utils.presence import TURN_PRESENCE, TURN_STREAM_ID
+from src.utils.time_utils import get_current_epoch
 
+from tests.support.presence import fresh, lapse
 from tests.support.review import FakeCompleter, answered, review_request
 from tests.support.review_grants import (
     PROJECT,
@@ -195,7 +197,7 @@ class _Chat:
 
     async def review(self) -> tuple[Any, list[dict[str, Any]]]:
         """送審一個動作；回結果與審查員看到的引用."""
-        context = await attended_context_for(self.ctx, _TERMINAL, "chat")
+        context = await attended_context_for(self.ctx, _TERMINAL, "chat", now=get_current_epoch())
         assert context is not None
         reviewer = AutoReviewer(
             self.completer,
@@ -258,6 +260,7 @@ async def open_chat(scope_db: object) -> AsyncIterator[Open]:
             auth_level="Auto",
             session_id="chat",
             resumable_stream=True,
+            turn_presence=fresh(),
             human_principal_id=HUMAN.agent_id,
             ui_authorized=True,
             ui_requester=HUMAN,
@@ -325,10 +328,22 @@ async def test_a_message_citing_twice_is_listed_once(open_chat: Open) -> None:
 async def test_what_was_listed_for_one_review_does_not_grow(open_chat: Open) -> None:
     """審查看的是送審當下的那幾則，之後才引用的給下一個動作."""
     chat = await open_chat(STANDING_TEXT)
-    before = await attended_context_for(chat.ctx, _TERMINAL, "chat")
+    before = await attended_context_for(chat.ctx, _TERMINAL, "chat", now=get_current_epoch())
     await chat.cite("在這個專案跑 npm test")
     assert before is not None
     assert before.desk.cited == ()
+
+
+async def test_after_the_hour_the_reviewer_loses_the_attended_standard_but_citing_still_works(
+    open_chat: Open,
+) -> None:
+    """「在場」降級（ADR-0366）：寬鬆標準不用了，同一輪的引用照樣找得到."""
+    chat = await open_chat(STANDING_TEXT)
+    now = get_current_epoch()
+    assert await attended_context_for(chat.ctx, _TERMINAL, "chat", now=now) is not None
+    lapse(chat.ctx.get(TURN_PRESENCE))
+    assert await attended_context_for(chat.ctx, _TERMINAL, "chat", now=get_current_epoch()) is None
+    assert (await chat.cite("在這個專案跑 npm test"))["ok"] is True
 
 
 # --- 找不到的 -------------------------------------------------------------------
@@ -991,7 +1006,12 @@ def test_the_schema_limits_the_quote() -> None:
     (schema,) = (
         s["function"]
         for s in offered_builtin_schemas(
-            PipelineContext(auth_level="Auto", resumable_stream=True, project_authorized=True),
+            PipelineContext(
+                auth_level="Auto",
+                resumable_stream=True,
+                turn_presence=fresh(),
+                project_authorized=True,
+            ),
             type("Request", (), {"project_id": PROJECT})(),
         )
         if s["function"]["name"] == CITE_TOOL

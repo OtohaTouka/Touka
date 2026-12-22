@@ -17010,6 +17010,63 @@
         }
       }
     },
+    "/v1/ui/sessions/{session_id}/presence": {
+      "post": {
+        "tags": [
+          "UI Interjections"
+        ],
+        "summary": "Confirm Presence",
+        "description": "「我還在」：這一輪的請求者本人重新計時（ADR-0366）。\n\n只做這件事：不送給模型、不寫資料庫、不進插話佇列，也不算人又說了話（ADR-0356）。\n別人的串流回 403；``stream_id`` 不對或已結束回 404。",
+        "operationId": "confirm_presence_v1_ui_sessions__session_id__presence_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "stream_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Stream Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresenceTouchResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/ui/sessions/{session_id}/interjections/{interjection_id}": {
       "delete": {
         "tags": [
@@ -17181,6 +17238,63 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/InterjectionListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/sessions/{session_id}/presence": {
+      "post": {
+        "tags": [
+          "UI Interjections"
+        ],
+        "summary": "Confirm Presence",
+        "description": "「我還在」：這一輪的請求者本人重新計時（ADR-0366）。\n\n只做這件事：不送給模型、不寫資料庫、不進插話佇列，也不算人又說了話（ADR-0356）。\n別人的串流回 403；``stream_id`` 不對或已結束回 404。",
+        "operationId": "confirm_presence_ui_sessions__session_id__presence_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "stream_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Stream Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresenceTouchResponse"
                 }
               }
             }
@@ -24120,6 +24234,28 @@
                 "type": "null"
               }
             ]
+          },
+          "lapse_in_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lapse In Seconds"
+          },
+          "presence_touch": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Presence Touch"
           }
         },
         "required": [
@@ -24174,6 +24310,7 @@
               "card_unshowable",
               "isolation_unacknowledged",
               "isolation_incomplete",
+              "lapsed",
               "abandoned",
               "other"
             ],
@@ -31651,6 +31788,25 @@
         ],
         "title": "PersistedStreamAdmission",
         "description": "UI 已確認的 user 全樹版本；不是模型供應商參數或授權憑證。\n\n``typed``：這則是剛從輸入框送出的；``edited_from``：這則是編輯哪一則之後重送的。伺服器據此寫\n送出紀錄（``utils/sent_messages_db.py``），兩個都沒帶（預設）就不寫；同時帶也不寫。"
+      },
+      "PresenceTouchResponse": {
+        "properties": {
+          "lapse_in_seconds": {
+            "type": "number",
+            "title": "Lapse In Seconds"
+          },
+          "touch": {
+            "type": "integer",
+            "title": "Touch"
+          }
+        },
+        "type": "object",
+        "required": [
+          "lapse_in_seconds",
+          "touch"
+        ],
+        "title": "PresenceTouchResponse",
+        "description": "按「我還在」之後的倒數（ADR-0366）：還有幾秒降級、時鐘記過幾次。"
       },
       "PresentSessionSnapshot": {
         "additionalProperties": false,

@@ -221,6 +221,9 @@ class BufferedStreamState(PersistenceModel):
     started_at: float
     started: StreamStartedEvent | None = None
     terminal: StreamTerminalEvent | None = None
+    # 「在場」倒數（ADR-0366）：還有幾秒降級、時鐘記過幾次；沒有時鐘的串流不帶
+    lapse_in_seconds: float | None = None
+    presence_touch: int | None = None
 
 
 class SessionStreamStateResponse(PersistenceModel):

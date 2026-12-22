@@ -22,7 +22,7 @@ from src.utils.async_db import session_service
 from src.utils.isolation_policy import GIT_WRITE_TOOL
 from src.utils.mcp_request_identity import GROUP_MEMBER_FLAG
 from src.utils.owner_message import SENT_STATE_KEY, OwnMessage, SentState, latest_usable
-from src.utils.presence import TURN_STREAM_ID, attended_turn
+from src.utils.presence import TURN_STREAM_ID, attended_turn, presence_lapsed, turn_lapsed
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -73,6 +73,11 @@ def own_web_turn(ctx: Any) -> bool:
         and not ctx.get("incognito")
         and not ctx.get(GROUP_MEMBER_FLAG)
     )
+
+
+def own_web_turn_present(ctx: Any, now: float) -> bool:
+    """``own_web_turn``，而且還沒超過 1 小時沒操作（ADR-0366）."""
+    return own_web_turn(ctx) and not presence_lapsed(ctx, now)
 
 
 def full_intent(ctx: Any) -> AttendedIntent | None:
@@ -137,10 +142,13 @@ async def _turn_project(ctx: Any, session_id: str | None) -> ProjectScope:
 
 
 async def attended_context_for(
-    ctx: Any, facts: ActionFacts, session_id: str | None
+    ctx: Any, facts: ActionFacts, session_id: str | None, *, now: float
 ) -> AttendedContext | None:
-    """條件全部成立才回 ``AttendedContext``；其他情況回 None，照原本的標準審."""
-    if not _covered_action(facts, _turn_model(ctx)):
+    """條件全部成立才回 ``AttendedContext``；其他情況回 None，照原本的標準審.
+
+    這一輪超過 1 小時沒操作（ADR-0366）時不用新標準。
+    """
+    if turn_lapsed(ctx, now) or not _covered_action(facts, _turn_model(ctx)):
         return None
     return await attended_turn_context(ctx, session_id)
 

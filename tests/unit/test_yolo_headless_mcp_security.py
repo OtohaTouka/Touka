@@ -22,6 +22,9 @@ from src.protocols.mcp.canonical import McpCompleteOutcome
 from src.protocols.mcp.sdk_adapter import UNKNOWN_PROTOCOL_VERSION
 from src.services.permission_service import permission_service
 from src.services.tool_executor import ToolExecutor
+from src.utils.presence import TURN_PRESENCE
+
+from tests.support.presence import fresh
 
 _ACTOR = AgentIdentity.for_role(agent_id="McpYoloProbe", role="Owner", is_human=False)
 _MISSING = object()
@@ -120,7 +123,10 @@ async def test_heartbeat_yolo_dangerous_mcp_is_refused(monkeypatch):
 
 
 async def test_interactive_yolo_dangerous_mcp_runs(monkeypatch):
-    ctx = {"identity": _ACTOR, "auth_level": "YOLO", "session_id": None, "resumable_stream": True}
+    ctx = {
+        "identity": _ACTOR, "auth_level": "YOLO", "session_id": None, "resumable_stream": True,
+        TURN_PRESENCE: fresh(),  # 剛操作過（ADR-0366）；降級後的另外測
+    }
     result, calls = await _call(monkeypatch, ctx, {"q": 1})
     assert calls == ["remote_write"]
     assert "human_only" not in result

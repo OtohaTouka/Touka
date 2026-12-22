@@ -31,8 +31,10 @@ from src.services.isolation.status import LevelDecision, isolation_monitor
 from src.services.resource_manager import resource_manager
 from src.services.review import evidence, review_loop
 from src.tools import terminal
+from src.utils.presence import TURN_PRESENCE
 
 from tests.support.isolation import install_real_broker, pinned_snapshot
+from tests.support.presence import never_lapses
 from tests.support.zone_roots import point_zone_roots
 from tests.unit.test_executor_runner_security import (
     ALICE,
@@ -135,7 +137,7 @@ def test_the_relay_for_a_project_starts_from_the_kernel_folder(tmp_path, name, l
 @pytest.mark.parametrize(
     ("ctx", "attended"),
     [
-        ({"resumable_stream": True}, True),
+        ({"resumable_stream": True, TURN_PRESENCE: never_lapses()}, True),
         ({"resumable_stream": True, "heartbeat_run": True}, False),
     ],
 )
@@ -174,6 +176,7 @@ async def test_a_verification_command_starts_in_the_project(space, attended):
         artifact_root=resource_manager.agent_drive(ALICE), command_gate=_allow,
         identity=ALICE, project_root=space.repo,
         consent=(lambda _cmd: None) if attended else None,
+        still_attended=lambda: True,
     )
     assert bundle.cmd_results[0].exit_code == 0
     _assert_started_in_the_project(space)
@@ -207,7 +210,8 @@ async def test_a_refused_project_never_asks_and_is_not_run(monkeypatch, mode):
     monkeypatch.setattr(isolation_monitor, "level_for", _refused)
     approver = _Approver()
     gate = evidence.policy_command_gate(
-        ALICE, auth_level=mode, approver=approver, project_root=Path("/p/touka-projects/repo")
+        ALICE, auth_level=mode, approver=approver, project_root=Path("/p/touka-projects/repo"),
+        still_attended=lambda: True,
     )
     assert await gate("rm -rf build") == evidence.NO_ISOLATED_ENVIRONMENT
     assert approver.asked == [] and seen == [True]  # 有 approver＝有人在場

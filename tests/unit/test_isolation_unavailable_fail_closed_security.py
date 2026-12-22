@@ -448,7 +448,7 @@ async def _allow(_cmd: str) -> str | None:
 async def _collect(drive: ZonePath, gate=_allow, consent=None):
     return await evidence.collect_evidence(
         artifact_refs=[], verification_cmd=VERIFY, test_log=None, artifact_root=drive,
-        command_gate=gate, identity=ALICE, consent=consent,
+        command_gate=gate, identity=ALICE, consent=consent, still_attended=lambda: True,
     )
 
 
@@ -485,7 +485,10 @@ async def _verify_with_card(monkeypatch, tmp_path, drive: ZonePath, ack: dict[st
         emit=_emit, parent_call_id="r1", agent_id="Alice", session_id="s1",
         identity=ALICE, ctx={"identity": ALICE},
     )
-    gate = evidence.policy_command_gate(ALICE, auth_level="Manual", approver=approver)
+    gate = evidence.policy_command_gate(
+        ALICE, auth_level="Manual", approver=approver,
+        still_attended=lambda: True,
+    )
     task = asyncio.create_task(_collect(drive, gate, approver.take_consent))
     async with asyncio.timeout(5):
         while not any(e["type"] == "tool_approval_request" for e in events):
@@ -635,7 +638,7 @@ async def test_review_round_hands_consent_identity_and_project_to_evidence(
             task=task, goal="g", producer_claims="", artifact_root=zone_drive,
             parent_identity=ALICE, mission_id="m1", manager=manager, completer=None,
             critic_model=None, producer_model=None, approver=approver,
-            project_root=tmp_path / "proj",
+            project_root=tmp_path / "proj", still_attended=lambda: True, mode=lambda: "Manual",
         )
     assert seen["consent"] == approver.take_consent
     assert seen["identity"] is ALICE and seen["project_root"] == tmp_path / "proj"

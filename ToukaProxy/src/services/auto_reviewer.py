@@ -1047,12 +1047,14 @@ class AutoReviewer:
         session_id: str | None,
         ctx: Any,
         project_lookup: ProjectLookup | None = None,
+        still_attended: Callable[[], bool],
     ) -> CommandReviewer:
         """互審 ``verification_cmd`` 的審查接縫（Auto 下由審查員決定，U2b-1 approver 旁）。
 
         回判決＋理由：轉人時理由要放上審批卡（和 executor 的終端卡一致）。驗證指令在專案根跑，
         ``project_lookup`` 給了就一樣做專案規則檢查（ADR-0340 E3）。擋下次數和同一輪的工具呼叫
-        算在同一格（ADR-0354）；人在卡上核准後呼叫 ``human_approved``。
+        算在同一格（ADR-0354）；人在卡上核准後呼叫 ``human_approved``。``still_attended`` 每次
+        審查重算在場（ADR-0366；必填，忘了傳不會照在場的標準審）。
         """
         return _CommandReviewer(
             self,
@@ -1062,6 +1064,7 @@ class AutoReviewer:
             session_id=session_id,
             ctx=ctx,
             project_lookup=project_lookup,
+            still_attended=still_attended,
         )
 
 
@@ -1090,6 +1093,7 @@ class _CommandReviewer:
         session_id: str | None,
         ctx: Any,
         project_lookup: ProjectLookup | None,
+        still_attended: Callable[[], bool],
     ) -> None:
         """記下這一輪的情境；格在每次審查時才取（和工具呼叫同一套）。"""
         self._reviewer = reviewer
@@ -1099,6 +1103,7 @@ class _CommandReviewer:
         self._session_id = session_id
         self._ctx = ctx
         self._project_lookup = project_lookup
+        self._still_attended = still_attended
 
     async def __call__(self, cmd: str) -> ReviewOutcome:
         """審一條驗證指令。"""
@@ -1109,7 +1114,7 @@ class _CommandReviewer:
             arguments={"command": cmd},
             is_command=True,
             shell_kind=VERIFICATION_SHELL,
-            human_present=self._human_present,
+            human_present=self._human_present and self._still_attended(),
             user_intent=self._user_intent,
             session_id=self._session_id,
             breaker=breaker_cell_for(self._ctx, unattended_breakers),

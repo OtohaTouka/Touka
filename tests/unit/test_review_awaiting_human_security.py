@@ -31,6 +31,9 @@ from src.services.review import evidence
 from src.services.review.budget import _reset_review_ledger, get_review_ledger
 from src.services.review.reviewer import CmdResult, EvidenceBundle
 from src.tools import mission_tools as mt
+from src.utils.presence import TURN_PRESENCE
+
+from tests.support.presence import fresh
 
 _PY = sys.executable
 _COMPLETE = "src.services.review.review_loop.complete_once"
@@ -111,7 +114,8 @@ def _chat() -> tuple[list[dict[str, Any]], dict[str, Any]]:
     async def _emit(event: dict[str, Any]) -> None:
         events.append(event)
 
-    chat = {"auth_level": "Manual", "session_id": "sess-b1", "_interactive": True}
+    chat = {"auth_level": "Manual", "session_id": "sess-b1", "_interactive": True,
+            "_ctx": {"resumable_stream": True, TURN_PRESENCE: fresh()}}  # 剛操作過（ADR-0366）
     return events, {**chat, "_emit_event": _emit, "_call_id": "call-r1"}
 
 
@@ -355,7 +359,8 @@ async def test_gate_reason_follows_the_approval_verdict(monkeypatch, verdict, re
         return verdict
 
     gate = evidence.policy_command_gate(
-        identity, auth_level="Manual", approver=None if verdict is None else _approver
+        identity, auth_level="Manual", approver=None if verdict is None else _approver,
+        still_attended=lambda: True,
     )
 
     assert await gate("pytest -q") == reason

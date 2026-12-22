@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any
 from src.models.identity import AgentIdentity
 from src.models.policy import PolicyContext
 from src.services import destructive_ops
-from src.services.approval_flow import approval_card_incomplete
+from src.services.approval_flow import approval_card_incomplete, presence_lapsed_error
 from src.services.command_ownership import call_owner
 from src.services.execution_broker import spawn_exec
 from src.services.git_write import GitStep, GitWriteRefused, commit, new_branch
@@ -49,7 +49,8 @@ from src.services.tool_errors import (
 from src.tools.execution_context import APPROVED_BY_AUTO_REVIEWER
 from src.utils.git_command import GIT_SEARCH_PATH, GIT_STEP_SECONDS
 from src.utils.isolation_policy import GIT_WRITE_TOOL, NOT_IN_PROJECT_SPACE
-from src.utils.presence import is_human_present
+from src.utils.presence import attended_now, turn_lapsed
+from src.utils.time_utils import get_current_epoch
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -59,6 +60,10 @@ if TYPE_CHECKING:
 
 ACTIONS = frozenset({"commit", "new_branch"})
 MAX_GIT_OUTPUT = 64 * 1024  # 一次 git 的輸出最多留這麼多（其餘讀掉不留）
+
+
+class _PresenceLapsedError(Exception):
+    """這一輪已降級（ADR-0366）：說超過 1 小時沒操作，不說沒核准、也不說執行器不可用."""
 
 
 def _agent_busy() -> GitWriteRefused:
@@ -160,7 +165,12 @@ def _approved(
             "characters the card cannot show (form feed, a lone carriage return, U+2028).",
         )
     reviewer = effect == "REVIEW" and kwargs.get("_approved_by") == APPROVED_BY_AUTO_REVIEWER
-    return effect == "ALLOW" or human or reviewer
+    approved = effect == "ALLOW" or human or reviewer
+    if not approved and effect != "DENY" and turn_lapsed(
+        kwargs.get("_ctx") or {}, get_current_epoch()
+    ):  # YOLO 放行後才降級：模式封頂成 Auto、沒審過
+        raise _PresenceLapsedError
+    return approved
 
 
 def _caller(kwargs: dict[str, Any], action: str, public: dict[str, Any]) -> AgentIdentity:
@@ -208,8 +218,11 @@ async def _runner(
         identity, kwargs.get("session_id"), kwargs.get("_call_id"), tool=GIT_WRITE_TOOL, args=public
     )
     ctx = kwargs.get("_ctx") or {}
-    scope = await command_scope(identity, root, grant, attended=is_human_present(ctx))
+    now = get_current_epoch()  # 在場在執行當下重算：降級後層級變 none（ADR-0366）
+    scope = await command_scope(identity, root, grant, attended=attended_now(ctx, now))
     if scope.grant.policy_level != "executor":
+        if turn_lapsed(ctx, now):
+            raise _PresenceLapsedError
         raise IsolationUnavailableError(ISOLATION_UNAVAILABLE)
     return root, ExecutorGit(scope, root)
 
@@ -249,6 +262,8 @@ async def git_write(action: str = "", **kwargs: Any) -> str:
         )
     except GitWriteRefused as exc:
         return exc.tool_error
+    except _PresenceLapsedError:
+        return presence_lapsed_error(GIT_WRITE_TOOL, kwargs.get("_ctx") or {})
     except IsolationUnavailableError as exc:
         return build_tool_error(
             UPSTREAM_ERROR,

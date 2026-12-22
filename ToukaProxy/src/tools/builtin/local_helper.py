@@ -31,6 +31,7 @@ from src.utils.local_bridge_gate import (
 )
 from src.utils.local_bridge_signing import sign_decision, text_fingerprint
 from src.utils.presence import TURN_STREAM_ID
+from src.utils.time_utils import get_current_epoch
 from src.utils.tool_events import tool_stream_event
 
 if TYPE_CHECKING:
@@ -164,6 +165,7 @@ async def local_files(action: str = "list", **kwargs: Any) -> str:
     store = get_local_pairing_store()
     availability = local_files_availability(
         ctx,
+        now=get_current_epoch(),
         request_model=kwargs.get("model"),
         pairing=store.current(),
         online=bridge.online,

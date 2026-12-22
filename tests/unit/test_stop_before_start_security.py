@@ -55,11 +55,13 @@ from src.utils.presence import (
     PARENT_SESSION_ID,
     PARENT_STREAM_ID,
     SUBAGENT_PROJECT_COMMANDS,
+    TURN_PRESENCE,
     TURN_STREAM_ID,
 )
 from src.utils.user_intent import chat_intent
 
 from tests.support.hook_wiring import group, install_hooks
+from tests.support.presence import fresh
 from tests.support.review import FakeCompleter
 from tests.support.session_db import empty_session_db as empty_session_db
 
@@ -136,6 +138,7 @@ async def _turn(mode: str, **extra: Any) -> dict[str, Any]:
         "auth_level": mode,
         "session_id": _SESSION,
         "resumable_stream": True,
+        TURN_PRESENCE: fresh(),
         "human_principal_id": "owner-1",
         TURN_STREAM_ID: entry.stream_id,
         "user_intent": chat_intent([{"role": "user", "content": "跑一下測試"}]),
@@ -389,7 +392,8 @@ async def test_a_real_turn_still_runs_its_tools(monkeypatch):
     monkeypatch.setattr(dispatcher_module, "get_stream_generator", generator)
     ctx = PipelineContext(session_id=_SESSION, identity=_SOUL)
     ctx.update(
-        {"resumable_stream": True, "human_principal_id": "owner-1", "auth_level": "YOLO",
+        {"resumable_stream": True, TURN_PRESENCE: fresh(),
+         "human_principal_id": "owner-1", "auth_level": "YOLO",
          **stop_baseline(_SESSION)}
     )  # fmt: skip
     request = SimpleNamespace(stream=True, incognito=False, ui_persistence=None)
@@ -464,7 +468,10 @@ class _Launch:
 
 
 def _command_ctx(**extra: Any) -> dict[str, Any]:
-    return {"identity": _SOUL, "session_id": _SESSION, **stop_baseline(_SESSION), **extra}
+    return {
+        "identity": _SOUL, "session_id": _SESSION, **stop_baseline(_SESSION),
+        "resumable_stream": True, TURN_PRESENCE: fresh(), **extra,
+    }  # fmt: skip
 
 
 async def _command(ctx: dict[str, Any], **kwargs: Any) -> str:

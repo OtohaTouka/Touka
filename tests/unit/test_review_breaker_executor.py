@@ -30,10 +30,14 @@ from src.utils.presence import (
     PARENT_STREAM_ID,
     SUBAGENT_PROJECT_COMMANDS,
     TURN_BREAKER_SCOPE,
+    TURN_PRESENCE,
     TURN_STREAM_ID,
+    BreakerKind,
+    breaker_kind,
 )
 from src.utils.user_intent import chat_intent
 
+from tests.support.presence import fresh, lapse
 from tests.support.review import CountingCompleter, make_command_reviewer
 from tests.support.session_db import empty_session_db as empty_session_db
 
@@ -68,9 +72,11 @@ def _clean(monkeypatch: pytest.MonkeyPatch):
     stream_buffer_service._streams.pop(_SESSION, None)
 
 
-def _reviewer(monkeypatch: pytest.MonkeyPatch, text: str = _ESCALATE) -> CountingCompleter:
+def _reviewer(
+    monkeypatch: pytest.MonkeyPatch, text: str = _ESCALATE, config: dict[str, Any] = _CONFIG
+) -> CountingCompleter:
     completer = CountingCompleter(text)
-    reviewer = AutoReviewer(completer, config_loader=lambda: _CONFIG)
+    reviewer = AutoReviewer(completer, config_loader=lambda: config)
     monkeypatch.setattr(executor_module, "auto_reviewer", reviewer)
     return completer
 
@@ -96,6 +102,7 @@ async def _turn(mode: str = "Auto") -> dict[str, Any]:
         "auth_level": mode,
         "session_id": _SESSION,
         "resumable_stream": True,
+        TURN_PRESENCE: fresh(),  # 剛操作過（ADR-0366）
         "human_principal_id": "owner-1",
         TURN_STREAM_ID: entry.stream_id,
         TURN_BREAKER_SCOPE: BreakerScope(),
@@ -194,6 +201,7 @@ def _present_but_not_a_turn() -> dict[str, Any]:
         "auth_level": "Auto",
         "session_id": _SESSION,
         "resumable_stream": True,
+        TURN_PRESENCE: fresh(),
         "human_principal_id": "owner-1",
         "user_intent": chat_intent([{"role": "user", "content": "跑一下測試"}]),
     }
@@ -336,3 +344,52 @@ async def test_manual_task_list_update_still_asks_without_a_live_turn(monkeypatc
     args = {"action": "update_status", "task_id": "T1", "status": "DOING"}
     await _run(executor, ctx, "mission_tools", args, approve=False)
     assert recorder.calls == []
+
+
+# ── 「在場」降級（ADR-0366）：計數用的格與 Manual 記帳都不變 ──────────────────────
+
+
+async def test_after_the_hour_with_headless_terminal_the_count_goes_on_in_the_same_cell(
+    monkeypatch,
+):
+    """管理員打開 ``headless_terminal``：降級前擋 2 次、降級後再擋 1 次就熔斷，格還是這一輪的。"""
+    completer = _reviewer(monkeypatch, config={**_CONFIG, "headless_terminal": True})
+    recorder = _Recorder()
+    executor = _executor(monkeypatch, {"execute_command": recorder})
+    ctx = await _turn()
+    await _run(executor, ctx, approve=False)
+    await _run(executor, ctx, approve=False)
+    lapse(ctx[TURN_PRESENCE])
+    assert breaker_kind(ctx) is BreakerKind.ATTENDED
+    result, events = await _run(executor, ctx)  # 沒人在場的標準送審、轉人＝拒絕（不跳卡）
+    cell = ctx[TURN_BREAKER_SCOPE].main
+    assert (completer.calls, cell.tripped_code()) == (3, "p7_breaker")
+    assert json.loads(result)["reason"] == "presence_lapsed"
+    assert recorder.calls == []
+    assert [e for e in events if e.get("type") == "tool_approval_request"] == []
+
+
+async def test_after_the_hour_by_default_the_count_does_not_move(monkeypatch):
+    """預設設定：降級後沒人在場的終端不送審，計數不變。"""
+    completer = _reviewer(monkeypatch)
+    executor = _executor(monkeypatch, {"execute_command": _Recorder()})
+    ctx = await _turn()
+    await _run(executor, ctx, approve=False)
+    await _run(executor, ctx, approve=False)
+    lapse(ctx[TURN_PRESENCE])
+    result, _events = await _run(executor, ctx)
+    cell = ctx[TURN_BREAKER_SCOPE].main
+    assert (completer.calls, cell.consecutive, cell.total) == (2, 2, 2)
+    assert json.loads(result)["reason"] == "presence_lapsed"
+
+
+async def test_manual_own_task_list_update_still_runs_without_a_card_after_the_hour(monkeypatch):
+    monkeypatch.setattr(executor_module, "board_conversation", _board)
+    recorder = _Recorder()
+    executor = _executor(monkeypatch, {"mission_tools": recorder})
+    ctx = await _turn("Manual")
+    lapse(ctx[TURN_PRESENCE])
+    args = {"action": "update_status", "task_id": "T1", "status": "DOING"}
+    _result, events = await _run(executor, ctx, "mission_tools", args)
+    assert len(recorder.calls) == 1
+    assert not [e for e in events if e.get("type") == "tool_approval_request"]

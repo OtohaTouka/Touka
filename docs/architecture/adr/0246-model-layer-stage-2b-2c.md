@@ -2,6 +2,7 @@
 
 - 狀態：✅ 已接受（2b＋2c 已完成；取代 ADR-0021 的四階矩陣與 MonitorLayer 降級閘；修訂 ADR-0143 的四級決策表；修訂 ADR-0018 §5、§6 的四級與等級鎖定；修訂 ADR-0089 的「全等級（含 ReadOnly）」；修訂 ADR-0078 的「UI 重新觸發強制 SafeAuto」。細節見「取代與修訂」；[ADR-0272](0272-iso-c2-agent-command-isolation-and-executor.md) 修訂：決策表多「隔離層級」一個維度〔`none` 時 Auto／YOLO 只有人能核准〕、ADR-0272 決定 4〔YOLO 無人在場的 dangerous MCP 只有人能核准〕、F5 的兩個演化舊別名、審查員 `<environment>` 的 `isolation`；[ADR-0333](0333-subagent-project-commands.md) 修訂決定 8：全域 `headless_terminal` 不變，窄開關打開的子代理的指令沒人在場也送審；[ADR-0346](0346-approval-card-hidden-characters.md) 2026-12-05 修訂 `request_review` 的拒絕原因：多一種 `approval_card_unshowable`；[ADR-0354](0354-review-breaker-per-turn-and-manual-task-list.md) 2026-12-10 修訂 P7（跟著「這一輪」走、人核准審查員造成的卡就清連續次數）與 Manual 決策表〔有人在場時改這段對話自己任務清單的四個記帳動作直接放行〕；[ADR-0356](0356-auto-review-attended-project-turns.md) 2026-12-15 修訂使用者原意的範圍與審查員的標準〔人在場、在專用空間的專案裡做事時預設放行、有風險才轉人〕）
 - 修正（[ADR-0254](0254-iso-c1-small-fixes-and-execution-gaps.md)）：已知限制「互審驗證指令被審查員轉人時，那張卡不顯示審查理由」已修；「Auto 下 F5 的自帶審批工具會出兩張卡」的清單少了 `evolution_implement_and_verify`（改為一般分類，Auto 下仍是兩張卡）
+- 2026-12-22 由 [ADR-0366](0366-presence-lapse.md) 修訂（第二批 B1a）：U2c-2 決定 2 的「有人在場」改看這一輪最後一次操作，超過 1 小時沒操作就照沒人在場的規則，YOLO 封頂成 Auto；細節見文末同日修訂段。
 - 2026-12-16 由 [ADR-0357](0357-sent-message-records.md) 修訂（PR-B2a）：ADR-0356 的新標準下，審查員多看到專案的授權清單，判決改用七個必填欄位的格式；平常標準的輸入與兩個欄位的格式不變，只在這段對話收回過授權時，系統提示最後多一段說明
 - 2026-12-01 由 [ADR-0341](0341-git-visible-and-usable.md) 修訂：底線多一類 F8（終端裡的推送、開 PR 與改 git 紀錄、分支或設定，三種模式都只有人能核准、沒人在場拒絕）；F1–F7 不變、沒有放寬欄位
 - 2026-10-16 由 [ADR-0271](0271-claude-5-5-thinking-by-purpose.md) 修訂（r55）：`auto_review.timeout_s` 預設 20→60 秒（逾時仍是轉人／拒絕，不是放行條件）；設定頁可看可改；審查員照模型預設思考強度（不在少想用途表）
@@ -402,3 +403,7 @@ F6 核對：原生工具只有 `send_message` 與舊名 `sns_control` 以靈魂�
 不要整個 revert 合併（之後的 ADR 會讓 Guard #28 變紅）。2b 依相依倒序撤：先撤 U2b-2（B1：固定理由、等人確認分支、結構化回傳），再撤 U2b-1（approval_flow、逐條審批、8 KB 預覽、卡片換行）；SECURITY.md 的 B2、B1、A7 三列與 ADR-0137 的 2026-10-12 補記一起撤，本 ADR 註明撤回哪一節，CHANGELOG 加一列。撤 U2b-1 會帶回 B2（人沒看過指令就執行），不建議。
 
 2c 依相依倒序撤：U2c-9（無痕強制）→ U2c-6（前端）→ U2c-7（IDE）→ U2c-5（心跳）→ U2c-3（審查員）→ U2c-2（原意與在場）→ U2c-4（改名與授權）→ U2c-1（底線），各單位的做法見各小節的「回復」。撤到 U2c-4 時舊程式讀不到 Auto／YOLO（當時只有測試資料，維護者已同意）。文件一起撤：SECURITY.md 本段各列、介面文件的「第 2c 段」小段、SSOT_MASTER_MAP 的 2c 列、ADR-0018、0021、0078、0089、0143 的反向註記與索引列（本 ADR 的「取代與修訂」同時標已撤回，否則 Guard #28 會紅）、AGENTS.md §2 回到四級；禁令 64 不刪號，比照禁令 54、62 留墓碑。撤 U2c-1 會讓地板消失，不建議。
+
+## 2026-12-22 修訂（[ADR-0366](0366-presence-lapse.md)）
+
+- U2c-2 決定 2 的在場判斷：權限點改用 `attended_now`（看這一輪請求者最後一次操作，滿 1 小時降級，讀不到時鐘也算）。`is_human_present` 照舊管這一輪結束了沒與擋下計數用哪一格；ToolExecutor 的人類審批、`_interactive`、MCP 互動出口改看 `attended_now`。降級時 YOLO 封頂成 Auto。

@@ -20,9 +20,11 @@ from src.services.review_grants import GrantDesk
 from src.utils.mcp_request_identity import GROUP_MEMBER_FLAG
 from src.utils.owner_citation import TurnCitations
 from src.utils.owner_message import SENT_STATE_KEY, OwnMessage, ProjectScopeNow
-from src.utils.presence import TURN_STREAM_ID
+from src.utils.presence import TURN_PRESENCE, TURN_STREAM_ID
+from src.utils.time_utils import get_current_epoch
 from src.utils.user_intent import AttendedIntent
 
+from tests.support.presence import fresh
 from tests.support.sent_messages import ScopeNow, sent_state
 
 if TYPE_CHECKING:
@@ -87,6 +89,7 @@ def _ctx(**changes: Any) -> PipelineContext:
     values: dict[str, Any] = {
         "session_id": "s1",
         "resumable_stream": True,
+        TURN_PRESENCE: fresh(),  # 剛操作過（ADR-0366）
         TURN_STREAM_ID: "stream-1",
         "human_principal_id": "human",
         "ui_authorized": True,
@@ -101,13 +104,15 @@ def _ctx(**changes: Any) -> PipelineContext:
 
 async def test_an_attachment_is_passed_on(streams: _Streams) -> None:
     said = sent_state(intent=_INTENT, has_attachment=True)
-    found = await attended_context_for(_ctx(**{SENT_STATE_KEY: said}), _TERMINAL, "s1")
+    found = await attended_context_for(
+        _ctx(**{SENT_STATE_KEY: said}), _TERMINAL, "s1", now=get_current_epoch()
+    )
     assert found is not None
     assert found.desk.latest.has_attachment is True
 
 
 async def test_every_condition_holds(streams: _Streams) -> None:
-    found = await attended_context_for(_ctx(), _TERMINAL, "s1")
+    found = await attended_context_for(_ctx(), _TERMINAL, "s1", now=get_current_epoch())
     assert found is not None
     assert found.intent == _INTENT
     assert found.project_root == str(_ROOT)
@@ -153,13 +158,14 @@ async def test_every_condition_holds(streams: _Streams) -> None:
     ids=lambda changes: "-".join(f"{k}={str(v)[:24]}" for k, v in changes.items()),
 )
 async def test_any_missing_turn_condition_means_the_old_rules(changes: dict[str, Any]) -> None:
-    assert await attended_context_for(_ctx(**changes), _TERMINAL, "s1") is None
+    found = await attended_context_for(_ctx(**changes), _TERMINAL, "s1", now=get_current_epoch())
+    assert found is None
 
 
 async def test_regenerating_the_newest_own_message_counts() -> None:
     """沒寫新紀錄，但那則是他在這段對話最新的一筆."""
     ctx = _ctx(**{SENT_STATE_KEY: sent_state(written_now=False)})
-    assert await attended_context_for(ctx, _TERMINAL, "s1") is not None
+    assert await attended_context_for(ctx, _TERMINAL, "s1", now=get_current_epoch()) is not None
 
 
 @pytest.mark.parametrize(
@@ -178,18 +184,18 @@ async def test_the_project_generation_is_read_every_time(
     generation: ScopeNow, now: ProjectScopeNow | Exception | None
 ) -> None:
     """送審時就不符：用舊標準。送審之後才換：``still_owned`` 重讀會發現."""
-    found = await attended_context_for(_ctx(), _TERMINAL, "s1")
+    found = await attended_context_for(_ctx(), _TERMINAL, "s1", now=get_current_epoch())
     assert found is not None
     assert await found.still_owned() is True
     generation.value = now
     assert await found.still_owned() is False
-    assert await attended_context_for(_ctx(), _TERMINAL, "s1") is None
+    assert await attended_context_for(_ctx(), _TERMINAL, "s1", now=get_current_epoch()) is None
 
 
 async def test_a_null_generation_never_matches_itself(generation: ScopeNow) -> None:
     generation.value = ProjectScopeNow("game", None, folder_matches=True)
     ctx = _ctx(**{SENT_STATE_KEY: sent_state(scope_token=None)})
-    assert await attended_context_for(ctx, _TERMINAL, "s1") is None
+    assert await attended_context_for(ctx, _TERMINAL, "s1", now=get_current_epoch()) is None
 
 
 @pytest.mark.parametrize("said", [None, 1, 3])
@@ -197,7 +203,7 @@ async def test_the_human_spoke_again_or_the_stream_ended(
     streams: _Streams, said: int | None
 ) -> None:
     streams.said = said
-    assert await attended_context_for(_ctx(), _TERMINAL, "s1") is None
+    assert await attended_context_for(_ctx(), _TERMINAL, "s1", now=get_current_epoch()) is None
 
 
 @pytest.mark.parametrize(
@@ -214,7 +220,7 @@ async def test_only_a_project_in_the_dedicated_space(
     scope: Callable[[ProjectScope | Exception], None], value: ProjectScope | Exception
 ) -> None:
     scope(value)
-    assert await attended_context_for(_ctx(), _TERMINAL, "s1") is None
+    assert await attended_context_for(_ctx(), _TERMINAL, "s1", now=get_current_epoch()) is None
 
 
 @pytest.mark.parametrize(
@@ -245,7 +251,7 @@ async def test_the_real_project_check(
     monkeypatch.setattr(attended_mod, "session_project_root", project_root)
     monkeypatch.setattr(attended_mod, "configured_projects_root", lambda: anchor)
     ctx = _ctx()
-    found = await attended_context_for(ctx, _TERMINAL, "s1")
+    found = await attended_context_for(ctx, _TERMINAL, "s1", now=get_current_epoch())
     assert asked == [(ctx, "s1")]
     assert (found is not None) is held
     if found is not None:
@@ -274,7 +280,7 @@ _GROUP = "dispatch_subagent_group"
     ],
 )
 async def test_actions_under_the_new_rules(facts: ActionFacts) -> None:
-    assert await attended_context_for(_ctx(), facts, "s1") is not None
+    assert await attended_context_for(_ctx(), facts, "s1", now=get_current_epoch()) is not None
 
 
 @pytest.mark.parametrize(
@@ -296,19 +302,21 @@ async def test_actions_under_the_new_rules(facts: ActionFacts) -> None:
     ids=lambda facts: f"{facts.tool}-{facts.arguments}"[:60],
 )
 async def test_everything_else_keeps_the_old_rules(facts: ActionFacts) -> None:
-    assert await attended_context_for(_ctx(), facts, "s1") is None
+    assert await attended_context_for(_ctx(), facts, "s1", now=get_current_epoch()) is None
 
 
 @pytest.mark.parametrize("model", [None, "", "  ", 3])
 async def test_unknown_default_model_keeps_the_old_rules(model: object) -> None:
     facts = _facts("dispatch_subagent", {"goal": "x"})
-    assert await attended_context_for(_ctx(model=model), facts, "s1") is None
+    found = await attended_context_for(_ctx(model=model), facts, "s1", now=get_current_epoch())
+    assert found is None
 
 
 async def test_arguments_cannot_choose_the_rules_or_the_fields() -> None:
     args = {"command": "ls", "project_root": "/etc", "human_present": True, "human_inputs": 0}
     facts = _facts("execute_command", args, terminal=True)
-    found = await attended_context_for(_ctx(), facts, "s1")
+    found = await attended_context_for(_ctx(), facts, "s1", now=get_current_epoch())
     assert found is not None
     assert found.project_root == str(_ROOT)
-    assert await attended_context_for(_ctx(ui_authorized=False), facts, "s1") is None
+    unauthorized = _ctx(ui_authorized=False)
+    assert await attended_context_for(unauthorized, facts, "s1", now=get_current_epoch()) is None

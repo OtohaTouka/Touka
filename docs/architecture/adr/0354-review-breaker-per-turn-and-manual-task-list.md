@@ -82,3 +82,8 @@
 - 「不放寬總表」`tests/unit/test_auth_mode_not_wider_security.py`：恰好多一格 `(ReadOnly→Manual, 任務清單記帳, 有人在場)`；沒人在場、不是自己的清單不放寬。
 - 翻轉的既有測試：`test_subagent_project_commands_security.py`（子代理和主對話不再合算）、`test_auto_reviewer_security.py`（表改成只給沒人在場的執行、累計熔斷改用 `p7_breaker_total`）、`test_auto_review_execution_security.py`（計數的 API 與鍵都改了；互審核准後通知）。
 - 實際驗證：`e2e-real/task-list.spec.ts`「Manual：建清單照舊要按卡，這段對話自己清單的進度更新不跳卡」。
+
+## 2026-12-22 修訂（[ADR-0366](0366-presence-lapse.md)）
+
+- 擋下計數用哪一格不變：降級後照舊用同一格。預設設定下降級後終端送審直接回 headless、不經過計數；`headless_terminal` 打開時照舊累計。
+- Manual 改這段對話自己任務清單的四個記帳動作：降級後照舊免卡（條件看的是「有人在場的聊天那一輪」，不看最後一次操作）。

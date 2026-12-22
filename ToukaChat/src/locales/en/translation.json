@@ -1717,6 +1717,7 @@
           "card_unshowable": "Could not be shown",
           "isolation_unacknowledged": "Isolation not acknowledged",
           "isolation_incomplete": "Isolation incomplete",
+          "lapsed": "Withdrawn after no activity",
           "abandoned": "Abandoned",
           "other": "Other"
         },
@@ -1824,6 +1825,12 @@
       "confirm_unset": "Unset home",
       "keep": "Not now"
     },
+    "presence": {
+      "warning": "No activity for {{minutes}} more minutes and commands stop running.",
+      "lapsed": "No activity for over an hour: now following the rules for when nobody is here.",
+      "still_here": "I'm still here",
+      "failed": "Couldn't reach Touka. Try again."
+    },
     "turn_notice": {
       "summary": "System notes ({{count}})",
       "tool_finished": "{{tool}} finished: {{time}}",
@@ -1844,6 +1851,9 @@
       "honesty_warning": "Honesty alert: mentioned past or file content without actually checking.",
       "review_grant_created": "The reviewer noted something you no longer need to be asked about: {{scope}}",
       "review_grant_revoked": "The reviewer withdrew a permission: {{scope}}",
+      "presence_lapsed": "No activity for over an hour: now following the rules for when nobody is here (anything that needs your approval is skipped, with no approval card).",
+      "presence_restored": "You're back: the rules for when you're here apply again.",
+      "presence_rounds_exhausted": "No activity for over an hour and the {{rounds}} unattended rounds are used up; wrapping up.",
       "review_grant_quote": "Based on your words: \"{{quote}}\"",
       "review_grant_cut": "(continues)",
       "review_grant_open": "See the full quote or delete it",
@@ -2012,7 +2022,8 @@
         "cancelled": "Cancelled before anyone decided",
         "timeout": "Timed out — auto-rejected",
         "isolation_unacknowledged": "Not approved: the approval didn't confirm the isolation shown on the card",
-        "isolation_incomplete": "Can't be approved: it would run unisolated and the card can't show everything it would run"
+        "isolation_incomplete": "Can't be approved: it would run unisolated and the card can't show everything it would run",
+        "lapsed": "Withdrawn without running: no activity for over an hour"
       },
       "isolation": {
         "degraded_title": "Reduced isolation",

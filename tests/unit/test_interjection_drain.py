@@ -191,7 +191,7 @@ async def test_turn_end_returns_what_was_never_drained(monkeypatch, ending):
     if ending == "text":
         replies = [stream_reply(openai_text("好"), "one")]
     else:
-        monkeypatch.setattr(react_core.rhythm_service, "consume_round", lambda _rid: False)
+        monkeypatch.setattr(react_core.rhythm_service, "consume_round", lambda _rid, **_kw: False)
         last = openai_text("總結") if ending == "budget" else _TOOL
         replies = [stream_reply(_TOOL, "one"), stream_reply(last, "one")]
     FakeUpstream(replies, on_request=hook).install(monkeypatch)

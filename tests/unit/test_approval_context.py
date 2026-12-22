@@ -37,7 +37,9 @@ from src.services.prompt_blocks import (
 from src.services.tool_executor import ToolExecutor
 from src.tools import terminal as terminal_tool
 from src.utils.permission_grants import NameGrant
-from src.utils.presence import blocked_call_suggestion, no_human_followup
+from src.utils.presence import PRESENCE_LAPSE_SECONDS, blocked_call_suggestion, no_human_followup
+
+from tests.support.presence import fresh
 
 _ACTOR = AgentIdentity.for_role(agent_id="ModeProbe", role="Owner", is_human=False)
 _SUBAGENT = {"subagent_run": True}
@@ -240,13 +242,21 @@ def _layer_ctx(**flags: Any) -> PipelineContext:
     return ctx
 
 
-async def _layer_system(allowed: list[str], ctx: PipelineContext) -> str:
+async def _layer_request(allowed: list[str], ctx: PipelineContext) -> SimpleNamespace:
     request = SimpleNamespace(
         tools=None, project_id=None, ide_context=None, system=None,
         messages=[{"role": "user", "content": "hi"}],
     )
     with patch("src.middleware.layers.tool.permission_service", _perm(allowed)):
         await ToolLayer().process(request, ctx)
+    return request
+
+
+async def _layer_system(allowed: list[str], ctx: PipelineContext) -> str:
+    return _system_of(await _layer_request(allowed, ctx))
+
+
+def _system_of(request: SimpleNamespace) -> str:
     parts = []
     for message in request.messages:
         is_dict = isinstance(message, dict)
@@ -261,6 +271,20 @@ async def test_read_only_tools_still_get_the_block() -> None:
     assert f"<{APPROVAL_CONTEXT}>" in text
     assert "Manual" in text
     assert "can answer approval cards" in text
+
+
+@pytest.mark.parametrize("mode", ["Manual", "Auto", "YOLO"])
+async def test_the_listing_and_the_block_do_not_change_after_the_hour(mode: str) -> None:
+    """「在場」降級（ADR-0366）只換權限點：列的工具（含 ask_user）與 <approval_context> 照舊."""
+    allowed = ["research", "write", "ask_user", "execute_command"]
+    seen = []
+    for clock in (fresh(), fresh(idle=PRESENCE_LAPSE_SECONDS)):
+        ctx = _layer_ctx(resumable_stream=True, auth_level=mode, turn_presence=clock)
+        request = await _layer_request(allowed, ctx)
+        seen.append((json.dumps(request.tools, sort_keys=True, default=str), _system_of(request)))
+    assert seen[0] == seen[1]
+    assert "ask_user" in seen[0][0]
+    assert f"<{APPROVAL_CONTEXT}>" in seen[0][1]
 
 
 async def test_no_listed_tools_means_no_block() -> None:
