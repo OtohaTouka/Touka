@@ -112,6 +112,16 @@ async def test_ui_admission_refuses_nonhuman_or_mismatched_soul(
     assert isinstance(result, ToukaException) or result.status_code in {403, 409}
 
 
+async def test_ui_admission_requires_the_current_user_node(ui_runtime):
+    # 基底 user 存在但不是 currentId（TREE 的 currentId 是 "a"）：不能接著它生成
+    await seed()
+    before = await raw_row()
+    result, _ = await ui_dispatch(execution=A, target=A)
+    ui_runtime.model.assert_not_awaited()
+    assert await raw_row() == before
+    assert isinstance(result, ToukaException) or result.status_code in {403, 409}
+
+
 async def test_ui_switch_cannot_replay_revision(ui_runtime):
     await seed_user_tip()
     stale = await async_db.session_service.read_persistence_snapshot("chat", HUMAN)
