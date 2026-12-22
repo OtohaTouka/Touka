@@ -27,6 +27,7 @@ from src.services.prompt_blocks import (
     APPROVAL_CONTEXT,
     ARTIFACT_CHECKS,
     CAPABILITIES,
+    COMMAND_NOTICES,
     CONTINUITY,
     CONVERSATION_SUMMARY,
     DEV_CHANNEL_NOTICE,
@@ -173,6 +174,13 @@ BLOCK_META: dict[str, dict[str, str]] = {
         "source": "網頁送來的上一則回覆成品預覽結果（ADR-0339；只看有沒有出錯，錯誤文字是資料）",
         "kind": "per_request",
         "mock": "（網頁送出、上一則回覆有顯示過的成品預覽時才注入）",
+    },
+    COMMAND_NOTICES: {
+        "name": "Command Notices",
+        "layer": "ToolExecutor（接在給模型的工具結果後面，非 system）",
+        "source": "command_notices（記憶體裡還沒看過的背景指令結束；ADR-0365，資料）",
+        "kind": "per_request",
+        "mock": "（背景指令結束後，下一個工具結果才帶；預覽沒有對話，不會取走）",
     },
 }
 

@@ -5905,7 +5905,9 @@ export interface paths {
         };
         /**
          * Get Session Commands
-         * @description 這段對話還沒結束的背景指令（ADR-0363 PR 2b）；``activity`` 說有的時候前端才來查.
+         * @description 這段對話還沒結束、或 10 分鐘內結束的背景指令（ADR-0363 PR 2b、ADR-0365）.
+         *
+         *     ``activity`` 說有的時候前端才來查。
          */
         get: operations["get_session_commands_v1_ui_sessions__session_id__commands_get"];
         put?: never;
@@ -5927,7 +5929,9 @@ export interface paths {
         put?: never;
         /**
          * Stop Session Command
-         * @description 停掉其中一條；已經結束的當成停好了。停止不用本人驗證，所以不回任何內容（ADR-0352）.
+         * @description 停掉其中一條；已經結束的（清單上也會列，ADR-0365）當成停好了、不動.
+         *
+         *     停止不用本人驗證，所以不回任何內容（ADR-0352）。
          */
         post: operations["stop_session_command_v1_ui_sessions__session_id__commands__execution_id__stop_post"];
         delete?: never;
@@ -6346,7 +6350,9 @@ export interface paths {
         };
         /**
          * Get Session Commands
-         * @description 這段對話還沒結束的背景指令（ADR-0363 PR 2b）；``activity`` 說有的時候前端才來查.
+         * @description 這段對話還沒結束、或 10 分鐘內結束的背景指令（ADR-0363 PR 2b、ADR-0365）.
+         *
+         *     ``activity`` 說有的時候前端才來查。
          */
         get: operations["get_session_commands_ui_sessions__session_id__commands_get"];
         put?: never;
@@ -6368,7 +6374,9 @@ export interface paths {
         put?: never;
         /**
          * Stop Session Command
-         * @description 停掉其中一條；已經結束的當成停好了。停止不用本人驗證，所以不回任何內容（ADR-0352）.
+         * @description 停掉其中一條；已經結束的（清單上也會列，ADR-0365）當成停好了、不動.
+         *
+         *     停止不用本人驗證，所以不回任何內容（ADR-0352）。
          */
         post: operations["stop_session_command_ui_sessions__session_id__commands__execution_id__stop_post"];
         delete?: never;
@@ -9836,7 +9844,10 @@ export interface components {
         };
         /**
          * BackgroundCommand
-         * @description 一條還沒結束的背景指令；指令與輸出都先遮金鑰再截短。
+         * @description 一條還沒結束、或 10 分鐘內結束的背景指令；指令與輸出都先遮金鑰再截短。
+         *
+         *     結束的 ``status`` 是 ``succeeded`` 或 ``failed``（沒跑完、被拒也算失敗），帶結束時間，停不了
+         *     （ADR-0365）；``exit_code`` 只有真的跑完才有。
          */
         BackgroundCommand: {
             /** Execution Id */
@@ -9847,15 +9858,19 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "running" | "approval_pending";
+            status: "running" | "approval_pending" | "succeeded" | "failed";
             /** Started At */
             started_at: number;
             /** Last Line */
             last_line: string | null;
+            /** Exit Code */
+            exit_code: number | null;
+            /** Finished At */
+            finished_at: number | null;
         };
         /**
          * BackgroundCommandsResponse
-         * @description 這段對話還沒結束的背景指令（含它派的子代理開的）。
+         * @description 這段對話還沒結束、或 10 分鐘內結束的背景指令（含它派的子代理開的）。
          */
         BackgroundCommandsResponse: {
             /** Commands */
@@ -13915,7 +13930,7 @@ export interface components {
             subagents: components["schemas"]["RunningSubagentActivity"][];
             /**
              * Commands
-             * @description 有背景指令還沒結束的對話（ADR-0363）；內容另外查
+             * @description 有還沒結束、或 10 分鐘內結束的背景指令的對話（ADR-0363、ADR-0365）；內容另外查
              */
             commands: string[];
             /** Cursor */

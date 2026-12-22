@@ -2222,7 +2222,11 @@
       "stop": "Stop",
       "stop_one": "Stop command: {{command}}",
       "stopping": "Stopping",
-      "stop_failed": "It was not stopped. Please press again."
+      "stop_failed": "It was not stopped. Please press again.",
+      "recent_title": "Recently finished background commands",
+      "succeeded": "Finished {{time}}, succeeded",
+      "failed_code": "Finished {{time}}, failed (exit code {{code}})",
+      "failed": "Ended {{time}}, did not run"
     },
     "subagent": {
       "card_label": "Subagent",

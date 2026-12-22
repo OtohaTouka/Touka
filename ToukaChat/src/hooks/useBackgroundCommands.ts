@@ -1,6 +1,6 @@
 "use client";
 /**
- * 這段對話還沒結束的背景指令（ADR-0363 PR 2b）：工作狀態每查到一次（`polled` 換一個數）就重讀內容，
+ * 這段對話還沒結束、或 10 分鐘內結束的背景指令（ADR-0363 PR 2b、ADR-0365）：工作狀態每查到一次（`polled` 換一個數）就重讀內容，
  * 不另開計時器。讀不到就照舊的顯示，下一次再讀。換對話要用新的元件（`key`），不會留著上一段的。
  */
 import { useCallback, useEffect, useRef, useState } from 'react';

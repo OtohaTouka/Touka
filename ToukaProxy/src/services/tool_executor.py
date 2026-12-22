@@ -45,6 +45,7 @@ from src.services.auto_reviewer import (
     unattended_breakers,
 )
 from src.services.autonomy import autonomy_service
+from src.services.command_notices import attach_notices, take_block
 from src.services.hooks.events import attach_to_tool_result, legacy_aliases
 from src.services.hooks.lifecycle import run_elicitation_hooks
 from src.services.hooks.notifications import notify_approval_card, notify_mcp_input
@@ -1664,4 +1665,9 @@ class ToolExecutor:
         finally:
             await queue.put(None)
 
-        return result_text if model_text is None else model_text
+        # 背景指令結束的通知只接在真的回給模型的那一份（ADR-0365）：取走與回傳之間沒有 await
+        return (
+            result_text
+            if model_text is None
+            else attach_notices(model_text, take_block(identity, ctx, session_id))
+        )
