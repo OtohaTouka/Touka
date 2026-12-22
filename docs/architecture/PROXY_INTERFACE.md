@@ -2,6 +2,13 @@
 
 > **TL;DR** — JWT 雙軌 Token（Access 1h + Refresh 30d；`auth_service.py` `now_sec + 3600` 為 SSOT）；所有端點需 `Depends(get_verified_identity)` 或在 `endpoint_auth_allowlist.py`；三種模式 Manual/Auto/YOLO＋程式常數底線＋Auto 審查員（ADR-0246）；`/heartbeat/awaken` token 驗證唯一入口 `verify_heartbeat_token()` Depends；MCP workload OAuth（ADR-0207）只開 HEARTBEAT、要求單一 Proxy process＋local filesystem lock，enterprise 維持 fail-closed；MCP client／server 為 modern-only `2026-07-28`（ADR-0221），discovery 錯誤 fail-loud 不重連 legacy；`/v1/creation/*` 創建端點限 Owner/admin。
 
+## 按「繼續」被打斷的那一輪（2026-12-22，ADR-0367）
+
+- `POST /v1/ui/sessions/{session_id}/continue`（根路徑同樣有），本文 `{revision, interrupted_node_id}`（多帶欄位一律 422 `VALIDATION_ERROR`，不收文字或模式）。掛 `require_authenticated`，本人驗證和送聊天同級。
+- 只限對話主人本人（人類、`owner_user_id` 是自己）：代理身分、admin／Owner 的 X-Agent-ID 代打、靈魂 token、DebugAgent、管理員在別人的對話一律 403；擁有權先判，不透露版本對不對。對話不存在 404；已經不能驅動綁的靈魂 403。
+- 對話鎖裡、同一個交易：版本相符、目前節點就是被打斷那則（`interrupted`）、它底下沒有任何節點、不是群聊，否則 409 `{persistence: failed}`；舊家 409（`SESSION_OLD_HOME_READ_ONLY`）；提交不明 503 `{persistence: unknown}`。
+- 成功 200 `{session_id, user_parent_id, persistence: saved}`：在那則底下接一則 user 節點（`name: "System"`、`origin: "continue"`、固定文字 `CONTINUE_PROMPT`），`currentId` 指向它。之後畫面照一般網頁串流送 `/v1/chat/completions`（沿用這則），那一輪有人在場、照對話設定的模式；`admit_ui_stream` 認出這則，不寫送出紀錄、記開口，審查員原意取存檔裡最後一則人話，不套 ADR-0356 的標準。
+
 ## 寫到輸出上限（2026-12-10，ADR-0254 修訂）
 
 - 沒給 `max_tokens` 時 Claude 照官方的模型上限：4.6 以後與官方表上的 5.x、Fable、Mythos 是 128,000，4.5 是 64,000，其他照舊（16,000 或 8,192）。子代理也照這個值，但仍然只給 Claude；OpenAI、Gemini 照舊不送上限。
@@ -99,7 +106,7 @@
 - 能跑指令時 `dispatch_subagent` 一律等子代理做完才回（列了 `mission_tools` 也一樣），回覆是 `dispatch_mode="in-process-sync"` 帶 `result`，`message` 說明為什麼等。2026-12-06 起（ADR-0341 修訂）綁專案、可寫的子代理就算不能跑指令也一律等（`message` 說是因為它能改專案的檔），它改的檔才在派它的那一回合的卡片上；只能看的（`read_only=true` 或對話沒綁專案）照舊回 `callback_token`，背景那條一律只能看，靈魂沒要只能看時 `message` 多一句說明。
 - 只在派它的那一輪還在回覆時能跑（比那一輪自己的串流編號，新的一輪不算；關掉分頁不算結束）；那一輪結束後還在跑的指令被收掉、之後的指令不開，子代理照樣能寫完報告。子代理結束時一律收掉它的指令。派出後專案查不到或不在專用空間時一律拒絕，不改在別處跑。
 - 指令在執行器裡跑（kind `project`，和靈魂一樣只有這個專案與它的暫存區）。Auto 一律送審查員（全域 `headless_terminal` 關著也送），審查員費用與擋下次數記在派它的靈魂與對話上；YOLO 直接跑。底線、黑名單、Auto 的動態 shell、YOLO 的串接指令照舊被拒（子代理沒人能按卡，也不走舊的 ToukaUI 審批通道）。
-- 拒絕是結構化錯誤，`reason` 是 `subagent_commands:not_allowed`、`subagent_commands:parent_turn_ended` 或 `subagent_commands:needs_executor`（專用空間的專案被拒時照舊是它自己的原因，建議也換成交回主代理）；終端紀錄被收掉時的原因是 `parent_turn_ended`。建議一律是「不要重試，寫進報告交給派你的主代理」。派它的那一輪超過 1 小時沒操作時是 `subagent_commands:parent_presence_lapsed`（ADR-0366）。
+- 拒絕是結構化錯誤，`reason` 是 `subagent_commands:not_allowed`、`subagent_commands:parent_turn_ended` 或 `subagent_commands:needs_executor`（專用空間的專案被拒時照舊是它自己的原因，建議也換成交回主代理）；終端紀錄被收掉時的原因是 `parent_turn_ended`。建議一律是「不要重試，寫進報告交給派你的主代理」。派它的那一輪超過 1 小時沒操作時是 `subagent_commands:parent_presence_lapsed`，審查員放行之後才到點的是 `parent_presence_lapsed`；那一輪同時已結束的照結束說（`parent_turn_ended`；ADR-0366）。
 - `Subagent` 角色多三個指令工具（`permissions.json` 與 `.example` 一起改）；端點、請求／回應 schema 與 OpenAPI 不變；沒有新錯誤碼。
 
 ## 工作區設定多一欄專用空間的位置（2026-12-17）
@@ -115,7 +122,7 @@
 ## 專用空間的專案在執行器裡跑（2026-11-25，ADR-0332）
 
 - 專用空間是 compose 的 named volume `touka-projects`，proxy 與執行器都掛在 `/app/workspace/touka-projects`；位置只從部署設定 `TOUKA_PROJECTS_DIR` 來（`profiles.configured_projects_root`），和工作區設定脫鉤。執行器由 `--project-root` 帶入、另外驗；READY 多一個 `project_root`（沒給或驗不過是 null，這時 kind `project` 一律拒絕，其他 kind 照常）。
-- 第一層的每個資料夾是一個專案。綁這種專案的對話，終端與互審的驗證指令只在執行器裡跑（kind `project`）：工作目錄是專案根，讀寫只有這個專案與它自己的 HOME／TMP（`state/project/<名稱>`，依專案分），看不到個人空間與其他專案。有人在場時是 `executor`；沒人在場是 `none`（`project_unattended`），照舊交給沒人在場的拒絕。「有人在場」看這一輪請求者最後一次操作：滿 1 小時沒操作就是 `none`，模型看到 `presence_lapsed`（ADR-0366）；執行當下再算一次。
+- 第一層的每個資料夾是一個專案。綁這種專案的對話，終端與互審的驗證指令只在執行器裡跑（kind `project`）：工作目錄是專案根，讀寫只有這個專案與它自己的 HOME／TMP（`state/project/<名稱>`，依專案分），看不到個人空間與其他專案。有人在場時是 `executor`；沒人在場是 `none`（`project_unattended`），照舊交給沒人在場的拒絕。「有人在場」看這一輪請求者最後一次操作：滿 1 小時沒操作就是 `none`，模型看到 `presence_lapsed`（ADR-0366）；執行當下再看一次，政策放行之後才降級的（審查員想的時候到點）也不跑，不沿用政策當下的層級。
 - 檢查沒過（錨點本身、第二層以下、不安全的名稱、路上有連結、這個部署沒有專用空間卻用了這個名稱、執行器不可用、READY 的 `project_root` 是 null 或不同、掃描沒過）一律拒絕：任何模式都是 DENY、不跳卡、不降級；給模型的訊息分暫時（可以稍後再試）與永久。互審的驗證指令回 `NO_ISOLATED_ENVIRONMENT`。新原因碼（畫面文字，不在 `errors.json`）：`project_space_root`、`project_not_top_level`、`project_name_unsafe`、`project_linked`、`project_space_unavailable`、`executor_no_project_root`、`executor_project_root_mismatch`、`project_unattended`。判定本身出錯（`isolation_check_failed`，暫時的）也直接拒絕。執行器的讀寫根不能用 `touka-projects` 這個名稱（設定問題 `roots`，那個位置只經 `--project-root` 驗過才服務）。
 - `POST /v1/ui/projects/save`（端點與模型不變）在專用空間多幾條規則，順序是權限（拿到登記鎖之後再查一次）→ 根目錄檢查 → 結構 → 工作區寫法 → 資料夾存在 → 重複 → 清 HOME → 寫入：
   - 被拒的形狀、寫法不對：422 `VALIDATION_ERROR`，`detail.reason` 是上面五個結構原因之一或 `project_path_form`；
@@ -184,7 +191,7 @@
 
 - 套用靈魂設定不再蓋掉系統自己加的說明：流程入口記下用戶端原本的每一則 system（`ctx["client_system"]`），`apply_soul_to_request(request, identity, client_system=...)` 只對用戶端原本的內容照舊依字母判斷，其餘原樣接在 `<persona>` 後面。靈魂層、群聊、心跳三個呼叫點都傳；沒傳時照舊。專案名稱與路徑進 `<project_context>` 前跳脫系統標籤字元。
 - 新區塊 `<approval_context>`：這一輪有列工具就由 ToolLayer 注入，寫模式、有沒有人在場、需要核准的動作會怎樣（模式照 `normalize_auth_mode`；YOLO 另寫串接指令不會自動跑）。同一段對話裡不變，歸 `STABLE_SYSTEM_TAGS`（歸會變組會讓 Claude 多切一個快取斷點）。`<validation_protocol>` 不再寫模式，只留自我驗證的規矩；`<harness_context>` 的 "Tools and approval" 指向新區塊，`send_message` 寫成 Discord／Telegram 通知。
-- 沒人在場被擋時（需要核准但沒有通道、只有人能核准、Auto 轉人、心跳危險指令沒有 ToukaUI），結構化錯誤的 `suggestion` 改成依情境：子代理寫進回報交給主代理，其他沒人在場寫進回覆或看板，有人在場（YOLO 串接指令）請使用者決定。`error_class`、`reason` 與拒絕本身不變。這一輪超過 1 小時沒操作時（ADR-0366），需要核准的動作一律回 `reason: presence_lapsed`（`approval_flow.presence_lapsed_error`，不是「使用者拒絕」），終端也不落到舊通道；用在場標準送審、執行前已降級的終端指令也是。
+- 沒人在場被擋時（需要核准但沒有通道、只有人能核准、Auto 轉人、心跳危險指令沒有 ToukaUI），結構化錯誤的 `suggestion` 改成依情境：子代理寫進回報交給主代理，其他沒人在場寫進回覆或看板，有人在場（YOLO 串接指令）請使用者決定。`error_class`、`reason` 與拒絕本身不變。這一輪超過 1 小時沒操作時（ADR-0366），需要核准的動作一律回 `reason: presence_lapsed`（`approval_flow.presence_lapsed_error`，不是「使用者拒絕」），終端也不落到舊通道；用在場標準送審、審查員放行、執行前已降級的動作也是（不分工具：終端、`git_write`、派子代理、刪檔、MCP 都算）。
 - 端點、請求／回應 schema 與 OpenAPI 不變；沒有新錯誤碼。
 - PR 2：`dispatch_subagent` 在這一輪沒列 `mission_tools` 時等子代理做完才回，回覆帶 `result`（和 group 的每項同形）與 `dispatch_mode="in-process-sync"`、沒有 `callback_token`；有列或沒有工具清單時照舊回憑證（2026-12-06 起綁專案、可寫的子代理一律等它做完，見上方子代理指令那段，ADR-0341 修訂）。`await_dispatch_result` 的逾時與憑證不明訊息改寫（寫明停止條件）；看板每格多 `[狀態]`，`<mission_awareness>` 卡住或失敗的附原因。
 
@@ -1034,8 +1041,8 @@ edit_soul沿既有0-based/min50/protected delete，五個動作共用檔名與�
 - 僅 `/health`、`/system_health`、`/monitor` 列為公開（allowlist）。
 
 ### 1.10b 韌性可觀察性 (Resilience Observability) — ADR-0078 ⭐
-- **`GET /v1/stats` 折入 `interrupted_runs`**：ToukaProxy 啟動時 `autonomy_service.scan_and_clear_interrupted()` 掃描各 agent `autonomy_log.json` 殘留的 `heartbeat_in_flight` 標記（上次當機/被關時未跑完的背景脈衝），供前端「⚠️ 上次有 N 個未完成的背景任務」通知（沿用 `daily_quota`/`background_activity` 的 fold 技巧，免改 openapi/api.ts）。
-- **`interrupted_runs` 有兩種（ADR-0364）**：`kind: "heartbeat"`（心跳，每次一筆；`heartbeat_in_flight` 改成每次一個鍵，並行的兩次互不清掉）與 `kind: "turn"`（網頁那一輪被 Touka 重開打斷、重開時合併回對話：`session_id`、`agent`、`started_at` 秒、`steps_unknown`；只給那一輪的請求者本人看，管理員也看不到別人的，不帶內容與請求者；只在記憶體，那段對話開了新的一輪就不列）。前端現在先濾掉 `turn`，A2 再顯示。
+- **`GET /v1/stats` 折入 `interrupted_runs`**：ToukaProxy 啟動時 `autonomy_service.scan_and_clear_interrupted()` 掃描各 agent `autonomy_log.json` 殘留的 `heartbeat_in_flight` 標記（上次當機/被關時未跑完的背景脈衝），供前端系統面板「上次有 N 件沒做完的事」通知（標題不分心跳或網頁那一輪，見 1.10b 的 `kind`；沿用 `daily_quota`/`background_activity` 的 fold 技巧，免改 openapi/api.ts）。
+- **`interrupted_runs` 有兩種（ADR-0364）**：`kind: "heartbeat"`（心跳，每次一筆；`heartbeat_in_flight` 改成每次一個鍵，並行的兩次互不清掉）與 `kind: "turn"`（網頁那一輪被 Touka 重開打斷、重開時合併回對話：`session_id`、`agent`、`started_at` 秒、`steps_unknown`；只給那一輪的請求者本人看，管理員也看不到別人的，不帶內容與請求者；只在記憶體，那段對話開了新的一輪就不列）。前端照樣顯示，對 `turn` 給「開啟對話」（不是重新觸發）；查的時候對話已刪就從記憶體清掉、不列，請求者已經不能存取或讀不到時不列（ADR-0367）。
 - **`GET /v1/stats` 依身分過濾（2026-10-28）**：`background_activity`、`interrupted_runs` 只列 `authorization_gateway.can_access_session` 放行的靈魂：admin（含代打）與 Debugger 看全部，人類看自己擁有的，代理只看自己，沒有 `agent` 的紀錄只給 admin 與 Debugger。`usage_history`／`total_usage` 只給 admin（`is_admin_authority`），其他人是 `[]`／`0`；`dispatch_supervisor.pid` 對 admin 以外是 `null`。鍵與型別不變。一般人類每遇到一個不同的靈魂會讀一次使用者資料（`users.json`）判斷擁有權；檔案存在但讀壞時這次 `/stats` 整個回 `PERSISTENCE_ERROR`（拒絕而不放寬）；檔案不存在時當成不擁有任何靈魂。`token_usage` 也用同一個判斷過濾（2026-10-29），看不到的靈魂不讀檔、不出現在鍵裡：Owner 代理只看自己，人類 admin 與 Debugger 看全部；其他身分（一般使用者、admin 代打、其他代理角色）仍是 `{}`（`list_all_agent_stats` 本來就不給）。
 - **`GET /v1/stats` 折入 `failed_handovers`（ADR-0307）**：換家交接累計失敗三次的紀錄（`agent`、`old_session`、`new_session`、`failures`、`updated_at`），依身分過濾同上；讀不到時是空清單。舊家在這段期間照舊唯讀，失敗的紀錄每次啟動後第一次觸發或滿 24 小時自動再試。
 - **`GET /v1/stats/approvals`（ADR-0355）**：核准卡統計，只給人類管理員（`require_admin_human`；代打、靈魂與一般使用者 403），根路徑同。`days` 1～30（預設 7）。回 `ApprovalStatsResponse`：卡數、各分類 `[{code, count}]`（結局、為什麼跳卡、哪一種卡、審查員轉人的碼）、最常跳卡的工具（最多 20 個）、審查次數與問了模型的次數、審查的碼與判決、授權清單的變動（`grants_by_code`：`grant_created`、`grant_revoked`、`grant_exists`、`grant_rejected`，ADR-0357）、只有人能核准的原因（`by_human_only_detail`：F1～F8、`unisolated`、`eval`、`substitution`、`variable`、`write_redirect`、`other`，ADR-0355 決定 9）、沒有跳卡就被擋的次數（`blocks_by_code`：`yolo_chained`、`no_approval_channel`、`legacy_unisolated`，決定 10；有人在場的對話與沒人在場的心跳、子代理、派工混在一起）、台北日期分天、略過的列數、`oldest_epoch`（最舊那個檔第一列有效資料）與不算在內的審批面。不帶對話、使用者或任何自由文字。資料在 `stats/approval_cards.csv`（滿 2 MiB 換成 `.1`，只留一代），讀取只讀每個檔尾端 2 MiB；讀不到或 10 秒讀不完回 503 `APPROVAL_STATS_UNAVAILABLE`。卡片事件 `tool_approval_request` 另帶選用的 `review_code`（審查員分類碼，只給前端）。`execute_command` 走舊終端通道而沒有人能核准時，訊息改成「這一輪沒有核准卡」（YOLO 串接另外說明），`reason` 照舊 `ui_unavailable`／`isolation_unavailable`。

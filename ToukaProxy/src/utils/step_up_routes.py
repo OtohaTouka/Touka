@@ -92,6 +92,7 @@ _ACTION = _levels(
     # 聊天
     "proxy.proxy_anthropic_messages", "proxy.proxy_chat_completions",
     "ui_interjections.add_interjection", "ui_interjections.confirm_presence",
+    "ui_continue.continue_interrupted_turn",
     "ui_sessions.save_session",
     "ui_sessions.set_home_session", "ui_sessions.delete_session", "ui_sessions.export_legacy",
     "ui_sessions.delete_project", "ui_sessions.save_project", "chat_upload.upload_chat_file",

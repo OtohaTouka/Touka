@@ -394,7 +394,7 @@ class _Clearance:
     escalated_reason: str | None = None  # 審查員轉人時的理由（ADR-0318）
     resolution: ApprovalResolution | None = None  # 人按卡片的解算（預覽決定要看誰決定的）
     ask_in_helper: str | None = None  # 本機指令要人在小幫手的視窗按：為什麼（代碼）
-    # 這次放行用的是在場的審查標準（送審時有人在場、審查員放行）；執行前已降級的終端指令不跑
+    # 這次放行用的是在場的審查標準（送審時有人在場、審查員放行）；執行前已降級的就不跑
     reviewed_attended: bool = False
 
 
@@ -767,7 +767,8 @@ class ToolExecutor:
         """核准段放行之後再看一次停止：還沒開始的工具不開始（ADR-0318 2026-12-16 修訂）。
 
         不管是誰放行的（審查員、人、YOLO）；之後到交給工具之間只剩參數檢查與查專案。
-        用在場的審查標準放行的終端指令，到這裡已降級的也不跑（ADR-0366）。
+        用在場的審查標準放行的呼叫（終端、git 寫入、派子代理等都算），到這裡已降級的也不跑
+        （ADR-0366）；用沒人在場的標準審的（心跳、``headless_terminal``）不受影響。
         """
         clearance = await self._clear_for_execution(call)
         if clearance.blocked is not None:
@@ -777,11 +778,7 @@ class ToolExecutor:
                 call.name, suggestion=_review_denied_suggestion(call.ctx)
             )
             return _Clearance(blocked=await _emit_held(call, stopped, CODE_STOPPED))
-        if (
-            clearance.reviewed_attended
-            and call.is_terminal
-            and turn_lapsed(call.ctx, get_current_epoch())
-        ):
+        if clearance.reviewed_attended and turn_lapsed(call.ctx, get_current_epoch()):
             lapsed = approval_flow.presence_lapsed_error(call.name, call.ctx)
             return _Clearance(blocked=await _emit_held(call, lapsed, PRESENCE_LAPSED))
         return clearance

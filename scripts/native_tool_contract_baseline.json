@@ -6617,6 +6617,20 @@
         "reads": [],
         "dynamic": []
       },
+      "_lapsed": {
+        "parameters": [
+          "command",
+          "ctx"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "ctx",
+            "subagent_run"
+          ]
+        ],
+        "dynamic": []
+      },
       "listed_commands": {
         "parameters": [],
         "kwargs": null,
@@ -7070,6 +7084,10 @@
           [
             "kwargs",
             "_approved_by"
+          ],
+          [
+            "kwargs",
+            "_ctx"
           ],
           [
             "kwargs",

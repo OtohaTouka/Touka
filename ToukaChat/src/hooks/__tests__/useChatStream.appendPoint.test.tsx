@@ -61,4 +61,40 @@ describe('下一則接在哪裡', () => {
   it('還沒有回覆的訊息：就是它自己', () => {
     expect(lastVisibleId({ messages: { u1: node('u1', null, 'user', []) }, currentId: 'u1' })).toBe('u1');
   });
+
+  it('「繼續」的提示懸空時直接打字：接在被打斷那則底下，不是接在提示底下（ADR-0367）', async () => {
+    const opened = tree('a1');
+    const saved: TreeHistory = {
+      messages: {
+        ...opened.messages,
+        a1: { ...node('a1', 'u1', 'assistant', ['p']), interrupted: true, generationFailed: true },
+        p: { ...node('p', 'a1', 'user', []), name: 'System', origin: 'continue' },
+      },
+      currentId: 'p',
+    };
+    expect(await parentOfNext(saved)).toBe('a1');
+  });
+});
+
+describe('這一輪用哪個靈魂', () => {
+  beforeEach(() => { h.startStream.mockReset().mockResolvedValue(true); });
+
+  async function sent(source?: Parameters<ReturnType<typeof useChatStream>['handleSendStream']>[5]) {
+    h.sessions = [{ id: 's1', title: 's1', messages: tree('a1'), updatedAt: 1, agent_id: 'Soul' }];
+    const { result } = renderHook(() => useChatStream({
+      staticHistory: tree('a1'), activeSessionId: 's1', setActiveSessionId: vi.fn(), enqueueInstall: vi.fn(), enqueueAsk: vi.fn(),
+    }));
+    await act(async () => { await result.current.handleSendStream('下一則', null, undefined, undefined, undefined, source); });
+    return h.startStream.mock.calls[0][0];
+  }
+
+  it('沒指定就照模型選單', async () => {
+    expect((await sent()).model).toBe('Soul');
+  });
+
+  it('指定了就用指定的（「繼續」用對話綁的靈魂，ADR-0367），其餘來源照帶', async () => {
+    const params = await sent({ model: 'BoundSoul', reuseUserId: 'u1', origin: 'continue' });
+    expect(params.model).toBe('BoundSoul');
+    expect(params).toMatchObject({ reuseUserId: 'u1', origin: 'continue' });
+  });
 });

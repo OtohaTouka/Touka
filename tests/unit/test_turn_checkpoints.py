@@ -691,7 +691,8 @@ async def test_a_new_turn_clears_the_interrupted_notice(
     await shut_down()
     buffer = restart(monkeypatch)
     await turn_checkpoints.merge_interrupted_turns()
-    assert [run["session_id"] for run in turn_checkpoints.interrupted_turns_for(OWNER)] == [SID]
+    runs = await turn_checkpoints.interrupted_turns_for(OWNER)
+    assert [run["session_id"] for run in runs] == [SID]
     messages = await tree()
     messages = TreeMessageManager.append_node(messages, "user", "go on", node_id="user-2")
     snapshot = await async_db.session_service.read_persistence_snapshot(SID, OWNER)
@@ -701,7 +702,7 @@ async def test_a_new_turn_clears_the_interrupted_notice(
     assert saved.status == "saved"
     held = Held([text("ok")], after=[])
     await start(buffer, monkeypatch, held, node="assistant-2", parent="user-2")
-    assert turn_checkpoints.interrupted_turns_for(OWNER) == []
+    assert await turn_checkpoints.interrupted_turns_for(OWNER) == []
     held.gate.set()
     await settled(buffer)
 

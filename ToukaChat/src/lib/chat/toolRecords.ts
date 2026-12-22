@@ -87,9 +87,9 @@ const NOT_RUN = new Map<string, string>([
 ]);
 const UNFINISHED = '沒有結果（這一輪先結束了）';
 /** Touka 重開時正在跑的步驟（ADR-0364，後端 interrupted_turn 標 resultUnknown）。 */
-const RESULT_UNKNOWN = '結果不明（Touka 重開時正在跑；可能做了，也可能沒做）';
+const RESULT_UNKNOWN = '結果不明（這一輪停下時正在跑；可能做了，也可能沒做）';
 /** Touka 重開時還在等核准的步驟（ADR-0364，後端 interrupted_turn 標 notRun）。 */
-const NOT_RUN_AT_RESTART = '沒有執行（Touka 重開時還在等核准）';
+const NOT_RUN_AT_RESTART = '沒有執行（這一輪停下時還在等核准）';
 const UNKNOWN_STATUS = '狀態不明';
 const UNKNOWN_TOOL = '（不明）';
 const ELLIPSIS = '…';

@@ -36,7 +36,7 @@ ToukaChat 具備強大的適配能力，可以連接多種後端服務：
 - **工作分派任務看板 (AI Agent Dispatch Board)**：展示與同步分派給 `DispatchAgent` 的任務狀態、驗證指令、法律規則、測試輸出日誌與變更的多檔案產出物列表，建立與外部 AI 工具協作開發的視覺化閉環。介面適配了有限狀態機 (FSM) 狀態轉換限制與 `FAILED` 狀態特權重設權限防禦，且將產出物欄位徹底拆分為單一產物 `artifact_ref` (str) 與多產物列表 `artifact_refs` (list[str])，杜絕物理覆蓋與踩踏，保障前端型別安全。
 - **技能工坊與分發 (Skill Studio & Distribution)** ⭐：技能設定分頁支援 Anthropic 標準 `SKILL.md` 技能的檢視、啟用與管理；可一鍵將技能匯出為 `.skill`（ZIP）封包，或透過 `SkillInstallModal` 由 URL 安裝外部技能（受後端 SSRF 白名單與 zip-bomb 防護），實現技能的雙向分發（ADR-0066）。
 - **側邊欄折疊與 TS 合約重構**：折疊狀態提升至 page 層級（useLocalStorage）實現 SSOT 單一 facts 來源；消除掛載級聯更新（set-state-in-effect）警告；SessionItem 刪除確認於選單關閉時即時重置（onOpenChange）；回呼合約精簡（(id) => void），徹底移除了 `as unknown as` 強轉型別（ADR-0075）。
-- **失效可觀察性與當機復原 (Resilience UX) — ADR-0078** ⭐：記憶系統降級時側欄常駐紅色 `DegradedBanner`（`role="alert"`、跨分頁可見）；系統監控頁顯示「⚠️ 上次有 N 個未完成的背景任務」並提供「重新觸發」按鈕（`POST /v1/heartbeat/retrigger`，強制 Auto、僅擁有者）；串流/連線錯誤明確 toast 提示（守 ERROR_SSOT）。
+- **失效可觀察性與當機復原 (Resilience UX) — ADR-0078** ⭐：記憶系統降級時側欄常駐紅色 `DegradedBanner`（`role="alert"`、跨分頁可見）；系統監控頁顯示「上次有 N 件沒做完的事」：背景心跳給「重新觸發」按鈕（`POST /v1/heartbeat/retrigger`，強制 Auto、僅擁有者），網頁那一輪給「開啟對話」、在對話裡按「繼續」（ADR-0367）；串流/連線錯誤明確 toast 提示（守 ERROR_SSOT）。
 - **首次設定精靈：失敗即現與雙目錄／嵌入模型管理 (Setup Wizard) — ADR-0118** ⭐（2026-07-02）：
   - **失敗即現 (Fail-loud)**：`SetupWizard.tsx` 不再吞掉錯誤；`Step1SystemHealth.tsx` 與 `Step3ApiKeys.tsx` 各自負責套用請求、檢查 `res.ok`、顯示錯誤，且**僅在成功時前進**（與 Step2／Step5 對齊）。注意 `fetchTouka` 對 4xx/5xx **不會拋出**，呼叫端必須自行檢查 `res.ok`（擴充 ADR-0053）。
   - **Step5 雙主機目錄配置**：同時設定 `SANCTUARY_DATA_PATH`（資料目錄 → 容器 `/app/data`）與 `WORKSPACE_ROOT`（工作區根目錄 → `/app/workspace`），兩者皆以**主機路徑**寫入 `.env` 供 docker-compose bind-mount；設定主機路徑後需 `docker compose up` 重新掛載方能生效（Docker 固有行為）。新增 `SetupStatus.workspace_root_is_default` 欄位。

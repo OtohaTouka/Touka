@@ -2,6 +2,7 @@
 
 - 狀態：✅ 已接受（2b＋2c 已完成；取代 ADR-0021 的四階矩陣與 MonitorLayer 降級閘；修訂 ADR-0143 的四級決策表；修訂 ADR-0018 §5、§6 的四級與等級鎖定；修訂 ADR-0089 的「全等級（含 ReadOnly）」；修訂 ADR-0078 的「UI 重新觸發強制 SafeAuto」。細節見「取代與修訂」；[ADR-0272](0272-iso-c2-agent-command-isolation-and-executor.md) 修訂：決策表多「隔離層級」一個維度〔`none` 時 Auto／YOLO 只有人能核准〕、ADR-0272 決定 4〔YOLO 無人在場的 dangerous MCP 只有人能核准〕、F5 的兩個演化舊別名、審查員 `<environment>` 的 `isolation`；[ADR-0333](0333-subagent-project-commands.md) 修訂決定 8：全域 `headless_terminal` 不變，窄開關打開的子代理的指令沒人在場也送審；[ADR-0346](0346-approval-card-hidden-characters.md) 2026-12-05 修訂 `request_review` 的拒絕原因：多一種 `approval_card_unshowable`；[ADR-0354](0354-review-breaker-per-turn-and-manual-task-list.md) 2026-12-10 修訂 P7（跟著「這一輪」走、人核准審查員造成的卡就清連續次數）與 Manual 決策表〔有人在場時改這段對話自己任務清單的四個記帳動作直接放行〕；[ADR-0356](0356-auto-review-attended-project-turns.md) 2026-12-15 修訂使用者原意的範圍與審查員的標準〔人在場、在專用空間的專案裡做事時預設放行、有風險才轉人〕）
 - 修正（[ADR-0254](0254-iso-c1-small-fixes-and-execution-gaps.md)）：已知限制「互審驗證指令被審查員轉人時，那張卡不顯示審查理由」已修；「Auto 下 F5 的自帶審批工具會出兩張卡」的清單少了 `evolution_implement_and_verify`（改為一般分類，Auto 下仍是兩張卡）
+- 2026-12-22 由 [ADR-0366](0366-presence-lapse.md) 修訂（第二批 B1a）：U2c-2 決定 2 的「有人在場」改看這一輪最後一次操作，超過 1 小時沒操作就照沒人在場的規則，YOLO 封頂成 Auto；細節見文末同日修訂段。
 - 2026-12-16 由 [ADR-0357](0357-sent-message-records.md) 修訂（PR-B2a）：ADR-0356 的新標準下，審查員多看到專案的授權清單，判決改用七個必填欄位的格式；平常標準的輸入與兩個欄位的格式不變，只在這段對話收回過授權時，系統提示最後多一段說明
 - 2026-12-01 由 [ADR-0341](0341-git-visible-and-usable.md) 修訂：底線多一類 F8（終端裡的推送、開 PR 與改 git 紀錄、分支或設定，三種模式都只有人能核准、沒人在場拒絕）；F1–F7 不變、沒有放寬欄位
 - 2026-10-16 由 [ADR-0271](0271-claude-5-5-thinking-by-purpose.md) 修訂（r55）：`auto_review.timeout_s` 預設 20→60 秒（逾時仍是轉人／拒絕，不是放行條件）；設定頁可看可改；審查員照模型預設思考強度（不在少想用途表）
@@ -53,7 +54,7 @@
 
 三種模式（Manual／Auto／YOLO）取代四級（ReadOnly／Manual／SafeAuto／FullYOLO）。一次工具呼叫依序經過下面五步，後面各小節依這個順序各管一段：
 
-1. **模式從哪來**（U2c-4、U2c-2、U2c-5）：互動對話讀 session row，經 `normalize_auth_mode` 對照舊值，存下的 Auto／YOLO 只在 session 綁的 agent 就是這次執行的 agent 時採用（R-2c）；子代理沿用父代理的模式；心跳用排程設定時決定的模式，不採 session row；請求參數裡的 `auth_level`（前端、IDE 帶的）不是來源。例外兩個，都受底線約束：`/debug/execute` 採用 payload 的 `auth_level`；`/retrigger` 固定 Auto。無痕對話一律 Manual，蓋過上面所有來源（見「無痕對話」）。
+1. **模式從哪來**（U2c-4、U2c-2、U2c-5）：互動對話讀 session row，經 `normalize_auth_mode` 對照舊值，存下的 Auto／YOLO 只在 session 綁的 agent 就是這次執行的 agent 時採用（R-2c）；子代理沿用父代理的模式；心跳用排程設定時決定的模式，不採 session row；請求參數裡的 `auth_level`（前端、IDE 帶的）不是來源。例外兩個，都受底線約束：`/debug/execute` 採用 payload 的 `auth_level`；`/retrigger` 固定 Auto。無痕對話一律 Manual，蓋過上面所有來源（見「無痕對話」）。（**2026-12-22 修訂**，[ADR-0367](0367-continue-interrupted-turn.md)：按「繼續」被打斷的那一輪不收模式，照對話設定的模式，不是例外。）
 2. **誰能設 Auto／YOLO**（U2c-4）：在 session 寫入時判定，只有 admin 或該靈魂的擁有者；其他人的寫入存成 Manual。前端存檔後立即顯示實際存下的模式（U2c-6）。`/retrigger` 用同一個判斷（R-2c）。
 3. **判斷層**（`AuthPoliciesConfig.evaluate`，同步純函式）：底線（U2c-1）→ 黑名單 → 風險分類 → 三模式決策表（U2c-4 改名，U2c-3 加 `REVIEW`）。
 4. **執行層**（`ToolExecutor`）：依效果與在場判斷（U2c-2）處理；`REVIEW` 交給審查員（U2c-3）；人類審批卡沿用 2b 的 `approval_flow`。
@@ -198,6 +199,7 @@ F6 核對：原生工具只有 `send_message` 與舊名 `sns_control` 以靈魂�
    | 一般對話（MonitorLayer） | `chat` | 最後 3 則人類 user 訊息；`name="System"` 的 nudge、心跳寫進對話的 user 訊息（`【脈衝能量補給：`、`【系統】`、`【目前系統時間：` 開頭；前端送來時會剝掉 name，所以也比對開頭）、SNS 外人訊息（`【SNS 外部訊息】` 開頭）、前端內嵌的附件（從 `[Attached file: `／`[Uploaded file: ` 起整段）與 tool_result、圖片區塊都不算（後兩項 R-2c） |
    | 心跳 `/awaken` | `heartbeat_init_prompt` | 消毒後的 `init_prompt` |
    | UI 重跑 `/retrigger` | `retrigger_last_human` | session 樹最後一則非 `System` 的人類節點（那次背景任務的 init_prompt 也算） |
+   | 按「繼續」被打斷的那一輪（**2026-12-22 修訂**，[ADR-0367](0367-continue-interrupted-turn.md)） | `retrigger_last_human` | 同上，從伺服器存檔的線性路徑取（不看請求本文）；伺服器寫的繼續提示是 `System`，不算 |
    | 子代理 | `subagent` | 沒有訊息，`parent` 帶父代理的原意；派工目標是代理人轉述，不收（R-2c，原本收進 `agent_relayed_goal`） |
 
    三個開頭字串是 `heartbeat.py` 組 nudge 時用的同一組常數。子代理組裝也跑 MonitorLayer，帶 `subagent_run` 時不覆寫派工時設好的原意。

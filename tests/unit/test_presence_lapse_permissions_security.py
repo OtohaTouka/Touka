@@ -19,7 +19,9 @@ from src.services import tool_executor as executor_module
 from src.services.auto_reviewer import AutoReviewer, BreakerScope, ReviewOutcome
 from src.services.isolation import policy as policy_module
 from src.services.isolation.status import PROJECT_UNATTENDED, LevelDecision, isolation_monitor
+from src.services.permission_service import permission_service
 from src.services.review import evidence
+from src.services.tool_executor import ToolExecutor
 from src.tools import terminal
 from src.tools.builtin import git_write_tool, system
 from src.tools.execution_context import APPROVED_BY_AUTO_REVIEWER
@@ -41,7 +43,7 @@ from tests.support.hook_wiring import (
 from tests.support.presence import fresh, lapse
 from tests.support.review import REVIEW_ALLOW, CountingCompleter
 from tests.unit.test_project_space_commands_security import space  # noqa: F401 — fixture
-from tests.unit.test_yolo_headless_mcp_security import _ACTOR
+from tests.unit.test_yolo_headless_mcp_security import _ACTOR, _config, _FakeProtocolManager
 from tests.unit.test_yolo_headless_mcp_security import _call as _mcp_call
 
 _HOUR_AGO = 3600
@@ -334,12 +336,13 @@ def _soul_ctx(**extra: Any) -> dict[str, Any]:
 
 
 def test_user_scoped_mcp_and_local_files_need_a_fresh_clock():
-    now = get_current_epoch()
-    assert user_scoped_mcp_allowed(_soul_ctx(**{TURN_PRESENCE: fresh()}), now=now)
-    assert not user_scoped_mcp_allowed(_soul_ctx(**_lapsed()), now=now)
+    present, lapsed = _soul_ctx(**{TURN_PRESENCE: fresh()}), _soul_ctx(**_lapsed())
+    now = get_current_epoch()  # 時鐘建好之後才取：早一點點取，正好 1 小時的會差幾微秒、還沒降級
+    assert user_scoped_mcp_allowed(present, now=now)
+    assert not user_scoped_mcp_allowed(lapsed, now=now)
     pairing = type("P", (), {"human_id": "owner-1"})()
     state = local_files_availability(
-        _soul_ctx(**_lapsed()),
+        lapsed,
         now=now,
         request_model=None,
         pairing=pairing,
@@ -354,6 +357,32 @@ def test_the_mcp_request_carries_the_capped_mode_only_when_given():
     assert mcp_request_context(ctx, _ACTOR, request_id="r", installation_id="").auth_level == "YOLO"
     capped = mcp_request_context(ctx, _ACTOR, request_id="r", installation_id="", auth_level="Auto")
     assert capped.auth_level == "Auto"
+
+
+class _ModesSeen(_FakeProtocolManager):
+    """記下每次 MCP 呼叫帶的模式。"""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.modes: list[str] = []
+
+    async def call_tool_on_server(self, sid, tool, args, *, request_context):
+        self.modes.append(request_context.auth_level)
+        return await super().call_tool_on_server(sid, tool, args, request_context=request_context)
+
+
+async def test_the_executor_sends_the_capped_mode_with_the_mcp_request(monkeypatch):
+    """執行器把封頂後的模式放進 MCP 的請求上下文：manager 用它重算政策，不會拿回 YOLO。"""
+    monkeypatch.setattr(permission_service, "evaluate_policy", _config().evaluate)
+    monkeypatch.setattr(permission_service, "is_mcp_tool_allowed", lambda *_a: True)
+    manager = _ModesSeen()
+    executor = ToolExecutor(manager, {}, {}, enforce_advertised=False)
+    # safe 的 MCP 工具：降級後照跑，看得到執行器送了什麼
+    for extra in ({}, _lapsed()):
+        result, _events = await run_tool(executor, "safe_remote", {}, mode="YOLO", extra=extra)
+        assert _reason(result) is None
+    assert manager.calls == ["safe_remote", "safe_remote"]
+    assert manager.modes == ["YOLO", "Auto"]
 
 
 async def test_a_yolo_dangerous_mcp_needs_a_human_after_the_hour(monkeypatch):
