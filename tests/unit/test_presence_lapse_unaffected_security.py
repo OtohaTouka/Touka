@@ -39,7 +39,7 @@ from src.tools.builtin.interaction import ask_user
 from src.utils.presence import TURN_PRESENCE, TURN_STREAM_ID, turn_lapsed
 from src.utils.time_utils import get_current_epoch
 
-from tests.support.hook_wiring import WAIT_S, run_tool
+from tests.support.hook_wiring import SOUL, WAIT_S, cards, executor_with, run_tool
 from tests.support.presence import fresh, lapse
 from tests.support.session_db import empty_session_db as empty_session_db
 
@@ -115,6 +115,27 @@ async def test_a_waiting_question_is_not_withdrawn_and_its_answer_brings_the_tur
     assert answer.status == "delivered"
     assert json.loads(await asyncio.wait_for(waiting, WAIT_S))[0]["answer"] == ["測試環境"]
     assert not turn_lapsed(ctx, get_current_epoch())  # 回答就恢復
+
+
+@pytest.mark.parametrize("mode", ["Manual", "Auto", "YOLO"])
+async def test_a_question_can_still_be_asked_after_the_hour(monkeypatch, mode):
+    """降級後還能發問（經執行器、照正式的政策）：Manual 也不用按卡，你一回答就恢復。"""
+    monkeypatch.setattr(ask_user_router, "human_spoke", AsyncMock())
+    ctx = {**await _turn(fresh(idle=_HOUR_AGO)), "identity": SOUL, "auth_level": mode}
+    executor = executor_with(monkeypatch, {"ask_user": ask_user})
+    queue: asyncio.Queue = asyncio.Queue()
+    args = {"questions": [{"question": "要部署到哪裡？", "options": ["正式環境", "測試環境"]}]}
+    asking = asyncio.create_task(executor.execute_to_queue("ask_user", args, "req-q", ctx, queue))
+    events: list[dict[str, Any]] = []
+    async with asyncio.timeout(WAIT_S):
+        while not events or events[-1].get("type") != "ask_user_request":
+            events.append(await queue.get() or {})
+            assert not asking.done(), asking.result()
+        request = ask_user_router.AskUserAnswerRequest(answers=[["測試環境"]])
+        await ask_user_router.submit_answer(events[-1]["id"], request, _identity=_OWNER)
+        assert "測試環境" in await asking
+    assert cards(events) == []
+    assert not turn_lapsed(ctx, get_current_epoch())
 
 
 # --- MCP 表單 -----------------------------------------------------------------------------------

@@ -6270,7 +6270,6 @@
       "_policy_refusal": {
         "parameters": [
           "command",
-          "scope",
           "ctx",
           "now",
           "strategy"
@@ -6620,6 +6619,20 @@
         ],
         "kwargs": null,
         "reads": [],
+        "dynamic": []
+      },
+      "_lapsed": {
+        "parameters": [
+          "command",
+          "ctx"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "ctx",
+            "subagent_run"
+          ]
+        ],
         "dynamic": []
       },
       "listed_commands": {
@@ -7075,6 +7088,10 @@
           [
             "kwargs",
             "_approved_by"
+          ],
+          [
+            "kwargs",
+            "_ctx"
           ],
           [
             "kwargs",

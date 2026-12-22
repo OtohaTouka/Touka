@@ -11,7 +11,7 @@ import ast
 import asyncio
 import json
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock
 
 import pytest
@@ -38,6 +38,9 @@ from src.utils.async_db import session_service
 from src.utils.presence import PRESENCE_LAPSE_SECONDS, TURN_PRESENCE, TurnPresence
 
 from tests.support.presence import fresh
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
 
 _OWNER = AgentIdentity.for_role(agent_id="human-owner", role="normal", is_human=True)
 _STRANGER = AgentIdentity.for_role(agent_id="stranger", role="normal", is_human=True)
@@ -95,18 +98,58 @@ def _client(router, identity: AgentIdentity) -> AsyncClient:
 # --- 時鐘掛在哪 ---------------------------------------------------------------------------
 
 
-def _assigned_keys(func: ast.AST) -> set[str]:
-    keys: set[str] = set()
-    for node in ast.walk(func):
-        targets = node.targets if isinstance(node, ast.Assign) else []
-        for target in targets:
-            if isinstance(target, ast.Subscript):
-                key = target.slice
-                if isinstance(key, ast.Constant) and isinstance(key.value, str):
-                    keys.add(key.value)
-                elif isinstance(key, ast.Name):
-                    keys.add(key.id)
-    return keys
+def _key_name(key: ast.expr | None) -> str | None:
+    """欄位名稱：字串照寫的字，常數（``TURN_PRESENCE``）用它的名字。"""
+    if isinstance(key, ast.Constant) and isinstance(key.value, str):
+        return key.value
+    return key.id if isinstance(key, ast.Name) else None
+
+
+def _target_name(target: ast.expr) -> str | None:
+    if isinstance(target, ast.Subscript):
+        return _key_name(target.slice)
+    return target.attr if isinstance(target, ast.Attribute) else None
+
+
+def _writes_of(node: ast.AST) -> list[tuple[str | None, ast.expr | None]]:
+    """這一個節點寫了哪些欄位：``c["x"] =``、``c.x =``、``f(x=…)``、``{"x": …}``、
+
+    ``c.setdefault("x", …)``、``setattr(c, "x", …)``。
+    """
+    if isinstance(node, ast.Assign):
+        return [(_target_name(target), node.value) for target in node.targets]
+    if isinstance(node, ast.AnnAssign):
+        return [(_target_name(node.target), node.value)]
+    if isinstance(node, ast.Dict):
+        return [(_key_name(key), value) for key, value in zip(node.keys, node.values, strict=True)]
+    if not isinstance(node, ast.Call):
+        return []
+    given: list[tuple[str | None, ast.expr | None]] = [(kw.arg, kw.value) for kw in node.keywords]
+    called = getattr(node.func, "attr", getattr(node.func, "id", None))
+    if called in ("setdefault", "setattr") and len(node.args) >= 2:
+        given.append((_key_name(node.args[-2]), node.args[-1]))
+    return given
+
+
+def _written_keys(nodes: Iterable[ast.AST]) -> set[str]:
+    """寫進去的欄位；寫 ``False``／``None`` 是關掉，不算。"""
+    return {
+        name
+        for node in nodes
+        for name, value in _writes_of(node)
+        if name and not (isinstance(value, ast.Constant) and not value.value)
+    }
+
+
+def _attended_turns_opened(tree: ast.AST) -> list[tuple[str, bool]]:
+    """設 ``resumable_stream`` 的函式（和函式外面的），以及它有沒有一起放時鐘。"""
+    functions = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef)]
+    scopes = [(function.name, list(ast.walk(function))) for function in functions]
+    inside = {id(node) for _name, nodes in scopes for node in nodes}
+    scopes.append(("<module>", [node for node in ast.walk(tree) if id(node) not in inside]))
+    written = [(name, _written_keys(nodes)) for name, nodes in scopes]
+    clocks = {"TURN_PRESENCE", TURN_PRESENCE}
+    return [(name, bool(keys & clocks)) for name, keys in written if "resumable_stream" in keys]
 
 
 def test_every_function_that_opens_an_attended_turn_also_puts_the_clock():
@@ -116,16 +159,41 @@ def test_every_function_that_opens_an_attended_turn_also_puts_the_clock():
     """
     found = []
     for path in _SRC.rglob("*.py"):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        for func in ast.walk(tree):
-            if isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                keys = _assigned_keys(func)
-                if "resumable_stream" in keys:
-                    found.append(path.name)
-                    assert "TURN_PRESENCE" in keys, (
-                        f"{path.name}:{func.name} sets no presence clock"
-                    )
+        for name, clock in _attended_turns_opened(ast.parse(path.read_text(encoding="utf-8"))):
+            found.append(path.name)
+            assert clock, f"{path.name}:{name} sets no presence clock"
     assert found == ["proxy.py"]
+
+
+@pytest.mark.parametrize(
+    "opens",
+    [
+        'ctx["resumable_stream"] = True',
+        "ctx.resumable_stream = True",
+        "ctx: Any = PipelineContext(resumable_stream=True)",
+        'ctx = PipelineContext(**{"resumable_stream": True})',
+        "ctx.update(resumable_stream=True)",
+        'ctx.setdefault("resumable_stream", True)',
+        'setattr(ctx, "resumable_stream", True)',
+        'ctx["resumable_stream"] = opened',
+    ],
+)
+def test_the_guard_sees_every_way_to_open_an_attended_turn(opens):
+    """守衛自己的測試：每種寫法都認得；有放時鐘才算數，放 None 不算。"""
+
+    def opened(*lines: str) -> list[tuple[str, bool]]:
+        return _attended_turns_opened(ast.parse("\n    ".join(("def enter(ctx):", *lines))))
+
+    assert opened(opens) == [("enter", False)]
+    assert opened(opens, "ctx[TURN_PRESENCE] = None") == [("enter", False)]
+    assert opened(opens, "ctx[TURN_PRESENCE] = TurnPresence(0.0)") == [("enter", True)]
+    assert opened(opens, "ctx.update(turn_presence=clock)") == [("enter", True)]
+    assert _attended_turns_opened(ast.parse(opens)) == [("<module>", False)]
+
+
+def test_the_guard_ignores_reading_or_turning_it_off():
+    for code in ('ctx["resumable_stream"] = False', 'on = ctx.get("resumable_stream")'):
+        assert _attended_turns_opened(ast.parse(code)) == []
 
 
 async def test_the_web_stream_gets_the_same_clock_and_a_first_event(buffer):

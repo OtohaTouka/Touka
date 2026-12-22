@@ -1580,10 +1580,12 @@
     },
     "interrupted_runs_notice": {
       "retrigger_success": "已重新觸發 {{agent}} 的背景任務",
-      "heading": "上次有 {{count}} 個未完成的背景任務",
+      "heading": "上次有 {{count}} 件沒做完的事",
       "unknown": "未知",
       "retrigger": "重新觸發",
-      "aborted_hint": "重啟後已中止，未自動續跑。"
+      "aborted_hint": "重啟後已中止，未自動續跑。",
+      "turn_label": "網頁對話做到一半",
+      "open": "開啟對話"
     },
     "feedback_log": {
       "empty_state": "尚無回饋紀錄",
@@ -1856,6 +1858,14 @@
       "review_grant_gone": "這筆授權已經刪除，或不再有效。",
       "review_grant_denied": "只有專案主人和管理員看得到授權清單；專案刪掉之後也看不到。",
       "review_grant_unreadable": "讀不到授權清單，請稍後再試。"
+    },
+    "interrupted_turn": {
+      "heading": "Touka 重開，這一輪做到一半",
+      "unknown_steps": "這些步驟可能做了，也可能沒做：",
+      "continue": "繼續",
+      "continue_hint": "也可以直接打字。",
+      "continued_marker": "已按「繼續」",
+      "continue_failed": "沒辦法繼續：對話可能在別處改過，請重新整理後再試。"
     },
     "message_item": {
       "copy_code": "複製代碼",

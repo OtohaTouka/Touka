@@ -351,8 +351,6 @@
 
 ## 2026-12-22 修訂（[ADR-0366](0366-presence-lapse.md)）
 
-- git 寫入的在場改看 `attended_now`：降級後照沒人在場的層級。
-
+- git 寫入的在場改看 `attended_now`：降級後照沒人在場的層級，回 `presence_lapsed`；審查員放行之後才降級的也不 commit。
 ## 2026-12-22 補註（[ADR-0371](0371-readonly-commands-and-yolo-chaining.md)）
-
 - F8 的規則不變，照舊不追變數。以前 `G=git; $G push` 在 YOLO 是被 C5（串接字元）擋下；執行器裡的串接照跑之後，改由 `classify_command` 把「有一句的指令字是變數」與拆不了的串接照舊升級（`hard_floor.hides_command_word`）。別名、函式、編碼、先寫腳本再執行照舊追不到，其中有串接字元的以前會被 C5 擋下、現在會跑。

@@ -3,10 +3,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { ENV_SANDBOX_ROOT, FAKE_MODEL_ORIGIN, HOOK_SINK_ORIGIN } from "./constants";
-import type { ModelCall } from "./fake_model";
+import type { BackendRestartState, ModelCall } from "./fake_model";
 import type { ReceivedHook } from "./hook_sink";
 
 // 假模型與 hook 接收端跑在 global-setup 的行程裡，測試行程經 HTTP 問它們。
+
+/** 重開後端最久要等多久：關 60 秒＋強殺 10 秒＋兩個埠各 30 秒＋起 240 秒（`backend.ts`），再多留一點。 */
+export const BACKEND_RESTART_TIMEOUT_MS = 390_000;
 
 async function getJson<T>(url: string): Promise<T> {
   // eslint-disable-next-line no-restricted-globals -- 問的是測試自己的小伺服器
@@ -162,4 +165,32 @@ export function receivedHooks(): Promise<ReceivedHook[]> {
 
 export async function receivedFor(event: string): Promise<ReceivedHook[]> {
   return (await receivedHooks()).filter((hook) => hook.payload.hook_event_name === event);
+}
+
+/**
+ * 同一個沙盒重開後端（A2，Touka 中途重開）：先讓頁面離開對話（開著的串流會讓後端關不掉）。
+ * 沙盒裡的登入密鑰每個行程不同，重開後要重新登入。
+ * 請假模型開始重開、再輪詢做完沒有：重開最久要好幾分鐘，一個請求等下去會先碰到 fetch 等回應標頭的上限。
+ */
+export async function restartBackend(): Promise<void> {
+  const started = await getJson<{ ok: boolean; error?: string }>(`${FAKE_MODEL_ORIGIN}/_backend/restart`);
+  if (!started.ok) throw new Error(`Backend restart did not start: ${started.error}`);
+  const state = () => getJson<BackendRestartState>(`${FAKE_MODEL_ORIGIN}/_backend/restart/state`);
+  await expect.poll(async () => (await state()).state, { timeout: BACKEND_RESTART_TIMEOUT_MS, intervals: [1_000] })
+    .not.toBe("running");
+  const finished = await state();
+  if (finished.state !== "done") throw new Error(`Backend restart failed: ${finished.error}`);
+}
+
+/** 這段對話存檔點裡的步驟（ADR-0364）：沒有端點會回，直接唯讀打開沙盒的資料庫看。 */
+export function turnCheckpointSteps(sessionId: string): { tool: string; status: string }[] {
+  const db = new DatabaseSync(sessionDatabase(), { readOnly: true });
+  try {
+    return db
+      .prepare("SELECT node_fields FROM turn_checkpoints WHERE session_id = ?")
+      .all(sessionId)
+      .flatMap((row) => (JSON.parse(String(row.node_fields)) as { steps?: { tool: string; status: string }[] }).steps ?? []);
+  } finally {
+    db.close();
+  }
 }

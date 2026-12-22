@@ -109,6 +109,7 @@ from .routers.subagent_runs import router as subagent_runs_router
 from .routers.system import router as system_router
 from .routers.terminal import router as terminal_router
 from .routers.tools_approval import router as tools_approval_router
+from .routers.ui_continue import router as ui_continue_router
 from .routers.ui_interjections import router as ui_interjections_router
 from .routers.ui_sessions import router as ui_sessions_router
 from .services import audit_service, avatar_service
@@ -793,6 +794,7 @@ CORE_ROUTERS = [
     avatar_router,  # ADR-0351：靈魂的形象來源
     subagent_runs_router,  # ADR-0359：子代理做了什麼（只讀）
     ui_interjections_router,
+    ui_continue_router,
     setup_router,
     feedback_router,
     ask_user_router,

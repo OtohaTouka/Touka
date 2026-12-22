@@ -10,6 +10,7 @@ export type RunningSubagentActivity = components['schemas']['RunningSubagentActi
 export type SubagentRunResponse = components['schemas']['SubagentRunResponse'];
 export type SubagentOutputResponse = components['schemas']['SubagentOutputResponse'];
 export type SessionSaveResponse = components['schemas']['SessionSaveResponse'];
+export type ContinueTurnResponse = components['schemas']['ContinueTurnResponse'];
 export type StreamStartedEvent = components['schemas']['StreamStartedEvent'];
 export type StreamTerminalEvent = components['schemas']['StreamTerminalEvent'];
 export type UiPersistence = components['schemas']['UiPersistence'];

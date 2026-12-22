@@ -11322,7 +11322,7 @@
           "heartbeat"
         ],
         "summary": "Retrigger Heartbeat",
-        "description": "UI 一鍵重新觸發：對既有（上次中斷的）會話派發延續性背景脈衝 (P5c bonus)。\n\n與 /awaken 不同：以「人類擁有者」身分驗證（非 service token），強制 Auto、\n不新建會話／不重寫 init prompt——延續既有會話歷史（_execute_single_pulse 會在\n上一則為 assistant 時自動補 user nudge 以續跑）。供「上次有 N 個未完成」通知的\n一鍵重跑按鈕使用。",
+        "description": "UI 一鍵重新觸發：對既有（上次中斷的）會話派發延續性背景脈衝 (P5c bonus)。\n\n與 /awaken 不同：以「人類擁有者」身分驗證（非 service token），強制 Auto、\n不新建會話／不重寫 init prompt——延續既有會話歷史（_execute_single_pulse 會在\n上一則為 assistant 時自動補 user nudge 以續跑）。供系統面板「上次沒做完的事」裡\n心跳那幾筆的重新觸發按鈕使用（網頁那一輪改在對話裡按「繼續」，ADR-0367）。",
         "operationId": "retrigger_heartbeat_v1_heartbeat_retrigger_post",
         "requestBody": {
           "content": {
@@ -11609,7 +11609,7 @@
           "heartbeat"
         ],
         "summary": "Retrigger Heartbeat",
-        "description": "UI 一鍵重新觸發：對既有（上次中斷的）會話派發延續性背景脈衝 (P5c bonus)。\n\n與 /awaken 不同：以「人類擁有者」身分驗證（非 service token），強制 Auto、\n不新建會話／不重寫 init prompt——延續既有會話歷史（_execute_single_pulse 會在\n上一則為 assistant 時自動補 user nudge 以續跑）。供「上次有 N 個未完成」通知的\n一鍵重跑按鈕使用。",
+        "description": "UI 一鍵重新觸發：對既有（上次中斷的）會話派發延續性背景脈衝 (P5c bonus)。\n\n與 /awaken 不同：以「人類擁有者」身分驗證（非 service token），強制 Auto、\n不新建會話／不重寫 init prompt——延續既有會話歷史（_execute_single_pulse 會在\n上一則為 assistant 時自動補 user nudge 以續跑）。供系統面板「上次沒做完的事」裡\n心跳那幾筆的重新觸發按鈕使用（網頁那一輪改在對話裡按「繼續」，ADR-0367）。",
         "operationId": "retrigger_heartbeat_heartbeat_retrigger_post",
         "requestBody": {
           "content": {
@@ -17364,6 +17364,162 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/ui/sessions/{session_id}/continue": {
+      "post": {
+        "tags": [
+          "UI Continue"
+        ],
+        "summary": "Continue Interrupted Turn",
+        "description": "在被打斷那則底下接「繼續」的提示；回提示那則的編號，畫面用它開始一般的一輪.",
+        "operationId": "continue_interrupted_turn_v1_ui_sessions__session_id__continue_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContinueTurnRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContinueTurnResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FailedResult"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnknownResult"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/sessions/{session_id}/continue": {
+      "post": {
+        "tags": [
+          "UI Continue"
+        ],
+        "summary": "Continue Interrupted Turn",
+        "description": "在被打斷那則底下接「繼續」的提示；回提示那則的編號，畫面用它開始一般的一輪.",
+        "operationId": "continue_interrupted_turn_ui_sessions__session_id__continue_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContinueTurnRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContinueTurnResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FailedResult"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnknownResult"
+                }
+              }
+            },
+            "description": "Service Unavailable"
           },
           "422": {
             "description": "Validation Error",
@@ -24552,6 +24708,54 @@
         ],
         "title": "ConnectionItem",
         "description": "單一外部 API 連線設定模型。"
+      },
+      "ContinueTurnRequest": {
+        "properties": {
+          "revision": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Revision"
+          },
+          "interrupted_node_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Interrupted Node Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "revision",
+          "interrupted_node_id"
+        ],
+        "title": "ContinueTurnRequest",
+        "description": "按「繼續」：只帶基底；不收文字、模式或其他欄位（``extra=forbid``）."
+      },
+      "ContinueTurnResponse": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Session Id"
+          },
+          "user_parent_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "User Parent Id"
+          },
+          "persistence": {
+            "$ref": "#/components/schemas/SavedResult"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "session_id",
+          "user_parent_id",
+          "persistence"
+        ],
+        "title": "ContinueTurnResponse",
+        "description": "伺服器接好的提示那則；畫面再讀一次存檔，沿用這則開始一般的網頁串流."
       },
       "CreationResponse": {
         "properties": {

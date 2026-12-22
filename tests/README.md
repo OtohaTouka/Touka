@@ -99,7 +99,7 @@ tests/
 | `ToukaChat/src/lib/__tests__/stream_tree.regenerate.test.ts` | 重新產生沿用原本那則、被擋下只拿掉空回覆、就地改文字並拿掉工具步驟的位置 |
 | `ToukaChat/src/lib/providers/__tests__/ChatProvider.editRegenerate.test.tsx` | 這一輪那則怎麼來的由誰標：打字、編輯、重新產生、改 AI 的回覆（不送出） |
 | `ToukaChat/src/lib/providers/__tests__/StreamRegistryProvider.regenerate.test.tsx` | 送給後端的 `typed`、`edited_from`；重新產生不建新節點、被 hook 擋下還原；無痕不帶 |
-| `ToukaChat/src/hooks/__tests__/useChatStream.appendPoint.test.tsx` | 下一則接在畫面上的最後一則：刪掉重新產生的回覆之後、心跳或別的視窗寫進來之後 |
+| `ToukaChat/src/hooks/__tests__/useChatStream.appendPoint.test.tsx` | 下一則接在畫面上的最後一則：刪掉重新產生的回覆之後、心跳或別的視窗寫進來之後；「繼續」的提示懸空時接在被打斷那則；指定靈魂時照指定的送 |
 | `ToukaChat/e2e-real/regenerate-edit.spec.ts` | 實際驗證：送出、重新產生、刪掉新回覆再接著說、改 AI 的回覆、改自己的話，並核對沙盒資料庫裡的送出紀錄 |
 | `ToukaChat/e2e-real/cite-owner-message.spec.ts` | 實際驗證：在輸入框說過「以後都不用問」，之後靈魂引用那句、審查員看到完整原文並記下，聊天有提示、側欄看得到；Manual 與子代理看不到這個工具 |
 | `ToukaChat/e2e-real/review-grants.spec.ts` | 實際驗證：專案側欄看授權的原話、打開出處、刪掉一筆後重讀也不回來 |
@@ -385,6 +385,8 @@ tests/
 | `unit/local_helper/test_local_helper_revoke.py` | ADR-0330 2b：設定頁縮小開放名單：驗章、名稱與路徑都要對上、只會縮小、一次性號碼、主視窗說明 |
 | `unit/local_helper/test_local_helper_bootstrap.py` | ADR-0329：一行指令安裝的雜湊清單、README 那一行與 commit 核對、install.ps1 的安全檢查與冷卻期 |
 | `unit/local_helper/test_local_helper_real_windows.py` | ADR-0312：只在真 Windows 跑：不覆蓋、連結、隱藏屬性、完整搬移與復原；單一實例鎖與叫出主視窗的命名事件（測試用自己的名稱）、開機收起主視窗、× 收起或最小化、叫出、最小化浮出、結束小幫手；ADR-0338：主視窗和系統匣的接線（左鍵、選單只有兩項、從選單結束先叫出再問、對話框開著只問一次、提示與通知、建不起來時的說明、核准視窗不受影響），真的 `tk systray`（Tk 8.6 安靜地建不起來、Tk 9.0 建得起來）、tkinter 真的取的按鈕名稱過得了核對 |
+| `support/unseen_windows.py` | 小幫手測試開的 Tk 視窗桌面上看不到、測完一定關掉：放在螢幕外、透明、工作列沒有按鈕，沒有回應時 Windows 也不另外畫一個；叫到沒換掉的真對話框，測試就失敗，從按鈕叫的也一樣（`unit/local_helper/conftest.py` 替每個測試套上）。 |
+| `unit/local_helper/test_local_helper_unseen_windows.py` | 上一列的測試（真 Tk、只在 Windows）：視窗真的開著但不在任何螢幕上、測試失敗或換掉 `destroy` 也會關掉、真對話框不會卡住、從 callback 叫的也會讓測試失敗 |
 | `unit/local_helper/test_local_helper_exec_grants.py` | ADR-0353 PR 3b：可以跑程式的資料夾在名單裡：檔案格式、只能從主視窗開、收回整筆拿掉並記住、曾經可以跑程式的位置要先走訪、基準就是看過的清單、新建空資料夾、檔案工具看不到 |
 | `unit/local_helper/test_local_helper_exec_locations.py` | ADR-0353 PR 3b：可以跑程式的位置規則：使用者與已知資料夾、PATH、工具會自動讀的位置和它們的上層，比實際位置，讀不到就拒絕 |
 | `unit/local_helper/test_local_helper_auto_run.py` | ADR-0353 PR 3b、4e：哪些項目算會被你的身分自動執行或載入（git、編輯器與 AI 工具設定、捷徑、和常用指令同名的程式） |
@@ -411,7 +413,7 @@ tests/
 | `unit/local_helper/test_local_helper_run_jobs.py` | ADR-0353 PR 4c-1：跑程式的工作照順序核對，對了才開始；要人按的放進核准視窗 |
 | `unit/local_helper/test_local_run_both_sides_security.py` | ADR-0353 PR 6a：Touka 和小幫手兩邊的真程式接起來跑一次（只有「開程式」是假的，不開連接埠） |
 | `unit/local_helper/test_local_helper_run_signing.py` | ADR-0353 PR 4c-1：跑程式的章與固定測資；搬移檔案的章、網頁按的卡片都不能拿來跑程式 |
-| `unit/local_helper/test_local_helper_cage_boot.py` | ADR-0353 PR 4c-1：靈魂寫的指令與輸入內容哪些收、哪些不收（一行、長度、看不見的字元、名稱與 `%`），啟動的那一行 |
+| `unit/local_helper/test_local_helper_cage_boot.py` | ADR-0353 PR 4c-1：靈魂寫的指令與輸入內容哪些收、哪些不收（一行、長度、看不見的字元、名稱與 `%`），啟動的那一行，與 Python 的補丁先載入完 ctypes 才換東西 |
 | `unit/local_helper/test_local_helper_run_recheck.py` | ADR-0353 PR 6b：小幫手自己再核一次：看不懂的、YOLO 而人不在的改成要人按；程式不在或是連結就不跑；原因只有固定的句子 |
 | `unit/local_helper/test_local_helper_run_until.py` | ADR-0353 PR 4c-1、4d：「可以跑到什麼時候」：租約、Touka 的消息、Touka 資料夾各寫一格，不會互相蓋掉；很短的暫停也看得出來 |
 | `unit/local_helper/test_local_helper_acl.py` | ADR-0353 PR 4c-2：權限表與識別碼的位元組怎麼拆、怎麼組 |
@@ -540,8 +542,9 @@ tests/
 | `test_interjection_persistence.py` ⭐ | **ADR-0249 第 4a 段・插話存檔**：這個串流 delivered 的插話以 API `Interjection` 形狀存進助理節點 `interjections[]`（queued／pending／undelivered／收回的與別的串流不存）；沒有已送達的插話時節點欄位不變；pump 在串流結束清空佇列之前存檔；停止、錯誤不存；無痕不碰 DB |
 | `test_tool_records.py` ⭐ | **ADR-0319 PR 1・工具紀錄**：和前端讀同一份黃金案例檔（兩種寫法、整段歷史、視窗、假標記），前端常數、字元集、`utils/secrets.py` 樣式（含 `g` 旗標）、錯誤種類與 `GROUP_CHAT_ID` 核對相同；時間尾註開頭與核准結果來自各自的出處；超長結果仍然很快，先截到 `MAX_SCAN_CHARS` 再遮蔽、九百萬個空白的假標記與九百萬字的時間尾註照常處理（前端測同一組輸入）；超長歷史有總量上限；紀錄在插話標註之後、文字之前；心跳送出的歷史帶網頁回合的紀錄、不改存檔；`sanitize_history` 不吃紀錄；照抄紀錄的回覆收到工具幻覺警告 |
 | `test_presence_lapse.py` | **ADR-0366・「在場」的純函式**：滿 3600 秒才降級、按離開立刻降級、讀不到時鐘算降級；心跳、派工、子代理的 `attended_now` 一律 False；子代理只看派它那一輪的時鐘；複製後仍是同一個時鐘；YOLO（含 FullYOLO）降級時封頂成 Auto、恢復後回原值、不寫回 ctx；心跳與沒有時鐘的子代理不封頂；倒數一律是不小於 0 的浮點秒 |
-| `test_presence_clock_security.py` | **ADR-0366・時鐘的建立與更新**：設 `resumable_stream` 的函式都要放時鐘（AST 守衛）；網頁串流推起始事件、舊路徑不推；只有這一輪請求者在這段對話的操作算（插話、回答提問含空白、按卡、送新訊息、舊的 `/terminal/approve|reject`），管理員與別段對話不算；舊路徑串流不丟例外；「我還在」只收請求者、不對的那一輪 404、跨站來源被拒、不算人又說了話、不進插話佇列、`touch` 遞增；緩衝滿時不推也不結束串流；串流狀態帶倒數 |
-| `test_presence_lapse_permissions_security.py` | **ADR-0366・降級後的權限點**：Auto／YOLO 在專用空間的指令 1 小時內會跑、降級後回 `presence_lapsed`；直接呼叫終端也會重算、原因也是 `presence_lapsed`；靈魂自己空間的 Auto 指令被拒；Manual 的終端不落到舊通道；審查員放行後才降級的不跑、同時被停止的照停止說；`headless_terminal` 打開時心跳與降級的一輪在自己空間、審查員放行的指令照跑；CONFIRM 不跳卡；YOLO 封頂後 `delete`、`dispatch_subagent` 被拒、心跳不封頂；工具拿到的模式與 `_interactive`；你授權的 MCP、本機檔案、YOLO 的 dangerous MCP、git 寫入、技能安裝卡、互審驗證指令都照沒人在場（審查員放行時已降級的不跑、沒給在場就當沒人在場）；舊終端通道等核准時降級就收回 |
+| `test_presence_clock_security.py` | **ADR-0366・時鐘的建立與更新**：設 `resumable_stream` 的地方都要放時鐘（AST 守衛；下標、屬性、關鍵字參數、字典、`setdefault`、`setattr` 都認得，另有守衛自己的測試）；網頁串流推起始事件、舊路徑不推；只有這一輪請求者在這段對話的操作算（插話、回答提問含空白、按卡、送新訊息、舊的 `/terminal/approve|reject`），管理員與別段對話不算；舊路徑串流不丟例外；「我還在」只收請求者、不對的那一輪 404、跨站來源被拒、不算人又說了話、不進插話佇列、`touch` 遞增；緩衝滿時不推也不結束串流；串流狀態帶倒數 |
+| `test_presence_lapse_permissions_security.py` | **ADR-0366・降級後的權限點**：Auto／YOLO 在專用空間的指令 1 小時內會跑、降級後回 `presence_lapsed`；直接呼叫終端也會重算、原因也是 `presence_lapsed`；靈魂自己空間的 Auto 指令被拒；Manual 的終端不落到舊通道；審查員放行後才降級的不跑、同時被停止的照停止說；`headless_terminal` 打開時心跳與降級的一輪在自己空間、審查員放行的指令照跑；CONFIRM 不跳卡；YOLO 封頂後 `delete`、`dispatch_subagent` 被拒、心跳不封頂；工具拿到的模式與 `_interactive`、執行器放進 MCP 請求的模式；你授權的 MCP、本機檔案、YOLO 的 dangerous MCP、git 寫入、技能安裝卡、互審驗證指令都照沒人在場（審查員放行時已降級的不跑、沒給在場就當沒人在場）；舊終端通道等核准時降級就收回 |
+| `test_presence_lapse_after_review_security.py` | **ADR-0366 決定 9・政策放行之後才降級**：經真的 `policy_level` 記下 grant、審查員回覆時把時鐘往回撥。Auto 的 `git_write` 不交給工具、不 commit，`dispatch_subagent` 被拒；窄開關子代理的指令不跑（`parent_presence_lapsed`；那一輪同時已結束時是 `parent_turn_ended`）；YOLO 在 PreToolUse hook 期間到點的終端與 `git_write` 說 `presence_lapsed`（不說危險指令、沒核准、執行器不可用）；政策當下的 executor grant 只有專用空間的專案、執行時沒人在場才降成 `none`，自己的空間與一般專案不降 |
 | `test_presence_lapse_subagents_security.py` | **ADR-0366・子代理跟著派它那一輪**：降級後派出的拿不到窄開關；降級前派出的之後的指令被拒（`parent_presence_lapsed`）、你操作後恢復；取結果、停指令照常；YOLO 子代理降級後政策看到 Auto；心跳派出的不封頂 |
 | `test_presence_lapse_cards.py` | **ADR-0366・收回等著的卡**：降級那一刻收回（解算者 `touka:presence-lapsed`、結果 `lapsed`、統計記 `lapsed`、不算人說「不」）；停止優先；一開始就降級的不登記、不推卡、不記統計；人關掉的卡照舊算「不」；互審驗證指令的卡也收回；回答提問就恢復 |
 | `test_presence_lapse_rounds.py` | **ADR-0366・降級後的工具輪**：不限輪數的一輪降級後第 51 輪收尾、恢復回到不限、再降級重新給；上限 200 時第 201 輪收尾；設定的額度照扣；結束就清掉；react_core 的小提示（降級、恢復、`presence_rounds_exhausted`）與收尾說法；心跳、子代理不受影響 |
@@ -551,10 +554,12 @@ tests/
 | `test_readonly_command_policy_security.py` | **ADR-0371・政策層與終端分類（C1、C5）**：可放寬的一輪 Auto 的只看不改指令 ALLOW；6 個條件逐一拿掉回到原本的效果（偽造的可放寬＋窄開關子代理仍送審），共用的條件函式自己也逐項擋；動態 shell 照舊只有人能核准；`research` 回歸鎖；`relaxable_turn` 每個條件；YOLO 串接放寬、嵌入與 `\r` 照舊升級；呼叫端帶不進模式、層級、子代理的鍵；升級日誌不帶指令片段；看板互審的驗證指令不變 |
 | `test_readonly_command_execution_security.py` | **ADR-0371・從執行器走到終端**：Auto 只看不改真的執行、不問審查員、不跳卡、記一次 `auto_allow`；`cat .env` 跳只有人能核准的卡；降級後在自己空間與專用空間都被拒（`presence_lapsed`）、政策判完才降級也在清關收手；直接呼叫終端降級回 `presence_lapsed`；Manual 跳卡；無痕送審；開關關掉回到原本；hook 要人確認算卡不算免審；YOLO 串接整條跑一次、嵌入與執行器以外照舊被擋；窄開關的子代理照舊送審、單一指令照跑、串接照舊被擋 |
 | `test_relaxation_switch_security.py` | **ADR-0371・放寬的開關**：模型與 `.example` 預設開；讀設定降級、值不是 true／false、`relaxations` 不是物件都當作關；`POST /autonomy` 只有人類 admin 能改（其他 403）、送回不變的值不受影響、沒帶欄位沿用現值 |
-| `test_presence_lapse_unaffected_security.py` | **ADR-0366・降級不影響的與互審接線**：降級的一輪串流結束時 `own_turn_over` 仍是 True、之前不是；等著的提問不收回、回答就恢復；降級後 MCP 表單不綁出口、decline，已跳出的不收回；`request_review` 交給互審的在場、模式與審查員每次重算（審查員拿到沒人在場、YOLO 變 Auto），驗證指令的政策閘看當下的在場與模式 |
+| `test_presence_lapse_unaffected_security.py` | **ADR-0366・降級不影響的與互審接線**：降級的一輪串流結束時 `own_turn_over` 仍是 True、之前不是；等著的提問不收回、回答就恢復；降級後三種模式都還能經執行器發問；降級後 MCP 表單不綁出口、decline，已跳出的不收回；`request_review` 交給互審的在場、模式與審查員每次重算（審查員拿到沒人在場、YOLO 變 Auto），驗證指令的政策閘看當下的在場與模式 |
 | `test_tool_step_collector.py` | **ADR-0319 PR 2・後端記下工具步驟**：收集器照前端規則配對（核准只存結果、等核准沒有核准資料、既有步驟的核准請求、串流與例外、MCP 表單不存、帶 NaN 的事件略過、存檔上限含名稱與整組參數、截成字串的參數先照鍵名遮蔽（紀錄專用的 `secrets.mask_record_secret_keys`，含 `Authorization`，ADR-0324）、丟掉的步驟數）；心跳脈衝的步驟掛在最後一則回覆、只用工具也寫一則、參數帶 NaN 照存；網頁文字版存檔存步驟、只用工具也存、參數帶 NaN 照存；SNS 存步驟、只用工具不往外送；`append_message_to_session` 存額外欄位、不蓋掉節點本身的欄位；**ADR-0322 PR 2b** 小提示存在 `notices`（照順序、有上限、壞的略過）、中斷標 `generationStopped`、心跳文字不含小提示與舊 `log` 事件、網頁文字版存檔只有小提示也存、SNS 被停時不外送中斷那行、VS Code 擴充與 API 的舊串流存檔存小提示與停止旗標（沒寫字就被停也存）、非串流請求不會回小提示 |
 | `test_turn_checkpoints.py` ⭐ | **ADR-0364・回合存檔點**：開始一輪時建列、工具邊界與 30 秒寫入、遮蔽和正式存檔一樣、關機留列、停止／取代／刪除與完成沒存成都刪、舊 producer 動不到重送的那一輪、生成失敗由後端存、系統結束存失敗那則、重開合併（被打斷、結果不明、等核准的標沒有執行、已核准沒開始的算結果不明、插話、冪等、新的先、讀不懂的丟、對話列讀不了也丟且 log 不帶內容、暫時讀不到留列、回合數、不剪裁）、新的一輪清掉「上次未完成」、寫入失敗不影響這一輪 |
 | `test_turn_checkpoints_security.py` ⭐ | **ADR-0364・回合存檔點的資安邊界**：刪對話、重置靈魂、解除綁定、還原失效清掉；還原沒收尾時不建不合；照擁有權合併（管理員在別人對話裡）、擁有者／靈魂／範圍改變與舊家不合、登出所有地方／停權／刪帳號不刪列（照擁有權合併）；`/stats` 不帶內容與請求者 |
+| `test_continue_turn.py` ⭐ | **ADR-0367・按「繼續」被打斷的那一輪**：在被打斷那則底下接固定的系統提示（同一交易驗基底、按兩次與同時按只有一次成功）；那一輪不寫送出紀錄但記開口、瀏覽器自己存的提示也一樣（把已經有紀錄的一則改成提示也沒有狀態）、字不同就是一般的一輪；審查員原意取存檔裡最後一則人話、不套寬鬆標準、本機小幫手的本人那一輪不變；「繼續」那一輪又被打斷可以再合併、再繼續；回合數；提示文字寫了「結果不明」與「沒有執行」怎麼處理 |
+| `test_continue_turn_security.py` ⭐ | **ADR-0367・「繼續」端點的資安邊界**：只限對話主人本人（沒登入就拒絕、樹不變；非主人、管理員、代打、靈魂 token、DebugAgent 都 403，擁有權先判）、失去靈魂 403 不吞成 503、多帶欄位 422、不升級模式、錯版本與第二次 409、群聊 409、不存在 404、提交不明 503 |
 | `test_turn_notices.py` | **ADR-0322 PR 2b・畫面上的小提示**：事件格式與上限、工具例外原文消毒、事件名稱、種類、上限與舊日誌行樣式和前端 `turnNotices.ts` 一字不差、舊日誌行黃金案例（前後端共用 `legacyLogLines.golden.json`；含在全文最後、固定整行後面模型自己寫的字）、組歷史拿掉舊日誌行而不碰使用者的話、`sanitize_history` 不留殘渣；工具執行器的完成、失敗、例外、政策攔截、hook 拒絕、沒人在場都送小提示；每種都有兩種語言的畫面文字 |
 | `test_tool_timeline.py` | **ADR-0342・回覆的文字和工具照順序**：前後端共用的黃金案例 `toolTimeline.golden.json`（後端用 `ToolStepCollector` 算）；什麼算回覆文字與 UTF-16 長度和網頁一樣、Touka 送的事件都不帶文字；被擋下的步驟另有上限、不擠掉執行過的、不進工具紀錄，已丟掉的步驟結果來了也不建，成功的孤兒結果不標沒有執行；存檔位置跟著存下的文字（收集器、心跳開頭與結尾空白、網頁文字版、舊串流拿掉失敗句）；`tool_result` 帶工具名稱、只有結果與工具例外蓋完成時間、轉發時蓋的是工具都跑完的時間（假時鐘）；單一工具的小提示帶工具編號（完成、政策攔截）、種類和前端一字不差；備用工具編號同一毫秒也不重複 |
 | `test_subagent_visibility.py` | **ADR-0342 PR B・子代理看得見**：背景與群組的子代理登記工具編號（群組 `<編號>#<序號>`）、目標與無痕；`subagent.json` 的內容（無痕只有誰派的與時間）、寫不進去子代理照跑；目標不進 `<continuity>`、審查員不讀登記表 |
@@ -630,7 +635,7 @@ tests/
 | `test_mcp_launch_env_security.py` ⭐ | **缺口 2**（ADR-0254）：正式 MCP stdio 啟動環境沒有 Touka 與廠商金鑰；有條目自己的 env（含名稱有 TOKEN 的值）、`TOOL_BASE_URL`、白名單裡的系統變數與 `UV_PYTHON_DOWNLOADS`；沒有條目 env 時只有白名單＋`TOOL_BASE_URL`；`clean` 用同一個白名單、不解析哨兵、不再收 base factory；創建引擎試跑＝白名單＋spec env；白名單不重複 SDK 已帶的變數；Windows 名稱不分大小寫。斷言在 `StdioServerParameters.env` 這層，父環境是假的 dict；`launcher_base()` 只含 SDK 預設環境與允許清單、不含條目 env 與工具網址 |
 | `test_review_card_reason_security.py` ⭐ | **H4**（ADR-0254；ADR-0246）：審查員對互審驗證指令回判決＋理由；轉人時卡上有 `review_reason`；Manual 的 CONFIRM 卡沒有理由也不是 `human_only`；底線指令卡上 `human_only=true`、不送審查員，審查員的核准不能滿足底線；`CommandApprover` 把兩個欄位放上卡；經真 `request_review` 端到端各驗一次。假 Completer、不打 API |
 | `support/review.py` | （ADR-0360 決定 8）Auto 審查員的測試共用：`review_request`（審查請求）、`make_command_reviewer`（互審接縫）、假模型 `FakeCompleter`／`CountingCompleter`／`RecordingCompleter`（參數和 `complete_once` 一模一樣，不合就讓測試失敗）。審查員的介面變了大多只改這裡 |
-| `support/presence.py` | （ADR-0366）「在場」時鐘：`fresh`（幾秒前操作過的時鐘）、`attended`（放進 ctx）、`lapse`（往回撥 1 小時）、`never_lapses`（參數化用：收集時建好、跑全套也不會過期）。不 patch 時間：1 小時牆從串流開始時間算，往前 patch 會把串流收掉 |
+| `support/presence.py` | （ADR-0366）「在場」時鐘：`fresh`（幾秒前操作過的時鐘）、`attended`（放進 ctx）、`lapse`（往回撥 1 小時）、`never_lapses`（參數化用：收集時建好、跑全套也不會過期；很大的有限值，倒數寫得進 JSON）。不 patch 時間：1 小時牆從串流開始時間算，往前 patch 會把串流收掉 |
 | `test_review_support.py` | 上一列的工具不能比產品寬鬆：參數不合時測試會紅、審查員吞不掉；依序回答、最後一個重複；審查請求收得下任何欄位、每次有自己的格；互審接縫用這一輪的 session，明給的優先 |
 | `test_restore_status_security.py` ⭐ | **H1**（ADR-0254）：`GET /system/restore/status`（`/v1` 與根路徑）沒登入 401、非 admin 403；admin 在沒有還原時看到 `idle`；背景還原失敗時回 `failed`＋錯誤碼、不帶路徑或例外原文；接受新的還原回 `running` 並蓋掉上一次的失敗。還原腳本換成假的 `run_sync`，不碰真資料、不結束進程 |
 | `test_historical_data_boundary_security.py` ⭐ | **歷史資料界線**（ADR-0257 S1；ADR-0285 起前情摘要與家對話也中和其他 prompt 區塊 tag、`neutralize_tags` 的字界，摘要經 Claude 重排後注入文字不留在穩定前綴；家對話的多模態 JSON 字串用 JSON 跳脫寫的 tag 解開後也被中和、巢狀工具結果與思考內容也中和、控制字元不能重組 tag、每個區塊 tag 各一個案例、長空白不會變慢；tmp 事實庫、沙盒裡合成的舊對話 DB、autospec 向量替身，不載入嵌入模型）：界線 tag 的各種寫法（不分大小寫、帶屬性、自閉合、`<`／`/` 前後空白或換行）都被中和，相似但不是界線的字不動；查記憶有結果時整段包成歷史資料、沒結果時不包；隨機回想不再寫成「腦中閃過」、部分來源讀不到的提示在界線外、什麼都沒有時是一句平述；前情摘要在原位置包起來、角色不變；家對話包起來、角色與則數不變、不改到讀出來的 session 樹、帶圖片的訊息圖片完整；查記憶、隨機回想、前情摘要、家對話（字串與 list 兩種內容）裡的舊內容都不能提早關閉界線 |

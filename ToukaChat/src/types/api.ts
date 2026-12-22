@@ -4826,8 +4826,8 @@ export interface paths {
          *
          *     與 /awaken 不同：以「人類擁有者」身分驗證（非 service token），強制 Auto、
          *     不新建會話／不重寫 init prompt——延續既有會話歷史（_execute_single_pulse 會在
-         *     上一則為 assistant 時自動補 user nudge 以續跑）。供「上次有 N 個未完成」通知的
-         *     一鍵重跑按鈕使用。
+         *     上一則為 assistant 時自動補 user nudge 以續跑）。供系統面板「上次沒做完的事」裡
+         *     心跳那幾筆的重新觸發按鈕使用（網頁那一輪改在對話裡按「繼續」，ADR-0367）。
          */
         post: operations["retrigger_heartbeat_v1_heartbeat_retrigger_post"];
         delete?: never;
@@ -4939,8 +4939,8 @@ export interface paths {
          *
          *     與 /awaken 不同：以「人類擁有者」身分驗證（非 service token），強制 Auto、
          *     不新建會話／不重寫 init prompt——延續既有會話歷史（_execute_single_pulse 會在
-         *     上一則為 assistant 時自動補 user nudge 以續跑）。供「上次有 N 個未完成」通知的
-         *     一鍵重跑按鈕使用。
+         *     上一則為 assistant 時自動補 user nudge 以續跑）。供系統面板「上次沒做完的事」裡
+         *     心跳那幾筆的重新觸發按鈕使用（網頁那一輪改在對話裡按「繼續」，ADR-0367）。
          */
         post: operations["retrigger_heartbeat_heartbeat_retrigger_post"];
         delete?: never;
@@ -7090,6 +7090,46 @@ export interface paths {
          * @description 收回一則還沒交給模型的插話。
          */
         delete: operations["retract_interjection_ui_sessions__session_id__interjections__interjection_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ui/sessions/{session_id}/continue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Continue Interrupted Turn
+         * @description 在被打斷那則底下接「繼續」的提示；回提示那則的編號，畫面用它開始一般的一輪.
+         */
+        post: operations["continue_interrupted_turn_v1_ui_sessions__session_id__continue_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/sessions/{session_id}/continue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Continue Interrupted Turn
+         * @description 在被打斷那則底下接「繼續」的提示；回提示那則的編號，畫面用它開始一般的一輪.
+         */
+        post: operations["continue_interrupted_turn_ui_sessions__session_id__continue_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -10294,6 +10334,27 @@ export interface components {
              * @default true
              */
             enabled: boolean;
+        };
+        /**
+         * ContinueTurnRequest
+         * @description 按「繼續」：只帶基底；不收文字、模式或其他欄位（``extra=forbid``）.
+         */
+        ContinueTurnRequest: {
+            /** Revision */
+            revision: string;
+            /** Interrupted Node Id */
+            interrupted_node_id: string;
+        };
+        /**
+         * ContinueTurnResponse
+         * @description 伺服器接好的提示那則；畫面再讀一次存檔，沿用這則開始一般的網頁串流.
+         */
+        ContinueTurnResponse: {
+            /** Session Id */
+            session_id: string;
+            /** User Parent Id */
+            user_parent_id: string;
+            persistence: components["schemas"]["SavedResult"];
         };
         /**
          * CreationResponse
@@ -27009,6 +27070,112 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    continue_interrupted_turn_v1_ui_sessions__session_id__continue_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContinueTurnRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContinueTurnResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FailedResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnknownResult"];
+                };
+            };
+        };
+    };
+    continue_interrupted_turn_ui_sessions__session_id__continue_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContinueTurnRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContinueTurnResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FailedResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnknownResult"];
                 };
             };
         };

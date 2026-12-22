@@ -89,7 +89,7 @@ export function ChatArea({
     attachment, setAttachment,
     isSending,
     handleSend, handleStopGeneration,
-    handleDeleteMessage, handleSwitchMessage, handleRegenerate,
+    handleDeleteMessage, handleSwitchMessage, handleRegenerate, handleContinue,
     handleEditMessage, activeSessionId
   } = useChat();
 
@@ -381,6 +381,7 @@ export function ChatArea({
               openedWith={openedWith}
               handleDeleteMessage={handleDeleteMessage}
               handleRegenerate={handleRegenerate}
+              handleContinue={handleContinue}
               handleSwitchMessage={handleSwitchMessage}
               handleApplyCode={handleApplyCode}
               groupChat={isGroupChat}
