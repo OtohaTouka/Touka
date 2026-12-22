@@ -97,7 +97,7 @@ export function useSecuritySettings() {
                 body: JSON.stringify(newAuto)
             });
             if (res.ok) {
-                setAutonomyConfig(newAuto);
+                setAutonomyConfig(prev => ({ ...newAuto, relaxations: newAuto.relaxations ?? prev?.relaxations }));
                 toast.success(t('hooks.use_security_settings.autonomy_updated_success'));
                 return true;
             } else {

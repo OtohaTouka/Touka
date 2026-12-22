@@ -4,7 +4,7 @@ import { AgentProgress, ProgressMap } from '@/lib/tree_history';
 
 /** 回覆失敗的原因（後端 progress_events.py 的同名常數）：顯示在失敗訊息，不是進度。 */
 export const GENERATION_FAILURE_KIND = 'generation_failure';
-/** 這一輪到目前花了多少（後端 progress_events.py 的同名常數，ADR-NNNN）：含審查員、子代理、整理。 */
+/** 這一輪到目前花了多少（後端 progress_events.py 的同名常數，ADR-0372）：含審查員、子代理、整理。 */
 export const TURN_SPEND_KIND = 'turn_spend';
 
 /** 美元：平常兩位小數；不到一分錢的留兩位有效數字，不寫成 $0.00。 */

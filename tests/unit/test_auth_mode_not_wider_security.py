@@ -23,6 +23,9 @@ from src.models.autonomy import AutoReviewConfig
 from src.models.identity import AgentIdentity
 from src.models.policy import PolicyContext
 from src.models.safety import AuthPoliciesConfig
+from src.services.permission_service import permission_service
+from src.utils.presence import RELAXABLE_TURN
+from src.utils.readonly_command import READONLY_COMMANDS
 
 _EXAMPLE = (
     Path(__file__).resolve().parents[2] / "ToukaProxy" / "config" / "auth_policies.json.example"
@@ -252,3 +255,83 @@ def test_kf4_heartbeat_widening_is_exact_and_bounded_by_old_level():
             if after > _DENIED:
                 widened.add((level, name))
     assert widened == _KF4_WIDENING
+
+
+# C1、C5（ADR-0371，Owner 290「全部照建議」；ADR-0246「事先核准的變寬」第 5 項）：執行器裡、
+# 可放寬的一輪（有人在場、沒降級、請求者是人類、不是無痕），開關 relaxations.readonly_commands
+# 打開時才多出來的變寬，逐格列出。政策層只有「Auto 的只看不改指令不送審」；YOLO 本來就放行，
+# 只換原因。
+_READONLY_ACTIONS = {**_ACTIONS, "grep_eval": ("terminal_execute", "grep -rn eval .", None)}
+_READONLY_WIDENING = frozenset({("Auto", "ls", True)})
+
+
+def _relaxed_effect(mode: str, name: str, *, present: bool, switch: bool) -> str:
+    action, resource, tool_action = _READONLY_ACTIONS[name]
+    environment: dict[str, object] = {
+        "auth_level": mode,
+        "isolation": "executor",
+        "attended_turn": present,
+        "own_task_list": True,
+        RELAXABLE_TURN: present,
+        READONLY_COMMANDS: switch,
+    }
+    if tool_action is not None:
+        environment["tool_action"] = tool_action
+    config = AuthPoliciesConfig.model_validate(json.loads(_EXAMPLE.read_text(encoding="utf-8")))
+    return config.evaluate(
+        PolicyContext(actor=_ACTOR, resource=resource, action=action, environment=environment)
+    ).effect
+
+
+def test_readonly_switch_widens_exactly_these_cells():
+    changed = {
+        (mode, name, present)
+        for mode in ("Manual", "Auto", "YOLO")
+        for name in _READONLY_ACTIONS
+        for present in (True, False)
+        if _relaxed_effect(mode, name, present=present, switch=True)
+        != _relaxed_effect(mode, name, present=present, switch=False)
+    }
+    assert changed == _READONLY_WIDENING
+    assert _relaxed_effect("Auto", "grep_eval", present=True, switch=True) == "HUMAN_ONLY"
+
+
+# 終端那一層（classify_command，含 C5）：多出來的是 Auto 的只看不改指令（單一句與串接），以及 YOLO
+# 在執行器裡的串接；嵌入（$(...)、反引號）照舊升級。
+_TERMINAL_COMMANDS = {
+    "ls": "ls -la",
+    "readonly_chain": "cat a | head -n 3",
+    "chained": "mkdir a && mkdir b",
+    "embedded": "echo $(id)",
+    "grep_eval": "grep -rn eval .",
+    "curl": "curl http://x",
+}
+_TERMINAL_WIDENING = frozenset(
+    {
+        ("Auto", "ls", True),
+        ("Auto", "readonly_chain", True),
+        ("YOLO", "readonly_chain", True),
+        ("YOLO", "chained", True),
+    }
+)
+
+
+def test_terminal_relaxation_widens_exactly_these_cells(monkeypatch):
+    config = AuthPoliciesConfig.model_validate(json.loads(_EXAMPLE.read_text(encoding="utf-8")))
+    monkeypatch.setattr(permission_service, "evaluate_policy", config.evaluate)
+
+    def _strategy(mode: str, command: str, *, present: bool, switch: bool) -> str:
+        relaxation = {RELAXABLE_TURN: present, READONLY_COMMANDS: switch}
+        return permission_service.classify_command(
+            command, _ACTOR, mode, isolation="executor", relaxation=relaxation
+        )
+
+    changed = {
+        (mode, name, present)
+        for mode in ("Manual", "Auto", "YOLO")
+        for name, command in _TERMINAL_COMMANDS.items()
+        for present in (True, False)
+        if _strategy(mode, command, present=present, switch=True)
+        != _strategy(mode, command, present=present, switch=False)
+    }
+    assert changed == _TERMINAL_WIDENING

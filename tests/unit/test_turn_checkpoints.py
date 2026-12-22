@@ -719,7 +719,7 @@ async def test_completed_turn_is_never_marked_ended(
     assert not {"endedBy", "interrupted", "generationFailed"} & node.keys()
 
 
-# --- 進行中對話在別處被改過（ADR-NNNN）---
+# --- 進行中對話在別處被改過（ADR-0372）---
 
 
 async def edit(**changes: Any) -> None:

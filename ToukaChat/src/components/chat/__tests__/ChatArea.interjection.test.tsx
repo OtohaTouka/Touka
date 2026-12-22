@@ -127,7 +127,7 @@ describe('ChatArea × 插話輸入框', () => {
     expect(chat.setInputValue).toHaveBeenCalledWith('改看 B\n補充');
   });
 
-  it('最後一則回覆失敗或被系統停下（ADR-NNNN）：未送達的放回輸入框、不自動送出', () => {
+  it('最後一則回覆失敗或被系統停下（ADR-0372）：未送達的放回輸入框、不自動送出', () => {
     const history = { currentId: 'a1', messages: {
       u1: { id: 'u1', parentId: null, childrenIds: ['a1'], role: 'user', content: 'q' },
       a1: { id: 'a1', parentId: 'u1', childrenIds: [], role: 'assistant', content: '', generationFailed: true },

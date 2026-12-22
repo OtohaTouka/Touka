@@ -1,7 +1,7 @@
 # ADR-0244：模型溝通層第 1b 段（修計費、complete_once）
 
 - 狀態：✅ 已接受（維護者 2026-10-12 核准模型層總計畫）
-- 2026-12-23 [ADR-NNNN](NNNN-turn-limits-and-spend-cap.md) 修訂：在工具或整理裡叫的 `complete_once` 同時記進這一輪的帳；沒回報用量與逾時只在那本帳估一個，用量檔照舊不估。
+- 2026-12-23 [ADR-0372](0372-turn-limits-and-spend-cap.md) 修訂：在工具或整理裡叫的 `complete_once` 同時記進這一輪的帳；沒回報用量與逾時只在那本帳估一個，用量檔照舊不估。
 - 日期：2026-10-12
 - 決策者：維護者
 - 影響範圍：三個 provider adapter 與 `handlers/adapters/usage.py`（新）、`react_core`、`telemetry`、`providers/pricing.py`、`services/completion.py`（新）、`dispatchers/route_family.py`／`factory.py`、`dialogue_summarizer`／`sliding_window_service`、`review/review_loop`／`tools/mission_tools`、`creation`（`model_judge`／`evaluation`／`engine`／`api`／`routers/creation.py`）、`main.py`、14 份 characterization golden、對應測試與文件

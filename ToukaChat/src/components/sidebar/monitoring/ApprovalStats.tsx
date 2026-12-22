@@ -9,6 +9,7 @@ import { errorMsg } from "@/lib/error_handler";
 import { formatToTaipeiDate } from "@/lib/time_utils";
 import type {
   ApprovalStatsResponse,
+  AutoAllowCode,
   BlockCode,
   CardOutcome,
   CardReason,
@@ -35,6 +36,7 @@ const OUTCOME_KEYS: Record<CardOutcome, string> = {
   isolation_unacknowledged: `${KEY}.outcome.isolation_unacknowledged`,
   isolation_incomplete: `${KEY}.outcome.isolation_incomplete`,
   lapsed: `${KEY}.outcome.lapsed`,
+  card_stale: `${KEY}.outcome.card_stale`,
   abandoned: `${KEY}.outcome.abandoned`,
   other: `${KEY}.outcome.other`,
 };
@@ -81,6 +83,10 @@ const BLOCK_KEYS: Record<BlockCode, string> = {
   no_approval_channel: `${KEY}.block.no_approval_channel`,
   legacy_unisolated: `${KEY}.block.legacy_unisolated`,
 };
+// 沒問審查員就放行（ADR-0371：Auto 下只看不改的指令）
+const AUTO_ALLOW_KEYS: Record<AutoAllowCode, string> = {
+  readonly_command: `${KEY}.auto_allow.readonly_command`,
+};
 const NOT_COUNTED_KEYS: Record<NotCountedSurface, string> = {
   mcp_forms: `${KEY}.not_counted_surface.mcp_forms`,
   async_terminal: `${KEY}.not_counted_surface.async_terminal`,
@@ -115,7 +121,7 @@ const REVIEW_CODE_LABEL_KEYS: Record<ReviewCode, string> = {
 };
 export const APPROVAL_STATS_LABEL_MAPS = [
   OUTCOME_KEYS, REASON_KEYS, SURFACE_KEYS, VERDICT_KEYS, GRANT_KEYS, NOT_COUNTED_KEYS, REVIEW_CODE_LABEL_KEYS,
-  HUMAN_ONLY_DETAIL_KEYS, BLOCK_KEYS,
+  HUMAN_ONLY_DETAIL_KEYS, BLOCK_KEYS, AUTO_ALLOW_KEYS,
 ] as const;
 
 interface CountListProps<C extends string> {
@@ -151,7 +157,8 @@ function StatsBody({ data }: { data: ApprovalStatsResponse }) {
     </p>
   );
   const nothing = data.cards_total === 0 && data.reviews_total === 0
-    && data.grants_by_code.length === 0 && data.blocks_by_code.length === 0;
+    && data.grants_by_code.length === 0 && data.blocks_by_code.length === 0
+    && data.auto_allows_by_code.length === 0;
   if (nothing) {
     // 整份都讀不懂時也要看得到「有幾列沒算進來」，不能只說還沒有資料
     return (
@@ -176,6 +183,7 @@ function StatsBody({ data }: { data: ApprovalStatsResponse }) {
       <CountList title={t(`${KEY}.by_reason`)} rows={data.by_reason} labels={REASON_KEYS} testId="approval-stats-reason" />
       <CountList title={t(`${KEY}.by_human_only_detail`)} rows={data.by_human_only_detail} labels={HUMAN_ONLY_DETAIL_KEYS} testId="approval-stats-human-only-detail" />
       <CountList title={t(`${KEY}.blocks_by_code`)} rows={data.blocks_by_code} labels={BLOCK_KEYS} testId="approval-stats-blocks" />
+      <CountList title={t(`${KEY}.auto_allows_by_code`)} rows={data.auto_allows_by_code} labels={AUTO_ALLOW_KEYS} testId="approval-stats-auto-allows" />
       <CountList title={t(`${KEY}.by_review_code`)} rows={data.by_review_code} labels={REVIEW_CODE_LABEL_KEYS} testId="approval-stats-review-code" />
       <CountList title={t(`${KEY}.by_outcome`)} rows={data.by_outcome} labels={OUTCOME_KEYS} testId="approval-stats-outcome" />
       <CountList title={t(`${KEY}.by_surface`)} rows={data.by_surface} labels={SURFACE_KEYS} testId="approval-stats-surface" />

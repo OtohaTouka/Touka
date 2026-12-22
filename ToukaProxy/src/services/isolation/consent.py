@@ -153,13 +153,17 @@ class ConsentLedger:
         project_root: Path | None = None,
         executor_eligible: bool = False,
     ) -> None:
-        """政策評估時記下層級與 subject；同 key 不同 subject → 作廢；重新記錄一律清掉舊的同意。"""
+        """政策評估時記下層級與 subject；同 key 不同 subject → 作廢；重新記錄一律清掉舊的同意.
+
+        有效期從這次記錄重新算：核准那一刻重記的（C4，ADR-0370），執行時才取得到。
+        """
         entry = self._entries.get(key)
         if entry is not None and not self._expired(entry):
             if entry.subject != subject:
                 entry.void = True
             entry.level, entry.reason, entry.project_root = level, reason, project_root
             entry.executor_eligible, entry.consent = executor_eligible, None
+            entry.stamp = self._clock()
             return
         self._entries.pop(key, None)
         self._prune()

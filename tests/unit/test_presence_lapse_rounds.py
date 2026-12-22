@@ -98,7 +98,7 @@ def test_the_loop_says_when_it_lapses_comes_back_and_runs_out(rhythm):
         assert (lines, reason) == ([], None)
     lines, reason = react_core._round_budget(None, "loop", ctx, watch)  # 第 51 輪
     assert _kinds(lines) == [(NOTICE_PRESENCE_ROUNDS_EXHAUSTED, 50)]
-    assert reason == "超過 1 小時沒有操作，沒人在場的 50 輪已用完"
+    assert reason == "改用沒人在場的規則後，沒人在場的 50 輪已用完"
     clock.last_action_at += 3600  # 你又操作了
     lines, reason = react_core._round_budget(None, "loop", ctx, watch)
     assert (_kinds(lines), reason) == ([(NOTICE_PRESENCE_RESTORED, None)], None)

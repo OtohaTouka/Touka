@@ -18,7 +18,7 @@ const DATA = {
   days: 7,
   oldest_epoch: 1_765_000_000,
   cards_total: 5,
-  by_outcome: [{ code: 'rejected', count: 3 }, { code: 'approved', count: 2 }, { code: 'lapsed', count: 1 }],
+  by_outcome: [{ code: 'rejected', count: 3 }, { code: 'approved', count: 2 }, { code: 'lapsed', count: 1 }, { code: 'card_stale', count: 1 }],
   by_reason: [{ code: 'auto_review', count: 4 }, { code: 'human_only', count: 1 }],
   by_surface: [{ code: 'tool', count: 5 }],
   by_review_code: [{ code: 'p7_breaker', count: 1 }, { code: 'model', count: 3 }],
@@ -29,6 +29,7 @@ const DATA = {
   grants_by_code: [{ code: 'grant_created', count: 4 }],
   by_human_only_detail: [{ code: 'F8', count: 1 }, { code: 'write_redirect', count: 2 }],
   blocks_by_code: [{ code: 'yolo_chained', count: 3 }],
+  auto_allows_by_code: [{ code: 'readonly_command', count: 6 }],
   reviews_by_verdict: [{ code: 'allow', count: 4 }, { code: 'escalate', count: 5 }],
   per_day: [{ date: '2026-12-15', count: 5 }],
   skipped_rows: 0,
@@ -57,8 +58,13 @@ describe('ApprovalStats', () => {
     expect(screen.getByTestId('approval-stats-human-only-detail')).toHaveTextContent('底線 F8：推送或改寫 git 紀錄');
     expect(screen.getByTestId('approval-stats-human-only-detail')).toHaveTextContent('> 寫進檔案');
     expect(screen.getByTestId('approval-stats-blocks')).toHaveTextContent('YOLO 串接指令被擋');
+    // ADR-0371：只看不改的指令沒問審查員就跑
+    expect(screen.getByTestId('approval-stats-auto-allows')).toHaveTextContent('不用問就跑');
+    expect(screen.getByTestId('approval-stats-auto-allows')).toHaveTextContent('只看不改的指令（沒問審查員）');
+    expect(screen.getByTestId('approval-stats-auto-allows')).toHaveTextContent('6');
     // ADR-0366：超過 1 小時沒操作而收回的卡
-    expect(screen.getByTestId('approval-stats-outcome')).toHaveTextContent('沒操作而收回');
+    expect(screen.getByTestId('approval-stats-outcome')).toHaveTextContent('沒人在場而收回');
+    expect(screen.getByTestId('approval-stats-outcome')).toHaveTextContent('情況變了而作廢');
   });
 
   it('切 30 天重讀；新數字回來前整塊還在、說明還是舊的數字', () => {
@@ -92,7 +98,9 @@ describe('ApprovalStats', () => {
   });
 
   it('沒有資料時說還沒有資料；有讀不懂的列也要看得到', () => {
-    const empty = { cards_total: 0, reviews_total: 0, grants_by_code: [], blocks_by_code: [] };
+    const empty = {
+      cards_total: 0, reviews_total: 0, grants_by_code: [], blocks_by_code: [], auto_allows_by_code: [],
+    };
     hook.state = { status: 'ready', data: { ...DATA, ...empty } as never };
     const { unmount } = show();
     expect(screen.getByText('還沒有資料。')).toBeInTheDocument();
@@ -104,7 +112,9 @@ describe('ApprovalStats', () => {
   });
 
   it('只有被擋或授權清單的資料也照常顯示，不說還沒有資料', () => {
-    const empty = { cards_total: 0, reviews_total: 0, grants_by_code: [], blocks_by_code: [] };
+    const empty = {
+      cards_total: 0, reviews_total: 0, grants_by_code: [], blocks_by_code: [], auto_allows_by_code: [],
+    };
     hook.state = {
       status: 'ready',
       data: { ...DATA, ...empty, blocks_by_code: [{ code: 'no_approval_channel', count: 2 }] } as never,
@@ -120,6 +130,19 @@ describe('ApprovalStats', () => {
     show();
     expect(screen.queryByText('還沒有資料。')).toBeNull();
     expect(screen.getByTestId('approval-stats-grants')).toBeInTheDocument();
+  });
+
+  it('只有不用問就跑的資料也照常顯示', () => {
+    const empty = {
+      cards_total: 0, reviews_total: 0, grants_by_code: [], blocks_by_code: [], auto_allows_by_code: [],
+    };
+    hook.state = {
+      status: 'ready',
+      data: { ...DATA, ...empty, auto_allows_by_code: [{ code: 'readonly_command', count: 1 }] } as never,
+    };
+    show();
+    expect(screen.queryByText('還沒有資料。')).toBeNull();
+    expect(screen.getByTestId('approval-stats-auto-allows')).toHaveTextContent('只看不改的指令');
   });
 
   it('還在讀取：先不畫，避免管理員代打看到標題閃一下', () => {

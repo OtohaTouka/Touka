@@ -501,7 +501,7 @@ class AuthService:
             lost = lost_access(access, access_snapshot(users))
         if lost:
             running_commands.stop_soon(lost)
-            stream_buffer_service.end_turns_soon(lost)  # 他開的輪也停，做過的事照存（ADR-NNNN）
+            stream_buffer_service.end_turns_soon(lost)  # 他開的輪也停，做過的事照存（ADR-0372）
         return result
 
     def hash_password(self, password: str) -> str:

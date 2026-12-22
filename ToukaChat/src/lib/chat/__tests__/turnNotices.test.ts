@@ -88,7 +88,7 @@ describe('a full list of notices', () => {
     expect(kinds?.slice(-2)).toEqual(['review_grant_created', 'review_grant_revoked']);
   });
 
-  it.each(['output_truncated', 'context_compacted', 'presence_lapsed'])('still takes %s, which is about the whole turn (ADR-NNNN)', kind => {
+  it.each(['output_truncated', 'context_compacted', 'presence_lapsed'])('still takes %s, which is about the whole turn (ADR-0372)', kind => {
     const start: TreeHistory = {
       messages: { reply: { id: 'reply', role: 'assistant', content: '', parentId: null, childrenIds: [] } },
       currentId: 'reply',

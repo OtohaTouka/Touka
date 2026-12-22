@@ -6,7 +6,7 @@ import {
 import { modelCalls, resetRecorders } from "./lib/control";
 import { clickChatInList, composer, loginInBrowser, openSideMenu, sendMessage, shot } from "./lib/ui";
 
-// ADR-NNNN：一輪花到上限就停在下一次送出之前，做過的事與原因留著，按「繼續」接著做；純文字寫到輸出上限
+// ADR-0372：一輪花到上限就停在下一次送出之前，做過的事與原因留著，按「繼續」接著做；純文字寫到輸出上限
 // 有提示。12 小時與緩衝滿用 pytest 驗（真的等不了）。上限是全域設定，跑完一定還原。
 
 const DEFAULT_CAP = { enabled: true, max_cost_usd: 5 };

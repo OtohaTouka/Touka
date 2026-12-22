@@ -89,7 +89,7 @@ describe('typedParentOf', () => {
   });
 });
 
-describe('a turn the system ended (ADR-NNNN)', () => {
+describe('a turn the system ended (ADR-0372)', () => {
   const running = (): TreeHistory => ({
     messages: { u: node('u', 'user', null, { childrenIds: ['a'] }), a: node('a', 'assistant', 'u', { steps: [
       { id: 'c1', tool: 'execute_command', args: {}, status: 'running' },

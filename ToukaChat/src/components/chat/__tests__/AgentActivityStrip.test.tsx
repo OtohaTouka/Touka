@@ -62,7 +62,7 @@ describe('AgentActivityStrip', () => {
     expect(chips).toEqual(['工具輪 2/5', '本回合 1,200 tok · $0.0036', '審查員 $0.0012']);
   });
 
-  it('整輪合計排在最後，有上限就一起寫；關掉上限只寫金額；不到一分錢不寫成 0（ADR-NNNN）', () => {
+  it('整輪合計排在最後，有上限就一起寫；關掉上限只寫金額；不到一分錢不寫成 0（ADR-0372）', () => {
     const chips = (progress: ProgressMap) => {
       const { container, unmount } = render(<AgentActivityStrip progress={progress} />);
       const texts = Array.from(container.querySelectorAll('span')).map(chip => chip.textContent);

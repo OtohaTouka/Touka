@@ -106,7 +106,7 @@ def test_event_name_kinds_and_caps_are_identical_to_the_frontend() -> None:
 
 @pytest.mark.parametrize("kind", [k for k in NOTICE_KINDS if k not in REPLACED_NOTICE_KINDS])
 def test_a_full_list_still_takes_notices_about_the_whole_turn(kind: str) -> None:
-    """用過 50 次工具後，整回合的提示（截斷、降級、整理）仍進得去，擠掉最舊的計時（ADR-NNNN）."""
+    """用過 50 次工具後，整回合的提示（截斷、降級、整理）仍進得去，擠掉最舊的計時（ADR-0372）."""
     kept = {"kind": NOTICE_CONTEXT_TRIMMED, "params": {"count": 1}}
     blocked = {"kind": NOTICE_TOOL_BLOCKED, "params": {"tool": "x"}}
     timing = {"kind": NOTICE_TOOL_FINISHED, "params": {"tool": "read"}}

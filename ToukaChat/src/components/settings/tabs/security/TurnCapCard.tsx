@@ -19,7 +19,7 @@ interface TurnCapCardProps {
   onChange: (cap: TurnCap) => void;
 }
 
-/** 一輪的花費上限（ADR-NNNN）：只有人類管理員能改，由後端擋（403 走存檔失敗的提示）。 */
+/** 一輪的花費上限（ADR-0372）：只有人類管理員能改，由後端擋（403 走存檔失敗的提示）。 */
 export function TurnCapCard({ cap = DEFAULT_CAP, onChange }: TurnCapCardProps) {
   const { t } = useTranslation();
   // 打到一半的字（空的、0）不是合法金額：留在畫面上、不寫進設定，離開輸入框就回到設定裡的值

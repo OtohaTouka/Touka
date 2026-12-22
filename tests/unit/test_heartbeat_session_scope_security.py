@@ -474,7 +474,7 @@ async def web_turn_in_the_home(monkeypatch):
 
 
 async def test_a_running_reply_is_saved_after_a_heartbeat_wanted_the_same_home(monkeypatch):
-    """真的緩衝、dispatcher 與 ``/awaken``：忙時一個字都不寫，那一輪照樣存得進去（ADR-NNNN）."""
+    """真的緩衝、dispatcher 與 ``/awaken``：忙時一個字都不寫，那一輪照樣存得進去（ADR-0372）."""
     held, buffer = await web_turn_in_the_home(monkeypatch)
     skipped = Mock()
     monkeypatch.setattr(hb, "record_heartbeat_skipped", skipped)
@@ -570,7 +570,7 @@ async def test_somebodys_incognito_turn_does_not_hold_a_heartbeat(monkeypatch, s
 
 
 async def test_a_running_reply_is_saved_after_an_outsider_wrote_into_the_same_home(monkeypatch):
-    """SNS 在家模式用靈魂的身分寫進家：歸屬與範圍都不變，那一輪插在外人的訊息之前（ADR-NNNN）."""
+    """SNS 在家模式用靈魂的身分寫進家：歸屬與範圍都不變，那一輪插在外人的訊息之前（ADR-0372）."""
     held, buffer = await web_turn_in_the_home(monkeypatch)
     try:
         await SNSGatewayService._save_user_message("chat", "from outside", A)

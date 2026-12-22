@@ -197,7 +197,7 @@ describe('useInterjectionComposer', () => {
     expect(setInputValue).toHaveBeenCalledWith('補充');
   });
 
-  it('那則回覆失敗或被系統停下、存好之後串流已經刪掉（ADR-NNNN）：同樣放回輸入框，不自動開新的一輪', () => {
+  it('那則回覆失敗或被系統停下、存好之後串流已經刪掉（ADR-0372）：同樣放回輸入框，不自動開新的一輪', () => {
     useInterjectionStore.getState().add('s1', { ...serverItem('a', '補充'), status: 'undelivered' });
     const hook = setup({ sessionId: 's1', isSending: true, inputValue: '草稿' });
     vi.mocked(useStreamRegistry).mockImplementation(() => ({ getStream: () => undefined }) as unknown as ReturnType<typeof useStreamRegistry>);
@@ -207,7 +207,7 @@ describe('useInterjectionComposer', () => {
     expect(setInputValue).toHaveBeenCalledWith('草稿\n補充');
   });
 
-  it('主線最後一則不是這一輪的回覆（後面有外人的訊息，ADR-NNNN）：放回輸入框，不自動送出', () => {
+  it('主線最後一則不是這一輪的回覆（後面有外人的訊息，ADR-0372）：放回輸入框，不自動送出', () => {
     useInterjectionStore.getState().add('s1', { ...serverItem('a', '補充'), status: 'undelivered' });
     const hook = setup({ sessionId: 's1', isSending: true, inputValue: '草稿' });
     hook.rerender({ sessionId: 's1', isSending: false, inputValue: '草稿', lastMessage: { id: 'sns-reply' } });

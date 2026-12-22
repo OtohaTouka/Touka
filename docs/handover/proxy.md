@@ -6,13 +6,13 @@
 
 ## 現況
 
-- **長回合與花費上限（2026-12-23，ADR-NNNN，第二批 B1b；分支 `claude/b2-b1b-long-turns`）**：還在做的一輪最久 12 小時（以前 1 小時就收）；系統結束先給原因、存好才送終態，節點記 `endedBy`、可以「繼續」；一輪花費上限預設 US$5（`autonomy.json` 的 `turn_cap`）。
+- **長回合與花費上限（2026-12-23，ADR-0372，第二批 B1b；分支 `claude/b2-b1b-long-turns`）**：還在做的一輪最久 12 小時（以前 1 小時就收）；系統結束先給原因、存好才送終態，節點記 `endedBy`、可以「繼續」；一輪花費上限預設 US$5（`autonomy.json` 的 `turn_cap`）。
   - 影響：開發者通道與更新 Docker 前的「有沒有工作在跑」可能要等很久；換家交接與剪裁也等更久；模式與身分在一輪開頭固定，切回 Manual 不影響正在跑的那一輪（要停用停止鍵）；價目表沒有的型號照 US$3／15 估，本機免費模型要在 `model_pricing.json` 填 0。
   - 新的「開始一輪」入口建串流時要帶 `scopes`（`dispatcher._turn_scopes`），前面叫 `_refuse_if_lost_access`，中間不能有 await；不然登出、停權、靈魂換主人停不到它。
   - 記帳點只有兩個（`_RunUsage`、`completion`），新增旁路模型呼叫一律走 `complete_once`；新的「開始一輪」入口要共用 ctx 裡的帳（子代理、群聊）或重開（心跳脈衝）。D4a 可以直接改 `TurnSpend.cap_usd`。
   - 還沒做：真機驗收（和 B1a 的一起，會花 API 額度）；斷線後停在「不確定」排進 B3；心跳遇到對話忙目前是略過，D1 改成排隊（單次排程撞到就不會再跑，一起處理）；**SNS「在家模式」來訊息時不看對話忙不忙**：長回合存檔時會插在外人的訊息之前（`dispatcher._late_follower`），不會丟；忙時怎麼回外人要先問維護者，也放 D1；Touka 在這時重開仍合不進去（ADR 已知限制）。剛刪除的帳號舊登入卡還能開一輪，排進登入的 PR。
   - 看「這段對話忙不忙」時先想要不要算無痕：會寫進對話、怕移走基底的用 `is_busy(…, incognito=False)`；換家、聊天後的剪裁這種要等所有人結束的用預設。
-- **「在場」改看最後一次操作（2026-12-22，ADR-0366，第二批 B1a；分支 `b2-b1a`）**：權限點一律用 `utils/presence.attended_now`／`turn_lapsed`（`now` 由呼叫端用 `get_current_epoch()` 取），模式用 `effective_auth_level`；不要改 `is_human_present`（它也管這一輪結束了沒與擋下計數）。新開「一輪」的入口（例如之後的「繼續」）要在 ctx 放 `TURN_PRESENCE`，`test_presence_clock_security.py` 的 AST 守衛會擋漏放的。互審接縫的 `still_attended`、`mode` 在 `run_review_round`、`command_reviewer` 是必填，底下的 `policy_command_gate`、`collect_evidence` 沒給就當沒人在場。1 小時牆已拆（ADR-NNNN），真機驗收和 B1b 的一起做；「我先離開」（`note_owner_left`、`/presence/leave`）等 C4。
+- **「在場」改看最後一次操作（2026-12-22，ADR-0366，第二批 B1a；分支 `b2-b1a`）**：權限點一律用 `utils/presence.attended_now`／`turn_lapsed`（`now` 由呼叫端用 `get_current_epoch()` 取），模式用 `effective_auth_level`；不要改 `is_human_present`（它也管這一輪結束了沒與擋下計數）。新開「一輪」的入口（例如之後的「繼續」）要在 ctx 放 `TURN_PRESENCE`，`test_presence_clock_security.py` 的 AST 守衛會擋漏放的。互審接縫的 `still_attended`、`mode` 在 `run_review_round`、`command_reviewer` 是必填，底下的 `policy_command_gate`、`collect_evidence` 沒給就當沒人在場。1 小時牆已拆（ADR-0372），真機驗收和 B1b 的一起做；「我先離開」（`note_owner_left`、`/presence/leave`）等 C4。
 - **回合存檔點（2026-12-22，ADR-0364，第二批 A1；在 `dev`）**：網頁持久對話做到一半的一輪，Touka 重開時合併回對話（`generationFailed`＋`interrupted`，跑到一半的步驟 `resultUnknown`、還在等核准的 `notRun`）；模型失敗改由後端存失敗那則。表 `turn_checkpoints` 只經 `SessionService`；新的刪對話路徑不用另外處理（觸發器），新的「讓一輪結束」路徑要想清楚列要不要刪（完成沒存成也要刪，不然重開時被當成被打斷）。更新 Docker 後才生效。
   - A2（ADR-0367，分支 `claude/b2-a2-resume-interrupted`）已做：`POST /v1/ui/sessions/{id}/continue`（`routers/ui_continue.py`，只限對話主人）接固定提示，那一輪照一般網頁串流；`admit_ui_stream` 認出提示（`utils/interrupted_turn.is_continue_prompt`）就不寫送出紀錄、快照 `continued`；dispatcher 換原意（`_mark_continue_turn`）、`full_intent` 排除；`interrupted_turns_for` 改 async、查存取。新的「開始一輪」入口要想清楚算不算人話。AGENTS.md §11 已改。
   - 已知限制：關機時 uvicorn 會等開著的 SSE 連線、Docker 10 秒強殺，關機那次最後寫入多半寫不到（最多丟 30 秒的文字，工具步驟一定在）；「上次未完成」只在記憶體（A2 起對話刪了、看不到就不列）；VS Code 與 SNS 沒有存檔點；分頁關著時存下的失敗那則沒有廠商原因；admit 後沒開始的列到重開才清；重置做到一半當機時那一輪仍可能被合併；按停止後緊接著關機，那一輪可能被當成被打斷合併回來；`turn_checkpoints` 表壞掉時完成的一輪都回 unknown。
@@ -193,7 +193,7 @@
 
 ## 待排小項
 
-- 輸出上限照官方之後（2026-12-10，ADR-0254 修訂）：送前最壞花費以「輸出上限全用滿」估（現在只有 `complete_once` 用）；主迴圈之後若也要送前估算，128K 會讓接近花費上限的執行提早被擋，要先改估法。子代理的 600 秒時限不變（每輪串流改成 1,800 秒，ADR-NNNN），失控的長回覆可能變成整輪逾時（600 秒寫得完多少未實測）。
+- 輸出上限照官方之後（2026-12-10，ADR-0254 修訂）：送前最壞花費以「輸出上限全用滿」估（現在只有 `complete_once` 用）；主迴圈之後若也要送前估算，128K 會讓接近花費上限的執行提早被擋，要先改估法。子代理的 600 秒時限不變（每輪串流改成 1,800 秒，ADR-0372），失控的長回覆可能變成整輪逾時（600 秒寫得完多少未實測）。
 - OpenAI、Gemini 沒有明確的輸出上限（由廠商決定）；要明確送 OpenAI 的上限得改送 `max_completion_tokens`（ADR-0254 修訂）。
 - 終端的 WSL 模式用預設發行版（`wsl` 沒帶 `-d`）。裝了 Docker Desktop 的電腦上，預設可能是它內部的 `docker-desktop`（root、在 Docker 的虛擬機裡、沒有 bash）。要不要擋掉它或改成指定發行版，另外討論（2026-12-05，ADR-0346 修訂時發現。維護者 12/05 22:10 回「WSL 終端指令被解讀兩次，照計畫修」核准計畫〔總覽板第 168 項〕；這一題「先記下、這次不擋」是継初代答，維護者看過說明後核准）。
 - 終端的 WSL 模式在 Windows 上如果選到執行器（Linux 容器）當 runner，`wsl …` 會被送進容器；容器裡沒有 `wsl`，WSL 模式等於不能用（2026-12-05 wsl-exec 調查時讀 `services/isolation/runners.py` 的選擇規則看到的，沒有實測）。
@@ -223,7 +223,7 @@
 - `GET /heartbeat/test` 2026-11-09 起要管理員；成功時的回應內容要再收斂（候選）。
 - （已過時，2026-11-16 更正）子代理拿不到專案：ADR-0309 起子代理派出時用對話綁定的專案算一次、寫進子代理的 ctx，檔案工具看得到。
 - （2026-11-17 已修，ADR-0318 PR 2：子代理跟著那段對話的停止一起停）同步派子代理（沒列 `mission_tools` 的 `dispatch_subagent`，以及 `dispatch_subagent_group`）時按停止：子代理照樣跑完、花額度，結果收不回；留給可視性第二批（停止與逾時）兩個一起改（ADR-0316 PR 2 補記）。
-- YOLO 的串接指令（`;`、`&&`、`|` 等）：執行器判 ALLOW 不跳核准卡，終端的 `classify_command` 升成 CONFIRM 走舊 ToukaUI 通道，網頁聊天裡等於被擋（原本就有；ADR-0316 只把說法改成照實寫）。候選：執行器與終端用同一個判斷，有人在場時跳聊天核准卡。
+- YOLO 的串接指令（`;`、`&&`、`|` 等）：執行器裡、有人在場（可放寬的一輪）的串接已經照跑（ADR-0371）。執行器以外的串接、嵌入（`$(…)`、反引號）、看不出要跑什麼的串接（指令字是變數、`eval`、heredoc 等）、拆不了的串接與子代理的串接仍是執行器判 ALLOW 不跳核准卡、終端的 `classify_command` 升成 CONFIRM 走舊 ToukaUI 通道，網頁聊天裡等於被擋（ADR-0316 只把說法改成照實寫）。候選：有人在場時這幾種改跳聊天核准卡。
 - 原生 `/v1/messages` 第一輪不清用戶端放在訊息上的快取斷點；system 有會變區塊（看板、舊摘要、沒連上的 MCP）時切成兩個斷點，用戶端帶兩個以上就超過 4 個、Anthropic 回 400（原本就有，ADR-0316 審查時發現）。候選：第一輪先把用戶端訊息斷點收斂到 1 個。
 - OpenAI 形狀的 system 內容是 list 時，`inject_openai_system` 的 `content += str` 會把字元一個個塞進 list，專案等說明會被默默丟掉（原本就有，以前是直接出錯；ADR-0316 審查時發現）。
 - 【推測】刪除靈魂的「不可刪」名單（`routers/souls.py` 的 `_UNDELETABLE_SOULS`）比對分大小寫；在不分大小寫的檔案系統（Windows 本機整合模式）上，`DELETE /v1/souls/debugagent` 可能刪到 DebugAgent 的資料夾（要 admin 密碼；原本就有，ADR-0287 審查時發現、範圍外）。

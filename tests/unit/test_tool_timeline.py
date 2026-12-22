@@ -235,7 +235,7 @@ def test_thirty_executed_steps_still_leave_room_for_blocked_ones() -> None:
 
 
 def test_the_oldest_finished_step_makes_room_not_a_running_or_waiting_one() -> None:
-    """停下時正在跑、在等核准的一定留著；丟掉的那一步後來又有結果也不會變回來（ADR-NNNN）."""
+    """停下時正在跑、在等核准的一定留著；丟掉的那一步後來又有結果也不會變回來（ADR-0372）."""
     waiting = tool_approval_request_event(exec_id="e", call_id="wait", tool="t", args_preview={},
                                           agent_id="A", risk="high", timeout_s=1)
     executed = [

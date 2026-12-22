@@ -464,7 +464,7 @@ export const MODEL_400_REQUEST = "E2E_MODEL_400 這則會失敗";
 export const MODEL_BAD_JSON_REQUEST = "E2E_MODEL_BAD_JSON 這則會失敗";
 export const MODEL_NO_REPLY_REQUEST = "E2E_MODEL_NO_REPLY 這則會失敗";
 export const MODEL_EMPTY_REPLY_REQUEST = "E2E_MODEL_EMPTY_REPLY 這則會失敗";
-// 假模型寫到輸出上限就停（finish_reason: length）：看畫面有沒有說後面沒寫完（ADR-NNNN）
+// 假模型寫到輸出上限就停（finish_reason: length）：看畫面有沒有說後面沒寫完（ADR-0372）
 export const MODEL_LENGTH_REQUEST = "E2E_MODEL_LENGTH 請寫很長";
 export const FAKE_CUT_REPLY = "假模型的回覆：寫到一半就";
 export const MODEL_HOLD_REQUEST = "E2E_MODEL_HOLD 等一下再回";

@@ -75,7 +75,7 @@ def test_retrigger_dispatches_loop_for_owner(auth_client, monkeypatch, mock_iden
     body = resp.json()
     assert body["status"] == "accepted"
     assert body["session_id"] == "sess-x"
-    # 迴圈是假的，一個脈衝都沒開始（ADR-NNNN；開始後才拿掉見 test_heartbeat_session_scope_security）
+    # 迴圈是假的，一個脈衝都沒開始（ADR-0372；開始後才拿掉見 test_heartbeat_session_scope_security）
     assert [r["session_id"] for r in autonomy_service.get_interrupted_runs()] == ["sess-x"]
 
 
@@ -304,7 +304,7 @@ def test_retrigger_hands_the_entry_generation_to_the_loop(auth_client, monkeypat
 
 
 def test_retrigger_says_so_when_a_reply_is_running(auth_client, monkeypatch, mock_identity):
-    """對話忙時脈衝只會略過：回 409，不說成功，「上次未完成」那筆留著可以再按（ADR-NNNN）。"""
+    """對話忙時脈衝只會略過：回 409，不說成功，「上次未完成」那筆留著可以再按（ADR-0372）。"""
     loop_spy = _arm(monkeypatch, mock_identity, dict(OWN_SESSION))
     monkeypatch.setattr(
         hb.stream_buffer_service, "is_busy",

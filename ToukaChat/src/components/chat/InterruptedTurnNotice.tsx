@@ -7,7 +7,7 @@ import type { AgentProgress, ToolStep } from '@/lib/tree_history';
 import type { SystemEnd } from '@/lib/chat/interruptedTurn';
 import { formatUsd } from '@/hooks/useProgress';
 
-/** 系統結束一輪的原因（ADR-NNNN）→ 標題；沒有原因（或不認得）就是 Touka 重開。 */
+/** 系統結束一輪的原因（ADR-0372）→ 標題；沒有原因（或不認得）就是 Touka 重開。 */
 const HEADING_KEYS = new Map<unknown, string>([
   ['turn_time_limit', 'chat.interrupted_turn.heading_time_limit'],
   ['turn_spend_cap', 'chat.interrupted_turn.heading_spend_cap'],
@@ -29,7 +29,7 @@ interface InterruptedTurnNoticeProps {
 }
 
 /**
- * 還沒做完就停下的那一輪——Touka 重開（ADR-0364）或系統結束（ADR-NNNN）：放在那則回覆上方，
+ * 還沒做完就停下的那一輪——Touka 重開（ADR-0364）或系統結束（ADR-0372）：放在那則回覆上方，
  * 寫明原因、列出結果不明的步驟，可以按「繼續」（ADR-0367）。不按也行，直接打字就照一般的下一則。
  */
 export function InterruptedTurnNotice({

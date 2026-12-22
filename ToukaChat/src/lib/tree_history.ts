@@ -32,9 +32,10 @@ export interface ToolStepApproval {
   execId?: string;                                  // approve/reject 端點的解算鍵；後端存的步驟（心跳、SNS、ADR-0319）沒有
   risk?: string;                                    // read_only | safe | dangerous
   timeout?: number;                                 // 逾時秒數（倒數顯示用）
+  waitsForOwner?: boolean;                          // 等到你回來、不倒數（C4）
   // 解算結果（含逾時自動拒；isolation_* 是核准沒算數的兩種隔離結果，approval_flow 的 verdict）
-  // lapsed：超過 1 小時沒有操作而收回（ADR-0366）
-  decision?: 'approved' | 'rejected' | 'cancelled' | 'timeout' | 'isolation_unacknowledged' | 'isolation_incomplete' | 'lapsed';
+  // lapsed：改用沒人在場的規則而收回（ADR-0366）；card_stale：等待期間情況變了而作廢（C4）
+  decision?: 'approved' | 'rejected' | 'cancelled' | 'timeout' | 'isolation_unacknowledged' | 'isolation_incomplete' | 'lapsed' | 'card_stale';
   reviewReason?: string;                            // Auto 審查員轉人的理由（ADR-0246）
   reviewCode?: ReviewCode;                          // 審查員分類碼：卡上第一句依它寫（ADR-0355）
   hookReason?: string;                              // 管理員設定的 hook 要人確認（可為空字串，ADR-0292）
@@ -70,7 +71,7 @@ export interface ToolStep {
   finishedAt?: number;
   durationMs?: number;
   blocked?: boolean;
-  /** 這一輪停下時（Touka 重開 ADR-0364、系統結束 ADR-NNNN）這一步正在跑：可能做了，也可能沒做。 */
+  /** 這一輪停下時（Touka 重開 ADR-0364、系統結束 ADR-0372）這一步正在跑：可能做了，也可能沒做。 */
   resultUnknown?: boolean;
   /** 這一輪停下時這一步還在等核准（同上）：核准卡隨著結束、沒有執行。 */
   notRun?: boolean;
@@ -142,7 +143,7 @@ export interface MessageNode {
   generationFailed?: boolean;
   /** ADR-0364：這一輪被 Touka 重開打斷，重開時由後端合併回來（同時有 generationFailed）；畫面在那則上方標示、可以按「繼續」（InterruptedTurnNotice，ADR-0367）。 */
   interrupted?: boolean;
-  /** ADR-NNNN：系統結束這一輪的原因（interruptedTurn.ts 的 SYSTEM_ENDS，同時有 interrupted）；Touka 重開打斷的沒有。 */
+  /** ADR-0372：系統結束這一輪的原因（interruptedTurn.ts 的 SYSTEM_ENDS，同時有 interrupted）；Touka 重開打斷的沒有。 */
   endedBy?: string;
   /** 後端存的步驟太多時，沒記下的步數。 */
   stepsDropped?: number;

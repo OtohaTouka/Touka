@@ -10,6 +10,19 @@ from typing import Final, Literal
 # Matches: ; | ` \n \r && || $(...) <(...) >(...)
 CHAIN_METACHAR_RE = re.compile(r"[;|`\n\r]|&&|\|\||[$][(]|[<>][(]")
 
+# C5 放寬時（ADR-0371：執行器裡、可放寬的一輪）仍要升級的：嵌入，與拆句器和 bash 可能拆得不同、
+# 後面那一句就看不到的寫法
+RELAXED_ESCALATION_RE = re.compile(
+    r"`|[$][(]|[<>][(]"  # 嵌入
+    r"|[^\S \t\n]"  # \r、U+00A0 這類 bash 不當空白的
+    r"|(?<!<)<<(?!<)"  # heredoc：內文的引號會蓋住後面的句子
+    r"|[$]\{[^{}\"'\\]*[{\"'\\]"  # ${x:-"'"}：大括號裡的引號
+    r"|\\\\\n|(?m:^[^\n#]*#[^\n]*\\$)"  # 換行前是兩個反斜線、註解以反斜線結尾：都不接下一行
+)
+_DOLLAR_QUOTE_RE = re.compile(  # 引號外的 $'…'、$"…"（引號、跳脫、註解先吃掉；'foo$' 不算）
+    r"\\.|'[^']*'?|\"(?:[^\"\\]|\\.)*\"?|(?<![^\s;&|()])#[^\n]*|([$]['\"])", re.DOTALL
+)
+
 # 指令政策的合法執行結果；其餘（DENY、未知值）一律視為拒絕（fail-closed）。
 RUNNABLE_STRATEGIES = frozenset({"ALLOW", "CONFIRM"})
 _WINDOWS_SHELLS = frozenset({"powershell", "wsl"})  # Windows 上 execute_command 的 env
@@ -24,7 +37,9 @@ _DYNAMIC_SHELL_PATTERNS: Final[tuple[tuple[DynamicShellKind, str], ...]] = (
     (
         "eval",
         r"(?:^|[\s;&|(])(?:eval|invoke-expression|iex)(?=$|[\s;&|)])"
-        r"|\b(?:powershell|pwsh)(?:\.exe)?\b.*?\s[-/]{1,2}e(?:c|n[a-z]*)?(?=$|\s)",
+        # 只往後看到下一個 pwsh 為止：認得的一樣多，一長串 pwsh 不會變平方時間
+        r"|\b(?:powershell|pwsh)(?:\.exe)?\b(?:(?!\b(?:powershell|pwsh)\b).)*?"
+        r"\s[-/]{1,2}e(?:c|n[a-z]*)?(?=$|\s)",
     ),
     ("substitution", r"`|\$\(|[<>]\("),  # 反引號、$(cmd)、程序替換 <(cmd) >(cmd)
     ("variable", r"\$[\w{?$@*#!]|%\w+%"),  # $VAR ${VAR} $env:X $? $@ …、cmd 的 %VAR%
@@ -61,6 +76,15 @@ def has_chaining_metacharacters(command: str) -> bool:
     that the policy would auto-approve is a prompt-injection red flag.
     """
     return bool(CHAIN_METACHAR_RE.search(command))
+
+
+def has_embedded_commands(command: str) -> bool:
+    """C5 放寬時仍要升級的寫法：``$(…)``、反引號、``<(``、``>(``、heredoc 與 bash 可能拆得不同的.
+
+    串接（``; | && ||``、換行）不算。
+    """
+    dollar_quoted = any(m[1] for m in _DOLLAR_QUOTE_RE.finditer(command))
+    return dollar_quoted or bool(RELAXED_ESCALATION_RE.search(command))
 
 
 def dynamic_shell_kind(command: str) -> DynamicShellKind | None:

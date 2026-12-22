@@ -23,7 +23,7 @@
   ``blocked``（沒有執行）。被擋下的步驟有自己的上限 ``MAX_BLOCKED_STEPS``，不占執行過的
   ``MAX_STORED_STEPS``；已經因為上限丟掉的步驟，結果來了也不再建。
 
-系統結束這一輪的原因（``generation_failure`` 帶固定代碼，ADR-NNNN）存在 ``endedBy``。
+系統結束這一輪的原因（``generation_failure`` 帶固定代碼，ADR-0372）存在 ``endedBy``。
 
 畫面上的小提示（``turn_notice``，ADR-0322 PR 2b）也在這裡收：存在同一個節點的 ``notices``
 （種類與參數，每則有上限）；看到中斷的小提示就標 ``generationStopped``（心跳、SNS 這類

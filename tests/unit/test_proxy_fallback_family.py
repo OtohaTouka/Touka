@@ -113,7 +113,7 @@ async def test_cross_family_fallback_is_off(monkeypatch, dispatch, caplog, prima
 async def test_a_stopped_request_is_not_retried_on_another_model(
     monkeypatch, dispatch, caplog, code
 ):
-    """按了停止（ADR-0292）、失去存取（ADR-NNNN）不是模型失敗：不換模型再試、不記成模型失敗。"""
+    """按了停止（ADR-0292）、失去存取（ADR-0372）不是模型失敗：不換模型再試、不記成模型失敗。"""
     dispatch.side_effect = [ToukaException(code), "fallback-response"]
     caplog.set_level(logging.INFO, logger=proxy_service.logger.name)
     with pytest.raises(ToukaException) as raised:

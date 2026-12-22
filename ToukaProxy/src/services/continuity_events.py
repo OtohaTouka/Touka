@@ -93,7 +93,7 @@ HeartbeatEnd = Literal[
 ]
 # 心跳在入口被擋的原因（固定列舉，ADR-0318）：沒設大腦、擁有者登入過期
 # no_model、quota、budget：寫初始提示之前先檢查（ADR-0323）
-# busy：這段對話有一輪正在跑，這次不寫進去（ADR-NNNN）；全部脈衝都因此略過時結束原因也是它
+# busy：這段對話有一輪正在跑，這次不寫進去（ADR-0372）；全部脈衝都因此略過時結束原因也是它
 HeartbeatSkip = Literal["no_brain", "no_model", "quota", "budget", "owner_login_expired", "busy"]
 # 無痕、子代理、派工：不記
 _SKIP_FLAGS = ("incognito", "subagent_run", "dispatch_run")

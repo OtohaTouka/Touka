@@ -1091,6 +1091,15 @@
       "turn_cap_enable_label": "啟用一輪的花費上限",
       "turn_cap_limit_label": "一輪最多花（USD）"
     },
+    "relaxations": {
+      "title": "少按卡",
+      "description": "這幾項讓你少按幾次核准卡；只有人類管理員能改。讀金鑰檔、推送這些照舊只有你能按。",
+      "save_button": "儲存開關",
+      "card_waits_for_owner": "核准卡等你回來",
+      "card_waits_for_owner_help": "關掉後，新的核准卡 3 分鐘沒人按就自動拒絕。",
+      "readonly_commands": "只看不改的指令直接跑，YOLO 的串接指令照跑",
+      "readonly_commands_help": "關掉後，Auto 的 ls、cat 這類指令照舊先送審查員，YOLO 用 && 或 ; 串起來的指令照舊不會自己跑。"
+    },
     "auto_reviewer": {
       "title": "Auto 審查員",
       "description": "Auto 模式下，代理人要跑指令或用高風險工具前，先交給這個模型判斷是否符合你的要求。",
@@ -1696,6 +1705,10 @@
           "no_approval_channel": "沒有人能核准",
           "legacy_unisolated": "沒有隔離，舊通道不能問"
         },
+        "auto_allows_by_code": "不用問就跑",
+        "auto_allow": {
+          "readonly_command": "只看不改的指令（沒問審查員）"
+        },
         "grants_by_code": "授權清單的變動",
         "grant": {
           "grant_created": "記下一筆",
@@ -1715,7 +1728,8 @@
           "card_unshowable": "畫不出來",
           "isolation_unacknowledged": "沒確認隔離",
           "isolation_incomplete": "隔離不完整",
-          "lapsed": "沒操作而收回",
+          "lapsed": "沒人在場而收回",
+          "card_stale": "情況變了而作廢",
           "abandoned": "中途放棄",
           "other": "其他"
         },
@@ -1825,8 +1839,9 @@
     },
     "presence": {
       "warning": "再 {{minutes}} 分鐘沒操作，就停止跑指令。",
-      "lapsed": "超過 1 小時沒有操作，已改用沒人在場的規則。",
+      "lapsed": "已改用沒人在場的規則（你先離開了，或超過 1 小時沒有操作）。",
       "still_here": "我還在",
+      "leave": "我先離開",
       "failed": "沒能送出，請再按一次。"
     },
     "turn_notice": {
@@ -1849,9 +1864,9 @@
       "honesty_warning": "誠實度警報：提到了過去或檔案內容，卻沒有實際查閱。",
       "review_grant_created": "審查員記下了以後不用再問的事：{{scope}}",
       "review_grant_revoked": "審查員取消了一筆授權：{{scope}}",
-      "presence_lapsed": "超過 1 小時沒有操作，改用沒人在場的規則：要人核准的動作不跳卡，直接不做。",
+      "presence_lapsed": "改用沒人在場的規則（你先離開了，或超過 1 小時沒有操作）：要人核准的動作不跳卡，直接不做。",
       "presence_restored": "你回來了，恢復有人在場的規則。",
-      "presence_rounds_exhausted": "超過 1 小時沒有操作，沒人在場的 {{rounds}} 輪已用完，進行最後總結。",
+      "presence_rounds_exhausted": "改用沒人在場的規則後，沒人在場的 {{rounds}} 輪已用完，進行最後總結。",
       "context_trimmed": "已清掉較早的 {{count}} 個工具結果，騰出空間讓這一輪繼續做。",
       "context_compacted": "較早的內容已整理（約 {{before_k}}K→{{after_k}}K token）",
       "context_compaction_stuck": "整理過較早的內容仍然放不下，這一輪先停在這裡。",
@@ -2021,6 +2036,7 @@
       "approve": "批准",
       "reject": "拒絕",
       "countdown": "{{seconds}} 秒後自動拒絕",
+      "waits_for_you": "會等你回來：你按停止、這一輪結束，或你先離開、超過 1 小時沒有操作才收回",
       "hook_ask": "管理員設定的 hook 要你確認這個動作。",
       "hook_reason": "管理員設定的 hook 要你確認：{{reason}}",
       "human_only": "只有你能核准",
@@ -2040,7 +2056,8 @@
         "timeout": "逾時，已自動拒絕",
         "isolation_unacknowledged": "沒有核准：核准時沒有確認卡上的隔離標示",
         "isolation_incomplete": "不能核准：會未隔離執行，而卡上看不到完整的執行內容",
-        "lapsed": "超過 1 小時沒有操作，已收回，沒有執行"
+        "lapsed": "改用沒人在場的規則，已收回，沒有執行",
+        "card_stale": "等待期間情況變了，卡片作廢，沒有執行"
       },
       "isolation": {
         "degraded_title": "隔離降級",

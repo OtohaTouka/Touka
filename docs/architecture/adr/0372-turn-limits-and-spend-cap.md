@@ -1,7 +1,6 @@
-# ADR-NNNN：還在做的一輪沒有 1 小時牆、系統結束寫出原因、一輪的花費上限
+# ADR-0372：還在做的一輪沒有 1 小時牆、系統結束寫出原因、一輪的花費上限
 
 - 狀態：✅ 已實作（第二批 B1b；接在 A2〔ADR-0367〕、A4〔ADR-0368〕、B4〔ADR-0369〕之後）
-- 編號：commit 時配給，NNNN 是佔位
 - 日期：2026-12-23
 - 決策者：維護者（總覽板第 290 項「全部照建議」核准第二批計畫第 6 版）；細節與兩項追加（決定 8、9）由主代理定案
 - 修訂：[ADR-0081](0081-resumable-stream-cursor-buffer.md)（孤兒保險改成看工作還在不在、保活行不存、位元組上限、終態在存檔後送）；[ADR-0231](0231-session-persistence-outcomes-and-revisions.md)、[ADR-0364](0364-turn-checkpoints.md)（對話在別處被改過而基底還在時再存一次；系統結束改回 saved、插話保留）；[ADR-0248](0248-model-layer-stage-3b.md) D3（一次模型回應最長 1,800 秒）；[ADR-0254](0254-iso-c1-small-fixes-and-execution-gaps.md)（純文字截斷有提示）；[ADR-0146](0146-tool-round-budget.md)（一輪花費上限和工具輪並列，停下時不做最後總結）；[ADR-0244](0244-model-layer-stage-1b.md)（旁路呼叫同時記進這一輪）；[ADR-0319](0319-tool-records-carried-into-next-turn.md)（步驟滿了留最近的、停下的那則先寫最後 6 步）；[ADR-0322](0322-who-said-it-and-which-conversation.md)（小提示滿了時整回合的種類都進得去）；[ADR-0366](0366-presence-lapse.md)（牆已拆，降級看得到效果）；[ADR-0367](0367-continue-interrupted-turn.md)（`endedBy`；心跳停下的那則也能「繼續」，沒有主人的對話看靈魂是誰的）；[ADR-0323](0323-group-heartbeat-home-tool-results.md)（心跳遇到對話忙時略過）；[ADR-0363](0363-soul-basic-tools.md) 第 2 節（失去存取時連正在跑的那一輪也停）

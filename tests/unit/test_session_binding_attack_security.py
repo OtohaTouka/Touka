@@ -230,7 +230,7 @@ async def test_a_channel_that_does_not_exist_yet_cannot_be_taken(
     monkeypatch: pytest.MonkeyPatch, sandbox_db: Any, fresh_buffer: StreamBufferService,
     kind: str | None,
 ) -> None:
-    """心跳頻道的編號算得出來：還沒建立時拿它開一輪，不能讓那個靈魂的心跳一直被略過（ADR-NNNN）."""
+    """心跳頻道的編號算得出來：還沒建立時拿它開一輪，不能讓那個靈魂的心跳一直被略過（ADR-0372）."""
     room = ["x"] if kind == "sns" else []
     sid = channel_session_id(kind, "Victim", *room) if kind else "new-one"
     assert REPLY in await _plain_stream(monkeypatch, sid)  # 回覆照給，只是不佔編號

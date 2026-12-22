@@ -150,7 +150,7 @@ describe('steps that never ran (chat-readability A2)', () => {
   });
 });
 
-describe('a turn that stopped halfway (ADR-NNNN)', () => {
+describe('a turn that stopped halfway (ADR-0372)', () => {
   const steps = Array.from({ length: 8 }, (_, i) => ({ id: `c${i + 1}`, tool: `t${i + 1}`, args: {}, status: 'success', result: 'ok' }))
     .map((step, i) => (i === 7 ? { ...step, status: 'running', result: undefined, resultUnknown: true } : step));
 

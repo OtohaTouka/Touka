@@ -1,5 +1,5 @@
 {
-  "_comment": "前後端共用：一輪還沒做完就停下時（到了上限 ADR-NNNN、Touka 重開 ADR-0364），每個步驟變成什麼樣子。vitest 用 markTurnEnded，pytest 用 interrupted_node_fields；整個步驟要一模一樣。",
+  "_comment": "前後端共用：一輪還沒做完就停下時（到了上限 ADR-0372、Touka 重開 ADR-0364），每個步驟變成什麼樣子。vitest 用 markTurnEnded，pytest 用 interrupted_node_fields；整個步驟要一模一樣。",
   "cases": [
     {
       "name": "running",

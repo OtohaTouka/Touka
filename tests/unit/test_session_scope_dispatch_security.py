@@ -295,7 +295,7 @@ async def ask_ui(who, *, sid="chat", mode="incognito"):
 
 @pytest.mark.parametrize("who", [STRANGER, B], ids=["person", "another_soul"])
 async def test_incognito_cannot_sit_on_somebody_elses_conversation(who):
-    """無痕不存檔，但會佔住那個編號：主人自己送訊息會被擋最久 12 小時（ADR-NNNN）.
+    """無痕不存檔，但會佔住那個編號：主人自己送訊息會被擋最久 12 小時（ADR-0372）.
 
     回的和一般模式完全一樣（同一個代碼、不帶別的內容），沒有多透露什麼.
     """

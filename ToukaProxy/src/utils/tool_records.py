@@ -93,7 +93,8 @@ _NOT_RUN = {
     "timeout": "沒有執行（核准逾時）",
     "isolation_unacknowledged": "沒有執行（隔離條件不符）",
     "isolation_incomplete": "沒有執行（隔離條件不符）",
-    "lapsed": "沒有執行（超過 1 小時沒有操作）",
+    "lapsed": "沒有執行（改用沒人在場的規則而收回）",
+    "card_stale": "沒有執行（等待期間情況變了，卡片作廢）",
 }
 _UNFINISHED = "沒有結果（這一輪先結束了）"
 # 這一輪停下時正在跑的步驟、還在等核准的步驟（ADR-0364）

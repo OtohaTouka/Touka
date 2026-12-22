@@ -6022,20 +6022,13 @@
       }
     },
     "ToukaProxy/src/tools/terminal.py": {
-      "_has_chaining_metacharacters": {
-        "parameters": [
-          "command"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
       "_classify_command_strategy": {
         "parameters": [
           "command",
           "identity",
           "auth_level",
-          "isolation"
+          "isolation",
+          "relaxation"
         ],
         "kwargs": null,
         "reads": [],
@@ -6272,6 +6265,17 @@
             "time_limit"
           ]
         ],
+        "dynamic": []
+      },
+      "_policy_refusal": {
+        "parameters": [
+          "command",
+          "ctx",
+          "now",
+          "strategy"
+        ],
+        "kwargs": null,
+        "reads": [],
         "dynamic": []
       },
       "execute_command": {

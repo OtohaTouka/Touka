@@ -92,13 +92,15 @@ def test_record_never_raises_when_submit_fails(
         service.record_review("execute_command", "model", "allow")
         service.record_card(TAG, "execute_command", "approved")
         service.record_block("execute_command", "yolo_chained", skip=False)
-    assert caplog.text.count("not recorded") == 3
+        service.record_auto_allow("execute_command", "readonly_command", skip=False)
+    assert caplog.text.count("not recorded") == 4
 
 
 def test_record_never_raises_on_odd_input(service: ApprovalStatsService) -> None:
     service.record_review(object(), object(), object())
     service.record_card(TAG, object(), "approved")
     service.record_block(object(), "yolo_chained", skip=False)
+    service.record_auto_allow(object(), "readonly_command", skip=False)
     _drain()
 
 
@@ -257,3 +259,13 @@ def test_skip_for_unreadable_ctx_is_skipped(ctx: object) -> None:
 def test_not_counted_comes_from_the_response_model() -> None:
     """不算在內的審批面只有一份來源：回應模型的 Literal."""
     assert get_args(NotCountedSurface) == NOT_COUNTED
+
+
+async def test_records_auto_allows_and_skips_incognito(service: ApprovalStatsService) -> None:
+    """沒問審查員就放行的一次（ADR-0371）；無痕不記."""
+    service.record_auto_allow("execute_command", "readonly_command", skip=False)
+    service.record_auto_allow("execute_command", "readonly_command", skip=True)
+    _drain()
+    summary = await service.summary(7)
+    assert summary["auto_allows_by_code"] == [{"code": "readonly_command", "count": 1}]
+    assert summary["cards_total"] == 0

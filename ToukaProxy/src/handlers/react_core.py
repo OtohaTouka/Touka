@@ -131,7 +131,7 @@ _REFUSAL_NOTICE = "⚠️ 模型拒絕回答。"
 _INTERRUPTED_NOTICE = "⏹️ 已由使用者中斷。"
 # 「在場」降級與恢復（ADR-0366）：給擴充顯示的那一行，網頁照種類翻譯
 _PRESENCE_NOTICES = {
-    NOTICE_PRESENCE_LAPSED: "⏸️ 超過 1 小時沒有操作，改用沒人在場的規則。",
+    NOTICE_PRESENCE_LAPSED: "⏸️ 改用沒人在場的規則（你先離開了，或超過 1 小時沒有操作）。",
     NOTICE_PRESENCE_RESTORED: "▶️ 你回來了，恢復有人在場的規則。",
 }
 # SNS 頻道裡是外人：不帶廠商名稱、狀態碼與原文，想知道原因看 hook 或本機紀錄
@@ -169,7 +169,7 @@ def _cancel_turn_bound_tools(
 ) -> None:
     """收掉綁在這一輪的呼叫；子代理的迴圈被收掉時，它的工具全部一起停（ADR-0318）.
 
-    系統結束這一輪時（ADR-NNNN）前景指令也收掉：使用者馬上能按「繼續」，兩次會同時改同一個資料夾。
+    系統結束這一輪時（ADR-0372）前景指令也收掉：使用者馬上能按「繼續」，兩次會同時改同一個資料夾。
     背景指令有自己的 task、照跑；git 寫入不從中間殺（會留下 ``index.lock``），它在下一步之前自己停。
     """
     everything = bool(context.get("subagent_run"))
@@ -337,7 +337,7 @@ class _Room:
     def send(self) -> AsyncGenerator[Any]:
         """送出這一步；不送的時候回一個沒送出的失敗（不記用量）.
 
-        這一輪花到上限（ADR-NNNN）；或整理過仍降不下來，當成內容太長（ADR-0369）。
+        這一輪花到上限（ADR-0372）；或整理過仍降不下來，當成內容太長（ADR-0369）。
         """
         if turn_spend(self.context).reached():
             return _single(_unsent(SPEND_CAP_ROUND))
@@ -467,7 +467,7 @@ async def _recover(
 
 
 def _spend_lines(context: dict[str, Any]) -> list[str]:
-    """這一輪到目前花了多少（ADR-NNNN）；只給網頁."""
+    """這一輪到目前花了多少（ADR-0372）；只給網頁."""
     if context.get("ui_authorized") is not True:
         return []
     spend = turn_spend(context)
@@ -552,7 +552,7 @@ class _RunUsage:
     """整次 run 的用量帳（ADR-0244）：四欄逐輪加總＋最後一輪的總輸入（context 佔用）。
 
     ``long_totals``＝落在長提示檔那幾輪的加總（r55）：整次金額每輪照自己的檔位算再相加。
-    ``spend``＝這一輪的帳（ADR-NNNN）：主迴圈每一步只從這裡記進去一次。
+    ``spend``＝這一輪的帳（ADR-0372）：主迴圈每一步只從這裡記進去一次。
     """
 
     model: str | None = None
@@ -625,7 +625,7 @@ def _round_budget(
         return lines, reason
     if not rhythm_service.consume_round(request_id, lapse_cap=lapse_cap):
         if lapse_cap is not None and rhythm_service.lapse_used(request_id) >= lapse_cap:
-            reason = f"超過 1 小時沒有操作，沒人在場的 {lapse_cap} 輪已用完"
+            reason = f"改用沒人在場的規則後，沒人在場的 {lapse_cap} 輪已用完"
             kind, rounds = NOTICE_PRESENCE_ROUNDS_EXHAUSTED, lapse_cap
         else:
             rounds = rhythm_service.get_total_rounds(request_id)

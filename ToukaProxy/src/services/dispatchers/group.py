@@ -122,7 +122,7 @@ async def dispatch_group_stream(
     context: PipelineContext,
 ) -> AsyncGenerator[str]:
     """Multi-agent group chat dispatcher (members are souls only, ADR-0245)."""
-    turn_spend(context)  # 先開帳：成員複製 ctx 時共用同一本（ADR-NNNN）
+    turn_spend(context)  # 先開帳：成員複製 ctx 時共用同一本（ADR-0372）
     registry_path = get_config_dir() / "agents_registry.json"
     data = resource_manager.read_json(str(registry_path))
     registry = data if data else {}  # fallback: empty registry (no agents configured)
@@ -284,7 +284,7 @@ async def dispatch_group_stream(
         )
         sns = bool(context.get("sns_source"))
 
-        # 這一輪被系統結束時外面關掉的是這一層：成員的生成也要馬上關（ADR-NNNN）
+        # 這一輪被系統結束時外面關掉的是這一層：成員的生成也要馬上關（ADR-0372）
         async with contextlib.aclosing(stream_gen):
             async for chunk in stream_gen:
                 if chunk.strip() == "data: [DONE]":
@@ -335,7 +335,7 @@ async def dispatch_group_stream(
             note_group_member_spoke(context, target_identity)
 
         # 這位成員問的問題沒等到回答，或這一輪花到上限：整輪停下，下一位成員不再呼叫模型
-        #（ADR-0308、ADR-NNNN）
+        #（ADR-0308、ADR-0372）
         if nested_ctx.get(UNANSWERED_KEY) or nested_ctx.get("model_error_type") == TURN_SPEND_CAP:
             record_working_brain(target_identity, brain_model)  # 這位的模型呼叫是成功的
             break

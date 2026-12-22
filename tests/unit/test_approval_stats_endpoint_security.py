@@ -82,10 +82,12 @@ def test_admin_sees_why_cards_were_human_only_and_blocks(service, as_identity, c
     human_only = CardStatsTag(reason="human_only", surface="tool", skip=False, detail="variable")
     service.record_card(human_only, "execute_command", "rejected")
     service.record_block("execute_command", "yolo_chained", skip=False)
+    service.record_auto_allow("execute_command", "readonly_command", skip=False)
     _drain()
     body = client.get("/v1/stats/approvals").json()
     assert body["by_human_only_detail"] == [{"code": "variable", "count": 1}]
     assert body["blocks_by_code"] == [{"code": "yolo_chained", "count": 1}]
+    assert body["auto_allows_by_code"] == [{"code": "readonly_command", "count": 1}]
     assert body["cards_total"] == 1
 
 

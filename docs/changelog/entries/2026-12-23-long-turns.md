@@ -13,4 +13,4 @@
 - 心跳遇到對話正在回覆時會略過那一次，不再讓那則回覆存不進去；這時按「重新觸發」會說明對話正在回覆，不會假裝成功；重跑真的開始之前，「上次沒做完的事」裡那一筆會留著（重新整理後看得到）。
 - 心跳自己建的家裡，花到上限停下的那則也可以按「繼續」。
 
-參考：[ADR-NNNN](../../architecture/adr/NNNN-turn-limits-and-spend-cap.md)
+參考：[ADR-0372](../../architecture/adr/0372-turn-limits-and-spend-cap.md)

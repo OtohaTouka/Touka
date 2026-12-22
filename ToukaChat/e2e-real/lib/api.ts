@@ -1,5 +1,5 @@
 import path from "node:path";
-import type { ApprovalStatsResponse, McpServerStatus, SessionActivity } from "@/lib/types";
+import type { ApprovalStatsResponse, AutonomyConfig, McpServerStatus, SessionActivity } from "@/lib/types";
 import {
   API_ORIGIN,
   ENV_EMAIL,
@@ -150,7 +150,7 @@ export async function hooksEnabled(token: string): Promise<boolean> {
   return body.config.enabled;
 }
 
-/** 一輪的花費上限（ADR-NNNN）：整份設定讀回來只換這一段。 */
+/** 一輪的花費上限（ADR-0372）：整份設定讀回來只換這一段。 */
 export async function setTurnCap(token: string, cap: { enabled: boolean; max_cost_usd: number }): Promise<void> {
   const current = await call<object>("GET", "/v1/autonomy", token);
   await call("POST", "/v1/autonomy", token, { ...current, turn_cap: cap });
@@ -181,6 +181,11 @@ export async function awakenSoulOf(agentId: string, options: { pulseCount?: numb
     init_prompt: options.initPrompt ?? "實際驗證：心跳",
     ...(options.sessionId ? { session_id: options.sessionId } : {}),
   });
+}
+
+/** 自主行為設定（生效中的值，ADR-0370）。 */
+export function autonomyConfig(token: string): Promise<AutonomyConfig> {
+  return call("GET", "/v1/autonomy", token);
 }
 
 /** 核准卡統計（ADR-0355，只給人類管理員）。 */

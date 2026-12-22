@@ -88,8 +88,8 @@ _SUBAGENT_DENIALS = {
         "the turn that dispatched you has ended, so no more commands run for you."
     ),
     PARENT_PRESENCE_LAPSED: (
-        "nobody has done anything in the conversation that dispatched you for over an hour, so "
-        "no more commands run for you until they do."
+        "the user stepped away from the conversation that dispatched you, or has not done anything "
+        "there for over an hour, so no more commands run for you until they do."
     ),
     SUBAGENT_COMMANDS_NEED_EXECUTOR: (
         "sub-agent commands only run in the isolated executor, and it is not available now."

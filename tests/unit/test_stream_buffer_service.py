@@ -415,7 +415,7 @@ async def test_sweep_reaps_orphan_active_stream(svc, monkeypatch):
 
 
 # --------------------------------------------------------------------------- #
-# 還在做的一輪沒有 1 小時牆；系統結束先給原因、存好才送終態（ADR-NNNN）
+# 還在做的一輪沒有 1 小時牆；系統結束先給原因、存好才送終態（ADR-0372）
 # --------------------------------------------------------------------------- #
 
 HOUR = 3600
@@ -660,7 +660,7 @@ async def test_the_presence_frame_leaves_room_for_the_ending(svc, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_incognito_does_not_count_when_only_saved_turns_matter(svc):
-    """心跳要問的是「有沒有會存檔的一輪」：無痕的沒有會被移走的基底（ADR-NNNN）."""
+    """心跳要問的是「有沒有會存檔的一輪」：無痕的沒有會被移走的基底（ADR-0372）."""
     await svc.create("ui", identity=OWNER, admission=_ui_admission(incognito=True))
     await svc.create("ide", incognito=True)
     with svc.pending_request("waiting", OWNER, incognito=True):
@@ -682,7 +682,7 @@ def test_the_limits_are_pinned():
 
 
 # --------------------------------------------------------------------------- #
-# 停用、刪除、登出所有地方、改密碼：停掉那個人自己開的輪（ADR-NNNN）
+# 停用、刪除、登出所有地方、改密碼：停掉那個人自己開的輪（ADR-0372）
 # --------------------------------------------------------------------------- #
 
 

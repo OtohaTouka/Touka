@@ -10,7 +10,7 @@
   - 死碼清單只有多出來才紅。只有測試在用的新函式、先加函式下個 PR 才接上、搬動或拿掉檔案（可能一次多好幾筆）都會紅：接上，或 `python scripts/lint_ratchet.py vulture --update` 並在 PR 說明逐項列出。`--update` 也會收下新增項目，`# noqa` 和白名單也能藏項目，靠審查看。
   - 合約清單要完全相等，後端改 schema 名時常常要一起重拍（`npm run guard:api -- --update`）。
   - 這兩道都可能和同時進行的 PR 撞：各自綠、合起來紅時 dev 會紅，合併前先把 dev 合進來重跑 CI。
-  - 清死碼時先看名字和安全有關的：`is_safe_outbound_url`、`verify_secret_strength`、`create_mission_token`、`validate_mission_token`、`revoke_mission_token`、`_has_chaining_metacharacters` 在清單裡，產品程式查不到呼叫端，沒有查過是不是漏接。
+  - 清死碼時先看名字和安全有關的：`is_safe_outbound_url`、`verify_secret_strength`、`create_mission_token`、`validate_mission_token`、`revoke_mission_token` 在清單裡，產品程式查不到呼叫端，沒有查過是不是漏接。
 - **函式複雜度上限 15（2026-11-24，ADR-0331）**：超過 15 的 36 個函式凍結在 `tests/lint/complexity_baseline.json`，沒有清理期限（第 3 步拆核准段與融合之後再拆）。
   - 改到這些函式、或碰到剛好 15（13 個）、14（11 個）的函式時，推送前先跑 `python scripts/lint_ratchet.py complexity`：CI 要等到完整測試那一份跑完才會紅。
   - 變複雜要拆到模組或方法層；拆成巢狀函式外層反而多 1。變簡單、改名或搬檔才跑 `--update`，改名或搬檔在 PR 說明逐項列出。

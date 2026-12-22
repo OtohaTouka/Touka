@@ -1,7 +1,7 @@
 # ADR-0363：靈魂的基本工具做得到、做得準（第一批）
 
 - 狀態：🚧 實作中（PR 1 改檔與搜尋、PR 2a 指令可以跑久、PR 2b 看得到背景指令、PR 3a 看得到圖、PR 3b 讀 PDF 與 notebook、PR 4 自動讀專案規則、PR 5 抓網頁、PR 6 輸入框的 `@檔案`、PR 7 思考強度）
-- Amended by [ADR-NNNN](NNNN-turn-limits-and-spend-cap.md)：第 2 節叫停失去存取的人的指令時，他自己正在跑的那一輪也停下並存檔；「一則回覆超過 1 小時會被清掉」的已知限制解除（改成 12 小時，停下前存好）。
+- Amended by [ADR-0372](0372-turn-limits-and-spend-cap.md)：第 2 節叫停失去存取的人的指令時，他自己正在跑的那一輪也停下並存檔；「一則回覆超過 1 小時會被清掉」的已知限制解除（改成 12 小時，停下前存好）。
 - 日期：2026-12-20
 - 決策者：維護者（總覽板第 275 項定標準與順序、第 278 項核准第一批計畫）
 - 相關：修訂 [ADR-0119](0119-unified-tool-interface-redesign.md)（檔案動詞）；[ADR-0292](0292-hooks.md)、[ADR-0293](0293-agent-folders-no-follow.md)（不跟隨連結，決定不變）；[ADR-0255](0255-personal-drive-catalog.md)（系統資料夾拒寫，多兩個動作）

@@ -124,7 +124,7 @@ def _refuse_if_stopped(context: dict[str, Any]) -> None:
 
 
 def _turn_scopes(context: dict[str, Any]) -> frozenset[str]:
-    """這一輪屬於誰：真正開它的人與做事的靈魂（群聊的成員不看）；失去存取時照它停（ADR-NNNN）."""
+    """這一輪屬於誰：真正開它的人與做事的靈魂（群聊的成員不看）；失去存取時照它停（ADR-0372）."""
     person, soul = context.get("human_principal_id"), context.get("identity")
     scopes = {user_scope(person)} if person else set()
     if isinstance(soul, AgentIdentity) and (context.get("is_toukasoul") or not soul.is_human):
@@ -217,7 +217,7 @@ async def _persist_ui_assistant_turn(
 async def _save_turn(
     turn: _UiTurn, snapshot: SessionSnapshot, content: str, node_fields: dict[str, Any]
 ) -> SaveResult:
-    """存這一輪；進行中對話在別處改過（標題、模式）時接在最新的存檔上再存一次（ADR-NNNN）.
+    """存這一輪；進行中對話在別處改過（標題、模式）時接在最新的存檔上再存一次（ADR-0372）.
 
     擁有者、靈魂、範圍都沒變，目前位置還是那則、或那則後面只是多了別處寫進來的訊息（SNS 在家
     模式）才再存，只再試一次。存進去了仍回原本的「被拒」：開著的分頁拿到 saved 會用整份對話蓋
@@ -288,7 +288,7 @@ async def _pump_ui_stream(
 
     生成失敗由後端存失敗那則（ADR-0364 修訂 ADR-0231 決定 2、6）；``checkpoint``：這一輪的
     存檔點，工具邊界與每 30 秒寫一次，關機被取消時留著、重開時合併。系統結束（滿 12 小時、緩衝滿、
-    本人失去存取，ADR-NNNN）先關掉生成，再和失敗走同一個收尾：存好才送終態。
+    本人失去存取，ADR-0372）先關掉生成，再和失敗走同一個收尾：存好才送終態。
     ``turn_files``：回合卡片（ADR-0341 PR 3），生成前拍快照；正常結束與出錯時送卡片，按停止不送。
     """
     turn = _UiTurn(session_id, stream_id, model_name, requester, admission, execution, checkpoint)
@@ -558,7 +558,7 @@ async def _legacy_write_authorized(context: dict[str, Any], session_id: str) -> 
 
     靈魂對話沿用 SoulLayer 的綁定判定；一般模型對話照 session 存取規則。既有 session
     且呼叫者不能存取 → False（不建 buffer、不寫回、改走一般串流）；新 session（尚未建立）
-    → True，但內部頻道（``touka.``）的編號算得出來，先佔住會讓那個靈魂的心跳一直略過（ADR-NNNN）。
+    → True，但內部頻道（``touka.``）的編號算得出來，先佔住會讓那個靈魂的心跳一直略過（ADR-0372）。
     """
     if context.get("is_toukasoul"):
         return context.get("session_bound") is True

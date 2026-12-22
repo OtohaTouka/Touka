@@ -79,6 +79,23 @@ describe('AutonomyBudget cost cap (ADR-0094)', () => {
   });
 });
 
+describe('AutonomyBudget save (ADR-0371)', () => {
+  it('never sends the relaxation switches: an old tab would turn them back on', () => {
+    const save = vi.fn().mockResolvedValue(true);
+    const current = makeConfig();
+    render(
+      <AutonomyBudget
+        autonomyConfig={{ ...current, relaxations: { card_waits_for_owner: true, readonly_commands: true } }}
+        setAutonomyConfig={vi.fn()}
+        isSavingAutonomy={false}
+        saveAutonomy={save}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'settings.autonomy_budget.save_button' }));
+    expect(save).toHaveBeenCalledWith(current);
+  });
+});
+
 describe('AutonomyBudget 工具輪保險絲（ADR-0146）', () => {
   it('max_tool_rounds=0 顯示「不限」；拉動滑桿只寫 nested 新鍵', () => {
     const setAutonomyConfig = vi.fn();
@@ -101,7 +118,7 @@ describe('AutonomyBudget 工具輪保險絲（ADR-0146）', () => {
   });
 });
 
-describe('AutonomyBudget 一輪的花費上限（ADR-NNNN）', () => {
+describe('AutonomyBudget 一輪的花費上限（ADR-0372）', () => {
   function renderCap(turnCap?: AutonomyConfig['turn_cap']) {
     const setAutonomyConfig = vi.fn();
     render(

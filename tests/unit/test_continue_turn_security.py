@@ -206,7 +206,7 @@ async def _no_owner() -> None:
 async def test_the_souls_owner_may_continue_a_heartbeat_conversation(
     chat: None, bound: str
 ) -> None:
-    """心跳自己建的家與頻道沒有主人：花到上限停下的那則，靈魂的主人按得了（ADR-NNNN）."""
+    """心跳自己建的家與頻道沒有主人：花到上限停下的那則，靈魂的主人按得了（ADR-0372）."""
     await _no_owner()
     async with async_db.get_async_db() as db:
         await db.execute("UPDATE user_sessions SET agent_id = ? WHERE id = 'chat'", (bound,))

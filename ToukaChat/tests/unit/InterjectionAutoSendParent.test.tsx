@@ -17,7 +17,7 @@ import type { SessionChange } from '@/lib/session_persistence';
 
 const mocks = vi.hoisted(() => ({
   syncSession: vi.fn(),
-  // 存檔被版本擋下、換上後端存好的那份（adoptSameTurn，ADR-NNNN）；沒設就照終態
+  // 存檔被版本擋下、換上後端存好的那份（adoptSameTurn，ADR-0372）；沒設就照終態
   adopt: undefined as ((messages: unknown, replyId: string) => unknown) | undefined,
 }));
 
@@ -166,7 +166,7 @@ describe('回合結束自動送出：掛在剛答完的 assistant 節點下', ()
   });
 });
 
-describe('回覆失敗或被系統停下、存好了：不自動開新的一輪（ADR-NNNN）', () => {
+describe('回覆失敗或被系統停下、存好了：不自動開新的一輪（ADR-0372）', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     captures.length = 0;
@@ -209,7 +209,7 @@ function withOutsiderAfter(messages: unknown, replyId: string) {
   } };
 }
 
-describe('這一輪的回覆後面已經有外人的訊息（ADR-NNNN）：不自動送出，外人的訊息留在主線', () => {
+describe('這一輪的回覆後面已經有外人的訊息（ADR-0372）：不自動送出，外人的訊息留在主線', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     captures.length = 0;

@@ -125,7 +125,7 @@ def test_a_conversation_with_a_turn_running_is_left_alone(
     monkeypatch: pytest.MonkeyPatch,
     busy: bool,
 ) -> None:
-    """有一輪正在跑：初始提示寫進去會移走它的基底、做過的事存不進去，所以整次略過（ADR-NNNN）."""
+    """有一輪正在跑：初始提示寫進去會移走它的基底、做過的事存不進去，所以整次略過（ADR-0372）."""
     asked: list[str] = []
 
     def is_busy(session_id: str, *, incognito: bool) -> bool:

@@ -337,7 +337,7 @@ async def test_a_failed_run_does_not_write_into_a_busy_conversation(
 
 
 async def test_each_pulse_starts_a_new_ledger(monkeypatch: pytest.MonkeyPatch) -> None:
-    """脈衝共用 ctx：花費與上限每個脈衝從零算（ADR-NNNN）."""
+    """脈衝共用 ctx：花費與上限每個脈衝從零算（ADR-0372）."""
     seen: list[Any] = []
 
     async def pulse(_sid: str, _identity: Any, _model: Any, ctx: Any, *_a: Any, **_k: Any) -> int:

@@ -70,7 +70,7 @@ beforeEach(() => {
   h.sendStream.mockImplementation(async () => { h.steps.push('send'); });
 });
 
-describe('無痕對話（ADR-NNNN）', () => {
+describe('無痕對話（ADR-0372）', () => {
   it('不提供「繼續」：伺服器沒有存檔可以接', () => {
     sessions[0] = { ...session(cut), incognito: true } as (typeof sessions)[number];
     try {

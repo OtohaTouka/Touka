@@ -1,4 +1,4 @@
-"""長回合：沒有 1 小時牆，和「在場」降級合在一起（ADR-NNNN、ADR-0366）.
+"""長回合：沒有 1 小時牆，和「在場」降級合在一起（ADR-0372、ADR-0366）.
 
 走真的 dispatcher、真的 ReAct 迴圈與執行器，只有上游與工具是假的。時間不 patch，把這一輪的開始時間與
 最後一次操作一起往回撥：滿 1 小時沒操作只換規則、這一輪還在；按「我還在」就恢復；滿 12 小時才結束，
@@ -354,7 +354,7 @@ async def test_the_stream_remembers_the_real_person(
 async def test_a_soul_talking_to_a_plain_model_still_stops_with_its_owner(
     chat: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """用 X-Agent-ID 換成自己的靈魂、模型卻不是靈魂：做事的還是它，換主人時一樣停（ADR-NNNN）."""
+    """用 X-Agent-ID 換成自己的靈魂、模型卻不是靈魂：做事的還是它，換主人時一樣停（ADR-0372）."""
     use(monkeypatch, Held([text("a")]).gen)
     soul = AgentIdentity.for_role("HookSoul", "Owner")
     ctx = PipelineContext(session_id=SID, identity=soul, human_principal_id=OWNER.agent_id)
@@ -373,7 +373,7 @@ async def test_a_soul_talking_to_a_plain_model_still_stops_with_its_owner(
 async def test_an_ide_incognito_stream_is_marked(
     chat: Any, monkeypatch: pytest.MonkeyPatch, incognito: bool
 ) -> None:
-    """舊串流路徑的無痕也不擋心跳（ADR-NNNN）；沒有 ``ui_persistence``，只有請求本文的旗標."""
+    """舊串流路徑的無痕也不擋心跳（ADR-0372）；沒有 ``ui_persistence``，只有請求本文的旗標."""
     use(monkeypatch, Held([text("a")]).gen)
     monkeypatch.setattr(dispatcher_mod, "_legacy_write_authorized", AsyncMock(return_value=True))
     ctx = PipelineContext(session_id=SID, identity=OWNER, incognito=incognito)

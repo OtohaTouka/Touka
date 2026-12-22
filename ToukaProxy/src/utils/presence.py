@@ -44,6 +44,8 @@ TURN_PRESENCE: Final = "turn_presence"  # 這一輪的時鐘（聊天端點建�
 PARENT_PRESENCE: Final = "parent_presence"  # 子代理：派它那一輪的同一個時鐘
 PRESENCE_LAPSED: Final = "presence_lapsed"  # 給模型的原因碼
 PARENT_PRESENCE_LAPSED: Final = "parent_presence_lapsed"  # 子代理的指令被拒的原因碼
+# 政策 environment 鍵：C 段放寬看的這一輪（ADR-0371；只由伺服器用 ``relaxable_turn`` 算）
+RELAXABLE_TURN: Final = "relaxable_turn"
 
 # P7 擋下次數放在哪（ADR-0354）：值都是 ``auto_reviewer.BreakerScope``，只由伺服器寫
 TURN_BREAKER_SCOPE = "turn_breaker_scope"  # 有人在場的聊天那一輪（聊天端點建請求時放）
@@ -67,7 +69,7 @@ class TurnPresence:
     """
 
     last_action_at: float
-    left: bool = False  # 按了「我先離開」：立刻降級（C4 才會設成 True；這裡只會清掉）
+    left: bool = False  # 按了「我先離開」：立刻降級（``note_owner_left`` 設成 True，C4）
     touches: int = 0  # 每記一次加 1；前端用來分辨接回串流時重播的舊事件
 
     def __copy__(self) -> "TurnPresence":
@@ -135,6 +137,15 @@ def attended_turn(ctx: Any) -> bool:
 def attended_now(ctx: Any, now: float) -> bool:
     """有人在場，而且還沒降級：權限點用這個（心跳、派工、子代理一律 False）。"""
     return is_human_present(ctx) and not presence_lapsed(ctx, now)
+
+
+def relaxable_turn(ctx: Any, now: float) -> bool:
+    """C 段的放寬看這一輪（ADR-0371）：有人在場而且沒降級、請求者是人類的聊天那一輪、確定不是無痕.
+
+    子代理、心跳、派工在 ``attended_now`` 就是 False（``HEADLESS_RUN_FLAGS``）；``ctx`` 可能是
+    ``PipelineContext``（``incognito`` 預設 False，兩個聊天端點都會設）。
+    """
+    return attended_now(ctx, now) and attended_turn(ctx) and ctx.get("incognito") is False
 
 
 def turn_lapsed(ctx: Any, now: float) -> bool:

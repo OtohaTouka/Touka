@@ -41,12 +41,12 @@ Touka 為本機部署系統（localhost），安全邊界設計如下：
 | **授權** | RBAC + ABAC 四層授權（Owner / Debugger / Base / Subagent）；只有靈魂、DebugAgent、DispatchAgent 能有代理角色與能力，其他 ID 一律 Base（ADR-0245） |
 | **角色權限解析** | `PermissionService.resolve_grants()` 是工具／技能／MCP 唯一解析器；角色 deny self-only、全域 deny 地板約束所有角色（含 Owner），無 Owner 硬編旁路（ADR-0196） |
 | **權限設定生命週期** | `permissions.json`：bootstrap 才可用最小 fallback；啟動壞檔 fail-fast；熱重載壞檔保留 last-known-good＋AUDIT＋degraded health，成功後復原（ADR-0196） |
-| **原生工具執行授權** | builtin／Memory 實際執行前核對 verified identity 的 RoleGrants，先於 PaC／HITL；終端／自帶批准例外只來自 builtin 註冊時封存的 callable，模型 `command` 不決定分類（ADR-0228、ADR-0229） |
-| **工具 HITL（全家族）** | 三種模式 Manual／Auto／YOLO（ADR-0246；舊值讀取時對照，ReadOnly、SafeAuto→Manual，FullYOLO→YOLO；無痕對話一律 Manual）× 工具風險分類（`auth_policies.json` `tool_risk`：read_only/safe/dangerous，MCP/未列名預設 dangerous）決策表；CONFIRM **fail-closed**——互動會話走聊天內審批卡（統一 broker `approval_service`＋`POST /v1/tools/approve\|reject/{exec_id}`，**限人類**解算：admin／agent 擁有者／session 擁有者，agent token 不可自批；180s 逾時自動拒），headless（heartbeat/派工）在設定時事先定權、無通道即拒。分類 parity 由 Guard #32 棘輪執法 |
-| **終端機執行** | 同上統一 HITL；終端一律算 dangerous（`safe_whitelist` 已拿掉），Auto 下先交審查員；黑名單攔截（恆拒、凌駕 YOLO）；headless 保留遺留 ToukaUI 通道語意 |
-| **隔離執行環境** | 代理人撰寫或指定的程式（終端、互審驗證指令、演化）在執行器容器（`touka-executor`）裡經 Landlock 啟動器執行，看不到金鑰、設定、原始碼與其他代理人資料（但書：`/proc/*/cmdline` 讀得到，token 不要放在 MCP 的 args；同 uid 檔案的權限位元仍改得到，代理人工作區由自癒補回，見 ADR），連不到也搶不到 Touka 內部埠、Docker 遠端控制埠與從設定推得的本機上游埠；執行器的控制通道用檔案權杖加 `SO_PEERCRED` 認證；層級只由 `services/isolation` 判定，`none` 時 Auto／YOLO 只有人能核准、無人在場拒絕，卡片如實標示「在執行器裡／隔離降級／未隔離」並綁定核准；有隔離不放寬任何規則。C2-3 已涵蓋 stdio MCP 與創建試跑：自建依層級選 runner，第三方與 scaffold 看本機 Landlock；穩定的不可用原因仍容許第三方未隔離啟動，自建 none 只接受一次人類同意。完整邊界見下方 MCP 已知限制及 ADR-0275 |
-| **底線與 Auto 審查員** | 程式常數底線 F1–F8 在 `evaluate` 最前面判斷、設定檔關不掉：刪改資料、讀金鑰、改權限設定、改原始碼、系統破壞，以及終端裡的推送、開 PR 與改 git 紀錄、分支或設定（F8，ADR-0341）三種模式都只有人能核准，F5、F6 在 Auto 下只有人能核准；Auto 審查員只收型別化判決、失敗一律不放行、不能推翻底線、無人在場不送審（禁令 64，ADR-0246）。人在場、從網頁自己開始的那一輪在專用空間的專案裡做事時，審查員改成預設放行、有風險才轉人；人又開口或按停止由伺服器確定處理，不靠模型（ADR-0356）；「在場」看這一輪請求者最後一次操作，滿 1 小時沒操作就照沒人在場的規則、YOLO 封頂成 Auto、等著的卡收回（ADR-0366） |
-| **專案規則檢查** | 專案的「給審查員的規則」只能把 Auto 審查員的放行改成轉人：原本判放行時另外送一次只看規則、使用者原意與動作的檢查，違反或任何失敗都轉人，從不放行、從不拒絕；原本審查的輸入不變。規則只有人類的專案主人或人類管理員能經專用端點改，靈魂改得到的 `AGENTS.md` 只能由人匯入，看不見的字元存的時候拒收、匯入時拿掉；查不到這一輪的專案（資料庫出錯）也轉人；終端指令與看板互審的驗證指令都適用；規則全文會送給審查員用的模型廠商（禁令 70，ADR-0340） |
+| **原生工具執行授權** | builtin／Memory 實際執行前核對 verified identity 的 RoleGrants，先於 PaC／HITL；跳過卡的呼叫（含 MCP）在人按核准那一刻再核對一次（ADR-0370）；終端／自帶批准例外只來自 builtin 註冊時封存的 callable，模型 `command` 不決定分類（ADR-0228、ADR-0229） |
+| **工具 HITL（全家族）** | 三種模式 Manual／Auto／YOLO（ADR-0246；舊值讀取時對照，ReadOnly、SafeAuto→Manual，FullYOLO→YOLO；無痕對話一律 Manual）× 工具風險分類（`auth_policies.json` `tool_risk`：read_only/safe/dangerous，MCP/未列名預設 dangerous）決策表；CONFIRM **fail-closed**——互動會話走聊天內審批卡（統一 broker `approval_service`＋`POST /v1/tools/approve\|reject/{exec_id}`，**限人類**解算：admin／agent 擁有者／session 擁有者，agent token 不可自批；有人在場的網頁那一輪等到人按、按停止、這一輪結束或降級，其他照舊 180s 逾時自動拒；核准那一刻重算參數、專案、角色授權、政策與隔離，變了就作廢 `card_stale`，ADR-0370），headless（heartbeat/派工）在設定時事先定權、無通道即拒。分類 parity 由 Guard #32 棘輪執法 |
+| **終端機執行** | 同上統一 HITL；終端一律算 dangerous（`safe_whitelist` 已拿掉），Auto 下先交審查員（例外：執行器裡、可放寬的一輪，整條只看不改的指令直接跑，ADR-0371）；黑名單攔截（恆拒、凌駕 YOLO；YOLO 的串接照跑時每一句各比一次）；headless 保留遺留 ToukaUI 通道語意 |
+| **隔離執行環境** | 代理人撰寫或指定的程式（終端、互審驗證指令、演化）在執行器容器（`touka-executor`）裡經 Landlock 啟動器執行，看不到金鑰、設定、原始碼與其他代理人資料（但書：`/proc/*/cmdline` 讀得到，token 不要放在 MCP 的 args；同 uid 檔案的權限位元仍改得到，代理人工作區由自癒補回，見 ADR），連不到也搶不到 Touka 內部埠、Docker 遠端控制埠與從設定推得的本機上游埠；執行器的控制通道用檔案權杖加 `SO_PEERCRED` 認證；層級只由 `services/isolation` 判定，`none` 時 Auto／YOLO 只有人能核准、無人在場拒絕，卡片如實標示「在執行器裡／隔離降級／未隔離」並綁定核准；有隔離本身不放寬規則，例外只有 ADR-0371 的兩項（層級 `executor`、可放寬的一輪、開關開著：Auto 的只看不改指令不送審、YOLO 的串接照跑）。C2-3 已涵蓋 stdio MCP 與創建試跑：自建依層級選 runner，第三方與 scaffold 看本機 Landlock；穩定的不可用原因仍容許第三方未隔離啟動，自建 none 只接受一次人類同意。完整邊界見下方 MCP 已知限制及 ADR-0275 |
+| **底線與 Auto 審查員** | 程式常數底線 F1–F8 在 `evaluate` 最前面判斷、設定檔關不掉：刪改資料、讀金鑰、改權限設定、改原始碼、系統破壞，以及終端裡的推送、開 PR 與改 git 紀錄、分支或設定（F8，ADR-0341）三種模式都只有人能核准，F5、F6 在 Auto 下只有人能核准；Auto 審查員只收型別化判決、失敗一律不放行、不能推翻底線、無人在場不送審（禁令 64，ADR-0246）。人在場、從網頁自己開始的那一輪在專用空間的專案裡做事時，審查員改成預設放行、有風險才轉人；人又開口或按停止由伺服器確定處理，不靠模型（ADR-0356）；「在場」看這一輪請求者最後一次操作，滿 1 小時沒操作或按了「我先離開」就照沒人在場的規則、YOLO 封頂成 Auto、等著的卡收回（ADR-0366）；例外：執行器裡、可放寬的一輪（有人在場而且沒降級、請求者是人類、不是無痕），整條都只看不改的終端指令在 Auto 不送審查員（底線、黑名單、動態 shell 照舊優先，ADR-0371） |
+| **專案規則檢查** | 專案的「給審查員的規則」只能把 Auto 審查員的放行改成轉人：原本判放行時另外送一次只看規則、使用者原意與動作的檢查，違反或任何失敗都轉人，從不放行、從不拒絕；原本審查的輸入不變。規則只有人類的專案主人或人類管理員能經專用端點改，靈魂改得到的 `AGENTS.md` 只能由人匯入，看不見的字元存的時候拒收、匯入時拿掉；查不到這一輪的專案（資料庫出錯）也轉人；終端指令與看板互審的驗證指令都適用；規則全文會送給審查員用的模型廠商（禁令 70，ADR-0340）；免審的只看不改指令（ADR-0371）不經審查員，也就不經這一關（hook 照常） |
 | **Hook（管理員設定的程式與 HTTP）** | 預設關閉；`hooks.json` 只經 `PUT /v1/hooks`（人類 admin、revision 比對、CSRF Origin）改，代理人用終端讀寫屬底線 F2（檔案動詞與 MCP 不經底線，靠專案根限制），不在設定匯出／匯入裡。hook 只能擋下或要人確認，不能放行、不能改寫參數、不能推翻底線或代替人核准；command 不經 shell、環境不含金鑰，參數裡的路徑必須在 `config/hooks/`，程式不能指到代理人寫得到的地方（存檔與每次執行前都查）；一般使用者的專案根不能放在受保護的位置；http 不跟隨轉址、整次請求有逾時、有大小上限、標頭不替換環境變數；回給模型的輸出當資料，群聊不當點名；hook 失敗不擋（禁令 67，ADR-0292） |
 | **模式授權** | 只有 admin 或該靈魂的擁有者能把對話存成 Auto／YOLO，在 session 寫入時判定；請求參數不是模式來源（ADR-0246） |
 | **檔案存取** | ResourceManager 路徑主權隔離（`is_relative_to()` + `validate_no_symlink_escape()` 雙重檢查）；**原子寫入**（temp+fsync+`os.replace`）防寫到一半損毀（ADR-0078） |
@@ -236,6 +236,16 @@ Touka 的權限是以「使用者都互相信任」來設計的：擁有靈魂�
 - 刪掉對話或靈魂後，兩種紀錄最多再留 7 天就讀不到；檔案在下一次存紀錄或 Touka 啟動時刪掉。
 - 隔離層級是 none 時，經人核准的未隔離指令讀寫得到這兩個資料夾（同 ADR-0324）。
 
+### 只看不改的指令免審、YOLO 串接照跑（ADR-0371，經維護者核准的放寬）
+
+這是經維護者核准的放寬（第二批 C1、C5，第 290 項），不是弱點修復。只在終端指令、模式 Auto 或 YOLO、層級 `executor`、可放寬的一輪（有人在場而且沒降級、請求者是人類、不是無痕；子代理、心跳、派工、SNS、VS Code 都不算）、開關 `relaxations.readonly_commands` 開著時：
+
+- **Auto**：整條都只看不改的指令（`ls`、`cat`、`grep`、`head`、`wc`、`find` 等 20 個程式，不含 `git`；參數逐指令列名單）不送審查員。動態 shell 寫法一律不算、照舊只有人能核准；底線（`cat .env` 是 F2）最後照樣覆蓋，黑名單每一句各比一次（`pwd; cat customers.csv` 也比得到 `^cat` 開頭的規則）。Manual 與無痕照舊每條都跳卡。
+- **YOLO**：執行器裡的串接（`;`、`|`、`&&`、`||`、換行）不升級；嵌入（`$(...)`、反引號、`<(`、`>(`）照舊升級；看不出要跑什麼的（指令字是變數、`time`／`exec -a x` 這類前綴後面有變數、`eval`、`trap`、`… | sh`；F8 不追變數）、拆不了的，和拆句器可能拆得與 bash 不一樣的（heredoc、`$'…'`、大括號裡的引號、換行前兩個反斜線、特殊空白與歸位字元）也照舊升級。底線自己會拆句，`ls && git push` 照樣是 F8；黑名單除了比整串，每一句再各比一次（`true; kill -9 1` 照樣 DENY）。
+- **防護**：判斷是純函式（`utils/readonly_command.py`），寧可誤判成「不算」；原文有 `$`、反引號、重導向、括號、反斜線、`~`、`#`、`!`、換行就不算；路徑不出專案（不以 `/` 開頭、沒有 `..`、沒有磁碟代號）；沒加引號的萬用字元只有幾個程式可以有，展開後不能以 `-` 開頭；會執行程式、寫檔、跟連結、搜隱藏檔、永遠不結束的旗標都不在名單裡；去掉引號、接上 `cd` 過的資料夾、拆開旗標值之後再給底線看一次，讀內容的程式點名隱藏檔、私鑰與帳密檔、放金鑰的資料夾，或萬用字元可能比對到金鑰檔的也不算（`cat .e"nv"`、`cd ToukaHeartbeat && cat ./conf*`、`cat users.jso?`、`cat .git/config`、`cat id_rsa` 都照舊送審；`.env.<任何字>` 的樣式只比常見的幾個，盡力而為）；一次最多 50 句。底線找指令時跳過保留字（`do rm -rf ~`、`then docker compose down` 也看得到，三種模式都是）。在場、開關由伺服器當下算，呼叫端帶不進來；降級後自動失效（專用空間層級變 `none`、自己的空間 `relaxable_turn` 變 False），清關時剛好降級的也收手。看板互審的驗證指令不套用。
+- **已知限制**：遞迴搜尋（`grep -rn foo .`）會讀到專案裡的 `.env`，`diff` 兩個資料夾也會比到隱藏檔（專案裡的 `.git/config`、私鑰也一樣：直接點名會送審，整個資料夾搜尋看得到），以前 Auto 有審查員看得到、現在沒有（Touka 自己的金鑰不在執行器裡）；YOLO 串接裡用別名、函式、編碼、先寫腳本或 `python -c` 這類再啟動別的程式的指令，底線與黑名單追不到；只看不改的輸出照樣進模型（注入面和現在一樣）；專案裡的連結可以讀到執行器看得到的範圍；專案規則與授權清單只作用在審查員，管不到免審的指令（hook 照常）；`grep -P` 這類吃 CPU 的寫法靠時間上限擋；開關只有人類管理員能改（安全設定的「少按卡」，立刻生效），直接改 `autonomy.json` 要重開 touka-proxy；寫了 `true` 以外的值、這一段寫錯或設定檔讀不到一律當作關（ADR-0370 決定 11）。
+- **測試**：`tests/unit/test_readonly_command_security.py`（允許表、繞法表、底線優先）、`test_readonly_command_policy_security.py`、`test_readonly_command_execution_security.py`、`test_relaxation_switch_security.py`、`test_auth_mode_not_wider_security.py`（變寬的格子逐格列出）。
+
 ### 代理人指令隔離的其他已知限制
 
 - **AF_SMC 沒有處理**（ADR-0272）：沒有可靠的唯讀方法判斷主機能不能建立 SMC socket。【推測】SMC 連線退回 TCP 時，核心內部的 socket 可能不經過 Landlock 的埠檢查，因此有機會繞過封鎖埠；Docker 預設的 seccomp 不擋 AF_SMC。對策見 README_QUICKSTART 的隔離說明。
@@ -286,6 +296,12 @@ Guard #23 以 HIGH／CRITICAL 為阻擋門檻；moderate／low 隨上游相容�
 ## Known Resolved Vulnerabilities
 
 以下是歷次內部審計與修補的紀錄。C1–N12、P1–P34、DA1–DA28、SP1–SP8 這類編號是當時審計批次裡的項目代號；設計與取捨寫在各項附的 ADR。開源之前的修補發生在私人 repo，文中的 PR 編號與 commit 在這個 repo 找不到。
+
+### 核准的不是卡上那條：等卡期間換綁專案、專案改指別的資料夾或執行器掉線（2026-12-22，ADR-0370）
+
+| 弱點 | 嚴重度 | 修正與驗證 |
+|---|---|---|
+| 審批卡跳出之後到人按下核准之間，對話換綁了專案、專案改指別的資料夾（編號不變）或刪掉用同一個編號重建、執行器掉線、降級去處變了、政策重新載入成拒絕或「只有人能核准」、管理員把工具或 MCP 從角色拿掉、同名的 MCP 換成另一台、同意帳本的紀錄過了有效期，或參數被改：核准只看卡片當初的樣子，照新狀態執行，和卡上寫的不符（卡片改成可以長等之後，這段時間會變長） | 🟡 Medium | 核准那一刻重算（`approval_flow._approved_verdict`、`ToolExecutor._card_recheck`、`CommandApprover._recheck`）：已降級的照降級收回；參數的 subject 不同、專案的編號、世代（`scope_token`）或資料夾不同，或讀不到（`approval_flow.card_project`）、那台 MCP 的設定不同、角色已沒有授權（`tool_executor._role_allows`，和跳卡前同一支）、重跑政策變成拒絕或新變成「只有人能核准」、卡上有隔離標示而重記後的 `(level, fallback)` 不同，都作廢（`card_stale`，原因碼 `approval_card_stale`，什麼都不執行）；都一樣才照重記過的帳本（時間戳一起更新）與卡上的 features 記同意。互審的驗證指令核准後由 `review/evidence.policy_command_gate` 再判一次指令政策，變成拒絕或新的底線就不執行。終端執行當下照舊再算一次。`tests/unit/test_card_recheck_security.py`、`test_unisolated_consent_security.py` |
 
 ### 設定檔讀不出來時被當成空的蓋掉，金鑰也會寫進紀錄檔（2026-12-19，ADR-0361）
 
@@ -897,7 +913,7 @@ dep1 順帶修好一個既有錯誤：被隔離的 MCP 工具（標頭政策）�
 | **C2** | `ToukaProxy/src/services/auth_service.py` | 預設管理員密碼 | 🔴 Critical | 將 `"admin_password_change_me"` 改為 `secrets.token_urlsafe(16)` 隨機生成 |
 | **C3** | `ToukaProxy/src/routers/proxy.py` | Header 注入身份繞過 | 🔴 Critical | 移除 `X-Agent-ID` Header fallback；未驗證請求固定為 `agent_id="Guest"` |
 | **C4** | `ToukaProxy/src/routers/editor.py` | 路徑穿越（Path Traversal） | 🔴 Critical | 將 `startswith()` 字串比對改為 `Path.is_relative_to()` 正確邊界檢查 |
-| **C5** | `ToukaProxy/src/tools/terminal.py` | Shell 指令注入 | 🔴 Critical | 偵測鏈式 metachar（`; \| && $(...)`）；SafeAuto 下自動升級為 CONFIRM |
+| **C5** | `ToukaProxy/src/tools/terminal.py` | Shell 指令注入 | 🔴 Critical | 偵測鏈式 metachar（`; \| && $(...)`）；SafeAuto 下自動升級為 CONFIRM。2026-12-22 部分撤回（ADR-0371）：執行器裡、可放寬的一輪、開關開著時，YOLO 的串接（`;`、`\|`、`&&`、`\|\|`、換行）不再升級，嵌入（`$(...)`、反引號、`<(`、`>(`）與歸位字元照舊升級；界線見「只看不改的指令免審、YOLO 串接照跑」一段 |
 | **C6** | `ToukaProxy/src/tools/builtin/evolution.py` | 演化沙箱程式碼注入 | 🔴 Critical | 提取 `_build_jail_code()`；`tool_name` 改用 `json.dumps()` 轉義 |
 | **C7** | `ToukaProxy/src/services/sns_gateway.py` | Webhook 無驗簽框架 | 🔴 Critical | 新增 `SNSIncomingEvent.is_verified` 欄位與 `_warn_if_unverified()` 警告。2026-11-19（ADR-0324）：Discord（gateway）與 Telegram（long polling）是用 bot token 建立、平台驗證過的連線，建事件時標 `is_verified=True`；測試要求每個 `SNSIncomingEvent(...)` 字面寫出 `is_verified=`。之後加 webhook 型 adapter 必須驗簽才可設 True |
 | **C8** | `ToukaProxy/src/routers/terminal.py` | 終端機審核端點無驗證 | 🔴 Critical | `approve` / `reject` 端點加入 `Depends(get_verified_identity)` 與角色檢查（2026-11-24 收緊成只收人類管理員本人，見外部審查第 12 項） |
@@ -1269,7 +1285,7 @@ ADR-0239 唯讀盤點找到的子程序缺口。每項先有失敗測試，回�
 > - Auto 的新標準（ADR-0356）讓代理人在專用空間的專案裡執行自己寫的程式而不問人：包在腳本、`make`、`npm run` 裡的刪除、推送與外送，審查員和底線都看不到；網路只擋 Touka 自己的埠。插話、回答提問說的限制，審查員在之後的輪次看不到：要一直有效請寫成一則訊息或放進專案規則。覺得太鬆可以把那段對話切回 Manual，從下一則訊息起生效；要立刻停請按停止。
 > - 「這一輪那則是你說的」只看伺服器在你送出那一刻寫下的紀錄（ADR-0357）：別人在你的對話裡加的訊息、改過的字、把你很久以前的話搬到最後當成這一輪說的、說完之後換了專案或資料夾、還原前的紀錄都不算，審查用平常的標準。擋不住的：拿得到你的登入憑證、照網頁格式送的程式；直接換掉資料庫檔或整個資料夾、退回沒有這個功能的版本再還原。
 > - 授權清單（ADR-0357）：審查員能把專案主人說過的「以後這類不用問」記成長期授權，之後對得上的動作比較容易放行。只有審查員能記，依據只認主人親口送出的原話（伺服器存的那份；整則都是程式碼或引文、或有看不見字元的訊息不行；夾在自己的話中間的程式碼、引文與直接貼上的文字只靠審查員判斷）：這一輪那則，或代理人用 `cite_owner_message` 指出的、同一段對話較早的話。代理人只能指出是哪一則，給審查員看的是伺服器存的全文；它可以挑對自己有利的舊話，所以看不到全文的（太長、夾附件）、比最近一次取消還早的、當過依據的都不算；那之後主人插過話、回答過提問、拒絕過核准卡、從編輯器擴充說過話，或對話被動過（後來的話被拿掉、改掉、對調，夾了別人的話）的，也不算；其餘由審查員看後面的話有沒有收回；代理人碰不到清單；清單不會自己放行，底線與專案規則照舊蓋過它。審查員是模型，可能把一次性的話記成長期的、或把範圍寫寬：每次記下聊天裡都有提示，不對就刪。允許一個指令等於信任它會跑到的腳本內容。在對話裡說「不要了」只是盡力，要確定請在側欄刪；刪掉之後，同一段對話裡用平常標準審的動作也會跟審查員說有授權收回了，照不照做靠審查員判斷，要當場擋住就按停止。只有專案主人與人類管理員看得到清單、刪得掉，沒有新增或修改的端點。刪掉的一筆留下撤銷紀錄，同一句話不能再建回來；換資料夾、刪專案、還原之後全部不算。
-> - 上方舊表 C5、DA24、R2 記的是當時的等級名稱：C5 的串接升級（ALLOW→CONFIRM）現在只在 YOLO 碰得到，Auto 的終端一律送審查員、動態 shell 寫法只有人能核准；DA24 看不懂的值現在退回 Manual；R2 的「強制 SafeAuto」現在是 Auto。
+> - 上方舊表 C5、DA24、R2 記的是當時的等級名稱：C5 的串接升級（ALLOW→CONFIRM）現在只在 YOLO 碰得到，而且執行器裡、可放寬的一輪只升級嵌入（ADR-0371）；Auto 的終端照舊送審查員（例外是同條件下整條只看不改的指令）、動態 shell 寫法只有人能核准；DA24 看不懂的值現在退回 Manual；R2 的「強制 SafeAuto」現在是 Auto。
 >
 > 詳見 ADR-0246。
 
@@ -1392,7 +1408,7 @@ openai SDK 3.24 為 Responses API 新加入（3b）；建構前就照 Claude 的
 
 以前刪除或改指專案、登出所有地方、改密碼、停權、刪對話、靈魂換主人時，已經在跑的指令不會停，只靠最多 15 分鐘的逾時收掉；這段時間舊指令還讀寫得到新擁有者放進同一個資料夾的檔案，也能在清除之後再寫進 HOME。指令可以跑 8 小時之後不能再靠逾時，改成先改好狀態再停掉，開到一半的也跑不起來，執行器確認行程都沒了才清 HOME；認行程改看啟動器打的、行程自己改不掉的標記（以前看環境變數，清空或冒用別條指令的編號就認不出來）。同時補上隔離原本就有的洞：指令可以用 `prlimit` 改同一個帳號其他行程的資源上限，殺掉別人的指令或弄壞執行器；啟動器現在裝系統呼叫過濾擋掉。不停的情形與其他已知限制見 [ADR-0363](docs/architecture/adr/0363-soul-basic-tools.md)。測試：`test_long_running_commands_security.py`、`test_running_commands_security.py`、`test_executor_server.py`、`test_soul_delete_sandbox_home_security.py`。
 
-2026-12-23（ADR-NNNN）：一輪最久從 1 小時變成 12 小時，失去存取的人（停權、刪除、登出所有地方、改密碼、登入卡被重用、管理員降級）自己開的、正在回覆的那一輪也由系統停下並存檔；靈魂換了主人時，那個靈魂正在回覆的輪全部停（原主人不能再用插話或「我還在」讓它繼續；用靈魂身分叫一般模型的也算）。例外是群聊：只看是誰開的，成員靈魂換了主人不停整輪，那個成員的指令照停。驗過登入卡、還沒開始串流的請求在開始前再比對一次叫停紀錄，叫停過就 403、不換備援模型再試。別人的不受影響。無痕請求不能指到別人已經存在的對話（403），否則會佔住那段對話最久 12 小時；也不算「對話忙」，別人不能用它讓你的靈魂心跳一直被略過；不是無痕的舊串流路徑也不能佔住還沒建立的內部頻道編號（`touka.`，回覆照給、不建串流緩衝）。價目表的負數單價不採用、輸入回報 0 當成沒回報，免得花費上限永遠到不了。已知限制：剛刪除的帳號，舊登入卡最多 1 小時內還能開一輪一般模型（不能存檔，花費上限有效），由另一個登入的 PR 處理。心跳、外部平台與直接呼叫 API 的串流不在內（指令照 ADR-0363 停）。「繼續」多一種人：沒有主人的對話（心跳自己建的家與頻道）由綁的靈魂的主人按，管理員身分與代理身分照樣 403。切換對話模式仍是下一輪才生效，要立刻停用停止鍵。測試：`test_long_turn_presence.py`、`test_continue_turn_security.py`、`test_session_scope_dispatch_security.py`、`test_heartbeat_session_scope_security.py`、`test_session_binding_attack_security.py`、`test_pricing.py`、`tests/proxy/upstream/test_turn_spend.py`。
+2026-12-23（ADR-0372）：一輪最久從 1 小時變成 12 小時，失去存取的人（停權、刪除、登出所有地方、改密碼、登入卡被重用、管理員降級）自己開的、正在回覆的那一輪也由系統停下並存檔；靈魂換了主人時，那個靈魂正在回覆的輪全部停（原主人不能再用插話或「我還在」讓它繼續；用靈魂身分叫一般模型的也算）。例外是群聊：只看是誰開的，成員靈魂換了主人不停整輪，那個成員的指令照停。驗過登入卡、還沒開始串流的請求在開始前再比對一次叫停紀錄，叫停過就 403、不換備援模型再試。別人的不受影響。無痕請求不能指到別人已經存在的對話（403），否則會佔住那段對話最久 12 小時；也不算「對話忙」，別人不能用它讓你的靈魂心跳一直被略過；不是無痕的舊串流路徑也不能佔住還沒建立的內部頻道編號（`touka.`，回覆照給、不建串流緩衝）。價目表的負數單價不採用、輸入回報 0 當成沒回報，免得花費上限永遠到不了。已知限制：剛刪除的帳號，舊登入卡最多 1 小時內還能開一輪一般模型（不能存檔，花費上限有效），由另一個登入的 PR 處理。心跳、外部平台與直接呼叫 API 的串流不在內（指令照 ADR-0363 停）。「繼續」多一種人：沒有主人的對話（心跳自己建的家與頻道）由綁的靈魂的主人按，管理員身分與代理身分照樣 403。切換對話模式仍是下一輪才生效，要立刻停用停止鍵。測試：`test_long_turn_presence.py`、`test_continue_turn_security.py`、`test_session_scope_dispatch_security.py`、`test_heartbeat_session_scope_security.py`、`test_session_binding_attack_security.py`、`test_pricing.py`、`tests/proxy/upstream/test_turn_spend.py`。
 
 ### 底線少認的寫法：`find` 的括號與 `{}`（ADR-0246）、`git` 選項的短縮寫（ADR-0341）（2026-12-19）
 

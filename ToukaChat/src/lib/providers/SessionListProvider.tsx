@@ -465,7 +465,7 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
         const settled = terminal.status === 'saved' ? terminal.revision : backendSkipped ? writer.confirmed.revision : undefined;
         if (isOldHomeRefused(result) && settled) result = { status: 'saved', representation: 'full', revision: settled };
       } else if (generation === 'completed') {
-        // 這一輪進行中別處改過標題或模式：後端接在最新的存檔上存好、仍回「被拒」（ADR-NNNN），換上那份存檔
+        // 這一輪進行中別處改過標題或模式：後端接在最新的存檔上存好、仍回「被拒」（ADR-0372），換上那份存檔
         const adopted = await adoptSameTurn(result, intended, token.scope);
         if (adopted) [result, intended] = [{ status: 'saved', representation: 'full', revision: adopted.revision }, adopted];
       }

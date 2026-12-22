@@ -333,7 +333,7 @@ def _autonomy_limit(identity: AgentIdentity) -> Literal["quota", "budget"] | Non
 
 
 def _skipped_as_busy(identity: AgentIdentity, session_id: str) -> bool:
-    """這段對話有一輪會存檔的正在跑（或在等）：這次心跳略過，不寫進去，記下原因（ADR-NNNN）.
+    """這段對話有一輪會存檔的正在跑（或在等）：這次心跳略過，不寫進去，記下原因（ADR-0372）.
 
     寫進去會移走那一輪的基底，它做過的事就存不進去；一輪現在最久 12 小時。
     """
@@ -361,7 +361,7 @@ def _failed_pulse_fields(ctx: PipelineContext, fields: dict[str, Any]) -> dict[s
     """模型失敗的脈衝那則的欄位.
 
     已經寫出的文字照存，節點加旗標，記號由組歷史時加（ADR-0318）；一個字都沒寫也留一個節點
-    （ADR-0322 PR 2）。花費上限停下的可以按「繼續」（ADR-NNNN）；原因事件只送網頁，這裡看 ctx。
+    （ADR-0322 PR 2）。花費上限停下的可以按「繼續」（ADR-0372）；原因事件只送網頁，這裡看 ctx。
     """
     if not ctx.get("model_failed"):
         return fields
@@ -414,7 +414,7 @@ async def _execute_single_pulse(
     model_name = _pulse_model_name(identity, model_override)
     if model_name is None:
         return None
-    # 重新觸發的第一個脈衝真的開始了，「上次沒做完」那筆才拿掉：全部略過時還能再按（ADR-NNNN）
+    # 重新觸發的第一個脈衝真的開始了，「上次沒做完」那筆才拿掉：全部略過時還能再按（ADR-0372）
     autonomy_service.clear_interrupted_run(str(ctx.get(RERUN_SESSION) or ""))
 
     # 0. 載入最新會話狀態
@@ -737,7 +737,7 @@ async def _process_heartbeat_loop(
             ctx["model_failed"] = False
             ctx["model_error_type"] = None
             ctx[REVIEW_USAGE_CTX] = NO_REVIEW_USAGE
-            ctx[TURN_SPEND] = None  # 每個脈衝一本新的帳、一份上限（ADR-NNNN）
+            ctx[TURN_SPEND] = None  # 每個脈衝一本新的帳、一份上限（ADR-0372）
             ran, turns = await _run_pulse(
                 final_session_id,
                 identity,
@@ -781,7 +781,7 @@ async def _process_heartbeat_loop(
         try:
             # 丙-4：重置或刪除中不寫進對話（可能把清掉的對話重新建出來）。
             # 對話裡只留一則空的出錯節點，錯誤原文只進 log（ADR-0322 PR 2）
-            # 有一輪正在跑時也不寫：寫了會移走它的基底（ADR-NNNN）
+            # 有一輪正在跑時也不寫：寫了會移走它的基底（ADR-0372）
             quiet = destructive_ops.disturbed(
                 identity, started_at
             ) or stream_buffer_service.is_busy(final_session_id, incognito=False)
@@ -824,7 +824,7 @@ async def _process_heartbeat_loop(
             autonomy_service.clear_heartbeat_in_flight(identity, run_key)
             # PostHeartbeat hook：僅家對話觸發滑動視窗（子對話排除）
             # hook 失敗不影響 heartbeat 整體結果
-            # 對話有一輪正在跑時不剪（禁令 28，ADR-NNNN）：那一輪結束時自己會剪
+            # 對話有一輪正在跑時不剪（禁令 28，ADR-0372）：那一輪結束時自己會剪
             if is_home_mode and end not in ("error", "busy") and not blocked:
                 try:
                     await sliding_window_service.check_and_trim(

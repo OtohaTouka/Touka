@@ -48,9 +48,14 @@ _PRESENT = {"resumable_stream": True}
 _OLD_ADVICE = ("Auto or YOLO", "open ToukaUI", "interactive chat")
 
 
-def _block(mode: str, present: bool, ctx: dict[str, Any] | None = None) -> str:
+def _block(
+    mode: str, present: bool, ctx: dict[str, Any] | None = None, *, relaxed: bool = False
+) -> str:
     return build_approval_context(
-        mode, human_present=present, followup=no_human_followup(ctx or {})
+        mode,
+        human_present=present,
+        followup=no_human_followup(ctx or {}),
+        attended_relaxation=relaxed,
     )
 
 
@@ -167,6 +172,29 @@ def test_yolo_mentions_that_chained_commands_are_not_auto_run() -> None:
     assert "chain or embed other commands" in _block("YOLO", True)
     assert "chain or embed other commands" in _block("YOLO", False)
     assert "chain or embed" not in _block("Auto", True)
+
+
+def test_with_the_relaxation_yolo_says_chains_run_and_embedding_does_not() -> None:
+    """開關開著、有人在場（ADR-0371）：執行器裡串接照跑，嵌入與執行器以外的串接不自動跑."""
+    text = _block("YOLO", True, relaxed=True)
+    assert "chained shell commands (;, |, &&, ||, line breaks) run" in text
+    assert "embed other commands (backticks, $(...))" in text
+    for hidden in ("a variable as its name", "eval", "trap", "here-document", "into a shell"):
+        assert hidden in text
+    assert "outside the executor are not run automatically" in text
+    assert "chain or embed other commands" not in text
+    # 沒人在場或開關關掉時照舊
+    assert "chain or embed other commands" in _block("YOLO", False, relaxed=True)
+    assert "chain or embed other commands" in _block("YOLO", True, relaxed=False)
+
+
+def test_with_the_relaxation_auto_says_read_only_commands_run() -> None:
+    text = _block("Auto", True, relaxed=True)
+    assert "simple read-only commands run directly" in text
+    assert "In the executor, while the person here is still active" in text
+    assert "read-only commands run" not in _block("Auto", True)
+    assert "read-only commands run" not in _block("Auto", False, relaxed=True)
+    assert _block("Manual", True, relaxed=True) == _block("Manual", True)
 
 
 def test_unknown_mode_is_described_as_manual() -> None:

@@ -1,6 +1,7 @@
 # ADR-0355：核准卡統計與卡上的固定第一句
 
 - 狀態：✅ 已接受（第一批 PR-2）。[ADR-0357](0357-sent-message-records.md) 修訂：2026-12-16 起多一類 `grant`（授權清單的變動）；分類與卡上的第一句多 `scope_changed`（審查期間這段對話的專案或它的資料夾換了），算真的問了模型。2026-12-22 第二批 A3 修訂（決定 9、10）：只有人能核准的卡記原因，舊終端通道的拒絕另外記。
+- 2026-12-22 由 [ADR-0371](0371-readonly-commands-and-yolo-chaining.md) 修訂：統計多一種列 `auto_allow`（Auto 下只看不改、沒問審查員就放行的終端指令；見文末）。
 - 日期：2026-12-15
 - 決策者：維護者。
   - 12/10 18:40 第 206 項回甲：核准第一批計畫第 5 版（含 PR-2 送審統計）。
@@ -53,3 +54,11 @@
 ## 2026-12-22 修訂（[ADR-0366](0366-presence-lapse.md)）
 
 - 卡的結局多 `lapsed`：超過 1 小時沒操作而收回的卡（解算者 `touka:presence-lapsed`），和停止的 `stopped`、關掉的 `closed` 分開。一開始就已降級的卡不登記、不記。
+
+## 2026-12-22 修訂（[ADR-0370](0370-card-waits-for-owner.md)）
+
+- 卡的結局多 `card_stale`：核准那一刻情況變了而作廢。`lapsed` 的說法改成「改用沒人在場的規則而收回」（先離開或滿 1 小時）。
+
+## 2026-12-22 修訂（[ADR-0371](0371-readonly-commands-and-yolo-chaining.md)）
+
+- 統計多一種列 `kind=auto_allow`（碼 `readonly_command`，放在結局那一欄）：Auto 下只看不改、沒問審查員就放行的終端指令。和 `block` 相反：`block` 是沒跳卡就被擋，`auto_allow` 是沒跳卡就跑了。不算進卡數、每天的卡數與工具排行；無痕不記；hook 要人確認而跳了卡的算卡。端點多 `auto_allows_by_code`。C 段合併後 `yolo_chained` 只剩執行器以外、嵌入與子代理的那部分。

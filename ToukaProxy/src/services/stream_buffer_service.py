@@ -7,11 +7,12 @@
   並以 ``asyncio.Event`` 跟流，與 producer（生成）完全解耦——client 斷線只
   取消訂閱者，生成續跑（Vercel resumable-stream 藍圖的 Touka 對應）。
 - 同 session 開新串流時取消舊串流（防接到過期串流的競態，對應 activeStreamId 守則）。
-- 還在做的一輪不會被清掉（ADR-NNNN）：等卡、等指令、等子代理都不算卡住。工作已經結束而狀態還是
+- 還在做的一輪不會被清掉（ADR-0372）：等卡、等指令、等子代理都不算卡住。工作已經結束而狀態還是
   active 的（孤兒）直接收；滿 12 小時、緩衝滿、開這一輪的人失去存取時由系統結束：先推原因，網頁
   串流由 producer 把做過的事存好才送終態（``system_end``、``settling_since``）。
 - 這一輪的「在場」時鐘（ADR-0366）：請求者本人在這段對話的操作經 ``note_owner_action`` 更新，
-  每次往緩衝推一個 ``presence_touched`` 事件（帶還有幾秒降級），畫面據此倒數。
+  每次往緩衝推一個 ``presence_touched`` 事件（帶還有幾秒降級），畫面據此倒數。按「我先離開」
+  （``note_owner_left``，C4）立刻降級、不重新計時；``owner_clock`` 給審批卡判斷能不能等到你回來。
 - 記下還沒開始串流的 UI 請求是誰送的（UserPromptSubmit hook 執行中、組上下文中），讓停止端點
   在還沒有串流、無痕查不到對話時也認得請求者；停止只標這個人在等的那幾則請求，之後的請求
   清不掉（ADR-0292）。
@@ -313,7 +314,7 @@ class StreamBufferService:
         return entry.system_end if entry is not None and entry.stream_id == stream_id else None
 
     def end_turns_soon(self, scopes: Iterable[str]) -> None:
-        """失去存取的人自己開的輪、換了主人的靈魂的輪都結束，做過的事照存；別人的不動（ADR-NNNN）.
+        """失去存取的人自己開的輪、換了主人的靈魂的輪都結束，做過的事照存；別人的不動（ADR-0372）.
 
         同步程式與工作執行緒也能叫（``AuthService`` 寫完使用者檔時）；沒有開過串流就沒有輪要停。還沒
         開始串流的請求由 dispatcher 在建串流之前比對叫停的紀錄。
@@ -446,7 +447,7 @@ class StreamBufferService:
     def is_busy(self, session_id: str, *, incognito: bool = True) -> bool:
         """這個對話有進行中的串流，或有還沒開始串流的請求（不分是誰送的）。
 
-        ``incognito=False``（心跳用，ADR-NNNN）：無痕的不算；它不存檔，沒有會被移走的基底，算進去
+        ``incognito=False``（心跳用，ADR-0372）：無痕的不算；它不存檔，沒有會被移走的基底，算進去
         的話別人填這個對話編號開一輪無痕，就能讓心跳一直被略過。
         """
         self._sweep()
@@ -489,19 +490,52 @@ class StreamBufferService:
         （舊路徑）都不算，回 None。和 ``note_human_input`` 分開：按「我還在」與按核准不讓
         ADR-0356 的寬鬆標準失效。
         """
-        if not session_id or not self.is_stream_active(session_id, stream_id):
-            return None
-        entry = self._streams[session_id]
-        if entry.owner is None or not same_requester(entry.owner, identity):
+        entry = self._owned_entry(session_id, stream_id, identity)
+        if entry is None or entry.presence is None:
             return None
         clock = entry.presence
-        if clock is None:
-            return None
         clock.last_action_at = float(get_current_epoch())
         clock.left = False
         clock.touches += 1
         self._push_presence(entry)
         return clock
+
+    def note_owner_left(
+        self, session_id: str | None, stream_id: str | None, identity: AgentIdentity
+    ) -> TurnPresence | None:
+        """「我先離開」（C4）：這一輪立刻降級，推給畫面；不算操作、不重新計時.
+
+        條件同 ``note_owner_action``，不符回 None。已經離開時什麼都不做（連按不會把緩衝塞滿）。
+        """
+        entry = self._owned_entry(session_id, stream_id, identity)
+        if entry is None or entry.presence is None:
+            return None
+        clock = entry.presence
+        if not clock.left:
+            clock.left = True
+            clock.touches += 1
+            self._push_presence(entry)
+        return clock
+
+    def owner_clock(self, session_id: str | None, stream_id: str | None) -> TurnPresence | None:
+        """這一輪網頁串流（有入場資料與擁有者）的時鐘；舊路徑、已結束或被取代的回 None（C4）."""
+        if not session_id or not self.is_stream_active(session_id, stream_id):
+            return None
+        entry = self._streams[session_id]
+        if entry.admission is None or entry.owner is None:
+            return None
+        return entry.presence
+
+    def _owned_entry(
+        self, session_id: str | None, stream_id: str | None, identity: AgentIdentity
+    ) -> StreamEntry | None:
+        """進行中、這一輪的請求者本人的那一條串流；別人、別段對話、已結束或舊路徑回 None."""
+        if not session_id or not self.is_stream_active(session_id, stream_id):
+            return None
+        entry = self._streams[session_id]
+        if entry.owner is None or not same_requester(entry.owner, identity):
+            return None
+        return entry
 
     def _push_presence(self, entry: StreamEntry) -> None:
         """把現在的倒數推進緩衝；緩衝快滿時不推，也不結束串流（時鐘照樣更新）。"""

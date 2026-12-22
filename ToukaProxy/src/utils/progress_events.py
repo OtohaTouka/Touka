@@ -18,7 +18,7 @@ from typing import Literal
 PROGRESS_EVENT_TYPE = "touka_progress"
 # 回覆失敗的原因（前端 useProgress.ts 的同名常數要對應）。
 GENERATION_FAILURE_KIND = "generation_failure"
-# 系統結束這一輪的原因（ADR-NNNN）：做過的事存好、節點記 ``endedBy``，可以按「繼續」
+# 系統結束這一輪的原因（ADR-0372）：做過的事存好、節點記 ``endedBy``，可以按「繼續」
 TURN_TIME_LIMIT = "turn_time_limit"
 TURN_SPEND_CAP = "turn_spend_cap"
 TURN_BUFFER_FULL = "turn_buffer_full"

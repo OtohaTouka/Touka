@@ -418,7 +418,7 @@ describe('兩個視窗接著同一輪（live-refresh 3.6）', () => {
   });
 });
 
-describe('這一輪進行中別處改過標題或模式（ADR-NNNN）：後端接在最新的存檔上存好、仍回被拒', () => {
+describe('這一輪進行中別處改過標題或模式（ADR-0372）：後端接在最新的存檔上存好、仍回被拒', () => {
   const refused = { status: 'failed', error_code: ERRORS.SESSION_SAVE_FAILED.id } as const;
 
   async function finishRefused(stored: Session | null, generation: 'completed' | 'cancelled' | 'error' = 'completed') {

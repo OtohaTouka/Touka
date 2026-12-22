@@ -11,6 +11,9 @@ Auto            ALLOW        ALLOW     REVIEW       REVIEW
 YOLO            ALLOW        ALLOW     ALLOW        ALLOW
 ==============  ===========  ========  ===========  ===========
 
+執行器裡、可放寬的一輪、整條都只看不改的指令：Manual CONFIRM／Auto ALLOW／YOLO ALLOW（ADR-0371，
+``_readonly_command``；開關 ``readonly_commands`` 關掉就回到上表）。
+
 REVIEW＝交給 Auto 審查員（U2c-3，``services/auto_reviewer.py``，由 ToolExecutor 呼叫）。
 ¹ 例外（ADR-0354）：有人在場的聊天那一輪、改這段對話自己的任務清單的四個記帳動作
 （``MANUAL_NO_CARD_ACTIONS``）直接 ALLOW；名單是程式常數，設定檔加不進別的工具。
@@ -41,11 +44,12 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 from src.utils.auth_mode import AUTO_MODES
-from src.utils.command_safety import dynamic_shell_kind
+from src.utils.command_safety import dynamic_shell_kind, has_chaining_metacharacters
 from src.utils.hard_floor import (
     AUTO_HUMAN_ONLY_CATEGORIES,
     FLOOR_LABELS,
     HUMAN_ONLY_CATEGORIES,
+    chained_statements,
     classify_hard_floor,
 )
 from src.utils.isolation_policy import (
@@ -57,7 +61,12 @@ from src.utils.isolation_policy import (
     requires_isolation,
 )
 from src.utils.local_command import read_local_command
-from src.utils.presence import PARENT_PRESENCE_LAPSED, PARENT_TURN_ENDED
+from src.utils.presence import PARENT_PRESENCE_LAPSED, PARENT_TURN_ENDED, RELAXABLE_TURN
+from src.utils.readonly_command import (
+    READONLY_COMMAND_REASON,
+    READONLY_COMMANDS,
+    is_readonly_command,
+)
 from src.utils.review_codes import HUMAN_ONLY_KEY, HUMAN_ONLY_UNISOLATED
 
 from .permissions import BasePolicyModel
@@ -94,6 +103,7 @@ MANUAL_NO_CARD_ACTIONS: frozenset[tuple[str, str]] = frozenset(
     for action in ("update_status", "add_tasks", "edit_task", "remove_task")
 )
 MANUAL_OWN_TASK_LIST_REASON = "manual_own_task_list"
+YOLO_CHAIN_REASON = "yolo_chain_in_executor"  # C5 放寬後照跑的串接（ADR-0371），稽核看得出來
 _raised_once: set[tuple[str, str]] = set()
 
 
@@ -115,6 +125,10 @@ class SafetyRules(BaseModel):
             except Exception:
                 logger.exception(f"Invalid regex pattern '{pattern}'")
         return None
+
+    def check_statements(self, command: str) -> str | None:
+        """不經審查員就照跑的串接，每一句各比一次（ADR-0371）：``^kill`` 比整串只比得到第一句."""
+        return next(filter(None, map(self.check_match, chained_statements(command))), None)
 
 
 class ToolRiskEntry(BaseModel):
@@ -277,6 +291,61 @@ def _subagent_command_denial(context: PolicyContext, terminal: bool) -> PolicyDe
     return PolicyDecision(effect="DENY", reason=f"{SUBAGENT_DENY_PREFIX}{reason}")
 
 
+def attended_executor_relaxation(environment: Mapping[str, Any], *, switch: str) -> bool:
+    """執行器裡、可放寬的一輪、Auto 或 YOLO、開關開著（ADR-0371 的 C1、C5）.
+
+    ``RELAXABLE_TURN`` 與開關都只由伺服器算（``presence.relaxable_turn``、``autonomy_service``）；
+    子代理在這裡另外擋一次：窄開關打開的子代理照舊送審（ADR-0333）。
+    """
+    mode = environment.get("auth_level")
+    return (
+        environment.get(switch) is True
+        and environment.get(RELAXABLE_TURN) is True
+        and mode in AUTO_MODES
+        and environment.get("subagent_run") is not True
+        and not environment.get("read_only_run")
+        and not environment.get("isolation_refused")
+        and normalize_isolation(environment.get("isolation")) == "executor"
+    )
+
+
+def _blacklisted(pattern: str) -> PolicyDecision:
+    return PolicyDecision(effect="DENY", reason=f"Matched critical blacklist pattern: {pattern}")
+
+
+def _relaxed_chain(context: PolicyContext) -> bool:
+    """可以放寬的那一輪在執行器裡的串接（ADR-0371）；沒有放寬時串接在終端照舊升級."""
+    return (
+        context.action == "terminal_execute"
+        and attended_executor_relaxation(context.environment, switch=READONLY_COMMANDS)
+        and has_chaining_metacharacters(context.resource)
+    )
+
+
+def _readonly_command(
+    context: PolicyContext, terminal: bool, rules: SafetyRules
+) -> PolicyDecision | None:
+    """整條都只看不改的終端指令，在可以放寬的那一輪直接放行（ADR-0371）；其他回 None.
+
+    只換掉送審：黑名單逐句再比一次；底線之後在 ``evaluate`` 照樣覆蓋（``cat .env`` 仍是 F2），動態
+    shell 寫法 ``is_readonly_command`` 一律不算，所以 Auto 的「只有人能核准」不會被這裡蓋掉。
+    """
+    if not (
+        terminal
+        and attended_executor_relaxation(context.environment, switch=READONLY_COMMANDS)
+        and is_readonly_command(context.resource)
+    ):
+        return None
+    if matched := rules.check_statements(context.resource):
+        return _blacklisted(matched)
+    level = context.environment.get("auth_level")
+    return PolicyDecision(
+        effect="ALLOW",
+        reason=READONLY_COMMAND_REASON,
+        metadata={READONLY_COMMAND_REASON: level},
+    )
+
+
 def _require_isolation(context: PolicyContext, decision: PolicyDecision) -> PolicyDecision:
     """不放寬：要隔離的動作在層級 none（缺鍵、看不懂的值也算）時，Auto、YOLO 只有人能核准。
 
@@ -347,9 +416,7 @@ def _evaluate_local(context: PolicyContext, rules: SafetyRules) -> PolicyDecisio
             return PolicyDecision(effect="ALLOW", reason="Looks at or ends the human's own run")
         return PolicyDecision(effect="DENY", reason=f"{LOCAL_TERMINAL_TOOL} needs its own action")
     if matched := rules.check_match(context.resource):
-        return PolicyDecision(
-            effect="DENY", reason=f"Matched critical blacklist pattern: {matched}"
-        )
+        return _blacklisted(matched)
     if not _own_local_turn(environment):
         return PolicyDecision(
             effect="DENY",
@@ -481,12 +548,12 @@ class AuthPoliciesConfig(BasePolicyModel):
         level = context.environment.get("auth_level", "Manual")
 
         # --- 第一防禦線：黑名單攔截 (最高優先級，凌駕 YOLO 與 read_only 類) ---
-        matched_blacklist = self.policies.check_match(resource)
-        if matched_blacklist:
-            return PolicyDecision(
-                effect="DENY",
-                reason=f"Matched critical blacklist pattern: {matched_blacklist}",
-            )
+        yolo_chain = level == "YOLO" and _relaxed_chain(context)  # C5 放寬後照跑的
+        matched = self.policies.check_match(resource)
+        if matched is None and yolo_chain:
+            matched = self.policies.check_statements(resource)
+        if matched:
+            return _blacklisted(matched)
 
         # --- 風險分類（決策表的行）---
         terminal = context.action == "terminal_execute"
@@ -530,6 +597,10 @@ class AuthPoliciesConfig(BasePolicyModel):
                 effect="CONFIRM", reason="Manual mode requires HITL for all actions"
             )
 
+        # --- 執行器裡、可以放寬的那一輪：只看不改的指令不送審（ADR-0371，C1）---
+        if (readonly := _readonly_command(context, terminal, self.policies)) is not None:
+            return readonly
+
         if level == "Auto":
             if terminal and (shell := dynamic_shell_kind(resource)) is not None:
                 return PolicyDecision(
@@ -558,7 +629,8 @@ class AuthPoliciesConfig(BasePolicyModel):
                     reason="Dangerous MCP tool in YOLO mode with no human present: only a "
                     "human can approve",
                 )
-            return PolicyDecision(effect="ALLOW", reason="YOLO mode permits non-blacklist actions")
+            why = YOLO_CHAIN_REASON if yolo_chain else "YOLO mode permits non-blacklist actions"
+            return PolicyDecision(effect="ALLOW", reason=why)
 
         # 預設保險（含已退役的舊名稱）
         return PolicyDecision(

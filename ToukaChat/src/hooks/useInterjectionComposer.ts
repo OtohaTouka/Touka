@@ -24,7 +24,7 @@ interface ComposerParams {
   stop: () => void;
   /** 這段已經是舊家（ADR-0306）：回合結束不自動送出，文字放回輸入框，設回家就看得到。 */
   oldHome?: boolean;
-  /** 主線最後一則（ADR-NNNN）：存好之後那筆串流已經刪掉，失敗、後面有沒有別人的訊息只能看它。 */
+  /** 主線最後一則（ADR-0372）：存好之後那筆串流已經刪掉，失敗、後面有沒有別人的訊息只能看它。 */
   lastMessage: { id: string; generationFailed?: boolean } | undefined;
 }
 
@@ -94,7 +94,7 @@ export function useInterjectionComposer(params: ComposerParams) {
     }
     if (!was.isSending || isSending) return;
     const replyId = lastAssistant.current?.sessionId === sessionId ? lastAssistant.current.id : undefined;
-    // 回覆後面已經有別人的訊息（SNS，ADR-NNNN）：接在回覆下面會把它們岔到別的分支
+    // 回覆後面已經有別人的訊息（SNS，ADR-0372）：接在回覆下面會把它們岔到別的分支
     const interrupted = stoppedRef.current || latest.current.failed || latest.current.oldHome ||
       !!latest.current.lastMessage?.generationFailed || (replyId !== undefined && latest.current.lastMessage?.id !== replyId);
     stoppedRef.current = false;

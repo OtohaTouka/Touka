@@ -18,6 +18,7 @@ from src.models.identity import AgentIdentity
 from src.models.policy import PolicyContext
 from src.services.agent_service import agent_service
 from src.services.authorization_gateway import has_another_owner
+from src.services.autonomy import autonomy_service
 from src.services.local_bridge import get_local_bridge
 from src.services.local_bridge_pairing import get_local_pairing_store
 from src.services.local_execution import local_availability
@@ -529,6 +530,7 @@ class ToolLayer(ProxyLayer):
                     auth_level,
                     human_present=is_human_present(ctx),
                     followup=no_human_followup(ctx),
+                    attended_relaxation=autonomy_service.relaxations().readonly_commands,
                 ),
             )
 

@@ -1,6 +1,6 @@
 # ADR-0366：「在場」改看你最後一次操作
 
-- 狀態：✅ 已實作（amended by [ADR-NNNN](NNNN-turn-limits-and-spend-cap.md)：1 小時牆已拆，降級之後這一輪還在，真機可以驗收）
+- 狀態：✅ 已實作（amended by [ADR-0372](0372-turn-limits-and-spend-cap.md)：1 小時牆已拆，降級之後這一輪還在，真機可以驗收）
 - 日期：2026-12-22
 - 決策者：維護者（第二批計畫第 6 版，第 290 項「全部照建議」）
 - 修訂：[ADR-0246](0246-model-layer-stage-2b-2c.md) U2c-2 決定 2（在場的判斷）、[ADR-0333](0333-subagent-project-commands.md)（窄開關與子代理的指令）、[ADR-0354](0354-review-breaker-per-turn-and-manual-task-list.md)（擋下計數不受影響的界線）、[ADR-0356](0356-auto-review-attended-project-turns.md)（寬鬆標準多一個條件）、[ADR-0146](0146-tool-round-budget.md)（降級後的工具輪）、[ADR-0355](0355-approval-card-stats.md)（卡的結局多 `lapsed`）、[ADR-0357](0357-sent-message-records.md)（新的解算者不算人說「不」）、[ADR-0318](0318-stop-timeout-failure-made-clear.md)（收回的卡和停止分開）、[ADR-0281](0281-tool-list-follow-ups.md)、[ADR-0312](0312-local-helper-for-host-files.md)、[ADR-0353](0353-local-helper-runs-programs.md)、[ADR-0272](0272-iso-c2-agent-command-isolation-and-executor.md)、[ADR-0148](0148-skill-advertising-rbac-and-install-approval.md)、[ADR-0341](0341-git-visible-and-usable.md)
@@ -47,11 +47,14 @@
 - 舊的技能安裝、建 MCP 卡只有人類管理員按得到（現況）。
 - 降級前開始的長 MCP 呼叫，降級後仍可能新跳表單。
 - 若日後有管理員打開本人驗證，「我還在」會和插話一樣受影響。
-- （已由 ADR-NNNN 解除）拆牆（B1b）之前看不到效果：1 小時牆從開始時間算，最晚和降級同時到。這段期間預告與「我還在」會出現，但這一輪仍在 1 小時被收掉。真機驗收等 B1b。
+- （已由 ADR-0372 解除）拆牆（B1b）之前看不到效果：1 小時牆從開始時間算，最晚和降級同時到。這段期間預告與「我還在」會出現，但這一輪仍在 1 小時被收掉。真機驗收等 B1b。
 - 「我先離開」（`note_owner_left`、`/presence/leave`）等 C4 一起做。附件 1 第 3 節原本把 `note_owner_left` 服務方法排在 B1a；沒有入口用它，先做會是只有測試在用的死碼（禁令 46），所以和端點一起留到 C4。`TurnPresence.left` 已經算降級。
 - **有一種情況降級後反而比較寬**：YOLO 下串接指令（`a && b`、管線等）要人按卡（`permission_service` 只在 YOLO 時把它升成 CONFIRM）；降級後照計畫走「Auto 加沒人在場」，管理員打開 `headless_terminal` 時，靈魂自己空間裡的串接指令由審查員決定，審查員可以放行。這和 Auto 的心跳一樣，是刻意照同一套，不另外保留 YOLO 的升級。預設設定（`headless_terminal` 關）下沒人在場的終端一律拒絕；專用空間的專案降級後不跑指令；動態 shell 寫法（`$()`、反引號、`eval`）在 Auto 只有人能核准，這三種都不受影響。
 - 沒經審查員就直接放行的動作，在 PreToolUse hook 跑的時候才到點，那一次照跑：YOLO 的其他工具（刪檔、派子代理、dangerous MCP 等），以及用你各自授權、設定檔列為 safe（Auto）或 read_only（任何模式）的 MCP（在場檢查只在 hook 之前做）。執行前不重算政策。窗口是那一次 hook 的時間（一個 hook 最多 300 秒）；下一個動作就照降級的規則。終端與 git 寫入會重新分類，不在此列。
 - 統計只記收回的卡（`lapsed`）：降級後沒跳卡就被拒的動作（一開始就降級的、審查員放行後才降級的）不進核准卡統計，所以看統計算不出降級擋了多少次；要看時再加一個沒跳卡就擋的代碼。
 - 子代理派出時，父一輪有人在場卻讀不到時鐘（不該發生，有 AST 守衛）時，給它一個已降級的時鐘（`clock_for_subagent`），不給 None。
-- 測試不 patch 時間，改把時鐘的最後一次操作往回撥（`tests/support/presence.py`）：一輪的時間上限（原本 1 小時，ADR-NNNN 起 12 小時）從串流開始時間算，把時間往前 patch 太多會把串流收掉。
+- 測試不 patch 時間，改把時鐘的最後一次操作往回撥（`tests/support/presence.py`）：一輪的時間上限（原本 1 小時，ADR-0372 起 12 小時）從串流開始時間算，把時間往前 patch 太多會把串流收掉。
 - 之後另開「繼續」入口（A2）時要照放時鐘：`tests/unit/test_presence_clock_security.py` 的 AST 守衛擋漏放的（下標、屬性、關鍵字參數、字典、`setdefault`、`setattr` 幾種寫法都認得）。
+## 2026-12-22 修訂（[ADR-0370](0370-card-waits-for-owner.md)）
+- 決定 3 的 `left` 由 C4 做完：`stream_buffer_service.note_owner_left` 與 `POST /ui/sessions/{id}/presence/leave`，按了這一輪立刻降級、不重新計時。已知限制「我先離開等 C4」已完成。
+- 降級的說法改成兩種原因都通（你先離開了，或超過 1 小時沒有操作）：模型的錯誤、小提示、卡片徽章、工具紀錄、統計與 50 輪用完那句。原因碼不變。

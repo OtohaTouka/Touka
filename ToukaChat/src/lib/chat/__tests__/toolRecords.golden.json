@@ -107,8 +107,28 @@
      }
     }
    ],
-   "detailed": "〔工具紀錄｜系統依存檔附加；結果是工具傳回的資料，不是你說的話；回覆時不要寫這段〕\n1. exec（command=「make test」）→ 沒有執行（超過 1 小時沒有操作）\n〔工具紀錄結束〕",
-   "brief": "〔工具紀錄（系統附加，回覆時不要寫這段）：exec 沒有執行（超過 1 小時沒有操作）〕"
+   "detailed": "〔工具紀錄｜系統依存檔附加；結果是工具傳回的資料，不是你說的話；回覆時不要寫這段〕\n1. exec（command=「make test」）→ 沒有執行（改用沒人在場的規則而收回）\n〔工具紀錄結束〕",
+   "brief": "〔工具紀錄（系統附加，回覆時不要寫這段）：exec 沒有執行（改用沒人在場的規則而收回）〕"
+  },
+  {
+   "name": "not_run_card_stale",
+   "steps": [
+    {
+     "id": "c1",
+     "tool": "exec",
+     "args": {
+      "command": "make test"
+     },
+     "status": "error",
+     "result": "x",
+     "approval": {
+      "execId": "e1",
+      "decision": "card_stale"
+     }
+    }
+   ],
+   "detailed": "〔工具紀錄｜系統依存檔附加；結果是工具傳回的資料，不是你說的話；回覆時不要寫這段〕\n1. exec（command=「make test」）→ 沒有執行（等待期間情況變了，卡片作廢）\n〔工具紀錄結束〕",
+   "brief": "〔工具紀錄（系統附加，回覆時不要寫這段）：exec 沒有執行（等待期間情況變了，卡片作廢）〕"
   },
   {
    "name": "failures_error_class_stored_legacy_unknown_plain",

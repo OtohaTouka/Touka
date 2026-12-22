@@ -370,7 +370,7 @@ async def test_a_ui_request_counts_as_waiting_until_its_stream_exists(monkeypatc
 
 @pytest.mark.parametrize("incognito", [True, False])
 async def test_an_incognito_request_in_the_queue_is_marked(monkeypatch, incognito):
-    """等在 hook 裡的無痕請求不擋心跳（ADR-NNNN）；一般的照樣擋."""
+    """等在 hook 裡的無痕請求不擋心跳（ADR-0372）；一般的照樣擋."""
     buffer = StreamBufferService()
     monkeypatch.setattr(proxy_service, "stream_buffer_service", buffer)
     seen: list[bool] = []

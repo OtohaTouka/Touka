@@ -115,9 +115,9 @@ describe('AutoReviewerSettings', () => {
     expect(setAutonomyConfig.mock.lastCall?.[0].auto_review.model).toBe('');
   });
 
-  it('save posts the shared autonomy config', async () => {
+  it('save posts the shared autonomy config, never the relaxation switches (an old tab would turn them back on)', async () => {
     const current = config('claude-haiku-5-5');
-    const { saveAutonomy } = renderSettings(current);
+    const { saveAutonomy } = renderSettings({ ...current, relaxations: { card_waits_for_owner: true, readonly_commands: true } });
     fireEvent.click(screen.getByRole('button', { name: '儲存審查員設定' }));
     expect(saveAutonomy).toHaveBeenCalledWith(current);
     await waitFor(() => expect(optionTexts()).toHaveLength(3));

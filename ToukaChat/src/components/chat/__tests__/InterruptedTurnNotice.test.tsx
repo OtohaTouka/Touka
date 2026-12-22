@@ -59,7 +59,7 @@ describe('InterruptedTurnNotice', () => {
     expect(screen.queryByRole('alert')).toBeNull(); // 不再另外標「回覆失敗」
   });
 
-  // 系統結束的（ADR-NNNN）：寫明原因；花費上限另寫金額
+  // 系統結束的（ADR-0372）：寫明原因；花費上限另寫金額
   const ended = (endedBy: string, progress?: MessageNode['progress']) => {
     const tree = cutTree();
     tree.messages.a = { ...tree.messages.a, endedBy, progress };

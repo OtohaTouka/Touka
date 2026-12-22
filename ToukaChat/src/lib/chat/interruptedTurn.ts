@@ -1,5 +1,5 @@
 /**
- * 還沒做完就停下的那一輪——Touka 重開（ADR-0364），或系統結束（到了一輪的上限等，ADR-NNNN）——與「繼續」（ADR-0367）：
+ * 還沒做完就停下的那一輪——Touka 重開（ADR-0364），或系統結束（到了一輪的上限等，ADR-0372）——與「繼續」（ADR-0367）：
  * 畫面要判斷的部分（純函式）。
  *
  * `canContinue` 和後端 ToukaProxy/src/utils/interrupted_turn.py 的 `continuable` 相同；`isContinuePrompt`
@@ -12,7 +12,7 @@ import { GROUP_CHAT_ID, SYSTEM_SPEAKER } from './messageNavigation';
 /** 雙端常數：後端 interrupted_turn.py 的 CONTINUE_ORIGIN（tests/unit/test_system_speaker_contract.py 核對）。 */
 export const CONTINUE_ORIGIN = "continue";
 
-/** 到了一輪的上限（ADR-NNNN）：後端 progress_events.py 的同名常數。 */
+/** 到了一輪的上限（ADR-0372）：後端 progress_events.py 的同名常數。 */
 const TURN_LIMIT_ENDS = ['turn_time_limit', 'turn_spend_cap', 'turn_buffer_full'] as const;
 /** 系統結束一輪的原因（節點 `endedBy` 的值；後端同名常數）：到了上限，或開這一輪的人被停用、登出。 */
 export const SYSTEM_ENDS = [...TURN_LIMIT_ENDS, 'turn_signed_out'] as const;

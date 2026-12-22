@@ -22,7 +22,8 @@ for _p in (PROJECT_ROOT / "ToukaProxy", PROJECT_ROOT / "ToukaMemory" / "src"):
         sys.path.insert(0, str(_p))
 
 from src.models.identity import AgentIdentity
-from src.tools.terminal import _classify_command_strategy, _has_chaining_metacharacters
+from src.tools.terminal import _classify_command_strategy
+from src.utils.command_safety import has_chaining_metacharacters
 
 _VALID_STRATEGIES = {"ALLOW", "CONFIRM", "DENY"}
 
@@ -44,9 +45,9 @@ def main() -> None:
         ("echo `id`", True),
     ]
     for cmd, expect in cases:
-        got = _has_chaining_metacharacters(cmd)
+        got = has_chaining_metacharacters(cmd)
         if got != expect:
-            failures.append(f"_has_chaining_metacharacters({cmd!r})={got}，期望 {expect}")
+            failures.append(f"has_chaining_metacharacters({cmd!r})={got}，期望 {expect}")
     print(f"    [1] metacharacter 偵測：{len(cases)} 案例")
 
     # 2. C5 升級：含 metacharacter 的危險指令絕不可得 ALLOW

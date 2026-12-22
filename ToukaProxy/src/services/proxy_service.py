@@ -161,7 +161,7 @@ async def _run_request(request: Any, ctx: PipelineContext, is_anthropic: bool) -
         if isinstance(e, ToukaException) and e.code in (
             ErrorCode.PROMPT_STOPPED, ErrorCode.AUTH_PERMISSION_DENIED,
         ):
-            raise  # 按了停止（ADR-0292）、失去存取（ADR-NNNN）：不記錯誤、不換備援
+            raise  # 按了停止（ADR-0292）、失去存取（ADR-0372）：不記錯誤、不換備援
         logger.exception(f"⚠️ Primary brain ({model_name}) failed")
         if is_toukasoul and identity:
             fallback_model = get_last_working_brain(identity)
