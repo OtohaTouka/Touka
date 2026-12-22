@@ -627,6 +627,17 @@ async def test_a_long_key_at_the_very_end_does_not_look_like_nothing(kind: str) 
     assert len(pages) > 2
 
 
+async def test_a_key_name_with_a_hyphen_is_a_key_name() -> None:
+    body = "BODY00001qqqq"
+    names = ("ML-DSA-44 ", "X509-ENCRYPTED ")
+    output = "".join(
+        f"-----BEGIN {name}PRIVATE KEY-----\n{body}\n-----END {name}PRIVATE KEY-----\nafter\n"
+        for name in names
+    ).encode()
+    seen, shown, _bridge = await _latest(output)
+    assert seen.text == shown == "<redacted>\nafter\n" * 2
+
+
 @pytest.mark.parametrize("between", ["", " ", "x"])
 @pytest.mark.parametrize("kind", ["pem", "pgp", "ssh2"])
 async def test_two_keys_on_the_same_line_are_both_hidden(kind: str, between: str) -> None:

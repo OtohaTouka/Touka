@@ -381,7 +381,7 @@ describe('actual registry user-turn persistence barrier', () => {
       started_at: 1, terminal: null, started: { type: 'touka_stream_started', session_id: 's1', stream_id: 'found',
         user_parent_id: user, assistant_node_id: assistant } });
     /** 送一則、按停止；`known` 是這一頁已經收到開始座標。回停止之後說了什麼。 */
-    let registry: ReturnType<typeof useStreamRegistry>;
+    let registry: () => ReturnType<typeof useStreamRegistry>;
     type Answers = { state?: (turn: Turn) => unknown; stop: (path: string, signal: AbortSignal) => unknown };
     async function stop(known: boolean, answers: Answers, incognito = false) {
       if (incognito) h.complete.mockResolvedValue({ status: 'skipped', reason: 'incognito' });
@@ -396,7 +396,7 @@ describe('actual registry user-turn persistence barrier', () => {
       await act(async () => { result.current.stopStream('s1'); });
       // 不管有沒有送到，畫面都先停下來
       expect(result.current.activeCount).toBe(0);
-      registry = result.current;
+      registry = () => result.current;
       return vi.mocked(toast.error).mock.calls;
     }
     const offline = () => { throw new TypeError('Failed to fetch'); };
@@ -423,6 +423,7 @@ describe('actual registry user-turn persistence barrier', () => {
       // 要人看到：不會自己消失
       expect(said[0][1]).toMatchObject({ duration: Infinity, closeButton: true });
     });
+    const active = (turn: Turn) => stream('active', turn);
     it('says so when nothing answers at all', async () => {
       const limit = new AbortController();
       const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(limit.signal);
@@ -434,15 +435,23 @@ describe('actual registry user-turn persistence barrier', () => {
         await act(async () => { limit.abort(); });
         expect(said).toHaveLength(1);
         expect(timeout).toHaveBeenCalledWith(15_000);
-        expect(never.mock.calls[0][1]).toBe(limit.signal);
+        expect(h.fetch.mock.calls.map(([, , options]) => options.signal)).toEqual([limit.signal]);
       } finally { timeout.mockRestore(); }
     });
-    const active = (turn: Turn) => stream('active', turn);
+    it('every request of one stop shares its time limit', async () => {
+      const timeout = vi.spyOn(AbortSignal, 'timeout');
+      try {
+        await stop(false, { state: reads(null, active), stop: () => notFound });
+        expect(timeout).toHaveBeenCalledTimes(1);
+        const signals = h.fetch.mock.calls.map(([, , options]) => options.signal);
+        expect(signals).toEqual(Array(4).fill(timeout.mock.results[0].value));
+      } finally { timeout.mockRestore(); }
+    });
     it.each([true, false])('the button sends the stop again until it arrives (incognito: %s)', async incognito => {
       const answers = { state: reads(active), stop: vi.fn<Answers['stop']>(() => failed) };
       const said = await stop(true, answers, incognito);
       // 無痕那一輪這時已經從登錄表拿掉了
-      expect(!!registry.getStream('s1')).toBe(!incognito);
+      expect(!!registry().getStream('s1')).toBe(!incognito);
       await clickAgain(2); // 連按只送一次
       expect(said).toHaveLength(2);
       expect(toast.success).not.toHaveBeenCalled();
@@ -466,15 +475,43 @@ describe('actual registry user-turn persistence barrier', () => {
       expect(said).toHaveLength(1);
       expect(toast.success).toHaveBeenCalledTimes(1);
     });
-    it.each<[string, NonNullable<Answers['state']>]>([
-      ['the state cannot be read', () => failed], ['this account may not read it', () => denied], ['the network is down', offline],
-    ])('a late press says so again when %s', async (_case, state) => {
+    it.each<[string, boolean, NonNullable<Answers['state']>]>([
+      ['the state cannot be read', false, () => failed],
+      ['the state cannot be read (incognito)', true, () => failed],
+      ['this account may not read it', false, () => denied],
+      ['the network is down', false, offline],
+    ])('a late press says so again when %s', async (_case, incognito, state) => {
       const answers = { state, stop: vi.fn<Answers['stop']>(() => failed) };
-      const said = await stop(true, answers);
+      const said = await stop(true, answers, incognito);
       await clickAgain();
       expect(answers.stop).toHaveBeenCalledTimes(1);
       expect(said).toHaveLength(2);
       expect(toast.success).not.toHaveBeenCalled();
+    });
+    it('a late press waits while the next message of this chat has not started', async () => {
+      // 後端停的是整段對話，下一則會一起被停掉
+      const answers = { state: reads(active), stop: vi.fn<Answers['stop']>(() => failed) };
+      const said = await stop(true, answers, true);
+      await act(async () => { expect(await registry().startStream({ ...params(), incognito: true })).toBe(true); });
+      await clickAgain();
+      expect(answers.stop).toHaveBeenCalledTimes(1);
+      expect(said).toHaveLength(2);
+      const next = registry().getStream('s1')!;
+      act(() => { h.wire.mock.lastCall![5]({ type: 'touka_stream_started', session_id: 's1', stream_id: 'next',
+        user_parent_id: next.tree.messages[next.assistantMsgId].parentId, assistant_node_id: next.assistantMsgId }); });
+      await clickAgain();
+      expect(answers.stop).toHaveBeenCalledTimes(2);
+    });
+    it('a press after signing in again says so, without a button that cannot work', async () => {
+      const scope = h.scope;
+      try {
+        const said = await stop(true, { stop: offline });
+        h.scope = { ...scope, authEpoch: 2 };
+        await clickAgain();
+        expect(said).toHaveLength(2);
+        expect(said[1][0]).toMatch(NOT_SENT);
+        expect(said[1][1]!.action).toBeFalsy();
+      } finally { h.scope = scope; }
     });
     it('a late press before this turn had started waits until it is seen running', async () => {
       // 不指名的停止會停到別的分頁剛送的、或正在跑的心跳

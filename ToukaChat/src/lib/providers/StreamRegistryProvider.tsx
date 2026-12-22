@@ -565,12 +565,17 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
       // 自己數時間：途中要續登入的話，那一段不看 signal
       const signal = AbortSignal.timeout(STOP_TIMEOUT_MS);
       const late = new Promise<boolean>(resolve => { signal.addEventListener('abort', () => resolve(false)); });
-      const stopped = await Promise.race([sendStop(s, again, signal), late]).catch(() => false);
+      // 後端停的是整段對話：這裡剛送出、還沒開始的下一則會一起被停掉，等它開始再說
+      const next = streamsRef.current[s.sessionId];
+      const waiting = next && next.controller !== s.controller && !next.started;
+      const stopped = !waiting && await Promise.race([sendStop(s, again, signal), late]).catch(() => false);
       sending = false;
-      if (!isRequestScopeCurrent(s.requestScope)) return;
+      // 換了帳號或重新登入：自動送的那次不說；人按的要說，但這裡停不到它了
+      const reachable = isRequestScopeCurrent(s.requestScope);
+      if (!reachable && !again) return;
       if (!stopped) {
         toast.error(t('hooks.use_chat_stream.stop_not_sent'), { duration: Infinity, closeButton: true,
-          action: { label: t('hooks.use_chat_stream.stop_again'), onClick: () => { void send(true); } } });
+          action: reachable && { label: t('hooks.use_chat_stream.stop_again'), onClick: () => { void send(true); } } });
       } else if (again) toast.success(t('hooks.use_chat_stream.stop_sent'));
     };
     void send(false);
