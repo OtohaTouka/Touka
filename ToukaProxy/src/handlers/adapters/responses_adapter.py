@@ -118,7 +118,7 @@ class _State:
     honesty_corrected: bool = False  # ADR-0157：誠實矯正一次性閂鎖
     honesty_forced: bool = False  # 矯正輪強制了 tool_choice（工具輪後解除）
     forced_tool_choice: bool = True  # 規則表：可否強制 tool_choice（誠實矯正輪用）
-    results: ResultSlots = field(default_factory=ResultSlots)  # 這一輪接進去的工具結果（ADR-0366）
+    results: ResultSlots = field(default_factory=ResultSlots)  # 這一輪接進去的工具結果（ADR-0368）
 
     @property
     def label(self) -> str:

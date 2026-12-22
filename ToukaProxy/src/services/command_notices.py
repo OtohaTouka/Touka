@@ -195,7 +195,7 @@ def take_and_attach(
     session_id: str | None,
     handed: list[str] | None,
 ) -> str:
-    """取走、接在工具結果後面；``handed`` 收下接上的那一段，清掉這個結果時留著（ADR-0366）."""
+    """取走、接在工具結果後面；``handed`` 收下接上的那一段，清掉這個結果時留著（ADR-0368）."""
     block = take_block(identity, ctx, session_id)
     if block and handed is not None:
         handed.append(block)

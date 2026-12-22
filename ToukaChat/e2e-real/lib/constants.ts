@@ -245,7 +245,7 @@ const TOOL_SEQUENCES: Record<string, { tool: string; args: object }[]> = {
   ],
   // 連派 4 次子代理（Auto 會送審）：前 3 次審查員轉人、人按拒絕，第 4 次熔斷不送審（ADR-0355）
   E2E_SEQ_REVIEW_BREAKER: Array.from({ length: 4 }, () => ({ tool: "dispatch_subagent", args: { goal: SUBAGENT_GOAL } })),
-  // 同一個大檔讀三次：上限設小時，每一步都清掉上一份，提示只有一則、帶總數（ADR-0366）
+  // 同一個大檔讀三次：上限設小時，每一步都清掉上一份，提示只有一則、帶總數（ADR-0368）
   E2E_SEQ_FILL_CONTEXT: Array.from({ length: 3 }, () => ({ tool: "read", args: { scope: "project", path: "big.txt" } })),
 };
 

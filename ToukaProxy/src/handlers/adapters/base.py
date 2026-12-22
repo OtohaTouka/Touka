@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 # 正規化停止原因（ADR-0244）：end＝模型自己正常收尾（含工具輪）；max_tokens＝輸出被截斷；
 # refusal＝模型拒答；safety＝廠商安全過濾；error＝其他一切（未知值、缺欄、形狀異常）；
 # context_too_long＝模型讀到 context window 上限、回覆被切斷（Claude
-# ``model_context_window_exceeded``，ADR-0366）。
+# ``model_context_window_exceeded``，ADR-0368）。
 StopReason = Literal["end", "max_tokens", "refusal", "safety", "error", "context_too_long"]
 
 # 思考強度（r55）：只讓 Claude 5.5 少想；不影響路由、工具、權限、花費上限、身分。主迴圈由
@@ -98,7 +98,7 @@ def text_setter(holder: dict[str, Any], key: str) -> Callable[[str], None]:
 
 @dataclass
 class ResultSlots:
-    """這一輪放進請求的工具結果，舊的在前；清掉時換成 CLEARED_RESULT_NOTE，清過的不再清（ADR-0366）.
+    """這一輪放進請求的工具結果，舊的在前；清掉時換成 CLEARED_RESULT_NOTE，清過的不再清（ADR-0368）.
 
     不能清的（``result_clearable`` 為假）記 None，和 ``ContextRoom`` 保持同樣的順序。接在結果
     後面的背景指令通知（``ToolResult.notices``）清掉時留著：取走就算看過，不會再給。
@@ -135,7 +135,7 @@ class ToolResult(NamedTuple):
     """一個工具的結果：給模型的文字，和它帶回的圖（ADR-0363 PR 3a）。
 
     ``notices``：``text`` 尾端接上的背景指令通知（ADR-0365），由 tool_executor 交出來；這個結果
-    被清掉時留著（ADR-0366）。不從 ``text`` 裡找：工具輸出可以自己寫一段假的。
+    被清掉時留著（ADR-0368）。不從 ``text`` 裡找：工具輸出可以自己寫一段假的。
     """
 
     call_id: str | None
@@ -244,7 +244,7 @@ class ProviderAdapter(Protocol):
     def clear_old_tool_results(self, state: Any, keep_last: int) -> int:
         """只改這一輪要送出的請求：最新 keep_last 個以外的工具結果換成一句話.
 
-        回清了幾個；存檔與畫面不動（ADR-0366）。
+        回清了幾個；存檔與畫面不動（ADR-0368）。
         """
         ...
 

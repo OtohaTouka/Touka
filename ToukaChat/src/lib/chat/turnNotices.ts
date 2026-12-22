@@ -59,7 +59,7 @@ export interface TurnNotice {
   params: Record<string, string | number>;
 }
 
-/** 後一則帶到目前為止的總數，蓋掉同種類的前一則（位置不變，滿了也照樣更新）：一輪只留一則（ADR-0366）。 */
+/** 後一則帶到目前為止的總數，蓋掉同種類的前一則（位置不變，滿了也照樣更新）：一輪只留一則（ADR-0368）。 */
 const REPLACED_NOTICE_KINDS = [
   'context_trimmed'
 ] as const;

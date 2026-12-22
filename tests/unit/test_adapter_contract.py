@@ -3,7 +3,7 @@
 本套件＝Protocol 語意的 SSOT：每個 adapter 都必須通過同一組義務。E1 掛上
 OpenAIAdapter；E3 補 ClaudeAdapter 專屬義務（雙 egress、斷點輪替、ingress
 對映實名）；ADR-0157 補三家 Honesty Guard（K2 推廣）＋gemini thought 分頻
-（K3）；ADR-0366 補四家 `clear_old_tool_results`（換成那句話、
+（K3）；ADR-0368 補四家 `clear_old_tool_results`（換成那句話、
 配對編號不動、清過不再清）。keepalive 已升核心（K1）＝tests/proxy/test_core_keepalive.py。核心
 行為（迴圈/中斷/保險絲/SSE 時序）由特徵化 golden 套件把關，此處專測 adapter
 的 wire 職責（request 整備/回合解析/歷史寫回/終端包裝）。
@@ -674,7 +674,7 @@ async def test_gemini_call_ids_differ_between_runs():
     assert all(call_id.startswith("gcall_") for call_id in ids)
 
 
-# ── clear_old_tool_results（ADR-0366）：四家同一組義務 ──────────────────────
+# ── clear_old_tool_results（ADR-0368）：四家同一組義務 ──────────────────────
 # 換成那句話、配對的編號與工具名不動、清過的不再清；只改這一輪送出去的那份。
 
 _BIG = "x" * 4_000  # 比 MIN_CLEARED_CHARS 長
@@ -748,7 +748,7 @@ _NOTICE = wrap_block(COMMAND_NOTICES, "- exec-9: failed, exit code 1")
 @pytest.mark.parametrize("kind", _ALL_ADAPTERS, ids=_ADAPTER_IDS)
 @pytest.mark.parametrize("images", [0, 1], ids=["text", "image"])
 async def test_clearing_keeps_the_command_notice_after_the_result(kind: type, images: int):
-    """A5 的通知（取走就算看過）接在被清掉的結果後面：四家都換成那句話＋同一段通知（ADR-0366）."""
+    """A5 的通知（取走就算看過）接在被清掉的結果後面：四家都換成那句話＋同一段通知（ADR-0368）."""
     adapter = kind()
     state = await _clearing_state(adapter)
     shots = tuple(ToolImage("image/png", "AAAA") for _ in range(images))

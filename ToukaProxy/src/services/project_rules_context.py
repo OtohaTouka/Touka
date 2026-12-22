@@ -73,7 +73,7 @@ class ProjectRules:
         return ProjectRules(self.project_id, self.root)
 
     def forget_shown(self) -> None:
-        """較早的工具結果被清掉了（ADR-0366）：帶過的子資料夾規則跟著不見，用到時再帶."""
+        """較早的工具結果被清掉了（ADR-0368）：帶過的子資料夾規則跟著不見，用到時再帶."""
         self._seen.clear()
         self._left = TURN_FOLDER_BYTES
 

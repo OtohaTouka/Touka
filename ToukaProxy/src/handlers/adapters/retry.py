@@ -12,7 +12,7 @@ adapter 只把「這次失敗可以重試」標在 RoundError 上（``retry_note
 
 串流開了之後的斷線、半截串流、壞資料不重試。complete_once 不看這些標記（R3：只送 1 次）。
 
-內容超過模型能讀的範圍（``context_too_long``，ADR-0366）不重試；react_core 清掉較早的工具結果後
+內容超過模型能讀的範圍（``context_too_long``，ADR-0368）不重試；react_core 清掉較早的工具結果後
 只再送一次。只從本文的代碼或原文認出來，狀態碼表不變（400／413 仍是 ``invalid_request``）。
 """
 
@@ -80,7 +80,7 @@ _BODY_ERROR_TYPES = {
     "not_found_error": "model_not_found",
     "billing_error": "billing_error",
 }
-# 內容超過模型能讀的範圍（ADR-0366）。誤判的後果只是多清一次再送，不放寬任何權限。
+# 內容超過模型能讀的範圍（ADR-0368）。誤判的後果只是多清一次再送，不放寬任何權限。
 CONTEXT_TOO_LONG = "context_too_long"
 _CONTEXT_CODES = frozenset({"context_length_exceeded"})  # OpenAI Chat／Responses（沒查證）
 _CONTEXT_MESSAGES = re.compile(

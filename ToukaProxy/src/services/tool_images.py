@@ -152,7 +152,7 @@ class SentImages:
         return bool(self._sent)
 
     def drop_all(self) -> None:
-        """內容太長（ADR-0366）：全部換成一句話；是空間問題，不算拒絕，之後的工具照樣收圖."""
+        """內容太長（ADR-0368）：全部換成一句話；是空間問題，不算拒絕，之後的工具照樣收圖."""
         sent, self._sent = self._sent, []
         for image in sent:
             image.replace(OLD_IMAGE_NOTE)

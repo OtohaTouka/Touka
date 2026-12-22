@@ -1,6 +1,6 @@
 # ADR-0365：背景指令做完會通知
 
-- 狀態：✅ 已實作（第二批 A5；已知限制與回復說明 amended by [ADR-0366](0366-in-turn-tool-result-clearing.md)：清掉舊工具結果時通知留著）
+- 狀態：✅ 已實作（第二批 A5；已知限制與回復說明 amended by [ADR-0368](0368-in-turn-tool-result-clearing.md)：清掉舊工具結果時通知留著）
 - 日期：2026-12-22
 - 決策者：維護者（總覽板第 290 項核准第二批計畫）
 - 修訂：[ADR-0120](0120-async-command-approval.md) 決策 2（`get_command_result` 最多等 60 秒、結果存放區全系統 100 筆）；[ADR-0363](0363-soul-basic-tools.md) 決定 25、26（清單只列還沒結束的、`commands` 的意思）
@@ -39,7 +39,7 @@
 - 通知說可以用 `get_command_result` 讀全文，但那筆之後可能被淘汰；這時查到的是 `command_result_evicted`，通知照樣有結束碼與最後一行。
 - 重開就沒有；`get_command_result` 仍只按 agent 隔離（計畫沒要求改）。
 - 通知在下一個**真的執行的**工具才帶；工具結果回給模型後這一輪被停止，或 continuity 列出後這一輪失敗，那筆就不再提（結果照樣讀得到）。
-- 原本清掉舊工具結果時（第二批 A4）接在裡面的通知會一起清掉，已由 [ADR-0366](0366-in-turn-tool-result-clearing.md) 決定 7 改成留著：`execute_to_queue` 的 `notices` 收下接上的那一段（`take_and_attach`），清掉時換成那句話＋同一段通知。接的位置與內容不變。
+- 原本清掉舊工具結果時（第二批 A4）接在裡面的通知會一起清掉，已由 [ADR-0368](0368-in-turn-tool-result-clearing.md) 決定 7 改成留著：`execute_to_queue` 的 `notices` 收下接上的那一段（`take_and_attach`），清掉時換成那句話＋同一段通知。接的位置與內容不變。
 - 本機執行（`local_terminal`，ADR-0353）不在這次範圍。
 - 系統提示只多一句「Touka tells you in this conversation when they end」（SNS 觸發的那一輪、無痕、沒有對話的請求不通知，而且只說一次）：`<harness_context>` 有 800 token 上限，600 秒的細節寫在 `get_command_result` 的說明裡。那份說明的「下一個工具結果後面或下一輪告訴你」同樣不適用於無痕與 SNS 觸發的，說明裡已註明要自己用 `get_command_result` 查。
 

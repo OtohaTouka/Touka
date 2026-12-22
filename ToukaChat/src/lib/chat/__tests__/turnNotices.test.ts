@@ -88,7 +88,7 @@ describe('a full list of notices', () => {
   });
 });
 
-describe('clearing earlier tool results many times in one turn (ADR-0366)', () => {
+describe('clearing earlier tool results many times in one turn (ADR-0368)', () => {
   it('keeps one notice: a later one replaces the earlier in place, even when the list is full', () => {
     const start: TreeHistory = {
       messages: { reply: { id: 'reply', role: 'assistant', content: '', parentId: null, childrenIds: [] } },

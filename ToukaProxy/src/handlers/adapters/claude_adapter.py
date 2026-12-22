@@ -80,7 +80,7 @@ _STOP_REASONS: dict[str, StopReason] = {
     "stop_sequence": "end",
     "tool_use": "end",
     "max_tokens": "max_tokens",
-    "model_context_window_exceeded": "context_too_long",  # 讀到上限，不是輸出上限（ADR-0366）
+    "model_context_window_exceeded": "context_too_long",  # 讀到上限，不是輸出上限（ADR-0368）
     "refusal": "refusal",
 }
 
@@ -163,7 +163,7 @@ class _State:
     honesty_forced: bool = False  # ADR-0157：矯正輪曾強制 tool_choice（工具輪後解除）
     stream: bool = False  # ADR-0248 D2：送出當下才選 stream()／create()，不寫進 kwargs
     progress: _StreamProgress | None = None  # 目前這一輪串流（非串流路徑恆為 None）
-    results: ResultSlots = field(default_factory=ResultSlots)  # 這一輪接進去的工具結果（ADR-0366）
+    results: ResultSlots = field(default_factory=ResultSlots)  # 這一輪接進去的工具結果（ADR-0368）
 
     @property
     def chunk_model(self) -> str:

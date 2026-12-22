@@ -6,4 +6,4 @@
 - 廠商說內容太長時，先清掉較早的結果（和圖）再送一次；還是太長才失敗，畫面會說「內容超過模型能讀的範圍」。
 - 修正：Claude 讀到上限被切斷時，以前會被當成「寫太長」，叫模型分段重寫；現在改成清掉較早的結果再送。
 
-參考：[ADR-0366](../../architecture/adr/0366-in-turn-tool-result-clearing.md)
+參考：[ADR-0368](../../architecture/adr/0368-in-turn-tool-result-clearing.md)
