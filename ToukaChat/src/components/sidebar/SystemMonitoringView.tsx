@@ -17,6 +17,7 @@ import { ServerHealth } from "./monitoring/ServerHealth";
 import { FeedbackLog } from "./monitoring/FeedbackLog";
 import { ApprovalStats } from "./monitoring/ApprovalStats";
 import { useAuth } from "@/contexts/AuthContext";
+import { useChat } from "@/lib/providers/ChatProvider";
 
 interface SystemMonitoringViewProps {
   isActive: boolean;
@@ -26,6 +27,7 @@ export function SystemMonitoringView({ isActive }: SystemMonitoringViewProps) {
   const { t } = useTranslation();
   const stats = useSystemMonitoring(isActive);
   const { user } = useAuth();
+  const { handleSwitchSession } = useChat();
   const isAdmin = user?.role === "admin";
   const [activeSections, setActiveSections] = useState<string[]>([
     "connection",
@@ -49,7 +51,7 @@ export function SystemMonitoringView({ isActive }: SystemMonitoringViewProps) {
         <h2 className="font-semibold text-sm truncate">System Monitoring</h2>
       </div>
 
-      <InterruptedRunsNotice runs={stats.interruptedRuns} />
+      <InterruptedRunsNotice runs={stats.interruptedRuns} onOpenSession={handleSwitchSession} />
       <FailedHandoversNotice handovers={stats.failedHandovers} />
       <BackgroundActivity activity={stats.backgroundActivity} />
 

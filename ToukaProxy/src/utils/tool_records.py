@@ -90,8 +90,8 @@ _NOT_RUN = {
 }
 _UNFINISHED = "沒有結果（這一輪先結束了）"
 # Touka 重開時正在跑的步驟、還在等核准的步驟（ADR-0364）
-_RESULT_UNKNOWN = "結果不明（Touka 重開時正在跑；可能做了，也可能沒做）"
-_NOT_RUN_AT_RESTART = "沒有執行（Touka 重開時還在等核准）"
+_RESULT_UNKNOWN = "結果不明（這一輪停下時正在跑；可能做了，也可能沒做）"
+_NOT_RUN_AT_RESTART = "沒有執行（這一輪停下時還在等核准）"
 _UNFINISHED_STATUSES = ("running", "awaiting_approval")
 _UNKNOWN_STATUS = "狀態不明"
 _UNKNOWN_TOOL = "（不明）"

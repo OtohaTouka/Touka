@@ -4,6 +4,7 @@
 
 - 沙盒與外連封鎖由 ``enable_smoke_sandbox`` 負責，必須在匯入任何 ``src`` 之前。
 - 標準輸入關閉就正常結束：atexit 清沙盒、把外連違規變成非 0 結束碼，所以測試要看結束碼。
+  帶 ``--sandbox-root`` 時沙盒由 harness 建、harness 清（可以帶 ``--resume`` 在同一個沙盒重開）。
 """
 
 from __future__ import annotations
@@ -35,12 +36,16 @@ parser.add_argument("--web-origin", required=True)
 parser.add_argument("--fake-mcp-port", type=int, required=True)
 parser.add_argument("--heartbeat-token", required=True)
 parser.add_argument("--reviewer-model", required=True)
+# 重開後端（A2）：harness 建好、自己清的沙盒；第二次起帶 --resume，沙盒的設定不再洗，
+# 但下面這幾個 e2e 自己的設定檔（連線、精選 MCP、MCP 伺服器、審查員模型）每次起都照樣重寫
+parser.add_argument("--sandbox-root")
+parser.add_argument("--resume", action="store_true")
 args = parser.parse_args()
 
-sandbox_root = Path(enable_smoke_sandbox("e2e_real"))
+sandbox_root = Path(enable_smoke_sandbox("e2e_real", root=args.sandbox_root, resume=args.resume))
 # 專用空間（ADR-0332）：放在這裡的專案才走得到審查員的新標準；沒有執行器，指令照樣跑不了
 projects_dir = sandbox_root.resolve() / "workspace" / "touka-projects"
-projects_dir.mkdir()
+projects_dir.mkdir(parents=True, exist_ok=True)
 os.environ.update(  # noqa: ENV_SSOT_VIOLATION - 沙盒建好之後、載入產品之前
     {
         # 沙盒預設關掉模型探索；假模型要靠它進選單，連線又只有本機假模型（ADR-0295）
@@ -130,7 +135,8 @@ uvicorn_server = uvicorn.Server(
 )
 threading.Thread(target=_stop_when_stdin_closes, args=(uvicorn_server,), daemon=True).start()
 uvicorn_server.run()
-# atexit 先清沙盒；Windows 上開著的記錄檔與還沒回收的資料庫連線會讓清除失敗，所以先關掉。
+# 沙盒由 harness 清（帶 --sandbox-root 時；沒帶時由 atexit 清）；Windows 上開著的記錄檔與還沒回收的
+# 資料庫連線會讓清除失敗，所以先關掉。
 logging.shutdown()
 gc.collect()
 if not uvicorn_server.started:

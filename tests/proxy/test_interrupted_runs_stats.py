@@ -14,6 +14,8 @@ from src.routers import stats
 from src.services import turn_checkpoints
 from src.services.autonomy import autonomy_service
 from src.services.identity_router import get_verified_identity
+from src.services.resource_manager import resource_manager
+from src.utils.async_db import SessionBinding, SessionPersistenceError
 
 
 def test_stats_includes_interrupted_runs():
@@ -40,17 +42,8 @@ def test_stats_includes_interrupted_runs():
         app.dependency_overrides.clear()
 
 
-@pytest.mark.parametrize(
-    ("viewer", "listed"),
-    [
-        (AgentIdentity.for_role("turn-owner", "normal", is_human=True), ["t1"]),
-        (AgentIdentity.for_role("turn-admin", "admin", is_human=True), []),
-        (AgentIdentity.for_role("Alice", "Owner"), []),
-    ],
-)
-def test_stats_lists_an_interrupted_turn_only_for_its_requester(monkeypatch, viewer, listed):
-    """網頁那一輪（kind=turn，ADR-0364）只給那一輪的請求者本人看；管理員、靈魂都看不到."""
-    turn = turn_checkpoints.InterruptedTurn(
+def _turn() -> turn_checkpoints.InterruptedTurn:
+    return turn_checkpoints.InterruptedTurn(
         session_id="t1",
         assistant_node_id="a",
         requester_id="turn-owner",
@@ -59,21 +52,66 @@ def test_stats_lists_an_interrupted_turn_only_for_its_requester(monkeypatch, vie
         steps_done=1,
         steps_unknown=2,
     )
+
+
+def _runs_seen_by(monkeypatch, viewer, binding) -> list[dict]:
+    """``binding``：對話現在綁誰、誰的（``session_binding`` 的回傳值或丟出的例外）."""
+    lookup = (
+        AsyncMock(side_effect=binding)
+        if isinstance(binding, Exception)
+        else AsyncMock(return_value=binding)
+    )
+    monkeypatch.setattr(turn_checkpoints.session_service, "session_binding", lookup)
     app.dependency_overrides[get_verified_identity] = lambda: viewer
     try:
         with TestClient(app) as client:
-            monkeypatch.setattr(turn_checkpoints, "_interrupted", {"t1": turn})
+            monkeypatch.setattr(turn_checkpoints, "_interrupted", {"t1": _turn()})
             autonomy_service._interrupted_runs = []
             body = client.get("/v1/stats").json()
     finally:
         app.dependency_overrides.clear()
-    runs = body["interrupted_runs"]
+    return body["interrupted_runs"]
+
+
+_OWNER = AgentIdentity.for_role("turn-owner", "normal", is_human=True)
+
+
+@pytest.mark.parametrize(
+    ("viewer", "listed"),
+    [
+        (_OWNER, ["t1"]),
+        (AgentIdentity.for_role("turn-admin", "admin", is_human=True), []),
+        (AgentIdentity.for_role("Alice", "Owner"), []),
+    ],
+)
+def test_stats_lists_an_interrupted_turn_only_for_its_requester(monkeypatch, viewer, listed):
+    """網頁那一輪（kind=turn，ADR-0364）只給那一輪的請求者本人看；管理員、靈魂都看不到."""
+    runs = _runs_seen_by(monkeypatch, viewer, SessionBinding("Alice", "turn-owner"))
     assert [run["session_id"] for run in runs] == listed
     for run in runs:
         assert run == {
             "kind": "turn", "session_id": "t1", "agent": "Alice", "started_at": 5.0,
             "steps_unknown": 2,
         }
+
+
+def test_turn_hidden_after_session_deleted(monkeypatch):
+    """對話已刪：不列，也從記憶體清掉（ADR-0364 已知限制，A2 解除）."""
+    assert _runs_seen_by(monkeypatch, _OWNER, None) == []
+    assert turn_checkpoints.interrupted_turn("t1") is None
+
+
+def test_turn_hidden_when_requester_loses_access(monkeypatch):
+    """對話換了主人、綁的靈魂也不是他的：不列，但留在記憶體（存取可能恢復）."""
+    monkeypatch.setattr(resource_manager, "is_owner", lambda _target, _caller: False)
+    assert _runs_seen_by(monkeypatch, _OWNER, SessionBinding("Alice", "someone-else")) == []
+    assert turn_checkpoints.interrupted_turn("t1") is not None
+
+
+def test_turn_hidden_when_binding_unreadable(monkeypatch):
+    """讀不到對話：不列（讀不到不放寬），也不清掉."""
+    assert _runs_seen_by(monkeypatch, _OWNER, SessionPersistenceError()) == []
+    assert turn_checkpoints.interrupted_turn("t1") is not None
 
 
 def test_stats_interrupted_runs_empty_by_default():
