@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import type { MessageNode, TreeHistory } from '@/lib/tree_history';
-import { CONTINUE_ORIGIN, canContinue, danglingContinue, isContinuePrompt, typedParentOf } from '../interruptedTurn';
+import type { MessageNode, ToolStep, TreeHistory } from '@/lib/tree_history';
+import { applyEventToTree, hasPendingApproval } from '@/lib/stream_tree';
+import golden from './turnEndedSteps.golden.json';
+import {
+  CONTINUE_ORIGIN, SYSTEM_ENDS, canContinue, danglingContinue, isContinuePrompt, markTurnEnded, typedParentOf,
+} from '../interruptedTurn';
 
 const node = (id: string, role: MessageNode['role'], parentId: string | null, extra: Partial<MessageNode> = {}): MessageNode => ({
   id, role, parentId, childrenIds: [], content: id, ...extra,
@@ -82,5 +86,48 @@ describe('typedParentOf', () => {
     answered.currentId = 'r';
     expect(danglingContinue(answered)).toBe(false);
     expect(typedParentOf(answered)).toBe('r');
+  });
+});
+
+describe('a turn the system ended (ADR-NNNN)', () => {
+  const running = (): TreeHistory => ({
+    messages: { u: node('u', 'user', null, { childrenIds: ['a'] }), a: node('a', 'assistant', 'u', { steps: [
+      { id: 'c1', tool: 'execute_command', args: {}, status: 'running' },
+      { id: 'c2', tool: 'write_file', args: {}, status: 'awaiting_approval', approval: { execId: 'e2' } },
+    ] }) },
+    currentId: 'a',
+  });
+  const failure = (error_type: string) => ({ type: 'touka_progress', kind: 'generation_failure', error_type });
+
+  it.each(golden.cases.map(c => [c.name, c] as const))('marks the step like the backend does: %s', (_name, c) => {
+    const tree = running();
+    tree.messages.a.steps = [c.step as ToolStep];
+    expect(markTurnEnded(tree, 'a', 'turn_time_limit').messages.a.steps).toEqual([c.expected]);
+    expect(tree.messages.a.steps).toEqual([c.step]); // 不改傳進來的樹
+  });
+
+  it.each(SYSTEM_ENDS)('records %s, and the reply can be continued', reason => {
+    const tree = running();
+    expect(hasPendingApproval(tree, 'a')).toBe(true);
+    const ended = applyEventToTree(tree, 'a', failure(reason));
+    expect(ended.messages.a).toMatchObject({ interrupted: true, endedBy: reason });
+    expect(ended.messages.a.steps?.map(s => [s.resultUnknown, s.notRun])).toEqual([[true, undefined], [undefined, true]]);
+    expect(ended.messages.a.progress?.generation_failure).toMatchObject({ error_type: reason });
+    expect(hasPendingApproval(ended, 'a')).toBe(false);
+    expect(canContinue(ended, 'a')).toBe(true);
+  });
+
+  it('leaves an ordinary model failure alone', () => {
+    const failed = applyEventToTree(running(), 'a', failure('overloaded'));
+    expect(failed.messages.a.interrupted).toBeUndefined();
+    expect(failed.messages.a.endedBy).toBeUndefined();
+    expect(failed.messages.a.steps).toEqual(running().messages.a.steps);
+  });
+
+  it('does nothing for a reply that is not there', () => {
+    const tree = running();
+    expect(markTurnEnded(tree, 'missing', 'turn_spend_cap')).toBe(tree);
+    expect(markTurnEnded({ ...tree, messages: { a: node('a', 'assistant', null) } }, 'a', 'turn_spend_cap').messages.a)
+      .not.toHaveProperty('steps');
   });
 });

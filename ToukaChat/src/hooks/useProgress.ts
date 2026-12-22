@@ -4,6 +4,12 @@ import { AgentProgress, ProgressMap } from '@/lib/tree_history';
 
 /** 回覆失敗的原因（後端 progress_events.py 的同名常數）：顯示在失敗訊息，不是進度。 */
 export const GENERATION_FAILURE_KIND = 'generation_failure';
+/** 這一輪到目前花了多少（後端 progress_events.py 的同名常數，ADR-NNNN）：含審查員、子代理、整理。 */
+export const TURN_SPEND_KIND = 'turn_spend';
+
+/** 美元：平常兩位小數；不到一分錢的留兩位有效數字，不寫成 $0.00。 */
+export const formatUsd = (value: number): string => `$${value > 0 && value < 0.01
+  ? new Intl.NumberFormat('en-US', { maximumSignificantDigits: 2 }).format(value) : value.toFixed(2)}`;
 
 /**
  * 將一筆 touka_progress SSE 事件併入「依 kind 收斂」的進度表。
@@ -44,6 +50,10 @@ export function describeProgress(p: AgentProgress, t: TFunction): string {
     case 'review_usage':
       // Auto 審查員這一回合的花費（ADR-0342 PR C）：不算在本回合的數字裡，另外一顆
       return t('hooks.use_progress.review_usage', { cost: (p.cost ?? 0).toFixed(4) });
+    case TURN_SPEND_KIND:
+      return typeof p.cap === 'number'
+        ? t('hooks.use_progress.turn_spend_capped', { cost: formatUsd(p.cost ?? 0), cap: formatUsd(p.cap) })
+        : t('hooks.use_progress.turn_spend', { cost: formatUsd(p.cost ?? 0) });
     case 'compaction':
       // 一輪內整理較早的對話（ADR-0369）：running／done／failed
       return t(`hooks.use_progress.compaction_${p.state === 'done' || p.state === 'failed' ? p.state : 'running'}`);

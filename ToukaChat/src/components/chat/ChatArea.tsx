@@ -260,6 +260,7 @@ export function ChatArea({
   const composer = useInterjectionComposer({
     sessionId: activeSessionId, isSending, disabled: isModelOffline, inputValue, setInputValue,
     send: handleSend, stop: handleStopGeneration, oldHome: !!currentSession?.is_old_home,
+    replyFailed: linearMessages.at(-1)?.generationFailed === true,
   });
 
   // 家和內部頻道綁著它的靈魂，換了存不進去：說明原因、不換

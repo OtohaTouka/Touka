@@ -11,7 +11,7 @@
   "ToukaProxy/src/protocols/mcp/oauth/rotation.py::OAuthKeyRotationService.maintain": 19,
   "ToukaProxy/src/protocols/mcp/oauth/workload/rotation.py::WorkloadKeyRotationService._maintain_locked": 18,
   "ToukaProxy/src/protocols/mcp/oauth/workload/store.py::WorkloadOAuthStore.prepare_schema": 19,
-  "ToukaProxy/src/routers/heartbeat.py::_execute_single_pulse": 24,
+  "ToukaProxy/src/routers/heartbeat.py::_execute_single_pulse": 23,
   "ToukaProxy/src/routers/heartbeat.py::_process_heartbeat_loop": 20,
   "ToukaProxy/src/routers/heartbeat.py::awaken_agent": 18,
   "ToukaProxy/src/routers/models.py::check_model_health": 16,

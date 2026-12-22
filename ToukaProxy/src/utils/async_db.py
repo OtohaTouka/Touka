@@ -554,10 +554,14 @@ def new_home_after_write(identity: AgentIdentity, session_id: str) -> AfterWrite
 
 
 def _owned_by(row: dict[str, Any] | None, requester: AgentIdentity) -> dict[str, Any]:
-    """這段對話存在、而且是請求者本人的（「繼續」只限主人，ADR-0367）；否則 404／403."""
+    """這段對話存在、而且是請求者本人的（「繼續」只限主人，ADR-0367）；否則 404／403.
+
+    沒有主人的（心跳自己建的家與頻道）看綁的靈魂是不是他自己的，不看管理員身分（ADR-NNNN）。
+    """
     if row is None:
         raise ToukaException(ErrorCode.SESSION_NOT_FOUND)
-    if row["owner_user_id"] != requester.agent_id:
+    owner, soul = row["owner_user_id"], _canonical_session_agent(row["agent_id"])
+    if owner != requester.agent_id and (owner or soul not in requester.owned_agents):
         raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
     return row
 

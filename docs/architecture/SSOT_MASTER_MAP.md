@@ -453,7 +453,8 @@
 
 | 責任 | 唯一來源 | 使用者 |
 |---|---|---|
-| 串流逾時（首事件 120 秒／閒置 60 秒推測值／整輪 600 秒）、逾時文字、位元組層的「還活著」計時 | `handlers/adapters/stream_timeout.py`（`RoundClock`、`FIRST_EVENT_TIMEOUT_S`／`IDLE_TIMEOUT_S`／`ROUND_TIMEOUT_S`、`liveness_event_hooks()`） | 四家 adapter 的串流路徑；`main.py` 主迴圈 Anthropic client 與 Responses client 的 httpx2 hook；`retry.on_timeout` |
+| 串流逾時（首事件 120 秒／閒置 60 秒推測值／整輪 1,800 秒）、逾時文字、位元組層的「還活著」計時 | `handlers/adapters/stream_timeout.py`（`RoundClock`、`FIRST_EVENT_TIMEOUT_S`／`IDLE_TIMEOUT_S`／`ROUND_TIMEOUT_S`、`liveness_event_hooks()`） | 四家 adapter 的串流路徑；`main.py` 主迴圈 Anthropic client 與 Responses client 的 httpx2 hook；`retry.on_timeout` |
+| 一輪的帳與花費上限（ADR-NNNN） | `services/turn_spend.py`（`TurnSpend`、`turn_spend`、`bind_turn_spend`、`book_side_call`）；上限 `autonomy.json` 的 `turn_cap`（`AutonomyService.turn_cap_usd`） | 記帳點只有 `react_core._RunUsage` 與 `completion`（AST 守衛）；`dispatchers/group.py`、`subagent_tools`、`routers/heartbeat.py` 只決定共用或重開 |
 | SSE 解析與串流彙整（Chat chunk、Gemini 規則見 ADR-0248 決策 5） | `handlers/adapters/sse_stream.py`（`sse_data`、`ChatStreamAggregator`、`GeminiStreamAggregator`、`StreamShapeError`） | `openai_adapter`、`gemini_adapter` |
 | 哪些錯誤可以重試、retry-after 解析 | `handlers/adapters/retry.py`（`RETRYABLE_STATUS`、`MAX_RETRY_AFTER_S`、`retry_after_s`、`on_status`、`on_timeout`） | 四家 adapter 標記；重送只在 `react_core`（`MAX_SEND_ATTEMPTS`、`RETRY_BACKOFF_S`、`_retry_sleep`） |
 | 下游 finish_reason 對照與拒答／安全過濾提示 | `react_core._FINISH_REASONS`、`_REFUSAL_NOTICE`、`_SAFETY_NOTICE`（停止原因來自各 adapter 的 `stop_reason`） | 主迴圈終端 chunk |

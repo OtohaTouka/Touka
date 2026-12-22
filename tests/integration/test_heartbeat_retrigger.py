@@ -304,3 +304,20 @@ def test_retrigger_hands_the_entry_generation_to_the_loop(auth_client, monkeypat
     since = loop_spy.await_args.kwargs["not_disturbed_since"]
     assert since is not None
     assert since == destructive_ops.generation(_who("DebugAgent"))
+
+
+def test_retrigger_says_so_when_a_reply_is_running(auth_client, monkeypatch, mock_identity):
+    """對話忙時脈衝只會略過：回 409，不說成功，「上次未完成」那筆留著可以再按（ADR-NNNN）。"""
+    loop_spy = _arm(monkeypatch, mock_identity, dict(OWN_SESSION))
+    monkeypatch.setattr(hb.stream_buffer_service, "is_busy", lambda sid: sid == "sess-x")
+    monkeypatch.setattr(
+        autonomy_service, "_interrupted_runs", [{"session_id": "sess-x", "agent": "DebugAgent"}]
+    )
+    _as(HUMAN_OWNER)
+    resp = auth_client.post(
+        "/v1/heartbeat/retrigger", json={"agent_id": "DebugAgent", "session_id": "sess-x"}
+    )
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["detail"]["code"] == "SESSION_TURN_RUNNING"
+    loop_spy.assert_not_awaited()
+    assert [r["session_id"] for r in autonomy_service.get_interrupted_runs()] == ["sess-x"]

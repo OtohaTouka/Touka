@@ -51,7 +51,7 @@ describe('applyEventToTree with notices', () => {
       next = applyEventToTree(next, 'reply', notice('tool_finished', { tool: 'read' }));
     }
     next = applyEventToTree(next, 'reply', notice('made_up'));
-    next = applyEventToTree(next, 'reply', notice('interrupted'));
+    next = applyEventToTree(next, 'reply', notice('tool_failed', { tool: 'late' }));
     expect(next.messages.reply.content).toBe('回覆');
     expect(next.messages.reply.notices).toHaveLength(MAX_NOTICES_PER_NODE);
     expect(new Set(next.messages.reply.notices?.map((n) => n.kind))).toEqual(new Set(['tool_finished']));
@@ -86,6 +86,17 @@ describe('a full list of notices', () => {
     expect(kinds).toHaveLength(MAX_NOTICES_PER_NODE);
     expect(kinds?.slice(0, 2)).toEqual(['interrupted', 'tool_finished']);
     expect(kinds?.slice(-2)).toEqual(['review_grant_created', 'review_grant_revoked']);
+  });
+
+  it.each(['output_truncated', 'context_compacted', 'presence_lapsed'])('still takes %s, which is about the whole turn (ADR-NNNN)', kind => {
+    const start: TreeHistory = {
+      messages: { reply: { id: 'reply', role: 'assistant', content: '', parentId: null, childrenIds: [] } },
+      currentId: 'reply',
+    };
+    const events = [...Array.from({ length: MAX_NOTICES_PER_NODE }, () => notice('tool_finished', { tool: 'read' })), notice(kind)];
+    const kinds = events.reduce((tree, event) => applyEventToTree(tree, 'reply', event), start).messages.reply.notices?.map((n) => n.kind);
+    expect(kinds).toHaveLength(MAX_NOTICES_PER_NODE);
+    expect(kinds?.at(-1)).toBe(kind);
   });
 });
 

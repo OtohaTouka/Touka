@@ -67,6 +67,22 @@ def test_render_matches_the_golden_file(case: dict[str, Any]):
     assert steps == case["steps"]  # 不改存檔裡的步驟
 
 
+@pytest.mark.parametrize("case", _GOLDEN["stopped"], ids=lambda c: c["name"])
+def test_a_stopped_turn_matches_the_golden_file(case: dict[str, Any]):
+    """沒做完就停下的那則：先詳寫最後幾步，較早的一行（步數含沒存下來的，ADR-NNNN）。"""
+    record = render_tool_record(
+        case["steps"], RECORD_DETAILED, stopped=True, dropped=case["dropped"]
+    )
+    assert record == case["detailed"]
+
+
+@pytest.mark.parametrize("dropped", [None, 0, -1, "3", 2.0])
+def test_a_missing_or_odd_dropped_count_says_nothing(dropped: Any):
+    steps = [{"id": "c1", "tool": "t", "args": {}, "status": "success"}]
+    plain = render_tool_record(steps, RECORD_DETAILED)
+    assert render_tool_record(steps, RECORD_DETAILED, stopped=True, dropped=dropped) == plain
+
+
 @pytest.mark.parametrize("case", _GOLDEN["history"], ids=lambda c: c["name"])
 def test_history_matches_the_golden_file(case: dict[str, Any]):
     messages = copy.deepcopy(case["messages"])

@@ -67,7 +67,7 @@ const neutralizedInterjections = (items?: Interjection[]) => (Array.isArray(item
 export function buildApiHistory<R extends string>(
   linear: {
     id: string; role: R; content: string; attachment?: ChatAttachment; interjections?: Interjection[];
-    generationStopped?: boolean; generationFailed?: boolean; steps?: unknown;
+    generationStopped?: boolean; generationFailed?: boolean; interrupted?: boolean; steps?: unknown; stepsDropped?: number;
     deliveryFailed?: boolean; deliveryPlatform?: string;
   }[],
   userMsgId: string,
@@ -79,7 +79,8 @@ export function buildApiHistory<R extends string>(
     const content = neutralizeRecordMarkers(m.id === userMsgId ? resolvedInput : (m.content ?? ''));
     const interjections = neutralizedInterjections(m.interjections);
     const level = levels[i];
-    const record = level ? renderToolRecord(m.steps, level) : '';
+    const record = level ? renderToolRecord(m.steps, level,
+      { stopped: m.interrupted === true, dropped: m.stepsDropped }) : '';
     return buildApiMessage({
       role: m.role,
       content: m.id === userMsgId ? content

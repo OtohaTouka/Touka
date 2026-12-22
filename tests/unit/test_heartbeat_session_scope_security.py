@@ -10,10 +10,12 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from fastapi import BackgroundTasks, FastAPI
 from httpx import ASGITransport, AsyncClient
+from src.adapters.schemas import OpenAIChatRequest
 from src.core.exceptions import ToukaException
 from src.models.context import PipelineContext
 from src.routers import heartbeat as hb
 from src.routers.auth import get_auth_service
+from src.services import dispatcher as dispatcher_mod
 from src.services.running_commands import RUNS_FOR_KEY, TURN_MARK_KEY, running_commands
 from src.utils import async_db
 from starlette.requests import Request
@@ -21,6 +23,7 @@ from starlette.responses import StreamingResponse
 
 from tests.support.session_scope import HUMAN, A, B, assert_scope_denied, attempt, raw_row, seed
 from tests.support.session_scope import scope_db as scope_db
+from tests.unit.test_turn_checkpoints import Held, settled, terminal_of, text, use
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("scope_db", "heartbeat_gates")]
 
@@ -432,3 +435,50 @@ async def test_the_default_heartbeat_channel_is_checked_too():
     assert await raw_row(channel) == before
     assert isinstance(result, ToukaException)
     assert result.code.name == "SESSION_OLD_HOME_READ_ONLY"
+
+
+async def test_a_running_reply_is_saved_after_a_heartbeat_wanted_the_same_home(monkeypatch):
+    """真的緩衝、dispatcher 與 ``/awaken``：忙時一個字都不寫，那一輪照樣存得進去（ADR-NNNN）."""
+    user_only = {
+        "messages": {"u": {"id": "u", "role": "user", "content": "hi", "parentId": None}},
+        "currentId": "u",
+    }
+    await seed(tree=user_only, is_home=True, home_for_agent=A.agent_id)
+    monkeypatch.setattr(dispatcher_mod, "record_working_brain", Mock())
+    monkeypatch.setattr(dispatcher_mod, "_maybe_trim_after_chat", AsyncMock())
+    skipped = Mock()
+    monkeypatch.setattr(hb, "record_heartbeat_skipped", skipped)
+    held = Held([text("half")])
+    use(monkeypatch, held.gen)
+    revision = (await async_db.session_service.read_persistence_snapshot("chat", HUMAN)).revision
+    ctx = PipelineContext(session_id="chat", identity=A, agent_id=A.agent_id, is_toukasoul=True)
+    ctx.update({
+        "resumable_stream": True, "ui_requester": HUMAN, "ui_authorized": True,
+        "human_principal_id": HUMAN.agent_id,
+    })
+    reply = OpenAIChatRequest(
+        model="synthetic-model", messages=[{"role": "user", "content": "hi"}], stream=True,
+        session_id="chat",
+        ui_persistence={
+            "mode": "persistent", "user_parent_id": "u", "assistant_node_id": "reply",
+            "revision": revision,
+        },
+    )
+    buffer = hb.stream_buffer_service
+    try:
+        await dispatcher_mod.dispatch_request("synthetic-model", reply, A, "r", 0.0, ctx)
+        await held.reached.wait()
+        before = await raw_row()
+        result, tasks = await awaken(A, session_id="chat")
+        assert result["status"] == "skipped" and tasks.tasks == []
+        assert skipped.call_args.args[1] == "busy"
+        assert await raw_row() == before
+        held.gate.set()
+        await settled(buffer, "chat")
+        assert terminal_of(buffer, "chat")["persistence"]["status"] == "saved"
+    finally:
+        buffer._streams.pop("chat", None)
+    stored = json.loads((await raw_row())["messages"])
+    assert stored["currentId"] == "reply" and set(stored["messages"]) == {"u", "reply"}
+    result, tasks = await awaken(A, session_id="chat")  # 做完之後照常
+    assert result["status"] == "accepted" and len(tasks.tasks) == 1

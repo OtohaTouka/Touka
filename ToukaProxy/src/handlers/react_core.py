@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 
     from src.models.interjection import Interjection
     from src.services.interjection_queue import InterjectionQueue
+    from src.services.turn_spend import TurnSpend
 
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.identity import AgentIdentity
@@ -64,13 +65,17 @@ from src.services.telemetry import (
 )
 from src.services.tool_executor import ToolExecutor
 from src.services.tool_images import SentImages, ToolImages
+from src.services.turn_spend import turn_spend
 from src.utils.ask_user_stop import ask_user_stop_text
-from src.utils.presence import turn_lapsed
+from src.utils.isolation_policy import TERMINAL_TOOLS
+from src.utils.presence import TURN_STREAM_ID, turn_lapsed
 from src.utils.progress_events import (
+    TURN_SPEND_CAP,
     compaction_event,
     generation_failure_event,
     react_slots_event,
     token_usage_event,
+    turn_spend_event,
 )
 from src.utils.sse import sse_line
 from src.utils.time_utils import get_current_epoch
@@ -86,6 +91,7 @@ from src.utils.turn_notices import (
     NOTICE_COST_EXHAUSTED,
     NOTICE_INTERRUPTED,
     NOTICE_MEMORY_HALLUCINATION,
+    NOTICE_OUTPUT_TRUNCATED,
     NOTICE_PRESENCE_LAPSED,
     NOTICE_PRESENCE_RESTORED,
     NOTICE_PRESENCE_ROUNDS_EXHAUSTED,
@@ -94,6 +100,7 @@ from src.utils.turn_notices import (
     NOTICE_ROUNDS_EXHAUSTED,
     NOTICE_SAFETY,
     NOTICE_TOOL_HALLUCINATION,
+    OUTPUT_TRUNCATED_TEXT,
     turn_notice_event,
 )
 
@@ -107,7 +114,7 @@ from .adapters.base import (  # noqa: TC001
     Turn,
     interjection_text,
 )
-from .adapters.usage import PartialUsage
+from .adapters.usage import PartialUsage, estimate_unreported
 from .interjections import InterjectionRound
 
 logger = logging.getLogger(__name__)
@@ -158,12 +165,20 @@ def _tied_to_the_turn(name: str, args: Any) -> bool:
 
 
 def _cancel_turn_bound_tools(
-    tasks: list[tuple[str, str, asyncio.Task[Any], bool]], *, everything: bool = False
+    tasks: list[tuple[str, str, asyncio.Task[Any], bool]], context: dict[str, Any]
 ) -> None:
-    """收掉綁在這一輪的呼叫；``everything``：子代理的迴圈被收掉時，它的工具全部一起停（ADR-0318）。"""
-    for _call_id, _name, task, tied in tasks:
-        if (everything or tied) and not task.done():
-            task.cancel()
+    """收掉綁在這一輪的呼叫；子代理的迴圈被收掉時，它的工具全部一起停（ADR-0318）.
+
+    系統結束這一輪時（ADR-NNNN）前景指令也收掉：使用者馬上能按「繼續」，兩次會同時改同一個資料夾。
+    背景指令有自己的 task、照跑；git 寫入不從中間殺（會留下 ``index.lock``），它在下一步之前自己停。
+    """
+    everything = bool(context.get("subagent_run"))
+    ended = stream_buffer_service.system_end(
+        context.get("session_id"), context.get(TURN_STREAM_ID)
+    )
+    for _call_id, name, task, tied in tasks:
+        if everything or tied or (ended is not None and name in TERMINAL_TOOLS):
+            task.cancel()  # 做完的不受影響
 
 
 async def _collect_results(
@@ -320,17 +335,28 @@ class _Room:
     memo: CompactionMemo = field(default_factory=CompactionMemo)
 
     def send(self) -> AsyncGenerator[Any]:
-        """送出這一步；整理過仍降不下來就不送，當成內容太長（不記用量，ADR-0369）."""
-        return _single(_stuck()) if self.room.stuck() else self.adapter.send_round(self.state)
+        """送出這一步；不送的時候回一個沒送出的失敗（不記用量）.
+
+        這一輪花到上限（ADR-NNNN）；或整理過仍降不下來，當成內容太長（ADR-0369）。
+        """
+        if turn_spend(self.context).reached():
+            return _single(_unsent(SPEND_CAP_ROUND))
+        return _single(_unsent(STUCK_ROUND)) if self.room.stuck() else self.adapter.send_round(
+            self.state)
 
 
 # 整理兩次都降不下來：沒送出，這一輪照「內容太長」結束（計畫 B4「停下，給清楚的失敗提示」）
 STUCK_ROUND = RoundError(retry.CONTEXT_FULL_TEXT, error_type=retry.CONTEXT_TOO_LONG,
                          detail="compacted and still over the limit; not sent")
+SPEND_CAP_ROUND = RoundError("⚠️ 這一輪的花費到了上限，已停下。", error_type=TURN_SPEND_CAP)
 
 
-async def _stuck() -> RoundError:
-    return STUCK_ROUND
+def _never_sent(error: RoundError) -> bool:
+    return error is STUCK_ROUND or error is SPEND_CAP_ROUND
+
+
+async def _unsent(error: RoundError) -> RoundError:
+    return error
 
 
 @dataclass
@@ -362,6 +388,8 @@ async def _compact(
 ) -> AsyncGenerator[str]:
     """把較早的內容換成摘要（ADR-0369）；沒東西可整理、失敗或按停止時請求不改."""
     room, context = space.room, space.context
+    if turn_spend(context).reached():  # 下一步不會送，摘要也不花
+        return
     cut = space.adapter.replace_history(space.state, KEEP_STEPS)
     if cut is None or not worth_compacting(cut):  # 沒花錢，不算沒效：步數多了還能整理
         return
@@ -416,8 +444,9 @@ async def _recover(
     record_partial: Callable[[], object] | None,
 ) -> AsyncGenerator[str]:
     """廠商拒絕：先照 A4 換圖或清理；說太長而沒得清就整理；都不行時 ``outcome.go_on`` 留 False."""
-    if error is STUCK_ROUND:  # 沒送出：不清、不整理
+    if error is STUCK_ROUND:
         yield sse_line(turn_notice_event(NOTICE_CONTEXT_STUCK, CONTEXT_STUCK_TEXT))
+    if _never_sent(error):  # 沒送出：不清、不整理
         return
     lines = _resend_lines(error, adapter=space.adapter, state=space.state, room=space.room,
                           sent_images=space.sent_images, context=space.context,
@@ -435,6 +464,31 @@ async def _recover(
             yield _line
     if not outcome.go_on and space.room.compactions > 0:
         yield sse_line(turn_notice_event(NOTICE_CONTEXT_STUCK, CONTEXT_STUCK_TEXT))
+
+
+def _spend_lines(context: dict[str, Any]) -> list[str]:
+    """這一輪到目前花了多少（ADR-NNNN）；只給網頁."""
+    if context.get("ui_authorized") is not True:
+        return []
+    spend = turn_spend(context)
+    return [sse_line(turn_spend_event(spend.spent_usd, spend.cap_usd, estimated=spend.estimated))]
+
+
+def _closing_lines(stop: StopReason, turn: Turn, context: dict[str, Any]) -> list[str]:
+    """回合正常結束時的提示：拒答、安全過濾、純文字被截斷，和這一輪的花費."""
+    notice = None
+    if stop == "refusal":
+        detail = turn.refusal_text.strip()
+        notice = turn_notice_event(
+            NOTICE_REFUSAL,
+            f"{_REFUSAL_NOTICE[:-1]}：{detail}" if detail else _REFUSAL_NOTICE,
+            detail=detail,
+        )
+    elif stop == "safety":
+        notice = turn_notice_event(NOTICE_SAFETY, _SAFETY_NOTICE)
+    elif stop == "max_tokens" and not turn.tool_calls:
+        notice = turn_notice_event(NOTICE_OUTPUT_TRUNCATED, OUTPUT_TRUNCATED_TEXT)
+    return [*([sse_line(notice)] if notice else []), *_spend_lines(context)]
 
 
 async def _guard_notice_lines(
@@ -498,9 +552,11 @@ class _RunUsage:
     """整次 run 的用量帳（ADR-0244）：四欄逐輪加總＋最後一輪的總輸入（context 佔用）。
 
     ``long_totals``＝落在長提示檔那幾輪的加總（r55）：整次金額每輪照自己的檔位算再相加。
+    ``spend``＝這一輪的帳（ADR-NNNN）：主迴圈每一步只從這裡記進去一次。
     """
 
     model: str | None = None
+    spend: TurnSpend | None = None
     totals: dict[str, int] = field(default_factory=dict)
     long_totals: dict[str, int] = field(default_factory=dict)
     last_input: int = 0
@@ -513,6 +569,20 @@ class _RunUsage:
             if long:
                 self.long_totals[key] = self.long_totals.get(key, 0) + value
         self.last_input = total_input
+        if self.spend is not None:
+            self.spend.book_usage(usage, model=self.model)
+
+    def book_unreported(
+        self, partial: PartialUsage | None, state: Any, turn: Turn,
+        reported: dict[str, int] | None = None,
+    ) -> None:
+        """這一步成功卻不知道用了多少，也估不出來（非串流的自訂連線）：估一個，只記進這一輪的帳.
+
+        回報全是 0 的等於沒回報，不然上限永遠不動。
+        """
+        if partial is None and self.spend is not None and not any((reported or {}).values()):
+            said = f"{turn.reasoning_text}{turn.visible_text}{[c.args for c in turn.tool_calls]}"
+            self.spend.book_usage(estimate_unreported(state, said), model=self.model)
 
     @property
     def cost_usd(self) -> float:
@@ -540,7 +610,7 @@ def _round_budget(
     成本閘同點檢查；耗盡／超額＝本輪工具零執行（fail-closed），改走最後一次無工具收尾呼叫。
     降級（ADR-0366）時從那一刻起最多再跑沒人在場的 ``HEADLESS_FALLBACK_ROUNDS`` 輪。
     """
-    lines: list[str] = []
+    lines = _spend_lines(context)
     lapsed = turn_lapsed(context, get_current_epoch())
     if lapsed != watch.lapsed:
         watch.lapsed = lapsed
@@ -709,7 +779,7 @@ async def run_react_loop(  # noqa: PLR0915
     # prepare 後即固定，每輪入帳與 run 結束共用。
     provider = adapter.resolve_provider_label(state)
     usage_model = adapter.telemetry_model(state, request)
-    run_usage = _RunUsage(model=usage_model)
+    run_usage = _RunUsage(model=usage_model, spend=turn_spend(context))
     sent_images = SentImages(visible=rules_for(usage_model).sees_tool_images)
     room = ContextRoom(window=get_context_window(usage_model))  # 一輪內清舊工具結果（ADR-0368）
     space = _Room(adapter, state, room, sent_images, context, identity, request, usage_model)
@@ -805,6 +875,8 @@ async def run_react_loop(  # noqa: PLR0915
                                              estimated=estimated))
         for _line in interjection_finish():
             yield _line
+        for _line in _spend_lines(context):  # 最後的數字先到，畫面才和「已到上限」對得上
+            yield _line
         if context.get("ui_authorized") is True:
             yield sse_line(generation_failure_event(
                 error.error_type, _failure_detail_for_viewer(context, error)))
@@ -891,7 +963,7 @@ async def run_react_loop(  # noqa: PLR0915
                     yield _line
                 if outcome.go_on:
                     continue
-                async for _line in fail_round(raw, booked=raw is STUCK_ROUND):
+                async for _line in fail_round(raw, booked=_never_sent(raw)):
                     yield _line
                 return
             upstream_gen_s += get_current_epoch() - t_send  # C4：本輪上游耗時入帳
@@ -903,8 +975,11 @@ async def run_react_loop(  # noqa: PLR0915
             if round_usage:
                 accumulate_token_usage(identity, provider, round_usage, model=usage_model)
                 run_usage.add(round_usage, round_input)
+                run_usage.book_unreported(None, state, turn, reported=round_usage)
             else:  # 串流完成卻沒回報用量：照裁定 6 估算，不靜默不入帳（裁定 5）
-                round_input, round_output = _estimated_size(record_partial_usage())
+                partial = record_partial_usage()
+                run_usage.book_unreported(partial, state, turn)
+                round_input, round_output = _estimated_size(partial)
             # 沒有回覆、或讀到上限被切斷：用量照記，插話算沒送到，半截回覆不顯示也不執行
             failure = _failed_round(adapter, state, raw, turn, provider)
             if failure is not None:
@@ -1015,9 +1090,7 @@ async def run_react_loop(  # noqa: PLR0915
                 # 收集結果並回報給模型
                 results = await _collect_results(execution_tasks, boxes, handed)
             finally:
-                _cancel_turn_bound_tools(
-                    execution_tasks, everything=bool(context.get("subagent_run"))
-                )
+                _cancel_turn_bound_tools(execution_tasks, context)
             # 開發者通道的最近工具失敗（ADR-0335）：不看開關、自己接住例外
             record_tool_outcomes(context, turn.tool_calls, results)
             sent_images.add(await adapter.append_tool_results(state, results))
@@ -1046,15 +1119,8 @@ async def run_react_loop(  # noqa: PLR0915
     # 3b-U5a：截斷、拒答、安全過濾照實回報；拒答與安全過濾另給一則可讀提示。
     stop = _read_stop_reason(adapter, state, final_raw)
     context["final_stop_reason"] = stop  # 子代理據此認出最後一輪被切斷（ADR-0254 修訂）
-    if stop == "refusal":
-        detail = turn.refusal_text.strip()
-        yield sse_line(turn_notice_event(
-            NOTICE_REFUSAL,
-            f"{_REFUSAL_NOTICE[:-1]}：{detail}" if detail else _REFUSAL_NOTICE,
-            detail=detail,
-        ))
-    elif stop == "safety":
-        yield sse_line(turn_notice_event(NOTICE_SAFETY, _SAFETY_NOTICE))
+    for _line in _closing_lines(stop, turn, context):
+        yield _line
 
     # === [防幻覺打臉機制 (Guard Service)] ===
     for _line in await _guard_notice_lines(

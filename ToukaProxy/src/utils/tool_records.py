@@ -5,6 +5,8 @@
 
 - 詳細（自己這段對話：網頁、心跳）：開頭說明行、每步一行（工具名、最多 3 個參數開頭、
   結果、結果開頭）、結束標記；詳細最多 6 步，其餘併成一行只列名稱與結果；每則最多 900 字。
+- 沒做完就停下的那則（``interrupted``）：詳細的取最後 6 步，放不下就從最舊的開始少寫（最後一步一定
+  在，它可能就是停下時正在跑的），較早的併成一行，步數含沒存下來的（``stepsDropped``）。
 - 簡短（較舊的輪，或離開這段對話的地方）：一行，只有工具名與固定的結果說法；每則最多 200 字。
 - 視窗：輪照禁令 27 算（``count_rounds_from_linear``），每 10 輪移一次：最近 10～19 輪詳細、
   再往前 50 輪簡短、更早不帶。
@@ -35,7 +37,12 @@ from src.services.tool_errors import (
 
 from .history_manager import count_rounds_from_linear
 from .interjection_notes import annotate_node
-from .interrupted_turn import NOT_RUN_FIELD, RESULT_UNKNOWN_FIELD
+from .interrupted_turn import (
+    INTERRUPTED_FIELD,
+    NOT_RUN_FIELD,
+    RESULT_UNKNOWN_FIELD,
+    STEPS_DROPPED_FIELD,
+)
 from .secrets import (
     MASK,
     is_record_secret_key,
@@ -89,7 +96,7 @@ _NOT_RUN = {
     "lapsed": "沒有執行（超過 1 小時沒有操作）",
 }
 _UNFINISHED = "沒有結果（這一輪先結束了）"
-# Touka 重開時正在跑的步驟、還在等核准的步驟（ADR-0364）
+# 這一輪停下時正在跑的步驟、還在等核准的步驟（ADR-0364）
 _RESULT_UNKNOWN = "結果不明（這一輪停下時正在跑；可能做了，也可能沒做）"
 _NOT_RUN_AT_RESTART = "沒有執行（這一輪停下時還在等核准）"
 _UNFINISHED_STATUSES = ("running", "awaiting_approval")
@@ -97,6 +104,7 @@ _UNKNOWN_STATUS = "狀態不明"
 _UNKNOWN_TOOL = "（不明）"
 _ELLIPSIS = "…"
 _REST_PREFIX = "另 {count} 步："
+_EARLIER_PREFIX = "較早 {count} 步："
 _VERIFY_ID = ":verify:"  # 互審驗證指令（<父>:verify:<n>）不是自己跑的
 
 # 只比對尾註本身（前面的空白之後會被壓掉）：開頭若帶空白字元集，長空白會讓比對照長度平方變慢
@@ -224,8 +232,28 @@ def _listable(step: Any) -> bool:
     return not (isinstance(step_id, str) and _VERIFY_ID in step_id)
 
 
-def render_tool_record(steps: Any, level: RecordLevel) -> str:
-    """把一則回覆的工具步驟寫成紀錄；沒有可列的步驟回空字串."""
+def _stopped_lines(listed: list[dict[str, Any]], missing: int, budget: int) -> list[str]:
+    """沒做完就停下的那則：詳寫最後幾步，較早的一行；放不下時最舊的那步移到較早的."""
+    kept = min(len(listed), MAX_DETAILED_STEPS)
+    while True:
+        lines = [f"{i}. {_detailed_line(s)}" for i, s in enumerate(listed[-kept:], 1)]
+        rest = listed[:-kept]
+        earlier = _EARLIER_PREFIX.format(count=len(rest) + missing) if rest or missing else ""
+        if kept == 1 or len("\n".join([*lines, earlier])) < budget:  # 最後一行至少寫得出步數
+            break
+        kept -= 1
+    if earlier:
+        lines.append(earlier + ("、".join(_brief_item(s) for s in rest) or _ELLIPSIS))
+    return lines
+
+
+def render_tool_record(
+    steps: Any, level: RecordLevel, *, stopped: bool = False, dropped: Any = 0
+) -> str:
+    """把一則回覆的工具步驟寫成紀錄；沒有可列的步驟回空字串.
+
+    ``stopped``：沒做完就停下的那則，詳寫最後幾步；``dropped`` 是沒存下來的步數（其他值當 0）。
+    """
     listed = [s for s in steps if _listable(s)] if isinstance(steps, list) else []
     if not listed:
         return ""
@@ -233,11 +261,17 @@ def render_tool_record(steps: Any, level: RecordLevel) -> str:
         budget = MAX_BRIEF_CHARS - len(TOOL_RECORD_BRIEF_OPEN) - len(TOOL_RECORD_BRIEF_CLOSE)
         items = "、".join(_brief_item(s) for s in listed)
         return TOOL_RECORD_BRIEF_OPEN + _truncate(items, budget) + TOOL_RECORD_BRIEF_CLOSE
-    lines = [f"{i}. {_detailed_line(s)}" for i, s in enumerate(listed[:MAX_DETAILED_STEPS], 1)]
-    rest = listed[MAX_DETAILED_STEPS:]
-    if rest:
-        lines.append(_REST_PREFIX.format(count=len(rest)) + "、".join(_brief_item(s) for s in rest))
     budget = MAX_DETAILED_CHARS - len(TOOL_RECORD_HEADER) - len(TOOL_RECORD_FOOTER) - _LINE_BREAKS
+    if stopped:
+        lines = _stopped_lines(
+            listed, dropped if isinstance(dropped, int) and dropped > 0 else 0, budget
+        )
+    else:
+        lines = [f"{i}. {_detailed_line(s)}" for i, s in enumerate(listed[:MAX_DETAILED_STEPS], 1)]
+        rest = listed[MAX_DETAILED_STEPS:]
+        if rest:
+            items = "、".join(_brief_item(s) for s in rest)
+            lines.append(_REST_PREFIX.format(count=len(rest)) + items)
     return "\n".join((TOOL_RECORD_HEADER, _truncate("\n".join(lines), budget), TOOL_RECORD_FOOTER))
 
 
@@ -336,6 +370,9 @@ def annotate_history(
     out = []
     for node, window in zip(messages, record_levels(messages), strict=True):
         effective = RECORD_BRIEF if RECORD_BRIEF in (window, level) else RECORD_DETAILED
-        record = render_tool_record(node.get("steps"), effective) if window else ""
+        record = render_tool_record(
+            node.get("steps"), effective,
+            stopped=node.get(INTERRUPTED_FIELD) is True, dropped=node.get(STEPS_DROPPED_FIELD),
+        ) if window else ""
         out.append(annotate_node(_neutralized(node), tool_record=record))
     return out

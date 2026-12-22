@@ -9,10 +9,11 @@
  */
 import { TreeHistory, MessageNode, ToolStep, ToolStepApproval, ToolStepIsolation, ToolStepPreview } from './tree_history';
 import { isReviewCode } from './review_codes';
-import { reduceProgress } from '@/hooks/useProgress';
+import { GENERATION_FAILURE_KIND, reduceProgress } from '@/hooks/useProgress';
 import type { ChatAttachment } from '@/lib/chat/attachment';
 import type { Interjection } from '@/lib/types';
 import { ROUND_INTERRUPTED_EVENT, parseRoundInterruptedEvent } from '@/lib/chat/interjections';
+import { isSystemEnd, markTurnEnded } from '@/lib/chat/interruptedTurn';
 import { TURN_NOTICE_EVENT, addNotice, parseTurnNoticeEvent } from '@/lib/chat/turnNotices';
 import { CHANGED_FILES_FIELD, TURN_FILES_EVENT, parseTurnFiles } from '@/lib/chat/turnFiles';
 import { getSystemEpoch } from './time_utils';
@@ -20,7 +21,7 @@ import { getSystemEpoch } from './time_utils';
 /** 這一輪有核准卡或外掛工具的表單還在等人回應；決定送出後要等工具開始跑才換狀態，所以看 decision。 */
 export function hasPendingApproval(tree: TreeHistory, assistantId: string): boolean {
   return (tree.messages[assistantId]?.steps ?? []).some(step =>
-    step.status === 'awaiting_approval' && !step.approval?.decision);
+    step.status === 'awaiting_approval' && !step.approval?.decision && !step.notRun);
 }
 
 function flagNode(tree: TreeHistory, assistantId: string, flag: 'generationFailed' | 'generationStopped'): TreeHistory {
@@ -351,10 +352,13 @@ export function applyEventToTree(
 
   if (event.type === 'touka_progress') {
     const newProgress = reduceProgress(node.progress, event);
-    return {
+    const next = {
       ...tree,
       messages: { ...tree.messages, [assistantMsgId]: { ...node, progress: newProgress } },
     };
+    // 系統結束了這一輪（ADR-NNNN）：和 Touka 重開一樣標成停在一半，另外記原因
+    return event.kind === GENERATION_FAILURE_KIND && isSystemEnd(event.error_type)
+      ? markTurnEnded(next, assistantMsgId, event.error_type) : next;
   }
 
   // ADR-0322 PR 2b：小提示存在節點上（有上限），不進回覆文字

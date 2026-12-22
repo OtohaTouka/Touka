@@ -150,6 +150,12 @@ export async function hooksEnabled(token: string): Promise<boolean> {
   return body.config.enabled;
 }
 
+/** 一輪的花費上限（ADR-NNNN）：整份設定讀回來只換這一段。 */
+export async function setTurnCap(token: string, cap: { enabled: boolean; max_cost_usd: number }): Promise<void> {
+  const current = await call<object>("GET", "/v1/autonomy", token);
+  await call("POST", "/v1/autonomy", token, { ...current, turn_cap: cap });
+}
+
 export async function setSlidingWindow(token: string, config: object): Promise<void> {
   await call("POST", "/v1/system/sliding_window", token, config);
 }
@@ -245,6 +251,7 @@ export interface SavedMessage {
   origin?: string;
   name?: string;
   interrupted?: boolean;
+  endedBy?: string;
 }
 
 /** 存檔裡這段對話的訊息節點（不是畫面上的）。 */

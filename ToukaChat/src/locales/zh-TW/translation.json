@@ -1085,7 +1085,11 @@
       "cost_cap_label": "成本上限",
       "cost_cap_desc": "啟用後，當代理人累計成本達到上限時，停止自主行動。",
       "cost_cap_enable_label": "啟用成本上限",
-      "cost_cap_limit_label": "成本上限（USD）"
+      "cost_cap_limit_label": "成本上限（USD）",
+      "turn_cap_label": "一輪的花費上限",
+      "turn_cap_desc": "一輪回覆花到這個金額就停下，可以按「繼續」接著做（重新算一份）。做完手上這一步才停，很長的對話可能多花幾美元；審查員、子代理、整理都算。只有管理員能改。",
+      "turn_cap_enable_label": "啟用一輪的花費上限",
+      "turn_cap_limit_label": "一輪最多花（USD）"
     },
     "auto_reviewer": {
       "title": "Auto 審查員",
@@ -1851,6 +1855,7 @@
       "context_trimmed": "已清掉較早的 {{count}} 個工具結果，騰出空間讓這一輪繼續做。",
       "context_compacted": "較早的內容已整理（約 {{before_k}}K→{{after_k}}K token）",
       "context_compaction_stuck": "整理過較早的內容仍然放不下，這一輪先停在這裡。",
+      "output_truncated": "回覆到了模型一次能寫的長度上限，後面被截斷。可以請它接著寫。",
       "review_grant_quote": "依據的原話：「{{quote}}」",
       "review_grant_cut": "（後面還有）",
       "review_grant_open": "看完整原話或刪除",
@@ -1860,6 +1865,12 @@
     },
     "interrupted_turn": {
       "heading": "Touka 重開，這一輪做到一半",
+      "heading_time_limit": "這一輪已經跑了 12 小時，先停在這裡",
+      "heading_spend_cap": "這一輪的花費到了上限，先停在這裡",
+      "heading_buffer_full": "這一輪的內容太多，先停在這裡",
+      "heading_signed_out": "開這一輪的帳號登入失效、權限變了，或靈魂換了主人，先停在這裡",
+      "spent": "這一輪花了 {{cost}}，上限是 {{cap}}。",
+      "spent_estimated": "這個模型的價格是估的，可以在 model_pricing.json 填實際價格；免費的本機模型填 0。",
       "unknown_steps": "這些步驟可能做了，也可能沒做：",
       "continue": "繼續",
       "continue_hint": "也可以直接打字。",
@@ -3026,6 +3037,8 @@
       "tool_retry": "重試 {{attempt}}/{{max}}",
       "token_usage": "本回合 {{total}} tok · ${{cost}}",
       "review_usage": "審查員 ${{cost}}",
+      "turn_spend": "本輪合計 {{cost}}",
+      "turn_spend_capped": "本輪合計 {{cost}}／{{cap}}",
       "compaction_running": "正在整理較早的對話…",
       "compaction_done": "已整理較早的對話",
       "compaction_failed": "沒能整理較早的對話，這一輪照常繼續"
@@ -3139,6 +3152,7 @@
       "save_failed": "儲存工作階段失敗",
       "scope_mismatch": "此對話無法用於指定的對象",
       "prompt_stopped": "這次回覆在開始前就被停止了",
+      "turn_running": "這段對話正在回覆，等它做完或按停止之後再試一次",
       "old_home_read_only": "這是以前的家，要繼續這段對話請先把它設為家",
       "old_home_not_deletable": "以前的家要等交接完成才能刪除",
       "interjection_queue_full": "這一則回覆的補充太多了",

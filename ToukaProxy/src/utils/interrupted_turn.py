@@ -1,4 +1,7 @@
-"""被 Touka 重開打斷的那一輪（A1，ADR-0364；「繼續」是 A2，ADR-0367）：純函式.
+"""沒做完就停下的那一輪（A1，ADR-0364；「繼續」是 A2，ADR-0367）：純函式.
+
+停下的原因：Touka 重開，或系統結束（滿 12 小時、花費上限、緩衝滿、本人失去存取；``endedBy`` 記代碼，
+ADR-NNNN）。兩種標法一樣，都可以按「繼續」。
 
 - 沿用失敗標示 ``generationFailed``，另加 ``interrupted``；畫面在那則上方標示，可以按「繼續」。
 - 重開時正在跑的步驟（``running``）標 ``resultUnknown``：可能做了，也可能沒做；工具紀錄照這個寫
@@ -27,6 +30,8 @@ GENERATION_FAILED_FIELD: Final = "generationFailed"
 INTERRUPTED_FIELD: Final = "interrupted"
 RESULT_UNKNOWN_FIELD: Final = "resultUnknown"
 NOT_RUN_FIELD: Final = "notRun"
+ENDED_BY_FIELD: Final = "endedBy"  # 系統結束的原因代碼（``progress_events``）；Touka 重開的沒有
+STEPS_DROPPED_FIELD: Final = "stepsDropped"  # 超過上限而沒存的步驟數，和 steps 並列
 
 CONTINUE_ORIGIN: Final = "continue"
 CONTINUE_TURN_KEY: Final = "continue_turn"  # ctx 旗標：這一輪是按「繼續」開始的
@@ -102,7 +107,7 @@ def _is_interrupted_reply(node: Any) -> bool:
 def continuable(tree: Mapping[str, Any], node_id: str) -> bool:
     """這則可以按「繼續」：目前位置就是它、是被打斷的回覆、底下沒有任何節點、不是群聊寫的.
 
-    B1b 的「花費上限停下」之後在這裡擴充。
+    不分停下的原因（``endedBy``）。
     """
     messages = tree.get("messages")
     if not isinstance(messages, dict) or tree.get("currentId") != node_id:

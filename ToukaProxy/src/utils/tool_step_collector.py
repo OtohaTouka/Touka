@@ -8,7 +8,7 @@
 - 核准只存結果（``approval.decision``）：存下來的是事後紀錄，沒有可以再按的核准資料。
 - MCP 表單互動不是工具呼叫，不存。
 - 有存檔上限（結果、工具名與參數鍵名、每個參數值、整組參數、每則步驟數），超過的註明截斷；
-  丟掉的步驟數記在節點上（只供診斷，紀錄與畫面不讀）。
+  步驟滿了丟最舊的已完成步驟、留新的（停下時正在跑的不會不見）；丟掉的步驟數記在節點上。
 - 帶 NaN／Infinity 的事件整個略過（存檔不接受這種值；前端 ``JSON.parse`` 失敗也是整個略過）。
 
 對話紀錄照順序（chat-readability A2）：
@@ -23,6 +23,8 @@
   ``blocked``（沒有執行）。被擋下的步驟有自己的上限 ``MAX_BLOCKED_STEPS``，不占執行過的
   ``MAX_STORED_STEPS``；已經因為上限丟掉的步驟，結果來了也不再建。
 
+系統結束這一輪的原因（``generation_failure`` 帶固定代碼，ADR-NNNN）存在 ``endedBy``。
+
 畫面上的小提示（``turn_notice``，ADR-0322 PR 2b）也在這裡收：存在同一個節點的 ``notices``
 （種類與參數，每則有上限）；看到中斷的小提示就標 ``generationStopped``（心跳、SNS 這類
 不經網頁的路徑，停止時不會丟例外，下一輪靠這個旗標知道上一輪被停了）。
@@ -36,6 +38,8 @@ import json
 import math
 from typing import Any, NoReturn
 
+from src.utils.interrupted_turn import ENDED_BY_FIELD, STEPS_DROPPED_FIELD
+from src.utils.progress_events import GENERATION_FAILURE_KIND, PROGRESS_EVENT_TYPE, SYSTEM_ENDS
 from src.utils.secrets import mask_record_secret_keys
 from src.utils.text_position import sse_text_delta, utf16_len
 from src.utils.tool_events import (
@@ -63,13 +67,12 @@ MAX_STORED_NAME_CHARS = 200  # 工具名與參數鍵名
 MAX_STORED_STEPS = 30
 MAX_BLOCKED_STEPS = 10  # 被擋下、沒有執行的步驟另外算
 TRUNCATED_NOTE = "…（存檔時截斷）"
-# 超過 MAX_STORED_STEPS 而沒存的步驟數，記在助理節點上（和 steps 並列）
-STEPS_DROPPED_FIELD = "stepsDropped"
 
 _STATUS_RUNNING = "running"
 _STATUS_AWAITING = "awaiting_approval"
 _STATUS_SUCCESS = "success"
 _STATUS_ERROR = "error"
+_FINISHED = (_STATUS_SUCCESS, _STATUS_ERROR)
 _SSE_DATA = "data: "
 
 
@@ -140,6 +143,7 @@ class ToolStepCollector:
         self._notices: list[dict[str, Any]] = []
         self._stopped = False
         self._changed: dict[str, Any] | None = None
+        self._ended_by: str | None = None  # 系統結束的原因代碼
         self._version = 0  # 文字與工具串流輸出以外的事件數：存檔點據此在工具邊界寫（ADR-0364）
 
     def feed_sse(self, chunk: str) -> None:
@@ -180,6 +184,8 @@ class ToolStepCollector:
             self._notice(event)
         elif kind == TURN_FILES_EVENT:
             self._changed = stored_turn_files(event)
+        elif kind == PROGRESS_EVENT_TYPE:
+            self._progress(event)
         elif kind == TOOL_ERROR:
             step = self._by_call_id.get(str(event.get("id") or ""))
             if step is not None:
@@ -227,7 +233,18 @@ class ToolStepCollector:
             fields["generationStopped"] = True
         if self._changed is not None:
             fields[CHANGED_FILES_FIELD] = dict(self._changed)
+        if self._ended_by is not None:
+            fields[ENDED_BY_FIELD] = self._ended_by
         return fields
+
+    def _progress(self, event: dict[str, Any]) -> None:
+        reason = event.get("error_type")
+        if (
+            event.get("kind") == GENERATION_FAILURE_KIND
+            and isinstance(reason, str)
+            and reason in SYSTEM_ENDS
+        ):
+            self._ended_by = reason
 
     def _notice(self, event: dict[str, Any]) -> None:
         notice = stored_notice(event)
@@ -237,6 +254,21 @@ class ToolStepCollector:
             self._stopped = True
         add_notice(self._notices, notice)
 
+    def _make_room(self) -> bool:
+        """執行過的滿了就丟掉最舊的已完成步驟；全部都在跑或等核准時沒得丟，回 False."""
+        if self._executed < MAX_STORED_STEPS:
+            return True
+        oldest = next(
+            (s for s in self._steps if not s.get("blocked") and s["status"] in _FINISHED), None
+        )
+        if oldest is None:
+            return False
+        self._steps.remove(oldest)
+        del self._by_call_id[oldest["id"]]
+        self._dropped.add(oldest["id"])
+        self._executed -= 1
+        return True
+
     def _add(self, step: dict[str, Any]) -> dict[str, Any] | None:
         step["textAt"] = self._text_len
         if step.get("blocked"):
@@ -245,7 +277,7 @@ class ToolStepCollector:
                 return None
             self._blocked += 1
         else:
-            if self._executed >= MAX_STORED_STEPS:
+            if not self._make_room():
                 self._dropped.add(step["id"])
                 return None
             self._executed += 1
@@ -270,12 +302,12 @@ class ToolStepCollector:
 
         例如存下的舊回覆裡，群聊兩位 Gemini 成員都用 ``gcall_1``（ADR-0342 起每次執行換一組編號）。
 
-        位置、工具名稱與參數都換成後來那一個；從被擋下的名額移到執行過的名額。執行過的已經滿了就丟掉
+        位置、工具名稱與參數都換成後來那一個；從被擋下的名額移到執行過的名額。騰不出位置就丟掉
         （記進 ``stepsDropped``），和一般的新步驟一樣。
         """
         call_id = step["id"]
         self._blocked -= 1
-        if self._executed >= MAX_STORED_STEPS:
+        if not self._make_room():
             self._steps.remove(step)
             del self._by_call_id[call_id]
             self._dropped.add(call_id)

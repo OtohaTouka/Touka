@@ -4,7 +4,7 @@
   以及至少每 30 秒寫一次到目前的文字與步驟（和正式存檔同一份欄位，遮蔽與上限一樣），另帶這一代
   已送達的插話。寫入失敗只記 log。
 - 正常存檔在同一個交易刪；完成但沒存成、按停止、被取代、對話被刪後晚到的都另外刪。生成失敗時後端
-  存失敗那則（同一個交易刪）；系統結束（孤兒清掃、片段上限）時在背景存失敗那則。
+  存失敗那則（同一個交易刪）；系統結束（滿 12 小時、緩衝滿）也由 dispatcher 存失敗那則（ADR-NNNN）。
 - 關機（這一輪還在跑時被取消）：最多等 2 秒寫最後一次，列留著；重開時 ``merge_interrupted_turns``
   合併成標了 ``interrupted`` 的失敗回覆，記在「上次未完成」（只在記憶體，只給請求者本人看）。
 
@@ -28,8 +28,6 @@ from src.utils.text_position import utf16_len
 from src.utils.time_utils import get_current_epoch
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
-
     from src.models.identity import AgentIdentity
     from src.services.stream_buffer_service import StreamEntry
     from src.utils.async_db import AfterWrite
@@ -41,9 +39,7 @@ CHECKPOINT_EVERY_SECONDS: Final = 30
 LAST_WRITE_SECONDS: Final = 2
 _MS_PER_SECOND: Final = 1000
 
-type TurnEnding = Literal["running", "stopped", "system"]
-# 從外面結束這一輪的狀態（StreamEntry.terminated）→ 怎麼收；沒有就是關機或其他外部取消
-_ENDINGS: Final[dict[str, TurnEnding]] = {"cancelled": "stopped", "error": "system"}
+type TurnEnding = Literal["running", "stopped"]
 
 
 @dataclass(frozen=True)
@@ -91,8 +87,8 @@ class TurnCheckpoint:
         await self._save(content, steps)
 
     def ending(self) -> TurnEnding:
-        """這一輪被取消時怎麼收：停止、取代、刪除→刪；系統結束→存失敗那則；其餘（關機）→留."""
-        return _ENDINGS.get(self._entry.terminated or "", "running")
+        """這一輪被取消時怎麼收：停止、取代、刪除→刪；其餘（關機、收尾太久被收掉）→留."""
+        return "stopped" if self._entry.terminated == "cancelled" else "running"
 
     def delete_with_save(self) -> AfterWrite | None:
         """給這一輪的存檔：同一個交易刪列."""
@@ -109,17 +105,13 @@ class TurnCheckpoint:
         ending: TurnEnding,
         content: str,
         steps: ToolStepCollector,
-        save_failed: Callable[[], Awaitable[object]],
     ) -> None:
-        """被取消時收尾；系統結束與停止在背景做，這時這個 task 可能已經被取消."""
+        """被取消時收尾；停止在背景刪，這時這個 task 可能已經被取消."""
         if ending == "running":
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self._save(content, steps), LAST_WRITE_SECONDS)
             return
-        spawn_logged(
-            save_failed() if ending == "system" else self.discard(),
-            f"turn-checkpoint:{self._session_id}",
-        )
+        spawn_logged(self.discard(), f"turn-checkpoint:{self._session_id}")
 
     async def _save(self, content: str, steps: ToolStepCollector) -> None:
         fields = steps.node_fields(text_length=utf16_len(content))
@@ -161,7 +153,6 @@ class _NoCheckpoint(TurnCheckpoint):
         ending: TurnEnding,
         content: str,
         steps: ToolStepCollector,
-        save_failed: Callable[[], Awaitable[object]],
     ) -> None: ...
 
 

@@ -2,6 +2,8 @@
 
 ## 狀態
 
+> 2026-12-23 [ADR-NNNN](NNNN-turn-limits-and-spend-cap.md)：一輪的花費上限（預設 US$5）和工具輪上限並列；到了就停、不做最後總結，按「繼續」接著做。
+
 ✅ 已接受（07-11 認證事故餘波清單 #4-Q1；維護者逐點決定）（實作位置修訂 by [ADR-0156](0156-react-core-extraction.md)：§4 保險絲/優雅著陸原「三 handler 同構」三份實作收斂為單一 react_core；行為決策不變、僅實作拓撲）
 
 > **2026-11-19 修訂（[ADR-0322](0322-who-said-it-and-which-conversation.md) PR 3）**：心跳的

@@ -1,6 +1,7 @@
 # ADR-0323：群聊沒有工具、心跳先檢查再寫、家知道去過哪、工具結果有上限（可視性第五批）
 
 - 狀態：✅ 已實作（PR 1 群聊、PR 2 心跳、PR 3 家與子代理、PR 4 工具資訊與網頁以外的路，2026-11-19）
+- Amended by [ADR-NNNN](NNNN-turn-limits-and-spend-cap.md)：心跳遇到這段對話有一輪正在跑時略過（原因 `busy`），不寫進對話、不扣配額。
 - 日期：2026-11-19
 - 決策者：維護者（一頁計畫第 2.1 版，總覽板第 90 項回「甲：照第 2.1 版做」；工具結果上限 4 萬字、子代理結果檔可偽造移出這批，是計畫裡寫明的「我自己定的兩件」）
 - 相關：[ADR-0322](0322-who-said-it-and-which-conversation.md)（第四批：群聊成員發言、對話種類）、[ADR-0269](0269-advertised-tool-list-enforcement.md)（這一輪的工具清單）、[ADR-0276](0276-heartbeat-session-scope.md)（SNS 外人不能驅動有工具的靈魂）、[ADR-0316](0316-keep-harness-blocks-and-state-approval-mode.md)（區塊分組）、[ADR-0267](0267-trusted-activity-timeline-and-continuity-v1.md)（`<continuity>`）

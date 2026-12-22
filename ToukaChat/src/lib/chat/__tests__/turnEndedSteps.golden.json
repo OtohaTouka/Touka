@@ -1,0 +1,40 @@
+{
+  "_comment": "前後端共用：一輪還沒做完就停下時（到了上限 ADR-NNNN、Touka 重開 ADR-0364），每個步驟變成什麼樣子。vitest 用 markTurnEnded，pytest 用 interrupted_node_fields；整個步驟要一模一樣。",
+  "cases": [
+    {
+      "name": "running",
+      "step": {"id": "c1", "tool": "execute_command", "args": {"command": "npm test"}, "status": "running", "textAt": 3},
+      "expected": {"id": "c1", "tool": "execute_command", "args": {"command": "npm test"}, "status": "running", "textAt": 3, "resultUnknown": true}
+    },
+    {
+      "name": "approved_but_not_seen_starting",
+      "step": {"id": "c2", "tool": "write_file", "args": {}, "status": "awaiting_approval", "approval": {"execId": "e2", "decision": "approved"}},
+      "expected": {"id": "c2", "tool": "write_file", "args": {}, "status": "running", "approval": {"execId": "e2", "decision": "approved"}, "resultUnknown": true}
+    },
+    {
+      "name": "waiting_for_approval",
+      "step": {"id": "c3", "tool": "write_file", "args": {}, "status": "awaiting_approval", "approval": {"execId": "e3"}},
+      "expected": {"id": "c3", "tool": "write_file", "args": {}, "status": "awaiting_approval", "approval": {"execId": "e3"}, "notRun": true}
+    },
+    {
+      "name": "rejected_without_a_result_yet",
+      "step": {"id": "c4", "tool": "write_file", "args": {}, "status": "awaiting_approval", "approval": {"execId": "e4", "decision": "rejected"}},
+      "expected": {"id": "c4", "tool": "write_file", "args": {}, "status": "awaiting_approval", "approval": {"execId": "e4", "decision": "rejected"}, "notRun": true}
+    },
+    {
+      "name": "finished",
+      "step": {"id": "c5", "tool": "read", "args": {}, "status": "success", "result": "ok"},
+      "expected": {"id": "c5", "tool": "read", "args": {}, "status": "success", "result": "ok"}
+    },
+    {
+      "name": "failed",
+      "step": {"id": "c6", "tool": "read", "args": {}, "status": "error", "result": "boom", "errorClass": "internal_error"},
+      "expected": {"id": "c6", "tool": "read", "args": {}, "status": "error", "result": "boom", "errorClass": "internal_error"}
+    },
+    {
+      "name": "blocked",
+      "step": {"id": "c7", "tool": "nope", "args": {}, "status": "error", "blocked": true},
+      "expected": {"id": "c7", "tool": "nope", "args": {}, "status": "error", "blocked": true}
+    }
+  ]
+}

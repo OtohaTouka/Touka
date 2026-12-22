@@ -417,3 +417,36 @@ describe('兩個視窗接著同一輪（live-refresh 3.6）', () => {
     expect(currentId(result.current.getSession('s1'))).toBe('a1');
   });
 });
+
+describe('這一輪進行中別處改過標題或模式（ADR-NNNN）：後端接在最新的存檔上存好、仍回被拒', () => {
+  const refused = { status: 'failed', error_code: ERRORS.SESSION_SAVE_FAILED.id } as const;
+
+  async function finishRefused(stored: Session | null, generation: 'completed' | 'cancelled' = 'completed') {
+    const rendered = await mountConfirmed(session(turn()));
+    serve({ post: conflict, snapshot: () => snapshot(stored, 'r3') });
+    const producer = rendered.result.current.beginProducer('s1')!;
+    let outcome: unknown;
+    await act(async () => {
+      outcome = await rendered.result.current.completeProducer(producer,
+        current => ({ ...current, messages: turn('hello') }), refused, generation);
+    });
+    return { result: rendered.result, outcome };
+  }
+
+  it('存檔已有同一個回覆：換上存檔，標題與模式用別處改過的', async () => {
+    const { result, outcome } = await finishRefused(session(turn('hello'), { title: 'renamed', auth_level: 'Manual' }));
+    expect(outcome).toEqual({ status: 'saved', representation: 'full', revision: 'r3' });
+    expect(result.current.getSession('s1')).toMatchObject({ title: 'renamed', auth_level: 'Manual', revision: 'r3' });
+  });
+
+  it('存檔沒有這個回覆（真的沒存進去）：照舊保存失敗', async () => {
+    const { outcome } = await finishRefused(session(turn()));
+    expect(outcome).toMatchObject({ status: 'failed' });
+  });
+
+  it('按停止的不試', async () => {
+    const { outcome } = await finishRefused(session(turn('hello')), 'cancelled');
+    expect(outcome).toMatchObject({ status: 'failed' });
+    expect(snapshotReads()).toBe(0);
+  });
+});

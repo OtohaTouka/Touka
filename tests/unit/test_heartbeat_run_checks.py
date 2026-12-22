@@ -118,6 +118,35 @@ def test_no_brain_is_refused_before_the_prompt_is_written(
     _refused(_awaken(auth_client), 409, "AGENT_BRAIN_NOT_SET", awaken, "no_brain")
 
 
+@pytest.mark.parametrize("busy", [True, False])
+def test_a_conversation_with_a_turn_running_is_left_alone(
+    auth_client: TestClient,
+    awaken: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    busy: bool,
+) -> None:
+    """有一輪正在跑：初始提示寫進去會移走它的基底、做過的事存不進去，所以整次略過（ADR-NNNN）."""
+    asked: list[str] = []
+
+    def is_busy(session_id: str) -> bool:
+        asked.append(session_id)
+        return busy
+
+    monkeypatch.setattr(heartbeat.stream_buffer_service, "is_busy", is_busy)
+    resp = _awaken(auth_client)
+    assert resp.status_code == 202, resp.text
+    body = resp.json()
+    assert asked == [body["session_id"]]
+    assert body["status"] == ("skipped" if busy else "accepted")
+    assert awaken.append.called is awaken.loop.called is (not busy)
+    if busy:
+        (identity, reason), kwargs = awaken.skipped.call_args
+        assert (identity.agent_id, reason) == ("HbChecks", "busy")
+        assert kwargs == {"session_id": body["session_id"]}
+    else:
+        awaken.skipped.assert_not_called()
+
+
 @pytest.mark.parametrize("where", ["brain", "override"])
 def test_an_ambiguous_model_name_is_refused_with_its_own_code(
     auth_client: TestClient,

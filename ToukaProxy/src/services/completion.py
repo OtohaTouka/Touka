@@ -6,7 +6,8 @@
 - 先過成本閘（``autonomy_service.is_over_budget``），超預算就不送出；整備完、送出前再以「輸出上限
   全用滿」估最壞花費（``cost_guard``），已花＋最壞會超過上限也不送（r55，``would_exceed``）。
 - 廠商回了用量就記帳（``token_usage.json``＋稽核 CSV），provider 標籤＝用途；拒答、截斷也照記
-  （已計費）。只記用量，不記提示內容或回覆內容（無痕對話因此與主迴圈一致）。
+  （已計費）。只記用量，不記提示內容或回覆內容（無痕對話因此與主迴圈一致）。在工具或整理裡叫的
+  同時記進這一輪的帳（``turn_spend``，ADR-NNNN）；沒回報用量、送出後逾時的估一個，只記進那本帳。
 - 不重試：Claude SDK ``max_retries=0``；Gemini 的 send_round 上限設 1 次，adapter 若仍送出
   重試通知也立即中止。
 - ``timeout_s``＝整次呼叫的總時間（整備＋送出＋解析）。
@@ -39,6 +40,7 @@ from src.handlers.adapters.claude_adapter import ClaudeAdapter
 from src.handlers.adapters.gemini_adapter import GeminiAdapter
 from src.handlers.adapters.openai_adapter import OpenAIAdapter
 from src.handlers.adapters.responses_adapter import ResponsesAdapter
+from src.handlers.adapters.usage import estimate_unreported, sent_request
 from src.services.autonomy import autonomy_service
 from src.services.cost_guard import worst_case_call_usd
 from src.services.dispatchers.route_family import (
@@ -59,6 +61,7 @@ from src.services.tool_errors import (
     TIMEOUT_EXCEEDED,
     UPSTREAM_ERROR,
 )
+from src.services.turn_spend import book_side_call
 from src.utils.time_utils import get_current_epoch
 
 if TYPE_CHECKING:
@@ -227,15 +230,10 @@ def _adapter_context(
 _WIRE_OUTPUT_KEYS = ("max_tokens", "max_completion_tokens", "max_output_tokens")
 
 
-def _wire_payload(state: Any) -> dict[str, Any]:
-    """實際要送的內容（Claude／Responses 在 kwargs，相容 Chat／Gemini 在 payload）。"""
-    return {"kwargs": getattr(state, "kwargs", None), "payload": getattr(state, "payload", None)}
-
-
 def _wire_max_output(state: Any, requested: int) -> int:
     """送出欄位上的輸出上限（含 Claude 的 8,192 下限或免除）；讀不到用請求值，取兩者較大。"""
     caps = [requested]
-    for fields in _wire_payload(state).values():
+    for fields in sent_request(state).values():
         if isinstance(fields, dict):
             generation = fields.get("generationConfig")
             values = [fields.get(key) for key in _WIRE_OUTPUT_KEYS] + [
@@ -270,6 +268,22 @@ def _record_usage(
         usage,
         model=model,
     )
+    book_side_call(usage, model=model)
+
+
+def _book_unreported(
+    adapter: ProviderAdapter, state: Any, request: Any, raw: Any = None,
+    reported: dict[str, int] | None = None,
+) -> None:
+    """已送出卻不知道用了多少（沒回報、全是 0、逾時）：估一個，只記進這一輪的帳；還沒送出不記。"""
+    if state is None or any((reported or {}).values()):
+        return
+    try:
+        text = adapter.parse_round(state, raw).visible_text if raw is not None else ""
+        book_side_call(estimate_unreported(state, text or ""),
+                       model=adapter.telemetry_model(state, request))
+    except Exception:
+        logger.exception("The unreported usage of a side call could not be estimated")
 
 
 async def complete_once(
@@ -325,13 +339,14 @@ async def complete_once(
             if shaper is not None:
                 shaper(state, max_tokens, response_schema)
             worst = worst_case_call_usd(  # r55：送前用「輸出上限全用滿」估最壞花費
-                adapter.telemetry_model(state, request), _wire_payload(state),
+                adapter.telemetry_model(state, request), sent_request(state),
                 _wire_max_output(state, max_tokens),
             )
             if autonomy_service.would_exceed(identity, worst):
                 return _failure(REASON_OVER_BUDGET)
             raw = await _send_once(adapter, state)
     except TimeoutError:
+        _book_unreported(adapter, state, request)
         return _failure(REASON_TIMEOUT)
     except ToukaException:
         return _failure(REASON_MODEL_UNAVAILABLE)
@@ -372,6 +387,7 @@ async def complete_once(
             cache_write_tokens=usage["cache_creation_input_tokens"],
         )
         _record_usage(identity, purpose, usage, telemetry_model, started)
+    _book_unreported(adapter, state, request, raw, reported=usage)
     try:  # 記帳在解析之前：回應讀不懂也已計費
         stop = adapter.stop_reason(state, raw)
         text = adapter.parse_round(state, raw).visible_text if stop == "end" else ""

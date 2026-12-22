@@ -11,6 +11,7 @@ import { StreamRegistryProvider } from '@/lib/providers/StreamRegistryProvider';
 import { ChatProvider, useChat } from '@/lib/providers/ChatProvider';
 import { useInterjectionComposer } from '@/hooks/useInterjectionComposer';
 import { useInterjectionStore } from '@/lib/chat/interjectionStore';
+import { getLinearMessages } from '@/lib/tree_history';
 import type { Session, SaveResult, StreamStartedEvent, StreamTerminalEvent } from '@/lib/types';
 import type { SessionChange } from '@/lib/session_persistence';
 
@@ -61,6 +62,7 @@ vi.mock('sonner', () => ({ toast: { error: vi.fn(), warning: vi.fn() } }));
 interface Capture {
   onChunk: (chunk: string) => void;
   onDone: (terminal: StreamTerminalEvent) => Promise<void>;
+  onEvent: (event: Record<string, unknown>) => void;
   started: StreamStartedEvent;
   messages: { role: string; content: unknown }[];
 }
@@ -79,7 +81,7 @@ vi.mock('@/lib/connections', () => ({
     const started: StreamStartedEvent = { type: 'touka_stream_started', session_id: opts.session_id!,
       stream_id: `stream-${captures.length}`, user_parent_id: opts.ui_persistence.user_parent_id,
       assistant_node_id: opts.ui_persistence.assistant_node_id };
-    captures.push({ onChunk, onDone, started, messages });
+    captures.push({ onChunk, onDone, onEvent, started, messages });
     onEvent(started);
     return new Promise<void>(() => {});
   }),
@@ -95,6 +97,7 @@ function useChatWithComposer() {
     sessionId: chat.activeSessionId, isSending: chat.isSending, disabled: false,
     inputValue: chat.inputValue, setInputValue: chat.setInputValue,
     send: chat.handleSend, stop: chat.handleStopGeneration,
+    replyFailed: getLinearMessages(chat.history).at(-1)?.generationFailed === true, // 同 ChatArea
   });
   return chat;
 }
@@ -151,5 +154,38 @@ describe('回合結束自動送出：掛在剛答完的 assistant 節點下', ()
     const { firstAssistant, autoUser, sent } = await answerWithLeftover('q1', 'r1', 'more');
     expect(autoUser.parentId).toBe(firstAssistant);
     expect(sent).toEqual(['user:q0', 'assistant:r0', 'user:q1', 'assistant:r1', 'user:more']);
+  });
+});
+
+describe('回覆失敗或被系統停下、存好了：不自動開新的一輪（ADR-NNNN）', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    captures.length = 0;
+    useInterjectionStore.setState({ bySession: {} });
+    mocks.syncSession.mockResolvedValue({ status: 'saved', representation: 'full', revision: 'full' });
+    sessionsArr = [{ id: 'sess-A', title: 'A', messages: [], updatedAt: 1, agent_id: 'm1' }];
+  });
+
+  it.each([['turn_spend_cap', true], ['overloaded', undefined]])('%s：文字放回輸入框，原因存進那則', async (reason, interrupted) => {
+    const { result } = renderHook(() => useChatWithComposer(), { wrapper });
+    act(() => { result.current.setActiveSessionId('sess-A'); });
+    await act(async () => { await result.current.handleSend('q'); });
+    const first = captures[0];
+    act(() => {
+      useInterjectionStore.getState().add('sess-A', { id: 'loc-1', text: '補充', urgent: false,
+        status: 'undelivered', step: null, created_at: 1, local: true });
+      first.onChunk('half');
+      first.onEvent({ type: 'touka_progress', kind: 'generation_failure', error_type: reason });
+    });
+    await act(async () => {
+      await first.onDone({ ...first.started, type: 'touka_stream_terminal', generation: 'error',
+        persistence: { status: 'saved', representation: 'text', revision: 'text' } });
+    });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(captures).toHaveLength(1);
+    expect(result.current.inputValue).toBe('補充');
+    const reply = (sessionsArr[0].messages as unknown as Tree).messages[first.started.assistant_node_id];
+    expect(reply).toMatchObject({ content: 'half', generationFailed: true });
+    expect((reply as { interrupted?: boolean }).interrupted).toBe(interrupted);
   });
 });

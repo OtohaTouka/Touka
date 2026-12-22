@@ -1,6 +1,7 @@
 # ADR-0364：回合存檔點（重開時做到一半的一輪留得下來）
 
 - 狀態：✅ 已實作（第二批 A1）
+- Amended by [ADR-NNNN](NNNN-turn-limits-and-spend-cap.md)：系統結束也走失敗收尾，終態是 saved、插話保留、可以「繼續」；版本對不上而基底還在時再存一次。下面「B1b 會改」的已知限制已解除。
 - 修訂（2026-12-22，[ADR-0367](0367-continue-interrupted-turn.md)，第二批 A2）：被打斷那則的專屬畫面與「繼續」、`interrupted_runs` 的 `kind: "turn"` 前端不再濾掉、`/stats` 可見性那條已知限制解除、「Touka 中途重開」的實際驗證。
 - 日期：2026-12-22
 - 決策者：維護者（總覽板第 290 項核准第二批計畫，A1 照附錄「回合存檔點」與修正總表第 4 點）
@@ -64,7 +65,7 @@
 ### 5. 一輪被取消時
 
 - 停止、取代、刪除（`terminated` 是 cancelled）：在背景刪列。
-- 系統結束（孤兒清掃、片段上限，`terminated` 是 error）：在背景存失敗那則（終態已經以 unknown 送出）。
+- 系統結束（孤兒清掃、片段上限，`terminated` 是 error）：在背景存失敗那則（終態已經以 unknown 送出）。〔[ADR-NNNN](NNNN-turn-limits-and-spend-cap.md)：改成存好才送終態。〕
 - 關機或其他外部取消（沒有 `terminated`）：最多等 2 秒寫最後一次，**列留著**。
 
 ### 6. 生成失敗改由後端存（修訂 ADR-0231 決定 2、6）
@@ -104,7 +105,7 @@
 ## 已知限制
 
 - 重開兩次「上次未完成」就不見（只在記憶體）；節點上的 `interrupted` 標記還在。
-- 系統結束時終態仍是 unknown，而且那一輪的插話會丟（串流結束時插話佇列已清空）；B1b 會改。
+- ~~系統結束時終態仍是 unknown，而且那一輪的插話會丟（串流結束時插話佇列已清空）；B1b 會改。~~ 已由 [ADR-NNNN](NNNN-turn-limits-and-spend-cap.md) 解除。
 - uvicorn 收到 SIGTERM 後會等還開著的 SSE 連線結束，repo 沒設 `timeout_graceful_shutdown`；分頁開著時，lifespan 收尾可能在 Docker 10 秒強殺前跑不到。所以可靠的是工具邊界與每 30 秒的寫入，關機那次最後寫入只是盡量做：最多丟 30 秒的文字，工具步驟一定在。A1 不改部署設定。
 - VS Code 舊路徑與 SNS 沒有存檔點。
 - 分頁關著時後端存下的失敗那則沒有廠商的失敗原因（那是前端才有的）。

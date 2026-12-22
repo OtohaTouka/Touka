@@ -17,6 +17,10 @@
     "enabled": false,
     "max_total_cost_usd": null
   },
+  "turn_cap": {
+    "enabled": true,
+    "max_cost_usd": 5
+  },
   "auto_review": {
     "model": "",
     "max_tokens": 512,

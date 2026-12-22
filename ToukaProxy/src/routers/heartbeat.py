@@ -11,7 +11,7 @@ import logging
 import secrets
 import uuid
 from dataclasses import replace
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -76,6 +76,8 @@ from src.services.rhythm_service import rhythm_service
 from src.services.running_commands import RUNS_FOR_KEY, TURN_MARK_KEY, running_commands
 from src.services.sliding_window_service import sliding_window_service
 from src.services.soul_service import soul_service
+from src.services.stream_buffer_service import stream_buffer_service
+from src.services.turn_spend import TURN_SPEND
 from src.services.web_access import WEB_ACCESS_KEY, web_access_for
 from src.utils import user_intent
 from src.utils.async_db import (
@@ -87,6 +89,12 @@ from src.utils.async_db import (
 from src.utils.auth_mode import AuthMode, authorize_auth_mode  # noqa: TC001
 from src.utils.brain_persistence import get_active_brain
 from src.utils.history_manager import TreeMessageManager
+from src.utils.interrupted_turn import (
+    ENDED_BY_FIELD,
+    GENERATION_FAILED_FIELD,
+    interrupted_node_fields,
+)
+from src.utils.progress_events import TURN_SPEND_CAP
 from src.utils.secret_text import sanitize_error_text
 from src.utils.session_scope import channel_session_id
 from src.utils.text_position import utf16_len
@@ -323,10 +331,48 @@ def _autonomy_limit(identity: AgentIdentity) -> Literal["quota", "budget"] | Non
     return None
 
 
+def _skipped_as_busy(identity: AgentIdentity, session_id: str) -> bool:
+    """這段對話有一輪正在跑（或有請求在等）：這次心跳略過，不寫進去，記下原因（ADR-NNNN）.
+
+    寫進去會移走那一輪的基底，它做過的事就存不進去；一輪現在最久 12 小時。
+    """
+    if not stream_buffer_service.is_busy(session_id):
+        return False
+    logger.info("💓 [Heartbeat] %s skipped: %s has a turn running.", identity.agent_id, session_id)
+    record_heartbeat_skipped(identity, "busy", session_id=session_id)
+    return True
+
+
+async def _run_pulse(
+    session_id: str, identity: AgentIdentity, model_override: str | None, ctx: PipelineContext,
+    pulse_slots: int | None, t0: float, *, init_prompt: str,
+) -> tuple[int, int | None]:
+    """跑一個脈衝，回（跑了幾個, 寫了幾則）；對話忙時略過，不扣配額，剩下的脈衝照樣輪到."""
+    if _skipped_as_busy(identity, session_id):
+        return 0, 0
+    turns = await _execute_single_pulse(
+        session_id, identity, model_override, ctx, pulse_slots, t0, init_prompt=init_prompt
+    )
+    return 1, turns
+
+
+def _failed_pulse_fields(ctx: PipelineContext, fields: dict[str, Any]) -> dict[str, Any]:
+    """模型失敗的脈衝那則的欄位.
+
+    已經寫出的文字照存，節點加旗標，記號由組歷史時加（ADR-0318）；一個字都沒寫也留一個節點
+    （ADR-0322 PR 2）。花費上限停下的可以按「繼續」（ADR-NNNN）；原因事件只送網頁，這裡看 ctx。
+    """
+    if not ctx.get("model_failed"):
+        return fields
+    if ctx.get("model_error_type") == TURN_SPEND_CAP:
+        return {**interrupted_node_fields(fields), ENDED_BY_FIELD: TURN_SPEND_CAP}
+    return {**fields, GENERATION_FAILED_FIELD: True}
+
+
 def _refuse_unrunnable(
     identity: AgentIdentity, model_override: str | None, since: int, session_id: str
-) -> None:
-    """跑不了就不寫初始提示（ADR-0323）：模型、每日配額、花費上限先看。
+) -> bool:
+    """跑不了就不寫初始提示（ADR-0323）：模型、每日配額、花費上限先看；對話忙回 True（這次略過）。
 
     擋下時記一筆略過原因（找或建對話期間開始重置、清除或刪除的不記，ADR-0287），回真正的錯誤碼；
     配額與花費共用 ``AUTONOMY_LIMIT_REACHED``，原因只寫在略過事件裡。
@@ -343,7 +389,7 @@ def _refuse_unrunnable(
         if reason is not None:
             error = ToukaException(ErrorCode.AUTONOMY_LIMIT_REACHED)
     if error is None or reason is None:
-        return
+        return _skipped_as_busy(identity, session_id)
     logger.warning("💓 [Heartbeat] %s cannot run (%s); not awakened.", identity.agent_id, reason)
     if not destructive_ops.disturbed(identity, since):
         record_heartbeat_skipped(identity, reason, session_id=session_id)
@@ -544,14 +590,10 @@ async def _execute_single_pulse(
     await turn_files.finish_into(tool_steps, stopped=stopped_since_start(ctx))
     # 存的是去掉前後空白的文字：工具的文字位置跟著往前移、收到結尾（chat-readability A2）
     kept_text = current_turn_text.strip()
-    reply_fields = tool_steps.node_fields(
+    reply_fields = _failed_pulse_fields(ctx, tool_steps.node_fields(
         text_shift=utf16_len(current_turn_text) - utf16_len(current_turn_text.lstrip()),
         text_length=utf16_len(kept_text),
-    )
-    if ctx.get("model_failed"):
-        # 模型失敗：已經寫出的文字照存，這個脈衝的節點加旗標，記號由組歷史時加
-        # （ADR-0318）；一個字都沒寫也留一個節點（ADR-0322 PR 2）
-        reply_fields["generationFailed"] = True
+    ))
     if kept_text or reply_fields:
         # 只用了工具、一個字都沒寫的脈衝也寫一則，步驟才留得下來
         turn_count += 1
@@ -692,7 +734,8 @@ async def _process_heartbeat_loop(
             ctx["model_failed"] = False
             ctx["model_error_type"] = None
             ctx[REVIEW_USAGE_CTX] = NO_REVIEW_USAGE
-            turns = await _execute_single_pulse(
+            ctx[TURN_SPEND] = None  # 每個脈衝一本新的帳、一份上限（ADR-NNNN）
+            ran, turns = await _run_pulse(
                 final_session_id,
                 identity,
                 model_override,
@@ -704,10 +747,12 @@ async def _process_heartbeat_loop(
             if turns is None:  # 沒有可用的模型（ADR-0250 A3）：已記 log，結束這次迴圈
                 end = "no_model"
                 break
-            pulses_done += 1
+            pulses_done += ran
             total_turns += turns
             if ctx.get("model_failed"):  # StopFailure 已發；剩下的不跑，免得重複寫錯誤、扣配額
-                end = "model_error"
+                # 花到這個脈衝的上限也停：再跑下去那則底下就有節點，不能按「繼續」了
+                capped = ctx.get("model_error_type") == TURN_SPEND_CAP
+                end = "budget" if capped else "model_error"
                 error_kind = ctx.get("model_error_type")  # 記事件時對照白名單（ADR-0318）
                 break
 
@@ -715,7 +760,7 @@ async def _process_heartbeat_loop(
             if i < pulse_count - 1:
                 await asyncio.sleep(3)
         else:
-            end = "completed"
+            end = "completed" if pulses_done else "busy"
 
         logger.info(
             f"✅ [Heartbeat-BG] All pulses completed for {agent_id}. "
@@ -733,7 +778,10 @@ async def _process_heartbeat_loop(
         try:
             # 丙-4：重置或刪除中不寫進對話（可能把清掉的對話重新建出來）。
             # 對話裡只留一則空的出錯節點，錯誤原文只進 log（ADR-0322 PR 2）
-            quiet = destructive_ops.disturbed(identity, started_at)
+            # 有一輪正在跑時也不寫：寫了會移走它的基底（ADR-NNNN）
+            quiet = destructive_ops.disturbed(
+                identity, started_at
+            ) or stream_buffer_service.is_busy(final_session_id)
             if not quiet and not await session_service.append_message_to_session(
                 final_session_id,
                 "assistant",
@@ -773,9 +821,13 @@ async def _process_heartbeat_loop(
             autonomy_service.clear_heartbeat_in_flight(identity, run_key)
             # PostHeartbeat hook：僅家對話觸發滑動視窗（子對話排除）
             # hook 失敗不影響 heartbeat 整體結果
-            if is_home_mode and end != "error" and not blocked:
+            # 對話有一輪正在跑時不剪（禁令 28，ADR-NNNN）：那一輪結束時自己會剪
+            if is_home_mode and end not in ("error", "busy") and not blocked:
                 try:
-                    await sliding_window_service.check_and_trim(identity, final_session_id)
+                    await sliding_window_service.check_and_trim(
+                        identity, final_session_id,
+                        lambda _stored: stream_buffer_service.is_busy(final_session_id),
+                    )
                 except Exception:
                     logger.exception(
                         "[SlidingWindow] PostHeartbeat hook 失敗，略過。 Session: %s",
@@ -970,8 +1022,9 @@ async def awaken_agent(
         raise ToukaException(ErrorCode.AGENT_RESET_IN_PROGRESS)
     # 跑得了才寫提示（ADR-0323）：模型、配額、花費先看，跑不了家裡不會疊出沒人回的提示。
     # 探針照舊先寫再回、不檢查（ADR-0250 A3 的大腦檢查原本也排在探針之後）。
-    if not is_probe:
-        _refuse_unrunnable(identity, req.model_override, since, final_session_id)
+    if not is_probe and _refuse_unrunnable(identity, req.model_override, since, final_session_id):
+        return {"status": "skipped", "message": "The conversation has a turn running.",
+                "session_id": final_session_id}
     if not await session_service.append_message_to_session(
         final_session_id, "user", init_content, identity=identity
     ):
@@ -1105,6 +1158,8 @@ async def retrigger_heartbeat(
     since = destructive_ops.generation(target_identity)
     if since is None:
         raise ToukaException(ErrorCode.AGENT_RESET_IN_PROGRESS)
+    if stream_buffer_service.is_busy(req.session_id):  # 派了也只會略過：照實說，那一筆留著
+        raise ToukaException(ErrorCode.SESSION_TURN_RUNNING)
 
     t0 = get_current_epoch()
     ctx_dict = request.app.state.context.copy()

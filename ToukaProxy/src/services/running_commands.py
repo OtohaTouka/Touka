@@ -6,8 +6,10 @@
 
 - 叫停會記下一個遞增的序號。指令開始時也記下當時的序號，之後叫停過自己的範圍就算被叫停。開行程之前
   與登記之後各比對一次（``called_off``），所以叫停那一刻還在準備的指令也跑不起來，不用重讀資料庫。
-- 人、對話、靈魂從**這一輪請求**通過登入檢查之前起算：登出所有地方不會停掉正在回覆的那一輪，它之後
-  再開的指令也不能跑。專案與資料夾從這條指令開始起算：換好資料夾之後，同一輪可以在新的資料夾跑。
+- 人、對話、靈魂從**這一輪請求**通過登入檢查之前起算：還在做的那一輪之後再開的指令也不能跑（失去存取
+  的人自己開的輪、換了主人的靈魂的輪由 ``StreamBufferService.end_turns_soon`` 停下，還沒開始串流的
+  請求由 dispatcher 用 ``lost_since`` 擋下，ADR-NNNN）。
+  專案與資料夾從這條指令開始起算：換好資料夾之後，同一輪可以在新的資料夾跑。
 - 還原期間（``hold_everything``）什麼都不開。
 - 互審的驗證指令與 git 寫入只比對（開之前、登記之後、每一步之間），不在這裡登記：一條最多 60 秒。
 
@@ -183,6 +185,11 @@ class RunningCommands:
                     if self._called_off.get(scope, 0) > since:
                         return CalledOffError(scope)
         return None
+
+    def lost_since(self, scopes: Iterable[str], since: int | None) -> bool:
+        """這一輪請求開始之後，這些範圍有沒有被叫停過；沒有起點的（內部執行）不算."""
+        with self._lock:
+            return since is not None and any(self._called_off.get(s, 0) > since for s in scopes)
 
     def hold_everything(self) -> None:
         """系統還原開始：什麼都不開，直到 ``release_everything`` 或程序重啟."""

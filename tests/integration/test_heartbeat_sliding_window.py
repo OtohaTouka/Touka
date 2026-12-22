@@ -105,7 +105,41 @@ async def test_home_session_triggers_check_and_trim():
             is_home_mode=True,  # ← home session
         )
 
-    mock_trim.assert_awaited_once_with(DEBUG_IDENTITY, _SESSION_ID)
+    mock_trim.assert_awaited_once()
+    assert mock_trim.await_args.args[:2] == (DEBUG_IDENTITY, _SESSION_ID)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("busy", "trims"),
+    [((True, True), 0), ((False, True), 1), ((True, False), 1)],
+    ids=["every_pulse_skipped", "last_pulse_skipped", "first_pulse_skipped"],
+)
+async def test_a_busy_home_is_not_trimmed(busy: tuple[bool, ...], trims: int):
+    """禁令 28：有一輪正在跑時不剪；沒有整個略過的，剪裁每一步之前再問一次還忙不忙."""
+    answers = list(busy)
+    with (
+        _patch_pulse(),
+        _patch_health(),
+        patch("src.routers.heartbeat.asyncio.sleep", new=AsyncMock()),
+        patch(
+            "src.routers.heartbeat.stream_buffer_service.is_busy",
+            side_effect=lambda _sid: answers.pop(0) if answers else busy[-1],
+        ),
+        patch(
+            "src.routers.heartbeat.sliding_window_service.check_and_trim",
+            new=AsyncMock(return_value=False),
+        ) as mock_trim,
+    ):
+        await _process_heartbeat_loop(
+            final_session_id=_SESSION_ID, identity=DEBUG_IDENTITY, model_override=None,
+            ctx=_make_ctx(), pulse_count=2, pulse_slots=1, t0=0.0, init_prompt="",
+            is_home_mode=True,
+        )
+        assert mock_trim.await_count == trims
+        if trims:
+            abandon = mock_trim.await_args.args[2]
+            assert abandon(None) is busy[-1]
 
 
 @pytest.mark.asyncio
@@ -113,7 +147,7 @@ async def test_check_and_trim_called_with_correct_args():
     """check_and_trim receives the correct identity and session_id."""
     captured: list[tuple] = []
 
-    async def _fake_trim(identity, session_id):
+    async def _fake_trim(identity, session_id, _abandon):
         captured.append((identity, session_id))
         return False
 
@@ -152,7 +186,7 @@ async def test_check_and_trim_called_after_all_pulses():
         call_order.append("pulse")
         return 1
 
-    async def _fake_trim(identity, session_id):
+    async def _fake_trim(identity, session_id, _abandon):
         call_order.append("trim")
         return False
 

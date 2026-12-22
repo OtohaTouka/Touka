@@ -23715,6 +23715,9 @@
           "cap": {
             "$ref": "#/components/schemas/CapConfig"
           },
+          "turn_cap": {
+            "$ref": "#/components/schemas/TurnCapConfig"
+          },
           "sandbox_limits": {
             "$ref": "#/components/schemas/SandboxLimits"
           },
@@ -35227,6 +35230,25 @@
         ],
         "title": "TotpEnrollmentStart",
         "description": "登記用的秘密與一次性登記憑證，只在這個回應裡出現一次。"
+      },
+      "TurnCapConfig": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "default": true
+          },
+          "max_cost_usd": {
+            "type": "number",
+            "maximum": 1000.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Max Cost Usd",
+            "default": 5.0
+          }
+        },
+        "type": "object",
+        "title": "TurnCapConfig",
+        "description": "一輪的花費上限：主代理、子代理、審查員、整理加起來，送出下一步之前比對。\n\n預設開、US$5。要關掉用 ``enabled: false``：金額寫 0 或負數不合法，啟動檢查會擋下。"
       },
       "UiPersistence": {
         "oneOf": [

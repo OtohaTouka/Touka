@@ -62,6 +62,22 @@ describe('AgentActivityStrip', () => {
     expect(chips).toEqual(['工具輪 2/5', '本回合 1,200 tok · $0.0036', '審查員 $0.0012']);
   });
 
+  it('整輪合計排在最後，有上限就一起寫；關掉上限只寫金額；不到一分錢不寫成 0（ADR-NNNN）', () => {
+    const chips = (progress: ProgressMap) => {
+      const { container, unmount } = render(<AgentActivityStrip progress={progress} />);
+      const texts = Array.from(container.querySelectorAll('span')).map(chip => chip.textContent);
+      unmount();
+      return texts;
+    };
+    expect(chips({
+      turn_spend: { kind: 'turn_spend', cost: 0.42, cap: 5, estimated: false },
+      review_usage: { kind: 'review_usage', cost: 0.0012 },
+      token_usage: { kind: 'token_usage', total: 1200, cost: 0.0036 },
+    })).toEqual(['本回合 1,200 tok · $0.0036', '審查員 $0.0012', '本輪合計 $0.42／$5.00']);
+    expect(chips({ turn_spend: { kind: 'turn_spend', cost: 1.5, cap: null } })).toEqual(['本輪合計 $1.50']);
+    expect(chips({ turn_spend: { kind: 'turn_spend', cost: 0.0000184, cap: 0.00001 } })).toEqual(['本輪合計 $0.000018／$0.00001']);
+  });
+
   it.each([
     ['running', '正在整理較早的對話…'],
     ['done', '已整理較早的對話'],

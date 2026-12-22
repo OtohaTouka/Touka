@@ -11,7 +11,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from pydantic import ValidationError
+
 from src.config import get_config_dir, is_bootstrap_enabled
+from src.models.autonomy import TurnCapConfig
 from src.models.identity import AgentIdentity
 from src.services.resource_manager import resource_manager
 from src.utils.time_utils import get_current_taipei_iso
@@ -286,6 +289,18 @@ class AutonomyService:
         """
         limit = self._cap_limit()
         return limit is not None and self.get_total_cost_usd(identity) + worst_usd > limit
+
+    def turn_cap_usd(self) -> float | None:
+        """一輪花費上限（USD，ADR-NNNN）；關掉回 None.
+
+        沒有這段（舊設定）、設定檔讀不到或值不合法都用預設（開、US$5）：讀不到時不設 0，不然連純文字
+        聊天都送不出。
+        """
+        try:
+            cap = TurnCapConfig.model_validate(self.config.get("turn_cap") or {})
+        except ValidationError:
+            cap = TurnCapConfig()
+        return cap.max_cost_usd if cap.enabled else None
 
     def consume_quota(
         self,

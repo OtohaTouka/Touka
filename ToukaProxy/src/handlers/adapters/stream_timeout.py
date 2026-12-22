@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 
 FIRST_EVENT_TIMEOUT_S = 120.0
 IDLE_TIMEOUT_S = 60.0  # 推測值：長思考期間的 ping 間隔未實測（實測 L3）
-ROUND_TIMEOUT_S = 600.0  # ＝anthropic SDK 的非串流上限；整輪逾時不重試（U5a）
+ROUND_TIMEOUT_S = 1800.0  # 一次模型回應最長多久（ADR-NNNN）；整輪逾時不重試（U5a）
 _PHASE_LABELS = {"first_event": "等不到第一個回應", "idle": "閒置太久", "round": "整輪超過上限"}
 
 

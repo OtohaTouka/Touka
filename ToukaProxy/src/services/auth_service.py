@@ -28,6 +28,7 @@ from src.core.security import AuthSecretManager
 from src.models.user import RefreshSession, User
 from src.services.resource_manager import resource_manager
 from src.services.running_commands import running_commands
+from src.services.stream_buffer_service import stream_buffer_service
 from src.utils import step_up_policy
 from src.utils.time_utils import get_current_epoch
 from src.utils.user_access import access_snapshot, lost_access
@@ -500,6 +501,7 @@ class AuthService:
             lost = lost_access(access, access_snapshot(users))
         if lost:
             running_commands.stop_soon(lost)
+            stream_buffer_service.end_turns_soon(lost)  # 他開的輪也停，做過的事照存（ADR-NNNN）
         return result
 
     def hash_password(self, password: str) -> str:

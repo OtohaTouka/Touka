@@ -70,9 +70,9 @@ export interface ToolStep {
   finishedAt?: number;
   durationMs?: number;
   blocked?: boolean;
-  /** Touka 重開時這一步正在跑（ADR-0364）：可能做了，也可能沒做；只有後端合併時會標。 */
+  /** 這一輪停下時（Touka 重開 ADR-0364、系統結束 ADR-NNNN）這一步正在跑：可能做了，也可能沒做。 */
   resultUnknown?: boolean;
-  /** Touka 重開時這一步還在等核准（ADR-0364）：核准卡隨重開結束、沒有執行；只有後端合併時會標。 */
+  /** 這一輪停下時這一步還在等核准（同上）：核准卡隨著結束、沒有執行。 */
   notRun?: boolean;
   approval?: ToolStepApproval;
   interaction?: ToolStepInteraction;
@@ -88,7 +88,7 @@ export interface ContextBreakdown {
 
 // 結構化進度（touka_progress）：Agent 複數行動的可觀察狀態，依 kind 收斂。
 export interface AgentProgress {
-  kind: string;            // react_slots | repair | group | creation_stage | tool_retry | token_usage | review_usage | compaction | generation_failure
+  kind: string;            // react_slots | repair | group | creation_stage | tool_retry | token_usage | review_usage | turn_spend | compaction | generation_failure
   current?: number;
   total?: number;
   attempt?: number;
@@ -100,6 +100,8 @@ export interface AgentProgress {
   tool?: string;
   target_kind?: string;
   cost?: number;
+  cap?: number | null;             // turn_spend：這一輪的上限（美元）；關掉是 null
+  estimated?: boolean;             // turn_spend：有任何一筆的價格是估的
   usage_pct?: number;              // ADR-0092 Phase B：context window 占用百分比
   context_breakdown?: ContextBreakdown; // 分類別 token 分解（Claude 路徑提供）
   error_type?: string;             // generation_failure：失敗類型
@@ -140,6 +142,10 @@ export interface MessageNode {
   generationFailed?: boolean;
   /** ADR-0364：這一輪被 Touka 重開打斷，重開時由後端合併回來（同時有 generationFailed）；畫面在那則上方標示、可以按「繼續」（InterruptedTurnNotice，ADR-0367）。 */
   interrupted?: boolean;
+  /** ADR-NNNN：系統結束這一輪的原因（interruptedTurn.ts 的 SYSTEM_ENDS，同時有 interrupted）；Touka 重開打斷的沒有。 */
+  endedBy?: string;
+  /** 後端存的步驟太多時，沒記下的步數。 */
+  stepsDropped?: number;
   /** ADR-0318：使用者停止了這一輪；畫面不變，組歷史時加記號（後端原樣收存）。 */
   generationStopped?: boolean;
   /** ADR-0322：SNS 回覆送不出去（後端寫入）；畫面標「沒有送到」，組歷史時加記號。 */

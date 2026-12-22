@@ -54,6 +54,19 @@ def normalized_usage(
     return usage, uncached_input + cache_read + cache_write, output
 
 
+def sent_request(state: Any) -> dict[str, Any]:
+    """實際送出的內容（Claude／Responses 在 kwargs，相容 Chat／Gemini 在 payload）。"""
+    return {"kwargs": getattr(state, "kwargs", None), "payload": getattr(state, "payload", None)}
+
+
+def estimate_unreported(state: Any, output_text: str) -> dict[str, int]:
+    """廠商完全沒回報用量：照送出的內容與回覆文字估四欄；只給這一輪的帳，不寫用量檔。"""
+    return estimate_partial_usage(
+        request=sent_request(state), output_text=output_text,
+        reported_input=None, reported_output=None,
+    ).usage
+
+
 @dataclass(frozen=True)
 class PartialUsage:
     """一輪沒完成（取消、逾時、半截串流）時要記的用量；``estimated``＝有欄位是估的。"""
