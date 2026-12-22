@@ -11,6 +11,9 @@
   不清；兩邊都記同一個位置，順序保持一致。
 - 廠商說太長時（``context_too_long``）把最近一步以外可以清的全部清掉，只再送一次；
   下一次廠商回報用量後才能再來一次。
+
+清完還太滿或說太長而沒得清，就換成摘要（``compactor``，ADR-NNNN）；連續沒效兩次就不再整理，
+整理過而還是太滿就停下這一輪（``stuck``）。
 """
 
 from __future__ import annotations
@@ -36,6 +39,8 @@ CLEARED_RESULT_NOTE = (
     "need them.]"
 )
 _NOTE_TOKENS = estimate_tokens(CLEARED_RESULT_NOTE)
+COMPACT_AT_SHARE = CLEAR_AT_SHARE  # 清完還超過同一條線才整理（ADR-NNNN）
+MAX_INEFFECTIVE_COMPACTIONS = 2  # 同一輪連續這麼多次沒效就不再整理
 
 
 def result_clearable(name: str, text: str) -> bool:
@@ -54,6 +59,10 @@ class ContextRoom:
     _delta: int = 0  # 之後新接的估計量；清掉的文字扣回，圖不扣
     _last_step: int = 0  # 最近一步有幾個結果
     resent: bool = False  # 「太長」之後已清過、再送了一次
+    ineffective: int = 0  # 連續沒效的整理次數（ADR-NNNN）
+    compactions: int = 0  # 這一輪成功換進去幾次
+    _before: int | None = None  # 剛整理過：整理前的沒效次數，下一次回報以回報為準
+    _reported: bool = False  # 這一輪廠商回報過用量（沒回報的只能靠估計判斷整理有沒有效）
 
     @property
     def guess(self) -> int:
@@ -64,7 +73,45 @@ class ContextRoom:
         """廠商回報了這一次的用量；沒回報（0）時估計照舊累加."""
         if total_input <= 0:
             return
-        self._base, self._delta, self.resent = total_input + output, 0, False
+        self._base, self._delta, self.resent, self._reported = total_input + output, 0, False, True
+        if self._before is not None:  # 整理後廠商回報仍超過門檻＝沒效（ADR-NNNN）
+            over = self._base > self.window * COMPACT_AT_SHARE
+            self.ineffective = self._before + 1 if over else 0
+            self._before = None
+
+    def needs_compaction(self) -> bool:
+        """清完還超過門檻、而且還可以整理."""
+        return self.may_compact() and self._over()
+
+    def may_compact(self) -> bool:
+        """這一輪還沒連續沒效到上限."""
+        return self.ineffective < MAX_INEFFECTIVE_COMPACTIONS
+
+    def stuck(self) -> bool:
+        """整理過、連續沒效到上限，而且還超過門檻：這一輪不再送（ADR-NNNN）."""
+        return self.compactions > 0 and not self.may_compact() and self._over()
+
+    def _over(self) -> bool:
+        return self.guess > self.window * COMPACT_AT_SHARE
+
+    def compacted(self, *, dropped_results: int, freed: int) -> None:
+        """換進去了：估計扣掉省下的，被換掉的結果不再清；等下一次回報確認有沒有效."""
+        self._delta -= freed
+        self._cleared = max(self._cleared, dropped_results)
+        self.compactions += 1
+        self._before = self.ineffective
+        if not self._reported:  # 不回報用量的廠商：估計仍超過門檻就算沒效
+            self.ineffective += self._over()
+
+    def compaction_failed(self) -> None:
+        """摘要失敗或沒東西可整理."""
+        self.ineffective += 1
+
+    def too_long_after_compaction(self) -> None:
+        """剛整理過、廠商仍說太長."""
+        if self._before is not None:
+            self.ineffective = self._before + 1
+            self._before = None
 
     def add_step(self, results: Sequence[ToolResult]) -> None:
         """這一步接進請求的結果（文字與圖都算進估計）."""

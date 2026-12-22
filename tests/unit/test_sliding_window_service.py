@@ -244,7 +244,7 @@ async def test_check_and_trim_above_limit_writes_legacy_then_updates_session(
     with (
         patch.object(svc, "load_config", return_value=cfg),
         patch("src.services.sliding_window_service.session_service") as mock_ss,
-        patch("src.services.sliding_window_service.get_context_window", return_value=10),
+        patch("src.services.sliding_window_service.get_home_window", return_value=10),
     ):
         mock_ss.read_persistence_snapshot = AsyncMock(
             return_value=SessionSnapshot(session, "before")
@@ -284,7 +284,7 @@ async def test_check_and_trim_legacy_fail_aborts(archive: MagicMock):
     with (
         patch.object(svc, "load_config", return_value=cfg),
         patch("src.services.sliding_window_service.session_service") as mock_ss,
-        patch("src.services.sliding_window_service.get_context_window", return_value=10),
+        patch("src.services.sliding_window_service.get_home_window", return_value=10),
     ):
         mock_ss.read_persistence_snapshot = AsyncMock(
             return_value=SessionSnapshot(session, "before")
@@ -320,7 +320,7 @@ async def test_check_and_trim_session_fail_safe(archive: MagicMock):
     with (
         patch.object(svc, "load_config", return_value=cfg),
         patch("src.services.sliding_window_service.session_service") as mock_ss,
-        patch("src.services.sliding_window_service.get_context_window", return_value=10),
+        patch("src.services.sliding_window_service.get_home_window", return_value=10),
     ):
         mock_ss.read_persistence_snapshot = AsyncMock(
             return_value=SessionSnapshot(session, "before")
@@ -459,7 +459,7 @@ async def test_check_and_trim_summarizes_into_a_prelude_segment():
     with (
         patch.object(svc, "load_config", return_value=cfg),
         patch("src.services.sliding_window_service.session_service") as mock_ss,
-        patch("src.services.sliding_window_service.get_context_window", return_value=10),
+        patch("src.services.sliding_window_service.get_home_window", return_value=10),
         patch(
             "src.services.sliding_window_service.summarize_dialogue",
             new=AsyncMock(return_value="摘要要點"),
@@ -502,7 +502,7 @@ async def test_check_and_trim_no_summary_when_budget_zero():
     with (
         patch.object(svc, "load_config", return_value=cfg),
         patch("src.services.sliding_window_service.session_service") as mock_ss,
-        patch("src.services.sliding_window_service.get_context_window", return_value=10),
+        patch("src.services.sliding_window_service.get_home_window", return_value=10),
         patch(
             "src.services.sliding_window_service.summarize_dialogue",
             new=AsyncMock(return_value="不該被用"),
@@ -747,7 +747,7 @@ async def test_trim_archives_into_legacy_store_before_cutting(
     with (
         patch.object(svc, "load_config", return_value=cfg),
         patch("src.services.sliding_window_service.session_service") as mock_ss,
-        patch("src.services.sliding_window_service.get_context_window", return_value=10),
+        patch("src.services.sliding_window_service.get_home_window", return_value=10),
         patch("src.services.sliding_window_service.summarize_dialogue",
               new=AsyncMock(return_value="s")) as mock_sum,
     ):
@@ -792,7 +792,7 @@ async def _trim(svc: SlidingWindowService, session: dict, *results) -> list[bool
     with (
         patch.object(svc, "load_config", return_value=cfg),
         patch("src.services.sliding_window_service.session_service") as mock_ss,
-        patch("src.services.sliding_window_service.get_context_window", return_value=10),
+        patch("src.services.sliding_window_service.get_home_window", return_value=10),
     ):
         mock_ss.read_persistence_snapshot = AsyncMock(
             return_value=SessionSnapshot(session, "before")
@@ -877,7 +877,7 @@ async def test_the_local_estimate_counts_the_tool_records(monkeypatch, total):
 
     monkeypatch.setattr(svc, "_current_total_tokens", current_total)
     monkeypatch.setattr(svc, "compute_split_by_tokens", split)
-    monkeypatch.setattr(sliding, "get_context_window", lambda _m: 1000)
+    monkeypatch.setattr(sliding, "get_home_window", lambda _m: 1000)
     linear = _linear_with_steps()
     with (
         patch.object(svc, "load_config", return_value=SlidingWindowConfig(enabled=True)),
@@ -892,3 +892,31 @@ async def test_the_local_estimate_counts_the_tool_records(monkeypatch, total):
         messages, sent = seen["split"]
         assert [m["content"] for m in messages] == [m["content"] for m in linear]
         assert sent[1]["content"].startswith(TOOL_RECORD_HEADER)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("model", "trims"), [("claude-opus-4-8", True),
+                                              ("gemini-2.5-pro", False)])
+async def test_home_trim_uses_home_window_for_claude_1m(monkeypatch, model, trims):
+    """Claude 1M 型號的家對話照 200K 剪（ADR-NNNN）：185K 時剪，同樣的量換成 Gemini 不剪."""
+    svc = SlidingWindowService()
+    windows: list[int] = []
+
+    def split(messages, _model, window, config, current_total=None, sent=None):
+        windows.append(window)
+        return ([], list(messages))
+
+    monkeypatch.setattr(svc, "_current_total_tokens", lambda _linear, _model: 185_000)
+    monkeypatch.setattr(svc, "_resolve_model", staticmethod(lambda _linear: model))
+    monkeypatch.setattr(svc, "_check_model_cooldown", lambda _sid, _model: False)
+    monkeypatch.setattr(svc, "compute_split_by_tokens", split)
+    with (
+        patch.object(svc, "load_config", return_value=SlidingWindowConfig(enabled=True)),
+        patch("src.services.sliding_window_service.session_service") as mock_ss,
+        patch("src.utils.config_utils.read_config_json", return_value=None),
+    ):
+        mock_ss.read_persistence_snapshot = AsyncMock(
+            return_value=SessionSnapshot(_make_session(_linear_with_steps()), "before")
+        )
+        await svc.check_and_trim(DEBUG_IDENTITY, f"sess-home-{model}")
+    assert windows == ([200_000] if trims else [])

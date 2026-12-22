@@ -51,6 +51,12 @@ NOTICE_GRANT_REVOKED = "review_grant_revoked"
 # 一輪裡清掉較早的工具結果以騰出空間（ADR-0366）；參數 cleared＝個數；整回合的提示
 NOTICE_CONTEXT_TRIMMED = "context_trimmed"
 CONTEXT_TRIMMED_TEXT = "🧹 已清掉較早的工具結果以騰出空間。"
+# 一輪裡把較早的內容換成摘要（ADR-NNNN）；參數 before_k、after_k＝前後的千 token；畫成分隔線
+NOTICE_CONTEXT_COMPACTED = "context_compacted"
+CONTEXT_COMPACTED_TEXT = "🧹 較早的內容已整理。"
+# 這一輪整理過、廠商仍說太長：失敗前送出
+NOTICE_CONTEXT_STUCK = "context_compaction_stuck"
+CONTEXT_STUCK_TEXT = "⚠️ 整理過較早的內容仍然放不下，這一輪先停在這裡。"
 NOTICE_KINDS = (
     NOTICE_TOOL_FINISHED,
     NOTICE_TOOL_FAILED,
@@ -71,6 +77,8 @@ NOTICE_KINDS = (
     NOTICE_GRANT_CREATED,
     NOTICE_GRANT_REVOKED,
     NOTICE_CONTEXT_TRIMMED,
+    NOTICE_CONTEXT_COMPACTED,
+    NOTICE_CONTEXT_STUCK,
 )
 # 只講單一工具的小提示（帶 ``call_id``）：畫面上那個工具已經有一列時不重複列出；其他種類是整回合的
 # 警告，醒目顯示。和前端 ``turnNotices.ts`` 同名常數一字不差（測試比對）。

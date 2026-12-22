@@ -115,6 +115,16 @@ describe('turn_notice passes the SSE event whitelist', () => {
 describe('splitNotices (chat-readability A2)', () => {
   const kinds = (list: { kind: string }[]) => list.map(n => n.kind);
 
+  it('puts condensed-content notices in dividers, the stuck one stays a warning (ADR-NNNN)', () => {
+    const notices = [
+      { kind: 'context_compacted' as const, params: { before_k: 9, after_k: 3 } },
+      { kind: 'context_compaction_stuck' as const, params: {} },
+    ];
+    const { dividers, warnings } = splitNotices(notices, new Set());
+    expect(kinds(dividers)).toEqual(['context_compacted']);
+    expect(kinds(warnings)).toEqual(['context_compaction_stuck']);
+  });
+
   it('hides a per-tool notice only when a step with the same call id is shown', () => {
     const notices = [
       { kind: 'tool_finished' as const, params: { tool: 'read', time: '10:00', call_id: 'c1' } },

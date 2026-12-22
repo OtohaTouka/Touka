@@ -6,6 +6,7 @@
 - 影響範圍：`services/models/model_rules.py`（新）、刪 `handlers/adapters/claude_model_rules.py`、`adapters/openai_to_claude.py`、`claude_adapter`、`gemini_adapter`、`services/completion.py`、`main.py`、`config.py`（`ANTHROPIC_API_BASE_URL`、SDK 環境變數清除）、`dispatchers/factory.py`、`providers/pricing.py`（新型號價格）、`services/models/fetcher.py`、`routers/models.py`（Claude 健康檢查）、另外 6 個檔共 8 處 httpx client 補明寫 `follow_redirects=False`（httpx 預設就不跟隨，行為不變）、`scripts/run_tool_eval_episode.py`、`tests/smoke/manual/live_chat_probe.py`、`ToukaProxy/pyproject.toml`／`uv.lock`、`SECURITY.md`、對應測試與文件；golden 零差異
 - 取代 [ADR-0241](0241-model-layer-stage-0.md) 決策 3（Claude 思考與強制工具暫行規則併入每模型規則表）
 - 修訂 [ADR-0242](0242-model-layer-stage-1a.md) 的 KF 表：KF-5、KF-7b、KF-10 與新對話第 2 輪沒有斷點，改為已修
+- 2026-12-22 由 [ADR-NNNN](NNNN-in-turn-compaction.md) 修訂：規則表多 `binds_thinking`（Claude 5.5 三型號、Fable／Mythos 5.1、5.2）：一輪內換掉較早的歷史後拿掉保留步驟的思考區塊。
 - 2026-10-13：Mythos Preview 的中途 system 已核對，規則表改 False（由 [ADR-0249](0249-model-layer-stage-4a-4b.md) 修訂）
 - 2026-12-10 由 [ADR-0254](0254-iso-c1-small-fixes-and-execution-gaps.md) 修訂：沒給上限時的預設輸出上限改照官方模型頁（4.6 以後與官方表上的 5.x 是 128,000、4.5 是 64,000，其他照舊）
 - 2026-10-16 由 [ADR-0271](0271-claude-5-5-thinking-by-purpose.md) 修訂（r55）：5.5 拆成 Opus／Sonnet／Haiku 三列（`effort_levels`、`thinking_off_mode`），5.6 以後照舊；default_on 的 8,192 下限在思考真的關掉（Haiku／Sonnet 5.5）時免除；原生入口改照實際值補下限、只轉送 `output_config.effort`、`disabled` 依型號改寫；OpenAI 入口的 `request.thinking` 仍不理會（剩餘風險那條不變），`stop` 改以 `stop_sequences` 送出；P24 的 Haiku 5.5 改兩檔計價、Sonnet 5.5 另列（快取命中 0.10）

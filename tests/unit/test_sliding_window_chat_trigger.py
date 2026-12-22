@@ -142,7 +142,7 @@ async def home_trim(sessions_db: Any, monkeypatch: pytest.MonkeyPatch) -> dict[s
         service, "load_config", lambda: SlidingWindowConfig(enabled=True, summary_budget_pct=5)
     )
     monkeypatch.setattr(service, "_current_total_tokens", lambda *_a: 100)
-    monkeypatch.setattr(sliding, "get_context_window", lambda _m: 100)
+    monkeypatch.setattr(sliding, "get_home_window", lambda _m: 100)
     summarize = AsyncMock(return_value="summary")
     monkeypatch.setattr(sliding, "summarize_dialogue", summarize)
     monkeypatch.setattr(dispatcher_mod, "sliding_window_service", service)

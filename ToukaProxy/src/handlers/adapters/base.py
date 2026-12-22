@@ -12,6 +12,8 @@
 from __future__ import annotations
 
 import copy
+import json
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, Protocol
 
@@ -105,10 +107,28 @@ class ResultSlots:
 
     _puts: list[Callable[[str], None] | None] = field(default_factory=list)
     _cleared: int = 0
+    # 一輪內整理（ADR-NNNN）：每一步開頭的訊息位置、在那之前的結果數與圖數；換進去的摘要在哪
+    steps: list[tuple[int, int, int]] = field(default_factory=list)
+    images: int = 0
+    summary_at: int | None = None
 
     def add(self, put: Callable[[str], None], result: ToolResult) -> None:
         """記下一個結果怎麼換成一句話；不能清的記 None."""
         self._puts.append(put if result_clearable(result.name, result.text) else None)
+        self.images += len(result.images)
+
+    @property
+    def count(self) -> int:
+        """登記了幾個結果."""
+        return len(self._puts)
+
+    def mark_step(self, position: int) -> None:
+        """模型這一步的訊息要寫在 ``position``（之後接這一步的工具結果）."""
+        self.steps.append((position, self.count, self.images))
+
+    def skip_to(self, count: int) -> None:
+        """前 ``count`` 個結果已經不在請求裡：之後不再清，也不算清掉."""
+        self._cleared = max(self._cleared, count)
 
     def clear(self, keep_last: int) -> int:
         """最新的 ``keep_last`` 個以外、還沒清的可清結果換成一句話；回清了幾個."""
@@ -118,6 +138,146 @@ class ResultSlots:
             put(CLEARED_RESULT_NOTE)
         self._cleared = max(self._cleared, end)
         return len(puts)
+
+
+_TEXT_PARTS = frozenset({"text", "input_text", "output_text"})
+_FILE_PARTS = frozenset({"image", "document", "image_url", "input_image", "input_file", "file"})
+_DROPPED_THINKING = frozenset({"thinking", "redacted_thinking"})
+
+
+@dataclass(frozen=True)
+class HistoryItem:
+    """請求裡的一則攤平成文字（ADR-NNNN）：圖與文件只記張數，思考不收，中途的 system 算 user."""
+
+    role: Literal["user", "assistant", "tool", "summary"]
+    text: str
+    tool: str | None = None
+    args: Mapping[str, Any] | None = None
+    attachments: int = 0
+
+
+@dataclass
+class HistoryCut:
+    """要換掉的那一段（由舊到新）；建立時不改請求，``replace`` 才改（只呼叫一次）."""
+
+    items: list[HistoryItem]
+    dropped_results: int
+    dropped_images: int
+    _apply: Callable[[str], None]
+
+    def replace(self, text: str) -> None:
+        """那一段換成一則 user 訊息 ``text``."""
+        self._apply(text)
+
+
+def field_of(obj: Any, key: str) -> Any:
+    """取 dict 的鍵或物件的屬性（SDK 物件與 dict 都讀得到）."""
+    return obj.get(key) if isinstance(obj, Mapping) else getattr(obj, key, None)
+
+
+def _args(raw: Any) -> Mapping[str, Any] | None:
+    if isinstance(raw, Mapping):
+        return raw
+    if not isinstance(raw, str):
+        return None
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        parsed = None
+    return parsed if isinstance(parsed, dict) else {"arguments": raw}
+
+
+def parts_text(content: Any) -> tuple[str, int]:
+    """字串或區塊清單 → (文字, 圖與文件張數)."""
+    if isinstance(content, str):
+        return content, 0
+    texts, files = [], 0
+    for part in content if isinstance(content, list) else ():
+        kind = field_of(part, "type")
+        if kind in _TEXT_PARTS and isinstance(field_of(part, "text"), str):
+            texts.append(field_of(part, "text"))
+        files += kind in _FILE_PARTS
+    return "\n".join(texts), files
+
+
+def _call(name: Any, args: Any) -> HistoryItem:
+    return HistoryItem("assistant", "", name if isinstance(name, str) else None, _args(args))
+
+
+def message_items(message: Any) -> list[HistoryItem]:
+    """Claude、相容 Chat、Responses 的一則訊息（或 input item）攤平（三家的區塊名稱不衝突）."""
+    kind = field_of(message, "type")
+    if kind == "function_call":
+        return [_call(field_of(message, "name"), field_of(message, "arguments"))]
+    if kind == "function_call_output":
+        text, files = parts_text(field_of(message, "output"))
+        return [HistoryItem("tool", text, attachments=files)]
+    role = {"assistant": "assistant", "tool": "tool"}.get(field_of(message, "role"), "user")
+    content = field_of(message, "content")
+    calls: list[HistoryItem] = []
+    for block in content if isinstance(content, list) else ():
+        if field_of(block, "type") == "tool_use":
+            calls.append(_call(field_of(block, "name"), field_of(block, "input")))
+        elif field_of(block, "type") == "tool_result":
+            text, files = parts_text(field_of(block, "content"))
+            calls.append(HistoryItem("tool", text, attachments=files))
+    for call in field_of(message, "tool_calls") or ():
+        function = field_of(call, "function")
+        calls.append(_call(field_of(function, "name"), field_of(function, "arguments")))
+    text, files = parts_text(content)
+    head = [HistoryItem(role, text, attachments=files)] if text or files else []
+    return head + calls
+
+
+def user_text_message(text: str) -> dict[str, Any]:
+    """Claude、相容 Chat、Responses 共用的一則 user 文字訊息."""
+    return {"role": "user", "content": text}
+
+
+def drop_thinking(messages: list[Any], start: int) -> None:
+    """``start`` 之後的 assistant 訊息拿掉思考區塊（文字與工具呼叫留著；ADR-NNNN）."""
+    for message in messages[start:]:
+        content = field_of(message, "content")
+        if field_of(message, "role") == "assistant" and isinstance(content, list):
+            message["content"] = [
+                b for b in content if field_of(b, "type") not in _DROPPED_THINKING]
+
+
+def cut_history(
+    messages: list[Any], results: ResultSlots, keep_steps: int, *, head: int,
+    normalize: Callable[[Any], list[HistoryItem]], user_message: Callable[[str], Any],
+    after_replace: Callable[[list[Any], int], None] | None = None,
+) -> HistoryCut | None:
+    """從哪裡切（ADR-NNNN）；切點不大於 ``head``（系統提示之後）回 None.
+
+    超過 ``keep_steps`` 步切在倒數第 ``keep_steps`` 步的開頭，不超過切在第一步的開頭，一步都沒有
+    整段換掉。
+    """
+    steps = results.steps
+    end = (len(messages), results.count, results.images)
+    if len(steps) > keep_steps:
+        cut, dropped, images = steps[len(steps) - keep_steps] if keep_steps > 0 else end
+    else:
+        cut, dropped, images = steps[0] if steps else end
+    if cut <= head:
+        return None
+    items: list[HistoryItem] = []
+    for index in range(head, cut):
+        flat = normalize(messages[index])
+        if index == results.summary_at:
+            flat = [HistoryItem("summary", "\n".join(item.text for item in flat))]
+        items += flat
+
+    def apply(text: str) -> None:
+        messages[head:cut] = [user_message(text)]
+        shift = cut - head - 1
+        results.steps = [(at - shift, r, i) for at, r, i in results.steps if at >= cut]
+        results.summary_at = head
+        results.skip_to(dropped)
+        if after_replace is not None:
+            after_replace(messages, head + 1)
+
+    return HistoryCut(items, dropped, images, apply)
 
 
 @dataclass
@@ -239,6 +399,10 @@ class ProviderAdapter(Protocol):
 
         回清了幾個；存檔與畫面不動（ADR-0366）。
         """
+        ...
+
+    def replace_history(self, state: Any, keep_steps: int) -> HistoryCut | None:
+        """這一輪的請求裡，最近 keep_steps 步以前（系統提示除外）換成一則 user 訊息（ADR-NNNN）."""
         ...
 
     def build_denied_turn(self, state: Any, turn: Turn, reason: str) -> None:

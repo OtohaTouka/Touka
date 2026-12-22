@@ -55,10 +55,13 @@ from .base import (
     RoundError,
     ToolCall,
     Turn,
+    cut_history,
     hold_tool_setting,
     interjection_text,
+    message_items,
     round_has_tools,
     text_setter,
+    user_text_message,
 )
 from .stream_timeout import RoundClock, liveness_event_hooks
 from .usage import estimate_partial_usage, normalized_usage, split_included_cache, usage_count
@@ -68,7 +71,7 @@ if TYPE_CHECKING:
 
     from src.models.interjection import Interjection
 
-    from .base import StopReason, ToolResult
+    from .base import HistoryCut, StopReason, ToolResult
     from .usage import PartialUsage
 
 logger = logging.getLogger(__name__)
@@ -270,6 +273,7 @@ class ResponsesAdapter:
 
     def append_assistant_turn(self, state: _State, turn: Turn) -> None:
         """模型回的 output items 原樣接回 input（加密 reasoning、function_call 都不改）。"""
+        state.results.mark_step(len(state.kwargs["input"]))
         state.kwargs["input"].extend(turn.raw_assistant)
 
     async def append_tool_results(
@@ -296,6 +300,11 @@ class ResponsesAdapter:
     def clear_old_tool_results(self, state: _State, keep_last: int) -> int:
         """較早的 function_call_output 換成一句話（帶圖的只換文字那一格，圖由 SentImages 管）。"""
         return state.results.clear(keep_last)
+
+    def replace_history(self, state: _State, keep_steps: int) -> HistoryCut | None:
+        """系統提示在 kwargs["instructions"]，input 從頭都可以換（ADR-NNNN）。"""
+        return cut_history(state.kwargs["input"], state.results, keep_steps, head=0,
+                           normalize=message_items, user_message=user_text_message)
 
     def build_denied_turn(self, state: _State, turn: Turn, reason: str) -> None:
         """耗盡輪：output items＋拒絕的 function_call_output＋WRAP_UP_NOTE。"""

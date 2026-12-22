@@ -13,6 +13,7 @@ import {
   Coins,
   Loader2,
   ShieldCheck,
+  Layers,
 } from 'lucide-react';
 
 interface AgentActivityStripProps {
@@ -35,6 +36,8 @@ function kindIcon(kind: string) {
       return <Coins size={12} />;
     case 'review_usage':
       return <ShieldCheck size={12} />;
+    case 'compaction':
+      return <Layers size={12} />;
     default:
       return <Loader2 size={12} className="animate-spin" />;
   }

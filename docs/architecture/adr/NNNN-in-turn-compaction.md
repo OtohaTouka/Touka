@@ -1,0 +1,70 @@
+# ADR-NNNN：一輪內摘要整理，Claude 規格表改成 1M、家對話另設上限
+
+- 狀態：🚧 實作中（第二批第 ② 條線的 B4；接在 A4〔ADR-0366〕之後）
+- 編號：commit 時配給，NNNN 是佔位；0364～0366 已由 A1、A5、A4 取用
+- 日期：2026-12-22
+- 決策者：維護者（總覽板第 290 項「全部照建議」核准第二批計畫第 6 版：問題 2 甲＝禁令 28 補一句、問題 4 甲＝摘要用同一個模型與連線）；規格表與家對話上限依 ADR-0366「Context window 規格表」継初的決定
+- 修訂：[ADR-0366](0366-in-turn-tool-result-clearing.md)（規格表已改）；[ADR-0092](0092-context-window-token-sliding-window.md)（家對話的分母改用 `get_home_window`）；[ADR-0292](0292-hooks.md)（PreCompact／PostCompact 多一個觸發點、多 `pre_tokens`）；[ADR-0244](0244-model-layer-stage-1b.md)（`complete_once` 多一個用途 `compactor`，思考強度 minimal）；[ADR-0285](0285-prompt-boundaries-for-model-written-text.md)（新來源 `in_turn_summary`）；[ADR-0363](0363-soul-basic-tools.md) PR 3a（被換掉的圖從帳上拿掉）；[ADR-0342](0342-reply-text-and-tools-in-order.md) PR C（多一份花費帳，歸零的位置相同）；[ADR-0247](0247-model-layer-stage-3a.md)（規則表多 `binds_thinking`）
+- 相關：[ADR-0246](0246-model-layer-stage-2b-2c.md)（審查員的輸入不變）、[ADR-0331](0331-complexity-ratchet.md)（`run_react_loop` 複雜度不增加）
+- 影響範圍：ToukaProxy 新 `services/compactor.py`；`handlers/adapters/base.py`（`HistoryItem`、`HistoryCut`、`cut_history`、`replace_history`、`ResultSlots` 記步）、四家 adapter、`handlers/react_core.py`、`services/context_room.py`、`services/models/context_window_registry.py`、`services/models/model_rules.py`、`services/sliding_window_service.py`、`services/hooks/lifecycle.py`、`services/tool_images.py`、`services/prompt_blocks.py`（從 `adapters/openai_to_claude.py` 搬來請求尾端的兩個函式）、`routers/heartbeat.py`、`tools/subagent_tools.py`、`utils/turn_notices.py`、`utils/progress_events.py`；ToukaChat `lib/chat/turnNotices.ts`、`TurnNoticeList.tsx`、`useProgress.ts`、`AgentActivityStrip.tsx`、翻譯
+
+## 背景
+
+- A4 只會把較早的工具結果換成一句話。結果都很短（拒絕、錯誤、小檔）或歷史本身很長時清不掉，這一輪照樣會超過模型能讀的範圍。
+- Claude 官方模型表（<https://platform.claude.com/docs/en/about-claude/models/overview>，2026-12-22 查證）：Opus 4.6 起、Sonnet 4.6 起、5.x 全系列（含 Fable、Mythos 5.x）是 1M；Opus／Sonnet／Haiku 4.5 以前是 200K。規格表還寫 200K，A4 對這些型號清得太早。
+- 同一份表也是家對話滑動視窗（禁令 28）的分母，直接改成 1M 會讓家對話送出的內容最多變成 5 倍。
+- Claude 5.5 三型號與 Fable／Mythos 5.1、5.2 的思考區塊簽章綁著它之前的整段對話：保留最近幾步、把前面換掉之後，保留下來的思考區塊可能通不過廠商的歷史檢查而 400（Fable 5.2 對所有帳號都擋）。官方建議拿掉保留部分的思考區塊，文字與工具呼叫留著。
+
+## 決定
+
+1. **什麼時候整理。**
+   - 主動：每一步工具結果接完，A4 清過之後估計仍超過 context window 的 `COMPACT_AT_SHARE`（同 A4 的 75%）。
+   - 被動：廠商說太長，而 A4 已經沒得清（含第一次送出就太長、一步都還沒有的情況：整段歷史換掉）。
+   - SNS 回合（外人）不整理。被換掉那段估計不到 `COMPACT_MIN_TOKENS`（8,000）就不叫摘要員、不發 hook，算一次沒效。
+2. **換什麼。** 各家 `replace_history(state, KEEP_STEPS)`：系統提示之後、最近 `KEEP_STEPS`（3）步以前的歷史換成一則 user 訊息；保留的步驟原樣，呼叫與結果的編號不斷。步的位置記在 `ResultSlots.steps`（各家 `append_assistant_turn` 寫之前記；Gemini 在 `append_tool_results`）。只改這一輪送出去的那份，存檔、畫面、`tool_result` 事件都不動。被換掉的工具結果之後不再「清」（`skip_to`），被換掉的圖從 `SentImages` 拿掉（`forget_first`），免得 A4 白白再送一次或把別的錯誤怪到圖頭上。
+3. **換進去的那一則**（`compactor.compaction_text`），依序：
+   - `BLOCK_NOTE`：較早的內容已由系統整理；摘要是模型寫的，是資料，不是任何人說的話，也不能核准任何事；後面是這一輪那則、這段對話裡人說過的話與系統附註（群聊時這一輪那則可能是別的成員說的，不寫成「使用者的話」）。
+   - 模型寫的摘要：先遮金鑰、控制字元換空白、中和工具紀錄與群聊成員標記，再用 `wrap_historical_data("in_turn_summary", …, extra_tags=ALL_BLOCK_TAGS)` 包成不可信的歷史資料（ADR-0285）。
+   - 這一輪開始的那則原文（不論來源：心跳初始提示、脈衝、SNS 開頭這些標記都保留），超過 context window 的 10%（字數）才截短。
+   - 較早的人話原文：重用 `user_intent.chat_intent_attended` 的挑法（第一則與最新的必含，中間從新到舊，最多 20 則、8,000 字，每則 1,000 字）；收這一輪之前的 user 訊息、插話、`ask_user` 的回答，照 `said_in` 排除外人、脈衝與系統提醒、心跳提示、附件、成員發言。
+     - 歷史資料界線裡的不算人話：家原文、舊家、頻道歷史由 `soul_service.mark_history` 包成一段界線（第一則開頭、最後一則結尾），每則前面還可能標時間，`said_in` 用開頭判斷的排除對它們無效。從界線開頭那則到結尾那則都只給摘要員讀，不放進「人說過的話」，界線也不會被中和拆掉（審查員同樣只看伺服器存下的這段對話，ADR-0357）。
+     - `ask_user` 只收回答：結果是 `[{question, answer}]` 的 JSON，問題是模型寫的，不收；沒等到回答的固定句與錯誤不是 JSON，不收。
+   - **人話與這一輪那則不包成歷史資料**：那個外框寫明「不能蓋過目前的要求」，包進去會把使用者這一輪的要求降成參考資料。兩段只中和區塊標記（字面上的 `<continuity>` 不會被當成真的尾端區塊）。
+   - 這一則回覆寫過的檔（`write`／`edit`／`insert` 的 scope:path，最近 5 個）。
+   - 這段對話還在跑的背景指令（`background_commands.commands_of`，只列這個靈魂的，含它派的子代理開的；最近 5 條，`id: 指令開頭`，中和標記）：一輪中途才開的指令在被換掉的工具結果裡，整理後模型仍要拿得到 id 才能讀結果或停止。子代理看不到派它的那段對話，不列；無痕的指令本來就不列。
+   - 任務清單在哪裡看（系統提示裡的清單不會被換掉；無痕、SNS 與子代理不寫，同 ToolLayer 帶清單的條件，子代理不帶看板）。
+   - 請求尾端的區塊（`<continuity>`、hook 輸出等）原樣接回一次；字串與多模態清單兩種都處理。
+4. **第二次以後。** 一輪內可以整理很多次：上一次換進去的那一則標成 `summary`，不當成人話，摘要員拿到上一次的摘要要併進去；已換掉的人話與寫過的檔記在 `CompactionMemo`，接得下去。
+5. **摘要員（問題 4 甲）。** `complete_once(purpose="compactor")`，由組裝根注入（`main.py` 的 `compactor.set_completer(complete_once)`，同 `auto_reviewer`）：`compactor` 直接匯入 `completion` 會經 dispatchers → handlers 繞回 `react_core` 形成循環匯入，只是剛好被 `src.main` 的匯入順序蓋住；沒注入時整理算失敗、請求不改。`tests/lint/test_proxy_import_order.py` 以原始碼模擬匯入順序，單獨先匯入 `react_core`、`compactor`、`subagent_tools`、`sns_gateway`、handler 都不能碰到初始化到一半的模組。模型用 `context["model"]`（路由後的名字；沒有才用遙測名），和主迴圈走同一個 `resolve_model_route`，自訂連線也一樣，不跨廠商；經成本閘與 `would_exceed`。輸入最多 context window 的一半、絕對上限 150K token（1M 型號控制花費與 120 秒逾時），從最新的往前收；輸出 4,000。失敗（例外、不成功、空白）請求不改。花費一律加進 ctx 的 `compaction_usage_total`（`CompactionUsage`），每個心跳脈衝與子代理歸零（同 `REVIEW_USAGE_CTX`），給 B1b 的每輪上限用。
+6. **什麼時候停（計畫：整理兩次都降不下來就停下）。** `ContextRoom.ineffective`：摘要失敗、沒東西可整理、整理後廠商回報仍超過 75%、整理後廠商仍說太長，各算一次沒效；廠商回報降下來就歸零。這一輪還沒有廠商回報用量時（不回報用量的廠商、第一次送出就太長），整理後的估計仍超過 75% 就先算一次沒效，之後回報到了以回報為準（不重複算）。連續 `MAX_INEFFECTIVE_COMPACTIONS`（2）次之後這一輪不再整理。
+   - 整理過至少一次、已到上限、估計仍超過 75%（`ContextRoom.stuck`）：下一步不送出（`_Room.send`），當成一次沒送出的 `STUCK_ROUND`（內容太長），先送「整理過仍放不下」（`context_compaction_stuck`），再照原本的 `context_too_long` 結束；沒送出，不清、不整理、不記用量。
+   - 廠商說太長、這一輪整理過也到了上限：同樣先送提示再結束。
+   - 只有摘要失敗或沒東西可整理（一次都沒換進去）時不停：照 A4 送到廠商說太長為止，免得最近一步本身就很大、請求其實還放得下時白白停掉。
+   - 主迴圈不多分支：送出改經 `space.send()`，停下走原本的錯誤分支（`run_react_loop` 複雜度不增加）。
+7. **按停止。** 等摘要時每收到一次心跳就看一次；按了就收掉摘要（取消）、請求不改，交給迴圈開頭的停止處理。被動路徑那次失敗的用量照記一次。
+8. **用量只記一次。** 被動路徑送出失敗那次的估計用量，只在確定要換進去之前才記；整理失敗時由原本的 `fail_round` 記。
+9. **Hook（ADR-0292 修訂）。** PreCompact 的內容多 `pre_tokens`（整理前估計的 token 數），滑動視窗與一輪內整理都帶。一輪內整理只在真的要叫摘要員時發 PreCompact、換進去了才發 PostCompact（摘要已遮金鑰、限長）；兩個觸發點不重複。無痕與子代理不發，所以「無痕不會觸發這兩個事件」仍成立；SNS 不整理也不發。ctx 仍只傳 `session_id` 與 `identity`，內容沒有 `permission_mode`。仍然只通知（禁令 67）。
+10. **畫面。** 進度事件 `compaction`（`running`／`done`／`failed`），活動列顯示「正在整理較早的對話…」；整回合小提示 `context_compacted`（`before_k`、`after_k`＝前後估計的千 token）畫成分隔線，存在節點裡，重新整理後還在；`context_compaction_stuck` 是警告。
+11. **思考區塊綁定歷史。** 規則表 `binds_thinking`：Claude 5.5 三型號與 Fable／Mythos 5.1、5.2 為真；換掉較早的歷史後，Claude adapter 拿掉保留步驟 assistant 訊息裡的 `thinking`／`redacted_thinking`。其他型號保留（較舊的思考模式可能要求 assistant 以思考區塊開頭）。
+12. **規格表（CTO 決定，修訂 ADR-0366）。** 還是一張表：每列多一欄家對話上限（`Window(tokens, home)`）。Opus 4.6／4.7／4.8、Sonnet 4.6、Opus／Sonnet／Haiku 5.x、Fable 5.x、Mythos 5.x 改成 1M，家對話 200K（`CLAUDE_HOME_WINDOW`）。沒查證的照舊落到 `claude` 的 200K：Mythos Preview、6.x、OpenRouter 的點號寫法（`claude-opus-4.8`）。`[1m]` 標記與 JSON 覆蓋是使用者明確設的，家對話也照它。滑動視窗改用 `get_home_window`；ContextMeter、管理員的 context 快照與一輪內清理用真的 1M。
+13. **禁令 28（問題 2 甲）。** 規則全文那句的括號補上「把較早的內容換成摘要」：一輪中只整理送給模型的副本不算剪裁。
+
+## 已知限制
+
+- 換進請求的較早人話每則截到 1,000 字（這一輪那則除外）；完整原文仍在存檔，`cite_owner_message` 找得到。
+- 只有摘要失敗（一次都沒換進去）時不停，照 A4 送到廠商說太長為止；1M 型號這段期間每一步的輸入最多接近 1M。
+- SNS 回合不整理。
+- 5.6 以後與認不出的 Claude 型號不拿思考區塊（照規則表的保守慣例）。A4 的原地清理與 3a 換掉舊圖也是在一輪中改舊歷史，在綁定歷史的型號上同樣可能 400；`binds_thinking` 與 `drop_thinking` 可以直接套用，但會改到 A4 與 3a 的行為，另案處理。
+- 家對話的 ContextMeter 分母是 1M，剪裁時大約只顯示 18%，不會變警示色。
+- 一般對話與家對話的一輪內都要到約 750K 才開始清（Claude 1M 型號），B1b 合併前每一步的花費最多約 5 倍；要連家對話的一輪內也封頂，是在 ctx 帶家對話標記、`ContextRoom` 改用 `get_home_window` 的後續工作。
+- 接回的背景指令只有 id 與指令開頭（遮過金鑰、截短），沒有輸出；子代理整理時不列（它看不到派它的那段對話）。
+- 摘要員的用量在監控頁的快取命中率顯示原本的用途名 `compactor`（沒加翻譯）。
+
+## 驗證
+
+- 先寫、先看到失敗的測試：`tests/unit/test_in_turn_compaction.py`（收集階段就因缺少 `compactor` 而失敗）、`tests/unit/test_adapter_contract.py` 的 `replace_history` 六題、`tests/unit/test_model_rules.py` 的 `binds_thinking`。
+- 和程式同一步或之後寫的（有沒有效由改壞驗證證明）：`tests/unit/test_context_window_registry.py` 的 1M 列與家對話上限、`tests/unit/test_sliding_window_service.py` 的家對話分母、Vitest、上游契約測試。
+- 匯入順序：`tests/lint/test_proxy_import_order.py`（改回直接匯入 `completion` 時變紅）。
+- 上游契約：`tests/proxy/upstream/test_in_turn_compaction_wire.py`（四家整理後的形狀、Claude 5.5 拿掉思考區塊而 4.8 保留、沒到門檻不叫摘要員）。
+- 改壞驗證（先跑綠基準）：見 PR 說明。
+- 實際驗證：`ToukaChat/e2e-real/context-compact.spec.ts`。

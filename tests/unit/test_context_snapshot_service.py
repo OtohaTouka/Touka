@@ -12,7 +12,7 @@ from src.services import context_snapshot_service as css
 from src.services.prompt_blocks import ALL_BLOCK_TAGS
 
 IDENTITY = AgentIdentity.for_role(agent_id="DebugAgent", role="Debugger")
-_MODEL = "claude-opus-4-8"  # window 200_000
+_MODEL = "claude-opus-4-5"  # window 200_000（4.6 以後是 1M，ADR-NNNN）
 
 # 生產組裝順序（soul 路徑）：persona → summary(波動) → tool_availability(穩定) → mission(波動)。
 _TRAPPED_SYSTEM = (

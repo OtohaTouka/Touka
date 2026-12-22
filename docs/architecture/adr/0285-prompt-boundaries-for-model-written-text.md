@@ -4,6 +4,7 @@
 - 日期：2026-10-25
 - 決策者：維護者
 - 修訂 ADR-0257（S1「內文先中和」：前情摘要與家對話也中和其他 prompt 區塊 tag）；修訂 ADR-0267（已知限制最後一條：看板那一行的任務 id 也改用 `safe_ref`）；修訂 ADR-0266（甲-2：決策 1「分支之間先出現者為準」與已知限制第 4 條：同名欄位的定義都保留，多種合成 `anyOf`）；修訂 ADR-0269（甲-3：決策 2「事後指派」的寫法、決策 3 與「執行器開關預設關」一節：改成預設開，結構測試 C2 縮小）。
+- 2026-12-22 由 [ADR-NNNN](NNNN-in-turn-compaction.md) 修訂：新來源 `in_turn_summary`：一輪內整理的摘要先遮金鑰、中和紀錄與成員標記，再包進界線；使用者的原話不包（那個外框會把這一輪的要求降成參考資料），只中和標記。
 - 相關：ADR-0092（prompt 區塊邊界）、ADR-0127～0129（Claude 提示快取、波動區塊）、禁令 18（內容消毒抽成純函式）、禁令 20。
 - 影響範圍：ToukaProxy `adapters/tool_schema.py`（甲-2）；`tests/unit/test_provider_tool_schema_egress.py`（甲-2）；ToukaProxy `services/tool_executor.py`、`tests/unit/test_advertised_tool_list_security.py` 與 32 個建構執行器的測試檔（甲-3）；ToukaMemory `utils/historical_data.py`；ToukaProxy `services/continuity_service.py`、`services/soul_service.py`、`middleware/layers/context.py`；新 `tests/unit/test_mission_board_boundary_security.py`、`tests/unit/test_historical_data_boundary_security.py`；SECURITY、MEMORY_INTERFACE。
 

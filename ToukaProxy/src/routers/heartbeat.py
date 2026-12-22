@@ -47,6 +47,7 @@ from src.services.auth_service import AuthService  # noqa: TC001
 from src.services.authorization_gateway import require_admin_authority
 from src.services.auto_reviewer import NO_REVIEW_USAGE, REVIEW_USAGE_CTX
 from src.services.autonomy import autonomy_service
+from src.services.compactor import COMPACTION_USAGE_CTX, NO_COMPACTION_USAGE
 from src.services.continuity_events import (
     heartbeat_run_key,
     record_heartbeat_finished,
@@ -691,6 +692,7 @@ async def _process_heartbeat_loop(
             ctx["model_failed"] = False
             ctx["model_error_type"] = None
             ctx[REVIEW_USAGE_CTX] = NO_REVIEW_USAGE
+            ctx[COMPACTION_USAGE_CTX] = NO_COMPACTION_USAGE  # 一輪內整理的花費也一樣（ADR-NNNN）
             turns = await _execute_single_pulse(
                 final_session_id,
                 identity,

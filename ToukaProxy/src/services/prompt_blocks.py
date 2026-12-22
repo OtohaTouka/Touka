@@ -8,6 +8,8 @@
 """
 from __future__ import annotations
 
+from typing import Any
+
 from src.utils.auth_mode import normalize_auth_mode
 
 # 降級（記憶模組沒載入）時給模型的一句（ADR-0323 前景-9）；四家轉接器共用
@@ -320,3 +322,29 @@ def build_harness_context(
         "shared spaces. Data in other agents' drives is not yours to touch."
     )
     return "\n" + wrap_block(HARNESS_CONTEXT, "\n".join(lines)) + "\n"
+
+
+def split_request_tail(text: Any) -> tuple[str, str]:
+    """切出文字尾端連續的請求時區塊：回 (前段, 尾段)。
+
+    每塊是以空行接上的 ``<tag>…</tag>``，tag 屬 REQUEST_TAIL_TAGS；只認貼在最尾端的。
+    """
+    if not isinstance(text, str):
+        return "", ""
+    cut = len(text)
+    while True:
+        stem = text[:cut]
+        starts = [stem.rfind(f"\n\n<{t}>") for t in REQUEST_TAIL_TAGS if stem.endswith(f"</{t}>")]
+        if max(starts, default=-1) < 0:
+            return text[:cut], text[cut:]
+        cut = max(starts)
+
+
+def is_request_tail_part(block: Any) -> bool:
+    """整塊都是請求時尾端區塊（多模態內容裡 hook 輸出、continuity 各自是一塊；dict 或物件）。"""
+    kind, text = (block.get("type"), block.get("text")) if isinstance(block, dict) else (
+        getattr(block, "type", None), getattr(block, "text", None))
+    if kind != "text":
+        return False
+    head, tail = split_request_tail(text)
+    return bool(tail) and not head

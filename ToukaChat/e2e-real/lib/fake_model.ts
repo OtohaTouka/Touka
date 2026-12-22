@@ -3,6 +3,8 @@ import {
   ARTIFACT_REPLIES,
   CANARY_API_KEY,
   CITED_BLOCK_START,
+  COMPACTOR_PROMPT_START,
+  FAKE_COMPACT_SUMMARY,
   FAKE_AFTER_TOOL_REPLY,
   FAKE_BEFORE_TOOL_TEXT,
   FAKE_MODEL_ID,
@@ -42,6 +44,10 @@ export interface ModelCall {
   toolResults: number;
   /** Auto 審查員的呼叫（系統提示是審查員的、沒帶工具）。 */
   reviewer: boolean;
+  /** 一輪內整理的摘要員（系統提示是摘要員的、沒帶工具；ADR-NNNN）。 */
+  compactor: boolean;
+  /** 已經叫過的工具編號最大是幾（較早的內容換成摘要之後，最後一則 user 之後的結果數會變少）。 */
+  lastCallNumber: number;
 }
 
 interface ChatMessage {
@@ -87,10 +93,11 @@ function toolCallReply(tool: string, args: string, id: string): AssistantMessage
 function assistantReply(call: ModelCall): AssistantMessage {
   const sequence = toolSequenceIn(call.turnText);
   if (sequence) {
-    const step = sequence.steps[call.toolResults];
+    const done = Math.max(call.toolResults, call.lastCallNumber);
+    const step = sequence.steps[done];
     if (step && call.tools.includes(step.tool)) {
       const args = step.args.replace(OUTPUT_ID_SLOT, call.lastText.match(/output_id(?:": |=)"([\w-]+)"/)?.[1] ?? "");
-      return toolCallReply(step.tool, args, `call_${call.toolResults + 1}`);
+      return toolCallReply(step.tool, args, `call_${done + 1}`);
     }
   }
   if (call.lastRole === "tool") return { role: "assistant", content: FAKE_AFTER_TOOL_REPLY };
@@ -224,8 +231,14 @@ export function createFakeModel(): http.Server {
         reviewer: !body.tools?.length && messages.some(
           (message) => message.role === "system" && contentText(message.content).includes(REVIEWER_PROMPT_START),
         ),
+        compactor: !body.tools?.length && messages.some(
+          (message) => message.role === "system" && contentText(message.content).includes(COMPACTOR_PROMPT_START),
+        ),
+        lastCallNumber: Math.max(0, ...JSON.stringify(messages.slice(lastUser + 1)).match(/"call_(\d+)"/g)?.map(
+          (id) => Number(id.slice(6, -1))) ?? []),
       };
       calls.push(call);
+      if (call.compactor) return writeReply(res, call, { role: "assistant", content: FAKE_COMPACT_SUMMARY });
       // 審查員看得到使用者的話（可能帶扣住的觸發字），排在扣住判斷前面
       if (call.reviewer) return answerReview(res, call);
       const waiting = calls.length === holdAtCall

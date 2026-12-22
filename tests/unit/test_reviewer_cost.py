@@ -36,6 +36,7 @@ from src.services.auto_reviewer import (
     AutoReviewer,
     ReviewUsage,
 )
+from src.services.compactor import COMPACTION_USAGE_CTX, NO_COMPACTION_USAGE, CompactionUsage
 from src.services.completion import CompletionError, CompletionResult
 from src.services.permission_service import permission_service
 from src.services.review.budget import _reset_review_ledger
@@ -341,9 +342,12 @@ async def test_the_executor_does_not_bill_the_reviewer_again(monkeypatch):
 def test_a_subagent_starts_its_own_reviewer_total_from_zero():
     parent = PipelineContext(session_id="s")
     parent[REVIEW_USAGE_CTX] = ReviewUsage(30, 0.0075)
+    parent[COMPACTION_USAGE_CTX] = CompactionUsage(40, 0.01)
     child = subagent_tools._derive_context(parent)
     subagent_tools._mark_subagent_run(child, parent, "goal", subagent_tools._NO_SCOPE)
     assert child.get(REVIEW_USAGE_CTX) == NO_REVIEW_USAGE
+    assert child.get(COMPACTION_USAGE_CTX) == NO_COMPACTION_USAGE  # 一輪內整理也從零（ADR-NNNN）
+    assert parent[COMPACTION_USAGE_CTX] == CompactionUsage(40, 0.01)
     assert parent[REVIEW_USAGE_CTX] == ReviewUsage(30, 0.0075)  # 父代理那份不動
 
 
@@ -351,8 +355,9 @@ async def test_each_heartbeat_pulse_starts_from_zero(monkeypatch):
     seen: list[Any] = []
 
     async def _pulse(_sid, _identity, _model, ctx, *_args, **_kwargs) -> int:
-        seen.append(ctx.get(REVIEW_USAGE_CTX))
+        seen.append((ctx.get(REVIEW_USAGE_CTX), ctx.get(COMPACTION_USAGE_CTX)))
         ctx[REVIEW_USAGE_CTX] = ReviewUsage(10, _COST)  # 這個脈衝審過一次
+        ctx[COMPACTION_USAGE_CTX] = CompactionUsage(10, _COST)  # 也整理過一次
         return 1
 
     activity_registry.reload_all()
@@ -367,7 +372,7 @@ async def test_each_heartbeat_pulse_starts_from_zero(monkeypatch):
         )  # fmt: skip
     finally:
         activity_registry.reload_all()
-    assert seen == [NO_REVIEW_USAGE] * 3
+    assert seen == [(NO_REVIEW_USAGE, NO_COMPACTION_USAGE)] * 3
 
 
 # ── Claude 原生出口：不送 token_usage，審查員那份照送 ─────────────────────────
