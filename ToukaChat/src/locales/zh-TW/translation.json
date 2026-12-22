@@ -2189,7 +2189,11 @@
       "stop": "停止",
       "stop_one": "停止指令：{{command}}",
       "stopping": "正在停",
-      "stop_failed": "沒有停掉，請再按一次"
+      "stop_failed": "沒有停掉，請再按一次",
+      "recent_title": "最近結束的背景指令",
+      "succeeded": "{{time}} 結束，成功",
+      "failed_code": "{{time}} 結束，失敗（結束碼 {{code}}）",
+      "failed": "{{time}} 結束，沒跑成"
     },
     "subagent": {
       "card_label": "子代理",

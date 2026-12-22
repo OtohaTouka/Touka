@@ -25,6 +25,7 @@ import contextlib
 import json
 import logging
 import uuid
+from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from pathlib import Path
 from typing import Any
@@ -34,6 +35,14 @@ from memory_server.utils.zone_paths import HandoffKind, ZonePath, ZoneSegmentErr
 from src.models.identity import AgentIdentity  # noqa: TC001, TC002
 from src.services import destructive_ops, tool_errors
 from src.services.approval_flow import window_unshowable
+from src.services.command_notices import (
+    LISTED_OUTCOMES,
+    CommandNotice,
+    NoticeOutcome,
+    command_notices,
+    notice_key,
+    outcome_of,
+)
 from src.services.command_output_store import (
     SAVE_OUTPUT_NOT_BOOL,
     OutputTarget,
@@ -44,8 +53,9 @@ from src.services.command_output_store import (
 from src.services.command_ownership import call_owner, shown_in
 from src.services.evolution_security import EvolutionPathGuard
 from src.services.execution_broker import spawn_exec
-from src.services.hooks.stopping import request_stopped, stop_marks
+from src.services.hooks.stopping import request_stopped, stop_marks, stopped_since_start
 from src.services.hooks.tool_hooks import STOPPED_REASON
+from src.services.interjection_queue import interjection_queue
 from src.services.isolation.agent_command import (
     CommandScope,
     command_scope,
@@ -58,7 +68,7 @@ from src.services.isolation.runners import (
     IsolationUnavailableError,
     executor_max_seconds,
 )
-from src.services.parent_turn import ParentTurnEndedError, subagent_turn_over
+from src.services.parent_turn import ParentTurnEndedError, own_turn_over, subagent_turn_over
 from src.services.permission_service import permission_service
 from src.services.process_registry import (
     process_registry,
@@ -83,6 +93,7 @@ from src.utils.command_limits import (
     time_limit,
 )
 from src.utils.command_output_buffer import CommandOutput, LiveOutput
+from src.utils.command_preview import READ_CHARS, last_line
 from src.utils.command_safety import (
     RUNNABLE_STRATEGIES,
     effective_shell,
@@ -91,7 +102,9 @@ from src.utils.command_safety import (
 )
 from src.utils.isolation_policy import IsolationLevel
 from src.utils.presence import (
+    PARENT_IDENTITY,
     PARENT_TURN_ENDED,
+    TURN_STREAM_ID,
     blocked_call_suggestion,
     commands_attended,
     is_subagent_run,
@@ -171,12 +184,19 @@ def _is_touka_ui_available() -> bool:
 
 # ── 非同步審批狀態（行程內；重啟即清） ────────────────────────────────────────
 # 以 execution_id 為鍵；每筆記下 status、agent_id、command、result 與 _task
-# status: approval_pending → running → done | rejected | error
+# status: approval_pending → running → done | rejected | error | stopped
+# 結束時（_on_finished）再記 outcome、exit_code、finished_at、last_line（ADR-0365）
 _ASYNC_RESULTS: dict[str, dict[str, Any]] = {}
-_MAX_ASYNC_RESULTS = 100  # 只淘汰已經結束的
+_MAX_ASYNC_RESULTS = 100  # 每個靈魂已經結束的最多留幾筆（子代理算派它的；ADR-0365）
+_MAX_ASYNC_RESULTS_TOTAL = 1000  # 全系統的安全上限；同樣只淘汰已經結束的
+# 全系統留著的結果合計最多幾個字：一筆最多約 5 MB，1000 筆全滿會吃掉幾 GB 記憶體（ADR-0365）
+_MAX_ASYNC_RESULT_CHARS_TOTAL = 64 * 1024 * 1024
+_MAX_EVICTED_IDS = 1000  # 記得幾個被淘汰的編號（查的時候分得出「被淘汰」和「找不到」）
+_EVICTED: OrderedDict[str, str] = OrderedDict()  # 執行編號 → 開它的 agent_id
 _UNFINISHED = ("approval_pending", "running")
 _RESULT_POLL_INTERVAL = 0.05
-_MAX_WAIT_SECONDS = 60
+_MAX_WAIT_SECONDS = 600
+_FINISHED_LISTED_SECONDS = 600  # 結束的在畫面清單上多留多久
 
 # P2b 長指令 during 監控：
 _FOREGROUND_TIMEOUT = FOREGROUND_DEFAULT_SECONDS  # 沒給 timeout_seconds 時（ADR-0363）
@@ -196,22 +216,65 @@ def _output_so_far(record: Mapping[str, Any]) -> CommandOutput:
 
 
 def listed_commands() -> dict[str, dict[str, Any]]:
-    """還沒結束、畫面上可以列的（``shown_in``）；是紀錄本身，只給 ``background_commands`` 用."""
+    """畫面上可以列的（``shown_in``）：還沒結束的，與 10 分鐘內結束、成功或失敗的（ADR-0365）.
+
+    使用者停的、叫停的不列。是紀錄本身，只給 ``background_commands`` 用。
+    """
+    now = get_current_epoch()
     return {
         exec_id: record
         for exec_id, record in _ASYNC_RESULTS.items()
-        if record["status"] in _UNFINISHED and record.get("_shown_in")
+        if record.get("_shown_in") and _still_listed(record, now)
     }
 
 
+def _still_listed(record: Mapping[str, Any], now: float) -> bool:
+    if record["status"] in _UNFINISHED or _finishing(record):
+        return True
+    finished_at = record.get("finished_at")
+    return (
+        record.get("outcome") in LISTED_OUTCOMES
+        and finished_at is not None
+        and now - finished_at <= _FINISHED_LISTED_SECONDS
+    )
+
+
+def _finishing(record: Mapping[str, Any]) -> bool:
+    """跑完了、還在存檔（``_on_finished`` 還沒記下結果）：照舊列著，清單才不會消失又出現."""
+    return record.get("_task") is not None and "finished_at" not in record
+
+
 def reset_async_state_for_test() -> None:
-    """測試隔離：取消未完成的背景任務並清空結果存放區。"""
+    """測試隔離：取消未完成的背景任務並清空結果存放區與通知。"""
     for record in _ASYNC_RESULTS.values():
         task = record.get("_task")
         if task is not None and not task.done():
             task.cancel()
     _ASYNC_RESULTS.clear()
+    _EVICTED.clear()
+    command_notices.reset_for_test()
     running_commands.reload_all()
+
+
+def _soul_key(identity: AgentIdentity, ctx: Mapping[str, Any]) -> str:
+    """結果存放區算在哪個靈魂頭上：子代理的身分每次都是新的，算派它的（同 ``shown_in``）."""
+    dispatcher = ctx.get(PARENT_IDENTITY)
+    soul = dispatcher if isinstance(dispatcher, AgentIdentity) else identity
+    return soul.agent_id.casefold()
+
+
+def _record_base(
+    identity: AgentIdentity, ctx: Mapping[str, Any], session_id: str | None, command: str
+) -> dict[str, Any]:
+    """背景與等核准的紀錄共用的欄位：誰開的、畫面列在哪、算誰的上限、通知給誰."""
+    return {
+        "agent_id": identity.agent_id,
+        "command": command,
+        "result": None,
+        "_shown_in": shown_in(identity, ctx, session_id),
+        "_soul": _soul_key(identity, ctx),
+        "_notify": notice_key(identity, ctx, session_id),
+    }
 
 
 def _in_background(
@@ -219,19 +282,67 @@ def _in_background(
     record: dict[str, Any],
     running: RunningCommand,
     work: Coroutine[Any, Any, None],
+    marks: Mapping[str, Any],
 ) -> None:
-    """登記結果紀錄並開始背景工作；被停掉時紀錄先改成「已停止」，工作結束才取消登記."""
+    """登記結果紀錄並開始背景工作；被停掉時紀錄先改成「已停止」，工作結束才取消登記.
+
+    ``marks`` 是派它的那次執行的停止起點：結束時用來認出「整段對話按了停止」（ADR-0365）。
+    """
 
     def _stopped(reason: Exception) -> None:
         if record["status"] in _UNFINISHED:
             record["status"] = "stopped"
             record["result"] = _not_run(record["command"], reason)
 
+    def _done(_task: asyncio.Task[None]) -> None:
+        running_commands.forget(running)
+        _on_finished(exec_id, record, running, marks)
+
     record["_turn"] = running.owner.turn
     _remember_result(exec_id, record)
     running.on_stop = _stopped
     running.task = record["_task"] = asyncio.create_task(work)
-    running.task.add_done_callback(lambda _done: running_commands.forget(running))
+    running.task.add_done_callback(_done)
+
+
+def _on_finished(
+    exec_id: str, record: dict[str, Any], running: RunningCommand, marks: Mapping[str, Any]
+) -> None:
+    """背景工作收掉時（存檔已結束）：記下結束時間、結果、最後一行；該讓靈魂知道的記成通知.
+
+    之後一定放掉輸出緩衝（最多約 5 MB）：結果已經定案，還沒結束的才要看輸出（ADR-0365）。
+    """
+    record["finished_at"] = get_current_epoch()
+    record["last_line"] = last_line(_output_so_far(record).tail(READ_CHARS))
+    record["outcome"] = _outcome(record, running, marks)
+    record["output"] = None
+    _evict_over_budget()  # 結果定案了才知道多大；先淘汰，被淘汰的就不說「讀得到全文」
+    if (
+        record["outcome"] is not None
+        and _ASYNC_RESULTS.get(exec_id) is record  # 沒被淘汰、沒被重置清掉
+        and not record.get("_seen")  # 靈魂已經在同一段對話讀過結果
+    ):
+        command_notices.record(
+            record.get("_notify"),
+            CommandNotice(
+                execution_id=exec_id,
+                outcome=record["outcome"],
+                exit_code=record.get("exit_code"),
+                last_line=record["last_line"],
+                finished_at=record["finished_at"],
+            ),
+        )
+
+
+def _outcome(
+    record: Mapping[str, Any], running: RunningCommand, marks: Mapping[str, Any]
+) -> NoticeOutcome | None:
+    """結束結果的唯一來源（通知、清單、畫面都看它）；叫停的一律 None."""
+    if running_commands.called_off(running.owner) is not None:
+        return None
+    reason = tool_errors.extract_field(str(record.get("result") or ""), "reason")
+    by_person = record.get("_notify_stop") is True or stopped_since_start(marks)
+    return outcome_of(record["status"], record.get("exit_code"), reason, by_person=by_person)
 
 
 async def stop_agent_commands(identity: AgentIdentity, *, error: Exception | None = None) -> int:
@@ -252,19 +363,45 @@ async def stop_agent_commands(identity: AgentIdentity, *, error: Exception | Non
         await asyncio.wait_for(wait_for_saves(identity), timeout=_SAVE_WAIT_SECONDS)
     except TimeoutError:
         logger.warning("Saved command output still writing for %s", identity.agent_id)
+    command_notices.forget_agent(identity)  # 還沒看的結束通知也不再說（ADR-0365）
     return terminated
 
 
 def _remember_result(exec_id: str, record: dict[str, Any]) -> None:
     """寫入結果存放區並維持上限：淘汰最舊的、已經結束的.
 
+    上限算每個靈魂各自的（子代理算派它的），另有全系統安全上限與字數預算（ADR-0365）。
     還在跑的不淘汰（ADR-0363）：跑 8 小時的指令被擠掉的話，靈魂就再也查不到、也停不了它。數量由
     ``MAX_RUNNING_IN_BACKGROUND`` 與等核准的時限管著。
     """
     _ASYNC_RESULTS[exec_id] = record
-    finished = [key for key, kept in _ASYNC_RESULTS.items() if kept["status"] not in _UNFINISHED]
-    for key in finished[: max(0, len(_ASYNC_RESULTS) - _MAX_ASYNC_RESULTS)]:
-        del _ASYNC_RESULTS[key]
+    soul = record.get("_soul")
+    mine = [key for key, kept in _ASYNC_RESULTS.items() if kept.get("_soul") == soul]
+    _evict_finished(mine, len(mine) - _MAX_ASYNC_RESULTS)
+    _evict_finished(list(_ASYNC_RESULTS), len(_ASYNC_RESULTS) - _MAX_ASYNC_RESULTS_TOTAL)
+    _evict_over_budget()
+
+
+def _evict_over_budget() -> None:
+    """全系統留著的結果合計超過字數預算時，從最舊的、已經結束的開始淘汰（ADR-0365）.
+
+    結果在結束時才定案，所以登記時與結束時（``_on_finished``）各看一次。
+    """
+    total = sum(len(str(kept.get("result") or "")) for kept in _ASYNC_RESULTS.values())
+    for key in [k for k, kept in _ASYNC_RESULTS.items() if kept["status"] not in _UNFINISHED]:
+        if total <= _MAX_ASYNC_RESULT_CHARS_TOTAL:
+            return
+        total -= len(str(_ASYNC_RESULTS[key].get("result") or ""))
+        _evict_finished([key], 1)
+
+
+def _evict_finished(keys: list[str], count: int) -> None:
+    """``keys`` 裡最舊的 ``count`` 筆已經結束的拿掉；編號留在墓碑裡（有上限）."""
+    finished = [key for key in keys if _ASYNC_RESULTS[key]["status"] not in _UNFINISHED]
+    for key in finished[: max(0, count)]:
+        _EVICTED[key] = _ASYNC_RESULTS.pop(key)["agent_id"]
+    while len(_EVICTED) > _MAX_EVICTED_IDS:
+        _EVICTED.popitem(last=False)
 
 
 def _too_many_running(owner: CommandOwner) -> str | None:
@@ -860,7 +997,7 @@ async def _approve_then_execute(
         )
         _push_result_safely(exec_id, identity, command, exit_code, text, duration_ms)
         header = f"[EXIT_CODE: {exit_code}]\n"
-        record["status"] = "done"
+        record.update(status="done", exit_code=exit_code)
         record["result"] = _wrap_output(
             command,
             header + text,
@@ -926,7 +1063,7 @@ async def _run_background(
             return
         _push_result_safely(exec_id, identity, command, exit_code, text, duration_ms)
         header = f"[EXIT_CODE: {exit_code}]\n"
-        record["status"] = "done"
+        record.update(status="done", exit_code=exit_code)
         record["result"] = _wrap_output(
             command,
             header + text,
@@ -1097,18 +1234,15 @@ async def execute_command(
 
         record: dict[str, Any] = {
             "status": "approval_pending",
-            "agent_id": identity.agent_id,
-            "command": command,
-            "result": None,
+            **_record_base(identity, ctx, session_id, command),
             "started_at": get_current_epoch(),
-            "_shown_in": shown_in(identity, ctx, session_id),
             "_save_target": save_target,  # 核准後開始執行時才放 _save
         }
         running = running_commands.add(owner)
         work = _approve_then_execute(
             exec_id, command, env, identity, drive, session_id, scope, marks, seconds, running
         )
-        _in_background(exec_id, record, running, work)
+        _in_background(exec_id, record, running, work, marks)
         return _pending_payload(
             exec_id,
             command,
@@ -1121,14 +1255,11 @@ async def execute_command(
         now = get_current_epoch()
         bg_record: dict[str, Any] = {
             "status": "running",
-            "agent_id": identity.agent_id,
-            "command": command,
-            "result": None,
+            **_record_base(identity, ctx, session_id, command),
             "output": CommandOutput(),
             "started_at": now,
             "last_output_at": now,
             "time_limit": seconds,
-            "_shown_in": shown_in(identity, ctx, session_id),
             "_proc": None,
             **_save_plan(save_target, exec_id, command),
         }
@@ -1136,7 +1267,7 @@ async def execute_command(
         work = _run_background(
             exec_id, command, env, identity, drive, session_id, dangerous, scope, marks, running
         )
-        _in_background(exec_id, bg_record, running, work)
+        _in_background(exec_id, bg_record, running, work, marks)
         return _running_handle_payload(exec_id, command, seconds)
 
     # 4. 安全指令（前景）：立即執行（行為與舊 bash 相同）
@@ -1189,7 +1320,8 @@ async def get_command_result(
 
     Args:
         execution_id: execute_command 回傳的執行識別碼.
-        wait_seconds: 最多等待秒數（0=只查詢不等待；上限 60）.
+        wait_seconds: 最多等待秒數（0=只查詢不等待；上限 600；指令一結束、這一輪被停止或有人插話
+            就回）.
         **kwargs (Any): 注入脈絡（identity 用於結果隔離）.
 
     Returns:
@@ -1199,22 +1331,10 @@ async def get_command_result(
     agent_id = getattr(identity, "agent_id", None)
     record = _ASYNC_RESULTS.get(execution_id)
     if record is None or record.get("agent_id") != agent_id:
-        # 跨身分不洩漏存在性：一律 not found
-        return tool_errors.build_tool_error(
-            tool_errors.RESOURCE_NOT_FOUND,
-            f"No pending or finished command found for execution_id '{execution_id}'.",
-            suggestion="Use the execution_id returned by execute_command in this session.",
-            resource_type="command_execution",
-        )
+        return _no_result(execution_id, identity)
 
-    # 有界等待（避免又變回阻塞工具：上限 60 秒、預設不等待）
-    remaining = min(max(int(wait_seconds), 0), _MAX_WAIT_SECONDS)
-    polls = int(remaining / _RESULT_POLL_INTERVAL)
-    for _ in range(polls):
-        if record["status"] not in ("approval_pending", "running"):
-            break
-        await asyncio.sleep(_RESULT_POLL_INTERVAL)
-
+    ctx = kwargs.get("_ctx") or {}
+    await _wait_until_settled(record, ctx, wait_seconds)
     status = record["status"]
     if status == "approval_pending":
         return _pending_payload(
@@ -1223,7 +1343,65 @@ async def get_command_result(
     if status == "running":
         return _running_status_payload(execution_id, record)
     await _wait_for_save(record)  # 結果定案了、存檔還在寫：等位置附上（第 22 項 E2）
+    if isinstance(identity, AgentIdentity) and (
+        notice_key(identity, ctx, kwargs.get("session_id")) == record.get("_notify")
+    ):  # 在開它的那段對話自己讀過：不用再通知（別段對話讀的不算，ADR-0365）
+        record["_seen"] = True
+        command_notices.discard(record.get("_notify"), execution_id)
     return str(record.get("result") or "")
+
+
+def _no_result(execution_id: str, identity: AgentIdentity | None) -> str:
+    """找不到：開它的 agent 查到被淘汰的編號時說被淘汰；其他一律 not found，不說它在不在."""
+    asking = getattr(identity, "agent_id", None)
+    if asking is not None and _EVICTED.get(execution_id) == asking:
+        return tool_errors.build_tool_error(
+            tool_errors.RESOURCE_NOT_FOUND,
+            f"The result of execution_id '{execution_id}' is no longer kept: newer finished "
+            "commands replaced it.",
+            suggestion=(
+                "Run it again if you still need the output; use save_output=true for output you "
+                "must keep."
+            ),
+            resource_type="command_execution",
+            reason="command_result_evicted",
+        )
+    # 跨身分不洩漏存在性：一律 not found
+    return tool_errors.build_tool_error(
+        tool_errors.RESOURCE_NOT_FOUND,
+        f"No pending or finished command found for execution_id '{execution_id}'.",
+        suggestion="Use the execution_id returned by execute_command in this session.",
+        resource_type="command_execution",
+    )
+
+
+async def _wait_until_settled(
+    record: dict[str, Any], ctx: Mapping[str, Any], wait_seconds: int
+) -> None:
+    """有界等待（最多 ``_MAX_WAIT_SECONDS``、預設不等）；結束、這一輪不在了或有人插話就回.
+
+    指令結束、這一輪按了停止或串流不在了、派子代理的那一輪結束、這一輪有還沒交給模型的插話就回
+    （ADR-0365）。這個工具不隨串流取消，插話也要等工具結果回來才交得出去，所以要自己看。
+    """
+    remaining = min(max(int(wait_seconds), 0), _MAX_WAIT_SECONDS)
+    for _ in range(int(remaining / _RESULT_POLL_INTERVAL)):
+        if (
+            record["status"] not in _UNFINISHED
+            or own_turn_over(ctx)
+            or subagent_turn_over(ctx)
+            or _interjection_waiting(ctx)
+        ):
+            return
+        await asyncio.sleep(_RESULT_POLL_INTERVAL)
+
+
+def _interjection_waiting(ctx: Mapping[str, Any]) -> bool:
+    """這一輪有人插話、還沒交給模型（含 Ctrl+Enter）；沒有串流編號的那一輪沒有插話."""
+    session_id, stream_id = ctx.get("session_id"), ctx.get(TURN_STREAM_ID)
+    if not session_id or not stream_id:
+        return False
+    items = interjection_queue.list_items(str(session_id), str(stream_id))
+    return any(item.status == "queued" for item in items)
 
 
 async def stop_command(execution_id: str, **kwargs: Any) -> str:
@@ -1407,7 +1585,8 @@ GET_COMMAND_RESULT_SCHEMA = {
             "＝running（回 partial_output 部分輸出＋signals 諮詢訊號 stalled/runaway_output"
             "＋elapsed/idle 秒數——據此判斷是否 stop_command，系統不會自動 kill）、完成＝"
             "完整輸出、被拒＝permission_denied。預設立即回覆；wait_seconds 可有界等待"
-            "（上限 60 秒）。"
+            "（上限 600），指令一結束、這一輪被停止或有人插話就回。背景指令結束時 Touka 也會在你"
+            "下一個工具結果後面或下一輪告訴你。"
         ),
         "parameters": {
             "type": "object",
@@ -1418,7 +1597,7 @@ GET_COMMAND_RESULT_SCHEMA = {
                 },
                 "wait_seconds": {
                     "type": "integer",
-                    "description": "最多等待秒數（0=只查詢；上限 60）",
+                    "description": "最多等待秒數（0=只查詢；上限 600，結束就提早回）",
                 },
             },
             "required": ["execution_id"],

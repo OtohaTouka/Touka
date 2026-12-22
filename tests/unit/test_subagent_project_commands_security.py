@@ -661,7 +661,8 @@ def _in_background(exec_id: str, command: str) -> None:
         SUB, user_id=None, sessions=(), project_id=None, folder=None,
         since=running_commands.mark(), turn_since=None,
     )
-    terminal._in_background(exec_id, record, running_commands.add(owner), asyncio.Event().wait())
+    running = running_commands.add(owner)
+    terminal._in_background(exec_id, record, running, asyncio.Event().wait(), {})
 
 
 async def test_stop_agent_commands_writes_the_reason_it_was_given():

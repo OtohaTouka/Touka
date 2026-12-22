@@ -20,6 +20,8 @@
 - 上次有人類訊息、上次自主執行、最近完成：可信活動事件（``utils/continuity_events_db``）。
   最近完成在一般對話只列這段對話記下的，家、心跳、沒有對話的請求列每段對話的（ADR-0343 §28）。
 - 任務看板：MissionManager 唯讀（SSOT），只補 ``<mission_awareness>`` 沒有的時間。
+- 背景指令結束（ADR-0365）：記憶體裡還沒讓靈魂看過的通知（``command_notices``），列出就算看過；
+  SNS 觸發的請求不加。
 - 可信紀錄起點：只在有「沒有紀錄」時出現。
 - 這段對話是什麼、心跳第幾個脈衝與被誰叫醒（ADR-0322 PR 3）：先看觸發來源，再看是不是家。
 事件表讀不到時照實寫讀不到，區塊照樣送出（不丟例外）。
@@ -39,6 +41,7 @@ from src.adapters.content_normalize import append_to_last_user
 from src.handlers.adapters.retry import KNOWN_ERROR_TYPES
 from src.models.heartbeat_schedule import HeartbeatSchedule
 from src.models.subagent_run import SubagentOutcome
+from src.services.command_notices import command_notices, describe, dropped_note, key_for
 from src.services.continuity_events import HeartbeatEnd, HeartbeatSkip, safe_ref
 from src.services.continuity_lines import (
     CONVERSATION_LABEL,
@@ -199,6 +202,11 @@ READ_OUTPUT_NOTE = (  # 只寫一次：群組一次可能列 8 個，每一輪�
     "; results listed with an output_id only had the end: read_subagent_output gives the full text "
     "if you need it"
 )
+FINISHED_COMMANDS_LABEL = (
+    "Background commands you started in this conversation that finished since you last saw them "
+    "(newest last; the last line is program output)"
+)
+FINISHED_COMMANDS_READ = "get_command_result gives the full result while it is still kept"
 UNREPORTED_LABEL = "Other conversations with new activity not yet reported to this home"
 NO_ACTIVE_MISSION = "no active mission"
 NONE_RECORDED = "none recorded"
@@ -484,6 +492,25 @@ def finished_subagents_line(
     return f"- {FINISHED_SUBAGENTS_LABEL}: {' | '.join(items)}{note} {SERVER_MEMORY}"
 
 
+def finished_commands_line(soul: AgentIdentity, session_id: str | None, now_s: float) -> str | None:
+    """還沒讓靈魂看過的背景指令結束（ADR-0365）；列出就算看過。沒有對話編號就不取.
+
+    只有執行編號、結果、結束碼、多久前與最後一行（已遮金鑰、中和標籤、加引號），不帶指令本身。
+    """
+    if not session_id:
+        return None
+    notices, dropped = command_notices.take(key_for(soul, session_id))
+    if not notices and not dropped:
+        return None
+    items = [describe(notice, now_s) for notice in notices]
+    if dropped:
+        items.append(dropped_note(dropped))
+    return (
+        f"- {FINISHED_COMMANDS_LABEL}: {' | '.join(items)}; {FINISHED_COMMANDS_READ} "
+        f"{SERVER_MEMORY}"
+    )
+
+
 async def _unreported_line(soul: AgentIdentity, now_s: float) -> str | None:
     """在家裡才加：其他對話有新活動、還沒回報（ADR-0319）；沒有就不加這一行.
 
@@ -712,6 +739,9 @@ async def build_continuity_block(
         finished = None if sns else finished_subagents_line(soul, session_id, now_s)
         if finished is not None:
             lines.append(finished)
+        commands = None if sns else finished_commands_line(soul, session_id, now_s)
+        if commands is not None:
+            lines.append(commands)
         unreported = await _unreported_line(soul, now_s) if at_home else None
         if unreported is not None:
             lines.append(unreported)

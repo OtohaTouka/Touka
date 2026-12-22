@@ -6081,7 +6081,16 @@
           "record"
         ],
         "kwargs": null,
-        "reads": [],
+        "reads": [
+          [
+            "kept",
+            "_soul"
+          ],
+          [
+            "record",
+            "_soul"
+          ]
+        ],
         "dynamic": []
       },
       "_pending_payload": {
@@ -6315,7 +6324,19 @@
         "reads": [
           [
             "kwargs",
+            "_ctx"
+          ],
+          [
+            "kwargs",
             "identity"
+          ],
+          [
+            "kwargs",
+            "session_id"
+          ],
+          [
+            "record",
+            "_notify"
           ],
           [
             "record",
@@ -6517,7 +6538,8 @@
           "exec_id",
           "record",
           "running",
-          "work"
+          "work",
+          "marks"
         ],
         "kwargs": null,
         "reads": [],
@@ -6625,6 +6647,156 @@
           [
             "record",
             "command"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_still_listed": {
+        "parameters": [
+          "record",
+          "now"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "record",
+            "finished_at"
+          ],
+          [
+            "record",
+            "outcome"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_soul_key": {
+        "parameters": [
+          "identity",
+          "ctx"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_record_base": {
+        "parameters": [
+          "identity",
+          "ctx",
+          "session_id",
+          "command"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_on_finished": {
+        "parameters": [
+          "exec_id",
+          "record",
+          "running",
+          "marks"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "record",
+            "_notify"
+          ],
+          [
+            "record",
+            "_seen"
+          ],
+          [
+            "record",
+            "exit_code"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_outcome": {
+        "parameters": [
+          "record",
+          "running",
+          "marks"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "record",
+            "_notify_stop"
+          ],
+          [
+            "record",
+            "exit_code"
+          ],
+          [
+            "record",
+            "result"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_evict_finished": {
+        "parameters": [
+          "keys",
+          "count"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_no_result": {
+        "parameters": [
+          "execution_id",
+          "identity"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_wait_until_settled": {
+        "parameters": [
+          "record",
+          "ctx",
+          "wait_seconds"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_finishing": {
+        "parameters": [
+          "record"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "record",
+            "_task"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_evict_over_budget": {
+        "parameters": [],
+        "kwargs": null,
+        "reads": [
+          [
+            "kept",
+            "result"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_interjection_waiting": {
+        "parameters": [
+          "ctx"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "ctx",
+            "session_id"
           ]
         ],
         "dynamic": []
