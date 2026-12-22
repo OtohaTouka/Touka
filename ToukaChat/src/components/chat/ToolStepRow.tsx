@@ -222,8 +222,9 @@ export function ToolStepRow({ step, notes, card, readOnly = false }: ToolStepRow
         </ul>
       )}
 
-      {/* H3：待決審批 → 內嵌審批卡（批准/拒絕/倒數）；解算後收斂為狀態徽章 */}
-      {!readOnly && step.approval && (step.status === 'awaiting_approval' || step.approval.decision) && (
+      {/* H3：待決審批 → 內嵌審批卡（批准/拒絕/倒數）；解算後收斂為狀態徽章。
+          看顯示狀態不看原始 status：Touka 重開時還在等的（notRun，ADR-0364）不再畫能按的卡 */}
+      {!readOnly && step.approval && (displayStatus === 'awaiting' || step.approval.decision) && (
         <ToolApprovalCard step={step} />
       )}
       {!readOnly && step.interaction && <McpInteractionCard step={step} />}

@@ -29,7 +29,11 @@ test("重開時被打斷的一輪：跑到一半的寫結果不明、等核准�
           steps: [
             { id: "c1", tool: "read", args: { path: "a.md" }, status: "success", result: "ok", textAt: 5 },
             { id: "c2", tool: "exec", args: { command: "npm publish" }, status: "running", resultUnknown: true, textAt: 5 },
-            { id: "c3", tool: "write", args: { path: "b.md" }, status: "awaiting_approval", notRun: true, textAt: 5 },
+            // 帶上核准資料（execId、倒數）：沒有它的話核准卡本來就不畫，擋不住「沒有執行卻還畫卡」
+            {
+              id: "c3", tool: "write", args: { path: "b.md" }, status: "awaiting_approval", notRun: true, textAt: 5,
+              approval: { execId: "e1", timeout: 300 },
+            },
           ],
         }),
       },

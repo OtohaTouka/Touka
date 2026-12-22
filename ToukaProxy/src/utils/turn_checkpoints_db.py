@@ -43,6 +43,7 @@ _CREATE_TRIGGER = (
     "AFTER DELETE ON user_sessions BEGIN "
     "DELETE FROM turn_checkpoints WHERE session_id = OLD.id; END"
 )
+DROP_TRIGGER: Final = "DROP TRIGGER IF EXISTS turn_checkpoints_follow_session"
 _OPEN = (
     "INSERT OR REPLACE INTO turn_checkpoints (session_id, assistant_node_id, token, "
     "user_parent_id, requester_id, owner_user_id, agent_id, scope_version, model_name, began, "
@@ -207,6 +208,11 @@ async def all_checkpoints(db: aiosqlite.Connection) -> list[CheckpointRow]:
 
 
 async def forget_all(db: aiosqlite.Connection) -> None:
-    """還原失效：備份帶回來的半截內容一律不信，整張表與觸發器換成自己建的."""
+    """還原失效：備份帶回來的半截內容一律不信，整張表與觸發器換成自己建的.
+
+    觸發器掛在 ``user_sessions`` 上，刪表不會帶走它；同名的舊觸發器不先刪，
+    重建時看到同名的就不建了。不靠呼叫端先刪。
+    """
+    await db.execute(DROP_TRIGGER)
     await db.execute("DROP TABLE IF EXISTS turn_checkpoints")
     await create_table(db)

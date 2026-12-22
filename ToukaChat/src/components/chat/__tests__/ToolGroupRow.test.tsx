@@ -101,7 +101,9 @@ describe('ToolGroupRow', () => {
       status: 'awaiting_approval',
       interaction: { execId: 'i', kind: 'elicitation_form', message: 'm', schema: {} },
     });
-    render(<ToolGroupRow steps={[step('read0'), card, decided, form]} />);
+    // 重開結束的卡就算還帶著核准資料也不算在等人（ADR-0364）
+    const ended = step('exec4', { status: 'awaiting_approval', notRun: true, approval: { execId: 'e4' } });
+    render(<ToolGroupRow steps={[step('read0'), card, decided, form, ended]} />);
     fireEvent.click(summary());
     expect(summary()).toHaveAttribute('aria-expanded', 'false');
     expect(tracker()).toBe('exec1,form3');
