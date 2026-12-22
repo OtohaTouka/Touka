@@ -1586,12 +1586,14 @@
     },
     "interrupted_runs_notice": {
       "retrigger_success": "Re-triggered the background task for {{agent}}",
-      "heading": "{{count}} background tasks were left unfinished last time",
+      "heading": "{{count}} things were left unfinished last time",
       "unknown": "Unknown",
       "retrigger": "Re-trigger",
       "aborted_hint": "Aborted on restart, not resumed automatically.",
-      "heading_one": "{{count}} background task was left unfinished last time",
-      "heading_other": "{{count}} background tasks were left unfinished last time"
+      "turn_label": "A web chat turn was left halfway",
+      "open": "Open chat",
+      "heading_one": "{{count}} thing was left unfinished last time",
+      "heading_other": "{{count}} things were left unfinished last time"
     },
     "feedback_log": {
       "empty_state": "No feedback yet",
@@ -1862,6 +1864,14 @@
       "review_grant_gone": "This permission was deleted or no longer applies.",
       "review_grant_denied": "Only the project owner and admins can see the permission list. It is also gone once the project is deleted.",
       "review_grant_unreadable": "The permission list could not be read. Try again later."
+    },
+    "interrupted_turn": {
+      "heading": "Touka restarted while this turn was halfway done",
+      "unknown_steps": "These steps may or may not have run:",
+      "continue": "Continue",
+      "continue_hint": "You can also just type.",
+      "continued_marker": "Continued",
+      "continue_failed": "Could not continue: the conversation may have changed elsewhere. Refresh and try again."
     },
     "message_item": {
       "copy_code": "Copy Code",

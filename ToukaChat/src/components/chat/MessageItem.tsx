@@ -6,7 +6,7 @@ import Image from 'next/image';
 import { cn } from "@/lib/utils";
 import { Button } from '@/components/ui/button';
 import {
-  Copy, ChevronLeft, ChevronRight, Edit, Delete, RefreshCcw, ThumbsUp, ThumbsDown, FileText
+  Copy, Edit, Delete, RefreshCcw, ThumbsUp, ThumbsDown, FileText
 } from 'lucide-react';
 import { formatBytes } from '@/lib/chat/uploadClassify';
 import { ToolStepTracker } from "./ToolStepTracker";
@@ -15,6 +15,8 @@ import { InterjectionMarker } from "./InterjectionMarker";
 import { AgentActivityStrip } from "./AgentActivityStrip";
 import { RunningSubagentsBar } from "./RunningSubagentsBar";
 import { GenerationFailedNotice } from "./GenerationFailedNotice";
+import { ContinuePromptMarker, InterruptedTurnNotice } from "./InterruptedTurnNotice";
+import { BranchSwitcher } from "./BranchSwitcher";
 import { DeliveryFailedNotice } from "./DeliveryFailedNotice";
 import { TurnNoticeList } from "./TurnNoticeList";
 import { TurnChangesCard } from "./TurnChangesCard";
@@ -26,6 +28,7 @@ import { MessageNode, TreeHistory } from '@/lib/tree_history';
 import { hasTimeline } from '@/lib/chat/replyTimeline';
 import { splitNotices } from '@/lib/chat/turnNotices';
 import { GROUP_CHAT_ID } from '@/lib/chat/messageNavigation';
+import { canContinue, danglingContinue, isContinuePrompt } from '@/lib/chat/interruptedTurn';
 import { useTheme } from "@/lib/ThemeContext";
 import { SafeMarkdown } from "@/components/markdown/SafeMarkdown";
 import { MARKDOWN_BLOCK_COMPONENTS } from "@/components/markdown/markdownBlockComponents";
@@ -68,6 +71,8 @@ interface MessageItemProps {
   showRunningSubagents?: boolean;
   /** 正在串流的那則回覆（ADR-0348）：還沒寫完，不顯示情緒小標記。 */
   streamingReply?: boolean;
+  /** 按「繼續」（ADR-0367）：被打斷那則，或沒開始的提示那則。 */
+  handleContinue?: (id: string) => void;
 }
 
 export const MessageItem = React.memo(({
@@ -76,7 +81,7 @@ export const MessageItem = React.memo(({
   handleCopy, handleEditMessage, openedWith, handleDeleteMessage,
   handleRegenerate, handleSwitchMessage, handleApplyCode,
   feedback, onFeedback, onRequestDislike, readOnly = false, groupChat = false, showRunningSubagents = false,
-  streamingReply = false
+  streamingReply = false, handleContinue
 }: MessageItemProps) => {
   const { t } = useTranslation();
   // 外觀打磨包：密度（聊天間距）與泡泡樣式（圓角/方角）。IDE 模式維持自身緊湊樣式不受密度影響。
@@ -152,6 +157,17 @@ export const MessageItem = React.memo(({
   const isLeaf = msg.childrenIds.length === 0;
   const hasSiblings = siblings.length > 1;
   const canDelete = isLeaf || hasSiblings;
+  // 「繼續」（ADR-0367）：群聊、舊家、送出中都不給按；伺服器在交易裡再驗一次
+  const mayContinue = !!handleContinue && !groupChat && !readOnly && !isSending;
+  const interrupted = msg.role === 'assistant' && msg.interrupted === true;
+
+  const branchSwitcher = !readOnly && hasSiblings
+    ? <BranchSwitcher siblings={siblings} index={currentBranchIdx} onSwitch={handleSwitchMessage} /> : null;
+
+  if (isContinuePrompt(history, msg.id)) {
+    const retry = mayContinue && history.currentId === msg.id && danglingContinue(history);
+    return <ContinuePromptMarker retry={retry} onContinue={() => handleContinue?.(msg.id)} branch={branchSwitcher} />;
+  }
 
   return (
     <div className={cn(
@@ -159,6 +175,10 @@ export const MessageItem = React.memo(({
       msg.role === "user" ? "items-end" : "items-start",
       isIDE ? "gap-1" : compact ? "gap-3" : "gap-6"
     )}>
+      {interrupted && (
+        <InterruptedTurnNotice steps={msg.steps} onContinue={() => handleContinue?.(msg.id)}
+          showContinue={mayContinue && !writtenByGroup && canContinue(history, msg.id)} showHint={isLeaf && !readOnly} />
+      )}
       <div className={cn("flex flex-col gap-1 w-full min-w-0", msg.role === "user" ? "items-end" : "items-start")}>
         <div
           className={cn(
@@ -266,7 +286,7 @@ export const MessageItem = React.memo(({
               ) : (
                 renderReplyText(msg.content)
               )}
-              {msg.role === 'assistant' && msg.generationFailed && (
+              {msg.role === 'assistant' && msg.generationFailed && !interrupted && (
                 <GenerationFailedNotice messageId={msg.id} failure={msg.progress?.[GENERATION_FAILURE_KIND]} />
               )}
               {msg.role === 'assistant' && msg.deliveryFailed === true && (
@@ -349,29 +369,7 @@ export const MessageItem = React.memo(({
             </>
           )}
 
-          {!readOnly && siblings.length > 1 && (
-            <div className="flex items-center gap-1 bg-muted/50 rounded-full px-1.5 py-0.5 border border-border ml-1">
-              <button
-                disabled={currentBranchIdx <= 0}
-                onClick={() => handleSwitchMessage(siblings[currentBranchIdx - 1])}
-                className="p-1.5 text-xs disabled:opacity-20 hover:text-primary"
-                title={t('chat.message_item.previous_branch')}
-              >
-                <ChevronLeft size={12} />
-              </button>
-              <span className="text-xs font-black text-muted-foreground tabular-nums">
-                {currentBranchIdx + 1}/{siblings.length}
-              </span>
-              <button
-                disabled={currentBranchIdx >= siblings.length - 1}
-                onClick={() => handleSwitchMessage(siblings[currentBranchIdx + 1])}
-                className="p-1.5 text-xs disabled:opacity-20 hover:text-primary"
-                title={t('chat.message_item.next_branch')}
-              >
-                <ChevronRight size={12} />
-              </button>
-            </div>
-          )}
+          {branchSwitcher}
         </div>
       </div>
     </div>

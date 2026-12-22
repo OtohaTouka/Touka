@@ -19,8 +19,9 @@ import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final, Literal
 
+from src.services.authorization_gateway import can_access_session
 from src.services.interjection_queue import interjection_queue
-from src.utils.async_db import session_service
+from src.utils.async_db import SessionPersistenceError, session_service
 from src.utils.interrupted_turn import step_counts
 from src.utils.task_utils import spawn_logged
 from src.utils.text_position import utf16_len
@@ -218,16 +219,33 @@ def forget_interrupted_turn(session_id: str) -> None:
     _interrupted.pop(session_id, None)
 
 
-def interrupted_turns_for(identity: AgentIdentity) -> list[dict[str, Any]]:
-    """給 ``/stats`` 的 ``interrupted_runs``：只有那一輪的請求者本人看得到；不帶內容與請求者."""
-    return [
-        {
-            "kind": "turn",
-            "session_id": turn.session_id,
-            "agent": turn.agent,
-            "started_at": turn.started_at / _MS_PER_SECOND,
-            "steps_unknown": turn.steps_unknown,
-        }
-        for turn in _interrupted.values()
-        if identity.is_human and turn.requester_id == identity.agent_id
-    ]
+async def interrupted_turns_for(identity: AgentIdentity) -> list[dict[str, Any]]:
+    """給 ``/stats`` 的 ``interrupted_runs``：只有那一輪的請求者本人、現在還看得到那段對話才列.
+
+    對話已刪就從記憶體清掉；失去存取或讀不到時不列（讀不到不放寬，ADR-0367）。不帶內容與請求者。
+    """
+    runs: list[dict[str, Any]] = []
+    if not identity.is_human:
+        return runs
+    for turn in list(_interrupted.values()):  # 迴圈裡會清掉已刪的，走複本
+        if turn.requester_id != identity.agent_id:
+            continue
+        try:
+            binding = await session_service.session_binding(turn.session_id)
+        except SessionPersistenceError:
+            continue
+        if binding is None:
+            forget_interrupted_turn(turn.session_id)
+            continue
+        if not can_access_session(identity, binding.agent_id, binding.owner_user_id):
+            continue
+        runs.append(
+            {
+                "kind": "turn",
+                "session_id": turn.session_id,
+                "agent": turn.agent,
+                "started_at": turn.started_at / _MS_PER_SECOND,
+                "steps_unknown": turn.steps_unknown,
+            }
+        )
+    return runs
