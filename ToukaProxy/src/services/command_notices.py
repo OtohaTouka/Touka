@@ -188,6 +188,20 @@ def take_block(identity: AgentIdentity, ctx: Mapping[str, Any], session_id: str 
     return wrap_block(COMMAND_NOTICES, "\n".join(lines))
 
 
+def take_and_attach(
+    result_text: str,
+    identity: AgentIdentity,
+    ctx: Mapping[str, Any],
+    session_id: str | None,
+    handed: list[str] | None,
+) -> str:
+    """取走、接在工具結果後面；``handed`` 收下接上的那一段，清掉這個結果時留著（ADR-0366）."""
+    block = take_block(identity, ctx, session_id)
+    if block and handed is not None:
+        handed.append(block)
+    return attach_notices(result_text, block)
+
+
 def attach_notices(result_text: str, block: str) -> str:
     """接在工具結果後面；結構化 JSON 加成 ``command_notices`` 鍵，成敗才判得出來."""
     if not block:

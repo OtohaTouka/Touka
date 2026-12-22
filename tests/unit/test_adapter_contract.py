@@ -24,9 +24,10 @@ from src.handlers.adapters.gemini_adapter import GeminiAdapter
 from src.handlers.adapters.openai_adapter import OpenAIAdapter
 from src.handlers.adapters.responses_adapter import ResponsesAdapter
 from src.handlers.adapters.sampling import SAMPLING_PARAM_NAMES
+from src.services.command_notices import attach_notices
 from src.services.context_room import CLEARED_RESULT_NOTE
 from src.services.guard_service import guard_service
-from src.services.prompt_blocks import build_degraded_note
+from src.services.prompt_blocks import COMMAND_NOTICES, build_degraded_note, wrap_block
 from src.services.rhythm_service import WRAP_UP_NOTE
 from src.services.tool_images import OLD_IMAGE_NOTE, ToolImage
 from src.utils.turn_notices import NOTICE_HONESTY, turn_notice_event
@@ -742,6 +743,26 @@ async def test_clear_old_tool_results_again_touches_nothing_new(kind: type):
         await adapter.append_tool_results(state, [_big_result(mark)])
     assert adapter.clear_old_tool_results(state, 1) == 1
     assert adapter.clear_old_tool_results(state, 1) == 0
+
+
+_NOTICE = wrap_block(COMMAND_NOTICES, "- exec-9: failed, exit code 1")
+
+
+@pytest.mark.parametrize("kind", _ALL_ADAPTERS, ids=_ADAPTER_IDS)
+@pytest.mark.parametrize("images", [0, 1], ids=["text", "image"])
+async def test_clearing_keeps_the_command_notice_after_the_result(kind: type, images: int):
+    """A5 的通知（取走就算看過）接在被清掉的結果後面：四家都換成那句話＋同一段通知（ADR-0366）."""
+    adapter = kind()
+    state = await _clearing_state(adapter)
+    shots = tuple(ToolImage("image/png", "AAAA") for _ in range(images))
+    noticed = ToolResult("c-first", "read", attach_notices(f"FIRST\n{_BIG}", _NOTICE), shots,
+                         notices=_NOTICE)
+    await adapter.append_tool_results(state, [noticed])
+    await adapter.append_tool_results(state, [_big_result("SECOND")])
+    assert adapter.clear_old_tool_results(state, 1) == 1
+    after = json.dumps(_sent(adapter, state), ensure_ascii=False)
+    kept = json.dumps(f"{CLEARED_RESULT_NOTE}\n\n{_NOTICE}", ensure_ascii=False)[1:-1]
+    assert "FIRST" not in after and kept in after and after.count("exec-9") == 1
 
 
 async def test_responses_clearing_keeps_the_image_list():

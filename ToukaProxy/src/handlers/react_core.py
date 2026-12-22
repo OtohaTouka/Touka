@@ -158,12 +158,13 @@ def _cancel_turn_bound_tools(
 
 
 async def _collect_results(
-    tasks: list[tuple[str, str, asyncio.Task[Any], bool]], boxes: list[ToolImages]
+    tasks: list[tuple[str, str, asyncio.Task[Any], bool]], boxes: list[ToolImages],
+    handed: list[list[str]],
 ) -> list[ToolResult]:
-    """照呼叫的順序收結果，每個配上它帶回的圖（ADR-0363 PR 3a）。"""
+    """照呼叫的順序收結果，每個配上它帶回的圖（ADR-0363 PR 3a）與接上的背景指令通知（ADR-0366）。"""
     return [
-        ToolResult(call_id, name, await task, tuple(images.items))
-        for (call_id, name, task, _tied), images in zip(tasks, boxes, strict=True)
+        ToolResult(call_id, name, await task, tuple(images.items), "".join(notices))
+        for (call_id, name, task, _tied), images, notices in zip(tasks, boxes, handed, strict=True)
     ]
 
 
@@ -942,7 +943,8 @@ async def run_react_loop(  # noqa: PLR0915
             event_queue: asyncio.Queue = asyncio.Queue()
             execution_tasks = []
             boxes = [ToolImages(visible=sent_images.visible) for _ in turn.tool_calls]
-            for tc, images in zip(turn.tool_calls, boxes, strict=True):
+            handed: list[list[str]] = [[] for _ in turn.tool_calls]  # 接上的通知，清掉時留著
+            for tc, images, notices in zip(turn.tool_calls, boxes, handed, strict=True):
                 task = asyncio.create_task(
                     _refuse_cut_call(tc, event_queue)
                     if tc is cut_off
@@ -956,6 +958,7 @@ async def run_react_loop(  # noqa: PLR0915
                         actually_used_tools=actually_used_tools,
                         for_model=True,  # 太長的結果只截給模型的這份（ADR-0323）
                         images=images,
+                        notices=notices,
                     )
                 )
                 execution_tasks.append((tc.id, tc.name, task, _tied_to_the_turn(tc.name, tc.args)))
@@ -974,7 +977,7 @@ async def run_react_loop(  # noqa: PLR0915
                     yield sse_line(stamp_finished_at(event, int(get_current_epoch() * 1000)))
 
                 # 收集結果並回報給模型
-                results = await _collect_results(execution_tasks, boxes)
+                results = await _collect_results(execution_tasks, boxes, handed)
             finally:
                 _cancel_turn_bound_tools(
                     execution_tasks, everything=bool(context.get("subagent_run"))

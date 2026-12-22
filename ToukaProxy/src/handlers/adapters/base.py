@@ -17,7 +17,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, Protocol
 
-from src.services.context_room import CLEARED_RESULT_NOTE, result_clearable
+from src.services.context_room import cleared_text, result_clearable
 from src.utils.secret_text import sanitize_error_text
 
 if TYPE_CHECKING:
@@ -102,10 +102,11 @@ def text_setter(holder: dict[str, Any], key: str) -> Callable[[str], None]:
 class ResultSlots:
     """這一輪放進請求的工具結果，舊的在前；清掉時換成 CLEARED_RESULT_NOTE，清過的不再清（ADR-0366）.
 
-    不能清的（``result_clearable`` 為假）記 None，和 ``ContextRoom`` 保持同樣的順序。
+    不能清的（``result_clearable`` 為假）記 None，和 ``ContextRoom`` 保持同樣的順序。接在結果
+    後面的背景指令通知（``ToolResult.notices``）清掉時留著：取走就算看過，不會再給。
     """
 
-    _puts: list[Callable[[str], None] | None] = field(default_factory=list)
+    _puts: list[tuple[Callable[[str], None], str] | None] = field(default_factory=list)
     _cleared: int = 0
     # 一輪內整理（ADR-NNNN）：每一步開頭的訊息位置、在那之前的結果數與圖數；換進去的摘要在哪
     steps: list[tuple[int, int, int]] = field(default_factory=list)
@@ -115,8 +116,9 @@ class ResultSlots:
     bound: list[Any] | None = None
 
     def add(self, put: Callable[[str], None], result: ToolResult) -> None:
-        """記下一個結果怎麼換成一句話；不能清的記 None."""
-        self._puts.append(put if result_clearable(result.name, result.text) else None)
+        """記下一個結果怎麼換成一句話（和要留著的通知）；不能清的記 None."""
+        clearable = result_clearable(result.name, result.text, result.notices)
+        self._puts.append((put, result.notices) if clearable else None)
         self.images += len(result.images)
 
     @property
@@ -135,10 +137,10 @@ class ResultSlots:
     def clear(self, keep_last: int) -> int:
         """最新的 ``keep_last`` 個以外、還沒清的可清結果換成一句話；回清了幾個."""
         end = max(len(self._puts) - keep_last, 0)  # 要留的比登記的多就全部留著（同 ContextRoom）
-        puts = [(index, put) for index, put in enumerate(self._puts[self._cleared:end],
-                                                         self._cleared) if put is not None]
-        for _, put in puts:
-            put(CLEARED_RESULT_NOTE)
+        puts = [(index, slot) for index, slot in enumerate(self._puts[self._cleared:end],
+                                                           self._cleared) if slot is not None]
+        for _, (put, notices) in puts:
+            put(cleared_text(notices))
         self._cleared = max(self._cleared, end)
         if puts:
             self.edited(puts[0][0])
@@ -314,12 +316,17 @@ class ToolCall:
 
 
 class ToolResult(NamedTuple):
-    """一個工具的結果：給模型的文字，和它帶回的圖（ADR-0363 PR 3a）。"""
+    """一個工具的結果：給模型的文字，和它帶回的圖（ADR-0363 PR 3a）。
+
+    ``notices``：``text`` 尾端接上的背景指令通知（ADR-0365），由 tool_executor 交出來；這個結果
+    被清掉時留著（ADR-0366）。不從 ``text`` 裡找：工具輸出可以自己寫一段假的。
+    """
 
     call_id: str | None
     name: str
     text: str
     images: tuple[ToolImage, ...] = ()
+    notices: str = ""
 
 
 @dataclass

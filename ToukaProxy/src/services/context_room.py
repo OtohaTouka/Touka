@@ -9,6 +9,8 @@
 - 最近一步的結果一律留著。
 - 太短的（省不到空間，拒絕與錯誤說明多半很短）與 ``ask_user`` 的回答（人的回答，清掉模型會再問）
   不清；兩邊都記同一個位置，順序保持一致。
+- 接在結果後面的背景指令通知（A5，ADR-0365）清掉時留著：通知取走就算看過，同一輪不會再給。
+  長短只算結果本身（通知反正留著，省不到）。
 - 廠商說太長時（``context_too_long``）把最近一步以外可以清的全部清掉，只再送一次；
   下一次成功的一輪（廠商回報用量，沒回報時用估計值）之後才能再來一次。
 
@@ -43,9 +45,14 @@ COMPACT_AT_SHARE = CLEAR_AT_SHARE  # 清完還超過同一條線才整理（ADR-
 MAX_INEFFECTIVE_COMPACTIONS = 2  # 同一輪連續這麼多次沒效就不再整理
 
 
-def result_clearable(name: str, text: str) -> bool:
-    """這個結果可不可以清（兩邊用同一個判斷）."""
-    return name not in NEVER_CLEARED_TOOLS and len(text) >= MIN_CLEARED_CHARS
+def result_clearable(name: str, text: str, notices: str = "") -> bool:
+    """這個結果可不可以清（兩邊用同一個判斷）；``notices`` 清掉時留著，不算長度."""
+    return name not in NEVER_CLEARED_TOOLS and len(text) - len(notices) >= MIN_CLEARED_CHARS
+
+
+def cleared_text(notices: str) -> str:
+    """清掉後的文字：那句話，後面接著原本接上的背景指令通知（沒有就只有那句話）."""
+    return f"{CLEARED_RESULT_NOTE}\n\n{notices}" if notices else CLEARED_RESULT_NOTE
 
 
 @dataclass
@@ -53,7 +60,7 @@ class ContextRoom:
     """這一輪的空間帳；``window`` 是模型的 context window（token）."""
 
     window: int
-    _sizes: list[int] = field(default_factory=list)  # 每個結果的估計 token；不能清的記 0
+    _sizes: list[int] = field(default_factory=list)  # 每個結果的估計 token，不含通知；不能清的記 0
     _cleared: int = 0  # 前面已處理過的個數（清掉的，或略過不能清的）
     _base: int = 0  # 上一次廠商回報的總輸入＋輸出
     _delta: int = 0  # 之後新接的估計量；清掉的文字扣回，圖不扣
@@ -120,7 +127,9 @@ class ContextRoom:
         for result in results:
             tokens = estimate_tokens(result.text)
             self._delta += tokens + IMAGE_TOKENS * len(result.images)
-            self._sizes.append(tokens if result_clearable(result.name, result.text) else 0)
+            clearable = result_clearable(result.name, result.text, result.notices)
+            kept = estimate_tokens(result.notices)  # 清掉時留著，省不到
+            self._sizes.append(max(tokens - kept, 1) if clearable else 0)
         self._last_step = len(results)
 
     def _freed(self, index: int) -> int:
