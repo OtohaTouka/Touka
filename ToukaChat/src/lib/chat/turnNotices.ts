@@ -34,11 +34,17 @@ const TURN_NOTICE_KINDS = [
   'review_grant_revoked',
   'presence_lapsed',
   'presence_restored',
-  'presence_rounds_exhausted'
+  'presence_rounds_exhausted',
+  'context_trimmed',
+  'context_compacted',
+  'context_compaction_stuck'
 ] as const;
 
 /** 審查員改了授權清單（ADR-0357）：不是警告，另外顯示，也能展開。 */
 const GRANT_NOTICE_KINDS: readonly string[] = ['review_grant_created', 'review_grant_revoked'];
+
+/** 一輪內整理（ADR-0369）：畫成分隔線，不算警告。 */
+const DIVIDER_NOTICE_KINDS: readonly string[] = ['context_compacted'];
 
 export type TurnNoticeKind = (typeof TURN_NOTICE_KINDS)[number];
 
@@ -61,8 +67,20 @@ export interface TurnNotice {
   params: Record<string, string | number>;
 }
 
-/** 有上限；滿了只有授權清單的變動還進得去，擠掉最舊的單一工具小提示、先擠計時（同後端 `add_notice`）。 */
+/** 後一則帶到目前為止的總數，蓋掉同種類的前一則（位置不變，滿了也照樣更新）：一輪只留一則（ADR-0368）。 */
+const REPLACED_NOTICE_KINDS = [
+  'context_trimmed'
+] as const;
+
+/**
+ * 有上限；滿了只有授權清單的變動還進得去，擠掉最舊的單一工具小提示、先擠計時（同後端 `add_notice`）。
+ * REPLACED_NOTICE_KINDS 的種類蓋掉同種類的前一則，不另加一則。
+ */
 export function addNotice(notices: TurnNotice[], notice: TurnNotice): TurnNotice[] {
+  const earlier = (REPLACED_NOTICE_KINDS as readonly string[]).includes(notice.kind)
+    ? notices.findIndex((kept) => kept.kind === notice.kind)
+    : -1;
+  if (earlier >= 0) return notices.map((kept, index) => (index === earlier ? notice : kept));
   if (notices.length < MAX_NOTICES_PER_NODE) return [...notices, notice];
   const timing = notices.findIndex((kept) => kept.kind === 'tool_finished');
   const spare = timing >= 0 ? timing : notices.findIndex((kept) => (PER_TOOL_NOTICE_KINDS as readonly string[]).includes(kept.kind));
@@ -116,23 +134,32 @@ function isKind(value: unknown): value is TurnNoticeKind {
 }
 
 /**
- * 分成四份，各自照原本的順序：
+ * 分成五份，各自照原本的順序：
  * - byStep：單一工具的灰字，同一個工具編號已經有工具列的，交給那一列顯示（不在下面重複列）；
  * - toolNotes：其餘單一工具的灰字（對不上的、舊資料沒有編號的）；
  * - grants：審查員記下或取消的授權；
+ * - dividers：較早的內容已整理（分隔線）；
  * - warnings：整回合的警告。
  */
 export function splitNotices(
   notices: readonly TurnNotice[],
   stepIds: ReadonlySet<string>,
-): { toolNotes: TurnNotice[]; grants: TurnNotice[]; warnings: TurnNotice[]; byStep: Map<string, TurnNotice[]> } {
+): {
+  toolNotes: TurnNotice[]; grants: TurnNotice[]; dividers: TurnNotice[]; warnings: TurnNotice[];
+  byStep: Map<string, TurnNotice[]>;
+} {
   const toolNotes: TurnNotice[] = [];
   const grants: TurnNotice[] = [];
+  const dividers: TurnNotice[] = [];
   const warnings: TurnNotice[] = [];
   const byStep = new Map<string, TurnNotice[]>();
   for (const notice of notices) {
     if (GRANT_NOTICE_KINDS.includes(notice.kind)) {
       grants.push(notice);
+      continue;
+    }
+    if (DIVIDER_NOTICE_KINDS.includes(notice.kind)) {
+      dividers.push(notice);
       continue;
     }
     if (!(PER_TOOL_NOTICE_KINDS as readonly string[]).includes(notice.kind)) {
@@ -146,7 +173,7 @@ export function splitNotices(
     }
     toolNotes.push(notice);
   }
-  return { toolNotes, grants, warnings, byStep };
+  return { toolNotes, grants, dividers, warnings, byStep };
 }
 
 /** 串流事件 → 存進節點的小提示；種類不認得或參數不是物件就不存。 */

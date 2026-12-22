@@ -44,7 +44,7 @@ def trim(monkeypatch):
     monkeypatch.setattr(svc, "_resolve_model", lambda _linear: "synthetic-model")
     monkeypatch.setattr(svc, "_check_model_cooldown", lambda *_a: False)
     monkeypatch.setattr(svc, "_current_total_tokens", lambda *_a: 100)
-    monkeypatch.setattr(sliding, "get_context_window", lambda _model: 100)
+    monkeypatch.setattr(sliding, "get_home_window", lambda _model: 100)
     monkeypatch.setattr(
         svc, "compute_split_by_tokens", lambda linear, *_a: (linear[:1], linear[1:])
     )
@@ -233,7 +233,7 @@ async def test_trim_summary_is_at_most_half_the_prelude_limit(trim, monkeypatch)
     """剪裁摘要最多前情上限的一半（和合併保留的額度一致），一段擠不掉整份前情（F6、第 2 輪 G10）."""
     config = SlidingWindowConfig(enabled=True, summary_budget_pct=5, prelude_max_tokens=1_000)
     monkeypatch.setattr(trim.service, "load_config", lambda: config)
-    monkeypatch.setattr(sliding, "get_context_window", lambda _model: 1_000_000)
+    monkeypatch.setattr(sliding, "get_home_window", lambda _model: 1_000_000)
     monkeypatch.setattr(trim.service, "_current_total_tokens", lambda *_a: 1_000_000)
     await seed("chat")
     assert await service.set_home("chat", A, True)

@@ -190,7 +190,7 @@ async def test_trim_checks_scope_before_archive_and_summary(monkeypatch):
     config = SlidingWindowConfig(enabled=True, summary_budget_pct=5)
     monkeypatch.setattr(service, "load_config", lambda: config)
     monkeypatch.setattr(service, "_resolve_model", lambda _: "synthetic")
-    monkeypatch.setattr(sliding, "get_context_window", lambda _: 100)
+    monkeypatch.setattr(sliding, "get_home_window", lambda _: 100)
     monkeypatch.setattr(service, "_check_model_cooldown", lambda *_: False)
     monkeypatch.setattr(service, "_current_total_tokens", lambda *_: 100)
     monkeypatch.setattr(

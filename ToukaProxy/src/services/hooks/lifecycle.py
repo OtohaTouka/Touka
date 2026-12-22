@@ -146,12 +146,12 @@ def notify_subagent_stop(
     )
 
 
-def notify_pre_compact(identity: Any, session_id: str) -> None:
-    """滑動視窗要剪裁了；不等 hook（禁令 28、57）。"""
+def notify_pre_compact(identity: Any, session_id: str, *, pre_tokens: int) -> None:
+    """滑動視窗要剪裁了，或一輪中要整理較早的內容（ADR-0369）；``pre_tokens``＝整理前；不等 hook."""
     _notify(
         PRE_COMPACT_EVENT,
         {"session_id": session_id, "identity": identity},
-        lambda: {"trigger": AUTO_COMPACT},
+        lambda: {"trigger": AUTO_COMPACT, "pre_tokens": pre_tokens},
         match=(AUTO_COMPACT,),
     )
 

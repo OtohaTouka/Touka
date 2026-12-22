@@ -47,13 +47,17 @@ from . import retry
 from .base import (
     THINKING_PROFILE_KEY,
     MidLoopAction,
+    ResultSlots,
     RoundError,
     ToolCall,
     Turn,
+    cut_history,
     hold_tool_setting,
     interjection_text,
+    message_items,
     only_keys,
     round_has_tools,
+    user_text_message,
 )
 from .stream_timeout import RoundClock
 from .usage import estimate_partial_usage, normalized_usage, usage_count
@@ -63,7 +67,7 @@ if TYPE_CHECKING:
 
     from src.models.interjection import Interjection
 
-    from .base import StopReason, ToolResult
+    from .base import HistoryCut, StopReason, ToolResult
     from .usage import PartialUsage
 
 logger = logging.getLogger(__name__)
@@ -79,7 +83,7 @@ _STOP_REASONS: dict[str, StopReason] = {
     "stop_sequence": "end",
     "tool_use": "end",
     "max_tokens": "max_tokens",
-    "model_context_window_exceeded": "max_tokens",
+    "model_context_window_exceeded": "context_too_long",  # 讀到上限，不是輸出上限（ADR-0368）
     "refusal": "refusal",
 }
 
@@ -162,6 +166,7 @@ class _State:
     honesty_forced: bool = False  # ADR-0157：矯正輪曾強制 tool_choice（工具輪後解除）
     stream: bool = False  # ADR-0248 D2：送出當下才選 stream()／create()，不寫進 kwargs
     progress: _StreamProgress | None = None  # 目前這一輪串流（非串流路徑恆為 None）
+    results: ResultSlots = field(default_factory=ResultSlots)  # 這一輪接進去的工具結果（ADR-0368）
 
     @property
     def chunk_model(self) -> str:
@@ -233,11 +238,14 @@ class ClaudeAdapter:
             if stop_sequences:
                 kwargs["stop_sequences"] = stop_sequences
 
+        rules = claude_rules(kwargs["model"])
         return _State(
             kwargs=kwargs,
             client=context.get("anthropic_client"),
             is_native_anthropic=is_native_anthropic,
-            stream=self._stream and claude_rules(kwargs["model"]).stream,  # D6：規則表開關
+            stream=self._stream and rules.stream,  # D6：規則表開關
+            # 思考綁定歷史：一輪內改了較早的結果、圖或換成摘要，之後的思考區塊拿掉（ADR-0369）
+            results=ResultSlots(bound=kwargs["messages"] if rules.binds_thinking else None),
         )
 
     async def send_round(self, state: _State) -> Any:
@@ -309,6 +317,7 @@ class ClaudeAdapter:
 
     def append_assistant_turn(self, state: _State, turn: Turn) -> None:
         """把 assistant 原形 blocks 寫回歷史（SDK 物件透傳，resend 相容）。"""
+        state.results.mark_step(len(state.kwargs["messages"]))
         state.kwargs["messages"].append({"role": "assistant", "content": turn.raw_assistant})
 
     async def append_tool_results(
@@ -319,10 +328,12 @@ class ClaudeAdapter:
         sent = []
         for result in results:
             content: list[dict] = [{"type": "text", "text": result.text}]
+            state.results.add(swap_for_text(content[0]), result)
             for image in result.images:
                 content.append({"type": "image", "source": {
                     "type": "base64", "media_type": image.media_type, "data": image.data}})
-                sent.append(SentImage(len(image.data), swap_for_text(content[-1])))
+                sent.append(SentImage(len(image.data),
+                                      state.results.watch(swap_for_text(content[-1]))))
             user_msg["content"].append(
                 {"type": "tool_result", "tool_use_id": result.call_id, "content": content})
 
@@ -344,6 +355,18 @@ class ClaudeAdapter:
             state.kwargs["tool_choice"] = {"type": "auto"}
             state.honesty_forced = False
         return sent
+
+    def clear_old_tool_results(self, state: _State, keep_last: int) -> int:
+        """較早的 tool_result 文字換成一句話（快取斷點在外層區塊，不受影響）。
+
+        思考區塊綁定歷史的型號，被改的那一步之後的思考區塊一起拿掉（``ResultSlots.bound``，ADR-0369）。
+        """
+        return state.results.clear(keep_last)
+
+    def replace_history(self, state: _State, keep_steps: int) -> HistoryCut | None:
+        """系統提示在 kwargs["system"]；思考區塊綁定歷史的型號拿掉保留步驟的思考（ADR-0369）。"""
+        return cut_history(state.kwargs["messages"], state.results, keep_steps, head=0,
+                           normalize=message_items, user_message=user_text_message)
 
     def build_denied_turn(self, state: _State, turn: Turn, reason: str) -> None:
         """耗盡輪：assistant 原形＋denied tool_result＋WRAP_UP text（同一 user 訊息）。"""
@@ -508,4 +531,4 @@ def _sdk_error(error: Exception, *, opened: bool = False, stream: bool = True) -
         return retry.on_error_body(result, body, "Claude")
     result = replace(result, detail=retry.error_message(error.body))
     return retry.on_status(result, error.status_code, error.response.headers,
-                           f"Claude busy ({error.status_code})")
+                           f"Claude busy ({error.status_code})", code=retry.error_code(error.body))

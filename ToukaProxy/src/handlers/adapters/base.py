@@ -12,9 +12,12 @@
 from __future__ import annotations
 
 import copy
+import json
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, Protocol
 
+from src.services.context_room import cleared_text, result_clearable
 from src.utils.secret_text import sanitize_error_text
 
 if TYPE_CHECKING:
@@ -26,8 +29,10 @@ if TYPE_CHECKING:
     from .usage import PartialUsage
 
 # 正規化停止原因（ADR-0244）：end＝模型自己正常收尾（含工具輪）；max_tokens＝輸出被截斷；
-# refusal＝模型拒答；safety＝廠商安全過濾；error＝其他一切（未知值、缺欄、形狀異常）。
-StopReason = Literal["end", "max_tokens", "refusal", "safety", "error"]
+# refusal＝模型拒答；safety＝廠商安全過濾；error＝其他一切（未知值、缺欄、形狀異常）；
+# context_too_long＝模型讀到 context window 上限、回覆被切斷（Claude
+# ``model_context_window_exceeded``，ADR-0368）。
+StopReason = Literal["end", "max_tokens", "refusal", "safety", "error", "context_too_long"]
 
 # 思考強度（r55）：只讓 Claude 5.5 少想；不影響路由、工具、權限、花費上限、身分。主迴圈由
 # routers/proxy.py、complete_once 由用途表放進 adapter context 的同一個鍵，只有 ClaudeAdapter 讀。
@@ -84,6 +89,220 @@ def only_keys(messages: list[Any], keys: frozenset[str]) -> list[Any]:
             for m in messages]
 
 
+def text_setter(holder: dict[str, Any], key: str) -> Callable[[str], None]:
+    """``holder[key]`` 換成一句話（工具結果的文字在哪一格，各家不同）."""
+
+    def put(note: str) -> None:
+        holder[key] = note
+
+    return put
+
+
+@dataclass
+class ResultSlots:
+    """這一輪放進請求的工具結果，舊的在前；清掉時換成 CLEARED_RESULT_NOTE，清過的不再清（ADR-0368）.
+
+    不能清的（``result_clearable`` 為假）記 None，和 ``ContextRoom`` 保持同樣的順序。接在結果
+    後面的背景指令通知（``ToolResult.notices``）清掉時留著：取走就算看過，不會再給。
+    """
+
+    _puts: list[tuple[Callable[[str], None], str] | None] = field(default_factory=list)
+    _cleared: int = 0
+    # 一輪內整理（ADR-0369）：每一步開頭的訊息位置、在那之前的結果數與圖數；換進去的摘要在哪
+    steps: list[tuple[int, int, int]] = field(default_factory=list)
+    images: int = 0
+    summary_at: int | None = None
+    # 思考區塊綁定歷史的型號：這一輪的訊息（改了較早的結果或圖，之後的思考區塊拿掉；ADR-0369）
+    bound: list[Any] | None = None
+
+    def add(self, put: Callable[[str], None], result: ToolResult) -> None:
+        """記下一個結果怎麼換成一句話（和要留著的通知）；不能清的記 None."""
+        clearable = result_clearable(result.name, result.text, result.notices)
+        self._puts.append((put, result.notices) if clearable else None)
+        self.images += len(result.images)
+
+    @property
+    def count(self) -> int:
+        """登記了幾個結果."""
+        return len(self._puts)
+
+    def mark_step(self, position: int) -> None:
+        """模型這一步的訊息要寫在 ``position``（之後接這一步的工具結果）."""
+        self.steps.append((position, self.count, self.images))
+
+    def skip_to(self, count: int) -> None:
+        """前 ``count`` 個結果已經不在請求裡：之後不再清，也不算清掉."""
+        self._cleared = max(self._cleared, count)
+
+    def clear(self, keep_last: int) -> int:
+        """最新的 ``keep_last`` 個以外、還沒清的可清結果換成一句話；回清了幾個."""
+        end = max(len(self._puts) - keep_last, 0)  # 要留的比登記的多就全部留著（同 ContextRoom）
+        puts = [(index, slot) for index, slot in enumerate(self._puts[self._cleared:end],
+                                                           self._cleared) if slot is not None]
+        for _, (put, notices) in puts:
+            put(cleared_text(notices))
+        self._cleared = max(self._cleared, end)
+        if puts:
+            self.edited(puts[0][0])
+        return len(puts)
+
+    def watch(self, put: Callable[[str], None]) -> Callable[[str], None]:
+        """最新那個結果裡的圖：換成一句話時也算改了那一步."""
+        index = self.count - 1
+
+        def swap(note: str) -> None:
+            put(note)
+            self.edited(index)
+
+        return swap
+
+    def edited(self, index: int) -> None:
+        """第 ``index`` 個結果改了：``bound`` 時那一步之後的思考區塊全部拿掉（ADR-0369）.
+
+        官方（preserved thinking）：改了較早的內容，之後的思考區塊都失效；拿掉最後一段思考區塊，
+        前面的仍然有效。那一步的模型訊息在被改的結果之前，留著。沒記到步就全部拿掉。
+        """
+        if self.bound is not None:
+            step = max((at for at, before, _ in self.steps if before <= index), default=-1)
+            drop_thinking(self.bound, step + 1)
+
+
+_TEXT_PARTS = frozenset({"text", "input_text", "output_text"})
+_FILE_PARTS = frozenset({"image", "document", "image_url", "input_image", "input_file", "file"})
+_DROPPED_THINKING = frozenset({"thinking", "redacted_thinking"})
+
+
+@dataclass(frozen=True)
+class HistoryItem:
+    """請求裡的一則攤平成文字（ADR-0369）：圖與文件只記張數，思考不收，developer 算 system."""
+
+    role: Literal["user", "assistant", "tool", "system", "summary"]
+    text: str
+    tool: str | None = None
+    args: Mapping[str, Any] | None = None
+    attachments: int = 0
+
+
+@dataclass
+class HistoryCut:
+    """要換掉的那一段（由舊到新）；``replace(text)`` 才改請求、換成一則 user（只呼叫一次）."""
+
+    items: list[HistoryItem]
+    dropped_results: int
+    dropped_images: int
+    replace: Callable[[str], None]
+
+
+def field_of(obj: Any, key: str) -> Any:
+    """取 dict 的鍵或物件的屬性（SDK 物件與 dict 都讀得到）."""
+    return obj.get(key) if isinstance(obj, Mapping) else getattr(obj, key, None)
+
+
+def _args(raw: Any) -> Mapping[str, Any] | None:
+    if isinstance(raw, Mapping):
+        return raw
+    if not isinstance(raw, str):
+        return None
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        parsed = None
+    return parsed if isinstance(parsed, dict) else {"arguments": raw}
+
+
+def parts_text(content: Any) -> tuple[str, int]:
+    """字串或區塊清單 → (文字, 圖與文件張數)."""
+    if isinstance(content, str):
+        return content, 0
+    texts, files = [], 0
+    for part in content if isinstance(content, list) else ():
+        kind = field_of(part, "type")
+        if kind in _TEXT_PARTS and isinstance(field_of(part, "text"), str):
+            texts.append(field_of(part, "text"))
+        files += kind in _FILE_PARTS
+    return "\n".join(texts), files
+
+
+def _call(name: Any, args: Any) -> HistoryItem:
+    return HistoryItem("assistant", "", name if isinstance(name, str) else None, _args(args))
+
+
+def message_items(message: Any) -> list[HistoryItem]:
+    """Claude、相容 Chat、Responses 的一則訊息（或 input item）攤平（三家的區塊名稱不衝突）."""
+    kind = field_of(message, "type")
+    if kind == "function_call":
+        return [_call(field_of(message, "name"), field_of(message, "arguments"))]
+    if kind == "function_call_output":
+        text, files = parts_text(field_of(message, "output"))
+        return [HistoryItem("tool", text, attachments=files)]
+    role = {"assistant": "assistant", "tool": "tool", "system": "system",
+            "developer": "system"}.get(field_of(message, "role"), "user")
+    content = field_of(message, "content")
+    calls: list[HistoryItem] = []
+    for block in content if isinstance(content, list) else ():
+        if field_of(block, "type") == "tool_use":
+            calls.append(_call(field_of(block, "name"), field_of(block, "input")))
+        elif field_of(block, "type") == "tool_result":
+            text, files = parts_text(field_of(block, "content"))
+            calls.append(HistoryItem("tool", text, attachments=files))
+    for call in field_of(message, "tool_calls") or ():
+        function = field_of(call, "function")
+        calls.append(_call(field_of(function, "name"), field_of(function, "arguments")))
+    text, files = parts_text(content)
+    head = [HistoryItem(role, text, attachments=files)] if text or files else []
+    return head + calls
+
+
+def user_text_message(text: str) -> dict[str, Any]:
+    """Claude、相容 Chat、Responses 共用的一則 user 文字訊息."""
+    return {"role": "user", "content": text}
+
+
+def drop_thinking(messages: list[Any], start: int) -> None:
+    """``start`` 之後的 assistant 訊息拿掉思考區塊（文字與工具呼叫留著；ADR-0369）."""
+    for message in messages[start:]:
+        content = field_of(message, "content")
+        if field_of(message, "role") == "assistant" and isinstance(content, list):
+            message["content"] = [
+                b for b in content if field_of(b, "type") not in _DROPPED_THINKING]
+
+
+def cut_history(
+    messages: list[Any], results: ResultSlots, keep_steps: int, *, head: int,
+    normalize: Callable[[Any], list[HistoryItem]], user_message: Callable[[str], Any],
+) -> HistoryCut | None:
+    """從哪裡切（ADR-0369）；切點不大於 ``head``（系統提示之後）回 None.
+
+    超過 ``keep_steps`` 步切在倒數第 ``keep_steps`` 步的開頭，不超過切在第一步的開頭，一步都沒有
+    整段換掉。
+    """
+    steps = results.steps
+    end = (len(messages), results.count, results.images)
+    if len(steps) > keep_steps:
+        cut, dropped, images = steps[len(steps) - keep_steps] if keep_steps > 0 else end
+    else:
+        cut, dropped, images = steps[0] if steps else end
+    if cut <= head:
+        return None
+    items: list[HistoryItem] = []
+    for index in range(head, cut):
+        flat = normalize(messages[index])
+        if index == results.summary_at:
+            flat = [HistoryItem("summary", "\n".join(item.text for item in flat))]
+        items += flat
+
+    def apply(text: str) -> None:
+        messages[head:cut] = [user_message(text)]
+        shift = cut - head - 1
+        results.steps = [(at - shift, r, i) for at, r, i in results.steps if at >= cut]
+        results.summary_at = head
+        results.skip_to(dropped)
+        if results.bound is not None:  # 思考區塊綁定歷史：保留步驟的思考拿掉
+            drop_thinking(messages, head + 1)
+
+    return HistoryCut(items, dropped, images, apply)
+
+
 @dataclass
 class ToolCall:
     """正規化的工具呼叫（fan-out 用；歷史寫回不用它——見 raw_assistant 不變式）。"""
@@ -94,12 +313,17 @@ class ToolCall:
 
 
 class ToolResult(NamedTuple):
-    """一個工具的結果：給模型的文字，和它帶回的圖（ADR-0363 PR 3a）。"""
+    """一個工具的結果：給模型的文字，和它帶回的圖（ADR-0363 PR 3a）。
+
+    ``notices``：``text`` 尾端接上的背景指令通知（ADR-0365），由 tool_executor 交出來；這個結果
+    被清掉時留著（ADR-0368）。不從 ``text`` 裡找：工具輸出可以自己寫一段假的。
+    """
 
     call_id: str | None
     name: str
     text: str
     images: tuple[ToolImage, ...] = ()
+    notices: str = ""
 
 
 @dataclass
@@ -196,6 +420,17 @@ class ProviderAdapter(Protocol):
         tool_config AUTO 重置；assistant 原形若該方言慣例是「與結果同時寫回」
         （gemini），append_assistant_turn 可為 no-op、由本方法一併寫回。
         """
+        ...
+
+    def clear_old_tool_results(self, state: Any, keep_last: int) -> int:
+        """只改這一輪要送出的請求：最新 keep_last 個以外的工具結果換成一句話.
+
+        回清了幾個；存檔與畫面不動（ADR-0368）。
+        """
+        ...
+
+    def replace_history(self, state: Any, keep_steps: int) -> HistoryCut | None:
+        """這一輪的請求裡，最近 keep_steps 步以前（系統提示除外）換成一則 user 訊息（ADR-0369）."""
         ...
 
     def build_denied_turn(self, state: Any, turn: Turn, reason: str) -> None:

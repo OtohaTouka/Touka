@@ -160,7 +160,7 @@ npm run package
 *   **禁令 25（端點認證守衛強制）**〔全系統〕：所有新建或修改的 FastAPI route handler，若非在 `endpoint_auth_allowlist.py` 豁免清單中，**必須**在函式簽名中加入至少一個認證 Depends（`get_verified_identity`、`_require_*_role()` 或 `verify_heartbeat_token` 等）。**嚴禁**新增項目至 `GRANDFATHER` 清單（清單永久維持空）——違規時 Guard #24 在 `guard_all.py` 中自動攔截（ADR-0034）。
 *   **禁令 26**〔模組：proxy、heartbeat〕：awaken 驗 token 只准 verify_heartbeat_token。全文：docs/rules/proxy.md
 *   **禁令 27（來回計算 SSOT）**〔全系統〕：全系統計算「對話則數」**必須**呼叫 `ToukaProxy/src/utils/history_manager.py` 的 `count_rounds_from_linear()`（後端）或 `ToukaChat/src/lib/export-utils.ts` 的 `countRounds()`（前端）。嚴禁在業務邏輯中自行實作 user 計數或節點計數作為「則數」替代品。（ADR-0036）
-*   **禁令 28**〔模組：proxy〕：滑動視窗只能回合結束後、兩個授權點觸發，且經每對話鎖。全文：docs/rules/proxy.md
+*   **禁令 28**〔模組：proxy〕：滑動視窗只能回合結束後、兩個授權點觸發，且經每對話鎖；一輪中只能整理送給模型的副本。全文：docs/rules/proxy.md
 *   **禁令 29**〔模組：memory、dispatch、proxy〕：DispatchAgent 看板走 MissionManager 與能力校驗。全文：docs/rules/memory.md
 *   **禁令 30**〔模組：memory、dispatch、proxy〕：看板狀態走 FSM，不得跳過 DOING，DONE 後不能再改。全文：docs/rules/memory.md
 *   **禁令 31**〔模組：memory、dispatch、proxy〕：FAILED 狀態只有監督能力或特權身分能重設。全文：docs/rules/memory.md

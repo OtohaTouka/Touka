@@ -131,14 +131,17 @@ class SentImages:
     def __init__(self, *, visible: bool) -> None:
         self.visible = visible
         self._refusals = 0
-        self._sent: list[SentImage] = []
+        self._sent: list[SentImage] = []  # 一律是最後放進去的那幾張（從前面拿掉或整批換掉）
+        self._added = 0  # 這一輪總共放進去幾張
 
     def _over(self, count: int, size: int) -> bool:
         return len(self._sent) > count or sum(image.size for image in self._sent) > size
 
     def add(self, sent: Iterable[SentImage]) -> None:
         """記下新放進去的；超過上限就把較早的換成一句話，最新的一張一定留著."""
-        self._sent += sent
+        fresh = list(sent)
+        self._added += len(fresh)
+        self._sent += fresh
         if self._over(MAX_SENT_IMAGES, MAX_SENT_BYTES):
             while len(self._sent) > 1 and self._over(KEEP_IMAGES, KEEP_BYTES):
                 self._sent.pop(0).replace(OLD_IMAGE_NOTE)
@@ -146,6 +149,20 @@ class SentImages:
     def to_blame(self, error_type: str) -> bool:
         """廠商拒絕這一輪，會不會是圖的問題：圖壞掉、像素太大、模型其實看不到."""
         return bool(self._sent) and error_type in _IMAGE_REFUSALS
+
+    def has_any(self) -> bool:
+        """請求裡現在還有沒有圖."""
+        return bool(self._sent)
+
+    def forget_first(self, count: int) -> None:
+        """這一輪放進去的前 ``count`` 張已經跟著較早的內容被換掉（ADR-0369）：從帳上拿掉，不再換."""
+        del self._sent[:max(count - (self._added - len(self._sent)), 0)]
+
+    def drop_all(self) -> None:
+        """內容太長（ADR-0368）：全部換成一句話；是空間問題，不算拒絕，之後的工具照樣收圖."""
+        sent, self._sent = self._sent, []
+        for image in sent:
+            image.replace(OLD_IMAGE_NOTE)
 
     def take_out(self) -> None:
         """廠商不收：全部換成一句話，請求可以再送一次；第二次起，這則回覆不再給圖."""

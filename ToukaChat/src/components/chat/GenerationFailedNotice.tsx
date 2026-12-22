@@ -14,6 +14,7 @@ const REASON_KEYS = new Map<unknown, string>([
   ['server_error', 'chat.message_item.generation_failed_reason.server_error'],
   ['model_not_found', 'chat.message_item.generation_failed_reason.model_not_found'],
   ['invalid_request', 'chat.message_item.generation_failed_reason.invalid_request'],
+  ['context_too_long', 'chat.message_item.generation_failed_reason.context_too_long'],
 ]);
 
 interface GenerationFailedNoticeProps {

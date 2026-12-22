@@ -666,3 +666,23 @@ async def test_honesty_guard_still_forces_on_legacy_model():
     state, action = await _honesty("claude-3-5-sonnet")
     assert action is not None
     assert state.kwargs["tool_choice"] == {"type": "any"}
+
+
+# ── 思考區塊綁定歷史（ADR-0369）：換掉較早的歷史後，保留的思考區塊要拿掉 ─────────────
+
+
+@pytest.mark.parametrize("model", [
+    "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-1",
+    "claude-fable-5-2", "claude-mythos-5-1", "claude-mythos-5-2", "claude-opus-5-5-20261101",
+])
+def test_binds_thinking_models(model):
+    assert claude_rules(model).binds_thinking
+    assert rules_for(model).binds_thinking
+
+
+@pytest.mark.parametrize("model", [
+    "claude-fable-5", "claude-opus-5", "claude-opus-4-8", "claude-sonnet-4-6",
+    "claude-mythos-preview", "claude-opus-5-6", "claude-sonnet-5", "gpt-6-luna", "gemini-3-pro",
+])
+def test_other_models_keep_thinking(model):
+    assert not rules_for(model).binds_thinking

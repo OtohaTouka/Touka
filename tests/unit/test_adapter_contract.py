@@ -3,26 +3,37 @@
 本套件＝Protocol 語意的 SSOT：每個 adapter 都必須通過同一組義務。E1 掛上
 OpenAIAdapter；E3 補 ClaudeAdapter 專屬義務（雙 egress、斷點輪替、ingress
 對映實名）；ADR-0157 補三家 Honesty Guard（K2 推廣）＋gemini thought 分頻
-（K3）。keepalive 已升核心（K1）＝tests/proxy/test_core_keepalive.py。核心
+（K3）；ADR-0368 補四家 `clear_old_tool_results`（換成那句話、
+配對編號不動、清過不再清）。keepalive 已升核心（K1）＝tests/proxy/test_core_keepalive.py。核心
 行為（迴圈/中斷/保險絲/SSE 時序）由特徵化 golden 套件把關，此處專測 adapter
 的 wire 職責（request 整備/回合解析/歷史寫回/終端包裝）。
 """
 
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, patch
 
 import pytest
-from src.handlers.adapters.base import ToolCall, ToolResult, Turn
+from src.adapters.schemas import OpenAIChatRequest, OpenAIMessage
+from src.handlers.adapters.base import ResultSlots, ToolCall, ToolResult, Turn
 from src.handlers.adapters.claude_adapter import ClaudeAdapter
 from src.handlers.adapters.gemini_adapter import GeminiAdapter
 from src.handlers.adapters.openai_adapter import OpenAIAdapter
+from src.handlers.adapters.responses_adapter import ResponsesAdapter
 from src.handlers.adapters.sampling import SAMPLING_PARAM_NAMES
+from src.services.command_notices import attach_notices
+from src.services.context_room import CLEARED_RESULT_NOTE
 from src.services.guard_service import guard_service
-from src.services.prompt_blocks import build_degraded_note
+from src.services.prompt_blocks import COMMAND_NOTICES, build_degraded_note, wrap_block
 from src.services.rhythm_service import WRAP_UP_NOTE
+from src.services.tool_images import OLD_IMAGE_NOTE, ToolImage
 from src.utils.turn_notices import NOTICE_HONESTY, turn_notice_event
+
+if TYPE_CHECKING:
+    from src.services.tool_images import SentImage
 
 
 def _request(messages: list[dict], **extra) -> MagicMock:
@@ -664,3 +675,323 @@ async def test_gemini_call_ids_differ_between_runs():
     ids = [call.id for call in (*first.tool_calls, *second.tool_calls)]
     assert len(set(ids)) == len(ids)
     assert all(call_id.startswith("gcall_") for call_id in ids)
+
+
+# ── clear_old_tool_results（ADR-0368）：四家同一組義務 ──────────────────────
+# 換成那句話、配對的編號與工具名不動、清過的不再清；只改這一輪送出去的那份。
+
+_BIG = "x" * 4_000  # 比 MIN_CLEARED_CHARS 長
+
+
+def _big_result(mark: str) -> ToolResult:
+    return ToolResult(f"c-{mark.lower()}", "read", f"{mark}\n{_BIG}")  # 編號裡不放記號
+
+
+async def _clearing_state(adapter: Any, model: str = "claude-sonnet-5-5") -> Any:
+    if isinstance(adapter, ClaudeAdapter):
+        request = OpenAIChatRequest(model=model,
+                                    messages=[OpenAIMessage(role="user", content="看一下")])
+        return await adapter.prepare_request(request, {"anthropic_client": MagicMock()})
+    if isinstance(adapter, GeminiAdapter):
+        return SimpleNamespace(payload={"contents": []}, last_parts=[], results=ResultSlots())
+    if isinstance(adapter, OpenAIAdapter):
+        return SimpleNamespace(payload={"messages": []}, honesty_forced=False,
+                               results=ResultSlots())
+    return SimpleNamespace(kwargs={"input": []}, honesty_forced=False, results=ResultSlots())
+
+
+def _sent(adapter: Any, state: Any) -> Any:
+    if isinstance(adapter, ClaudeAdapter):
+        return state.kwargs["messages"]
+    if isinstance(adapter, GeminiAdapter):
+        return state.payload["contents"]
+    if isinstance(adapter, OpenAIAdapter):
+        return state.payload["messages"]
+    return state.kwargs["input"]
+
+
+_ALL_ADAPTERS = [ClaudeAdapter, OpenAIAdapter, GeminiAdapter, ResponsesAdapter]
+_ADAPTER_IDS = ["claude", "openai", "gemini", "responses"]
+
+
+@pytest.mark.parametrize("kind", _ALL_ADAPTERS, ids=_ADAPTER_IDS)
+async def test_clear_old_tool_results_swaps_old_results_for_the_note(kind: type):
+    adapter = kind()
+    state = await _clearing_state(adapter)
+    for mark in ("FIRST", "SECOND", "THIRD"):
+        await adapter.append_tool_results(state, [_big_result(mark)])
+    before = json.dumps(_sent(adapter, state), ensure_ascii=False)
+    ids = [key for key in ("tool_use_id", "tool_call_id", '"name"', "call_id")
+           if key in before]
+    assert adapter.clear_old_tool_results(state, 1) == 2
+    after = json.dumps(_sent(adapter, state), ensure_ascii=False)
+    assert "FIRST" not in after and "SECOND" not in after and "THIRD" in after
+    assert after.count(CLEARED_RESULT_NOTE) == 2
+    for key in ids:  # 配對的編號與工具名不動
+        assert before.count(key) == after.count(key)
+    assert len(state.results._puts) == 3  # 登記的個數＝結果的個數
+    if kind is ClaudeAdapter:
+        assert after.count("cache_control") <= 4
+        assert '"cache_control"' in json.dumps(_sent(adapter, state)[-1])
+
+
+@pytest.mark.parametrize("kind", _ALL_ADAPTERS, ids=_ADAPTER_IDS)
+async def test_clear_old_tool_results_again_touches_nothing_new(kind: type):
+    adapter = kind()
+    state = await _clearing_state(adapter)
+    for mark in ("FIRST", "SECOND"):
+        await adapter.append_tool_results(state, [_big_result(mark)])
+    assert adapter.clear_old_tool_results(state, 1) == 1
+    assert adapter.clear_old_tool_results(state, 1) == 0
+
+
+_NOTICE = wrap_block(COMMAND_NOTICES, "- exec-9: failed, exit code 1")
+
+
+@pytest.mark.parametrize("kind", _ALL_ADAPTERS, ids=_ADAPTER_IDS)
+@pytest.mark.parametrize("images", [0, 1], ids=["text", "image"])
+async def test_clearing_keeps_the_command_notice_after_the_result(kind: type, images: int):
+    """A5 的通知（取走就算看過）接在被清掉的結果後面：四家都換成那句話＋同一段通知（ADR-0368）."""
+    adapter = kind()
+    state = await _clearing_state(adapter)
+    shots = tuple(ToolImage("image/png", "AAAA") for _ in range(images))
+    noticed = ToolResult("c-first", "read", attach_notices(f"FIRST\n{_BIG}", _NOTICE), shots,
+                         notices=_NOTICE)
+    await adapter.append_tool_results(state, [noticed])
+    await adapter.append_tool_results(state, [_big_result("SECOND")])
+    assert adapter.clear_old_tool_results(state, 1) == 1
+    after = json.dumps(_sent(adapter, state), ensure_ascii=False)
+    kept = json.dumps(f"{CLEARED_RESULT_NOTE}\n\n{_NOTICE}", ensure_ascii=False)[1:-1]
+    assert "FIRST" not in after and kept in after and after.count("exec-9") == 1
+
+
+async def test_responses_clearing_keeps_the_image_list():
+    adapter = ResponsesAdapter()
+    state = await _clearing_state(adapter)
+    with_image = ToolResult("c-img", "read", _BIG, (ToolImage("image/png", "AAAA"),))
+    await adapter.append_tool_results(state, [with_image, _big_result("NEW")])
+    adapter.clear_old_tool_results(state, 1)
+    first = state.kwargs["input"][0]["output"]
+    assert first[0] == {"type": "input_text", "text": CLEARED_RESULT_NOTE}
+    assert first[1]["type"] == "input_image"  # 圖由 SentImages 管
+
+
+@pytest.mark.parametrize("kind", _ALL_ADAPTERS, ids=_ADAPTER_IDS)
+async def test_keeping_more_than_were_added_clears_nothing(kind: type):
+    """要留的比登記的多（例如 B4 換掉歷史後）：全部留著，不能被負數切片清掉最舊的."""
+    adapter = kind()
+    state = await _clearing_state(adapter)
+    for mark in ("FIRST", "SECOND", "THIRD"):
+        await adapter.append_tool_results(state, [_big_result(mark)])
+    before = json.dumps(_sent(adapter, state), ensure_ascii=False)
+    assert adapter.clear_old_tool_results(state, 5) == 0
+    assert json.dumps(_sent(adapter, state), ensure_ascii=False) == before
+    assert adapter.clear_old_tool_results(state, 1) == 2  # 之後照常清
+
+
+# ── replace_history（ADR-0369）：四家同一組義務 ─────────────────────────────
+# 最近 keep_steps 步以前的歷史（系統提示除外）換成一則 user 訊息；保留的步驟原樣、配對不斷。
+
+
+def _raw_turn(adapter: Any, mark: str) -> Any:
+    call_id, args = f"c-{mark.lower()}", {"path": f"{mark}.md"}
+    if isinstance(adapter, ClaudeAdapter):
+        return [{"type": "thinking", "thinking": "THOUGHT", "signature": "sig"},
+                {"type": "tool_use", "id": call_id, "name": "read", "input": args}]
+    if isinstance(adapter, GeminiAdapter):
+        return [{"functionCall": {"name": "read", "args": args}, "thoughtSignature": "SIG"}]
+    if isinstance(adapter, OpenAIAdapter):
+        return {"role": "assistant", "content": None, "tool_calls": [
+            {"id": call_id, "type": "function",
+             "function": {"name": "read", "arguments": json.dumps(args)}}]}
+    return [{"type": "reasoning", "id": "rs", "encrypted_content": "THOUGHT"},
+            {"type": "function_call", "call_id": call_id, "name": "read",
+             "arguments": json.dumps(args)}]
+
+
+def _first_user(adapter: Any, text: str) -> dict[str, Any]:
+    if isinstance(adapter, GeminiAdapter):
+        return {"role": "user", "parts": [{"text": text}]}
+    return {"role": "user", "content": text}
+
+
+async def _stepped(adapter: Any, marks: str, *, opening: str | None = "OPENING",
+                   images: str = "", model: str = "claude-sonnet-5-5",
+                   sent: list[SentImage] | None = None) -> Any:
+    """每個記號一步：模型呼叫 read，結果帶回記號（``images`` 裡的記號另帶一張圖，收進 ``sent``）."""
+    state = await _clearing_state(adapter, model)
+    _sent(adapter, state).clear()
+    if opening is not None:
+        _sent(adapter, state).append(_first_user(adapter, opening))
+    await _add_steps(adapter, state, marks, images=images, sent=sent)
+    return state
+
+
+async def _add_steps(adapter: Any, state: Any, marks: str, *, images: str = "",
+                     sent: list[SentImage] | None = None) -> None:
+    for mark in marks:
+        turn = Turn(tool_calls=[ToolCall(f"c-{mark.lower()}", "read", {"path": f"{mark}.md"})],
+                    raw_assistant=_raw_turn(adapter, f"MARK{mark}"))
+        adapter.append_assistant_turn(state, turn)
+        shots = (ToolImage("image/png", "AAAA"),) if mark in images else ()
+        result = ToolResult(f"c-mark{mark.lower()}", "read", f"MARK{mark}\n{_BIG}", shots)
+        added = await adapter.append_tool_results(state, [result])
+        if sent is not None:
+            sent += added
+
+
+@pytest.mark.parametrize("kind", _ALL_ADAPTERS, ids=_ADAPTER_IDS)
+async def test_replace_history_keeps_last_steps(kind: type):
+    adapter = kind()
+    state = await _stepped(adapter, "ABCDE")
+    cut = adapter.replace_history(state, 3)
+    assert cut is not None and cut.dropped_results == 2
+    cut.replace("SUMMARY-TEXT")
+    sent = _sent(adapter, state)
+    assert sent[0] == _first_user(adapter, "SUMMARY-TEXT")
+    after = json.dumps(sent, ensure_ascii=False, default=str)
+    assert "OPENING" not in after and "MARKA" not in after and "MARKB" not in after
+    assert all(f"MARK{mark}" in after for mark in "CDE")
+    if kind is GeminiAdapter:
+        assert [item["role"] for item in sent] == ["user"] + ["model", "user"] * 3
+        assert after.count("SIG") == 3  # thought signature 原樣
+    if kind is ClaudeAdapter:  # 配對不斷、角色交替、5.5 拿掉保留步驟的思考區塊
+        assert [item["role"] for item in sent] == ["user"] + ["assistant", "user"] * 3
+        assert "THOUGHT" not in after and after.count("tool_use_id") == 3
+        assert after.count("cache_control") <= 4
+
+
+async def test_replace_history_keeps_thinking_for_older_claude():
+    adapter = ClaudeAdapter()
+    state = await _stepped(adapter, "ABCD", model="claude-opus-4-8")
+    cut = adapter.replace_history(state, 3)
+    assert cut is not None
+    cut.replace("SUMMARY-TEXT")
+    assert json.dumps(_sent(adapter, state), default=str).count("THOUGHT") == 3
+
+
+@pytest.mark.parametrize("kind", _ALL_ADAPTERS, ids=_ADAPTER_IDS)
+async def test_replace_history_none_when_nothing_to_drop(kind: type):
+    adapter = kind()
+    assert adapter.replace_history(await _stepped(adapter, "AB", opening=None), 3) is None
+    assert adapter.replace_history(await _stepped(adapter, "", opening=None), 3) is None
+    whole = adapter.replace_history(await _stepped(adapter, ""), 3)  # 一步都沒有：整段換掉
+    assert whole is not None and [item.text for item in whole.items] == ["OPENING"]
+
+
+@pytest.mark.parametrize("kind", _ALL_ADAPTERS, ids=_ADAPTER_IDS)
+async def test_replace_history_items_normalized(kind: type):
+    adapter = kind()
+    state = await _stepped(adapter, "AB", images="A")
+    cut = adapter.replace_history(state, 1)
+    assert cut is not None
+    roles = [item.role for item in cut.items]
+    assert roles[0] == "user" and cut.items[0].text == "OPENING"
+    call = next(item for item in cut.items if item.tool == "read")
+    assert call.role == "assistant" and call.args == {"path": "MARKA.md"}
+    result = next(item for item in cut.items if item.role == "tool")
+    assert result.text.startswith("MARKA\n") and _BIG in result.text
+    assert sum(item.attachments for item in cut.items) == 1
+    assert not any("THOUGHT" in item.text for item in cut.items)  # 思考不收
+    cut.replace("FIRST-SUMMARY")
+    for mark in "CD":
+        turn = Turn(tool_calls=[ToolCall(f"c-{mark.lower()}", "read", {})],
+                    raw_assistant=_raw_turn(adapter, f"MARK{mark}"))
+        adapter.append_assistant_turn(state, turn)
+        await adapter.append_tool_results(
+            state, [ToolResult(f"c-{mark.lower()}", "read", f"MARK{mark}\n{_BIG}")])
+    second = adapter.replace_history(state, 1)
+    assert second is not None
+    assert second.items[0].role == "summary" and second.items[0].text == "FIRST-SUMMARY"
+    assert all(item.role != "summary" for item in second.items[1:])
+
+
+@pytest.mark.parametrize("kind", _ALL_ADAPTERS, ids=_ADAPTER_IDS)
+async def test_replace_history_skips_dropped_result_slots(kind: type):
+    adapter = kind()
+    state = await _stepped(adapter, "ABCD")
+    cut = adapter.replace_history(state, 1)
+    assert cut is not None and cut.dropped_results == 3
+    cut.replace("SUMMARY-TEXT")
+    assert adapter.clear_old_tool_results(state, 1) == 0  # 換掉的不再「清」
+    assert adapter.clear_old_tool_results(state, 0) == 1
+
+
+@pytest.mark.parametrize("kind", _ALL_ADAPTERS, ids=_ADAPTER_IDS)
+async def test_replace_history_counts_dropped_images(kind: type):
+    adapter = kind()
+    state = await _stepped(adapter, "ABCD", images="ABD")
+    cut = adapter.replace_history(state, 2)
+    assert cut is not None and (cut.dropped_results, cut.dropped_images) == (2, 2)
+
+
+# ── 改了較早的內容之後的思考區塊（ADR-0369 修訂 ADR-0368、ADR-0363 PR 3a）──────────────────
+# 官方 preserved thinking：改了較早的內容，之後的思考區塊都失效；拿掉最後一段，前面的仍然有效。
+# 綁定歷史的 Claude 拿掉被改的那一步之後的思考，那一步與之前的留著；其他家與舊型號一律不動。
+
+
+def _thinking_by_step(adapter: Any, state: Any) -> list[bool]:
+    """每一步的模型訊息還帶不帶思考（Claude 的 thinking、Responses 的 reasoning、Gemini 的簽章）."""
+    sent = _sent(adapter, state)
+    return [any(mark in json.dumps(sent[at], default=str) for mark in ("THOUGHT", "SIG"))
+            for at, _results, _images in state.results.steps]
+
+
+@pytest.mark.parametrize("kind", _ALL_ADAPTERS, ids=_ADAPTER_IDS)
+async def test_clearing_drops_later_thinking_only_where_it_is_bound(kind: type):
+    adapter = kind()
+    state = await _stepped(adapter, "ABCD")
+    before = _thinking_by_step(adapter, state)
+    assert adapter.clear_old_tool_results(state, 3) == 1  # 只改了 A 的結果
+    after = _thinking_by_step(adapter, state)
+    assert after == ([True, False, False, False] if kind is ClaudeAdapter else before)
+    assert json.dumps(_sent(adapter, state), default=str).count(CLEARED_RESULT_NOTE) == 1
+
+
+@pytest.mark.parametrize(("model", "kept"), [
+    ("claude-sonnet-5-5", [True, False, False, False, False, False]),
+    ("claude-opus-4-8", [True] * 6),
+])
+async def test_claude_drops_thinking_from_the_first_edited_step_on(model: str, kept: list[bool]):
+    """第二次從 B 改起：之後的思考都拿掉，含第一次清理之後才產生的 E；4.8 全部留著."""
+    adapter = ClaudeAdapter()
+    state = await _stepped(adapter, "ABCD", model=model)
+    adapter.clear_old_tool_results(state, 3)
+    await _add_steps(adapter, state, "EF")
+    assert adapter.clear_old_tool_results(state, 1) == 4  # B、C、D、E
+    assert _thinking_by_step(adapter, state) == kept
+
+
+@pytest.mark.parametrize(("model", "kept"), [
+    ("claude-sonnet-5-5", [True, True, False]),
+    ("claude-opus-4-8", [True, True, True]),
+])
+async def test_claude_counts_a_swapped_image_as_an_edit(model: str, kept: list[bool]):
+    """換掉的圖（太多張、廠商不收、太長）也是改了那一步：之後的思考拿掉."""
+    adapter = ClaudeAdapter()
+    images: list[SentImage] = []
+    state = await _stepped(adapter, "ABC", images="B", model=model, sent=images)
+    images[0].replace(OLD_IMAGE_NOTE)
+    assert _thinking_by_step(adapter, state) == kept
+
+
+@pytest.mark.parametrize(("model", "after_e", "after_d"), [
+    ("claude-sonnet-5-5", [False, False, True, False, False], [False] * 5),
+    ("claude-opus-4-8", [True] * 5, [True] * 5),
+])
+async def test_claude_edit_after_compaction_counts_from_the_shifted_step(
+        model: str, after_e: list[bool], after_d: list[bool]):
+    """先整理、再改：整理之後才產生的思考留到下一次改動；保留步驟的位置已跟著換掉的那段移動."""
+    adapter = ClaudeAdapter()
+    images: list[SentImage] = []
+    state = await _stepped(adapter, "ABCD", images="D", model=model, sent=images)
+    cut = adapter.replace_history(state, 2)
+    assert cut is not None
+    cut.replace("SUMMARY-TEXT")
+    await _add_steps(adapter, state, "EFG", images="E", sent=images)
+    bound = model == "claude-sonnet-5-5"  # 整理時保留的 C、D 已拿掉思考
+    assert _thinking_by_step(adapter, state) == [not bound] * 2 + [True] * 3
+    images[1].replace(OLD_IMAGE_NOTE)  # 改 E：之後的 F、G 拿掉
+    assert _thinking_by_step(adapter, state) == after_e
+    images[0].replace(OLD_IMAGE_NOTE)  # 改保留下來的 D：之後的全部拿掉
+    assert _thinking_by_step(adapter, state) == after_d
