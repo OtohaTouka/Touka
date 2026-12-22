@@ -40,6 +40,20 @@ describe('fixed generation replay tree', () => {
     }, currentId: 'other' };
     expect(() => restoreAssistantNode(tree, 'u', 'a')).toThrow();
   });
+  // A2（ADR-0367）：別的分頁接回「繼續」那一輪，父節點是伺服器寫的提示，回覆節點可能已存在
+  it('reattaches a continued turn under the server-written prompt, with or without its reply', () => {
+    const cut = {
+      u: { id: 'u', parentId: null, childrenIds: ['a'], role: 'user' as const, content: 'q' },
+      a: { id: 'a', parentId: 'u', childrenIds: ['p'], role: 'assistant' as const, content: 'half', interrupted: true },
+      p: { id: 'p', parentId: 'a', childrenIds: [], role: 'user' as const, content: '【系統】', name: 'System', origin: 'continue' as const },
+    };
+    const fresh = restoreAssistantNode({ messages: cut, currentId: 'p' }, 'p', 'r');
+    expect(fresh.currentId).toBe('r');
+    expect(fresh.messages.p.childrenIds).toEqual(['r']);
+    const saved: TreeHistory = { messages: { ...cut, p: { ...cut.p, childrenIds: ['r'] },
+      r: { id: 'r', parentId: 'p', childrenIds: [], role: 'assistant', content: 'part' } }, currentId: 'r' };
+    expect(restoreAssistantNode(saved, 'p', 'r')).toBe(saved);
+  });
 });
 
 describe('buildStreamNodes', () => {

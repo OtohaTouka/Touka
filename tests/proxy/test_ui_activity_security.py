@@ -24,6 +24,7 @@ from src.services.auth_service import AuthService
 from src.services.identity_router import get_verified_identity
 from src.services.stream_buffer_service import stream_buffer_service
 from src.services.subagent_registry import RunningSubagent, subagent_registry
+from src.tools import terminal
 from src.utils.async_db import session_service
 from src.utils.time_utils import get_current_epoch_ms
 
@@ -60,7 +61,11 @@ def user_lookups(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 
 @pytest.fixture
-def client(user_lookups: list[str]) -> Iterator[TestClient]:
+def client(
+    user_lookups: list[str], monkeypatch: pytest.MonkeyPatch
+) -> Iterator[TestClient]:
+    # 結束的背景指令會多留 10 分鐘（ADR-0365）：別的測試留下的不算在這裡
+    monkeypatch.setattr(terminal, "_ASYNC_RESULTS", {})
     with TestClient(app) as test_client:
         activity_registry.reload_all()
         stream_buffer_service._streams.clear()

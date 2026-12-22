@@ -188,6 +188,21 @@ class SessionSaveResponse(PersistenceModel):
     persistence: SaveResult
 
 
+class ContinueTurnRequest(PersistenceModel):
+    """按「繼續」：只帶基底；不收文字、模式或其他欄位（``extra=forbid``）."""
+
+    revision: str = Field(min_length=1)
+    interrupted_node_id: str = Field(min_length=1)
+
+
+class ContinueTurnResponse(PersistenceModel):
+    """伺服器接好的提示那則；畫面再讀一次存檔，沿用這則開始一般的網頁串流."""
+
+    session_id: str = Field(min_length=1)
+    user_parent_id: str = Field(min_length=1)
+    persistence: SavedResult
+
+
 class StreamCoordinates(PersistenceModel):
     """一個回合的固定 ID；不能靠 session ID 讓舊 producer 終結新串流。"""
 
