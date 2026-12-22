@@ -8,7 +8,12 @@
 from __future__ import annotations
 
 import re
-from typing import Final, Literal, get_args
+from typing import TYPE_CHECKING, Final, Literal, get_args
+
+from src.utils.command_safety import DynamicShellKind
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 ReviewCode = Literal[
     "model",
@@ -112,7 +117,10 @@ GRANT_CREATED: Final = "grant_created"
 GRANT_REVOKED: Final = "grant_revoked"
 GRANT_EXISTS: Final = "grant_exists"
 GRANT_REJECTED: Final = "grant_rejected"
-StatsKind = Literal["review", "card", "grant"]
+# 沒有跳卡就被擋的一次（舊終端通道，ADR-0355 第二批 A3）：碼放在結局那一欄
+BlockCode = Literal["yolo_chained", "no_approval_channel", "legacy_unisolated"]
+BLOCK_CODES: Final[tuple[str, ...]] = get_args(BlockCode)
+StatsKind = Literal["review", "card", "grant", "block"]
 STATS_KINDS: Final[tuple[str, ...]] = get_args(StatsKind)
 StatsVerdict = Literal["allow", "escalate", "deny", ""]
 STATS_VERDICTS: Final[tuple[str, ...]] = get_args(StatsVerdict)
@@ -183,3 +191,23 @@ def stats_tool_name(name: object) -> str:
 def is_stats_tool_name(name: str) -> bool:
     """讀回統計檔時再驗一次工具名."""
     return name == OTHER_TOOL or _TOOL_NAME.fullmatch(name) is not None
+
+
+# 只有人能核准的原因（ADR-0355 第二批 A3）：``models/safety.py`` 產生 HUMAN_ONLY 的地方各自寫進
+# ``PolicyDecision.metadata[HUMAN_ONLY_KEY]``，統計只讀這個鍵。底線碼寫成字面值（測試核對它和
+# ``hard_floor.FloorCategory`` 一致），動態 shell 的幾類來自 ``command_safety``。
+HUMAN_ONLY_KEY: Final = "human_only"
+HUMAN_ONLY_UNISOLATED: Final = "unisolated"
+HumanOnlyDetail = Literal[
+    "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "unisolated", DynamicShellKind, "other"
+]
+HUMAN_ONLY_DETAILS: Final[tuple[str, ...]] = get_args(HumanOnlyDetail)
+
+
+def human_only_detail(metadata: Mapping[str, object]) -> HumanOnlyDetail:
+    """決策寫下的原因 → 封閉的碼；沒寫或不認得的一律 ``other``."""
+    value = metadata.get(HUMAN_ONLY_KEY)
+    for known in HUMAN_ONLY_DETAILS:
+        if known == value:
+            return known  # type: ignore[return-value]
+    return "other"

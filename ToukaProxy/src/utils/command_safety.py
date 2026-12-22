@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import sys
+from typing import Final, Literal, get_args
 
 # C5 fix: detect shell chaining/injection metacharacters
 # Matches: ; | ` \n \r && || $(...) <(...) >(...)
@@ -16,15 +17,22 @@ _WINDOWS_SHELLS = frozenset({"powershell", "wsl"})  # Windows 上 execute_comman
 # Auto 模式下只有人能核准的動態 shell 寫法（ADR-0246 決定 4）：讓「看到的」和
 # 「實際跑的」不一樣的變數、子指令、PowerShell 編碼參數、eval，以及把輸出寫進檔案。
 # 引號、簡單管線、萬用字元不在此列（之後交給審查員）。盡力而為、寧嚴勿鬆。
-DYNAMIC_SHELL_RE = re.compile(
-    r"\$[\w{(?$@*#!]"  # $VAR ${VAR} $(cmd) $env:X $? $@ …
-    r"|%\w+%"  # cmd 的 %VAR%
-    r"|`"  # 反引號子指令（PowerShell 的跳脫字元也一併算）
-    r"|[<>]\("  # 程序替換 <(cmd) >(cmd)
-    r"|>(?!&|\s*(?:/dev/null|nul)(?:$|[\s;&|)]))"  # 寫進檔案的 > >>（2>&1、/dev/null 不算）
-    r"|(?:^|[\s;&|(])(?:eval|invoke-expression|iex)(?=$|[\s;&|)])"
-    r"|\b(?:powershell|pwsh)(?:\.exe)?\b.*?\s[-/]{1,2}e(?:c|n[a-z]*)?(?=$|\s)",
-    re.IGNORECASE,
+# 分成幾類給統計用（ADR-0355 第二批 A3）；順序就是優先順序，C2 放寬後仍擋的排前面。
+# 幾類合起來認得的範圍和拆開前一字不差（測試用舊的整串字面值核對）。
+DynamicShellKind = Literal["eval", "substitution", "variable", "write_redirect"]
+DYNAMIC_SHELL_KINDS: Final[tuple[DynamicShellKind, ...]] = get_args(DynamicShellKind)
+_DYNAMIC_SHELL_PATTERNS: Final[tuple[tuple[DynamicShellKind, str], ...]] = (
+    (
+        "eval",
+        r"(?:^|[\s;&|(])(?:eval|invoke-expression|iex)(?=$|[\s;&|)])"
+        r"|\b(?:powershell|pwsh)(?:\.exe)?\b.*?\s[-/]{1,2}e(?:c|n[a-z]*)?(?=$|\s)",
+    ),
+    ("substitution", r"`|\$\(|[<>]\("),  # 反引號、$(cmd)、程序替換 <(cmd) >(cmd)
+    ("variable", r"\$[\w{?$@*#!]|%\w+%"),  # $VAR ${VAR} $env:X $? $@ …、cmd 的 %VAR%
+    ("write_redirect", r">(?!&|\s*(?:/dev/null|nul)(?:$|[\s;&|)]))"),  # 2>&1、/dev/null 不算
+)
+_DYNAMIC_SHELL_BY_KIND: Final = tuple(
+    (kind, re.compile(pattern, re.IGNORECASE)) for kind, pattern in _DYNAMIC_SHELL_PATTERNS
 )
 
 
@@ -56,6 +64,13 @@ def has_chaining_metacharacters(command: str) -> bool:
     return bool(CHAIN_METACHAR_RE.search(command))
 
 
-def has_dynamic_shell_syntax(command: str) -> bool:
-    """Auto 模式下只有人能核准的動態 shell 寫法（見 ``DYNAMIC_SHELL_RE``）。"""
-    return bool(DYNAMIC_SHELL_RE.search(command))
+def dynamic_shell_kind(command: str) -> DynamicShellKind | None:
+    """Auto 模式下只有人能核准的動態 shell 寫法；好幾種同時出現時取最強的，沒有回 ``None``。
+
+    每一類各自找，不用一個整串的 ``finditer``：整串比對時前面的字元會被別類吃掉
+    （``$(eval x)`` 會被當成替換）。
+    """
+    for kind, pattern in _DYNAMIC_SHELL_BY_KIND:
+        if pattern.search(command):
+            return kind
+    return None

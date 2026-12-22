@@ -77,6 +77,18 @@ def test_admin_sees_counts_without_free_text(service, as_identity, client, path)
         assert leaked not in text
 
 
+def test_admin_sees_why_cards_were_human_only_and_blocks(service, as_identity, client) -> None:
+    """第二批 A3：只有人能核准的原因、沒跳卡就被擋的次數；都是封閉的碼."""
+    human_only = CardStatsTag(reason="human_only", surface="tool", skip=False, detail="variable")
+    service.record_card(human_only, "execute_command", "rejected")
+    service.record_block("execute_command", "yolo_chained", skip=False)
+    _drain()
+    body = client.get("/v1/stats/approvals").json()
+    assert body["by_human_only_detail"] == [{"code": "variable", "count": 1}]
+    assert body["blocks_by_code"] == [{"code": "yolo_chained", "count": 1}]
+    assert body["cards_total"] == 1
+
+
 @pytest.mark.parametrize("days", [0, 31, -1])
 def test_days_are_bounded(service, as_identity, client, days) -> None:
     assert client.get(f"/v1/stats/approvals?days={days}").status_code == 422

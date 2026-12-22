@@ -56,6 +56,7 @@ from src.services.process_registry import (
 )
 from src.services.resource_manager import resource_manager
 from src.services.review.reviewer import CmdResult, EvidenceBundle
+from src.utils.review_codes import human_only_detail
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -65,6 +66,7 @@ if TYPE_CHECKING:
     from src.models.identity import AgentIdentity
     from src.services.auto_reviewer import CommandReviewer
     from src.services.isolation.consent import ExecutionGrant
+    from src.utils.review_codes import HumanOnlyDetail
 
     # 回傳拒絕理由；None＝放行。
     CommandGate = Callable[[str], Awaitable[str | None]]
@@ -76,7 +78,8 @@ class CommandApprover(Protocol):
     """為這一條指令問人類；回審批結果（approval_service 的 "approved"／"rejected"／"timeout"…）.
 
     卡上帶 Auto 審查員轉人的理由（``review_reason``）與底線的「只有人能核准」（``human_only``）。
-    ``review_code`` 是審查員轉人時的原因碼（沒送審是 None），給核准卡統計分類（ADR-0355）。
+    ``review_code`` 是審查員轉人時的原因碼（沒送審是 None），給核准卡統計分類（ADR-0355）；
+    ``human_only_detail`` 是只有人能核准的原因（第二批 A3）。
     """
 
     def __call__(
@@ -86,6 +89,7 @@ class CommandApprover(Protocol):
         review_reason: str | None = None,
         human_only: bool = False,
         review_code: str | None = None,
+        human_only_detail: HumanOnlyDetail | None = None,
     ) -> Awaitable[str]:
         """問人類並等決定。"""
 
@@ -170,9 +174,10 @@ def policy_command_gate(
         decision = await command_decision(identity, project_root, attended=attended)
         if decision.refused:
             return NO_ISOLATED_ENVIRONMENT
-        strategy = permission_service.classify_command(
+        policy = permission_service.classify_command_decision(
             cmd, identity, auth_level, isolation=decision.level
         )
+        strategy = policy.effect
         if strategy == "ALLOW":
             return None
         review_reason: str | None = None
@@ -197,6 +202,9 @@ def policy_command_gate(
                 review_reason=review_reason,
                 human_only=strategy == "HUMAN_ONLY",
                 review_code=review_code,
+                human_only_detail=(
+                    human_only_detail(policy.metadata) if strategy == "HUMAN_ONLY" else None
+                ),
             )
             if verdict == "approved":
                 if review_reason is not None and reviewer is not None:

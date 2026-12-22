@@ -161,7 +161,8 @@ def no_human_followup(ctx: Any) -> str:
 def blocked_call_suggestion(ctx: Any) -> str:
     """動作被擋、而且沒有核准通道時的建議（只換 ``suggestion``，拒絕與 ``reason`` 不變）。
 
-    執行器的三處只在沒人在場時走到；終端在 YOLO 串接指令時有人在場也會走到，這時說中性的話。
+    執行器的三處只在沒人在場時走到；終端的舊通道（YOLO 串接指令、直接呼叫）有人在場也會走到，
+    這時說中性的話。
     """
     if is_human_present(ctx):
         return (

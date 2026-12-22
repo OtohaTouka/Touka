@@ -47,6 +47,7 @@ class _Approver:
         self.verdict = verdict
         self.calls: list[tuple[str, str | None, bool]] = []
         self.codes: list[str | None] = []  # 審查員轉人時的原因碼（ADR-0355 統計用）
+        self.details: list[str | None] = []  # 只有人能核准的原因（第二批 A3）
 
     async def __call__(
         self,
@@ -55,9 +56,11 @@ class _Approver:
         review_reason: str | None = None,
         human_only: bool = False,
         review_code: str | None = None,
+        human_only_detail: str | None = None,
     ) -> str:
         self.calls.append((cmd, review_reason, human_only))
         self.codes.append(review_code)
+        self.details.append(human_only_detail)
         return self.verdict
 
 
@@ -124,6 +127,7 @@ async def test_floor_command_is_human_only_and_reviewer_approval_cannot_satisfy_
     assert await gate(_FLOOR_CMD) == REJECTED_BY_HUMAN
     assert completer.calls == []  # 底線指令不送審：審查員的 allow 根本沒有機會
     assert approver.calls == [(_FLOOR_CMD, None, True)]
+    assert approver.details == ["F2"]  # 統計看得到是哪一條底線（第二批 A3）
 
 
 # ── CommandApprover 把兩個欄位放上卡片 ─────────────────────────────────────────────

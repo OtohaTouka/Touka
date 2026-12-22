@@ -14,9 +14,11 @@ from src.models.identity import AgentIdentity
 from src.services import approval_flow
 from src.services import approval_stats as stats_module
 from src.services import auto_reviewer as reviewer_module
+from src.services import tool_executor as tool_executor_module
 from src.services.approval_service import approval_service
 from src.services.approval_stats import ApprovalStatsService, CardStatsTag
 from src.services.auto_reviewer import ReviewOutcome
+from src.services.isolation.status import LevelDecision
 from src.services.review.evidence import policy_command_gate
 from src.services.tool_executor import _card_stats
 from src.utils.auth_mode import enforce_incognito_manual
@@ -114,11 +116,47 @@ async def test_card_skips_incognito_or_unknown(monkeypatch, spy, extra, skip) ->
     ],
 )
 def test_executor_card_reason_priority(human_only, ask, review, expected) -> None:
-    call = SimpleNamespace(pre_hooks=SimpleNamespace(ask=ask), ctx={"incognito": False})
+    call = SimpleNamespace(
+        pre_hooks=SimpleNamespace(ask=ask),
+        ctx={"incognito": False},
+        decision=SimpleNamespace(metadata={"human_only": "F8"}),
+    )
     tag = _card_stats(call, human_only=human_only, review=review)  # type: ignore[arg-type]
     assert tag.reason == expected
     assert tag.surface == "tool"
     assert tag.review_code == ("p7_breaker" if review is not None else None)
+    # 只有人能核准的原因只跟著 human_only 的卡（第二批 A3）
+    assert tag.detail == ("F8" if human_only else None)
+
+
+@pytest.mark.parametrize(
+    ("command", "isolation", "expected"),
+    [
+        ("echo hi > out.txt", "landlock", "write_redirect"),
+        ("echo $HOME", "landlock", "variable"),
+        ("echo hi > out.txt", "none", "unisolated"),
+    ],
+)
+async def test_human_only_tool_card_carries_the_reason(
+    monkeypatch, spy, command, isolation, expected
+) -> None:
+    """第二批 A3：Auto 下只有人能核准的指令，卡的統計帶上為什麼（實際走一次執行器）."""
+    executor = executor_with(monkeypatch, {"execute_command": Recorder()})
+
+    async def level(*_a: object, **_k: object) -> LevelDecision:
+        return LevelDecision(isolation)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(tool_executor_module, "policy_level", level)
+    await run_tool(
+        executor,
+        "execute_command",
+        {"command": command},
+        mode="Auto",
+        approve=False,
+        extra={"incognito": False},
+    )
+    [(tag, _tool, outcome)] = spy.cards
+    assert (tag.reason, tag.detail, outcome) == ("human_only", expected, "rejected")
 
 
 # --- await_human_approval 的每種結局 ---
@@ -261,7 +299,7 @@ async def test_verification_card_uses_the_same_classification(monkeypatch, spy) 
         session_id="s1",
         ctx={"incognito": False},
     )
-    task = asyncio.create_task(approver("pytest -q", human_only=True))
+    task = asyncio.create_task(approver("pytest -q", human_only=True, human_only_detail="F8"))
     await _wait_pending()
     await _resolve_pending(approved=False)
     await task
@@ -270,12 +308,17 @@ async def test_verification_card_uses_the_same_classification(monkeypatch, spy) 
     await _resolve_pending(approved=False)
     await task
     [(first, *_), (second, *_)] = spy.cards
-    assert (first.reason, first.surface, first.review_code) == (
+    assert (first.reason, first.surface, first.review_code, first.detail) == (
         "human_only",
         "verification_cmd",
         None,
+        "F8",
     )
-    assert (second.reason, second.review_code) == ("auto_review", "failed_not_sent")
+    assert (second.reason, second.review_code, second.detail) == (
+        "auto_review",
+        "failed_not_sent",
+        None,
+    )
 
 
 async def test_verification_card_without_ctx_is_skipped(spy) -> None:
@@ -292,16 +335,18 @@ async def test_verification_card_without_ctx_is_skipped(spy) -> None:
 @pytest.mark.parametrize(
     ("strategy", "outcome", "expected"),
     [
-        ("HUMAN_ONLY", None, (True, None)),
-        ("REVIEW", ReviewOutcome("escalate", "why", "p7_breaker"), (False, "p7_breaker")),
-        ("CONFIRM", None, (False, None)),
+        ("HUMAN_ONLY", None, (True, None, "write_redirect")),
+        ("REVIEW", ReviewOutcome("escalate", "why", "p7_breaker"), (False, "p7_breaker", None)),
+        ("CONFIRM", None, (False, None, None)),
     ],
 )
 async def test_gate_passes_the_review_code(monkeypatch, strategy, outcome, expected) -> None:
-    seen: list[tuple[bool, str | None]] = []
+    seen: list[tuple[bool, str | None, str | None]] = []
 
-    async def approver(_cmd: str, *, review_reason=None, human_only=False, review_code=None):
-        seen.append((human_only, review_code))
+    async def approver(
+        _cmd: str, *, review_reason=None, human_only=False, review_code=None, human_only_detail=None
+    ):
+        seen.append((human_only, review_code, human_only_detail))
         return "rejected"
 
     class Reviewer:
@@ -313,8 +358,10 @@ async def test_gate_passes_the_review_code(monkeypatch, strategy, outcome, expec
             return None
 
     monkeypatch.setattr(
-        "src.services.review.evidence.permission_service.classify_command",
-        lambda *_a, **_k: strategy,
+        "src.services.review.evidence.permission_service.classify_command_decision",
+        lambda *_a, **_k: SimpleNamespace(
+            effect=strategy, metadata={"human_only": "write_redirect"}
+        ),
     )
 
     async def decision(*_a: object, **_k: object) -> SimpleNamespace:

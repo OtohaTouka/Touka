@@ -114,10 +114,11 @@ tests/
 | 檔案 | 說明 |
 |---|---|
 | `unit/test_review_codes.py` | 分類碼的單一來源：字面 Literal 與 `REVIEW_CODES` 一致、`ASKED_MODEL`／`NOT_ASKED` 剛好分完；AST 掃描 `auto_reviewer.py` 的每個碼都不落 `other`；`completion` 的失敗原因都有對應碼；開放碼正規化；卡的結局（停止與關掉分開、隔離兩種照原名、未知落 `other`）；為什麼跳卡的優先順序；工具名樣式 |
-| `unit/test_approval_stats_rows.py` | 統計列的純函式：欄位與順序、分鐘取整、`stopped` 判決是空；解析壞列、超長列、NUL、BOM、表頭、從中間讀丟第一列、最後一列沒換行丟掉、未來時間略過並計數；彙總的分類、前 20 個工具、台北日期分天（UTC 16:00 換日）、`oldest_epoch` 不被壞列拉到 1970 |
-| `unit/test_approval_stats_service.py` | 統計服務：`record_*` 遇到怪輸入與 submit 失敗不往外丟、背景寫入失敗只警告、滿 2 MiB 輪替、`.1` 與現在的檔各讀一次（剛好的列數）、只讀尾端、讀取逾時與讀不到回 503、無痕或缺鍵不寫（含聊天路徑的 `PipelineContext`）、不算在內的審批面只有一份來源、靈魂重置時保留這個檔 |
+| `unit/test_approval_stats_rows.py` | 統計列的純函式：欄位與順序、分鐘取整、`stopped` 判決是空；解析壞列、超長列、NUL、BOM、表頭、從中間讀丟第一列、最後一列沒換行丟掉、未來時間略過並計數；彙總的分類、前 20 個工具、台北日期分天（UTC 16:00 換日）、`oldest_epoch` 不被壞列拉到 1970；第二批 A3：第 10 欄只有人能核准的原因只收在 human_only 的卡、block 列、舊的 9 欄表頭與列照讀、新舊混在一檔、block 不算進卡數 |
+| `unit/test_approval_stats_service.py` | 統計服務：`record_*` 遇到怪輸入與 submit 失敗不往外丟、背景寫入失敗只警告、滿 2 MiB 輪替、`.1` 與現在的檔各讀一次（剛好的列數）、只讀尾端、讀取逾時與讀不到回 503、無痕或缺鍵不寫（含聊天路徑的 `PipelineContext`）、不算在內的審批面只有一份來源、靈魂重置時保留這個檔；`record_block`、升級前的 9 欄 `.1` 和新檔一起讀不略過 |
 | `unit/test_resource_manager_tail.py` | ResourceManager 新的 `file_size`、`read_file_tail`：只讀尾端（大檔不整檔讀）、取大小之後檔案又變長仍只讀上限、不存在、剛好等於上限算從檔頭讀；碰到代理人資料夾就拒絕由 `test_resource_manager_string_zone.py` 的單一路徑清單負責，自癒裝飾器由 `tests/lint/test_resource_manager_permission_repair.py` 負責 |
-| `unit/test_approval_stats_recording.py` | 記錄點：執行器的工具卡（Manual 是 policy、審查員轉人帶碼、無痕或缺鍵略過）與四種原因的優先順序；`await_human_approval` 每種結局（核准、拒絕、關掉、停止、排隊滿、畫不出來、推卡後取消記 `abandoned`、推卡前取消不記）；統計壞掉不改結果也不擋取消；互審驗證指令卡依策略分類並帶碼；審查員每次判決都記；`review_code` 不進模型看得到的紀錄；無痕一律 Manual、審查員不被呼叫、不寫統計；沒帶統計分類就報錯 |
+| `unit/test_approval_stats_recording.py` | 記錄點：執行器的工具卡（Manual 是 policy、審查員轉人帶碼、無痕或缺鍵略過）與四種原因的優先順序；`await_human_approval` 每種結局（核准、拒絕、關掉、停止、排隊滿、畫不出來、推卡後取消記 `abandoned`、推卡前取消不記）；統計壞掉不改結果也不擋取消；互審驗證指令卡依策略分類並帶碼；審查員每次判決都記；`review_code` 不進模型看得到的紀錄；無痕一律 Manual、審查員不被呼叫、不寫統計；沒帶統計分類就報錯；只有人能核准的卡帶原因（寫檔、變數、沒有隔離，走一次執行器） |
+| `unit/test_terminal_refusal_stats.py` | 舊終端通道的拒絕（ADR-0355 第二批 A3）：YOLO 串接、沒有人能核准、沒有隔離各記一種 block，原因碼照舊、說法不提 ToukaUI、拒絕前不廣播 `bash_start`；無痕或缺鍵不記；畫不出來的不記；有舊通道訂閱者時照舊等核准、不記 |
 | `unit/test_approval_stats_endpoint_security.py` ⭐ | `GET /stats/approvals`：只有人類管理員（代打、靈魂、一般使用者、沒登入都擋，`/v1` 與根路徑）；`days` 邊界與 422；回應只有分類數字、不含對話與使用者；壞列略過並計數；讀不到回 503 |
 | `ToukaChat/src/lib/__tests__/review_codes.test.ts` | 前端對照表：卡與統計的每個翻譯鍵兩種語言都有；只收已知碼（未知碼、非字串、物件內建名都不收）；各類碼的第一句與是否附原文（空理由不附、`other` 用中性第一句）；英文清單的分隔符是逗號 |
 | `ToukaChat/src/hooks/__tests__/useApprovalStats.test.ts` | 統計資料層：成功、401 與「不是管理員」的 403 藏起來、要先完成本人驗證的 403 帶著原因顯示錯誤、503 與網路錯誤、統計頁沒開著不讀 |

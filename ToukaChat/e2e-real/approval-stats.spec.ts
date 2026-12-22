@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
-import { adminLogin, approvalStats, countOf, disableHooks, latestSessionId, savedSnapshot, sessionActivity, stopChat } from "./lib/api";
-import { reviewBreakerRequest } from "./lib/constants";
+import { adminLogin, approvalStats, countOf, createSoul, disableHooks, latestSessionId, savedSnapshot, sessionActivity, stopChat } from "./lib/api";
+import { dynamicCommandRequest, reviewBreakerRequest } from "./lib/constants";
 import { releaseModel, resetRecorders } from "./lib/control";
 import { approveButton } from "./lib/hook_checks";
 import { loginInBrowser, newChatWith, openChat, openSystemPanel, sendMessage, shot, switchToAuto } from "./lib/ui";
@@ -72,4 +72,50 @@ test("連續轉人到熔斷：熔斷卡第一句固定，統計頁看得到增�
   await expect(panel.getByTestId("approval-stats-review-code")).toContainText("連續被擋暫停");
   await expect(panel.getByTestId("approval-stats-not-counted")).toContainText("本機小幫手");
   await shot(page, info, "stats-panel", panel);
+});
+
+// 第二批 A3：只有人能核准的卡在統計裡分得出為什麼（寫進檔案的 >；沙盒沒有隔離時是「沒有隔離」）
+const COMMAND_SOUL = "ApprovalStatsCommandSoul";
+
+test("只有人能核准的卡：統計頁看得到原因", async ({ page }, info) => {
+  const adminToken = await adminLogin();
+  await disableHooks(adminToken);
+  await resetRecorders();
+  await createSoul(adminToken, COMMAND_SOUL, ["execute_command"]);
+  const before = await approvalStats(adminToken);
+  const reasons = (stats: typeof before) =>
+    countOf(stats.by_human_only_detail, "write_redirect") + countOf(stats.by_human_only_detail, "unisolated");
+  await loginInBrowser(page);
+  await openChat(page);
+  await newChatWith(page, COMMAND_SOUL);
+  await switchToAuto(page);
+  await expect
+    .poll(async () => (await savedSnapshot(adminToken, await latestSessionId(adminToken))).session.auth_level)
+    .toBe("Auto");
+  const sessionId = await latestSessionId(adminToken);
+  try {
+    await sendMessage(page, dynamicCommandRequest("a3-stats.txt"));
+    await expect(approveButton(page)).toBeVisible({ timeout: 30_000 });
+    await page.getByRole("button", { name: "拒絕", exact: true }).click();
+    await expect(page.getByText("已拒絕", { exact: true })).toHaveCount(1);
+  } finally {
+    await Promise.allSettled([stopChat(adminToken, sessionId)]);
+  }
+  await expect.poll(async () => (await sessionActivity(adminToken)).streams).toEqual([]);
+
+  await expect
+    .poll(async () => {
+      const after = await approvalStats(adminToken);
+      return {
+        human_only: countOf(after.by_reason, "human_only") - countOf(before.by_reason, "human_only"),
+        reason: reasons(after) - reasons(before),
+      };
+    })
+    .toEqual({ human_only: 1, reason: 1 });
+
+  await openSystemPanel(page);
+  await page.getByRole("button", { name: /核准卡統計/ }).click();
+  const panel = page.getByTestId("approval-stats");
+  await expect(panel.getByTestId("approval-stats-human-only-detail")).toBeVisible();
+  await shot(page, info, "human-only-reasons", panel);
 });

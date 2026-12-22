@@ -136,6 +136,8 @@ const TOOL_REQUESTS: Record<string, { tool: string; args: (fileName: string) => 
     tool: "execute_command",
     args: (word) => ({ command: `echo "${word} ${FAKE_KEY_IN_OUTPUT}"; sleep 300`, background: true }),
   },
+  // Auto 下只有人能核准的指令（寫進檔案的 >；沒有隔離時是「沒有隔離」）：第二批 A3 的統計
+  E2E_CALL_DYNAMIC_COMMAND: { tool: "execute_command", args: (name) => ({ command: `echo e2e > ${name}` }) },
   // 少了必要參數 content
   E2E_CALL_BAD_WRITE: { tool: "write", args: (path) => ({ scope: "personal", path }) },
   // 路徑夾著看不見的字：審批卡要把它們畫成記號（ADR-0346）
@@ -264,6 +266,11 @@ export function projectWriteRequest(fileName: string): string {
 /** 和 writeRequest 一樣叫 write，但參數多塞數字鍵與 _ctx（審批卡要收成最後一列）。 */
 export function paddedWriteRequest(fileName: string): string {
   return `E2E_CALL_PADDED_WRITE:${fileName} 請寫一個檔案`;
+}
+
+/** 假模型看到就叫 execute_command，指令把輸出寫進檔案（Auto 下只有人能核准）。 */
+export function dynamicCommandRequest(fileName: string): string {
+  return `E2E_CALL_DYNAMIC_COMMAND:${fileName} 請把結果存成檔案`;
 }
 
 export function readRequest(fileName: string): string {

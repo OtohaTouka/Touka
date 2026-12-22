@@ -72,6 +72,7 @@ if TYPE_CHECKING:
     from src.services.isolation.status import IsolationSnapshot
     from src.services.tool_previews import ToolPreview
     from src.utils.isolation_policy import IsolationLevel
+    from src.utils.review_codes import HumanOnlyDetail
 
     EventSink = Callable[[dict[str, Any]], Awaitable[None]]
 
@@ -916,6 +917,7 @@ class CommandApprover:
         review_reason: str | None = None,
         human_only: bool = False,
         review_code: str | None = None,
+        human_only_detail: HumanOnlyDetail | None = None,
     ) -> str:
         """為這一條指令跳卡並等人類決定；回審批結果（"approved"|"rejected"|"timeout"|…）。
 
@@ -944,6 +946,7 @@ class CommandApprover:
                 surface="verification_cmd",
                 skip=skip_for(self._ctx),
                 review_code=normalize_review_code(review_code) if reviewed else None,
+                detail=human_only_detail if human_only else None,
             ),
             name=self.tool_name,
             args=args,
