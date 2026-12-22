@@ -21,9 +21,11 @@ from src.models.safety import PROJECT_SPACE_DENY_PREFIX, _require_isolation
 from src.services import tool_executor as executor_module
 from src.services.isolation import policy as policy_module
 from src.services.isolation.status import CHECK_FAILED, LevelDecision
+from src.utils.presence import TURN_PRESENCE
 from src.utils.tool_events import TOOL_RESULT
 
 from tests.support.hook_wiring import SOUL, WAIT_S, Recorder, clean_approval_state, executor_with
+from tests.support.presence import fresh, never_lapses
 
 
 @pytest.fixture(autouse=True)
@@ -110,7 +112,9 @@ def test_permanent_refusals_say_why_and_not_to_retry(refused):
 @pytest.mark.parametrize(
     ("ctx", "attended"),
     [
-        ({"resumable_stream": True}, True),
+        ({"resumable_stream": True, TURN_PRESENCE: never_lapses()}, True),
+        ({"resumable_stream": True}, False),  # 讀不到時鐘＝降級（ADR-0366）
+        ({"resumable_stream": True, TURN_PRESENCE: fresh(idle=3600)}, False),
         ({"resumable_stream": True, "heartbeat_run": True}, False),
         ({"resumable_stream": True, "subagent_run": True}, False),
         ({}, False),

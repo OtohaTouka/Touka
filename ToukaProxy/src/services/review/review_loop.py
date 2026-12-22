@@ -154,6 +154,8 @@ async def run_review_round(
     conversation: str | None = None,
     session_id: str | None = None,
     stopped: Callable[[], bool] = lambda: False,
+    still_attended: Callable[[], bool],
+    mode: Callable[[], str],
 ) -> ReviewOutcome:
     """跑一輪審查並把結論落板；回 ReviewOutcome（供主 agent／工具層格式化）.
 
@@ -162,6 +164,8 @@ async def run_review_round(
     逾時、被拒）＝不執行、本輪不送審（B1）。Auto 下 REVIEW 級指令先問 ``reviewer``（審查員）。
     讀看板和寫結論用同一組 ``target_agent_id``＋``conversation``（呼叫端算一次，ADR-0343）。
     ``session_id``、``stopped``：按停止時殺得到驗證指令，並且不送審（ADR-0318 2026-12-16 修訂）。
+    ``still_attended``、``mode``：在場與模式在政策閘、執行時重算（ADR-0366；必填，忘了傳不會
+    照在場的規則跑）。
     """
     # --- 以看板新鮮狀態為準（attempts/locked/risk 可能已被前輪更新）---
     state = await manager.get_current_mission(
@@ -229,12 +233,15 @@ async def run_review_round(
                 approver=approver,
                 reviewer=reviewer,
                 project_root=project_root,
+                still_attended=still_attended,
+                mode=mode,
             ),
             identity=parent_identity,
             project_root=project_root,
             consent=approver.take_consent if approver is not None else None,
             session_id=session_id,
             stopped=stopped,
+            still_attended=still_attended,
         )
     except LinkRefusedError:
         await _record(_BLOCK, reviewer_id=gate_reviewer_id)

@@ -15,6 +15,7 @@ from src.core.exceptions import ErrorCode, ToukaException
 from src.models.identity import AgentIdentity  # noqa: TC001
 from src.models.terminal import TerminalApprovalRequest  # noqa: TC001
 from src.services.authorization_gateway import require_admin_human
+from src.services.stream_buffer_service import stream_buffer_service
 from src.utils.csrf_guard import require_trusted_origin
 from src.utils.time_utils import get_current_taipei_iso
 
@@ -33,6 +34,8 @@ pending_approvals: dict[str, asyncio.Event] = {}
 approval_results: dict[str, str] = {}
 # 審核附帶數據 {id: payload_dict}
 approval_payloads: dict[str, Any] = {}
+# 申請來自哪段對話 {id: session_id}：按核准、拒絕算那一輪的操作（ADR-0366）
+approval_sessions: dict[str, str] = {}
 # SSE 訂閱者佇列列表
 sse_subscribers: list[Queue] = []
 # 執行歷史（最近 200 筆）
@@ -80,6 +83,7 @@ def _withdraw(exec_id: str, identity: AgentIdentity, command: str) -> None:
     pending_approvals.pop(exec_id, None)
     approval_results.pop(exec_id, None)
     approval_payloads.pop(exec_id, None)
+    approval_sessions.pop(exec_id, None)
     _push_event(
         {
             "type": "bash_approval_timeout",
@@ -91,6 +95,15 @@ def _withdraw(exec_id: str, identity: AgentIdentity, command: str) -> None:
     )
 
 
+def _note_owner_action(exec_id: str, identity: AgentIdentity) -> None:
+    """申請有帶對話時，那一輪的請求者按核准或拒絕算一次操作（別人按的不算，ADR-0366）。"""
+    session_id = approval_sessions.get(exec_id)
+    if session_id:
+        stream_buffer_service.note_owner_action(
+            session_id, stream_buffer_service.active_stream_id(session_id), identity
+        )
+
+
 async def request_approval(
     exec_id: str,
     identity: AgentIdentity,
@@ -99,6 +112,7 @@ async def request_approval(
     extra_data: dict[str, Any] | None = None,
     emit: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
     stopped: Callable[[], bool] | None = None,
+    session_id: str | None = None,
 ) -> tuple[bool, dict[str, Any]]:
     """廣播審核請求，等待使用者批准或拒絕。
 
@@ -112,6 +126,7 @@ async def request_approval(
 
     ``stopped`` 說這一輪被停止了就收掉申請、回 False：之後才按核准的人拿到「申請已過期」
     （``TERMINAL_APPROVAL_NOT_FOUND``），不會以為成功了（ADR-0318 2026-12-16 修訂）。
+    ``session_id`` 是申請來自的對話：那一輪的請求者按核准或拒絕算一次操作（ADR-0366）。
 
     回傳 (是否核准, 附帶數據)。
     """
@@ -133,6 +148,8 @@ async def request_approval(
 
         event = asyncio.Event()
         pending_approvals[exec_id] = event
+        if session_id:
+            approval_sessions[exec_id] = session_id
 
     for attempt in range(1, APPROVAL_RETRIES + 1):
         payload = {
@@ -182,6 +199,7 @@ async def request_approval(
             result = approval_results.pop(exec_id, "rejected")
             payload = approval_payloads.pop(exec_id, {})
             pending_approvals.pop(exec_id, None)
+            approval_sessions.pop(exec_id, None)
             return result == "approved", payload
     return False, {}
 
@@ -290,6 +308,7 @@ async def approve_command(
             has_payload = True
 
         pending_approvals[exec_id].set()
+        _note_owner_action(exec_id, identity)
     # 只記誰核准哪一筆；payload 可能帶金鑰，不寫進 log（禁令 23）。
     logger.info("✅ [Terminal] %s approved %s", identity.agent_id, exec_id)
     return {"status": "approved", "id": exec_id, "has_payload": has_payload}
@@ -314,6 +333,7 @@ async def reject_command(
             raise ToukaException(ErrorCode.TERMINAL_APPROVAL_NOT_FOUND)
         approval_results[exec_id] = "rejected"
         pending_approvals[exec_id].set()
+        _note_owner_action(exec_id, identity)
     logger.info("🚫 [Terminal] %s rejected %s", identity.agent_id, exec_id)
     return {"status": "rejected", "id": exec_id}
 

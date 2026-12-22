@@ -202,10 +202,12 @@ def test_fixed_values_come_from_their_owners():
     assert frozenset(expected) == KNOWN_ERROR_CLASSES
     prefix = time_utils.TIME_FOOTER_PREFIX
     assert time_utils.inject_time_to_result("x", "t").startswith(f"x\n\n{prefix}")
-    # 「沒有執行」的核准結果：人拒絕、取消、逾時，和核准流程兩種隔離沒算數的結果
+    # 「沒有執行」的核准結果：人拒絕、取消、逾時，和核准流程兩種隔離沒算數的結果，
+    # 超過 1 小時沒操作而收回（ADR-0366）
     assert set(tool_records._NOT_RUN) == {
         "rejected", "cancelled", "timeout",
         approval_flow.ISOLATION_UNACKNOWLEDGED, approval_flow.ISOLATION_INCOMPLETE,
+        approval_flow.PRESENCE_LAPSED_VERDICT,
     }
 
 

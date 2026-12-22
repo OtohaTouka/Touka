@@ -37,6 +37,9 @@ from src.services.tool_executor import _SELF_APPROVING_TOOLS, ToolExecutor
 from src.tools.builtin import BUILTIN_EXECUTION_BINDINGS, tool_registry
 from src.tools.builtin import evolution as evolution_module
 from src.tools.execution_policy import ToolExecutionClass
+from src.utils.presence import TURN_PRESENCE
+
+from tests.support.presence import fresh
 
 _ROOT = Path(__file__).resolve().parents[2]
 _IDENTITY = AgentIdentity.for_role(agent_id="EvolutionGateProbe", role="Owner")
@@ -117,7 +120,10 @@ def deploy_card(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
 
 
 def _ctx(level: str, *, present: bool) -> dict[str, Any]:
-    return {"identity": _IDENTITY, "auth_level": level, "resumable_stream": present}
+    return {
+        "identity": _IDENTITY, "auth_level": level, "resumable_stream": present,
+        TURN_PRESENCE: fresh(),  # 剛操作過（ADR-0366）
+    }
 
 
 async def _first_card(queue: asyncio.Queue) -> dict[str, Any] | None:

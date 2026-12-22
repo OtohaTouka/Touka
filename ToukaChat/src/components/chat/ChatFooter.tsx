@@ -6,6 +6,7 @@
 import { createContext, useContext } from 'react';
 import { cn } from '@/lib/utils';
 import { BackgroundCommandsDock } from './BackgroundCommandsDock';
+import { PresenceReminder } from './PresenceReminder';
 import { TaskListDock } from './TaskListDock';
 
 interface ChatFooterValue {
@@ -24,6 +25,7 @@ export function ChatFooter() {
         <div className={cn('flex flex-col gap-2', isIDE ? 'px-3' : 'px-6')}>
           <TaskListDock sessionId={sessionId} lastUserMessageId={lastUserMessageId} />
           <BackgroundCommandsDock sessionId={sessionId} />
+          <PresenceReminder sessionId={sessionId} />
         </div>
       )}
       <div className="h-8 w-full" />

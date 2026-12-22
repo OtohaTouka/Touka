@@ -6,9 +6,10 @@
 - 文字只進記憶體佇列，不存檔（無痕也一樣）；取出交給 react_core（U4a-2）。
 - 加入前經 UserPromptSubmit hook（ADR-0292）：擋下就不加入；等過 hook 後重新驗證串流。
 - 驗證錯誤一律回 ``VALIDATION_ERROR``（沿用 ``SessionPersistenceRoute``）。
+- 「我還在」（ADR-0366）：請求者本人重新計時；不送給模型、不寫資料庫、不算插話。
 """
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.identity import AgentIdentity
@@ -16,6 +17,7 @@ from src.models.interjection import (
     Interjection,
     InterjectionCreateRequest,
     InterjectionListResponse,
+    PresenceTouchResponse,
 )
 from src.routers.ui_sessions import SessionPersistenceRoute, _authorized_stream_state
 from src.services.authorization_gateway import require_human_requester
@@ -24,6 +26,9 @@ from src.services.human_voice import human_spoke
 from src.services.interjection_queue import interjection_queue
 from src.services.stream_buffer_service import stream_buffer_service
 from src.utils.async_db import SessionPersistenceError, session_service
+from src.utils.csrf_guard import verify_origin
+from src.utils.presence import lapse_in_seconds
+from src.utils.time_utils import get_current_epoch
 
 router = APIRouter(
     prefix="/ui/sessions", tags=["UI Interjections"], route_class=SessionPersistenceRoute
@@ -66,6 +71,7 @@ async def add_interjection(
     """把一則補充排進目前串流。"""
     # 人開口了就先記下，在任何會讓出執行權的步驟之前：之後被 hook 擋下、太長或佇列滿也算
     if stream_buffer_service.is_owned_by(session_id, identity):
+        stream_buffer_service.note_owner_action(session_id, stream_id, identity)  # ADR-0366
         await human_spoke(session_id, stream_id)
     await _ensure_current_stream(session_id, stream_id, identity, active=True)
     incognito = stream_buffer_service.persistence_mode(session_id, stream_id) == "incognito"
@@ -80,6 +86,29 @@ async def add_interjection(
     await _ensure_current_stream(session_id, stream_id, identity, active=True)
     # 驗證之後到加入之間沒有 await：串流不會在這中間換代或結束。
     return interjection_queue.enqueue(session_id, stream_id, req.text, urgent=req.urgent)
+
+
+@router.post("/{session_id}/presence")
+async def confirm_presence(
+    session_id: str,
+    stream_id: str,
+    http_request: Request,
+    identity: AgentIdentity = Depends(_require_human_requester),  # noqa: B008
+) -> PresenceTouchResponse:
+    """「我還在」：這一輪的請求者本人重新計時（ADR-0366）。
+
+    只做這件事：不送給模型、不寫資料庫、不進插話佇列，也不算人又說了話（ADR-0356）。
+    別人的串流回 403；``stream_id`` 不對或已結束回 404。
+    """
+    verify_origin(http_request)
+    await _ensure_current_stream(session_id, stream_id, identity, active=True)
+    clock = stream_buffer_service.note_owner_action(session_id, stream_id, identity)
+    if clock is None:
+        raise ToukaException(ErrorCode.STREAM_NOT_FOUND)
+    return PresenceTouchResponse(
+        lapse_in_seconds=lapse_in_seconds(clock, float(get_current_epoch())),
+        touch=clock.touches,
+    )
 
 
 @router.get("/{session_id}/interjections")

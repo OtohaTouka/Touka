@@ -37,3 +37,10 @@ class InterjectionListResponse(BaseModel):
     """目前串流的插話（照加入順序）。"""
 
     interjections: list[Interjection]
+
+
+class PresenceTouchResponse(BaseModel):
+    """按「我還在」之後的倒數（ADR-0366）：還有幾秒降級、時鐘記過幾次。"""
+
+    lapse_in_seconds: float
+    touch: int

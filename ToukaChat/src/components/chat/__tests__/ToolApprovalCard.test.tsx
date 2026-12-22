@@ -106,6 +106,7 @@ describe('ToolApprovalCard (H3)', () => {
     ['cancelled', /已取消，沒有人決定/, /Cancelled before anyone decided/],  // 這一輪被停止或卡片被關（ADR-0318）
     ['isolation_unacknowledged', /沒有確認卡上的隔離標示/, /didn't confirm the isolation shown on the card/],
     ['isolation_incomplete', /卡上看不到完整的執行內容/, /card can't show everything it would run/],
+    ['lapsed', /超過 1 小時沒有操作，已收回/, /no activity for over an hour/],  // ADR-0366
   ] as const)('resolved %s shows its translated badge in both languages', (decision, zhText, enText) => {
     const resolved: ToolStep = {
       ...awaitingStep,

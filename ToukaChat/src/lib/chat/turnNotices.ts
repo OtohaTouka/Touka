@@ -32,6 +32,9 @@ const TURN_NOTICE_KINDS = [
   'honesty_warning',
   'review_grant_created',
   'review_grant_revoked',
+  'presence_lapsed',
+  'presence_restored',
+  'presence_rounds_exhausted',
   'context_trimmed'
 ] as const;
 

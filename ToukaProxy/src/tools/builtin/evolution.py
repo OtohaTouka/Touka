@@ -27,7 +27,11 @@ from src.protocols.mcp.isolated_stdio import StderrLog
 from src.protocols.registry import ProtocolServerConfig
 from src.routers.terminal import request_approval
 from src.services import tool_errors
-from src.services.approval_flow import turn_stopped_error, window_unshowable
+from src.services.approval_flow import (
+    presence_lapsed_error,
+    turn_stopped_error,
+    window_unshowable,
+)
 from src.services.autonomy import autonomy_service
 from src.services.evolution_security import EvolutionPathGuard
 from src.services.isolation.consent import ExecutionGrant
@@ -53,6 +57,7 @@ from src.services.parent_turn import own_turn_over
 from src.services.resource_manager import resource_manager
 from src.utils import approval_window, config_utils
 from src.utils.config_utils import MCP_CONFIG_FILENAME
+from src.utils.presence import turn_lapsed
 from src.utils.secrets import redact_secrets_from_content
 from src.utils.time_utils import get_current_epoch
 
@@ -608,10 +613,13 @@ async def request_mcp_creation(
             extra_data=window,
             # H2：審批請求同步推進當前聊天 SSE（無通道時 fast-reject、不再空等）
             emit=kwargs.get("_emit_event"),
-            stopped=lambda: own_turn_over(ctx),
+            stopped=lambda: own_turn_over(ctx) or turn_lapsed(ctx, get_current_epoch()),
+            session_id=kwargs.get("session_id"),
         )
         if own_turn_over(ctx):  # 停止之後才按的核准不算（ADR-0318 2026-12-16 修訂）
             return turn_stopped_error("request_mcp_creation")
+        if turn_lapsed(ctx, get_current_epoch()):  # 等卡時超過 1 小時沒操作（ADR-0366）
+            return presence_lapsed_error("request_mcp_creation", ctx)
         
         if not approved:
             return f"Rejected: User denied the creation of capability '{skill_id}'."

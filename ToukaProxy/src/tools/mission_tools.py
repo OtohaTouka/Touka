@@ -63,8 +63,9 @@ from src.tools.contracts import (
     native_parameters,
 )
 from src.tools.execution_context import EventEmitter
-from src.utils.presence import is_human_present
+from src.utils.presence import attended_now, effective_auth_level, is_human_present
 from src.utils.task_list_events import task_list_event
+from src.utils.time_utils import get_current_epoch
 
 logger = logging.getLogger(__name__)
 
@@ -413,6 +414,7 @@ async def _request_review(call: MissionCall, kwargs: dict[str, Any]) -> ActionOu
         ctx=run_ctx,  # 擋下次數和這一輪的工具呼叫同一格（ADR-0354）
         # E3：驗證指令在這一輪的專案根跑，也照專案規則檢查（讀不到就轉人）
         project_lookup=lambda: session_project_id_strict(run_ctx, session_id),
+        still_attended=lambda: attended_now(run_ctx, get_current_epoch()),
     )
 
     # 驗證指令的專案根只來自 session（不讀 project_id kwarg）
@@ -451,6 +453,11 @@ async def _request_review(call: MissionCall, kwargs: dict[str, Any]) -> ActionOu
             conversation=call.conversation,
             session_id=session_id,
             stopped=_stopped,
+            # 在場與模式逐條重算（ADR-0366）：開始後才降級的驗證指令照沒人在場的規則
+            still_attended=lambda: attended_now(run_ctx, get_current_epoch()),
+            mode=lambda: effective_auth_level(
+                run_ctx, get_current_epoch(), level=kwargs.get("auth_level", "Manual")
+            ),
         )
     finally:
         # 核准後審查若中途拋例外，已開的 verify 步驟以 internal_error 收尾

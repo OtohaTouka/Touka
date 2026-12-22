@@ -674,3 +674,7 @@ PR 4c（啟動與停止）拆成兩段。這一段讓小幫手看得懂 Touka �
   - 會改資料夾權限，舊版收不回：`STATE_FORMAT` 加一（[ADR-0358](0358-local-helper-versions-and-rollback.md)）。上面的實測加一項：籠子裡的程式按不到「更新到 X」與「換回上一版」、寫不了 `current.json`、`update.json` 與版本資料夾。小幫手自己起的子行程不經過 `app\`（人按了換回、還沒重開時會跑到另一版），也不能在版本資料夾留下 `.pyc`（下次就打不開）。小幫手停下來時，正在等的那次 poll 仍可能多接一個工作：要跑程式之前先擋掉。
   - 做完之前不發布（ADR-0358 B）：PR 4b～6 把 `touka_local/__init__.py` 的 `RELEASABLE` 設成 False，README 與 `release.json` 停在上一版；PR 7 審查過才改回 True。
 - **PR 7**：設定頁。看得到也結束得了暫停中的租約；`ending` 只代表要求記下了，小幫手真的結束之前不說「已經結束」；解除配對、產生新的配對碼時說明租約不會馬上停。
+
+## 2026-12-22 修訂（[ADR-0366](0366-presence-lapse.md)）
+
+- 降級後 RUN 在讀模式之前就拒絕（`presence_lapsed`）；小幫手視窗的核准 `_decide` 改看 `own_web_turn_present`（降級了回 GONE）。看輸出、停止照常看 `own_web_turn`。

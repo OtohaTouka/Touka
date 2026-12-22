@@ -29,6 +29,7 @@ from src.services.approval_service import approval_service
 if TYPE_CHECKING:
     from src.services.approval_service import ApprovalDecision, PendingApproval
 from src.services.identity_router import get_verified_identity
+from src.services.stream_buffer_service import stream_buffer_service
 from src.utils.async_db import session_service
 from src.utils.csrf_guard import verify_origin
 
@@ -63,6 +64,11 @@ async def _resolve(
     if pending is None:
         raise ToukaException(ErrorCode.TERMINAL_APPROVAL_NOT_FOUND)
     await _authorize_resolver(identity, pending)
+    # 這一輪的請求者本人按卡（核准、拒絕、關掉）：重新計時；別人那一輪的不算（ADR-0366）
+    session = pending.session_id
+    stream_buffer_service.note_owner_action(
+        session, stream_buffer_service.active_stream_id(session), identity
+    )
     if (
         decision == "accepted"
         and pending.interaction_schema is not None

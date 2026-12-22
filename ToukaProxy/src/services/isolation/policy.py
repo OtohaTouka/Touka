@@ -48,8 +48,14 @@ from src.utils.isolation_policy import (
     TERMINAL_TOOLS,
     VERIFY_ACTION,
 )
-from src.utils.presence import PARENT_TURN_ENDED, commands_attended, no_human_followup
+from src.utils.presence import (
+    PARENT_PRESENCE_LAPSED,
+    PARENT_TURN_ENDED,
+    commands_attended,
+    no_human_followup,
+)
 from src.utils.project_rules_db import read_session_project
+from src.utils.time_utils import get_current_epoch
 from src.utils.touka_dirs import SCAN_LIMIT
 
 if TYPE_CHECKING:
@@ -80,6 +86,10 @@ _SUBAGENT_DENIALS = {
     ),
     PARENT_TURN_ENDED: (
         "the turn that dispatched you has ended, so no more commands run for you."
+    ),
+    PARENT_PRESENCE_LAPSED: (
+        "nobody has done anything in the conversation that dispatched you for over an hour, so "
+        "no more commands run for you until they do."
     ),
     SUBAGENT_COMMANDS_NEED_EXECUTOR: (
         "sub-agent commands only run in the isolated executor, and it is not available now."
@@ -169,7 +179,7 @@ async def _decide(
     if tool == GIT_WRITE_TOOL and not structural_scope(project_root, projects).dedicated:
         # git 寫入只在專用空間（ADR-0341）：其他專案任何模式都拒絕，不跳卡、不送審
         return LevelDecision("none", NOT_IN_PROJECT_SPACE, refused=True), project_root
-    attended = commands_attended(ctx)
+    attended = commands_attended(ctx, get_current_epoch())
     try:
         decision = await isolation_monitor.level_for(identity, project_root, attended=attended)
     except Exception:

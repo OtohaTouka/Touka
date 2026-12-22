@@ -37,6 +37,10 @@ from src.utils.local_bridge_gate import (
 )
 from src.utils.mcp_request_identity import GROUP_MEMBER_FLAG, GROUP_MODEL
 from src.utils.permission_grants import NameGrant
+from src.utils.presence import TURN_PRESENCE
+from src.utils.time_utils import get_current_epoch
+
+from tests.support.presence import fresh
 
 REPO = Path(__file__).resolve().parents[2]
 SOUL = AgentIdentity.for_role(agent_id="Soul", role="Owner")
@@ -49,6 +53,7 @@ def _ctx(**overrides: Any) -> dict[str, Any]:
         "agent_id": "Soul",
         "is_toukasoul": True,
         "resumable_stream": True,
+        TURN_PRESENCE: fresh(),  # 剛操作過（ADR-0366）
         "human_principal_id": "Owner",
     }
     ctx.update(overrides)
@@ -98,6 +103,7 @@ def test_availability(ctx: dict[str, Any], pairing: Any, online: bool, expected:
     assert (
         local_files_availability(
             ctx,
+            now=get_current_epoch(),
             request_model="Soul",
             pairing=pairing,
             online=online,
@@ -117,7 +123,12 @@ def test_a_soul_someone_else_also_owns_gets_nothing(online: bool) -> None:
 
     assert (
         local_files_availability(
-            _ctx(), request_model="Soul", pairing=PAIRED, online=online, has_other_owner=other_owner
+            _ctx(),
+            now=get_current_epoch(),
+            request_model="Soul",
+            pairing=PAIRED,
+            online=online,
+            has_other_owner=other_owner,
         )
         == AVAILABILITY_HIDDEN
     )
@@ -666,6 +677,7 @@ def _layer_ctx(**overrides: Any) -> PipelineContext:
     ctx["is_toukasoul"] = True
     ctx["headers"] = {}
     ctx["resumable_stream"] = True
+    ctx[TURN_PRESENCE] = fresh()
     ctx["human_principal_id"] = "Owner"
     pm = AsyncMock()
     pm.get_all_tools = AsyncMock(return_value=[])
@@ -956,6 +968,7 @@ async def test_who_has_to_agree(monkeypatch: pytest.MonkeyPatch, mode: str, acti
         "auth_level": mode,
         "session_id": "sess-local",
         "resumable_stream": True,
+        TURN_PRESENCE: fresh(),  # 剛操作過（ADR-0366）
     }
     queue: asyncio.Queue = asyncio.Queue()
     task = asyncio.create_task(
@@ -1007,6 +1020,7 @@ async def test_the_executor_lets_a_stop_reach_the_tool(monkeypatch: pytest.Monke
         "auth_level": "Auto",
         "session_id": "sess-local",
         "resumable_stream": True,
+        TURN_PRESENCE: fresh(),  # 剛操作過（ADR-0366）
     }
     task = asyncio.create_task(
         executor.execute_to_queue(

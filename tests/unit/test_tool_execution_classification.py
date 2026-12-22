@@ -21,6 +21,9 @@ from src.tools import terminal as terminal_module
 from src.tools.builtin import evolution as evolution_module
 from src.tools.builtin import system as system_module
 from src.tools.builtin import tool_registry
+from src.utils.presence import TURN_PRESENCE
+
+from tests.support.presence import fresh
 
 ROOT = Path(__file__).resolve().parents[2]
 IDENTITY = AgentIdentity.for_role(agent_id="ClassificationProbe", role="Owner")
@@ -70,6 +73,7 @@ def _ctx(level: str, interactive: bool = False) -> dict[str, Any]:
         "auth_level": level,
         "project_id": "sandbox-project",
         "resumable_stream": interactive,
+        TURN_PRESENCE: fresh(),  # 剛操作過（ADR-0366）
     }
 
 

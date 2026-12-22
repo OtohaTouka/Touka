@@ -157,6 +157,14 @@ describe('splitNotices (chat-readability A2)', () => {
     expect(kinds(warnings)).toEqual(['rounds_exhausted', 'interrupted']);
   });
 
+  it.each(['presence_lapsed', 'presence_restored', 'presence_rounds_exhausted'])(
+    'accepts the presence kind %s and keeps it apart from the tool notes (ADR-0366)', (kind) => {
+      const parsed = parseTurnNoticeEvent(notice(kind, { rounds: 50 }));
+      expect(parsed).toEqual({ kind, params: { rounds: 50 } });
+      expect(splitNotices([parsed!], new Set()).warnings).toEqual([parsed]);
+    },
+  );
+
   it('accepts the reviewer-denied kind from the stream', () => {
     expect(parseTurnNoticeEvent(notice('review_denied', { tool: 'exec', call_id: 'c9' }))).toEqual({
       kind: 'review_denied', params: { tool: 'exec', call_id: 'c9' },

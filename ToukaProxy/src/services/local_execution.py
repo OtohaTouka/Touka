@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any, Final
 from src.models.local_bridge import MAX_REQUESTER_CHARS, UNSAFE_TEXT_PATTERN
 from src.models.safety import local_level
 from src.services import destructive_ops, tool_errors
-from src.services.attended_review import own_web_turn
+from src.services.attended_review import own_web_turn, own_web_turn_present
 from src.services.authorization_gateway import has_another_owner
 from src.services.human_voice import human_refused
 from src.services.interjection_queue import interjection_queue
@@ -47,7 +47,8 @@ from src.utils.local_bridge_signing import (
     DECIDED_BY_REVIEWER,
     DECIDED_BY_YOLO,
 )
-from src.utils.presence import TURN_STREAM_ID
+from src.utils.presence import PRESENCE_LAPSED, TURN_STREAM_ID, turn_lapsed
+from src.utils.time_utils import get_current_epoch
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -234,6 +235,12 @@ NO_FOLDER: Final = refused(
     "no_folder",
     "Ask the user to open one in the local helper. Do not try another way.",
 )
+PRESENCE_LAPSED_RUN: Final = refused(
+    "The user has not done anything in this conversation for over an hour, so nothing runs on "
+    "their computer until they do.",
+    PRESENCE_LAPSED,
+    "Do not try another way to reach the user's computer; say what you would run.",
+)
 START_OVER: Final = refused(
     "The user's sign-in, this soul's owners or the lease in the local helper changed since this "
     "turn started, so nothing more runs in it.",
@@ -263,6 +270,8 @@ async def prepare_local_call(
     owner = _owner(ctx, identity, turn, session_id)
     if values["action"] != RUN:
         return _about_a_run(values, ctx, turn, owner, session_id)
+    if turn_lapsed(ctx, get_current_epoch()):  # 降級後不跑（ADR-0366）；看輸出、停止照常
+        return PRESENCE_LAPSED_RUN
     if state != AVAILABILITY_OFFERED:
         return NO_LEASE if state == AVAILABILITY_NO_LEASE else NO_FOLDER
     folder = _find_folder(values.get("folder", ""))
@@ -444,7 +453,7 @@ class StartCheck:
     def _decide(self, job: str, mark: str | None) -> bool:
         command, ctx = self._command, self._ctx
         held = destructive_ops.is_held(ctx["identity"])  # 正在重置或刪除這個靈魂
-        if held or own_turn_over(ctx) or not own_web_turn(ctx):
+        if held or own_turn_over(ctx) or not own_web_turn_present(ctx, get_current_epoch()):
             self.why = GONE
         elif not _still_the_same(command.turn, mark, command.owner):
             self.why = CHANGED

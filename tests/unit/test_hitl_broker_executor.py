@@ -26,6 +26,9 @@ from src.services.approval_service import approval_service
 from src.services.permission_service import permission_service
 from src.services.tool_executor import ToolExecutor
 from src.tools import terminal as terminal_tool
+from src.utils.presence import TURN_PRESENCE
+
+from tests.support.presence import fresh
 
 _IDENTITY = AgentIdentity.for_role(agent_id="BrokerProbe", role="Owner", is_human=False)
 
@@ -78,6 +81,7 @@ def _ctx(*, interactive: bool) -> dict[str, Any]:
     }
     if interactive:
         ctx["resumable_stream"] = True
+        ctx[TURN_PRESENCE] = fresh()
     return ctx
 
 

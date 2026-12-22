@@ -175,3 +175,7 @@ ADR-0356 的新標準拿「這一輪那則」當你的話：清單裡的動作�
 `test_owner_message_security`、`test_sent_messages_security`、`test_restore_marker_security`、`test_attended_review_selection_security`、`test_attended_reviewer_security`、`test_attended_review_execution_security`、`test_dispatcher_resumable`；前端 `stream_tree.regenerate`、`ChatProvider.editRegenerate`、`StreamRegistryProvider.regenerate`、`useChatStream.appendPoint`；`e2e-real/regenerate-edit.spec.ts`。B1：`test_review_grants_security`、前端 `ProjectReviewGrants`、`useProjectReviewGrants`、`e2e-real/review-grants.spec.ts`。B2a：`test_attended_verdict_security`、`test_review_grant_settle_security`、`test_review_grant_notices`、`test_attended_reviewer_security`、`test_attended_review_execution_security`；前端 `ReviewGrantNotice`；`e2e-real/review-grants.spec.ts`（提示的部分用預先放好的資料）。B2b：`test_owner_citation_security`、`test_mid_turn_human_input_security`；`e2e-real/cite-owner-message.spec.ts`（沙盒多設一個專用空間，走真的新標準）。全部用假模型。
 
 回復：`attended_review` 拿掉 `still_owned` 的條件就回到 ADR-0356 的判斷；新表與新欄位沒有別人讀，可以留著。只停掉授權清單：`build_evidence` 一律回空的清單、把來源標成不能記下。只停掉引用：`offered_schemas` 不列 `cite_owner_message`。
+
+## 2026-12-22 修訂（[ADR-0366](0366-presence-lapse.md)）
+
+- 超過 1 小時沒操作而收回的卡（解算者 `touka:presence-lapsed`）不算人說「不」：`note_human_rejection` 直接略過，`refused` 與 `human_inputs` 都不動。
