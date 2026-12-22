@@ -627,6 +627,20 @@ async def test_a_long_key_at_the_very_end_does_not_look_like_nothing(kind: str) 
     assert len(pages) > 2
 
 
+@pytest.mark.parametrize("between", ["", " ", "x"])
+@pytest.mark.parametrize("kind", ["pem", "pgp", "ssh2"])
+async def test_two_keys_on_the_same_line_are_both_hidden(kind: str, between: str) -> None:
+    """兩個金鑰檔接起來印，前一個最後沒有換行：後一把的開頭不能被當成前一把的結尾."""
+    key = _key(kind, 3).rstrip("\n")
+    output = f"{key}{between}{key}\nafter\n".encode()
+    seen, shown, _bridge = await _latest(output)
+    runs, run, _bridge, _shown = _alone(output)
+    page = await runs.page(run, 0, seconds=0)
+    assert not isinstance(page, LocalJobResult)
+    for text in (seen.text, shown, page.text):
+        assert text == f"<redacted>{between}<redacted>\nafter\n"
+
+
 async def test_a_short_key_on_one_line_at_the_very_end() -> None:
     """整把都在最後一行、沒有換行：扣著的那一段也要遮."""
     line = b"before\n-----BEGIN PRIVATE KEY-----\\nBODY00001"

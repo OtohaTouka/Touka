@@ -10,7 +10,6 @@ const h = vi.hoisted(() => ({
   sessions: [] as Session[], save: vi.fn(), wire: vi.fn(), fetch: vi.fn(),
   register: vi.fn(), complete: vi.fn(), begin: vi.fn(), prepare: vi.fn(), resume: vi.fn(),
   scope: { proxyOrigin: 'http://x', authenticatedPrincipalId: 'a', authEpoch: 1 },
-  known: { status: 'unknown', error_code: 1307 } as Record<string, unknown>,
 }));
 vi.mock('../SessionListProvider', () => ({ useSessionList: () => ({
   sessions: h.sessions,
@@ -27,7 +26,7 @@ vi.mock('../SessionListProvider', () => ({ useSessionList: () => ({
     return h.save(first);
   },
   beginProducer: h.begin, completeProducer: h.complete, prepareResume: h.prepare, scopeKey: 'scope-a',
-  getPersistence: () => h.known,
+  getPersistence: () => ({ status: 'unknown', error_code: 1307 }),
 }) }));
 vi.mock('../DebugProvider', () => ({ useDebug: () => ({ registerSimHandlers: h.register }) }));
 vi.mock('../../connections', () => ({
@@ -51,7 +50,6 @@ const wrapper = ({ children }: { children: React.ReactNode }) => <StreamRegistry
 describe('actual registry user-turn persistence barrier', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    h.known = { status: 'unknown', error_code: 1307 };
     h.sessions = [{ id: 's1', title: 'title', messages: [], updatedAt: 1 }];
     h.fetch.mockResolvedValue({ ok: true, json: async () => ({ streams: [] }) });
     h.wire.mockResolvedValue(undefined);
@@ -385,9 +383,10 @@ describe('actual registry user-turn persistence barrier', () => {
     /** 送一則、按停止；`known` 是這一頁已經收到開始座標。回停止之後說了什麼。 */
     let registry: ReturnType<typeof useStreamRegistry>;
     type Answers = { state?: (turn: Turn) => unknown; stop: (path: string, signal: AbortSignal) => unknown };
-    async function stop(known: boolean, answers: Answers) {
+    async function stop(known: boolean, answers: Answers, incognito = false) {
+      if (incognito) h.complete.mockResolvedValue({ status: 'skipped', reason: 'incognito' });
       const { result } = renderHook(() => useStreamRegistry(), { wrapper });
-      await act(async () => { await result.current.startStream(params()); });
+      await act(async () => { await result.current.startStream({ ...params(), incognito }); });
       const state = result.current.getStream('s1')!;
       const turn = { user: state.tree.messages[state.assistantMsgId].parentId!, assistant: state.assistantMsgId };
       if (known) act(() => { h.wire.mock.calls[0][5]({ type: 'touka_stream_started', session_id: 's1', stream_id: 'stream',
@@ -401,8 +400,9 @@ describe('actual registry user-turn persistence barrier', () => {
       return vi.mocked(toast.error).mock.calls;
     }
     const offline = () => { throw new TypeError('Failed to fetch'); };
-    const clickAgain = () => act(async () => {
-      (vi.mocked(toast.error).mock.lastCall![1]!.action as unknown as { onClick: () => void }).onClick();
+    const clickAgain = (times = 1) => act(async () => {
+      const { onClick } = vi.mocked(toast.error).mock.lastCall![1]!.action as unknown as { onClick: () => void };
+      for (let n = 0; n < times; n++) onClick();
     });
     it.each<[string, boolean, Answers]>([
       ['the network is down', true, { stop: offline }],
@@ -427,38 +427,72 @@ describe('actual registry user-turn persistence barrier', () => {
       const limit = new AbortController();
       const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(limit.signal);
       try {
-        const said = await stop(true, { stop: (_path, signal) => new Promise((_done, fail) => {
-          signal.addEventListener('abort', () => fail(new DOMException('timed out', 'TimeoutError')));
-        }) });
+        // 連 signal 都不理的（例如卡在續登入）也一樣
+        const never = vi.fn<Answers['stop']>(() => new Promise(() => {}));
+        const said = await stop(true, { stop: never });
         expect(said).toHaveLength(0);
         await act(async () => { limit.abort(); });
         expect(said).toHaveLength(1);
         expect(timeout).toHaveBeenCalledWith(15_000);
+        expect(never.mock.calls[0][1]).toBe(limit.signal);
       } finally { timeout.mockRestore(); }
     });
-    it('the button sends the stop again until it arrives', async () => {
-      const answers = { stop: vi.fn<Answers['stop']>(() => failed) };
-      const said = await stop(true, answers);
-      await clickAgain();
+    const active = (turn: Turn) => stream('active', turn);
+    it.each([true, false])('the button sends the stop again until it arrives (incognito: %s)', async incognito => {
+      const answers = { state: reads(active), stop: vi.fn<Answers['stop']>(() => failed) };
+      const said = await stop(true, answers, incognito);
+      // 無痕那一輪這時已經從登錄表拿掉了
+      expect(!!registry.getStream('s1')).toBe(!incognito);
+      await clickAgain(2); // 連按只送一次
       expect(said).toHaveLength(2);
       expect(toast.success).not.toHaveBeenCalled();
       answers.stop.mockReturnValue(ok);
       await clickAgain();
       expect(said).toHaveLength(2);
       expect(toast.success).toHaveBeenCalledTimes(1);
-      expect(answers.stop.mock.calls.map(([path]) => path)).toEqual(Array(3).fill('/v1/ui/sessions/s1/stop?stream_id=stream'));
+      expect(answers.stop.mock.calls.map(([path]) => path.split('=')[1])).toEqual(['stream', 'found', 'found']);
     });
-    it('the button of an old notice never stops a newer turn', async () => {
-      const answers = { state: reads(null), stop: vi.fn<Answers['stop']>(() => failed) };
-      await stop(false, answers);
-      h.known = { status: 'saved', representation: 'full', revision: 'r2' }; // 人核對過保存結果了
-      await act(async () => { expect(await registry.startStream(params())).toBe(true); });
+    const denied = { ...failed, status: 403, errorCode: 'AUTH_PERMISSION_DENIED' };
+    it.each<[string, boolean, NonNullable<Answers['state']>]>([
+      ['this turn is over', false, reads((turn: Turn) => stream('done', turn))],
+      ['nothing is registered any more', false, reads(null)],
+      ['nothing is registered any more (incognito)', true, () => denied],
+      ['another turn is running', false, reads(stream('active', other))],
+    ])('a late press stops nothing else when %s', async (_case, incognito, state) => {
+      const answers = { state, stop: vi.fn<Answers['stop']>(() => failed) };
+      const said = await stop(true, answers, incognito);
       await clickAgain();
       expect(answers.stop).toHaveBeenCalledTimes(1);
+      expect(said).toHaveLength(1);
+      expect(toast.success).toHaveBeenCalledTimes(1);
+    });
+    it.each<[string, NonNullable<Answers['state']>]>([
+      ['the state cannot be read', () => failed], ['this account may not read it', () => denied], ['the network is down', offline],
+    ])('a late press says so again when %s', async (_case, state) => {
+      const answers = { state, stop: vi.fn<Answers['stop']>(() => failed) };
+      const said = await stop(true, answers);
+      await clickAgain();
+      expect(answers.stop).toHaveBeenCalledTimes(1);
+      expect(said).toHaveLength(2);
+      expect(toast.success).not.toHaveBeenCalled();
+    });
+    it('a late press before this turn had started waits until it is seen running', async () => {
+      // 不指名的停止會停到別的分頁剛送的、或正在跑的心跳
+      const answers = { state: reads(null, null, stream('active', other), active), stop: vi.fn<Answers['stop']>(() => failed) };
+      const said = await stop(false, answers);
+      await clickAgain();
+      await clickAgain();
+      expect(answers.stop).toHaveBeenCalledTimes(1);
+      expect(said).toHaveLength(3);
+      answers.stop.mockReturnValue(ok);
+      await clickAgain();
+      expect(answers.stop.mock.lastCall![0]).toBe('/v1/ui/sessions/s1/stop?stream_id=found');
+      expect(toast.success).toHaveBeenCalledTimes(1);
     });
     it.each<[string, boolean, Answers]>([
       ['it arrived', true, { stop: () => ok }],
       ['it arrived before anything had started', false, { state: reads(null), stop: () => ok }],
+      ['this turn was already over before it was seen to start', false, { state: reads((turn: Turn) => stream('done', turn)), stop: offline }],
       ['this turn was already over and another one runs', true, { stop: () => ({ ...notFound, errorCode: 'STREAM_NOT_FOUND' }) }],
       ['this turn ended between reading and stopping', false, { state: reads(null, (turn: Turn) => stream('done', turn)), stop: () => notFound }],
     ])('says nothing when %s', async (_case, known, answers) => {

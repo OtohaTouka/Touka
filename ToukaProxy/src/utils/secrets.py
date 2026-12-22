@@ -167,8 +167,9 @@ _LABEL_WINDOW = 64 + len("PRIVATE KEY BLOCK-----")
 # 可能是被刪掉的舊行或別的區塊（公鑰）的結尾，夾在私鑰開頭與本體之間（ADR-0341 PR 4b）
 PRIVATE_KEY_TO_END = "<redacted to the end: a private key starts here>"
 # 一段一段來的輸出裡的私鑰（本機程式，ADR-0353）：每一種配自己的結尾，遮完那一段，後面的照給。
-# PuTTY 的最後一行（舊版是 Private-Hash）要整行都到了才算
-_KEY_LABEL = rb"[A-Z0-9_ -]{0,64}PRIVATE KEY"
+# PuTTY 的最後一行（舊版是 Private-Hash）要整行都到了才算。名稱裡沒有連著四個「-」：
+# 兩把接在同一行時，前一把的結尾不能一路吃到後一把的開頭
+_KEY_LABEL = rb"(?:[A-Z0-9_ ]|-(?!---)){0,64}PRIVATE KEY"
 _KEY_BLOCKS: dict[str, tuple[bytes, bytes]] = {
     "pem": (rb"-----BEGIN " + _KEY_LABEL + rb"-----", rb"-----END " + _KEY_LABEL + rb"-----"),
     "pgp": (
