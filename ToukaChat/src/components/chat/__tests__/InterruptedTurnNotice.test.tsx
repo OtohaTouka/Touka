@@ -20,6 +20,8 @@ function cutTree(): TreeHistory {
     steps: [
       { id: 's1', tool: 'read', args: {}, status: 'success' },
       { id: 's2', tool: 'exec_command', args: {}, status: 'running', resultUnknown: true },
+      // 重開時還在等核准（ADR-0364）：沒有執行，不能說成「可能做了」，也不能畫成能按的卡（帶著畫面的核准資料也一樣）
+      { id: 's3', tool: 'write_file', args: {}, status: 'awaiting_approval', notRun: true, approval: { execId: 'e3', timeout: 300 } },
     ],
   });
   return { messages: { u: node('u', 'user', null, { childrenIds: ['a'] }), a: reply }, currentId: 'a' };
@@ -57,6 +59,15 @@ describe('InterruptedTurnNotice', () => {
     expect(screen.queryByRole('alert')).toBeNull(); // 不再另外標「回覆失敗」
   });
 
+  it('does not list a step that was still waiting for approval, and shows no card for it', () => {
+    renderItem(cutTree(), 'a');
+    expect(screen.getByRole('status')).not.toHaveTextContent('write_file');
+    expect(screen.getByText(/沒有執行/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /批准/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /拒絕/ })).toBeNull();
+    expect(screen.queryByText(/等待審批/)).toBeNull();
+  });
+
   it('continues from the interrupted reply', () => {
     const handleContinue = renderItem(cutTree(), 'a');
     fireEvent.click(screen.getByRole('button', { name: '繼續' }));
@@ -87,6 +98,22 @@ describe('InterruptedTurnNotice', () => {
     expect(screen.queryByTitle('編輯')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '繼續' }));
     expect(handleContinue).toHaveBeenCalledWith('p');
+  });
+
+  it('lets you switch branches from the prompt when you typed under the interrupted reply as well', () => {
+    const tree = withPrompt();
+    tree.messages.a = { ...tree.messages.a, childrenIds: ['p', 't'] };
+    tree.messages.t = node('t', 'user', 'a');
+    const handleSwitchMessage = vi.fn();
+    renderItem(tree, 'p', { handleSwitchMessage });
+    expect(screen.getByText('1/2')).toBeInTheDocument();
+    fireEvent.click(screen.getByTitle('下一個分支'));
+    expect(handleSwitchMessage).toHaveBeenCalledWith('t');
+  });
+
+  it('has no branch switcher on the prompt when it is the only one', () => {
+    renderItem(withPrompt(), 'p');
+    expect(screen.queryByTitle('下一個分支')).toBeNull();
   });
 
   it('offers no retry once the continued turn has a reply', () => {

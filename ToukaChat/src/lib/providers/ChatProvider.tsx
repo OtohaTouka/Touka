@@ -17,7 +17,7 @@ import { useChatStream } from "@/hooks/useChatStream";
 import { resetTouchStreak, useChatTouchPortSync } from "@/hooks/useChatTouchPort";
 import { useAvatarSync } from "@/hooks/useAvatarSync";
 import { useContinueTurn } from "@/hooks/useContinueTurn";
-import { CONTINUE_ORIGIN, canContinue, isContinuePrompt } from "@/lib/chat/interruptedTurn";
+import { CONTINUE_ORIGIN, canContinue, danglingContinue, isContinuePrompt } from "@/lib/chat/interruptedTurn";
 import type { ErrorCode } from "@/lib/error_codes";
 import { usePendingRequestQueue } from "@/hooks/usePendingRequestQueue";
 import { useStreamRegistry, type TurnSource } from "./StreamRegistryProvider";
@@ -490,32 +490,43 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const handleContinue = useCallback(async (id: string) => {
     const sessionId = activeSessionId;
     if (!sessionId || isSending || continuingRef.current) return;
+    if (rebindingRef.current.has(sessionId)) { // 上一次送出還在換綁：等它換好
+      toast.info(t('chat.provider.still_switching'));
+      return;
+    }
     continuingRef.current = true;
     const fail = (code: ErrorCode = 'SESSION_SAVE_FAILED') => {
       toast.error(code === 'SESSION_SAVE_FAILED' ? t('chat.interrupted_turn.continue_failed') : errorMsg(code));
     };
     try {
-      const before = await prepareResume(sessionId);
-      if (!before) return fail();
+      let stored = await prepareResume(sessionId);
+      if (!stored) return fail();
       let promptId = id;
-      const saved = migrateFlatToTree(before.messages);
-      if (!isContinuePrompt(saved, id)) {
-        if (!before.revision || !canContinue(saved, id)) return fail();
-        const asked = await requestContinue(sessionId, before.revision, id);
+      const before = migrateFlatToTree(stored.messages);
+      if (isContinuePrompt(before, id)) {
+        // 上次沒送成的提示再按：這條不經端點，409 管不到，先看別處有沒有正在跑的一輪（有就接上，不送）；
+        // 沒有也要在查完之後再讀一次：那一輪可能剛好在第一次讀和查之間做完
+        if (await checkSessionStream(sessionId, { recheck: true })) return;
+      } else {
+        if (!stored.revision || !canContinue(before, id)) return fail();
+        const asked = await requestContinue(sessionId, stored.revision, id);
         if (!asked.ok) return fail(asked.code);
         promptId = asked.userParentId;
       }
-      const after = promptId === id ? before : await prepareResume(sessionId);
-      const afterTree = after && migrateFlatToTree(after.messages);
-      const prompt = afterTree && afterTree.messages[promptId];
-      if (!afterTree || !prompt || !isContinuePrompt(afterTree, promptId) || activeIdRef.current !== sessionId) return fail();
-      // 帶 origin：不是你打的字，不讀 `@檔案`；不帶 hook 擋下的處理：提示不倒回輸入框
-      await trackSend(() => sendBound(prompt.content, null, prompt.parentId, resetTouchStreak, undefined,
-        { reuseUserId: prompt.id, origin: CONTINUE_ORIGIN }));
+      stored = await prepareResume(sessionId);
+      // 重讀的存檔裡，目前位置要是這則提示、底下還沒有東西：別的分頁接著做了就不再送
+      const tree = stored && migrateFlatToTree(stored.messages);
+      if (!stored || !tree || !danglingContinue(tree) || tree.currentId !== promptId || activeIdRef.current !== sessionId) return fail();
+      const prompt = tree.messages[promptId];
+      // 帶 origin：不是你打的字，不讀 `@檔案`；不帶 hook 擋下的處理：提示不倒回輸入框。
+      // 用這段對話綁的靈魂接手，不看模型選單、不換綁（被打斷的事由原本的靈魂做完）
+      const soul = stored.agent_id ? canonicalSoulId(stored.agent_id) : undefined;
+      await trackSend(() => handleSendStream(prompt.content, null, prompt.parentId, resetTouchStreak, undefined,
+        { reuseUserId: prompt.id, origin: CONTINUE_ORIGIN, model: soul }));
     } finally {
       continuingRef.current = false;
     }
-  }, [activeSessionId, isSending, prepareResume, requestContinue, trackSend, sendBound, t]);
+  }, [activeSessionId, isSending, prepareResume, requestContinue, checkSessionStream, trackSend, handleSendStream, t]);
 
   const handleEditMessage = useCallback((id: string, newContent: string, openedWith: string) => {
     const msg = history.messages[id];

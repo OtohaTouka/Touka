@@ -31,7 +31,7 @@ from src.services import dispatcher as dispatcher_mod
 from src.services import turn_checkpoints
 from src.services.attended_review import attended_turn_context, full_intent, own_web_turn
 from src.services.stream_buffer_service import StreamBufferService
-from src.utils import async_db, sent_messages_db, task_utils
+from src.utils import async_db, sent_messages_db, task_utils, tool_records
 from src.utils.history_manager import TreeMessageManager, count_rounds_from_linear
 from src.utils.interrupted_turn import (
     CONTINUE_ORIGIN,
@@ -278,6 +278,23 @@ async def test_forged_prompt_with_other_text_is_a_normal_turn(chat: object) -> N
     assert [row["node_id"] for row in await _records()] == ["fake"]
 
 
+async def test_recorded_message_turned_into_the_prompt_gets_no_sent_state(chat: object) -> None:
+    """瀏覽器把一則已經有送出紀錄的話改成提示的樣子、再沿用它開始：紀錄還在，這一輪照樣沒有狀態."""
+    tree = await _tree()
+    TreeMessageManager.append_node(tree, "user", "go on", parent_id="assistant", node_id="said")
+    await _store(tree)
+    await _admit("said", typed=True)
+    assert [row["node_id"] for row in await _records()] == ["said"]
+    tree = await _tree()
+    tree["messages"]["said"].update(
+        content=CONTINUE_PROMPT, name=SYSTEM_SPEAKER, origin=CONTINUE_ORIGIN
+    )
+    await _store(tree)
+    snapshot = await _admit("said")
+    assert snapshot.continued is True and snapshot.sent is None
+    assert [row["node_id"] for row in await _records()] == ["said"]
+
+
 async def test_prompt_needs_an_interrupted_parent(chat: object) -> None:
     tree = _interrupted_tree()
     tree["messages"]["p"] = {
@@ -290,6 +307,16 @@ async def test_prompt_needs_an_interrupted_parent(chat: object) -> None:
     tree["messages"]["assistant"]["interrupted"] = True
     del tree["messages"]["p"]["name"]  # 編輯重送會照抄 origin，但不帶系統發言者
     assert not is_continue_prompt(tree, "p")
+
+
+def test_prompt_says_how_to_treat_both_kinds_of_unfinished_steps() -> None:
+    """結果不明的先確認；重開時還在等核准的沒跑過，要做就重新提出；人拒絕過的不請靈魂再提.
+
+    「沒有執行」開頭的工具紀錄不只一種（被拒絕、已取消、核准逾時），所以要用重開那種的整句。
+    """
+    assert "結果不明的步驟先確認" in CONTINUE_PROMPT
+    assert f"標「{tool_records._NOT_RUN_AT_RESTART}」的步驟沒有跑過" in CONTINUE_PROMPT
+    assert "重新提出（會再要核准）；被拒絕的不要再提" in CONTINUE_PROMPT
 
 
 def test_group_reply_is_not_continuable() -> None:

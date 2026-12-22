@@ -60,9 +60,12 @@ export function useChatStream({
     parentIdOverride?: string | null,
     onSuccessResetInput?: () => void,
     onHookBlocked?: (sessionId: string) => void,
-    // 這一輪那則怎麼來的：打字、改了哪一則、重新產生沿用哪一則（ADR-0357）、點成品框（ADR-0348 修訂 B2）
-    source: TurnSource = {},
+    // 這一輪那則怎麼來的：打字、改了哪一則、重新產生沿用哪一則（ADR-0357）、點成品框（ADR-0348 修訂 B2）；
+    // `model`：這一輪用哪個靈魂，沒給就照模型選單（「繼續」用對話綁的，ADR-0367）
+    source: TurnSource & { model?: string } = {},
   ) => {
+    const { model: chosenModel, ...turnSource } = source;
+    const model = chosenModel || selectedModel;
     const scope = captureRequestScope();
     let sessionId = activeSessionId;
     // 已存的對話以清單裡最新的那份為準（startStream 也用它）：心跳或別的視窗寫進來的訊息只更新清單
@@ -74,7 +77,7 @@ export function useChatStream({
 
     // 還不知道要用哪個模型就不送（不管有沒有開著對話）：剛載入時清單還沒回來、剛開的新對話也還沒綁模型。
     // 不建對話、不寫回空白模型、不清輸入框；提示照清單狀態說清楚是哪一種。
-    if (!selectedModel) {
+    if (!model) {
       toast.warning(modelsStatus === 'loading' ? t('hooks.use_chat_stream.models_loading')
         : modelsStatus === 'failed' ? t('hooks.use_chat_stream.models_unavailable')
         : t('hooks.use_chat_stream.select_agent_first'));
@@ -86,7 +89,7 @@ export function useChatStream({
       const newId = `session-${getSystemEpoch()}`;
       const newSess: Session = {
         id: newId, title: textToSend.slice(0, 20) || t('hooks.use_chat_stream.new_conversation_title'), messages: [],
-        updatedAt: getSystemEpoch(), agent_id: selectedModel,
+        updatedAt: getSystemEpoch(), agent_id: model,
       };
       setActiveSessionId(newId);
       if (!isSaved(await syncSession(newSess)) || !isRequestScopeCurrent(scope)) return;
@@ -96,14 +99,14 @@ export function useChatStream({
       if (!current && isIncognitoSession?.(sessionId)) {
         // 誕生登記只可重建記憶體無痕，不能據缺席一般 session 自動重建遠端資料。
         const restored: Session = { id: sessionId, title: '無痕對話', messages: baseTree,
-          updatedAt: getSystemEpoch(), incognito: true, agent_id: selectedModel };
+          updatedAt: getSystemEpoch(), incognito: true, agent_id: model };
         if (!isSaved(await syncSession(restored))) return;
         current = getSession(sessionId);
       }
       if (!current) { toast.error(errorMsg('SESSION_SAVE_FAILED')); return; }
       if (!current.agent_id) {
         const updatedAt = getSystemEpoch();
-        if (!isSaved(await updateSession(sessionId, session => ({ ...session, agent_id: selectedModel, updatedAt })))) return;
+        if (!isSaved(await updateSession(sessionId, session => ({ ...session, agent_id: model, updatedAt })))) return;
       }
     }
     if (!isRequestScopeCurrent(scope)) return;
@@ -112,7 +115,7 @@ export function useChatStream({
     const proxyUrl = getActiveProxyUrl();
     const protocol = (conn?.protocol as BackendProtocol) || 'openai';
     // 只有你寫的字才去讀檔：點成品框送出的、複製靈魂的話重送的都不算
-    const yours = !source.origin && (source.typed || source.editedFrom || source.reuseUserId);
+    const yours = !turnSource.origin && (turnSource.typed || turnSource.editedFrom || turnSource.reuseUserId);
     const readingId = sessionId;
     if (readingFor.current.has(readingId)) return; // 前一則還在讀檔：這次不送，字留在輸入框
     readingFor.current.add(readingId);
@@ -134,7 +137,7 @@ export function useChatStream({
     const onBeforeSend = async (payload: Record<string, unknown>) => {
       setLastRequestPayload(payload);
       // DebugAgent：攔截真實連線、改走模擬模式
-      if (selectedModel === "DebugAgent") {
+      if (model === "DebugAgent") {
         setIsSimulationMode(true);
         return false;
       }
@@ -143,8 +146,8 @@ export function useChatStream({
     const sentSessionId = sessionId;
     const started = await startStream({
       sessionId, baseTree, userText: textToSend, resolvedInput: mentions.text, attachment, parentId: finalParentId,
-      model: selectedModel, protocol, proxyUrl, projectId: projectId ?? undefined, authLevel, activeSkills,
-      onBeforeSend, incognito, deepResearch, mcpDispatcher, effort: effortOf(sessionId), ...source,
+      model, protocol, proxyUrl, projectId: projectId ?? undefined, authLevel, activeSkills,
+      onBeforeSend, incognito, deepResearch, mcpDispatcher, effort: effortOf(sessionId), ...turnSource,
       onSkillInstallRequest: request => enqueueInstall(sentSessionId, request),
       onAskUser: request => enqueueAsk(sentSessionId, request),
       onHookBlocked: onHookBlocked ? () => onHookBlocked(sentSessionId) : undefined,

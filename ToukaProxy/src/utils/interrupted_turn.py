@@ -32,7 +32,9 @@ CONTINUE_ORIGIN: Final = "continue"
 CONTINUE_TURN_KEY: Final = "continue_turn"  # ctx 旗標：這一輪是按「繼續」開始的
 CONTINUE_PROMPT: Final = (
     SYSTEM_NUDGE_PREFIX + "上一輪被 Touka 重開打斷了。請從中斷的地方接著做；結果不明的步驟先確認"
-    "有沒有做過，再決定要不要重做。（這則是使用者按「繼續」時系統送的，不是使用者說的話。）"
+    "有沒有做過，再決定要不要重做。標「沒有執行（Touka 重開時還在等核准）」的步驟沒有跑過，"
+    "需要的話重新提出（會再要核准）；被拒絕的不要再提。"
+    "（這則是使用者按「繼續」時系統送的，不是使用者說的話。）"
 )
 
 _RUNNING: Final = "running"
@@ -118,7 +120,7 @@ def continuable(tree: Mapping[str, Any], node_id: str) -> bool:
 def is_continue_prompt(tree: Mapping[str, Any], user_id: str) -> bool:
     """這則是「繼續」的提示：字一字不差、標了來源與系統發言者，接在被打斷的回覆底下.
 
-    瀏覽器也能自己存一則一樣的；認成提示的效果全是收緊（不寫送出紀錄、原意變窄、不用寬鬆標準）。
+    瀏覽器也能自己存一則一樣的；認成提示沒有一項放寬（不寫送出紀錄、原意改從存檔取、不用寬鬆標準）。
     """
     messages = tree.get("messages")
     if not isinstance(messages, dict):

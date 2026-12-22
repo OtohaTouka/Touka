@@ -6,7 +6,7 @@ import Image from 'next/image';
 import { cn } from "@/lib/utils";
 import { Button } from '@/components/ui/button';
 import {
-  Copy, ChevronLeft, ChevronRight, Edit, Delete, RefreshCcw, ThumbsUp, ThumbsDown, FileText
+  Copy, Edit, Delete, RefreshCcw, ThumbsUp, ThumbsDown, FileText
 } from 'lucide-react';
 import { formatBytes } from '@/lib/chat/uploadClassify';
 import { ToolStepTracker } from "./ToolStepTracker";
@@ -16,6 +16,7 @@ import { AgentActivityStrip } from "./AgentActivityStrip";
 import { RunningSubagentsBar } from "./RunningSubagentsBar";
 import { GenerationFailedNotice } from "./GenerationFailedNotice";
 import { ContinuePromptMarker, InterruptedTurnNotice } from "./InterruptedTurnNotice";
+import { BranchSwitcher } from "./BranchSwitcher";
 import { DeliveryFailedNotice } from "./DeliveryFailedNotice";
 import { TurnNoticeList } from "./TurnNoticeList";
 import { TurnChangesCard } from "./TurnChangesCard";
@@ -160,9 +161,12 @@ export const MessageItem = React.memo(({
   const mayContinue = !!handleContinue && !groupChat && !readOnly && !isSending;
   const interrupted = msg.role === 'assistant' && msg.interrupted === true;
 
+  const branchSwitcher = !readOnly && hasSiblings
+    ? <BranchSwitcher siblings={siblings} index={currentBranchIdx} onSwitch={handleSwitchMessage} /> : null;
+
   if (isContinuePrompt(history, msg.id)) {
     const retry = mayContinue && history.currentId === msg.id && danglingContinue(history);
-    return <ContinuePromptMarker retry={retry} onContinue={() => handleContinue?.(msg.id)} />;
+    return <ContinuePromptMarker retry={retry} onContinue={() => handleContinue?.(msg.id)} branch={branchSwitcher} />;
   }
 
   return (
@@ -365,29 +369,7 @@ export const MessageItem = React.memo(({
             </>
           )}
 
-          {!readOnly && siblings.length > 1 && (
-            <div className="flex items-center gap-1 bg-muted/50 rounded-full px-1.5 py-0.5 border border-border ml-1">
-              <button
-                disabled={currentBranchIdx <= 0}
-                onClick={() => handleSwitchMessage(siblings[currentBranchIdx - 1])}
-                className="p-1.5 text-xs disabled:opacity-20 hover:text-primary"
-                title={t('chat.message_item.previous_branch')}
-              >
-                <ChevronLeft size={12} />
-              </button>
-              <span className="text-xs font-black text-muted-foreground tabular-nums">
-                {currentBranchIdx + 1}/{siblings.length}
-              </span>
-              <button
-                disabled={currentBranchIdx >= siblings.length - 1}
-                onClick={() => handleSwitchMessage(siblings[currentBranchIdx + 1])}
-                className="p-1.5 text-xs disabled:opacity-20 hover:text-primary"
-                title={t('chat.message_item.next_branch')}
-              >
-                <ChevronRight size={12} />
-              </button>
-            </div>
-          )}
+          {branchSwitcher}
         </div>
       </div>
     </div>

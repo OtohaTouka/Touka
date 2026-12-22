@@ -1,5 +1,6 @@
 "use client";
 
+import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Play } from 'lucide-react';
 import type { ToolStep } from '@/lib/tree_history';
@@ -52,13 +53,21 @@ function ContinueButton({ onContinue }: { onContinue: () => void }) {
   );
 }
 
+interface ContinuePromptMarkerProps {
+  retry: boolean;
+  onContinue: () => void;
+  /** 被打斷那則底下有好幾支（例如懸空後又直接打字）時的分支切換，沒有就不畫。 */
+  branch?: ReactNode;
+}
+
 /** 伺服器寫的「繼續」提示那則：一行置中小字，不畫成你的泡泡、不給編輯；那一輪沒開始時可以再按。 */
-export function ContinuePromptMarker({ retry, onContinue }: { retry: boolean; onContinue: () => void }) {
+export function ContinuePromptMarker({ retry, onContinue, branch }: ContinuePromptMarkerProps) {
   const { t } = useTranslation();
   return (
     <div className="flex w-full items-center justify-center gap-2 text-xs text-muted-foreground">
       <span>{t('chat.interrupted_turn.continued_marker')}</span>
       {retry && <ContinueButton onContinue={onContinue} />}
+      {branch}
     </div>
   );
 }

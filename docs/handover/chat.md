@@ -6,7 +6,7 @@
 
 ## 現況
 
-- **被打斷的那一輪與「繼續」（2026-12-22，ADR-0367，第二批 A2；分支 `claude/b2-a2-resume-interrupted`）**：`InterruptedTurnNotice` 放在被打斷那則上方；按「繼續」經 `ChatProvider.handleContinue`（讀存檔 → `useContinueTurn` → 再讀 → 照重新產生沿用提示那則送）；判斷只在 `lib/chat/interruptedTurn.ts`（和後端 `continuable`、`is_continue_prompt` 同條件，`CONTINUE_ORIGIN` 雙端契約測試）。側欄 `InterruptedRunsNotice` 對 `kind: "turn"` 給「開啟對話」。實際驗證 `e2e-real/restart-continue.spec.ts` 會重開後端（`RunningBackend.restart`，沙盒改由 harness 建與清），串行。更新 Docker 後才看得到。
+- **被打斷的那一輪與「繼續」（2026-12-22，ADR-0367，第二批 A2；分支 `claude/b2-a2-resume-interrupted`）**：`InterruptedTurnNotice` 放在被打斷那則上方；按「繼續」經 `ChatProvider.handleContinue`（讀存檔 → `useContinueTurn` → 再讀 → 照重新產生沿用提示那則送）；判斷只在 `lib/chat/interruptedTurn.ts`：`canContinue` 和後端 `continuable` 同條件；`isContinuePrompt` 比後端 `is_continue_prompt` 寬（不比對字），只管畫面；`CONTINUE_ORIGIN` 有雙端契約測試。用對話綁的靈魂送，不看模型選單。側欄 `InterruptedRunsNotice` 對 `kind: "turn"` 給「開啟對話」。實際驗證 `e2e-real/restart-continue.spec.ts` 會重開後端（`RunningBackend.restart`，沙盒改由 harness 建與清），串行。更新 Docker 後才看得到。
 - **子代理做了什麼（2026-12-17，ADR-0359 PR 3；在 `dev`）**：子代理卡片的每一項下面多一塊步驟與完整輸出，只能看。資料只經 `hooks/useSubagentRun.ts`（打開才讀、跑的時候每 3 秒、看不見時不讀），顯示在 `SubagentSteps.tsx`；工具步驟的一列搬到 `ToolStepRow.tsx`，主代理和子代理共用。
 - **登出後馬上換帳號登入，續期 cookie 可能被晚到的登出或續期回應弄掉（2026-12-17，ADR-0144 修訂的已知限制，還沒修）**：登出在慢的機器上要約半秒，這段時間內就登入才會遇到；人不會馬上被踢出去，但重新整理或 1 小時後要再登入一次。要修的話，讓登入等進行中的登出與續期回來（要有上限，後端沒回應時不能卡住登入）。
 - **本人驗證的前端要接的後端（2026-12-10，ADR-0352 PR 2a；在分支 `wt/stepup-2a`）**：PR 2b 做畫面，要接的回應與行為列在 [Proxy 交班](proxy.md) 本人驗證那一項的「2b（前端）要接」。前端翻譯 `error.auth.step_up_*`（1122～1126）2a 已加；`error_codes.ts` 已重產。

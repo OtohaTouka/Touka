@@ -6,8 +6,8 @@
 
 ## 現況
 
-- **回合存檔點（2026-12-22，ADR-0364，第二批 A1；分支 `claude/b2-a1-turn-checkpoint`）**：網頁持久對話做到一半的一輪，Touka 重開時合併回對話（`generationFailed`＋`interrupted`，跑到一半的步驟 `resultUnknown`、還在等核准的 `notRun`）；模型失敗改由後端存失敗那則。表 `turn_checkpoints` 只經 `SessionService`；新的刪對話路徑不用另外處理（觸發器），新的「讓一輪結束」路徑要想清楚列要不要刪（完成沒存成也要刪，不然重開時被當成被打斷）。更新 Docker 後才生效。
-  - A2（ADR-0367，分支 `claude/b2-a2-resume-interrupted`，疊在 A1 上）已做：`POST /v1/ui/sessions/{id}/continue`（`routers/ui_continue.py`，只限對話主人）接固定提示，那一輪照一般網頁串流；`admit_ui_stream` 認出提示（`utils/interrupted_turn.is_continue_prompt`）就不寫送出紀錄、快照 `continued`；dispatcher 換原意（`_mark_continue_turn`）、`full_intent` 排除；`interrupted_turns_for` 改 async、查存取。新的「開始一輪」入口要想清楚算不算人話；B1b 的「花費上限停下」在 `continuable` 擴充。AGENTS.md §11 已改。
+- **回合存檔點（2026-12-22，ADR-0364，第二批 A1；在 `dev`）**：網頁持久對話做到一半的一輪，Touka 重開時合併回對話（`generationFailed`＋`interrupted`，跑到一半的步驟 `resultUnknown`、還在等核准的 `notRun`）；模型失敗改由後端存失敗那則。表 `turn_checkpoints` 只經 `SessionService`；新的刪對話路徑不用另外處理（觸發器），新的「讓一輪結束」路徑要想清楚列要不要刪（完成沒存成也要刪，不然重開時被當成被打斷）。更新 Docker 後才生效。
+  - A2（ADR-0367，分支 `claude/b2-a2-resume-interrupted`）已做：`POST /v1/ui/sessions/{id}/continue`（`routers/ui_continue.py`，只限對話主人）接固定提示，那一輪照一般網頁串流；`admit_ui_stream` 認出提示（`utils/interrupted_turn.is_continue_prompt`）就不寫送出紀錄、快照 `continued`；dispatcher 換原意（`_mark_continue_turn`）、`full_intent` 排除；`interrupted_turns_for` 改 async、查存取。新的「開始一輪」入口要想清楚算不算人話；B1b 的「花費上限停下」在 `continuable` 擴充。AGENTS.md §11 已改。
   - 已知限制：關機時 uvicorn 會等開著的 SSE 連線、Docker 10 秒強殺，關機那次最後寫入多半寫不到（最多丟 30 秒的文字，工具步驟一定在）；系統結束時終態仍是 unknown、那一輪的插話會丟（B1b 改）；「上次未完成」只在記憶體（A2 起對話刪了、看不到就不列）；VS Code 與 SNS 沒有存檔點；分頁關著時存下的失敗那則沒有廠商原因；admit 後沒開始的列到重開才清；重置做到一半當機時那一輪仍可能被合併；按停止後緊接著關機，那一輪可能被當成被打斷合併回來；`turn_checkpoints` 表壞掉時完成的一輪都回 unknown。
   - Docker 更新後還沒重整的舊分頁：生成失敗時收到 `error`＋`saved`，會多跳一次「保存不明」（舊前端走 `unknownSave()`）；重整後就沒有。
 

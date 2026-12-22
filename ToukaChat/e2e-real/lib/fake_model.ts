@@ -167,30 +167,42 @@ function grantFields(call: ModelCall, escalate: boolean): object {
   };
 }
 
+/** 重開後端做到哪（`/_backend/restart/state`）。 */
+export interface BackendRestartState {
+  state: "idle" | "running" | "done" | "failed";
+  error?: string;
+}
+
 /**
  * OpenAI 相容的假模型。後端每輪一次拿完整回覆（一般 JSON），串流也支援。`/_calls` 給測試核對。
- * `/_backend/restart`：測試行程拿不到 global-setup 起的後端，經這裡請它重開（A2，同一個沙盒）。
+ * `/_backend/restart`：測試行程拿不到 global-setup 起的後端，經這裡請它重開（A2，同一個沙盒）；
+ * 馬上回答；做完了沒，問 `/_backend/restart/state`。
  */
 export function createFakeModel(options: { onRestartBackend?: () => Promise<void> } = {}): http.Server {
   let calls: ModelCall[] = [];
   // 「第幾次呼叫才等」：心跳的 init_prompt 只進第一輪，第二輪之後認不出來，只能數次數
   let holdAtCall = 0;
   let held: { res: http.ServerResponse; call: ModelCall }[] = [];
+  let restarting: BackendRestartState = { state: "idle" };
   const server = http.createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on("data", (chunk: Buffer) => chunks.push(chunk));
     req.on("end", () => {
       const url = req.url ?? "";
       if (url === "/_calls") return writeJson(res, calls);
+      // 重開最久要好幾分鐘，比 fetch 等回應標頭的上限還久：先回「開始了」，測試再問 /_backend/restart/state
       if (url === "/_backend/restart") {
         const restart = options.onRestartBackend;
         if (!restart) return writeJson(res, { ok: false, error: "no backend to restart" });
+        if (restarting.state === "running") return writeJson(res, { ok: false, error: "a restart is already running" });
+        restarting = { state: "running" };
         void restart().then(
-          () => writeJson(res, { ok: true }),
-          (error: unknown) => writeJson(res, { ok: false, error: String(error) }),
+          () => { restarting = { state: "done" }; },
+          (error: unknown) => { restarting = { state: "failed", error: String(error) }; },
         );
-        return;
+        return writeJson(res, { ok: true });
       }
+      if (url === "/_backend/restart/state") return writeJson(res, restarting);
       if (url === "/_reset") {
         // 上一條留下的「第幾次才扣」也清掉，不然會扣到這一條的呼叫。還扣著的直接斷線：
         // 後端對讀到一半斷線不重試，那一輪馬上結束；回應的話那一輪會接著跑、再呼叫模型。

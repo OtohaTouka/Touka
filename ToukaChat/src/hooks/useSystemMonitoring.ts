@@ -62,7 +62,7 @@ export interface FailedHandover {
   updated_at?: number;
 }
 
-// P5c：上次未完成的背景任務（當機/被強制關閉時殘留的 in-flight 標記）。
+// P5c：上次沒做完的事：當機/被強制關閉時殘留的背景心跳 in-flight 標記，與被重開打斷的網頁那一輪（ADR-0364）。
 export interface InterruptedRun {
   /** heartbeat＝背景心跳；turn＝網頁那一輪（ADR-0364；只給那一輪的請求者本人，對話刪了、看不到了不列）。 */
   kind?: 'heartbeat' | 'turn';

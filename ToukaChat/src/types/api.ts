@@ -4826,8 +4826,8 @@ export interface paths {
          *
          *     與 /awaken 不同：以「人類擁有者」身分驗證（非 service token），強制 Auto、
          *     不新建會話／不重寫 init prompt——延續既有會話歷史（_execute_single_pulse 會在
-         *     上一則為 assistant 時自動補 user nudge 以續跑）。供「上次有 N 個未完成」通知的
-         *     一鍵重跑按鈕使用。
+         *     上一則為 assistant 時自動補 user nudge 以續跑）。供系統面板「上次沒做完的事」裡
+         *     心跳那幾筆的重新觸發按鈕使用（網頁那一輪改在對話裡按「繼續」，ADR-0367）。
          */
         post: operations["retrigger_heartbeat_v1_heartbeat_retrigger_post"];
         delete?: never;
@@ -4939,8 +4939,8 @@ export interface paths {
          *
          *     與 /awaken 不同：以「人類擁有者」身分驗證（非 service token），強制 Auto、
          *     不新建會話／不重寫 init prompt——延續既有會話歷史（_execute_single_pulse 會在
-         *     上一則為 assistant 時自動補 user nudge 以續跑）。供「上次有 N 個未完成」通知的
-         *     一鍵重跑按鈕使用。
+         *     上一則為 assistant 時自動補 user nudge 以續跑）。供系統面板「上次沒做完的事」裡
+         *     心跳那幾筆的重新觸發按鈕使用（網頁那一輪改在對話裡按「繼續」，ADR-0367）。
          */
         post: operations["retrigger_heartbeat_heartbeat_retrigger_post"];
         delete?: never;

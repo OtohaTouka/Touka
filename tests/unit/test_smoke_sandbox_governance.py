@@ -333,16 +333,27 @@ def _given_root_sandbox(monkeypatch: pytest.MonkeyPatch, label: str) -> tuple[Mo
 def test_given_root_must_be_an_existing_named_temp_folder(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, where: str
 ) -> None:
+    """每一例只錯一件事：系統暫存換成假的，「在暫存外」那例的資料夾存在、名字也對."""
     sandbox, _ = _given_root_sandbox(monkeypatch, where)
-    wrong = tmp_path / "someone_else"
+    fake_temp = tmp_path / "fake_temp"
+    fake_temp.mkdir()
+    monkeypatch.setattr(sandbox.tempfile, "gettempdir", lambda: str(fake_temp))
+    wrong = fake_temp / "someone_else"
     wrong.mkdir()
+    outside = tmp_path / "touka_smoke_given_x"
+    outside.mkdir()
     root = {
-        "missing": tmp_path / "touka_smoke_given_missing",
+        "missing": fake_temp / "touka_smoke_given_missing",
         "wrong_prefix": wrong,
-        "outside_temp": PROJECT_ROOT / "touka_smoke_given_x",
+        "outside_temp": outside,
     }[where]
-    with pytest.raises(sandbox.SmokeSandboxError):
-        sandbox.enable_smoke_sandbox("given", root=str(root))
+    original_env = dict(_PROCESS_ENVIRONMENT)
+    try:
+        with pytest.raises(sandbox.SmokeSandboxError):
+            sandbox.enable_smoke_sandbox("given", root=str(root))
+    finally:  # 沒擋下時這次呼叫會改環境變數：還原，別讓後面的測試受影響
+        _PROCESS_ENVIRONMENT.clear()
+        _PROCESS_ENVIRONMENT.update(original_env)
 
 
 def test_resume_needs_a_given_root(monkeypatch: pytest.MonkeyPatch) -> None:

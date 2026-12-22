@@ -1,7 +1,9 @@
 import { expect, test } from "@playwright/test";
 import { adminLogin, createChat, createSoul, createUser, disableHooks, login, savedMessages } from "./lib/api";
 import { FAKE_BEFORE_TOOL_TEXT, FAKE_TEXT_REPLY } from "./lib/constants";
-import { modelCalls, modelHolding, resetRecorders, restartBackend, sentRecords, turnCheckpointSteps } from "./lib/control";
+import {
+  BACKEND_RESTART_TIMEOUT_MS, modelCalls, modelHolding, resetRecorders, restartBackend, sentRecords, turnCheckpointSteps,
+} from "./lib/control";
 import { clickChatInList, loginInBrowser, openSystemPanel, sendMessage, shot } from "./lib/ui";
 
 // A2（ADR-0367）：Touka 在一輪做到一半時重開。重開後看得到半截回覆與標示、側欄「上次未完成」列著這段
@@ -17,7 +19,7 @@ const REQUEST = "E2E_SEQ_RESTART:step 請先看一下檔案再回答";
 const NOTICE = "Touka 重開，這一輪做到一半";
 
 test("Touka 中途重開：看得到做到一半的那一輪，按「繼續」做完", async ({ page }, info) => {
-  test.setTimeout(420_000); // 重開最多 60 秒關、240 秒起
+  test.setTimeout(BACKEND_RESTART_TIMEOUT_MS + 120_000); // 重開最久的時間，加上前後的步驟
   const admin = await adminLogin();
   await disableHooks(admin);
   await createSoul(admin, SOUL);
