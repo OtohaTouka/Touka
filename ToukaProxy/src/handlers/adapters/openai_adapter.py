@@ -32,11 +32,14 @@ from .base import (
     RoundError,
     ToolCall,
     Turn,
+    cut_history,
     hold_tool_setting,
     interjection_text,
+    message_items,
     only_keys,
     round_has_tools,
     text_setter,
+    user_text_message,
 )
 from .sampling import SAMPLING_PARAM_NAMES
 from .sse_stream import ChatStreamAggregator, StreamShapeError, sse_data
@@ -48,7 +51,7 @@ if TYPE_CHECKING:
 
     from src.models.interjection import Interjection
 
-    from .base import StopReason, ToolResult
+    from .base import HistoryCut, StopReason, ToolResult
     from .usage import PartialUsage
 
 logger = logging.getLogger(__name__)
@@ -69,6 +72,7 @@ _MCP_TOOL_KEYS = ("server", "tool", "category")
 # 會帶 UI 樹欄位。OpenAIMessage 的 name 也濾掉：沒有路徑需要送，留著只會外送說話者標記。
 _MESSAGE_KEYS = frozenset({"role", "content", "tool_calls", "tool_call_id"})
 _STREAM_FIELDS = {"stream": True, "stream_options": {"include_usage": True}}  # 只在送出當下合併
+_SYSTEM_ROLES = frozenset({"system", "developer"})  # 開頭的系統提示（一輪內整理不換，ADR-0369）
 
 
 @dataclass
@@ -300,6 +304,7 @@ class OpenAIAdapter:
 
     def append_assistant_turn(self, state: _State, turn: Turn) -> None:
         """把 assistant 原形訊息寫回歷史（raw 透傳不變式）。"""
+        state.results.mark_step(len(state.payload["messages"]))
         state.payload["messages"].append(turn.raw_assistant)
 
     async def append_tool_results(
@@ -335,6 +340,14 @@ class OpenAIAdapter:
     def clear_old_tool_results(self, state: _State, keep_last: int) -> int:
         """較早的 tool 訊息內容換成一句話（圖在另一則 user 訊息，由 SentImages 管）。"""
         return state.results.clear(keep_last)
+
+    def replace_history(self, state: _State, keep_steps: int) -> HistoryCut | None:
+        """開頭連續的 system／developer 是系統提示，不換（ADR-0369）。"""
+        messages = state.payload["messages"]
+        head = next((index for index, message in enumerate(messages)
+                     if message.get("role") not in _SYSTEM_ROLES), len(messages))
+        return cut_history(messages, state.results, keep_steps, head=head,
+                           normalize=message_items, user_message=user_text_message)
 
     def build_denied_turn(self, state: _State, turn: Turn, reason: str) -> None:
         """耗盡輪：assistant＋denied tool 佔位＋WRAP_UP_NOTE（openai 方言形狀）。"""

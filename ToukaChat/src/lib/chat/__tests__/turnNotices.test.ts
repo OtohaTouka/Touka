@@ -10,6 +10,7 @@ import type { TreeHistory } from '../../tree_history';
 import {
   MAX_NOTICE_CHARS, MAX_NOTICES_PER_NODE, TURN_NOTICE_EVENT, parseTurnNoticeEvent, splitNotices, stripLegacyLogLines,
 } from '../turnNotices';
+import type { TurnNotice } from '../turnNotices';
 import goldenCases from './legacyLogLines.golden.json';
 
 const notice = (kind: string, params: unknown = {}) => ({ type: TURN_NOTICE_EVENT, kind, params, text: '顯示用' });
@@ -132,11 +133,21 @@ describe('turn_notice passes the SSE event whitelist', () => {
 describe('splitNotices (chat-readability A2)', () => {
   const kinds = (list: { kind: string }[]) => list.map(n => n.kind);
 
+  it('puts condensed-content notices in dividers, the stuck one stays a warning (ADR-0369)', () => {
+    const notices: TurnNotice[] = [
+      { kind: 'context_compacted', params: { before_k: 9, after_k: 3 } },
+      { kind: 'context_compaction_stuck', params: {} },
+    ];
+    const { dividers, warnings } = splitNotices(notices, new Set());
+    expect(kinds(dividers)).toEqual(['context_compacted']);
+    expect(kinds(warnings)).toEqual(['context_compaction_stuck']);
+  });
+
   it('hides a per-tool notice only when a step with the same call id is shown', () => {
-    const notices = [
-      { kind: 'tool_finished' as const, params: { tool: 'read', time: '10:00', call_id: 'c1' } },
-      { kind: 'review_denied' as const, params: { tool: 'exec', call_id: 'gone' } },
-      { kind: 'tool_failed' as const, params: { tool: 'old' } },
+    const notices: TurnNotice[] = [
+      { kind: 'tool_finished', params: { tool: 'read', time: '10:00', call_id: 'c1' } },
+      { kind: 'review_denied', params: { tool: 'exec', call_id: 'gone' } },
+      { kind: 'tool_failed', params: { tool: 'old' } },
     ];
     const { toolNotes, warnings, byStep } = splitNotices(notices, new Set(['c1']));
     expect(kinds(toolNotes)).toEqual(['review_denied', 'tool_failed']);
@@ -147,10 +158,10 @@ describe('splitNotices (chat-readability A2)', () => {
   });
 
   it('keeps every turn-wide warning apart from the tool notes, in order', () => {
-    const notices = [
-      { kind: 'rounds_exhausted' as const, params: { rounds: 3 } },
-      { kind: 'tool_blocked' as const, params: { tool: 'x' } },
-      { kind: 'interrupted' as const, params: {} },
+    const notices: TurnNotice[] = [
+      { kind: 'rounds_exhausted', params: { rounds: 3 } },
+      { kind: 'tool_blocked', params: { tool: 'x' } },
+      { kind: 'interrupted', params: {} },
     ];
     const { toolNotes, warnings } = splitNotices(notices, new Set());
     expect(kinds(toolNotes)).toEqual(['tool_blocked']);

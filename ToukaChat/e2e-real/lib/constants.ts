@@ -78,6 +78,9 @@ export const LONG_REPLY = [LONG_REPLY_HEAD, ...Array.from({ length: 900 }, (_, i
 export const OUTPUT_ID_SLOT = "E2E_OUTPUT_ID";
 // 審查員（auto_reviewer）的系統提示開頭，和 ToukaProxy/src/services/auto_reviewer.py 的 SYSTEM_PROMPT 同一句
 export const REVIEWER_PROMPT_START = "You review ONE pending action";
+// 一輪內整理（ADR-0369）的摘要員系統提示開頭，和 ToukaProxy/src/services/compactor.py 的 COMPACTOR_PROMPT_START 同一句
+export const COMPACTOR_PROMPT_START = "You condense the earlier part of an AI agent's ongoing work.";
+export const FAKE_COMPACT_SUMMARY = "實際驗證：假摘要員寫的摘要";
 export const REVIEWER_REASON = "實際驗證：假審查員放行";
 // 審查員的新標準（專用空間的專案）：看到代理人引用的話就記成授權，範圍固定寫這句（ADR-0357）
 export const CITED_BLOCK_START = "<cited_owner_messages>\n";
@@ -249,6 +252,11 @@ const TOOL_SEQUENCES: Record<string, { tool: string; args: object }[]> = {
   E2E_SEQ_REVIEW_BREAKER: Array.from({ length: 4 }, () => ({ tool: "dispatch_subagent", args: { goal: SUBAGENT_GOAL } })),
   // 同一個大檔讀三次：上限設小時，每一步都清掉上一份，提示只有一則、帶總數（ADR-0368）
   E2E_SEQ_FILL_CONTEXT: Array.from({ length: 3 }, () => ({ tool: "read", args: { scope: "project", path: "big.txt" } })),
+  // 讀 4 個小檔再讀一個大檔：清不掉的小結果加上大檔超過上限，較早的內容換成摘要（ADR-0369）
+  E2E_SEQ_SMALL_READS: [
+    ...[1, 2, 3, 4].map((n) => ({ tool: "read", args: { scope: "project", path: `small${n}.txt` } })),
+    { tool: "read", args: { scope: "project", path: "big.txt" } },
+  ],
 };
 
 /** 這一輪要連續叫的工具；`:step` 時每個工具結果回來後先扣住那次呼叫，等 releaseModel。 */

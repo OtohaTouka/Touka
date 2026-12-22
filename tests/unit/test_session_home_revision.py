@@ -115,7 +115,7 @@ def trim(monkeypatch):
     monkeypatch.setattr(svc, "_resolve_model", lambda _linear: "synthetic-model")
     monkeypatch.setattr(svc, "_check_model_cooldown", lambda *_a: False)
     monkeypatch.setattr(svc, "_current_total_tokens", lambda *_a: 100)
-    monkeypatch.setattr(sliding, "get_context_window", lambda _model: 100)
+    monkeypatch.setattr(sliding, "get_home_window", lambda _model: 100)
     monkeypatch.setattr(
         svc, "compute_split_by_tokens", lambda linear, *_a: (linear[:1], linear[1:])
     )

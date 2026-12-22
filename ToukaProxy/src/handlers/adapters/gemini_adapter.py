@@ -41,11 +41,13 @@ from src.utils.turn_notices import NOTICE_HONESTY, turn_notice_event
 
 from . import retry
 from .base import (
+    HistoryItem,
     MidLoopAction,
     ResultSlots,
     RoundError,
     ToolCall,
     Turn,
+    cut_history,
     hold_tool_setting,
     interjection_text,
     round_has_tools,
@@ -60,7 +62,7 @@ if TYPE_CHECKING:
 
     from src.models.interjection import Interjection
 
-    from .base import StopReason, ToolResult
+    from .base import HistoryCut, StopReason, ToolResult
     from .usage import PartialUsage
 
 logger = logging.getLogger(__name__)
@@ -158,6 +160,28 @@ def _part_swapper(answer: dict[str, Any], part: dict[str, Any]) -> Callable[[str
         answer["response"]["result"] += "\n" + note
 
     return replace
+
+
+def _content_items(content: dict[str, Any]) -> list[HistoryItem]:
+    """一則 contents 攤平（ADR-0369）：思考 part 不收，圖只記張數."""
+    role = "assistant" if content.get("role") == "model" else "user"
+    texts, files, calls = [], 0, []
+    for part in content.get("parts") or []:
+        call, answer = part.get("functionCall"), part.get("functionResponse")
+        if part.get("thought"):
+            continue
+        if isinstance(part.get("text"), str):
+            texts.append(part["text"])
+        elif isinstance(call, dict):
+            calls.append(HistoryItem("assistant", "", call.get("name"), call.get("args")))
+        elif isinstance(answer, dict):
+            result = (answer.get("response") or {}).get("result")
+            text = result if isinstance(result, str) else json.dumps(result, ensure_ascii=False)
+            calls.append(HistoryItem("tool", text, answer.get("name"),
+                                     attachments=len(answer.get("parts") or [])))
+        files += "inlineData" in part or "inline_data" in part  # 歷史裡的圖用後者
+    head = [HistoryItem(role, "\n".join(texts), attachments=files)] if texts or files else []
+    return head + calls
 
 
 class GeminiAdapter:
@@ -338,6 +362,7 @@ class GeminiAdapter:
     ) -> list[SentImage]:
         """Model parts＋functionResponse 寫回＋條件式 AUTO 重置。"""
         parts = getattr(state, "last_parts", [])
+        state.results.mark_step(len(state.payload["contents"]))
         state.payload["contents"].append({"role": "model", "parts": parts})
         answers, sent = [], []
         for result in results:
@@ -357,6 +382,12 @@ class GeminiAdapter:
     def clear_old_tool_results(self, state: _State, keep_last: int) -> int:
         """較早的 functionResponse 結果換成一句話（插話是另外的 text part，不受影響）。"""
         return state.results.clear(keep_last)
+
+    def replace_history(self, state: _State, keep_steps: int) -> HistoryCut | None:
+        """系統提示在 system_instruction；保留步驟的 thought signature 原樣（ADR-0369）。"""
+        return cut_history(state.payload["contents"], state.results, keep_steps, head=0,
+                           normalize=_content_items,
+                           user_message=lambda text: {"role": "user", "parts": [{"text": text}]})
 
     def build_denied_turn(self, state: _State, turn: Turn, reason: str) -> None:
         """耗盡輪：model parts＋denied functionResponse＋WRAP_UP text part。"""

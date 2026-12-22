@@ -90,6 +90,19 @@ describe('TurnNoticeList', () => {
     );
   });
 
+  it('draws a divider when earlier content was condensed, not a warning (ADR-0369)', () => {
+    render(<TurnNoticeList notices={[{ kind: 'context_compacted', params: { before_k: 180, after_k: 40 } }]} />);
+    const divider = screen.getByTestId('turn-compaction-divider');
+    expect(divider).toHaveAttribute('role', 'separator');
+    expect(divider).toHaveTextContent('較早的內容已整理（約 180K→40K token）');
+    expect(screen.queryByTestId('turn-warning-list')).toBeNull();
+  });
+
+  it('warns when condensing did not make it fit (ADR-0369)', () => {
+    render(<TurnNoticeList notices={[{ kind: 'context_compaction_stuck', params: {} }]} />);
+    expect(screen.getByTestId('turn-warning-list')).toHaveTextContent('整理過較早的內容仍然放不下');
+  });
+
   describe('in English', () => {
     afterEach(async () => {
       await i18n.changeLanguage('zh-TW');

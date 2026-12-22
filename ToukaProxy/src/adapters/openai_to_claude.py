@@ -5,7 +5,7 @@ import logging
 from typing import Any
 
 from src.services.models.model_rules import claude_rules, claude_send_max_tokens
-from src.services.prompt_blocks import REQUEST_TAIL_TAGS
+from src.services.prompt_blocks import is_request_tail_part, split_request_tail
 
 from . import tool_schema
 from .content_normalize import normalize_message_content
@@ -176,30 +176,6 @@ def claude_stop_sequences(stop: str | list[str] | None) -> list[str] | None:
     return list(dict.fromkeys(kept)) or None
 
 
-def _split_request_tail(text: Any) -> tuple[str, str]:
-    """切出文字尾端連續的請求時區塊：回 (前段, 尾段)。
-
-    每塊是以空行接上的 ``<tag>…</tag>``，tag 屬 REQUEST_TAIL_TAGS；只認貼在最尾端的。
-    """
-    if not isinstance(text, str):
-        return "", ""
-    cut = len(text)
-    while True:
-        stem = text[:cut]
-        starts = [stem.rfind(f"\n\n<{t}>") for t in REQUEST_TAIL_TAGS if stem.endswith(f"</{t}>")]
-        if max(starts, default=-1) < 0:
-            return text[:cut], text[cut:]
-        cut = max(starts)
-
-
-def _is_request_tail(block: dict[str, Any]) -> bool:
-    """整塊都是請求時尾端區塊（多模態內容裡 hook 輸出、continuity 各自是一塊）。"""
-    if block.get("type") != "text":
-        return False
-    head, tail = _split_request_tail(block.get("text"))
-    return bool(tail) and not head
-
-
 def _mark_history_breakpoint(blocks: list[dict[str, Any]]) -> None:
     """斷點打在請求時尾端區塊之前的最後一塊；前面沒有別塊就不打。
 
@@ -207,12 +183,12 @@ def _mark_history_breakpoint(blocks: list[dict[str, Any]]) -> None:
     往前跳過。
     """
     last = blocks[-1]
-    head, tail = _split_request_tail(last.get("text")) if last.get("type") == "text" else ("", "")
+    head, tail = split_request_tail(last.get("text")) if last.get("type") == "text" else ("", "")
     if tail and head:
         last["text"] = head
         blocks.append({"type": "text", "text": tail})
     target = len(blocks) - 1
-    while target >= 0 and _is_request_tail(blocks[target]):
+    while target >= 0 and is_request_tail_part(blocks[target]):
         target -= 1
     if target >= 0:
         blocks[target]["cache_control"] = {"type": "ephemeral"}
