@@ -120,8 +120,11 @@ def test_only_the_turn_admission_creates_a_state_or_a_record() -> None:
         "services/approval_service.py", "tools/builtin/evolution.py",
         "tools/builtin/interaction.py", "tools/builtin/system.py", "tools/terminal.py",
     }  # fmt: skip
-    # 審查員看到的話只有一個來源：開始那一輪時存下的對話
-    assert _calls("chat_intent_attended") == {"utils/sent_messages_db.py"}
+    # 審查員看到的話只有一個來源：開始那一輪時存下的對話。一輪內整理（ADR-NNNN）只借同一套挑選規則，
+    # 挑出來的只放進送給模型的那一份，不進審查員（test_in_turn_compaction 釘住審查員不碰 compactor）
+    assert _calls("chat_intent_attended") == {
+        "services/compactor.py", "utils/sent_messages_db.py",
+    }  # fmt: skip
     assert _calls("record_turn") == {"utils/async_db.py"}
     assert _calls("forget_all") == {"utils/async_db.py"}
     source = (_SRC / "utils" / "async_db.py").read_text(encoding="utf-8")

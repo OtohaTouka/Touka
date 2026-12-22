@@ -9,24 +9,47 @@
     （直呼 pump，非經 run_react_loop）；golden 在即時 mock 下心跳不觸發（拿掉 line 165
     包裹仍逐位元相同）。若重構把包裹拿掉或新增旁路，心跳靜默消失、前端久候斷線回歸。
 
-源碼守衛：run_react_loop 內每個 `adapter.send_round(` 呼叫都必須被 `pump_send_round(`
-直接包裹（移除包裹或新增未包裹旁路皆變紅）。
+源碼守衛：送出只有一條路——``react_core`` 裡唯一的 ``send_round`` 在 ``_Room.send``（整理過仍放不下時
+它不送，ADR-NNNN），而 ``_Room.send`` 只在 run_react_loop 裡、
+直接當 ``pump_send_round(`` 的第一個引數
+呼叫。移除包裹、多一處直接送出，或別處另外呼叫，都變紅。
 """
 
 from __future__ import annotations
 
+import ast
 import inspect
 
-from src.handlers.react_core import run_react_loop
+from src.handlers import react_core
+
+
+def _calls(tree: ast.AST, name: str) -> list[ast.Call]:
+    """``x.name(...)`` 或 ``name(...)`` 的呼叫."""
+    return [
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and (getattr(node.func, "attr", None) == name or getattr(node.func, "id", None) == name)
+    ]
+
+
+def _function(tree: ast.AST, name: str) -> ast.AST:
+    return next(node for node in ast.walk(tree)
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name)
 
 
 def test_run_react_loop_wraps_every_send_round_in_pump():
-    src = inspect.getsource(run_react_loop)
-    n_send = src.count("adapter.send_round(")
-    n_pumped = src.count("pump_send_round(adapter.send_round(")
+    module = ast.parse(inspect.getsource(react_core))
+    room = next(node for node in ast.walk(module)
+                if isinstance(node, ast.ClassDef) and node.name == "_Room")
 
-    assert n_send >= 1, "run_react_loop 未呼叫 adapter.send_round（核心迴圈斷裂？）"
-    assert n_send == n_pumped, (
-        f"run_react_loop 有 {n_send - n_pumped} 處未經 pump_send_round 包裹的 "
-        "adapter.send_round＝keepalive 心跳旁路（三家慢上游前端久候斷線回歸；ADR-0157／G17）"
+    assert len(_calls(module, "send_round")) == 1, "送出廠商請求只能有一處"
+    assert len(_calls(_function(room, "send"), "send_round")) == 1, "那一處要在 _Room.send"
+
+    loop = _function(module, "run_react_loop")
+    pumped = {id(call.args[0]) for call in _calls(loop, "pump_send_round") if call.args}
+    sends = [call for call in _calls(module, "send") if not call.args and not call.keywords]
+    assert sends, "run_react_loop 沒有送出（核心迴圈斷裂？）"
+    assert all(id(call) in pumped for call in sends), (
+        "有一處送出沒經 pump_send_round 包裹＝keepalive 心跳旁路"
+        "（三家慢上游前端久候斷線回歸；ADR-0157／G17）"
     )
