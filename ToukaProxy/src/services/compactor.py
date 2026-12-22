@@ -60,8 +60,6 @@ RUNNING_COMMANDS_SHOWN = 5
 _HISTORY_OPEN = historical_data_open("").split('"')[0]  # 家原文、舊家、頻道歷史的界線開頭
 _LINE_START = re.compile(r"^\[", re.MULTILINE)  # 給摘要員的紀錄裡，內文不能假造 [User] 這種段落頭
 SUMMARY_SOURCE = "in_turn_summary"
-# ctx 裡這一輪整理的累計花費（CompactionUsage）；子代理與心跳的每個脈衝歸零（同 REVIEW_USAGE_CTX）
-COMPACTION_USAGE_CTX = "compaction_usage_total"
 
 COMPACTOR_PROMPT_START = "You condense the earlier part of an AI agent's ongoing work."
 SYSTEM_PROMPT = (
@@ -90,21 +88,6 @@ BOARD_NOTE = (
     "Task list: see the task list in the system prompt (as of the start of this reply); "
     "check the board with mission_tools get_board for the latest status."
 )
-
-
-@dataclass(frozen=True)
-class CompactionUsage:
-    """這一輪整理花的 token 與估算費用."""
-
-    tokens: int = 0
-    cost_usd: float = 0.0
-
-    def plus(self, other: CompactionUsage) -> CompactionUsage:
-        """兩份相加."""
-        return CompactionUsage(self.tokens + other.tokens, self.cost_usd + other.cost_usd)
-
-
-NO_COMPACTION_USAGE = CompactionUsage()
 
 
 @dataclass
@@ -349,10 +332,10 @@ async def compact(
     request: Any,
     memo: CompactionMemo,
     before_replace: Callable[[], object],
-) -> tuple[tuple[str, int] | None, CompactionUsage]:
-    """摘要、組好那一則、換進請求：回 ((清理過的摘要, 省下的估計 token), 花費)；失敗是 None.
+) -> tuple[str, int] | None:
+    """摘要、組好那一則、換進請求：回 (清理過的摘要, 省下的估計 token)；失敗是 None.
 
-    摘要員的例外當成沒送出；不成功的結果也有花費。
+    花費由 ``complete_once`` 入帳，不成功的也記；摘要員的例外當成沒送出。
     """
     budget = min(int(window * COMPACT_INPUT_SHARE), COMPACT_INPUT_MAX_TOKENS)
     user = render_items(cut.items, budget, memo.summary)
@@ -361,14 +344,13 @@ async def compact(
         result = await complete_once(*ask, COMPACT_MAX_OUTPUT_TOKENS, COMPACT_TIMEOUT_S)
     except Exception:
         logger.exception("In-turn summary call failed for %s", model)
-        return None, NO_COMPACTION_USAGE
+        return None
     if result is None:
         logger.warning("No summary completer is wired; %s not compacted", model)
-        return None, NO_COMPACTION_USAGE
-    usage = CompactionUsage(sum(result.usage.values()), result.cost_usd)
+        return None
     if not result.ok or not result.text.strip():
         logger.warning("In-turn summary not used for %s", model)
-        return None, usage
+        return None
     summary = clean_summary(result.text.strip())
     if memo.summary is None:  # 第一次整理才換到這一輪之前的
         memo.words += earlier_words(request)
@@ -383,4 +365,4 @@ async def compact(
     text = compaction_text(summary, turn_message(request, window), memo, commands, board=board)
     before_replace()
     cut.replace(text)
-    return (summary, max(_item_tokens(cut.items) - estimate_tokens(text), 0)), usage
+    return summary, max(_item_tokens(cut.items) - estimate_tokens(text), 0)

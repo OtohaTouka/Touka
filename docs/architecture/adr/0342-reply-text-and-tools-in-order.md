@@ -1,7 +1,6 @@
 # ADR-0342：回覆的文字和工具照實際順序排
 
 - 狀態：✅ 已實作（chat-readability A2：PR A 對話紀錄照順序、PR B 子代理看得見、PR C 審查員花費）
-- 2026-12-22 由 [ADR-0369](0369-in-turn-compaction.md) 修訂：PR C 的花費帳旁邊多一份 `compaction_usage_total`（一輪內整理的花費），每個心跳脈衝與子代理歸零，位置和 `REVIEW_USAGE_CTX` 相同。
 - 日期：2026-12-02
 - 決策者：維護者（總覽板第 133 項「全部照建議」：A1 先做、A2 寫一頁計畫；第 138 項「全部照建議」：A2 計畫第 2.1 版）
 - 相關：[ADR-0319](0319-tool-records-carried-into-next-turn.md)（工具步驟存在回覆節點、下一輪的工具紀錄）、[ADR-0322](0322-who-said-it-and-which-conversation.md)（決定 9 小提示；本 ADR 修訂它的顯示規則）、[ADR-0300](0300-session-activity-sidebar.md)（工作狀態；PR B 修訂 ADR-0300 決定 1，多回還在跑的子代理）、[ADR-0318](0318-stop-timeout-failure-made-clear.md)（子代理登記表）、[ADR-0155](0155-handler-drift-fix-batch.md)（Gemini 合成工具編號；PR B 修訂 C5 的編號格式）、[ADR-0122](0122-tool-event-telemetry-envelope.md)（工具事件封套只能加欄位）、[ADR-0013](0013-time-sovereignty-and-api-parity-guards.md)（時間 SSOT）

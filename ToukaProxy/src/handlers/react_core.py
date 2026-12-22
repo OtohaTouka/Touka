@@ -29,9 +29,7 @@ from src.models.session_persistence import UiGenerationStopped
 from src.services import tool_errors
 from src.services.autonomy import autonomy_service
 from src.services.compactor import (
-    COMPACTION_USAGE_CTX,
     KEEP_STEPS,
-    NO_COMPACTION_USAGE,
     CompactionMemo,
     compact,
     opening_tokens,
@@ -386,9 +384,7 @@ async def _compact(
             record_partial()
         outcome.go_on = True
         return
-    done, usage = found[0]
-    spent = context.get(COMPACTION_USAGE_CTX, NO_COMPACTION_USAGE)  # 這一輪整理的累計（B1b 用）
-    context[COMPACTION_USAGE_CTX] = spent.plus(usage)  # 讀、加、存之間沒有 await
+    done = found[0]
     if done is None:
         room.ineffective += 1
         yield sse_line(compaction_event("failed"))

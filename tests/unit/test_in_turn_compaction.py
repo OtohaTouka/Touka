@@ -34,11 +34,9 @@ from src.services.compactor import (
     BLOCK_NOTE,
     BOARD_NOTE,
     COMMANDS_HEADING,
-    COMPACTION_USAGE_CTX,
     COMPACTOR_PURPOSE,
     KEEP_STEPS,
     CompactionMemo,
-    CompactionUsage,
     clean_summary,
     earlier_words,
     human_words_in,
@@ -266,7 +264,6 @@ async def test_still_too_full_after_clearing_summarizes_once(monkeypatch: pytest
     ]
     assert set(notice["params"]) == {"before_k", "after_k"}
     assert notice["params"]["after_k"] <= notice["params"]["before_k"]
-    assert run.context[COMPACTION_USAGE_CTX] == CompactionUsage(30, pytest.approx(0.02))
     assert "好了" in run.text
 
 
@@ -300,7 +297,6 @@ async def test_summary_failure_falls_back_to_clearing(monkeypatch: pytest.Monkey
     assert "MARK1\\n" in json.dumps(upstream.sent[-1], ensure_ascii=False)  # 請求沒被改
     assert [e["state"] for e in _events(run.text, '"compaction"')] == ["running", "failed"] * 2
     assert "好了" in run.text and not run.context.get("model_failed")
-    assert run.context[COMPACTION_USAGE_CTX].cost_usd == pytest.approx(0.02)  # 失敗也記花費
 
 
 async def test_nothing_worth_compacting_calls_no_model_and_no_hook(
@@ -825,7 +821,7 @@ async def test_compact_frees_what_it_replaced(monkeypatch: pytest.MonkeyPatch):
     items = [HistoryItem("user", "ASK"), HistoryItem("tool", "z" * 20_000)]
     cut = HistoryCut(items, 1, 0, replaced.append)
     monkeypatch.setattr(compactor, "complete_once", _summarizer())
-    done, usage = await compactor.compact(
+    done = await compactor.compact(
         cut,
         context={},
         identity=SOUL,
@@ -837,7 +833,6 @@ async def test_compact_frees_what_it_replaced(monkeypatch: pytest.MonkeyPatch):
     )
     assert done is not None and done[0] == SUMMARY and replaced
     assert done[1] > 5_000  # 換掉約 5,700 token、換進去一小段
-    assert usage == CompactionUsage(30, pytest.approx(0.02))
 
 
 def test_room_counts_ineffective_compactions():
@@ -940,10 +935,9 @@ def test_render_items_budget_keeps_newest():
     assert len(text) < 3_000 * 4
 
 
-def test_memo_and_usage_types():
+def test_memo_starts_empty():
     memo = CompactionMemo()
     assert (memo.words, memo.files, memo.summary) == ([], [], None)
-    assert CompactionUsage(1, 0.5).plus(CompactionUsage(2, 0.25)) == CompactionUsage(3, 0.75)
 
 
 def test_notice_kinds_are_whole_turn():
