@@ -1821,6 +1821,7 @@
       "honesty_warning": "Honesty alert: mentioned past or file content without actually checking.",
       "review_grant_created": "The reviewer noted something you no longer need to be asked about: {{scope}}",
       "review_grant_revoked": "The reviewer withdrew a permission: {{scope}}",
+      "context_trimmed": "Cleared {{cleared}} earlier tool results to make room; this turn goes on.",
       "review_grant_quote": "Based on your words: \"{{quote}}\"",
       "review_grant_cut": "(continues)",
       "review_grant_open": "See the full quote or delete it",
@@ -1843,7 +1844,8 @@
         "overloaded": "This reply failed: the provider is busy right now.",
         "server_error": "This reply failed: something went wrong at the provider.",
         "model_not_found": "This reply failed: this model was not found. It may have been retired, or the name is wrong.",
-        "invalid_request": "This reply failed: the provider refused this request."
+        "invalid_request": "This reply failed: the provider refused this request.",
+        "context_too_long": "This reply failed: the content is more than the model can read at once."
       },
       "save_edit": "Save Edit",
       "copy": "Copy",

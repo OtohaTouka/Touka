@@ -74,6 +74,7 @@ FAILURE_CODES: Final[dict[str, ReviewCode]] = {
     "timeout": "failed_timeout",
     "unparseable": "failed_unparseable",
     "max_tokens": "failed_other",
+    "context_too_long": "failed_other",
     "refusal": "failed_other",
     "safety": "failed_other",
     "unknown_stop": "failed_other",

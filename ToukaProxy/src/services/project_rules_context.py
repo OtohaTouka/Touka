@@ -72,6 +72,11 @@ class ProjectRules:
         """給子代理：同一個專案，從頭給起."""
         return ProjectRules(self.project_id, self.root)
 
+    def forget_shown(self) -> None:
+        """較早的工具結果被清掉了（ADR-0366）：帶過的子資料夾規則跟著不見，用到時再帶."""
+        self._seen.clear()
+        self._left = TURN_FOLDER_BYTES
+
     async def root_block(self) -> str:
         """專案根那一份，包好標籤；沒有就是空字串."""
         return await asyncio.to_thread(self._block, (), ROOT_BYTES)
@@ -169,6 +174,13 @@ async def open_project_rules(project_id: str, ctx: PipelineContext) -> str:
         return _NOT_OPENED
     # 其他原因不是一時的，檔案工具也會拒絕：請靈魂自己讀也沒用
     return _NOT_OPENED if verdict.reason == SCAN_LIMIT else ""
+
+
+def forget_shown_rules(ctx: Mapping[str, Any]) -> None:
+    """這一輪清掉較早的工具結果之後呼叫；ctx 沒有規則時什麼都不做."""
+    rules = ctx.get(PROJECT_RULES_KEY)
+    if isinstance(rules, ProjectRules):
+        rules.forget_shown()
 
 
 def attach_rules(result_text: str, rules: str) -> str:

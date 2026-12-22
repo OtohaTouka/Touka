@@ -82,6 +82,13 @@ describe('TurnNoticeList', () => {
     expect(container.querySelector('img')).toBeNull();
   });
 
+  it('shows how many earlier tool results were cleared to make room (ADR-0366)', () => {
+    render(<TurnNoticeList notices={[{ kind: 'context_trimmed', params: { cleared: 3 } }]} />);
+    expect(screen.getByTestId('turn-warning-list')).toHaveTextContent(
+      '已清掉較早的 3 個工具結果，騰出空間讓這一輪繼續做。',
+    );
+  });
+
   it('renders nothing without notices', () => {
     const { container } = render(<TurnNoticeList notices={[]} />);
     expect(container).toBeEmptyDOMElement();

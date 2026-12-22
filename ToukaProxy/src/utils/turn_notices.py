@@ -48,6 +48,9 @@ NOTICE_HONESTY = "honesty_warning"
 # 審查員改了授權清單（ADR-0357）；參數帶編號，畫面展開時去取完整原話
 NOTICE_GRANT_CREATED = "review_grant_created"
 NOTICE_GRANT_REVOKED = "review_grant_revoked"
+# 一輪裡清掉較早的工具結果以騰出空間（ADR-0366）；參數 cleared＝個數；整回合的提示
+NOTICE_CONTEXT_TRIMMED = "context_trimmed"
+CONTEXT_TRIMMED_TEXT = "🧹 已清掉較早的工具結果以騰出空間。"
 NOTICE_KINDS = (
     NOTICE_TOOL_FINISHED,
     NOTICE_TOOL_FAILED,
@@ -67,6 +70,7 @@ NOTICE_KINDS = (
     NOTICE_HONESTY,
     NOTICE_GRANT_CREATED,
     NOTICE_GRANT_REVOKED,
+    NOTICE_CONTEXT_TRIMMED,
 )
 # 只講單一工具的小提示（帶 ``call_id``）：畫面上那個工具已經有一列時不重複列出；其他種類是整回合的
 # 警告，醒目顯示。和前端 ``turnNotices.ts`` 同名常數一字不差（測試比對）。

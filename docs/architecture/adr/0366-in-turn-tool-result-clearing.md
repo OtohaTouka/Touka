@@ -1,0 +1,64 @@
+# ADR-0366：一輪內清掉較早的工具結果，內容太長時自救
+
+- 狀態：🚧 實作中（第二批第 ② 條線的第一個 PR，A4；B1b 拆 1 小時牆的前提；規格表改到 B4 一起做，見下方「Context window 規格表」）
+- 編號：0364 已由 A1（回合存檔點）、0365 由 A5（背景指令提示）取用；本 PR 要在兩者之後合併，否則 Guard #28 報跳號
+- 日期：2026-12-22
+- 決策者：維護者（總覽板第 290 項「全部照建議」核准第二批計畫第 6 版；一頁計畫第 2 題甲：一輪之內只整理送給模型的那一份，存檔不動，禁令 28 補一句）
+- 修訂：[ADR-0092](0092-context-window-token-sliding-window.md)／禁令 28 的範圍（一輪中只整理送給模型的副本不算剪裁）；[ADR-0244](0244-model-layer-stage-1b.md)（`StopReason` 多 `context_too_long`）；[ADR-0248](0248-model-layer-stage-3b.md)（retry 多一種分類、清掉後只再送一次）；[ADR-0254](0254-iso-c1-small-fixes-and-execution-gaps.md)（讀到 context window 上限不再當成寫到輸出上限）；[ADR-0318](0318-stop-timeout-failure-made-clear.md)（Claude 子代理讀到上限改報模型失敗）；[ADR-0363](0363-soul-basic-tools.md) PR 3a（內容太長時圖也換掉，不算拒絕）
+- 相關：[ADR-0292](0292-hooks.md)（StopFailure 對外名稱照舊）、[ADR-0322](0322-who-said-it-and-which-conversation.md)（新的小提示種類）、[ADR-0331](0331-complexity-ratchet.md)（從 `run_react_loop` 抽出函式，基準 70 → 69）
+- 影響範圍：ToukaProxy 新 `services/context_room.py`；`handlers/adapters/base.py`（`ResultSlots`、`text_setter`、`clear_old_tool_results`、`StopReason`）、四家 adapter、`handlers/adapters/retry.py`、`handlers/react_core.py`、`services/tool_images.py`、`services/project_rules_context.py`、`services/completion.py`、`utils/turn_notices.py`、`utils/review_codes.py`；ToukaChat `lib/chat/turnNotices.ts`、`components/chat/GenerationFailedNotice.tsx`、翻譯
+
+## 背景
+
+- 同一則回覆裡，每呼叫一次模型就把前面全部重送；工具結果只增不減（`react_core.py` 的 `append_assistant_turn`、`append_tool_results`）。工具用得多的一輪會中途超過模型能讀的範圍。
+- 廠商回「太長」（400）歸成 `invalid_request`，不重試，這一輪直接結束。
+- Claude 回 200、`stop_reason=model_context_window_exceeded` 被當成寫到輸出上限（`max_tokens`），模型會被叫去「分段重寫」，其實問題是輸入太長。
+
+## 決定
+
+1. **只改這一輪送出去的那份。** 四家 adapter 的請求（`kwargs["messages"]`、`payload["messages"]`、`payload["contents"]`、`kwargs["input"]`）只活在 `run_react_loop` 裡；存檔走 `tool_result` 事件與 `tool_step_collector`，不動。審查員的輸入來自 `ReviewRequest`（工具名、參數、`user_intent`、資料庫裡的在場資料），不讀 adapter 的請求，也不變。跨輪行為不變。
+2. **怎麼清。** 每個工具結果接進請求時登記一個「換成一句話」的函式（`ResultSlots`，比照圖的 `SentImage`）。清的時候由舊到新換成 `CLEARED_RESULT_NOTE`（英文，和 `OLD_IMAGE_NOTE` 一致；意思是「較早的工具結果已清掉；那次呼叫已經做過，不要只為了看結果重做；需要時重讀檔案或重跑唯讀查詢」）。不寫「再呼叫一次」：清掉的可能是指令、派工、git 寫入或送訊息，重跑會重複副作用與花費；權限閘照常把關，但 Auto 與 YOLO 本來就放行的範圍內仍會重做。清過的不再清，所以一定會停。
+   - 最近一步的結果一律留著。
+   - 不清：比 `MIN_CLEARED_CHARS`（1,000 字）短的（省不到空間；拒絕、錯誤、核准說明多半很短，留著免得模型重試已被拒的動作），與 `ask_user` 的回答（人的回答，清掉模型會再問一次）。
+   - 只清這一輪自己接的結果：拒絕佔位、插話、客戶端帶進來的較早工具結果都不登記。
+3. **什麼時候清（主動）。** 每接完一步工具結果，估計下一次送出的量＝上一次廠商回報的總輸入＋輸出，加上之後新接的估計（文字照 `estimate_tokens`、圖 `IMAGE_TOKENS`）。超過 context window 的 `CLEAR_AT_SHARE`（75%）就從最舊的開始清，一次清到 `CLEAR_TO_SHARE`（50%）以下或沒得清為止。一次清一大段：每改一次前面的訊息，提示快取就從那裡失效（比照 `tool_images` 的 `KEEP_*`）。問使用者沒等到回答而結束的那一輪不清。
+4. **太長時自救（被動）。** 觸發：廠商回 `context_too_long`（400 本文或 200 之後的錯誤事件），或 Claude 回 200 且 `model_context_window_exceeded`。做法：最近一步以外、可以清的全部清掉；請求裡有圖也全部換成 `OLD_IMAGE_NOTE`（空間問題，不算拒絕，之後的工具照樣收圖）；**只再送一次**（`ContextRoom.resent`），下一次廠商回報用量後才能再來一次。再送還是太長、或根本沒得清，就以 `context_too_long` 失敗。Claude 讀到上限那一輪的半截回覆不顯示、工具不執行、插話留到再送成功才算送達、不扣工具輪，用量照記一次。
+5. **錯誤分類。** `retry.py` 新增 `context_too_long`，只從本文的代碼或原文認出來，狀態碼表不變（400／413／415／422 仍是 `invalid_request`，圖片前例照舊；413 是位元組超過上限，照圖片前例）。`on_status` 多一個只能用關鍵字給的 `code`，不改成傳 `body`（OpenAI 系傳了 body，429 沒有 retry-after 時會改讀 Google 式 RetryInfo，改變等待秒數）。`context_too_long` 加進 `KNOWN_ERROR_TYPES`。
+6. **StopFailure hook 對外名稱不變。** `context_too_long` 對 hook 仍是 `invalid_request`（`retry.stop_failure_type`），使用者對 `invalid_request` 設的 hook 照樣收到。Claude 200 讀到上限、沒得清而失敗是新增的一次 StopFailure（以前算正常結束），名稱也是 `invalid_request`。`context["model_error_type"]` 與畫面的 `generation_failure` 用新的 `context_too_long`。
+7. **清理之後**，這一輪已帶過的子資料夾專案規則重設（`forget_shown_rules`），用到時再帶：規則接在被清掉的結果後面。全部重設比較保守，最多重複帶一次，但不漏帶。重設後要等下一次碰到那個資料夾的工具結果才會再帶，可能在寫入之後；這和每一輪開始時的語意相同。根目錄那份在系統提示裡，不受影響；子代理用自己的 `fresh()`。
+8. **小提示。** `turn_notice` 新種類 `context_trimmed`（參數 `cleared`），整回合的提示；前端翻譯「已清掉較早的 {{cleared}} 個工具結果，騰出空間讓這一輪繼續做。」。
+9. **其他呼叫點。** `complete_once` 的 `_FAILURES` 加 `context_too_long`（不然會 KeyError）；審查員統計 `FAILURE_CODES` 加 `context_too_long → failed_other`（和原本的 `max_tokens` 同一類）。子代理讀到上限改走 `SubagentModelError("context_too_long")`，不再是 `SubagentCutOffError`。
+
+## 廠商原文（查證狀態）
+
+誤判的後果只是多清一次再送，不會放寬任何權限。
+
+| 廠商 | 認法 | 查證 |
+|---|---|---|
+| Anthropic | 400 `invalid_request_error`「prompt is too long」；200 `stop_reason: "model_context_window_exceeded"` | 2026-12-22，<https://platform.claude.com/docs/en/build-with-claude/context-windows> |
+| Anthropic 舊型號 | 「exceed context limit」 | 沒查證 |
+| OpenAI Chat 與相容（DeepSeek 等） | 代碼 `context_length_exceeded`；「maximum context length is」 | 沒查證（官方錯誤碼頁 <https://developers.openai.com/api/docs/guides/error-codes> 2026-12-22 沒有寫） |
+| OpenAI Responses | 代碼 `context_length_exceeded`；「exceeds the context window」 | 沒查證 |
+| xAI | 「maximum prompt length is」 | 沒查證 |
+| Gemini | 400 `INVALID_ARGUMENT`「input … exceeds the maximum number of tokens」（「token count」會被遮憑證的規則遮掉，不比對那幾個字） | 沒查證 |
+
+## Context window 規格表（沒有改）
+
+計畫要在 `context_window_registry.py` 加上目前的型號。2026-12-22 查官方模型表（<https://platform.claude.com/docs/en/about-claude/models/overview>）：Claude Opus 4.6 起、Sonnet 4.6 起、5.x 全系列都是 1M，Opus 4.5／Sonnet 4.5／Haiku 4.5 以前是 200K。這張表也是家對話滑動視窗（禁令 28）與 ContextMeter 的分母：改成 1M 會讓家對話送出的內容最多變成 5 倍，花費跟著變，超出 A4 的範圍。所以這個 PR **不改規格表**，一輪內清理對這些型號用 200K 當分母，會比較早清（偏保守）。其他廠商的型號也沒查證，照 `_default` 128K；`gpt-5`、`gpt-6-*` 對不到表（`gpt-4` 是比對子字串），也是 128K，到 96K 就清。影響是偏保守：比較早清、提示快取比較早失效、多花一點錢，不會讓請求變大。
+
+**決定（継初，2026-12-22）**：改表移到 B4，和家對話的上限一起做（B4 本來就處理送出前超過上限的一輪內整理）。這是同一批計畫內的先後調整，不是刪掉：B4 改表時要同時給家對話滑動視窗另設上限，免得家對話送出的內容變大；不另開一張只給一輪內清理用的表，那會變成兩個 SSOT。
+
+## 已知限制
+
+- 最近一步單獨就太大時仍會失敗。
+- 沒有回報用量的廠商只能靠估計與被動自救。
+- Claude 讀到上限、沒得清時，原本會顯示的半截文字改成失敗訊息。
+- 規則重設後最多重複帶一次。
+- `resent` 在現在的做法下也是多一道保險：一次自救已把最近一步以外的全部清掉、圖全部換掉，再送一次之前不會出現新的可清內容。
+
+## 驗證
+
+- 先寫會失敗的測試：`tests/unit/test_tool_result_clearing.py`、`tests/proxy/upstream/test_tool_result_clearing_wire.py`、`tests/unit/test_project_rules_context_security.py` 新增三題；對原本的程式跑時都在收集階段因為缺少功能而失敗。
+- 沒到門檻時四家每一輪送出的內容和不清理時一字不差（wire golden）；characterization goldens 一行都沒改。
+- 改壞驗證（先跑綠基準）：拿掉「留最近一步」、拿掉 `resent`、`model_context_window_exceeded` 改回 `max_tokens`、不呼叫 `forget_shown_rules`、兩個門檻寫成 0、被動自救不換圖、`stop_failure_type` 直接回原值、拿掉 `ask_user` 例外，各自讓對應的測試變紅。
+- 實際驗證：`ToukaChat/e2e-real/context-trim.spec.ts`。

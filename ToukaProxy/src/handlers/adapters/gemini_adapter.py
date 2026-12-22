@@ -42,12 +42,14 @@ from src.utils.turn_notices import NOTICE_HONESTY, turn_notice_event
 from . import retry
 from .base import (
     MidLoopAction,
+    ResultSlots,
     RoundError,
     ToolCall,
     Turn,
     hold_tool_setting,
     interjection_text,
     round_has_tools,
+    text_setter,
 )
 from .sse_stream import GeminiStreamAggregator, StreamShapeError, sse_data
 from .stream_timeout import FIRST_EVENT_TIMEOUT_S, RoundClock
@@ -114,6 +116,7 @@ class _State:
     client: httpx.AsyncClient = field(
         default_factory=lambda: httpx.AsyncClient(follow_redirects=False)  # 禁令 22
     )
+    results: ResultSlots = field(default_factory=ResultSlots)  # 這一輪接進去的工具結果（ADR-0366）
 
     @property
     def chunk_model(self) -> str:
@@ -339,6 +342,7 @@ class GeminiAdapter:
         answers, sent = [], []
         for result in results:
             answer: dict[str, Any] = {"name": result.name, "response": {"result": result.text}}
+            state.results.add(text_setter(answer["response"], "result"), result)
             for image in result.images:
                 part = {"inlineData": {"mimeType": image.media_type, "data": image.data}}
                 answer.setdefault("parts", []).append(part)
@@ -349,6 +353,10 @@ class GeminiAdapter:
         if "tool_config" in state.payload:
             state.payload["tool_config"] = {"function_calling_config": {"mode": "AUTO"}}
         return sent
+
+    def clear_old_tool_results(self, state: _State, keep_last: int) -> int:
+        """較早的 functionResponse 結果換成一句話（插話是另外的 text part，不受影響）。"""
+        return state.results.clear(keep_last)
 
     def build_denied_turn(self, state: _State, turn: Turn, reason: str) -> None:
         """耗盡輪：model parts＋denied functionResponse＋WRAP_UP text part。"""

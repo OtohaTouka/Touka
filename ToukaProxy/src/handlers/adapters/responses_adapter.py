@@ -51,12 +51,14 @@ from src.utils.turn_notices import NOTICE_HONESTY, turn_notice_event
 from . import retry
 from .base import (
     MidLoopAction,
+    ResultSlots,
     RoundError,
     ToolCall,
     Turn,
     hold_tool_setting,
     interjection_text,
     round_has_tools,
+    text_setter,
 )
 from .stream_timeout import RoundClock, liveness_event_hooks
 from .usage import estimate_partial_usage, normalized_usage, split_included_cache, usage_count
@@ -116,6 +118,7 @@ class _State:
     honesty_corrected: bool = False  # ADR-0157：誠實矯正一次性閂鎖
     honesty_forced: bool = False  # 矯正輪強制了 tool_choice（工具輪後解除）
     forced_tool_choice: bool = True  # 規則表：可否強制 tool_choice（誠實矯正輪用）
+    results: ResultSlots = field(default_factory=ResultSlots)  # 這一輪接進去的工具結果（ADR-0366）
 
     @property
     def label(self) -> str:
@@ -193,7 +196,8 @@ class ResponsesAdapter:
             result = retry.on_status(
                 RoundError(f"{state.label} API Error ({e.status_code})\n\n`{e.response.text}`",
                            detail=retry.error_message(e.response.text)),
-                e.status_code, e.response.headers, f"{state.label} busy ({e.status_code})")
+                e.status_code, e.response.headers, f"{state.label} busy ({e.status_code})",
+                code=retry.error_code(e.response.text))
         except APIConnectionError as e:  # 串流沒收到 200、非串流連不上才可重試（R-3b ② M1、N1）
             result = _connection_error(state, f"{type(e).__name__}: {str(e)[:200]}")
             note = f"{state.label} connection error"
@@ -280,12 +284,18 @@ class ResponsesAdapter:
             for image in result.images:
                 output.append({"type": "input_image", "image_url": image.url})
                 sent.append(SentImage(len(image.data), swap_for_text(output[-1], "input_text")))
-            state.kwargs["input"].append(
-                {"type": "function_call_output", "call_id": result.call_id, "output": output})
+            item = {"type": "function_call_output", "call_id": result.call_id, "output": output}
+            state.kwargs["input"].append(item)
+            state.results.add(swap_for_text(output[0], "input_text") if result.images
+                              else text_setter(item, "output"), result)
         if state.honesty_forced:  # ADR-0157 K2：矯正輪的強制 tool_choice 用畢即解除
             state.kwargs["tool_choice"] = "auto"
             state.honesty_forced = False
         return sent
+
+    def clear_old_tool_results(self, state: _State, keep_last: int) -> int:
+        """較早的 function_call_output 換成一句話（帶圖的只換文字那一格，圖由 SentImages 管）。"""
+        return state.results.clear(keep_last)
 
     def build_denied_turn(self, state: _State, turn: Turn, reason: str) -> None:
         """耗盡輪：output items＋拒絕的 function_call_output＋WRAP_UP_NOTE。"""

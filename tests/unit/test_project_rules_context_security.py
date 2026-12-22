@@ -30,6 +30,7 @@ from src.services.project_rules_context import (
     TURN_FOLDER_BYTES,
     ProjectRules,
     attach_rules,
+    forget_shown_rules,
     rules_for_call,
 )
 from src.services.resource_manager import resource_manager
@@ -125,6 +126,31 @@ async def test_folder_rules_come_once_outer_first(root: Path, rules: ProjectRule
     assert "for files under a/b/" in shown
     assert await rules.for_file("a/b/y.py") == ""
     assert await rules.fresh().for_file("a/b/y.py") == shown  # 子代理從頭給起
+
+
+async def test_folder_rules_come_again_after_results_are_cleared(root: Path, rules: ProjectRules):
+    """一輪內清掉較早的工具結果時，接在後面的規則也不見了：用到時要再帶（ADR-0366）."""
+    _put(root, "a/AGENTS.md", "OUTER")
+    shown = await rules.for_file("a/x.py")
+    assert "OUTER" in shown
+    assert await rules.for_file("a/y.py") == ""
+    forget_shown_rules({PROJECT_RULES_KEY: rules})
+    assert await rules.for_file("a/y.py") == shown
+
+
+async def test_the_folder_limit_starts_over_after_clearing(root: Path, rules: ProjectRules):
+    for n in range(8):
+        _put(root, f"f{n}/AGENTS.md", "x" * (FOLDER_BYTES + 1))
+    shown = [await rules.for_file(f"f{n}/a.py") for n in range(8)]
+    assert "(f7/ has its own AGENTS.md" in shown[-1]  # 這一輪的上限用完了
+    rules.forget_shown()
+    again = await rules.for_file("f7/a.py")
+    assert "Only the first 8 KB is shown" in again  # 上限重新算：放得下就照樣給
+
+
+def test_forget_shown_rules_ignores_a_ctx_without_rules():
+    forget_shown_rules({})
+    forget_shown_rules({PROJECT_RULES_KEY: None})
 
 
 async def test_two_tools_at_once_get_it_once(root: Path, rules: ProjectRules):

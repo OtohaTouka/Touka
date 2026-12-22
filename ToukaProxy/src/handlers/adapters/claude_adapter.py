@@ -47,6 +47,7 @@ from . import retry
 from .base import (
     THINKING_PROFILE_KEY,
     MidLoopAction,
+    ResultSlots,
     RoundError,
     ToolCall,
     Turn,
@@ -79,7 +80,7 @@ _STOP_REASONS: dict[str, StopReason] = {
     "stop_sequence": "end",
     "tool_use": "end",
     "max_tokens": "max_tokens",
-    "model_context_window_exceeded": "max_tokens",
+    "model_context_window_exceeded": "context_too_long",  # 讀到上限，不是輸出上限（ADR-0366）
     "refusal": "refusal",
 }
 
@@ -162,6 +163,7 @@ class _State:
     honesty_forced: bool = False  # ADR-0157：矯正輪曾強制 tool_choice（工具輪後解除）
     stream: bool = False  # ADR-0248 D2：送出當下才選 stream()／create()，不寫進 kwargs
     progress: _StreamProgress | None = None  # 目前這一輪串流（非串流路徑恆為 None）
+    results: ResultSlots = field(default_factory=ResultSlots)  # 這一輪接進去的工具結果（ADR-0366）
 
     @property
     def chunk_model(self) -> str:
@@ -319,6 +321,7 @@ class ClaudeAdapter:
         sent = []
         for result in results:
             content: list[dict] = [{"type": "text", "text": result.text}]
+            state.results.add(swap_for_text(content[0]), result)
             for image in result.images:
                 content.append({"type": "image", "source": {
                     "type": "base64", "media_type": image.media_type, "data": image.data}})
@@ -344,6 +347,10 @@ class ClaudeAdapter:
             state.kwargs["tool_choice"] = {"type": "auto"}
             state.honesty_forced = False
         return sent
+
+    def clear_old_tool_results(self, state: _State, keep_last: int) -> int:
+        """較早的 tool_result 文字換成一句話（快取斷點在外層區塊，不受影響）。"""
+        return state.results.clear(keep_last)
 
     def build_denied_turn(self, state: _State, turn: Turn, reason: str) -> None:
         """耗盡輪：assistant 原形＋denied tool_result＋WRAP_UP text（同一 user 訊息）。"""
@@ -508,4 +515,4 @@ def _sdk_error(error: Exception, *, opened: bool = False, stream: bool = True) -
         return retry.on_error_body(result, body, "Claude")
     result = replace(result, detail=retry.error_message(error.body))
     return retry.on_status(result, error.status_code, error.response.headers,
-                           f"Claude busy ({error.status_code})")
+                           f"Claude busy ({error.status_code})", code=retry.error_code(error.body))

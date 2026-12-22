@@ -15,6 +15,7 @@ import copy
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, Protocol
 
+from src.services.context_room import CLEARED_RESULT_NOTE, result_clearable
 from src.utils.secret_text import sanitize_error_text
 
 if TYPE_CHECKING:
@@ -26,8 +27,10 @@ if TYPE_CHECKING:
     from .usage import PartialUsage
 
 # 正規化停止原因（ADR-0244）：end＝模型自己正常收尾（含工具輪）；max_tokens＝輸出被截斷；
-# refusal＝模型拒答；safety＝廠商安全過濾；error＝其他一切（未知值、缺欄、形狀異常）。
-StopReason = Literal["end", "max_tokens", "refusal", "safety", "error"]
+# refusal＝模型拒答；safety＝廠商安全過濾；error＝其他一切（未知值、缺欄、形狀異常）；
+# context_too_long＝模型讀到 context window 上限、回覆被切斷（Claude
+# ``model_context_window_exceeded``，ADR-0366）。
+StopReason = Literal["end", "max_tokens", "refusal", "safety", "error", "context_too_long"]
 
 # 思考強度（r55）：只讓 Claude 5.5 少想；不影響路由、工具、權限、花費上限、身分。主迴圈由
 # routers/proxy.py、complete_once 由用途表放進 adapter context 的同一個鍵，只有 ClaudeAdapter 讀。
@@ -82,6 +85,39 @@ def only_keys(messages: list[Any], keys: frozenset[str]) -> list[Any]:
     """外送前逐則白名單：每則 dict 訊息只留 ``keys`` 的欄位（新 dict；非 dict 原樣）。"""
     return [{k: v for k, v in m.items() if k in keys} if isinstance(m, dict) else m
             for m in messages]
+
+
+def text_setter(holder: dict[str, Any], key: str) -> Callable[[str], None]:
+    """``holder[key]`` 換成一句話（工具結果的文字在哪一格，各家不同）."""
+
+    def put(note: str) -> None:
+        holder[key] = note
+
+    return put
+
+
+@dataclass
+class ResultSlots:
+    """這一輪放進請求的工具結果，舊的在前；清掉時換成 CLEARED_RESULT_NOTE，清過的不再清（ADR-0366）.
+
+    不能清的（``result_clearable`` 為假）記 None，和 ``ContextRoom`` 保持同樣的順序。
+    """
+
+    _puts: list[Callable[[str], None] | None] = field(default_factory=list)
+    _cleared: int = 0
+
+    def add(self, put: Callable[[str], None], result: ToolResult) -> None:
+        """記下一個結果怎麼換成一句話；不能清的記 None."""
+        self._puts.append(put if result_clearable(result.name, result.text) else None)
+
+    def clear(self, keep_last: int) -> int:
+        """最新的 ``keep_last`` 個以外、還沒清的可清結果換成一句話；回清了幾個."""
+        end = len(self._puts) - keep_last
+        puts = [put for put in self._puts[self._cleared:end] if put is not None]
+        for put in puts:
+            put(CLEARED_RESULT_NOTE)
+        self._cleared = max(self._cleared, end)
+        return len(puts)
 
 
 @dataclass
@@ -195,6 +231,13 @@ class ProviderAdapter(Protocol):
         async 介面保留給需要在此做 I/O 的方言；gemini 於此處做條件式
         tool_config AUTO 重置；assistant 原形若該方言慣例是「與結果同時寫回」
         （gemini），append_assistant_turn 可為 no-op、由本方法一併寫回。
+        """
+        ...
+
+    def clear_old_tool_results(self, state: Any, keep_last: int) -> int:
+        """只改這一輪要送出的請求：最新 keep_last 個以外的工具結果換成一句話.
+
+        回清了幾個；存檔與畫面不動（ADR-0366）。
         """
         ...
 

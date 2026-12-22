@@ -31,7 +31,8 @@ const TURN_NOTICE_KINDS = [
   'memory_hallucination',
   'honesty_warning',
   'review_grant_created',
-  'review_grant_revoked'
+  'review_grant_revoked',
+  'context_trimmed'
 ] as const;
 
 /** 審查員改了授權清單（ADR-0357）：不是警告，另外顯示，也能展開。 */

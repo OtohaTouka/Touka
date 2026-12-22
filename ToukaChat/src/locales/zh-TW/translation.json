@@ -1813,6 +1813,7 @@
       "honesty_warning": "誠實度警報：提到了過去或檔案內容，卻沒有實際查閱。",
       "review_grant_created": "審查員記下了以後不用再問的事：{{scope}}",
       "review_grant_revoked": "審查員取消了一筆授權：{{scope}}",
+      "context_trimmed": "已清掉較早的 {{cleared}} 個工具結果，騰出空間讓這一輪繼續做。",
       "review_grant_quote": "依據的原話：「{{quote}}」",
       "review_grant_cut": "（後面還有）",
       "review_grant_open": "看完整原話或刪除",
@@ -1835,7 +1836,8 @@
         "overloaded": "這一輪回覆失敗：廠商目前很忙。",
         "server_error": "這一輪回覆失敗：廠商那邊出錯了。",
         "model_not_found": "這一輪回覆失敗：找不到這個模型，可能已下架或名稱不對。",
-        "invalid_request": "這一輪回覆失敗：廠商拒絕了這次請求。"
+        "invalid_request": "這一輪回覆失敗：廠商拒絕了這次請求。",
+        "context_too_long": "這一輪回覆失敗：內容超過模型能讀的範圍。"
       },
       "save_edit": "儲存修改",
       "copy": "複製",

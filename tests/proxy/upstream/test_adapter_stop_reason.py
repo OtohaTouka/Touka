@@ -22,7 +22,7 @@ from .harness import RecordingAdapter
     ("stop_sequence", "end"),
     ("tool_use", "end"),
     ("max_tokens", "max_tokens"),
-    ("model_context_window_exceeded", "max_tokens"),
+    ("model_context_window_exceeded", "context_too_long"),  # 讀到上限，不是輸出上限（ADR-0366）
     ("refusal", "refusal"),
     ("pause_turn", "error"),
     ("brand_new_reason", "error"),

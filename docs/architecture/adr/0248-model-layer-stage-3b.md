@@ -7,6 +7,7 @@
 - 修訂 [ADR-0247](0247-model-layer-stage-3a.md) 決策 4：非串流上限不在 3b-U1 後移除，改成主迴圈不串流送出時才壓（附註 4）
 - 修訂 [ADR-0242](0242-model-layer-stage-1a.md) 的 KF 表：KF-7a、KF-8、KF-9 與兩條既知（finish_reason 一律 stop、Gemini 不送輸出上限）改為已修
 - 修訂 [ADR-0156](0156-react-core-extraction.md) 的 `send_round` 說明：重試與重試狀態文字改由 react_core 產生，adapter 每次只送一次
+- 2026-12-22 由 [ADR-0366](0366-in-turn-tool-result-clearing.md) 修訂：錯誤分類多 `context_too_long`（只看本文的代碼或原文，狀態碼表不變），不重試；react_core 清掉較早的工具結果後只再送一次
 
 ## 背景
 

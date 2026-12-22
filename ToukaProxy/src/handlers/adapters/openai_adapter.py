@@ -28,6 +28,7 @@ from src.utils.turn_notices import NOTICE_HONESTY, turn_notice_event
 from . import retry
 from .base import (
     MidLoopAction,
+    ResultSlots,
     RoundError,
     ToolCall,
     Turn,
@@ -35,6 +36,7 @@ from .base import (
     interjection_text,
     only_keys,
     round_has_tools,
+    text_setter,
 )
 from .sampling import SAMPLING_PARAM_NAMES
 from .sse_stream import ChatStreamAggregator, StreamShapeError, sse_data
@@ -95,6 +97,7 @@ class _State:
     client: httpx.AsyncClient = field(
         default_factory=lambda: httpx.AsyncClient(follow_redirects=False)  # 禁令 22
     )
+    results: ResultSlots = field(default_factory=ResultSlots)  # 這一輪接進去的工具結果（ADR-0366）
 
     @property
     def chunk_model(self) -> str:
@@ -257,7 +260,8 @@ class OpenAIAdapter:
                            detail=retry.error_message(error_msg))
         # 只有可重試的才讀 retry-after 標頭
         headers = response.headers if retry.retryable_status(status) else None
-        return retry.on_status(error, status, headers, f"{state.provider} busy ({status})")
+        return retry.on_status(error, status, headers, f"{state.provider} busy ({status})",
+                               code=retry.error_code(error_msg))
 
     def parse_round(self, _state: _State, raw: Any) -> Turn:
         """解析 choices → Turn（含 ADR-0152 reasoning 分頻的 OpenAI 方言）。"""
@@ -309,8 +313,10 @@ class OpenAIAdapter:
         shown: list[dict] = []
         sent = []
         for result in results:
-            state.payload["messages"].append({"role": "tool", "tool_call_id": result.call_id,
-                                              "name": result.name, "content": result.text})
+            message = {"role": "tool", "tool_call_id": result.call_id, "name": result.name,
+                       "content": result.text}
+            state.payload["messages"].append(message)
+            state.results.add(text_setter(message, "content"), result)
             for image in result.images:
                 shown.append({"type": "text",
                               "text": f"Image from {result.name} ({result.call_id}). "
@@ -325,6 +331,10 @@ class OpenAIAdapter:
             state.payload["tool_choice"] = "auto"
             state.honesty_forced = False
         return sent
+
+    def clear_old_tool_results(self, state: _State, keep_last: int) -> int:
+        """較早的 tool 訊息內容換成一句話（圖在另一則 user 訊息，由 SentImages 管）。"""
+        return state.results.clear(keep_last)
 
     def build_denied_turn(self, state: _State, turn: Turn, reason: str) -> None:
         """耗盡輪：assistant＋denied tool 佔位＋WRAP_UP_NOTE（openai 方言形狀）。"""

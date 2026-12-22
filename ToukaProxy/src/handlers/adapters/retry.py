@@ -11,6 +11,9 @@ adapter 只把「這次失敗可以重試」標在 RoundError 上（``retry_note
   （避免卡好幾個整輪、輸出重複計費）。
 
 串流開了之後的斷線、半截串流、壞資料不重試。complete_once 不看這些標記（R3：只送 1 次）。
+
+內容超過模型能讀的範圍（``context_too_long``，ADR-0366）不重試；react_core 清掉較早的工具結果後
+只再送一次。只從本文的代碼或原文認出來，狀態碼表不變（400／413 仍是 ``invalid_request``）。
 """
 
 from __future__ import annotations
@@ -77,9 +80,28 @@ _BODY_ERROR_TYPES = {
     "not_found_error": "model_not_found",
     "billing_error": "billing_error",
 }
+# 內容超過模型能讀的範圍（ADR-0366）。誤判的後果只是多清一次再送，不放寬任何權限。
+CONTEXT_TOO_LONG = "context_too_long"
+_CONTEXT_CODES = frozenset({"context_length_exceeded"})  # OpenAI Chat／Responses（沒查證）
+_CONTEXT_MESSAGES = re.compile(
+    # Anthropic 400 invalid_request_error（查證 2026-12-22：
+    # https://platform.claude.com/docs/en/build-with-claude/context-windows）
+    r"prompt is too long"
+    r"|exceed context limit"  # Anthropic 舊型號：input length and max_tokens exceed（沒查證）
+    r"|maximum context length is"  # OpenAI Chat 與相容（DeepSeek 等）（沒查證）
+    r"|exceeds the context window"  # OpenAI Responses（沒查證）
+    r"|maximum prompt length is"  # xAI（沒查證）
+    # Gemini 400 INVALID_ARGUMENT（沒查證）；"token count" 會被遮憑證的規則遮掉，不比對那幾個字
+    r"|input .{0,60}exceeds the maximum number of tokens",
+    re.IGNORECASE,
+)
+CONTEXT_FULL_TEXT = "❌ **API 發生錯誤**\n\n`這一輪的內容超過模型能讀的範圍（context window）`"
+# StopFailure hook 的名稱照 Claude Code（ADR-0292）：內容太長對 hook 仍是 invalid_request
+_STOP_FAILURE_NAMES = {CONTEXT_TOO_LONG: "invalid_request"}
 # 失敗種類只會是這些；交給模型或寫進紀錄前對照它，表外的一律當 unknown（ADR-0318）
 KNOWN_ERROR_TYPES = frozenset(
-    {*_STATUS_ERROR_TYPES.values(), *_BODY_ERROR_TYPES.values(), "server_error", "unknown"}
+    {*_STATUS_ERROR_TYPES.values(), *_BODY_ERROR_TYPES.values(), "server_error", "unknown",
+     CONTEXT_TOO_LONG}
 )
 
 
@@ -143,10 +165,46 @@ def error_message(body: Any) -> str | None:
     return message if isinstance(message, str) and message else None
 
 
+def error_code(body: Any) -> Any:
+    """廠商錯誤本文裡的 ``error.code``（解析同 ``error_message``）；沒有就 None。"""
+    if isinstance(body, str | bytes):
+        try:
+            body = json.loads(body)
+        except (ValueError, RecursionError):
+            return None
+    if not isinstance(body, dict):
+        return None
+    error = body.get("error", body)
+    return error.get("code") if isinstance(error, dict) else None
+
+
+def says_context_too_long(code: Any, message: str | None) -> bool:
+    """錯誤代碼或原文說內容超過模型能讀的範圍。"""
+    if isinstance(code, str) and code in _CONTEXT_CODES:
+        return True
+    return isinstance(message, str) and _CONTEXT_MESSAGES.search(message) is not None
+
+
+def context_full_error(label: str) -> RoundError:
+    """回 200，但模型讀到 context window 上限、回覆被切斷（Claude）；不重試。"""
+    return RoundError(CONTEXT_FULL_TEXT, error_type=CONTEXT_TOO_LONG,
+                      detail=f"{label}: the reply stopped at the model's context window")
+
+
+def stop_failure_type(error_type: str) -> str:
+    """給 StopFailure hook 的錯誤名稱（照 Claude Code，ADR-0292）。"""
+    return _STOP_FAILURE_NAMES.get(error_type, error_type)
+
+
 def on_status(error: RoundError, status: int, headers: Any, note: str,
-              body: Any = None) -> RoundError:
-    """標上錯誤類型；可重試的狀態碼再標重試文字與等待秒數（標頭優先，再看 RetryInfo）。"""
+              body: Any = None, *, code: Any = None) -> RoundError:
+    """標上錯誤類型；可重試的狀態碼再標重試文字與等待秒數（標頭優先，再看 RetryInfo）。
+
+    ``code``：本文的錯誤代碼，只用來認出內容太長（400）；不影響重試。
+    """
     error = replace(error, error_type=error_type_for_status(status))
+    if status == 400 and says_context_too_long(code, error.detail):
+        return replace(error, error_type=CONTEXT_TOO_LONG)
     if not retryable_status(status):
         return error
     after = retry_after_s(headers)
@@ -253,6 +311,8 @@ def on_error_body(error: RoundError, body: Any, label: str) -> RoundError:
     names = [name for name in (body.get("type"), body.get("status"), code) if isinstance(name, str)]
     error = replace(error, error_type=_body_error_type(
         names, number if isinstance(number, int) else None))
+    if says_context_too_long(code, error.detail or body.get("message")):
+        return replace(error, error_type=CONTEXT_TOO_LONG)
     return replace(error, retry_note=f"{label} busy ({kind})") if busy else error
 
 

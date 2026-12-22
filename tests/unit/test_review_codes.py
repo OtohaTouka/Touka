@@ -32,6 +32,7 @@ EXPECTED_FAILURES = {
     "timeout": ("failed_timeout", True),
     "unparseable": ("failed_unparseable", True),
     "max_tokens": ("failed_other", True),
+    "context_too_long": ("failed_other", True),  # 收到回應之後才失敗（ADR-0366）
     "refusal": ("failed_other", True),
     "safety": ("failed_other", True),
     "unknown_stop": ("failed_other", True),
