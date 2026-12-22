@@ -812,7 +812,7 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_python_transport_token_security.py` | 保留既有合成 key／stream／無網路案例；新增 padded／unpadded HS256 token 正常解碼及錯誤簽章拒絕。新增案例取自已審普通相容測試，不納入新 depth／junk cases；本列不宣稱整個模組已實跑。 |
 | `test_p11_build_tool_compatibility.py` | 更新後既有 build/test 工具的實際功能相容性；與上述版本模組共 23 passed，納入本批 162 focused GREEN。 |
 | `test_dependency_audit_coverage.py` | ADR-0223 完整 query pairing、跨平台 marker、first-party runtime／build 第三方依賴、CPU advisory 來源、畸形輸入零回顯與空 query 拒絕。 |
-| `test_p11_node_dependency_security.py` | **M4**：Chat 與 IDE lock 裡每個出現位置都要達到安全下限，換了大版本（0.x 是換了次版本）就算沒審過；Chat、IDE 不在同一條版本線的套件按專案分開釘（@hono/node-server：Chat 2.1.6、IDE 1.19.18），brace-expansion 按大版本分。只准退役的 IDE ip-address 缺席，巢狀的不安全版本重新出現仍拒絕。 |
+| `test_p11_node_dependency_security.py` | **M4**：Chat 與 IDE lock 裡每個出現位置都要達到安全下限，換了大版本（0.x 是換了次版本）就算沒審過；Chat、IDE 不在同一條版本線的套件按專案分開釘（@hono/node-server：Chat 2.1.6、IDE 1.19.18），brace-expansion 按大版本分。只准 IDE 已經不再帶入的 ip-address、js-yaml、undici、domutils 缺席，巢狀的不安全版本重新出現仍拒絕。 |
 | `test_p11_torch_cpu_compatibility.py` | CPU lock／來源／manifest／合成圖案例檢查全部 rows／edges、Darwin 分支、五類既有 cp312 wheel、SHA256 與 GPU 拒絕；另有真實 CPU 案例，使用本機 BoW→Dense→Normalize 驗證 encode 數值／批次順序／Tensor 與 NumPy、零向量，以及 VectorStore 真實 encode 與 cache。沿用既有 sandbox／mock，無模型下載。額外官方 CPU wheel 接受且缺既有 wheel 拒絕的判定修正先 **1 failed／1 passed**，再 **2 passed**；完整模組由 R2 聚焦 84 passed 與完整 Python 5342 passed 涵蓋。Windows ARM64 額外 wheel 僅為 lock 產物，不宣稱跨平台執行或 release qualification。 |
 | `test_dependency_audit_evidence.py` | create-only證據目錄、拒絕repo內路徑、拒絕link／reparse與root→leaf檢查順序；全為合成測試，不建立實體link。 |
 | `test_evolution_tool_ssot.py` | 演化工具 SSOT 靜態驗證：`propose_new_capability` 呼叫合規性 |
@@ -1218,7 +1218,7 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | 檔案 | 說明 |
 |------|------|
 | `test_api_schema_sync.py` | 後端 Pydantic 模型與物理 `openapi.json` 強一致性（Contract as Code）；ADR-0250 B1 起合併函式從 `openapi_merge` 匯入，不再匯入會開沙盒的 `update_openapi` |
-| `test_toukaide_marketplace_vsce_parity.py` ⭐ | **ADR-0218（1 opt-in case）**：只有fresh exact-host gate明示`TOUKA_NODE_24_EXECUTABLE`時，才以Node 24.19.0＋repo-local vsce 4.1.1 package pytest暫存區synthetic projection；raw inventory須與release authority exact 10-member SSOT同集合且同數量。預設skip，不執行產品bundle／candidate／網路。 |
+| `test_toukaide_marketplace_vsce_parity.py` ⭐ | **ADR-0218（1 opt-in case）**：只有fresh exact-host gate明示`TOUKA_NODE_24_EXECUTABLE`時，才以Node 24.22.3＋repo-local vsce 4.1.1 package pytest暫存區synthetic projection；raw inventory須與release authority exact 10-member SSOT同集合且同數量。預設skip，不執行產品bundle／candidate／網路。 |
 | `test_bootstrap.py` | 系統引導流程：缺失 `.env`/`.json` 時從 `.example` 自動復原；ADR-0209 驗證來源／目標可分離且既有 runtime 設定不覆寫。 |
 | `test_env_bootstrap.py` | 環境變數引導：`MEMORY_APP_DATA_DIR` 動態覆蓋、Pydantic Settings 中心化 |
 | `test_imports_integrity.py` | 跨模組匯入完整性：所有進入點可正確匯入，無循環或缺失 |
