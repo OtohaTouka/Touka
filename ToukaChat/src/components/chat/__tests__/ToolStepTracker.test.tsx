@@ -36,6 +36,44 @@ describe('ToolStepTracker — P2b live output', () => {
     expect(screen.queryByText(/正在調用/)).not.toBeInTheDocument();
   });
 
+  it('shows a card that a Touka restart ended as not run, not as a card still waiting (ADR-0364)', () => {
+    const steps: ToolStep[] = [
+      { id: 't4', tool: 'write', args: { path: 'a.md' }, status: 'awaiting_approval', notRun: true },
+    ];
+    const { container } = render(<ToolStepTracker steps={steps} />);
+    expect(screen.getByText(/沒有執行/)).toBeInTheDocument();
+    expect(screen.queryByText(/等待審批/)).not.toBeInTheDocument();
+    expect(container.querySelector('.animate-pulse')).toBeNull();
+    expect(container.querySelector('.text-status-warning')).toBeNull();
+  });
+
+  // 審查指出：上一則的步驟沒有核准資料，核准卡本來就不會出現，擋不住「沒有執行卻還畫核准卡」。
+  // 這裡帶上畫面自己的核准資料（execId、倒數）：步驟一旦標成沒有執行，就不能再出現能按的卡。
+  it('never shows a clickable approval card for a step a restart ended, even with approval data (ADR-0364)', () => {
+    const steps: ToolStep[] = [{
+      id: 't5', tool: 'write', args: { path: 'a.md' }, status: 'awaiting_approval', notRun: true,
+      approval: { execId: 'e1', timeout: 300 },
+    }];
+    const { container } = render(<ToolStepTracker steps={steps} />);
+    expect(screen.getByText(/沒有執行/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /批准/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /拒絕/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/等待審批/)).not.toBeInTheDocument();
+    expect(container.querySelector('.animate-pulse')).toBeNull();
+  });
+
+  // 後端合併的節點真正會有的樣子：核准只存結果（ToolStepCollector），拒絕後、結果回來前重開。
+  it('keeps the decided badge of a step a restart ended after its approval was rejected (ADR-0364)', () => {
+    const steps: ToolStep[] = [{
+      id: 't6', tool: 'write', args: { path: 'a.md' }, status: 'awaiting_approval', notRun: true,
+      approval: { decision: 'rejected' },
+    }];
+    render(<ToolStepTracker steps={steps} />);
+    expect(screen.getByText(/沒有執行/)).toBeInTheDocument();
+    expect(screen.getByText(/已拒絕/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /批准/ })).not.toBeInTheDocument();
+  });
+
   it('renders nothing for empty steps', () => {
     const { container } = render(<ToolStepTracker steps={[]} />);
     expect(container).toBeEmptyDOMElement();

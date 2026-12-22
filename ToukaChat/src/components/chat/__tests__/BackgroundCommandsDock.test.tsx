@@ -1,9 +1,11 @@
 /**
  * 最新訊息下面的背景指令（ADR-0363 PR 2b）：工作狀態說有才讀、每次查到重讀、逐條停、換對話不留舊的。
+ * 10 分鐘內結束的也列：成功、失敗帶結束碼，沒有停止鈕（ADR-0365）。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import i18n from '@/lib/i18n';
+import { formatToTaipeiTime } from '@/lib/time_utils';
 import type { BackgroundCommand } from '@/lib/types';
 import { BackgroundCommandsDock } from '../BackgroundCommandsDock';
 
@@ -20,8 +22,10 @@ vi.mock('@/lib/providers/SessionActivityProvider', () => ({
 vi.mock('sonner', () => ({ toast: { error: toastError } }));
 
 const row = (id: string, over: Partial<BackgroundCommand> = {}): BackgroundCommand => ({
-  execution_id: id, command: `run ${id}`, status: 'running', started_at: 1_800_000_000_000, last_line: null, ...over,
+  execution_id: id, command: `run ${id}`, status: 'running', started_at: 1_800_000_000_000, last_line: null,
+  exit_code: null, finished_at: null, ...over,
 });
+const FINISHED_AT = 1_800_000_600_000;
 const answer = (commands: BackgroundCommand[], ok = true) => ({ ok, status: ok ? 200 : 500, json: async () => ({ commands }) });
 const stopped = { ok: true, status: 204 };
 const paths = () => fetchTouka.mock.calls.map(call => call[1]);
@@ -52,6 +56,37 @@ describe('BackgroundCommandsDock', () => {
       i18n.t('chat.commands.approval_pending', { time: '' }).trim(),
     );
     expect(paths()).toEqual(['/v1/ui/sessions/s1/commands']);
+  });
+
+  it('結束的一列：成功、失敗帶結束碼，沒有停止鈕；標題只數還沒結束的', async () => {
+    polls.s1 = 1;
+    fetchTouka.mockResolvedValue(answer([
+      row('a'),
+      row('b', { status: 'succeeded', exit_code: 0, finished_at: FINISHED_AT, last_line: 'all good' }),
+      row('c', { status: 'failed', exit_code: 3, finished_at: FINISHED_AT }),
+      row('d', { status: 'failed', exit_code: null, finished_at: FINISHED_AT }),
+    ]));
+    render(<BackgroundCommandsDock sessionId="s1" />);
+    await screen.findByText('run b');
+    expect(screen.getByText(i18n.t('chat.commands.count', { count: 1 }))).toBeTruthy();
+    const items = screen.getAllByRole('listitem');
+    const time = formatToTaipeiTime(FINISHED_AT, { hour: '2-digit', minute: '2-digit' });
+    expect(items[1].textContent).toContain(i18n.t('chat.commands.succeeded', { time }));
+    expect(items[1].textContent).toContain('all good');
+    expect(items[2].textContent).toContain(i18n.t('chat.commands.failed_code', { time, code: 3 }));
+    expect(items[3].textContent).toContain(i18n.t('chat.commands.failed', { time }));
+    expect(screen.getAllByRole('button')).toHaveLength(1);
+    expect(stopButton('a')).toBeTruthy();
+  });
+
+  it('全部都結束：標題是最近結束的', async () => {
+    polls.s1 = 1;
+    fetchTouka.mockResolvedValue(answer([
+      row('b', { status: 'succeeded', exit_code: 0, finished_at: FINISHED_AT }),
+    ]));
+    render(<BackgroundCommandsDock sessionId="s1" />);
+    expect(await screen.findByText(i18n.t('chat.commands.recent_title'))).toBeTruthy();
+    expect(screen.queryByRole('button')).toBeNull();
   });
 
   it('每次查到就重讀；查到沒有了就不畫', async () => {

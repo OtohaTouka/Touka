@@ -237,6 +237,34 @@ async def test_restore_invalidation_empties_checkpoints() -> None:
     assert await rows() == []
 
 
+async def test_forget_all_alone_replaces_a_stale_trigger_of_the_same_name() -> None:
+    """``forget_all`` 自己就把觸發器換成自己建的，不靠呼叫端先刪（審查發現）.
+
+    觸發器掛在 ``user_sessions`` 上，刪 ``turn_checkpoints`` 表不會帶走它；同名的舊觸發器留著，
+    ``CREATE TRIGGER IF NOT EXISTS`` 就不建，刪對話時存檔點不會跟著刪。
+    """
+    await start_chat("fresh")
+    async with async_db.get_async_db() as db:
+        await db.execute("DROP TRIGGER IF EXISTS turn_checkpoints_follow_session")
+        await db.execute(
+            "CREATE TRIGGER turn_checkpoints_follow_session AFTER DELETE ON user_sessions "
+            "BEGIN SELECT 1; END"
+        )
+        await db.execute("BEGIN IMMEDIATE")
+        await turn_checkpoints_db.forget_all(db)
+        session = await async_db._strict_session_row(db, "fresh")
+        admission = PersistedStreamAdmission(
+            mode="persistent", revision="r", user_parent_id="u", assistant_node_id="a"
+        )
+        assert await turn_checkpoints_db.open_checkpoint(
+            db, session, admission, HUMAN.agent_id, "m"
+        )
+        await db.commit()
+    assert len(await rows()) == 1
+    assert await service.delete_session("fresh")
+    assert await rows() == []
+
+
 async def test_merge_waits_while_a_restore_is_pending(marker) -> None:
     await start_chat()
     await begun()

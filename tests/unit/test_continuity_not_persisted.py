@@ -28,6 +28,7 @@ from src.models.souls import SoulConfig
 from src.routers import heartbeat
 from src.services import continuity_service, dialogue_summarizer
 from src.services.auto_reviewer import _intent_payload
+from src.services.command_notices import CommandNotice, command_notices
 from src.services.identity_router import get_verified_identity
 from src.services.prompt_blocks import CONTINUITY, DEV_CHANNEL_NOTICE
 from src.services.soul_service import SoulService, soul_service
@@ -205,6 +206,26 @@ async def test_reviewer_user_intent_excludes_continuity(
     payload = _intent_payload(ctx.get("user_intent"))
     assert payload is not None and payload["messages"] == ["hi"]
     assert OPEN not in json.dumps(payload, ensure_ascii=False)
+
+
+async def test_reviewer_user_intent_excludes_command_notices(
+    probe: dict[str, Any], client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """背景指令結束的通知（ADR-0365）只在送出的請求：不進審查員看的原意、不存進對話."""
+    sid = f"u6-cmd-{uuid.uuid4().hex[:8]}"
+    await _seed(sid, auth_level="Auto")
+    notice = CommandNotice("c0ffee12", "failed", 2, "NOTICE-LAST-LINE", 1_760_000_000.0)
+    command_notices.record((SOUL.casefold(), sid), notice)
+    resp = _chat(client, "/v1/chat/completions", sid)
+    assert resp.status_code == 200, resp.text
+    sent = _sent_last_user_text(probe)
+    assert "c0ffee12: failed, exit code 2" in sent and "NOTICE-LAST-LINE" in sent
+    payload = _intent_payload(probe["contexts"][0].get("user_intent"))
+    assert payload is not None and payload["messages"] == ["hi"]
+    assert "c0ffee12" not in json.dumps(payload, ensure_ascii=False)
+    saved = await session_service.get_session_by_id(sid)
+    assert saved is not None
+    assert "c0ffee12" not in json.dumps(saved, ensure_ascii=False, default=str)
 
 
 async def _no_chunks() -> Any:

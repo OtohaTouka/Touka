@@ -85,8 +85,8 @@
 3. 基底不成立（畫面已經存了、使用者往下說了、被取代、切到別的分支）的丟。
 4. 舊家、交接已開始的丟。
 5. 不另看「正在重置」：重置、刪除的登記只在記憶體，開始服務之前一定是空的（重開時重置本身也中斷了）。重置在 sessions 那一步已刪掉的對話，列由觸發器一起刪；還沒刪到的對話照常合併（見已知限制）。
-6. 接成助理節點：沿用失敗標示 `generationFailed`，加 `interrupted`；重開時正在跑的步驟標 `resultUnknown`（等核准的本來就沒執行，不標）。寫入前用 `TreeHistory` 驗過，驗不過或節點欄位讀不懂就丟列並記 warning，不寫出 strict 讀取讀不了的對話、也不每次啟動重試。
-7. 寫入和刪列一起提交，啟動兩次也只合一次。資料庫讀寫錯誤（暫時性）列留著。
+6. 接成助理節點：沿用失敗標示 `generationFailed`，加 `interrupted`；重開時正在跑的步驟標 `resultUnknown`。已經核准、還沒看到開始的（`awaiting_approval`＋`approved`）可能已經開始跑，照跑到一半的處理（改成 `running`＋`resultUnknown`）；其餘等核准的步驟沒有執行，核准卡隨重開結束，標 `notRun`（畫面寫「沒有執行」，不是一張一直閃、按不了的核准卡；工具紀錄寫「沒有執行（Touka 重開時還在等核准）」，兩邊說法一致）。寫入前用 `TreeHistory` 驗過，驗不過或節點欄位讀不懂就丟列並記 warning，不寫出 strict 讀取讀不了的對話、也不每次啟動重試。
+7. 寫入和刪列一起提交，啟動兩次也只合一次。對話列本身讀不了（strict 讀取的 `SessionPersistenceError`，以及 JSON、`TreeHistory` 驗證這類 `ValueError`）也丟列，記一句固定的 warning、不附例外（驗證錯誤的字串會帶對話內容片段）；只有其他讀寫錯誤（資料庫鎖住、磁碟這類暫時性的）列留著，下次啟動再試。
 
 重開後版本號全換了（`_persistence_epoch`），舊版本本來就不能用，所以改成在交易裡核對內容。合併不寫活動事件、不剪裁、不排交接。合併後回合數照禁令 27 算（一個 user＋一個 assistant＝一回合）。
 
@@ -94,8 +94,8 @@
 
 - `/stats` 的 `interrupted_runs` 有兩種：`kind: "heartbeat"`（心跳，照舊照看得到的靈魂過濾）與 `kind: "turn"`（網頁那一輪，只給那一輪的請求者本人看，管理員也看不到別人的；只帶對話、靈魂、開始時間、結果不明的步數，不帶內容與請求者）。「上次未完成」只在記憶體，那段對話開了新的一輪就不再列。前端現在先濾掉 `turn`（不然現在的通知會給它心跳的「重新觸發」），A2 再顯示。
 - `<continuity>`：那段對話的下一輪多一行「上一輪被 Touka 重開打斷：做完幾步、幾步結果不明（可能做了也可能沒做，重做前先確認）；背景指令、子代理、核准卡隨重開結束」。
-- 工具紀錄：`resultUnknown` 的步驟寫「結果不明（Touka 重開時正在跑；可能做了，也可能沒做）」，前後端用黃金案例 `interrupted_running_step_result_unknown` 釘住一致。
-- 畫面：`resultUnknown` 的步驟標「結果不明」（警告色、不轉圈），工具摘要多「N 個結果不明」；不然 A2 之前合併回來的那一則會有一個永遠在轉的步驟。
+- 工具紀錄：`resultUnknown` 的步驟寫「結果不明（Touka 重開時正在跑；可能做了，也可能沒做）」，`notRun` 的等核准步驟寫「沒有執行（Touka 重開時還在等核准）」（核准卡已經有決定的照決定寫），前後端用黃金案例 `interrupted_running_step_result_unknown`、`interrupted_awaiting_step_not_run` 釘住一致。
+- 畫面：`resultUnknown` 的步驟標「結果不明」（警告色、不轉圈），工具摘要多「N 個結果不明」；`notRun` 的步驟標「沒有執行」（不閃、沒有核准卡），算進「N 個沒有執行」；不然 A2 之前合併回來的那一則會有一個永遠在轉的步驟、或一張永遠在等卻按不了的核准卡。子代理卡片：`resultUnknown` 的派工不算「還在派出」（不會一直重讀子代理紀錄），`notRun` 的派工不畫卡片（沒有派出去）。
 
 ### 9. 心跳標記改鍵（修訂 ADR-0078 P5c）
 
@@ -112,10 +112,12 @@
 - 重置做到一半時當機，重開時那一輪仍可能被合併（重置的登記只在記憶體）。
 - 按停止或被取代時在背景刪列；緊接著關機的話這個背景工作會被取消，列留著，重開時那一輪會被當成「被打斷」合併回來（標失敗）。
 - 正常存檔改成和刪列同一個交易，所以 `turn_checkpoints` 表壞掉或不見時，每個完成的一輪都會回 `unknown`（以前不會）；計畫要求同一個交易，這是取捨。表由啟動時 `init_db_async` 重建。
+- 等核准的步驟標「沒有執行」是照存檔點當時看到的事件：核准結果與工具開始經同一個行程內的佇列送出，關機時佇列裡還沒讀到的事件會丟；所以極少數情況下，剛核准的工具其實已經開始了（和最後 2 秒的文字一樣是盡量做）。已經看到核准的，照結果不明處理。
 - ~~「上次未完成」在對話被刪、或請求者失去存取之後，仍會在 `/stats` 列出對話編號與靈魂（不帶內容），直到重開或那段對話開了新的一輪；A2 再處理。~~ 已由 [ADR-0367](0367-continue-interrupted-turn.md) 解除：對話已刪就從記憶體清掉，看不到或讀不到時不列。
 
 ## 測試
 
-- `tests/unit/test_turn_checkpoints.py`：建列、寫入時機、遮蔽一致、關機留列、停止／取代／刪除與完成分支裡的停止刪列、完成但沒存成刪列、重用節點不被舊 producer 動到、生成失敗由後端存、系統結束、合併（標記、插話、步數、冪等、新的先、沒開始的丟、讀不懂的丟、回合數、不剪裁）、新的一輪清掉通知、寫入失敗不影響這一輪。
+- `tests/unit/test_turn_checkpoints.py`：建列、寫入時機、遮蔽一致、關機留列、停止／取代／刪除與完成分支裡的停止刪列、完成但沒存成刪列、重用節點不被舊 producer 動到、生成失敗由後端存、系統結束、合併（標記、等核准的標沒有執行、已核准沒開始的算結果不明、插話、步數、冪等、新的先、沒開始的丟、讀不懂的丟、對話列讀不了也丟且 log 不帶內容、暫時讀不到留列、回合數、不剪裁）、新的一輪清掉通知、寫入失敗不影響這一輪。
 - `tests/unit/test_turn_checkpoints_security.py`：刪對話、重置、解除綁定、還原失效（觸發器集合）、還原沒收尾時不建不合、擁有權（管理員在別人對話裡）、範圍改變、舊家、登出所有地方／停權／刪帳號都不刪列、`/stats` 不帶內容與請求者。
-- 既有測試照新合約改：`test_dispatcher_resumable.py`、`test_react_core_ssot.py`、`test_interjection_persistence.py`、`test_session_scope_dispatch_security.py`、`test_interrupted_runs.py`；`test_interrupted_runs_stats.py`、`test_continuity_block.py`、`test_tool_step_collector.py`、黃金案例與 Vitest（`SessionListProvider.syncSession`、`useSystemMonitoring`）。
+- 既有測試照新合約改：`test_dispatcher_resumable.py`、`test_react_core_ssot.py`、`test_interjection_persistence.py`、`test_session_scope_dispatch_security.py`、`test_interrupted_runs.py`；`test_interrupted_runs_stats.py`、`test_continuity_block.py`、`test_tool_step_collector.py`、黃金案例與 Vitest（`SessionListProvider.syncSession`、`useSystemMonitoring`、`ToolStepTracker`、`ToolGroupRow`、`SubagentCard`）。
+- 實際驗證：`ToukaChat/e2e-real/interrupted-turn.spec.ts` 直接存一段合併後的對話，打開後看得到「結果不明」與「沒有執行」、整組不轉圈不閃、沒有核准卡（中途重開後端的那一例在 A2）。

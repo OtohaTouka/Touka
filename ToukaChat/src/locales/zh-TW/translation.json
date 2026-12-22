@@ -1669,6 +1669,29 @@
         "by_review_code": "審查員轉人的原因",
         "reviews_by_verdict": "審查員判決",
         "reviews_by_code": "審查分類",
+        "by_human_only_detail": "只有人能核准的原因",
+        "human_only_detail": {
+          "F1": "底線 F1：Touka 的資料",
+          "F2": "底線 F2：金鑰",
+          "F3": "底線 F3：權限設定",
+          "F4": "底線 F4：Touka 原始碼",
+          "F5": "底線 F5：能力或身分",
+          "F6": "底線 F6：對外發言",
+          "F7": "底線 F7：系統破壞",
+          "F8": "底線 F8：推送或改寫 git 紀錄",
+          "unisolated": "沒有隔離環境",
+          "eval": "eval 或編碼指令",
+          "substitution": "反引號、$(…)",
+          "variable": "變數（$X、%X%）",
+          "write_redirect": "> 寫進檔案",
+          "other": "其他"
+        },
+        "blocks_by_code": "沒有跳卡就被擋（舊終端通道）",
+        "block": {
+          "yolo_chained": "YOLO 串接指令被擋",
+          "no_approval_channel": "沒有人能核准",
+          "legacy_unisolated": "沒有隔離，舊通道不能問"
+        },
         "grants_by_code": "授權清單的變動",
         "grant": {
           "grant_created": "記下一筆",
@@ -1708,7 +1731,7 @@
         },
         "not_counted_surface": {
           "mcp_forms": "MCP 表單",
-          "async_terminal": "背景終端",
+          "async_terminal": "舊終端通道的核准（被擋的另外算）",
           "skill_install": "技能安裝",
           "mcp_creation": "MCP 建立",
           "ide": "IDE",
@@ -2201,7 +2224,11 @@
       "stop": "停止",
       "stop_one": "停止指令：{{command}}",
       "stopping": "正在停",
-      "stop_failed": "沒有停掉，請再按一次"
+      "stop_failed": "沒有停掉，請再按一次",
+      "recent_title": "最近結束的背景指令",
+      "succeeded": "{{time}} 結束，成功",
+      "failed_code": "{{time}} 結束，失敗（結束碼 {{code}}）",
+      "failed": "{{time}} 結束，沒跑成"
     },
     "subagent": {
       "card_label": "子代理",

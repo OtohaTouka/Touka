@@ -37,6 +37,7 @@ describe('ToolGroupRow', () => {
     ['a running step', step('read1', { status: 'running' }), '1 個執行中'],
     ['a step cut off by a restart', step('exec1', { status: 'running', resultUnknown: true }), '1 個結果不明'],
     ['a card waiting for a person', step('exec1', { status: 'awaiting_approval', approval: { execId: 'e' } }), '1 個等待審批'],
+    ['a card that a restart ended', step('write1', { status: 'awaiting_approval', notRun: true }), '1 個沒有執行'],
   ])('opens by itself for %s and says so in the summary', (_name, special, note) => {
     render(<ToolGroupRow steps={[step('read0'), special]} />);
     expect(summary()).toHaveTextContent(note);
@@ -100,7 +101,9 @@ describe('ToolGroupRow', () => {
       status: 'awaiting_approval',
       interaction: { execId: 'i', kind: 'elicitation_form', message: 'm', schema: {} },
     });
-    render(<ToolGroupRow steps={[step('read0'), card, decided, form]} />);
+    // 重開結束的卡就算還帶著核准資料也不算在等人（ADR-0364）
+    const ended = step('exec4', { status: 'awaiting_approval', notRun: true, approval: { execId: 'e4' } });
+    render(<ToolGroupRow steps={[step('read0'), card, decided, form, ended]} />);
     fireEvent.click(summary());
     expect(summary()).toHaveAttribute('aria-expanded', 'false');
     expect(tracker()).toBe('exec1,form3');

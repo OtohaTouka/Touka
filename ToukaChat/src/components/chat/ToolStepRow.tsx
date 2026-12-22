@@ -12,6 +12,7 @@ import { ToolApprovalCard } from './ToolApprovalCard';
 import { McpInteractionCard } from './McpInteractionCard';
 import { cn } from '@/lib/utils';
 import {
+  Ban,
   CheckCircle2,
   AlertCircle,
   ShieldAlert,
@@ -99,10 +100,13 @@ export function ToolStepRow({ step, notes, card, readOnly = false }: ToolStepRow
   // P3：解析結構化封套（P1/P2）→決定顯示狀態；denied 由 error_class=permission_denied 判定。
   // H3：awaiting_approval＝統一審批卡待決（黃）——批准後 tool_start 就地升級 running。
   const parsed = useMemo(() => parseToolResult(step.result), [step.result]);
-  // ADR-0364：Touka 重開時正在跑的步驟（重開後合併回來）不再轉圈，標成結果不明。
+  // ADR-0364：Touka 重開時正在跑的步驟（重開後合併回來）不再轉圈，標成結果不明；
+  // 還在等核准的，核准卡隨重開結束，標成沒有執行（不是一張按不了、一直閃的核准卡）。
   const displayStatus =
     step.resultUnknown === true
       ? 'unknown'
+      : step.notRun === true
+      ? 'not_run'
       : step.status === 'awaiting_approval'
       ? 'awaiting'
       : step.status === 'running'
@@ -117,6 +121,7 @@ export function ToolStepRow({ step, notes, card, readOnly = false }: ToolStepRow
     if (displayStatus === 'awaiting') return <ShieldQuestion className="text-status-warning animate-pulse" size={14} />;
     if (displayStatus === 'running') return <Loader2 className="animate-spin text-primary" size={14} />;
     if (displayStatus === 'unknown') return <AlertCircle className="text-status-warning" size={14} />;
+    if (displayStatus === 'not_run') return <Ban size={14} />;
     if (displayStatus === 'denied') return <ShieldAlert className="text-status-warning" size={14} />;
     if (displayStatus === 'error') return <AlertCircle className="text-status-error" size={14} />;
     return <CheckCircle2 className="text-status-success" size={14} />;
@@ -172,6 +177,8 @@ export function ToolStepRow({ step, notes, card, readOnly = false }: ToolStepRow
           <span className="min-w-0 flex-1 truncate uppercase tracking-wider font-black opacity-80 sm:flex-initial">
             {displayStatus === 'unknown'
               ? t('chat.tool_step_tracker.status.result_unknown')
+              : displayStatus === 'not_run'
+              ? t('chat.tool_step_tracker.status.not_run')
               : step.status === 'awaiting_approval'
               ? t('chat.tool_step_tracker.status.awaiting_approval')
               : step.status === 'running'
@@ -215,8 +222,9 @@ export function ToolStepRow({ step, notes, card, readOnly = false }: ToolStepRow
         </ul>
       )}
 
-      {/* H3：待決審批 → 內嵌審批卡（批准/拒絕/倒數）；解算後收斂為狀態徽章 */}
-      {!readOnly && step.approval && (step.status === 'awaiting_approval' || step.approval.decision) && (
+      {/* H3：待決審批 → 內嵌審批卡（批准/拒絕/倒數）；解算後收斂為狀態徽章。
+          看顯示狀態不看原始 status：Touka 重開時還在等的（notRun，ADR-0364）不再畫能按的卡 */}
+      {!readOnly && step.approval && (displayStatus === 'awaiting' || step.approval.decision) && (
         <ToolApprovalCard step={step} />
       )}
       {!readOnly && step.interaction && <McpInteractionCard step={step} />}

@@ -9,10 +9,12 @@ import { errorMsg } from "@/lib/error_handler";
 import { formatToTaipeiDate } from "@/lib/time_utils";
 import type {
   ApprovalStatsResponse,
+  BlockCode,
   CardOutcome,
   CardReason,
   CardSurface,
   GrantCode,
+  HumanOnlyDetail,
   NotCountedSurface,
   ReviewCode,
   ReviewVerdict,
@@ -56,6 +58,28 @@ const GRANT_KEYS: Record<GrantCode, string> = {
   grant_exists: `${KEY}.grant.grant_exists`,
   grant_rejected: `${KEY}.grant.grant_rejected`,
 };
+// 第二批 A3：只有人能核准的原因、沒跳卡就被擋（舊終端通道）
+const HUMAN_ONLY_DETAIL_KEYS: Record<HumanOnlyDetail, string> = {
+  F1: `${KEY}.human_only_detail.F1`,
+  F2: `${KEY}.human_only_detail.F2`,
+  F3: `${KEY}.human_only_detail.F3`,
+  F4: `${KEY}.human_only_detail.F4`,
+  F5: `${KEY}.human_only_detail.F5`,
+  F6: `${KEY}.human_only_detail.F6`,
+  F7: `${KEY}.human_only_detail.F7`,
+  F8: `${KEY}.human_only_detail.F8`,
+  unisolated: `${KEY}.human_only_detail.unisolated`,
+  eval: `${KEY}.human_only_detail.eval`,
+  substitution: `${KEY}.human_only_detail.substitution`,
+  variable: `${KEY}.human_only_detail.variable`,
+  write_redirect: `${KEY}.human_only_detail.write_redirect`,
+  other: `${KEY}.human_only_detail.other`,
+};
+const BLOCK_KEYS: Record<BlockCode, string> = {
+  yolo_chained: `${KEY}.block.yolo_chained`,
+  no_approval_channel: `${KEY}.block.no_approval_channel`,
+  legacy_unisolated: `${KEY}.block.legacy_unisolated`,
+};
 const NOT_COUNTED_KEYS: Record<NotCountedSurface, string> = {
   mcp_forms: `${KEY}.not_counted_surface.mcp_forms`,
   async_terminal: `${KEY}.not_counted_surface.async_terminal`,
@@ -90,6 +114,7 @@ const REVIEW_CODE_LABEL_KEYS: Record<ReviewCode, string> = {
 };
 export const APPROVAL_STATS_LABEL_MAPS = [
   OUTCOME_KEYS, REASON_KEYS, SURFACE_KEYS, VERDICT_KEYS, GRANT_KEYS, NOT_COUNTED_KEYS, REVIEW_CODE_LABEL_KEYS,
+  HUMAN_ONLY_DETAIL_KEYS, BLOCK_KEYS,
 ] as const;
 
 interface CountListProps<C extends string> {
@@ -124,7 +149,9 @@ function StatsBody({ data }: { data: ApprovalStatsResponse }) {
       {t(`${KEY}.skipped_rows`, { count: data.skipped_rows })}
     </p>
   );
-  if (data.cards_total === 0 && data.reviews_total === 0) {
+  const nothing = data.cards_total === 0 && data.reviews_total === 0
+    && data.grants_by_code.length === 0 && data.blocks_by_code.length === 0;
+  if (nothing) {
     // 整份都讀不懂時也要看得到「有幾列沒算進來」，不能只說還沒有資料
     return (
       <div className="space-y-1">
@@ -146,6 +173,8 @@ function StatsBody({ data }: { data: ApprovalStatsResponse }) {
         </p>
       )}
       <CountList title={t(`${KEY}.by_reason`)} rows={data.by_reason} labels={REASON_KEYS} testId="approval-stats-reason" />
+      <CountList title={t(`${KEY}.by_human_only_detail`)} rows={data.by_human_only_detail} labels={HUMAN_ONLY_DETAIL_KEYS} testId="approval-stats-human-only-detail" />
+      <CountList title={t(`${KEY}.blocks_by_code`)} rows={data.blocks_by_code} labels={BLOCK_KEYS} testId="approval-stats-blocks" />
       <CountList title={t(`${KEY}.by_review_code`)} rows={data.by_review_code} labels={REVIEW_CODE_LABEL_KEYS} testId="approval-stats-review-code" />
       <CountList title={t(`${KEY}.by_outcome`)} rows={data.by_outcome} labels={OUTCOME_KEYS} testId="approval-stats-outcome" />
       <CountList title={t(`${KEY}.by_surface`)} rows={data.by_surface} labels={SURFACE_KEYS} testId="approval-stats-surface" />

@@ -364,6 +364,8 @@ def test_vector_store_uses_real_cpu_encode_and_reuses_cached_list(
     assert repeated is first
     assert other == pytest.approx([0.0, 1.0])
     assert encode.call_args_list == [call("alpha gamma"), call("beta beta")]
-    model_factory.assert_called_once_with("p11-local-bow", trust_remote_code=False)
+    model_factory.assert_called_once_with(
+        "p11-local-bow", trust_remote_code=False, model_kwargs={"use_kernels": False}
+    )
     assert (tmp_path / "_qdrant_db").is_dir()  # 真的 resource proxy 建的（ADR-0293 T3）
     qdrant.assert_called_once_with(path=str((tmp_path / "_qdrant_db").absolute()))

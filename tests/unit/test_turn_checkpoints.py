@@ -17,6 +17,7 @@ import uuid
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, Mock
 
+import aiosqlite
 import pytest
 from src.adapters.schemas import OpenAIChatRequest
 from src.models.context import PipelineContext
@@ -608,6 +609,56 @@ async def test_unreadable_checkpoint_is_dropped_and_the_conversation_stays_reada
     assert await rows() == []
 
 
+_CONTENT_PIECE = "conversation-text-that-must-not-reach-the-log"
+
+
+@pytest.mark.parametrize(
+    ("column", "stored"),
+    [
+        ("messages", "{not json " + _CONTENT_PIECE),
+        ("messages", json.dumps({"messages": {"user": {"role": _CONTENT_PIECE}}})),
+        ("messages", json.dumps(["legacy", _CONTENT_PIECE])),
+        ("is_home", 7),
+    ],
+    ids=["not_json", "bad_tree", "legacy_list", "bad_flag"],
+)
+async def test_an_unreadable_conversation_drops_the_checkpoint_quietly(
+    chat: StreamBufferService, caplog: pytest.LogCaptureFixture, column: str, stored: Any
+) -> None:
+    token = await open_row()
+    await async_db.session_service.mark_turn_began(SID, "assistant", token)
+    await async_db.session_service.save_turn_progress(SID, "assistant", token, "partial", {})
+    async with async_db.get_async_db() as db:
+        # 欄位名稱來自上面固定的參數，不是外部輸入
+        sql = {
+            "messages": "UPDATE user_sessions SET messages = ? WHERE id = ?",
+            "is_home": "UPDATE user_sessions SET is_home = ? WHERE id = ?",
+        }[column]
+        await db.execute(sql, (stored, SID))
+        await db.commit()
+    caplog.set_level("WARNING", logger=async_db.__name__)
+    assert await turn_checkpoints.merge_interrupted_turns() == []
+    assert await rows() == []  # 讀不了的對話不再每次啟動重試
+    records = [r for r in caplog.records if r.name == async_db.__name__]
+    assert [r.getMessage() for r in records] == [
+        "A turn checkpoint's conversation could not be read; dropped"
+    ]
+    assert records[0].exc_info is None
+    assert _CONTENT_PIECE not in caplog.text
+
+
+async def test_a_transient_read_error_keeps_the_checkpoint(
+    chat: StreamBufferService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    token = await open_row()
+    await async_db.session_service.mark_turn_began(SID, "assistant", token)
+    await async_db.session_service.save_turn_progress(SID, "assistant", token, "partial", {})
+    for error in (aiosqlite.OperationalError("database is locked"), OSError("disk")):
+        monkeypatch.setattr(async_db, "_strict_session_row", AsyncMock(side_effect=error))
+        assert await turn_checkpoints.merge_interrupted_turns() == []
+        assert len(await rows()) == 1  # 下次啟動再試
+
+
 async def test_merged_turn_counts_as_one_round(
     chat: StreamBufferService, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -677,10 +728,28 @@ def _steps(*statuses: str) -> Iterator[dict[str, Any]]:
 
 
 def test_interrupted_fields_mark_only_running_steps() -> None:
-    fields = {"steps": list(_steps("success", "running", "awaiting_approval", "error"))}
+    fields = {"steps": list(_steps("success", "running", "error"))}
     marked = interrupted_node_fields(fields)
-    assert [step.get("resultUnknown") for step in marked["steps"]] == [None, True, None, None]
+    assert [step.get("resultUnknown") for step in marked["steps"]] == [None, True, None]
     assert marked["generationFailed"] is True and marked["interrupted"] is True
     assert "resultUnknown" not in fields["steps"][1]  # 原本的不動
     assert step_counts(marked["steps"]) == (2, 1)
     assert step_counts("not a list") == (0, 0)
+
+
+def test_a_step_still_waiting_for_approval_is_marked_not_run() -> None:
+    """核准卡隨重開結束：畫面寫沒有執行（不是一張按不了的核准卡），工具紀錄也這樣寫."""
+    pending, rejected, approved = _steps(*["awaiting_approval"] * 3)
+    rejected["approval"] = {"decision": "rejected"}
+    approved["approval"] = {"decision": "approved"}
+    fields = {"steps": [pending, rejected, approved]}
+    marked = interrupted_node_fields(fields)["steps"]
+    assert [(s["status"], s.get("notRun"), s.get("resultUnknown")) for s in marked] == [
+        ("awaiting_approval", True, None),
+        ("awaiting_approval", True, None),
+        # 已經核准、還沒看到開始：工具可能已經開始跑，和跑到一半的一樣標結果不明
+        ("running", None, True),
+    ]
+    assert "notRun" not in pending and approved["status"] == "awaiting_approval"  # 原本的不動
+    assert step_counts(fields["steps"]) == (0, 1)  # 合併前的原始步驟也照這個算
+    assert step_counts(marked) == (0, 1)

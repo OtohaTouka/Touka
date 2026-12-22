@@ -13860,7 +13860,7 @@
           "UI Sessions"
         ],
         "summary": "Get Session Commands",
-        "description": "這段對話還沒結束的背景指令（ADR-0363 PR 2b）；``activity`` 說有的時候前端才來查.",
+        "description": "這段對話還沒結束、或 10 分鐘內結束的背景指令（ADR-0363 PR 2b、ADR-0365）.\n\n``activity`` 說有的時候前端才來查。",
         "operationId": "get_session_commands_v1_ui_sessions__session_id__commands_get",
         "security": [
           {
@@ -13908,7 +13908,7 @@
           "UI Sessions"
         ],
         "summary": "Stop Session Command",
-        "description": "停掉其中一條；已經結束的當成停好了。停止不用本人驗證，所以不回任何內容（ADR-0352）.",
+        "description": "停掉其中一條；已經結束的（清單上也會列，ADR-0365）當成停好了、不動.\n\n停止不用本人驗證，所以不回任何內容（ADR-0352）。",
         "operationId": "stop_session_command_v1_ui_sessions__session_id__commands__execution_id__stop_post",
         "security": [
           {
@@ -14998,7 +14998,7 @@
           "UI Sessions"
         ],
         "summary": "Get Session Commands",
-        "description": "這段對話還沒結束的背景指令（ADR-0363 PR 2b）；``activity`` 說有的時候前端才來查.",
+        "description": "這段對話還沒結束、或 10 分鐘內結束的背景指令（ADR-0363 PR 2b、ADR-0365）.\n\n``activity`` 說有的時候前端才來查。",
         "operationId": "get_session_commands_ui_sessions__session_id__commands_get",
         "security": [
           {
@@ -15046,7 +15046,7 @@
           "UI Sessions"
         ],
         "summary": "Stop Session Command",
-        "description": "停掉其中一條；已經結束的當成停好了。停止不用本人驗證，所以不回任何內容（ADR-0352）.",
+        "description": "停掉其中一條；已經結束的（清單上也會列，ADR-0365）當成停好了、不動.\n\n停止不用本人驗證，所以不回任何內容（ADR-0352）。",
         "operationId": "stop_session_command_ui_sessions__session_id__commands__execution_id__stop_post",
         "security": [
           {
@@ -23354,6 +23354,13 @@
             "type": "array",
             "title": "By Review Code"
           },
+          "by_human_only_detail": {
+            "items": {
+              "$ref": "#/components/schemas/HumanOnlyDetailCount"
+            },
+            "type": "array",
+            "title": "By Human Only Detail"
+          },
           "top_tools": {
             "items": {
               "$ref": "#/components/schemas/ToolCount"
@@ -23393,6 +23400,13 @@
             "type": "array",
             "title": "Grants By Code"
           },
+          "blocks_by_code": {
+            "items": {
+              "$ref": "#/components/schemas/BlockCodeCount"
+            },
+            "type": "array",
+            "title": "Blocks By Code"
+          },
           "per_day": {
             "items": {
               "$ref": "#/components/schemas/DayCount"
@@ -23431,12 +23445,14 @@
           "by_reason",
           "by_surface",
           "by_review_code",
+          "by_human_only_detail",
           "top_tools",
           "reviews_total",
           "reviews_asked_model",
           "reviews_by_code",
           "reviews_by_verdict",
           "grants_by_code",
+          "blocks_by_code",
           "per_day",
           "skipped_rows",
           "not_counted"
@@ -23803,7 +23819,9 @@
             "type": "string",
             "enum": [
               "running",
-              "approval_pending"
+              "approval_pending",
+              "succeeded",
+              "failed"
             ],
             "title": "Status"
           },
@@ -23821,6 +23839,28 @@
               }
             ],
             "title": "Last Line"
+          },
+          "exit_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Code"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
           }
         },
         "additionalProperties": false,
@@ -23830,10 +23870,12 @@
           "command",
           "status",
           "started_at",
-          "last_line"
+          "last_line",
+          "exit_code",
+          "finished_at"
         ],
         "title": "BackgroundCommand",
-        "description": "一條還沒結束的背景指令；指令與輸出都先遮金鑰再截短。"
+        "description": "一條還沒結束、或 10 分鐘內結束的背景指令；指令與輸出都先遮金鑰再截短。\n\n結束的 ``status`` 是 ``succeeded`` 或 ``failed``（沒跑完、被拒也算失敗），帶結束時間，停不了\n（ADR-0365）；``exit_code`` 只有真的跑完才有。"
       },
       "BackgroundCommandsResponse": {
         "properties": {
@@ -23851,7 +23893,7 @@
           "commands"
         ],
         "title": "BackgroundCommandsResponse",
-        "description": "這段對話還沒結束的背景指令（含它派的子代理開的）。"
+        "description": "這段對話還沒結束、或 10 分鐘內結束的背景指令（含它派的子代理開的）。"
       },
       "BackupDownloadRequest": {
         "properties": {
@@ -24029,6 +24071,32 @@
         ],
         "title": "BackupStats",
         "description": "備份目錄統計資訊模型."
+      },
+      "BlockCodeCount": {
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Count"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "yolo_chained",
+              "no_approval_channel",
+              "legacy_unisolated"
+            ],
+            "title": "Code"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "count",
+          "code"
+        ],
+        "title": "BlockCodeCount",
+        "description": "沒有跳卡就被擋的次數（舊終端通道，第二批 A3）。"
       },
       "Body_upload_avatar_auth_avatar_post": {
         "properties": {
@@ -26614,6 +26682,43 @@
         ],
         "title": "HttpHook",
         "description": "POST 事件內容到 ``url``；不跟隨轉址，標頭照字面送出。"
+      },
+      "HumanOnlyDetailCount": {
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Count"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "F1",
+              "F2",
+              "F3",
+              "F4",
+              "F5",
+              "F6",
+              "F7",
+              "F8",
+              "unisolated",
+              "eval",
+              "substitution",
+              "variable",
+              "write_redirect",
+              "other"
+            ],
+            "title": "Code"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "count",
+          "code"
+        ],
+        "title": "HumanOnlyDetailCount",
+        "description": "只有人能核准的卡，原因的次數（第二批 A3）。"
       },
       "IdentityMapConfig": {
         "properties": {
@@ -32884,7 +32989,7 @@
             },
             "type": "array",
             "title": "Commands",
-            "description": "有背景指令還沒結束的對話（ADR-0363）；內容另外查"
+            "description": "有還沒結束、或 10 分鐘內結束的背景指令的對話（ADR-0363、ADR-0365）；內容另外查"
           },
           "cursor": {
             "type": "integer",

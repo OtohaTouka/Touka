@@ -71,6 +71,8 @@ export interface ToolStep {
   blocked?: boolean;
   /** Touka 重開時這一步正在跑（ADR-0364）：可能做了，也可能沒做；只有後端合併時會標。 */
   resultUnknown?: boolean;
+  /** Touka 重開時這一步還在等核准（ADR-0364）：核准卡隨重開結束、沒有執行；只有後端合併時會標。 */
+  notRun?: boolean;
   approval?: ToolStepApproval;
   interaction?: ToolStepInteraction;
 }

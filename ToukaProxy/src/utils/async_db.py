@@ -918,13 +918,19 @@ class SessionService:
         """把重開前沒做完的一輪接回原本那段對話（ADR-0364），回傳有沒有寫.
 
         對話鎖底下、一個交易：重開後版本號全換了，改成在交易裡核對內容（擁有者、靈魂、範圍版本、
-        基底、舊家）；不合的就丟。寫入和刪列一起提交，啟動兩次也只合一次。讀寫錯誤列留著，下次
-        啟動再試。不剪裁、不排交接、不寫活動事件。
+        基底、舊家）；不合的就丟。寫入和刪列一起提交，啟動兩次也只合一次。對話列本身讀不了（strict
+        讀取的 ``SessionPersistenceError``、JSON 或驗證錯誤）也丟，記一句固定的 warning、不附例外
+        （驗證錯誤的字串會帶對話內容片段）；其他讀寫錯誤（資料庫鎖住、磁碟）列留著，下次啟動再試。
+        不剪裁、不排交接、不寫活動事件。
         """
         try:
             async with _get_session_lock(row.session_id), get_async_db() as db:
                 await db.execute("BEGIN IMMEDIATE")
-                merged = await _merged_session(db, row)
+                try:
+                    merged = await _merged_session(db, row)
+                except (SessionPersistenceError, ValueError):
+                    logger.warning("A turn checkpoint's conversation could not be read; dropped")
+                    merged = None
                 if merged is not None:
                     await _write_session_row(db, merged)
                 await turn_checkpoints_db.discard(

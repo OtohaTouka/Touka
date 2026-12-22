@@ -8,7 +8,7 @@ dependencies = [
     # 整合模式雖不 import MCP，仍直接使用 uvicorn，故保留直接依賴。
     "uvicorn~=0.41.0",
     "qdrant-client~=1.18.0",
-    "sentence-transformers~=6.0.0",
+    "sentence-transformers~=6.2.0",
     "python-dotenv~=1.2.2",
     "pydantic~=2.12.5",
     "filelock~=4.3.2",
