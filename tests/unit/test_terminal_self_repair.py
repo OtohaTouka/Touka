@@ -33,7 +33,7 @@ def _allow(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         executor_module.permission_service,
         "evaluate_policy",
-        lambda _ctx: type("D", (), {"effect": "ALLOW", "reason": "ok"})(),
+        lambda _ctx: type("D", (), {"effect": "ALLOW", "reason": "ok", "metadata": {}})(),
     )
     monkeypatch.setattr(
         session_service, "get_session_by_id", AsyncMock(return_value=None)

@@ -1,0 +1,406 @@
+r"""只看不改的指令（ADR-0371，C1）：整條指令每一句都只讀專案裡的東西（純函式，禁令 18）.
+
+在執行器裡、有人在場的那一輪，這種指令在 Auto 不送審查員（``models/safety.py``）。判斷寧可誤判成
+「不算」：不算的照舊交給審查員或跳卡，算錯了才是放寬。依序：
+
+0. 動態 shell（``dynamic_shell_kind``）一律不算：Auto 下它們只有人能核准，這裡不能把它改成放行。
+1. 長度 1～``MAX_READONLY_COMMAND_CHARS``；看不見的字元與一般空白以外的空白一律不算。
+2. 原文出現 ``$``、反引號、``< > ( ) { } \ ~ # !``、換行、``\r``，或拿掉 ``&&`` 後還有
+   ``&``，不管在不在引號裡都不算（``grep "a>b"`` 交給審查員）。
+3. 照 POSIX 拆句（執行器一律是 Linux 的 bash）；每一句的第一個字正好是
+   ``READONLY_PROGRAMS`` 裡的名字。
+4. 參數只收逐指令列出的名單（不用排除法）。帶值旗標的值預設要過路徑檢查，只有樣式與格式（``-e``、
+   ``-name``、``-c``）不用；跟著連結走、會執行程式、會寫檔或永遠不結束的旗標都不在名單裡。
+5. 沒加引號的 ``*``、``?`` 只有幾個程式可以有，展開後也不能以 ``-`` 開頭（第一個字元是普通字元，
+   或前面有 ``--``）；沒加引號的 ``[`` 一律不算。
+6. 路徑不以 ``/`` 開頭、沒有 ``..`` 這一段、沒有磁碟代號；``cd`` 只收一個相對路徑。
+7. 底線（F1～F7）看的是原文，這裡再拿 bash 真的會看到的字看一次：去掉引號、接上 ``cd`` 過的資料夾、
+   拆開黏在短旗標上的值；讀內容的程式帶的萬用字元展開後可能是金鑰檔的也不算（``_touches_floor``）。
+
+不收 ``git``（ADR-0341：repo 設定可能讓 git 執行程式；看 git 用唯讀的 git 工具）。
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from dataclasses import dataclass, field
+from itertools import combinations
+from typing import Final
+
+from src.utils.command_safety import dynamic_shell_kind
+from src.utils.hard_floor import classify_hard_floor, may_match_secret
+from src.utils.hidden_text import has_hidden_characters
+from src.utils.shell_parse import ShellWord, shell_words
+
+MAX_READONLY_COMMAND_CHARS: Final = 10_000
+READONLY_PROGRAMS: Final[frozenset[str]] = frozenset(
+    {"ls", "cat", "head", "tail", "wc", "grep", "rg", "find", "pwd", "echo", "stat", "du"}
+    | {"which", "diff", "file", "sort", "uniq", "cut", "tr", "cd"}
+)
+READONLY_COMMANDS: Final = "readonly_commands"  # 政策 environment 與設定檔的開關鍵
+READONLY_COMMAND_REASON: Final = "readonly_command"  # 稽核原因、metadata 鍵、統計碼共用
+
+_RAW_REJECT: Final = frozenset("$`<>(){}\\~#!\n\r")
+_EXPLICIT_PATTERN_FLAGS: Final = frozenset({"-e", "-f", "--regexp", "--file"})
+_FILE_GLOB_FLAGS: Final = frozenset({"--include", "-g", "--glob", "--iglob"})  # 挑檔案的樣式
+_NAMES_ONLY: Final = frozenset({"ls", "du", "stat", "echo"})  # 萬用字元只列出檔名與大小，不讀內容
+_MAX_CDS: Final = 3  # 每個 cd 成不成功都要看，組合數是 2 的次方
+_LOOKS_BLANK: Final = frozenset({chr(0x2800), chr(0xFE0E), chr(0xFE0F)})
+_NUMBER_RE: Final = re.compile(r"[+-]?\d+[A-Za-z]?")
+_DRIVE_RE: Final = re.compile(r"[A-Za-z]:")
+
+
+@dataclass(frozen=True)
+class _Spec:
+    """一個程式收哪些參數；名單以外的都不算只看不改."""
+
+    flags: frozenset[str] = frozenset()  # 不帶值的旗標（短旗標可以合寫）
+    valued: frozenset[str] = frozenset()  # 帶值的旗標（-n 5、-n5、--max-depth=2）
+    pattern_values: frozenset[str] = frozenset()  # 值是樣式或格式、不是路徑的
+    numeric: frozenset[str] = frozenset()  # 值必須是數字的（可帶 + -）
+    legacy_count: bool = False  # head／tail 的 -20 寫法
+    max_args: int | None = None  # 位置參數上限
+    min_args: int = 0
+    globs: bool = False  # 可以有沒加引號的萬用字元
+    path_args: bool = True  # 位置參數要過路徑檢查
+    pattern_first: bool = False  # 第一個位置參數是樣式（沒給 -e、-f 時）
+    names_only: bool = False  # 位置參數是程式名，不能有 /（which）
+
+
+@dataclass
+class _Reads:
+    """解析一句時記下的：會碰的路徑、有沒有用 -e／-f 給樣式（這時第一個位置參數是檔案）."""
+
+    paths: list[ShellWord] = field(default_factory=list)
+    explicit: bool = False
+
+
+def _set(text: str) -> frozenset[str]:
+    return frozenset(text.split())
+
+
+_GREP_PATTERNS = _set("-e --regexp --include --exclude --exclude-dir --color --colour")
+_GREP_NUMBERS = _set("-m --max-count -A -B -C --after-context --before-context --context")
+_RG_PATTERNS = _set("-e --regexp -g --glob --iglob -t --type -T --type-not --color")
+_RG_NUMBERS = _set("-m --max-count -A -B -C --after-context --before-context --context")
+_SPECS: Final[dict[str, _Spec]] = {
+    "ls": _Spec(
+        flags=_set(
+            "-a -A -l -h -R -1 -d -F -r -t -S -s -i -n -g -o -G -p -x -C -m -Q -U -X -v -c -u "
+            "--all --almost-all --human-readable --recursive --reverse --size --classify "
+            "--directory --inode --numeric-uid-gid --no-group --literal --quote-name "
+            "--group-directories-first"
+        ),
+        valued=_set("--sort --color -I --ignore -w --width"),
+        pattern_values=_set("--sort --color -I --ignore"),
+        numeric=_set("-w --width"),
+        globs=True,
+    ),
+    "cat": _Spec(
+        flags=_set(
+            "-n -b -A -E -T -v -s -e -t --number --number-nonblank --show-all --show-ends "
+            "--show-tabs --squeeze-blank --show-nonprinting"
+        ),
+        globs=True,
+    ),
+    "head": _Spec(
+        flags=_set("-q -v -z --quiet --silent --verbose"),
+        valued=_set("-n -c --lines --bytes"),
+        numeric=_set("-n -c --lines --bytes"),
+        legacy_count=True,
+        globs=True,
+    ),
+    "tail": _Spec(
+        flags=_set("-q -v -z --quiet --silent --verbose"),
+        valued=_set("-n -c --lines --bytes"),
+        numeric=_set("-n -c --lines --bytes"),
+        legacy_count=True,
+    ),
+    "wc": _Spec(
+        flags=_set("-l -w -c -m -L --lines --words --bytes --chars --max-line-length"),
+        globs=True,
+    ),
+    "grep": _Spec(
+        flags=_set(
+            "-n -i -v -c -l -L -h -H -o -q -s -w -x -r -E -F -G -P -a -I -z "
+            "--line-number --ignore-case --invert-match --count --files-with-matches "
+            "--files-without-match --no-filename --with-filename --only-matching --quiet "
+            "--silent --no-messages --word-regexp --line-regexp --recursive "
+            "--extended-regexp --fixed-strings --basic-regexp --perl-regexp --text"
+        ),
+        valued=_GREP_PATTERNS | _GREP_NUMBERS | _set("-f --file --exclude-from"),
+        pattern_values=_GREP_PATTERNS,
+        numeric=_GREP_NUMBERS,
+        globs=True,
+        pattern_first=True,
+    ),
+    "rg": _Spec(
+        flags=_set(
+            "-n -N -i -S -s -v -c -l -w -x -F -U -o -q -H -P --line-number --no-line-number "
+            "--ignore-case --smart-case --case-sensitive --invert-match --count "
+            "--files-with-matches --files-without-match --word-regexp --line-regexp "
+            "--fixed-strings --multiline --only-matching --quiet --with-filename --no-heading "
+            "--heading --vimgrep --json --pcre2"
+        ),
+        valued=_RG_PATTERNS | _RG_NUMBERS | _set("--max-depth -f --file"),
+        pattern_values=_RG_PATTERNS,
+        numeric=_RG_NUMBERS | _set("--max-depth"),
+        pattern_first=True,
+    ),
+    "pwd": _Spec(max_args=0),
+    "echo": _Spec(flags=_set("-n -e -E"), globs=True, path_args=False),
+    "stat": _Spec(
+        flags=_set("-t -f --terse --file-system"),
+        valued=_set("-c --format --printf"),
+        pattern_values=_set("-c --format --printf"),
+        globs=True,
+    ),
+    "du": _Spec(
+        flags=_set(
+            "-s -h -a -c -k -m -b -x --summarize --human-readable --all --total "
+            "--one-file-system --apparent-size"
+        ),
+        valued=_set("-d --max-depth --exclude -X --exclude-from -t --threshold"),
+        pattern_values=_set("--exclude"),
+        numeric=_set("-d --max-depth -t --threshold"),
+        globs=True,
+    ),
+    "which": _Spec(flags=_set("-a"), path_args=False, names_only=True),
+    "diff": _Spec(
+        flags=_set(
+            "-u -q -w -b -B -i -y -s -a -c --brief "
+            "--ignore-all-space --ignore-space-change --ignore-blank-lines --ignore-case "
+            "--side-by-side --report-identical-files --text"
+        ),
+        valued=_set("-U --unified -x --exclude -X --exclude-from --color"),
+        pattern_values=_set("-x --exclude --color"),
+        numeric=_set("-U --unified"),
+        max_args=2,
+    ),
+    "file": _Spec(flags=_set("-b -i -h -k --mime --mime-type --brief --no-dereference")),
+    "sort": _Spec(
+        flags=_set(
+            "-n -r -u -f -b -d -g -h -M -V -s -c -C -z --numeric-sort --reverse --unique "
+            "--ignore-case --ignore-leading-blanks --general-numeric-sort --human-numeric-sort "
+            "--month-sort --version-sort --stable --check"
+        ),
+        valued=_set("-k --key -t --field-separator"),
+        pattern_values=_set("-k --key -t --field-separator"),
+    ),
+    "uniq": _Spec(
+        flags=_set("-c -d -u -i --count --repeated --unique --ignore-case"),
+        valued=_set("-f -s -w --skip-fields --skip-chars --check-chars"),
+        numeric=_set("-f -s -w --skip-fields --skip-chars --check-chars"),
+        max_args=1,  # 第二個參數是寫出去的檔
+    ),
+    "cut": _Spec(
+        flags=_set("-s --only-delimited --complement"),
+        valued=_set("-d -f -c -b --delimiter --fields --characters --bytes --output-delimiter"),
+        pattern_values=_set(
+            "-d -f -c -b --delimiter --fields --characters --bytes --output-delimiter"
+        ),
+    ),
+    "tr": _Spec(
+        flags=_set("-d -s -c -C -t --delete --squeeze-repeats --complement --truncate-set1"),
+        max_args=2,
+        path_args=False,
+    ),
+    "cd": _Spec(max_args=1, min_args=1),
+}
+
+# find 的述詞：起點寫在前面，之後只收這些（-exec、-delete、-fprint*、-L 都不在裡面）
+_FIND_SWITCHES: Final = _set("-print -print0 -empty -not -o -a")
+_FIND_PATTERNS: Final = _set("-name -iname -path -ipath -regex -iregex -type")
+_FIND_NUMBERS: Final = _set("-maxdepth -mindepth -size -mtime")
+_FIND_PATHS: Final = _set("-newer")
+
+
+def is_readonly_command(command: str) -> bool:
+    """整條指令每一句都只看不改（見模組說明）；拆不了或有任何疑問都回 False."""
+    if dynamic_shell_kind(command) is not None or not _raw_ok(command):
+        return False
+    parsed = [(words, _statement_reads(words)) for words in shell_words(command) or []]
+    checked = [(words, paths) for words, paths in parsed if paths is not None]
+    return bool(parsed) and len(checked) == len(parsed) and not _touches_floor(checked)
+
+
+def _raw_ok(command: str) -> bool:
+    if not 1 <= len(command) <= MAX_READONLY_COMMAND_CHARS:
+        return False
+    if has_hidden_characters(command, allowed="\t", ignorable=True):
+        return False
+    if any(_looks_blank(ch) or ch in _RAW_REJECT for ch in command):
+        return False
+    return "&" not in command.replace("&&", "")
+
+
+def _looks_blank(ch: str) -> bool:
+    """一般空白以外、看起來像空白的字（不換行空白、全形空白、點字空白、表情選擇符）."""
+    return ch in _LOOKS_BLANK or (ch != " " and unicodedata.category(ch) == "Zs")
+
+
+def _statement_reads(words: list[ShellWord]) -> list[ShellWord] | None:
+    """這一句會碰的路徑；不是只看不改就回 None."""
+    program = words[0]
+    if program.globbed or program.bracket or program.text not in READONLY_PROGRAMS:
+        return None
+    reads = _Reads()
+    if program.text == "find":
+        return reads.paths if _find_ok(words[1:], reads) else None
+    return reads.paths if _args_ok(_SPECS[program.text], words[1:], reads) else None
+
+
+def _touches_floor(parsed: list[tuple[list[ShellWord], list[ShellWord]]]) -> bool:
+    """去引號、接上 ``cd`` 之後（bash 真的會看到的字）碰不碰底線 F1～F7，或展開後可能是金鑰檔.
+
+    ``cd`` 不一定成功，在管線裡也只影響那一段，所以每一種「哪幾個成功」都看；太多或太長就當作碰到。
+    F8 不看：每一句的程式都在名單裡，沒有 git。
+    """
+    moves = [paths[0].text for words, paths in parsed if words[0].text == "cd"]
+    joins = sum(1 + len(paths) for _words, paths in parsed)  # 接幾次：只擋把字數乘上去的寫法
+    if len(moves) > _MAX_CDS or sum(map(len, moves)) * joins > MAX_READONLY_COMMAND_CHARS:
+        return True
+    for chosen in (c for size in range(len(moves) + 1) for c in combinations(moves, size)):
+        base = "".join(f"{move}/" for move in chosen)
+        lines = [
+            " ".join([*(w.text for w in words), base, *(base + p.text for p in paths)])
+            for words, paths in parsed
+        ]
+        if classify_hard_floor("terminal_execute", "\n".join(lines)) not in {None, "F8"}:
+            return True
+        globs = (p for words, paths in parsed if words[0].text not in _NAMES_ONLY for p in paths)
+        if any(p.globbed and may_match_secret((base + p.text).split("/")) for p in globs):
+            return True
+    return False
+
+
+def _args_ok(spec: _Spec, words: list[ShellWord], reads: _Reads) -> bool:
+    positional: list[tuple[ShellWord, bool]] = []
+    pending: str | None = None  # 下一個字是這個旗標的值
+    dashdash = False
+    for word in words:
+        if word.bracket:
+            return False
+        if pending is not None:
+            if not _value_ok(spec, pending, word, reads):
+                return False
+            pending = None
+        elif dashdash or not word.text.startswith("-") or word.text == "-":
+            positional.append((word, dashdash))
+        elif word.text == "--":
+            dashdash = True
+        else:
+            flag = _flag_ok(spec, word, reads)
+            if flag is False:
+                return False
+            pending = flag if isinstance(flag, str) else None
+    return pending is None and _positional_ok(spec, positional, reads)
+
+
+def _flag_ok(spec: _Spec, word: ShellWord, reads: _Reads) -> bool | str:
+    """旗標收不收：False＝不收；True＝收了；字串＝收了、值在下一個字（字串是旗標名）."""
+    text = word.text
+    if word.globbed:
+        return False
+    if text.startswith("--"):
+        # 長旗標的值只收 --x=值：--color 這種可有可無的值，後面的字其實是檔案
+        name, equals, value = text.partition("=")
+        if not equals:
+            return name in spec.flags
+        return name in spec.valued and _value_ok(spec, name, _plain(value), reads)
+    if spec.legacy_count and text[1:].isdigit():
+        return True
+    for index, char in enumerate(text[1:], start=1):
+        flag = f"-{char}"
+        if flag in spec.flags:
+            continue
+        if flag not in spec.valued:
+            return False
+        rest = text[index + 1 :]
+        return _value_ok(spec, flag, _plain(rest), reads) if rest else flag
+    return True
+
+
+def _plain(text: str) -> ShellWord:
+    return ShellWord(text, globbed=False, bracket=False)
+
+
+def _value_ok(spec: _Spec, flag: str, word: ShellWord, reads: _Reads) -> bool:
+    if word.globbed or word.bracket:
+        return False
+    reads.explicit = reads.explicit or flag in _EXPLICIT_PATTERN_FLAGS
+    if flag in spec.numeric:
+        return _NUMBER_RE.fullmatch(word.text) is not None
+    if flag in _FILE_GLOB_FLAGS and ("[" in word.text or may_match_secret(word.text.split("/"))):
+        return False  # rg -g '*' 連隱藏檔也搜；[ ] 各家的寫法不同，不猜
+    return flag in spec.pattern_values or _path_ok(word, reads)
+
+
+def _positional_ok(spec: _Spec, positional: list[tuple[ShellWord, bool]], reads: _Reads) -> bool:
+    count = len(positional)
+    if count < spec.min_args or (spec.max_args is not None and count > spec.max_args):
+        return False
+    for index, (word, after_dashdash) in enumerate(positional):
+        if word.globbed and not (spec.globs and _glob_ok(word, after_dashdash=after_dashdash)):
+            return False
+        if spec.pattern_first and index == 0 and not reads.explicit:
+            if word.globbed:
+                return False
+            continue
+        if spec.names_only and ("/" in word.text or not word.text):
+            return False
+        if spec.legacy_count and word.text.startswith("+"):  # tail 的舊寫法 +1f：永遠不結束
+            return False
+        # echo 的字不是路徑，但沒加引號的萬用字元會把那裡的檔名列出來
+        if (spec.path_args or word.globbed) and not _path_ok(word, reads):
+            return False
+    return True
+
+
+def _glob_ok(word: ShellWord, *, after_dashdash: bool) -> bool:
+    """展開後不能以 - 開頭；以 . 開頭又帶萬用字元的一段不收（``.*`` 可能展開成 ``..``）."""
+    if not after_dashdash and word.text[:1] in {"-", "*", "?"}:
+        return False
+    return not any(
+        part.startswith(".") and ("*" in part or "?" in part) for part in word.text.split("/")
+    )
+
+
+def _path_ok(word: ShellWord, reads: _Reads) -> bool:
+    """專案裡的相對路徑：不以 / 或 - 開頭、沒有 .. 這一段、沒有磁碟代號、不是空字串；合格就記下."""
+    token = word.text
+    reads.paths.append(word)
+    if not token or token.startswith(("/", "-")) or _DRIVE_RE.match(token):
+        return False
+    return ".." not in token.split("/")
+
+
+def _find_ok(words: list[ShellWord], reads: _Reads) -> bool:
+    """find：起點（相對路徑）寫在述詞之前，之後只收名單上的述詞與它們的值."""
+    index = 0
+    while index < len(words) and not words[index].text.startswith("-"):
+        start = words[index]
+        if start.globbed or start.bracket or not _path_ok(start, reads):
+            return False
+        index += 1
+    while index < len(words):
+        name = words[index].text
+        if name in _FIND_SWITCHES:
+            index += 1
+            continue
+        if index + 1 >= len(words):
+            return False
+        value = words[index + 1]
+        if value.globbed or value.bracket or not _find_value_ok(name, value, reads):
+            return False
+        index += 2
+    return True
+
+
+def _find_value_ok(name: str, value: ShellWord, reads: _Reads) -> bool:
+    if name in _FIND_PATTERNS:
+        return True
+    if name in _FIND_NUMBERS:
+        return _NUMBER_RE.fullmatch(value.text) is not None
+    return name in _FIND_PATHS and _path_ok(value, reads)

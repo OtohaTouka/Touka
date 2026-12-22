@@ -1690,6 +1690,10 @@
           "no_approval_channel": "沒有人能核准",
           "legacy_unisolated": "沒有隔離，舊通道不能問"
         },
+        "auto_allows_by_code": "不用問就跑",
+        "auto_allow": {
+          "readonly_command": "只看不改的指令（沒問審查員）"
+        },
         "grants_by_code": "授權清單的變動",
         "grant": {
           "grant_created": "記下一筆",

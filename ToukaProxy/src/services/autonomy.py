@@ -499,6 +499,21 @@ class AutonomyService:
         return attempt, max_attempts
 
 
+    def readonly_commands_enabled(self) -> bool:
+        """只看不改的指令免審、YOLO 串接照跑（ADR-0371）開著沒.
+
+        讀不到或值不對一律當作關（ADR-0272「讀不到不放寬」）。
+
+        直接看原始值：沒寫這個鍵用預設（開），寫了就一定要是 true 或 false。
+        """
+        if self._config_health.degraded:
+            return False
+        relaxations = self.config.get("relaxations", {})
+        if not isinstance(relaxations, dict):
+            return False
+        value = relaxations.get("readonly_commands", True)
+        return value is True
+
     def update_config(self, new_config: dict[str, Any]) -> bool:
         """動態更新自主權配置並持久化.
 

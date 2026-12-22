@@ -1698,6 +1698,10 @@
           "no_approval_channel": "No one could approve",
           "legacy_unisolated": "No isolation, old channel cannot ask"
         },
+        "auto_allows_by_code": "Ran without asking",
+        "auto_allow": {
+          "readonly_command": "Read-only commands (no reviewer)"
+        },
         "grants_by_code": "Changes to permissions",
         "grant": {
           "grant_created": "Noted",

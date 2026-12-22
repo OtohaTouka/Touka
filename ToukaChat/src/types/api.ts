@@ -9704,6 +9704,8 @@ export interface components {
             grants_by_code: components["schemas"]["GrantCodeCount"][];
             /** Blocks By Code */
             blocks_by_code: components["schemas"]["BlockCodeCount"][];
+            /** Auto Allows By Code */
+            auto_allows_by_code: components["schemas"]["AutoAllowCodeCount"][];
             /** Per Day */
             per_day: components["schemas"]["DayCount"][];
             /** Skipped Rows */
@@ -9729,6 +9731,19 @@ export interface components {
              * @description delivered=已交付；unknown_token=token 不存在/已逾時
              */
             status: string;
+        };
+        /**
+         * AutoAllowCodeCount
+         * @description 沒問審查員就放行的次數（ADR-0371：Auto 下只看不改的指令）。
+         */
+        AutoAllowCodeCount: {
+            /** Count */
+            count: number;
+            /**
+             * Code
+             * @constant
+             */
+            code: "readonly_command";
         };
         /**
          * AutoReviewConfig
@@ -9797,6 +9812,7 @@ export interface components {
             cap?: components["schemas"]["CapConfig"];
             sandbox_limits?: components["schemas"]["SandboxLimits"];
             auto_review?: components["schemas"]["AutoReviewConfig"];
+            relaxations?: components["schemas"]["RelaxationsConfig"];
         };
         /**
          * AvatarImageInfo
@@ -13576,6 +13592,21 @@ export interface components {
         RecoveryCodesResult: {
             /** Recovery Codes */
             recovery_codes: string[];
+        };
+        /**
+         * RelaxationsConfig
+         * @description C 段放寬的開關（ADR-0371）：關掉就回到放寬前的行為；只有人類 admin 能改。
+         *
+         *     readonly_commands：執行器裡、可放寬的一輪，只看不改的指令在 Auto 不送審、
+         *     YOLO 的串接照跑（C1、C5）。寫了但不是 true 一律當作關，不擋啟動也不擋設定頁；讀設定降級時也
+         *     當作關（``autonomy_service.readonly_commands_enabled``）。
+         */
+        RelaxationsConfig: {
+            /**
+             * Readonly Commands
+             * @default true
+             */
+            readonly_commands: boolean;
         };
         /**
          * ResetRetained

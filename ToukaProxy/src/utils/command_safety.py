@@ -10,6 +10,10 @@ from typing import Final, Literal
 # Matches: ; | ` \n \r && || $(...) <(...) >(...)
 CHAIN_METACHAR_RE = re.compile(r"[;|`\n\r]|&&|\|\||[$][(]|[<>][(]")
 
+# C5 放寬時（ADR-0371：執行器裡、可放寬的一輪）仍要升級的：嵌入與歸位字元
+# （bash 不拿 \r 分句，只會混淆畫面）
+RELAXED_ESCALATION_RE = re.compile(r"`|[$][(]|[<>][(]|\r")
+
 # 指令政策的合法執行結果；其餘（DENY、未知值）一律視為拒絕（fail-closed）。
 RUNNABLE_STRATEGIES = frozenset({"ALLOW", "CONFIRM"})
 _WINDOWS_SHELLS = frozenset({"powershell", "wsl"})  # Windows 上 execute_command 的 env
@@ -61,6 +65,14 @@ def has_chaining_metacharacters(command: str) -> bool:
     that the policy would auto-approve is a prompt-injection red flag.
     """
     return bool(CHAIN_METACHAR_RE.search(command))
+
+
+def has_embedded_commands(command: str) -> bool:
+    """C5 放寬時仍要升級的寫法：``$(…)``、反引號、``<(``、``>(``、歸位字元.
+
+    串接（``; | && ||``、換行）不算。
+    """
+    return bool(RELAXED_ESCALATION_RE.search(command))
 
 
 def dynamic_shell_kind(command: str) -> DynamicShellKind | None:

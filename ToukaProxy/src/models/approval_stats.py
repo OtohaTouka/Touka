@@ -9,6 +9,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 from src.utils.review_codes import (
+    AutoAllowCode,
     BlockCode,
     CardOutcome,
     CardReason,
@@ -78,6 +79,12 @@ class BlockCodeCount(_Count):
     code: BlockCode
 
 
+class AutoAllowCodeCount(_Count):
+    """沒問審查員就放行的次數（ADR-0371：Auto 下只看不改的指令）。"""
+
+    code: AutoAllowCode
+
+
 class ToolCount(_Count):
     """某個工具跳卡的次數（工具名已過固定樣式）。"""
 
@@ -112,6 +119,7 @@ class ApprovalStatsResponse(BaseModel):
     reviews_by_verdict: list[ReviewVerdictCount]
     grants_by_code: list[GrantCodeCount]
     blocks_by_code: list[BlockCodeCount]
+    auto_allows_by_code: list[AutoAllowCodeCount]
     per_day: list[DayCount]
     skipped_rows: int = Field(ge=0)
     not_counted: list[NotCountedSurface]

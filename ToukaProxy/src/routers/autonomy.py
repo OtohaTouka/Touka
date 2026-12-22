@@ -9,7 +9,8 @@ from fastapi import APIRouter, Depends
 
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.autonomy import (
-    AutonomyConfigModel,  # noqa: TC001
+    AutonomyConfigModel,
+    RelaxationsConfig,
     ReviewerModelOption,
     ReviewerModelsResponse,
 )
@@ -30,6 +31,18 @@ _require_autonomy_role = require_privileged
 _require_reviewer_admin = require_admin_human
 
 
+def _current_config() -> AutonomyConfigModel:
+    """現在生效的設定；放寬的開關給真正生效的值（ADR-0371）。
+
+    設定檔讀不到時開關當作關，不能用模型的預設值（開）：不然一般 Owner 存別的設定，就會把管理員
+    關掉的開關寫成開。
+    """
+    enabled = autonomy_service.readonly_commands_enabled()
+    return AutonomyConfigModel.model_validate(autonomy_service.config).model_copy(
+        update={"relaxations": RelaxationsConfig(readonly_commands=enabled)}
+    )
+
+
 @router.get("", response_model=AutonomyConfigModel)
 async def get_autonomy_config(
     _identity: AgentIdentity = Depends(_require_autonomy_role),  # noqa: B008
@@ -39,7 +52,7 @@ async def get_autonomy_config(
     Returns:
         AutonomyConfigModel: 目前生效的自主權配置。
     """
-    return AutonomyConfigModel.model_validate(autonomy_service.config)
+    return _current_config()
 
 
 def _has_provider_key(owned_by: str) -> bool:
@@ -88,8 +101,12 @@ async def update_autonomy_config(
         dict[str, str]: 成功狀態訊息。
     """
     # Pydantic 會自動驗證 new_config；auto_review 有變更時另外驗（前端整份送回原值不算變更）
-    current = AutonomyConfigModel.model_validate(autonomy_service.config).auto_review
-    if new_config.auto_review != current:
+    stored = _current_config()
+    current = stored.auto_review
+    if "relaxations" not in new_config.model_fields_set:
+        # 沒帶就沿用現值（ADR-0371）：舊客戶端不能靠預設值把關掉的放寬重新打開
+        new_config = new_config.model_copy(update={"relaxations": stored.relaxations})
+    if new_config.auto_review != current or new_config.relaxations != stored.relaxations:
         _require_reviewer_admin(_identity)
         model = new_config.auto_review.model
         if model != current.model and model not in {"", *(o.id for o in _reviewer_options())}:

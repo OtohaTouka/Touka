@@ -18,7 +18,7 @@ import ast
 import asyncio
 import inspect
 import json
-from dataclasses import FrozenInstanceError, dataclass
+from dataclasses import FrozenInstanceError, dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -522,6 +522,7 @@ async def test_c9_fallback_brain_shares_context_and_list(monkeypatch):
 class _Decision:
     effect: str
     reason: str = "test"
+    metadata: dict = field(default_factory=dict)  # 和 PolicyDecision 同形（執行器會讀）
 
 
 @pytest.fixture

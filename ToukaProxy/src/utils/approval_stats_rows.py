@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
 from src.utils.review_codes import (
+    AUTO_ALLOW_CODES,
     BLOCK_CODES,
     CARD_OUTCOMES,
     CARD_REASONS,
@@ -31,6 +32,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
 
     from src.utils.review_codes import (
+        AutoAllowCode,
         BlockCode,
         CardOutcome,
         CardReason,
@@ -136,6 +138,19 @@ def block_row(minute_epoch: int, tool: object, code: BlockCode) -> list[str]:
     return [str(minute_epoch), "block", stats_tool_name(tool), "", "", "", "", "", code, ""]
 
 
+def auto_allow_row(minute_epoch: int, tool: object, code: AutoAllowCode) -> list[str]:
+    """沒問審查員就放行的一次（ADR-0371）：碼放在結局那一欄，不算卡."""
+    return [str(minute_epoch), "auto_allow", stats_tool_name(tool), "", "", "", "", "", code, ""]
+
+
+# 只有工具名和結局那一欄的列：種類 → 結局可以是哪些碼
+_OUTCOME_ONLY_KINDS: Final[dict[str, tuple[str, ...]]] = {
+    "grant": GRANT_CODES,
+    "block": BLOCK_CODES,
+    "auto_allow": AUTO_ALLOW_CODES,
+}
+
+
 def _complete_lines(data: bytes, *, from_start: bool) -> list[bytes]:
     lines = data.split(b"\n")
     lines.pop()  # 最後一段沒有換行：可能寫到一半（空字串時也是這一段）
@@ -191,7 +206,7 @@ def _card_fields(fields: Sequence[str]) -> tuple[str | None, str, str, str, str]
 
 
 def _outcome_only(fields: Sequence[str], codes: tuple[str, ...]) -> bool:
-    """grant、block 這兩種列只有工具名和結局那一欄的碼."""
+    """grant、block、auto_allow 這幾種列只有工具名和結局那一欄的碼."""
     return fields[8] in codes and not any(fields[3:8]) and not fields[9]
 
 
@@ -216,9 +231,8 @@ def _parse_fields(fields: Sequence[str], now: float) -> StatsRow | None:
             return None
         code_or_none, reason, surface, outcome, detail = card
         return StatsRow(epoch, kind, tool, code_or_none, None, "", reason, surface, outcome, detail)
-    if kind == "grant" and _outcome_only(fields, GRANT_CODES):
-        return StatsRow(epoch, kind, tool, None, None, "", "", "", fields[8])
-    if kind == "block" and _outcome_only(fields, BLOCK_CODES):
+    codes = _OUTCOME_ONLY_KINDS.get(kind)
+    if codes is not None and _outcome_only(fields, codes):
         return StatsRow(epoch, kind, tool, None, None, "", "", "", fields[8])
     return None
 
@@ -268,6 +282,7 @@ def summarize(
     reviews = [row for row in recent if row.kind == "review"]
     grants = [row for row in recent if row.kind == "grant"]
     blocks = [row for row in recent if row.kind == "block"]
+    auto_allows = [row for row in recent if row.kind == "auto_allow"]
     tools = Counter(row.tool for row in cards).most_common(MAX_TOP_TOOLS)
     per_day = Counter(_day(row.minute_epoch) for row in cards)
     return {
@@ -294,6 +309,7 @@ def summarize(
         ),
         "grants_by_code": _counts((row.outcome for row in grants), GRANT_CODES),
         "blocks_by_code": _counts((row.outcome for row in blocks), BLOCK_CODES),
+        "auto_allows_by_code": _counts((row.outcome for row in auto_allows), AUTO_ALLOW_CODES),
         "per_day": [{"date": day, "count": per_day[day]} for day in sorted(per_day)],
         "skipped_rows": skipped_rows,
     }

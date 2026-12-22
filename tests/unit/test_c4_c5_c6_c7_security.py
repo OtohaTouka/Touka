@@ -24,9 +24,9 @@ from src.services.sns_gateway import SNSGatewayService
 from src.tools.builtin import evolution
 from src.tools.terminal import (
     _classify_command_strategy,
-    _has_chaining_metacharacters,
     execute_command,
 )
+from src.utils.command_safety import has_chaining_metacharacters
 
 from tests.support.zone_roots import point_zone_roots
 
@@ -86,7 +86,7 @@ def test_is_relative_to_rejects_parent_escape():
 ])
 def test_has_chaining_metacharacters(cmd: str, expected: bool):
     """Shell metacharacter detection must correctly classify commands."""
-    assert _has_chaining_metacharacters(cmd) == expected, (
+    assert has_chaining_metacharacters(cmd) == expected, (
         f"Command {cmd!r}: expected {expected}, got {not expected}"
     )
 
@@ -330,7 +330,7 @@ async def test_execute_command_wires_kwargs_auth_level_into_strategy(monkeypatch
     """
     captured: list[str] = []
 
-    def _spy(command, identity, auth_level, isolation=None):
+    def _spy(command, identity, auth_level, isolation=None, relaxation=None):
         captured.append(auth_level)
         return "BLOCK"  # 早退：回 permission_denied、不觸子程序
 

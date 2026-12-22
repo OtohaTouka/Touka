@@ -2,6 +2,7 @@
 
 - 狀態：✅ 已實作（PR 5：底線 F8、停寫交班檔、本 ADR 建檔；PR 1a：讀 git 的底層；PR 1b：狀態、diff、log、快照；PR 4a：寫入工具 `git_write`；PR 2：畫面（頂列分支、側欄 git 區塊、diff 對話框）；PR 4b：靈魂看 git 的工具 `git`；PR 3：回合卡片）
 - 被修訂（amended by [ADR-0318](0318-stop-timeout-failure-made-clear.md)，2026-12-16）：按停止不再從中間殺 git，停在下一步之前並還原暫存區。
+- 補註（2026-12-22，[ADR-0371](0371-readonly-commands-and-yolo-chaining.md)）：YOLO 的串接在執行器裡照跑之後，指令字是變數的串接（`G=git; $G push`）照舊升級成要人核准；底線 F8 不變（見文末）。
 - 修訂（2026-12-06，總覽板第 172 項甲）：綁專案、可寫的子代理一律等它做完，它改的檔才在派它的那一回合的卡片上（見文末「修訂（2026-12-06，第 172 項甲）」）。
 - 日期：2026-12-01
 - 決策者：維護者（總覽板第 137 項「全部照建議」：git-integration 一頁計畫第 3 版；第 1 題甲〔終端裡只有「看」與「整理暫存區」的 git 指令照原規則〕、第 2 題甲〔不再寫 `.touka_handover.md`〕、第 3 題甲〔附錄 B 實跑這次不跑〕、第 4 題乙）
@@ -351,3 +352,7 @@
 ## 2026-12-22 修訂（[ADR-0366](0366-presence-lapse.md)）
 
 - git 寫入的在場改看 `attended_now`：降級後照沒人在場的層級。
+
+## 2026-12-22 補註（[ADR-0371](0371-readonly-commands-and-yolo-chaining.md)）
+
+- F8 的規則不變，照舊不追變數。以前 `G=git; $G push` 在 YOLO 是被 C5（串接字元）擋下；執行器裡的串接照跑之後，改由 `classify_command` 把「有一句的指令字是變數」與拆不了的串接照舊升級（`hard_floor.hides_command_word`）。別名、函式、編碼、先寫腳本再執行照舊追不到，其中有串接字元的以前會被 C5 擋下、現在會跑。

@@ -415,6 +415,7 @@
 | 讀專案裡的圖片（ADR-0351）：收哪幾種（副檔名與檔頭同一種）、單張上限、被拒的原因代碼 | `src/services/project_images.py`（`MAX_PROJECT_IMAGE_BYTES`、`image_kind`、`read_project_image`、`ProjectImageError`）；檔頭判斷沿用 `services/avatar_service.detect_image`，看不到的檔沿用 `services/git_read.hidden_file` | 形象來源（`services/avatar_source.py`）；之後生圖的參考圖與看圖 |
 | 形象來源（ADR-0351）：資料夾與入口名稱、入口與張數與合計上限、資料夾第一層項數、略過與讀不了的原因代碼、版本長度；每人同時數 | `src/services/avatar_source.py`（`AVATAR_DIR`、`AVATAR_ENTRY`、`MAX_AVATAR_ENTRY_BYTES`、`MAX_AVATAR_IMAGES`、`MAX_AVATAR_TOTAL_BYTES`、`MAX_AVATAR_DIR_ENTRIES`、`HASH_CACHE_SIZE`、`VERSION_CHARS`）；`src/routers/avatar.py`（`MAX_IMAGE_READS`）；表 `avatar_sources` 的讀寫 `src/utils/avatar_sources_db.py`，建表、失效、家紀錄與刪專案在 `src/utils/async_db.py` | `routers/avatar.py`；前端形象（PR 4） |
 | 硬地板類別（F1–F8）與「只有人能核准」的類別（程式常數，設定檔關不掉） | `src/utils/hard_floor.py`（`classify_hard_floor`、`HUMAN_ONLY_CATEGORIES`） | `AuthPoliciesConfig.evaluate` 最前面（Gate 2、`classify_command`、MCP MRTR、工具廣告都經過它） |
+| 照 shell 規則拆句、去掉引號（底線與只看不改共用；ADR-0371） | `src/utils/shell_parse.py`（`shell_statements`、`shell_words`、`substitutions`） | `hard_floor`（F8 與 find）、`readonly_command` |
 | `HUMAN_ONLY` 無人在場的錯誤 | `approval_flow.human_only_unavailable_error` | `ToolExecutor` |
 | 三種模式名稱與舊值讀取對照 | `src/utils/auth_mode.py`（`AuthMode`、`AUTH_MODE_READ_MAP`、`normalize_auth_mode`） | 儲存層讀取、ToolLayer、`ui_sessions`、`debug`、`heartbeat`、MCP MRTR；前端型別來自 openapi |
 | 無痕一律 Manual | `auth_mode.enforce_incognito_manual` | ToolLayer（所有模式來源之後最後套一次）、`subagent_tools._run_subagent`（子代理執行 ctx） |
@@ -422,6 +423,9 @@
 | 子代理寫不到的檔案範圍（個人空間、舊對話庫，只擋寫；ADR-0309 再修訂） | `presence.SUBAGENT_UNWRITABLE_VAULTS`、`presence.is_subagent_run`、`presence.subagent_cannot_write` | ToolLayer 改列 `file_verbs.file_verb_schema` 投影的版本（寫入動詞只剩 project）；`file_verbs._scope_error`（寫入動詞）與 Proxy `vault_tools` 橋（讀以外的動作）拒絕，句子在 `vault_tools.subagent_scope_error` |
 | 誰能把對話存成 Auto／YOLO | `auth_mode.authorize_auth_mode`，只由 `ui_sessions._authorized_changes`（對話存檔）呼叫 | 對話存檔；MonitorLayer 不再判斷 |
 | 三模式決策表（含 Auto 的 `REVIEW` 與動態 shell `HUMAN_ONLY`） | `AuthPoliciesConfig._evaluate_rules`（`models/safety.py`）；動態 shell 偵測與分類 `command_safety.dynamic_shell_kind`（ADR-0355 決定 9） | Gate 1、Gate 2、`classify_command`、MCP MRTR |
+| C 段放寬的共同條件（執行器裡、可放寬的一輪、Auto／YOLO、不是子代理、開關開著；ADR-0371） | `models/safety.attended_executor_relaxation`；這一輪可不可以放寬 `presence.relaxable_turn`（政策 environment 鍵 `RELAXABLE_TURN`）；呼叫端能帶的鍵 `permission_service.RELAXATION_KEYS` | Gate 2（`tool_executor`）、`classify_command`（終端只傳這一輪與開關兩個鍵） |
+| 只看不改的指令（程式名單、逐指令的參數名單、長度上限；ADR-0371） | `src/utils/readonly_command.py`（`is_readonly_command`、`READONLY_PROGRAMS`、`MAX_READONLY_COMMAND_CHARS`、`READONLY_COMMAND_REASON`） | `models/safety._readonly_command`（Auto 不送審）；統計碼 `review_codes.AUTO_ALLOW_CODES` |
+| C 段放寬的開關（`relaxations.readonly_commands`；只有人類 admin 能改、沒帶就沿用；ADR-0371） | `models/autonomy.RelaxationsConfig`；讀值 `autonomy_service.readonly_commands_enabled`（降級或不是 `true` 一律關；`routers/autonomy` 的 GET 與現值也用它） | `tool_executor`、`tools/terminal`、ToolLayer 的 `<approval_context>`；`routers/autonomy` 改值 |
 | 有沒有人在場 | `src/utils/presence.py`（`is_human_present`，只看伺服器設的 `heartbeat_run`／`subagent_run`／`dispatch_run`） | ToolExecutor、ToolLayer、MCP 互動出口 |
 | 使用者原意（審查員的資料） | `src/utils/user_intent.py`（`UserIntent`） | MonitorLayer、心跳、UI 重跑、子代理 → 審查員 |
 | 使用者原意（新標準，範圍較大；ADR-0356） | `src/utils/user_intent.py` `chat_intent_attended`（`AttendedIntent`、`ATTENDED_MAX_MESSAGES`、`ATTENDED_TOTAL_CHARS`）；存下的一則話寫成什麼字 `said_in`（只看 `role` 與 `content`）；只在 `sent_messages_db.record_turn` 算，放在 `SentState.intent`，不看請求帶來的訊息（ADR-0357） | `admit_ui_stream` → dispatcher → `attended_review` |
@@ -534,8 +538,8 @@
 
 | 責任 | 唯一來源 | 使用者 |
 |---|---|---|
-| 指令 → ALLOW／CONFIRM／REVIEW／HUMAN_ONLY／DENY（含 C5 串接字元升級；2c 起含底線與 Auto 審查員，ADR-0246） | `PermissionService.classify_command` | `execute_command`、互審 `policy_command_gate` |
-| 串接字元偵測（純函式） | `src/utils/command_safety.py` | 同上 |
+| 指令 → ALLOW／CONFIRM／REVIEW／HUMAN_ONLY／DENY（含 C5 串接字元升級；2c 起含底線與 Auto 審查員，ADR-0246；執行器裡、可放寬的一輪只升級嵌入，ADR-0371） | `PermissionService.classify_command`（`relaxation` 只有終端傳） | `execute_command`、互審 `policy_command_gate`（不傳 `relaxation`，照舊） |
+| 串接字元偵測、放寬時仍要升級的嵌入（純函式） | `src/utils/command_safety.py`（`has_chaining_metacharacters`、`has_embedded_commands`）；指令字是變數或拆不了 `hard_floor.hides_command_word`，黑名單逐句比 `hard_floor.chained_statements` | 同上 |
 | 子程序淨化環境（呼叫端 env 亦過同一道過濾） | `EvolutionPathGuard.get_clean_env`／`strip_sensitive_env` | terminal、互審蒐證、演化沙箱 |
 | 子程序啟動與新行程群組 | `execution_broker.spawn_exec`／`run_sync`（ADR-0239） | 全部子程序（例外見 `tests/lint/test_security_kernel_ratchet.py`） |
 | 連坐殺行程樹 | `process_registry.terminate_process_tree` | terminal、互審蒐證、dispatch supervisor |

@@ -40,6 +40,7 @@ from memory_server.utils.zone_paths import Anchor, ZonePath
 from src.config import is_container_runtime
 from src.core.retry import with_retry
 from src.models.identity import AgentIdentity
+from src.models.safety import AuthPoliciesConfig
 from src.protocols import manager as mcp_manager
 from src.protocols.mcp import client as mcp_client
 from src.protocols.mcp import isolated_stdio as mcp_stdio
@@ -47,6 +48,7 @@ from src.protocols.mcp import owner as mcp_owner
 from src.protocols.registry import ProtocolRegistry, ProtocolServerConfig
 from src.sandbox_kernel import launcher, owner_repair, relay
 from src.sandbox_kernel.spec import NET_SYSCTL_CODES, SelfTestResult
+from src.services.autonomy import autonomy_service
 from src.services.evolution_security import EvolutionPathGuard
 from src.services.execution_broker import run_sync, spawn_exec
 from src.services.isolation import agent_command, evolution_command, home_wipe
@@ -76,6 +78,7 @@ from src.services.isolation.repair import PermissionRepairService
 from src.services.isolation.runners import ExecRequest, ProfileSource, RunnerBroker
 from src.services.isolation.status import LAUNCHER_NAME, IsolationMonitor
 from src.services.mcp_isolation_store import RecordView, bound_of
+from src.services.permission_service import permission_service
 from src.services.resource_manager import resource_manager
 from src.services.review import evidence
 from src.tools import terminal
@@ -83,12 +86,14 @@ from src.tools.builtin import evolution
 from src.utils import touka_dirs
 from src.utils.mcp_origin import OriginRecord, RawMcpEntry, classify
 from src.utils.permission_repair import set_permission_repair
+from src.utils.presence import TURN_PRESENCE, TURN_STREAM_ID
 from src.utils.time_utils import get_monotonic_ms
 from src.utils.touka_dirs import scan_below
 
 from tests.helpers import mcp_asgi_peers
 from tests.helpers.evolution_stdio_peer import EVOLUTION_PROBE_SOURCE, build_skill_venv
 from tests.support.isolation import match_state_root
+from tests.support.presence import fresh
 from tests.support.zone_records import expect_zone_refusal, raises_zone
 from tests.support.zone_roots import point_zone_roots
 
@@ -3020,6 +3025,71 @@ async def test_executor_timeout_kills_the_remote_command(tmp_path, monkeypatch, 
     assert exit_code == -1 and "timed out after 3 seconds" in output
     child = int((wiring.drive / "child.pid").read_text(encoding="utf-8"))
     assert await _gone(child, 10)
+
+
+# ── 只看不改的指令免審、YOLO 串接照跑（ADR-0371）：真的執行器 ──────────────────────────
+
+
+_PROXY_CONFIG = Path(__file__).resolve().parents[2] / "ToukaProxy" / "config"
+
+
+def _readonly_wiring(monkeypatch, wiring, touka_landlock_requirement: bool) -> None:
+    """執行器層級要真的是 executor（網路設定不安全時是 none，放寬本來就不套用）；政策用範本."""
+    _require(
+        wiring.snap.level == "executor", f"網路設定不安全（{wiring.snap.reason}）",
+        touka_landlock_requirement, tag="net",
+    )
+    policy = AuthPoliciesConfig.model_validate(
+        json.loads((_PROXY_CONFIG / "auth_policies.json.example").read_text(encoding="utf-8"))
+    )
+    monkeypatch.setattr(permission_service, "evaluate_policy", policy.evaluate)
+    monkeypatch.setattr(autonomy_service, "config", {"relaxations": {"readonly_commands": True}})
+    monkeypatch.setattr(terminal, "take_grant", lambda *_a, **_k: wiring.grant)
+
+
+def _attended_turn(**extra) -> dict:
+    return {
+        "resumable_stream": True, TURN_STREAM_ID: "st-c1", "human_principal_id": "owner-c1",
+        "incognito": False, TURN_PRESENCE: fresh(), **extra,
+    }
+
+
+async def _run_in_executor(command: str, mode: str, ctx: dict) -> str:
+    return await terminal.execute_command(
+        command, ALICE, env="wsl", auth_level=mode, session_id=None, _call_id="c-c1", _ctx=ctx
+    )
+
+
+async def test_readonly_command_runs_in_the_executor_without_review(
+    tmp_path, monkeypatch, executor, touka_landlock_requirement
+):
+    wiring = await _executor_wiring(monkeypatch, executor, tmp_path)
+    _readonly_wiring(monkeypatch, wiring, touka_landlock_requirement)
+    (wiring.drive / "a.txt").write_text("hello\n", encoding="utf-8")
+    result = await _run_in_executor("ls && cat a.txt", "Auto", _attended_turn())
+    assert "[EXIT_CODE: 0]" in result and "hello" in result
+
+
+async def test_yolo_chained_command_runs_in_the_executor(
+    tmp_path, monkeypatch, executor, touka_landlock_requirement
+):
+    wiring = await _executor_wiring(monkeypatch, executor, tmp_path)
+    _readonly_wiring(monkeypatch, wiring, touka_landlock_requirement)
+    (wiring.drive / "sub").mkdir()
+    (wiring.drive / "sub" / "a.txt").write_text("chained\n", encoding="utf-8")
+    result = await _run_in_executor("cd sub && ls && cat a.txt", "YOLO", _attended_turn())
+    assert "[EXIT_CODE: 0]" in result and "chained" in result
+
+
+async def test_readonly_command_after_the_hour_is_refused_in_the_executor(
+    tmp_path, monkeypatch, executor, touka_landlock_requirement
+):
+    wiring = await _executor_wiring(monkeypatch, executor, tmp_path)
+    _readonly_wiring(monkeypatch, wiring, touka_landlock_requirement)
+    lapsed = _attended_turn(**{TURN_PRESENCE: fresh(idle=3600)})
+    result = await _run_in_executor("ls", "Auto", lapsed)
+    assert "[EXIT_CODE" not in result
+    assert json.loads(result)["reason"] == "presence_lapsed"
 
 
 async def test_soul_delete_wipe_empties_its_executor_home(tmp_path, monkeypatch, executor):

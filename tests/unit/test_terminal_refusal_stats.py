@@ -92,7 +92,7 @@ async def test_refusals_are_counted_and_not_broadcast(
 
 async def test_yolo_chained_refusal_says_why(spy: _StatsSpy) -> None:
     payload = await _run(_CHAINED, "YOLO", _PRESENT)
-    assert "in YOLO mode a command that chains or substitutes commands" in payload["message"]
+    assert "in YOLO mode it needs a human approval because it chains" in payload["message"]
 
 
 async def test_yolo_confirm_without_chaining_is_not_called_chained(

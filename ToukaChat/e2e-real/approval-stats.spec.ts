@@ -119,3 +119,20 @@ test("只有人能核准的卡：統計頁看得到原因", async ({ page }, inf
   await expect(panel.getByTestId("approval-stats-human-only-detail")).toBeVisible();
   await shot(page, info, "human-only-reasons", panel);
 });
+
+// ADR-0371：只看不改的指令沒問審查員就跑，統計頁另外算。沙盒沒有執行器，走不到真的免審，
+// 後端啟動時先記了一列（tests/e2e/serve_real_backend.py）；統計檔在各規格之間共用，只比「至少 1」。
+test("只看不改的指令免審：統計頁看得到次數", async ({ page }, info) => {
+  const adminToken = await adminLogin();
+  await expect
+    .poll(async () => countOf((await approvalStats(adminToken)).auto_allows_by_code, "readonly_command"))
+    .toBeGreaterThanOrEqual(1);
+  await loginInBrowser(page);
+  await openChat(page);
+  await openSystemPanel(page);
+  await page.getByRole("button", { name: /核准卡統計/ }).click();
+  const panel = page.getByTestId("approval-stats");
+  await expect(panel.getByTestId("approval-stats-auto-allows")).toContainText("不用問就跑");
+  await expect(panel.getByTestId("approval-stats-auto-allows")).toContainText("只看不改的指令（沒問審查員）");
+  await shot(page, info, "auto-allows", panel);
+});

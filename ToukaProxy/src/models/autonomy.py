@@ -1,5 +1,7 @@
 """自主行為配置模型 (Autonomy Models)."""
 
+from typing import Any
+
 from pydantic import BaseModel, Field, field_validator
 
 from .permissions import BasePolicyModel
@@ -63,6 +65,20 @@ class AutoReviewConfig(BaseModel):
     def _strip_model(cls, value: str) -> str:
         return value.strip()
 
+class RelaxationsConfig(BaseModel):
+    """C 段放寬的開關（ADR-0371）：關掉就回到放寬前的行為；只有人類 admin 能改。
+
+    readonly_commands：執行器裡、可放寬的一輪，只看不改的指令在 Auto 不送審、
+    YOLO 的串接照跑（C1、C5）。寫了但不是 true 一律當作關，不擋啟動也不擋設定頁；讀設定降級時也
+    當作關（``autonomy_service.readonly_commands_enabled``）。
+    """
+    readonly_commands: bool = True
+
+    @field_validator("readonly_commands", mode="before")
+    @classmethod
+    def _only_true_is_on(cls, value: Any) -> bool:
+        return value is True
+
 class ReviewerModelOption(BaseModel):
     """審查員選單的一個選項（ADR-0246）。"""
     id: str
@@ -82,3 +98,10 @@ class AutonomyConfigModel(BasePolicyModel):
     cap: CapConfig = Field(default_factory=CapConfig)
     sandbox_limits: SandboxLimits = Field(default_factory=SandboxLimits)
     auto_review: AutoReviewConfig = Field(default_factory=AutoReviewConfig)
+    relaxations: RelaxationsConfig = Field(default_factory=RelaxationsConfig)
+
+    @field_validator("relaxations", mode="before")
+    @classmethod
+    def _unreadable_relaxations_are_off(cls, value: Any) -> Any:
+        readable = isinstance(value, dict | RelaxationsConfig)
+        return value if readable else {"readonly_commands": False}

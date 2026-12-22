@@ -19,6 +19,7 @@ from src.services.audit_service import audit_service
 from src.services.resource_manager import resource_manager
 from src.utils.approval_stats_rows import (
     HEADERS,
+    auto_allow_row,
     block_row,
     card_row,
     grant_row,
@@ -37,6 +38,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from src.utils.review_codes import (
+        AutoAllowCode,
         BlockCode,
         CardOutcome,
         CardReason,
@@ -144,6 +146,16 @@ class ApprovalStatsService:
             self._executor.submit(self._append, row)
         except Exception:
             logger.warning("Approval stats: a block was not recorded", exc_info=True)
+
+    def record_auto_allow(self, tool: object, code: AutoAllowCode, *, skip: bool) -> None:
+        """記一次沒問審查員就放行（ADR-0371）；無痕不記、任何錯誤只記警告."""
+        try:
+            if skip:
+                return
+            row = auto_allow_row(minute_of(get_current_epoch()), tool, code)
+            self._executor.submit(self._append, row)
+        except Exception:
+            logger.warning("Approval stats: an auto allow was not recorded", exc_info=True)
 
     def _append(self, row: list[str]) -> None:
         try:
