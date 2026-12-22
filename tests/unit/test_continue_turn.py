@@ -317,6 +317,7 @@ def test_prompt_says_how_to_treat_both_kinds_of_unfinished_steps() -> None:
     assert "結果不明的步驟先確認" in CONTINUE_PROMPT
     assert f"標「{tool_records._NOT_RUN_AT_RESTART}」的步驟沒有跑過" in CONTINUE_PROMPT
     assert "重新提出（會再要核准）；被拒絕的不要再提" in CONTINUE_PROMPT
+    assert "背景指令和子代理可能還在跑，也可能已經結束，先查再重做" in CONTINUE_PROMPT
 
 
 def test_group_reply_is_not_continuable() -> None:

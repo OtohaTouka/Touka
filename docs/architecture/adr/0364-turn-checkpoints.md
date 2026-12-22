@@ -94,7 +94,7 @@
 
 - `/stats` 的 `interrupted_runs` 有兩種：`kind: "heartbeat"`（心跳，照舊照看得到的靈魂過濾）與 `kind: "turn"`（網頁那一輪，只給那一輪的請求者本人看，管理員也看不到別人的；只帶對話、靈魂、開始時間、結果不明的步數，不帶內容與請求者）。「上次未完成」只在記憶體，那段對話開了新的一輪就不再列。~~前端現在先濾掉 `turn`（不然現在的通知會給它心跳的「重新觸發」），A2 再顯示。~~ A2（[ADR-0367](0367-continue-interrupted-turn.md)）起前端照列，給「開啟對話」。
 - `<continuity>`：那段對話的下一輪多一行「上一輪被 Touka 重開打斷：做完幾步、幾步結果不明（可能做了也可能沒做，重做前先確認）；背景指令、子代理、核准卡隨重開結束」。
-- 工具紀錄：`resultUnknown` 的步驟寫「結果不明（Touka 重開時正在跑；可能做了，也可能沒做）」，`notRun` 的等核准步驟寫「沒有執行（Touka 重開時還在等核准）」（核准卡已經有決定的照決定寫），前後端用黃金案例 `interrupted_running_step_result_unknown`、`interrupted_awaiting_step_not_run` 釘住一致。
+- 工具紀錄：`resultUnknown` 的步驟寫「結果不明（這一輪停下時正在跑；可能做了，也可能沒做）」，`notRun` 的等核准步驟寫「沒有執行（這一輪停下時還在等核准）」（ADR-0367 把「Touka 重開時」改成通用說法）（核准卡已經有決定的照決定寫），前後端用黃金案例 `interrupted_running_step_result_unknown`、`interrupted_awaiting_step_not_run` 釘住一致。
 - 畫面：`resultUnknown` 的步驟標「結果不明」（警告色、不轉圈），工具摘要多「N 個結果不明」；`notRun` 的步驟標「沒有執行」（不閃、沒有核准卡），算進「N 個沒有執行」；不然 A2 之前合併回來的那一則會有一個永遠在轉的步驟、或一張永遠在等卻按不了的核准卡。子代理卡片：`resultUnknown` 的派工不算「還在派出」（不會一直重讀子代理紀錄），`notRun` 的派工不畫卡片（沒有派出去）。
 
 ### 9. 心跳標記改鍵（修訂 ADR-0078 P5c）
