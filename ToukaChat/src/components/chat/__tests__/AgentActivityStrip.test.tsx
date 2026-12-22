@@ -62,6 +62,15 @@ describe('AgentActivityStrip', () => {
     expect(chips).toEqual(['工具輪 2/5', '本回合 1,200 tok · $0.0036', '審查員 $0.0012']);
   });
 
+  it.each([
+    ['running', '正在整理較早的對話…'],
+    ['done', '已整理較早的對話'],
+    ['failed', '沒能整理較早的對話，這一輪照常繼續'],
+  ])('一輪內整理較早的對話：%s（ADR-0369）', (state, text) => {
+    render(<AgentActivityStrip progress={{ compaction: { kind: 'compaction', state } }} />);
+    expect(screen.getByText(text)).toBeInTheDocument();
+  });
+
   it('只有審查員的花費（本回合的還沒到）也照樣顯示', () => {
     render(<AgentActivityStrip progress={{ review_usage: { kind: 'review_usage', total: 10, cost: 0.0001 } }} />);
     expect(screen.getByText('審查員 $0.0001')).toBeInTheDocument();

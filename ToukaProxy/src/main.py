@@ -112,7 +112,7 @@ from .routers.tools_approval import router as tools_approval_router
 from .routers.ui_continue import router as ui_continue_router
 from .routers.ui_interjections import router as ui_interjections_router
 from .routers.ui_sessions import router as ui_sessions_router
-from .services import audit_service, avatar_service
+from .services import audit_service, avatar_service, compactor
 from .services.auth_service import AuthService
 from .services.authorization_gateway import step_up_gate
 from .services.auto_reviewer import auto_reviewer
@@ -174,6 +174,7 @@ anthropic_client = _build_anthropic_client()
 
 # Auto 審查員經 complete_once（ADR-0246 U2c-3）；組裝根注入，避免工具模組循環 import
 auto_reviewer.set_completer(complete_once)
+compactor.set_completer(complete_once)  # 一輪內摘要整理（ADR-0369），同上
 
 
 def _configure_eval_judge(enabled: str | None, model: str | None) -> None:

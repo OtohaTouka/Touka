@@ -50,7 +50,7 @@ export function parseSubagentRun(body: unknown): SubagentRunView | null {
   const notices = body.notices
     .map((notice) => (isRecord(notice) ? parseTurnNoticeEvent({ ...notice, type: TURN_NOTICE_EVENT }) : null))
     .filter((notice): notice is TurnNotice => notice !== null);
-  const { byStep, toolNotes, warnings } = splitNotices(notices, new Set(steps.map((step) => step.id)));
+  const { byStep, toolNotes, dividers, warnings } = splitNotices(notices, new Set(steps.map((step) => step.id)));
   return {
     state: body.state as SubagentRunView['state'],
     outcome: (typeof body.outcome === 'string' ? body.outcome : null) as SubagentRunView['outcome'],
@@ -58,7 +58,7 @@ export function parseSubagentRun(body: unknown): SubagentRunView | null {
     steps,
     stepsDropped: numberOr(body.steps_dropped, 0),
     notes: byStep,
-    otherNotes: [...toolNotes, ...warnings],
+    otherNotes: [...toolNotes, ...dividers, ...warnings],
     outputChars: numberOr(body.output_chars, 0),
   };
 }
