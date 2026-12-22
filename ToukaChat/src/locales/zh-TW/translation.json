@@ -1956,7 +1956,8 @@
         "calling": "正在調用",
         "called": "已調用",
         "awaiting_approval": "等待審批",
-        "not_run": "沒有執行"
+        "not_run": "沒有執行",
+        "result_unknown": "結果不明"
       },
       "label_tool_separator": "：",
       "memory_used_title": "使用了記憶：{{access}}",
@@ -1974,6 +1975,7 @@
       "note": {
         "failed": "{{count}} 個失敗",
         "not_run": "{{count}} 個沒有執行",
+        "unknown": "{{count}} 個結果不明",
         "running": "{{count}} 個執行中",
         "awaiting": "{{count}} 個等待審批",
         "form": "{{count}} 個等待填寫"

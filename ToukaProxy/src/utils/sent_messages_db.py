@@ -25,6 +25,7 @@ from src.utils.owner_message import (
     content_fingerprint,
 )
 from src.utils.time_utils import get_current_epoch_ms
+from src.utils.turn_checkpoints_db import DROP_TRIGGER as TURN_CHECKPOINT_DROP_TRIGGER
 from src.utils.user_intent import (
     ATTENDED_MAX_MESSAGES,
     ATTENDED_TOTAL_CHARS,
@@ -73,6 +74,8 @@ KNOWN_TRIGGERS: Final = {
     "human_sent_messages_follow_session": (
         "DROP TRIGGER IF EXISTS human_sent_messages_follow_session"
     ),
+    # 回合存檔點（ADR-0364）：重建在 turn_checkpoints_db.forget_all
+    "turn_checkpoints_follow_session": TURN_CHECKPOINT_DROP_TRIGGER,
 }
 _PLAIN_OBJECT = re.compile(r"CREATE (?:TABLE|(?:UNIQUE )?INDEX)\s")
 

@@ -140,6 +140,7 @@ class ToolStepCollector:
         self._notices: list[dict[str, Any]] = []
         self._stopped = False
         self._changed: dict[str, Any] | None = None
+        self._version = 0  # 文字與工具串流輸出以外的事件數：存檔點據此在工具邊界寫（ADR-0364）
 
     def feed_sse(self, chunk: str) -> None:
         """讀一段 SSE 文字（可含多個事件）；不是 JSON 物件的資料行略過."""
@@ -161,6 +162,8 @@ class ToolStepCollector:
             self._text_len += utf16_len(text)
             return
         kind = event.get("type")
+        if isinstance(kind, str) and kind != TOOL_STREAM:
+            self._version += 1
         if kind == TOOL_START:
             self._start(event)
         elif kind == TOOL_APPROVAL_REQUEST:
@@ -185,6 +188,11 @@ class ToolStepCollector:
                 step["result"] = _cap(message, MAX_STORED_RESULT_CHARS) if isinstance(
                     message, str) else message
                 self._times(step, event)
+
+    @property
+    def version(self) -> int:
+        """工具邊界的計數：開始、等核准、核准結果、結果、錯誤、小提示、插話送達這類事件都加 1."""
+        return self._version
 
     @property
     def stopped(self) -> bool:

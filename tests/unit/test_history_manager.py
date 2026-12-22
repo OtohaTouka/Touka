@@ -5,7 +5,11 @@
 （資料損毀 / 惡意輸入）就會無限迴圈掛死（DoS）。本檔釘死那道防線。
 """
 
+import copy
+
+import pytest
 from src.utils.history_manager import (
+    FixedNodeConflict,
     TreeMessageManager,
     append_message_to_history,
     count_rounds_from_linear,
@@ -151,6 +155,21 @@ def test_append_node_invalid_tree_creates_empty_tree_first():
     assert out["currentId"] in out["messages"]
 
 
+def test_append_node_fixed_id_refuses_existing_node():
+    """指定 node_id 時不得覆蓋已存在的節點：樹原封不動並丟 FixedNodeConflict（第二道防線）。"""
+    tree = {
+        "messages": {
+            "u": {"id": "u", "role": "user", "content": "q", "parentId": None},
+            "a": {"id": "a", "role": "assistant", "content": "old", "parentId": "u"},
+        },
+        "currentId": "a",
+    }
+    before = copy.deepcopy(tree)
+    with pytest.raises(FixedNodeConflict):
+        TreeMessageManager.append_node(tree, "assistant", "new", parent_id="u", node_id="a")
+    assert tree == before
+
+
 # ---------------------------------------------------------------------------
 # count_rounds_from_linear — 精確來回計數
 # ---------------------------------------------------------------------------
@@ -188,6 +207,13 @@ def test_count_rounds_skips_intervening_system_nudge():
         {"role": "assistant"},
     ]
     assert count_rounds_from_linear(msgs) == 2
+
+
+def test_count_rounds_consecutive_users_need_an_assistant():
+    """連續的 user 彼此不配對：只有後面緊接 assistant 的那個 user 才算一個來回。"""
+    assert count_rounds_from_linear([{"role": "user"}, {"role": "user"}]) == 0
+    msgs = [{"role": "user"}, {"role": "user"}, {"role": "user"}, {"role": "assistant"}]
+    assert count_rounds_from_linear(msgs) == 1
 
 
 def test_count_rounds_empty_list_is_zero():
