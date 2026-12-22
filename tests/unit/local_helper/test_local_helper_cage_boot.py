@@ -154,30 +154,39 @@ def test_the_line_is_always_the_same() -> None:
     )
 
 
-# Windows 說「沒有權限」、而 ctypes 還不能用的時候。不是 Windows 的也能跑：缺的兩個名稱補成假的
+# 不是 Windows 的也能跑：缺的名稱補成假的。``ctypes`` 裡 Windows 才有的，補丁到真的要問時才用
 _ASK = """
-import importlib.util, ntpath, sys, types
+import ntpath, sys, types
 def refused(path):
     raise PermissionError(path)
 ntpath._getfinalpathname = refused
 if sys.platform != 'win32':
     sys.modules['_winapi'] = types.SimpleNamespace(CreateProcess=None)
-half = types.ModuleType('ctypes')
-half.__path__ = list(importlib.util.find_spec('ctypes').submodule_search_locations)
-sys.modules['ctypes'] = half if sys.argv[2] == 'half loaded' else None
+order = []
+class Asks:
+    def find_spec(self, name, path=None, target=None):
+        if name == '_ctypes':
+            order.append(ntpath._getfinalpathname is refused)
+sys.meta_path.insert(0, Asks())
+if sys.argv[2] == 'missing':
+    sys.modules['ctypes'] = None
 exec(open(sys.argv[1], encoding='utf-8').read(), {'__name__': 'patch', '__file__': sys.argv[1]})
-try:
-    ntpath._getfinalpathname('asked')
-except PermissionError as error:
-    print(ntpath._getfinalpathname is not refused, error)
+if sys.argv[2] == 'missing':
+    try:
+        ntpath._getfinalpathname('asked')
+    except PermissionError as error:
+        order.append(str(error))
+print(ntpath._getfinalpathname is not refused, order, 'ctypes.wintypes' in sys.modules)
 """
 
 
-@pytest.mark.parametrize("ctypes", ["half loaded", "missing"])
-def test_the_python_patch_never_turns_no_permission_into_another_error(
-    tmp_path: Path, ctypes: str
+@pytest.mark.parametrize(
+    ("ctypes", "said"), [("there", "True [True] True"), ("missing", "True ['asked'] False")]
+)
+def test_the_python_patch_has_ctypes_whole_before_it_changes_anything(
+    tmp_path: Path, ctypes: str, said: str
 ) -> None:
-    """ctypes 載入到一半會問 Python 在哪裡（3.14.10）：回別的錯，那個程式就當掉。"""
+    """ctypes 載入到一半會問 Python 在哪裡（3.14.10）：那時補丁還不能換上去，不然程式會當掉。"""
     patch = tmp_path / "patch.py"
     patch.write_text(PYTHON_PATCH, encoding="utf-8")
     done = subprocess.run(
@@ -188,4 +197,4 @@ def test_the_python_patch_never_turns_no_permission_into_another_error(
         timeout=60,
         check=False,
     )
-    assert (done.returncode, done.stderr, done.stdout.split()) == (0, "", ["True", "asked"])
+    assert (done.returncode, done.stderr, done.stdout.strip()) == (0, "", said)

@@ -65,26 +65,30 @@ def start_line(shell: str) -> str:
 
 # 籠子裡的 Python 有兩件事做不了，pip、venv 都會因此失敗（12/09 第 0 步）：
 # 權限 0o700 的資料夾連自己都進不去；查不了檔案在哪個磁碟代號，realpath 會出錯。
-# ctypes 自己載入到一半時也會問 Python 在哪裡（3.14.10），那時它還不能用：
-# 照 Windows 說的「沒有權限」。
+# 問別的說法要用 ctypes：一開始、還沒換掉任何東西時就載入完。它自己載入到一半也會問 Python
+# 在哪裡（3.14.10），等程式要用才載入，會拿到只有一半的它，或和別的執行緒互等。
 # venv 與 pip 開子程式時會拿掉或換掉 PYTHONPATH，補丁就不見了：開的時候補回去。pip 也用
 # sitecustomize.py 隔離它的建置程式，所以做完自己的，接著做下一個。
 # 順便建好暫存與模型快取的資料夾：指令清掉了也會回來，少了暫存 pip 就不能用
 PYTHON_PATCH: Final = r"""
 import _winapi, ntpath, os, sys
+try:
+    import ctypes
+    from ctypes import wintypes as w
+except ImportError:
+    ctypes = None
 _mkdir, _final = os.mkdir, ntpath._getfinalpathname
 def mkdir(path, mode=0o777, *, dir_fd=None):
     return _mkdir(path, 0o777 if mode == 0o700 else mode, dir_fd=dir_fd)
 def final(path):
+    if isinstance(path, bytes):
+        return os.fsencode(final(os.fsdecode(path)))
     try:
         return _final(path)
-    except PermissionError as refused:
-        try:
-            import ctypes
-            from ctypes import wintypes as w
-            k = ctypes.WinDLL('kernel32', use_last_error=True)
-        except (AttributeError, ImportError):
-            raise refused
+    except PermissionError:
+        if ctypes is None:
+            raise
+        k = ctypes.WinDLL('kernel32', use_last_error=True)
         k.CreateFileW.restype = ctypes.c_void_p
         p, n = ctypes.c_void_p, w.DWORD
         k.CreateFileW.argtypes = [w.LPCWSTR, n, n, p, n, n, p]
@@ -107,10 +111,11 @@ def final(path):
 _here, _start = ntpath.dirname(__file__), _winapi.CreateProcess
 def start(*given):
     env = dict(os.environ if given[6] is None else given[6])
-    rest = env.get('PYTHONPATH') or ''
+    name = next((one for one in env if one.upper() == 'PYTHONPATH'), 'PYTHONPATH')
+    rest = env.get(name) or ''
     if _here in rest.split(';'):
         return _start(*given)
-    env['PYTHONPATH'] = _here + ';' + rest if rest else _here
+    env[name] = _here + ';' + rest if rest else _here
     return _start(*given[:6], env, *given[7:])
 os.mkdir, ntpath._getfinalpathname, _winapi.CreateProcess = mkdir, final, start
 try:

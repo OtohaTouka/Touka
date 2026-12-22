@@ -411,7 +411,7 @@ tests/
 | `unit/local_helper/test_local_helper_run_jobs.py` | ADR-0353 PR 4c-1：跑程式的工作照順序核對，對了才開始；要人按的放進核准視窗 |
 | `unit/local_helper/test_local_run_both_sides_security.py` | ADR-0353 PR 6a：Touka 和小幫手兩邊的真程式接起來跑一次（只有「開程式」是假的，不開連接埠） |
 | `unit/local_helper/test_local_helper_run_signing.py` | ADR-0353 PR 4c-1：跑程式的章與固定測資；搬移檔案的章、網頁按的卡片都不能拿來跑程式 |
-| `unit/local_helper/test_local_helper_cage_boot.py` | ADR-0353 PR 4c-1：靈魂寫的指令與輸入內容哪些收、哪些不收（一行、長度、看不見的字元、名稱與 `%`），啟動的那一行，與 ctypes 還不能用時 Python 的補丁 |
+| `unit/local_helper/test_local_helper_cage_boot.py` | ADR-0353 PR 4c-1：靈魂寫的指令與輸入內容哪些收、哪些不收（一行、長度、看不見的字元、名稱與 `%`），啟動的那一行，與 Python 的補丁先載入完 ctypes 才換東西 |
 | `unit/local_helper/test_local_helper_run_recheck.py` | ADR-0353 PR 6b：小幫手自己再核一次：看不懂的、YOLO 而人不在的改成要人按；程式不在或是連結就不跑；原因只有固定的句子 |
 | `unit/local_helper/test_local_helper_run_until.py` | ADR-0353 PR 4c-1、4d：「可以跑到什麼時候」：租約、Touka 的消息、Touka 資料夾各寫一格，不會互相蓋掉；很短的暫停也看得出來 |
 | `unit/local_helper/test_local_helper_acl.py` | ADR-0353 PR 4c-2：權限表與識別碼的位元組怎麼拆、怎麼組 |
