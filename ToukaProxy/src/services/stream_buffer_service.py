@@ -68,6 +68,8 @@ class StreamEntry:
     started_at: float
     chunks: list[str] = field(default_factory=list)
     status: str = "active"  # active | done | error | cancelled
+    # 從外面結束這一輪時（停止、取代、刪除、清掃）的狀態；關機時沒有（ADR-0364 存檔點據此分辨）
+    terminated: str | None = None
     finished_at: float | None = None
     task: asyncio.Task[Any] | None = None
     changed: asyncio.Event = field(default_factory=asyncio.Event)
@@ -231,6 +233,8 @@ class StreamBufferService:
         return True
 
     def _terminate(self, entry: StreamEntry, status: str) -> None:
+        if entry.status == "active":
+            entry.terminated = status
         if entry.task and not entry.task.done():
             entry.task.cancel()
         self._complete(entry, status)

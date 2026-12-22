@@ -752,7 +752,8 @@ Dispatch 使用同一 Memory 保存入口，失敗先於 mission token 輪替與
 
 ## 對話保存／終態模型（可靠性 R2，來源候選）
 
-`src/models/session_persistence.py` 是純Pydantic SSOT；saved含representation／revision，skipped分incognito／no_text（沒有文字也沒有工具步驟；只用了工具的一輪後端照存，含 `steps`，ADR-0319 PR 2）／generation_failed（基底與scope驗過後模型失敗、後端沒寫這一輪回覆；生成中工具改過對話時版本已不同），failed／unknown只回固定error_code。
+`src/models/session_persistence.py` 是純Pydantic SSOT；saved含representation／revision，skipped分incognito／no_text（沒有文字也沒有工具步驟；只用了工具的一輪後端照存，含 `steps`，ADR-0319 PR 2）／generation_failed（基底與scope驗過後模型失敗，後端想存失敗那則但版本已經對不上、沒寫；生成中工具改過對話時就是這種。版本對得上時後端照存、終態 saved＋text，畫面在那個版本補存富版；提交結果不明回 unknown，ADR-0364），failed／unknown只回固定error_code。
+網頁持久對話的一輪另有存檔點（`turn_checkpoints`，ADR-0364）：開始一輪時在 `admit_ui_stream` 同一個交易建一列，工具邊界與至少每 30 秒寫一次，正常存檔、完成沒存成、生成失敗、按停止、取代時刪；刪對話由觸發器一起刪，還原失效時整張表換新。不寫進對話樹（版本不變、不算剪裁點）。Touka 重開時（`main.py`，開始服務之前）合併成 `generationFailed`＋`interrupted` 的助理節點，重開時正在跑的步驟標 `resultUnknown`；擁有者、靈魂、範圍版本或基底變了、舊家不合併；重置在 sessions 那一步刪掉的對話，列由觸發器一起刪（重開時沒有進行中的重置，所以不另看）。登出所有地方、停權、刪帳號不刪列。
 同一生成helper登錄模型並拒絕重名差異；snapshot exists為必要boolean，present／absent內容互斥。
 正常GET保持原形並含revision／derived round_count；`?snapshot=true`回strict typed存在或缺席，讀錯不發token。
 POST必帶revision；existing DELETE需If-Match，strict absent仍200。SQLite同transaction read／compare／write，
@@ -1027,6 +1028,7 @@ edit_soul沿既有0-based/min50/protected delete，五個動作共用檔名與�
 
 ### 1.10b 韌性可觀察性 (Resilience Observability) — ADR-0078 ⭐
 - **`GET /v1/stats` 折入 `interrupted_runs`**：ToukaProxy 啟動時 `autonomy_service.scan_and_clear_interrupted()` 掃描各 agent `autonomy_log.json` 殘留的 `heartbeat_in_flight` 標記（上次當機/被關時未跑完的背景脈衝），供前端「⚠️ 上次有 N 個未完成的背景任務」通知（沿用 `daily_quota`/`background_activity` 的 fold 技巧，免改 openapi/api.ts）。
+- **`interrupted_runs` 有兩種（ADR-0364）**：`kind: "heartbeat"`（心跳，每次一筆；`heartbeat_in_flight` 改成每次一個鍵，並行的兩次互不清掉）與 `kind: "turn"`（網頁那一輪被 Touka 重開打斷、重開時合併回對話：`session_id`、`agent`、`started_at` 秒、`steps_unknown`；只給那一輪的請求者本人看，管理員也看不到別人的，不帶內容與請求者；只在記憶體，那段對話開了新的一輪就不列）。前端現在先濾掉 `turn`，A2 再顯示。
 - **`GET /v1/stats` 依身分過濾（2026-10-28）**：`background_activity`、`interrupted_runs` 只列 `authorization_gateway.can_access_session` 放行的靈魂：admin（含代打）與 Debugger 看全部，人類看自己擁有的，代理只看自己，沒有 `agent` 的紀錄只給 admin 與 Debugger。`usage_history`／`total_usage` 只給 admin（`is_admin_authority`），其他人是 `[]`／`0`；`dispatch_supervisor.pid` 對 admin 以外是 `null`。鍵與型別不變。一般人類每遇到一個不同的靈魂會讀一次使用者資料（`users.json`）判斷擁有權；檔案存在但讀壞時這次 `/stats` 整個回 `PERSISTENCE_ERROR`（拒絕而不放寬）；檔案不存在時當成不擁有任何靈魂。`token_usage` 也用同一個判斷過濾（2026-10-29），看不到的靈魂不讀檔、不出現在鍵裡：Owner 代理只看自己，人類 admin 與 Debugger 看全部；其他身分（一般使用者、admin 代打、其他代理角色）仍是 `{}`（`list_all_agent_stats` 本來就不給）。
 - **`GET /v1/stats` 折入 `failed_handovers`（ADR-0307）**：換家交接累計失敗三次的紀錄（`agent`、`old_session`、`new_session`、`failures`、`updated_at`），依身分過濾同上；讀不到時是空清單。舊家在這段期間照舊唯讀，失敗的紀錄每次啟動後第一次觸發或滿 24 小時自動再試。
 - **`GET /v1/stats/approvals`（ADR-0355）**：核准卡統計，只給人類管理員（`require_admin_human`；代打、靈魂與一般使用者 403），根路徑同。`days` 1～30（預設 7）。回 `ApprovalStatsResponse`：卡數、各分類 `[{code, count}]`（結局、為什麼跳卡、哪一種卡、審查員轉人的碼）、最常跳卡的工具（最多 20 個）、審查次數與問了模型的次數、審查的碼與判決、授權清單的變動（`grants_by_code`：`grant_created`、`grant_revoked`、`grant_exists`、`grant_rejected`，ADR-0357）、台北日期分天、略過的列數、`oldest_epoch`（最舊那個檔第一列有效資料）與不算在內的審批面。不帶對話、使用者或任何自由文字。資料在 `stats/approval_cards.csv`（滿 2 MiB 換成 `.1`，只留一代），讀取只讀每個檔尾端 2 MiB；讀不到或 10 秒讀不完回 503 `APPROVAL_STATS_UNAVAILABLE`。卡片事件 `tool_approval_request` 另帶選用的 `review_code`（審查員分類碼，只給前端）。

@@ -35,6 +35,7 @@ from src.services.tool_errors import (
 
 from .history_manager import count_rounds_from_linear
 from .interjection_notes import annotate_node
+from .interrupted_turn import RESULT_UNKNOWN_FIELD
 from .secrets import (
     MASK,
     is_record_secret_key,
@@ -87,6 +88,8 @@ _NOT_RUN = {
     "isolation_incomplete": "沒有執行（隔離條件不符）",
 }
 _UNFINISHED = "沒有結果（這一輪先結束了）"
+# Touka 重開時正在跑的步驟（ADR-0364）
+_RESULT_UNKNOWN = "結果不明（Touka 重開時正在跑；可能做了，也可能沒做）"
 _UNFINISHED_STATUSES = ("running", "awaiting_approval")
 _UNKNOWN_STATUS = "狀態不明"
 _UNKNOWN_TOOL = "（不明）"
@@ -173,6 +176,8 @@ def _outcome(step: dict[str, Any]) -> tuple[str, bool]:
     if status == "error":
         error_class = _error_class(step)
         return (f"{_FAILED}（{error_class}）" if error_class else _FAILED), True
+    if status == "running" and step.get(RESULT_UNKNOWN_FIELD) is True:
+        return _RESULT_UNKNOWN, False
     if status in _UNFINISHED_STATUSES:
         return _UNFINISHED, False
     return _UNKNOWN_STATUS, False

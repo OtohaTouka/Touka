@@ -658,3 +658,15 @@ async def test_sns_saves_a_turn_stopped_before_any_text():
     assert call.args[2] == ""
     assert call.kwargs["extra_fields"]["generationStopped"] is True
     send.assert_not_awaited()
+
+
+def test_version_moves_on_tool_boundaries_only() -> None:
+    """存檔點在工具邊界寫（ADR-0364）：文字與工具串流輸出不算，其他事件都算."""
+    steps = ToolStepCollector()
+    steps.feed({"choices": [{"delta": {"content": "text"}}]})
+    assert steps.version == 0
+    steps.feed({"type": "tool_start", "id": "c1", "tool": "exec", "args": {}})
+    steps.feed({"type": "tool_stream", "id": "c1", "chunk": "x"})
+    assert steps.version == 1
+    steps.feed({"type": "tool_result", "id": "c1", "status": "success", "result": "ok"})
+    assert steps.version == 2

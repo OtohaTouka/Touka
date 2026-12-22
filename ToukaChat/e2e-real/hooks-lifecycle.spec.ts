@@ -206,7 +206,7 @@ test("一輪回覆因錯誤結束：收到錯誤類型與遮過的內容，Stop 
   expect(String(failure.payload.error_details)).toContain("400");
   await composer(page).waitFor();
   await expectLastReplyMarkedFailed(page);
-  // 模型失敗時後端什麼都沒寫，畫面把失敗那則存好：不跳提示，下一則直接送（ADR-0231 決定 6）
+  // 模型失敗時後端存失敗那則、畫面在那個版本補存富版：不跳提示，下一則直接送（ADR-0364 修訂 ADR-0231 決定 6）
   await expectNoSaveNotice(page);
   await shot(page, info, "model-400");
 

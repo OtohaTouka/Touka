@@ -26,6 +26,7 @@ function neverRan(step: ToolStep): boolean {
 interface GroupCounts {
   failed: number;
   notRun: number;
+  unknown: number;
   running: number;
   awaiting: number;
   form: number;
@@ -33,12 +34,13 @@ interface GroupCounts {
 
 /** `subagentBusy`：派出的子代理還在跑（背景派出的那一步早就回成功了，chat-readability A2 PR B）。 */
 function countSteps(steps: readonly ToolStep[], subagentBusy: (step: ToolStep) => boolean): GroupCounts {
-  const counts: GroupCounts = { failed: 0, notRun: 0, running: 0, awaiting: 0, form: 0 };
+  const counts: GroupCounts = { failed: 0, notRun: 0, unknown: 0, running: 0, awaiting: 0, form: 0 };
   for (const step of steps) {
     if (step.status === 'awaiting_approval') {
       if (step.interaction) counts.form += 1;
       else counts.awaiting += 1;
-    } else if (step.status === 'running' || subagentBusy(step)) counts.running += 1;
+    } else if (step.resultUnknown === true) counts.unknown += 1;
+    else if (step.status === 'running' || subagentBusy(step)) counts.running += 1;
     else if (neverRan(step)) counts.notRun += 1;
     else if (step.status === 'error') counts.failed += 1;
   }
@@ -70,6 +72,7 @@ export function ToolGroupRow({ steps, notes }: ToolGroupRowProps) {
   const counted = ([
     ['failed', counts.failed],
     ['not_run', counts.notRun],
+    ['unknown', counts.unknown],
     ['running', counts.running],
     ['awaiting', counts.awaiting],
     ['form', counts.form],

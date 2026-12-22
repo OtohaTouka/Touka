@@ -26,6 +26,16 @@ describe('ToolStepTracker — P2b live output', () => {
     expect(container.querySelector('.cursor-pointer')).toBeNull();
   });
 
+  it('does not spin for a step cut off by a Touka restart (ADR-0364)', () => {
+    const steps: ToolStep[] = [
+      { id: 't3', tool: 'bash', args: {}, status: 'running', resultUnknown: true },
+    ];
+    const { container } = render(<ToolStepTracker steps={steps} />);
+    expect(container.querySelector('.animate-spin')).toBeNull();
+    expect(screen.getByText(/結果不明/)).toBeInTheDocument();
+    expect(screen.queryByText(/正在調用/)).not.toBeInTheDocument();
+  });
+
   it('renders nothing for empty steps', () => {
     const { container } = render(<ToolStepTracker steps={[]} />);
     expect(container).toBeEmptyDOMElement();

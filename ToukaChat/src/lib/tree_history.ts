@@ -69,6 +69,8 @@ export interface ToolStep {
   finishedAt?: number;
   durationMs?: number;
   blocked?: boolean;
+  /** Touka 重開時這一步正在跑（ADR-0364）：可能做了，也可能沒做；只有後端合併時會標。 */
+  resultUnknown?: boolean;
   approval?: ToolStepApproval;
   interaction?: ToolStepInteraction;
 }
@@ -132,6 +134,8 @@ export interface MessageNode {
   interruptions?: RoundInterruption[];
   /** ADR-0292：串流以錯誤結束；畫面標「這一輪回覆失敗」，組歷史時加記號（ADR-0318；後端原樣收存）。 */
   generationFailed?: boolean;
+  /** ADR-0364：這一輪被 Touka 重開打斷，重開時由後端合併回來（同時有 generationFailed）；專屬畫面在 A2。 */
+  interrupted?: boolean;
   /** ADR-0318：使用者停止了這一輪；畫面不變，組歷史時加記號（後端原樣收存）。 */
   generationStopped?: boolean;
   /** ADR-0322：SNS 回覆送不出去（後端寫入）；畫面標「沒有送到」，組歷史時加記號。 */

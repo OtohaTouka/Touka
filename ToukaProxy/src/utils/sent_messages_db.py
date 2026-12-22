@@ -73,6 +73,8 @@ KNOWN_TRIGGERS: Final = {
     "human_sent_messages_follow_session": (
         "DROP TRIGGER IF EXISTS human_sent_messages_follow_session"
     ),
+    # 回合存檔點（ADR-0364）：重建在 turn_checkpoints_db.forget_all
+    "turn_checkpoints_follow_session": "DROP TRIGGER IF EXISTS turn_checkpoints_follow_session",
 }
 _PLAIN_OBJECT = re.compile(r"CREATE (?:TABLE|(?:UNIQUE )?INDEX)\s")
 

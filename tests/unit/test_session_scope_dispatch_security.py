@@ -250,8 +250,13 @@ async def test_admitted_switch_keeps_marker_revoked_after_generation(ui_runtime,
     _, events = await ui_dispatch()
     row = await raw_row()
     assert row["session_scope_version"] == 0
-    assert "new-assistant" not in json.loads(row["messages"])["messages"]
+    messages = json.loads(row["messages"])["messages"]
     terminal = next(item for item in events if item.get("type") == "touka_stream_terminal")
+    if outcome == "error":  # 模型失敗：後端存失敗那則（ADR-0364），標記照樣撤銷
+        assert messages["new-assistant"]["generationFailed"] is True
+        assert terminal["persistence"]["status"] == "saved"
+    else:
+        assert "new-assistant" not in messages
     if outcome == "switch-again":
         assert row == replacement
         assert terminal["persistence"]["status"] == "failed"

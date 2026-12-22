@@ -99,8 +99,11 @@ export function ToolStepRow({ step, notes, card, readOnly = false }: ToolStepRow
   // P3：解析結構化封套（P1/P2）→決定顯示狀態；denied 由 error_class=permission_denied 判定。
   // H3：awaiting_approval＝統一審批卡待決（黃）——批准後 tool_start 就地升級 running。
   const parsed = useMemo(() => parseToolResult(step.result), [step.result]);
+  // ADR-0364：Touka 重開時正在跑的步驟（重開後合併回來）不再轉圈，標成結果不明。
   const displayStatus =
-    step.status === 'awaiting_approval'
+    step.resultUnknown === true
+      ? 'unknown'
+      : step.status === 'awaiting_approval'
       ? 'awaiting'
       : step.status === 'running'
         ? 'running'
@@ -113,13 +116,14 @@ export function ToolStepRow({ step, notes, card, readOnly = false }: ToolStepRow
   const getIcon = () => {
     if (displayStatus === 'awaiting') return <ShieldQuestion className="text-status-warning animate-pulse" size={14} />;
     if (displayStatus === 'running') return <Loader2 className="animate-spin text-primary" size={14} />;
+    if (displayStatus === 'unknown') return <AlertCircle className="text-status-warning" size={14} />;
     if (displayStatus === 'denied') return <ShieldAlert className="text-status-warning" size={14} />;
     if (displayStatus === 'error') return <AlertCircle className="text-status-error" size={14} />;
     return <CheckCircle2 className="text-status-success" size={14} />;
   };
 
   const containerColorClass =
-    displayStatus === 'awaiting' || displayStatus === 'denied'
+    displayStatus === 'awaiting' || displayStatus === 'denied' || displayStatus === 'unknown'
       ? 'text-status-warning'
       : displayStatus === 'error'
         ? 'text-status-error'
@@ -166,7 +170,9 @@ export function ToolStepRow({ step, notes, card, readOnly = false }: ToolStepRow
         <div className="flex flex-wrap items-center gap-x-1.5 flex-1 min-w-0 sm:flex-nowrap">
           {getToolIcon(step.tool)}
           <span className="min-w-0 flex-1 truncate uppercase tracking-wider font-black opacity-80 sm:flex-initial">
-            {step.status === 'awaiting_approval'
+            {displayStatus === 'unknown'
+              ? t('chat.tool_step_tracker.status.result_unknown')
+              : step.status === 'awaiting_approval'
               ? t('chat.tool_step_tracker.status.awaiting_approval')
               : step.status === 'running'
                 ? t('chat.tool_step_tracker.status.calling')

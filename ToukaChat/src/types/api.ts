@@ -14197,8 +14197,9 @@ export interface components {
          * SkippedResult
          * @description 刻意不寫，不得表示成已保存。
          *
-         *     generation_failed：基底與 scope 都驗過之後模型失敗，後端沒寫這一輪的回覆（ADR-0231 決定 2）。
-         *     生成中工具改過這段對話（例如啟用技能）時版本已不同，畫面以原版本存會被擋下。
+         *     generation_failed：基底與 scope 都驗過之後模型失敗，後端想存失敗那則，但版本已經對不上，沒寫
+         *     （ADR-0364 修訂 ADR-0231 決定 2）；畫面以原版本存一次。生成中工具改過這段對話（例如啟用技能）
+         *     時就是這種，畫面以原版本存也會被擋下。
          */
         SkippedResult: {
             /**

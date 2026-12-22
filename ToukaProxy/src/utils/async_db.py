@@ -34,7 +34,7 @@ from src.services.resource_manager import resource_manager
 from src.services.soul_service import soul_service
 from src.services.ui_conversation_reader import conversation_page, project_conversation
 
-from . import home_transitions, review_grants_db, sent_messages_db
+from . import home_transitions, review_grants_db, sent_messages_db, turn_checkpoints_db
 from .agent_spellings import LEGACY_SOUL_PREFIX, legacy_spellings
 from .auth_mode import normalize_auth_mode
 from .history_manager import (
@@ -42,6 +42,7 @@ from .history_manager import (
     count_rounds_from_linear,
     get_linear_messages_from_tree,
 )
+from .interrupted_turn import interrupted_node_fields
 from .session_scope import (
     can_be_home,
     can_rebind_session,
@@ -65,6 +66,7 @@ if TYPE_CHECKING:
 
     from .grant_evidence import GrantState
     from .owner_message import OwnMessage, ProjectScopeNow, SentState
+    from .turn_checkpoints_db import CheckpointRow
 
     # 和對話列同一個交易裡的額外寫入（剪裁寫前情段落，ADR-0305）
     type AfterWrite = Callable[[aiosqlite.Connection], Awaitable[object]]
@@ -157,11 +159,13 @@ class SessionSnapshot:
     """內部快照保留 owner 供既有授權判斷；公開路由須移除該欄。
 
     ``sent``：只有開始一輪（``admit_ui_stream``）時有，這一輪那則的送出紀錄狀態。
+    ``checkpoint``：同上，這一輪存檔點的 token（ADR-0364）；沒建就是 None。
     """
 
     session: dict[str, Any] | None
     revision: str
     sent: SentState | None = None
+    checkpoint: str | None = None
 
 
 @dataclass(frozen=True)
@@ -557,6 +561,75 @@ def _remember_ui_save(
         )
 
 
+async def _open_turn_checkpoint(
+    db: aiosqlite.Connection,
+    session: dict[str, Any],
+    admission: PersistedStreamAdmission,
+    requester_id: str,
+    turn_model: str | None,
+) -> str | None:
+    """開始一輪時建存檔點（ADR-0364）：沒帶模型（舊呼叫端）或還原還沒收尾時不建.
+
+    還原收尾前建的列會在重開後被合併進還原回來的對話，所以不建。
+    """
+    if turn_model is None or resource_manager.exists(get_restore_pending_path()):
+        return None
+    return await turn_checkpoints_db.open_checkpoint(
+        db, session, admission, requester_id, turn_model
+    )
+
+
+async def _checkpoint_write(write: Callable[[aiosqlite.Connection], Awaitable[object]]) -> None:
+    """存檔點的一次寫入；失敗只記 log，這一輪照常（ADR-0364）."""
+    try:
+        async with get_async_db() as db:
+            await write(db)
+            await db.commit()
+    except Exception:
+        logger.warning("A turn checkpoint write failed; the turn goes on", exc_info=True)
+
+
+def _same_scope(session: dict[str, Any], row: CheckpointRow) -> bool:
+    """擁有者、綁的靈魂與範圍版本都和開始那一輪時一樣（換綁、解除綁定、失效都不合併）."""
+    return (
+        session["owner_user_id"] == row.owner_user_id
+        and session["agent_id"] == row.agent_id
+        and session["session_scope_version"] == row.scope_version
+    )
+
+
+async def _merged_session(db: aiosqlite.Connection, row: CheckpointRow) -> dict[str, Any] | None:
+    """存檔點接回原本那段對話之後的整列；不該合併（或合併後讀不了）回 None."""
+    if not row.began or row.node_fields is None:
+        return None
+    session = await _strict_session_row(db, row.session_id)
+    if (
+        session is None
+        or not _same_scope(session, row)
+        or not is_ui_turn_base(session, row.user_parent_id, row.assistant_node_id)
+        or await home_transitions.is_old_home(db, row.session_id)
+        or await home_transitions.handover_started(db, row.session_id)
+    ):
+        return None
+    tree = TreeMessageManager.append_node(
+        session["messages"],
+        "assistant",
+        row.content,
+        name=row.model_name,
+        parent_id=row.user_parent_id,
+        node_id=row.assistant_node_id,
+    )
+    TreeMessageManager.add_new_fields(
+        tree, row.assistant_node_id, interrupted_node_fields(row.node_fields)
+    )
+    try:
+        TreeHistory.model_validate(tree)
+    except ValueError:
+        logger.warning("A turn checkpoint would make the conversation unreadable; dropped")
+        return None
+    return {**session, "messages": tree, "updatedAt": get_current_epoch_ms()}
+
+
 class SessionService:
     """統一管理對話 Session 的服務類別 (SSOT)。"""
 
@@ -668,8 +741,13 @@ class SessionService:
         admission: PersistedStreamAdmission,
         requester: AgentIdentity,
         target: AgentIdentity | None,
+        *,
+        turn_model: str | None = None,
     ) -> SessionSnapshot | SaveResult:
-        """同一交易驗證生成基底與換綁，回傳提交的精確快照。"""
+        """同一交易驗證生成基底與換綁，回傳提交的精確快照。
+
+        ``turn_model``：帶了就在同一個交易建這一輪的存檔點（ADR-0364），快照帶它的 token。
+        """
         if not requester.is_human:
             raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
         try:
@@ -701,8 +779,11 @@ class SessionService:
                 sent = await sent_messages_db.record_turn(
                     db, updated, admission, requester.agent_id, _fresh_saves.get(session_id)
                 )
+                checkpoint = await _open_turn_checkpoint(
+                    db, updated, admission, requester.agent_id, turn_model
+                )
                 result = SessionSnapshot(
-                    updated, _session_revision(session_id, updated, requester), sent
+                    updated, _session_revision(session_id, updated, requester), sent, checkpoint
                 )
                 await db.commit()
                 return result
@@ -710,6 +791,69 @@ class SessionService:
             raise
         except Exception:
             return _persistence_unknown()
+
+    @staticmethod
+    async def mark_turn_began(session_id: str, node_id: str, token: str) -> None:
+        """這一輪開始生成了（ADR-0364）；失敗只記 log."""
+        await _checkpoint_write(
+            lambda db: turn_checkpoints_db.mark_began(db, session_id, node_id, token)
+        )
+
+    @staticmethod
+    async def save_turn_progress(
+        session_id: str, node_id: str, token: str, content: str, node_fields: dict[str, Any]
+    ) -> None:
+        """寫這一輪到目前的內容（ADR-0364）；失敗只記 log."""
+        await _checkpoint_write(
+            lambda db: turn_checkpoints_db.save_progress(
+                db, session_id, node_id, token, content, node_fields
+            )
+        )
+
+    @staticmethod
+    async def discard_turn_checkpoint(session_id: str, node_id: str, token: str) -> None:
+        """刪掉這一輪的存檔點（ADR-0364）；失敗只記 log，留到重開時由合併條件處理."""
+        await _checkpoint_write(
+            lambda db: turn_checkpoints_db.discard(db, session_id, node_id, token)
+        )
+
+    @staticmethod
+    def turn_checkpoint_after_write(session_id: str, node_id: str, token: str) -> AfterWrite:
+        """存這一輪的同一個交易裡刪存檔點（``conditional_save_session(after_write=...)``）."""
+        return turn_checkpoints_db.discard_with(session_id, node_id, token)
+
+    @staticmethod
+    async def turn_checkpoints() -> list[CheckpointRow]:
+        """重開時要合併的存檔點，新的先；還原還沒收尾或沒有資料庫時是空的."""
+        if resource_manager.exists(get_restore_pending_path()) or not resource_manager.exists(
+            get_db_path()
+        ):
+            return []
+        async with get_async_db() as db:
+            return await turn_checkpoints_db.all_checkpoints(db)
+
+    @staticmethod
+    async def merge_turn_checkpoint(row: CheckpointRow) -> bool:
+        """把重開前沒做完的一輪接回原本那段對話（ADR-0364），回傳有沒有寫.
+
+        對話鎖底下、一個交易：重開後版本號全換了，改成在交易裡核對內容（擁有者、靈魂、範圍版本、
+        基底、舊家）；不合的就丟。寫入和刪列一起提交，啟動兩次也只合一次。讀寫錯誤列留著，下次
+        啟動再試。不剪裁、不排交接、不寫活動事件。
+        """
+        try:
+            async with _get_session_lock(row.session_id), get_async_db() as db:
+                await db.execute("BEGIN IMMEDIATE")
+                merged = await _merged_session(db, row)
+                if merged is not None:
+                    await _write_session_row(db, merged)
+                await turn_checkpoints_db.discard(
+                    db, row.session_id, row.assistant_node_id, row.token
+                )
+                await db.commit()
+                return merged is not None
+        except Exception:
+            logger.warning("A turn checkpoint could not be merged; it stays", exc_info=True)
+            return False
 
     @staticmethod
     async def read_persistence_snapshot(
@@ -1457,6 +1601,7 @@ class SessionService:
                             await db.execute(_INVALIDATE_ALL_SQL[table])
                     await sent_messages_db.forget_all(db)
                     await review_grants_db.forget_all(db)  # 存了序號，要跟序號一起重來
+                    await turn_checkpoints_db.forget_all(db)  # 備份帶回來的半截內容不信
                     await db.commit()
             resource_manager.remove_file(get_restore_pending_path())
         except Exception as exc:
@@ -1964,6 +2109,7 @@ async def init_db_async() -> None:
             await db.execute("ALTER TABLE projects ADD COLUMN reviewer_rules TEXT")
         await sent_messages_db.prepare_tables(db)  # 送出紀錄與專案世代（ADR-0357）
         await review_grants_db.create_table(db)
+        await turn_checkpoints_db.create_table(db)  # 回合存檔點（ADR-0364）
 
         await db.commit()
     logger.info("📁 Async Database initialized at %s", get_db_path())

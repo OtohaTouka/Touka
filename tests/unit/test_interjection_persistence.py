@@ -164,10 +164,7 @@ async def test_pump_saves_before_the_stream_end_clears_the_queue(sandbox_db, buf
     assert queue.list_items("s1", entry.stream_id) == []  # 存完才由串流結束清空
 
 
-@pytest.mark.parametrize("ending", ["cancelled", "error"])
-async def test_stopped_or_failed_generation_saves_nothing(
-    sandbox_db, buffer, queue, monkeypatch, ending
-):
+async def test_stopped_generation_saves_nothing(sandbox_db, buffer, queue, monkeypatch):
     admission = await _seed("s1")
     entry = await buffer.create("s1", identity=UI_OWNER, admission=admission)
     _deliver(queue, "s1", entry.stream_id, "補充", 1)
@@ -176,14 +173,36 @@ async def test_stopped_or_failed_generation_saves_nothing(
 
     async def generation():
         yield TEXT_CHUNK
-        raise UiGenerationStopped(ending)
+        raise UiGenerationStopped("cancelled")
 
     await dispatcher_mod._pump_ui_stream(
         generation(), "s1", entry.stream_id, "m", UI_OWNER, admission
     )
 
     save.assert_not_awaited()
-    assert entry.status == ending
+    assert entry.status == "cancelled"
+    assert queue.list_items("s1", entry.stream_id) == []
+
+
+async def test_failed_generation_keeps_delivered_interjections(sandbox_db, buffer, queue):
+    """模型失敗時後端存失敗那則（ADR-0364）：已送達的插話跟著存，存完才由串流結束清空."""
+    admission = await _seed("s1")
+    entry = await buffer.create("s1", identity=UI_OWNER, admission=admission)
+    item = _deliver(queue, "s1", entry.stream_id, "補充", 1)
+
+    async def generation():
+        yield TEXT_CHUNK
+        raise UiGenerationStopped("error")
+
+    await dispatcher_mod._pump_ui_stream(
+        generation(), "s1", entry.stream_id, "m", UI_OWNER, admission
+    )
+
+    assert entry.status == "error"
+    assert entry.terminal.persistence.status == "saved"
+    node = await _saved_node("s1")
+    assert node["generationFailed"] is True
+    assert [i["id"] for i in node["interjections"]] == [item.id]
     assert queue.list_items("s1", entry.stream_id) == []
 
 
