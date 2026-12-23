@@ -50,6 +50,14 @@ export type LocalFolderList = components['schemas']['LocalFolderList'];
 export type LocalRevokeRequest = components['schemas']['LocalRevokeRequest'];
 export type LocalRevokeResult = components['schemas']['LocalRevokeResult'];
 export type LocalFolderEntry = components['schemas']['LocalFolderEntry'];
+export type LocalLeaseStatus = components['schemas']['LocalLeaseStatus'];
+export type LocalLeaseEndRequest = components['schemas']['LocalLeaseEndRequest'];
+export type LocalLeaseEndResult = components['schemas']['LocalLeaseEndResult'];
+export type LocalRunList = components['schemas']['LocalRunList'];
+export type LocalRunView = components['schemas']['LocalRunView'];
+export type LocalRunEndedView = components['schemas']['LocalRunEndedView'];
+export type LocalRunStopRequest = components['schemas']['LocalRunStopRequest'];
+export type LocalRunStopResult = components['schemas']['LocalRunStopResult'];
 
 // ADR-0335：開發者通道設定頁
 export type DevChannelStatus = components['schemas']['DevChannelStatus'];

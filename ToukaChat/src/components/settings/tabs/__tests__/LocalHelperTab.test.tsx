@@ -8,6 +8,7 @@ type Status = {
     online: boolean;
     helper_version: string | null;
     version_problem?: 'helper_older' | 'touka_older' | null;
+    runs_programs?: boolean;
 };
 
 const helper = {
@@ -20,8 +21,23 @@ const helper = {
 };
 vi.mock('@/hooks/settings/useLocalHelper', () => ({ useLocalHelper: () => helper }));
 // 開放名單（ADR-0330）有自己的測試；這裡不讓它去讀
+const folders = { value: { kind: 'loading' } as unknown, enabledWith: [] as boolean[] };
 vi.mock('@/hooks/settings/useLocalHelperFolders', () => ({
-    useLocalHelperFolders: () => ({ kind: 'loading' }),
+    useLocalHelperFolders: (enabled: boolean) => {
+        folders.enabledWith.push(enabled);
+        return folders.value;
+    },
+}));
+// 租約與在跑的程式（ADR-0353 PR 7b）也是；這裡只看什麼時候顯示
+vi.mock('../LocalLeasePanel', () => ({
+    LocalLeasePanel: ({ programFolder }: { programFolder: boolean }) => <p>{`租約 ${programFolder}`}</p>,
+}));
+const mounted = vi.fn();
+vi.mock('../LocalRunsPanel', () => ({
+    LocalRunsPanel: () => {
+        React.useEffect(() => mounted(), []);
+        return <p>在跑的程式</p>;
+    },
 }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
@@ -35,6 +51,8 @@ describe('LocalHelperTab（ADR-0312）', () => {
         helper.failed = false;
         helper.code = null;
         helper.busy = false;
+        folders.value = { kind: 'loading' };
+        folders.enabledWith = [];
         helper.createPairing.mockResolvedValue(true);
         helper.revokePairing.mockResolvedValue(true);
     });
@@ -58,7 +76,7 @@ describe('LocalHelperTab（ADR-0312）', () => {
     it('已配對但小幫手沒開', () => {
         helper.status = { paired: true, online: false, helper_version: null };
         render(<LocalHelperTab />);
-        expect(screen.getByText('已配對，小幫手沒有開著')).toBeDefined();
+        expect(screen.getByText('已配對，但小幫手沒有連上（例如沒有開著，或還沒貼上新的配對碼）')).toBeDefined();
     });
 
     it.each([
@@ -68,7 +86,7 @@ describe('LocalHelperTab（ADR-0312）', () => {
         helper.status = { paired: true, online: false, helper_version: null, version_problem: problem };
         render(<LocalHelperTab />);
         expect(screen.getByText(text)).toBeDefined();
-        expect(screen.queryByText('已配對，小幫手沒有開著')).toBeNull();
+        expect(screen.queryByText(/小幫手沒有連上/)).toBeNull();
     });
 
     it('已連線時顯示版本', () => {
@@ -138,5 +156,80 @@ describe('LocalHelperTab（ADR-0312）', () => {
         helper.status = { paired: true, online: true, helper_version: '0.2.0' };
         rerender(<LocalHelperTab />);
         expect(screen.getByText('請小幫手開放資料夾')).toBeDefined();
+    });
+
+    it('開放名單只在小幫手開著時讀', () => {
+        helper.status = { paired: true, online: false, helper_version: null };
+        const { rerender } = render(<LocalHelperTab />);
+        expect(folders.enabledWith.at(-1)).toBe(false);
+        helper.status = { paired: true, online: true, helper_version: '0.18.0', runs_programs: true };
+        rerender(<LocalHelperTab />);
+        expect(folders.enabledWith.at(-1)).toBe(true);
+    });
+
+    it.each([undefined, 'helper_older', 'touka_older'] as const)(
+        '小幫手沒連上（%s）：租約與在跑的程式還在，讓它們說「看不到」——程式可能還在跑',
+        (version_problem) => {
+            helper.status = { paired: true, online: false, helper_version: null, runs_programs: false, version_problem };
+            render(<LocalHelperTab />);
+            expect(screen.getByText('租約 false')).toBeDefined();
+            expect(screen.getByText('在跑的程式')).toBeDefined();
+            expect(screen.queryByText(/這一版小幫手還不能跑程式/)).toBeNull();
+        },
+    );
+
+    it('換成自己配對之後重新讀：之前說過「不是你」的不留著', () => {
+        helper.status = { paired: true, online: false, helper_version: null };
+        mounted.mockClear();
+        const { rerender } = render(<LocalHelperTab />);
+        rerender(<LocalHelperTab />);
+        expect(mounted).toHaveBeenCalledTimes(1);
+        helper.code = 'new.code';
+        rerender(<LocalHelperTab />);
+        expect(mounted).toHaveBeenCalledTimes(2);
+    });
+
+    it('這一版小幫手不能跑程式：只說一句，不顯示租約', () => {
+        helper.status = { paired: true, online: true, helper_version: '0.11.0', runs_programs: false };
+        render(<LocalHelperTab />);
+        expect(screen.getByText(/這一版小幫手還不能跑程式/)).toBeDefined();
+        expect(screen.queryByText(/租約 /)).toBeNull();
+    });
+
+    it.each([
+        [{ executable: true, usable: true }, true],
+        [{ executable: true, usable: false }, false],
+        [{ executable: false, usable: true }, false],
+    ])('能跑程式時顯示租約，並說有沒有能用的資料夾（%j）', (folder, expected) => {
+        helper.status = { paired: true, online: true, helper_version: '0.18.0', runs_programs: true };
+        folders.value = {
+            kind: 'loaded',
+            data: { state: 'ok', exposed: false, folders: [{ name: 'Game', path: 'D:\\Game', writable: true, ...folder }], omitted: 0 },
+        };
+        render(<LocalHelperTab />);
+        expect(screen.getByText(`租約 ${expected}`)).toBeDefined();
+        expect(screen.getByText('在跑的程式')).toBeDefined();
+    });
+
+    it('沒配對：說只有 Windows、去哪裡裝', () => {
+        render(<LocalHelperTab />);
+        expect(screen.getByText(/只有 Windows/)).toBeDefined();
+        expect(screen.getByText(/到 GitHub 的 ToukaLocal 頁面複製安裝指令/)).toBeDefined();
+    });
+
+    it('有配對碼時提醒：先看 Touka 真的在跑，只貼自己產生的', () => {
+        helper.code = 'SECRET-CODE';
+        render(<LocalHelperTab />);
+        expect(screen.getByText(/先看 Touka 真的在跑.*只貼自己在 Touka 設定頁產生的/)).toBeDefined();
+    });
+
+    it.each([
+        ['解除配對', /正在跑的程式不會馬上停，最多還會跑 10 分鐘.*全部停止並收回租約/],
+        ['換一組配對碼', /貼上之後租約會結束.*最多還會跑 10 分鐘/],
+    ])('%s 的確認說清楚正在跑的程式會怎樣', (name, text) => {
+        helper.status = { paired: true, online: true, helper_version: '0.18.0', runs_programs: true };
+        render(<LocalHelperTab />);
+        fireEvent.click(screen.getByRole('button', { name }));
+        expect(screen.getByText(text)).toBeDefined();
     });
 });
