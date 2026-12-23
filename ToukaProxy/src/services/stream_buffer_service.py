@@ -616,6 +616,7 @@ class StreamBufferService:
             "status": entry.status,
             "last_seq": len(entry.chunks) - 1,
             "started_at": entry.started_at,
+            "server_now_ms": int(get_current_epoch() * 1000),
             **(
                 {
                     "started": entry.started.model_dump(mode="json"),

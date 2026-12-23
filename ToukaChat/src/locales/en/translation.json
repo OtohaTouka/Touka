@@ -1977,6 +1977,7 @@
       "context_trimmed_other": "Cleared {{count}} earlier tool results to make room; this turn goes on.",
       "context_compacted": "Earlier content condensed (about {{before_k}}K→{{after_k}}K tokens)",
       "context_compaction_stuck": "Earlier content was condensed and still doesn't fit, so this turn stops here.",
+      "auto_continued": "Hit the output limit, writing on automatically ({{n}}/{{max}})",
       "output_truncated": "The reply hit the model's length limit and was cut off. You can ask it to carry on.",
       "review_grant_quote": "Based on your words: \"{{quote}}\"",
       "review_grant_cut": "(continues)",
@@ -1985,11 +1986,14 @@
       "review_grant_denied": "Only the project owner and admins can see the permission list. It is also gone once the project is deleted.",
       "review_grant_unreadable": "The permission list could not be read. Try again later."
     },
+    "provider_wait": "Waiting for the provider, retrying in about {{time}} (try {{attempt}} of {{max}})",
     "interrupted_turn": {
       "heading": "Touka restarted while this turn was halfway done",
       "heading_time_limit": "This turn ran for 12 hours, so it stopped here",
       "heading_spend_cap": "This turn reached its spending limit, so it stopped here",
       "heading_buffer_full": "This turn produced too much content, so it stopped here",
+      "heading_provider_busy": "The provider stayed busy, so it stopped here",
+      "heading_provider_quota": "The provider account ran out of credit, so it stopped here",
       "heading_signed_out": "The account that started this turn lost its sign-in or permission, or the soul changed owner, so it stopped here",
       "spent": "This turn spent {{cost}}; the limit is {{cap}}.",
       "spent_estimated": "This model's price is an estimate. You can set the real price in model_pricing.json; use 0 for free local models.",

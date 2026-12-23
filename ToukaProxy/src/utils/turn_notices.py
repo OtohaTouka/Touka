@@ -65,6 +65,7 @@ CONTEXT_STUCK_TEXT = "⚠️ 整理過較早的內容仍然放不下，這一輪
 # 純文字的回覆寫到輸出上限，後面沒寫完（ADR-0254 修訂）
 NOTICE_OUTPUT_TRUNCATED = "output_truncated"
 OUTPUT_TRUNCATED_TEXT = "✂️ 回覆到了輸出上限，後面沒有寫完。"
+NOTICE_AUTO_CONTINUED = "auto_continued"  # 寫到輸出上限，自動接著寫（ADR-0373）；帶第幾次與上限
 NOTICE_KINDS = (
     NOTICE_TOOL_FINISHED,
     NOTICE_TOOL_FAILED,
@@ -91,6 +92,7 @@ NOTICE_KINDS = (
     NOTICE_CONTEXT_COMPACTED,
     NOTICE_CONTEXT_STUCK,
     NOTICE_OUTPUT_TRUNCATED,
+    NOTICE_AUTO_CONTINUED,
 )
 # 只講單一工具的小提示（帶 ``call_id``）：畫面上那個工具已經有一列時不重複列出；其他種類是整回合的
 # 警告，醒目顯示。和前端 ``turnNotices.ts`` 同名常數一字不差（測試比對）。
@@ -106,7 +108,7 @@ PER_TOOL_NOTICE_KINDS = (
 
 # 後一則帶到目前為止的總數，蓋掉同種類的前一則（位置不變，滿了也照樣更新）：一輪只留一則。
 # 和前端 ``turnNotices.ts`` 同名常數一字不差（測試比對）。
-REPLACED_NOTICE_KINDS = (NOTICE_CONTEXT_TRIMMED,)
+REPLACED_NOTICE_KINDS = (NOTICE_CONTEXT_TRIMMED, NOTICE_AUTO_CONTINUED)
 
 # 舊對話裡的日誌行：(開頭, 結尾)。從開頭比對到它產生時自帶的結尾為止（不比到行尾，模型在同一行
 # 引用時後面自己寫的字才不會被吃掉），不要求在行首（模型先寫字再呼叫工具時，日誌行直接黏在後面）。

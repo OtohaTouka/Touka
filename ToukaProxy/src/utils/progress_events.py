@@ -22,7 +22,11 @@ GENERATION_FAILURE_KIND = "generation_failure"
 TURN_TIME_LIMIT = "turn_time_limit"
 TURN_SPEND_CAP = "turn_spend_cap"
 TURN_BUFFER_FULL = "turn_buffer_full"
-TURN_LIMIT_ENDS = frozenset({TURN_TIME_LIMIT, TURN_SPEND_CAP, TURN_BUFFER_FULL})
+TURN_PROVIDER_BUSY = "turn_provider_busy"  # 廠商一直忙線，等到上限（ADR-0373）
+TURN_PROVIDER_QUOTA = "turn_provider_quota"  # 廠商帳戶的額度用完（ADR-0373）
+TURN_LIMIT_ENDS = frozenset({
+    TURN_TIME_LIMIT, TURN_SPEND_CAP, TURN_BUFFER_FULL, TURN_PROVIDER_BUSY, TURN_PROVIDER_QUOTA,
+})
 # 開這一輪的人被停用、刪除、登出所有地方或改了密碼：同樣存好再結束，不算一輪的上限
 TURN_SIGNED_OUT = "turn_signed_out"
 SYSTEM_ENDS = TURN_LIMIT_ENDS | {TURN_SIGNED_OUT}
@@ -172,6 +176,18 @@ def turn_spend_event(
         dict[str, object]: turn_spend 進度事件。
     """
     return _progress("turn_spend", cost=round(cost_usd, 6), cap=cap_usd, estimated=estimated)
+
+
+def provider_wait_event(seconds: float, until_ms: int, attempt: int, total: int
+                        ) -> dict[str, object]:
+    """廠商忙線，開始等（ADR-0373）：等幾秒、等到什麼時候（毫秒 epoch）、第幾次／最多幾次."""
+    return _progress("provider_wait", state="waiting", seconds=seconds, until_ms=until_ms,
+                     attempt=attempt, max=total)
+
+
+def provider_wait_done_event() -> dict[str, object]:
+    """這次等完或提早結束：畫面收掉倒數."""
+    return _progress("provider_wait", state="done")
 
 
 def compaction_event(state: Literal["running", "done", "failed"]) -> dict[str, object]:

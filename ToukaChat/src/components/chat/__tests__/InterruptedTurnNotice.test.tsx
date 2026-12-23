@@ -71,6 +71,8 @@ describe('InterruptedTurnNotice', () => {
     ['turn_spend_cap', '這一輪的花費到了上限'],
     ['turn_buffer_full', '這一輪的內容太多'],
     ['turn_signed_out', '帳號登入失效、權限變了，或靈魂換了主人'],
+    ['turn_provider_busy', '廠商一直忙線，先停在這裡'],
+    ['turn_provider_quota', '廠商的額度用完了，先停在這裡'],
     ['something_newer', 'Touka 重開，這一輪做到一半'],
   ])('says why the turn ended (%s) and can still be continued', (endedBy, heading) => {
     renderItem(ended(endedBy), 'a');

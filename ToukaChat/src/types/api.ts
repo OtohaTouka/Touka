@@ -10364,6 +10364,8 @@ export interface components {
             lapse_in_seconds?: number | null;
             /** Presence Touch */
             presence_touch?: number | null;
+            /** Server Now Ms */
+            server_now_ms?: number | null;
         };
         /**
          * CapConfig

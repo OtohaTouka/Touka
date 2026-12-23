@@ -2,6 +2,7 @@
 
 - 狀態：✅ 已接受（維護者 2026-10-12 核准 3b 計畫；計畫第 3 版經審查裁定 1～7；維護者 2026-10-12 另核准期望翻轉）
 - 2026-12-23 [ADR-0372](0372-turn-limits-and-spend-cap.md) 修訂 D3：一次模型回應的整輪上限從 600 秒改成 1,800 秒；首事件、閒置與非串流不變。
+- 2026-12-23 [ADR-0373](0373-wait-when-busy-and-write-on.md) 修訂重試：網頁那一輪遇到忙線（429、串流的 503／529）最多重試 8 次、合計等 15 分鐘，廠商要求等多久用原值；額度用完與 `x-should-retry: false` 不重試；一般失敗不變。
 - 日期：2026-10-12（3b-U6 定稿 2026-10-13）
 - 決策者：維護者
 - 影響範圍：`handlers/react_core.py`（重試、finish_reason、拒答提示、沒跑完那一輪的記帳）、`handlers/adapters/`（`claude_adapter`、`openai_adapter`、`gemini_adapter`、新 `responses_adapter`、新 `stream_timeout`、新 `sse_stream`、新 `retry`、`usage`、`base`）、`handlers/openai_handler.py`、`adapters/openai_to_gemini.py`、`services/dispatchers/{route_family,factory,utils}.py`、`services/completion.py`、`services/models/model_rules.py`、`config.py`（`OPENAI_RESPONSES_BASE_URL`、`OPENAI_SDK_ENV_OVERRIDES`）、`core/logging_config.py`、`main.py`、`tests/smoke/manual/live_chat_probe.py`、`ToukaProxy/pyproject.toml`／`uv.lock`（openai `~=3.24.0`）、對應測試與文件；golden 只刻意改 6 份

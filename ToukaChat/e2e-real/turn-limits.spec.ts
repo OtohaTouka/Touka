@@ -7,7 +7,7 @@ import { modelCalls, resetRecorders } from "./lib/control";
 import { clickChatInList, composer, loginInBrowser, openSideMenu, sendMessage, shot } from "./lib/ui";
 
 // ADR-0372：一輪花到上限就停在下一次送出之前，做過的事與原因留著，按「繼續」接著做；純文字寫到輸出上限
-// 有提示。12 小時與緩衝滿用 pytest 驗（真的等不了）。上限是全域設定，跑完一定還原。
+// 先自動接著寫 3 次（ADR-0373），還是沒寫完才提示。12 小時與緩衝滿用 pytest 驗（真的等不了）。上限是全域設定，跑完一定還原。
 
 const DEFAULT_CAP = { enabled: true, max_cost_usd: 5 };
 const TINY_CAP = 0.00001; // 假模型每次約 US$0.000018：做完一步就到
@@ -84,7 +84,7 @@ test("花到上限：做完手上這一步才停，寫明原因與金額，重�
   await shot(page, info, "continued");
 });
 
-test("純文字寫到輸出上限：提示後面沒寫完，重新整理後還在", async ({ page }, info) => {
+test("純文字一直寫到輸出上限：接著寫 3 次後提示後面沒寫完，重新整理後還在", async ({ page }, info) => {
   const chat = "被截斷的回覆";
   await createSoul(admin, "CutReplySoul");
   await createChat(admin, { id: "output-truncated-chat", title: chat, agentId: "CutReplySoul" });
@@ -92,7 +92,9 @@ test("純文字寫到輸出上限：提示後面沒寫完，重新整理後還�
   await clickChatInList(page, chat);
 
   await sendMessage(page, MODEL_LENGTH_REQUEST);
-  await expect(page.getByText(FAKE_CUT_REPLY)).toBeVisible();
+  await expect(page.getByText(FAKE_CUT_REPLY.repeat(4))).toBeVisible(); // 第一次加上接的 3 次，不掉字
+  await expect(page.getByRole("separator").filter({ hasText: "自動接著寫（3/3）" })).toHaveCount(1);
+  expect((await modelCalls()).length).toBe(4);
   const warning = page.getByTestId("turn-warning-list").getByText(CUT_OFF);
   await expect(warning).toHaveCount(1);
   await shot(page, info, "cut", warning);

@@ -206,7 +206,7 @@ def test_elicitation_hooks_get_no_path_to_the_model():
 )
 def test_http_status_maps_to_the_claude_code_error_names(status, error_type):
     assert retry.error_type_for_status(status) == error_type
-    tagged = retry.on_status(RoundError("boom"), status, {}, "busy")
+    tagged = retry.on_status(RoundError("boom"), status, {}, "busy", streaming=True)
     assert tagged.error_type == error_type
 
 

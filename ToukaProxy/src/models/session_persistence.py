@@ -239,6 +239,8 @@ class BufferedStreamState(PersistenceModel):
     # 「在場」倒數（ADR-0366）：還有幾秒降級、時鐘記過幾次；沒有時鐘的串流不帶
     lapse_in_seconds: float | None = None
     presence_touch: int | None = None
+    # 伺服器現在的時間（毫秒 epoch）：重播的倒數據此扣掉兩邊時鐘的差（ADR-0373）
+    server_now_ms: int | None = None
 
 
 class SessionStreamStateResponse(PersistenceModel):
