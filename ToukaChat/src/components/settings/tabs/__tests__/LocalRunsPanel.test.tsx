@@ -19,7 +19,7 @@ import { LocalRunsPanel } from '../LocalRunsPanel';
 
 const RUN = {
     job: 'J1', command: 'python main.py', soul: 'soul-1', conversation: '舊標題', session_id: 's1',
-    folder: 'Game', subfolder: null, decided_by: 'helper_window', seconds: 125, stopping: false,
+    folder: 'Game', subfolder: null, decided_by: 'helper_window', seconds: 125, stopping: false, starting: false,
 };
 const ENDED = { ...RUN, job: 'E1', ended_seconds_ago: 30, why: 'ended', code: 0 };
 
@@ -50,6 +50,7 @@ describe('LocalRunsPanel（ADR-0353 PR 7b）', () => {
         [{ soul: 'gone' }, 'gone・做遊戲'],
         [{ decided_by: 'auto_review' }, '審查員放行'],
         [{ decided_by: 'yolo' }, 'YOLO 直接跑'],
+        [{ starting: true }, '・還沒開始$'],
     ])('Touka 不知道的用小幫手給的（%j）', (changes, text) => {
         list({ running: [{ ...RUN, ...changes }] });
         render(<LocalRunsPanel />);

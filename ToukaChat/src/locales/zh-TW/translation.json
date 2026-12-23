@@ -1504,6 +1504,7 @@
         "about": "{{soul}}・{{title}}・{{folder}}",
         "state": "{{by}}・{{state}}",
         "running": "已經跑了 {{time}}",
+        "starting": "還沒開始",
         "ended": "{{time}}前結束：{{why}}",
         "by": {
           "helper_window": "你在小幫手按了核准",

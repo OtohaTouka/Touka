@@ -1597,6 +1597,21 @@ def test_no_new_lease_while_something_is_not_stopped(main_window, monkeypatch) -
     assert window._look_before_a_lease() == "run_not_stopped"
 
 
+def test_files_that_stay_in_use_do_not_open_the_helper(monkeypatch) -> None:
+    """當成沒有配對開下去的話，租約會被結束，人還去重新配對。"""
+    said: list[str] = []
+
+    def in_use(_file: Path) -> Settings:
+        raise PermissionError(13, "in use")
+
+    monkeypatch.setattr(app_module.winapi, "acquire_single_instance", lambda: True)
+    monkeypatch.setattr(app_module.winapi, "create_show_event", lambda: None)
+    monkeypatch.setattr(app_module, "load_settings", in_use)
+    monkeypatch.setattr(app_module.messagebox, "showerror", lambda _title, text: said.append(text))
+    assert app_module.main() == 1
+    assert ["再打開一次" in text for text in said] == [True]
+
+
 def test_stopping_everything_ends_the_lease_and_the_batch(main_window, monkeypatch) -> None:
     window, _switches, _helper = main_window
     window._lease.start_lease(window._lease.prepare())

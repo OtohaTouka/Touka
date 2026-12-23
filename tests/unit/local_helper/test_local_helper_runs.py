@@ -346,7 +346,8 @@ def test_touka_is_told_what_runs_and_what_ended(world: World) -> None:
         "subfolder": "out/one",
         "command": "python -V",
     }
-    assert running == [{"job": "job-2", "run": run, **same, "seconds": 2, "stopping": False}]
+    going = {"stopping": False, "starting": False}
+    assert running == [{"job": "job-2", "run": run, **same, "seconds": 2, **going}]
     assert set(running[0]) == RUN_SEEN_FIELDS
     (old,) = recent
     assert set(old) == RUN_ENDED_FIELDS
@@ -357,6 +358,22 @@ def test_touka_is_told_what_runs_and_what_ended(world: World) -> None:
     assert old["seconds"] == 0, "跑了多久算到結束為止"
     world.runs.stop_one(run=run)
     assert world.runs.told_to("fp-1")[0][0]["stopping"] is True
+
+
+def test_one_that_has_not_started_is_told_as_such(world: World, monkeypatch: Any) -> None:
+    """在等同一個資料夾的上一個收乾淨：列得出來、停得掉，但不能說已經在跑。"""
+    seen: list[tuple[bool, bool]] = []
+    create = world.windows.create
+
+    def look(*given: Any) -> Any:
+        ((told,), _done) = world.runs.told_to("fp-1")
+        seen.append((world.runs.running()[0].starting, told["starting"]))
+        return create(*given) if given else None
+
+    monkeypatch.setattr(world.windows, "create", look)
+    world.start()
+    look()
+    assert seen == [(True, True), (False, False)]
 
 
 def test_only_the_last_ones_are_told_and_the_newest_comes_first(world: World) -> None:
@@ -630,6 +647,26 @@ def test_using_up_the_windows_of_the_session_stops_it(world: World) -> None:
     world.step()
     assert world.ends() == [("crowded", 1)]
     assert _refused(lambda: world.runs.check_room(FOLDER)) == "run_crowded"
+    assert _refused(world.start) == "run_crowded"
+    world.step()
+    world.windows.objects = 8_000
+    world.tick()
+    world.start()
+
+
+def test_not_knowing_the_windows_of_the_session_for_long_stops_it(world: World) -> None:
+    """快用完的時候可能剛好問不到：一兩次不算，問不到 10 秒就當成太多。"""
+    run = world.start()
+    job = world.job(run)
+    world.windows.objects = -1
+    for _ in range(10):
+        world.tick()
+        assert job.alive
+    world.tick()
+    world.tick()
+    assert job.alive == set()
+    world.step()
+    assert world.ends() == [("crowded", 1)]
     assert _refused(world.start) == "run_crowded"
     world.step()
     world.windows.objects = 8_000

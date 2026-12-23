@@ -1506,6 +1506,7 @@
         "about": "{{soul}} · {{title}} · {{folder}}",
         "state": "{{by}} · {{state}}",
         "running": "Running for {{time}}",
+        "starting": "Not started yet",
         "ended": "Ended {{time}} ago: {{why}}",
         "by": {
           "helper_window": "you approved it in the helper",
