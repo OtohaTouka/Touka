@@ -269,6 +269,21 @@ async def test_unreported_side_calls_are_estimated_only_in_the_ledger(
     assert ledger.spent_usd > 0
 
 
+async def test_an_unreadable_answer_still_books_the_input(side: SideCalls) -> None:
+    """回應讀不懂也已計費：回覆當成沒有字，送出的輸入照估."""
+    empty, unreadable = TurnSpend(None), TurnSpend(None)
+    side.answers = [{"choices": []}, {"choices": [None]}]
+
+    async def call(ledger: TurnSpend) -> Any:
+        turn_spend.bind_turn_spend({TURN_SPEND: ledger})
+        return await side.ask()
+
+    await asyncio.create_task(call(empty))
+    result = await asyncio.create_task(call(unreadable))
+    assert not result.ok and side.booked == []
+    assert unreadable.spent_usd == pytest.approx(empty.spent_usd) and empty.spent_usd > 0
+
+
 async def test_a_call_that_never_left_costs_nothing(
     side: SideCalls, monkeypatch: pytest.MonkeyPatch
 ) -> None:
