@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import threading
 from dataclasses import dataclass, field
+from itertools import islice
 from typing import TYPE_CHECKING, Final
 
 from touka_local.cages import CLOSING
@@ -42,6 +43,10 @@ _STUCK_SECONDS: Final = _LOOK_SECONDS + 5 * _MINUTE
 _TELL_SECONDS: Final = 60 * _MINUTE
 NEARLY_FULL: Final = MAX_EXEC_SCAN_ENTRIES * 8 // 10
 _DRIVES_SECONDS: Final = 10 * _MINUTE
+# 問不到醒著多久時，一次最多當成過了多久
+_MAX_STEP_SECONDS: Final = _MINUTE
+# 不見的裡面沒有名稱的，最多記幾筆；一直放一直刪的程式不能讓它一直變大
+MAX_UNNAMED: Final = 10_000
 
 # 名單那一列要寫的，照這個先後
 WORD_TIDYING: Final = "tidying"
@@ -64,8 +69,8 @@ class Finding:
     cage: Cage
     # 每一類只有顯示得出來的；``GONE`` 是先前看到，現在不見或變回原樣的
     kinds: dict[str, list[AutoRunItem]]
-    # 不見的另外還有幾筆、這一次沒顯示的還有幾筆
-    gone_more: int
+    # 不見的另外還有哪些（只有雜湊，沒有名稱）、這一次沒顯示的還有幾筆
+    unnamed: frozenset[int]
     hidden: int
 
 
@@ -83,13 +88,39 @@ class _State:
     again: bool = False
     misses: int = 0
     entries: int = 0
-    # 基準有的、和基準不同的、先前看到但現在不見的（只留前幾筆與總數）、通知過的
+    # 基準有的、和基準不同的、先前看到但現在不見的（只留前幾筆，其他的只留雜湊）、通知過的
     known: set[_Key] = field(default_factory=set)
     pending: dict[_Key, AutoRunItem] = field(default_factory=dict)
     gone: dict[_Key, AutoRunItem] = field(default_factory=dict)
-    gone_more: int = 0
+    unnamed: frozenset[int] = frozenset()
     told: set[_Key] = field(default_factory=set)
     told_at: float | None = None
+
+
+class AwakeClock:
+    """只算醒著的時間：連睡著的也算的話，睡醒會以為檢查卡住了，把正常的資料夾停用。"""
+
+    def __init__(self, awake: Callable[[], float | None], mono: Callable[[], float]) -> None:
+        """``awake`` 偶爾會問不到（None）；``mono`` 連睡著的也算。"""
+        self._awake, self._mono = awake, mono
+        self._lock = threading.Lock()
+        self._now, self._at = 0.0, mono()
+        # 醒著的時鐘和這裡差多少；第一次問到才知道
+        self._ahead: float | None = None
+
+    def __call__(self) -> float:
+        """現在；只會往前。"""
+        with self._lock:
+            at, awake = self._mono(), self._awake()
+            if awake is None:
+                # 照平常的往前走，但中間可能睡過，一次最多走這麼多
+                self._now += min(at - self._at, _MAX_STEP_SECONDS)
+            else:
+                if self._ahead is None:
+                    self._ahead = self._now - awake
+                self._now = max(self._now, awake + self._ahead)
+            self._at = at
+            return self._now
 
 
 class CageWatch:
@@ -202,8 +233,11 @@ class CageWatch:
         now = {item.mark: item for item in scan.auto_run if base.get(item.mark) != item.sha256}
         before = {**state.gone, **state.pending}
         left = shown_items(item for key, item in before.items() if key not in now)
-        state.gone_more += len(before.keys() - now.keys()) - len(left)
         state.gone = {item.mark: item for item in left}
+        # 回來了的不算不見；記名字的雜湊，同一筆來來去去只算一次
+        rest = {hash(key) for key in before.keys() - now.keys() - state.gone.keys()}
+        rest |= state.unnamed - {hash(key) for key in now}
+        state.unnamed = frozenset(islice(rest, MAX_UNNAMED))
         state.pending, state.known, state.entries = now, set(base), scan.entries_seen
         state.told &= now.keys() | state.gone.keys()
 
@@ -259,7 +293,7 @@ class CageWatch:
             kinds = {kind: shown_items(items) for kind, items in kinds.items()}
             hidden = len(state.pending) - sum(map(len, kinds.values()))
             kinds[GONE] = list(state.gone.values())
-            return Finding(state.cage, kinds, state.gone_more, hidden)
+            return Finding(state.cage, kinds, state.unnamed, hidden)
 
     def accept(self, finding: Finding) -> bool:
         """人按了「看過了」：只有畫面上的算。已經拿掉或重新開放過的不算，回 False。"""
@@ -275,7 +309,7 @@ class CageWatch:
                 # 視窗開著的時候又變了的、又不見了的，還沒看過
                 state.pending = _without(state.pending, seen)
                 state.gone = _without(state.gone, seen | gone)
-                state.gone_more = max(0, state.gone_more - finding.gone_more)
+                state.unnamed -= finding.unnamed
                 state.told &= state.pending.keys()
                 state.told_at = None
         return True

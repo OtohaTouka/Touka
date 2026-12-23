@@ -39,6 +39,9 @@ class _Client:
         self.results.append((job_id, payload))
         return True
 
+    def report_runs(self, _payload: dict[str, Any]) -> int:
+        return 200
+
     def report_folders(self, _payload: dict[str, Any]) -> bool:
         return True
 

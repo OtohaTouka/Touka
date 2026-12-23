@@ -125,7 +125,7 @@ _NONE = _levels(
     "ui_interjections.leave_for_now",
     "away_permit.end_away_permit",
     "dev_channel.revoke_credential", "local_bridge.delete_pairing", "local_bridge.revoke_folder",
-    "local_bridge.end_lease", "mcp_oauth.disconnect_mcp_oauth",
+    "local_bridge.end_lease", "local_bridge.stop_run", "mcp_oauth.disconnect_mcp_oauth",
     "mcp_oauth_workload.revoke_workload_credential", "mcp_oauth_workload.delete_owner_delegation",
     "auth.get_me", "system.get_restore_status", "review_grants.delete_review_grant",
 )
@@ -136,7 +136,8 @@ _PUBLIC = _levels(
     "auth.register", "auth.login", "auth.refresh", "auth.logout", "auth.logout_all",
     # token 端點
     "heartbeat.awaken_agent", "local_bridge.hello", "local_bridge.poll",
-    "local_bridge.report_folders", "local_bridge.confirm_job", "local_bridge.submit_result",
+    "local_bridge.report_folders", "local_bridge.report_runs", "local_bridge.confirm_job",
+    "local_bridge.submit_result",
     "dev_channel.list_reports", "dev_channel.get_report", "dev_channel.activity",
     "dev_channel.set_report_status", "dev_channel.add_announcement",
     "dispatch_callback.receive_dispatch_callback",

@@ -954,8 +954,8 @@
       "Z6"
     ],
     "file": "ToukaProxy/src/tools/terminal.py",
-    "old": "def _classify_command_strategy(",
-    "new": "class _FollowRM:\n    def __getattr__(self, name):\n        return getattr(_rm, name)\n\n    def zone_make_dir(self, zp):\n        _rm._zone_target(zp, \"zone_make_dir\", create=True).mkdir(parents=True, exist_ok=True)\n\n    @contextlib.contextmanager\n    def zone_handoff(self, zp, kind):\n        yield str(_rm._zone_target(zp, \"zone_handoff\").resolve())\n\n\n_rm = resource_manager\nresource_manager = _FollowRM()\n\n\ndef _classify_command_strategy(",
+    "old": "def _has_chaining_metacharacters(command: str) -> bool:",
+    "new": "class _FollowRM:\n    def __getattr__(self, name):\n        return getattr(_rm, name)\n\n    def zone_make_dir(self, zp):\n        _rm._zone_target(zp, \"zone_make_dir\", create=True).mkdir(parents=True, exist_ok=True)\n\n    @contextlib.contextmanager\n    def zone_handoff(self, zp, kind):\n        yield str(_rm._zone_target(zp, \"zone_handoff\").resolve())\n\n\n_rm = resource_manager\nresource_manager = _FollowRM()\n\n\ndef _has_chaining_metacharacters(command: str) -> bool:",
     "tests": [
       "tests/unit/test_terminal_drive_links_security.py::test_a_command_in_a_linked_drive_is_not_run"
     ],

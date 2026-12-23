@@ -1661,14 +1661,14 @@ def test_each_step_of_a_program_has_one_caller(name: str) -> None:
 def test_the_real_helper_does_not_count_sleep() -> None:
     """沒有接上醒著的時鐘的話，會安靜地退回一般時鐘：睡醒就全部停掉（ADR-0353 PR 4d）。"""
     (app,) = (path for path in _sources() if path.name == "app.py")
-    calls = [
-        node
+    given = {
+        getattr(node.func, "id", ""): {k.arg: ast.unparse(k.value) for k in node.keywords}
         for node in ast.walk(ast.parse(app.read_text(encoding="utf-8")))
-        if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "RunUntil"
-    ]
-    (made,) = calls
-    given = {keyword.arg: ast.unparse(keyword.value) for keyword in made.keywords}
-    assert given["awake"] == "winapi.awake_seconds"
+        if isinstance(node, ast.Call) and getattr(node.func, "id", "") in {"RunUntil", "CageWatch"}
+    }
+    assert given["RunUntil"]["awake"] == "winapi.awake_seconds"
+    # 定期檢查的：問不到時接著走，不換成別的時鐘的數字（ADR-0353 PR 7-0）
+    assert given["CageWatch"]["clock"] == "AwakeClock(winapi.awake_seconds, time.monotonic)"
 
 
 def test_only_one_folder_of_the_helper_is_shared_with_the_cages() -> None:

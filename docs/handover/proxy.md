@@ -41,7 +41,7 @@
 - **git 看得到、靈魂會用，第一個 PR（2026-12-01，ADR-0341，git-integration PR 5；在 `dev`，等下一版）**：底線多 F8：終端裡的推送、開 PR、`gh` 一類，以及「看」與「整理暫存區」以外的 git 指令（commit、merge、reset、刪或強制移動分支、改 git 設定…）三種模式都只有人能核准、沒人在場拒絕；名單在 `utils/git_command.py`。換靈魂存對話不再寫 `.touka_handover.md`（已經有的不刪）。
   - 已做：PR 1a（讀 git 的底層）、4a（`git_write`：commit 與 new_branch，只在專用空間、在執行器裡跑；已知限制見 ADR-0341 與 SECURITY「git 的已知限制」）、4b（看的工具 `git`：status、diff、log、branches，只讀、三種模式都放行，輸出跳脫並遮金鑰，每個靈魂同時一個讀取）、1b（狀態、diff、快照）、2（畫面的三個唯讀端點）、3（回合卡片：網頁與心跳每回合比一次專案，事件 `turn_files` 存進 `changedFiles`、不送給模型；開始和結束時都沒有 git 或什麼都沒改不送、按停止不比對；已知限制見 ADR-0341）；全部做完。
   - 後續任務：既有遮金鑰的 PRIVATE KEY、JWT 樣式遇到特別排列的大量輸入是平方時間（見 SECURITY「git 的已知限制」），要和前端 `toolRecords.ts` 一起改。
-  - 後續任務：F1–F7 的指令位置還不認 shell 保留字（`if rm …`）與合寫的 `-lc`（`bash -lc 'rm …'`）；F8 已經認（ADR-0341 已知限制）。
+  - 後續任務：F1–F7 的指令位置還不認 `coproc`；F8 已經認。保留字（`if rm …`）ADR-0371 起認得，合寫的 `-lc` 也認得。
 - **成品預覽結果附給靈魂（2026-12-01，ADR-0339，artifact-feedback PR 2；在 `dev`，等下一版）**：請求欄位 `artifact_checks`（寬鬆接收、逐筆驗證、不送廠商），只在網頁那條路而且不是群聊時，`ContextLayer` 在最後一則 user 尾端附 `<artifact_checks>`（不進歷史）。
 - **後端只信任 Touka 自己的網頁（2026-11-30，ADR-0337，ui-origin；在 `dev`，等下一版）**：CORS 與來源檢查共用 `utils/ui_origin.py` 的名單（本機或私網、開在 `CHAT_PORT`，沒設就是 3001；加上明確設定的 `UI_DEFAULT_URL` 與 `ALLOWED_ORIGINS`），不再信任 3000 埠與 `vscode-webview://`；登入、續期、登出、登出所有地方先查來源。升級注意：網頁開在 3001 以外要設 `CHAT_PORT`（compose 已把它傳給後端）；網頁和後端同網址的反向代理要把網址寫進 `ALLOWED_ORIGINS`。修不到的（只擋網頁裡的腳本：那個埠上的伺服器程式在你用瀏覽器開它時拿得到 cookie；信任靠埠號；cookie 不分埠能讓人被登出、首裝前領卡、Heartbeat 的 `*`）見 SECURITY.md。
 - **「登出」只登出這一處、另有「登出所有地方」（2026-11-30，ADR-0336，session-revoke PR B；在 `dev`，等下一版）**：`/auth/logout` 只拿掉那一處的 session、不設水位；`/auth/logout/all` 撤銷全部並設水位；兩個共用驗卡（`_live_place`）。access token 帶 `sid`，`sid` 不在就失效（只登出的那處、被擠掉的那處立刻失效；沒有 `sid` 的舊 access token 照舊只看水位）。換後端打 `/auth/logout/all`。要讓偷到的卡失效改按「登出所有地方」或改密碼。要更新 Docker 的後端與網頁才生效。
@@ -225,7 +225,7 @@
 - `GET /heartbeat/test` 2026-11-09 起要管理員；成功時的回應內容要再收斂（候選）。
 - （已過時，2026-11-16 更正）子代理拿不到專案：ADR-0309 起子代理派出時用對話綁定的專案算一次、寫進子代理的 ctx，檔案工具看得到。
 - （2026-11-17 已修，ADR-0318 PR 2：子代理跟著那段對話的停止一起停）同步派子代理（沒列 `mission_tools` 的 `dispatch_subagent`，以及 `dispatch_subagent_group`）時按停止：子代理照樣跑完、花額度，結果收不回；留給可視性第二批（停止與逾時）兩個一起改（ADR-0316 PR 2 補記）。
-- YOLO 的串接指令（`;`、`&&`、`|` 等）：執行器裡、有人在場（可放寬的一輪）的串接已經照跑（ADR-0371）。執行器以外的串接、嵌入（`$(…)`、反引號）、看不出要跑什麼的串接（指令字是變數、`eval`、heredoc 等）、拆不了的串接與子代理的串接仍是執行器判 ALLOW 不跳核准卡、終端的 `classify_command` 升成 CONFIRM 走舊 ToukaUI 通道，網頁聊天裡等於被擋（ADR-0316 只把說法改成照實寫）。候選：有人在場時這幾種改跳聊天核准卡。
+- YOLO 的串接指令（`;`、`&&`、`|` 等）：執行器判 ALLOW 不跳核准卡，終端的 `classify_command` 升成 CONFIRM 走舊 ToukaUI 通道，網頁聊天裡等於被擋（原本就有；ADR-0316 只把說法改成照實寫）。候選：執行器與終端用同一個判斷，有人在場時跳聊天核准卡。（2026-12-23，ADR-0371：執行器裡、可放寬的一輪，整條只看不改的串接已照跑；一般串接照跑〔C5〕在 C2 之後另開 PR，做法改成「完全認得的寫法才跑」。）
 - 原生 `/v1/messages` 第一輪不清用戶端放在訊息上的快取斷點；system 有會變區塊（看板、舊摘要、沒連上的 MCP）時切成兩個斷點，用戶端帶兩個以上就超過 4 個、Anthropic 回 400（原本就有，ADR-0316 審查時發現）。候選：第一輪先把用戶端訊息斷點收斂到 1 個。
 - OpenAI 形狀的 system 內容是 list 時，`inject_openai_system` 的 `content += str` 會把字元一個個塞進 list，專案等說明會被默默丟掉（原本就有，以前是直接出錯；ADR-0316 審查時發現）。
 - 【推測】刪除靈魂的「不可刪」名單（`routers/souls.py` 的 `_UNDELETABLE_SOULS`）比對分大小寫；在不分大小寫的檔案系統（Windows 本機整合模式）上，`DELETE /v1/souls/debugagent` 可能刪到 DebugAgent 的資料夾（要 admin 密碼；原本就有，ADR-0287 審查時發現、範圍外）。

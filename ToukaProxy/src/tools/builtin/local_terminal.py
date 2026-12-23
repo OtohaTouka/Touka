@@ -48,7 +48,7 @@ from src.services.local_execution import (
     refused,
     shown_name,
 )
-from src.services.local_runs import STOPPED_IN_HELPER, get_local_runs
+from src.services.local_runs import STOPPED_BY_TOUKA, STOPPED_IN_HELPER, get_local_runs
 from src.utils.isolation_policy import LOCAL_TERMINAL_TOOL
 from src.utils.local_bridge_signing import (
     DECIDED_BY_HELPER_PROMPT,
@@ -57,18 +57,21 @@ from src.utils.local_bridge_signing import (
 )
 from src.utils.local_command import why_unclear
 from src.utils.presence import PRESENCE_LAPSED
-from src.utils.tool_events import tool_stream_event
+from src.utils.tool_events import tool_stream_event, tool_waiting_event
 
 from .local_helper import await_with_waiting_hint
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
+    from src.models.local_bridge import LocalRunDecision
     from src.services.local_execution import LocalCommand
     from src.services.local_runs import LocalRun, Seen
 
 # 開始之後最多等這麼久，跑完就直接回結果；還沒完就回編號
 FIRST_WAIT_SECONDS: Final = 30.0
+# 畫面上「在小幫手等你按」多久看一次要不要開、要不要收
+_LOOK_AT_WINDOW_SECONDS: Final = 1.0
 # 這一輪要人按的沒人按過：照模式放行的還能跑，但小幫手要改成跳視窗時來不及問，會直接拒絕
 _TOO_SHORT_TO_ASK: Final = 30.0
 _HELPER_REFUSES_TO_ASK: Final = "bad_request"
@@ -127,14 +130,24 @@ _NOT_STARTED: Final[dict[str, str]] = {
 # 小幫手說的「為什麼停下來」；跑完的另外寫結束碼
 _STOPPED_BECAUSE: Final[dict[str, str]] = {
     STOPPED_IN_HELPER: "the user stopped it in the local helper. Do not start it again on your own",
-    "withdrawn": "Touka stopped it",
+    STOPPED_BY_TOUKA: "Touka stopped it",
     "paused": "the lease ended or the local helper lost touch with Touka",
     "folder": "its folder is no longer open for running programs",
-    "screen": "the user's screen was locked or switched",
-    "crowded": "it opened too many windows",
+    "screen": "a repeated check found that it might reach the user's screen",
+    "crowded": "window resources were running out, or the local helper could not check them",
     "unwatched": "the local helper could no longer watch it",
     "not_started": "it never started",
 }
+# 人從設定頁按過停止；小幫手只知道是 Touka 叫它停的，也可能是靈魂先停、或剛好跑完
+_PRESSED_STOP: Final = (
+    "The user pressed stop for this run in Touka's settings page. "
+    "Do not start it again on your own."
+)
+_PRESSED_EARLY: Final = refused(
+    "The user pressed stop for this command in Touka's settings page before it started.",
+    "user_stopped",
+    _TALK_FIRST,
+)
 
 
 async def local_terminal(action: str = "", **kwargs: Any) -> str:
@@ -165,6 +178,11 @@ class _Screen:
         """新的輸出接在後面."""
         if self.emit is not None and self.call_id:
             await self.emit(tool_stream_event(call_id=self.call_id, chunk=text))
+
+    async def waiting(self, *, on: bool) -> None:
+        """在（或不在）小幫手的視窗等人按."""
+        if self.emit is not None and self.call_id:
+            await self.emit(tool_waiting_event(call_id=self.call_id, waiting=on))
 
 
 async def _run(command: LocalCommand, ctx: Any, screen: _Screen) -> str:
@@ -253,11 +271,17 @@ async def _send(
         "reasons": command.why,
     }
     nonce, check = secrets.token_urlsafe(16), StartCheck(command, ctx)
+    sign, sent = run_signer(key, args, nonce, command.decided_by), []
+
+    def signer(job_id: str) -> LocalRunDecision:
+        sent.append(job_id)
+        return sign(job_id)
+
     submission = get_local_bridge().submit(
         ACTION_RUN,
         args,
         soul,
-        signer=run_signer(key, args, nonce, command.decided_by),
+        signer=signer,
         run=RunTicket(
             nonce=nonce,
             check=check,
@@ -266,14 +290,35 @@ async def _send(
     )
     asking = command.decided_by == DECIDED_BY_HELPER_PROMPT
     hint = WAITING_FOR_PERSON if asking else WAITING_BY_MODE
+    watching = asyncio.create_task(_watch_window(sent, screen, asking=asking))
     try:
-        if screen.emit is None or not screen.call_id:
-            return await submission, check
-        return await await_with_waiting_hint(submission, screen.emit, screen.call_id, hint), check
+        try:
+            if screen.emit is None or not screen.call_id:
+                return await submission, check
+            told = await_with_waiting_hint(submission, screen.emit, screen.call_id, hint)
+            return await told, check
+        finally:
+            watching.cancel()
+            await asyncio.gather(watching, return_exceptions=True)  # 送不出去也不能蓋掉上面的
     except asyncio.CancelledError:
         if check.run is not None:  # 答應了、還沒拿到編號：之後沒有人停得了它
             get_local_runs().stop_soon(check.run)
         raise
+
+
+async def _watch_window(sent: list[str], screen: _Screen, *, asking: bool) -> None:
+    """小幫手的視窗在等人按時告訴畫面，不等了就收回；要人按的送出去就算在等."""
+    told = False
+    try:
+        while True:
+            await asyncio.sleep(_LOOK_AT_WINDOW_SECONDS)
+            waiting = asking or get_local_bridge().waiting_job in sent
+            if waiting != told:
+                told = waiting
+                await screen.waiting(on=waiting)
+    finally:
+        if told:
+            await screen.waiting(on=False)
 
 
 def _is_a_no(result: LocalJobResult) -> bool:
@@ -297,6 +342,8 @@ async def _did_not_start(
         await note_no(ctx)
     if unknown:
         return _UNKNOWN_START
+    if check.run is not None and check.run.said_no:
+        return _PRESSED_EARLY
     answers = answers_of(ctx)
     if result.code == _NOBODY_ANSWERED and answers is not None:
         answers.unanswered = True
@@ -335,6 +382,8 @@ async def _stop(run: LocalRun, ctx: Any) -> str:
     await _count_stop(run, ctx)
     if run.by_person:
         return f"Run {run.id} is not running: {_STOPPED_BECAUSE[STOPPED_IN_HELPER]}."
+    if run.said_no and confirmed:
+        return f"Run {run.id} is not running. {_PRESSED_STOP}"
     if confirmed:
         return f"Run {run.id} was told to stop and the local helper confirmed it."
     return (
@@ -366,6 +415,8 @@ def _describe(run: LocalRun, seen: Seen, notes: list[str]) -> str:
     else:
         state = f"{'' if last.code == 0 else '❌ '}Run {run.id} ended with exit code {last.code}."
     lines = [state, *notes]
+    if run.said_no and last.why != STOPPED_IN_HELPER:
+        lines.append(_PRESSED_STOP)
     if last.cut:
         lines.append("The program printed more than the local helper keeps (8 MB).")
     if seen.earlier:

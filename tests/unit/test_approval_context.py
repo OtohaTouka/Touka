@@ -11,7 +11,7 @@ import asyncio
 import json
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from src.adapters.tool_schema import reorder_system_stable_first, to_cached_system
@@ -21,6 +21,7 @@ from src.models.identity import AgentIdentity
 from src.models.policy import PolicyContext, PolicyDecision
 from src.models.safety import AuthPoliciesConfig, SafetyRules, ToolRiskConfig
 from src.services import approval_flow
+from src.services.autonomy import autonomy_service
 from src.services.context_snapshot_service import BLOCK_META
 from src.services.permission_service import permission_service
 from src.services.prompt_blocks import (
@@ -36,6 +37,7 @@ from src.services.prompt_blocks import (
 )
 from src.services.tool_executor import ToolExecutor
 from src.tools import terminal as terminal_tool
+from src.utils.async_db import session_service
 from src.utils.permission_grants import NameGrant
 from src.utils.presence import PRESENCE_LAPSE_SECONDS, blocked_call_suggestion, no_human_followup
 
@@ -174,27 +176,14 @@ def test_yolo_mentions_that_chained_commands_are_not_auto_run() -> None:
     assert "chain or embed" not in _block("Auto", True)
 
 
-def test_with_the_relaxation_yolo_says_chains_run_and_embedding_does_not() -> None:
-    """開關開著、有人在場（ADR-0371）：執行器裡串接照跑，嵌入與執行器以外的串接不自動跑."""
-    text = _block("YOLO", True, relaxed=True)
-    assert "chained shell commands (;, |, &&, ||, line breaks) run" in text
-    assert "embed other commands (backticks, $(...))" in text
-    for hidden in ("a variable as its name", "eval", "trap", "here-document", "into a shell"):
-        assert hidden in text
-    assert "outside the executor are not run automatically" in text
-    assert "chain or embed other commands" not in text
-    # 沒人在場或開關關掉時照舊
-    assert "chain or embed other commands" in _block("YOLO", False, relaxed=True)
-    assert "chain or embed other commands" in _block("YOLO", True, relaxed=False)
-
-
 def test_with_the_relaxation_auto_says_read_only_commands_run() -> None:
     text = _block("Auto", True, relaxed=True)
     assert "simple read-only commands run directly" in text
     assert "In the executor, while the person here is still active" in text
     assert "read-only commands run" not in _block("Auto", True)
     assert "read-only commands run" not in _block("Auto", False, relaxed=True)
-    assert _block("Manual", True, relaxed=True) == _block("Manual", True)
+    for mode in ("Manual", "YOLO"):  # YOLO 的串接說法不變：照舊勸它拆成一條一條
+        assert _block(mode, True, relaxed=True) == _block(mode, True)
 
 
 def test_unknown_mode_is_described_as_manual() -> None:
@@ -313,6 +302,30 @@ async def test_the_listing_and_the_block_do_not_change_after_the_hour(mode: str)
     assert seen[0] == seen[1]
     assert "ask_user" in seen[0][0]
     assert f"<{APPROVAL_CONTEXT}>" in seen[0][1]
+
+
+_WEB = {"resumable_stream": True, "session_id": "s-mode", "ui_authorized": True}
+
+
+@pytest.mark.parametrize(
+    ("switch", "fields", "told"),
+    [
+        (True, {}, True),
+        (False, {}, False),
+        (True, {"ui_authorized": None}, False),  # VS Code：不是網頁的那一輪
+        (True, {"incognito": True}, False),
+    ],
+    ids=["web", "switch-off", "vs-code", "incognito"],
+)
+async def test_the_soul_is_told_about_readonly_commands_only_when_they_run_directly(
+    monkeypatch, switch: bool, fields: dict[str, Any], told: bool
+) -> None:
+    monkeypatch.setitem(autonomy_service.config, "relaxations", {"readonly_commands": switch})
+    stored = {"agent_id": "DebugAgent", "auth_level": "Auto", "active_mcp_servers": []}
+    monkeypatch.setattr(session_service, "get_session_by_id", AsyncMock(return_value=stored))
+    text = await _layer_system(["execute_command"], _layer_ctx(**{**_WEB, **fields}))
+    assert f"<{APPROVAL_CONTEXT}>" in text
+    assert ("simple read-only commands run directly" in text) is told
 
 
 async def test_no_listed_tools_means_no_block() -> None:

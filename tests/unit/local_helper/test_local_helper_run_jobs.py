@@ -18,7 +18,7 @@ from touka_local.approval import (
 )
 from touka_local.cage_folder import new_cage_name
 from touka_local.cages import Cage
-from touka_local.connection import AuthLost
+from touka_local.connection import AuthLost, ConnectionLost, NotTouka
 from touka_local.errors import Refused
 from touka_local.exec_records import ExecRecords
 from touka_local.executable_scan import ScanResult
@@ -27,11 +27,14 @@ from touka_local.lease import REASON_STOPPED
 from touka_local.operations import Operations
 from touka_local.protocol import (
     ACTIONS,
+    PROTOCOL_VERSION,
     RUN_ACTIONS,
+    RUN_REPORT_FIELDS,
     ProtocolError,
     parse_poll_response,
 )
 from touka_local.run_jobs import START_SECONDS, RunJobs
+from touka_local.run_report import OLD_TOUKA_SECONDS, RUN_REPORT_SECONDS
 from touka_local.run_request import (
     MAX_ASKED_CHARS,
     MAX_ASKED_LINES,
@@ -51,6 +54,7 @@ from touka_local.service import (
     RUN_ASKING,
     RUN_NOT_TOLD,
     RUN_STARTED,
+    STATE_ONLINE,
     HelperService,
     connect_lease,
 )
@@ -126,6 +130,10 @@ class _Client:
     fingerprint: str = "fp-1"
     # 回報結果時連線出錯
     lost: bool = False
+    # 租約與程式的回報（ADR-0353 PR 7a）：收到的，與怎麼回
+    told: list[dict[str, Any]] = field(default_factory=list)
+    says: Callable[[], int] = lambda: 200
+    folders: list[dict[str, Any]] = field(default_factory=list)
 
     def pairing_fingerprint(self) -> str:
         return self.fingerprint
@@ -147,8 +155,13 @@ class _Client:
         self.results.append((job_id, payload))
         return True
 
-    def report_folders(self, _payload: dict[str, Any]) -> bool:
+    def report_folders(self, payload: dict[str, Any]) -> bool:
+        self.folders.append(payload)
         return True
+
+    def report_runs(self, payload: dict[str, Any]) -> int:
+        self.told.append(payload)
+        return self.says()
 
 
 class _Runs:
@@ -166,11 +179,19 @@ class _Runs:
         self.left = 0
         # 建立程式的那段時間裡發生的事
         self.during: Callable[[], object] = lambda: None
+        # 每個配對各有哪些正在跑、跑完的
+        self.programs: dict[str, tuple[list[dict[str, Any]], list[dict[str, Any]]]] = {}
 
     def check_room(self, place: str) -> None:
         self.places.append(place)
+        self.check_new()
+
+    def check_new(self) -> None:
         if self.full is not None:
             raise Refused(self.full)
+
+    def told_to(self, pairing: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        return self.programs.get(pairing, ([], []))
 
     def start(self, approved: Approved, last_look: Callable[[], None]) -> str:
         self.during()
@@ -419,7 +440,9 @@ def test_other_unknown_actions_are_still_turned_away() -> None:
 
 def test_a_good_job_starts_with_exactly_what_was_checked(helper: _Helper) -> None:
     """交出去的是名單上的寫法，不是 Touka 送來的；也不走搬移檔案用的那個沒有章的確認。"""
-    reply = helper.run(path="d:/comfyui/.", subfolder="custom_nodes/my node", input="1\n2")
+    reply = helper.run(
+        path="d:/comfyui/.", folder="comfyui", subfolder="custom_nodes/my node", input="1\n2"
+    )
     assert helper.refusal(reply) == "started"
     assert helper.client.confirmed == []
     assert helper.client.asked == [("job-1", f"{1:022}")]
@@ -452,6 +475,8 @@ def test_a_good_job_starts_with_exactly_what_was_checked(helper: _Helper) -> Non
             "soul": "soul",
             "conversation": "c-1",
         },
+        name="ComfyUI",
+        pairing="fp-1",
     )
 
 
@@ -1775,3 +1800,180 @@ def test_the_helper_does_not_close_while_a_command_waits(helper: _Helper) -> Non
     assert helper.service.request_close() == CLOSE_BLOCKED
     helper.service.reject(request.job.id)
     assert helper.service.request_close() == CLOSE_NOW
+
+
+# --- 告訴 Touka 租約與程式現在怎麼樣（ADR-0353 PR 7a） ---
+
+
+def test_touka_is_told_how_the_lease_and_the_programs_are(helper: _Helper) -> None:
+    current = helper.lease.current()
+    assert current is not None
+    program = {"run": "run-1", "stopping": False, "starting": False}
+    helper.runs.programs["fp-1"] = ([program], [{"run": "run-0"}])
+    helper.poll()
+    report = helper.client.told[-1]
+    assert set(report) == RUN_REPORT_FIELDS
+    assert report["protocol"] == PROTOCOL_VERSION
+    assert report["instance"] == helper.client.folders[-1]["instance"]
+    assert (report["lease"]["state"], report["lease"]["id"]) == ("active", current[0])
+    assert (report["running"], report["recent"]) == ([program], [{"run": "run-0"}])
+    assert (report["blocked"], report["waiting"]) == ([], None)
+
+
+def test_it_is_told_again_only_when_something_changes(helper: _Helper) -> None:
+    helper.poll()
+    before = len(helper.client.told)
+    helper.poll()
+    assert len(helper.client.told) == before
+    helper.lease.end_now(REASON_STOPPED)
+    helper.poll()
+    assert helper.client.told[-1]["lease"]["state"] == "none"
+    assert helper.client.told[-1]["lease"]["last_end"]["reason"] == REASON_STOPPED
+    helper.clock.now += RUN_REPORT_SECONDS
+    helper.poll()
+    assert len(helper.client.told) == before + 2
+    numbers = [report["revision"] for report in helper.client.told]
+    assert numbers == sorted(set(numbers)), "Touka 靠它丟掉晚到的舊回報"
+
+
+@pytest.mark.parametrize("how", ["press", "reject", "take back"])
+def test_touka_is_told_which_job_waits_for_a_person(helper: _Helper, how: str) -> None:
+    request = helper.ask()
+    helper.poll()
+    assert helper.client.told[-1]["waiting"] == request.job.id
+    if how == "press":
+        helper.press(request)
+    elif how == "reject":
+        helper.service.reject(request.job.id)
+    helper.poll(cancelled=[request.job.id] if how == "take back" else [])
+    helper.poll()
+    assert helper.client.told[-1]["waiting"] is None
+
+
+def test_the_next_pairing_is_told_nothing_of_the_last_one(helper: _Helper, fs) -> None:
+    """程式、租約、等人按的搬移清單都是上一個人的（獨立審查）。"""
+    fs.add_file("D:\\Photos\\a.txt")
+    items = {"items": [{"op": "delete", "path": "Photos/a.txt"}], "reason": "整理"}
+    program = {"run": "run-1", "stopping": True, "starting": False}
+    helper.runs.programs["fp-1"] = ([program], [{"run": "run-0"}])
+    helper.poll(job=_reply("propose", items)["job"])
+    helper.poll()
+    assert helper.client.told[-1]["waiting"] == "job-1"
+    first, second = helper.client, _Client(fingerprint="fp-2")
+    helper.service.replace_client(second)  # type: ignore[arg-type]
+    helper.client = second
+    helper.poll()
+    assert helper.gate.current is not None, "視窗還在，只是不告訴新的"
+    (report,) = second.told
+    nothing = {"state": "none", "id": None, "remaining_seconds": None}
+    assert report["lease"] == {**nothing, "paused": [], "last_end": None}
+    assert (report["running"], report["recent"], report["waiting"]) == ([], [], None)
+    # 同一個人貼回來：自己的看得到
+    helper.service.replace_client(first)  # type: ignore[arg-type]
+    helper.client = first
+    helper.poll()
+    assert first.told[-1]["lease"]["last_end"]["reason"] == "pairing"
+    assert (len(first.told[-1]["running"]), first.told[-1]["waiting"]) == (1, "job-1")
+
+
+def test_a_program_belongs_to_the_pairing_that_sent_the_job(helper: _Helper) -> None:
+    """向 Touka 確認要等，這時配對換掉的話，不能算成新的那一個的。"""
+
+    def change() -> bool:
+        helper.client.fingerprint = "fp-2"
+        return True
+
+    helper.client.touka_says = change
+    assert helper.maybe_answer(helper.run()) is None, "新的那一個沒問過，不告訴它"
+    assert helper.runs.started[0].pairing == "fp-1"
+
+
+def test_why_nothing_new_may_run_is_told(helper: _Helper) -> None:
+    helper.runs.full = "run_too_many"
+    helper.folder_verdict = Verdict(FOLDER_OPEN)
+    helper.watch.look_now()
+    helper.service._closing = True
+    for _ in range(3):
+        helper.service._count_ask_miss()
+    helper.poll()
+    report = helper.client.told[-1]
+    assert report["blocked"] == [FOLDER_OPEN, "run_too_many", "helper_closing", "asks_paused"]
+    assert (report["lease"]["state"], report["lease"]["paused"]) == ("paused", [FOLDER_OPEN])
+
+
+@pytest.mark.parametrize("failure", [AuthLost(), NotTouka(), ConnectionLost(), ProtocolError()])
+@pytest.mark.parametrize("status", [200, 404, 500])
+def test_after_a_failed_poll_it_is_told_again(
+    helper: _Helper, status: int, failure: Exception
+) -> None:
+    """Touka 更新之後馬上有；上一版沒有這個入口也不用再等 10 分鐘。"""
+    helper.client.says = lambda: status
+    helper.clock.now += OLD_TOUKA_SECONDS
+    helper.poll()
+    before, poll = len(helper.client.told), helper.client.poll
+    helper.client.poll = lambda **_kwargs: _raise(failure)  # type: ignore[method-assign]
+    assert not helper.service.poll_once()
+    helper.client.poll = poll  # type: ignore[method-assign]
+    helper.poll()
+    assert len(helper.client.told) == before + 1
+
+
+def test_the_same_pairing_on_another_port_is_told_at_once(helper: _Helper) -> None:
+    helper.poll()
+    other = _Client()
+    helper.service.replace_client(other)  # type: ignore[arg-type]
+    helper.client = other
+    helper.poll()
+    assert len(other.told) == 1
+
+
+def test_a_report_that_was_on_its_way_does_not_hold_up_the_new_connection(helper: _Helper) -> None:
+    """送到一半換了連接埠：舊連線沒送到，新的照樣馬上送（獨立審查）。"""
+    first, other = helper.client, _Client()
+
+    def switch() -> int:
+        helper.service.replace_client(other)  # type: ignore[arg-type]
+        return 0
+
+    before, first.says = len(first.told), switch
+    helper.poll()
+    helper.client = other
+    helper.poll()
+    assert (len(first.told), len(other.told)) == (before + 1, 1)
+
+
+def test_the_old_connection_is_told_only_its_own(helper: _Helper, monkeypatch) -> None:
+    """poll 完、還沒回報就換了配對：送出的還是舊的那個連線，只能有它自己的。"""
+    program = {"run": "run-9", "stopping": False, "starting": False}
+    helper.runs.programs["fp-2"] = ([program], [])
+    first, second = helper.client, _Client(fingerprint="fp-2")
+    folders = helper.service._report_folders
+
+    def switch(client: Any) -> None:
+        folders(client)
+        helper.service.replace_client(second)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(helper.service, "_report_folders", switch)
+    before = len(first.told)
+    helper.poll()
+    assert [report["running"] for report in first.told[before:]] == [[]]
+
+
+@pytest.mark.parametrize("broken", ["touka", "runs"])
+def test_a_report_that_goes_wrong_does_not_stop_anything(
+    helper: _Helper, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, broken: str
+) -> None:
+    helper.poll()
+    helper.clock.now += RUN_REPORT_SECONDS
+    if broken == "touka":
+        helper.client.says = lambda: 1 // 0
+    else:
+        monkeypatch.setattr(helper.runs, "told_to", lambda _pairing: 1 // 0)
+    helper.poll()
+    assert helper.service.state == STATE_ONLINE
+    assert "reporting the programs failed" in caplog.text
+    told = len(helper.client.told)
+    helper.client.says = lambda: 200
+    helper.poll()
+    assert len(helper.client.told) == told, "隔一陣子才再試"
+    assert helper.refusal(helper.run()) == "started"

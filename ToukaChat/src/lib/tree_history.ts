@@ -75,6 +75,8 @@ export interface ToolStep {
   resultUnknown?: boolean;
   /** 這一輪停下時這一步還在等核准（同上）：核准卡隨著結束、沒有執行。 */
   notRun?: boolean;
+  /** 小幫手的視窗正在等人按（ADR-0353 PR 7b）；只給畫面看、不存檔，不等了就拿掉，不留 false。 */
+  waitingAtHelper?: boolean;
   approval?: ToolStepApproval;
   interaction?: ToolStepInteraction;
 }

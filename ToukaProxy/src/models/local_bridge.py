@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any, Final, Literal
+from typing import Annotated, Any, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -25,6 +25,11 @@ MAX_REPORTED_FOLDERS: Final = 64
 MAX_REPORTED_PATH_CHARS: Final = 1024
 # 請求的位置包住了已開放的資料夾時，小幫手回報包住了哪些（ADR-0330 2b）
 MAX_CONTAINED_NAMES: Final = 64
+# 租約與程式現在怎麼樣（ADR-0353 PR 7a）：只給配對的人看，只放記憶體
+MAX_REPORTED_RUNS: Final = 4
+MAX_REPORTED_ENDED: Final = 10
+MAX_REPORTED_COMMAND_CHARS: Final = 4_001
+_MAX_REPORTED_CODES: Final = 8
 # 小幫手回的名稱與路徑會顯示在設定頁：不收控制字元與改變顯示方向的字元（小幫手也是這一份）
 UNSAFE_TEXT_PATTERN: Final = r"[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]"
 _UNSAFE_TEXT: Final = re.compile(UNSAFE_TEXT_PATTERN)
@@ -32,6 +37,9 @@ _UNSAFE_TEXT: Final = re.compile(UNSAFE_TEXT_PATTERN)
 _SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 _HEX64_PATTERN: Final = r"^[0-9a-f]{64}$"
 _NONCE_PATTERN: Final = r"^[A-Za-z0-9_-]{22}$"
+_JobId = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
+# 小幫手說的原因：只看格式，不逐一列出，新增一個不用兩邊一起改
+_Code = Annotated[str, Field(pattern=r"^[a-z0-9_]{1,64}$")]
 # 小幫手每次啟動產生一次（secrets.token_urlsafe(16)），和一次性號碼同樣格式
 INSTANCE_PATTERN: Final = _NONCE_PATTERN
 # 協議第 5 版：打招呼時小幫手帶的鑰匙編號（配對鑰匙單向算出的 16 個十六進位字元）
@@ -46,6 +54,8 @@ _ACCOUNT_PATTERN: Final = rf"^(?:[0-9a-f]{{64}}|{ACCOUNT_BLOCKED}|{ACCOUNT_UNKNO
 _ACCOUNT_HELPER_VERSION: Final = (0, 8, 3)
 # 會自己再核一次指令的第一版小幫手（ADR-0353 PR 6b）：更舊的一律不給它跑程式的工作
 _RUNNING_HELPER_VERSION: Final = (0, 17, 0)
+# 會回報租約與程式的第一版（ADR-0353 PR 7a）
+_REPORTING_HELPER_VERSION: Final = (0, 18, 0)
 _HELPER_VERSION: Final = re.compile(r"([0-9]{1,4})\.([0-9]{1,4})\.([0-9]{1,4})")
 # poll 回覆原文的章放在這個標頭（小幫手 protocol.py 也是這一份，parity 測試核對）
 SIGNATURE_HEADER: Final = "X-Touka-Local-Signature"
@@ -85,6 +95,11 @@ def helper_reads_account(version: str) -> bool:
 def helper_runs_commands(version: str | None) -> bool:
     """這一版小幫手能不能跑程式；離線、看不懂的版本都當成不能。"""
     return version is not None and _at_least(version, _RUNNING_HELPER_VERSION)
+
+
+def helper_reports_runs(version: str | None) -> bool:
+    """這一版小幫手會不會回報租約與程式；離線、看不懂的版本都當成不會。"""
+    return version is not None and _at_least(version, _REPORTING_HELPER_VERSION)
 
 
 def _at_least(version: str, wanted: tuple[int, ...]) -> bool:
@@ -209,12 +224,29 @@ class LocalPollResponse(_Strict):
     account: str | None = Field(default=None, pattern=_ACCOUNT_PATTERN)
 
 
-class LocalLeaseStatus(_Strict):
-    """設定頁看的租約狀態，只給配對的人。只供參考：真正決定能不能跑的是小幫手。"""
+class LocalLeaseEnded(_Strict):
+    """小幫手這次啟動之後，上一個結束的租約。"""
 
-    state: Literal["none", "active"]
+    id: str = Field(pattern=_NONCE_PATTERN)
+    reason: _Code
+
+
+class LocalLeaseStatus(_Strict):
+    """設定頁看的租約狀態，只給配對的人。只供參考：真正決定能不能跑的是小幫手。
+
+    ``ending``：要求結束了，小幫手還沒說結束；``ended``：它說結束了。``unsaved``：結束了，但紀錄還沒寫進
+    去，小幫手重開可能又出現。``unknown``：小幫手離線、版本太舊不會回報，或太久沒回報。
+    """
+
+    state: Literal[
+        "none", "active", "paused", "ending", "ended", "unreadable", "unsaved", "unknown"
+    ]
     lease_id: str | None = None
     remaining_seconds: int | None = None
+    paused: list[str] = Field(default_factory=list)
+    last_end: LocalLeaseEnded | None = None
+    # 小幫手現在不開新程式的原因；``asks_paused`` 只擋要人按的
+    blocked: list[str] = Field(default_factory=list)
 
 
 class LocalLeaseEndRequest(_Strict):
@@ -260,6 +292,9 @@ class LocalHelperStatus(_Strict):
     online: bool
     helper_version: str | None = None
     version_problem: Literal["helper_older", "touka_older"] | None = None
+    # 這一版小幫手能不能跑程式、會不會回報租約與程式；離線時都是 False
+    runs_programs: bool = False
+    reports_runs: bool = False
 
 
 def _displayable(value: str) -> str:
@@ -314,6 +349,107 @@ class LocalFolderList(_Strict):
     exposed: bool = False
     folders: list[LocalFolderEntry] | None = None
     omitted: int = 0
+
+
+class LocalLeaseSeen(_Strict):
+    """回報裡的租約：開著（含暫停中）的才有編號與剩下的秒數。"""
+
+    state: Literal["active", "paused", "none", "unreadable", "unsaved"]
+    id: str | None = Field(pattern=_NONCE_PATTERN)
+    remaining_seconds: int | None = Field(ge=1, le=MAX_LEASE_SECONDS)
+    paused: list[_Code] = Field(max_length=_MAX_REPORTED_CODES)
+    last_end: LocalLeaseEnded | None
+
+    @model_validator(mode="after")
+    def _open_ones_have_an_id(self) -> LocalLeaseSeen:
+        opened = self.state in ("active", "paused")
+        if (self.id is not None, self.remaining_seconds is not None) != (opened, opened):
+            msg = "only an open lease has an id and seconds left"
+            raise ValueError(msg)
+        if bool(self.paused) != (self.state == "paused"):
+            msg = "only a paused lease says why"
+            raise ValueError(msg)
+        return self
+
+
+class _RunRow(_Strict):
+    """一個程式。``command`` 不在這裡挑字元（Touka 會遮）：有一個怪字就整份不收，清單會整個不見。"""
+
+    job: _JobId
+    run: _JobId
+    soul: str = Field(min_length=1, max_length=MAX_REQUESTER_CHARS)
+    conversation: str = Field(min_length=1, max_length=128)
+    decided_by: Literal["helper_window", "auto_review", "yolo"]
+    folder: str = Field(min_length=1, max_length=MAX_OPEN_NAME_CHARS)
+    subfolder: str = Field(max_length=MAX_REPORTED_PATH_CHARS)
+    command: str = Field(min_length=1, max_length=MAX_REPORTED_COMMAND_CHARS)
+    seconds: int = Field(ge=0)
+
+    @field_validator("soul", "conversation", "folder", "subfolder")
+    @classmethod
+    def _shown_safely(cls, value: str) -> str:
+        return _displayable(value)
+
+
+class LocalRunSeen(_RunRow):
+    """正在跑的程式。``stopping``：已經叫它停，還沒停完；``starting``：還沒開始，可能不會跑。"""
+
+    stopping: bool
+    starting: bool
+
+
+class LocalRunEnded(_RunRow):
+    """跑完的程式。``why`` 是小幫手說的為什麼停下來。"""
+
+    code: int | None = Field(ge=0, le=0xFFFFFFFF)
+    why: _Code
+    ended_seconds_ago: int = Field(ge=0)
+
+
+class LocalRunReport(_Strict):
+    """小幫手回報的租約與程式（ADR-0353 PR 7a）。沒有蓋章，只拿來顯示：能不能跑只看 poll 的租約。"""
+
+    protocol: int
+    instance: str = Field(pattern=INSTANCE_PATTERN)
+    revision: int = Field(ge=0)
+    lease: LocalLeaseSeen
+    blocked: list[_Code] = Field(max_length=_MAX_REPORTED_CODES)
+    waiting: _JobId | None
+    running: list[LocalRunSeen] = Field(max_length=MAX_REPORTED_RUNS)
+    recent: list[LocalRunEnded] = Field(max_length=MAX_REPORTED_ENDED)
+
+
+class LocalRunView(LocalRunSeen):
+    """設定頁看的一個；``session_id`` 是 Touka 還記得的那段對話，重開過就沒有。"""
+
+    session_id: str | None = None
+
+
+class LocalRunEndedView(LocalRunEnded):
+    """設定頁看的、跑完的一個。"""
+
+    session_id: str | None = None
+
+
+class LocalRunList(_Strict):
+    """設定頁看的程式。只有 ``ok`` 時才有清單；``waiting`` 是小幫手的視窗正在等人按的工作編號。"""
+
+    state: Literal["offline", "waiting", "stale", "ok"]
+    waiting: str | None = None
+    running: list[LocalRunView] | None = None
+    recent: list[LocalRunEndedView] | None = None
+
+
+class LocalRunStopRequest(_Strict):
+    """配對的人從設定頁停掉一個程式：工作編號，或小幫手的執行編號。"""
+
+    id: _JobId
+
+
+class LocalRunStopResult(_Strict):
+    """``stopped``：小幫手停掉了；``asked``：還沒確認，在背景重送；``gone``：小幫手說它沒在跑。"""
+
+    status: Literal["stopped", "asked", "gone"]
 
 
 class LocalOpenRequest(_Strict):

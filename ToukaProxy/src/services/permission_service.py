@@ -23,21 +23,19 @@ from src.models.safety import (
     AuthPoliciesConfig,
     SafetyRules,
     ToolRiskConfig,
-    attended_executor_relaxation,
     with_builtin_tool_risk,
 )
 from src.services.audit_service import audit_service
 from src.services.isolation.status import isolation_monitor
 from src.services.resource_manager import resource_manager
 from src.services.soul_service import soul_service
-from src.utils.command_safety import has_chaining_metacharacters, has_embedded_commands
-from src.utils.hard_floor import hides_command_word
+from src.utils.command_safety import has_chaining_metacharacters
 from src.utils.permission_defaults import (
     DEFAULT_PERMISSIONS_CONFIG as DEFAULT_PERMISSIONS_DATA,
 )
 from src.utils.permission_grants import McpGrant, NameGrant, RoleGrants
 from src.utils.presence import RELAXABLE_TURN
-from src.utils.readonly_command import READONLY_COMMANDS
+from src.utils.readonly_command import READONLY_COMMAND_REASON, READONLY_COMMANDS
 from src.utils.time_utils import get_current_epoch
 
 if TYPE_CHECKING:
@@ -719,7 +717,7 @@ class PermissionService:
         *,
         isolation: IsolationLevel | None = None,
         relaxation: Mapping[str, bool] | None = None,
-    ) -> str:
+    ) -> PolicyDecision:
         """獲取執行策略與決議 (Identity SSOT).
 
         Args:
@@ -728,10 +726,11 @@ class PermissionService:
             identity: 經驗證的身分對象.
             ctx: 上下文.
             isolation: 政策當下的隔離層級；沒給時取代理人層級（monitor 目前的判定，不看專案）.
-            relaxation: 伺服器算好的放寬值（ADR-0371）；只收 ``RELAXATION_KEYS`` 的鍵.
+            relaxation: 伺服器算好的放寬值（ADR-0371）；只收 ``RELAXATION_KEYS`` 的鍵，沒給
+                ``isolation``（不知道這一條會在哪裡跑）時不放寬.
 
         Returns:
-            str: 決策效果 (如 'CONFIRM', 'REJECT', 'NEED_APPROVAL').
+            PolicyDecision: 整份決定；``classify_command`` 除了效果還要看放行的原因.
         """
         # 構建策略上下文（PolicyContext）
         context = PolicyContext(
@@ -739,7 +738,7 @@ class PermissionService:
             resource=args.get("command", tool_name),
             action="terminal_execute" if "command" in args else "tool_call",
             environment={
-                **_relaxation_values(relaxation),
+                **_relaxation_values(relaxation if isolation is not None else None),
                 "auth_level": ctx.get("auth_level"),
                 "session_id": ctx.get("session_id"),
                 "isolation": (
@@ -748,8 +747,7 @@ class PermissionService:
             },
         )
 
-        decision = self.evaluate_policy(context)
-        return decision.effect
+        return self.evaluate_policy(context)
 
     def classify_command(
         self,
@@ -764,10 +762,10 @@ class PermissionService:
 
         基礎政策回 ALLOW 但含 shell 串接字元時升級為 CONFIRM（C5）。``isolation`` 沒給時取
         代理人層級（見 ``get_execution_strategy``）。``relaxation`` 只有終端傳（ADR-0371）：
-        執行器裡、可放寬的一輪、開關開著時只升級嵌入（``$(…)``、反引號）、歸位字元、指令字是變數與
-        拆不了的，其他串接照跑；看板互審的驗證指令不傳，照舊。
+        執行器裡、可放寬的一輪、開關開著時，整條都只看不改的串接不升級；看板互審的驗證指令不傳，照舊。
+        算不算由政策判一次就好，這裡只看它放行的原因。
         """
-        strategy = self.get_execution_strategy(
+        decision = self.get_execution_strategy(
             tool_name="bash",
             args={"command": command},
             identity=identity,
@@ -775,21 +773,15 @@ class PermissionService:
             isolation=isolation,
             relaxation=relaxation,
         )
-        relaxed = isolation is not None and attended_executor_relaxation(
-            {**_relaxation_values(relaxation), "auth_level": auth_level, "isolation": isolation},
-            switch=READONLY_COMMANDS,
-        )
-        risky = has_chaining_metacharacters(command) and (
-            not relaxed or has_embedded_commands(command) or hides_command_word(command)
-        )
-        if strategy == "ALLOW" and risky:
+        readonly = READONLY_COMMAND_REASON in decision.metadata
+        if decision.effect == "ALLOW" and has_chaining_metacharacters(command) and not readonly:
             # 只記長度不記內容：代理人的指令可能帶著金鑰（禁令 23 同類）。
             logger.info(
                 "[Security] Escalating a %d-char command to CONFIRM: shell metacharacters detected",
                 len(command),
             )
             return "CONFIRM"
-        return strategy
+        return decision.effect
 
     def get_tool_action_param(self, tool_name: str) -> str | None:
         """聚合多動詞工具的動詞參數名（非聚合／未列名 → None）.

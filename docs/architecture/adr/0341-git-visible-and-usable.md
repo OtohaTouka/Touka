@@ -2,7 +2,6 @@
 
 - 狀態：✅ 已實作（PR 5：底線 F8、停寫交班檔、本 ADR 建檔；PR 1a：讀 git 的底層；PR 1b：狀態、diff、log、快照；PR 4a：寫入工具 `git_write`；PR 2：畫面（頂列分支、側欄 git 區塊、diff 對話框）；PR 4b：靈魂看 git 的工具 `git`；PR 3：回合卡片）
 - 被修訂（amended by [ADR-0318](0318-stop-timeout-failure-made-clear.md)，2026-12-16）：按停止不再從中間殺 git，停在下一步之前並還原暫存區。
-- 補註（2026-12-22，[ADR-0371](0371-readonly-commands-and-yolo-chaining.md)）：YOLO 的串接在執行器裡照跑之後，指令字是變數的串接（`G=git; $G push`）與其他看不出要跑什麼的照舊升級成要人核准；底線 F8 不變（見文末）。
 - 修訂（2026-12-06，總覽板第 172 項甲）：綁專案、可寫的子代理一律等它做完，它改的檔才在派它的那一回合的卡片上（見文末「修訂（2026-12-06，第 172 項甲）」）。
 - 日期：2026-12-01
 - 決策者：維護者（總覽板第 137 項「全部照建議」：git-integration 一頁計畫第 3 版；第 1 題甲〔終端裡只有「看」與「整理暫存區」的 git 指令照原規則〕、第 2 題甲〔不再寫 `.touka_handover.md`〕、第 3 題甲〔附錄 B 實跑這次不跑〕、第 4 題乙）
@@ -177,7 +176,7 @@
 - 內嵌指令與包裝指令疊超過 3 層時不再拆，看得到 git 一類的詞就算（多擋）；包裝指令疊超過 3 層時，後面有萬用字元（`*`、`?`、`[`）也算（`watch watch watch watch ls *.py`、`uv run npx watch flock /tmp/l ls *.txt` 會被擋）。
 - 任何位置那層會多擋：`echo "git push"`、提到 `gh pr` 的字串、搜尋 `git -c` 的指令（`grep -rn "git -c" docs/`）都要人核准；直接執行 `git-` 開頭的腳本或程式（`./git-helper.sh`、`git-lfs`）也算 F8（第 2 輪 FP6）。
 - 白名單裡的子指令（`git diff`、`git log`、`git status`…）仍可能照 repo 已經有的設定執行程式（`core.fsmonitor`、`diff.external`、`diff.*.textconv`、`filter.*`、`core.pager`）。設定要先寫進 repo，而終端裡的 `git config` 寫入、帶值的 `-c` 與 `GIT_` 環境變數都是 F8；靈魂直接改 `.git/config` 檔案不經底線，和先寫腳本再執行一樣管不到。
-- F1–F7 的指令位置還不認 shell 保留字與合寫的 `-lc`（`if rm …`、`bash -lc 'rm …'`）；F8 已經認。F1–F7 的同一個缺口是後續任務，本 ADR 不改 F1–F7 的判斷。
+- F1–F7 的指令位置還不認 shell 保留字與合寫的 `-lc`（`if rm …`、`bash -lc 'rm …'`）；F8 已經認。F1–F7 的同一個缺口是後續任務，本 ADR 不改 F1–F7 的判斷。（2026-12-23：[ADR-0371](0371-readonly-commands-and-yolo-chaining.md) 起 F1–F7 也認保留字；合寫的 `-lc` 也認得，還不認的是 `coproc`。）
 - 前綴解析每段只把前 2 個帶值選項後面的字也當指令試：選項表寫錯、第 3 個之後真的是指令時認不出來（照「是值」往下找的那條仍會找到後面真正的指令）。
 - heredoc 的結尾標記寫成 `<<\EOF` 這類（反斜線引號）時不認，內文照指令拆（只會多擋）。
 - 刻意混淆的寫法認不出來（第 3 輪審查，不修）：ANSI-C 引號 `$'\''` 讓拆句判斷錯；`{fd}>/dev/null git …`；`env -vS'…'`、`env -iS'…'`、`env -a`；`exec -a x git …`；`time { …; }`、`time ! git …`（本 PR 的行數上限內沒修）。
@@ -352,6 +351,3 @@
 ## 2026-12-22 修訂（[ADR-0366](0366-presence-lapse.md)）
 
 - git 寫入的在場改看 `attended_now`：降級後照沒人在場的層級，回 `presence_lapsed`；審查員放行之後才降級的也不 commit。
-
-## 2026-12-22 補註（[ADR-0371](0371-readonly-commands-and-yolo-chaining.md)）
-- F8 的規則不變，照舊不追變數。以前 `G=git; $G push` 在 YOLO 是被 C5（串接字元）擋下；執行器裡的串接照跑之後，改由 `classify_command` 把看不出要跑什麼的串接照舊升級（`hard_floor.hides_command_word`：指令字是變數、前綴指令後面有變數、`eval`、`trap`、`… | sh`、拆不了的），heredoc 與可能拆得和 bash 不一樣的寫法也照舊升級。別名、函式、編碼、先寫腳本再執行照舊追不到，其中有串接字元的以前會被 C5 擋下、現在會跑。

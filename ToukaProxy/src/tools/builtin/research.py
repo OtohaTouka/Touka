@@ -7,8 +7,8 @@
   - 顯式來源（``tavily`` / ``searxng`` / ``ddg``）：只用指定供應者。
   - ``google``：Gemini 原生 Google 搜尋（需 gemini 模型，與上述鏈正交）。
 
-設計：各供應者為模組級 async 純函式，回傳正規化結果 ``{"answer", "items"}`` 或
-``None``（不可用）；研究入口負責鏈式嘗試、進度事件與格式化。全程僅依賴 httpx
+設計：各供應者為模組級 async 純函式，回傳正規化結果 ``{"answer", "items"}``、``None``（沒設定）或
+``_NO_ANSWER``（出錯、非 200）；研究入口負責鏈式嘗試、進度事件與格式化。全程僅依賴 httpx
 （SearXNG/DuckDuckGo 皆免金鑰、零新增套件依賴）。
 """
 
@@ -35,6 +35,8 @@ _PROVIDER_LABELS = {
     "searxng": "SearXNG（自架/隱私）",
     "ddg": "DuckDuckGo",
 }
+# 有設定但沒有回應（ADR-0323 2026-12-23 補記）：不能說成查了沒有資料
+_NO_ANSWER: dict[str, Any] = {"failed": True}
 # auto 模式的嘗試順序：品質優先（Tavily）→ 隱私免金鑰（SearXNG）→ 零設定免金鑰（DDG）。
 _AUTO_CHAIN = ["tavily", "searxng", "ddg"]
 
@@ -74,7 +76,7 @@ def _flatten_ddg_topics(
 
 
 async def _search_tavily(query: str, kwargs: dict[str, Any]) -> dict[str, Any] | None:
-    """Tavily 搜尋（需 TAVILY_API_KEY）。不可用回 None；Phase B 調校沿用。"""
+    """Tavily 搜尋（需 TAVILY_API_KEY）。沒設定回 None；Phase B 調校沿用。"""
     if TavilyClient is None:
         return None
     try:
@@ -117,7 +119,7 @@ async def _search_tavily(query: str, kwargs: dict[str, Any]) -> dict[str, Any] |
         ]
     except Exception:
         logger.exception("🔥 Tavily Search Branch Error")
-        return None
+        return _NO_ANSWER
     else:
         return {"answer": raw_res.get("answer"), "items": items}
 
@@ -137,7 +139,7 @@ async def _search_searxng(query: str, kwargs: dict[str, Any]) -> dict[str, Any] 
                 timeout=5.0,
             )
         if resp.status_code != 200:
-            return None
+            return _NO_ANSWER
         data = resp.json()
         items = [
             {
@@ -155,7 +157,7 @@ async def _search_searxng(query: str, kwargs: dict[str, Any]) -> dict[str, Any] 
             answer = first.get("answer") if isinstance(first, dict) else first
     except Exception:
         logger.exception("🔥 SearXNG Search Branch Error")
-        return None
+        return _NO_ANSWER
     else:
         return {"answer": answer, "items": items}
 
@@ -176,7 +178,7 @@ async def _search_ddg(query: str, kwargs: dict[str, Any]) -> dict[str, Any] | No
                 timeout=5.0,
             )
         if resp.status_code != 200:
-            return None
+            return _NO_ANSWER
         data = resp.json()
         answer = data.get("AbstractText") or data.get("Answer") or None
         items: list[dict[str, Any]] = []
@@ -200,7 +202,7 @@ async def _search_ddg(query: str, kwargs: dict[str, Any]) -> dict[str, Any] | No
                 )
     except Exception:
         logger.exception("🔥 DuckDuckGo Search Branch Error")
-        return None
+        return _NO_ANSWER
     else:
         return {"answer": answer, "items": items}
 
@@ -321,7 +323,8 @@ async def research(query: str, source: str = "auto", **kwargs: Any) -> str:
         return await _search_google(query, model, emit)
 
     providers = _AUTO_CHAIN if source == "auto" else [source]
-    last_unavailable: str | None = None
+    silent: list[str] = []  # 有設定但沒有回應的
+    answered = False
 
     for idx, prov in enumerate(providers):
         handler = _PROVIDERS.get(prov)
@@ -338,18 +341,37 @@ async def research(query: str, source: str = "auto", **kwargs: Any) -> str:
 
         normalized = await handler(query, kwargs)
         if normalized is None:
-            last_unavailable = prov
             continue
+        if normalized.get("failed"):
+            silent.append(_PROVIDER_LABELS.get(prov, prov))
+            continue
+        answered = True
         if normalized.get("items") or normalized.get("answer"):
             _remember_urls(kwargs.get("_ctx"), normalized.get("items") or [])
             return _format_results(_PROVIDER_LABELS.get(prov, prov), normalized)
         # 有跑但空結果 → auto 模式續試下一個供應者
 
-    # 全鏈無可用結果
-    if last_unavailable and len(providers) == 1:
-        label = _PROVIDER_LABELS.get(last_unavailable, last_unavailable)
-        return f"🔎 {label} 目前不可用（未設定金鑰/URL 或暫時失敗）。"
+    return _nothing_found(source, silent, answered=answered)
+
+
+def _nothing_found(source: str, silent: list[str], *, answered: bool) -> str:
+    """沒有結果時分三種說：都沒有回應、指定的來源沒設定、查了沒有（另列沒回應的）。"""
+    names = "、".join(silent)
+    if silent and not answered:
+        return tool_errors.build_tool_error(
+            tool_errors.UPSTREAM_ERROR,
+            f"No search source answered ({names}). This does not mean there is no data.",
+            suggestion="Try again later or use another source; say that the search failed.",
+        )
+    if not answered:
+        return tool_errors.build_tool_error(
+            tool_errors.VALIDATION_ERROR,
+            f"{_PROVIDER_LABELS.get(source, source)} is not set up, so nothing was searched.",
+            suggestion="Use source='auto', or ask the user to set it up.",
+            param="source",
+        )
+    missing = f"沒有回應的來源：{names}（不代表那裡沒有資料）\n" if silent else ""
     return (
-        "No results found for your query. "
+        f"No results found for your query. {missing}"
         "建議嘗試更具體的關鍵字，或設定其他搜尋來源（SEARXNG_BASE_URL / TAVILY_API_KEY）。"
     )

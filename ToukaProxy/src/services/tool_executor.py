@@ -77,7 +77,12 @@ from src.services.isolation.policy import (
 from src.services.local_bridge import ACTION_NEEDING_CONFIRM
 from src.services.local_execution import NOT_CHECKED, prepare_local_call, why_ask
 from src.services.mission_conversation import board_conversation
-from src.services.parent_turn import own_turn_over, parent_turn_active, review_should_stop
+from src.services.parent_turn import (
+    on_web_stream,
+    own_turn_over,
+    parent_turn_active,
+    review_should_stop,
+)
 from src.services.permission_service import permission_service
 from src.services.project_rules_context import attach_rules, rules_for_call
 from src.services.review_grants import words_taken_back
@@ -86,7 +91,6 @@ from src.services.turn_spend import bind_turn_spend
 from src.tools.builtin import BUILTIN_EXECUTION_BINDINGS, LEGACY_ADVERTISED_SUCCESSORS
 from src.tools.builtin.schemas import LEGACY_SHIM_SCHEMAS, missing_required_error
 from src.tools.contracts import (
-    PUBLIC_TOOL_CONTRACTS,
     has_native_contract,
     validate_native_arguments,
 )
@@ -137,7 +141,7 @@ from src.utils.tool_outcome import (
     result_counts_as_success,
     unstructured_failure,
 )
-from src.utils.tool_result_cap import cap_tool_result
+from src.utils.tool_result_cap import cap_for_screen, cap_tool_result
 from src.utils.tool_usage import record_tool_executed, record_tool_succeeded, record_tool_usage
 from src.utils.turn_notices import (
     NOTICE_APPROVAL_BLOCKED,
@@ -172,7 +176,8 @@ logger = logging.getLogger(__name__)
 _FALLBACK_CALL_SEQ = itertools.count(1)
 
 
-def _fallback_call_id() -> str:
+def fallback_call_id() -> str:
+    """廠商沒給編號時補一個；畫面事件、審批卡與步驟都靠編號對上."""
     return f"call_{int(get_current_epoch() * 1000)}_{next(_FALLBACK_CALL_SEQ)}"
 
 
@@ -209,6 +214,9 @@ CRITICAL_TOOLS = frozenset(
         "evolution_implement_and_verify",
     }
 )
+
+# 有 ``action``、但政策檔沒有列動詞參數名的內建工具：執行前一樣要求是文字。
+ACTION_NOT_IN_POLICY = frozenset({"edit_soul", "update_my_soul", "sns_control"})
 
 # get_command_result 對同一個 execution_id 每次都回同一份結果：只計第一次。記住已計過的
 # (session, execution_id)，超過上限淘汰最舊的（行程記憶體、不落地）。
@@ -424,9 +432,10 @@ class _Clearance:
     away_permit_id: tuple[str, int] | None = None
 
 
-def _readonly_level(call: _ApprovalCall) -> object:
-    """政策放行只看不改的終端指令時記下的模式（ADR-0371）；不是的回 None."""
-    return call.decision.metadata.get(READONLY_COMMAND_REASON) if call.is_terminal else None
+def _readonly_level(call: _ApprovalCall, clearance: _Clearance) -> object:
+    """靠政策免審放行的只看不改指令記下的模式（ADR-0371）；不是的、人按過核准卡的回 None."""
+    by_policy = call.is_terminal and not clearance.hitl_preapproved
+    return call.decision.metadata.get(READONLY_COMMAND_REASON) if by_policy else None
 
 
 def _note_readonly_auto_allow(call: _ApprovalCall, clearance: _Clearance) -> None:
@@ -434,7 +443,7 @@ def _note_readonly_auto_allow(call: _ApprovalCall, clearance: _Clearance) -> Non
 
     hook 要人確認而跳了卡的算卡，不算這個。
     """
-    if _readonly_level(call) == "Auto" and not clearance.hitl_preapproved:
+    if _readonly_level(call, clearance) == "Auto":
         approval_stats.record_auto_allow(call.name, "readonly_command", skip=skip_for(call.ctx))
 
 
@@ -488,10 +497,12 @@ def _clear_consecutive_blocks(
 
 
 async def _prepared_by_class(
-    execution_class: ToolExecutionClass, name: str, args: dict[str, Any], ctx: Any, model: Any
+    execution_class: ToolExecutionClass, name: str, args: dict[str, Any], ctx: Any, model: Any,
+    verb_param: str | None,
 ) -> LocalCall | str | None:
     """政策之前照執行類別先看一次：要擋的回錯誤文字，其他工具回 None.
 
+    ``verb_param`` 是動詞所在的參數名；給了就要是文字，終端看的是 ``command``。
     在使用者電腦上跑的（ADR-0353 PR 6a）在這裡核對好，之後每一關看的都是這一份。
     """
     if execution_class == ToolExecutionClass.MISMATCH:
@@ -501,6 +512,15 @@ async def _prepared_by_class(
             suggestion="Report the registration mismatch; do not retry this call.",
             denied_tool=name,
             reason="execution_classification_mismatch",
+        )
+    text_param = "command" if execution_class == ToolExecutionClass.TERMINAL else verb_param
+    # 政策、審查員、hook 與審批卡看的都是文字（ADR-0254 2026-12-23 修訂）
+    if text_param and not isinstance(args.get(text_param, ""), str):
+        return tool_errors.build_tool_error(
+            tool_errors.VALIDATION_ERROR,
+            f"{name} was not run: {text_param} must be one text string.",
+            suggestion=f"Call it again with {text_param} as a single string.",
+            param=text_param,
         )
     if execution_class != ToolExecutionClass.LOCAL:
         return None
@@ -839,7 +859,9 @@ class ToolExecutor:
                 call.name, suggestion=_review_denied_suggestion(call.ctx)
             )
             return _Clearance(blocked=await _emit_held(call, stopped, CODE_STOPPED))
-        attended_basis = clearance.reviewed_attended or _readonly_level(call) in AUTO_MODES
+        attended_basis = (
+            clearance.reviewed_attended or _readonly_level(call, clearance) in AUTO_MODES
+        )
         if attended_basis and turn_lapsed(call.ctx, get_current_epoch()):
             lapsed = approval_flow.presence_lapsed_error(call.name, call.ctx)
             blocked = await _emit_held(call, lapsed, PRESENCE_LAPSED)
@@ -1117,7 +1139,7 @@ class ToolExecutor:
         bind_turn_spend(ctx)  # 審查員、互審、評分的花費記進這一輪（ADR-0372）
         model_text: str | None = None  # for_model 時給模型的那一份
 
-        call_id = call_id or _fallback_call_id()
+        call_id = call_id or fallback_call_id()
 
         # 提取身分實體 (Identity SSOT)
         identity: AgentIdentity | None = ctx.get("identity")
@@ -1254,7 +1276,10 @@ class ToolExecutor:
             if handler_source == "builtin"
             else ToolExecutionClass.ORDINARY
         )
-        prepared = await _prepared_by_class(execution_class, name, args, ctx, model)
+        action_param = permission_service.get_tool_action_param(name)
+        named = action_param or ("action" if name in ACTION_NOT_IN_POLICY else None)
+        verb_param = named if is_native else None
+        prepared = await _prepared_by_class(execution_class, name, args, ctx, model, verb_param)
         if isinstance(prepared, str):
             await queue.put(
                 ToolCallEvent(
@@ -1273,12 +1298,7 @@ class ToolExecutor:
         is_terminal = execution_class == ToolExecutionClass.TERMINAL
 
         # 構建 PaC 上下文（聚合工具抽動詞進 tool_action——審計只記動詞、不記整包 args）
-        action_param = permission_service.get_tool_action_param(name)
         policy_action = args.get(action_param) if action_param else None
-        if is_native and name in PUBLIC_TOOL_CONTRACTS and not isinstance(policy_action, str):
-            # Malformed model actions use the existing conservative unknown risk;
-            # the public validator then returns a sanitized validation error.
-            policy_action = None
         # 隔離層級只由身分、ctx／session 的專案與 monitor 決定（args 只用來算同意 subject）
         isolation = await policy_level(
             identity,
@@ -1315,7 +1335,7 @@ class ToolExecutor:
                 # Manual 下不跳卡的內部記帳（ADR-0354）：有人在場的聊天那一輪、只改自己的清單
                 "attended_turn": attended_turn(ctx),
                 # C 段的放寬（ADR-0371）：可以放寬的這一輪、只看不改指令的開關（只由伺服器算）
-                RELAXABLE_TURN: relaxable_turn(ctx, now),
+                RELAXABLE_TURN: relaxable_turn(ctx, now, web_turn=on_web_stream(ctx)),
                 READONLY_COMMANDS: autonomy_service.relaxations().readonly_commands,
                 "own_task_list": await _own_task_list(name, policy_action, args, identity, ctx),
             },
@@ -1772,6 +1792,7 @@ class ToolExecutor:
                     ),
                     rules,
                 )
+                result_text = cap_for_screen(name, result_text)
             result_text = attach_rules(
                 attach_to_tool_result(
                     approval_flow.with_approval_note(result_text, note), hook_outputs

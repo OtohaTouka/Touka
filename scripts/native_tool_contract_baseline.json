@@ -108,7 +108,7 @@
         "ImportFrom(module='typing', names=[alias(name='TYPE_CHECKING'), alias(name='Any')], level=0)",
         "ImportFrom(module='memory_server.config_utils', names=[alias(name='get_resource_proxy')], level=0)",
         "ImportFrom(module='memory_server.services.personal_catalog', names=[alias(name='run_vault_action')], level=0)",
-        "ImportFrom(module='memory_server.tools.core_file_ops', names=[alias(name='PathGuardError'), alias(name='core_delete'), alias(name='core_find'), alias(name='core_grep'), alias(name='core_insert'), alias(name='core_list'), alias(name='core_read'), alias(name='core_str_replace'), alias(name='core_undo'), alias(name='core_write'), alias(name='drive_target')], level=0)",
+        "ImportFrom(module='memory_server.tools.core_file_ops', names=[alias(name='IN_PLACE'), alias(name='PathGuardError'), alias(name='core_delete'), alias(name='core_find'), alias(name='core_grep'), alias(name='core_insert'), alias(name='core_list'), alias(name='core_read'), alias(name='core_str_replace'), alias(name='core_undo'), alias(name='core_write'), alias(name='drive_target')], level=0)",
         "ImportFrom(module='memory_server.tools.diag', names=[alias(name='manage_duplicate_memories'), alias(name='memory_diagnostics'), alias(name='reindex_memories')], level=0)",
         "ImportFrom(module='memory_server.tools.legacy_vault', names=[alias(name='search_conversations')], level=0)",
         "ImportFrom(module='memory_server.tools.recall', names=[alias(name='random_recall')], level=0)",
@@ -2227,6 +2227,10 @@
           ],
           [
             "kwargs",
+            "in_place"
+          ],
+          [
+            "kwargs",
             "manager"
           ],
           [
@@ -2346,7 +2350,8 @@
           "resource_proxy",
           "root_is_real",
           "journal",
-          "images"
+          "images",
+          "in_place"
         ],
         "kwargs": "_kwargs",
         "reads": [],
@@ -2646,6 +2651,61 @@
         "kwargs": null,
         "reads": [],
         "dynamic": []
+      },
+      "_listed": {
+        "parameters": [
+          "path",
+          "root_bound",
+          "max_depth",
+          "resource_proxy",
+          "exclude",
+          "root_is_real"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_shown": {
+        "parameters": [
+          "path",
+          "target",
+          "offset",
+          "limit",
+          "resource_proxy",
+          "images"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_read_whole": {
+        "parameters": [
+          "path",
+          "target",
+          "resource_proxy"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_queue": {
+        "parameters": [
+          "target"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_place_in_turn": {
+        "parameters": [
+          "path",
+          "root_bound",
+          "root_is_real",
+          "resource_proxy"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
       }
     },
     "ToukaMemory/src/memory_server/tools/diag.py": {
@@ -2706,14 +2766,6 @@
       }
     },
     "ToukaMemory/src/memory_server/tools/file_journal.py": {
-      "_digest": {
-        "parameters": [
-          "raw"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
       "JournalStore.clear": {
         "parameters": [
           "self"
@@ -2745,7 +2797,7 @@
         "parameters": [
           "self",
           "target",
-          "digest"
+          "version"
         ],
         "kwargs": null,
         "reads": [],
@@ -2755,7 +2807,7 @@
         "parameters": [
           "self",
           "target",
-          "raw"
+          "version"
         ],
         "kwargs": null,
         "reads": [],
@@ -2836,6 +2888,14 @@
       "as_journal": {
         "parameters": [
           "value"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "digest": {
+        "parameters": [
+          "raw"
         ],
         "kwargs": null,
         "reads": [],
@@ -3197,6 +3257,16 @@
         "parameters": [
           "self",
           "path"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "line_window": {
+        "parameters": [
+          "text",
+          "start",
+          "stop"
         ],
         "kwargs": null,
         "reads": [],
@@ -4108,6 +4178,10 @@
           ],
           [
             "normalized",
+            "failed"
+          ],
+          [
+            "normalized",
             "items"
           ]
         ],
@@ -4125,6 +4199,16 @@
             "url"
           ]
         ],
+        "dynamic": []
+      },
+      "_nothing_found": {
+        "parameters": [
+          "source",
+          "silent",
+          "answered"
+        ],
+        "kwargs": null,
+        "reads": [],
         "dynamic": []
       }
     },
@@ -4496,6 +4580,16 @@
             "env_requirements"
           ]
         ],
+        "dynamic": []
+      },
+      "_with_line": {
+        "parameters": [
+          "data",
+          "line",
+          "text"
+        ],
+        "kwargs": null,
+        "reads": [],
         "dynamic": []
       }
     },
@@ -6023,6 +6117,14 @@
       }
     },
     "ToukaProxy/src/tools/terminal.py": {
+      "_has_chaining_metacharacters": {
+        "parameters": [
+          "command"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
       "_classify_command_strategy": {
         "parameters": [
           "command",
@@ -7552,6 +7654,25 @@
         "parameters": [
           "self",
           "text"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_Screen.waiting": {
+        "parameters": [
+          "self",
+          "on"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_watch_window": {
+        "parameters": [
+          "sent",
+          "screen",
+          "asking"
         ],
         "kwargs": null,
         "reads": [],

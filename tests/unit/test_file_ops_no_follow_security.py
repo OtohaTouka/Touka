@@ -9,6 +9,7 @@ pytest ``tmp_path`` 裡，不碰 ``data/``。
 from __future__ import annotations
 
 import errno
+import fnmatch
 import os
 import stat
 import sys
@@ -16,6 +17,7 @@ import time
 from pathlib import Path
 
 import pytest
+from memory_server.services.personal_catalog import CATALOG_SKIP_FILE_GLOBS
 from memory_server.tools import core_file_ops as cfo
 from memory_server.utils import no_follow
 from memory_server.utils.no_follow import (
@@ -560,3 +562,28 @@ async def test_find_and_grep_stop_walking_at_the_limit(layout, monkeypatch, walk
     else:
         result = await cfo.core_grep("needle", str(root))
     assert result.startswith("Found 50+"), result
+
+
+@pytest.mark.parametrize("proxy", [None, resource_manager], ids=["direct", "proxy"])
+async def test_a_file_with_the_longest_possible_name_can_be_saved(tmp_path, proxy):
+    """暫存檔的名字不能比原檔長：檔名 255 位元組（系統上限）時照樣存得了."""
+    root = tmp_path.resolve()
+    if sys.platform == "win32":  # 路徑總長超過 260 時要這樣寫
+        root = Path("\\\\?\\" + str(root))
+    name = "n" * 251 + ".txt"
+    replace_text_no_follow(root / name, "one")
+    assert (root / name).read_text(encoding="utf-8") == "one"
+    assert [p.name for p in root.iterdir()] == [name]
+    if sys.platform != "win32":
+        written = await cfo.core_write(name, str(root), "two", resource_proxy=proxy)
+        assert written.startswith("Success")
+        assert (root / name).read_text(encoding="utf-8") == "two"
+
+
+def test_the_temporary_name_is_one_the_catalog_skips(tmp_path, monkeypatch):
+    names: list[str] = []
+    monkeypatch.setattr(os, "fsync", lambda _fd: names.extend(p.name for p in tmp_path.iterdir()))
+    replace_text_no_follow(tmp_path / "secret-plan.txt", "x")
+    (name,) = names
+    assert any(fnmatch.fnmatch(name, glob) for glob in CATALOG_SKIP_FILE_GLOBS)
+    assert "secret-plan" not in name

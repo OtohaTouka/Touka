@@ -424,6 +424,6 @@ def test_every_per_tool_notice_kind_is_listed_and_identical_to_the_frontend() ->
 
 def test_fallback_call_ids_never_repeat_within_the_same_millisecond(monkeypatch) -> None:
     monkeypatch.setattr(executor_module, "get_current_epoch", lambda: 1700000000.0)
-    ids = {executor_module._fallback_call_id() for _ in range(50)}
+    ids = {executor_module.fallback_call_id() for _ in range(50)}
     assert len(ids) == 50
     assert all(i.startswith("call_1700000000000") for i in ids)

@@ -19,6 +19,7 @@ from src.utils.local_bridge_gate import (
     AVAILABILITY_NO_FOLDER,
     AVAILABILITY_NO_LEASE,
     AVAILABILITY_OFFERED,
+    AVAILABILITY_OLD_HELPER,
     LOCAL_TURN_KEY,
     LocalTurn,
     local_run_availability,
@@ -89,8 +90,8 @@ def test_one_thing_about_the_turn_is_off(ctx: dict[str, Any]) -> None:
         {"human_id": None},
         {"human_id": "someone"},
         {"helper_version": None},
-        {"helper_version": "0.16.9"},
-        {"helper_version": "new"},
+        {"helper_version": "0.16.9", "own_turn": False},
+        {"helper_version": "0.16.9", "has_other_owner": lambda *_who: True},
         {"has_other_owner": lambda *_who: True},
         {"own_turn": False},
         {"request_model": "ToukaGroup"},
@@ -102,6 +103,8 @@ def test_one_thing_around_it_is_off(facts: dict[str, Any]) -> None:
 
 
 def test_what_the_person_can_fix_is_said() -> None:
+    for version in ("0.16.9", "new"):
+        assert _asked(helper_version=version, lease=None) == AVAILABILITY_OLD_HELPER
     assert _asked(lease=None, has_folder=False) == AVAILABILITY_NO_LEASE
     assert _asked(has_folder=False) == AVAILABILITY_NO_FOLDER
 

@@ -24,7 +24,7 @@ from touka_local.cage_launch import Desks, Launcher
 from touka_local.cage_launch_api import WindowsLaunchApi
 from touka_local.cage_sweep import sweep
 from touka_local.cage_sweep_api import WindowsSweepApi
-from touka_local.cage_watch import CageWatch, DriveWatch
+from touka_local.cage_watch import AwakeClock, CageWatch, DriveWatch
 from touka_local.cages import MAKING, CageKeeper, OpenStopped, cage_is_ready
 from touka_local.connection import ToukaClient, check_port
 from touka_local.display import (
@@ -121,6 +121,7 @@ from touka_local.view import (
     OPEN_TITLE,
     OPEN_WRITABLE,
     OPEN_WRITABLE_WARNING,
+    PAIRING_REMINDER,
     QUIT_LABEL,
     STARTER_ASK,
     STARTER_LEAVING,
@@ -193,7 +194,7 @@ logger = logging.getLogger(__name__)
 _REFRESH_MS: Final = 300
 _APPROVAL_WRAP: Final = APPROVAL_WINDOW_WIDTH - 40
 _APPROVAL_WINDOW_HEIGHT: Final = 520
-_MAIN_WINDOW_SIZE: Final = (780, 840)
+_MAIN_WINDOW_SIZE: Final = (780, 860)
 # 標題列與工作列佔的高度：螢幕放不下時主視窗矮一點
 _SCREEN_MARGIN: Final = 90
 # 走訪視窗多久來看一次背景走訪（ADR-0353 PR 3b）
@@ -210,7 +211,13 @@ _NAMED_FONTS: Final = ("TkDefaultFont", "TkTextFont", "TkHeadingFont", "TkMenuFo
 # 結束小幫手時，最多等背景停下來這麼久
 _LEAVE_SECONDS: Final = 10.0
 _CLOSE_CONFIRM_TITLE: Final = "結束小幫手"
-_CLOSE_CONFIRM_TEXT: Final = "結束之後，靈魂就不能用你電腦上的檔案。確定要結束嗎？"
+_CLOSE_CONFIRM_TEXT: Final = (
+    "結束之後，靈魂就不能用你電腦上的檔案，它正在跑的程式也會全部停掉。確定要結束嗎？"
+)
+_FILES_IN_USE: Final = (
+    "讀不到「{}」，小幫手的設定或配對在裡面。請先關掉這個訊息，再打開一次；一直這樣就重新開機。"
+)
+_REMOVE_STOPS: Final = "拿掉「{}」的話，靈魂在裡面正在跑的程式會停。要拿掉嗎？"
 _CLOSE_CANCELLED: Final = "有視窗在等你決定，小幫手先不關。"
 _CLOSE_BLOCKED_TEXT: Final = "有視窗在等你決定，請先核准或拒絕。"
 _PATHS_PANEL_LINES: Final = 6
@@ -806,7 +813,7 @@ class MainWindow:
         )
         self._status.pack(anchor="w")
         pairing = ttk.Frame(frame)
-        pairing.pack(fill="x", pady=(6, 10))
+        pairing.pack(fill="x", pady=(6, 2))
         ttk.Label(pairing, text="配對碼").pack(side="left")
         self._code = tk.StringVar()
         ttk.Entry(pairing, textvariable=self._code, show="•", width=34).pack(side="left", padx=4)
@@ -820,6 +827,9 @@ class MainWindow:
             pairing, text="停止目前這批", command=self._service.stop_running, state="disabled"
         )
         self._stop.pack(side="right", padx=4)
+        ttk.Label(frame, text=PAIRING_REMINDER, wraplength=self._display.px(_MAIN_WRAP)).pack(
+            anchor="w", pady=(0, 6)
+        )
         self._close_hint = ttk.Label(
             frame,
             text=close_hint_text(show_ready=self._show_ready, tray_ready=self._tray_ready),
@@ -977,7 +987,7 @@ class MainWindow:
             self._switches.set_following(enabled=enabled)
         except OSError:
             self._following.set(False)
-            self._say("開關存不進去，先當作關掉：每份清單都在這裡按。")
+            self._say("開關存不進去，先當作關掉：每份清單和每個指令都在這裡按。")
             return
         self._say(
             "已打開：Touka 核准過、又在底線以內的清單不用再按，靈魂的指令也不用再按。"
@@ -1028,12 +1038,7 @@ class MainWindow:
             return
         grant = next((g for g in self._grants.grants() if g.name == name), None)
         if grant is not None and grant.executable:
-            with self._dialogs.showing():
-                ok = messagebox.askyesno(
-                    TRAY_TITLE, "可以跑程式的資料夾只能拿掉，不能直接改權限。要拿掉嗎？"
-                )
-            if ok:
-                self._change_grants(lambda: self._grants.remove(name))
+            self._ask_to_remove(name, "可以跑程式的資料夾只能拿掉，不能直接改權限。")
         elif grant is not None:
             self._change_grants(
                 lambda: self._grants.set_writable(name, writable=not grant.writable)
@@ -1045,7 +1050,16 @@ class MainWindow:
             self._forget_exec_record(name.removeprefix(_RECORD_ROW))
         elif name is not None and name.startswith(_CAGE_ROW):
             self._dismiss_left(name.removeprefix(_CAGE_ROW))
+        elif any(grant.name == name and grant.executable for grant in self._grants.grants()):
+            self._ask_to_remove(name, "")
         elif name is not None:
+            self._change_grants(lambda: self._grants.remove(name))
+
+    def _ask_to_remove(self, name: str, why: str) -> None:
+        with self._dialogs.showing():
+            text = why + _REMOVE_STOPS.format(name)
+            ok = messagebox.askyesno(TRAY_TITLE, text, default="no")
+        if ok:
             self._change_grants(lambda: self._grants.remove(name))
 
     def _change_grants(self, change: Callable[[], None]) -> None:
@@ -1442,7 +1456,7 @@ class MainWindow:
             self._leave()
         elif decision == CLOSE_WAIT:
             self._closing = True
-            self._say("做完手上這項就會關閉。")
+            self._say("正在停下靈魂的程式，做完手上這項就會關閉。")
         else:
             self._say(_CLOSE_BLOCKED_TEXT)
 
@@ -1839,9 +1853,15 @@ def main() -> int:
     show_event = winapi.create_show_event()
     environ = os.environ  # noqa: ENV_SSOT_VIOLATION
     settings_file = Path(environ["LOCALAPPDATA"]) / HELPER_FOLDER_NAME / "settings.json"
-    settings = load_settings(settings_file)
     try:
+        settings = load_settings(settings_file)
         environment = load_environment(environ, settings.touka_folder)
+        switches = ModeSwitches(Path(environment.helper_dir))
+    except OSError as exc:
+        # 照舊開下去的話，租約會以「配對換了」結束
+        file = Path(exc.filename or settings_file).name
+        messagebox.showerror(TRAY_TITLE, _FILES_IN_USE.format(file))
+        return 1
     except Refused:
         messagebox.showerror(TRAY_TITLE, "小幫手的設定不完整，請重新安裝。")
         return 1
@@ -1873,7 +1893,6 @@ def main() -> int:
         journal_dir=helper_dir / "journal",
     )
     gate = ApprovalGate(clock=time.monotonic)
-    switches = ModeSwitches(helper_dir)
     client = _make_client(settings, switches.decision_key())
     folder_watch = _make_folder_watch(environment, fs, grants, until.folder)
     runs = _make_runs(helper_dir, grants, cage_runs, until, environ, user, cage_api)
@@ -1886,9 +1905,7 @@ def main() -> int:
         spawn=_spawn,
         folder_problem=folder_watch.problem,
         folder_now=folder_watch.look_for_a_job,
-        away=lambda: is_away(
-            winapi.idle_seconds, winapi.usual_desk_is_open, winapi.session_state
-        ),
+        away=lambda: is_away(winapi.idle_seconds, winapi.usual_desk_is_open, winapi.session_state),
         decision_key=switches.decision_key,
         following=switches.following,
         mode_reset=switches.reset_at,
@@ -1942,8 +1959,7 @@ def main() -> int:
             ready=cage_is_ready(cage_api, user),
             look=lambda cage, **more: look_inside(cage_api, user, cage, pathext=pathext, **more),
             used=runs.used,
-            # 電腦睡著的時間不算：不然睡醒會以為檢查卡住了
-            clock=lambda: winapi.awake_seconds() or time.monotonic(),
+            clock=AwakeClock(winapi.awake_seconds, time.monotonic),
             spawn=_spawn,
         ),
         drives=DriveWatch(

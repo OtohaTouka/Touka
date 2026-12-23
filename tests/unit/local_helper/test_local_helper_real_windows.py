@@ -23,6 +23,7 @@ if sys.platform == "win32":
 
 import base64
 import logging
+import threading
 import time
 import uuid
 from contextlib import contextmanager
@@ -1083,13 +1084,13 @@ def test_quitting_still_asks_first(shown_window, monkeypatch) -> None:
     window, _requests = shown_window
     asked: list[str] = []
 
-    def answer(title: str, _text: str, **_kwargs: object) -> bool:
-        asked.append(title)
+    def answer(_title: str, text: str, **_kwargs: object) -> bool:
+        asked.append(text)
         return False
 
     monkeypatch.setattr(app_module.messagebox, "askokcancel", answer)
     window._quit_button.invoke()
-    assert asked
+    assert ["正在跑的程式也會全部停掉" in text for text in asked] == [True]
     assert window._root.winfo_exists()
 
 
@@ -1597,6 +1598,46 @@ def test_no_new_lease_while_something_is_not_stopped(main_window, monkeypatch) -
     assert window._look_before_a_lease() == "run_not_stopped"
 
 
+@pytest.mark.parametrize("reader", ["load_settings", "ModeSwitches"])
+def test_files_that_stay_in_use_do_not_open_the_helper(monkeypatch, tmp_path, reader: str) -> None:
+    """當成沒有配對開下去的話，租約會被結束，人還去重新配對。"""
+    said: list[str] = []
+
+    def in_use(_file: Path) -> None:
+        raise PermissionError(13, "in use", str(tmp_path / "the-file"))
+
+    monkeypatch.setattr(app_module.winapi, "acquire_single_instance", lambda: True)
+    monkeypatch.setattr(app_module.winapi, "create_show_event", lambda: None)
+    monkeypatch.setattr(app_module, "load_settings", lambda _file: Settings())
+    monkeypatch.setattr(
+        app_module, "load_environment", lambda *_given: SimpleNamespace(helper_dir=str(tmp_path))
+    )
+    monkeypatch.setattr(app_module, reader, in_use)
+    monkeypatch.setattr(app_module.messagebox, "showerror", lambda _title, text: said.append(text))
+    assert app_module.main() == 1
+    (text,) = said
+    assert "「the-file」" in text
+    # 訊息開著時再開一次，第二個只會安靜結束
+    assert "先關掉這個訊息，再打開一次" in text
+
+
+def test_a_file_another_program_really_holds_is_waited_for(tmp_path: Path) -> None:
+    """真的不分享地打開它，像掃描中的防毒：放開就讀得到，不會變成沒有配對。"""
+    settings_module.save_settings(tmp_path / "settings.json", Settings(token="t"))
+    settings_module.save_decision_key(tmp_path / "decision_key", b"k" * 32)
+    held = [
+        _winapi.CreateFile(str(tmp_path / name), 0x80000000, 0, _winapi.NULL, 3, 0, _winapi.NULL)
+        for name in ("settings.json", "decision_key")
+    ]
+    with pytest.raises(PermissionError):
+        (tmp_path / "settings.json").read_bytes()
+    letting_go = threading.Timer(0.5, lambda: [_winapi.CloseHandle(one) for one in held])
+    letting_go.start()
+    assert load_settings(tmp_path / "settings.json").token == "t"
+    assert ModeSwitches(tmp_path).decision_key() == b"k" * 32
+    letting_go.join()
+
+
 def test_stopping_everything_ends_the_lease_and_the_batch(main_window, monkeypatch) -> None:
     window, _switches, _helper = main_window
     window._lease.start_lease(window._lease.prepare())
@@ -1607,6 +1648,7 @@ def test_stopping_everything_ends_the_lease_and_the_batch(main_window, monkeypat
     assert window._lease.status() is None
     assert stops == [True]
     assert window._notice.cget("text") == LEASE_STOPPED_TEXT
+    assert "已經叫" in LEASE_STOPPED_TEXT, "這時候還不知道停乾淨了沒"
     assert (TRAY_TITLE, LEASE_STOPPED_TEXT) in window._tray.notices
 
 
@@ -2135,6 +2177,32 @@ def test_one_without_a_cage_has_to_be_opened_again(main_window, monkeypatch) -> 
     assert "不用再開一次" in str(window._notice["text"])
 
 
+@pytest.mark.parametrize("button", ["_remove", "_toggle"])
+def test_a_folder_that_runs_programs_is_only_removed_after_asking(
+    main_window, monkeypatch, button: str
+) -> None:
+    window, _switches, _helper = main_window
+    book = window._grants
+    running = replace(book.grants()[0], executable=True)
+    monkeypatch.setattr(book, "grants", lambda: [running])
+    removed: list[str] = []
+    monkeypatch.setattr(book, "remove", removed.append)
+    asked: list[str] = []
+    answers = iter([False, True])
+
+    def ask(_title: str, text: str, *, default: str) -> bool:
+        asked.append(text)
+        return default == "no" and next(answers)
+
+    monkeypatch.setattr(app_module.messagebox, "askyesno", ask)
+    for kept in (True, False):
+        window._grant_table.selection_set(running.name)
+        getattr(window, button)()
+        assert removed == ([] if kept else [running.name])
+    said = f"拿掉「{running.name}」的話，靈魂在裡面正在跑的程式會停"
+    assert [said in text for text in asked] == [True, True]
+
+
 # --- 定期檢查的結果（ADR-0353 PR 4e）---
 
 WATCHED = "D:\\AI\\Comfy"
@@ -2146,7 +2214,7 @@ def _seen(rel: str, **changes) -> AutoRunItem:
 
 def _finding(*rels: str, hidden: int = 0) -> Finding:
     cage = Cage("n", WATCHED, 1, 1, READY)
-    return Finding(cage, {NEW: list(map(_seen, rels)), GONE: []}, 0, hidden)
+    return Finding(cage, {NEW: list(map(_seen, rels)), GONE: []}, frozenset(), hidden)
 
 
 @pytest.fixture

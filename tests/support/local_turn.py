@@ -20,6 +20,7 @@ from src.models.local_bridge import (
     LocalJobResult,
     LocalLeaseReport,
     LocalRunConfirm,
+    LocalRunReport,
 )
 from src.services import local_bridge as bridge_module
 from src.services import local_bridge_pairing as pairing_module
@@ -53,7 +54,7 @@ PERSON: Final = "owner-1"
 SESSION: Final = "s-hook"
 LEASE: Final = "L" * 22
 MARK: Final = "a" * 64
-VERSION: Final = "0.17.0"
+VERSION: Final = "0.18.0"
 PLAIN: Final = r".\.venv\Scripts\python.exe -"
 UNCLEAR: Final = "md saves && echo done"
 FOLDER: Final = "Games"
@@ -228,6 +229,41 @@ def folder_report(*names: str, executable: bool = True, usable: bool = True) -> 
             for name in names
         ],
     )  # fmt: skip
+
+
+def run_row(job: str = "job-1", run: str = "run-1", **changes: Any) -> dict[str, Any]:
+    """小幫手回報裡正在跑的一個；``local_rig`` 自己不送回報."""
+    return {
+        "job": job, "run": run, "soul": "Soul", "conversation": "對話", "decided_by": "yolo",
+        "folder": FOLDER, "subfolder": "", "command": r".\a.exe", "seconds": 5,
+        "stopping": False, "starting": False,
+    } | changes  # fmt: skip
+
+
+def ended_row(job: str = "job-0", run: str = "run-0", **changes: Any) -> dict[str, Any]:
+    """小幫手回報裡跑完的一個."""
+    row = run_row(job, run) | {"code": 0, "why": "ended", "ended_seconds_ago": 60}
+    del row["stopping"], row["starting"]
+    return row | changes
+
+
+def lease_seen(state: str = "active", *, seconds: int = 3600, **changes: Any) -> dict[str, Any]:
+    """小幫手回報裡的租約；開著（含暫停中）的才有編號."""
+    opened = state in ("active", "paused")
+    return {
+        "state": state, "id": LEASE if opened else None,
+        "remaining_seconds": seconds if opened else None,
+        "paused": ["locked"] if state == "paused" else [], "last_end": None,
+    } | changes  # fmt: skip
+
+
+def run_report(**changes: Any) -> LocalRunReport:
+    """小幫手回報租約與程式（ADR-0353 PR 7a）."""
+    values: dict[str, Any] = {
+        "protocol": 5, "instance": "I" * 22, "revision": 1, "lease": lease_seen(), "blocked": [],
+        "waiting": None, "running": [], "recent": [],
+    }  # fmt: skip
+    return LocalRunReport.model_validate(values | changes)
 
 
 @contextlib.asynccontextmanager

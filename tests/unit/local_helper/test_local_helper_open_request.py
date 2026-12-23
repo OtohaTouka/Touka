@@ -73,6 +73,9 @@ class _Client:
         self.results.append((job_id, payload))
         return True
 
+    def report_runs(self, _payload: dict[str, Any]) -> int:
+        return 200
+
     def report_folders(self, _payload: dict[str, Any]) -> bool:
         return True
 
@@ -843,6 +846,7 @@ def test_a_place_that_cannot_be_opened_cannot_be_approved(service, client, gate,
 def _spy_reads(service, fs, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """記下處理請求時讀了哪些路徑；輪詢後回報名單的讀取不算，先關掉。"""
     monkeypatch.setattr(service, "_report_folders", lambda _client: None)
+    monkeypatch.setattr(service, "_report_runs", lambda _client: None)
     seen: list[str] = []
     real = fs.lstat
 
