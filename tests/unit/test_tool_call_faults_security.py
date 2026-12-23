@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import inspect
 import json
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
@@ -30,6 +31,9 @@ from src.services import approval_flow, dev_channel_failures, tool_errors
 from src.services import tool_executor as executor_module
 from src.services.approval_service import approval_service
 from src.services.permission_service import permission_service
+from src.tools.builtin import tool_registry
+from src.tools.builtin.schemas import LEGACY_SHIM_SCHEMAS
+from src.tools.contracts import PUBLIC_TOOL_CONTRACTS, native_parameters
 from src.utils.tool_step_collector import ToolStepCollector
 from src.utils.tool_usage import ToolUsage
 
@@ -285,6 +289,35 @@ async def test_a_command_that_is_not_text_is_refused_before_any_review(monkeypat
         assert not tool.calls and reviewer.calls == 0
         (shown,) = [e for e in events if e.get("type") == "tool_result"]
         assert shown["status"] == "error"
+
+
+def test_every_tool_with_an_action_has_it_checked() -> None:
+    """新工具有 ``action`` 卻沒列進政策檔或 ``ACTION_NOT_IN_POLICY``，執行前就不會看它是不是文字."""
+    with_action = {
+        name for name in PUBLIC_TOOL_CONTRACTS if "action" in native_parameters(name)["properties"]
+    }
+    with_action |= {
+        shim["function"]["name"] for shim in LEGACY_SHIM_SCHEMAS
+        if "action" in shim["function"]["parameters"]["properties"]
+    }
+    with_action |= {
+        name for name, tool in tool_registry.items()
+        if "action" in inspect.signature(tool).parameters
+    }
+    assert {"edit_soul", "sns_control", "memory_tools", "git"} <= with_action
+    known = {n for n in with_action if permission_service.get_tool_action_param(n) == "action"}
+    assert with_action - known - {"local_terminal"} == executor_module.ACTION_NOT_IN_POLICY
+
+
+@pytest.mark.parametrize(("name", "args"), [
+    ("read", {"scope": "personal", "path": "a.txt"}), ("research", {"query": "cats"}),
+], ids=["read", "research"])
+async def test_a_tool_without_an_action_is_not_judged_by_one(monkeypatch, name, args) -> None:
+    """工具本來就沒有 ``action``：模型多寫一個空的，照樣交給工具，不叫它去改一個不存在的欄位."""
+    tool = Recorder(DONE)
+    executor = executor_with(monkeypatch, {name: tool})
+    result, _ = await run_tool(executor, name, {**args, "action": None}, mode="YOLO")
+    assert len(tool.calls) == 1, result
 
 
 @pytest.mark.parametrize("name", ["agent_control", "project_tools", "vault_tools",

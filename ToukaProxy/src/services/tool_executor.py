@@ -204,6 +204,9 @@ CRITICAL_TOOLS = frozenset(
     }
 )
 
+# 有 ``action``、但政策檔沒有列動詞參數名的內建工具：執行前一樣要求是文字。
+ACTION_NOT_IN_POLICY = frozenset({"edit_soul", "update_my_soul", "sns_control"})
+
 # get_command_result 對同一個 execution_id 每次都回同一份結果：只計第一次。記住已計過的
 # (session, execution_id)，超過上限淘汰最舊的（行程記憶體、不落地）。
 MAX_TRACKED_REPAIR_RESULTS = 1024
@@ -1231,7 +1234,8 @@ class ToolExecutor:
             else ToolExecutionClass.ORDINARY
         )
         action_param = permission_service.get_tool_action_param(name)
-        verb_param = (action_param or "action") if is_native else None
+        named = action_param or ("action" if name in ACTION_NOT_IN_POLICY else None)
+        verb_param = named if is_native else None
         prepared = await _prepared_by_class(execution_class, name, args, ctx, model, verb_param)
         if isinstance(prepared, str):
             await queue.put(
