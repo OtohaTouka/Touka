@@ -82,7 +82,7 @@
 3. **只升不降**：版號用數字比；`security_level`、`state_format` 比較小的不給；`layout`、Python 不同，或小幫手不是用自己那份 Python 跑的，請人用一行指令重裝。剛換回的那一版不再叫人更新。
 4. **查不到要說**：連不上、內容不符、還沒發布、磁碟放不進去各說各的。檢查失敗 30 分鐘後再試（還沒發布的 24 小時）；按下去才失敗的，等人再按。7 天都沒查成功時通知一次，之後每 7 天最多一次；剛開機、剛醒來的第一次連不上不算，半小時後再連不上才通知。
 5. **新版一開就壞**：啟動檔的訊息框先問要不要換回上一版，預設「否」。只在指標還指著剛打開的那一版、兩版都完整、上一版的安全版號沒有比較小時才問；按「是」之後情況變了就不換。上一版少了安全修補的不問，請人重裝或等下一版。救不到的：Python 接不住的當掉（視窗直接消失），以及兩版 `STATE_FORMAT` 不同，都要重裝。
-6. **發布和合併分開**：`RELEASABLE`（`__init__.py`）是 False 時，`release.json` 與 README 停在上一個發布的版本，兩者一定指同一個 commit。測試同時看現在的原始碼和發布的那個 commit：`CreateProcess`、`CreateAppContainerProfile` 出現時兩邊都要是 False（PR 7 審查過才拿掉這條），內容變了版號就要比 `main` 與 `dev` 上的都高，安全版號與 `state_format` 不能變小。測試擋不住「差異裡看不到的 commit」，發布前要照 README 看一次完整差異。
+6. **發布和合併分開**：`RELEASABLE`（`__init__.py`）是 False 時，`release.json` 與 README 停在上一個發布的版本，兩者一定指同一個 commit。測試看發布的那個 commit 是不是 True；「程式裡出現 `CreateProcess`、`CreateAppContainerProfile` 就一定要是 False」那一條，ADR-0353 PR 7c 審查與實測過才拿掉。內容變了版號就要比 `main` 與 `dev` 上的都高，安全版號與 `state_format` 不能變小。測試擋不住「差異裡看不到的 commit」，發布前要照 README 看一次完整差異。
 7. **`update.json` 不算進 `STATE_FORMAT`**：只放分支、要不要自動檢查、兩個時間。舊版不讀它，多的欄位也不理，換回去不會壞。
 
 **GitHub 帳號或 repo 改名、刪除之前，要先發一版換掉寫死的位置**：名字空出來之後誰都能註冊，就能對所有裝好的小幫手發版。

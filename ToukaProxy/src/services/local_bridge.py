@@ -319,7 +319,7 @@ class LocalBridge:
         """小幫手在線、回報有租約、還沒到期。
 
         只反映小幫手的回報（配對的帳號不能用時路由不記租約）。PR 6 的閘門用它之外，派工當下
-        還要另外嚴格查帳號，並把帳號標記與租約編號綁進工作的章（ADR-0353「之後的 PR」）。
+        還要另外嚴格查帳號，並把帳號標記與租約編號綁進工作的章（ADR-0353）。
         """
         lease = self._lease
         return self.online and lease is not None and self._clock() < lease[1]
