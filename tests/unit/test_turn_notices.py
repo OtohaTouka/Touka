@@ -25,6 +25,7 @@ from src.utils.turn_notices import (
     MAX_NOTICE_CHARS,
     MAX_NOTICES_PER_NODE,
     NOTICE_APPROVAL_BLOCKED,
+    NOTICE_AUTO_CONTINUED,
     NOTICE_CONTEXT_TRIMMED,
     NOTICE_HOOK_DENIED,
     NOTICE_KINDS,
@@ -32,6 +33,7 @@ from src.utils.turn_notices import (
     NOTICE_TOOL_EXCEPTION,
     NOTICE_TOOL_FAILED,
     NOTICE_TOOL_FINISHED,
+    PER_TOOL_NOTICE_KINDS,
     REPLACED_NOTICE_KINDS,
     TURN_NOTICE_EVENT,
     add_notice,
@@ -103,6 +105,22 @@ def test_event_name_kinds_and_caps_are_identical_to_the_frontend() -> None:
     )
 
 
+@pytest.mark.parametrize("kind", [k for k in NOTICE_KINDS if k not in REPLACED_NOTICE_KINDS])
+def test_a_full_list_still_takes_notices_about_the_whole_turn(kind: str) -> None:
+    """用過 50 次工具後，整回合的提示（截斷、降級、整理）仍進得去，擠掉最舊的計時（ADR-0372）."""
+    kept = {"kind": NOTICE_CONTEXT_TRIMMED, "params": {"count": 1}}
+    blocked = {"kind": NOTICE_TOOL_BLOCKED, "params": {"tool": "x"}}
+    timing = {"kind": NOTICE_TOOL_FINISHED, "params": {"tool": "read"}}
+    full = [kept, blocked] + [timing] * (MAX_NOTICES_PER_NODE - 2)
+    before = list(full)
+    late = {"kind": kind, "params": {"late": 1}}
+    add_notice(full, late)
+    if kind in PER_TOOL_NOTICE_KINDS:
+        assert full == before
+    else:
+        assert full == [kept, blocked] + [timing] * (MAX_NOTICES_PER_NODE - 3) + [late]
+
+
 def test_a_later_trimmed_notice_replaces_the_earlier_one() -> None:
     """一輪裡清很多次只留一則（ADR-0368）：後一則帶總數，蓋掉前一則、位置不變，滿了也更新."""
     first = {"kind": NOTICE_CONTEXT_TRIMMED, "params": {"count": 1}}
@@ -114,7 +132,7 @@ def test_a_later_trimmed_notice_replaces_the_earlier_one() -> None:
     full = [first] + [timing] * (MAX_NOTICES_PER_NODE - 1)
     add_notice(full, later)
     assert full[0] == later and len(full) == MAX_NOTICES_PER_NODE
-    assert REPLACED_NOTICE_KINDS == (NOTICE_CONTEXT_TRIMMED,)
+    assert REPLACED_NOTICE_KINDS == (NOTICE_CONTEXT_TRIMMED, NOTICE_AUTO_CONTINUED)
 
 
 def test_legacy_log_line_patterns_are_identical_to_the_frontend() -> None:

@@ -3,7 +3,7 @@
  * 按鈕只在能繼續、而且現在能按時出現（送出中、群聊、舊家都沒有）；提示那則畫成一行小字。
  */
 import { describe, it, expect, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
 import { MessageItem } from '../MessageItem';
 import type { MessageNode, TreeHistory } from '@/lib/tree_history';
@@ -57,6 +57,52 @@ describe('InterruptedTurnNotice', () => {
     expect(notice).not.toHaveTextContent('read');
     expect(notice).toHaveTextContent('也可以直接打字');
     expect(screen.queryByRole('alert')).toBeNull(); // 不再另外標「回覆失敗」
+  });
+
+  // 系統結束的（ADR-0372）：寫明原因；花費上限另寫金額
+  const ended = (endedBy: string, progress?: MessageNode['progress']) => {
+    const tree = cutTree();
+    tree.messages.a = { ...tree.messages.a, endedBy, progress };
+    return tree;
+  };
+
+  it.each([
+    ['turn_time_limit', '這一輪已經跑了 12 小時'],
+    ['turn_spend_cap', '這一輪的花費到了上限'],
+    ['turn_buffer_full', '這一輪的內容太多'],
+    ['turn_signed_out', '帳號登入失效、權限變了，或靈魂換了主人'],
+    ['turn_provider_busy', '廠商一直忙線，先停在這裡'],
+    ['turn_provider_quota', '廠商的額度用完了，先停在這裡'],
+    ['something_newer', 'Touka 重開，這一輪做到一半'],
+  ])('says why the turn ended (%s) and can still be continued', (endedBy, heading) => {
+    renderItem(ended(endedBy), 'a');
+    const notice = screen.getByText(new RegExp(heading)).parentElement as HTMLElement;
+    expect(notice).toHaveTextContent('exec_command');
+    expect(notice).not.toHaveTextContent('上限是');
+    expect(screen.getByRole('button', { name: '繼續' })).toBeInTheDocument();
+  });
+
+  it('writes the amount for the spending limit, and says so when the price is an estimate', () => {
+    const spend = (estimated: boolean) => ({ turn_spend: { kind: 'turn_spend', cost: 5.031, cap: 5, estimated } });
+    renderItem(ended('turn_spend_cap', spend(false)), 'a');
+    expect(screen.getByText('這一輪花了 $5.03，上限是 $5.00。')).toBeInTheDocument();
+    expect(screen.queryByText(/價格是估的/)).toBeNull();
+    cleanup();
+    renderItem(ended('turn_spend_cap', spend(true)), 'a');
+    expect(screen.getByText(/價格是估的.*model_pricing\.json/)).toBeInTheDocument();
+    cleanup();
+    renderItem(ended('turn_time_limit', spend(true)), 'a'); // 別的原因不寫金額
+    expect(screen.queryByText(/上限是/)).toBeNull();
+  });
+
+  it('shows the reason but no button in a group chat or where continuing is not offered (incognito)', () => {
+    renderItem(ended('turn_spend_cap'), 'a', { groupChat: true });
+    expect(screen.getByText(/花費到了上限/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '繼續' })).toBeNull();
+    cleanup();
+    renderItem(ended('turn_spend_cap'), 'a', { handleContinue: undefined });
+    expect(screen.getByText(/花費到了上限/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '繼續' })).toBeNull();
   });
 
   it('does not list a step that was still waiting for approval, and shows no card for it', () => {

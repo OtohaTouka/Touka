@@ -15,7 +15,7 @@ from src.models.identity import AgentIdentity
 from src.models.session_persistence import SavedResult, SessionChanges
 from src.protocols.registry import ProtocolServerConfig
 from src.routers.terminal import request_approval
-from src.services import tool_errors
+from src.services import tool_errors, waiting_list
 from src.services.approval_flow import (
     presence_lapsed_error,
     turn_stopped_error,
@@ -182,6 +182,15 @@ def _soul_content_problem(
     return None
 
 
+def _with_line(data: str, line: int, text: str) -> str:
+    """在第 ``line`` 行後面插入一行；接在最後而最後一行沒有換行時先補，不黏在一起。"""
+    lines = data.splitlines(keepends=True)
+    if line >= len(lines) and lines and not lines[-1].endswith("\n"):
+        lines[-1] += "\n"
+    lines.insert(min(len(lines), max(0, line)), text + "\n")
+    return "".join(lines)
+
+
 def _save_soul_file(identity: AgentIdentity, filename: str, content: str, done: str) -> str:
     """三種改法共用的最後一步：查內容，過了才寫."""
     if problem := _soul_content_problem(identity, filename, content):
@@ -293,10 +302,9 @@ async def update_my_soul(
             if data is None:
                 return f"Error: {target_filename} 不存在。"
             
-            lines = data.splitlines(keepends=True)
-            lines.insert(min(len(lines), max(0, insert_line)), new_str + "\n")
             done = f"Success: Inserted content into {target_filename}."
-            return _save_soul_file(identity, target_filename, "".join(lines), done)
+            text = _with_line(data, insert_line, new_str)
+            return _save_soul_file(identity, target_filename, text, done)
 
         if action == "undo_edit":
             if not target_filename:
@@ -648,6 +656,9 @@ async def request_skill_install(
     # 下方自帶審批卡；headless（heartbeat/派工，無人可填 env 也無人可批）→ 立即
     # fail-closed，不呼叫 request_approval 空等 180s（H1 headless 語意保持）。
     if not kwargs.get("_interactive", False):
+        await waiting_list.note(  # Manual 下你離開之後才叫的；心跳、派工不記
+            kwargs.get("_ctx") or {}, tool="request_skill_install", code="approval_required"
+        )
         return (
             "Error: Skill installation requires an interactive session (a human to "
             "approve and provide credentials); it cannot run in an unattended "

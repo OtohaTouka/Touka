@@ -294,17 +294,17 @@ def test_storage_caps():
         }),
         _result("c0", "ok", "長" * (MAX_STORED_RESULT_CHARS + 10)),
     ]
-    events += [tool_start_event(call_id=f"c{i}", tool="t", args={})
-               for i in range(1, MAX_STORED_STEPS + 5)]
-    events.append(_result(f"c{MAX_STORED_STEPS + 2}", "ok", "太晚了"))
-    collector = _collect(*events)
-
-    first = collector.steps[0]
+    first = _collect(*events).steps[0]
     assert first["result"] == "長" * MAX_STORED_RESULT_CHARS + TRUNCATED_NOTE
     assert first["args"]["text"] == "x" * MAX_STORED_ARG_CHARS + TRUNCATED_NOTE
     items = json.dumps(list(range(400)), ensure_ascii=False)
     assert first["args"]["items"] == items[:MAX_STORED_ARG_CHARS] + TRUNCATED_NOTE
     assert first["args"]["n"] == 3
+
+    # 都還在跑（沒得丟）時照舊丟新的
+    collector = _collect(*[tool_start_event(call_id=f"c{i}", tool="t", args={})
+                           for i in range(MAX_STORED_STEPS + 5)],
+                         _result(f"c{MAX_STORED_STEPS + 2}", "ok", "太晚了"))
     assert len(collector.steps) == MAX_STORED_STEPS
     assert collector.node_fields()[STEPS_DROPPED_FIELD] == 5
 

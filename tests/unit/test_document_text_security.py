@@ -200,7 +200,7 @@ async def test_a_pdf_in_the_personal_space(zone_data_root: Path):
     assert "[Page 1]\nfirst" in shown
 
 
-async def test_only_two_at_the_same_time(project: Path, monkeypatch: pytest.MonkeyPatch):
+async def test_only_two_at_the_same_time(monkeypatch: pytest.MonkeyPatch):
     running: list[int] = []
     most: list[int] = []
 
@@ -215,8 +215,9 @@ async def test_only_two_at_the_same_time(project: Path, monkeypatch: pytest.Monk
     # 排過隊的 Semaphore 會綁在那個事件迴圈上：用自己的，不影響別的測試
     slots = asyncio.Semaphore(document_text._SLOTS._value)
     monkeypatch.setattr(document_text, "_SLOTS", slots)
-    (project / "a.pdf").write_bytes(make_pdf("one"))
-    await asyncio.gather(*(_read("a.pdf") for _ in range(6)))
+    # 直接叫抽字：經檔案工具讀同一個檔會一個一個來，就看不出這裡的上限
+    raw = make_pdf("one")
+    await asyncio.gather(*(document_text.pdf_pages("a.pdf", raw, None) for _ in range(6)))
     assert max(most) == 2
 
 

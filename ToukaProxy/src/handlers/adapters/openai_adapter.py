@@ -27,18 +27,21 @@ from src.utils.turn_notices import NOTICE_HONESTY, turn_notice_event
 
 from . import retry
 from .base import (
+    CONTINUE_WRITING_NOTE,
     MidLoopAction,
     ResultSlots,
     RoundError,
     ToolCall,
     Turn,
     cut_history,
+    history_args,
     hold_tool_setting,
     interjection_text,
     message_items,
     only_keys,
     round_has_tools,
     text_setter,
+    tool_name,
     user_text_message,
 )
 from .sampling import SAMPLING_PARAM_NAMES
@@ -114,6 +117,7 @@ class OpenAIAdapter:
 
     provider_fallback = "OpenAI"
     emits_context_breakdown = False  # 分解 v1 僅 Claude（事件形狀凍結）
+    cumulative_final_text = False
 
     def __init__(self, *, stream: bool = False) -> None:
         self._stream = stream  # ADR-0248 D1：預設非串流、只送 1 次；主迴圈明確打開
@@ -265,7 +269,7 @@ class OpenAIAdapter:
         # 只有可重試的才讀 retry-after 標頭
         headers = response.headers if retry.retryable_status(status) else None
         return retry.on_status(error, status, headers, f"{state.provider} busy ({status})",
-                               code=retry.error_code(error_msg))
+                               streaming=state.stream, code=retry.error_code(error_msg))
 
     def parse_round(self, _state: _State, raw: Any) -> Turn:
         """解析 choices → Turn（含 ADR-0152 reasoning 分頻的 OpenAI 方言）。"""
@@ -284,14 +288,7 @@ class OpenAIAdapter:
             message["content"] = turn_text
         reasoning_text = "\n".join(p for p in (field_reasoning, embedded_reasoning) if p)
 
-        tool_calls = [
-            ToolCall(
-                id=tc.get("id"),
-                name=tc.get("function", {}).get("name"),
-                args=_safe_json_args(tc.get("function", {}).get("arguments", "{}")),
-            )
-            for tc in message.get("tool_calls", [])
-        ]
+        tool_calls = [_tool_call(tc) for tc in message.get("tool_calls", [])]
         return Turn(
             reasoning_text=reasoning_text,
             reasoning_parts=[reasoning_text] if reasoning_text else [],
@@ -362,6 +359,11 @@ class OpenAIAdapter:
                 }
             )
         state.payload["messages"].append({"role": "user", "content": WRAP_UP_NOTE})
+
+    def append_continuation(self, state: _State, turn: Turn) -> None:
+        """接續寫到上限的回覆（ADR-0373）。"""
+        self.append_assistant_turn(state, turn)
+        state.payload["messages"].append({"role": "user", "content": CONTINUE_WRITING_NOTE})
 
     def set_tool_choice(self, state: _State, mode: str) -> None:
         """設定 tool_choice（openai 方言＝字串 "none"/"auto"）。"""
@@ -530,8 +532,9 @@ def _received_text(raw: dict) -> str:
     return "".join(parts)
 
 
-def _safe_json_args(args_str: str) -> dict:
-    try:
-        return json.loads(args_str)
-    except Exception:
-        return {}
+def _tool_call(raw: dict[str, Any]) -> ToolCall:
+    """一個工具呼叫；歷史裡的參數一併整理（``history_args``）。"""
+    function = raw.get("function", {})
+    call = ToolCall(raw.get("id"), tool_name(function.get("name")), function.get("arguments"))
+    function["arguments"] = history_args(function.get("arguments"))
+    return call

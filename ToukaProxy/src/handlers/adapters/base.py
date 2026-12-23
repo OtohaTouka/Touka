@@ -303,13 +303,45 @@ def cut_history(
     return HistoryCut(items, dropped, images, apply)
 
 
+def tool_args(raw: Any) -> Any:
+    """工具參數的 JSON 文字 → 值；空白算沒有參數，解不開就原樣回傳（``ToolCall`` 會當成讀不懂）。"""
+    if not isinstance(raw, str):
+        return raw
+    try:
+        return json.loads(raw) if raw.strip() else None
+    except (ValueError, RecursionError):
+        return raw
+
+
+def tool_name(raw: Any) -> str:
+    """廠商給的工具名；不是文字當成沒有名稱，主迴圈會請模型重來。"""
+    return raw if isinstance(raw, str) else ""
+
+
+def history_args(raw: Any) -> Any:
+    """放回歷史的參數原文；不是物件就換成空物件，嚴格的伺服器才不會退回整個請求。"""
+    return raw if isinstance(tool_args(raw), dict) else "{}"
+
+
 @dataclass
 class ToolCall:
-    """正規化的工具呼叫（fan-out 用；歷史寫回不用它——見 raw_assistant 不變式）。"""
+    """正規化的工具呼叫（fan-out 用；歷史寫回不用它——見 raw_assistant 不變式）。
+
+    參數只收物件：null 當成沒有參數；清單、數字、多包一層的字串等都算讀不懂，``args`` 留空、
+    主迴圈不執行它（ADR-0254 2026-12-23 修訂）。四家 adapter 都給廠商的原值，規則只有這一份；
+    名稱先經 ``tool_name``。
+    """
 
     id: str | None
     name: str
     args: dict
+    unreadable: bool = field(default=False, init=False)
+
+    def __post_init__(self) -> None:
+        self.args = tool_args(self.args)
+        if not isinstance(self.args, dict):
+            self.unreadable = self.args is not None
+            self.args = {}
 
 
 class ToolResult(NamedTuple):
@@ -342,6 +374,8 @@ class Turn:
     raw_assistant: Any = None  # provider 原形 assistant 訊息（歷史寫回專用、不透明）
     empty: bool = False  # 無 choices/candidates（上游異常形狀）→ 核心以 raw 作結
     refusal_text: str = ""  # 模型自己給的拒答文字（OpenAI／Responses；核心收尾時顯示）
+    # 最後一個內容區塊是文字；會把思考原樣送回的 Claude、Responses 才填（ADR-0373）
+    ends_with_text: bool = True
 
 
 @dataclass
@@ -360,7 +394,8 @@ class RoundError:
 
     可重試時 adapter 另標 ``retry_note``（重試狀態文字的前半）與 ``retry_after``（秒；
     廠商要求的等待），由核心退避重送（3b-U5a，見 retry.py）；``error_type`` 是給 StopFailure
-    hook 的固定類型（名稱照 Claude Code，對不上的是 ``unknown``，見 retry.py）；這幾欄不參與比較。
+    hook 的固定類型（名稱照 Claude Code，對不上的是 ``unknown``，見 retry.py）；``busy``＝廠商
+    開始做之前就因為忙線擋下（ADR-0373）；這幾欄不參與比較。
 
     這幾段文字都可能帶著廠商的錯誤原文，建立時就遮罩與限長：這裡是所有廠商的共同入口。
     ``dataclasses.replace`` 會再跑一次，遮兩次結果不變。
@@ -370,6 +405,7 @@ class RoundError:
     retry_note: str | None = field(default=None, compare=False)
     retry_after: float | None = field(default=None, compare=False)
     error_type: str = field(default="unknown", compare=False)
+    busy: bool = field(default=False, compare=False)
     detail: str | None = field(default=None, compare=False)  # 廠商的錯誤原文（給畫面）
 
     def __post_init__(self) -> None:
@@ -380,12 +416,21 @@ class RoundError:
             self.retry_note = sanitize_error_text(self.retry_note)
 
 
+# 回覆寫到輸出上限時接在那一段後面的說明（ADR-0373）；只在這一輪送出的請求裡，不進對話
+CONTINUE_WRITING_NOTE = (
+    "（系統）你的回覆寫到一次能輸出的上限被切斷了。從斷掉的地方接著寫，"
+    "不要重複已經寫過的，也不要加開場白。"
+)
+
+
 class ProviderAdapter(Protocol):
     """供應商 wire 職責合約（契約測試＝tests/unit/test_adapter_contract.py）。"""
 
     # token_usage 遙測事件是否附 context_breakdown（分解 v1 僅 Claude 有值——
     # ADR-0092 Phase B；餘家 False＝事件形狀凍結不變）。
     emits_context_breakdown: bool
+    # extract_final_text 已經是跨輪累積的全文（gemini）；其餘只有最後一段（ADR-0373）
+    cumulative_final_text: bool
 
     async def prepare_request(self, request: Any, context: dict[str, Any]) -> Any:
         """整備 provider payload → 回傳 state（core 只透傳、不窺探其內部）。"""
@@ -435,6 +480,13 @@ class ProviderAdapter(Protocol):
 
     def build_denied_turn(self, state: Any, turn: Turn, reason: str) -> None:
         """耗盡輪：assistant 原形＋denied 佔位結果＋WRAP_UP_NOTE 寫回歷史。"""
+        ...
+
+    def append_continuation(self, state: Any, turn: Turn) -> None:
+        """寫到輸出上限的這一段原樣放回歷史，後面接 ``CONTINUE_WRITING_NOTE``（ADR-0373）。
+
+        先標成一步：不標的話，這一輪沒用過工具時整理會把整段歷史連同它一起換掉。
+        """
         ...
 
     def set_tool_choice(self, state: Any, mode: str) -> None:

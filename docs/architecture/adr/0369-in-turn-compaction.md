@@ -1,7 +1,6 @@
 # ADR-0369：一輪內摘要整理，Claude 規格表改成 1M、家對話另設上限
 
 - 狀態：✅ 已實作（第二批第 ② 條線的 B4；接在 A4〔ADR-0368〕之後）
-- 編號：commit 時配給，0369 是佔位；0364～0366 已由 A1、A5、A4 取用
 - 日期：2026-12-22
 - 決策者：維護者（總覽板第 290 項「全部照建議」核准第二批計畫第 6 版：問題 2 甲＝禁令 28 補一句、問題 4 甲＝摘要用同一個模型與連線）；規格表與家對話上限依 ADR-0368「Context window 規格表」継初的決定
 - 修訂：[ADR-0368](0368-in-turn-tool-result-clearing.md)（規格表已改；綁定歷史的型號清掉結果時，之後的思考區塊一起拿掉）；[ADR-0092](0092-context-window-token-sliding-window.md)（家對話的分母改用 `get_home_window`）；[ADR-0292](0292-hooks.md)（PreCompact／PostCompact 多一個觸發點、多 `pre_tokens`）；[ADR-0244](0244-model-layer-stage-1b.md)（`complete_once` 多一個用途 `compactor`，思考強度 minimal）；[ADR-0285](0285-prompt-boundaries-for-model-written-text.md)（新來源 `in_turn_summary`）；[ADR-0363](0363-soul-basic-tools.md) PR 3a（被換掉的圖從帳上拿掉；綁定歷史的型號換掉圖也算改了那一步）；[ADR-0247](0247-model-layer-stage-3a.md)（規則表多 `binds_thinking`）

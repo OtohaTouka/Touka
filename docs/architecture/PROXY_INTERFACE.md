@@ -5,7 +5,7 @@
 ## 按「繼續」被打斷的那一輪（2026-12-22，ADR-0367）
 
 - `POST /v1/ui/sessions/{session_id}/continue`（根路徑同樣有），本文 `{revision, interrupted_node_id}`（多帶欄位一律 422 `VALIDATION_ERROR`，不收文字或模式）。掛 `require_authenticated`，本人驗證和送聊天同級。
-- 只限對話主人本人（人類、`owner_user_id` 是自己）：代理身分、admin／Owner 的 X-Agent-ID 代打、靈魂 token、DebugAgent、管理員在別人的對話一律 403；擁有權先判，不透露版本對不對。對話不存在 404；已經不能驅動綁的靈魂 403。
+- 只限對話主人本人（人類、`owner_user_id` 是自己；沒有主人的對話，例如心跳自己建的家，看綁的靈魂是不是他自己的，ADR-0372）：代理身分、admin／Owner 的 X-Agent-ID 代打、靈魂 token、DebugAgent、管理員在別人的對話一律 403；擁有權先判，不透露版本對不對。對話不存在 404；已經不能驅動綁的靈魂 403。
 - 對話鎖裡、同一個交易：版本相符、目前節點就是被打斷那則（`interrupted`）、它底下沒有任何節點、不是群聊，否則 409 `{persistence: failed}`；舊家 409（`SESSION_OLD_HOME_READ_ONLY`）；提交不明 503 `{persistence: unknown}`。
 - 成功 200 `{session_id, user_parent_id, persistence: saved}`：在那則底下接一則 user 節點（`name: "System"`、`origin: "continue"`、固定文字 `CONTINUE_PROMPT`），`currentId` 指向它。之後畫面照一般網頁串流送 `/v1/chat/completions`（沿用這則），那一輪有人在場、照對話設定的模式；`admit_ui_stream` 認出這則，不寫送出紀錄、記開口，審查員原意取存檔裡最後一則人話，不套 ADR-0356 的標準。
 
@@ -13,6 +13,7 @@
 
 - 沒給 `max_tokens` 時 Claude 照官方的模型上限：4.6 以後與官方表上的 5.x、Fable、Mythos 是 128,000，4.5 是 64,000，其他照舊（16,000 或 8,192）。子代理也照這個值，但仍然只給 Claude；OpenAI、Gemini 照舊不送上限。
 - 主迴圈：一輪停在輸出上限又有工具呼叫時，最後一個呼叫不執行，模型收到 `{"error_class": "validation_error", …, "reason": "output_truncated"}`，畫面收到那個呼叫的 `tool_result`（`status: "error"`、`error_class: "validation_error"`，沒有開始事件）。
+- 參數讀不懂、執行器自己出錯（2026-12-23，ADR-0254 修訂）：參數不是 JSON 物件的呼叫不執行、不跳卡、不找審查員，回 `validation_error`、`reason: "arguments_unreadable"`（空的、`null` 當成沒有參數）；四家放回歷史的參數都是物件；終端類工具的 `command` 不是字串回 `validation_error`、`param: "command"`，`agent_control` 等沒有公開合約的內建工具的 `action` 不是字串回 `param: "action"`；沒有工具名稱回 `validation_error`、`reason: "tool_name_missing"`；政策、審查員或 hook 自己出錯回 `internal_error`、`reason: "call_failed"`，固定文字、不帶例外內容。每一種都有一筆 `tool_result`（`status: "error"`；廠商沒給呼叫編號時 `id` 是補的），這一輪照樣走完，同一輪別的工具的結果留著。例外：Claude 官方套件自己讀不下去的參數，那則回覆以錯誤結束，工具一樣不執行。
 - 子代理最後一輪停在輸出上限，或一個字都沒寫，`status` 是 `FAILED`（以前是 `DONE`）：`result_summary` 寫「輸出被截斷：…」加已做到的部分，或寫沒有文字的原因；同步派工寫「已結束：失敗」。
 
 ## 本人驗證套到每個端點（2026-12-10，ADR-0352 PR 2a）
@@ -296,7 +297,7 @@
   - 專案檔案工具（列檔與讀寫）遇到這種專案根回結構化的 `permission_denied`（`reason` 同上），不執行；只有管理員擁有的靈魂不受限，有一般使用者共同擁有的照一般身分檢查。
   - 代理人（含 Debugger 與只有管理員擁有的靈魂）的專案根路上有連結（解析前後不同，含 `..`、Windows 結尾的空白或句點、8.3 短檔名）時，專案檔案工具回 `permission_denied`、`reason: "linked_root"`；人類照舊。
 - 代理人的檔案動詞（各 scope）不跟隨連結：路上有 symlink 或 junction 時讀寫刪回錯誤「the path goes through a symbolic link or junction; links are not followed.」；list 把連結列成「名稱 (link, not followed)」，find、grep 不進入也不列出連結。
-- 檔案動詞的結構化錯誤（ADR-0363）：`edit` 的文字不是剛好一處、`write` 覆寫讀過之後被別人改過的檔、`undo` 時檔案又變過、不是 UTF-8 或二進位檔、搜尋的參數超出範圍或規則式不能用，都回 `validation_error`（`suggestion` 說怎麼做）；沒有可以復原的改動、搜尋的資料夾不存在回 `resource_not_found`。成功的 `edit`、`insert` 照舊回 `{"ok": true, "message", "preview"}`。
+- 檔案動詞的結構化錯誤（ADR-0363）：`edit` 的文字不是剛好一處、`write` 覆寫讀過之後被別人改過的檔、`undo` 時檔案又變過、不是 UTF-8 或二進位檔、搜尋的參數超出範圍或規則式不能用，都回 `validation_error`（`suggestion` 說怎麼做）；沒有可以復原的改動、搜尋的資料夾不存在回 `resource_not_found`。檔案超過 50 MB 時讀和改都回 `validation_error`、原檔不動；`list` 一次最多 5,000 項，有截斷時最後一行會說、可能沒列完的每一層都標 `...`（2026-12-23 修訂）。成功的 `edit`、`insert` 照舊回 `{"ok": true, "message", "preview"}`。
 - 工具帶回的圖（ADR-0363 PR 3a，`services/tool_images.py`）：`read` 讀到 PNG／JPEG／WebP（看檔頭，≤ 4 MB）與 MCP 工具的 `image` 內容，由 `execute_to_queue(images=ToolImages(...))` 收下，文字結果只有一行；畫面事件與工具紀錄沒有圖。放進請求的形狀：Claude `tool_result` 裡的 `image`、Responses `function_call_output` 的 `input_image`、Gemini `functionResponse.parts[].inlineData`、Chat 在整組 `tool` 訊息後加一則 `user` 訊息。最多 14 張、12 MB，超過一次降到最新 8 張、6 MB 以下；帶圖的一輪被廠商拒絕（400／404／413／415／422，或 200 之後的同類錯誤）時，全部換成一句話再送一次；同一則回覆第二次被拒絕就不再給圖。只給 `model_rules.sees_tool_images` 的模型。
 - 一輪內清掉較早的工具結果（ADR-0368，`services/context_room.py`）：只改這一輪送給模型的那份，`tool_result` 事件、存檔、審查員的輸入都不變。估計下一次送出超過 context window 的 75% 就從最舊的開始換成一句話（`CLEARED_RESULT_NOTE`），接在後面的背景指令通知（ADR-0365）留著（`cleared_text`），一次清到 50% 以下；最近一步、本身短於 1,000 字的（不算通知）、`ask_user` 的回答不清。廠商回內容太長（`context_too_long`）或 Claude 回 `model_context_window_exceeded` 時，最近一步以外可清的全部清掉、圖換成一句話，只再送一次；這一輪已帶過的子資料夾專案規則重設。
 - 一輪內摘要整理（ADR-0369，`services/compactor.py`）：清完還超過 75%，或廠商說太長而沒得清，各家 `replace_history` 把系統提示之後、最近 3 步以前的內容換成一則 user 訊息：說明、模型寫的摘要（`historical_data source="in_turn_summary"`，已遮金鑰與中和標記）、這一輪那則原文、較早的人話原文（20 則、8,000 字的挑法同審查員；只收請求裡 `user` 角色的、插話與 `ask_user` 的回答，`system`／`developer`、歷史資料界線裡的家原文與舊家、`ask_user` 的問題不算）、最近寫過的檔、還在跑的背景指令、任務清單在系統提示裡、請求尾端的區塊原樣接回一次。摘要員是 `complete_once(purpose="compactor")`（組裝根 `compactor.set_completer` 注入），用路由後的模型與同一條連線，失敗或沒注入時請求不改；花費由 `complete_once` 以用途 `compactor` 入帳（不成功的也記）。除了上一次的摘要之外可換的不到 8,000 token 時不叫摘要員，也不算沒效；連續兩次沒效就不再整理；整理過仍降不下來時下一步不送，以 `context_compaction_stuck` 小提示加 `context_too_long` 結束；SNS 回合不整理。進度事件 `touka_progress` `kind: compaction`（`state`＝`running`／`done`／`failed`）。Claude 5.5 三型號與 Fable／Mythos 5.1、5.2（規則表 `binds_thinking`）換掉之後拿掉保留步驟的思考區塊；ADR-0368 清掉較早的結果、3a 換掉圖時，也拿掉被改的那一步之後的思考區塊（`ResultSlots.bound`，官方：改了較早的內容，之後的思考區塊都失效），其他型號與其他三家不動；最新那一步的思考也會拿掉，和官方「不在工具往來中拿掉」的建議不同，是記錄過的決定、還沒用真的廠商驗證（ADR-0369 決定 11）。
@@ -320,7 +321,7 @@
   - TaskCreated、TaskCompleted：`mission_id`、`task_id`、`task_subject`。
   - Elicitation：`mcp_server_name`、`message`、`mode`（固定 `form`）、`requested_schema`。只有拒絕有效（結束碼 2、`decision: block`、`continue: false`、`hookSpecificOutput.action: decline|cancel`）；`accept`、`content` 不採用，表單照樣跳。`timeout` 最多 30 秒（存檔時檢查）。
   - ConfigChange：`source`（設定名稱，見 ADR-0292 決定 17）；`session_id`、`agent_id` 是空的，不放設定值。存好之後才發（備份還原例外：在接受時發，完成後行程就重啟），擋不了設定；關閉 hooks 那次不發。
-  - HeartbeatStart：`pulses_total`、`home`；HeartbeatStop 多 `pulses_done`、`end`（`completed`、`interrupted`、`quota`、`budget`、`no_model`、`model_error`、`error`、`cancelled`）。模型失敗不算 `error`：StopFailure 照發（含 dispatcher 補發的 `unknown`），`end` 是 `model_error`，剩下的脈衝不跑（2026-11-06）。
+  - HeartbeatStart：`pulses_total`、`home`；HeartbeatStop 多 `pulses_done`、`end`（`completed`、`interrupted`、`quota`、`budget`、`no_model`、`model_error`、`error`、`cancelled`、`busy`）。模型失敗不算 `error`：StopFailure 照發（含 dispatcher 補發的 `unknown`），`end` 是 `model_error`，剩下的脈衝不跑（2026-11-06）。
   - 工具類事件 MCP 工具另有 `mcp_tool_name`，舊工具名稱另有 `tool_aliases`。比對規則（`matcher_events`）：UserPromptSubmit、Stop、TaskCreated、TaskCompleted、HeartbeatStart、HeartbeatStop 不看；Notification 看通知類型；StopFailure 看錯誤類型；SubagentStart、SubagentStop 看 `agent_type`；PreCompact、PostCompact 看 `trigger`；Elicitation 看 MCP 伺服器名稱；ConfigChange 看 `source`；其他看工具名稱。
 - 背景事件（Stop、PermissionDenied、Notification、StopFailure、SubagentStop、PreCompact、PostCompact、TaskCreated、TaskCompleted、ConfigChange、HeartbeatStart、HeartbeatStop）同時最多 32 個，超過跳過；`GET /v1/hooks/runs` 多 `status: "skipped"`、`outcome: "skipped"` 的一筆。
 - `hooks.json` 不在設定匯出／匯入（`/v1/system` 的設定快照）裡。
@@ -349,7 +350,7 @@
 - 取消註冊五步每步都做；有失敗時回 500 `SOUL_UNREGISTER_INCOMPLETE`（1420），`detail.failed_steps` 是步驟名稱（`models`、`agents_registry`、`brain`、`owners`、`identity_override`），不帶例外原文。資料已刪，再刪一次會補清。成功回應不變。
 - `POST /v1/admin/agents/{target}/reset` 與 DebugAgent 重置：刪除靈魂進行中也回 409 `AGENT_RESET_IN_PROGRESS`。重置時叫這個靈魂正在跑的心跳停下（照常重置）；`AGENT_RESET_IN_PROGRESS` 的訊息改成「另一個重置、記憶清除或刪除靈魂正在進行」（ADR-0293 起是「另一個重置、記憶清除，或刪除、改名代理人的操作正在進行」）。
 - `POST /v1/system/restore/run`：刪除靈魂進行中同樣回 409 `AGENT_RESET_IN_PROGRESS`。
-- `POST /v1/heartbeat/awaken`、`POST /v1/heartbeat/retrigger`：這個靈魂正在刪除、重置或清除時回 409 `AGENT_RESET_IN_PROGRESS`；`/awaken` 在寫初始提示前再看一次；細節見 HEARTBEAT_INTERFACE。
+- `POST /v1/heartbeat/awaken`、`POST /v1/heartbeat/retrigger`：這個靈魂正在刪除、重置或清除時回 409 `AGENT_RESET_IN_PROGRESS`；`/awaken` 在寫初始提示前再看一次；細節見 HEARTBEAT_INTERFACE。這段對話有一輪正在跑時 `/retrigger` 回 409 `SESSION_TURN_RUNNING`，`/awaken` 回 202 `status: "skipped"`（ADR-0372）。
 - 參數與回應形狀不變；OpenAPI 只有刪除端點的說明文字更新。錯誤碼多 1419、1420，兩語 i18n 各兩個鍵。
 
 ## 刪除靈魂清隔離家目錄、密碼重輸錯誤碼（2026-10-21）
@@ -492,8 +493,10 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 ## 模型溝通層第 3b 段：上游串流、重試、finish_reason、Responses（ADR-0248）
 
 - 主迴圈改成串流接上游：Claude 用 SDK 的 `messages.stream()`；Gemini 與規則表的已知相容廠商（OpenAI、DeepSeek、Grok，看路由的 provider）自寫 SSE；自訂連線、Ollama、LiteLLM 維持非串流。下游 SSE 的形狀不變（golden 每個情境三種切法都和原本相同）；`complete_once` 照舊非串流、只送 1 次。
-- 逾時：第一個位元組前 120 秒、之後閒置 60 秒（推測值，待實測）、整輪 600 秒；ping 與註解行也算還活著。上游沒送完整訊號就斷線、200 之後才出錯、壞資料，都回錯誤訊息，下游不會看到半截文字。
-- 重試由主迴圈做（四家共用，最多送 3 次）：只重試狀態 429／500／502／503／504／529 與首事件、閒置逾時；整輪上限、400 與其他錯誤直接顯示。每次重試前多一則 `touka_status`，`status` 為「<狀態>, retrying... (attempt N)」（Gemini 第一次仍是「Gemini busy (503), retrying... (attempt 1)」），等待照 `retry-after-ms`／`retry-after`（上限 30 秒），否則 2、4 秒；失敗那次的錯誤不送下游。
+- 逾時：第一個位元組前 120 秒、之後閒置 60 秒（推測值，待實測）、整輪 1,800 秒（ADR-0372）；ping 與註解行也算還活著。上游沒送完整訊號就斷線、200 之後才出錯、壞資料，都回錯誤訊息，下游不會看到半截文字。
+- 重試由主迴圈做（四家共用）。一般失敗最多送 3 次：只重試狀態 429／500／502／503／504／529 與首事件、閒置逾時；整輪上限、400 與其他錯誤直接顯示。每次重試前多一則 `touka_status`，`status` 為「<狀態>, retrying... (attempt N)」（Gemini 第一次仍是「Gemini busy (503), retrying... (attempt 1)」），等待照 `retry-after-ms`／`retry-after`（上限 30 秒），否則 2、4 秒；失敗那次的錯誤不送下游。
+- 忙線（ADR-0373）：廠商還沒開始做就擋下的（429；503、529 只有串流時）。真人在網頁開的那一輪最多重試 8 次，等 2、4…256 秒或廠商要求的秒數，單次最多 300 秒、同一輪累計最多 900 秒，超過就停下；其他入口照一般失敗。額度用完（`insufficient_quota` 等代碼、Anthropic 的花費上限）與回應標頭 `x-should-retry: false` 只送 1 次。
+- 自動接著寫（ADR-0373）：網頁與心跳的回覆寫到輸出上限時，把寫好的放回去、請模型接著寫，最多 3 次，下游收到的文字直接相接，終端 `finish_reason` 看最後一次。請求自己帶 `max_tokens` 的不接。
 - 終端 chunk 的 `finish_reason` 照實回報：截斷 `length`、拒答與安全過濾 `content_filter`，其他維持 `stop`（Claude 原生 `/v1/messages` 出口不動）。拒答多一則正文 delta「⚠️ 模型拒絕回答。」（模型給了拒答文字時附上），安全過濾多一則「⚠️ 回應被廠商的安全過濾擋下。」。
 - 沒跑完的一輪（取消、逾時、斷線、重試放棄的那次）：廠商已回報的用量照記，其餘估算；RoundError 時多一則 `token_usage` 事件帶 `estimated: true`，整次 run 有任何一輪是估的，結尾的 `token_usage` 也帶 `estimated: true`。`token_usage.json` 與稽核 CSV 欄位不變。
 - OpenAI Responses：只有非自訂連線、provider 是官方 OpenAI、規則表標了 `uses_responses_api` 的模型才走 Responses（目的地固定 `config.OPENAI_RESPONSES_BASE_URL`，不讀 `OPENAI_BASE_URL`）；`store=false`；`complete_once` 對這類模型改用非串流 `responses.create`。其他 OpenAI 模型照舊走 Chat Completions。
@@ -502,16 +505,17 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 - Claude 的非串流上限（21,333，Opus 4／4.1 為 8,192）只在主迴圈不串流送出時套用；串流與 `complete_once` 照請求值。
 - 非串流被停（ADR-0323 PR 4）：OpenAI 形狀的非串流請求（`/chat/completions`）在最後一包沒有 `choices` 時（例如模型送出內容前就被停），回最小的標準 `chat.completion`：`id`、`object`、`created`、`model`、`choices[0].message`（已收到的文字，可能是空的）、`finish_reason: "stop"`；最後一包帶 `usage` 時保留。以前回 `{}`。最後一包帶 `error` 時照舊；Anthropic 原生 `/v1/messages` 的非串流形狀不變。
 - 帶 `session_id` 的舊串流存檔（VS Code 擴充與 API）：模型失敗時節點標 `generationFailed: true`，結尾那句失敗說明照樣送給用戶端、但不存進文字（ADR-0323 PR 4）；群聊回合不標。
-- 給模型的工具結果（ADR-0323 PR 4）：單一結果超過 `MAX_TOOL_RESULT_CHARS`（4 萬字）時留頭尾、中間換一行說明；工具卡事件、hook 與 `/debug/execute` 拿完整版，存檔照舊（只存前 2,000 字）。記憶工具沒載入時，系統說明寫「Memory tools are unavailable this turn (原因)…」，只說記憶工具。誠實度檢查在這一輪沒有工具時不插矯正輪。
+- 給模型的工具結果（ADR-0323 PR 4）：單一結果超過 `MAX_TOOL_RESULT_CHARS`（4 萬字）時留頭尾、中間換一行說明；工具卡事件、hook 與 `/debug/execute` 拿完整版（讀檔的工具例外：主迴圈裡工具卡那份超過 20 萬字也只留頭尾；`/debug/execute` 照舊完整），存檔照舊（只存前 2,000 字）。記憶工具沒載入時，系統說明寫「Memory tools are unavailable this turn (原因)…」，只說記憶工具。誠實度檢查在這一輪沒有工具時不插矯正輪。
 - 公開 endpoint／schema 沒有改變，不重新生成 OpenAPI。
 
 ## 模型溝通層第 2c 段：三種模式、底線與審查員（ADR-0246）
 
 - 模式值：對話存檔（`POST /v1/ui/sessions/{session_id}`）、`/debug/execute`、`/heartbeat/awaken` 的 `auth_level` 只收 `Manual`／`Auto`／`YOLO`，舊名稱回 422。讀取已存的舊值時 `ReadOnly`、`SafeAuto` 與看不懂的值當 `Manual`、`FullYOLO` 當 `YOLO`；快照、清單、ToolLayer、MCP MRTR 都只看到新名稱，下一次存檔自然寫回新名稱。
-- 模式授權在對話存檔時判定：存檔後是 Auto／YOLO 的對話，只有 admin 或該靈魂的擁有者能寫；能存取這個對話、但兩者都不是的人，寫入照樣成功、模式存成 `Manual`（前端重讀後顯示）。請求 body 的 `auth_level`（聊天、IDE 帶的）不是模式來源，MonitorLayer 不再處理模式。無痕請求一律 `Manual`，即使帶著已存成 Auto／YOLO 的 session id（ToolLayer 在所有模式來源之後最後套 `enforce_incognito_manual`，子代理執行 ctx 也套）。
+- 模式授權在對話存檔時判定：存檔後是 Auto／YOLO 的對話，只有 admin 或該靈魂的擁有者能寫；能存取這個對話、但兩者都不是的人，寫入照樣成功、模式存成 `Manual`（前端重讀後顯示）。請求 body 的 `auth_level`（聊天、IDE 帶的）不是模式來源，MonitorLayer 不再處理模式。無痕請求帶的 session id 是已存在、自己不能存取的對話時回 403 `AUTH_PERMISSION_DENIED`（ADR-0372）。無痕請求一律 `Manual`，即使帶著已存成 Auto／YOLO 的 session id（ToolLayer 在所有模式來源之後最後套 `enforce_incognito_manual`，子代理執行 ctx 也套）。
 - 決策：`AuthPoliciesConfig.evaluate` 先看程式常數底線（F1–F8；F8 見 ADR-0341），再看黑名單、風險分類與三模式表。新效果 `HUMAN_ONLY`（只有人能核准）與 `REVIEW`（Auto 的終端與 dangerous 工具交審查員；例外：執行器裡、可放寬的一輪，整條只看不改的指令直接跑，ADR-0371）。在使用者電腦上跑的指令（`local_execute`，ADR-0353）不走這條：看 `utils/local_command.py` 的允許名單，看不懂的三種模式都是 `HUMAN_ONLY`；人在這一輪拒絕過時 Auto 與 YOLO 也是，人不在電腦前時 YOLO 照 Auto。`HUMAN_ONLY` 在這裡是「在小幫手的視窗按」，不建網頁的卡。
 - 工具錯誤：無人在場遇到 `HUMAN_ONLY` 回 `permission_denied`（`reason=human_only`）；審查員拒絕、無人在場不跑終端、需要人但沒人在場分別帶 `touka_error_code` 1118 `AUTO_REVIEW_DENIED`、1119 `AUTO_REVIEW_HEADLESS_TERMINAL`、1120 `AUTO_REVIEW_UNAVAILABLE`。
 - 審批事件：`tool_approval_request` 多兩個選用欄位，`review_reason`（審查員轉人的理由，截到 300 字）與 `human_only: true`（只有人能核准）；沒有新事件種類，核准仍走 `/v1/tools/approve/{exec_id}`，只有人類核准能滿足 `HUMAN_ONLY`。
+- 一輪花費上限：`GET`／`POST /v1/autonomy` 多 `turn_cap`（`enabled` 預設 true、`max_cost_usd` 預設 5，大於 0、最多 1000，不合法回 422；ADR-0372）。有變更時只有人類 admin 能改（其他回 403 `AUTH_ADMIN_REQUIRED`）；請求沒帶這段時保留現值。要關掉用 `enabled: false`；手改設定檔寫 0，啟動檢查會中止啟動。
 - 審查員設定：`GET`／`POST /v1/autonomy` 多 `auto_review` 區塊（`model`、`max_tokens`、`timeout_s`、`headless_terminal`；`model` 預設空白＝每次轉人或拒絕）。`auto_review` 有變更時只有人類 admin 能改（其他回 403 `AUTH_ADMIN_REQUIRED`，其他欄位照舊 Owner／Debugger／admin）；新設定的 `model` 必須空白或在 reviewer-models 清單內，否則 422 `VALIDATION_ERROR`（R-2c）。新端點 `GET /v1/autonomy/reviewer-models`（Owner／Debugger／admin）回 `{"models":[{"id","name","provider"}]}`，只列供應商金鑰已設定、啟用中的一般模型。費用經 `complete_once` 記在被審的靈魂、provider 標籤 `auto_reviewer`。
 - 放寬類的開關（ADR-0370）：`GET`／`POST /v1/autonomy` 多 `relaxations` 區塊，每一欄一個開關、預設 true、同一條規則：值不是剛好 `true` 就是關（檔案和請求都是）。目前的欄位：`card_waits_for_owner`（有人在場的網頁那一輪，審批卡等到你回來）、`readonly_commands`（執行器裡、可放寬的一輪，整條只看不改的指令在 Auto 不送審、在 YOLO 串起來也照跑，ADR-0371）、`dynamic_shell_review`（同條件下，Auto 裡看得懂的動態 shell 改交審查員，ADR-0375）。GET 給實際生效的值：`autonomy.json` 讀不到、整份壞掉，或這一段不是物件、有不認得的鍵時全是 false；檔案不存在時照預設。這一段寫錯不擋啟動。POST 沒送的鍵（或整段）沿用生效中的值；和生效中的值不同時只有人類 admin 能改（其他身分 403 `AUTH_ADMIN_REQUIRED`）；請求裡不認得的鍵、不是物件的 `relaxations` 回 422。
 - `<continuity>` 多「這段對話是什麼」（SNS 一律外人、家、心跳在家或頻道、子對話、內部頻道、無痕）；SNS 訊息在固定開頭之後多一行平台、私訊或公開、發言者名稱（中和過）與代號、附件數（ADR-0322 PR 3）。
@@ -537,6 +541,7 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 - `POST /v1/ui/sessions/{session_id}/interjections?stream_id=…`：body 只有 `text`（必填、不可全空白、最多 4,000 字）與 `urgent`（預設 false；給 Ctrl+Enter），多送任何欄位回 422 `VALIDATION_ERROR`。成功 201，回一則 `Interjection`：`id`、`text`、`urgent`、`status`、`step`（還沒交給模型時為 null）、`created_at`（epoch 秒）。只能加到**進行中**的同一串流代。
 - `POST /v1/ui/sessions/{session_id}/presence?stream_id=…`（「我還在」，ADR-0366）：只收這一輪的請求者本人（別人 403、`stream_id` 不對或已結束 404 `STREAM_NOT_FOUND`），掛 `verify_origin`；只把這一輪的「在場」時鐘重新計時，回 `PresenceTouchResponse`（`lapse_in_seconds` 浮點秒、`touch` 整數）。不送給模型、不寫資料庫、不進插話佇列，也不算人又說了話（ADR-0356 的寬鬆標準不受影響）。路由等級和插話、按卡同組。
 - `POST /v1/ui/sessions/{session_id}/presence/leave?stream_id=…`（「我先離開」，ADR-0370）：權限與錯誤同「我還在」（別人與管理員 403、不對的那一輪或已結束 404 `STREAM_NOT_FOUND`、沒有時鐘 404），掛 `verify_origin`；這一輪立刻改用沒人在場的規則，回 `PresenceTouchResponse`（`lapse_in_seconds` 為 0），往串流推一個 `presence_touched`（已經離開時不再推）。不重新計時、不送給模型、不寫資料庫、不算插話或人又說了話；等著的卡收回（`lapsed`）。路由等級是「不用驗」。
+- `GET /v1/ui/sessions/{session_id}/waiting`（「等你回來」清單，ADR-0374）：這一輪降級之後被擋下的動作，回 `{"items":[…]}`，新的在前、最多 200 筆、最近 30 天，沒有就是空陣列；帶 `Cache-Control: no-store`。每筆有 `id`、`tool`、`preview`（最多 200 字，已遮金鑰；MCP 工具是空字串）、`reason_code`（`presence_lapsed`／`human_only`／`hook`／`breaker`／`review_denied`／`review_unavailable`／`review_escalated`／`approval_required`）、`created_at`（epoch **毫秒**）。只給對話主人本人：管理員、管理員代打、靈魂 token、沒有主人的對話都是 403 `AUTH_PERMISSION_DENIED`，沒有這段對話 404 `SESSION_NOT_FOUND`，還原還沒收尾 409 `SYSTEM_RESTORE_IN_PROGRESS`，資料庫讀不到 500 `SESSION_SAVE_FAILED`。路由等級是只看。`tool`（終端是 `execute_command` 或 `bash`，當成同一種）、`preview` 是靈魂寫的字，當不可信的純文字顯示。
 - `GET /v1/ui/sessions/{session_id}/interjections?stream_id=…`：回 `{"interjections":[…]}`，照加入順序；收回的不列。
 - `DELETE /v1/ui/sessions/{session_id}/interjections/{interjection_id}?stream_id=…`：只收回 `queued` 的插話，回該則（`status: "retracted"`）。
 - 狀態：`queued` → `pending`（交給模型，帶 `step`）→ `delivered`；或 → `undelivered`、`retracted`。queued 超過 600 秒改成 `undelivered`，不再交給模型。
@@ -578,6 +583,8 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 - 群聊：每位成員都有權之後，再檢查每位成員的主要模型；有一位沒設或名字模糊，整輪不派發，回串流內錯誤訊息（HTTP 200，和其他群聊錯誤相同）並點名該成員，伺服器記 warning（錯誤碼名稱與成員 ID）。
 - 心跳 `POST /v1/heartbeat/awaken`：沒有 `model_override` 而且靈魂沒有主要模型時回 409 `AGENT_BRAIN_NOT_SET`（1215），不啟動背景迴圈；探針請求照舊在這之前就回。ADR-0323 起這些檢查（加上模型名稱解析、每日配額或花費上限 429 `AUTONOMY_LIMIT_REACHED`）在寫初始提示之前，跑不了就不寫，見 HEARTBEAT_INTERFACE。背景迴圈每次脈衝前解析模型，拿不到（喚醒後主要模型被清掉、經 `/retrigger` 進來或名字模糊）就記 log、結束這次 run，不丟例外、不寫進對話。
 - 用量：Gemini 的輸出 token＝`candidatesTokenCount`＋`thoughtsTokenCount`，OpenAI 形狀回應的 `completion_tokens` 也是；OpenAI 相容的快取讀先取 `prompt_tokens_details.cached_tokens`，沒有才用 DeepSeek 頂層的 `prompt_cache_hit_tokens`，兩者不相加。成本上限照這個數字判斷。
+- 等子代理結果（2026-12-23）：`mission_tools` 的 `await_dispatch_result` 一次等 0～1,200 秒（`contracts.MAX_AWAIT_SECONDS`＝子代理時限的兩倍），預設 300；超出範圍回 `validation_error`。
+- 搜尋來源沒有回應（2026-12-23，ADR-0323 補記）：有設定的來源全部出錯，或指定的那一個出錯，回 `upstream_error`，寫明不代表沒有資料；指定的來源沒設定回 `validation_error`（`param=source`）；有來源查了是空的照舊回成功，另列出沒有回應的來源。
 - 研究工具：`source="google"` 沒有模型時回結構化 `validation_error`（`param=model`，禁令 59），工具 schema 與 handler 簽章不變。
 - OpenAPI：只有 `AnthropicThinking` 的兩個元件（`src__adapters__schemas__AnthropicThinking__1`／`__2`）合成一個 `AnthropicThinking`，`$ref` 跟著改；端點不變。重生腳本 `scripts/update_openapi.py` 先開沙盒再載入產品程式，合併函式在 `scripts/openapi_merge.py`。
 - Proxy 內走不到的排程引擎已刪（`start_engine` 那條路徑）；Proxy 照舊不做主動排程。沒有掛載的排程 CRUD（`routers/scheduler.py`、`SchedulerService`）與 `ENABLE_SCHEDULER` 也已刪除（ADR-0254，見下一節）。
@@ -1075,7 +1082,14 @@ edit_soul沿既有0-based/min50/protected delete，五個動作共用檔名與�
 - **`GET /v1/ui/sessions/{id}/commands`、`POST …/commands/{execution_id}/stop`（ADR-0363 PR 2b）**：這段對話還沒結束、或 10 分鐘內結束的背景指令（`execution_id`、`command`、`status`＝`running`／`approval_pending`／`succeeded`／`failed`、`started_at` 毫秒、`last_line`、`exit_code`、`finished_at` 毫秒；ADR-0365），先開的在前，指令與輸出先遮金鑰再截到 200 字。結束的只列成功或失敗（沒跑成、被拒算失敗，`exit_code` 是 null），使用者停的與叫停的不列；`exit_code`、`finished_at` 只有結束的才有，還沒結束的是 null（跑完了、還在存檔而列成 `running` 的那一下也是 null）。要看得到這段對話，也只給看得到的靈魂的；查不到對話（無痕、還沒存過）回 403。停止一律回 204、沒有內容（不用本人驗證），已經結束（清單上列的也一樣）或不是這段對話的編號不動也不報錯；從這裡停的，靈魂之後會被告知是使用者停的。哪些對話有，看 `activity` 的 `commands`（只有編號）。
 - **`GET /v1/ui/sessions/{session_id}/subagent-run?call_id=…`、`…/subagent-run/output?call_id=…`（ADR-0359）**：子代理做了什麼，只讀。`call_id` 是派工那一步的工具編號（群組是 `<編號>#<序號>`，1～256 字，不對回 422）。前一個回 `state`（`running`／`finished`／`none`）、`label`、`outcome`（`done`／`partial`／`failed`／`cancelled`）、`started_at`、`finished_at`（毫秒）、`steps`（和回覆節點的步驟同形狀）、`steps_dropped`、`notices`、`output_chars`；後一個回 `state`、`text`、`total_chars`、`cut`（太長，中間沒有保存）。金鑰遮過。看得到派它的靈魂才回；無痕的只給送出那一輪的人；看不到、過期（7 天；無痕 2 小時）、沒有對話的（IDE）都是 `state: "none"`，其他欄位空著。回應帶 `Cache-Control: no-store`。
 - **`POST /v1/ui/sessions/{id}/stop` 擴充**：原 rhythm interrupt ＋ process kill 之外，加 `stream_buffer_service.cancel`（producer 連坐取消＋訂閱者喚醒）。
-- **保留策略**：完成後緩衝保留 `STREAM_BUFFER_TTL_SECONDS=600`；`STREAM_BUFFER_MAX_CHUNKS=50000` 記憶體保險；`STREAM_ACTIVE_MAX_SECONDS=3600` 孤兒保險。server 重啟＝進行中生成與緩衝俱滅（in-memory，誠實限制）。
+- **保留策略**：完成後緩衝保留 `STREAM_BUFFER_TTL_SECONDS=600`；`STREAM_BUFFER_MAX_CHUNKS=50000`、`STREAM_BUFFER_MAX_BYTES=64 MiB` 記憶體保險；`STREAM_ACTIVE_MAX_SECONDS=43200`：還在做的一輪最久 12 小時（工作已經結束而沒收尾的直接收）；`: heartbeat` 保活行不存。server 重啟＝進行中生成與緩衝俱滅（in-memory，誠實限制）。
+
+- **系統結束一輪（ADR-0372）**：滿 12 小時、緩衝滿、花費到上限、開這一輪的人失去存取（停用、刪除、登出所有地方、改密碼、登入卡被重用、管理員降級）或靈魂換了主人時，先送 `touka_progress{kind:"generation_failure", error_type}`，`error_type` 是 `turn_time_limit`／`turn_buffer_full`／`turn_spend_cap`／`turn_signed_out`，做過的事存好才送終態（`generation: "error"`、`persistence.status: "saved"`）。存下的節點有 `generationFailed`、`interrupted`、`endedBy`（同一個代碼），可以按「繼續」；Touka 重開打斷的沒有 `endedBy`。這段收尾期間 `/stop` 不打斷存檔。對話在別處改過標題或模式，或這一輪的問題後面多了外部平台的訊息（回覆插在問題和那則之間，目前位置不動）時照樣存進去，終態仍是被拒（正常結束 `failed`，失敗 `skipped`／`generation_failed`），前端重讀存檔換上。
+- **一輪的花費（ADR-0372）**：`touka_progress{kind:"turn_spend", cost, cap, estimated}`，只在網頁串流送：每個工具輪之前、正常結束、失敗或停下的原因之前；`cost` 是這一輪到目前的全部花費（主代理、子代理、審查員、整理），`cap` 沒開是 null，`estimated` 是有型號的單價用估的。
+- **小提示 `output_truncated`（ADR-0372）**：純文字寫到輸出上限，沒有參數；網頁與心跳是接完還沒寫完、或不能接時才有。
+- **小提示 `auto_continued`（ADR-0373）**：寫到輸出上限，自動接著寫；參數 `n`、`max`，一則回覆只留最新的一則。
+- **等廠商（ADR-0373）**：`touka_progress{kind:"provider_wait"}`，只在真人的網頁串流送，每次等待兩則：`{state:"waiting", seconds, until_ms, attempt, max}` 與 `{state:"done"}`。接回串流時事件從頭重播，用 `/stream/state`、`/streams/active` 狀態裡的 `server_now_ms`（伺服器現在的時間，毫秒）換算還有幾秒。
+- **廠商等不到、額度用完（ADR-0373）**：網頁與心跳的那一輪以 `error_type` 為 `turn_provider_busy`／`turn_provider_quota` 停下，節點與「繼續」和花費上限相同；`StopFailure` hook 仍收到 `rate_limit`／`overloaded`／`billing_error`。
 
 ### 1.10d 會話明確人類歸屬 (Session Owner Attribution) — ADR-0132 ⭐
 - **`user_sessions.owner_user_id`**：human 建立 session 時由 `save_session` server-side 記錄（client 不可指定、`SessionModel` 無此欄位）；**僅 INSERT 寫入、UPDATE 永不改**（ADR-0107 projects 同構）。

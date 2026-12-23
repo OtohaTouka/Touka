@@ -35,7 +35,13 @@ from src.services.resource_manager import resource_manager
 from src.services.soul_service import soul_service
 from src.services.ui_conversation_reader import conversation_page, project_conversation
 
-from . import home_transitions, review_grants_db, sent_messages_db, turn_checkpoints_db
+from . import (
+    home_transitions,
+    review_grants_db,
+    sent_messages_db,
+    turn_checkpoints_db,
+    waiting_items_db,
+)
 from .agent_spellings import LEGACY_SOUL_PREFIX, legacy_spellings
 from .auth_mode import normalize_auth_mode
 from .history_manager import (
@@ -72,6 +78,7 @@ if TYPE_CHECKING:
 
     from src.models.review_grants import ReviewGrantView
     from src.models.session_persistence import PersistedStreamAdmission, SaveResult
+    from src.models.waiting_list import WaitingItem, WaitingReason
 
     from .grant_evidence import GrantState
     from .owner_message import OwnMessage, ProjectScopeNow, SentState
@@ -131,7 +138,7 @@ async def get_async_db() -> AsyncIterator[aiosqlite.Connection]:
 
 @asynccontextmanager
 async def _grants_db() -> AsyncIterator[aiosqlite.Connection]:
-    """授權清單的讀寫都走這裡：還原還沒收尾時丟例外，不當成沒有.
+    """授權清單與「等你回來」清單的讀寫都走這裡：還原還沒收尾時丟例外，不當成沒有.
 
     前後各看一次標記：前面擋還原到一半，後面擋做到一半資料庫被換掉（寫進去的可能被備份蓋掉）。
     """
@@ -554,10 +561,14 @@ def new_home_after_write(identity: AgentIdentity, session_id: str) -> AfterWrite
 
 
 def _owned_by(row: dict[str, Any] | None, requester: AgentIdentity) -> dict[str, Any]:
-    """這段對話存在、而且是請求者本人的（「繼續」只限主人，ADR-0367）；否則 404／403."""
+    """這段對話存在、而且是請求者本人的（「繼續」只限主人，ADR-0367）；否則 404／403.
+
+    沒有主人的（心跳自己建的家與頻道）看綁的靈魂是不是他自己的，不看管理員身分（ADR-0372）。
+    """
     if row is None:
         raise ToukaException(ErrorCode.SESSION_NOT_FOUND)
-    if row["owner_user_id"] != requester.agent_id:
+    owner, soul = row["owner_user_id"], _canonical_session_agent(row["agent_id"])
+    if owner != requester.agent_id and (owner or soul not in requester.owned_agents):
         raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
     return row
 
@@ -1289,6 +1300,29 @@ class SessionService:
             return found
 
     @staticmethod
+    async def note_waiting(
+        session_id: str, tool: str, preview: str, reason_code: WaitingReason
+    ) -> None:
+        """「等你回來」清單記一列（ADR-0374）；沒有這段對話、或它沒有主人時不寫."""
+        async with _grants_db() as db:
+            await waiting_items_db.add_item(db, session_id, tool, preview, reason_code)
+            await db.commit()
+
+    @staticmethod
+    async def waiting_items(session_id: str, owner_user_id: str) -> list[WaitingItem]:
+        """這個人的這段對話的「等你回來」清單，新的在前；過期的順手刪掉.
+
+        讀不到丟 ``SessionPersistenceError``；還原還沒收尾照樣丟 ``SYSTEM_RESTORE_IN_PROGRESS``。
+        """
+        try:
+            async with _grants_db() as db:
+                items = await waiting_items_db.list_items(db, session_id, owner_user_id)
+                await waiting_items_db.drop_expired(db)
+                return items
+        except aiosqlite.Error:
+            raise SessionPersistenceError from None
+
+    @staticmethod
     async def any_review_grant_revoked(session_id: str) -> bool:
         """這段對話的話記下的授權，有沒有被撤銷過的."""
         async with _grants_db() as db:
@@ -1689,6 +1723,7 @@ class SessionService:
                     await sent_messages_db.forget_all(db)
                     await review_grants_db.forget_all(db)  # 存了序號，要跟序號一起重來
                     await turn_checkpoints_db.forget_all(db)  # 備份帶回來的半截內容不信
+                    await waiting_items_db.forget_all(db)  # 「等你回來」清單也不信
                     await db.commit()
             resource_manager.remove_file(get_restore_pending_path())
         except Exception as exc:
@@ -2197,6 +2232,8 @@ async def init_db_async() -> None:
         await sent_messages_db.prepare_tables(db)  # 送出紀錄與專案世代（ADR-0357）
         await review_grants_db.create_table(db)
         await turn_checkpoints_db.create_table(db)  # 回合存檔點（ADR-0364）
+        await waiting_items_db.create_table(db)  # 「等你回來」清單（ADR-0374）
 
         await db.commit()
+        await waiting_items_db.drop_expired(db)
     logger.info("📁 Async Database initialized at %s", get_db_path())

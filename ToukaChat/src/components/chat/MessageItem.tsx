@@ -13,6 +13,8 @@ import { ToolStepTracker } from "./ToolStepTracker";
 import { ReplyTimeline } from "./ReplyTimeline";
 import { InterjectionMarker } from "./InterjectionMarker";
 import { AgentActivityStrip } from "./AgentActivityStrip";
+import { ProviderWaitNotice } from "@/components/chat/ProviderWaitNotice";
+import { PROVIDER_WAIT_KIND } from "@/lib/chat/providerWait";
 import { RunningSubagentsBar } from "./RunningSubagentsBar";
 import { GenerationFailedNotice } from "./GenerationFailedNotice";
 import { ContinuePromptMarker, InterruptedTurnNotice } from "./InterruptedTurnNotice";
@@ -22,7 +24,7 @@ import { TurnNoticeList } from "./TurnNoticeList";
 import { TurnChangesCard } from "./TurnChangesCard";
 import { EmotionMarker } from "./EmotionMarker";
 import { CodeBlock } from "./CodeBlock";
-import { GENERATION_FAILURE_KIND } from '@/hooks/useProgress';
+import { GENERATION_FAILURE_KIND, TURN_SPEND_KIND } from '@/hooks/useProgress';
 import { ThinkingFold } from "./ThinkingFold";
 import { MessageNode, TreeHistory } from '@/lib/tree_history';
 import { hasTimeline } from '@/lib/chat/replyTimeline';
@@ -176,7 +178,8 @@ export const MessageItem = React.memo(({
       isIDE ? "gap-1" : compact ? "gap-3" : "gap-6"
     )}>
       {interrupted && (
-        <InterruptedTurnNotice steps={msg.steps} onContinue={() => handleContinue?.(msg.id)}
+        <InterruptedTurnNotice steps={msg.steps} endedBy={msg.endedBy} spend={msg.progress?.[TURN_SPEND_KIND]}
+          onContinue={() => handleContinue?.(msg.id)}
           showContinue={mayContinue && !writtenByGroup && canContinue(history, msg.id)} showHint={isLeaf && !readOnly} />
       )}
       <div className={cn("flex flex-col gap-1 w-full min-w-0", msg.role === "user" ? "items-end" : "items-start")}>
@@ -291,6 +294,9 @@ export const MessageItem = React.memo(({
               )}
               {msg.role === 'assistant' && msg.deliveryFailed === true && (
                 <DeliveryFailedNotice platform={msg.deliveryPlatform} />
+              )}
+              {streamingReply && !interrupted && !msg.generationFailed && (
+                <ProviderWaitNotice wait={msg.progress?.[PROVIDER_WAIT_KIND]} />
               )}
               {msg.role === 'assistant' && msg.progress && (
                 <AgentActivityStrip progress={msg.progress} />

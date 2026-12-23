@@ -18,6 +18,18 @@ from typing import Literal
 PROGRESS_EVENT_TYPE = "touka_progress"
 # 回覆失敗的原因（前端 useProgress.ts 的同名常數要對應）。
 GENERATION_FAILURE_KIND = "generation_failure"
+# 系統結束這一輪的原因（ADR-0372）：做過的事存好、節點記 ``endedBy``，可以按「繼續」
+TURN_TIME_LIMIT = "turn_time_limit"
+TURN_SPEND_CAP = "turn_spend_cap"
+TURN_BUFFER_FULL = "turn_buffer_full"
+TURN_PROVIDER_BUSY = "turn_provider_busy"  # 廠商一直忙線，等到上限（ADR-0373）
+TURN_PROVIDER_QUOTA = "turn_provider_quota"  # 廠商帳戶的額度用完（ADR-0373）
+TURN_LIMIT_ENDS = frozenset({
+    TURN_TIME_LIMIT, TURN_SPEND_CAP, TURN_BUFFER_FULL, TURN_PROVIDER_BUSY, TURN_PROVIDER_QUOTA,
+})
+# 開這一輪的人被停用、刪除、登出所有地方或改了密碼：同樣存好再結束，不算一輪的上限
+TURN_SIGNED_OUT = "turn_signed_out"
+SYSTEM_ENDS = TURN_LIMIT_ENDS | {TURN_SIGNED_OUT}
 
 
 def _progress(kind: str, **fields: object) -> dict[str, object]:
@@ -148,6 +160,34 @@ def token_usage_event(
     if estimated:
         ev["estimated"] = True
     return ev
+
+
+def turn_spend_event(
+    cost_usd: float, cap_usd: float | None, *, estimated: bool
+) -> dict[str, object]:
+    """這一輪到目前為止的全部花費（主代理、子代理、審查員、整理都算）與上限；每次送累計值.
+
+    Args:
+        cost_usd (float): 這一輪的花費（USD）。
+        cap_usd (float | None): 一輪花費上限；None＝沒開。
+        estimated (bool): 有任何一筆的單價是估的（價目表上沒有這個型號）。
+
+    Returns:
+        dict[str, object]: turn_spend 進度事件。
+    """
+    return _progress("turn_spend", cost=round(cost_usd, 6), cap=cap_usd, estimated=estimated)
+
+
+def provider_wait_event(seconds: float, until_ms: int, attempt: int, total: int
+                        ) -> dict[str, object]:
+    """廠商忙線，開始等（ADR-0373）：等幾秒、等到什麼時候（毫秒 epoch）、第幾次／最多幾次."""
+    return _progress("provider_wait", state="waiting", seconds=seconds, until_ms=until_ms,
+                     attempt=attempt, max=total)
+
+
+def provider_wait_done_event() -> dict[str, object]:
+    """這次等完或提早結束：畫面收掉倒數."""
+    return _progress("provider_wait", state="done")
 
 
 def compaction_event(state: Literal["running", "done", "failed"]) -> dict[str, object]:

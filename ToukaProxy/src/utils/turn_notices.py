@@ -62,6 +62,10 @@ CONTEXT_COMPACTED_TEXT = "🧹 較早的內容已整理。"
 # 這一輪整理過、廠商仍說太長：失敗前送出
 NOTICE_CONTEXT_STUCK = "context_compaction_stuck"
 CONTEXT_STUCK_TEXT = "⚠️ 整理過較早的內容仍然放不下，這一輪先停在這裡。"
+# 純文字的回覆寫到輸出上限，後面沒寫完（ADR-0254 修訂）
+NOTICE_OUTPUT_TRUNCATED = "output_truncated"
+OUTPUT_TRUNCATED_TEXT = "✂️ 回覆到了輸出上限，後面沒有寫完。"
+NOTICE_AUTO_CONTINUED = "auto_continued"  # 寫到輸出上限，自動接著寫（ADR-0373）；帶第幾次與上限
 NOTICE_KINDS = (
     NOTICE_TOOL_FINISHED,
     NOTICE_TOOL_FAILED,
@@ -87,6 +91,8 @@ NOTICE_KINDS = (
     NOTICE_CONTEXT_TRIMMED,
     NOTICE_CONTEXT_COMPACTED,
     NOTICE_CONTEXT_STUCK,
+    NOTICE_OUTPUT_TRUNCATED,
+    NOTICE_AUTO_CONTINUED,
 )
 # 只講單一工具的小提示（帶 ``call_id``）：畫面上那個工具已經有一列時不重複列出；其他種類是整回合的
 # 警告，醒目顯示。和前端 ``turnNotices.ts`` 同名常數一字不差（測試比對）。
@@ -100,11 +106,9 @@ PER_TOOL_NOTICE_KINDS = (
     NOTICE_REVIEW_DENIED,
 )
 
-# 審查員改了授權清單：滿了也要放得進去，這是你發現記錯的唯一即時提示
-_GRANT_NOTICE_KINDS = (NOTICE_GRANT_CREATED, NOTICE_GRANT_REVOKED)
 # 後一則帶到目前為止的總數，蓋掉同種類的前一則（位置不變，滿了也照樣更新）：一輪只留一則。
 # 和前端 ``turnNotices.ts`` 同名常數一字不差（測試比對）。
-REPLACED_NOTICE_KINDS = (NOTICE_CONTEXT_TRIMMED,)
+REPLACED_NOTICE_KINDS = (NOTICE_CONTEXT_TRIMMED, NOTICE_AUTO_CONTINUED)
 
 # 舊對話裡的日誌行：(開頭, 結尾)。從開頭比對到它產生時自帶的結尾為止（不比到行尾，模型在同一行
 # 引用時後面自己寫的字才不會被吃掉），不要求在行首（模型先寫字再呼叫工具時，日誌行直接黏在後面）。
@@ -186,9 +190,10 @@ def review_grant_notice(change: GrantChange) -> dict[str, Any] | None:
 
 
 def add_notice(notices: list[dict[str, Any]], notice: dict[str, Any]) -> None:
-    """收進一個節點的小提示，有上限；滿了只有授權清單的變動還進得去，擠掉最舊的單一工具小提示（先擠計時）.
+    """收進一個節點的小提示，有上限；滿了只有整回合的種類還進得去，擠掉最舊的單一工具小提示（先擠計時）.
 
-    ``REPLACED_NOTICE_KINDS`` 的種類蓋掉同種類的前一則，不另加一則。
+    用過 50 次工具後，截斷、降級、整理、授權清單的變動這些仍看得到。``REPLACED_NOTICE_KINDS`` 的
+    種類蓋掉同種類的前一則，不另加一則。
     """
     if notice["kind"] in REPLACED_NOTICE_KINDS:
         for index, kept in enumerate(notices):
@@ -198,7 +203,7 @@ def add_notice(notices: list[dict[str, Any]], notice: dict[str, Any]) -> None:
     if len(notices) >= MAX_NOTICES_PER_NODE:
         kinds = [kept["kind"] for kept in notices]
         spare = [i for i, kind in enumerate(kinds) if kind in PER_TOOL_NOTICE_KINDS]
-        if notice["kind"] not in _GRANT_NOTICE_KINDS or not spare:
+        if notice["kind"] in PER_TOOL_NOTICE_KINDS or not spare:
             return
         timing = kinds.index(NOTICE_TOOL_FINISHED) if NOTICE_TOOL_FINISHED in kinds else spare[0]
         del notices[timing]

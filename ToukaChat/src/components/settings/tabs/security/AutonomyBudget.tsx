@@ -7,6 +7,7 @@ import { Slider } from "@/components/ui/slider";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { Input } from "@/components/ui/input";
+import { TurnCapCard } from "./TurnCapCard";
 
 interface Props {
   autonomyConfig: AutonomyConfig | null;
@@ -166,6 +167,11 @@ export function AutonomyBudget({
           )}
         </CardContent>
       </Card>
+
+      <TurnCapCard
+        cap={autonomyConfig.turn_cap}
+        onChange={turnCap => setAutonomyConfig({ ...autonomyConfig, turn_cap: turnCap })}
+      />
     </section>
   );
 }

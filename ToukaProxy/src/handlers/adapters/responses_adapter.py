@@ -50,17 +50,20 @@ from src.utils.turn_notices import NOTICE_HONESTY, turn_notice_event
 
 from . import retry
 from .base import (
+    CONTINUE_WRITING_NOTE,
     MidLoopAction,
     ResultSlots,
     RoundError,
     ToolCall,
     Turn,
     cut_history,
+    history_args,
     hold_tool_setting,
     interjection_text,
     message_items,
     round_has_tools,
     text_setter,
+    tool_name,
     user_text_message,
 )
 from .stream_timeout import RoundClock, liveness_event_hooks
@@ -138,6 +141,7 @@ class ResponsesAdapter:
 
     provider_fallback = "OpenAI"
     emits_context_breakdown = False
+    cumulative_final_text = False
 
     def __init__(self, *, stream: bool = False) -> None:
         self._stream = stream  # ADR-0248 D1：預設非串流、只送 1 次；主迴圈明確打開
@@ -200,7 +204,7 @@ class ResponsesAdapter:
                 RoundError(f"{state.label} API Error ({e.status_code})\n\n`{e.response.text}`",
                            detail=retry.error_message(e.response.text)),
                 e.status_code, e.response.headers, f"{state.label} busy ({e.status_code})",
-                code=retry.error_code(e.response.text))
+                streaming=state.stream, code=retry.error_code(e.response.text))
         except APIConnectionError as e:  # 串流沒收到 200、非串流連不上才可重試（R-3b ② M1、N1）
             result = _connection_error(state, f"{type(e).__name__}: {str(e)[:200]}")
             note = f"{state.label} connection error"
@@ -262,17 +266,22 @@ class ResponsesAdapter:
             reasoning_parts=reasoning,
             visible_text="".join(texts),
             text_parts=texts,
-            tool_calls=[ToolCall(id=item.get("call_id"), name=item.get("name"),
-                                 args=_safe_json_args(item.get("arguments") or "{}"))
+            tool_calls=[ToolCall(id=item.get("call_id"), name=tool_name(item.get("name")),
+                                 args=item.get("arguments"))
                         for item in _of(items, "function_call")],
-            raw_assistant=list(items),
+            raw_assistant=[
+                {**item, "arguments": history_args(item.get("arguments"))}
+                if item.get("type") == "function_call" else item
+                for item in items
+            ],
+            ends_with_text=items[-1].get("type") == "message",
             refusal_text="".join(part.get("refusal", "") for item in _of(items, "message")
                                  for part in item.get("content") or []
                                  if part.get("type") == "refusal"),
         )
 
     def append_assistant_turn(self, state: _State, turn: Turn) -> None:
-        """模型回的 output items 原樣接回 input（加密 reasoning、function_call 都不改）。"""
+        """模型回的 output items 接回 input；只有不是物件的參數換成空物件（``parse_round``）。"""
         state.results.mark_step(len(state.kwargs["input"]))
         state.kwargs["input"].extend(turn.raw_assistant)
 
@@ -315,6 +324,11 @@ class ResponsesAdapter:
             for tc in turn.tool_calls
         )
         state.kwargs["input"].append({"role": "user", "content": WRAP_UP_NOTE})
+
+    def append_continuation(self, state: _State, turn: Turn) -> None:
+        """接續寫到上限的回覆（ADR-0373）；全部項目照原順序送回，``incomplete`` 的訊息也收。"""
+        self.append_assistant_turn(state, turn)
+        state.kwargs["input"].append({"role": "user", "content": CONTINUE_WRITING_NOTE})
 
     def set_tool_choice(self, state: _State, mode: str) -> None:
         """設定 tool_choice（Responses 同樣收 "none"／"auto"／"required" 字串）。"""
@@ -439,14 +453,6 @@ def _output_texts(items: Any) -> list[str]:
     """取 message items 的 output_text（拒答 part 不算可見文字，見 stop_reason）。"""
     return [part.get("text", "") for item in _of(items, "message")
             for part in item.get("content") or [] if part.get("type") == "output_text"]
-
-
-def _safe_json_args(args: str) -> dict:
-    try:
-        parsed = json.loads(args)
-    except ValueError:
-        return {}
-    return parsed if isinstance(parsed, dict) else {}
 
 
 def _prompt_cache_key(context: dict[str, Any]) -> str:

@@ -34,13 +34,14 @@
 ## 沒設主要模型（ADR-0250）
 
 - Proxy `POST /v1/heartbeat/awaken`：排程沒帶 `model_override`、靈魂也沒有主要模型時回 409 `AGENT_BRAIN_NOT_SET`（1215），不啟動背景迴圈。以前這一步的檢查不會擋，背景迴圈到送出時才失敗。探針請求照舊在這之前就回；認證、能力與擁有者效期檢查不變。
+- 對話忙時略過（ADR-0372）：這段對話有一輪正在跑或有請求在等時（無痕的不算：它不存檔，也不該讓別人擋住你的心跳），`/awaken` 不寫初始提示、不啟動背景迴圈，回 202 `{"status": "skipped", "message", "session_id"}`，記一筆 `heartbeat_skipped`（原因 `busy`）。背景迴圈（含 `/retrigger`）每個脈衝之前再看一次：忙就略過那個脈衝、不扣配額，剩下的照樣輪到。
 - 先檢查再寫（ADR-0323 PR 2）：`/awaken` 在寫初始提示**之前**檢查模型（和脈衝同一套解析，`model_override` 優先）、每日自主配額與花費上限；跑不了就不寫提示、不啟動背景迴圈，記一筆 `heartbeat_skipped`，回真正的錯誤碼：沒設主要模型 409 `AGENT_BRAIN_NOT_SET`（原因 `no_brain`），名字只差大小寫等解析不出來時回 `request_model_name` 丟出的碼（例如 409 `MODEL_NAME_AMBIGUOUS`，原因 `no_model`），配額用完或到花費上限 429 `AUTONOMY_LIMIT_REACHED`（1121，原因 `quota` 或 `budget`，兩種共用一個碼）。探針照舊先寫再回、不檢查。背景迴圈每個脈衝前照舊再檢查一次（同一組檢查，多脈衝之間仍可能用完）。心跳端收到錯誤只記 log、不重試，下一次排程照常。
 - 背景迴圈每次脈衝前解析模型（和聊天同一個入口 `request_model_name`：自訂連線送原名、其他轉小寫）；拿不到可用的模型（喚醒後主要模型被清掉、經 `/retrigger` 進來、或名字只差大小寫無法判斷）就記 log、結束這次 run，不丟例外、不寫進對話、不送請求。
 - 心跳端只要把 409 當成這次喚醒沒做；靈魂設好主要模型後下一次排程照常。
 
 ## 活動紀錄與時間感（記憶系統第二批段 4，ADR-0267）
 
-- Proxy 的背景迴圈（`/awaken` 與 `/retrigger` 共用）在 in-flight 標記寫入後記一筆 `heartbeat_started`，在 `finally` 記 `heartbeat_finished`（`pulses_total`、`pulses_done`、`turns`，結束原因 `completed`／`interrupted`／`quota`／`budget`／`no_model`／`model_error`／`error`／`cancelled`；`model_error` 另記 `error` 種類，只用 `retry.KNOWN_ERROR_TYPES`）；只記靈魂，DebugAgent 的心跳不記。Proxy 啟動時掃到的 in-flight 標記各記一筆結束原因 `crashed`（帶 `started_ms`，和正常結束同一個鍵、可信紀錄起點以前的不記）；`/awaken` 被擋時記 `heartbeat_skipped`（`reason` 只有 `no_brain`、`no_model`、`quota`、`budget`、`owner_login_expired`，同一原因連續被擋只記第一次；前四種 ADR-0323 起在寫初始提示之前檢查）；`<continuity>` 的自主執行那一行看最新一筆（ADR-0318）。滑動視窗的 finally 觸發點與順序不變。
+- Proxy 的背景迴圈（`/awaken` 與 `/retrigger` 共用）在 in-flight 標記寫入後記一筆 `heartbeat_started`，在 `finally` 記 `heartbeat_finished`（`pulses_total`、`pulses_done`、`turns`，結束原因 `completed`／`interrupted`／`quota`／`budget`／`no_model`／`model_error`／`error`／`cancelled`／`busy`（每個脈衝都因為對話忙而略過）；`budget` 也包括脈衝花到一輪的花費上限（剩下的不跑，那則可以按「繼續」，ADR-0372）；`model_error` 另記 `error` 種類，只用 `retry.KNOWN_ERROR_TYPES`）；只記靈魂，DebugAgent 的心跳不記。Proxy 啟動時掃到的 in-flight 標記各記一筆結束原因 `crashed`（帶 `started_ms`，和正常結束同一個鍵、可信紀錄起點以前的不記）；`/awaken` 被擋時記 `heartbeat_skipped`（`reason` 只有 `no_brain`、`no_model`、`quota`、`budget`、`owner_login_expired`、`busy`（這段對話有一輪正在跑，ADR-0372），同一原因連續被擋只記第一次；前四種 ADR-0323 起在寫初始提示之前檢查）；`<continuity>` 的自主執行那一行看最新一筆（ADR-0318）。滑動視窗的 finally 觸發點與順序不變。
 - 每個脈衝送出前，靈魂的請求最後一則 user 尾端附 `<continuity>`（心跳模式：人類多久沒來、上一次自主執行、最近完成、任務看板），只在送出的請求、不寫回對話樹；審查員的原意不含它。心跳另寫一行「沒帶聊天的技能與這段對話的專案說明」（ADR-0323）。不是靈魂的代理人（例如 DebugAgent）拿精簡版：現在時間、沒人在場、第幾個脈衝與被誰叫醒、同一句沒帶技能與專案（只有列出的工具），不讀活動紀錄、看板與家。
 - 原本的時間前綴保留：nudge 前綴格式逐字不變，時間和區塊的 Current time 是同一個值；第一個脈衝的初始提示前綴是 `/awaken` 寫入當下。
 - 靈魂的心跳請求帶主線的前情（`<soul_prelude>`，在家或子對話都帶），不帶家原文（`inject_mainline(mode="heartbeat")`，ADR-0305）。在家時另帶還沒交接完的舊家原文（ADR-0306）。
@@ -274,7 +275,8 @@ Heartbeat 呼叫時會根據請求參數與角色定義決定整次 run 的模�
 - **守衛**：擁有權守衛（`is_owner`）＋ 能力守衛（`can_awaken`，須具 `heartbeat_awakening`）＋ 會話須存在（404）。重跑一律以 Auto 執行，所以再過 session 寫入同一個模式授權：只有 admin 或人類擁有者（Debugger 旁路與代理身分都 403）；會話的 `agent_id` 必須是這個靈魂、呼叫者要能存取它，否則 403（R-2c，ADR-0246）。
 - **安全**：**強制 `Auto`**（UI 重新觸發永不升級 `YOLO`；無人在場不跑終端、不叫審查員）；`pulse_count` 夾在 `1..5`；仍受每日配額約束。
 - **刪除、重置、清除期間**：回 409 `AGENT_RESET_IN_PROGRESS`、不派發，「上次未完成」照留（ADR-0287）。
-- **語意**：不新建會話、不重寫 init prompt——對既有（中斷）會話派發延續脈衝，沿用既有歷史（`_execute_single_pulse` 於上一則為 assistant 時自動補 user nudge 續跑）。成功後自 `interrupted_runs` 移除（`clear_interrupted_run`），免下次輪詢復現。
+- **這段對話有一輪正在跑時**：回 409 `SESSION_TURN_RUNNING`（1235）、不派發，「上次未完成」照留（ADR-0372）。
+- **語意**：不新建會話、不重寫 init prompt——對既有（中斷）會話派發延續脈衝，沿用既有歷史（`_execute_single_pulse` 於上一則為 assistant 時自動補 user nudge 續跑）。第一個脈衝真的開始時（不忙、有額度、有模型）才自 `interrupted_runs` 移除（`clear_interrupted_run`）；全部略過就留著，可以再按一次（面板收到 202 就先把那筆藏起來，重新整理後才看得到；ADR-0372）。
 - **輸入**:
   ```json
   { "agent_id": "Charlie", "session_id": "home_Charlie_xxxx", "pulse_count": 1 }
@@ -304,12 +306,13 @@ Heartbeat 呼叫時會根據請求參數與角色定義決定整次 run 的模�
 
 ## 🔄 PostHeartbeat Hook：滑動視窗（Sliding Window）⭐
 
-`_process_heartbeat_loop` 的 `finally` 區塊在家對話且結束原因不是 error 時觸發滑動視窗檢查；歸屬或持久化失敗不剪裁（ADR-0276）：
+`_process_heartbeat_loop` 的 `finally` 區塊在家對話且結束原因不是 error、busy 時觸發滑動視窗檢查；歸屬或持久化失敗不剪裁（ADR-0276）：
 
 ```python
 finally:
-    if is_home_mode and end != "error":
-        await sliding_window_service.check_and_trim(identity, final_session_id)
+    if is_home_mode and end not in ("error", "busy"):
+        # 第三個參數：正在回覆的對話不剪（ADR-0372）；整次都因為對話忙而略過的不叫
+        await sliding_window_service.check_and_trim(identity, final_session_id, abandon)
 ```
 
 **行為規則**：

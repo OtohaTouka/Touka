@@ -83,6 +83,7 @@ from src.services.subagent_registry import (
 )
 from src.services.subagent_report import REPORT_INSTRUCTION, parse_subagent_report
 from src.services.subagent_runs import abandon_run, finish_run, open_run
+from src.services.turn_spend import TURN_SPEND, turn_spend
 from src.tools.contracts import (
     MAX_SUBAGENT_GROUP,
     SUBAGENT_GROUP_CONCURRENCY,
@@ -112,6 +113,7 @@ from src.utils.presence import (
     subagent_project_commands,
     subagent_writes_held,
 )
+from src.utils.progress_events import TURN_SPEND_CAP
 from src.utils.secret_text import sanitize_error_text
 from src.utils.task_utils import spawn_logged
 from src.utils.time_utils import get_current_epoch, get_current_epoch_ms
@@ -401,6 +403,7 @@ def _mark_subagent_run(
     ctx["model_error_type"] = None
     ctx["final_stop_reason"] = None  # 主代理那份不帶過來，不然正常做完也像被切斷
     ctx[REVIEW_USAGE_CTX] = NO_REVIEW_USAGE  # 審查員花費從零算，不帶父代理那份（ADR-0342 PR C）
+    ctx[TURN_SPEND] = turn_spend(base_ctx)  # 和派它的那一輪同一本帳、同一個上限（ADR-0372）
     # 主代理的看板不給子代理（子代理的任務已寫在派工情境裡；看板只由 ToolLayer 讀自己的身分注入）
     ctx["mission_awareness"] = None
 
@@ -897,6 +900,8 @@ def _failure_reason(exc: BaseException) -> str:
     if isinstance(exc, SubagentTimeoutError):
         return f"逾時：超過約 {_limit_minutes()} 分鐘沒做完，已中止。"
     if isinstance(exc, SubagentModelError):
+        if exc.error_type == TURN_SPEND_CAP:  # 寫明是哪一輪：不讓模型以為是現在這一輪滿了
+            return "派它的那一輪花費到了上限，子代理跟著停下，沒有做完。"
         return f"模型錯誤（{exc.error_type}）：子代理沒有做完。"
     if isinstance(exc, SubagentCutOffError):
         return SUBAGENT_CUT_OFF

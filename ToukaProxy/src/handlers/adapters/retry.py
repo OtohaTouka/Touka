@@ -10,6 +10,11 @@ adapter 只把「這次失敗可以重試」標在 RoundError 上（``retry_note
 - 還沒有任何輸出時的首事件逾時與閒置逾時。整輪上限、已經收到輸出之後的閒置逾時不重試
   （避免卡好幾個整輪、輸出重複計費）。
 
+「忙線」（``RoundError.busy``，ADR-0373）只指廠商開始做之前就擋下的：429，和串流收到的 503、529。
+真人自己在網頁開的那一輪對它久等（``patient_wait``）；非串流的 503、529 可能是上游做完、中轉站才
+回錯，200 之後才說忙的可能已經計費，兩種都照一般失敗。廠商說 ``x-should-retry: false``、額度用完
+（``billing_error``）的不重試。
+
 串流開了之後的斷線、半截串流、壞資料不重試。complete_once 不看這些標記（R3：只送 1 次）。
 
 內容超過模型能讀的範圍（``context_too_long``，ADR-0368）不重試；react_core 清掉較早的工具結果後
@@ -28,6 +33,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 import httpx2
 
+from src.utils.progress_events import SYSTEM_ENDS, TURN_SPEND_CAP
 from src.utils.time_utils import get_current_epoch
 
 from .base import RoundError
@@ -37,7 +43,13 @@ if TYPE_CHECKING:
 
 RETRYABLE_STATUS = frozenset({408, 409, 429})
 _SERVER_ERRORS = range(500, 600)  # 5xx（含 529）也可重試
-MAX_RETRY_AFTER_S = 30.0  # 廠商要求等更久時照這個上限（禁令 18）
+MAX_RETRY_AFTER_S = 30.0  # 一般重試：廠商要求等更久時照這個上限（react_core 用；禁令 18）
+# 忙線時的耐心等待（ADR-0373）：同一步最多重試幾次、單次與同一輪累計最多等多久、第一次等多久
+BUSY_RETRIES = 8
+MAX_BUSY_WAIT_S = 300.0
+MAX_TURN_WAIT_S = 900.0
+BUSY_BACKOFF_S = 2.0
+_BUSY_STATUS = frozenset({503, 529})  # 429 之外，串流時才算忙線
 # 200 之後的錯誤本文：這些型別／代碼等同 429／5xx（Anthropic、OpenAI、Gemini 的寫法）
 _BUSY_ERROR_TYPES = frozenset({"overloaded_error", "api_error", "rate_limit_error",
                                "server_error"})
@@ -45,7 +57,20 @@ _BUSY_ERROR_TYPES = frozenset({"overloaded_error", "api_error", "rate_limit_erro
 _CONNECT_FAILURES = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout,
                      httpx2.ConnectError, httpx2.ConnectTimeout, httpx2.PoolTimeout)
 _BUSY_ERROR_CODES = frozenset({"UNAVAILABLE", "RESOURCE_EXHAUSTED", "INTERNAL",
-                               "server_error", "rate_limit_exceeded"})
+                               "server_error", "rate_limit_exceeded",
+                               "server_is_overloaded", "slow_down"})
+# 帳戶的額度或花費上限用完（429）：重試沒有用（查證 2026-12-23）。OpenAI：
+# https://developers.openai.com/api/docs/guides/error-codes；最後一個是 Anthropic 的
+# ``error.details.error_code``：https://platform.claude.com/docs/en/api/errors
+_QUOTA_CODES = frozenset({
+    "insufficient_quota", "credit_balance_exhausted", "organization_spend_limit_exceeded",
+    "project_spend_limit_exceeded", "api_key_spend_limit_exceeded",
+    "organization_usage_limit_exceeded", "enforced_spend_limit_reached",
+})
+# Anthropic 自己設的花費上限回 400，只能從原文的開頭認（查證 2026-12-23）：
+# https://platform.claude.com/docs/en/api/rate-limits
+_SPEND_LIMIT_OPENINGS = ("You have reached your specified API usage limits",
+                         "You have reached your specified workspace API usage limits")
 _MAX_CAUSE_DEPTH = 8  # 例外鏈最多往下找幾層（禁令 18；循環的鏈也會停）
 _NO_REPLY_DETAIL_CHARS = 200  # 沒有回覆時，錯誤訊息最多附多少上游內容
 _NO_REPLY_ERROR_FIELDS = ("type", "code", "status", "message")
@@ -68,6 +93,8 @@ _BODY_ERROR_TYPES = {
     "overloaded_error": "overloaded",
     "rate_limit_error": "rate_limit",
     "rate_limit_exceeded": "rate_limit",
+    "server_is_overloaded": "overloaded",
+    "slow_down": "rate_limit",
     "RESOURCE_EXHAUSTED": "rate_limit",
     "api_error": "server_error",
     "server_error": "server_error",
@@ -96,12 +123,13 @@ _CONTEXT_MESSAGES = re.compile(
     re.IGNORECASE,
 )
 CONTEXT_FULL_TEXT = "❌ **API 發生錯誤**\n\n`這一輪的內容超過模型能讀的範圍（context window）`"
-# StopFailure hook 的名稱照 Claude Code（ADR-0292）：內容太長對 hook 仍是 invalid_request
-_STOP_FAILURE_NAMES = {CONTEXT_TOO_LONG: "invalid_request"}
+# StopFailure hook 的名稱照 Claude Code（ADR-0292）：內容太長對 hook 仍是 invalid_request，
+# 一輪的花費上限它沒有對應的名稱
+_STOP_FAILURE_NAMES = {CONTEXT_TOO_LONG: "invalid_request", TURN_SPEND_CAP: "unknown"}
 # 失敗種類只會是這些；交給模型或寫進紀錄前對照它，表外的一律當 unknown（ADR-0318）
 KNOWN_ERROR_TYPES = frozenset(
     {*_STATUS_ERROR_TYPES.values(), *_BODY_ERROR_TYPES.values(), "server_error", "unknown",
-     CONTEXT_TOO_LONG}
+     CONTEXT_TOO_LONG, *SYSTEM_ENDS}
 )
 
 
@@ -118,7 +146,7 @@ def error_type_for_status(status: int) -> str:
 
 
 def retry_after_s(headers: Any) -> float | None:
-    """``retry-after-ms``／``retry-after``（秒或 HTTP 日期）→ 秒數；看不懂回 None、太大截到上限。"""
+    """``retry-after-ms``／``retry-after``（秒或 HTTP 日期）→ 秒數；看不懂回 None。"""
     if not headers:
         return None
     candidates = [(headers.get("retry-after-ms"), 1000.0), (headers.get("retry-after"), 1.0)]
@@ -133,7 +161,7 @@ def retry_after_s(headers: Any) -> float | None:
             except (TypeError, ValueError):
                 continue
         if math.isfinite(seconds):
-            return min(max(seconds, 0.0), MAX_RETRY_AFTER_S)
+            return max(seconds, 0.0)
     return None
 
 
@@ -147,7 +175,7 @@ def retry_info_s(body: Any) -> float | None:
         delay = detail.get("retryDelay") if isinstance(detail, dict) else None
         match = _RETRY_DELAY.fullmatch(delay) if isinstance(delay, str) else None
         if match:
-            return min(float(match.group(1)), MAX_RETRY_AFTER_S)
+            return float(match.group(1))
     return None
 
 
@@ -165,8 +193,16 @@ def error_message(body: Any) -> str | None:
     return message if isinstance(message, str) and message else None
 
 
+def _quota_code(error: dict[str, Any]) -> str | None:
+    """額度用完的代碼；廠商放在 ``code``、``type`` 或 ``details.error_code``，都不是就 None。"""
+    details = error.get("details")
+    inner = details.get("error_code") if isinstance(details, dict) else None
+    return next((code for code in (error.get("code"), error.get("type"), inner)
+                 if isinstance(code, str) and code in _QUOTA_CODES), None)
+
+
 def error_code(body: Any) -> Any:
-    """廠商錯誤本文裡的 ``error.code``（解析同 ``error_message``）；沒有就 None。"""
+    """廠商錯誤本文裡的 ``error.code``（解析同 ``error_message``），額度用完的優先；沒有就 None。"""
     if isinstance(body, str | bytes):
         try:
             body = json.loads(body)
@@ -175,7 +211,7 @@ def error_code(body: Any) -> Any:
     if not isinstance(body, dict):
         return None
     error = body.get("error", body)
-    return error.get("code") if isinstance(error, dict) else None
+    return _quota_code(error) or error.get("code") if isinstance(error, dict) else None
 
 
 def says_context_too_long(code: Any, message: str | None) -> bool:
@@ -197,19 +233,33 @@ def stop_failure_type(error_type: str) -> str:
 
 
 def on_status(error: RoundError, status: int, headers: Any, note: str,
-              body: Any = None, *, code: Any = None) -> RoundError:
+              body: Any = None, *, streaming: bool, code: Any = None) -> RoundError:
     """標上錯誤類型；可重試的狀態碼再標重試文字與等待秒數（標頭優先，再看 RetryInfo）。
 
-    ``code``：本文的錯誤代碼，只用來認出內容太長（400）；不影響重試。
+    ``code``：本文的錯誤代碼，用來認出內容太長（400）與額度用完（429）。``streaming``：這次是不是
+    串流送出，503、529 只有串流時算忙線。
     """
     error = replace(error, error_type=error_type_for_status(status))
     if status == 400 and says_context_too_long(code, error.detail):
         return replace(error, error_type=CONTEXT_TOO_LONG)
+    if (status == 429 and isinstance(code, str) and code in _QUOTA_CODES) or (
+            status == 400 and (error.detail or "").startswith(_SPEND_LIMIT_OPENINGS)):
+        return replace(error, error_type="billing_error")
     if not retryable_status(status):
         return error
     after = retry_after_s(headers)
-    return replace(error, retry_note=note,
+    refused = bool(headers) and headers.get("x-should-retry") == "false"  # 廠商說不要重試
+    return replace(error, retry_note=None if refused else note,
+                   busy=status == 429 or (streaming and status in _BUSY_STATUS),
                    retry_after=retry_info_s(body) if after is None and body is not None else after)
+
+
+def patient_wait(error: RoundError, nth: int, waited_s: float) -> float | None:
+    """同一步第 ``nth`` 次忙線重試前等幾秒；次數用完、這次太久、會超過一輪的總時間都回 None。"""
+    if nth > BUSY_RETRIES or error.retry_note is None:
+        return None
+    wait = max(error.retry_after or 0.0, BUSY_BACKOFF_S * 2 ** (nth - 1))
+    return None if wait > min(MAX_BUSY_WAIT_S, MAX_TURN_WAIT_S - waited_s) else wait
 
 
 def on_connect(error: RoundError, opened: bool, note: str) -> RoundError:
@@ -313,6 +363,8 @@ def on_error_body(error: RoundError, body: Any, label: str) -> RoundError:
         names, number if isinstance(number, int) else None))
     if says_context_too_long(code, error.detail or body.get("message")):
         return replace(error, error_type=CONTEXT_TOO_LONG)
+    if _quota_code(body) is not None:
+        return replace(error, error_type="billing_error")
     return replace(error, retry_note=f"{label} busy ({kind})") if busy else error
 
 

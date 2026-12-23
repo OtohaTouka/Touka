@@ -41,6 +41,7 @@ from src.utils.turn_notices import NOTICE_HONESTY, turn_notice_event
 
 from . import retry
 from .base import (
+    CONTINUE_WRITING_NOTE,
     HistoryItem,
     MidLoopAction,
     ResultSlots,
@@ -52,6 +53,7 @@ from .base import (
     interjection_text,
     round_has_tools,
     text_setter,
+    tool_name,
 )
 from .sse_stream import GeminiStreamAggregator, StreamShapeError, sse_data
 from .stream_timeout import FIRST_EVENT_TIMEOUT_S, RoundClock
@@ -188,6 +190,7 @@ class GeminiAdapter:
     """Gemini wire adapter（契約：tests/unit/test_adapter_contract.py）。"""
 
     emits_context_breakdown = False  # 分解 v1 僅 Claude（事件形狀凍結）
+    cumulative_final_text = True
 
     def __init__(self, *, stream: bool = False) -> None:
         self._stream = stream  # ADR-0248 D1：預設非串流（complete_once）；主迴圈明確打開
@@ -261,7 +264,7 @@ class GeminiAdapter:
         error = RoundError(f"API Error ({code})\n\n`{text}`", detail=retry.error_message(text))
         if state.main_loop and isinstance(code, int):
             error = retry.on_status(error, code, state.error_headers, f"Gemini busy ({code})",
-                                    body=text)
+                                    body=text, streaming=state.stream)
         elif state.main_loop and state.stream:  # 還沒收到 200 就斷才可重試（R-3b ② M1）
             error = retry.on_connect(error, opened, "Gemini connection error")
         elif state.main_loop and failure is not None:  # 非串流：只有連不上可重試（N1）
@@ -340,9 +343,11 @@ class GeminiAdapter:
                 state.call_seq += 1  # C5（D7）：合成穩定 call_id
                 tool_calls.append(ToolCall(
                     id=f"gcall_{state.call_tag}_{state.call_seq}",
-                    name=p["functionCall"]["name"],
-                    args=p["functionCall"].get("args", {}),
+                    name=tool_name(p["functionCall"].get("name")),
+                    args=p["functionCall"].get("args"),
                 ))
+                if not isinstance(p["functionCall"].get("args", {}), dict):  # 同 claude_adapter
+                    p["functionCall"]["args"] = tool_calls[-1].args
 
         return Turn(
             reasoning_text="\n".join(reasoning_parts),
@@ -403,6 +408,13 @@ class GeminiAdapter:
         denied_parts.append({"text": WRAP_UP_NOTE})
         state.payload["contents"].append({"role": "model", "parts": turn.raw_assistant})
         state.payload["contents"].append({"role": "user", "parts": denied_parts})
+
+    def append_continuation(self, state: _State, turn: Turn) -> None:
+        """接續寫到上限的回覆（ADR-0373）；``append_assistant_turn`` 有工具結果才寫，這裡直接寫。"""
+        contents = state.payload["contents"]
+        state.results.mark_step(len(contents))
+        contents.append({"role": "model", "parts": turn.raw_assistant})
+        contents.append({"role": "user", "parts": [{"text": CONTINUE_WRITING_NOTE}]})
 
     def set_tool_choice(self, state: _State, mode: str) -> None:
         """Gemini 方言：tool_config.function_calling_config.mode（NONE/ANY/AUTO）。"""

@@ -348,11 +348,10 @@ async def test_producer_compare_rejects_writer_change_during_generation(
     events = await _response_events(await _ui_dispatch(request))
     terminal = next(event for event in events if event.get("type") == "touka_stream_terminal")
     assert terminal["generation"] == "completed" and terminal["persistence"]["status"] == "failed"
+    # 只改了標題：這一輪接在新的存檔上，仍回被拒（ADR-0372）
     saved = await session_service.read_persistence_snapshot("ui", UI_OWNER)
-    assert (
-        saved.session["title"] == "newer writer"
-        and "assistant" not in saved.session["messages"]["messages"]
-    )
+    assert saved.session["title"] == "newer writer"
+    assert saved.session["messages"]["messages"]["assistant"]["content"] == "old response"
     trim.assert_not_awaited()
 
 

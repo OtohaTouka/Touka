@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import json
 from dataclasses import replace
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
@@ -32,6 +33,9 @@ from src.handlers.adapters.stream_timeout import liveness_event_hooks
 from src.handlers.claude_handler import handle_claude_request
 from src.models.identity import AgentIdentity
 from src.services.models.model_rules import claude_rules
+
+from tests.support.hook_wiring import Recorder, executor_with
+from tests.support.presence import attended
 
 _GUARD_S = 5.0  # 每個串流測試的外層期限：突變時變紅而不是卡住（專案沒有 pytest-timeout）
 _SSE = {"content-type": "text/event-stream"}
@@ -225,6 +229,91 @@ async def test_main_loop_sends_no_partial_text_downstream(monkeypatch):
     assert "半截回答" not in joined
     assert "缺 message_stop" in joined
     assert chunks[-1] == "data: [DONE]\n\n"
+
+
+# ── 工具參數寫壞（ADR-0254 2026-12-23 修訂）──────────────────────────────────
+
+
+def _tool_stream(raw: str | list[str], stop: str = "tool_use") -> list[bytes]:
+    """一個 ``execute_command`` 呼叫；參數原文切成一字一段送（給清單就照清單分段）。"""
+    return [
+        _START,
+        _ev("content_block_start", index=0, content_block={
+            "type": "tool_use", "id": "toolu_1", "name": "execute_command", "input": {}}),
+        *(_ev("content_block_delta", index=0, delta={"type": "input_json_delta", "partial_json": c})
+          for c in ["", *raw]),
+        _ev("content_block_stop", index=0),
+        _ev("message_delta", delta={"stop_reason": stop, "stop_sequence": None},
+            usage={"output_tokens": 40}),
+        _STOP,
+    ]
+
+
+_BROKEN = ['{"command": "make clean", "cwd": "/sr', '{"command": "make", "deep": tru',
+           '{"command"', '{"command": "make", "limit": 5 "x"}', '{"command": "make"}}']
+
+
+_WRAPPED = json.dumps(json.dumps({"command": "make x"}))  # 物件又包了一層字串
+
+
+async def _tool_turn(
+    monkeypatch: pytest.MonkeyPatch, raw: str | list[str], stop: str
+) -> tuple[Any, ...]:
+    """真的 SDK、真的主迴圈與執行器：（假工具, 送出的請求, 畫面收到的全部）。"""
+    monkeypatch.setattr(react_core, "accumulate_token_usage", MagicMock())
+    tool = Recorder()
+    executor = executor_with(monkeypatch, {"execute_command": tool})
+    monkeypatch.setattr(react_core, "ToolExecutor", lambda *_a, **_k: SimpleNamespace(
+        enforce_advertised=True, execute_to_queue=executor.execute_to_queue))
+    wire = _Wire(_tool_stream(raw, stop), [
+        _START, _ev("content_block_start", index=0, content_block={"type": "text", "text": ""}),
+        _ev("content_block_delta", index=0, delta={"type": "text_delta", "text": "好了"}),
+        _ev("content_block_stop", index=0),
+        _ev("message_delta", delta={"stop_reason": "end_turn", "stop_sequence": None},
+            usage={"output_tokens": 2}),
+        _STOP,
+    ])
+    client = wire.client()
+    context = {**_ctx(client, "req-args"), "auth_level": "YOLO", "resumable_stream": True}
+    attended(context)
+    try:
+        async with asyncio.timeout(_GUARD_S):
+            chunks = [c async for c in handle_claude_request(_request(), context)]
+    finally:
+        await client.close()
+    return tool, wire.sent, "".join(chunks)
+
+
+@pytest.mark.parametrize("stop", ["tool_use", "refusal"])
+@pytest.mark.parametrize("raw", [*_BROKEN, [_WRAPPED]],
+                         ids=["string", "literal", "key", "junk", "extra", "wrapped-twice"])
+async def test_a_half_written_call_is_not_run_with_what_is_left(monkeypatch, raw, stop):
+    """SDK 拼的參數會悄悄少掉沒寫完的部分：看全文，不是完整的 JSON 就不執行、不跳卡。"""
+    tool, sent, shown = await _tool_turn(monkeypatch, raw, stop)
+    assert not tool.calls and "tool_approval_request" not in shown
+    assert react_core.UNREADABLE_ARGS_REASON in shown and "好了" in shown
+    asked, answer = sent[1]["messages"][-2:]
+    assert asked["content"][0]["input"] == {}  # 官方只收物件
+    assert react_core.UNREADABLE_ARGS_REASON in json.dumps(answer)
+
+
+@pytest.mark.parametrize(("raw", "args"), [
+    ('{"command": "echo 中", "n": [1, 2.5, null]}', {"command": "echo 中", "n": [1, 2.5, None]}),
+    ("", {}), ("{}", {}),
+])
+async def test_a_whole_call_keeps_its_arguments(raw, args):
+    state, message = await _one_round(ClaudeAdapter(stream=True), _Wire(_tool_stream(raw)))
+    (call,) = ClaudeAdapter().parse_round(state, message).tool_calls
+    assert (call.args, call.unreadable) == (args, False)
+    assert message.content[0].input == args
+
+
+@pytest.mark.parametrize("raw", ['{"command": }', _WRAPPED], ids=["no-value", "wrapped-twice"])
+async def test_arguments_the_sdk_cannot_follow_end_the_reply_without_running(monkeypatch, raw):
+    """已知限制：SDK 自己丟例外的那幾種，這一輪以錯誤結束；工具一樣沒有執行。"""
+    tool, sent, shown = await _tool_turn(monkeypatch, raw, "tool_use")
+    assert not tool.calls and len(sent) == 1
+    assert "API 發生錯誤" in shown and shown.endswith("data: [DONE]\n\n")
 
 
 # ── D1／D6：預設非串流；規則表開關 ───────────────────────────────────────────

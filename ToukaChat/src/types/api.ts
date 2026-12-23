@@ -7181,6 +7181,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/ui/sessions/{session_id}/waiting": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Waiting Items
+         * @description 你離開之後，這段對話裡被擋下的動作（最近 30 天，新的在前）.
+         */
+        get: operations["list_waiting_items_v1_ui_sessions__session_id__waiting_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/sessions/{session_id}/waiting": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Waiting Items
+         * @description 你離開之後，這段對話裡被擋下的動作（最近 30 天，新的在前）.
+         */
+        get: operations["list_waiting_items_ui_sessions__session_id__waiting_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/setup/status": {
         parameters: {
             query?: never;
@@ -10016,6 +10056,7 @@ export interface components {
             self_repair?: components["schemas"]["SelfRepairConfig"];
             quota?: components["schemas"]["QuotaConfig"];
             cap?: components["schemas"]["CapConfig"];
+            turn_cap?: components["schemas"]["TurnCapConfig"];
             sandbox_limits?: components["schemas"]["SandboxLimits"];
             auto_review?: components["schemas"]["AutoReviewConfig"];
             relaxations?: components["schemas"]["RelaxationsConfig"];
@@ -10363,6 +10404,8 @@ export interface components {
             lapse_in_seconds?: number | null;
             /** Presence Touch */
             presence_touch?: number | null;
+            /** Server Now Ms */
+            server_now_ms?: number | null;
         };
         /**
          * CapConfig
@@ -15459,6 +15502,24 @@ export interface components {
             /** Expires In */
             expires_in: number;
         };
+        /**
+         * TurnCapConfig
+         * @description 一輪的花費上限：主代理、子代理、審查員、整理加起來，送出下一步之前比對。
+         *
+         *     預設開、US$5。要關掉用 ``enabled: false``：金額寫 0 或負數不合法，啟動檢查會擋下。
+         */
+        TurnCapConfig: {
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /**
+             * Max Cost Usd
+             * @default 5
+             */
+            max_cost_usd: number;
+        };
         UiPersistence: components["schemas"]["PersistedStreamAdmission"] | components["schemas"]["IncognitoStreamAdmission"];
         /**
          * UnknownResult
@@ -15567,6 +15628,39 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /**
+         * WaitingItem
+         * @description 一個被擋下的動作；文字已遮過金鑰、截短，是靈魂寫的字，不能當成人說的話.
+         */
+        WaitingItem: {
+            /** Id */
+            id: number;
+            /** Tool */
+            tool: string;
+            /**
+             * Preview
+             * @description 指令或檔案位置的開頭；MCP 工具一律是空的
+             */
+            preview: string;
+            /**
+             * Reason Code
+             * @enum {string}
+             */
+            reason_code: "presence_lapsed" | "human_only" | "hook" | "breaker" | "review_denied" | "review_unavailable" | "review_escalated" | "approval_required";
+            /**
+             * Created At
+             * @description UNIX epoch，毫秒
+             */
+            created_at: number;
+        };
+        /**
+         * WaitingListResponse
+         * @description 這段對話最近 30 天的清單，新的在前（最多 200 筆）.
+         */
+        WaitingListResponse: {
+            /** Items */
+            items: components["schemas"]["WaitingItem"][];
         };
         /**
          * WebAuthnAssertionOptions
@@ -27652,6 +27746,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnknownResult"];
+                };
+            };
+        };
+    };
+    list_waiting_items_v1_ui_sessions__session_id__waiting_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WaitingListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_waiting_items_ui_sessions__session_id__waiting_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WaitingListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

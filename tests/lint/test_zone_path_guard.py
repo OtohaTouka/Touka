@@ -99,6 +99,18 @@ def _parse(path: Path) -> Source:
     return Source(rel, module_name(rel), ast.parse(path.read_text(encoding="utf-8"), filename=rel))
 
 
+@pytest.fixture(scope="module", autouse=True)
+def _release_the_parsed_sources() -> Iterator[None]:
+    """這個檔測完就放掉語法樹（約 550 萬個物件）.
+
+    留著的話，之後每次完整的記憶體整理要停 4～6 秒，剛好碰到的計時測試會無故變紅。
+    """
+    yield
+    for value in list(globals().values()):
+        if hasattr(value, "cache_clear"):
+            value.cache_clear()
+
+
 @cache
 def product_sources() -> tuple[Source, ...]:
     found = []

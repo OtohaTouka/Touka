@@ -149,3 +149,36 @@ describe('steps that never ran (chat-readability A2)', () => {
     expect(renderToolRecord([blocked], 'detailed')).toBe('');
   });
 });
+
+describe('a turn that stopped halfway (ADR-0372)', () => {
+  const steps = Array.from({ length: 8 }, (_, i) => ({ id: `c${i + 1}`, tool: `t${i + 1}`, args: {}, status: 'success', result: 'ok' }))
+    .map((step, i) => (i === 7 ? { ...step, status: 'running', result: undefined, resultUnknown: true } : step));
+
+  it.each(golden.stopped.map(c => [c.name, c] as const))('renders %s', (_name, c) => {
+    expect(renderToolRecord(c.steps, 'detailed', { stopped: true, dropped: c.dropped })).toBe(c.detailed);
+  });
+
+  it('details the last steps, so the one that was running is there, and counts the ones never stored', () => {
+    const lines = renderToolRecord(steps, 'detailed', { stopped: true, dropped: 4 }).split('\n');
+    expect(lines.slice(1, 7).map(line => line.split(' → ')[0])).toEqual(['1. t3', '2. t4', '3. t5', '4. t6', '5. t7', '6. t8']);
+    expect(lines[6]).toContain('結果不明');
+    expect(lines[7]).toBe('較早 6 步：t1 成功、t2 成功');
+  });
+
+  it('says how many are missing when nothing earlier is left', () => {
+    const lines = renderToolRecord(steps.slice(2), 'detailed', { stopped: true, dropped: 4 }).split('\n');
+    expect(lines[7]).toBe('較早 4 步：…');
+    expect(renderToolRecord(steps.slice(2), 'detailed', { stopped: true })).not.toContain('較早');
+  });
+
+  it('reads both from the stored reply, and leaves other replies as they were', () => {
+    const linear = [
+      { id: 'u', role: 'user' as const, content: 'q' },
+      { id: 'a', role: 'assistant' as const, content: 'half', steps, stepsDropped: 1, interrupted: true },
+      { id: 'n', role: 'user' as const, content: 'next' },
+    ];
+    expect(buildApiHistory(linear, 'n', 'next', { toolRecords: true })[1].content).toContain('較早 3 步：t1 成功、t2 成功');
+    const finished = linear.map(m => ({ ...m, interrupted: undefined }));
+    expect(buildApiHistory(finished, 'n', 'next', { toolRecords: true })[1].content).toContain('另 2 步：t7 成功、t8 結果不明');
+  });
+});

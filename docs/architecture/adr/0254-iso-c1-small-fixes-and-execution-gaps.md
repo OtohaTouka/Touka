@@ -3,9 +3,12 @@
 > C2-3 現況補註：缺口 2 的檔案隔離已接上 stdio MCP；第三方穩定不可用與人同意的 direct 仍無檔案隔離，原生 Windows 也在此列。本文先前的「等第二批」描述該版範圍，現況見 SECURITY.md。 詳見 ADR-0275。
 
 - 狀態：✅ 已接受（維護者 2026-10-15 核准隔離計畫第一批與各項做法；U1～U6 各單位已驗收，跨單位最終審查見文末驗證；[ADR-0272](0272-iso-c2-agent-command-isolation-and-executor.md) 補註：缺口 2〔第三方 MCP 讀得到 `.env` 檔〕寫的「要等第二批」指的是 MCP 伺服器的隔離〔第二批第三段 C2-3，另一份 ADR〕；ADR-0272 只隔離代理人指令，這個缺口在 C2-3 合併前仍在）
+- 2026-12-23 [ADR-0372](0372-turn-limits-and-spend-cap.md) 修訂：純文字寫到輸出上限時畫面有一則 `output_truncated` 提示；工具呼叫被切斷照舊。
+- 2026-12-23 [ADR-0373](0373-wait-when-busy-and-write-on.md) 修訂：網頁與心跳的純文字寫到輸出上限時先自動接著寫（最多 3 次），接不完才給 `output_truncated`。
 - 2026-10-16 由 [ADR-0271](0271-claude-5-5-thinking-by-purpose.md) 修訂（r55）：O20 的評分卡情境上限送 Claude 時，碰到 5.x（default_on 思考）照實際值補到 8,192（`_scenario_request` 不標 fields_set 的做法不變，其他家照舊不帶上限）
 - 2026-12-10 修訂（文末「修訂：寫到輸出上限」一節）：沒給上限時 Claude 照官方的模型上限，子代理也照它（修訂 [ADR-0247](0247-model-layer-stage-3a.md) 的規則表預設值）；寫到上限被切斷的工具呼叫不執行；子代理沒做完不回 DONE
 - 2026-12-22 由 [ADR-0368](0368-in-turn-tool-result-clearing.md) 修訂：讀到 context window 上限（`model_context_window_exceeded`）不再當成寫到輸出上限，不會叫模型分段重寫，改走清掉較早的工具結果再送一次
+- 2026-12-23 修訂（文末「修訂：工具呼叫出錯時這一輪照樣走完」一節）：一輪等的是每個工具的 task 本身，不是它送的結束記號；參數讀不懂的呼叫不執行、回 `validation_error`；執行器自己出錯時也回一筆失敗結果。同一批修正見 [ADR-0363](0363-soul-basic-tools.md)、[ADR-0323](0323-group-heartbeat-home-tool-results.md)
 - 日期：2026-10-15
 - 決策者：維護者
 - 影響範圍：
@@ -260,3 +263,19 @@ ADR-0238 決策 5 寫「改為直接執行 Ruff、lint_ssot、原生工具契約
   - 剛好寫完才碰到上限的完整呼叫、Gemini 一次整個送出的呼叫，停在上限時也會被擋（多一輪重寫，沒有副作用）。
   - 主代理最後一輪只有思考、停在上限、沒有文字時照舊：這一輪像正常完成（終端 `finish_reason` 是 `length`，畫面不看它、不標失敗或截斷）；整輪沒有文字也沒有工具步驟時後端不存（`no_text`），由畫面存它那份（有思考、回覆空白）一次；下一則送模型前空白回覆會被拿掉。
 - 測試：新 `tests/unit/test_truncated_output.py`；改 `test_internal_callers_max_tokens.py`（子代理改照規則表、非 Claude 照舊不帶）、`test_subagent_turn_cleanup.py`（沒有文字改 FAILED）、`test_model_rules.py`（預設值、禁令 39 匯入圖名單加 `subagent_tools`）、`tests/proxy/upstream/test_upstream_claude.py`（預設值）。
+
+## 修訂：工具呼叫出錯時這一輪照樣走完（2026-12-23，完整審查）
+
+- 起因：主迴圈等每個工具送出一個「結束」記號，不看那個工具的 task 還在不在。執行器在送記號之前就出錯時（模型給的參數不是物件、指令不是文字、政策或審查員或 hook 自己出錯），這一輪會一直等下去，要人按停止。四家廠商都會碰到，不只 OpenAI 相容的模型。
+- **等的那一方改了**：結束記號改成 task 自己的完成回呼（`react_core._next_event`）。一個 task 剛好一個，成功、丟例外、被取消都有，而且排在它送出的事件後面；執行器自己送的 `None` 不算。
+- **執行器自己出錯**（`react_core._run_call`）：記 log，模型收到 `internal_error`、`reason="call_failed"`，畫面收到一筆失敗的工具結果。文字是固定的，不帶例外內容；寫明工具可能跑過也可能沒跑，重試前先看狀態。同一輪別的工具的結果照樣留著；取消照舊往外傳。例外之後不會再去跑工具。
+- **參數讀不懂**：四家都把廠商給的原值交給 `ToolCall`，由它用 `adapters/base.tool_args` 讀（文字、物件都收）。空的、`null` 當成沒有參數；JSON 物件照用；其他的（清單、數字、多包一層的字串、壞掉的 JSON）標成讀不懂，不執行、不跳卡、不找審查員，回 `validation_error`、`reason="arguments_unreadable"`，算試過。以前壞掉的 JSON 會悄悄換成空參數照跑。
+- **Claude 的串流**：官方套件邊收邊拼參數，沒寫完或多出來的部分會悄悄不見，留下一個看起來正常的物件（指令少了工作資料夾也照樣跳核准卡）。改成把每個呼叫的原文留著，收完再整段讀一次（`_StreamProgress.tool_json`）；讀出來不是物件就把原文交給 `ToolCall`，多包一層字串的才不會被讀兩次、當成正常的照跑。
+- **已知限制**：官方套件自己讀不下去的參數（例如 `{"q": }`，或多包一層字串、又分好幾段送來的物件），它會直接丟例外，那則回覆以「API 發生錯誤」結束；工具一樣沒有執行，但模型不會收到原因。
+- **沒有工具名稱的呼叫**：名稱是空的、`null` 或不是文字時不執行、不算試過，回 `validation_error`、`reason="tool_name_missing"`。以前會說成 Touka 內部出錯，開發者通道也會漏掉同一輪別的失敗。
+- **伺服器沒給呼叫編號時**：`_run_call` 先補一個，畫面的每個事件、核准卡和失敗結果都用同一個；送回廠商的照原樣。以前失敗結果沒有編號，畫面和存檔都看不到，按過核准的卡會一直停在等待。
+- 不是物件的參數放回歷史時，四家都換成空物件（Claude 與 Gemini 給的是文字而讀得懂時，換成讀出來的物件；OpenAI 相容與 Responses 共用 `adapters/base.history_args`，`null` 和空白也換）：有些伺服器會因為歷史裡的參數格式不對退回整個請求（推論，沒有對真的伺服器實測）。其他欄位照原樣。
+- **連線網址**：埠號不對、主機名稱有空白，或送出時用的 `httpx` 讀不懂的網址，存的時候就說格式不正確（`ssrf_guard.validate_outbound_url`）。以前存得了，聊天時才整個出錯。
+- **指令要是一段文字**：終端類工具的 `command` 不是字串時，在政策、審查員、hook 之前就回 `validation_error`（`param="command"`）。內建工具的 `action` 也一樣（`param="action"`）：以前 `agent_control`、`project_tools`、`vault_tools` 會說成 Touka 內部出錯，`git`、`memory_tools`、`mission_tools` 這些要等審查員看完、人按過卡才說寫錯。
+- 被切斷的工具呼叫照舊（不執行、不算試過，`test_truncated_output.py` 釘住），和讀不懂的共用同一條路。
+- 測試：新 `tests/unit/test_tool_call_faults_security.py`；`test_claude_stream_sdk.py`（真的官方套件、參數一字一字送）。

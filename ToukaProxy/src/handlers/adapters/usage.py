@@ -54,6 +54,26 @@ def normalized_usage(
     return usage, uncached_input + cache_read + cache_write, output
 
 
+def sent_request(state: Any) -> dict[str, Any]:
+    """實際送出的內容（Claude／Responses 在 kwargs，相容 Chat／Gemini 在 payload）。"""
+    return {"kwargs": getattr(state, "kwargs", None), "payload": getattr(state, "payload", None)}
+
+
+def input_reported(usage: dict[str, int] | None) -> bool:
+    """有沒有回報輸入；總輸入（含快取）是 0 不可能是真的，當成沒回報。"""
+    return any(count for key, count in (usage or {}).items() if key != "completion_tokens")
+
+
+def estimate_unreported(
+    state: Any, output_text: str, reported: dict[str, int] | None
+) -> dict[str, int]:
+    """廠商沒回報用量：照送出的內容與回覆文字估四欄（已回報的輸出不再估）；只給這一輪的帳，不寫用量檔。"""
+    return estimate_partial_usage(
+        request=sent_request(state), reported_input=None, reported_output=None,
+        output_text="" if (reported or {}).get("completion_tokens") else output_text,
+    ).usage
+
+
 @dataclass(frozen=True)
 class PartialUsage:
     """一輪沒完成（取消、逾時、半截串流）時要記的用量；``estimated``＝有欄位是估的。"""
@@ -71,8 +91,8 @@ def estimate_partial_usage(
     reported_output: int | None,
 ) -> PartialUsage:
     """取消、逾時、半截串流（R2、裁定 6）：廠商回報照記；沒回報的輸入用請求、輸出用收到的文字估。"""
-    estimated = reported_input is None or reported_output is None
-    if reported_input is None:  # 整份請求估（快取記 0；token_estimator 寧高估）
+    estimated = not any(reported_input or ()) or reported_output is None
+    if reported_input is None or not any(reported_input):  # 整份請求估（快取記 0；寧高估）
         rest, images = split_images(request)
         request_text = json.dumps(rest, ensure_ascii=False, default=str)
         reported_input = (estimate_tokens(request_text) + images * IMAGE_TOKENS, 0, 0)

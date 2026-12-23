@@ -1,6 +1,6 @@
 # ADR-0375：Auto 的動態 shell，看得懂的改交審查員（C2）
 
-- 狀態：🚧 實作中（第二批 C2）
+- 狀態：✅ 已實作（第二批 C2）
 - 日期：2026-12-23
 - 決策者：維護者（第二批計畫第 6 版，第 290 項「全部照建議」；一頁計畫第 4 題甲）
 - 修訂：[ADR-0246](0246-model-layer-stage-2b-2c.md) 決定 3、決定 4 與決策表、[ADR-0272](0272-iso-c2-agent-command-isolation-and-executor.md)（「有隔離不放寬任何規則」的例外）、[ADR-0341](0341-git-visible-and-usable.md) 決定 5（「不追變數」的前提）、[ADR-0355](0355-approval-card-stats.md) 決定 9（C2 已做）、[ADR-0371](0371-readonly-commands-and-yolo-chaining.md)（規則 0 之後的去向、終端傳的鍵）

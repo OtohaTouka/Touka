@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import copy
 import json
 import uuid
@@ -22,7 +23,11 @@ import pytest
 from src.adapters.schemas import OpenAIChatRequest
 from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity
-from src.models.session_persistence import PersistedStreamAdmission, UiGenerationStopped
+from src.models.session_persistence import (
+    PersistedStreamAdmission,
+    SessionChanges,
+    UiGenerationStopped,
+)
 from src.services import dispatcher as dispatcher_mod
 from src.services import stream_buffer_service as buffer_mod
 from src.services import turn_checkpoints
@@ -31,7 +36,8 @@ from src.services.sliding_window_service import sliding_window_service
 from src.services.stream_buffer_service import StreamBufferService
 from src.utils import async_db, task_utils, turn_checkpoints_db
 from src.utils.history_manager import TreeMessageManager, count_rounds_from_linear
-from src.utils.interrupted_turn import interrupted_node_fields, step_counts
+from src.utils.interrupted_turn import continuable, interrupted_node_fields, step_counts
+from src.utils.tool_records import annotate_history
 
 from tests.support.session_db import empty_session_db as empty_session_db
 
@@ -162,6 +168,7 @@ async def dispatch(req: OpenAIChatRequest) -> Any:
     ctx = PipelineContext(session_id=req.session_id, identity=OWNER, incognito=req.incognito)
     ctx["resumable_stream"] = True
     ctx["ui_requester"] = OWNER
+    ctx["human_principal_id"] = OWNER.agent_id
     ctx["ui_authorized"] = True
     return await dispatcher_mod.dispatch_request(
         "test-model", req, OWNER, "checkpoint-request", 0.0, ctx
@@ -488,29 +495,568 @@ async def test_failed_generation_on_a_changed_conversation_falls_back(
     assert await rows() == []
 
 
-@pytest.mark.parametrize("how", ["orphan", "too_many_chunks"])
+def awaiting(call_id: str) -> str:
+    return sse({"type": "tool_approval_request", "call_id": call_id, "tool": "exec", "args": {}})
+
+
+def out_of_time(buffer: StreamBufferService, sid: str = SID) -> None:
+    buffer._streams[sid].started_at -= buffer_mod.STREAM_ACTIVE_MAX_SECONDS + 1
+
+
+async def ended(buffer: StreamBufferService, sid: str = SID) -> None:
+    """等系統結束；不查狀態：查了會先清掃，走到另一條路."""
+    for _ in range(200):
+        if buffer._streams[sid].system_end is not None:
+            return
+        await asyncio.sleep(0.01)
+
+
+def kinds_of(buffer: StreamBufferService, sid: str = SID) -> list[str]:
+    events = [json.loads(chunk[6:]) for chunk in buffer._streams[sid].chunks]
+    return [event.get("error_type") or event["type"] for event in events if "type" in event]
+
+
+@pytest.mark.parametrize("how", ["time_limit", "next_frame", "buffer_full", "signed_out"])
 async def test_system_end_saves_the_failed_turn(
     chat: StreamBufferService, monkeypatch: pytest.MonkeyPatch, how: str
 ) -> None:
-    if how == "too_many_chunks":
-        monkeypatch.setattr(buffer_mod, "STREAM_BUFFER_MAX_CHUNKS", 4)
-        held = Held([text("a"), text("b"), text("c"), text("d"), text("e")])
-        use(monkeypatch, held.gen)
-        await dispatch(await request())
-    else:
-        await start(chat, monkeypatch, Held([text("partial"), tool_start("c1")]))
-        chat._streams[SID].started_at -= buffer_mod.STREAM_ACTIVE_MAX_SECONDS + 1
+    trim = AsyncMock()
+    monkeypatch.setattr(dispatcher_mod, "_maybe_trim_after_chat", trim)
+    frames = [text("partial"), tool_start("c1"), awaiting("c2")]
+    held = Held(frames, after=[tool_result("c1"), text("never stored")])
+    await start(chat, monkeypatch, held)
+    reason = f"turn_{how}"
+    if how == "time_limit":
+        out_of_time(chat)
         chat._sweep()
+    elif how == "signed_out":
+        chat.end_turns_soon({f"user:{OWNER.agent_id}"})
+    else:
+        reason = "turn_time_limit" if how == "next_frame" else "turn_buffer_full"
+        if how == "next_frame":
+            out_of_time(chat)
+        else:
+            monkeypatch.setattr(buffer_mod, "STREAM_BUFFER_MAX_BYTES", 1)
+        held.gate.set()
+        await ended(chat)
     state = await settled(chat)
     assert state["status"] == "error"
-    assert terminal_of(chat)["persistence"]["status"] == "unknown"
-    for _ in range(200):
-        if "assistant" in (await tree())["messages"]:
-            break
-        await asyncio.sleep(0.01)
+    terminal = terminal_of(chat)
+    assert (terminal["generation"], terminal["persistence"]["status"]) == ("error", "saved")
+    # 存好才送終態，原因在前面
+    assert kinds_of(chat)[-2:] == [reason, "touka_stream_terminal"]
+    stored = await tree()
+    node = stored["messages"]["assistant"]
+    assert node["generationFailed"] is True and node["interrupted"] is True
+    assert node["endedBy"] == reason and node["content"] == "partial"
+    first, second = node["steps"]
+    if how in ("next_frame", "buffer_full"):  # 碰到上限的那一格就是它的結果：照收、照存
+        assert first["status"] == "success"
+    else:
+        assert first["resultUnknown"] is True
+    assert second["notRun"] is True
+    assert continuable(stored, "assistant")
+    assert await rows() == []
+    trim.assert_not_awaited()
+
+
+async def test_system_end_after_35_steps_keeps_the_running_one(
+    chat: StreamBufferService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    done = [frame for i in range(35) for frame in (tool_start(f"c{i}"), tool_result(f"c{i}"))]
+    await start(chat, monkeypatch, Held([*done, tool_start("last", {"cmd": "sleep"})]))
+    out_of_time(chat)
+    chat._sweep()
+    await settled(chat)
+    stored = await tree()
+    node = stored["messages"]["assistant"]
+    assert len(node["steps"]) == 30 and node["stepsDropped"] == 6
+    assert node["steps"][-1]["id"] == "last" and node["steps"][-1]["resultUnknown"] is True
+    record = annotate_history(TreeMessageManager.get_linear_path(stored))[-1]["content"]
+    assert "sleep" in record and "結果不明" in record and "較早 30 步" in record
+
+
+async def test_system_end_keeps_delivered_interjections(
+    chat: StreamBufferService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stream_id = await start(chat, monkeypatch, Held([text("partial")]))
+    item = interjection_queue.enqueue(SID, stream_id, "also check the logs")
+    interjection_queue.drain(SID, stream_id, step=1)
+    interjection_queue.mark_delivered(SID, stream_id, [item.id])
+    out_of_time(chat)
+    chat._sweep()
+    await settled(chat)
     node = (await tree())["messages"]["assistant"]
-    assert node["generationFailed"] is True and "interrupted" not in node
-    await eventually_no_rows()
+    assert [item["text"] for item in node["interjections"]] == ["also check the logs"]
+
+
+async def test_system_end_in_incognito_saves_nothing(
+    chat: StreamBufferService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await start(chat, monkeypatch, Held([text("secret")]), sid="ghost", incognito=True)
+    out_of_time(chat, "ghost")
+    chat._sweep()
+    await settled(chat, "ghost")
+    assert terminal_of(chat, "ghost")["persistence"] == {
+        "status": "skipped", "reason": "incognito"
+    }
+    assert kinds_of(chat, "ghost")[-2] == "turn_time_limit"
+    assert "assistant" not in (await tree())["messages"]
+
+
+class Card:
+    """回合卡片的替身：比對時先跑 ``on_finish``."""
+
+    def __init__(self, on_finish: Callable[[], None] = lambda: None) -> None:
+        self.on_finish = on_finish
+
+    async def start(self) -> None:
+        return None
+
+    async def finish(self) -> dict[str, Any]:
+        self.on_finish()
+        await asyncio.sleep(0.01)
+        return {
+            "type": "turn_files", "project_id": "p", "attributable": True, "total": 1,
+            "files": [{"path": "a.py", "status": "modified", "added": 1, "removed": 0}],
+        }
+
+
+async def test_system_end_sends_the_file_card(
+    chat: StreamBufferService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(dispatcher_mod, "turn_files_tracker", AsyncMock(return_value=Card()))
+    await start(chat, monkeypatch, Held([text("partial")]))
+    out_of_time(chat)
+    chat._sweep()
+    await settled(chat)
+    assert kinds_of(chat)[-3:] == ["turn_time_limit", "turn_files", "touka_stream_terminal"]
+
+
+@pytest.mark.parametrize("how", ["swept", "next_frame"])
+async def test_generator_is_closed_before_the_save(
+    chat: StreamBufferService, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    order: list[str] = []
+    held = Held([text("partial")])
+
+    async def gen() -> AsyncIterator[str]:
+        try:
+            async for frame in held.gen():
+                yield frame
+        finally:
+            order.append("closed")
+
+    real = async_db.session_service.conditional_save_session
+
+    async def save(*args: Any, **kwargs: Any) -> Any:
+        order.append("saved")
+        return await real(*args, **kwargs)
+
+    use(monkeypatch, gen)
+    await dispatch(await request())
+    await asyncio.wait_for(held.reached.wait(), timeout=2)
+    monkeypatch.setattr(async_db.session_service, "conditional_save_session", save)
+    out_of_time(chat)
+    if how == "swept":
+        chat._sweep()
+    else:
+        held.after = [text("one"), text("two")]
+        held.gate.set()
+        await ended(chat)
+    await settled(chat)
+    assert order == ["closed", "saved"]
+
+
+@pytest.mark.parametrize("cleanup", ["hangs", "raises"])
+async def test_a_stopped_turn_ends_even_if_its_generator_does_not_close(
+    chat: StreamBufferService, monkeypatch: pytest.MonkeyPatch, cleanup: str
+) -> None:
+    monkeypatch.setattr(dispatcher_mod, "CLOSE_GENERATOR_SECONDS", 0.05)
+    closing = asyncio.Event()
+
+    async def gen() -> AsyncIterator[str]:
+        try:
+            await chat.cancel(SID, stream_id=chat.get_state(SID)["stream_id"])
+            yield text("stopped from inside")  # 停止取消不到正在跑的自己：停在這裡等人關
+        finally:
+            closing.set()
+            if cleanup == "raises":
+                raise OSError("cleanup")
+            await asyncio.Event().wait()
+
+    use(monkeypatch, gen)
+    async with asyncio.timeout(3):
+        await dispatch(await request())
+        producer = chat._streams[SID].task
+        await closing.wait()
+        await asyncio.wait([producer])
+    assert producer.exception() is None
+    assert chat.get_state(SID)["status"] == "cancelled"
+    await eventually_no_rows()  # 停止的存檔點在背景刪
+
+
+@pytest.mark.parametrize("again", ["new_turn", "shutdown"])
+async def test_a_second_cancel_while_the_generator_closes_still_settles_the_turn(
+    chat: StreamBufferService, monkeypatch: pytest.MonkeyPatch, again: str
+) -> None:
+    writing, closing = asyncio.Event(), asyncio.Event()
+
+    async def gen() -> AsyncIterator[str]:
+        try:
+            yield text("partial")
+        finally:
+            closing.set()
+            await asyncio.Event().wait()
+
+    async def progress(*_args: Any) -> None:  # 取消落在寫存檔點時，生成才還開著
+        writing.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(turn_checkpoints.TurnCheckpoint, "progress", progress)
+    use(monkeypatch, gen)
+    async with asyncio.timeout(5):
+        await dispatch(await request())
+        await writing.wait()
+        old = chat._streams[SID]
+        out_of_time(chat)
+        chat._sweep()
+        await closing.wait()
+        if again == "new_turn":
+            await chat.create(SID, identity=OWNER, admission=await admission("assistant-2"))
+        else:
+            await shut_down()
+        await asyncio.wait([old.task])
+        await eventually_no_rows()
+    node = (await tree())["messages"]["assistant"]
+    assert node["content"] == "partial" and node["endedBy"] == "turn_time_limit"
+    assert old.terminal is not None
+
+
+async def test_settling_always_sends_a_terminal(
+    chat: StreamBufferService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        async_db.session_service, "conditional_save_session",
+        AsyncMock(return_value=dispatcher_mod._unknown_ui_save()),
+    )
+    monkeypatch.setattr(
+        async_db.session_service, "discard_turn_checkpoint", AsyncMock(side_effect=OSError)
+    )
+    await start(chat, monkeypatch, Held([text("partial")]))
+    out_of_time(chat)
+    chat._sweep()
+    await settled(chat)
+    assert terminal_of(chat)["persistence"]["status"] == "unknown"
+
+
+@pytest.mark.parametrize("when", ["card", "save"])
+async def test_completed_turn_is_never_marked_ended(
+    chat: StreamBufferService, monkeypatch: pytest.MonkeyPatch, when: str
+) -> None:
+    def other_request() -> None:
+        out_of_time(chat)
+        chat._sweep()
+
+    def expire() -> None:  # 別的請求剛好在這時查狀態：不在 producer 自己的 task 裡
+        asyncio.get_running_loop().call_soon(other_request)
+
+    card = Card(expire if when == "card" else lambda: None)
+    monkeypatch.setattr(dispatcher_mod, "turn_files_tracker", AsyncMock(return_value=card))
+    real = async_db.session_service.conditional_save_session
+
+    async def save(*args: Any, **kwargs: Any) -> Any:
+        if when == "save":
+            expire()
+            await asyncio.sleep(0.01)
+        return await real(*args, **kwargs)
+
+    held = Held([text("Hello")])
+    await start(chat, monkeypatch, held)
+    monkeypatch.setattr(async_db.session_service, "conditional_save_session", save)
+    held.gate.set()
+    await settled(chat)
+    terminal = terminal_of(chat)
+    assert (terminal["generation"], terminal["persistence"]["status"]) == ("completed", "saved")
+    assert "turn_time_limit" not in kinds_of(chat)
+    node = (await tree())["messages"]["assistant"]
+    assert node["content"] == "Hello done"
+    assert not {"endedBy", "interrupted", "generationFailed"} & node.keys()
+
+
+# --- 進行中對話在別處被改過（ADR-0372）---
+
+
+async def edit(**changes: Any) -> None:
+    """別處存檔：只改標題、模式這類欄位."""
+    snapshot = await async_db.session_service.read_persistence_snapshot(SID, OWNER)
+    result = await async_db.session_service.conditional_save_session(
+        SID, snapshot.revision, SessionChanges(**changes), OWNER
+    )
+    assert result.status == "saved"
+
+
+@pytest.mark.parametrize("ending", ["completed", "model_error", "time_limit"])
+async def test_changed_title_or_mode_does_not_lose_the_turn(
+    chat: StreamBufferService, monkeypatch: pytest.MonkeyPatch, ending: str
+) -> None:
+    await edit(auth_level="YOLO")
+    fail = UiGenerationStopped("error") if ending == "model_error" else None
+    held = Held([text("partial"), tool_start("c1"), tool_result("c1")], after=[], fail=fail)
+    await start(chat, monkeypatch, held)
+    await edit(title="Renamed", auth_level="Manual")
+    if ending == "time_limit":
+        out_of_time(chat)
+        chat._sweep()
+    held.gate.set()
+    await settled(chat)
+    # 開著的分頁拿到 saved 會用整份對話蓋回去（模式又變回 YOLO），所以仍回被拒
+    persistence = terminal_of(chat)["persistence"]
+    if ending == "completed":
+        assert persistence["status"] == "failed"
+    else:
+        assert persistence == {"status": "skipped", "reason": "generation_failed"}
+    session = (await async_db.session_service.read_persistence_snapshot(SID, OWNER)).session
+    assert (session["title"], session["auth_level"]) == ("Renamed", "Manual")
+    assert session["messages"]["messages"]["assistant"]["content"] == "partial"
+    assert await rows() == []
+
+
+@pytest.mark.parametrize("change", ["scope", "owner", "owner_still_readable", "agent"])
+async def test_a_turn_whose_scope_moved_is_not_saved_again(
+    chat: StreamBufferService, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    held = Held([text("partial")], after=[])
+    await start(chat, monkeypatch, held)
+    await arrives("user", "from outside")  # 對話也往下走了：不能因此改走插入那一路
+    if change == "owner_still_readable":  # 他是那個靈魂的共同主人：還讀得到，也不接著存
+        monkeypatch.setattr(async_db, "can_access_session", lambda *_args: True)
+    column = {"scope": "session_scope_version = 0", "agent": "agent_id = 'someone'"}.get(
+        change, "owner_user_id = 'someone'")
+    async with async_db.get_async_db() as db:
+        await db.execute(f"UPDATE user_sessions SET {column}")  # noqa: S608
+        await db.commit()
+    held.gate.set()
+    await settled(chat)
+    assert terminal_of(chat)["persistence"]["status"] == "failed"
+    async with async_db.get_async_db() as db:
+        cursor = await db.execute("SELECT messages FROM user_sessions WHERE id = ?", (SID,))
+        (messages,) = await cursor.fetchone()
+    assert "assistant" not in json.loads(messages)["messages"]
+
+
+async def arrives(*messages: str) -> None:
+    """SNS 在家模式：和 ``sns_gateway`` 同一個入口，接在當時的目前位置後面；``角色, 內容`` 成對."""
+    for role, content in zip(messages[::2], messages[1::2], strict=True):
+        assert await async_db.session_service.append_message_to_session(SID, role, content)
+
+
+async def shape() -> tuple[list[tuple[str, str]], dict[str, list[str]]]:
+    """（主線上的角色與內容, 每一則的 childrenIds 換成內容）."""
+    stored = await tree()
+    nodes = stored["messages"]
+    line = [(n["role"], n["content"]) for n in TreeMessageManager.get_linear_path(stored)]
+    children = {
+        node["content"]: [nodes[child]["content"] for child in node.get("childrenIds", [])]
+        for node in nodes.values()
+    }
+    return line, children
+
+
+SNS_CASES = {
+    # 外人的訊息在這一輪進行中到，回覆也寫完了
+    "message": ("user", "from outside", "assistant", "to outside"),
+    # 外人的訊息在這一輪之前就到了，回覆在進行中才寫進來
+    "late_reply": ("assistant", "to outside"),
+    # 同上，別的分頁讀到之後又整份存過一次（切模式）：那則問題的 childrenIds 已經補上它
+    "relinked": ("assistant", "to outside"),
+}
+
+
+@pytest.mark.parametrize("ending", ["completed", "model_error", "time_limit"])
+@pytest.mark.parametrize("case", SNS_CASES)
+async def test_an_sns_message_during_the_turn_does_not_lose_it(
+    chat: StreamBufferService, monkeypatch: pytest.MonkeyPatch, case: str, ending: str
+) -> None:
+    """回覆插在那則問題與後來的訊息之間：主線不分岔、目前位置不動，做過的事都在."""
+    fail = UiGenerationStopped("error") if ending == "model_error" else None
+    held = Held([text("partial"), tool_start("c1"), tool_result("c1")], after=[], fail=fail)
+    stream_id = await start(chat, monkeypatch, held)
+    item = interjection_queue.enqueue(SID, stream_id, "also check the logs")
+    interjection_queue.drain(SID, stream_id, step=1)
+    interjection_queue.mark_delivered(SID, stream_id, [item.id])
+    await arrives(*SNS_CASES[case])
+    before = await tree()
+    if case == "relinked":
+        before["messages"]["user"]["childrenIds"] = [before["currentId"]]
+        await edit(messages=before)
+    if ending == "time_limit":
+        out_of_time(chat)
+        chat._sweep()
+    held.gate.set()
+    await settled(chat)
+    # 開著的分頁照舊看到被拒，自己換上存檔
+    persistence = terminal_of(chat)["persistence"]
+    assert persistence["status"] == ("failed" if ending == "completed" else "skipped")
+    stored = await tree()
+    assert stored["currentId"] == before["currentId"]
+    line, children = await shape()
+    later = list(zip(SNS_CASES[case][::2], SNS_CASES[case][1::2], strict=True))
+    assert line == [("user", "hi"), ("assistant", "partial"), *later]
+    assert children["hi"] == ["partial"] and children["partial"] == [later[0][1]]
+    rounds = 2 if case == "message" else 1  # 多出來的那則回覆不算一輪
+    assert count_rounds_from_linear(TreeMessageManager.get_linear_path(stored)) == rounds
+    node = stored["messages"]["assistant"]
+    assert (node["parentId"], node["name"]) == ("user", "test-model")
+    assert [step["id"] for step in node["steps"]] == ["c1"]
+    assert [said["text"] for said in node["interjections"]] == ["also check the logs"]
+    assert ("generationFailed" in node) is (ending != "completed")
+    assert (node.get("endedBy") == "turn_time_limit") is (ending == "time_limit")
+    assert not continuable(stored, "assistant")  # 後面已經有訊息：不能再從這裡繼續
+    for key, old in before["messages"].items():  # 別的訊息只動了接的位置
+        moved = {"parentId", "childrenIds"}
+        assert {k: v for k, v in stored["messages"][key].items() if k not in moved} == {
+            k: v for k, v in old.items() if k not in moved
+        }
+    assert await rows() == []
+
+
+@pytest.mark.parametrize(
+    "case", ["other_branch", "old_reply", "stored_already", "waiting", "changed_again"]
+)
+async def test_a_turn_is_not_put_where_it_does_not_belong(
+    chat: StreamBufferService, monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture, case: str,
+) -> None:
+    """人選了別的分支、切回舊的回覆、這則已經在、已經送出下一則、存之前又被改一次：照舊不存."""
+    if case == "old_reply":  # 重新產生：同一則問題底下原本就有一則回覆
+        first = TreeMessageManager.append_node(
+            await tree(), "assistant", "old reply", parent_id="user", node_id="old"
+        )
+        first["currentId"] = "user"
+        await edit(messages=first)
+    held = Held([text("partial")], after=[])
+    await start(chat, monkeypatch, held)
+    if case == "other_branch":
+        moved = await tree()
+        moved["messages"]["edited"] = {
+            "id": "edited", "role": "user", "content": "hi again", "parentId": None
+        }
+        await edit(messages={**moved, "currentId": "edited"})
+    elif case == "old_reply":
+        await edit(messages={**await tree(), "currentId": "old"})
+    elif case == "stored_already":
+        await edit(messages=TreeMessageManager.append_node(
+            await tree(), "assistant", "already here", parent_id="user", node_id="assistant"
+        ))
+        await arrives("user", "from outside")
+    else:
+        await arrives("user", "from outside")
+    before = await tree()
+    read = async_db.session_service.read_persistence_snapshot
+
+    async def read_then_changed(*args: Any, **kwargs: Any) -> Any:
+        found = await read(*args, **kwargs)
+        monkeypatch.setattr(async_db.session_service, "read_persistence_snapshot", read)
+        await edit(title="Renamed")
+        return found
+
+    if case == "changed_again":
+        monkeypatch.setattr(
+            async_db.session_service, "read_persistence_snapshot", read_then_changed
+        )
+    waiting = chat.pending_request(SID, OWNER) if case == "waiting" else contextlib.nullcontext()
+    with waiting:
+        held.gate.set()
+        await settled(chat)
+    assert terminal_of(chat)["persistence"]["status"] == "failed"
+    assert await tree() == before
+    assert await rows() == []
+    assert "could not be saved onto" not in caplog.text
+
+
+# --- 收尾期間的競態 ---
+
+
+async def held_save(monkeypatch: pytest.MonkeyPatch) -> tuple[asyncio.Event, asyncio.Event]:
+    """存檔停在交易之前：回（到了, 放行）."""
+    reached, gate = asyncio.Event(), asyncio.Event()
+    real = async_db.session_service.conditional_save_session
+
+    async def save(*args: Any, **kwargs: Any) -> Any:
+        reached.set()
+        await gate.wait()
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(async_db.session_service, "conditional_save_session", save)
+    return reached, gate
+
+
+@pytest.mark.parametrize("race", ["stop", "delete", "new_turn", "shutdown"])
+async def test_races_while_the_ended_turn_is_saved(
+    chat: StreamBufferService, monkeypatch: pytest.MonkeyPatch, race: str
+) -> None:
+    stream_id = await start(chat, monkeypatch, Held([text("partial"), tool_start("c1")]))
+    reached, gate = await held_save(monkeypatch)
+    out_of_time(chat)
+    chat._sweep()
+    await asyncio.wait_for(reached.wait(), timeout=2)
+    if race == "stop":
+        assert await chat.cancel(SID, stream_id=stream_id) is False
+        gate.set()
+        await settled(chat)
+        assert (await tree())["messages"]["assistant"]["endedBy"] == "turn_time_limit"
+    elif race == "delete":
+        assert chat.retire_persistent(SID, stream_id)
+        async with async_db.get_async_db() as db:
+            await db.execute("DELETE FROM user_sessions WHERE id = ?", (SID,))
+            await db.commit()
+        gate.set()
+        await eventually_no_rows()
+        assert await async_db.session_service.get_session_by_id(SID) is None
+    elif race == "new_turn":
+        fresh = await chat.create(
+            SID, identity=OWNER, admission=await admission("assistant-2")
+        )
+        await edit_directly()
+        gate.set()
+        await eventually_no_rows()
+        assert fresh.status == "active" and len(fresh.chunks) == 1
+        assert "assistant" not in (await tree())["messages"]
+    else:
+        await shut_down()
+        (row,) = await rows()
+        assert row["content"] == "partial"
+        assert "assistant" not in (await tree())["messages"]
+        monkeypatch.undo()
+
+
+async def edit_directly() -> None:
+    """新的一輪的使用者訊息已經存進去（繞過被卡住的存檔入口）."""
+    messages = TreeMessageManager.append_node(await tree(), "user", "next")
+    await async_db.session_service._save_session(SID, SessionChanges(messages=messages), OWNER)
+
+
+async def test_legacy_pump_stops_when_the_buffer_refuses(
+    chat: StreamBufferService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent: list[int] = []
+    closed: list[bool] = []
+
+    async def gen() -> AsyncIterator[str]:
+        try:
+            for index in range(20):
+                sent.append(index)
+                yield text("x")
+        finally:
+            closed.append(True)
+
+    monkeypatch.setattr(buffer_mod, "STREAM_BUFFER_MAX_CHUNKS", 5)
+    await chat.create(SID)
+    await dispatcher_mod._pump_stream_to_buffer(gen(), SID, "test-model", OWNER)
+    assert len(sent) == 3 and closed == [True]
+    assert chat.get_state(SID)["status"] == "error"
+    assert "assistant" not in str((await tree())["messages"].values())
 
 
 # --- 重開時合併 ---

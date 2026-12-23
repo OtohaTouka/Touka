@@ -1,12 +1,13 @@
 """ADR-0069 Phase D — 創建 agent 工具（in-chat、Owner/admin 限定）。委派 services.creation.api。
 
 身分由 ToolExecutor 注入（``kwargs['identity']``）；先 gate Owner/admin，再委派與路由
-**同一個**門面（DRY）。回傳給 agent 的結果字串（失敗以 ❌ 開頭，供成功偵測）。
+**同一個**門面（DRY）。回傳給 agent 的結果字串（失敗是結構化錯誤或以 ❌ 開頭，供成功偵測）。
 """
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from src.services import tool_errors
 from src.services.creation import api as creation_api
 from src.services.creation.kinds import launch_context
 from src.services.creation.models import (
@@ -22,14 +23,19 @@ if TYPE_CHECKING:
     from src.services.creation.models import CreationResult
 
 def _gate(identity: Any) -> str | None:
-    """權限門檻：非 Owner/admin → 回拒絕字串；通過回 None。
+    """權限門檻：非 Owner/admin → 回結構化的權限錯誤；通過回 None。
 
     改讀雙欄位謂詞（ADR-0141 P3）：``is_owner_or_admin()``＝{Owner, admin}
     家族（含 P6-d 前的 admin 代打過渡條款），與拆分前 ``role in {Owner, admin}``
     行為等價（特徵化矩陣 test_tool_layer_creation_gate 對釘）。None 顯式先擋。
     """
     if identity is None or not identity.is_owner_or_admin():
-        return "❌ 權限不足：創建工具僅限 Owner/admin。"
+        return tool_errors.build_tool_error(
+            tool_errors.PERMISSION_DENIED,
+            "Creation tools are only for the owner or an admin.",
+            suggestion="Do not retry. Tell the user who can do this.",
+            reason="owner_or_admin_only",
+        )
     return None
 
 

@@ -138,7 +138,8 @@ def test_parse_text_and_tools(adapter):
     assert turn.visible_text == "working"
     assert turn.tool_calls == [
         ToolCall(id="c1", name="vault_tools", args={"vault": "personal"}),
-        ToolCall(id="c2", name="weird", args={}),  # 壞 JSON → 空 dict（現行為）
+        # 壞 JSON：參數留空、標成讀不懂，主迴圈不執行（ADR-0254 2026-12-23 修訂）
+        ToolCall(id="c2", name="weird", args="not-json"),
     ]
 
 

@@ -41,6 +41,8 @@ from src.services.sns_gateway import SNSGatewayService
 from src.services.soul_service import soul_service
 from src.tools import subagent_tools
 
+from tests.support.session_db import empty_session_db as empty_session_db
+
 PROBE_SOUL = "U2sProbeSoul"
 OTHER_SOUL = "U2sOtherSoul"
 SOULS = {PROBE_SOUL, OTHER_SOUL}
@@ -340,6 +342,7 @@ async def test_group_with_one_unowned_member_dispatches_nobody(group_cfg: list[s
     assert group_cfg == []
 
 
+@pytest.mark.usefixtures("empty_session_db")
 async def test_group_soul_agent_can_only_mention_itself(group_cfg: list[str]) -> None:
     """靈魂 Bob 的代理身分：@小愛 被擋，@阿鮑（自己）放行。"""
     bob = AgentIdentity.for_role("Bob", "Owner", is_human=False)
@@ -350,6 +353,7 @@ async def test_group_soul_agent_can_only_mention_itself(group_cfg: list[str]) ->
     assert group_cfg == ["Bob"]
 
 
+@pytest.mark.usefixtures("empty_session_db")
 async def test_group_owner_and_admin_still_dispatch(group_cfg: list[str]) -> None:
     """擁有者點自己的靈魂、admin 點任何靈魂 → 照舊派發。"""
     assert "【小愛】" in await _group_text("@小愛 哈囉", _human(owned=("Alice",)))
@@ -391,6 +395,7 @@ def _sse(text: str) -> Any:
     return response
 
 
+@pytest.mark.usefixtures("empty_session_db")
 async def test_sns_internal_path_still_reaches_soul(
     soul_probe: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:

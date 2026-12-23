@@ -49,7 +49,7 @@ def _owns(target: AgentIdentity, caller: AgentIdentity) -> bool:
 
 
 def test_retrigger_dispatches_loop_for_owner(auth_client, monkeypatch, mock_identity):
-    """擁有者重新觸發既有會話 → 202、派發背景脈衝、並自未完成清單移除。"""
+    """擁有者重新觸發既有會話 → 202、派發背景脈衝；還沒真的開始跑，未完成清單先留著。"""
     _as(HUMAN_OWNER)
     monkeypatch.setattr(hb.resource_manager, "is_owner", lambda _t, _c: True)
     monkeypatch.setattr(
@@ -62,10 +62,10 @@ def test_retrigger_dispatches_loop_for_owner(auth_client, monkeypatch, mock_iden
         AsyncMock(return_value=SessionSnapshot(dict(OWN_SESSION), "revision")),
     )
     monkeypatch.setattr(hb, "_process_heartbeat_loop", AsyncMock(return_value=None))
-    # 預先放一筆「上次未完成」，驗證重新觸發後會被清除
-    autonomy_service._interrupted_runs = [
-        {"session_id": "sess-x", "agent": "DebugAgent", "total": 3}
-    ]
+    monkeypatch.setattr(
+        autonomy_service, "_interrupted_runs",
+        [{"session_id": "sess-x", "agent": "DebugAgent", "total": 3}],
+    )
 
     resp = auth_client.post(
         "/v1/heartbeat/retrigger",
@@ -75,11 +75,8 @@ def test_retrigger_dispatches_loop_for_owner(auth_client, monkeypatch, mock_iden
     body = resp.json()
     assert body["status"] == "accepted"
     assert body["session_id"] == "sess-x"
-    # 已自未完成清單移除
-    assert all(
-        r.get("session_id") != "sess-x"
-        for r in autonomy_service.get_interrupted_runs()
-    )
+    # 迴圈是假的，一個脈衝都沒開始（ADR-0372；開始後才拿掉見 test_heartbeat_session_scope_security）
+    assert [r["session_id"] for r in autonomy_service.get_interrupted_runs()] == ["sess-x"]
 
 
 def test_retrigger_forces_safeauto_on_dispatched_ctx(auth_client, monkeypatch, mock_identity):
@@ -304,3 +301,23 @@ def test_retrigger_hands_the_entry_generation_to_the_loop(auth_client, monkeypat
     since = loop_spy.await_args.kwargs["not_disturbed_since"]
     assert since is not None
     assert since == destructive_ops.generation(_who("DebugAgent"))
+
+
+def test_retrigger_says_so_when_a_reply_is_running(auth_client, monkeypatch, mock_identity):
+    """對話忙時脈衝只會略過：回 409，不說成功，「上次未完成」那筆留著可以再按（ADR-0372）。"""
+    loop_spy = _arm(monkeypatch, mock_identity, dict(OWN_SESSION))
+    monkeypatch.setattr(
+        hb.stream_buffer_service, "is_busy",
+        lambda sid, *, incognito: sid == "sess-x" and not incognito,
+    )
+    monkeypatch.setattr(
+        autonomy_service, "_interrupted_runs", [{"session_id": "sess-x", "agent": "DebugAgent"}]
+    )
+    _as(HUMAN_OWNER)
+    resp = auth_client.post(
+        "/v1/heartbeat/retrigger", json={"agent_id": "DebugAgent", "session_id": "sess-x"}
+    )
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["detail"]["code"] == "SESSION_TURN_RUNNING"
+    loop_spy.assert_not_awaited()
+    assert [r["session_id"] for r in autonomy_service.get_interrupted_runs()] == ["sess-x"]

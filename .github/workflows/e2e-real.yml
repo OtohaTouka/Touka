@@ -28,7 +28,7 @@ concurrency:
 jobs:
   e2e-real:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 60  # 整套約 36～39 分鐘（2026-12）；不能超過測試後端的 KEEP_ALIVE_S
     defaults:
       run:
         working-directory: ToukaChat
