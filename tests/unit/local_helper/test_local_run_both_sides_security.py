@@ -239,7 +239,7 @@ async def test_the_page_sees_the_program_and_stops_it(both: _Both) -> None:
     assert (row.job, row.session_id, row.folder) == (approved.job, SESSION, NAME)
     seen = both.rig.bridge.lease_view()
     assert (seen.state, seen.lease_id) == ("active", approved.lease)
-    assert await runs.stop_from_page(row.job, PERSON) == "stopped"
+    assert await runs.stop_from_page(row.job, PERSON, both.rig.bridge.generation) == "stopped"
     assert both.helper.runs.stopped == [("run-1", approved.job, "withdrawn")]
 
 

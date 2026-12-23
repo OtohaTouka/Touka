@@ -1159,6 +1159,11 @@ def _runs() -> LocalRuns:
     return execution_module.get_local_runs()
 
 
+async def _press(ident: str, person: str = PERSON, generation: int = 1) -> str:
+    """配對的人在設定頁按停止."""
+    return await _runs().stop_from_page(ident, person, generation)
+
+
 def _record() -> module.LocalRun:
     return next(reversed(_runs()._runs.values()))
 
@@ -1180,12 +1185,12 @@ async def test_the_page_can_open_the_conversation_touka_remembers(rig: LocalRig)
 async def test_the_page_stops_one(rig: LocalRig, by: str) -> None:
     run = await _running(rig)
     job = _record().job
-    assert await _runs().stop_from_page(job if by == "job" else run, PERSON) == "stopped"
+    assert await _press(job if by == "job" else run, PERSON) == "stopped"
     assert rig.helper.named("run_stop")[0].args == {"run": run, "job": job}
     text = await rig.call({"action": "result", "run": run})
     assert "did not finish: Touka stopped it." in text
     assert _HE_PRESSED in text
-    assert await _runs().stop_from_page(job, PERSON) == "stopped"
+    assert await _press(job, PERSON) == "stopped"
     assert await _rest(rig) == 1
 
 
@@ -1200,7 +1205,7 @@ async def test_the_no_is_only_for_his_own(rig: LocalRig, who: str) -> None:
     ident = {"made up": "nothing", "another pairing": record.job}.get(who, run)
     person = "other" if who == "another person" else PERSON
     looked = len(rig.helper.named("run_output"))
-    assert await _runs().stop_from_page(ident, person) == "gone"
+    assert await _press(ident, person) == "gone"
     assert len(rig.helper.named("run_output")) == looked, "不認得的不去讀它的輸出"
     assert (record.said_no, record.stopping) == (False, None)
     assert record in _runs()._runs.values(), "他的紀錄還在"
@@ -1222,7 +1227,7 @@ async def test_a_stop_while_it_is_still_getting_ready(rig: LocalRig) -> None:
     rig.helper.program = Program(running=True)
     starting = asyncio.create_task(rig.run())
     await asked.wait()
-    assert await _runs().stop_from_page(_record().job, PERSON) == "stopped"
+    assert await _press(_record().job, PERSON) == "stopped"
     let_go.set()
     text = await starting
     assert "The user pressed stop for this command" in text
@@ -1234,7 +1239,7 @@ async def test_a_press_after_the_soul_stopped_it_is_not_the_reason(rig: LocalRig
     """靈魂先停的：不能說成是人停掉的，只說他也按過."""
     run = await _running(rig)
     assert "confirmed it" in await rig.call({"action": "stop", "run": run})
-    assert await _runs().stop_from_page(run, PERSON) == "stopped"
+    assert await _press(run, PERSON) == "stopped"
     text = await rig.call({"action": "result", "run": run})
     assert "did not finish: Touka stopped it." in text
     assert "the user stopped it" not in text
@@ -1251,7 +1256,7 @@ async def test_stopping_from_the_page_is_a_no_at_once(rig: LocalRig) -> None:
         return LocalJobResult(status="ok", data={"stopped": True, "by_person": False})
 
     rig.helper.on["run_stop"] = slow
-    pressing = asyncio.create_task(_runs().stop_from_page(run, PERSON))
+    pressing = asyncio.create_task(_press(run, PERSON))
     await asyncio.sleep(0)
     assert _answers(rig).refused is True
     sending = asyncio.create_task(rig.run())
@@ -1269,7 +1274,7 @@ async def test_without_a_turn_the_no_waits_for_the_next_one(rig: LocalRig, *, en
     await stream_buffer_service.finish(SESSION)
     if ended:
         rig.helper.program.running = False
-    assert await _runs().stop_from_page(run, PERSON) == ("gone" if ended else "stopped")
+    assert await _press(run, PERSON) == ("gone" if ended else "stopped")
     entry = await stream_buffer_service.create(SESSION, identity=rig.ctx["ui_requester"])
     rig.ctx["turn_stream_id"] = entry.stream_id
     rig.helper.program = Program()
@@ -1285,7 +1290,7 @@ async def test_it_ended_just_before_the_press(rig: LocalRig) -> None:
     """按的時候已經跑完：照實寫結束碼，另外說他按過；不能說成被停掉."""
     run = await _running(rig)
     rig.helper.program = Program(b"done\n", code=3)
-    assert await _runs().stop_from_page(run, PERSON) == "gone"
+    assert await _press(run, PERSON) == "gone"
     text = await rig.call({"action": "result", "run": run})
     assert "ended with exit code 3" in text
     assert _HE_PRESSED in text
@@ -1298,7 +1303,7 @@ async def test_the_soul_hears_about_a_stop_that_is_not_done_yet(
     monkeypatch.setattr(module, "PAGE_STOP_WAIT_SECONDS", 0.05)
     run = await _running(rig)
     rig.helper.on["run_stop"] = lambda _job: LocalJobResult(status="refused", code="helper_busy")
-    assert await _runs().stop_from_page(run, PERSON) == "asked"
+    assert await _press(run, PERSON) == "asked"
     text = await rig.call({"action": "result", "run": run})
     assert "still running" in text
     assert "The user pressed stop for this run" in text
@@ -1324,7 +1329,7 @@ async def test_the_page_does_not_wait_forever(
     rig.helper.on["run_stop"] = slow
     for _ in range(2):  # 連按兩次只送一條
         async with asyncio.timeout(1):
-            assert await _runs().stop_from_page(run, PERSON) == "asked"
+            assert await _press(run, PERSON) == "asked"
     let_go.set()
     await _until(lambda: _record().stopped)
     assert await _rest(rig) == 1
@@ -1334,11 +1339,11 @@ async def test_pressing_again_after_touka_gave_up_sends_again(rig: LocalRig) -> 
     run = await _running(rig)
     rig.helper.on["run_stop"] = lambda _job: LocalJobResult(status="refused", code="helper_busy")
     _record().until = 0
-    assert await _runs().stop_from_page(run, PERSON) == "asked"
+    assert await _press(run, PERSON) == "asked"
     await _until(lambda: _record().finished)
     before = await _rest(rig)
     del rig.helper.on["run_stop"]
-    assert await _runs().stop_from_page(run, PERSON) == "stopped"
+    assert await _press(run, PERSON) == "stopped"
     assert await _rest(rig) == before + 1
 
 
@@ -1362,12 +1367,12 @@ async def test_after_a_restart_the_helper_is_asked(rig: LocalRig, report: str, l
         return rig.helper._usual(job)
 
     rig.helper.on["run_stop"] = busy_once
-    assert await _runs().stop_from_page("run-7", PERSON) == "asked"
+    assert await _press("run-7", PERSON) == "asked"
     await _until(lambda: _record().stopped)  # 第一次沒成，照樣重送
     sent = [job.args for job in rig.helper.named("run_stop")]
     assert sent == [{"run": "run-7", "job": "run-7"}] * 2
     assert _answers(rig).refused is False
-    assert await _runs().stop_from_page("run-7", PERSON) == "stopped"
+    assert await _press("run-7", PERSON) == "stopped"
     assert await _rest(rig) == 2, "只送停止，不去讀它的輸出"
     assert rig.helper.named("run_output") == []
 
@@ -1376,16 +1381,49 @@ async def test_a_run_that_touka_does_not_know_is_not_asked_about_forever(rig: Lo
     """送不到就停在一分鐘；再按一次又重新算，還是沒送到也照樣重送（獨立審查）."""
     rig.helper.on["run_stop"] = lambda _job: LocalJobResult(status="refused", code="helper_busy")
     for _ in range(2):
-        assert await _runs().stop_from_page("run-7", PERSON) == "asked"
+        assert await _press("run-7", PERSON) == "asked"
         assert 0 < _record().until - module._seconds() <= module.STOP_UNKNOWN_SECONDS
         _record().until = 0
         await _until(lambda: _record().finished)
         settled = await _rest(rig)
         assert await _rest(rig) == settled
-    assert await _runs().stop_from_page("run-7", PERSON) == "asked"
+    assert await _press("run-7", PERSON) == "asked"
+    _record().until = module._seconds() + 0.5
+    assert await _press("run-7", PERSON) == "asked"
+    assert _record().until - module._seconds() > 50, "還在送的時候再按，也重新算一分鐘"
     del rig.helper.on["run_stop"]
     await _until(lambda: _record().stopped)
     assert await _rest(rig) >= settled + 2
+
+
+async def test_pressing_many_times_asks_once(
+    rig: LocalRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Touka 早就看到它結束了、小幫手回得慢：連按不會一次送好幾件."""
+    monkeypatch.setattr(module, "PAGE_STOP_WAIT_SECONDS", 0.02)
+    run = await _running(rig)
+    _runs().close(_record())
+    let_go = asyncio.Event()
+
+    async def slow(job: LocalJob) -> LocalJobResult:
+        await let_go.wait()
+        return rig.helper._usual(job)
+
+    rig.helper.on["run_stop"] = slow
+    assert [await _press(run) for _ in range(4)] == ["asked"] * 4
+    let_go.set()
+    await _until(lambda: _record().stopped)
+    assert await _rest(rig) == 1
+
+
+async def test_a_new_pairing_ends_a_stop_from_before_the_helper_was_back(rig: LocalRig) -> None:
+    """剛重開時按的是舊配對的：換了配對就不送給新的."""
+    rig.bridge._generation = None
+    rig.bridge._last_poll = None
+    assert await _press("run-7") == "asked"
+    rig.bridge.invalidate(2)
+    await _until(lambda: _record().finished)
+    assert rig.helper.named("run_stop") == []
 
 
 async def test_a_stop_before_the_helper_is_back_is_still_sent(rig: LocalRig) -> None:
@@ -1393,10 +1431,10 @@ async def test_a_stop_before_the_helper_is_back_is_still_sent(rig: LocalRig) -> 
     rig.bridge._generation = None
     rig.bridge._last_poll = None
     rig.helper.program = Program(running=True)
-    assert await _runs().stop_from_page("run-7", PERSON) == "asked"
+    assert await _press("run-7", PERSON) == "asked"
     await _until(lambda: _record().stopped)
     assert rig.helper.named("run_stop")[0].args["run"] == "run-7"
-    assert await _runs().stop_from_page("run-7", PERSON) == "stopped"
+    assert await _press("run-7", PERSON) == "stopped"
 
 
 async def test_a_run_whose_number_never_arrived_is_found_by_its_job(rig: LocalRig) -> None:
@@ -1405,7 +1443,7 @@ async def test_a_run_whose_number_never_arrived_is_found_by_its_job(rig: LocalRi
     record = _record()
     record.id = ""
     rig.bridge.accept_run_report(1, run_report(running=[run_row(record.job, "run-1")]))
-    assert await _runs().stop_from_page("run-1", PERSON) == "stopped"
+    assert await _press("run-1", PERSON) == "stopped"
     assert (record.said_no, record.stopped) == (True, True)
     assert _answers(rig).refused is True
 
@@ -1420,7 +1458,7 @@ async def test_a_forged_row_does_not_stop_another_one(rig: LocalRig, *, over: bo
         _runs().close(record)
     rig.bridge.accept_run_report(1, run_report(running=[run_row(record.job, "run-7")]))
     rig.helper.on["run_stop"] = lambda _job: LocalJobResult(status="ok", data={"stopped": False})
-    assert await _runs().stop_from_page("run-7", PERSON) == "gone"
+    assert await _press("run-7", PERSON) == "gone"
     assert rig.helper.named("run_stop")[0].args == {"run": "run-7", "job": "run-7"}
     assert (record.said_no, record.stopping) == (False, None)
 

@@ -270,10 +270,8 @@ class LocalRuns:
     def _over(self, run: LocalRun) -> bool:
         """結束了，或不是這個配對、這個租約的了（那時小幫手自己已經停掉）."""
         bridge = self._bridge()
-        if run.generation is None:  # Touka 剛重開就按的停止：小幫手來了才知道是哪個配對
-            run.generation = bridge.generation
         if (
-            bridge.generation != run.generation
+            bridge.generation not in (None, run.generation)  # 剛重開、小幫手還沒來過的不算換了
             or (run.lease and bridge.lease_replaced(run.lease))
             or self._clock() >= run.until
         ):
@@ -436,13 +434,13 @@ class LocalRuns:
         """小幫手回報的程式，補上 Touka 還記得的那段對話."""
         found = self._bridge().run_list()
         for row in [*(found.running or []), *(found.recent or [])]:
-            run = self._known(row.job, person)
+            run = self._known(row.job, person, self._bridge().generation)
             row.session_id = (run.session_id or None) if run is not None else None
         return found
 
-    def _known(self, ident: str, person: str) -> LocalRun | None:
-        """這個人在現在這個配對開的；``ident`` 是工作編號或執行編號."""
-        owner = (person, self._bridge().generation)
+    def _known(self, ident: str, person: str, generation: int | None) -> LocalRun | None:
+        """這個人在這個配對開的；``ident`` 是工作編號或執行編號."""
+        owner = (person, generation)
         return next(
             (
                 run
@@ -452,14 +450,13 @@ class LocalRuns:
             None,
         )
 
-    def _unknown(self, ident: str, person: str) -> LocalRun:
+    def _unknown(self, ident: str, person: str, generation: int) -> LocalRun:
         """Touka 不認得的編號：重開過，或開始時的回覆沒收到（那時回報說得出工作編號）.
 
         有沒有在跑只問小幫手，不看回報：那個能假造，也可能還沒到。
         """
-        bridge = self._bridge()
-        for row in bridge.run_list().running or []:
-            run = self._known(row.job, person) if row.run == ident else None
+        for row in self._bridge().run_list().running or []:
+            run = self._known(row.job, person, generation) if row.run == ident else None
             if run is not None and not run.id and not run.finished:
                 return run
         run = LocalRun(
@@ -470,22 +467,25 @@ class LocalRuns:
             session_id="",  # 不知道是哪段對話，所以不算「不」
             mark="",
             lease="",
-            generation=bridge.generation,
-            until=self._clock() + STOP_UNKNOWN_SECONDS,
+            generation=generation,
+            until=0,
         )
         if self._make_room():
             self._runs.setdefault(ident, run)  # 別人的紀錄剛好是這個編號：不蓋掉
         return run
 
-    async def stop_from_page(self, ident: str, person: str) -> Literal["stopped", "asked", "gone"]:
+    async def stop_from_page(
+        self, ident: str, person: str, generation: int
+    ) -> Literal["stopped", "asked", "gone"]:
         """配對的人從設定頁停掉一個；也是一次「不」，和在小幫手停掉一樣."""
-        run = self._known(ident, person) or self._unknown(ident, person)
+        owner = (person, generation)
+        run = self._known(ident, *owner) or self._unknown(ident, *owner)
         # 到 ``human_refused`` 記下這一輪之前都沒有 await：同時要送出的指令才不會搶先
         run.said_no = True
-        if run.finished and not run.stopped:
+        if run.finished and not run.stopped and run.answered:
             run.stopping = None  # 上次沒送成就放棄了，或只是 Touka 以為它停了：再送一次
-            if not run.lease:  # 不認得的：重新算一分鐘
-                run.finished, run.until = False, self._clock() + STOP_UNKNOWN_SECONDS
+        if not run.lease and not run.stopped:  # 不認得的：每按一次都重新算一分鐘
+            run.finished, run.until = False, self._clock() + STOP_UNKNOWN_SECONDS
         tried = self.stop_soon(run)
         turn = stream_buffer_service.active_stream_id(run.session_id)
         if turn is not None and self.take_person_stop(run):

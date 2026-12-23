@@ -389,8 +389,9 @@ async def stop_run(
 ) -> LocalRunStopResult:
     """配對的人本人停掉一個程式。只能停，所以不要求本人驗證；沒確認的在背景重送。"""
     require_trusted_origin(request)
-    _pairing_of(admin)
-    return LocalRunStopResult(status=await get_local_runs().stop_from_page(body.id, admin.agent_id))
+    generation = _pairing_of(admin).generation
+    status = await get_local_runs().stop_from_page(body.id, admin.agent_id, generation)
+    return LocalRunStopResult(status=status)
 
 
 @router.post("/jobs/{job_id}/confirm", response_model=LocalJobAck | LocalRunAnswer)
