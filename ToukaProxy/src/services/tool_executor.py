@@ -1228,9 +1228,8 @@ class ToolExecutor:
             else ToolExecutionClass.ORDINARY
         )
         action_param = permission_service.get_tool_action_param(name)
-        prepared = await _prepared_by_class(
-            execution_class, name, args, ctx, model, action_param if is_native else None
-        )
+        verb_param = (action_param or "action") if is_native else None
+        prepared = await _prepared_by_class(execution_class, name, args, ctx, model, verb_param)
         if isinstance(prepared, str):
             await queue.put(
                 ToolCallEvent(

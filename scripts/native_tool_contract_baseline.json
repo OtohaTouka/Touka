@@ -108,7 +108,7 @@
         "ImportFrom(module='typing', names=[alias(name='TYPE_CHECKING'), alias(name='Any')], level=0)",
         "ImportFrom(module='memory_server.config_utils', names=[alias(name='get_resource_proxy')], level=0)",
         "ImportFrom(module='memory_server.services.personal_catalog', names=[alias(name='run_vault_action')], level=0)",
-        "ImportFrom(module='memory_server.tools.core_file_ops', names=[alias(name='PathGuardError'), alias(name='core_delete'), alias(name='core_find'), alias(name='core_grep'), alias(name='core_insert'), alias(name='core_list'), alias(name='core_read'), alias(name='core_str_replace'), alias(name='core_undo'), alias(name='core_write'), alias(name='drive_target')], level=0)",
+        "ImportFrom(module='memory_server.tools.core_file_ops', names=[alias(name='IN_PLACE'), alias(name='PathGuardError'), alias(name='core_delete'), alias(name='core_find'), alias(name='core_grep'), alias(name='core_insert'), alias(name='core_list'), alias(name='core_read'), alias(name='core_str_replace'), alias(name='core_undo'), alias(name='core_write'), alias(name='drive_target')], level=0)",
         "ImportFrom(module='memory_server.tools.diag', names=[alias(name='manage_duplicate_memories'), alias(name='memory_diagnostics'), alias(name='reindex_memories')], level=0)",
         "ImportFrom(module='memory_server.tools.legacy_vault', names=[alias(name='search_conversations')], level=0)",
         "ImportFrom(module='memory_server.tools.recall', names=[alias(name='random_recall')], level=0)",

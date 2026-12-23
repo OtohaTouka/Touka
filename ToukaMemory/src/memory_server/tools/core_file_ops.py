@@ -72,6 +72,7 @@ MAX_READ_BYTES = 50 * 1024 * 1024
 # 按停止之後還在讀的也算在內
 MAX_PARALLEL_READS = 2
 _READERS = ThreadPoolExecutor(max_workers=MAX_PARALLEL_READS, thread_name_prefix="touka-read")
+IN_PLACE = object()  # ``core_read`` 的 ``in_place``
 _QUEUES: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 
 
@@ -319,7 +320,7 @@ async def core_read(
     root_is_real: bool = False,
     journal: Any = None,
     images: IImageSink | None = None,
-    in_place: bool = False,
+    in_place: object = None,
     **_kwargs: Any
 ) -> str:
     """安全讀取檔案內容（換行一律顯示成 LF）.
@@ -333,7 +334,8 @@ async def core_read(
         root_is_real (bool): 見 ``_enforce_root_bound``。
         journal (Any): 系統給的 ``FileJournal``。
         images (IImageSink | None): 系統給的收圖盒；圖片交給它，回它寫的那一行。
-        in_place (bool): 不換執行緒；改這個檔的不是這個引擎、不會排隊時用（靈魂的檔）。
+        in_place (object): 給 ``IN_PLACE`` 就不換執行緒；改這個檔的不是這個引擎、不會排隊時用
+            （靈魂的檔）。模型的參數也會傳到這裡，所以只認這個物件。
         **_kwargs (Any): 其他參數。
 
     Returns:
@@ -345,9 +347,12 @@ async def core_read(
     async with _queue(safe_path):
         if _not_a_file(safe_path, resource_proxy):
             return _missing_file(path)
-        shown, version = look() if in_place else await asyncio.get_running_loop().run_in_executor(
-            _READERS, contextvars.copy_context().run, look
-        )
+        if in_place is IN_PLACE:
+            shown, version = look()
+        else:
+            shown, version = await asyncio.get_running_loop().run_in_executor(
+                _READERS, contextvars.copy_context().run, look
+            )
         if log and version:  # 帳本只在事件迴圈這一邊記
             log.saw(safe_path, version)
     return shown

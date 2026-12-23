@@ -288,7 +288,8 @@ async def test_a_command_that_is_not_text_is_refused_before_any_review(monkeypat
 
 
 @pytest.mark.parametrize("name", ["agent_control", "project_tools", "vault_tools",
-                                  "memory_tools", "mission_tools", "git"])
+                                  "memory_tools", "mission_tools", "git",
+                                  "edit_soul", "update_my_soul", "sns_control"])
 @pytest.mark.parametrize("action", [["get_status"], {"a": 1}, 7, None],
                          ids=["list", "object", "number", "null"])
 @pytest.mark.parametrize("mode", ["Auto", "Manual"])

@@ -607,6 +607,21 @@ async def test_reading_does_not_block_other_requests(
     assert threads and threading.get_ident() not in threads
 
 
+async def test_a_caller_cannot_ask_to_be_read_on_the_event_loop(
+    files: Files, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """模型給的參數會原樣傳到這裡：自己帶 ``in_place`` 也照樣在別的執行緒讀，大檔才不會卡住別人。"""
+    files.put("a.txt", b"one\n")
+    readers: list[int] = []
+    shown = cfo._shown
+    monkeypatch.setattr(
+        cfo, "_shown", lambda *args: (readers.append(threading.get_ident()), shown(*args))[1]
+    )
+    for value in (True, "true", 1):
+        assert "one" in await files("read", "a.txt", in_place=value)
+    assert len(readers) == 3 and threading.get_ident() not in readers
+
+
 async def test_a_change_made_while_reading_is_not_overwritten(
     files: Files, monkeypatch: pytest.MonkeyPatch
 ) -> None:

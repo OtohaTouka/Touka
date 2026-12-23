@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 from memory_server.config_utils import get_resource_proxy
 from memory_server.services.personal_catalog import run_vault_action
 from memory_server.tools.core_file_ops import (
+    IN_PLACE,
     PathGuardError,
     core_delete,
     core_find,
@@ -161,7 +162,8 @@ async def vault_tools(vault: str, action: str, **kwargs: Any) -> Any:
             target = None
         return await run_vault_action(VAULT_ACTIONS[action], action, root_bound, target, kwargs)
     root = str(root_bound) if root_bound else ""
-    kwargs["in_place"] = vault == "soul"  # 靈魂的檔由 soul_io 改，不排檔案引擎的隊（ADR-0363）
+    # 改靈魂檔的是 soul_io，不排檔案引擎的隊（ADR-0363）
+    kwargs["in_place"] = IN_PLACE if vault == "soul" else None
     return await VAULT_ACTIONS[action](root_bound=root, **kwargs)
 
 
