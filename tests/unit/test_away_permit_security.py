@@ -39,7 +39,7 @@ from src.services.isolation import policy as policy_module
 from src.services.isolation.consent import ConsentKey, consent_ledger
 from src.services.isolation.policy import away_rules, policy_level
 from src.services.isolation.status import LevelDecision
-from src.services.turn_spend import TURN_SPEND, turn_spend
+from src.services.turn_spend import TURN_SPEND, book_side_call, follow_permit, turn_spend
 from src.tools import subagent_tools, terminal
 from src.tools.builtin.interaction import ask_user
 from src.tools.execution_context import APPROVED_BY_AUTO_REVIEWER
@@ -537,6 +537,24 @@ async def test_the_real_buttons_void_it_too(rig: AwayTurnRig, when: str) -> None
     result = await rig.run()
     assert codes == [201, 200] and reason(result) == REVIEW_VOID
     await _not_run_after_a_visit(rig, "said")
+
+
+async def test_a_review_that_uses_up_the_permit_still_lists_the_command(rig: AwayTurnRig) -> None:
+    """審這一條剛好把許可的錢花完：這一輪接著就停，不會再叫一次，所以現在就要記進清單."""
+    await rig.leave()
+    await follow_permit(rig.ctx)
+    rules = await rig.away.valid()
+    assert rules is not None
+    rules.meter.add(rules.max_usd - 0.0002)
+
+    async def _cost() -> None:
+        usage = {"prompt_tokens": 3000, "completion_tokens": 60}
+        book_side_call(usage, model="claude-haiku-5-5")
+
+    rig.reviewer.meanwhile = _cost
+    assert reason(await rig.run()) == REVIEW_VOID and rig.started == []
+    assert await rig.away.ended() == (True, "spent")
+    assert await waiting() == [("execute_command", PRESENCE_LAPSED)]
 
 
 @pytest.mark.parametrize("away_again", [False, True])

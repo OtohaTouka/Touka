@@ -90,6 +90,7 @@ from src.services.running_commands import (
     RunningCommand,
     running_commands,
 )
+from src.services.turn_spend import turn_spend
 from src.tools.execution_context import APPROVED_BY_AUTO_REVIEWER
 from src.utils import approval_window
 from src.utils import command_output_file as cof
@@ -1188,8 +1189,14 @@ async def _policy_refusal(command: str, ctx: Any, now: float, strategy: str, *, 
 
     已降級的說降級，不說是危險指令（ADR-0366）：層級變 none、YOLO 封頂成 Auto 後要審查員卻沒審過，
     或執行器放行只看不改的指令之後、到這裡之前剛好降級，變回要送審（ADR-0371）。因為降級才拒絕的
-    記進「等你回來」清單（ADR-0374）。``void``＝照離開許可審過、那次核准不算數了：再叫一次就會重審。
+    記進「等你回來」清單（ADR-0374）。``void``＝照離開許可審過、那次核准不算數了：再叫一次就會重審，
+    到時候才記；錢剛好花完的這一輪接著就停，不會再叫，所以當下就記。
     """
+    lapsed = strategy != "DENY" and commands_lapsed(ctx, now)
+    if lapsed and (not void or turn_spend(ctx).reached()):
+        await waiting_list.note(
+            ctx, tool="execute_command", code=PRESENCE_LAPSED, args={"command": command}
+        )
     if strategy != "DENY" and void:
         return tool_errors.build_tool_error(
             tool_errors.PERMISSION_DENIED,
@@ -1198,10 +1205,7 @@ async def _policy_refusal(command: str, ctx: Any, now: float, strategy: str, *, 
             suggestion="Call it again if it is still needed; it will be checked again.",
             reason="review_void",
         )
-    if strategy != "DENY" and commands_lapsed(ctx, now):
-        await waiting_list.note(
-            ctx, tool="execute_command", code=PRESENCE_LAPSED, args={"command": command}
-        )
+    if lapsed:
         return _lapsed(command, ctx)
     return tool_errors.build_tool_error(
         tool_errors.PERMISSION_DENIED,
