@@ -67,6 +67,12 @@ def _project(state: PermitState) -> tuple[str | None, ...]:
     return state.project_id, state.project_owner_id, state.scope_token, state.root_path
 
 
+def _owns(account: User, seen: PermitState | PermitRecord) -> bool:
+    """這個帳號用得到那個靈魂；admin 都可以."""
+    souls = (name for soul in account.owned_agents for name in legacy_spellings(soul))
+    return account.role == "admin" or seen.agent_id in souls
+
+
 def _changed(state: PermitState, permit: PermitRecord, account: User | None) -> EndReason | None:
     """開啟之後對話、專案、帳號有沒有變."""
     if (state.owner_id, state.agent_id) != (permit.owner_user_id, permit.agent_id):
@@ -78,8 +84,7 @@ def _changed(state: PermitState, permit: PermitRecord, account: User | None) -> 
         return "manual_mode"
     if account is None or not account.is_active or account.account_mark() != permit.account_mark:
         return "account_changed"
-    owned = (name for soul in account.owned_agents for name in legacy_spellings(soul))
-    return None if account.role == "admin" or permit.agent_id in owned else "account_changed"
+    return None if _owns(account, permit) else "account_changed"
 
 
 def ending(
@@ -128,18 +133,20 @@ def _require_usable_turn(turn: AwayTurn | None) -> None:
 
 
 def _require_own_project(
-    state: PermitState | None, person_id: str, turn: AwayTurn | None
+    state: PermitState | None, account: User, turn: AwayTurn | None
 ) -> PermitState:
-    """這個人自己的對話、Auto 或 YOLO、連到他自己的專案，而且專案的世代、正在回覆的靈魂對得上."""
+    """這個人自己的對話、靈魂與專案、Auto 或 YOLO，而且專案的世代、正在回覆的靈魂對得上."""
     if state is None:
         raise ToukaException(ErrorCode.SESSION_NOT_FOUND)
-    if state.owner_id != person_id:
+    if state.owner_id != account.id:
         raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
     if not state.agent_id or state.mode not in AUTO_MODES:  # 沒有綁靈魂的對話只有 Manual
         raise _not_usable("needs_auto_mode")
+    if not _owns(account, state):
+        raise ToukaException(ErrorCode.AWAY_PERMIT_NOT_ALLOWED)
     if turn is not None and state.agent_id not in legacy_spellings(turn.agent_id or ""):
         raise _not_usable("turn_not_supported")
-    owned = state.project_owner_id == person_id and state.scope_token
+    owned = state.project_owner_id == account.id and state.scope_token
     if not owned or state.root_path != state.scope_root:
         raise _not_usable("needs_project")
     return state
@@ -167,8 +174,8 @@ async def _space_folder(state: PermitState) -> str:
     return str(scope.path)
 
 
-async def _allowed(person_id: str, amount: float) -> tuple[User, AwayPermitConfig]:
-    """這個人現在能不能開這個金額；不確定的一律當成不能."""
+async def _allowed(person_id: str, amount: float) -> tuple[User, float]:
+    """（帳號, 最多能開多少）；現在不能開這個金額、或不確定的一律拒絕."""
     try:
         account, config = await asyncio.to_thread(live_person, person_id), _config_now()
     except AccountUnknownError:
@@ -178,7 +185,7 @@ async def _allowed(person_id: str, amount: float) -> tuple[User, AwayPermitConfi
         raise ToukaException(ErrorCode.AWAY_PERMIT_NOT_ALLOWED)
     if amount > maximum:
         raise ToukaException(ErrorCode.AWAY_PERMIT_OVER_MAXIMUM, maximum_usd=maximum)
-    return account, config
+    return account, maximum
 
 
 def _judge(
@@ -216,13 +223,13 @@ class AwayPermitService:
         if not person.is_human:
             raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
         _require_usable_turn(turn)
-        account, _config = await _allowed(person.agent_id, req.max_total_usd)
-        before = _require_own_project(await _seen(session_id), person.agent_id, turn)
+        account, _maximum = await _allowed(person.agent_id, req.max_total_usd)
+        before = _require_own_project(await _seen(session_id), account, turn)
         folder = await _space_folder(before)  # 要碰磁碟，不放在寫入鎖裡；寫入前再核對專案
         async with guarded_db() as db:
             await db.execute("BEGIN IMMEDIATE")
             seen = await away_permits_db.read_state(db, session_id)
-            state = _require_own_project(seen, person.agent_id, turn)
+            state = _require_own_project(seen, account, turn)
             if _project(state) != _project(before):
                 raise _not_usable("needs_project")
             if (old := state.permit) is not None:
@@ -322,10 +329,10 @@ class AwayPermitService:
         if permit and not permit.ended_at and (why := self._meter(permit.permit_id).ended):
             permit = replace(permit, ended_at=get_current_epoch(), ended_reason=why)  # 還沒寫好
         try:
-            maximum = permit_maximum(*await _allowed(person_id, 0))
+            account, maximum = await _allowed(person_id, 0)
             if replying:
                 _require_usable_turn(turn)
-            await _space_folder(_require_own_project(state, person_id, turn))
+            await _space_folder(_require_own_project(state, account, turn))
             if permit is not None and permit.ended_at is None:
                 raise _not_usable("already_open")
             if not replying:

@@ -230,6 +230,26 @@ async def test_an_old_conversation_with_the_prefixed_soul_name_can_open_one(away
 
 
 @pytest.mark.asyncio
+async def test_a_soul_that_is_no_longer_yours_is_refused_first(away: Away) -> None:
+    """對話和專案還是他的、靈魂已經收走：畫面不能說可以開，上一張的紀錄也不能被蓋掉."""
+    away.owner.role = "normal"
+    first = await away.open()
+    await away.service.end(CHAT, "closed")
+    away.owner.owned_agents = [B.agent_id]
+    turn = AwayTurn("Auto", BreakerScope(), A.agent_id)
+    seen = await away.service.status(CHAT, OWNER, turn, replying=True)
+    assert seen.blocked_reason == "not_allowed"
+    with pytest.raises(ToukaException) as refused:
+        await away.open()
+    assert _refused(refused) == ("AWAY_PERMIT_NOT_ALLOWED", None)
+    (row,) = await permit_rows()
+    assert (row["permit_id"], row["ended_reason"]) == (first.permit_id, "closed")
+    away.owner.role = "admin"  # 管理員不必擁有靈魂
+    seen = await away.service.status(CHAT, OWNER, turn, replying=True)
+    assert seen.blocked_reason is None
+
+
+@pytest.mark.asyncio
 async def test_a_breaker_that_only_tripped_in_a_row_does_not_stop_opening(away: Away) -> None:
     scope = BreakerScope()
     scope.main.consecutive = 3  # 開許可算一次人核准，會清掉
