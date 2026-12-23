@@ -7,21 +7,23 @@
 個人空間的根是 ``ZonePath``，讀寫刪列找都經 proxy 的區內方法（ADR-0293）。
 
 改檔（ADR-0363）：讀檔、比對、寫檔、記帳都在同一個函式裡做完、中間不 ``await``，同一則回覆裡
-同時跑的動作不會互相蓋掉。讀寫都不轉換換行（``file_text``）。搜尋在另一個執行緒跑。
+同時跑的動作不會互相蓋掉。讀寫都不轉換換行（``file_text``）。讀、列、搜尋在另一個執行緒跑。
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import errno
 import functools
 import logging
 import re
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePath, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
-from memory_server.tools.file_journal import FileChange, as_journal
+from memory_server.tools.file_journal import FileChange, as_journal, digest
 from memory_server.tools.file_op_args import (
     NOT_FOUND,
     FileOpRefusedError,
@@ -30,7 +32,13 @@ from memory_server.tools.file_op_args import (
     whole_number,
 )
 from memory_server.tools.file_search import DEFAULT_LIMIT, Grep, Window, run_find
-from memory_server.tools.file_text import BOM, FileText, is_binary, refuse_binary
+from memory_server.tools.file_text import (
+    BOM,
+    FileText,
+    is_binary,
+    line_window,
+    refuse_binary,
+)
 from memory_server.utils.drive_bound import same_drive
 from memory_server.utils.no_follow import (
     LINK_REFUSED_MESSAGE,
@@ -55,6 +63,20 @@ if TYPE_CHECKING:
     type _Action = Callable[..., Awaitable[str]]
 
 logger = logging.getLogger(__name__)
+
+# 讀進來處理的檔案最多多大（和 PDF 的上限一樣）；再大就請模型用指令看一部分
+MAX_READ_BYTES = 50 * 1024 * 1024
+# 同時讀幾個檔；一則回覆可以一次讀很多個，其他的排隊，記憶體才不會疊起來。用自己的執行緒：
+# 按停止之後還在讀的也算在內
+MAX_PARALLEL_READS = 2
+_READERS = ThreadPoolExecutor(max_workers=MAX_PARALLEL_READS, thread_name_prefix="touka-read")
+_SAVING = threading.Lock()  # 寫檔時拿著；讀的那一邊只用它等寫完，不拿著它讀檔
+
+
+class _Saves:
+    """存過幾次檔；讀之前和之後不同，就可能讀到寫了一半的."""
+
+    count = 0
 
 
 class PathGuardError(Exception):
@@ -217,6 +239,31 @@ def _read_bytes(target: Path | ZonePath, resource_proxy: Any, size: int = -1) ->
     return read_bytes_no_follow(target, size)
 
 
+def _read_whole(path: str, target: Path | ZonePath, resource_proxy: Any) -> bytes:
+    """讀整個檔；超過 ``MAX_READ_BYTES`` 就拒絕，而且不會先讀完."""
+    raw = _read_bytes(target, resource_proxy, MAX_READ_BYTES + 1)
+    if len(raw) > MAX_READ_BYTES:
+        refuse(
+            f"'{path}' is too large (over {MAX_READ_BYTES // 1024**2} MB), "
+            "so it was not read or changed.",
+            hint="Use a command to look at or change the part you need.",
+        )
+    return raw
+
+
+def _read_settled(path: str, target: Path | ZonePath, resource_proxy: Any) -> bytes:
+    """``_read_whole``；讀的時候剛好有檔案在存就重讀（專案檔先清空再寫，會讀到半份）."""
+    raw = b""
+    for _ in range(3):
+        with _SAVING:
+            before = _Saves.count
+        raw = _read_whole(path, target, resource_proxy)
+        with _SAVING:
+            if before == _Saves.count:
+                break
+    return raw
+
+
 def _write(
     target: Path | ZonePath, content: str, resource_proxy: Any, *, append: bool = False
 ) -> None:
@@ -225,6 +272,14 @@ def _write(
         content.encode("utf-8")
     except UnicodeEncodeError:
         refuse("The text has half of a character (a lone surrogate), so it cannot be saved.")
+    with _SAVING:
+        _Saves.count += 1
+        _save(target, content, resource_proxy, append=append)
+
+
+def _save(
+    target: Path | ZonePath, content: str, resource_proxy: Any, *, append: bool
+) -> None:
     if isinstance(target, ZonePath):
         if append:
             resource_proxy.zone_append_text(target, content, newline="")
@@ -295,29 +350,37 @@ async def core_read(
     safe_path = _place(path, root_bound, root_is_real, resource_proxy)
     if _not_a_file(safe_path, resource_proxy):
         return _missing_file(path)
-    raw = _read_bytes(safe_path, resource_proxy)
-    shown = images.take(path, raw) if images is not None else None
-    if shown is None:
-        refuse_binary(path, raw)
+    shown, version = await asyncio.get_running_loop().run_in_executor(
+        _READERS, contextvars.copy_context().run,
+        _shown, path, safe_path, offset, limit, resource_proxy, images,
+    )
     log = as_journal(journal)
-    if log and not (shown or "").startswith("Error"):  # notebook 看過也算看過，才能接著覆寫
-        log.saw(safe_path, raw)
-    if shown is not None:
-        return shown
+    if log and version:  # 帳本只在事件迴圈這一邊記
+        log.saw(safe_path, version)
+    return shown
+
+
+def _shown(
+    path: str, target: Path | ZonePath, offset: int, limit: int, resource_proxy: Any,
+    images: IImageSink | None,
+) -> tuple[str, bytes | None]:
+    """（給模型看的文字, 讀到的版本；沒看成是 None）：大檔要一陣子，在另一個執行緒跑."""
+    raw = _read_settled(path, target, resource_proxy)
+    taken = images.take(path, raw) if images is not None else None
+    if taken is not None:  # notebook 看過也算看過，才能接著覆寫
+        return taken, None if taken.startswith("Error") else digest(raw)
+    refuse_binary(path, raw)
     text = FileText.decode(raw)
-    lines = text.shown.splitlines(True)
-
-    total_lines = len(lines)
     start = max(0, offset)
-    end = total_lines if limit == -1 else min(total_lines, start + limit)
-
-    content = "".join(lines[start:end])
+    stop = None if limit == -1 else start + max(0, limit)
+    content, total_lines = line_window(text.shown, start, stop)
+    end = total_lines if stop is None else min(total_lines, stop)
     note = " (not valid UTF-8: unreadable bytes are replaced, editing is refused)"
     header = (
         f"--- Read {path} (Lines {start+1} to {end} of {total_lines}) ---"
         f"{note if text.lossy else ''}\n"
     )
-    return header + content
+    return header + content, digest(raw)
 
 
 def _refuse_stale(log: FileJournal | None, target: Path | ZonePath, raw: bytes, path: str) -> None:
@@ -387,7 +450,7 @@ async def core_write(
             f"'{path}' already exists; create_only refuses to overwrite.",
             hint="Use mode=overwrite to replace it, or edit for in-place changes.",
         )
-    before = _read_bytes(safe_path, resource_proxy) if exists else None
+    before = _read_whole(path, safe_path, resource_proxy) if exists else None
     if mode == 'a':
         written = _addition(path, before, content)
         _write(safe_path, written, resource_proxy, append=True)
@@ -413,7 +476,7 @@ def _change_file(
     change: Callable[[FileText], tuple[str, int, int]],
 ) -> FileChange:
     """讀、改、寫、記帳一次做完；``change`` 回（新內容, 改在第幾行, 改了幾處），不改就丟拒絕."""
-    raw = _read_bytes(target, resource_proxy)
+    raw = _read_whole(path, target, resource_proxy)
     refuse_binary(path, raw)
     text = FileText.decode(raw)
     text.refuse_lossy(path)
@@ -577,7 +640,7 @@ async def core_undo(
             "Read the file, then edit it to fix it.",
         )
     missing = _not_a_file(safe_path, resource_proxy)
-    now = b"" if missing else _read_bytes(safe_path, resource_proxy)
+    now = b"" if missing else _read_whole(path, safe_path, resource_proxy)
     if missing or log.changed_since_edit(safe_path, now):
         refuse(
             f"'{path}' was changed since that edit, so undoing it would lose the change.",
@@ -624,6 +687,15 @@ async def core_list(
     **_kwargs: Any
 ) -> str:
     """以 Tree 結構列出目錄內容（exclude：額外隱藏的名稱，預設不額外隱藏；連結只列名稱、不進入）."""
+    return await asyncio.to_thread(
+        _listed, path, root_bound, max_depth, resource_proxy, exclude, root_is_real
+    )
+
+
+def _listed(
+    path: str, root_bound: str | ZonePath, max_depth: int, resource_proxy: Any,
+    exclude: frozenset[str], root_is_real: bool,
+) -> str:
     safe_path = _place(path, root_bound, root_is_real, resource_proxy)
     if isinstance(safe_path, ZonePath):
         return "\n".join(resource_proxy.zone_list(safe_path, max_depth, exclude=exclude))

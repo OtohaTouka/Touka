@@ -14,8 +14,11 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import errno
 import importlib.util
 import json
+import logging
+import math
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -39,9 +42,14 @@ from src.services.mission_conversation import BOARD_NOT_READ_NOTE, ConversationL
 from src.services.mission_status import PLAIN_PROGRESS_WORDS
 from src.services.prompt_blocks import build_harness_context
 from src.services.review import review_loop
-from src.services.tool_errors import INTERNAL_ERROR, VALIDATION_ERROR
+from src.services.tool_errors import INTERNAL_ERROR, PERMISSION_DENIED, VALIDATION_ERROR
 from src.tools import mission_tools as mt
-from src.tools.contracts import MISSION_ACTION_CONTRACTS, validate_native_arguments
+from src.tools.contracts import (
+    MAX_AWAIT_SECONDS,
+    MISSION_ACTION_CONTRACTS,
+    SUBAGENT_TIMEOUT_SECONDS,
+    validate_native_arguments,
+)
 from src.tools.mission_tools import (
     MISSION_TOOLS_SCHEMA,
     ActionOutcome,
@@ -580,3 +588,42 @@ def test_the_shadowed_memory_mission_tool_is_gone() -> None:
 def test_rule_routing_no_longer_points_at_the_removed_file() -> None:
     text = (ROOT / "docs/rules/modules.json").read_text(encoding="utf-8")
     assert "memory_server/tools/mission_tools.py" not in text
+
+
+def _wait(**extra: Any) -> tuple[Any, Any]:
+    call = {"action": "await_dispatch_result", "callback_token": "t", **extra}
+    return validate_native_arguments("mission_tools", call)
+
+
+@pytest.mark.parametrize("seconds", [0, 300, 1200, 1200.0])
+def test_waiting_for_a_result_accepts_up_to_twice_the_subagent_limit(seconds: float) -> None:
+    assert MAX_AWAIT_SECONDS == 2 * SUBAGENT_TIMEOUT_SECONDS == 1200
+    arguments, error = _wait(timeout=seconds)
+    assert error is None and arguments["timeout"] == seconds
+    assert _wait()[0].get("timeout", 300.0) == 300.0  # 預設不變
+
+
+@pytest.mark.parametrize("seconds", [1201, -1, math.nan, math.inf, -math.inf, "1e9"])
+def test_waiting_forever_is_refused(seconds: Any) -> None:
+    _arguments, error = _wait(timeout=seconds)
+    assert json.loads(error)["error_class"] == VALIDATION_ERROR
+
+
+async def test_another_agents_board_is_a_permission_problem(
+    zone_data_root: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.INFO, logger=mt.logger.name):
+        result = json.loads(
+            await mission_tools(action="get_board", identity=ALICE, target_agent_id="Bob")
+        )
+    assert result["error_class"] == PERMISSION_DENIED
+    assert "Bob" in result["message"]
+    assert "not retry" in result["suggestion"]
+    (record,) = [r for r in caplog.records if r.name == mt.logger.name]
+    assert record.exc_info is None and record.levelno < logging.ERROR
+
+
+def test_a_file_the_system_refuses_is_not_called_a_permission_rule() -> None:
+    """作業系統的 EACCES 是環境問題，照舊走一般錯誤（管理員要看得到完整紀錄）."""
+    result = mt._error_result(PermissionError(errno.EACCES, "Permission denied"))
+    assert result.startswith("Error: executing mission operation")

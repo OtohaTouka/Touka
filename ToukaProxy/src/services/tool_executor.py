@@ -128,7 +128,7 @@ from src.utils.tool_outcome import (
     result_counts_as_success,
     unstructured_failure,
 )
-from src.utils.tool_result_cap import cap_tool_result
+from src.utils.tool_result_cap import cap_for_screen, cap_tool_result
 from src.utils.tool_usage import record_tool_executed, record_tool_succeeded, record_tool_usage
 from src.utils.turn_notices import (
     NOTICE_APPROVAL_BLOCKED,
@@ -488,6 +488,14 @@ async def _prepared_by_class(
             suggestion="Report the registration mismatch; do not retry this call.",
             denied_tool=name,
             reason="execution_classification_mismatch",
+        )
+    if execution_class == ToolExecutionClass.TERMINAL and not isinstance(
+        args.get("command", ""), str
+    ):  # 政策、審查員、hook 與審批卡看的都是文字（ADR-0254 2026-12-23 修訂）
+        return tool_errors.build_tool_error(
+            tool_errors.VALIDATION_ERROR, f"{name} was not run: command must be one text string.",
+            suggestion="Call it again with the whole command line as a single string.",
+            param="command",
         )
     if execution_class != ToolExecutionClass.LOCAL:
         return None
@@ -1727,6 +1735,7 @@ class ToolExecutor:
                     ),
                     rules,
                 )
+                result_text = cap_for_screen(name, result_text)
             result_text = attach_rules(
                 attach_to_tool_result(
                     approval_flow.with_approval_note(result_text, note), hook_outputs

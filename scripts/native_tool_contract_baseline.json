@@ -2646,6 +2646,63 @@
         "kwargs": null,
         "reads": [],
         "dynamic": []
+      },
+      "_listed": {
+        "parameters": [
+          "path",
+          "root_bound",
+          "max_depth",
+          "resource_proxy",
+          "exclude",
+          "root_is_real"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_shown": {
+        "parameters": [
+          "path",
+          "target",
+          "offset",
+          "limit",
+          "resource_proxy",
+          "images"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_read_whole": {
+        "parameters": [
+          "path",
+          "target",
+          "resource_proxy"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_read_settled": {
+        "parameters": [
+          "path",
+          "target",
+          "resource_proxy"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_save": {
+        "parameters": [
+          "target",
+          "content",
+          "resource_proxy",
+          "append"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
       }
     },
     "ToukaMemory/src/memory_server/tools/diag.py": {
@@ -2706,14 +2763,6 @@
       }
     },
     "ToukaMemory/src/memory_server/tools/file_journal.py": {
-      "_digest": {
-        "parameters": [
-          "raw"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
       "JournalStore.clear": {
         "parameters": [
           "self"
@@ -2745,7 +2794,7 @@
         "parameters": [
           "self",
           "target",
-          "digest"
+          "version"
         ],
         "kwargs": null,
         "reads": [],
@@ -2755,7 +2804,7 @@
         "parameters": [
           "self",
           "target",
-          "raw"
+          "version"
         ],
         "kwargs": null,
         "reads": [],
@@ -2836,6 +2885,14 @@
       "as_journal": {
         "parameters": [
           "value"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "digest": {
+        "parameters": [
+          "raw"
         ],
         "kwargs": null,
         "reads": [],
@@ -3197,6 +3254,16 @@
         "parameters": [
           "self",
           "path"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "line_window": {
+        "parameters": [
+          "text",
+          "start",
+          "stop"
         ],
         "kwargs": null,
         "reads": [],
@@ -4108,6 +4175,10 @@
           ],
           [
             "normalized",
+            "failed"
+          ],
+          [
+            "normalized",
             "items"
           ]
         ],
@@ -4125,6 +4196,16 @@
             "url"
           ]
         ],
+        "dynamic": []
+      },
+      "_nothing_found": {
+        "parameters": [
+          "source",
+          "silent",
+          "answered"
+        ],
+        "kwargs": null,
+        "reads": [],
         "dynamic": []
       }
     },
@@ -4496,6 +4577,16 @@
             "env_requirements"
           ]
         ],
+        "dynamic": []
+      },
+      "_with_line": {
+        "parameters": [
+          "data",
+          "line",
+          "text"
+        ],
+        "kwargs": null,
+        "reads": [],
         "dynamic": []
       }
     },

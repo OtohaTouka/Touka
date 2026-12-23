@@ -32,6 +32,7 @@ from memory_server.utils.no_follow import (
     ZoneLinkRefusedError,
     ensure_no_links,
     kind_no_follow,
+    list_tree,
     lstat_no_follow,
     make_dirs_no_follow,
     move_entry_no_follow,
@@ -41,7 +42,6 @@ from memory_server.utils.no_follow import (
     remove_no_follow,
     remove_tree_no_follow,
     rename_entry_no_follow,
-    render_tree,
     replace_text_no_follow,
     rglob_match,
     walk_no_follow,
@@ -1100,20 +1100,11 @@ class ResourceManager:
                 raise ZoneLinkRefusedError(zp.display(), str(target))
             if kind != "dir":
                 return [f"Error: Directory not found: {target}"]
-            entries = (
-                list(
-                    walk_no_follow(
-                        target,
-                        report,
-                        skip_dir=lambda parts: parts[-1] in hidden,
-                        show_links=True,
-                        list_depth=max_depth,
-                    )
-                )
-                if max_depth >= 1
-                else []
+            walk = walk_no_follow(
+                target, report, skip_dir=lambda parts: parts[-1] in hidden,
+                show_links=True, list_depth=max_depth,
             )
-        return [f"📁 {target}:", *render_tree(entries, report, hidden, max_depth)]
+            return [f"📁 {target}:", *list_tree(walk, report, hidden, max_depth)]
 
     def zone_rel_from_abs(self, base: ZonePath, text: str) -> ZonePath | None:
         """檔案動詞的絕對路徑：照字面（先消掉 ``..``、不解析連結）在 ``base`` 底下才回子路徑.
@@ -2047,20 +2038,11 @@ class ResourceManager:
             return [f"Error: Directory not found: {path}"]
         hidden = LIST_HIDDEN | exclude
         report = WalkReport()
-        entries = (
-            list(
-                _walk_plain(
-                    Path(text).resolve(),
-                    report,
-                    skip_dir=lambda parts: parts[-1] in hidden,
-                    show_links=True,
-                    list_depth=max_depth,
-                )
-            )
-            if max_depth >= 1
-            else []
+        walk = _walk_plain(
+            Path(text).resolve(), report, skip_dir=lambda parts: parts[-1] in hidden,
+            show_links=True, list_depth=max_depth,
         )
-        return [f"📁 {path or '/'}:", *render_tree(entries, report, hidden, max_depth)]
+        return [f"📁 {path or '/'}:", *list_tree(walk, report, hidden, max_depth)]
 
     @permission_repair(retry=True)
     def glob_search(

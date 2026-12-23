@@ -57,11 +57,13 @@ from .base import (
     ToolCall,
     Turn,
     cut_history,
+    history_args,
     hold_tool_setting,
     interjection_text,
     message_items,
     round_has_tools,
     text_setter,
+    tool_args,
     user_text_message,
 )
 from .stream_timeout import RoundClock, liveness_event_hooks
@@ -265,9 +267,13 @@ class ResponsesAdapter:
             visible_text="".join(texts),
             text_parts=texts,
             tool_calls=[ToolCall(id=item.get("call_id"), name=item.get("name"),
-                                 args=_safe_json_args(item.get("arguments") or "{}"))
+                                 args=tool_args(item.get("arguments")))
                         for item in _of(items, "function_call")],
-            raw_assistant=list(items),
+            raw_assistant=[
+                {**item, "arguments": history_args(item.get("arguments"))}
+                if item.get("type") == "function_call" else item
+                for item in items
+            ],
             ends_with_text=items[-1].get("type") == "message",
             refusal_text="".join(part.get("refusal", "") for item in _of(items, "message")
                                  for part in item.get("content") or []
@@ -275,7 +281,7 @@ class ResponsesAdapter:
         )
 
     def append_assistant_turn(self, state: _State, turn: Turn) -> None:
-        """模型回的 output items 原樣接回 input（加密 reasoning、function_call 都不改）。"""
+        """模型回的 output items 接回 input；只有不是物件的參數換成空物件（``parse_round``）。"""
         state.results.mark_step(len(state.kwargs["input"]))
         state.kwargs["input"].extend(turn.raw_assistant)
 
@@ -447,14 +453,6 @@ def _output_texts(items: Any) -> list[str]:
     """取 message items 的 output_text（拒答 part 不算可見文字，見 stop_reason）。"""
     return [part.get("text", "") for item in _of(items, "message")
             for part in item.get("content") or [] if part.get("type") == "output_text"]
-
-
-def _safe_json_args(args: str) -> dict:
-    try:
-        parsed = json.loads(args)
-    except ValueError:
-        return {}
-    return parsed if isinstance(parsed, dict) else {}
 
 
 def _prompt_cache_key(context: dict[str, Any]) -> str:

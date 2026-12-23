@@ -13,6 +13,7 @@
 
 - 沒給 `max_tokens` 時 Claude 照官方的模型上限：4.6 以後與官方表上的 5.x、Fable、Mythos 是 128,000，4.5 是 64,000，其他照舊（16,000 或 8,192）。子代理也照這個值，但仍然只給 Claude；OpenAI、Gemini 照舊不送上限。
 - 主迴圈：一輪停在輸出上限又有工具呼叫時，最後一個呼叫不執行，模型收到 `{"error_class": "validation_error", …, "reason": "output_truncated"}`，畫面收到那個呼叫的 `tool_result`（`status: "error"`、`error_class: "validation_error"`，沒有開始事件）。
+- 參數讀不懂、執行器自己出錯（2026-12-23，ADR-0254 修訂）：參數不是 JSON 物件的呼叫不執行、不跳卡、不找審查員，回 `validation_error`、`reason: "arguments_unreadable"`（空的、`null` 當成沒有參數）；四家放回歷史的參數都是物件；終端類工具的 `command` 不是字串回 `validation_error`、`param: "command"`；政策、審查員或 hook 自己出錯回 `internal_error`、`reason: "call_failed"`，固定文字、不帶例外內容。三種都有一筆 `tool_result`（`status: "error"`），這一輪照樣走完，同一輪別的工具的結果留著。
 - 子代理最後一輪停在輸出上限，或一個字都沒寫，`status` 是 `FAILED`（以前是 `DONE`）：`result_summary` 寫「輸出被截斷：…」加已做到的部分，或寫沒有文字的原因；同步派工寫「已結束：失敗」。
 
 ## 本人驗證套到每個端點（2026-12-10，ADR-0352 PR 2a）
@@ -287,7 +288,7 @@
   - 專案檔案工具（列檔與讀寫）遇到這種專案根回結構化的 `permission_denied`（`reason` 同上），不執行；只有管理員擁有的靈魂不受限，有一般使用者共同擁有的照一般身分檢查。
   - 代理人（含 Debugger 與只有管理員擁有的靈魂）的專案根路上有連結（解析前後不同，含 `..`、Windows 結尾的空白或句點、8.3 短檔名）時，專案檔案工具回 `permission_denied`、`reason: "linked_root"`；人類照舊。
 - 代理人的檔案動詞（各 scope）不跟隨連結：路上有 symlink 或 junction 時讀寫刪回錯誤「the path goes through a symbolic link or junction; links are not followed.」；list 把連結列成「名稱 (link, not followed)」，find、grep 不進入也不列出連結。
-- 檔案動詞的結構化錯誤（ADR-0363）：`edit` 的文字不是剛好一處、`write` 覆寫讀過之後被別人改過的檔、`undo` 時檔案又變過、不是 UTF-8 或二進位檔、搜尋的參數超出範圍或規則式不能用，都回 `validation_error`（`suggestion` 說怎麼做）；沒有可以復原的改動、搜尋的資料夾不存在回 `resource_not_found`。成功的 `edit`、`insert` 照舊回 `{"ok": true, "message", "preview"}`。
+- 檔案動詞的結構化錯誤（ADR-0363）：`edit` 的文字不是剛好一處、`write` 覆寫讀過之後被別人改過的檔、`undo` 時檔案又變過、不是 UTF-8 或二進位檔、搜尋的參數超出範圍或規則式不能用，都回 `validation_error`（`suggestion` 說怎麼做）；沒有可以復原的改動、搜尋的資料夾不存在回 `resource_not_found`。檔案超過 50 MB 時讀和改都回 `validation_error`、原檔不動；`list` 一次最多 5,000 項，有截斷時最後一行會說（2026-12-23 修訂）。成功的 `edit`、`insert` 照舊回 `{"ok": true, "message", "preview"}`。
 - 工具帶回的圖（ADR-0363 PR 3a，`services/tool_images.py`）：`read` 讀到 PNG／JPEG／WebP（看檔頭，≤ 4 MB）與 MCP 工具的 `image` 內容，由 `execute_to_queue(images=ToolImages(...))` 收下，文字結果只有一行；畫面事件與工具紀錄沒有圖。放進請求的形狀：Claude `tool_result` 裡的 `image`、Responses `function_call_output` 的 `input_image`、Gemini `functionResponse.parts[].inlineData`、Chat 在整組 `tool` 訊息後加一則 `user` 訊息。最多 14 張、12 MB，超過一次降到最新 8 張、6 MB 以下；帶圖的一輪被廠商拒絕（400／404／413／415／422，或 200 之後的同類錯誤）時，全部換成一句話再送一次；同一則回覆第二次被拒絕就不再給圖。只給 `model_rules.sees_tool_images` 的模型。
 - 一輪內清掉較早的工具結果（ADR-0368，`services/context_room.py`）：只改這一輪送給模型的那份，`tool_result` 事件、存檔、審查員的輸入都不變。估計下一次送出超過 context window 的 75% 就從最舊的開始換成一句話（`CLEARED_RESULT_NOTE`），接在後面的背景指令通知（ADR-0365）留著（`cleared_text`），一次清到 50% 以下；最近一步、本身短於 1,000 字的（不算通知）、`ask_user` 的回答不清。廠商回內容太長（`context_too_long`）或 Claude 回 `model_context_window_exceeded` 時，最近一步以外可清的全部清掉、圖換成一句話，只再送一次；這一輪已帶過的子資料夾專案規則重設。
 - 一輪內摘要整理（ADR-0369，`services/compactor.py`）：清完還超過 75%，或廠商說太長而沒得清，各家 `replace_history` 把系統提示之後、最近 3 步以前的內容換成一則 user 訊息：說明、模型寫的摘要（`historical_data source="in_turn_summary"`，已遮金鑰與中和標記）、這一輪那則原文、較早的人話原文（20 則、8,000 字的挑法同審查員；只收請求裡 `user` 角色的、插話與 `ask_user` 的回答，`system`／`developer`、歷史資料界線裡的家原文與舊家、`ask_user` 的問題不算）、最近寫過的檔、還在跑的背景指令、任務清單在系統提示裡、請求尾端的區塊原樣接回一次。摘要員是 `complete_once(purpose="compactor")`（組裝根 `compactor.set_completer` 注入），用路由後的模型與同一條連線，失敗或沒注入時請求不改；花費由 `complete_once` 以用途 `compactor` 入帳（不成功的也記）。除了上一次的摘要之外可換的不到 8,000 token 時不叫摘要員，也不算沒效；連續兩次沒效就不再整理；整理過仍降不下來時下一步不送，以 `context_compaction_stuck` 小提示加 `context_too_long` 結束；SNS 回合不整理。進度事件 `touka_progress` `kind: compaction`（`state`＝`running`／`done`／`failed`）。Claude 5.5 三型號與 Fable／Mythos 5.1、5.2（規則表 `binds_thinking`）換掉之後拿掉保留步驟的思考區塊；ADR-0368 清掉較早的結果、3a 換掉圖時，也拿掉被改的那一步之後的思考區塊（`ResultSlots.bound`，官方：改了較早的內容，之後的思考區塊都失效），其他型號與其他三家不動；最新那一步的思考也會拿掉，和官方「不在工具往來中拿掉」的建議不同，是記錄過的決定、還沒用真的廠商驗證（ADR-0369 決定 11）。
@@ -495,7 +496,7 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 - Claude 的非串流上限（21,333，Opus 4／4.1 為 8,192）只在主迴圈不串流送出時套用；串流與 `complete_once` 照請求值。
 - 非串流被停（ADR-0323 PR 4）：OpenAI 形狀的非串流請求（`/chat/completions`）在最後一包沒有 `choices` 時（例如模型送出內容前就被停），回最小的標準 `chat.completion`：`id`、`object`、`created`、`model`、`choices[0].message`（已收到的文字，可能是空的）、`finish_reason: "stop"`；最後一包帶 `usage` 時保留。以前回 `{}`。最後一包帶 `error` 時照舊；Anthropic 原生 `/v1/messages` 的非串流形狀不變。
 - 帶 `session_id` 的舊串流存檔（VS Code 擴充與 API）：模型失敗時節點標 `generationFailed: true`，結尾那句失敗說明照樣送給用戶端、但不存進文字（ADR-0323 PR 4）；群聊回合不標。
-- 給模型的工具結果（ADR-0323 PR 4）：單一結果超過 `MAX_TOOL_RESULT_CHARS`（4 萬字）時留頭尾、中間換一行說明；工具卡事件、hook 與 `/debug/execute` 拿完整版，存檔照舊（只存前 2,000 字）。記憶工具沒載入時，系統說明寫「Memory tools are unavailable this turn (原因)…」，只說記憶工具。誠實度檢查在這一輪沒有工具時不插矯正輪。
+- 給模型的工具結果（ADR-0323 PR 4）：單一結果超過 `MAX_TOOL_RESULT_CHARS`（4 萬字）時留頭尾、中間換一行說明；工具卡事件、hook 與 `/debug/execute` 拿完整版（讀檔的工具例外：主迴圈裡工具卡那份超過 20 萬字也只留頭尾；`/debug/execute` 照舊完整），存檔照舊（只存前 2,000 字）。記憶工具沒載入時，系統說明寫「Memory tools are unavailable this turn (原因)…」，只說記憶工具。誠實度檢查在這一輪沒有工具時不插矯正輪。
 - 公開 endpoint／schema 沒有改變，不重新生成 OpenAPI。
 
 ## 模型溝通層第 2c 段：三種模式、底線與審查員（ADR-0246）
@@ -572,6 +573,8 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 - 群聊：每位成員都有權之後，再檢查每位成員的主要模型；有一位沒設或名字模糊，整輪不派發，回串流內錯誤訊息（HTTP 200，和其他群聊錯誤相同）並點名該成員，伺服器記 warning（錯誤碼名稱與成員 ID）。
 - 心跳 `POST /v1/heartbeat/awaken`：沒有 `model_override` 而且靈魂沒有主要模型時回 409 `AGENT_BRAIN_NOT_SET`（1215），不啟動背景迴圈；探針請求照舊在這之前就回。ADR-0323 起這些檢查（加上模型名稱解析、每日配額或花費上限 429 `AUTONOMY_LIMIT_REACHED`）在寫初始提示之前，跑不了就不寫，見 HEARTBEAT_INTERFACE。背景迴圈每次脈衝前解析模型，拿不到（喚醒後主要模型被清掉、經 `/retrigger` 進來或名字模糊）就記 log、結束這次 run，不丟例外、不寫進對話。
 - 用量：Gemini 的輸出 token＝`candidatesTokenCount`＋`thoughtsTokenCount`，OpenAI 形狀回應的 `completion_tokens` 也是；OpenAI 相容的快取讀先取 `prompt_tokens_details.cached_tokens`，沒有才用 DeepSeek 頂層的 `prompt_cache_hit_tokens`，兩者不相加。成本上限照這個數字判斷。
+- 等子代理結果（2026-12-23）：`mission_tools` 的 `await_dispatch_result` 一次等 0～1,200 秒（`contracts.MAX_AWAIT_SECONDS`＝子代理時限的兩倍），預設 300；超出範圍回 `validation_error`。
+- 搜尋來源沒有回應（2026-12-23，ADR-0323 補記）：有設定的來源全部出錯，或指定的那一個出錯，回 `upstream_error`，寫明不代表沒有資料；指定的來源沒設定回 `validation_error`（`param=source`）；有來源查了是空的照舊回成功，另列出沒有回應的來源。
 - 研究工具：`source="google"` 沒有模型時回結構化 `validation_error`（`param=model`，禁令 59），工具 schema 與 handler 簽章不變。
 - OpenAPI：只有 `AnthropicThinking` 的兩個元件（`src__adapters__schemas__AnthropicThinking__1`／`__2`）合成一個 `AnthropicThinking`，`$ref` 跟著改；端點不變。重生腳本 `scripts/update_openapi.py` 先開沙盒再載入產品程式，合併函式在 `scripts/openapi_merge.py`。
 - Proxy 內走不到的排程引擎已刪（`start_engine` 那條路徑）；Proxy 照舊不做主動排程。沒有掛載的排程 CRUD（`routers/scheduler.py`、`SchedulerService`）與 `ENABLE_SCHEDULER` 也已刪除（ADR-0254，見下一節）。

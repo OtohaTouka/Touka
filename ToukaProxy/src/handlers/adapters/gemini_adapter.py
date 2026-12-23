@@ -343,8 +343,10 @@ class GeminiAdapter:
                 tool_calls.append(ToolCall(
                     id=f"gcall_{state.call_tag}_{state.call_seq}",
                     name=p["functionCall"]["name"],
-                    args=p["functionCall"].get("args", {}),
+                    args=p["functionCall"].get("args"),
                 ))
+                if tool_calls[-1].unreadable:  # 官方只收物件，同 claude_adapter
+                    p["functionCall"]["args"] = {}
 
         return Turn(
             reasoning_text="\n".join(reasoning_parts),

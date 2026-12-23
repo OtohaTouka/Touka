@@ -9,13 +9,18 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
+import time
+import tracemalloc
 from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pytest
 from memory_server.services import personal_catalog as pc
+from memory_server.tools import core_file_ops as cfo
 from memory_server.tools import file_journal
+from memory_server.tools.file_text import line_window
 from memory_server.utils.zone_paths import Anchor, agent_root
 from src.models.identity import AgentIdentity
 from src.services import tool_errors
@@ -480,3 +485,225 @@ async def test_new_engine_actions_respect_system_folders(
     _error(result, tool_errors.PERMISSION_DENIED)
     assert target.read_bytes() == b"{}"
     assert {"insert", "undo"} <= pc._WRITE_ACTIONS
+
+
+# --- 太大的檔案（2026-12-23） ------------------------------------------------
+
+TOO_LARGE = {
+    "read": {},
+    "edit": {"old_str": "one", "new_str": "1"},
+    "insert": {"line": 1, "text": "x"},
+    "overwrite": {"content": "x", "mode": "overwrite"},
+    "append": {"content": "x", "mode": "append"},
+}
+
+
+@pytest.mark.parametrize("action", TOO_LARGE)
+async def test_files_over_the_size_limit_are_refused_and_left_alone(
+    files: Files, monkeypatch: pytest.MonkeyPatch, action: str
+) -> None:
+    monkeypatch.setattr(cfo, "MAX_READ_BYTES", 8)
+    verb = "write" if "mode" in TOO_LARGE[action] else action
+    files.put("a.txt", b"one 45\n8")  # 剛好等於上限
+    result = await files(verb, "a.txt", **TOO_LARGE[action])
+    assert not tool_errors.is_tool_error(result), result
+    over = b"one 45\n89"
+    files.put("b.txt", over)
+    result = await files(verb, "b.txt", **TOO_LARGE[action])
+    assert "too large" in _error(result)
+    assert "command" in json.loads(result)["suggestion"]
+    assert files.raw("b.txt") == over
+
+
+async def test_undo_of_a_file_that_grew_too_large_is_refused(
+    files: Files, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files.put("a.txt", b"one\n")
+    _ok(await files("edit", "a.txt", old_str="one", new_str="two"))
+    monkeypatch.setattr(cfo, "MAX_READ_BYTES", 3)
+    assert "too large" in _error(await files("undo", "a.txt"))
+    assert files.raw("a.txt") == b"two\n"
+    monkeypatch.setattr(cfo, "MAX_READ_BYTES", 4)
+    assert "Reverted" in await files("undo", "a.txt")
+    assert files.raw("a.txt") == b"one\n"
+
+
+async def test_a_huge_file_is_not_read_to_the_end(
+    files: Files, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """看它要了幾個位元組，不是讀完整個檔才發現太大."""
+    monkeypatch.setattr(cfo, "MAX_READ_BYTES", 8)
+    asked: list[int] = []
+    read = cfo._read_bytes
+
+    def spy(target: Any, proxy: Any, size: int = -1) -> bytes:
+        asked.append(size)
+        return read(target, proxy, size)
+
+    monkeypatch.setattr(cfo, "_read_bytes", spy)
+    files.put("a.txt", b"x" * 1000)
+    for action, args in TOO_LARGE.items():
+        _error(await files("write" if "mode" in args else action, "a.txt", **args))
+    assert asked == [9] * len(TOO_LARGE)
+
+
+async def test_reading_does_not_block_other_requests(
+    files: Files, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files.put("a.txt", b"one\n")
+    threads: list[int] = []
+    read = cfo._read_bytes
+
+    def slow(*args: Any) -> bytes:
+        threads.append(threading.get_ident())
+        time.sleep(0.2)
+        return read(*args)
+
+    monkeypatch.setattr(cfo, "_read_bytes", slow)
+    async with asyncio.timeout(5):
+        reading = asyncio.create_task(files("read", "a.txt"))
+        ticks = 0
+        while not reading.done():
+            await asyncio.sleep(0.01)
+            ticks += 1
+    assert "one" in reading.result()
+    assert ticks > 5
+    assert threads and threading.get_ident() not in threads
+
+
+async def test_a_change_made_while_reading_is_not_overwritten(
+    files: Files, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """讀到一半時別的程式改了檔：讀到的是舊版，下一次覆寫要先重讀."""
+    files.put("a.txt", b"one\n")
+    read = cfo._read_bytes
+    reached, go_on = asyncio.Event(), threading.Event()
+    loop = asyncio.get_running_loop()
+
+    def held(*args: Any) -> bytes:
+        raw = read(*args)
+        if threading.get_ident() != main:
+            loop.call_soon_threadsafe(reached.set)
+            assert go_on.wait(5)
+        return raw
+
+    main = threading.get_ident()
+    monkeypatch.setattr(cfo, "_read_bytes", held)
+    async with asyncio.timeout(5):
+        reading = asyncio.create_task(files("read", "a.txt"))
+        await reached.wait()
+        files.put("a.txt", b"two\n")
+        go_on.set()
+        assert "one" in await reading
+    assert "changed since" in _error(await files("write", "a.txt", content="x", mode="overwrite"))
+    assert files.raw("a.txt") == b"two\n"
+
+
+async def test_a_read_that_meets_a_save_is_read_again(
+    files: Files, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """專案檔就地寫：同一則回覆裡讀和改同一個檔，讀到半份的要重讀，不能當成完整的內容."""
+    files.put("a.txt", b"one\n")
+    read = cfo._read_bytes
+    main, reads = threading.get_ident(), []
+    reached, go_on = asyncio.Event(), threading.Event()
+    loop = asyncio.get_running_loop()
+
+    def half(*args: Any) -> bytes:
+        if threading.get_ident() == main:
+            return read(*args)
+        reads.append(1)
+        if len(reads) > 1:
+            return read(*args)
+        loop.call_soon_threadsafe(reached.set)
+        assert go_on.wait(5)
+        return b""  # 清空之後、寫完之前
+
+    monkeypatch.setattr(cfo, "_read_bytes", half)
+    async with asyncio.timeout(5):
+        reading = asyncio.create_task(files("read", "a.txt"))
+        await reached.wait()
+        _ok(await files("edit", "a.txt", old_str="one", new_str="two"))
+        go_on.set()
+        assert "two" in await reading
+    assert len(reads) == 2
+    result = await files("write", "a.txt", content="x", mode="overwrite")
+    assert result.startswith("Success")  # 看過的是最新版，不用再讀一次
+
+
+async def test_a_read_waits_for_a_save_in_progress(
+    files: Files, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """寫到一半才開始讀：等寫完再讀，不會連讀幾次半份就放棄."""
+    files.put("a.txt", b"one\n")
+    order: list[str] = []
+    read = cfo._read_bytes
+    monkeypatch.setattr(cfo, "_read_bytes", lambda *a: order.append("read") or read(*a))
+    with cfo._SAVING:
+        reading = asyncio.create_task(files("read", "a.txt"))
+        for _ in range(20):
+            await asyncio.sleep(0.01)
+        assert not reading.done() and not order
+        order.append("saved")
+    async with asyncio.timeout(5):
+        assert "one" in await reading
+    assert order == ["saved", "read"]
+
+
+async def test_only_a_few_files_are_read_at_the_same_time(
+    files: Files, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """一則回覆可以一次讀很多檔；同時放在記憶體裡的要有上限，其他的排隊."""
+    read = cfo._read_bytes
+    lock, now, most = threading.Lock(), [0], [0]
+
+    def counted(*args: Any) -> bytes:
+        with lock:
+            now[0] += 1
+            most[0] = max(most[0], now[0])
+        time.sleep(0.05)
+        with lock:
+            now[0] -= 1
+        return read(*args)
+
+    monkeypatch.setattr(cfo, "_read_bytes", counted)
+    names = [f"{number}.txt" for number in range(8)]
+    for name in names:
+        files.put(name, name.encode())
+    async with asyncio.timeout(10):
+        results = await asyncio.gather(*(files("read", name) for name in names))
+    assert all(name in result.splitlines()[1] for name, result in zip(names, results, strict=True))
+    assert most[0] == cfo.MAX_PARALLEL_READS
+
+
+LINE_TEXTS = [
+    "", "a", "a\n", "\n", "\n\n", "a\nb", "a\nb\n", "a\n\nb\n\n",
+    "a\vb\fc\x1cd\x1de\x1ef\x85g\u2028h\u2029i", "\u2029", "a\x1f\tb \xa0c\n",
+]
+
+
+@pytest.mark.parametrize("text", LINE_TEXTS)
+def test_the_line_window_matches_splitlines(text: str) -> None:
+    lines = text.splitlines(keepends=True)
+    for start in range(len(lines) + 2):
+        for stop in [None, *range(len(lines) + 3)]:
+            assert line_window(text, start, stop) == ("".join(lines[start:stop]), len(lines))
+
+
+def test_every_line_break_splitlines_knows_is_counted() -> None:
+    """CR 在顯示之前已經換成 LF；其他的一個都不能少，行號才對得上."""
+    breaks = [c for c in map(chr, range(0x110000)) if len(f"a{c}b".splitlines()) > 1 and c != "\r"]
+    assert [c for c in breaks if line_window(f"a{c}b", 0, None)[1] != 2] == []
+    assert len(breaks) >= 9
+
+
+def test_counting_lines_does_not_multiply_the_memory() -> None:
+    """很多短行的檔切成清單要十幾倍的記憶體."""
+    text = "ab\n" * 300_000
+    tracemalloc.start()
+    try:
+        assert line_window(text, 0, None) == (text, 300_000)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 3 * len(text)

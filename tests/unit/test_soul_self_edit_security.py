@@ -284,3 +284,24 @@ async def test_reading_a_backup_is_still_allowed(home: Path) -> None:
     reply = await update_my_soul(identity=SOUL, action="read", filename="soul.md.bak")
 
     assert "舊版" in reply, home
+
+
+@pytest.mark.parametrize(
+    ("before", "line", "after"),
+    [
+        ("一\n二", 2, "一\n二\n新\n"),  # 最後一行沒有換行：不黏在一起
+        ("一\n二", 99, "一\n二\n新\n"),
+        ("一\n二\n", 2, "一\n二\n新\n"),
+        ("一\n二", 1, "一\n新\n二"),
+        ("", 0, "新\n"),
+    ],
+)
+async def test_an_inserted_line_never_joins_the_last_one(
+    home: Path, before: str, line: int, after: str
+) -> None:
+    (home / "notes.md").write_bytes(before.encode())
+    result = await edit_soul(
+        "insert", identity=SOUL, filename="notes.md", insert_line=line, new_str="新"
+    )
+    assert result.startswith("Success"), result
+    assert (home / "notes.md").read_text(encoding="utf-8") == after

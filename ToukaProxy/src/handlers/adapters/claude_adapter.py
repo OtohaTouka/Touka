@@ -308,6 +308,8 @@ class ClaudeAdapter:
                 text_parts.append(block.text)
             elif block.type == "tool_use":
                 tool_calls.append(ToolCall(id=block.id, name=block.name, args=block.input))
+                if not isinstance(block.input, dict):
+                    block.input = {}  # 官方只收物件，原樣放回歷史的話整個請求會被退回
         return Turn(
             reasoning_text="\n".join(reasoning_parts),
             reasoning_parts=reasoning_parts,

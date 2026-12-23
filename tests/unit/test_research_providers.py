@@ -11,9 +11,12 @@
 
 from __future__ import annotations
 
+import json
 import sys
 
+import httpx
 import pytest
+from src.services import tool_errors
 from src.tools.builtin.research import research
 
 _RESEARCH_MOD = sys.modules["src.tools.builtin.research"]
@@ -177,10 +180,11 @@ async def test_unknown_source_returns_error(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_explicit_searxng_unavailable(monkeypatch):
-    """顯式 searxng 但未設 URL → 回「不可用」提示（不打網路）。"""
+    """顯式 searxng 但未設 URL → 說明沒有設定、沒有查（不打網路）。"""
     monkeypatch.setattr("src.config.SEARXNG_BASE_URL", "")
-    out = await research("查詢", source="searxng")
-    assert "不可用" in out
+    body = json.loads(await research("查詢", source="searxng"))
+    assert body["error_class"] == tool_errors.VALIDATION_ERROR
+    assert "SearXNG" in body["message"] and "not set up" in body["message"]
 
 
 @pytest.mark.asyncio
@@ -205,3 +209,79 @@ async def test_auto_short_circuits_at_tavily(monkeypatch):
 
     assert "Tavily" in out
     assert "TV1" in out
+
+
+# ── 沒有回應和沒有資料要分開（2026-12-23） ──────────────────────────────────
+
+_NOTHING = {"tavily": {"results": []}, "searxng": {"results": []}, "ddg": {}}
+_BROKEN = 503
+_TIMEOUT = "timeout"
+
+
+def _sources(monkeypatch, *, tavily=None, searxng=None, ddg=None) -> None:
+    """每個來源：None＝沒設定（ddg 一定有設定）、``_BROKEN``＝壞掉、
+    ``_TIMEOUT``＝連不上、"empty"＝查了沒有。"""
+
+    class _Tavily:
+        def __init__(self, api_key: str | None = None) -> None:
+            pass
+
+        def search(self, **_kwargs: object) -> dict:
+            if tavily == _BROKEN:
+                raise ConnectionError
+            return _NOTHING["tavily"]
+
+    async def _get(self, url: str, **_kwargs: object) -> _Resp:
+        name = "ddg" if "duckduckgo" in url else "searxng"
+        state = {"ddg": ddg, "searxng": searxng}[name]
+        if state == _TIMEOUT:
+            raise httpx.ConnectTimeout("")
+        return _Resp(_NOTHING[name], _BROKEN if state == _BROKEN else 200)
+
+    monkeypatch.setattr(_RESEARCH_MOD, "TavilyClient", _Tavily)
+    monkeypatch.setattr("src.config.TAVILY_API_KEY", "fake-key" if tavily else "")
+    monkeypatch.setattr("src.config.SEARXNG_BASE_URL", "http://sx:8080" if searxng else "")
+    monkeypatch.setattr("httpx.AsyncClient.get", _get)
+
+
+async def test_no_source_answered_is_not_reported_as_no_data(monkeypatch):
+    _sources(monkeypatch, tavily=_BROKEN, ddg=_BROKEN)
+    body = json.loads(await research("查詢"))
+    assert body["error_class"] == tool_errors.UPSTREAM_ERROR
+    assert "Tavily" in body["message"] and "DuckDuckGo" in body["message"]
+    assert "SearXNG" not in body["message"]  # 沒設定的不算
+    assert "does not mean" in body["message"]
+
+
+async def test_the_only_source_asked_for_did_not_answer(monkeypatch):
+    _sources(monkeypatch, searxng=_BROKEN, ddg="empty")
+    body = json.loads(await research("查詢", source="searxng"))
+    assert body["error_class"] == tool_errors.UPSTREAM_ERROR
+    assert "SearXNG" in body["message"]
+
+
+@pytest.mark.parametrize(("source", "label"), [("auto", "DuckDuckGo"), ("ddg", "DuckDuckGo"),
+                                               ("searxng", "SearXNG")])
+async def test_a_source_that_cannot_be_reached_did_not_answer(monkeypatch, source, label):
+    """連不上、逾時和回錯誤碼一樣算沒有回應，不能說成沒設定或沒有資料。"""
+    _sources(monkeypatch, searxng=_TIMEOUT if source == "searxng" else None, ddg=_TIMEOUT)
+    body = json.loads(await research("查詢", source=source))
+    assert body["error_class"] == tool_errors.UPSTREAM_ERROR
+    assert label in body["message"] and "not set up" not in body["message"]
+
+
+async def test_an_empty_answer_names_the_sources_that_did_not_answer(monkeypatch):
+    _sources(monkeypatch, tavily=_BROKEN, searxng="empty", ddg="empty")
+    out = await research("查詢")
+    assert not tool_errors.is_tool_error(out)
+    assert out.startswith("No results found")
+    assert "沒有回應的來源：Tavily" in out
+    listed = out.split("沒有回應的來源：")[1].splitlines()[0]
+    assert "SearXNG" not in listed and "DuckDuckGo" not in listed
+
+
+async def test_sources_that_are_not_set_up_are_not_blamed(monkeypatch):
+    _sources(monkeypatch, ddg="empty")
+    out = await research("查詢")
+    assert out.startswith("No results found")
+    assert "沒有回應" not in out

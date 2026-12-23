@@ -100,7 +100,10 @@ def validate_outbound_url(url: str) -> None:
     """
     if not url or not url.strip():
         raise UnsafeUrlError("URL 為空")
-    parts = urlsplit(url.strip())
+    try:
+        parts = urlsplit(url.strip())
+    except ValueError:  # 例如 IPv6 括號不成對；原因裡可能有整個網址，不帶出去
+        raise UnsafeUrlError("網址格式不正確") from None
     if parts.scheme.lower() not in _ALLOWED_SCHEMES:
         raise UnsafeUrlError(
             f"不支援的協定：{parts.scheme!r}（僅允許 http/https）"

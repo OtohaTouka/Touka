@@ -1,9 +1,11 @@
 """ADR-0069 Phase D — 創建 agent 工具單元測試（門檻 + 委派）。"""
 from __future__ import annotations
 
+import json
 from unittest.mock import AsyncMock, patch
 
 from src.models.identity import AgentIdentity
+from src.services import tool_errors
 from src.services.creation.models import (
     CommitResult,
     CreationResult,
@@ -22,16 +24,26 @@ def _committed(cid: str) -> CreationResult:
     )
 
 
+def _assert_denied(out: str) -> None:
+    body = json.loads(out)
+    assert body["error_class"] == tool_errors.PERMISSION_DENIED
+    assert body["reason"] == "owner_or_admin_only"
+
+
 async def test_create_skill_tool_gates_non_owner():
     with patch.object(creation_tools.creation_api, "create_skill", new=AsyncMock()) as m:
         out = await creation_tools.create_skill(identity=_MEMBER, id="x", description="d")
-    assert out.startswith("❌ 權限不足")
+    _assert_denied(out)
     m.assert_not_awaited()
 
 
 async def test_create_skill_tool_no_identity():
-    out = await creation_tools.create_skill(identity=None, id="x", description="d")
-    assert out.startswith("❌ 權限不足")
+    _assert_denied(await creation_tools.create_skill(identity=None, id="x", description="d"))
+
+
+async def test_every_creation_tool_says_it_is_a_permission_problem():
+    for tool in (creation_tools.create_mcp, creation_tools.scaffold_mcp):
+        _assert_denied(await tool(identity=_MEMBER, name="x", command="python"))
 
 
 async def test_create_skill_tool_delegates_for_owner():

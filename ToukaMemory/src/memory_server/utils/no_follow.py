@@ -441,7 +441,7 @@ def replace_text_no_follow(
     ``write_text_no_follow``。
     """
     p = Path(path)
-    tmp_name = f".{p.name}.{secrets.token_hex(6)}.tmp"
+    tmp_name = f".{secrets.token_hex(12)}.tmp"  # 不帶原檔名：加長之後會超過檔名的上限
     if _POSIX_DIR_FD:
         tmp = p.parent / tmp_name
         parent = _open_parent(p, make_parents=True)
@@ -1092,6 +1092,8 @@ def walk_pruned(
 
 # 列檔案時預設不顯示的名稱（任何深度）
 LIST_HIDDEN = frozenset({".git", "node_modules", "__pycache__", ".pytest_cache", ".ruff_cache"})
+MAX_LIST_ENTRIES = 5000  # 一次最多列幾項（ADR-0363 2026-12-23 修訂）
+LIST_CUT_NOTE = "... (stopped after {limit} entries; list a subfolder to see the rest)"
 
 
 def render_tree(
@@ -1135,6 +1137,22 @@ def render_tree(
     return build((), 1, "")
 
 
+def list_tree(
+    walk: Iterator[WalkEntry], report: WalkReport, hidden: frozenset[str], max_depth: int
+) -> list[str]:
+    """走訪並排成樹狀文字，最多 ``MAX_LIST_ENTRIES`` 項；還有的話停下來，停的那一層標 ``...``."""
+    entries: list[WalkEntry] = []
+    cut = False
+    with contextlib.closing(walk):
+        for entry in walk if max_depth >= 1 else ():
+            if cut := len(entries) == MAX_LIST_ENTRIES:
+                entries.append(WalkEntry((*entry.parts[:-1], "..."), "other", entry.info))
+                break
+            entries.append(entry)
+    lines = render_tree(entries, report, hidden, max_depth)
+    return [*lines, LIST_CUT_NOTE.format(limit=MAX_LIST_ENTRIES)] if cut else lines
+
+
 def tree_lines(root: Path, max_depth: int, hidden: frozenset[str]) -> list[str]:
     """``root`` 底下的樹狀文字（專案的列檔案，ADR-0332）：同 ``walk_pruned``，連結只列名稱.
 
@@ -1145,8 +1163,7 @@ def tree_lines(root: Path, max_depth: int, hidden: frozenset[str]) -> list[str]:
         root, current_roots(), report, skip_dir=lambda parts: parts[-1] in hidden,
         show_links=True, list_depth=max_depth,
     )
-    entries = list(walk) if max_depth >= 1 else []
-    return render_tree(entries, report, hidden, max_depth)
+    return list_tree(walk, report, hidden, max_depth)
 
 
 def walk_open_pruned(

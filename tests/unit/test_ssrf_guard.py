@@ -129,3 +129,16 @@ async def test_fetch_openai_compatible_rejects_unsafe_base_url():
             "http://169.254.169.254", "key", "custom", lambda _x: False
         )
 
+
+# --- 壞掉的 IPv6 網址：說網址不對，不是整個當掉 ---
+
+BROKEN_IPV6 = ["http://[::1", "http://::1]/v1", "http://[not-an-address]/v1"]
+
+
+@pytest.mark.parametrize("url", BROKEN_IPV6)
+def test_a_malformed_ipv6_url_is_refused_without_repeating_it(url):
+    with pytest.raises(UnsafeUrlError) as caught:
+        validate_outbound_url(url)
+    assert str(caught.value) == "網址格式不正確"
+    assert caught.value.__cause__ is None and caught.value.__suppress_context__
+    assert is_safe_outbound_url(url) is False

@@ -8,6 +8,7 @@
 - 2026-10-16 由 [ADR-0271](0271-claude-5-5-thinking-by-purpose.md) 修訂（r55）：O20 的評分卡情境上限送 Claude 時，碰到 5.x（default_on 思考）照實際值補到 8,192（`_scenario_request` 不標 fields_set 的做法不變，其他家照舊不帶上限）
 - 2026-12-10 修訂（文末「修訂：寫到輸出上限」一節）：沒給上限時 Claude 照官方的模型上限，子代理也照它（修訂 [ADR-0247](0247-model-layer-stage-3a.md) 的規則表預設值）；寫到上限被切斷的工具呼叫不執行；子代理沒做完不回 DONE
 - 2026-12-22 由 [ADR-0368](0368-in-turn-tool-result-clearing.md) 修訂：讀到 context window 上限（`model_context_window_exceeded`）不再當成寫到輸出上限，不會叫模型分段重寫，改走清掉較早的工具結果再送一次
+- 2026-12-23 修訂（文末「修訂：工具呼叫出錯時這一輪照樣走完」一節）：一輪等的是每個工具的 task 本身，不是它送的結束記號；參數讀不懂的呼叫不執行、回 `validation_error`；執行器自己出錯時也回一筆失敗結果。同一批修正見 [ADR-0363](0363-soul-basic-tools.md)、[ADR-0323](0323-group-heartbeat-home-tool-results.md)
 - 日期：2026-10-15
 - 決策者：維護者
 - 影響範圍：
@@ -262,3 +263,14 @@ ADR-0238 決策 5 寫「改為直接執行 Ruff、lint_ssot、原生工具契約
   - 剛好寫完才碰到上限的完整呼叫、Gemini 一次整個送出的呼叫，停在上限時也會被擋（多一輪重寫，沒有副作用）。
   - 主代理最後一輪只有思考、停在上限、沒有文字時照舊：這一輪像正常完成（終端 `finish_reason` 是 `length`，畫面不看它、不標失敗或截斷）；整輪沒有文字也沒有工具步驟時後端不存（`no_text`），由畫面存它那份（有思考、回覆空白）一次；下一則送模型前空白回覆會被拿掉。
 - 測試：新 `tests/unit/test_truncated_output.py`；改 `test_internal_callers_max_tokens.py`（子代理改照規則表、非 Claude 照舊不帶）、`test_subagent_turn_cleanup.py`（沒有文字改 FAILED）、`test_model_rules.py`（預設值、禁令 39 匯入圖名單加 `subagent_tools`）、`tests/proxy/upstream/test_upstream_claude.py`（預設值）。
+
+## 修訂：工具呼叫出錯時這一輪照樣走完（2026-12-23，完整審查）
+
+- 起因：主迴圈等每個工具送出一個「結束」記號，不看那個工具的 task 還在不在。執行器在送記號之前就出錯時（模型給的參數不是物件、指令不是文字、政策或審查員或 hook 自己出錯），這一輪會一直等下去，要人按停止。四家廠商都會碰到，不只 OpenAI 相容的模型。
+- **等的那一方改了**：結束記號改成 task 自己的完成回呼（`react_core._next_event`）。一個 task 剛好一個，成功、丟例外、被取消都有，而且排在它送出的事件後面；執行器自己送的 `None` 不算。
+- **執行器自己出錯**（`react_core._run_call`）：記 log，模型收到 `internal_error`、`reason="call_failed"`，畫面收到一筆失敗的工具結果。文字是固定的，不帶例外內容；寫明工具可能跑過也可能沒跑，重試前先看狀態。同一輪別的工具的結果照樣留著；取消照舊往外傳。例外之後不會再去跑工具。
+- **參數讀不懂**：四家共用 `adapters/base.tool_args`。空的、`null` 當成沒有參數；JSON 物件照用；其他的（清單、數字、多包一層的字串、壞掉的 JSON）標成讀不懂，不執行、不跳卡、不找審查員，回 `validation_error`、`reason="arguments_unreadable"`，算試過。以前壞掉的 JSON 會悄悄換成空參數照跑。
+- 不是物件的參數放回歷史時，四家都換成空物件（OpenAI 相容與 Responses 共用 `adapters/base.history_args`，`null` 和空白也換）：有些伺服器會因為歷史裡的參數格式不對退回整個請求（推論，沒有對真的伺服器實測）。其他欄位照原樣。
+- **指令要是一段文字**：終端類工具的 `command` 不是字串時，在政策、審查員、hook 之前就回 `validation_error`（`param="command"`）。
+- 被切斷的工具呼叫照舊（不執行、不算試過），和讀不懂的共用同一條路。
+- 測試：新 `tests/unit/test_tool_call_faults_security.py`。
