@@ -668,6 +668,71 @@ async def test_generator_is_closed_before_the_save(
     assert order == ["closed", "saved"]
 
 
+@pytest.mark.parametrize("cleanup", ["hangs", "raises"])
+async def test_a_stopped_turn_ends_even_if_its_generator_does_not_close(
+    chat: StreamBufferService, monkeypatch: pytest.MonkeyPatch, cleanup: str
+) -> None:
+    monkeypatch.setattr(dispatcher_mod, "CLOSE_GENERATOR_SECONDS", 0.05)
+    closing = asyncio.Event()
+
+    async def gen() -> AsyncIterator[str]:
+        try:
+            await chat.cancel(SID, stream_id=chat.get_state(SID)["stream_id"])
+            yield text("stopped from inside")  # 停止取消不到正在跑的自己：停在這裡等人關
+        finally:
+            closing.set()
+            if cleanup == "raises":
+                raise OSError("cleanup")
+            await asyncio.Event().wait()
+
+    use(monkeypatch, gen)
+    async with asyncio.timeout(3):
+        await dispatch(await request())
+        producer = chat._streams[SID].task
+        await closing.wait()
+        await asyncio.wait([producer])
+    assert producer.exception() is None
+    assert chat.get_state(SID)["status"] == "cancelled"
+    assert await rows() == []
+
+
+@pytest.mark.parametrize("again", ["new_turn", "shutdown"])
+async def test_a_second_cancel_while_the_generator_closes_still_settles_the_turn(
+    chat: StreamBufferService, monkeypatch: pytest.MonkeyPatch, again: str
+) -> None:
+    writing, closing = asyncio.Event(), asyncio.Event()
+
+    async def gen() -> AsyncIterator[str]:
+        try:
+            yield text("partial")
+        finally:
+            closing.set()
+            await asyncio.Event().wait()
+
+    async def progress(*_args: Any) -> None:  # 取消落在寫存檔點時，生成才還開著
+        writing.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(turn_checkpoints.TurnCheckpoint, "progress", progress)
+    use(monkeypatch, gen)
+    async with asyncio.timeout(5):
+        await dispatch(await request())
+        await writing.wait()
+        old = chat._streams[SID]
+        out_of_time(chat)
+        chat._sweep()
+        await closing.wait()
+        if again == "new_turn":
+            await chat.create(SID, identity=OWNER, admission=await admission("assistant-2"))
+        else:
+            await shut_down()
+        await asyncio.wait([old.task])
+        await eventually_no_rows()
+    node = (await tree())["messages"]["assistant"]
+    assert node["content"] == "partial" and node["endedBy"] == "turn_time_limit"
+    assert old.terminal is not None
+
+
 async def test_settling_always_sends_a_terminal(
     chat: StreamBufferService, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -7807,6 +7807,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/local-bridge/run-report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report Runs
+         * @description 小幫手回報租約與程式（ADR-0353 PR 7a）。指令先遮再收，只放記憶體；較舊的照樣回成功、不存。
+         */
+        post: operations["report_runs_v1_local_bridge_run_report_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/local-bridge/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Runs
+         * @description 配對的人本人看正在跑的與最近跑完的程式（ADR-0353 PR 7a）。以小幫手主視窗為準。
+         */
+        get: operations["list_runs_v1_local_bridge_runs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/local-bridge/runs/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop Run
+         * @description 配對的人本人停掉一個程式。只能停，所以不要求本人驗證；沒確認的在背景重送。
+         */
+        post: operations["stop_run_v1_local_bridge_runs_stop_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/local-bridge/jobs/{job_id}/confirm": {
         parameters: {
             query?: never;
@@ -8054,6 +8114,66 @@ export interface paths {
          * @description 小幫手回報開放名單（ADR-0330）。只放記憶體，內容不寫日誌；較舊的照樣回成功、不存。
          */
         post: operations["report_folders_local_bridge_folder_report_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/local-bridge/run-report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report Runs
+         * @description 小幫手回報租約與程式（ADR-0353 PR 7a）。指令先遮再收，只放記憶體；較舊的照樣回成功、不存。
+         */
+        post: operations["report_runs_local_bridge_run_report_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/local-bridge/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Runs
+         * @description 配對的人本人看正在跑的與最近跑完的程式（ADR-0353 PR 7a）。以小幫手主視窗為準。
+         */
+        get: operations["list_runs_local_bridge_runs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/local-bridge/runs/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop Run
+         * @description 配對的人本人停掉一個程式。只能停，所以不要求本人驗證；沒確認的在背景重送。
+         */
+        post: operations["stop_run_local_bridge_runs_stop_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -11899,6 +12019,16 @@ export interface components {
             helper_version?: string | null;
             /** Version Problem */
             version_problem?: ("helper_older" | "touka_older") | null;
+            /**
+             * Runs Programs
+             * @default false
+             */
+            runs_programs: boolean;
+            /**
+             * Reports Runs
+             * @default false
+             */
+            reports_runs: boolean;
         };
         /**
          * LocalJob
@@ -11973,6 +12103,16 @@ export interface components {
             status: "ending" | "changed";
         };
         /**
+         * LocalLeaseEnded
+         * @description 小幫手這次啟動之後，上一個結束的租約。
+         */
+        LocalLeaseEnded: {
+            /** Id */
+            id: string;
+            /** Reason */
+            reason: string;
+        };
+        /**
          * LocalLeaseReport
          * @description 小幫手回報的租約：編號與剩下秒數。只送秒數，Touka 用自己的時鐘算（ADR-0320）。
          */
@@ -11983,19 +12123,45 @@ export interface components {
             remaining_seconds: number;
         };
         /**
+         * LocalLeaseSeen
+         * @description 回報裡的租約：開著（含暫停中）的才有編號與剩下的秒數。
+         */
+        LocalLeaseSeen: {
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "active" | "paused" | "none" | "unreadable" | "unsaved";
+            /** Id */
+            id: string | null;
+            /** Remaining Seconds */
+            remaining_seconds: number | null;
+            /** Paused */
+            paused: string[];
+            last_end: components["schemas"]["LocalLeaseEnded"] | null;
+        };
+        /**
          * LocalLeaseStatus
          * @description 設定頁看的租約狀態，只給配對的人。只供參考：真正決定能不能跑的是小幫手。
+         *
+         *     ``ending``：要求結束了，小幫手還沒說結束；``ended``：它說結束了。``unsaved``：結束了，但紀錄還沒寫進
+         *     去，小幫手重開可能又出現。``unknown``：小幫手離線、版本太舊不會回報，或太久沒回報。
          */
         LocalLeaseStatus: {
             /**
              * State
              * @enum {string}
              */
-            state: "none" | "active";
+            state: "none" | "active" | "paused" | "ending" | "ended" | "unreadable" | "unsaved" | "unknown";
             /** Lease Id */
             lease_id?: string | null;
             /** Remaining Seconds */
             remaining_seconds?: number | null;
+            /** Paused */
+            paused?: string[];
+            last_end?: components["schemas"]["LocalLeaseEnded"] | null;
+            /** Blocked */
+            blocked?: string[];
         };
         /**
          * LocalOpenRequest
@@ -12140,6 +12306,191 @@ export interface components {
             decided_by: "auto_review" | "yolo" | "helper_prompt";
             /** Signature */
             signature: string;
+        };
+        /**
+         * LocalRunEnded
+         * @description 跑完的程式。``why`` 是小幫手說的為什麼停下來。
+         */
+        LocalRunEnded: {
+            /** Job */
+            job: string;
+            /** Run */
+            run: string;
+            /** Soul */
+            soul: string;
+            /** Conversation */
+            conversation: string;
+            /**
+             * Decided By
+             * @enum {string}
+             */
+            decided_by: "helper_window" | "auto_review" | "yolo";
+            /** Folder */
+            folder: string;
+            /** Subfolder */
+            subfolder: string;
+            /** Command */
+            command: string;
+            /** Seconds */
+            seconds: number;
+            /** Code */
+            code: number | null;
+            /** Why */
+            why: string;
+            /** Ended Seconds Ago */
+            ended_seconds_ago: number;
+        };
+        /**
+         * LocalRunEndedView
+         * @description 設定頁看的、跑完的一個。
+         */
+        LocalRunEndedView: {
+            /** Job */
+            job: string;
+            /** Run */
+            run: string;
+            /** Soul */
+            soul: string;
+            /** Conversation */
+            conversation: string;
+            /**
+             * Decided By
+             * @enum {string}
+             */
+            decided_by: "helper_window" | "auto_review" | "yolo";
+            /** Folder */
+            folder: string;
+            /** Subfolder */
+            subfolder: string;
+            /** Command */
+            command: string;
+            /** Seconds */
+            seconds: number;
+            /** Code */
+            code: number | null;
+            /** Why */
+            why: string;
+            /** Ended Seconds Ago */
+            ended_seconds_ago: number;
+            /** Session Id */
+            session_id?: string | null;
+        };
+        /**
+         * LocalRunList
+         * @description 設定頁看的程式。只有 ``ok`` 時才有清單；``waiting`` 是小幫手的視窗正在等人按的工作編號。
+         */
+        LocalRunList: {
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "offline" | "waiting" | "stale" | "ok";
+            /** Waiting */
+            waiting?: string | null;
+            /** Running */
+            running?: components["schemas"]["LocalRunView"][] | null;
+            /** Recent */
+            recent?: components["schemas"]["LocalRunEndedView"][] | null;
+        };
+        /**
+         * LocalRunReport
+         * @description 小幫手回報的租約與程式（ADR-0353 PR 7a）。沒有蓋章，只拿來顯示：能不能跑只看 poll 的租約。
+         */
+        LocalRunReport: {
+            /** Protocol */
+            protocol: number;
+            /** Instance */
+            instance: string;
+            /** Revision */
+            revision: number;
+            lease: components["schemas"]["LocalLeaseSeen"];
+            /** Blocked */
+            blocked: string[];
+            /** Waiting */
+            waiting: string | null;
+            /** Running */
+            running: components["schemas"]["LocalRunSeen"][];
+            /** Recent */
+            recent: components["schemas"]["LocalRunEnded"][];
+        };
+        /**
+         * LocalRunSeen
+         * @description 正在跑的程式。``stopping``：已經叫它停，還沒停完。
+         */
+        LocalRunSeen: {
+            /** Job */
+            job: string;
+            /** Run */
+            run: string;
+            /** Soul */
+            soul: string;
+            /** Conversation */
+            conversation: string;
+            /**
+             * Decided By
+             * @enum {string}
+             */
+            decided_by: "helper_window" | "auto_review" | "yolo";
+            /** Folder */
+            folder: string;
+            /** Subfolder */
+            subfolder: string;
+            /** Command */
+            command: string;
+            /** Seconds */
+            seconds: number;
+            /** Stopping */
+            stopping: boolean;
+        };
+        /**
+         * LocalRunStopRequest
+         * @description 配對的人從設定頁停掉一個程式：工作編號，或小幫手的執行編號。
+         */
+        LocalRunStopRequest: {
+            /** Id */
+            id: string;
+        };
+        /**
+         * LocalRunStopResult
+         * @description ``stopped``：小幫手停掉了；``asked``：還沒確認，在背景重送；``gone``：小幫手說它沒在跑。
+         */
+        LocalRunStopResult: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "stopped" | "asked" | "gone";
+        };
+        /**
+         * LocalRunView
+         * @description 設定頁看的一個；``session_id`` 是 Touka 還記得的那段對話，重開過就沒有。
+         */
+        LocalRunView: {
+            /** Job */
+            job: string;
+            /** Run */
+            run: string;
+            /** Soul */
+            soul: string;
+            /** Conversation */
+            conversation: string;
+            /**
+             * Decided By
+             * @enum {string}
+             */
+            decided_by: "helper_window" | "auto_review" | "yolo";
+            /** Folder */
+            folder: string;
+            /** Subfolder */
+            subfolder: string;
+            /** Command */
+            command: string;
+            /** Seconds */
+            seconds: number;
+            /** Stopping */
+            stopping: boolean;
+            /** Session Id */
+            session_id?: string | null;
         };
         /**
          * LoginRequest
@@ -28330,6 +28681,94 @@ export interface operations {
             };
         };
     };
+    report_runs_v1_local_bridge_run_report_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-touka-local-token"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalRunReport"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalJobAck"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_runs_v1_local_bridge_runs_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalRunList"];
+                };
+            };
+        };
+    };
+    stop_run_v1_local_bridge_runs_stop_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalRunStopRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalRunStopResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     confirm_job_v1_local_bridge_jobs__job_id__confirm_post: {
         parameters: {
             query?: never;
@@ -28695,6 +29134,94 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LocalJobAck"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    report_runs_local_bridge_run_report_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-touka-local-token"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalRunReport"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalJobAck"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_runs_local_bridge_runs_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalRunList"];
+                };
+            };
+        };
+    };
+    stop_run_local_bridge_runs_stop_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalRunStopRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalRunStopResult"];
                 };
             };
             /** @description Validation Error */

@@ -11,6 +11,8 @@ export interface ParsedToolResult {
   suggestion?: string;
   preview?: string;
   errorClass?: string;
+  /** 為什麼沒有做的代碼（後端的 `reason`）。 */
+  reason?: string;
   /** 原始文字：raw 類（或缺欄位時）由卡片直接顯示。 */
   raw: string;
 }
@@ -76,6 +78,7 @@ export function parseToolResult(result: unknown): ParsedToolResult {
         errorClass,
         message: asStr(obj.message),
         suggestion: asStr(obj.suggestion),
+        reason: asStr(obj.reason),
         raw,
       };
     }
