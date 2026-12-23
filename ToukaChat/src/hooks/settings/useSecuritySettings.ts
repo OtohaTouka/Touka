@@ -13,7 +13,7 @@ export function useSecuritySettings() {
     const [autonomyConfig, setAutonomyConfig] = useState<AutonomyConfig | null>(null);
     // 後端最後給的（或存成功的）放寬開關：打開的只在和它不同時才送，早先開著的分頁才不會把別處關掉的又打開；
     // 畫面上關著的每次都送（只會變嚴）：別處打開了，在這裡按儲存就真的關掉
-    const knownRelaxations = useRef<AutonomyConfig['relaxations']>(undefined);
+    const knownRelaxations = useRef<Partial<NonNullable<AutonomyConfig['relaxations']>> | undefined>(undefined);
 
     const [isSavingPermissions, setIsSavingPermissions] = useState(false);
     const [isSavingIdentity, setIsSavingIdentity] = useState(false);
@@ -101,6 +101,8 @@ export function useSecuritySettings() {
         const relaxations = newAuto.relaxations && Object.fromEntries(
             Object.entries(newAuto.relaxations).filter(([key, on]) => !on || known?.[key as keyof typeof known] !== on),
         );
+        // 送出去的先當作不知道：後端存好了、回應卻沒收到時，下一次照畫面再送
+        knownRelaxations.current = { ...known, ...Object.fromEntries(Object.keys(relaxations ?? {}).map((key) => [key, undefined])) };
         try {
             const res = await fetchTouka(proxyUrl, "/v1/autonomy", {
                 method: "POST",
