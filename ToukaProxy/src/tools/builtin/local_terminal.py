@@ -137,11 +137,16 @@ _STOPPED_BECAUSE: Final[dict[str, str]] = {
     "unwatched": "the local helper could no longer watch it",
     "not_started": "it never started",
 }
-# 人從設定頁按的停止；小幫手只知道是 Touka 叫它停的
-_STOPPED_FROM_PAGE: Final = (
-    "the user stopped it from Touka's settings page. Do not start it again on your own"
+# 人從設定頁按過停止；小幫手只知道是 Touka 叫它停的，也可能是靈魂先停、或剛好跑完
+_PRESSED_STOP: Final = (
+    "The user pressed stop for this run in Touka's settings page. "
+    "Do not start it again on your own."
 )
-_PRESSED_STOP: Final = "The user pressed stop for this run in Touka's settings page."
+_PRESSED_EARLY: Final = refused(
+    "The user pressed stop for this command in Touka's settings page before it started.",
+    "user_stopped",
+    _TALK_FIRST,
+)
 
 
 async def local_terminal(action: str = "", **kwargs: Any) -> str:
@@ -278,16 +283,18 @@ async def _send(
     hint = WAITING_FOR_PERSON if asking else WAITING_BY_MODE
     watching = asyncio.create_task(_watch_window(sent, screen, asking=asking))
     try:
-        if screen.emit is None or not screen.call_id:
-            return await submission, check
-        return await await_with_waiting_hint(submission, screen.emit, screen.call_id, hint), check
+        try:
+            if screen.emit is None or not screen.call_id:
+                return await submission, check
+            told = await_with_waiting_hint(submission, screen.emit, screen.call_id, hint)
+            return await told, check
+        finally:
+            watching.cancel()
+            await asyncio.gather(watching, return_exceptions=True)  # 送不出去也不能蓋掉上面的
     except asyncio.CancelledError:
         if check.run is not None:  # 答應了、還沒拿到編號：之後沒有人停得了它
             get_local_runs().stop_soon(check.run)
         raise
-    finally:
-        watching.cancel()
-        await asyncio.gather(watching, return_exceptions=True)  # 送不出去也不能蓋掉上面的
 
 
 async def _watch_window(sent: list[str], screen: _Screen, *, asking: bool) -> None:
@@ -326,6 +333,8 @@ async def _did_not_start(
         await note_no(ctx)
     if unknown:
         return _UNKNOWN_START
+    if check.run is not None and check.run.said_no:
+        return _PRESSED_EARLY
     answers = answers_of(ctx)
     if result.code == _NOBODY_ANSWERED and answers is not None:
         answers.unanswered = True
@@ -365,7 +374,7 @@ async def _stop(run: LocalRun, ctx: Any) -> str:
     if run.by_person:
         return f"Run {run.id} is not running: {_STOPPED_BECAUSE[STOPPED_IN_HELPER]}."
     if run.said_no and confirmed:
-        return f"Run {run.id} is not running. {_PRESSED_STOP} Do not start it again on your own."
+        return f"Run {run.id} is not running. {_PRESSED_STOP}"
     if confirmed:
         return f"Run {run.id} was told to stop and the local helper confirmed it."
     return (
@@ -392,15 +401,13 @@ def _describe(run: LocalRun, seen: Seen, notes: list[str]) -> str:
             f"Run {run.id} is still running. Continue with action=result, start={last.next}; "
             "it keeps running after this turn until it ends, is stopped, or the lease ends."
         )
-    elif run.said_no and last.why == STOPPED_BY_TOUKA:
-        state = f"❌ Run {run.id} did not finish: {_STOPPED_FROM_PAGE}."
     elif last.why in _STOPPED_BECAUSE:
         state = f"❌ Run {run.id} did not finish: {_STOPPED_BECAUSE[last.why]}."
     else:
         state = f"{'' if last.code == 0 else '❌ '}Run {run.id} ended with exit code {last.code}."
     lines = [state, *notes]
-    if run.said_no and last.why not in (STOPPED_BY_TOUKA, STOPPED_IN_HELPER):
-        lines.append(_PRESSED_STOP)  # 按的時候剛好跑完，或還沒停完
+    if run.said_no and last.why != STOPPED_IN_HELPER:
+        lines.append(_PRESSED_STOP)
     if last.cut:
         lines.append("The program printed more than the local helper keeps (8 MB).")
     if seen.earlier:

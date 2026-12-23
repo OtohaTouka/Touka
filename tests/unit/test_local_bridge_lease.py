@@ -242,14 +242,26 @@ async def test_ending_ends_only_when_the_helper_says_so(bridge: LocalBridge) -> 
     assert bridge.lease_view().state == "ending"
     await _told(bridge, "paused")
     assert bridge.lease_view().state == "ending"
+    # 紀錄還沒寫進去、檔案又讀不到：重開可能又回來，都不能說結束了
+    for revision, state in enumerate(("unsaved", "unreadable"), start=2):
+        lease = lease_seen(state, last_end=_ended(LEASE_ID))
+        bridge.accept_run_report(GENERATION, run_report(revision=revision, lease=lease))
+        assert bridge.lease_view().state == state
     bridge.accept_run_report(
-        GENERATION, run_report(revision=2, lease=lease_seen("unsaved", last_end=_ended(LEASE_ID)))
-    )
-    assert bridge.lease_view().state == "unsaved", "紀錄還沒寫進去：重開可能又回來"
-    bridge.accept_run_report(
-        GENERATION, run_report(revision=3, lease=lease_seen("none", last_end=_ended(OTHER_ID)))
+        GENERATION, run_report(revision=4, lease=lease_seen("none", last_end=_ended(OTHER_ID)))
     )
     assert bridge.lease_view().state == "none", "結束的是更早的那一個"
+
+
+async def test_the_next_lease_is_not_hidden_by_the_one_that_ended(bridge: LocalBridge) -> None:
+    """結束之後又開了一個、還沒 poll 就暫停：要看得到新的，也結束得了."""
+    await _poll(bridge, _lease())
+    assert bridge.request_end_lease(LEASE_ID) is True
+    await _poll(bridge, None)
+    await _told(bridge, "paused", id=OTHER_ID, last_end=_ended(LEASE_ID))
+    seen = bridge.lease_view()
+    assert (seen.state, seen.lease_id) == ("paused", OTHER_ID)
+    assert bridge.request_end_lease(OTHER_ID) is True
 
 
 async def test_ended_wins_over_the_poll_before_it(bridge: LocalBridge) -> None:

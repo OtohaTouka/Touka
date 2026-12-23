@@ -1039,6 +1039,30 @@ async def test_a_mode_only_waits_when_the_helper_says_so(rig: LocalRig, flags: l
     assert flags == [True, False]
 
 
+async def test_cancelled_while_the_screen_is_told_still_stops_it(
+    rig: LocalRig, flags: list[bool], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """小幫手回了「開始了」、正在收回「等你按」時整輪被收掉：沒有人知道編號，要停掉它."""
+    tool = importlib.import_module("src.tools.builtin.local_terminal")
+
+    async def stuck(_self: object, *, on: bool) -> None:
+        flags.append(on)
+        if not on:
+            await asyncio.Event().wait()
+
+    monkeypatch.setattr(tool._Screen, "waiting", stuck)
+    let_go = await _held_up(rig)
+    asked = asyncio.create_task(rig.run(mode="Manual"))
+    await until(lambda: flags == [True])
+    let_go.set()
+    await until(lambda: flags == [True, False])
+    assert rig.helper.named("run_stop") == []
+    asked.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asked
+    await until(lambda: rig.helper.named("run_stop"))
+
+
 async def test_a_screen_that_is_gone_does_not_hide_the_answer(
     rig: LocalRig, flags: list[bool], monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -91,6 +91,18 @@ async def test_older_and_foreign_reports_are_dropped(bridge: LocalBridge) -> Non
     assert _jobs(bridge) == ["again"]
 
 
+async def test_one_forged_report_does_not_keep_the_real_ones_out(
+    bridge: LocalBridge, clock: _Clock
+) -> None:
+    """次數寫得很大的一份最多擋到它過時."""
+    await _poll(bridge)
+    bridge.accept_run_report(GENERATION, run_report(revision=2**40, running=[run_row("forged")]))
+    clock.now += FOLDER_REPORT_MAX_AGE_SECONDS + 1
+    await _poll(bridge)
+    bridge.accept_run_report(GENERATION, run_report(revision=3, running=[run_row("real")]))
+    assert _jobs(bridge) == ["real"]
+
+
 @pytest.mark.parametrize("generation", [GENERATION, GENERATION + 1])
 async def test_a_new_pairing_forgets_it(bridge: LocalBridge, generation: int) -> None:
     await _poll(bridge)

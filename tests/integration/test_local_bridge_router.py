@@ -26,7 +26,7 @@ from src.services.local_bridge_pairing import LocalPairingStore
 from src.services.local_runs import LocalRuns
 from src.utils.local_bridge_signing import sign_open_request, sign_revoke, text_fingerprint
 
-from tests.support.local_turn import ended_row, lease_seen, run_report, run_row
+from tests.support.local_turn import LEASE, ended_row, lease_seen, run_report, run_row
 
 ADMIN = AgentIdentity.for_role("Owner", "admin", is_human=True)
 POLL = {"protocol": PROTOCOL_VERSION, "helper_version": "1.0", "helper_nonce": "N" * 22}
@@ -1445,6 +1445,25 @@ def test_a_new_pairing_forgets_the_programs(client: TestClient, online: str) -> 
     assert _tell(client, online).status_code == 401
 
 
+def test_between_the_new_pairing_and_forgetting_nothing_is_shown(
+    client: TestClient, online: str
+) -> None:
+    """新的配對寫進檔案、舊的回報還沒清掉的那一下：看不到、也停不到上一個人的（獨立審查）。"""
+    _tell(client, online, running=[run_row()])
+    _send_report(client, online, _folder_report())
+    asyncio.run(router_module.get_local_pairing_store().create(ADMIN.agent_id))
+    lease = {"lease_id": LEASE}
+    for answer in (
+        client.get(RUNS_URL),
+        client.get("/v1/local-bridge/lease"),
+        client.get("/v1/local-bridge/folders"),
+        client.post(STOP_RUN_URL, json={"id": "job-1"}, headers=ORIGIN),
+        client.post("/v1/local-bridge/lease/end", json=lease, headers=ORIGIN),
+    ):
+        assert answer.status_code == 409
+        assert answer.json()["detail"]["code"] == "LOCAL_HELPER_PAIRING_CHANGED"
+
+
 def test_telling_in_another_protocol_is_refused(client: TestClient, online: str) -> None:
     assert _tell(client, online, protocol=PROTOCOL_VERSION + 1).status_code == 409
 
@@ -1516,11 +1535,11 @@ def test_a_report_that_is_overtaken_while_it_is_covered(
     assert wired._run_report is None
 
 
-def test_stopping_a_program_from_the_page(client: TestClient, online: str) -> None:
-    assert client.post(STOP_RUN_URL, json={"id": "job-1"}, headers=ORIGIN).json() == {
-        "status": "gone"
-    }
-    _tell(client, online, running=[run_row()])
+@pytest.mark.parametrize(("stopped", "status"), [(True, "stopped"), (False, "gone")])
+def test_stopping_a_program_from_the_page(
+    client: TestClient, online: str, *, stopped: bool, status: str
+) -> None:
+    """有沒有在跑，以小幫手的回答為準。"""
     with ThreadPoolExecutor(max_workers=1) as pool:
         pending = pool.submit(client.post, STOP_RUN_URL, json={"id": "run-1"}, headers=ORIGIN)
         job = None
@@ -1530,13 +1549,13 @@ def test_stopping_a_program_from_the_page(client: TestClient, online: str) -> No
                 break
             time.sleep(0.01)
         assert job is not None
-        assert (job["action"], job["args"]["job"]) == ("run_stop", "job-1")
+        assert (job["action"], job["args"]) == ("run_stop", {"run": "run-1", "job": "run-1"})
         client.post(
             f"/v1/local-bridge/jobs/{job['id']}/result",
-            json={"status": "ok", "data": {"stopped": True, "by_person": False}},
+            json={"status": "ok", "data": {"stopped": stopped, "by_person": False}},
             headers={HEADER: online},
         )
-        assert pending.result(10).json() == {"status": "stopped"}
+        assert pending.result(10).json() == {"status": status}
 
 
 @pytest.mark.parametrize("headers", [{}, {"Origin": "https://evil.example"}])

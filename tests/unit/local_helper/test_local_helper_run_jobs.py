@@ -1926,6 +1926,37 @@ def test_the_same_pairing_on_another_port_is_told_at_once(helper: _Helper) -> No
     assert len(other.told) == 1
 
 
+def test_a_report_that_was_on_its_way_does_not_hold_up_the_new_connection(helper: _Helper) -> None:
+    """送到一半換了連接埠：舊連線沒送到，新的照樣馬上送（獨立審查）。"""
+    first, other = helper.client, _Client()
+
+    def switch() -> int:
+        helper.service.replace_client(other)  # type: ignore[arg-type]
+        return 0
+
+    before, first.says = len(first.told), switch
+    helper.poll()
+    helper.client = other
+    helper.poll()
+    assert (len(first.told), len(other.told)) == (before + 1, 1)
+
+
+def test_the_old_connection_is_told_only_its_own(helper: _Helper, monkeypatch) -> None:
+    """poll 完、還沒回報就換了配對：送出的還是舊的那個連線，只能有它自己的。"""
+    helper.runs.programs["fp-2"] = ([{"run": "run-9", "stopping": False}], [])
+    first, second = helper.client, _Client(fingerprint="fp-2")
+    folders = helper.service._report_folders
+
+    def switch(client: Any) -> None:
+        folders(client)
+        helper.service.replace_client(second)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(helper.service, "_report_folders", switch)
+    before = len(first.told)
+    helper.poll()
+    assert [report["running"] for report in first.told[before:]] == [[]]
+
+
 @pytest.mark.parametrize("broken", ["touka", "runs"])
 def test_a_report_that_goes_wrong_does_not_stop_anything(
     helper: _Helper, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, broken: str

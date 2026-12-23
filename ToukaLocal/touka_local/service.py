@@ -813,7 +813,8 @@ class HelperService:
             )
         except Exception:
             logger.exception("reporting the programs failed")
-        self._run_reporter.answered(pairing, news, status)
+        if client is self._client:  # 送到一半換掉的：舊連線的結果不能讓新的等
+            self._run_reporter.answered(pairing, news, status)
 
     def _why_nothing_new(self, runs: Runs) -> list[str]:
         """現在不能開新程式的原因，小幫手自己知道的。``asks_paused`` 只擋要人按的。"""

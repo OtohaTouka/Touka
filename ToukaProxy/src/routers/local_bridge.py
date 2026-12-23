@@ -102,6 +102,9 @@ def _pairing_of(admin: AgentIdentity) -> LocalPairingRecord:
         raise ToukaException(ErrorCode.LOCAL_HELPER_NOT_PAIRED)
     if record.human_id != admin.agent_id:
         raise ToukaException(ErrorCode.LOCAL_HELPER_NOT_PAIRED_HUMAN)
+    if get_local_bridge().generation not in (None, record.generation):
+        # 新的配對剛寫進檔案，記憶體裡還是上一個人的：不能給他看，也不能替他停
+        raise ToukaException(ErrorCode.LOCAL_HELPER_PAIRING_CHANGED)
     return record
 
 

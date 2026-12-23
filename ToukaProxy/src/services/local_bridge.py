@@ -367,8 +367,9 @@ class LocalBridge:
             last_end=None if seen is None else seen.last_end,
             blocked=[] if fresh is None else list(fresh.told.blocked),
         )
-        # 手上可能還是上一次 poll 的租約：小幫手說結束了，就不能又說有效
-        if seen and seen.last_end and seen.last_end.id == asked and seen.state != "unsaved":
+        # 手上可能還是上一次 poll 的租約：小幫手說結束了，就不能又說有效。檔案還沒寫好、
+        # 讀不到的不算結束；已經又開了一個的要看得到新的
+        if seen and seen.state == "none" and seen.last_end and seen.last_end.id == asked:
             status.state, status.lease_id = "ended", asked
         elif held is not None and (polled or (seen is not None and seen.state == "paused")):
             status.state = "ending" if asked == held[0] else "active" if polled else "paused"
@@ -439,8 +440,11 @@ class LocalBridge:
         )
 
     def accept_run_report(self, generation: int, report: LocalRunReport) -> None:
-        """收下回報的租約與程式（指令要先遮過）。不收的和 ``accept_report`` 一樣。"""
-        current = self._run_report
+        """收下回報的租約與程式（指令要先遮過）。不收的和 ``accept_report`` 一樣。
+
+        只和還沒過時的比：假造一份次數很大的，最多擋到它過時。
+        """
+        current = self._fresh_run_report()
         if generation != self._generation or _is_older(report, current.told if current else None):
             return
         self._run_report = _RunReport(report, self._clock())

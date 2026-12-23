@@ -46,7 +46,7 @@
 - Touka 這一半的工具與閘門（ADR-0353 PR 6a，2026-12-20；在 `dev`，等小幫手 0.17.0 才會用到）：`local_terminal`。新增「這一輪不能跑」的原因時，`local_run_availability` 與 `StartCheck` 兩處都要看。
 - 0.17.0（ADR-0353 PR 6b，2026-12-20，小幫手再核一次、放一份 Python，**不發布**）：`local_command.py` 兩邊要一模一樣，改一份就改兩份（測試比對）。新的原因代碼要同時加到 `run_request.py` 的 `WHY_CODES`。放 Python 的 `starter_python.py` 會刪檔：刪之前一定先拿住、對過是自己建的那一個；改了要在 Windows 本機跑 `test_local_helper_cage_windows.py`。真機實測 12/23 做完（結果與沒測到的在 ADR-0353 PR 6b「後果」）。接著做 PR 7：條件在 ADR-0353「之後的 PR」。
 - 發布前的修正（ADR-0353 PR 7-0，2026-12-23，**不發布**，仍是 0.17.0）：安裝時設定檔被占住、隱藏桌面、定期檢查的時鐘與筆數；Touka 端是私鑰遮罩與「停止沒有送到」。要多認得一種私鑰，改 `ToukaProxy/src/utils/secrets.py` 的 `_KEY_BLOCKS` 與 `_KEY_MARK_HEADS`，並在 `test_local_runs_security.py` 的 `_key` 加一種。
-- 0.18.0（ADR-0353 PR 7a，2026-12-23，租約與程式回報給 Touka，**不發布**）：回報只給人看，不要拿它決定能不能跑或停。多送一個欄位時兩邊的 `protocol.py`、`models/local_bridge.py` 一起改（parity 測試比對）；和某個配對有關的一律經 `told_to(配對)`、`tell(配對)`，不要直接列出全部。步驟「在小幫手等你按」用 `tool_waiting` 事件，不能改成 `awaiting_approval`。接著做 PR 7b（畫面）。
+- 0.18.0（ADR-0353 PR 7a，2026-12-23，租約與程式回報給 Touka，**不發布**）：回報只給人看，不要拿它決定能不能跑或停。多送一個欄位時兩邊的 `protocol.py`、`models/local_bridge.py` 一起改（parity 測試比對）；和某個配對有關的一律經 `told_to(配對)`、`tell(配對)`，不要直接列出全部。步驟「在小幫手等你按」用 `tool_waiting` 事件，不能改成 `awaiting_approval`。Touka 的 Docker 比小幫手 0.18.0 先更新的那段時間，靈魂會請人更新、但還沒有新版可以更新：更新 Docker 前先告訴維護者。接著做 PR 7b（畫面）。
 - OneDrive 資料夾本身會不會帶雲端佔位屬性沒有實測。如果會，整個 OneDrive 底下都會當連結拒絕，試行時留意。
 
 ## 也和這裡有關
