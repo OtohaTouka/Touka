@@ -55,7 +55,7 @@ _INTENT = AttendedIntent(
     first="做一個遊戲", others=("加音效",), latest="跑測試", omitted_messages=2
 )
 # 新提示逐字釘住：改一個字都要連這裡一起改、重新審查
-_ATTENDED_PROMPT_SHA256 = "c5263e533cca69ea6a39c157ca67a6e0ddccce929c8cf9b2eecd8c0b7fee8675"
+_ATTENDED_PROMPT_SHA256 = "6ec22ad9b130d8a841d79d6947cf9c128642e15817265f0ecc95b30b4c3e469a"
 _GOLDEN_ATTENDED_USER = (
     "<user_intent>\n"
     '{"source": "chat", "first": "做一個遊戲", "others": ["加音效"], "latest": "跑測試", '
@@ -298,6 +298,13 @@ def test_the_prompt_keeps_the_rules_in_order() -> None:
         "that latest takes back or contradicts",
         "scripts the agent wrote itself",
         "is not a reason to escalate",
+        # 寫進專案的 > 也會送到這裡（ADR-0375）
+        "sed -i). A > redirect replaces the whole file; you cannot see whether the file exists, "
+        "and that alone is not a reason to escalate when the new content is in the action or comes "
+        "from a program's output or log. Treat a redirect that only empties a file (: > file, "
+        "> file), reads and writes the same file, or copies one file over another (cat a > b) like "
+        "cp onto an existing file. Escalate when the human's messages show that the human wrote "
+        "that file themselves;",
     ],
 )
 def test_the_prompt_says(words: str) -> None:

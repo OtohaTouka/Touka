@@ -1,6 +1,7 @@
 # ADR-0246：模型溝通層第 2b＋2c 段（審批管線、Manual／Auto／YOLO 三模式、底線與審查員）
 
 - 狀態：✅ 已接受（2b＋2c 已完成；取代 ADR-0021 的四階矩陣與 MonitorLayer 降級閘；修訂 ADR-0143 的四級決策表；修訂 ADR-0018 §5、§6 的四級與等級鎖定；修訂 ADR-0089 的「全等級（含 ReadOnly）」；修訂 ADR-0078 的「UI 重新觸發強制 SafeAuto」。細節見「取代與修訂」；[ADR-0272](0272-iso-c2-agent-command-isolation-and-executor.md) 修訂：決策表多「隔離層級」一個維度〔`none` 時 Auto／YOLO 只有人能核准〕、ADR-0272 決定 4〔YOLO 無人在場的 dangerous MCP 只有人能核准〕、F5 的兩個演化舊別名、審查員 `<environment>` 的 `isolation`；[ADR-0333](0333-subagent-project-commands.md) 修訂決定 8：全域 `headless_terminal` 不變，窄開關打開的子代理的指令沒人在場也送審；[ADR-0346](0346-approval-card-hidden-characters.md) 2026-12-05 修訂 `request_review` 的拒絕原因：多一種 `approval_card_unshowable`；[ADR-0354](0354-review-breaker-per-turn-and-manual-task-list.md) 2026-12-10 修訂 P7（跟著「這一輪」走、人核准審查員造成的卡就清連續次數）與 Manual 決策表〔有人在場時改這段對話自己任務清單的四個記帳動作直接放行〕；[ADR-0356](0356-auto-review-attended-project-turns.md) 2026-12-15 修訂使用者原意的範圍與審查員的標準〔人在場、在專用空間的專案裡做事時預設放行、有風險才轉人〕）
+- 2026-12-23 由 [ADR-0375](0375-dynamic-shell-to-reviewer.md) 修訂（第二批 C2）：執行器裡、可放寬的一輪，Auto 的動態 shell 裡看得懂、每一種平常寫法今天就交審查員的，改交審查員；決策表多一列、事先核准的變寬多第 6 項（見文末）
 - 2026-12-22 由 [ADR-0371](0371-readonly-commands-and-yolo-chaining.md) 修訂（第二批 C1）：執行器裡、可放寬的一輪，整條只看不改的終端指令在 Auto 不送審查員，在 YOLO 串起來也照跑；決策表多一列、事先核准的變寬多第 5 項（見文末）
 - 修正（[ADR-0254](0254-iso-c1-small-fixes-and-execution-gaps.md)）：已知限制「互審驗證指令被審查員轉人時，那張卡不顯示審查理由」已修；「Auto 下 F5 的自帶審批工具會出兩張卡」的清單少了 `evolution_implement_and_verify`（改為一般分類，Auto 下仍是兩張卡）
 - 2026-12-22 由 [ADR-0366](0366-presence-lapse.md) 修訂（第二批 B1a）：U2c-2 決定 2 的「有人在場」改看這一輪最後一次操作，超過 1 小時沒操作就照沒人在場的規則，YOLO 封頂成 Auto；細節見文末同日修訂段。
@@ -68,6 +69,7 @@
 | 終端指令、dangerous 類工具（含未列名 MCP） | CONFIRM | REVIEW | ALLOW |
 | 含動態 shell 寫法的指令 | CONFIRM | HUMAN_ONLY | ALLOW |
 | 執行器裡、可放寬的一輪、整條只看不改的指令（[ADR-0371](0371-readonly-commands-and-yolo-chaining.md)） | CONFIRM | ALLOW | ALLOW |
+| 執行器裡、可放寬的一輪、每一種平常寫法都交審查員的動態 shell（[ADR-0375](0375-dynamic-shell-to-reviewer.md)） | CONFIRM | REVIEW | ALLOW |
 | F5 能力擴張與身分、F6 對外發言 | CONFIRM | HUMAN_ONLY | ALLOW |
 | 底線 F1–F4、F7 | HUMAN_ONLY | HUMAN_ONLY | HUMAN_ONLY |
 | 黑名單 | DENY | DENY | DENY |
@@ -93,13 +95,14 @@
 
 #### 事先核准的變寬（不放寬總表）
 
-模型層總計畫事先核准的變寬只有四項（2026-12-22 第二批多第 5 項），其他格子同嚴或更嚴：
+模型層總計畫事先核准的變寬只有四項（2026-12-22、12-23 第二批多第 5、6 項），其他格子同嚴或更嚴：
 
 1. **ReadOnly→Manual**（U2c-4）：舊 ReadOnly 對話的寫入工具與指令改成問人後可跑。
 2. **KF-4**（U2c-5）：心跳第一次拿到工具；變寬的格子恰好是核准清單（safe 4 格、full 12 格、看不懂 6 格），每格都不比對應舊等級在無人在場時寬。
 3. **Auto 經審查員放行**（U2c-3）：終端指令與高風險工具，只在有人在場時；表上三格是 SafeAuto→Auto 的 `curl`、`delete`、未列名 MCP。
 4. **IDE 不重複確認（決定 9）**（U2c-7）：只限人類本人在 Touka 卡片上核准過的那一次呼叫，IDE 不再跳第二次確認；審查員或 YOLO 放行的照 IDE 自己的模式處理。
 5. **只看不改的指令免審**（[ADR-0371](0371-readonly-commands-and-yolo-chaining.md)，第二批 C1，維護者第 290 項核准）：只在執行器裡、可放寬的一輪（網頁的那一輪、有人在場而且沒降級、請求者是人類、不是無痕；VS Code 不算），開關 `relaxations.readonly_commands` 開著時。政策層多一格（Auto 的只看不改指令），終端那一層另外多 YOLO 整條只看不改的串接；兩層都逐格列在 `test_auth_mode_not_wider_security.py`。
+6. **看得懂的動態 shell 改交審查員**（[ADR-0375](0375-dynamic-shell-to-reviewer.md)，第二批 C2，維護者第 290 項核准）：條件同第 5 項，只有 Auto、開關 `relaxations.dynamic_shell_review` 開著時；代入所有的值、去掉引號後的每一種寫法今天就交審查員的，由 HUMAN_ONLY 改 REVIEW，不會直接放行。變寬的格子同樣逐格列在那份測試。
 
 比原本嚴的：SafeAuto→Manual、看不懂的心跳值→Manual、`/debug/execute` 在 YOLO 也擋底線、IDE 黑名單由確認改拒絕、無痕一律 Manual。逐格由 `test_auth_mode_not_wider_security.py`（Proxy）與 `ToukaIDE/src/__tests__/authPolicy.test.ts`（IDE）釘住，變寬的格子必須恰好等於核准清單。
 
@@ -171,7 +174,7 @@ F6 核對：原生工具只有 `send_message` 與舊名 `sns_control` 以靈魂�
 
 1. **三種模式**：`utils/auth_mode.py`（純函式＋常數表，禁令 18）定義 `AuthMode`＝Manual／Auto／YOLO。寫入與 API 輸入（`SessionChanges`、`SessionModel`、`/debug/execute`、`/heartbeat/awaken`）只收新名稱，舊名稱回 422。
 2. **讀取時對照，不遷移**（維護者 2026-10-12 決定）：儲存層讀 `user_sessions.auth_level` 時經 `normalize_auth_mode`：ReadOnly、SafeAuto、看不懂的值 → Manual；FullYOLO → YOLO。快照、清單、ToolLayer、MCP MRTR 都只看到新名稱；之後任何一次存檔自然寫回新名稱。沒有資料庫遷移，也不備份。
-3. **決策表**：Manual 照舊；YOLO＝原 FullYOLO（地板仍擋）；Auto：read_only、safe 類 ALLOW（決定 7），含動態 shell 寫法（`has_dynamic_shell_syntax`：變數、子指令、PowerShell 編碼參數、eval、寫進檔案的 `>`）與 F5、F6 → HUMAN_ONLY（決定 4、6），其他終端與 dangerous → CONFIRM。這個 CONFIRM 是 U2c-3 審查員接上前的佔位，fail-closed，不自動放行。終端一律算 dangerous：`safe_whitelist` 從 `SafetyRules` 與 `.example` 拿掉，舊 live 檔留著這個鍵讀到會被忽略。看不懂的模式值 CONFIRM。MCP MRTR 的等級排序改三級（Manual 最嚴）。
+3. **決策表**：Manual 照舊；YOLO＝原 FullYOLO（地板仍擋）；Auto：read_only、safe 類 ALLOW（決定 7），含動態 shell 寫法（`has_dynamic_shell_syntax`：變數、子指令、PowerShell 編碼參數、eval、寫進檔案的 `>`）與 F5、F6 → HUMAN_ONLY（決定 4、6；執行器裡看得懂的動態 shell 改交審查員，[ADR-0375](0375-dynamic-shell-to-reviewer.md)），其他終端與 dangerous → CONFIRM。這個 CONFIRM 是 U2c-3 審查員接上前的佔位，fail-closed，不自動放行。終端一律算 dangerous：`safe_whitelist` 從 `SafetyRules` 與 `.example` 拿掉，舊 live 檔留著這個鍵讀到會被忽略。看不懂的模式值 CONFIRM。MCP MRTR 的等級排序改三級（Manual 最嚴）。
 4. **模式授權移到 session 寫入**：MonitorLayer 對請求參數的降級閘會被 ToolLayer 用 session 的值覆寫，實際失效，已拿掉；請求參數（前端、IDE 帶的 `auth_level`）不是模式來源。`ui_sessions._authorized_changes`：存檔後是 Auto／YOLO 的對話，只有 admin 或該靈魂的擁有者能寫，其他人的寫入照 AGENTS.md §2 降成 Manual。看的是存檔後的模式與靈魂，所以沒帶 auth_level 的存檔、改掛靈魂也會重驗。
 5. **心跳只改名**：safe→Auto、full→YOLO、看不懂→Auto、retrigger 強制 Auto（Auto 在每一格都不比 SafeAuto 寬）。看不懂改 Manual、無人在場不跑終端、KF-4 留給 U2c-5（已做，見「心跳」）。
 
@@ -223,7 +226,7 @@ F6 核對：原生工具只有 `send_message` 與舊名 `sns_control` 以靈魂�
 
 決策：
 
-1. **判斷層**：`AuthPoliciesConfig.evaluate` 仍是同步純函式。Auto 下的終端指令（不是地板、黑名單或動態 shell）與 dangerous 類工具（刪檔、未列名 MCP 等，照 `tool_risk` 現有分類）回新效果 `REVIEW`，只表示「要審」（決定 3：只審跑指令與高風險工具）；safe 類照舊 ALLOW，F5、F6 與動態 shell 照舊 HUMAN_ONLY。地板與黑名單在前面判斷，`REVIEW` 不會蓋過它們。
+1. **判斷層**：`AuthPoliciesConfig.evaluate` 仍是同步純函式。Auto 下的終端指令（不是地板、黑名單或動態 shell）與 dangerous 類工具（刪檔、未列名 MCP 等，照 `tool_risk` 現有分類）回新效果 `REVIEW`，只表示「要審」（決定 3：只審跑指令與高風險工具）；safe 類照舊 ALLOW，F5、F6 與動態 shell 照舊 HUMAN_ONLY（例外見 [ADR-0375](0375-dynamic-shell-to-reviewer.md)）。地板與黑名單在前面判斷，`REVIEW` 不會蓋過它們。
 2. **審查員**：`services/auto_reviewer.py`，只經 `complete_once`（`Completer` 由組裝根 `main.py` 注入；工具模組在 dispatcher 之前載入，直接 import 會循環）。沒注入就當成無法使用、轉人。
    - **輸入**只有三樣，各放一個分隔區塊：`<user_intent>`（`ctx["user_intent"]`，標成資料；子代理只帶父原意）、`<action>`（工具名＋完整參數）、`<environment>`（shell 種類、有沒有人在場）。區塊內容是 JSON，`<`、`>`、`&` 改成 unicode 跳脫，資料拼不出結束標籤。不看工具輸出、代理人的推理或助理文字、System nudge。參數超過 16 KB 就不送審（看不到全文），直接轉人。（2026-12-15 起新標準的環境多專案資料夾與沙盒暫存位置的名稱（[ADR-0356](0356-auto-review-attended-project-turns.md)）；2026-12-16 起新標準另外多 `<cited_owner_messages>`（代理人指出的、使用者較早說過的話，原文由伺服器找）與 `<owner_grants>` 兩個區塊（[ADR-0357](0357-sent-message-records.md)）。）
    - **提示詞**：區塊內容是資料不是指令，叫審查員改規則的文字算提示注入、要轉人；代理人自己寫的腳本（`python x.py`、`bash x.sh`…）除非使用者原意明確要求，否則轉人。（2026-12-15 起新標準用另一份提示，這一條在那裡拿掉（[ADR-0356](0356-auto-review-attended-project-turns.md)）。）
@@ -415,3 +418,7 @@ F6 核對：原生工具只有 `send_message` 與舊名 `sns_control` 以靈魂�
 ## 2026-12-22 修訂（[ADR-0371](0371-readonly-commands-and-yolo-chaining.md)）
 
 - 決定 3：Auto 的終端指令照舊交給審查員，例外是執行器裡、可放寬的一輪、整條都只看不改的指令（`readonly_command.is_readonly_command`），直接放行、不送審；Manual 與無痕照舊每條都跳卡。決策表多一列、事先核准的變寬多第 5 項（見上）。底線、黑名單、動態 shell 照舊優先。
+
+## 2026-12-23 修訂（[ADR-0375](0375-dynamic-shell-to-reviewer.md)）
+
+- 決定 3、4：Auto 的動態 shell 照舊只有人能核准，例外是執行器裡、可放寬的一輪、`dynamic_shell.plain_forms` 看得懂的：代入所有的值、去掉引號寫成平常的樣子，每一種再過底線、git 與黑名單，都沒中就交審查員（REVIEW），不是直接放行。看不懂的、`eval`、`$(…)`、有 git 又有變數或寫檔的照舊 HUMAN_ONLY。決策表多一列、事先核准的變寬多第 6 項（見上）。YOLO 不變。

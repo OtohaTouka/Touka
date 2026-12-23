@@ -4,6 +4,7 @@
 - 日期：2026-12-22
 - 決策者：維護者（第二批計畫第 6 版，第 290 項「全部照建議」；一頁計畫第 4 題甲、第 6 題甲）
 - 修訂：[ADR-0246](0246-model-layer-stage-2b-2c.md) 決定 3 與決策表、[ADR-0272](0272-iso-c2-agent-command-isolation-and-executor.md)（「有隔離不放寬任何規則」的例外）、[ADR-0089](0089-read-only-tool-auto-allow.md)（回歸鎖不變，只加註記）、[ADR-0316](0316-keep-harness-blocks-and-state-approval-mode.md)（Auto 的說法）、[ADR-0355](0355-approval-card-stats.md)（統計多一種列）
+- 2026-12-23 由 [ADR-0375](0375-dynamic-shell-to-reviewer.md) 修訂（第二批 C2）：規則 0 照舊讓動態 shell 不算只看不改；其中看得懂的改交審查員，不再一律只有人能核准（見文末）
 - 影響範圍：ToukaProxy 新 `utils/shell_parse.py`（從 `hard_floor` 搬來的拆句器）、新 `utils/readonly_command.py`；`utils/presence.py`（`relaxable_turn`、`RELAXABLE_TURN`）、`services/parent_turn.py`（`on_web_stream`，和 C4 共用）、`models/safety.py`（`attended_executor_relaxation`、`_readonly_command`、`check_statements`）、`utils/hard_floor.py`（`may_match_secret`、`classify_shell_paths`；底線找指令開頭時多跳過保留字與 `exec -a`、`env -a` 的值，兩種都排在原本要試的之後，所以只會多擋）、`services/permission_service.py`（`relaxation`、`RELAXATION_KEYS`）、`tools/terminal.py`、`services/tool_executor.py`、`models/autonomy.py`（`RelaxationsConfig` 加一欄）・`config/autonomy.json.example`（開關）、`utils/review_codes.py`・`approval_stats_rows.py`・`services/approval_stats.py`・`models/approval_stats.py`（統計）、`services/prompt_blocks.py`・`middleware/layers/tool.py`（說明文字）；ToukaChat `ApprovalStats.tsx`・`RelaxationSwitches.tsx`（加一列）・`useSecuritySettings.ts`（存檔只送有改的與關著的開關）・四句說明（決定 10）
 
 ## 背景
@@ -20,7 +21,7 @@
    5. `normalize_isolation(isolation) == "executor"`。
    6. 開關 `relaxations.readonly_commands` 開著（`autonomy_service.relaxations()`；讀不到或寫錯都是關，規則見 [ADR-0370](0370-card-waits-for-owner.md) 決定 11）。
 2. **C1：只看不改的指令**（`readonly_command.is_readonly_command`）：Auto 不送審查員，直接 ALLOW（原因 `readonly_command`，metadata 記模式）；YOLO 單獨一句本來就放行，只換原因；串起來時（`cat a.py | head`、`cd sub && ls`）終端那次分類不再升級（`classify_command` 看政策放行的原因是不是 `readonly_command`，不另外再判一次：兩份條件不會走散，長指令也不多算一遍）。新分支在 `_evaluate_rules` 的 Manual 之後、Auto 之前，**不走** read_only 類三種模式都放行的那條路：Manual 照舊跳卡、無痕照舊每條都跳卡。終端風險照舊是 `dangerous`（ADR-0089 回歸鎖）。
-   - **規則 0：動態 shell 優先**：`dynamic_shell_kind` 認得的一律不算（`$`、`%VAR%`、`$(…)`、反引號、`eval`／`iex`、`powershell -enc`、寫檔的 `>`；包括 `grep -rn eval .` 這種只是字裡出現的）。Auto 下它們照舊只有人能核准（一頁計畫第 4 題甲）。
+   - **規則 0：動態 shell 優先**：`dynamic_shell_kind` 認得的一律不算（`$`、`%VAR%`、`$(…)`、反引號、`eval`／`iex`、`powershell -enc`、寫檔的 `>`；包括 `grep -rn eval .` 這種只是字裡出現的）。Auto 下它們照舊只有人能核准（一頁計畫第 4 題甲；[ADR-0375](0375-dynamic-shell-to-reviewer.md) 起執行器裡看得懂的改交審查員）。
    - **長度、句數與看不見的字元**：1～10,000 字、最多 50 句（一條管線同時開這麼多行程）；長度最先看，太長的不再跑別的比對；看不見的字元、一般空白以外的空白（U+00A0、U+3000）、點字空白、表情選擇符都不算。
    - **原文先掃**：`$`、反引號、`< > ( ) { } \ ~ # !`、換行、`\r`，或拿掉 `&&` 後還有 `&`，不管在不在引號裡都不算。
    - **照 POSIX 拆句**（執行器一律是 Linux 的 bash；日後換別的 shell，C1 不得套用）；每一句第一個字正好是 `ls cat head tail wc grep rg find pwd echo stat du which diff file sort uniq cut tr cd` 之一，不含 `git`（ADR-0341：repo 設定可能讓 git 執行程式，看 git 用唯讀的 git 工具）。
@@ -33,7 +34,7 @@
 3. **C5（YOLO 的一般串接照跑）移到之後的 PR**：這個 PR 原本也讓 YOLO 在執行器裡照跑一般的串接（`cd x && npm test`），做法是列出「看不出要跑什麼」的寫法、其他都放行。審查連續幾輪都再找到這份清單漏掉的寫法，十多種藏得住指令的串接會直接跑，所以先拿掉。整條只看不改的串接以外，YOLO 的串接和這個 PR 之前完全一樣：照舊升級成要人核准。
    - 新版在 C2 之後另開 PR，**原則反過來：完全認得的寫法才跑**（每一句的指令字、參數與連接方式都認得），認不得的一律照舊要人按。漏列只會多問一次，不會多放行。
 4. **底線與黑名單最後覆蓋**：`cat .env` 照樣是 F2、`ls && git push` 照樣是 F8、`ls; rm -rf /` 照樣被擋。底線自己會拆句，每一句都判；原本 F1～F7 看不到保留字後面的指令（`for i in 1; do rm -rf ~; done`、`if true; then docker compose down; fi`），現在底線找指令時也看保留字後面，三種模式都適用；保留字開頭的那一份仍然留著，`for i in 1; do env -C ~ pwd | xargs rm -rf; done` 要刪的資料夾只有那一份看得到。黑名單原本只拿規則比整串一次，`^cat\s+…` 這種規則只比得到第一句；免審的指令沒有審查員看，所以政策層把每一句（去引號）再各比一次，命中就 DENY（`SafetyRules.check_statements`）。其他指令不多比，和原本一樣。
-5. **伺服器算、呼叫端帶不進來**：`RELAXABLE_TURN` 與開關由執行器（政策 environment）與終端（`relaxation` 參數）各自當下算；`get_execution_strategy` 只收 `RELAXATION_KEYS` 裡的鍵，帶不進模式、層級或子代理的鍵；沒給這次執行的隔離層級時不放寬（退回的代理人層級不算）。**終端只傳這兩個鍵**：終端那次分類沒有窄開關的鍵，傳子代理的鍵會讓窄開關打開的子代理每條指令都變成 DENY。
+5. **伺服器算、呼叫端帶不進來**：`RELAXABLE_TURN` 與開關由執行器（政策 environment）與終端（`relaxation` 參數）各自當下算；`get_execution_strategy` 只收 `RELAXATION_KEYS` 裡的鍵，帶不進模式、層級或子代理的鍵；沒給這次執行的隔離層級時不放寬（退回的代理人層級不算）。**終端只傳這幾個鍵**（[ADR-0375](0375-dynamic-shell-to-reviewer.md) 起多一個開關）：終端那次分類沒有窄開關的鍵，傳子代理的鍵會讓窄開關打開的子代理每條指令都變成 DENY。
 6. **看板互審的驗證指令分開**：`review/evidence.py` 呼叫 `classify_command` 時不傳 `relaxation`，行為不變。
 7. **降級自動失效**：專用空間的層級變 `none`（不是 executor）；靈魂自己的空間 `relaxable_turn` 變 False；按「我先離開」立刻降級，所以離開許可期間不套用。政策判完、清關之前剛好降級的，執行器在清關時收手（`_clear_unless_stopped` 的降級檢查包進 C1），回 `presence_lapsed`；直接呼叫終端時降級的，終端回 `presence_lapsed`（`_policy_refusal`），不說危險指令。
 8. **開關**：`relaxations.readonly_commands`，預設開。讀法、誰能改、寫錯時怎麼辦都照放寬類開關的共用規則（ADR-0370 決定 11），這裡只加一個欄位和安全設定「少按卡」裡的一列（「只看不改的指令直接跑」）。關掉立刻生效：執行器與終端每次都當下讀。存檔寫不進去時舊的值照舊生效；審查員與預算那兩區存檔時不送開關；「少按卡」這一區打開的只送和載入時（或上次存成功時）不同的那幾個，關著的每次都送（只會變嚴），後端沿用沒送的。所以早先開著的分頁不管存哪一項，都不會把別處關掉的又打開；畫面上顯示關著的，按儲存就真的關掉，就算別處剛打開過。反過來，別處關掉、這裡還顯示開著的，存檔後照舊是關的，那個分頁重新載入之前畫面上仍是舊值。
@@ -60,3 +61,7 @@
 - 執行器放行之後、終端再判一次之前，管理員剛好關掉開關：那一條照舊不跑，但訊息說是危險操作，統計已經記成「不用問就跑」。沒有多放行，也很少遇到。
 - 直接改 `autonomy.json` 要重開 touka-proxy 才生效；沒重開之前有人在畫面存了設定，檔案會被記憶體裡的舊值蓋掉。要立刻生效請用安全設定「少按卡」的開關。
 - e2e-real 的沙盒沒有執行器，C1 走不到：政策由 pytest 與 CI 裡有真執行器的 `tests/integration/test_isolation_linux.py` 驗，e2e-real 只驗統計畫面（後端啟動時先記一列）。
+
+## 2026-12-23 修訂（[ADR-0375](0375-dynamic-shell-to-reviewer.md)）
+
+- 規則 0 不變：動態 shell 一律不算只看不改，不會免審。執行器裡、可放寬的一輪、開關 `relaxations.dynamic_shell_review` 開著時，看得懂的由只有人能核准改成交審查員；兩個開關互不影響。隔離層級「不放寬規則」的例外因此多一項。

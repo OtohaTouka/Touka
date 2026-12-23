@@ -107,6 +107,7 @@ from src.utils.command_safety import (
     has_chaining_metacharacters,
     shell_note,
 )
+from src.utils.dynamic_shell import DYNAMIC_SHELL_REVIEW
 from src.utils.isolation_policy import IsolationLevel
 from src.utils.presence import (
     PARENT_IDENTITY,
@@ -144,7 +145,7 @@ def _classify_command_strategy(
     """終端指令政策（SSOT：``permission_service.classify_command``，含 C5 升級）。
 
     ``isolation`` 是這次執行取回的 grant 層級；沒給才退回代理人層級（全域預設）。
-    ``relaxation`` 是這裡當下算的放寬值（ADR-0371），只有這一輪與開關兩個鍵。
+    ``relaxation`` 是這裡當下算的放寬值（ADR-0371），只有這一輪與兩個開關（ADR-0375）。
     """
     return permission_service.classify_command(
         command, identity, auth_level, isolation=isolation, relaxation=relaxation
@@ -1262,7 +1263,7 @@ async def execute_command(
     # --- 🛡️ 統一安全政策核查 (SSOT Permission Gate) ---
     auth_level = kwargs.get("auth_level", "Manual")
     # 獲取安全決策 (ALLOW, CONFIRM, DENY) — C5: metachar escalation included
-    # 放寬只收伺服器當下算的這兩個值（ADR-0371）；子代理的鍵不傳：窄開關的子代理照舊送審
+    # 放寬只收伺服器當下算的這幾個值（ADR-0371、ADR-0375）；子代理的鍵不傳：窄開關的子代理照舊送審
     strategy = _classify_command_strategy(
         command,
         identity,
@@ -1271,6 +1272,7 @@ async def execute_command(
         relaxation={
             RELAXABLE_TURN: relaxable_turn(ctx, now, web_turn=on_web_stream(ctx)),
             READONLY_COMMANDS: autonomy_service.relaxations().readonly_commands,
+            DYNAMIC_SHELL_REVIEW: autonomy_service.relaxations().dynamic_shell_review,
         },
     )
 
@@ -1617,9 +1619,14 @@ EXECUTE_COMMAND_SCHEMA = {
             "不要自己用 > 導進檔案或手抄。在執行器裡、有人在場的網頁對話，只看不改的指令在 Auto "
             "直接跑（例如 ls、cat、grep、head、wc、find，不含 -exec、-delete；不含 git，看 git 用 "
             "git 工具；管理員可能關掉，VS Code 與子代理不適用）。Auto 模式下，指令裡有 $（變數、"
-            "$(…)）、寫進檔案的 > 或 >>、反引號、eval 時只有人能核准，沒人在場就會被拒：寫檔請用 "
-            "write，長指令請用 background=true（不要用 & 或 $!），停止用 stop_command。何時不要"
-            "用：單純讀寫檔案請優先用檔案動詞（read／write／edit 等——更安全、可審計、免核准）。"
+            "$(…)）、寫進檔案的 > 或 >>、反引號、eval 時只有人能核准，沒人在場就會被拒；一樣在執行"
+            "器裡、有人在場的網頁對話，寫到專案裡相對路徑的 >、>>、<<'EOF'、同一條指令設過的變數、"
+            "$!、$? 改由審查員看（指令名、> 的檔名不能是變數；git 那一句不能有變數或寫檔的 >；"
+            "bash -c、xargs、env、npx 那一句不能有變數；heredoc 的結尾字要加引號；for 的清單與 cd "
+            "的資料夾要寫死；不能有 $(…)、$HOME、X=$Y、source、( )、{ }、[[ ]]；管理員可能關掉），"
+            "紀錄檔與下載檔要寫在專案裡，不要寫 /tmp。寫檔請用 write，長指令請用"
+            " background=true（不要用 & 或 $!），停止用 stop_command。何時不要用："
+            "單純讀寫檔案請優先用檔案動詞（read／write／edit 等——更安全、可審計、免核准）。"
         ),
         "parameters": {
             "type": "object",

@@ -149,7 +149,7 @@ _POWER_WORDS: Final = frozenset(
 _POWER_ARGS: Final = frozenset({"poweroff", "reboot", "halt", "--shutdown", "kexec"})
 _CONTAINER_WORDS: Final = frozenset({"docker", "docker-compose", "podman"})
 _CONTAINER_STOP: Final = frozenset({"up", "down", "stop", "restart", "kill", "rm", "prune"})
-_DELETE_WORDS: Final = frozenset({"rm", "rmdir", "rd", "del", "erase", "remove-item", "ri"})
+DELETE_WORDS: Final = frozenset({"rm", "rmdir", "rd", "del", "erase", "remove-item", "ri"})
 _MOVE_WORDS: Final = frozenset({"mv", "move", "move-item", "mi", "ren", "rename", "rename-item"})
 _PATH_BACKSLASH_RE: Final = re.compile(r"\\(?=[\w.])")  # D:\proj 的反斜線是路徑；\( \; 是跳脫
 _HOME_WORDS: Final = frozenset({"~", "$home", "${home}", "%userprofile%", "$env:userprofile"})
@@ -158,7 +158,7 @@ _FIND_EXEC: Final = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
 _GIT_WRITE: Final = frozenset(
     {"checkout", "restore", "apply", "clean", "reset", "rm", "mv", "am", "stash", "switch"}
 )
-_WRITE_WORDS: Final = _DELETE_WORDS | frozenset(
+_WRITE_WORDS: Final = DELETE_WORDS | frozenset(
     {
         "mv", "move", "move-item", "mi", "ren", "rename", "rename-item",
         "cp", "copy", "copy-item", "cpi", "xcopy", "robocopy", "rsync", "scp",
@@ -223,6 +223,10 @@ _F8_SHELLS: Final = _SHELL_WORDS | frozenset(
     {"dash", "ksh", "mksh", "ash", "fish", "csh", "busybox"}
 )
 _F8_INLINE_OWNERS: Final = _F8_SHELLS | frozenset({"su", "runuser", "flock", "script", "npx"})
+# 參數或標準輸入裡的字會再當指令跑的程式（ADR-0375 用；底線自己不用這一份）
+PROGRAM_STARTERS: Final = (
+    _F8_INLINE_OWNERS | F8_ARGUMENT_FEEDERS | {"env", "sudo", "doas", "rbash", "tcsh", "sg"}
+)
 _STDIN_READERS: Final = _F8_SHELLS | frozenset({"source", "."})
 _STDIN_PATHS: Final = frozenset({"/dev/stdin", "/proc/self/fd/0", "-"})
 _F8_INLINE_FLAGS: Final = _INLINE_FLAGS | frozenset({"--command", "--call"})  # flock、npx
@@ -408,9 +412,9 @@ def _is_system_damage(word: str, args: list[str]) -> bool:
     if word == "kill":
         return any(a in {"1", "-1"} for a in lowered)
     if word == "find":
-        deletes = _find_runs(lowered, _DELETE_WORDS)
+        deletes = _find_runs(lowered, DELETE_WORDS)
         return deletes and any(_is_wipe_target(t) for t in _find_starts(lowered))
-    if word in _DELETE_WORDS:
+    if word in DELETE_WORDS:
         recursive = any(_RECURSIVE_FLAG_RE.fullmatch(a) for a in lowered)
         targets = [a for a in lowered if not _CMD_FLAG_RE.fullmatch(a)]
         return recursive and any(_is_wipe_target(a) for a in targets)
@@ -456,7 +460,7 @@ def _piped_delete_wipes(command: str) -> bool:
         for statement in _STATEMENT_RE.split(command)
         for left, right in pairwise(statement.split("|"))
         for words in _command_candidates(right)
-        if words[0] in _DELETE_WORDS
+        if words[0] in DELETE_WORDS
         for source in _command_candidates(left)
     )
     for source, words in pairs:
@@ -715,8 +719,8 @@ def _removes(words: list[str]) -> bool:
     """刪除、搬走或清空：rm、mv 類、find -delete、rsync --delete、robocopy /MIR、git clean。"""
     name, args = words[0], [a.lower() for a in words[1:]]
     return (
-        name in _DELETE_WORDS | _MOVE_WORDS
-        or (name == "find" and _find_runs(args, _DELETE_WORDS))
+        name in DELETE_WORDS | _MOVE_WORDS
+        or (name == "find" and _find_runs(args, DELETE_WORDS))
         or (name == "rsync" and any(a.startswith("--delete") for a in args))
         or (name == "robocopy" and any(a in {"/mir", "/purge"} for a in args))
         or (name == "git" and "clean" in args)

@@ -91,6 +91,7 @@ from src.tools.execution_context import APPROVED_BY_AUTO_REVIEWER, build_executi
 from src.tools.execution_policy import ToolExecutionClass, classify_registered_tool
 from src.utils.auth_mode import AUTO_MODES, normalize_auth_mode
 from src.utils.command_safety import effective_shell
+from src.utils.dynamic_shell import DYNAMIC_SHELL_REVIEW
 from src.utils.hard_floor import floor_tool_action
 from src.utils.isolation_policy import LOCAL_TERMINAL_TOOL
 from src.utils.mcp_request_identity import mcp_request_context as build_mcp_request_context
@@ -1276,9 +1277,10 @@ class ToolExecutor:
                 "parent_present": not presence_lapsed(ctx, now),
                 # Manual 下不跳卡的內部記帳（ADR-0354）：有人在場的聊天那一輪、只改自己的清單
                 "attended_turn": attended_turn(ctx),
-                # C 段的放寬（ADR-0371）：可以放寬的這一輪、只看不改指令的開關（只由伺服器算）
+                # C 段的放寬（ADR-0371、ADR-0375）：可以放寬的這一輪與各自的開關（只由伺服器算）
                 RELAXABLE_TURN: relaxable_turn(ctx, now, web_turn=on_web_stream(ctx)),
                 READONLY_COMMANDS: autonomy_service.relaxations().readonly_commands,
+                DYNAMIC_SHELL_REVIEW: autonomy_service.relaxations().dynamic_shell_review,
                 "own_task_list": await _own_task_list(name, policy_action, args, identity, ctx),
             },
         )
