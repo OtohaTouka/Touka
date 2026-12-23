@@ -47,8 +47,8 @@ class _Slot:
     def show(self, one: Running) -> None:
         self.run = one.id
         command, place = flat(one.command, _COMMAND_CHARS), flat(one.place, _PLACE_CHARS)
-        text = f"「{command}」\n在 {place}，跑了 {duration_text(one.seconds)}"
-        self.label.configure(text=text)
+        time = "還沒開始" if one.starting else f"跑了 {duration_text(one.seconds)}"
+        self.label.configure(text=f"「{command}」\n在 {place}，{time}")
         self.button.configure(
             text=_STOPPING if one.stopping else _STOP,
             state="disabled" if one.stopping else "normal",

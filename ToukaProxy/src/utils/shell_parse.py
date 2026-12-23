@@ -1,8 +1,8 @@
 """照 shell 規則拆句、去掉引號（純函式，禁令 18）：底線（``hard_floor``）與「只看不改」共用一份.
 
 從 ``hard_floor`` 搬來（ADR-0371），拆法一字不變。``shell_words`` 另外記下每個字有沒有沒加引號的
-萬用字元（``*``、``?``）與 ``[``，給只看不改的判斷用（``readonly_command``）；它只照 POSIX 拆，
-因為執行器一律跑 Linux 的 bash（日後執行器改跑別的 shell，那個判斷就不得套用）。
+萬用字元（``*``、``?``）與 ``[``，給只看不改的判斷用（``readonly_command``）；它只照 POSIX 拆，因為
+執行器一律跑 Linux 的 bash（日後執行器改跑別的 shell，那個判斷就不得套用）。
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ _REDIRECT_OP_RE: Final = re.compile(r"&?[<>]+[&|-]?")  # 2>&1、> out、<<-EOF�
 
 @dataclass(frozen=True)
 class ShellWord:
-    """拆出來的一個字：去掉引號後的文字，加上沒加引號的部分有沒有萬用字元或 ``[``."""
+    """拆出來的一個字：去掉引號後的文字，加上沒加引號的部分有沒有萬用字元與 ``[``."""
 
     text: str
     globbed: bool  # 有沒加引號的 * 或 ?
@@ -47,7 +47,7 @@ def _tokenize(text: str, *, posix: bool) -> list[list[ShellWord]] | None:
     word: list[str] = []
     marks: list[str] = []  # 這個字沒加引號的普通字元
     in_word, i = False, 0
-    parens = paren_pairs(text) if "$(" in text else {}
+    parens = _paren_pairs(text) if "$(" in text else {}
     while i < len(text):
         end = _substitution_end(text, i, parens)
         if end < 0 and (text[i] in _SHELL_OPERATORS or text[i].isspace()):
@@ -74,18 +74,18 @@ def _tokenize(text: str, *, posix: bool) -> list[list[ShellWord]] | None:
 
 def _word(parts: list[str], marks: list[str]) -> ShellWord:
     plain = "".join(marks)
-    return ShellWord("".join(parts), globbed="*" in plain or "?" in plain, bracket="[" in plain)
+    return ShellWord("".join(parts), "*" in plain or "?" in plain, "[" in plain)
 
 
 def substitutions(text: str) -> list[str]:
     """最外層 ``$(…)``、`` `…` `` 的內容（照括號配對位置取，內容含右括號也不會切錯）。"""
-    spans = [(s, e) for s, e in paren_pairs(text).items() if text[s - 1 : s] == "$"]
+    spans = [(s, e) for s, e in _paren_pairs(text).items() if text[s - 1 : s] == "$"]
     spans += [(m.start(), m.end() - 1) for m in re.finditer("`[^`]*`", text)]
     last = -1  # 依開頭排序，略過包在前一段裡的
     return [text[s + 1 : (last := e)] for s, e in sorted(spans) if s > last]
 
 
-def paren_pairs(text: str) -> dict[int, int]:
+def _paren_pairs(text: str) -> dict[int, int]:
     """每個 ``(`` 的位置對到配對的 ``)``（不看引號；沒配到的不列）."""
     pairs: dict[int, int] = {}
     stack: list[int] = []

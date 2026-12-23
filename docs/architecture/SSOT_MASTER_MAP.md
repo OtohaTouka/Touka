@@ -204,7 +204,7 @@
 | 整次 run 金額（畫面 `token_usage` 與稽核 CSV 同一個值） | `services/telemetry.py` `run_cost_usd`、`is_long_prompt`；`handlers/react_core.py` `_RunUsage.long_totals` | `react_core`、`log_usage_audit(cost_usd=)` |
 | 這一回合 Auto 審查員的花費（畫面另外一顆，不加進 `token_usage`；ADR-0342 PR C） | `services/auto_reviewer.py` `ReviewUsage`、`_usage_of`、`REVIEW_USAGE_CTX`；`services/tool_executor.py` `_report_review_usage`；`utils/progress_events.py` `review_usage_event` | `ToolExecutor` 送審處；子代理（`tools/subagent_tools.py`）與心跳的每個脈衝（`routers/heartbeat.py`）歸零；ToukaChat `useProgress.describeProgress`、`AgentActivityStrip` |
 | 審查員等待預設與上限 | `models/autonomy.py` `AutoReviewConfig.timeout_s`（60，`gt=0, le=120`）＋`config/autonomy.json.example`；前端 `useAutoReviewSettings` `REVIEWER_TIMEOUT_MAX_S`（對齊 `le=120`） | `auto_reviewer._config`；ToukaChat 審查員卡片 |
-| 放寬類的開關（第二批 C 段） | `models/autonomy.py` `RelaxationsConfig`（一欄一個開關，預設 true；只有剛好 `true` 是開，`effective()` 對寫壞的一段回全關）＋`config/autonomy.json.example` 的 `relaxations`；實際生效的值只看 `autonomy_service.relaxations()`（讀不到、整份壞掉或這一段寫壞時全關），`routers/autonomy._current_config()` 給 GET 與 POST 比對；啟動健檢用 `StoredAutonomyConfig`（這一段寫錯不中止）；沒送的鍵沿用、只有人類 admin 能改。ADR-0370 決定 11。欄位：`card_waits_for_owner`（C4）、`readonly_commands`（C1、C5，ADR-0371） |
+| 放寬類的開關（第二批 C 段） | `models/autonomy.py` `RelaxationsConfig`（一欄一個開關，預設 true；只有剛好 `true` 是開，`effective()` 對寫壞的一段回全關）＋`config/autonomy.json.example` 的 `relaxations`；實際生效的值只看 `autonomy_service.relaxations()`（讀不到、整份壞掉或這一段寫壞時全關），`routers/autonomy._current_config()` 給 GET 與 POST 比對；啟動健檢用 `StoredAutonomyConfig`（這一段寫錯不中止）；沒送的鍵沿用、只有人類 admin 能改。ADR-0370 決定 11。欄位：`card_waits_for_owner`（C4）、`readonly_commands`（C1，ADR-0371） |
 | 人工實測的最壞估價取貴檔 | `tests/smoke/manual/memory_eval_probe.py` `_dearest_rate` | 記憶評估工具、`thinking_latency_probe.py` |
 | 記憶評估的價目依據（查不到拒跑、家族估價標示；ADR-0284） | `tests/smoke/manual/memory_eval_probe.py` `_price_basis`（讀 `pricing.resolve` 與價目表私有部分） | 記憶評估工具（延遲實測腳本不用） |
 | 記憶評估的通過率範圍、兩次比較、評估程式雜湊（ADR-0284） | `tests/memory_eval/stats.py`（`wilson`、`newcombe`、`eval_code_hash`、`EVAL_CODE_FILES`、`compare_reports`） | `runner.BatchReport`、`memory_eval_probe.py`、比較工具 `python -m tests.memory_eval.stats` |
@@ -426,10 +426,9 @@
 | 子代理寫不到的檔案範圍（個人空間、舊對話庫，只擋寫；ADR-0309 再修訂） | `presence.SUBAGENT_UNWRITABLE_VAULTS`、`presence.is_subagent_run`、`presence.subagent_cannot_write` | ToolLayer 改列 `file_verbs.file_verb_schema` 投影的版本（寫入動詞只剩 project）；`file_verbs._scope_error`（寫入動詞）與 Proxy `vault_tools` 橋（讀以外的動作）拒絕，句子在 `vault_tools.subagent_scope_error` |
 | 誰能把對話存成 Auto／YOLO | `auth_mode.authorize_auth_mode`，只由 `ui_sessions._authorized_changes`（對話存檔）呼叫 | 對話存檔；MonitorLayer 不再判斷 |
 | 三模式決策表（含 Auto 的 `REVIEW` 與動態 shell `HUMAN_ONLY`） | `AuthPoliciesConfig._evaluate_rules`（`models/safety.py`）；動態 shell 偵測與分類 `command_safety.dynamic_shell_kind`（ADR-0355 決定 9） | Gate 1、Gate 2、`classify_command`、MCP MRTR |
-| C 段放寬的共同條件（執行器裡、可放寬的一輪、Auto／YOLO、不是子代理、開關開著；ADR-0371） | `models/safety.attended_executor_relaxation`；這一輪可不可以放寬 `presence.relaxable_turn`（政策 environment 鍵 `RELAXABLE_TURN`）；呼叫端能帶的鍵 `permission_service.RELAXATION_KEYS` | Gate 2（`tool_executor`）、`classify_command`（終端只傳這一輪與開關兩個鍵） |
-| YOLO 串接照跑時仍要升級的寫法（看不出要跑什麼、和 bash 可能拆得不同；ADR-0371） | `hard_floor.hides_command_word`、`command_safety.has_embedded_commands`（`RELAXED_ESCALATION_RE`） | `PermissionService.classify_command` |
-| 只看不改的指令（程式名單、逐指令的參數名單、長度與句數上限；ADR-0371） | `src/utils/readonly_command.py`（`is_readonly_command`、`READONLY_PROGRAMS`、`MAX_READONLY_COMMAND_CHARS`、`MAX_READONLY_STATEMENTS`、`READONLY_COMMAND_REASON`） | `models/safety._readonly_command`（Auto 不送審）；統計碼 `review_codes.AUTO_ALLOW_CODES` |
-| 只看不改指令免審、YOLO 串接照跑開著沒（`relaxations.readonly_commands`；ADR-0371） | `autonomy_service.relaxations().readonly_commands`（規則見上面「放寬類的開關」，ADR-0370） | `tool_executor`、`tools/terminal`、ToolLayer 的 `<approval_context>` |
+| C 段放寬的共同條件（執行器裡、可放寬的一輪、Auto／YOLO、不是子代理、開關開著；ADR-0371） | `models/safety.attended_executor_relaxation`；這一輪可不可以放寬 `presence.relaxable_turn`（政策 environment 鍵 `RELAXABLE_TURN`）；是不是網頁的那一輪 `parent_turn.on_web_stream`（C4 的 `card_waits_for_owner` 也用它）；呼叫端能帶的鍵 `permission_service.RELAXATION_KEYS` | Gate 2（`tool_executor`）、`classify_command`（終端只傳這一輪與開關兩個鍵） |
+| 只看不改的指令（程式名單、逐指令的參數名單、長度與句數上限；ADR-0371） | `src/utils/readonly_command.py`（`is_readonly_command`、`READONLY_PROGRAMS`、`MAX_READONLY_COMMAND_CHARS`、`MAX_READONLY_STATEMENTS`、`SOURCE_KINDS`、`READONLY_COMMAND_REASON`） | `models/safety._readonly_command`（Auto 不送審）、`PermissionService.classify_command` 看它放行的原因（YOLO 的串接不升級）；統計碼 `review_codes.AUTO_ALLOW_CODES` |
+| 只看不改指令免審開著沒（`relaxations.readonly_commands`；ADR-0371） | `autonomy_service.relaxations().readonly_commands`（規則見上面「放寬類的開關」，ADR-0370） | `tool_executor`、`tools/terminal`、ToolLayer 的 `<approval_context>` |
 | 有沒有人在場 | `src/utils/presence.py`（`is_human_present`，只看伺服器設的 `heartbeat_run`／`subagent_run`／`dispatch_run`） | ToolExecutor、ToolLayer、MCP 互動出口 |
 | 使用者原意（審查員的資料） | `src/utils/user_intent.py`（`UserIntent`） | MonitorLayer、心跳、UI 重跑、子代理 → 審查員 |
 | 使用者原意（新標準，範圍較大；ADR-0356） | `src/utils/user_intent.py` `chat_intent_attended`（`AttendedIntent`、`ATTENDED_MAX_MESSAGES`、`ATTENDED_TOTAL_CHARS`）；存下的一則話寫成什麼字 `said_in`（只看 `role` 與 `content`）；只在 `sent_messages_db.record_turn` 算，放在 `SentState.intent`，不看請求帶來的訊息（ADR-0357） | `admit_ui_stream` → dispatcher → `attended_review` |
@@ -544,8 +543,8 @@
 
 | 責任 | 唯一來源 | 使用者 |
 |---|---|---|
-| 指令 → ALLOW／CONFIRM／REVIEW／HUMAN_ONLY／DENY（含 C5 串接字元升級；2c 起含底線與 Auto 審查員，ADR-0246；執行器裡、可放寬的一輪只升級嵌入，ADR-0371） | `PermissionService.classify_command`（`relaxation` 只有終端傳） | `execute_command`、互審 `policy_command_gate`（不傳 `relaxation`，照舊） |
-| 串接字元偵測、放寬時仍要升級的嵌入（純函式） | `src/utils/command_safety.py`（`has_chaining_metacharacters`、`has_embedded_commands`）；指令字是變數或拆不了 `hard_floor.hides_command_word`，黑名單逐句比 `hard_floor.chained_statements` | 同上 |
+| 指令 → ALLOW／CONFIRM／REVIEW／HUMAN_ONLY／DENY（含 C5 串接字元升級；2c 起含底線與 Auto 審查員，ADR-0246；執行器裡、可放寬的一輪，整條只看不改的串接不升級，ADR-0371） | `PermissionService.classify_command`（`relaxation` 只有終端傳） | `execute_command`、互審 `policy_command_gate`（不傳 `relaxation`，照舊） |
+| 串接字元偵測（純函式） | `src/utils/command_safety.py` | 同上 |
 | 子程序淨化環境（呼叫端 env 亦過同一道過濾） | `EvolutionPathGuard.get_clean_env`／`strip_sensitive_env` | terminal、互審蒐證、演化沙箱 |
 | 子程序啟動與新行程群組 | `execution_broker.spawn_exec`／`run_sync`（ADR-0239） | 全部子程序（例外見 `tests/lint/test_security_kernel_ratchet.py`） |
 | 連坐殺行程樹 | `process_registry.terminate_process_tree` | terminal、互審蒐證、dispatch supervisor |
@@ -911,7 +910,7 @@ repo 是代理人寫得到的：讀取一律在 proxy 內用純 Python 讀 `.git
 | 共用專案根閘門 | `services/project_root_gate.check_project_root`（專案檔案工具已改用；`structural=True` 另看專用空間的結構層）；不能用時給模型的說法是同檔的 `root_refusal`（檔案工具與 `git` 共用；只決定怎麼說，擋不擋看 `ProjectRootVerdict`） |
 | 專案清單（前端） | `ToukaChat/src/lib/providers/ProjectProvider.tsx` 的 `useProjects`（`projects`、`isLoading`、`refreshProjects`）；`hooks/useProjects` 只有動作，存檔或刪除後由專案頁重抓 |
 | 金鑰掃描（commit 前的檢查用） | `utils/secrets.find_secrets`、`SecretHit`、`SecretScanIncompleteError`（逾時或命中太多）；分段與時限 `SECRET_SCAN_*`；樣式仍是同檔的 `_CONTENT_SECRET_PATTERNS`（PRIVATE KEY 那條具名為 `_PRIVATE_KEY_PATTERN`，新掃描改找標記） |
-| 金鑰檔名（`.env` 類、Touka 的密碼檔） | `utils/hard_floor.is_secret_path`（共用 `_SECRET_FILES`、`_SECRET_TAILS`、`is_env_file_name`） |
+| 金鑰檔名（`.env` 類、Touka 的密碼檔） | `utils/hard_floor.is_secret_path`（共用 `SECRET_FILES`、`SECRET_TAILS`、`is_env_file_name`） |
 | 讀 git 的服務（狀態、diff、log、分支、HEAD、回合快照） | `services/git_read.py`（commit 訊息與作者名的上限 `MAX_SUBJECT_CHARS`、`MAX_AUTHOR_CHARS`）：入口 `head_summary`、`status`、`file_diff`、`log`、`branches`、`snapshot`、`compare_snapshots`；`state` 常數（`OK`、`NO_GIT`、`UNSUPPORTED`、`OUTSIDE`、`TOO_LARGE`、`TIMEOUT`、`BAD_REQUEST`）、`GitBusyError`、`GitStateError`；同時數 `MAX_PARALLEL_READS`（畫面與工具）、`MAX_PARALLEL_SNAPSHOTS`（回合快照），時限 `READ_SECONDS`、`SNAPSHOT_*_SECONDS`、上限 `MAX_STATUS_PATHS`、`MAX_SNAPSHOT_PATHS`、`MAX_DIR_ENTRIES`、`MAX_INDEX_BYTES`、`MAX_INDEX_SEGMENTS`、`MAX_HASH_BYTES`、`MAX_IGNORE_TOTAL`、`MAX_STATUS_FILES`、`MAX_LOG`、`MAX_TURN_FILES`、`MAX_TURN_COMMITS`、`MAX_TURN_ANCESTORS`；一個 store 的讀取次數 `git_objects.MAX_STORE_READS` |
 | gitignore 比對 | `utils/git_ignore.py`：`Ignores`、`IgnoreLimitError`、上限 `MAX_RULE_CHARS`、`MAX_DOUBLE_STARS`、`MAX_RULES`、`MAX_IGNORE_BYTES`、`MAX_IGNORE_WORK`；`core.ignorecase` 由 `git_config.RepoConfig.ignorecase` 讀 |
 | 文字 diff | `utils/git_diff.py`：`text_diff`、`is_binary`、`TextDiff`、上限 `MAX_DIFF_BYTES`、`MAX_DIFF_LINES`、`MAX_EDIT_DISTANCE`、`CONTEXT_LINES` |

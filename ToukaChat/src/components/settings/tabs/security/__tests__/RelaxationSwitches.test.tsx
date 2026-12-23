@@ -42,6 +42,15 @@ describe('RelaxationSwitches', () => {
     }
   });
 
+  it('the reviewer rules screen says read-only commands skip the rules, and names the switch', () => {
+    for (const locale of [zhTW, en]) {
+      const text = locale.projects.reviewer_rules.explain;
+      expect(text).toContain('ls');
+      expect(text).toContain(locale.settings.relaxations.title);
+      expect(text).toContain(locale.settings.relaxations.readonly_commands);
+    }
+  });
+
   it('only an admin gets the tab these switches are on', () => {
     expect(visibleSettingsTabs(false).map(tab => tab.id)).not.toContain('security');
     expect(visibleSettingsTabs(true).map(tab => tab.id)).toContain('security');

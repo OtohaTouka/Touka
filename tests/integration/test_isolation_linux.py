@@ -86,7 +86,6 @@ from src.tools.builtin import evolution
 from src.utils import touka_dirs
 from src.utils.mcp_origin import OriginRecord, RawMcpEntry, classify
 from src.utils.permission_repair import set_permission_repair
-from src.utils.presence import TURN_PRESENCE, TURN_STREAM_ID
 from src.utils.time_utils import get_monotonic_ms
 from src.utils.touka_dirs import scan_below
 
@@ -94,6 +93,7 @@ from tests.helpers import mcp_asgi_peers
 from tests.helpers.evolution_stdio_peer import EVOLUTION_PROBE_SOURCE, build_skill_venv
 from tests.support.isolation import match_state_root
 from tests.support.presence import fresh
+from tests.support.web_turn import install_buffer, web_turn
 from tests.support.zone_records import expect_zone_refusal, raises_zone
 from tests.support.zone_roots import point_zone_roots
 
@@ -3027,7 +3027,7 @@ async def test_executor_timeout_kills_the_remote_command(tmp_path, monkeypatch, 
     assert await _gone(child, 10)
 
 
-# ── 只看不改的指令免審、YOLO 串接照跑（ADR-0371）：真的執行器 ──────────────────────────
+# ── 只看不改的指令免審（ADR-0371）：真的執行器 ──────────────────────────
 
 
 _PROXY_CONFIG = Path(__file__).resolve().parents[2] / "ToukaProxy" / "config"
@@ -3047,11 +3047,12 @@ def _readonly_wiring(monkeypatch, wiring, touka_landlock_requirement: bool) -> N
     monkeypatch.setattr(terminal, "take_grant", lambda *_a, **_k: wiring.grant)
 
 
-def _attended_turn(**extra) -> dict:
-    return {
-        "resumable_stream": True, TURN_STREAM_ID: "st-c1", "human_principal_id": "owner-c1",
-        "incognito": False, TURN_PRESENCE: fresh(), **extra,
-    }
+async def _attended_turn(monkeypatch, *, idle: float = 0) -> dict:
+    """網頁的那一輪：放寬只認網頁串流上掛的時鐘（ADR-0371 決定 1）."""
+    _entry, _clock, fields = await web_turn(
+        install_buffer(monkeypatch), session_id="s-c1", clock=fresh(idle=idle)
+    )
+    return {**fields, "incognito": False}
 
 
 async def _run_in_executor(command: str, mode: str, ctx: dict) -> str:
@@ -3060,25 +3061,26 @@ async def _run_in_executor(command: str, mode: str, ctx: dict) -> str:
     )
 
 
+@pytest.mark.parametrize("mode", ["Auto", "YOLO"])
 async def test_readonly_command_runs_in_the_executor_without_review(
-    tmp_path, monkeypatch, executor, touka_landlock_requirement
+    tmp_path, monkeypatch, executor, touka_landlock_requirement, mode
 ):
     wiring = await _executor_wiring(monkeypatch, executor, tmp_path)
     _readonly_wiring(monkeypatch, wiring, touka_landlock_requirement)
     (wiring.drive / "a.txt").write_text("hello\n", encoding="utf-8")
-    result = await _run_in_executor("ls && cat a.txt", "Auto", _attended_turn())
+    result = await _run_in_executor("ls && cat a.txt", mode, await _attended_turn(monkeypatch))
     assert "[EXIT_CODE: 0]" in result and "hello" in result
 
 
-async def test_yolo_chained_command_runs_in_the_executor(
+async def test_yolo_chain_that_writes_is_not_run_in_the_executor(
     tmp_path, monkeypatch, executor, touka_landlock_requirement
 ):
     wiring = await _executor_wiring(monkeypatch, executor, tmp_path)
     _readonly_wiring(monkeypatch, wiring, touka_landlock_requirement)
-    (wiring.drive / "sub").mkdir()
-    (wiring.drive / "sub" / "a.txt").write_text("chained\n", encoding="utf-8")
-    result = await _run_in_executor("cd sub && ls && cat a.txt", "YOLO", _attended_turn())
-    assert "[EXIT_CODE: 0]" in result and "chained" in result
+    monkeypatch.setattr(terminal, "_is_touka_ui_available", lambda: False)
+    result = await _run_in_executor("mkdir sub && ls", "YOLO", await _attended_turn(monkeypatch))
+    assert json.loads(result)["reason"] == "ui_unavailable"
+    assert not (wiring.drive / "sub").exists()
 
 
 async def test_readonly_command_after_the_hour_is_refused_in_the_executor(
@@ -3086,7 +3088,7 @@ async def test_readonly_command_after_the_hour_is_refused_in_the_executor(
 ):
     wiring = await _executor_wiring(monkeypatch, executor, tmp_path)
     _readonly_wiring(monkeypatch, wiring, touka_landlock_requirement)
-    lapsed = _attended_turn(**{TURN_PRESENCE: fresh(idle=3600)})
+    lapsed = await _attended_turn(monkeypatch, idle=3600)
     result = await _run_in_executor("ls", "Auto", lapsed)
     assert "[EXIT_CODE" not in result
     assert json.loads(result)["reason"] == "presence_lapsed"

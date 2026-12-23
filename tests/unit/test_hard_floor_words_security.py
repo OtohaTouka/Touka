@@ -344,6 +344,14 @@ _CASES += [
     # 內嵌到拆不下去的那一層，Windows 路徑的 git 看原文才認得出來
     ("F8", r'''cmd /c "cmd /c \"cmd /c \\\"cmd /c '.\bin\git branch -D x'\\\"\""'''),
     ("F8", "git reset>out"),  # 緊接著重導向的詞還是詞
+    # -a 的值（argv0）不佔掉試的次數：加了 -a 之後，原本認得出的照樣認得出（ADR-0371 只會多擋）
+    ("F7", "env -a env -a env -a rm -rf ~"),
+    ("F7", "exec -a env -u env -u kill -9 1"),
+    ("F7", "env --argv0 env -u env -u rm -rf ~"),
+    ("F7", "env -a x -u A -u rm -rf ~"),
+    ("F7", "env -a sudo -S env -C B -u rm -rf ~"),  # 跳過 argv0 的那條路排在最後才試
+    ("F8", "exec -a x env -a y git branch -D x"),
+    ("F8", "exec -a -x git branch -D x"),
     ("F8", "parallel ::: 'echo git'"),
     ("F8", "echo it's git-foo"),  # 拆不了時，git- 開頭的也算
     # 以下只是提到 git，或沒有會擋的動作

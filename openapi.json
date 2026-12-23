@@ -29477,6 +29477,10 @@
           "stopping": {
             "type": "boolean",
             "title": "Stopping"
+          },
+          "starting": {
+            "type": "boolean",
+            "title": "Starting"
           }
         },
         "additionalProperties": false,
@@ -29491,10 +29495,11 @@
           "subfolder",
           "command",
           "seconds",
-          "stopping"
+          "stopping",
+          "starting"
         ],
         "title": "LocalRunSeen",
-        "description": "正在跑的程式。``stopping``：已經叫它停，還沒停完。"
+        "description": "正在跑的程式。``stopping``：已經叫它停，還沒停完；``starting``：還沒開始，可能不會跑。"
       },
       "LocalRunStopRequest": {
         "properties": {
@@ -29591,6 +29596,10 @@
             "type": "boolean",
             "title": "Stopping"
           },
+          "starting": {
+            "type": "boolean",
+            "title": "Starting"
+          },
           "session_id": {
             "anyOf": [
               {
@@ -29615,7 +29624,8 @@
           "subfolder",
           "command",
           "seconds",
-          "stopping"
+          "stopping",
+          "starting"
         ],
         "title": "LocalRunView",
         "description": "設定頁看的一個；``session_id`` 是 Touka 還記得的那段對話，重開過就沒有。"

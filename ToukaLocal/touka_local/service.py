@@ -240,8 +240,8 @@ _MODEL_MESSAGES: Final = {
     "run_stopped": "The user stopped everything while this command was starting.",
     "run_withdrawn": "Touka took this command back.",
     "run_crowded": (
-        "Programs on this computer are using almost all the window resources Windows has, so "
-        "nothing new starts. Close some programs and try again."
+        "Almost all the window resources Windows has are in use, or the helper cannot check them "
+        "right now, so nothing new starts. Close some programs and try again."
     ),
     "run_late": "The command took too long to start, so it was not run.",
     "run_failed": (

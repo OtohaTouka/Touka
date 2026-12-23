@@ -68,7 +68,7 @@
     - **`ToukaProxy/src/utils/csrf_guard.py`** `verify_origin()` — CSRF Origin 標頭白名單驗證（名單來自 `ui_origin.py`）
     - **`ToukaProxy/src/utils/ui_origin.py`** `is_ui_origin()` — 哪些網頁算 Touka 自己的唯一判斷，CORS 與 `csrf_guard` 共用（ADR-0337）
     - **`ToukaProxy/src/utils/rate_limiter.py`** `RateLimiter` — IP 滑動視窗速率限制
-    - **`ToukaProxy/src/tools/terminal.py`** `_classify_command_strategy()` — Shell metachar 偵測與升級（執行器裡、可放寬的一輪只升級嵌入，ADR-0371）
+    - **`ToukaProxy/src/tools/terminal.py`** `_classify_command_strategy()` — Shell metachar 偵測與升級
     - **`ToukaProxy/src/tools/builtin/evolution.py`** `_build_jail_code()` — 演化沙箱用 `json.dumps()` 轉義動態程式碼
     - **`ToukaProxy/src/services/evolution_security.py`** `get_clean_env()` — 沙箱環境變數黑名單+顯式移除雙保險
     - **`ToukaProxy/src/services/auth_service.py`** `_atomic_users_write()` — users.json 原子 read-modify-write 原語（threading.Lock）
