@@ -29,12 +29,17 @@ function notWaiting({ waitingAtHelper: _previous, ...step }: ToolStep): ToolStep
   return step;
 }
 
+/** 串流不管怎麼結束都要叫：後端「不等了」的事件收不到了。 */
+export function stopWaiting(tree: TreeHistory, assistantId: string): TreeHistory {
+  const node = tree.messages[assistantId];
+  if (!node?.steps) return tree;
+  return { ...tree, messages: { ...tree.messages, [assistantId]: { ...node, steps: node.steps.map(notWaiting) } } };
+}
+
 function flagNode(tree: TreeHistory, assistantId: string, flag: 'generationFailed' | 'generationStopped'): TreeHistory {
   const node = tree.messages[assistantId];
   if (!node) return tree;
-  // 串流斷了，後端「不等了」的事件收不到
-  const steps = node.steps?.map(notWaiting);
-  return { ...tree, messages: { ...tree.messages, [assistantId]: { ...node, ...(steps && { steps }), [flag]: true } } };
+  return { ...tree, messages: { ...tree.messages, [assistantId]: { ...node, [flag]: true } } };
 }
 
 /** 串流以錯誤結束：在那則回覆記下，畫面才看得出是模型沒有回成功（ADR-0292）。 */

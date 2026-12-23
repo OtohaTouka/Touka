@@ -6,7 +6,7 @@ import '@/lib/i18n';
 const held = {
     lease: { kind: 'loading' } as { kind: string; data?: Record<string, unknown> },
     sending: false,
-    problem: null as 'changed' | 'failed' | null,
+    problem: null as { lease: string; kind: 'changed' | 'failed' } | null,
     end: vi.fn(async () => undefined),
 };
 vi.mock('@/hooks/settings/useLocalLease', () => ({ useLocalLease: () => held }));
@@ -38,7 +38,7 @@ describe('LocalLeasePanel（ADR-0353 PR 7b）', () => {
         [{ state: 'ended', lease_id: 'L1' }, /現在沒有租約/],
         [{ state: 'unreadable' }, /租約檔讀不到或刪不掉/],
         [{ state: 'unsaved' }, /還沒把這件事存好/],
-        [{ state: 'unknown' }, /小幫手沒有回報，看不到租約現在怎麼樣/],
+        [{ state: 'unknown' }, /看不到租約現在怎麼樣，也看不到有沒有結束/],
     ])('一種狀態一句話：%j', (data, text) => {
         lease(data);
         shown();
@@ -137,12 +137,22 @@ describe('LocalLeasePanel（ADR-0353 PR 7b）', () => {
         held.sending = true;
         const { rerender } = shown();
         expect((screen.getByRole('button', { name: '結束租約' }) as HTMLButtonElement).disabled).toBe(true);
-        held.problem = 'changed';
-        rerender(<LocalLeasePanel programFolder={false} />);
-        expect(screen.getByText('租約已經換過或沒有了，這次沒有結束什麼。')).toBeDefined();
-        held.problem = 'failed';
-        rerender(<LocalLeasePanel programFolder={false} />);
-        expect(screen.getByText(/不確定有沒有送到/)).toBeDefined();
+    });
+
+    it.each([
+        ['還是那一個', active, 'failed', true],
+        ['看不到現在怎麼樣', { state: 'unknown' }, 'failed', true],
+        ['換成新的了', { ...active, lease_id: 'L2' }, 'failed', false],
+        ['已經在等它結束', { ...active, state: 'ending' }, 'failed', false],
+        ['已經結束', { state: 'ended' }, 'failed', false],
+        ['換成新的了', { ...active, lease_id: 'L2' }, 'changed', true],
+        ['已經結束', { state: 'none' }, 'changed', false],
+    ] as const)('要求結束沒成功，現在%s：不留舊的話（%j、%s）', (_name, data, kind, shows) => {
+        lease(data);
+        held.problem = { lease: active.lease_id, kind };
+        shown();
+        const text = kind === 'failed' ? /不確定有沒有送到/ : '租約已經換過或沒有了，這次沒有結束什麼。';
+        expect(screen.queryByText(text) !== null).toBe(shows);
     });
 
     it('還沒讀到什麼都不顯示；讀不到、不是配對的人各說一句', () => {

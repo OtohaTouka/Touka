@@ -24,15 +24,16 @@ export function LocalRunRow({ row, state, children }: LocalRunRowProps) {
         // Touka 重開過就不知道是哪段對話，用小幫手開始時看到的標題
         title: sessions.find((session) => session.id === row.session_id)?.title || row.conversation,
         folder: row.subfolder ? `${row.folder}\\${row.subfolder}` : row.folder,
-        by: t(`${PREFIX}by.${row.decided_by}`),
     };
+    // 誰放行的自己一行：不和小幫手給的名字混在一起
+    const by = t(`${PREFIX}by.${row.decided_by}`);
     return (
         <li className="bg-background border border-input rounded-xl py-2.5 px-4 space-y-1">
             <p className="max-h-24 overflow-y-auto whitespace-pre-wrap break-all font-mono text-xs text-foreground">
                 {showWords(row.command)}
             </p>
             <p className="text-xs text-muted-foreground break-words">{showWords(t(`${PREFIX}about`, about))}</p>
-            <p className="text-xs text-muted-foreground">{state}</p>
+            <p className="text-xs text-muted-foreground">{t(`${PREFIX}state`, { by, state })}</p>
             {children}
         </li>
     );

@@ -1,20 +1,27 @@
 import { useCallback, useState } from 'react';
 import { fetchTouka, getActiveProxyUrl } from '@/lib/connections';
-import type { LocalRunList, LocalRunStopRequest, LocalRunStopResult } from '@/lib/types';
+import type { LocalRunList, LocalRunStopRequest, LocalRunStopResult, LocalRunView } from '@/lib/types';
 import { askLocalBridge, useLocalBridgeRead } from './useLocalBridgeRead';
 
-const requestRuns = () => fetchTouka(getActiveProxyUrl(), '/v1/local-bridge/runs');
+const requestRuns = (signal: AbortSignal) => fetchTouka(getActiveProxyUrl(), '/v1/local-bridge/runs', { signal });
 
-/** 在使用者電腦上跑的程式，以及停掉其中一個（ADR-0353 PR 7b）；``failed`` 是不確定有沒有送到。 */
+/** 停止的回答，一個程式一份；``failed`` 是不確定有沒有送到。 */
+interface StopAnswer {
+    job: string;
+    command: string;
+    status: LocalRunStopResult['status'] | 'failed';
+}
+
+/** 在使用者電腦上跑的程式，以及停掉其中一個（ADR-0353 PR 7b）。 */
 export function useLocalRuns() {
     const [refresh, setRefresh] = useState(0);
     const [sending, setSending] = useState<readonly string[]>([]);
-    const [answer, setAnswer] = useState<LocalRunStopResult['status'] | 'failed' | null>(null);
+    const [answers, setAnswers] = useState<readonly StopAnswer[]>([]);
     const runs = useLocalBridgeRead<LocalRunList>(requestRuns, true, refresh);
 
-    const stop = useCallback(async (job: string) => {
+    const stop = useCallback(async ({ job, command }: LocalRunView) => {
         setSending((jobs) => [...jobs, job]);
-        setAnswer(null);
+        setAnswers((all) => all.filter((one) => one.job !== job));
         const body: LocalRunStopRequest = { id: job };
         const result = await askLocalBridge<LocalRunStopResult>(() =>
             fetchTouka(getActiveProxyUrl(), '/v1/local-bridge/runs/stop', {
@@ -23,10 +30,10 @@ export function useLocalRuns() {
                 body: JSON.stringify(body),
             }),
         );
-        setAnswer(result?.status ?? 'failed');
+        setAnswers((all) => [...all, { job, command, status: result?.status ?? 'failed' }]);
         setSending((jobs) => jobs.filter((one) => one !== job));
         setRefresh((value) => value + 1);
     }, []);
 
-    return { runs, sending, answer, stop };
+    return { runs, sending, answers, stop };
 }

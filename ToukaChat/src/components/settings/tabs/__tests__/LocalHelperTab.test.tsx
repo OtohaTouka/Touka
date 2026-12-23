@@ -70,7 +70,7 @@ describe('LocalHelperTab（ADR-0312）', () => {
     it('已配對但小幫手沒開', () => {
         helper.status = { paired: true, online: false, helper_version: null };
         render(<LocalHelperTab />);
-        expect(screen.getByText('已配對，小幫手沒有開著')).toBeDefined();
+        expect(screen.getByText('已配對，但小幫手沒有連上（沒有開著，或還沒貼上新的配對碼）')).toBeDefined();
     });
 
     it.each([
@@ -80,7 +80,7 @@ describe('LocalHelperTab（ADR-0312）', () => {
         helper.status = { paired: true, online: false, helper_version: null, version_problem: problem };
         render(<LocalHelperTab />);
         expect(screen.getByText(text)).toBeDefined();
-        expect(screen.queryByText('已配對，小幫手沒有開著')).toBeNull();
+        expect(screen.queryByText(/小幫手沒有連上/)).toBeNull();
     });
 
     it('已連線時顯示版本', () => {
@@ -161,13 +161,16 @@ describe('LocalHelperTab（ADR-0312）', () => {
         expect(folders.enabledWith.at(-1)).toBe(true);
     });
 
-    it('小幫手沒開著：不顯示租約、在跑的程式，也不說不能跑程式', () => {
-        helper.status = { paired: true, online: false, helper_version: null, runs_programs: false };
-        render(<LocalHelperTab />);
-        expect(screen.queryByText(/租約 /)).toBeNull();
-        expect(screen.queryByText('在跑的程式')).toBeNull();
-        expect(screen.queryByText(/這一版小幫手還不能跑程式/)).toBeNull();
-    });
+    it.each([undefined, 'helper_older', 'touka_older'] as const)(
+        '小幫手沒連上（%s）：租約與在跑的程式還在，讓它們說「看不到」——程式可能還在跑',
+        (version_problem) => {
+            helper.status = { paired: true, online: false, helper_version: null, runs_programs: false, version_problem };
+            render(<LocalHelperTab />);
+            expect(screen.getByText('租約 false')).toBeDefined();
+            expect(screen.getByText('在跑的程式')).toBeDefined();
+            expect(screen.queryByText(/這一版小幫手還不能跑程式/)).toBeNull();
+        },
+    );
 
     it('這一版小幫手不能跑程式：只說一句，不顯示租約', () => {
         helper.status = { paired: true, online: true, helper_version: '0.11.0', runs_programs: false };

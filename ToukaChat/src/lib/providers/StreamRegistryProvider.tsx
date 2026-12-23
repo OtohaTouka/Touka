@@ -20,7 +20,7 @@ import type { RequestScope } from '../connections';
 import { useSessionList } from "./SessionListProvider";
 import type { SessionProducer } from './SessionListProvider';
 import { useDebug } from "./DebugProvider";
-import { buildUserTurnTree, continueFromUserNode, appendAssistantNode, restoreAssistantNode, applyChunkToTree, applyThinkingToTree, applyEventToTree, markGenerationFailed, markGenerationStopped, recordInterjection, stampNodeTime, dropBlockedReply, dropBlockedTurn, hasPendingApproval } from "../stream_tree";
+import { buildUserTurnTree, continueFromUserNode, appendAssistantNode, restoreAssistantNode, applyChunkToTree, applyThinkingToTree, applyEventToTree, markGenerationFailed, markGenerationStopped, recordInterjection, stampNodeTime, dropBlockedReply, dropBlockedTurn, hasPendingApproval, stopWaiting } from "../stream_tree";
 import { applyInterjectionEvent } from "../chat/interjectionStore";
 import { rememberFailureDetail } from "../chat/failureDetailStore";
 import { applyTaskListEvent } from "../chat/taskListStore";
@@ -311,8 +311,9 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
     };
 
     const onDone = async (terminal?: StreamTerminalEvent) => {
-      const latest = streamsRef.current[sessionId];
-      if (!latest || !ownsStream() || latest.settling) return;
+      const last = streamsRef.current[sessionId];
+      if (!last || !ownsStream() || last.settling) return;
+      const latest = { ...last, tree: stopWaiting(last.tree, last.assistantMsgId) };
       if (terminal && (!latest.started || terminal.stream_id !== latest.started.stream_id ||
           terminal.session_id !== sessionId || terminal.assistant_node_id !== latest.assistantMsgId ||
           terminal.user_parent_id !== latest.started.user_parent_id)) return;
@@ -336,8 +337,9 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
     };
 
     const onError = async (err: unknown) => {
-      const current = streamsRef.current[sessionId];
-      if (!current || !ownsStream() || current.settling) return;
+      const last = streamsRef.current[sessionId];
+      if (!last || !ownsStream() || last.settling) return;
+      const current = { ...last, tree: stopWaiting(last.tree, last.assistantMsgId) };
       clearPresence(sessionId);
       const aborted = (err as { name?: string })?.name === "AbortError";
       // 別處停止了這個對話、這一則還沒開始串流（PROMPT_STOPPED，ADR-0292）：和自己按停止一樣

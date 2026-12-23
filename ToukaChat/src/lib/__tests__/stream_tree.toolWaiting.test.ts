@@ -4,7 +4,7 @@
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { fetchChatStream } from '../connections';
-import { applyEventToTree, appendAssistantNode, hasPendingApproval, markGenerationFailed, markGenerationStopped } from '../stream_tree';
+import { applyEventToTree, appendAssistantNode, hasPendingApproval, stopWaiting } from '../stream_tree';
 import type { TreeHistory } from '../tree_history';
 
 const start = (id: string) => ({ type: 'tool_start', id, tool: 'local_terminal', args: { action: 'run' } });
@@ -36,11 +36,14 @@ describe('tool_waiting', () => {
     expect(pending).toBe(false);
   });
 
-  it.each([['停止', markGenerationStopped], ['失敗', markGenerationFailed]])('這一輪%s：收不到後面的事件，自己拿掉', (_name, mark) => {
+  it('串流結束了，收不到後面的事件：自己拿掉；沒有步驟的不動', () => {
     const { tree, aid } = after(start('a'), waits('a'));
-    const marked = mark(tree, aid);
-    expect(marked.messages[aid].steps![0]).not.toHaveProperty('waitingAtHelper');
-    expect(hasPendingApproval(marked, aid)).toBe(false);
+    const stopped = stopWaiting(tree, aid);
+    expect(stopped.messages[aid].steps![0]).not.toHaveProperty('waitingAtHelper');
+    expect(hasPendingApproval(stopped, aid)).toBe(false);
+    const empty = appendAssistantNode({ messages: {}, currentId: null });
+    expect(stopWaiting(empty.tree, empty.assistantMsgId)).toEqual(empty.tree);
+    expect(stopWaiting(empty.tree, 'gone')).toBe(empty.tree);
   });
 
   it('不認得的編號、已經結束的步驟不動；Touka 重開後不知道結果的不算在等', () => {

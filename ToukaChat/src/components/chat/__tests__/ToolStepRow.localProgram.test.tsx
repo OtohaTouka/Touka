@@ -17,7 +17,7 @@ describe('ToolStepRow：在使用者電腦上跑的程式', () => {
     expect(screen.getByText('等你到小幫手按：local_terminal')).toBeInTheDocument();
     expect(screen.queryByText(/正在調用/)).toBeNull();
     expect(container.querySelector('.animate-spin')).toBeNull();
-    expect(container.querySelector('.text-status-warning')).not.toBeNull();
+    expect(container.querySelector('svg.text-status-warning')).not.toBeNull(); // 圖示也是等人，不是執行中
   });
 
   it('沒在等：照舊；Touka 重開後的寫結果不明', () => {
@@ -40,6 +40,7 @@ describe('ToolStepRow：在使用者電腦上跑的程式', () => {
     ['別的工具', run({ tool: 'bash' })],
     ['開始前就被擋下', run({ blocked: true, status: 'error' })],
     ['參數不是物件', run({ args: null })],
+    ['沒有跑', refused('something_new')],
   ])('%s：不寫資料夾', (_name, step) => {
     render(<ToolStepRow step={step} />);
     expect(screen.queryByText(/隔離在/)).toBeNull();
@@ -49,7 +50,7 @@ describe('ToolStepRow：在使用者電腦上跑的程式', () => {
     ['presence_lapsed', /超過 1 小時沒有操作/],
     ['no_lease', /沒有可以用的租約/],
     ['run_no_lease', /沒有可以用的租約/],
-    ['run_other_lease', /沒有可以用的租約/],
+    ['run_other_lease', '租約換過了，所以沒有跑。請靈魂再跑一次。'],
     ['run_paused', /沒有可以用的租約/],
     ['old_helper', /小幫手版本太舊/],
     ['no_folder', /還沒有可以跑程式的資料夾/],

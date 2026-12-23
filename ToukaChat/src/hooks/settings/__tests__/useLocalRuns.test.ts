@@ -11,6 +11,7 @@ import { fetchTouka } from '@/lib/connections';
 import { LOCAL_HELPER_REFRESH_MS } from '../useLocalHelper';
 import { useLocalLease } from '../useLocalLease';
 import { useLocalRuns } from '../useLocalRuns';
+import type { LocalRunView } from '@/lib/types';
 
 const mockFetch = fetchTouka as ReturnType<typeof vi.fn>;
 const LEASE = '/v1/local-bridge/lease';
@@ -39,6 +40,7 @@ describe('useLocalLease', () => {
         ['小幫手收到了', { body: { status: 'ending' } }, null],
         ['租約換過了', { body: { status: 'changed' } }, 'changed'],
         ['被拒絕', { status: 403 }, 'failed'],
+        ['伺服器出錯，不看它寫了什麼', { status: 500, body: { status: 'ending' } }, 'failed'],
         ['連不上', new Error('down'), 'failed'],
     ])('要求結束，%s', async (_name, reply, problem) => {
         answer({ [LEASE]: { body: active }, [END]: reply });
@@ -46,7 +48,7 @@ describe('useLocalLease', () => {
         await waitFor(() => expect(result.current.lease).toEqual({ kind: 'loaded', data: active }));
         await act(() => result.current.end('L1'));
         expect(calls(END)[0][2]).toMatchObject({ method: 'POST', body: JSON.stringify({ lease_id: 'L1' }) });
-        expect(result.current.problem).toBe(problem);
+        expect(result.current.problem).toEqual(problem && { lease: 'L1', kind: problem });
         expect(result.current.sending).toBe(false);
         await waitFor(() => expect(calls(LEASE).length).toBe(2)); // 不等 10 秒，馬上重讀
     });
@@ -54,43 +56,50 @@ describe('useLocalLease', () => {
 
 describe('useLocalRuns', () => {
     const list = { state: 'ok', waiting: null, running: [], recent: [] };
+    const run = (job: string) => ({ job, command: `run ${job}` }) as LocalRunView;
 
     it.each([
         ['停掉了', { body: { status: 'stopped' } }, 'stopped'],
         ['去說了還沒確認', { body: { status: 'asked' } }, 'asked'],
         ['早就沒在跑', { body: { status: 'gone' } }, 'gone'],
         ['被拒絕', { status: 403 }, 'failed'],
+        ['伺服器出錯，不看它寫了什麼', { status: 500, body: { status: 'stopped' } }, 'failed'],
         ['連不上', new Error('down'), 'failed'],
     ])('停止，%s', async (_name, reply, expected) => {
         answer({ [RUNS]: { body: list }, [STOP]: reply });
         const { result } = renderHook(() => useLocalRuns());
         await waitFor(() => expect(result.current.runs).toEqual({ kind: 'loaded', data: list }));
-        await act(() => result.current.stop('J1'));
+        await act(() => result.current.stop(run('J1')));
         expect(calls(STOP)[0][2]).toMatchObject({ method: 'POST', body: JSON.stringify({ id: 'J1' }) });
-        expect(result.current.answer).toBe(expected);
+        expect(result.current.answers).toEqual([{ job: 'J1', command: 'run J1', status: expected }]);
         await waitFor(() => expect(calls(RUNS).length).toBe(2));
     });
 
-    it('兩個一起按：各自「停止中」，先回來的不影響另一個', async () => {
+    it('兩個一起按：各自「停止中」，回答各記各的；再按一次才換掉那一個的', async () => {
         const waiting: Record<string, () => void> = {};
         mockFetch.mockImplementation((_base: string, path: string, init?: { body: string }) => {
-            const ok = { ok: true, status: 200, json: async () => (path === STOP ? { status: 'stopped' } : list) };
-            if (path !== STOP) return Promise.resolve(ok);
+            const reply = (body: unknown, ok = true) => ({ ok, status: ok ? 200 : 502, json: async () => body });
+            if (path !== STOP) return Promise.resolve(reply(list));
             return new Promise((resolve) => {
-                waiting[(JSON.parse(init!.body) as { id: string }).id] = () => resolve(ok);
+                const { id } = JSON.parse(init!.body) as { id: string };
+                waiting[id] = () => resolve(reply({ status: 'stopped' }, id === 'J2'));
             });
         });
         const { result } = renderHook(() => useLocalRuns());
         await waitFor(() => expect(result.current.runs.kind).toBe('loaded'));
         act(() => {
-            void result.current.stop('J1');
-            void result.current.stop('J2');
+            void result.current.stop(run('J1'));
+            void result.current.stop(run('J2'));
         });
         expect(result.current.sending).toEqual(['J1', 'J2']);
         await act(async () => waiting.J1());
         expect(result.current.sending).toEqual(['J2']);
         await act(async () => waiting.J2());
         expect(result.current.sending).toEqual([]);
+        const said = () => result.current.answers.map(({ job, status }) => [job, status]);
+        expect(said()).toEqual([['J1', 'failed'], ['J2', 'stopped']]);
+        act(() => void result.current.stop(run('J1')));
+        expect(said()).toEqual([['J2', 'stopped']]);
     });
 
     it('不是配對的人：之後不再一直讀', async () => {
@@ -101,5 +110,27 @@ describe('useLocalRuns', () => {
         expect(result.current.runs.kind).toBe('denied');
         await act(() => vi.advanceTimersByTimeAsync(LOCAL_HELPER_REFRESH_MS * 3));
         expect(calls(RUNS).length).toBe(1);
+    });
+
+    it('慢的舊回應不蓋掉新的；一直沒回來就說讀不到', async () => {
+        vi.useFakeTimers();
+        const replies: ((body: unknown) => void)[] = [];
+        const signals: AbortSignal[] = [];
+        const timeout = vi.spyOn(AbortSignal, 'timeout');
+        mockFetch.mockImplementation((_base: string, _path: string, init: { signal: AbortSignal }) => {
+            signals.push(init.signal);
+            return new Promise((resolve) => {
+                replies.push((body) => resolve({ ok: true, status: 200, json: async () => body }));
+            });
+        });
+        const { result } = renderHook(() => useLocalRuns());
+        await act(() => vi.advanceTimersByTimeAsync(LOCAL_HELPER_REFRESH_MS));
+        const newer = { ...list, waiting: 'new' };
+        await act(async () => replies[1](newer));
+        await act(async () => replies[0](list));
+        expect(result.current.runs).toEqual({ kind: 'loaded', data: newer });
+        expect(signals).toEqual(timeout.mock.results.map((one) => one.value)); // 每次都有期限
+        expect(timeout).toHaveBeenCalledWith(30_000);
+        timeout.mockRestore();
     });
 });

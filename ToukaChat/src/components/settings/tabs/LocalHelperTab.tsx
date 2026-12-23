@@ -121,7 +121,8 @@ export function LocalHelperTab() {
                             </div>
                         )}
 
-                        {connected && status.runs_programs && (
+                        {/* 沒連上時也留著：程式可能還在跑，它們會說看不到 */}
+                        {status.paired && (!status.online || status.runs_programs) && (
                             <>
                                 <LocalLeasePanel programFolder={programFolder} />
                                 <LocalRunsPanel />

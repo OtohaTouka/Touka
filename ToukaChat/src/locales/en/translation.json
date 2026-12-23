@@ -1361,7 +1361,7 @@
       "install_help": "Copy the install line from the ToukaLocal page on GitHub, install it on your Windows computer, then come back here to create a pairing code.",
       "cannot_run": "This version of the helper cannot run programs yet. When a new version is out, the helper's main window shows the update. File features work as before.",
       "status_unpaired": "Not paired yet",
-      "status_offline": "Paired, but the helper is not running",
+      "status_offline": "Paired, but the helper is not connected (it is not running, or the new pairing code has not been pasted)",
       "status_online": "Connected (helper version {{version}})",
       "load_failed": "Could not read the helper's status. Try again later.",
       "pair": "Create pairing code",
@@ -1465,7 +1465,7 @@
         "ending": "Asked to end; waiting for the helper to say it has ended. To stop at once, choose “全部停止並收回租約” (Stop everything and end the lease) from the helper icon at the bottom right.",
         "unreadable": "The helper cannot read or delete its lease file, so souls cannot run programs for now. Press “收回租約” (Revoke lease) in the helper's main window.",
         "unsaved": "The lease has ended, but the helper has not been able to save that yet and keeps trying. If the helper restarts before then, the lease may come back. See the helper's main window.",
-        "unknown": "The helper has not reported, so neither the lease nor whether it has ended can be shown. Check the helper.",
+        "unknown": "The helper is not connected or has not reported, so neither the lease nor whether it has ended can be shown. Check the helper.",
         "blocked": "Nothing new can start right now: {{reason}}.",
         "asks_paused": "Lists and commands that need you are paused for about 10 minutes. To resume now, press “現在恢復” (Resume now) in the helper's main window.",
         "separator": "; ",
@@ -1498,12 +1498,13 @@
       "runs": {
         "title": "Programs on your computer",
         "failed": "Could not read the running programs just now. It will be tried again shortly.",
-        "unseen": "Running programs can't be shown: the helper is not connected or has not reported. Check the helper.",
-        "empty": "No programs are running.",
+        "unseen": "Can't see whether programs are running: the helper is not connected or has not reported. Any that are may go on; they stop by themselves after 10 minutes without Touka. To stop at once, choose “全部停止並收回租約” (Stop everything and end the lease) from the helper icon at the bottom right.",
+        "empty": "No running programs on the list.",
         "waiting": "The helper's window is waiting for your decision. Check the helper.",
         "stop_note": "Stop counts as you saying no. To close a program you are done with, ask the soul to stop it.",
         "recent": "Finished recently (cleared when the helper restarts or the pairing changes)",
-        "about": "{{soul}} · {{title}} · {{folder}} · {{by}}",
+        "about": "{{soul}} · {{title}} · {{folder}}",
+        "state": "{{by}} · {{state}}",
         "running": "Running for {{time}}",
         "ended": "Ended {{time}} ago: {{why}}",
         "by": {
@@ -1512,17 +1513,17 @@
           "yolo": "ran directly in YOLO"
         },
         "answer": {
-          "stopped": "Stopped.",
-          "asked": "The stop was sent, but the helper has not confirmed it; Touka keeps sending it for a while. If it still shows as running, press again, or press “停止” (Stop) in the helper.",
-          "gone": "It is no longer running.",
-          "failed": "Not sure whether the stop was sent. If it still shows as running, press again, or press “停止” (Stop) in the helper."
+          "stopped": "“{{command}}”: the helper got it and is stopping it.",
+          "asked": "“{{command}}”: the stop was sent, but the helper has not confirmed it; Touka keeps sending it for a while. If it still shows as running, press again, or press “停止” (Stop) in the helper.",
+          "gone": "“{{command}}”: no longer running.",
+          "failed": "“{{command}}”: not sure whether the stop was sent. If it still shows as running, press again, or press “停止” (Stop) in the helper."
         },
         "why": {
           "done": "finished",
           "code": "finished with an error (exit code {{code}})",
           "no_code": "finished, exit code unknown",
           "not_started": "did not start",
-          "stopped": "you stopped it in the helper",
+          "stopped": "stopped in the helper (you pressed stop, or it stopped for safety)",
           "withdrawn": "Touka stopped it",
           "paused": "stopped because the lease ended or paused, or the helper lost touch with Touka",
           "folder": "stopped because its folder is no longer open for programs",
@@ -2112,6 +2113,7 @@
       "refused": {
         "away": "You stepped away, or did nothing for over an hour, so nothing ran on your computer. Send a message, then ask the soul to run it again.",
         "no_lease": "There is no usable lease right now (not started, ended or paused), so nothing ran. See Local helper in Settings.",
+        "other_lease": "The lease changed, so nothing ran. Ask the soul to run it again.",
         "old_helper": "Your helper is too old to run programs.",
         "no_folder": "No folder is open for running programs yet. See Local helper in Settings.",
         "rejected": "You rejected it in the helper, so it did not run.",

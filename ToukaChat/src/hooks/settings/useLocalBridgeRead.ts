@@ -3,6 +3,10 @@ import { logSSOTError } from '@/lib/error_handler';
 import { LOCAL_HELPER_REFRESH_MS } from './useLocalHelper';
 
 const FORBIDDEN = 403;
+/** 這麼久沒有回來就當讀不到，不一直顯示舊的。 */
+const READ_TIMEOUT_MS = 30_000;
+
+type ReadRequest = (signal: AbortSignal) => Promise<Response>;
 
 export type LocalBridgeRead<T> =
     | { kind: 'loading' }
@@ -10,9 +14,9 @@ export type LocalBridgeRead<T> =
     | { kind: 'failed' }
     | { kind: 'loaded'; data: T };
 
-async function readOnce<T>(request: () => Promise<Response>): Promise<LocalBridgeRead<T>> {
+async function readOnce<T>(request: ReadRequest): Promise<LocalBridgeRead<T>> {
     try {
-        const res = await request();
+        const res = await request(AbortSignal.timeout(READ_TIMEOUT_MS));
         if (res.status === FORBIDDEN) return { kind: 'denied' };
         return res.ok ? { kind: 'loaded', data: (await res.json()) as T } : { kind: 'failed' };
     } catch (err) {
@@ -27,7 +31,7 @@ async function readOnce<T>(request: () => Promise<Response>): Promise<LocalBridg
  * ``request`` 要寫在元件外面：每次都是同一個函式，才不會一直重讀。
  */
 export function useLocalBridgeRead<T>(
-    request: () => Promise<Response>,
+    request: ReadRequest,
     enabled: boolean,
     refresh: number,
 ): LocalBridgeRead<T> {
@@ -36,9 +40,13 @@ export function useLocalBridgeRead<T>(
     useEffect(() => {
         if (!enabled) return undefined;
         let active = true;
+        let sent = 0;
+        let shown = 0;
         const load = () => {
+            const turn = (sent += 1);
             void readOnce<T>(request).then((next) => {
-                if (!active) return;
+                if (!active || turn < shown) return; // 慢的舊回應不蓋掉新的
+                shown = turn;
                 setRead(next);
                 if (next.kind === 'denied') clearInterval(timer);
             });

@@ -42,10 +42,10 @@ test("小幫手還不能跑程式時說清楚；能跑了就說沒有租約、�
     await shotOf(page, info, "cannot-run", /這一版小幫手還不能跑程式/);
 
     helper.version = "0.18.0";
-    await expect(page.getByText(/^小幫手沒有回報，看不到租約/)).toBeVisible();
+    await expect(page.getByText(/^看不到租約現在怎麼樣/)).toBeVisible();
     await helper.report();
     await expect(page.getByText(NO_LEASE)).toBeVisible();
-    await expect(page.getByText("現在沒有程式在跑。")).toBeVisible();
+    await expect(page.getByText("清單上沒有在跑的程式。")).toBeVisible();
     await expect(page.getByText("（做完了）")).toHaveCount(0);
     await shotOf(page, info, "no-lease", NO_LEASE);
   });
@@ -92,8 +92,8 @@ test("在跑的程式：看得到是什麼、停得掉；金鑰不顯示，視�
     const failed = program({ job: "job-0", run: "run-0", command: "build.exe", code: 3, why: "ended", ended_seconds_ago: 60 });
     await helper.report({ running: [program({ command, subfolder: "src", stopping: false })], recent: [failed] });
     const running = page.getByRole("listitem").filter({ hasText: "python main.py" });
-    await expect(running).toContainText("LocalRunSoul・小幫手看到的標題・Games\\src・YOLO 直接跑");
-    await expect(running).toContainText("已經跑了 1 分");
+    await expect(running).toContainText("LocalRunSoul・小幫手看到的標題・Games\\src");
+    await expect(running).toContainText("YOLO 直接跑・已經跑了 1 分");
     await expect(page.locator("body")).not.toContainText(FAKE_KEY_IN_OUTPUT);
     await expect(page.getByRole("listitem").filter({ hasText: "build.exe" })).toContainText("跑完了，但失敗（結束碼 3）");
     await expect(stopButton(page)).toHaveCount(1); // 跑完的沒有
@@ -101,7 +101,8 @@ test("在跑的程式：看得到是什麼、停得掉；金鑰不顯示，視�
 
     helper.answers = { run_stop: () => ({ status: "ok", data: { stopped: true, by_person: false } }) };
     await stopButton(page).click();
-    await expect(page.getByText("停掉了。", { exact: true })).toBeVisible();
+    await expect(page.getByText(/^「python main.py.*小幫手收到了，正在停。$/)).toBeVisible();
+    await expect(stopButton(page)).toBeDisabled();
     // Touka 沒起過這個程式：兩個編號都填畫面上的那個，小幫手兩邊都找
     expect(helper.jobs.map(({ action, args }) => [action, args])).toEqual([["run_stop", { run: "job-1", job: "job-1" }]]);
     const stopped = program({ command: "python main.py", code: null, why: "withdrawn", ended_seconds_ago: 1 });
@@ -109,27 +110,28 @@ test("在跑的程式：看得到是什麼、停得掉；金鑰不顯示，視�
     await expect(running).toContainText("Touka 叫它停下");
     await expect(page.getByText("小幫手的視窗正在等你決定，請到小幫手看。")).toBeVisible();
     await expect(stopButton(page)).toHaveCount(0);
-    await shotOf(page, info, "stopped", "停掉了。");
+    await expect(page.getByText(/小幫手收到了/)).toHaveCount(0); // 怎麼停的寫在那一列
+    await shotOf(page, info, "stopped", /Touka 叫它停下/);
   });
 });
 
-test("停止沒有送到、小幫手還沒確認：各說各的，不說停掉了", async ({ page, request }, info) => {
+test("停止沒有送到、還沒確認、之後斷線：各說各的，不說停掉了", async ({ page, request }, info) => {
   await withHelper(page, request, async (helper) => {
     helper.lease = newNonce();
     await helper.report({ running: [program({ stopping: false })] });
     await page.route(STOP, (route) => route.abort("connectionrefused"));
     await stopButton(page).click();
-    await expect(page.getByText(/^不確定停止有沒有送到/)).toBeVisible();
+    await expect(page.getByText(/^「a.exe」：不確定停止有沒有送到/)).toBeVisible();
     await expect(stopButton(page)).toBeEnabled();
     expect(helper.jobs).toEqual([]);
-    await shotOf(page, info, "not-sent", /^不確定停止有沒有送到/);
+    await shotOf(page, info, "not-sent", /不確定停止有沒有送到/);
 
     await page.unroute(STOP);
     helper.answers = { run_stop: () => ({ status: "error", code: "helper_busy", message: "Busy." }) };
     await stopButton(page).click();
-    await expect(page.getByText(/^已經去說了，但小幫手還沒確認/)).toBeVisible();
-    await expect(page.getByText("停掉了。", { exact: true })).toHaveCount(0);
-    await shotOf(page, info, "not-confirmed", /^已經去說了/);
+    await expect(page.getByText(/^「a.exe」：已經去說了，但小幫手還沒確認/)).toBeVisible();
+    await expect(page.getByText(/小幫手收到了/)).toHaveCount(0);
+    await shotOf(page, info, "not-confirmed", /已經去說了/);
 
     // 人不用再按：Touka 自己再送，小幫手這次停了
     const before = helper.jobs.length;
@@ -137,6 +139,18 @@ test("停止沒有送到、小幫手還沒確認：各說各的，不說停掉�
     await expect.poll(() => helper.jobs.length).toBeGreaterThan(before);
     await helper.report({ recent: [program({ code: null, why: "withdrawn", ended_seconds_ago: 1 })] });
     await expect(page.getByText(/Touka 叫它停下/)).toBeVisible();
+
+    // 還沒確認時小幫手就斷了：程式可能還在跑，回答與「看不到」都要留在畫面上
+    await helper.report({ running: [program({ job: "job-2", run: "run-2", command: "b.exe", stopping: false })] });
+    helper.answers = { run_stop: () => ({ status: "error", code: "helper_busy", message: "Busy." }) };
+    await stopButton(page).click();
+    await expect(page.getByText(/^「b.exe」：已經去說了/)).toBeVisible();
+    await helper.stop();
+    await expect(page.getByText(/^已配對，但小幫手沒有連上/)).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByText(/^看不到有沒有程式在跑.*可能還在跑/)).toBeVisible();
+    await expect(page.getByText(/^看不到租約現在怎麼樣/)).toBeVisible();
+    await expect(page.getByText(/^「b.exe」：已經去說了/)).toBeVisible();
+    await shotOf(page, info, "offline", /^看不到有沒有程式在跑/);
   });
 });
 

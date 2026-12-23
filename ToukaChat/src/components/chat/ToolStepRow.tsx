@@ -154,7 +154,7 @@ export function ToolStepRow({ step, notes, card, readOnly = false }: ToolStepRow
   // P2b：執行中若已有 live 輸出（streamed result）也允許展開即時觀看
   const canExpand = !!step.result;
   const memoryAccess = describeMemoryAccess(step);
-  const folder = step.blocked ? null : programFolder(step);
+  const folder = step.blocked || parsed.reason ? null : programFolder(step);
   const refused = refusalKey(step.tool, parsed.reason);
   const timing = describeTiming(step, t);
   const shownNotes = rowNotes(step, notes);

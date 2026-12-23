@@ -8,7 +8,7 @@ const REFUSED_WORDS: Readonly<Record<string, string>> = {
   presence_lapsed: 'away',
   no_lease: 'no_lease',
   run_no_lease: 'no_lease',
-  run_other_lease: 'no_lease',
+  run_other_lease: 'other_lease',
   run_paused: 'no_lease',
   old_helper: 'old_helper',
   no_folder: 'no_folder',

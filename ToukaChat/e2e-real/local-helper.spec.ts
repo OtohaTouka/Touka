@@ -49,7 +49,7 @@ test("設定頁配對：碼只顯示一次、小幫手連上看得到、解除�
   expect(token.length).toBeGreaterThan(20);
   expect(keyText).toHaveLength(43);
   const key = Buffer.from(keyText, "base64url");
-  await expect(page.getByText("已配對，小幫手沒有開著")).toBeVisible();
+  await expect(page.getByText(/^已配對，但小幫手沒有連上/)).toBeVisible();
   await shot(page, info, "paired");
 
   // 舊版小幫手連上：設定頁教人按小幫手的「檢查更新」（ADR-0358）。
