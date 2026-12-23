@@ -93,7 +93,7 @@ _NOT_RUN: Final = (
     (("run_needs_window",), "你關掉了「照 Touka 的模式核准」"),
     (("run_too_many", "run_too_often"), "跑太多了，等一下再試"),
     (("run_settling", "run_late"), "等太久還不能開始，請靈魂再送一次"),
-    (("run_crowded",), "這台電腦開的視窗太多了，關掉一些再試"),
+    (("run_crowded",), "視窗資源快用完了，或小幫手現在查不到。關掉一些視窗再試"),
     (("run_not_stopped",), "有上次的程式還沒停乾淨，看主視窗的說明"),
     (("run_log_broken", "run_log_full"), "這個租約的紀錄滿了或壞了，請重新開租約"),
     (("run_elevated",), "小幫手是用系統管理員身分開的，請照平常的方式打開"),

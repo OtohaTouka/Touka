@@ -972,12 +972,12 @@
       "save_button": "Save switches",
       "card_waits_for_owner": "Approval cards wait for you",
       "card_waits_for_owner_help": "Turned off, new approval cards are rejected automatically if nobody answers within 3 minutes.",
-      "readonly_commands": "Read-only commands run directly; chained commands run in YOLO",
-      "readonly_commands_help": "Turned off, commands like ls and cat go to the reviewer first in Auto, and commands joined with && or ; do not run on their own in YOLO."
+      "readonly_commands": "Read-only commands run directly",
+      "readonly_commands_help": "Turned off, commands like ls and cat go to the reviewer first in Auto, and chains of them do not run on their own in YOLO."
     },
     "auto_reviewer": {
       "title": "Auto reviewer",
-      "description": "In Auto mode, before the agent runs a command or a high-risk tool, this model checks whether it matches what you asked for.",
+      "description": "In Auto mode, before the agent runs a command (except simple read-only ones) or a high-risk tool, this model checks whether it matches what you asked for.",
       "model_label": "Reviewer model",
       "unset_option": "Not set",
       "suggestion": "Suggested: Claude Haiku 5.5. Nothing is selected for you.",
@@ -1486,7 +1486,7 @@
           "lease_account_unread": "Touka cannot read your account right now (a backup may be being restored); this usually passes soon",
           "lease_folder": "the Touka folder's permissions have a problem or are still being checked; see the helper's main window",
           "run_not_stopped": "an earlier program has not fully stopped; see the helper's main window",
-          "run_crowded": "too many windows are open on this computer; close some and try again",
+          "run_crowded": "window resources are running out, or the helper cannot check them right now; close some windows and try again",
           "run_too": "too many programs were run; try again later",
           "helper_closing": "the helper is closing",
           "other": "the reason is in the helper's main window"
@@ -1512,6 +1512,7 @@
         "about": "{{soul}} · {{title}} · {{folder}}",
         "state": "{{by}} · {{state}}",
         "running": "Running for {{time}}",
+        "starting": "Not started yet",
         "ended": "Ended {{time}} ago: {{why}}",
         "by": {
           "helper_window": "you approved it in the helper",
@@ -1534,7 +1535,7 @@
           "paused": "stopped because the lease ended or paused, or the helper lost touch with Touka",
           "folder": "stopped because its folder is no longer open for programs",
           "screen": "stopped for safety: it might have been able to reach your screen",
-          "crowded": "stopped because too many windows were open",
+          "crowded": "stopped because window resources were running out, or the helper could not check them",
           "unwatched": "stopped because the helper could no longer watch it",
           "other": "stopped; the reason is in the helper's main window"
         }
@@ -2320,7 +2321,7 @@
     "auth_switcher": {
       "levels": {
         "manual_desc": "Every non-read action needs your approval",
-        "auto_desc": "Auto-run read-only and low-risk actions; commands and risky ones go to the reviewer first, then to you if it cannot decide",
+        "auto_desc": "Auto-run read-only and low-risk actions; commands (except simple read-only ones) and risky actions go to the reviewer first, then to you if it cannot decide",
         "yolo_desc": "Fully automatic execution (except blacklist and hard floor)"
       },
       "confirm": {
@@ -2919,7 +2920,7 @@
     },
     "reviewer_rules": {
       "title": "Rules for the reviewer",
-      "explain": "When the Auto mode reviewer would let an action run, it checks the action against these rules once more; if it may break them, you decide. Rules only make the review stricter; they never let an action that needs you run on its own. They only cover actions that go to the reviewer, such as commands and deleting files; writing or editing files in the project runs without review in Auto mode, so the rules do not cover it.",
+      "explain": "When the Auto mode reviewer would let an action run, it checks the action against these rules once more; if it may break them, you decide. Rules only make the review stricter; they never let an action that needs you run on its own. They only cover actions that go to the reviewer, such as most commands and deleting files. In Auto mode, writing or editing files in the project and, while you are present, simple read-only commands (ls, cat, grep and so on) run without review, so the rules do not cover them. To send those commands to the reviewer too, ask an admin to turn off \"Read-only commands run directly\" under \"Fewer approval cards\" in the security settings.",
       "field_label": "Rules for the reviewer",
       "placeholder": "For example: never git push; never delete files outside build/.",
       "char_count": "{{n}} / {{max}} characters",

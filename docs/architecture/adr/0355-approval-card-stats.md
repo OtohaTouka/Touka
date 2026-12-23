@@ -61,4 +61,4 @@
 
 ## 2026-12-22 修訂（[ADR-0371](0371-readonly-commands-and-yolo-chaining.md)）
 
-- 統計多一種列 `kind=auto_allow`（碼 `readonly_command`，放在結局那一欄）：Auto 下只看不改、沒問審查員就放行的終端指令。和 `block` 相反：`block` 是沒跳卡就被擋，`auto_allow` 是沒跳卡就跑了。不算進卡數、每天的卡數與工具排行；無痕不記；hook 要人確認而跳了卡的算卡。端點多 `auto_allows_by_code`。C 段合併後 `yolo_chained` 只剩執行器以外、嵌入與子代理的那部分。
+- 統計多一種列 `kind=auto_allow`（碼 `readonly_command`，放在結局那一欄）：Auto 下只看不改、沒問審查員就放行的終端指令。和 `block` 相反：`block` 是沒跳卡就被擋，`auto_allow` 是沒跳卡就跑了。不算進卡數、每天的卡數與工具排行；無痕不記；hook 要人確認而跳了卡的算卡。端點多 `auto_allows_by_code`。`yolo_chained` 少了執行器裡整條只看不改的串接，其他照舊。

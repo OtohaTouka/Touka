@@ -131,6 +131,7 @@ RUN_SEEN_FIELDS: Final = frozenset(
         "command",
         "seconds",
         "stopping",
+        "starting",
     }
 )
 RUN_ENDED_FIELDS: Final = frozenset(

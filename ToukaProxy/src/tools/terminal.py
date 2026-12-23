@@ -70,7 +70,12 @@ from src.services.isolation.runners import (
     IsolationUnavailableError,
     executor_max_seconds,
 )
-from src.services.parent_turn import ParentTurnEndedError, own_turn_over, subagent_turn_over
+from src.services.parent_turn import (
+    ParentTurnEndedError,
+    on_web_stream,
+    own_turn_over,
+    subagent_turn_over,
+)
 from src.services.permission_service import permission_service
 from src.services.process_registry import (
     process_registry,
@@ -123,6 +128,11 @@ from src.utils.time_utils import get_current_epoch
 from src.utils.tool_events import tool_stream_event
 
 logger = logging.getLogger(__name__)
+
+
+def _has_chaining_metacharacters(command: str) -> bool:
+    """C5 串接字元偵測（SSOT：``src.utils.command_safety``）。"""
+    return has_chaining_metacharacters(command)
 
 
 def _classify_command_strategy(
@@ -498,15 +508,14 @@ def _legacy_channel_refusal(command: str, scope: Any, ctx: Any, auth_level: str)
         return _isolation_unavailable(command, "legacy_approval_channel")
     # 子代理不走舊通道：派它的那一輪結束後才按的核准不會再檢查（ADR-0333）
     if ctx.get("subagent_run") is True or not _is_touka_ui_available():
-        chained = auth_level == "YOLO" and has_chaining_metacharacters(command)
+        chained = auth_level == "YOLO" and _has_chaining_metacharacters(command)
         approval_stats.record_block(
             "execute_command",
             "yolo_chained" if chained else "no_approval_channel",
             skip=skip_for(ctx),
         )
         why = (
-            "in YOLO mode it needs a human approval because it chains or embeds other commands, "
-            "or its command name is a variable"
+            "in YOLO mode a command that chains or substitutes commands needs a human approval"
             if chained
             else "it needs a human approval"
         )
@@ -1265,7 +1274,7 @@ async def execute_command(
         auth_level,
         isolation=scope.grant.policy_level,
         relaxation={
-            RELAXABLE_TURN: relaxable_turn(ctx, now),
+            RELAXABLE_TURN: relaxable_turn(ctx, now, web_turn=on_web_stream(ctx)),
             READONLY_COMMANDS: autonomy_service.relaxations().readonly_commands,
         },
     )
@@ -1610,12 +1619,11 @@ EXECUTE_COMMAND_SCHEMA = {
             "stop_command 終止；同時最多 4 個。使用者按停止時，這段對話的背景指令也會一起停。"
             "跑測試或"
             "需要留證據時一定要設 save_output=true：Touka 把完整輸出存成檔案並附 sha256，"
-            "不要自己用 > 導進檔案或手抄。在執行器裡、有人在場時，只看不改的指令在 Auto 直接跑"
-            "（例如 ls、cat、grep、head、wc、find，不含 -exec、-delete；不含 git，看 git 用 git "
-            "工具），YOLO 的 ;、|、&& 串接也照跑（管理員可能關掉；子代理不適用）。Auto 模式下，"
-            "指令裡有 $（變數、$(…)）、寫進檔案的 > 或 >>、反引號、eval 時只有人能核准，沒人在場"
-            "就會被拒：寫檔請用 write，長指令請用 "
-            "background=true（不要用 & 或 $!），停止用 stop_command。何時不要"
+            "不要自己用 > 導進檔案或手抄。在執行器裡、有人在場的網頁對話，只看不改的指令在 Auto "
+            "直接跑（例如 ls、cat、grep、head、wc、find，不含 -exec、-delete；不含 git，看 git 用 "
+            "git 工具；管理員可能關掉，VS Code 與子代理不適用）。Auto 模式下，指令裡有 $（變數、"
+            "$(…)）、寫進檔案的 > 或 >>、反引號、eval 時只有人能核准，沒人在場就會被拒：寫檔請用 "
+            "write，長指令請用 background=true（不要用 & 或 $!），停止用 stop_command。何時不要"
             "用：單純讀寫檔案請優先用檔案動詞（read／write／edit 等——更安全、可審計、免核准）。"
         ),
         "parameters": {
