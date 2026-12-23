@@ -41,6 +41,7 @@ describe('ToolStepRow：在使用者電腦上跑的程式', () => {
     ['開始前就被擋下', run({ blocked: true, status: 'error' })],
     ['參數不是物件', run({ args: null })],
     ['沒有跑', refused('something_new')],
+    ['沒有這個資料夾', run({ status: 'error', result: JSON.stringify({ error_class: 'not_found', message: 'English' }) })],
   ])('%s：不寫資料夾', (_name, step) => {
     render(<ToolStepRow step={step} />);
     expect(screen.queryByText(/隔離在/)).toBeNull();

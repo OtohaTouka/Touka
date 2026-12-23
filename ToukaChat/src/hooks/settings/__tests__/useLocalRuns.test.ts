@@ -48,15 +48,38 @@ describe('useLocalLease', () => {
         await waitFor(() => expect(result.current.lease).toEqual({ kind: 'loaded', data: active }));
         await act(() => result.current.end('L1'));
         expect(calls(END)[0][2]).toMatchObject({ method: 'POST', body: JSON.stringify({ lease_id: 'L1' }) });
-        expect(result.current.problem).toEqual(problem && { lease: 'L1', kind: problem });
+        expect(result.current.problem).toBe(problem);
         expect(result.current.sending).toBe(false);
         await waitFor(() => expect(calls(LEASE).length).toBe(2)); // 不等 10 秒，馬上重讀
+    });
+
+    it.each([
+        ['還是那一個', active, 'failed', true],
+        ['看不到現在怎麼樣', { state: 'unknown', lease_id: null }, 'failed', true],
+        ['換成新的了', { ...active, lease_id: 'L2' }, 'failed', false],
+        ['已經在等它結束', { ...active, state: 'ending' }, 'failed', false],
+        ['已經結束', { state: 'ended', lease_id: null }, 'failed', false],
+        ['換成新的了', { ...active, lease_id: 'L2' }, 'changed', true],
+        ['沒有租約了', { state: 'none', lease_id: null }, 'changed', false],
+    ])('要求結束沒成功，後來%s：該清掉的真的清掉，之後看不到時也不再出現（%j、%s）', async (_name, later, kind, stays) => {
+        vi.useFakeTimers();
+        const reply = kind === 'failed' ? { status: 502 } : { body: { status: 'changed' } };
+        answer({ [LEASE]: { body: active }, [END]: reply });
+        const { result } = renderHook(() => useLocalLease());
+        await act(() => vi.advanceTimersByTimeAsync(0));
+        answer({ [LEASE]: { body: later }, [END]: reply });
+        await act(() => result.current.end('L1'));
+        await act(() => vi.advanceTimersByTimeAsync(0));
+        answer({ [LEASE]: { body: { state: 'unknown', lease_id: null } } });
+        await act(() => vi.advanceTimersByTimeAsync(LOCAL_HELPER_REFRESH_MS));
+        expect(result.current.lease).toMatchObject({ data: { state: 'unknown' } });
+        expect(result.current.problem).toBe(stays ? kind : null);
     });
 });
 
 describe('useLocalRuns', () => {
-    const list = { state: 'ok', waiting: null, running: [], recent: [] };
     const run = (job: string) => ({ job, command: `run ${job}` }) as LocalRunView;
+    const list = { state: 'ok', waiting: null, running: [run('J1'), run('J2')], recent: [] };
 
     it.each([
         ['停掉了', { body: { status: 'stopped' } }, 'stopped'],
@@ -100,6 +123,32 @@ describe('useLocalRuns', () => {
         expect(said()).toEqual([['J1', 'failed'], ['J2', 'stopped']]);
         act(() => void result.current.stop(run('J1')));
         expect(said()).toEqual([['J2', 'stopped']]);
+    });
+
+    it('從在跑的清單消失就清掉回答，之後看不到清單也不再出現；還在的留著', async () => {
+        vi.useFakeTimers();
+        const offline = { state: 'offline', waiting: null, running: null, recent: null };
+        answer({ [RUNS]: { body: list }, [STOP]: { body: { status: 'asked' } } });
+        const { result } = renderHook(() => useLocalRuns());
+        await act(() => vi.advanceTimersByTimeAsync(0));
+        await act(() => result.current.stop(run('J1')));
+        await act(() => result.current.stop(run('J2')));
+        for (const body of [{ ...list, running: [run('J2')] }, offline]) {
+            answer({ [RUNS]: { body } });
+            await act(() => vi.advanceTimersByTimeAsync(LOCAL_HELPER_REFRESH_MS));
+            expect(result.current.runs).toEqual({ kind: 'loaded', data: body });
+            expect(result.current.answers.map(({ job }) => job)).toEqual(['J2']);
+        }
+    });
+
+    it('送出也有期限：卡住的連線最後會說不確定', async () => {
+        const timeout = vi.spyOn(AbortSignal, 'timeout');
+        answer({ [RUNS]: { body: list }, [STOP]: { body: { status: 'asked' } } });
+        const { result } = renderHook(() => useLocalRuns());
+        await act(() => result.current.stop(run('J1')));
+        const { signal } = calls(STOP)[0][2] as { signal: AbortSignal };
+        expect(timeout.mock.results.map((one) => one.value)).toContain(signal);
+        timeout.mockRestore();
     });
 
     it('不是配對的人：之後不再一直讀', async () => {

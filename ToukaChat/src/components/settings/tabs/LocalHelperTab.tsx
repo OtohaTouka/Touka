@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { HardDrive } from "lucide-react";
 import { toast } from "sonner";
@@ -121,12 +121,12 @@ export function LocalHelperTab() {
                             </div>
                         )}
 
-                        {/* 沒連上時也留著：程式可能還在跑，它們會說看不到 */}
+                        {/* 沒連上時也留著：程式可能還在跑，它們會說看不到。換了配對碼就重新讀 */}
                         {status.paired && (!status.online || status.runs_programs) && (
-                            <>
+                            <Fragment key={code}>
                                 <LocalLeasePanel programFolder={programFolder} />
                                 <LocalRunsPanel />
-                            </>
+                            </Fragment>
                         )}
                         {connected && !status.runs_programs && (
                             <p className="text-sm text-muted-foreground">{t("settings.local_helper_tab.cannot_run")}</p>

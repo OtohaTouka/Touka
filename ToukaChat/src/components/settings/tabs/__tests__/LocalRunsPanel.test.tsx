@@ -81,15 +81,12 @@ describe('LocalRunsPanel（ADR-0353 PR 7b）', () => {
         ['asked', /^「python main.py」：.*小幫手還沒確認，Touka 會再送一陣子.*再按一次/, false],
         ['gone', '「python main.py」：已經沒在跑了。', false],
         ['failed', /^「python main.py」：不確定停止有沒有送到/, false],
-    ])('停止的結果（%s）：寫是哪一個；從在跑的清單消失才算停了，就不再說', (status, text, disabled) => {
+    ])('停止的結果（%s）：寫是哪一個', (status, text, disabled) => {
         list({ running: [RUN] });
         seen.answers = [{ job: 'J1', command: RUN.command, status }];
-        const { rerender } = render(<LocalRunsPanel />);
+        render(<LocalRunsPanel />);
         expect(screen.getByText(text)).toBeDefined();
         expect((screen.getByRole('button') as HTMLButtonElement).disabled).toBe(disabled);
-        list({ recent: [{ ...ENDED, job: 'J1', why: 'withdrawn' }] });
-        rerender(<LocalRunsPanel />);
-        expect(screen.queryByText(text)).toBeNull();
     });
 
     it('停了兩個：各說各的；之後看不到清單也留著，看不見的字元標出來', () => {

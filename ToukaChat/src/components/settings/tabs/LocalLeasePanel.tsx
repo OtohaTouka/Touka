@@ -30,9 +30,6 @@ export function LocalLeasePanel({ programFolder }: LocalLeasePanelProps) {
     const over = seen?.state === "none" || seen?.state === "ended";
     const held = seen?.state === "active" || seen?.state === "paused" ? (seen.lease_id ?? null) : null;
 
-    // 沒送到的那個租約已經在結束、換掉了，就不用再說
-    const settled = over || seen?.state === "ending";
-    const unsure = !settled && (problem?.kind === "changed" || held === null || held === problem?.lease);
 
     const words = (codes: readonly string[]) => [
         ...new Set(codes.map((code) => t([`${PREFIX}why.${code.replace(SAME_WORDS, "$1")}`, `${PREFIX}why.other`]))),
@@ -77,8 +74,8 @@ export function LocalLeasePanel({ programFolder }: LocalLeasePanelProps) {
                     </div>
                 </div>
             )}
-            {problem && unsure && <p role="status" className="text-sm text-foreground">{t(`${PREFIX}end_${problem.kind}`)}</p>}
-            {lease.kind !== "denied" && <LocalHelperSetupSteps done={{ lease: held !== null, folder: programFolder }} />}
+            {problem && <p role="status" className="text-sm text-foreground">{t(`${PREFIX}end_${problem}`)}</p>}
+            {seen && seen.state !== "unknown" && <LocalHelperSetupSteps done={{ lease: held !== null, folder: programFolder }} />}
         </div>
     );
 }

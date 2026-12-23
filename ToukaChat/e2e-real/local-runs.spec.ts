@@ -150,6 +150,7 @@ test("停止沒有送到、還沒確認、之後斷線：各說各的，不說�
     await expect(page.getByText(/^看不到有沒有程式在跑.*可能還在跑/)).toBeVisible();
     await expect(page.getByText(/^看不到租約現在怎麼樣/)).toBeVisible();
     await expect(page.getByText(/^「b.exe」：已經去說了/)).toBeVisible();
+    await expect(page.getByText(/^「a.exe」/)).toHaveCount(0); // 早就停掉的不再說
     await shotOf(page, info, "offline", /^看不到有沒有程式在跑/);
   });
 });

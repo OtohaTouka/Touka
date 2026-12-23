@@ -1359,7 +1359,7 @@
       "install_help": "到 GitHub 的 ToukaLocal 頁面複製安裝指令，在你的 Windows 電腦上安裝，再回這裡產生配對碼。",
       "cannot_run": "這一版小幫手還不能跑程式；有新版時，小幫手主視窗會出現更新。檔案的功能照常。",
       "status_unpaired": "還沒有配對",
-      "status_offline": "已配對，但小幫手沒有連上（沒有開著，或還沒貼上新的配對碼）",
+      "status_offline": "已配對，但小幫手沒有連上（例如沒有開著，或還沒貼上新的配對碼）",
       "status_online": "已連線（小幫手版本 {{version}}）",
       "load_failed": "讀不到小幫手的狀態，請稍後再試。",
       "pair": "產生配對碼",

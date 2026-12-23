@@ -1361,7 +1361,7 @@
       "install_help": "Copy the install line from the ToukaLocal page on GitHub, install it on your Windows computer, then come back here to create a pairing code.",
       "cannot_run": "This version of the helper cannot run programs yet. When a new version is out, the helper's main window shows the update. File features work as before.",
       "status_unpaired": "Not paired yet",
-      "status_offline": "Paired, but the helper is not connected (it is not running, or the new pairing code has not been pasted)",
+      "status_offline": "Paired, but the helper is not connected (for example, it is not running, or the new pairing code has not been pasted)",
       "status_online": "Connected (helper version {{version}})",
       "load_failed": "Could not read the helper's status. Try again later.",
       "pair": "Create pairing code",

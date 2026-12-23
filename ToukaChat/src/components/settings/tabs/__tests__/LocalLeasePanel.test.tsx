@@ -6,7 +6,7 @@ import '@/lib/i18n';
 const held = {
     lease: { kind: 'loading' } as { kind: string; data?: Record<string, unknown> },
     sending: false,
-    problem: null as { lease: string; kind: 'changed' | 'failed' } | null,
+    problem: null as 'changed' | 'failed' | null,
     end: vi.fn(async () => undefined),
 };
 vi.mock('@/hooks/settings/useLocalLease', () => ({ useLocalLease: () => held }));
@@ -140,19 +140,13 @@ describe('LocalLeasePanel（ADR-0353 PR 7b）', () => {
     });
 
     it.each([
-        ['還是那一個', active, 'failed', true],
-        ['看不到現在怎麼樣', { state: 'unknown' }, 'failed', true],
-        ['換成新的了', { ...active, lease_id: 'L2' }, 'failed', false],
-        ['已經在等它結束', { ...active, state: 'ending' }, 'failed', false],
-        ['已經結束', { state: 'ended' }, 'failed', false],
-        ['換成新的了', { ...active, lease_id: 'L2' }, 'changed', true],
-        ['已經結束', { state: 'none' }, 'changed', false],
-    ] as const)('要求結束沒成功，現在%s：不留舊的話（%j、%s）', (_name, data, kind, shows) => {
-        lease(data);
-        held.problem = { lease: active.lease_id, kind };
+        ['changed', '租約已經換過或沒有了，這次沒有結束什麼。'],
+        ['failed', /不確定有沒有送到/],
+    ] as const)('要求結束沒成功（%s）就說', (problem, text) => {
+        lease(active);
+        held.problem = problem;
         shown();
-        const text = kind === 'failed' ? /不確定有沒有送到/ : '租約已經換過或沒有了，這次沒有結束什麼。';
-        expect(screen.queryByText(text) !== null).toBe(shows);
+        expect(screen.getByText(text)).toBeDefined();
     });
 
     it('還沒讀到什麼都不顯示；讀不到、不是配對的人各說一句', () => {

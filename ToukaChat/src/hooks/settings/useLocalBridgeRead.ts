@@ -3,10 +3,10 @@ import { logSSOTError } from '@/lib/error_handler';
 import { LOCAL_HELPER_REFRESH_MS } from './useLocalHelper';
 
 const FORBIDDEN = 403;
-/** 這麼久沒有回來就當讀不到，不一直顯示舊的。 */
-const READ_TIMEOUT_MS = 30_000;
+/** 這麼久沒有回來就當沒收到：不一直顯示舊的，按鈕也不一直停用。 */
+const TIMEOUT_MS = 30_000;
 
-type ReadRequest = (signal: AbortSignal) => Promise<Response>;
+type BridgeRequest = (signal: AbortSignal) => Promise<Response>;
 
 export type LocalBridgeRead<T> =
     | { kind: 'loading' }
@@ -14,9 +14,9 @@ export type LocalBridgeRead<T> =
     | { kind: 'failed' }
     | { kind: 'loaded'; data: T };
 
-async function readOnce<T>(request: ReadRequest): Promise<LocalBridgeRead<T>> {
+async function readOnce<T>(request: BridgeRequest): Promise<LocalBridgeRead<T>> {
     try {
-        const res = await request(AbortSignal.timeout(READ_TIMEOUT_MS));
+        const res = await request(AbortSignal.timeout(TIMEOUT_MS));
         if (res.status === FORBIDDEN) return { kind: 'denied' };
         return res.ok ? { kind: 'loaded', data: (await res.json()) as T } : { kind: 'failed' };
     } catch (err) {
@@ -31,7 +31,7 @@ async function readOnce<T>(request: ReadRequest): Promise<LocalBridgeRead<T>> {
  * ``request`` 要寫在元件外面：每次都是同一個函式，才不會一直重讀。
  */
 export function useLocalBridgeRead<T>(
-    request: ReadRequest,
+    request: BridgeRequest,
     enabled: boolean,
     refresh: number,
 ): LocalBridgeRead<T> {
@@ -64,9 +64,9 @@ export function useLocalBridgeRead<T>(
 }
 
 /** 送一個要求；被拒或沒收到回覆都是 ``null``，那時畫面要說「不確定」。 */
-export async function askLocalBridge<T>(request: () => Promise<Response>): Promise<T | null> {
+export async function askLocalBridge<T>(request: BridgeRequest): Promise<T | null> {
     try {
-        const res = await request();
+        const res = await request(AbortSignal.timeout(TIMEOUT_MS));
         return res.ok ? ((await res.json()) as T) : null;
     } catch (err) {
         logSSOTError(err, 'askLocalBridge');

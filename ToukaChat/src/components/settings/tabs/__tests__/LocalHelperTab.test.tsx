@@ -32,7 +32,13 @@ vi.mock('@/hooks/settings/useLocalHelperFolders', () => ({
 vi.mock('../LocalLeasePanel', () => ({
     LocalLeasePanel: ({ programFolder }: { programFolder: boolean }) => <p>{`租約 ${programFolder}`}</p>,
 }));
-vi.mock('../LocalRunsPanel', () => ({ LocalRunsPanel: () => <p>在跑的程式</p> }));
+const mounted = vi.fn();
+vi.mock('../LocalRunsPanel', () => ({
+    LocalRunsPanel: () => {
+        React.useEffect(() => mounted(), []);
+        return <p>在跑的程式</p>;
+    },
+}));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 import { toast } from 'sonner';
@@ -70,7 +76,7 @@ describe('LocalHelperTab（ADR-0312）', () => {
     it('已配對但小幫手沒開', () => {
         helper.status = { paired: true, online: false, helper_version: null };
         render(<LocalHelperTab />);
-        expect(screen.getByText('已配對，但小幫手沒有連上（沒有開著，或還沒貼上新的配對碼）')).toBeDefined();
+        expect(screen.getByText('已配對，但小幫手沒有連上（例如沒有開著，或還沒貼上新的配對碼）')).toBeDefined();
     });
 
     it.each([
@@ -171,6 +177,17 @@ describe('LocalHelperTab（ADR-0312）', () => {
             expect(screen.queryByText(/這一版小幫手還不能跑程式/)).toBeNull();
         },
     );
+
+    it('換成自己配對之後重新讀：之前說過「不是你」的不留著', () => {
+        helper.status = { paired: true, online: false, helper_version: null };
+        mounted.mockClear();
+        const { rerender } = render(<LocalHelperTab />);
+        rerender(<LocalHelperTab />);
+        expect(mounted).toHaveBeenCalledTimes(1);
+        helper.code = 'new.code';
+        rerender(<LocalHelperTab />);
+        expect(mounted).toHaveBeenCalledTimes(2);
+    });
 
     it('這一版小幫手不能跑程式：只說一句，不顯示租約', () => {
         helper.status = { paired: true, online: true, helper_version: '0.11.0', runs_programs: false };

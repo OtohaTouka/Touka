@@ -30,10 +30,8 @@ export function LocalRunsPanel() {
     const list = runs.kind === "loaded" && runs.data.state === "ok" ? runs.data : null;
     const running = list?.running ?? [];
     const recent = list?.recent ?? [];
-    // 從在跑的清單消失才算停了，那時怎麼結束的寫在下面；看不到清單時回答留著
-    const told = answers.filter((one) => !list || running.some((row) => row.job === one.job));
     const isStopping = (row: LocalRunView) =>
-        row.stopping || sending.includes(row.job) || told.some((one) => one.job === row.job && one.status === "stopped");
+        row.stopping || sending.includes(row.job) || answers.some((one) => one.job === row.job && one.status === "stopped");
 
     return (
         <div className="space-y-2">
@@ -68,7 +66,7 @@ export function LocalRunsPanel() {
                     </ul>
                 </>
             )}
-            {told.map((one) => (
+            {answers.map((one) => (
                 <p key={one.job} role="status" className="text-sm text-foreground break-words">
                     {t(`${PREFIX}answer.${one.status}`, { command: label(one.command) })}
                 </p>
