@@ -1870,6 +1870,7 @@
       "context_trimmed": "已清掉較早的 {{count}} 個工具結果，騰出空間讓這一輪繼續做。",
       "context_compacted": "較早的內容已整理（約 {{before_k}}K→{{after_k}}K token）",
       "context_compaction_stuck": "整理過較早的內容仍然放不下，這一輪先停在這裡。",
+      "auto_continued": "寫到輸出上限，自動接著寫（{{n}}/{{max}}）",
       "output_truncated": "回覆到了模型一次能寫的長度上限，後面被截斷。可以請它接著寫。",
       "review_grant_quote": "依據的原話：「{{quote}}」",
       "review_grant_cut": "（後面還有）",
@@ -1878,11 +1879,14 @@
       "review_grant_denied": "只有專案主人和管理員看得到授權清單；專案刪掉之後也看不到。",
       "review_grant_unreadable": "讀不到授權清單，請稍後再試。"
     },
+    "provider_wait": "等廠商，約 {{time}} 後重試（第 {{attempt}}／{{max}} 次）",
     "interrupted_turn": {
       "heading": "Touka 重開，這一輪做到一半",
       "heading_time_limit": "這一輪已經跑了 12 小時，先停在這裡",
       "heading_spend_cap": "這一輪的花費到了上限，先停在這裡",
       "heading_buffer_full": "這一輪的內容太多，先停在這裡",
+      "heading_provider_busy": "廠商一直忙線，先停在這裡",
+      "heading_provider_quota": "廠商的額度用完了，先停在這裡",
       "heading_signed_out": "開這一輪的帳號登入失效、權限變了，或靈魂換了主人，先停在這裡",
       "spent": "這一輪花了 {{cost}}，上限是 {{cap}}。",
       "spent_estimated": "這個模型的價格是估的，可以在 model_pricing.json 填實際價格；免費的本機模型填 0。",

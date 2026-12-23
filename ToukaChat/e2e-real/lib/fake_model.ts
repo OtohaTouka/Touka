@@ -17,6 +17,9 @@ import {
   MODEL_BAD_JSON_REQUEST,
   MODEL_EMPTY_REPLY_REQUEST,
   MODEL_HOLD_REQUEST,
+  CONTINUE_NOTE_START,
+  FAKE_REST_REPLY,
+  MODEL_LENGTH_ONCE_REQUEST,
   MODEL_LENGTH_REQUEST,
   MODEL_NO_REPLY_REQUEST,
   OUTPUT_ID_SLOT,
@@ -50,6 +53,8 @@ export interface ModelCall {
   compactor: boolean;
   /** 已經叫過的工具編號最大是幾（較早的內容換成摘要之後，最後一則 user 之後的結果數會變少）。 */
   lastCallNumber: number;
+  /** 同樣的最後一則 user 之前問過幾次（重試時會大於 0）。 */
+  askedBefore: number;
 }
 
 interface ChatMessage {
@@ -247,6 +252,7 @@ export function createFakeModel(options: { onRestartBackend?: () => Promise<void
       const messages = body.messages ?? [];
       const last = messages.at(-1) ?? {};
       const lastUser = messages.findLastIndex((message) => message.role === "user");
+      const turnText = lastUser >= 0 ? contentText(messages[lastUser].content) : "";
       const call: ModelCall = {
         model: body.model ?? "",
         stream: Boolean(body.stream),
@@ -255,7 +261,7 @@ export function createFakeModel(options: { onRestartBackend?: () => Promise<void
         allText: (body.messages ?? []).map((message) => contentText(message.content)).join("\n"),
         tools: (body.tools ?? []).flatMap((tool) => tool.function?.name ?? []),
         toolText: (body.tools ?? []).map((tool) => tool.function?.description ?? "").join("\n"),
-        turnText: lastUser >= 0 ? contentText(messages[lastUser].content) : "",
+        turnText,
         toolResults: messages.slice(lastUser + 1).filter((message) => message.role === "tool").length,
         reviewer: !body.tools?.length && messages.some(
           (message) => message.role === "system" && contentText(message.content).includes(REVIEWER_PROMPT_START),
@@ -265,6 +271,7 @@ export function createFakeModel(options: { onRestartBackend?: () => Promise<void
         ),
         lastCallNumber: Math.max(0, ...JSON.stringify(messages.slice(lastUser + 1)).match(/"call_(\d+)"/g)?.map(
           (id) => Number(id.slice(6, -1))) ?? []),
+        askedBefore: calls.filter((earlier) => earlier.turnText === turnText).length,
       };
       calls.push(call);
       if (call.compactor) return writeReply(res, call, { role: "assistant", content: FAKE_COMPACT_SUMMARY });
@@ -326,7 +333,20 @@ function answer(res: http.ServerResponse, call: ModelCall): void {
       usage: USAGE,
     });
   }
-  if (newest.includes(MODEL_LENGTH_REQUEST)) {
+  const busy = newest.match(/E2E_MODEL_BUSY:(\d+)/);
+  if (busy && call.askedBefore === 0) {
+    res.statusCode = 429;
+    res.setHeader("retry-after", busy[1]);
+    return writeJson(res, { error: { type: "rate_limit_error", message: "slow down" } });
+  }
+  const goingOn = newest.startsWith(CONTINUE_NOTE_START); // 接著寫的那次：要求在前面那則
+  if (newest.includes(MODEL_LENGTH_ONCE_REQUEST)) {
+    return writeReply(res, call, { role: "assistant", content: FAKE_CUT_REPLY }, USAGE, "length");
+  }
+  if (goingOn && call.allText.includes(MODEL_LENGTH_ONCE_REQUEST)) {
+    return writeReply(res, call, { role: "assistant", content: FAKE_REST_REPLY });
+  }
+  if (newest.includes(MODEL_LENGTH_REQUEST) || (goingOn && call.allText.includes(MODEL_LENGTH_REQUEST))) {
     return writeReply(res, call, { role: "assistant", content: FAKE_CUT_REPLY }, USAGE, "length");
   }
   return writeReply(res, call, assistantReply(call));

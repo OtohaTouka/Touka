@@ -13,6 +13,8 @@ const HEADING_KEYS = new Map<unknown, string>([
   ['turn_spend_cap', 'chat.interrupted_turn.heading_spend_cap'],
   ['turn_buffer_full', 'chat.interrupted_turn.heading_buffer_full'],
   ['turn_signed_out', 'chat.interrupted_turn.heading_signed_out'],
+  ['turn_provider_busy', 'chat.interrupted_turn.heading_provider_busy'],
+  ['turn_provider_quota', 'chat.interrupted_turn.heading_provider_quota'],
 ] satisfies [SystemEnd, string][]);
 
 interface InterruptedTurnNoticeProps {

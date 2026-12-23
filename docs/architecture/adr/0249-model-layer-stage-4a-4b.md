@@ -1,6 +1,7 @@
 # ADR-0249：模型溝通層第 4a＋4b 段（插話）
 
 - 狀態：✅ 已接受（維護者 2026-10-13 看過模型層總計畫的最後報告後核准，PR #79 已合併進 dev（`2e15da49`）；4a、4b 實作完成；R-4 對抗式複審與跨段最終審查通過附註；維護者 2026-10-12 核准總計畫；DB-20、DB-21、DB-22、DB-24 第 6、8 點；4a 計畫審查裁定 1～11、追加 6～8；4b 計畫審查裁定 1～8）
+- 2026-12-23 [ADR-0373](0373-wait-when-busy-and-write-on.md) 修訂：等重試時 Ctrl+Enter 立刻結束等待，插話放進下一次送出；自動接著寫的途中插話後，那次失敗照一般失敗處理。
 - 日期：2026-10-12（4a、4b 定稿 2026-10-13）
 - 決策者：維護者
 - 影響範圍：（4a）新 `services/interjection_queue.py`、`models/interjection.py`、`routers/ui_interjections.py`、`handlers/interjections.py`、`utils/interjection_notes.py`；`services/authorization_gateway.py`（`require_human_requester`）、`services/stream_buffer_service.py`（清空佇列）、`handlers/react_core.py`、`handlers/adapters/{base,claude_adapter,openai_adapter,gemini_adapter,responses_adapter}.py`、`services/dispatcher.py`、`routers/heartbeat.py`、`utils/async_db.py`、`services/dialogue_summarizer.py`、`main.py`、`config/errors.json.example`；ToukaChat（`lib/chat/interjections.ts`、`lib/chat/interjectionStore.ts`、`buildApiMessage`、`stream_tree`、`connections`、`StreamRegistryProvider`、`useInterjectionQueue`、`useInterjectionComposer`、`QueuedMessageList`、`InterjectionMarker`、`ChatArea`、`MessageItem`、兩語 locales）、openapi.json／api.ts、AGENTS.md（§3、禁令 65）；（4b）`services/interjection_queue.py`（`urgent_signal`、打斷事件）、`handlers/react_core.py`（`pump_send_round` 的 `urgent`、`RoundInterrupted`）、`handlers/interjections.py`、`handlers/adapters/*`（`interrupted=`、`INTERRUPT_TEMPLATE`）；ToukaChat（`interjections.ts`、`stream_tree`、`connections`、`InterjectionMarker`、`MessageItem`、兩語 locales）

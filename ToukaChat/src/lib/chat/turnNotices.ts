@@ -38,14 +38,15 @@ const TURN_NOTICE_KINDS = [
   'context_trimmed',
   'context_compacted',
   'context_compaction_stuck',
-  'output_truncated'
+  'output_truncated',
+  'auto_continued'
 ] as const;
 
 /** 審查員改了授權清單（ADR-0357）：不是警告，另外顯示，也能展開。 */
 const GRANT_NOTICE_KINDS: readonly string[] = ['review_grant_created', 'review_grant_revoked'];
 
-/** 一輪內整理（ADR-0369）：畫成分隔線，不算警告。 */
-const DIVIDER_NOTICE_KINDS: readonly string[] = ['context_compacted'];
+/** 一輪內整理（ADR-0369）、寫到輸出上限自動接著寫（ADR-0373）：畫成分隔線，不算警告。 */
+const DIVIDER_NOTICE_KINDS: readonly string[] = ['context_compacted', 'auto_continued'];
 
 export type TurnNoticeKind = (typeof TURN_NOTICE_KINDS)[number];
 
@@ -70,7 +71,8 @@ export interface TurnNotice {
 
 /** 後一則帶到目前為止的總數，蓋掉同種類的前一則（位置不變，滿了也照樣更新）：一輪只留一則（ADR-0368）。 */
 const REPLACED_NOTICE_KINDS = [
-  'context_trimmed'
+  'context_trimmed',
+  'auto_continued'
 ] as const;
 
 /**

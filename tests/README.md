@@ -296,6 +296,8 @@ tests/
 | `unit/test_tool_result_clearing.py` ⭐ | 一輪內清掉較早的工具結果（ADR-0368）：什麼時候清、一次清到一半、最近一步與短結果與 `ask_user` 不清、清掉後那句話不叫模型重跑、內容太長的認法（四家、圖片前例與 413 不變、OpenAI 429 等待不變）、只再送一次、帶圖時圖也換掉、hook 名稱照舊、子資料夾規則重設、存檔與審查員拿到的不變、每一步都清時小提示帶總數且只存一則、廠商沒回報用量時用估計的整份請求（主動清理看得到歷史、之後還能再自救）、清掉時背景指令通知留著（文字與 JSON 結果、假的 `<command_notices>` 不留、短結果不因通知變成可清、估計不把通知算成清得掉、執行器交出接上的通知、整輪清掉後下一次送出還帶著通知） |
 | `proxy/upstream/test_tool_result_clearing_wire.py` ⭐ | ADR-0368 上游請求契約：沒到門檻時四家每一輪送出的內容一字不差、超過時只換較早的結果；Claude 讀到 context window 上限那一輪不執行、不叫模型分段重寫，沒得清就以 `context_too_long` 失敗（子代理也是模型失敗） |
 | `proxy/upstream/test_two_replies_in_a_row.py` | ADR-0372 上游請求契約：主線連續兩則回覆時四家都送得出去：Claude、Gemini 合成一則，相容 Chat、Responses 各送一則，文字都在、順序不變 |
+| `proxy/upstream/test_auto_continue.py` ⭐ | ADR-0373・寫到輸出上限自動接著寫：最多 3 次、用過工具不歸零；哪些情況與入口不接、檢查的順序；沒人在場扣工具輪；接續失敗時前面的字留著、帳只記一次，忙線與花費上限可以「繼續」；四家寫回的形狀；檢查與 Stop hook 看接起來的全文 |
+| `unit/test_busy_wait.py` ⭐ | ADR-0373・廠商忙線：誰能久等、等幾秒、幾次、一輪合計 15 分鐘；只有開始做之前被擋的算忙線；額度用完與 `x-should-retry: false` 只送 1 次；等待中停止、插話、花費到上限；停下後可以「繼續」、hook 收到原本的名稱；計量工具一個情境只送 1 次；倒數事件只送網頁 |
 | `proxy/upstream/test_turn_spend.py` ⭐ | ADR-0372・一輪的帳：每一步、審查員、互審、整理、子代理各記一次；沒回報用量（含輸入回報 0）的估計只進這本帳；到上限停在下一次送出前、付過錢的工具照跑；群聊共用一本、SNS 只送一句 |
 | `unit/test_in_turn_compaction.py` ⭐ | 一輪內摘要整理（ADR-0369）：清完還太滿才叫摘要員（`purpose="compactor"`、路由後的模型）、最近 3 步原樣、只有摘要包成不可信資料而人話與這一輪那則是原文、標記中和與遮金鑰、請求尾端的區塊（字串、多模態、黏在文字後面）接回一次、第二次整理接得下去、只剩上一次摘要時不重做、沒得換不用掉次數、第一次送出就太長時 `pre_tokens` 與分隔線用整份請求的估計、心跳提示保留、SNS 不整理、摘要失敗退回 A4、整理過仍降不下來就不再送並說明（不記用量）、沒回報用量的廠商靠估計、家原文與舊家（歷史資料界線裡）和 `ask_user` 的問題不算人話、還在跑的背景指令接回（剛結束的不列）、工具文字假造不了紀錄段落頭、沒注入摘要員時請求不改、按停止收掉摘要、用量只記一次、被換掉的圖從帳上拿掉、hook 只在該發時發、審查員與防幻覺檢查的輸入不變；全部假模型 |
 | `proxy/upstream/test_in_turn_compaction_wire.py` ⭐ | ADR-0369 上游請求契約：四家整理後系統提示在原位、角色交替、呼叫與結果成對、Claude 快取斷點 ≤ 4；Claude 5.5 拿掉保留步驟的思考區塊、4.8 保留；只有清理時 5.5 只留第一步的思考、4.8 全留；沒到門檻不叫摘要員；中途的 system／developer 不會變成使用者說的話、呼叫端自己的工具往來不影響、插話不論各家接在哪裡都留著、同一次取出的多則各算一句；歷史裡的圖四家都算進被換掉的份量 |
@@ -392,8 +394,8 @@ tests/
 | `unit/local_helper/test_local_helper_revoke.py` | ADR-0330 2b：設定頁縮小開放名單：驗章、名稱與路徑都要對上、只會縮小、一次性號碼、主視窗說明 |
 | `unit/local_helper/test_local_helper_bootstrap.py` | ADR-0329：一行指令安裝的雜湊清單、README 那一行與 commit 核對、install.ps1 的安全檢查與冷卻期 |
 | `unit/local_helper/test_local_helper_real_windows.py` | ADR-0312：只在真 Windows 跑：不覆蓋、連結、隱藏屬性、完整搬移與復原；單一實例鎖與叫出主視窗的命名事件（測試用自己的名稱）、開機收起主視窗、× 收起或最小化、叫出、最小化浮出、結束小幫手；ADR-0338：主視窗和系統匣的接線（左鍵、選單只有兩項、從選單結束先叫出再問、對話框開著只問一次、提示與通知、建不起來時的說明、核准視窗不受影響），真的 `tk systray`（Tk 8.6 安靜地建不起來、Tk 9.0 建得起來）、tkinter 真的取的按鈕名稱過得了核對 |
-| `support/unseen_windows.py` | 小幫手測試開的 Tk 視窗桌面上看不到、測完一定關掉：放在螢幕外、透明、工作列沒有按鈕，沒有回應時 Windows 也不另外畫一個；叫到沒換掉的真對話框，測試就失敗，從按鈕叫的也一樣（`unit/local_helper/conftest.py` 替每個測試套上）。 |
-| `unit/local_helper/test_local_helper_unseen_windows.py` | 上一列的測試（真 Tk、只在 Windows）：視窗真的開著但不在任何螢幕上、測試失敗或換掉 `destroy` 也會關掉、真對話框不會卡住、從 callback 叫的也會讓測試失敗 |
+| `support/unseen_windows.py` | 小幫手測試開的 Tk 視窗桌面上看不到、測完一定關掉：放在螢幕外、透明、工作列沒有按鈕，沒有回應時 Windows 也不另外畫一個；叫到沒換掉的真對話框，測試就失敗，從按鈕叫的也一樣（`unit/local_helper/conftest.py` 替每個測試套上）。`windows_released` 包住每個測試，跑完後由開視窗的那條執行緒回收視窗物件，測試失敗也一樣（留給別的執行緒回收，Tcl 會中止整個 pytest） |
+| `unit/local_helper/test_local_helper_unseen_windows.py` | 上一列的測試（真 Tk、只在 Windows）：視窗真的開著但不在任何螢幕上、測試失敗或換掉 `destroy` 也會關掉、真對話框不會卡住、從 callback 叫的也會讓測試失敗；關掉的視窗在測試跑完時就回收 |
 | `unit/local_helper/test_local_helper_exec_grants.py` | ADR-0353 PR 3b：可以跑程式的資料夾在名單裡：檔案格式、只能從主視窗開、收回整筆拿掉並記住、曾經可以跑程式的位置要先走訪、基準就是看過的清單、新建空資料夾、檔案工具看不到 |
 | `unit/local_helper/test_local_helper_exec_locations.py` | ADR-0353 PR 3b：可以跑程式的位置規則：使用者與已知資料夾、PATH、工具會自動讀的位置和它們的上層，比實際位置，讀不到就拒絕 |
 | `unit/local_helper/test_local_helper_auto_run.py` | ADR-0353 PR 3b、4e：哪些項目算會被你的身分自動執行或載入（git、編輯器與 AI 工具設定、捷徑、和常用指令同名的程式） |
@@ -1709,7 +1711,8 @@ python scripts/guard_all.py
 | `e2e-real/mcp-recovery.spec.ts` ⭐ | ADR-0295 決定 15 實際驗證：假 MCP 斷在健康檢查、斷在工具呼叫中，產品都停在失聯（後端紀錄多一行斷線、狀態 error），測試端重新啟動後工具照常用、表單答案回到模型；釘住產品斷線不自動重連的現況 |
 | `e2e-real/session-save.spec.ts` ⭐ | ADR-0295 實際驗證：這一頁新建的對話點一下再送、切走再點回來再送、設家後下一則與改名、設家又取消、輪流換家後舊家再送、連續換兩次家（清單只剩最後一段是家）、回覆還在跑時設家或把家換走、收尾保存延後期間設家（都不跳提示，ADR-0301）、回覆後重新整理（存檔不變、沒有提示、下一則直接送出）、有工具步驟的回覆重新整理後完整、原頁沒存完整內容時重播補回、模型失敗恢復後重新整理、模型清單延後 2 秒時先按送出（提示還在載入、文字留著），清單回來再送才有回覆且模型只收到一次 |
 | `e2e-real/interrupted-turn.spec.ts` ⭐ | ADR-0364 實際驗證：直接存一段 Touka 重開時被打斷、已合併回來的對話（`generationFailed`＋`interrupted`），打開後跑到一半的步驟寫「結果不明」、等核准的寫「沒有執行」，工具組摘要照實寫、整組沒有轉圈或閃爍、沒有可以按的核准卡 |
-| `e2e-real/turn-limits.spec.ts` ⭐ | ADR-0372 實際驗證：設定頁把一輪花費上限調到一步就到，做完那一步停下、原因與金額看得到、存檔有 `endedBy`，重新整理後還在，調回後按「繼續」做完；純文字寫到輸出上限有提示、重新整理後還在（會改全域設定，跑完還原） |
+| `e2e-real/busy-and-continue.spec.ts` ⭐ | ADR-0373 實際驗證：廠商忙線時看得到倒數、重新整理後接著數、等完就回答；倒數中按停止不再送；廠商要求等太久就停下、按「繼續」做完；回覆寫到輸出上限自動接著寫完、重新整理後還在 |
+| `e2e-real/turn-limits.spec.ts` ⭐ | ADR-0372 實際驗證：設定頁把一輪花費上限調到一步就到，做完那一步停下、原因與金額看得到、存檔有 `endedBy`，重新整理後還在，調回後按「繼續」做完；純文字接著寫 3 次仍到輸出上限有提示、重新整理後還在（會改全域設定，跑完還原） |
 | `src/lib/__tests__/visible_text.test.ts`、`src/hooks/settings/__tests__/useDevChannel.test.ts`、`useDevChannelHistory.test.ts`、`src/components/settings/tabs/__tests__/DevChannelSwitchCard.test.tsx`、`DevChannelReports.test.tsx`、`DevChannelAnnouncements.test.tsx`、`DevChannelTab.test.tsx` | ADR-0335 PR 2：開發者通道設定頁：每一類看不見的字元跳脫、回報與公告保留的空白不同；憑證只在記憶體、作廢或換人時清掉；打開與換人的確認文案條件、關閉直接送；錯誤碼對到訊息；不可信標示、純文字、最新的在上；讀不到或壞檔照實顯示；晚回來的舊請求不蓋新結果 |
 | `src/components/chat/__tests__/IncognitoHookNotice.test.tsx` ⭐ | ADR-0292 無痕提示：有 hook 才提示、一般對話不查、中途打開下一則就提示、查不到維持上次 |
 | `e2e/mcp-oauth.spec.ts` ⭐ | ADR-0206 P8-A Playwright：callback 當前 URL 無 state/code canary、local/session storage 與 console/message surface 無秘密、exact origin/source opaque message。 |

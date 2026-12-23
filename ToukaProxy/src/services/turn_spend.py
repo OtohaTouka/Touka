@@ -4,6 +4,8 @@
 記帳點：主迴圈（含子代理自己的迴圈）每一步的用量，和旁路呼叫 ``complete_once``（審查員、互審、創建
 評分、整理）。旁路拿不到 ctx，靠工具與整理自己的 task 裡綁的 ContextVar；沒綁的（回合結束後的剪裁、
 換家摘要）不記。只比對實際花費，在送出下一步之前看：已經付錢的那一步，工具照跑完。
+
+同一份也記這一輪因為廠商忙線一共等了多久（ADR-0373）：整輪、群聊成員共用同一個總時間。
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ class TurnSpend:
         self.cap_usd = cap_usd
         self.spent_usd = 0.0
         self.estimated = False  # 有任何一筆的單價是估的（價目表上沒有這個型號）
+        self.waited_s = 0.0  # 耐心等廠商的秒數，含被拒絕那次送出花的時間
 
     def __copy__(self) -> TurnSpend:
         return self
