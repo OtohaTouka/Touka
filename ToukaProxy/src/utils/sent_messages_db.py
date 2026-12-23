@@ -35,6 +35,7 @@ from src.utils.user_intent import (
     said_in,
     said_whole,
 )
+from src.utils.waiting_items_db import DROP_TRIGGER as WAITING_ITEMS_DROP_TRIGGER
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -76,6 +77,8 @@ KNOWN_TRIGGERS: Final = {
     ),
     # 回合存檔點（ADR-0364）：重建在 turn_checkpoints_db.forget_all
     "turn_checkpoints_follow_session": TURN_CHECKPOINT_DROP_TRIGGER,
+    # 「等你回來」清單（ADR-0374）：重建在 waiting_items_db.forget_all
+    "waiting_items_follow_session": WAITING_ITEMS_DROP_TRIGGER,
 }
 _PLAIN_OBJECT = re.compile(r"CREATE (?:TABLE|(?:UNIQUE )?INDEX)\s")
 

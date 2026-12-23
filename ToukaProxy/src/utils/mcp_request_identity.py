@@ -19,6 +19,8 @@ if TYPE_CHECKING:
 GROUP_MODEL = "ToukaGroup"
 # 群聊分發器分給每個成員的 ctx 設這個旗標：成員的 ctx 看起來和直接跟靈魂聊天一樣
 GROUP_MEMBER_FLAG = "group_member_run"
+# 使用者各自授權的 MCP 這次不能用時給模型的原因碼
+USER_SCOPED_MCP_UNAVAILABLE = "user_scoped_mcp_unavailable"
 
 
 def is_group_model(name: str | None) -> bool:
