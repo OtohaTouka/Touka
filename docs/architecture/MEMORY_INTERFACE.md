@@ -252,7 +252,7 @@ proxy.write_file_text(path, content)
 - **改檔與搜尋的規則（ADR-0363）**：
     - 讀、比對、寫、記帳在 `core_file_ops` 的同一個函式裡做完，中間不 `await`；要改檔的新動作照這個寫法，不要在呼叫端先讀再寫。寫入類的新動作要同時進 `personal_catalog._WRITE_ACTIONS` 與 `project_tools._CHANGE_EVENTS`。
     - 換行與編碼的判斷只在 `tools/file_text.py`：整檔 CRLF 就寫 CRLF、混用照原文、BOM 保留；不是 UTF-8 的檔可以讀、不能改；二進位檔拒絕。寫檔一律帶 `newline=""`。
-    - 讀進來處理的檔最多 `MAX_READ_BYTES`（50 MB），一律經 `_read_whole`，超過就拒絕、不動原檔；`list` 最多 `no_follow.MAX_LIST_ENTRIES`（5,000）項，三條路都經 `no_follow.list_tree`。`read` 與 `list` 在另一個執行緒跑；`read` 同時最多 `MAX_PARALLEL_READS`（2）個、其他排隊，讀的時候剛好有檔案在存就重讀（寫入一律經 `_write`，它會記一次）。帳本只在事件迴圈這一邊記（`FileJournal.saw` 收的是 `digest`）。
+    - 讀進來處理的檔最多 `MAX_READ_BYTES`（50 MB），一律經 `_read_whole`，超過就拒絕、不動原檔；`list` 最多 `no_follow.MAX_LIST_ENTRIES`（5,000）項，三條路都經 `no_follow.list_tree`。`read` 與 `list` 在另一個執行緒跑；`read` 同時最多 `MAX_PARALLEL_READS`（2）個、其他排隊，同一個檔的讀和改照叫的順序一個一個來（`_queue`）：讀占著到記完帳，要改檔的動作用 `_place_in_turn` 取得目標（不要直接用 `_place`），拿到之後不 `await`。帳本只在事件迴圈這一邊記（`FileJournal.saw` 收的是 `digest`）。
     - `tools/file_journal.py` 記每段對話看過哪一版（覆寫前比對）與最近一次改動（復原）；只在記憶體，鍵是解析後的檔案。
     - `tools/file_search.py` 管規則式的限制、時間上限（一行 0.25 秒、一檔 1 秒、整次 20 秒）、翻頁與排版；搜尋在另一個執行緒跑。
     - 新的錯誤是 `FileOpError`（字串，另帶 `kind`、`hint`），檔案動詞換成結構化錯誤。

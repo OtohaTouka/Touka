@@ -269,8 +269,13 @@ ADR-0238 決策 5 寫「改為直接執行 Ruff、lint_ssot、原生工具契約
 - 起因：主迴圈等每個工具送出一個「結束」記號，不看那個工具的 task 還在不在。執行器在送記號之前就出錯時（模型給的參數不是物件、指令不是文字、政策或審查員或 hook 自己出錯），這一輪會一直等下去，要人按停止。四家廠商都會碰到，不只 OpenAI 相容的模型。
 - **等的那一方改了**：結束記號改成 task 自己的完成回呼（`react_core._next_event`）。一個 task 剛好一個，成功、丟例外、被取消都有，而且排在它送出的事件後面；執行器自己送的 `None` 不算。
 - **執行器自己出錯**（`react_core._run_call`）：記 log，模型收到 `internal_error`、`reason="call_failed"`，畫面收到一筆失敗的工具結果。文字是固定的，不帶例外內容；寫明工具可能跑過也可能沒跑，重試前先看狀態。同一輪別的工具的結果照樣留著；取消照舊往外傳。例外之後不會再去跑工具。
-- **參數讀不懂**：四家共用 `adapters/base.tool_args`。空的、`null` 當成沒有參數；JSON 物件照用；其他的（清單、數字、多包一層的字串、壞掉的 JSON）標成讀不懂，不執行、不跳卡、不找審查員，回 `validation_error`、`reason="arguments_unreadable"`，算試過。以前壞掉的 JSON 會悄悄換成空參數照跑。
-- 不是物件的參數放回歷史時，四家都換成空物件（OpenAI 相容與 Responses 共用 `adapters/base.history_args`，`null` 和空白也換）：有些伺服器會因為歷史裡的參數格式不對退回整個請求（推論，沒有對真的伺服器實測）。其他欄位照原樣。
-- **指令要是一段文字**：終端類工具的 `command` 不是字串時，在政策、審查員、hook 之前就回 `validation_error`（`param="command"`）。
-- 被切斷的工具呼叫照舊（不執行、不算試過），和讀不懂的共用同一條路。
-- 測試：新 `tests/unit/test_tool_call_faults_security.py`。
+- **參數讀不懂**：四家都把廠商給的原值交給 `ToolCall`，由它用 `adapters/base.tool_args` 讀（文字、物件都收）。空的、`null` 當成沒有參數；JSON 物件照用；其他的（清單、數字、多包一層的字串、壞掉的 JSON）標成讀不懂，不執行、不跳卡、不找審查員，回 `validation_error`、`reason="arguments_unreadable"`，算試過。以前壞掉的 JSON 會悄悄換成空參數照跑。
+- **Claude 的串流**：官方套件邊收邊拼參數，沒寫完或多出來的部分會悄悄不見，留下一個看起來正常的物件（指令少了工作資料夾也照樣跳核准卡）。改成把每個呼叫的原文留著，收完再整段讀一次（`_StreamProgress.tool_json`）；讀出來不是物件就把原文交給 `ToolCall`，多包一層字串的才不會被讀兩次、當成正常的照跑。
+- **已知限制**：官方套件自己讀不下去的參數（例如 `{"q": }`，或多包一層字串、又分好幾段送來的物件），它會直接丟例外，那則回覆以「API 發生錯誤」結束；工具一樣沒有執行，但模型不會收到原因。
+- **沒有工具名稱的呼叫**：名稱是空的、`null` 或不是文字時不執行、不算試過，回 `validation_error`、`reason="tool_name_missing"`。以前會說成 Touka 內部出錯，開發者通道也會漏掉同一輪別的失敗。
+- **伺服器沒給呼叫編號時**：`_run_call` 先補一個，畫面的每個事件、核准卡和失敗結果都用同一個；送回廠商的照原樣。以前失敗結果沒有編號，畫面和存檔都看不到，按過核准的卡會一直停在等待。
+- 不是物件的參數放回歷史時，四家都換成空物件（Claude 與 Gemini 給的是文字而讀得懂時，換成讀出來的物件；OpenAI 相容與 Responses 共用 `adapters/base.history_args`，`null` 和空白也換）：有些伺服器會因為歷史裡的參數格式不對退回整個請求（推論，沒有對真的伺服器實測）。其他欄位照原樣。
+- **連線網址**：埠號不對、主機名稱有空白，或送出時用的 `httpx` 讀不懂的網址，存的時候就說格式不正確（`ssrf_guard.validate_outbound_url`）。以前存得了，聊天時才整個出錯。
+- **指令要是一段文字**：終端類工具的 `command` 不是字串時，在政策、審查員、hook 之前就回 `validation_error`（`param="command"`）。沒有公開合約的內建工具（`agent_control`、`project_tools`、`vault_tools`）的 `action` 也一樣（`param="action"`），以前會說成 Touka 內部出錯。
+- 被切斷的工具呼叫照舊（不執行、不算試過，`test_truncated_output.py` 釘住），和讀不懂的共用同一條路。
+- 測試：新 `tests/unit/test_tool_call_faults_security.py`；`test_claude_stream_sdk.py`（真的官方套件、參數一字一字送）。

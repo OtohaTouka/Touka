@@ -105,11 +105,29 @@ async def test_a_long_listing_stops_and_says_so(listing, monkeypatch):
     assert exact[1:] == ["├── a/", "│   └── 1.txt", "├── top.txt", "└── z/", "    └── (empty)"]
     (root / "z" / "2.txt").touch()
     (root / "z" / "3.txt").touch()
-    # 停在 z 裡面：不能說它是空的
+    # 停在 z 裡面：不能說它是空的，上面那一層後面可能也還有
     assert (await run())[1:] == [
-        "├── a/", "│   └── 1.txt", "├── top.txt", "└── z/", "    └── ...",
+        "├── a/", "│   └── 1.txt", "├── top.txt", "├── z/", "│   └── ...", "└── ...",
         no_follow.LIST_CUT_NOTE.format(limit=4),
     ]  # fmt: skip
+
+
+async def test_every_level_above_the_cut_says_it_may_have_more(listing, monkeypatch):
+    """第一個資料夾就用完名額：後面的 src/ 沒列到，不能看起來像沒有."""
+    root, run = listing
+    monkeypatch.setattr(no_follow, "MAX_LIST_ENTRIES", 5)
+    (root / "assets" / "img").mkdir(parents=True)
+    for number in range(9):
+        (root / "assets" / "img" / f"{number}.png").touch()
+    (root / "src").mkdir()
+    (root / "zz.md").touch()
+    assert (await run())[1:] == [
+        "├── assets/", "│   ├── img/", "│   │   ├── 0.png", "│   │   ├── 1.png",
+        "│   │   └── ...", "│   └── ...", "├── zz.md", "└── ...",
+        no_follow.LIST_CUT_NOTE.format(limit=5),
+    ]  # fmt: skip
+    assert "depth" in no_follow.LIST_CUT_NOTE
+    assert "├── src/" in await run(1)  # 照說明做就看得到
 
 
 async def test_a_long_listing_does_not_walk_the_rest(listing, monkeypatch):

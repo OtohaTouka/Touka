@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 from contextlib import aclosing
 from dataclasses import dataclass, field, replace
@@ -63,7 +64,7 @@ from src.services.telemetry import (
     log_usage_audit,
     run_cost_usd,
 )
-from src.services.tool_executor import ToolExecutor
+from src.services.tool_executor import ToolExecutor, fallback_call_id
 from src.services.tool_images import SentImages, ToolImages
 from src.services.turn_spend import turn_spend
 from src.utils.ask_user_stop import ask_user_stop_text
@@ -172,6 +173,8 @@ _UNREADABLE_SUGGESTION = (
     "Make the call again with a single JSON object of named arguments, not wrapped in a list "
     "or in another string."
 )
+NO_NAME_REASON = "tool_name_missing"
+_NO_NAME_MESSAGE = "This tool call was not run: it had no tool name."
 # 工具這一段程式自己丟了例外（同上）：固定文字，不帶例外原文
 CALL_FAILED_REASON = "call_failed"
 _CALL_FAILED_MESSAGE = "Touka hit an internal error while handling this tool call."
@@ -238,12 +241,13 @@ def _cut_off_call(adapter: ProviderAdapter, state: Any, raw: Any, turn: Turn) ->
 
 
 async def _failed_call(
-    call: ToolCall, queue: asyncio.Queue[Any], error_class: str, message: str, **fields: str
+    name: str, call_id: str, queue: asyncio.Queue[Any], error_class: str, message: str,
+    **fields: str,
 ) -> str:
     """這個呼叫沒有結果：畫面收到一筆失敗，模型收到同一份結構化錯誤（禁令 59）。"""
     result = tool_errors.build_tool_error(error_class, message, **fields)
     await queue.put(ToolCallEvent(
-        call_id=call.id or "", tool_name=call.name, arguments={}, status="error",
+        call_id=call_id, tool_name=name, arguments={}, status="error",
         error_class=error_class, result_text=result,
     ).to_result_sse())
     return result
@@ -256,33 +260,42 @@ async def _run_call(
 ) -> str:
     """跑一個工具呼叫，一定回文字；取消照舊往外傳。
 
-    被切斷的（不算試過）和參數讀不懂的不執行、不跳卡、不找審查員。執行器自己丟例外（政策、
+    被切斷的、沒有名稱的（都不算試過）和參數讀不懂的不執行、不跳卡、不找審查員。執行器自己丟例外（政策、
     審查員、hook 出錯）時也回一筆失敗：不然模型少一個結果，別的工具的結果也一起丟掉。
     """
+    call_id = call.id or fallback_call_id()  # 廠商沒給編號：畫面每一步都用這一個，模型照舊
+    name = call.name if isinstance(call.name, str) else ""
+    failed = functools.partial(_failed_call, name, call_id, queue)
     if cut_off:
         logger.warning("Tool call %s was cut off at the output limit and was not run", call.name)
-        return await _failed_call(
-            call, queue, tool_errors.VALIDATION_ERROR, _CUT_OFF_MESSAGE,
+        return await failed(
+            tool_errors.VALIDATION_ERROR, _CUT_OFF_MESSAGE,
             suggestion=_CUT_OFF_SUGGESTION, reason=CUT_OFF_REASON,
+        )
+    if not name.strip():
+        logger.warning("A tool call had no tool name and was not run")
+        return await failed(
+            tool_errors.VALIDATION_ERROR, _NO_NAME_MESSAGE,
+            suggestion="Make the call again with the name of the tool.", reason=NO_NAME_REASON,
         )
     if call.unreadable:
         record_tool_usage(used, call.name, None)
         logger.warning("Tool call %s had unreadable arguments and was not run", call.name)
-        return await _failed_call(
-            call, queue, tool_errors.VALIDATION_ERROR, _UNREADABLE_MESSAGE,
+        return await failed(
+            tool_errors.VALIDATION_ERROR, _UNREADABLE_MESSAGE,
             suggestion=_UNREADABLE_SUGGESTION, reason=UNREADABLE_ARGS_REASON,
         )
     try:
         return await execute(
-            call.name, call.args, request_id, context, queue, call_id=call.id,
+            call.name, call.args, request_id, context, queue, call_id=call_id,
             actually_used_tools=used,
             for_model=True,  # 太長的結果只截給模型的這份（ADR-0323）
             images=images, notices=notices,
         )
     except Exception:
         logger.exception("Tool call %s failed outside the tool itself", call.name)
-        return await _failed_call(
-            call, queue, tool_errors.INTERNAL_ERROR, _CALL_FAILED_MESSAGE,
+        return await failed(
+            tool_errors.INTERNAL_ERROR, _CALL_FAILED_MESSAGE,
             suggestion=_CALL_FAILED_SUGGESTION, reason=CALL_FAILED_REASON,
         )
 

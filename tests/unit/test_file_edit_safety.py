@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
 import threading
 import time
 import tracemalloc
@@ -21,6 +22,7 @@ from memory_server.services import personal_catalog as pc
 from memory_server.tools import core_file_ops as cfo
 from memory_server.tools import file_journal
 from memory_server.tools.file_text import line_window
+from memory_server.utils import no_follow
 from memory_server.utils.zone_paths import Anchor, agent_root
 from src.models.identity import AgentIdentity
 from src.services import tool_errors
@@ -28,6 +30,7 @@ from src.tools import file_verbs
 from src.tools import project_tools as pt
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable, Iterator
     from pathlib import Path
 
 AGENT = "EditAgent"
@@ -547,6 +550,39 @@ async def test_a_huge_file_is_not_read_to_the_end(
     assert asked == [9] * len(TOO_LARGE)
 
 
+async def test_a_small_file_does_not_ask_for_a_huge_buffer(files: Files) -> None:
+    """緩衝區照檔案大小開，不照上限；改檔在事件迴圈上讀，每次開 50 MB 會讓大家都停一下."""
+    files.put("a.txt", b"one\n")
+    await files("read", "a.txt")  # 第一次會載入一些東西
+    tracemalloc.start()
+    try:
+        assert "one" in await files("read", "a.txt")
+        _ok(await files("edit", "a.txt", old_str="one", new_str="two"))
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < cfo.MAX_READ_BYTES / 10
+
+
+async def test_a_file_that_grows_while_it_is_opened_is_read_whole(
+    files: Files, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """問過大小之後檔案又變長：照樣讀到最後，也照樣不超過上限."""
+    check = no_follow._require_regular
+    path = files.root / "a.txt"
+
+    def grown(fd: int, name: Any) -> Any:
+        info = check(fd, name)
+        with path.open("ab") as more:
+            more.write(b"-more" * 10)
+        return info
+
+    monkeypatch.setattr(no_follow, "_require_regular", grown)
+    for limit, size in ((-1, 54), (1000, 54), (54, 54), (20, 20), (4, 4), (5, 5), (0, 0)):
+        files.put("a.txt", b"one\n")
+        assert no_follow.read_bytes_no_follow(path, limit) == (b"one\n" + b"-more" * 10)[:size]
+
+
 async def test_reading_does_not_block_other_requests(
     files: Files, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -599,55 +635,260 @@ async def test_a_change_made_while_reading_is_not_overwritten(
     assert files.raw("a.txt") == b"two\n"
 
 
-async def test_a_read_that_meets_a_save_is_read_again(
-    files: Files, monkeypatch: pytest.MonkeyPatch
+async def _change_after_reading(
+    files: Files, monkeypatch: pytest.MonkeyPatch, change: Callable[[], Awaitable[str]]
 ) -> None:
-    """專案檔就地寫：同一則回覆裡讀和改同一個檔，讀到半份的要重讀，不能當成完整的內容."""
+    """``a.txt`` 讀好了、還在另一個執行緒排版時，叫了 ``change``."""
     files.put("a.txt", b"one\n")
-    read = cfo._read_bytes
-    main, reads = threading.get_ident(), []
+    window = cfo.line_window
     reached, go_on = asyncio.Event(), threading.Event()
     loop = asyncio.get_running_loop()
 
-    def half(*args: Any) -> bytes:
-        if threading.get_ident() == main:
-            return read(*args)
-        reads.append(1)
-        if len(reads) > 1:
-            return read(*args)
+    def held(*args: Any) -> Any:
         loop.call_soon_threadsafe(reached.set)
         assert go_on.wait(5)
-        return b""  # 清空之後、寫完之前
+        return window(*args)
 
-    monkeypatch.setattr(cfo, "_read_bytes", half)
+    monkeypatch.setattr(cfo, "line_window", held)
     async with asyncio.timeout(5):
         reading = asyncio.create_task(files("read", "a.txt"))
         await reached.wait()
-        _ok(await files("edit", "a.txt", old_str="one", new_str="two"))
+        changing = asyncio.create_task(change())
+        await _turns()
         go_on.set()
-        assert "two" in await reading
-    assert len(reads) == 2
+        assert "one" in await reading
+        assert not tool_errors.is_tool_error(await changing)
+
+
+@pytest.mark.parametrize("change", ["edit", "append", "overwrite"])
+async def test_a_change_after_the_file_was_read_stays_the_latest_seen(
+    files: Files, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    """帳本記的是改完的那一版：下一次覆寫不會被說成別人改的."""
+    args = TOO_LARGE[change]
+    verb = "write" if "mode" in args else change
+    await _change_after_reading(files, monkeypatch, lambda: files(verb, "a.txt", **args))
     result = await files("write", "a.txt", content="x", mode="overwrite")
-    assert result.startswith("Success")  # 看過的是最新版，不用再讀一次
+    assert result.startswith("Success"), result
 
 
-async def test_a_read_waits_for_a_save_in_progress(
+async def test_several_own_changes_after_the_file_was_read_stay_the_latest_seen(
     files: Files, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """寫到一半才開始讀：等寫完再讀，不會連讀幾次半份就放棄."""
+    """改了又改、中間還復原過：全是這段對話自己改的，照樣不用重讀."""
+
+    async def change() -> str:
+        for number in range(3):
+            await files("write", "a.txt", content=f"{number}\n", mode="append")
+        _ok(await files("edit", "a.txt", old_str="one", new_str="two"))
+        await files("undo", "a.txt")
+        return await files("edit", "a.txt", old_str="one", new_str="three")
+
+    await _change_after_reading(files, monkeypatch, change)
+    assert files.raw("a.txt") == b"three\n0\n1\n2\n"
+    result = await files("write", "a.txt", content="x", mode="overwrite")
+    assert result.startswith("Success"), result
+
+
+@pytest.mark.parametrize("change", ["edit", "append"])
+async def test_an_own_change_on_top_of_somebody_elses_does_not_hide_it(
+    files: Files, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    """讀完之後別人先改、自己再改：這段對話沒看過別人那一行，覆寫會蓋掉它，要先重讀."""
+
+    async def both() -> str:
+        await files("write", "a.txt", chat="chat-2", content="theirs\n", mode="append")
+        if change == "append":
+            return await files("write", "a.txt", content="ours\n", mode="append")
+        return await files("edit", "a.txt", old_str="one", new_str="ours")
+
+    await _change_after_reading(files, monkeypatch, both)
+    kept = files.raw("a.txt")
+    assert b"theirs" in kept and b"ours" in kept
+    assert "changed since" in _error(await files("write", "a.txt", content="x", mode="overwrite"))
+    assert files.raw("a.txt") == kept
+
+
+async def test_a_file_put_back_by_somebody_else_counts_once_it_is_read(files: Files) -> None:
+    """別的程式把檔案改回這段對話改之前的樣子：重讀之後就能覆寫，不會一直說被改過."""
     files.put("a.txt", b"one\n")
-    order: list[str] = []
-    read = cfo._read_bytes
-    monkeypatch.setattr(cfo, "_read_bytes", lambda *a: order.append("read") or read(*a))
-    with cfo._SAVING:
-        reading = asyncio.create_task(files("read", "a.txt"))
-        for _ in range(20):
-            await asyncio.sleep(0.01)
-        assert not reading.done() and not order
-        order.append("saved")
+    _ok(await files("edit", "a.txt", old_str="one", new_str="two"))
+    files.put("a.txt", b"one\n")
+    assert "changed since" in _error(await files("write", "a.txt", content="x", mode="overwrite"))
+    assert "one" in await files("read", "a.txt")
+    result = await files("write", "a.txt", content="x", mode="overwrite")
+    assert result.startswith("Success"), result
+
+
+async def test_reading_and_changing_together_counts_as_read_again(files: Files) -> None:
+    """別人改過之後，同一則回覆裡先讀再改：看過最新的了，下一次覆寫不用再讀."""
+    files.put("a.txt", b"one\n")
+    await files("read", "a.txt")
+    files.put("a.txt", b"one\ntheirs\n")
+    shown, changed = await asyncio.gather(
+        files("read", "a.txt"), files("edit", "a.txt", old_str="one", new_str="ours"))
+    assert "theirs" in shown
+    _ok(changed)
+    result = await files("write", "a.txt", content="x", mode="overwrite")
+    assert result.startswith("Success"), result
+
+
+async def test_somebody_elses_change_after_the_file_was_read_still_counts(
+    files: Files, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """改的是另一段對話：這段對話看到的是舊的，覆寫前要重讀."""
+    await _change_after_reading(files, monkeypatch, lambda: files(
+        "edit", "a.txt", chat="chat-2", old_str="one", new_str="two"))
+    assert "changed since" in _error(await files("write", "a.txt", content="x", mode="overwrite"))
+    assert files.raw("a.txt") == b"two\n"
+
+
+@pytest.fixture
+def readers_busy() -> Iterator[threading.Event]:
+    """別段對話正在讀大檔：讀的位子都占著，設了這個 event 才空出來."""
+    free = threading.Event()
+    taken = [cfo._READERS.submit(free.wait, 10) for _ in range(cfo.MAX_PARALLEL_READS)]
+    yield free
+    free.set()
+    for slot in taken:
+        slot.result(5)
+
+
+async def _turns(times: int = 20) -> None:
+    for _ in range(times):
+        await asyncio.sleep(0.005)
+
+
+CHANGES = {
+    "overwrite": ("write", {"content": "new", "mode": "overwrite"}, b"new"),
+    "append": ("write", {"content": "new", "mode": "append"}, b"one\nnew"),
+    "edit": ("edit", {"old_str": "one", "new_str": "new"}, b"new\n"),
+    "insert": ("insert", {"line": 1, "text": "new"}, b"new\none\n"),
+    "undo": ("undo", {}, b"zero\n"),
+    "delete": ("delete", {}, None),
+}
+
+
+@pytest.mark.parametrize("change", CHANGES)
+@pytest.mark.parametrize("chat", ["chat-1", "chat-2"])
+async def test_a_change_waits_for_the_reads_asked_before_it(
+    files: Files, readers_busy: threading.Event, change: str, chat: str
+) -> None:
+    """先讀再改同一個檔：讀的還在排隊時，改的要等，舊的內容才看得到；別的檔不用等."""
+    files.put("a.txt", b"zero\n")
+    files.put("b.txt", b"one\n")
+    _ok(await files("edit", "a.txt", chat=chat, old_str="zero", new_str="one"))
+    verb, args, after = CHANGES[change]
+    async with asyncio.timeout(10):
+        read = asyncio.create_task(files("read", "a.txt"))
+        await _turns(1)
+        changed = asyncio.create_task(files(verb, "a.txt", chat=chat, **args))
+        await _turns(1)
+        later = asyncio.create_task(files("read", "a.txt"))
+        await _turns()
+        assert not changed.done() and files.raw("a.txt") == b"one\n"
+        assert (await files("write", "b.txt", content="x", mode="append")).startswith("Success")
+        readers_busy.set()
+        assert (await read).splitlines()[1:] == ["one"]
+        assert not tool_errors.is_tool_error(await changed)
+        if after is None:
+            assert "File not found" in await later
+            assert not files.root.joinpath("a.txt").exists()
+        else:
+            assert (await later).splitlines()[1:] == after.decode().splitlines()
+            assert files.raw("a.txt") == after
+    assert not cfo._QUEUES  # 沒有人在等的檔不留著
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="elsewhere these are two files")
+async def test_the_same_file_in_other_letter_case_waits_too(
+    files: Files, readers_busy: threading.Event
+) -> None:
+    files.put("a.txt", b"one\n")
+    read = asyncio.create_task(files("read", "a.txt"))
+    await _turns(1)
+    changed = asyncio.create_task(files("write", "A.TXT", content="new", mode="overwrite"))
+    await _turns()
+    assert files.raw("a.txt") == b"one\n"
+    readers_busy.set()
     async with asyncio.timeout(5):
-        assert "one" in await reading
-    assert order == ["saved", "read"]
+        assert "one" in await read and (await changed).startswith("Success")
+    assert files.raw("a.txt") == b"new"
+
+
+async def test_a_change_waits_for_a_read_in_progress(
+    files: Files, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """專案檔先清空再寫：正在讀的時候不能動它，否則讀到半份，或把讀好的舊內容丟掉."""
+    files.put("a.txt", b"one\n")
+    read = cfo._read_bytes
+    main, reached, go_on = threading.get_ident(), asyncio.Event(), threading.Event()
+    loop = asyncio.get_running_loop()
+
+    def held(*args: Any) -> bytes:
+        if threading.get_ident() != main:
+            loop.call_soon_threadsafe(reached.set)
+            assert go_on.wait(5)
+        return read(*args)
+
+    monkeypatch.setattr(cfo, "_read_bytes", held)
+    async with asyncio.timeout(10):
+        reading = asyncio.create_task(files("read", "a.txt"))
+        await reached.wait()
+        changing = asyncio.create_task(files("write", "a.txt", content="new", mode="overwrite"))
+        await _turns()
+        assert files.raw("a.txt") == b"one\n"
+        go_on.set()
+        assert (await reading).splitlines()[1:] == ["one"]
+        assert (await changing).startswith("Success")
+    assert files.raw("a.txt") == b"new"
+
+
+async def test_a_stopped_read_does_not_hold_the_file(
+    files: Files, readers_busy: threading.Event
+) -> None:
+    """按停止之後，後面要改的不會一直等."""
+    files.put("a.txt", b"one\n")
+    reading = asyncio.create_task(files("read", "a.txt"))
+    await _turns(1)
+    changing = asyncio.create_task(files("write", "a.txt", content="new", mode="overwrite"))
+    await _turns()
+    assert not changing.done()
+    reading.cancel()
+    async with asyncio.timeout(5):
+        assert (await changing).startswith("Success")
+    assert reading.cancelled() and files.raw("a.txt") == b"new"
+
+
+@pytest.mark.parametrize("size", [3_000, 3_000_000])
+async def test_a_file_written_after_a_delete_stays(files: Files, size: int) -> None:
+    """同一則回覆裡讀、刪、再寫同一個檔：都說成功，寫的那份就要在（Windows 不讓刪開著的檔）."""
+    for _ in range(5):
+        files.put("a.txt", b"old line\n" * (size // 9))
+        read, deleted, wrote = await asyncio.gather(
+            files("read", "a.txt"), files("delete", "a.txt"),
+            files("write", "a.txt", content="new", mode="overwrite"),
+        )
+        assert "old line" in read and "new" not in read
+        assert deleted.startswith("Success") and wrote.startswith("Success")
+        assert files.raw("a.txt") == b"new"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows refuses to delete an open file")
+async def test_a_delete_that_fails_is_not_tried_again_later(files: Files) -> None:
+    """別的程式開著檔案：刪除當場說失敗，不會過一會兒刪掉後來寫的那一份."""
+    files.put("a.txt", b"one\n")
+    handle = files.root.joinpath("a.txt").open("rb")
+    asyncio.get_running_loop().call_later(0.12, handle.close)
+    try:
+        deleting = asyncio.create_task(files("delete", "a.txt"))
+        await _turns(1)
+        files.put("a.txt", b"new")
+        assert (await deleting).startswith("Error")
+        await asyncio.sleep(0.2)
+    finally:
+        handle.close()
+    assert files.raw("a.txt") == b"new"
 
 
 async def test_only_a_few_files_are_read_at_the_same_time(

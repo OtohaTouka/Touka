@@ -21,15 +21,16 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from src.adapters.schemas import OpenAIChatRequest
 from src.handlers import react_core
-from src.handlers.adapters.base import ToolCall, tool_args
+from src.handlers.adapters.base import ToolCall
 from src.handlers.adapters.claude_adapter import ClaudeAdapter
 from src.handlers.adapters.gemini_adapter import GeminiAdapter
 from src.handlers.adapters.openai_adapter import OpenAIAdapter
 from src.handlers.adapters.responses_adapter import ResponsesAdapter
-from src.services import tool_errors
+from src.services import approval_flow, dev_channel_failures, tool_errors
 from src.services import tool_executor as executor_module
 from src.services.approval_service import approval_service
 from src.services.permission_service import permission_service
+from src.utils.tool_step_collector import ToolStepCollector
 from src.utils.tool_usage import ToolUsage
 
 from tests.helpers.stream_transport import FakeUpstream, stream_reply
@@ -39,6 +40,7 @@ from tests.support.hook_wiring import (
     clean_approval_state,
     executor_with,
     run_tool,
+    until,
     use_reviewer,
 )
 from tests.support.presence import attended
@@ -159,7 +161,7 @@ async def test_empty_arguments_mean_no_arguments(monkeypatch, raw) -> None:
 
 def test_the_shared_reader_accepts_only_objects() -> None:
     def read(raw: Any) -> tuple[dict[str, Any], bool]:
-        call = ToolCall(id="c", name="t", args=tool_args(raw))
+        call = ToolCall(id="c", name="t", args=raw)
         return call.args, call.unreadable
 
     for raw in ({"a": 1}, '{"a": 1}'):
@@ -218,8 +220,9 @@ def _responses_case(args: Any) -> tuple[Any, list[Any], Callable[[Any], Any]]:
 
 @pytest.mark.parametrize("case", [_claude_case, _gemini_case, _responses_case],
                          ids=["claude", "gemini", "responses"])
-@pytest.mark.parametrize(("args", "runs"), [([1], 0), (3, 0), (None, 1), ({}, 1)],
-                         ids=["list", "number", "null", "empty"])
+@pytest.mark.parametrize(("args", "runs"), [
+    ([1], 0), (3, 0), (None, 1), ({}, 1), ("", 1), ('{"q": 1}', 1), ('{"q": ', 0),
+], ids=["list", "number", "null", "empty", "blank", "text", "half-text"])
 async def test_the_other_providers_follow_the_same_rule(monkeypatch, case, args, runs) -> None:
     tool = Recorder(DONE)
     adapter, replies, history = case(args)
@@ -237,12 +240,37 @@ async def test_the_other_providers_follow_the_same_rule(monkeypatch, case, args,
     assert (react_core.UNREADABLE_ARGS_REASON in answered) is (runs == 0)
     if case is _claude_case:  # 官方只收物件：不是物件的不能原樣放回歷史
         (used,) = [m["content"] for m in script.sent[1] if m["role"] == "assistant"]
-        assert used[0].input == {}
+        assert used[0].input == ({"q": 1} if args == '{"q": 1}' else {})
     if case is _responses_case:
         (asked,) = [i for i in script.sent[1] if i.get("type") == "function_call"]
-        assert asked == {**replies[0]["output"][0], "arguments": "{}"}  # 其他欄位照原樣
-    if case is _gemini_case and runs == 0:
-        assert "'args': {}" in answered
+        kept = args if args == '{"q": 1}' else "{}"
+        assert asked == {**replies[0]["output"][0], "arguments": kept}  # 其他欄位照原樣
+    if case is _gemini_case:
+        assert f"'args': {({'q': 1} if args == '{"q": 1}' else {})}" in answered
+
+
+@pytest.mark.parametrize("name", [None, "", "  ", 5], ids=["null", "empty", "blank", "number"])
+async def test_a_call_without_a_tool_name_is_explained(monkeypatch, name) -> None:
+    """說清楚是少了名稱，不說成 Touka 出錯；同一輪別的失敗照樣記進開發者通道."""
+    monkeypatch.setattr(dev_channel_failures, "_recent", type(dev_channel_failures._recent)())
+    executor = executor_with(monkeypatch, {"execute_command": Recorder(DONE)})
+    calls = _calls(("bad", name, '{"q": 1}'), ("other", "execute_command", "[1]"))
+    turn = Turn(monkeypatch, executor, calls)
+    async with asyncio.timeout(GUARD_S):
+        await turn.run()
+    body = _refused(turn, "bad", tool_errors.VALIDATION_ERROR)
+    assert body["reason"] == react_core.NO_NAME_REASON and "name" in body["message"]
+    assert turn.used == {"execute_command"}
+    noted = [note.tool for note in dev_channel_failures.recent_for(turn.ctx)]
+    assert len(noted) == 2 and noted[1] == "execute_command"
+
+
+async def test_a_gemini_call_without_a_name_is_explained(monkeypatch) -> None:
+    reply = {"candidates": [{"content": {"role": "model", "parts": [
+        {"functionCall": {"args": {"q": 1}}}]}, "finishReason": "STOP"}]}
+    turn = GeminiAdapter().parse_round(SimpleNamespace(
+        call_tag="t", call_seq=0, cumulative_text=""), reply)
+    assert [(call.name, call.args) for call in turn.tool_calls] == [(None, {"q": 1})]
 
 
 async def test_a_command_that_is_not_text_is_refused_before_any_review(monkeypatch) -> None:
@@ -256,6 +284,25 @@ async def test_a_command_that_is_not_text_is_refused_before_any_review(monkeypat
         assert not tool.calls and reviewer.calls == 0
         (shown,) = [e for e in events if e.get("type") == "tool_result"]
         assert shown["status"] == "error"
+
+
+@pytest.mark.parametrize("name", ["agent_control", "project_tools", "vault_tools"])
+@pytest.mark.parametrize("action", [["get_status"], {"a": 1}, 7, None],
+                         ids=["list", "object", "number", "null"])
+@pytest.mark.parametrize("mode", ["Auto", "Manual"])
+async def test_an_action_that_is_not_text_is_refused_before_any_review(
+    monkeypatch, name, action, mode
+) -> None:
+    """``action`` 不是文字是模型寫錯：說是哪個欄位，不說成 Touka 出錯；審查、審批卡都沒碰到."""
+    tool, reviewer = Recorder(DONE), use_reviewer(monkeypatch)
+    executor = executor_with(monkeypatch, {name: tool})
+    async with asyncio.timeout(GUARD_S):
+        result, events = await run_tool(executor, name, {"action": action}, mode=mode)
+    body = json.loads(result)
+    assert (body["error_class"], body["param"]) == (tool_errors.VALIDATION_ERROR, "action")
+    assert not tool.calls and reviewer.calls == 0 and not approval_service._pending
+    (shown,) = [e for e in events if e.get("type") == "tool_result"]
+    assert shown["status"] == "error"
 
 
 async def test_a_list_command_ends_the_turn(monkeypatch) -> None:
@@ -338,6 +385,36 @@ async def test_an_error_after_the_tool_ran_does_not_run_it_again(monkeypatch, st
     assert SECRET not in json.dumps(turn.upstream.sent)
     assert READ_TOOL in turn.used.executed
     assert len(turn.upstream.sent) == 2  # 這一輪繼續
+
+
+@pytest.mark.parametrize("call_id", ["", None])
+@pytest.mark.parametrize("stage", ["unreadable", "policy", "approved"])
+async def test_a_call_without_an_id_is_shown_as_failed(monkeypatch, call_id, stage) -> None:
+    """有些伺服器不給編號：畫面用補的編號，每張卡都收得到結果；給模型的照原樣."""
+    tool = Recorder(DONE)
+    executor = executor_with(monkeypatch, {"execute_command": tool})
+    raw = "[1]" if stage == "unreadable" else '{"command": "make x"}'
+    turn = Turn(monkeypatch, executor, _calls((call_id, "execute_command", raw)))
+    if stage == "policy":
+        monkeypatch.setattr(permission_service, "evaluate_policy", _raises)
+    if stage == "approved":  # 人按了核准之後才出錯：卡片不能一直等
+        turn.ctx["auth_level"] = "Manual"
+        monkeypatch.setattr(approval_flow, "_approved_verdict", _raises)
+    async with asyncio.timeout(GUARD_S):
+        running = asyncio.create_task(turn.run())
+        if stage == "approved":
+            await until(lambda: approval_service._pending)
+            exec_id = next(iter(approval_service._pending))
+            await approval_service.resolve(exec_id, approved=True, resolver="tester")
+        await running
+    collector = ToolStepCollector()
+    for event in turn.events:
+        collector.feed(event)
+    (step,) = collector.steps
+    assert step["status"] == "error" and step["id"]
+    assert not tool.calls and len(turn.upstream.sent) == 2
+    (message,) = [m for m in turn.upstream.sent[1]["messages"] if m.get("role") == "tool"]
+    assert not message["tool_call_id"]  # 補的編號不送給廠商
 
 
 # --- 結束記號 ---------------------------------------------------------------

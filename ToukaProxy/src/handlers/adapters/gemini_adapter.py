@@ -342,11 +342,11 @@ class GeminiAdapter:
                 state.call_seq += 1  # C5（D7）：合成穩定 call_id
                 tool_calls.append(ToolCall(
                     id=f"gcall_{state.call_tag}_{state.call_seq}",
-                    name=p["functionCall"]["name"],
+                    name=p["functionCall"].get("name"),
                     args=p["functionCall"].get("args"),
                 ))
-                if tool_calls[-1].unreadable:  # 官方只收物件，同 claude_adapter
-                    p["functionCall"]["args"] = {}
+                if not isinstance(p["functionCall"].get("args", {}), dict):  # 同 claude_adapter
+                    p["functionCall"]["args"] = tool_calls[-1].args
 
         return Turn(
             reasoning_text="\n".join(reasoning_parts),

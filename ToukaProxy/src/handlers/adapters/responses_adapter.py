@@ -63,7 +63,6 @@ from .base import (
     message_items,
     round_has_tools,
     text_setter,
-    tool_args,
     user_text_message,
 )
 from .stream_timeout import RoundClock, liveness_event_hooks
@@ -267,7 +266,7 @@ class ResponsesAdapter:
             visible_text="".join(texts),
             text_parts=texts,
             tool_calls=[ToolCall(id=item.get("call_id"), name=item.get("name"),
-                                 args=tool_args(item.get("arguments")))
+                                 args=item.get("arguments"))
                         for item in _of(items, "function_call")],
             raw_assistant=[
                 {**item, "arguments": history_args(item.get("arguments"))}

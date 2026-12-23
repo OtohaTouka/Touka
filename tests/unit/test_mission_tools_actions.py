@@ -619,6 +619,7 @@ async def test_another_agents_board_is_a_permission_problem(
     assert result["error_class"] == PERMISSION_DENIED
     assert "Bob" in result["message"]
     assert "not retry" in result["suggestion"]
+    assert "own task list" not in result["suggestion"]  # 不能互審也走這裡，那時已經在自己的清單
     (record,) = [r for r in caplog.records if r.name == mt.logger.name]
     assert record.exc_info is None and record.levelno < logging.ERROR
 

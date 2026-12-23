@@ -29,6 +29,8 @@ import ipaddress
 import socket
 from urllib.parse import urlsplit
 
+import httpx
+
 _ALLOWED_SCHEMES = frozenset({"http", "https"})
 
 # 明確放行的私網網段（RFC1918 ＋ IPv6 ULA）——自架/區網 LLM 端點的合法目標。
@@ -102,7 +104,9 @@ def validate_outbound_url(url: str) -> None:
         raise UnsafeUrlError("URL 為空")
     try:
         parts = urlsplit(url.strip())
-    except ValueError:  # 例如 IPv6 括號不成對；原因裡可能有整個網址，不帶出去
+        # 埠號不對、送出時用的 httpx 讀不懂，都在這裡丟例外；不然存得下、聊天時才出錯
+        _ = parts.port, httpx.URL(url.strip()).host
+    except (ValueError, httpx.InvalidURL):  # 原因裡可能有整個網址，不帶出去
         raise UnsafeUrlError("網址格式不正確") from None
     if parts.scheme.lower() not in _ALLOWED_SCHEMES:
         raise UnsafeUrlError(
@@ -114,6 +118,8 @@ def validate_outbound_url(url: str) -> None:
     host = parts.hostname
     if not host:
         raise UnsafeUrlError("URL 缺少主機名")
+    if any(map(str.isspace, host)):
+        raise UnsafeUrlError("網址格式不正確")
     ip = _coerce_ip(host)
     if ip is None:
         return  # 網域名稱 → 放行

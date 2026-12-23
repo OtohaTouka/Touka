@@ -690,7 +690,8 @@ def _error_result(exc: Exception) -> str:
     if isinstance(exc, PermissionError) and exc.errno is None:  # 我們自己擋的；系統的有 errno
         logger.warning("mission_tools refused: %s", exc)
         return build_tool_error(
-            PERMISSION_DENIED, str(exc), suggestion="Do not retry; use your own task list."
+            PERMISSION_DENIED, str(exc),
+            suggestion="Do not retry. Go on without it, or tell the user what is not allowed.",
         )
     logger.exception("🔥 Error in mission_tools logic execution")
     return f"Error: executing mission operation: {exc!s}"

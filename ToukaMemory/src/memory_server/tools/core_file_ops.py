@@ -7,7 +7,8 @@
 個人空間的根是 ``ZonePath``，讀寫刪列找都經 proxy 的區內方法（ADR-0293）。
 
 改檔（ADR-0363）：讀檔、比對、寫檔、記帳都在同一個函式裡做完、中間不 ``await``，同一則回覆裡
-同時跑的動作不會互相蓋掉。讀寫都不轉換換行（``file_text``）。讀、列、搜尋在另一個執行緒跑。
+同時跑的動作不會互相蓋掉。讀寫都不轉換換行（``file_text``）。讀、列、搜尋在另一個執行緒跑；
+同一個檔的讀和改照叫的順序一個一個來（``_queue``）。
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePath, PurePosixPath
 from typing import TYPE_CHECKING, Any
+from weakref import WeakValueDictionary
 
 from memory_server.tools.file_journal import FileChange, as_journal, digest
 from memory_server.tools.file_op_args import (
@@ -70,13 +72,7 @@ MAX_READ_BYTES = 50 * 1024 * 1024
 # 按停止之後還在讀的也算在內
 MAX_PARALLEL_READS = 2
 _READERS = ThreadPoolExecutor(max_workers=MAX_PARALLEL_READS, thread_name_prefix="touka-read")
-_SAVING = threading.Lock()  # 寫檔時拿著；讀的那一邊只用它等寫完，不拿著它讀檔
-
-
-class _Saves:
-    """存過幾次檔；讀之前和之後不同，就可能讀到寫了一半的."""
-
-    count = 0
+_QUEUES: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 
 
 class PathGuardError(Exception):
@@ -208,6 +204,21 @@ def _place(
     return _enforce_root_bound(path, root_bound, root_is_real)
 
 
+def _queue(target: Path | ZonePath) -> asyncio.Lock:
+    """這個檔的隊伍（全部對話共用）：先到先做，沒有人用就自己消失；名稱只差大小寫的排同一隊."""
+    name = target.display() if isinstance(target, ZonePath) else str(target)
+    return _QUEUES.setdefault(name.casefold(), asyncio.Lock())
+
+
+async def _place_in_turn(
+    path: str, root_bound: str | ZonePath, root_is_real: bool, resource_proxy: Any
+) -> Path | ZonePath:
+    """要改的檔：前面叫的讀都做完才回來；回來之後不 ``await``，就沒有別的讀或改插進來."""
+    target = _place(path, root_bound, root_is_real, resource_proxy)
+    async with _queue(target):
+        return target
+
+
 def _check_no_links(path: Path, resource_proxy: Any) -> None:
     """路上不能有連結；經 proxy 時讀不到狀態（EACCES）會先權限自癒再查一次."""
     if resource_proxy:
@@ -251,19 +262,6 @@ def _read_whole(path: str, target: Path | ZonePath, resource_proxy: Any) -> byte
     return raw
 
 
-def _read_settled(path: str, target: Path | ZonePath, resource_proxy: Any) -> bytes:
-    """``_read_whole``；讀的時候剛好有檔案在存就重讀（專案檔先清空再寫，會讀到半份）."""
-    raw = b""
-    for _ in range(3):
-        with _SAVING:
-            before = _Saves.count
-        raw = _read_whole(path, target, resource_proxy)
-        with _SAVING:
-            if before == _Saves.count:
-                break
-    return raw
-
-
 def _write(
     target: Path | ZonePath, content: str, resource_proxy: Any, *, append: bool = False
 ) -> None:
@@ -272,14 +270,6 @@ def _write(
         content.encode("utf-8")
     except UnicodeEncodeError:
         refuse("The text has half of a character (a lone surrogate), so it cannot be saved.")
-    with _SAVING:
-        _Saves.count += 1
-        _save(target, content, resource_proxy, append=append)
-
-
-def _save(
-    target: Path | ZonePath, content: str, resource_proxy: Any, *, append: bool
-) -> None:
     if isinstance(target, ZonePath):
         if append:
             resource_proxy.zone_append_text(target, content, newline="")
@@ -348,15 +338,16 @@ async def core_read(
         str: 檔案內容或錯誤訊息。
     """
     safe_path = _place(path, root_bound, root_is_real, resource_proxy)
-    if _not_a_file(safe_path, resource_proxy):
-        return _missing_file(path)
-    shown, version = await asyncio.get_running_loop().run_in_executor(
-        _READERS, contextvars.copy_context().run,
-        _shown, path, safe_path, offset, limit, resource_proxy, images,
-    )
     log = as_journal(journal)
-    if log and version:  # 帳本只在事件迴圈這一邊記
-        log.saw(safe_path, version)
+    async with _queue(safe_path):
+        if _not_a_file(safe_path, resource_proxy):
+            return _missing_file(path)
+        shown, version = await asyncio.get_running_loop().run_in_executor(
+            _READERS, contextvars.copy_context().run,
+            _shown, path, safe_path, offset, limit, resource_proxy, images,
+        )
+        if log and version:  # 帳本只在事件迴圈這一邊記
+            log.saw(safe_path, version)
     return shown
 
 
@@ -365,7 +356,7 @@ def _shown(
     images: IImageSink | None,
 ) -> tuple[str, bytes | None]:
     """（給模型看的文字, 讀到的版本；沒看成是 None）：大檔要一陣子，在另一個執行緒跑."""
-    raw = _read_settled(path, target, resource_proxy)
+    raw = _read_whole(path, target, resource_proxy)
     taken = images.take(path, raw) if images is not None else None
     if taken is not None:  # notebook 看過也算看過，才能接著覆寫
         return taken, None if taken.startswith("Error") else digest(raw)
@@ -443,7 +434,7 @@ async def core_write(
     if not isinstance(content, str):
         refuse("'content' must be text.")
     log = as_journal(journal)
-    safe_path = _place(path, root_bound, root_is_real, resource_proxy)
+    safe_path = await _place_in_turn(path, root_bound, root_is_real, resource_proxy)
     exists = not _not_a_file(safe_path, resource_proxy)
     if exists and create_only:
         refuse(
@@ -566,7 +557,7 @@ async def core_str_replace(
         refuse("The text to replace is empty.")
     if old_str == new_str:
         refuse("The new text is the same as the old text, so there is nothing to change.")
-    safe_path = _place(path, root_bound, root_is_real, resource_proxy)
+    safe_path = await _place_in_turn(path, root_bound, root_is_real, resource_proxy)
     if _not_a_file(safe_path, resource_proxy):
         return f"Error: File not found: {path}"
     everywhere = as_flag(replace_all)
@@ -605,7 +596,7 @@ async def core_insert(
     if not isinstance(text, str):
         refuse("'text' must be text.")
     number = max(1, whole_number("line", line, 0))
-    safe_path = _place(path, root_bound, root_is_real, resource_proxy)
+    safe_path = await _place_in_turn(path, root_bound, root_is_real, resource_proxy)
     if _not_a_file(safe_path, resource_proxy):
         refuse(
             f"File not found: {path}",
@@ -630,7 +621,7 @@ async def core_undo(
 ) -> str:
     """復原這段對話對這個檔最近一次的 ``str_replace`` 或 ``insert``."""
     log = as_journal(journal)
-    safe_path = _place(path, root_bound, root_is_real, resource_proxy)
+    safe_path = await _place_in_turn(path, root_bound, root_is_real, resource_proxy)
     before = log.undoable(safe_path) if log else None
     if log is None or before is None:
         refuse(
@@ -661,7 +652,7 @@ async def core_delete(
     **_kwargs: Any
 ) -> str:
     """安全刪除檔案."""
-    safe_path = _place(path, root_bound, root_is_real, resource_proxy)
+    safe_path = await _place_in_turn(path, root_bound, root_is_real, resource_proxy)
     if _not_a_file(safe_path, resource_proxy):
         return f"Error: File not found: {path}"
     if isinstance(safe_path, ZonePath):

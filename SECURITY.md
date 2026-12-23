@@ -301,7 +301,7 @@ Guard #23 以 HIGH／CRITICAL 為阻擋門檻；moderate／low 隨上游相容�
 
 | 弱點 | 嚴重度 | 修正與驗證 |
 |---|---|---|
-| 模型給的工具參數不是物件、指令不是文字，或政策、審查員、hook 自己出錯時，這一輪會一直等下去，要人按停止；壞掉的參數有時會被當成空的照跑 | 🟠 High | 等的是工具的 task 本身，出錯也一定結束（`react_core._next_event`、`_run_call`）；讀不懂的參數不執行、不跳卡、不找審查員，回錯誤給模型（`adapters/base.tool_args`）；出錯的文字固定、不帶例外內容。`tests/unit/test_tool_call_faults_security.py` |
+| 模型給的工具參數不是物件、指令不是文字，或政策、審查員、hook 自己出錯時，這一輪會一直等下去，要人按停止；壞掉的參數有時會被當成空的照跑 | 🟠 High | 等的是工具的 task 本身，出錯也一定結束（`react_core._next_event`、`_run_call`）；讀不懂的參數不執行、不跳卡、不找審查員，回錯誤給模型（`adapters/base.ToolCall`）；Claude 串流的參數看原文，不看官方套件拼出來、可能少一截的物件；出錯的文字固定、不帶例外內容。`tests/unit/test_tool_call_faults_security.py`、`tests/unit/test_claude_stream_sdk.py` |
 | 讀和改檔案時整個檔讀進記憶體，沒有上限 | 🟡 Medium | 最多 50 MB（`core_file_ops._read_whole`），超過就拒絕、原檔不動；在另一個執行緒讀，同時最多 2 個，算行數不再把整個檔切成一行一個字串。`tests/unit/test_file_edit_safety.py` |
 | 列資料夾沒有項目上限，很大的資料夾會佔住整個服務 | 🟢 Low | 最多列 5,000 項並說明還有更多（`no_follow.list_tree`），在另一個執行緒跑；同一層的名稱仍會先讀完並排序。`tests/unit/test_core_list_no_follow_security.py` |
 

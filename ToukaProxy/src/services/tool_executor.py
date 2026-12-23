@@ -161,7 +161,8 @@ logger = logging.getLogger(__name__)
 _FALLBACK_CALL_SEQ = itertools.count(1)
 
 
-def _fallback_call_id() -> str:
+def fallback_call_id() -> str:
+    """廠商沒給編號時補一個；畫面事件、審批卡與步驟都靠編號對上."""
     return f"call_{int(get_current_epoch() * 1000)}_{next(_FALLBACK_CALL_SEQ)}"
 
 
@@ -475,10 +476,12 @@ def _clear_consecutive_blocks(
 
 
 async def _prepared_by_class(
-    execution_class: ToolExecutionClass, name: str, args: dict[str, Any], ctx: Any, model: Any
+    execution_class: ToolExecutionClass, name: str, args: dict[str, Any], ctx: Any, model: Any,
+    verb_param: str | None,
 ) -> LocalCall | str | None:
     """政策之前照執行類別先看一次：要擋的回錯誤文字，其他工具回 None.
 
+    ``verb_param`` 是動詞所在的參數名；給了就要是文字，終端看的是 ``command``。
     在使用者電腦上跑的（ADR-0353 PR 6a）在這裡核對好，之後每一關看的都是這一份。
     """
     if execution_class == ToolExecutionClass.MISMATCH:
@@ -489,13 +492,14 @@ async def _prepared_by_class(
             denied_tool=name,
             reason="execution_classification_mismatch",
         )
-    if execution_class == ToolExecutionClass.TERMINAL and not isinstance(
-        args.get("command", ""), str
-    ):  # 政策、審查員、hook 與審批卡看的都是文字（ADR-0254 2026-12-23 修訂）
+    text_param = "command" if execution_class == ToolExecutionClass.TERMINAL else verb_param
+    # 政策、審查員、hook 與審批卡看的都是文字（ADR-0254 2026-12-23 修訂）
+    if text_param and not isinstance(args.get(text_param, ""), str):
         return tool_errors.build_tool_error(
-            tool_errors.VALIDATION_ERROR, f"{name} was not run: command must be one text string.",
-            suggestion="Call it again with the whole command line as a single string.",
-            param="command",
+            tool_errors.VALIDATION_ERROR,
+            f"{name} was not run: {text_param} must be one text string.",
+            suggestion=f"Call it again with {text_param} as a single string.",
+            param=text_param,
         )
     if execution_class != ToolExecutionClass.LOCAL:
         return None
@@ -1083,7 +1087,7 @@ class ToolExecutor:
         bind_turn_spend(ctx)  # 審查員、互審、評分的花費記進這一輪（ADR-0372）
         model_text: str | None = None  # for_model 時給模型的那一份
 
-        call_id = call_id or _fallback_call_id()
+        call_id = call_id or fallback_call_id()
 
         # 提取身分實體 (Identity SSOT)
         identity: AgentIdentity | None = ctx.get("identity")
@@ -1219,7 +1223,12 @@ class ToolExecutor:
             if handler_source == "builtin"
             else ToolExecutionClass.ORDINARY
         )
-        prepared = await _prepared_by_class(execution_class, name, args, ctx, model)
+        action_param = permission_service.get_tool_action_param(name)
+        contracted = name in PUBLIC_TOOL_CONTRACTS  # 有合約的由合約自己查參數
+        prepared = await _prepared_by_class(
+            execution_class, name, args, ctx, model,
+            action_param if is_native and not contracted else None,
+        )
         if isinstance(prepared, str):
             await queue.put(
                 ToolCallEvent(
@@ -1237,9 +1246,8 @@ class ToolExecutor:
         is_terminal = execution_class == ToolExecutionClass.TERMINAL
 
         # 構建 PaC 上下文（聚合工具抽動詞進 tool_action——審計只記動詞、不記整包 args）
-        action_param = permission_service.get_tool_action_param(name)
         policy_action = args.get(action_param) if action_param else None
-        if is_native and name in PUBLIC_TOOL_CONTRACTS and not isinstance(policy_action, str):
+        if is_native and contracted and not isinstance(policy_action, str):
             # Malformed model actions use the existing conservative unknown risk;
             # the public validator then returns a sanitized validation error.
             policy_action = None
