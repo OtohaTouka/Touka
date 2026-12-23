@@ -529,13 +529,13 @@ class AutonomyService:
         Returns:
             bool: 若成功儲存則回傳 True。
         """
-        self.config = new_config
         try:
-            resource_manager.write_json(CONFIG_FILE, self.config)
+            resource_manager.write_json(CONFIG_FILE, new_config)
         except Exception:
             logger.exception("Failed to save updated config")
             return False
         else:
+            self.config = new_config  # 寫成功才換：回報失敗時舊設定照舊生效
             self._config_health = AutonomyConfigHealth()
             logger.info("⚙️ [Autonomy] Configuration updated and saved.")
             return True

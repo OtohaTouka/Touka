@@ -24,7 +24,9 @@ _DYNAMIC_SHELL_PATTERNS: Final[tuple[tuple[DynamicShellKind, str], ...]] = (
     (
         "eval",
         r"(?:^|[\s;&|(])(?:eval|invoke-expression|iex)(?=$|[\s;&|)])"
-        r"|\b(?:powershell|pwsh)(?:\.exe)?\b.*?\s[-/]{1,2}e(?:c|n[a-z]*)?(?=$|\s)",
+        # 只往後看到下一個 pwsh 為止：認得的一樣多，一長串 pwsh 不會變平方時間
+        r"|\b(?:powershell|pwsh)(?:\.exe)?\b(?:(?!\b(?:powershell|pwsh)\b).)*?"
+        r"\s[-/]{1,2}e(?:c|n[a-z]*)?(?=$|\s)",
     ),
     ("substitution", r"`|\$\(|[<>]\("),  # 反引號、$(cmd)、程序替換 <(cmd) >(cmd)
     ("variable", r"\$[\w{?$@*#!]|%\w+%"),  # $VAR ${VAR} $env:X $? $@ …、cmd 的 %VAR%

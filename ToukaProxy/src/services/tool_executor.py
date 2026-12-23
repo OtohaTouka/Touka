@@ -30,7 +30,7 @@ from src.protocols.mcp.interaction import (
 )
 from src.protocols.mcp.mrtr import McpMrtrAuthorizationError
 from src.services import approval_flow, mcp_vault_jail, tool_errors, tool_previews
-from src.services.approval_stats import CardStatsTag, skip_for
+from src.services.approval_stats import CardStatsTag, approval_stats, skip_for
 from src.services.attended_review import ActionFacts, attended_context_for
 from src.services.auto_reviewer import (
     CODE_HEADLESS_TERMINAL,
@@ -70,7 +70,12 @@ from src.services.isolation.policy import (
 from src.services.local_bridge import ACTION_NEEDING_CONFIRM
 from src.services.local_execution import NOT_CHECKED, prepare_local_call, why_ask
 from src.services.mission_conversation import board_conversation
-from src.services.parent_turn import own_turn_over, parent_turn_active, review_should_stop
+from src.services.parent_turn import (
+    on_web_stream,
+    own_turn_over,
+    parent_turn_active,
+    review_should_stop,
+)
 from src.services.permission_service import permission_service
 from src.services.project_rules_context import attach_rules, rules_for_call
 from src.services.review_grants import words_taken_back
@@ -92,6 +97,7 @@ from src.utils.mcp_request_identity import mcp_request_context as build_mcp_requ
 from src.utils.mcp_request_identity import user_scoped_mcp_allowed
 from src.utils.presence import (
     PRESENCE_LAPSED,
+    RELAXABLE_TURN,
     SUBAGENT_PROJECT_COMMANDS,
     attended_now,
     attended_turn,
@@ -100,9 +106,11 @@ from src.utils.presence import (
     is_project_subagent,
     presence_lapsed,
     project_subagent_parent,
+    relaxable_turn,
     turn_lapsed,
 )
 from src.utils.progress_events import repair_event, review_usage_event
+from src.utils.readonly_command import READONLY_COMMAND_REASON, READONLY_COMMANDS
 from src.utils.review_codes import card_reason, human_only_detail, normalize_review_code
 from src.utils.schema_fields import declared_fields
 from src.utils.secret_text import sanitize_error_text
@@ -405,6 +413,21 @@ class _Clearance:
     ask_in_helper: str | None = None  # 本機指令要人在小幫手的視窗按：為什麼（代碼）
     # 這次放行用的是在場的審查標準（送審時有人在場、審查員放行）；執行前已降級的就不跑
     reviewed_attended: bool = False
+
+
+def _readonly_level(call: _ApprovalCall, clearance: _Clearance) -> object:
+    """靠政策免審放行的只看不改指令記下的模式（ADR-0371）；不是的、人按過核准卡的回 None."""
+    by_policy = call.is_terminal and not clearance.hitl_preapproved
+    return call.decision.metadata.get(READONLY_COMMAND_REASON) if by_policy else None
+
+
+def _note_readonly_auto_allow(call: _ApprovalCall, clearance: _Clearance) -> None:
+    """Auto 下只看不改、沒問審查員就放行的終端指令記一次（ADR-0371）.
+
+    hook 要人確認而跳了卡的算卡，不算這個。
+    """
+    if _readonly_level(call, clearance) == "Auto":
+        approval_stats.record_auto_allow(call.name, "readonly_command", skip=skip_for(call.ctx))
 
 
 def _subagent_commands(ctx: dict[str, Any]) -> bool:
@@ -787,7 +810,8 @@ class ToolExecutor:
 
         不管是誰放行的（審查員、人、YOLO）；之後到交給工具之間只剩參數檢查與查專案。
         用在場的審查標準放行的呼叫（終端、git 寫入、派子代理等都算），到這裡已降級的也不跑
-        （ADR-0366）；用沒人在場的標準審的（心跳、``headless_terminal``）不受影響。
+        （ADR-0366）；靠「有人在場」才免審的只看不改指令也一樣（ADR-0371）。用沒人在場的標準審的
+        （心跳、``headless_terminal``）不受影響。
         """
         clearance = await self._clear_for_execution(call)
         if clearance.blocked is not None:
@@ -797,9 +821,13 @@ class ToolExecutor:
                 call.name, suggestion=_review_denied_suggestion(call.ctx)
             )
             return _Clearance(blocked=await _emit_held(call, stopped, CODE_STOPPED))
-        if clearance.reviewed_attended and turn_lapsed(call.ctx, get_current_epoch()):
+        attended_basis = (
+            clearance.reviewed_attended or _readonly_level(call, clearance) in AUTO_MODES
+        )
+        if attended_basis and turn_lapsed(call.ctx, get_current_epoch()):
             lapsed = approval_flow.presence_lapsed_error(call.name, call.ctx)
             return _Clearance(blocked=await _emit_held(call, lapsed, PRESENCE_LAPSED))
+        _note_readonly_auto_allow(call, clearance)
         return clearance
 
     async def _clear_for_execution(self, call: _ApprovalCall) -> _Clearance:
@@ -1248,6 +1276,9 @@ class ToolExecutor:
                 "parent_present": not presence_lapsed(ctx, now),
                 # Manual 下不跳卡的內部記帳（ADR-0354）：有人在場的聊天那一輪、只改自己的清單
                 "attended_turn": attended_turn(ctx),
+                # C 段的放寬（ADR-0371）：可以放寬的這一輪、只看不改指令的開關（只由伺服器算）
+                RELAXABLE_TURN: relaxable_turn(ctx, now, web_turn=on_web_stream(ctx)),
+                READONLY_COMMANDS: autonomy_service.relaxations().readonly_commands,
                 "own_task_list": await _own_task_list(name, policy_action, args, identity, ctx),
             },
         )

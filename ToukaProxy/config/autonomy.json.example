@@ -24,6 +24,7 @@
     "headless_terminal": false
   },
   "relaxations": {
-    "card_waits_for_owner": true
+    "card_waits_for_owner": true,
+    "readonly_commands": true
   }
 }

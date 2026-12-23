@@ -11,7 +11,7 @@ import asyncio
 import json
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from src.adapters.tool_schema import reorder_system_stable_first, to_cached_system
@@ -21,6 +21,7 @@ from src.models.identity import AgentIdentity
 from src.models.policy import PolicyContext, PolicyDecision
 from src.models.safety import AuthPoliciesConfig, SafetyRules, ToolRiskConfig
 from src.services import approval_flow
+from src.services.autonomy import autonomy_service
 from src.services.context_snapshot_service import BLOCK_META
 from src.services.permission_service import permission_service
 from src.services.prompt_blocks import (
@@ -36,6 +37,7 @@ from src.services.prompt_blocks import (
 )
 from src.services.tool_executor import ToolExecutor
 from src.tools import terminal as terminal_tool
+from src.utils.async_db import session_service
 from src.utils.permission_grants import NameGrant
 from src.utils.presence import PRESENCE_LAPSE_SECONDS, blocked_call_suggestion, no_human_followup
 
@@ -48,9 +50,14 @@ _PRESENT = {"resumable_stream": True}
 _OLD_ADVICE = ("Auto or YOLO", "open ToukaUI", "interactive chat")
 
 
-def _block(mode: str, present: bool, ctx: dict[str, Any] | None = None) -> str:
+def _block(
+    mode: str, present: bool, ctx: dict[str, Any] | None = None, *, relaxed: bool = False
+) -> str:
     return build_approval_context(
-        mode, human_present=present, followup=no_human_followup(ctx or {})
+        mode,
+        human_present=present,
+        followup=no_human_followup(ctx or {}),
+        attended_relaxation=relaxed,
     )
 
 
@@ -169,6 +176,16 @@ def test_yolo_mentions_that_chained_commands_are_not_auto_run() -> None:
     assert "chain or embed" not in _block("Auto", True)
 
 
+def test_with_the_relaxation_auto_says_read_only_commands_run() -> None:
+    text = _block("Auto", True, relaxed=True)
+    assert "simple read-only commands run directly" in text
+    assert "In the executor, while the person here is still active" in text
+    assert "read-only commands run" not in _block("Auto", True)
+    assert "read-only commands run" not in _block("Auto", False, relaxed=True)
+    for mode in ("Manual", "YOLO"):  # YOLO 的串接說法不變：照舊勸它拆成一條一條
+        assert _block(mode, True, relaxed=True) == _block(mode, True)
+
+
 def test_unknown_mode_is_described_as_manual() -> None:
     assert _effect("SafeAuto", "write", present=True) == "CONFIRM"
     assert _block("SafeAuto", True) == _block("Manual", True)
@@ -285,6 +302,30 @@ async def test_the_listing_and_the_block_do_not_change_after_the_hour(mode: str)
     assert seen[0] == seen[1]
     assert "ask_user" in seen[0][0]
     assert f"<{APPROVAL_CONTEXT}>" in seen[0][1]
+
+
+_WEB = {"resumable_stream": True, "session_id": "s-mode", "ui_authorized": True}
+
+
+@pytest.mark.parametrize(
+    ("switch", "fields", "told"),
+    [
+        (True, {}, True),
+        (False, {}, False),
+        (True, {"ui_authorized": None}, False),  # VS Code：不是網頁的那一輪
+        (True, {"incognito": True}, False),
+    ],
+    ids=["web", "switch-off", "vs-code", "incognito"],
+)
+async def test_the_soul_is_told_about_readonly_commands_only_when_they_run_directly(
+    monkeypatch, switch: bool, fields: dict[str, Any], told: bool
+) -> None:
+    monkeypatch.setitem(autonomy_service.config, "relaxations", {"readonly_commands": switch})
+    stored = {"agent_id": "DebugAgent", "auth_level": "Auto", "active_mcp_servers": []}
+    monkeypatch.setattr(session_service, "get_session_by_id", AsyncMock(return_value=stored))
+    text = await _layer_system(["execute_command"], _layer_ctx(**{**_WEB, **fields}))
+    assert f"<{APPROVAL_CONTEXT}>" in text
+    assert ("simple read-only commands run directly" in text) is told
 
 
 async def test_no_listed_tools_means_no_block() -> None:

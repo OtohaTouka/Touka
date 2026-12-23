@@ -114,6 +114,13 @@ async def update_autonomy_config(
         {**new_config.model_dump(), "relaxations": relaxations.model_dump()}
     )
     if success:
+        if relaxations != effective.relaxations:
+            logger.warning(
+                "AUDIT: relaxations changed by %s: %s -> %s",
+                _identity.agent_id,
+                effective.relaxations.model_dump(),
+                relaxations.model_dump(),
+            )
         notify_config_change("autonomy")
         return {"status": "success", "message": "Autonomy configuration updated and saved."}
     

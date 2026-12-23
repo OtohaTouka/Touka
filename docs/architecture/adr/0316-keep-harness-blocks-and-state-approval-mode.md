@@ -93,3 +93,7 @@
 - `tests/unit/test_approval_context.py`：三種模式 × 有沒有人與看不懂的值，說法和同一組條件跑出的實際判斷一致（YOLO 串接指令實際跑一次終端被擋）；只有唯讀工具也有區塊、沒列工具就沒有；區塊分類全覆蓋；只有不變說明時 system 只佔一個快取斷點；四處被擋建議依子代理與心跳各自的說法，不再出現「Auto or YOLO」「open ToukaUI」。
 - 故意改壞（保留邏輯、各模式說法、注入條件、四處建議、分類）都有對應測試變紅；Guard #40 在核准句被拿掉時 FAIL。
 - PR 2：`tests/unit/test_mission_board_status.py`（五種狀態、原因的來源與截斷、跳脫、get_board）、`tests/unit/test_subagent_dispatch_visibility.py`（派工情境三種說法與時限、同步分支與失敗、照舊回憑證的兩種情況、外部派工說明與兩段等候訊息）；`test_harness_context.py` 那條拆成有沒有 `mission_tools` 兩條。
+
+## 2026-12-22 補註（[ADR-0371](0371-readonly-commands-and-yolo-chaining.md)）
+
+- Auto、有人在場的網頁那一輪、開關開著時，`<approval_context>` 多說「執行器裡、在場的人還在操作時，簡單的只看不改指令直接跑」；沒人在場或開關關掉時照舊。YOLO 的說法不變：串接與嵌入不會自動跑（整條只看不改的串接其實會跑，沒有另外寫）。

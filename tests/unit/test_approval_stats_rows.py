@@ -11,6 +11,7 @@ from src.utils.approval_stats_rows import (
     LEGACY_HEADERS,
     MAX_APPROVAL_STATS_LINE,
     StatsRow,
+    auto_allow_row,
     block_row,
     card_row,
     grant_row,
@@ -183,6 +184,12 @@ def test_parse_round_trip_and_header_not_counted() -> None:
         ["120", "block", "execute_command", "", "", "", "policy", "", "yolo_chained", ""],
         ["120", "block", "execute_command", "model", "", "", "", "", "yolo_chained", ""],
         ["120", "card", "execute_command", "", "", "", "policy", "tool", "approved", "", ""],
+        # ADR-0371：沒問審查員就放行的列也只有結局那一欄
+        ["120", "auto_allow", "execute_command", "", "", "", "", "", "approved", ""],
+        ["120", "auto_allow", "execute_command", "", "", "", "", "", "yolo_chained", ""],
+        ["120", "auto_allow", "execute_command", "", "", "", "policy", "", "readonly_command", ""],
+        ["120", "auto_allow", "execute_command", "", "", "", "", "", "readonly_command", "F8"],
+        ["120", "block", "execute_command", "", "", "", "", "", "readonly_command", ""],
     ],
 )
 def test_bad_rows_are_skipped_and_counted(bad: list[str]) -> None:
@@ -364,3 +371,21 @@ def test_summarize_counts_human_only_reasons_and_blocks_apart() -> None:
     assert summary["cards_total"] == 4
     assert sum(day["count"] for day in summary["per_day"]) == 4
     assert summary["top_tools"] == [{"tool": "execute_command", "count": 4}]
+
+
+def test_auto_allows_round_trip_and_are_counted_apart() -> None:
+    """沒問審查員就放行（ADR-0371）：只有碼，不算卡、不進每天與工具排行."""
+    row = auto_allow_row(240, "execute_command", "readonly_command")
+    expected = ["240", "auto_allow", "execute_command", "", "", "", "", "", "readonly_command", ""]
+    assert row == expected
+    written = [
+        auto_allow_row(minute_of(NOW - 60), "execute_command", "readonly_command")
+        for _ in range(3)
+    ]
+    rows, skipped = parse_lines(_csv(*written, _card()), from_start=True, now=NOW)
+    assert skipped == 0
+    summary = summarize(rows, days=7, now=NOW, skipped_rows=0)
+    assert summary["auto_allows_by_code"] == [{"code": "readonly_command", "count": 3}]
+    assert summary["cards_total"] == 1
+    assert sum(day["count"] for day in summary["per_day"]) == 1
+    assert summary["blocks_by_code"] == []

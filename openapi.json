@@ -23891,6 +23891,13 @@
             "type": "array",
             "title": "Blocks By Code"
           },
+          "auto_allows_by_code": {
+            "items": {
+              "$ref": "#/components/schemas/AutoAllowCodeCount"
+            },
+            "type": "array",
+            "title": "Auto Allows By Code"
+          },
           "per_day": {
             "items": {
               "$ref": "#/components/schemas/DayCount"
@@ -23937,6 +23944,7 @@
           "reviews_by_verdict",
           "grants_by_code",
           "blocks_by_code",
+          "auto_allows_by_code",
           "per_day",
           "skipped_rows",
           "not_counted"
@@ -23975,6 +23983,28 @@
         ],
         "title": "AskUserAnswerResponse",
         "description": "交付結果。"
+      },
+      "AutoAllowCodeCount": {
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Count"
+          },
+          "code": {
+            "type": "string",
+            "const": "readonly_command",
+            "title": "Code"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "count",
+          "code"
+        ],
+        "title": "AutoAllowCodeCount",
+        "description": "沒問審查員就放行的次數（ADR-0371：Auto 下只看不改的指令）。"
       },
       "AutoReviewConfig": {
         "properties": {
@@ -33327,6 +33357,11 @@
           "card_waits_for_owner": {
             "type": "boolean",
             "title": "Card Waits For Owner",
+            "default": true
+          },
+          "readonly_commands": {
+            "type": "boolean",
+            "title": "Readonly Commands",
             "default": true
           }
         },

@@ -100,10 +100,15 @@ import proactor_close_fix  # noqa: E402
 import uvicorn  # noqa: E402
 from src.config import get_app_data_dir, get_config_dir  # noqa: E402
 from src.main import app  # noqa: E402
+from src.services.approval_stats import approval_stats  # noqa: E402
 
 for resolved in (Path(get_app_data_dir()), get_config_dir()):
     if not resolved.resolve().is_relative_to(sandbox_root):
         sys.exit(f"Refusing to serve: {resolved} is outside the sandbox {sandbox_root}")
+
+# 只看不改的指令免審（ADR-0371）只在執行器裡、有人在場時發生，這個沙盒沒有執行器，真的走不到：
+# 先在沙盒的統計檔記一列，統計頁那一段才有東西可看（判斷本身由 pytest 與 Linux 整合測試驗）
+approval_stats.record_auto_allow("execute_command", "readonly_command", skip=False)
 
 
 # uvicorn 預設閒置 5 秒就關連線；測試兩次請求剛好隔 5 秒時，會拿正在關的連線送出

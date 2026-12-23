@@ -136,7 +136,9 @@ def build_validation_protocol() -> str:
     return "\n" + wrap_block(VALIDATION_PROTOCOL, "\n".join(lines)) + "\n"
 
 
-def build_approval_context(auth_level: str, *, human_present: bool, followup: str) -> str:
+def build_approval_context(
+    auth_level: str, *, human_present: bool, followup: str, attended_relaxation: bool = False
+) -> str:
     """建構 <approval_context> 區塊：這一輪的模式、有沒有人在場、需要核准的會怎樣（ADR-0316）。
 
     說法對齊實際判斷（``models/safety.py`` 三模式決策表、``auto_reviewer`` 無人時轉人、
@@ -149,6 +151,9 @@ def build_approval_context(auth_level: str, *, human_present: bool, followup: st
         auth_level: 這一輪的模式（``"Manual"``／``"Auto"``／``"YOLO"``）。
         human_present: 這一輪有沒有人能回答核准卡（``utils.presence.is_human_present``）。
         followup: 沒人在場時，需要核准的動作該交給誰（``utils.presence.no_human_followup``）。
+        attended_relaxation: 只看不改指令免審的開關開著，而且是網頁的那一輪（ADR-0371）；只在
+            Auto、有人在場時改說法
+            （實際判斷另外看執行器與降級）。
 
     Returns:
         以 <approval_context> 包覆、前後各帶換行的區塊文字。
@@ -169,6 +174,13 @@ def build_approval_context(auth_level: str, *, human_present: bool, followup: st
         )
     elif mode == "Manual":
         lines.append("State-changing tool calls are denied here; only read-only tools run.")
+    elif mode == "Auto" and human_present and attended_relaxation:
+        lines.append(
+            "Read-only and low-risk actions run directly. In the executor, while the person "
+            "here is still active, simple read-only commands run directly too; other commands "
+            "and higher-risk actions go to the Auto reviewer or to an approval card, and a few "
+            "only a human can approve."
+        )
     elif mode == "Auto" and human_present:
         lines.append(
             "Read-only and low-risk actions run directly. Commands and higher-risk actions "

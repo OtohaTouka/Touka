@@ -44,6 +44,8 @@ TURN_PRESENCE: Final = "turn_presence"  # 這一輪的時鐘（聊天端點建�
 PARENT_PRESENCE: Final = "parent_presence"  # 子代理：派它那一輪的同一個時鐘
 PRESENCE_LAPSED: Final = "presence_lapsed"  # 給模型的原因碼
 PARENT_PRESENCE_LAPSED: Final = "parent_presence_lapsed"  # 子代理的指令被拒的原因碼
+# 政策 environment 鍵：C 段放寬看的這一輪（ADR-0371；只由伺服器用 ``relaxable_turn`` 算）
+RELAXABLE_TURN: Final = "relaxable_turn"
 
 # P7 擋下次數放在哪（ADR-0354）：值都是 ``auto_reviewer.BreakerScope``，只由伺服器寫
 TURN_BREAKER_SCOPE = "turn_breaker_scope"  # 有人在場的聊天那一輪（聊天端點建請求時放）
@@ -135,6 +137,18 @@ def attended_turn(ctx: Any) -> bool:
 def attended_now(ctx: Any, now: float) -> bool:
     """有人在場，而且還沒降級：權限點用這個（心跳、派工、子代理一律 False）。"""
     return is_human_present(ctx) and not presence_lapsed(ctx, now)
+
+
+def relaxable_turn(ctx: Any, now: float, *, web_turn: bool) -> bool:
+    """C 段的放寬看這一輪（ADR-0371）：有人在場而且沒降級、請求者是人類的網頁那一輪、確定不是無痕.
+
+    ``web_turn`` 由呼叫端用 ``parent_turn.on_web_stream`` 算：VS Code 也有回覆串流、人類與時鐘，單看
+    ctx 分不出來。
+    子代理、心跳、派工在 ``attended_now`` 就是 False（``HEADLESS_RUN_FLAGS``）；``ctx`` 可能是
+    ``PipelineContext``（``incognito`` 預設 False，兩個聊天端點都會設）。
+    """
+    attended = web_turn and attended_now(ctx, now) and attended_turn(ctx)
+    return attended and ctx.get("incognito") is False
 
 
 def turn_lapsed(ctx: Any, now: float) -> bool:

@@ -201,6 +201,32 @@ def test_a_human_admin_changes_one_switch_and_the_rest_stay(client, config_file,
     assert _in_effect()[field] is False
 
 
+@pytest.mark.parametrize("field", FIELDS)
+@pytest.mark.parametrize("on", [True, False])
+def test_a_save_that_fails_changes_nothing(client, config_file, monkeypatch, field: str, on: bool):
+    """寫不進去：回報失敗，生效的還是舊的；不能畫面說失敗、放寬卻已經套用."""
+    before = _with(field, not on)
+    assert _post(client, "admin", relaxations=before).status_code == 200
+
+    def _disk_full(*_args: Any, **_kwargs: Any) -> None:
+        raise OSError
+
+    monkeypatch.setattr(autonomy_mod.resource_manager, "write_json", _disk_full)
+    assert _post(client, "admin", relaxations={field: on}).status_code == 500
+    assert _shown(client) == _in_effect() == _saved(config_file) == before
+
+
+@pytest.mark.parametrize("field", FIELDS)
+def test_a_changed_switch_leaves_who_and_what_in_the_log(client, caplog, field: str):
+    with caplog.at_level(logging.WARNING, logger="src.routers.autonomy"):
+        assert _post(client, "admin", relaxations=ALL_ON).status_code == 200
+        assert "AUDIT" not in caplog.text  # 沒變就不記
+        assert _post(client, "admin", relaxations={field: False}).status_code == 200
+    (line,) = [r.getMessage() for r in caplog.records if "AUDIT" in r.getMessage()]
+    assert WHO["admin"].agent_id in line
+    assert line.endswith(f"{ALL_ON} -> {_with(field, False)}")
+
+
 @pytest.mark.parametrize("value", [v for v in NOT_TRUE if v is not False])
 def test_a_request_value_follows_the_same_rule(client, value: Any):
     assert _post(client, "admin", relaxations={FIELDS[0]: value}).status_code == 200

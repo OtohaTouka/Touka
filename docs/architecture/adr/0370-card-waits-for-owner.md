@@ -29,7 +29,7 @@
 7. **逾時的說法**：說明加「nobody answered」；建議改成「做別的事或收尾，不要換個寫法或拆開呼叫來繞過核准」，不再用共用的「Do not retry the same call」（兩句會互相矛盾）。其他結局照舊。
 8. **「我先離開」**：`POST /ui/sessions/{id}/presence/leave?stream_id=` 呼叫 `stream_buffer_service.note_owner_left`：`left=True`，這一輪立刻降級、推一個 `lapse_in_seconds=0` 的 `presence_touched`；不重新計時、不送給模型、不寫資料庫、不算插話或人又說了話。已經離開時什麼都不做（連按不會把緩衝塞滿）。只收這一輪的請求者（別人與管理員 403、不對的那一輪與已結束 404），掛 `verify_origin`。等著的卡由等待迴圈看到降級後收回（ADR-0366 決定 8）。之後按「我還在」就恢復。路由等級是「不用驗」（收緊類）。按鈕和「我還在」並列；剩 5 分鐘以上時只有一顆小按鈕。
 9. **降級的說法兩種原因都通**：模型的錯誤（`presence_lapsed_error`、電腦上執行的 `PRESENCE_LAPSED_RUN`、子代理指令的 `parent_presence_lapsed`）、小提示、卡片徽章、工具紀錄、統計、50 輪用完那句都改成「改用沒人在場的規則（你先離開了，或超過 1 小時沒有操作）」。原因碼照舊是 `presence_lapsed`，事件與回應模型不加 `left` 欄位：畫面看「還有 0 秒」就知道已降級。
-10. **開關**：`autonomy.json` 的 `relaxations` 段（`RelaxationsConfig`，第一個放寬類開關，C1～C3 之後加欄位），`card_waits_for_owner` 預設開。關掉後新卡回到 180 秒；這是收緊用的開關，不能放寬底線（禁令 64 ①）。「我先離開」與核准時重算都是收緊，不跟著開關。
+10. **開關**：`autonomy.json` 的 `relaxations` 段（`RelaxationsConfig`，第一個放寬類開關，C1～C3 之後加欄位），`card_waits_for_owner` 預設開；畫面在安全設定的「少按卡」，這一項叫「核准卡等你回來」。關掉後新卡回到 180 秒；這是收緊用的開關，不能放寬底線（禁令 64 ①）。「我先離開」與核准時重算都是收緊，不跟著開關。
 11. **放寬類的開關共用一條規則**（C 段每一項都一樣，加一項只要在 `RelaxationsConfig` 加一個欄位，規則、全關與下面各處都自動套用）：
     1. 值不是剛好 `true` 就是關（`"true"`、`1`、`null` 都是關），檔案和請求一樣；沒寫的欄位用預設（開）。
     2. 全部關的情況：這一段不是物件、有不認得的鍵（打錯字的「關」不會變成開）、檔案讀不到（degraded）、檔案在但整份壞掉（不是 JSON 物件）。其他設定照舊。唯一來源是 `autonomy_service.relaxations()`（`RelaxationsConfig.effective`）。

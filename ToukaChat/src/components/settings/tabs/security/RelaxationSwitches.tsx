@@ -14,6 +14,11 @@ const RELAXATION_SWITCHES: readonly { key: RelaxationKey; label: string; help: s
     label: "settings.relaxations.card_waits_for_owner",
     help: "settings.relaxations.card_waits_for_owner_help",
   },
+  {
+    key: "readonly_commands",
+    label: "settings.relaxations.readonly_commands",
+    help: "settings.relaxations.readonly_commands_help",
+  },
 ];
 
 interface Props {
@@ -23,7 +28,7 @@ interface Props {
   saveAutonomy: (a: AutonomyConfig) => Promise<boolean>;
 }
 
-/** 放寬類的開關（ADR-0370）：只有人類管理員能存；關掉就回到原本的行為。 */
+/** 「少按卡」：放寬類的開關（ADR-0370）。只有人類管理員能存；說明寫關掉之後會怎樣。 */
 export function RelaxationSwitches({ autonomyConfig, setAutonomyConfig, isSavingAutonomy, saveAutonomy }: Props) {
   const { t } = useTranslation();
   const { editable, isOn, setRelaxation } = useRelaxationSettings(autonomyConfig, setAutonomyConfig);

@@ -9910,6 +9910,8 @@ export interface components {
             grants_by_code: components["schemas"]["GrantCodeCount"][];
             /** Blocks By Code */
             blocks_by_code: components["schemas"]["BlockCodeCount"][];
+            /** Auto Allows By Code */
+            auto_allows_by_code: components["schemas"]["AutoAllowCodeCount"][];
             /** Per Day */
             per_day: components["schemas"]["DayCount"][];
             /** Skipped Rows */
@@ -9935,6 +9937,19 @@ export interface components {
              * @description delivered=已交付；unknown_token=token 不存在/已逾時
              */
             status: string;
+        };
+        /**
+         * AutoAllowCodeCount
+         * @description 沒問審查員就放行的次數（ADR-0371：Auto 下只看不改的指令）。
+         */
+        AutoAllowCodeCount: {
+            /** Count */
+            count: number;
+            /**
+             * Code
+             * @constant
+             */
+            code: "readonly_command";
         };
         /**
          * AutoReviewConfig
@@ -14053,6 +14068,11 @@ export interface components {
              * @default true
              */
             card_waits_for_owner: boolean;
+            /**
+             * Readonly Commands
+             * @default true
+             */
+            readonly_commands: boolean;
         };
         /**
          * ResetRetained

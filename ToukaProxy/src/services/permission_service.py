@@ -13,7 +13,7 @@ import re
 import threading
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 from src.config import get_config_dir
 from src.models.identity import SYSTEM_AGENT_IDS, AgentIdentity, IdentityMapConfig
@@ -34,10 +34,12 @@ from src.utils.permission_defaults import (
     DEFAULT_PERMISSIONS_CONFIG as DEFAULT_PERMISSIONS_DATA,
 )
 from src.utils.permission_grants import McpGrant, NameGrant, RoleGrants
+from src.utils.presence import RELAXABLE_TURN
+from src.utils.readonly_command import READONLY_COMMAND_REASON, READONLY_COMMANDS
 from src.utils.time_utils import get_current_epoch
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
 
     from src.models.identity import AgentOverride, IdentityRule
     from src.models.policy import PolicyDecision
@@ -74,6 +76,13 @@ _RETIRED_ROLE_FALLBACK = "Base"
 
 # ADR-0245：靈魂與 SYSTEM_AGENT_IDS 以外的 ID 一律 Base（無工具）、無能力。
 _NON_AGENT_ROLE = "Base"
+
+# 呼叫端能帶進政策 environment 的放寬值（ADR-0371）：只收這幾個鍵，帶不進模式、層級或子代理的鍵
+RELAXATION_KEYS: Final = frozenset({RELAXABLE_TURN, READONLY_COMMANDS})
+
+
+def _relaxation_values(relaxation: Mapping[str, bool] | None) -> dict[str, bool]:
+    return {k: v for k, v in (relaxation or {}).items() if k in RELAXATION_KEYS}
 
 
 def _retire_guest_role(config: PermissionsConfig, source: Path) -> PermissionsConfig:
@@ -707,7 +716,8 @@ class PermissionService:
         ctx: dict[str, Any],
         *,
         isolation: IsolationLevel | None = None,
-    ) -> str:
+        relaxation: Mapping[str, bool] | None = None,
+    ) -> PolicyDecision:
         """獲取執行策略與決議 (Identity SSOT).
 
         Args:
@@ -716,9 +726,11 @@ class PermissionService:
             identity: 經驗證的身分對象.
             ctx: 上下文.
             isolation: 政策當下的隔離層級；沒給時取代理人層級（monitor 目前的判定，不看專案）.
+            relaxation: 伺服器算好的放寬值（ADR-0371）；只收 ``RELAXATION_KEYS`` 的鍵，沒給
+                ``isolation``（不知道這一條會在哪裡跑）時不放寬.
 
         Returns:
-            str: 決策效果 (如 'CONFIRM', 'REJECT', 'NEED_APPROVAL').
+            PolicyDecision: 整份決定；``classify_command`` 除了效果還要看放行的原因.
         """
         # 構建策略上下文（PolicyContext）
         context = PolicyContext(
@@ -726,6 +738,7 @@ class PermissionService:
             resource=args.get("command", tool_name),
             action="terminal_execute" if "command" in args else "tool_call",
             environment={
+                **_relaxation_values(relaxation if isolation is not None else None),
                 "auth_level": ctx.get("auth_level"),
                 "session_id": ctx.get("session_id"),
                 "isolation": (
@@ -734,8 +747,7 @@ class PermissionService:
             },
         )
 
-        decision = self.evaluate_policy(context)
-        return decision.effect
+        return self.evaluate_policy(context)
 
     def classify_command(
         self,
@@ -743,27 +755,33 @@ class PermissionService:
         identity: AgentIdentity,
         auth_level: str = "Manual",
         isolation: IsolationLevel | None = None,
+        *,
+        relaxation: Mapping[str, bool] | None = None,
     ) -> str:
         """代理人撰寫指令的終端政策（execute_command 與互審蒐證共用 SSOT）.
 
         基礎政策回 ALLOW 但含 shell 串接字元時升級為 CONFIRM（C5）。``isolation`` 沒給時取
-        代理人層級（見 ``get_execution_strategy``）。
+        代理人層級（見 ``get_execution_strategy``）。``relaxation`` 只有終端傳（ADR-0371）：
+        執行器裡、可放寬的一輪、開關開著時，整條都只看不改的串接不升級；看板互審的驗證指令不傳，照舊。
+        算不算由政策判一次就好，這裡只看它放行的原因。
         """
-        strategy = self.get_execution_strategy(
+        decision = self.get_execution_strategy(
             tool_name="bash",
             args={"command": command},
             identity=identity,
             ctx={"auth_level": auth_level},
             isolation=isolation,
+            relaxation=relaxation,
         )
-        if strategy == "ALLOW" and has_chaining_metacharacters(command):
+        readonly = READONLY_COMMAND_REASON in decision.metadata
+        if decision.effect == "ALLOW" and has_chaining_metacharacters(command) and not readonly:
             # 只記長度不記內容：代理人的指令可能帶著金鑰（禁令 23 同類）。
             logger.info(
                 "[Security] Escalating a %d-char command to CONFIRM: shell metacharacters detected",
                 len(command),
             )
             return "CONFIRM"
-        return strategy
+        return decision.effect
 
     def get_tool_action_param(self, tool_name: str) -> str | None:
         """聚合多動詞工具的動詞參數名（非聚合／未列名 → None）.

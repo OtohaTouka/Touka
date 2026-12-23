@@ -1088,15 +1088,17 @@
       "cost_cap_limit_label": "成本上限（USD）"
     },
     "relaxations": {
-      "title": "放寬類的開關",
-      "description": "只有人類管理員能改；關掉就回到原本的行為。",
+      "title": "少按卡",
+      "description": "這幾項讓你少按幾次核准卡；只有人類管理員能改。直接讀 .env、推送這些照舊只有你能按。",
       "save_button": "儲存開關",
-      "card_waits_for_owner": "審批卡等到你回來",
-      "card_waits_for_owner_help": "你在場的那一輪，審批卡不會 3 分鐘就自動拒絕：等到你按、按停止、這一輪結束，或你先離開、超過 1 小時沒有操作。關掉後新的卡回到 3 分鐘。"
+      "card_waits_for_owner": "核准卡等你回來",
+      "card_waits_for_owner_help": "關掉後，新的核准卡 3 分鐘沒人按就自動拒絕。",
+      "readonly_commands": "只看不改的指令直接跑",
+      "readonly_commands_help": "關掉後，Auto 的 ls、cat 這類指令照舊先送審查員，YOLO 把它們串起來時照舊不會自己跑。開著時，整個資料夾的搜尋（grep -r）會讀到專案裡的 .env，不經過審查員。"
     },
     "auto_reviewer": {
       "title": "Auto 審查員",
-      "description": "Auto 模式下，代理人要跑指令或用高風險工具前，先交給這個模型判斷是否符合你的要求。",
+      "description": "Auto 模式下，代理人要跑指令（簡單的只看不改指令除外）或用高風險工具前，先交給這個模型判斷是否符合你的要求。",
       "model_label": "審查員模型",
       "unset_option": "未設定",
       "suggestion": "建議：Claude Haiku 5.5。不會自動幫你選。",
@@ -1797,6 +1799,10 @@
           "no_approval_channel": "沒有人能核准",
           "legacy_unisolated": "沒有隔離，舊通道不能問"
         },
+        "auto_allows_by_code": "不用問就跑",
+        "auto_allow": {
+          "readonly_command": "只看不改的指令（沒問審查員）"
+        },
         "grants_by_code": "授權清單的變動",
         "grant": {
           "grant_created": "記下一筆",
@@ -2291,7 +2297,7 @@
     "auth_switcher": {
       "levels": {
         "manual_desc": "唯讀以外，每項操作需你批准",
-        "auto_desc": "唯讀與低風險操作自動執行，指令與高風險操作先交給審查員，判斷不了才問你",
+        "auto_desc": "唯讀與低風險操作自動執行，指令（簡單的只看不改指令除外）與高風險操作先交給審查員，判斷不了才問你",
         "yolo_desc": "全自動執行 (黑名單與底線除外)"
       },
       "confirm": {
@@ -2888,7 +2894,7 @@
     },
     "reviewer_rules": {
       "title": "給審查員的規則",
-      "explain": "Auto 模式的審查員判斷可以直接放行時，會再對照這些規則檢查一次；可能違反就轉給你決定。規則只能讓審查變嚴，不會讓本來要問你的動作直接放行。規則只管會送審查員的動作（例如終端指令、刪除檔案）；在專案裡寫檔、改檔在 Auto 模式不經審查，規則管不到。",
+      "explain": "Auto 模式的審查員判斷可以直接放行時，會再對照這些規則檢查一次；可能違反就轉給你決定。規則只能讓審查變嚴，不會讓本來要問你的動作直接放行。規則只管會送審查員的動作（例如一般的終端指令、刪除檔案）；在專案裡寫檔、改檔，還有你在場時 ls、cat、grep 這類只看不改的指令，在 Auto 模式不經審查，規則管不到。要讓這類指令也送審，請管理員在安全設定的「少按卡」關掉「只看不改的指令直接跑」。",
       "field_label": "給審查員的規則",
       "placeholder": "例如：不要 git push；不要刪 build/ 以外的檔案。",
       "char_count": "{{n}} / {{max}} 字",
