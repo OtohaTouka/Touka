@@ -471,6 +471,33 @@ async def test_a_human_approval_counts_after_the_switch_is_turned_off(
     assert _ran(own_space) == [command]
 
 
+@pytest.mark.parametrize(
+    ("command", "asked_by"),
+    [
+        ("git push origin x", "floor"),
+        ('grep -rn "git push" docs', "floor"),  # 長得像只看不改的
+        ("ls", "hook"),
+    ],
+)
+async def test_an_approved_card_does_not_depend_on_presence(
+    monkeypatch, request, executor, own_space, command: str, asked_by: str
+):
+    """人按過核准的，就不是靠「有人在場」才免審的：剛好降級也照跑。"""
+    if asked_by == "hook":
+        request.getfixturevalue("hook_asks")
+    decide = executor._clear_for_execution
+
+    async def _then_lapse(call: Any) -> Any:
+        clearance = await decide(call)
+        monkeypatch.setattr(executor_module, "turn_lapsed", lambda *_args: True)
+        return clearance
+
+    monkeypatch.setattr(executor, "_clear_for_execution", _then_lapse)
+    result = await _approve_after(executor, "Auto", command, lambda: None)
+    assert _RAN in result
+    assert _ran(own_space) == [command]
+
+
 # --- 只有網頁的那一輪：VS Code 走舊的串流路徑 ------------------------------------------------
 
 
