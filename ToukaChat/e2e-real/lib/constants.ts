@@ -464,9 +464,17 @@ export const MODEL_400_REQUEST = "E2E_MODEL_400 這則會失敗";
 export const MODEL_BAD_JSON_REQUEST = "E2E_MODEL_BAD_JSON 這則會失敗";
 export const MODEL_NO_REPLY_REQUEST = "E2E_MODEL_NO_REPLY 這則會失敗";
 export const MODEL_EMPTY_REPLY_REQUEST = "E2E_MODEL_EMPTY_REPLY 這則會失敗";
-// 假模型寫到輸出上限就停（finish_reason: length）：看畫面有沒有說後面沒寫完（ADR-0372）
+// 假模型寫到輸出上限就停（finish_reason: length，ADR-0372）。Touka 會自動請它接著寫（ADR-0373）：
+// 第一種每次都寫滿，接完 3 次還是沒寫完；第二種接一次就寫完。
 export const MODEL_LENGTH_REQUEST = "E2E_MODEL_LENGTH 請寫很長";
+export const MODEL_LENGTH_ONCE_REQUEST = "E2E_MODEL_ONCE_LENGTH 請寫一篇";
+export const CONTINUE_NOTE_START = "（系統）你的回覆寫到一次能輸出的上限被切斷了。";
 export const FAKE_CUT_REPLY = "假模型的回覆：寫到一半就";
+export const FAKE_REST_REPLY = "接上來，寫完了。";
+/** 假模型第一次回 429、請你等這麼多秒，再問就照常回（ADR-0373）。 */
+export function busyRequest(retryAfterSeconds: number): string {
+  return `E2E_MODEL_BUSY:${retryAfterSeconds} 忙線之後再回`;
+}
 export const MODEL_HOLD_REQUEST = "E2E_MODEL_HOLD 等一下再回";
 export const FAKE_TEXT_REPLY = "假模型的回覆：收到。";
 export const FAKE_AFTER_TOOL_REPLY = "假模型的回覆：工具結果收到。";

@@ -295,7 +295,7 @@ def _anthropic_400(message: str) -> RoundError:
 
 
 def _openai_status(status: int, body: Any, headers: dict | None = None) -> RoundError:
-    state = SimpleNamespace(provider="OpenAI", api_key="k")
+    state = SimpleNamespace(provider="OpenAI", api_key="k", stream=False)
     response = httpx.Response(status, text=json.dumps(body), headers=headers or {})
     return OpenAIAdapter()._status_error(state, response)
 
@@ -317,7 +317,8 @@ _GEMINI_TOO_LONG = json.dumps({"error": {
     lambda: _openai_status(400, _OPENAI_TOO_LONG),
     lambda: retry.on_error_body(RoundError("x"), _OPENAI_TOO_LONG["error"], "OpenAI"),
     lambda: retry.on_status(RoundError("x", detail=retry.error_message(_GEMINI_TOO_LONG)), 400,
-                            None, "Gemini busy (400)", body=_GEMINI_TOO_LONG),
+                            None, "Gemini busy (400)", body=_GEMINI_TOO_LONG,
+                            streaming=True),
     lambda: retry.on_error_body(RoundError("x"), {
         "code": "context_length_exceeded",
         "message": "Your input exceeds the context window of this model."}, "OpenAI"),
@@ -329,7 +330,8 @@ def test_context_too_long_is_recognised(make: Any):
 
 def test_image_and_size_refusals_stay_invalid_request():
     assert _anthropic_400("Could not process image").error_type == "invalid_request"
-    too_big = retry.on_status(RoundError("x", detail="prompt is too long"), 413, None, "n")
+    too_big = retry.on_status(RoundError("x", detail="prompt is too long"), 413, None, "n",
+                              streaming=True)
     assert too_big.error_type == "invalid_request"  # 413 照圖片前例
     body = {"type": "request_too_large", "message": "x"}
     assert retry.on_error_body(RoundError("x"), body, "Claude").error_type == "invalid_request"

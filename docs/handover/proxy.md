@@ -6,6 +6,7 @@
 
 ## 現況
 
+- **忙線耐心等、自動接著寫（2026-12-23，ADR-0373，第二批 B2；分支 `claude/b2-b2-busy-continue`）**：兩個閘在 `react_core`：`_web_turn`（久等、倒數）與 `_long_turn`（自動接續、停下可以「繼續」，多含心跳）；新入口要不要有，改這兩個，別在別處判斷。`MAX_SEND_ATTEMPTS = 1` 是計量工具的總開關，新的重試或接續要看它。離開許可（D4a）改工具輪時只改 `_lapse_cap`。還沒做：真機看一次（和 B1a、B1b 一起）；Anthropic 協議的網頁固定送 `max_tokens: 4096`，所以不接續。
 - **長回合與花費上限（2026-12-23，ADR-0372，第二批 B1b；分支 `claude/b2-b1b-long-turns`）**：還在做的一輪最久 12 小時（以前 1 小時就收）；系統結束先給原因、存好才送終態，節點記 `endedBy`、可以「繼續」；一輪花費上限預設 US$5（`autonomy.json` 的 `turn_cap`）。
   - 影響：開發者通道與更新 Docker 前的「有沒有工作在跑」可能要等很久；換家交接與剪裁也等更久；模式與身分在一輪開頭固定，切回 Manual 不影響正在跑的那一輪（要停用停止鍵）；價目表沒有的型號照 US$3／15 估，本機免費模型要在 `model_pricing.json` 填 0。
   - 新的「開始一輪」入口建串流時要帶 `scopes`（`dispatcher._turn_scopes`），前面叫 `_refuse_if_lost_access`，中間不能有 await；不然登出、停權、靈魂換主人停不到它。
@@ -114,7 +115,7 @@
   - 主迴圈改串流：Claude 用 SDK 的 `messages.stream()`；Gemini 自寫 SSE（Q5 部分不過：google-genai 會靜默丟掉不認得的欄位）；規則表的已知相容廠商（OpenAI、DeepSeek、Grok）自寫 SSE 並送 `include_usage`。自訂連線、Ollama、LiteLLM 維持非串流；`complete_once` 照舊非串流、只送 1 次。下游 SSE 形狀不變。
   - 逾時：第一個位元組前 120 秒、閒置 60 秒（推測值，待實測 L3）、整輪 1,800 秒；ping 也算還活著（Claude 與 Responses 在 httpx2 傳輸層計時）。沒有完整訊號就斷線、200 之後才出錯，一律回錯誤、不回半截。
   - 用量：沒跑完的一輪（取消、逾時、斷線、重試放棄的那次）廠商已回報的照記、其餘估算，估計標記只在畫面事件與日誌，用量紀錄檔仍四欄；串流沒開不記，`complete_once` 永不估。
-  - 重試搬到主迴圈（四家共用、最多送 3 次）：只重試 429／5xx／529 與首事件、閒置逾時，照 retry-after（上限 30 秒）；SDK 自帶重試關掉。finish_reason 照實回報（`length`／`content_filter`），拒答與安全過濾多一則可讀提示；6 份 golden 刻意重錄、經獨立審查。
+  - 重試搬到主迴圈（四家共用、最多送 3 次）：只重試 429／5xx／529 與首事件、閒置逾時，照 retry-after（上限 30 秒；忙線與額度用完改照 ADR-0373）；SDK 自帶重試關掉。finish_reason 照實回報（`length`／`content_filter`），拒答與安全過濾多一則可讀提示；6 份 golden 刻意重錄、經獨立審查。
   - OpenAI Responses：只給非自訂連線、官方 OpenAI、規則表標記的模型；新依賴 openai `~=3.24.0`；目的地是常數 `OPENAI_RESPONSES_BASE_URL`；`OPENAI_*` 改寫請求的環境變數清掉、logger 釘在 WARNING、禁令 22 守衛擴到 openai 建構子（SECURITY SDK4～SDK6）；`store=false`、`prompt_cache_key` 用雜湊；GPT 登入只留接縫。
   - KF-7a、KF-8、KF-9 修正（ADR-0242 KF 表改已修）：Gemini 外部工具歷史用工具名、相容 Chat 不外送內部欄位、IDE 的 Claude 格式入口接非 Claude 模型時工具紀錄與 system 帶得過去。Claude 非串流上限改成只在主迴圈不串流時壓（修訂 ADR-0247 決策 4）。
   - 實測待辦：[docs/proxy/live-check-backlog.md](../proxy/live-check-backlog.md)（L1～L5，每批照禁令 61 揭露與同意；L5 尚未安排）。待 R-3b 判斷的點與已知限制見 ADR-0248。AGENTS.md 不改。

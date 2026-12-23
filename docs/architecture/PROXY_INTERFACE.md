@@ -484,7 +484,9 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 
 - 主迴圈改成串流接上游：Claude 用 SDK 的 `messages.stream()`；Gemini 與規則表的已知相容廠商（OpenAI、DeepSeek、Grok，看路由的 provider）自寫 SSE；自訂連線、Ollama、LiteLLM 維持非串流。下游 SSE 的形狀不變（golden 每個情境三種切法都和原本相同）；`complete_once` 照舊非串流、只送 1 次。
 - 逾時：第一個位元組前 120 秒、之後閒置 60 秒（推測值，待實測）、整輪 1,800 秒（ADR-0372）；ping 與註解行也算還活著。上游沒送完整訊號就斷線、200 之後才出錯、壞資料，都回錯誤訊息，下游不會看到半截文字。
-- 重試由主迴圈做（四家共用，最多送 3 次）：只重試狀態 429／500／502／503／504／529 與首事件、閒置逾時；整輪上限、400 與其他錯誤直接顯示。每次重試前多一則 `touka_status`，`status` 為「<狀態>, retrying... (attempt N)」（Gemini 第一次仍是「Gemini busy (503), retrying... (attempt 1)」），等待照 `retry-after-ms`／`retry-after`（上限 30 秒），否則 2、4 秒；失敗那次的錯誤不送下游。
+- 重試由主迴圈做（四家共用）。一般失敗最多送 3 次：只重試狀態 429／500／502／503／504／529 與首事件、閒置逾時；整輪上限、400 與其他錯誤直接顯示。每次重試前多一則 `touka_status`，`status` 為「<狀態>, retrying... (attempt N)」（Gemini 第一次仍是「Gemini busy (503), retrying... (attempt 1)」），等待照 `retry-after-ms`／`retry-after`（上限 30 秒），否則 2、4 秒；失敗那次的錯誤不送下游。
+- 忙線（ADR-0373）：廠商還沒開始做就擋下的（429；503、529 只有串流時）。真人在網頁開的那一輪最多重試 8 次，等 2、4…256 秒或廠商要求的秒數，單次最多 300 秒、同一輪累計最多 900 秒，超過就停下；其他入口照一般失敗。額度用完（`insufficient_quota` 等代碼、Anthropic 的花費上限）與回應標頭 `x-should-retry: false` 只送 1 次。
+- 自動接著寫（ADR-0373）：網頁與心跳的回覆寫到輸出上限時，把寫好的放回去、請模型接著寫，最多 3 次，下游收到的文字直接相接，終端 `finish_reason` 看最後一次。請求自己帶 `max_tokens` 的不接。
 - 終端 chunk 的 `finish_reason` 照實回報：截斷 `length`、拒答與安全過濾 `content_filter`，其他維持 `stop`（Claude 原生 `/v1/messages` 出口不動）。拒答多一則正文 delta「⚠️ 模型拒絕回答。」（模型給了拒答文字時附上），安全過濾多一則「⚠️ 回應被廠商的安全過濾擋下。」。
 - 沒跑完的一輪（取消、逾時、斷線、重試放棄的那次）：廠商已回報的用量照記，其餘估算；RoundError 時多一則 `token_usage` 事件帶 `estimated: true`，整次 run 有任何一輪是估的，結尾的 `token_usage` 也帶 `estimated: true`。`token_usage.json` 與稽核 CSV 欄位不變。
 - OpenAI Responses：只有非自訂連線、provider 是官方 OpenAI、規則表標了 `uses_responses_api` 的模型才走 Responses（目的地固定 `config.OPENAI_RESPONSES_BASE_URL`，不讀 `OPENAI_BASE_URL`）；`store=false`；`complete_once` 對這類模型改用非串流 `responses.create`。其他 OpenAI 模型照舊走 Chat Completions。
@@ -1071,7 +1073,10 @@ edit_soul沿既有0-based/min50/protected delete，五個動作共用檔名與�
 
 - **系統結束一輪（ADR-0372）**：滿 12 小時、緩衝滿、花費到上限、開這一輪的人失去存取（停用、刪除、登出所有地方、改密碼、登入卡被重用、管理員降級）或靈魂換了主人時，先送 `touka_progress{kind:"generation_failure", error_type}`，`error_type` 是 `turn_time_limit`／`turn_buffer_full`／`turn_spend_cap`／`turn_signed_out`，做過的事存好才送終態（`generation: "error"`、`persistence.status: "saved"`）。存下的節點有 `generationFailed`、`interrupted`、`endedBy`（同一個代碼），可以按「繼續」；Touka 重開打斷的沒有 `endedBy`。這段收尾期間 `/stop` 不打斷存檔。對話在別處改過標題或模式，或這一輪的問題後面多了外部平台的訊息（回覆插在問題和那則之間，目前位置不動）時照樣存進去，終態仍是被拒（正常結束 `failed`，失敗 `skipped`／`generation_failed`），前端重讀存檔換上。
 - **一輪的花費（ADR-0372）**：`touka_progress{kind:"turn_spend", cost, cap, estimated}`，只在網頁串流送：每個工具輪之前、正常結束、失敗或停下的原因之前；`cost` 是這一輪到目前的全部花費（主代理、子代理、審查員、整理），`cap` 沒開是 null，`estimated` 是有型號的單價用估的。
-- **小提示 `output_truncated`（ADR-0372）**：純文字寫到輸出上限，沒有參數。
+- **小提示 `output_truncated`（ADR-0372）**：純文字寫到輸出上限，沒有參數；網頁與心跳是接完還沒寫完、或不能接時才有。
+- **小提示 `auto_continued`（ADR-0373）**：寫到輸出上限，自動接著寫；參數 `n`、`max`，一則回覆只留最新的一則。
+- **等廠商（ADR-0373）**：`touka_progress{kind:"provider_wait"}`，只在真人的網頁串流送，每次等待兩則：`{state:"waiting", seconds, until_ms, attempt, max}` 與 `{state:"done"}`。接回串流時事件從頭重播，用 `/stream/state`、`/streams/active` 狀態裡的 `server_now_ms`（伺服器現在的時間，毫秒）換算還有幾秒。
+- **廠商等不到、額度用完（ADR-0373）**：網頁與心跳的那一輪以 `error_type` 為 `turn_provider_busy`／`turn_provider_quota` 停下，節點與「繼續」和花費上限相同；`StopFailure` hook 仍收到 `rate_limit`／`overloaded`／`billing_error`。
 
 ### 1.10d 會話明確人類歸屬 (Session Owner Attribution) — ADR-0132 ⭐
 - **`user_sessions.owner_user_id`**：human 建立 session 時由 `save_session` server-side 記錄（client 不可指定、`SessionModel` 無此欄位）；**僅 INSERT 寫入、UPDATE 永不改**（ADR-0107 projects 同構）。

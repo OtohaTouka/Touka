@@ -13,6 +13,8 @@ import { ToolStepTracker } from "./ToolStepTracker";
 import { ReplyTimeline } from "./ReplyTimeline";
 import { InterjectionMarker } from "./InterjectionMarker";
 import { AgentActivityStrip } from "./AgentActivityStrip";
+import { ProviderWaitNotice } from "@/components/chat/ProviderWaitNotice";
+import { PROVIDER_WAIT_KIND } from "@/lib/chat/providerWait";
 import { RunningSubagentsBar } from "./RunningSubagentsBar";
 import { GenerationFailedNotice } from "./GenerationFailedNotice";
 import { ContinuePromptMarker, InterruptedTurnNotice } from "./InterruptedTurnNotice";
@@ -292,6 +294,9 @@ export const MessageItem = React.memo(({
               )}
               {msg.role === 'assistant' && msg.deliveryFailed === true && (
                 <DeliveryFailedNotice platform={msg.deliveryPlatform} />
+              )}
+              {streamingReply && !interrupted && !msg.generationFailed && (
+                <ProviderWaitNotice wait={msg.progress?.[PROVIDER_WAIT_KIND]} />
               )}
               {msg.role === 'assistant' && msg.progress && (
                 <AgentActivityStrip progress={msg.progress} />

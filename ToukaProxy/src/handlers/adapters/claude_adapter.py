@@ -45,6 +45,7 @@ from src.utils.turn_notices import NOTICE_HONESTY, turn_notice_event
 
 from . import retry
 from .base import (
+    CONTINUE_WRITING_NOTE,
     THINKING_PROFILE_KEY,
     MidLoopAction,
     ResultSlots,
@@ -178,6 +179,7 @@ class ClaudeAdapter:
     """Anthropic Claude wire adapter（契約：tests/unit/test_adapter_contract.py）。"""
 
     emits_context_breakdown = True  # 分解 v1 僅 Claude（ADR-0092 Phase B）
+    cumulative_final_text = False
 
     def __init__(self, *, stream: bool = False) -> None:
         self._stream = stream  # ADR-0248 D1：預設非串流（complete_once）；主迴圈明確打開
@@ -313,6 +315,7 @@ class ClaudeAdapter:
             text_parts=text_parts,
             tool_calls=tool_calls,
             raw_assistant=raw.content,  # SDK block 物件原形（歷史寫回透傳不變式）
+            ends_with_text=bool(raw.content) and raw.content[-1].type == "text",
         )
 
     def append_assistant_turn(self, state: _State, turn: Turn) -> None:
@@ -381,6 +384,11 @@ class ClaudeAdapter:
         ]
         denied_results.append({"type": "text", "text": WRAP_UP_NOTE})
         state.kwargs["messages"].append({"role": "user", "content": denied_results})
+
+    def append_continuation(self, state: _State, turn: Turn) -> None:
+        """接續寫到上限的回覆（ADR-0373）。"""
+        self.append_assistant_turn(state, turn)
+        state.kwargs["messages"].append({"role": "user", "content": CONTINUE_WRITING_NOTE})
 
     def set_tool_choice(self, state: _State, mode: str) -> None:
         """Anthropic 方言：tool_choice 為 dict 形狀 {"type": mode}。"""
@@ -531,4 +539,5 @@ def _sdk_error(error: Exception, *, opened: bool = False, stream: bool = True) -
         return retry.on_error_body(result, body, "Claude")
     result = replace(result, detail=retry.error_message(error.body))
     return retry.on_status(result, error.status_code, error.response.headers,
-                           f"Claude busy ({error.status_code})", code=retry.error_code(error.body))
+                           f"Claude busy ({error.status_code})", streaming=stream,
+                           code=retry.error_code(error.body))

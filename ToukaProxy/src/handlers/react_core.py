@@ -14,7 +14,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from contextlib import aclosing
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -68,11 +68,15 @@ from src.services.tool_images import SentImages, ToolImages
 from src.services.turn_spend import turn_spend
 from src.utils.ask_user_stop import ask_user_stop_text
 from src.utils.isolation_policy import TERMINAL_TOOLS
-from src.utils.presence import TURN_STREAM_ID, turn_lapsed
+from src.utils.presence import TURN_STREAM_ID, is_human_present, turn_lapsed
 from src.utils.progress_events import (
+    TURN_PROVIDER_BUSY,
+    TURN_PROVIDER_QUOTA,
     TURN_SPEND_CAP,
     compaction_event,
     generation_failure_event,
+    provider_wait_done_event,
+    provider_wait_event,
     react_slots_event,
     token_usage_event,
     turn_spend_event,
@@ -85,6 +89,7 @@ from src.utils.turn_notices import (
     CONTEXT_COMPACTED_TEXT,
     CONTEXT_STUCK_TEXT,
     CONTEXT_TRIMMED_TEXT,
+    NOTICE_AUTO_CONTINUED,
     NOTICE_CONTEXT_COMPACTED,
     NOTICE_CONTEXT_STUCK,
     NOTICE_CONTEXT_TRIMMED,
@@ -120,8 +125,11 @@ from .interjections import InterjectionRound
 logger = logging.getLogger(__name__)
 
 _KEEPALIVE_S = 5.0  # 上游未回應時的 SSE 心跳間隔（ADR-0157 K1：原 claude-only 升三家）
-# 3b-U5a 主迴圈重試（附註 3）：同一模型最多送幾次（四家共用；人工 live probe 設 1＝不重試）。
+# 3b-U5a 主迴圈重試（附註 3）：同一模型最多送幾次（四家共用；人工 live probe 設 1＝不重試，
+# 也不久等、不停下等「繼續」，禁令 61 核准的次數才不會變多，ADR-0373）。
 MAX_SEND_ATTEMPTS = 3
+MAX_CONTINUATIONS = 3  # 回覆寫到輸出上限時，整次最多自動接著寫幾次（用過工具不歸零，ADR-0373）
+WAIT_CHECK_S = 0.5  # 等的時候多久看一次有沒有按停止、Ctrl+Enter、花到上限
 RETRY_BACKOFF_S = 2.0  # 第 n 次重試前等 n×2 秒（沿用 Gemini 舊階梯）；廠商給 retry-after 就照它
 # 下游終端 chunk 的 finish_reason（停止原因 error＝缺欄或未知值，維持 stop）。
 _FINISH_REASONS = {"max_tokens": "length", "safety": "content_filter", "refusal": "content_filter"}
@@ -492,7 +500,7 @@ def _closing_lines(stop: StopReason, turn: Turn, context: dict[str, Any]) -> lis
 
 
 async def _guard_notice_lines(
-    allow_react: bool, adapter: ProviderAdapter, state: Any, final_raw: Any,
+    allow_react: bool, response_text: str,
     actually_used_tools: ToolUsage, tool_registry: Any, memory_tool_registry: Any,
     protocol_manager: Any, context: dict[str, Any],
 ) -> list[str]:
@@ -500,7 +508,6 @@ async def _guard_notice_lines(
     if not allow_react:
         return []
     lines: list[str] = []
-    response_text = adapter.extract_final_text(state, final_raw)
     # 已知工具集走 guard_service SSOT——涵蓋動態 MCP 工具（禁令 59(c)）。
     all_known_tools = await guard_service.collect_known_tool_names(
         tool_registry, memory_tool_registry, protocol_manager,
@@ -540,9 +547,21 @@ async def _retry_sleep(seconds: float) -> None:
     await asyncio.sleep(seconds)
 
 
-async def _backoff(seconds: float) -> AsyncGenerator[Any]:
-    """退避等待包成沒有項目的一輪交給 pump，等待期間照樣發心跳（ADR-0157 K1；R-3b ② L1）。"""
-    await _retry_sleep(seconds)
+async def _backoff(seconds: float, ended: Callable[[], bool]) -> AsyncGenerator[Any]:
+    """退避等待包成沒有項目的一輪交給 pump，等待期間照樣發心跳（ADR-0157 K1；R-3b ② L1）。
+
+    ``ended`` 說不用等了就提早結束；等待本身出錯照拋。
+    """
+    nap = asyncio.ensure_future(_retry_sleep(seconds))
+    try:
+        while not nap.done() and not ended():
+            await asyncio.wait({nap}, timeout=WAIT_CHECK_S)
+        if nap.done():
+            nap.result()
+    finally:
+        if not nap.done():
+            nap.cancel()
+            await asyncio.wait({nap})
     for _beat in ():  # 沒有項目，只為了讓這個函式是 async generator
         yield _beat
 
@@ -602,6 +621,12 @@ class _LapseWatch:
     lapsed: bool = False
 
 
+def _lapse_cap(context: dict[str, Any]) -> int | None:
+    """已降級的一輪從那一刻起最多再跑幾輪；沒降級回 None（ADR-0366）."""
+    lapsed = turn_lapsed(context, get_current_epoch())
+    return HEADLESS_FALLBACK_ROUNDS if lapsed else None
+
+
 def _round_budget(
     identity: AgentIdentity, request_id: str, context: dict[str, Any], watch: _LapseWatch
 ) -> tuple[list[str], str | None]:
@@ -611,12 +636,12 @@ def _round_budget(
     降級（ADR-0366）時從那一刻起最多再跑沒人在場的 ``HEADLESS_FALLBACK_ROUNDS`` 輪。
     """
     lines = _spend_lines(context)
-    lapsed = turn_lapsed(context, get_current_epoch())
+    lapse_cap = _lapse_cap(context)
+    lapsed = lapse_cap is not None
     if lapsed != watch.lapsed:
         watch.lapsed = lapsed
         kind = NOTICE_PRESENCE_LAPSED if lapsed else NOTICE_PRESENCE_RESTORED
         lines.append(sse_line(turn_notice_event(kind, _PRESENCE_NOTICES[kind])))
-    lapse_cap = HEADLESS_FALLBACK_ROUNDS if lapsed else None
     over_budget = autonomy_service.is_over_budget(identity)
     if over_budget:
         reason = "已達總量上限（累計成本）"
@@ -711,6 +736,228 @@ async def pump_send_round(
         await round_gen.aclose()
 
 
+def _web_turn(context: dict[str, Any]) -> bool:
+    """真人自己在網頁開的那一輪（不含子代理）：忙線時久等、顯示倒數."""
+    requester = context.get("ui_requester")
+    return (context.get("ui_authorized") is True and isinstance(requester, AgentIdentity)
+            and requester.is_human and not context.get("subagent_run"))
+
+
+def _long_turn(context: dict[str, Any]) -> bool:
+    """停下之後有地方按「繼續」的：網頁那一輪，和心跳自己的脈衝."""
+    return _web_turn(context) or bool(
+        context.get("heartbeat_run") and not context.get("subagent_run"))
+
+
+def _pause_code(context: dict[str, Any], error: RoundError) -> str | None:
+    """廠商忙線或額度用完時改用的停下原因（可以按「繼續」）；其他失敗回 None."""
+    if MAX_SEND_ATTEMPTS == 1 or not _long_turn(context):
+        return None
+    if error.error_type == "billing_error":
+        return TURN_PROVIDER_QUOTA
+    return TURN_PROVIDER_BUSY if error.busy else None
+
+
+@dataclass
+class _Continuation:
+    """寫到輸出上限後自動接著寫（ADR-0373）；``used`` 整次不歸零."""
+
+    used: int = 0
+    said: str = ""  # 前幾段的文字：檢查與 Stop hook 要看接起來的全文
+    last: tuple[Turn, Any, str] | None = None  # 接續還沒成功時可以退回的那一段，和它之前的文字
+
+    def forget(self) -> None:
+        """用過工具、矯正或插話之後：照舊只看最後一段，也沒有可以退回的."""
+        self.said, self.last = "", None
+
+    def whole(self, turn: Turn) -> Turn:
+        """檢查要看接起來的全文，不是只有最後一段."""
+        return replace(turn, visible_text=self.said + turn.visible_text) if self.said else turn
+
+    def can_fall_back(self, error: RoundError, pause: str | None) -> bool:
+        """接續那次失敗能不能當成沒接過；可以按「繼續」的照停下處理."""
+        return self.last is not None and pause is None and error is not SPEND_CAP_ROUND
+
+    def fall_back(self, error: RoundError, model: str) -> tuple[Turn, Any]:
+        """退回前一段。畫面只說沒寫完，所以記下是哪一種失敗（不記廠商原文）."""
+        logger.warning("Auto-continue failed for %s (%s); keeping the part already written",
+                       model, error.error_type)
+        turn, raw, self.said = self.last
+        return turn, raw
+
+
+def _may_continue(
+    space: _Room, cont: _Continuation, turn: Turn, raw: Any, *, wrapping_up: bool,
+    allow_react: bool,
+) -> bool:
+    """這一段該不該接著寫；只判斷，不改任何東西（ADR-0373）.
+
+    呼叫端自己給的上限（含自訂模型設的）是他要的長度，不接。思考沒寫完就被切斷的不接：
+    原樣送回去可能被拒，再送也可能還是沒有字。
+    """
+    if MAX_SEND_ATTEMPTS == 1 or not _long_turn(space.context) or not allow_react or wrapping_up:
+        return False
+    request = space.request
+    if "max_tokens" in request.model_fields_set and request.max_tokens is not None:
+        return False
+    return (_read_stop_reason(space.adapter, space.state, raw) == "max_tokens"
+            and bool(turn.visible_text.strip()) and turn.ends_with_text
+            and cont.used < MAX_CONTINUATIONS
+            and not autonomy_service.is_over_budget(space.identity))
+
+
+def _continue_after_cut(
+    space: _Room, cont: _Continuation, turn: Turn, raw: Any, *, wrapping_up: bool,
+    allow_react: bool,
+) -> tuple[list[str], bool]:
+    """該接的話把這一段放回去、請模型接著寫；回要送的幾行，和有沒有接成.
+
+    放不下時只清較早的工具結果，不花錢整理。沒人在場或已降級時扣一輪，放最後才不會白扣。
+    """
+    if not _may_continue(space, cont, turn, raw, wrapping_up=wrapping_up,
+                         allow_react=allow_react):
+        return [], False
+    context = space.context
+    trimmed = _clear_to_fit(space.adapter, space.state, space.room, context)
+    lines = [] if trimmed is None else [trimmed]
+    if space.room.over():
+        return lines, False
+    lapse_cap = _lapse_cap(context)
+    if (lapse_cap is not None or not is_human_present(context)) and not (
+            rhythm_service.consume_round(context.get("request_id") or "", lapse_cap=lapse_cap)):
+        return lines, False
+    cont.used += 1
+    cont.last = (turn, raw, cont.said)
+    cont.said += turn.visible_text
+    space.adapter.append_continuation(space.state, turn)
+    text = f"✂️ 寫到輸出上限，自動接著寫（{cont.used}/{MAX_CONTINUATIONS}）。"
+    lines.append(sse_line(turn_notice_event(NOTICE_AUTO_CONTINUED, text,
+                                            n=cont.used, max=MAX_CONTINUATIONS)))
+    return [*lines, *_spend_lines(context)], True
+
+
+def _final_text(space: _Room, cont: _Continuation, raw: Any) -> str:
+    """最後的可見文字，接續過的把前幾段接上；Gemini 本來就是累積的全文."""
+    text = space.adapter.extract_final_text(space.state, raw)
+    if not cont.said or space.adapter.cumulative_final_text:
+        return text
+    return cont.said + text
+
+
+@dataclass
+class _Sent:
+    """一步送出的結果；``upstream_s`` 只算送出花的時間，不含等待."""
+
+    raw: Any = None
+    interrupted: RoundInterrupted | None = None
+    urgent_items: list[Interjection] = field(default_factory=list)
+    stopped: bool = False
+    upstream_s: float = 0.0
+
+
+@dataclass
+class _Tries:
+    """同一步已經失敗幾次；久等的忙線另外數，每一步重新算."""
+
+    plain: int = 0
+    busy: int = 0
+
+
+def _next_wait(
+    context: dict[str, Any], error: RoundError, tries: _Tries, took_s: float
+) -> tuple[float, int, bool] | None:
+    """重試前等幾秒、這是第幾次、是不是久等；不再送回 None（ADR-0373）.
+
+    久等時，被拒絕那次花的 ``took_s`` 和要等的時間都先記進這一輪的總時間。
+    """
+    if error.retry_note is None or MAX_SEND_ATTEMPTS == 1:
+        return None
+    if error.busy and _web_turn(context):
+        ledger = turn_spend(context)
+        ledger.waited_s += took_s
+        tries.busy += 1
+        wait = retry.patient_wait(error, tries.busy, ledger.waited_s)
+        if wait is None:
+            return None
+        ledger.waited_s += wait
+        return wait, tries.busy, True
+    tries.plain += 1
+    if tries.plain >= MAX_SEND_ATTEMPTS:
+        return None
+    if error.retry_after is None:
+        return RETRY_BACKOFF_S * tries.plain, tries.plain, False
+    return min(error.retry_after, retry.MAX_RETRY_AFTER_S), tries.plain, False
+
+
+async def _wait_before_retry(
+    seconds: float, nth: int, *, countdown: bool, ended: Callable[[], bool]
+) -> AsyncGenerator[str]:
+    """等到能重試；久等的另送倒數的開始與結束."""
+    if countdown:
+        until_ms = int((get_current_epoch() + seconds) * 1000)
+        yield sse_line(provider_wait_event(seconds, until_ms, nth, retry.BUSY_RETRIES))
+    async with aclosing(pump_send_round(_backoff(seconds, ended))) as beats:
+        async for _beat in beats:
+            yield _beat
+    if countdown:
+        yield sse_line(provider_wait_done_event())
+
+
+async def _send_step(
+    space: _Room, sent: _Sent, urgent: asyncio.Event | None, *,
+    take_urgent: Callable[[], list[Interjection]], record_partial: Callable[[], object],
+) -> AsyncGenerator[str]:
+    """送出這一步，結果寫進 ``sent``；呼叫端要用 ``aclosing`` 包，收流時才會先關上游再入帳.
+
+    send_round＝async generator：str 項＝SSE 事件即時轉發（pump 注入的 keepalive 心跳）；最後的
+    非 str 項＝本輪結果（raw 或 RoundError）。adapter 標成可重試的 RoundError 在這裡退避重送
+    （3b-U5a）：被放棄的那次照裁定 6 記帳，等待時被取消照常往外傳（不再記一次）。
+    """
+    context, tries = space.context, _Tries()
+
+    def ended() -> bool:
+        return (request_stopped(context) or (urgent is not None and urgent.is_set())
+                or turn_spend(context).reached())
+
+    while True:
+        sent.raw, t_send = None, get_current_epoch()
+        try:
+            async with aclosing(pump_send_round(space.send(), urgent)) as rounds:
+                async for _item in rounds:
+                    if isinstance(_item, str):
+                        yield _item
+                    elif isinstance(_item, RoundInterrupted):
+                        # 同一步取出（中間沒有 await）：之後才到的收回一律 409
+                        sent.interrupted, sent.urgent_items = _item, take_urgent()
+                        break
+                    else:
+                        sent.raw = _item
+        except (asyncio.CancelledError, GeneratorExit):
+            record_partial()
+            raise
+        took_s = get_current_epoch() - t_send
+        sent.upstream_s += took_s
+        if sent.interrupted is not None or not isinstance(sent.raw, RoundError):
+            return
+        plan = _next_wait(context, sent.raw, tries, took_s)
+        if plan is None:
+            return
+        wait_s, nth, patient = plan
+        record_partial()
+        note = f"{sent.raw.retry_note}, retrying... (attempt {nth})"
+        logger.warning("Retrying %s round (%s)", space.usage_model, note)
+        yield sse_line({"type": "touka_status", "status": note})
+        async with aclosing(
+            _wait_before_retry(wait_s, nth, countdown=patient, ended=ended)
+        ) as beats:
+            async for _beat in beats:
+                yield _beat
+        # 等完先看使用者有沒有按停（R-3b ② L2）：按了就交給迴圈開頭的硬中斷處理
+        if request_stopped(context):
+            sent.stopped = True
+            return
+
+
 def _failure_detail_for_viewer(context: dict[str, Any], error: RoundError) -> str | None:
     """廠商原文只給人類 admin 看；``identity`` 可能是換過的靈魂身分，要看發請求的人。"""
     requester = context.get("ui_requester")
@@ -783,6 +1030,7 @@ async def run_react_loop(  # noqa: PLR0915
     sent_images = SentImages(visible=rules_for(usage_model).sees_tool_images)
     room = ContextRoom(window=get_context_window(usage_model))  # 一輪內清舊工具結果（ADR-0368）
     space = _Room(adapter, state, room, sent_images, context, identity, request, usage_model)
+    cont = _Continuation()
     # ADR-0249 第 4a 段：插話只在 UI 對話取出；佇列空的時候什麼都不送（golden 零差異）
     interjection_round = InterjectionRound.begin(context, interjections, stream_state)
     restore_tool_choice: Callable[[], None] | None = None  # urgent 那一輪之後還原
@@ -792,6 +1040,11 @@ async def run_react_loop(  # noqa: PLR0915
         """回合結束時還沒送達的插話（只送一次）。"""
         return interjection_round.finish() if interjection_round is not None else []
 
+    def take_urgent() -> list[Interjection]:
+        """Ctrl+Enter 打斷時取出全部排隊中的，urgent 優先。"""
+        return interjection_round.drain(step=tool_step, urgent_first=True
+                                        ) if interjection_round is not None else []
+
     # 第 4b 段：接收上游時同時等 Ctrl+Enter（只有 UI 對話拿得到）
     urgent = interjection_round.urgent_signal() if interjection_round is not None else None
 
@@ -800,6 +1053,7 @@ async def run_react_loop(  # noqa: PLR0915
         nonlocal restore_tool_choice
         if not items:
             return
+        cont.forget()  # 使用者的話還沒回答：之後失敗就是失敗，不能退回上一段當成寫完
         adapter.append_interjection(state, items, interrupted=interrupted)
         space.memo.interjections += [interjection_text([i], interrupted=interrupted) for i in items]
         if restore_tool_choice is None and any(item.urgent for item in items):
@@ -858,15 +1112,19 @@ async def run_react_loop(  # noqa: PLR0915
                        usage_model, partial.estimated, partial.usage)
         return partial
 
-    async def fail_round(error: RoundError, *, booked: bool = False) -> AsyncGenerator[str]:
+    async def fail_round(
+        error: RoundError, *, booked: bool = False, ended_by: str | None = None
+    ) -> AsyncGenerator[str]:
         """這一輪失敗：通知、入帳（``booked`` 是已經記過）、收尾。
 
-        UI 由 producer 標失敗，其他路徑把訊息當回覆。
+        UI 由 producer 標失敗，其他路徑把訊息當回覆。``ended_by``＝改記成可以按「繼續」的停下；
+        hook 仍收到原本的錯誤名稱（ADR-0373）。
         """
+        error_type = ended_by or error.error_type
         notify_stop_failure(context, retry.stop_failure_type(error.error_type),
                             error.user_message)
         context["model_failed"] = True
-        context["model_error_type"] = error.error_type
+        context["model_error_type"] = error_type
         partial = None if booked else record_partial_usage()
         if (partial is not None or (booked and run_usage.totals)
                 ) and adapter.emits_usage_event(state):
@@ -879,7 +1137,7 @@ async def run_react_loop(  # noqa: PLR0915
             yield _line
         if context.get("ui_authorized") is True:
             yield sse_line(generation_failure_event(
-                error.error_type, _failure_detail_for_viewer(context, error)))
+                error_type, _failure_detail_for_viewer(context, error)))
             raise UiGenerationStopped("error")
         failure_text = SNS_FAILURE_NOTICE if context.get("sns_source") else error.user_message
         # 一律記下（舊串流存檔靠它把失敗句從存下的文字拿掉，ADR-0323）。子代理的失敗由派工端用
@@ -899,74 +1157,43 @@ async def run_react_loop(  # noqa: PLR0915
                 yield "data: [DONE]\n\n"
                 return
 
-            t_send = get_current_epoch()
-            # send_round＝async generator：str 項＝SSE 事件即時轉發（pump 注入的 keepalive
-            # 心跳）；最後的非 str 項＝本輪結果（raw 或 RoundError）。adapter 標成可重試的
-            # RoundError 在這裡退避重送（3b-U5a）：被放棄的那次照裁定 6 記帳，等待時被取消
-            # 照常往外傳（不再記一次）。
-            attempt, stopped = 1, False
-            interrupted: RoundInterrupted | None = None
-            urgent_items: list[Interjection] = []
-            while True:
-                raw = None
-                try:
-                    send = pump_send_round(space.send(), urgent)
-                    async with aclosing(send) as rounds:
-                        async for _item in rounds:
-                            if isinstance(_item, str):
-                                yield _item
-                            elif (isinstance(_item, RoundInterrupted)
-                                  and interjection_round is not None):
-                                # 同一步取出（中間沒有 await）：之後才到的收回一律 409
-                                interrupted = _item
-                                urgent_items = interjection_round.drain(
-                                    step=tool_step, urgent_first=True)
-                                break
-                            else:
-                                raw = _item
-                except (asyncio.CancelledError, GeneratorExit):
-                    record_partial_usage()
-                    raise
-                if interrupted is not None or not (
-                        isinstance(raw, RoundError) and raw.retry_note is not None
-                        and attempt < MAX_SEND_ATTEMPTS):
-                    break
-                record_partial_usage()
-                note = f"{raw.retry_note}, retrying... (attempt {attempt})"
-                logger.warning("Retrying %s round (%s)", usage_model, note)
-                yield sse_line({"type": "touka_status", "status": note})
-                wait = RETRY_BACKOFF_S * attempt if raw.retry_after is None else raw.retry_after
-                async with aclosing(pump_send_round(_backoff(wait))) as beats:
-                    async for _beat in beats:
-                        yield _beat
-                attempt += 1
-                # 等完先看使用者有沒有按停（R-3b ② L2）：按了就交給迴圈開頭的硬中斷處理
-                if request_stopped(context):
-                    stopped = True
-                    break
-            if stopped:
+            sent = _Sent()  # 送出這一步；忙線與暫時的失敗在裡面等完重送
+            async with aclosing(_send_step(space, sent, urgent, take_urgent=take_urgent,
+                                           record_partial=record_partial_usage)) as lines:
+                async for _line in lines:
+                    yield _line
+            if sent.stopped:
                 continue
+            raw, interrupted = sent.raw, sent.interrupted
             if interrupted is not None:
                 # 第 4b 段：不是錯誤也不是按停——不重試、不拋 UiGenerationStopped、不算一步；
                 # 半截內容（沒有解析）全部丟掉，取出的插話接上去馬上送下一輪
                 if interrupted.started:
                     record_partial_usage()
                     yield sse_line(round_interrupted_by_user_event(step=tool_step))
-                if not urgent_items:  # 訊號和佇列對不上：這一回合不再理會訊號（防空轉）
+                if not sent.urgent_items:  # 訊號和佇列對不上：這一回合不再理會訊號（防空轉）
                     urgent = None
-                deliver(urgent_items, interrupted=True)  # 打斷的範本（不是工具執行期間）
+                deliver(sent.urgent_items, interrupted=True)  # 打斷的範本（不是工具執行期間）
                 continue
             if isinstance(raw, RoundError):
+                pause = _pause_code(context, raw)
+                if cont.can_fall_back(raw, pause):
+                    # 接續那次失敗：前面寫好的照正常結束，不為了接續去清理或整理（ADR-0373）
+                    if raw is not STUCK_ROUND:
+                        record_partial_usage()
+                    turn, final_raw = cont.fall_back(raw, usage_model)
+                    break
                 outcome = _Recovery()  # 圖、較早的工具結果或內容換掉，再送一次
                 async for _line in _recover(space, raw, outcome,
                                             record_partial=record_partial_usage):
                     yield _line
                 if outcome.go_on:
                     continue
-                async for _line in fail_round(raw, booked=_never_sent(raw)):
+                async for _line in fail_round(raw, booked=_never_sent(raw),
+                                              ended_by=pause):
                     yield _line
                 return
-            upstream_gen_s += get_current_epoch() - t_send  # C4：本輪上游耗時入帳
+            upstream_gen_s += sent.upstream_s  # C4：本輪上游耗時入帳（不含等待）
 
             turn = adapter.parse_round(state, raw)
             # 每輪 parse 後就入帳（ADR-0244）：下方成本閘看得到本次 run 正在花的錢。
@@ -983,6 +1210,9 @@ async def run_react_loop(  # noqa: PLR0915
             # 沒有回覆、或讀到上限被切斷：用量照記，插話算沒送到，半截回覆不顯示也不執行
             failure = _failed_round(adapter, state, raw, turn, provider)
             if failure is not None:
+                if cont.last is not None:  # 用量上面已經記過
+                    turn, final_raw = cont.fall_back(failure, usage_model)
+                    break
                 outcome = _Recovery()
                 async for _line in _recover(space, failure, outcome, record_partial=None):
                     yield _line
@@ -991,6 +1221,7 @@ async def run_react_loop(  # noqa: PLR0915
                 async for _line in fail_round(failure, booked=True):
                     yield _line
                 return
+            cont.last = None
             room.reported(round_input, round_output)
             # 插話：下一輪送出成功才算送達；urgent 的 tool_choice=none 只維持這一輪
             if interjection_round is not None:
@@ -1020,18 +1251,27 @@ async def run_react_loop(  # noqa: PLR0915
                 break
 
             if not turn.tool_calls:
+                cont_lines, go_on = _continue_after_cut(
+                    space, cont, turn, raw, wrapping_up=wrapping_up, allow_react=allow_react)
+                for _line in cont_lines:
+                    yield _line
+                if go_on:
+                    continue
+                turn = cont.whole(turn)
                 # 方言介入點（gemini Honesty Guard，拍板 K2＝維持 gemini-only）：
                 # 回 MidLoopAction＝yield 警告後重入迴圈（注入矯正輪）。
                 hook = adapter.mid_loop_hook(state, turn, actually_used_tools, allow_react)
                 if hook is not None:
                     for _notice in hook.notices:
                         yield sse_line(_notice)
+                    cont.forget()
                     continue
                 # ADR-0146：純文字＝回合結束（nudge 自主續圈已移除——與主流
                 # harness 一致；心跳的多回合由 pulse_count 與模型自覺承擔）。
                 final_raw = raw
                 break
 
+            cont.forget()
             # ADR-0146：收尾輪（tool_choice=none）若模型仍吐出工具調用，
             # 一律忽略並以本輪文字作結（防禦性，杜絕收尾迴圈）。
             if wrapping_up:
@@ -1124,13 +1364,13 @@ async def run_react_loop(  # noqa: PLR0915
 
     # === [防幻覺打臉機制 (Guard Service)] ===
     for _line in await _guard_notice_lines(
-        allow_react, adapter, state, final_raw, actually_used_tools, tool_registry,
+        allow_react, _final_text(space, cont, final_raw), actually_used_tools, tool_registry,
         memory_tool_registry, protocol_manager, context,
     ):
         yield _line
 
     # ADR-0292：Stop hook 在背景執行，回覆不等它
-    schedule_stop_hooks(context, lambda: adapter.extract_final_text(state, final_raw))
+    schedule_stop_hooks(context, lambda: _final_text(space, cont, final_raw))
 
     t3 = get_current_epoch()
     gen_time = upstream_gen_s  # C4：Σ上游耗時

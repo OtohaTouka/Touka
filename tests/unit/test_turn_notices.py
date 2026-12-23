@@ -25,6 +25,7 @@ from src.utils.turn_notices import (
     MAX_NOTICE_CHARS,
     MAX_NOTICES_PER_NODE,
     NOTICE_APPROVAL_BLOCKED,
+    NOTICE_AUTO_CONTINUED,
     NOTICE_CONTEXT_TRIMMED,
     NOTICE_HOOK_DENIED,
     NOTICE_KINDS,
@@ -131,7 +132,7 @@ def test_a_later_trimmed_notice_replaces_the_earlier_one() -> None:
     full = [first] + [timing] * (MAX_NOTICES_PER_NODE - 1)
     add_notice(full, later)
     assert full[0] == later and len(full) == MAX_NOTICES_PER_NODE
-    assert REPLACED_NOTICE_KINDS == (NOTICE_CONTEXT_TRIMMED,)
+    assert REPLACED_NOTICE_KINDS == (NOTICE_CONTEXT_TRIMMED, NOTICE_AUTO_CONTINUED)
 
 
 def test_legacy_log_line_patterns_are_identical_to_the_frontend() -> None:

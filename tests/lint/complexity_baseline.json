@@ -2,7 +2,7 @@
   "ToukaMemory/src/memory_server/services/legacy_sync.py::LegacySyncService._extract_messages": 19,
   "ToukaProxy/src/adapters/openai_to_claude.py::convert_openai_to_anthropic": 24,
   "ToukaProxy/src/adapters/openai_to_gemini.py::convert_openai_to_gemini": 28,
-  "ToukaProxy/src/handlers/react_core.py::run_react_loop": 69,
+  "ToukaProxy/src/handlers/react_core.py::run_react_loop": 68,
   "ToukaProxy/src/main.py::_lifespan_runtime": 17,
   "ToukaProxy/src/middleware/layers/monitor.py::MonitorLayer.process": 17,
   "ToukaProxy/src/middleware/layers/tool.py::ToolLayer.process": 47,

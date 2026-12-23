@@ -6,6 +6,7 @@
 import { afterEach, describe, it, expect } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import i18n from '@/lib/i18n';
+import { addNotice } from '@/lib/chat/turnNotices';
 import { TurnNoticeList } from '../TurnNoticeList';
 
 describe('TurnNoticeList', () => {
@@ -95,6 +96,14 @@ describe('TurnNoticeList', () => {
     const divider = screen.getByTestId('turn-compaction-divider');
     expect(divider).toHaveAttribute('role', 'separator');
     expect(divider).toHaveTextContent('較早的內容已整理（約 180K→40K token）');
+    expect(screen.queryByTestId('turn-warning-list')).toBeNull();
+  });
+
+  it('draws a quiet divider for a reply that went on by itself, and keeps only the latest (ADR-0373)', () => {
+    const first = addNotice([], { kind: 'auto_continued', params: { n: 1, max: 3 } });
+    const both = addNotice(first, { kind: 'auto_continued', params: { n: 2, max: 3 } });
+    render(<TurnNoticeList notices={both} />);
+    expect(screen.getByRole('separator')).toHaveTextContent('寫到輸出上限，自動接著寫（2/3）');
     expect(screen.queryByTestId('turn-warning-list')).toBeNull();
   });
 
