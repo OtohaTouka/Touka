@@ -27,6 +27,7 @@ import { applyTaskListEvent } from "../chat/taskListStore";
 import { TASK_LIST_EVENT } from "../chat/taskListEvent";
 import { PRESENCE_TOUCHED_EVENT, parsePresenceTouched } from "../chat/presence";
 import { applyPresenceTouch, clearPresence } from "../chat/presenceStore";
+import { stampWaitDeadline } from "../chat/providerWait";
 import { INTERJECTION_EVENT_TYPES } from "../chat/interjections";
 import { getLinearMessages, migrateFlatToTree, MessageNode, TreeHistory } from "../tree_history";
 import { getSystemEpoch } from "../time_utils";
@@ -229,6 +230,7 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
     onSkillInstallRequest?: (req: SkillInstallRequest) => void,
     onAskUser?: (req: AskUserRequest) => void,
     onHookBlocked?: () => void,
+    clockOffset?: number, // 接回串流才有：伺服器時鐘減本機時鐘
   ) => {
     const ownsStream = () => streamsRef.current[sessionId]?.controller === controller &&
       isRequestScopeCurrent(streamsRef.current[sessionId]?.requestScope);
@@ -303,10 +305,11 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
         return;
       }
       rememberFailureDetail(streamsRef.current[sessionId].assistantMsgId, event);
+      const stamped = stampWaitDeadline(event, clockOffset);
       commit(prev => {
         const s = prev[sessionId];
         if (!s || s.controller !== controller) return prev;
-        return { ...prev, [sessionId]: { ...s, tree: applyEventToTree(s.tree, s.assistantMsgId, event) } };
+        return { ...prev, [sessionId]: { ...s, tree: applyEventToTree(s.tree, s.assistantMsgId, stamped) } };
       });
     };
 
@@ -480,6 +483,7 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
     if (atCapacity()) return;
     const state = parseBufferedStreamState(value, sessionId);
     if (!state?.started) return;
+    const clockOffset = typeof state.server_now_ms === 'number' ? state.server_now_ms - getSystemEpoch() : undefined;
     const requestScope = captureRequestScope();
     if (!isRequestScopeCurrent(requestScope)) return;
     const sess = await prepareResume(sessionId);
@@ -504,7 +508,7 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
         requestScope, producer, started: state.started ?? undefined, incognito: sess.incognito },
     }));
 
-    const { onChunk, onThinking, onEvent, onDone, onError } = createStreamCallbacks(sessionId, controller);
+    const { onChunk, onThinking, onEvent, onDone, onError } = createStreamCallbacks(sessionId, controller, undefined, undefined, undefined, clockOffset);
     // ADR-0366：先用狀態帶的倒數設起點，重播的舊事件（touch 較小）不會再把它設回去
     if (typeof state.lapse_in_seconds === 'number' && typeof state.presence_touch === 'number') {
       applyPresenceTouch(sessionId, state.stream_id, { lapseInSeconds: state.lapse_in_seconds, touch: state.presence_touch });

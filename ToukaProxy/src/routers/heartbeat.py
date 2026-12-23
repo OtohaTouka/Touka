@@ -94,7 +94,7 @@ from src.utils.interrupted_turn import (
     GENERATION_FAILED_FIELD,
     interrupted_node_fields,
 )
-from src.utils.progress_events import TURN_SPEND_CAP
+from src.utils.progress_events import TURN_LIMIT_ENDS, TURN_SPEND_CAP
 from src.utils.secret_text import sanitize_error_text
 from src.utils.session_scope import channel_session_id
 from src.utils.text_position import utf16_len
@@ -361,12 +361,14 @@ def _failed_pulse_fields(ctx: PipelineContext, fields: dict[str, Any]) -> dict[s
     """模型失敗的脈衝那則的欄位.
 
     已經寫出的文字照存，節點加旗標，記號由組歷史時加（ADR-0318）；一個字都沒寫也留一個節點
-    （ADR-0322 PR 2）。花費上限停下的可以按「繼續」（ADR-0372）；原因事件只送網頁，這裡看 ctx。
+    （ADR-0322 PR 2）。花費上限、廠商忙線或額度用完停下的可以按「繼續」（ADR-0372、ADR-0373）；
+    原因事件只送網頁，這裡看 ctx。
     """
     if not ctx.get("model_failed"):
         return fields
-    if ctx.get("model_error_type") == TURN_SPEND_CAP:
-        return {**interrupted_node_fields(fields), ENDED_BY_FIELD: TURN_SPEND_CAP}
+    reason = ctx.get("model_error_type")
+    if reason in TURN_LIMIT_ENDS:
+        return {**interrupted_node_fields(fields), ENDED_BY_FIELD: reason}
     return {**fields, GENERATION_FAILED_FIELD: True}
 
 

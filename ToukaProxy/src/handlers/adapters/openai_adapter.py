@@ -27,6 +27,7 @@ from src.utils.turn_notices import NOTICE_HONESTY, turn_notice_event
 
 from . import retry
 from .base import (
+    CONTINUE_WRITING_NOTE,
     MidLoopAction,
     ResultSlots,
     RoundError,
@@ -114,6 +115,7 @@ class OpenAIAdapter:
 
     provider_fallback = "OpenAI"
     emits_context_breakdown = False  # 分解 v1 僅 Claude（事件形狀凍結）
+    cumulative_final_text = False
 
     def __init__(self, *, stream: bool = False) -> None:
         self._stream = stream  # ADR-0248 D1：預設非串流、只送 1 次；主迴圈明確打開
@@ -265,7 +267,7 @@ class OpenAIAdapter:
         # 只有可重試的才讀 retry-after 標頭
         headers = response.headers if retry.retryable_status(status) else None
         return retry.on_status(error, status, headers, f"{state.provider} busy ({status})",
-                               code=retry.error_code(error_msg))
+                               streaming=state.stream, code=retry.error_code(error_msg))
 
     def parse_round(self, _state: _State, raw: Any) -> Turn:
         """解析 choices → Turn（含 ADR-0152 reasoning 分頻的 OpenAI 方言）。"""
@@ -362,6 +364,11 @@ class OpenAIAdapter:
                 }
             )
         state.payload["messages"].append({"role": "user", "content": WRAP_UP_NOTE})
+
+    def append_continuation(self, state: _State, turn: Turn) -> None:
+        """接續寫到上限的回覆（ADR-0373）。"""
+        self.append_assistant_turn(state, turn)
+        state.payload["messages"].append({"role": "user", "content": CONTINUE_WRITING_NOTE})
 
     def set_tool_choice(self, state: _State, mode: str) -> None:
         """設定 tool_choice（openai 方言＝字串 "none"/"auto"）。"""

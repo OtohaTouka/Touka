@@ -24818,6 +24818,17 @@
               }
             ],
             "title": "Presence Touch"
+          },
+          "server_now_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Server Now Ms"
           }
         },
         "required": [

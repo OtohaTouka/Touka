@@ -94,7 +94,7 @@ class ContextRoom:
 
     def needs_compaction(self) -> bool:
         """清完還超過門檻、而且還可以整理."""
-        return self.may_compact() and self._over()
+        return self.may_compact() and self.over()
 
     def may_compact(self) -> bool:
         """這一輪還沒連續沒效到上限."""
@@ -102,9 +102,10 @@ class ContextRoom:
 
     def stuck(self) -> bool:
         """整理過、連續沒效到上限，而且還超過門檻：這一輪不再送（ADR-0369）."""
-        return self.compactions > 0 and not self.may_compact() and self._over()
+        return self.compactions > 0 and not self.may_compact() and self.over()
 
-    def _over(self) -> bool:
+    def over(self) -> bool:
+        """下一次送出估計超過門檻."""
         return self.guess > self.window * COMPACT_AT_SHARE
 
     def compacted(self, *, dropped_results: int, freed: int) -> None:
@@ -114,7 +115,7 @@ class ContextRoom:
         self.compactions += 1
         self._before = self.ineffective
         if not self._reported:  # 不回報用量的廠商：估計仍超過門檻就算沒效
-            self.ineffective += self._over()
+            self.ineffective += self.over()
 
     def too_long_after_compaction(self) -> None:
         """剛整理過、廠商仍說太長."""

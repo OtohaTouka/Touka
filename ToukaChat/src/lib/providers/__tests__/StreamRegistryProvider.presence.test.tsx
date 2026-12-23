@@ -124,4 +124,33 @@ describe('presence_touched 事件', () => {
     expect(usePresenceTurns.getState().turns.s1.touch).toBe(3);
     expect(usePresenceTurns.getState().turns.s1.deadline - now).toBeLessThan(121_000);
   });
+
+  it('接回串流：等廠商的倒數扣掉伺服器與本機時鐘的差，不從頭數（ADR-0373）', async () => {
+    const start = { type: 'touka_stream_started', session_id: 's1', stream_id: 'st-3', user_parent_id: 'user', assistant_node_id: 'reply' };
+    const serverNow = getSystemEpoch() + 3_600_000; // 伺服器快一小時
+    h.fetch.mockImplementation(async (_origin: string, path: string) => ({ ok: true, status: 200, json: async () =>
+      path.endsWith('/stream/state')
+        ? { state: { session_id: 's1', stream_id: 'st-3', status: 'active', last_seq: 3, started_at: 1, started: start, terminal: null,
+          server_now_ms: serverNow } }
+        : { streams: [] } }));
+    h.prepare.mockResolvedValue({ id: 's1', title: 't', updatedAt: 1, revision: 'r', messages: { currentId: 'user', messages: {
+      user: { id: 'user', role: 'user', content: 'hi', parentId: null, childrenIds: [] } } } });
+    const { result } = renderHook(() => useStreamRegistry(), { wrapper });
+    await act(async () => { await result.current.checkSessionStream('s1'); });
+    const onEvent = h.resume.mock.calls[0][6] as (event: Record<string, unknown>) => void;
+    act(() => onEvent({ type: 'touka_progress', kind: 'provider_wait', state: 'waiting', seconds: 120,
+      until_ms: serverNow + 30_000, attempt: 1, max: 8 }));
+    const left = result.current.getStream('s1')!.tree.messages.reply.progress!.provider_wait.deadline! - getSystemEpoch();
+    expect(left).toBeGreaterThan(20_000);
+    expect(left).toBeLessThanOrEqual(30_000);
+  });
+
+  it('正在收的串流：倒數用本機時鐘加剩下的秒數', async () => {
+    const { result, onEvent, start } = await started();
+    act(() => onEvent(start));
+    const now = getSystemEpoch();
+    act(() => onEvent({ type: 'touka_progress', kind: 'provider_wait', state: 'waiting', seconds: 80, until_ms: 5, attempt: 1, max: 8 }));
+    const stream = result.current.getStream('s1')!;
+    expect(stream.tree.messages[stream.assistantMsgId].progress!.provider_wait.deadline).toBeGreaterThanOrEqual(now + 80_000);
+  });
 });

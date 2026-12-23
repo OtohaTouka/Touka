@@ -4,6 +4,7 @@
 import { useTranslation } from 'react-i18next';
 import { AgentProgress, ProgressMap } from '@/lib/tree_history';
 import { describeProgress, GENERATION_FAILURE_KIND, TURN_SPEND_KIND } from '@/hooks/useProgress';
+import { PROVIDER_WAIT_KIND } from '@/lib/chat/providerWait';
 import {
   Activity,
   RefreshCw,
@@ -59,7 +60,7 @@ export function AgentActivityStrip({ progress }: AgentActivityStripProps) {
   const { t } = useTranslation();
   const items: AgentProgress[] = progress
     ? Object.values(progress)
-        .filter((p) => p.kind !== GENERATION_FAILURE_KIND)
+        .filter((p) => p.kind !== GENERATION_FAILURE_KIND && p.kind !== PROVIDER_WAIT_KIND)
         .sort((a, b) => kindOrder(a.kind) - kindOrder(b.kind))
     : [];
   if (items.length === 0) return null;
