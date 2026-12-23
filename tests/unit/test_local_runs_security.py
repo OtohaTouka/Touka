@@ -1432,6 +1432,8 @@ async def test_a_stop_before_the_helper_is_back_is_still_sent(rig: LocalRig) -> 
     rig.bridge._last_poll = None
     rig.helper.program = Program(running=True)
     assert await _press("run-7", PERSON) == "asked"
+    rig.bridge._generation = None
+    assert _runs()._over(_record()) is False, "還沒來過的不算換了配對，等多久都一樣"
     await _until(lambda: _record().stopped)
     assert rig.helper.named("run_stop")[0].args["run"] == "run-7"
     assert await _press("run-7", PERSON) == "stopped"
