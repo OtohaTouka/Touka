@@ -91,7 +91,7 @@ _F6_TOOLS: Final = frozenset({"send_message", "sns_control"})
 _SEGMENT_RE: Final = re.compile(r"[;&|\n\r`(){}]|\$\(")
 _STAGE_RE: Final = re.compile(r"\||`|\$\(")  # 一句裡另一個指令的開頭（管線、子指令）
 _OCTAL_RE: Final = re.compile(r"\\([0-7]{3})")  # mountinfo 的 \040 這類跳脫
-_REMOVE_CALL_RE: Final = re.compile(  # 直譯器裡的刪除、搬移呼叫
+REMOVE_CALL_RE: Final = re.compile(  # 直譯器裡的刪除、搬移呼叫
     r"\b(?:shutil\.)?rmtree\s*\(|\bos\.(?:remove|unlink|rmdir|removedirs|rename|replace)\s*\("
     r"|\bshutil\.move\s*\(|\bfs\.(?:rm|rmdir|unlink)\s*\(|\b(?:rm|rmdir|unlink)sync\s*\("
     r"|\bremove_tree\b|\brimraf\b",
@@ -302,7 +302,7 @@ def classify_shell_paths(command: str) -> FloorCategory | None:
     reads = any(_reads_secret_dir(w, secret, aliases) for w in words)
     if any(_is_secret(p) for p in paths) or reads:
         return "F2"
-    writes = bool(_REDIRECT_RE.search(command) or _REMOVE_CALL_RE.search(command)) or any(
+    writes = bool(_REDIRECT_RE.search(command) or REMOVE_CALL_RE.search(command)) or any(
         _is_write(w[0], w[1:]) for w in words
     )
     if not writes:
@@ -704,7 +704,7 @@ def _root_targets(command: str) -> list[tuple[_AbsPath, bool]]:
     """
     targets: list[tuple[_AbsPath, bool]] = []
     for statement in _STATEMENT_RE.split(command):
-        removes = bool(_REMOVE_CALL_RE.search(statement)) or any(
+        removes = bool(REMOVE_CALL_RE.search(statement)) or any(
             _removes(w) for part in _SEGMENT_RE.split(statement) for w in _command_candidates(part)
         )
         for stage in _STAGE_RE.split(statement):

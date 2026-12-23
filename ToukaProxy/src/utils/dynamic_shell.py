@@ -21,7 +21,7 @@ from typing import Final, NamedTuple
 from src.utils.card_text import problems
 from src.utils.command_safety import dynamic_shell_kind
 from src.utils.git_command import GIT_COMMAND_WORDS
-from src.utils.hard_floor import DELETE_WORDS, PROGRAM_STARTERS
+from src.utils.hard_floor import DELETE_WORDS, PROGRAM_STARTERS, REMOVE_CALL_RE
 
 DYNAMIC_SHELL_REVIEW: Final = "dynamic_shell_review"  # 政策 environment 與設定檔的開關鍵
 MAX_DYNAMIC_COMMAND_CHARS: Final = 8_000  # 含 heredoc 內文
@@ -311,8 +311,7 @@ def _need_apart(word: _Word, values: dict[str, str]) -> None:
 def _write(
     statements: list[_Statement], pick: dict[str, str], numbers: set[str], limit: int
 ) -> tuple[str, str]:
-    text: list[str] = []
-    words: list[str] = []
+    text, words, fed = list[str](), list[str](), list[str]()
     marked = {**pick, **dict.fromkeys(numbers, "\0")}
     size, piped = 0, list[str]()  # 經管線傳過來的 heredoc 內文
     for now in statements:
@@ -332,12 +331,17 @@ def _write(
         dollars = now.signs - {"write_redirect"}  # 引號裡的也算：``PAGER='…$D…' git log``
         _need(not ((dollars or now.writes) and programs & GIT_COMMAND_WORDS))
         text += [now.joiner, *now.before, *map(_quote, argv), *now.after]
-        piped = now.body.split() or (piped if now.joiner == "|" else [])
+        if now.joiner != "|":  # 多寫的句子放在整條管線後面：插在中間會把管線切斷，底線就看不到全部
+            words += fed
+            fed, piped = [], []
+        piped = now.body.split() or piped
         words += [now.joiner, *argv] if argv else []
-        if piped and programs & _FED:  # 內文變成參數：再寫一句 ``echo 內文 | xargs rm``
-            size += sum(map(len, piped))
-            words += [";", "echo", *piped, "|", *argv]
-    plain = " ".join(words).lstrip(";&|\n ")
+        if piped and (programs & _FED or REMOVE_CALL_RE.search(now.body)):
+            size += sum(map(len, piped))  # 內文變成參數：再寫一句 ``echo 內文 | xargs rm``
+            fed += [";", "echo", *piped, "|", *argv]
+        elif fed:
+            fed += ["|", *argv]
+    plain = " ".join(words + fed).lstrip(";&|\n ")
     _need(_nothing_runs_inside(plain))
     return " ".join(filter(None, text)), plain
 

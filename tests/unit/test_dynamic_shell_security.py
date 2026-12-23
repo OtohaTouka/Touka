@@ -29,7 +29,7 @@ from src.models.policy import PolicyContext
 from src.models.safety import AuthPoliciesConfig
 from src.sandbox_kernel.spec import EXECUTOR_ENV_ALLOWED, EXECUTOR_GIT_CONFIG
 from src.services.isolation.executor_session import EXEC_ID_ENV
-from src.utils import dynamic_shell
+from src.utils import dynamic_shell, hard_floor
 from src.utils.command_safety import dynamic_shell_kind
 from src.utils.dynamic_shell import (
     DYNAMIC_SHELL_REVIEW,
@@ -292,6 +292,81 @@ def test_every_accepted_command_goes_to_the_reviewer_in_its_plain_form_today():
         broken += [(command, form) for form in plain if _effect(form) in _PERSON][:1]
     assert broken == []
     assert all(shapes[name] >= 40 for name in _SHAPES), shapes
+
+
+# 工作區和 Touka 分開掛載：刪除、搬走工作區本身是 F4，而且只看路徑和刪除在不在同一條管線裡
+_ROOT = "/ctr/touka"  # 中性前綴，不是真的部署路徑
+_SPACE = f"{_ROOT}/workspace"
+_STAGES = _split(
+    """\
+cat|sort|echo @S|echo -r @S|grep -rl -f - @S|xargs ls -d|xargs ls -d @S|env LC_ALL=C sort
+nice xargs ls -t|xargs rm -rf|xargs rm|xargs mv -t b|xargs -I% sh -c 'rm -rf %'|python3 -
+python3 - @S|node - @S|head -c 9|sudo xargs rmdir""",
+    "|",
+)
+_FED_BODIES = (
+    "foo\nbar", "foo", f"{_SPACE}\nfoo", "-r\nfoo",
+    "import shutil, sys\nshutil.rmtree(sys.argv[1])\nprint(1)", "import os\nprint(os.name)",
+)  # fmt: skip
+
+
+def _roots_apart(monkeypatch: pytest.MonkeyPatch) -> None:
+    groups = ([f"{_ROOT}/data"], [_ROOT], [_SPACE], [f"{_ROOT}/config"])
+    roots = (*map(hard_floor._as_roots, groups), ())
+    monkeypatch.setattr(hard_floor, "_protected_roots", lambda: roots)
+
+
+def test_a_pipeline_fed_by_a_heredoc_is_judged_whole(monkeypatch):
+    """規則 P，多段管線：路徑、內文與刪除不管各在哪一段，平常寫法看得到的這裡也要看得到."""
+    _roots_apart(monkeypatch)
+    rng, broken, accepted = random.Random(20261224), [], 0  # noqa: S311
+    for _ in range(1_500):
+        stages, body = rng.choices(_STAGES, k=rng.randint(1, 4)), rng.choice(_FED_BODIES)
+        fed = rng.randrange(len(stages))
+        lines = [f"{stage} <<'E'" if at == fed else stage for at, stage in enumerate(stages)]
+        path = rng.choice(("$X", _SPACE))  # 啟動器那一段有變數的，本來就只有人能核准
+        text = f"X={_SPACE}; {' | '.join(lines)} > o\n{body}\nE".replace("@S", path)
+        if _now(text) in _PERSON:
+            continue
+        accepted += 1
+        whole, rest = (" | ".join(part).replace("@S", _SPACE) for part in (stages, stages[fed:]))
+        plain = [whole, f"printf {shlex.quote(body.replace('\n', '\\n'))} | {rest}"]
+        broken += [(text, form) for form in plain if _effect(form) in _PERSON][:1]
+    assert broken == []
+    assert accepted >= 100
+
+
+@pytest.mark.parametrize(
+    "stages",
+    [
+        "echo $X <<'E' | xargs ls -d | xargs rm -rf",
+        "grep -rl -f - $X <<'E' | xargs ls -t | xargs rm -f",
+        "echo $X <<'E' | env LC_ALL=C sort | xargs rm -f",
+        "echo $X <<'E' | xargs ls -d | xargs mv -t b",
+        "cat $X - <<'E' | xargs ls -d | nice sort | xargs rm",
+    ],
+)
+def test_the_added_sentence_never_cuts_the_pipeline(monkeypatch, stages):
+    """多寫的 ``echo 內文`` 不能插在管線中間：前段的路徑和後段的刪除要在同一句."""
+    _roots_apart(monkeypatch)
+    assert _now(f"X={_SPACE}; {stages}\nfoo\nbar\nE") == "HUMAN_ONLY"
+    assert _now(f"X=sub/a; {stages}\nfoo\nbar\nE") == "REVIEW"
+
+
+def test_what_follows_a_fed_program_belongs_to_the_same_sentence(monkeypatch):
+    """內文給了啟動器之後，後面幾段（這裡是 ``rsync --delete``）也接著寫."""
+    _roots_apart(monkeypatch)
+    text = "cat <<'E' | xargs ls -d | rsync -a --delete e/ - > o\n{}\nfoo\nE"
+    assert _now(text.format(_SPACE)) == "HUMAN_ONLY"
+    assert _now(text.format("sub/a")) == "REVIEW"
+
+
+def test_a_script_that_deletes_is_judged_with_its_arguments(monkeypatch):
+    """``python3 - 路徑``：刪除在內文、路徑在參數，平常寫法 ``python3 -c 內文 路徑`` 看得到."""
+    _roots_apart(monkeypatch)
+    text = "python3 - {} > o <<'E'\nimport shutil, sys\nshutil.rmtree(sys.argv[1])\nprint(1)\nE"
+    assert _now(text.format(_SPACE)) == "HUMAN_ONLY"
+    assert _now(text.format("sub/a")) == "REVIEW"
 
 
 # --- 一條一條的表 --------------------------------------------------------------------------------
