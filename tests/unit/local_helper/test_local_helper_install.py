@@ -303,6 +303,69 @@ def test_update_settings_keeps_pairing_left_in_a_temporary_file(tmp_path: Path) 
     assert load_settings(file) == Settings(port=8123, token="t" * 43, touka_folder="D:\\Touka")
 
 
+def _held(monkeypatch: pytest.MonkeyPatch, times: int, error: Exception) -> list[float]:
+    """設定檔前 ``times`` 次讀不到；回等了幾次。"""
+    waits: list[float] = []
+    real = Path.read_text
+
+    def read(self: Path, *args: str, **kwargs: str) -> str:
+        if self.name.startswith("settings.json") and len(waits) < times:
+            raise error
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read)
+    monkeypatch.setattr(installer.time, "sleep", waits.append)
+    return waits
+
+
+@pytest.mark.parametrize(
+    ("times", "error"),
+    [
+        (3, PermissionError(13, "in use")),
+        (3, ValueError("half written")),
+        (1, FileNotFoundError(2, "between the two names")),
+    ],
+)
+def test_a_settings_file_that_is_busy_for_a_moment_keeps_the_pairing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, times: int, error: Exception
+) -> None:
+    """防毒掃一下，或小幫手正好在換檔：等一下再讀，不拿空的去蓋。"""
+    file = tmp_path / "settings.json"
+    save_settings(file, Settings(port=8123, token="t" * 43, touka_folder="D:\\Old"))
+    with monkeypatch.context() as patch:
+        waits = _held(patch, times, error)
+        installer.update_settings(file, "D:\\Touka")
+    assert len(waits) == times
+    assert load_settings(file) == Settings(port=8123, token="t" * 43, touka_folder="D:\\Touka")
+
+
+def test_a_settings_file_that_stays_busy_is_not_overwritten(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    file = tmp_path / "settings.json"
+    kept = Settings(port=8123, token="t" * 43, touka_folder="D:\\Old")
+    save_settings(file, kept)
+    with monkeypatch.context() as patch:
+        _held(patch, 10_000, PermissionError(13, "in use"))
+        with pytest.raises(installer.InstallRefused, match="配對沒有動"):
+            installer.update_settings(file, "D:\\Touka")
+        # 還沒開始裝就讀不到：先停下來，不叫人重打一次資料夾
+        with pytest.raises(installer.InstallRefused):
+            installer.current_touka_folder(file)
+    assert load_settings(file) == kept
+
+
+def test_a_broken_settings_file_is_replaced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """一直讀不懂的，小幫手自己也讀不懂：照舊換成新的。"""
+    monkeypatch.setattr(installer.time, "sleep", lambda _seconds: None)
+    file = tmp_path / "settings.json"
+    file.write_text("{", encoding="utf-8")
+    installer.update_settings(file, "D:\\Touka")
+    assert load_settings(file) == Settings(port=8000, token=None, touka_folder="D:\\Touka")
+
+
 def test_environment_knows_where_python_is(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings_module.sys, "executable", "E:\\Py\\pythonw.exe")
     environ = {

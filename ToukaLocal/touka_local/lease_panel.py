@@ -80,8 +80,8 @@ class LeasePanel:
     def tick(self) -> None:
         """主視窗每一輪呼叫：更新顯示。"""
         status = self._lease.status()
-        text = lease_status_text(status)
         problem = self._lease.write_problem()
+        text = lease_status_text(status, broken=problem is not None)
         if problem is not None:
             note = _LEASE_UNREADABLE if self._lease.unreadable() else _LEASE_NOT_WRITTEN
             text = f"{text}\n{note.format(path=problem)}"

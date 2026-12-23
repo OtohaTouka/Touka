@@ -38,6 +38,7 @@ from src.utils.local_bridge_gate import (
     AVAILABILITY_HIDDEN,
     AVAILABILITY_NO_LEASE,
     AVAILABILITY_OFFERED,
+    AVAILABILITY_OLD_HELPER,
     LOCAL_TURN_KEY,
     LocalTurn,
     local_run_availability,
@@ -228,7 +229,13 @@ NOT_CHECKED: Final = refused(
 NO_LEASE: Final = refused(
     "The user has not opened running programs in the local helper (it lasts 7 days at a time).",
     "no_lease",
-    "Ask the user to open it in the local helper. Do not try another way.",
+    "Ask the user to right-click the local helper icon in the taskbar corner and choose 開始租約. "
+    "Do not try another way.",
+)
+OLD_HELPER: Final = refused(
+    "The user's local helper is too old to run programs.",
+    "old_helper",
+    "Ask the user to update the local helper. Do not try another way.",
 )
 NO_FOLDER: Final = refused(
     "No folder on the user's computer is open for running programs.",
@@ -265,6 +272,8 @@ async def prepare_local_call(
     turn, identity = ctx.get(LOCAL_TURN_KEY), ctx.get("identity")
     if state == AVAILABILITY_HIDDEN or session_id is None:
         return NOT_OFFERED
+    if state == AVAILABILITY_OLD_HELPER:  # 看輸出、停止它也看不懂
+        return OLD_HELPER
     # 在等任何東西之前數：準備的期間人說了話，開始前才比得出來
     heard = stream_buffer_service.human_inputs(session_id, ctx.get(TURN_STREAM_ID))
     owner = _owner(ctx, identity, turn, session_id)

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { useLocalFolderRevoke, type RevokeOutcome } from "@/hooks/settings/useLocalFolderRevoke";
-import { useLocalHelperFolders, type LocalHelperFolders as Folders } from "@/hooks/settings/useLocalHelperFolders";
+import type { LocalHelperFolders as Folders } from "@/hooks/settings/useLocalHelperFolders";
 import type { ErrorCode } from "@/lib/error_codes";
 import type { LocalFolderEntry, LocalFolderList, LocalHelperStatus, LocalRevokeRequest } from "@/lib/types";
 import { LocalHelperFolderRow } from "./LocalHelperFolderRow";
@@ -43,7 +43,7 @@ interface Message {
 function notice(folders: Folders): string | null {
     if (folders.kind === "denied") return "folders_denied";
     if (folders.kind === "failed") return "folders_failed";
-    if (folders.kind === "loaded" && folders.list.state !== "ok") return LIST_STATE_MESSAGES[folders.list.state];
+    if (folders.kind === "loaded" && folders.data.state !== "ok") return LIST_STATE_MESSAGES[folders.data.state];
     return null;
 }
 
@@ -64,6 +64,9 @@ interface Asking {
 
 interface LocalHelperFoldersProps {
     status: LocalHelperStatus;
+    folders: Folders;
+    /** 改好了，要重讀名單。 */
+    onChanged: () => void;
 }
 
 /**
@@ -71,26 +74,29 @@ interface LocalHelperFoldersProps {
  * 這裡只能縮小（拿掉、改成只能讀，2b），按了先確認；加回或改回可以改要到主視窗。
  * 配對了、小幫手開著時才顯示；送出中或已有結果時，小幫手斷線也繼續顯示結果。
  */
-export function LocalHelperFolders({ status }: LocalHelperFoldersProps) {
+export function LocalHelperFolders({ status, folders, onChanged }: LocalHelperFoldersProps) {
     const { t } = useTranslation();
     const visible = status.paired && status.online;
-    const [refresh, setRefresh] = useState(0);
     const [asking, setAsking] = useState<Asking | null>(null);
-    const folders = useLocalHelperFolders(visible, refresh);
     const { pending, outcome, revoke } = useLocalFolderRevoke();
 
     // 送出中或已有結果時，小幫手斷線也繼續顯示，結果才看得到；清單與確認只在連線時顯示
     if (!visible && !pending && outcome === null) return null;
 
     const message = visible ? notice(folders) : null;
-    const list = visible && folders.kind === "loaded" && folders.list.state === "ok" ? folders.list : null;
+    const list = visible && folders.kind === "loaded" && folders.data.state === "ok" ? folders.data : null;
     const shown = list?.folders ?? [];
     const result = outcome ? revokeMessage(outcome) : null;
+
+    const question = ({ folder, change }: Asking) => {
+        if (change === "read_only") return "folders_confirm_read_only";
+        return folder.executable ? "folders_confirm_remove_program" : "folders_confirm_remove";
+    };
 
     const confirm = async (ask: Asking) => {
         setAsking(null);
         const next = await revoke({ name: ask.folder.name, path: ask.folder.path }, ask.change);
-        if (next.kind === "result" && next.result.status === "done") setRefresh((value) => value + 1);
+        if (next.kind === "result" && next.result.status === "done") onChanged();
     };
 
     return (
@@ -113,16 +119,16 @@ export function LocalHelperFolders({ status }: LocalHelperFoldersProps) {
                     ))}
                 </ul>
             )}
+            {shown.some((folder) => folder.executable) && (
+                <p className="text-xs text-muted-foreground whitespace-pre-line">{t(`${PREFIX}program_folder_rules`)}</p>
+            )}
             {list && list.omitted > 0 && (
                 <p className="text-xs text-muted-foreground">{t(`${PREFIX}folders_omitted`, { count: list.omitted })}</p>
             )}
             {visible && asking && (
                 <div className="space-y-2">
                     <p className="text-sm text-foreground">
-                        {t(
-                            `${PREFIX}${asking.change === "remove" ? "folders_confirm_remove" : "folders_confirm_read_only"}`,
-                            { name: asking.folder.name },
-                        )}
+                        {t(`${PREFIX}${question(asking)}`, { name: asking.folder.name })}
                     </p>
                     <div className="flex gap-2">
                         <Button size="sm" disabled={pending} onClick={() => void confirm(asking)}>

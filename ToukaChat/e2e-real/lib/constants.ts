@@ -124,6 +124,11 @@ const TOOL_REQUESTS: Record<string, { tool: string; args: (fileName: string) => 
     tool: "write",
     args: (path) => ({ scope: "project", path, content: PROJECT_WRITE_CONTENT }),
   },
+  // 在使用者的電腦上跑（ADR-0353）：`:` 後面是開放的資料夾（不能有空白）
+  E2E_CALL_LOCAL_RUN: {
+    tool: "local_terminal",
+    args: (folder) => ({ action: "run", folder, command: "python -", input: "print('e2e')" }),
+  },
   E2E_CALL_PADDED_WRITE: {
     tool: "write",
     args: (path) => ({ ...CARD_PADDING, scope: "personal", path, content: "x" }),
@@ -282,6 +287,11 @@ export function writeRequest(fileName: string): string {
 /** 假模型看到就叫 write 工具，寫進對話綁的專案。 */
 export function projectWriteRequest(fileName: string): string {
   return `E2E_CALL_PROJECTWRITE:${fileName} 請改專案裡的檔`;
+}
+
+/** 假模型看到就叫 local_terminal，在使用者電腦上這個開放的資料夾裡跑程式。 */
+export function localRunRequest(folder: string): string {
+  return `E2E_CALL_LOCAL_RUN:${folder} 請在我的電腦上跑一個程式`;
 }
 
 /** 和 writeRequest 一樣叫 write，但參數多塞數字鍵與 _ctx（審批卡要收成最後一列）。 */

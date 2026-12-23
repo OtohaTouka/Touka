@@ -33,6 +33,8 @@ TOOL_ERROR = "error"
 # hitl-unification H2：統一審批 broker 的請求／解算事件（審批卡走聊天 SSE 本身）
 TOOL_APPROVAL_REQUEST = "tool_approval_request"
 TOOL_APPROVAL_RESOLVED = "tool_approval_resolved"
+# 這個工具正在使用者電腦上的小幫手視窗等人按（ADR-0353 PR 7a）；步驟照舊是執行中
+TOOL_WAITING = "tool_waiting"
 MCP_INTERACTION_REQUEST = "mcp_interaction_request"
 MCP_INTERACTION_RESOLVED = "mcp_interaction_resolved"
 
@@ -52,6 +54,11 @@ def tool_start_event(*, call_id: str, tool: str, args: Any) -> dict[str, Any]:
 def tool_stream_event(*, call_id: str, chunk: str) -> dict[str, Any]:
     """人面投影：工具串流片段（wire 凍結：type/id/chunk）。"""
     return {"type": TOOL_STREAM, "id": call_id, "chunk": chunk}
+
+
+def tool_waiting_event(*, call_id: str, waiting: bool) -> dict[str, Any]:
+    """人面投影：開始等、或不用等人在小幫手視窗按了。只給畫面看，不存檔."""
+    return {"type": TOOL_WAITING, "id": call_id, "waiting": waiting}
 
 
 def tool_error_event(*, call_id: str, message: str) -> dict[str, Any]:

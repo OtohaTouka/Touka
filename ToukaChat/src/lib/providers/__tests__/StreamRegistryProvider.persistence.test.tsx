@@ -34,9 +34,11 @@ vi.mock('../../connections', () => ({
   captureRequestScope: () => h.scope, isRequestScopeCurrent: (scope: unknown) => scope === h.scope,
 }));
 vi.mock('@/hooks/useArtifacts', () => ({ useArtifacts: { getState: () => ({}) } }));
-vi.mock('@/lib/error_handler', () => ({ logSSOTError: vi.fn(), errorMsg: (code: string) => code, getErrorCode: () => undefined }));
-vi.mock('sonner', () => ({ toast: { error: vi.fn() } }));
+vi.mock('@/lib/error_handler', () => ({ logSSOTError: vi.fn(), errorMsg: (code: string) => code, getErrorCode: () => undefined,
+  getResponseErrorCode: async (res: { errorCode?: string }) => res.errorCode }));
+vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 
+import { toast } from 'sonner';
 import { StreamRegistryProvider, useStreamRegistry } from '../StreamRegistryProvider';
 
 const params = (): StartStreamParams => ({
@@ -359,6 +361,187 @@ describe('actual registry user-turn persistence barrier', () => {
     expect(stops.map(([, path]) => path)).toEqual(matching
       ? ['/v1/ui/sessions/s1/stop', '/v1/ui/sessions/s1/stop?stream_id=stream']
       : ['/v1/ui/sessions/s1/stop']);
+  });
+  describe('whether the stop arrived', () => {
+    const NOT_SENT = /^停止沒有送到/;
+    const ok = { ok: true, status: 200, json: async () => ({ status: 'success' }) };
+    const failed = { ok: false, status: 500, json: async () => ({}) };
+    const notFound = { ...failed, status: 404 };
+    type Turn = { user: string; assistant: string };
+    const other: Turn = { user: 'x', assistant: 'y' };
+    /** 依序讀到的登記；函式收到這一輪的座標。 */
+    const reads = (...states: unknown[]) => {
+      let next = 0;
+      return (turn: Turn) => {
+        const state = states[Math.min(next++, states.length - 1)];
+        return { ok: true, status: 200, json: async () => ({ state: typeof state === 'function' ? state(turn) : state }) };
+      };
+    };
+    const stream = (status: string, { user, assistant }: Turn) => ({ session_id: 's1', stream_id: 'found', status, last_seq: 0,
+      started_at: 1, terminal: null, started: { type: 'touka_stream_started', session_id: 's1', stream_id: 'found',
+        user_parent_id: user, assistant_node_id: assistant } });
+    /** 送一則、按停止；`known` 是這一頁已經收到開始座標。回停止之後說了什麼。 */
+    let registry: () => ReturnType<typeof useStreamRegistry>;
+    type Answers = { state?: (turn: Turn) => unknown; stop: (path: string, signal: AbortSignal) => unknown };
+    async function stop(known: boolean, answers: Answers, incognito = false) {
+      if (incognito) h.complete.mockResolvedValue({ status: 'skipped', reason: 'incognito' });
+      const { result } = renderHook(() => useStreamRegistry(), { wrapper });
+      await act(async () => { await result.current.startStream({ ...params(), incognito }); });
+      const state = result.current.getStream('s1')!;
+      const turn = { user: state.tree.messages[state.assistantMsgId].parentId!, assistant: state.assistantMsgId };
+      if (known) act(() => { h.wire.mock.calls[0][5]({ type: 'touka_stream_started', session_id: 's1', stream_id: 'stream',
+        user_parent_id: turn.user, assistant_node_id: turn.assistant }); });
+      h.fetch.mockClear().mockImplementation(async (_origin: string, path: string, options: { signal: AbortSignal }) =>
+        path.endsWith('/stream/state') ? answers.state!(turn) : answers.stop(path, options.signal));
+      await act(async () => { result.current.stopStream('s1'); });
+      // 不管有沒有送到，畫面都先停下來
+      expect(result.current.activeCount).toBe(0);
+      registry = () => result.current;
+      return vi.mocked(toast.error).mock.calls;
+    }
+    const offline = () => { throw new TypeError('Failed to fetch'); };
+    const clickAgain = (times = 1) => act(async () => {
+      const { onClick } = vi.mocked(toast.error).mock.lastCall![1]!.action as unknown as { onClick: () => void };
+      for (let n = 0; n < times; n++) onClick();
+    });
+    it.each<[string, boolean, Answers]>([
+      ['the network is down', true, { stop: offline }],
+      ['the server answers with an error', true, { stop: () => failed }],
+      ['something that is not Touka answers 404', true, { stop: () => notFound }],
+      ['nothing had started and the network is down', false, { state: offline, stop: offline }],
+      ['nothing had started and the server answers with an error', false, { state: reads(null), stop: () => failed }],
+      ['the state cannot be understood', false, { state: reads({ odd: true }), stop: () => ok }],
+      ['the state cannot be understood after the server says something is running', false,
+        { state: reads(null, { odd: true }), stop: () => notFound }],
+      ['another turn is running, so nothing was sent', false, { state: reads(stream('active', other)), stop: () => ok }],
+      ['something that is not Touka answers 404 to everything', false, { state: () => notFound, stop: () => notFound }],
+      ['only the turn before this one is known to be over', false, { state: reads(stream('done', other)), stop: () => notFound }],
+    ])('says so when %s', async (_case, known, answers) => {
+      const said = await stop(known, answers);
+      expect(said).toHaveLength(1);
+      expect(said[0][0]).toMatch(NOT_SENT);
+      // 要人看到：不會自己消失
+      expect(said[0][1]).toMatchObject({ duration: Infinity, closeButton: true });
+    });
+    const active = (turn: Turn) => stream('active', turn);
+    it('says so when nothing answers at all', async () => {
+      const limit = new AbortController();
+      const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(limit.signal);
+      try {
+        // 連 signal 都不理的（例如卡在續登入）也一樣
+        const never = vi.fn<Answers['stop']>(() => new Promise(() => {}));
+        const said = await stop(true, { stop: never });
+        expect(said).toHaveLength(0);
+        await act(async () => { limit.abort(); });
+        expect(said).toHaveLength(1);
+        expect(timeout).toHaveBeenCalledWith(15_000);
+        expect(h.fetch.mock.calls.map(([, , options]) => options.signal)).toEqual([limit.signal]);
+      } finally { timeout.mockRestore(); }
+    });
+    it('every request of one stop shares its time limit', async () => {
+      const timeout = vi.spyOn(AbortSignal, 'timeout');
+      try {
+        await stop(false, { state: reads(null, active), stop: () => notFound });
+        expect(timeout).toHaveBeenCalledTimes(1);
+        const signals = h.fetch.mock.calls.map(([, , options]) => options.signal);
+        expect(signals).toEqual(Array(4).fill(timeout.mock.results[0].value));
+      } finally { timeout.mockRestore(); }
+    });
+    it.each([true, false])('the button sends the stop again until it arrives (incognito: %s)', async incognito => {
+      const answers = { state: reads(active), stop: vi.fn<Answers['stop']>(() => failed) };
+      const said = await stop(true, answers, incognito);
+      // 無痕那一輪這時已經從登錄表拿掉了
+      expect(!!registry().getStream('s1')).toBe(!incognito);
+      await clickAgain(2); // 連按只送一次
+      expect(said).toHaveLength(2);
+      expect(toast.success).not.toHaveBeenCalled();
+      answers.stop.mockReturnValue(ok);
+      await clickAgain();
+      expect(said).toHaveLength(2);
+      expect(toast.success).toHaveBeenCalledTimes(1);
+      expect(answers.stop.mock.calls.map(([path]) => path.split('=')[1])).toEqual(['stream', 'found', 'found']);
+    });
+    const denied = { ...failed, status: 403, errorCode: 'AUTH_PERMISSION_DENIED' };
+    it.each<[string, boolean, NonNullable<Answers['state']>]>([
+      ['this turn is over', false, reads((turn: Turn) => stream('done', turn))],
+      ['nothing is registered any more', false, reads(null)],
+      ['nothing is registered any more (incognito)', true, () => denied],
+      ['another turn is running', false, reads(stream('active', other))],
+    ])('a late press stops nothing else when %s', async (_case, incognito, state) => {
+      const answers = { state, stop: vi.fn<Answers['stop']>(() => failed) };
+      const said = await stop(true, answers, incognito);
+      await clickAgain();
+      expect(answers.stop).toHaveBeenCalledTimes(1);
+      expect(said).toHaveLength(1);
+      expect(toast.success).toHaveBeenCalledTimes(1);
+    });
+    it.each<[string, boolean, NonNullable<Answers['state']>]>([
+      ['the state cannot be read', false, () => failed],
+      ['the state cannot be read (incognito)', true, () => failed],
+      ['this account may not read it', false, () => denied],
+      ['the network is down', false, offline],
+    ])('a late press says so again when %s', async (_case, incognito, state) => {
+      const answers = { state, stop: vi.fn<Answers['stop']>(() => failed) };
+      const said = await stop(true, answers, incognito);
+      await clickAgain();
+      expect(answers.stop).toHaveBeenCalledTimes(1);
+      expect(said).toHaveLength(2);
+      expect(toast.success).not.toHaveBeenCalled();
+    });
+    it('a late press waits while the next message of this chat has not started', async () => {
+      // 後端停的是整段對話，下一則會一起被停掉
+      const answers = { state: reads(active), stop: vi.fn<Answers['stop']>(() => failed) };
+      const said = await stop(true, answers, true);
+      await act(async () => { expect(await registry().startStream({ ...params(), incognito: true })).toBe(true); });
+      await clickAgain();
+      expect(answers.stop).toHaveBeenCalledTimes(1);
+      expect(said).toHaveLength(2);
+      const next = registry().getStream('s1')!;
+      act(() => { h.wire.mock.lastCall![5]({ type: 'touka_stream_started', session_id: 's1', stream_id: 'next',
+        user_parent_id: next.tree.messages[next.assistantMsgId].parentId, assistant_node_id: next.assistantMsgId }); });
+      await clickAgain();
+      expect(answers.stop).toHaveBeenCalledTimes(2);
+    });
+    it('a press after signing in again says so, without a button that cannot work', async () => {
+      const scope = h.scope;
+      try {
+        const said = await stop(true, { stop: offline });
+        h.scope = { ...scope, authEpoch: 2 };
+        await clickAgain();
+        expect(said).toHaveLength(2);
+        expect(said[1][0]).toMatch(NOT_SENT);
+        expect(said[1][1]!.action).toBeFalsy();
+      } finally { h.scope = scope; }
+    });
+    it('a late press before this turn had started waits until it is seen running', async () => {
+      // 不指名的停止會停到別的分頁剛送的、或正在跑的心跳
+      const answers = { state: reads(null, null, stream('active', other), active), stop: vi.fn<Answers['stop']>(() => failed) };
+      const said = await stop(false, answers);
+      await clickAgain();
+      await clickAgain();
+      expect(answers.stop).toHaveBeenCalledTimes(1);
+      expect(said).toHaveLength(3);
+      answers.stop.mockReturnValue(ok);
+      await clickAgain();
+      expect(answers.stop.mock.lastCall![0]).toBe('/v1/ui/sessions/s1/stop?stream_id=found');
+      expect(toast.success).toHaveBeenCalledTimes(1);
+    });
+    it.each<[string, boolean, Answers]>([
+      ['it arrived', true, { stop: () => ok }],
+      ['it arrived before anything had started', false, { state: reads(null), stop: () => ok }],
+      ['this turn was already over before it was seen to start', false, { state: reads((turn: Turn) => stream('done', turn)), stop: offline }],
+      ['this turn was already over and another one runs', true, { stop: () => ({ ...notFound, errorCode: 'STREAM_NOT_FOUND' }) }],
+      ['this turn ended between reading and stopping', false, { state: reads(null, (turn: Turn) => stream('done', turn)), stop: () => notFound }],
+    ])('says nothing when %s', async (_case, known, answers) => {
+      expect(await stop(known, answers)).toHaveLength(0);
+      expect(toast.success).not.toHaveBeenCalled();
+    });
+    it('says nothing about an account that is no longer signed in here', async () => {
+      const scope = h.scope;
+      try {
+        expect(await stop(true, { stop: async () => { await null; h.scope = { ...scope, authEpoch: 2 }; return offline(); } })).toHaveLength(0);
+      } finally { h.scope = scope; }
+    });
   });
   describe('reload while the finished turn is still in the stream buffer', () => {
     const started = { type: 'touka_stream_started', session_id: 's1', stream_id: 'stream', user_parent_id: 'user', assistant_node_id: 'reply' };

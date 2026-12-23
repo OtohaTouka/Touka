@@ -1,12 +1,15 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { HardDrive } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { useLocalHelper } from "@/hooks/settings/useLocalHelper";
+import { useLocalHelperFolders } from "@/hooks/settings/useLocalHelperFolders";
 import { logSSOTError } from "@/lib/error_handler";
 import { LocalHelperFolders } from "./LocalHelperFolders";
 import { LocalHelperOpenFolder } from "./LocalHelperOpenFolder";
+import { LocalLeasePanel } from "./LocalLeasePanel";
+import { LocalRunsPanel } from "./LocalRunsPanel";
 
 type PendingAction = "rotate" | "revoke" | null;
 
@@ -17,13 +20,18 @@ const VERSION_PROBLEM_MESSAGES = {
 } as const;
 
 /**
- * 本機小幫手的配對（ADR-0312）、開放中的資料夾（ADR-0330，由 LocalHelperFolders 負責），
- * 以及請小幫手開放資料夾（ADR-0320，由 LocalHelperOpenFolder 負責）。核准都在小幫手自己的視窗。
+ * 本機小幫手的配對（ADR-0312）、租約與在跑的程式（ADR-0353）、開放中的資料夾（ADR-0330），
+ * 以及請小幫手開放資料夾（ADR-0320），各由自己的元件負責。核准都在小幫手自己的視窗。
  */
 export function LocalHelperTab() {
     const { t } = useTranslation();
     const { status, failed, code, busy, createPairing, revokePairing } = useLocalHelper();
     const [pending, setPending] = useState<PendingAction>(null);
+    const [refresh, setRefresh] = useState(0);
+    const connected = status !== null && status.paired && status.online;
+    const folders = useLocalHelperFolders(connected, refresh);
+    const programFolder =
+        folders.kind === "loaded" && (folders.data.folders ?? []).some((folder) => folder.executable && folder.usable);
 
     const run = async (action: () => Promise<boolean>) => {
         setPending(null);
@@ -63,6 +71,7 @@ export function LocalHelperTab() {
                 status && (
                     <div className="bg-muted/20 border border-border rounded-3xl p-6 space-y-4">
                         <p className="text-sm text-foreground">{statusText()}</p>
+                        {!status.paired && <p className="text-xs text-muted-foreground">{t("settings.local_helper_tab.install_help")}</p>}
 
                         {code && (
                             <div className="space-y-2">
@@ -112,7 +121,17 @@ export function LocalHelperTab() {
                             </div>
                         )}
 
-                        <LocalHelperFolders status={status} />
+                        {/* 沒連上時也留著：程式可能還在跑，它們會說看不到。換了配對碼就重新讀 */}
+                        {status.paired && (!status.online || status.runs_programs) && (
+                            <Fragment key={code}>
+                                <LocalLeasePanel programFolder={programFolder} />
+                                <LocalRunsPanel />
+                            </Fragment>
+                        )}
+                        {connected && !status.runs_programs && (
+                            <p className="text-sm text-muted-foreground">{t("settings.local_helper_tab.cannot_run")}</p>
+                        )}
+                        <LocalHelperFolders status={status} folders={folders} onChanged={() => setRefresh((value) => value + 1)} />
                         <LocalHelperOpenFolder status={status} />
                     </div>
                 )
