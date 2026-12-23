@@ -11,12 +11,15 @@ from touka_local.settings import (
     MODE_FOLLOWING_FILE,
     MODE_RESET_FILE,
     ModeSwitches,
+    Settings,
     load_decision_key,
     load_mode_following,
     load_mode_reset,
+    load_settings,
     save_decision_key,
     save_mode_following,
     save_mode_reset,
+    save_settings,
 )
 
 if TYPE_CHECKING:
@@ -40,6 +43,55 @@ def test_a_bad_key_file_means_no_key(tmp_path: Path, content: str) -> None:
     file = tmp_path / "decision_key"
     file.write_text(content, encoding="utf-8")
     assert load_decision_key(file) is None
+
+
+def _busy(monkeypatch: pytest.MonkeyPatch, times: int) -> list[float]:
+    """檔案被別的程式占住：前 ``times`` 次讀不到。回傳等過幾次。"""
+    waits: list[float] = []
+    real = settings_module.read_durable_text
+
+    def read(file: Path) -> str:
+        if len(waits) < times:
+            raise PermissionError(13, "in use")
+        return real(file)
+
+    monkeypatch.setattr(settings_module, "read_durable_text", read)
+    monkeypatch.setattr(settings_module.time, "sleep", waits.append)
+    return waits
+
+
+def test_a_key_file_in_use_for_a_moment_is_read_again(tmp_path: Path, monkeypatch) -> None:
+    """當成沒有鑰匙的話，租約會以「配對換了」結束，人還照著畫面去重新配對。"""
+    save_decision_key(tmp_path / DECISION_KEY_FILE, KEY)
+    waits = _busy(monkeypatch, 3)
+    assert ModeSwitches(tmp_path).decision_key() == KEY
+    assert len(waits) == 3
+
+
+def test_settings_in_use_for_a_moment_are_read_again(tmp_path: Path, monkeypatch) -> None:
+    kept = Settings(port=8123, token="t" * 43, touka_folder="Touka")
+    save_settings(tmp_path / "settings.json", kept)
+    _busy(monkeypatch, 3)
+    assert load_settings(tmp_path / "settings.json") == kept
+
+
+def test_a_missing_file_is_not_waited_for(tmp_path: Path, monkeypatch) -> None:
+    """還沒配對的人每次開機都沒有這些檔。"""
+    waits = _busy(monkeypatch, 0)
+    assert ModeSwitches(tmp_path).decision_key() is None
+    assert load_settings(tmp_path / "settings.json") == Settings()
+    assert waits == []
+
+
+def test_files_in_use_for_long_are_not_taken_as_missing(tmp_path: Path, monkeypatch) -> None:
+    """一直讀不到就說讀不到（``main`` 請人再打開一次），不當成沒有配對；總共只等 3 秒。"""
+    save_decision_key(tmp_path / DECISION_KEY_FILE, KEY)
+    waits = _busy(monkeypatch, 10_000)
+    with pytest.raises(PermissionError):
+        ModeSwitches(tmp_path)
+    assert sum(waits) == pytest.approx(3)
+    with pytest.raises(PermissionError):
+        load_settings(tmp_path / "settings.json")
 
 
 def test_following_round_trip(tmp_path: Path) -> None:

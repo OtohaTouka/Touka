@@ -16,8 +16,12 @@ r"""只看不改的指令（ADR-0371，C1）：整條指令每一句都只讀專
    或前面有 ``--``）；沒加引號的 ``[`` 一律不算。
 6. 路徑不以 ``/`` 開頭、沒有 ``..`` 這一段、沒有磁碟代號；``cd`` 只收一個相對路徑。
 7. 底線（F1～F7）看的是原文，這裡再拿 bash 真的會看到的字看一次：去掉引號、接上 ``cd`` 過的資料夾、
-   拆開黏在短旗標上的值（``_touches_floor``）。讀內容的程式碰到隱藏檔、私鑰與帳密檔、放金鑰的
-   資料夾，或萬用字元展開後可能是金鑰檔的也不算（``_needs_review``）。
+   拆開黏在短旗標上的值（``_touches_floor``；總字數有上限）。讀內容的程式碰到隱藏檔、私鑰與帳密檔、放金鑰的
+   資料夾，或萬用字元展開後可能是這些的也不算（``_needs_review``）；沒給路徑就當作讀現在的資料夾
+   （``cd .git && rg x``）。
+8. 挑檔案的旗標（``rg -g``、``-t``，``grep --include``）只收 ``SOURCE_KINDS`` 的程式碼副檔名與
+   ``_SOURCE_TYPES`` 的類型：rg 連比對到的隱藏檔都搜。黏在短旗標後面的 ``=`` 不收（``-f=/x``：
+   rg 會拿掉 ``=``）。
 
 不收 ``git``（ADR-0341：repo 設定可能讓 git 執行程式；看 git 用唯讀的 git 工具）。
 """
@@ -31,9 +35,19 @@ from itertools import combinations
 from typing import Final
 
 from src.utils.command_safety import dynamic_shell_kind
-from src.utils.git_command import blocked_commit_name
-from src.utils.hard_floor import classify_hard_floor, may_match_secret
+from src.utils.git_command import (
+    BLOCKED_COMMIT_NAMES,
+    CREDENTIAL_FILE_SUFFIXES,
+    PRIVATE_KEY_SUFFIXES,
+)
+from src.utils.hard_floor import (
+    SECRET_FILES,
+    SECRET_TAILS,
+    classify_shell_paths,
+    may_match_secret,
+)
 from src.utils.hidden_text import has_hidden_characters
+from src.utils.repo_paths import folded_name
 from src.utils.shell_parse import ShellWord, shell_words
 
 MAX_READONLY_COMMAND_CHARS: Final = 10_000
@@ -47,13 +61,34 @@ READONLY_COMMAND_REASON: Final = "readonly_command"  # 稽核原因、metadata �
 
 _RAW_REJECT: Final = frozenset("$`<>(){}\\~#!\n\r")
 _EXPLICIT_PATTERN_FLAGS: Final = frozenset({"-e", "-f", "--regexp", "--file"})
-_FILE_GLOB_FLAGS: Final = frozenset({"--include", "-g", "--glob", "--iglob"})  # 挑檔案的樣式
-_NAMES_ONLY: Final = frozenset({"ls", "du", "stat", "echo", "find", "cd"})  # 不讀檔案內容
+# 挑檔案的旗標只收這些副檔名（``*.py``）：rg 連比對到的隱藏檔都搜，所以不收設定與 shell 的
+SOURCE_KINDS: Final[frozenset[str]] = frozenset(
+    {"py", "js", "jsx", "ts", "tsx", "css", "html", "md", "go", "rs", "rust", "java", "c", "h"}
+    | {"cpp"}
+)
+# rg 的類型是一組樣式，不是一個副檔名：java 還包括 *.properties（設定檔）
+_SOURCE_TYPES: Final = SOURCE_KINDS - {"java"}
+# ``cat *.X`` 只收這些：``*.bak``、``*.old`` 可能展開成金鑰的備份
+_GLOB_KINDS: Final = SOURCE_KINDS | {"txt", "log", "csv"}
+_NAMES_ONLY: Final = frozenset({"ls", "du", "stat", "echo", "find", "cd", "pwd"})  # 不讀內容
 _MAX_CDS: Final = 3  # 每個 cd 成不成功都要看，組合數是 2 的次方
+_MAX_FLOOR_CHARS: Final = 40_000  # 再看一次底線時最多交出去幾個字：判斷在事件迴圈裡同步跑
+_ECHO_FLAG_RE: Final = re.compile(r"-[neE]+")  # bash 的 echo 只認這幾個，其他 - 開頭的字照印
 _LOOKS_BLANK: Final = frozenset({chr(0x2800), chr(0xFE0E), chr(0xFE0F)})
 _NUMBER_RE: Final = re.compile(r"[+-]?[0-9]+[bcwkKMGTPE]?")
 _LEGACY_COUNT_RE: Final = re.compile(r"-[0-9]+")  # head -20
 _DRIVE_RE: Final = re.compile(r"[A-Za-z]:")
+# 檔名裡有名單上的金鑰檔名或副檔名（後面加什麼都算，``id_rsa.bak``、``server.key.old``）、名稱.env、
+# 主機的 SSH 私鑰；前後接著字母的不算（``keys.py``、``monkey.keys``）
+_KEY_COPY_RE: Final = re.compile(
+    rf"(?<![a-z0-9])(?:{'|'.join(map(re.escape, BLOCKED_COMMIT_NAMES | SECRET_FILES))}|ssh_host_)"
+    rf"|(?:{'|'.join(map(re.escape, (*PRIVATE_KEY_SUFFIXES, *CREDENTIAL_FILE_SUFFIXES)))}|\.env)"
+    r"(?![a-z])"
+)
+# 看上層資料夾才算金鑰的檔名（心跳的 config.json、小幫手的 pairing.json），同樣連備份一起認
+_TAIL_COPY_RE: Final = re.compile(
+    rf"(?<![a-z0-9])(?:{'|'.join(sorted({re.escape(tail[-1]) for tail in SECRET_TAILS}))})"
+)
 
 
 @dataclass(frozen=True)
@@ -64,6 +99,8 @@ class _Spec:
     valued: frozenset[str] = frozenset()  # 帶值的旗標（-n 5、-n5、--max-depth=2）
     pattern_values: frozenset[str] = frozenset()  # 值是樣式或格式、不是路徑的
     numeric: frozenset[str] = frozenset()  # 值必須是數字的（可帶 + -）
+    file_globs: frozenset[str] = frozenset()  # 值只收「*.程式碼副檔名」的
+    file_types: frozenset[str] = frozenset()  # 值只收程式碼類型的
     legacy_count: bool = False  # head／tail 的 -20 寫法
     max_args: int | None = None  # 位置參數上限
     min_args: int = 0
@@ -71,6 +108,7 @@ class _Spec:
     path_args: bool = True  # 位置參數要過路徑檢查
     pattern_first: bool = False  # 第一個位置參數是樣式（沒給 -e、-f 時）
     names_only: bool = False  # 位置參數是程式名，不能有 /（which）
+    prints: bool = False  # 不是旗標的字都照印，- 開頭的也是（echo）
 
 
 @dataclass
@@ -85,9 +123,9 @@ def _set(text: str) -> frozenset[str]:
     return frozenset(text.split())
 
 
-_GREP_PATTERNS = _set("-e --regexp --include --exclude --exclude-dir --color --colour")
+_GREP_PATTERNS = _set("-e --regexp --exclude --exclude-dir --color --colour")
 _GREP_NUMBERS = _set("-m --max-count -A -B -C --after-context --before-context --context")
-_RG_PATTERNS = _set("-e --regexp -g --glob --iglob -t --type -T --type-not --color")
+_RG_PATTERNS = _set("-e --regexp -T --type-not --color")
 _RG_NUMBERS = _set("-m --max-count -A -B -C --after-context --before-context --context")
 _SPECS: Final[dict[str, _Spec]] = {
     "ls": _Spec(
@@ -134,8 +172,9 @@ _SPECS: Final[dict[str, _Spec]] = {
             "--silent --no-messages --word-regexp --line-regexp --recursive "
             "--extended-regexp --fixed-strings --basic-regexp --perl-regexp --text"
         ),
-        valued=_GREP_PATTERNS | _GREP_NUMBERS | _set("-f --file --exclude-from"),
+        valued=_GREP_PATTERNS | _GREP_NUMBERS | _set("-f --file --exclude-from --include"),
         pattern_values=_GREP_PATTERNS,
+        file_globs=_set("--include"),
         numeric=_GREP_NUMBERS,
         globs=True,
         pattern_first=True,
@@ -148,13 +187,17 @@ _SPECS: Final[dict[str, _Spec]] = {
             "--fixed-strings --multiline --only-matching --quiet --with-filename --no-heading "
             "--heading --vimgrep --json --pcre2"
         ),
-        valued=_RG_PATTERNS | _RG_NUMBERS | _set("--max-depth -f --file"),
+        valued=_RG_PATTERNS
+        | _RG_NUMBERS
+        | _set("--max-depth -f --file -g --glob --iglob -t --type"),
         pattern_values=_RG_PATTERNS,
+        file_globs=_set("-g --glob --iglob"),
+        file_types=_set("-t --type"),
         numeric=_RG_NUMBERS | _set("--max-depth"),
         pattern_first=True,
     ),
     "pwd": _Spec(max_args=0),
-    "echo": _Spec(flags=_set("-n -e -E"), globs=True, path_args=False),
+    "echo": _Spec(flags=_set("-n -e -E"), globs=True, path_args=False, prints=True),
     "stat": _Spec(
         flags=_set("-t -f --terse --file-system"),
         valued=_set("-c --format --printf"),
@@ -266,8 +309,10 @@ def _touches_floor(parsed: list[tuple[list[ShellWord], list[ShellWord]]]) -> boo
     F8 不看：每一句的程式都在名單裡，沒有 git。
     """
     moves = [paths[0].text for words, paths in parsed if words[0].text == "cd"]
-    joins = sum(1 + len(paths) for _words, paths in parsed)  # 接幾次：只擋把字數乘上去的寫法
-    if len(moves) > _MAX_CDS or sum(map(len, moves)) * joins > MAX_READONLY_COMMAND_CHARS:
+    joins = sum(1 + len(paths) for _words, paths in parsed)  # 每個 cd 的路徑接幾次
+    plain = sum(len(w.text) + 1 for words, paths in parsed for w in (*words, *paths))
+    longest = plain + joins + sum(len(move) + 1 for move in moves) * joins
+    if len(moves) > _MAX_CDS or longest * 2 ** len(moves) > _MAX_FLOOR_CHARS:
         return True
     for chosen in (c for size in range(len(moves) + 1) for c in combinations(moves, size)):
         base = "".join(f"{move}/" for move in chosen)
@@ -275,7 +320,7 @@ def _touches_floor(parsed: list[tuple[list[ShellWord], list[ShellWord]]]) -> boo
             " ".join([*(w.text for w in words), base, *(base + p.text for p in paths)])
             for words, paths in parsed
         ]
-        if classify_hard_floor("terminal_execute", "\n".join(lines)) not in {None, "F8"}:
+        if classify_shell_paths("\n".join(lines)) is not None:
             return True
         reads = (p for words, paths in parsed if words[0].text not in _NAMES_ONLY for p in paths)
         if any(_needs_review(base + p.text) for p in reads):
@@ -284,10 +329,17 @@ def _touches_floor(parsed: list[tuple[list[ShellWord], list[ShellWord]]]) -> boo
 
 
 def _needs_review(path: str) -> bool:
-    """讀內容時不免審的路徑：隱藏檔與隱藏資料夾、私鑰與帳密檔名，或（含萬用字元）可能是金鑰檔."""
+    """讀內容時不免審的路徑：隱藏檔與隱藏資料夾、私鑰與帳密檔名、金鑰檔，或萬用字元可能展開成這些."""
     parts = path.split("/")
-    hidden = any(part.startswith(".") and part != "." for part in parts)
-    return hidden or blocked_commit_name(parts) or may_match_secret(parts)
+    name = folded_name(parts[-1])
+    copied = _TAIL_COPY_RE.search(name)
+    return (
+        any(part.startswith(".") and part != "." for part in parts)
+        or _KEY_COPY_RE.search(name) is not None
+        or may_match_secret(parts)
+        or (copied is not None and may_match_secret([*parts[:-1], copied[0]]))
+        or (("*" in name or "?" in name) and name.rpartition(".")[2] not in _GLOB_KINDS)
+    )
 
 
 def _args_ok(spec: _Spec, words: list[ShellWord], reads: _Reads) -> bool:
@@ -305,6 +357,8 @@ def _args_ok(spec: _Spec, words: list[ShellWord], reads: _Reads) -> bool:
             positional.append((word, dashdash))
         elif word.text == "--":
             dashdash = True
+        elif spec.prints and _ECHO_FLAG_RE.fullmatch(word.text) is None:
+            positional.append((word, False))
         else:
             flag = _flag_ok(spec, word, reads)
             if flag is False:
@@ -316,14 +370,17 @@ def _args_ok(spec: _Spec, words: list[ShellWord], reads: _Reads) -> bool:
 def _flag_ok(spec: _Spec, word: ShellWord, reads: _Reads) -> bool | str:
     """旗標收不收：False＝不收；True＝收了；字串＝收了、值在下一個字（字串是旗標名）."""
     text = word.text
-    if word.globbed:
-        return False
     if text.startswith("--"):
         # 長旗標的值只收 --x=值：--color 這種可有可無的值，後面的字其實是檔案
         name, equals, value = text.partition("=")
+        # --include=*.py 展開出來的每個檔名也是 --include= 開頭、.py 結尾；其他旗標不收萬用字元
+        if word.globbed and name not in spec.file_globs:
+            return False
         if not equals:
             return name in spec.flags
         return name in spec.valued and _value_ok(spec, name, _plain(value), reads)
+    if word.globbed:
+        return False
     if spec.legacy_count and _LEGACY_COUNT_RE.fullmatch(text):
         return True
     for index, char in enumerate(text[1:], start=1):
@@ -333,6 +390,8 @@ def _flag_ok(spec: _Spec, word: ShellWord, reads: _Reads) -> bool | str:
         if flag not in spec.valued:
             return False
         rest = text[index + 1 :]
+        if rest.startswith("="):  # rg 會拿掉這個 =，打開的就不是我們檢查的那個路徑
+            return False
         return _value_ok(spec, flag, _plain(rest), reads) if rest else flag
     return True
 
@@ -347,8 +406,10 @@ def _value_ok(spec: _Spec, flag: str, word: ShellWord, reads: _Reads) -> bool:
     reads.explicit = reads.explicit or flag in _EXPLICIT_PATTERN_FLAGS
     if flag in spec.numeric:
         return _NUMBER_RE.fullmatch(word.text) is not None
-    if flag in _FILE_GLOB_FLAGS and ("[" in word.text or _needs_review(word.text)):
-        return False  # rg -g '*' 連隱藏檔也搜；[ ] 各家的寫法不同，不猜
+    if flag in spec.file_globs:
+        return word.text[:2] == "*." and word.text[2:] in SOURCE_KINDS
+    if flag in spec.file_types:
+        return word.text in _SOURCE_TYPES
     return flag in spec.pattern_values or _path_ok(word, reads)
 
 
@@ -356,6 +417,7 @@ def _positional_ok(spec: _Spec, positional: list[tuple[ShellWord, bool]], reads:
     count = len(positional)
     if count < spec.min_args or (spec.max_args is not None and count > spec.max_args):
         return False
+    named = False
     for index, (word, after_dashdash) in enumerate(positional):
         if word.globbed and not (spec.globs and _glob_ok(word, after_dashdash=after_dashdash)):
             return False
@@ -370,6 +432,9 @@ def _positional_ok(spec: _Spec, positional: list[tuple[ShellWord, bool]], reads:
         # echo 的字不是路徑，但沒加引號的萬用字元會把那裡的檔名列出來
         if (spec.path_args or word.globbed) and not _path_ok(word, reads):
             return False
+        named = True
+    if spec.path_args and not named:  # rg、grep -r 沒給路徑就搜現在的資料夾；讀標準輸入的也照這樣算
+        reads.paths.append(_plain("."))
     return True
 
 

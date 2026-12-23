@@ -14,7 +14,7 @@ from itertools import combinations
 
 import pytest
 from touka_local import tray, view
-from touka_local.lease import LEASE_NO_CONTACT, LeaseStatus
+from touka_local.lease import EVENT_ENDING_SOON, LEASE_NO_CONTACT, LeaseStatus
 from touka_local.presence import (
     REASON_ASKS_PAUSED,
     REASON_OPEN_PAUSED,
@@ -56,6 +56,7 @@ from touka_local.view import (
     close_hint_text,
     connection_text,
     lease_confirm_text,
+    lease_event_text,
     tray_notice,
     tray_tooltip,
 )
@@ -372,7 +373,8 @@ def test_the_lease_confirm_names_the_folders() -> None:
     text = lease_confirm_text([(f"Work/Run{i}", True) for i in range(7)], [], replacing=True)
     assert "・Work/Run4\n・另外還有 2 個\n" in text
     assert "Run5" not in text
-    assert "會換成新的，重新算 7 天" in text
+    assert "會換成新的，重新算 7 天。靈魂正在跑的程式會全部停掉" in text
+    assert "正在跑的程式也會停" in (lease_event_text(EVENT_ENDING_SOON) or "")
     assert "會換成新的" not in lease_confirm_text([], [], replacing=False)
     assert "之後的版本" not in text, "這一版就會跑"
 

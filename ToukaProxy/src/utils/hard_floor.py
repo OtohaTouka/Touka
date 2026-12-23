@@ -122,8 +122,7 @@ _PREFIX_VALUE_OPTIONS: Final = {
     for name, options in {
         "sudo": "-u -g -h -p -C -D -r -t -U -T --user --group --host --prompt --chdir",
         "doas": "-u -C",
-        "env": "-u -C -S -a --unset --chdir --split-string --argv0",
-        "exec": "-a",
+        "env": "-u -C -S --unset --chdir --split-string",
         "nice": "-n --adjustment",
         "ionice": "-c -n -p -P -u --class --classdata",
         "stdbuf": "-i -o -e --input --output --error",
@@ -133,9 +132,10 @@ _PREFIX_VALUE_OPTIONS: Final = {
     }.items()
 }
 _PREFIX_WORDS: Final = frozenset(
-    {*_PREFIX_VALUE_OPTIONS, *_PS_WORDS, "nohup", "command", "busybox", "setsid"}
+    {*_PREFIX_VALUE_OPTIONS, *_PS_WORDS, "nohup", "exec", "command", "busybox", "setsid"}
     | {"chrt", "taskset", "builtin"}
 )
+_ARGV0_OPTIONS: Final = {"env": frozenset({"-a", "--argv0"}), "exec": frozenset({"-a"})}
 _HEDGES: Final = 2  # 帶值選項後面的字也當指令試，每段最多試幾次（ADR-0341）
 _SHELL_WORDS: Final = frozenset({"bash", "sh", "zsh", "cmd", "powershell", "pwsh"})
 _INLINE_FLAGS: Final = frozenset({"-c", "/c", "/k", "-command"})  # 後面整段是另一條指令
@@ -178,7 +178,7 @@ _COPY_WORDS: Final = frozenset({"cp", "scp", "rsync", "copy-item", "cpi", "xcopy
 # 路徑元件（小寫）：資料、金鑰、政策目錄、原始碼
 _DATA_PARTS: Final = frozenset({"data", "soul", "legacy"})
 # hooks.json：http hook 的標頭照字面存，可能有權杖（ADR-0292），讀和寫都算金鑰
-_SECRET_FILES: Final = frozenset({"users.json", "connections.json", "hooks.json"})
+SECRET_FILES: Final = frozenset({"users.json", "connections.json", "hooks.json"})
 _ENV_SAMPLES: Final = frozenset(
     {".env", ".env.local", ".env.development", ".env.production"}
     | {".env.dev", ".env.test", ".env.staging", ".env.prod"}
@@ -188,7 +188,7 @@ _ENV_SAMPLES: Final = frozenset(
 _HB: Final = "toukaheartbeat"
 # 小幫手的配對檔存著蓋章用的鑰匙（ADR-0317）：local_bridge_pairing 的位置
 _PAIRING: Final = "local_bridge"
-_SECRET_TAILS: Final = (
+SECRET_TAILS: Final = (
     (_HB, "config.json"),
     (_HB, "config", "config.json"),
     (_PAIRING, "pairing.json"),
@@ -218,7 +218,6 @@ _HEREDOC_RE: Final = re.compile(  # 引號、跳脫、註解裡的 << 不算（�
     r"\\.|'[^']*(?:'|\Z)|\"(?:[^\"\\]|\\.)*(?:\"|\Z)|(?<![^\s;&|()])#[^\n]*"
     r"|(?<!<)<<(?!<)-?[ \t]*(['\"]?)([\w.-]+)\1(?![^\s;&|<>()])"
 )
-_OPAQUE_COMMANDS: Final = frozenset({"eval", "trap"})  # 參數本身就是要跑的指令文字
 _SHELL_RESERVED: Final = frozenset({"if", "then", "else", "elif", "do", "while", "until", "!", "{"})
 _F8_SHELLS: Final = _SHELL_WORDS | frozenset(
     {"dash", "ksh", "mksh", "ash", "fish", "csh", "busybox"}
@@ -283,10 +282,11 @@ def floor_tool_action(tool: str, args: dict[str, Any]) -> str | None:
 
 def _classify_shell(command: str) -> FloorCategory | None:
     """F1–F7 看路徑與動詞；都沒命中才看 F8（同時命中時回報原本的類別，效果相同）。"""
-    return _classify_paths(command) or ("F8" if _is_git_floor(command) else None)
+    return classify_shell_paths(command) or ("F8" if _is_git_floor(command) else None)
 
 
-def _classify_paths(command: str) -> FloorCategory | None:
+def classify_shell_paths(command: str) -> FloorCategory | None:
+    """F1–F7（不含 F8）：``readonly_command`` 再看一次時只用這一半，那裡的程式名單沒有 git。"""
     segments = [*_SEGMENT_RE.split(command), *_SEGMENT_OR_QUOTE_RE.split(command)]
     finds = _find_commands(command)
     words = [*(w for segment in segments for w in _command_candidates(segment)), *finds]
@@ -325,7 +325,8 @@ def _candidates(tokens: list[str]) -> list[list[str]]:
 
     帶值選項後面那個字照「是值」往下找，前 ``_HEDGES`` 個也當指令試（選項表可能不準）。照（位置、
     前綴指令、前一個是不是帶值選項）記住走過的地方：一長串前綴也是線性時間、不遞迴（原本兩種
-    解讀都遞迴試，是指數時間；ADR-0341）。
+    解讀都遞迴試，是指數時間；ADR-0341）。``exec -a``、``env -a`` 的值與保留字後面的往下找排到最後
+    （``todo`` 的最底下），不佔掉原本會試的次數：只會多認得，不會少認得（ADR-0371）。
     """
     flags: tuple[list[int], list[int], list[bool]] | None = None
     found: dict[int, None] = {}
@@ -342,14 +343,18 @@ def _candidates(tokens: list[str]) -> list[list[str]]:
             switch = len(token) > 3 and any(w.startswith(token.lower()) for w in _PS_SWITCHES)
             takes_value = token in _PREFIX_VALUE_OPTIONS.get(owner, ())
             todo.append((i + 1, owner, takes_value or (owner in _PS_WORDS and not switch)))
+            if token in _ARGV0_OPTIONS.get(owner, ()):  # 下一個字只是 argv0，再下一個才是指令
+                todo.insert(0, (i + 2, owner, False))
         elif owner:  # 前一個是帶值選項：是值（往下找），也試當指令；不然就是指令開頭
             if maybe:
                 todo.append((i + 1, owner, False))
             if not maybe or hedges > 0:
                 todo.append((i, "", False))
                 hedges -= maybe
-        elif ("=" in token and not token.startswith("-")) or token in _SHELL_RESERVED:
+        elif "=" in token and not token.startswith("-"):
             todo.append((i + 1, "", False))
+        elif token in _SHELL_RESERVED:
+            todo.insert(0, (i + 1, "", False))
         else:
             flags = flags or _flag_positions(tokens)
             name, (inline, command, script) = _command_name(token), flags
@@ -770,58 +775,21 @@ def may_match_secret(pattern: Sequence[str]) -> bool:
     空的一段與 ``.`` 不算一段（``a/./b``、``a//b``）。``.env.<任何字>`` 列不完，只拿常見的幾個比。
     """
     folded = [name for name in map(folded_name, pattern) if name]
-    names = ((name,) for name in (*_ENV_SAMPLES, *_SECRET_FILES))
-    tails = (*names, *_SECRET_TAILS, *_SECRET_DIR_TAILS)
+    names = ((name,) for name in (*_ENV_SAMPLES, *SECRET_FILES))
+    tails = (*names, *SECRET_TAILS, *_SECRET_DIR_TAILS)
     return any(
         len(folded) >= len(tail) and all(map(fnmatch.fnmatchcase, tail, folded[-len(tail) :]))
         for tail in tails
     )
 
 
-def _chain(command: str) -> list[list[str]] | None:
-    """串接拆成一句一句；引號不成對或超過 ``_F8_PARSE_MAX`` 回 None."""
-    text = _CONTINUATION_RE.sub("", command)
-    return shell_statements(text) if len(text) <= _F8_PARSE_MAX else None
-
-
-def hides_command_word(command: str, depth: int = 0) -> bool:
-    """有一句看不出要跑什麼，或拆不了（C5 放寬時照舊升級，ADR-0371）.
-
-    底線 F8 不追變數（ADR-0341），所以這幾種照舊要人按：指令字是變數（``G=git; $G push``）、前綴指令
-    （``time``、``exec -a x``…）後面有變數、``eval``／``trap``、從標準輸入讀指令的 shell
-    （``… | sh``）。包裝與內嵌指令也看。
-    """
-    statements = _chain(command)
-    if statements is None or depth > _F8_DEPTH:
-        return True
-    for words in ([t for t in _after_reserved(s) if "=" not in t] for s in statements):
-        if words and _command_name(words[0]) in _PREFIX_WORDS and "$" in "".join(words[1:]):
-            return True
-    found = [c for s in statements for c in _f8_candidates(s)]
-    found += [w for c in found for w in _f8_wrapped(c)]
-    if any(c[0] in _OPAQUE_COMMANDS or _reads_stdin(c) for c in found):
-        return True
-    # 名字裡有空白的是 bash -c 後面那一整段，留給下面拆開看（echo $X 不算）
-    return any("$" in c[0] and len(c[0].split()) == 1 for c in found) or any(
-        hides_command_word(t, depth + 1) for s in statements for t in _inline_commands(s)
-    )
-
-
-def chained_statements(command: str) -> list[str]:
-    """一句一句的文字（去引號、去掉 ``then``、``do`` 這類保留字），給黑名單逐句比（ADR-0371）.
-
-    拆不了回空清單：那種串接在終端照舊升級成要人核准（``hides_command_word``）。
-    """
-    return [" ".join(_after_reserved(tokens)) for tokens in _chain(command) or []]
-
-
 def _is_secret(parts: tuple[str, ...]) -> bool:
     name = parts[-1]
     return (
         is_env_file_name(name)
-        or name in _SECRET_FILES
+        or name in SECRET_FILES
         or ("proc" in parts and name == "environ")
-        or _ends_with(parts, _SECRET_TAILS)
+        or _ends_with(parts, SECRET_TAILS)
     )
 
 
@@ -938,7 +906,7 @@ def _executed_text(text: str) -> str:
 
 
 def _inline_commands(tokens: list[str]) -> list[str]:
-    """交給 shell 跑的指令字串（``bash -lc``、``cmd /c``、``env -S``；``grep -c`` 不算），去重。"""
+    """交給 shell 執行的指令字串（``bash -lc``、``cmd /c``、``env -S``；``grep -c`` 不算）。"""
     found, owner = [], ""
     for i, token in enumerate(tokens):
         name = _command_name(token)
@@ -946,7 +914,7 @@ def _inline_commands(tokens: list[str]) -> list[str]:
             owner = name
         elif value := _inline_value(owner, token, tokens[i + 1 : i + 1 + _F8_SCAN_MAX]):
             found.append(value)
-    return list(dict.fromkeys(found))  # ``-c -c -c x`` 每個都指到 x：不去重，三層就乘成幾千次
+    return found
 
 
 def _inline_value(owner: str, token: str, following: list[str]) -> str:
@@ -1051,14 +1019,10 @@ def _git_option_floor(option: str, equals: bool, has_next: bool) -> bool:
 
 def _f8_candidates(tokens: list[str]) -> list[list[str]]:
     """一句的指令開頭：先拿掉 shell 保留字（``if``、``then``、``do``、``!``…），再照前綴規則。"""
-    return _candidates(_after_reserved(tokens))
-
-
-def _after_reserved(tokens: list[str]) -> list[str]:
     start = 0
     while start < len(tokens) and (tokens[start] in _SHELL_RESERVED or tokens[start] == "function"):
         start += 2 if tokens[start] == "function" else 1  # function 名字 { … }
-    return tokens[start:]
+    return _candidates(tokens[start:])
 
 
 def _command_floor(words: list[str], depth: int = 0, seen: dict[int, int] | None = None) -> bool:

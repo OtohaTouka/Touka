@@ -70,7 +70,12 @@ from src.services.isolation.policy import (
 from src.services.local_bridge import ACTION_NEEDING_CONFIRM
 from src.services.local_execution import NOT_CHECKED, prepare_local_call, why_ask
 from src.services.mission_conversation import board_conversation
-from src.services.parent_turn import own_turn_over, parent_turn_active, review_should_stop
+from src.services.parent_turn import (
+    on_web_stream,
+    own_turn_over,
+    parent_turn_active,
+    review_should_stop,
+)
 from src.services.permission_service import permission_service
 from src.services.project_rules_context import attach_rules, rules_for_call
 from src.services.review_grants import words_taken_back
@@ -1287,7 +1292,7 @@ class ToolExecutor:
                 # Manual 下不跳卡的內部記帳（ADR-0354）：有人在場的聊天那一輪、只改自己的清單
                 "attended_turn": attended_turn(ctx),
                 # C 段的放寬（ADR-0371）：可以放寬的這一輪、只看不改指令的開關（只由伺服器算）
-                RELAXABLE_TURN: relaxable_turn(ctx, now),
+                RELAXABLE_TURN: relaxable_turn(ctx, now, web_turn=on_web_stream(ctx)),
                 READONLY_COMMANDS: autonomy_service.relaxations().readonly_commands,
                 "own_task_list": await _own_task_list(name, policy_action, args, identity, ctx),
             },

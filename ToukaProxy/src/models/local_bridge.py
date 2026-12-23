@@ -392,9 +392,10 @@ class _RunRow(_Strict):
 
 
 class LocalRunSeen(_RunRow):
-    """正在跑的程式。``stopping``：已經叫它停，還沒停完。"""
+    """正在跑的程式。``stopping``：已經叫它停，還沒停完；``starting``：還沒開始，可能不會跑。"""
 
     stopping: bool
+    starting: bool
 
 
 class LocalRunEnded(_RunRow):

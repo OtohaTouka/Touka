@@ -70,7 +70,8 @@ class CageRuns:
             return data["station"], frozenset(data["cages"])
         logger.warning("the list of cages to check is unreadable; checking every cage")
         self._unsaved = True
-        return False, frozenset(known())
+        # 收尾時只拿掉一模一樣的那一條；當成不是的話，會一直留到登出
+        return True, frozenset(known())
 
     def add(self, cage: str) -> None:
         """要在這個籠子裡跑了。寫不進去丟 ``OSError``，就不能跑。"""

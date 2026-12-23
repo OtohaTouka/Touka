@@ -124,6 +124,17 @@ def test_one_that_is_being_stopped_says_so(panel: Panel) -> None:
     assert str(slot.button.cget("state")) == "disabled"
 
 
+def test_one_that_has_not_started_says_so(panel: Panel) -> None:
+    """還在等上一個收乾淨：寫「跑了多久」會讓人以為已經在跑。"""
+    panel.tick("a")
+    panel.programs = [Running("a", "run a", "ComfyUI", 5, stopping=False, starting=True)]
+    panel.panel.tick()
+    slot = panel.panel.slots[0]
+    assert "還沒開始" in slot.label.cget("text")
+    assert "跑了" not in slot.label.cget("text")
+    assert str(slot.button.cget("state")) == "normal"
+
+
 def test_more_than_there_are_lines_are_kept_waiting(panel: Panel) -> None:
     """上一個剛結束、格子還空著時又開了一個：晚一點才有位置，不會擠掉別的。"""
     shown = panel.tick("a", "b", "c", "d")
