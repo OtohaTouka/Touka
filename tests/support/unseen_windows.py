@@ -35,15 +35,27 @@ AWAY: Final = "+10000+10000"
 _kept: weakref.WeakSet[tkinter.Tk] = weakref.WeakSet()
 
 
-def release_windows() -> None:
-    """把開過的視窗物件在這條執行緒收掉；一個測試跑完、pytest 也放手之後叫。
+@contextmanager
+def windows_released() -> Iterator[None]:
+    """包住一個測試的全部；結束時把它開過的視窗物件在這條執行緒收掉。
 
     Tcl 只能在開它的執行緒收。留給之後的測試在別的執行緒回收，Tcl 會直接中止整個 pytest。
     """
-    if _kept:
-        gc.collect()
-        # 還有人拿著的不再試：不然之後每個測試都要整個掃一次
-        _kept.clear()
+    if sys.platform != "win32":
+        yield
+        return
+    gc.freeze()  # 只掃這個測試新做的物件：整個 pytest 掃一次要半秒以上
+    try:
+        yield
+    finally:
+        if _kept:
+            # 測試失敗時，pytest 把例外留到下一個測試才丟，例外又拿著視窗
+            for name in ("last_type", "last_value", "last_traceback", "last_exc"):
+                vars(sys).pop(name, None)
+            gc.collect()
+            # 還有人拿著的不再試
+            _kept.clear()
+        gc.unfreeze()
 
 
 def _hide(window: tkinter.Tk | tkinter.Toplevel) -> None:

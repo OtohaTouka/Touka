@@ -9,18 +9,19 @@ import hashlib
 import json
 import sys
 from dataclasses import dataclass
-from pathlib import PureWindowsPath
-from typing import TYPE_CHECKING, Any
+from pathlib import Path, PureWindowsPath
+from typing import TYPE_CHECKING, Any, Final
 
 import pytest
 from touka_local import versions
 from touka_local.fsops import EntryInfo
 
-from tests.support.unseen_windows import release_windows, unseen_windows
+from tests.support.unseen_windows import unseen_windows, windows_released
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterator
-    from pathlib import Path
+
+HERE: Final = Path(__file__).parent
 
 
 @dataclass
@@ -170,11 +171,15 @@ class FakeClock:
 
 
 @pytest.hookimpl(wrapper=True)
-def pytest_runtest_protocol() -> Generator[None, object, object]:
-    """fixture 收尾時 pytest 還拿著測試的參數，所以等整個測試結束才回收視窗。"""
-    result = yield
-    release_windows()
-    return result
+def pytest_runtest_protocol(item: pytest.Item) -> Generator[None, object, object]:
+    """fixture 收尾時 pytest 還拿著測試的參數，所以等整個測試結束才回收視窗。
+
+    pytest 對每個測試都會叫這裡，不只這個資料夾的。
+    """
+    if item.path.parent != HERE:
+        return (yield)
+    with windows_released():
+        return (yield)
 
 
 @pytest.fixture(autouse=True)
