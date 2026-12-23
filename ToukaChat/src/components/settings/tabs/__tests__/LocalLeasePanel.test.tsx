@@ -132,10 +132,10 @@ describe('LocalLeasePanel（ADR-0353 PR 7b）', () => {
         }
     });
 
-    it('送出中按鈕停用；沒送成照實說', () => {
+    it('送出中按鈕停用', () => {
         lease(active);
         held.sending = true;
-        const { rerender } = shown();
+        shown();
         expect((screen.getByRole('button', { name: '結束租約' }) as HTMLButtonElement).disabled).toBe(true);
     });
 
