@@ -306,10 +306,10 @@ def is_public_secret(key: str, value: str) -> bool:
 
 
 def _is_usable(key: str, value: str) -> bool:
-    """空白、公開過的、含 NUL（寫到一半斷電）或 ``$`` 的，都當成 .env 沒有這個值."""
+    """空白、只有註解、公開過的、含 NUL（寫到一半斷電）或 ``$`` 的，都當成 .env 沒有這個值."""
     # $ 多半是參照主機變數：只有 compose 展開得了，字面誰都猜得到。網址不是秘密，照舊
-    unsafe = "\0" if key in PROVIDER_KEY_URLS.values() else "\0$"
-    return bool(value.strip()) and not set(unsafe) & set(value) and not is_public_secret(key, value)
+    unsafe = set("\0" if key in PROVIDER_KEY_URLS.values() else "\0$") & set(value)
+    return value.strip()[:1] not in ("", "#") and not unsafe and not is_public_secret(key, value)
 
 
 # 廠商金鑰 → 它的網址設定。registry 匯入本模組，不能反過來取；測試比對兩邊一致。
@@ -330,7 +330,7 @@ def _env_file_updates(
     environ: Mapping[str, str], startup_keys: Collection[str], stored: Mapping[str, str],
     *, file_wins: bool,
 ) -> dict[str, str]:
-    """算出要寫回環境的鍵，不動環境；廠商金鑰和它的網址一定來自同一處（ADR-0151 修訂）."""
+    """算出要寫回環境的鍵，不動環境；``file_wins`` 時廠商金鑰和網址一定來自同一處（ADR-0151）."""
     container = {
         k.upper(): v.strip() for k, v in environ.items() if not file_wins or k in startup_keys
     }
@@ -361,11 +361,12 @@ def _use_env_file() -> None:
     if not is_bootstrap_enabled():
         return
     # 先合併大小寫寫法、取最後一個（同 Settings），再濾掉空的：清空的鍵才不會被舊的那行補回來
-    literal, values = (
+    raw, values = (
         {(k.upper() if k.upper() in _PAIR_NAMES else k): v or "" for k, v in lines.items()}
         for lines in (dotenv_values(resolve_env_file_path(), interpolate=i) for i in (False, True))
     )
-    stored = {k: v for k, v in values.items() if v.strip() and _is_usable(k, literal[k])}
+    # 網址的變數展不開就留原文：當成沒寫會補成官方網址，把閘道的金鑰送過去
+    stored = {k: v if v.strip() else raw[k] for k, v in values.items() if _is_usable(k, raw[k])}
     updates = _env_file_updates(
         os.environ, STARTUP_ENV_KEYS, stored, file_wins=bool(os.environ.get("TOUKA_ENV_FILE"))
     )
@@ -373,7 +374,7 @@ def _use_env_file() -> None:
         k for k, v in updates.items()
         if v == stored.get(k) and os.environ.get(k, "").strip() not in ("", v)
     )
-    kept = sorted(k for k, v in updates.items() if k in stored and v != stored[k])
+    kept = sorted(k for k, v in updates.items() if v != stored.get(k, v) and "$" not in raw[k])
     os.environ.update(updates)
     if replaced:
         logger.warning(".env 和容器環境不同，已改用 .env 的：%s", ", ".join(replaced))

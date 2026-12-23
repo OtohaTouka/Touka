@@ -149,9 +149,9 @@ docker compose -f docker-compose.ghcr.yml exec touka-proxy cat /app/ToukaProxy/c
 
 - 重開（`restart`、重開機）：容器還是用建立當時的環境變數。Touka 只會另外從 `.env` 讀回容器裡沒有或是空的設定、金鑰（`TOUKA_AUTH_SECRET`、`DISPATCH_TOKEN`、各廠商與 Tavily）和 `EMBEDDING_MODEL`。
 - 重建（`docker compose -f docker-compose.ghcr.yml up -d`）：全部照 `.env` 現在的內容。改了容器裡已經有的網址、埠、路徑或其他設定，要重建才生效。換過 `HEARTBEAT_TOKEN` 時，Proxy 和 Heartbeat 要一起重建。
-- `.env` 裡的金鑰或 `EMBEDDING_MODEL` 有 `$` 時（例如 `TOUKA_AUTH_SECRET=$MY_SECRET`，值放在主機的環境變數），重開仍用容器建立時的值，改了要重建。
+- `.env` 裡的金鑰或 `EMBEDDING_MODEL` 有 `$` 時（例如 `TOUKA_AUTH_SECRET=$MY_SECRET`，值放在主機的環境變數），重開仍用容器建立時的值，改了要重建。沒用 compose 的 `env_file` 或 `docker run --env-file` 載入 `.env` 的部署，金鑰請直接寫值，不要寫 `$名稱`。
 - 在畫面清掉廠商金鑰後，也要重建才算真的清掉；只重開，容器裡的舊金鑰會再回來。
-- OpenAI、LiteLLM、DeepSeek 的金鑰和網址一定用同一處的。容器裡已經有網址、而且和 `.env` 的不同時，重開後先照容器的那一組，log 會提醒。容器裡還沒有網址時（範本沒有這一行），重開就會用 `.env` 的新網址和 `.env` 的金鑰：請把兩個一起改好再重開，不然舊金鑰會送到新網址。
+- 有設 `TOUKA_ENV_FILE` 時（內附的 compose 都有），OpenAI、LiteLLM、DeepSeek 的金鑰和網址一定用同一處的。容器裡已經有網址、而且和 `.env` 的不同時，重開後先照容器的那一組，log 會提醒。容器裡還沒有網址時（範本沒有這一行），重開就會用 `.env` 的新網址和 `.env` 的金鑰：請把兩個一起改好再重開，不然舊金鑰會送到新網址。
 - 有設 `TOUKA_ENV_FILE` 時，這三家的金鑰和網址要寫在同一個地方。網址用 `environment:` 或 `-e` 給、金鑰只在 `.env`（例如在設定頁存的），那家會沒有金鑰；反過來，會改用官方的預設網址。把兩個都寫進 `.env`、另外給的拿掉就好。
 - 自己用 `environment:`、`-e` 或 shell 變數給上面那些金鑰或 `EMBEDDING_MODEL` 的部署：有設 `TOUKA_ENV_FILE` 時，現在是 `.env` 裡的值優先。請把新值寫進 `.env`，或把 `.env` 裡那一行刪掉。嵌入模型換掉後，舊記憶會搜不到，側欄的警告會寫怎麼恢復。
 

@@ -244,7 +244,9 @@ def test_a_torn_persisted_value_is_replaced_instead_of_stopping_startup(monkeypa
     assert dotenv_values(env_file) == {"UNRELATED": "keep", key: resolved}
 
 
-@pytest.mark.parametrize("reference", ["$TOUKA_TEST_HOST", "${TOUKA_TEST_HOST:-fallback}"])
+@pytest.mark.parametrize(
+    "reference", ["$TOUKA_TEST_HOST", "${TOUKA_TEST_HOST:-fallback}", "   # set somewhere else"]
+)
 @pytest.mark.parametrize("key", KEYS)
 def test_a_reference_in_the_file_is_not_used_as_the_secret(monkeypatch, env_file, key, reference):
     """參照主機變數的字面（或它的備用值）猜得到：當成沒有值，換一把隨機的."""

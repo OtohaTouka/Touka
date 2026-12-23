@@ -336,6 +336,52 @@ def test_a_url_may_still_use_a_variable(monkeypatch, env_path, key, url):
     assert _pair_in_use(settings, key, url) == (OLD_KEY, URL_A)
 
 
+@pytest.mark.parametrize("reference", ["${TOUKA_TEST_HOST}", "$TOUKA_TEST_HOST"])
+@pytest.mark.parametrize("container", [{}, {"url": ""}, {"key": OLD_KEY}, {"key": "", "url": ""}])
+@pair
+def test_a_url_that_cannot_be_filled_in_is_not_the_official_one(
+    monkeypatch, env_path, key, url, container, reference
+):
+    """主機變數沒帶進容器：當成沒寫網址的話，閘道的金鑰會送到官方網址."""
+    names = {"key": key, "url": url}
+    container = {names[name]: value for name, value in container.items()}
+    settings = _boot(monkeypatch, env_path, container, {key: NEW_KEY, url: reference})
+    assert _pair_in_use(settings, key, url) == (NEW_KEY, reference)
+
+
+@pytest.mark.parametrize("reference", ["${TOUKA_TEST_HOST}", "$TOUKA_TEST_HOST"])
+@pair
+def test_a_url_that_cannot_be_filled_in_keeps_the_container_pair(
+    monkeypatch, env_path, caplog, key, url, reference
+):
+    """容器有網址就整組照容器；網址寫成變數的不提醒：它本來就要重建才會變，照做也不會消失."""
+    for in_use in (_default(url), URL_A):
+        settings = _boot(
+            monkeypatch, env_path, {key: OLD_KEY, url: in_use}, {key: NEW_KEY, url: reference}
+        )
+        assert _pair_in_use(settings, key, url) == (OLD_KEY, in_use)
+        assert key in caplog.text
+        assert url not in caplog.text
+    caplog.clear()
+    _boot(monkeypatch, env_path, {key: OLD_KEY, url: URL_A}, {key: OLD_KEY, url: reference})
+    assert caplog.text == ""
+
+
+@pytest.mark.parametrize("container", [OLD_KEY, ""], ids=["set", "empty"])
+@pytest.mark.parametrize("key", [*FILE_WINS, "HEARTBEAT_TOKEN", *(key for key, _ in PAIRS)])
+def test_a_line_with_only_a_comment_has_no_value(monkeypatch, env_path, key, container):
+    """``鍵=   # 說明``：compose 與 python-dotenv 都把那句註解讀成值，不能拿來當金鑰."""
+    _boot(monkeypatch, env_path, {key: container}, {key: "   # set in the override file"})
+    assert config.get_full_env()[key] == container
+
+
+@pair
+def test_a_url_line_with_only_a_comment_is_the_official_url(monkeypatch, env_path, key, url):
+    stored = {key: NEW_KEY, url: "   # leave empty for the official one"}
+    settings = _boot(monkeypatch, env_path, {}, stored)
+    assert _pair_in_use(settings, key, url) == (NEW_KEY, _default(url))
+
+
 @pytest.mark.parametrize("key", ["HEARTBEAT_TOKEN", "TOUKA_MCP_OAUTH_KEY", "PROXY_PORT"])
 def test_other_values_in_the_container_are_left_alone(monkeypatch, env_path, key):
     """心跳容器也拿著舊的 HEARTBEAT_TOKEN，只換 Proxy 會讓兩邊互相拒絕."""
