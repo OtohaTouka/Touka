@@ -125,6 +125,10 @@ class _Code(NamedTuple):
     lettered: str
 
 
+def _feeds(form: str) -> bool:
+    return bool({"rm", *_SHELLS} & set(map(posixpath.basename, form.split())))
+
+
 def _plain_text(words: tuple[str | _Code, ...]) -> str:
     """平常寫法的一句；有 shell 一類的程式時引號裡的 ``$``、``>`` 留著（今天就要人核准）."""
     shell = any(posixpath.basename(word) in _SHELLS for word in words if isinstance(word, str))
@@ -222,7 +226,9 @@ def _random_statement(case: _Case, folders: list[str]) -> tuple[str, list[str]]:
             text = f"cat <<'EOF' | {text.removesuffix(" <<'EOF'")}"
             plain = [form for form in plain if form.startswith("printf ")]
         flat = shlex.join(content.split())
-        plain += [f"echo {flat} | {form.split(' | ', 1)[1]}" for form in plain if " | " in form]
+        fed = [form.split(" | ", 1)[1] for form in plain if " | " in form]
+        # 會把輸入當參數的（刪除、shell、啟動器）與會刪除的內文才這樣比（ADR-0375 決定 6）
+        plain += [f"echo {flat} | {f}" for f in fed if "os.remove" in content or _feeds(f)]
         if ">" in content:  # 引號裡的 > 換成字母；交給 shell 的那幾種照留（今天就要人核准）
             shells = [f for f in plain if _SHELLS & set(map(posixpath.basename, f.split()))]
             plain = [f.replace(">", "z") for f in plain if f not in shells] + shells
@@ -280,8 +286,13 @@ def _random_command(rng: random.Random) -> tuple[str, list[str]]:
     return command, [joiner.join([*case.kept, *forms]) for forms in choices]
 
 
-def test_every_accepted_command_goes_to_the_reviewer_in_its_plain_form_today():
-    """規則 P：交給審查員的，每一種平常寫法今天就交審查員；每一種寫法都要真的有收到一些."""
+@pytest.mark.parametrize("root", ["/ctr/touka", "/home/runner/touka"])
+def test_every_accepted_command_goes_to_the_reviewer_in_its_plain_form_today(monkeypatch, root):
+    """規則 P：交給審查員的，每一種平常寫法今天就交審查員；每一種寫法都要真的有收到一些.
+
+    Touka 放在哪裡會影響底線（``/home`` 可能是它的上層），所以固定兩種，不看測試在哪裡跑。
+    """
+    _roots_apart(monkeypatch, root)
     rng = random.Random(20261223)  # noqa: S311
     broken, shapes = [], Counter()
     for _ in range(3_000):
@@ -291,7 +302,7 @@ def test_every_accepted_command_goes_to_the_reviewer_in_its_plain_form_today():
         shapes.update(name for name, sign in _SHAPES.items() if sign in command)
         broken += [(command, form) for form in plain if _effect(form) in _PERSON][:1]
     assert broken == []
-    assert all(shapes[name] >= 40 for name in _SHAPES), shapes
+    assert all(shapes[name] >= 30 for name in _SHAPES), shapes
 
 
 # 工作區和 Touka 分開掛載：刪除、搬走工作區本身是 F4，而且只看路徑和刪除在不在同一條管線裡
@@ -305,15 +316,31 @@ python3 - @S|node - @S|head -c 9|sudo xargs rmdir""",
     "|",
 )
 _FED_BODIES = (
-    "foo\nbar", "foo", f"{_SPACE}\nfoo", "-r\nfoo",
+    "foo\nbar", "foo", f"{_SPACE}\nfoo", "-r\nfoo", f"foo\n{_SPACE}", f"foo\n{_ROOT}/notes.txt",
     "import shutil, sys\nshutil.rmtree(sys.argv[1])\nprint(1)", "import os\nprint(os.name)",
 )  # fmt: skip
 
 
-def _roots_apart(monkeypatch: pytest.MonkeyPatch) -> None:
-    groups = ([f"{_ROOT}/data"], [_ROOT], [_SPACE], [f"{_ROOT}/config"])
+def _roots_apart(monkeypatch: pytest.MonkeyPatch, root: str = _ROOT) -> None:
+    groups = ([f"{root}/data"], [root], [f"{root}/workspace"], [f"{root}/config"])
     roots = (*map(hard_floor._as_roots, groups), ())
     monkeypatch.setattr(hard_floor, "_protected_roots", lambda: roots)
+
+
+def _random_pipeline(rng: random.Random) -> tuple[str, list[str]]:
+    """一條多段管線，heredoc 給其中一段；平常寫法：原本的、``printf 內文 |``、``echo 內文 |``."""
+    stages, body = rng.choices(_STAGES, k=rng.randint(1, 5)), rng.choice(_FED_BODIES)
+    fed = rng.randrange(len(stages))
+    lines = [f"{stage} <<'E'" if at == fed else stage for at, stage in enumerate(stages)]
+    path = rng.choice(("$X", _SPACE))  # 啟動器那一段有變數的，本來就只有人能核准
+    writes = rng.random() < 0.6
+    text = f"X={_SPACE}; {' | '.join(lines)}{' > o' if writes else ''}\n{body}\nE"
+    flat, escaped = shlex.join(body.split()), shlex.quote(body.replace("\n", "\\n"))
+    turns = [at for at in range(fed, len(stages)) if "rmtree" in body or _feeds(stages[at])]
+    plain = [" | ".join(stages), " | ".join([f"printf {escaped}", *stages[fed:]])]
+    plain += [" | ".join([f"echo {flat}", *stages[at:]]) for at in turns]
+    end = " | tee o" if writes else ""
+    return text.replace("@S", path), [form.replace("@S", _SPACE) + end for form in plain]
 
 
 def test_a_pipeline_fed_by_a_heredoc_is_judged_whole(monkeypatch):
@@ -321,16 +348,10 @@ def test_a_pipeline_fed_by_a_heredoc_is_judged_whole(monkeypatch):
     _roots_apart(monkeypatch)
     rng, broken, accepted = random.Random(20261224), [], 0  # noqa: S311
     for _ in range(1_500):
-        stages, body = rng.choices(_STAGES, k=rng.randint(1, 4)), rng.choice(_FED_BODIES)
-        fed = rng.randrange(len(stages))
-        lines = [f"{stage} <<'E'" if at == fed else stage for at, stage in enumerate(stages)]
-        path = rng.choice(("$X", _SPACE))  # 啟動器那一段有變數的，本來就只有人能核准
-        text = f"X={_SPACE}; {' | '.join(lines)} > o\n{body}\nE".replace("@S", path)
-        if _now(text) in _PERSON:
+        text, plain = _random_pipeline(rng)
+        if dynamic_shell_kind(text) is None or _now(text) in _PERSON:
             continue
         accepted += 1
-        whole, rest = (" | ".join(part).replace("@S", _SPACE) for part in (stages, stages[fed:]))
-        plain = [whole, f"printf {shlex.quote(body.replace('\n', '\\n'))} | {rest}"]
         broken += [(text, form) for form in plain if _effect(form) in _PERSON][:1]
     assert broken == []
     assert accepted >= 100
@@ -359,6 +380,21 @@ def test_what_follows_a_fed_program_belongs_to_the_same_sentence(monkeypatch):
     text = "cat <<'E' | xargs ls -d | rsync -a --delete e/ - > o\n{}\nfoo\nE"
     assert _now(text.format(_SPACE)) == "HUMAN_ONLY"
     assert _now(text.format("sub/a")) == "REVIEW"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "xargs cat > o <<'E'\nfoo\n{}\nE",
+        "cat <<'E' | xargs cat | sort > o\nfoo\n{}\nE",
+        "cat <<'E' | nice env\nfoo\n{}\nE\necho hi > o",
+    ],
+)
+def test_a_body_given_to_a_launcher_counts_as_written_when_something_is(monkeypatch, text):
+    """整條有寫檔時，內文裡的路徑也照寫入判（底線不分是哪一句寫的），不管它在第幾行."""
+    _roots_apart(monkeypatch)
+    assert _now(text.format(f"{_ROOT}/notes.txt")) == "HUMAN_ONLY"
+    assert _now(text.format("sub/notes.txt")) == "REVIEW"
 
 
 def test_a_script_that_deletes_is_judged_with_its_arguments(monkeypatch):

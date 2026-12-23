@@ -314,6 +314,7 @@ def _write(
     text, words, fed = list[str](), list[str](), list[str]()
     marked = {**pick, **dict.fromkeys(numbers, "\0")}
     size, piped = 0, list[str]()  # 經管線傳過來的 heredoc 內文
+    writes = [">"] if any(now.writes for now in statements) else []  # 底線看整條有沒有寫檔
     for now in statements:
         parts = [[pick[p.text] if p.variable else p.text for p in word] for word in now.words]
         size += sum(map(len, chain(now.before, now.after, *parts)))
@@ -338,7 +339,7 @@ def _write(
         words += [now.joiner, *argv] if argv else []
         if piped and (programs & _FED or REMOVE_CALL_RE.search(now.body)):
             size += sum(map(len, piped))  # 內文變成參數：再寫一句 ``echo 內文 | xargs rm``
-            fed += [";", "echo", *piped, "|", *argv]
+            fed += [";", "echo", *piped, *writes, "|", *argv]
         elif fed:
             fed += ["|", *argv]
     plain = " ".join(words + fed).lstrip(";&|\n ")
