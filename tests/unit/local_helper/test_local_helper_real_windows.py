@@ -2146,7 +2146,7 @@ def _seen(rel: str, **changes) -> AutoRunItem:
 
 def _finding(*rels: str, hidden: int = 0) -> Finding:
     cage = Cage("n", WATCHED, 1, 1, READY)
-    return Finding(cage, {NEW: list(map(_seen, rels)), GONE: []}, 0, hidden)
+    return Finding(cage, {NEW: list(map(_seen, rels)), GONE: []}, frozenset(), hidden)
 
 
 @pytest.fixture

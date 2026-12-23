@@ -489,6 +489,244 @@ async def test_a_private_key_that_is_still_being_printed(by_page: bool) -> None:
     assert text.endswith("after\n")
 
 
+def _key(kind: str, lines: int = 40) -> str:
+    """每一種私鑰的樣子；本體的每一行都有 ``BODY``."""
+    body = "".join(f"BODY{n:05d}{'q' * 50}\n" for n in range(lines))
+    first, last = {
+        "pem": ("-----BEGIN OPENSSH PRIVATE KEY-----", "-----END OPENSSH PRIVATE KEY-----"),
+        "pgp": ("-----BEGIN PGP PRIVATE KEY BLOCK-----", "-----END PGP PRIVATE KEY BLOCK-----"),
+        "ssh2": (
+            "---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----",
+            "---- END SSH2 ENCRYPTED PRIVATE KEY ----",
+        ),
+        "putty": ("PuTTY-User-Key-File-3: ssh-ed25519", f"Private-MAC: {'0a' * 32}"),
+        "putty 1": ("PuTTY-User-Key-File-1: ssh-rsa", f"Private-Hash: {'0a' * 20}"),
+    }[kind]
+    return f"{first}\n{body}{last}\n"
+
+
+_KINDS = ["pem", "pgp", "ssh2", "putty", "putty 1"]
+
+
+@pytest.mark.parametrize("kind", _KINDS)
+async def test_every_kind_of_private_key_is_covered(kind: str) -> None:
+    """只遮那一段：前後的照樣看得到；還沒印完的才遮到最後."""
+    output = f"before\n{_key(kind)}middle\n{_key(kind)}after\n".encode()
+    seen, shown, _bridge = await _latest(output)
+    runs, run, _bridge, _ = _alone(output)
+    page = await runs.page(run, 0, seconds=0)
+    assert not isinstance(page, LocalJobResult)
+    for text in (seen.text, shown, page.text):
+        assert text == "before\n<redacted>\nmiddle\n<redacted>\nafter\n"
+    seen, shown, _bridge = await _latest(output[: output.rfind(b"BODY")])
+    assert seen.text == f"before\n<redacted>\nmiddle\n{PRIVATE_KEY_TO_END}"
+    assert "BODY" not in shown
+
+
+@pytest.mark.parametrize("kind", ["putty", "putty 1"])
+async def test_half_an_ending_line_is_not_an_ending(kind: str) -> None:
+    """PuTTY 的最後一行還沒印完：還在私鑰裡，下次從它的開頭讀."""
+    output = f"before\n{_key(kind)}".encode()[:-12]
+    seen, _shown, _bridge = await _latest(output, running=True)
+    assert seen.text == f"before\n{PRIVATE_KEY_TO_END}"
+    assert seen.last.next == len(b"before\n")
+
+
+@pytest.mark.parametrize("other", _KINDS[1:])
+async def test_only_its_own_ending_ends_a_private_key(other: str) -> None:
+    """夾在中間的別種結尾不算：算了的話，後半把會露出來."""
+    ending = _key(other).splitlines()[-1]
+    output = _key("pem").replace("BODY00020", f"{ending}\nBODY00020") + "after\n"
+    seen, shown, _bridge = await _latest(output.encode())
+    assert seen.text == shown == "<redacted>\nafter\n"
+
+
+@pytest.mark.parametrize("kind", _KINDS)
+@pytest.mark.parametrize("step", [1, 7, 64, 1_000])
+async def test_the_screen_never_shows_a_key_that_comes_in_pieces(kind: str, step: int) -> None:
+    """一次來一點，開頭與結尾的標記也會被切開；中間隔很多段，照樣記得還在私鑰裡."""
+    output = f"前面\n{_key(kind)}中間 -----BEGIN CERTIFICATE-----\n{_key(kind)}後面\n".encode()
+    runs, run, bridge, shown = _alone(b"", running=True)
+    pieces = iter([*range(step, len(output), step), len(output)])
+
+    async def more(_seconds: float) -> None:
+        printed = next(pieces, len(output))
+        bridge.program.output = output[:printed]
+        bridge.program.running = printed < len(output)
+
+    async def show(text: str) -> None:
+        shown.append(text)
+
+    runs._pause = more  # type: ignore[method-assign]
+    seen = await runs.latest(run, seconds=1e9, show=show)
+    assert not isinstance(seen, LocalJobResult)
+    wanted = "前面\n<redacted>\n中間 -----BEGIN CERTIFICATE-----\n<redacted>\n後面\n"
+    assert "".join(shown) == wanted
+    assert seen.text == wanted
+
+
+async def test_half_a_marker_is_shown_when_nothing_follows() -> None:
+    """扣著的半個標記，程式結束或這次不等了就照樣顯示."""
+    for running in (True, False):
+        _seen, shown, _bridge = await _latest(b"a\n-----BEGIN RSA", running=running)
+        assert shown == "a\n-----BEGIN RSA"
+
+
+@pytest.mark.parametrize("kind", _KINDS)
+async def test_a_private_key_longer_than_what_is_kept(kind: str) -> None:
+    """開頭早就丟掉了、結尾在顯示的那一段裡：整把還是看不到，後面的看得到."""
+    huge = _key(kind, 1_500)  # 大約 90,000 位元組
+    for cut in (0, 1, 30, 60):  # 丟掉的那一段停在標記中間也一樣
+        after = b"after\n" * 1_000 + b"y" * cut
+        seen, shown, _bridge = await _latest(b"x\n" * 100 + huge.encode() + after)
+        assert "BODY" not in seen.text + shown
+        assert seen.text.endswith("after\n" + "y" * cut)
+        assert seen.text.count("after\n") == 1_000
+
+
+@pytest.mark.parametrize("kind", _KINDS)
+@pytest.mark.parametrize("into", [3, 12, 24])
+async def test_what_is_kept_never_starts_inside_a_marker(kind: str, into: int) -> None:
+    """保留的那一段剛好從標記中間開始：開頭認不出來會露出本體，結尾認不出來會吃掉後面的."""
+    key = _key(kind, 400).encode()  # 比開頭不給看的那一段長
+    after = b"a\n" * ((module._KEPT_BYTES + into - len(key)) // 2)
+    seen, shown, _bridge = await _latest(b"x\n" * 9_000 + key + after)
+    assert "BODY" not in seen.text + shown
+    assert seen.text.endswith("a\n" * 1_000)
+    last = key.splitlines(keepends=True)[-1]
+    seen, _shown, _bridge = await _latest(
+        b"x\n" * 9_000 + key + b"z" * (module._KEPT_BYTES + into - len(last) - 6) + b"\nafter"
+    )
+    assert "BODY" not in seen.text
+    assert seen.text.endswith("zz\nafter")
+
+
+@pytest.mark.parametrize("into", [3, 12, 24])
+async def test_the_hidden_front_never_ends_inside_a_marker(into: int) -> None:
+    """不給看的那一段剛好停在標記中間：算錯長度的話，後面的輸出會少掉幾個字."""
+    key = _key("pem", 300).encode()
+    front = b"x" * (module._MARGIN_BYTES - into - 1) + b"\n"
+    after = b"a" * (module._KEPT_BYTES - len(front) - len(key))
+    seen, _shown, _bridge = await _latest(b"hidden\n" * 100 + front + key + after)
+    assert seen.text == "<redacted>\n" + after.decode()
+
+
+@pytest.mark.parametrize("kind", _KINDS)
+async def test_a_long_key_at_the_very_end_does_not_look_like_nothing(kind: str) -> None:
+    """只印了一把很長的私鑰：看得出有東西被遮掉，不能像沒有輸出."""
+    output = _key(kind, 1_500).encode()
+    seen, _shown, _bridge = await _latest(output)
+    assert seen.text == "<redacted>\n"
+    runs, run, _bridge, _shown = _alone(output)
+    pages, start, later = [], 0, True
+    while later:
+        part = await runs.page(run, start, seconds=0)
+        assert not isinstance(part, LocalJobResult)
+        pages, start, later = [*pages, part.text], part.last.next, part.later
+    assert pages == [PRIVATE_KEY_TO_END] * (len(pages) - 1) + ["<redacted>\n"]
+    assert len(pages) > 2
+
+
+async def test_a_key_name_with_a_hyphen_is_a_key_name() -> None:
+    body = "BODY00001qqqq"
+    names = ("ML-DSA-44 ", "X509-ENCRYPTED ")
+    output = "".join(
+        f"-----BEGIN {name}PRIVATE KEY-----\n{body}\n-----END {name}PRIVATE KEY-----\nafter\n"
+        for name in names
+    ).encode()
+    seen, shown, _bridge = await _latest(output)
+    assert seen.text == shown == "<redacted>\nafter\n" * 2
+
+
+@pytest.mark.parametrize("between", ["", " ", "x"])
+@pytest.mark.parametrize("kind", ["pem", "pgp", "ssh2"])
+async def test_two_keys_on_the_same_line_are_both_hidden(kind: str, between: str) -> None:
+    """兩個金鑰檔接起來印，前一個最後沒有換行：後一把的開頭不能被當成前一把的結尾."""
+    key = _key(kind, 3).rstrip("\n")
+    output = f"{key}{between}{key}\nafter\n".encode()
+    seen, shown, _bridge = await _latest(output)
+    runs, run, _bridge, _shown = _alone(output)
+    page = await runs.page(run, 0, seconds=0)
+    assert not isinstance(page, LocalJobResult)
+    for text in (seen.text, shown, page.text):
+        assert text == f"<redacted>{between}<redacted>\nafter\n"
+
+
+async def test_a_short_key_on_one_line_at_the_very_end() -> None:
+    """整把都在最後一行、沒有換行：扣著的那一段也要遮."""
+    line = b"before\n-----BEGIN PRIVATE KEY-----\\nBODY00001"
+    for running in (True, False):
+        seen, shown, _bridge = await _latest(line, running=running)
+        assert "BODY" not in seen.text + shown
+        assert shown == "before\n<redacted>"
+
+
+@pytest.mark.parametrize("kind", _KINDS)
+@pytest.mark.parametrize("running", [True, False])
+async def test_a_private_key_longer_than_a_page(kind: str, running: bool) -> None:
+    """一頁放不下的：照 ``next`` 翻下去，中間幾頁沒有任何標記，也要記得還在裡面."""
+    output = f"before\n{_key(kind, 1_500)}after\n".encode()
+    runs, run, _bridge, _shown = _alone(output, running=running)
+    text, start = "", 0
+    for _page in range(20):
+        seen = await runs.page(run, start, seconds=0)
+        assert not isinstance(seen, LocalJobResult)
+        text += seen.text
+        if seen.last.next == start or not (seen.later or running):
+            break
+        start = seen.last.next
+    assert "BODY" not in text
+    assert text.startswith("before\n")
+    assert text.endswith("after\n")
+
+
+async def test_a_key_that_crosses_a_page_moves_to_the_next_one() -> None:
+    """放得下一頁的：整把留給下一頁，讀得出它在哪裡結束."""
+    front = "x\n" * (PAGE_BYTES // 2 - 100)
+    runs, run, _bridge, _shown = _alone(f"{front}{_key('pem')}after\n".encode())
+    first = await runs.page(run, 0, seconds=0)
+    assert not isinstance(first, LocalJobResult)
+    assert first.text == front
+    second = await runs.page(run, first.last.next, seconds=0)
+    assert not isinstance(second, LocalJobResult)
+    assert second.text == "<redacted>\nafter\n"
+
+
+@pytest.mark.parametrize("into", [3, 12, 24])
+async def test_a_page_without_line_breaks_never_ends_inside_a_marker(into: int) -> None:
+    """整份輸出只有一行（例如 JSON 裡的私鑰）：下一頁認不出半個標記，就會露出本體."""
+    key = _key("pem").replace("\n", "\\n")
+    output = "x" * (PAGE_BYTES - into) + key + "y" * 100
+    runs, run, _bridge, _shown = _alone(output.encode())
+    text, start, later = "", 0, True
+    while later:
+        seen = await runs.page(run, start, seconds=0)
+        assert not isinstance(seen, LocalJobResult)
+        text, start, later = text + seen.text, seen.last.next, seen.later
+    assert text == "x" * (PAGE_BYTES - into) + "<redacted>\\n" + "y" * 100
+
+
+async def test_reading_on_inside_a_key_that_is_still_being_printed() -> None:
+    """留下來的一段整個都是還沒印完的私鑰：從 Touka 說的位置接著讀，也還是看不到."""
+    runs, run, bridge, _shown = _alone(_key("pgp", 1_500)[:80_000].encode(), running=True)
+
+    async def show(_text: str) -> None:
+        return None
+
+    first = await runs.latest(run, seconds=0, show=show)
+    assert not isinstance(first, LocalJobResult)
+    assert first.text == PRIVATE_KEY_TO_END
+    bridge.program.output = _key("pgp", 1_500).encode() + b"after\n"
+    bridge.program.running = False
+    text, start, later = "", first.last.next, True
+    while later:
+        seen = await runs.page(run, start, seconds=0)
+        assert not isinstance(seen, LocalJobResult)
+        text, start, later = text + seen.text, seen.last.next, seen.later
+    assert "BODY" not in text
+    assert text.endswith("after\n")
+
+
 async def test_a_page_that_is_all_key_does_not_stand_still() -> None:
     """一頁裡只有開頭、沒有結尾，後面還有：遮掉往下走，不會一直停在同一個地方."""
     runs, run, _bridge, _shown = _alone(_PEM[:40].encode() + b"q\n" * PAGE_BYTES, running=True)

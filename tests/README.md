@@ -85,7 +85,7 @@ tests/
 | `unit/test_local_run_channel_security.py` | ADR-0353 PR 6a：跑程式的通道：章和小幫手同一組固定測資、派工當下的條件、只回一次「要」、停止不佔名額 |
 | `unit/test_local_execution_security.py` | ADR-0353 PR 6a：走真的執行器：誰能用、一份值走到底、起點與帳號、拒絕之後都要人按、開始前那一刻的每個條件、不建審批卡 |
 | `unit/test_local_run_gate_security.py` | ADR-0353 PR 6a：誰能用的每一個條件一次改一個；嚴格查帳號：讀不到、還原中、停權、降級都不能跑 |
-| `unit/test_local_runs_security.py` | ADR-0353 PR 6a：開過的程式：只給開它的人、停止重送到成功、先遮再截短、一頁一頁讀、看不懂的回覆不算結束 |
+| `unit/test_local_runs_security.py` | ADR-0353 PR 6a：開過的程式：只給開它的人、停止重送到成功、先遮再截短、一頁一頁讀、看不懂的回覆不算結束；PR 7-0：四種私鑰跨段、跨頁、比一頁長、標記切成一半、兩把接在同一行都遮 |
 | `unit/test_local_run_offer_security.py` | ADR-0353 PR 6a：從聊天端點那一步到工具清單：列不列、缺什麼時告訴本人、複製的 ctx 清掉起點 |
 | `unit/test_attended_review_execution_security.py` | 從執行器走到審查員（真的串流、假模型）：看不到助理文字、工具結果與 @ 檔案內容；審查期間插話跳卡、那一輪結束不執行；拒絕或關掉核准卡之後改用原本的標準（逾時與停止不算） |
 | `unit/test_owner_message_security.py` | 「算不算你說的」的純判斷（ADR-0357）：每個條件各缺一個都不算、空的世代記號永遠不相符；守衛：紀錄表只有自己的模組碰、狀態與紀錄只從開始一輪進來、沒有改寫紀錄的 SQL |
@@ -373,7 +373,7 @@ tests/
 | `unit/local_helper/test_local_helper_tray.py` | ADR-0338：系統匣送出的 Tcl 指令、沒變不重設、出錯不往外丟、提示與通知的字與長度、選單不核准任何事（ADR-0353 3c-1 起四項）、核對按鈕指令名稱的樣子 |
 | `unit/local_helper/test_local_helper_approval_view.py` | ADR-0312：一次一個核准視窗、冷卻、自動拒絕、畫面文字消毒 |
 | `unit/local_helper/test_local_helper_service.py` | ADR-0312：工作分派、按核准才確認、確認成功才動手、取消 |
-| `unit/local_helper/test_local_helper_install.py` | ADR-0312：Windows 呼叫的純函式、設定檔、安裝規則；ADR-0329：問 Touka 資料夾、開機自動啟動、app 整個換過去 |
+| `unit/local_helper/test_local_helper_install.py` | ADR-0312：Windows 呼叫的純函式、設定檔、安裝規則；ADR-0329：問 Touka 資料夾、開機自動啟動、app 整個換過去；ADR-0353 PR 7-0：設定檔被占住時不蓋掉配對 |
 | `unit/local_helper/test_local_helper_install_versions.py` | ADR-0358：安裝程式放版本資料夾、換指標與啟動檔；每一步中斷（含 Ctrl+C）之後剩下什麼；清理；真的跑一次 `install.py`（只在 Windows） |
 | `unit/local_helper/test_local_helper_versions.py` | ADR-0358：清單與指標的嚴格讀法、整個版本資料夾的核對、啟動檔打不開時的訊息、舊啟動檔依賴的東西 |
 | `unit/local_helper/test_local_helper_rollback.py` | ADR-0358：換回上一版：重讀指標、重新核對、不能換的情況、寫不進去時照實說、確認框的字 |
@@ -406,7 +406,7 @@ tests/
 | `unit/local_helper/test_local_helper_cage_windows.py` | ADR-0353 PR 4b：真的權限表（只在 Windows、只動暫存資料夾、不建身分）：逐項設定與整理、連結、硬連結、裝成連結的資料夾、README 的還原做法、籠子只能讀的資料夾不會開到上一層 |
 | `unit/local_helper/test_local_helper_cage_files.py` | ADR-0353 PR 4e：程式還在跑時用把手看檔案（假的系統呼叫）：連結、不見了、被占住時等多久、開放給別人 |
 | `unit/local_helper/test_local_helper_cage_files_windows.py` | ADR-0353 PR 4e：同上，真的 NTFS（只在 Windows、只動暫存資料夾）：和一般讀法看到的一樣、junction 不走進去、別人占著也讀得到 |
-| `unit/local_helper/test_local_helper_cage_watch.py` | ADR-0353 PR 4e：定期檢查：什麼時候看、和看過的比、通知、「看過了」、三次看不完才停用、看的途中名單變了；記不住權限的磁碟 |
+| `unit/local_helper/test_local_helper_cage_watch.py` | ADR-0353 PR 4e：定期檢查：什麼時候看、和看過的比、通知、「看過了」、三次看不完才停用、看的途中名單變了；記不住權限的磁碟；PR 7-0：醒著的時鐘、來來去去的只算一次 |
 | `unit/local_helper/test_local_helper_display.py` | ADR-0312：小幫手視窗跟著螢幕縮放的倍數、字型選擇、宣告縮放失敗不影響服務 |
 | `unit/test_local_protocol_parity.py` | ADR-0312：小幫手和 Touka 兩份協議相同 |
 | `unit/test_local_bridge_folders.py` | ADR-0330：Touka 收下的開放名單：離線、等待、過期、新舊與重開、換配對清掉；版本不符說是哪一邊舊 |
@@ -1698,6 +1698,7 @@ python scripts/guard_all.py
 | `e2e-real/mcp-recovery.spec.ts` ⭐ | ADR-0295 決定 15 實際驗證：假 MCP 斷在健康檢查、斷在工具呼叫中，產品都停在失聯（後端紀錄多一行斷線、狀態 error），測試端重新啟動後工具照常用、表單答案回到模型；釘住產品斷線不自動重連的現況 |
 | `e2e-real/session-save.spec.ts` ⭐ | ADR-0295 實際驗證：這一頁新建的對話點一下再送、切走再點回來再送、設家後下一則與改名、設家又取消、輪流換家後舊家再送、連續換兩次家（清單只剩最後一段是家）、回覆還在跑時設家或把家換走、收尾保存延後期間設家（都不跳提示，ADR-0301）、回覆後重新整理（存檔不變、沒有提示、下一則直接送出）、有工具步驟的回覆重新整理後完整、原頁沒存完整內容時重播補回、模型失敗恢復後重新整理、模型清單延後 2 秒時先按送出（提示還在載入、文字留著），清單回來再送才有回覆且模型只收到一次 |
 | `e2e-real/interrupted-turn.spec.ts` ⭐ | ADR-0364 實際驗證：直接存一段 Touka 重開時被打斷、已合併回來的對話（`generationFailed`＋`interrupted`），打開後跑到一半的步驟寫「結果不明」、等核准的寫「沒有執行」，工具組摘要照實寫、整組沒有轉圈或閃爍、沒有可以按的核准卡 |
+| `e2e-real/stop-not-sent.spec.ts` ⭐ | ADR-0353 PR 7-0 實際驗證：停止沒送到後端時畫面說得出來、不會自己消失；「再停一次」真的停得掉；重新整理後接回那一輪、停止鈕還在，也停得掉 |
 | `src/lib/__tests__/visible_text.test.ts`、`src/hooks/settings/__tests__/useDevChannel.test.ts`、`useDevChannelHistory.test.ts`、`src/components/settings/tabs/__tests__/DevChannelSwitchCard.test.tsx`、`DevChannelReports.test.tsx`、`DevChannelAnnouncements.test.tsx`、`DevChannelTab.test.tsx` | ADR-0335 PR 2：開發者通道設定頁：每一類看不見的字元跳脫、回報與公告保留的空白不同；憑證只在記憶體、作廢或換人時清掉；打開與換人的確認文案條件、關閉直接送；錯誤碼對到訊息；不可信標示、純文字、最新的在上；讀不到或壞檔照實顯示；晚回來的舊請求不蓋新結果 |
 | `src/components/chat/__tests__/IncognitoHookNotice.test.tsx` ⭐ | ADR-0292 無痕提示：有 hook 才提示、一般對話不查、中途打開下一則就提示、查不到維持上次 |
 | `e2e/mcp-oauth.spec.ts` ⭐ | ADR-0206 P8-A Playwright：callback 當前 URL 無 state/code canary、local/session storage 與 console/message surface 無秘密、exact origin/source opaque message。 |

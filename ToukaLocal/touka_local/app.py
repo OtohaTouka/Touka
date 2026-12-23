@@ -24,7 +24,7 @@ from touka_local.cage_launch import Desks, Launcher
 from touka_local.cage_launch_api import WindowsLaunchApi
 from touka_local.cage_sweep import sweep
 from touka_local.cage_sweep_api import WindowsSweepApi
-from touka_local.cage_watch import CageWatch, DriveWatch
+from touka_local.cage_watch import AwakeClock, CageWatch, DriveWatch
 from touka_local.cages import MAKING, CageKeeper, OpenStopped, cage_is_ready
 from touka_local.connection import ToukaClient, check_port
 from touka_local.display import (
@@ -1942,8 +1942,7 @@ def main() -> int:
             ready=cage_is_ready(cage_api, user),
             look=lambda cage, **more: look_inside(cage_api, user, cage, pathext=pathext, **more),
             used=runs.used,
-            # 電腦睡著的時間不算：不然睡醒會以為檢查卡住了
-            clock=lambda: winapi.awake_seconds() or time.monotonic(),
+            clock=AwakeClock(winapi.awake_seconds, time.monotonic),
             spawn=_spawn,
         ),
         drives=DriveWatch(

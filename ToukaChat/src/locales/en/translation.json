@@ -2849,7 +2849,10 @@
       "models_loading": "The model list is still loading. Please wait a moment and send again.",
       "models_unavailable": "Couldn't load the model list. Check the connection and reload.",
       "new_conversation_title": "New conversation",
-      "background_limit_reached": "Background generation limit reached (up to 5 conversations at once). Stop one first or try again later."
+      "background_limit_reached": "Background generation limit reached (up to 5 conversations at once). Stop one first or try again later.",
+      "stop_not_sent": "The stop did not go through; the soul may still be working.",
+      "stop_again": "Stop again",
+      "stop_sent": "Stopped."
     },
     "use_agent_brain_notice": {
       "message": "This agent has no primary model yet. Please choose one.",
