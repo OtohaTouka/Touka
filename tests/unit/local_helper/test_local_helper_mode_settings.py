@@ -75,6 +75,14 @@ def test_settings_in_use_for_a_moment_are_read_again(tmp_path: Path, monkeypatch
     assert load_settings(tmp_path / "settings.json") == kept
 
 
+def test_a_missing_file_is_not_waited_for(tmp_path: Path, monkeypatch) -> None:
+    """還沒配對的人每次開機都沒有這些檔。"""
+    waits = _busy(monkeypatch, 0)
+    assert ModeSwitches(tmp_path).decision_key() is None
+    assert load_settings(tmp_path / "settings.json") == Settings()
+    assert waits == []
+
+
 def test_files_in_use_for_long_are_not_taken_as_missing(tmp_path: Path, monkeypatch) -> None:
     """一直讀不到就說讀不到（``main`` 請人再打開一次），不當成沒有配對；總共只等 3 秒。"""
     save_decision_key(tmp_path / DECISION_KEY_FILE, KEY)
