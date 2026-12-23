@@ -28,7 +28,7 @@ LEASE = "L" * 22
 
 
 def _program(run: str = "r1", **changes: Any) -> dict[str, Any]:
-    return {"run": run, "seconds": 5, "stopping": False, **changes}
+    return {"run": run, "seconds": 5, "stopping": False, "starting": False, **changes}
 
 
 def _news(
@@ -101,12 +101,13 @@ def test_while_a_program_runs_it_is_sent_more_often(clock) -> None:
         _news(blocked=("run_crowded",), running=(_program(),)),
         _news(waiting="job-1", running=(_program(),)),
         _news(running=(_program(stopping=True),)),
+        _news(running=(_program(starting=True),)),
         _news(running=(_program(), _program("r2"))),
         _news(running=()),
         _news(running=(_program(),), recent=(_program("r0"),)),
     ],
     ids=[
-        *("lease", "paused", "last_end", "blocked", "waiting", "stopping"),
+        *("lease", "paused", "last_end", "blocked", "waiting", "stopping", "starting"),
         *("another", "gone", "ended"),
     ],
 )

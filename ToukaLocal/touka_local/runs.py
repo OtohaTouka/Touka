@@ -68,6 +68,8 @@ _SETTLE_STEP_SECONDS: Final = 0.2
 _WAIT_SECONDS: Final = 10.0
 # 這次登入的視窗資源 Windows 最多給 65,536 個，全部的程式共用：快用完就停，不然人按不到停止
 _MAX_SCREEN_OBJECTS: Final = 45_000
+# 這麼多下問不到，就當成太多
+_COUNT_LASTS_BEATS: Final = 10
 # 按了停止這麼久 Job 還不空：核心的 I/O 收不完
 _STUCK_SECONDS: Final = 30.0
 # 剛好用 259 結束的，Windows 說它還在跑；Job 空了就知道不是
@@ -135,13 +137,14 @@ class Unclean(NamedTuple):
 
 
 class Running(NamedTuple):
-    """給主視窗列出來的一個：跑了幾秒、是不是正在停。"""
+    """給主視窗列出來的一個：跑了幾秒、是不是正在停、是不是還沒開始（在等上一個收乾淨）。"""
 
     id: str
     command: str
     place: str
     seconds: float
     stopping: bool
+    starting: bool = False
 
 
 class JobApi(Protocol):
@@ -267,6 +270,7 @@ class Runs:
         self._beats = 0.0
         self._window = 0.0
         self._crowded = False
+        self._counted = 0.0
         self._stopper_at: float | None = None
         # 上一圈結束不了的原因
         self._not_ended: BaseException | None = None
@@ -328,6 +332,7 @@ class Runs:
                     run.approved.place,
                     self._clock() - run.at,
                     bool(run.why),
+                    not run.began,
                 )
                 for run in self._active()
             ]
@@ -338,7 +343,9 @@ class Runs:
             now = self._clock()
             mine = [run for run in self._runs.values() if run.approved.pairing == pairing]
             running = [
-                {**_seen(run, now), "stopping": bool(run.why)} for run in mine if run.running
+                {**_seen(run, now), "stopping": bool(run.why), "starting": not run.began}
+                for run in mine
+                if run.running
             ]
             ended = [run for run in reversed(mine) if not run.running][:MAX_REPORTED_ENDED]
             recent = [
@@ -522,7 +529,10 @@ class Runs:
         self._guarded("counting the windows of", self._count_screen_objects)
 
     def _count_screen_objects(self) -> None:
+        if self._beats - self._counted > _COUNT_LASTS_BEATS:
+            self._crowded = True
         self._crowded = self._api.screen_objects() > _MAX_SCREEN_OBJECTS
+        self._counted = self._beats
 
     def _tell_not_ended(self) -> None:
         failed, self._not_ended = self._not_ended, None

@@ -1480,7 +1480,7 @@
           "lease_account_unread": "Touka cannot read your account right now (a backup may be being restored); this usually passes soon",
           "lease_folder": "the Touka folder's permissions have a problem or are still being checked; see the helper's main window",
           "run_not_stopped": "an earlier program has not fully stopped; see the helper's main window",
-          "run_crowded": "too many windows are open on this computer; close some and try again",
+          "run_crowded": "window resources are running out, or the helper cannot check them right now; close some windows and try again",
           "run_too": "too many programs were run; try again later",
           "helper_closing": "the helper is closing",
           "other": "the reason is in the helper's main window"
@@ -1506,6 +1506,7 @@
         "about": "{{soul}} · {{title}} · {{folder}}",
         "state": "{{by}} · {{state}}",
         "running": "Running for {{time}}",
+        "starting": "Not started yet",
         "ended": "Ended {{time}} ago: {{why}}",
         "by": {
           "helper_window": "you approved it in the helper",
@@ -1528,7 +1529,7 @@
           "paused": "stopped because the lease ended or paused, or the helper lost touch with Touka",
           "folder": "stopped because its folder is no longer open for programs",
           "screen": "stopped for safety: it might have been able to reach your screen",
-          "crowded": "stopped because too many windows were open",
+          "crowded": "stopped because window resources were running out, or the helper could not check them",
           "unwatched": "stopped because the helper could no longer watch it",
           "other": "stopped; the reason is in the helper's main window"
         }
