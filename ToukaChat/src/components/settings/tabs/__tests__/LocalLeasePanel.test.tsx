@@ -140,7 +140,7 @@ describe('LocalLeasePanel（ADR-0353 PR 7b）', () => {
     });
 
     it.each([
-        ['changed', '租約已經換過或沒有了，這次沒有結束什麼。'],
+        ['changed', 'Touka 找不到那個租約（可能換過、結束了，或小幫手剛好沒連上），這次沒有結束什麼。'],
         ['failed', /不確定有沒有送到/],
     ] as const)('要求結束沒成功（%s）就說', (problem, text) => {
         lease(active);
@@ -159,6 +159,12 @@ describe('LocalLeasePanel（ADR-0353 PR 7b）', () => {
         held.lease = { kind: 'denied' };
         rerender(<LocalLeasePanel programFolder={false} />);
         expect(screen.getByText('只有產生配對碼的人看得到租約和在跑的程式。')).toBeDefined();
+        expect(screen.queryByText('裝好之後你要做的')).toBeNull();
+    });
+
+    it('看不到租約時不列步驟：說不出做完了沒有', () => {
+        lease({ state: 'unknown' });
+        shown(true);
         expect(screen.queryByText('裝好之後你要做的')).toBeNull();
     });
 

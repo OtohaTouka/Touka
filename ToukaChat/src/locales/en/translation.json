@@ -1471,7 +1471,7 @@
         "separator": "; ",
         "end": "End lease",
         "end_confirm": "Running programs stop too; a move or delete list already being carried out does not. If you suspect a break-in, choose “全部停止並收回租約” (Stop everything and end the lease) from the helper icon at the bottom right instead.",
-        "end_changed": "The lease has changed or is gone, so nothing was ended.",
+        "end_changed": "Touka cannot find that lease (it may have changed or ended, or the helper is not connected right now), so nothing was ended.",
         "end_failed": "Not sure whether it was sent. Check the status above or the helper.",
         "why": {
           "lease_exposed": "the helper is exposed to others, so it stopped for safety",

@@ -47,6 +47,11 @@ describe('ToolStepRow：在使用者電腦上跑的程式', () => {
     expect(screen.queryByText(/隔離在/)).toBeNull();
   });
 
+  it('真的跑了但失敗：資料夾照樣寫', () => {
+    render(<ToolStepRow step={run({ status: 'error', result: '❌ Run r ended with exit code 3.' })} />);
+    expect(screen.getByText(/隔離在「Game」/)).toBeDefined();
+  });
+
   it.each([
     ['presence_lapsed', /超過 1 小時沒有操作/],
     ['no_lease', /沒有可以用的租約/],

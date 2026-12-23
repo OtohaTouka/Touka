@@ -59,6 +59,7 @@ describe('useLocalLease', () => {
         ['換成新的了', { ...active, lease_id: 'L2' }, 'failed', false],
         ['已經在等它結束', { ...active, state: 'ending' }, 'failed', false],
         ['已經結束', { state: 'ended', lease_id: null }, 'failed', false],
+        ['結束了還沒存好', { state: 'unsaved', lease_id: null }, 'failed', false],
         ['換成新的了', { ...active, lease_id: 'L2' }, 'changed', true],
         ['沒有租約了', { state: 'none', lease_id: null }, 'changed', false],
     ])('要求結束沒成功，後來%s：該清掉的真的清掉，之後看不到時也不再出現（%j、%s）', async (_name, later, kind, stays) => {

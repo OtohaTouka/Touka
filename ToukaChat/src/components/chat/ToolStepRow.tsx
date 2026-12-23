@@ -154,7 +154,8 @@ export function ToolStepRow({ step, notes, card, readOnly = false }: ToolStepRow
   // P2b：執行中若已有 live 輸出（streamed result）也允許展開即時觀看
   const canExpand = !!step.result;
   const memoryAccess = describeMemoryAccess(step);
-  const folder = step.blocked || step.status === 'error' ? null : programFolder(step);
+  // 沒跑成的才有 errorClass；跑了但失敗的照樣寫在哪個資料夾
+  const folder = step.blocked || parsed.errorClass ? null : programFolder(step);
   const refused = refusalKey(step.tool, parsed.reason);
   const timing = describeTiming(step, t);
   const shownNotes = rowNotes(step, notes);

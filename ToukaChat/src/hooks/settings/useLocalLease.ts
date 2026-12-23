@@ -6,7 +6,7 @@ import { askLocalBridge, useLocalBridgeRead } from './useLocalBridgeRead';
 const requestLease = (signal: AbortSignal) => fetchTouka(getActiveProxyUrl(), '/v1/local-bridge/lease', { signal });
 
 /** 說得出那個租約不在了的狀態。 */
-const SETTLED: readonly string[] = ['none', 'ended', 'ending'];
+const SETTLED: readonly string[] = ['none', 'ended', 'ending', 'unsaved'];
 
 /** 租約現在怎麼樣，以及要求小幫手結束它（ADR-0353 PR 7b）。有沒有結束只看重讀回來的狀態。 */
 export function useLocalLease() {
