@@ -693,7 +693,7 @@ async def test_a_stopped_turn_ends_even_if_its_generator_does_not_close(
         await asyncio.wait([producer])
     assert producer.exception() is None
     assert chat.get_state(SID)["status"] == "cancelled"
-    assert await rows() == []
+    await eventually_no_rows()  # 停止的存檔點在背景刪
 
 
 @pytest.mark.parametrize("again", ["new_turn", "shutdown"])
