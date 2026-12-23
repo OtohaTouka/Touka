@@ -376,6 +376,19 @@ def test_one_that_has_not_started_is_told_as_such(world: World, monkeypatch: Any
     assert seen == [(True, True), (False, False)]
 
 
+def test_one_that_could_not_start_never_says_it_ran(world: World, monkeypatch: Any) -> None:
+    """沒開成、還在收尾的那一下也不說「跑了幾秒」。"""
+
+    def full(*_given: Any) -> None:
+        raise OSError(28, "disk full")
+
+    monkeypatch.setattr(world.windows, "create", full)
+    with pytest.raises(Refused):
+        world.start()
+    ((told,), _done) = world.runs.told_to("fp-1")
+    assert (world.runs.running()[0].starting, told["starting"]) == (True, True)
+
+
 def test_only_the_last_ones_are_told_and_the_newest_comes_first(world: World) -> None:
     done = [_ended(world) for _ in range(12)]
     assert [one["run"] for one in world.runs.told_to("fp-1")[1]] == done[:1:-1]
@@ -672,6 +685,22 @@ def test_not_knowing_the_windows_of_the_session_for_long_stops_it(world: World) 
     world.windows.objects = 8_000
     world.tick()
     world.start()
+
+
+def test_counting_that_works_never_looks_like_too_many(world: World, monkeypatch: Any) -> None:
+    """跑很久、每次都問得到：問的那一刻也不能是「太多」，跟著程式的那條看到就會停掉它。"""
+    run = world.start()
+    seen: list[bool] = []
+
+    def count() -> int:
+        seen.append(world.runs._crowded)
+        return 8_000
+
+    monkeypatch.setattr(world.windows, "screen_objects", count)
+    for _ in range(15):
+        world.tick()
+    assert (len(seen), any(seen)) == (15, False)
+    assert world.job(run).alive
 
 
 def test_reaching_the_screen_stops_it_at_once(world: World) -> None:

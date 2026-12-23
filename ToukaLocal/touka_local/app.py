@@ -214,7 +214,10 @@ _CLOSE_CONFIRM_TITLE: Final = "結束小幫手"
 _CLOSE_CONFIRM_TEXT: Final = (
     "結束之後，靈魂就不能用你電腦上的檔案，它正在跑的程式也會全部停掉。確定要結束嗎？"
 )
-_FILES_IN_USE: Final = "讀不到小幫手存的設定或配對。請再打開一次；一直這樣就重新開機。"
+_FILES_IN_USE: Final = (
+    "讀不到「{}」，小幫手的設定或配對在裡面。請先關掉這個訊息，再打開一次；一直這樣就重新開機。"
+)
+_REMOVE_STOPS: Final = "拿掉的話，靈魂在裡面正在跑的程式會停。要拿掉嗎？"
 _CLOSE_CANCELLED: Final = "有視窗在等你決定，小幫手先不關。"
 _CLOSE_BLOCKED_TEXT: Final = "有視窗在等你決定，請先核准或拒絕。"
 _PATHS_PANEL_LINES: Final = 6
@@ -1035,12 +1038,9 @@ class MainWindow:
             return
         grant = next((g for g in self._grants.grants() if g.name == name), None)
         if grant is not None and grant.executable:
-            with self._dialogs.showing():
-                ok = messagebox.askyesno(
-                    TRAY_TITLE, "可以跑程式的資料夾只能拿掉，不能直接改權限。要拿掉嗎？"
-                )
-            if ok:
-                self._change_grants(lambda: self._grants.remove(name))
+            self._ask_to_remove(
+                name, f"可以跑程式的資料夾只能拿掉，不能直接改權限。{_REMOVE_STOPS}"
+            )
         elif grant is not None:
             self._change_grants(
                 lambda: self._grants.set_writable(name, writable=not grant.writable)
@@ -1052,7 +1052,15 @@ class MainWindow:
             self._forget_exec_record(name.removeprefix(_RECORD_ROW))
         elif name is not None and name.startswith(_CAGE_ROW):
             self._dismiss_left(name.removeprefix(_CAGE_ROW))
+        elif any(grant.name == name and grant.executable for grant in self._grants.grants()):
+            self._ask_to_remove(name, _REMOVE_STOPS)
         elif name is not None:
+            self._change_grants(lambda: self._grants.remove(name))
+
+    def _ask_to_remove(self, name: str, text: str) -> None:
+        with self._dialogs.showing():
+            ok = messagebox.askyesno(TRAY_TITLE, text)
+        if ok:
             self._change_grants(lambda: self._grants.remove(name))
 
     def _change_grants(self, change: Callable[[], None]) -> None:
@@ -1449,7 +1457,7 @@ class MainWindow:
             self._leave()
         elif decision == CLOSE_WAIT:
             self._closing = True
-            self._say("做完手上這項、把程式停乾淨就會關閉。")
+            self._say("正在停下靈魂的程式，做完手上這項就會關閉。")
         else:
             self._say(_CLOSE_BLOCKED_TEXT)
 
@@ -1850,9 +1858,10 @@ def main() -> int:
         settings = load_settings(settings_file)
         environment = load_environment(environ, settings.touka_folder)
         switches = ModeSwitches(Path(environment.helper_dir))
-    except OSError:
+    except OSError as exc:
         # 照舊開下去的話，租約會以「配對換了」結束
-        messagebox.showerror(TRAY_TITLE, _FILES_IN_USE)
+        file = Path(exc.filename or settings_file).name
+        messagebox.showerror(TRAY_TITLE, _FILES_IN_USE.format(file))
         return 1
     except Refused:
         messagebox.showerror(TRAY_TITLE, "小幫手的設定不完整，請重新安裝。")

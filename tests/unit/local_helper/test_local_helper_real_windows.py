@@ -1597,19 +1597,27 @@ def test_no_new_lease_while_something_is_not_stopped(main_window, monkeypatch) -
     assert window._look_before_a_lease() == "run_not_stopped"
 
 
-def test_files_that_stay_in_use_do_not_open_the_helper(monkeypatch) -> None:
+@pytest.mark.parametrize("reader", ["load_settings", "ModeSwitches"])
+def test_files_that_stay_in_use_do_not_open_the_helper(monkeypatch, tmp_path, reader: str) -> None:
     """當成沒有配對開下去的話，租約會被結束，人還去重新配對。"""
     said: list[str] = []
 
-    def in_use(_file: Path) -> Settings:
-        raise PermissionError(13, "in use")
+    def in_use(_file: Path) -> None:
+        raise PermissionError(13, "in use", str(tmp_path / "the-file"))
 
     monkeypatch.setattr(app_module.winapi, "acquire_single_instance", lambda: True)
     monkeypatch.setattr(app_module.winapi, "create_show_event", lambda: None)
-    monkeypatch.setattr(app_module, "load_settings", in_use)
+    monkeypatch.setattr(app_module, "load_settings", lambda _file: Settings())
+    monkeypatch.setattr(
+        app_module, "load_environment", lambda *_given: SimpleNamespace(helper_dir=str(tmp_path))
+    )
+    monkeypatch.setattr(app_module, reader, in_use)
     monkeypatch.setattr(app_module.messagebox, "showerror", lambda _title, text: said.append(text))
     assert app_module.main() == 1
-    assert ["再打開一次" in text for text in said] == [True]
+    (text,) = said
+    assert "「the-file」" in text
+    # 訊息開著時再開一次，第二個只會安靜結束
+    assert "先關掉這個訊息，再打開一次" in text
 
 
 def test_stopping_everything_ends_the_lease_and_the_batch(main_window, monkeypatch) -> None:
@@ -2149,6 +2157,31 @@ def test_one_without_a_cage_has_to_be_opened_again(main_window, monkeypatch) -> 
     window._make_exec()
     assert started == [running.path] * 2
     assert "不用再開一次" in str(window._notice["text"])
+
+
+@pytest.mark.parametrize("button", ["_remove", "_toggle"])
+def test_a_folder_that_runs_programs_is_only_removed_after_asking(
+    main_window, monkeypatch, button: str
+) -> None:
+    window, _switches, _helper = main_window
+    book = window._grants
+    running = replace(book.grants()[0], executable=True)
+    monkeypatch.setattr(book, "grants", lambda: [running])
+    removed: list[str] = []
+    monkeypatch.setattr(book, "remove", removed.append)
+    asked: list[str] = []
+    answers = iter([False, True])
+
+    def ask(_title: str, text: str, **_kwargs: object) -> bool:
+        asked.append(text)
+        return next(answers)
+
+    monkeypatch.setattr(app_module.messagebox, "askyesno", ask)
+    for kept in (True, False):
+        window._grant_table.selection_set(running.name)
+        getattr(window, button)()
+        assert removed == ([] if kept else [running.name])
+    assert ["正在跑的程式會停" in text for text in asked] == [True, True]
 
 
 # --- 定期檢查的結果（ADR-0353 PR 4e）---

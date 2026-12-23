@@ -1808,7 +1808,7 @@ def test_the_helper_does_not_close_while_a_command_waits(helper: _Helper) -> Non
 def test_touka_is_told_how_the_lease_and_the_programs_are(helper: _Helper) -> None:
     current = helper.lease.current()
     assert current is not None
-    program = {"run": "run-1", "stopping": False}
+    program = {"run": "run-1", "stopping": False, "starting": False}
     helper.runs.programs["fp-1"] = ([program], [{"run": "run-0"}])
     helper.poll()
     report = helper.client.told[-1]
@@ -1854,7 +1854,8 @@ def test_the_next_pairing_is_told_nothing_of_the_last_one(helper: _Helper, fs) -
     """程式、租約、等人按的搬移清單都是上一個人的（獨立審查）。"""
     fs.add_file("D:\\Photos\\a.txt")
     items = {"items": [{"op": "delete", "path": "Photos/a.txt"}], "reason": "整理"}
-    helper.runs.programs["fp-1"] = ([{"run": "run-1", "stopping": True}], [{"run": "run-0"}])
+    program = {"run": "run-1", "stopping": True, "starting": False}
+    helper.runs.programs["fp-1"] = ([program], [{"run": "run-0"}])
     helper.poll(job=_reply("propose", items)["job"])
     helper.poll()
     assert helper.client.told[-1]["waiting"] == "job-1"
@@ -1943,7 +1944,8 @@ def test_a_report_that_was_on_its_way_does_not_hold_up_the_new_connection(helper
 
 def test_the_old_connection_is_told_only_its_own(helper: _Helper, monkeypatch) -> None:
     """poll 完、還沒回報就換了配對：送出的還是舊的那個連線，只能有它自己的。"""
-    helper.runs.programs["fp-2"] = ([{"run": "run-9", "stopping": False}], [])
+    program = {"run": "run-9", "stopping": False, "starting": False}
+    helper.runs.programs["fp-2"] = ([program], [])
     first, second = helper.client, _Client(fingerprint="fp-2")
     folders = helper.service._report_folders
 

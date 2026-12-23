@@ -332,7 +332,7 @@ class Runs:
                     run.approved.place,
                     self._clock() - run.at,
                     bool(run.why),
-                    run.starting,
+                    not run.began,
                 )
                 for run in self._active()
             ]
@@ -343,7 +343,7 @@ class Runs:
             now = self._clock()
             mine = [run for run in self._runs.values() if run.approved.pairing == pairing]
             running = [
-                {**_seen(run, now), "stopping": bool(run.why), "starting": run.starting}
+                {**_seen(run, now), "stopping": bool(run.why), "starting": not run.began}
                 for run in mine
                 if run.running
             ]
