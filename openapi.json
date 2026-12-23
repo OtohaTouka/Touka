@@ -17648,6 +17648,102 @@
         }
       }
     },
+    "/v1/ui/sessions/{session_id}/waiting": {
+      "get": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "List Waiting Items",
+        "description": "你離開之後，這段對話裡被擋下的動作（最近 30 天，新的在前）.",
+        "operationId": "list_waiting_items_v1_ui_sessions__session_id__waiting_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WaitingListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/sessions/{session_id}/waiting": {
+      "get": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "List Waiting Items",
+        "description": "你離開之後，這段對話裡被擋下的動作（最近 30 天，新的在前）.",
+        "operationId": "list_waiting_items_ui_sessions__session_id__waiting_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WaitingListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/admin/setup/status": {
       "get": {
         "tags": [
@@ -35701,6 +35797,69 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "WaitingItem": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "tool": {
+            "type": "string",
+            "title": "Tool"
+          },
+          "preview": {
+            "type": "string",
+            "title": "Preview",
+            "description": "指令或檔案位置的開頭；MCP 工具一律是空的"
+          },
+          "reason_code": {
+            "type": "string",
+            "enum": [
+              "presence_lapsed",
+              "human_only",
+              "hook",
+              "breaker",
+              "review_denied",
+              "review_unavailable",
+              "review_escalated",
+              "approval_required"
+            ],
+            "title": "Reason Code"
+          },
+          "created_at": {
+            "type": "integer",
+            "title": "Created At",
+            "description": "UNIX epoch，毫秒"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "tool",
+          "preview",
+          "reason_code",
+          "created_at"
+        ],
+        "title": "WaitingItem",
+        "description": "一個被擋下的動作；文字已遮過金鑰、截短，是靈魂寫的字，不能當成人說的話."
+      },
+      "WaitingListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/WaitingItem"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "WaitingListResponse",
+        "description": "這段對話最近 30 天的清單，新的在前（最多 200 筆）."
       },
       "WebAuthnAssertionOptions": {
         "properties": {

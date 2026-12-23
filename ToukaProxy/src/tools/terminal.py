@@ -33,7 +33,7 @@ from typing import Any
 from memory_server.utils.no_follow import LINK_REFUSED_MESSAGE, LinkRefusedError
 from memory_server.utils.zone_paths import HandoffKind, ZonePath, ZoneSegmentError
 from src.models.identity import AgentIdentity  # noqa: TC001, TC002
-from src.services import destructive_ops, tool_errors
+from src.services import destructive_ops, tool_errors, waiting_list
 from src.services.approval_flow import presence_lapsed_error, window_unshowable
 from src.services.approval_stats import approval_stats, skip_for
 from src.services.autonomy import autonomy_service
@@ -107,6 +107,7 @@ from src.utils.presence import (
     PARENT_IDENTITY,
     PARENT_PRESENCE_LAPSED,
     PARENT_TURN_ENDED,
+    PRESENCE_LAPSED,
     RELAXABLE_TURN,
     TURN_STREAM_ID,
     blocked_call_suggestion,
@@ -1172,13 +1173,17 @@ def _refused_at_start(
     return _too_many_running(owner) if background else None
 
 
-def _policy_refusal(command: str, ctx: Any, now: float, strategy: str) -> str:
+async def _policy_refusal(command: str, ctx: Any, now: float, strategy: str) -> str:
     """政策沒放行、也沒有人或審查員核准時的拒絕.
 
     已降級的說降級，不說是危險指令（ADR-0366）：層級變 none、YOLO 封頂成 Auto 後要審查員卻沒審過，
-    或執行器放行只看不改的指令之後、到這裡之前剛好降級，變回要送審（ADR-0371）。
+    或執行器放行只看不改的指令之後、到這裡之前剛好降級，變回要送審（ADR-0371）。因為降級才拒絕的
+    記進「等你回來」清單（ADR-0374）。
     """
     if strategy != "DENY" and commands_lapsed(ctx, now):
+        await waiting_list.note(
+            ctx, tool="execute_command", code=PRESENCE_LAPSED, args={"command": command}
+        )
         return _lapsed(command, ctx)
     return tool_errors.build_tool_error(
         tool_errors.PERMISSION_DENIED,
@@ -1276,7 +1281,7 @@ async def execute_command(
     )
     human_approved = strategy in ("HUMAN_ONLY", "REVIEW") and preapproved
     if strategy not in RUNNABLE_STRATEGIES and not (human_approved or reviewer_approved):
-        return _policy_refusal(command, ctx, now, strategy)
+        return await _policy_refusal(command, ctx, now, strategy)
     dangerous = strategy != "ALLOW"
     waits = dangerous and not (kwargs.get("_hitl_preapproved") or reviewer_approved)
     refused = _refused_at_start(command, ctx, owner, background=background or waits)

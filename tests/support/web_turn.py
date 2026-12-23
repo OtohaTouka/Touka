@@ -10,7 +10,7 @@ import sys
 from typing import TYPE_CHECKING, Any
 
 from src.models.identity import AgentIdentity
-from src.models.session_persistence import IncognitoStreamAdmission
+from src.models.session_persistence import IncognitoStreamAdmission, PersistedStreamAdmission
 from src.services import stream_buffer_service as buffer_mod
 from src.services.interjection_queue import InMemoryInterjectionQueue
 from src.services.stream_buffer_service import StreamBufferService
@@ -45,11 +45,16 @@ async def web_turn(
     session_id: str = "s-hook",
     owner: AgentIdentity = OWNER,
     clock: TurnPresence | None = None,
+    persistent: bool = False,
 ) -> tuple[StreamEntry, TurnPresence, dict[str, Any]]:
-    """開一條網頁串流；回傳（串流、時鐘、要併進 ctx 的欄位）。"""
+    """開一條網頁串流；回傳（串流、時鐘、要併進 ctx 的欄位）。``persistent``：會存檔的那種。"""
     turn_clock = clock if clock is not None else fresh()
-    admission = IncognitoStreamAdmission(
-        mode="incognito", user_parent_id="u", assistant_node_id="a"
+    admission = (
+        PersistedStreamAdmission(
+            mode="persistent", revision="r", user_parent_id="u", assistant_node_id="a"
+        )
+        if persistent
+        else IncognitoStreamAdmission(mode="incognito", user_parent_id="u", assistant_node_id="a")
     )
     entry = await buffer.create(
         session_id, identity=owner, admission=admission, presence=turn_clock
@@ -61,4 +66,6 @@ async def web_turn(
         TURN_STREAM_ID: entry.stream_id,
         "human_principal_id": owner.agent_id,
     }
+    if persistent:  # 和 ``_authorize_ui_persistence`` 的持久分支寫的一樣
+        extra |= {"incognito": False, "ui_persistent_turn": True}
     return entry, turn_clock, extra

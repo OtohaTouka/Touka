@@ -29,7 +29,13 @@ from src.protocols.mcp.interaction import (
     bind_mcp_interaction,
 )
 from src.protocols.mcp.mrtr import McpMrtrAuthorizationError
-from src.services import approval_flow, mcp_vault_jail, tool_errors, tool_previews
+from src.services import (
+    approval_flow,
+    mcp_vault_jail,
+    tool_errors,
+    tool_previews,
+    waiting_list,
+)
 from src.services.approval_stats import CardStatsTag, approval_stats, skip_for
 from src.services.attended_review import ActionFacts, attended_context_for
 from src.services.auto_reviewer import (
@@ -89,8 +95,8 @@ from src.utils.auth_mode import AUTO_MODES, normalize_auth_mode
 from src.utils.command_safety import effective_shell
 from src.utils.hard_floor import floor_tool_action
 from src.utils.isolation_policy import LOCAL_TERMINAL_TOOL
+from src.utils.mcp_request_identity import USER_SCOPED_MCP_UNAVAILABLE, user_scoped_mcp_allowed
 from src.utils.mcp_request_identity import mcp_request_context as build_mcp_request_context
-from src.utils.mcp_request_identity import user_scoped_mcp_allowed
 from src.utils.presence import (
     PRESENCE_LAPSED,
     RELAXABLE_TURN,
@@ -147,6 +153,7 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Mapping
 
     from src.models.policy import PolicyDecision
+    from src.models.waiting_list import WaitingReason
     from src.services.approval_service import ApprovalResolution
     from src.services.auto_reviewer import ReviewOutcome
     from src.services.hooks.tool_hooks import PreToolOutcome
@@ -539,6 +546,14 @@ def _unattended_denial(
     return None
 
 
+async def _note_waiting(
+    call: _ApprovalCall, code: WaitingReason | Callable[[], WaitingReason | None] | None
+) -> None:
+    """已經拒絕之後記進「等你回來」清單（ADR-0374）；MCP 只記名稱，不看參數."""
+    args = None if call.hook_call.mcp_server else call.args
+    await waiting_list.note(call.ctx, tool=call.name, code=code, args=args)
+
+
 async def _report_review_usage(call: _ApprovalCall, usage: ReviewUsage) -> None:
     """有送出去的審查才算：加進這一回合的累計，送 ``review_usage`` 給畫面（每次送累計值）.
 
@@ -704,7 +719,7 @@ class ToolExecutor:
             "conversation with a soul while the user is present.",
             suggestion="Do not retry this tool in this run.",
             denied_tool=name,
-            reason="user_scoped_mcp_unavailable",
+            reason=USER_SCOPED_MCP_UNAVAILABLE,
         )
 
     async def _await_human_approval(
@@ -819,7 +834,9 @@ class ToolExecutor:
         attended_basis = clearance.reviewed_attended or _readonly_level(call) in AUTO_MODES
         if attended_basis and turn_lapsed(call.ctx, get_current_epoch()):
             lapsed = approval_flow.presence_lapsed_error(call.name, call.ctx)
-            return _Clearance(blocked=await _emit_held(call, lapsed, PRESENCE_LAPSED))
+            blocked = await _emit_held(call, lapsed, PRESENCE_LAPSED)
+            await _note_waiting(call, PRESENCE_LAPSED)
+            return _Clearance(blocked=blocked)
         _note_readonly_auto_allow(call, clearance)
         return clearance
 
@@ -902,6 +919,10 @@ class ToolExecutor:
         if denied_text is not None:
             blocked = await _emit_held(
                 call, denied_text, review.code if review is not None else decision.reason
+            )
+            await _note_waiting(
+                call,
+                lambda: waiting_list.waiting_reason(decision, hook=pre_hooks.ask, review=review),
             )
             return _Clearance(blocked=blocked)
         return _Clearance(
@@ -1011,9 +1032,10 @@ class ToolExecutor:
                 escalated_reason=escalated_reason,
                 resolution=resolution,
             )
+        lapsed = verdict == approval_flow.PRESENCE_LAPSED_VERDICT
         result_text = (
             approval_flow.presence_lapsed_error(name, ctx)
-            if verdict == approval_flow.PRESENCE_LAPSED_VERDICT
+            if lapsed
             else approval_flow.approval_denied_error(name, verdict, review_reason=escalated_reason)
         )
         logger.warning("🖐️ HITL %s: %s -> %s", verdict, call.identity.agent_id, name)
@@ -1035,6 +1057,7 @@ class ToolExecutor:
         if verdict == "cancelled" and closer == approval_flow.STOPPED_RESOLVER:
             denied_reason = STOPPED_REASON
         notify_permission_denied(ctx, call.hook_call, denied_reason)
+        await _note_waiting(call, PRESENCE_LAPSED if lapsed else None)
         return _Clearance(blocked=result_text)
 
     async def execute_to_queue(
@@ -1168,6 +1191,7 @@ class ToolExecutor:
                 ).to_result_sse()
             )
             await queue.put(None)
+            await waiting_list.note_early_refusal(ctx, name, args, offer_denial)
             return offer_denial
 
         # vault-jailed MCP（如 docgen）：不再交出任何根，工具在這裡就以固定原因拒絕、不送出；
@@ -1224,6 +1248,7 @@ class ToolExecutor:
                 ).to_result_sse()
             )
             await queue.put(None)
+            await waiting_list.note_early_refusal(ctx, name, args, prepared)
             return prepared
         local: LocalCall | None = prepared
         is_terminal = execution_class == ToolExecutionClass.TERMINAL

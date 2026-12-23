@@ -26,7 +26,7 @@ from src.protocols.mcp.environment import LaunchEnvironmentPolicy
 from src.protocols.mcp.isolated_stdio import StderrLog
 from src.protocols.registry import ProtocolServerConfig
 from src.routers.terminal import request_approval
-from src.services import tool_errors
+from src.services import tool_errors, waiting_list
 from src.services.approval_flow import (
     presence_lapsed_error,
     turn_stopped_error,
@@ -560,6 +560,9 @@ async def request_mcp_creation(
     # 熱部署）→ 立即 fail-closed，**不**呼叫 request_approval 空等 180s（比照
     # request_skill_install；H1 headless 語意保持）。
     if not kwargs.get("_interactive", False):
+        await waiting_list.note(  # Manual 下你離開之後才叫的；心跳、派工不記
+            kwargs.get("_ctx") or {}, tool="request_mcp_creation", code="approval_required"
+        )
         return (
             "Error: Deploying a new capability requires an interactive session (a human "
             "to review the generated source code and approve the hot-deploy); it cannot "

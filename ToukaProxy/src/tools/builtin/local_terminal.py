@@ -11,7 +11,7 @@ import secrets
 from typing import TYPE_CHECKING, Any, Final
 
 from src.models.local_bridge import LocalJobResult
-from src.services import approval_flow, tool_errors
+from src.services import approval_flow, tool_errors, waiting_list
 from src.services.auto_reviewer import attended_cell, unattended_breakers
 from src.services.hooks.notifications import notify_approval_card
 from src.services.hooks.tool_hooks import (
@@ -56,6 +56,7 @@ from src.utils.local_bridge_signing import (
     DECIDED_BY_YOLO,
 )
 from src.utils.local_command import why_unclear
+from src.utils.presence import PRESENCE_LAPSED
 from src.utils.tool_events import tool_stream_event
 
 from .local_helper import await_with_waiting_hint
@@ -187,6 +188,14 @@ async def _run(command: LocalCommand, ctx: Any, screen: _Screen) -> str:
     if result.status != "ok":
         if result.code in _A_NO or result.code == _NOBODY_ANSWERED:
             notify_permission_denied(ctx, hooked, result.code)
+        if check.why == GONE or result.code == _NOBODY_ANSWERED:
+            # 送出後你才離開的記進「等你回來」清單；還在場、按了停止的 ``note`` 不記
+            await waiting_list.note(
+                ctx,
+                tool=LOCAL_TERMINAL_TOOL,
+                code=PRESENCE_LAPSED,
+                args={"command": command.command},
+            )
         return await _did_not_start(result, check, ctx, hurry=hurry)
     run, data = check.run, result.data or {}
     run_id = data.get("run")
