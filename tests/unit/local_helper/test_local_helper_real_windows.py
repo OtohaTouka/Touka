@@ -1083,13 +1083,13 @@ def test_quitting_still_asks_first(shown_window, monkeypatch) -> None:
     window, _requests = shown_window
     asked: list[str] = []
 
-    def answer(title: str, _text: str, **_kwargs: object) -> bool:
-        asked.append(title)
+    def answer(_title: str, text: str, **_kwargs: object) -> bool:
+        asked.append(text)
         return False
 
     monkeypatch.setattr(app_module.messagebox, "askokcancel", answer)
     window._quit_button.invoke()
-    assert asked
+    assert ["正在跑的程式也會全部停掉" in text for text in asked] == [True]
     assert window._root.winfo_exists()
 
 
@@ -1622,6 +1622,7 @@ def test_stopping_everything_ends_the_lease_and_the_batch(main_window, monkeypat
     assert window._lease.status() is None
     assert stops == [True]
     assert window._notice.cget("text") == LEASE_STOPPED_TEXT
+    assert "已經叫" in LEASE_STOPPED_TEXT, "這時候還不知道停乾淨了沒"
     assert (TRAY_TITLE, LEASE_STOPPED_TEXT) in window._tray.notices
 
 
