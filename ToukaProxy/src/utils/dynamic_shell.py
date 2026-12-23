@@ -120,7 +120,7 @@ def plain_forms(command: str) -> list[str] | None:
 
     第一段是每一組值的整條（值代完、引號只留必要的、寫入的檔接上 ``cd`` 到的資料夾）接在一起：前後
     兩句、迴圈的前後兩圈可以用到不同時候的值。後面每一組值再各寫一次只有字的（沒有引號、賦值與重
-    導向）：黑名單有的規則只比開頭或結尾。
+    導向）：黑名單有的規則只比開頭或結尾。最後是內文會被當成參數的管線（``_as_arguments``）。
     """
     try:
         return _plain_forms(command)
@@ -158,8 +158,9 @@ def _plain_forms(command: str) -> list[str]:
     _need(0 < math.prod(map(len, used.values())) <= MAX_PLAIN_FORMS)  # 沒設過的變數沒有值：0 種
     picks = [dict(zip(used, pick, strict=True)) for pick in product(*used.values())]
     limit = MAX_PLAIN_CHARS // len(picks)
-    texts, words = zip(*(_write(statements, pick, numbers, limit) for pick in picks), strict=True)
-    forms = ["\n".join(texts), *words]
+    written = [_write(statements, pick, numbers, limit) for pick in picks]
+    texts, words, fed = zip(*written, strict=True)
+    forms = ["\n".join(texts), *words, *filter(None, fed)]
     _need(sum(map(len, forms)) <= MAX_PLAIN_CHARS)
     return forms
 
@@ -310,11 +311,11 @@ def _need_apart(word: _Word, values: dict[str, str]) -> None:
 
 def _write(
     statements: list[_Statement], pick: dict[str, str], numbers: set[str], limit: int
-) -> tuple[str, str]:
+) -> tuple[str, str, str]:
     text, words, fed = list[str](), list[str](), list[str]()
+    line, bodies = list[list[str]](), list[str]()  # 現在這條管線：每一段的字與賦值；heredoc 內文
     marked = {**pick, **dict.fromkeys(numbers, "\0")}
-    size, piped = 0, list[str]()  # 經管線傳過來的 heredoc 內文
-    writes = [">"] if any(now.writes for now in statements) else []  # 底線看整條有沒有寫檔
+    size = 0
     for now in statements:
         parts = [[pick[p.text] if p.variable else p.text for p in word] for word in now.words]
         size += sum(map(len, chain(now.before, now.after, *parts)))
@@ -332,19 +333,32 @@ def _write(
         dollars = now.signs - {"write_redirect"}  # 引號裡的也算：``PAGER='…$D…' git log``
         _need(not ((dollars or now.writes) and programs & GIT_COMMAND_WORDS))
         text += [now.joiner, *now.before, *map(_quote, argv), *now.after]
-        if now.joiner != "|":  # 多寫的句子放在整條管線後面：插在中間會把管線切斷，底線就看不到全部
-            words += fed
-            fed, piped = [], []
-        piped = now.body.split() or piped
         words += [now.joiner, *argv] if argv else []
-        if piped and (programs & _FED or REMOVE_CALL_RE.search(now.body)):
-            size += sum(map(len, piped))  # 內文變成參數：再寫一句 ``echo 內文 | xargs rm``
-            fed += [";", "echo", *piped, *writes, "|", *argv]
-        elif fed:
-            fed += ["|", *argv]
-    plain = " ".join(words + fed).lstrip(";&|\n ")
-    _need(_nothing_runs_inside(plain))
-    return " ".join(filter(None, text)), plain
+        if now.joiner != "|":
+            fed += _as_arguments(line, bodies)
+            line, bodies = [], []
+        line.append(["|", *argv, *(name for name in now.before if "=" in name)])
+        bodies += now.body.split()
+    fed += _as_arguments(line, bodies)
+    # 連同整條的字、一律當成有寫檔：有的規則看整條，不分是哪一句
+    whole = [*words, *fed, ">"] if fed else []
+    plain, extra = (" ".join(part).lstrip(";&|\n ") for part in (words, whole))
+    _need(_nothing_runs_inside(plain) and _nothing_runs_inside(extra))
+    return " ".join(filter(None, text)), plain, extra
+
+
+def _as_arguments(line: list[list[str]], bodies: list[str]) -> list[str]:
+    """內文變成參數，``echo 內文 | xargs rm``；沒有內文、沒有刪除或啟動器就不寫.
+
+    整條管線一句：底線要在同一句看到路徑和刪除。從每個啟動器開始再各一句：有的規則只看緊接著的那段。
+    """
+    starts = [at for at, stage in enumerate(line) if _FED & set(map(posixpath.basename, stage))]
+    whole = " ".join(chain(bodies, *line))
+    if not bodies or not (starts or REMOVE_CALL_RE.search(whole)):
+        return []
+    starts = sorted({0, *starts})
+    _need(len(starts) * len(whole) <= MAX_PLAIN_CHARS)  # 先量再寫
+    return [word for at in starts for word in chain([";", "echo"], bodies, *line[at:])]
 
 
 def _may_start_programs(name: str) -> bool:

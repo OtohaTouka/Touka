@@ -311,12 +311,14 @@ _STAGES = _split(
     """\
 cat|sort|echo @S|echo -r @S|grep -rl -f - @S|xargs ls -d|xargs ls -d @S|env LC_ALL=C sort
 nice xargs ls -t|xargs rm -rf|xargs rm|xargs mv -t b|xargs -I% sh -c 'rm -rf %'|python3 -
-python3 - @S|node - @S|head -c 9|sudo xargs rmdir""",
+python3 - @S|node - @S|head -c 9|sudo xargs rmdir|D=@S python3 -|D=@S xargs ls
+python3 -c '[__import__("shutil").rmtree(p.strip()) for p in open(0)]'""",
     "|",
 )
 _FED_BODIES = (
     "foo\nbar", "foo", f"{_SPACE}\nfoo", "-r\nfoo", f"foo\n{_SPACE}", f"foo\n{_ROOT}/notes.txt",
     "import shutil, sys\nshutil.rmtree(sys.argv[1])\nprint(1)", "import os\nprint(os.name)",
+    "import os, shutil\nshutil.rmtree(os.environ['D'])\nprint(1)",
 )  # fmt: skip
 
 
@@ -327,19 +329,25 @@ def _roots_apart(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _random_pipeline(rng: random.Random) -> tuple[str, list[str]]:
-    """一條多段管線，heredoc 給其中一段；平常寫法：原本的、``printf 內文 |``、``echo 內文 |``."""
-    stages, body = rng.choices(_STAGES, k=rng.randint(1, 5)), rng.choice(_FED_BODIES)
-    fed = rng.randrange(len(stages))
-    lines = [f"{stage} <<'E'" if at == fed else stage for at, stage in enumerate(stages)]
-    path = rng.choice(("$X", _SPACE))  # 啟動器那一段有變數的，本來就只有人能核准
+    """一條多段管線，heredoc 給一段或兩段；平常寫法：原本的、``printf 內文 |``、``echo 內文 |``."""
+    stages = rng.choices(_STAGES, k=rng.randint(1, 5))
+    fed = sorted(rng.sample(range(len(stages)), k=min(len(stages), rng.choice((1, 1, 2)))))
     writes = rng.random() < 0.6
-    text = f"X={_SPACE}; {' | '.join(lines)}{' > o' if writes else ''}\n{body}\nE"
-    flat, escaped = shlex.join(body.split()), shlex.quote(body.replace("\n", "\\n"))
-    turns = [at for at in range(fed, len(stages)) if "rmtree" in body or _feeds(stages[at])]
-    plain = [" | ".join(stages), " | ".join([f"printf {escaped}", *stages[fed:]])]
-    plain += [" | ".join([f"echo {flat}", *stages[at:]]) for at in turns]
+    lines, plain = list(stages), [" | ".join(stages)]
+    lines[-1] += " > o" if writes else ""
+    for at in reversed(fed):
+        body = rng.choice(_FED_BODIES)
+        lines[at] += f" <<'E'{' |' if at + 1 < len(lines) else ''}\n{body}\nE\n"
+        flat, escaped = shlex.join(body.split()), shlex.quote(body.replace("\n", "\\n"))
+        plain.append(" | ".join([f"printf {escaped}", *stages[at:]]))
+        turns = range(at, len(stages))
+        turns = [n for n in turns if "rmtree" in body + stages[n] or _feeds(stages[n])]
+        plain += [" | ".join([f"echo {flat}", *stages[n:]]) for n in turns]
+    text = "".join(s if s.endswith("\n") else f"{s} | " for s in lines).removesuffix(" | ")
     end = " | tee o" if writes else ""
-    return text.replace("@S", path), [form.replace("@S", _SPACE) + end for form in plain]
+    path = rng.choice(("$X", _SPACE))  # 啟動器那一段有變數的，本來就只有人能核准
+    text = f"X={_SPACE}; {text}".replace("@S", path)
+    return text, [form.replace("@S", _SPACE) + end for form in plain]
 
 
 def test_a_pipeline_fed_by_a_heredoc_is_judged_whole(monkeypatch):
@@ -387,10 +395,15 @@ def test_what_follows_a_fed_program_belongs_to_the_same_sentence(monkeypatch):
         "xargs cat > o <<'E'\nfoo\n{}\nE",
         "cat <<'E' | xargs cat | sort > o\nfoo\n{}\nE",
         "cat <<'E' | nice env\nfoo\n{}\nE\necho hi > o",
+        "X=a; cat <<'E' | nice env\nfoo\n{}\nE\ntouch $X",
+        "nice env <<'E' >> /dev/null\nfoo\n{}\nE",
     ],
 )
 def test_a_body_given_to_a_launcher_counts_as_written_when_something_is(monkeypatch, text):
-    """整條有寫檔時，內文裡的路徑也照寫入判（底線不分是哪一句寫的），不管它在第幾行."""
+    """整條有寫檔時，內文裡的路徑也照寫入判（底線不分是哪一句寫的），不管它在第幾行.
+
+    沒寫檔的也照寫入判：平常寫法是 ``| tee /dev/null``。
+    """
     _roots_apart(monkeypatch)
     assert _now(text.format(f"{_ROOT}/notes.txt")) == "HUMAN_ONLY"
     assert _now(text.format("sub/notes.txt")) == "REVIEW"
@@ -400,6 +413,23 @@ def test_a_script_that_deletes_is_judged_with_its_arguments(monkeypatch):
     """``python3 - 路徑``：刪除在內文、路徑在參數，平常寫法 ``python3 -c 內文 路徑`` 看得到."""
     _roots_apart(monkeypatch)
     text = "python3 - {} > o <<'E'\nimport shutil, sys\nshutil.rmtree(sys.argv[1])\nprint(1)\nE"
+    assert _now(text.format(_SPACE)) == "HUMAN_ONLY"
+    assert _now(text.format("sub/a")) == "REVIEW"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "D={} python3 - > o <<'E'\nimport os, shutil\nshutil.rmtree(os.environ['D'])\nprint(1)\nE",
+        "D={} python3 - <<'E' |\nimport os\nprint(os.environ['D'])\nE\nxargs rm -rf > o",
+        "xargs echo <<'E' |\n{}\nfoo\nE\nxargs rm -f a <<'E' > o\nb\nE",
+        "node -e 'read(0, p => fs.rm(p))' > o <<'E'\nfoo\n{}\nb\nE",
+    ],
+    ids=["assignment-and-script", "assignment-and-pipe", "two-bodies", "delete-in-the-arguments"],
+)
+def test_every_part_of_a_fed_pipeline_is_in_one_sentence(monkeypatch, text):
+    """賦值、每一段的內文、參數裡的刪除：平常寫法在同一句的，這裡也要在同一句."""
+    _roots_apart(monkeypatch)
     assert _now(text.format(_SPACE)) == "HUMAN_ONLY"
     assert _now(text.format("sub/a")) == "REVIEW"
 
@@ -658,8 +688,13 @@ def test_trial_6_as_typed_still_needs_a_person():
             "cat <<'E' | xargs rm b\na\n c\nE\necho $!",
             [
                 "cat -c 'a\n c' | xargs rm b \n echo\ncat -c 'a\n c' | xargs rm b \n echo 9",
-                "cat | xargs rm b ; echo a c | xargs rm b \n echo",
-                "cat | xargs rm b ; echo a c | xargs rm b \n echo 9",
+                "cat | xargs rm b \n echo",
+                "cat | xargs rm b \n echo 9",
+                *(
+                    f"cat | xargs rm b \n echo{x} ; "
+                    "echo a c | cat | xargs rm b ; echo a c | xargs rm b >"
+                    for x in ("", " 9")
+                ),
             ],
         ),
         ("cat > o <<'E'\nit's\nE\nls", ["cat -c 'it'\"'\"'s' > o \n ls", "cat \n ls"]),

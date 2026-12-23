@@ -192,6 +192,23 @@ def test_the_owners_blacklist_reads_the_plain_forms(command: str):
     assert _decide(command).effect != "ALLOW"
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        "bash deploy.sh > o <<'E'\nyes\nE",
+        "mytool deploy > o <<'E'\nos.remove('a')\nE",
+        "xargs make cleanup <<'E' | > o\na\nE",
+    ],
+)
+def test_the_added_sentence_never_hides_the_end_of_the_command(command: str):
+    """規則比結尾時，另外寫的 ``echo 內文 | 指令`` 不能接在只有字的那一種後面."""
+    policy = _policy()
+    policy.policies.critical_blacklist += [r"^bash\s+deploy\.sh\s*$", r"^mytool\s+deploy\s*$",
+                                           r"cleanup\s*$"]  # fmt: skip
+    assert _decide(command, policy=policy).effect in {"HUMAN_ONLY", "DENY"}
+    assert _decide(command).effect == "REVIEW"
+
+
 def test_a_command_the_blacklist_already_matches_is_still_denied():
     assert _decide("kill -9 123 > o").effect == "DENY"
 
