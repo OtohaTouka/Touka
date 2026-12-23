@@ -59,6 +59,7 @@ from .base import (
     only_keys,
     round_has_tools,
     tool_args,
+    tool_name,
     user_text_message,
 )
 from .stream_timeout import RoundClock
@@ -317,7 +318,7 @@ class ClaudeAdapter:
             elif block.type == "text":
                 text_parts.append(block.text)
             elif block.type == "tool_use":
-                tool_calls.append(ToolCall(id=block.id, name=block.name, args=block.input))
+                tool_calls.append(ToolCall(block.id, tool_name(block.name), block.input))
                 if not isinstance(block.input, dict):
                     # 官方只收物件，原樣放回歷史的話整個請求會被退回
                     block.input = tool_calls[-1].args

@@ -53,6 +53,7 @@ from .base import (
     interjection_text,
     round_has_tools,
     text_setter,
+    tool_name,
 )
 from .sse_stream import GeminiStreamAggregator, StreamShapeError, sse_data
 from .stream_timeout import FIRST_EVENT_TIMEOUT_S, RoundClock
@@ -342,7 +343,7 @@ class GeminiAdapter:
                 state.call_seq += 1  # C5（D7）：合成穩定 call_id
                 tool_calls.append(ToolCall(
                     id=f"gcall_{state.call_tag}_{state.call_seq}",
-                    name=p["functionCall"].get("name"),
+                    name=tool_name(p["functionCall"].get("name")),
                     args=p["functionCall"].get("args"),
                 ))
                 if not isinstance(p["functionCall"].get("args", {}), dict):  # 同 claude_adapter

@@ -41,6 +41,7 @@ from .base import (
     only_keys,
     round_has_tools,
     text_setter,
+    tool_name,
     user_text_message,
 )
 from .sampling import SAMPLING_PARAM_NAMES
@@ -534,6 +535,6 @@ def _received_text(raw: dict) -> str:
 def _tool_call(raw: dict[str, Any]) -> ToolCall:
     """一個工具呼叫；歷史裡的參數一併整理（``history_args``）。"""
     function = raw.get("function", {})
-    call = ToolCall(id=raw.get("id"), name=function.get("name"), args=function.get("arguments"))
+    call = ToolCall(raw.get("id"), tool_name(function.get("name")), function.get("arguments"))
     function["arguments"] = history_args(function.get("arguments"))
     return call

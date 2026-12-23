@@ -313,6 +313,11 @@ def tool_args(raw: Any) -> Any:
         return raw
 
 
+def tool_name(raw: Any) -> str:
+    """廠商給的工具名；不是文字當成沒有名稱，主迴圈會請模型重來。"""
+    return raw if isinstance(raw, str) else ""
+
+
 def history_args(raw: Any) -> Any:
     """放回歷史的參數原文；不是物件就換成空物件，嚴格的伺服器才不會退回整個請求。"""
     return raw if isinstance(tool_args(raw), dict) else "{}"
@@ -323,8 +328,8 @@ class ToolCall:
     """正規化的工具呼叫（fan-out 用；歷史寫回不用它——見 raw_assistant 不變式）。
 
     參數只收物件：null 當成沒有參數；清單、數字、多包一層的字串等都算讀不懂，``args`` 留空、
-    主迴圈不執行它（ADR-0254 2026-12-23 修訂）。名稱不是文字當成沒有名稱。四家 adapter 都給廠商的
-    原值，規則只有這一份。
+    主迴圈不執行它（ADR-0254 2026-12-23 修訂）。四家 adapter 都給廠商的原值，規則只有這一份；
+    名稱先經 ``tool_name``。
     """
 
     id: str | None
@@ -333,8 +338,6 @@ class ToolCall:
     unreadable: bool = field(default=False, init=False)
 
     def __post_init__(self) -> None:
-        if not isinstance(self.name, str):
-            self.name = ""
         self.args = tool_args(self.args)
         if not isinstance(self.args, dict):
             self.unreadable = self.args is not None

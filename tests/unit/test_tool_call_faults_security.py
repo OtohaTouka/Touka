@@ -197,25 +197,28 @@ def _claude(blocks: list[SimpleNamespace], stop: str) -> Any:
         "usage": usage.model_dump()})  # fmt: skip
 
 
-def _claude_case(args: Any) -> tuple[Any, list[Any], Callable[[Any], Any]]:
-    block = SimpleNamespace(type="tool_use", id="c", name=READ_TOOL, input=args)
+def _claude_case(args: Any, name: Any = READ_TOOL) -> tuple[Any, list[Any], Callable[[Any], Any]]:
+    block = SimpleNamespace(type="tool_use", id="c", name=name, input=args)
     done = SimpleNamespace(type="text", text="好了")
     return (ClaudeAdapter(stream=True), [_claude([block], "tool_use"), _claude([done], "end_turn")],
             lambda state: state.kwargs["messages"])
 
 
-def _gemini_case(args: Any) -> tuple[Any, list[Any], Callable[[Any], Any]]:
+def _gemini_case(args: Any, name: Any = READ_TOOL) -> tuple[Any, list[Any], Callable[[Any], Any]]:
     def reply(part: dict[str, Any]) -> dict[str, Any]:
         return {"candidates": [{"content": {"role": "model", "parts": [part]},
                                 "finishReason": "STOP"}]}  # fmt: skip
 
-    replies = [reply({"functionCall": {"name": READ_TOOL, "args": args}}), reply({"text": "好了"})]
+    replies = [reply({"functionCall": {"name": name, "args": args}}), reply({"text": "好了"})]
     return GeminiAdapter(stream=True), replies, lambda state: state.payload["contents"]
 
 
-def _responses_case(args: Any) -> tuple[Any, list[Any], Callable[[Any], Any]]:
+def _responses_case(
+    args: Any, name: Any = READ_TOOL
+) -> tuple[Any, list[Any], Callable[[Any], Any]]:
     raw = args if isinstance(args, str) else json.dumps(args)
-    call = {"type": "function_call", "id": "f", "call_id": "c", "name": READ_TOOL, "arguments": raw}
+    call = {"type": "function_call", "id": "f", "call_id": "c", "name": name,
+            "arguments": raw}
     text = {"type": "message", "role": "assistant", "status": "completed",
             "content": [{"type": "output_text", "text": "好了"}]}
     replies = [{"status": "completed", "output": [call]}, {"status": "completed", "output": [text]}]
@@ -251,6 +254,17 @@ async def test_the_other_providers_follow_the_same_rule(monkeypatch, case, args,
         assert asked == {**replies[0]["output"][0], "arguments": kept}  # 其他欄位照原樣
     if case is _gemini_case:
         assert f"'args': {({'q': 1} if args == '{"q": 1}' else {})}" in answered
+
+
+@pytest.mark.parametrize("case", [_claude_case, _gemini_case, _responses_case],
+                         ids=["claude", "gemini", "responses"])
+@pytest.mark.parametrize("name", [None, 5, ["x"]], ids=["null", "number", "list"])
+async def test_a_name_that_is_not_text_is_no_name_for_every_provider(case, name) -> None:
+    """四家都在建立 ``ToolCall`` 時換成空字串；相容 Chat 那一家由下一則走完整輪."""
+    adapter, replies, _history = case({"q": 1}, name)
+    state = SimpleNamespace(call_seq=0, call_tag="t", cumulative_text="")
+    (call,) = adapter.parse_round(state, replies[0]).tool_calls
+    assert call.name == "" and call.args == {"q": 1}
 
 
 @pytest.mark.parametrize("name", [None, "", "  ", 5, {"a": 1}, ["x"]],
