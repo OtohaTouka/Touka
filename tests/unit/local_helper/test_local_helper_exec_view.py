@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 from touka_local.cage_folder import new_cage_name
-from touka_local.cage_watch import WORD_NEW, WORD_STOPPED, Finding
+from touka_local.cage_watch import MAX_UNNAMED, WORD_NEW, WORD_STOPPED, Finding
 from touka_local.cages import CLOSING, MAKING, READY, SPENT, WHOLE_FOLDER, Cage
 from touka_local.executable_scan import MAX_SHOWN_PER_KIND, AutoRunItem, ScanResult
 from touka_local.view import (
@@ -214,7 +214,10 @@ def test_every_reason_for_stopping_has_its_own_words() -> None:
 def _finding(gone_more: int = 0, hidden: int = 0, **kinds: list[AutoRunItem]) -> Finding:
     cage = Cage("n", "D:\\AI\\Comfy", 1, 1, READY)
     return Finding(
-        cage, {"new": [], "changed": [], "opened": [], "gone": []} | kinds, gone_more, hidden
+        cage,
+        {"new": [], "changed": [], "opened": [], "gone": []} | kinds,
+        frozenset(range(gone_more)),
+        hidden,
     )
 
 
@@ -243,10 +246,15 @@ def test_only_kinds_with_something_are_listed() -> None:
     text = finding_text(_finding(new=[_item("a\u200b.lnk")], gone=[_item("b")], gone_more=2))
     assert "新的：\n  ⟦a⍰.lnk⟧" in text
     assert "現在不見或變回原樣的：\n  ⟦b⟧" in text
-    assert "另外還有 2 筆" in text
+    assert "另外還有 2 筆，" in text
     assert "變了的：" not in text
     assert "開放給" not in text
     assert "不要打開它" in text
+
+
+def test_a_count_that_stopped_growing_says_so() -> None:
+    text = finding_text(_finding(gone_more=MAX_UNNAMED))
+    assert f"另外還有 {MAX_UNNAMED:,} 筆以上，" in text
 
 
 def test_what_was_not_shown_is_counted() -> None:

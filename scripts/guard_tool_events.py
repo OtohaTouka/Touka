@@ -30,6 +30,7 @@ _SSE_TOOL_EVENT_TYPES = frozenset({
     # hitl-unification H2：審批事件同樣只准經封套 builder 誕生
     "tool_approval_request",
     "tool_approval_resolved",
+    "tool_waiting",
 })
 
 

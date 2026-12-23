@@ -14,6 +14,7 @@ from src.middleware.layers import tool as layer_module
 from src.middleware.layers.tool import ToolLayer
 from src.models.context import PipelineContext
 from src.routers import proxy as proxy_router
+from src.services import local_execution as execution_module
 from src.services.running_commands import TURN_MARK_KEY
 from src.tools import subagent_tools
 from src.utils.local_bridge_gate import LOCAL_TURN_KEY, LocalTurn
@@ -84,9 +85,7 @@ async def test_it_is_listed_before_the_stream_exists(
     assert await _listed(ctx) == (True, "")
 
 
-@pytest.mark.parametrize(
-    "how", [{"owner": "someone"}, {"owner": None}, {"card": False}], ids=repr
-)
+@pytest.mark.parametrize("how", [{"owner": "someone"}, {"owner": None}, {"card": False}], ids=repr)
 async def test_not_in_a_conversation_that_is_not_his(
     rig: LocalRig, monkeypatch: pytest.MonkeyPatch, how: dict[str, Any]
 ) -> None:
@@ -103,16 +102,25 @@ async def test_he_is_told_what_is_missing(rig: LocalRig, monkeypatch: pytest.Mon
     rig.bridge.accept_report(1, folder_report(FOLDER).model_copy(update={"revision": 3}))
     assert rig.bridge.request_end_lease(LEASE)
     listed, why = await _listed(await _started(rig, monkeypatch))
-    assert (listed, "7 天" in why) == (False, True)
+    assert (listed, "7 天" in why, "開始租約" in why) == (False, True, True)
 
 
-async def test_nothing_is_said_about_an_older_helper(
-    rig: LocalRig, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_an_older_helper_is_said(rig: LocalRig, monkeypatch: pytest.MonkeyPatch) -> None:
     ctx = await _started(rig, monkeypatch)
     monkeypatch.setattr("tests.support.local_turn.VERSION", "0.16.0")
     while rig.bridge.helper_version != "0.16.0":
         await rig.bridge.poll(1, "0.16.0", hold=0)
+    listed, why = await _listed(ctx)
+    assert (listed, "太舊" in why) == (False, True)
+    monkeypatch.setattr(execution_module, "has_another_owner", lambda *_who: True)
+    assert await _listed(await _started(rig, monkeypatch)) == (False, "")
+
+
+async def test_nothing_is_said_while_the_helper_is_off(
+    rig: LocalRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx = await _started(rig, monkeypatch)
+    monkeypatch.setattr("src.services.local_bridge.ONLINE_WINDOW_SECONDS", -1.0)
     assert await _listed(ctx) == (False, "")
 
 

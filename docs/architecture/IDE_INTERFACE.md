@@ -110,7 +110,7 @@ Proxy 只接受合法 port、非空 token、exact modern mode 與本機絕對 pa
 ### 5. Marketplace candidate boundary（ADR-0218）
 
 - Identity固定`touka-ai.toukaide`、MIT；版本與tag由`ToukaIDE/scripts/deterministic_vsix.py`固定（現行`0.3.0`／`v0.3.0`）；唯一registry是Visual Studio Marketplace。
-- `@vscode/vsce@3.9.2`必須同時是package、lock與installed exact pin；不用`npx`，不加入
+- `@vscode/vsce@4.1.1`必須同時是package、lock與installed exact pin；不用`npx`，不加入
   `@vscode/test-electron`。
 - Candidate builder要求root `LICENSE`與`ToukaIDE` release inputs clean、tag解析到HEAD，並在bundle前後
   重驗source identity；不檢查或存取`data/`。

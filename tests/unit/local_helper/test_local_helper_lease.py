@@ -40,10 +40,12 @@ from touka_local.lease import (
     AccountUnknown,
     LeaseBook,
     LeaseStatus,
+    LeaseTold,
 )
 from touka_local.protocol import MAX_LEASE_SECONDS, NONCE
 from touka_local.view import (
     LEASE_REVOKE_PENDING_NOTICE,
+    TRAY_LEASE_LABEL,
     TRAY_NOTICE_LIMIT,
     lease_event_text,
     lease_revoke_pending_text,
@@ -1217,7 +1219,9 @@ def test_the_lease_line_shows_what_is_left(remaining: int, text: str) -> None:
 
 
 def test_the_lease_line_without_a_lease_or_while_paused() -> None:
-    assert lease_status_text(None) == "租約：沒有。"
+    text = lease_status_text(None)
+    assert text.startswith("租約：沒有。")
+    assert f"「{TRAY_LEASE_LABEL}」" in text, "說得出在哪裡開"
     paused = LeaseStatus(end=T0, remaining=DAY, paused=(LEASE_NO_CONTACT,))
     text = lease_status_text(paused)
     assert text.startswith("租約：還剩 1 天。暫停中：")
@@ -1232,3 +1236,110 @@ def test_what_is_left_is_said() -> None:
     assert "壞（8）」。先不跑新的" in left
     assert len(left) < 160
     assert "還沒停乾淨。先不跑" in programs_text([("AI", ())])
+
+
+# --- 告訴 Touka 的（ADR-0353 PR 7a） ---
+
+
+def test_an_open_lease_is_told_with_what_is_left(tmp_path, clock, context) -> None:
+    book = _started(tmp_path, clock, context)
+    clock.tick(100)
+    current = book.current()
+    assert current is not None
+    assert book.tell("pair-1") == LeaseTold("active", current[0], MAX_LEASE_SECONDS - 100)
+
+
+def test_a_paused_lease_is_told_with_every_reason(tmp_path, clock, context) -> None:
+    """poll 照舊不回報暫停中的（舊的 Touka 才看得懂），只有這裡說得出來。"""
+    book = _started(tmp_path, clock, context)
+    context.problem, context.unknown = LEASE_EXPOSED, LEASE_ACCOUNT_UNREAD
+    current = book.current()
+    assert current is not None
+    told = book.tell("pair-1")
+    assert (told.state, told.id) == ("paused", current[0])
+    assert told.remaining == MAX_LEASE_SECONDS
+    assert told.paused == (LEASE_EXPOSED, LEASE_ACCOUNT_UNREAD)
+    assert book.report() is None
+
+
+def test_without_a_lease_there_is_nothing_to_tell(tmp_path, clock, context) -> None:
+    assert _book(tmp_path, clock, context).tell("pair-1") == LeaseTold("none")
+
+
+def _expire(_book: LeaseBook, clock: Clock, _context: Context) -> None:
+    clock.tick(MAX_LEASE_SECONDS)
+
+
+def _turn_back(_book: LeaseBook, clock: Clock, _context: Context) -> None:
+    clock.wall -= CLOCK_TOLERANCE_SECONDS + 1
+
+
+def _other_account(_book: LeaseBook, _clock: Clock, context: Context) -> None:
+    context.mark = "b" * 64
+
+
+@pytest.mark.parametrize(
+    ("end", "reason"),
+    [
+        (lambda book, _clock, _context: book.end_now(REASON_STOPPED), REASON_STOPPED),
+        (lambda book, _clock, _context: book.end_if(book.current()[0], REASON_TOUKA), REASON_TOUKA),
+        (_expire, REASON_EXPIRED),
+        (_turn_back, REASON_CLOCK),
+        (_other_account, REASON_ACCOUNT),
+    ],
+    ids=["stopped", "touka", "expired", "clock", "account"],
+)
+def test_how_the_last_one_ended_is_told(tmp_path, clock, context, end, reason: str) -> None:
+    """結束是這一刻才發現的也說得出來；結束之後再按一次收回、開了新的，都還說得出來。"""
+    book = _started(tmp_path, clock, context)
+    lease = book.current()[0]
+    end(book, clock, context)
+    assert book.tell("pair-1") == LeaseTold("none", last_end=(lease, reason))
+    book.end_now(REASON_STOPPED)
+    assert book.tell("pair-1").last_end == (lease, reason)
+    _start(book)
+    told = book.tell("pair-1")
+    assert (told.state, told.last_end) == ("active", (lease, reason))
+    assert told.id != lease
+    # 重開之後就不知道了
+    assert _book(tmp_path, clock, context).tell("pair-1").last_end is None
+
+
+def test_an_end_that_is_not_on_disk_yet_is_told_as_such(
+    tmp_path, clock, context, monkeypatch
+) -> None:
+    book = _started(tmp_path, clock, context)
+    lease = book.current()[0]
+    failing = _failing_writes(monkeypatch)
+    _never_removable(monkeypatch)
+    book.end_now(REASON_STOPPED)
+    assert book.tell("pair-1") == LeaseTold("unsaved", last_end=(lease, REASON_STOPPED))
+    # 新的配對不知道上一個人的租約
+    assert book.tell("pair-2") == LeaseTold("none")
+    failing[0] = False
+    assert book.tell("pair-1").state == "none"
+
+
+def test_a_lease_file_that_cannot_be_read_is_told_as_such(
+    tmp_path, clock, context, monkeypatch
+) -> None:
+    _started(tmp_path, clock, context)
+    _unreadable(monkeypatch)
+    assert _book(tmp_path, clock, context).tell("pair-1") == LeaseTold("unreadable")
+
+
+def test_another_pairing_hears_nothing_about_the_lease(tmp_path, clock, context) -> None:
+    book = _started(tmp_path, clock, context)
+    assert book.tell("pair-2") == LeaseTold("none")
+    book.end_for_pairing_change()
+    assert book.tell("pair-2") == LeaseTold("none")
+    assert book.tell("pair-1").last_end is not None
+
+
+def test_telling_does_not_wait_for_someone_writing(tmp_path, clock, context) -> None:
+    """磁碟卡住時輪詢照常：結束紀錄等別人寫。"""
+    book = _started(tmp_path, clock, context)
+    with book._write_lock:
+        clock.tick(MAX_LEASE_SECONDS)
+        assert book.tell("pair-1").state == "unsaved"
+    assert book.tell("pair-1").state == "none"

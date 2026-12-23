@@ -101,6 +101,9 @@ ADMIN_REQUIRED: list[dict[str, str]] = [
     # 配對的人看小幫手回報的租約、要求結束（協議第 5 版；收回租約不驗本人驗證）
     {"method": "get", "path": "/local-bridge/lease"},
     {"method": "post", "path": "/local-bridge/lease/end"},
+    # 配對的人看正在跑與最近跑完的程式、停掉一個（ADR-0353 PR 7a；停下來只會縮小，不驗本人驗證）
+    {"method": "get", "path": "/local-bridge/runs"},
+    {"method": "post", "path": "/local-bridge/runs/stop"},
 
     # ── 舊的終端核准與事件串流（terminal.py，人類 admin，ADR-0033 修訂 2026-11-24）
     {"method": "get", "path": "/terminal/stream"},

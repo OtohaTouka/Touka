@@ -342,20 +342,22 @@ async def _pump_ui_stream(
     except asyncio.CancelledError:
         end = None if settling else stream_buffer_service.system_end(session_id, stream_id)
         if end is not None:
-            await _close_generator(gen)
-            tool_steps.feed(end)
-            spawn_logged(  # 這個 task 已經被取消，存檔在背景做；終態由它送
-                _settle_failed(turn, snapshot, full_content, tool_steps, turn_files,
-                               generation="error", generating=generating),
-                f"turn-checkpoint:{session_id}",
-            )
+            try:
+                await _close_generator(gen)
+            finally:  # 等關閉時又被取消（新的一輪、關機）也要收尾
+                tool_steps.feed(end)
+                spawn_logged(  # 這個 task 已經被取消，存檔在背景做；終態由它送
+                    _settle_failed(turn, snapshot, full_content, tool_steps, turn_files,
+                                   generation="error", generating=generating),
+                    f"turn-checkpoint:{session_id}",
+                )
             raise
         ending = checkpoint.ending()  # 在自己收尾之前讀：之後狀態都是 cancelled
         await stream_buffer_service.finish(session_id, "cancelled", stream_id=stream_id)
         await checkpoint.end_abruptly(ending, full_content, tool_steps)
         raise
     finally:
-        await gen.aclose()
+        await _close_generator(gen)
 
 
 async def _close_generator(gen: AsyncGenerator[str]) -> None:

@@ -7,25 +7,17 @@ type Folders =
     | { kind: 'loading' }
     | { kind: 'denied' }
     | { kind: 'failed' }
-    | { kind: 'loaded'; list: Record<string, unknown> };
+    | { kind: 'loaded'; data: Record<string, unknown> };
 
 type RevokeOutcome =
     | { kind: 'result'; result: Record<string, unknown> }
     | { kind: 'denied'; code: string | null }
     | { kind: 'failed' };
 
-const state: { folders: Folders; enabledWith: boolean[]; refreshWith: number[] } = {
+const state: { folders: Folders; onChanged: ReturnType<typeof vi.fn<() => void>> } = {
     folders: { kind: 'loading' },
-    enabledWith: [],
-    refreshWith: [],
+    onChanged: vi.fn<() => void>(),
 };
-vi.mock('@/hooks/settings/useLocalHelperFolders', () => ({
-    useLocalHelperFolders: (enabled: boolean, refresh: number) => {
-        state.enabledWith.push(enabled);
-        state.refreshWith.push(refresh);
-        return state.folders;
-    },
-}));
 
 const revoking = {
     pending: false,
@@ -36,12 +28,20 @@ vi.mock('@/hooks/settings/useLocalFolderRevoke', () => ({ useLocalFolderRevoke: 
 
 import { LocalHelperFolders } from '../LocalHelperFolders';
 
-const ONLINE = { paired: true, online: true, helper_version: '0.6.0', version_problem: null };
+const ONLINE = {
+    paired: true, online: true, helper_version: '0.6.0', version_problem: null, runs_programs: false, reports_runs: false,
+};
+
+/** 名單由這一頁讀好傳進來（租約那一塊也要用）。 */
+function Shown({ status }: { status: typeof ONLINE }) {
+    const folders = state.folders as React.ComponentProps<typeof LocalHelperFolders>['folders'];
+    return <LocalHelperFolders status={status} folders={folders} onChanged={state.onChanged} />;
+}
 
 function listed(changes: Record<string, unknown> = {}): Folders {
     return {
         kind: 'loaded',
-        list: {
+        data: {
             state: 'ok',
             exposed: false,
             folders: [
@@ -66,23 +66,20 @@ describe('LocalHelperFolders（ADR-0330）', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         state.folders = { kind: 'loading' };
-        state.enabledWith = [];
-        state.refreshWith = [];
         revoking.pending = false;
         revoking.outcome = null;
     });
 
-    it('小幫手沒開著時不顯示、也不讀', () => {
+    it('小幫手沒開著時不顯示', () => {
         const { container } = render(
-            <LocalHelperFolders status={{ ...ONLINE, online: false }} />,
+            <Shown status={{ ...ONLINE, online: false }} />,
         );
         expect(container.textContent).toBe('');
-        expect(state.enabledWith.every((enabled) => !enabled)).toBe(true);
     });
 
     it('列出名稱、完整路徑、權限與暫停中', () => {
         state.folders = listed();
-        render(<LocalHelperFolders status={ONLINE} />);
+        render(<Shown status={ONLINE} />);
         expect(screen.getByText('開放中的資料夾')).toBeDefined();
         expect(screen.getByText('Notes')).toBeDefined();
         expect(screen.getByText('D:\\Example\\Notes')).toBeDefined();
@@ -96,7 +93,7 @@ describe('LocalHelperFolders（ADR-0330）', () => {
 
     it('小幫手被看見時警告，也不能在這裡改', () => {
         state.folders = listed({ exposed: true });
-        render(<LocalHelperFolders status={ONLINE} />);
+        render(<Shown status={ONLINE} />);
         expect(screen.getByText(/為了安全，小幫手停止服務中/)).toBeDefined();
         expect(screen.queryByRole('button', { name: /拿掉/ })).toBeNull();
         expect(screen.queryByRole('button', { name: /改成只能看/ })).toBeNull();
@@ -104,7 +101,7 @@ describe('LocalHelperFolders（ADR-0330）', () => {
 
     it('沒列出的個數', () => {
         state.folders = listed({ omitted: 3 });
-        render(<LocalHelperFolders status={ONLINE} />);
+        render(<Shown status={ONLINE} />);
         expect(screen.getByText(/還有 3 個沒有列出/)).toBeDefined();
     });
 
@@ -113,27 +110,27 @@ describe('LocalHelperFolders（ADR-0330）', () => {
         ['stale', '小幫手一陣子沒有回報，看不到目前開放的資料夾。'],
         ['offline', '小幫手沒有連線，看不到目前開放的資料夾。'],
     ])('%s：不顯示舊清單', (listState, text) => {
-        state.folders = { kind: 'loaded', list: { state: listState, exposed: false, folders: null, omitted: 0 } };
-        render(<LocalHelperFolders status={ONLINE} />);
+        state.folders = { kind: 'loaded', data: { state: listState, exposed: false, folders: null, omitted: 0 } };
+        render(<Shown status={ONLINE} />);
         expect(screen.getByText(text)).toBeDefined();
         expect(screen.queryByText('Notes')).toBeNull();
     });
 
     it('一個都沒開放', () => {
         state.folders = listed({ folders: [] });
-        render(<LocalHelperFolders status={ONLINE} />);
+        render(<Shown status={ONLINE} />);
         expect(screen.getByText('還沒有開放任何資料夾。')).toBeDefined();
     });
 
     it('不是配對的人', () => {
         state.folders = { kind: 'denied' };
-        render(<LocalHelperFolders status={ONLINE} />);
+        render(<Shown status={ONLINE} />);
         expect(screen.getByText('只有產生配對碼的人看得到開放中的資料夾。')).toBeDefined();
     });
 
     it('讀不到', () => {
         state.folders = { kind: 'failed' };
-        render(<LocalHelperFolders status={ONLINE} />);
+        render(<Shown status={ONLINE} />);
         expect(screen.getByText('讀不到開放中的資料夾，請稍後再試。')).toBeDefined();
     });
 
@@ -141,16 +138,42 @@ describe('LocalHelperFolders（ADR-0330）', () => {
 
     it('可以改的有兩個按鈕，只能看的只有「拿掉」', () => {
         state.folders = listed();
-        render(<LocalHelperFolders status={ONLINE} />);
+        render(<Shown status={ONLINE} />);
         expect(screen.getByRole('button', { name: '把「Drafts」改成只能看' })).toBeDefined();
         expect(screen.getByRole('button', { name: '拿掉「Drafts」' })).toBeDefined();
         expect(screen.getByRole('button', { name: '拿掉「Notes」' })).toBeDefined();
         expect(screen.queryByRole('button', { name: '把「Notes」改成只能看' })).toBeNull();
     });
 
+    describe('可以跑程式的資料夾（ADR-0353 PR 7b）', () => {
+        const program = { name: 'Game', path: 'D:\\Game', writable: true, executable: true, usable: true };
+
+        it('寫「可以跑程式」，只能拿掉，旁邊有使用規則', () => {
+            state.folders = listed({ folders: [program] });
+            render(<Shown status={ONLINE} />);
+            expect(screen.getByText('可以跑程式')).toBeDefined();
+            expect(screen.queryByText('可以改')).toBeNull();
+            expect(screen.queryByRole('button', { name: /改成只能看/ })).toBeNull();
+            expect(screen.getByText(/不要用你自己的身分執行/)).toBeDefined();
+        });
+
+        it('拿掉時說清楚：檔案不動、程式會停、權限不會改回來', () => {
+            state.folders = listed({ folders: [program] });
+            render(<Shown status={ONLINE} />);
+            fireEvent.click(screen.getByRole('button', { name: '拿掉「Game」' }));
+            expect(screen.getByText(/檔案不會動，但裡面正在跑的程式會停.*權限不會自動改回/)).toBeDefined();
+        });
+
+        it('沒有這種資料夾就不顯示使用規則', () => {
+            state.folders = listed();
+            render(<Shown status={ONLINE} />);
+            expect(screen.queryByText(/不要用你自己的身分執行/)).toBeNull();
+        });
+    });
+
     it('按了先確認，取消就不送', () => {
         state.folders = listed();
-        render(<LocalHelperFolders status={ONLINE} />);
+        render(<Shown status={ONLINE} />);
         fireEvent.click(screen.getByRole('button', { name: '拿掉「Notes」' }));
         expect(screen.getByText('確定從開放名單拿掉「Notes」？代理人就用不到它了；要加回請到小幫手主視窗。')).toBeDefined();
         fireEvent.click(screen.getByRole('button', { name: '取消' }));
@@ -161,32 +184,32 @@ describe('LocalHelperFolders（ADR-0330）', () => {
     it('確認後送出名稱、路徑與改法，成功就馬上重讀清單', async () => {
         state.folders = listed();
         revoking.revoke.mockResolvedValueOnce(done({ name: 'Drafts', writable: false }));
-        render(<LocalHelperFolders status={ONLINE} />);
+        render(<Shown status={ONLINE} />);
         fireEvent.click(screen.getByRole('button', { name: '把「Drafts」改成只能看' }));
         expect(screen.getByText('確定把「Drafts」改成只能看？代理人就不能改裡面的東西；要改回可以改，請到小幫手主視窗。')).toBeDefined();
         await act(async () => {
             fireEvent.click(screen.getByRole('button', { name: '確定' }));
         });
         expect(revoking.revoke).toHaveBeenCalledWith({ name: 'Drafts', path: 'E:\\Drafts' }, 'read_only');
-        expect(state.refreshWith.at(-1)).toBe(1);
+        expect(state.onChanged).toHaveBeenCalledOnce();
     });
 
     it('沒有成功就不重讀', async () => {
         state.folders = listed();
         revoking.revoke.mockResolvedValueOnce(failed('not_found'));
-        render(<LocalHelperFolders status={ONLINE} />);
+        render(<Shown status={ONLINE} />);
         fireEvent.click(screen.getByRole('button', { name: '拿掉「Notes」' }));
         await act(async () => {
             fireEvent.click(screen.getByRole('button', { name: '確定' }));
         });
         expect(revoking.revoke).toHaveBeenCalledWith({ name: 'Notes', path: 'D:\\Example\\Notes' }, 'remove');
-        expect(state.refreshWith.every((refresh) => refresh === 0)).toBe(true);
+        expect(state.onChanged).not.toHaveBeenCalled();
     });
 
     it('送出中按鈕停用', () => {
         state.folders = listed();
         revoking.pending = true;
-        render(<LocalHelperFolders status={ONLINE} />);
+        render(<Shown status={ONLINE} />);
         expect((screen.getByRole('button', { name: '拿掉「Notes」' }) as HTMLButtonElement).disabled).toBe(true);
         expect(screen.getByText('正在請小幫手改，最多等 30 秒。')).toBeDefined();
     });
@@ -194,17 +217,16 @@ describe('LocalHelperFolders（ADR-0330）', () => {
     it('有結果時小幫手斷線：結果照樣看得到，清單與按鈕不顯示', () => {
         state.folders = listed();
         revoking.outcome = failed('result_unknown');
-        render(<LocalHelperFolders status={{ ...ONLINE, online: false }} />);
+        render(<Shown status={{ ...ONLINE, online: false }} />);
         expect(screen.getByText('不確定有沒有改，請看清單或小幫手主視窗。')).toBeDefined();
         expect(screen.queryByText('Notes')).toBeNull();
         expect(screen.queryByRole('button', { name: /拿掉/ })).toBeNull();
-        expect(state.enabledWith.every((enabled) => !enabled)).toBe(true);
     });
 
     it('送出中小幫手斷線：仍寫正在請小幫手改', () => {
         state.folders = listed();
         revoking.pending = true;
-        render(<LocalHelperFolders status={{ ...ONLINE, online: false }} />);
+        render(<Shown status={{ ...ONLINE, online: false }} />);
         expect(screen.getByText('正在請小幫手改，最多等 30 秒。')).toBeDefined();
         expect(screen.queryByText('Notes')).toBeNull();
     });
@@ -212,10 +234,10 @@ describe('LocalHelperFolders（ADR-0330）', () => {
     it('確認到一半小幫手斷線：確認收起來，上次的結果還在', () => {
         state.folders = listed();
         revoking.outcome = failed('not_found');
-        const { rerender } = render(<LocalHelperFolders status={ONLINE} />);
+        const { rerender } = render(<Shown status={ONLINE} />);
         fireEvent.click(screen.getByRole('button', { name: '拿掉「Notes」' }));
         expect(screen.getByText(/確定從開放名單拿掉「Notes」/)).toBeDefined();
-        rerender(<LocalHelperFolders status={{ ...ONLINE, online: false }} />);
+        rerender(<Shown status={{ ...ONLINE, online: false }} />);
         expect(screen.queryByText(/確定從開放名單拿掉/)).toBeNull();
         expect(screen.getByText('名單已經變了，沒有改。請重新整理。')).toBeDefined();
     });
@@ -241,7 +263,7 @@ describe('LocalHelperFolders（ADR-0330）', () => {
     ] as [RevokeOutcome, string][])('結果 %j', (outcome, text) => {
         state.folders = listed();
         revoking.outcome = outcome;
-        render(<LocalHelperFolders status={ONLINE} />);
+        render(<Shown status={ONLINE} />);
         expect(screen.getByText(text)).toBeDefined();
     });
 });
