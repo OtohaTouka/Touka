@@ -31,8 +31,8 @@ describe('useLocalHelperFolders（ADR-0330）', () => {
         mockFetch.mockImplementation(() => reply(LISTED));
         const { result } = renderHook(() => useLocalHelperFolders(true));
         await waitFor(() => expect(result.current.kind).toBe('loaded'));
-        expect(result.current).toEqual({ kind: 'loaded', list: LISTED });
-        expect(mockFetch).toHaveBeenCalledWith('http://x', '/v1/local-bridge/folders');
+        expect(result.current).toEqual({ kind: 'loaded', data: LISTED });
+        expect(mockFetch).toHaveBeenCalledWith('http://x', '/v1/local-bridge/folders', { signal: expect.any(AbortSignal) });
     });
 
     it('沒配對或小幫手沒開時不讀', async () => {

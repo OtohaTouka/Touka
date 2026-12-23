@@ -14,23 +14,22 @@ interface LocalHelperFolderRowProps {
 
 /**
  * 開放名單的一列：名稱、權限、暫停中、完整路徑；可以改的才有「改成只能讀」，每一列都有「拿掉」
- * （ADR-0330 2b，只能縮小）。
+ * （ADR-0330 2b，只能縮小）。可以跑程式的只有「拿掉」：小幫手不能把它改成只能讀。
  */
 export function LocalHelperFolderRow({ folder, canChange, disabled, onAsk }: LocalHelperFolderRowProps) {
     const { t } = useTranslation();
+    const permission = folder.executable ? "folders_executable" : folder.writable ? "folders_writable" : "folders_read_only";
     return (
         <li className="bg-background border border-input rounded-xl py-2.5 px-4 space-y-1">
             <p className="text-sm text-foreground">
                 <span className="font-bold">{folder.name}</span>{" "}
-                <span className="text-muted-foreground">
-                    {t(`${PREFIX}${folder.writable ? "folders_writable" : "folders_read_only"}`)}
-                </span>
+                <span className="text-muted-foreground">{t(`${PREFIX}${permission}`)}</span>
                 {!folder.usable && <span className="text-destructive"> {t(`${PREFIX}folders_paused`)}</span>}
             </p>
             <p className="text-xs text-muted-foreground break-all select-all">{folder.path}</p>
             {canChange && (
                 <div className="flex gap-2">
-                    {folder.writable && (
+                    {folder.writable && !folder.executable && (
                         <Button
                             variant="outline"
                             size="sm"

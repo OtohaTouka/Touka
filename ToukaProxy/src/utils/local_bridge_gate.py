@@ -22,6 +22,7 @@ AVAILABILITY_OFFLINE: Final = "offline"
 AVAILABILITY_HIDDEN: Final = "hidden"
 AVAILABILITY_NO_LEASE: Final = "no_lease"
 AVAILABILITY_NO_FOLDER: Final = "no_folder"
+AVAILABILITY_OLD_HELPER: Final = "old_helper"
 
 # 這一輪的起點（``LocalTurn``）：只由聊天端點在驗過登入卡、確認對話是他的之後寫一次。群聊成員與
 # 子代理的 ctx 是複製來的，要清成 ``None``
@@ -105,10 +106,12 @@ def local_run_availability(
         or not isinstance(requester, AgentIdentity)
         or not requester.is_human
         or requester.agent_id != human_id
-        or not helper_runs_commands(helper_version)
+        or helper_version is None
         or has_other_owner(ctx["identity"], human_id)
     ):
         return AVAILABILITY_HIDDEN
+    if not helper_runs_commands(helper_version):
+        return AVAILABILITY_OLD_HELPER
     if lease is None:
         return AVAILABILITY_NO_LEASE
     return AVAILABILITY_OFFERED if has_folder else AVAILABILITY_NO_FOLDER

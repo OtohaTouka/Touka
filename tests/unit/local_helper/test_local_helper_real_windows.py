@@ -2146,7 +2146,7 @@ def _seen(rel: str, **changes) -> AutoRunItem:
 
 def _finding(*rels: str, hidden: int = 0) -> Finding:
     cage = Cage("n", WATCHED, 1, 1, READY)
-    return Finding(cage, {NEW: list(map(_seen, rels)), GONE: []}, 0, hidden)
+    return Finding(cage, {NEW: list(map(_seen, rels)), GONE: []}, frozenset(), hidden)
 
 
 @pytest.fixture
@@ -2282,11 +2282,12 @@ def test_seen_goes_through_one_screen_at_a_time(watched) -> None:
     assert not shown.window.winfo_exists()
 
 
-@pytest.mark.parametrize("answer", [False, OSError()])
+@pytest.mark.parametrize("answer", [bool, OSError])
 def test_seen_that_was_not_kept_says_so(watched, answer) -> None:
     window, watch = watched
     watch.findings = [_finding("a.lnk")]
-    watch.answer = answer
+    # 每次做新的：共用的例外丟過之後，會一直拿著那次的視窗
+    watch.answer = answer()
     window._show_findings()
     shown = window._watch_panel.shown
     shown._accept()

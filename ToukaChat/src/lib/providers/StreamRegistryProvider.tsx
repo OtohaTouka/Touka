@@ -20,7 +20,7 @@ import type { RequestScope } from '../connections';
 import { useSessionList } from "./SessionListProvider";
 import type { SessionProducer } from './SessionListProvider';
 import { useDebug } from "./DebugProvider";
-import { buildUserTurnTree, continueFromUserNode, appendAssistantNode, restoreAssistantNode, applyChunkToTree, applyThinkingToTree, applyEventToTree, markGenerationFailed, markGenerationStopped, recordInterjection, stampNodeTime, dropBlockedReply, dropBlockedTurn, hasPendingApproval } from "../stream_tree";
+import { buildUserTurnTree, continueFromUserNode, appendAssistantNode, restoreAssistantNode, applyChunkToTree, applyThinkingToTree, applyEventToTree, markGenerationFailed, markGenerationStopped, recordInterjection, stampNodeTime, dropBlockedReply, dropBlockedTurn, hasPendingApproval, stopWaiting } from "../stream_tree";
 import { applyInterjectionEvent } from "../chat/interjectionStore";
 import { rememberFailureDetail } from "../chat/failureDetailStore";
 import { applyTaskListEvent } from "../chat/taskListStore";
@@ -30,12 +30,12 @@ import { applyPresenceTouch, clearPresence } from "../chat/presenceStore";
 import { INTERJECTION_EVENT_TYPES } from "../chat/interjections";
 import { getLinearMessages, migrateFlatToTree, MessageNode, TreeHistory } from "../tree_history";
 import { getSystemEpoch } from "../time_utils";
-import { BackendProtocol, SkillInstallRequest, AskUserRequest, SaveResult, StreamTerminalEvent, StreamStartedEvent, TaskListEvent } from "../types";
+import { BackendProtocol, SkillInstallRequest, AskUserRequest, BufferedStreamState, SaveResult, StreamTerminalEvent, StreamStartedEvent, TaskListEvent } from "../types";
 import { useAgentBrainNotice } from "@/hooks/useAgentBrainNotice";
 import { useHookBlockNotice } from "@/hooks/useHookBlockNotice";
 import { useOldHomeNotice } from "@/hooks/useOldHomeNotice";
 import { usePromptStoppedNotice } from "@/hooks/usePromptStoppedNotice";
-import { logSSOTError, errorMsg } from "@/lib/error_handler";
+import { logSSOTError, errorMsg, getResponseErrorCode } from "@/lib/error_handler";
 import { toast } from "sonner";
 import type { ChatAttachment } from "@/lib/chat/attachment";
 import { buildApiHistory } from "@/lib/chat/buildApiMessage";
@@ -122,22 +122,60 @@ interface StreamRegistryContextType {
 
 const StreamRegistryContext = createContext<StreamRegistryContextType | undefined>(undefined);
 
+/** 停止最多等這麼久：連得上卻不回應的，也算沒有送到。 */
+const STOP_TIMEOUT_MS = 15_000;
+
 /**
- * 停止用：讀這個對話進行中串流的開始座標。
- * 回 `null`＝沒有進行中的串流（查不到、沒有、或只剩已結束的登記）；`undefined`＝不要再動
- * （帳號或連線已切換，或後端回的狀態看不懂）。
+ * 停止用：讀這個對話的串流登記（進行中，或剛結束的）。`gone`＝確定沒有登記；都沒有＝讀不到。
+ * 回 `null`＝不要再動（帳號或連線已切換，或後端回的狀態看不懂）。
  */
-async function readActiveStart(scope: RequestScope, sessionId: string): Promise<StreamStartedEvent | null | undefined> {
+async function readStream(s: StreamState, signal: AbortSignal): Promise<{ stream: BufferedStreamState | null; gone: boolean } | null> {
+  const scope = s.requestScope!;
   const response = await fetchTouka(scope.proxyOrigin,
-    `/v1/ui/sessions/${encodeURIComponent(sessionId)}/stream/state`, { requestScope: scope });
+    `/v1/ui/sessions/${encodeURIComponent(s.sessionId)}/stream/state`, { requestScope: scope, signal });
   const body: unknown = response.ok ? await response.json() : null;
-  if (!isRequestScopeCurrent(scope)) return undefined;
-  if (!response.ok) return null;
-  if (!body || typeof body !== 'object' || !('state' in body)) return undefined;
-  if (body.state === null) return null;
-  const state = parseBufferedStreamState(body.state, sessionId);
-  if (!state) return undefined;
-  return state.status === 'active' ? state.started : null;
+  if (!isRequestScopeCurrent(scope)) return null;
+  // 無痕沒有存檔：沒有登記時，後端查不到對話，回沒有權限
+  if (!response.ok) return { stream: null, gone: !!s.incognito && await getResponseErrorCode(response) === 'AUTH_PERMISSION_DENIED' };
+  if (!body || typeof body !== 'object' || !('state' in body)) return null;
+  const stream = parseBufferedStreamState(body.state, s.sessionId);
+  return stream || body.state === null ? { stream, gone: !stream } : null;
+}
+
+/**
+ * 把停止送到後端。回 `false`＝沒有送到、後端沒有答應，或不知道該停哪一輪：這一輪可能還在做。
+ * 看得到這一輪已經結束，也算停好了。`again`＝從提示再按一次：可能隔了很久，看到這一輪真的在跑才送，
+ * 不然會停到同一段對話裡別的東西（心跳、別的分頁剛送的）。
+ */
+async function sendStop(s: StreamState, again: boolean, signal: AbortSignal): Promise<boolean> {
+  const scope = s.requestScope!;
+  const isThisTurn = (one: StreamStartedEvent | null | undefined) => one?.assistant_node_id === s.assistantMsgId &&
+    one.user_parent_id === s.tree.messages[s.assistantMsgId]?.parentId;
+  let started: StreamStartedEvent | null | undefined = s.started;
+  if (again || !started) {
+    let found = await readStream(s, signal);
+    if (!found) return false;
+    if (found.stream?.status !== 'active' || !isThisTurn(found.stream.started)) {
+      if (started) return found.gone || !!found.stream; // 開始過，現在沒在跑
+      if (isThisTurn(found.stream?.started)) return true;
+      if (again || found.stream?.status === 'active') return false;
+      // 還沒有進行中的串流（例如 UserPromptSubmit hook 還在跑；無痕查不到對話、上一則的
+      // 結束登記還留著也一樣）：送不指名的停止，後端認這個人還沒開始的請求（ADR-0292）。
+      // 回 404 表示兩次呼叫之間串流開始了：再讀一次，是這一輪才指名停止。
+      const response = await fetchTouka(scope.proxyOrigin,
+        `/v1/ui/sessions/${encodeURIComponent(s.sessionId)}/stop`, { method: 'POST', requestScope: scope, signal });
+      if (response.status !== 404) return response.ok;
+      found = await readStream(s, signal);
+      if (found?.stream?.status !== 'active') return isThisTurn(found?.stream?.started);
+    }
+    started = found.stream.started;
+  }
+  if (!started || !isThisTurn(started) || !isRequestScopeCurrent(scope)) return false;
+  const response = await fetchTouka(scope.proxyOrigin,
+    `/v1/ui/sessions/${encodeURIComponent(s.sessionId)}/stop?stream_id=${encodeURIComponent(started.stream_id)}`,
+    { method: 'POST', requestScope: scope, signal });
+  // 現在是別的一輪在跑：這一輪早就結束了。別的 404（不是 Touka 回的）不算
+  return response.ok || await getResponseErrorCode(response) === 'STREAM_NOT_FOUND';
 }
 
 export function StreamRegistryProvider({ children }: { children: React.ReactNode }) {
@@ -273,8 +311,9 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
     };
 
     const onDone = async (terminal?: StreamTerminalEvent) => {
-      const latest = streamsRef.current[sessionId];
-      if (!latest || !ownsStream() || latest.settling) return;
+      const last = streamsRef.current[sessionId];
+      if (!last || !ownsStream() || last.settling) return;
+      const latest = { ...last, tree: stopWaiting(last.tree, last.assistantMsgId) };
       if (terminal && (!latest.started || terminal.stream_id !== latest.started.stream_id ||
           terminal.session_id !== sessionId || terminal.assistant_node_id !== latest.assistantMsgId ||
           terminal.user_parent_id !== latest.started.user_parent_id)) return;
@@ -298,8 +337,9 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
     };
 
     const onError = async (err: unknown) => {
-      const current = streamsRef.current[sessionId];
-      if (!current || !ownsStream() || current.settling) return;
+      const last = streamsRef.current[sessionId];
+      if (!last || !ownsStream() || last.settling) return;
+      const current = { ...last, tree: stopWaiting(last.tree, last.assistantMsgId) };
       clearPresence(sessionId);
       const aborted = (err as { name?: string })?.name === "AbortError";
       // 別處停止了這個對話、這一則還沒開始串流（PROMPT_STOPPED，ADR-0292）：和自己按停止一樣
@@ -518,6 +558,31 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
     })();
   }, [sessions, resumeStream]);
 
+  /** 送出停止；沒送到就說到人關掉為止，旁邊可以再停一次（不用重新整理：無痕一整理就沒了）。 */
+  const deliverStop = useCallback((s: StreamState) => {
+    let sending = false;
+    const send = async (again: boolean): Promise<void> => {
+      if (sending) return;
+      sending = true;
+      // 自己數時間：途中要續登入的話，那一段不看 signal
+      const signal = AbortSignal.timeout(STOP_TIMEOUT_MS);
+      const late = new Promise<boolean>(resolve => { signal.addEventListener('abort', () => resolve(false)); });
+      // 後端停的是整段對話：這裡剛送出、還沒開始的下一則會一起被停掉，等它開始再說
+      const next = streamsRef.current[s.sessionId];
+      const waiting = next && next.controller !== s.controller && !next.started;
+      const stopped = !waiting && await Promise.race([sendStop(s, again, signal), late]).catch(() => false);
+      sending = false;
+      // 換了帳號或重新登入：自動送的那次不說；人按的要說，但這裡停不到它了
+      const reachable = isRequestScopeCurrent(s.requestScope);
+      if (!reachable && !again) return;
+      if (!stopped) {
+        toast.error(t('hooks.use_chat_stream.stop_not_sent'), { duration: Infinity, closeButton: true,
+          action: reachable && { label: t('hooks.use_chat_stream.stop_again'), onClick: () => { void send(true); } } });
+      } else if (again) toast.success(t('hooks.use_chat_stream.stop_sent'));
+    };
+    void send(false);
+  }, [t]);
+
   const stopStream = useCallback((sessionId: string) => {
     const s = streamsRef.current[sessionId];
     if (!s || s.settling || !isRequestScopeCurrent(s.requestScope)) return;
@@ -526,35 +591,12 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
       commit(prev => { const next = { ...prev }; delete next[sessionId]; return next; });
       return;
     }
-    void (async () => {
-      const scope = s.requestScope!;
-      let started = s.started;
-      if (!started) {
-        const active = await readActiveStart(scope, sessionId);
-        if (active === undefined) return;
-        if (active === null) {
-          // 還沒有進行中的串流（例如 UserPromptSubmit hook 還在跑；無痕查不到對話、上一則的
-          // 結束登記還留著也一樣）：送不指名的停止，後端認這個人還沒開始的請求（ADR-0292）。
-          // 回 404 表示兩次呼叫之間串流開始了：再讀一次，是這一輪才指名停止。
-          const response = await fetchTouka(scope.proxyOrigin,
-            `/v1/ui/sessions/${encodeURIComponent(sessionId)}/stop`, { method: 'POST', requestScope: scope });
-          if (response.status !== 404 || !isRequestScopeCurrent(scope)) return;
-          started = (await readActiveStart(scope, sessionId)) ?? undefined;
-        } else {
-          started = active;
-        }
-      }
-      if (!started || started.assistant_node_id !== s.assistantMsgId ||
-          started.user_parent_id !== s.tree.messages[s.assistantMsgId]?.parentId || !isRequestScopeCurrent(s.requestScope)) return;
-      await fetchTouka(s.requestScope!.proxyOrigin,
-        `/v1/ui/sessions/${encodeURIComponent(sessionId)}/stop?stream_id=${encodeURIComponent(started.stream_id)}`,
-        { method: 'POST', requestScope: s.requestScope });
-    })().catch(() => {});
+    deliverStop(s);
     const callbacks = createStreamCallbacks(sessionId, s.controller);
     // 先退休回調接收權，再 abort；讀取層的晚到 AbortError 不得完成第二次。
     void callbacks.onError({ name: 'AbortError' });
     s.controller.abort();
-  }, [commit, createStreamCallbacks]);
+  }, [commit, createStreamCallbacks, deliverStop]);
 
   useEffect(() => () => {
     for (const stream of Object.values(streamsRef.current)) stream.controller.abort();

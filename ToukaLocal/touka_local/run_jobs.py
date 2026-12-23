@@ -87,6 +87,8 @@ class RunSources:
     withdrawn: Callable[[str], bool]
     # 這件工作不要了：還沒開始的，之後也不會開始；在等人按的收掉視窗，回有沒有收掉
     withdraw: Callable[[str], bool]
+    # 送來這件工作的配對；不知道是空字串
+    sender: Callable[[str], str]
     # 打開視窗等人按；不能開丟 ``Refused``
     ask: Callable[[RunRequest], None]
     clock: Callable[[], float]
@@ -272,6 +274,9 @@ class RunJobs:
                 "soul": args["soul"],
                 "conversation": args["conversation"],
             },
+            name=grant.name,
+            # 不能問現在是哪一個：等 Touka 回答的時候可能剛好換掉
+            pairing=self._from.sender(job.id),
         )
 
         def last_look() -> None:

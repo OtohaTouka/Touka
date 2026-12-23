@@ -15,6 +15,7 @@ from touka_local.cage_watch import (
     WORD_NEW,
     WORD_STOPPED,
     WORD_TIDYING,
+    AwakeClock,
     CageWatch,
     DriveWatch,
 )
@@ -395,7 +396,7 @@ def test_a_different_batch_of_names_each_time_does_not_pile_up(pc, monkeypatch) 
             pc.drop(f"{round_}{name}.lnk")
     pc.pass_time(DAY)
     finding = pc.watch.finding(COMFY)
-    assert ([item.rel for item in finding.kinds[GONE]], finding.gone_more) == (
+    assert ([item.rel for item in finding.kinds[GONE]], len(finding.unnamed)) == (
         ["0a.lnk", "0b.lnk"],
         8,
     )
@@ -403,6 +404,47 @@ def test_a_different_batch_of_names_each_time_does_not_pile_up(pc, monkeypatch) 
     assert len(state.gone) + len(state.told) <= 4
     assert pc.watch.accept(finding)
     assert pc.watch.finding(COMFY) is None
+
+
+def test_what_comes_and_goes_is_counted_once(pc, monkeypatch) -> None:
+    """放不下的那幾筆：回來了就不算不見，再不見也只算一次。"""
+    monkeypatch.setattr(scan_module, "MAX_SHOWN_PER_KIND", 2)
+    names = [f"{one}.lnk" for one in "abcde"]
+    seen = []
+    for _round in range(3):
+        for name in names:
+            pc.put(name)
+        pc.pass_time(DAY)
+        back = pc.watch.finding(COMFY)
+        for name in names:
+            pc.drop(name)
+        pc.pass_time(DAY)
+        seen.append((len(back.unnamed), len(pc.watch.finding(COMFY).unnamed)))
+    assert seen == [(0, 3)] * 3
+    # 開著視窗的時候又多了幾筆：只有畫面上的算看過
+    finding = pc.watch.finding(COMFY)
+    for name in ("f.lnk", "g.lnk"):
+        pc.put(name)
+    pc.pass_time(DAY)
+    for name in ("f.lnk", "g.lnk"):
+        pc.drop(name)
+    pc.pass_time(DAY)
+    assert pc.watch.accept(finding)
+    left = pc.watch._states[pc.name]
+    assert (len(left.gone), len(left.unnamed)) == (0, 2)
+
+
+def test_what_has_no_name_does_not_pile_up_forever(pc, monkeypatch) -> None:
+    monkeypatch.setattr(scan_module, "MAX_SHOWN_PER_KIND", 1)
+    monkeypatch.setattr(watch_module, "MAX_UNNAMED", 3)
+    for round_ in range(3):
+        for name in "abc":
+            pc.put(f"{round_}{name}.lnk")
+        pc.pass_time(DAY)
+        for name in "abc":
+            pc.drop(f"{round_}{name}.lnk")
+    pc.pass_time(DAY)
+    assert len(pc.watch.finding(COMFY).unnamed) == 3
 
 
 def test_files_opened_to_others_wait_for_you_too(pc) -> None:
@@ -776,3 +818,65 @@ def test_a_look_that_comes_back_after_the_lease_ended_says_nothing(drives) -> No
     assert drives.watch.tick(leased=False) == []
     work()
     assert drives.watch.tick(leased=False) == []
+
+
+# --- 醒著的時鐘 -------------------------------------------------------------------
+
+
+class Clocks:
+    """平常的時鐘連睡著的也算；醒著的那個有時候問不到。"""
+
+    def __init__(self) -> None:
+        self.mono, self.awake = 1_000_000.0, 5_000.0
+        self.works = True
+        self.clock = AwakeClock(lambda: self.awake if self.works else None, lambda: self.mono)
+
+    def live(self, seconds: float) -> float:
+        self.mono += seconds
+        self.awake += seconds
+        return self.clock()
+
+    def sleep(self, seconds: float) -> float:
+        self.mono += seconds
+        return self.clock()
+
+
+def test_time_asleep_does_not_count() -> None:
+    pc = Clocks()
+    start = pc.clock()
+    assert pc.live(10) - start == 10
+    assert pc.sleep(8 * HOUR) - start == 10
+
+
+@pytest.mark.parametrize("first", [True, False])
+def test_one_failed_reading_does_not_jump(first: bool) -> None:
+    """睡過很久之後有一次問不到：不能換成連睡著也算的那一個，正常的資料夾會被當成卡住。"""
+    pc = Clocks()
+    pc.works = first
+    start = pc.clock()
+    pc.works = True
+    pc.sleep(8 * HOUR)
+    pc.live(10)
+    pc.works = False
+    assert pc.sleep(8 * HOUR) - start <= 10 + 2 * MINUTE
+    pc.works = True
+    assert pc.live(10) - start <= 20 + 2 * MINUTE
+
+
+def test_it_keeps_going_when_it_can_never_be_read() -> None:
+    """一直問不到也要往前走：停住的話，資料夾再也不會檢查。"""
+    pc = Clocks()
+    pc.works = False
+    start = pc.clock()
+    for _second in range(100):
+        pc.live(1)
+    assert pc.clock() - start == 100
+
+
+def test_it_never_goes_back() -> None:
+    pc = Clocks()
+    seen = [pc.clock()]
+    for works in (False, True, False, True, True):
+        pc.works = works
+        seen += [pc.sleep(HOUR), pc.live(1)]
+    assert seen == sorted(seen)

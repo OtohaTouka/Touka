@@ -24,7 +24,7 @@ from touka_local.cage_launch import Desks, Launcher
 from touka_local.cage_launch_api import WindowsLaunchApi
 from touka_local.cage_sweep import sweep
 from touka_local.cage_sweep_api import WindowsSweepApi
-from touka_local.cage_watch import CageWatch, DriveWatch
+from touka_local.cage_watch import AwakeClock, CageWatch, DriveWatch
 from touka_local.cages import MAKING, CageKeeper, OpenStopped, cage_is_ready
 from touka_local.connection import ToukaClient, check_port
 from touka_local.display import (
@@ -121,6 +121,7 @@ from touka_local.view import (
     OPEN_TITLE,
     OPEN_WRITABLE,
     OPEN_WRITABLE_WARNING,
+    PAIRING_REMINDER,
     QUIT_LABEL,
     STARTER_ASK,
     STARTER_LEAVING,
@@ -193,7 +194,7 @@ logger = logging.getLogger(__name__)
 _REFRESH_MS: Final = 300
 _APPROVAL_WRAP: Final = APPROVAL_WINDOW_WIDTH - 40
 _APPROVAL_WINDOW_HEIGHT: Final = 520
-_MAIN_WINDOW_SIZE: Final = (780, 840)
+_MAIN_WINDOW_SIZE: Final = (780, 860)
 # 標題列與工作列佔的高度：螢幕放不下時主視窗矮一點
 _SCREEN_MARGIN: Final = 90
 # 走訪視窗多久來看一次背景走訪（ADR-0353 PR 3b）
@@ -806,7 +807,7 @@ class MainWindow:
         )
         self._status.pack(anchor="w")
         pairing = ttk.Frame(frame)
-        pairing.pack(fill="x", pady=(6, 10))
+        pairing.pack(fill="x", pady=(6, 2))
         ttk.Label(pairing, text="配對碼").pack(side="left")
         self._code = tk.StringVar()
         ttk.Entry(pairing, textvariable=self._code, show="•", width=34).pack(side="left", padx=4)
@@ -820,6 +821,9 @@ class MainWindow:
             pairing, text="停止目前這批", command=self._service.stop_running, state="disabled"
         )
         self._stop.pack(side="right", padx=4)
+        ttk.Label(frame, text=PAIRING_REMINDER, wraplength=self._display.px(_MAIN_WRAP)).pack(
+            anchor="w", pady=(0, 6)
+        )
         self._close_hint = ttk.Label(
             frame,
             text=close_hint_text(show_ready=self._show_ready, tray_ready=self._tray_ready),
@@ -1886,9 +1890,7 @@ def main() -> int:
         spawn=_spawn,
         folder_problem=folder_watch.problem,
         folder_now=folder_watch.look_for_a_job,
-        away=lambda: is_away(
-            winapi.idle_seconds, winapi.usual_desk_is_open, winapi.session_state
-        ),
+        away=lambda: is_away(winapi.idle_seconds, winapi.usual_desk_is_open, winapi.session_state),
         decision_key=switches.decision_key,
         following=switches.following,
         mode_reset=switches.reset_at,
@@ -1942,8 +1944,7 @@ def main() -> int:
             ready=cage_is_ready(cage_api, user),
             look=lambda cage, **more: look_inside(cage_api, user, cage, pathext=pathext, **more),
             used=runs.used,
-            # 電腦睡著的時間不算：不然睡醒會以為檢查卡住了
-            clock=lambda: winapi.awake_seconds() or time.monotonic(),
+            clock=AwakeClock(winapi.awake_seconds, time.monotonic),
             spawn=_spawn,
         ),
         drives=DriveWatch(

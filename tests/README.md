@@ -85,7 +85,7 @@ tests/
 | `unit/test_local_run_channel_security.py` | ADR-0353 PR 6a：跑程式的通道：章和小幫手同一組固定測資、派工當下的條件、只回一次「要」、停止不佔名額 |
 | `unit/test_local_execution_security.py` | ADR-0353 PR 6a：走真的執行器：誰能用、一份值走到底、起點與帳號、拒絕之後都要人按、開始前那一刻的每個條件、不建審批卡 |
 | `unit/test_local_run_gate_security.py` | ADR-0353 PR 6a：誰能用的每一個條件一次改一個；嚴格查帳號：讀不到、還原中、停權、降級都不能跑 |
-| `unit/test_local_runs_security.py` | ADR-0353 PR 6a：開過的程式：只給開它的人、停止重送到成功、先遮再截短、一頁一頁讀、看不懂的回覆不算結束 |
+| `unit/test_local_runs_security.py` | ADR-0353 PR 6a：開過的程式：只給開它的人、停止重送到成功、先遮再截短、一頁一頁讀、看不懂的回覆不算結束；PR 7-0：四種私鑰跨段、跨頁、比一頁長、標記切成一半、兩把接在同一行都遮 |
 | `unit/test_local_run_offer_security.py` | ADR-0353 PR 6a：從聊天端點那一步到工具清單：列不列、缺什麼時告訴本人、複製的 ctx 清掉起點 |
 | `unit/test_attended_review_execution_security.py` | 從執行器走到審查員（真的串流、假模型）：看不到助理文字、工具結果與 @ 檔案內容；審查期間插話跳卡、那一輪結束不執行；拒絕或關掉核准卡之後改用原本的標準（逾時與停止不算） |
 | `unit/test_owner_message_security.py` | 「算不算你說的」的純判斷（ADR-0357）：每個條件各缺一個都不算、空的世代記號永遠不相符；守衛：紀錄表只有自己的模組碰、狀態與紀錄只從開始一輪進來、沒有改寫紀錄的 SQL |
@@ -104,6 +104,10 @@ tests/
 | `ToukaChat/e2e-real/cite-owner-message.spec.ts` | 實際驗證：在輸入框說過「以後都不用問」，之後靈魂引用那句、審查員看到完整原文並記下，聊天有提示、側欄看得到；Manual 與子代理看不到這個工具 |
 | `ToukaChat/e2e-real/review-grants.spec.ts` | 實際驗證：專案側欄看授權的原話、打開出處、刪掉一筆後重讀也不回來 |
 | `ToukaChat/e2e-real/card-wait.spec.ts` | 實際驗證（ADR-0370）：你在場時審批卡不倒數、寫「會等你回來」，重新整理後一樣；按「我先離開」卡片收回、顯示收回的徽章，提醒列改說已降級、只留「我還在」；按「我還在」收起、只剩「我先離開」；最後沒有留下在跑的串流。安全設定「少按卡」的每一個開關：關掉存檔，重新開頁還是關、其他設定不變，再打開也一樣；一般使用者看不到安全設定 |
+| `ToukaChat/e2e-real/local-helper.spec.ts` | 實際驗證：配對、請小幫手開放資料夾、看開放名單、改成只能看；章和三方共用的固定測資相同（假小幫手在 `lib/fake_helper.ts`） |
+| `ToukaChat/e2e-real/local-runs.spec.ts` | 實際驗證（ADR-0353 PR 7b）：租約的各種狀態與結束、在跑的程式與停止（沒送到、還沒確認、之後斷線，各說各的）、從對話跑時「等你到小幫手按」與側欄，重新整理還在 |
+| `ToukaChat/src/hooks/settings/__tests__/useLocalRuns.test.ts`、`src/components/settings/tabs/__tests__/LocalLeasePanel.test.tsx`、`LocalRunsPanel.test.tsx` | 設定頁的租約與在跑的程式：一種狀態一句話、每個原因代碼、確認到一半換了租約不會結束到新的、停止的三種回答 |
+| `ToukaChat/src/lib/__tests__/stream_tree.toolWaiting.test.ts`、`src/lib/providers/__tests__/StreamRegistryProvider.toolWaiting.test.tsx`、`src/components/chat/__tests__/ToolStepRow.localProgram.test.tsx` | 對話裡在使用者電腦上跑的那一列：在等小幫手（事件白名單、不留 `false`、串流怎麼結束都拿掉）、隔離在哪個資料夾、沒有跑的原因 |
 | `ToukaChat/e2e-real/login-page.spec.ts` | 實際驗證：登入頁與註冊頁重新整理後還在、表單在畫面中間；打錯網址會回到首頁或登入頁 |
 | `ToukaChat/e2e-real/tools-page.spec.ts` | 實際驗證：拿掉外掛後，工具頁照常列出內建與記憶工具，也搜尋得到（ADR-0362） |
 | `ToukaChat/src/hooks/__tests__/useProjectReviewGrants.test.ts`、`src/components/projects/__tests__/ProjectReviewGrants.test.tsx` | 授權清單的讀與刪、403 不當錯誤、讀不到要說、晚到的舊回應不蓋過；完整原話、看不見的字元標出來、刪之前確認 |
@@ -375,7 +379,7 @@ tests/
 | `unit/local_helper/test_local_helper_tray.py` | ADR-0338：系統匣送出的 Tcl 指令、沒變不重設、出錯不往外丟、提示與通知的字與長度、選單不核准任何事（ADR-0353 3c-1 起四項）、核對按鈕指令名稱的樣子 |
 | `unit/local_helper/test_local_helper_approval_view.py` | ADR-0312：一次一個核准視窗、冷卻、自動拒絕、畫面文字消毒 |
 | `unit/local_helper/test_local_helper_service.py` | ADR-0312：工作分派、按核准才確認、確認成功才動手、取消 |
-| `unit/local_helper/test_local_helper_install.py` | ADR-0312：Windows 呼叫的純函式、設定檔、安裝規則；ADR-0329：問 Touka 資料夾、開機自動啟動、app 整個換過去 |
+| `unit/local_helper/test_local_helper_install.py` | ADR-0312：Windows 呼叫的純函式、設定檔、安裝規則；ADR-0329：問 Touka 資料夾、開機自動啟動、app 整個換過去；ADR-0353 PR 7-0：設定檔被占住時不蓋掉配對 |
 | `unit/local_helper/test_local_helper_install_versions.py` | ADR-0358：安裝程式放版本資料夾、換指標與啟動檔；每一步中斷（含 Ctrl+C）之後剩下什麼；清理；真的跑一次 `install.py`（只在 Windows） |
 | `unit/local_helper/test_local_helper_versions.py` | ADR-0358：清單與指標的嚴格讀法、整個版本資料夾的核對、啟動檔打不開時的訊息、舊啟動檔依賴的東西 |
 | `unit/local_helper/test_local_helper_rollback.py` | ADR-0358：換回上一版：重讀指標、重新核對、不能換的情況、寫不進去時照實說、確認框的字 |
@@ -392,8 +396,8 @@ tests/
 | `unit/local_helper/test_local_helper_revoke.py` | ADR-0330 2b：設定頁縮小開放名單：驗章、名稱與路徑都要對上、只會縮小、一次性號碼、主視窗說明 |
 | `unit/local_helper/test_local_helper_bootstrap.py` | ADR-0329：一行指令安裝的雜湊清單、README 那一行與 commit 核對、install.ps1 的安全檢查與冷卻期 |
 | `unit/local_helper/test_local_helper_real_windows.py` | ADR-0312：只在真 Windows 跑：不覆蓋、連結、隱藏屬性、完整搬移與復原；單一實例鎖與叫出主視窗的命名事件（測試用自己的名稱）、開機收起主視窗、× 收起或最小化、叫出、最小化浮出、結束小幫手；ADR-0338：主視窗和系統匣的接線（左鍵、選單只有兩項、從選單結束先叫出再問、對話框開著只問一次、提示與通知、建不起來時的說明、核准視窗不受影響），真的 `tk systray`（Tk 8.6 安靜地建不起來、Tk 9.0 建得起來）、tkinter 真的取的按鈕名稱過得了核對 |
-| `support/unseen_windows.py` | 小幫手測試開的 Tk 視窗桌面上看不到、測完一定關掉：放在螢幕外、透明、工作列沒有按鈕，沒有回應時 Windows 也不另外畫一個；叫到沒換掉的真對話框，測試就失敗，從按鈕叫的也一樣（`unit/local_helper/conftest.py` 替每個測試套上）。 |
-| `unit/local_helper/test_local_helper_unseen_windows.py` | 上一列的測試（真 Tk、只在 Windows）：視窗真的開著但不在任何螢幕上、測試失敗或換掉 `destroy` 也會關掉、真對話框不會卡住、從 callback 叫的也會讓測試失敗 |
+| `support/unseen_windows.py` | 小幫手測試開的 Tk 視窗桌面上看不到、測完一定關掉：放在螢幕外、透明、工作列沒有按鈕，沒有回應時 Windows 也不另外畫一個；叫到沒換掉的真對話框，測試就失敗，從按鈕叫的也一樣（`unit/local_helper/conftest.py` 替每個測試套上）。`windows_released` 包住每個測試，跑完後由開視窗的那條執行緒回收視窗物件，測試失敗也一樣（留給別的執行緒回收，Tcl 會中止整個 pytest） |
+| `unit/local_helper/test_local_helper_unseen_windows.py` | 上一列的測試（真 Tk、只在 Windows）：視窗真的開著但不在任何螢幕上、測試失敗或換掉 `destroy` 也會關掉、真對話框不會卡住、從 callback 叫的也會讓測試失敗；關掉的視窗在測試跑完時就回收 |
 | `unit/local_helper/test_local_helper_exec_grants.py` | ADR-0353 PR 3b：可以跑程式的資料夾在名單裡：檔案格式、只能從主視窗開、收回整筆拿掉並記住、曾經可以跑程式的位置要先走訪、基準就是看過的清單、新建空資料夾、檔案工具看不到 |
 | `unit/local_helper/test_local_helper_exec_locations.py` | ADR-0353 PR 3b：可以跑程式的位置規則：使用者與已知資料夾、PATH、工具會自動讀的位置和它們的上層，比實際位置，讀不到就拒絕 |
 | `unit/local_helper/test_local_helper_auto_run.py` | ADR-0353 PR 3b、4e：哪些項目算會被你的身分自動執行或載入（git、編輯器與 AI 工具設定、捷徑、和常用指令同名的程式） |
@@ -408,10 +412,11 @@ tests/
 | `unit/local_helper/test_local_helper_cage_windows.py` | ADR-0353 PR 4b：真的權限表（只在 Windows、只動暫存資料夾、不建身分）：逐項設定與整理、連結、硬連結、裝成連結的資料夾、README 的還原做法、籠子只能讀的資料夾不會開到上一層 |
 | `unit/local_helper/test_local_helper_cage_files.py` | ADR-0353 PR 4e：程式還在跑時用把手看檔案（假的系統呼叫）：連結、不見了、被占住時等多久、開放給別人 |
 | `unit/local_helper/test_local_helper_cage_files_windows.py` | ADR-0353 PR 4e：同上，真的 NTFS（只在 Windows、只動暫存資料夾）：和一般讀法看到的一樣、junction 不走進去、別人占著也讀得到 |
-| `unit/local_helper/test_local_helper_cage_watch.py` | ADR-0353 PR 4e：定期檢查：什麼時候看、和看過的比、通知、「看過了」、三次看不完才停用、看的途中名單變了；記不住權限的磁碟 |
+| `unit/local_helper/test_local_helper_cage_watch.py` | ADR-0353 PR 4e：定期檢查：什麼時候看、和看過的比、通知、「看過了」、三次看不完才停用、看的途中名單變了；記不住權限的磁碟；PR 7-0：醒著的時鐘、來來去去的只算一次 |
 | `unit/local_helper/test_local_helper_display.py` | ADR-0312：小幫手視窗跟著螢幕縮放的倍數、字型選擇、宣告縮放失敗不影響服務 |
 | `unit/test_local_protocol_parity.py` | ADR-0312：小幫手和 Touka 兩份協議相同 |
 | `unit/test_local_bridge_folders.py` | ADR-0330：Touka 收下的開放名單：離線、等待、過期、新舊與重開、換配對清掉；版本不符說是哪一邊舊 |
+| `unit/test_local_bridge_runs.py` | ADR-0353 PR 7a：Touka 收下的租約與程式：離線、等待、過期、新舊、換配對清掉；指令先遮再收 |
 | `unit/local_helper/test_local_helper_signing.py` | ADR-0317：小幫手驗章、配對碼拆出鑰匙，和 Touka 用同一組固定測資 |
 | `unit/local_helper/test_local_helper_floors.py` | ADR-0317：小幫手的底線，每條一個剛好在線上、一個剛好超過；一小時總量與 7 天比對 |
 | `unit/local_helper/test_local_helper_mode_settings.py` | ADR-0317：鑰匙、開關、重新計算三個小檔，讀不懂與存不進去都往安全的那邊算 |
@@ -431,6 +436,7 @@ tests/
 | `unit/local_helper/test_local_helper_cage_sweep.py` | ADR-0353 PR 4c-2：找籠子還活著的程式、說得準乾不乾淨（假的系統呼叫） |
 | `unit/local_helper/test_local_helper_cage_sweep_windows.py` | ADR-0353 PR 4c-2：列程序、看具名物件資料夾、只結束測試自己開的子程序（只在 Windows） |
 | `unit/local_helper/test_local_helper_run_records.py` | ADR-0353 PR 4c-2：還沒收乾淨的籠子與跑過什麼，先落盤才跑 |
+| `unit/local_helper/test_local_helper_run_report.py` | ADR-0353 PR 7a：小幫手把租約與程式的樣子告訴 Touka：什麼時候送、舊的 Touka 沒有入口、換配對 |
 | `unit/local_helper/test_local_helper_runs.py` | ADR-0353 PR 4c-2：靈魂的程式怎麼開始、停止、收乾淨；別人卡住或出錯時照樣停得掉（程式與 Job 都是假的） |
 | `unit/local_helper/test_local_helper_run_text.py` | ADR-0353 PR 4d：靈魂寫的字怎麼給人看：容易看錯的塗底色或寫成編號，小幫手的記號假造不了，原文一個字不多不少 |
 | `unit/local_helper/test_local_helper_programs_panel.py` | ADR-0353 PR 4d：主視窗的「正在跑的程式」（真 Tk、只在 Windows）：一列從頭到尾只給同一個程式，停的是畫面上那一個 |
@@ -826,7 +832,7 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_python_transport_token_security.py` | 保留既有合成 key／stream／無網路案例；新增 padded／unpadded HS256 token 正常解碼及錯誤簽章拒絕。新增案例取自已審普通相容測試，不納入新 depth／junk cases；本列不宣稱整個模組已實跑。 |
 | `test_p11_build_tool_compatibility.py` | 更新後既有 build/test 工具的實際功能相容性；與上述版本模組共 23 passed，納入本批 162 focused GREEN。 |
 | `test_dependency_audit_coverage.py` | ADR-0223 完整 query pairing、跨平台 marker、first-party runtime／build 第三方依賴、CPU advisory 來源、畸形輸入零回顯與空 query 拒絕。 |
-| `test_p11_node_dependency_security.py` | **M4**：Chat 與 IDE lock 裡每個出現位置都要達到安全下限，換了大版本（0.x 是換了次版本）就算沒審過；Chat、IDE 不在同一條版本線的套件按專案分開釘（@hono/node-server：Chat 2.1.6、IDE 1.19.18），brace-expansion 按大版本分。只准退役的 IDE ip-address 缺席，巢狀的不安全版本重新出現仍拒絕。 |
+| `test_p11_node_dependency_security.py` | **M4**：Chat 與 IDE lock 裡每個出現位置都要達到安全下限，換了大版本（0.x 是換了次版本）就算沒審過；Chat、IDE 不在同一條版本線的套件按專案分開釘（@hono/node-server：Chat 2.1.6、IDE 1.19.18），brace-expansion 按大版本分。只准 IDE 已經不再帶入的 ip-address、js-yaml、undici、domutils 缺席，巢狀的不安全版本重新出現仍拒絕。 |
 | `test_p11_torch_cpu_compatibility.py` | CPU lock／來源／manifest／合成圖案例檢查全部 rows／edges、Darwin 分支、五類既有 cp312 wheel、SHA256 與 GPU 拒絕；另有真實 CPU 案例，使用本機 BoW→Dense→Normalize 驗證 encode 數值／批次順序／Tensor 與 NumPy、零向量，以及 VectorStore 真實 encode 與 cache。沿用既有 sandbox／mock，無模型下載。額外官方 CPU wheel 接受且缺既有 wheel 拒絕的判定修正先 **1 failed／1 passed**，再 **2 passed**；完整模組由 R2 聚焦 84 passed 與完整 Python 5342 passed 涵蓋。Windows ARM64 額外 wheel 僅為 lock 產物，不宣稱跨平台執行或 release qualification。 |
 | `test_dependency_audit_evidence.py` | create-only證據目錄、拒絕repo內路徑、拒絕link／reparse與root→leaf檢查順序；全為合成測試，不建立實體link。 |
 | `test_evolution_tool_ssot.py` | 演化工具 SSOT 靜態驗證：`propose_new_capability` 呼叫合規性 |
@@ -874,7 +880,7 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_mcp_modern_companion.py` | **M4**：真Proxy與Node loopback modern discover、工具schema／Unicode/null、Bearer／Host／Origin與兩client取消隔離；Python 產生的「由人核准」標記由真 Node 驗證器接受、沒帶就不算（ADR-0246 U2c-7）；舊路徑零請求，非VS Code host或live cutover。 |
 | `test_docker_build_inputs.py` | 三個產品 Dockerfile 的外部輸入皆 digest 釘版、Debian 基底、執行期標籤；各 recipe 明確 COPY 的來源檔存在且在對應 dockerignore 規則下進入 context；private／secret／cache 排除不被例外重新打開；proxy root context 以 `**/.toukadev` 在任何深度排除 `.toukadev`（worktree 副本與 lessons 紀錄不進映像）；三個 ignore 檔的例外（`!`）規則不含萬用字元（否則 BuildKit 會走進被排除的資料夾，碰到打不開的連結就建置失敗），`config/*.json.example` 範本不靠例外也照常出貨、活體 `*.json` 不出貨。 |
 | `test_toukaide_deterministic_vsix.py` ⭐ | **ADR-0217／0218**：`touka-ai.toukaide@0.3.0`／MIT metadata、root LICENSE LF checkout＋sealed external staging、真vsce canonicalized exact 10-member allowlist、unsafe／duplicate／native／identity drift rejection、排序／ASCII escaped／截斷／bounded diagnostics及byte-deterministic create-only ZIP。 |
-| `test_toukaide_marketplace_candidate.py` ⭐ | **ADR-0218**：`@vscode/vsce@3.9.2` direct lock pin、exact Node/npm CLI identity、clean HEAD＋`v0.3.0` anchor、實際 package／lock／devEngines 與 builder Node24.19/npm11.19.1 一致性、local-only package command、staged prepublish removal、repo外create-only VSIX＋canonical manifest、explicit bytes→strict UTF-8 child boundary，以及dirty／tag drift／overwrite／redirect／malformed runner rejection。Windows symlink case在無權限host明示skip。 |
+| `test_toukaide_marketplace_candidate.py` ⭐ | **ADR-0218**：`@vscode/vsce@4.1.1` direct lock pin、exact Node/npm CLI identity、clean HEAD＋`v0.3.0` anchor、實際 package／lock／devEngines 與 builder Node24.19/npm11.19.1 一致性、local-only package command、staged prepublish removal、repo外create-only VSIX＋canonical manifest、explicit bytes→strict UTF-8 child boundary，以及dirty／tag drift／overwrite／redirect／malformed runner rejection。Windows symlink case在無權限host明示skip。 |
 | `test_mcp_oauth_api.py` ⭐ | **ADR-0206 / P8-A**：start/status/disconnect/admin/callback route、身分/Origin、消毒 ErrorCode、callback streaming body 早停，以及 query success／parse/runtime/unavailable 皆以 no-store HTML 清除 current history。 |
 | `test_mcp_oauth_bearer.py` ⭐ | **ADR-0206 / P8-A＋P8-B delegated refresh**：metadata drift／durable clock fence、refresh scope/token 語意、invalid_grant tombstone、dynamic authority revoke 與 refresh 前重驗；Basic／Post permit form fields 與真 HTTP header/form shape exact match。 |
 | `test_mcp_oauth_bootstrap.py` ⭐ | **ADR-0206 / P8-A**：feature gate、none/static 零 key/DB I/O、managed/external key、query canary、lifespan cleanup 與 injected clock/sleeper maintenance。 |
@@ -1232,7 +1238,7 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | 檔案 | 說明 |
 |------|------|
 | `test_api_schema_sync.py` | 後端 Pydantic 模型與物理 `openapi.json` 強一致性（Contract as Code）；ADR-0250 B1 起合併函式從 `openapi_merge` 匯入，不再匯入會開沙盒的 `update_openapi` |
-| `test_toukaide_marketplace_vsce_parity.py` ⭐ | **ADR-0218（1 opt-in case）**：只有fresh exact-host gate明示`TOUKA_NODE_24_EXECUTABLE`時，才以Node 24.19.0＋repo-local vsce 3.9.2 package pytest暫存區synthetic projection；raw inventory須與release authority exact 10-member SSOT同集合且同數量。預設skip，不執行產品bundle／candidate／網路。 |
+| `test_toukaide_marketplace_vsce_parity.py` ⭐ | **ADR-0218（1 opt-in case）**：只有fresh exact-host gate明示`TOUKA_NODE_24_EXECUTABLE`時，才以Node 24.22.3＋repo-local vsce 4.1.1 package pytest暫存區synthetic projection；raw inventory須與release authority exact 10-member SSOT同集合且同數量。預設skip，不執行產品bundle／candidate／網路。 |
 | `test_bootstrap.py` | 系統引導流程：缺失 `.env`/`.json` 時從 `.example` 自動復原；ADR-0209 驗證來源／目標可分離且既有 runtime 設定不覆寫。 |
 | `test_env_bootstrap.py` | 環境變數引導：`MEMORY_APP_DATA_DIR` 動態覆蓋、Pydantic Settings 中心化 |
 | `test_imports_integrity.py` | 跨模組匯入完整性：所有進入點可正確匯入，無循環或缺失 |
@@ -1708,6 +1714,7 @@ python scripts/guard_all.py
 | `e2e-real/session-save.spec.ts` ⭐ | ADR-0295 實際驗證：這一頁新建的對話點一下再送、切走再點回來再送、設家後下一則與改名、設家又取消、輪流換家後舊家再送、連續換兩次家（清單只剩最後一段是家）、回覆還在跑時設家或把家換走、收尾保存延後期間設家（都不跳提示，ADR-0301）、回覆後重新整理（存檔不變、沒有提示、下一則直接送出）、有工具步驟的回覆重新整理後完整、原頁沒存完整內容時重播補回、模型失敗恢復後重新整理、模型清單延後 2 秒時先按送出（提示還在載入、文字留著），清單回來再送才有回覆且模型只收到一次 |
 | `e2e-real/interrupted-turn.spec.ts` ⭐ | ADR-0364 實際驗證：直接存一段 Touka 重開時被打斷、已合併回來的對話（`generationFailed`＋`interrupted`），打開後跑到一半的步驟寫「結果不明」、等核准的寫「沒有執行」，工具組摘要照實寫、整組沒有轉圈或閃爍、沒有可以按的核准卡 |
 | `e2e-real/turn-limits.spec.ts` ⭐ | ADR-0372 實際驗證：設定頁把一輪花費上限調到一步就到，做完那一步停下、原因與金額看得到、存檔有 `endedBy`，重新整理後還在，調回後按「繼續」做完；純文字寫到輸出上限有提示、重新整理後還在（會改全域設定，跑完還原） |
+| `e2e-real/stop-not-sent.spec.ts` ⭐ | ADR-0353 PR 7-0 實際驗證：停止沒送到後端時畫面說得出來、不會自己消失；「再停一次」真的停得掉；重新整理後接回那一輪、停止鈕還在，也停得掉 |
 | `src/lib/__tests__/visible_text.test.ts`、`src/hooks/settings/__tests__/useDevChannel.test.ts`、`useDevChannelHistory.test.ts`、`src/components/settings/tabs/__tests__/DevChannelSwitchCard.test.tsx`、`DevChannelReports.test.tsx`、`DevChannelAnnouncements.test.tsx`、`DevChannelTab.test.tsx` | ADR-0335 PR 2：開發者通道設定頁：每一類看不見的字元跳脫、回報與公告保留的空白不同；憑證只在記憶體、作廢或換人時清掉；打開與換人的確認文案條件、關閉直接送；錯誤碼對到訊息；不可信標示、純文字、最新的在上；讀不到或壞檔照實顯示；晚回來的舊請求不蓋新結果 |
 | `src/components/chat/__tests__/IncognitoHookNotice.test.tsx` ⭐ | ADR-0292 無痕提示：有 hook 才提示、一般對話不查、中途打開下一則就提示、查不到維持上次 |
 | `e2e/mcp-oauth.spec.ts` ⭐ | ADR-0206 P8-A Playwright：callback 當前 URL 無 state/code canary、local/session storage 與 console/message surface 無秘密、exact origin/source opaque message。 |
