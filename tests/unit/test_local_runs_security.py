@@ -1199,7 +1199,9 @@ async def test_the_no_is_only_for_his_own(rig: LocalRig, who: str) -> None:
     rig.helper.program.running = False
     ident = {"made up": "nothing", "another pairing": record.job}.get(who, run)
     person = "other" if who == "another person" else PERSON
+    looked = len(rig.helper.named("run_output"))
     assert await _runs().stop_from_page(ident, person) == "gone"
+    assert len(rig.helper.named("run_output")) == looked, "不認得的不去讀它的輸出"
     assert (record.said_no, record.stopping) == (False, None)
     assert record in _runs()._runs.values(), "他的紀錄還在"
     assert _answers(rig).refused is False
