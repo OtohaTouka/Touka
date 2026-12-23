@@ -280,6 +280,9 @@ def _book_unreported(
         return
     try:
         text = adapter.parse_round(state, raw).visible_text if raw is not None else ""
+    except Exception:  # 讀不懂的回應：送出的輸入照記
+        text = ""
+    try:
         book_side_call(estimate_unreported(state, text or "", reported),
                        model=adapter.telemetry_model(state, request))
     except Exception:

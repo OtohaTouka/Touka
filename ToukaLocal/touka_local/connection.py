@@ -431,7 +431,12 @@ class ToukaClient:
         return self._answer(path, payload) is not None
 
     def _answer(self, path: str, payload: dict[str, Any]) -> tuple[str | None, bytes] | None:
-        """先打招呼，核對過才送。只有 200 才算，回（章、本體）；其他都是 None。"""
+        """只有 200 才算，回（章、本體）；其他都是 None。"""
+        status, signature, body = self._ask(path, payload)
+        return (signature, body) if status == _HTTP_OK else None
+
+    def _ask(self, path: str, payload: dict[str, Any]) -> tuple[int, str | None, bytes]:
+        """先打招呼，核對過才送。回（狀態碼、章、本體）；打招呼沒過、連不上都是 0。"""
         try:
             self._hello_same_version(note_mismatch=False)
         except (
@@ -441,9 +446,9 @@ class ToukaClient:
             HelloRefused,
             ProtocolMismatch,
         ):
-            return None
+            return 0, None, b""
         try:
-            status, signature, body = self._post(
+            return self._post(
                 path,
                 payload,
                 REQUEST_TIMEOUT_SECONDS,
@@ -451,9 +456,10 @@ class ToukaClient:
                 with_token=True,
                 limit=MAX_HELLO_BYTES,
             )
-        except (*_CONNECTION_FAILURES, _HttpFailure, ConnectionLost):
-            return None
-        return (signature, body) if status == _HTTP_OK else None
+        except _HttpFailure as exc:
+            return exc.code, None, b""
+        except (*_CONNECTION_FAILURES, ConnectionLost):
+            return 0, None, b""
 
     def confirm(self, job_id: str) -> bool:
         """人按了核准之後問 Touka：工作還在嗎？先打招呼；只有明確的 200 才算還在。"""
@@ -484,3 +490,7 @@ class ToukaClient:
     def report_folders(self, payload: dict[str, Any]) -> bool:
         """把開放名單送給 Touka，給配對的人在設定頁看（ADR-0330）。先打招呼；只有 200 算送到。"""
         return self._accepted("/folder-report", payload)
+
+    def report_runs(self, payload: dict[str, Any]) -> int:
+        """把租約與程式的樣子送給 Touka（ADR-0353 PR 7a），回狀態碼；連不上是 0。"""
+        return self._ask("/run-report", payload)[0]

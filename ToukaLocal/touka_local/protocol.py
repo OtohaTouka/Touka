@@ -103,6 +103,56 @@ REVOKE_FIELDS: Final = frozenset({"name", "path", "change"})
 MAX_REPORTED_FOLDERS: Final = 64
 MAX_REPORTED_PATH_CHARS: Final = 1024
 MAX_REPORTED_NAME_CHARS: Final = 300
+# 租約與程式現在怎麼樣（ADR-0353 PR 7a）：只給配對的人看，Touka 只放記憶體
+RUN_REPORT_FIELDS: Final = frozenset(
+    {
+        "protocol",
+        "instance",
+        "revision",
+        "lease",
+        "blocked",
+        "waiting",
+        "running",
+        "recent",
+    }
+)
+RUN_REPORT_LEASE_FIELDS: Final = frozenset(
+    {"state", "id", "remaining_seconds", "paused", "last_end"}
+)
+RUN_SEEN_FIELDS: Final = frozenset(
+    {
+        "job",
+        "run",
+        "soul",
+        "conversation",
+        "decided_by",
+        "folder",
+        "subfolder",
+        "command",
+        "seconds",
+        "stopping",
+    }
+)
+RUN_ENDED_FIELDS: Final = frozenset(
+    {
+        "job",
+        "run",
+        "soul",
+        "conversation",
+        "decided_by",
+        "folder",
+        "subfolder",
+        "command",
+        "seconds",
+        "code",
+        "why",
+        "ended_seconds_ago",
+    }
+)
+MAX_REPORTED_RUNS: Final = 4
+MAX_REPORTED_ENDED: Final = 10
+# 比 Touka 給人看的多一個字：切在金鑰中間的，Touka 才知道後面還有、要遮
+MAX_REPORTED_COMMAND_CHARS: Final = 4_001
 # Touka 不收的字元：控制字元與改變顯示方向的字元（parity 測試核對兩邊相同）
 UNSAFE_TEXT_PATTERN: Final = r"[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]"
 _UNSAFE_TEXT: Final = re.compile(UNSAFE_TEXT_PATTERN)

@@ -77,6 +77,10 @@ _PAIR_AGAIN: Final = (
     f"{_CHECK_TOUKA}（Touka 沒開時，別的程式可以假冒 Touka 的設定頁；{_HOW_TO_CHECK}），"
     "再到 Touka 設定頁產生配對碼，貼到下面的欄位（只貼設定頁產生的，不要貼聊天裡給的）"
 )
+# 配對碼欄位下面一直都在的那一句：已經連上的人要換配對碼時，看不到上面那幾句
+PAIRING_REMINDER: Final = (
+    "貼之前先看 Touka 真的在跑（Docker Desktop 裡的容器），只貼自己在 Touka 設定頁產生的。"
+)
 _CONNECTION: Final = {
     "starting": "連線中",
     "online": "已連線",
@@ -535,8 +539,9 @@ def finding_text(finding: Finding) -> str:
     for kind, items in finding.kinds.items():
         if items:
             lines += [f"{_WATCH_KINDS[kind]}：", *_auto_run_lines(items), ""]
-    if finding.gone_more:
-        lines.append(f"先前看到、現在不見的，另外還有 {finding.gone_more:,} 筆，沒有留下名稱。")
+    if count := len(finding.unnamed):
+        more = "以上" if count >= cage_watch.MAX_UNNAMED else ""
+        lines.append(f"先前看到、現在不見的，另外還有 {count:,} 筆{more}，沒有留下名稱。")
     return "\n".join(lines).rstrip("\n")
 
 
@@ -942,7 +947,7 @@ def approval_window_kind(plan: Any) -> str | None:
 LEASE_CONFIRM_TITLE: Final = "開始租約（7 天）"
 _LEASE_CONFIRM: Final = (
     "要開始 7 天的租約嗎？\n\n"
-    "開了之後，之後的版本會讓 Touka 在你開放成「可以跑程式」的資料夾裡跑程式，"
+    "開了之後，靈魂可以透過 Touka，在你開放成「可以跑程式」的資料夾裡跑程式，"
     "這 7 天裡新開放的也算。現在有：\n{folders}\n\n"
     "主視窗勾了「照 Touka 的模式核准」時，Touka 放行的指令不會再問你；沒勾就每個都跳視窗。\n\n"
     "那些程式在隔離環境裡跑，改不到你其他的資料夾，但擋不住：\n"
@@ -987,6 +992,7 @@ _LEASE_EVENTS: Final = {
     ),
 }
 _LEASE_NONE: Final = "租約：沒有。"
+_LEASE_HOW: Final = f"要開的話，在右下角小幫手圖示按右鍵選「{TRAY_LEASE_LABEL}」。"
 _LEASE_OPEN: Final = "租約：還剩 {left}"
 _LEASE_PAUSED: Final = "。暫停中：{reason}"
 _MINUTE: Final = 60
@@ -1092,10 +1098,13 @@ def programs_text(unclean: list[tuple[str, tuple[str, ...]]]) -> str:
     return "\n".join(lines)
 
 
-def lease_status_text(status: LeaseStatus | None) -> str:
-    """主視窗的租約列。只用剩下的時間，不換算成當地時鐘（小幫手載入不到時間的 SSOT）。"""
+def lease_status_text(status: LeaseStatus | None, *, broken: bool = False) -> str:
+    """主視窗的租約列。只用剩下的時間，不換算成當地時鐘（小幫手載入不到時間的 SSOT）。
+
+    ``broken`` 是租約檔有問題，這時開不了，不說在哪裡開。
+    """
     if status is None:
-        return _LEASE_NONE
+        return _LEASE_NONE if broken else _LEASE_NONE + _LEASE_HOW
     text = _LEASE_OPEN.format(left=_time_left(status.remaining))
     if not status.paused:
         return text

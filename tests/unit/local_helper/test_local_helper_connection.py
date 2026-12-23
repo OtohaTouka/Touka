@@ -739,6 +739,8 @@ def test_requests_with_the_token_are_not_sent_without_a_good_hello(hello: object
     assert client.confirm_run("job1", RUN_NONCE) is False
     assert client.result("job1", result_payload("ok")) is False
     assert client.report_folders({"x": 1}) is False
+    # 打招呼的 404 是整個 Touka 太舊，不是沒有這個入口
+    assert client.report_runs({"x": 1}) == 0
     assert set(touka.paths()) == {"/hello"}
     assert not touka.token_sent()
 
@@ -762,6 +764,27 @@ def test_report_folders_says_hello_first() -> None:
     touka = _Touka()
     assert _client(touka).report_folders({"x": 1}) is True
     assert touka.paths() == ["/hello", "/folder-report"]
+
+
+def test_report_runs_says_hello_first_and_tells_how_touka_answered() -> None:
+    """只有狀態碼分得出「Touka 太舊」和「這次沒送到」（ADR-0353 PR 7a）。"""
+    touka = _Touka()
+    assert _client(touka).report_runs({"x": 1}) == 200
+    assert touka.paths() == ["/hello", "/run-report"]
+    assert json.loads(touka.calls[1][0].data) == {"x": 1}
+
+
+@pytest.mark.parametrize(
+    ("outcome", "status"),
+    [
+        *((_http_error(code), code) for code in (401, 404, 409, 422, 500)),
+        (_Response(status=204), 204),
+        (urllib.error.URLError("x"), 0),
+        (TimeoutError(), 0),
+    ],
+)
+def test_report_runs_tells_the_status(outcome: object, status: int) -> None:
+    assert _client(_Touka(other=outcome)).report_runs({}) == status
 
 
 def test_job_id_cannot_change_the_url() -> None:
@@ -1018,6 +1041,7 @@ def test_slow_confirm_result_and_report_give_up(where: str) -> None:
         assert _quickly(lambda: client.confirm_run("abc123", RUN_NONCE)) is False
         assert _quickly(lambda: client.result("abc123", {"ok": True})) is False
         assert _quickly(lambda: client.report_folders({})) is False
+        assert _quickly(lambda: client.report_runs({})) == 0
 
 
 def test_the_default_deadlines_are_per_request() -> None:
