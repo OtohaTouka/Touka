@@ -1464,6 +1464,15 @@ def test_between_the_new_pairing_and_forgetting_nothing_is_shown(
         assert answer.json()["detail"]["code"] == "LOCAL_HELPER_PAIRING_CHANGED"
 
 
+def test_touka_just_restarted_and_the_helper_has_not_come_yet(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """還不知道是哪個配對：照樣回答「離線」，不能說成配對換過。"""
+    _pair(client)
+    monkeypatch.setattr(router_module.get_local_bridge(), "_generation", None)
+    assert client.get(RUNS_URL).json()["state"] == "offline"
+
+
 def test_telling_in_another_protocol_is_refused(client: TestClient, online: str) -> None:
     assert _tell(client, online, protocol=PROTOCOL_VERSION + 1).status_code == 409
 

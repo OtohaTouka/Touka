@@ -1391,6 +1391,17 @@ async def test_a_run_whose_number_never_arrived_is_found_by_its_job(rig: LocalRi
     assert _answers(rig).refused is True
 
 
+async def test_a_forged_row_does_not_stop_another_one(rig: LocalRig) -> None:
+    """回報說 run-7 是別的工作：照他按的編號問，不能停錯."""
+    await _running(rig)
+    record = _record()
+    rig.bridge.accept_run_report(1, run_report(running=[run_row(record.job, "run-7")]))
+    rig.helper.on["run_stop"] = lambda _job: LocalJobResult(status="ok", data={"stopped": False})
+    assert await _runs().stop_from_page("run-7", PERSON) == "gone"
+    assert rig.helper.named("run_stop")[0].args == {"run": "run-7", "job": "run-7"}
+    assert (record.said_no, record.stopping) == (False, None)
+
+
 @pytest.mark.parametrize("report", ["none", "almost over", "paused", "ended", "old"])
 async def test_what_the_helper_shows_changes_nothing_about_a_run(
     rig: LocalRig, report: str
