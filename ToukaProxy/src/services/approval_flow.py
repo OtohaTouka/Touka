@@ -51,9 +51,8 @@ from src.services.isolation.consent import ConsentKey, consent_ledger, consent_s
 from src.services.isolation.policy import policy_level, session_project_id_strict
 from src.services.isolation.profiles import authorize_derived_path, current_layout
 from src.services.isolation.status import isolation_monitor
-from src.services.parent_turn import own_turn_over
+from src.services.parent_turn import on_web_stream, own_turn_over
 from src.services.permission_service import permission_service
-from src.services.stream_buffer_service import stream_buffer_service
 from src.tools.execution_context import EXECUTION_CONTEXT_KWARG_NAMES
 from src.utils import card_text
 from src.utils.isolation_policy import (
@@ -65,9 +64,7 @@ from src.utils.isolation_policy import (
 from src.utils.model_text import single_line
 from src.utils.presence import (
     PRESENCE_LAPSED,
-    TURN_PRESENCE,
     TURN_STREAM_ID,
-    TurnPresence,
     attended_turn,
     no_human_followup,
     turn_lapsed,
@@ -510,13 +507,10 @@ def card_waits_for_owner(ctx: Mapping[str, Any]) -> bool:
     """C4：有人在場的網頁那一輪，卡片等到人按、停止、這一輪結束或降級；其他照舊 180 秒.
 
     心跳、派工、子代理、沒有回覆串流的請求不算（``attended_turn``）；舊路徑（IDE）沒有入口能重新
-    計時，也不算：網頁串流上掛的必須就是 ctx 裡這一個時鐘。開關關掉或讀不到時照舊。
+    計時，也不算（``on_web_stream``）。開關關掉或讀不到時照舊。
     """
-    if not attended_turn(ctx) or not autonomy_service.relaxations().card_waits_for_owner:
-        return False
-    clock = ctx.get(TURN_PRESENCE)
-    tracked = stream_buffer_service.owner_clock(ctx.get("session_id"), ctx.get(TURN_STREAM_ID))
-    return isinstance(clock, TurnPresence) and tracked is clock
+    switch = autonomy_service.relaxations().card_waits_for_owner
+    return switch and attended_turn(ctx) and on_web_stream(ctx)
 
 
 async def card_project(ctx: Mapping[str, Any], session_id: str | None) -> object:

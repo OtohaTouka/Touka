@@ -524,13 +524,15 @@ class ToolLayer(ProxyLayer):
         # 11e. 模式、在場與核准（ADR-0316）：這一輪有列工具就說（靈魂、子代理、心跳、
         # IDE、自訂模型都會走到；群聊回合不會），說法和實際判斷對齊；被擋建議與這裡共用同一句。
         if any(advertised):
+            relaxed = autonomy_service.relaxations().readonly_commands
             self._inject_system_block(
                 request,
                 build_approval_context(
                     auth_level,
                     human_present=is_human_present(ctx),
                     followup=no_human_followup(ctx),
-                    attended_relaxation=autonomy_service.relaxations().readonly_commands,
+                    # 放寬只給網頁的那一輪（VS Code 沒有）；無痕一律 Manual，說法本來就不同
+                    attended_relaxation=relaxed and ctx.get("ui_authorized") is True,
                 ),
             )
 

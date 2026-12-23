@@ -13,14 +13,21 @@ import pytest
 from src.models import safety
 from src.models.identity import AgentIdentity
 from src.models.policy import PolicyContext
-from src.models.safety import YOLO_CHAIN_REASON, AuthPoliciesConfig
+from src.models.safety import AuthPoliciesConfig
 from src.sandbox_kernel.spec import EXECUTOR_ENV_ALLOWED
+from src.utils import hard_floor, readonly_command
 from src.utils.command_safety import dynamic_shell_kind
+from src.utils.git_command import (
+    BLOCKED_COMMIT_NAMES,
+    CREDENTIAL_FILE_SUFFIXES,
+    PRIVATE_KEY_SUFFIXES,
+)
 from src.utils.hard_floor import classify_hard_floor, is_secret_path, may_match_secret
 from src.utils.presence import RELAXABLE_TURN
 from src.utils.readonly_command import (
     READONLY_COMMANDS,
     READONLY_PROGRAMS,
+    SOURCE_KINDS,
     _raw_ok,
     is_readonly_command,
 )
@@ -59,6 +66,16 @@ ALLOWED = [
     "file a.bin",
     "find src -maxdepth 2 -type d -print",
     "rg -t py foo src",
+    "rg -g '*.ts' -g '*.tsx' --type=js foo",
+    "rg -g '*.java' foo",
+    "sort -t , -k 2 a.csv",
+    "sort -t, -k2 a.csv",
+    "head -n 5 -- *.csv",
+    "cat logs/*.log src/*.txt",
+    # 名字裡有 key、env 但不是金鑰檔的
+    "cat src/keys.py src/monkey.keys src/environment.ts prod.environment",
+    "cat src/grid_rsa.py",
+    "cut -d '=' -f 2 a.txt",
     "tr a-z A-Z",
     "echo src/*",
     "ls ./*",
@@ -79,6 +96,31 @@ ALLOWED = [
     "tail -c 20K a.log",
     "find . -size +5M -mtime -3",
     "head -n -5 a",
+    # 沒給路徑就搜現在的資料夾：一般資料夾照樣免審，只列檔名的不看
+    'rg ""',
+    "cd sub && rg foo",
+    "cd sub && grep -rn foo",
+    "cd sub/deep && ls | grep foo | wc -l",
+    "cd .github && ls",
+    "cd .git && pwd",
+    "cd .github && find -name '*.yml'",
+    # bash 的 echo 只把 -n、-e、-E 當旗標，其他 - 開頭的字照印：常拿來當分隔線
+    'ls; echo "---"; cat a.txt',
+    "echo ---",
+    'echo "--- a.py ---" && head -n 5 a.py',
+    'echo "-- done"',
+    "echo -n --- -x --help",
+    "echo -neE a",
+    "echo -- ---",
+    "echo -- *",
+    # 沒加引號的 --include=*.py：bash 只會展開成 --include= 開頭、.py 結尾的檔名，還是這個旗標
+    "grep -rn foo --include=*.py .",
+    'grep -rn "foo" src --include=*.ts --include=*.tsx',
+    "rg foo --glob=*.py --iglob=*.md src",
+    # 心跳、小幫手資料夾以外的同名檔不是金鑰
+    "cat config.json.bak",
+    "cat sub/config.json.old ToukaHeartbeat/README.md",
+    "ls ToukaHeartbeat/config.json.bak",
 ]
 
 BYPASSES = [
@@ -182,6 +224,10 @@ BYPASSES = [
     "head -5 .en''v",
     'cat us"ers.json"',
     'grep -r x "Touka"Heartbeat',
+    # 只列檔名的程式照樣再看一次底線：遞迴列放金鑰的資料夾是 F2，拆開寫、先 cd 進去也一樣
+    'find "Touka"Heartbeat -type f',
+    "cd ToukaHeartbeat && find . -type f",
+    "cd local_bridge; find -type f",
     # 黏在短旗標上的值
     "grep -f.env x",
     "grep -inf.env x",
@@ -229,11 +275,83 @@ BYPASSES = [
     "cat ID_RSA",
     "cat certs/server.key",
     "cat -- *.pem",
+    # 萬用字元展開後可能是私鑰或帳密檔；最後一段沒有寫明副檔名的一律不算
+    "cat id_rs?",
+    "cat ./id_*",
+    "cat certs/server.ke?",
+    "cat certs/server.*",
+    "cat ./*.pe?",
+    "head -- *.p??",
+    "cat keys/*_ed25519",
+    "cat store.kdb?",
+    "cat secring.gp?",
+    "cat sec*.gpg",
+    'grep -h "" certs/*.ke?',
+    "cd certs && cat s*",
+    "cat README*",
+    "cat -- *.bak",
+    "cat certs/*.old",
+    "cat certs/*.properties",
+    "cat src/*.py*",
+    # 金鑰檔的備份、名稱.env、主機的私鑰
+    "cat id_rsa.bak",
+    "cat certs/server.key.old",
+    "cat ssh_host_rsa_key",
+    "cat prod.env",
+    "cat deploy/PROD.ENV",
+    "cat prod.env.local",
+    "cat users.json.bak",
+    # 看上層資料夾才認得出來的兩個金鑰檔（心跳、小幫手），備份與改名也算
+    "cat ToukaHeartbeat/config.json.bak",
+    "cat ToukaHeartbeat/config.json.old",
+    "cat ToukaHeartbeat/config/config.json.1",
+    "cat ToukaHeartbeat/old_config.json",
+    "cat TOUKAHEARTBEAT/Config.JSON.txt",
+    "cat Touka*/config.json.bak",
+    "cat local_bridge/pairing.json.old",
+    "cat local_bridge/./pairing.json_1",
+    "cd local_bridge && cat pairing.json.old",
+    "cd ToukaHeartbeat && grep -f config.json.bak x",
+    "grep -f prod.env x",
+    "diff prod.env a",
     "grep -f .hidden x",
+    # cd 進去之後沒給路徑：預設讀的就是那個資料夾
+    'cd .git && rg ""',
+    "cd .git && grep -rn url",
+    "cd .git && grep -r -e url",
+    "cd .git && rg --regexp=url",
+    'cd sub/.aws && rg ""',
+    'cd sub/.aws && grep -rn ""',
+    "cd sub && cd .aws && rg x",
+    "cd .git; cd nope; rg url",
+    "cd ToukaHeartbeat && rg token",
+    "cd ToukaHeartbeat && rg -f README.md",
+    "cd local_bridge && grep -r -f README.md",
     # echo 的萬用字元會列出那裡的檔名
     "echo ../*",
     "echo /etc/*",
     "echo a/../../*",
+    # - 開頭的字照印，但沒加引號的萬用字元照舊看
+    "echo --- *",
+    "echo --- /etc/*",
+    "echo -*",
+    "echo -- -*",
+    "echo --- [ab]",
+    # 沒加引號的萬用字元只放行「--include=*.程式碼副檔名」這一種
+    "grep -rn foo --include=*.json .",
+    "grep -rn foo --include=*rc .",
+    "grep -rn foo --include=.e*.py .",
+    "grep -rn foo --include=*.py* .",
+    "grep -rn foo --include=*/*.py .",
+    "grep -rn foo --include=[a]*.py .",
+    "grep -rn foo --include *.py .",
+    "grep -rn foo --inc*=*.py .",
+    "grep -rn foo --exclude-from=*.py .",
+    "rg foo -g=*.py",
+    "rg foo -g*.py",
+    "rg foo -g *.py",
+    "rg foo --type=p?",
+    "ls --sort=*.py",
     # -- 是上一個旗標的值，後面的 -e 還是旗標
     "rg -g -- -e root /etc/passwd",
     "grep --include -- -e root /etc/passwd",
@@ -248,6 +366,18 @@ BYPASSES = [
     "tail -c5f a",
     "tail -n 5f a",
     "head -n ５ a",
+    # 黏在短旗標後面的 =：rg 會拿掉它，其他程式當成值的一部分
+    "rg -e '[' -f=/etc/passwd a.txt",
+    "rg -oNf=/etc/passwd a.txt",
+    "rg -e x -f=../outside.txt a.txt",
+    "rg -nf=.npmrc -e x a.txt",
+    "rg -e x -f=id_rsa a.txt",
+    "rg -g='*' x",
+    "rg -g=.npmrc x",
+    "rg -ng='.*' x",
+    "rg -g='*.py' x",
+    "rg -t=py x",
+    "cut -d= -f1 a.txt",
     # 句數太多：同時開幾千個行程
     "ls" + "|ls" * 50,
     # 搜得到隱藏檔、或遞迴比對時跟著連結走的
@@ -264,6 +394,30 @@ BYPASSES = [
     "rg x -g '*.prod'",
     "rg x -g '.env.s*'",
     "rg x -g '.*rc'",
+    # -g、-t 比對到的隱藏檔 rg 也搜：只收「*.程式碼副檔名」與程式碼的類型
+    "rg -g '*rc' x",
+    "rg -g '*credentials' x",
+    "rg --iglob='*pgpass' x",
+    "rg -g '*git' -g config x",
+    "rg -g '*.git' -g config x",
+    "rg -g '*.aws' -g '*.json' x",
+    "rg -g '*.npmrc' x",
+    "rg -g '?npmrc' x",
+    "rg -g '*.p?' x",
+    "rg -g '**/*.py' x",
+    "rg -t sh x",
+    "rg -tall x",
+    "rg --type=all x",
+    "rg -t config x",
+    "rg -t json x",
+    "rg -t yaml x",
+    # ripgrep 的 java 類型也比對 *.properties（設定檔）
+    "rg -t java x",
+    "rg -tjava x",
+    "rg --type=java x",
+    "rg -g '*.properties' x",
+    "rg -t '*.py' x",
+    "rg -g py x",
     "grep -r x --include='.env.s*' .",
     "diff -r a b",
     "diff -N . sub",
@@ -334,7 +488,7 @@ def test_ten_thousand_characters_is_the_limit():
         "cd a;cd b;cd c;" + "cat x;" * 1_600 + "ls",
         "cat " + "a " * 4_900 + "b",
         f"cd {'d' * 4_000};" + "cat x;" * 900 + "ls",
-        "cd a;cd b;cd c;cat " + " ".join(f"{i:x}*" for i in range(2_000)),
+        "cd a;cd b;cd c;cat " + " ".join(f"{i:x}*.py" for i in range(1_200)),
     ],
     ids=["many-statements", "three-cds", "many-paths", "long-cd", "many-globs"],
 )
@@ -344,6 +498,50 @@ def test_long_commands_are_judged_quickly(command: str):
     start = get_monotonic_ms()
     is_readonly_command(command)
     assert get_monotonic_ms() - start < 5_000
+
+
+_THREE_CDS = "cd a; cd b; cd c; "
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        _THREE_CDS + "grep -e x " + "git " * 2_400,
+        _THREE_CDS + "grep -e x " + "gh " * 3_200,
+        _THREE_CDS + "cat " + "a=b " * 2_400,
+        "cd a; grep -e x " + "gh " * 3_200,
+        f"cd {'d' * 3_000}; cat x y z",
+        f"cd {'d' * 900};" + "cat x;" * 40 + "ls",
+        "cat " + "a/b " * 2_400,
+        _THREE_CDS + "grep -rn foo src",
+    ],
+    ids=["git", "gh", "paths", "one-cd", "long-cd", "long-cd-many", "no-cd", "short"],
+)
+def test_the_second_look_reads_a_bounded_amount(monkeypatch, command: str):
+    """再看一次底線時交出去的字數有上限（``cd`` 的組合會把整條乘上好幾倍），而且不拆 F8.
+
+    判斷在事件迴圈裡同步跑，太多就當作不是只看不改；數字數不看時間，慢的機器上也一樣。
+    """
+    read: list[int] = []
+    look = readonly_command.classify_shell_paths
+
+    def _look(text: str):
+        read.append(len(text))
+        return look(text)
+
+    f8: list[object] = []
+    monkeypatch.setattr(readonly_command, "classify_shell_paths", _look)
+    monkeypatch.setattr(hard_floor, "_is_git_floor", f8.append)
+    is_readonly_command(command)
+    assert (sum(read) <= 40_000, f8) == (True, [])
+
+
+def test_ordinary_long_commands_stay_inside_the_budget():
+    """上限擋的是乘出來的量：一般長度的指令，配上 1～3 個 ``cd`` 都還算只看不改。"""
+    names = " ".join(f"src/module_{i}.py" for i in range(110))
+    assert len(names) > 1_800
+    assert is_readonly_command(f"cd a && cd b && cd c && wc -l {names}") is True
+    assert is_readonly_command(f"cd a && wc -l {names} {names} {names}") is True
 
 
 @pytest.mark.parametrize(
@@ -381,6 +579,37 @@ def test_every_secret_file_is_matched_by_its_own_name(path: str):
     parts = path.split("/")
     assert is_secret_path(parts) and may_match_secret(parts)
     assert may_match_secret([*parts[:-1], "*"])
+
+
+_KEY_FILES = sorted(n for n in BLOCKED_COMMIT_NAMES if not n.startswith(".")) + [
+    f"server{suffix}" for suffix in PRIVATE_KEY_SUFFIXES + CREDENTIAL_FILE_SUFFIXES
+]
+
+
+@pytest.mark.parametrize("name", _KEY_FILES)
+def test_no_wildcard_spelling_of_a_key_file_is_readonly(name: str):
+    """三份名單的每一個檔名：換掉任何一個字、截掉任何一段尾巴或開頭的寫法都不算只看不改。"""
+    spellings = {f"{name[:i]}?{name[i + 1 :]}" for i in range(len(name))}
+    spellings |= {f"{name[:i]}*" for i in range(len(name))}
+    spellings |= {f"*{name[i:]}" for i in range(1, len(name))}
+    assert [s for s in spellings if is_readonly_command(f"cat certs/{s}")] == []
+    assert [s for s in spellings if is_readonly_command(f"cat -- {s}")] == []
+
+
+@pytest.mark.parametrize("name", [*_KEY_FILES, "users.json", "connections.json", "hooks.json"])
+def test_no_copy_of_a_key_file_is_readonly(name: str):
+    """名單的每一個檔名：前後加了別的字（備份、改名）也不免審。"""
+    copies = [f"{name}{tail}" for tail in (".bak", ".old.1", "_old", "-2023", "1")]
+    copies += [f"{head}{name}" for head in ("old_", "backup-", "prod.")]
+    assert [c for c in copies if is_readonly_command(f"cat certs/{c}")] == []
+
+
+def test_source_kinds_never_name_a_key_or_a_hidden_config():
+    """``rg -g '*.X'`` 也比對得到名字就叫 ``.X`` 的隱藏檔與資料夾：名單只能有程式碼的副檔名。"""
+    keys = {s.removeprefix(".") for s in PRIVATE_KEY_SUFFIXES + CREDENTIAL_FILE_SUFFIXES}
+    hidden = {n.removeprefix(".") for n in BLOCKED_COMMIT_NAMES}
+    configs = {"env", "git", "ssh", "aws", "docker", "json", "yaml", "yml", "toml", "sh", "all"}
+    assert not SOURCE_KINDS & (keys | hidden | configs)
 
 
 def test_program_list_is_exact_and_has_no_git():
@@ -436,34 +665,22 @@ def test_yolo_chain_with_rm_rf_is_not_allow():
     assert _policy().evaluate(_relaxed("YOLO", "ls; rm -rf /")).effect != "ALLOW"
 
 
+@pytest.mark.parametrize("mode", ["Auto", "YOLO"])
 @pytest.mark.parametrize(
     "command",
     [
-        "true; kill -9 123",
-        "cd x && kill -9 123",
-        "sleep 1 | kill -9 123",
-        "ls\nkill -9 123",
-        "ls\nki\\\nll -9 123",  # 反斜線接換行＝同一行
-        "if true; then kill -9 123; fi",
-        'ls; "kill" -9 123',
-        "ls; (kill -9 123)",
+        "cat customers.csv",
+        "pwd; cat customers.csv",
+        "ls | cat 'customers.csv'",
+        "ls && ca't' customers.csv",
     ],
 )
-def test_yolo_chain_checks_the_blacklist_on_every_statement(command: str):
-    """``^kill`` 這種規則比整串只比得到第一句；串接照跑之後每一句都要比（黑名單恆拒）。"""
-    decision = _policy().evaluate(_relaxed("YOLO", command))
-    assert (decision.effect, "kill" in decision.reason) == ("DENY", True)
-
-
-@pytest.mark.parametrize(
-    "command", ["cat customers.csv", "pwd; cat customers.csv", "ls | cat 'customers.csv'"]
-)
-def test_auto_readonly_chain_checks_the_blacklist_on_every_statement(command: str):
-    """Auto 免審的串接不經審查員，所以黑名單也要每一句各比一次。"""
+def test_readonly_chain_checks_the_blacklist_on_every_statement(mode: str, command: str):
+    """免審的串接不經審查員：``^cat`` 這種規則比整串只比得到第一句，所以每一句各比一次。"""
     config = _policy()
-    assert config.evaluate(_relaxed("Auto", command)).effect == "ALLOW"
+    assert config.evaluate(_relaxed(mode, command)).effect == "ALLOW"
     config.policies.critical_blacklist.append(r"^cat\s+.*customers")
-    decision = config.evaluate(_relaxed("Auto", command))
+    decision = config.evaluate(_relaxed(mode, command))
     assert (decision.effect, "customers" in decision.reason) == ("DENY", True)
 
 
@@ -486,39 +703,24 @@ def test_auto_chain_that_goes_to_the_reviewer_is_not_split_for_the_blacklist():
     ],
 )
 def test_the_floor_sees_the_command_after_a_reserved_word(mode: str, command: str, floor: str):
-    """串接照跑之後，``do``、``then``、``time {`` 後面那一條也要看得到。"""
+    """``do``、``then``、``time {`` 後面那一條也要看得到。"""
     decision = _policy().evaluate(_relaxed(mode, command))
     assert (decision.effect, decision.metadata.get("hard_floor")) == ("HUMAN_ONLY", floor)
-
-
-def test_a_yolo_chain_has_its_own_audit_reason():
-    """稽核只記第一個程式名：放寬後照跑的串接另外標明，才查得到。"""
-    chain, single = (_policy().evaluate(_relaxed("YOLO", c)) for c in ("cd x && make", "make"))
-    assert (chain.effect, chain.reason) == ("ALLOW", YOLO_CHAIN_REASON)
-    assert single.effect == "ALLOW" and single.reason != YOLO_CHAIN_REASON
-
-
-def test_yolo_chain_checks_a_custom_anchored_rule():
-    config = _policy()
-    config.policies.critical_blacklist.append("^deploy-prod")
-    assert config.evaluate(_relaxed("YOLO", "deploy-prod now")).effect == "DENY"
-    assert config.evaluate(_relaxed("YOLO", "make && deploy-prod now")).effect == "DENY"
-    assert config.evaluate(_relaxed("YOLO", "make && echo deploy-prod")).effect == "ALLOW"
 
 
 @pytest.mark.parametrize(
     ("mode", "changed", "effect"),
     [
+        ("YOLO", {}, "ALLOW"),
         ("YOLO", {READONLY_COMMANDS: False}, "ALLOW"),
-        ("YOLO", {RELAXABLE_TURN: False}, "ALLOW"),
         ("Auto", {}, "REVIEW"),
         ("Manual", {}, "CONFIRM"),
     ],
 )
-def test_without_the_relaxation_the_blacklist_is_unchanged(
+def test_a_chain_that_is_not_readonly_is_judged_as_before(
     mode: str, changed: dict[str, bool], effect: str
 ):
-    """開關關掉＝原本的行為：政策層不另外拆句比（YOLO 的串接在終端那層照舊升級）。"""
+    """不是只看不改的：政策層不另外拆句比，和原本一樣（YOLO 的串接由終端那層升級）。"""
     context = _relaxed(mode, "true; kill -9 123")
     context = context.model_copy(update={"environment": {**context.environment, **changed}})
     assert _policy().evaluate(context).effect == effect

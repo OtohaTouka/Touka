@@ -1,4 +1,4 @@
-"""只看不改的指令免審、YOLO 串接照跑（ADR-0371，C1、C5）：從執行器一路走到終端.
+"""只看不改的指令免審（ADR-0371，C1）：從執行器一路走到終端.
 
 執行器用真的終端，只把開行程（``_execute_core``）換成替身；隔離層級換成假的 executor。審查員是假的
 模型，記下呼叫次數；統計換成記錄用的替身。不打任何模型、不讀 data/。
@@ -7,12 +7,15 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
 from src.models.safety import AuthPoliciesConfig
+from src.services import dispatcher as dispatcher_mod
+from src.services import proxy_service
 from src.services import tool_executor as executor_module
 from src.services.approval_service import approval_service
 from src.services.approval_stats import approval_stats
@@ -27,7 +30,6 @@ from src.utils.presence import (
     PRESENCE_LAPSED,
     TURN_BREAKER_SCOPE,
     TURN_PRESENCE,
-    TURN_STREAM_ID,
 )
 
 from tests.support.hook_wiring import (
@@ -43,6 +45,13 @@ from tests.support.hook_wiring import (
 )
 from tests.support.presence import fresh, lapse
 from tests.support.session_db import empty_session_db as empty_session_db
+from tests.support.web_turn import install_buffer, web_turn
+from tests.unit.test_dispatcher_resumable import (
+    _ui_body,
+    _ui_request,
+    _ui_seed,
+    ui_router_client,  # noqa: F401 — fixture
+)
 from tests.unit.test_presence_lapse_permissions_security import project_space  # noqa: F401
 from tests.unit.test_project_space_commands_security import space  # noqa: F401 — fixture
 from tests.unit.test_subagent_project_commands_security import (
@@ -64,14 +73,14 @@ def _clean(monkeypatch):
     terminal.reset_async_state_for_test()
 
 
-_LIVE: dict[str, str] = {}
+_LIVE: dict[str, Any] = {}
 
 
 @pytest.fixture(autouse=True)
 async def _live_turn():
     """這一輪的回覆串流真的在跑（不然 ``own_turn_over`` 會當成已經結束）。"""
-    entry = await stream_buffer_service.create(_SESSION)
-    _LIVE["stream_id"] = entry.stream_id
+    entry, _clock, fields = await web_turn(stream_buffer_service, session_id=_SESSION)
+    _LIVE.update(entry=entry, fields=fields)
     yield
     _LIVE.clear()
     stream_buffer_service._streams.pop(_SESSION, None)
@@ -125,11 +134,12 @@ def own_space(monkeypatch) -> AsyncMock:
 
 
 def _turn(**extra: Any) -> dict[str, Any]:
-    """有人在場、請求者是人類、不是無痕的聊天那一輪。"""
+    """網頁的那一輪：有人在場、請求者是人類、不是無痕；換了時鐘時串流上掛的也一起換。"""
+    if TURN_PRESENCE in extra:
+        _LIVE["entry"].presence = extra[TURN_PRESENCE]
     return {
+        **_LIVE["fields"],
         "incognito": False,
-        TURN_STREAM_ID: _LIVE["stream_id"],
-        "human_principal_id": "owner-c1",
         TURN_BREAKER_SCOPE: BreakerScope(),
         **extra,
     }
@@ -216,9 +226,19 @@ async def test_in_the_project_space_after_the_hour_it_is_presence_lapsed(
     assert _ran(core) == []
 
 
+@pytest.mark.parametrize(("mode", "command"), [("Auto", "ls"), ("YOLO", "ls"), ("YOLO", "ls; pwd")])
 async def test_lapse_between_policy_and_clearance_stops_it_in_the_executor(
-    monkeypatch, executor, own_space, stats
+    monkeypatch, own_space, stats, mode: str, command: str
 ):
+    """終端自己也會擋、理由也一樣，所以看它有沒有被叫到：要在執行器就收手。"""
+    reached: list[str] = []
+
+    @functools.wraps(terminal.execute_command)
+    async def _terminal(command: str, *args: Any, **kwargs: Any) -> str:
+        reached.append(command)
+        return await terminal.execute_command(command, *args, **kwargs)
+
+    executor = executor_with(monkeypatch, {"execute_command": _terminal})
     clock = fresh()
     evaluate = executor_module.permission_service.evaluate_policy
 
@@ -228,9 +248,9 @@ async def test_lapse_between_policy_and_clearance_stops_it_in_the_executor(
         return decision
 
     monkeypatch.setattr(executor_module.permission_service, "evaluate_policy", _then_lapse)
-    result, _events = await _run(executor, "Auto", "ls", **{TURN_PRESENCE: clock})
+    result, _events = await _run(executor, mode, command, **{TURN_PRESENCE: clock})
     assert _reason(result) == PRESENCE_LAPSED
-    assert _ran(own_space) == []
+    assert reached == [] and _ran(own_space) == []
     assert stats.auto_allows == []
 
 
@@ -299,10 +319,10 @@ async def test_a_hook_that_asks_makes_it_a_card_not_an_auto_allow(
     assert len(stats.cards) == 1
 
 
-# --- YOLO：執行器裡的串接照跑 ---------------------------------------------------------------------
+# --- YOLO：只有整條只看不改的串接照跑 --------------------------------------------------------
 
 
-async def test_yolo_chain_in_the_executor_runs_as_one_command(executor, own_space, stats):
+async def test_yolo_readonly_chain_in_the_executor_runs_as_one_command(executor, own_space, stats):
     result, _events = await _run(executor, "YOLO", "cd sub && ls && cat a.txt")
     assert _RAN in result
     assert _ran(own_space) == ["cd sub && ls && cat a.txt"]
@@ -333,16 +353,15 @@ async def test_yolo_chain_outside_the_executor_is_still_blocked(monkeypatch, own
     assert _ran(own_space) == []
 
 
-async def test_yolo_chain_with_a_hidden_command_word_is_still_blocked(executor, own_space, stats):
-    result, _events = await _run(executor, "YOLO", "G=git; $G push origin main")
+@pytest.mark.parametrize(
+    "command", ["cd sub && npm test", "true; kill -9 123", "G=git; $G push origin main"]
+)
+async def test_yolo_chain_that_is_not_readonly_is_still_blocked(
+    executor, own_space, stats, command: str
+):
+    result, _events = await _run(executor, "YOLO", command)
     assert _reason(result) == "ui_unavailable"
     assert stats.blocks == [("execute_command", "yolo_chained", False)]
-    assert _ran(own_space) == []
-
-
-async def test_yolo_chain_with_a_blacklisted_statement_is_not_run(executor, own_space, stats):
-    result, _events = await _run(executor, "YOLO", "true; kill -9 123")
-    assert _RAN not in result
     assert _ran(own_space) == []
 
 
@@ -370,7 +389,7 @@ async def test_incognito_yolo_chain_is_not_recorded_and_not_run(executor, own_sp
 async def test_leaving_for_now_ends_the_relaxation_at_once(
     monkeypatch, executor, own_space, stats, mode: str, command: str
 ):
-    """按「我先離開」不必等滿 1 小時：免審與串接照跑都立刻停，也不轉去問審查員。"""
+    """按「我先離開」不必等滿 1 小時：放寬立刻停（Auto、YOLO 都是），也不轉去問審查員。"""
     completer = use_reviewer(monkeypatch)
     clock = fresh()
     clock.left = True
@@ -409,11 +428,11 @@ async def test_the_recheck_still_matches_the_blacklist_against_each_statement(
     """等卡期間黑名單多了一條，只比得到串接的第二句：核准那一刻重算也要逐句比，卡作廢。"""
 
     def _reload() -> None:
-        rules = {"policies": {"critical_blacklist": ["^touch"]}}
+        rules = {"policies": {"critical_blacklist": ["^cat"]}}
         stricter = AuthPoliciesConfig.model_validate(rules)
         monkeypatch.setattr(permission_service, "evaluate_policy", stricter.evaluate)
 
-    result = await _approve_after(executor, "YOLO", "cd a && touch b.txt", _reload)
+    result = await _approve_after(executor, "YOLO", "cd a && cat b.txt", _reload)
     assert _reason(result) == "approval_card_stale"
     assert _ran(own_space) == []
 
@@ -450,6 +469,106 @@ async def test_a_human_approval_counts_after_the_switch_is_turned_off(
     )
     assert _RAN in result
     assert _ran(own_space) == [command]
+
+
+# --- 只有網頁的那一輪：VS Code 走舊的串流路徑 ------------------------------------------------
+
+
+def _ide_body(mode: str) -> dict[str, Any]:
+    """``ToukaIDE/src/providers/ChatViewProvider.ts`` 送的本文：沒有 ``ui_persistence``。"""
+    return {
+        "model": "test-model",
+        "stream": True,
+        "ide_context": {"fileName": "a.py", "line": 3},
+        "attachments": [],
+        "auth_level": mode,
+        "session_id": "ide-turn",
+        "messages": [{"role": "user", "content": "看一下資料夾"}],
+        "max_tokens": 4096,
+    }
+
+
+async def _web_body(mode: str) -> dict[str, Any]:
+    await _ui_seed("ide-turn")
+    body = _ui_body(await _ui_request("ide-turn"))
+    return {**body, "auth_level": mode, "max_tokens": 4096}
+
+
+@pytest.fixture
+def one_command_turn(monkeypatch, executor, ui_router_client):  # noqa: F811 — fixture
+    """真的路由與 dispatcher；模型那一段換成「呼叫一次終端」，收下結果。"""
+    install_buffer(monkeypatch)
+    results: list[str] = []
+
+    async def _post(protocol: str, body: dict[str, Any], command: str) -> str:
+        async def _pipeline(request, ctx):
+            ctx["session_id"] = request.session_id
+            ctx["identity"] = SOUL
+            ctx["auth_level"] = body["auth_level"]
+
+        async def _generator(*args, **_kwargs):
+            ctx = args[5]
+
+            async def _stream():
+                queue: asyncio.Queue = asyncio.Queue()
+                results.append(
+                    await executor.execute_to_queue(
+                        "execute_command", {"command": command}, "req-ide", ctx, queue
+                    )
+                )
+                yield "data: [DONE]\n\n"
+
+            return _stream()
+
+        monkeypatch.setattr(dispatcher_mod, "get_stream_generator", _generator)
+        proxy_service.pipeline.execute.side_effect = _pipeline
+        response = await ui_router_client.post(f"/v1/{protocol}", json=body)
+        assert response.status_code == 200, response.text
+        (result,) = results
+        return result
+
+    return _post
+
+
+@pytest.mark.parametrize("protocol", ["chat/completions", "messages"])
+async def test_a_vs_code_turn_keeps_the_reviewer_and_the_chain_rule(
+    monkeypatch, one_command_turn, own_space, stats, protocol: str
+):
+    completer = use_reviewer(monkeypatch)
+    result = await one_command_turn(protocol, _ide_body("Auto"), "ls | head")
+    assert completer.calls == 1 and stats.auto_allows == []
+    assert _RAN in result and _ran(own_space) == ["ls | head"]  # 審查員放行才跑
+
+
+@pytest.mark.parametrize("protocol", ["chat/completions", "messages"])
+async def test_a_vs_code_yolo_chain_is_still_blocked(
+    one_command_turn, own_space, stats, protocol: str
+):
+    result = await one_command_turn(protocol, _ide_body("YOLO"), "ls | head")
+    assert _reason(result) == "ui_unavailable"
+    assert _ran(own_space) == []
+
+
+@pytest.mark.parametrize("mode", ["Auto", "YOLO"])
+async def test_the_same_turn_from_the_web_page_is_relaxed(
+    monkeypatch, one_command_turn, own_space, stats, mode: str
+):
+    completer = use_reviewer(monkeypatch)
+    result = await one_command_turn("chat/completions", await _web_body(mode), "ls | head")
+    assert _RAN in result and _ran(own_space) == ["ls | head"]
+    assert completer.calls == 0
+
+
+@pytest.mark.parametrize("mode", ["Auto", "YOLO"])
+async def test_the_terminal_itself_refuses_a_turn_that_is_not_from_the_web_page(
+    own_space, mode: str
+):
+    """終端自己也看一次：時鐘不是網頁串流上掛的那一個，就不算。"""
+    ctx = {**_turn(), TURN_PRESENCE: fresh()}
+    result = await terminal.execute_command(
+        "cd a && ls", SOUL, auth_level=mode, session_id=None, _call_id="c-ide", _ctx=ctx
+    )
+    assert _RAN not in result and _ran(own_space) == []
 
 
 # --- 窄開關打開的子代理：照舊送審、照舊擋串接 ---------------------------------------------------

@@ -1,6 +1,6 @@
 # ADR-0370：審批卡等到這一輪結束，「我先離開」
 
-- 狀態：🚧 實作中（第二批 C4）
+- 狀態：✅ 已實作（第二批 C4）
 - 日期：2026-12-22
 - 決策者：維護者（第二批計畫第 6 版，第 290 項「全部照建議」）
 - 修訂：[ADR-0143](0143-hitl-unification.md)（180 秒自動拒）、[ADR-0318](0318-stop-timeout-failure-made-clear.md)（卡片的出口）、[ADR-0355](0355-approval-card-stats.md)（結局多 `card_stale`）、[ADR-0272](0272-iso-c2-agent-command-isolation-and-executor.md)（核准時重記帳本、比對降級去處）、[ADR-0366](0366-presence-lapse.md)（決定 3 的 `left`、降級的說法）、[ADR-0096](0096-live-config-boot-validation.md)（啟動健檢的例外：放寬那一段寫錯不中止啟動）

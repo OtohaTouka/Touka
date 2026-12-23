@@ -362,7 +362,7 @@ def test_get_execution_strategy_terminal_action_and_resource(svc):
     with patch.object(svc, "evaluate_policy", side_effect=fake_eval):
         effect = svc.get_execution_strategy(
             "execute_terminal", {"command": "rm file"}, agent, {}
-        )
+        ).effect
     assert effect == "CONFIRM"
     assert captured["ctx"].action == "terminal_execute"
     assert captured["ctx"].resource == "rm file"
@@ -377,7 +377,7 @@ def test_get_execution_strategy_tool_call_action_and_resource(svc):
 
     agent = AgentIdentity.for_role(agent_id="bob", role="Reader")
     with patch.object(svc, "evaluate_policy", side_effect=fake_eval):
-        effect = svc.get_execution_strategy("query_memory", {}, agent, {})
+        effect = svc.get_execution_strategy("query_memory", {}, agent, {}).effect
     assert effect == "ALLOW"
     assert captured["ctx"].action == "tool_call"
     # Without "command", resource falls back to the tool_name.

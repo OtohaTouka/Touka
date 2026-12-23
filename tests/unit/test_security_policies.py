@@ -68,8 +68,8 @@ def test_level_readonly(security_service, mock_identity):
     agent = mock_identity(agent_id="BaseAgent", role="Base")
 
     for command in ("ls", "mkdir test"):
-        strategy = security_service.get_execution_strategy("bash", {"command": command}, agent, ctx)
-        assert strategy == "CONFIRM"
+        decision = security_service.get_execution_strategy("bash", {"command": command}, agent, ctx)
+        assert decision.effect == "CONFIRM"
 
 def test_level_fullyolo_danger(security_service, mock_identity):
     # YOLO 模式（原 FullYOLO）
@@ -77,13 +77,13 @@ def test_level_fullyolo_danger(security_service, mock_identity):
     alice = mock_identity(agent_id="Alice", role="Owner")
     
     # 一般指令應允許
-    assert security_service.get_execution_strategy("bash", {"command": "mkdir test"}, alice, ctx) == "ALLOW"
+    assert security_service.get_execution_strategy("bash", {"command": "mkdir test"}, alice, ctx).effect == "ALLOW"
     
     # 黑名單指令應攔截
-    assert security_service.get_execution_strategy("bash", {"command": "rm -rf /"}, alice, ctx) == "DENY"
+    assert security_service.get_execution_strategy("bash", {"command": "rm -rf /"}, alice, ctx).effect == "DENY"
     
     # Docker-compose 全域指令應攔截 (核心保護)
-    assert security_service.get_execution_strategy("bash", {"command": "docker-compose restart"}, alice, ctx) == "DENY"
+    assert security_service.get_execution_strategy("bash", {"command": "docker-compose restart"}, alice, ctx).effect == "DENY"
 
 def test_level_safeauto(security_service, mock_identity):
     # Auto 模式（對應舊 SafeAuto）
@@ -91,18 +91,18 @@ def test_level_safeauto(security_service, mock_identity):
     agent = mock_identity(agent_id="Anyway", role="Subagent")
     
     # 舊白名單指令不再自動放行，交給審查員（U2c-3；無人在場不送審）
-    strategy = security_service.get_execution_strategy("bash", {"command": "ls"}, agent, ctx)
+    strategy = security_service.get_execution_strategy("bash", {"command": "ls"}, agent, ctx).effect
     assert strategy == "REVIEW"
     
     # 其他指令同樣交給審查員（REVIEW）
-    assert security_service.get_execution_strategy("bash", {"command": "mkdir test"}, agent, ctx) == "REVIEW"
+    assert security_service.get_execution_strategy("bash", {"command": "mkdir test"}, agent, ctx).effect == "REVIEW"
 
 def test_default_is_manual(security_service, mock_identity):
     # 即使是 Owner，若未指定等級，預設也應是 Manual (或者是從角色配置讀取)
     ctx = {} # 未帶 auth_level
     alice = mock_identity(agent_id="Alice", role="Owner")
     # 注意：Owner 角色可能有自己的 default_auth_level，但策略引擎預設為 Manual
-    assert security_service.get_execution_strategy("bash", {"command": "mkdir test"}, alice, ctx) == "CONFIRM"
+    assert security_service.get_execution_strategy("bash", {"command": "mkdir test"}, alice, ctx).effect == "CONFIRM"
 
 
 def test_readonly_tool_allowed_all_levels(security_service, mock_identity):
@@ -110,7 +110,8 @@ def test_readonly_tool_allowed_all_levels(security_service, mock_identity):
     agent = mock_identity(agent_id="Anyway", role="Subagent")
     for level in ("Manual", "Auto", "YOLO"):
         ctx = {"auth_level": level}
-        result = security_service.get_execution_strategy("research", {"query": "x"}, agent, ctx)
+        decision = security_service.get_execution_strategy("research", {"query": "x"}, agent, ctx)
+        result = decision.effect
         assert result == "ALLOW", f"research 在 {level} 應 ALLOW，實得 {result}"
 
 
@@ -119,13 +120,13 @@ def test_non_readonly_tool_still_gated(security_service, mock_identity):
     agent = mock_identity(agent_id="Anyway", role="Subagent")
     assert security_service.get_execution_strategy(
         "vault_tools", {"action": "read"}, agent, {"auth_level": "Manual"}
-    ) == "CONFIRM"
+    ).effect == "CONFIRM"
     assert security_service.get_execution_strategy(
         "vault_tools", {"action": "read"}, agent, {"auth_level": "Auto"}
-    ) == "REVIEW"
+    ).effect == "REVIEW"
     assert security_service.get_execution_strategy(
         "vault_tools", {"action": "read"}, agent, {"auth_level": "ReadOnly"}
-    ) == "CONFIRM"
+    ).effect == "CONFIRM"
 
 
 def test_readonly_allow_not_leaked_to_bash_command(security_service, mock_identity):
@@ -134,4 +135,4 @@ def test_readonly_allow_not_leaked_to_bash_command(security_service, mock_identi
     # action=terminal_execute（args 有 command）→ 不走 read_only 放行 → Manual 仍需確認
     assert security_service.get_execution_strategy(
         "bash", {"command": "research"}, agent, {"auth_level": "Manual"}
-    ) == "CONFIRM"
+    ).effect == "CONFIRM"

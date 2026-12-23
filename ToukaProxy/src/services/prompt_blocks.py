@@ -151,8 +151,9 @@ def build_approval_context(
         auth_level: 這一輪的模式（``"Manual"``／``"Auto"``／``"YOLO"``）。
         human_present: 這一輪有沒有人能回答核准卡（``utils.presence.is_human_present``）。
         followup: 沒人在場時，需要核准的動作該交給誰（``utils.presence.no_human_followup``）。
-        attended_relaxation: 只看不改指令免審、YOLO 串接照跑的開關開著沒（ADR-0371）；只在有人在場
-            時改說法（實際判斷另外看執行器與降級）。
+        attended_relaxation: 只看不改指令免審的開關開著，而且是網頁的那一輪（ADR-0371）；只在
+            Auto、有人在場時改說法
+            （實際判斷另外看執行器與降級）。
 
     Returns:
         以 <approval_context> 包覆、前後各帶換行的區塊文字。
@@ -203,14 +204,7 @@ def build_approval_context(
             "approve (hard limits, dangerous MCP tools, and some actions when no isolated "
             "environment is available); with no human here those are denied."
         )
-    if mode == "YOLO" and human_present and attended_relaxation:
-        lines.append(
-            "In the executor, chained shell commands (;, |, &&, ||, line breaks) run; commands "
-            "that embed other commands (backticks, $(...)), chains that hide which command runs "
-            "(a variable as its name, eval, trap, a here-document, piping into a shell), and "
-            "chains outside the executor are not run automatically."
-        )
-    elif mode == "YOLO":
+    if mode == "YOLO":
         lines.append(
             "Shell commands that chain or embed other commands (;, |, &&, ||, backticks, "
             "$(...), line breaks) are not run automatically; split them into single "
