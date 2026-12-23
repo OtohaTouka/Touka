@@ -5,12 +5,15 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 from memory_server.tools.file_op_args import refuse
 
 BOM = "\ufeff"
 _BINARY_SNIFF_BYTES = 8192
+# ``str.splitlines`` 認得的換行；CR 不在裡面，``FileText.shown`` 已經換成 LF
+_LINE_END = re.compile("[\n\v\f\x1c-\x1e\x85\u2028\u2029]")
 
 
 def is_binary(raw: bytes) -> bool:
@@ -25,6 +28,23 @@ def refuse_binary(path: str, raw: bytes) -> None:
             f"'{path}' is a binary file (or text in UTF-16 or UTF-32), "
             "so there is no text to show or edit.",
         )
+
+
+def line_window(text: str, start: int, stop: int | None) -> tuple[str, int]:
+    """（第 ``start`` 行到 ``stop`` 行之前的文字, 總共幾行），從 0 數，行的算法同 ``splitlines``.
+
+    不切成一行一個字串：很多短行的檔案，那樣要十幾倍的記憶體。
+    """
+    first = len(text) if start else 0
+    last = 0 if stop == 0 else len(text)
+    count = end = 0
+    for count, found in enumerate(_LINE_END.finditer(text), 1):
+        end = found.end()
+        if count == start:
+            first = end
+        if count == stop:
+            last = end
+    return text[first:last], count + (end < len(text))
 
 
 @dataclass(frozen=True)

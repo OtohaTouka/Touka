@@ -298,6 +298,14 @@ Guard #23 以 HIGH／CRITICAL 為阻擋門檻；moderate／low 隨上游相容�
 
 以下是歷次內部審計與修補的紀錄。C1–N12、P1–P34、DA1–DA28、SP1–SP8 這類編號是當時審計批次裡的項目代號；設計與取捨寫在各項附的 ADR。開源之前的修補發生在私人 repo，文中的 PR 編號與 commit 在這個 repo 找不到。
 
+### 工具呼叫的參數或檢查出錯時整輪停住；讀檔、列檔沒有上限（2026-12-23，ADR-0254、ADR-0363 修訂）
+
+| 弱點 | 嚴重度 | 修正與驗證 |
+|---|---|---|
+| 模型給的工具參數不是物件、指令不是文字，或政策、審查員、hook 自己出錯時，這一輪會一直等下去，要人按停止；壞掉的參數有時會被當成空的照跑 | 🟠 High | 等的是工具的 task 本身，出錯也一定結束（`react_core._next_event`、`_run_call`）；讀不懂的參數不執行、不跳卡、不找審查員，回錯誤給模型（`adapters/base.ToolCall`）；Claude 串流的參數看原文，不看官方套件拼出來、可能少一截的物件；出錯的文字固定、不帶例外內容。`tests/unit/test_tool_call_faults_security.py`、`tests/unit/test_claude_stream_sdk.py` |
+| 讀和改檔案時整個檔讀進記憶體，沒有上限 | 🟡 Medium | 最多 50 MB（`core_file_ops._read_whole`），超過就拒絕、原檔不動；在另一個執行緒讀，同時最多 2 個，算行數不再把整個檔切成一行一個字串。`tests/unit/test_file_edit_safety.py` |
+| 列資料夾沒有項目上限，很大的資料夾會佔住整個服務 | 🟢 Low | 最多列 5,000 項並說明還有更多（`no_follow.list_tree`），在另一個執行緒跑；同一層的名稱仍會先讀完並排序。`tests/unit/test_core_list_no_follow_security.py` |
+
 ### 你電腦上的程式印出私鑰時，有幾種情況遮不到（2026-12-23，host-exec PR 7-0，ADR-0353）
 
 | 弱點 | 修正與驗證 |

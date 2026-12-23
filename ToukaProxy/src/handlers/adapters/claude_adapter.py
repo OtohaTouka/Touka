@@ -58,6 +58,8 @@ from .base import (
     message_items,
     only_keys,
     round_has_tools,
+    tool_args,
+    tool_name,
     user_text_message,
 )
 from .stream_timeout import RoundClock
@@ -139,6 +141,7 @@ class _StreamProgress:
     reported_input: tuple[int, int, int] | None = None  # message_start：未快取／快取讀／快取寫
     reported_output: int | None = None  # message_delta 的累計輸出
     received: list[str] = field(default_factory=list)  # 已收到的文字、思考、工具參數片段
+    tool_json: dict[int, list[str]] = field(default_factory=dict)  # 第幾個區塊 → 工具參數的原文
 
     def observe(self, event: Any) -> None:
         """記下一個 SDK 串流事件（其他事件型別不影響用量）。"""
@@ -150,6 +153,8 @@ class _StreamProgress:
         elif event.type == "content_block_delta":
             pieces = (getattr(event.delta, a, None) for a in ("text", "thinking", "partial_json"))
             self.received += [piece for piece in pieces if isinstance(piece, str)]
+            if event.delta.type == "input_json_delta":
+                self.tool_json.setdefault(event.index, []).append(event.delta.partial_json)
         elif event.type == "message_delta":
             self.reported_output = usage_count(event.usage.output_tokens)
         elif event.type == "message_stop":
@@ -282,7 +287,13 @@ class ClaudeAdapter:
                     clock.content()
             if not progress.complete:
                 return RoundError(_API_ERROR.format("上游串流沒送完就中斷（缺 message_stop）"))
-            return await stream.get_final_message()
+            message = await stream.get_final_message()
+            for index, pieces in progress.tool_json.items():
+                # SDK 邊收邊拼，沒寫完或多出來的會悄悄不見（ADR-0254 2026-12-23）：以原文為準；
+                # 讀出來不是物件就留原文，讓 ``ToolCall`` 判斷（讀兩次會拆掉多包的一層）
+                args = tool_args(raw := "".join(pieces))
+                message.content[index].input = args if isinstance(args, dict) else raw
+            return message
 
     def partial_usage(self, state: _State) -> PartialUsage | None:
         """串流沒完成時要記的用量（裁定 6）；完整的一輪核心已入帳，回 None 免得取消時重記。"""
@@ -307,7 +318,10 @@ class ClaudeAdapter:
             elif block.type == "text":
                 text_parts.append(block.text)
             elif block.type == "tool_use":
-                tool_calls.append(ToolCall(id=block.id, name=block.name, args=block.input))
+                tool_calls.append(ToolCall(block.id, tool_name(block.name), block.input))
+                if not isinstance(block.input, dict):
+                    # 官方只收物件，原樣放回歷史的話整個請求會被退回
+                    block.input = tool_calls[-1].args
         return Turn(
             reasoning_text="\n".join(reasoning_parts),
             reasoning_parts=reasoning_parts,

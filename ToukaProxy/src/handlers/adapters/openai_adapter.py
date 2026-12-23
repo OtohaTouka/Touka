@@ -34,12 +34,14 @@ from .base import (
     ToolCall,
     Turn,
     cut_history,
+    history_args,
     hold_tool_setting,
     interjection_text,
     message_items,
     only_keys,
     round_has_tools,
     text_setter,
+    tool_name,
     user_text_message,
 )
 from .sampling import SAMPLING_PARAM_NAMES
@@ -286,14 +288,7 @@ class OpenAIAdapter:
             message["content"] = turn_text
         reasoning_text = "\n".join(p for p in (field_reasoning, embedded_reasoning) if p)
 
-        tool_calls = [
-            ToolCall(
-                id=tc.get("id"),
-                name=tc.get("function", {}).get("name"),
-                args=_safe_json_args(tc.get("function", {}).get("arguments", "{}")),
-            )
-            for tc in message.get("tool_calls", [])
-        ]
+        tool_calls = [_tool_call(tc) for tc in message.get("tool_calls", [])]
         return Turn(
             reasoning_text=reasoning_text,
             reasoning_parts=[reasoning_text] if reasoning_text else [],
@@ -537,8 +532,9 @@ def _received_text(raw: dict) -> str:
     return "".join(parts)
 
 
-def _safe_json_args(args_str: str) -> dict:
-    try:
-        return json.loads(args_str)
-    except Exception:
-        return {}
+def _tool_call(raw: dict[str, Any]) -> ToolCall:
+    """一個工具呼叫；歷史裡的參數一併整理（``history_args``）。"""
+    function = raw.get("function", {})
+    call = ToolCall(raw.get("id"), tool_name(function.get("name")), function.get("arguments"))
+    function["arguments"] = history_args(function.get("arguments"))
+    return call

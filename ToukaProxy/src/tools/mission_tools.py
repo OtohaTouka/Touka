@@ -687,6 +687,12 @@ def _error_result(exc: Exception) -> str:
     if isinstance(exc, TaskListRuleError):  # 規則擋下（模型可修正），不是程式錯誤（禁令 59）
         logger.info("mission_tools refused by a task list rule")
         return build_tool_error(VALIDATION_ERROR, str(exc), suggestion=RULE_REFUSED_SUGGESTION)
+    if isinstance(exc, PermissionError) and exc.errno is None:  # 我們自己擋的；系統的有 errno
+        logger.warning("mission_tools refused: %s", exc)
+        return build_tool_error(
+            PERMISSION_DENIED, str(exc),
+            suggestion="Do not retry. Go on without it, or tell the user what is not allowed.",
+        )
     logger.exception("🔥 Error in mission_tools logic execution")
     return f"Error: executing mission operation: {exc!s}"
 

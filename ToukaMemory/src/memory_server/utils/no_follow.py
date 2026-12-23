@@ -273,9 +273,11 @@ def open_no_follow(
     return fd
 
 
-def _require_regular(fd: int, path: Path | str) -> None:
-    if not stat.S_ISREG(os.fstat(fd).st_mode):
+def _require_regular(fd: int, path: Path | str) -> os.stat_result:
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode):
         raise IsADirectoryError(errno.EISDIR, "Not a regular file", str(path))
+    return info
 
 
 def read_text_no_follow(path: Path | str, encoding: str = "utf-8", errors: str = "strict") -> str:
@@ -290,8 +292,10 @@ def read_bytes_no_follow(path: Path | str, size: int = -1) -> bytes:
     """讀二進位檔（``size`` 給了就只讀開頭這麼多）；路上有連結就拒絕。"""
     fd = open_no_follow(path, os.O_RDONLY | _NONBLOCK)
     with os.fdopen(fd, "rb") as f:
-        _require_regular(f.fileno(), path)
-        return f.read(size)
+        # 一次要多少就開多大的緩衝區：照檔案大小要，中途變長才再讀剩下的
+        want = min(size, _require_regular(f.fileno(), path).st_size + 1)
+        data = f.read(want)
+        return data + f.read(size - want) if len(data) == want < size else data
 
 
 def open_read_no_follow(path: Path | str) -> tuple[IO[bytes], os.stat_result]:
@@ -441,7 +445,7 @@ def replace_text_no_follow(
     ``write_text_no_follow``。
     """
     p = Path(path)
-    tmp_name = f".{p.name}.{secrets.token_hex(6)}.tmp"
+    tmp_name = f".{secrets.token_hex(12)}.tmp"  # 不帶原檔名：加長之後會超過檔名的上限
     if _POSIX_DIR_FD:
         tmp = p.parent / tmp_name
         parent = _open_parent(p, make_parents=True)
@@ -1092,6 +1096,11 @@ def walk_pruned(
 
 # 列檔案時預設不顯示的名稱（任何深度）
 LIST_HIDDEN = frozenset({".git", "node_modules", "__pycache__", ".pytest_cache", ".ruff_cache"})
+MAX_LIST_ENTRIES = 5000  # 一次最多列幾項（ADR-0363 2026-12-23 修訂）
+LIST_CUT_NOTE = (
+    "... (stopped after {limit} entries; every level that ends with ... may have more. "
+    "List a subfolder, use a smaller depth, or use find.)"
+)
 
 
 def render_tree(
@@ -1115,7 +1124,8 @@ def render_tree(
             return [f"{prefix}... (max depth {max_depth} reached)"]
         if parts in unreadable:
             return [f"{prefix}└── [Permission Denied]"]
-        items = sorted(children.get(parts, []), key=lambda item: os.path.normcase(item[0]))
+        items = sorted(children.get(parts, []),
+                       key=lambda item: (item[0] == "...", os.path.normcase(item[0])))
         lines: list[str] = []
         for i, (name, kind) in enumerate(items):
             last = i == len(items) - 1
@@ -1135,6 +1145,26 @@ def render_tree(
     return build((), 1, "")
 
 
+def list_tree(
+    walk: Iterator[WalkEntry], report: WalkReport, hidden: frozenset[str], max_depth: int
+) -> list[str]:
+    """走訪並排成樹狀文字，最多 ``MAX_LIST_ENTRIES`` 項；還有的話停下來.
+
+    資料夾排在同一層的檔案後面才走到，所以停的那一層和上面每一層都可能沒列完，最後都標 ``...``。
+    """
+    entries: list[WalkEntry] = []
+    cut = False
+    with contextlib.closing(walk):
+        for entry in walk if max_depth >= 1 else ():
+            if cut := len(entries) == MAX_LIST_ENTRIES:
+                entries += [WalkEntry((*entry.parts[:level], "..."), "other", entry.info)
+                            for level in range(len(entry.parts))]
+                break
+            entries.append(entry)
+    lines = render_tree(entries, report, hidden, max_depth)
+    return [*lines, LIST_CUT_NOTE.format(limit=MAX_LIST_ENTRIES)] if cut else lines
+
+
 def tree_lines(root: Path, max_depth: int, hidden: frozenset[str]) -> list[str]:
     """``root`` 底下的樹狀文字（專案的列檔案，ADR-0332）：同 ``walk_pruned``，連結只列名稱.
 
@@ -1145,8 +1175,7 @@ def tree_lines(root: Path, max_depth: int, hidden: frozenset[str]) -> list[str]:
         root, current_roots(), report, skip_dir=lambda parts: parts[-1] in hidden,
         show_links=True, list_depth=max_depth,
     )
-    entries = list(walk) if max_depth >= 1 else []
-    return render_tree(entries, report, hidden, max_depth)
+    return list_tree(walk, report, hidden, max_depth)
 
 
 def walk_open_pruned(

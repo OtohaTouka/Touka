@@ -19,7 +19,8 @@ MAX_UNDO = 200
 MAX_UNDO_CHARS = 20_000_000
 
 
-def _digest(raw: bytes) -> bytes:
+def digest(raw: bytes) -> bytes:
+    """帳本用來認版本的摘要."""
     return hashlib.sha256(raw).digest()
 
 
@@ -58,21 +59,21 @@ class FileJournal:
     def _key(self, target: Hashable) -> Hashable:
         return (self._conversation, target)
 
-    def _note_seen(self, target: Hashable, digest: bytes) -> None:
+    def _note_seen(self, target: Hashable, version: bytes) -> None:
         seen = self._store.seen
-        seen[self._key(target)] = digest
+        seen[self._key(target)] = version
         seen.move_to_end(self._key(target))
         while len(seen) > MAX_SEEN:
             seen.popitem(last=False)
 
-    def saw(self, target: Hashable, raw: bytes) -> None:
-        """讀過這個檔（只讀一段也算整個檔）."""
-        self._note_seen(target, _digest(raw))
+    def saw(self, target: Hashable, version: bytes) -> None:
+        """讀過這個檔的這一版（``digest``；只讀一段也算整個檔）."""
+        self._note_seen(target, version)
 
     def changed_elsewhere(self, target: Hashable, raw: bytes) -> bool:
         """這段對話看過這個檔，而現在的內容不是看過的那一版；沒看過不算."""
         known = self._store.seen.get(self._key(target))
-        return known is not None and known != _digest(raw)
+        return known is not None and known != digest(raw)
 
     def wrote(
         self, target: Hashable, before: bytes | None, after: str, *, whole: bool = False
@@ -83,7 +84,7 @@ class FileJournal:
         照舊當成沒看過：否則下一次覆寫會把那些變動蓋掉。
         """
         if whole or before is None or not self.changed_elsewhere(target, before):
-            self._note_seen(target, _digest(after.encode("utf-8")))
+            self._note_seen(target, digest(after.encode("utf-8")))
 
     def changed(self, target: Hashable, raw: bytes, change: FileChange) -> None:
         """改了一部分（edit、insert）：同 ``wrote``，另外留一份可以復原的."""
@@ -93,7 +94,7 @@ class FileJournal:
         undo.pop(self._key(target), None)
         if len(change.before) > MAX_UNDO_CHARS:  # 放不下：別把其他檔的都擠掉
             return
-        undo[self._key(target)] = (change.before, _digest(change.after.encode("utf-8")))
+        undo[self._key(target)] = (change.before, digest(change.after.encode("utf-8")))
         while len(undo) > MAX_UNDO or sum(len(b) for b, _ in undo.values()) > MAX_UNDO_CHARS:
             undo.popitem(last=False)
 
@@ -105,7 +106,7 @@ class FileJournal:
     def changed_since_edit(self, target: Hashable, raw: bytes) -> bool:
         """最近一次改動之後檔案又變了：現在復原會蓋掉後來的變動."""
         entry = self._store.undo.get(self._key(target))
-        return entry is None or entry[1] != _digest(raw)
+        return entry is None or entry[1] != digest(raw)
 
     def undone(self, target: Hashable, before: bytes, after: str) -> None:
         """復原好了（只能復原一次）；回到的那一版有沒看過的變動時，照舊當成沒看過."""
