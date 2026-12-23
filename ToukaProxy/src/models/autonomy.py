@@ -82,6 +82,11 @@ class RelaxationsConfig(BaseModel):
     card_waits_for_owner: bool = True  # C4：有人在場的網頁那一輪，卡片等到你回來
     readonly_commands: bool = True  # C1：只看不改的指令直接跑（ADR-0371）
 
+    @field_validator("*", mode="before")
+    @classmethod
+    def _only_true_is_on(cls, value: object) -> bool:
+        return value is True
+
     @classmethod
     def all_off(cls) -> "RelaxationsConfig":
         """每一項都關。"""

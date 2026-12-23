@@ -16,10 +16,11 @@
 
 from __future__ import annotations
 
+import random
 from typing import TYPE_CHECKING
 
 import pytest
-from src.utils import hard_floor
+from src.utils import hard_floor, time_utils
 from src.utils.hard_floor import (
     AUTO_HUMAN_ONLY_CATEGORIES,
     FLOOR_LABELS,
@@ -350,6 +351,10 @@ _CASES += [
     ("F7", "env --argv0 env -u env -u rm -rf ~"),
     ("F7", "env -a x -u A -u rm -rf ~"),
     ("F7", "env -a sudo -S env -C B -u rm -rf ~"),  # 跳過 argv0 的那條路排在最後才試
+    # 保留字開頭的那一份也留著：前綴選項的值（要刪的資料夾）只有那一份看得到
+    ("F7", "for i in 1; do env -C ~ pwd | xargs rm -rf; done"),
+    ("F7", "if env -C / pwd | xargs rm -rf; then ls; fi"),
+    ("F7", "! env --chdir ~ pwd | xargs rm -rf"),
     ("F8", "exec -a x env -a y git branch -D x"),
     ("F8", "exec -a -x git branch -D x"),
     ("F8", "parallel ::: 'echo git'"),
@@ -371,6 +376,50 @@ _CASES += [
 @pytest.mark.parametrize(("category", "command"), _CASES)
 def test_the_word_decides_the_category(category: str | None, command: str):
     assert classify_hard_floor("terminal_execute", command) == category
+
+
+@pytest.mark.parametrize(
+    "piece",
+    [
+        "!",
+        "do",
+        "exec -a ls",
+        "env -a env",
+        "then env -C ~",
+        "if exec -a x",
+        # 兩種讀法不會合在一起的：一條把後面的字當值，一條當指令
+        "env -a -u foo",
+        "env --argv0 -u foo",
+        "exec -a sudo -u a",
+        "exec -a timeout -s KILL 5",
+        "exec -a env -C x",
+        "do env -a -u foo",
+    ],
+)
+def test_a_long_run_of_words_before_the_command_is_read_a_few_times_only(piece: str):
+    """每一份都帶著後面全部的字，份數跟著長度增加就是平方時間（ADR-0371）。"""
+    counts = {len(hard_floor._candidates([*piece.split() * n, "ls"])) for n in (50, 400)}
+    assert len(counts) == 1 and max(counts) <= 6
+
+
+def test_no_repeated_piece_makes_the_readings_grow():
+    """想得到的寫法不夠：隨機拼的片段（固定種子）重複幾次，份數都一樣。"""
+    parts = (
+        "exec -a|env -a|env --argv0|env -u|env -C|env -S|sudo -u|sudo -g|timeout -s|nice -n|xargs -I"
+        "|command|nohup|stdbuf -o|bash -c|cmd /c|powershell -Command|do|!|then|A=b|-a|-u|--|5|x|foo|rm"
+    ).split("|")
+    pick = random.Random(371)
+    for _ in range(3000):
+        piece = " ".join(pick.choices(parts, k=pick.randrange(1, 5))).split()
+        few, many = (len(hard_floor._candidates([*piece * n, "ls"])) for n in (15, 45))
+        assert many <= few, " ".join(piece)
+
+
+def test_a_long_run_of_reserved_words_does_not_hold_up_the_event_loop():
+    """8 KB 曾卡住 34 秒：判斷在事件迴圈裡同步跑，跳卡之前也要算。"""
+    started = time_utils.get_monotonic_ms()
+    assert classify_hard_floor("terminal_execute", "! " * 4000 + "ls | xargs rm -rf") is None
+    assert time_utils.get_monotonic_ms() - started < 5000
 
 
 @pytest.mark.parametrize(
