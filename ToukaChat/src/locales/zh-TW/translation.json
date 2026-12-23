@@ -1480,7 +1480,7 @@
           "lease_account_unread": "Touka 暫時讀不到你的帳號資料（也可能正在還原備份），通常等一下就好",
           "lease_folder": "Touka 資料夾的權限有問題，或還沒檢查完，看小幫手主視窗的說明",
           "run_not_stopped": "有上次的程式還沒停乾淨，看小幫手主視窗的說明",
-          "run_crowded": "這台電腦開的視窗太多了，關掉一些再試",
+          "run_crowded": "視窗資源快用完了，或小幫手現在查不到；關掉一些視窗再試",
           "run_too": "跑太多了，等一下再試",
           "helper_closing": "小幫手正在結束",
           "other": "原因寫在小幫手主視窗"
@@ -1506,6 +1506,7 @@
         "about": "{{soul}}・{{title}}・{{folder}}",
         "state": "{{by}}・{{state}}",
         "running": "已經跑了 {{time}}",
+        "starting": "還沒開始",
         "ended": "{{time}}前結束：{{why}}",
         "by": {
           "helper_window": "你在小幫手按了核准",
@@ -1528,7 +1529,7 @@
           "paused": "租約結束、暫停，或連不上 Touka，所以停了",
           "folder": "它的資料夾不再開放跑程式，所以停了",
           "screen": "它可能碰得到你的畫面，為了安全停掉了",
-          "crowded": "視窗開太多，所以停了",
+          "crowded": "視窗資源快用完了，或小幫手查不到，所以停了",
           "unwatched": "小幫手看不住它，所以停了",
           "other": "停下了，原因寫在小幫手主視窗"
         }

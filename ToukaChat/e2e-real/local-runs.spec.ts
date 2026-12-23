@@ -90,7 +90,7 @@ test("在跑的程式：看得到是什麼、停得掉；金鑰不顯示，視�
     helper.lease = newNonce();
     const command = `python main.py --key ${FAKE_KEY_IN_OUTPUT}`;
     const failed = program({ job: "job-0", run: "run-0", command: "build.exe", code: 3, why: "ended", ended_seconds_ago: 60 });
-    await helper.report({ running: [program({ command, subfolder: "src", stopping: false })], recent: [failed] });
+    await helper.report({ running: [program({ command, subfolder: "src", stopping: false, starting: false })], recent: [failed] });
     const running = page.getByRole("listitem").filter({ hasText: "python main.py" });
     await expect(running).toContainText("LocalRunSoul・小幫手看到的標題・Games\\src");
     await expect(running).toContainText("YOLO 直接跑・已經跑了 1 分");
@@ -118,7 +118,8 @@ test("在跑的程式：看得到是什麼、停得掉；金鑰不顯示，視�
 test("停止沒有送到、還沒確認、之後斷線：各說各的，不說停掉了", async ({ page, request }, info) => {
   await withHelper(page, request, async (helper) => {
     helper.lease = newNonce();
-    await helper.report({ running: [program({ stopping: false })] });
+    await helper.report({ running: [program({ stopping: false, starting: true })] });
+    await expect(page.getByText("YOLO 直接跑・還沒開始")).toBeVisible();
     await page.route(STOP, (route) => route.abort("connectionrefused"));
     await stopButton(page).click();
     await expect(page.getByText(/^「a.exe」：不確定停止有沒有送到/)).toBeVisible();
@@ -141,7 +142,7 @@ test("停止沒有送到、還沒確認、之後斷線：各說各的，不說�
     await expect(page.getByText(/Touka 叫它停下/)).toBeVisible();
 
     // 還沒確認時小幫手就斷了：程式可能還在跑，回答與「看不到」都要留在畫面上
-    await helper.report({ running: [program({ job: "job-2", run: "run-2", command: "b.exe", stopping: false })] });
+    await helper.report({ running: [program({ job: "job-2", run: "run-2", command: "b.exe", stopping: false, starting: false })] });
     helper.answers = { run_stop: () => ({ status: "error", code: "helper_busy", message: "Busy." }) };
     await stopButton(page).click();
     await expect(page.getByText(/^「b.exe」：已經去說了/)).toBeVisible();

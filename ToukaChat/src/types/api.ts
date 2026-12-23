@@ -12372,7 +12372,7 @@ export interface components {
         };
         /**
          * LocalRunSeen
-         * @description 正在跑的程式。``stopping``：已經叫它停，還沒停完。
+         * @description 正在跑的程式。``stopping``：已經叫它停，還沒停完；``starting``：還沒開始，可能不會跑。
          */
         LocalRunSeen: {
             /** Job */
@@ -12398,6 +12398,8 @@ export interface components {
             seconds: number;
             /** Stopping */
             stopping: boolean;
+            /** Starting */
+            starting: boolean;
         };
         /**
          * LocalRunStopRequest
@@ -12446,6 +12448,8 @@ export interface components {
             seconds: number;
             /** Stopping */
             stopping: boolean;
+            /** Starting */
+            starting: boolean;
             /** Session Id */
             session_id?: string | null;
         };
