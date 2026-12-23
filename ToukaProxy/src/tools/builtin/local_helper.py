@@ -12,7 +12,7 @@ import json
 from typing import TYPE_CHECKING, Any, Final
 
 from src.models.local_bridge import LocalDecision, LocalJobResult
-from src.services import tool_errors
+from src.services import tool_errors, waiting_list
 from src.services.authorization_gateway import has_another_owner
 from src.services.human_voice import human_refused
 from src.services.local_bridge import (
@@ -30,7 +30,7 @@ from src.utils.local_bridge_gate import (
     local_files_availability,
 )
 from src.utils.local_bridge_signing import sign_decision, text_fingerprint
-from src.utils.presence import TURN_STREAM_ID
+from src.utils.presence import PRESENCE_LAPSED, TURN_STREAM_ID
 from src.utils.time_utils import get_current_epoch
 from src.utils.tool_events import tool_stream_event
 
@@ -174,6 +174,13 @@ async def local_files(action: str = "list", **kwargs: Any) -> str:
     if availability != AVAILABILITY_OFFERED:
         if availability == AVAILABILITY_OFFLINE:
             return failure_text(LocalJobResult(status="error", code=CODE_OFFLINE))
+        # 這一輪開始時列得出來、現在卻不行：你離開了才記進「等你回來」清單（``note`` 自己看）
+        await waiting_list.note(
+            ctx,
+            tool="local_files",
+            code=PRESENCE_LAPSED,
+            args={"action": action, "path": kwargs.get("path")},
+        )
         return _not_offered()
 
     values = {

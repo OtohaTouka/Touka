@@ -37,7 +37,12 @@ from src.services.dispatchers.utils import convert_to_openai
 from src.services.prompt_blocks import build_degraded_note
 from src.services.rhythm_service import rhythm_service
 from src.tools import terminal
-from src.utils.tool_result_cap import MAX_TOOL_RESULT_CHARS, cap_tool_result
+from src.utils.tool_result_cap import (
+    MAX_SCREEN_CHARS,
+    MAX_TOOL_RESULT_CHARS,
+    cap_for_screen,
+    cap_tool_result,
+)
 
 from tests.helpers.stream_transport import FakeUpstream, status_reply, stream_reply
 from tests.proxy.characterization.harness import drain, install_clock, make_clock, make_ctx, msg
@@ -141,6 +146,34 @@ async def test_only_the_model_copy_of_a_long_result_is_capped(
         executor, "execute_command", {"command": "ls"}, mode="Manual", approve=True
     )
     assert "MIDDLE" in full  # 沒指定給模型（例如 /debug/execute）拿完整版
+
+
+async def test_a_huge_file_does_not_go_to_the_screen_whole(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """畫面那份也只留頭尾（事件要進串流緩衝）；模型那份和沒有這個上限時一樣."""
+    text = "A" * 150_000 + "MIDDLE" + "Z" * 150_000
+
+    async def handler(**_kwargs: Any) -> str:
+        return text
+
+    for name, action in (("read", {}), ("project_tools", {"action": "read"})):
+        executor = executor_with(monkeypatch, {name: handler})
+        for_model, events = await run_tool(
+            executor, name, {"scope": "project", "path": "a", **action}, for_model=True
+        )
+        (card,) = [e for e in events if e.get("type") == "tool_result"]
+        assert card["status"] == "success"
+        assert "MIDDLE" not in card["result"] and len(card["result"]) < MAX_SCREEN_CHARS + 200
+        assert card["result"].startswith("A" * 100_000)
+        added = card["result"].rsplit("Z", 1)[1]  # 執行器附上的完成時間
+        assert len(added) < 200 and card["result"].endswith("Z" * 99_000 + added)
+        assert for_model == cap_tool_result(text + added)
+        full, _ = await run_tool(executor, name, {"scope": "project", "path": "a", **action})
+        assert full.startswith(text)  # ``/debug/execute`` 不指定給模型，拿完整版
+    exact = "x" * MAX_SCREEN_CHARS
+    assert cap_for_screen("read", exact) == exact
+    assert cap_for_screen("execute_command", text) == text  # 只有讀檔
 
 
 async def test_an_exception_after_the_model_copy_returns_the_error(

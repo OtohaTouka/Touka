@@ -37,6 +37,8 @@ SUBAGENT_GROUP_CONCURRENCY = 4
 # 子代理跑多久就中止（subagent_tools 執行、mission_tools 的等候說明都讀這裡；放在合約檔，
 # 避免 mission_tools 匯入 subagent_tools 造成啟動時循環匯入）
 SUBAGENT_TIMEOUT_SECONDS = 600.0
+# 一次最多等多久。站內子代理的憑證可以再等一次；外部派工的憑證逾時就作廢，接通時要一起處理
+MAX_AWAIT_SECONDS = 2 * SUBAGENT_TIMEOUT_SECONDS
 
 
 def limit_minutes(seconds: float) -> int:
@@ -163,7 +165,7 @@ class MissionAwaitInput(PublicToolInput):
 
     action: Literal["await_dispatch_result"]
     callback_token: str = Field(description="dispatch_subagent 或 initialize 回傳的回呼憑證")
-    timeout: float = Field(300.0, description="等待超時秒數")
+    timeout: float = Field(300.0, ge=0, le=MAX_AWAIT_SECONDS, description="等待超時秒數")
 
 
 class MissionFinalizeInput(MissionTargetInput):

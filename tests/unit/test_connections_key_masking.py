@@ -269,3 +269,15 @@ def test_post_blocks_duplicate_api_key(owner_client):
         ],
     )
     assert 400 <= resp.status_code < 500
+
+
+def test_post_a_malformed_ipv6_url_is_the_callers_mistake(owner_client):
+    client, cfg = owner_client
+    _seed(cfg, [_conn("c1", "sk-REAL")])
+    before = cfg.read_bytes()
+    resp = client.post(
+        "/v1/ui/connections", json=[_conn("c1", MASK, url="http://user:pw@[::1/v1")]
+    )
+    assert 400 <= resp.status_code < 500
+    assert "網址格式不正確" in resp.text and "user:pw" not in resp.text
+    assert cfg.read_bytes() == before

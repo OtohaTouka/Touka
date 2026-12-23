@@ -34,7 +34,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 from src.core.exceptions import ErrorCode
 from src.models.safety import TASK_LIST_TOOL
-from src.services import tool_errors
+from src.services import tool_errors, waiting_list
 from src.services.approval_service import (
     APPROVAL_VERDICTS,
     DEFAULT_TIMEOUT_S,
@@ -1128,6 +1128,8 @@ class CommandApprover:
             else approval_denied_error(self.tool_name, verdict)
         )
         await self._emit(self._result(call_id, cmd, tool_errors.PERMISSION_DENIED, denied))
+        if verdict == PRESENCE_LAPSED_VERDICT:
+            await waiting_list.note(self._ctx, tool=self.tool_name, code=PRESENCE_LAPSED, args=args)
         return verdict
 
     async def _level(

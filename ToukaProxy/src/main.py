@@ -112,6 +112,7 @@ from .routers.tools_approval import router as tools_approval_router
 from .routers.ui_continue import router as ui_continue_router
 from .routers.ui_interjections import router as ui_interjections_router
 from .routers.ui_sessions import router as ui_sessions_router
+from .routers.waiting_list import router as waiting_list_router
 from .services import audit_service, avatar_service, compactor
 from .services.auth_service import AuthService
 from .services.authorization_gateway import step_up_gate
@@ -796,6 +797,7 @@ CORE_ROUTERS = [
     subagent_runs_router,  # ADR-0359：子代理做了什麼（只讀）
     ui_interjections_router,
     ui_continue_router,
+    waiting_list_router,  # ADR-0374：「等你回來」清單（只讀）
     setup_router,
     feedback_router,
     ask_user_router,
