@@ -4,6 +4,7 @@ import { RbacMatrix } from "./security/RbacMatrix";
 import { IdentityMapping } from "./security/IdentityMapping";
 import { AutonomyBudget } from "./security/AutonomyBudget";
 import { AutoReviewerSettings } from "./security/AutoReviewerSettings";
+import { RelaxationSwitches } from "./security/RelaxationSwitches";
 
 interface Props {
     permissions: PermissionConfig | null;
@@ -66,6 +67,14 @@ export function SecurityTab({
 
             {/* 4. Auto Reviewer Section（ADR-0246） */}
             <AutoReviewerSettings
+                autonomyConfig={autonomyConfig}
+                setAutonomyConfig={setAutonomyConfig}
+                isSavingAutonomy={isSavingAutonomy}
+                saveAutonomy={saveAutonomy}
+            />
+
+            {/* 5. 放寬類的開關（第二批 C 段） */}
+            <RelaxationSwitches
                 autonomyConfig={autonomyConfig}
                 setAutonomyConfig={setAutonomyConfig}
                 isSavingAutonomy={isSavingAutonomy}

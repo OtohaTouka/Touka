@@ -74,13 +74,14 @@ def tool_approval_request_event(
     args_preview: dict[str, Any],
     agent_id: str,
     risk: str,
-    timeout_s: float,
+    timeout_s: float | None,
     review_reason: str | None = None,
     hook_reason: str | None = None,
     human_only: bool = False,
     isolation: dict[str, Any] | None = None,
     preview: dict[str, Any] | None = None,
     review_code: str | None = None,
+    waits_for_owner: bool = False,
 ) -> dict[str, Any]:
     """人面投影：審批請求（H2）。
 
@@ -92,7 +93,8 @@ def tool_approval_request_event(
     ``isolation``＝隔離標示 ``{level, fallback?, features, reason, reason_detail}``；
     ``preview``＝小幫手掃描到的清單 ``{text, complete, helper_window, ack?}``（ADR-0317）；
     ``review_code``＝審查員的固定分類碼（``review_codes.ReviewCode``），前端依碼寫卡上第一句
-    （ADR-0355）。這些欄位只進前端，不進模型看得到的工具紀錄。
+    （ADR-0355）。``waits_for_owner``＝這張卡等到你回來（C4，ADR-0370）：``timeout`` 是 null。
+    這些欄位只進前端，不進模型看得到的工具紀錄。
     """
     event: dict[str, Any] = {
         "type": TOOL_APPROVAL_REQUEST,
@@ -111,6 +113,8 @@ def tool_approval_request_event(
         event["hook_reason"] = approval_window.shown(hook_reason, multiline=True)
     if human_only:
         event["human_only"] = True
+    if waits_for_owner:
+        event["waits_for_owner"] = True
     if review_code is not None:
         event["review_code"] = review_code
     if isolation is not None:

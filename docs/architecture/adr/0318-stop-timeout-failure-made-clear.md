@@ -148,3 +148,8 @@ PR 1：`tests/unit/test_subagent_outcomes.py`：三種主代理的模型錯誤�
 ## 2026-12-22 修訂（[ADR-0366](0366-presence-lapse.md)）
 
 - 等著的卡多一種收回：這一輪超過 1 小時沒操作時，解算者記 `touka:presence-lapsed`，和停止的 `touka:turn-stopped` 分開；兩者同時成立時停止優先。模型看到 `presence_lapsed`；收回的卡照常發 PermissionDenied（原因 `presence_lapsed`），不當成按停止。
+
+## 2026-12-22 修訂（[ADR-0370](0370-card-waits-for-owner.md)）
+
+- 長等的卡（有人在場的網頁那一輪）只有四個出口：人按了、按停止、這一輪結束或被取代、降級（滿 1 小時或按了「我先離開」）。核准那一刻已降級的照降級收回。
+- 多一種不執行的結局 `card_stale`：等待期間參數、專案、政策或隔離變了，核准不算數。逾時的說法改成「沒人回答」，建議不再叫模型換個寫法。

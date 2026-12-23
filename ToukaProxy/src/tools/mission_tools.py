@@ -345,6 +345,11 @@ def _human_gate_reply(task_id: str, outcome: Any) -> str:
             "invisible, emoji or full-width character); it has to be rewritten before "
             "request_review can run it. Do not run the command another way."
         )
+    elif outcome.human_gate == "approval_card_stale":  # C4：人按了核准，但情況變了
+        suggestion = (
+            "Run request_review once more so a new card shows the current situation. "
+            "Do not run the command another way."
+        )
     else:
         suggestion = (
             "Wait for the human to come back, then run request_review again "

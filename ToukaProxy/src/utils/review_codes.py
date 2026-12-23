@@ -105,7 +105,8 @@ CardOutcome = Literal[
     "card_unshowable",
     "isolation_unacknowledged",
     "isolation_incomplete",
-    "lapsed",  # 超過 1 小時沒操作而收回（ADR-0366）
+    "lapsed",  # 改用沒人在場的規則而收回：先離開或超過 1 小時沒操作（ADR-0366、C4）
+    "card_stale",  # 等卡期間情況變了，核准時作廢（C4，ADR-0370）
     "abandoned",
     "other",
 ]

@@ -41,11 +41,11 @@ Touka 為本機部署系統（localhost），安全邊界設計如下：
 | **授權** | RBAC + ABAC 四層授權（Owner / Debugger / Base / Subagent）；只有靈魂、DebugAgent、DispatchAgent 能有代理角色與能力，其他 ID 一律 Base（ADR-0245） |
 | **角色權限解析** | `PermissionService.resolve_grants()` 是工具／技能／MCP 唯一解析器；角色 deny self-only、全域 deny 地板約束所有角色（含 Owner），無 Owner 硬編旁路（ADR-0196） |
 | **權限設定生命週期** | `permissions.json`：bootstrap 才可用最小 fallback；啟動壞檔 fail-fast；熱重載壞檔保留 last-known-good＋AUDIT＋degraded health，成功後復原（ADR-0196） |
-| **原生工具執行授權** | builtin／Memory 實際執行前核對 verified identity 的 RoleGrants，先於 PaC／HITL；終端／自帶批准例外只來自 builtin 註冊時封存的 callable，模型 `command` 不決定分類（ADR-0228、ADR-0229） |
-| **工具 HITL（全家族）** | 三種模式 Manual／Auto／YOLO（ADR-0246；舊值讀取時對照，ReadOnly、SafeAuto→Manual，FullYOLO→YOLO；無痕對話一律 Manual）× 工具風險分類（`auth_policies.json` `tool_risk`：read_only/safe/dangerous，MCP/未列名預設 dangerous）決策表；CONFIRM **fail-closed**——互動會話走聊天內審批卡（統一 broker `approval_service`＋`POST /v1/tools/approve\|reject/{exec_id}`，**限人類**解算：admin／agent 擁有者／session 擁有者，agent token 不可自批；180s 逾時自動拒），headless（heartbeat/派工）在設定時事先定權、無通道即拒。分類 parity 由 Guard #32 棘輪執法 |
+| **原生工具執行授權** | builtin／Memory 實際執行前核對 verified identity 的 RoleGrants，先於 PaC／HITL；跳過卡的呼叫（含 MCP）在人按核准那一刻再核對一次（ADR-0370）；終端／自帶批准例外只來自 builtin 註冊時封存的 callable，模型 `command` 不決定分類（ADR-0228、ADR-0229） |
+| **工具 HITL（全家族）** | 三種模式 Manual／Auto／YOLO（ADR-0246；舊值讀取時對照，ReadOnly、SafeAuto→Manual，FullYOLO→YOLO；無痕對話一律 Manual）× 工具風險分類（`auth_policies.json` `tool_risk`：read_only/safe/dangerous，MCP/未列名預設 dangerous）決策表；CONFIRM **fail-closed**——互動會話走聊天內審批卡（統一 broker `approval_service`＋`POST /v1/tools/approve\|reject/{exec_id}`，**限人類**解算：admin／agent 擁有者／session 擁有者，agent token 不可自批；有人在場的網頁那一輪等到人按、按停止、這一輪結束或降級，其他照舊 180s 逾時自動拒；核准那一刻重算參數、專案、角色授權、政策與隔離，變了就作廢 `card_stale`，ADR-0370），headless（heartbeat/派工）在設定時事先定權、無通道即拒。分類 parity 由 Guard #32 棘輪執法 |
 | **終端機執行** | 同上統一 HITL；終端一律算 dangerous（`safe_whitelist` 已拿掉），Auto 下先交審查員；黑名單攔截（恆拒、凌駕 YOLO）；headless 保留遺留 ToukaUI 通道語意 |
 | **隔離執行環境** | 代理人撰寫或指定的程式（終端、互審驗證指令、演化）在執行器容器（`touka-executor`）裡經 Landlock 啟動器執行，看不到金鑰、設定、原始碼與其他代理人資料（但書：`/proc/*/cmdline` 讀得到，token 不要放在 MCP 的 args；同 uid 檔案的權限位元仍改得到，代理人工作區由自癒補回，見 ADR），連不到也搶不到 Touka 內部埠、Docker 遠端控制埠與從設定推得的本機上游埠；執行器的控制通道用檔案權杖加 `SO_PEERCRED` 認證；層級只由 `services/isolation` 判定，`none` 時 Auto／YOLO 只有人能核准、無人在場拒絕，卡片如實標示「在執行器裡／隔離降級／未隔離」並綁定核准；有隔離不放寬任何規則。C2-3 已涵蓋 stdio MCP 與創建試跑：自建依層級選 runner，第三方與 scaffold 看本機 Landlock；穩定的不可用原因仍容許第三方未隔離啟動，自建 none 只接受一次人類同意。完整邊界見下方 MCP 已知限制及 ADR-0275 |
-| **底線與 Auto 審查員** | 程式常數底線 F1–F8 在 `evaluate` 最前面判斷、設定檔關不掉：刪改資料、讀金鑰、改權限設定、改原始碼、系統破壞，以及終端裡的推送、開 PR 與改 git 紀錄、分支或設定（F8，ADR-0341）三種模式都只有人能核准，F5、F6 在 Auto 下只有人能核准；Auto 審查員只收型別化判決、失敗一律不放行、不能推翻底線、無人在場不送審（禁令 64，ADR-0246）。人在場、從網頁自己開始的那一輪在專用空間的專案裡做事時，審查員改成預設放行、有風險才轉人；人又開口或按停止由伺服器確定處理，不靠模型（ADR-0356）；「在場」看這一輪請求者最後一次操作，滿 1 小時沒操作就照沒人在場的規則、YOLO 封頂成 Auto、等著的卡收回（ADR-0366） |
+| **底線與 Auto 審查員** | 程式常數底線 F1–F8 在 `evaluate` 最前面判斷、設定檔關不掉：刪改資料、讀金鑰、改權限設定、改原始碼、系統破壞，以及終端裡的推送、開 PR 與改 git 紀錄、分支或設定（F8，ADR-0341）三種模式都只有人能核准，F5、F6 在 Auto 下只有人能核准；Auto 審查員只收型別化判決、失敗一律不放行、不能推翻底線、無人在場不送審（禁令 64，ADR-0246）。人在場、從網頁自己開始的那一輪在專用空間的專案裡做事時，審查員改成預設放行、有風險才轉人；人又開口或按停止由伺服器確定處理，不靠模型（ADR-0356）；「在場」看這一輪請求者最後一次操作，滿 1 小時沒操作或按了「我先離開」就照沒人在場的規則、YOLO 封頂成 Auto、等著的卡收回（ADR-0366、ADR-0370） |
 | **專案規則檢查** | 專案的「給審查員的規則」只能把 Auto 審查員的放行改成轉人：原本判放行時另外送一次只看規則、使用者原意與動作的檢查，違反或任何失敗都轉人，從不放行、從不拒絕；原本審查的輸入不變。規則只有人類的專案主人或人類管理員能經專用端點改，靈魂改得到的 `AGENTS.md` 只能由人匯入，看不見的字元存的時候拒收、匯入時拿掉；查不到這一輪的專案（資料庫出錯）也轉人；終端指令與看板互審的驗證指令都適用；規則全文會送給審查員用的模型廠商（禁令 70，ADR-0340） |
 | **Hook（管理員設定的程式與 HTTP）** | 預設關閉；`hooks.json` 只經 `PUT /v1/hooks`（人類 admin、revision 比對、CSRF Origin）改，代理人用終端讀寫屬底線 F2（檔案動詞與 MCP 不經底線，靠專案根限制），不在設定匯出／匯入裡。hook 只能擋下或要人確認，不能放行、不能改寫參數、不能推翻底線或代替人核准；command 不經 shell、環境不含金鑰，參數裡的路徑必須在 `config/hooks/`，程式不能指到代理人寫得到的地方（存檔與每次執行前都查）；一般使用者的專案根不能放在受保護的位置；http 不跟隨轉址、整次請求有逾時、有大小上限、標頭不替換環境變數；回給模型的輸出當資料，群聊不當點名；hook 失敗不擋（禁令 67，ADR-0292） |
 | **模式授權** | 只有 admin 或該靈魂的擁有者能把對話存成 Auto／YOLO，在 session 寫入時判定；請求參數不是模式來源（ADR-0246） |
@@ -295,6 +295,12 @@ Guard #23 以 HIGH／CRITICAL 為阻擋門檻；moderate／low 隨上游相容�
 | 程式的輸出只認得 PEM 的開頭與結尾，PGP、SSH2、PuTTY 的私鑰靠後面那一層整段遮，還沒印完、跨頁時會露出本體；PEM 的標記有數字、底線時也一樣。即時畫面一段一段各自遮，標記和本體在不同段就看得到本體；比 30,000 位元組的一頁或保留的一段還長的私鑰，中間與後面看得到。小幫手跑程式的版本還沒有發布，沒有人受影響 | 四種各配自己的開頭與結尾；即時畫面跨段記得還在私鑰裡、扣著半個標記；Touka 記得自己給的接著讀位置在不在私鑰裡。`tests/unit/test_local_runs_security.py` |
 
 殘餘：靈魂自己挑的 `start` 落在私鑰中間時仍遮不到；程式故意換個樣子印也擋不住。
+
+### 核准的不是卡上那條：等卡期間換綁專案、專案改指別的資料夾或執行器掉線（2026-12-22，ADR-0370）
+
+| 弱點 | 嚴重度 | 修正與驗證 |
+|---|---|---|
+| 審批卡跳出之後到人按下核准之間，對話換綁了專案、專案改指別的資料夾（編號不變）或刪掉用同一個編號重建、執行器掉線、降級去處變了、政策重新載入成拒絕或「只有人能核准」、管理員把工具或 MCP 從角色拿掉、同名的 MCP 換成另一台、同意帳本的紀錄過了有效期，或參數被改：核准只看卡片當初的樣子，照新狀態執行，和卡上寫的不符（卡片改成可以長等之後，這段時間會變長） | 🟡 Medium | 核准那一刻重算（`approval_flow._approved_verdict`、`ToolExecutor._card_recheck`、`CommandApprover._recheck`）：已降級的照降級收回；參數的 subject 不同、專案的編號、世代（`scope_token`）或資料夾不同，或讀不到（`approval_flow.card_project`）、那台 MCP 的設定不同、角色已沒有授權（`tool_executor._role_allows`，和跳卡前同一支）、重跑政策變成拒絕或新變成「只有人能核准」、卡上有隔離標示而重記後的 `(level, fallback)` 不同，都作廢（`card_stale`，原因碼 `approval_card_stale`，什麼都不執行）；都一樣才照重記過的帳本（時間戳一起更新）與卡上的 features 記同意。互審的驗證指令核准後由 `review/evidence.policy_command_gate` 再判一次指令政策，變成拒絕或新的底線就不執行。終端執行當下照舊再算一次。`tests/unit/test_card_recheck_security.py`、`test_unisolated_consent_security.py` |
 
 ### 設定檔讀不出來時被當成空的蓋掉，金鑰也會寫進紀錄檔（2026-12-19，ADR-0361）
 

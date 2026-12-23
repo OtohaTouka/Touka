@@ -4,6 +4,8 @@
 
 ✅ 已接受（H1–H4 全數落地，2026-07-11 同日）
 
+> 🔧 **180 秒自動拒絕已被 [ADR-0370](0370-card-waits-for-owner.md) 修訂**（2026-12-22）：有人在場的網頁那一輪，卡片等到你回答、按停止、這一輪結束或降級；其他情況照舊 180 秒。
+>
 > 🔧 **四級決策表已被 [ADR-0246](0246-model-layer-stage-2b-2c.md)（Manual／Auto／YOLO 三模式）修訂**：4×3 表改成三模式表（Auto 的終端與 dangerous 工具回 `REVIEW` 交審查員，底線回 `HUMAN_ONLY`）；終端不再依 `safe_whitelist` 分類、一律 dangerous；心跳的四級欄位改收三模式。`tool_risk`、CONFIRM fail-closed、聊天審批 broker 與 `/v1/tools/approve|reject` 的人類硬閘不變。
 
 T 系列（思考分頻＋前端摺疊）為同提案的獨立第二目標，另立 ADR（見
@@ -118,3 +120,7 @@ AuthSwitcher 四級 desc 對齊決策表＋SECURITY.md HITL 節＋本 ADR。
 - [ADR-0123](0123-verification-convention.md)（validation_protocol；本案對齊其 Manual 句）
 - [ADR-0139](0139-harness-context-block.md)（harness_context；本案更新審批承諾句＋Guard #40 新釘）
 - diag 記錄：Sumi/grok-4.5 三症狀（2026-07-11；當時記在 HANDOVER，現在只留在開源前的私人歷史）
+
+## 2026-12-22 修訂（[ADR-0370](0370-card-waits-for-owner.md)）
+
+- 180 秒自動拒改成：有人在場的網頁那一輪，卡片等到人按、按停止、這一輪結束或降級（`waits_for_owner`，事件的 `timeout` 是 null）；其他卡照舊 180 秒。核准那一刻重算，等待期間情況變了就作廢（`card_stale`）。

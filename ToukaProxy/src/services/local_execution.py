@@ -243,8 +243,8 @@ NO_FOLDER: Final = refused(
     "Ask the user to open one in the local helper. Do not try another way.",
 )
 PRESENCE_LAPSED_RUN: Final = refused(
-    "The user has not done anything in this conversation for over an hour, so nothing runs on "
-    "their computer until they do.",
+    "The user stepped away, or has not done anything in this conversation for over an hour, so "
+    "nothing runs on their computer until they do.",
     PRESENCE_LAPSED,
     "Do not try another way to reach the user's computer; say what you would run.",
 )

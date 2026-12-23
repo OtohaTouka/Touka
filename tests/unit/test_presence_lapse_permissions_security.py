@@ -466,7 +466,8 @@ async def test_a_verification_command_recomputes_presence_and_mode(monkeypatch):
     assert await gate("pytest -q") is None
     attended["now"] = False  # 互審開始後才降級
     assert await gate("pytest -q") == evidence.AWAITING_HUMAN_APPROVAL
-    assert seen == [("executor", "YOLO"), ("none", "Auto")]
+    # 第一次兩筆：跳卡前與人核准之後（C4）；降級後那次不問人，只有一筆
+    assert seen == [("executor", "YOLO"), ("executor", "YOLO"), ("none", "Auto")]
     assert asked == ["pytest -q"]
 
 
