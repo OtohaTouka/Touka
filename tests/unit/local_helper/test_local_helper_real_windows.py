@@ -23,6 +23,7 @@ if sys.platform == "win32":
 
 import base64
 import logging
+import threading
 import time
 import uuid
 from contextlib import contextmanager
@@ -1620,6 +1621,23 @@ def test_files_that_stay_in_use_do_not_open_the_helper(monkeypatch, tmp_path, re
     assert "先關掉這個訊息，再打開一次" in text
 
 
+def test_a_file_another_program_really_holds_is_waited_for(tmp_path: Path) -> None:
+    """真的不分享地打開它，像掃描中的防毒：放開就讀得到，不會變成沒有配對。"""
+    settings_module.save_settings(tmp_path / "settings.json", Settings(token="t"))
+    settings_module.save_decision_key(tmp_path / "decision_key", b"k" * 32)
+    held = [
+        _winapi.CreateFile(str(tmp_path / name), 0x80000000, 0, _winapi.NULL, 3, 0, _winapi.NULL)
+        for name in ("settings.json", "decision_key")
+    ]
+    with pytest.raises(PermissionError):
+        (tmp_path / "settings.json").read_bytes()
+    letting_go = threading.Timer(0.5, lambda: [_winapi.CloseHandle(one) for one in held])
+    letting_go.start()
+    assert load_settings(tmp_path / "settings.json").token == "t"
+    assert ModeSwitches(tmp_path).decision_key() == b"k" * 32
+    letting_go.join()
+
+
 def test_stopping_everything_ends_the_lease_and_the_batch(main_window, monkeypatch) -> None:
     window, _switches, _helper = main_window
     window._lease.start_lease(window._lease.prepare())
@@ -2172,16 +2190,17 @@ def test_a_folder_that_runs_programs_is_only_removed_after_asking(
     asked: list[str] = []
     answers = iter([False, True])
 
-    def ask(_title: str, text: str, **_kwargs: object) -> bool:
+    def ask(_title: str, text: str, *, default: str) -> bool:
         asked.append(text)
-        return next(answers)
+        return default == "no" and next(answers)
 
     monkeypatch.setattr(app_module.messagebox, "askyesno", ask)
     for kept in (True, False):
         window._grant_table.selection_set(running.name)
         getattr(window, button)()
         assert removed == ([] if kept else [running.name])
-    assert ["正在跑的程式會停" in text for text in asked] == [True, True]
+    said = f"拿掉「{running.name}」的話，靈魂在裡面正在跑的程式會停"
+    assert [said in text for text in asked] == [True, True]
 
 
 # --- 定期檢查的結果（ADR-0353 PR 4e）---

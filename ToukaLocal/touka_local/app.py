@@ -217,7 +217,7 @@ _CLOSE_CONFIRM_TEXT: Final = (
 _FILES_IN_USE: Final = (
     "讀不到「{}」，小幫手的設定或配對在裡面。請先關掉這個訊息，再打開一次；一直這樣就重新開機。"
 )
-_REMOVE_STOPS: Final = "拿掉的話，靈魂在裡面正在跑的程式會停。要拿掉嗎？"
+_REMOVE_STOPS: Final = "拿掉「{}」的話，靈魂在裡面正在跑的程式會停。要拿掉嗎？"
 _CLOSE_CANCELLED: Final = "有視窗在等你決定，小幫手先不關。"
 _CLOSE_BLOCKED_TEXT: Final = "有視窗在等你決定，請先核准或拒絕。"
 _PATHS_PANEL_LINES: Final = 6
@@ -1038,9 +1038,7 @@ class MainWindow:
             return
         grant = next((g for g in self._grants.grants() if g.name == name), None)
         if grant is not None and grant.executable:
-            self._ask_to_remove(
-                name, f"可以跑程式的資料夾只能拿掉，不能直接改權限。{_REMOVE_STOPS}"
-            )
+            self._ask_to_remove(name, "可以跑程式的資料夾只能拿掉，不能直接改權限。")
         elif grant is not None:
             self._change_grants(
                 lambda: self._grants.set_writable(name, writable=not grant.writable)
@@ -1053,13 +1051,14 @@ class MainWindow:
         elif name is not None and name.startswith(_CAGE_ROW):
             self._dismiss_left(name.removeprefix(_CAGE_ROW))
         elif any(grant.name == name and grant.executable for grant in self._grants.grants()):
-            self._ask_to_remove(name, _REMOVE_STOPS)
+            self._ask_to_remove(name, "")
         elif name is not None:
             self._change_grants(lambda: self._grants.remove(name))
 
-    def _ask_to_remove(self, name: str, text: str) -> None:
+    def _ask_to_remove(self, name: str, why: str) -> None:
         with self._dialogs.showing():
-            ok = messagebox.askyesno(TRAY_TITLE, text)
+            text = why + _REMOVE_STOPS.format(name)
+            ok = messagebox.askyesno(TRAY_TITLE, text, default="no")
         if ok:
             self._change_grants(lambda: self._grants.remove(name))
 

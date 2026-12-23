@@ -10,7 +10,7 @@
   "files": {
     "touka_local/__init__.py": "e52d5404fa11953af15b7884c5784461edd11611779c33361c1085dfd2543803",
     "touka_local/acl.py": "6badb14e0efa04e41b39bca6ae72335f7831dd237aae6b07ee9d7a76fb373fba",
-    "touka_local/app.py": "421377d87a9c452d3c326637ac8b64782d18983938246057c06dbcab8a7aa54c",
+    "touka_local/app.py": "4ffdfcea21c68e772a37fe75f40e1cd03a1fa7628e6329e3bd569e7bbdd9dbef",
     "touka_local/approval.py": "59aa42d9c8ee3bdfc621a592836966aefcd4fd0239f34c5373f90323a5eee2a8",
     "touka_local/cage_api.py": "9edf41969cdaa9be993c78a20b7ec7641c57ad773d0d87ebf637567b764c081a",
     "touka_local/cage_boot.py": "6ecb74cf6820adb4c8201a9c61473da724086a8c813cb9d05f4157396fddf2ed",
