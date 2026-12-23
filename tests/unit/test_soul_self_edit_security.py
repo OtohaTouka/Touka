@@ -9,11 +9,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import sys
+import threading
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from memory_server.tools import core_file_ops, vault_tools
 from src.models.identity import AgentIdentity
 from src.tools.builtin.system import edit_soul, update_my_soul
 from src.utils import soul_io
@@ -305,3 +309,27 @@ async def test_an_inserted_line_never_joins_the_last_one(
     )
     assert result.startswith("Success"), result
     assert (home / "notes.md").read_text(encoding="utf-8") == after
+
+
+@pytest.mark.parametrize("action", ["write", "str_replace", "insert", "undo_edit", "delete"])
+async def test_a_read_asked_first_sees_the_text_from_before_the_edit(home: Path, action: str) -> None:
+    """同一則回覆先讀再改自己的檔：讀檔的執行緒都忙著時，也看得到改之前的內容（ADR-0363）."""
+    change = WRITE[action] | ({"old_str": "第二行"} if action == "str_replace" else {})
+    free = threading.Event()
+    busy = [
+        core_file_ops._READERS.submit(free.wait, 10)
+        for _ in range(core_file_ops.MAX_PARALLEL_READS)
+    ]
+    manager = SimpleNamespace(get_soul_dir=lambda *_a, **_k: home)
+    try:
+        async with asyncio.timeout(5):
+            shown, changed = await asyncio.gather(
+                vault_tools("soul", "read", identity=SOUL, manager=manager, path="notes.md"),
+                edit_soul(action=action, identity=SOUL, filename="notes.md", **change),
+            )
+    finally:
+        free.set()
+        for slot in busy:
+            slot.result(5)
+    assert changed.startswith("Success"), changed
+    assert "第一行\n第二行" in shown and "Error" not in shown, shown

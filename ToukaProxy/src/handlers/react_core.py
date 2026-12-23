@@ -264,15 +264,14 @@ async def _run_call(
     審查員、hook 出錯）時也回一筆失敗：不然模型少一個結果，別的工具的結果也一起丟掉。
     """
     call_id = call.id or fallback_call_id()  # 廠商沒給編號：畫面每一步都用這一個，模型照舊
-    name = call.name if isinstance(call.name, str) else ""
-    failed = functools.partial(_failed_call, name, call_id, queue)
+    failed = functools.partial(_failed_call, call.name, call_id, queue)
     if cut_off:
         logger.warning("Tool call %s was cut off at the output limit and was not run", call.name)
         return await failed(
             tool_errors.VALIDATION_ERROR, _CUT_OFF_MESSAGE,
             suggestion=_CUT_OFF_SUGGESTION, reason=CUT_OFF_REASON,
         )
-    if not name.strip():
+    if not call.name.strip():
         logger.warning("A tool call had no tool name and was not run")
         return await failed(
             tool_errors.VALIDATION_ERROR, _NO_NAME_MESSAGE,

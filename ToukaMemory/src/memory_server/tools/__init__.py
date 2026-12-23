@@ -161,6 +161,7 @@ async def vault_tools(vault: str, action: str, **kwargs: Any) -> Any:
             target = None
         return await run_vault_action(VAULT_ACTIONS[action], action, root_bound, target, kwargs)
     root = str(root_bound) if root_bound else ""
+    kwargs["in_place"] = vault == "soul"  # 靈魂的檔由 soul_io 改，不排檔案引擎的隊（ADR-0363）
     return await VAULT_ACTIONS[action](root_bound=root, **kwargs)
 
 

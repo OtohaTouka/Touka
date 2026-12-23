@@ -80,7 +80,7 @@ def _record(ctx: Any, tool_calls: Sequence[Any], results: Sequence[tuple[Any, ..
         if name == DEV_CHANNEL_TOOL or result_counts_as_success(name, text):
             continue
         note = FailureNote(
-            tool=redact_report_text(str(name or ""), MAX_TOOL_NAME_CHARS),
+            tool=redact_report_text(name, MAX_TOOL_NAME_CHARS),
             error_class=known_error_class(tool_errors.extract_error_class(text)),
             args=redact_report_text(_args_text(args_by_call.get(call_id)), FAILURE_SNIPPET_CHARS),
             result=redact_report_text(text, FAILURE_SNIPPET_CHARS),

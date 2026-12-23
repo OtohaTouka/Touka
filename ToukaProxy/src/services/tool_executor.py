@@ -84,7 +84,6 @@ from src.services.turn_spend import bind_turn_spend
 from src.tools.builtin import BUILTIN_EXECUTION_BINDINGS, LEGACY_ADVERTISED_SUCCESSORS
 from src.tools.builtin.schemas import LEGACY_SHIM_SCHEMAS, missing_required_error
 from src.tools.contracts import (
-    PUBLIC_TOOL_CONTRACTS,
     has_native_contract,
     validate_native_arguments,
 )
@@ -1229,10 +1228,8 @@ class ToolExecutor:
             else ToolExecutionClass.ORDINARY
         )
         action_param = permission_service.get_tool_action_param(name)
-        contracted = name in PUBLIC_TOOL_CONTRACTS  # 有合約的由合約自己查參數
         prepared = await _prepared_by_class(
-            execution_class, name, args, ctx, model,
-            action_param if is_native and not contracted else None,
+            execution_class, name, args, ctx, model, action_param if is_native else None
         )
         if isinstance(prepared, str):
             await queue.put(
@@ -1252,10 +1249,6 @@ class ToolExecutor:
 
         # 構建 PaC 上下文（聚合工具抽動詞進 tool_action——審計只記動詞、不記整包 args）
         policy_action = args.get(action_param) if action_param else None
-        if is_native and contracted and not isinstance(policy_action, str):
-            # Malformed model actions use the existing conservative unknown risk;
-            # the public validator then returns a sanitized validation error.
-            policy_action = None
         # 隔離層級只由身分、ctx／session 的專案與 monitor 決定（args 只用來算同意 subject）
         isolation = await policy_level(
             identity,

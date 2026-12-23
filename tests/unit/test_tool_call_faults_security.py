@@ -249,7 +249,8 @@ async def test_the_other_providers_follow_the_same_rule(monkeypatch, case, args,
         assert f"'args': {({'q': 1} if args == '{"q": 1}' else {})}" in answered
 
 
-@pytest.mark.parametrize("name", [None, "", "  ", 5], ids=["null", "empty", "blank", "number"])
+@pytest.mark.parametrize("name", [None, "", "  ", 5, {"a": 1}, ["x"]],
+                         ids=["null", "empty", "blank", "number", "object", "list"])
 async def test_a_call_without_a_tool_name_is_explained(monkeypatch, name) -> None:
     """說清楚是少了名稱，不說成 Touka 出錯；同一輪別的失敗照樣記進開發者通道."""
     monkeypatch.setattr(dev_channel_failures, "_recent", type(dev_channel_failures._recent)())
@@ -270,7 +271,7 @@ async def test_a_gemini_call_without_a_name_is_explained(monkeypatch) -> None:
         {"functionCall": {"args": {"q": 1}}}]}, "finishReason": "STOP"}]}
     turn = GeminiAdapter().parse_round(SimpleNamespace(
         call_tag="t", call_seq=0, cumulative_text=""), reply)
-    assert [(call.name, call.args) for call in turn.tool_calls] == [(None, {"q": 1})]
+    assert [(call.name, call.args) for call in turn.tool_calls] == [("", {"q": 1})]
 
 
 async def test_a_command_that_is_not_text_is_refused_before_any_review(monkeypatch) -> None:
@@ -286,7 +287,8 @@ async def test_a_command_that_is_not_text_is_refused_before_any_review(monkeypat
         assert shown["status"] == "error"
 
 
-@pytest.mark.parametrize("name", ["agent_control", "project_tools", "vault_tools"])
+@pytest.mark.parametrize("name", ["agent_control", "project_tools", "vault_tools",
+                                  "memory_tools", "mission_tools", "git"])
 @pytest.mark.parametrize("action", [["get_status"], {"a": 1}, 7, None],
                          ids=["list", "object", "number", "null"])
 @pytest.mark.parametrize("mode", ["Auto", "Manual"])

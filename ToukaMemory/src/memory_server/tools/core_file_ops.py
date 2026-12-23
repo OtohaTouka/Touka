@@ -319,6 +319,7 @@ async def core_read(
     root_is_real: bool = False,
     journal: Any = None,
     images: IImageSink | None = None,
+    in_place: bool = False,
     **_kwargs: Any
 ) -> str:
     """安全讀取檔案內容（換行一律顯示成 LF）.
@@ -332,6 +333,7 @@ async def core_read(
         root_is_real (bool): 見 ``_enforce_root_bound``。
         journal (Any): 系統給的 ``FileJournal``。
         images (IImageSink | None): 系統給的收圖盒；圖片交給它，回它寫的那一行。
+        in_place (bool): 不換執行緒；改這個檔的不是這個引擎、不會排隊時用（靈魂的檔）。
         **_kwargs (Any): 其他參數。
 
     Returns:
@@ -339,12 +341,12 @@ async def core_read(
     """
     safe_path = _place(path, root_bound, root_is_real, resource_proxy)
     log = as_journal(journal)
+    look = functools.partial(_shown, path, safe_path, offset, limit, resource_proxy, images)
     async with _queue(safe_path):
         if _not_a_file(safe_path, resource_proxy):
             return _missing_file(path)
-        shown, version = await asyncio.get_running_loop().run_in_executor(
-            _READERS, contextvars.copy_context().run,
-            _shown, path, safe_path, offset, limit, resource_proxy, images,
+        shown, version = look() if in_place else await asyncio.get_running_loop().run_in_executor(
+            _READERS, contextvars.copy_context().run, look
         )
         if log and version:  # 帳本只在事件迴圈這一邊記
             log.saw(safe_path, version)

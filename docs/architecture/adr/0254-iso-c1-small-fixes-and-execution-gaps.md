@@ -276,6 +276,6 @@ ADR-0238 決策 5 寫「改為直接執行 Ruff、lint_ssot、原生工具契約
 - **伺服器沒給呼叫編號時**：`_run_call` 先補一個，畫面的每個事件、核准卡和失敗結果都用同一個；送回廠商的照原樣。以前失敗結果沒有編號，畫面和存檔都看不到，按過核准的卡會一直停在等待。
 - 不是物件的參數放回歷史時，四家都換成空物件（Claude 與 Gemini 給的是文字而讀得懂時，換成讀出來的物件；OpenAI 相容與 Responses 共用 `adapters/base.history_args`，`null` 和空白也換）：有些伺服器會因為歷史裡的參數格式不對退回整個請求（推論，沒有對真的伺服器實測）。其他欄位照原樣。
 - **連線網址**：埠號不對、主機名稱有空白，或送出時用的 `httpx` 讀不懂的網址，存的時候就說格式不正確（`ssrf_guard.validate_outbound_url`）。以前存得了，聊天時才整個出錯。
-- **指令要是一段文字**：終端類工具的 `command` 不是字串時，在政策、審查員、hook 之前就回 `validation_error`（`param="command"`）。沒有公開合約的內建工具（`agent_control`、`project_tools`、`vault_tools`）的 `action` 也一樣（`param="action"`），以前會說成 Touka 內部出錯。
+- **指令要是一段文字**：終端類工具的 `command` 不是字串時，在政策、審查員、hook 之前就回 `validation_error`（`param="command"`）。內建工具的 `action` 也一樣（`param="action"`）：以前 `agent_control`、`project_tools`、`vault_tools` 會說成 Touka 內部出錯，`git`、`memory_tools`、`mission_tools` 這些要等審查員看完、人按過卡才說寫錯。
 - 被切斷的工具呼叫照舊（不執行、不算試過，`test_truncated_output.py` 釘住），和讀不懂的共用同一條路。
 - 測試：新 `tests/unit/test_tool_call_faults_security.py`；`test_claude_stream_sdk.py`（真的官方套件、參數一字一字送）。
