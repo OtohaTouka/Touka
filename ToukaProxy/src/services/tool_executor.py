@@ -416,8 +416,9 @@ class _Clearance:
 
 
 def _readonly_level(call: _ApprovalCall) -> object:
-    """政策放行只看不改的終端指令時記下的模式（ADR-0371）；不是的回 None."""
-    return call.decision.metadata.get(READONLY_COMMAND_REASON) if call.is_terminal else None
+    """政策放行只看不改的終端指令時記下的模式（ADR-0371）；不是的、底線改成要人按的回 None."""
+    allowed = call.is_terminal and call.decision.effect == "ALLOW"
+    return call.decision.metadata.get(READONLY_COMMAND_REASON) if allowed else None
 
 
 def _note_readonly_auto_allow(call: _ApprovalCall, clearance: _Clearance) -> None:

@@ -101,6 +101,8 @@ export function useSecuritySettings() {
         const relaxations = newAuto.relaxations && Object.fromEntries(
             Object.entries(newAuto.relaxations).filter(([key, on]) => !on || known?.[key as keyof typeof known] !== on),
         );
+        // 送出去的先當作不知道：後端存好了、回應卻沒收到時，下一次照畫面再送
+        knownRelaxations.current = { ...known, ...Object.fromEntries(Object.keys(relaxations ?? {}).map((key) => [key, undefined])) };
         try {
             const res = await fetchTouka(proxyUrl, "/v1/autonomy", {
                 method: "POST",

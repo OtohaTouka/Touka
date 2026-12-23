@@ -350,6 +350,10 @@ _CASES += [
     ("F7", "env --argv0 env -u env -u rm -rf ~"),
     ("F7", "env -a x -u A -u rm -rf ~"),
     ("F7", "env -a sudo -S env -C B -u rm -rf ~"),  # 跳過 argv0 的那條路排在最後才試
+    # 保留字開頭的那一份也留著：前綴選項的值（要刪的資料夾）只有那一份看得到
+    ("F7", "for i in 1; do env -C ~ pwd | xargs rm -rf; done"),
+    ("F7", "if env -C / pwd | xargs rm -rf; then ls; fi"),
+    ("F7", "! env --chdir ~ pwd | xargs rm -rf"),
     ("F8", "exec -a x env -a y git branch -D x"),
     ("F8", "exec -a -x git branch -D x"),
     ("F8", "parallel ::: 'echo git'"),

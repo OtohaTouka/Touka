@@ -68,6 +68,19 @@ describe('useSecuritySettings.saveAutonomy', () => {
     }
   });
 
+  it('a switch turned off whose answer got lost is sent when it is turned on again', async () => {
+    // 後端存好了、回應沒收到：再打開時和載入時一樣，還是要送，不然後端留著關、畫面卻說開著
+    mockFetch.mockImplementation(async (_url, path, options) => {
+      if (options) throw new Error('connection lost');
+      return new Response(JSON.stringify(path === '/v1/autonomy' ? config(7, SWITCHES) : {}));
+    });
+    const { result } = renderHook(() => useSecuritySettings());
+    await act(async () => { await result.current.fetchSecurityData(); });
+    await act(async () => { await result.current.saveAutonomy(config(7, { ...SWITCHES, card_waits_for_owner: false })); });
+    await act(async () => { await result.current.saveAutonomy(config(7, SWITCHES)); });
+    expect(JSON.parse(mockFetch.mock.calls.at(-1)![2].body).relaxations).toEqual(SWITCHES);
+  });
+
   it('with the switches: they are sent and shown', async () => {
     const { result } = renderHook(() => useSecuritySettings());
     const changed = { ...SWITCHES, readonly_commands: true };

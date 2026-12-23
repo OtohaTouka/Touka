@@ -326,7 +326,8 @@ def _candidates(tokens: list[str]) -> list[list[str]]:
     帶值選項後面那個字照「是值」往下找，前 ``_HEDGES`` 個也當指令試（選項表可能不準）。照（位置、
     前綴指令、前一個是不是帶值選項）記住走過的地方：一長串前綴也是線性時間、不遞迴（原本兩種
     解讀都遞迴試，是指數時間；ADR-0341）。``exec -a``、``env -a`` 的值與保留字後面的往下找排到最後
-    （``todo`` 的最底下），不佔掉原本會試的次數：只會多認得，不會少認得（ADR-0371）。
+    （``todo`` 的最底下），不佔掉原本會試的次數；保留字開頭的那一份也留著（前綴選項的值只有它看得到）：
+    只會多認得，不會少認得（ADR-0371）。
     """
     flags: tuple[list[int], list[int], list[bool]] | None = None
     found: dict[int, None] = {}
@@ -354,6 +355,7 @@ def _candidates(tokens: list[str]) -> list[list[str]]:
         elif "=" in token and not token.startswith("-"):
             todo.append((i + 1, "", False))
         elif token in _SHELL_RESERVED:
+            found[i] = None
             todo.insert(0, (i + 1, "", False))
         else:
             flags = flags or _flag_positions(tokens)

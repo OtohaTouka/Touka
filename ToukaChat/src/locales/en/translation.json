@@ -964,12 +964,12 @@
     },
     "relaxations": {
       "title": "Fewer approval cards",
-      "description": "These save you some approval cards; only a human admin can change them. Reading secret files or pushing still needs you.",
+      "description": "These save you some approval cards; only a human admin can change them. Reading .env directly or pushing still needs you.",
       "save_button": "Save switches",
       "card_waits_for_owner": "Approval cards wait for you",
       "card_waits_for_owner_help": "Turned off, new approval cards are rejected automatically if nobody answers within 3 minutes.",
       "readonly_commands": "Read-only commands run directly",
-      "readonly_commands_help": "Turned off, commands like ls and cat go to the reviewer first in Auto, and chains of them do not run on their own in YOLO."
+      "readonly_commands_help": "Turned off, commands like ls and cat go to the reviewer first in Auto, and chains of them do not run on their own in YOLO. While on, a search of a whole folder (grep -r) can read the project's .env without a review."
     },
     "auto_reviewer": {
       "title": "Auto reviewer",

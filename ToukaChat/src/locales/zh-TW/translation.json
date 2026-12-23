@@ -1089,12 +1089,12 @@
     },
     "relaxations": {
       "title": "少按卡",
-      "description": "這幾項讓你少按幾次核准卡；只有人類管理員能改。讀金鑰檔、推送這些照舊只有你能按。",
+      "description": "這幾項讓你少按幾次核准卡；只有人類管理員能改。直接讀 .env、推送這些照舊只有你能按。",
       "save_button": "儲存開關",
       "card_waits_for_owner": "核准卡等你回來",
       "card_waits_for_owner_help": "關掉後，新的核准卡 3 分鐘沒人按就自動拒絕。",
       "readonly_commands": "只看不改的指令直接跑",
-      "readonly_commands_help": "關掉後，Auto 的 ls、cat 這類指令照舊先送審查員，YOLO 把它們串起來時照舊不會自己跑。"
+      "readonly_commands_help": "關掉後，Auto 的 ls、cat 這類指令照舊先送審查員，YOLO 把它們串起來時照舊不會自己跑。開著時，整個資料夾的搜尋（grep -r）會讀到專案裡的 .env，不經過審查員。"
     },
     "auto_reviewer": {
       "title": "Auto 審查員",
