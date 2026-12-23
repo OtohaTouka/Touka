@@ -90,7 +90,7 @@ from src.services.running_commands import (
     RunningCommand,
     running_commands,
 )
-from src.services.turn_spend import turn_spend
+from src.services.turn_spend import follow_permit, turn_spend
 from src.tools.execution_context import APPROVED_BY_AUTO_REVIEWER
 from src.utils import approval_window
 from src.utils import command_output_file as cof
@@ -1193,6 +1193,8 @@ async def _policy_refusal(command: str, ctx: Any, now: float, strategy: str, *, 
     到時候才記；錢剛好花完的這一輪接著就停，不會再叫，所以當下就記。
     """
     lapsed = strategy != "DENY" and commands_lapsed(ctx, now)
+    if lapsed and void:
+        await follow_permit(ctx)  # 審查時可能換了一張：和主迴圈一樣先重查，才知道這一輪停不停
     if lapsed and (not void or turn_spend(ctx).reached()):
         await waiting_list.note(
             ctx, tool="execute_command", code=PRESENCE_LAPSED, args={"command": command}

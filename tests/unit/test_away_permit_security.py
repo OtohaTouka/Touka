@@ -39,7 +39,13 @@ from src.services.isolation import policy as policy_module
 from src.services.isolation.consent import ConsentKey, consent_ledger
 from src.services.isolation.policy import away_rules, policy_level
 from src.services.isolation.status import LevelDecision
-from src.services.turn_spend import TURN_SPEND, book_side_call, follow_permit, turn_spend
+from src.services.turn_spend import (
+    TURN_SPEND,
+    TurnSpend,
+    book_side_call,
+    follow_permit,
+    turn_spend,
+)
 from src.tools import subagent_tools, terminal
 from src.tools.builtin.interaction import ask_user
 from src.tools.execution_context import APPROVED_BY_AUTO_REVIEWER
@@ -555,6 +561,25 @@ async def test_a_review_that_uses_up_the_permit_still_lists_the_command(rig: Awa
     assert reason(await rig.run()) == REVIEW_VOID and rig.started == []
     assert await rig.away.ended() == (True, "spent")
     assert await waiting() == [("execute_command", PRESENCE_LAPSED)]
+
+
+async def test_a_permit_replaced_during_the_review_lists_nothing(rig: AwayTurnRig) -> None:
+    """在場的花費已到上限，審查時換了一張許可：這一輪照新的那張接著做，沒跑的不算沒做到."""
+    spend = rig.ctx[TURN_SPEND] = TurnSpend(1.0)
+    spend.spent_usd = 1.2
+    await rig.leave()
+    await follow_permit(rig.ctx)
+
+    async def _another() -> None:
+        rig.come_back()
+        await rig.away.service.end(CHAT, "closed")
+        await rig.away.open(goal="new goal")
+        rig.step_out()
+
+    rig.reviewer.meanwhile = _another
+    assert reason(await rig.run()) == REVIEW_VOID and rig.started == []
+    assert not spend.reached()
+    assert await waiting() == []
 
 
 @pytest.mark.parametrize("away_again", [False, True])
