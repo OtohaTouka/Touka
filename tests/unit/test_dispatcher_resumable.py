@@ -30,15 +30,18 @@ from src.models.session_persistence import (
 from src.routers import proxy as proxy_router
 from src.services import dispatcher as dispatcher_mod
 from src.services import proxy_service
+from src.services.auto_reviewer import BreakerScope
+from src.services.away_permits import away_permits
 from src.services.chat_trim_wait import closing_saves
 from src.services.dispatchers import factory
 from src.services.identity_router import get_verified_identity
 from src.services.models.routes import CustomRouteDisposition
 from src.services.stream_buffer_service import PendingRequest, StreamBufferService
 from src.utils.async_db import SessionSnapshot, get_async_db, init_db_async, session_service
+from src.utils.away_permit import AWAY_PERMIT, AwayTurn
 from src.utils.history_manager import TreeMessageManager
 from src.utils.owner_message import SENT_STATE_KEY, SentState
-from src.utils.presence import TURN_STREAM_ID
+from src.utils.presence import TURN_BREAKER_SCOPE, TURN_STREAM_ID
 
 UI_OWNER = AgentIdentity.for_role(agent_id="synthetic-owner", role="normal", is_human=True)
 UI_TREE = {
@@ -439,7 +442,7 @@ async def _ui_seed(sid):
     )
 
 
-async def _ui_dispatch(request, pending=None):
+async def _ui_dispatch(request, pending=None, **extra):
     ctx = PipelineContext(
         session_id=request.session_id, identity=UI_OWNER, incognito=request.incognito
     )
@@ -447,6 +450,7 @@ async def _ui_dispatch(request, pending=None):
     ctx["ui_requester"] = UI_OWNER
     ctx["ui_authorized"] = True
     ctx["ui_pending"] = pending
+    ctx.update(extra)
     return await dispatcher_mod.dispatch_request(
         "test-model", request, UI_OWNER, "ui-request", 0.0, ctx
     )
@@ -935,6 +939,32 @@ async def test_a_ui_turn_records_its_own_stream_id(sandbox_db, fresh_buffer, mon
     response = await _ui_dispatch(request)
     await _response_events(response)
     assert seen and seen[0] == fresh_buffer.get_state("ui-turn")["stream_id"]
+
+
+@pytest.mark.parametrize("has_handle", [True, False])
+@pytest.mark.asyncio
+async def test_a_ui_turn_leaves_its_away_permit_facts_on_the_stream(
+    sandbox_db, fresh_buffer, monkeypatch, has_handle
+):
+    """離開許可（ADR-0374）：開啟的端點看的是這一輪開始時的事實；沒有許可物件的一輪沒有."""
+    await _ui_seed("ui-turn")
+    request = await _ui_request("ui-turn")
+    breaker, seen = BreakerScope(), []
+
+    async def capture(*_args, **_kw):
+        stream_id = fresh_buffer.get_state("ui-turn")["stream_id"]
+        seen.append(fresh_buffer.away_turn("ui-turn", stream_id))
+        return _fake_gen()
+
+    monkeypatch.setattr(dispatcher_mod, "get_stream_generator", capture)
+    monkeypatch.setattr(dispatcher_mod, "record_working_brain", Mock())
+    monkeypatch.setattr(dispatcher_mod, "_maybe_trim_after_chat", AsyncMock())
+    extra = {"auth_level": "YOLO", TURN_BREAKER_SCOPE: breaker}
+    if has_handle:
+        extra[AWAY_PERMIT] = away_permits.handle("ui-turn", UI_OWNER.agent_id)
+    await _response_events(await _ui_dispatch(request, **extra))
+    (turn,) = seen
+    assert turn == (AwayTurn("YOLO", breaker, UI_OWNER.agent_id) if has_handle else None)
 
 
 @pytest.mark.asyncio

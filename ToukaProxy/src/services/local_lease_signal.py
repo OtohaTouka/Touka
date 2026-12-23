@@ -20,7 +20,7 @@ from src.services.paired_account import current_account
 from src.utils.time_utils import get_monotonic_ms
 
 if TYPE_CHECKING:
-    from src.services.paired_account import UserSource
+    from src.services.live_account import UserSource
 
 logger = logging.getLogger(__name__)
 

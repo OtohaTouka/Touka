@@ -64,7 +64,7 @@ from src.services.isolation.agent_command import (
     prepare_command,
     take_grant,
 )
-from src.services.isolation.policy import session_project_id, session_project_root
+from src.services.isolation.policy import away_rules, session_project_id, session_project_root
 from src.services.isolation.runners import (
     ISOLATION_UNAVAILABLE,
     IsolationUnavailableError,
@@ -113,6 +113,7 @@ from src.utils.presence import (
     blocked_call_suggestion,
     commands_attended,
     commands_lapsed,
+    effective_auth_level,
     is_subagent_run,
     no_human_followup,
     relaxable_turn,
@@ -1173,13 +1174,21 @@ def _refused_at_start(
     return _too_many_running(owner) if background else None
 
 
-async def _policy_refusal(command: str, ctx: Any, now: float, strategy: str) -> str:
+async def _policy_refusal(command: str, ctx: Any, now: float, strategy: str, *, void: bool) -> str:
     """政策沒放行、也沒有人或審查員核准時的拒絕.
 
     已降級的說降級，不說是危險指令（ADR-0366）：層級變 none、YOLO 封頂成 Auto 後要審查員卻沒審過，
     或執行器放行只看不改的指令之後、到這裡之前剛好降級，變回要送審（ADR-0371）。因為降級才拒絕的
-    記進「等你回來」清單（ADR-0374）。
+    記進「等你回來」清單（ADR-0374）。``void``＝照離開許可審過、那次核准不算數了：再叫一次就會重審。
     """
+    if strategy != "DENY" and void:
+        return tool_errors.build_tool_error(
+            tool_errors.PERMISSION_DENIED,
+            "Command was not run: after it was reviewed, the user came back, or the permit to work "
+            f"while they are away changed or could not be read, so the review is void: {command}",
+            suggestion="Call it again if it is still needed; it will be checked again.",
+            reason="review_void",
+        )
     if strategy != "DENY" and commands_lapsed(ctx, now):
         await waiting_list.note(
             ctx, tool="execute_command", code=PRESENCE_LAPSED, args={"command": command}
@@ -1252,11 +1261,19 @@ async def execute_command(
     project_root = await session_project_root(ctx, session_id)
     owner = call_owner(identity, ctx, session_id, project_id, project_root, since)
     # 在場在執行當下重算（ADR-0366）：降級後專用空間的層級變 none，政策當下記下的 grant 也一樣
+    # 離開許可（ADR-0374）：只有照「現在這一張」審過、之後主人沒回來過的指令算數
+    away = await away_rules(ctx, project_root, get_current_epoch())
     now = get_current_epoch()
-    scope = await command_scope(identity, project_root, grant, attended=commands_attended(ctx, now))
+    permit_id = kwargs.get("_away_permit_id")
+    covered = away is not None and (away.permit_id, away.absence) == permit_id
+    void = permit_id is not None and not covered
+    attended = covered or commands_attended(ctx, now)
+    scope = await command_scope(identity, project_root, grant, attended=attended)
 
     # --- 🛡️ 統一安全政策核查 (SSOT Permission Gate) ---
     auth_level = kwargs.get("auth_level", "Manual")
+    if away:  # 有許可時模式再封頂一次；沒有許可時和以前一樣
+        auth_level = effective_auth_level(ctx, now, level=auth_level)
     # 獲取安全決策 (ALLOW, CONFIRM, DENY) — C5: metachar escalation included
     # 放寬只收伺服器當下算的這兩個值（ADR-0371）；子代理的鍵不傳：窄開關的子代理照舊送審
     strategy = _classify_command_strategy(
@@ -1277,11 +1294,13 @@ async def execute_command(
     # 這裡只重新分類（地板、黑名單、模式），不再呼叫審查員。
     preapproved = kwargs.get("_hitl_preapproved") is True
     reviewer_approved = (
-        strategy == "REVIEW" and kwargs.get("_approved_by") == APPROVED_BY_AUTO_REVIEWER
+        strategy == "REVIEW"
+        and kwargs.get("_approved_by") == APPROVED_BY_AUTO_REVIEWER
+        and not void  # 那一張現在用不到就不算數：換了專案也不改在別處跑
     )
     human_approved = strategy in ("HUMAN_ONLY", "REVIEW") and preapproved
     if strategy not in RUNNABLE_STRATEGIES and not (human_approved or reviewer_approved):
-        return await _policy_refusal(command, ctx, now, strategy)
+        return await _policy_refusal(command, ctx, now, strategy, void=void)
     dangerous = strategy != "ALLOW"
     waits = dangerous and not (kwargs.get("_hitl_preapproved") or reviewer_approved)
     refused = _refused_at_start(command, ctx, owner, background=background or waits)

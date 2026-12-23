@@ -1,6 +1,7 @@
 # ADR-0246：模型溝通層第 2b＋2c 段（審批管線、Manual／Auto／YOLO 三模式、底線與審查員）
 
 - 狀態：✅ 已接受（2b＋2c 已完成；取代 ADR-0021 的四階矩陣與 MonitorLayer 降級閘；修訂 ADR-0143 的四級決策表；修訂 ADR-0018 §5、§6 的四級與等級鎖定；修訂 ADR-0089 的「全等級（含 ReadOnly）」；修訂 ADR-0078 的「UI 重新觸發強制 SafeAuto」。細節見「取代與修訂」；[ADR-0272](0272-iso-c2-agent-command-isolation-and-executor.md) 修訂：決策表多「隔離層級」一個維度〔`none` 時 Auto／YOLO 只有人能核准〕、ADR-0272 決定 4〔YOLO 無人在場的 dangerous MCP 只有人能核准〕、F5 的兩個演化舊別名、審查員 `<environment>` 的 `isolation`；[ADR-0333](0333-subagent-project-commands.md) 修訂決定 8：全域 `headless_terminal` 不變，窄開關打開的子代理的指令沒人在場也送審；[ADR-0346](0346-approval-card-hidden-characters.md) 2026-12-05 修訂 `request_review` 的拒絕原因：多一種 `approval_card_unshowable`；[ADR-0354](0354-review-breaker-per-turn-and-manual-task-list.md) 2026-12-10 修訂 P7（跟著「這一輪」走、人核准審查員造成的卡就清連續次數）與 Manual 決策表〔有人在場時改這段對話自己任務清單的四個記帳動作直接放行〕；[ADR-0356](0356-auto-review-attended-project-turns.md) 2026-12-15 修訂使用者原意的範圍與審查員的標準〔人在場、在專用空間的專案裡做事時預設放行、有風險才轉人〕）
+- 2026-12-23 由 [ADR-0374](0374-away-permit-and-waiting-list.md) 修訂（第二批 D4a-2）：決定 8 的例外多一個，主人開了離開許可的那一輪，專案裡的終端指令沒人在場也送審（見文末）
 - 2026-12-22 由 [ADR-0371](0371-readonly-commands-and-yolo-chaining.md) 修訂（第二批 C1、C5）：執行器裡、可放寬的一輪，整條只看不改的終端指令在 Auto 不送審查員、YOLO 的串接照跑；決策表多一列、事先核准的變寬多第 5 項（見文末）
 - 修正（[ADR-0254](0254-iso-c1-small-fixes-and-execution-gaps.md)）：已知限制「互審驗證指令被審查員轉人時，那張卡不顯示審查理由」已修；「Auto 下 F5 的自帶審批工具會出兩張卡」的清單少了 `evolution_implement_and_verify`（改為一般分類，Auto 下仍是兩張卡）
 - 2026-12-22 由 [ADR-0366](0366-presence-lapse.md) 修訂（第二批 B1a）：U2c-2 決定 2 的「有人在場」改看這一輪最後一次操作，超過 1 小時沒操作就照沒人在場的規則，YOLO 封頂成 Auto；細節見文末同日修訂段。
@@ -415,3 +416,7 @@ F6 核對：原生工具只有 `send_message` 與舊名 `sns_control` 以靈魂�
 ## 2026-12-22 修訂（[ADR-0371](0371-readonly-commands-and-yolo-chaining.md)）
 
 - 決定 3：Auto 的終端指令照舊交給審查員，例外是執行器裡、可放寬的一輪、整條都只看不改的指令（`readonly_command.is_readonly_command`），直接放行、不送審；Manual 與無痕照舊每條都跳卡。決策表多一列、事先核准的變寬多第 5 項（見上）。底線、黑名單、動態 shell 照舊優先。
+
+## 2026-12-23 修訂（[ADR-0374](0374-away-permit-and-waiting-list.md)）
+
+決定 8「沒人在場不送審」的例外多一個（預設關）：對話主人離開前開了離開許可時，那一輪在許可的專案裡、執行器中跑的終端指令照樣送審，放行才跑。原意是許可的目標加最近 3 則人的話，標準不變，系統提示多接一段 `AWAY_NOTE`；全域 `headless_terminal` 不變。底線、黑名單、動態 shell 照舊，轉人等於不跑。

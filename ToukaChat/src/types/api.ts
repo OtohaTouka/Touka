@@ -7221,6 +7221,62 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/ui/sessions/{session_id}/away-permit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Away Permit
+         * @description 現在能不能開、最多多少，和這段對話目前或上一張許可；時間是 epoch 秒.
+         */
+        get: operations["get_away_permit_v1_ui_sessions__session_id__away_permit_get"];
+        put?: never;
+        /**
+         * Open Away Permit
+         * @description 開一張並立刻離開；寫好之前那一輪結束或被取代了，就結束這一張、回 404.
+         */
+        post: operations["open_away_permit_v1_ui_sessions__session_id__away_permit_post"];
+        /**
+         * End Away Permit
+         * @description 結束許可；沒有開著的也回成功。那一輪繼續，照沒人在場、沒有許可的規則.
+         */
+        delete: operations["end_away_permit_v1_ui_sessions__session_id__away_permit_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/sessions/{session_id}/away-permit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Away Permit
+         * @description 現在能不能開、最多多少，和這段對話目前或上一張許可；時間是 epoch 秒.
+         */
+        get: operations["get_away_permit_ui_sessions__session_id__away_permit_get"];
+        put?: never;
+        /**
+         * Open Away Permit
+         * @description 開一張並立刻離開；寫好之前那一輪結束或被取代了，就結束這一張、回 404.
+         */
+        post: operations["open_away_permit_ui_sessions__session_id__away_permit_post"];
+        /**
+         * End Away Permit
+         * @description 結束許可；沒有開著的也回成功。那一輪繼續，照沒人在場、沒有許可的規則.
+         */
+        delete: operations["end_away_permit_ui_sessions__session_id__away_permit_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/setup/status": {
         parameters: {
             query?: never;
@@ -9905,7 +9961,7 @@ export interface components {
          * AutonomyConfigModel
          * @description 自主行為系統配置模型 (SSOT)
          */
-        AutonomyConfigModel: {
+        "AutonomyConfigModel-Input": {
             /**
              * Version
              * @description 策略版本 (e.g. 1.0.0)
@@ -9940,6 +9996,48 @@ export interface components {
             sandbox_limits?: components["schemas"]["SandboxLimits"];
             auto_review?: components["schemas"]["AutoReviewConfig"];
             relaxations?: components["schemas"]["RelaxationsConfig"];
+            away_permit?: components["schemas"]["AwayPermitConfig"];
+        };
+        /**
+         * AutonomyConfigModel
+         * @description 自主行為系統配置模型 (SSOT)
+         */
+        "AutonomyConfigModel-Output": {
+            /**
+             * Version
+             * @description 策略版本 (e.g. 1.0.0)
+             */
+            version?: string | null;
+            /**
+             * Author
+             * @description 策略建立者
+             */
+            author?: string | null;
+            /**
+             * Created At
+             * @description 建立時間 (UNIX Epoch)
+             */
+            created_at?: number | null;
+            /**
+             * Updated At
+             * @description 更新時間 (UNIX Epoch)
+             */
+            updated_at?: number | null;
+            /**
+             * Description
+             * @description 策略描述
+             */
+            description?: string | null;
+            global_config?: components["schemas"]["GlobalConfig"];
+            react_loop?: components["schemas"]["ReactLoopConfig"];
+            self_repair?: components["schemas"]["SelfRepairConfig"];
+            quota?: components["schemas"]["QuotaConfig"];
+            cap?: components["schemas"]["CapConfig"];
+            turn_cap?: components["schemas"]["TurnCapConfig"];
+            sandbox_limits?: components["schemas"]["SandboxLimits"];
+            auto_review?: components["schemas"]["AutoReviewConfig"];
+            relaxations?: components["schemas"]["RelaxationsConfig"];
+            away_permit?: components["schemas"]["AwayPermitConfig"];
         };
         /**
          * AvatarImageInfo
@@ -10016,6 +10114,87 @@ export interface components {
             project_id: string;
             /** Updated At */
             updated_at: number;
+        };
+        /**
+         * AwayPermitAccount
+         * @description 管理員勾選的一個帳號：一張離開許可最多能填多少（USD）。
+         */
+        AwayPermitAccount: {
+            /**
+             * Max Total Usd
+             * @default 20
+             */
+            max_total_usd: number;
+        };
+        /**
+         * AwayPermitConfig
+         * @description 離開許可的開關與名單（ADR-0374）。預設關，所以不放進 ``RelaxationsConfig``（那一組預設開）。
+         *
+         *     人類管理員不用在名單上；只有人類管理員能改，名單也只給他們看。
+         */
+        AwayPermitConfig: {
+            /**
+             * Enabled
+             * @default false
+             */
+            enabled: boolean;
+            /** Accounts */
+            accounts?: {
+                [key: string]: components["schemas"]["AwayPermitAccount"];
+            };
+        };
+        /**
+         * AwayPermitOpenRequest
+         * @description 開一張許可：這次要做什麼、最多花多少、多久、幾個工具輪.
+         */
+        AwayPermitOpenRequest: {
+            /** Goal */
+            goal: string;
+            /** Max Total Usd */
+            max_total_usd: number;
+            /**
+             * Hours
+             * @default 12
+             */
+            hours: number;
+            /**
+             * Max Rounds
+             * @default 200
+             */
+            max_rounds: number;
+        };
+        /**
+         * AwayPermitStatus
+         * @description 現在能不能開（None＝能）、一張最多多少（None＝不能用），和目前或上一張.
+         */
+        AwayPermitStatus: {
+            /** Blocked Reason */
+            blocked_reason: ("not_allowed" | "needs_project" | "needs_auto_mode" | "already_open" | "turn_started_manual" | "turn_not_supported" | "reviewer_stopped" | "no_active_turn") | null;
+            /** Maximum Usd */
+            maximum_usd: number | null;
+            permit: components["schemas"]["AwayPermitView"] | null;
+        };
+        /**
+         * AwayPermitView
+         * @description 給主人看的一張；許可編號、帳號記號、專案世代與資料夾不給。時間是 epoch 秒.
+         */
+        AwayPermitView: {
+            /** Goal */
+            goal: string;
+            /** Max Total Usd */
+            max_total_usd: number;
+            /** Max Rounds */
+            max_rounds: number;
+            /** Spent Usd */
+            spent_usd: number;
+            /** Opened At */
+            opened_at: number;
+            /** Expires At */
+            expires_at: number;
+            /** Ended At */
+            ended_at: number | null;
+            /** Ended Reason */
+            ended_reason: ("closed" | "stopped" | "expired" | "spent" | "manual_mode" | "conversation_changed" | "project_changed" | "account_changed" | "not_allowed" | "other") | null;
         };
         /**
          * BackgroundActivity
@@ -21835,7 +22014,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AutonomyConfigModel"];
+                    "application/json": components["schemas"]["AutonomyConfigModel-Output"];
                 };
             };
         };
@@ -21849,7 +22028,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["AutonomyConfigModel"];
+                "application/json": components["schemas"]["AutonomyConfigModel-Input"];
             };
         };
         responses: {
@@ -21910,7 +22089,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AutonomyConfigModel"];
+                    "application/json": components["schemas"]["AutonomyConfigModel-Output"];
                 };
             };
         };
@@ -21924,7 +22103,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["AutonomyConfigModel"];
+                "application/json": components["schemas"]["AutonomyConfigModel-Input"];
             };
         };
         responses: {
@@ -27439,6 +27618,208 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WaitingListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_away_permit_v1_ui_sessions__session_id__away_permit_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AwayPermitStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    open_away_permit_v1_ui_sessions__session_id__away_permit_post: {
+        parameters: {
+            query: {
+                stream_id: string;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AwayPermitOpenRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AwayPermitView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    end_away_permit_v1_ui_sessions__session_id__away_permit_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_away_permit_ui_sessions__session_id__away_permit_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AwayPermitStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    open_away_permit_ui_sessions__session_id__away_permit_post: {
+        parameters: {
+            query: {
+                stream_id: string;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AwayPermitOpenRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AwayPermitView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    end_away_permit_ui_sessions__session_id__away_permit_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
                 };
             };
             /** @description Validation Error */

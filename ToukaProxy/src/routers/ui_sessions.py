@@ -71,6 +71,7 @@ from src.services.authorization_gateway import (
     require_authenticated,
     require_fresh_now,
 )
+from src.services.away_permits import away_permits
 from src.services.chat_trim_wait import closing_saves
 from src.services.hooks.lifecycle import notify_config_change
 from src.services.identity_router import get_verified_identity
@@ -82,6 +83,7 @@ from src.services.rhythm_service import rhythm_service
 from src.services.running_commands import running_commands, session_scope
 from src.services.stream_buffer_service import stream_buffer_service
 from src.services.subagent_registry import subagent_registry
+from src.utils import away_permits_db
 from src.utils.activity_visibility import agent_visibility, record_agent
 from src.utils.async_db import (
     PLACEHOLDER_PROJECT_ID,
@@ -638,6 +640,28 @@ async def _authorized_stream_state(
     return state
 
 
+async def ensure_own_session(session_id: str, identity: AgentIdentity) -> None:
+    """只有對話主人本人：管理員、代打、靈魂和沒有主人的對話都是 403（ADR-0374）."""
+    try:
+        bound = await session_service.session_binding(session_id)
+    except SessionPersistenceError:
+        raise ToukaException(ErrorCode.SESSION_SAVE_FAILED) from None
+    if bound is None:
+        raise ToukaException(ErrorCode.SESSION_NOT_FOUND)
+    if not identity.is_human or bound.owner_user_id != identity.agent_id:
+        raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
+
+
+async def _stop_permit(session_id: str, *, checked: bool = True) -> None:
+    """按停止也結束離開許可（ADR-0374）；沒查過權限的不做，做不到只記錄、不擋停止."""
+    if not checked:
+        return
+    try:
+        await away_permits.end(session_id, "stopped")
+    except Exception:
+        logger.exception("Stopping %s could not end its away permit", session_id)
+
+
 @router.get("/sessions/{session_id}/stream/state", response_model=SessionStreamStateResponse)
 async def get_session_stream_state(
     session_id: str,
@@ -709,15 +733,27 @@ async def stop_session_tasks(
                 rhythm_service.interrupt_session(session_id)
                 procs = process_registry.pop_session(session_id)
                 killed = await asyncio.to_thread(terminate_processes, procs, session_id)
+                await _stop_permit(session_id)
             return {
                 "status": "success",
                 "session_id": session_id,
                 "message": f"Interruption signal sent; terminated {killed} running process(es).",
             }
-    state = await _authorized_stream_state(session_id, identity)
+    try:
+        state = await _authorized_stream_state(session_id, identity)
+    except ToukaException as exc:
+        if exc.code is ErrorCode.STREAM_NOT_FOUND:  # 權限查過了，只是那一輪剛好被換掉
+            await _stop_permit(session_id)
+        raise
+    # 無痕的串流沒有查過資料庫，對話編號是請求自己帶的：不能拿來結束別人的許可
+    checked = state is None or stream_buffer_service.persistence_mode(
+        session_id, state["stream_id"]) != "incognito"  # fmt: skip
     if state is not None and state.get("started") is not None and state["stream_id"] != stream_id:
+        await _stop_permit(session_id, checked=checked)  # 畫面拿著舊編號按停止也算
         raise ToukaException(ErrorCode.STREAM_NOT_FOUND)
     rhythm_service.interrupt_session(session_id)
+    # 許可現在就不能用；寫進資料庫可能要等，收行程與取消不等它
+    ending = asyncio.create_task(_stop_permit(session_id, checked=checked))
     # 硬中斷：除了設軟中斷旗標，真正終止該會話正在跑的子進程（如 bash）。先在事件迴圈上
     # 取出登記，再到執行緒裡逐一殺（Windows taskkill 是同步的，不能卡事件迴圈）。
     procs = process_registry.pop_session(session_id)
@@ -726,6 +762,8 @@ async def stop_session_tasks(
     await stream_buffer_service.cancel(
         session_id, stream_id=state["stream_id"] if state else stream_id
     )
+    # 等行程收掉的期間可能剛好又開了一張，再結束一次
+    await asyncio.gather(ending, _stop_permit(session_id, checked=checked))
     return {
         "status": "success",
         "session_id": session_id,
@@ -1026,6 +1064,7 @@ async def _write_project(project: ProjectModel, identity: AgentIdentity) -> None
                 ),
             )
             await revoke_project(db, project.id, FOLDER_CHANGED, keep_scope=scope_token)
+            await away_permits_db.end_if_moved(db, project.id, scope_token)  # 離開許可（ADR-0374）
             await db.commit()
     except Exception as e:
         logger.exception("Failed to save project %s", project.id)
@@ -1053,6 +1092,7 @@ async def delete_project(
             )
             await forget_project_avatar_sources(db, project_id)  # ADR-0351
             await revoke_project(db, project_id, PROJECT_DELETED)  # 授權清單（ADR-0357）
+            await away_permits_db.forget_project(db, project_id)  # 離開許可（ADR-0374）
             await db.commit()
     except Exception as e:
         logger.exception("Failed to delete project %s", project_id)

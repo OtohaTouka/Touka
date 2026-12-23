@@ -48,7 +48,9 @@ async def _started(
     monkeypatch.setattr(proxy_router.session_service, "read_persistence_snapshot", read)
     monkeypatch.setattr(proxy_router, "_can_access_session", lambda *_who: True)
     admission = SimpleNamespace(mode="persistent", revision="r1", user_parent_id="m1")
-    request = SimpleNamespace(session_id=SESSION, ui_persistence=admission)
+    request = SimpleNamespace(
+        session_id=SESSION, ui_persistence=admission, model=SOUL.agent_id
+    )
     ctx = PipelineContext(identity=SOUL)
     for key in ("agent_id", "is_toukasoul", "resumable_stream", "human_principal_id"):
         ctx[key] = rig.ctx[key]

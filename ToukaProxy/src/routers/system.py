@@ -35,6 +35,8 @@ from src.services.authorization_gateway import (
     require_authenticated,
     require_fresh_now,
 )
+from src.services.autonomy import autonomy_service
+from src.services.away_permits import away_permits
 from src.services.backup_crypto import encrypt_backup_zip
 from src.services.backup_scheduler_service import load_schedule_config, persist_policy
 from src.services.execution_broker import run_sync
@@ -508,6 +510,7 @@ async def import_settings(
     await require_fresh_now(http_request)
     if not auth_service.verify_password(request.current_password, current_user.hashed_password):
         raise ToukaException(ErrorCode.AUTH_REAUTH_FAILED)
+    permit_config = autonomy_service.away_permit()
     async with _settings_import_lock:
         pre_import_backup = await run_backup_job(create_backup)  # 與排程備份共用執行鎖
         # 先記錄還原點——即使後續套用中途失敗，admin 仍可由 log 找到備份手動還原。
@@ -526,6 +529,11 @@ async def import_settings(
         "AUDIT: admin %s imported settings snapshot (mode=%s, applied=%s)",
         current_user.id, request.mode, result.get("applied"),
     )
+    if autonomy_service.away_permit() != permit_config:
+        logger.warning("AUDIT: admin %s changed the away permit settings (import)", current_user.id)
+    # 匯入關掉的、取消勾選的馬上結束（ADR-0374）；設定已經套用，查不到也要給結果與備份
+    if not await away_permits.end_not_allowed():
+        result["warnings"].append("離開許可沒有全部查完：不再符合的，下一次用到時才會結束")
     return result
 
 

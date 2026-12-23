@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -39,6 +40,7 @@ from src.services.isolation.status import (
 )
 from src.services.resource_manager import resource_manager
 from src.utils.async_db import PLACEHOLDER_PROJECT_ID, session_service
+from src.utils.away_permit import AWAY_PERMIT, PermitUnknownError, permit_rules
 from src.utils.isolation_policy import (
     GIT_WRITE_TOOL,
     ISOLATION_REQUIRED_TOOLS,
@@ -62,6 +64,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from src.models.context import PipelineContext
+    from src.utils.away_permit import PermitRules
     from src.utils.isolation_policy import IsolationLevel
 
 logger = logging.getLogger(__name__)
@@ -147,6 +150,24 @@ async def session_project_root(
     return Path(root) if root else None
 
 
+async def away_rules(
+    ctx: Mapping[str, Any] | PipelineContext, project_root: Path | None, now: float
+) -> PermitRules | None:
+    """離開許可（ADR-0374）：主人不在、要跑的資料夾就是許可的那個專案才算；在場時不問.
+
+    只有終端指令用，政策與執行前各問一次。專案根和許可是兩個時間點讀的，中間換專案時不能在別的
+    專案裡跑，所以要比資料夾；不同只是這一次用不到，許可照舊。
+    """
+    try:
+        rules = None if commands_attended(ctx, now) else await permit_rules(ctx, now)
+    except PermitUnknownError:
+        return None
+    if rules is None:
+        return None
+    scope = structural_scope(project_root, configured_projects_root())
+    return rules if scope.kind == "ok" and str(scope.path) == rules.folder else None
+
+
 def _records_consent(tool: str, builtin: bool) -> bool:
     # MCP 等外部工具不經 runner：和隔離動作同名也不進隔離判定、不記帳本
     return builtin and (tool in PROJECT_TOOLS or tool in ISOLATION_REQUIRED_TOOLS)
@@ -179,7 +200,9 @@ async def _decide(
     if tool == GIT_WRITE_TOOL and not structural_scope(project_root, projects).dedicated:
         # git 寫入只在專用空間（ADR-0341）：其他專案任何模式都拒絕，不跳卡、不送審
         return LevelDecision("none", NOT_IN_PROJECT_SPACE, refused=True), project_root
-    attended = commands_attended(ctx, get_current_epoch())
+    terminal = tool in TERMINAL_TOOLS
+    away = await away_rules(ctx, project_root, get_current_epoch()) if terminal else None
+    attended = away is not None or commands_attended(ctx, get_current_epoch())
     try:
         decision = await isolation_monitor.level_for(identity, project_root, attended=attended)
     except Exception:
@@ -188,7 +211,7 @@ async def _decide(
             raise
         logger.exception("Isolation level check failed for a project space command (%s)", tool)
         return LevelDecision("none", CHECK_FAILED, refused=True), project_root
-    return decision, project_root
+    return replace(decision, away=away if decision.level == "executor" else None), project_root
 
 
 async def policy_level(
@@ -220,7 +243,7 @@ async def policy_level(
             ConsentKey.of(identity, session_id, call_id),
             level=decision.level,
             subject=consent_subject(tool, args),
-            reason=decision.reason,
+            reason=AWAY_PERMIT if decision.away else decision.reason,
             project_root=project_root,
             executor_eligible=eligible,
         )

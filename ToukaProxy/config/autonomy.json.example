@@ -30,5 +30,9 @@
   "relaxations": {
     "card_waits_for_owner": true,
     "readonly_commands": true
+  },
+  "away_permit": {
+    "enabled": false,
+    "accounts": {}
   }
 }

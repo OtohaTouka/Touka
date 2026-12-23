@@ -3166,6 +3166,11 @@
       "agent_brain_not_set": "這個代理人還沒設定主要模型，請到「靈魂核心」選一個。",
       "name_ambiguous": "有幾個模型的名字只差大小寫，無法判斷要用哪一個"
     },
+    "away_permit": {
+      "not_allowed": "這個帳號現在不能開離開許可",
+      "not_usable": "這段對話現在不能用離開許可",
+      "over_maximum": "金額超過這個帳號能用的上限"
+    },
     "session": {
       "not_found": "找不到工作階段",
       "stream_not_found": "此工作階段沒有可續傳的串流（可能已過期）",

@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import logging
 
+from src.services.interjection_queue import interjection_queue
 from src.services.stream_buffer_service import stream_buffer_service
 from src.utils.async_db import session_service
+from src.utils.user_intent import INTENT_MAX_MESSAGES, said_whole
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +31,14 @@ async def human_refused(session_id: str | None, stream_id: str | None) -> None:
     if answers is not None:
         answers.refused = True
     await human_spoke(session_id, stream_id)
+
+
+def said_this_turn(session_id: str | None, stream_id: str | None) -> tuple[list[str], bool]:
+    """這一輪插的話（最後幾則），和有沒有說過列不全的（拒絕、回答提問、過期、太長）；不在了當成有."""
+    said = interjection_queue.list_items(session_id or "", stream_id or "")[-INTENT_MAX_MESSAGES:]
+    spoken = stream_buffer_service.human_inputs(session_id, stream_id)
+    whole = [one for one in said if said_whole({"role": "user", "content": one.text})]
+    return [one.text for one in said], spoken is None or spoken > len(whole)
 
 
 async def remember_spoken(session_id: str | None, stream_id: str | None) -> None:
