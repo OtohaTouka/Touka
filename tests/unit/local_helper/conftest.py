@@ -16,10 +16,10 @@ import pytest
 from touka_local import versions
 from touka_local.fsops import EntryInfo
 
-from tests.support.unseen_windows import unseen_windows
+from tests.support.unseen_windows import release_windows, unseen_windows
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Generator, Iterator
     from pathlib import Path
 
 
@@ -167,6 +167,14 @@ class FakeClock:
 
     def __call__(self) -> float:
         return self.now
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_protocol() -> Generator[None, object, object]:
+    """fixture 收尾時 pytest 還拿著測試的參數，所以等整個測試結束才回收視窗。"""
+    result = yield
+    release_windows()
+    return result
 
 
 @pytest.fixture(autouse=True)

@@ -5,7 +5,9 @@
 
 from __future__ import annotations
 
+import gc
 import sys
+import weakref
 from contextlib import contextmanager, suppress
 from typing import TYPE_CHECKING, Final
 
@@ -19,12 +21,29 @@ if sys.platform == "win32":
     # 沒有回應的視窗，Windows 會另外畫一個看得到的蓋上去（原本是透明的也一樣）：整個程序都不要
     ctypes.WinDLL("user32").DisableProcessWindowsGhosting()
 
+    # 沒換過的：一層包一層時，視窗只記在最裡面那一層，外層不會多留著它
+    _make_root, _make_window = tkinter.Tk.__init__, tkinter.Toplevel.__init__
+
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
 # 在所有螢幕外面。之後只改大小（geometry("300x200")）不會把它拉回來；
 # 最小化時位置由 Windows 決定，那時只靠透明
 AWAY: Final = "+10000+10000"
+
+# 開過而且還沒回收的主視窗；關掉之後物件還在，常常和自己的元件互相指著
+_kept: weakref.WeakSet[tkinter.Tk] = weakref.WeakSet()
+
+
+def release_windows() -> None:
+    """把開過的視窗物件在這條執行緒收掉；一個測試跑完、pytest 也放手之後叫。
+
+    Tcl 只能在開它的執行緒收。留給之後的測試在別的執行緒回收，Tcl 會直接中止整個 pytest。
+    """
+    if _kept:
+        gc.collect()
+        # 還有人拿著的不再試：不然之後每個測試都要整個掃一次
+        _kept.clear()
 
 
 def _hide(window: tkinter.Tk | tkinter.Toplevel) -> None:
@@ -46,15 +65,15 @@ def unseen_windows() -> Iterator[None]:
         return
     roots: list[tkinter.Tk] = []
     asked: list[str | None] = []
-    make_root, make_window = tkinter.Tk.__init__, tkinter.Toplevel.__init__
 
     def root(self: tkinter.Tk, *args: object, **options: object) -> None:
-        make_root(self, *args, **options)
+        _make_root(self, *args, **options)
         roots.append(self)
+        _kept.add(self)
         _hide(self)
 
     def window(self: tkinter.Toplevel, *args: object, **options: object) -> None:
-        make_window(self, *args, **options)
+        _make_window(self, *args, **options)
         _hide(self)
 
     def never(self: commondialog.Dialog, **_options: object) -> None:

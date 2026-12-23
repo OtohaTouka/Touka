@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import gc
 import sys
+import weakref
 
 import pytest
 
-from tests.support.unseen_windows import unseen_windows
+from tests.support.unseen_windows import release_windows, unseen_windows
 
 if sys.platform == "win32":
     import ctypes
@@ -93,3 +95,23 @@ def test_a_dialog_asked_from_a_callback_fails_the_test_too() -> None:
         root = tkinter.Tk()
         root.after_idle(lambda: messagebox.askokcancel("t", "x", parent=root))
         root.update()
+
+
+def test_closed_windows_are_released_here_and_not_by_a_later_thread(
+    request: pytest.FixtureRequest,
+) -> None:
+    gc.disable()
+    try:
+        with unseen_windows():
+            root, _window = _open_windows()
+            root.itself = root  # type: ignore[attr-defined]
+            left = weakref.ref(root)
+            del root, _window
+        assert left() is not None
+        release_windows()
+        assert left() is None
+    finally:
+        gc.enable()
+    # 這個資料夾的每個測試跑完都會叫到
+    hooks = request.node.ihook.pytest_runtest_protocol.get_hookimpls()
+    assert "release_windows" in {name for hook in hooks for name in hook.function.__code__.co_names}
