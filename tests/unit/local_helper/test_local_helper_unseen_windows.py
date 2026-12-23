@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import gc
 import sys
+import weakref
 
 import pytest
 
-from tests.support.unseen_windows import unseen_windows
+from tests.support.unseen_windows import unseen_windows, windows_released
 
 if sys.platform == "win32":
     import ctypes
@@ -93,3 +95,38 @@ def test_a_dialog_asked_from_a_callback_fails_the_test_too() -> None:
         root = tkinter.Tk()
         root.after_idle(lambda: messagebox.askokcancel("t", "x", parent=root))
         root.update()
+
+
+def _leaves_a_window() -> weakref.ref[tkinter.Tk]:
+    with unseen_windows():
+        root, _window = _open_windows()
+    root.itself = root  # type: ignore[attr-defined]
+    return weakref.ref(root)
+
+
+def test_closed_windows_are_released_here_and_not_by_a_later_thread() -> None:
+    gc.disable()
+    try:
+        with windows_released():
+            left = _leaves_a_window()
+            assert left() is not None
+        assert left() is None
+        assert gc.get_freeze_count() == 0  # 不解凍，之後的垃圾就永遠不收
+    finally:
+        gc.enable()
+
+
+def test_a_failed_test_does_not_keep_its_window() -> None:
+    # pytest 把失敗的例外放在 sys.last_exc，下一個測試開始才丟
+    with windows_released():
+        left = _leaves_a_window()
+        error = _TestFailed()
+        error.window = left()  # type: ignore[attr-defined]
+        sys.last_exc = error
+        del error
+    assert left() is None
+
+
+def test_every_test_of_this_folder_is_covered() -> None:
+    # conftest 的 pytest_runtest_protocol 有包住這個測試
+    assert gc.get_freeze_count() > 0
