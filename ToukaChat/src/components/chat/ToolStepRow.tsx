@@ -8,6 +8,7 @@ import { ToolStep } from '@/lib/tree_history';
 import { parseToolResult } from '@/lib/tool_result';
 import { formatToTaipeiTime } from '@/lib/time_utils';
 import type { TurnNotice } from '@/lib/chat/turnNotices';
+import { programFolder, refusalKey, waitsAtHelper } from '@/lib/chat/localProgram';
 import { ToolApprovalCard } from './ToolApprovalCard';
 import { McpInteractionCard } from './McpInteractionCard';
 import { cn } from '@/lib/utils';
@@ -109,6 +110,8 @@ export function ToolStepRow({ step, notes, card, readOnly = false }: ToolStepRow
       ? 'not_run'
       : step.status === 'awaiting_approval'
       ? 'awaiting'
+      : waitsAtHelper(step)
+      ? 'at_helper'
       : step.status === 'running'
         ? 'running'
         : parsed.kind === 'denied'
@@ -117,8 +120,11 @@ export function ToolStepRow({ step, notes, card, readOnly = false }: ToolStepRow
             ? 'error'
             : 'success';
 
+  // 停在等人：網頁的核准卡，或小幫手的視窗
+  const forPerson = displayStatus === 'awaiting' || displayStatus === 'at_helper';
+
   const getIcon = () => {
-    if (displayStatus === 'awaiting') return <ShieldQuestion className="text-status-warning animate-pulse" size={14} />;
+    if (forPerson) return <ShieldQuestion className="text-status-warning animate-pulse" size={14} />;
     if (displayStatus === 'running') return <Loader2 className="animate-spin text-primary" size={14} />;
     if (displayStatus === 'unknown') return <AlertCircle className="text-status-warning" size={14} />;
     if (displayStatus === 'not_run') return <Ban size={14} />;
@@ -128,7 +134,7 @@ export function ToolStepRow({ step, notes, card, readOnly = false }: ToolStepRow
   };
 
   const containerColorClass =
-    displayStatus === 'awaiting' || displayStatus === 'denied' || displayStatus === 'unknown'
+    forPerson || displayStatus === 'denied' || displayStatus === 'unknown'
       ? 'text-status-warning'
       : displayStatus === 'error'
         ? 'text-status-error'
@@ -148,6 +154,8 @@ export function ToolStepRow({ step, notes, card, readOnly = false }: ToolStepRow
   // P2b：執行中若已有 live 輸出（streamed result）也允許展開即時觀看
   const canExpand = !!step.result;
   const memoryAccess = describeMemoryAccess(step);
+  const folder = step.blocked ? null : programFolder(step);
+  const refused = refusalKey(step.tool, parsed.reason);
   const timing = describeTiming(step, t);
   const shownNotes = rowNotes(step, notes);
 
@@ -181,6 +189,8 @@ export function ToolStepRow({ step, notes, card, readOnly = false }: ToolStepRow
               ? t('chat.tool_step_tracker.status.not_run')
               : step.status === 'awaiting_approval'
               ? t('chat.tool_step_tracker.status.awaiting_approval')
+              : displayStatus === 'at_helper'
+              ? t('chat.local_program.waiting')
               : step.status === 'running'
                 ? t('chat.tool_step_tracker.status.calling')
                 : step.blocked
@@ -196,8 +206,13 @@ export function ToolStepRow({ step, notes, card, readOnly = false }: ToolStepRow
               {t('chat.tool_step_tracker.memory_badge', { access: memoryAccess })}
             </span>
           )}
+          {folder && (
+            <span className="min-w-0 truncate rounded bg-primary/10 px-1.5 py-0.5 text-xs font-bold text-primary">
+              {t('chat.local_program.folder', { folder })}
+            </span>
+          )}
           {!!step.args && (
-            <span className="text-xs opacity-40 truncate font-mono hidden sm:inline">
+            <span className={cn("text-xs opacity-40 truncate font-mono hidden sm:inline", folder && "flex-1")}>
               {JSON.stringify(step.args).slice(0, 100)}
             </span>
           )}
@@ -211,6 +226,8 @@ export function ToolStepRow({ step, notes, card, readOnly = false }: ToolStepRow
       </button>
 
       {card}
+
+      {refused && <p className="ml-5 text-xs break-words">{t(refused)}</p>}
 
       {shownNotes.length > 0 && (
         <ul className="ml-5 flex flex-col gap-0.5 text-xs text-muted-foreground">

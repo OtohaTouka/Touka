@@ -311,7 +311,7 @@
         "backup": "System Backup/Restore",
         "backup_schedule": "Auto Backup Schedule",
         "config_snapshot": "Config Import/Export (Snapshot)",
-        "local_helper": "Local helper pairing",
+        "local_helper": "Local helper: pairing, folders and programs",
         "dev_channel": "Developer channel switch, credential and reports"
       }
     },
@@ -1357,25 +1357,27 @@
     },
     "local_helper_tab": {
       "heading": "Local helper",
-      "intro": "The helper is a program on your computer. It lets souls view files, create files and folders, and tidy files in the folders you open to them. You can ask the helper to open a folder below or add one in the helper's window; either way you approve it at the computer. A soul with its own tool list needs this tool ticked, and incognito conversations can't use it.",
+      "intro": "The helper is a program on your computer (Windows only). It lets souls view files, create files and folders, and tidy files in the folders you open to them. While a lease is on, they can also run programs in folders opened for running programs. You can ask the helper to open a folder below or add one in the helper's window; either way you approve it at the computer. A soul with its own tool list needs these tools ticked, and incognito conversations can't use them.",
+      "install_help": "Copy the install line from the ToukaLocal page on GitHub, install it on your Windows computer, then come back here to create a pairing code.",
+      "cannot_run": "This version of the helper cannot run programs yet. When a new version is out, the helper's main window shows the update. File features work as before.",
       "status_unpaired": "Not paired yet",
       "status_offline": "Paired, but the helper is not running",
       "status_online": "Connected (helper version {{version}})",
       "load_failed": "Could not read the helper's status. Try again later.",
       "pair": "Create pairing code",
       "rotate": "Replace pairing code",
-      "rotate_confirm": "The old code stops working right away, and the new one must be pasted into the helper.",
+      "rotate_confirm": "The old code stops working right away, and the new one must be pasted into the helper. Pasting it ends the lease, so start a new one afterwards. Until then, programs already running may go on for up to 10 minutes.",
       "revoke": "Remove pairing",
-      "revoke_confirm": "The helper disconnects right away, and souls can no longer reach files on your computer.",
+      "revoke_confirm": "Souls can no longer reach files on your computer or start programs. Programs already running do not stop right away and may go on for up to 10 minutes; to stop them at once, first choose “全部停止並收回租約” (Stop everything and end the lease) from the helper icon at the bottom right.",
       "confirm": "Confirm",
       "cancel": "Cancel",
       "code_title": "Pairing code (shown only once)",
-      "code_help": "Paste it into the helper's window. You cannot see it again after leaving this page.",
+      "code_help": "Paste it into the helper's window. Before pasting, check that Touka is really running (its container in Docker Desktop), and only paste a code you created yourself on Touka's settings page. You cannot see it again after leaving this page.",
       "copy": "Copy",
       "copied": "Copied",
       "action_failed": "That did not work. Try again later.",
       "open_heading": "Ask the helper to open a folder",
-      "open_help": "Copy the folder path from the File Explorer address bar and paste it here. The helper then shows a window where you choose the permission and approve.",
+      "open_help": "Copy the folder path from the File Explorer address bar and paste it here. The helper then shows a window where you choose the permission and approve. Folders for running programs can only be opened in the helper's main window.",
       "open_label": "Folder path",
       "open_placeholder": "For example D:\\Photos",
       "open_submit": "Ask the helper",
@@ -1415,7 +1417,7 @@
       "status_helper_older": "Paired, but the helper is too old: press “檢查更新” (Check for updates) in the helper's window. If it has no such button, copy the install line from the ToukaLocal page on GitHub and reinstall",
       "status_touka_older": "Paired, but Touka is older than the helper: update Touka",
       "folders_heading": "Open folders",
-      "folders_help": "The helper's main window is what counts. You can remove a folder or make it view only here; to add one back or allow changes again, use the helper's main window: open ToukaLocal.cmd from the desktop (or %LOCALAPPDATA%\\ToukaLocal) to bring it up.",
+      "folders_help": "The helper's main window is what counts. You can remove a folder or make it view only here (one that can run programs can only be removed); to add one back, allow changes again or open one for running programs, use the helper's main window: open ToukaLocal.cmd from the desktop (or %LOCALAPPDATA%\\ToukaLocal) to bring it up.",
       "folders_denied": "Only the person who created the pairing code can see the open folders.",
       "folders_failed": "Could not read the open folders. Try again later.",
       "folders_offline": "The helper is not connected, so the open folders can't be shown.",
@@ -1425,6 +1427,9 @@
       "folders_empty": "No folders are open yet.",
       "folders_read_only": "View only",
       "folders_writable": "Can change",
+      "folders_executable": "Can run programs",
+      "folders_confirm_remove_program": "Remove \"{{name}}\" from the open folders? The files stay, but programs running in it stop and souls can no longer use it; the folder's permissions are not changed back. To open it again, use the helper's main window.",
+      "program_folder_rules": "Follow these rules for folders that can run programs. The programs inside are kept in; nothing stops you from running files they wrote:\n- Do not run anything inside (.bat, scripts, Python, git commands) as yourself.\n- Do not open it in VS Code as a trusted folder; extensions like TortoiseGit run git just by browsing, so do not use them on it.\n- Do not put important files in it.\n- First remove any startup item, scheduled task, shortcut, program setting or environment variable on this computer that points to it.",
       "folders_paused": "Paused",
       "folders_omitted": "{{count}} more not listed; see the helper's main window.",
       "folders_make_read_only": "Make view only",
@@ -1449,6 +1454,97 @@
         "not_paired_human": "Only the person who created the pairing code can change this; nothing was changed.",
         "not_paired": "Not paired yet; nothing was changed.",
         "denied": "Not allowed; nothing was changed."
+      },
+      "lease": {
+        "title": "Lease (whether programs can run on your computer)",
+        "denied": "Only the person who created the pairing code can see the lease and running programs.",
+        "failed": "Could not read the lease just now. It will be tried again shortly.",
+        "none": "There is no lease, so souls cannot run programs on your computer. To start one, right-click the helper icon at the bottom right and choose “開始租約” (Start lease).",
+        "active": "The lease is on, {{left}} left.",
+        "paused": "The lease is paused, {{left}} left: {{reason}}. While paused, nothing new can start, and running programs may stop.",
+        "ending": "Asked to end; waiting for the helper to say it has ended. To stop at once, choose “全部停止並收回租約” (Stop everything and end the lease) from the helper icon at the bottom right.",
+        "unreadable": "The helper cannot read or delete its lease file, so souls cannot run programs for now. Press “收回租約” (Revoke lease) in the helper's main window.",
+        "unsaved": "The lease has ended, but the helper has not been able to save that yet and keeps trying. If the helper restarts before then, the lease may come back. See the helper's main window.",
+        "unknown": "The helper has not reported, so neither the lease nor whether it has ended can be shown. Check the helper.",
+        "blocked": "Nothing new can start right now: {{reason}}.",
+        "asks_paused": "Lists and commands that need you are paused for about 10 minutes. To resume now, press “現在恢復” (Resume now) in the helper's main window.",
+        "separator": "; ",
+        "end": "End lease",
+        "end_confirm": "Running programs stop too; a move or delete list already being carried out does not. If you suspect a break-in, choose “全部停止並收回租約” (Stop everything and end the lease) from the helper icon at the bottom right instead.",
+        "end_changed": "The lease has changed or is gone, so nothing was ended.",
+        "end_failed": "Not sure whether it was sent. Check the status above or the helper.",
+        "why": {
+          "lease_exposed": "the helper is exposed to others, so it stopped for safety",
+          "lease_no_contact": "the helper is not connected to Touka right now",
+          "lease_touka_old": "this version of Touka does not support it yet; update Touka first",
+          "lease_account_unread": "Touka cannot read your account right now (a backup may be being restored); this usually passes soon",
+          "lease_folder": "the Touka folder's permissions have a problem or are still being checked; see the helper's main window",
+          "run_not_stopped": "an earlier program has not fully stopped; see the helper's main window",
+          "run_crowded": "too many windows are open on this computer; close some and try again",
+          "run_too": "too many programs were run; try again later",
+          "helper_closing": "the helper is closing",
+          "other": "the reason is in the helper's main window"
+        },
+        "end_by": {
+          "expired": "The last lease ran out.",
+          "clock": "The computer's clock was turned back, so the last lease ended for safety.",
+          "touka": "The last lease was ended from Touka.",
+          "pairing": "The pairing changed, so the last lease ended.",
+          "account": "Your Touka account changed its password, was logged out everywhere, was restored from a backup, or can no longer be used, so the last lease ended. If that was not you, change your password first; if a backup was restored, log out everywhere first. Then start a new lease.",
+          "stopped": "The last lease was ended in the helper.",
+          "other": "The last lease has ended."
+        }
+      },
+      "runs": {
+        "title": "Programs on your computer",
+        "failed": "Could not read the running programs just now. It will be tried again shortly.",
+        "unseen": "Running programs can't be shown: the helper is not connected or has not reported. Check the helper.",
+        "empty": "No programs are running.",
+        "waiting": "The helper's window is waiting for your decision. Check the helper.",
+        "stop_note": "Stop counts as you saying no. To close a program you are done with, ask the soul to stop it.",
+        "recent": "Finished recently (cleared when the helper restarts or the pairing changes)",
+        "about": "{{soul}} · {{title}} · {{folder}} · {{by}}",
+        "running": "Running for {{time}}",
+        "ended": "Ended {{time}} ago: {{why}}",
+        "by": {
+          "helper_window": "you approved it in the helper",
+          "auto_review": "allowed by the reviewer",
+          "yolo": "ran directly in YOLO"
+        },
+        "answer": {
+          "stopped": "Stopped.",
+          "asked": "The stop was sent, but the helper has not confirmed it; Touka keeps sending it for a while. If it still shows as running, press again, or press “停止” (Stop) in the helper.",
+          "gone": "It is no longer running.",
+          "failed": "Not sure whether the stop was sent. If it still shows as running, press again, or press “停止” (Stop) in the helper."
+        },
+        "why": {
+          "done": "finished",
+          "code": "finished with an error (exit code {{code}})",
+          "no_code": "finished, exit code unknown",
+          "not_started": "did not start",
+          "stopped": "you stopped it in the helper",
+          "withdrawn": "Touka stopped it",
+          "paused": "stopped because the lease ended or paused, or the helper lost touch with Touka",
+          "folder": "stopped because its folder is no longer open for programs",
+          "screen": "stopped for safety: it might have been able to reach your screen",
+          "crowded": "stopped because too many windows were open",
+          "unwatched": "stopped because the helper could no longer watch it",
+          "other": "stopped; the reason is in the helper's main window"
+        }
+      },
+      "steps": {
+        "title": "What to do after installing",
+        "done": "(Done) ",
+        "lease": "Start a lease: right-click the helper icon at the bottom right and choose “開始租約” (Start lease). It lasts 7 days.",
+        "folder": "Open a folder for running programs: in the helper's main window press “新建空資料夾並開放成可以跑程式” (Create an empty one) or “開放成可以跑程式” (Open an existing one). If it asks to add Python, say yes if you want to run Python.",
+        "approval": "Decide whether to approve each one: tick “照 Touka 的模式核准清單與靈魂的指令” in the helper's main window to follow the conversation's mode; otherwise you approve every one in the helper.",
+        "soul": "Let the soul use it: Soul Core → Edit Soul → Abilities, tick local_terminal. A soul with no tools ticked needs no change."
+      },
+      "units": {
+        "days": "{{n}} d",
+        "hours": "{{n}} h",
+        "minutes": "{{n}} min",
+        "seconds": "{{n}} s"
       }
     },
     "dev_channel_tab": {
@@ -2010,6 +2106,18 @@
       "duration_s": "{{value}} s",
       "duration_min": "{{minutes}} min {{seconds}} s"
     },
+    "local_program": {
+      "waiting": "Waiting for you at the helper",
+      "folder": "Your computer, confined to “{{folder}}”",
+      "refused": {
+        "away": "You stepped away, or did nothing for over an hour, so nothing ran on your computer. Send a message, then ask the soul to run it again.",
+        "no_lease": "There is no usable lease right now (not started, ended or paused), so nothing ran. See Local helper in Settings.",
+        "old_helper": "Your helper is too old to run programs.",
+        "no_folder": "No folder is open for running programs yet. See Local helper in Settings.",
+        "rejected": "You rejected it in the helper, so it did not run.",
+        "no_answer": "Nobody answered in the helper in time, so it did not run."
+      }
+    },
     "tool_group": {
       "summary": "Tools called ({{count}}): {{tools}}",
       "notes": " ({{notes}})",
@@ -2020,7 +2128,8 @@
         "unknown": "{{count}} result unknown",
         "running": "{{count}} running",
         "awaiting": "{{count}} awaiting approval",
-        "form": "{{count}} waiting for a form"
+        "form": "{{count}} waiting for a form",
+        "at_helper": "{{count}} waiting for you at the helper"
       }
     },
     "tool_approval_card": {

@@ -37,6 +37,7 @@ describe('ToolGroupRow', () => {
     ['a running step', step('read1', { status: 'running' }), '1 個執行中'],
     ['a step cut off by a restart', step('exec1', { status: 'running', resultUnknown: true }), '1 個結果不明'],
     ['a card waiting for a person', step('exec1', { status: 'awaiting_approval', approval: { execId: 'e' } }), '1 個等待審批'],
+    ['a program waiting at the local helper', step('run1', { status: 'running', waitingAtHelper: true }), '1 個等你到小幫手按'],
     ['a card that a restart ended', step('write1', { status: 'awaiting_approval', notRun: true }), '1 個沒有執行'],
   ])('opens by itself for %s and says so in the summary', (_name, special, note) => {
     render(<ToolGroupRow steps={[step('read0'), special]} />);
@@ -64,6 +65,13 @@ describe('ToolGroupRow', () => {
     });
     render(<ToolGroupRow steps={[form]} />);
     expect(summary()).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('keeps a program that waits at the local helper visible when the person folds the group', () => {
+    render(<ToolGroupRow steps={[step('read1'), step('run2', { status: 'running', waitingAtHelper: true })]} />);
+    expect(summary()).not.toHaveTextContent('執行中');
+    fireEvent.click(summary());
+    expect(tracker()).toBe('run2');
   });
 
   it("follows the person's choice even when something needs attention later", () => {

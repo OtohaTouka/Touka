@@ -132,7 +132,7 @@ _STOPPED_BECAUSE: Final[dict[str, str]] = {
     STOPPED_BY_TOUKA: "Touka stopped it",
     "paused": "the lease ended or the local helper lost touch with Touka",
     "folder": "its folder is no longer open for running programs",
-    "screen": "the user's screen was locked or switched",
+    "screen": "a repeated check found that it might reach the user's screen",
     "crowded": "it opened too many windows",
     "unwatched": "the local helper could no longer watch it",
     "not_started": "it never started",

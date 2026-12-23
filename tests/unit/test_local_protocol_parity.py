@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import importlib
+import json
 import re
 from pathlib import Path
 from typing import get_args
@@ -163,6 +164,26 @@ def test_every_reason_a_program_stopped_is_explained() -> None:
     assert reasons == set(run_tool_module._STOPPED_BECAUSE)
     assert runs["ENDED"] not in reasons
     assert runs["STOPPED"] == STOPPED_IN_HELPER
+
+
+def test_the_settings_page_explains_every_reason() -> None:
+    """設定頁對每一個停下來、租約結束的原因都有一句話；沒有的只會說「看小幫手主視窗」。"""
+    texts = HELPER.parents[1] / "ToukaChat" / "src" / "locales" / "zh-TW" / "translation.json"
+    page = json.loads(texts.read_text(encoding="utf-8"))["settings"]["local_helper_tab"]
+    assert set(run_tool_module._STOPPED_BECAUSE) <= set(page["runs"]["why"])
+    assert set(page["runs"]["by"]) == set(
+        get_args(LocalRunSeen.model_fields["decided_by"].annotation)
+    )
+    lease = _constants("lease.py")
+    ends = {value for name, value in lease.items() if name.startswith("REASON_")}
+    assert ends | {"other"} == set(page["lease"]["end_by"])
+    pauses = ("LEASE_EXPOSED", "LEASE_NO_CONTACT", "LEASE_TOUKA_OLD", "LEASE_ACCOUNT_UNREAD")
+    assert {lease[name] for name in pauses} <= set(page["lease"]["why"])
+
+
+def test_a_program_near_the_screen_is_not_blamed_on_a_locked_screen() -> None:
+    """``screen`` 是隔離檢查沒過（``cage_launch.py`` 的 look_again），不是使用者鎖了螢幕。"""
+    assert "lock" not in run_tool_module._STOPPED_BECAUSE["screen"]
 
 
 def test_fields_match() -> None:

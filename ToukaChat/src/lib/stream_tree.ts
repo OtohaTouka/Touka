@@ -15,18 +15,26 @@ import type { Interjection } from '@/lib/types';
 import { ROUND_INTERRUPTED_EVENT, parseRoundInterruptedEvent } from '@/lib/chat/interjections';
 import { TURN_NOTICE_EVENT, addNotice, parseTurnNoticeEvent } from '@/lib/chat/turnNotices';
 import { CHANGED_FILES_FIELD, TURN_FILES_EVENT, parseTurnFiles } from '@/lib/chat/turnFiles';
+import { waitsAtHelper } from '@/lib/chat/localProgram';
 import { getSystemEpoch } from './time_utils';
 
-/** 這一輪有核准卡或外掛工具的表單還在等人回應；決定送出後要等工具開始跑才換狀態，所以看 decision。 */
+/** 這一輪有核准卡、外掛工具的表單或小幫手的視窗還在等人；決定送出後要等工具開始跑才換狀態，所以看 decision。 */
 export function hasPendingApproval(tree: TreeHistory, assistantId: string): boolean {
   return (tree.messages[assistantId]?.steps ?? []).some(step =>
-    step.status === 'awaiting_approval' && !step.approval?.decision);
+    (step.status === 'awaiting_approval' && !step.approval?.decision) || waitsAtHelper(step));
+}
+
+/** 不再等小幫手的視窗：整個欄位拿掉，存檔的內容才和後端一樣。 */
+function notWaiting({ waitingAtHelper: _previous, ...step }: ToolStep): ToolStep {
+  return step;
 }
 
 function flagNode(tree: TreeHistory, assistantId: string, flag: 'generationFailed' | 'generationStopped'): TreeHistory {
   const node = tree.messages[assistantId];
   if (!node) return tree;
-  return { ...tree, messages: { ...tree.messages, [assistantId]: { ...node, [flag]: true } } };
+  // 串流斷了，後端「不等了」的事件收不到
+  const steps = node.steps?.map(notWaiting);
+  return { ...tree, messages: { ...tree.messages, [assistantId]: { ...node, ...(steps && { steps }), [flag]: true } } };
 }
 
 /** 串流以錯誤結束：在那則回覆記下，畫面才看得出是模型沒有回成功（ADR-0292）。 */
@@ -495,7 +503,7 @@ export function applyEventToTree(
     newSteps = newSteps.map(s => {
       if (s.id !== event.id) return s;
       // ADR-0319：工具紀錄寫「失敗（種類）」用；跟著這次的結果，事件沒帶就不留舊的
-      const { errorClass: _previous, ...step } = s;
+      const { errorClass: _previous, ...step } = notWaiting(s);
       return { ...withTimes(step, event), status: event.status === 'error' ? 'error' : 'success', result: event.result,
         ...(typeof event.error_class === 'string' ? { errorClass: event.error_class } : {}) };
     });
@@ -505,9 +513,15 @@ export function applyEventToTree(
         ? { ...s, result: (typeof s.result === 'string' ? s.result : '') + ((event.chunk as string) || '') }
         : s,
     );
+  } else if (event.type === 'tool_waiting') {
+    newSteps = newSteps.map(s =>
+      s.id !== event.id || s.status !== 'running'
+        ? s
+        : { ...notWaiting(s), ...(event.waiting === true && { waitingAtHelper: true }) },
+    );
   } else if (event.type === 'error') {
     newSteps = newSteps.map(s =>
-      s.id === event.id ? { ...withTimes(s, event), status: 'error', result: event.message } : s,
+      s.id === event.id ? { ...withTimes(notWaiting(s), event), status: 'error', result: event.message } : s,
     );
   } else {
     // 非樹更新類事件（如 skill_install_approval_request）：不動樹

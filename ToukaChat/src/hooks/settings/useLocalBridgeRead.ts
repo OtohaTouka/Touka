@@ -1,0 +1,67 @@
+import { useEffect, useState } from 'react';
+import { logSSOTError } from '@/lib/error_handler';
+import { LOCAL_HELPER_REFRESH_MS } from './useLocalHelper';
+
+const FORBIDDEN = 403;
+
+export type LocalBridgeRead<T> =
+    | { kind: 'loading' }
+    | { kind: 'denied' }
+    | { kind: 'failed' }
+    | { kind: 'loaded'; data: T };
+
+async function readOnce<T>(request: () => Promise<Response>): Promise<LocalBridgeRead<T>> {
+    try {
+        const res = await request();
+        if (res.status === FORBIDDEN) return { kind: 'denied' };
+        return res.ok ? { kind: 'loaded', data: (await res.json()) as T } : { kind: 'failed' };
+    } catch (err) {
+        logSSOTError(err, 'useLocalBridgeRead');
+        return { kind: 'failed' };
+    }
+}
+
+/**
+ * 定時讀一樣只給配對的人看的東西（開放名單、租約、在跑的程式）：只放在這裡的記憶體，不寫進瀏覽器
+ * 儲存。不是配對的人就停止讀取，不每 10 秒記一次錯。``refresh`` 變了就馬上再讀一次。
+ * ``request`` 要寫在元件外面：每次都是同一個函式，才不會一直重讀。
+ */
+export function useLocalBridgeRead<T>(
+    request: () => Promise<Response>,
+    enabled: boolean,
+    refresh: number,
+): LocalBridgeRead<T> {
+    const [read, setRead] = useState<LocalBridgeRead<T>>({ kind: 'loading' });
+
+    useEffect(() => {
+        if (!enabled) return undefined;
+        let active = true;
+        const load = () => {
+            void readOnce<T>(request).then((next) => {
+                if (!active) return;
+                setRead(next);
+                if (next.kind === 'denied') clearInterval(timer);
+            });
+        };
+        // load 的回呼是非同步的，一定在 timer 設好之後才跑
+        const timer = setInterval(load, LOCAL_HELPER_REFRESH_MS);
+        load();
+        return () => {
+            active = false;
+            clearInterval(timer);
+        };
+    }, [request, enabled, refresh]);
+
+    return read;
+}
+
+/** 送一個要求；被拒或沒收到回覆都是 ``null``，那時畫面要說「不確定」。 */
+export async function askLocalBridge<T>(request: () => Promise<Response>): Promise<T | null> {
+    try {
+        const res = await request();
+        return res.ok ? ((await res.json()) as T) : null;
+    } catch (err) {
+        logSSOTError(err, 'askLocalBridge');
+        return null;
+    }
+}

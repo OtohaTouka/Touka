@@ -1,0 +1,105 @@
+/**
+ * ADR-0353 PR 7b：設定頁讀租約與在跑的程式，以及要求結束、停止——沒收到回覆就說不確定，送完馬上重讀。
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { renderHook, waitFor, act } from '@testing-library/react';
+
+vi.mock('@/lib/connections', () => ({ fetchTouka: vi.fn(), getActiveProxyUrl: () => 'http://x' }));
+vi.mock('@/lib/error_handler', () => ({ logSSOTError: vi.fn() }));
+
+import { fetchTouka } from '@/lib/connections';
+import { LOCAL_HELPER_REFRESH_MS } from '../useLocalHelper';
+import { useLocalLease } from '../useLocalLease';
+import { useLocalRuns } from '../useLocalRuns';
+
+const mockFetch = fetchTouka as ReturnType<typeof vi.fn>;
+const LEASE = '/v1/local-bridge/lease';
+const END = '/v1/local-bridge/lease/end';
+const RUNS = '/v1/local-bridge/runs';
+const STOP = '/v1/local-bridge/runs/stop';
+
+/** 每個路徑回什麼；`Error` 是連不上。 */
+function answer(replies: Record<string, { status?: number; body?: unknown } | Error>) {
+    mockFetch.mockImplementation(async (_base: string, path: string) => {
+        const reply = replies[path];
+        if (reply instanceof Error) throw reply;
+        const { status = 200, body = {} } = reply;
+        return { ok: status < 400, status, json: async () => body };
+    });
+}
+const calls = (path: string) => mockFetch.mock.calls.filter((call) => call[1] === path);
+
+beforeEach(() => vi.clearAllMocks());
+afterEach(() => vi.useRealTimers());
+
+describe('useLocalLease', () => {
+    const active = { state: 'active', lease_id: 'L1', remaining_seconds: 60 };
+
+    it.each([
+        ['小幫手收到了', { body: { status: 'ending' } }, null],
+        ['租約換過了', { body: { status: 'changed' } }, 'changed'],
+        ['被拒絕', { status: 403 }, 'failed'],
+        ['連不上', new Error('down'), 'failed'],
+    ])('要求結束，%s', async (_name, reply, problem) => {
+        answer({ [LEASE]: { body: active }, [END]: reply });
+        const { result } = renderHook(() => useLocalLease());
+        await waitFor(() => expect(result.current.lease).toEqual({ kind: 'loaded', data: active }));
+        await act(() => result.current.end('L1'));
+        expect(calls(END)[0][2]).toMatchObject({ method: 'POST', body: JSON.stringify({ lease_id: 'L1' }) });
+        expect(result.current.problem).toBe(problem);
+        expect(result.current.sending).toBe(false);
+        await waitFor(() => expect(calls(LEASE).length).toBe(2)); // 不等 10 秒，馬上重讀
+    });
+});
+
+describe('useLocalRuns', () => {
+    const list = { state: 'ok', waiting: null, running: [], recent: [] };
+
+    it.each([
+        ['停掉了', { body: { status: 'stopped' } }, 'stopped'],
+        ['去說了還沒確認', { body: { status: 'asked' } }, 'asked'],
+        ['早就沒在跑', { body: { status: 'gone' } }, 'gone'],
+        ['被拒絕', { status: 403 }, 'failed'],
+        ['連不上', new Error('down'), 'failed'],
+    ])('停止，%s', async (_name, reply, expected) => {
+        answer({ [RUNS]: { body: list }, [STOP]: reply });
+        const { result } = renderHook(() => useLocalRuns());
+        await waitFor(() => expect(result.current.runs).toEqual({ kind: 'loaded', data: list }));
+        await act(() => result.current.stop('J1'));
+        expect(calls(STOP)[0][2]).toMatchObject({ method: 'POST', body: JSON.stringify({ id: 'J1' }) });
+        expect(result.current.answer).toBe(expected);
+        await waitFor(() => expect(calls(RUNS).length).toBe(2));
+    });
+
+    it('兩個一起按：各自「停止中」，先回來的不影響另一個', async () => {
+        const waiting: Record<string, () => void> = {};
+        mockFetch.mockImplementation((_base: string, path: string, init?: { body: string }) => {
+            const ok = { ok: true, status: 200, json: async () => (path === STOP ? { status: 'stopped' } : list) };
+            if (path !== STOP) return Promise.resolve(ok);
+            return new Promise((resolve) => {
+                waiting[(JSON.parse(init!.body) as { id: string }).id] = () => resolve(ok);
+            });
+        });
+        const { result } = renderHook(() => useLocalRuns());
+        await waitFor(() => expect(result.current.runs.kind).toBe('loaded'));
+        act(() => {
+            void result.current.stop('J1');
+            void result.current.stop('J2');
+        });
+        expect(result.current.sending).toEqual(['J1', 'J2']);
+        await act(async () => waiting.J1());
+        expect(result.current.sending).toEqual(['J2']);
+        await act(async () => waiting.J2());
+        expect(result.current.sending).toEqual([]);
+    });
+
+    it('不是配對的人：之後不再一直讀', async () => {
+        vi.useFakeTimers();
+        answer({ [RUNS]: { status: 403 } });
+        const { result } = renderHook(() => useLocalRuns());
+        await act(() => vi.advanceTimersByTimeAsync(0));
+        expect(result.current.runs.kind).toBe('denied');
+        await act(() => vi.advanceTimersByTimeAsync(LOCAL_HELPER_REFRESH_MS * 3));
+        expect(calls(RUNS).length).toBe(1);
+    });
+});
