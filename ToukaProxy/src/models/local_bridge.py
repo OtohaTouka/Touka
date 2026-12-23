@@ -446,7 +446,7 @@ class LocalRunStopRequest(_Strict):
 
 
 class LocalRunStopResult(_Strict):
-    """``stopped``：小幫手確認沒在跑了；``asked``：還沒確認，會一直送；``gone``：沒有這一個。"""
+    """``stopped``：小幫手停掉了；``asked``：還沒確認，在背景重送；``gone``：小幫手說它沒在跑。"""
 
     status: Literal["stopped", "asked", "gone"]
 

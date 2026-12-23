@@ -1373,13 +1373,30 @@ async def test_after_a_restart_the_helper_is_asked(rig: LocalRig, report: str, l
 
 
 async def test_a_run_that_touka_does_not_know_is_not_asked_about_forever(rig: LocalRig) -> None:
+    """送不到就停在一分鐘；再按一次又重新算，還是沒送到也照樣重送（獨立審查）."""
     rig.helper.on["run_stop"] = lambda _job: LocalJobResult(status="refused", code="helper_busy")
+    for _ in range(2):
+        assert await _runs().stop_from_page("run-7", PERSON) == "asked"
+        assert 0 < _record().until - module._seconds() <= module.STOP_UNKNOWN_SECONDS
+        _record().until = 0
+        await _until(lambda: _record().finished)
+        settled = await _rest(rig)
+        assert await _rest(rig) == settled
     assert await _runs().stop_from_page("run-7", PERSON) == "asked"
-    assert 0 < _record().until - module._seconds() <= module.STOP_UNKNOWN_SECONDS
-    _record().until = 0
-    await _until(lambda: _record().finished)
-    settled = await _rest(rig)
-    assert await _rest(rig) == settled
+    del rig.helper.on["run_stop"]
+    await _until(lambda: _record().stopped)
+    assert await _rest(rig) >= settled + 2
+
+
+async def test_a_stop_before_the_helper_is_back_is_still_sent(rig: LocalRig) -> None:
+    """Touka 剛重開、小幫手還沒來過就按：它來了之後要送到，不能當成換了配對（獨立審查）."""
+    rig.bridge._generation = None
+    rig.bridge._last_poll = None
+    rig.helper.program = Program(running=True)
+    assert await _runs().stop_from_page("run-7", PERSON) == "asked"
+    await _until(lambda: _record().stopped)
+    assert rig.helper.named("run_stop")[0].args["run"] == "run-7"
+    assert await _runs().stop_from_page("run-7", PERSON) == "stopped"
 
 
 async def test_a_run_whose_number_never_arrived_is_found_by_its_job(rig: LocalRig) -> None:
@@ -1393,10 +1410,14 @@ async def test_a_run_whose_number_never_arrived_is_found_by_its_job(rig: LocalRi
     assert _answers(rig).refused is True
 
 
-async def test_a_forged_row_does_not_stop_another_one(rig: LocalRig) -> None:
-    """回報說 run-7 是別的工作：照他按的編號問，不能停錯."""
+@pytest.mark.parametrize("over", [False, True])
+async def test_a_forged_row_does_not_stop_another_one(rig: LocalRig, *, over: bool) -> None:
+    """回報說 run-7 是別的工作（還在跑的，或沒有編號、早就結束的）：照他按的編號問，不能停錯."""
     await _running(rig)
     record = _record()
+    if over:
+        record.id = ""
+        _runs().close(record)
     rig.bridge.accept_run_report(1, run_report(running=[run_row(record.job, "run-7")]))
     rig.helper.on["run_stop"] = lambda _job: LocalJobResult(status="ok", data={"stopped": False})
     assert await _runs().stop_from_page("run-7", PERSON) == "gone"

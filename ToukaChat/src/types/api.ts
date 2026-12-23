@@ -7818,7 +7818,7 @@ export interface paths {
         put?: never;
         /**
          * Stop Run
-         * @description 配對的人本人停掉一個程式。只能停，所以不要求本人驗證；沒確認的 Touka 會一直送。
+         * @description 配對的人本人停掉一個程式。只能停，所以不要求本人驗證；沒確認的在背景重送。
          */
         post: operations["stop_run_v1_local_bridge_runs_stop_post"];
         delete?: never;
@@ -8131,7 +8131,7 @@ export interface paths {
         put?: never;
         /**
          * Stop Run
-         * @description 配對的人本人停掉一個程式。只能停，所以不要求本人驗證；沒確認的 Touka 會一直送。
+         * @description 配對的人本人停掉一個程式。只能停，所以不要求本人驗證；沒確認的在背景重送。
          */
         post: operations["stop_run_local_bridge_runs_stop_post"];
         delete?: never;
@@ -12394,7 +12394,7 @@ export interface components {
         };
         /**
          * LocalRunStopResult
-         * @description ``stopped``：小幫手確認沒在跑了；``asked``：還沒確認，會一直送；``gone``：沒有這一個。
+         * @description ``stopped``：小幫手停掉了；``asked``：還沒確認，在背景重送；``gone``：小幫手說它沒在跑。
          */
         LocalRunStopResult: {
             /**

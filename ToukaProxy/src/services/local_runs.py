@@ -270,6 +270,8 @@ class LocalRuns:
     def _over(self, run: LocalRun) -> bool:
         """結束了，或不是這個配對、這個租約的了（那時小幫手自己已經停掉）."""
         bridge = self._bridge()
+        if run.generation is None:  # Touka 剛重開就按的停止：小幫手來了才知道是哪個配對
+            run.generation = bridge.generation
         if (
             bridge.generation != run.generation
             or (run.lease and bridge.lease_replaced(run.lease))
@@ -458,7 +460,7 @@ class LocalRuns:
         bridge = self._bridge()
         for row in bridge.run_list().running or []:
             run = self._known(row.job, person) if row.run == ident else None
-            if run is not None and not run.id:
+            if run is not None and not run.id and not run.finished:
                 return run
         run = LocalRun(
             job=ident,
@@ -482,6 +484,8 @@ class LocalRuns:
         run.said_no = True
         if run.finished and not run.stopped:
             run.stopping = None  # 上次沒送成就放棄了，或只是 Touka 以為它停了：再送一次
+            if not run.lease:  # 不認得的：重新算一分鐘
+                run.finished, run.until = False, self._clock() + STOP_UNKNOWN_SECONDS
         tried = self.stop_soon(run)
         turn = stream_buffer_service.active_stream_id(run.session_id)
         if turn is not None and self.take_person_stop(run):
