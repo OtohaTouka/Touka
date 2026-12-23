@@ -19,7 +19,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import pytest
-from src.utils import hard_floor
+from src.utils import hard_floor, time_utils
 from src.utils.hard_floor import (
     AUTO_HUMAN_ONLY_CATEGORIES,
     FLOOR_LABELS,
@@ -375,6 +375,22 @@ _CASES += [
 @pytest.mark.parametrize(("category", "command"), _CASES)
 def test_the_word_decides_the_category(category: str | None, command: str):
     assert classify_hard_floor("terminal_execute", command) == category
+
+
+@pytest.mark.parametrize(
+    "piece", ["!", "do", "exec -a ls", "env -a env", "then env -C ~", "if exec -a x", "env -a -u"]
+)
+def test_a_long_run_of_words_before_the_command_is_read_a_few_times_only(piece: str):
+    """每一份都帶著後面全部的字，份數跟著長度增加就是平方時間（ADR-0371）。"""
+    counts = {len(hard_floor._candidates([*piece.split() * n, "ls"])) for n in (50, 400)}
+    assert len(counts) == 1 and max(counts) <= 6
+
+
+def test_a_long_run_of_reserved_words_does_not_hold_up_the_event_loop():
+    """8 KB 曾卡住 34 秒：判斷在事件迴圈裡同步跑，跳卡之前也要算。"""
+    started = time_utils.get_monotonic_ms()
+    assert classify_hard_floor("terminal_execute", "! " * 4000 + "ls | xargs rm -rf") is None
+    assert time_utils.get_monotonic_ms() - started < 5000
 
 
 @pytest.mark.parametrize(

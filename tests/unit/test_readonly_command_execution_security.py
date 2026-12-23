@@ -471,11 +471,20 @@ async def test_a_human_approval_counts_after_the_switch_is_turned_off(
     assert _ran(own_space) == [command]
 
 
-@pytest.mark.parametrize("command", ["git push origin x", 'grep -rn "git push" docs'])
-async def test_an_approved_floor_card_does_not_depend_on_presence(
-    monkeypatch, executor, own_space, command: str
+@pytest.mark.parametrize(
+    ("command", "asked_by"),
+    [
+        ("git push origin x", "floor"),
+        ('grep -rn "git push" docs', "floor"),  # 長得像只看不改的
+        ("ls", "hook"),
+    ],
+)
+async def test_an_approved_card_does_not_depend_on_presence(
+    monkeypatch, request, executor, own_space, command: str, asked_by: str
 ):
-    """底線要人按的指令，人按過就不是靠「有人在場」放行的：剛好降級也照跑，長得像只看不改的也一樣。"""
+    """人按過核准的，就不是靠「有人在場」才免審的：剛好降級也照跑。"""
+    if asked_by == "hook":
+        request.getfixturevalue("hook_asks")
     decide = executor._clear_for_execution
 
     async def _then_lapse(call: Any) -> Any:

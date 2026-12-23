@@ -415,10 +415,10 @@ class _Clearance:
     reviewed_attended: bool = False
 
 
-def _readonly_level(call: _ApprovalCall) -> object:
-    """政策放行只看不改的終端指令時記下的模式（ADR-0371）；不是的、底線改成要人按的回 None."""
-    allowed = call.is_terminal and call.decision.effect == "ALLOW"
-    return call.decision.metadata.get(READONLY_COMMAND_REASON) if allowed else None
+def _readonly_level(call: _ApprovalCall, clearance: _Clearance) -> object:
+    """靠政策免審放行的只看不改指令記下的模式（ADR-0371）；不是的、人按過核准卡的回 None."""
+    by_policy = call.is_terminal and not clearance.hitl_preapproved
+    return call.decision.metadata.get(READONLY_COMMAND_REASON) if by_policy else None
 
 
 def _note_readonly_auto_allow(call: _ApprovalCall, clearance: _Clearance) -> None:
@@ -426,7 +426,7 @@ def _note_readonly_auto_allow(call: _ApprovalCall, clearance: _Clearance) -> Non
 
     hook 要人確認而跳了卡的算卡，不算這個。
     """
-    if _readonly_level(call) == "Auto" and not clearance.hitl_preapproved:
+    if _readonly_level(call, clearance) == "Auto":
         approval_stats.record_auto_allow(call.name, "readonly_command", skip=skip_for(call.ctx))
 
 
@@ -821,7 +821,9 @@ class ToolExecutor:
                 call.name, suggestion=_review_denied_suggestion(call.ctx)
             )
             return _Clearance(blocked=await _emit_held(call, stopped, CODE_STOPPED))
-        attended_basis = clearance.reviewed_attended or _readonly_level(call) in AUTO_MODES
+        attended_basis = (
+            clearance.reviewed_attended or _readonly_level(call, clearance) in AUTO_MODES
+        )
         if attended_basis and turn_lapsed(call.ctx, get_current_epoch()):
             lapsed = approval_flow.presence_lapsed_error(call.name, call.ctx)
             return _Clearance(blocked=await _emit_held(call, lapsed, PRESENCE_LAPSED))

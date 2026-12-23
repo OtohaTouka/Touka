@@ -325,17 +325,18 @@ def _candidates(tokens: list[str]) -> list[list[str]]:
 
     帶值選項後面那個字照「是值」往下找，前 ``_HEDGES`` 個也當指令試（選項表可能不準）。照（位置、
     前綴指令、前一個是不是帶值選項）記住走過的地方：一長串前綴也是線性時間、不遞迴（原本兩種
-    解讀都遞迴試，是指數時間；ADR-0341）。``exec -a``、``env -a`` 的值與保留字後面的往下找排到最後
-    （``todo`` 的最底下），不佔掉原本會試的次數；保留字開頭的那一份也留著（前綴選項的值只有它看得到）：
-    只會多認得，不會少認得（ADR-0371）。
+    解讀都遞迴試，是指數時間；ADR-0341）。保留字後面、``exec -a``／``env -a`` 的值後面另走一條路
+    （``beyond``），排到最後（``todo`` 的最底下），不佔掉原本會試的次數；原本的讀法照樣留著（前綴選項
+    的值只有保留字開頭的那一份看得到）：只會多認得，不會少認得。另走的那條路每一步只有一種讀法，份數
+    不會跟著長度增加（ADR-0371）。
     """
     flags: tuple[list[int], list[int], list[bool]] | None = None
     found: dict[int, None] = {}
-    seen: set[tuple[int, str, bool]] = set()
-    todo, hedges = [(0, "", False)], _HEDGES
+    seen: set[tuple[int, str, bool, bool]] = set()
+    todo, hedges = [(0, "", False, False)], _HEDGES
     while todo:
         state = todo.pop()
-        i, owner, maybe = state
+        i, owner, maybe, beyond = state
         if state in seen or i >= len(tokens):
             continue
         seen.add(state)
@@ -343,30 +344,34 @@ def _candidates(tokens: list[str]) -> list[list[str]]:
         if owner and (token.startswith("-") or "=" in token or _NUMERIC_RE.fullmatch(token)):
             switch = len(token) > 3 and any(w.startswith(token.lower()) for w in _PS_SWITCHES)
             takes_value = token in _PREFIX_VALUE_OPTIONS.get(owner, ())
-            todo.append((i + 1, owner, takes_value or (owner in _PS_WORDS and not switch)))
-            if token in _ARGV0_OPTIONS.get(owner, ()):  # 下一個字只是 argv0，再下一個才是指令
-                todo.insert(0, (i + 2, owner, False))
+            maybe = takes_value or (owner in _PS_WORDS and not switch)
+            argv0 = token in _ARGV0_OPTIONS.get(owner, ())  # 下一個字只是 argv0，再下一個才是指令
+            if argv0:
+                todo.insert(0, (i + 2, owner, False, True))
+            if not (argv0 and beyond):
+                todo.append((i + 1, owner, maybe, beyond))
         elif owner:  # 前一個是帶值選項：是值（往下找），也試當指令；不然就是指令開頭
             if maybe:
-                todo.append((i + 1, owner, False))
+                todo.append((i + 1, owner, False, beyond))
             if not maybe or hedges > 0:
-                todo.append((i, "", False))
+                todo.append((i, "", False, beyond))
                 hedges -= maybe
         elif "=" in token and not token.startswith("-"):
-            todo.append((i + 1, "", False))
+            todo.append((i + 1, "", False, beyond))
         elif token in _SHELL_RESERVED:
-            found[i] = None
-            todo.insert(0, (i + 1, "", False))
+            if not beyond:
+                found[i] = None
+            todo.insert(0, (i + 1, "", False, True))
         else:
             flags = flags or _flag_positions(tokens)
             name, (inline, command, script) = _command_name(token), flags
             at = min(inline[i + 1], command[i + 1] if name in _PS_WORDS else len(tokens))
             if name in _SHELL_WORDS and at < len(tokens):
-                todo.append((at + 1, "", False))
+                todo.append((at + 1, "", False, beyond))
             elif name not in _PREFIX_WORDS or (name in _PS_WORDS and script[i + 1]):
                 found[i] = None
             else:
-                todo.append((i + 1, name, False))
+                todo.append((i + 1, name, False, beyond))
     return [[_command_name(tokens[i]), *tokens[i + 1 :]] for i in found]
 
 

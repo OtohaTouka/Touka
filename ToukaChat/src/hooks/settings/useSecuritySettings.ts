@@ -13,7 +13,7 @@ export function useSecuritySettings() {
     const [autonomyConfig, setAutonomyConfig] = useState<AutonomyConfig | null>(null);
     // 後端最後給的（或存成功的）放寬開關：打開的只在和它不同時才送，早先開著的分頁才不會把別處關掉的又打開；
     // 畫面上關著的每次都送（只會變嚴）：別處打開了，在這裡按儲存就真的關掉
-    const knownRelaxations = useRef<AutonomyConfig['relaxations']>(undefined);
+    const knownRelaxations = useRef<Partial<NonNullable<AutonomyConfig['relaxations']>> | undefined>(undefined);
 
     const [isSavingPermissions, setIsSavingPermissions] = useState(false);
     const [isSavingIdentity, setIsSavingIdentity] = useState(false);
