@@ -5,16 +5,21 @@
  * 用真的 ChatProvider＋StreamRegistryProvider，只 mock 對話清單、模型與連線（仿照 reviewer 的探針）。
  */
 import React from 'react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { StreamRegistryProvider } from '@/lib/providers/StreamRegistryProvider';
 import { ChatProvider, useChat } from '@/lib/providers/ChatProvider';
 import { useInterjectionComposer } from '@/hooks/useInterjectionComposer';
 import { useInterjectionStore } from '@/lib/chat/interjectionStore';
+import { getLinearMessages } from '@/lib/tree_history';
 import type { Session, SaveResult, StreamStartedEvent, StreamTerminalEvent } from '@/lib/types';
 import type { SessionChange } from '@/lib/session_persistence';
 
-const mocks = vi.hoisted(() => ({ syncSession: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  syncSession: vi.fn(),
+  // 存檔被版本擋下、換上後端存好的那份（adoptSameTurn，ADR-0372）；沒設就照終態
+  adopt: undefined as ((messages: unknown, replyId: string) => unknown) | undefined,
+}));
 
 let sessionsArr: Session[] = [];
 
@@ -38,6 +43,11 @@ vi.mock('@/lib/providers/SessionListProvider', () => ({
     completeProducer: async (token: { sessionId: string }, change: SessionChange, result: SaveResult) => {
       const next = change(sessionsArr.find(session => session.id === token.sessionId)!);
       sessionsArr = sessionsArr.map(session => session.id === token.sessionId ? next : session);
+      if (mocks.adopt) {
+        const adopted = { ...next, messages: mocks.adopt(next.messages, captures[0].started.assistant_node_id) } as Session;
+        sessionsArr = sessionsArr.map(session => session.id === token.sessionId ? adopted : session);
+        return mocks.syncSession(adopted);
+      }
       if (result.status !== 'saved') return result;
       return mocks.syncSession(next);
     },
@@ -61,6 +71,7 @@ vi.mock('sonner', () => ({ toast: { error: vi.fn(), warning: vi.fn() } }));
 interface Capture {
   onChunk: (chunk: string) => void;
   onDone: (terminal: StreamTerminalEvent) => Promise<void>;
+  onEvent: (event: Record<string, unknown>) => void;
   started: StreamStartedEvent;
   messages: { role: string; content: unknown }[];
 }
@@ -79,7 +90,7 @@ vi.mock('@/lib/connections', () => ({
     const started: StreamStartedEvent = { type: 'touka_stream_started', session_id: opts.session_id!,
       stream_id: `stream-${captures.length}`, user_parent_id: opts.ui_persistence.user_parent_id,
       assistant_node_id: opts.ui_persistence.assistant_node_id };
-    captures.push({ onChunk, onDone, started, messages });
+    captures.push({ onChunk, onDone, onEvent, started, messages });
     onEvent(started);
     return new Promise<void>(() => {});
   }),
@@ -95,6 +106,7 @@ function useChatWithComposer() {
     sessionId: chat.activeSessionId, isSending: chat.isSending, disabled: false,
     inputValue: chat.inputValue, setInputValue: chat.setInputValue,
     send: chat.handleSend, stop: chat.handleStopGeneration,
+    lastMessage: getLinearMessages(chat.history).at(-1), // 同 ChatArea
   });
   return chat;
 }
@@ -151,5 +163,88 @@ describe('回合結束自動送出：掛在剛答完的 assistant 節點下', ()
     const { firstAssistant, autoUser, sent } = await answerWithLeftover('q1', 'r1', 'more');
     expect(autoUser.parentId).toBe(firstAssistant);
     expect(sent).toEqual(['user:q0', 'assistant:r0', 'user:q1', 'assistant:r1', 'user:more']);
+  });
+});
+
+describe('回覆失敗或被系統停下、存好了：不自動開新的一輪（ADR-0372）', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    captures.length = 0;
+    useInterjectionStore.setState({ bySession: {} });
+    mocks.syncSession.mockResolvedValue({ status: 'saved', representation: 'full', revision: 'full' });
+    sessionsArr = [{ id: 'sess-A', title: 'A', messages: [], updatedAt: 1, agent_id: 'm1' }];
+  });
+
+  it.each([['turn_spend_cap', true], ['overloaded', undefined]])('%s：文字放回輸入框，原因存進那則', async (reason, interrupted) => {
+    const { result } = renderHook(() => useChatWithComposer(), { wrapper });
+    act(() => { result.current.setActiveSessionId('sess-A'); });
+    await act(async () => { await result.current.handleSend('q'); });
+    const first = captures[0];
+    act(() => {
+      useInterjectionStore.getState().add('sess-A', { id: 'loc-1', text: '補充', urgent: false,
+        status: 'undelivered', step: null, created_at: 1, local: true });
+      first.onChunk('half');
+      first.onEvent({ type: 'touka_progress', kind: 'generation_failure', error_type: reason });
+    });
+    await act(async () => {
+      await first.onDone({ ...first.started, type: 'touka_stream_terminal', generation: 'error',
+        persistence: { status: 'saved', representation: 'text', revision: 'text' } });
+    });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(captures).toHaveLength(1);
+    expect(result.current.inputValue).toBe('補充');
+    const reply = (sessionsArr[0].messages as unknown as Tree).messages[first.started.assistant_node_id];
+    expect(reply).toMatchObject({ content: 'half', generationFailed: true });
+    expect((reply as { interrupted?: boolean }).interrupted).toBe(interrupted);
+  });
+});
+
+/** 後端把這一輪的回覆插在問題與外人訊息之間（SNS 在家模式）：主線最後是靈魂回外人的那則。 */
+function withOutsiderAfter(messages: unknown, replyId: string) {
+  const tree = messages as { messages: Record<string, { childrenIds: string[] }> };
+  return { currentId: 'sns-a', messages: { ...tree.messages,
+    [replyId]: { ...tree.messages[replyId], childrenIds: ['sns-u'] },
+    'sns-u': { id: 'sns-u', parentId: replyId, childrenIds: ['sns-a'], role: 'user', content: '外人的訊息' },
+    'sns-a': { id: 'sns-a', parentId: 'sns-u', childrenIds: [], role: 'assistant', content: '回外人的話' },
+  } };
+}
+
+describe('這一輪的回覆後面已經有外人的訊息（ADR-0372）：不自動送出，外人的訊息留在主線', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    captures.length = 0;
+    useInterjectionStore.setState({ bySession: {} });
+    mocks.syncSession.mockResolvedValue({ status: 'saved', representation: 'full', revision: 'full' });
+    mocks.adopt = withOutsiderAfter;
+    sessionsArr = [{ id: 'sess-A', title: 'A', messages: [], updatedAt: 1, agent_id: 'm1' }];
+  });
+  afterEach(() => { mocks.adopt = undefined; });
+
+  it.each(['completed', 'turn_spend_cap'])('%s：文字放回輸入框；自己再送就接在最後', async (ending) => {
+    const { result } = renderHook(() => useChatWithComposer(), { wrapper });
+    act(() => { result.current.setActiveSessionId('sess-A'); });
+    await act(async () => { await result.current.handleSend('q'); });
+    const first = captures[0];
+    act(() => {
+      useInterjectionStore.getState().add('sess-A', { id: 'loc-1', text: '補充', urgent: false,
+        status: 'undelivered', step: null, created_at: 1, local: true });
+      first.onChunk('half');
+      if (ending !== 'completed') first.onEvent({ type: 'touka_progress', kind: 'generation_failure', error_type: ending });
+    });
+    await act(async () => {
+      await first.onDone({ ...first.started, type: 'touka_stream_terminal',
+        ...(ending === 'completed'
+          ? { generation: 'completed', persistence: { status: 'failed', error_code: 1307 } }
+          : { generation: 'error', persistence: { status: 'skipped', reason: 'generation_failed' } }),
+      } as StreamTerminalEvent);
+    });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(captures).toHaveLength(1);
+    expect(result.current.inputValue).toBe('補充');
+    expect(getLinearMessages(result.current.history).map(m => m.content)).toEqual(['q', 'half', '外人的訊息', '回外人的話']);
+    mocks.adopt = undefined;
+    await act(async () => { await result.current.handleSend(); });
+    expect(captures[1].messages.map(m => m.content)).toEqual(
+      ['q', expect.stringMatching(/half$/), '外人的訊息', '回外人的話', '補充']);
   });
 });

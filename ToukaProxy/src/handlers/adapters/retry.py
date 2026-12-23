@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 import httpx2
 
+from src.utils.progress_events import SYSTEM_ENDS, TURN_SPEND_CAP
 from src.utils.time_utils import get_current_epoch
 
 from .base import RoundError
@@ -96,12 +97,13 @@ _CONTEXT_MESSAGES = re.compile(
     re.IGNORECASE,
 )
 CONTEXT_FULL_TEXT = "❌ **API 發生錯誤**\n\n`這一輪的內容超過模型能讀的範圍（context window）`"
-# StopFailure hook 的名稱照 Claude Code（ADR-0292）：內容太長對 hook 仍是 invalid_request
-_STOP_FAILURE_NAMES = {CONTEXT_TOO_LONG: "invalid_request"}
+# StopFailure hook 的名稱照 Claude Code（ADR-0292）：內容太長對 hook 仍是 invalid_request，
+# 一輪的花費上限它沒有對應的名稱
+_STOP_FAILURE_NAMES = {CONTEXT_TOO_LONG: "invalid_request", TURN_SPEND_CAP: "unknown"}
 # 失敗種類只會是這些；交給模型或寫進紀錄前對照它，表外的一律當 unknown（ADR-0318）
 KNOWN_ERROR_TYPES = frozenset(
     {*_STATUS_ERROR_TYPES.values(), *_BODY_ERROR_TYPES.values(), "server_error", "unknown",
-     CONTEXT_TOO_LONG}
+     CONTEXT_TOO_LONG, *SYSTEM_ENDS}
 )
 
 

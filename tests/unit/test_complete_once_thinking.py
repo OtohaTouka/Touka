@@ -250,9 +250,9 @@ def test_wire_max_output(state, requested, expected):
     assert completion._wire_max_output(state, requested) == expected
 
 
-def test_wire_payload_is_what_the_adapter_will_send():
+def test_sent_request_is_what_the_adapter_will_send():
     state = SimpleNamespace(kwargs={"model": "m"}, payload=None)
-    assert completion._wire_payload(state) == {"kwargs": {"model": "m"}, "payload": None}
+    assert completion.sent_request(state) == {"kwargs": {"model": "m"}, "payload": None}
 
 
 # ── 審查員等待時間（ADR-0271：只加長到 60 秒） ───────────────────────────

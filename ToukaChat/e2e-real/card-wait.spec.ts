@@ -1,6 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import { newSoulAccount, PASSWORD, seedChats } from "./lib/activity";
-import { adminLogin, sessionActivity, stopChat } from "./lib/api";
+import { adminLogin, autonomyConfig, sessionActivity, stopChat } from "./lib/api";
 import { paddedWriteRequest } from "./lib/constants";
 import { holdModelCall, modelHolding, releaseModel } from "./lib/control";
 import { approveButton } from "./lib/hook_checks";
@@ -62,19 +62,22 @@ test("審批卡等你回來；按「我先離開」收回，按「我還在」�
   await expect.poll(async () => (await sessionActivity(token)).streams).toEqual([]);
 });
 
-/** 重新開頁再走到安全設定，回傳每一個放寬類的開關（之後加的也算）。 */
+/** 重新開頁再走到安全設定的「少按卡」，回傳每一個開關（之後加的也算）。 */
 async function relaxationSwitches(page: Page) {
   await openChat(page);
   await openSideMenu(page);
   await page.getByRole("menuitem", { name: "設定", exact: true }).click();
   await page.getByText("系統管理", { exact: true }).first().click();
   await page.getByText("安全設定", { exact: true }).first().click();
+  await expect(page.getByRole("heading", { name: "少按卡", exact: true })).toBeVisible();
   const switches = page.locator('[role="switch"][id^="relaxation-"]');
   await expect(switches.first()).toBeVisible();
   return switches.all();
 }
 
-test("放寬類的開關：全部關掉存檔，重新開頁還是關；再打開也一樣", async ({ page }, info) => {
+test("少按卡：全部關掉存檔，重新開頁還是關、其他設定不變；再打開也一樣", async ({ page }, info) => {
+  const token = await adminLogin();
+  const before = await autonomyConfig(token);
   await loginInBrowser(page);
   for (const on of [false, true]) {
     for (const toggle of await relaxationSwitches(page)) {
@@ -88,7 +91,21 @@ test("放寬類的開關：全部關掉存檔，重新開頁還是關；再打�
     expect((await saved).status()).toBe(200);
     const [first, ...rest] = await relaxationSwitches(page);
     for (const toggle of [first, ...rest]) await expect(toggle).toBeChecked({ checked: on });
-    await first.scrollIntoViewIfNeeded();
-    await shot(page, info, on ? "switches-on" : "switches-off");
+    const after = await autonomyConfig(token);
+    expect(Object.values(after.relaxations ?? {})).toEqual([first, ...rest].map(() => on));
+    expect({ ...after, relaxations: before.relaxations }).toEqual(before);
+    await shot(page, info, on ? "switches-on" : "switches-off", first);
   }
+});
+
+test("一般使用者的設定裡沒有安全設定，看不到「少按卡」", async ({ page }) => {
+  const { email } = await newSoulAccount(await adminLogin(), "card-wait-member", ["CardWaitMemberSoul"]);
+  await loginInBrowser(page, email, PASSWORD);
+  await openChat(page);
+  await openSideMenu(page);
+  await page.getByRole("menuitem", { name: "設定", exact: true }).click();
+  await expect(page.getByText("主題設定", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("系統管理", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("安全設定", { exact: true })).toHaveCount(0);
+  await expect(page.locator('[role="switch"][id^="relaxation-"]')).toHaveCount(0);
 });

@@ -65,7 +65,7 @@
 ### 3. 🛡️ 身份物件化與 ABAC 安全矩陣 (Identity & ABAC) ⭐
 *   **身份物件化 (Identity SSOT)**：全系統（Router, Service, Resource 層）全面實施驗證後的 `AgentIdentity` 物件化，嚴禁使用原始 `str` ID。
 *   **多使用者 RBAC**：區分人類管理員 (`admin`) 與一般使用者。使用者透過 `users.json` 綁定其擁有的代理人清單。
-*   **三種模式 (Manual／Auto／YOLO，ADR-0246)**：Manual 每次問人；Auto 的安全類動作自動放行、終端與高風險工具先交審查員；YOLO 除黑名單與底線外全自動。底線（刪改資料、讀金鑰、改權限設定、改原始碼、系統破壞）寫在程式裡、只有人能核准。
+*   **三種模式 (Manual／Auto／YOLO，ADR-0246)**：Manual 每次問人；Auto 的安全類動作自動放行、終端與高風險工具先交審查員（例外：執行器裡、有人在場的網頁那一輪，整條只看不改的指令直接跑，ADR-0371）；YOLO 除黑名單與底線外全自動。底線（刪改資料、讀金鑰、改權限設定、改原始碼、系統破壞）寫在程式裡、只有人能核准。
 *   **管理員代理優化 (Assumption)**：確保管理員在 Assume 身分時保留管理特權，解決管理 API 的權限斷鏈。
 *   **法規即代碼 (LaC)**：實施 **TID251 (Physical Path Ban)**。嚴禁業務邏輯調用 `os.environ`、`subprocess` 或硬編碼路徑。由 `lint_ssot.py` 強制稽核。
 *   **環境與時間主權與環境感知載入 (Full-stack & Env Selection)**：遷移至 Pydantic `BaseSettings`。嚴禁直接訪問原生環境變數。後端（含 `ToukaProxy` 與 `ToukaHeartbeat`）支援環境感知（Environment-Aware）的 `.env` 互斥載入機制：整合執行時僅加載根目錄 `.env`，獨立執行時僅加載子專案自身的 `.env`，防配置交叉污染。前端透過 `guard_env.ts` 攔截 `process.env` 調用。

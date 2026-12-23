@@ -960,18 +960,24 @@
       "cost_cap_label": "Cost Cap",
       "cost_cap_desc": "When enabled, autonomous actions stop once the agent's accumulated cost reaches the limit.",
       "cost_cap_enable_label": "Enable cost cap",
-      "cost_cap_limit_label": "Max total cost (USD)"
+      "cost_cap_limit_label": "Max total cost (USD)",
+      "turn_cap_label": "Spending limit per turn",
+      "turn_cap_desc": "A turn stops once it has spent this much; press Continue to carry on with a fresh limit. It finishes the step in progress first, so a very long conversation can go over by a few dollars. The reviewer, subagents and condensing all count. Only administrators can change this.",
+      "turn_cap_enable_label": "Enable the spending limit per turn",
+      "turn_cap_limit_label": "Max per turn (USD)"
     },
     "relaxations": {
-      "title": "Relaxation switches",
-      "description": "Only a human admin can change these; turning one off restores the original behavior.",
+      "title": "Fewer approval cards",
+      "description": "These save you some approval cards; only a human admin can change them. Reading .env directly or pushing still needs you.",
       "save_button": "Save switches",
       "card_waits_for_owner": "Approval cards wait for you",
-      "card_waits_for_owner_help": "In a turn you are present for, approval cards no longer auto-reject after 3 minutes: they wait until you decide, press stop, the turn ends, or you step away or do nothing for over an hour. Turned off, new cards go back to 3 minutes."
+      "card_waits_for_owner_help": "Turned off, new approval cards are rejected automatically if nobody answers within 3 minutes.",
+      "readonly_commands": "Read-only commands run directly",
+      "readonly_commands_help": "Turned off, commands like ls and cat go to the reviewer first in Auto, and chains of them do not run on their own in YOLO. While on, a search of a whole folder (grep -r) can read the project's .env without a review."
     },
     "auto_reviewer": {
       "title": "Auto reviewer",
-      "description": "In Auto mode, before the agent runs a command or a high-risk tool, this model checks whether it matches what you asked for.",
+      "description": "In Auto mode, before the agent runs a command (except simple read-only ones) or a high-risk tool, this model checks whether it matches what you asked for.",
       "model_label": "Reviewer model",
       "unset_option": "Not set",
       "suggestion": "Suggested: Claude Haiku 5.5. Nothing is selected for you.",
@@ -1805,6 +1811,10 @@
           "no_approval_channel": "No one could approve",
           "legacy_unisolated": "No isolation, old channel cannot ask"
         },
+        "auto_allows_by_code": "Ran without asking",
+        "auto_allow": {
+          "readonly_command": "Read-only commands (no reviewer)"
+        },
         "grants_by_code": "Changes to permissions",
         "grant": {
           "grant_created": "Noted",
@@ -1967,6 +1977,7 @@
       "context_trimmed_other": "Cleared {{count}} earlier tool results to make room; this turn goes on.",
       "context_compacted": "Earlier content condensed (about {{before_k}}K→{{after_k}}K tokens)",
       "context_compaction_stuck": "Earlier content was condensed and still doesn't fit, so this turn stops here.",
+      "output_truncated": "The reply hit the model's length limit and was cut off. You can ask it to carry on.",
       "review_grant_quote": "Based on your words: \"{{quote}}\"",
       "review_grant_cut": "(continues)",
       "review_grant_open": "See the full quote or delete it",
@@ -1976,6 +1987,12 @@
     },
     "interrupted_turn": {
       "heading": "Touka restarted while this turn was halfway done",
+      "heading_time_limit": "This turn ran for 12 hours, so it stopped here",
+      "heading_spend_cap": "This turn reached its spending limit, so it stopped here",
+      "heading_buffer_full": "This turn produced too much content, so it stopped here",
+      "heading_signed_out": "The account that started this turn lost its sign-in or permission, or the soul changed owner, so it stopped here",
+      "spent": "This turn spent {{cost}}; the limit is {{cap}}.",
+      "spent_estimated": "This model's price is an estimate. You can set the real price in model_pricing.json; use 0 for free local models.",
       "unknown_steps": "These steps may or may not have run:",
       "continue": "Continue",
       "continue_hint": "You can also just type.",
@@ -2300,7 +2317,7 @@
     "auth_switcher": {
       "levels": {
         "manual_desc": "Every non-read action needs your approval",
-        "auto_desc": "Auto-run read-only and low-risk actions; commands and risky ones go to the reviewer first, then to you if it cannot decide",
+        "auto_desc": "Auto-run read-only and low-risk actions; commands (except simple read-only ones) and risky actions go to the reviewer first, then to you if it cannot decide",
         "yolo_desc": "Fully automatic execution (except blacklist and hard floor)"
       },
       "confirm": {
@@ -2899,7 +2916,7 @@
     },
     "reviewer_rules": {
       "title": "Rules for the reviewer",
-      "explain": "When the Auto mode reviewer would let an action run, it checks the action against these rules once more; if it may break them, you decide. Rules only make the review stricter; they never let an action that needs you run on its own. They only cover actions that go to the reviewer, such as commands and deleting files; writing or editing files in the project runs without review in Auto mode, so the rules do not cover it.",
+      "explain": "When the Auto mode reviewer would let an action run, it checks the action against these rules once more; if it may break them, you decide. Rules only make the review stricter; they never let an action that needs you run on its own. They only cover actions that go to the reviewer, such as most commands and deleting files. In Auto mode, writing or editing files in the project and, while you are present, simple read-only commands (ls, cat, grep and so on) run without review, so the rules do not cover them. To send those commands to the reviewer too, ask an admin to turn off \"Read-only commands run directly\" under \"Fewer approval cards\" in the security settings.",
       "field_label": "Rules for the reviewer",
       "placeholder": "For example: never git push; never delete files outside build/.",
       "char_count": "{{n}} / {{max}} characters",
@@ -3022,6 +3039,8 @@
       "tool_retry": "Retry {{attempt}}/{{max}}",
       "token_usage": "{{total}} tok this round · ${{cost}}",
       "review_usage": "Reviewer ${{cost}}",
+      "turn_spend": "This turn {{cost}}",
+      "turn_spend_capped": "This turn {{cost}} / {{cap}}",
       "compaction_running": "Condensing the earlier conversation…",
       "compaction_done": "Earlier conversation condensed",
       "compaction_failed": "Couldn't condense the earlier conversation; this turn goes on"
@@ -3276,6 +3295,7 @@
       "save_failed": "Failed to save the session",
       "scope_mismatch": "This conversation cannot be used for the requested target",
       "prompt_stopped": "This reply was stopped before it started",
+      "turn_running": "This conversation already has a reply running; wait for it to finish or stop it, then try again",
       "old_home_read_only": "This was a home conversation before; set it as home again to continue it",
       "old_home_not_deletable": "A former home conversation can be deleted once its handover finishes",
       "interjection_queue_full": "Too many messages added to this reply",

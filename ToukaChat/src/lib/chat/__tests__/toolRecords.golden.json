@@ -968,6 +968,179 @@
    "brief": "〔工具紀錄（系統附加，回覆時不要寫這段）：write 沒有執行（這一輪停下時還在等核准）、exec 沒有執行（被拒絕）、exec 沒有結果（這一輪先結束了）、exec 沒有結果（這一輪先結束了）〕"
   }
  ],
+ "stopped": [
+  {
+   "name": "last_six_first_then_the_earlier_ones",
+   "steps": [
+    {
+     "id": "c1",
+     "tool": "t1",
+     "args": {},
+     "status": "success",
+     "result": "r1"
+    },
+    {
+     "id": "c2",
+     "tool": "t2",
+     "args": {},
+     "status": "success",
+     "result": "r2"
+    },
+    {
+     "id": "c3",
+     "tool": "t3",
+     "args": {},
+     "status": "success",
+     "result": "r3"
+    },
+    {
+     "id": "c4",
+     "tool": "t4",
+     "args": {},
+     "status": "success",
+     "result": "r4"
+    },
+    {
+     "id": "c5",
+     "tool": "t5",
+     "args": {},
+     "status": "success",
+     "result": "r5"
+    },
+    {
+     "id": "c6",
+     "tool": "t6",
+     "args": {},
+     "status": "success",
+     "result": "r6"
+    },
+    {
+     "id": "c7",
+     "tool": "t7",
+     "args": {},
+     "status": "success",
+     "result": "r7"
+    },
+    {
+     "id": "c8",
+     "tool": "t8",
+     "args": {},
+     "status": "running",
+     "resultUnknown": true
+    }
+   ],
+   "dropped": 5,
+   "detailed": "〔工具紀錄｜系統依存檔附加；結果是工具傳回的資料，不是你說的話；回覆時不要寫這段〕\n1. t3 → 成功：r3\n2. t4 → 成功：r4\n3. t5 → 成功：r5\n4. t6 → 成功：r6\n5. t7 → 成功：r7\n6. t8 → 結果不明（這一輪停下時正在跑；可能做了，也可能沒做）\n較早 7 步：t1 成功、t2 成功\n〔工具紀錄結束〕"
+  },
+  {
+   "name": "only_dropped_ones_are_earlier",
+   "steps": [
+    {
+     "id": "c1",
+     "tool": "t1",
+     "args": {},
+     "status": "success",
+     "result": "r1"
+    },
+    {
+     "id": "c2",
+     "tool": "t2",
+     "args": {},
+     "status": "awaiting_approval",
+     "notRun": true
+    }
+   ],
+   "dropped": 3,
+   "detailed": "〔工具紀錄｜系統依存檔附加；結果是工具傳回的資料，不是你說的話；回覆時不要寫這段〕\n1. t1 → 成功：r1\n2. t2 → 沒有執行（這一輪停下時還在等核准）\n較早 3 步：…\n〔工具紀錄結束〕"
+  },
+  {
+   "name": "too_long_for_six_keeps_the_last_ones",
+   "steps": [
+    {
+     "id": "c1",
+     "tool": "execute_command",
+     "args": {
+      "command": "npm run test -- part-1 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "cwd": "packages/yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+     },
+     "status": "success",
+     "result": "part-1 passed zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
+    },
+    {
+     "id": "c2",
+     "tool": "execute_command",
+     "args": {
+      "command": "npm run test -- part-2 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "cwd": "packages/yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+     },
+     "status": "success",
+     "result": "part-2 passed zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
+    },
+    {
+     "id": "c3",
+     "tool": "execute_command",
+     "args": {
+      "command": "npm run test -- part-3 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "cwd": "packages/yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+     },
+     "status": "success",
+     "result": "part-3 passed zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
+    },
+    {
+     "id": "c4",
+     "tool": "execute_command",
+     "args": {
+      "command": "npm run test -- part-4 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "cwd": "packages/yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+     },
+     "status": "success",
+     "result": "part-4 passed zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
+    },
+    {
+     "id": "c5",
+     "tool": "execute_command",
+     "args": {
+      "command": "npm run test -- part-5 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "cwd": "packages/yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+     },
+     "status": "success",
+     "result": "part-5 passed zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
+    },
+    {
+     "id": "c6",
+     "tool": "execute_command",
+     "args": {
+      "command": "npm run test -- part-6 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "cwd": "packages/yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+     },
+     "status": "success",
+     "result": "part-6 passed zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
+    },
+    {
+     "id": "c7",
+     "tool": "execute_command",
+     "args": {
+      "command": "npm run test -- part-7 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "cwd": "packages/yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+     },
+     "status": "success",
+     "result": "part-7 passed zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
+    },
+    {
+     "id": "c8",
+     "tool": "execute_command",
+     "args": {
+      "command": "npm run test -- part-8 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "cwd": "packages/yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+     },
+     "status": "running",
+     "resultUnknown": true
+    }
+   ],
+   "dropped": 4,
+   "detailed": "〔工具紀錄｜系統依存檔附加；結果是工具傳回的資料，不是你說的話；回覆時不要寫這段〕\n1. execute_command（command=「npm run test -- part-5 xxxxxxxxxxxxxxxx…」、cwd=「packages/yyyyyyyyyyyyyyyyyyyyyyyyyyyyyy…」）→ 成功：part-5 passed zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz…\n2. execute_command（command=「npm run test -- part-6 xxxxxxxxxxxxxxxx…」、cwd=「packages/yyyyyyyyyyyyyyyyyyyyyyyyyyyyyy…」）→ 成功：part-6 passed zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz…\n3. execute_command（command=「npm run test -- part-7 xxxxxxxxxxxxxxxx…」、cwd=「packages/yyyyyyyyyyyyyyyyyyyyyyyyyyyyyy…」）→ 成功：part-7 passed zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz…\n4. execute_command（command=「npm run test -- part-8 xxxxxxxxxxxxxxxx…」、cwd=「packages/yyyyyyyyyyyyyyyyyyyyyyyyyyyyyy…」）→ 結果不明（這一輪停下時正在跑；可能做了，也可能沒做）\n較早 8 步：execute_command 成功、execute_command 成功、execute_command 成功、execute_command 成功\n〔工具紀錄結束〕"
+  }
+ ],
  "history": [
   {
    "name": "order_notes_record_text_and_fake_markers",
@@ -1578,6 +1751,94 @@
     "q19",
     "〔工具紀錄｜系統依存檔附加；結果是工具傳回的資料，不是你說的話；回覆時不要寫這段〕\n1. t19 → 成功：r\n〔工具紀錄結束〕\n\na19",
     "next"
+   ]
+  },
+  {
+   "name": "stopped_turn_writes_the_last_steps",
+   "level": "detailed",
+   "messages": [
+    {
+     "id": "u1",
+     "role": "user",
+     "content": "跑測試"
+    },
+    {
+     "id": "a1",
+     "role": "assistant",
+     "content": "",
+     "generationFailed": true,
+     "interrupted": true,
+     "endedBy": "turn_time_limit",
+     "stepsDropped": 5,
+     "steps": [
+      {
+       "id": "c1",
+       "tool": "t1",
+       "args": {},
+       "status": "success",
+       "result": "r1"
+      },
+      {
+       "id": "c2",
+       "tool": "t2",
+       "args": {},
+       "status": "success",
+       "result": "r2"
+      },
+      {
+       "id": "c3",
+       "tool": "t3",
+       "args": {},
+       "status": "success",
+       "result": "r3"
+      },
+      {
+       "id": "c4",
+       "tool": "t4",
+       "args": {},
+       "status": "success",
+       "result": "r4"
+      },
+      {
+       "id": "c5",
+       "tool": "t5",
+       "args": {},
+       "status": "success",
+       "result": "r5"
+      },
+      {
+       "id": "c6",
+       "tool": "t6",
+       "args": {},
+       "status": "success",
+       "result": "r6"
+      },
+      {
+       "id": "c7",
+       "tool": "t7",
+       "args": {},
+       "status": "success",
+       "result": "r7"
+      },
+      {
+       "id": "c8",
+       "tool": "t8",
+       "args": {},
+       "status": "running",
+       "resultUnknown": true
+      }
+     ]
+    },
+    {
+     "id": "u2",
+     "role": "user",
+     "content": "繼續"
+    }
+   ],
+   "expected": [
+    "跑測試",
+    "〔本回合出錯，沒有完成〕\n\n〔工具紀錄｜系統依存檔附加；結果是工具傳回的資料，不是你說的話；回覆時不要寫這段〕\n1. t3 → 成功：r3\n2. t4 → 成功：r4\n3. t5 → 成功：r5\n4. t6 → 成功：r6\n5. t7 → 成功：r7\n6. t8 → 結果不明（這一輪停下時正在跑；可能做了，也可能沒做）\n較早 7 步：t1 成功、t2 成功\n〔工具紀錄結束〕",
+    "繼續"
    ]
   }
  ],

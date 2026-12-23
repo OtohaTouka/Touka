@@ -35,12 +35,14 @@ from src.services import continuity_events as ce
 from src.services.continuity_service import HeartbeatWake
 from src.services.hooks import stopping
 from src.services.tool_errors import VALIDATION_ERROR
+from src.services.turn_spend import turn_spend
 from src.tools.builtin import memory as proxy_memory_gateway
 from src.tools.mission_tools import mission_tools
 from src.utils import task_utils
 from src.utils.async_db import init_db_async, session_service, set_system_setting
 from src.utils.continuity_events_db import agent_epoch_key, list_agent_events
 from src.utils.history_manager import TreeMessageManager
+from src.utils.interrupted_turn import continuable
 from src.utils.time_utils import get_current_epoch
 
 if TYPE_CHECKING:
@@ -282,6 +284,104 @@ async def test_a_model_error_run_records_only_a_known_error_kind(
     await _run_loop(monkeypatch, soul, pulse)
     (finished,) = [e for e in await _events(soul) if e["kind"] == "heartbeat_finished"]
     assert (finished["metadata"]["end"], finished["metadata"]["error"]) == ("model_error", recorded)
+
+
+def _busy(monkeypatch: pytest.MonkeyPatch, *answers: bool) -> None:
+    left = list(answers)
+    monkeypatch.setattr(
+        hb.stream_buffer_service, "is_busy",
+        lambda _sid, *, incognito: not incognito and bool(left) and left.pop(0),
+    )
+
+
+async def test_a_busy_conversation_skips_only_that_pulse(monkeypatch: pytest.MonkeyPatch) -> None:
+    """對話忙的那個脈衝略過、不扣配額（配額在脈衝裡扣），剩下的照樣輪到；紀錄看得到原因."""
+    ran: list[Any] = []
+
+    async def pulse(_sid: str, _identity: Any, _model: Any, ctx: Any, *_a: Any, **_k: Any) -> int:
+        ran.append(ctx.get("heartbeat_wake").pulse)
+        return 1
+
+    monkeypatch.setattr(hb.asyncio, "sleep", AsyncMock())
+    _busy(monkeypatch, True, False, True, False)
+    soul = _soul()
+    sid = await _run_loop(monkeypatch, soul, pulse, pulse_count=4)
+    assert ran == [2, 4]
+    events = await _events(soul)
+    (finished,) = [e for e in events if e["kind"] == "heartbeat_finished"]
+    assert (finished["metadata"]["pulses_done"], finished["metadata"]["end"]) == (2, "completed")
+    skipped = [e for e in events if e["kind"] == "heartbeat_skipped"]
+    assert skipped and {e["metadata"]["reason"] for e in skipped} == {"busy"}
+    assert {e["session_id"] for e in skipped} == {sid}
+
+
+async def test_a_run_that_never_got_a_turn_ends_as_busy(monkeypatch: pytest.MonkeyPatch) -> None:
+    pulse = AsyncMock(return_value=1)
+    monkeypatch.setattr(hb.asyncio, "sleep", AsyncMock())
+    _busy(monkeypatch, True, True)
+    soul = _soul()
+    await _run_loop(monkeypatch, soul, pulse, pulse_count=2)
+    pulse.assert_not_awaited()
+    (finished,) = [e for e in await _events(soul) if e["kind"] == "heartbeat_finished"]
+    assert (finished["metadata"]["pulses_done"], finished["metadata"]["end"]) == (0, "busy")
+
+
+@pytest.mark.parametrize("busy", [True, False])
+async def test_a_failed_run_does_not_write_into_a_busy_conversation(
+    monkeypatch: pytest.MonkeyPatch, busy: bool
+) -> None:
+    """脈衝跑到一半有人開了新的一輪：出錯的那一則寫進去也會移走它的基底."""
+    _busy(monkeypatch, False, busy)
+    await _run_loop(monkeypatch, _soul(), _pulse_error)
+    assert hb.session_service.append_message_to_session.called is (not busy)
+
+
+async def test_each_pulse_starts_a_new_ledger(monkeypatch: pytest.MonkeyPatch) -> None:
+    """脈衝共用 ctx：花費與上限每個脈衝從零算（ADR-0372）."""
+    seen: list[Any] = []
+
+    async def pulse(_sid: str, _identity: Any, _model: Any, ctx: Any, *_a: Any, **_k: Any) -> int:
+        ledger = turn_spend(ctx)
+        seen.append((ledger, ledger.spent_usd))
+        ledger.spent_usd = 4.0
+        return 1
+
+    monkeypatch.setattr(hb.asyncio, "sleep", AsyncMock())
+    await _run_loop(monkeypatch, _soul(), pulse, pulse_count=2)
+    assert [spent for _ledger, spent in seen] == [0.0, 0.0] and seen[0][0] is not seen[1][0]
+
+
+async def test_capped_pulse_ends_the_run_as_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    """剩下的脈衝不跑：再寫一則的話，停下的那則底下就有節點、不能按「繼續」."""
+    pulses: list[int] = []
+
+    async def pulse(_sid: str, _identity: Any, _model: Any, ctx: Any, *_a: Any, **_k: Any) -> int:
+        pulses.append(1)
+        ctx["model_failed"], ctx["model_error_type"] = True, "turn_spend_cap"
+        return 1
+
+    soul = _soul()
+    await _run_loop(monkeypatch, soul, pulse, pulse_count=3)
+    (finished,) = [e for e in await _events(soul) if e["kind"] == "heartbeat_finished"]
+    assert pulses == [1] and finished["metadata"]["end"] == "budget"
+    assert "error" not in finished["metadata"]
+
+
+@pytest.mark.parametrize("error_type", [None, "overloaded", "turn_spend_cap"])
+def test_a_capped_pulse_can_be_continued(error_type: str | None) -> None:
+    steps = {"steps": [{"id": "c", "tool": "t", "status": "awaiting_approval"}]}
+    ctx = PipelineContext(model_failed=error_type is not None, model_error_type=error_type)
+    fields = hb._failed_pulse_fields(ctx, steps)
+    if error_type is None:
+        assert fields == steps
+    elif error_type == "overloaded":
+        assert fields == {**steps, "generationFailed": True}
+    else:
+        assert fields["endedBy"] == "turn_spend_cap" and fields["steps"][0]["notRun"] is True
+        tree = {"currentId": "a", "messages": {
+            "a": {"id": "a", "role": "assistant", "name": "Soul", "childrenIds": [], **fields}
+        }}
+        assert continuable(tree, "a")
 
 
 async def test_each_pulse_starts_without_the_previous_error_kind(

@@ -1,6 +1,8 @@
 # ADR-0081: 游標續傳可恢復串流（生成與連線解耦 ＋ 伺服器端串流緩衝）
 
 **狀態**: ✅ 已接受（身分語意修訂 by [ADR-0132](0132-session-owner-attribution.md)：_persist_assistant_turn 人類呼叫者改 upsert identity=None＋owner_user_id（修 human UUID 污染 agent_id）；游標續傳串流機制本身不變）
+
+> 2026-12-23 [ADR-0372](0372-turn-limits-and-spend-cap.md) 修訂：孤兒保險改成看工作還在不在（還在做的最久 12 小時）、保活行不存進緩衝、另有 64 MiB 位元組上限；系統結束先給原因，存好才送終態。
 **日期**: 2026-06-11
 **影響範圍**: ToukaProxy（dispatcher/串流緩衝/UI 端點）＋ ToukaChat（resume 接回）
 **關鍵字**: StreamBufferService, resumable stream, 游標續傳, starting_after, producer 解耦, 重整恢復

@@ -24,6 +24,7 @@ from src.models.policy import PolicyDecision
 from src.services import tool_errors
 from src.services import tool_executor as executor_module
 from src.services.permission_service import permission_service
+from src.utils.progress_events import SYSTEM_ENDS, generation_failure_event
 from src.utils.text_position import sse_text_delta, utf16_len
 from src.utils.tool_events import (
     TOOL_ERROR,
@@ -147,7 +148,7 @@ def test_lengths_are_utf16_units_like_javascript_strings() -> None:
 
 
 def test_a_reused_id_moves_to_the_executed_cap_and_respects_it() -> None:
-    """讓出那一步就算執行過的：執行過的已經滿 30 步時丟掉，被擋下的名額空出來."""
+    """讓出那一步就算執行過的：執行過的已經滿 30 步時丟掉最舊的，被擋下的名額空出來."""
     executed = [
         event for i in range(MAX_STORED_STEPS) for event in (_start(f"c{i}"), _done(f"c{i}"))
     ]
@@ -156,7 +157,7 @@ def test_a_reused_id_moves_to_the_executed_cap_and_respects_it() -> None:
     steps = collector.steps
     executed_ids = [s["id"] for s in steps if not s.get("blocked")]
     blocked_ids = [s["id"] for s in steps if s.get("blocked")]
-    assert executed_ids == [f"c{i}" for i in range(MAX_STORED_STEPS)]
+    assert executed_ids == [f"c{i}" for i in range(1, MAX_STORED_STEPS)] + ["x"]
     assert blocked_ids == [f"b{i}" for i in range(MAX_BLOCKED_STEPS)]
     assert collector.node_fields()[STEPS_DROPPED_FIELD] == 1
     # 名額有空出來：被擋下的再來一個就超過，算進丟掉的
@@ -166,10 +167,8 @@ def test_a_reused_id_moves_to_the_executed_cap_and_respects_it() -> None:
 
 def test_a_reused_id_dropped_at_the_cap_ignores_its_later_failure() -> None:
     """讓出時丟掉的那一步，後來又來失敗結果（例如核准被拒），不會變回一列「沒有執行」."""
-    executed = [
-        event for i in range(MAX_STORED_STEPS) for event in (_start(f"c{i}"), _done(f"c{i}"))
-    ]
-    collector = _collect(*executed, _blocked("x"), _start("x", "read"), _blocked("x"))
+    running = [_start(f"c{i}") for i in range(MAX_STORED_STEPS)]  # 都還在跑：沒得丟
+    collector = _collect(*running, _blocked("x"), _start("x", "read"), _blocked("x"))
     assert all(s["id"] != "x" for s in collector.steps)
     assert collector.node_fields()[STEPS_DROPPED_FIELD] == 1
 
@@ -231,8 +230,33 @@ def test_thirty_executed_steps_still_leave_room_for_blocked_ones() -> None:
     ]
     collector = _collect(*executed, _blocked("b1"), _start("extra"), _done("extra"))
     ids = [s["id"] for s in collector.steps]
-    assert ids == [f"c{i}" for i in range(MAX_STORED_STEPS)] + ["b1"]
+    assert ids == [f"c{i}" for i in range(1, MAX_STORED_STEPS)] + ["b1", "extra"]
     assert collector.node_fields()[STEPS_DROPPED_FIELD] == 1
+
+
+def test_the_oldest_finished_step_makes_room_not_a_running_or_waiting_one() -> None:
+    """停下時正在跑、在等核准的一定留著；丟掉的那一步後來又有結果也不會變回來（ADR-0372）."""
+    waiting = tool_approval_request_event(exec_id="e", call_id="wait", tool="t", args_preview={},
+                                          agent_id="A", risk="high", timeout_s=1)
+    executed = [
+        event for i in range(MAX_STORED_STEPS) for event in (_start(f"c{i}"), _done(f"c{i}"))
+    ]
+    collector = _collect(_start("slow"), waiting, *executed, _done("c0"))
+    ids = [s["id"] for s in collector.steps]
+    assert ids == ["slow", "wait"] + [f"c{i}" for i in range(2, MAX_STORED_STEPS)]
+    assert collector.node_fields()[STEPS_DROPPED_FIELD] == 2
+
+
+@pytest.mark.parametrize("reason", sorted(SYSTEM_ENDS))
+def test_the_reason_the_system_ended_the_turn_is_kept(reason: str) -> None:
+    assert _collect(generation_failure_event(reason)).node_fields() == {"endedBy": reason}
+
+
+@pytest.mark.parametrize("error_type", ["overloaded", "unknown", "", None, ["turn_time_limit"]])
+def test_other_failures_are_not_a_system_end(error_type: Any) -> None:
+    event = {"type": "touka_progress", "kind": "generation_failure", "error_type": error_type}
+    other = {"type": "touka_progress", "kind": "token_usage", "error_type": "turn_time_limit"}
+    assert _collect(event, other).node_fields() == {}
 
 
 def test_a_result_for_a_dropped_step_does_not_come_back_as_blocked() -> None:

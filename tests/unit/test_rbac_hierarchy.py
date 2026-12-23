@@ -105,12 +105,12 @@ def test_auth_level_readonly_interception(temp_permission_service, mock_identity
     agent = mock_identity(agent_id="test_agent", role="Base")
 
     # 未分類工具（default dangerous）：舊 DENY → 要人核准（事先核准的變寬 ③）
-    res = temp_permission_service.get_execution_strategy("write_file", {}, agent, ctx)
+    res = temp_permission_service.get_execution_strategy("write_file", {}, agent, ctx).effect
     assert res == "CONFIRM"
 
     # read_only 類工具應被 ALLOW（全等級免 HITL；舊「工具塞指令白名單」做法已汰換）
     temp_permission_service.policies.tool_risk.tools["read_file"] = "read_only"
-    res = temp_permission_service.get_execution_strategy("read_file", {}, agent, ctx)
+    res = temp_permission_service.get_execution_strategy("read_file", {}, agent, ctx).effect
     assert res == "ALLOW"
 def test_auth_level_manual_confirmation(temp_permission_service, mock_identity):
     """驗證 Manual 與 Auto 模式下的決策邏輯（H1 決策表；ADR-0246 三模式）"""
@@ -119,12 +119,12 @@ def test_auth_level_manual_confirmation(temp_permission_service, mock_identity):
 
     # 1. Manual 模式下，safe 類工具也應回傳 CONFIRM（read_only 以外一律問人）
     temp_permission_service.policies.tool_risk.tools["query_memory"] = "safe"
-    res = temp_permission_service.get_execution_strategy("query_memory", {}, agent, ctx)
+    res = temp_permission_service.get_execution_strategy("query_memory", {}, agent, ctx).effect
     assert res == "CONFIRM"
 
     # 2. Auto 模式下，safe 類應回傳 ALLOW
     ctx_safe = {"auth_level": "Auto"}
-    res = temp_permission_service.get_execution_strategy("query_memory", {}, agent, ctx_safe)
+    res = temp_permission_service.get_execution_strategy("query_memory", {}, agent, ctx_safe).effect
     assert res == "ALLOW"
 
     # 3. Auto 模式下，終端指令（一律 dangerous）交給審查員（REVIEW，U2c-3）
@@ -133,5 +133,5 @@ def test_auth_level_manual_confirmation(temp_permission_service, mock_identity):
         {"command": "ls"},
         agent,
         ctx_safe,
-    )
+    ).effect
     assert res == "REVIEW"

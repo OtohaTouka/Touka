@@ -55,6 +55,7 @@ from src.utils.git_command import (
     GIT_STASH_READ_ACTIONS,
 )
 from src.utils.repo_paths import folded_name
+from src.utils.shell_parse import shell_statements, substitutions
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -134,6 +135,7 @@ _PREFIX_WORDS: Final = frozenset(
     {*_PREFIX_VALUE_OPTIONS, *_PS_WORDS, "nohup", "exec", "command", "busybox", "setsid"}
     | {"chrt", "taskset", "builtin"}
 )
+_ARGV0_OPTIONS: Final = {"env": frozenset({"-a", "--argv0"}), "exec": frozenset({"-a"})}
 _HEDGES: Final = 2  # 帶值選項後面的字也當指令試，每段最多試幾次（ADR-0341）
 _SHELL_WORDS: Final = frozenset({"bash", "sh", "zsh", "cmd", "powershell", "pwsh"})
 _INLINE_FLAGS: Final = frozenset({"-c", "/c", "/k", "-command"})  # 後面整段是另一條指令
@@ -176,13 +178,17 @@ _COPY_WORDS: Final = frozenset({"cp", "scp", "rsync", "copy-item", "cpi", "xcopy
 # 路徑元件（小寫）：資料、金鑰、政策目錄、原始碼
 _DATA_PARTS: Final = frozenset({"data", "soul", "legacy"})
 # hooks.json：http hook 的標頭照字面存，可能有權杖（ADR-0292），讀和寫都算金鑰
-_SECRET_FILES: Final = frozenset({"users.json", "connections.json", "hooks.json"})
+SECRET_FILES: Final = frozenset({"users.json", "connections.json", "hooks.json"})
+_ENV_SAMPLES: Final = frozenset(
+    {".env", ".env.local", ".env.development", ".env.production"}
+    | {".env.dev", ".env.test", ".env.staging", ".env.prod"}
+)
 # 心跳存 heartbeat_token 的 config.json：awaken._resolve_config_file 的預設位置
 # ToukaHeartbeat/config.json，與 compose 掛進心跳容器的 ToukaHeartbeat/config/
 _HB: Final = "toukaheartbeat"
 # 小幫手的配對檔存著蓋章用的鑰匙（ADR-0317）：local_bridge_pairing 的位置
 _PAIRING: Final = "local_bridge"
-_SECRET_TAILS: Final = (
+SECRET_TAILS: Final = (
     (_HB, "config.json"),
     (_HB, "config", "config.json"),
     (_PAIRING, "pairing.json"),
@@ -208,12 +214,6 @@ _MOUNTINFO: Final = Path("/proc") / "self" / "mountinfo"  # Linux 核心介面�
 _DOCKER_VOLUME_LAYOUT: Final = ("volumes", "_data")
 # --- F8：git（ADR-0341）---
 _CONTINUATION_RE: Final = re.compile(r"\\\r?\n")  # 反斜線接換行＝同一行
-_SHELL_OPERATORS: Final = frozenset("();<>|&\n\r`")  # 沒有引號時分句；< > 是重導向
-_SHELL_PLAIN_RE: Final = re.compile(r"[^\s\\'\"$();<>|&`]+")  # POSIX：反斜線是跳脫
-_WINDOWS_PLAIN_RE: Final = re.compile(r"[^\s'\"$();<>|&`]+")  # cmd、PowerShell：反斜線是路徑
-_DOUBLE_QUOTED_RE: Final = re.compile(r'[^"\\]+')
-_DOUBLE_QUOTE_ESCAPES: Final = frozenset('"\\$`')  # 雙引號裡反斜線只跳脫這幾個
-_REDIRECT_OP_RE: Final = re.compile(r"&?[<>]+[&|-]?")  # 2>&1、> out、<<-EOF、<<<'x'、&>
 _HEREDOC_RE: Final = re.compile(  # 引號、跳脫、註解裡的 << 不算（先吃掉）
     r"\\.|'[^']*(?:'|\Z)|\"(?:[^\"\\]|\\.)*(?:\"|\Z)|(?<![^\s;&|()])#[^\n]*"
     r"|(?<!<)<<(?!<)-?[ \t]*(['\"]?)([\w.-]+)\1(?![^\s;&|<>()])"
@@ -282,10 +282,11 @@ def floor_tool_action(tool: str, args: dict[str, Any]) -> str | None:
 
 def _classify_shell(command: str) -> FloorCategory | None:
     """F1–F7 看路徑與動詞；都沒命中才看 F8（同時命中時回報原本的類別，效果相同）。"""
-    return _classify_paths(command) or ("F8" if _is_git_floor(command) else None)
+    return classify_shell_paths(command) or ("F8" if _is_git_floor(command) else None)
 
 
-def _classify_paths(command: str) -> FloorCategory | None:
+def classify_shell_paths(command: str) -> FloorCategory | None:
+    """F1–F7（不含 F8）：``readonly_command`` 再看一次時只用這一半，那裡的程式名單沒有 git。"""
     segments = [*_SEGMENT_RE.split(command), *_SEGMENT_OR_QUOTE_RE.split(command)]
     finds = _find_commands(command)
     words = [*(w for segment in segments for w in _command_candidates(segment)), *finds]
@@ -320,19 +321,22 @@ def _command_candidates(segment: str) -> list[list[str]]:
 
 
 def _candidates(tokens: list[str]) -> list[list[str]]:
-    """去掉 VAR=x 與 sudo／timeout 等前綴（連同參數），回可能的指令開頭。
+    """去掉 VAR=x、保留字（``do``、``then``）與 sudo／timeout 等前綴（連同參數），回可能的指令開頭。
 
     帶值選項後面那個字照「是值」往下找，前 ``_HEDGES`` 個也當指令試（選項表可能不準）。照（位置、
     前綴指令、前一個是不是帶值選項）記住走過的地方：一長串前綴也是線性時間、不遞迴（原本兩種
-    解讀都遞迴試，是指數時間；ADR-0341）。
+    解讀都遞迴試，是指數時間；ADR-0341）。保留字後面、``exec -a``／``env -a`` 的值後面另走一條路
+    （``beyond``），排到最後（``todo`` 的最底下），不佔掉原本會試的次數；原本的讀法照樣留著（前綴
+    選項的值只有保留字開頭的那一份看得到）：只會多認得，不會少認得。原本的路上只有前 ``_HEDGES`` 個
+    ``-a`` 另走，另走的路和原本的路共用試的次數：一句最多 8 份，不會跟著長度增加（ADR-0371）。
     """
     flags: tuple[list[int], list[int], list[bool]] | None = None
     found: dict[int, None] = {}
-    seen: set[tuple[int, str, bool]] = set()
-    todo, hedges = [(0, "", False)], _HEDGES
+    seen: set[tuple[int, str, bool, bool]] = set()
+    todo, hedges, argv0s = [(0, "", False, False)], _HEDGES, _HEDGES
     while todo:
         state = todo.pop()
-        i, owner, maybe = state
+        i, owner, maybe, beyond = state
         if state in seen or i >= len(tokens):
             continue
         seen.add(state)
@@ -340,25 +344,35 @@ def _candidates(tokens: list[str]) -> list[list[str]]:
         if owner and (token.startswith("-") or "=" in token or _NUMERIC_RE.fullmatch(token)):
             switch = len(token) > 3 and any(w.startswith(token.lower()) for w in _PS_SWITCHES)
             takes_value = token in _PREFIX_VALUE_OPTIONS.get(owner, ())
-            todo.append((i + 1, owner, takes_value or (owner in _PS_WORDS and not switch)))
+            maybe = takes_value or (owner in _PS_WORDS and not switch)
+            argv0 = token in _ARGV0_OPTIONS.get(owner, ())  # 下一個字只是 argv0，再下一個才是指令
+            if argv0 and (beyond or argv0s > 0):
+                todo.insert(0, (i + 2, owner, False, True))
+                argv0s -= not beyond
+            if not (argv0 and beyond):
+                todo.append((i + 1, owner, maybe, beyond))
         elif owner:  # 前一個是帶值選項：是值（往下找），也試當指令；不然就是指令開頭
             if maybe:
-                todo.append((i + 1, owner, False))
+                todo.append((i + 1, owner, False, beyond))
             if not maybe or hedges > 0:
-                todo.append((i, "", False))
+                todo.append((i, "", False, beyond))
                 hedges -= maybe
         elif "=" in token and not token.startswith("-"):
-            todo.append((i + 1, "", False))
+            todo.append((i + 1, "", False, beyond))
+        elif token in _SHELL_RESERVED:
+            if not beyond:
+                found[i] = None
+            todo.insert(0, (i + 1, "", False, True))
         else:
             flags = flags or _flag_positions(tokens)
             name, (inline, command, script) = _command_name(token), flags
             at = min(inline[i + 1], command[i + 1] if name in _PS_WORDS else len(tokens))
             if name in _SHELL_WORDS and at < len(tokens):
-                todo.append((at + 1, "", False))
+                todo.append((at + 1, "", False, beyond))
             elif name not in _PREFIX_WORDS or (name in _PS_WORDS and script[i + 1]):
                 found[i] = None
             else:
-                todo.append((i + 1, name, False))
+                todo.append((i + 1, name, False, beyond))
     return [[_command_name(tokens[i]), *tokens[i + 1 :]] for i in found]
 
 
@@ -427,8 +441,8 @@ def _find_commands(text: str, depth: int = 0) -> list[list[str]]:
     if depth > _F8_DEPTH or len(text) > _F8_PARSE_MAX or "find" not in text.lower():
         return []
     text = _PATH_BACKSLASH_RE.sub("/", _CONTINUATION_RE.sub("", text))
-    statements = _shell_statements(text) or _shell_statements(_executed_text(text)) or []
-    inner = [*_substitutions(text), *(t for s in statements for t in _inline_commands(s))]
+    statements = shell_statements(text) or shell_statements(_executed_text(text)) or []
+    inner = [*substitutions(text), *(t for s in statements for t in _inline_commands(s))]
     return [
         *(w for s in statements for w in _f8_candidates(s) if w[0] == "find"),
         *(w for t in dict.fromkeys(inner) for w in _find_commands(t, depth + 1)),
@@ -763,13 +777,27 @@ def is_secret_path(parts: Sequence[str]) -> bool:
     return bool(folded) and _is_secret(folded)
 
 
+def may_match_secret(pattern: Sequence[str]) -> bool:
+    """路徑（段落，可帶萬用字元）會不會比對到金鑰檔或放金鑰的資料夾（ADR-0371）；寧可多算.
+
+    空的一段與 ``.`` 不算一段（``a/./b``、``a//b``）。``.env.<任何字>`` 列不完，只拿常見的幾個比。
+    """
+    folded = [name for name in map(folded_name, pattern) if name]
+    names = ((name,) for name in (*_ENV_SAMPLES, *SECRET_FILES))
+    tails = (*names, *SECRET_TAILS, *_SECRET_DIR_TAILS)
+    return any(
+        len(folded) >= len(tail) and all(map(fnmatch.fnmatchcase, tail, folded[-len(tail) :]))
+        for tail in tails
+    )
+
+
 def _is_secret(parts: tuple[str, ...]) -> bool:
     name = parts[-1]
     return (
         is_env_file_name(name)
-        or name in _SECRET_FILES
+        or name in SECRET_FILES
         or ("proc" in parts and name == "environ")
-        or _ends_with(parts, _SECRET_TAILS)
+        or _ends_with(parts, SECRET_TAILS)
     )
 
 
@@ -817,7 +845,7 @@ def _is_git_floor(command: str, depth: int = 0) -> bool:
     sequences = [_RAW_WORD_RE.split(raw), *map(_RAW_WORD_RE.split, _SEGMENT_RE.split(raw))]
     if any(_pushes_anywhere(words) for words in sequences):
         return True
-    statements = _shell_statements(text) if len(text) <= _F8_PARSE_MAX else None
+    statements = shell_statements(text) if len(text) <= _F8_PARSE_MAX else None
     if statements is None:  # 拆不了：hub、tea 也是常見英文字，只看 git、gh、glab
         return bool({w.lower() for w in _GIT_WORD_RE.findall(text)} & _COMMON_GIT_WORDS)
     if seen and (_GIT_ENV_RE.search(text) or expanded != bare):
@@ -840,23 +868,15 @@ def _command_statements(
 ) -> list[list[str]] | None:
     """指令位置的句子，加上子指令的內容（3 層內）與照 Windows 規則拆的；不能拆又有 git 回 None。"""
     found = list(statements)
-    for inner in _substitutions(text):
-        parsed = _shell_statements(inner) if depth < _F8_DEPTH else None
+    for inner in substitutions(text):
+        parsed = shell_statements(inner) if depth < _F8_DEPTH else None
         nested = None if parsed is None else _command_statements(inner, parsed, depth + 1)
         if nested is None and _GIT_WORD_RE.search(text):  # 配對錯了，內容可能不完整
             return None
         found += nested or []
     if _WINDOWS_GIT_RE.search(text):
-        found += _shell_statements(text, posix=False) or []
+        found += shell_statements(text, posix=False) or []
     return found
-
-
-def _substitutions(text: str) -> list[str]:
-    """最外層 ``$(…)``、`` `…` `` 的內容（照括號配對位置取，內容含右括號也不會切錯）。"""
-    spans = [(s, e) for s, e in _paren_pairs(text).items() if text[s - 1 : s] == "$"]
-    spans += [(m.start(), m.end() - 1) for m in re.finditer("`[^`]*`", text)]
-    last = -1  # 依開頭排序，略過包在前一段裡的
-    return [text[s + 1 : (last := e)] for s, e in sorted(spans) if s > last]
 
 
 def _brace_first(match: re.Match[str]) -> str:
@@ -891,108 +911,6 @@ def _executed_text(text: str) -> str:
             done = end
         i = max(end, i)
     return "".join(kept) + text[done:]
-
-
-def _shell_statements(text: str, *, posix: bool = True) -> list[list[str]] | None:
-    """拆成一句一句、去掉引號（``posix`` 時反斜線是跳脫）；引號不成對回 None。
-
-    不在引號裡的 ``; & | ( )``、換行才分句；重導向連同目標略過；``$(…)``、反引號整段留在詞裡。
-    """
-    statements: list[list[str]] = [[]]
-    word: list[str] = []
-    in_word, i = False, 0
-    parens = _paren_pairs(text) if "$(" in text else {}
-    while i < len(text):
-        end = _substitution_end(text, i, parens)
-        if end < 0 and (text[i] in _SHELL_OPERATORS or text[i].isspace()):
-            redirect = text[i] in "<>" or text.startswith("&>", i)
-            if in_word and not (redirect and "".join(word).isdigit()):  # 2>、0< 的數字不是詞
-                statements[-1].append("".join(word))
-            word, in_word = [], False
-            i = _redirect_end(text, i, posix=posix) if redirect else i + 1
-            if not redirect and text[i - 1] in _SHELL_OPERATORS:
-                statements.append([])
-        elif end > 0:
-            word.append(text[i:end])
-            i, in_word = end, True
-        elif text[i] == "#" and not in_word:  # 註解到行尾
-            i = text.find("\n", i) % (len(text) + 1)
-        else:
-            i, in_word = _read_word_part(text, i, word, posix=posix), True
-        if i < 0:
-            return None
-    if in_word:
-        statements[-1].append("".join(word))
-    return [s for s in statements if s]
-
-
-def _paren_pairs(text: str) -> dict[int, int]:
-    pairs: dict[int, int] = {}
-    stack: list[int] = []
-    for match in re.finditer(r"[()]", text):
-        if match[0] == "(":
-            stack.append(match.start())
-        elif stack:
-            pairs[stack.pop()] = match.start()
-    return pairs
-
-
-def _substitution_end(text: str, i: int, parens: dict[int, int]) -> int:
-    """``$(…)``、`` `…` `` 結尾之後的位置；不是子指令或不成對回 -1。"""
-    if text[i] == "`":
-        return text.find("`", i + 1) + 1 or -1
-    return parens.get(i + 1, -2) + 1 if text.startswith("$(", i) else -1
-
-
-def _redirect_end(text: str, i: int, *, posix: bool) -> int:
-    """跳過重導向符號與它的目標（一個詞）；``<(``、``>(`` 只跳符號。引號不成對回 -1。"""
-    op = _REDIRECT_OP_RE.match(text, i)
-    i = op.end() if op else i + 1
-    while text[i : i + 1] in {" ", "\t"}:
-        i += 1
-    sink: list[str] = []
-    while 0 <= i < len(text) and not (text[i] in _SHELL_OPERATORS or text[i].isspace()):
-        i = _read_word_part(text, i, sink, posix=posix)
-    return i
-
-
-def _read_word_part(text: str, i: int, out: list[str], *, posix: bool) -> int:
-    """讀詞的一段（跳脫字元、單引號、雙引號或一串普通字元），回下一個位置；不成對回 -1。"""
-    char = text[i]
-    if posix and char == "\\":
-        if i + 1 == len(text):
-            return -1
-        out.append(text[i + 1])
-        return i + 2
-    if char == "$" and text[i + 1 : i + 2] in {"'", '"'}:  # bash 的 $'…'、$"…"
-        i += 1
-        char = text[i]
-    if char == "'":
-        end = text.find("'", i + 1)
-        if end < 0:
-            return -1
-        out.append(text[i + 1 : end])
-        return end + 1
-    if char == '"':
-        return _read_double_quoted(text, i + 1, out, posix=posix)
-    plain = (_SHELL_PLAIN_RE if posix else _WINDOWS_PLAIN_RE).match(text, i)
-    out.append(plain.group() if plain else char)
-    return plain.end() if plain else i + 1
-
-
-def _read_double_quoted(text: str, i: int, out: list[str], *, posix: bool) -> int:
-    while i < len(text):
-        if text[i] == '"':
-            return i + 1
-        escaped = posix and text[i] == "\\" and text[i + 1 : i + 2] in _DOUBLE_QUOTE_ESCAPES
-        if escaped:
-            out.append(text[i + 1])
-            i += 2
-        else:
-            run = _DOUBLE_QUOTED_RE.match(text, i)
-            out.append(run.group() if run else text[i])
-            i = run.end() if run else i + 1
-    return -1
 
 
 def _inline_commands(tokens: list[str]) -> list[str]:

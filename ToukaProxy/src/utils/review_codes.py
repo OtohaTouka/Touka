@@ -123,7 +123,10 @@ GRANT_REJECTED: Final = "grant_rejected"
 # 沒有跳卡就被擋的一次（舊終端通道，ADR-0355 第二批 A3）：碼放在結局那一欄
 BlockCode = Literal["yolo_chained", "no_approval_channel", "legacy_unisolated"]
 BLOCK_CODES: Final[tuple[str, ...]] = get_args(BlockCode)
-StatsKind = Literal["review", "card", "grant", "block"]
+# 沒問審查員就放行的一次（ADR-0371）：Auto 下只看不改的終端指令；碼放在結局那一欄
+AutoAllowCode = Literal["readonly_command"]
+AUTO_ALLOW_CODES: Final[tuple[str, ...]] = get_args(AutoAllowCode)
+StatsKind = Literal["review", "card", "grant", "block", "auto_allow"]
 STATS_KINDS: Final[tuple[str, ...]] = get_args(StatsKind)
 StatsVerdict = Literal["allow", "escalate", "deny", ""]
 STATS_VERDICTS: Final[tuple[str, ...]] = get_args(StatsVerdict)

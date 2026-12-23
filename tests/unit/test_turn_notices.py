@@ -32,6 +32,7 @@ from src.utils.turn_notices import (
     NOTICE_TOOL_EXCEPTION,
     NOTICE_TOOL_FAILED,
     NOTICE_TOOL_FINISHED,
+    PER_TOOL_NOTICE_KINDS,
     REPLACED_NOTICE_KINDS,
     TURN_NOTICE_EVENT,
     add_notice,
@@ -101,6 +102,22 @@ def test_event_name_kinds_and_caps_are_identical_to_the_frontend() -> None:
     assert re.findall(r"'([^']*)'", _frontend_list("REPLACED_NOTICE_KINDS")) == list(
         REPLACED_NOTICE_KINDS
     )
+
+
+@pytest.mark.parametrize("kind", [k for k in NOTICE_KINDS if k not in REPLACED_NOTICE_KINDS])
+def test_a_full_list_still_takes_notices_about_the_whole_turn(kind: str) -> None:
+    """用過 50 次工具後，整回合的提示（截斷、降級、整理）仍進得去，擠掉最舊的計時（ADR-0372）."""
+    kept = {"kind": NOTICE_CONTEXT_TRIMMED, "params": {"count": 1}}
+    blocked = {"kind": NOTICE_TOOL_BLOCKED, "params": {"tool": "x"}}
+    timing = {"kind": NOTICE_TOOL_FINISHED, "params": {"tool": "read"}}
+    full = [kept, blocked] + [timing] * (MAX_NOTICES_PER_NODE - 2)
+    before = list(full)
+    late = {"kind": kind, "params": {"late": 1}}
+    add_notice(full, late)
+    if kind in PER_TOOL_NOTICE_KINDS:
+        assert full == before
+    else:
+        assert full == [kept, blocked] + [timing] * (MAX_NOTICES_PER_NODE - 3) + [late]
 
 
 def test_a_later_trimmed_notice_replaces_the_earlier_one() -> None:

@@ -285,3 +285,9 @@ def test_human_only_detail(metadata: dict[str, object], expected: str) -> None:
 def test_block_codes() -> None:
     assert BLOCK_CODES == ("yolo_chained", "no_approval_channel", "legacy_unisolated")
     assert "block" in review_codes.STATS_KINDS
+
+
+def test_auto_allow_codes_and_stats_kinds() -> None:
+    """沒問審查員就放行的列（ADR-0371）；統計檔的列種類逐一釘住."""
+    assert review_codes.AUTO_ALLOW_CODES == ("readonly_command",)
+    assert review_codes.STATS_KINDS == ("review", "card", "grant", "block", "auto_allow")

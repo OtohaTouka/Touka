@@ -73,7 +73,7 @@ export function SecurityTab({
                 saveAutonomy={saveAutonomy}
             />
 
-            {/* 5. 放寬類的開關（第二批 C 段） */}
+            {/* 5. 「少按卡」：放寬類的開關（ADR-0370） */}
             <RelaxationSwitches
                 autonomyConfig={autonomyConfig}
                 setAutonomyConfig={setAutonomyConfig}

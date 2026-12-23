@@ -36,6 +36,7 @@ from src.models.identity import AgentIdentity  # noqa: TC001, TC002
 from src.services import destructive_ops, tool_errors
 from src.services.approval_flow import presence_lapsed_error, window_unshowable
 from src.services.approval_stats import approval_stats, skip_for
+from src.services.autonomy import autonomy_service
 from src.services.command_notices import (
     LISTED_OUTCOMES,
     CommandNotice,
@@ -69,7 +70,12 @@ from src.services.isolation.runners import (
     IsolationUnavailableError,
     executor_max_seconds,
 )
-from src.services.parent_turn import ParentTurnEndedError, own_turn_over, subagent_turn_over
+from src.services.parent_turn import (
+    ParentTurnEndedError,
+    on_web_stream,
+    own_turn_over,
+    subagent_turn_over,
+)
 from src.services.permission_service import permission_service
 from src.services.process_registry import (
     process_registry,
@@ -106,14 +112,17 @@ from src.utils.presence import (
     PARENT_IDENTITY,
     PARENT_PRESENCE_LAPSED,
     PARENT_TURN_ENDED,
+    RELAXABLE_TURN,
     TURN_STREAM_ID,
     blocked_call_suggestion,
     commands_attended,
     commands_lapsed,
     is_subagent_run,
     no_human_followup,
+    relaxable_turn,
     turn_lapsed,
 )
+from src.utils.readonly_command import READONLY_COMMANDS
 from src.utils.time_utils import get_current_epoch
 from src.utils.tool_events import tool_stream_event
 
@@ -130,12 +139,16 @@ def _classify_command_strategy(
     identity: AgentIdentity,
     auth_level: str = "Manual",
     isolation: IsolationLevel | None = None,
+    relaxation: Mapping[str, bool] | None = None,
 ) -> str:
     """終端指令政策（SSOT：``permission_service.classify_command``，含 C5 升級）。
 
     ``isolation`` 是這次執行取回的 grant 層級；沒給才退回代理人層級（全域預設）。
+    ``relaxation`` 是這裡當下算的放寬值（ADR-0371），只有這一輪與開關兩個鍵。
     """
-    return permission_service.classify_command(command, identity, auth_level, isolation=isolation)
+    return permission_service.classify_command(
+        command, identity, auth_level, isolation=isolation, relaxation=relaxation
+    )
 
 
 class AgentBusyError(Exception):
@@ -1168,6 +1181,22 @@ def _refused_at_start(
     return _too_many_running(owner) if background else None
 
 
+def _policy_refusal(command: str, ctx: Any, now: float, strategy: str) -> str:
+    """政策沒放行、也沒有人或審查員核准時的拒絕.
+
+    已降級的說降級，不說是危險指令（ADR-0366）：層級變 none、YOLO 封頂成 Auto 後要審查員卻沒審過，
+    或執行器放行只看不改的指令之後、到這裡之前剛好降級，變回要送審（ADR-0371）。
+    """
+    if strategy != "DENY" and commands_lapsed(ctx, now):
+        return _lapsed(command, ctx)
+    return tool_errors.build_tool_error(
+        tool_errors.PERMISSION_DENIED,
+        f"Command blocked by security policy (dangerous operation): {command}",
+        suggestion="Use the file verbs (read/write/edit) or propose a safer command.",
+        reason="policy_block",
+    )
+
+
 async def execute_command(
     command: str,
     identity: AgentIdentity,
@@ -1233,8 +1262,16 @@ async def execute_command(
     # --- 🛡️ 統一安全政策核查 (SSOT Permission Gate) ---
     auth_level = kwargs.get("auth_level", "Manual")
     # 獲取安全決策 (ALLOW, CONFIRM, DENY) — C5: metachar escalation included
+    # 放寬只收伺服器當下算的這兩個值（ADR-0371）；子代理的鍵不傳：窄開關的子代理照舊送審
     strategy = _classify_command_strategy(
-        command, identity, auth_level, isolation=scope.grant.policy_level
+        command,
+        identity,
+        auth_level,
+        isolation=scope.grant.policy_level,
+        relaxation={
+            RELAXABLE_TURN: relaxable_turn(ctx, now, web_turn=on_web_stream(ctx)),
+            READONLY_COMMANDS: autonomy_service.relaxations().readonly_commands,
+        },
     )
 
     # 只有 ALLOW／CONFIRM 可往下走；DENY 與任何未知值一律拒絕（直接呼叫端不經 Gate 2）。
@@ -1248,15 +1285,7 @@ async def execute_command(
     )
     human_approved = strategy in ("HUMAN_ONLY", "REVIEW") and preapproved
     if strategy not in RUNNABLE_STRATEGIES and not (human_approved or reviewer_approved):
-        if strategy != "DENY" and commands_lapsed(ctx, now):
-            # 已降級（ADR-0366）：層級變 none、或 YOLO 封頂成 Auto 後要審查員卻沒審過的，都說降級
-            return _lapsed(command, ctx)
-        return tool_errors.build_tool_error(
-            tool_errors.PERMISSION_DENIED,
-            f"Command blocked by security policy (dangerous operation): {command}",
-            suggestion="Use the file verbs (read/write/edit) or propose a safer command.",
-            reason="policy_block",
-        )
+        return _policy_refusal(command, ctx, now, strategy)
     dangerous = strategy != "ALLOW"
     waits = dangerous and not (kwargs.get("_hitl_preapproved") or reviewer_approved)
     refused = _refused_at_start(command, ctx, owner, background=background or waits)
@@ -1585,9 +1614,11 @@ EXECUTE_COMMAND_SCHEMA = {
             "stop_command 終止；同時最多 4 個。使用者按停止時，這段對話的背景指令也會一起停。"
             "跑測試或"
             "需要留證據時一定要設 save_output=true：Touka 把完整輸出存成檔案並附 sha256，"
-            "不要自己用 > 導進檔案或手抄。Auto 模式下，指令裡有 $（變數、$(…)）、寫進檔案的 > 或 "
-            ">>、反引號、eval 時只有人能核准，沒人在場就會被拒：寫檔請用 write，長指令請用 "
-            "background=true（不要用 & 或 $!），停止用 stop_command。何時不要"
+            "不要自己用 > 導進檔案或手抄。在執行器裡、有人在場的網頁對話，只看不改的指令在 Auto "
+            "直接跑（例如 ls、cat、grep、head、wc、find，不含 -exec、-delete；不含 git，看 git 用 "
+            "git 工具；管理員可能關掉，VS Code 與子代理不適用）。Auto 模式下，指令裡有 $（變數、"
+            "$(…)）、寫進檔案的 > 或 >>、反引號、eval 時只有人能核准，沒人在場就會被拒：寫檔請用 "
+            "write，長指令請用 background=true（不要用 & 或 $!），停止用 stop_command。何時不要"
             "用：單純讀寫檔案請優先用檔案動詞（read／write／edit 等——更安全、可審計、免核准）。"
         ),
         "parameters": {

@@ -7,10 +7,12 @@ import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { useState } from 'react';
 import { RelaxationSwitches } from '../RelaxationSwitches';
+import { visibleSettingsTabs } from '@/components/settings/config';
 import type { AutonomyConfig } from '@/lib/types';
+import en from '@/locales/en/translation.json';
 import zhTW from '@/locales/zh-TW/translation.json';
 
-const KEYS = ['card_waits_for_owner'] as const;
+const KEYS = ['card_waits_for_owner', 'readonly_commands'] as const;
 const ALL_ON = Object.fromEntries(KEYS.map(key => [key, true]));
 const BASE = { quota: { daily_max: 7 }, relaxations: ALL_ON } as unknown as AutonomyConfig;
 
@@ -25,11 +27,33 @@ describe('RelaxationSwitches', () => {
     render(<Harness initial={BASE} save={save} />);
     expect(screen.getAllByRole('switch')).toHaveLength(KEYS.length);
     const toggle = screen.getByRole('switch', { name: zhTW.settings.relaxations[key] });
+    expect(screen.getByText(zhTW.settings.relaxations[`${key}_help`])).toBeTruthy();
     expect(toggle.getAttribute('data-state')).toBe('checked');
     fireEvent.click(toggle);
     expect(toggle.getAttribute('data-state')).toBe('unchecked');
     fireEvent.click(screen.getByRole('button', { name: zhTW.settings.relaxations.save_button }));
     expect(save).toHaveBeenCalledWith({ quota: { daily_max: 7 }, relaxations: { ...ALL_ON, [key]: false } });
+  });
+
+  it('says in both languages what turning each one off does', () => {
+    for (const key of KEYS) {
+      expect(zhTW.settings.relaxations[`${key}_help`]).toMatch(/^關掉後/);
+      expect(en.settings.relaxations[`${key}_help`]).toMatch(/^Turned off/);
+    }
+  });
+
+  it('the reviewer rules screen says read-only commands skip the rules, and names the switch', () => {
+    for (const locale of [zhTW, en]) {
+      const text = locale.projects.reviewer_rules.explain;
+      expect(text).toContain('ls');
+      expect(text).toContain(locale.settings.relaxations.title);
+      expect(text).toContain(locale.settings.relaxations.readonly_commands);
+    }
+  });
+
+  it('only an admin gets the tab these switches are on', () => {
+    expect(visibleSettingsTabs(false).map(tab => tab.id)).not.toContain('security');
+    expect(visibleSettingsTabs(true).map(tab => tab.id)).toContain('security');
   });
 
   it('a config without the section cannot be edited; no config draws nothing', () => {

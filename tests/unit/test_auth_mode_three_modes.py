@@ -331,6 +331,25 @@ def test_dynamic_shell_is_auto_only(level: str, expected: str):
     assert _effect(level, "echo $HOME", action="terminal_execute") == expected
 
 
+@pytest.mark.parametrize(
+    ("level", "relaxable", "expected"),
+    [("Manual", True, "CONFIRM"), ("Auto", True, "ALLOW"), ("Auto", False, "REVIEW"),
+     ("YOLO", True, "ALLOW")],
+)
+def test_readonly_command_in_the_executor(level: str, relaxable: bool, expected: str):
+    """執行器裡只看不改的指令（ADR-0371）：Manual 照舊跳卡；Auto 只在可以放寬的一輪不送審."""
+    environment = {
+        "auth_level": level,
+        "isolation": "executor",
+        "relaxable_turn": relaxable,
+        "readonly_commands": True,
+    }
+    context = PolicyContext(
+        actor=_ACTOR, resource="ls -la", action="terminal_execute", environment=environment
+    )
+    assert _config().evaluate(context).effect == expected
+
+
 # ── safe_whitelist 退役：範本拿掉、舊檔留著的鍵讀得進來但不生效 ─────────────────
 
 

@@ -6035,7 +6035,8 @@
           "command",
           "identity",
           "auth_level",
-          "isolation"
+          "isolation",
+          "relaxation"
         ],
         "kwargs": null,
         "reads": [],
@@ -6272,6 +6273,17 @@
             "time_limit"
           ]
         ],
+        "dynamic": []
+      },
+      "_policy_refusal": {
+        "parameters": [
+          "command",
+          "ctx",
+          "now",
+          "strategy"
+        ],
+        "kwargs": null,
+        "reads": [],
         "dynamic": []
       },
       "execute_command": {

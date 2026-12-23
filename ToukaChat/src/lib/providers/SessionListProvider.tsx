@@ -464,6 +464,10 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
         // 舊家交接開始後存不進去（ADR-0307）：這一輪後端沒寫，或已經存了文字，都沒有東西能再改，不算保存失敗
         const settled = terminal.status === 'saved' ? terminal.revision : backendSkipped ? writer.confirmed.revision : undefined;
         if (isOldHomeRefused(result) && settled) result = { status: 'saved', representation: 'full', revision: settled };
+      } else if (generation === 'completed') {
+        // 這一輪進行中別處改過標題或模式：後端接在最新的存檔上存好、仍回「被拒」（ADR-0372），換上那份存檔
+        const adopted = await adoptSameTurn(result, intended, token.scope);
+        if (adopted) [result, intended] = [{ status: 'saved', representation: 'full', revision: adopted.revision }, adopted];
       }
       if (writers.current.get(token.sessionId) !== writer || writer.producer !== producer) return result;
       intended = withSavedHome(intended, writer);

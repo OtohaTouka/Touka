@@ -53,7 +53,7 @@ describe('AutonomyBudget cost cap (ADR-0094)', () => {
     // 關閉時無 USD 上限輸入
     expect(screen.queryByText('settings.autonomy_budget.cost_cap_limit_label')).toBeNull();
 
-    fireEvent.click(screen.getByRole('switch'));
+    fireEvent.click(screen.getByRole('switch', { name: 'settings.autonomy_budget.cost_cap_enable_label' }));
     expect(setAutonomyConfig).toHaveBeenCalledWith(
       expect.objectContaining({ cap: { enabled: true, max_total_cost_usd: null } }),
     );
@@ -69,13 +69,30 @@ describe('AutonomyBudget cost cap (ADR-0094)', () => {
         saveAutonomy={vi.fn().mockResolvedValue(true)}
       />,
     );
-    const input = screen.getByRole('spinbutton') as HTMLInputElement;
+    const input = screen.getAllByRole('spinbutton')[0] as HTMLInputElement;
     expect(input.value).toBe('5');
 
     fireEvent.change(input, { target: { value: '12.5' } });
     expect(setAutonomyConfig).toHaveBeenCalledWith(
       expect.objectContaining({ cap: { enabled: true, max_total_cost_usd: 12.5 } }),
     );
+  });
+});
+
+describe('AutonomyBudget save (ADR-0371)', () => {
+  it('never sends the relaxation switches: an old tab would turn them back on', () => {
+    const save = vi.fn().mockResolvedValue(true);
+    const current = makeConfig();
+    render(
+      <AutonomyBudget
+        autonomyConfig={{ ...current, relaxations: { card_waits_for_owner: true, readonly_commands: true } }}
+        setAutonomyConfig={vi.fn()}
+        isSavingAutonomy={false}
+        saveAutonomy={save}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'settings.autonomy_budget.save_button' }));
+    expect(save).toHaveBeenCalledWith(current);
   });
 });
 
@@ -98,5 +115,50 @@ describe('AutonomyBudget 工具輪保險絲（ADR-0146）', () => {
     const callArg = setAutonomyConfig.mock.calls[0][0];
     expect(callArg.react_loop).toEqual({ max_tool_rounds: 100 });
     expect('max_react_slots' in callArg).toBe(false);
+  });
+});
+
+describe('AutonomyBudget 一輪的花費上限（ADR-0372）', () => {
+  function renderCap(turnCap?: AutonomyConfig['turn_cap']) {
+    const setAutonomyConfig = vi.fn();
+    render(
+      <AutonomyBudget
+        autonomyConfig={{ ...makeConfig(), ...(turnCap && { turn_cap: turnCap }) }}
+        setAutonomyConfig={setAutonomyConfig}
+        isSavingAutonomy={false}
+        saveAutonomy={vi.fn().mockResolvedValue(true)}
+      />,
+    );
+    return setAutonomyConfig;
+  }
+  const amount = () => screen.getByLabelText('settings.autonomy_budget.turn_cap_limit_label') as HTMLInputElement;
+  const toggle = () => screen.getByRole('switch', { name: 'settings.autonomy_budget.turn_cap_enable_label' });
+
+  it('沒有這段設定時顯示預設：開著、5 美元', () => {
+    renderCap();
+    expect(toggle()).toBeChecked();
+    expect(amount().value).toBe('5');
+  });
+
+  it('改金額、關掉各只動自己那個欄位', () => {
+    const set = renderCap({ enabled: true, max_cost_usd: 5 });
+    fireEvent.change(amount(), { target: { value: '12.5' } });
+    expect(set).toHaveBeenLastCalledWith(expect.objectContaining({ turn_cap: { enabled: true, max_cost_usd: 12.5 } }));
+    fireEvent.click(toggle());
+    expect(set).toHaveBeenLastCalledWith(expect.objectContaining({ turn_cap: { enabled: false, max_cost_usd: 5 } }));
+  });
+
+  it.each(['', '0', '-1', '1000.5'])('不合法的金額「%s」不寫進設定，離開輸入框就回到原本的值', raw => {
+    const set = renderCap({ enabled: true, max_cost_usd: 3 });
+    fireEvent.change(amount(), { target: { value: raw } });
+    expect(set).not.toHaveBeenCalled();
+    expect(amount().value).toBe(raw);
+    fireEvent.blur(amount());
+    expect(amount().value).toBe('3');
+  });
+
+  it('關掉時不顯示金額', () => {
+    renderCap({ enabled: false, max_cost_usd: 5 });
+    expect(screen.queryByLabelText('settings.autonomy_budget.turn_cap_limit_label')).toBeNull();
   });
 });

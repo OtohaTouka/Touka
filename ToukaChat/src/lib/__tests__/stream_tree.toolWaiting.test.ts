@@ -36,6 +36,13 @@ describe('tool_waiting', () => {
     expect(pending).toBe(false);
   });
 
+  it('這一輪到了上限被系統結束（ADR-0372）：那一步標成結果不明，不再算在等人', () => {
+    const { steps, pending } = after(start('a'), waits('a'),
+      { type: 'touka_progress', kind: 'generation_failure', error_type: 'turn_time_limit' });
+    expect(steps[0]).toMatchObject({ status: 'running', resultUnknown: true });
+    expect(pending).toBe(false);
+  });
+
   it('串流結束了，收不到後面的事件：自己拿掉；沒有步驟的不動', () => {
     const { tree, aid } = after(start('a'), waits('a'));
     const stopped = stopWaiting(tree, aid);
