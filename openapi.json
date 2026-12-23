@@ -18936,6 +18936,134 @@
         }
       }
     },
+    "/v1/local-bridge/run-report": {
+      "post": {
+        "tags": [
+          "local-bridge"
+        ],
+        "summary": "Report Runs",
+        "description": "小幫手回報租約與程式（ADR-0353 PR 7a）。指令先遮再收，只放記憶體；較舊的照樣回成功、不存。",
+        "operationId": "report_runs_v1_local_bridge_run_report_post",
+        "parameters": [
+          {
+            "name": "x-touka-local-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "X-Touka-Local-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocalRunReport"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalJobAck"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/local-bridge/runs": {
+      "get": {
+        "tags": [
+          "local-bridge"
+        ],
+        "summary": "List Runs",
+        "description": "配對的人本人看正在跑的與最近跑完的程式（ADR-0353 PR 7a）。以小幫手主視窗為準。",
+        "operationId": "list_runs_v1_local_bridge_runs_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalRunList"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/local-bridge/runs/stop": {
+      "post": {
+        "tags": [
+          "local-bridge"
+        ],
+        "summary": "Stop Run",
+        "description": "配對的人本人停掉一個程式。只能停，所以不要求本人驗證；沒確認的在背景重送。",
+        "operationId": "stop_run_v1_local_bridge_runs_stop_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocalRunStopRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalRunStopResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/v1/local-bridge/jobs/{job_id}/confirm": {
       "post": {
         "tags": [
@@ -19500,6 +19628,134 @@
             }
           }
         }
+      }
+    },
+    "/local-bridge/run-report": {
+      "post": {
+        "tags": [
+          "local-bridge"
+        ],
+        "summary": "Report Runs",
+        "description": "小幫手回報租約與程式（ADR-0353 PR 7a）。指令先遮再收，只放記憶體；較舊的照樣回成功、不存。",
+        "operationId": "report_runs_local_bridge_run_report_post",
+        "parameters": [
+          {
+            "name": "x-touka-local-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "X-Touka-Local-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocalRunReport"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalJobAck"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/local-bridge/runs": {
+      "get": {
+        "tags": [
+          "local-bridge"
+        ],
+        "summary": "List Runs",
+        "description": "配對的人本人看正在跑的與最近跑完的程式（ADR-0353 PR 7a）。以小幫手主視窗為準。",
+        "operationId": "list_runs_local_bridge_runs_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalRunList"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/local-bridge/runs/stop": {
+      "post": {
+        "tags": [
+          "local-bridge"
+        ],
+        "summary": "Stop Run",
+        "description": "配對的人本人停掉一個程式。只能停，所以不要求本人驗證；沒確認的在背景重送。",
+        "operationId": "stop_run_local_bridge_runs_stop_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocalRunStopRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalRunStopResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/local-bridge/jobs/{job_id}/confirm": {
@@ -28025,6 +28281,16 @@
               }
             ],
             "title": "Version Problem"
+          },
+          "runs_programs": {
+            "type": "boolean",
+            "title": "Runs Programs",
+            "default": false
+          },
+          "reports_runs": {
+            "type": "boolean",
+            "title": "Reports Runs",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -28205,6 +28471,28 @@
         "title": "LocalLeaseEndResult",
         "description": "``ending``：之後每次 poll 都會要小幫手結束；``changed``：租約已經換了或沒了。"
       },
+      "LocalLeaseEnded": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{22}$",
+            "title": "Id"
+          },
+          "reason": {
+            "type": "string",
+            "pattern": "^[a-z0-9_]{1,64}$",
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "reason"
+        ],
+        "title": "LocalLeaseEnded",
+        "description": "小幫手這次啟動之後，上一個結束的租約。"
+      },
       "LocalLeaseReport": {
         "properties": {
           "id": {
@@ -28228,13 +28516,89 @@
         "title": "LocalLeaseReport",
         "description": "小幫手回報的租約：編號與剩下秒數。只送秒數，Touka 用自己的時鐘算（ADR-0320）。"
       },
+      "LocalLeaseSeen": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "active",
+              "paused",
+              "none",
+              "unreadable",
+              "unsaved"
+            ],
+            "title": "State"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{22}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "remaining_seconds": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 604800.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remaining Seconds"
+          },
+          "paused": {
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9_]{1,64}$"
+            },
+            "type": "array",
+            "maxItems": 8,
+            "title": "Paused"
+          },
+          "last_end": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LocalLeaseEnded"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "state",
+          "id",
+          "remaining_seconds",
+          "paused",
+          "last_end"
+        ],
+        "title": "LocalLeaseSeen",
+        "description": "回報裡的租約：開著（含暫停中）的才有編號與剩下的秒數。"
+      },
       "LocalLeaseStatus": {
         "properties": {
           "state": {
             "type": "string",
             "enum": [
               "none",
-              "active"
+              "active",
+              "paused",
+              "ending",
+              "ended",
+              "unreadable",
+              "unsaved",
+              "unknown"
             ],
             "title": "State"
           },
@@ -28259,6 +28623,30 @@
               }
             ],
             "title": "Remaining Seconds"
+          },
+          "paused": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Paused"
+          },
+          "last_end": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LocalLeaseEnded"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "blocked": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Blocked"
           }
         },
         "additionalProperties": false,
@@ -28267,7 +28655,7 @@
           "state"
         ],
         "title": "LocalLeaseStatus",
-        "description": "設定頁看的租約狀態，只給配對的人。只供參考：真正決定能不能跑的是小幫手。"
+        "description": "設定頁看的租約狀態，只給配對的人。只供參考：真正決定能不能跑的是小幫手。\n\n``ending``：要求結束了，小幫手還沒說結束；``ended``：它說結束了。``unsaved``：結束了，但紀錄還沒寫進\n去，小幫手重開可能又出現。``unknown``：小幫手離線、版本太舊不會回報，或太久沒回報。"
       },
       "LocalOpenRequest": {
         "properties": {
@@ -28647,6 +29035,546 @@
         ],
         "title": "LocalRunDecision",
         "description": "跑一個程式的決定與章（ADR-0353）：沒有另外給人看的文字，所以沒有 ``shown``。"
+      },
+      "LocalRunEnded": {
+        "properties": {
+          "job": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "Job"
+          },
+          "run": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "Run"
+          },
+          "soul": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Soul"
+          },
+          "conversation": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Conversation"
+          },
+          "decided_by": {
+            "type": "string",
+            "enum": [
+              "helper_window",
+              "auto_review",
+              "yolo"
+            ],
+            "title": "Decided By"
+          },
+          "folder": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Folder"
+          },
+          "subfolder": {
+            "type": "string",
+            "maxLength": 1024,
+            "title": "Subfolder"
+          },
+          "command": {
+            "type": "string",
+            "maxLength": 4001,
+            "minLength": 1,
+            "title": "Command"
+          },
+          "seconds": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Seconds"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 4294967295.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "why": {
+            "type": "string",
+            "pattern": "^[a-z0-9_]{1,64}$",
+            "title": "Why"
+          },
+          "ended_seconds_ago": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Ended Seconds Ago"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "job",
+          "run",
+          "soul",
+          "conversation",
+          "decided_by",
+          "folder",
+          "subfolder",
+          "command",
+          "seconds",
+          "code",
+          "why",
+          "ended_seconds_ago"
+        ],
+        "title": "LocalRunEnded",
+        "description": "跑完的程式。``why`` 是小幫手說的為什麼停下來。"
+      },
+      "LocalRunEndedView": {
+        "properties": {
+          "job": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "Job"
+          },
+          "run": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "Run"
+          },
+          "soul": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Soul"
+          },
+          "conversation": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Conversation"
+          },
+          "decided_by": {
+            "type": "string",
+            "enum": [
+              "helper_window",
+              "auto_review",
+              "yolo"
+            ],
+            "title": "Decided By"
+          },
+          "folder": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Folder"
+          },
+          "subfolder": {
+            "type": "string",
+            "maxLength": 1024,
+            "title": "Subfolder"
+          },
+          "command": {
+            "type": "string",
+            "maxLength": 4001,
+            "minLength": 1,
+            "title": "Command"
+          },
+          "seconds": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Seconds"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 4294967295.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "why": {
+            "type": "string",
+            "pattern": "^[a-z0-9_]{1,64}$",
+            "title": "Why"
+          },
+          "ended_seconds_ago": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Ended Seconds Ago"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "job",
+          "run",
+          "soul",
+          "conversation",
+          "decided_by",
+          "folder",
+          "subfolder",
+          "command",
+          "seconds",
+          "code",
+          "why",
+          "ended_seconds_ago"
+        ],
+        "title": "LocalRunEndedView",
+        "description": "設定頁看的、跑完的一個。"
+      },
+      "LocalRunList": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "offline",
+              "waiting",
+              "stale",
+              "ok"
+            ],
+            "title": "State"
+          },
+          "waiting": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Waiting"
+          },
+          "running": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LocalRunView"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Running"
+          },
+          "recent": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LocalRunEndedView"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recent"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "title": "LocalRunList",
+        "description": "設定頁看的程式。只有 ``ok`` 時才有清單；``waiting`` 是小幫手的視窗正在等人按的工作編號。"
+      },
+      "LocalRunReport": {
+        "properties": {
+          "protocol": {
+            "type": "integer",
+            "title": "Protocol"
+          },
+          "instance": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{22}$",
+            "title": "Instance"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Revision"
+          },
+          "lease": {
+            "$ref": "#/components/schemas/LocalLeaseSeen"
+          },
+          "blocked": {
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9_]{1,64}$"
+            },
+            "type": "array",
+            "maxItems": 8,
+            "title": "Blocked"
+          },
+          "waiting": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,64}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Waiting"
+          },
+          "running": {
+            "items": {
+              "$ref": "#/components/schemas/LocalRunSeen"
+            },
+            "type": "array",
+            "maxItems": 4,
+            "title": "Running"
+          },
+          "recent": {
+            "items": {
+              "$ref": "#/components/schemas/LocalRunEnded"
+            },
+            "type": "array",
+            "maxItems": 10,
+            "title": "Recent"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "protocol",
+          "instance",
+          "revision",
+          "lease",
+          "blocked",
+          "waiting",
+          "running",
+          "recent"
+        ],
+        "title": "LocalRunReport",
+        "description": "小幫手回報的租約與程式（ADR-0353 PR 7a）。沒有蓋章，只拿來顯示：能不能跑只看 poll 的租約。"
+      },
+      "LocalRunSeen": {
+        "properties": {
+          "job": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "Job"
+          },
+          "run": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "Run"
+          },
+          "soul": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Soul"
+          },
+          "conversation": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Conversation"
+          },
+          "decided_by": {
+            "type": "string",
+            "enum": [
+              "helper_window",
+              "auto_review",
+              "yolo"
+            ],
+            "title": "Decided By"
+          },
+          "folder": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Folder"
+          },
+          "subfolder": {
+            "type": "string",
+            "maxLength": 1024,
+            "title": "Subfolder"
+          },
+          "command": {
+            "type": "string",
+            "maxLength": 4001,
+            "minLength": 1,
+            "title": "Command"
+          },
+          "seconds": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Seconds"
+          },
+          "stopping": {
+            "type": "boolean",
+            "title": "Stopping"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "job",
+          "run",
+          "soul",
+          "conversation",
+          "decided_by",
+          "folder",
+          "subfolder",
+          "command",
+          "seconds",
+          "stopping"
+        ],
+        "title": "LocalRunSeen",
+        "description": "正在跑的程式。``stopping``：已經叫它停，還沒停完。"
+      },
+      "LocalRunStopRequest": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "LocalRunStopRequest",
+        "description": "配對的人從設定頁停掉一個程式：工作編號，或小幫手的執行編號。"
+      },
+      "LocalRunStopResult": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "stopped",
+              "asked",
+              "gone"
+            ],
+            "title": "Status"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "LocalRunStopResult",
+        "description": "``stopped``：小幫手停掉了；``asked``：還沒確認，在背景重送；``gone``：小幫手說它沒在跑。"
+      },
+      "LocalRunView": {
+        "properties": {
+          "job": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "Job"
+          },
+          "run": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "Run"
+          },
+          "soul": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Soul"
+          },
+          "conversation": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Conversation"
+          },
+          "decided_by": {
+            "type": "string",
+            "enum": [
+              "helper_window",
+              "auto_review",
+              "yolo"
+            ],
+            "title": "Decided By"
+          },
+          "folder": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Folder"
+          },
+          "subfolder": {
+            "type": "string",
+            "maxLength": 1024,
+            "title": "Subfolder"
+          },
+          "command": {
+            "type": "string",
+            "maxLength": 4001,
+            "minLength": 1,
+            "title": "Command"
+          },
+          "seconds": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Seconds"
+          },
+          "stopping": {
+            "type": "boolean",
+            "title": "Stopping"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "job",
+          "run",
+          "soul",
+          "conversation",
+          "decided_by",
+          "folder",
+          "subfolder",
+          "command",
+          "seconds",
+          "stopping"
+        ],
+        "title": "LocalRunView",
+        "description": "設定頁看的一個；``session_id`` 是 Touka 還記得的那段對話，重開過就沒有。"
       },
       "LoginRequest": {
         "properties": {

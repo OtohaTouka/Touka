@@ -15,12 +15,14 @@ import asyncio
 import base64
 import binascii
 import codecs
+import contextlib
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, Literal
 
 from src.models.local_bridge import LocalJobResult
 from src.services.hooks.stopping import stop_marks, stopped_since_start
+from src.services.human_voice import human_refused
 from src.services.local_bridge import (
     ACTION_RUN_OUTPUT,
     ACTION_RUN_STOP,
@@ -44,6 +46,7 @@ from src.utils.time_utils import get_monotonic_ms
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
+    from src.models.local_bridge import LocalRunList
     from src.services.local_bridge import LocalBridge
     from src.services.running_commands import CommandOwner, RunningCommand
 
@@ -65,6 +68,12 @@ STOP_AGAIN_SECONDS: Final = 2.0
 
 # 小幫手說的「為什麼停下來」裡，人在小幫手的視窗按了停止
 STOPPED_IN_HELPER: Final = "stopped"
+# 小幫手說的：Touka 叫它停的（靈魂、聊天的停止、設定頁都是這一個）
+STOPPED_BY_TOUKA: Final = "withdrawn"
+# 從設定頁按停止，最多等小幫手確認這麼久；還沒確認的在背景照樣一直送
+PAGE_STOP_WAIT_SECONDS: Final = 8.0
+# Touka 不認得的程式（重開過）最多重送這麼久：期限只有回報說得出來，那個不能信
+STOP_UNKNOWN_SECONDS: Final = 60.0
 # 小幫手沒有這一個：它重開過（程式都停了），或輸出太舊丟掉了
 _RUN_UNKNOWN: Final = "run_unknown"
 
@@ -87,7 +96,9 @@ class LocalRun:
     why: str = ""  # 小幫手說的為什麼停下來；看到結束才有
     stopping: asyncio.Event | None = None  # Touka 要它停；第一次送完就設
     stopped: bool = False  # 小幫手確認停了
+    gone: bool = False  # 小幫手說它早就沒在跑了
     unseen: bool = False  # 在 Touka 的停止之前就結束了，卻問不到原因
+    said_no: bool = False  # 配對的人從 Touka 的設定頁按了停止
     counted: bool = False  # 已經算進「不」
     # Touka 說過「從這裡接著讀」、而那裡在一把私鑰裡面的：位置 → 哪一種。那一頁沒有開頭標記
     inside: dict[int, str] = field(default_factory=dict)
@@ -222,7 +233,7 @@ class LocalRuns:
             mark=mark,
             lease=lease,
             generation=bridge.generation,
-            until=self._clock() + (bridge.lease_status().remaining_seconds or 0),
+            until=self._clock() + bridge.lease_seconds_left(),
         )
         self._runs[job] = run
         run.entry = running_commands.add(owner)
@@ -260,8 +271,8 @@ class LocalRuns:
         """結束了，或不是這個配對、這個租約的了（那時小幫手自己已經停掉）."""
         bridge = self._bridge()
         if (
-            bridge.generation != run.generation
-            or bridge.lease_replaced(run.lease)
+            bridge.generation not in (None, run.generation)  # 剛重開、小幫手還沒來過的不算換了
+            or (run.lease and bridge.lease_replaced(run.lease))
             or self._clock() >= run.until
         ):
             self.close(run)
@@ -386,9 +397,10 @@ class LocalRuns:
         if result.status != "ok":
             return False
         data = result.data or {}
+        run.gone = data.get("stopped") is False
         if data.get("by_person"):
             run.why = STOPPED_IN_HELPER  # 人先按了，程式還沒收完
-        elif data.get("stopped") is False and run.id and not self._over(run):
+        elif run.gone and run.entry is not None and run.id and not self._over(run):
             part = await self.read(run, MAX_OUTPUT_BYTES)  # 送到之前它就結束了：看原因
             run.unseen = isinstance(part, LocalJobResult) and part.code != _RUN_UNKNOWN
         self.close(run)
@@ -416,10 +428,78 @@ class LocalRuns:
         if stopped_since_start(marks) and not run.finished:
             self.stop_soon(run)
 
-    # --- 人在小幫手停掉的 ---
+    # --- 設定頁 ---
+
+    def listed(self, person: str) -> LocalRunList:
+        """小幫手回報的程式，補上 Touka 還記得的那段對話."""
+        found = self._bridge().run_list()
+        for row in [*(found.running or []), *(found.recent or [])]:
+            run = self._known(row.job, person, self._bridge().generation)
+            row.session_id = (run.session_id or None) if run is not None else None
+        return found
+
+    def _known(self, ident: str, person: str, generation: int | None) -> LocalRun | None:
+        """這個人在這個配對開的；``ident`` 是工作編號或執行編號."""
+        owner = (person, generation)
+        return next(
+            (
+                run
+                for run in self._runs.values()
+                if ident in (run.job, run.id) and (run.person, run.generation) == owner
+            ),
+            None,
+        )
+
+    def _unknown(self, ident: str, person: str, generation: int) -> LocalRun:
+        """Touka 不認得的編號：重開過，或開始時的回覆沒收到（那時回報說得出工作編號）.
+
+        有沒有在跑只問小幫手，不看回報：那個能假造，也可能還沒到。
+        """
+        for row in self._bridge().run_list().running or []:
+            run = self._known(row.job, person, generation) if row.run == ident else None
+            if run is not None and not run.id and not run.finished:
+                return run
+        run = LocalRun(
+            job=ident,
+            id=ident,
+            person=person,
+            soul="",
+            session_id="",  # 不知道是哪段對話，所以不算「不」
+            mark="",
+            lease="",
+            generation=generation,
+            until=0,
+        )
+        if self._make_room():
+            self._runs.setdefault(ident, run)  # 別人的紀錄剛好是這個編號：不蓋掉
+        return run
+
+    async def stop_from_page(
+        self, ident: str, person: str, generation: int
+    ) -> Literal["stopped", "asked", "gone"]:
+        """配對的人從設定頁停掉一個；也是一次「不」，和在小幫手停掉一樣."""
+        owner = (person, generation)
+        run = self._known(ident, *owner) or self._unknown(ident, *owner)
+        # 到 ``human_refused`` 記下這一輪之前都沒有 await：同時要送出的指令才不會搶先
+        run.said_no = True
+        if run.finished and not run.stopped and run.answered:
+            run.stopping = None  # 上次沒送成就放棄了，或只是 Touka 以為它停了：再送一次
+        if not run.lease and not run.stopped:  # 不認得的：每按一次都重新算一分鐘
+            run.finished, run.until = False, self._clock() + STOP_UNKNOWN_SECONDS
+        tried = self.stop_soon(run)
+        turn = stream_buffer_service.active_stream_id(run.session_id)
+        if turn is not None and self.take_person_stop(run):
+            await human_refused(run.session_id, turn)
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(tried.wait(), PAGE_STOP_WAIT_SECONDS)
+        if not run.stopped:
+            return "asked"
+        return "gone" if run.gone else "stopped"
+
+    # --- 人停掉的 ---
 
     async def stopped_by_person(self, session_id: str) -> bool | None:
-        """這段對話的程式有沒有被人在小幫手停掉的（每個只算一次）；問不到是 ``None``."""
+        """這段對話的程式有沒有被人停掉的（每個只算一次）；問不到是 ``None``."""
         mine = [run for run in self._runs.values() if run.session_id == session_id]
         asked = [run for run in mine if run.id and run.stopping is None and not self._over(run)]
         parts = await asyncio.gather(*(self.read(run, MAX_OUTPUT_BYTES) for run in asked))
@@ -437,8 +517,8 @@ class LocalRuns:
         return False
 
     def take_person_stop(self, run: LocalRun) -> bool:
-        """這個是不是人在小幫手停掉的；問過就不再算."""
-        fresh = run.by_person and not run.counted
+        """這個是不是人停掉的（在小幫手，或從設定頁）；問過就不再算."""
+        fresh = (run.by_person or run.said_no) and not run.counted
         run.counted = run.counted or fresh
         return fresh
 

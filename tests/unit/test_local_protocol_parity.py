@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import get_args
 
 import pytest
+from pydantic import ValidationError
 from src.core.exceptions import ErrorCode
 from src.models.local_bridge import (
     ACCOUNT_BLOCKED,
@@ -19,8 +20,11 @@ from src.models.local_bridge import (
     MAX_LEASE_SECONDS,
     MAX_OPEN_NAME_CHARS,
     MAX_OPEN_PATH_CHARS,
+    MAX_REPORTED_COMMAND_CHARS,
+    MAX_REPORTED_ENDED,
     MAX_REPORTED_FOLDERS,
     MAX_REPORTED_PATH_CHARS,
+    MAX_REPORTED_RUNS,
     MAX_REQUESTER_CHARS,
     PROTOCOL_VERSION,
     SIGNATURE_HEADER,
@@ -37,12 +41,17 @@ from src.models.local_bridge import (
     LocalJob,
     LocalJobResult,
     LocalLeaseReport,
+    LocalLeaseSeen,
     LocalPollRequest,
     LocalPollResponse,
     LocalRevokeRequest,
     LocalRunDecision,
+    LocalRunEnded,
+    LocalRunReport,
+    LocalRunSeen,
     RevokeChange,
     helper_reads_account,
+    helper_reports_runs,
     helper_runs_commands,
 )
 from src.services.local_bridge import (
@@ -60,6 +69,7 @@ from src.tools.builtin.local_helper import PROPOSE_STATUS_NOTE
 from src.tools.contracts import MAX_LOCAL_INPUT_CHARS
 from src.utils import local_bridge_signing as touka_signing
 from src.utils import local_command
+from src.utils.command_preview import READ_CHARS
 from src.utils.local_bridge_signing import (
     ACT_REQUEST_OPEN,
     ACT_REVOKE,
@@ -68,7 +78,9 @@ from src.utils.local_bridge_signing import (
 )
 from src.utils.local_command import MAX_LOCAL_COMMAND_CHARS
 from touka_local import __version__ as helper_version
+from touka_local.lease import LeaseTold
 from touka_local.protocol import DECIDED_BY_RUN, parse_poll_response
+from touka_local.run_report import run_news
 
 from tests.unit.test_local_run_channel_security import ARGS as RUN_ARGS
 
@@ -218,6 +230,65 @@ def test_folder_report_matches() -> None:
     assert helper["MAX_REPORTED_PATH_CHARS"] == MAX_REPORTED_PATH_CHARS
     assert helper["MAX_REPORTED_NAME_CHARS"] == MAX_OPEN_NAME_CHARS
     assert helper["UNSAFE_TEXT_PATTERN"] == UNSAFE_TEXT_PATTERN
+
+
+def test_run_report_matches() -> None:
+    """租約與程式的回報（ADR-0353 PR 7a）：欄位與上限兩邊相同，不然整份被拒、設定頁什麼都看不到。"""
+    helper = _constants("protocol.py")
+    assert helper["RUN_REPORT_FIELDS"] == frozenset(LocalRunReport.model_fields)
+    assert helper["RUN_REPORT_LEASE_FIELDS"] == frozenset(LocalLeaseSeen.model_fields)
+    assert helper["RUN_SEEN_FIELDS"] == frozenset(LocalRunSeen.model_fields)
+    assert helper["RUN_ENDED_FIELDS"] == frozenset(LocalRunEnded.model_fields)
+    assert helper["MAX_REPORTED_RUNS"] == MAX_REPORTED_RUNS
+    assert helper["MAX_REPORTED_ENDED"] == MAX_REPORTED_ENDED
+    assert helper["MAX_REPORTED_COMMAND_CHARS"] == MAX_REPORTED_COMMAND_CHARS == READ_CHARS + 1
+    assert _constants("runs.py")["MAX_RUNNING"] == MAX_REPORTED_RUNS
+
+
+def test_only_helpers_that_report_are_said_to() -> None:
+    assert helper_reports_runs(helper_version), "現在這一版小幫手會回報"
+    assert helper_reports_runs("0.18.0")
+    assert not any(map(helper_reports_runs, (None, "0.17.9", "1.0", "e2e", "")))
+
+
+@pytest.mark.parametrize(
+    "told",
+    [
+        LeaseTold("active", "L" * 22, 604_800),
+        LeaseTold("paused", "L" * 22, 1, ("account", "exposed"), ("M" * 22, "touka")),
+        LeaseTold("none", last_end=("L" * 22, "expired")),
+        LeaseTold("unreadable"),
+        LeaseTold("unsaved", last_end=("L" * 22, "stopped")),
+    ],
+    ids=lambda told: told.state,
+)
+def test_what_the_helper_says_about_the_lease_is_accepted(told: LeaseTold) -> None:
+    news = run_news(lease=told, blocked=["run_too_many"], waiting=None, running=[], recent=[])
+    head = {"protocol": PROTOCOL_VERSION, "instance": "I" * 22, "revision": 1}
+    assert LocalRunReport.model_validate({**head, **news}).lease.state == told.state
+
+
+@pytest.mark.parametrize(
+    "wrong",
+    [
+        {"state": "active", "id": None},
+        {"state": "active", "remaining_seconds": None},
+        {"state": "active", "paused": ["account"]},
+        {"state": "paused", "paused": []},
+        {"state": "none"},
+        {"remaining_seconds": 604_801},
+        {"remaining_seconds": 0},
+        {"state": "ended"},
+    ],
+    ids=repr,
+)
+def test_a_lease_that_contradicts_itself_is_refused(wrong: dict[str, object]) -> None:
+    good = {
+        "state": "active", "id": "L" * 22, "remaining_seconds": 5, "paused": [], "last_end": None,
+    }  # fmt: skip
+    LocalLeaseSeen.model_validate(good)
+    with pytest.raises(ValidationError):
+        LocalLeaseSeen.model_validate(good | wrong)
 
 
 def test_revoke_and_open_answers_match() -> None:

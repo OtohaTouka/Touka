@@ -29,6 +29,7 @@ from touka_local.lease import (
     REASON_PAIRING,
     REASON_TOUKA,
     AccountUnknown,
+    LeaseTold,
 )
 from touka_local.operations import Operations
 from touka_local.protocol import (
@@ -87,6 +88,9 @@ class _Client:
     def result(self, job_id: str, payload: dict[str, Any]) -> bool:
         self.results.append((job_id, payload))
         return self.deliver_answer
+
+    def report_runs(self, _payload: dict[str, Any]) -> int:
+        return 200
 
     def report_folders(self, _payload: dict[str, Any]) -> bool:
         return True
@@ -486,6 +490,9 @@ class _Lease:
 
     def report(self) -> tuple[str, int] | None:
         return self.reported
+
+    def tell(self, _pairing: str) -> LeaseTold:
+        return LeaseTold("none")
 
     def recheck(self) -> None:
         self._order.append("recheck")
