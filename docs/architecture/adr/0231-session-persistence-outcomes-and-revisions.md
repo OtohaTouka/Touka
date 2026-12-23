@@ -18,6 +18,7 @@
 
 - 日期：2026-09-21
 - 狀態：維護者核准計畫（委託審查）；來源實作與完整Python R4完成，最終審查以本輪審查原件為準（未入版控）。
+- 2026-12-23 [ADR-0372](0372-turn-limits-and-spend-cap.md) 修訂：對話在別處被改過（標題、模式）而這一輪的基底還在時，後端接在最新的存檔上再存一次，仍回被拒；系統結束（12 小時、緩衝滿、花費上限）存好才送終態。
 - 範圍：Memory 任務保存、Proxy 明示 UI session 契約、Chat writer／串流／恢復。未發布、未部署。
 - 計畫：[可靠性 R2](../proposals/reliability-persistence-plan.md)。既有 T1 Heartbeat 保持 ADR-0230，不重做。
 

@@ -122,7 +122,8 @@ describe('useInterjectionQueue', () => {
 });
 
 describe('useInterjectionComposer', () => {
-  type Props = { sessionId: string; isSending: boolean; inputValue: string; oldHome?: boolean };
+  type Props = { sessionId: string; isSending: boolean; inputValue: string; oldHome?: boolean;
+    lastMessage?: { id: string; generationFailed?: boolean } };
   const send = vi.fn(async () => {});
   const stop = vi.fn();
   const setInputValue = vi.fn();
@@ -137,7 +138,7 @@ describe('useInterjectionComposer', () => {
   });
 
   const setup = (initial: Props) => renderHook((p: Props) => useInterjectionComposer({
-    ...p, disabled: false, setInputValue, send, stop,
+    lastMessage: { id: 'assistant-1' }, ...p, disabled: false, setInputValue, send, stop,
   }), { initialProps: initial });
   const keyEvent = (key: string, mods: Partial<KeyboardEvent> = {}) =>
     ({ key, shiftKey: false, ctrlKey: false, metaKey: false, preventDefault: vi.fn(), ...mods }) as never;
@@ -194,6 +195,24 @@ describe('useInterjectionComposer', () => {
     hook.rerender({ sessionId: 's1', isSending: false, inputValue: '' });
     expect(send).not.toHaveBeenCalled();
     expect(setInputValue).toHaveBeenCalledWith('補充');
+  });
+
+  it('那則回覆失敗或被系統停下、存好之後串流已經刪掉（ADR-0372）：同樣放回輸入框，不自動開新的一輪', () => {
+    useInterjectionStore.getState().add('s1', { ...serverItem('a', '補充'), status: 'undelivered' });
+    const hook = setup({ sessionId: 's1', isSending: true, inputValue: '草稿' });
+    vi.mocked(useStreamRegistry).mockImplementation(() => ({ getStream: () => undefined }) as unknown as ReturnType<typeof useStreamRegistry>);
+    hook.rerender({ sessionId: 's1', isSending: false, inputValue: '草稿', 
+      lastMessage: { id: 'assistant-1', generationFailed: true } });
+    expect(send).not.toHaveBeenCalled();
+    expect(setInputValue).toHaveBeenCalledWith('草稿\n補充');
+  });
+
+  it('主線最後一則不是這一輪的回覆（後面有外人的訊息，ADR-0372）：放回輸入框，不自動送出', () => {
+    useInterjectionStore.getState().add('s1', { ...serverItem('a', '補充'), status: 'undelivered' });
+    const hook = setup({ sessionId: 's1', isSending: true, inputValue: '草稿' });
+    hook.rerender({ sessionId: 's1', isSending: false, inputValue: '草稿', lastMessage: { id: 'sns-reply' } });
+    expect(send).not.toHaveBeenCalled();
+    expect(setInputValue).toHaveBeenCalledWith('草稿\n補充');
   });
 
   it('切到別的對話不算回合結束（兩邊留著的項目都不動）', () => {

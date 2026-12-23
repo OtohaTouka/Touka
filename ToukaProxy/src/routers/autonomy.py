@@ -28,6 +28,7 @@ router = APIRouter(prefix="/autonomy", tags=["autonomy"])
 _require_autonomy_role = require_privileged
 # 審查員設定（auto_review）只給人類 admin（R-2c ③ #1）：model 決定 Auto 的資料送到哪家廠商，
 # headless_terminal 會讓所有靈魂無人在場的終端指令改成送審（ADR-0246 決定 8，要人類決定才開）。
+# 一輪花費上限（turn_cap，ADR-0372）也是。
 _require_reviewer_admin = require_admin_human
 # 放寬類的開關（第二批 C 段，ADR-0370）同樣只給人類 admin：關掉才回到原本的行為
 _require_relaxation_admin = require_admin_human
@@ -100,6 +101,10 @@ async def update_autonomy_config(
     # Pydantic 會自動驗證 new_config；auto_review 有變更時另外驗（前端整份送回原值不算變更）
     effective = _current_config()
     current = effective.auto_review
+    if "turn_cap" not in new_config.model_fields_set:  # 更新前開著的分頁不知道這段：保留現值
+        new_config.turn_cap = effective.turn_cap
+    if new_config.turn_cap != effective.turn_cap:  # 靈魂不能調高自己這一輪的上限
+        _require_reviewer_admin(_identity)
     if new_config.auto_review != current:
         _require_reviewer_admin(_identity)
         model = new_config.auto_review.model

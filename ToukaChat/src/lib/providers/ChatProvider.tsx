@@ -48,8 +48,8 @@ interface ChatContextType {
   handleDeleteMessage: (id: string) => void;
   handleSwitchMessage: (id: string) => void;
   handleRegenerate: (id: string) => void;
-  /** 按「繼續」被打斷的那一輪（ADR-0367）；`id` 是被打斷那則或沒送成的提示那則。 */
-  handleContinue: (id: string) => Promise<void>;
+  /** 按「繼續」被打斷的那一輪（ADR-0367）；`id` 是被打斷那則或沒送成的提示那則。無痕對話沒有存檔，不提供。 */
+  handleContinue?: (id: string) => Promise<void>;
   /** `openedWith`：打開編輯框時看到的原文。 */
   handleEditMessage: (id: string, newContent: string, openedWith: string) => void;
   handleUpdateSessionMessages: (id: string, newMessages: MessageNode[], expectedBase?: Session) => Promise<SaveResult>;
@@ -546,12 +546,13 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       messages: changeTree(migrateFlatToTree(current.messages)), updatedAt }));
   }, [history, isSending, trackSend, sendTurn, activeSessionId, updateSession, setHistory]);
 
+  const continueHere = isIncognito ? undefined : handleContinue;
   const value = React.useMemo(() => ({
     activeSessionId, setActiveSessionId, history, setHistory, 
     isSending, isWaiting, inputValue, setInputValue, attachment, setAttachment,
     handleSend, handleStopGeneration, handleNewSession, handleSwitchSession,
     handleSetHome, handleUnsetHome,
-    handleDeleteMessage, handleSwitchMessage, handleRegenerate, handleContinue, handleEditMessage,
+    handleDeleteMessage, handleSwitchMessage, handleRegenerate, handleContinue: continueHere, handleEditMessage,
     handleUpdateSessionMessages, handleSetProject,
     authLevel, isIncognito, handleSetAuthLevel, pendingInstall, dismissPendingInstall,
     pendingAsk, dismissPendingAsk, pendingRequestSessionIds,
@@ -560,7 +561,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     activeSessionId, history, isSending, isWaiting, inputValue, attachment, setInputValue, setHistory,
     setAttachment, handleSend, handleStopGeneration, handleNewSession, handleSwitchSession,
     handleSetHome, handleUnsetHome,
-    handleDeleteMessage, handleSwitchMessage, handleRegenerate, handleContinue, handleEditMessage,
+    handleDeleteMessage, handleSwitchMessage, handleRegenerate, continueHere, handleEditMessage,
     handleUpdateSessionMessages, handleSetProject,
     authLevel, isIncognito, handleSetAuthLevel, pendingInstall, dismissPendingInstall,
     pendingAsk, dismissPendingAsk, pendingRequestSessionIds,

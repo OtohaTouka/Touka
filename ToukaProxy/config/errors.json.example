@@ -359,6 +359,12 @@
     "msg": "This is a former home conversation; set it as home again to continue it",
     "i18n": "error.session.old_home_read_only"
   },
+  "SESSION_TURN_RUNNING": {
+    "id": 1235,
+    "status": 409,
+    "msg": "This conversation already has a reply running; wait for it to finish or stop it, then try again",
+    "i18n": "error.session.turn_running"
+  },
   "SESSION_OLD_HOME_NOT_DELETABLE": {
     "id": 1224,
     "status": 409,

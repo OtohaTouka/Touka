@@ -4,6 +4,7 @@
  * 組下一輪的 API 訊息時，助理那則依存下來的工具步驟（ToolStep）組成一段系統整理的紀錄，加在內容前面
  * （插話標註之後、原本文字之前）；存檔與畫面不變，角色不變、不算回合（禁令 27）。
  * - 詳細：開頭說明行、每步一行（工具名、最多 3 個參數開頭、結果、結果開頭）、結束標記；最多 6 步、每則 900 字。
+ *   還沒做完就停下的那則（ADR-0372）改寫最後 6 步，放不下就從最舊的開始少寫（最後一步一定在），更早的一行帶過。
  * - 簡短：一行，只有工具名與固定的結果說法；每則 200 字。
  * - 視窗：每 10 輪移一次，最近 10～19 輪詳細、再往前 50 輪簡短、更早不帶。
  * - 防偽：每一則送出的訊息裡，紀錄開頭標記換成相近字；只有系統組的那段是真的。
@@ -86,9 +87,9 @@ const NOT_RUN = new Map<string, string>([
   ['card_stale', '沒有執行（等待期間情況變了，卡片作廢）'],
 ]);
 const UNFINISHED = '沒有結果（這一輪先結束了）';
-/** Touka 重開時正在跑的步驟（ADR-0364，後端 interrupted_turn 標 resultUnknown）。 */
+/** 這一輪停下時正在跑的步驟（ADR-0364，後端 interrupted_turn 標 resultUnknown）。 */
 const RESULT_UNKNOWN = '結果不明（這一輪停下時正在跑；可能做了，也可能沒做）';
-/** Touka 重開時還在等核准的步驟（ADR-0364，後端 interrupted_turn 標 notRun）。 */
+/** 這一輪停下時還在等核准的步驟（ADR-0364，後端 interrupted_turn 標 notRun）。 */
 const NOT_RUN_AT_RESTART = '沒有執行（這一輪停下時還在等核准）';
 const UNKNOWN_STATUS = '狀態不明';
 const UNKNOWN_TOOL = '（不明）';
@@ -269,18 +270,33 @@ function listable(step: unknown): step is Obj {
   return !(typeof step.id === 'string' && step.id.includes(VERIFY_ID));
 }
 
-/** 把一則回覆的工具步驟寫成紀錄；沒有可列的步驟回空字串。 */
-export function renderToolRecord(steps: unknown, level: RecordLevel): string {
+/** 沒做完就停下的那則：詳寫最後幾步，較早的一行；放不下時最舊的那步移到較早的（同後端 `_stopped_lines`）。 */
+function stoppedLines(listed: Obj[], missing: number, budget: number): string[] {
+  for (let kept = Math.min(listed.length, MAX_DETAILED_STEPS); ; kept--) {
+    const lines = listed.slice(-kept).map((s, i) => `${i + 1}. ${detailedLine(s)}`);
+    const rest = listed.slice(0, -kept);
+    const earlier = rest.length || missing ? `較早 ${rest.length + missing} 步：` : '';
+    if (kept > 1 && cpLength([...lines, earlier].join('\n')) >= budget) continue;
+    return earlier ? [...lines, earlier + (rest.map(briefItem).join('、') || ELLIPSIS)] : lines;
+  }
+}
+
+/** 把一則回覆的工具步驟寫成紀錄；沒有可列的步驟回空字串。`stopped`：這則還沒做完就停下，`dropped`：存檔時沒記下的步數。 */
+export function renderToolRecord(
+  steps: unknown, level: RecordLevel, { stopped = false, dropped }: { stopped?: boolean; dropped?: unknown } = {},
+): string {
   const listed = Array.isArray(steps) ? steps.filter(listable) : [];
   if (!listed.length) return '';
   if (level === 'brief') {
     const budget = MAX_BRIEF_CHARS - cpLength(TOOL_RECORD_BRIEF_OPEN) - cpLength(TOOL_RECORD_BRIEF_CLOSE);
     return TOOL_RECORD_BRIEF_OPEN + truncate(listed.map(briefItem).join('、'), budget) + TOOL_RECORD_BRIEF_CLOSE;
   }
-  const lines = listed.slice(0, MAX_DETAILED_STEPS).map((s, i) => `${i + 1}. ${detailedLine(s)}`);
-  const rest = listed.slice(MAX_DETAILED_STEPS);
-  if (rest.length) lines.push(`另 ${rest.length} 步：${rest.map(briefItem).join('、')}`);
   const budget = MAX_DETAILED_CHARS - cpLength(TOOL_RECORD_HEADER) - cpLength(TOOL_RECORD_FOOTER) - LINE_BREAKS;
+  const lines = stopped
+    ? stoppedLines(listed, typeof dropped === 'number' && dropped > 0 ? dropped : 0, budget)
+    : listed.slice(0, MAX_DETAILED_STEPS).map((s, i) => `${i + 1}. ${detailedLine(s)}`);
+  const rest = stopped ? [] : listed.slice(MAX_DETAILED_STEPS);
+  if (rest.length) lines.push(`另 ${rest.length} 步：${rest.map(briefItem).join('、')}`);
   return [TOOL_RECORD_HEADER, truncate(lines.join('\n'), budget), TOOL_RECORD_FOOTER].join('\n');
 }
 

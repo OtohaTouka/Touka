@@ -10016,6 +10016,7 @@ export interface components {
             self_repair?: components["schemas"]["SelfRepairConfig"];
             quota?: components["schemas"]["QuotaConfig"];
             cap?: components["schemas"]["CapConfig"];
+            turn_cap?: components["schemas"]["TurnCapConfig"];
             sandbox_limits?: components["schemas"]["SandboxLimits"];
             auto_review?: components["schemas"]["AutoReviewConfig"];
             relaxations?: components["schemas"]["RelaxationsConfig"];
@@ -15453,6 +15454,24 @@ export interface components {
             pending_token: string;
             /** Expires In */
             expires_in: number;
+        };
+        /**
+         * TurnCapConfig
+         * @description 一輪的花費上限：主代理、子代理、審查員、整理加起來，送出下一步之前比對。
+         *
+         *     預設開、US$5。要關掉用 ``enabled: false``：金額寫 0 或負數不合法，啟動檢查會擋下。
+         */
+        TurnCapConfig: {
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /**
+             * Max Cost Usd
+             * @default 5
+             */
+            max_cost_usd: number;
         };
         UiPersistence: components["schemas"]["PersistedStreamAdmission"] | components["schemas"]["IncognitoStreamAdmission"];
         /**

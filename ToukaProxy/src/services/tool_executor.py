@@ -80,6 +80,7 @@ from src.services.permission_service import permission_service
 from src.services.project_rules_context import attach_rules, rules_for_call
 from src.services.review_grants import words_taken_back
 from src.services.soul_service import soul_service
+from src.services.turn_spend import bind_turn_spend
 from src.tools.builtin import BUILTIN_EXECUTION_BINDINGS, LEGACY_ADVERTISED_SUCCESSORS
 from src.tools.builtin.schemas import LEGACY_SHIM_SCHEMAS, missing_required_error
 from src.tools.contracts import (
@@ -1079,6 +1080,7 @@ class ToolExecutor:
             str: 最終回傳文字.
         """
         record_tool_usage(actually_used_tools, name, args)
+        bind_turn_spend(ctx)  # 審查員、互審、評分的花費記進這一輪（ADR-0372）
         model_text: str | None = None  # for_model 時給模型的那一份
 
         call_id = call_id or _fallback_call_id()

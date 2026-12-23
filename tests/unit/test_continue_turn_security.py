@@ -194,3 +194,51 @@ async def test_unknown_commit_is_503(chat: None, monkeypatch: pytest.MonkeyPatch
     response = await _press(HUMAN)
     assert response.status_code == 503
     assert response.json()["persistence"]["status"] == "unknown"
+
+
+async def _no_owner() -> None:
+    async with async_db.get_async_db() as db:
+        await db.execute("UPDATE user_sessions SET owner_user_id = NULL WHERE id = 'chat'")
+        await db.commit()
+
+
+@pytest.mark.parametrize("bound", ["ScopeA", "ToukaSoulScopeA"])
+async def test_the_souls_owner_may_continue_a_heartbeat_conversation(
+    chat: None, bound: str
+) -> None:
+    """心跳自己建的家與頻道沒有主人：花到上限停下的那則，靈魂的主人按得了（ADR-0372）."""
+    await _no_owner()
+    async with async_db.get_async_db() as db:
+        await db.execute("UPDATE user_sessions SET agent_id = ? WHERE id = 'chat'", (bound,))
+        await db.commit()
+    assert (await _press(HUMAN)).status_code == 200
+    assert (await raw_row())["owner_user_id"] is None  # 不因此變成他的對話
+
+
+@pytest.mark.parametrize(
+    "who", [OUTSIDER, ADMIN, ADMIN_ASSUMED, OWNER_ASSUMED, SOUL_TOKEN, DEBUG]
+)
+async def test_nobody_else_may_continue_an_ownerless_conversation(
+    chat: None, who: AgentIdentity
+) -> None:
+    await _no_owner()
+    assert _code(await _press(who, revision="stale")) == (403, "AUTH_PERMISSION_DENIED")
+    assert (await _messages())["currentId"] == "a"
+
+
+async def test_an_ownerless_conversation_without_a_soul_stays_closed(chat: None) -> None:
+    await _no_owner()
+    async with async_db.get_async_db() as db:
+        await db.execute("UPDATE user_sessions SET agent_id = NULL WHERE id = 'chat'")
+        await db.commit()
+    assert _code(await _press(HUMAN, revision="stale")) == (403, "AUTH_PERMISSION_DENIED")
+
+
+@pytest.mark.parametrize("role", ["normal", "admin"])
+async def test_a_co_owner_of_the_soul_cannot_continue_someones_conversation(
+    chat: None, role: str
+) -> None:
+    """有主人的對話只看主人：靈魂也是他的不算."""
+    co_owner = AgentIdentity.for_role("co-owner", role, is_human=True, owned_agents=[A.agent_id])
+    assert _code(await _press(co_owner)) == (403, "AUTH_PERMISSION_DENIED")
+    assert (await _messages())["currentId"] == "a"

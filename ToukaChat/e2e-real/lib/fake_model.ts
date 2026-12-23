@@ -7,6 +7,7 @@ import {
   FAKE_COMPACT_SUMMARY,
   FAKE_AFTER_TOOL_REPLY,
   FAKE_BEFORE_TOOL_TEXT,
+  FAKE_CUT_REPLY,
   FAKE_MODEL_ID,
   FAKE_TEXT_REPLY,
   FAKE_VISION_MODEL_ID,
@@ -16,6 +17,7 @@ import {
   MODEL_BAD_JSON_REQUEST,
   MODEL_EMPTY_REPLY_REQUEST,
   MODEL_HOLD_REQUEST,
+  MODEL_LENGTH_REQUEST,
   MODEL_NO_REPLY_REQUEST,
   OUTPUT_ID_SLOT,
   REVIEW_ESCALATE_REQUEST,
@@ -115,7 +117,7 @@ function assistantReply(call: ModelCall): AssistantMessage {
   return { role: "assistant", content: FAKE_TEXT_REPLY };
 }
 
-function writeStream(res: http.ServerResponse, model: string, message: AssistantMessage, usage: Usage = USAGE): void {
+function writeStream(res: http.ServerResponse, model: string, message: AssistantMessage, usage: Usage, textFinish: string): void {
   const base = { id: "c1", object: "chat.completion.chunk", created: 1, model };
   const send = (body: object) => res.write(`data: ${JSON.stringify(body)}\n\n`);
   res.writeHead(200, { "content-type": "text/event-stream" });
@@ -126,7 +128,7 @@ function writeStream(res: http.ServerResponse, model: string, message: Assistant
     send({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }], usage });
   } else {
     send({ ...base, choices: [{ index: 0, delta: { role: "assistant", content: message.content } }] });
-    send({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage });
+    send({ ...base, choices: [{ index: 0, delta: {}, finish_reason: textFinish }], usage });
   }
   res.end("data: [DONE]\n\n");
 }
@@ -136,14 +138,17 @@ function writeJson(res: http.ServerResponse, body: unknown): void {
   res.end(JSON.stringify(body));
 }
 
-function writeReply(res: http.ServerResponse, call: ModelCall, message: AssistantMessage, usage: Usage = USAGE): void {
-  if (call.stream) return writeStream(res, call.model, message, usage);
+/** `textFinish`：純文字回覆的停止原因；`length` 是寫到輸出上限。 */
+function writeReply(
+  res: http.ServerResponse, call: ModelCall, message: AssistantMessage, usage: Usage = USAGE, textFinish = "stop",
+): void {
+  if (call.stream) return writeStream(res, call.model, message, usage, textFinish);
   return writeJson(res, {
     id: "c1",
     object: "chat.completion",
     created: 1,
     model: call.model,
-    choices: [{ index: 0, message, finish_reason: "tool_calls" in message ? "tool_calls" : "stop" }],
+    choices: [{ index: 0, message, finish_reason: "tool_calls" in message ? "tool_calls" : textFinish }],
     usage,
   });
 }
@@ -320,6 +325,9 @@ function answer(res: http.ServerResponse, call: ModelCall): void {
       }],
       usage: USAGE,
     });
+  }
+  if (newest.includes(MODEL_LENGTH_REQUEST)) {
+    return writeReply(res, call, { role: "assistant", content: FAKE_CUT_REPLY }, USAGE, "length");
   }
   return writeReply(res, call, assistantReply(call));
 }

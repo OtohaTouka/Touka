@@ -70,10 +70,21 @@ beforeEach(() => {
   h.sendStream.mockImplementation(async () => { h.steps.push('send'); });
 });
 
+describe('無痕對話（ADR-0372）', () => {
+  it('不提供「繼續」：伺服器沒有存檔可以接', () => {
+    sessions[0] = { ...session(cut), incognito: true } as (typeof sessions)[number];
+    try {
+      expect(openChat().current.handleContinue).toBeUndefined();
+    } finally {
+      sessions[0] = session(cut);
+    }
+  });
+});
+
 describe('按「繼續」', () => {
   it('reads the stored copy, asks the server, reads again, then sends the prompt as a reused turn', async () => {
     const chat = openChat();
-    await act(async () => { await chat.current.handleContinue('a'); });
+    await act(async () => { await chat.current.handleContinue!('a'); });
     expect(h.steps).toEqual(['read', 'continue', 'read', 'send']);
     expect(h.requestContinue).toHaveBeenCalledWith('s1', 'rev', 'a');
     const [text, attachment, parent, , onHookBlocked, source] = h.sendStream.mock.calls[0];
@@ -84,7 +95,7 @@ describe('按「繼續」', () => {
   it('continues with the soul the conversation is bound to, not the one picked in the model menu', async () => {
     h.selectedModel = 'PickedSoul';
     const chat = openChat();
-    await act(async () => { await chat.current.handleContinue('a'); });
+    await act(async () => { await chat.current.handleContinue!('a'); });
     expect(h.sendStream.mock.calls[0][5]).toEqual({ reuseUserId: 'p', origin: 'continue', model: 'Soul' });
     expect(h.updateSession).not.toHaveBeenCalled(); // 不換綁
   });
@@ -92,7 +103,7 @@ describe('按「繼續」', () => {
   it('does not send when the server refuses', async () => {
     h.requestContinue.mockResolvedValueOnce({ ok: false, code: 'SESSION_OLD_HOME_READ_ONLY' });
     const chat = openChat();
-    await act(async () => { await chat.current.handleContinue('a'); });
+    await act(async () => { await chat.current.handleContinue!('a'); });
     expect(h.sendStream).not.toHaveBeenCalled();
     expect(toast.error).toHaveBeenCalledTimes(1);
   });
@@ -100,7 +111,7 @@ describe('按「繼續」', () => {
   it('does not ask the server when the stored copy cannot be read', async () => {
     h.prepareResume.mockResolvedValueOnce(undefined);
     const chat = openChat();
-    await act(async () => { await chat.current.handleContinue('a'); });
+    await act(async () => { await chat.current.handleContinue!('a'); });
     expect(h.requestContinue).not.toHaveBeenCalled();
     expect(h.sendStream).not.toHaveBeenCalled();
     expect(toast.error).toHaveBeenCalledTimes(1);
@@ -109,7 +120,7 @@ describe('按「繼續」', () => {
   it('does not ask the server when the stored copy can no longer continue', async () => {
     h.prepareResume.mockResolvedValueOnce(session({ ...cut, currentId: 'u' }));
     const chat = openChat();
-    await act(async () => { await chat.current.handleContinue('a'); });
+    await act(async () => { await chat.current.handleContinue!('a'); });
     expect(h.requestContinue).not.toHaveBeenCalled();
     expect(h.sendStream).not.toHaveBeenCalled();
   });
@@ -119,7 +130,7 @@ describe('按「繼續」', () => {
     h.checkSessionStream.mockImplementation(async () => { h.steps.push('check'); return false; });
     const chat = openChat();
     h.steps = []; // 打開對話時也會查一次，不算
-    await act(async () => { await chat.current.handleContinue('p'); });
+    await act(async () => { await chat.current.handleContinue!('p'); });
     expect(h.requestContinue).not.toHaveBeenCalled();
     expect(h.steps).toEqual(['read', 'check', 'read', 'send']);
     expect(h.sendStream.mock.calls[0][5]).toEqual({ reuseUserId: 'p', origin: 'continue', model: 'Soul' });
@@ -137,7 +148,7 @@ describe('按「繼續」', () => {
   ])('a dangling prompt does not send when %s', async (_label, stored) => {
     h.prepareResume.mockImplementation(async () => { h.steps.push('read'); return session(stored); });
     const chat = openChat();
-    await act(async () => { await chat.current.handleContinue('p'); });
+    await act(async () => { await chat.current.handleContinue!('p'); });
     expect(h.requestContinue).not.toHaveBeenCalled();
     expect(h.sendStream).not.toHaveBeenCalled();
   });
@@ -146,7 +157,7 @@ describe('按「繼續」', () => {
     h.prepareResume.mockImplementation(async () => { h.steps.push('read'); return session(continued); });
     h.checkSessionStream.mockResolvedValue(true); // 接上了別處正在跑的那一輪
     const chat = openChat();
-    await act(async () => { await chat.current.handleContinue('p'); });
+    await act(async () => { await chat.current.handleContinue!('p'); });
     expect(h.checkSessionStream).toHaveBeenCalledWith('s1', { recheck: true });
     expect(h.sendStream).not.toHaveBeenCalled();
     expect(toast.error).not.toHaveBeenCalled(); // 畫面已經接上那一輪，不另外報錯
@@ -160,7 +171,7 @@ describe('按「繼續」', () => {
     });
     const chat = openChat();
     h.steps = []; // 打開對話時也會查一次，不算
-    await act(async () => { await chat.current.handleContinue('p'); });
+    await act(async () => { await chat.current.handleContinue!('p'); });
     expect(h.steps).toEqual(['read', 'check', 'read']);
     expect(h.sendStream).not.toHaveBeenCalled();
     expect(toast.error).toHaveBeenCalledTimes(1);
@@ -172,7 +183,7 @@ describe('按「繼續」', () => {
       return session(h.steps.includes('continue') ? answered : cut);
     });
     const chat = openChat();
-    await act(async () => { await chat.current.handleContinue('a'); });
+    await act(async () => { await chat.current.handleContinue!('a'); });
     expect(h.steps).toEqual(['read', 'continue', 'read']);
     expect(h.sendStream).not.toHaveBeenCalled();
     expect(toast.error).toHaveBeenCalledTimes(1);
@@ -184,7 +195,7 @@ describe('按「繼續」', () => {
     const chat = openChat();
     await act(async () => { void chat.current.handleSend('嗨'); await Promise.resolve(); });
     expect(h.updateSession).toHaveBeenCalledTimes(1);
-    await act(async () => { await chat.current.handleContinue('a'); });
+    await act(async () => { await chat.current.handleContinue!('a'); });
     expect(h.requestContinue).not.toHaveBeenCalled();
     expect(h.sendStream).not.toHaveBeenCalled();
     expect(toast.info).toHaveBeenCalledWith('chat.provider.still_switching');
@@ -198,8 +209,8 @@ describe('按「繼續」', () => {
     }));
     const chat = openChat();
     let first: Promise<void> = Promise.resolve();
-    await act(async () => { first = chat.current.handleContinue('a'); await Promise.resolve(); });
-    await act(async () => { await chat.current.handleContinue('a'); });
+    await act(async () => { first = chat.current.handleContinue!('a'); await Promise.resolve(); });
+    await act(async () => { await chat.current.handleContinue!('a'); });
     await act(async () => { release(); await first; });
     expect(h.requestContinue).toHaveBeenCalledTimes(1);
     expect(h.sendStream).toHaveBeenCalledTimes(1);

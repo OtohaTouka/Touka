@@ -22,7 +22,7 @@ import { TurnNoticeList } from "./TurnNoticeList";
 import { TurnChangesCard } from "./TurnChangesCard";
 import { EmotionMarker } from "./EmotionMarker";
 import { CodeBlock } from "./CodeBlock";
-import { GENERATION_FAILURE_KIND } from '@/hooks/useProgress';
+import { GENERATION_FAILURE_KIND, TURN_SPEND_KIND } from '@/hooks/useProgress';
 import { ThinkingFold } from "./ThinkingFold";
 import { MessageNode, TreeHistory } from '@/lib/tree_history';
 import { hasTimeline } from '@/lib/chat/replyTimeline';
@@ -176,7 +176,8 @@ export const MessageItem = React.memo(({
       isIDE ? "gap-1" : compact ? "gap-3" : "gap-6"
     )}>
       {interrupted && (
-        <InterruptedTurnNotice steps={msg.steps} onContinue={() => handleContinue?.(msg.id)}
+        <InterruptedTurnNotice steps={msg.steps} endedBy={msg.endedBy} spend={msg.progress?.[TURN_SPEND_KIND]}
+          onContinue={() => handleContinue?.(msg.id)}
           showContinue={mayContinue && !writtenByGroup && canContinue(history, msg.id)} showHint={isLeaf && !readOnly} />
       )}
       <div className={cn("flex flex-col gap-1 w-full min-w-0", msg.role === "user" ? "items-end" : "items-start")}>

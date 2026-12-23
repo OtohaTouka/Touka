@@ -3,7 +3,7 @@
 
 import { useTranslation } from 'react-i18next';
 import { AgentProgress, ProgressMap } from '@/lib/tree_history';
-import { describeProgress, GENERATION_FAILURE_KIND } from '@/hooks/useProgress';
+import { describeProgress, GENERATION_FAILURE_KIND, TURN_SPEND_KIND } from '@/hooks/useProgress';
 import {
   Activity,
   RefreshCw,
@@ -14,6 +14,7 @@ import {
   Loader2,
   ShieldCheck,
   Layers,
+  Wallet,
 } from 'lucide-react';
 
 interface AgentActivityStripProps {
@@ -36,6 +37,8 @@ function kindIcon(kind: string) {
       return <Coins size={12} />;
     case 'review_usage':
       return <ShieldCheck size={12} />;
+    case TURN_SPEND_KIND:
+      return <Wallet size={12} />;
     case 'compaction':
       return <Layers size={12} />;
     default:
@@ -43,8 +46,8 @@ function kindIcon(kind: string) {
   }
 }
 
-/** 審查員的花費排在本回合花費後面（審查在回合中間，事件比本回合的花費先到）。 */
-const LAST_KINDS = ['token_usage', 'review_usage'];
+/** 花費排在最後：本回合、審查員、整輪合計（審查在回合中間，事件比本回合的花費先到）。 */
+const LAST_KINDS = ['token_usage', 'review_usage', TURN_SPEND_KIND];
 const kindOrder = (kind: string) => LAST_KINDS.indexOf(kind);
 
 /**

@@ -40,6 +40,14 @@ class CapConfig(BaseModel):
     enabled: bool = False
     max_total_cost_usd: float | None = None
 
+class TurnCapConfig(BaseModel):
+    """一輪的花費上限：主代理、子代理、審查員、整理加起來，送出下一步之前比對。
+
+    預設開、US$5。要關掉用 ``enabled: false``：金額寫 0 或負數不合法，啟動檢查會擋下。
+    """
+    enabled: bool = True
+    max_cost_usd: float = Field(default=5.0, gt=0, le=1000, allow_inf_nan=False)
+
 class SandboxLimits(BaseModel):
     """沙盒運行資源配額限制。"""
     execution_timeout_sec: int = 30
@@ -109,6 +117,7 @@ class AutonomyConfigModel(BasePolicyModel):
     self_repair: SelfRepairConfig = Field(default_factory=SelfRepairConfig)
     quota: QuotaConfig = Field(default_factory=QuotaConfig)
     cap: CapConfig = Field(default_factory=CapConfig)
+    turn_cap: TurnCapConfig = Field(default_factory=TurnCapConfig)
     sandbox_limits: SandboxLimits = Field(default_factory=SandboxLimits)
     auto_review: AutoReviewConfig = Field(default_factory=AutoReviewConfig)
     relaxations: RelaxationsConfig = Field(default_factory=RelaxationsConfig)

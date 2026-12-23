@@ -172,6 +172,24 @@ async def test_calls_run_when_the_round_ended_normally(executed):
 
 
 @pytest.mark.parametrize(
+    ("replies", "said"),
+    [
+        ([_reply([_text("寫到一半")], "max_tokens")], 1),
+        ([_reply([_thinking()], "max_tokens")], 1),
+        ([_reply([_text("好了")], "end_turn")], 0),
+        # 工具呼叫被切斷：模型自己重寫，不提示
+        ([_reply([_tool("c1", "edit", _CUT_EDIT)], "max_tokens"),
+          _reply([_text("好了")], "end_turn")], 0),
+    ],
+    ids=["text", "only-thinking", "finished", "tool"],
+)
+async def test_plain_text_cut_at_the_limit_says_so(executed, replies, said):
+    chunks, _ctx, _client = await _main_loop(replies, "cut-text")
+    kinds = [e["kind"] for e in _events(chunks) if e.get("type") == "turn_notice"]
+    assert kinds.count("output_truncated") == said
+
+
+@pytest.mark.parametrize(
     ("replies", "stop"),
     [
         ([_reply([_thinking()], "max_tokens")], "max_tokens"),

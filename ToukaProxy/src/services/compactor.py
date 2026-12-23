@@ -27,6 +27,7 @@ from src.adapters.content_normalize import message_text, normalize_message_conte
 from src.handlers.adapters.base import field_of, parts_text, user_text_message
 from src.services import background_commands
 from src.services.prompt_blocks import ALL_BLOCK_TAGS, is_request_tail_part, split_request_tail
+from src.services.turn_spend import bind_turn_spend
 from src.utils.group_member_view import neutralize_peer_markers
 from src.utils.model_text import blank_control_chars, single_line
 from src.utils.secrets import redact_secrets_from_content
@@ -337,6 +338,7 @@ async def compact(
 
     花費由 ``complete_once`` 入帳，不成功的也記；摘要員的例外當成沒送出。
     """
+    bind_turn_spend(context)
     budget = min(int(window * COMPACT_INPUT_SHARE), COMPACT_INPUT_MAX_TOKENS)
     user = render_items(cut.items, budget, memo.summary)
     ask = (identity, COMPACTOR_PURPOSE, model, SYSTEM_PROMPT, user)
