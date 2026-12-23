@@ -7559,6 +7559,25 @@
         "reads": [],
         "dynamic": []
       },
+      "_Screen.waiting": {
+        "parameters": [
+          "self",
+          "on"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_watch_window": {
+        "parameters": [
+          "sent",
+          "screen",
+          "asking"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
       "_run": {
         "parameters": [
           "command",

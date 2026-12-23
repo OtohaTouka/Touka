@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { ChevronDown, ChevronRight, Wrench } from 'lucide-react';
 import type { ToolStep } from '@/lib/tree_history';
 import type { TurnNotice } from '@/lib/chat/turnNotices';
+import { waitsAtHelper } from '@/lib/chat/localProgram';
 import { ToolStepTracker } from './ToolStepTracker';
 import { KeepToolGroupOpenContext, useRunningSubagents } from './RunningSubagentsContext';
 import { subagentCallIds } from './SubagentCard';
@@ -13,8 +14,9 @@ import { subagentCallIds } from './SubagentCard';
 /** 收成一行時摘要最多列幾個工具名稱。 */
 const MAX_SUMMARY_TOOLS = 5;
 
-/** 還在等人：等核准的卡片（還沒決定）或等填寫的表單；重開結束的（notRun）不算。收起來時照樣露在外面。 */
+/** 還在等人：等核准的卡片（還沒決定）、等填寫的表單，或小幫手的視窗；重開結束的（notRun）不算。收起來時照樣露在外面。 */
 function waitingForPerson(step: ToolStep): boolean {
+  if (waitsAtHelper(step)) return true;
   return (
     step.status === 'awaiting_approval' &&
     step.notRun !== true &&
@@ -34,17 +36,19 @@ interface GroupCounts {
   running: number;
   awaiting: number;
   form: number;
+  atHelper: number;
 }
 
 /** `subagentBusy`：派出的子代理還在跑（背景派出的那一步早就回成功了，chat-readability A2 PR B）。 */
 function countSteps(steps: readonly ToolStep[], subagentBusy: (step: ToolStep) => boolean): GroupCounts {
-  const counts: GroupCounts = { failed: 0, notRun: 0, unknown: 0, running: 0, awaiting: 0, form: 0 };
+  const counts: GroupCounts = { failed: 0, notRun: 0, unknown: 0, running: 0, awaiting: 0, form: 0, atHelper: 0 };
   for (const step of steps) {
     if (step.notRun === true) counts.notRun += 1; // 核准卡隨 Touka 重開結束（ADR-0364）
     else if (step.status === 'awaiting_approval') {
       if (step.interaction) counts.form += 1;
       else counts.awaiting += 1;
     } else if (step.resultUnknown === true) counts.unknown += 1;
+    else if (waitsAtHelper(step)) counts.atHelper += 1;
     else if (step.status === 'running' || subagentBusy(step)) counts.running += 1;
     else if (neverRan(step)) counts.notRun += 1;
     else if (step.status === 'error') counts.failed += 1;
@@ -81,6 +85,7 @@ export function ToolGroupRow({ steps, notes }: ToolGroupRowProps) {
     ['running', counts.running],
     ['awaiting', counts.awaiting],
     ['form', counts.form],
+    ['at_helper', counts.atHelper],
   ] as const)
     .filter(([, count]) => count > 0)
     .map(([key, count]) => t(`chat.tool_group.note.${key}`, { count }));

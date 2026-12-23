@@ -497,6 +497,24 @@ def test_a_desktop_with_other_rights_is_not_used(api: FakeApi, desks: Desks) -> 
     assert api.desks == {}
 
 
+@pytest.mark.parametrize("error", [OSError(5, "desktop security"), ValueError("table")])
+def test_a_desktop_we_cannot_check_is_closed(
+    api: FakeApi, desks: Desks, monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    """讀不到權限就不用它，也要關掉：留著的話，小幫手重開之前都沒有人關得掉。"""
+
+    def unreadable(_desk: int | str) -> bytes:
+        raise error
+
+    with monkeypatch.context() as patch:
+        patch.setattr(api, "desk_security", unreadable)
+        with pytest.raises(type(error)):
+            desks.enter(CAGE)
+    assert (api.desks, api.open) == ({}, set())
+    # 下一次讀得到就照常
+    assert desks.enter(CAGE)[1] in api.desks
+
+
 def test_a_desktop_is_never_used_twice(desks: Desks) -> None:
     first, _handle = desks.enter(CAGE)
     desks.leave(set())

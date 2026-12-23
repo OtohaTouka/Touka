@@ -374,6 +374,7 @@ def test_the_lease_confirm_names_the_folders() -> None:
     assert "Run5" not in text
     assert "會換成新的，重新算 7 天" in text
     assert "會換成新的" not in lease_confirm_text([], [], replacing=False)
+    assert "之後的版本" not in text, "這一版就會跑"
 
 
 def test_the_lease_confirm_keeps_its_buttons_on_the_screen() -> None:

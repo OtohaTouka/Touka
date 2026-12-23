@@ -11,10 +11,16 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from src.models.local_bridge import LocalRunEnded, LocalRunSeen
 from touka_local import runs as runs_module
 from touka_local.cage_launch import Launched, Order, Started
 from touka_local.cage_sweep import Swept
 from touka_local.errors import Refused
+from touka_local.protocol import (
+    MAX_REPORTED_COMMAND_CHARS,
+    RUN_ENDED_FIELDS,
+    RUN_SEEN_FIELDS,
+)
 from touka_local.run_records import CAGE_RUNS_FILE, RUNS_FOLDER, CageRuns, RunLog
 from touka_local.run_until import HOLD_SECONDS, RunUntil
 from touka_local.runs import Approved, Running, Runs, RunTools
@@ -212,7 +218,17 @@ class World:
             command="python -V",
             given="1\n",
             deadline=self.clock() + 60,
-            details={"command": "python -V"},
+            details={
+                "job": f"job-{self.made}",
+                "subfolder": "out/one",
+                "command": "python -V",
+                "input": "secret words",
+                "decided_by": "auto_review",
+                "soul": "soul",
+                "conversation": "c-1",
+            },
+            name="ComfyUI",
+            pairing="fp-1",
         )
         return replace(made, **changes)
 
@@ -300,6 +316,89 @@ def test_the_window_can_list_what_is_running(world: World) -> None:
     ]
     world.step()
     assert [one.id for one in world.runs.running()] == [first]
+
+
+# --- 告訴 Touka 的（ADR-0353 PR 7a） ---
+
+
+def _ended(world: World, code: int = 0, **changes: Any) -> str:
+    run = world.start(**changes)
+    world.job(run).alive.clear()
+    world.job(run).code = code
+    world.step()
+    world.runs.settle_once()
+    return run
+
+
+def test_touka_is_told_what_runs_and_what_ended(world: World) -> None:
+    ended = _ended(world, 3221225477)
+    world.clock.now += 40
+    world.runs.watch_once()
+    began = world.clock.now
+    run = world.start()
+    world.clock.now += 2.9
+    running, recent = world.runs.told_to("fp-1")
+    same = {
+        "soul": "soul",
+        "conversation": "c-1",
+        "decided_by": "auto_review",
+        "folder": "ComfyUI",
+        "subfolder": "out/one",
+        "command": "python -V",
+    }
+    assert running == [{"job": "job-2", "run": run, **same, "seconds": 2, "stopping": False}]
+    assert set(running[0]) == RUN_SEEN_FIELDS
+    (old,) = recent
+    assert set(old) == RUN_ENDED_FIELDS
+    LocalRunSeen.model_validate(running[0])
+    LocalRunEnded.model_validate(old)
+    assert (old["run"], old["code"], old["why"]) == (ended, 3221225477, "ended")
+    assert 40 <= old["ended_seconds_ago"] <= world.clock.now - began + 41
+    assert old["seconds"] == 0, "跑了多久算到結束為止"
+    world.runs.stop_one(run=run)
+    assert world.runs.told_to("fp-1")[0][0]["stopping"] is True
+
+
+def test_only_the_last_ones_are_told_and_the_newest_comes_first(world: World) -> None:
+    done = [_ended(world) for _ in range(12)]
+    assert [one["run"] for one in world.runs.told_to("fp-1")[1]] == done[:1:-1]
+
+
+def test_another_pairing_is_told_nothing(world: World) -> None:
+    """換了配對的 Touka 看不到上一個人跑過什麼，正在停的也一樣；換回來的看得到。"""
+    _ended(world)
+    world.start()
+    world.runs.stop_all()
+    assert world.runs.told_to("fp-2") == ([], [])
+    running, recent = world.runs.told_to("fp-1")
+    assert (len(running), len(recent)) == (1, 1)
+
+
+def test_a_program_of_an_unknown_pairing_is_told_to_nobody(world: World) -> None:
+    world.start(pairing="")
+    assert world.runs.told_to("fp-1") == ([], [])
+
+
+def test_a_long_command_is_cut_only_after_what_touka_reads(world: World) -> None:
+    """Touka 要看得出「後面還有」才遮得掉切到一半的金鑰，所以多送一個字。"""
+    world.start(command="x" * 4500)
+    ((told,), _recent) = world.runs.told_to("fp-1")
+    assert told["command"] == "x" * MAX_REPORTED_COMMAND_CHARS
+    assert MAX_REPORTED_COMMAND_CHARS == 4001
+
+
+def test_what_never_began_is_not_told(world: World) -> None:
+    world.windows.during = world.runs.stop_all
+    assert _refused(world.start) == "run_stopped"
+    world.step()
+    assert world.runs.told_to("fp-1") == ([], [])
+
+
+def test_why_nothing_new_may_start_has_a_code(world: World) -> None:
+    world.runs.check_new()
+    for _ in range(4):
+        world.start()
+    assert _refused(world.runs.check_new) == "run_too_many"
 
 
 def test_the_check_is_told_what_runs_and_how_many_have_ended(world: World) -> None:

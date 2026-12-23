@@ -25,7 +25,7 @@ from touka_local import __version__
 from touka_local.connection import ToukaClient
 from touka_local.runs import Output
 
-from tests.support.local_turn import MARK, PERSON, PLAIN, SESSION, TICK, local_rig
+from tests.support.local_turn import MARK, PERSON, PLAIN, SESSION, TICK, local_rig, run_row
 from tests.unit.local_helper.test_local_helper_run_jobs import ARGS, _Helper
 
 if TYPE_CHECKING:
@@ -114,13 +114,16 @@ async def both(
         monkeypatch.setattr(router_module, "get_local_bridge", lambda: rig.bridge)
         monkeypatch.setattr(router_module, "get_local_pairing_store", lambda: store)
         monkeypatch.setattr(router_module, "read_paired_account", lambda _who: rig.mark)
+        monkeypatch.setattr(router_module, "get_local_runs", execution_module.get_local_runs)
         monkeypatch.setattr(router_module, "POLL_HOLD_SECONDS", 0.02)
         token, _, key_text = code.partition(".")
         key = base64.urlsafe_b64decode(key_text + "=")
         helper = await asyncio.to_thread(_Helper, fs, trash, clock, tmp_path / "helper")
         fs.add_file(ARGS["path"] + PLAIN.split(" ", 1)[0].removeprefix("."))
         road = _StraightToTouka(asyncio.get_running_loop())
-        client = ToukaClient(port=8000, token=token, key=key, helper_version=__version__, opener=road)
+        client = ToukaClient(
+            port=8000, token=token, key=key, helper_version=__version__, opener=road
+        )
         helper.pairing_key = key
         helper.service._client = client
         helper.service._reporter.connection_lost()  # 換了配對，名單要重送
@@ -219,3 +222,48 @@ async def test_a_person_stopping_it_counts_as_a_no(both: _Both) -> None:
     await both.press(yes=False)
     await asked
     assert len(both.helper.runs.started) == 1
+
+
+async def test_the_page_sees_the_program_and_stops_it(both: _Both) -> None:
+    """小幫手真的回報、Touka 真的收：看得到租約、是哪段對話，按停止真的送到小幫手."""
+    both.running = True
+    assert "still running" in await both.run(input=CODE)
+    (approved,) = both.helper.runs.started
+    rows = [run_row(approved.job, command=approved.command, folder=approved.name)]
+    both.helper.runs.programs[approved.pairing] = (rows, [])
+    runs = execution_module.get_local_runs()
+    async with asyncio.timeout(5):
+        while not runs.listed(PERSON).running:
+            await asyncio.sleep(TICK)
+    (row,) = runs.listed(PERSON).running or []
+    assert (row.job, row.session_id, row.folder) == (approved.job, SESSION, NAME)
+    seen = both.rig.bridge.lease_view()
+    assert (seen.state, seen.lease_id) == ("active", approved.lease)
+    assert await runs.stop_from_page(row.job, PERSON, both.rig.bridge.generation) == "stopped"
+    assert both.helper.runs.stopped == [("run-1", approved.job, "withdrawn")]
+
+
+async def test_the_page_knows_which_window_is_waiting(both: _Both) -> None:
+    both.helper.following = False
+    asked = asyncio.create_task(both.run(input=CODE, mode="YOLO"))
+    async with asyncio.timeout(5):
+        while both.rig.bridge.waiting_job is None:
+            await asyncio.sleep(TICK)
+    assert both.helper.gate.current is not None
+    assert both.rig.bridge.waiting_job == both.helper.gate.current.plan.job.id
+    await both.press(yes=False)
+    await asked
+
+
+async def test_ending_from_the_page_is_told_back(both: _Both) -> None:
+    """設定頁按結束：小幫手真的結束、說是 Touka 要的，畫面從「結束中」變成「已結束」."""
+    lease = both.rig.bridge.lease_for_run()
+    assert lease is not None
+    assert both.rig.bridge.request_end_lease(lease)
+    async with asyncio.timeout(5):
+        while both.rig.bridge.lease_view().state != "ended":
+            assert both.rig.bridge.lease_view().state == "ending"
+            await asyncio.sleep(TICK)
+    seen = both.rig.bridge.lease_view()
+    assert seen.last_end is not None
+    assert (seen.last_end.id, seen.last_end.reason) == (lease, "touka")

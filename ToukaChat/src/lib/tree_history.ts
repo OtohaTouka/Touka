@@ -75,6 +75,8 @@ export interface ToolStep {
   resultUnknown?: boolean;
   /** Touka 重開時這一步還在等核准（ADR-0364）：核准卡隨重開結束、沒有執行；只有後端合併時會標。 */
   notRun?: boolean;
+  /** 小幫手的視窗正在等人按（ADR-0353 PR 7b）；只給畫面看、不存檔，不等了就拿掉，不留 false。 */
+  waitingAtHelper?: boolean;
   approval?: ToolStepApproval;
   interaction?: ToolStepInteraction;
 }
