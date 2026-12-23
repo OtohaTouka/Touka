@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import random
 from typing import TYPE_CHECKING
 
 import pytest
@@ -378,12 +379,40 @@ def test_the_word_decides_the_category(category: str | None, command: str):
 
 
 @pytest.mark.parametrize(
-    "piece", ["!", "do", "exec -a ls", "env -a env", "then env -C ~", "if exec -a x", "env -a -u"]
+    "piece",
+    [
+        "!",
+        "do",
+        "exec -a ls",
+        "env -a env",
+        "then env -C ~",
+        "if exec -a x",
+        # 兩種讀法不會合在一起的：一條把後面的字當值，一條當指令
+        "env -a -u foo",
+        "env --argv0 -u foo",
+        "exec -a sudo -u a",
+        "exec -a timeout -s KILL 5",
+        "exec -a env -C x",
+        "do env -a -u foo",
+    ],
 )
 def test_a_long_run_of_words_before_the_command_is_read_a_few_times_only(piece: str):
     """每一份都帶著後面全部的字，份數跟著長度增加就是平方時間（ADR-0371）。"""
     counts = {len(hard_floor._candidates([*piece.split() * n, "ls"])) for n in (50, 400)}
     assert len(counts) == 1 and max(counts) <= 6
+
+
+def test_no_repeated_piece_makes_the_readings_grow():
+    """想得到的寫法不夠：隨機拼的片段（固定種子）重複幾次，份數都一樣。"""
+    parts = (
+        "exec -a|env -a|env --argv0|env -u|env -C|env -S|sudo -u|sudo -g|timeout -s|nice -n|xargs -I"
+        "|command|nohup|stdbuf -o|bash -c|cmd /c|powershell -Command|do|!|then|A=b|-a|-u|--|5|x|foo|rm"
+    ).split("|")
+    pick = random.Random(371)
+    for _ in range(3000):
+        piece = " ".join(pick.choices(parts, k=pick.randrange(1, 5))).split()
+        few, many = (len(hard_floor._candidates([*piece * n, "ls"])) for n in (15, 45))
+        assert many <= few, " ".join(piece)
 
 
 def test_a_long_run_of_reserved_words_does_not_hold_up_the_event_loop():

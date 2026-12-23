@@ -327,13 +327,13 @@ def _candidates(tokens: list[str]) -> list[list[str]]:
     前綴指令、前一個是不是帶值選項）記住走過的地方：一長串前綴也是線性時間、不遞迴（原本兩種
     解讀都遞迴試，是指數時間；ADR-0341）。保留字後面、``exec -a``／``env -a`` 的值後面另走一條路
     （``beyond``），排到最後（``todo`` 的最底下），不佔掉原本會試的次數；原本的讀法照樣留著（前綴
-    選項的值只有保留字開頭的那一份看得到）：只會多認得，不會少認得。另走的那條路每一步只有一種讀法，
-    份數不會跟著長度增加（ADR-0371）。
+    選項的值只有保留字開頭的那一份看得到）：只會多認得，不會少認得。原本的路上只有前 ``_HEDGES`` 個
+    ``-a`` 另走，另走的那條路每一步只有一種讀法：份數不會跟著長度增加（ADR-0371）。
     """
     flags: tuple[list[int], list[int], list[bool]] | None = None
     found: dict[int, None] = {}
     seen: set[tuple[int, str, bool, bool]] = set()
-    todo, hedges = [(0, "", False, False)], _HEDGES
+    todo, hedges, argv0s = [(0, "", False, False)], _HEDGES, _HEDGES
     while todo:
         state = todo.pop()
         i, owner, maybe, beyond = state
@@ -346,8 +346,9 @@ def _candidates(tokens: list[str]) -> list[list[str]]:
             takes_value = token in _PREFIX_VALUE_OPTIONS.get(owner, ())
             maybe = takes_value or (owner in _PS_WORDS and not switch)
             argv0 = token in _ARGV0_OPTIONS.get(owner, ())  # 下一個字只是 argv0，再下一個才是指令
-            if argv0:
+            if argv0 and (beyond or argv0s > 0):
                 todo.insert(0, (i + 2, owner, False, True))
+                argv0s -= not beyond
             if not (argv0 and beyond):
                 todo.append((i + 1, owner, maybe, beyond))
         elif owner:  # 前一個是帶值選項：是值（往下找），也試當指令；不然就是指令開頭
