@@ -226,9 +226,9 @@ class DispatchSupervisor:
 
         DISPATCH_TOKEN 解析（禁令 15，比照 HEARTBEAT_TOKEN 生成即持久化）：
           1. settings 非空且不是公開過的值 → 直接沿用（compose passthrough 或已持久化值）；
-          2. 空 → 首次隨機生成並持久化至 .env（bootstrap 啟用時），再放進子環境。
+          2. 空 → 先用 .env 已存的值；.env 也沒有才隨機生成並持久化（bootstrap 啟用時）。
         生成不會自動啟用派工——spawn 另由 DISPATCH_AUTOSPAWN 把關。公開過的值（含父環境
-        繼承來的）一律不進子環境：寫不回時子程序不帶 token，派工拒絕所有請求。
+        繼承來的）一律不進子環境：寫不回時子程序拿到空的 token，派工拒絕所有請求。
         """
         env = child_python_env()
         env["DISPATCH_BIND_HOST"] = settings.DISPATCH_BIND_HOST
@@ -238,10 +238,9 @@ class DispatchSupervisor:
             candidate = secrets.token_urlsafe(32)
             if persist_generated_secret("DISPATCH_TOKEN", candidate):
                 token = candidate
-        if token:
-            env["DISPATCH_TOKEN"] = token
-        if is_public_secret("DISPATCH_TOKEN", env.get("DISPATCH_TOKEN", "")):
-            del env["DISPATCH_TOKEN"]
+        token = token or env.get("DISPATCH_TOKEN", "")
+        # 沒有能用的也要留空字串：少了這個鍵，子程序載入記憶套件時會從 .env 撿回不能用的值
+        env["DISPATCH_TOKEN"] = "" if is_public_secret("DISPATCH_TOKEN", token) else token
         # ADR-0051 回呼：同容器 localhost——dispatch_callback 路由的來源檢查自然成立
         env["TOUKA_PROXY_URL"] = f"http://127.0.0.1:{settings.PORT}"
         env["MEMORY_APP_DATA_DIR"] = settings.get_app_data_dir()

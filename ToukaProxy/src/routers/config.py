@@ -1,6 +1,5 @@
 """系統設定路由器，提供對環境變數檔案的讀寫接口。"""
 
-import io
 import logging
 from pathlib import Path
 
@@ -18,8 +17,9 @@ from src.services.hooks.lifecycle import notify_config_change
 from src.services.model_manager import model_manager
 from src.services.providers import registry
 from src.services.step_up_service import check_global_change
+from src.utils.atomic_file import read_env_text as _read_env_text
 from src.utils.atomic_file import replace_env_text
-from src.utils.env_line import safe_env_key, safe_env_value
+from src.utils.env_line import merge_env_text, safe_env_key, safe_env_value
 from src.utils.secrets import MASK as _MASK  # 遮罩 SSOT（向後相容別名）
 from src.utils.secrets import mask_value as _mask_value
 
@@ -51,14 +51,14 @@ class EnvUpdate(BaseModel):
     @field_validator("settings")
     @classmethod
     def _one_line_each(cls, v: dict[str, str]) -> dict[str, str]:
-        """鍵只收一般的變數名稱；值不能斷行、不能以引號開頭（ADR-0352 PR 1a 審查）.
+        """鍵只收一般的變數名稱；值要讓兩個讀者讀成同一個（ADR-0352 PR 1a 審查）.
 
-        不加引號寫入，兩個讀者（python-dotenv、Docker compose）讀法不同時會多出一行別的設定。
+        不加引號寫入，兩個讀者（python-dotenv、Docker compose）讀法不同時會多出別的設定或換掉值。
         """
         if not all(safe_env_key(key) and safe_env_value(val) for key, val in v.items()):
             msg = (
                 "keys must be variable names; values must be plain text without line breaks "
-                "or NUL, not starting with a quote"
+                "or NUL, not starting with a quote, without '$' or a '#' after a space"
             )
             raise ValueError(msg)
         return v
@@ -98,45 +98,11 @@ async def get_env_settings(_identity: AgentIdentity = Depends(_require_config_ro
                 
     return {"definitions": definitions}
 
-def _read_env_text(path: Path) -> str:
-    """設定檔目前的內容；還沒有設定檔回空字串。"""
-    return path.read_text(encoding="utf-8") if path.exists() else ""
-
-
-def _merge_env_text(text: str, settings: dict[str, str]) -> str:
-    """把 ``settings`` 寫進設定檔內容：已有的鍵就地改值，沒有的接在最後（遮罩值不落盤）。"""
-    new_lines = []
-    updated_keys = set()
-
-    for line in io.StringIO(text).readlines():
-        if "=" in line and not line.strip().startswith("#"):
-            key = line.split("=", 1)[0]
-            if key in settings:
-                # 縱深防禦：遮罩值（GET 回傳的佔位）被原樣送回時，保留既有真值不覆寫。
-                if settings[key] == _MASK:
-                    new_lines.append(line)
-                    updated_keys.add(key)
-                    continue
-                new_lines.append(f"{key}={settings[key]}\n")
-                updated_keys.add(key)
-                continue
-        new_lines.append(line)
-
-    # 最後一行沒有換行時先補上，新的鍵才不會黏在它後面（例如黏成模型名稱的一部分）
-    if new_lines and not new_lines[-1].endswith("\n"):
-        new_lines[-1] += "\n"
-    # 加入原本 .env 裡面沒有的 key（遮罩值不落盤）
-    for key, val in settings.items():
-        if key not in updated_keys and val != _MASK:
-            new_lines.append(f"{key}={val}\n")
-    return "".join(new_lines)
-
-
 def _unchecked_model_change(
     text: str, settings: dict[str, str], checked: tuple[str, ...] | None
 ) -> bool:
     """照現在的設定檔寫入會換模型，卻不是先前評估過的那個換法。"""
-    change = embedding_service.env_model_change(text, _merge_env_text(text, settings))
+    change = embedding_service.env_model_change(text, merge_env_text(text, settings))
     if change is None:
         return False
     return checked is None or not embedding_service.same_models(change, checked)
@@ -159,7 +125,7 @@ async def update_env(
     check_global_change(AuthService().get_all_users(), await acting_user_id(request, _identity))
     env_path, _ = _env_file_paths()
     before = _read_env_text(env_path)
-    checked = embedding_service.env_model_change(before, _merge_env_text(before, update.settings))
+    checked = embedding_service.env_model_change(before, merge_env_text(before, update.settings))
     if checked is not None and await run_memory_job(
         embedding_service.model_change_requires_confirmation, checked
     ):
@@ -171,7 +137,7 @@ async def update_env(
             current = _read_env_text(env_path)
             refused = _unchecked_model_change(current, update.settings, checked)
             if not refused:
-                replace_env_text(env_path, _merge_env_text(current, update.settings))
+                replace_env_text(env_path, merge_env_text(current, update.settings))
     except Exception as e:
         # E#21：原始例外（含檔案系統路徑等內部細節）只進 server log（exception 附完整 traceback），
         # 不回傳給呼叫端。
@@ -182,7 +148,7 @@ async def update_env(
     logger.info(f"⚙️ .env file updated via UI ({env_path}). {len(update.settings)} keys modified.")
 
     notify_config_change("env")
-    # .env 寫入成功 → provider 金鑰即時生效＋探測（免重啟）；非 provider 設定仍需重啟。
+    # .env 寫入成功 → provider 金鑰即時生效＋探測（免重啟）；非 provider 設定要重建容器。
     # best-effort：即時套用/探測失敗不影響「已存檔」結果。值為空＝清除（探測回 "cleared"，
     # 其模型由 get_models 的 health 邏輯自動標離線——反向生命週期）。
     provider_keys = {
@@ -193,7 +159,8 @@ async def update_env(
     if not provider_keys:
         return {
             "status": "success",
-            "message": "Settings saved. Please restart the container manually.",
+            "message": "Settings saved. Recreate the container (docker compose up -d; GHCR "
+            "installs add -f docker-compose.ghcr.yml) to apply.",
         }
     try:
         apply_runtime_env(provider_keys)
@@ -206,6 +173,7 @@ async def update_env(
         }
     return {
         "status": "success",
-        "message": "金鑰已即時生效（免重啟）；其餘設定變更仍需重啟容器。",
+        "message": "金鑰已即時生效；其餘設定變更要重建容器才生效"
+        "（docker compose up -d；GHCR 安裝要加 -f docker-compose.ghcr.yml）。",
         "key_probe": key_probe,
     }

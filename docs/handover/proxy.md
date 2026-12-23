@@ -30,7 +30,7 @@
   - **PR 2c 合併前不能從關閉打開**（`step_up_policy.STEP_UP_ENROLLMENT_OPEN = False`；測試的 `isolated_users` 把它打開）。2c 做「隔離外的執行要當下驗證」（計畫 `D:\Touka\.toukadev\tmp\stepup\pr2c-plan.md`）並把開關打開；**2a 合併到 2c 合併之間不更新 Owner 的 Docker**。順序 2a → 2c → 2b。
   - 2b（前端）要接：403 `AUTH_STEP_UP_REQUIRED` 的 `detail.step_up.level` 是 `view`／`action`／`fresh`（`fresh` 帶 `digest`），開驗證視窗、驗證後重送一次，同時等的請求排隊、一次只開一個視窗；1126 `AUTH_STEP_UP_ENROLL_FIRST` 說明「先打開本人驗證」並帶到設定頁；切回 Manual 改打 `POST /ui/sessions/{id}/manual`（回 `SessionSaveResponse`，拿新版本接著整份存檔）；狀態的 `temp_password_pending` 顯示「請改密碼」；已登記的帳號打 `/totp/begin`、`/webauthn/register/begin` 不要附密碼；卡片時限（180、120 秒）要夠完成當下驗證；驗證視窗畫在框外、優先通行密鑰；Proxy 重開後摘要對不上要重新驗證一次。
   - **還原較舊的備份**（12/15，ADR-0352 決定 17 修訂）：還原前才有的方式帶過來並待確認、恢復碼取交集；寫任何東西之前先算好，算不出來就中止（出路 `--treat-snapshot-unreadable`）；寫出後印每個帳號的報告（指紋、狀態、只有要主機重設的附指令）。2b 要在設定頁顯示自己的「有幾個方式待確認」「要主機重設」（SELF 等級的 `/auth/step-up/status`：`usable=false`、`recovery_codes_left=0`、`methods[].needs_reconfirm`），並提示不認得的要移除。主機重設改用 `step_up_reset --user-sha=<指紋>`，`--list [--all]` 唯讀列出。
-  - 新的 `.env` 寫入點一律經 `utils/env_line.py`、套 `check_global_change`（2a 起看管理員、回 1126），而且用暫存檔加 `replace` 寫（`set_key` 本身就是），不要 `open("w")` 直接寫；盤點用 `git grep -n "set_key\|_merge_env_text"`。
+  - 新的 `.env` 寫入點一律經 `utils/env_line.py`、套 `check_global_change`（2a 起看管理員、回 1126），而且用暫存檔加 `replace` 寫（`replace_env_text`；`set_key` 本身就是），不要 `open("w")` 直接寫；盤點用 `git grep -n "set_key\|merge_env_text"`。
   - 小修正（不在 1a）：值裡有孤立代理字元時，框架的 422 回應會把值原樣放回去而寫不出來、變成 500（所有端點都一樣，不影響資料）。
   - 既有問題、2a 之後另開小 PR：`/observability/logs` 與 `/logs/proxy` 用 `require_privileged`，回傳所有人送給模型的內容、沒照身分過濾，一般使用者用 `X-Agent-ID` 代打自己的靈魂就讀得到別人的對話。`POST /debug/scorecard/run` 的 `budget_usd` 沒有上限。
 - **任務清單每段對話一張（2026-12-01，ADR-0343 PR 1；在 `dev`，等下一版）**：`services/mission_conversation.board_conversation` 一處決定用哪段對話（對話存在、綁看板擁有者、呼叫者能驅動；對不上落到不屬於任何對話那張，查詢出錯時工具拒絕寫入、只讀路徑當成沒有清單；唯一放寬是持久模式換靈魂後的第一輪，旗標 `ui_persistent_turn`）。`mission_tools`、每輪注入、現在時間區塊、互審都傳這段對話；無痕不列 `mission_tools`（`tools/builtin/offered_schemas.py`）；刪對話與設家路由順便刪清單、搬清單（失敗只記 log）；`main.py` 在資料庫準備好之後呼叫 `prepare_conversation_boards`。舊入口 `GET /v1/ui/mission` 讀的是不屬於任何對話那張，PR 4 換掉；維護者的 Docker 等 PR 4 合併後才更新。
@@ -228,7 +228,7 @@
 - 原生 `/v1/messages` 第一輪不清用戶端放在訊息上的快取斷點；system 有會變區塊（看板、舊摘要、沒連上的 MCP）時切成兩個斷點，用戶端帶兩個以上就超過 4 個、Anthropic 回 400（原本就有，ADR-0316 審查時發現）。候選：第一輪先把用戶端訊息斷點收斂到 1 個。
 - OpenAI 形狀的 system 內容是 list 時，`inject_openai_system` 的 `content += str` 會把字元一個個塞進 list，專案等說明會被默默丟掉（原本就有，以前是直接出錯；ADR-0316 審查時發現）。
 - 【推測】刪除靈魂的「不可刪」名單（`routers/souls.py` 的 `_UNDELETABLE_SOULS`）比對分大小寫；在不分大小寫的檔案系統（Windows 本機整合模式）上，`DELETE /v1/souls/debugagent` 可能刪到 DebugAgent 的資料夾（要 admin 密碼；原本就有，ADR-0287 審查時發現、範圍外）。
-- 寫 `.env` 的共用鎖（`config.ENV_FILE_LOCK`，ADR-0288）只管 Proxy 這個行程；設定頁 `POST /v1/config/env` 仍是清空再寫（不是原子置換），寫到一半當機一樣會壞（原本就有，乙-3 審查時發現）。候選：改成和 `persist_generated_secrets` 一樣的暫存檔置換；改之前 `update_env` 要留在主迴圈上（讀 `.env` 的地方沒拿鎖，靠它在同一條主迴圈上才讀不到清空到一半的檔）。備份還原子程序（`manage_backup.py`）快照時讀 `.env`、還原時直接覆寫，也不在鎖的保護內。
+- 寫 `.env` 的共用鎖（`config.ENV_FILE_LOCK`，ADR-0288）只管 Proxy 這個行程；設定頁與設定精靈都用 `merge_env_text` 算出整份內容、`replace_env_text` 一次換檔。資料夾不讓人建新檔時 `replace_env_text` 會就地寫，讀 `.env` 的地方沒拿鎖，所以 `update_env` 仍要留在主迴圈上。備份還原子程序（`manage_backup.py`）快照時讀 `.env`、還原時直接覆寫，也不在鎖的保護內。
 - 重置的「查看結果」只記最後一次、只在 Proxy 記憶體（ADR-0289）：伺服器重啟或系統還原後就查不到；請求根本沒送到時查到的是更早的那次（畫面寫了靈魂與時間）；清除工作在寫結果之前出錯而請求已經斷線、或清除的安全網自己也失敗時，會一直顯示還在執行，直到下一次重置或伺服器重啟。
 - 【推測】Gemini 出場對外部 MCP 工具的 `$ref`／`$defs` 不處理，欄位只寫在條件分支裡的也會在剝分支時消失；這類 MCP 工具在 Gemini 可能被拒收或變成沒有欄位（ADR-0266）。
 - ADR-0281 T2 的後續候選：已經存了舊短名的靈魂工具清單不會自動對應，要到編輯畫面重新勾選；勾選清單列不出使用者個人授權的工具（不知道是誰在看）。
