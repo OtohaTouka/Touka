@@ -56,6 +56,7 @@ from touka_local.protocol import (
     ACCOUNT_BLOCKED,
     ACCOUNT_UNKNOWN,
     DECIDED_BY_HELPER_WINDOW,
+    PROTOCOL_VERSION,
     RUN_ACTIONS,
     ProtocolError,
     folder_report,
@@ -63,6 +64,7 @@ from touka_local.protocol import (
 )
 from touka_local.revoke import revoke_data, verify_revoke
 from touka_local.run_jobs import RUN_STOP, RunJobs, RunSources
+from touka_local.run_report import RunReporter, run_news
 from touka_local.run_request import (
     MIN_ASK_SECONDS,
     RUN_ASKING,
@@ -329,6 +331,9 @@ class Client(Protocol):
     def report_folders(self, payload: dict[str, Any]) -> bool:
         """回報開放名單（ADR-0330）。"""
 
+    def report_runs(self, payload: dict[str, Any]) -> int:
+        """回報租約與程式（ADR-0353 PR 7a），回狀態碼。"""
+
 
 @dataclass
 class _Running:
@@ -454,6 +459,7 @@ class HelperService:
                 confirm=self._confirm_run,
                 withdrawn=lambda job_id: job_id in self._cancelled,
                 withdraw=self._withdraw_run,
+                sender=self._sender_of,
                 ask=self._ask_run,
                 clock=clock,
                 runs=runs,
@@ -483,6 +489,9 @@ class HelperService:
         # 開放名單的回報（ADR-0330）：每次啟動一個新的編號，Touka 靠它知道修改次數從頭算
         self._instance = secrets.token_urlsafe(16)
         self._reporter = FolderReporter(clock=clock)
+        # 租約與程式的回報（ADR-0353 PR 7a）；每送一次加一，Touka 靠它丟掉晚到的舊回報
+        self._run_reporter = RunReporter(clock=clock)
+        self._run_revision = 0
         self.notice = ""
         self.last_report: dict[str, Any] | None = None
         # 最近一次名單的變動：開放請求核准後的結果，或 Touka 設定頁縮小名單（ADR-0330 2b）。
@@ -550,6 +559,7 @@ class HelperService:
             # 換完才停：換之前 poll 那邊還可能替舊的配對續上。租約那一格上面已經停了
             self.until.contact.stop()
         self._reporter.connection_lost()
+        self._run_reporter.connection_lost()
         if client is not None:
             self.state = STATE_STARTING
         else:
@@ -670,6 +680,13 @@ class HelperService:
 
     def poll_once(self) -> bool:
         """拿一次工作。回傳這次有沒有連上。"""
+        online = self._poll()
+        if not online:
+            self._reporter.connection_lost()
+            self._run_reporter.connection_lost()
+        return online
+
+    def _poll(self) -> bool:
         client = self._client
         if client is None:
             return False
@@ -691,43 +708,36 @@ class HelperService:
             self.state = STATE_UNPAIRED
             self.until.contact.stop()
             self._abandon_work()
-            self._reporter.connection_lost()
             return False
         except HelloRefused as exc:
             # 沒驗證過：冒充者也說得出來，只改顯示，不關視窗、不中斷進行中的批次
             self.state = exc.state
-            self._reporter.connection_lost()
             return False
         except NotTouka:
             self.state = STATE_NOT_TOUKA
-            self._reporter.connection_lost()
             return False
         except ToukaOlder:
             self.state = STATE_TOUKA_OLDER
-            self._reporter.connection_lost()
             return False
         except (ProtocolMismatch, ProtocolError):
             self.state = STATE_UPGRADE_NEEDED
-            self._reporter.connection_lost()
             return False
         except LeaseNotAccepted:
             # 退回舊的 Touka 映像：忘掉標記，租約暫停，下一次不帶租約就連得上
             self._account = LEASE_TOUKA_OLD
             self.until.contact.stop()
             self.state = STATE_OFFLINE
-            self._reporter.connection_lost()
             return False
         except ConnectionLost:
             self.state = STATE_OFFLINE
-            self._reporter.connection_lost()
             return False
         except Exception:
             logger.exception("polling failed")
             self.state = STATE_OFFLINE
-            self._reporter.connection_lost()
             return False
         self._report_folders(client)
         self._send_late()
+        self._report_runs(client)
         return True
 
     def _end_lease_if_asked(self, end: EndLease | None, reported: tuple[str, int] | None) -> None:
@@ -766,6 +776,56 @@ class HelperService:
             logger.exception("reporting the open folders failed")
             ok = False
         self._reporter.record(revision, exposed=exposed, ok=ok)
+
+    def _report_runs(self, client: Client) -> None:
+        """該送的時候把租約與程式的樣子送給 Touka（ADR-0353 PR 7a）。出錯只算這次沒送到。"""
+        if self._lease is None or self._runs is None:
+            return
+        # 送出的那個連線的配對，不是現在的：送到一半換掉時，舊的只會送給舊的
+        pairing = client.pairing_fingerprint()
+        if self._run_reporter.resting(pairing):
+            return
+        news, status = None, 0
+        try:
+            waiting = self._gate.current
+            running, recent = self._runs.told_to(pairing)
+            news = run_news(
+                lease=self._lease.tell(pairing),
+                blocked=self._why_nothing_new(self._runs),
+                waiting=(
+                    waiting.job_id
+                    if waiting is not None and self._sender_of(waiting.job_id) == pairing
+                    else None
+                ),
+                running=running,
+                recent=recent,
+            )
+            if not self._run_reporter.due(pairing, news):
+                return
+            self._run_revision += 1
+            status = client.report_runs(
+                {
+                    "protocol": PROTOCOL_VERSION,
+                    "instance": self._instance,
+                    "revision": self._run_revision,
+                    **news,
+                }
+            )
+        except Exception:
+            logger.exception("reporting the programs failed")
+        if client is self._client:  # 送到一半換掉的：舊連線的結果不能讓新的等
+            self._run_reporter.answered(pairing, news, status)
+
+    def _why_nothing_new(self, runs: Runs) -> list[str]:
+        """現在不能開新程式的原因，小幫手自己知道的。``asks_paused`` 只擋要人按的。"""
+        why = [self.lease_problem()]
+        try:
+            runs.check_new()
+        except Refused as exc:
+            why.append(exc.code)
+        why.append("helper_closing" if self._closing else None)
+        why.append("asks_paused" if self.asks_paused_until is not None else None)
+        return [code for code in why if code is not None]
 
     def _handle(self, response: PollResponse, reported: tuple[str, int] | None = None) -> None:
         # 撤回不用等寫檔，排最前面
@@ -850,9 +910,13 @@ class HelperService:
     def _client_of(self, job_id: str) -> Client | None:
         """送來這件工作的 Touka；換過配對就沒有了，舊工作的事不問、也不告訴新的。"""
         client = self._client
-        with self._lock:
-            sender = self._senders.get(job_id)
+        sender = self._sender_of(job_id)
         return client if client is not None and sender == client.pairing_fingerprint() else None
+
+    def _sender_of(self, job_id: str) -> str:
+        """送來這件工作的配對；不知道是空字串。"""
+        with self._lock:
+            return self._senders.get(job_id, "")
 
     # --- 工作 ---
 
