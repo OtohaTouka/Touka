@@ -52,7 +52,7 @@ def _without_time(news: dict[str, Any]) -> tuple[object, ...]:
         {**news["lease"], "remaining_seconds": None},
         news["blocked"],
         news["waiting"],
-        [(run["run"], run["stopping"]) for run in news["running"]],
+        [(run["run"], run["stopping"], run["starting"]) for run in news["running"]],
         [run["run"] for run in news["recent"]],
     )
 

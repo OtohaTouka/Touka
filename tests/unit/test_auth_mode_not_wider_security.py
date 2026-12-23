@@ -257,8 +257,8 @@ def test_kf4_heartbeat_widening_is_exact_and_bounded_by_old_level():
     assert widened == _KF4_WIDENING
 
 
-# C1、C5（ADR-0371，Owner 290「全部照建議」；ADR-0246「事先核准的變寬」第 5 項）：執行器裡、
-# 可放寬的一輪（有人在場、沒降級、請求者是人類、不是無痕），開關 relaxations.readonly_commands
+# C1（ADR-0371，Owner 290「全部照建議」；ADR-0246「事先核准的變寬」第 5 項）：執行器裡、
+# 可放寬的一輪（網頁、有人在場、沒降級、請求者是人類、不是無痕），開關 relaxations.readonly_commands
 # 打開時才多出來的變寬，逐格列出。政策層只有「Auto 的只看不改指令不送審」；YOLO 本來就放行，
 # 只換原因。
 _READONLY_ACTIONS = {**_ACTIONS, "grep_eval": ("terminal_execute", "grep -rn eval .", None)}
@@ -296,8 +296,8 @@ def test_readonly_switch_widens_exactly_these_cells():
     assert _relaxed_effect("Auto", "grep_eval", present=True, switch=True) == "HUMAN_ONLY"
 
 
-# 終端那一層（classify_command，含 C5）：多出來的是 Auto 的只看不改指令（單一句與串接），以及 YOLO
-# 在執行器裡的串接；嵌入（$(...)、反引號）照舊升級。
+# 終端那一層（classify_command，含 C5）：多出來的只有只看不改的指令（Auto 的單一句與串接、YOLO 的
+# 串接）；其他串接與嵌入照舊升級。
 _TERMINAL_COMMANDS = {
     "ls": "ls -la",
     "readonly_chain": "cat a | head -n 3",
@@ -311,7 +311,6 @@ _TERMINAL_WIDENING = frozenset(
         ("Auto", "ls", True),
         ("Auto", "readonly_chain", True),
         ("YOLO", "readonly_chain", True),
-        ("YOLO", "chained", True),
     }
 )
 

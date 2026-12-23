@@ -235,14 +235,15 @@ def run_row(job: str = "job-1", run: str = "run-1", **changes: Any) -> dict[str,
     """小幫手回報裡正在跑的一個；``local_rig`` 自己不送回報."""
     return {
         "job": job, "run": run, "soul": "Soul", "conversation": "對話", "decided_by": "yolo",
-        "folder": FOLDER, "subfolder": "", "command": r".\a.exe", "seconds": 5, "stopping": False,
+        "folder": FOLDER, "subfolder": "", "command": r".\a.exe", "seconds": 5,
+        "stopping": False, "starting": False,
     } | changes  # fmt: skip
 
 
 def ended_row(job: str = "job-0", run: str = "run-0", **changes: Any) -> dict[str, Any]:
     """小幫手回報裡跑完的一個."""
     row = run_row(job, run) | {"code": 0, "why": "ended", "ended_seconds_ago": 60}
-    del row["stopping"]
+    del row["stopping"], row["starting"]
     return row | changes
 
 

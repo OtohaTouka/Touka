@@ -1097,12 +1097,12 @@
       "save_button": "儲存開關",
       "card_waits_for_owner": "核准卡等你回來",
       "card_waits_for_owner_help": "關掉後，新的核准卡 3 分鐘沒人按就自動拒絕。",
-      "readonly_commands": "只看不改的指令直接跑，YOLO 的串接指令照跑",
-      "readonly_commands_help": "關掉後，Auto 的 ls、cat 這類指令照舊先送審查員，YOLO 用 && 或 ; 串起來的指令照舊不會自己跑。"
+      "readonly_commands": "只看不改的指令直接跑",
+      "readonly_commands_help": "關掉後，Auto 的 ls、cat 這類指令照舊先送審查員，YOLO 把它們串起來時照舊不會自己跑。"
     },
     "auto_reviewer": {
       "title": "Auto 審查員",
-      "description": "Auto 模式下，代理人要跑指令或用高風險工具前，先交給這個模型判斷是否符合你的要求。",
+      "description": "Auto 模式下，代理人要跑指令（簡單的只看不改指令除外）或用高風險工具前，先交給這個模型判斷是否符合你的要求。",
       "model_label": "審查員模型",
       "unset_option": "未設定",
       "suggestion": "建議：Claude Haiku 5.5。不會自動幫你選。",
@@ -1484,7 +1484,7 @@
           "lease_account_unread": "Touka 暫時讀不到你的帳號資料（也可能正在還原備份），通常等一下就好",
           "lease_folder": "Touka 資料夾的權限有問題，或還沒檢查完，看小幫手主視窗的說明",
           "run_not_stopped": "有上次的程式還沒停乾淨，看小幫手主視窗的說明",
-          "run_crowded": "這台電腦開的視窗太多了，關掉一些再試",
+          "run_crowded": "視窗資源快用完了，或小幫手現在查不到；關掉一些視窗再試",
           "run_too": "跑太多了，等一下再試",
           "helper_closing": "小幫手正在結束",
           "other": "原因寫在小幫手主視窗"
@@ -1510,6 +1510,7 @@
         "about": "{{soul}}・{{title}}・{{folder}}",
         "state": "{{by}}・{{state}}",
         "running": "已經跑了 {{time}}",
+        "starting": "還沒開始",
         "ended": "{{time}}前結束：{{why}}",
         "by": {
           "helper_window": "你在小幫手按了核准",
@@ -1532,7 +1533,7 @@
           "paused": "租約結束、暫停，或連不上 Touka，所以停了",
           "folder": "它的資料夾不再開放跑程式，所以停了",
           "screen": "它可能碰得到你的畫面，為了安全停掉了",
-          "crowded": "視窗開太多，所以停了",
+          "crowded": "視窗資源快用完了，或小幫手查不到，所以停了",
           "unwatched": "小幫手看不住它，所以停了",
           "other": "停下了，原因寫在小幫手主視窗"
         }
@@ -2307,7 +2308,7 @@
     "auth_switcher": {
       "levels": {
         "manual_desc": "唯讀以外，每項操作需你批准",
-        "auto_desc": "唯讀與低風險操作自動執行，指令與高風險操作先交給審查員，判斷不了才問你",
+        "auto_desc": "唯讀與低風險操作自動執行，指令（簡單的只看不改指令除外）與高風險操作先交給審查員，判斷不了才問你",
         "yolo_desc": "全自動執行 (黑名單與底線除外)"
       },
       "confirm": {
@@ -2904,7 +2905,7 @@
     },
     "reviewer_rules": {
       "title": "給審查員的規則",
-      "explain": "Auto 模式的審查員判斷可以直接放行時，會再對照這些規則檢查一次；可能違反就轉給你決定。規則只能讓審查變嚴，不會讓本來要問你的動作直接放行。規則只管會送審查員的動作（例如終端指令、刪除檔案）；在專案裡寫檔、改檔在 Auto 模式不經審查，規則管不到。",
+      "explain": "Auto 模式的審查員判斷可以直接放行時，會再對照這些規則檢查一次；可能違反就轉給你決定。規則只能讓審查變嚴，不會讓本來要問你的動作直接放行。規則只管會送審查員的動作（例如一般的終端指令、刪除檔案）；在專案裡寫檔、改檔，還有你在場時 ls、cat、grep 這類只看不改的指令，在 Auto 模式不經審查，規則管不到。要讓這類指令也送審，請管理員在安全設定的「少按卡」關掉「只看不改的指令直接跑」。",
       "field_label": "給審查員的規則",
       "placeholder": "例如：不要 git push；不要刪 build/ 以外的檔案。",
       "char_count": "{{n}} / {{max}} 字",

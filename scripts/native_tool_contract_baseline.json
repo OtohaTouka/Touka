@@ -6022,6 +6022,14 @@
       }
     },
     "ToukaProxy/src/tools/terminal.py": {
+      "_has_chaining_metacharacters": {
+        "parameters": [
+          "command"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
       "_classify_command_strategy": {
         "parameters": [
           "command",

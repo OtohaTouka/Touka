@@ -139,13 +139,16 @@ def attended_now(ctx: Any, now: float) -> bool:
     return is_human_present(ctx) and not presence_lapsed(ctx, now)
 
 
-def relaxable_turn(ctx: Any, now: float) -> bool:
-    """C 段的放寬看這一輪（ADR-0371）：有人在場而且沒降級、請求者是人類的聊天那一輪、確定不是無痕.
+def relaxable_turn(ctx: Any, now: float, *, web_turn: bool) -> bool:
+    """C 段的放寬看這一輪（ADR-0371）：有人在場而且沒降級、請求者是人類的網頁那一輪、確定不是無痕.
 
+    ``web_turn`` 由呼叫端用 ``parent_turn.on_web_stream`` 算：VS Code 也有回覆串流、人類與時鐘，單看
+    ctx 分不出來。
     子代理、心跳、派工在 ``attended_now`` 就是 False（``HEADLESS_RUN_FLAGS``）；``ctx`` 可能是
     ``PipelineContext``（``incognito`` 預設 False，兩個聊天端點都會設）。
     """
-    return attended_now(ctx, now) and attended_turn(ctx) and ctx.get("incognito") is False
+    attended = web_turn and attended_now(ctx, now) and attended_turn(ctx)
+    return attended and ctx.get("incognito") is False
 
 
 def turn_lapsed(ctx: Any, now: float) -> bool:

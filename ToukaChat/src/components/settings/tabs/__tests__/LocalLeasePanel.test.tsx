@@ -74,7 +74,7 @@ describe('LocalLeasePanel（ADR-0353 PR 7b）', () => {
         ['lease_folder_open', /Touka 資料夾的權限有問題/],
         ['lease_folder_unchecked', /Touka 資料夾的權限有問題/],
         ['run_not_stopped', /還沒停乾淨/],
-        ['run_crowded', /視窗太多/],
+        ['run_crowded', /視窗資源快用完了，或小幫手現在查不到/],
         ['run_too_many', /跑太多了/],
         ['run_too_often', /跑太多了/],
         ['helper_closing', /正在結束/],

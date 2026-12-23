@@ -49,8 +49,9 @@ export function LocalRunsPanel() {
                         {running.map((row) => {
                             const stopping = isStopping(row);
                             const time = durationText(t, row.seconds, Math.floor);
+                            const state = t(`${PREFIX}${row.starting ? "starting" : "running"}`, { time });
                             return (
-                                <LocalRunRow key={row.job} row={row} state={t(`${PREFIX}running`, { time })}>
+                                <LocalRunRow key={row.job} row={row} state={state}>
                                     <Button
                                         variant="outline"
                                         size="sm"

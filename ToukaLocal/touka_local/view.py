@@ -188,7 +188,7 @@ _REFUSALS: Final = {
     "list_changed": "這段時間開放名單變了（例如在 Touka 拿掉了）",
     "already_executable": "這個資料夾已經開放成可以跑程式，不用再開一次",
     "cage_busy": "這個位置（含上層與裡面）正在開放，或拿掉之後還沒整理完，請等它做完",
-    "cage_failed": "Windows 建不了籠子，或改不了權限，細節在紀錄檔",
+    "cage_failed": "Windows 建不了隔離環境，或改不了權限，細節在紀錄檔",
     "cage_not_stopped": (
         "這個資料夾裡上次的程式還沒停乾淨，等一下再試；一直這樣就登出 Windows 再登入"
     ),
@@ -364,8 +364,8 @@ _EXEC_KINDS: Final = (
     ("odd_names", "名稱有看不見或容易看錯的字元的（顯示成 ⍰）"),
 )
 EXEC_CONFIRM_RULES: Final = (
-    "按確認之後，這個資料夾只有你、系統和籠子能用；拿掉之後也不會自動改回原本的權限。\n"
-    "開放之後請照這幾點做，籠子擋得住籠子裡的程式，擋不住你自己去執行它寫的檔案：\n"
+    "按確認之後，這個資料夾只有你、系統和隔離環境裡的程式能用；拿掉之後也不會自動改回原本的權限。\n"
+    "開放之後請照這幾點做，隔離環境擋得住裡面的程式，擋不住你自己去執行它寫的檔案：\n"
     "・裡面的東西（.bat、腳本、Python、git 指令）不要用你自己的身分執行；"
     "你原本自己在用的程式（例如自己裝的 ComfyUI）要改成交給靈魂跑。\n"
     "・不要用 VS Code 的信任模式打開這個資料夾；"
@@ -493,7 +493,7 @@ def cage_left_text(cage: Cage) -> str:
         )
     return (
         f"{display_safe(cage.path)}\n{what}\n"
-        f"籠子已經作廢，但這台電腦別的帳號或 App 可能還碰得到。\n{EXEC_RESTORE_HINT}"
+        f"隔離環境已經作廢，但這台電腦別的帳號或 App 可能還碰得到。\n{EXEC_RESTORE_HINT}"
     )
 
 
@@ -970,7 +970,9 @@ _LEASE_CONFIRM_VARIABLES: Final = (
 )
 _LEASE_CONFIRM_NO_NAMES: Final = "\n\n讀不到環境變數的名稱，請自己看一下裡面有沒有金鑰。"
 _LEASE_CONFIRM_NAME_CHARS: Final = 40
-_LEASE_CONFIRM_REPLACES: Final = "\n\n現在開著的租約會換成新的，重新算 7 天。"
+_LEASE_CONFIRM_REPLACES: Final = (
+    "\n\n現在開著的租約會換成新的，重新算 7 天。靈魂正在跑的程式會全部停掉，不會自己接著跑。"
+)
 _LEASE_CONFIRM_LINES: Final = 5
 _LEASE_CONFIRM_PAUSED: Final = "（現在暫停）"
 _LEASE_CONFIRM_PATH_CHARS: Final = 80
@@ -979,9 +981,14 @@ _NOT_STOPPED: Final = (
     "{path} 裡的程式還沒停乾淨{names}。先不跑新的，也不能開租約。小幫手會一直再試；"
     "一直停不掉就登出 Windows 再登入，還是不行就重開機。"
 )
-LEASE_STOPPED_TEXT: Final = "已全部停止：租約收回了，靈魂的程式和正在做的這批也停下了。"
+LEASE_STOPPED_TEXT: Final = (
+    "租約收回了，已經叫靈魂的程式和正在做的這批停下。還沒停乾淨的，主視窗會寫。"
+)
 _LEASE_EVENTS: Final = {
-    EVENT_ENDING_SOON: "租約不到 1 天就到期。要繼續，請從系統匣選「開始租約」。",
+    EVENT_ENDING_SOON: (
+        "租約不到 1 天就到期。要繼續，請從系統匣選「開始租約」；"
+        "那時正在跑的程式也會停，先等它做完。"
+    ),
     REASON_EXPIRED: "租約到期了。",
     REASON_CLOCK: "電腦的時間被往回調過，為了安全租約已經結束。",
     REASON_TOUKA: "Touka 結束了租約。",
