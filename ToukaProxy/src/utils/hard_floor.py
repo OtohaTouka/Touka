@@ -328,7 +328,7 @@ def _candidates(tokens: list[str]) -> list[list[str]]:
     解讀都遞迴試，是指數時間；ADR-0341）。保留字後面、``exec -a``／``env -a`` 的值後面另走一條路
     （``beyond``），排到最後（``todo`` 的最底下），不佔掉原本會試的次數；原本的讀法照樣留著（前綴
     選項的值只有保留字開頭的那一份看得到）：只會多認得，不會少認得。原本的路上只有前 ``_HEDGES`` 個
-    ``-a`` 另走，另走的那條路每一步只有一種讀法：份數不會跟著長度增加（ADR-0371）。
+    ``-a`` 另走，另走的路和原本的路共用試的次數：一句最多 8 份，不會跟著長度增加（ADR-0371）。
     """
     flags: tuple[list[int], list[int], list[bool]] | None = None
     found: dict[int, None] = {}

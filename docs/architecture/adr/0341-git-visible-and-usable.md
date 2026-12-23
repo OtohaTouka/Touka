@@ -176,7 +176,7 @@
 - 內嵌指令與包裝指令疊超過 3 層時不再拆，看得到 git 一類的詞就算（多擋）；包裝指令疊超過 3 層時，後面有萬用字元（`*`、`?`、`[`）也算（`watch watch watch watch ls *.py`、`uv run npx watch flock /tmp/l ls *.txt` 會被擋）。
 - 任何位置那層會多擋：`echo "git push"`、提到 `gh pr` 的字串、搜尋 `git -c` 的指令（`grep -rn "git -c" docs/`）都要人核准；直接執行 `git-` 開頭的腳本或程式（`./git-helper.sh`、`git-lfs`）也算 F8（第 2 輪 FP6）。
 - 白名單裡的子指令（`git diff`、`git log`、`git status`…）仍可能照 repo 已經有的設定執行程式（`core.fsmonitor`、`diff.external`、`diff.*.textconv`、`filter.*`、`core.pager`）。設定要先寫進 repo，而終端裡的 `git config` 寫入、帶值的 `-c` 與 `GIT_` 環境變數都是 F8；靈魂直接改 `.git/config` 檔案不經底線，和先寫腳本再執行一樣管不到。
-- F1–F7 的指令位置還不認 shell 保留字與合寫的 `-lc`（`if rm …`、`bash -lc 'rm …'`）；F8 已經認。F1–F7 的同一個缺口是後續任務，本 ADR 不改 F1–F7 的判斷。
+- F1–F7 的指令位置還不認 shell 保留字與合寫的 `-lc`（`if rm …`、`bash -lc 'rm …'`）；F8 已經認。F1–F7 的同一個缺口是後續任務，本 ADR 不改 F1–F7 的判斷。（2026-12-23：[ADR-0371](0371-readonly-commands-and-yolo-chaining.md) 起 F1–F7 也認保留字；合寫的 `-lc` 也認得，還不認的是 `coproc`。）
 - 前綴解析每段只把前 2 個帶值選項後面的字也當指令試：選項表寫錯、第 3 個之後真的是指令時認不出來（照「是值」往下找的那條仍會找到後面真正的指令）。
 - heredoc 的結尾標記寫成 `<<\EOF` 這類（反斜線引號）時不認，內文照指令拆（只會多擋）。
 - 刻意混淆的寫法認不出來（第 3 輪審查，不修）：ANSI-C 引號 `$'\''` 讓拆句判斷錯；`{fd}>/dev/null git …`；`env -vS'…'`、`env -iS'…'`、`env -a`；`exec -a x git …`；`time { …; }`、`time ! git …`（本 PR 的行數上限內沒修）。
