@@ -101,7 +101,7 @@ _FOLDERS = _split("sub a/b data local_bridge config soul ToukaProxy toukaheartbe
 _BODIES = (
     "print(1)", "x = 1\ny = 2", "import os\nos.remove('a')", "print(1 > 0)", "git push",
     "rm -rf /", "open('.env')", "docker compose down", "cat data/x", "kill 1",
-    "/home", "a\n/home\n",
+    "/home", "a\n/home\n", "/ctr", "a\n/ctr\n",
 )  # fmt: skip
 _ROUND_VALUES = _split("ed tee oul/a oul/cp auth_policies 9 1 a h x .env bash sh git rm")
 _OTHER_VALUES = ("a", "-9", "1", ".env", "rm", "zz", "git", "bash")
@@ -286,13 +286,12 @@ def _random_command(rng: random.Random) -> tuple[str, list[str]]:
     return command, [joiner.join([*case.kept, *forms]) for forms in choices]
 
 
-@pytest.mark.parametrize("root", ["/ctr/touka", "/home/runner/touka"])
-def test_every_accepted_command_goes_to_the_reviewer_in_its_plain_form_today(monkeypatch, root):
+def test_every_accepted_command_goes_to_the_reviewer_in_its_plain_form_today(monkeypatch):
     """規則 P：交給審查員的，每一種平常寫法今天就交審查員；每一種寫法都要真的有收到一些.
 
-    Touka 放在哪裡會影響底線（``/home`` 可能是它的上層），所以固定兩種，不看測試在哪裡跑。
+    Touka 放在哪裡會影響底線，所以固定一種佈局，不看測試在哪裡跑；``_BODIES`` 有它的上層。
     """
-    _roots_apart(monkeypatch, root)
+    _roots_apart(monkeypatch)
     rng = random.Random(20261223)  # noqa: S311
     broken, shapes = [], Counter()
     for _ in range(3_000):
@@ -321,8 +320,8 @@ _FED_BODIES = (
 )  # fmt: skip
 
 
-def _roots_apart(monkeypatch: pytest.MonkeyPatch, root: str = _ROOT) -> None:
-    groups = ([f"{root}/data"], [root], [f"{root}/workspace"], [f"{root}/config"])
+def _roots_apart(monkeypatch: pytest.MonkeyPatch) -> None:
+    groups = ([f"{_ROOT}/data"], [_ROOT], [_SPACE], [f"{_ROOT}/config"])
     roots = (*map(hard_floor._as_roots, groups), ())
     monkeypatch.setattr(hard_floor, "_protected_roots", lambda: roots)
 
