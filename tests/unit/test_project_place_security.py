@@ -154,6 +154,17 @@ async def test_no_database_yet_means_no_project(tmp_path, monkeypatch):
     assert not path.exists()
 
 
+async def test_lists_of_projects_an_older_version_deleted_go_away_at_start(projects):
+    """舊版刪專案、刪帳號時不會刪這張表：重開時清掉，不留著誰的資料夾名稱."""
+    async with get_async_db() as db:
+        await db.execute("DELETE FROM projects WHERE id = ?", (LISTED,))
+        await db.commit()
+    await async_db.init_db_async()
+    async with get_async_db() as db:
+        cursor = await db.execute("SELECT project_id FROM project_local_folders")
+        assert [row[0] for row in await cursor.fetchall()] == [BOTH]
+
+
 async def test_an_older_database_without_the_table_still_answers(projects):
     async with get_async_db() as db:
         await db.execute("DROP TABLE project_local_folders")

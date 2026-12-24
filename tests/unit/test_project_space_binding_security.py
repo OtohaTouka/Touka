@@ -216,6 +216,7 @@ async def test_a_folder_left_for_the_computer_stays_taken(space, monkeypatch, se
     space.wipes.calls.clear()
     exc = await _refused("bind-b", root, second)
     assert _code(exc) == ErrorCode.PROJECT_FOLDER_TAKEN.value
+    assert exc.detail["reason"] == "left_for_computer"  # 清單上找不到是誰，要說得出來
     assert space.wipes.calls == []
 
 
@@ -290,7 +291,10 @@ async def test_two_places_back_to_the_folder_it_still_has_keeps_its_home(space, 
 
 
 async def test_projects_that_cannot_be_read_are_not_cleared(space, monkeypatch):
-    """刪帳號、清自己的資料：讀不到有哪些專案就不刪，不然還在跑的指令沒有人停."""
+    """清自己的資料：讀不到有哪些專案就不刪，不然還在跑的指令沒有人停.
+
+    帳號已經刪掉的（``account_gone``）照樣刪列，見 ``test_admin_rbac.py``。
+    """
     root = space.folder("repo")
     await _save("bind-a", root)
     with monkeypatch.context() as patch:

@@ -1463,7 +1463,8 @@ class SessionService:
 
         用於區分「建立新專案」(id 尚未持久化) 與「操作既有孤兒專案」(無 owner、無
         session 的遺留列)——後者不可由非 admin 修改/刪除。get_project_owner 回 None
-        無法區分此二者 (無列 vs 列存在但 owner 為 NULL)，故另設此述詞。
+        無法區分此二者 (無列 vs 列存在但 owner 為 NULL)，故另設此述詞。讀不到時當成已存在：
+        當成新專案的話，一次讀取失敗就能讓別人刪掉遺留列。
         """
         if not project_id:
             return False
@@ -1475,7 +1476,7 @@ class SessionService:
                 return await cursor.fetchone() is not None
         except Exception:
             logger.exception("Error checking project existence for %s", project_id)
-            return False
+            return True
 
     @staticmethod
     async def clear_projects_owned_by(user_id: str) -> int:
@@ -2229,7 +2230,7 @@ async def init_db_async() -> None:
         # 靈魂的形象來源（ADR-0351）：讀寫在 utils/avatar_sources_db.py；範圍版本和對話一起失效
         await db.execute(_CREATE_AVATAR_SOURCES_SQL)
         # 專案在使用者電腦上的資料夾（ADR-0378）
-        await db.execute(project_folders_db.CREATE_TABLE)
+        await project_folders_db.prepare(db)
         await db.commit()
 
         # Migration: Add missing columns

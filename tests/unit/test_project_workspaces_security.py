@@ -771,6 +771,29 @@ async def test_an_unreadable_place_is_not_shown_as_touka(projects, monkeypatch):
     assert refused == (ErrorCode.SYSTEM_ERROR.value, "place_unknown")
 
 
+@pytest.mark.parametrize("ask", ["see", "rename", "delete"])
+async def test_a_failed_read_is_not_called_a_missing_permission(projects, monkeypatch, ask):
+    """主人是一般帳號：一次讀不到主人是誰，照做或請他再試，不說成他沒有權限."""
+    before, refused = await _row(LISTED), []
+    for which in range(1, 40):
+        with monkeypatch.context() as patch:
+            opened = break_one_read(patch, which)
+            asks = {
+                "see": lambda: ui_sessions.get_project_place(LISTED, PERSON),
+                "rename": lambda: _save(LISTED, "", who=PERSON),
+                "delete": lambda: ui_sessions.delete_project(LISTED, PERSON),
+            }
+            try:
+                await asks[ask]()
+            except ToukaException as exc:
+                refused.append(exc.detail["code"])
+        if opened[0] < which:
+            break
+        if ask == "delete":
+            await _put_back(before, ME)
+    assert set(refused) == {ErrorCode.SYSTEM_ERROR.value} and which < 39
+
+
 async def _shown(project_id: str, who: AgentIdentity) -> list[dict[str, Any]]:
     listed = await ui_sessions.list_projects(who)
     overview = await ui_sessions.get_project_overview(project_id, who)
@@ -805,22 +828,56 @@ async def test_the_list_works_when_nobody_knows_which_are_on_a_computer(projects
 # --- 刪掉 ------------------------------------------------------------------------
 
 
-async def test_a_failed_read_does_not_half_delete(projects, monkeypatch):
-    """逐次讓一次讀取失敗：不是刪好了，就是拒絕而且還在."""
-    before, refused = await _row(LISTED), 0
-    for which in range(1, 40):
+async def _project_in(session_id: str) -> str | None:
+    async with get_async_db() as db:
+        ask = "SELECT project_id FROM user_sessions WHERE id = ?"
+        cursor = await db.execute(ask, (session_id,))
+        return (await cursor.fetchone())["project_id"]
+
+
+@pytest.mark.parametrize(
+    "broken", ["project_workspaces.read_now", "revoke_project", "away_permits_db.forget_project"]
+)
+async def test_a_delete_that_fails_changes_nothing(projects, monkeypatch, broken):
+    """讀不到現在是誰的、寫到一半失敗：拒絕，專案、清單和裡面的對話都還在."""
+    await session_service.upsert_session(
+        "s1", "t", {"messages": {}, "currentId": None}, identity=SAME_NAME, project_id=LISTED
+    )
+    before = await _row(LISTED)
+    with monkeypatch.context() as patch:
+        patch.setattr(f"src.routers.ui_sessions.{broken}", AsyncMock(side_effect=OSError))
+        refused = await _refused(ui_sessions.delete_project(LISTED, OWNER))
+    assert refused == (ErrorCode.SYSTEM_ERROR.value, None)
+    assert await _row(LISTED) == before and await _project_in("s1") == LISTED
+    await ui_sessions.delete_project(LISTED, OWNER)
+    assert await _row(LISTED) is None and await _project_in("s1") is None
+
+
+async def test_one_failed_read_does_not_open_a_left_over_project(projects, monkeypatch):
+    """沒有主人也沒有對話的專案只有管理員能動：讀不到它在不在時，不當成新專案."""
+    async with get_async_db() as db:
+        await db.execute("UPDATE projects SET owner_user_id = NULL")
+        await db.commit()
+    before = await _row(IN_TOUKA)
+    for which in range(1, 10):
         with monkeypatch.context() as patch:
             opened = break_one_read(patch, which)
-            try:
-                await ui_sessions.delete_project(LISTED, PERSON)
-                assert await _row(LISTED) is None, which
-                await _put_back(before, ME)
-            except ToukaException:
-                refused += 1
-                assert await _row(LISTED) == before, which
+            refused = await _refused(ui_sessions.delete_project(IN_TOUKA, OTHER))
+        assert refused[0] in (DENIED.value, ErrorCode.SYSTEM_ERROR.value), which
+        assert await _row(IN_TOUKA) == before, which
         if opened[0] < which:
             break
-    assert refused and which < 39
+    assert 3 < which < 9
+
+
+async def test_a_project_from_before_generations_can_be_deleted(projects):
+    """剛還原 2026-12-15 以前的備份、還沒重開：沒有世代那兩欄也刪得掉."""
+    async with get_async_db() as db:
+        await db.execute("ALTER TABLE projects DROP COLUMN scope_token")
+        await db.execute("ALTER TABLE projects DROP COLUMN scope_root")
+        await db.commit()
+    await ui_sessions.delete_project(LISTED, OWNER)
+    assert await _row(LISTED) is None
 
 
 async def test_deleting_takes_the_list_with_it(projects):

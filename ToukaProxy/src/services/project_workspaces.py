@@ -41,7 +41,7 @@ CAN_POINT_AT_COMPUTER = False
 FOLDER_REQUIRED: Final = "folder_required"
 ANY_SEEN: Final = "*"  # 不比對；真的比對碼是十六進位
 _SEEN_CHARS: Final = 32
-_OWNER_AND_SCOPE = "SELECT owner_user_id, scope_token FROM projects WHERE id = ?"
+_WHOLE_ROW = "SELECT * FROM projects WHERE id = ?"
 
 
 class Kind(StrEnum):
@@ -227,9 +227,12 @@ def _seen(token: str | None, row: aiosqlite.Row, folders: ProjectFolders | None)
 
 
 async def read_now(db: aiosqlite.Connection, project_id: str) -> Now | None:
-    """專案現在的樣子；沒有這個專案回 None，讀不到時丟例外."""
+    """專案現在的樣子；沒有這個專案回 None，讀不到時丟例外.
+
+    剛還原的舊備份還沒有世代那一欄（重開才補）：那時照樣刪得掉。
+    """
     row = await project_folders_db.read_place(db, project_id)
-    more = await (await db.execute(_OWNER_AND_SCOPE, (project_id,))).fetchone()
+    more = await (await db.execute(_WHOLE_ROW, (project_id,))).fetchone()
     if row is None or more is None:
         return None
     folders = folders_of(project_id, row)
@@ -239,7 +242,7 @@ async def read_now(db: aiosqlite.Connection, project_id: str) -> Now | None:
         touka_root=row["touka_root"] or "",
         listed=row["listed"] is not None,
         folders=folders,
-        seen=_seen(more["scope_token"], row, folders),
+        seen=_seen(dict(more).get("scope_token"), row, folders),
     )
 
 

@@ -128,13 +128,13 @@
 - `POST /v1/ui/projects/save` 在專用空間多幾條規則，順序是權限（拿到登記鎖之後再查一次）→ 根目錄檢查 → 結構 → 工作區寫法 → 資料夾存在 → 重複 → 清 HOME → 寫入：
   - 被拒的形狀、寫法不對：422 `VALIDATION_ERROR`，`detail.reason` 是上面五個結構原因之一或 `project_path_form`；
   - 資料夾還不存在：422 `PROJECT_FOLDER_MISSING`；
-  - 同一個資料夾已是別的專案（比解析出的資料夾名稱、不分大小寫，所有身分都一樣），或別的專案改到使用者電腦上之前就在那裡（ADR-0378；清單上看不出來，那個專案改到別處或刪掉才放開）：409 `PROJECT_FOLDER_TAKEN`；只差大小寫的是另一個資料夾，改指過去照樣先清；
+  - 同一個資料夾已是別的專案（比解析出的資料夾名稱、不分大小寫，所有身分都一樣），或別的專案改到使用者電腦上之前就在那裡（ADR-0378；`reason=left_for_computer`，清單上看不出來，那個專案改到別處或刪掉才放開）：409 `PROJECT_FOLDER_TAKEN`；只差大小寫的是另一個資料夾，改指過去照樣先清；
   - 第一次綁定（新列或改指到另一個資料夾）先清那個資料夾的 HOME，清不掉：503 `PROJECT_HOME_NOT_CLEARED`，不寫入。`detail.reason` 是清除的原因：多半是暫時的；`protected_location`、`scan_limit`（掃描不過）與 `executor_no_project_root`、`executor_project_root_mismatch`（執行器設定不對）要人處理，專案頁說原因。READY 的專案根不對時不送 START。
   `DELETE /v1/ui/projects/{id}`、刪使用者與自己清資料之後盡力清 HOME，失敗只記 log；拿到登記鎖時已經有別的專案登記了同一個資料夾就不清。專用空間以外的專案完全照舊。
 - 列檔：沒有 proxy 的 `core_list`（專案工具）與 `GET /v1/ui/projects/{id}/files` 都不跟隨連結、代理人資料夾剪掉；檔案清單頁連指向根裡的連結也不列，根在專用空間被拒的形狀（錨點本身、第二層以下、路上有連結）回 403。回應形狀不變。
 - 資料夾在使用者電腦上的專案（2026-12-24，ADR-0378）：`GET /v1/ui/projects/{id}/files`、`/file-text`、`/download`、`/git*`、`/reviewer-rules/import` 與設形象來源都回 409 `PROJECT_ON_COMPUTER`（先查權限，看不到專案的人照舊 403）。`POST /v1/ui/projects/save` 把資料夾存成空的回 422 `VALIDATION_ERROR` `reason=folder_required`；已經在電腦上的，`root_path` 留空就只改名稱和說明。靈魂的工具（終端、git、`scope=project` 的檔案動詞、看板互審）回的 `reason` 是 `project_on_computer`；查不到在哪裡時是 `project_place_unread`，可以稍後再試。
 - 改專案的資料夾在哪裡（2026-12-24，ADR-0378 W1b-2）：
-  - `GET /v1/ui/projects/{id}/place`：只有專案主人。看不到這個專案的人、專案不存在：403，沒有 `reason`；看得到但不是主人的（管理員、共用靈魂的人）：403，`reason` 是 `not_your_project` 或 `project_has_no_owner`；讀不到是 500 `SYSTEM_ERROR` `reason=place_unknown`，稍後再試。回 `{where: "touka"|"computer", chosen, folders: [{key, name}], main, touka_root, seen}`；`where` 是 `computer` 而 `chosen=false` 是要重新選（在 Touka 裡一律是 `false`），`touka_root` 是原本在 Touka 裡的位置（現在就在 Touka 裡時是空的），`seen` 是比對碼。
+  - `GET /v1/ui/projects/{id}/place`：只有專案主人。看不到這個專案的人、專案不存在：403，沒有 `reason`；看得到但不是主人的（管理員、共用靈魂的人）：403，`reason` 是 `not_your_project` 或 `project_has_no_owner`；讀不到是 500 `SYSTEM_ERROR` `reason=place_unknown`，稍後再試。回 `{where: "touka"|"computer", chosen, folders: [{key, name}], main, touka_root, seen}`；`where` 是 `computer` 而 `chosen=false` 是要重新選（在 Touka 裡一律是 `false`），`touka_root` 是原本在 Touka 裡的位置（現在就在 Touka 裡時是空的；被降級的主人不一定能改回那裡，工作區外是 422 `outside_workspace`），`seen` 是比對碼。
   - `POST /v1/ui/projects/save` 多一個選填的 `place: {seen, to: "touka"|"computer", folders, main}`。`to` 是 `computer` 時 `root_path` 要空、`touka` 時要有而且不帶 `folders`，不然 422。`folders` 是指紋，不收名稱和路徑，最多 8 個。專案主人存檔一律帶它（`seen` 來自上面那個端點，新專案是 `null`），不然在 Touka 裡換資料夾時擋不住舊分頁；別的管理員、沒有主人的專案不帶，帶了是 403，只能改名稱、說明與 Touka 裡的資料夾。
   - 不帶 `place` 時和以前一樣，但不能把選過電腦上資料夾的專案改回 Touka 裡：409 `PROJECT_PLACE_CHANGED`（1315）。`seen` 對不起來、等待時被別人改過或刪掉也是它，請重新整理。
   - 多出電腦上的資料夾：現在一律 422 `reason=not_available_yet`（W1b-3 打開）。打開之後，專案主人不是管理員回 403 `AUTH_ADMIN_REQUIRED`，沒配對回 `LOCAL_HELPER_NOT_PAIRED` 那幾個錯誤，從 Touka 指過去或新專案卻一個都沒選是 422 `reason=folder_required`，小幫手沒開著那個資料夾回 `LOCAL_HELPER_FOLDER_NOT_LISTED`（小幫手離線或還沒回報時 `reason=folders_unknown`，等一下再試就好）。

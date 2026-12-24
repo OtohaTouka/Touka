@@ -338,7 +338,7 @@ async def _collect(
     projects = await session_service.get_all_projects()
     my_projects = [p for p in projects if p.get("owner_user_id") == user.id]
     folders = await _fetch_project_folders(user.id)
-    if folders is None:
+    if folders is None or any("on_computer" not in one for one in my_projects):
         state["skipped"].append({"reason": "project_folders_unavailable"})
     for project in my_projects:
         if folders and project["id"] in folders:

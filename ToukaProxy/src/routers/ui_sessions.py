@@ -229,6 +229,15 @@ async def _can_modify_project(caller: AgentIdentity, project_id: str | None) -> 
     return not await session_service.project_exists(project_id)
 
 
+async def _refuse_unless_mine(allowed: bool, identity: AgentIdentity, project_id: str) -> None:
+    """不可以就 403；專案其實是他的（剛才那次讀不到主人）就放行，還是讀不到請他再試（ADR-0378）."""
+    if allowed:
+        return
+    now = await project_workspaces.now_of(project_id)
+    if now is None or now.owner is None or now.owner != project_workspaces.person_of(identity):
+        raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
+
+
 _ROOT_REFUSED = (
     "Project root_path must be inside the workspace root and outside the folders Touka protects."
 )
@@ -1011,8 +1020,7 @@ async def get_project_place(
     project_id: str, identity: Annotated[AgentIdentity, Depends(_require_authenticated)]
 ) -> ProjectPlaceView:
     """專案的資料夾在哪裡，和改它時要送回來的比對碼；只有專案主人看得到（ADR-0378）。"""
-    if not await _can_access_project(identity, project_id):
-        raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
+    await _refuse_unless_mine(await _can_access_project(identity, project_id), identity, project_id)
     now = await project_workspaces.now_of(project_id)
     if now is None or project_id == PLACEHOLDER_PROJECT_ID:
         raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
@@ -1032,18 +1040,17 @@ async def save_project(
     只改名稱、說明照路由等級（1 小時）。
     """
     # 佔位編號不是專案：誰都不能建立（ADR-0304 2026-11-16 補記）
-    if project.id == PLACEHOLDER_PROJECT_ID or not await _can_modify_project(
-        identity, project.id
-    ):
+    if project.id == PLACEHOLDER_PROJECT_ID:
         raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
+    await _refuse_unless_mine(await _can_modify_project(identity, project.id), identity, project.id)
     # A-fix: 非 admin 不得把專案根目錄指向工作區 jail 之外 (path disclosure 防護)。
     if project.root_path.strip():
         await _check_project_root(identity, project.root_path)
     # 專用空間（ADR-0332）：一資料夾一專案、綁定前先清 HOME；檢查到寫入整段一把鎖
     async with project_binding.binding_lock:
         # 等鎖時（別人清 HOME 最長 60 秒）同一個編號可能已被別人建好：鎖裡再查一次權限
-        if not await _can_modify_project(identity, project.id):
-            raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
+        allowed = await _can_modify_project(identity, project.id)
+        await _refuse_unless_mine(allowed, identity, project.id)
         now = await project_workspaces.now_of(project.id)
         change = project_workspaces.change_asked(now, project.root_path, project.place, identity)
         if change.kind.fresh:
@@ -1128,10 +1135,9 @@ async def delete_project(
 ) -> dict[str, Any]:
     """刪除專案標記（不影響實體檔案）。"""
     # 佔位編號誰都不能刪：刪除會把所有人家對話的專案欄一起清掉（搶建的列反正不會被使用）
-    if project_id == PLACEHOLDER_PROJECT_ID or not await _can_modify_project(
-        identity, project_id
-    ):
+    if project_id == PLACEHOLDER_PROJECT_ID:
         raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
+    await _refuse_unless_mine(await _can_modify_project(identity, project_id), identity, project_id)
     try:
         async with get_async_db() as db:
             await db.execute("BEGIN IMMEDIATE")

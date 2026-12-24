@@ -30,7 +30,7 @@ _PLACE = (
 _PLACE_BEFORE = (
     "SELECT name, root_path, NULL AS listed, NULL AS touka_root FROM projects WHERE id = ?"
 )
-# 專案已經不在的列（舊版刪的專案不會刪它）不算
+# 專案已經不在的列不算（舊版刪的專案會留下，重開時清）
 _LISTED = (
     "SELECT f.project_id, f.project_id AS listed, f.person, f.folders, f.main, f.touka_root, "
     "p.root_path "
@@ -41,6 +41,15 @@ _WRITE = (
     "(project_id, person, folders, main, touka_root, updated_at) VALUES (?, ?, ?, ?, ?, ?)"
 )
 _FORGET = "DELETE FROM project_local_folders WHERE project_id = ?"
+_FORGET_LEFTOVERS = (
+    "DELETE FROM project_local_folders WHERE project_id NOT IN (SELECT id FROM projects)"
+)
+
+
+async def prepare(db: aiosqlite.Connection) -> None:
+    """啟動時建表，順便清掉專案已經不在的列（舊版刪專案、刪帳號時不會刪它）."""
+    await db.execute(CREATE_TABLE)
+    await db.execute(_FORGET_LEFTOVERS)
 
 
 async def _has_table(db: aiosqlite.Connection) -> bool:

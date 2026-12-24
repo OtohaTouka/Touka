@@ -14,7 +14,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from src.services.isolation.executor_session import PROJECT_ROOT_NAME
 from src.services.isolation.home_wipe import HomeWipeError, wipe_project_home
@@ -45,6 +45,10 @@ _SPACE_RULE = (
     "Projects in the dedicated project space must be a folder directly inside it, written "
     "under the workspace root (for example <workspace root>/touka-projects/<folder>)."
 )
+
+
+# 登記著它的專案改到使用者電腦上了，專案清單上看不出來（ADR-0378）
+LEFT_FOR_COMPUTER: Final = "left_for_computer"
 
 
 class BindingRefusedError(Exception):
@@ -171,7 +175,7 @@ async def _already_bound(project_id: str, scope: ProjectScope) -> bool:
     if any(name == scope.name for _id, name in claims):
         return True
     if await _left_by_another(project_id, scope):
-        raise BindingRefusedError("PROJECT_FOLDER_TAKEN")
+        raise BindingRefusedError("PROJECT_FOLDER_TAKEN", LEFT_FOR_COMPUTER)
     return False
 
 
