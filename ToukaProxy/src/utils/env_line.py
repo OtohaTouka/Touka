@@ -21,9 +21,9 @@
 import io
 import re
 
+from src.config import ENV_NOTE
 from src.utils.secrets import MASK
 
-ENV_NOTE = re.compile(r"\s*#+(?:[^!-~]|\Z)")
 _ENV_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)?")
 _QUOTES = ("'", '"', "`")

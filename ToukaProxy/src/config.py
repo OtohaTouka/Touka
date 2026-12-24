@@ -15,7 +15,6 @@ from pydantic import Field, computed_field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .core.bootstrap import STARTUP_ENV_KEYS, ensure_system_bootstrap
-from .utils.env_line import ENV_NOTE
 
 logger = logging.getLogger(__name__)
 
@@ -300,6 +299,8 @@ PUBLIC_SECRET_VALUES: dict[str, frozenset[str]] = {
         {"<your-generated-dispatch-token>", "touka_dispatch_secret_2026", "your_secret"}
     ),
 }
+# 整段是註解（``鍵=   # 說明``）；``#abc`` 是一般的值。``utils/env_line`` 寫入前也用這個判斷
+ENV_NOTE = re.compile(r"\s*#+(?:[^!-~]|\Z)")
 
 
 def is_public_secret(key: str, value: str) -> bool:
