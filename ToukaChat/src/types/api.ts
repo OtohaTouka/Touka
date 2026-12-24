@@ -5702,6 +5702,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/ui/projects/{project_id}/place": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Project Place
+         * @description 專案的資料夾在哪裡，和改它時要送回來的比對碼；只有專案主人看得到（ADR-0378）。
+         */
+        get: operations["get_project_place_v1_ui_projects__project_id__place_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/ui/projects/save": {
         parameters: {
             query?: never;
@@ -5715,8 +5735,9 @@ export interface paths {
          * Save Project
          * @description 儲存或更新專案。
          *
-         *     新建專案或 ``root_path`` 改變時要當下驗證（ADR-0352 PR 2a D7-5；``root_path`` 決定靈魂碰得到
-         *     哪個資料夾）；判斷在鎖裡對照當下那一列。只改名稱、說明照路由等級（1 小時）。
+         *     新建專案、換資料夾、多出電腦上的資料夾時要當下驗證（ADR-0352 PR 2a D7-5；資料夾決定靈魂碰得到
+         *     什麼）；哪一種改動由 ``project_workspaces.change_of`` 在鎖裡對照當下那一列（ADR-0378）。只改名稱、
+         *     說明照路由等級（1 小時）。
          */
         post: operations["save_project_v1_ui_projects_save_post"];
         delete?: never;
@@ -6147,6 +6168,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ui/projects/{project_id}/place": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Project Place
+         * @description 專案的資料夾在哪裡，和改它時要送回來的比對碼；只有專案主人看得到（ADR-0378）。
+         */
+        get: operations["get_project_place_ui_projects__project_id__place_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ui/projects/save": {
         parameters: {
             query?: never;
@@ -6160,8 +6201,9 @@ export interface paths {
          * Save Project
          * @description 儲存或更新專案。
          *
-         *     新建專案或 ``root_path`` 改變時要當下驗證（ADR-0352 PR 2a D7-5；``root_path`` 決定靈魂碰得到
-         *     哪個資料夾）；判斷在鎖裡對照當下那一列。只改名稱、說明照路由等級（1 小時）。
+         *     新建專案、換資料夾、多出電腦上的資料夾時要當下驗證（ADR-0352 PR 2a D7-5；資料夾決定靈魂碰得到
+         *     什麼）；哪一種改動由 ``project_workspaces.change_of`` 在鎖裡對照當下那一列（ADR-0378）。只改名稱、
+         *     說明照路由等級（1 小時）。
          */
         post: operations["save_project_ui_projects_save_post"];
         delete?: never;
@@ -14319,6 +14361,16 @@ export interface components {
             text: string;
         };
         /**
+         * ProjectFolder
+         * @description 一個開放資料夾：路徑的指紋與最後看到的名稱。不存完整路徑（ADR-0330）。
+         */
+        ProjectFolder: {
+            /** Key */
+            key: string;
+            /** Name */
+            name: string;
+        };
+        /**
          * ProjectModel
          * @description 專案元數據模型。
          */
@@ -14336,6 +14388,52 @@ export interface components {
             description: string | null;
             /** Updatedat */
             updatedAt?: number | null;
+            /** @description 要改資料夾在哪裡時才送（ADR-0378）；放在電腦上時 root_path 送空的 */
+            place?: components["schemas"]["ProjectPlaceWish"] | null;
+        };
+        /**
+         * ProjectPlaceView
+         * @description 專案的資料夾在哪裡，給專案主人改的時候看；``seen`` 送回來比對有沒有被改過.
+         */
+        ProjectPlaceView: {
+            /**
+             * Where
+             * @enum {string}
+             */
+            where: "touka" | "computer";
+            /**
+             * Chosen
+             * @description false＝在電腦上，但要重新選是哪幾個
+             */
+            chosen: boolean;
+            /** Folders */
+            folders: components["schemas"]["ProjectFolder"][];
+            /** Main */
+            main: string | null;
+            /**
+             * Touka Root
+             * @description 原本在 Touka 裡的位置，改回來時填好用
+             */
+            touka_root: string;
+            /** Seen */
+            seen: string;
+        };
+        /**
+         * ProjectPlaceWish
+         * @description 要把專案的資料夾放在哪裡。``seen`` 是看到的比對碼，新專案是 ``null``.
+         */
+        ProjectPlaceWish: {
+            /** Seen */
+            seen: string | null;
+            /**
+             * To
+             * @enum {string}
+             */
+            to: "touka" | "computer";
+            /** Folders */
+            folders?: string[];
+            /** Main */
+            main?: string | null;
         };
         /**
          * QuotaConfig
@@ -25513,6 +25611,37 @@ export interface operations {
             };
         };
     };
+    get_project_place_v1_ui_projects__project_id__place_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectPlaceView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     save_project_v1_ui_projects_save_post: {
         parameters: {
             query?: never;
@@ -26226,6 +26355,37 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     }[];
+                };
+            };
+        };
+    };
+    get_project_place_ui_projects__project_id__place_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectPlaceView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

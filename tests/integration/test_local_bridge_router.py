@@ -27,7 +27,14 @@ from src.services.local_folder_souls import folder_key
 from src.services.local_runs import LocalRuns
 from src.utils.local_bridge_signing import sign_open_request, sign_revoke, text_fingerprint
 
-from tests.support.local_turn import LEASE, ended_row, lease_seen, run_report, run_row
+from tests.support.local_turn import (
+    LEASE,
+    ended_row,
+    lease_seen,
+    run_report,
+    run_row,
+    swap_bridge,
+)
 
 ADMIN = AgentIdentity.for_role("Owner", "admin", is_human=True)
 POLL = {"protocol": PROTOCOL_VERSION, "helper_version": "1.0", "helper_nonce": "N" * 22}
@@ -38,8 +45,7 @@ HEADER = "X-Touka-Local-Token"
 def wired(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> Iterator[LocalBridge]:
     bridge = LocalBridge()
     store = LocalPairingStore(path=tmp_path / "pairing.json")
-    monkeypatch.setattr(router_module, "get_local_bridge", lambda: bridge)
-    monkeypatch.setattr(router_module, "get_local_pairing_store", lambda: store)
+    swap_bridge(monkeypatch, bridge=bridge, store=store)
     monkeypatch.setattr(router_module, "POLL_HOLD_SECONDS", 0)
     runs = LocalRuns(lambda: bridge)
     monkeypatch.setattr(router_module, "get_local_runs", lambda: runs)
@@ -843,7 +849,7 @@ def test_the_person_and_the_key_come_from_one_read(
     second = first.model_copy(update={"decision_key": bytes(range(1, 33)).hex()})
     channel = "shifting-store-channel"
     store = _ShiftingStore([first, second], channel)
-    monkeypatch.setattr(router_module, "get_local_pairing_store", lambda: store)
+    swap_bridge(monkeypatch, store=store)
     _poll(client, channel)
     _response, job = _open_and_answer(client, channel, {"status": "refused", "code": "not_opened"})
     decision = job["decision"]

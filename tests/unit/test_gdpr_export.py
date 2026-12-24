@@ -27,6 +27,17 @@ from src.services import gdpr_export_service as gx
 from src.services.auth_service import AuthService
 
 from tests.support.links import LINK_FOLLOWED, make_dir_link
+from tests.support.project_places import (
+    BLANK,
+    BOTH,
+    HOME_BEFORE,
+    IN_TOUKA,
+    LISTED,
+    MAIN,
+    MORE,
+    PERSON,
+)
+from tests.support.project_places import projects as projects
 
 _PHRASE = "passphrase-123456"  # ≥12 字
 
@@ -161,6 +172,39 @@ async def test_create_encrypted_export_roundtrip(zone_data_root, monkeypatch):
             assert manifest["counts"]["facts"] == 2
     finally:
         enc.unlink(missing_ok=True)
+
+
+async def _projects_exported(monkeypatch) -> tuple[list[dict], list[dict]]:
+    monkeypatch.setattr(gx, "find_avatar", lambda _uid: None)
+    user = User(id=PERSON.agent_id, email="p@touka.io", hashed_password="h", owned_agents=[])
+
+    async def no_facts(_identity):
+        return None
+
+    export = await gx._collect(user, facts_fn=no_facts)
+    return json.loads(export.text_entries["projects.json"]), export.state["skipped"]
+
+
+async def test_export_says_what_is_on_the_computer(projects, zone_data_root, monkeypatch):
+    """本人的資料夾名稱要給；指紋、原本的位置、專案世代不給（ADR-0378）."""
+    mine, skipped = await _projects_exported(monkeypatch)
+    shown = {one["id"]: (one["on_computer"], one.get("computer_folders")) for one in mine}
+    assert shown == {
+        IN_TOUKA: (False, None), BLANK: (True, None), BOTH: (True, None),
+        LISTED: (True, ["ComfyUI", "models"]),
+    }
+    assert not [one for one in (MAIN, MORE, HOME_BEFORE, "scope_") if one in json.dumps(mine)]
+    assert "project_folders_unavailable" not in [one["reason"] for one in skipped]
+
+
+async def test_export_says_when_folders_are_unreadable(projects, zone_data_root, monkeypatch):
+    async def broken(_person):
+        raise OSError
+
+    monkeypatch.setattr(gx, "names_of", broken)
+    mine, skipped = await _projects_exported(monkeypatch)
+    assert len(mine) == 4 and "computer_folders" not in json.dumps(mine)
+    assert "project_folders_unavailable" in [one["reason"] for one in skipped]
 
 
 async def test_export_includes_owner_user_id_bare_model_conversations(zone_data_root, monkeypatch):

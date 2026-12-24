@@ -455,6 +455,12 @@
     "msg": "這個專案的資料夾在使用者的電腦上，Touka 裡看不到",
     "i18n": "error.project.on_computer"
   },
+  "PROJECT_PLACE_CHANGED": {
+    "id": 1315,
+    "status": 409,
+    "msg": "這個專案的資料夾已經改過，請重新整理",
+    "i18n": "error.project.place_changed"
+  },
   "TERMINAL_APPROVAL_NOT_FOUND": {
     "id": 1208,
     "status": 404,

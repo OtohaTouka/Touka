@@ -11,7 +11,8 @@
   - 建議排在小幫手開放給所有人之前：心跳排程記下是誰建的，喚醒時重查他還在用、還擁有靈魂，再寫進同一個 `session_project_requester`；家模式也一樣。要改 ToukaHeartbeat 的排程資料。
   - 原本就有、這次沒修：被刪除帳號的登入卡最多 1 小時內還能聊天（拿不到舊對話、設定與任何人的專案）；管理員被降權時，開著的終端串流不會斷；MCP 的資源與提示詞五個端點只剩 Debugger 能用；取背景指令的結果與停止它只比對靈魂（`tools/terminal` 的 `get_command_result`、`stop_command`），共同擁有者開的也算在內，要收就讓紀錄記下是誰開的、在哪個專案。
   - 原本就有、寫實際驗證時發現：共用的對話裡，一個人剛聊完的 10 分鐘內，另一位主人送訊息會被拒絕（畫面是「連線錯誤」和「尚無法確認對話是否已保存」），因為完成的串流還留給剛才開口的人接回（`stream_buffer_service.create` 比開口的人，保留 `STREAM_BUFFER_TTL_SECONDS`）。候選：已完成的串流讓看得到這段對話的人接著聊。
-- **專案的資料夾可以在使用者的電腦上（2026-12-24，ADR-0378，W1b-1；分支 `claude/pc-workspace-w1b1`）**：後端分得出來了，還不能設：怎麼改（W1b-2）、誰能用（W1b-3）、畫面（W1b-4）還沒做。
+- **專案的資料夾可以在使用者的電腦上（2026-12-24，ADR-0378，W1b-1、W1b-2；分支 `claude/pc-workspace-w1b2`）**：後端分得出來、也會改了；還不能指到電腦上（`project_workspaces.CAN_POINT_AT_COMPUTER`），誰能用（W1b-3）、畫面（W1b-4）還沒做。
+  - 寫 `projects.root_path` 或 `project_local_folders` 只經存專案的端點；W1b-4 的畫面一定要送 `place.seen`，不然舊分頁擋不住。
   - 新的程式用到專案時不要自己讀 `root_path`：工具問 `isolation/policy.project_refusal`（先問是誰的、再問在哪裡），要路徑的經 `project_root_gate.check_project_root`。讀不到要拒絕，不能當成沒有專案，不然指令會改在靈魂的個人空間跑。
   - 新的內建工具要在 `tests/unit/test_project_elsewhere_security.py` 分類（在專案裡做事／不受影響），沒分類就失敗。
 - **離開許可的畫面（2026-12-24，ADR-0374，第二批 D4b；分支 `claude/b2-d4b-away-permit-ui`）**：對話裡開、看、結束許可、清掉「等你回來」清單，和管理員的開關與名單都有了；預設關。還沒做：真機看一次（沙盒沒有執行器，許可期間真的跑指令只有 pytest 驗過）。要維護者決定：設定匯出會帶出名單裡的帳號編號（ADR-0112）。

@@ -1,10 +1,11 @@
 # ADR-0378：專案的資料夾可以在使用者的電腦上
 
-- 狀態：🚧 分四段做（W1b-1 後端判斷已實作；W1b-2 怎麼設、W1b-3 誰能用、W1b-4 畫面還沒做）
+- 狀態：🚧 分四段做（W1b-1 後端判斷、W1b-2 怎麼改已實作；W1b-3 誰能用、W1b-4 畫面還沒做）
 - 日期：2026-12-24
 - 決策者：維護者（「設好的工作區，可以指定成專案的資料夾」；工作區當專案的計畫第 5 版，第 313 項「可以」）
 - 修訂：[ADR-0332](0332-dedicated-project-space.md)（專案在哪裡）、[ADR-0304](0304-identity-safeguards.md)（檔案工具用哪個專案）、[ADR-0357](0357-sent-message-records.md)（請審查員看較早的話）、[ADR-0376](0376-choose-souls-for-each-local-folder.md)（決定 8：誰聽得到資料夾名稱）、[ADR-0377](0377-soul-is-not-an-administrator.md)（決定 9、11：不能用的原因多兩種，和主人一起問；限制 13 不再成立）
 - 影響範圍（W1b-1）：ToukaProxy 新 `services/project_place.py`、`models/project_local_folders.py`；`utils/async_db.py`（新表 `project_local_folders`、`get_project_root_path`）、`services/project_root_gate.py`、`services/isolation/policy.py`、`middleware/layers/context.py`；網頁端點多一個錯誤碼 `PROJECT_ON_COMPUTER`
+- 影響範圍（W1b-2）：ToukaProxy 新 `services/project_workspaces.py`、`utils/project_folders_db.py`；`routers/ui_sessions.py`（存專案、`GET /ui/projects/{id}/place`、清單與概覽）、`services/isolation/project_binding.py`、`utils/sent_messages_db.py`、`services/gdpr_export_service.py`；錯誤碼 `PROJECT_PLACE_CHANGED`
 
 ## 背景
 
@@ -26,15 +27,25 @@
 4. **其他工具照舊**：個人空間的檔案、記憶、查資料、任務清單、已經裝好的 MCP、看之前開的輸出與停止。寫進個人空間時，結果會寫明存在 Touka 裡、不在使用者的電腦上。每個內建工具屬於哪一類有測試釘住，新工具沒分類就失敗。
 5. **看板的互審**：驗證指令不代跑，結果是等人確認。靈魂自己填的測試紀錄不算證據，和現在一樣。查不到是誰的或在哪裡時不審，請稍後再試，沒有驗證指令也一樣（不知道成果在不在電腦上）；別人的專案沒有驗證指令時照常審（ADR-0377）。
 6. **靈魂知道資料夾在哪裡**：專案說明改寫成在使用者的電腦上、有哪幾個、哪些工具在這裡用不到、現在用不到時請使用者看哪裡。名稱只給配對的人自己的對話；路徑不寫。那段對話的靈魂不管有沒有被挑到都聽得到名稱（ADR-0376 決定 8 原本是沒被挑到就聽不到）：專案對話之後就是能用專案的資料夾（W1b-3），要說得出是哪一個。還有別的擁有者的靈魂要不要聽到，W1b-3 定「誰能用」時一起定；在那之前沒有辦法把專案指到電腦上，走不到。別人開口、或不知道是哪個資料夾時，只說碰不到和為什麼，不叫人去看小幫手的設定。工具的拒絕、互審的回覆與子代理聽到的都說「專案主人的電腦」：管理員打得開別人的專案，說「使用者的電腦」會變成他的。不拿清單裡別的資料夾來代替。子代理知道自己碰不到那個資料夾，它的工具說的原因也一樣（派出那一刻記下的，含當下讀不到）；被拒絕時請它寫進回報，不說能取得核准，這幾種核准了也沒有用。
-7. **這一段不放寬任何權限，也還沒有辦法把專案指到電腦上。** 存專案時不能把資料夾改成空的（以前管理員可以；一般帳號本來就不行，原因照舊是 `outside_workspace`）。資料夾本來就是空的、又沒有選過電腦上的資料夾的專案，管理員還能改名；選過的現在不能改名，W1b-2 做設定時一起處理。
+7. **W1b-3 之前還不能把專案指到電腦上。** 怎麼改的規則（決定 8～12）已經做好也測過，但多出電腦上的資料夾的那一種先一律拒絕（`project_workspaces.CAN_POINT_AT_COMPUTER`），因為「誰能用」還沒做。變窄、改回 Touka 裡現在就能用。
+8. **要改位置，請求要明說，而且只有專案主人能改。** 存專案的請求多一個選填的 `place`（放哪裡、哪幾個資料夾、哪一個是主要的）。
+   - 沒帶 `place` 的請求不能改變在電腦上的專案的位置：資料夾留空就只改名稱和說明；帶了資料夾路徑的是舊分頁，請他重新整理。以前那種「資料夾空著、沒有選過電腦上的」專案除外，填路徑就是搬回 Touka 裡。
+   - 資料夾不能從「有」存成「空的」：422 `folder_required`，一般帳號也是這個原因（以前是 `outside_workspace`）。
+   - 管理員照舊能改別人專案的名稱和 Touka 裡的資料夾，但不能替別人決定放在電腦上的哪裡。沒有主人的專案也不行。
+9. **會多出資料夾的才要當下驗證、配對的人、而且小幫手現在開著那個資料夾；收回來的不用。** 拿掉一個、換主要的、改回 Touka 裡，只要是專案主人，不看配對也不看他現在是不是管理員，不然被降級或換了配對就收不回來。最後一個也能拿掉，專案變成要重新選，不會變回 Touka 裡。改回 Touka 裡是換資料夾，照舊要當下驗證。
+10. **舊分頁不會蓋掉新的設定。** 看位置的端點給一個比對碼（專案世代、位置、清單的指紋一起算，推不回去），改的時候送回來；不一樣就 409 `PROJECT_PLACE_CHANGED`。等當下驗證、清 HOME 的時候專案被刪掉或改過，寫入前同一個交易裡再比一次，也是這個錯誤，不會把刪掉的專案建回來。
+11. **改到電腦上、多一個資料夾、改回 Touka 裡，都換專案世代**，之前對這個專案說過的話、給審查員的授權、離開許可不再算。`root_path` 可能沒有變（多一個、改回同一個位置），所以不只比它，一律換。拿掉一個、換主要的不換。
+12. **改到電腦上之後，Touka 裡原本的資料夾還算這個專案的**：檔案還留在裡面，別的專案不能登記它；在裡面跑的指令照樣停掉。改回來時先清那個資料夾的 HOME；刪專案、刪帳號時也清。退回舊版時已經讓別的專案登記進來的，那個專案照常能用，之後才來登記的照樣不行。
 
 ## 限制
 
+- 專案清單、概覽只說在不在電腦上；資料夾名稱只給主人自己看。個資匯出有名稱，沒有指紋與原本的位置；讀不到時 `skipped` 寫 `project_folders_unavailable`。
+- 改到電腦上時，Touka 裡的檔案不會搬過去，也不會刪。
 - 早就存在的空資料夾專案（只有管理員經由 API 才存得出來，畫面不給留空），指令以前在靈魂的個人空間裡跑，現在會被拒絕，要重新選一次資料夾。
 - 退回這一版之前的 Touka：新表留著但沒有人看，這種專案變回「沒有資料夾」。
 
 ## 測試
 
-`tests/unit/test_project_place_security.py`（在哪裡、誰拿得到路徑、網頁端點）、`tests/unit/test_project_elsewhere_security.py`（指令、git、互審、子代理、離開許可、和 ADR-0377 合起來的順序）；實際驗證 `ToukaChat/e2e-real/project-on-computer.spec.ts`。
+`tests/unit/test_project_place_security.py`（在哪裡、誰拿得到路徑、網頁端點）、`tests/unit/test_project_elsewhere_security.py`（指令、git、互審、子代理、離開許可、和 ADR-0377 合起來的順序）、`tests/unit/test_project_workspaces_security.py`（怎麼改：每一種改動、誰能改、舊分頁、等驗證時被改掉、讀不到）、`test_project_space_binding_security.py`（原本的資料夾）；實際驗證 `ToukaChat/e2e-real/project-on-computer.spec.ts`。
 
 *Last Updated: 2026-12-24*

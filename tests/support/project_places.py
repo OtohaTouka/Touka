@@ -8,10 +8,13 @@ from __future__ import annotations
 
 import json
 from typing import TYPE_CHECKING, Any
+from unittest.mock import AsyncMock
 
 import pytest_asyncio
 from src.models.identity import AgentIdentity
+from src.models.project_local_folders import ProjectPlaceWish
 from src.routers import ui_sessions
+from src.services import project_workspaces
 from src.utils import async_db, project_rules_db
 from src.utils.async_db import get_async_db, init_db_async
 
@@ -52,6 +55,20 @@ async def bind_chat(session_id: str, project_id: str | None) -> None:
         await db.commit()
 
 
+async def point_at_computer(
+    monkeypatch: pytest.MonkeyPatch, project_id: str, who: AgentIdentity, *, key: str = MAIN
+) -> None:
+    """經存專案的端點把它指到電腦上（W1b-3 才打開的那條路；開著的資料夾是假的）."""
+    monkeypatch.setattr(project_workspaces, "CAN_POINT_AT_COMPUTER", True)
+    opened = project_workspaces.Opened({key: "Opened"})
+    monkeypatch.setattr(project_workspaces, "opened_to", lambda _identity: opened)
+    monkeypatch.setattr(ui_sessions, "require_fresh_now", AsyncMock())
+    seen = (await ui_sessions.get_project_place(project_id, who)).seen
+    place = ProjectPlaceWish(seen=seen, to="computer", folders=[key])
+    body = ui_sessions.ProjectModel(id=project_id, name=project_id, root_path="", place=place)
+    await ui_sessions.save_project(body, None, who)
+
+
 def break_one_read(monkeypatch: pytest.MonkeyPatch, which: int) -> list[int]:
     """只有第 ``which`` 次開資料庫失敗（例如剛好有人在存很大的對話），其他都讀得到；回開了幾次."""
     real, opened = async_db.get_async_db, [0]
@@ -62,7 +79,7 @@ def break_one_read(monkeypatch: pytest.MonkeyPatch, which: int) -> list[int]:
             raise OSError
         return real()
 
-    for module in (async_db, project_rules_db):
+    for module in (async_db, project_rules_db, ui_sessions):
         monkeypatch.setattr(module, "get_async_db", flaky)
     return opened
 

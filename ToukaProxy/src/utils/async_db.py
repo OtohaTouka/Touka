@@ -38,6 +38,7 @@ from src.services.ui_conversation_reader import conversation_page, project_conve
 from . import (
     away_permits_db,
     home_transitions,
+    project_folders_db,
     review_grants_db,
     sent_messages_db,
     turn_checkpoints_db,
@@ -533,19 +534,6 @@ _CREATE_AVATAR_SOURCES_SQL = (
     "scope_version INTEGER NOT NULL DEFAULT 1, updated_at INTEGER NOT NULL, "
     "PRIMARY KEY (agent_id, owner_user_id))"
 )
-# 專案在使用者電腦上的資料夾（ADR-0378）：一個專案一列。``folders`` 是 JSON（名稱與路徑指紋，不存
-# 完整路徑），``touka_root`` 是改到電腦上之前在 Touka 裡的位置。另開一張表，舊版不會動到
-_CREATE_PROJECT_LOCAL_FOLDERS_SQL = (
-    "CREATE TABLE IF NOT EXISTS project_local_folders ("
-    "project_id TEXT PRIMARY KEY, person TEXT NOT NULL, folders TEXT NOT NULL, main TEXT, "
-    "touka_root TEXT, updated_at INTEGER NOT NULL)"
-)
-_PROJECT_PLACE_SQL = (
-    "SELECT p.name, p.root_path, f.project_id AS listed, f.person, f.folders, f.main "
-    "FROM projects AS p LEFT JOIN project_local_folders AS f ON f.project_id = p.id WHERE p.id = ?"
-)
-# 還原或升級前的資料庫還沒有那張表
-_PROJECT_PLACE_BEFORE_SQL = "SELECT name, root_path, NULL AS listed FROM projects WHERE id = ?"
 
 
 async def forget_project_avatar_sources(db: aiosqlite.Connection, project_id: str) -> None:
@@ -1397,7 +1385,10 @@ class SessionService:
 
     @staticmethod
     async def get_all_projects() -> list[dict[str, Any]]:
-        """獲取所有專案（依更新時間排序）；專案世代的欄位只給伺服器用，不帶出去。"""
+        """獲取所有專案（依更新時間排序）；專案世代的欄位只給伺服器用，不帶出去。
+
+        ``on_computer``：資料夾在專案主人的電腦上（ADR-0378）。
+        """
         internal = sent_messages_db.PROJECT_INTERNAL_COLUMNS
         try:
             async with (
@@ -1405,7 +1396,16 @@ class SessionService:
                 db.execute("SELECT * FROM projects ORDER BY updatedAt DESC") as cursor,
             ):
                 rows = await cursor.fetchall()
-            return [{k: v for k, v in dict(row).items() if k not in internal} for row in rows]
+                listed = {one["project_id"] for one in await project_folders_db.listed_rows(db)}
+            return [
+                {k: v for k, v in dict(row).items() if k not in internal}
+                | {
+                    "on_computer": project_folders_db.on_computer(
+                        row["root_path"], listed=row["id"] in listed
+                    )
+                }
+                for row in rows
+            ]
         except Exception:
             logger.exception("Error listing projects")
             return []
@@ -1489,6 +1489,7 @@ class SessionService:
                 # 刪除專案設定列（不觸碰 root_path 實體資料夾）
                 await db.execute("DELETE FROM projects WHERE id = ?", (pid,))
                 await forget_project_avatar_sources(db, pid)
+                await project_folders_db.forget(db, pid)
                 await review_grants_db.revoke_project(db, pid, review_grants_db.PROJECT_DELETED)
                 await away_permits_db.forget_project(db, pid)  # 離開許可（ADR-0374）
             if await _has_table(db, "avatar_sources"):  # ADR-0351：這位人類設的形象來源
@@ -2036,10 +2037,7 @@ async def read_project_place(project_id: str) -> aiosqlite.Row | None:
     if not get_db_path().exists():
         return None
     async with get_async_db() as db:
-        known = await _has_table(db, "project_local_folders")
-        sql = _PROJECT_PLACE_SQL if known else _PROJECT_PLACE_BEFORE_SQL
-        async with db.execute(sql, (project_id,)) as cursor:
-            return await cursor.fetchone()
+        return await project_folders_db.read_place(db, project_id)
 
 
 async def get_project_root_path(project_id: str) -> str | None:
@@ -2219,7 +2217,7 @@ async def init_db_async() -> None:
         # 靈魂的形象來源（ADR-0351）：讀寫在 utils/avatar_sources_db.py；範圍版本和對話一起失效
         await db.execute(_CREATE_AVATAR_SOURCES_SQL)
         # 專案在使用者電腦上的資料夾（ADR-0378）
-        await db.execute(_CREATE_PROJECT_LOCAL_FOLDERS_SQL)
+        await db.execute(project_folders_db.CREATE_TABLE)
         await db.commit()
 
         # Migration: Add missing columns

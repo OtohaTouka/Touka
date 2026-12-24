@@ -32,6 +32,7 @@ from starlette.concurrency import run_in_threadpool
 from src.models.identity import AgentIdentity
 from src.services.avatar_service import find_avatar
 from src.services.backup_crypto import encrypt_backup_zip
+from src.services.project_workspaces import names_of
 from src.services.resource_manager import resource_manager
 from src.services.tool_errors import is_tool_error
 from src.tools.builtin.memory import memory_tools
@@ -154,6 +155,15 @@ async def _fetch_avatar_sources(user_id: str) -> list[dict[str, Any]] | None:
         return await list_person_sources(user_id)
     except Exception:
         logger.warning("GDPR export: avatar sources unavailable for %s", user_id)
+        return None
+
+
+async def _fetch_project_folders(user_id: str) -> dict[str, list[str]] | None:
+    """這位人類的專案用他電腦上的哪些資料夾（名稱，ADR-0378）；讀不到回 None."""
+    try:
+        return await names_of(user_id)
+    except Exception:
+        logger.warning("GDPR export: computer folders unavailable for %s", user_id)
         return None
 
 
@@ -327,6 +337,12 @@ async def _collect(
     # 4) 專案（僅本人擁有）
     projects = await session_service.get_all_projects()
     my_projects = [p for p in projects if p.get("owner_user_id") == user.id]
+    folders = await _fetch_project_folders(user.id)
+    if folders is None:
+        state["skipped"].append({"reason": "project_folders_unavailable"})
+    for project in my_projects:
+        if folders and project["id"] in folders:
+            project["computer_folders"] = folders[project["id"]]
     text_entries["projects.json"] = json.dumps(
         my_projects, ensure_ascii=False, indent=2, default=str
     )

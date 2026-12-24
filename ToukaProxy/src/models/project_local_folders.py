@@ -1,8 +1,8 @@
-"""專案放在使用者電腦上的哪幾個開放資料夾（ADR-0378；``project_local_folders`` 的一列）."""
+"""專案放在使用者電腦上的哪幾個開放資料夾（ADR-0378）：存的那一列、專案頁看的與送的."""
 
 from __future__ import annotations
 
-from typing import Final
+from typing import Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from src.models.local_bridge import MAX_OPEN_NAME_CHARS
@@ -34,5 +34,34 @@ class ProjectFolders(_Strict):
         keys = {one.key for one in self.folders}
         if len(keys) != len(self.folders) or (self.main is not None and self.main not in keys):
             msg = "a folder is listed twice, or the main one is not listed"
+            raise ValueError(msg)
+        return self
+
+
+class ProjectPlaceView(BaseModel):
+    """專案的資料夾在哪裡，給專案主人改的時候看；``seen`` 送回來比對有沒有被改過."""
+
+    where: Literal["touka", "computer"]
+    chosen: bool = Field(description="false＝在電腦上，但要重新選是哪幾個")
+    folders: list[ProjectFolder]
+    main: str | None
+    touka_root: str = Field(description="原本在 Touka 裡的位置，改回來時填好用")
+    seen: str
+
+
+class ProjectPlaceWish(_Strict):
+    """要把專案的資料夾放在哪裡。``seen`` 是看到的比對碼，新專案是 ``null``."""
+
+    seen: str | None
+    to: Literal["touka", "computer"]
+    folders: list[FolderKey] = Field(default_factory=list, max_length=MAX_PROJECT_FOLDERS)
+    main: FolderKey | None = None
+
+    @model_validator(mode="after")
+    def _says_one_thing(self) -> ProjectPlaceWish:
+        twice = len(set(self.folders)) != len(self.folders)
+        unlisted = self.main is not None and self.main not in self.folders
+        if twice or unlisted or (self.to == "touka" and self.folders):
+            msg = "folders are only for the computer, each once, and the main one is one of them"
             raise ValueError(msg)
         return self

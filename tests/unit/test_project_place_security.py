@@ -340,18 +340,30 @@ async def test_a_stranger_does_not_learn_where_it_is(projects):
         assert await _code(call) == ErrorCode.AUTH_PERMISSION_DENIED.value, name
 
 
-async def _save(monkeypatch: pytest.MonkeyPatch, project_id: str, root: str, name: str) -> Any:
+async def _save(
+    monkeypatch: pytest.MonkeyPatch,
+    project_id: str,
+    root: str,
+    name: str,
+    who: AgentIdentity = ADMIN,
+) -> Any:
     monkeypatch.setattr(ui_sessions, "require_fresh_now", AsyncMock())
     body = ui_sessions.ProjectModel(id=project_id, name=name, root_path=root)
-    return await ui_sessions.save_project(body, None, ADMIN)
+    return await ui_sessions.save_project(body, None, who)
 
 
-@pytest.mark.parametrize("project_id", ["p_new", IN_TOUKA, LISTED, BOTH])
+@pytest.mark.parametrize("project_id", ["p_new", IN_TOUKA])
 @pytest.mark.parametrize("root", ["", "   "])
-async def test_a_project_cannot_be_saved_without_a_folder(projects, monkeypatch, project_id, root):
+@pytest.mark.parametrize("who", [ADMIN, PERSON])
+async def test_a_project_cannot_be_saved_without_a_folder(
+    projects, monkeypatch, project_id, root, who
+):
     before = await list_project_root_paths()
-    code = await _code(_save(monkeypatch, project_id, root, "x"))
-    assert code == ErrorCode.VALIDATION_ERROR.value
+    with pytest.raises(ToukaException) as caught:
+        await _save(monkeypatch, project_id, root, "x", who)
+    refused = caught.value.detail
+    assert refused["code"] == ErrorCode.VALIDATION_ERROR.value
+    assert refused["reason"] == "folder_required"
     assert await list_project_root_paths() == before
 
 
