@@ -2,14 +2,14 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { newSoulAccount, PASSWORD, seedChats, sendHeld } from "./lib/activity";
 import { adminLogin } from "./lib/api";
 import { releaseModel } from "./lib/control";
-import { clickChatInList, composer, loginInBrowser, shot } from "./lib/ui";
+import { clickChatInList, loginInBrowser, shot } from "./lib/ui";
 
 // 手機寬度：靈魂名字再長，輸入框右下的「傳送」「停止」「排隊」都要整顆在框裡。
 test.use({ viewport: { width: 375, height: 812 } });
 test.afterEach(async () => { await releaseModel(); });
 
 async function expectInsideComposer(page: Page, button: Locator): Promise<void> {
-  const box = (await page.locator("div.rounded-2xl").filter({ has: composer(page) }).last().boundingBox())!;
+  const box = (await page.locator("div.rounded-2xl").filter({ has: page.locator("textarea") }).last().boundingBox())!;
   const place = (await button.boundingBox())!;
   expect(place.x).toBeGreaterThanOrEqual(box.x);
   expect(place.x + place.width).toBeLessThanOrEqual(box.x + box.width);
