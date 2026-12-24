@@ -24,7 +24,7 @@ export interface ResolvedMentions {
   onComputer: boolean;
 }
 
-/** 專案在電腦上時 `@` 帶不了檔案；群聊和無痕的靈魂也看不到，就不叫人請它去看。 */
+/** 專案在電腦上時 `@` 帶不了檔案；群聊和無痕的靈魂也看不到，就不叫人請它去看。`agent_id` 給這一輪要回答的。 */
 export const noFilesText = (t: TFunction, session?: Parameters<typeof cannotUseComputer>[0]) =>
   t(cannotUseComputer(session) ? "projects.place.no_mention_apart" : "projects.place.no_mention");
 

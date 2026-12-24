@@ -125,7 +125,7 @@ export function useChatStream({
     if (mentions.notAttached.length) {
       const files = mentions.notAttached.join(', ');
       toast.warning(mentions.onComputer
-        ? `${t('projects.place.not_attached', { files })}${noFilesText(t, getSession(sessionId))}`
+        ? `${t('projects.place.not_attached', { files })}${noFilesText(t, { ...getSession(sessionId), agent_id: model })}`
         : t('hooks.use_chat_stream.files_not_attached', { files }));
     }
 

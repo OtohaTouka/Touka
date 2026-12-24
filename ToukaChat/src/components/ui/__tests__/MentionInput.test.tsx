@@ -107,6 +107,8 @@ describe("MentionInput", () => {
     const box = type("@小明");
     await waitFor(() => expect(asked).toHaveLength(1));
     fireEvent.keyDown(box, { key: "Enter" });
-    expect(onKeyDown).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(box, { key: "Escape" });
+    expect(onKeyDown.mock.calls).toEqual([["Enter"], ["Escape"]]);
+    expect(screen.queryByRole("status")).toBeNull(); // 帶得了檔案的專案沒有那句說明
   });
 });

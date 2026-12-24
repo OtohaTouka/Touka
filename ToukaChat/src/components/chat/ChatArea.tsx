@@ -489,7 +489,7 @@ export function ChatArea({
               onPaste={handlePaste}
               onKeyDown={composer.onKeyDown}
               projectId={currentSession?.project_id ?? undefined}
-              noFiles={currentProject?.on_computer ? noFilesText(t, currentSession) : undefined}
+              noFiles={currentProject?.on_computer ? noFilesText(t, { ...currentSession, agent_id: selectedModel }) : undefined}
               placeholder={isModelOffline ? t('chat.chat_area.placeholder_model_offline') : isSending ? t('chat.interjection.generating_hint') : (isIDE ? t('chat.chat_area.placeholder_enter_command') : t('chat.chat_area.placeholder_enter_command_or_chat'))}
               disabled={isModelOffline}
               className={cn(
