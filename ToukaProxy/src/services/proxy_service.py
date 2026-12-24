@@ -20,8 +20,8 @@ from src.utils.async_db import SessionPersistenceError, session_service
 
 from ..middleware.layers.context import ContextLayer
 from ..middleware.layers.custom_model_layer import CustomModelLayer
-from ..middleware.layers.monitor import MonitorLayer
 from ..middleware.layers.local_folders import LocalFoldersLayer
+from ..middleware.layers.monitor import MonitorLayer
 from ..middleware.layers.native_model_layer import NativeModelLayer
 from ..middleware.layers.skill import SkillLayer
 from ..middleware.layers.soul import SoulLayer

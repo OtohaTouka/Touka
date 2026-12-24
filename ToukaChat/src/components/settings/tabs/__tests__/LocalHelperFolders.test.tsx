@@ -26,6 +26,14 @@ const revoking = {
 };
 vi.mock('@/hooks/settings/useLocalFolderRevoke', () => ({ useLocalFolderRevoke: () => revoking }));
 
+// 給哪些靈魂用（ADR-0375）有自己的測試；這裡只看有沒有把資料交過去
+vi.mock('../LocalFolderSouls', () => ({
+    LocalSoulsNotice: () => null,
+    LocalFolderSouls: ({ folder, choices, onChanged }: { folder: { name: string }; choices: unknown[]; onChanged: () => void }) => (
+        <button onClick={onChanged}>{`靈魂 ${folder.name} ${choices.length}`}</button>
+    ),
+}));
+
 import { LocalHelperFolders } from '../LocalHelperFolders';
 
 const ONLINE = {
@@ -99,10 +107,24 @@ describe('LocalHelperFolders（ADR-0330）', () => {
         expect(screen.queryByRole('button', { name: /改成只能看/ })).toBeNull();
     });
 
-    it('沒列出的個數', () => {
+    it('每個資料夾都能選靈魂；改了就重讀', () => {
+        state.folders = listed({ choices: [{ id: 'Hana' }, { id: 'Yuki' }] });
+        render(<Shown status={ONLINE} />);
+        fireEvent.click(screen.getByRole('button', { name: '靈魂 Drafts 2' }));
+        expect(state.onChanged).toHaveBeenCalledTimes(1);
+    });
+
+    it('選過的靈魂讀不出來時說出來；沒開放但還記得的列出來', () => {
+        state.folders = listed({ souls_unreadable: true, remembered: [{ id: 'b2', name: 'Old', souls: ['Hana'] }] });
+        render(<Shown status={ONLINE} />);
+        expect(screen.getByText(/選過的靈魂讀不出來，現在哪個靈魂都不能用這些資料夾/)).toBeDefined();
+        expect(screen.getByText('「Old」：Hana')).toBeDefined();
+    });
+
+    it('沒列出的個數，也說靈魂用不到', () => {
         state.folders = listed({ omitted: 3 });
         render(<Shown status={ONLINE} />);
-        expect(screen.getByText(/還有 3 個沒有列出/)).toBeDefined();
+        expect(screen.getByText(/還有 3 個沒有列出.*哪個靈魂都用不到/)).toBeDefined();
     });
 
     it.each([

@@ -204,7 +204,7 @@ describe('LocalHelperTab（ADR-0312）', () => {
         helper.status = { paired: true, online: true, helper_version: '0.18.0', runs_programs: true };
         folders.value = {
             kind: 'loaded',
-            data: { state: 'ok', exposed: false, folders: [{ name: 'Game', path: 'D:\\Game', writable: true, ...folder }], omitted: 0 },
+            data: { state: 'ok', exposed: false, folders: [{ name: 'Game', path: 'D:\\Game', writable: true, souls: [], ...folder }], omitted: 0 },
         };
         render(<LocalHelperTab />);
         expect(screen.getByText(`租約 ${expected}`)).toBeDefined();

@@ -25,8 +25,8 @@ from src.services.authorization_gateway import (
     require_admin_human,
 )
 from src.services.away_permits import away_permits
-from src.services.local_folder_settings import forget_shared
 from src.services.isolation.project_binding import clear_owned_projects
+from src.services.local_folder_settings import forget_shared
 from src.services.user_service import UserService
 from src.utils.csrf_guard import verify_origin
 
