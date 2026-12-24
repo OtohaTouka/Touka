@@ -1,5 +1,5 @@
 import path from "node:path";
-import type { ApprovalStatsResponse, AutonomyConfig, McpServerStatus, SessionActivity } from "@/lib/types";
+import type { ApprovalStatsResponse, AutonomyConfig, AwayPermitStatus, McpServerStatus, SessionActivity, WaitingListResponse } from "@/lib/types";
 import {
   API_ORIGIN,
   ENV_EMAIL,
@@ -154,6 +154,21 @@ export async function hooksEnabled(token: string): Promise<boolean> {
 export async function setTurnCap(token: string, cap: { enabled: boolean; max_cost_usd: number }): Promise<void> {
   const current = await call<object>("GET", "/v1/autonomy", token);
   await call("POST", "/v1/autonomy", token, { ...current, turn_cap: cap });
+}
+
+/** 離開許可的開關與名單（ADR-0374）；整份設定讀回來只換這一段。 */
+export async function setAwayPermit(token: string, config: NonNullable<AutonomyConfig["away_permit"]>): Promise<void> {
+  const current = await call<object>("GET", "/v1/autonomy", token);
+  await call("POST", "/v1/autonomy", token, { ...current, away_permit: config });
+}
+
+/** 這段對話能不能開離開許可，和目前或上一張（ADR-0374）。 */
+export function awayPermit(token: string, sessionId: string): Promise<AwayPermitStatus> {
+  return call("GET", `/v1/ui/sessions/${encodeURIComponent(sessionId)}/away-permit`, token);
+}
+
+export async function waitingItems(token: string, sessionId: string): Promise<WaitingListResponse["items"]> {
+  return (await call<WaitingListResponse>("GET", `/v1/ui/sessions/${encodeURIComponent(sessionId)}/waiting`, token)).items;
 }
 
 export async function setSlidingWindow(token: string, config: object): Promise<void> {

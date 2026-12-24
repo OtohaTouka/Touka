@@ -60,6 +60,7 @@ _NOT_SETTINGS: dict[str, set[str]] = {
         "ui_interjections.add_interjection", "ui_continue.continue_interrupted_turn",
         "ui_interjections.retract_interjection", "feedback.submit_feedback",
         "stats.trigger_legacy_sync",
+        "waiting_list.clear_waiting_items",  # 清掉看過的「等你回來」（ADR-0374）
     },
     "本人驗證（帳號自己的驗證方式與單次票，不是系統設定，ADR-0352 PR 2a 掛上）": {
         "step_up.step_up_totp_begin", "step_up.step_up_totp_confirm", "step_up.step_up_verify",

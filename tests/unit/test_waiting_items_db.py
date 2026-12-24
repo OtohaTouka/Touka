@@ -64,6 +64,32 @@ async def test_the_query_itself_only_gives_the_owner_his_list() -> None:
     assert await shown(owner="other-human") == []
 
 
+async def test_clearing_removes_only_what_was_seen() -> None:
+    """編號到看過的那一筆為止；之後才進來的、別段對話更早的都留著."""
+    await seed()
+    await seed("other")
+    await add("other", "not this conversation")
+    for preview in ("first", "second", "third"):
+        await add(preview=preview)
+    seen = (await service.waiting_items("chat", HUMAN.agent_id))[1]
+    assert seen.preview == "second"
+    assert await service.clear_waiting("chat", HUMAN.agent_id, seen.id) == 2
+    assert await shown() == ["third"]
+    assert await shown("other") == ["not this conversation"]
+    assert await service.clear_waiting("chat", HUMAN.agent_id, seen.id) == 0
+
+
+async def test_clearing_needs_the_owner_in_the_same_statement() -> None:
+    """查完主人到刪之間換了人：前一位也刪不到."""
+    await seed()
+    await add()
+    (row,) = await rows()
+    async with async_db.get_async_db() as db:
+        assert await waiting_items_db.clear_items(db, "chat", "other-human", row["id"]) == 0
+        await db.commit()
+    assert await shown() == ["ls"]
+
+
 @pytest.mark.parametrize("how", ["conditional", "plain"])
 async def test_deleting_the_conversation_deletes_its_items(how: str) -> None:
     await seed()
@@ -206,7 +232,9 @@ async def test_nothing_is_read_or_written_while_a_restore_is_pending(marker) -> 
     await add()
     service.mark_restore_pending()
     assert marker.exists()
-    for attempt in (lambda: add(preview="late"), shown):
+    for attempt in (
+        lambda: add(preview="late"), shown, lambda: service.clear_waiting("chat", HUMAN.agent_id, 1)
+    ):
         with pytest.raises(ToukaException) as refused:
             await attempt()
         assert refused.value.code.name == "SYSTEM_RESTORE_IN_PROGRESS"

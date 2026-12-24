@@ -9,6 +9,7 @@
  * - 截圖鈕呼叫 handleScreenshot prop；模型選單/上傳鈕渲染。
  * - 對話左側的訊息導覽列：顯示條件、點擊跳轉、捲動範圍標亮。
  * - 群聊旗標（ADR-0342）：這段對話的模型是群聊時，回覆照舊排、不照位置穿插。
+ * - 會跟著新內容往下捲（清單開頭沒有外距、回覆中捲到結尾）；「快到點」的預告在輸入框上方的固定位置（ADR-0374）。
  */
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -24,7 +25,9 @@ vi.mock('react-i18next', async (importOriginal) => ({
 const virtuoso = vi.hoisted(() => ({
   props: {} as {
     rangeChanged?: (range: { startIndex: number; endIndex: number }) => void;
-    components?: { Footer?: React.ComponentType };
+    atBottomStateChange?: (atBottom: boolean) => void;
+    totalListHeightChanged?: (height: number) => void;
+    components?: { Header?: React.ComponentType; Footer?: React.ComponentType };
   },
   scrollToIndex: vi.fn(),
 }));
@@ -94,9 +97,18 @@ vi.mock('../ChatWelcome', () => ({ ChatWelcome: () => null }));
 vi.mock('../FeedbackReasonDialog', () => ({ FeedbackReasonDialog: () => null }));
 // 任務清單停靠列替身：記下它收到的對話編號與最後一則你的訊息（ADR-0343 PR 4）
 const dock = vi.hoisted(() => ({ props: null as null | Record<string, unknown> }));
+/** ChatArea 放進 Footer context 的東西（ADR-0374）。 */
+const footerSeen: { value: React.ContextType<typeof ChatFooterContext> | null } = { value: null };
 vi.mock('../TaskListDock', () => ({
-  TaskListDock: (props: Record<string, unknown>) => { dock.props = props; return <div data-testid="task-list-dock" />; },
+  TaskListDock: function TaskListDock(props: Record<string, unknown>) {
+    dock.props = props;
+    footerSeen.value = React.useContext(ChatFooterContext);
+    return <div data-testid="task-list-dock" />;
+  },
 }));
+// 這兩塊會自己讀伺服器，由它們自己的測試負責
+vi.mock('../WaitingListDock', () => ({ WaitingListDock: () => null }));
+vi.mock('../AwayPermitDock', () => ({ AwayPermitDock: () => null }));
 const taskListSync = vi.hoisted(() => vi.fn());
 vi.mock('@/hooks/useTaskList', () => ({ useTaskListSync: taskListSync }));
 vi.mock('@/components/ui/MentionInput', () => ({
@@ -119,6 +131,7 @@ vi.mock('@/lib/error_handler', () => ({ logSSOTError: vi.fn() }));
 vi.mock('sonner', () => ({ toast: { info: vi.fn(), error: vi.fn(), success: vi.fn(), warning: vi.fn() } }));
 
 import { ChatArea } from '../ChatArea';
+import { ChatFooterContext } from '../ChatFooter';
 import { useSessionList } from '@/lib/providers/SessionListProvider';
 import { toast } from 'sonner';
 
@@ -411,6 +424,59 @@ describe('ChatArea 的任務清單（ADR-0343 PR 4）', () => {
     rerender();
     expect(virtuoso.props.components?.Footer).toBe(first);
     expect(dock.props).toEqual({ sessionId: 's1', lastUserMessageId: 'u2' });
+  });
+
+  it('清單開頭的外層沒有外距：量不到的高度會讓捲動停在離底部差一截的地方，之後就不再跟著新內容', () => {
+    renderChatArea();
+    const Header = virtuoso.props.components!.Header!;
+    const { container } = render(<Header />);
+    expect(container.firstElementChild!.className).not.toMatch(/(^|\s)-?m[tby]?-/);
+  });
+
+  it('回覆中捲到最後一則的結尾：捲到開頭的話，長過畫面的回覆會停在半路，之後就不再跟著新內容', () => {
+    vi.useFakeTimers();
+    try {
+      chat.isSending = true;
+      renderChatArea();
+      expect(virtuoso.scrollToIndex).toHaveBeenLastCalledWith(expect.objectContaining({ align: 'end' }));
+      virtuoso.scrollToIndex.mockClear();
+      act(() => { vi.advanceTimersByTime(1_000); });
+      expect(virtuoso.scrollToIndex).not.toHaveBeenCalled(); // 晚 200 毫秒的那一次只給剛打開的對話
+      chat.isSending = false;
+      renderChatArea();
+      act(() => { vi.advanceTimersByTime(1_000); });
+      expect(virtuoso.scrollToIndex).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('回覆中訊息下面的區塊變高（例如任務清單出現）也跟著捲；人往上捲了、沒在回覆就不動', () => {
+    chat.isSending = true;
+    const { rerender } = renderChatArea();
+    const grow = () => {
+      virtuoso.scrollToIndex.mockClear();
+      act(() => virtuoso.props.totalListHeightChanged!(500));
+      return virtuoso.scrollToIndex.mock.calls;
+    };
+    expect(grow()).toEqual([[expect.objectContaining({ index: 'LAST', align: 'end' })]]);
+    act(() => virtuoso.props.atBottomStateChange!(false));
+    expect(grow()).toEqual([]);
+    act(() => virtuoso.props.atBottomStateChange!(true));
+    expect(grow()).toHaveLength(1);
+    chat.isSending = false;
+    rerender();
+    expect(grow()).toEqual([]);
+  });
+
+  it('輸入框上方有固定的位置給「快到點」的預告：不在訊息清單裡面，換一輪也是同一個', () => {
+    renderChatArea({ revision: 'r7', incognito: true });
+    const { noticeArea, ...rest } = footerSeen.value!;
+    expect(rest).toMatchObject({ sessionId: 's1', revision: 'r7', incognito: true });
+    expect(noticeArea).toBeInstanceOf(HTMLElement);
+    expect(noticeArea!.parentElement!.contains(screen.getByRole('textbox'))).toBe(true);
+    const order = noticeArea!.compareDocumentPosition(screen.getByRole('textbox'));
+    expect(order & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('讀清單的時機交給 useTaskListSync：對話編號、是否在送、對話的 revision', () => {

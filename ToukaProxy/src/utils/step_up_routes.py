@@ -98,6 +98,7 @@ _ACTION = _levels(
     "ui_sessions.save_session",
     "ui_sessions.set_home_session", "ui_sessions.delete_session", "ui_sessions.export_legacy",
     "ui_sessions.delete_project", "ui_sessions.save_project", "chat_upload.upload_chat_file",
+    "waiting_list.clear_waiting_items",  # 刪對話也會刪掉這份清單：兩條路的門檻一樣（ADR-0374）
     # 核准與回答（隔離外、碰到底線的卡在 PR 2c 升級）
     "tools_approval.approve_tool_call", "ask_user.submit_answer", "heartbeat.retrigger_heartbeat",
     # 個人資料

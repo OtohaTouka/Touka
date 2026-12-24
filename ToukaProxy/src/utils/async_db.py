@@ -1327,6 +1327,19 @@ class SessionService:
             raise SessionPersistenceError from None
 
     @staticmethod
+    async def clear_waiting(session_id: str, owner_user_id: str, through_id: int) -> int:
+        """主人清掉看過的（編號到 ``through_id`` 為止），回清了幾列；例外同 ``waiting_items``."""
+        try:
+            async with guarded_db() as db:
+                cleared = await waiting_items_db.clear_items(
+                    db, session_id, owner_user_id, through_id
+                )
+                await db.commit()
+                return cleared
+        except aiosqlite.Error:
+            raise SessionPersistenceError from None
+
+    @staticmethod
     async def any_review_grant_revoked(session_id: str) -> bool:
         """這段對話的話記下的授權，有沒有被撤銷過的."""
         async with guarded_db() as db:

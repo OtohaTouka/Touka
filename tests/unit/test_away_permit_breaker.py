@@ -6,9 +6,11 @@
 from __future__ import annotations
 
 import copy
+import json
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from src.handlers import react_core
 from src.services.auto_reviewer import (
     CODE_BREAKER,
     CODE_BREAKER_TOTAL,
@@ -17,6 +19,8 @@ from src.services.auto_reviewer import (
     AutoReviewer,
     BreakerCell,
 )
+from src.services.rhythm_service import RhythmService
+from src.services.turn_spend import follow_permit
 from src.utils.presence import (
     PARENT_PRESENCE,
     TURN_BREAKER_SCOPE,
@@ -24,6 +28,7 @@ from src.utils.presence import (
     TurnPresence,
     take_breaker_reset,
 )
+from src.utils.turn_notices import NOTICE_REVIEWER_STOPPED
 
 from tests.helpers.away_turn import rig as rig
 from tests.support.away import away as away
@@ -131,6 +136,30 @@ async def test_opening_when_you_had_already_left(rig: AwayTurnRig) -> None:
     _cell(rig).consecutive = 3
     await rig.leave()
     assert "[EXIT_CODE: 0]" in await rig.run()
+
+
+@pytest.mark.parametrize("permit", [True, False], ids=["permit", "no-permit"])
+async def test_the_loop_says_the_reviewer_stopped_it(rig: AwayTurnRig, monkeypatch, permit) -> None:
+    """照許可做事時擋下太多次：收尾前說一次原因；沒有許可的不收尾，也不說."""
+    rhythm = RhythmService()
+    rhythm.initialize_session("away", 0)
+    monkeypatch.setattr(react_core, "rhythm_service", rhythm)
+    monkeypatch.setattr(react_core.autonomy_service, "is_over_budget", lambda _identity: False)
+    if permit:
+        await rig.leave()
+    else:
+        rig.step_out()
+    assert take_breaker_reset(rig.ctx) is True  # 離開那一次的歸零已經用掉
+    _cell(rig).consecutive = MAX_CONSECUTIVE_BLOCKS
+    await follow_permit(rig.ctx)
+    lines, reason = react_core._round_budget(A, "away", rig.ctx, react_core._LapseWatch())
+    said = [json.loads(line.removeprefix("data: ")) for line in lines]
+    texts = [event["text"] for event in said if event.get("kind") == NOTICE_REVIEWER_STOPPED]
+    if permit:
+        assert texts == ["⚠️ 審查員擋下太多次，進行最後總結。"]
+        assert reason == "審查員擋下太多次"
+    else:
+        assert (texts, reason) == ([], None)
 
 
 # --- 沒開許可的都不變 ---------------------------------------------------------------------------
