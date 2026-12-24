@@ -17,6 +17,7 @@ _WINDOWS_SHELLS = frozenset({"powershell", "wsl"})  # Windows 上 execute_comman
 # Auto 模式下只有人能核准的動態 shell 寫法（ADR-0246 決定 4）：讓「看到的」和
 # 「實際跑的」不一樣的變數、子指令、PowerShell 編碼參數、eval，以及把輸出寫進檔案。
 # 引號、簡單管線、萬用字元不在此列（之後交給審查員）。盡力而為、寧嚴勿鬆。
+# 例外（ADR-0375）：看得懂的改交審查員（``dynamic_shell.py``）；這裡認得的範圍不變。
 # 分成幾類給統計用（ADR-0355 第二批 A3）；順序就是優先順序，C2 放寬後仍擋的排前面。
 # 幾類合起來認得的範圍和拆開前一字不差（測試用舊的整串字面值核對）。
 DynamicShellKind = Literal["eval", "substitution", "variable", "write_redirect"]

@@ -292,6 +292,19 @@ async def test_the_floor_is_still_only_yours(rig: AwayTurnRig) -> None:
     assert await waiting() == [("execute_command", "human_only")]
 
 
+async def test_a_shell_form_only_the_reviewer_may_read_stays_yours_while_away(
+    rig: AwayTurnRig,
+) -> None:
+    """看得懂的動態 shell 在場時交審查員（ADR-0375），離開許可的那一輪不放寬（D4c 才會）."""
+    await rig.run("D=src; ls $D > o.txt")
+    assert rig.reviewer.calls == 1 and len(rig.started) == 1
+    await rig.leave()
+    result = await rig.run("D=src; ls $D > o.txt")
+    assert reason(result) not in (None, PRESENCE_LAPSED)
+    assert rig.reviewer.calls == 1 and len(rig.started) == 1
+    assert await waiting() == [("execute_command", "human_only")]
+
+
 async def test_a_hook_that_wants_a_person_still_refuses(
     rig: AwayTurnRig, monkeypatch, tmp_path
 ) -> None:
