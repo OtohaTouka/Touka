@@ -431,12 +431,12 @@ test("兩個分頁各填一張：第二頁不會以為開好了，字還在", as
     expect((await fillAndStart(second, "另一頁寫的話")).status()).toBe(409);
     letThrough();
     const dialog = second.getByRole("dialog");
-    await expect(dialog).toContainText("你填的內容沒有用上。你現在算不算離開，看輸入框上方的提示");
+    await expect(dialog).toContainText("以這一張為準。你現在算不算離開，看輸入框上方的提示");
     await expect(dialog).toContainText(GOAL);
     await expect(dialog.getByLabel(GOAL_LABEL)).toHaveValue("另一頁寫的話");
     await expect(button(dialog, START)).toBeDisabled();
     await button(dialog, START).scrollIntoViewIfNeeded();
-    await expect(dialog.getByRole("alert")).toHaveText("這段對話已經有一張開著的許可，你填的內容沒有用上。");
+    await expect(dialog.getByRole("alert")).toHaveText("這段對話已經有一張開著的許可，以那一張為準。");
     await expect(dialog.getByRole("alert")).toBeInViewport({ ratio: 1 });
     await lookAt(second, info, "refused", button(dialog, START));
   } finally {

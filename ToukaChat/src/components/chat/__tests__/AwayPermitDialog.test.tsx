@@ -105,15 +105,15 @@ describe('AwayPermitDialog', () => {
     expect(alert.compareDocumentPosition(start()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it.each([['zh-TW', '你填的內容沒有用上'], ['en', "What you entered isn't in use"]])(
-    '已經有一張的短句（%s）自己就說得清楚：你填的沒有用上', (lng, words) => {
+  it.each([['zh-TW', '以那一張為準'], ['en', 'that one applies']])(
+    '已經有一張的短句（%s）自己就說得清楚：以那一張為準', (lng, words) => {
       expect(i18n.t('chat.away.blocked.already_open', { lng })).toContain(words);
     },
   );
 
   it('已經有一張：寫出那一張的內容（照字面）、你算不算離開看提示，不能按', () => {
     render(<Host form={FILLED} blocked="already_open" existing={EXISTING} />);
-    const text = screen.getByText(/你填的內容沒有用上。你現在算不算離開，看輸入框上方的提示/).textContent;
+    const text = screen.getByText(/以這一張為準。你現在算不算離開，看輸入框上方的提示/).textContent;
     expect(text).not.toContain('還沒離開');
     expect(text).toContain('$7.00');
     expect(text).toContain('<b>別的</b>');

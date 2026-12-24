@@ -67,7 +67,7 @@ export function AwayPermitDock({ sessionId, revision, noticeArea, refocus }: Awa
   const title = t(failed ? 'chat.away.unknown_title' : 'chat.away.running_title');
   const done = () => { setAsking(false); setForm(EMPTY_FORM); };
   // 不知道結果的那一次其實開成了；內容已經改過就不收，讓人看到開著的是哪一張
-  if (landed && JSON.stringify(landed) === JSON.stringify(readForm(form, status?.maximum_usd ?? 0))) done();
+  if (landed && JSON.stringify(landed) === JSON.stringify(readForm(form, Infinity))) done();
 
   const onSubmit = async (request: AwayPermitOpenRequest) => {
     setOpening(true);

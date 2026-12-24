@@ -262,7 +262,7 @@ describe('AwayPermitDock', () => {
       return reply(409, { detail: { code: 'AWAY_PERMIT_NOT_USABLE', reason: 'already_open' } });
     };
     submit();
-    await waitFor(() => expect(screen.getByText(/你填的內容沒有用上。你現在算不算離開，看輸入框上方的提示/).textContent).toContain('別人的'));
+    await waitFor(() => expect(screen.getByText(/以這一張為準。你現在算不算離開，看輸入框上方的提示/).textContent).toContain('別人的'));
     expect(screen.queryByText(/還沒離開/)).toBeNull();
     expect(screen.getByRole('alert').textContent).toBe(text('blocked.already_open'));
     expect(button('start')!.disabled).toBe(true);
@@ -329,12 +329,12 @@ describe('AwayPermitDock', () => {
 
     it.each([
       ['目標', 'goal_label', '只能看，不要改東西'], ['時間', 'hours_label', '1'], ['步數', 'rounds_label', '5'],
-    ])('改了%s再按：說你填的沒有用上、寫出開著的那一張，打的都還在', async (_name, field, value) => {
+    ])('改了%s再按：說以開著的那一張為準、寫出它的內容，打的都還在', async (_name, field, value) => {
       await firstUnknown();
       change(field, value);
       submit();
       await waitFor(() => expect(screen.getByRole('alert').textContent).toBe(text('blocked.already_open')));
-      expect(screen.getByText(/你填的內容沒有用上。你現在算不算離開/).textContent).toContain('可以跑測試');
+      expect(screen.getByText(/以這一張為準。你現在算不算離開/).textContent).toContain('可以跑測試');
       expect(screen.getByLabelText<HTMLInputElement>(text(field)).value).toBe(value);
       expect(button('start')!.disabled).toBe(true);
       expect(posts()).toHaveLength(2);
@@ -344,7 +344,7 @@ describe('AwayPermitDock', () => {
       const reread = await firstUnknown();
       change('goal_label', '只能看，不要改東西');
       reread(status(mine));
-      await waitFor(() => expect(screen.getByText(/你填的內容沒有用上。你現在算不算離開/)).toBeTruthy());
+      await waitFor(() => expect(screen.getByText(/以這一張為準。你現在算不算離開/)).toBeTruthy());
       expect(goal()).toBe('只能看，不要改東西');
     });
 
@@ -354,6 +354,23 @@ describe('AwayPermitDock', () => {
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
       expect(banner()!.textContent).toContain('可以跑測試');
       expect(toastError).not.toHaveBeenCalled();
+    });
+
+    it('沒改、再按之後先關掉對話框：提示說的對得上開著的那一張，不說填的沒有用上', async () => {
+      await firstUnknown();
+      submit();
+      fireEvent.click(button('close')!);
+      const description = text('blocked.already_open');
+      await waitFor(() => expect(toastError).toHaveBeenCalledWith(text('title'), expect.objectContaining({ description })));
+      expect(description).toContain('以那一張為準');
+      expect(banner()!.textContent).toContain('可以跑測試');
+    });
+
+    it('讀到開成了，但上限剛好被調低：照樣認得是自己送的那一張', async () => {
+      const reread = await firstUnknown();
+      reread(status(mine, { maximum_usd: 2 }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(banner()!.textContent).toContain('可以跑測試');
     });
   });
 
