@@ -311,11 +311,7 @@ async def test_what_is_still_unsure_is_not_said_to_somebody_else(
     assert (await look_again([OUT_OF_PROJECT])).unseen is True
 
 
-async def test_a_pairing_that_could_not_be_read_once_is_not_all_stopped(
-    rig: LocalRig, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """配對檔剛好讀不到一次時，不能說成都停了."""
-    await _forgotten(rig)
+def _pairing_unreadable_once(monkeypatch: pytest.MonkeyPatch) -> None:
     store = recheck_module.get_local_pairing_store()
     reads = iter([None])  # 第一次讀不到，之後照舊
 
@@ -323,10 +319,29 @@ async def test_a_pairing_that_could_not_be_read_once_is_not_all_stopped(
         def current(self) -> Any:
             return next(reads, store.current())
 
+    monkeypatch.setattr(recheck_module, "get_local_pairing_store", Once)
+
+
+async def test_someone_elses_folder_stops_nothing_when_the_pairing_was_unreadable(
+    rig: LocalRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """那一刻不知道現在是誰配對，先記著；讀得到之後，不能停到現在這個人的."""
+    await _forgotten(rig)
+    _pairing_unreadable_once(monkeypatch)
+    await look_again([Taken("someone", KEY, FOLDER)])
+    assert _stops(rig) == []
+
+
+async def test_a_pairing_that_could_not_be_read_once_is_not_all_stopped(
+    rig: LocalRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """配對檔剛好讀不到一次時，不能說成都停了."""
+    await _forgotten(rig)
+    _pairing_unreadable_once(monkeypatch)
+
     def broken(_self: Any) -> Any:
         raise OSError
 
-    monkeypatch.setattr(recheck_module, "get_local_pairing_store", Once)
     monkeypatch.setattr(type(rig.souls), "_load", broken)
     assert (await look_again([OUT_OF_PROJECT])).unseen is True
 
