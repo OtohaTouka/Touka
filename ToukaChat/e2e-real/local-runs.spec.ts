@@ -1,8 +1,8 @@
 import { expect, test, type APIRequestContext, type Page, type TestInfo } from "@playwright/test";
-import { row, seedChats } from "./lib/activity";
-import { adminLogin, createSoul, disableHooks } from "./lib/api";
+import { PASSWORD, row, seedChats } from "./lib/activity";
+import { adminLogin, createSoul, createUser, disableHooks } from "./lib/api";
 import { FAKE_KEY_IN_OUTPUT, localRunRequest } from "./lib/constants";
-import { resetRecorders } from "./lib/control";
+import { modelCalls, resetRecorders } from "./lib/control";
 import { connectedText, FakeHelper, newNonce, pairAndConnect, program, runStamp, type HelperJob } from "./lib/fake_helper";
 import { afterToolReply, approveButton, lastToolResultForModel } from "./lib/hook_checks";
 import { clickChatInList, composer, openChat, sendMessage, shot } from "./lib/ui";
@@ -153,6 +153,33 @@ test("停止沒有送到、還沒確認、之後斷線：各說各的，不說�
     await expect(page.getByText(/^「b.exe」：已經去說了/)).toBeVisible();
     await expect(page.getByText(/^「a.exe」/)).toHaveCount(0); // 早就停掉的不再說
     await shotOf(page, info, "offline", /^看不到有沒有程式在跑/);
+  });
+});
+
+test("靈魂還有別的擁有者：不給它用，但它知道原因、說得出怎麼辦", async ({ page, request }, info) => {
+  const token = await adminLogin();
+  await disableHooks(token);
+  await resetRecorders();
+  await createSoul(token, "SharedRunSoul", ["local_terminal"]);
+  await createUser(token, "shared-run-soul@touka.io", PASSWORD, ["SharedRunSoul"]);
+  await seedChats(token, [{ id: "shared-run", title: "共用的靈魂", agentId: "SharedRunSoul", updatedAt: 1 }]);
+  await withHelper(page, request, async (helper) => {
+    helper.lease = newNonce();
+    await helper.open([GAMES]);
+    await helper.report();
+    await expect(page.getByText(LEASE_ON)).toBeVisible(); // 小幫手這邊什麼都好了
+    await expect(page.getByText(/靈魂如果還有別的擁有者，不能用你的電腦/)).toBeVisible();
+    await shotOf(page, info, "steps", /靈魂如果還有別的擁有者/);
+
+    await openChat(page);
+    await clickChatInList(page, "共用的靈魂");
+    await sendMessage(page, "可以在我的電腦上跑程式嗎？");
+    await expect.poll(async () => (await modelCalls()).filter((call) => call.turnText.includes("可以在我的電腦上跑程式嗎")).length).toBeGreaterThan(0);
+    const call = (await modelCalls()).find(({ turnText }) => turnText.includes("可以在我的電腦上跑程式嗎"))!;
+    expect(call.tools).not.toContain("local_terminal");
+    expect(call.allText).toMatch(/local_terminal[^\n]*這個靈魂還有別的擁有者/);
+    expect(call.allText).toContain("請他換一個只有自己擁有的靈魂");
+    expect(helper.jobs).toEqual([]);
   });
 });
 

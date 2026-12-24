@@ -115,7 +115,18 @@ async def test_an_older_helper_is_said(rig: LocalRig, monkeypatch: pytest.Monkey
     listed, why = await _listed(ctx)
     assert (listed, "太舊" in why) == (False, True)
     monkeypatch.setattr(execution_module, "has_another_owner", lambda *_who: True)
-    assert await _listed(await _started(rig, monkeypatch)) == (False, "")
+    listed, why = await _listed(await _started(rig, monkeypatch))
+    assert (listed, "太舊" in why, "別的擁有者" in why) == (False, False, True)
+
+
+async def test_a_shared_soul_is_said_only_when_it_could_use_it(
+    rig: LocalRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(execution_module, "has_another_owner", lambda *_who: True)
+    ctx = await _started(rig, monkeypatch)
+    ctx["desired_tools"] = ["read"]  # 沒勾這個工具：換靈魂也沒用，不說
+    assert await _listed(ctx) == (False, "")
+    assert await _listed(await _started(rig, monkeypatch, owner="someone")) == (False, "")
 
 
 async def test_nothing_is_said_while_the_helper_is_off(

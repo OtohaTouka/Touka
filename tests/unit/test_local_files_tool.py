@@ -32,6 +32,7 @@ from src.utils.local_bridge_gate import (
     AVAILABILITY_HIDDEN,
     AVAILABILITY_OFFERED,
     AVAILABILITY_OFFLINE,
+    AVAILABILITY_SHARED_SOUL,
     local_files_allowed,
     local_files_availability,
 )
@@ -114,7 +115,7 @@ def test_availability(ctx: dict[str, Any], pairing: Any, online: bool, expected:
 
 
 @pytest.mark.parametrize("online", [True, False])
-def test_a_soul_someone_else_also_owns_gets_nothing(online: bool) -> None:
+def test_a_soul_someone_else_also_owns_gets_only_the_reason(online: bool) -> None:
     seen: list[tuple[Any, str]] = []
 
     def other_owner(identity: Any, human_id: str) -> bool:
@@ -130,9 +131,33 @@ def test_a_soul_someone_else_also_owns_gets_nothing(online: bool) -> None:
             online=online,
             has_other_owner=other_owner,
         )
-        == AVAILABILITY_HIDDEN
+        == AVAILABILITY_SHARED_SOUL
     )
     assert seen == [(SOUL, "Owner")]
+
+
+@pytest.mark.parametrize(
+    ("overrides", "pairing"),
+    [
+        ({"human_principal_id": "Someone"}, PAIRED),  # 另一個擁有者
+        ({"resumable_stream": False}, PAIRED),
+        ({"incognito": True}, PAIRED),
+        ({TURN_PRESENCE: None}, PAIRED),
+        ({}, None),
+    ],
+)
+def test_only_the_paired_person_hears_the_soul_is_shared(
+    overrides: dict[str, Any], pairing: Any
+) -> None:
+    state = local_files_availability(
+        _ctx(**overrides),
+        now=get_current_epoch(),
+        request_model="Soul",
+        pairing=pairing,
+        online=True,
+        has_other_owner=lambda *_who: True,
+    )
+    assert state == AVAILABILITY_HIDDEN
 
 
 @pytest.mark.parametrize(
@@ -207,7 +232,9 @@ async def test_refused_when_someone_else_owns_the_soul(
     wired: MagicMock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(tool_module, "has_another_owner", lambda *_args: True)
-    assert extract_error_class(await _call(path="a")) == "permission_denied"
+    said = await _call(path="a")
+    assert extract_error_class(said) == "permission_denied"
+    assert "shared_soul" in said
     wired.submit.assert_not_called()
 
 
@@ -782,6 +809,11 @@ async def test_not_listed_when_someone_else_owns_the_soul(
     request = _request()
     await ToolLayer().process(request, _layer_ctx())
     assert "local_files" not in _names(request)
+    text = _system_text(request)
+    line = next((line for line in text.splitlines() if "local_files" in line), "")
+    assert "別的擁有者" in line
+    # 這是真的不准，不能寫在「不是權限問題」底下
+    assert tool_layer_module.UNAVAILABLE_TOOLS_HEADING not in text[: text.index(line)]
 
 
 @pytest.mark.asyncio
