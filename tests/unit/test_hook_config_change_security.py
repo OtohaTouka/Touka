@@ -110,7 +110,7 @@ _NOT_SETTINGS: dict[str, set[str]] = {
         # 停掉一個程式：只能縮小，停的是小幫手那邊的程式（ADR-0353 PR 7a）
         "local_bridge.stop_run",
     },
-    "電腦上的資料夾給哪些靈魂用（和配對放在一起、綁配對的人，不在設定檔，ADR-0377）": {
+    "電腦上的資料夾給哪些靈魂用（和配對放在一起、綁配對的人，不在設定檔，ADR-0376）": {
         "local_bridge.add_folder_souls", "local_bridge.remove_folder_souls",
     },
     "開發者通道（暫時功能；開關與憑證是通道狀態、不在設定檔，回報與公告是通道資料，ADR-0335）": {

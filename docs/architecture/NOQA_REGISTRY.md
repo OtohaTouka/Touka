@@ -182,7 +182,7 @@ ADR-0293 移除個人空間的備援 I/O：`MemoryManager.get_personal_drive_dir
 | `protocols/mcp/oauth/profile.py` | L17 | `FILELOCK_ASYNC_SSOT` | 🔴 不可修復 | per-profile mutation／egress fence 的單一跨 coroutine／process 鎖定邊界，防止 profile 變更與 discovery/DCR/token request 競態。 |
 | `protocols/mcp/oauth/workload/models.py` | L1 | `TC002` | 🔴 不可修復 | `SecretStr` 與 `OAuthAuthorizationSlotKey` 參與 Pydantic 執行期 schema／nested validation，移入 TYPE_CHECKING 會留下未完成模型。 |
 | `services/local_bridge_pairing.py` | import 區 | `FILELOCK_ASYNC_SSOT` | 🔴 不可修復 | 小幫手配對檔換新與解除的 read-modify-write 要經檔案鎖（禁令 21、37，ADR-0312） |
-| `services/local_folder_souls.py` | import 區 | `FILELOCK_ASYNC_SSOT` | 🔴 不可修復 | 哪些靈魂能用電腦上的資料夾，改名單的 read-modify-write 要經檔案鎖（禁令 21、37，ADR-0377） |
+| `services/local_folder_souls.py` | import 區 | `FILELOCK_ASYNC_SSOT` | 🔴 不可修復 | 哪些靈魂能用電腦上的資料夾，改名單的 read-modify-write 要經檔案鎖（禁令 21、37，ADR-0376） |
 | `protocols/mcp/oauth/workload/profile.py` | import 區 | `FILELOCK_ASYNC_SSOT` | 🔴 不可修復 | workload profile JSON generation CAS 的單一跨 coroutine/process mutation lock；同步 FileLock 會阻塞事件迴圈。 |
 | `protocols/mcp/oauth/workload/delegation.py` | import 區 | `FILELOCK_ASYNC_SSOT` | 🔴 不可修復 | owner delegation JSON generation CAS 的單一跨 coroutine/process mutation lock。 |
 | `routers/mcp_oauth_workload.py` | control endpoints（27） | `B008` | 🔴 不可修復 | ADR-0207：admin/owner identity、lifespan control、rotation services 使用 FastAPI `Depends()` 注入。 |

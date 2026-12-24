@@ -83,7 +83,7 @@ function outcomeMessage(outcome: OpenOutcome, t: TFunction): Message {
 
 interface LocalHelperOpenFolderProps {
     status: LocalHelperStatus;
-    /** 開放好了，要重讀名單：接著在那裡選靈魂（ADR-0377）。 */
+    /** 開放好了，要重讀名單：接著在那裡選靈魂（ADR-0376）。 */
     onOpened: () => void;
 }
 

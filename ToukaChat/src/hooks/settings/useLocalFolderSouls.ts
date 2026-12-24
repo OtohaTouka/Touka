@@ -23,7 +23,7 @@ async function outcomeFrom(res: Response): Promise<SoulsOutcome> {
 }
 
 /**
- * 給或拿掉能用一個資料夾的靈魂（ADR-0377）；在 Touka 改了就生效，不用到小幫手按。
+ * 給或拿掉能用一個資料夾的靈魂（ADR-0376）；在 Touka 改了就生效，不用到小幫手按。
  * ``target`` 是最近一次改的資料夾：結果顯示在它那一列，那一列不在了就放別的地方。
  */
 export function useLocalFolderSouls() {

@@ -24,7 +24,7 @@ AVAILABILITY_NO_LEASE: Final = "no_lease"
 AVAILABILITY_NO_FOLDER: Final = "no_folder"
 AVAILABILITY_OLD_HELPER: Final = "old_helper"
 AVAILABILITY_SHARED_SOUL: Final = "shared_soul"
-AVAILABILITY_NOT_CHOSEN: Final = "not_chosen"  # 開放的資料夾都沒有挑這個靈魂（ADR-0377）
+AVAILABILITY_NOT_CHOSEN: Final = "not_chosen"  # 開放的資料夾都沒有挑這個靈魂（ADR-0376）
 AVAILABILITY_PROGRAMS_ONLY: Final = "programs_only"  # 挑給它的都是可以跑程式的
 AVAILABILITY_SEE_HELPER: Final = "see_helper"  # 暫停中，或小幫手沒列出來：原因在它的主視窗
 

@@ -752,6 +752,6 @@ PR 4c（啟動與停止）拆成兩段。這一段讓小幫手看得懂 Touka �
 
 - 降級後 RUN 在讀模式之前就拒絕（`presence_lapsed`）；小幫手視窗的核准 `_decide` 改看 `own_web_turn_present`（降級了回 GONE）。看輸出、停止照常看 `own_web_turn`。
 
-## 2026-12-24 修訂（[ADR-0377](0377-choose-souls-for-each-local-folder.md)）
+## 2026-12-24 修訂（[ADR-0376](0376-choose-souls-for-each-local-folder.md)）
 
 可以跑程式的資料夾也要先挑靈魂。列工具、呼叫、交給小幫手與程式開始前各查一次；靈魂被拿掉時，等人按的收回，它在那裡跑的程式由 Touka 要小幫手停。

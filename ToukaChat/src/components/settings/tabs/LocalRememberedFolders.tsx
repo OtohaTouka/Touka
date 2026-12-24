@@ -11,7 +11,7 @@ interface LocalRememberedFoldersProps {
     onForget: (folder: LocalFolderRemembered) => void;
 }
 
-/** 開放名單上沒有、但還記得給誰的資料夾（ADR-0377）：小幫手沒連上時也看得到、清得掉。 */
+/** 開放名單上沒有、但還記得給誰的資料夾（ADR-0376）：小幫手沒連上時也看得到、清得掉。 */
 export function LocalRememberedFolders({ remembered, pending, onForget }: LocalRememberedFoldersProps) {
     const { t } = useTranslation();
     if (!remembered.length) return null;

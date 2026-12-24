@@ -1,6 +1,6 @@
 """刪掉的靈魂留下、不該給同名新靈魂的設定與數字（ADR-0326）.
 
-依靈魂編號存放、靈魂刪掉後還留著的五樣：能用電腦上的哪些資料夾（ADR-0377）、心跳排程
+依靈魂編號存放、靈魂刪掉後還留著的五樣：能用電腦上的哪些資料夾（ADR-0376）、心跳排程
 （ToukaHeartbeat）、綁著它的 SNS 機器人（``bots.json`` 與正在跑的 adapter）、身分設定
 （``identity_map.json`` 的 ``agent_overrides``）、統計（``data/stats/<編號>``）。
 各自的讀寫仍在原處（排程橋、``bot_service``、``permission_service``、``resource_manager``），

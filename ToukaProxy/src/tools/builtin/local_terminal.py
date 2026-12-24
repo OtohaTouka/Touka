@@ -129,7 +129,7 @@ _NOT_STARTED: Final[dict[str, str]] = {
     CODE_FOLDER_TAKEN: failure_text(LocalJobResult(status="error", code=CODE_FOLDER_TAKEN)),
 }
 
-# 輸出和裡面的檔案一樣：拿掉之後（含跑到一半、正在看）就不給看了，停止照常（ADR-0377）
+# 輸出和裡面的檔案一樣：拿掉之後（含跑到一半、正在看）就不給看了，停止照常（ADR-0376）
 _OUTPUT_KEPT_BACK: Final = refused(
     "The user no longer lets this soul use that folder: Touka stops the program there, and its "
     "output is not shown.",
