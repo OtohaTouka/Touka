@@ -205,9 +205,11 @@ describe('LocalHelperTab（ADR-0312）', () => {
     it.each([
         [{ executable: true, usable: true, souls: ['Hana'] }, true],
         [{ executable: true, usable: true, souls: [] }, false],
+        [{ executable: true, usable: true, souls: [], projects: [] }, false],
+        [{ executable: true, usable: true, souls: [], projects: [{ id: 'p1', name: 'Alpha' }] }, true],
         [{ executable: true, usable: false, souls: ['Hana'] }, false],
         [{ executable: false, usable: true, souls: ['Hana'] }, false],
-    ])('能跑程式時顯示租約，並說有沒有開放好、也選了靈魂的資料夾（%j）', (folder, expected) => {
+    ])('能跑程式時顯示租約，並說有沒有開放好、也有誰能用的資料夾（%j）', (folder, expected) => {
         helper.status = { paired: true, online: true, helper_version: '0.18.0', runs_programs: true };
         folders.value = {
             kind: 'loaded',

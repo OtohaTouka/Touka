@@ -6,6 +6,7 @@ import { render, screen, fireEvent, within } from '@testing-library/react';
 import React from 'react';
 import '@/lib/i18n';
 import type { SoulsOutcome } from '@/hooks/settings/useLocalFolderSouls';
+import type { LocalFolderView } from '@/lib/types';
 
 import { LocalFolderSouls, LocalSoulsNotice } from '../LocalFolderSouls';
 import { LocalRememberedFolders } from '../LocalRememberedFolders';
@@ -18,8 +19,21 @@ const CHOICES = [
 ];
 const onChange = vi.fn<(souls: string[], give: boolean) => void>();
 
-function show(changes: Partial<typeof FOLDER> = {}, pending = false) {
-    render(<LocalFolderSouls folder={{ ...FOLDER, ...changes }} choices={CHOICES} pending={pending} onChange={onChange} />);
+const [ALPHA, BETA] = [{ id: 'p1', name: 'Alpha' }, { id: 'p2', name: 'Beta' }];
+
+type Known = { projectsUnread?: boolean; soulsUnreadable?: boolean };
+
+function show(changes: Partial<LocalFolderView> = {}, pending = false, known: Known = {}) {
+    render(
+        <LocalFolderSouls
+            folder={{ ...FOLDER, ...changes }}
+            choices={CHOICES}
+            projectsUnread={known.projectsUnread ?? false}
+            soulsUnreadable={known.soulsUnreadable ?? false}
+            pending={pending}
+            onChange={onChange}
+        />,
+    );
     fireEvent.click(screen.getByRole('button', { name: '選哪些靈魂可以用「Games」' }));
 }
 
@@ -33,6 +47,44 @@ describe('LocalFolderSouls（ADR-0376）', () => {
         expect(screen.getByText('還沒選靈魂，現在誰都不能用。')).toBeDefined();
         fireEvent.click(box(/Hana/));
         expect(onChange).toHaveBeenCalledWith(['Hana'], true);
+    });
+
+    describe('專案也在用（ADR-0378）', () => {
+        const NOBODY = '還沒選靈魂，現在誰都不能用。';
+        const shown = (...texts: string[]) => texts.map((one) => screen.queryByText(one)?.className ?? null);
+        const red = 'text-xs text-destructive';
+        const grey = 'text-xs text-muted-foreground';
+
+        it('挑了靈魂：另外說哪些專案的對話也能用', () => {
+            show({ souls: ['Hana'], projects: [ALPHA, BETA] });
+            expect(shown('可以用的靈魂：Hana', '專案「Alpha」、「Beta」的對話也能用。')).toEqual([grey, grey]);
+        });
+
+        it('沒挑靈魂但有專案在用：不能說誰都不能用', () => {
+            show({ projects: [ALPHA] });
+            expect(shown('沒有另外挑靈魂，只有專案「Alpha」的對話能用。', NOBODY)).toEqual([grey, null]);
+        });
+
+        it('讀不到有沒有專案在用：說讀不到，也不說誰都不能用', () => {
+            show({}, false, { projectsUnread: true });
+            expect(shown('還沒選靈魂；現在讀不到有沒有專案在用它。', NOBODY)).toEqual([red, null]);
+        });
+
+        it('挑了靈魂、讀不到專案', () => {
+            show({ souls: ['Hana'] }, false, { projectsUnread: true });
+            expect(shown('可以用的靈魂：Hana', '現在讀不到有沒有專案也在用它。')).toEqual([grey, grey]);
+        });
+
+        it('選過的靈魂讀不出來：不說沒有挑，專案照樣說', () => {
+            show({ projects: [ALPHA] }, false, { soulsUnreadable: true });
+            expect(shown('專案「Alpha」的對話也能用。')).toEqual([grey]);
+            expect(screen.queryByText(/沒有另外挑靈魂|還沒選靈魂/)).toBeNull();
+        });
+
+        it('選過的靈魂讀不出來、也沒有專案：這一列不再說一次', () => {
+            show({}, false, { soulsUnreadable: true });
+            expect(screen.queryByText(/還沒選靈魂|誰都不能用|專案/)).toBeNull();
+        });
     });
 
     it('勾選框有說是哪個資料夾', () => {
@@ -120,6 +172,12 @@ describe('LocalRememberedFolders（ADR-0376）', () => {
         expect(onForget).toHaveBeenCalledWith(OLD);
         rerender(<LocalRememberedFolders remembered={[OLD]} pending onForget={onForget} />);
         expect(clear.disabled).toBe(true);
+    });
+
+    it('專案也選了它：說清掉靈魂不會動到專案', () => {
+        const folder = { ...OLD, projects: [{ id: 'p1', name: 'Alpha' }] };
+        render(<LocalRememberedFolders remembered={[folder]} pending={false} onForget={onForget} />);
+        expect(screen.getByText('「Old」：Hana、Yuki（專案「Alpha」也選了它，清掉靈魂不會動到專案）')).toBeDefined();
     });
 
     it('沒有就不顯示', () => {

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { useLocalFolderRevoke, type RevokeOutcome } from "@/hooks/settings/useLocalFolderRevoke";
@@ -9,6 +10,7 @@ import type { LocalFolderPage, LocalFolderView, LocalHelperStatus, LocalRevokeRe
 import { LocalFolderSouls, LocalSoulsNotice } from "./LocalFolderSouls";
 import { LocalHelperFolderRow } from "./LocalHelperFolderRow";
 import { LocalRememberedFolders } from "./LocalRememberedFolders";
+import { quoted } from "./local_folder_words";
 
 const PREFIX = "settings.local_helper_tab.";
 const RESULT_PREFIX = `${PREFIX}revoke_result.`;
@@ -50,17 +52,18 @@ function notice(folders: Folders): string | null {
     return null;
 }
 
-function revokeMessage(outcome: RevokeOutcome): Message {
+function revokeMessages(outcome: RevokeOutcome, t: TFunction): Message[] {
     if (outcome.kind === "denied") {
-        return { key: (outcome.code && REVOKE_DENIED_MESSAGES[outcome.code]) || "denied" };
+        return [{ key: (outcome.code && REVOKE_DENIED_MESSAGES[outcome.code]) || "denied" }];
     }
-    if (outcome.kind === "failed") return { key: "unknown" };
-    const { status, code, name, removed, souls_kept } = outcome.result;
-    if (status === "done") {
-        const key = souls_kept ? "removed_souls_kept" : removed ? "removed" : "read_only";
-        return { key, values: { name: name ?? "" } };
-    }
-    return { key: (code && REVOKE_CODE_MESSAGES[code]) || "unknown" };
+    if (outcome.kind === "failed") return [{ key: "unknown" }];
+    const { status, code, name, removed, souls_kept, projects, projects_kept } = outcome.result;
+    if (status !== "done") return [{ key: (code && REVOKE_CODE_MESSAGES[code]) || "unknown" }];
+    const key = souls_kept ? "removed_souls_kept" : removed ? "removed" : "read_only";
+    const said: Message[] = [{ key, values: { name: name ?? "" } }];
+    if (projects?.length) said.push({ key: "projects_left", values: { projects: quoted(t, projects) } });
+    if (projects_kept) said.push({ key: "projects_kept" });
+    return said;
 }
 
 interface Asking {
@@ -86,6 +89,7 @@ export function LocalHelperFolders({ status, folders, onChanged }: LocalHelperFo
     const { pending, outcome, revoke } = useLocalFolderRevoke();
     const souls = useLocalFolderSouls();
     const [outdated, setOutdated] = useState<Folders | null>(null);
+    const [taken, setTaken] = useState<string[]>([]); // 最近一次拿掉的靈魂
     const latest = useRef(folders);
     useEffect(() => {
         latest.current = folders;
@@ -98,13 +102,29 @@ export function LocalHelperFolders({ status, folders, onChanged }: LocalHelperFo
     const list = status.online && read?.state === "ok" ? read : null;
     const message = !status.online && read ? LIST_STATE_MESSAGES.offline : notice(folders);
     const shown = list?.folders ?? [];
-    const result = outcome ? revokeMessage(outcome) : null;
+    const results = outcome ? revokeMessages(outcome, t) : [];
     // 改完、還沒重讀好：畫面上還是改之前的，先不能再勾
     const soulsPending = souls.pending || outdated === folders;
 
     const question = ({ folder, change }: Asking) => {
         if (change === "read_only") return "folders_confirm_read_only";
         return folder.executable ? "folders_confirm_remove_program" : "folders_confirm_remove";
+    };
+
+    /** 拿掉資料夾時，用它的專案會怎樣；讀不到不能當成沒有。 */
+    const projectsWarning = ({ folder, change }: Asking) => {
+        if (change !== "remove") return null;
+        const names = (folder.projects ?? []).map((one) => one.name);
+        if (names.length) return t(`${PREFIX}folders_confirm_projects`, { projects: quoted(t, names) });
+        return read?.projects_unread ? t(`${PREFIX}folders_confirm_projects_unread`) : null;
+    };
+
+    /** 剛拿掉的靈魂，從專案還用得到這個資料夾（和別人共有的、已經不在的，專案的也不能用）。 */
+    const stillByProject = (folder: LocalFolderView) => {
+        const names = taken.filter((id) => list?.choices?.some((soul) => soul.id === id && !soul.shared));
+        if (souls.outcome?.kind !== "done" || !names.length || !folder.projects?.length) return "";
+        const projects = quoted(t, folder.projects.map((one) => one.name));
+        return t(`${PREFIX}souls.still_by_project`, { souls: quoted(t, names), projects });
     };
 
     const confirm = async (ask: Asking) => {
@@ -114,6 +134,7 @@ export function LocalHelperFolders({ status, folders, onChanged }: LocalHelperFo
     };
 
     const changeSouls = async (id: string, names: string[], give: boolean) => {
+        setTaken(give ? [] : names);
         await souls.change(id, names, give);
         setOutdated(latest.current);
         onChanged();
@@ -141,10 +162,14 @@ export function LocalHelperFolders({ status, folders, onChanged }: LocalHelperFo
                             <LocalFolderSouls
                                 folder={folder}
                                 choices={list.choices ?? []}
+                                projectsUnread={list.projects_unread}
+                                soulsUnreadable={list.souls_unreadable}
                                 pending={soulsPending}
                                 onChange={(names, give) => void changeSouls(folder.id, names, give)}
                             >
-                                {souls.target === folder.id && soulsNotice}
+                                {souls.target === folder.id && (
+                                    <LocalSoulsNotice outcome={souls.outcome} also={stillByProject(folder)} />
+                                )}
                             </LocalFolderSouls>
                         </LocalHelperFolderRow>
                     ))}
@@ -167,6 +192,7 @@ export function LocalHelperFolders({ status, folders, onChanged }: LocalHelperFo
                     <p className="text-sm text-foreground">
                         {t(`${PREFIX}${question(asking)}`, { name: asking.folder.name })}
                     </p>
+                    {projectsWarning(asking) && <p className="text-sm text-foreground">{projectsWarning(asking)}</p>}
                     <div className="flex gap-2">
                         <Button size="sm" disabled={pending} onClick={() => void confirm(asking)}>
                             {t(`${PREFIX}confirm`)}
@@ -178,9 +204,9 @@ export function LocalHelperFolders({ status, folders, onChanged }: LocalHelperFo
                 </div>
             )}
             {pending && <p className="text-sm text-foreground">{t(`${PREFIX}folders_revoke_waiting`)}</p>}
-            {!pending && result && (
-                <p className="text-sm text-foreground">{t(`${RESULT_PREFIX}${result.key}`, result.values)}</p>
-            )}
+            {!pending && results.map(({ key, values }) => (
+                <p key={key} className="text-sm text-foreground">{t(`${RESULT_PREFIX}${key}`, values)}</p>
+            ))}
         </div>
     );
 }

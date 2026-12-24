@@ -312,6 +312,13 @@ test("專案選了電腦上的資料夾：從專案開的對話才用得到；�
     await expect(page.getByText(LEASE_ON)).toBeVisible();
     await expect(page.getByText(/^可以用的靈魂：.*ProjectRunSoul/)).toHaveCount(0); // 沒有勾它，只靠專案
     await placeProject(token, ...project, { computer: ["Games"] });
+    // 設定頁說是哪個專案；要拿掉資料夾之前也說
+    await expect(page.getByText(/專案「遊戲專案」的對話(也)?能用。/)).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByText(/誰都不能用/)).toHaveCount(0);
+    await page.getByRole("button", { name: "拿掉「Games」" }).click();
+    await expect(page.getByText("專案「遊戲專案」也不再用它；之後重新開放，要在專案裡再選一次。")).toBeVisible();
+    await shot(page, info, "used-by-project");
+    await page.getByRole("button", { name: "取消", exact: true }).click();
 
     await openChat(page);
     await clickChatInList(page, "直接找靈魂");
