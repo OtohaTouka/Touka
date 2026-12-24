@@ -533,6 +533,19 @@ _CREATE_AVATAR_SOURCES_SQL = (
     "scope_version INTEGER NOT NULL DEFAULT 1, updated_at INTEGER NOT NULL, "
     "PRIMARY KEY (agent_id, owner_user_id))"
 )
+# 專案在使用者電腦上的資料夾（ADR-0378）：一個專案一列。``folders`` 是 JSON（名稱與路徑指紋，不存
+# 完整路徑），``touka_root`` 是改到電腦上之前在 Touka 裡的位置。另開一張表，舊版不會動到
+_CREATE_PROJECT_LOCAL_FOLDERS_SQL = (
+    "CREATE TABLE IF NOT EXISTS project_local_folders ("
+    "project_id TEXT PRIMARY KEY, person TEXT NOT NULL, folders TEXT NOT NULL, main TEXT, "
+    "touka_root TEXT, updated_at INTEGER NOT NULL)"
+)
+_PROJECT_PLACE_SQL = (
+    "SELECT p.name, p.root_path, f.project_id AS listed, f.person, f.folders, f.main "
+    "FROM projects AS p LEFT JOIN project_local_folders AS f ON f.project_id = p.id WHERE p.id = ?"
+)
+# 還原或升級前的資料庫還沒有那張表
+_PROJECT_PLACE_BEFORE_SQL = "SELECT name, root_path, NULL AS listed FROM projects WHERE id = ?"
 
 
 async def forget_project_avatar_sources(db: aiosqlite.Connection, project_id: str) -> None:
@@ -2015,20 +2028,32 @@ async def get_project_context(project_id: str) -> str:
         return ""
 
 
+async def read_project_place(project_id: str) -> aiosqlite.Row | None:
+    """專案的名稱、根目錄，和它在使用者電腦上的資料夾（ADR-0378）；讀不到時丟例外.
+
+    解讀只在 ``services/project_place.py``。``listed`` 是 NULL＝沒有選過電腦上的資料夾。
+    """
+    if not get_db_path().exists():
+        return None
+    async with get_async_db() as db:
+        known = await _has_table(db, "project_local_folders")
+        sql = _PROJECT_PLACE_SQL if known else _PROJECT_PLACE_BEFORE_SQL
+        async with db.execute(sql, (project_id,)) as cursor:
+            return await cursor.fetchone()
+
+
 async def get_project_root_path(project_id: str) -> str | None:
-    """獲取特定專案的物理根目錄路徑 (SSOT)。"""
-    if not project_id or not get_db_path().exists():
+    """獲取特定專案的物理根目錄路徑 (SSOT)；資料夾在使用者電腦上的專案沒有（ADR-0378）。"""
+    if not project_id:
         return None
     try:
-        async with (
-            get_async_db() as db,
-            db.execute("SELECT root_path FROM projects WHERE id = ?", (project_id,)) as cursor,
-        ):
-            row = await cursor.fetchone()
-            return row["root_path"] if row else None
+        row = await read_project_place(project_id)
     except Exception:
         logger.exception("Error fetching project root path for %s", project_id)
         return None
+    if row is None or row["listed"] is not None:
+        return None
+    return row["root_path"] if (row["root_path"] or "").strip() else ""
 
 
 async def list_project_root_paths() -> list[str]:
@@ -2193,6 +2218,8 @@ async def init_db_async() -> None:
         )
         # 靈魂的形象來源（ADR-0351）：讀寫在 utils/avatar_sources_db.py；範圍版本和對話一起失效
         await db.execute(_CREATE_AVATAR_SOURCES_SQL)
+        # 專案在使用者電腦上的資料夾（ADR-0378）
+        await db.execute(_CREATE_PROJECT_LOCAL_FOLDERS_SQL)
         await db.commit()
 
         # Migration: Add missing columns

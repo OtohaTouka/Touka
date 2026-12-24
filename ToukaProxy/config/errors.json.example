@@ -449,6 +449,12 @@
     "msg": "讀不了這個專案的 git（沒有 git、格式不支援、git 資料在專案外、太大或讀太久）",
     "i18n": "error.project.git_unsupported"
   },
+  "PROJECT_ON_COMPUTER": {
+    "id": 1239,
+    "status": 409,
+    "msg": "這個專案的資料夾在使用者的電腦上，Touka 裡看不到",
+    "i18n": "error.project.on_computer"
+  },
   "TERMINAL_APPROVAL_NOT_FOUND": {
     "id": 1208,
     "status": 404,

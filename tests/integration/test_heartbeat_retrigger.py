@@ -332,13 +332,18 @@ ADMIN = AgentIdentity.for_role("retrigger-admin", "admin", is_human=True)
 
 @pytest_asyncio.fixture
 async def projects(empty_session_db) -> None:
-    """兩個專案：一個是重跑的人的，一個是共同擁有這個靈魂的另一個人的。"""
+    """重跑的人的兩個（一個的資料夾在他的電腦上），和共同擁有這個靈魂的另一個人的。"""
+    mine, theirs = HUMAN_OWNER.agent_id, "co-owner"
     async with get_async_db() as db:
-        for project_id, owner in (("mine", HUMAN_OWNER.agent_id), ("theirs", "co-owner")):
+        for project_id, root, owner in (
+            ("mine", "nowhere", mine),
+            ("on-my-computer", "", mine),
+            ("theirs", "nowhere", theirs),
+        ):
             await db.execute(
                 "INSERT INTO projects (id, name, root_path, owner_user_id, updatedAt) "
                 "VALUES (?, ?, ?, ?, 1)",
-                (project_id, project_id, "nowhere", owner),
+                (project_id, project_id, root, owner),
             )
         await db.commit()
 
@@ -376,10 +381,12 @@ def test_retrigger_is_refused_when_the_project_is_someone_elses(
     ("caller", "project_id", "requester"),
     [
         (HUMAN_OWNER, "mine", HUMAN_OWNER.agent_id),
+        # 資料夾在電腦上不是「沒有權限」（ADR-0378）：照樣重跑，碰不到的工具自己會說
+        (HUMAN_OWNER, "on-my-computer", HUMAN_OWNER.agent_id),
         (HUMAN_OWNER, None, HUMAN_OWNER.agent_id),
         (ADMIN, "theirs", None),
     ],
-    ids=["own_project", "no_project", "admin"],
+    ids=["own_project", "own_on_computer", "no_project", "admin"],
 )
 def test_retrigger_tells_the_loop_whose_project_it_may_use(
     projects, auth_client, monkeypatch, mock_identity, caller, project_id, requester

@@ -20,6 +20,7 @@ from src.services.away_permits import away_permits
 from src.services.completion import PURPOSE_INLINE_COMPLETION, thinking_profile_for
 from src.services.local_execution import begin_local_turn
 from src.services.model_manager import model_manager
+from src.services.project_place import REQUESTED_PROJECT
 from src.services.proxy_service import process_proxy_request
 from src.services.running_commands import TURN_MARK_KEY
 from src.utils.async_db import (
@@ -32,6 +33,7 @@ from src.utils.auth_mode import request_is_incognito
 from src.utils.away_permit import AWAY_PERMIT
 from src.utils.mcp_request_identity import is_group_model
 from src.utils.presence import TURN_BREAKER_SCOPE, TURN_PRESENCE, TurnPresence
+from src.utils.project_rules_db import read_project_owner
 from src.utils.time_utils import get_current_epoch
 
 logger = logging.getLogger(__name__)
@@ -126,6 +128,16 @@ async def _authorize_request_session(
         raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
 
 
+async def _owner_was_unread(identity: AgentIdentity, project_id: str) -> bool:
+    """剛才說看不到，其實是讀不到主人（``_can_access_project`` 兩種都回 False）：再嚴格讀一次."""
+    try:
+        owner = await read_project_owner(project_id)
+    except Exception:
+        logger.exception("Could not read who owns the requested project")
+        return True
+    return identity.is_human and owner == identity.agent_id
+
+
 async def _authorize_request_project(
     request: OpenAIChatRequest | AnthropicRequest,
     ctx: PipelineContext,
@@ -147,9 +159,11 @@ async def _authorize_request_project(
     except Exception:
         # 系統失效：留下紀錄，往安全的方向錯（這次不帶專案說明）
         logger.exception("Request project check failed for %s; dropping it", identity.agent_id)
+        ctx[REQUESTED_PROJECT] = project_id  # 指令照樣要問它在哪裡，不當成沒有專案（ADR-0378）
         request.project_id = None
         return
     if readable:
+        ctx[REQUESTED_PROJECT] = project_id
         ctx["project_authorized"] = True
         # 專案的 AGENTS.md 只在專案主人自己開口、不是群聊時帶（ADR-0363 PR 4）：管理員開別人的
         # 專案時不帶，別人寫的字才不會影響權限比較高的靈魂；查不到主人（含查詢失敗）也不帶
@@ -159,6 +173,8 @@ async def _authorize_request_project(
         )
         return
     logger.warning("Dropped a request project %s cannot read", identity.agent_id)
+    if await _owner_was_unread(identity, project_id):
+        ctx[REQUESTED_PROJECT] = project_id
     request.project_id = None
 
 

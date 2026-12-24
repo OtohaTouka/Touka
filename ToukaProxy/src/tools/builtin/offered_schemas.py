@@ -6,6 +6,7 @@
 - 無痕對話不提供任務清單（ADR-0343）：無痕不留紀錄，也不能蓋掉正事的清單。判斷和 ToolLayer 的
   無痕相同：ctx 或請求任一個是無痕。
 - 請審查員看使用者的話只在 Auto、有人在場、對話掛著專案時列（ADR-0357）：其他時候沒有審查員會看。
+  專案的資料夾在使用者電腦上時也不列（ADR-0378）。
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, Final
 
 from src.models.safety import CITE_TOOL
+from src.services.project_place import PROJECT_ELSEWHERE
 from src.tools.builtin.dev_channel_tool import DEV_CHANNEL_TOOL, dev_channel_offered
 from src.tools.builtin.schemas import builtin_tools_schema
 from src.tools.mission_tools import MISSION_TOOLS_SCHEMA
@@ -40,6 +42,7 @@ def _nobody_to_cite_for(ctx: Any, request: Any) -> frozenset[str]:
         and is_human_present(ctx)
         and ctx.get("project_authorized")
         and getattr(request, "project_id", None)
+        and not ctx.get(PROJECT_ELSEWHERE)
     )
     return frozenset() if reviewed else frozenset({CITE_TOOL})
 

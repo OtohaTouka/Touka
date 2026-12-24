@@ -1,6 +1,7 @@
 # ADR-0376：電腦上的每個資料夾，自己挑哪些靈魂能用
 
 - 狀態：✅ 已實作（工作區計畫 W1）
+- 修訂（2026-12-24，[ADR-0378](0378-project-folder-on-the-users-computer.md)）：決定 8 的例外：專案的資料夾在電腦上時，那段專案對話的靈魂沒被挑到也聽得到專案資料夾的名稱。
 - 日期：2026-12-24
 - 決策者：維護者（工作區計畫第 3 版，第 312 項「照建議」；停止線第 314 項「提高」）
 - 修訂：[ADR-0312](0312-local-helper-for-host-files.md)（誰拿得到工具）、[ADR-0330](0330-local-helper-folders-in-settings.md)（設定頁的開放名單）、[ADR-0353](0353-local-helper-runs-programs.md)（哪個靈魂能跑程式）、[ADR-0326](0326-deleted-soul-leftovers-not-inherited.md)（刪除與建立靈魂時多清這份名單）
