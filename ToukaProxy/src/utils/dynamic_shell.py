@@ -99,9 +99,9 @@ _GLUED_RE: Final = re.compile(r"[A-Za-z0-9]\0|\0[A-Za-z0-9\0]")
 _STILL: Final = _set("mkdir printf test sleep wait true false exit set")
 # 別的程式正開著的檔與管線：同一條裡還在跑，別句拿得到；等前一句跑完再下就沒有這件事
 _OPEN_RE: Final = re.compile(
-    r"/proc(?![\w.-])|/dev/(?:[\w.-]*/)*(?:fd|std(?:in|out|err))(?![\w.-])"
+    r"/proc(?![\w.-])|/dev/(?:[^\s/]*/)*(?:fd|std(?:in|out|err))(?![\w.-])"
 )
-_OPEN_NAMES: Final = ("proc", "dev", "fd", "stdin", "stdout", "stderr")
+_OPEN_NAMES: Final = ("proc", "fd", "stdin", "stdout", "stderr")
 _WORD_START_RE: Final = re.compile(r"(?:(?<![\w.*?\[\]%+/~-])|(?<=\s-\w))(?=[\w.*?\[%+])")
 
 
@@ -180,11 +180,10 @@ def _each_alone(statements: list[_Statement]) -> list[str]:
 
 
 def _may_be_open(word: _Word) -> bool:
-    """從 ``/`` 開始或往上走的萬用字元，可能比到 ``_OPEN_RE`` 那些（變數可能是空的）."""
+    """從 ``/`` 開始或往上走、有萬用字元的路徑，可能走到 ``_OPEN_RE`` 那些（變數可能是空的）."""
     path = re.sub(r"\[[^/]*", "*", "".join(p.text for p in word if not p.variable))
     away = _has_glob(word) and (path[:1] == "/" or ".." in path)
-    globs = [part for part in path.split("/") if re.search(r"[*?]", part)]
-    return away and any(fnmatchcase(name, glob) for glob in globs for name in _OPEN_NAMES)
+    return away and any(fnmatchcase(*pair) for pair in product(_OPEN_NAMES, path.split("/")))
 
 
 def _only_looks(now: _Statement) -> bool:
