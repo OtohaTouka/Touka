@@ -8,18 +8,20 @@
 
 - **存好的金鑰只跟著原本的去處走（2026-12-24，ADR-0361、0112、0192、0108 的修訂，大審查第 4 批前半；分支 `claude/fix-stored-keys`，疊在第 3 批上）**：做完，還沒合進 `dev`、還沒更新 Docker。連線、MCP、MCP Hub、設定匯入匯出、下載備份。
   - 新的「遮罩換回原值」入口一律先問 `utils/stored_credentials.py`（去處變了就請人重填），不要自己比字串；MCP 條目要給人看或寫進匯出檔時用 `mask_mcp_entry`。`ProtocolServerConfig` 新增欄位會自動進匯出檔，裡面可能有金鑰時要在這裡遮。
-  - 接著做第 4 批後半（另一個 PR）：`.env` 的廠商網址、中轉站、自動產生的金鑰。下載備份的登入密碼打錯次數上限排在第 5 批。
+  - 接著做第 4 批後半（另一個 PR）。
   - 可以再改的：連線存檔要等重新整理模型清單結束才關表單，供應商回得慢時會等幾秒；社群機器人的遮罩找不到原值時會變空（第 6 批）；新增連線失敗時表單內容不保留。
 - **靈魂不是管理員；對話可以共用，專案不行（2026-12-24，ADR-0377，大審查第 3 批，PR 364）**：還沒更新 Docker。更新後一般帳號會感覺到的只有對話那三種（ADR 的「一般使用者會感覺到的改變」）。
   - 等維護者決定：對話裡的三個建立工具要不要限制（現在照舊）。要限制時在工具的門檻擋，不能靠核准卡（YOLO 沒有卡）；也不要直接用 `only_admins_own`，它會連沒有主人的靈魂一起擋。
   - 建議排在小幫手開放給所有人之前：心跳排程記下是誰建的，喚醒時重查他還在用、還擁有靈魂，再寫進同一個 `session_project_requester`；家模式也一樣。要改 ToukaHeartbeat 的排程資料。
   - 原本就有、這次沒修：被刪除帳號的登入卡最多 1 小時內還能聊天（拿不到舊對話、設定與任何人的專案）；管理員被降權時，開著的終端串流不會斷；MCP 的資源與提示詞五個端點只剩 Debugger 能用；取背景指令的結果與停止它只比對靈魂（`tools/terminal` 的 `get_command_result`、`stop_command`），共同擁有者開的也算在內，要收就讓紀錄記下是誰開的、在哪個專案。
   - 原本就有、寫實際驗證時發現：共用的對話裡，一個人剛聊完的 10 分鐘內，另一位主人送訊息會被拒絕（畫面是「連線錯誤」和「尚無法確認對話是否已保存」），因為完成的串流還留給剛才開口的人接回（`stream_buffer_service.create` 比開口的人，保留 `STREAM_BUFFER_TTL_SECONDS`）。候選：已完成的串流讓看得到這段對話的人接著聊。
-- **專案的資料夾可以在使用者的電腦上（2026-12-24，ADR-0378，W1b-1～W1b-3；分支 `claude/pc-workspace-w1b3`）**：後端都做好了（在哪裡、怎麼改、誰能用）；畫面（W1b-4）還沒做，現在只有直接呼叫 API 的配對的人本人指得過去。
+- **專案的資料夾可以在使用者的電腦上（2026-12-25，ADR-0378，W1b-1～W1b-4；分支 `claude/pc-workspace-w1b4b`）**：後端和畫面都做好了，只有和小幫手配對的管理員選得到。還沒在真的小幫手上走過一次。
   - 寫 `projects.root_path` 或 `project_local_folders` 只經存專案的端點。
   - 任何會讓「誰能用」變少的寫入，寫完要叫 `local_folder_recheck.look_again`（畫面要說還有幾個沒停）或 `look_again_soon`，並在 `tests/unit/test_local_folder_recheck_security.py` 的 `WHO_LOOKS_AGAIN` 登記，沒登記就失敗。
   - 問「能不能用」的答案是 `MayUse`，不能當布林值用；「現在查不到」不能當成不可以：程式會被停掉、人按過的核准會不見。
-  - **W1b-4 的畫面要做的**：(1) 專案主人存檔一律帶 `place`（`seen` 來自 `GET …/place`，新專案是 `null`）；別的管理員、沒有主人的專案不能帶，會 403。(2) 表單現在 `root_path` 空的就不送也不說原因，電腦上的專案改不了名。(3) 清單對兩邊都有值的專案照樣給舊的 `root_path`，原樣送回會一直 409；看 `on_computer` 改送空的，沒有 `on_computer` 是不確定。(4) `projectSaveFailureText` 只認得 `PROJECT_PLACE_CHANGED`，要補 `folder_required`、`folders_unknown`、`not_your_project`、`project_has_no_owner`、`place_unknown`、`outside_workspace`（被降級的主人改回工作區外）、`LOCAL_HELPER_*`、`AUTH_ADMIN_REQUIRED`；`PROJECT_FOLDER_TAKEN` 的 `left_for_computer` 要說「有一個改到電腦上的專案原本放在這裡，把它改到別處或刪掉才能用」，不能說「已經登記成另一個專案」。(5) `on_computer`、`computer_folders` 沒有回應模型，不在 `api.ts` 裡，前端的專案型別是手寫的。(6) 存專案、刪專案回的 `still_stopping`、`unseen` 要說；搬對話被拒絕的四種 `reason` 要說。(7) 設定頁列出 `projects`、`projects_unread`，拿掉資料夾之後說從哪些專案拿掉（`projects`、`projects_kept`）。(8) 對話搬離電腦上的專案時，存檔的回應沒說有程式會停：畫面自己知道原本在哪個專案、有沒有程式在跑，由畫面說。
+  - 畫面還沒做的：把專案設成「在電腦上」時提醒它是哪個靈魂的形象來源（存得進去，但形象會停用，改回 Touka 的專用空間才會恢復）；用 @ 帶檔案時說檔案在電腦上（現在是空的選單）；設定頁的專案名稱、專案頁的「到設定」做成按鈕；改到電腦上之前先說這個專案下載不下載得了。
+  - `on_computer`、`owned_by`、`computer_folders` 沒有回應模型，不在 `api.ts` 裡，前端的專案型別是手寫的（`lib/types.ts` 的 `Project`）。清單沒有 `on_computer` 是不確定，不是在 Touka 裡。
+  - 資料夾清單變少（`projects` 不是空的）的地方都要重抓專案清單，不然專案卡片還寫著舊的。
   - 新的程式用到專案時不要自己讀 `root_path`：工具問 `isolation/policy.project_refusal`（先問是誰的、再問在哪裡），要路徑的經 `project_root_gate.check_project_root`。讀不到要拒絕，不能當成沒有專案，不然指令會改在靈魂的個人空間跑。
   - 新的內建工具要在 `tests/unit/test_project_elsewhere_security.py` 分類（在專案裡做事／不受影響），沒分類就失敗。
 - **YOLO 的串接，和一句一句分開下一樣的直接跑（2026-12-25，ADR-0379，第二批 C5；分支 `claude/c5-yolo-chains`）**：開關 `yolo_chains` 預設開。還沒合進 `dev`、還沒更新 Docker；真的跑完一條只有 Linux CI 的整合測試驗得到。

@@ -29,13 +29,15 @@ from src.services.project_place import folders_of
 from src.utils import async_db, project_folders_db
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
 
     import aiosqlite
 
     from src.models.identity import AgentIdentity
     from src.models.project_local_folders import ProjectPlaceWish
     from src.services.local_folder_recheck import Taken
+
+    Said = Callable[[Mapping[str, Any], str | None], dict[str, Any]]
 
 logger = logging.getLogger(__name__)
 
@@ -331,7 +333,7 @@ def view_of(now: Now, person: str | None) -> ProjectPlaceView:
         chosen=bool(chosen and chosen.folders),
         folders=chosen.folders if chosen else [],
         main=chosen.main if chosen else None,
-        touka_root=now.last_root if now.on_computer else "",
+        touka_root=now.last_root,
         seen=now.seen,
     )
 
@@ -396,10 +398,25 @@ async def projects_using(person: str) -> dict[str, list[LocalFolderProject]] | N
     return using
 
 
-async def names_shown_to(identity: AgentIdentity) -> dict[str, list[str]]:
-    """專案清單、概覽用的；別人的不給，讀不到就不寫名稱."""
+async def shown_to(identity: AgentIdentity) -> Said:
+    """專案清單、概覽用的：在電腦上的專案是誰的，自己的再說選了哪些。
+
+    沒選過（含記的是別人）是空的；讀不到就沒有那一欄。別人的只說不是你的，不說是誰.
+    """
+    person, chosen = person_of(identity), None
     try:
-        return await names_of(identity.agent_id) if identity.is_human else {}
+        chosen = {one.id: them for one, them in (await _chosen_by(person or "")).items()}
     except Exception:
         logger.exception("Could not read the computer folders of the projects.")
-        return {}
+
+    def said(project: Mapping[str, Any], owner: str | None) -> dict[str, Any]:
+        if not project.get("on_computer"):
+            return {}
+        if not owner or owner != person:
+            return {"owned_by": "someone_else" if owner else "nobody"}
+        if chosen is None:
+            return {"owned_by": "you"}
+        folders = [one.model_dump() for one in chosen.get(project["id"], [])]
+        return {"owned_by": "you", "computer_folders": folders}
+
+    return said

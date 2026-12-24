@@ -125,7 +125,6 @@ export function useChatStream({
     if (mentions.notAttached.length) toast.warning(t('hooks.use_chat_stream.files_not_attached', { files: mentions.notAttached.join(', ') }));
 
     const currentSess = getSession(sessionId); // 讀檔時可能改了模式或技能：用現在的
-    const projectId = currentSess?.project_id;
     const authLevel = currentSess?.auth_level || "Manual";
     const activeSkills = currentSess?.active_skills ?? [];
     // HAX G17：無痕旗標出口＝清單 ∪ 誕生登記（⑤a：清單被 refreshSessions 整批覆蓋
@@ -146,7 +145,7 @@ export function useChatStream({
     const sentSessionId = sessionId;
     const started = await startStream({
       sessionId, baseTree, userText: textToSend, resolvedInput: mentions.text, attachment, parentId: finalParentId,
-      model, protocol, proxyUrl, projectId: projectId ?? undefined, authLevel, activeSkills,
+      model, protocol, proxyUrl, authLevel, activeSkills,
       onBeforeSend, incognito, deepResearch, mcpDispatcher, effort: effortOf(sessionId), ...turnSource,
       onSkillInstallRequest: request => enqueueInstall(sentSessionId, request),
       onAskUser: request => enqueueAsk(sentSessionId, request),

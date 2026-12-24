@@ -9,11 +9,11 @@ const requestLease = (signal: AbortSignal) => fetchTouka(getActiveProxyUrl(), '/
 const SETTLED: readonly string[] = ['none', 'ended', 'ending', 'unsaved'];
 
 /** 租約現在怎麼樣，以及要求小幫手結束它（ADR-0353 PR 7b）。有沒有結束只看重讀回來的狀態。 */
-export function useLocalLease() {
+export function useLocalLease(enabled = true) {
     const [refresh, setRefresh] = useState(0);
     const [sending, setSending] = useState(false);
     const [problem, setProblem] = useState<{ lease: string; kind: 'changed' | 'failed' } | null>(null);
-    const lease = useLocalBridgeRead<LocalLeaseStatus>(requestLease, true, refresh);
+    const lease = useLocalBridgeRead<LocalLeaseStatus>(requestLease, enabled, refresh);
 
     const end = useCallback(async (leaseId: string) => {
         setSending(true);

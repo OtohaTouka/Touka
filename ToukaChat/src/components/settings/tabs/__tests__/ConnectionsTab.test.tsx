@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, onTestFinished } from 'vitest';
 import { act, render, screen, fireEvent } from '@testing-library/react';
 import React from 'react';
 import { ConnectionsTab } from '../ConnectionsTab';
@@ -48,6 +48,24 @@ describe('ConnectionsTab (Baseline)', () => {
         fireEvent.click(screen.getByRole('button', { name: '重新讀取' }));
 
         expect(mockUseConnectionSettings.fetchConnections).toHaveBeenCalledTimes(1);
+    });
+
+    it('編輯的是不是正在連的 Touka，表單的說明不同', () => {
+        const { connections } = mockUseConnectionSettings;
+        const touka = (id: string, name: string, url: string) =>
+            ({ id, name, url, enabled: true, protocol: 'openai', provider: 'proxy', apiKey: '••••••••' });
+        Object.assign(mockUseConnectionSettings, { connections: [
+            touka('local-default', 'Home', 'http://localhost:8000'), touka('conn-9', 'Office', 'http://office:8000'),
+        ] });
+        onTestFinished(() => { Object.assign(mockUseConnectionSettings, { connections }); });
+        render(<ConnectionsTab isSystemRefreshing={false} onRefresh={() => {}} />);
+        const noteOf = (name: string, url: string) => {
+            fireEvent.click(screen.getByRole('button', { name: `編輯連線 ${name}` }));
+            fireEvent.change(screen.getByDisplayValue(url), { target: { value: 'http://new.lan:8000' } });
+            return screen.getByRole('note').textContent;
+        };
+        expect(noteOf('Home', 'http://localhost:8000')).toContain('這個瀏覽器正在連的 Touka');
+        expect(noteOf('Office', 'http://office:8000')).toContain('存著的網址和金鑰都不會變');
     });
 
     it('「刷新系統資訊」也重讀這一頁，錯誤才會消失（ADR-0361）', () => {
