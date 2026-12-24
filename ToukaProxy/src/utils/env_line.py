@@ -11,6 +11,7 @@
   Hugging Face 的名稱字元。
 - ``$``：compose-go 會展開 ``$名稱``，python-dotenv 只展開 ``${名稱}``。
 - 空白後面的 ``#``：當成註解，值會被切掉後半段。
+- 整段是註解（``鍵=   # 說明``）：兩個讀者都讀成值，config 當成沒有值。``#abc`` 是一般的值。
 - 寫不成 UTF-8 的字元（孤立的代理字元）：設定頁寫到一半丟錯時，.env 會只剩一部分或變空檔。
 
 設定精靈、設定頁、換嵌入模型寫入前都用這裡判斷；前兩個用 ``merge_env_text`` 算出整份新內容，
@@ -22,6 +23,7 @@ import re
 
 from src.utils.secrets import MASK
 
+ENV_NOTE = re.compile(r"\s*#+(?:[^!-~]|\Z)")
 _ENV_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)?")
 _QUOTES = ("'", '"', "`")
@@ -53,6 +55,7 @@ def safe_env_value(value: str) -> bool:
         and not value.lstrip().startswith(_QUOTES)
         and "$" not in value
         and re.search(r"\s#", value) is None
+        and ENV_NOTE.match(value) is None
     )
 
 

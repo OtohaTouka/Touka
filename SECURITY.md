@@ -302,7 +302,7 @@ Guard #23 以 HIGH／CRITICAL 為阻擋門檻；moderate／low 隨上游相容�
 
 | 弱點 | 嚴重度 | 修正與驗證 |
 |---|---|---|
-| 第一次安裝建立容器時 `.env` 的金鑰還是空的，之後只重開，空的環境變數贏過 `.env`：Proxy 每次都產生新的登入金鑰、心跳與派工 token 蓋掉原本的，所有人被登出、心跳停擺。換過的廠商金鑰會變回舊的；先清掉金鑰再換網址時，容器裡的舊金鑰會送到新網址 | 🟠 High | 載入設定前先用 `.env` 補空值，金鑰與嵌入模型在有設 `TOUKA_ENV_FILE` 時以 `.env` 為準（`config._use_env_file`）；有設 `TOUKA_ENV_FILE` 時（內附的 compose 都有），廠商金鑰和它的網址一定來自同一處，對不上時整組照容器並記警告；容器建立時已經有的鍵，`.env` 裡公開過的、只有註解的、含 `$`（參照主機變數）或 NUL 的金鑰當成沒有值；`usable_secret` 對空值也先看 `.env`；log 只寫鍵名。`tests/unit/test_env_restart_security.py`、`tests/unit/test_public_secret_values_security.py` |
+| 第一次安裝建立容器時 `.env` 的金鑰還是空的，之後只重開，空的環境變數贏過 `.env`：Proxy 每次都產生新的登入金鑰、心跳與派工 token 蓋掉原本的，所有人被登出、心跳停擺。換過的廠商金鑰會變回舊的；先清掉金鑰再換網址時，容器裡的舊金鑰會送到新網址 | 🟠 High | 載入設定前先用 `.env` 補空值，金鑰與嵌入模型在有設 `TOUKA_ENV_FILE` 時以 `.env` 為準（`config._use_env_file`）；有設 `TOUKA_ENV_FILE` 時（內附的 compose 都有），廠商金鑰和它的網址一定來自同一處，對不上時整組照容器並記警告；容器建立時已經有的鍵，`.env` 裡公開過的、只有註解的、含 `$`（參照主機變數）或 NUL 的金鑰當成沒有值，不會蓋掉容器裡好的；環境裡的登入金鑰、心跳與派工 token 只有註解時也當成沒有值；`usable_secret` 對空值也先看 `.env`；log 只寫鍵名。`tests/unit/test_env_restart_security.py`、`tests/unit/test_public_secret_values_security.py` |
 | `GET /monitor/summary`（含 `/v1`）不用登入就回最近一小時的請求數，每次都讀整個請求紀錄檔；沒有任何畫面在用 | 🟢 Low | 移除端點與公開名單的項目；外部監控用 `/health`。`tests/integration/test_router_smoke.py` |
 
 殘餘：在畫面清掉的廠商金鑰，只重開會再回來，要重建容器。

@@ -59,8 +59,8 @@ def setup_value_problem(field: str, value: str) -> str | None:
     """
     if not safe_env_value(value):
         return (
-            f"{field} must be plain text without line breaks or NUL, not starting with a quote, "
-            "without '$' or a '#' after a space"
+            f"{field} must be plain text without line breaks or NUL, not starting with a quote "
+            "or '# ', without '$' or a '#' after a space"
         )
     if field == "embedding_model" and not safe_model_name(value):
         return f"{field} must be a model name such as owner/name"

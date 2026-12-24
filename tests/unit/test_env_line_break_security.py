@@ -107,12 +107,18 @@ def test_values_read_back_differently_are_refused(value):
     assert not safe_env_value(value)
 
 
+@pytest.mark.parametrize("value", ["# a", " # a", "#", "## a", "#\u8aaa\u660e"])
+def test_values_read_as_a_comment_are_refused(value):
+    """重開時會被當成 ``鍵=  # 說明`` 的註解：存檔成功卻不生效，不如不收."""
+    assert not safe_env_value(value)
+
+
 def test_values_that_cannot_be_written_as_utf8_are_refused():
     assert not safe_env_value(LONE_SURROGATE)
 
 
 @pytest.mark.parametrize(
-    "value", ["plain-value with spaces=and equals", "sub\\folder\\name", "ab'c", "p@ss#1"]
+    "value", ["plain-value with spaces=and equals", "sub\\folder\\name", "ab'c", "p@ss#1", "#abc"]
 )
 def test_ordinary_values_are_allowed(value):
     assert safe_env_value(value)

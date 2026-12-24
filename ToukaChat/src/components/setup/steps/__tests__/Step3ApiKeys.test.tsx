@@ -75,7 +75,7 @@ describe('Step3ApiKeys 精靈金鑰輸入（永不回填＋不吞失敗）', () 
   it.each([
     // FastAPI 擋下請求時 detail 是清單，裡面還有送出的金鑰：直接放上畫面會整頁空白
     ['值被擋下', [{ type: 'value_error', loc: ['body', 'settings'], msg: 'Value error', input: { OPENAI_API_KEY: 'sk-secret # x' } }],
-      '值不能有 $、空白後面的 #、換行，也不能用引號開頭，所以沒有存檔。'],
+      '值不能有 $、空白後面的 #、換行，也不能用引號或「# 」開頭，所以沒有存檔。'],
     ['後端的結構化錯誤', { code: 'SYSTEM_ERROR', message: '系統發生錯誤' }, '系統發生錯誤'],
     ['沒有說明', undefined, '金鑰儲存失敗'],
   ])('%s：畫面說得出原因、不前進、不顯示金鑰', async (_name, detail, expected) => {

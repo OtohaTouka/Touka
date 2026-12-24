@@ -2,6 +2,7 @@
 
 import logging
 import os
+import re
 import secrets
 import tempfile
 import threading
@@ -14,6 +15,7 @@ from pydantic import Field, computed_field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .core.bootstrap import STARTUP_ENV_KEYS, ensure_system_bootstrap
+from .utils.env_line import ENV_NOTE
 
 logger = logging.getLogger(__name__)
 
@@ -308,8 +310,9 @@ def is_public_secret(key: str, value: str) -> bool:
 def _is_usable(key: str, value: str) -> bool:
     """空白、只有註解、公開過的、含 NUL（寫到一半斷電）或 ``$`` 的，都當成 .env 沒有這個值."""
     # $ 多半是參照主機變數：只有 compose 展開得了，字面誰都猜得到。網址不是秘密，照舊
-    unsafe = set("\0" if key in PROVIDER_KEY_URLS.values() else "\0$") & set(value)
-    return value.strip()[:1] not in ("", "#") and not unsafe and not is_public_secret(key, value)
+    unsafe = "\0" if key in PROVIDER_KEY_URLS.values() else "\0$"
+    empty = not value.strip() or ENV_NOTE.match(value) or set(unsafe) & set(value)
+    return not empty and not is_public_secret(key, value)
 
 
 # 廠商金鑰 → 它的網址設定。registry 匯入本模組，不能反過來取；測試比對兩邊一致。
@@ -365,8 +368,14 @@ def _use_env_file() -> None:
         {(k.upper() if k.upper() in _PAIR_NAMES else k): v or "" for k, v in lines.items()}
         for lines in (dotenv_values(resolve_env_file_path(), interpolate=i) for i in (False, True))
     )
-    # 網址的變數展不開就留原文：當成沒寫會補成官方網址，把閘道的金鑰送過去
-    stored = {k: v if v.strip() else raw[k] for k, v in values.items() if _is_usable(k, raw[k])}
+    # 網址的變數沒有值就留原文：補成備用值或官方網址，會把閘道的金鑰送過去
+    given = {k for k in STARTUP_ENV_KEYS if os.environ.get(k, "").strip()}
+    known, stored = set(given), {}
+    for k, v in values.items():
+        filled = v.strip() and known.issuperset(re.findall(r"\$\{([^}:]*)", raw[k]))
+        (known.add if filled else known.discard)(k)
+        if _is_usable(k, raw[k]):
+            stored[k] = v if filled else raw[k]
     updates = _env_file_updates(
         os.environ, STARTUP_ENV_KEYS, stored, file_wins=bool(os.environ.get("TOUKA_ENV_FILE"))
     )
@@ -374,13 +383,16 @@ def _use_env_file() -> None:
         k for k, v in updates.items()
         if v == stored.get(k) and os.environ.get(k, "").strip() not in ("", v)
     )
-    kept = sorted(k for k, v in updates.items() if v != stored.get(k, v) and "$" not in raw[k])
+    kept = sorted(  # 容器有網址、.env 的寫成變數：本來就要重建才會變，不提醒
+        k for k, v in updates.items() if k in stored
+        and ("$" in v if v == stored[k] else k not in given or "$" not in raw[k])
+    )
     os.environ.update(updates)
     if replaced:
         logger.warning(".env 和容器環境不同，已改用 .env 的：%s", ", ".join(replaced))
     if kept:
         logger.warning(
-            "金鑰和網址要來自同一處，先照容器的。要用 .env：金鑰和網址都寫進 .env、別處給的拿掉，"
+            "金鑰和網址要成對，先照容器的。要用 .env：金鑰和網址都寫進 .env、不用變數，別處的拿掉，"
             "再重建容器（docker compose up -d；GHCR 安裝要加 -f docker-compose.ghcr.yml）：%s",
             ", ".join(kept),
         )
@@ -749,7 +761,7 @@ def usable_secret(key: str, current: str) -> str:
     ``.env`` 已存非公開值時沿用它並同步到執行中的程序、不寫檔：容器只重啟、沒重建時程序環境
     仍是公開值或空的，不能每次重啟都換一個值。log 只寫鍵名、不寫值。
     """
-    public = is_public_secret(key, current)
+    public = is_public_secret(key, current) or ENV_NOTE.match(current)
     if not public and (current.strip() or not is_bootstrap_enabled()):
         return current
     try:
@@ -759,11 +771,11 @@ def usable_secret(key: str, current: str) -> str:
         stored = ""
     if _is_usable(key, stored):
         apply_runtime_env({key: stored})
-        reason = "是公開過的值" if public else "在執行環境裡是空的"
+        reason = "是公開過的值或只有註解" if public else "在執行環境裡是空的"
         logger.warning("%s %s，改用 .env 已存的值。", key, reason)
         return stored
     if public:
-        logger.warning("%s 是公開過的值，不採用。", key)
+        logger.warning("%s 是公開過的值或只有註解，不採用。", key)
     return ""
 
 

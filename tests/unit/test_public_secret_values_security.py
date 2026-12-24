@@ -262,6 +262,29 @@ def test_a_reference_in_the_file_is_not_used_as_the_secret(monkeypatch, env_file
 
 
 @pytest.mark.parametrize("key", KEYS)
+def test_a_comment_in_the_process_is_not_used_as_the_secret(monkeypatch, env_file, key):
+    """``鍵=   # 說明``：容器建立時就把那句註解當成值帶進來，誰都猜得到."""
+    note = "# put your own secret here"
+    env_file.write_text(f"{key}=   {note}\n", encoding="utf-8")
+    _set_process_value(monkeypatch, key, note)
+
+    resolved = _resolve(key, note)
+
+    assert resolved
+    assert resolved != note
+    assert dotenv_values(env_file) == {key: resolved}
+
+
+@pytest.mark.parametrize("key", KEYS)
+def test_a_stored_secret_that_starts_with_a_hash_is_kept(monkeypatch, env_file, key):
+    env_file.write_text(f'{key}="#operator-secret"\n', encoding="utf-8")
+    _set_process_value(monkeypatch, key, "")
+
+    assert _resolve(key, "") == "#operator-secret"
+    assert dotenv_values(env_file) == {key: "#operator-secret"}
+
+
+@pytest.mark.parametrize("key", KEYS)
 def test_empty_process_value_stays_empty_when_bootstrap_is_off(monkeypatch, env_file, key):
     env_file.write_text(f"{key}=stored-value\n", encoding="utf-8")
     monkeypatch.setattr(config, "is_bootstrap_enabled", lambda: False)

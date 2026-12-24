@@ -51,6 +51,11 @@ REFERENCES = (
     "${TOUKA_TEST_HOST:?must be set}", "part$TOUKA_TEST_HOST",
 )
 
+UNKNOWN_URLS = (
+    "$TOUKA_TEST_HOST", "${TOUKA_TEST_HOST}", "${TOUKA_TEST_HOST:-https://api.openai.com/v1}",
+    "${TOUKA_TEST_HOST:-https://relay-b.example/v1}", "https://${TOUKA_TEST_HOST}/v1",
+)
+
 pair = pytest.mark.parametrize(("key", "url"), PAIRS, ids=[key for key, _ in PAIRS])
 
 
@@ -336,20 +341,63 @@ def test_a_url_may_still_use_a_variable(monkeypatch, env_path, key, url):
     assert _pair_in_use(settings, key, url) == (OLD_KEY, URL_A)
 
 
-@pytest.mark.parametrize("reference", ["${TOUKA_TEST_HOST}", "$TOUKA_TEST_HOST"])
+@pytest.mark.parametrize("reference", UNKNOWN_URLS)
 @pytest.mark.parametrize("container", [{}, {"url": ""}, {"key": OLD_KEY}, {"key": "", "url": ""}])
 @pair
 def test_a_url_that_cannot_be_filled_in_is_not_the_official_one(
-    monkeypatch, env_path, key, url, container, reference
+    monkeypatch, env_path, caplog, key, url, container, reference
 ):
-    """主機變數沒帶進容器：當成沒寫網址的話，閘道的金鑰會送到官方網址."""
+    """主機變數沒帶進容器：補成備用值或官方網址的話，閘道的金鑰會送過去。連不上的原因寫在 log."""
     names = {"key": key, "url": url}
     container = {names[name]: value for name, value in container.items()}
     settings = _boot(monkeypatch, env_path, container, {key: NEW_KEY, url: reference})
     assert _pair_in_use(settings, key, url) == (NEW_KEY, reference)
+    assert url in caplog.text
 
 
-@pytest.mark.parametrize("reference", ["${TOUKA_TEST_HOST}", "$TOUKA_TEST_HOST"])
+@pair
+def test_a_default_that_names_the_setting_itself_is_not_filled_in(monkeypatch, env_path, key, url):
+    reference = f"${{{url}:-{_default(url)}}}"
+    settings = _boot(monkeypatch, env_path, {}, {key: NEW_KEY, url: reference})
+    assert _pair_in_use(settings, key, url) == (NEW_KEY, reference)
+
+
+@pytest.mark.parametrize(("place", "host", "filled"), [
+    ("before", URL_B, True),
+    ("before", "", False),
+    ("before", "${TOUKA_TEST_OTHER:-https://api.openai.com/v1}", False),
+    ("after", URL_B, False),
+    ("environment", URL_B, True),
+    ("environment", "", False),
+])
+@pair
+def test_a_variable_counts_only_when_it_has_a_real_value(
+    monkeypatch, env_path, key, url, place, host, filled
+):
+    """變數可以寫在 ``.env`` 前面的行或容器環境；空的、自己也靠備用值的、寫在後面的都不算."""
+    monkeypatch.delenv("TOUKA_TEST_OTHER", raising=False)
+    line, reference = {"TOUKA_TEST_HOST": host}, "${TOUKA_TEST_HOST:-https://api.openai.com/v1}"
+    stored = {key: NEW_KEY, url: reference}
+    lines = {"before": line | stored, "after": stored | line, "environment": stored}[place]
+    container = line if place == "environment" else {}
+    settings = _boot(monkeypatch, env_path, container, lines)
+    assert _pair_in_use(settings, key, url) == (NEW_KEY, host if filled else reference)
+
+
+@pytest.mark.parametrize("reference", ["${TOUKA_TEST_HOST:-https://api.openai.com/v1}", URL_B])
+@pytest.mark.parametrize("blank", [True, False])
+@pair
+def test_an_environment_key_without_a_url_is_reported(
+    monkeypatch, env_path, caplog, key, url, blank, reference
+):
+    """金鑰只在環境、網址只在 ``.env``：照規則用預設網址，不管網址怎麼寫都要說."""
+    container = {key: OLD_KEY, url: ""} if blank else {key: OLD_KEY}
+    settings = _boot(monkeypatch, env_path, container, {url: reference})
+    assert _pair_in_use(settings, key, url) == (OLD_KEY, _default(url))
+    assert url in caplog.text
+
+
+@pytest.mark.parametrize("reference", UNKNOWN_URLS)
 @pair
 def test_a_url_that_cannot_be_filled_in_keeps_the_container_pair(
     monkeypatch, env_path, caplog, key, url, reference
@@ -367,12 +415,21 @@ def test_a_url_that_cannot_be_filled_in_keeps_the_container_pair(
     assert caplog.text == ""
 
 
+@pytest.mark.parametrize("note", ["   # set in the override file", "#", " ## a", "  #請填金鑰"])
 @pytest.mark.parametrize("container", [OLD_KEY, ""], ids=["set", "empty"])
 @pytest.mark.parametrize("key", [*FILE_WINS, "HEARTBEAT_TOKEN", *(key for key, _ in PAIRS)])
-def test_a_line_with_only_a_comment_has_no_value(monkeypatch, env_path, key, container):
+def test_a_line_with_only_a_comment_has_no_value(monkeypatch, env_path, key, container, note):
     """``鍵=   # 說明``：compose 與 python-dotenv 都把那句註解讀成值，不能拿來當金鑰."""
-    _boot(monkeypatch, env_path, {key: container}, {key: "   # set in the override file"})
+    _boot(monkeypatch, env_path, {key: container}, {key: note})
     assert config.get_full_env()[key] == container
+
+
+@pytest.mark.parametrize("quote", ["", "'", '"'])
+@pytest.mark.parametrize("key", [*FILE_WINS, *(key for key, _ in PAIRS)])
+def test_a_value_that_starts_with_a_hash_is_a_value(monkeypatch, env_path, key, quote):
+    """換成 ``#`` 開頭的金鑰，重開後不能靜靜變回舊的."""
+    _boot(monkeypatch, env_path, {key: OLD_KEY}, {key: f"{quote}#new-key{quote}"})
+    assert config.get_full_env()[key] == "#new-key"
 
 
 @pair

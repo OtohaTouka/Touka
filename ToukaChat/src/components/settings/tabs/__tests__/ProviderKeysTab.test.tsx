@@ -75,7 +75,7 @@ describe('ProviderKeysTab（金鑰永不外露於表單）', () => {
     render(<ProviderKeysTab />);
     fireEvent.change(document.querySelectorAll('input[type="password"]')[0], { target: { value: 'sk-a$b' } });
     fireEvent.click(screen.getByRole('button', { name: /儲存金鑰/ }));
-    expect(await screen.findByText('值不能有 $、空白後面的 #、換行，也不能用引號開頭，所以沒有存檔。')).toBeDefined();
+    expect(await screen.findByText('值不能有 $、空白後面的 #、換行，也不能用引號或「# 」開頭，所以沒有存檔。')).toBeDefined();
     expect(screen.queryByText('已儲存')).toBeNull();
   });
 
