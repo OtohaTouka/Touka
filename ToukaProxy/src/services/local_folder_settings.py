@@ -128,18 +128,16 @@ async def forget_shared() -> None:
     """靈魂多了別的擁有者：從名單拿掉，之後要重新挑（本來就馬上不能用了）.
 
     人已經改好了，這裡不成只記錄：每次呼叫都會再查有沒有別的擁有者（已經在等人按的那一張除外）。
-    沒挑過、靠專案用的靈魂也算：Touka 重開過就只剩小幫手的回報，要說得出是誰跑的才停得到。
+    沒挑過、靠專案用的靈魂也算，不管在哪個資料夾：Touka 重開過就只剩小幫手的回報認得它。
     """
     pairing = get_local_pairing_store().current()
     if pairing is None or pairing.human_id is None:
         return
     person, store, shared = pairing.human_id, get_local_folder_souls(), frozenset()
-    names = {one.key: one.name for one in store.entries(person)}
-    names |= {folder_key(one.path): one.name for one in open_folders() or []}
     try:
         shared = frozenset(await asyncio.to_thread(souls_of_others, person))
         if any(shared.intersection(entry.souls) for entry in store.entries(person)):
             await store.forget_souls(shared)
     except Exception:
         logger.exception("Souls with another owner were not removed from the local folders")
-    look_again_soon(Taken(person, key, name, shared) for key, name in names.items() if shared)
+    look_again_soon([Taken(person, None, "", shared)] if shared else [])

@@ -95,8 +95,7 @@ WHY_REVIEWER: Final = "reviewer"
 WHY_SPOKE: Final = "spoke"
 WHY_REFUSED: Final = "refused"
 WHY_UNSURE: Final = "unsure"
-# 不能開始的原因（``StartCheck.why``；另外有 ``WHY_REFUSED``、``WHY_SPOKE``、``CODE_FOLDER_TAKEN``、
-# ``CODE_FOLDER_UNCLEAR``）
+# 不能開始的原因（``StartCheck.why``；另外有 ``WHY_REFUSED``、``WHY_SPOKE``、``CODE_FOLDER_*``）
 GONE: Final = "gone"  # 這一輪停止或結束了
 CHANGED: Final = "changed"  # 帳號、租約和這一輪開始時不同，或被叫停
 TOO_MANY: Final = "too_many"  # 還在跑的記不下了
@@ -471,8 +470,7 @@ def changed_since(command: LocalCommand, ctx: Any) -> str | None:
 class StartCheck:
     """小幫手要啟動程式了，Touka 最後看一次.
 
-    要等的先做（送出紀錄、資料夾查不到時稍等，最後才讀帳號），``_decide`` 回到事件迴圈後一口氣比完，
-    中間不再等別的。
+    要等的先做（送出紀錄、資料夾、最後才讀帳號），``_decide`` 回到事件迴圈後一口氣比完，不再等。
     ``why`` 是沒答應的原因，``run`` 是答應時登記的那一個。
     """
 

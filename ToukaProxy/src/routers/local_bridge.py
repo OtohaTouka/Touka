@@ -79,6 +79,7 @@ from src.services.local_bridge import (
 from src.services.local_bridge_log import Refusal
 from src.services.local_bridge_pairing import get_local_pairing_store
 from src.services.local_folder_access import pairing_of
+from src.services.local_folder_recheck import look_again_soon
 from src.services.local_folder_souls import folder_key, get_local_folder_souls
 from src.services.local_lease_signal import read_paired_account
 from src.services.local_runs import get_local_runs
@@ -233,7 +234,7 @@ async def revoke_folder(
             revoked.souls_kept = True
         names = await take_out(admin.agent_id, folder_key(body.path))
         revoked.projects, revoked.projects_kept = names or [], names is None
-        bridge.withdraw_refused()  # 在跑的程式小幫手收回時自己先停了
+        look_again_soon()  # 收回等人按的；在跑的程式小幫手收回時自己先停了
     return revoked
 
 

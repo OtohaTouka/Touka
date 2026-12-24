@@ -122,13 +122,14 @@ class LocalRun:
 class FolderGone:
     """剛從哪個資料夾拿掉了誰；名稱照小幫手視窗上顯示的."""
 
-    folders: frozenset[str]  # 小寫；改過開放名稱時舊的、新的都算
+    folders: frozenset[str] | None  # 小寫；改過開放名稱時舊的、新的都算；``None`` 是全部
     souls: frozenset[str]
     others: bool = False  # 反過來：``souls`` 還能用，其他的都拿掉了
 
     def shows(self, folder: str, soul: str) -> bool:
         """回報裡的這一個是不是."""
-        return folder.casefold() in self.folders and (soul in self.souls) != self.others
+        here = self.folders is None or folder.casefold() in self.folders
+        return here and (soul in self.souls) != self.others
 
 
 @dataclass(frozen=True)

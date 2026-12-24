@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock, Mock
 
@@ -14,7 +15,7 @@ from src.models.identity import AgentIdentity
 from src.models.local_folder_souls import FolderSouls, FolderSoulsRecord
 from src.routers import admin as admin_module
 from src.routers import local_bridge as router_module
-from src.services import agent_leftovers, local_folder_settings, local_runs
+from src.services import agent_leftovers, local_folder_recheck, local_folder_settings, local_runs
 from src.services.identity_router import get_verified_identity
 from src.services.local_folder_access import FolderPass
 from src.services.local_folder_souls import folder_key
@@ -35,7 +36,13 @@ from tests.support.local_turn import (
     run_report,
     run_row,
 )
-from tests.support.project_in_use import add_chat, add_project, change, look_it_up
+from tests.support.project_in_use import (
+    add_chat,
+    add_project,
+    cannot_look,
+    change,
+    look_it_up,
+)
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -147,10 +154,12 @@ async def test_a_folder_taken_out_leaves_the_projects_too(
         assert await names_of(PERSON) == {"one": ["New"]}
 
 
+@pytest.mark.parametrize("busy", [False, True])
 async def test_what_waits_there_for_a_project_is_called_back(
-    rig: LocalRig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    rig: LocalRig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, busy: bool
 ) -> None:
-    """專案那一筆要先拿掉再收回：順序反過來，靠專案用的那張卡收不回來."""
+    """專案那一筆要先拿掉再收回：順序反過來，靠專案用的那張卡收不回來；剛好讀不到時背景再看."""
+    monkeypatch.setattr(local_folder_recheck, "LOOK_AGAIN_SECONDS", (0.02,))
     monkeypatch.setattr(async_db, "get_db_path", lambda: tmp_path / "projects.db")
     await async_db.init_db_async()
     await add_project("one", FOLDER)
@@ -161,7 +170,9 @@ async def test_what_waits_there_for_a_project_is_called_back(
     result = router_module.LocalRevokeResult(status="done", name=FOLDER, removed=True)
     monkeypatch.setattr(router_module, "revoke_result_from", lambda _raw: (result, None))
     monkeypatch.setattr(rig.bridge, "submit", AsyncMock())
-    await _ask("POST", f"{URL}/revoke", {"name": FOLDER, "path": PLACE, "change": "remove"})
+    with cannot_look(monkeypatch) if busy else contextlib.nullcontext():
+        await _ask("POST", f"{URL}/revoke", {"name": FOLDER, "path": PLACE, "change": "remove"})
+        assert waiting.done() is not busy
     assert (await asyncio.wait_for(waiting, 1)).code == "folder_taken"
 
 
@@ -399,7 +410,7 @@ async def test_taking_the_folder_out_forgets_who_had_it(
     result = router_module.LocalRevokeResult(status="done", name=FOLDER, removed=removed)
     monkeypatch.setattr(router_module, "revoke_result_from", lambda _raw: (result, None))
     monkeypatch.setattr(rig.bridge, "submit", AsyncMock())
-    withdraw = MagicMock()
+    withdraw = MagicMock(return_value=False)
     monkeypatch.setattr(rig.bridge, "withdraw_refused", withdraw)
     body = {"name": FOLDER, "path": PLACE, "change": "remove"}
     assert (await _ask("POST", f"{URL}/revoke", body)).json()["removed"] is removed

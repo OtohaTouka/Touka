@@ -68,8 +68,9 @@ _NOT_CHOSEN: Final = (
     "so you cannot reach it: ask the user to choose it again in this project's settings."
 )
 _SOMEONE_ELSES: Final = (
-    "This project's folder is on the project owner's computer, not in Touka. Only the owner can "
-    "work in it, with a soul that nobody else owns, so you cannot reach it in this conversation."
+    "This project's folder is on the project owner's computer, not in Touka. You cannot reach it "
+    "in this conversation: only its owner can, in a normal conversation of their own (not "
+    "incognito or a group) with a soul that nobody else owns."
 )
 
 

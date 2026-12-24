@@ -308,15 +308,17 @@ async def test_a_soul_with_another_owner_does_not_hear_the_names(projects, monke
         {"speaks_as": PERSON},  # 群聊：這時還是人的身分，這一段會原樣給每一位成員
         {"talk": LocalTalk("s", Whose.OTHER, web=True)},  # 別人看得到的對話
         {"talk": LocalTalk("s", Whose.NOBODY, web=True)},
+        {"talk": LocalTalk("s", Whose.UNSAVED)},
         {"talk": LocalTalk("s", Whose.OWN)},  # 不是網頁：本來就用不到
         {"talk": None},
     ],
-    ids=["group", "someone else's", "nobody's", "not the web", "not noted"],
+    ids=["group", "someone else's", "nobody's", "incognito", "not the web", "not noted"],
 )
 async def test_the_names_are_only_told_in_his_own_conversation(projects, turn):
     text, _ctx = await _told(LISTED, **turn)
     assert "ComfyUI" not in text and "models" not in text
     assert "project owner's computer" in text
+    assert "normal conversation of their own (not incognito or a group)" in text  # 說得出怎麼辦
 
 
 async def test_without_a_clear_choice_the_soul_asks_for_one(projects):

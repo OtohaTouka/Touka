@@ -37,10 +37,11 @@ class Taken:
     """剛從 ``person`` 的哪個資料夾拿掉了什麼；``name`` 是記得的開放名稱.
 
     ``souls`` 是從名單拿掉的靈魂；``None`` 是專案不再用它，名單上還有它的靈魂照樣能用。
+    ``key`` 是 ``None``：這些靈魂哪一個資料夾都不能用了。
     """
 
     person: str
-    key: str
+    key: str | None
     name: str
     souls: frozenset[str] | None = None
 
@@ -76,7 +77,7 @@ def _gone(one: Taken, names: dict[str, str], keep: frozenset[str]) -> FolderGone
     folders = frozenset({one.name.casefold(), names.get(one.key, one.name).casefold()}) - others
     souls = keep if one.souls is None else one.souls
     shown = frozenset(shown_name(soul, "-") for soul in souls)
-    return FolderGone(folders, shown, others=one.souls is None)
+    return FolderGone(folders if one.key else None, shown, others=one.souls is None)
 
 
 class FolderRecheck:
@@ -88,14 +89,16 @@ class FolderRecheck:
 
     def look(self, taken: Iterable[Taken] = ()) -> _Look:
         """現在看一次；查不到的由背景再看。新的一次從頭算，不等背景睡完一分鐘."""
-        self._waiting |= frozenset(taken)
+        pairing = get_local_pairing_store().current()
+        new = {one for one in taken if pairing is not None and one.person == pairing.human_id}
+        self._waiting |= new
         found = self._look()
         if self._later is not None:
             self._later.cancel()
             self._later = None
         if found.unclear:
             self._later = spawn_logged(self._keep_looking(), name="local-folder-recheck")
-        return found
+        return found if new else _Look([])  # 沒拿掉什麼（只是改名、別人的）：還在停的和這次無關
 
     async def _keep_looking(self) -> None:
         for seconds in chain(LOOK_AGAIN_SECONDS, repeat(LOOK_AGAIN_SECONDS[-1])):
@@ -117,7 +120,7 @@ class FolderRecheck:
             return _Look([])
         bridge, seen, person = get_local_bridge(), Seen(), pairing.human_id
         unsure = bridge.withdraw_refused(seen)
-        # 換過配對的人刪自己的專案，不能停到現在這個人的
+        # 等的時候換過配對：不能停到現在這個人的
         taken = {one for one in self._waiting if one.person == person}
         picked = get_local_folder_souls().picked(person)
         # 名單讀不到就不知道誰還能用：現在算會停掉名單上本來就可以的
@@ -133,8 +136,7 @@ class FolderRecheck:
         blind = bridge.run_list().running is None and any(
             one.key not in only_files for one in taken
         )
-        # 這次沒有拿掉什麼（只是改名）、或拿掉的是別人的：還在停的和這次無關，不說也不等
-        return _Look(stopping if taken else [], blind or bool(waiting), unclear)
+        return _Look(stopping, blind or bool(waiting), unclear)
 
 
 @lru_cache(maxsize=1)

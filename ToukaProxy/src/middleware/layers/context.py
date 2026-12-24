@@ -60,10 +60,7 @@ async def _commands_start_in_project(project_id: str) -> bool:
 
 
 def _may_hear_names(ctx: PipelineContext) -> str | None:
-    """電腦上資料夾的名稱說給誰聽：本人在自己的對話裡，靈魂也沒有別的擁有者（ADR-0378 決定 6）.
-
-    群聊時身分還是人自己，這一段會原樣給每一位成員，所以不說。
-    """
+    """名稱說給誰聽（ADR-0378 決定 6）；群聊時身分還是人，這一段會給每位成員，所以不說."""
     person, soul = ctx.get("human_principal_id"), ctx.identity
     if not person or soul is None or soul.is_human or not asker_of(ctx, person).conversation:
         return None

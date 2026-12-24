@@ -52,7 +52,7 @@
 15. **專案一改就馬上再看一次**（`local_folder_recheck`）：拿掉一個資料夾、改回 Touka 裡、刪專案、刪帳號、清自己的資料、把對話搬離專案、靈魂多了別的擁有者。收回等人按的工作，停掉已經沒有依據的程式；還有別的依據的（被挑到）照樣跑。
     - 查不到的不停，由背景再看（先每 3 秒，之後每分鐘），直到查得到。
     - Touka 重開過、只有小幫手的回報認得的程式，照開放名稱找；停掉不在名單上的靈魂跑的。
-    - 存專案與刪專案的回應說還有幾個沒確認停下來。
+    - 存專案與刪專案的回應說還有幾個沒確認停下來；沒有拿掉資料夾的改動（例如改名）不等，也不說。
     - 每一個會改變「誰能用」的寫入都登記在測試裡，寫明誰會再看一次；多一個沒登記的，測試失敗。
 16. **把對話搬進電腦上的專案，等於替它的靈魂多給資料夾：只有專案主人能搬自己的對話。** 別人的（含管理員搬的）、沒有主人的舊對話都是 403；讀不到專案在哪裡時也不能搬。開新對話就好。
 17. **從小幫手收回整個資料夾時，這個人的專案也不再用它。** 整個拿掉，不留名稱；拿掉的是最後一個時，專案變成要重新選，原本在 Touka 裡的位置照樣留給它。不換專案世代，因為只會變窄。沒拿成就說出來（`projects_kept`）。
@@ -75,6 +75,6 @@
 
 ## 測試
 
-`tests/unit/test_project_place_security.py`（在哪裡、誰拿得到路徑、網頁端點）、`tests/unit/test_project_elsewhere_security.py`（指令、git、互審、子代理、離開許可、和 ADR-0377 合起來的順序）、`tests/unit/test_project_workspaces_security.py`（怎麼改：每一種改動、誰能改、舊分頁、等驗證時被改掉、讀不到）、`tests/unit/test_project_folders_in_use_security.py`（誰能用、查不到時）、`tests/unit/test_local_folder_recheck_security.py`（改了馬上停、搬對話、收回整個資料夾、登記表）、`tests/unit/local_helper/test_local_run_both_sides_security.py`（接上真的小幫手程式）、`test_project_space_binding_security.py`（原本的資料夾）；實際驗證 `ToukaChat/e2e-real/project-on-computer.spec.ts`。
+`tests/unit/test_project_place_security.py`（在哪裡、誰拿得到路徑、網頁端點）、`tests/unit/test_project_elsewhere_security.py`（指令、git、互審、子代理、離開許可、和 ADR-0377 合起來的順序）、`tests/unit/test_project_workspaces_security.py`（怎麼改：每一種改動、誰能改、舊分頁、等驗證時被改掉、讀不到）、`tests/unit/test_project_folders_in_use_security.py`（誰能用、查不到時）、`tests/unit/test_local_folder_recheck_security.py`（改了馬上停、搬對話、收回整個資料夾、登記表）、`tests/unit/local_helper/test_local_run_both_sides_security.py`（接上真的小幫手程式）、`test_project_space_binding_security.py`（原本的資料夾）；實際驗證 `ToukaChat/e2e-real/project-on-computer.spec.ts`、`local-runs.spec.ts`（專案的對話才用得到；跑到一半改回 Touka 裡就停）。
 
 *Last Updated: 2026-12-24*

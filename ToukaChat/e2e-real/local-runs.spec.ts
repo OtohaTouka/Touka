@@ -310,7 +310,7 @@ test("專案選了電腦上的資料夾：從專案開的對話才用得到；�
     await helper.open([GAMES]);
     await helper.report();
     await expect(page.getByText(LEASE_ON)).toBeVisible();
-    await expect(page.getByText("還沒選靈魂，現在誰都不能用。")).toBeVisible(); // 名單上誰都沒有，只靠專案
+    await expect(page.getByText(/^可以用的靈魂：.*ProjectRunSoul/)).toHaveCount(0); // 沒有勾它，只靠專案
     await placeProject(token, ...project, { computer: ["Games"] });
 
     await openChat(page);

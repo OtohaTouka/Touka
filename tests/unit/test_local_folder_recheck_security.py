@@ -271,12 +271,31 @@ async def test_its_old_name_may_be_another_folder_now(rig: LocalRig) -> None:
 async def test_a_soul_with_another_owner_is_found_without_the_list(
     rig: LocalRig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """它只靠專案用過，名單上沒有它；別的靈魂照樣跑."""
+    """它只靠專案用過，名單上誰都沒有，在哪個資料夾跑都停；別的靈魂照樣跑."""
     await _forgotten(rig)
+    await rig.souls.drop(PERSON, KEY, None)
     others = frozenset({"Project only"})
     monkeypatch.setattr(local_folder_settings, "souls_of_others", lambda _person: others)
     await local_folder_settings.forget_shared()
-    await _until(lambda: _stops(rig) == ["r2"])
+    await _until(lambda: sorted(_stops(rig)) == ["r2", "r3"])
+
+
+async def test_what_is_still_unsure_is_not_said_to_somebody_else(
+    rig: LocalRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """前一次還沒查清楚時，不相干的改動不說可能還有."""
+    await _forgotten(rig)
+
+    def broken(_self: Any) -> Any:
+        raise OSError
+
+    monkeypatch.setattr(type(rig.souls), "_load", broken)
+    assert (await look_again([OUT_OF_PROJECT])).unseen is True
+    assert await look_again() == Left()
+    assert await look_again([Taken("someone", KEY, FOLDER)]) == Left()
+    monkeypatch.setattr(recheck_module, "open_folders", broken)  # 看的時候出錯也一樣
+    assert await look_again() == Left()
+    assert (await look_again([OUT_OF_PROJECT])).unseen is True
 
 
 async def test_an_unreadable_list_stops_nobody_until_it_can_be_read(
