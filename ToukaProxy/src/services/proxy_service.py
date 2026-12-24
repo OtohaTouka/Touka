@@ -10,6 +10,7 @@ from typing import Any
 from src.core.exceptions import ErrorCode, ToukaException
 from src.middleware.layers.dev_channel import DevChannelLayer
 from src.middleware.layers.hooks import HookLayer
+from src.middleware.layers.local_folders import LocalFoldersLayer
 from src.middleware.layers.monitor import turn_session_id
 from src.models.identity import AgentIdentity
 from src.services import human_voice
@@ -20,7 +21,6 @@ from src.utils.async_db import SessionPersistenceError, session_service
 
 from ..middleware.layers.context import ContextLayer
 from ..middleware.layers.custom_model_layer import CustomModelLayer
-from ..middleware.layers.local_folders import LocalFoldersLayer
 from ..middleware.layers.monitor import MonitorLayer
 from ..middleware.layers.native_model_layer import NativeModelLayer
 from ..middleware.layers.skill import SkillLayer
