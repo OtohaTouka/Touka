@@ -1,16 +1,21 @@
 "use client";
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from "react-i18next";
 import { Loader2, Pencil, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { useProjects, type Project } from '@/hooks/useProjects';
+import type { LocalHelperFolders } from '@/hooks/settings/useLocalHelperFolders';
+import { useProjects, type Project, type ProjectSaveResult, type ProjectToSave } from '@/hooks/useProjects';
+import {
+    placeDraft, placeMissing, placeNotices, placeToSend, type PlaceEdit, type PlaceRead,
+} from '@/lib/project_place';
+import { ProjectComputerField, ProjectPlaceChoice } from './ProjectPlaceField';
 
-export interface ProjectFormValues {
-    name: string;
-    root_path: string;
-    description: string;
-}
+export type ProjectFormValues = Omit<ProjectToSave, 'id'>;
+
+/** 被改過了，或要重新選：手上的位置不能再用，要重讀。 */
+const isOutdated = (result: ProjectSaveResult) =>
+    !result.ok && (result.code === 'PROJECT_PLACE_CHANGED' || result.reason === 'folder_required');
 
 const FIELD_CLASS = "w-full bg-muted border-none rounded-xl p-3 focus:ring-2 ring-primary transition-all text-foreground";
 const LABEL_CLASS = "text-xs font-bold uppercase tracking-wider text-muted-foreground";
@@ -18,24 +23,55 @@ const LABEL_CLASS = "text-xs font-bold uppercase tracking-wider text-muted-foreg
 /**
  * 新增或編輯專案的表單；`request.project` 有值就是編輯，先填好它的內容。`request` 換物件就把焦點移到名稱欄：
  * 表單在清單上方，從下面的卡片按編輯時要捲上來，不然看起來像沒反應。
+ * 資料夾在哪裡（Touka 裡或電腦上，ADR-0378）打開時另外讀：讀到之前不能存；`project` 是清單裡最新的那一份。
  */
-export function ProjectForm({ request, onSave, onCancel }: {
+export function ProjectForm({ request, project, isAdmin, read, onComputer, onSave, onStale, onCancel }: {
     request: { project?: Project };
-    onSave: (values: ProjectFormValues) => Promise<void>;
+    project?: Project;
+    isAdmin: boolean;
+    /** 小幫手的名單；`null` 是不能問。 */
+    read: LocalHelperFolders | null;
+    /** 選了「我的電腦上」：要開始問小幫手。 */
+    onComputer: () => void;
+    onSave: (values: ProjectFormValues) => Promise<ProjectSaveResult>;
+    /** 手上的專案清單舊了，重抓好才繼續。 */
+    onStale: () => Promise<void>;
     onCancel: () => void;
 }) {
     const { t } = useTranslation();
-    const { project } = request;
     const nameRef = useRef<HTMLInputElement>(null);
-    const { fetchProjectSpace } = useProjects();
+    const rootRef = useRef<HTMLInputElement>(null);
+    const folderRef = useRef<HTMLInputElement>(null);
+    const { fetchProjectSpace, fetchProjectPlace } = useProjects();
     const [space, setSpace] = useState<string | null>(null);
+    const [found, setFound] = useState<PlaceRead | null>(null);
+    const [edit, setEdit] = useState<PlaceEdit>({});
+    const [missing, setMissing] = useState<ReturnType<typeof placeMissing>>(null);
+    const projectId = project?.id;
     // 專用空間登記前要清資料夾的工具暫存，最長 60 秒：存完之前不能再按一次
     const [isSaving, setIsSaving] = useState(false);
-    const [form, setForm] = useState<ProjectFormValues>({
-        name: project?.name ?? '',
-        root_path: project?.root_path ?? '',
-        description: project?.description ?? '',
-    });
+    const [form, setForm] = useState({ name: project?.name ?? '', description: project?.description ?? '' });
+
+    const draft = placeDraft(project, found, edit, isAdmin);
+    const known = !project || (found !== null && found.kind !== 'gone' && found.kind !== 'failed');
+    const notices = known ? placeNotices(project, found, draft) : [];
+    const change = (next: PlaceEdit) => {
+        if (next.to === 'computer') onComputer();
+        setMissing(null);
+        setEdit(current => ({ ...current, ...next }));
+    };
+
+    const readPlace = useCallback(async () => {
+        if (!projectId) return;
+        setFound(null);
+        const place = await fetchProjectPlace(projectId);
+        setEdit({});
+        setFound(place);
+        if (place.kind === 'gone') await onStale();
+    }, [projectId, fetchProjectPlace, onStale]);
+
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- 打開時讀一次資料夾在哪裡（非同步）
+    useEffect(() => { void readPlace(); }, [readPlace]);
 
     useEffect(() => { nameRef.current?.focus(); }, [request]);
 
@@ -46,13 +82,23 @@ export function ProjectForm({ request, onSave, onCancel }: {
     }, [fetchProjectSpace]);
 
     const save = async () => {
+        const lacking = placeMissing(form.name, draft);
+        setMissing(lacking);
+        if (lacking) {
+            ({ name: nameRef, root: rootRef, folders: folderRef })[lacking].current?.focus();
+            return;
+        }
         setIsSaving(true);
         try {
-            await onSave(form);
+            const result = await onSave({ ...form, ...placeToSend(found, draft) });
+            if (!isOutdated(result)) return;
+            await onStale();
+            await readPlace();
         } finally {
             setIsSaving(false);
         }
     };
+    const lacks = (field: typeof missing) => (missing === field ? t(`projects.place.missing.${field}`) : null);
 
     const Icon = project ? Pencil : Plus;
     return (
@@ -61,6 +107,7 @@ export function ProjectForm({ request, onSave, onCancel }: {
                 <Icon className="text-primary" size={20} />{' '}
                 {t(project ? 'projects.projects_view.edit_form_title' : 'projects.projects_view.create_form_title')}
             </h3>
+            {known && draft.ask === 'both' && <ProjectPlaceChoice draft={draft} onChange={change} />}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
                 <div className="space-y-2">
                     <label htmlFor="project-name" className={LABEL_CLASS}>{t('projects.projects_view.field_name_label')}</label>
@@ -70,34 +117,55 @@ export function ProjectForm({ request, onSave, onCancel }: {
                         className={`${FIELD_CLASS} scroll-mt-28`}
                         placeholder={t('projects.projects_view.field_name_placeholder')}
                         value={form.name}
-                        onChange={e => setForm({...form, name: e.target.value})}
+                        onChange={e => { setMissing(null); setForm({...form, name: e.target.value}); }}
                     />
+                    {lacks('name') && <p role="alert" className="text-sm text-destructive">{lacks('name')}</p>}
                 </div>
-                <div className="space-y-2 min-w-0">
+                {known && draft.ask !== 'nothing' && draft.to === 'touka' && <div className="space-y-2 min-w-0">
                     <label htmlFor="project-root" className={LABEL_CLASS}>{t('projects.projects_view.field_root_path_label')}</label>
                     <input
                         id="project-root"
-                        aria-describedby="project-root-help"
+                        ref={rootRef}
+                        aria-describedby="project-root-help project-notices"
                         className={FIELD_CLASS}
                         placeholder={space
                             ? t('projects.projects_view.field_root_path_example', { path: `${space}/MyApp` })
                             : t('projects.projects_view.field_root_path_placeholder')}
-                        value={form.root_path}
-                        onChange={e => setForm({...form, root_path: e.target.value})}
+                        value={draft.root}
+                        onChange={e => change({ root: e.target.value })}
                     />
+                    {lacks('root') && <p role="alert" className="text-sm text-destructive">{lacks('root')}</p>}
                     <div id="project-root-help" className="space-y-2 text-xs leading-relaxed break-words">
+                        {draft.lost && <p className="text-foreground">{t('projects.place.lost')}</p>}
                         {space && (
                             <p className="text-muted-foreground">
                                 {t('projects.projects_view.project_space_hint', { space })}
                             </p>
                         )}
-                        <div aria-live="polite">
-                            {project && form.root_path !== project.root_path && (
-                                <p className="text-foreground">{t('projects.projects_view.folder_change_notice')}</p>
-                            )}
-                        </div>
                     </div>
+                </div>}
+            </div>
+            {!known && (
+                <div className="mb-4 flex items-center gap-3 text-sm text-foreground" role="status">
+                    <p>{t(`projects.place.${found?.kind === 'gone' || found?.kind === 'failed' ? found.kind : 'reading'}`)}</p>
+                    {found?.kind === 'failed' && (
+                        <Button variant="outline" size="sm" onClick={() => void readPlace()}>{t('projects.place.read_again')}</Button>
+                    )}
                 </div>
+            )}
+            {known && draft.ask === 'nothing' && <p className="mb-4 text-sm text-foreground">{t('projects.place.elsewhere')}</p>}
+            {known && draft.ask !== 'nothing' && draft.to === 'computer' && (
+                <ProjectComputerField
+                    draft={draft}
+                    before={found?.kind === 'mine' ? found.place.folders : []}
+                    read={read}
+                    missing={lacks('folders')}
+                    focusRef={folderRef}
+                    onChange={change}
+                />
+            )}
+            <div id="project-notices" aria-live="polite" className="mb-4 space-y-2 text-xs leading-relaxed text-foreground">
+                {notices.map((notice) => <p key={notice}>{t(`projects.place.notice.${notice}`)}</p>)}
             </div>
             <div className="space-y-2 mb-6">
                 <label htmlFor="project-description" className={LABEL_CLASS}>{t('projects.projects_view.field_description_label')}</label>
@@ -111,7 +179,7 @@ export function ProjectForm({ request, onSave, onCancel }: {
             </div>
             <div className="flex justify-end gap-3">
                 <Button variant="ghost" onClick={onCancel} disabled={isSaving} className="rounded-xl font-bold">{t('projects.projects_view.cancel_button')}</Button>
-                <Button onClick={save} disabled={isSaving} className="rounded-xl px-8 font-bold">
+                <Button onClick={save} disabled={isSaving || !known} className="rounded-xl px-8 font-bold">
                     {isSaving && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
                     {t('projects.projects_view.save_button')}
                 </Button>

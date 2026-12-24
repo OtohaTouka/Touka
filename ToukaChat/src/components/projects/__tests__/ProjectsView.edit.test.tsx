@@ -13,10 +13,14 @@ const refreshProjects = vi.fn();
 const refreshSessions = vi.fn();
 const confirmToast = vi.fn();
 const fetchProjectSpace = vi.fn();
+const fetchProjectPlace = vi.fn();
+const SEEN = { seen: 'seen-1', to: 'touka' };
 const PROJECT = { id: 'proj-7', name: 'GameDev', root_path: 'D:/GameDev', description: '遊戲', updatedAt: 0 };
 const OTHER = { id: 'proj-8', name: 'Other', root_path: 'D:/Other', description: '', updatedAt: 0 };
 
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: { role: 'user' } }) }));
+vi.mock('@/hooks/settings/useLocalHelperFolders', () => ({ useLocalHelperFolders: () => ({ kind: 'loading' }) }));
 vi.mock('@/lib/providers/ChatProvider', () => ({ useChat: () => ({ handleNewSession: vi.fn() }) }));
 vi.mock('@/lib/providers/ModelProvider', () => ({ useModels: () => ({ availableModels: [] }) }));
 vi.mock('@/hooks/useConfirmToast', () => ({ useConfirmToast: () => ({ confirmToast }) }));
@@ -25,13 +29,15 @@ vi.mock('@/lib/providers/ProjectProvider', () => ({
   useProjects: () => ({ projects: [PROJECT, OTHER], isLoading: false, refreshProjects }),
 }));
 vi.mock('@/hooks/useProjects', () => ({
-  useProjects: () => ({ saveProject, deleteProject, downloadProject: vi.fn(), fetchProjectSpace }),
+  useProjects: () => ({ saveProject, deleteProject, downloadProject: vi.fn(), fetchProjectSpace, fetchProjectPlace }),
 }));
 
 const t = (key: string, options?: Record<string, unknown>) => i18n.t(`projects.projects_view.${key}`, options);
 const field = (key: string) => screen.getByLabelText(t(`${key}_label`));
-const openEdit = (project = PROJECT) =>
+/** 打開編輯，等讀到資料夾在哪裡（ADR-0378） */
+const openEdit = (project = PROJECT) => act(async () => {
   fireEvent.click(screen.getByRole('button', { name: t('edit_project_aria', { name: project.name }) }));
+});
 const save = () => fireEvent.click(screen.getByRole('button', { name: t('save_button') }));
 
 async function show() {
@@ -44,13 +50,16 @@ describe('ProjectsView', () => {
   beforeEach(() => {
     for (const mock of [saveProject, deleteProject, refreshProjects, refreshSessions, confirmToast]) mock.mockReset();
     fetchProjectSpace.mockReset().mockResolvedValue(null);
+    fetchProjectPlace.mockReset().mockResolvedValue({
+      kind: 'mine', place: { where: 'touka', chosen: false, folders: [], main: null, touka_root: '', seen: 'seen-1' },
+    });
     vi.mocked(toast.error).mockReset();
   });
 
   it('編輯：先填好原本的內容，存的是同一個編號，成功後重抓共用的清單', async () => {
     saveProject.mockResolvedValueOnce({ ok: true });
     await show();
-    openEdit();
+    await openEdit();
     expect(screen.getByText(t('edit_form_title'))).toBeInTheDocument();
     expect(field('field_name')).toHaveValue('GameDev');
     expect(field('field_root_path')).toHaveValue('D:/GameDev');
@@ -59,20 +68,20 @@ describe('ProjectsView', () => {
     save();
     await waitFor(() => expect(refreshProjects).toHaveBeenCalledTimes(1));
     expect(saveProject).toHaveBeenCalledWith({
-      id: 'proj-7', name: '落磚', root_path: 'D:/GameDev', description: '遊戲',
+      id: 'proj-7', name: '落磚', root_path: 'D:/GameDev', description: '遊戲', place: SEEN,
     });
     expect(screen.queryByText(t('edit_form_title'))).not.toBeInTheDocument();
   });
 
   it('換資料夾才提醒後果；只改名字不提醒，新增也不提醒', async () => {
     await show();
-    openEdit();
-    const notice = t('folder_change_notice');
+    await openEdit();
+    const notice = i18n.t('projects.place.notice.moved');
     fireEvent.change(field('field_name'), { target: { value: '落磚' } });
     expect(screen.queryByText(notice)).not.toBeInTheDocument();
     fireEvent.change(field('field_root_path'), { target: { value: 'D:/Moved' } });
     expect(screen.getByText(notice)).toBeInTheDocument();
-    expect(field('field_root_path')).toHaveAccessibleDescription(notice); // 報讀器也知道有後果
+    expect(field('field_root_path')).toHaveAccessibleDescription(expect.stringContaining(notice)); // 報讀器也知道有後果
     expect(screen.getByText(notice).parentElement).toHaveAttribute('aria-live', 'polite');
     fireEvent.click(screen.getByRole('button', { name: t('add_project_button') }));
     expect(field('field_root_path')).toHaveValue('');
@@ -82,11 +91,11 @@ describe('ProjectsView', () => {
 
   it('按編輯或新增：焦點移到名稱欄（表單在清單上方，不移就看不到）；再按同一個也回去，改到一半的不清掉', async () => {
     await show();
-    openEdit();
+    await openEdit();
     expect(field('field_name')).toHaveFocus();
     fireEvent.change(field('field_name'), { target: { value: '改到一半' } });
     field('field_description').focus();
-    openEdit();
+    await openEdit();
     expect(field('field_name')).toHaveFocus();
     expect(field('field_name')).toHaveValue('改到一半');
     fireEvent.click(screen.getByRole('button', { name: t('add_project_button') }));
@@ -95,8 +104,8 @@ describe('ProjectsView', () => {
 
   it('編輯中改按另一個專案的編輯：換成那一個的內容', async () => {
     await show();
-    openEdit();
-    openEdit(OTHER);
+    await openEdit();
+    await openEdit(OTHER);
     expect(field('field_name')).toHaveValue('Other');
   });
 
@@ -115,7 +124,7 @@ describe('ProjectsView', () => {
   it('存不了：說原因，表單留著改過的內容，不重抓', async () => {
     saveProject.mockResolvedValueOnce({ ok: false, code: 'VALIDATION_ERROR', reason: 'project_linked' });
     await show();
-    openEdit();
+    await openEdit();
     fireEvent.change(field('field_name'), { target: { value: '落磚' } });
     save();
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith(t('space_reasons.project_linked')));
@@ -127,11 +136,11 @@ describe('ProjectsView', () => {
     let finish: (value: { ok: boolean }) => void = () => {};
     saveProject.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
     await show();
-    openEdit();
+    await openEdit();
     save();
     expect(screen.getByRole('button', { name: t('save_button') })).toBeDisabled();
     expect(screen.getByRole('button', { name: t('cancel_button') })).toBeDisabled();
-    openEdit(OTHER);
+    await openEdit(OTHER);
     await act(async () => finish({ ok: true }));
     expect(refreshProjects).toHaveBeenCalledTimes(1);
     expect(saveProject).toHaveBeenCalledTimes(1);
@@ -148,7 +157,7 @@ describe('ProjectsView', () => {
     fireEvent.change(field('field_name'), { target: { value: '第一張' } });
     fireEvent.change(field('field_root_path'), { target: { value: 'D:/One' } });
     save();
-    openEdit(OTHER);
+    await openEdit(OTHER);
     add();
     fireEvent.change(field('field_name'), { target: { value: '第二張' } });
     await act(async () => finish({ ok: true }));
@@ -160,11 +169,11 @@ describe('ProjectsView', () => {
     let finish: (value: { ok: boolean }) => void = () => {};
     saveProject.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
     await show();
-    openEdit();
+    await openEdit();
     fireEvent.change(field('field_root_path'), { target: { value: 'D:/Moved' } });
     save();
-    openEdit(OTHER);
-    openEdit();
+    await openEdit(OTHER);
+    await openEdit();
     expect(field('field_root_path')).toHaveValue('D:/GameDev');
     await act(async () => finish({ ok: true }));
     expect(screen.queryByText(t('edit_form_title'))).not.toBeInTheDocument();
@@ -182,7 +191,7 @@ describe('ProjectsView', () => {
     await show();
     const pencil = screen.getByRole('button', { name: t('edit_project_aria', { name: PROJECT.name }) });
     pencil.focus();
-    openEdit();
+    await openEdit();
     fireEvent.click(screen.getByRole('button', { name: t('cancel_button') }));
     expect(pencil).toHaveFocus(); // 焦點回到剛才按的那張卡
     expect(screen.queryByText(t('edit_form_title'))).not.toBeInTheDocument();
@@ -193,9 +202,9 @@ describe('ProjectsView', () => {
     ['刪掉正在編輯的專案：重抓，表單收起（不然按儲存會把它建回來）', PROJECT, false],
     ['刪掉別的專案：重抓，編輯中的表單留著', OTHER, true],
   ])('%s', async (_name, deleted, stays) => {
-    deleteProject.mockResolvedValueOnce(true);
+    deleteProject.mockResolvedValueOnce({ ok: true });
     await show();
-    openEdit();
+    await openEdit();
     fireEvent.click(screen.getByRole('button', { name: t('delete_project_aria', { name: deleted.name }) }));
     await act(async () => { await confirmToast.mock.calls[0][1](); });
     expect(deleteProject).toHaveBeenCalledWith(deleted.id);
@@ -205,7 +214,7 @@ describe('ProjectsView', () => {
   });
 
   it('刪不掉：提示，不重抓', async () => {
-    deleteProject.mockResolvedValueOnce(false);
+    deleteProject.mockResolvedValueOnce({ ok: false });
     await show();
     fireEvent.click(screen.getByRole('button', { name: t('delete_project_aria', { name: PROJECT.name }) }));
     await act(async () => { await confirmToast.mock.calls[0][1](); });

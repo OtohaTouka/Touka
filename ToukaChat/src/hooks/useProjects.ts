@@ -5,15 +5,21 @@ import { getSystemEpoch, getSystemNow } from '@/lib/time_utils';
 import { getResponseDetailString, getResponseErrorCode, logSSOTError } from '@/lib/error_handler';
 import type { ProjectSaveFailure } from '@/lib/project_save_wording';
 import { projectDownloadFileName, type ProjectDownloadFailure } from '@/lib/project_download';
-import type { Project } from '@/lib/types';
+import type { PlaceRead } from '@/lib/project_place';
+import type { Project, ProjectPlaceWish } from '@/lib/types';
 
 // O-fix: Project is the SSOT type in lib/types; re-exported here so existing
 // `import { Project } from '@/hooks/useProjects'` consumers keep working without
 // a second, drift-prone declaration.
 export type { Project };
 
-/** 存專案的結果：成功，或被拒絕（帶伺服器給的錯誤碼與原因；斷線時兩個都沒有）。 */
-export type ProjectSaveResult = { ok: true } | ({ ok: false } & ProjectSaveFailure);
+/** 存好之後，在電腦上跑的程式停了沒（ADR-0378）：還沒確認停下來的有幾個、是不是看不到。 */
+export interface LeftRunning { still_stopping: number; unseen: boolean }
+
+/** 存或刪專案的結果：成功，或被拒絕（帶伺服器給的錯誤碼與原因；斷線時兩個都沒有）。 */
+export type ProjectSaveResult = { ok: true; left?: LeftRunning } | ({ ok: false } & ProjectSaveFailure);
+
+export type ProjectToSave = Pick<Project, 'id' | 'name' | 'root_path' | 'description'> & { place?: ProjectPlaceWish };
 
 /** 下載的 zip 交給瀏覽器後，blob 網址留多久才放掉。 */
 const DOWNLOAD_URL_LIFETIME_MS = 40_000;
@@ -61,7 +67,7 @@ export interface ProjectOverview {
 
 /** 專案的動作；清單在 `ProjectProvider`，存檔或刪除成功後由呼叫端重抓。 */
 export function useProjects() {
-    const saveProject = async (project: Omit<Project, 'updatedAt'>): Promise<ProjectSaveResult> => {
+    const saveProject = async (project: ProjectToSave): Promise<ProjectSaveResult> => {
         try {
             const proxyUrl = getActiveProxyUrl();
             const payload = {
@@ -81,26 +87,43 @@ export function useProjects() {
                 logSSOTError(new Error(`projects/save failed: HTTP ${res.status}`), "useProjects:saveProject");
                 return { ok: false, ...failure };
             }
-            return { ok: true };
+            return { ok: true, left: await res.json() };
         } catch (error) {
             logSSOTError(error, "useProjects:saveProject");
             return { ok: false };
         }
     };
 
-    const deleteProject = async (id: string) => {
+    const deleteProject = async (id: string): Promise<ProjectSaveResult> => {
         try {
             const proxyUrl = getActiveProxyUrl();
             const res = await fetchTouka(proxyUrl, `/v1/ui/projects/${id}`, { method: 'DELETE' });
             if (!res.ok) {
-                throw new Error(`projects/delete failed: HTTP ${res.status}`);
+                const failure = await responseFailure(res);
+                logSSOTError(new Error(`projects/delete failed: HTTP ${res.status}`), "useProjects:deleteProject");
+                return { ok: false, ...failure };
             }
-            return true;
+            return { ok: true, left: await res.json() };
         } catch (error) {
             logSSOTError(error, "useProjects:deleteProject");
-            return false;
+            return { ok: false };
         }
     };
+
+    /** 專案的資料夾在哪裡，和改它時要送回去的比對碼；只有主人讀得到，不是主人的說出是哪一種（ADR-0378）。 */
+    const fetchProjectPlace = useCallback(async (id: string): Promise<PlaceRead> => {
+        try {
+            const res = await fetchTouka(getActiveProxyUrl(), `/v1/ui/projects/${encodeURIComponent(id)}/place`);
+            if (res.ok) return { kind: 'mine', place: await res.json() };
+            const { reason } = await responseFailure(res);
+            if (reason === 'not_your_project') return { kind: 'theirs' };
+            if (reason === 'project_has_no_owner') return { kind: 'nobodys' };
+            return { kind: res.status === 403 ? 'gone' : 'failed' };
+        } catch (error) {
+            logSSOTError(error, "useProjects:fetchProjectPlace");
+            return { kind: 'failed' };
+        }
+    }, []);
 
     // 下載專用空間的專案（ADR-0332 PR B）：經 fetchTouka 帶登入拿 zip，交給瀏覽器存檔；
     // 不做帶 token 的下載連結。
@@ -134,6 +157,7 @@ export function useProjects() {
         try {
             const proxyUrl = getActiveProxyUrl();
             const res = await fetchTouka(proxyUrl, `/v1/ui/projects/${projectId}/overview`);
+            if (!res.ok) throw new Error(`projects/overview failed: HTTP ${res.status}`);
             return await res.json();
         } catch (error) {
             logSSOTError(error, "useProjects:fetchProjectOverview");
@@ -145,6 +169,7 @@ export function useProjects() {
         try {
             const proxyUrl = getActiveProxyUrl();
             const res = await fetchTouka(proxyUrl, `/v1/ui/projects/${projectId}/files`);
+            if (!res.ok) throw new Error(`projects/files failed: HTTP ${res.status}`);
             const data = await res.json();
             return data.tree || [];
         } catch (error) {
@@ -197,6 +222,7 @@ export function useProjects() {
     return {
         saveProject,
         deleteProject,
+        fetchProjectPlace,
         downloadProject,
         fetchProjectOverview,
         fetchProjectFiles,
