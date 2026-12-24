@@ -113,10 +113,11 @@ export function ChatArea({
     () => [...linearMessages].reverse().find((msg) => msg.role === 'user')?.id ?? null,
     [linearMessages],
   );
-  const footer = React.useMemo(
-    () => ({ sessionId: activeSessionId || '', lastUserMessageId, isIDE }),
-    [activeSessionId, lastUserMessageId, isIDE],
-  );
+  const [noticeArea, setNoticeArea] = React.useState<HTMLDivElement | null>(null);
+  const footer = React.useMemo(() => ({
+    sessionId: activeSessionId || '', lastUserMessageId, isIDE, noticeArea,
+    revision: currentSession?.revision, incognito: currentSession?.incognito === true,
+  }), [activeSessionId, lastUserMessageId, isIDE, noticeArea, currentSession?.revision, currentSession?.incognito]);
   // 對話左側的訊息導覽列：手機版與 IDE 不顯示（捲動範圍照收、不重繪）
   const isMobile = useIsMobile();
   const navEnabled = !isIDE && !isMobile;
@@ -216,15 +217,18 @@ export function ChatArea({
     if (isSending && virtuosoRef.current) {
       virtuosoRef.current.scrollToIndex({
         index: linearMessages.length - 1,
+        align: 'end', // 停在開頭的話，回覆長過畫面就不在底部，之後不再跟著新內容
         behavior: 'auto',
       });
     }
   }, [messagesCount, isSending]);
 
-  // 組件掛載時滾動到底部
+  // 組件掛載時滾動到底部；回覆中由上面那段捲（這裡捲到的是最後一則的開頭）
+  const sendingNow = React.useRef(isSending);
+  React.useEffect(() => { sendingNow.current = isSending; }, [isSending]);
   React.useEffect(() => {
     const timer = setTimeout(() => {
-      virtuosoRef.current?.scrollToIndex({
+      if (!sendingNow.current) virtuosoRef.current?.scrollToIndex({
         index: linearMessages.length - 1,
         behavior: 'auto',
       });
@@ -316,6 +320,10 @@ export function ChatArea({
         ref={virtuosoRef}
         data={linearMessages}
         atBottomStateChange={handleScroll}
+        // followOutput 只在訊息變長時跟；下面的區塊變高（例如任務清單出現）也要跟，人往上捲了就不動
+        totalListHeightChanged={() => {
+          if (isSending && !showScrollBottom) virtuosoRef.current?.scrollToIndex({ index: 'LAST', align: 'end' });
+        }}
         rangeChanged={messageNav.onRangeChanged}
         initialTopMostItemIndex={Math.max(0, linearMessages.length - 1)}
         followOutput={(isAtBottom) => {
@@ -327,7 +335,8 @@ export function ChatArea({
         )}
         components={{
           Header: () => (
-            <div className="flex flex-col gap-4 mb-4">
+            // 間隔放裡面（pb）：外距量不到，捲動會停在離底部差一截的地方，之後就不跟著新內容
+            <div className="flex flex-col gap-4 pb-4">
               {currentProject && (
                 <div className="flex items-center gap-2 p-3 bg-primary/5 border border-primary/20 rounded-xl text-primary font-medium text-sm">
                   <Folder size={18} />
@@ -430,6 +439,7 @@ export function ChatArea({
         "bg-transparent shrink-0",
         isIDE ? "p-3" : "p-6"
       )}>
+        <div ref={setNoticeArea} className="mb-2 empty:hidden" />
         <div className="flex justify-end mb-1 px-1">
           <ContextMeter messages={linearMessages} />
         </div>

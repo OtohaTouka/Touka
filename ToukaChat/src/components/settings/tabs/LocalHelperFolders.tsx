@@ -1,17 +1,20 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { useLocalFolderRevoke, type RevokeOutcome } from "@/hooks/settings/useLocalFolderRevoke";
+import { useLocalFolderSouls } from "@/hooks/settings/useLocalFolderSouls";
 import type { LocalHelperFolders as Folders } from "@/hooks/settings/useLocalHelperFolders";
 import type { ErrorCode } from "@/lib/error_codes";
-import type { LocalFolderEntry, LocalFolderList, LocalHelperStatus, LocalRevokeRequest } from "@/lib/types";
+import type { LocalFolderPage, LocalFolderView, LocalHelperStatus, LocalRevokeRequest } from "@/lib/types";
+import { LocalFolderSouls, LocalSoulsNotice } from "./LocalFolderSouls";
 import { LocalHelperFolderRow } from "./LocalHelperFolderRow";
+import { LocalRememberedFolders } from "./LocalRememberedFolders";
 
 const PREFIX = "settings.local_helper_tab.";
 const RESULT_PREFIX = `${PREFIX}revoke_result.`;
 
 // 清單以外的狀態各說一句；只有 ok 才有清單（ADR-0330）
-const LIST_STATE_MESSAGES: Record<Exclude<LocalFolderList["state"], "ok">, string> = {
+const LIST_STATE_MESSAGES: Record<Exclude<LocalFolderPage["state"], "ok">, string> = {
     offline: "folders_offline",
     waiting: "folders_waiting",
     stale: "folders_stale",
@@ -52,13 +55,16 @@ function revokeMessage(outcome: RevokeOutcome): Message {
         return { key: (outcome.code && REVOKE_DENIED_MESSAGES[outcome.code]) || "denied" };
     }
     if (outcome.kind === "failed") return { key: "unknown" };
-    const { status, code, name, removed } = outcome.result;
-    if (status === "done") return { key: removed ? "removed" : "read_only", values: { name: name ?? "" } };
+    const { status, code, name, removed, souls_kept } = outcome.result;
+    if (status === "done") {
+        const key = souls_kept ? "removed_souls_kept" : removed ? "removed" : "read_only";
+        return { key, values: { name: name ?? "" } };
+    }
     return { key: (code && REVOKE_CODE_MESSAGES[code]) || "unknown" };
 }
 
 interface Asking {
-    folder: LocalFolderEntry;
+    folder: LocalFolderView;
     change: LocalRevokeRequest["change"];
 }
 
@@ -72,21 +78,29 @@ interface LocalHelperFoldersProps {
 /**
  * 小幫手開放了哪些資料夾（ADR-0330）：完整路徑只給配對的人看，以小幫手主視窗為準。
  * 這裡只能縮小（拿掉、改成只能讀，2b），按了先確認；加回或改回可以改要到主視窗。
- * 配對了、小幫手開著時才顯示；送出中或已有結果時，小幫手斷線也繼續顯示結果。
+ * 配對了就顯示：小幫手沒連上時看不到開放了哪些，但看得到還記得給哪些靈魂用、可以先拿掉（ADR-0376）。
  */
 export function LocalHelperFolders({ status, folders, onChanged }: LocalHelperFoldersProps) {
     const { t } = useTranslation();
-    const visible = status.paired && status.online;
     const [asking, setAsking] = useState<Asking | null>(null);
     const { pending, outcome, revoke } = useLocalFolderRevoke();
+    const souls = useLocalFolderSouls();
+    const [outdated, setOutdated] = useState<Folders | null>(null);
+    const latest = useRef(folders);
+    useEffect(() => {
+        latest.current = folders;
+    }, [folders]);
 
-    // 送出中或已有結果時，小幫手斷線也繼續顯示，結果才看得到；清單與確認只在連線時顯示
-    if (!visible && !pending && outcome === null) return null;
+    if (!status.paired) return null;
 
-    const message = visible ? notice(folders) : null;
-    const list = visible && folders.kind === "loaded" && folders.data.state === "ok" ? folders.data : null;
+    const read = folders.kind === "loaded" ? folders.data : null;
+    // 剛斷線、還沒重讀的那幾秒，手上的清單不算
+    const list = status.online && read?.state === "ok" ? read : null;
+    const message = !status.online && read ? LIST_STATE_MESSAGES.offline : notice(folders);
     const shown = list?.folders ?? [];
     const result = outcome ? revokeMessage(outcome) : null;
+    // 改完、還沒重讀好：畫面上還是改之前的，先不能再勾
+    const soulsPending = souls.pending || outdated === folders;
 
     const question = ({ folder, change }: Asking) => {
         if (change === "read_only") return "folders_confirm_read_only";
@@ -99,23 +113,40 @@ export function LocalHelperFolders({ status, folders, onChanged }: LocalHelperFo
         if (next.kind === "result" && next.result.status === "done") onChanged();
     };
 
+    const changeSouls = async (id: string, names: string[], give: boolean) => {
+        await souls.change(id, names, give);
+        setOutdated(latest.current);
+        onChanged();
+    };
+    const soulsNotice = <LocalSoulsNotice outcome={souls.outcome} />;
+
     return (
         <div className="space-y-2">
             <p className="text-sm font-bold text-foreground">{t(`${PREFIX}folders_heading`)}</p>
             <p className="text-xs text-muted-foreground">{t(`${PREFIX}folders_help`)}</p>
             {message && <p className="text-sm text-muted-foreground">{t(`${PREFIX}${message}`)}</p>}
             {list?.exposed && <p className="text-sm text-destructive">{t(`${PREFIX}folders_exposed`)}</p>}
+            {read?.souls_unreadable && <p className="text-sm text-destructive">{t(`${PREFIX}souls.unreadable`)}</p>}
             {list && shown.length === 0 && <p className="text-sm text-muted-foreground">{t(`${PREFIX}folders_empty`)}</p>}
             {list && shown.length > 0 && (
                 <ul className="space-y-2">
-                    {shown.map((folder, index) => (
+                    {shown.map((folder) => (
                         <LocalHelperFolderRow
-                            key={`${index}:${folder.path}`}
+                            key={folder.id}
                             folder={folder}
                             canChange={!list.exposed}
                             disabled={pending}
                             onAsk={(change) => setAsking({ folder, change })}
-                        />
+                        >
+                            <LocalFolderSouls
+                                folder={folder}
+                                choices={list.choices ?? []}
+                                pending={soulsPending}
+                                onChange={(names, give) => void changeSouls(folder.id, names, give)}
+                            >
+                                {souls.target === folder.id && soulsNotice}
+                            </LocalFolderSouls>
+                        </LocalHelperFolderRow>
                     ))}
                 </ul>
             )}
@@ -125,7 +156,13 @@ export function LocalHelperFolders({ status, folders, onChanged }: LocalHelperFo
             {list && list.omitted > 0 && (
                 <p className="text-xs text-muted-foreground">{t(`${PREFIX}folders_omitted`, { count: list.omitted })}</p>
             )}
-            {visible && asking && (
+            <LocalRememberedFolders
+                remembered={read?.remembered ?? []}
+                pending={soulsPending}
+                onForget={(folder) => void changeSouls(folder.id, folder.souls, false)}
+            />
+            {folders.kind !== "denied" && !shown.some((folder) => folder.id === souls.target) && soulsNotice}
+            {list && asking && (
                 <div className="space-y-2">
                     <p className="text-sm text-foreground">
                         {t(`${PREFIX}${question(asking)}`, { name: asking.folder.name })}

@@ -17,7 +17,7 @@ import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from src.adapters.schemas import OpenAIChatRequest
-from src.models.away_permit import MAX_GOAL_CHARS
+from src.models.away_permit import MAX_GOAL_CHARS, AwayPermitView
 from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity
 from src.routers import away_permit as permit_router
@@ -141,7 +141,25 @@ async def test_opening_starts_a_permit_and_leaves_at_once(site: Site) -> None:
     assert shown == {
         "goal": GOAL, "max_total_usd": 10.0, "max_rounds": 60, "spent_usd": 0.0,
         "opened_at": NOW, "expires_at": NOW + 3 * 3600, "ended_at": None, "ended_reason": None,
+        "expires_in_seconds": 10800.0,
     }  # 帳號記號、專案世代、資料夾、許可編號都不給
+
+
+async def test_the_seconds_left_come_from_the_server(site: Site) -> None:
+    """還有多久由伺服器算，畫面不拿自己的時鐘比；結束了是 0，不會是負的."""
+
+    async def left() -> float:
+        return (await site.ask("GET")).json()["permit"]["expires_in_seconds"]
+
+    await site.turn()
+    opened = (await site.open(body={"hours": 3})).json()
+    assert await left() == 10800
+    site.away.now += 3600
+    assert await left() == 7200
+    assert (await site.ask("DELETE")).status_code == 200
+    assert await left() == 0
+    site.away.now = NOW + 3 * 3600 + 5  # 剛過期、還沒有人把它結束
+    assert AwayPermitView.model_validate(opened).expires_in_seconds == 0
 
 
 async def test_already_away_can_still_open(site: Site) -> None:

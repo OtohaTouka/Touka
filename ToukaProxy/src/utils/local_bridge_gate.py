@@ -24,6 +24,9 @@ AVAILABILITY_NO_LEASE: Final = "no_lease"
 AVAILABILITY_NO_FOLDER: Final = "no_folder"
 AVAILABILITY_OLD_HELPER: Final = "old_helper"
 AVAILABILITY_SHARED_SOUL: Final = "shared_soul"
+AVAILABILITY_NOT_CHOSEN: Final = "not_chosen"  # 開放的資料夾都沒有挑這個靈魂（ADR-0376）
+AVAILABILITY_PROGRAMS_ONLY: Final = "programs_only"  # 挑給它的都是可以跑程式的
+AVAILABILITY_SEE_HELPER: Final = "see_helper"  # 暫停中，或小幫手沒列出來：原因在它的主視窗
 
 # 這一輪的起點（``LocalTurn``）：只由聊天端點在驗過登入卡、確認對話是他的之後寫一次。群聊成員與
 # 子代理的 ctx 是複製來的，要清成 ``None``
@@ -63,8 +66,11 @@ def local_files_availability(
     pairing: Any,
     online: bool,
     has_other_owner: Callable[[AgentIdentity, str], bool],
+    folders: Callable[[AgentIdentity, str], str],
 ) -> str:
-    """列出工具（offered）、不列但告訴配對本人原因（offline、shared_soul）、什麼都不說（hidden）。
+    """列出工具（offered）、什麼都不說（hidden）、不列但告訴配對本人原因（其他）。
+
+    ``folders`` 說這個靈魂有沒有資料夾可用（``local_folder_access.files_state``），前面都過了才問。
 
     這一輪超過 1 小時沒操作（ADR-0366）時 hidden：降級後不碰使用者電腦上的檔案。
     """
@@ -78,7 +84,7 @@ def local_files_availability(
     # 別人擁有的靈魂看得到自己的對話和記憶，讀進來的檔案就等於給了那個人
     if has_other_owner(ctx["identity"], pairing.human_id):
         return AVAILABILITY_SHARED_SOUL
-    return AVAILABILITY_OFFERED if online else AVAILABILITY_OFFLINE
+    return folders(ctx["identity"], pairing.human_id) if online else AVAILABILITY_OFFLINE
 
 
 def local_run_availability(
@@ -88,14 +94,15 @@ def local_run_availability(
     human_id: str | None,
     helper_version: str | None,
     lease: str | None,
-    has_folder: bool,
     has_other_owner: Callable[[AgentIdentity, str], bool],
+    folders: Callable[[AgentIdentity, str], str],
     own_turn: bool = True,
 ) -> str:
     """能不能在使用者電腦上跑程式；列出工具和每次執行都問這一個.
 
     看登入的那個人（``ui_requester``），不看 ``X-Agent-ID``。``own_turn`` 只有執行時才知道
-    （``own_web_turn``）：列工具的時候，這一輪的串流還沒建好。
+    （``own_web_turn``）：列工具的時候，這一輪的串流還沒建好。``folders`` 是
+    ``local_folder_access.programs_state``。
     """
     turn, requester = ctx.get(LOCAL_TURN_KEY), ctx.get("ui_requester")
     if (
@@ -116,6 +123,6 @@ def local_run_availability(
         return AVAILABILITY_SHARED_SOUL
     if not helper_runs_commands(helper_version):
         return AVAILABILITY_OLD_HELPER
-    if lease is None:
-        return AVAILABILITY_NO_LEASE
-    return AVAILABILITY_OFFERED if has_folder else AVAILABILITY_NO_FOLDER
+    state = folders(ctx["identity"], human_id)
+    # 沒有挑這個靈魂的話，開了租約它也用不到
+    return AVAILABILITY_NO_LEASE if lease is None and state != AVAILABILITY_NOT_CHOSEN else state

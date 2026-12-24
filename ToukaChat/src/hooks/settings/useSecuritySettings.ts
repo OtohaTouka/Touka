@@ -107,7 +107,7 @@ export function useSecuritySettings() {
             const res = await fetchTouka(proxyUrl, "/v1/autonomy", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                // 離開許可（ADR-0374）還沒有設定畫面：不送，後端沿用現值，舊分頁才不會把關掉的開關又打開
+                // 離開許可（ADR-0374）由它自己那一塊存：這裡不送，後端沿用現值，舊分頁才不會把關掉的開關又打開
                 body: JSON.stringify({ ...newAuto, relaxations, away_permit: undefined })
             });
             if (res.ok) {

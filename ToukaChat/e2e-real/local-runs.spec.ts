@@ -29,6 +29,13 @@ function stopButton(page: Page) {
   return page.getByRole("button", { name: /^停止/ });
 }
 
+/** 在設定頁勾哪個靈魂能用「Games」（ADR-0376）：開放了也要勾，它才用得到。 */
+async function letUse(page: Page, soul: string): Promise<void> {
+  await page.getByRole("button", { name: "選哪些靈魂可以用「Games」" }).click();
+  await page.getByRole("checkbox", { name: soul }).click();
+  await expect(page.getByText(new RegExp(`^可以用的靈魂：.*${soul}`))).toBeVisible(); // 前面的測試勾過的也會記得
+}
+
 async function shotOf(page: Page, info: TestInfo, step: string, text: string | RegExp): Promise<void> {
   await shot(page, info, step, page.getByText(text).first());
 }
@@ -52,13 +59,21 @@ test("小幫手還不能跑程式時說清楚；能跑了就說沒有租約、�
 });
 
 test("租約：開著、暫停、要求結束、小幫手說結束了", async ({ page, request }, info) => {
+  await createSoul(await adminLogin(), "LeaseSoul", ["local_terminal"]);
   await withHelper(page, request, async (helper) => {
     const lease = newNonce();
     helper.lease = lease;
     await helper.open([GAMES]);
     await helper.report();
     await expect(page.getByText(LEASE_ON)).toBeVisible();
-    await expect(page.getByText("（做完了）")).toHaveCount(2);
+    await expect(page.getByText("（做完了）")).toHaveCount(1);
+    await expect(page.getByText("還沒選靈魂，現在誰都不能用。")).toBeVisible();
+    await letUse(page, "LeaseSoul");
+    await expect(page.getByText("（做完了）")).toHaveCount(2); // 開放好、也選了靈魂才算
+    await shotOf(page, info, "souls", "可以用的靈魂：LeaseSoul");
+    await page.getByRole("checkbox", { name: "LeaseSoul" }).click(); // 拿掉
+    await expect(page.getByText("還沒選靈魂，現在誰都不能用。")).toBeVisible();
+    await expect(page.getByText("（做完了）")).toHaveCount(1);
     await expect(page.getByText("可以跑程式", { exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: /改成只能看$/ })).toHaveCount(0);
     await shotOf(page, info, "on", LEASE_ON);
@@ -188,7 +203,11 @@ test("從對話跑：畫面與側欄說在等小幫手，重新整理還在；�
   await disableHooks(token);
   await resetRecorders();
   await createSoul(token, "LocalRunSoul", ["local_terminal"]);
-  await seedChats(token, [{ id: "local-run", title: "跑遊戲", agentId: "LocalRunSoul", updatedAt: 1 }]);
+  await createSoul(token, "UnpickedSoul", ["local_terminal"]);
+  await seedChats(token, [
+    { id: "local-run", title: "跑遊戲", agentId: "LocalRunSoul", updatedAt: 2 },
+    { id: "not-picked", title: "沒有選的靈魂", agentId: "UnpickedSoul", updatedAt: 1 },
+  ]);
   await withHelper(page, request, async (helper) => {
     const output = Buffer.from("e2e 完成\n");
     let press = () => {};
@@ -210,8 +229,19 @@ test("從對話跑：畫面與側欄說在等小幫手，重新整理還在；�
     await helper.open([GAMES]);
     await helper.report();
     await expect(page.getByText(LEASE_ON)).toBeVisible(); // 這一輪開始時就要有租約
+    await letUse(page, "LocalRunSoul");
 
+    // 沒有選的靈魂：同一個人、同一個資料夾，沒有工具，但知道要請他做什麼
     await openChat(page);
+    await clickChatInList(page, "沒有選的靈魂");
+    await sendMessage(page, "這個靈魂可以跑程式嗎？");
+    const asking = async () => (await modelCalls()).find(({ turnText }) => turnText.includes("這個靈魂可以跑程式嗎"));
+    await expect.poll(asking).toBeTruthy();
+    const unpicked = (await asking())!;
+    expect(unpicked.tools).not.toContain("local_terminal");
+    expect(unpicked.allText).toMatch(/local_terminal[^\n]*還沒有給這個靈魂用/);
+    expect(unpicked.allText).not.toContain("Games"); // 資料夾的名稱也不說
+
     await clickChatInList(page, "跑遊戲");
     await sendMessage(page, localRunRequest("Games"));
     const waiting = page.getByText("等你到小幫手按：local_terminal");
@@ -222,6 +252,8 @@ test("從對話跑：畫面與側欄說在等小幫手，重新整理還在；�
     await expect(where).toBeVisible();
     expect(await where.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true); // 沒有被參數擠到看不見
     await expect(approveButton(page)).toHaveCount(0); // 要在小幫手按，網頁不能有核准卡
+    const first = (await modelCalls()).find(({ turnText }) => turnText.includes(localRunRequest("Games")))!;
+    expect(first.allText).toMatch(/<local_folders>[^]*"Games": run programs with local_terminal/); // 不用先問就知道有這個資料夾
     expect(asked?.args).toMatchObject({ folder: "Games", command: "python -", input: "print('e2e')", lease: helper.lease });
     expect(asked?.decision).toMatchObject({ decided_by: "helper_prompt", signature: runStamp(helper.key, asked!) });
     await shot(page, info, "waiting");
