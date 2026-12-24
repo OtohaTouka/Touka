@@ -421,7 +421,7 @@
 | 形象來源（ADR-0351）：資料夾與入口名稱、入口與張數與合計上限、資料夾第一層項數、略過與讀不了的原因代碼、版本長度；每人同時數 | `src/services/avatar_source.py`（`AVATAR_DIR`、`AVATAR_ENTRY`、`MAX_AVATAR_ENTRY_BYTES`、`MAX_AVATAR_IMAGES`、`MAX_AVATAR_TOTAL_BYTES`、`MAX_AVATAR_DIR_ENTRIES`、`HASH_CACHE_SIZE`、`VERSION_CHARS`）；`src/routers/avatar.py`（`MAX_IMAGE_READS`）；表 `avatar_sources` 的讀寫 `src/utils/avatar_sources_db.py`，建表、失效、家紀錄與刪專案在 `src/utils/async_db.py` | `routers/avatar.py`；前端形象（PR 4） |
 | 硬地板類別（F1–F8）與「只有人能核准」的類別（程式常數，設定檔關不掉） | `src/utils/hard_floor.py`（`classify_hard_floor`、`HUMAN_ONLY_CATEGORIES`） | `AuthPoliciesConfig.evaluate` 最前面（Gate 2、`classify_command`、MCP MRTR、工具廣告都經過它） |
 | 照 shell 規則拆句、去掉引號（底線與只看不改共用；ADR-0371） | `src/utils/shell_parse.py`（`shell_statements`、`shell_words`、`substitutions`） | `hard_floor`（F8 與 find）、`readonly_command` |
-| 動態 shell 看不看得懂、每一種平常寫法（放寬用，看不懂就停；和底線的拆句器刻意分開；ADR-0375） | `src/utils/dynamic_shell.py`（`plain_forms`、三個上限）；哪些程式會把參數或輸入再當指令跑 `hard_floor.PROGRAM_STARTERS` | `models/safety._human_only_shell`（拿底線與黑名單判每一種） |
+| 動態 shell 看不看得懂、每一種平常寫法（放寬用，看不懂就停；和底線的拆句器刻意分開；ADR-0375） | `src/utils/dynamic_shell.py`（`plain_forms`、四個上限）；哪些程式會把參數或輸入再當指令跑 `hard_floor.PROGRAM_STARTERS` | `models/safety._human_only_shell`（拿底線與黑名單判每一種） |
 | `HUMAN_ONLY` 無人在場的錯誤 | `approval_flow.human_only_unavailable_error` | `ToolExecutor` |
 | 三種模式名稱與舊值讀取對照 | `src/utils/auth_mode.py`（`AuthMode`、`AUTH_MODE_READ_MAP`、`normalize_auth_mode`） | 儲存層讀取、ToolLayer、`ui_sessions`、`debug`、`heartbeat`、MCP MRTR；前端型別來自 openapi |
 | 無痕一律 Manual | `auth_mode.enforce_incognito_manual` | ToolLayer（所有模式來源之後最後套一次）、`subagent_tools._run_subagent`（子代理執行 ctx） |

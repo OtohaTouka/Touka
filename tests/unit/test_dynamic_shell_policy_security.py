@@ -249,6 +249,10 @@ def test_yolo_heredocs_and_substitutions_still_escalate():
     assert _classify("true; echo $(id)", "YOLO", **on) == "CONFIRM"
 
 
+def _script(lines: int) -> str:
+    return "cat > a.py <<'E'\n" + "a = 1\n" * lines + "E\npython3 a.py; echo $?"
+
+
 @pytest.mark.parametrize(
     ("wording", "refused", "reviewed"),
     [
@@ -272,6 +276,13 @@ def test_yolo_heredocs_and_substitutions_still_escalate():
         ("( )", "(cd a && ls) > o", "cd a && ls > o"),
         ("{ }", "{ ls; } > o", "ls > o"),
         ("[[ ]]", "[[ -f a ]] && ls > o", "[ -f a ] && ls > o"),
+        ("> 的檔名不能有空格或括號", "ls > 'my notes.txt'", "ls 'my notes.txt' > o"),
+        ("> 的檔名不能有空格或括號", "ls > 'app/[id]/page.tsx'", "ls 'app/[id]/page.tsx' > o"),
+        ("> 的檔名不能有空格或括號", "ls > 'app/(auth)/page.tsx'", "ls > app/auth/page.tsx"),
+        ("time", "time ls > o", "ls > o"),
+        ("set +e", "set +e; ls > o; echo $?", "set -e; ls > o; echo $?"),
+        ("雙引號裡的 \\$", 'echo "\\$5" > o', "echo '$5' > o"),
+        ("太長（約 5,000 字）", _script(1_700), _script(800)),
     ],
 )
 def test_the_tool_description_says_what_still_needs_a_person(wording, refused, reviewed):

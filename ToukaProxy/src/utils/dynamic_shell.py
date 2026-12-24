@@ -28,6 +28,7 @@ DYNAMIC_SHELL_REVIEW: Final = "dynamic_shell_review"  # 政策 environment 與�
 MAX_DYNAMIC_COMMAND_CHARS: Final = 8_000  # 含 heredoc 內文
 MAX_PLAIN_FORMS: Final = 32  # 幾組值；也是一個變數的值、``cd`` 可能停在的資料夾的上限
 MAX_PLAIN_CHARS: Final = 12_000  # 全部寫法合計：判斷是同步的，底線看長的很慢
+MAX_GLOB_CHARS: Final = 255  # 檔名最長 255；一長串沒收尾的 ``[`` 比對要好幾秒
 
 _NAME: Final = r"[A-Za-z_][A-Za-z0-9_]*+"
 _VARIABLE: Final = rf"\$(?:{_NAME}|\{{{_NAME}\}}|[!?])"
@@ -387,7 +388,8 @@ def _may_remove(words: set[str], text: str) -> bool:
 
 def _may_run(programs: set[str], globs: set[str], known: frozenset[str]) -> bool:
     """``/bin/ba?h``、``/bin/b[^x]sh`` 也算：中括號當成 *；整個都是 * 的不算（``rm $X/*``）."""
-    patterns = [re.sub(r"\[.*\]", "*", glob) for glob in globs if glob.strip("*")]
+    _need(all(len(glob) <= MAX_GLOB_CHARS for glob in globs))
+    patterns = [re.sub(r"(?s)\[.*\]", "*", glob) for glob in globs if glob.strip("*")]
     return bool(programs & known) or any(
         fnmatchcase(word, pattern) for pattern in patterns for word in known
     )

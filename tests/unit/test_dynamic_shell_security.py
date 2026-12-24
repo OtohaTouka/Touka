@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import fnmatch
 import itertools
 import json
 import posixpath
@@ -443,6 +444,8 @@ _STAYS_WITH_A_PERSON = {
         "sg users -c 'D=.e; cat ${D}nv'", "tcsh -c 'D=.e; echo x > ${D}nv'",
         "nice /bin/b[^x]sh -c 'D=.e; cat ${D}nv'", "nice /bin/[[=b=]]ash -c 'cat $X'",
         "nice /bin/[[:lower:]]ash -c 'cat $X'", "nice /bin/[\"x]\"b]ash -c 'cat $X'",
+        "nice /bin/ba[^\"\n\"x]h -c 'cat $X'", "nice /bin/b[[:alpha:]'\n']sh -c 'cat $X'",
+        "X='\n'; nice /bin/b[^\"$X\"x]sh -c 'cat a'", "nice /bin/ba[^'\n']h > o <<'E'\nls\nE",
     ],
     "text that runs something inside": [
         "echo $(date) > now.txt", "echo `date` > o", "cat <(ls) > o", "echo '$(x)' > o",
@@ -554,7 +557,7 @@ _NOT_READ = {
         *(
             f"nice {name} diff > a.patch"
             for name in ("g?t", "g[^z]t", "[[:alpha:]]it", "te?", "[g][i][t]", "/usr/bin/g*", "?i?",
-                         "GIT", "G[i]t")
+                         "GIT", "G[i]t", "gi[^\"\n\"x]", "/usr/bin/g[[:alpha:]'\n']t")
         ),
         "ls [ab] > o", "X=t; nice g[i]$X diff > a.patch",
     ],
@@ -867,6 +870,8 @@ _SLOW = {
     "rounds": _ROUNDS + "; do echo $i " + "/a " * 30 + "> o; done",
     "git-words": "echo " + "-/git " * 1_300 + "> o",
     "wildcards": "ls " + " ".join(f"*{i}?*a*b" for i in range(700)) + " > o",
+    "brackets-left-open": "ls " + "[" * 7_900 + " > o",
+    "brackets-left-open-in-a-value": "X='" + "[" * 100 + "'; ls *\"" + "$X" * 117 + '" > o',
     "wildcards-in-a-pipe": "cat <<'E' | ls " + "*?" * 3_000 + "z x*y*z*[a > o\na\nE",
 }
 
@@ -876,7 +881,8 @@ def test_hostile_input_is_quick(command: str):
     """讀加上每一種寫法的底線與黑名單，連原文那一次一起算；判斷是同步的，這段時間整個服務都停."""
 
     def took() -> float:
-        re.purge()  # 每次都當第一次看到這條指令
+        re.purge()  # 每次都當第一次看到這條指令；fnmatch 另外有自己的快取
+        fnmatch._compile_pattern.cache_clear()
         start = get_monotonic_ms()
         classify_hard_floor("terminal_execute", command)
         for form in plain_forms(command) or []:
