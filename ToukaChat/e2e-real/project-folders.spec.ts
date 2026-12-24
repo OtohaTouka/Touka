@@ -1,7 +1,7 @@
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { newSoulAccount, PASSWORD } from "./lib/activity";
-import { adminLogin, createSoul } from "./lib/api";
+import { adminLogin, createSoul, latestSessionId, savedMessages } from "./lib/api";
 import { ENV_SANDBOX_ROOT, FAKE_TEXT_REPLY } from "./lib/constants";
 import { modelCalls, resetRecorders } from "./lib/control";
 import { FakeHelper, newNonce, pairAndConnect } from "./lib/fake_helper";
@@ -32,7 +32,8 @@ async function told(page: Page, words: string): Promise<string> {
 }
 
 test("在專案頁選電腦上的資料夾：對話馬上用得到；改回 Touka 裡就用不到；小幫手離線不說成沒開放", async ({ page, request }, info) => {
-  await createSoul(await adminLogin(), SOUL, ["local_files", "local_terminal"]);
+  const admin = await adminLogin();
+  await createSoul(admin, SOUL, ["local_files", "local_terminal"]);
   const { token, key } = await pairAndConnect(page, request);
   const helper = new FakeHelper(request, token, key);
   const card = page.locator(".group").filter({ has: page.getByRole("heading", { name: NAME }) });
@@ -100,7 +101,8 @@ test("在專案頁選電腦上的資料夾：對話馬上用得到；改回 Touk
     await expect(card).toContainText("project-folders");
     await page.locator('aside [role="treeitem"][aria-current]').click();
     expect(await told(page, "現在還用得到嗎？")).not.toContain("<local_folders>");
-    await expect(page.getByText(FAKE_TEXT_REPLY)).toHaveCount(3);
+    const chat = await latestSessionId(admin); // 畫面只畫看得到的那幾則，從存檔數
+    await expect.poll(async () => (await savedMessages(admin, chat)).filter((one) => one.role === "assistant").length).toBe(3);
 
     await openProjects(page);
     await card.hover();
