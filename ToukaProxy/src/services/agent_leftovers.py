@@ -3,7 +3,8 @@
 依靈魂編號存放、靈魂刪掉後還留著的五樣：能用電腦上的哪些資料夾（ADR-0377）、心跳排程
 （ToukaHeartbeat）、綁著它的 SNS 機器人（``bots.json`` 與正在跑的 adapter）、身分設定
 （``identity_map.json`` 的 ``agent_overrides``）、統計（``data/stats/<編號>``）。
-各自的讀寫仍在原處（排程橋、``bot_service``、``permission_service``、``resource_manager``），這裡只組合。看板歸 ``mission_boards``（ADR-0325）。舊對話的解除綁定在
+各自的讀寫仍在原處（排程橋、``bot_service``、``permission_service``、``resource_manager``），
+這裡只組合。看板歸 ``mission_boards``（ADR-0325）。舊對話的解除綁定在
 ``session_service.release_agent_sessions``（PR 3a，ADR-0326 決定 10），這裡決定什麼時候做。
 殘留的封存搬到 ``data/retired``（``resource_manager.retire_legacy_dir``）、殘留的個人空間刪掉
 （``soul_io.remove_soul_drive``），都在建立靈魂的最後一步（PR 3b，ADR-0328）。
