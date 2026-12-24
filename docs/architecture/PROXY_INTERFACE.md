@@ -138,7 +138,7 @@
   - `POST /v1/ui/projects/save` 多一個選填的 `place: {seen, to: "touka"|"computer", folders, main}`。`to` 是 `computer` 時 `root_path` 要空、`touka` 時要有而且不帶 `folders`，不然 422。`folders` 是指紋，不收名稱和路徑，最多 8 個。專案主人存檔一律帶它（`seen` 來自上面那個端點，新專案是 `null`），不然在 Touka 裡換資料夾時擋不住舊分頁；別的管理員、沒有主人的專案不帶，帶了是 403，只能改名稱、說明與 Touka 裡的資料夾。
   - 不帶 `place` 時和以前一樣，但不能把選過電腦上資料夾的專案改回 Touka 裡：409 `PROJECT_PLACE_CHANGED`（1315）。`seen` 對不起來、等待時被別人改過或刪掉也是它，請重新整理。
   - 多出電腦上的資料夾：專案主人不是管理員回 403 `AUTH_ADMIN_REQUIRED`，沒配對回 `LOCAL_HELPER_NOT_PAIRED` 那幾個錯誤，從 Touka 指過去或新專案卻一個都沒選是 422 `reason=folder_required`，小幫手沒開著那個資料夾回 `LOCAL_HELPER_FOLDER_NOT_LISTED`（小幫手離線或還沒回報時 `reason=folders_unknown`，等一下再試就好）。
-  - `GET /v1/ui/projects/list`、`/{id}/overview` 的專案多 `on_computer`（清單讀不到有哪些在電腦上時，有資料夾的專案沒有這一欄，不要當成在 Touka 裡）；`computer_folders`（名稱）只有主人自己看得到。
+  - `GET /v1/ui/projects/list`、`/{id}/overview` 的專案多 `on_computer`（清單讀不到有哪些在電腦上時，有資料夾的專案沒有這一欄，不要當成在 Touka 裡）；在電腦上的另外有 `owned_by`（`you`／`someone_else`／`nobody`，由伺服器比帳號，管理員看別人的也是 `someone_else`）；`computer_folders`（`{key, name}`，`key` 和開放名單的 `id` 同一個指紋）只有主人自己看得到：空的是還沒選過，沒有這一欄是現在讀不到。
   - 存專案與刪專案的回應多 `still_stopping`（電腦上還沒確認停下來的程式數）與 `unseen`（看不到小幫手在跑什麼，可能還沒停）；沒有少掉電腦上的資料夾時是 `0`、`false`。
   - `POST /v1/ui/sessions/{id}` 把對話搬進電腦上的專案：不是專案主人 403 `AUTH_PERMISSION_DENIED` `reason=not_your_project`（沒有主人的專案是 `project_has_no_owner`），不是自己的對話 `not_your_conversation`，很早以前沒有記主人的對話 `conversation_has_no_owner`；讀不到專案在哪裡是 500 `SYSTEM_ERROR` `reason=place_unknown`。
   - 靈魂能用哪些電腦資料夾：專案的對話是專案選的加上自己被挑到的，其他對話只有自己被挑到的。當下查不到時工具回 `reason=folder_unclear`，可以稍後再試，不算使用者拒絕。

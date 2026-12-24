@@ -107,6 +107,7 @@ tests/
 | `ToukaChat/e2e-real/card-wait.spec.ts` | 實際驗證（ADR-0370）：你在場時審批卡不倒數、寫「會等你回來」，重新整理後一樣；按「我先離開」卡片收回、顯示收回的徽章，提醒列改說已降級、只留「我還在」；按「我還在」收起、只剩「我先離開」；最後沒有留下在跑的串流。安全設定「少按卡」的每一個開關：關掉存檔，重新開頁還是關、其他設定不變，再打開也一樣；一般使用者看不到安全設定 |
 | `ToukaChat/e2e-real/away-permit.spec.ts` | 實際驗證（ADR-0374 的畫面，桌面與 375×812、深淺色都截圖、不能橫向捲動）：設定頁打開並勾選帳號，重新開頁還在、其他設定不變、金額清空或超過上限不能存，開著的舊分頁不會把別處關掉的帶回來；開離開許可（目標與金額一開始是空的）、橫幅、「我還在」、再離開、第二個分頁、重新整理、結束；「等你回來」清單在那一輪結束前就出現、檔名照字面、清掉後重新整理也沒有；填到一半那一輪結束，開始鍵旁邊看得到原因、關掉後焦點還在；按結束後馬上打字，游標不被搶走；兩個分頁各填一張，第二頁說沒開成、字還在；停止後說明原因與花費，按「知道了」不再出現；沒勾選的帳號看不到、沒有專案的說原因；往上捲也看得到「快到點」的預告、不會被拉回最下面；一輪有好幾張工具卡、任務清單中途才出現時，畫面一直跟著最新內容 |
 | `ToukaChat/e2e-real/local-helper.spec.ts` | 實際驗證：配對、請小幫手開放資料夾、看開放名單、改成只能看；章和三方共用的固定測資相同（假小幫手在 `lib/fake_helper.ts`） |
+| `ToukaChat/e2e-real/project-folders.spec.ts` | 實際驗證（ADR-0378）：在專案頁選電腦上的資料夾，從專案開的對話馬上用得到；改回 Touka 裡就用不到，再改回電腦上；小幫手離線時不說成沒開放；一般使用者看不到選項、也不問小幫手 |
 | `ToukaChat/e2e-real/local-runs.spec.ts` | 實際驗證（ADR-0353 PR 7b）：租約的各種狀態與結束、在跑的程式與停止（沒送到、還沒確認、之後斷線，各說各的）、從對話跑時「等你到小幫手按」與側欄，重新整理還在；靈魂還有別的擁有者時不給它用、但模型知道原因；專案選了電腦上的資料夾時，從專案開的對話才用得到，跑到一半改回 Touka 裡就停（ADR-0378） |
 | `ToukaChat/src/hooks/settings/__tests__/useLocalRuns.test.ts`、`src/components/settings/tabs/__tests__/LocalLeasePanel.test.tsx`、`LocalRunsPanel.test.tsx` | 設定頁的租約與在跑的程式：一種狀態一句話、每個原因代碼、確認到一半換了租約不會結束到新的、停止的三種回答 |
 | `ToukaChat/src/lib/__tests__/stream_tree.toolWaiting.test.ts`、`src/lib/providers/__tests__/StreamRegistryProvider.toolWaiting.test.tsx`、`src/components/chat/__tests__/ToolStepRow.localProgram.test.tsx` | 對話裡在使用者電腦上跑的那一列：在等小幫手（事件白名單、不留 `false`、串流怎麼結束都拿掉）、隔離在哪個資料夾、沒有跑的原因 |

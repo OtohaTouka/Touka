@@ -79,7 +79,17 @@
 - 表單是 `components/projects/ProjectForm.tsx`，新增與編輯共用，在清單上方；按編輯或新增時焦點移到名稱欄（畫面跟著捲上去）。編輯帶原本的編號打 `POST /v1/ui/projects/save`。換資料夾時先提醒後果（檔案不搬、授權不再算、專用空間清 HOME）；右欄發現資料夾換了會重讀檔案樹、git 與授權。路徑範例取自 `GET /v1/ui/settings/workspace` 的 `project_space`，沒有就用本機寫法。
 - 側欄的專案分組用名稱記收合狀態，改名後那一組會重新展開。
 
-## 專案頁登記失敗的原因（ADR-0332）
+## 專案的資料夾在電腦上（ADR-0378）
+
+- 表單的規則只在 `lib/project_place.ts`（看得到什麼、缺什麼、存下去會怎樣、送什麼出去），`ProjectForm`、`ProjectPlaceField` 只負責畫。打開編輯先讀 `GET /v1/ui/projects/{id}/place`，讀到之前不能存；回應的比對碼原樣送回。只有管理員看得到「我的電腦上」，也只有管理員、而且用得到時才問小幫手（`useLocalHelperFolders`）；一般使用者不送請求。
+- 主人自己選的才送資料夾清單；不是主人的只送名稱和說明（換 Touka 裡的路徑照舊）。存的時候回 `PROJECT_PLACE_CHANGED` 或 `folder_required`：重抓清單、重讀位置，打好的名稱和說明留著，不自己重送。
+- 資料夾現在能做什麼由 `components/projects/computer_folders.ts` 一處說，專案卡片、表單、右側欄都用它。小幫手離線、太久沒回報、配對的是別人時只說一次原因，資料夾只寫名稱，不說成沒有開放；名單沒列完（`omitted`）時找不到的也不說。
+- 存好或刪除之後，回應的 `still_stopping`、`unseen` 不是零就說「還有幾個程式沒確認停下來」和去哪裡看。
+- 右側欄：這種專案不讀檔案樹、git、授權、最近的變更；多一塊 `ProjectComputerPanel`，說這段對話的靈魂還缺哪個工具、要不要開租約；右側欄收起來就不問小幫手。頂列的分支不問 git，寫「在電腦上」。
+- 對話選單：別人的、沒有主人的停用並說為什麼；形象來源不能選電腦上的專案。移出自己電腦上的專案，存好之後說哪些程式會停。
+- 放不進專案（403 加 `project_has_no_owner`、`not_your_project`、`conversation_has_no_owner`、`not_your_conversation`）永遠存不進去，`SessionListProvider` 不停在「還沒存好」：原本就有的對話退掉這個修改、留著排在後面的；全新的對話改成一般對話再存一次。`place_unknown`（500）照舊當成沒確認。
+
+## 專案頁登記失敗的原因（ADR-0332、ADR-0378）
 
 - `useProjects.saveProject` 回 `ProjectSaveResult`：成功是 `{ok: true}`；被拒絕是 `{ok: false, code?, reason?}`（`getResponseErrorCode`、`getResponseDetailString(res, "reason")`；斷線時兩個都沒有）。
 - `lib/project_save_wording.ts` 的 `projectSaveFailureText` 選一句：`VALIDATION_ERROR` 加專用空間的原因 → `projects.projects_view.space_reasons.<原因>`；`PROJECT_HOME_NOT_CLEARED` 加不會自己好的原因（`protected_location`、`scan_limit`、`executor_no_project_root`、`executor_project_root_mismatch`）→ `projects.projects_view.home_reasons.<原因>`；`PROJECT_FOLDER_TAKEN`、`PROJECT_FOLDER_MISSING`、`PROJECT_HOME_NOT_CLEARED`、`PROJECT_PLACE_CHANGED` → 錯誤碼自己的說明（`error.project.*`）；其他 → `projects.projects_view.save_failed`。表單保持開啟。
