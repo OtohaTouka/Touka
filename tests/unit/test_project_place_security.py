@@ -23,7 +23,7 @@ from src.middleware.layers import context as context_layer
 from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity
 from src.models.project_local_folders import MAX_PROJECT_FOLDERS
-from src.routers import avatar, project_git, project_rules, ui_sessions
+from src.routers import avatar, project_files, project_git, project_rules, ui_sessions
 from src.services import project_place
 from src.services.project_place import Place, place_of, turn_place
 from src.services.project_root_gate import check_project_root, root_refusal
@@ -231,6 +231,7 @@ async def test_the_file_tools_and_git_say_it_is_on_the_computer(projects):
         assert answer["error_class"] == "permission_denied"
         assert answer["reason"] == project_place.PROJECT_ON_COMPUTER
         assert "computer" in answer["message"] and "local_files" in answer["suggestion"]
+        assert "Do not use another folder" in answer["suggestion"]  # 不拿別的資料夾來代替
         assert "ComfyUI" not in json.dumps(answer) and HOME_BEFORE not in json.dumps(answer)
 
 
@@ -260,18 +261,22 @@ async def test_the_soul_hears_which_folders_and_which_tools_do_not_work(projects
     for tool in ("execute_command", "git", 'scope="project"', "local_files", "local_terminal"):
         assert tool in text
     assert HOME_BEFORE not in text and MAIN not in text
+    assert "&lt;" not in text  # Touka 自己的句子不會被當成使用者的字跳脫掉
+    assert "incognito or group" in text  # 那裡永遠沒有這兩個工具，去看設定沒有用
 
 
 async def test_someone_else_does_not_hear_the_names(projects):
     text, _ctx = await _told(LISTED, OTHER)
     assert "ComfyUI" not in text and "models" not in text and PERSON.agent_id not in text
     assert "project owner's computer" in text
+    assert "本機小幫手" not in text and "user's computer" not in text  # 看自己的設定沒有用
 
 
 async def test_without_a_clear_choice_the_soul_asks_for_one(projects):
     for project_id in (BLANK, BOTH):
         text, _ctx = await _told(project_id)
         assert "choose" in text and "Working Directory" not in text
+        assert "本機小幫手" not in text and "local_files" not in text
 
 
 async def test_a_name_cannot_end_the_block(projects):
@@ -318,6 +323,7 @@ def _reads(project_id: str, who: AgentIdentity) -> dict[str, Awaitable[Any]]:
         "files": ui_sessions.get_project_files(project_id, who),
         "download": ui_sessions.download_project(project_id, who),
         "git": project_git.readable_root(project_id, who),
+        "file-text": project_files.get_file_text(project_id, who, "a.txt"),
         "rules": project_rules.import_reviewer_rules(project_id, who),
         "avatar": avatar._dedicated_root(who, project_id, reading=False),
     }

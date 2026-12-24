@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 import pytest_asyncio
 from src.models.identity import AgentIdentity
 from src.routers import ui_sessions
-from src.utils import async_db
+from src.utils import async_db, project_rules_db
 from src.utils.async_db import get_async_db, init_db_async
 
 if TYPE_CHECKING:
@@ -50,6 +50,21 @@ async def bind_chat(session_id: str, project_id: str | None) -> None:
             (session_id, SOUL.agent_id, project_id, PERSON.agent_id),
         )
         await db.commit()
+
+
+def break_one_read(monkeypatch: pytest.MonkeyPatch, which: int) -> list[int]:
+    """只有第 ``which`` 次開資料庫失敗（例如剛好有人在存很大的對話），其他都讀得到；回開了幾次."""
+    real, opened = async_db.get_async_db, [0]
+
+    def flaky() -> Any:
+        opened[0] += 1
+        if opened[0] == which:
+            raise OSError
+        return real()
+
+    for module in (async_db, project_rules_db):
+        monkeypatch.setattr(module, "get_async_db", flaky)
+    return opened
 
 
 def break_database(monkeypatch: pytest.MonkeyPatch) -> None:

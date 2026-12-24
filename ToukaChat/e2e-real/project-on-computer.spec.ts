@@ -12,7 +12,7 @@ const SOUL = "OnComputerSoul";
 const TITLE = "資料夾在電腦上的專案";
 const MADE = "e2e-made-in-the-wrong-place.txt";
 const SEED_EPOCH_MS = 1_790_000_000_000;
-const REFUSED = "is on the user's computer, not in Touka, so Touka cannot read";
+const REFUSED = "is on its owner's computer, not in Touka, so Touka cannot read";
 
 test("專案在使用者的電腦上：靈魂知道在哪裡，Touka 裡的指令和專案檔案都說原因", async ({ page }, info) => {
   const admin = await adminLogin();

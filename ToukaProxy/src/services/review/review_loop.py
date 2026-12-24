@@ -135,6 +135,23 @@ def _synthetic_reject(reviewer_id: str, critic_model: str) -> CritiqueReport:
     )
 
 
+def _blocked_at_the_start(
+    review_depth: int,
+    identity: AgentIdentity,
+    config: dict[str, Any] | None,
+    *,
+    on_computer: bool,
+) -> ReviewOutcome | None:
+    """深度與成本的硬界；成果在使用者的電腦上時沒有東西可以核對（ADR-0378）."""
+    if not depth_allows_spawn(review_depth):
+        return ReviewOutcome(_BLOCK, None, "", "review_depth 超出兩層承諾，拒開審")
+    if cost_ceiling_exceeded(identity, config=config):
+        return ReviewOutcome(_BLOCK, None, "", "成本天花板已達，拒開審（互審成本閘不可關）")
+    if on_computer:  # 代理人自己填的測試紀錄不算
+        return ReviewOutcome(_BLOCK, None, "", "not checked", human_gate=PROJECT_ON_COMPUTER)
+    return None
+
+
 async def run_review_round(
     *,
     task: Any,
@@ -217,18 +234,12 @@ async def run_review_round(
             "review_locked：已達預算上限永鎖，僅能 human-ack",
         )
 
-    # --- 2/3. 深度與成本硬界（開任何子呼叫前）---
-    if not depth_allows_spawn(review_depth):
+    # --- 2/3. 開任何子呼叫前就不能審的 ---
+    if blocked := _blocked_at_the_start(
+        review_depth, parent_identity, config, on_computer=on_computer
+    ):
         await _record(_BLOCK, reviewer_id=gate_reviewer_id)
-        return ReviewOutcome(_BLOCK, None, "", "review_depth 超出兩層承諾，拒開審")
-    if cost_ceiling_exceeded(parent_identity, config=config):
-        await _record(_BLOCK, reviewer_id=gate_reviewer_id)
-        return ReviewOutcome(_BLOCK, None, "", "成本天花板已達，拒開審（互審成本閘不可關）")
-
-    # --- 3b. 成果在使用者的電腦上：沒有東西可以核對，代理人自己填的測試紀錄不算 ---
-    if on_computer:
-        await _record(_BLOCK, reviewer_id=gate_reviewer_id)
-        return ReviewOutcome(_BLOCK, None, "", "not checked", human_gate=PROJECT_ON_COMPUTER)
+        return blocked
 
     # --- 4. 蒐證（非阻塞；verification_cmd 先過終端指令政策）---
     try:

@@ -42,9 +42,11 @@ from src.services.project_place import (
     PLACE_REFUSALS,
     PROJECT_PLACE_UNREAD,
     REQUESTED_PROJECT,
+    Place,
+    place_of,
     turn_place,
 )
-from src.services.resource_manager import resource_manager
+from src.services.resource_manager import bypasses_project_jail, resource_manager
 from src.services.tool_errors import PERMISSION_DENIED, build_tool_error
 from src.utils.async_db import PLACEHOLDER_PROJECT_ID, session_service
 from src.utils.away_permit import AWAY_PERMIT, PermitUnknownError, permit_rules
@@ -138,30 +140,77 @@ async def session_project_id_strict(
 
 
 async def project_refusal(
-    ctx: Mapping[str, Any] | PipelineContext, session_id: str | None
+    ctx: Mapping[str, Any] | PipelineContext,
+    session_id: str | None,
+    *,
+    found: tuple[str | None, Path | str | None] | None = None,
+    caller: AgentIdentity | None = None,
 ) -> str | None:
     """這一輪的專案不能在 Touka 裡用的原因：在使用者的電腦上，或讀不到在哪裡（ADR-0378）.
 
     對話綁的和請求帶來、伺服器核對過的都看：無痕對話不存檔，資料庫裡沒有它的專案。讀不到不能當成
     沒有專案，那樣指令會改在靈魂的個人空間裡跑。
+
+    ``found`` 是呼叫端剛查到、接著要用的（專案編號, 專案根）：那兩個查詢讀不到時都回 ``None``，
+    只有那一次讀不到的話，在這裡和讀得到的對一遍。查的時候用的不是 ``ctx`` 的身分就給 ``caller``。
     """
     try:
         bound = await session_project_id_strict(ctx, session_id)
     except Exception:
         logger.exception("Could not read which project this conversation uses")
         return PROJECT_PLACE_UNREAD
-    return (await turn_place(bound, ctx.get(REQUESTED_PROJECT))).refusal
+    refused = (await turn_place(bound, ctx.get(REQUESTED_PROJECT))).refusal
+    if refused is None and found is not None:
+        lost = await _lost_project(caller or _caller(ctx), bound, *found)
+        return PROJECT_PLACE_UNREAD if lost else None
+    return refused
+
+
+async def _lost_project(
+    caller: AgentIdentity, bound: str | None, project_id: str | None, root: Path | str | None
+) -> bool:
+    """對話綁了專案，剛才卻沒查到編號或專案根，而且不是因為位置在工作區外（那種照舊）."""
+    if bound is None or (project_id and root):
+        return False
+    place = await place_of(bound)
+    if place.kind != Place.IN_TOUKA:
+        return place.refusal is not None
+    return bypasses_project_jail(caller) or await resource_manager.is_within_workspace(
+        place.registered
+    )
 
 
 async def project_error(
-    ctx: Mapping[str, Any] | PipelineContext, session_id: str | None
+    ctx: Mapping[str, Any] | PipelineContext,
+    session_id: str | None,
+    *,
+    found: tuple[str | None, Path | str | None] | None = None,
 ) -> str | None:
     """``project_refusal`` 的工具錯誤；可以用是 ``None``."""
-    reason = await project_refusal(ctx, session_id)
+    reason = await project_refusal(ctx, session_id, found=found)
     if reason is None:
         return None
-    message, suggestion = PLACE_REFUSALS[reason]
+    return refusal_error(reason, ctx)
+
+
+def refusal_error(reason: str, ctx: Mapping[str, Any] | PipelineContext) -> str:
+    """已經知道 ``project_refusal`` 的原因時用，不再查一次."""
+    message, suggestion = _place_told(reason, subagent=ctx.get("subagent_run") is True)
     return build_tool_error(PERMISSION_DENIED, message, suggestion=suggestion, reason=reason)
+
+
+def _place_told(reason: str, *, subagent: bool) -> tuple[str, str]:
+    """（說明, 建議）；子代理碰不到使用者的電腦，只能交回給主代理."""
+    message, suggestion = PLACE_REFUSALS[reason]
+    if subagent:
+        suggestion = f"Do not retry; {no_human_followup({'subagent_run': True})}."
+    return message, suggestion
+
+
+def _caller(ctx: Mapping[str, Any] | PipelineContext) -> AgentIdentity:
+    """拿專案根用的身分；沒有的話照 ``get_project_path`` 退回系統身分（受限）."""
+    identity = ctx.get("identity")
+    return identity if isinstance(identity, AgentIdentity) else AgentIdentity(agent_id="System")
 
 
 def _real_project(project_id: object) -> str | None:
@@ -178,9 +227,7 @@ async def session_project_root(
     project_id = await session_project_id(ctx, session_id)
     if not project_id:
         return None
-    identity = ctx.get("identity")
-    caller = identity if isinstance(identity, AgentIdentity) else None
-    root = await resource_manager.get_project_path(project_id, caller)
+    root = await resource_manager.get_project_path(project_id, _caller(ctx))
     return Path(root) if root else None
 
 
@@ -304,10 +351,7 @@ def denial_text(tool: str, role: str, reason: str | None) -> tuple[str, str]:
     if not reason or refused == reason:
         return f"Tool '{tool}' was denied by policy for role '{role}'.", _GENERIC_DENIAL_SUGGESTION
     if refused in PLACE_REFUSALS:
-        message, suggestion = PLACE_REFUSALS[refused]
-        if role == "Subagent":
-            suggestion = f"Do not retry; {no_human_followup({'subagent_run': True})}."
-        return message, suggestion
+        return _place_told(refused, subagent=role == "Subagent")
     if refused == NOT_IN_PROJECT_SPACE:
         return (
             f"Tool '{tool}' only works for projects in the dedicated project space.",

@@ -21,7 +21,7 @@
   "ToukaProxy/src/services/dispatcher.py::dispatch_request": 28,
   "ToukaProxy/src/services/dispatchers/group.py::dispatch_group_stream": 27,
   "ToukaProxy/src/services/group_router.py::parse_group_roster": 16,
-  "ToukaProxy/src/services/review/review_loop.py::run_review_round": 17,
+  "ToukaProxy/src/services/review/review_loop.py::run_review_round": 16,
   "ToukaProxy/src/services/scorecard/runner.py::_parse_events": 29,
   "ToukaProxy/src/services/sliding_window_service.py::SlidingWindowService._check_and_trim_inner": 19,
   "ToukaProxy/src/services/sns_gateway.py::SNSGatewayService.on_event": 21,

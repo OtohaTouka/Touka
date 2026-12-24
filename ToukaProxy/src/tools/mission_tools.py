@@ -40,8 +40,8 @@ from src.services.dispatch_callback_store import get_callback_store
 from src.services.hooks.lifecycle import notify_task_completed, notify_tasks_created
 from src.services.hooks.tool_hooks import STOPPED_REASON
 from src.services.isolation.policy import (
-    project_error,
     project_refusal,
+    refusal_error,
     session_project_id,
     session_project_id_strict,
     session_project_root,
@@ -332,8 +332,8 @@ def _not_checked_reply(task_id: str, review_status: str) -> str:
     """專案在使用者的電腦上（ADR-0378）：不算過也不算失敗，請代理人告訴使用者."""
     return build_tool_error(
         PERMISSION_DENIED,
-        f"Task '{task_id}' was not checked: its files are on the user's computer, where Touka "
-        "cannot run or read anything by itself. It now waits for a person.",
+        f"Task '{task_id}' was not checked: its files are on the project owner's computer, where "
+        "Touka cannot run or read anything by itself. It now waits for a person.",
         suggestion="Tell the user what was done and how they can check it. Do not say it passed.",
         reason=PROJECT_ON_COMPUTER,
         review_status=review_status,
@@ -444,9 +444,10 @@ async def _request_review(call: MissionCall, kwargs: dict[str, Any]) -> ActionOu
     project_id = await session_project_id(run_ctx, session_id)
     project_root = await session_project_root(run_ctx, session_id)
     # 讀完才問，同終端：在電腦上就等人確認；讀不到在哪裡時不審，也不改在個人空間跑（ADR-0378）
-    refused = await project_refusal(run_ctx, session_id)
+    found = (project_id, project_root)
+    refused = await project_refusal(run_ctx, session_id, found=found)
     if refused and refused != PROJECT_ON_COMPUTER:
-        return ActionOutcome(await project_error(run_ctx, session_id) or refused)
+        return ActionOutcome(refusal_error(refused, run_ctx))
     owner = call_owner(call.identity, run_ctx, session_id, project_id, project_root, since)
 
     def _stopped() -> bool:

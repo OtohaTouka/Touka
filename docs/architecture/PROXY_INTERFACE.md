@@ -55,7 +55,7 @@
 - 新原生工具 `git`（`tools/builtin/git_tool.py`，讀取經 `services/git_read`，不跑 git）：`action` 是 `status`、`diff`（`path?` repo 內相對路徑、`staged?`、`max_lines?` 1～2,000）、`log`（`limit?` 1～50，預設 20）、`branches`。`diff` 的 `staged` 是暫存區對 HEAD，不然是工作區對暫存區；沒給 `path` 時列出有改動的檔（不含新檔；只從 status 的前 500 個檔裡挑，被截斷時說可能還有），給了是那個檔的 hunk（沒追蹤或被忽略的檔以 added 顯示全文）。專案只來自 ctx／session（不收參數），過共用專案根閘門（`structural=True`）。
 - 核准：四個動作都是 `read_only`（`BUILTIN_TOOL_RISK`、範例政策），三種模式都直接放行；子代理（含只能看的）也能用（`permissions.json` 的 Subagent 名單加 `git`；Owner 是 `*`、Debugger 繼承）。
 - 輸出是純文字：檔名、分支、worktree 裡看不見的字元、一般空白以外的空白、異體字選擇符與點字空白寫成 `\u{XXXX}`（`utils/hidden_text.escape_hidden(name=True)`；結尾是 `}`，後面的字才算新的字），反斜線寫成兩個；作者、commit 訊息與 diff 的行另外留下 tab、全形空白、表情符號的選擇符；diff 每個內容行都是 CRLF 時行尾的 CR 不顯示、整份說一次，只有部分是就每個都寫出來；`\ No newline at end of file` 原樣。組到 60 KB 就停；在執行緒裡分段把疑似金鑰換成 `<redacted>`（`utils/secrets.mask_found_secrets`，超過時多看截斷點後 8 KB；多看那段被切到時，整段遮完後尾端那串像金鑰的字最多拿掉 8 KB；私鑰從開頭標記遮到最後並換成 `<redacted to the end: a private key starts here>`），再截到 60 KB（結尾 `[output cut at 60 KB]`）。commit 時間換算不了顯示 `?`。`.env` 類、私鑰與帳密檔、Touka 密碼檔只說隱藏。
-- 錯誤一律 `build_tool_error`：`reason` 是 `bad_action`、`no_project`（這段對話沒有專案，或登記不在）、專案資料夾不能用的原因（閘門拒絕：`outside_workspace`、`linked_root`、`protected_location`、`scan_limit`、專用空間的 `project_*`；和專案檔案工具同一份說法 `project_root_gate.root_refusal`，不帶路徑）、`busy`（`internal_error`：讀 git 的名額滿了，或同一個靈魂〔含它派出的子代理〕已經有一個讀取在跑；建議重試一次）、`path`（`validation_error`）、`secret_scan`（疑似金鑰太多或掃不完，整份不給）；讀不了照 `state`：`no_git` 是 `resource_not_found`、`timeout` 是 `timeout_exceeded`，其他是 `permission_denied`。
+- 錯誤一律 `build_tool_error`：`reason` 是 `bad_action`、`no_project`（這段對話沒有專案，或登記不在）、`project_on_computer`（專案在主人的電腦上，不用重試；ADR-0378）、`project_place_unread`（當下查不到專案在哪裡，可以稍後再試）、專案資料夾不能用的原因（閘門拒絕：`outside_workspace`、`linked_root`、`protected_location`、`scan_limit`、專用空間的 `project_*`；和專案檔案工具同一份說法 `project_root_gate.root_refusal`，不帶路徑）、`busy`（`internal_error`：讀 git 的名額滿了，或同一個靈魂〔含它派出的子代理〕已經有一個讀取在跑；建議重試一次）、`path`（`validation_error`）、`secret_scan`（疑似金鑰太多或掃不完，整份不給）；讀不了照 `state`：`no_git` 是 `resource_not_found`、`timeout` 是 `timeout_exceeded`，其他是 `permission_denied`。
 - 端點、OpenAPI、錯誤碼都不變。
 
 ## 靈魂的形象來源端點（2026-12-08，ADR-0351 PR 3）
@@ -132,7 +132,7 @@
   - 第一次綁定（新列或改指到另一個資料夾）先清那個資料夾的 HOME，清不掉：503 `PROJECT_HOME_NOT_CLEARED`，不寫入。`detail.reason` 是清除的原因：多半是暫時的；`protected_location`、`scan_limit`（掃描不過）與 `executor_no_project_root`、`executor_project_root_mismatch`（執行器設定不對）要人處理，專案頁說原因。READY 的專案根不對時不送 START。
   `DELETE /v1/ui/projects/{id}`、刪使用者與自己清資料之後盡力清 HOME，失敗只記 log；拿到登記鎖時已經有別的專案登記了同一個資料夾就不清。專用空間以外的專案完全照舊。
 - 列檔：沒有 proxy 的 `core_list`（專案工具）與 `GET /v1/ui/projects/{id}/files` 都不跟隨連結、代理人資料夾剪掉；檔案清單頁連指向根裡的連結也不列，根在專用空間被拒的形狀（錨點本身、第二層以下、路上有連結）回 403。回應形狀不變。
-- 資料夾在使用者電腦上的專案（2026-12-24，ADR-0378）：`GET /v1/ui/projects/{id}/files`、`/download`、`/git*`、`/reviewer-rules/import` 與設形象來源都回 409 `PROJECT_ON_COMPUTER`（先查權限，看不到專案的人照舊 403）。`POST /v1/ui/projects/save` 把資料夾存成空的回 422 `VALIDATION_ERROR` `reason=folder_required`；已經是空的還能改名。還沒有端點可以把專案指到電腦上。
+- 資料夾在使用者電腦上的專案（2026-12-24，ADR-0378）：`GET /v1/ui/projects/{id}/files`、`/file-text`、`/download`、`/git*`、`/reviewer-rules/import` 與設形象來源都回 409 `PROJECT_ON_COMPUTER`（先查權限，看不到專案的人照舊 403）。`POST /v1/ui/projects/save` 把資料夾存成空的回 422 `VALIDATION_ERROR` `reason=folder_required`（一般帳號照舊是 `outside_workspace`）；沒選過電腦上資料夾的空專案，管理員還能改名。還沒有端點可以把專案指到電腦上。靈魂的工具（終端、git、`scope=project` 的檔案動詞、看板互審）回的 `reason` 是 `project_on_computer`；查不到在哪裡時是 `project_place_unread`，可以稍後再試。
 
 ## 刪掉的靈魂的封存與個人空間不給同名的新靈魂（2026-11-21，ADR-0328）
 
@@ -311,7 +311,7 @@
 - Context window 規格表（ADR-0369）：Claude Opus 4.6 起、Sonnet 4.6 起與 5.x 是 1M（官方模型表 2026-12-22），同一張表每列另有家對話上限：這些型號的家對話滑動視窗仍照 200K（`get_home_window`），`[1m]` 標記與 JSON 覆蓋的家對話也照它們的值。
 - `read` 的 `pages`（ADR-0363 PR 3b，`services/document_text.py`）：`3` 或 `5-12`，用在 PDF（第幾頁，一次最多 20 頁）與 `.ipynb`（第幾格）；寫錯回一句怎麼寫。輸出一次最多 36,000 字，結尾寫下一段的 `pages`。單一頁或單一格太長時只給開頭並註明。`.ipynb` 給了 `view_range` 就照原文讀，超過 10 MB 只能這樣讀；PDF 不看 `view_range`。
 - `web_fetch(url, offset?, pages?)`（ADR-0363 PR 5）：讀一個公開網頁或 PDF。網址寫法不對回 `validation_error`；這段對話沒出現過、一則回覆的次數用完回 `permission_denied`；不是公網、連不上、太大、看不懂的檔回 `upstream_error`，訊息不帶內部位址。成功是純文字，結尾寫下一段的 `offset`。
-- `GET /ui/projects/{id}/file-text?path=`（ADR-0363 PR 6）：輸入框的 `@檔案`，回 `{path, text}`；看不到專案或專案根不能用 403，不能附的檔 422 `VALIDATION_ERROR`，`reason` 是 `missing`、`too_large`、`not_text` 或 `not_allowed`。
+- `GET /ui/projects/{id}/file-text?path=`（ADR-0363 PR 6）：輸入框的 `@檔案`，回 `{path, text}`；看不到專案或專案根不能用 403，資料夾在使用者電腦上 409 `PROJECT_ON_COMPUTER`（ADR-0378），不能附的檔 422 `VALIDATION_ERROR`，`reason` 是 `missing`、`too_large`、`not_text` 或 `not_allowed`。
 - `GET /ui/effort-levels?model=`（ADR-0363 PR 7）：這個模型收哪些思考強度，回 `{levels}`，低到高；不收、認不出、不是自己的靈魂都是空的。OpenAI 相容的聊天請求可以帶 `effort`，Messages 入口照舊用 `output_config.effort`；模型不收就略過，也不會帶給其他廠商。
 - 審批卡事件 `tool_approval_request` 多選填欄位 `hook_reason`：PreToolUse hook 要求確認時才有（沒有理由時是空字串）；這種卡不送審查員，無人在場直接拒絕。
 - 工具結果：PreToolUse hook 擋下時回 `permission_denied`（`reason: "hook_denied"`、`hook_reason`）；工具在等 PreToolUse hook 時這個對話被停止，hook 跑完後不執行，回 `permission_denied`（`reason: "stopped_by_user"`）；hook 的補充說明以 `hook_output` 鍵（JSON 結果，標 `trust: "untrusted"`）或 `<hook_output>` 區塊（文字結果）接在工具結果後面。

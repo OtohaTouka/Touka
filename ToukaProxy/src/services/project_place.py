@@ -33,37 +33,41 @@ REQUESTED_PROJECT: Final = "requested_project_id"
 # 原因 → 給模型的（說明, 建議）；檔案動詞、git 與指令共用。不帶名稱與位置
 PLACE_REFUSALS: Final[Mapping[str, tuple[str, str]]] = {
     PROJECT_ON_COMPUTER: (
-        "This project's folder is on the user's computer, not in Touka, so Touka cannot read, "
+        "This project's folder is on its owner's computer, not in Touka, so Touka cannot read, "
         "change or run anything in it from here.",
-        "Do not retry. Use local_files or local_terminal with a folder listed in <local_folders>. "
-        "If you do not have them, say that this folder cannot be reached from here. Do not put "
-        "the work inside Touka instead unless the user asks for that.",
+        "Do not retry. If the project description names this project's folder and your "
+        "local_folders list has it, use local_files or local_terminal with that folder. If not, "
+        "say that this folder cannot be reached from here. Do not use another folder or put the "
+        "work inside Touka instead, unless the user asks for that.",
     ),
     PROJECT_PLACE_UNREAD: (
         "Touka could not check where this project's folder is, so nothing was done.",
         "Try again in a moment. If it keeps happening, tell the user.",
     ),
 }
+# 只給配對的人自己的那一輪；沒有尖括號：這一段會和專案名稱一起跳脫系統標籤
 _INTRO: Final = (
     "This project's folder is on the user's computer, not in Touka. Reach it only with "
-    "local_files and local_terminal, and only the folders listed in <local_folders>. If that "
-    "list or those tools are missing in this turn, you cannot reach the folder now: say so, and "
-    "ask the user to check 設定 → 本機小幫手 (the helper is running, and the folder is given to "
-    "you) and that your abilities include local_files and local_terminal."
+    "local_files and local_terminal, and only when your local_folders list has it. If that list, "
+    "the folder or those tools are missing in this turn, you cannot reach it now: say so. An "
+    "incognito or group conversation never has them, so the user needs a normal conversation. "
+    "Otherwise ask the user to check 設定 → 本機小幫手 (the helper is running, and the folder is "
+    "given to you) and that your abilities include local_files and local_terminal."
 )
 _LIMITS: Final = (
     "These do not work here and are refused: execute_command, git tools, files with "
     'scope="project", and making or testing MCP tools. MCP tools that run in Touka cannot reach '
-    'the folder either. Files you write with scope="personal" stay in Touka, not on the user\'s '
-    "computer; say so when you use it. Touka cannot check work in this folder by itself, so a "
-    "review of a task ends waiting for a person."
+    'the folder either. Files you write with scope="personal" stay in Touka, not in that folder; '
+    "say so when you use it. Touka cannot check work in this folder by itself, so a review of a "
+    "task ends waiting for a person."
 )
 _NOT_CHOSEN: Final = (
-    "Touka does not know which folder it is any more: ask the user to choose it again in this "
-    "project's settings."
+    "This project's folder is not in Touka, and Touka does not know which folder it is any more, "
+    "so you cannot reach it: ask the user to choose it again in this project's settings."
 )
 _SOMEONE_ELSES: Final = (
-    "The folder is on the project owner's computer. Only the owner can work in it with you."
+    "This project's folder is on the project owner's computer, not in Touka. Only the owner can "
+    "work in it with you, so you cannot reach it in this conversation."
 )
 
 
@@ -78,11 +82,15 @@ class Place(IntEnum):
 
 @dataclass(frozen=True)
 class ProjectPlace:
-    """``folders`` 只有在電腦上、而且知道是哪幾個時才有."""
+    """``folders`` 只有在電腦上、而且知道是哪幾個時才有；``registered`` 只有在 Touka 裡才有.
+
+    ``registered`` 是登記的位置，還沒查過能不能用：只用來分辨「拿不到專案根」是不是讀取失敗。
+    """
 
     kind: Place
     name: str = ""
     folders: ProjectFolders | None = None
+    registered: str = ""
 
     @property
     def refusal(self) -> str | None:
@@ -118,7 +126,7 @@ async def place_of(project_id: str | None) -> ProjectPlace:
         return ProjectPlace(Place.NOWHERE)
     empty, listed = not (row["root_path"] or "").strip(), row["listed"] is not None
     if not empty and not listed:
-        return ProjectPlace(Place.IN_TOUKA, row["name"])
+        return ProjectPlace(Place.IN_TOUKA, row["name"], registered=row["root_path"])
     folders = _folders_of(project_id, row) if empty and listed else None
     return ProjectPlace(Place.ON_COMPUTER, row["name"], folders)
 
@@ -152,9 +160,9 @@ def told_to_soul(place: ProjectPlace, person: str | None) -> str | None:
         return None
     folders = place.folders
     if folders is None or not folders.folders:
-        which = _NOT_CHOSEN
+        where = _NOT_CHOSEN
     elif folders.person != person:
-        which = _SOMEONE_ELSES
+        where = _SOMEONE_ELSES
     else:
-        which = _named(folders)
-    return f"\n\n[Project Context: 📁 {place.name}]\n{_INTRO}\n{which}\n{_LIMITS}"
+        where = f"{_INTRO}\n{_named(folders)}"
+    return f"\n\n[Project Context: 📁 {place.name}]\n{where}\n{_LIMITS}"

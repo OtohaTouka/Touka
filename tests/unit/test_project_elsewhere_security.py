@@ -17,6 +17,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock
 
+import aiosqlite
 import pytest
 from src.core.exceptions import ToukaException
 from src.models.context import PipelineContext
@@ -36,7 +37,8 @@ from src.services.review import review_loop
 from src.tools import file_verbs, project_tools, subagent_tools, terminal
 from src.tools import mission_tools as mission_tools_module
 from src.tools.builtin import git_tool, tool_registry
-from src.utils.async_db import PLACEHOLDER_PROJECT_ID
+from src.utils import async_db, project_rules_db
+from src.utils.async_db import PLACEHOLDER_PROJECT_ID, read_project_place
 from src.utils.isolation_policy import ISOLATION_REQUIRED_TOOLS, TERMINAL_TOOLS
 
 from tests.support.project_places import (
@@ -48,6 +50,7 @@ from tests.support.project_places import (
     SOUL,
     bind_chat,
     break_database,
+    break_one_read,
 )
 from tests.support.project_places import projects as projects
 from tests.unit.test_git_write_security import _policies
@@ -57,6 +60,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 CHAT, FREE_CHAT = "chat-bound", "chat-free"
+DEBUGGER = AgentIdentity.for_role("PlaceDebugger", "Debugger", is_human=False, capabilities=[])
 ELSEWHERE = (BLANK, LISTED, BOTH)
 
 
@@ -216,10 +220,32 @@ async def test_not_knowing_which_project_it_is_refuses_too(projects, monkeypatch
     assert await policy.project_refusal(_ctx(), CHAT) == PROJECT_PLACE_UNREAD
 
 
+async def test_a_database_without_its_tables_is_not_no_project(tmp_path, monkeypatch):
+    """測試的替身把「沒有表」當成沒有專案；產品自己的讀法是拒絕."""
+    monkeypatch.setattr(async_db, "get_db_path", lambda: tmp_path / "empty.db")
+    monkeypatch.setattr(policy, "read_session_project", project_rules_db.read_session_project)
+    monkeypatch.setattr(async_db, "read_project_place", read_project_place)
+    assert await policy.project_refusal(_ctx(), CHAT) == PROJECT_PLACE_UNREAD
+    assert await policy.project_refusal(_ctx(project_id=LISTED), None) == PROJECT_PLACE_UNREAD
+    with pytest.raises(aiosqlite.OperationalError):
+        await policy.session_project_id_strict(_ctx(), CHAT)
+
+
 async def test_an_outside_tool_with_the_same_name_is_left_alone(projects):
     """已經裝好的 MCP 照舊：說明裡寫了它們碰不到那個資料夾."""
     await bind_chat(CHAT, LISTED)
     assert (await _level("execute_command", _ctx(), CHAT, builtin=False)).refused is False
+
+
+def test_the_refusals_do_not_say_whose_computer_the_speaker_has():
+    """管理員也打得開別人的專案：只說在專案主人的電腦上，不說「使用者的」."""
+    said = [
+        *PLACE_REFUSALS[PROJECT_ON_COMPUTER],
+        mission_tools_module._not_checked_reply("t1", "BLOCKED_FOR_HUMAN"),
+        subagent_tools.ON_COMPUTER_NOTE,
+    ]
+    assert not [text for text in said if "user's computer" in text or "使用者的電腦" in text]
+    assert "owner's computer" in said[0]
 
 
 def test_a_sub_agent_is_told_to_hand_back():
@@ -228,6 +254,13 @@ def test_a_sub_agent_is_told_to_hand_back():
     assert message == PLACE_REFUSALS[PROJECT_ON_COMPUTER][0]
     assert "local_files" not in suggestion
     assert "report" in suggestion or "parent" in suggestion
+
+
+async def test_a_sub_agent_tool_error_says_the_same(projects):
+    ctx = _ctx(subagent_run=True, **{REQUESTED_PROJECT: LISTED})
+    error = json.loads(await policy.project_error(ctx, None) or "")
+    assert error["reason"] == PROJECT_ON_COMPUTER
+    assert "local_files" not in error["suggestion"]
 
 
 # --- 執行端自己再問一次 -----------------------------------------------------------
@@ -252,15 +285,139 @@ async def test_the_terminal_does_not_move_to_the_personal_space(projects, monkey
 async def test_the_terminal_still_starts_for_a_project_in_touka(projects, monkeypatch):
     """對照組：同一個寫法，專案在 Touka 裡就會走到下一步."""
 
-    class Reached(Exception):  # noqa: N818
-        pass
-
     await bind_chat(CHAT, IN_TOUKA)
-    monkeypatch.setattr(terminal, "command_scope", AsyncMock(side_effect=Reached))
-    with pytest.raises(Reached):
+    monkeypatch.setattr(terminal, "command_scope", AsyncMock(side_effect=InterruptedError))
+    with pytest.raises(InterruptedError):
         await terminal.execute_command(
             "ls", SOUL, session_id=CHAT, _ctx=_ctx(), _call_id="c", auth_level="YOLO"
         )
+
+
+async def _reaches_with(
+    monkeypatch: pytest.MonkeyPatch, who: AgentIdentity = SOUL
+) -> tuple[Any, list[Any]]:
+    """跑一次指令；回（結果, 走到下一步時拿到的（專案編號, 專案根））."""
+    used: list[Any] = []
+
+    def owner(_who: Any, _ctx: Any, _session: Any, project_id: Any, root: Any, _at: Any) -> Any:
+        used.append((project_id, root))
+        raise InterruptedError
+
+    monkeypatch.setattr(terminal, "call_owner", owner)
+    try:
+        out = await terminal.execute_command(
+            "ls", who, session_id=CHAT, _ctx=_ctx(identity=who), _call_id="c", auth_level="YOLO"
+        )
+    except InterruptedError:
+        out = None
+    return out, used
+
+
+async def _put_the_project_outside(tmp_path: Path) -> Path:
+    outside = (tmp_path / "outside").resolve()
+    outside.mkdir()
+    async with async_db.get_async_db() as db:
+        await db.execute("UPDATE projects SET root_path = ? WHERE id = ?", (str(outside), IN_TOUKA))
+        await db.commit()
+    return outside
+
+
+async def _each_failed_read(run: Any) -> list[Any]:
+    """第幾次讀取失敗各跑一次 ``run``（第一次先不失敗，數開了幾次）；回每一次的結果."""
+    with pytest.MonkeyPatch.context() as patch:
+        opened = break_one_read(patch, 0)
+        await run(patch)
+    results = []
+    for which in range(1, opened[0] + 1):
+        with pytest.MonkeyPatch.context() as patch:
+            break_one_read(patch, which)
+            results.append(await run(patch))
+    return results
+
+
+@pytest.mark.parametrize("who", [SOUL, DEBUGGER], ids=lambda one: one.agent_id)
+async def test_one_failed_read_does_not_move_the_command_to_the_personal_space(
+    projects, tmp_path, who
+):
+    """每次只讓一次讀取失敗：不是照樣在專案裡跑，就是說查不到，不會拿掉專案（或它的編號）去跑.
+
+    Debugger 的專案可以在工作區外：拿不到專案根時也一定是讀取失敗。
+    """
+    await bind_chat(CHAT, IN_TOUKA)
+    if who is DEBUGGER:
+        await _put_the_project_outside(tmp_path)
+    with pytest.MonkeyPatch.context() as patch:
+        _out, used = await _reaches_with(patch, who)
+    ((project_id, root),) = used
+    assert project_id == IN_TOUKA and root is not None
+    results = await _each_failed_read(lambda patch: _reaches_with(patch, who))
+    for out, again in results:
+        assert again == used or (not again and _reason(out) == PROJECT_PLACE_UNREAD)
+    assert any(not again for _out, again in results)
+
+
+async def test_a_project_outside_the_workspace_still_uses_the_personal_space(projects, tmp_path):
+    """對照組：位置不在工作區裡（以前就拿不到專案根）不是讀取失敗，照舊."""
+    await bind_chat(CHAT, IN_TOUKA)
+    await _put_the_project_outside(tmp_path)
+    with pytest.MonkeyPatch.context() as patch:
+        _out, used = await _reaches_with(patch)
+    assert used == [(IN_TOUKA, None)]
+
+
+async def test_one_failed_read_is_not_told_as_no_project(projects):
+    """只看的檔案工具和 git 不會寫錯地方，但要說「稍後再試」，不能說沒有專案或找不到."""
+    await bind_chat(CHAT, IN_TOUKA)
+    same = {"identity": SOUL, "session_id": CHAT, "_ctx": _ctx()}
+
+    async def files(_patch: Any) -> str:
+        project_id = await policy.session_project_id(_ctx(), CHAT)  # 工具執行器照這樣填
+        return str(await project_tools.project_tools("list", ".", project_id=project_id, **same))
+
+    async def git(_patch: Any) -> str:
+        return await git_tool.git("status", **same)
+
+    usual = {files: "No project selected", git: "no_project"}
+    for run, no_project in usual.items():
+        results = await _each_failed_read(run)
+        told = [one for one in results if PROJECT_PLACE_UNREAD in one]
+        assert told, run
+        for one in set(results) - set(told):
+            assert no_project not in one and "not found" not in one, one
+
+
+@pytest.mark.parametrize("asked", ELSEWHERE)
+async def test_files_and_git_do_not_use_the_other_project(projects, asked):
+    """對話綁的在 Touka 裡、這次請求的在電腦上：不能寫進 Touka 裡那個."""
+    await bind_chat(CHAT, IN_TOUKA)
+    same = {"identity": SOUL, "session_id": CHAT}
+    made = projects.parent / "workspace" / "plain" / "made.txt"
+
+    async def write(ctx: dict[str, Any]) -> Any:
+        return await project_tools.project_tools(
+            "write", "made.txt", project_id=IN_TOUKA, content="x", _ctx=ctx, **same
+        )
+
+    ctx = _ctx(**{REQUESTED_PROJECT: asked})
+    assert _reason(await write(ctx)) == PROJECT_ON_COMPUTER
+    assert not made.exists()
+    assert _reason(await git_tool.git("status", _ctx=ctx, **same)) == PROJECT_ON_COMPUTER
+    assert str(await write(_ctx())).startswith("Success")
+    assert made.exists()
+
+
+async def test_file_tools_do_not_ask_twice_about_the_same_project(projects, monkeypatch):
+    """每多一次查詢，同一則回覆裡先讀再刪的順序就更容易顛倒（ADR-0363）."""
+    await bind_chat(CHAT, IN_TOUKA)
+    monkeypatch.setattr(
+        project_tools, "project_error", AsyncMock(side_effect=AssertionError("asked twice"))
+    )
+    for asked in ({}, {REQUESTED_PROJECT: IN_TOUKA}):
+        done = await project_tools.project_tools(
+            "write", "a.txt", project_id=IN_TOUKA, content="x",
+            identity=SOUL, session_id=CHAT, _ctx=_ctx(**asked),
+        )
+        assert str(done).startswith("Success")
 
 
 async def test_file_tools_and_git_say_why_when_only_the_request_names_it(projects):
@@ -302,9 +459,6 @@ async def test_the_chat_endpoint_notes_the_requested_project(monkeypatch, asked,
 
 async def _review(monkeypatch: pytest.MonkeyPatch, runner: AsyncMock) -> str:
     monkeypatch.setattr(review_loop, "run_review_round", runner)
-    monkeypatch.setattr(
-        mission_tools_module, "_agent_artifact_root", MagicMock(return_value=MagicMock())
-    )
     task = SimpleNamespace(id="t1", status="DOING", verification_cmd="pytest")
     mission = SimpleNamespace(tasks=[task], goal="g", mission_id="m")
     manager = MagicMock(get_current_mission=AsyncMock(return_value=mission))
@@ -344,6 +498,23 @@ async def test_a_review_does_not_run_when_the_place_is_unknown(projects, monkeyp
     runner = AsyncMock()
     assert _reason(await _review(monkeypatch, runner)) == PROJECT_PLACE_UNREAD
     runner.assert_not_awaited()
+
+
+async def test_a_review_with_one_failed_read_does_not_run_elsewhere(projects):
+    await bind_chat(CHAT, IN_TOUKA)
+    done = review_loop.ReviewOutcome("REVISING", None, "d", "note")
+    with pytest.MonkeyPatch.context() as patch:
+        opened = break_one_read(patch, 0)
+        await _review(patch, AsyncMock(return_value=done))
+    for which in range(1, opened[0] + 1):
+        runner = AsyncMock(return_value=done)
+        with pytest.MonkeyPatch.context() as patch:
+            break_one_read(patch, which)
+            out = await _review(patch, runner)
+        if runner.await_args is None:
+            assert _reason(out) == PROJECT_PLACE_UNREAD, which
+        else:
+            assert runner.await_args.kwargs["project_root"] is not None, which
 
 
 async def test_the_round_itself_collects_nothing_and_asks_nobody(monkeypatch):
@@ -411,7 +582,40 @@ async def test_a_bound_project_does_not_hide_the_requested_one(projects):
     assert (await _scope(_ctx(session_id=CHAT))).has_project is True
     asked = _ctx(session_id=CHAT, **{REQUESTED_PROJECT: LISTED})
     scope = await _scope(asked)
-    assert (scope.has_project, scope.read_only, scope.on_computer) == (False, True, True)
+    assert (scope.has_project, scope.read_only) == (False, True)
+    assert (scope.elsewhere, scope.project_id) == (PROJECT_ON_COMPUTER, None)
+
+
+async def test_a_sub_agent_is_not_told_there_is_no_project_when_it_cannot_be_read(
+    projects, monkeypatch
+):
+    await bind_chat(CHAT, IN_TOUKA)
+    break_database(monkeypatch)
+    scope = await _scope(_ctx(session_id=CHAT))
+    prompt = subagent_tools._subagent_user_prompt("x", scope)
+    assert scope.read_only and subagent_tools.PLACE_UNREAD_NOTE in prompt
+    assert subagent_tools.NO_PROJECT_NOTE not in prompt
+
+
+async def test_a_sub_agent_hears_why_when_only_one_read_fails(projects):
+    await bind_chat(CHAT, IN_TOUKA)
+
+    async def prompt(_patch: Any) -> tuple[bool, str]:
+        scope = await _scope(_ctx(session_id=CHAT))
+        return scope.has_project, subagent_tools._subagent_user_prompt("x", scope)
+
+    results = await _each_failed_read(prompt)
+    assert not all(has_project for has_project, _text in results)
+    for has_project, text in results:
+        assert has_project is (subagent_tools.PLACE_UNREAD_NOTE not in text)
+
+
+async def test_a_debugger_keeps_the_usual_note_for_a_project_outside(projects, tmp_path):
+    """派它的是 Debugger 也一樣：子代理自己碰不到工作區外，不是讀取失敗，再試也不會好."""
+    await bind_chat(CHAT, IN_TOUKA)
+    await _put_the_project_outside(tmp_path)
+    scope = await _scope(_ctx(session_id=CHAT, identity=DEBUGGER))
+    assert (scope.elsewhere, scope.has_project) == (None, False)
 
 
 async def test_a_sub_agent_without_a_project_hears_the_usual_note(projects):

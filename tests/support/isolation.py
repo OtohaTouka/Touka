@@ -42,6 +42,8 @@ from src.services.isolation.status import (
     isolation_monitor,
 )
 from src.services.resource_manager import resource_manager
+from src.utils import async_db
+from src.utils.async_db import read_project_place
 from src.utils.isolation_policy import (
     EXECUTOR_LAYER_MIN_ABI,
     LANDLOCK_LAYER_MIN_ABI,
@@ -57,6 +59,8 @@ from tests.support.zone_roots import point_zone_roots
 REAL_EVOLUTION_PROFILE = evolution_command.evolution_profile
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable
+
     import pytest
     from src.services.isolation.agent_command import CommandScope
     from src.services.isolation.consent import ExecutionGrant
@@ -325,8 +329,17 @@ async def bound_project_or_none(session_id: str) -> str | None:
     產品啟動時一定先建好資料表；缺表時產品照樣拒絕（讀不到不當成沒有專案），只有測試這樣放過。
     其他讀不到的原因照實丟出去。
     """
+    return await _none_without_tables(read_session_project(session_id))
+
+
+async def project_place_or_none(project_id: str) -> aiosqlite.Row | None:
+    """同上，讀的是專案的資料夾在哪裡（``async_db.read_project_place``）."""
+    return await _none_without_tables(read_project_place(project_id))
+
+
+async def _none_without_tables[T](read: Awaitable[T]) -> T | None:
     try:
-        return await read_session_project(session_id)
+        return await read
     except aiosqlite.OperationalError as exc:
         if "no such table" not in str(exc):
             raise
@@ -343,6 +356,7 @@ def install_isolation_doubles(
     monkeypatch.setattr(isolation_monitor, "report_failure", pinned.report_failure)
     monkeypatch.setattr(isolation_monitor, "on_level_change", pinned.on_level_change)
     monkeypatch.setattr(isolation_policy, "read_session_project", bound_project_or_none)
+    monkeypatch.setattr(async_db, "read_project_place", project_place_or_none)
     monkeypatch.setattr(runner_broker, "acquire", passthrough_acquire)
     monkeypatch.setattr(agent_command, "build_command_profile", passthrough_command_profile)
     monkeypatch.setattr(evolution_command, "evolution_profile", passthrough_evolution_profile)
