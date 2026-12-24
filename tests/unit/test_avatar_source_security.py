@@ -9,6 +9,7 @@
 - 圖片端點：只給目前清單裡的名稱（略過的也不給）；``hash`` 不符 409，之後的清單拿到新編號
   （原地改寫再改回修改時間也一樣）；回應不讓瀏覽器猜類型、不快取。
 - 每次讀都重查專案：根檢查不過、兩次讀到的根不同、資料夾不見、被別的專案綁著都不用。
+- 專案頁說得出哪些靈魂的形象放在這個專案（ADR-0378）。
 - 失效：刪專案、刪使用者的專案（連那位人類的孤兒列）、專案換主人（同編號重建）、搬出專用空間、
   重置、同名重建、還原、刪靈魂（解除綁定）；換家不影響。刪靈魂前的檢查不數形象來源。
 - 同時數：清單每人同時一個、圖片每人同時 4 個，滿了 429。
@@ -434,6 +435,29 @@ async def test_reading_needs_the_same_owner(space: Path, identity: AgentIdentity
         avatar.delete_avatar_source(identity, agent=SOUL_ID),
     ):
         assert _is(await _refused(call), ErrorCode.AUTH_PERMISSION_DENIED)
+
+
+async def test_the_project_page_knows_whose_look_is_kept_in_the_project(space: Path):
+    """改到電腦上之後讀不到形象（ADR-0378）：只說自己設的、還有效的、用這個專案的."""
+    owner = OWNER.model_copy(update={"human_role": "admin"})
+
+    async def shown() -> list[str]:
+        place = await ui_sessions.get_project_place(P, owner)
+        assert place.leaving is not None
+        return place.leaving.avatar_of
+
+    assert await shown() == []
+    await _set(CO_OWNER, P_CO)
+    async with get_async_db() as conn:  # 別人以前設的，專案後來換了主人
+        await conn.execute("UPDATE avatar_sources SET project_id = ?", (P,))
+        await conn.commit()
+    assert await shown() == []
+    await _set()
+    assert await shown() == [SOUL_ID]
+    async with get_async_db() as conn:
+        await conn.execute("UPDATE avatar_sources SET scope_version = 0")
+        await conn.commit()
+    assert await shown() == []
 
 
 async def test_not_set_yet_and_cleared(space: Path):

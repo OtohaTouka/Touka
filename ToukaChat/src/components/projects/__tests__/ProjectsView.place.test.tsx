@@ -9,11 +9,12 @@ import i18n from '@/lib/i18n';
 import type { LocalHelperFolders } from '@/hooks/settings/useLocalHelperFolders';
 import type { ProjectSaveResult } from '@/hooks/useProjects';
 import type { PlaceRead } from '@/lib/project_place';
-import type { LocalFolderPage, LocalFolderView, Project } from '@/lib/types';
+import type { LocalFolderPage, LocalFolderView, Project, ProjectPlaceView } from '@/lib/types';
 import { ProjectsView } from '../ProjectsView';
 
 const saveProject = vi.fn();
 const deleteProject = vi.fn();
+const downloadProject = vi.fn();
 const fetchProjectPlace = vi.fn();
 const fetchProjectSpace = vi.fn(async () => null);
 const refreshProjects = vi.fn(async () => {});
@@ -36,8 +37,10 @@ vi.mock('@/hooks/useConfirmToast', () => ({ useConfirmToast: () => ({ confirmToa
 vi.mock('@/lib/providers/SessionListProvider', () => ({ useSessionList: () => ({ refreshSessions }) }));
 vi.mock('@/lib/providers/ProjectProvider', () => ({ useProjects: () => ({ projects, isLoading: false, refreshProjects }) }));
 vi.mock('@/hooks/useProjects', () => ({
-  useProjects: () => ({ saveProject, deleteProject, downloadProject: vi.fn(), fetchProjectSpace, fetchProjectPlace }),
+  useProjects: () => ({ saveProject, deleteProject, downloadProject, fetchProjectSpace, fetchProjectPlace }),
 }));
+
+type LeavingTouka = NonNullable<ProjectPlaceView['leaving']>;
 
 const A = { key: 'a'.repeat(64), name: 'ComfyUI' };
 const B = { key: 'b'.repeat(64), name: 'models' };
@@ -50,7 +53,7 @@ const listed = (folders: LocalFolderView[], more: Partial<LocalFolderPage> = {})
   ({ kind: 'loaded', data: { state: 'ok', exposed: false, folders, omitted: 0, souls_unreadable: false, projects_unread: false, ...more } });
 const PLACE = { where: 'computer' as const, chosen: true, folders: [A, C], main: A.key, touka_root: '/ws/before', seen: 's1' };
 const mine: PlaceRead = { kind: 'mine', place: PLACE };
-const inTouka: PlaceRead = { kind: 'mine', place: { ...PLACE, where: 'touka', chosen: false, folders: [], main: null, touka_root: '/ws/games' } };
+const inTouka = { kind: 'mine', place: { ...PLACE, where: 'touka', chosen: false, folders: [], main: null, touka_root: '/ws/games' } } satisfies PlaceRead;
 
 const p = (key: string, options?: Record<string, unknown>) => i18n.t(`projects.place.${key}`, options);
 const v = (key: string, options?: Record<string, unknown>) => i18n.t(`projects.projects_view.${key}`, options);
@@ -60,6 +63,7 @@ const edit = () => press(v('edit_project_aria', { name: 'Games' }));
 const save = () => press(v('save_button'));
 const box = (name: string) => screen.getByRole('checkbox', { name: new RegExp(`^${name}`) });
 const radio = (name: string) => screen.getByRole('radio', { name: new RegExp(`^${name}`) });
+const form = () => screen.getByLabelText(v('field_name_label')).closest<HTMLElement>('.mb-8')!;
 const nameIt = (value: string) => fireEvent.change(screen.getByLabelText(v('field_name_label')), { target: { value } });
 const wasAsked = () => asked.mock.calls.some(([enabled]) => enabled);
 const show = () => act(async () => { render(<ProjectsView />); });
@@ -286,6 +290,110 @@ describe('編輯專案', () => {
     expect(saveProject).toHaveBeenCalledTimes(1);
     await save();
     expect(saveProject.mock.calls[1][0]).toMatchObject({ name: 'New name', place: { seen: 's2', folders: [B.key] } });
+  });
+});
+
+describe('改到電腦上之前', () => {
+  const choose = async (leaving: LeavingTouka) => {
+    projects = [{ ...BASE, root_path: '/ws/older' }]; // 清單是舊的：照讀到的說
+    fetchProjectPlace.mockResolvedValue({ kind: 'mine', place: { ...inTouka.place, leaving } });
+    await show();
+    await edit();
+    fireEvent.click(radio(p('computer')));
+  };
+  const downloadHere = () => screen.queryByRole('button', { name: v('download_button') });
+
+  it('能下載的：當場就能先下載，表單不關；打包時不能再按', async () => {
+    await choose({ no_download: null, avatar_of: [] });
+    expect(screen.getByText(p('notice.to_computer'))).toBeInTheDocument();
+    expect(screen.getByText(p('notice.download_first'))).toBeInTheDocument();
+    await press(v('download_button'));
+    expect(confirmToast.mock.calls[0][0]).toBe(v('download_confirm_message'));
+    let done: (value: { ok: boolean }) => void = () => {};
+    downloadProject.mockReturnValueOnce(new Promise((resolve) => { done = resolve; }));
+    await act(async () => { void confirmToast.mock.calls[0][1](); });
+    expect(downloadProject).toHaveBeenCalledWith(projects[0]);
+    expect(within(form()).getByRole('button', { name: v('download_in_progress') })).toBeDisabled();
+    await act(async () => done({ ok: true }));
+    expect(downloadHere()).toBeEnabled();
+    expect(radio(p('computer'))).toBeChecked();
+  });
+
+  it('不能下載的：說為什麼、要自己從哪裡複製，沒有按鈕', async () => {
+    await choose({ no_download: { code: 'VALIDATION_ERROR', reason: 'no_git' }, avatar_of: [] });
+    const why = v('download_reasons.no_git');
+    expect(screen.getByText(p('notice.cannot_download', { why, root: '/ws/games' }))).toBeInTheDocument();
+    expect(downloadHere()).not.toBeInTheDocument();
+  });
+
+  it('有靈魂的形象放在裡面：說是誰的；選回 Touka 裡就都不提', async () => {
+    await choose({ no_download: null, avatar_of: ['Fay', 'Mio'] });
+    expect(screen.getByText(p('notice.avatar', { souls: 'Fay, Mio' }))).toBeInTheDocument();
+    fireEvent.click(radio(p('touka')));
+    expect(screen.queryByText(p('notice.avatar', { souls: 'Fay, Mio' }))).not.toBeInTheDocument();
+    expect(downloadHere()).not.toBeInTheDocument();
+  });
+});
+
+describe('到設定的「本機小幫手」', () => {
+  const links = () => screen.queryAllByRole('link', { name: p('open_settings') });
+  const leadsThere = (link: HTMLElement) => {
+    const to = new URL(link.getAttribute('href')!, 'http://touka/').searchParams;
+    expect([to.get('view'), to.get('tab')]).toEqual(['settings', 'local_helper']);
+    expect(link).toHaveAttribute('target', '_blank'); // 表單填到一半的還在
+  };
+
+  it('表單選了電腦就有；選 Touka 裡沒有', async () => {
+    await show();
+    await add();
+    expect(links()).toEqual([]);
+    fireEvent.click(radio(p('computer')));
+    expect(links()).toHaveLength(1);
+    leadsThere(links()[0]);
+  });
+
+  it('小幫手有問題時，那句話旁邊就有；沒問題時不放', async () => {
+    projects = [MINE];
+    read = { kind: 'failed', code: 'LOCAL_HELPER_NOT_PAIRED' };
+    await show();
+    expect(links()).toHaveLength(1);
+    leadsThere(links()[0]);
+  });
+
+  it('卡片都正常時沒有', async () => {
+    projects = [MINE];
+    await show();
+    expect(links()).toEqual([]);
+  });
+
+  it('程式還沒停：請他到設定看的時候有', async () => {
+    projects = [BASE];
+    fetchProjectPlace.mockResolvedValue(inTouka);
+    saveProject.mockResolvedValueOnce({ ok: true, left: { still_stopping: 1, unseen: false } });
+    await show();
+    await edit();
+    await save();
+    expect(links()).toHaveLength(1);
+  });
+
+  it('不是管理員：沒有那一頁，不放', async () => {
+    role = 'user';
+    projects = [MINE];
+    saveProject.mockResolvedValueOnce({ ok: true, left: { still_stopping: 1, unseen: false } });
+    await show();
+    await edit();
+    expect(screen.getAllByText(p('helper.not_admin')).length).toBeGreaterThan(0);
+    await save();
+    expect(links()).toEqual([]);
+  });
+
+  it('別人的專案，程式在他的電腦上：這裡的設定看不到，不放', async () => {
+    projects = [{ ...MINE, owned_by: 'someone_else', computer_folders: undefined }];
+    deleteProject.mockResolvedValueOnce({ ok: true, left: { still_stopping: 1, unseen: false } });
+    await show();
+    await press(v('delete_project_aria', { name: 'Games' }));
+    await act(async () => { await confirmToast.mock.calls[0][1](); });
+    expect(links()).toEqual([]);
   });
 });
 

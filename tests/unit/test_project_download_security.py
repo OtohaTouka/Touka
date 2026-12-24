@@ -12,6 +12,8 @@
 - 被拒時說得出原因（根目錄檢查、別的專案也綁著、兩語的說明都有）；沒有追蹤任何檔案不給空 zip。
 - 上限：名單大小與筆數、檔案數、資料夾數、總大小、走訪筆數與時間；同時只做一個（429）；斷線時
   刪掉 zip。
+- 改到使用者的電腦上之前先說能不能下載（ADR-0378）：原因和按下載時一樣，不打包；查的時候
+  出錯也改得了專案。
 全部在 ``tmp_path`` 與測試沙盒；git 名單用這裡的寫入器手工組（每個欄位看得見）。
 """
 
@@ -36,15 +38,16 @@ from memory_server.utils.no_follow import LinkRefusedError, WalkReport
 from memory_server.utils.zone_paths import ZonePathRequiredError
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.identity import AgentIdentity
+from src.models.project_local_folders import NoDownload
 from src.routers import ui_sessions
-from src.services import execution_broker, project_download
+from src.services import execution_broker, project_download, project_workspaces
 from src.services import resource_manager as rm_module
 from src.services.isolation import project_binding, project_space
 from src.services.isolation.executor_session import PROJECT_ROOT_NAME
 from src.services.isolation.project_binding import owns_folder as real_owns_folder
 from src.services.project_download import REPORT_NAME
 from src.services.resource_manager import resource_manager
-from src.utils import git_index
+from src.utils import avatar_sources_db, git_index
 from src.utils.temp_file_response import TempFileResponse
 from src.utils.touka_dirs import PROTECTED_LOCATION, SCAN_LIMIT
 from starlette.requests import ClientDisconnect
@@ -62,6 +65,7 @@ OWNER = AgentIdentity(agent_id="dlOwner", human_role="normal", is_human=True)
 OTHER = AgentIdentity(agent_id="dlOther", human_role="normal", is_human=True)
 ADMIN = AgentIdentity(agent_id="dlAdmin", human_role="admin", is_human=True)
 ADMIN_ASSUMING = AgentIdentity(agent_id="dlOwner", human_role="admin", is_human=False)
+ADMIN_OWNER = AgentIdentity(agent_id="dlOwner", human_role="admin", is_human=True)
 SOUL = AgentIdentity.for_role(agent_id="dlSoul", role="Base", is_human=False, capabilities=[])
 OWNER_NAMED_AGENT = AgentIdentity.for_role(
     agent_id="dlOwner", role="Owner", is_human=False, capabilities=[]
@@ -726,6 +730,91 @@ async def test_a_zip_that_cannot_be_removed_does_not_hide_the_refusal(space, mon
     refused = await _refused()
     assert refused.status_code == 413 and refused.detail["reason"] == "too_large"
     assert locked.called
+
+
+# --- 改到使用者的電腦上之前先說（ADR-0378） ----------------------------------------------------
+
+
+@pytest.fixture
+def place_of_project(space, monkeypatch):
+    """讀專案在哪裡（端點）；``root`` 空的是已經在電腦上."""
+
+    async def read(identity: AgentIdentity = ADMIN_OWNER, root: str | None = None):
+        where = str(space.project) if root is None else root
+        now = project_workspaces.Now(OWNER.agent_id, where, "", not where, None, "seen")
+        monkeypatch.setattr(project_workspaces, "now_of", AsyncMock(return_value=now))
+        monkeypatch.setattr(ui_sessions, "get_project_root_path", AsyncMock(return_value=where))
+        return await ui_sessions.get_project_place(PROJECT_ID, identity)
+
+    monkeypatch.setattr(avatar_sources_db, "souls_showing", AsyncMock(return_value=[]))
+    return read
+
+
+async def test_before_leaving_touka_the_page_knows_it_can_be_downloaded(
+    space, place_of_project, monkeypatch
+):
+    space.track({"README.md": b"hello"})
+    packed = Mock()
+    monkeypatch.setattr(project_download, "build_project_zip", packed)
+    place = await place_of_project()
+    assert place.leaving is not None and place.leaving.no_download is None
+    assert not packed.called and _temp_zips(space) == []
+
+
+@pytest.mark.parametrize(
+    ("case", "reason"),
+    [
+        ("outside", "not_dedicated_space"),
+        ("second_level", "project_not_top_level"),
+        ("gone", None),
+        ("taken", None),
+        ("no_git", "no_git"),
+        ("nothing_tracked", "no_index"),
+        ("broken_list", "index_invalid"),
+        ("huge_list", "index_too_large"),
+    ],
+)
+async def test_before_leaving_touka_the_reason_is_the_one_downloading_gives(
+    space, place_of_project, monkeypatch, case, reason
+):
+    roots = {"outside": space.anchor.parent / "plain", "second_level": space.project / "src"}
+    if case in roots:
+        roots[case].mkdir()
+    elif case == "gone":
+        space.project.rmdir()
+    elif case != "no_git":
+        space.track({} if case == "nothing_tracked" else {"README.md": b"hello"})
+    if case == "taken":
+        monkeypatch.setattr(project_binding, "owns_folder", AsyncMock(return_value=False))
+    if case == "broken_list":
+        (space.project / ".git" / "index").write_bytes(b"not a list")
+    if case == "huge_list":
+        monkeypatch.setattr(project_download, "MAX_INDEX_BYTES", 8)
+    place = await place_of_project(root=str(roots.get(case, space.project)))
+    refused = await _refused(ADMIN_OWNER)
+    assert refused.detail.get("reason") == reason
+    assert place.leaving is not None
+    assert place.leaving.no_download == NoDownload(code=refused.detail["code"], reason=reason)
+
+
+async def test_a_check_that_breaks_does_not_stop_the_project_from_being_changed(
+    space, place_of_project, monkeypatch
+):
+    monkeypatch.setattr(project_binding, "project_scope", AsyncMock(side_effect=OSError))
+    place = await place_of_project()
+    assert place.seen == "seen" and place.leaving is not None
+    assert place.leaving.no_download == NoDownload(code="SYSTEM_ERROR", reason=None)
+
+
+@pytest.mark.parametrize(("identity", "root"), [(OWNER, None), (ADMIN_OWNER, "")])
+async def test_only_someone_who_can_move_it_out_of_touka_waits_for_the_check(
+    space, place_of_project, monkeypatch, identity, root
+):
+    """一般使用者不能選電腦（根目錄的檢查可能要掃很久）；已經在電腦上的沒有東西好下載."""
+    check = AsyncMock()
+    monkeypatch.setattr(project_binding, "project_scope", check)
+    place = await place_of_project(identity, root)
+    assert place.leaving is None and not check.called
 
 
 # --- 畫面說得出原因 -------------------------------------------------------------------------

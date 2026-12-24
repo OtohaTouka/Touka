@@ -1,5 +1,5 @@
 import { getActiveProxyUrl, fetchTouka } from "./connections";
-import { getResponseDetailString, logSSOTError } from "./error_handler";
+import { getResponseDetailString, getResponseErrorCode, logSSOTError } from "./error_handler";
 import { buildTextInlinePart } from "./chat/uploadClassify";
 import { shownGitName } from "./git_display";
 
@@ -9,6 +9,7 @@ export const MAX_MENTIONED_FILES = 5;
 export const MAX_TRIED = 10;
 const MAX_NAME_CHARS = 200;
 const READ_TIMEOUT_MS = 10_000;
+const ON_COMPUTER = "PROJECT_ON_COMPUTER";
 const CODEBASE = "codebase";
 const CODEBASE_NOTE = "Use your search tools to explore the project.";
 
@@ -17,6 +18,8 @@ export interface ResolvedMentions {
   text: string;
   /** 附不了而要告訴使用者的。 */
   notAttached: string[];
+  /** 附不了是因為專案的檔案在使用者的電腦上（ADR-0378）。 */
+  onComputer: boolean;
 }
 
 // `@` 前面接著這些就不是檔案：信箱、`medium.com/@user`、`node_modules/@types`
@@ -66,6 +69,7 @@ async function readProjectFile(projectId: string, path: string): Promise<{ text:
   try {
     const url = `/v1/ui/projects/${encodeURIComponent(projectId)}/file-text?path=${encodeURIComponent(path)}`;
     const res = await fetchTouka(getActiveProxyUrl(), url, { signal: AbortSignal.timeout(READ_TIMEOUT_MS) });
+    if (!res.ok && (await getResponseErrorCode(res)) === ON_COMPUTER) return { refused: ON_COMPUTER };
     if (!res.ok) return { refused: (await getResponseDetailString(res, "reason")) ?? "failed" };
     const data: { text?: unknown } = await res.json();
     return typeof data.text === "string" ? { text: data.text } : { refused: "failed" };
@@ -83,7 +87,9 @@ export async function resolveMentions(text: string, projectId?: string | null): 
   const paths = extractMentionPaths(text);
   const files = projectId ? paths.filter(path => path !== CODEBASE) : [];
   const found = await Promise.all(files.slice(0, MAX_TRIED).map(path => readProjectFile(projectId ?? "", path)));
-  const result: ResolvedMentions = { text, notAttached: [] };
+  const result: ResolvedMentions = {
+    text, notAttached: [], onComputer: found.some(read => "refused" in read && read.refused === ON_COMPUTER),
+  };
   if (paths.includes(CODEBASE)) result.text += buildTextInlinePart(CODEBASE, CODEBASE_NOTE);
   let attached = 0;
   files.forEach((path, index) => {
@@ -91,7 +97,7 @@ export async function resolveMentions(text: string, projectId?: string | null): 
     if ("text" in read && attached < MAX_MENTIONED_FILES) {
       attached += 1;
       result.text += buildTextInlinePart(path, read.text);
-    } else if (!("refused" in read) || read.refused !== "missing" || LOOKS_LIKE_FILE.test(path)) {
+    } else if (!("refused" in read) || !(result.onComputer || read.refused === "missing") || LOOKS_LIKE_FILE.test(path)) {
       result.notAttached.push(path); // 找不到又不像檔名的（`@小明`、`@types/node`）不提
     }
   });

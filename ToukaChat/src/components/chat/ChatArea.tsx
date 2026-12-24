@@ -488,6 +488,7 @@ export function ChatArea({
               onPaste={handlePaste}
               onKeyDown={composer.onKeyDown}
               projectId={currentSession?.project_id ?? undefined}
+              onComputer={currentProject?.on_computer}
               placeholder={isModelOffline ? t('chat.chat_area.placeholder_model_offline') : isSending ? t('chat.interjection.generating_hint') : (isIDE ? t('chat.chat_area.placeholder_enter_command') : t('chat.chat_area.placeholder_enter_command_or_chat'))}
               disabled={isModelOffline}
               className={cn(

@@ -18,6 +18,7 @@ import { projectSaveFailureText } from '@/lib/project_save_wording';
 import { projectDownloadFailureText } from '@/lib/project_download';
 import { useConfirmToast } from '@/hooks/useConfirmToast';
 import { helperNotice } from './computer_folders';
+import { HelperSettingsLink } from './HelperSettingsLink';
 import { ProjectComputerFolders } from './ProjectComputerFolders';
 import { ProjectForm, type ProjectFormValues } from './ProjectForm';
 
@@ -163,10 +164,13 @@ export function ProjectsView() {
 
                 <div role="status">
                     {unsettled && (
-                        <p className="mb-8 p-4 rounded-2xl border border-border bg-card text-sm text-foreground">
-                            {t(`projects.place.left.${unsettled.still_stopping > 0 ? 'still' : 'unseen'}`, { n: unsettled.still_stopping, name: unsettled.name })}
-                            {t(`projects.place.left.${unsettled.theirs ? 'owner' : isAdmin ? 'admin' : 'other'}`)}
-                        </p>
+                        <div className="mb-8 p-4 space-y-3 rounded-2xl border border-border bg-card text-sm text-foreground">
+                            <p>
+                                {t(`projects.place.left.${unsettled.still_stopping > 0 ? 'still' : 'unseen'}`, { n: unsettled.still_stopping, name: unsettled.name })}
+                                {t(`projects.place.left.${unsettled.theirs ? 'owner' : isAdmin ? 'admin' : 'other'}`)}
+                            </p>
+                            {!unsettled.theirs && <HelperSettingsLink />}
+                        </div>
                     )}
                 </div>
 
@@ -177,6 +181,8 @@ export function ProjectsView() {
                         project={openForm.project && (projects.find(one => one.id === openForm.project?.id) ?? openForm.project)}
                         isAdmin={isAdmin}
                         read={folders}
+                        downloading={downloadingId !== null}
+                        onDownload={handleDownload}
                         onComputer={setPicking}
                         onSave={handleSave}
                         onStale={refreshProjects}
@@ -184,7 +190,7 @@ export function ProjectsView() {
                     />
                 )}
 
-                {helperSays && <p className="mb-6 text-sm text-foreground">{t(helperSays)}</p>}
+                {helperSays && <div className="mb-6 flex flex-wrap items-center gap-3 text-sm text-foreground"><p>{t(helperSays)}</p><HelperSettingsLink /></div>}
 
                 {isLoading ? (
                     <div className="flex flex-col items-center justify-center py-20 opacity-50">

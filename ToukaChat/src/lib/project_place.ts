@@ -68,8 +68,12 @@ export function placeMissing(name: string, draft: PlaceDraft): "name" | "root" |
 /** 存下去會怎樣，要先說的（`projects.place.notice` 底下的）。 */
 export function placeNotices(project: Project | undefined, read: PlaceRead | null, draft: PlaceDraft): string[] {
   if (!project || draft.ask === "nothing" || draft.lost) return [];
-  if (draft.from !== draft.to) return draft.to === "computer" ? ["to_computer"] : ["to_touka", "stops"];
   const now = read?.kind === "mine" ? read.place : null; // 清單可能是舊的，讀到的才算
+  if (draft.from !== draft.to) {
+    if (draft.to === "touka") return ["to_touka", "stops"];
+    const copy = now?.leaving?.no_download ? "cannot_download" : "download_first";
+    return ["to_computer", copy, ...(now?.leaving?.avatar_of.length ? ["avatar"] : [])];
+  }
   if (draft.to === "touka") return draft.root === (now ? now.touka_root : project.root_path) ? [] : ["moved"];
   const left = new Set(draft.folders.map((one) => one.key));
   if (!now || now.folders.every((one) => left.has(one.key))) return [];

@@ -34,7 +34,12 @@ from src.config import DEFAULT_WORKSPACE_ROOT
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.history import TreeHistory
 from src.models.identity import SYSTEM_AGENT_IDS, AgentIdentity  # noqa: TC001
-from src.models.project_local_folders import ProjectPlaceView, ProjectPlaceWish  # noqa: TC001
+from src.models.project_local_folders import (
+    LeavingTouka,
+    NoDownload,
+    ProjectPlaceView,  # noqa: TC001
+    ProjectPlaceWish,  # noqa: TC001
+)
 from src.models.session_activity import (
     ACTIVITY_GOAL_CHARS,
     ACTIVITY_LABEL_CHARS,
@@ -88,7 +93,7 @@ from src.services.rhythm_service import rhythm_service
 from src.services.running_commands import running_commands, session_scope
 from src.services.stream_buffer_service import stream_buffer_service
 from src.services.subagent_registry import subagent_registry
-from src.utils import away_permits_db, project_folders_db
+from src.utils import avatar_sources_db, away_permits_db, project_folders_db
 from src.utils.activity_visibility import agent_visibility, record_agent
 from src.utils.async_db import (
     PLACEHOLDER_PROJECT_ID,
@@ -1025,7 +1030,25 @@ async def get_project_place(
     now = await project_workspaces.now_of(project_id)
     if now is None or project_id == PLACEHOLDER_PROJECT_ID:
         raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
-    return project_workspaces.view_of(now, project_workspaces.person_of(identity))
+    view = project_workspaces.view_of(now, project_workspaces.person_of(identity))
+    if view.where == "touka" and identity.is_admin_human():
+        view.leaving = await _leaving_touka(identity, project_id, now.root)
+    return view
+
+
+async def _leaving_touka(identity: AgentIdentity, project_id: str, root_path: str) -> LeavingTouka:
+    """只是提醒：查的時候出錯就說不能下載，專案照樣改得了."""
+    refused = None
+    try:
+        _, folder = await _folder_to_pack(identity, project_id, root_path)
+        await asyncio.to_thread(project_download.index_entries, folder)
+    except ToukaException as exc:
+        refused = NoDownload(code=exc.code.value, reason=exc.detail.get("reason"))
+    except Exception:
+        logger.exception("Could not tell whether project %s can be downloaded.", project_id)
+        refused = NoDownload(code=ErrorCode.SYSTEM_ERROR.value)
+    souls = await avatar_sources_db.souls_showing(project_id, identity.agent_id)
+    return LeavingTouka(no_download=refused, avatar_of=souls)
 
 
 @router.post("/projects/save")
@@ -1352,6 +1375,27 @@ async def _can_download_project(caller: AgentIdentity, project_id: str) -> bool:
     return caller.is_admin_human()
 
 
+async def _folder_to_pack(
+    identity: AgentIdentity, project_id: str, root_path: str
+) -> tuple[str, Path]:
+    """能下載的專案資料夾（名稱、位置）；不能就丟出原因."""
+    scope = await project_binding.project_scope(root_path)
+    if scope.kind == "outside":
+        raise ToukaException(
+            ErrorCode.VALIDATION_ERROR,
+            detail_override=_NOT_DEDICATED,
+            reason=project_download.NOT_DEDICATED_SPACE,
+        )
+    if scope.kind == "refused":
+        raise ToukaException(ErrorCode.VALIDATION_ERROR, reason=scope.reason)
+    if not project_space.is_project_folder(scope) or scope.name is None or scope.path is None:
+        raise ToukaException(ErrorCode.PROJECT_FOLDER_MISSING)  # 先看在不在：不在時掃描也會失敗
+    await _check_project_root(identity, root_path)
+    if not await project_binding.owns_folder(project_id, scope):
+        raise ToukaException(ErrorCode.PROJECT_FOLDER_TAKEN)  # 舊資料裡別的專案也綁著
+    return scope.name, scope.path
+
+
 @router.get("/projects/{project_id}/download")
 async def download_project(
     project_id: str,
@@ -1369,22 +1413,9 @@ async def download_project(
         raise ToukaException(
             ErrorCode.SESSION_NOT_FOUND, detail_override="Project root path not found"
         )
-    scope = await project_binding.project_scope(root_path)
-    if scope.kind == "outside":
-        raise ToukaException(
-            ErrorCode.VALIDATION_ERROR,
-            detail_override=_NOT_DEDICATED,
-            reason=project_download.NOT_DEDICATED_SPACE,
-        )
-    if scope.kind == "refused":
-        raise ToukaException(ErrorCode.VALIDATION_ERROR, reason=scope.reason)
-    if not project_space.is_project_folder(scope) or scope.name is None or scope.path is None:
-        raise ToukaException(ErrorCode.PROJECT_FOLDER_MISSING)  # 先看在不在：不在時掃描也會失敗
-    await _check_project_root(identity, root_path)
-    if not await project_binding.owns_folder(project_id, scope):
-        raise ToukaException(ErrorCode.PROJECT_FOLDER_TAKEN)  # 舊資料裡別的專案也綁著
+    name, folder = await _folder_to_pack(identity, project_id, root_path)
     try:
-        archive = await project_download.download_project_zip(scope.name, scope.path)
+        archive = await project_download.download_project_zip(name, folder)
     except ToukaException as exc:
         logger.warning(
             "AUDIT: %s download of project %r refused (%s, %s)",
@@ -1399,7 +1430,7 @@ async def download_project(
         archive.path,
         remove=resource_manager.remove_file,
         media_type="application/zip",
-        filename=f"{scope.name}.zip",
+        filename=f"{name}.zip",
         headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
     )
 

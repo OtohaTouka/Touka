@@ -122,7 +122,12 @@ export function useChatStream({
     const mentions = await resolveMentions(textToSend, yours ? getSession(sessionId)?.project_id : null)
       .finally(() => readingFor.current.delete(readingId));
     if (!isRequestScopeCurrent(scope)) return;
-    if (mentions.notAttached.length) toast.warning(t('hooks.use_chat_stream.files_not_attached', { files: mentions.notAttached.join(', ') }));
+    if (mentions.notAttached.length) {
+      const files = mentions.notAttached.join(', ');
+      toast.warning(mentions.onComputer
+        ? `${t('projects.place.not_attached', { files })}${t('projects.place.no_mention')}`
+        : t('hooks.use_chat_stream.files_not_attached', { files }));
+    }
 
     const currentSess = getSession(sessionId); // 讀檔時可能改了模式或技能：用現在的
     const authLevel = currentSess?.auth_level || "Manual";

@@ -12156,6 +12156,15 @@ export interface components {
             report?: components["schemas"]["AgentResetResponse"] | null;
         };
         /**
+         * LeavingTouka
+         * @description 改到電腦上之後，這裡下載不了、形象讀不到：先說現在能不能下載、哪些靈魂的形象在裡面.
+         */
+        LeavingTouka: {
+            no_download: components["schemas"]["NoDownload"] | null;
+            /** Avatar Of */
+            avatar_of: string[];
+        };
+        /**
          * LegacyExportRequest
          * @description 舊式對話匯出請求模型。
          */
@@ -14073,6 +14082,16 @@ export interface components {
             data: components["schemas"]["ModelInfo"][];
         };
         /**
+         * NoDownload
+         * @description 不能從網頁下載的原因；和按下載時回的錯誤一樣.
+         */
+        NoDownload: {
+            /** Code */
+            code: string;
+            /** Reason */
+            reason?: string | null;
+        };
+        /**
          * OAuthKeyRotationPhase
          * @description Crash-resumable OAuth key rotation phases.
          * @enum {string}
@@ -14444,6 +14463,8 @@ export interface components {
             touka_root: string;
             /** Seen */
             seen: string;
+            /** @description 只有現在在 Touka 裡、而且能改到電腦上的人（管理員）才有 */
+            leaving?: components["schemas"]["LeavingTouka"] | null;
         };
         /**
          * ProjectPlaceWish

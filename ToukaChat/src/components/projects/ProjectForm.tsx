@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from "react-i18next";
 import { Loader2, Pencil, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import type { ErrorCode } from '@/lib/error_codes';
+import { projectDownloadFailureText } from '@/lib/project_download';
 import type { LocalHelperFolders } from '@/hooks/settings/useLocalHelperFolders';
 import { useProjects, type Project, type ProjectSaveResult, type ProjectToSave } from '@/hooks/useProjects';
 import {
@@ -25,12 +27,15 @@ const LABEL_CLASS = "text-xs font-bold uppercase tracking-wider text-muted-foreg
  * 表單在清單上方，從下面的卡片按編輯時要捲上來，不然看起來像沒反應。
  * 資料夾在哪裡（Touka 裡或電腦上，ADR-0378）打開時另外讀：讀到之前不能存；`project` 是清單裡最新的那一份。
  */
-export function ProjectForm({ request, project, isAdmin, read, onComputer, onSave, onStale, onCancel }: {
+export function ProjectForm({ request, project, isAdmin, read, downloading, onDownload, onComputer, onSave, onStale, onCancel }: {
     request: { project?: Project };
     project?: Project;
     isAdmin: boolean;
     /** 小幫手的名單；`null` 是不能問。 */
     read: LocalHelperFolders | null;
+    /** 正在打包（同時只做一個）。 */
+    downloading: boolean;
+    onDownload: (project: Project) => void;
     /** 現在選的是不是「我的電腦上」：是的時候才問小幫手。 */
     onComputer: (chosen: boolean) => void;
     onSave: (values: ProjectFormValues) => Promise<ProjectSaveResult>;
@@ -56,6 +61,13 @@ export function ProjectForm({ request, project, isAdmin, read, onComputer, onSav
     const draft = placeDraft(project, found, edit, isAdmin);
     const known = !project || (found !== null && found.kind !== 'gone' && found.kind !== 'failed');
     const notices = known ? placeNotices(project, found, draft) : [];
+    const place = found?.kind === 'mine' ? found.place : null;
+    const refused = place?.leaving?.no_download;
+    const says = { // 提醒裡要填的：哪些靈魂的形象、為什麼不能下載、自己去哪裡複製
+        souls: place?.leaving?.avatar_of.join(', '),
+        why: refused && projectDownloadFailureText(t, { code: refused.code as ErrorCode, reason: refused.reason ?? undefined }),
+        root: place?.touka_root,
+    };
     const onPc = known && draft.ask !== 'nothing' && draft.to === 'computer';
     useEffect(() => { onComputer(onPc); return () => onComputer(false); }, [onPc, onComputer]);
     const change = (next: PlaceEdit) => {
@@ -157,7 +169,7 @@ export function ProjectForm({ request, project, isAdmin, read, onComputer, onSav
             {onPc && (
                 <ProjectComputerField
                     draft={draft}
-                    before={found?.kind === 'mine' ? found.place.folders : []}
+                    before={place?.folders ?? []}
                     read={read}
                     missing={lacks('folders')}
                     focusRef={folderRef}
@@ -165,8 +177,13 @@ export function ProjectForm({ request, project, isAdmin, read, onComputer, onSav
                 />
             )}
             <div id="project-notices" aria-live="polite" className="mb-4 space-y-2 text-xs leading-relaxed text-foreground">
-                {notices.map((notice) => <p key={notice}>{t(`projects.place.notice.${notice}`)}</p>)}
+                {notices.map((notice) => <p key={notice}>{t(`projects.place.notice.${notice}`, says)}</p>)}
             </div>
+            {project && notices.includes('download_first') && (
+                <Button variant="outline" size="sm" className="mb-4" disabled={downloading} onClick={() => onDownload(project)}>
+                    {t(`projects.projects_view.${downloading ? 'download_in_progress' : 'download_button'}`)}
+                </Button>
+            )}
             <div className="space-y-2 mb-6">
                 <label htmlFor="project-description" className={LABEL_CLASS}>{t('projects.projects_view.field_description_label')}</label>
                 <textarea

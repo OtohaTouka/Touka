@@ -18,6 +18,8 @@ const place = (more: Partial<ProjectPlaceView> = {}): ProjectPlaceView =>
   ({ where: 'touka', chosen: false, folders: [], main: null, touka_root: '/ws/games', seen: 's', ...more });
 const mine = (more?: Partial<ProjectPlaceView>): PlaceRead => ({ kind: 'mine', place: place(more) });
 const CHOSEN = mine({ where: 'computer', chosen: true, folders: [A, B], main: A.key, touka_root: '/ws/before' });
+const leaving = (more: Partial<NonNullable<ProjectPlaceView['leaving']>> = {}) =>
+  mine({ leaving: { no_download: null, avatar_of: [], ...more } });
 const TOUKA = { seen: 's', to: 'touka' as const };
 
 interface Row {
@@ -136,7 +138,11 @@ describe('專案的資料夾在哪裡（ADR-0378）', () => {
     ['新專案', undefined, null, { root: '/x' }, []],
     ['Touka 裡換位置', PROJECT, mine(), { root: '/x' }, ['moved']],
     ['別人的，在 Touka 裡換位置', PROJECT, { kind: 'theirs' }, { root: '/x' }, ['moved']],
-    ['改到電腦上', PROJECT, mine(), { to: 'computer' }, ['to_computer']],
+    ['改到電腦上', PROJECT, mine(), { to: 'computer' }, ['to_computer', 'download_first']],
+    ['改到電腦上，能下載', PROJECT, leaving(), { to: 'computer' }, ['to_computer', 'download_first']],
+    ['改到電腦上，不能下載', PROJECT, leaving({ no_download: { code: 'VALIDATION_ERROR', reason: 'no_git' } }), { to: 'computer' }, ['to_computer', 'cannot_download']],
+    ['改到電腦上，有靈魂的形象', PROJECT, leaving({ avatar_of: ['Fay'] }), { to: 'computer' }, ['to_computer', 'download_first', 'avatar']],
+    ['留在 Touka 裡就不提', PROJECT, leaving({ no_download: { code: 'SYSTEM_ERROR' }, avatar_of: ['Fay'] }), {}, []],
     ['改回 Touka 裡', ELSEWHERE, CHOSEN, { to: 'touka' }, ['to_touka', 'stops']],
     ['少一個', ELSEWHERE, CHOSEN, { folders: [A] }, ['stops']],
     ['換成另一個', ELSEWHERE, mine({ where: 'computer', folders: [A] }), { folders: [B] }, ['stops']],
