@@ -483,7 +483,7 @@ describe('SessionTree — 放進電腦上的專案（ADR-0378）', () => {
     ['無痕對話', { incognito: true }], ['群聊', { agent_id: GROUP_CHAT_ID }],
   ])('%s：放得進自己的，但說用不到電腦上的資料夾', async (_name, extra) => {
     const item = await openProjects('sidebar.session_item.manage_project_association', extra);
-    expect(await item('我的')).toHaveTextContent(place('menu_apart'));
+    expect(await item('我的')).toHaveTextContent(place('lacks.apart'));
     expect(await item('我的')).not.toHaveAttribute('aria-disabled');
   });
 

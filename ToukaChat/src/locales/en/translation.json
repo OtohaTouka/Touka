@@ -3097,6 +3097,7 @@
         "nobodys": "Fill in the folder before starting conversations with it."
       },
       "lacks": {
+        "apart": "Group and incognito conversations cannot use folders on the computer",
         "files_tool": "\"{{soul}}\" does not have local_files ticked, so it cannot use files on the computer: Soul Core → Edit Soul → Abilities.",
         "program_tool": "\"{{soul}}\" does not have local_terminal ticked, so it cannot run programs on the computer: Soul Core → Edit Soul → Abilities.",
         "shared": "\"{{soul}}\" has another owner, so it cannot use your computer.",
@@ -3104,7 +3105,6 @@
         "lease": "To run programs, start a lease first: right-click the helper icon at the bottom right and choose “開始租約” (Start lease)."
       },
       "menu_yours": "Can use folders on the computer",
-      "menu_apart": "Group and incognito conversations cannot use folders on the computer",
       "no_avatar": "Avatar files must be in a project in Touka",
       "moved_out": "Moved out. Programs the soul runs in that project's folders will stop, unless the folder was also given to this soul or the new project uses it too.",
       "refused": {
@@ -3116,8 +3116,8 @@
       },
       "delete_confirm": "Delete this project link? Files on the computer are not deleted. Programs in folders that souls could use only because of this project will stop.",
       "left": {
-        "still": "In the folders taken away from \"{{name}}\", {{n}} programs are not confirmed as stopped. ",
-        "unseen": "Touka cannot see whether programs stopped in the folders taken away from \"{{name}}\". ",
+        "still": "After the change to \"{{name}}\", {{n}} programs on the computer are not confirmed as stopped. ",
+        "unseen": "After the change to \"{{name}}\", Touka cannot see whether the programs on the computer stopped. ",
         "admin": "Check the list of programs under Local helper in the settings.",
         "other": "Open the helper's main window on your computer to check and stop them.",
         "owner": "Ask the project's owner to check and stop them in the helper's main window on their computer."
@@ -3125,7 +3125,7 @@
       "reasons": {
         "folder_required": "Choose a folder.",
         "outside_workspace": "This account can only use places inside Touka's project root. Choose another path.",
-        "not_your_project": "Where the folder is can only be changed by the project's owner.",
+        "not_your_project": "Only the project's owner can put its folder on a computer, or change it there.",
         "project_has_no_owner": "This project was made long ago without an owner, so it cannot go on a computer. Add a new project instead.",
         "folders_unknown": "Touka cannot see which folders the helper has open. Check that it is running, then save again.",
         "left_for_computer": "A project that is now on a computer was here before. Move that project elsewhere or delete it to use this folder.",

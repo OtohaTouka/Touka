@@ -18,6 +18,7 @@ const askedLease = vi.fn();
 let project: Project;
 let projects: Project[] | undefined;
 let active = 's1';
+let chat: Record<string, unknown> = {};
 let role: string;
 let read: LocalHelperFolders;
 let lease: { kind: string; data?: { state: string } };
@@ -34,7 +35,7 @@ vi.mock('@/hooks/useProjects', () => ({ useProjects: () => ({ fetchProjectOvervi
 vi.mock('@/lib/providers/ChatProvider', () => ({ useChat: () => ({ activeSessionId: active, handleSwitchSession: vi.fn() }) }));
 vi.mock('@/lib/providers/SessionActivityProvider', () => ({ useSessionActivity: () => ({ statusOf: () => 'idle' }) }));
 vi.mock('@/lib/providers/SessionListProvider', () => ({
-  useSessionList: () => ({ sessions: [{ id: 's1', project_id: 'p1', agent_id: 'Mika' }, { id: 's2', project_id: 'gone', agent_id: 'Mika' }] }),
+  useSessionList: () => ({ sessions: [{ id: 's1', project_id: 'p1', agent_id: 'Mika', ...chat }, { id: 's2', project_id: 'gone', agent_id: 'Mika' }] }),
 }));
 vi.mock('../WorkspaceSettings', () => ({ default: () => null }));
 vi.mock('../ProjectReviewerRules', () => ({ default: (props: { canImport?: boolean }) => { rules(props.canImport); return <p>審查規則</p>; } }));
@@ -53,7 +54,7 @@ const listed = (folders: LocalFolderView[], missing: string[] = [], shared = fal
   },
 });
 const p = (key: string, options?: Record<string, unknown>) => i18n.t(`projects.place.${key}`, options);
-const LACKS = ['shared', 'files_tool', 'program_tool', 'lease', 'lease_stuck'];
+const LACKS = ['apart', 'shared', 'files_tool', 'program_tool', 'lease', 'lease_stuck'];
 const lacks = (key: string) => screen.queryByText(p(`lacks.${key}`, { soul: 'Mika' }));
 const show = (isOpen = true) => act(async () => { render(<ProjectSidebarView isOpen={isOpen} />); });
 
@@ -62,6 +63,7 @@ beforeEach(() => {
   project = { id: 'p1', name: 'Games', root_path: '', description: '', updatedAt: 0, on_computer: true, owned_by: 'you', computer_folders: [A, B] };
   projects = undefined;
   active = 's1';
+  chat = {};
   role = 'admin';
   read = listed([open(A, { executable: true, writable: true }), open(B)]);
   lease = { kind: 'loaded', data: { state: 'active' } };
@@ -108,6 +110,15 @@ describe('右側欄：在電腦上的專案', () => {
     await show();
     expect(LACKS.filter(lacks)).toEqual(['shared']);
   });
+
+  it.each([['無痕', { incognito: true }], ['群聊', { agent_id: 'ToukaGroup' }]])(
+    '%s對話用不到：只說這個，不叫人去勾工具或開租約', async (_name, kind) => {
+      chat = kind;
+      read = listed([open(A, { executable: true }), open(B)], ['local_files', 'local_terminal']);
+      lease = { kind: 'loaded', data: { state: 'none' } };
+      await show();
+      expect(LACKS.filter(lacks)).toEqual(['apart']);
+    });
 
   it('沒有能跑程式的資料夾：不提跑程式的工具，也不問租約', async () => {
     read = listed([open(A), open(B)], ['local_files', 'local_terminal']);
@@ -163,7 +174,7 @@ describe('右側欄：在電腦上的專案', () => {
     expect(screen.getByRole('heading', { name: 'Games' })).toBeInTheDocument();
     active = 's2';
     await act(async () => { view?.rerender(<ProjectSidebarView isOpen />); });
-    expect(screen.getByRole('heading', { name: p('gone') })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: p('gone') })).not.toHaveClass('truncate'); // 截掉後半句就只剩「不在了」
     expect(screen.queryByText('/ws/games')).not.toBeInTheDocument();
     expect(screen.queryByText('上一個專案的對話')).not.toBeInTheDocument();
   });

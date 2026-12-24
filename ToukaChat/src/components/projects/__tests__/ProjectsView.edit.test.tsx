@@ -18,6 +18,8 @@ const SEEN = { seen: 'seen-1', to: 'touka' };
 const PROJECT = { id: 'proj-7', name: 'GameDev', root_path: 'D:/GameDev', description: '遊戲', updatedAt: 0 };
 const OTHER = { id: 'proj-8', name: 'Other', root_path: 'D:/Other', description: '', updatedAt: 0 };
 
+let projects = [PROJECT, OTHER];
+
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: { role: 'user' } }) }));
 vi.mock('@/hooks/settings/useLocalHelperFolders', () => ({ useLocalHelperFolders: () => ({ kind: 'loading' }) }));
@@ -26,7 +28,7 @@ vi.mock('@/lib/providers/ModelProvider', () => ({ useModels: () => ({ availableM
 vi.mock('@/hooks/useConfirmToast', () => ({ useConfirmToast: () => ({ confirmToast }) }));
 vi.mock('@/lib/providers/SessionListProvider', () => ({ useSessionList: () => ({ refreshSessions }) }));
 vi.mock('@/lib/providers/ProjectProvider', () => ({
-  useProjects: () => ({ projects: [PROJECT, OTHER], isLoading: false, refreshProjects }),
+  useProjects: () => ({ projects, isLoading: false, refreshProjects }),
 }));
 vi.mock('@/hooks/useProjects', () => ({
   useProjects: () => ({ saveProject, deleteProject, downloadProject: vi.fn(), fetchProjectSpace, fetchProjectPlace }),
@@ -50,6 +52,7 @@ async function show() {
 describe('ProjectsView', () => {
   beforeEach(() => {
     for (const mock of [saveProject, deleteProject, refreshProjects, refreshSessions, confirmToast]) mock.mockReset();
+    projects = [PROJECT, OTHER];
     fetchProjectSpace.mockReset().mockResolvedValue(null);
     fetchProjectPlace.mockReset().mockImplementation(async (id: string) => ({
       kind: 'mine',
@@ -73,6 +76,18 @@ describe('ProjectsView', () => {
       id: 'proj-7', name: '落磚', root_path: 'D:/GameDev', description: '遊戲', place: SEEN,
     });
     expect(screen.queryByText(t('edit_form_title'))).not.toBeInTheDocument();
+  });
+
+  it('別的分頁改過名稱和說明：沒動過的跟著新的，存檔不會寫回舊的', async () => {
+    saveProject.mockResolvedValueOnce({ ok: true });
+    const { rerender } = render(<ProjectsView />);
+    refreshProjects.mockImplementation(async () => { projects = [{ ...PROJECT, name: '新名字', description: '新說明' }, OTHER]; });
+    await openEdit();
+    rerender(<ProjectsView />);
+    expect(field('field_name')).toHaveValue('新名字');
+    fireEvent.change(field('field_description'), { target: { value: '自己打的' } });
+    save();
+    await waitFor(() => expect(saveProject).toHaveBeenCalledWith(expect.objectContaining({ name: '新名字', description: '自己打的' })));
   });
 
   it('換資料夾才提醒後果；只改名字不提醒，新增也不提醒', async () => {

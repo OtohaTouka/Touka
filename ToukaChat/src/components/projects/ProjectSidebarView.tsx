@@ -66,6 +66,7 @@ export default function ProjectSidebarView({ isOpen }: { isOpen: boolean }) {
     // 名稱與路徑讀共用的清單：在專案頁改了，這裡馬上跟著變
     const { projects, refreshProjects } = useProjectList();
     const listed = projects.find(p => p.id === projectId);
+    const known = listed ?? overview?.project;
     const folderChanges = useFolderChanges(projectId, placeKey(listed));
     const onComputer = listed?.on_computer === true; // Touka 碰不到它的檔案：不讀檔案樹、git（ADR-0378）
     // Sessions other than the active one (the empty list must trigger a fallback —
@@ -90,7 +91,6 @@ export default function ProjectSidebarView({ isOpen }: { isOpen: boolean }) {
         }
     }, [projectId, onComputer, fetchProjectOverview, fetchProjectFiles]);
 
-
     useEffect(() => {
         void fetchData();
     }, [fetchData, folderChanges]);
@@ -113,8 +113,8 @@ export default function ProjectSidebarView({ isOpen }: { isOpen: boolean }) {
                         {/* Header */}
                         <div className="flex flex-col gap-1.5">
                             <div className="flex items-center justify-between">
-                                <h3 className="font-bold text-base text-foreground truncate">
-                                    {listed?.name || overview?.project.name || t('projects.place.gone')}
+                                <h3 className={cn("font-bold text-base text-foreground", known && "truncate")}>
+                                    {known?.name ?? t('projects.place.gone')}
                                 </h3>
                                 <Button
                                     variant="ghost"
@@ -128,11 +128,11 @@ export default function ProjectSidebarView({ isOpen }: { isOpen: boolean }) {
                                 </Button>
                             </div>
                             {onComputer ? (
-                                <ProjectComputerPanel project={listed} soul={activeSession?.agent_id ?? undefined} isOpen={isOpen} />
-                            ) : (
+                                <ProjectComputerPanel project={listed} session={activeSession} isOpen={isOpen} />
+                            ) : known && (
                                 <div className="flex items-center gap-1.5 text-xs text-muted-foreground font-mono bg-muted/50 p-1.5 rounded-md">
                                     <HardDrive className="w-3 h-3 shrink-0" />
-                                    <span className="truncate">{listed?.root_path ?? overview?.project.root_path}</span>
+                                    <span className="truncate">{known.root_path}</span>
                                 </div>
                             )}
                         </div>

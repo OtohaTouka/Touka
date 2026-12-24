@@ -50,7 +50,8 @@ export function ProjectForm({ request, project, isAdmin, read, onComputer, onSav
     const projectId = project?.id;
     // 專用空間登記前要清資料夾的工具暫存，最長 60 秒：存完之前不能再按一次
     const [isSaving, setIsSaving] = useState(false);
-    const [form, setForm] = useState({ name: project?.name ?? '', description: project?.description ?? '' });
+    const [typed, setTyped] = useState<{ name?: string; description?: string }>({}); // 沒打過的跟著清單，不寫回舊的
+    const form = { name: project?.name ?? '', description: project?.description ?? '', ...typed };
 
     const draft = placeDraft(project, found, edit, isAdmin);
     const known = !project || (found !== null && found.kind !== 'gone' && found.kind !== 'failed');
@@ -116,7 +117,7 @@ export function ProjectForm({ request, project, isAdmin, read, onComputer, onSav
                         className={`${FIELD_CLASS} scroll-mt-28`}
                         placeholder={t('projects.projects_view.field_name_placeholder')}
                         value={form.name}
-                        onChange={e => { setMissing(null); setForm({...form, name: e.target.value}); }}
+                        onChange={e => { setMissing(null); setTyped({...typed, name: e.target.value}); }}
                     />
                     {lacks('name') && <p role="alert" className="text-sm text-destructive">{lacks('name')}</p>}
                 </div>
@@ -173,7 +174,7 @@ export function ProjectForm({ request, project, isAdmin, read, onComputer, onSav
                     className={`${FIELD_CLASS} h-28`}
                     placeholder={t('projects.projects_view.field_description_placeholder')}
                     value={form.description}
-                    onChange={e => setForm({...form, description: e.target.value})}
+                    onChange={e => setTyped({...typed, description: e.target.value})}
                 />
             </div>
             <div className="flex justify-end gap-3">
