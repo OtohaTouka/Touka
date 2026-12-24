@@ -245,7 +245,7 @@
 | [ADR-0229](0229-trusted-tool-execution-classification.md) | 可信工具執行分類與批准例外 | B1 經審查接受；B6 尚待 | 2026-09-16 | Proxy executor／builtin registry／Guard45／pytest seed | handler identity, immutable classification, approval snapshot, public examples |
 | [ADR-0230](0230-heartbeat-transaction-and-credential-contracts.md) | Heartbeat 持久化交易、真人管理與服務憑證 | B2/B3 經審查接受；B6 尚待 | 2026-09-16 | Heartbeat／Proxy bridge／Chat／出貨模型與錯誤來源 | atomic storage, revision, ownership, shared token, source CI |
 
-| [ADR-0231](0231-session-persistence-outcomes-and-revisions.md) | 任務與對話持久化結果、條件提交及恢復 | 維護者核准計畫；B5來源驗證中（第 3、8 點由 ADR-0301 修訂；第 6、8、10 點由 ADR-0302 修訂；第 2、6、7 點 amended by ADR-0364：生成失敗改由後端存、做到一半的內容存得下來） | 2026-09-21 | Memory／Proxy／Chat／SQLite／生成合約／sandbox測試 | SaveResult, revision CAS, typed terminal, scope, manual recovery |
+| [ADR-0231](0231-session-persistence-outcomes-and-revisions.md) | 任務與對話持久化結果、條件提交及恢復 | 維護者核准計畫；B5來源驗證中（第 3、8 點由 ADR-0301 修訂；第 6、8、10 點由 ADR-0302 修訂；第 2、6、7 點 amended by ADR-0364：生成失敗改由後端存、做到一半的內容存得下來；第 6 點 2026-12-24 修訂：按停止停好了就存） | 2026-09-21 | Memory／Proxy／Chat／SQLite／生成合約／sandbox測試 | SaveResult, revision CAS, typed terminal, scope, manual recovery |
 
 | [ADR-0232](0232-system-mode-and-login-outcomes.md) | 模式確認與登入結果 | 來源回歸通過；最終審查以未入版控的原件為準 | 2026-09-21 | Chat／Proxy bootstrap／sandbox tests | mode, auth outcome, scope, credential delivery |
 | [ADR-0233](0233-local-upgrade-baseline-adoption.md) | 本機升級的現況採納與有限來源契約 | ⛔ 已歸檔：由 ADR-0238 取代 | 2026-09-21 | local cold driver／sealed source contract／三映像相容性／回復 | observed baseline, exact Git diff, original consumers, retained IDs |

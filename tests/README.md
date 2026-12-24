@@ -99,6 +99,7 @@ tests/
 | `ToukaChat/src/lib/__tests__/stream_tree.regenerate.test.ts` | 重新產生沿用原本那則、被擋下只拿掉空回覆、就地改文字並拿掉工具步驟的位置 |
 | `ToukaChat/src/lib/providers/__tests__/ChatProvider.editRegenerate.test.tsx` | 這一輪那則怎麼來的由誰標：打字、編輯、重新產生、改 AI 的回覆（不送出） |
 | `ToukaChat/src/lib/providers/__tests__/StreamRegistryProvider.regenerate.test.tsx` | 送給後端的 `typed`、`edited_from`；重新產生不建新節點、被 hook 擋下還原；無痕不帶 |
+| `ToukaChat/src/lib/providers/__tests__/StreamRegistryProvider.stopSaved.test.tsx` | ADR-0231 決定 6：停好了存一次、答應之前不收下一則並說明、沒送到照舊提示；做到一半的步驟標法、後端已存全文時不蓋掉、存好後跟得上別處的下一輪 |
 | `ToukaChat/src/hooks/__tests__/useChatStream.appendPoint.test.tsx` | 下一則接在畫面上的最後一則：刪掉重新產生的回覆之後、心跳或別的視窗寫進來之後；「繼續」的提示懸空時接在被打斷那則；指定靈魂時照指定的送 |
 | `ToukaChat/e2e-real/regenerate-edit.spec.ts` | 實際驗證：送出、重新產生、刪掉新回覆再接著說、改 AI 的回覆、改自己的話，並核對沙盒資料庫裡的送出紀錄 |
 | `ToukaChat/e2e-real/cite-owner-message.spec.ts` | 實際驗證：在輸入框說過「以後都不用問」，之後靈魂引用那句、審查員看到完整原文並記下，聊天有提示、側欄看得到；Manual 與子代理看不到這個工具 |
@@ -1745,6 +1746,8 @@ python scripts/guard_all.py
 | `e2e-real/busy-and-continue.spec.ts` ⭐ | ADR-0373 實際驗證：廠商忙線時看得到倒數、重新整理後接著數、等完就回答；倒數中按停止不再送；廠商要求等太久就停下、按「繼續」做完；回覆寫到輸出上限自動接著寫完、重新整理後還在 |
 | `e2e-real/turn-limits.spec.ts` ⭐ | ADR-0372 實際驗證：設定頁把一輪花費上限調到一步就到，做完那一步停下、原因與金額看得到、存檔有 `endedBy`，重新整理後還在，調回後按「繼續」做完；純文字接著寫 3 次仍到輸出上限有提示、重新整理後還在（會改全域設定，跑完還原） |
 | `e2e-real/stop-not-sent.spec.ts` ⭐ | ADR-0353 PR 7-0 實際驗證：停止沒送到後端時畫面說得出來、不會自己消失；「再停一次」真的停得掉；重新整理後接回那一輪、停止鈕還在，也停得掉 |
+| `e2e-real/stop-saved.spec.ts` ⭐ | ADR-0231 決定 6 實際驗證：按停止、後端停好了就存好停下來的那一則，不跳保存提示，下一則送得出去，重新整理後標示還在；等核准時停止寫「沒有執行」、沒有能按的卡，下一則也照實告訴靈魂 |
+| `e2e-real/phone-composer.spec.ts` | 手機寬度、靈魂名字很長時，輸入框的「傳送」「停止」「排隊」都在畫面裡 |
 | `src/lib/__tests__/visible_text.test.ts`、`src/hooks/settings/__tests__/useDevChannel.test.ts`、`useDevChannelHistory.test.ts`、`src/components/settings/tabs/__tests__/DevChannelSwitchCard.test.tsx`、`DevChannelReports.test.tsx`、`DevChannelAnnouncements.test.tsx`、`DevChannelTab.test.tsx` | ADR-0335 PR 2：開發者通道設定頁：每一類看不見的字元跳脫、回報與公告保留的空白不同；憑證只在記憶體、作廢或換人時清掉；打開與換人的確認文案條件、關閉直接送；錯誤碼對到訊息；不可信標示、純文字、最新的在上；讀不到或壞檔照實顯示；晚回來的舊請求不蓋新結果 |
 | `src/components/chat/__tests__/IncognitoHookNotice.test.tsx` ⭐ | ADR-0292 無痕提示：有 hook 才提示、一般對話不查、中途打開下一則就提示、查不到維持上次 |
 | `e2e/mcp-oauth.spec.ts` ⭐ | ADR-0206 P8-A Playwright：callback 當前 URL 無 state/code canary、local/session storage 與 console/message surface 無秘密、exact origin/source opaque message。 |

@@ -66,6 +66,16 @@ describe('graftOntoTrim（ADR-0302）', () => {
     expect(graftOntoTrim(trimmed(), broken, withNext('n7'))).toBeNull();
   });
 
+  it.each([['半截', '', true], ['全文', undefined, false]])('按停止時後端已經寫完又剪過：畫面上是%s', (_kind, content, refused) => {
+    const confirmed = base();
+    delete confirmed.messages.messages.n7;
+    confirmed.messages.messages.n6.childrenIds = [];
+    confirmed.messages.currentId = 'n6';
+    const local = base();
+    local.messages.messages.n7 = { ...local.messages.messages.n7, generationStopped: true, ...(content !== undefined && { content }) };
+    expect(graftOntoTrim(trimmed(), confirmed, local) === null).toBe(refused);
+  });
+
   it('逾時那條路：存檔最後是這一輪的文字版，畫面還沒確認過它，換成本機的富版', () => {
     const confirmed = base();
     delete confirmed.messages.messages.n7;

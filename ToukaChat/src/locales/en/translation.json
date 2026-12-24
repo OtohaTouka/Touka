@@ -2118,6 +2118,7 @@
       "cancel": "Cancel",
       "save_and_resend": "Save & Resend",
       "generation_failed": "This reply failed and did not finish.",
+      "generation_stopped": "This turn was stopped.",
       "delivery_failed": "This reply was not delivered to {{platform}}.",
       "delivery_failed_other": "This reply was not delivered to the external platform.",
       "generation_failed_vendor_said": "The provider said: ",
@@ -3095,6 +3096,7 @@
       "new_conversation_title": "New conversation",
       "background_limit_reached": "Background generation limit reached (up to 5 conversations at once). Stop one first or try again later.",
       "stop_not_sent": "The stop did not go through; the soul may still be working.",
+      "still_stopping": "The last reply is still wrapping up. Wait a moment, then send again.",
       "stop_again": "Stop again",
       "stop_sent": "Stopped."
     },

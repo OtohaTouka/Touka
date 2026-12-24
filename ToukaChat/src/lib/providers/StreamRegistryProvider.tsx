@@ -379,7 +379,8 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
         ? await persistDone(s, { status: 'skipped', reason: 'no_text' }, 'completed', hookBlocked ? blockedText ?? '' : undefined)
         : await persistDone(s, unknownSave(), cancelled ? 'cancelled' : 'error');
       if (ownsStream()) commit(prev => {
-        if (s.incognito && isSaved(result)) { const next = { ...prev }; delete next[sessionId]; return next; }
+        // 存好就不再登記：留著會跟不上別處的下一輪，之後改標題時畫面也會跳回這一則
+        if (isSaved(result)) { const next = { ...prev }; delete next[sessionId]; return next; }
         return { ...prev, [sessionId]: { ...s, settling: true, status: 'error', persistence: result } };
       });
     };
@@ -395,7 +396,12 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
 
     const existing = streamsRef.current;
     // 同 session 已在進行中 → 不重入；達並發上限且為新 session → 拒絕
-    if (existing[sessionId] && !isSettled(existing[sessionId])) return false;
+    const last = existing[sessionId];
+    if (last && !isSettled(last)) {
+      // 還在等後端說停好了沒有：畫面上沒有別的提示，要說為什麼沒送出去
+      if (last.status === 'error' && !last.persistence) toast.warning(t('hooks.use_chat_stream.still_stopping'));
+      return false;
+    }
     if (Object.values(existing).filter(stream => ['saving', 'waiting', 'streaming'].includes(stream.status)).length >= MAX_CONCURRENT_STREAMS) {
       toast.warning(t('hooks.use_chat_stream.background_limit_reached'));
       return false;

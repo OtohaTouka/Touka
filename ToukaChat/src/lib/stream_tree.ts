@@ -13,7 +13,7 @@ import { GENERATION_FAILURE_KIND, reduceProgress } from '@/hooks/useProgress';
 import type { ChatAttachment } from '@/lib/chat/attachment';
 import type { Interjection } from '@/lib/types';
 import { ROUND_INTERRUPTED_EVENT, parseRoundInterruptedEvent } from '@/lib/chat/interjections';
-import { isSystemEnd, markTurnEnded } from '@/lib/chat/interruptedTurn';
+import { endedStep, isSystemEnd, markTurnEnded } from '@/lib/chat/interruptedTurn';
 import { TURN_NOTICE_EVENT, addNotice, parseTurnNoticeEvent } from '@/lib/chat/turnNotices';
 import { CHANGED_FILES_FIELD, TURN_FILES_EVENT, parseTurnFiles } from '@/lib/chat/turnFiles';
 import { waitsAtHelper } from '@/lib/chat/localProgram';
@@ -48,9 +48,12 @@ export function markGenerationFailed(tree: TreeHistory, assistantId: string): Tr
   return flagNode(tree, assistantId, 'generationFailed');
 }
 
-/** 使用者停止了這一輪：在那則回覆記下，下一輪送給模型時帶記號（ADR-0318）。 */
+/** 使用者停止了這一輪：在那則回覆記下，下一輪送給模型時帶記號（ADR-0318）；沒做完的步驟標法和系統結束的一樣。 */
 export function markGenerationStopped(tree: TreeHistory, assistantId: string): TreeHistory {
-  return flagNode(tree, assistantId, 'generationStopped');
+  const marked = flagNode(tree, assistantId, 'generationStopped');
+  const node = marked.messages[assistantId];
+  if (!node?.steps) return marked;
+  return { ...marked, messages: { ...marked.messages, [assistantId]: { ...node, steps: node.steps.map(endedStep) } } };
 }
 
 export interface BuildStreamNodesParams {

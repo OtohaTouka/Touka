@@ -22,11 +22,19 @@ vi.mock('@/lib/error_handler', () => ({
 }));
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), warning: vi.fn(), success: vi.fn() } }));
 
-interface StoredNode { role: string; content: string; generationStopped?: boolean }
+interface StoredNode {
+  role: string; content: string; generationStopped?: boolean;
+  steps?: { id: string; status: string; resultUnknown?: boolean; notRun?: boolean }[];
+}
 interface Stored { messages: { messages: Record<string, StoredNode>; currentId: string | null } }
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+/** 存檔裡和這裡無關、但讀快照時一定要有的欄位。 */
+const META = {
+  id: 's1', title: 't', updatedAt: 1, last_activity_at: 1, is_home: false, home_for_agent: null, agent_id: 'm', project_id: null,
+  context_summary: null, auth_level: 'Manual', active_mcp_servers: [], active_skills: [],
+};
 const wrapper = ({ children }: { children: React.ReactNode }) => (
   <SessionListProvider><DebugProvider><StreamRegistryProvider>{children}</StreamRegistryProvider></DebugProvider></SessionListProvider>
 );
@@ -36,23 +44,25 @@ function fakeServer(stop: () => Promise<Response>) {
   let revision = 1;
   let stored: Stored = { messages: { messages: {}, currentId: null } };
   let started: Record<string, unknown> | null = null;
+  let live: Record<string, unknown> | null = null;
   let push: (line: unknown) => void = () => {};
   const save = (sent: Stored & { revision: string }) => {
     if (sent.revision !== `r${revision}`) return { status: 'failed', error_code: 1302 };
-    stored = sent;
+    stored = { messages: sent.messages };
     revision += 1;
     return { status: 'saved', representation: 'full', revision: `r${revision}` };
   };
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
     const path = new URL(String(input)).pathname;
-    if (path === '/v1/ui/sessions') {
-      return json([{ id: 's1', title: 't', updatedAt: 1, agent_id: 'm', ...stored, revision: `r${revision}` }]);
-    }
+    const session = { ...META, ...stored };
+    if (path === '/v1/ui/sessions') return json([{ ...session, revision: `r${revision}` }]);
+    if (path === '/v1/ui/sessions/s1' && options?.method !== 'POST') return json({ exists: true, revision: `r${revision}`, session });
+    if (path === '/v1/ui/sessions/s1/stream') return new Response(new ReadableStream(), { headers: { 'Content-Type': 'text/event-stream' } });
     if (path === '/v1/ui/streams/active') return json({ streams: [] });
     if (path.endsWith('/stop')) return stop();
     if (path.endsWith('/stream/state')) {
-      return json({ state: started && {
-        session_id: 's1', stream_id: 'st', status: 'active', last_seq: 0, started_at: 1, started, terminal: null,
+      return json({ state: live && {
+        session_id: 's1', stream_id: live.stream_id, status: 'active', last_seq: 0, started_at: 1, started: live, terminal: null,
       } });
     }
     if (path === '/v1/ui/sessions/s1' && options?.method === 'POST') {
@@ -64,6 +74,7 @@ function fakeServer(stop: () => Promise<Response>) {
         type: 'touka_stream_started', session_id: 's1', stream_id: 'st',
         user_parent_id: ui.user_parent_id, assistant_node_id: ui.assistant_node_id,
       };
+      live = started;
       return new Response(new ReadableStream({ start(controller) {
         push = line => controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(line)}\n\n`));
         push(started);
@@ -74,6 +85,14 @@ function fakeServer(stop: () => Promise<Response>) {
   }));
   return {
     say: (content: string) => push({ choices: [{ delta: { content } }] }),
+    event: (line: Record<string, unknown>) => push(line),
+    /** 不經過這一頁的寫入：後端自己存，或別的裝置。 */
+    elsewhere: (messages: Stored['messages']) => { stored = { messages }; revision += 1; },
+    /** 別的裝置開了下一輪，正在回覆。 */
+    startElsewhere: (user: string) => {
+      live = { type: 'touka_stream_started', session_id: 's1', stream_id: 'st2', user_parent_id: user, assistant_node_id: 'other' };
+    },
+    messages: () => structuredClone(stored.messages),
     nodes: () => Object.values(stored.messages.messages).map(n => [n.role, n.content, n.generationStopped === true]),
   };
 }
@@ -118,11 +137,62 @@ describe('按停止之後的保存', () => {
     await act(async () => { result.current.registry.stopStream('s1'); });
     expect(result.current.registry.getStream('s1')).toMatchObject({ status: 'error', settling: true });
     await act(async () => { expect(await start()).toBe(false); });
+    expect(vi.mocked(toast.warning)).toHaveBeenCalledWith(i18n.t('hooks.use_chat_stream.still_stopping'));
     expect(server.nodes()).toEqual([['user', 'hi', false]]);
     await act(async () => { answer(json({ status: 'success' })); });
     await waitFor(() => expect(server.nodes()).toHaveLength(2));
     await waitFor(() => expect(result.current.registry.getStream('s1')).toBeUndefined());
     expect(warnings()).toEqual([]);
+  });
+
+  it('工具跑到一半、還在等核准時停止：存下來的寫結果不明、沒有執行，不留著執行中', async () => {
+    const server = fakeServer(async () => json({ status: 'success' }));
+    const { result } = await send();
+    await act(async () => {
+      server.event({ type: 'tool_start', id: 'done', tool: 'read', args: {} });
+      server.event({ type: 'tool_result', id: 'done', tool: 'read', result: 'ok' });
+      server.event({ type: 'tool_start', id: 'busy', tool: 'execute_bash', args: {} });
+      server.event({ type: 'tool_approval_request', call_id: 'card', exec_id: 'e1', tool: 'write_file', args: {}, timeout: 300 });
+      server.event({ type: 'mcp_interaction_request', id: 'form', tool: 'ask', message: 'm', schema: {} });
+    });
+    const steps = () => result.current.registry.getStream('s1')?.tree.messages;
+    await waitFor(() => expect(Object.values(steps() ?? {}).at(-1)?.steps).toHaveLength(4));
+    await act(async () => { result.current.registry.stopStream('s1'); });
+    await waitFor(() => expect(server.nodes()).toHaveLength(2));
+    const saved = Object.values(server.messages().messages).find(node => node.role === 'assistant')?.steps;
+    expect(saved?.map(({ id, status, resultUnknown, notRun }) => [id, status, resultUnknown === true, notRun === true])).toEqual([
+      ['done', 'success', false, false], ['busy', 'running', true, false],
+      ['card', 'awaiting_approval', false, true], ['form', 'awaiting_approval', false, true],
+    ]);
+  });
+
+  it('後端其實已經寫完、存了全文：不蓋掉，照舊提示', async () => {
+    const server = fakeServer(async () => json({ status: 'success' }));
+    const { result } = await send();
+    await act(async () => { server.say('前半'); });
+    await waitFor(() => expect(result.current.registry.getStream('s1')?.aiText).toBe('前半'));
+    const { tree, assistantMsgId } = result.current.registry.getStream('s1')!;
+    server.elsewhere({ ...tree, messages: { ...tree.messages, [assistantMsgId]: { ...tree.messages[assistantMsgId], content: '前半和後半' } } });
+    await act(async () => { result.current.registry.stopStream('s1'); });
+    await waitFor(() => expect(result.current.list.getPersistence('s1')).toMatchObject({ status: 'failed' }));
+    expect(server.nodes()).toEqual([['user', 'hi', false], ['assistant', '前半和後半', false]]);
+    expect(warnings()).toContain('SESSION_SAVE_FAILED');
+  });
+
+  it('存好之後不再登記這一輪：別處開的下一輪跟得上', async () => {
+    const server = fakeServer(async () => json({ status: 'success' }));
+    const { result } = await send();
+    await act(async () => { result.current.registry.stopStream('s1'); });
+    await waitFor(() => expect(result.current.list.getPersistence('s1')).toMatchObject({ status: 'saved', revision: 'r3' }));
+    const before = server.messages();
+    const last = before.currentId as string;
+    server.elsewhere({ currentId: 'next', messages: {
+      ...before.messages, [last]: { ...before.messages[last], childrenIds: ['next'] } as StoredNode,
+      next: { role: 'user', content: '別處的下一則', id: 'next', parentId: last, childrenIds: [] } as StoredNode,
+    } });
+    server.startElsewhere('next');
+    await waitFor(async () => expect(await result.current.registry.checkSessionStream('s1', { recheck: true })).toBe(true));
+    await waitFor(() => expect(result.current.registry.getStream('s1')?.assistantMsgId).toBe('other'));
   });
 
   it('沒送到：靈魂可能還在做、之後自己會存，所以不搶著存，照舊提示', async () => {

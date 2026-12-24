@@ -424,4 +424,13 @@ describe('MessageItem：文字和工具照順序（chat-readability A2）', () =
     rerender(<MessageItem {...defaultProps} msg={{ ...msg, content: '沒有標籤' }} />);
     expect(screen.queryByText('chat.emotion_marker.label')).toBeNull();
   });
+
+  it('停下來的回覆寫明已停止，沒有字的也一樣；沒停的不寫', () => {
+    translation.current = (key: string) => key;
+    const msg = { ...mockHistory.messages['2'], role: 'assistant' as const, content: '' };
+    const { rerender } = render(<MessageItem {...defaultProps} msg={{ ...msg, generationStopped: true }} />);
+    expect(screen.getByText('chat.message_item.generation_stopped')).toBeTruthy();
+    rerender(<MessageItem {...defaultProps} msg={msg} />);
+    expect(screen.queryByText('chat.message_item.generation_stopped')).toBeNull();
+  });
 });

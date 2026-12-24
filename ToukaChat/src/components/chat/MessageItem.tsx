@@ -292,6 +292,9 @@ export const MessageItem = React.memo(({
               {msg.role === 'assistant' && msg.generationFailed && !interrupted && (
                 <GenerationFailedNotice messageId={msg.id} failure={msg.progress?.[GENERATION_FAILURE_KIND]} />
               )}
+              {msg.role === 'assistant' && msg.generationStopped && !streamingReply && (
+                <p className="text-sm text-muted-foreground">{t('chat.message_item.generation_stopped')}</p>
+              )}
               {msg.role === 'assistant' && msg.deliveryFailed === true && (
                 <DeliveryFailedNotice platform={msg.deliveryPlatform} />
               )}
@@ -299,7 +302,7 @@ export const MessageItem = React.memo(({
                 <ProviderWaitNotice wait={msg.progress?.[PROVIDER_WAIT_KIND]} />
               )}
               {msg.role === 'assistant' && msg.progress && (
-                <AgentActivityStrip progress={msg.progress} />
+                <AgentActivityStrip progress={msg.progress} ended={msg.generationStopped || msg.generationFailed} />
               )}
               {!timeline && msg.role === 'assistant' && msg.steps && msg.steps.length > 0 && (
                 <ToolStepTracker steps={msg.steps} notes={stepNotes} />

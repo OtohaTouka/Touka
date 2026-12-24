@@ -21,7 +21,7 @@ export type SystemEnd = (typeof SYSTEM_ENDS)[number];
 export const isSystemEnd = (value: unknown): value is SystemEnd => (SYSTEM_ENDS as readonly unknown[]).includes(value);
 
 /** 一輪停下時的一個步驟；和後端 interrupted_turn.py 的 `_marked_step` 相同（共用黃金案例 turnEndedSteps.golden.json）。 */
-function endedStep(step: ToolStep): ToolStep {
+export function endedStep(step: ToolStep): ToolStep {
   const awaiting = step.status === 'awaiting_approval';
   if (step.status === 'running' || (awaiting && step.approval?.decision === 'approved')) {
     return { ...step, status: 'running', resultUnknown: true };
