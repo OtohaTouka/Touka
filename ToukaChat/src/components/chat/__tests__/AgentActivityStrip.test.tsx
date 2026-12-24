@@ -87,6 +87,11 @@ describe('AgentActivityStrip', () => {
     expect(screen.getByText(text)).toBeInTheDocument();
   });
 
+  it.each([['running', 0], ['done', 1]])('這一輪已經停了：整理狀態是 %s 時畫幾顆', (state, count) => {
+    render(<AgentActivityStrip ended progress={{ compaction: { kind: 'compaction', state } }} />);
+    expect(screen.queryAllByText(/整理.*較早的對話/)).toHaveLength(count);
+  });
+
   it('只有審查員的花費（本回合的還沒到）也照樣顯示', () => {
     render(<AgentActivityStrip progress={{ review_usage: { kind: 'review_usage', total: 10, cost: 0.0001 } }} />);
     expect(screen.getByText('審查員 $0.0001')).toBeInTheDocument();

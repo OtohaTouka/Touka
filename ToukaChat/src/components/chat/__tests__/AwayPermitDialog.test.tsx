@@ -113,7 +113,7 @@ describe('AwayPermitDialog', () => {
 
   it('已經有一張：寫出那一張的內容（照字面）、你算不算離開看提示，不能按', () => {
     render(<Host form={FILLED} blocked="already_open" existing={EXISTING} />);
-    const text = screen.getByText(/以這一張為準。你現在算不算離開，看輸入框上方的提示/).textContent;
+    const text = screen.getByText(/以那一張為準。你現在算不算離開，看輸入框上方的提示/).textContent;
     expect(text).not.toContain('還沒離開');
     expect(text).toContain('$7.00');
     expect(text).toContain('<b>別的</b>');

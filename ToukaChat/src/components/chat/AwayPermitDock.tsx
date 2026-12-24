@@ -3,7 +3,7 @@
  * 離開許可（ADR-0374）：開著時的橫幅、結束後的說明、開啟按鈕與表單。還有多久只用伺服器給的秒數；
  * 現在用不到或讀不到時，不說「正照許可做」。你在不在場由下面的 `PresenceReminder` 說。
  */
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -53,7 +53,8 @@ export function AwayPermitDock({ sessionId, revision, noticeArea, refocus }: Awa
   const [asking, setAsking] = useState(false);
   const [refusal, setRefusal] = useState<Refusal | null>(null);
   const [opening, setOpening] = useState(false);
-  const closed = useRef(false); // 送出後先關掉了對話框：沒開成就改用提示說，不會自己消失
+  const closed = useRef(false); // 對話框已經不在（關掉，或換版面整個重新掛上）：沒開成就改用提示說，不會自己消失
+  useEffect(() => () => { closed.current = true; }, []);
   const ending = useSending('AwayPermitDock:end');
   const [seen, setSeen] = useLocalStorage<number>(`touka_away_seen:${sessionId}`, 0);
   const openButton = useRef<HTMLButtonElement>(null);
@@ -64,8 +65,15 @@ export function AwayPermitDock({ sessionId, revision, noticeArea, refocus }: Awa
   /** 後端先查「現在能不能用」，最後才說已經有一張：所以 already_open 就是現在用得到。 */
   const usable = running && !failed && status?.blocked_reason === 'already_open';
 
+  let presence: 'permit' | 'unsure' | undefined;
+  if (usable) presence = 'permit';
+  else if (running && failed) presence = 'unsure';
+
   const title = t(failed ? 'chat.away.unknown_title' : 'chat.away.running_title');
-  const done = () => { setAsking(false); setForm(EMPTY_FORM); };
+  const done = () => {
+    setAsking(false);
+    setForm(EMPTY_FORM);
+  };
   // 不知道結果的那一次其實開成了；內容已經改過就不收，讓人看到開著的是哪一張
   if (landed && JSON.stringify(landed) === JSON.stringify(readForm(form, Infinity))) done();
 
@@ -80,6 +88,25 @@ export function AwayPermitDock({ sessionId, revision, noticeArea, refocus }: Awa
       const description = refusalText(t, result, result.unsure === true);
       toast.error(t('chat.away.title'), { description, duration: Infinity, closeButton: true });
     }
+  };
+
+  const openDialog = () => {
+    setRefusal(null);
+    setAsking(true);
+    closed.current = false;
+  };
+  const closeDialog = () => {
+    setAsking(false);
+    closed.current = true;
+  };
+  const returnFocus = () => {
+    (endButton.current ?? openButton.current)?.focus();
+    refocus();
+  };
+  const markSeen = (event: MouseEvent<HTMLButtonElement>, openedAt: number) => {
+    event.currentTarget.blur();
+    setSeen(openedAt);
+    refocus();
   };
 
   return (
@@ -122,7 +149,7 @@ export function AwayPermitDock({ sessionId, revision, noticeArea, refocus }: Awa
             <p>{t(`chat.away.ended.${permit.ended_reason ?? 'other'}`)}</p>
             <p>{t('chat.away.spent_total', { spent: formatUsd(permit.spent_usd) })}</p>
           </div>
-          <Button type="button" size="sm" variant="outline" onClick={event => { event.currentTarget.blur(); setSeen(permit.opened_at); refocus(); }}>
+          <Button type="button" size="sm" variant="outline" onClick={event => markSeen(event, permit.opened_at)}>
             {t('chat.away.seen')}
           </Button>
         </section>
@@ -130,25 +157,25 @@ export function AwayPermitDock({ sessionId, revision, noticeArea, refocus }: Awa
       <PresenceReminder
         sessionId={sessionId}
         noticeArea={noticeArea}
-        permit={usable ? 'permit' : running && failed ? 'unsure' : undefined}
+        permit={presence}
         permitButton={!running && status?.maximum_usd != null && (
-          <Button ref={openButton} type="button" size="sm" variant="ghost" onClick={() => { setRefusal(null); setAsking(true); closed.current = false; }}>
+          <Button ref={openButton} type="button" size="sm" variant="ghost" onClick={openDialog}>
             {t('chat.away.button')}
           </Button>
         )}
       />
       <AwayPermitDialog
         open={asking}
-        onClose={() => { setAsking(false); closed.current = true; }}
+        onClose={closeDialog}
         form={form}
         onChange={setForm}
-        blocked={opening ? null : status?.blocked_reason ?? null}
+        blocked={opening ? null : (status?.blocked_reason ?? null)}
         existing={running && !opening ? permit : null}
         maximumUsd={status?.maximum_usd ?? 0}
         notice={refusal && refusalText(t, refusal, failed)}
         busy={opening}
         onSubmit={request => { void onSubmit(request); }}
-        returnFocus={() => { (endButton.current ?? openButton.current)?.focus(); refocus(); }}
+        returnFocus={returnFocus}
       />
     </>
   );

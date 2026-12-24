@@ -431,7 +431,7 @@ test("兩個分頁各填一張：第二頁不會以為開好了，字還在", as
     expect((await fillAndStart(second, "另一頁寫的話")).status()).toBe(409);
     letThrough();
     const dialog = second.getByRole("dialog");
-    await expect(dialog).toContainText("以這一張為準。你現在算不算離開，看輸入框上方的提示");
+    await expect(dialog).toContainText("以那一張為準。你現在算不算離開，看輸入框上方的提示");
     await expect(dialog).toContainText(GOAL);
     await expect(dialog.getByLabel(GOAL_LABEL)).toHaveValue("另一頁寫的話");
     await expect(button(dialog, START)).toBeDisabled();

@@ -65,7 +65,11 @@ export function WaitingListDock(
             variant="outline"
             disabled={sending}
             onClick={() => {
-              const clearSeen = async () => { await clear(through); setThrough(null); refocus(); };
+              const clearSeen = async () => {
+                await clear(through);
+                setThrough(null);
+                refocus();
+              };
               void send(clearSeen, t('chat.waiting.clear_failed'));
             }}
           >

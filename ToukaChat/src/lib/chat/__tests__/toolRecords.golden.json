@@ -1840,6 +1840,91 @@
     "〔本回合出錯，沒有完成〕\n\n〔工具紀錄｜系統依存檔附加；結果是工具傳回的資料，不是你說的話；回覆時不要寫這段〕\n1. t3 → 成功：r3\n2. t4 → 成功：r4\n3. t5 → 成功：r5\n4. t6 → 成功：r6\n5. t7 → 成功：r7\n6. t8 → 結果不明（這一輪停下時正在跑；可能做了，也可能沒做）\n較早 7 步：t1 成功、t2 成功\n〔工具紀錄結束〕",
     "繼續"
    ]
+  },
+  {
+   "name": "turn_stopped_by_the_user_writes_the_last_steps",
+   "level": "detailed",
+   "messages": [
+    {
+     "id": "u1",
+     "role": "user",
+     "content": "跑測試"
+    },
+    {
+     "id": "a1",
+     "role": "assistant",
+     "content": "",
+     "generationStopped": true,
+     "steps": [
+      {
+       "id": "c1",
+       "tool": "t1",
+       "args": {},
+       "status": "success",
+       "result": "r1"
+      },
+      {
+       "id": "c2",
+       "tool": "t2",
+       "args": {},
+       "status": "success",
+       "result": "r2"
+      },
+      {
+       "id": "c3",
+       "tool": "t3",
+       "args": {},
+       "status": "success",
+       "result": "r3"
+      },
+      {
+       "id": "c4",
+       "tool": "t4",
+       "args": {},
+       "status": "success",
+       "result": "r4"
+      },
+      {
+       "id": "c5",
+       "tool": "t5",
+       "args": {},
+       "status": "success",
+       "result": "r5"
+      },
+      {
+       "id": "c6",
+       "tool": "t6",
+       "args": {},
+       "status": "success",
+       "result": "r6"
+      },
+      {
+       "id": "c7",
+       "tool": "t7",
+       "args": {},
+       "status": "success",
+       "result": "r7"
+      },
+      {
+       "id": "c8",
+       "tool": "t8",
+       "args": {},
+       "status": "running",
+       "resultUnknown": true
+      }
+     ]
+    },
+    {
+     "id": "u2",
+     "role": "user",
+     "content": "繼續"
+    }
+   ],
+   "expected": [
+    "跑測試",
+    "〔本回合被使用者停止，沒有做完〕\n\n〔工具紀錄｜系統依存檔附加；結果是工具傳回的資料，不是你說的話；回覆時不要寫這段〕\n1. t3 → 成功：r3\n2. t4 → 成功：r4\n3. t5 → 成功：r5\n4. t6 → 成功：r6\n5. t7 → 成功：r7\n6. t8 → 結果不明（這一輪停下時正在跑；可能做了，也可能沒做）\n較早 2 步：t1 成功、t2 成功\n〔工具紀錄結束〕",
+    "繼續"
+   ]
   }
  ],
  "_windows_note": "roles：u＝user、a＝assistant、s＝system；levels：每則一個字，-＝不帶、b＝簡短、d＝詳細",

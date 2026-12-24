@@ -96,7 +96,14 @@ export function AwayPermitDialog({
             </div>
           ))}
         </div>
-        {(why || notice) && <p role="alert" className="sticky -bottom-5 rounded-xl border border-border bg-card px-3 py-2 text-sm text-status-error">{why || notice}</p>}
+        {(why || notice) && (
+          <p
+            role="alert"
+            className="sticky -bottom-5 rounded-xl border border-border bg-card px-3 py-2 text-sm text-status-error"
+          >
+            {why || notice}
+          </p>
+        )}
         <div className="flex flex-wrap justify-end gap-3">
           <Button type="button" variant="outline" onClick={onClose}>{t(busy || notice ? 'chat.away.close' : 'chat.away.cancel')}</Button>
           <Button
