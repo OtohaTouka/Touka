@@ -27,6 +27,7 @@ from memory_server.utils.no_follow import LinkRefusedError
 
 from src.services.completion import complete_once
 from src.services.hooks.tool_hooks import STOPPED_REASON
+from src.services.project_place import PROJECT_ON_COMPUTER
 from src.services.review.budget import (
     cost_ceiling_exceeded,
     depth_allows_spawn,
@@ -134,6 +135,23 @@ def _synthetic_reject(reviewer_id: str, critic_model: str) -> CritiqueReport:
     )
 
 
+def _blocked_at_the_start(
+    review_depth: int,
+    identity: AgentIdentity,
+    config: dict[str, Any] | None,
+    *,
+    on_computer: bool,
+) -> ReviewOutcome | None:
+    """深度與成本的硬界；成果在使用者的電腦上時沒有東西可以核對（ADR-0378）."""
+    if not depth_allows_spawn(review_depth):
+        return ReviewOutcome(_BLOCK, None, "", "review_depth 超出兩層承諾，拒開審")
+    if cost_ceiling_exceeded(identity, config=config):
+        return ReviewOutcome(_BLOCK, None, "", "成本天花板已達，拒開審（互審成本閘不可關）")
+    if on_computer:  # 代理人自己填的測試紀錄不算
+        return ReviewOutcome(_BLOCK, None, "", "not checked", human_gate=PROJECT_ON_COMPUTER)
+    return None
+
+
 async def run_review_round(
     *,
     task: Any,
@@ -158,6 +176,7 @@ async def run_review_round(
     stopped: Callable[[], bool] = lambda: False,
     still_attended: Callable[[], bool],
     mode: Callable[[], str],
+    on_computer: bool = False,
 ) -> ReviewOutcome:
     """跑一輪審查並把結論落板；回 ReviewOutcome（供主 agent／工具層格式化）.
 
@@ -168,6 +187,7 @@ async def run_review_round(
     ``session_id``、``stopped``：按停止時殺得到驗證指令，並且不送審（ADR-0318 2026-12-16 修訂）。
     ``still_attended``、``mode``：在場與模式在政策閘、執行時重算（ADR-0366；必填，忘了傳不會
     照在場的規則跑）。
+    ``on_computer``：專案在使用者的電腦上（ADR-0378），Touka 核對不了：不蒐證、不送審，等人確認。
     """
     # --- 以看板新鮮狀態為準（attempts/locked/risk 可能已被前輪更新）---
     state = await manager.get_current_mission(
@@ -214,13 +234,12 @@ async def run_review_round(
             "review_locked：已達預算上限永鎖，僅能 human-ack",
         )
 
-    # --- 2/3. 深度與成本硬界（開任何子呼叫前）---
-    if not depth_allows_spawn(review_depth):
+    # --- 2/3. 開任何子呼叫前就不能審的 ---
+    if blocked := _blocked_at_the_start(
+        review_depth, parent_identity, config, on_computer=on_computer
+    ):
         await _record(_BLOCK, reviewer_id=gate_reviewer_id)
-        return ReviewOutcome(_BLOCK, None, "", "review_depth 超出兩層承諾，拒開審")
-    if cost_ceiling_exceeded(parent_identity, config=config):
-        await _record(_BLOCK, reviewer_id=gate_reviewer_id)
-        return ReviewOutcome(_BLOCK, None, "", "成本天花板已達，拒開審（互審成本閘不可關）")
+        return blocked
 
     # --- 4. 蒐證（非阻塞；verification_cmd 先過終端指令政策）---
     try:

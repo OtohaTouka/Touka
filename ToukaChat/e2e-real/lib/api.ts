@@ -1,5 +1,8 @@
 import path from "node:path";
-import type { ApprovalStatsResponse, AutonomyConfig, AwayPermitStatus, McpServerStatus, SessionActivity, WaitingListResponse } from "@/lib/types";
+import type {
+  ApprovalStatsResponse, AutonomyConfig, AwayPermitStatus, LocalFolderPage, McpServerStatus, SessionActivity, WaitingListResponse,
+} from "@/lib/types";
+import type { components } from "@/types/api";
 import {
   API_ORIGIN,
   ENV_EMAIL,
@@ -11,6 +14,8 @@ import {
   SOUL_ID,
   WEB_ORIGIN,
 } from "./constants";
+
+type ProjectPlaceView = components["schemas"]["ProjectPlaceView"];
 
 export interface HookRunRow {
   at: number;
@@ -131,6 +136,22 @@ export async function createProject(token: string, id: string, name: string, fol
     name,
     root_path: path.resolve(sandboxRoot, folder),
     description: "實際驗證用",
+  });
+}
+
+/** 改既有專案的資料夾在哪裡（ADR-0378）：你電腦上開放中的這幾個（第一個是主要的），或沙盒裡的 `touka`。 */
+export async function placeProject(
+  token: string, id: string, name: string, to: { computer: string[] } | { touka: string },
+): Promise<{ still_stopping: number; unseen: boolean }> {
+  const { seen } = await call<ProjectPlaceView>("GET", `/v1/ui/projects/${id}/place`, token);
+  if ("touka" in to) {
+    const root = path.resolve(process.env[ENV_SANDBOX_ROOT] ?? "", to.touka);
+    return call("POST", "/v1/ui/projects/save", token, { id, name, root_path: root, place: { seen, to: "touka" } });
+  }
+  const { folders } = await call<LocalFolderPage>("GET", "/v1/local-bridge/folders", token);
+  const chosen = to.computer.map((folder) => folders?.find((one) => one.name === folder)?.id ?? `${folder} is not open`);
+  return call("POST", "/v1/ui/projects/save", token, {
+    id, name, root_path: "", place: { seen, to: "computer", folders: chosen, main: chosen[0] },
   });
 }
 

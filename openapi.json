@@ -13443,13 +13443,61 @@
         ]
       }
     },
+    "/v1/ui/projects/{project_id}/place": {
+      "get": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "Get Project Place",
+        "description": "專案的資料夾在哪裡，和改它時要送回來的比對碼；只有專案主人看得到（ADR-0378）。",
+        "operationId": "get_project_place_v1_ui_projects__project_id__place_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectPlaceView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/ui/projects/save": {
       "post": {
         "tags": [
           "UI Sessions"
         ],
         "summary": "Save Project",
-        "description": "儲存或更新專案。\n\n新建專案或 ``root_path`` 改變時要當下驗證（ADR-0352 PR 2a D7-5；``root_path`` 決定靈魂碰得到\n哪個資料夾）；判斷在鎖裡對照當下那一列。只改名稱、說明照路由等級（1 小時）。",
+        "description": "儲存或更新專案。\n\n新建專案、換資料夾、多出電腦上的資料夾時要當下驗證（ADR-0352 PR 2a D7-5；資料夾決定靈魂碰得到\n什麼）；哪一種改動由 ``project_workspaces.change_of`` 在鎖裡對照當下那一列（ADR-0378）。\n只改名稱、說明照路由等級（1 小時）。",
         "operationId": "save_project_v1_ui_projects_save_post",
         "requestBody": {
           "content": {
@@ -14581,13 +14629,61 @@
         ]
       }
     },
+    "/ui/projects/{project_id}/place": {
+      "get": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "Get Project Place",
+        "description": "專案的資料夾在哪裡，和改它時要送回來的比對碼；只有專案主人看得到（ADR-0378）。",
+        "operationId": "get_project_place_ui_projects__project_id__place_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectPlaceView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/ui/projects/save": {
       "post": {
         "tags": [
           "UI Sessions"
         ],
         "summary": "Save Project",
-        "description": "儲存或更新專案。\n\n新建專案或 ``root_path`` 改變時要當下驗證（ADR-0352 PR 2a D7-5；``root_path`` 決定靈魂碰得到\n哪個資料夾）；判斷在鎖裡對照當下那一列。只改名稱、說明照路由等級（1 小時）。",
+        "description": "儲存或更新專案。\n\n新建專案、換資料夾、多出電腦上的資料夾時要當下驗證（ADR-0352 PR 2a D7-5；資料夾決定靈魂碰得到\n什麼）；哪一種改動由 ``project_workspaces.change_of`` 在鎖裡對照當下那一列（ADR-0378）。\n只改名稱、說明照路由等級（1 小時）。",
         "operationId": "save_project_ui_projects_save_post",
         "requestBody": {
           "content": {
@@ -19099,7 +19195,7 @@
           "local-bridge"
         ],
         "summary": "List Folders",
-        "description": "配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂用（ADR-0330、ADR-0376）。",
+        "description": "配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂和專案用（ADR-0330、0376、0378）。",
         "operationId": "list_folders_v1_local_bridge_folders_get",
         "responses": {
           "200": {
@@ -19887,7 +19983,7 @@
           "local-bridge"
         ],
         "summary": "List Folders",
-        "description": "配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂用（ADR-0330、ADR-0376）。",
+        "description": "配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂和專案用（ADR-0330、0376、0378）。",
         "operationId": "list_folders_local_bridge_folders_get",
         "responses": {
           "200": {
@@ -29231,6 +29327,11 @@
             "type": "boolean",
             "title": "Souls Unreadable",
             "default": false
+          },
+          "projects_unread": {
+            "type": "boolean",
+            "title": "Projects Unread",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -29240,6 +29341,25 @@
         ],
         "title": "LocalFolderPage",
         "description": "設定頁看的：開放名單、誰能用、還能挑誰."
+      },
+      "LocalFolderProject": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "LocalFolderProject",
+        "description": "用這個資料夾的專案（ADR-0378）；只有這個人自己的."
       },
       "LocalFolderRemembered": {
         "properties": {
@@ -29258,6 +29378,13 @@
             },
             "type": "array",
             "title": "Souls"
+          },
+          "projects": {
+            "items": {
+              "$ref": "#/components/schemas/LocalFolderProject"
+            },
+            "type": "array",
+            "title": "Projects"
           }
         },
         "type": "object",
@@ -29399,6 +29526,13 @@
             },
             "type": "array",
             "title": "Souls"
+          },
+          "projects": {
+            "items": {
+              "$ref": "#/components/schemas/LocalFolderProject"
+            },
+            "type": "array",
+            "title": "Projects"
           }
         },
         "additionalProperties": false,
@@ -30179,6 +30313,18 @@
             "type": "boolean",
             "title": "Souls Kept",
             "default": false
+          },
+          "projects": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Projects"
+          },
+          "projects_kept": {
+            "type": "boolean",
+            "title": "Projects Kept",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -30187,7 +30333,7 @@
           "status"
         ],
         "title": "LocalRevokeResult",
-        "description": "縮小名單的結果。\n\n``done`` 才有名稱，拿掉的帶 ``removed``、改成只能讀的帶 ``writable``；``error`` 只有代碼，\n前端照代碼說有沒有改。``souls_kept``：拿掉了，但「給哪些靈魂用」沒清掉（ADR-0376）。"
+        "description": "縮小名單的結果。\n\n``done`` 才有名稱，拿掉的帶 ``removed``、改成只能讀的帶 ``writable``；``error`` 只有代碼，\n前端照代碼說有沒有改。``souls_kept``：拿掉了，但「給哪些靈魂用」沒清掉（ADR-0376）；\n``projects``：哪些專案也不再用它，``projects_kept``：專案那邊沒清掉（ADR-0378）。"
       },
       "LocalRunAnswer": {
         "properties": {
@@ -34360,6 +34506,29 @@
         "title": "ProjectFileText",
         "description": "一個檔的全文；``path`` 照請求的寫法."
       },
+      "ProjectFolder": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Key"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Name"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "key",
+          "name"
+        ],
+        "title": "ProjectFolder",
+        "description": "一個開放資料夾：路徑的指紋與最後看到的名稱。不存完整路徑（ADR-0330）。"
+      },
       "ProjectModel": {
         "properties": {
           "id": {
@@ -34396,6 +34565,17 @@
               }
             ],
             "title": "Updatedat"
+          },
+          "place": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectPlaceWish"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "資料夾在哪裡（ADR-0378）。專案主人每次存都帶：seen 來自 GET …/place，新專案是 null；別的管理員、沒有主人的專案不帶。放在電腦上時 root_path 送空的"
           }
         },
         "type": "object",
@@ -34406,6 +34586,113 @@
         ],
         "title": "ProjectModel",
         "description": "專案元數據模型。"
+      },
+      "ProjectPlaceView": {
+        "properties": {
+          "where": {
+            "type": "string",
+            "enum": [
+              "touka",
+              "computer"
+            ],
+            "title": "Where"
+          },
+          "chosen": {
+            "type": "boolean",
+            "title": "Chosen",
+            "description": "只有 where 是 computer 時看：false＝要重新選是哪幾個；在 Touka 裡都是 false"
+          },
+          "folders": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectFolder"
+            },
+            "type": "array",
+            "title": "Folders"
+          },
+          "main": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Main"
+          },
+          "touka_root": {
+            "type": "string",
+            "title": "Touka Root",
+            "description": "原本在 Touka 裡的位置，改回來時填好用；現在就在 Touka 裡時是空的"
+          },
+          "seen": {
+            "type": "string",
+            "title": "Seen"
+          }
+        },
+        "type": "object",
+        "required": [
+          "where",
+          "chosen",
+          "folders",
+          "main",
+          "touka_root",
+          "seen"
+        ],
+        "title": "ProjectPlaceView",
+        "description": "專案的資料夾在哪裡，給專案主人改的時候看；``seen`` 送回來比對有沒有被改過."
+      },
+      "ProjectPlaceWish": {
+        "properties": {
+          "seen": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seen"
+          },
+          "to": {
+            "type": "string",
+            "enum": [
+              "touka",
+              "computer"
+            ],
+            "title": "To"
+          },
+          "folders": {
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "type": "array",
+            "maxItems": 8,
+            "title": "Folders"
+          },
+          "main": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Main"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "seen",
+          "to"
+        ],
+        "title": "ProjectPlaceWish",
+        "description": "要把專案的資料夾放在哪裡。``seen`` 是看到的比對碼，新專案是 ``null``."
       },
       "QuotaConfig": {
         "properties": {

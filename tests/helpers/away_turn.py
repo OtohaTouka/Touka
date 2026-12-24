@@ -105,6 +105,7 @@ class AwayTurnRig:
         self.ctx = fields | {
             "identity": A,
             "ui_requester": HUMAN,
+            "session_project_requester": HUMAN.agent_id,  # 聊天入口對一般使用者一定會寫（ADR-0377）
             "auth_level": "Auto",
             "user_intent": chat_intent(said),
             TURN_BREAKER_SCOPE: BreakerScope(),

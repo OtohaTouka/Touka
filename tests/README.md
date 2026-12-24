@@ -107,7 +107,7 @@ tests/
 | `ToukaChat/e2e-real/card-wait.spec.ts` | 實際驗證（ADR-0370）：你在場時審批卡不倒數、寫「會等你回來」，重新整理後一樣；按「我先離開」卡片收回、顯示收回的徽章，提醒列改說已降級、只留「我還在」；按「我還在」收起、只剩「我先離開」；最後沒有留下在跑的串流。安全設定「少按卡」的每一個開關：關掉存檔，重新開頁還是關、其他設定不變，再打開也一樣；一般使用者看不到安全設定 |
 | `ToukaChat/e2e-real/away-permit.spec.ts` | 實際驗證（ADR-0374 的畫面，桌面與 375×812、深淺色都截圖、不能橫向捲動）：設定頁打開並勾選帳號，重新開頁還在、其他設定不變、金額清空或超過上限不能存，開著的舊分頁不會把別處關掉的帶回來；開離開許可（目標與金額一開始是空的）、橫幅、「我還在」、再離開、第二個分頁、重新整理、結束；「等你回來」清單在那一輪結束前就出現、檔名照字面、清掉後重新整理也沒有；填到一半那一輪結束，開始鍵旁邊看得到原因、關掉後焦點還在；按結束後馬上打字，游標不被搶走；兩個分頁各填一張，第二頁說沒開成、字還在；停止後說明原因與花費，按「知道了」不再出現；沒勾選的帳號看不到、沒有專案的說原因；往上捲也看得到「快到點」的預告、不會被拉回最下面；一輪有好幾張工具卡、任務清單中途才出現時，畫面一直跟著最新內容 |
 | `ToukaChat/e2e-real/local-helper.spec.ts` | 實際驗證：配對、請小幫手開放資料夾、看開放名單、改成只能看；章和三方共用的固定測資相同（假小幫手在 `lib/fake_helper.ts`） |
-| `ToukaChat/e2e-real/local-runs.spec.ts` | 實際驗證（ADR-0353 PR 7b）：租約的各種狀態與結束、在跑的程式與停止（沒送到、還沒確認、之後斷線，各說各的）、從對話跑時「等你到小幫手按」與側欄，重新整理還在；靈魂還有別的擁有者時不給它用、但模型知道原因 |
+| `ToukaChat/e2e-real/local-runs.spec.ts` | 實際驗證（ADR-0353 PR 7b）：租約的各種狀態與結束、在跑的程式與停止（沒送到、還沒確認、之後斷線，各說各的）、從對話跑時「等你到小幫手按」與側欄，重新整理還在；靈魂還有別的擁有者時不給它用、但模型知道原因；專案選了電腦上的資料夾時，從專案開的對話才用得到，跑到一半改回 Touka 裡就停（ADR-0378） |
 | `ToukaChat/src/hooks/settings/__tests__/useLocalRuns.test.ts`、`src/components/settings/tabs/__tests__/LocalLeasePanel.test.tsx`、`LocalRunsPanel.test.tsx` | 設定頁的租約與在跑的程式：一種狀態一句話、每個原因代碼、確認到一半換了租約不會結束到新的、停止的三種回答 |
 | `ToukaChat/src/lib/__tests__/stream_tree.toolWaiting.test.ts`、`src/lib/providers/__tests__/StreamRegistryProvider.toolWaiting.test.tsx`、`src/components/chat/__tests__/ToolStepRow.localProgram.test.tsx` | 對話裡在使用者電腦上跑的那一列：在等小幫手（事件白名單、不留 `false`、串流怎麼結束都拿掉）、隔離在哪個資料夾、沒有跑的原因 |
 | `ToukaChat/e2e-real/login-page.spec.ts` | 實際驗證：登入頁與註冊頁重新整理後還在、表單在畫面中間；打錯網址會回到首頁或登入頁 |
@@ -426,6 +426,11 @@ tests/
 | `unit/test_local_protocol_parity.py` | ADR-0312：小幫手和 Touka 兩份協議相同 |
 | `unit/test_local_bridge_folders.py` | ADR-0330：Touka 收下的開放名單：離線、等待、過期、新舊與重開、換配對清掉；版本不符說是哪一邊舊 |
 | `unit/test_local_folder_souls_security.py` | ADR-0376：名單檔：沒挑就不能用、讀不懂與讀不到、換人配對、同名靈魂、上限 |
+| `unit/test_project_place_security.py` | ADR-0378：專案的資料夾在 Touka 裡、電腦上、沒有或無法確認；在電腦上時誰都拿不到專案根、網頁端點說明原因、靈魂聽到的說法 |
+| `unit/test_project_workspaces_security.py` | ADR-0378：怎麼改專案的資料夾：每一種改動要不要當下驗證、誰能改、舊分頁與等待時被改掉、多一個和改回來會換專案世代、讀不到就不寫、清單與概覽不洩漏 |
+| `unit/test_project_elsewhere_security.py` | ADR-0378：專案在電腦上時每個內建工具怎麼辦（分類）、三種模式都拒絕、終端不改到個人空間、看板互審等人確認、子代理只能看而且工具說的原因和提示一樣、寫進個人空間會說明；和 ADR-0377 合起來時先問是誰的、讀不到就拒絕 |
+| `unit/test_project_folders_in_use_security.py` | ADR-0378：專案選的電腦資料夾給誰用：對話、專案、清單都要是同一個人的，資料庫忙、還原中或讀錯時不猜，送出前、開跑前、給看輸出前各再查一次；真的資料庫 |
+| `unit/test_local_folder_recheck_security.py` | ADR-0378：專案少了電腦資料夾、對話搬走時馬上收回與停掉；查不到的不停、背景再看；誰能把對話搬進去；小幫手收回時專案一起拿掉；每個會改變「誰能用」的寫入都有登記 |
 | `unit/test_local_folder_access_security.py` | ADR-0376：靈魂現在能用哪些資料夾：對新鮮的回報、暫停、別的擁有者、中間被拿掉 |
 | `unit/test_local_bridge_guard_security.py` | ADR-0376：交給小幫手之前再查一次、收回等人按的、停掉被拿掉的靈魂跑的程式 |
 | `unit/test_local_folders_notice.py` | ADR-0376：請求尾端的 `<local_folders>`：只列它能用的、不放路徑、名稱當資料 |
@@ -596,6 +601,7 @@ tests/
 | `test_away_permit_service_security.py` ⭐ | **ADR-0374・離開許可的判斷**：誰能開、多少錢、這一輪與這段對話要是什麼樣；檢查到寫入之間換掉的不開、兩個分頁同時按只開一張；每一種確定不成立都永久結束（換回來、重開都不復活），不確定（使用者檔、設定、資料庫、還原）只拒絕這一次；晚到的結束動不到下一張；花費重開後還在、算不出來當花完、寫不進去留在記憶體；結束寫不進資料庫時畫面也說結束，換了主人看不到上一位的；靈魂存成舊寫法（`ToukaSoul…`）的對話照樣能開；子代理、心跳、派工、群聊、無痕、別人的輪次連資料庫都不查；哪些檔用到它、哪裡寫進 ctx 是固定清單 |
 | `test_away_permits_db.py` | **ADR-0374・離開許可的存放**：一段對話一列、欄位是毫秒；結束只寫一次、花費只增不減、晚到的寫入動不到下一張；刪對話、刪專案、清除我的資料、還原失效清空；滿 30 天前後一毫秒的邊界；不認得的結束原因照樣算結束；表長得不一樣時啟動照樣完成；舊資料庫啟動時補上 |
 | `test_away_permit_security.py` ⭐ | **ADR-0374・離開許可期間指令怎麼放行**（真的執行器、政策、審查員、終端與沙盒資料庫；模型、隔離層級與 spawn 是假的）：Auto 與 YOLO 每一條都送審，審查員看得到目標與最近 3 則；審完到執行之間開、換、結束許可，或用別的標準、別張許可、人按卡放行的都不跑；送審、排隊、執行前的空檔裡主人回來過就作廢，又離開也一樣；這一輪說過審查員看不到的話（回答提問、過期或沒收下的插話、拒絕）要它當成可能說了「不」；模型自己填的許可編號沒用；換專案不會在別的資料夾跑；每一種結束條件在兩個時間點都擋得住，查不到只擋這一次；執行器掉線；子代理、心跳、派工、群聊、無痕不查資料庫；git 寫入、刪檔、派子代理、底線照舊拒絕；沒有許可時送審內容逐字不變；問許可的地方是固定清單 |
+| `test_away_permit_dynamic_shell_security.py` ⭐ | **ADR-0374・離開許可期間的動態 shell（D4c，2026-12-24 修訂）**：看得懂的（寫進專案的 `>`、有引號的 heredoc、設過的變數）交審查員、放行才跑，Auto、YOLO、背景指令都是；看不懂的、底線、黑名單照舊不跑，只看不改的照舊送審；條件逐一拿掉回到只有人能核准（開關、層級、子代理）；審完到開始之間許可結束、換了、花完、主人回來過、開關關掉都不跑（關掉開關的原因是只有人能核准；YOLO 而審查時主人回來的照 YOLO 跑）；看不懂的建議換寫法，底線與黑名單（用變數拼出來的也是）、hook 要人確認時不建議；沒放行的算進連續擋下 3 次；執行器與終端看到同一個鍵，參數與 ctx 裡同名的欄位、別的輪次都沒用；誰寫、誰讀這個鍵逐檔釘住 |
 | `test_away_permit_breaker.py` ⭐ | **ADR-0374・開許可算一次人核准**：清連續、不清累計，只清一次；離開後才開、審查員想的時候才開也算；回來過、沒開許可、別的輪次的時鐘都不清；擋下太多次收尾前說一次原因，沒開許可的不說 |
 | `test_relaxation_switch_security.py` ⭐ | **ADR-0370・放寬類的開關（共用規則）**：對 `RelaxationsConfig` 的每一欄跑，之後加欄位不必改。模型與 `.example` 預設開；值不是剛好 `true` 都是關；整段不是物件或有不認得的鍵全關；之後加的欄位自動套用；寫錯不擋啟動健檢、載得起來、其他設定照檔案、留一行紀錄，其他欄位寫錯照舊中止；GET 就是生效中的值、從 API 修得回來；只有人類 admin 能改（開和關都是）；沒送的鍵或整段沿用現值；讀不到時存別的設定不會打開任何一個；存檔寫不進去時舊的值照舊生效；開關有變時日誌記誰改的與前後值；請求裡不認得的鍵 422 |
 | `test_tool_step_collector.py` | **ADR-0319 PR 2・後端記下工具步驟**：收集器照前端規則配對（核准只存結果、等核准沒有核准資料、既有步驟的核准請求、串流與例外、MCP 表單不存、帶 NaN 的事件略過、存檔上限含名稱與整組參數、截成字串的參數先照鍵名遮蔽（紀錄專用的 `secrets.mask_record_secret_keys`，含 `Authorization`，ADR-0324）、丟掉的步驟數）；心跳脈衝的步驟掛在最後一則回覆、只用工具也寫一則、參數帶 NaN 照存；網頁文字版存檔存步驟、只用工具也存、參數帶 NaN 照存；SNS 存步驟、只用工具不往外送；`append_message_to_session` 存額外欄位、不蓋掉節點本身的欄位；**ADR-0322 PR 2b** 小提示存在 `notices`（照順序、有上限、壞的略過）、中斷標 `generationStopped`、心跳文字不含小提示與舊 `log` 事件、網頁文字版存檔只有小提示也存、SNS 被停時不外送中斷那行、VS Code 擴充與 API 的舊串流存檔存小提示與停止旗標（沒寫字就被停也存）、非串流請求不會回小提示 |
@@ -728,7 +734,7 @@ tests/
 
 ### 隔離執行環境（ADR-0272）
 
-所有 pytest 預設裝上隔離替身（`tests/conftest.py`＋`tests/support/isolation.py`）：層級釘在 `landlock`、runner 直通、每個測試前後清空同意、來源讀取與啟動帳本及技能鎖（C2-2 起另有 autouse fixture 在每個測試前後重設權限自癒的掛鉤；替身 `PinnedMonitor` 和真的 monitor 逐案比對層級、原因與降級去處，含執行器去處與封鎖埠）；只有 `tests/integration/test_isolation_linux.py` 用 `real_isolation` 拿真的 monitor 與 runner。
+所有 pytest 預設裝上隔離替身（`tests/conftest.py`＋`tests/support/isolation.py`）：層級釘在 `landlock`、runner 直通、每個測試前後清空同意、來源讀取與啟動帳本及技能鎖（C2-2 起另有 autouse fixture 在每個測試前後重設權限自癒的掛鉤；替身 `PinnedMonitor` 和真的 monitor 逐案比對層級、原因與降級去處，含執行器去處與封鎖埠）、沒有建對話資料庫時當成沒有綁專案（ADR-0378；產品自己是拒絕）；只有 `tests/integration/test_isolation_linux.py` 用 `real_isolation` 拿真的 monitor 與 runner。
 
 C2-3 的來源、正式啟動、創建試跑與演化驗證也沿用這個沙盒；決策見 ADR-0275。下表列出測試索引；Linux 案例須在 Linux 收集及執行。
 
@@ -1720,6 +1726,7 @@ python scripts/guard_all.py
 | `e2e-real/web-fetch.spec.ts` ⭐ | ADR-0363 PR 5 實際驗證：使用者寫過的網址才去抓，靈魂自己拼的被拒絕；勾了 `research` 就有 `web_fetch` |
 | `e2e-real/shared-conversation-project.spec.ts` ⭐ | ADR-0377 實際驗證：兩個一般帳號共同擁有一個靈魂、一段對話綁甲的專案；甲那一輪讀得到專案的檔，乙接著聊時工具說是別人的專案、拿不到內容，畫面看得出來；甲再聊一次照樣讀得到 |
 | `e2e-real/project-rules.spec.ts` ⭐ | ADR-0363 PR 4 實際驗證：專案根的 `AGENTS.md` 第一次請求就有；子資料夾那份等靈魂讀了裡面的檔才有 |
+| `e2e-real/project-on-computer.spec.ts` ⭐ | ADR-0378 實際驗證：專案的資料夾在使用者電腦上時，靈魂一開始就知道；指令與專案檔案直接說原因、不跳審批卡、不改在別的地方做 |
 | `ToukaChat/e2e-real/context-trim.spec.ts` ⭐ | ADR-0368 實際驗證：沙盒的 `model_context_windows.json` 把上限設小，同一個大檔讀三次，每一步都把上一份換成一句話、這一輪做完，畫面只有一則提示、帶總數 2，重新整理後還是一則 |
 | `ToukaChat/e2e-real/context-compact.spec.ts` ⭐ | ADR-0369 實際驗證：沙盒上限設小，先放一段很長的較早對話，再讀 4 個小檔（清不掉）和一個大檔，清完還太滿時較早的內容換成假摘要員的摘要＋使用者原話，最近 3 步留著，這一輪做完，分隔線重新整理後還在 |
 | `e2e-real/see-images.spec.ts` ⭐ | ADR-0363 PR 3a 實際驗證：靈魂讀專案裡的圖，看得到圖的模型下一次請求裡有那張圖，看不到的只收到一句話；畫面上沒有圖的內容 |

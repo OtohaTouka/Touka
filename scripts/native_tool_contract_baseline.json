@@ -4765,7 +4765,9 @@
         ],
         "kwargs": "kwargs",
         "reads": [],
-        "dynamic": []
+        "dynamic": [
+          "Name(id='kept', ctx=Load())"
+        ]
       },
       "verb_insert": {
         "parameters": [
@@ -4776,7 +4778,9 @@
         ],
         "kwargs": "kwargs",
         "reads": [],
-        "dynamic": []
+        "dynamic": [
+          "Name(id='kept', ctx=Load())"
+        ]
       },
       "verb_undo": {
         "parameters": [
@@ -4873,6 +4877,24 @@
         ],
         "kwargs": null,
         "reads": [],
+        "dynamic": []
+      },
+      "_where_kept": {
+        "parameters": [
+          "scope",
+          "kwargs"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "kwargs",
+            "_ctx"
+          ],
+          [
+            "kwargs",
+            "session_id"
+          ]
+        ],
         "dynamic": []
       }
     },
@@ -5331,6 +5353,15 @@
             "identity"
           ]
         ],
+        "dynamic": []
+      },
+      "_not_checked_reply": {
+        "parameters": [
+          "task_id",
+          "review_status"
+        ],
+        "kwargs": null,
+        "reads": [],
         "dynamic": []
       }
     },
@@ -6387,6 +6418,7 @@
           "ctx",
           "now",
           "strategy",
+          "covered",
           "void"
         ],
         "kwargs": null,
@@ -7782,6 +7814,14 @@
         "parameters": [
           "run",
           "ctx"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_kept_back": {
+        "parameters": [
+          "run"
         ],
         "kwargs": null,
         "reads": [],

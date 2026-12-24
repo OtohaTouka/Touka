@@ -118,6 +118,7 @@ async def update_user(
     user_service: UserService = Depends(get_user_service),  # noqa: B008
 ) -> User:
     """Update a user (Admin only); ADR-0352 帳號之間的規則同 ``create_user``。"""
+    had = set(user_service.get_user(user_id).owned_agents)
     updated = user_service.admin_update_user(
         user_id,
         data.model_dump(exclude_unset=True),
@@ -131,7 +132,8 @@ async def update_user(
     )
     # 降級、停權：離開許可馬上結束（ADR-0374）；人已經改好了，查不到只記錄，下次用到再查
     await away_permits.end_not_allowed()
-    await forget_shared()
+    if not had.issuperset(updated.owned_agents):
+        await forget_shared()
     return updated
 
 
@@ -151,7 +153,8 @@ async def delete_user(
     # a cleanup hiccup must not fail the request (mirrors delete_user's avatar cleanup);
     # failures are logged, not silent.
     try:
-        cleared = await clear_owned_projects(user_id)  # 專用空間的另外盡力清 HOME
+        # 專用空間的另外盡力清 HOME
+        cleared = await clear_owned_projects(user_id, account_gone=True)
         logger.info("Cleared %d owned project(s) for deleted user %s", cleared, user_id)
     except Exception:
         logger.exception("Failed to clear owned projects for deleted user %s", user_id)

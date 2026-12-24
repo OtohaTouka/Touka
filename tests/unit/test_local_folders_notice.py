@@ -15,8 +15,10 @@ from src.models.advertised_tools import AdvertisedTools
 from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity
 from src.models.local_bridge import LocalFolderEntry
+from src.services.local_folder_access import Mine, Source
 from src.services.prompt_blocks import LOCAL_FOLDERS, REQUEST_TAIL_TAGS
 from src.services.proxy_service import pipeline
+from src.utils.local_bridge_gate import Asker
 
 SOUL = AgentIdentity.for_role("Hana", "Owner")
 BOTH = AdvertisedTools(native=frozenset({"local_files", "local_terminal"}))
@@ -31,11 +33,12 @@ def _folder(name: str, **changes: bool) -> LocalFolderEntry:
 @pytest.fixture
 def folders(monkeypatch: pytest.MonkeyPatch) -> list[LocalFolderEntry]:
     mine = [_folder("Games", executable=True), _folder("Notes"), _folder("Photos", writable=False)]
-    monkeypatch.setattr(
-        layer_module,
-        "folders_for",
-        lambda person, soul: mine if (person, soul) == ("owner-1", "Hana") else [],
-    )
+
+    def listed(asker: Asker) -> Mine:
+        shown = mine if (asker.person, asker.soul) == ("owner-1", "Hana") else []
+        return Mine([(one, Source.OWN) for one in shown], unsure=False)
+
+    monkeypatch.setattr(layer_module, "folders_for", listed)
     return mine
 
 
@@ -113,6 +116,38 @@ async def test_no_report_or_a_failure_leaves_the_turn_alone(
 
     monkeypatch.setattr(layer_module, "folders_for", broken)
     assert _text(await _sent()) == "hi"
+
+
+@pytest.mark.asyncio
+async def test_in_a_projects_conversation_it_says_whose_each_folder_is(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mine = [
+        (_folder("Game"), Source.PROJECT_MAIN),
+        (_folder("Art"), Source.PROJECT),
+        (_folder("Notes"), Source.OWN),
+    ]
+    monkeypatch.setattr(layer_module, "folders_for", lambda _asker: Mine(mine, unsure=False))
+    text = _text(await _sent())
+    assert layer_module.OF_THE_PROJECT in text
+    assert '- "Game" (this project\'s main folder): read and change' in text
+    assert '- "Art" (this project): read and change' in text
+    assert '- "Notes" (your own): read and change' in text
+    assert layer_module.MAY_BE_MORE not in text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("own", [True, False])
+async def test_when_the_projects_folders_are_unknown_it_says_there_may_be_more(
+    monkeypatch: pytest.MonkeyPatch, own: bool
+) -> None:
+    listed = [(_folder("Notes"), Source.OWN)] if own else []
+    monkeypatch.setattr(layer_module, "folders_for", lambda _asker: Mine(listed, unsure=True))
+    text = _text(await _sent())
+    assert ('"Notes"' in text) is own
+    assert layer_module.MAY_BE_MORE in text
+    # 沒有給本機工具時，說了也沒有用
+    assert _text(await _sent(advertised_tools=AdvertisedTools(native=frozenset()))) == "hi"
 
 
 @pytest.mark.asyncio

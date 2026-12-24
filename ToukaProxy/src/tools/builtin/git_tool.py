@@ -280,18 +280,21 @@ async def git(action: str = "", **kwargs: Any) -> str:
         return build_tool_error(
             VALIDATION_ERROR, "Use status, diff, log or branches.", reason="bad_action"
         )
+    ctx, session_id = kwargs.get("_ctx") or {}, kwargs.get("session_id")
+    if refused := await project_error(ctx, session_id):
+        return refused
     identity = kwargs.get("identity")
     root = await _project_root(kwargs, identity) if isinstance(identity, AgentIdentity) else None
     if isinstance(root, RootRefusal):
         return root.as_tool_error()
     if root is None:
-        refused = await project_error(kwargs.get("_ctx") or {}, kwargs.get("session_id"))
-        return refused or build_tool_error(
+        # 上面兩個查詢讀不到時也回 None：和讀得到的對一遍，不說成沒有專案（ADR-0378）
+        return await project_error(ctx, session_id, found=(None, None)) or build_tool_error(
             PERMISSION_DENIED,
             "This conversation has no project whose git can be read.",
             reason="no_project",
         )
-    soul = _soul_of(identity, kwargs.get("_ctx") or {})
+    soul = _soul_of(identity, ctx)
     try:
         lines = await _PER_SOUL.run(soul, _RUN[action](root, kwargs))
     except (KeyBusyError, git_read.GitBusyError):

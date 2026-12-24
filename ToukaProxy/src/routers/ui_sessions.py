@@ -9,6 +9,7 @@ import asyncio
 import contextlib
 import logging
 import re
+from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any
 
@@ -33,6 +34,7 @@ from src.config import DEFAULT_WORKSPACE_ROOT
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.history import TreeHistory
 from src.models.identity import SYSTEM_AGENT_IDS, AgentIdentity  # noqa: TC001
+from src.models.project_local_folders import ProjectPlaceView, ProjectPlaceWish  # noqa: TC001
 from src.models.session_activity import (
     ACTIVITY_GOAL_CHARS,
     ACTIVITY_LABEL_CHARS,
@@ -61,6 +63,7 @@ from src.services import (
     background_commands,
     mission_boards,
     project_download,
+    project_workspaces,
     soul_prelude_service,
 )
 from src.services.activity_registry import activity_registry
@@ -76,14 +79,16 @@ from src.services.chat_trim_wait import closing_saves
 from src.services.hooks.lifecycle import notify_config_change
 from src.services.identity_router import get_verified_identity
 from src.services.isolation import profiles, project_binding, project_space
+from src.services.local_folder_recheck import look_again, look_again_soon, taken_from_project
 from src.services.process_registry import process_registry, terminate_processes
+from src.services.project_place import refuse_if_on_computer
 from src.services.project_root_gate import OUTSIDE_WORKSPACE
 from src.services.resource_manager import resource_manager
 from src.services.rhythm_service import rhythm_service
 from src.services.running_commands import running_commands, session_scope
 from src.services.stream_buffer_service import stream_buffer_service
 from src.services.subagent_registry import subagent_registry
-from src.utils import away_permits_db
+from src.utils import away_permits_db, project_folders_db
 from src.utils.activity_visibility import agent_visibility, record_agent
 from src.utils.async_db import (
     PLACEHOLDER_PROJECT_ID,
@@ -226,6 +231,15 @@ async def _can_modify_project(caller: AgentIdentity, project_id: str | None) -> 
     return not await session_service.project_exists(project_id)
 
 
+async def _refuse_unless_mine(allowed: bool, identity: AgentIdentity, project_id: str) -> None:
+    """不可以就 403；專案其實是他的（剛才那次讀不到主人）就放行，還是讀不到請他再試（ADR-0378）."""
+    if allowed:
+        return
+    now = await project_workspaces.now_of(project_id)
+    if now is None or now.owner is None or now.owner != project_workspaces.person_of(identity):
+        raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
+
+
 _ROOT_REFUSED = (
     "Project root_path must be inside the workspace root and outside the folders Touka protects."
 )
@@ -344,6 +358,18 @@ class ProjectModel(BaseModel):
     root_path: str
     description: str | None = ""
     updatedAt: int | None = None
+    place: ProjectPlaceWish | None = Field(
+        default=None,
+        description="資料夾在哪裡（ADR-0378）。專案主人每次存都帶：seen 來自 GET …/place，"
+        "新專案是 null；別的管理員、沒有主人的專案不帶。放在電腦上時 root_path 送空的",
+    )
+
+    @model_validator(mode="after")
+    def _one_place(self) -> ProjectModel:
+        if self.place and (self.place.to == "touka") != bool(self.root_path.strip()):
+            msg = "root_path is for a folder in Touka, and place.folders for the computer"
+            raise ValueError(msg)
+        return self
 
     @field_validator("updatedAt", mode="before")
     @classmethod
@@ -542,8 +568,10 @@ async def save_session(
     # upsert_session directly and bypass this route, so they are unaffected.
     existing_project_id = existing["project_id"] if existing else None
     project_linked = bool(session.project_id) and session.project_id != existing_project_id
-    if project_linked and not await _can_access_project(identity, session.project_id):
-        raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
+    if project_linked:
+        if not await _can_access_project(identity, session.project_id):
+            raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
+        await project_workspaces.refuse_moving_in(session.project_id, existing, identity)
 
     changes = _authorized_changes(session, existing, identity)
     fields = changes.model_fields_set
@@ -567,6 +595,8 @@ async def save_session(
     result = await session_service.save_ui_session(
         session.id, session.revision, changes, identity, target
     )
+    if "project_id" in fields and (session.project_id or None) != (existing_project_id or None):
+        look_again_soon()  # 搬離專案就不能再用它的電腦資料夾；存檔結果不明時也看（ADR-0378）
     if result.status != "saved":
         return SessionSaveResponse(session_id=session_id, persistence=result)
     closing_saves.saved(session_id)  # 叫醒等畫面收尾保存的剪裁（ADR-0302）
@@ -976,13 +1006,31 @@ async def list_projects(
     identity: AgentIdentity = Depends(_require_authenticated),  # noqa: B008
 ) -> list[dict[str, Any]]:
     """列出呼叫者可存取的專案（依擁有權過濾）。"""
-    projects = await session_service.get_all_projects()
+    projects = await session_service.get_all_projects() or []
+    names = await project_workspaces.names_shown_to(identity)
     accessible = []
     for project in projects:
         if await _can_access_project(identity, project.get("id")):
             project.pop("owner_user_id", None)  # internal authz field — not exposed to clients
-            accessible.append(project)
+            accessible.append(project | _folders_shown(names, project["id"]))
     return accessible
+
+
+def _folders_shown(names: dict[str, list[str]], project_id: str) -> dict[str, list[str]]:
+    """電腦上的資料夾名稱，只有主人自己看得到（ADR-0378）."""
+    return {"computer_folders": names[project_id]} if project_id in names else {}
+
+
+@router.get("/projects/{project_id}/place")
+async def get_project_place(
+    project_id: str, identity: Annotated[AgentIdentity, Depends(_require_authenticated)]
+) -> ProjectPlaceView:
+    """專案的資料夾在哪裡，和改它時要送回來的比對碼；只有專案主人看得到（ADR-0378）。"""
+    await _refuse_unless_mine(await _can_access_project(identity, project_id), identity, project_id)
+    now = await project_workspaces.now_of(project_id)
+    if now is None or project_id == PLACEHOLDER_PROJECT_ID:
+        raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
+    return project_workspaces.view_of(now, project_workspaces.person_of(identity))
 
 
 @router.post("/projects/save")
@@ -993,33 +1041,36 @@ async def save_project(
 ) -> dict[str, Any]:
     """儲存或更新專案。
 
-    新建專案或 ``root_path`` 改變時要當下驗證（ADR-0352 PR 2a D7-5；``root_path`` 決定靈魂碰得到
-    哪個資料夾）；判斷在鎖裡對照當下那一列。只改名稱、說明照路由等級（1 小時）。
+    新建專案、換資料夾、多出電腦上的資料夾時要當下驗證（ADR-0352 PR 2a D7-5；資料夾決定靈魂碰得到
+    什麼）；哪一種改動由 ``project_workspaces.change_of`` 在鎖裡對照當下那一列（ADR-0378）。
+    只改名稱、說明照路由等級（1 小時）。
     """
     # 佔位編號不是專案：誰都不能建立（ADR-0304 2026-11-16 補記）
-    if project.id == PLACEHOLDER_PROJECT_ID or not await _can_modify_project(
-        identity, project.id
-    ):
+    if project.id == PLACEHOLDER_PROJECT_ID:
         raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
+    await _refuse_unless_mine(await _can_modify_project(identity, project.id), identity, project.id)
     # A-fix: 非 admin 不得把專案根目錄指向工作區 jail 之外 (path disclosure 防護)。
-    await _check_project_root(identity, project.root_path)
+    if project.root_path.strip():
+        await _check_project_root(identity, project.root_path)
     # 專用空間（ADR-0332）：一資料夾一專案、綁定前先清 HOME；檢查到寫入整段一把鎖
     async with project_binding.binding_lock:
         # 等鎖時（別人清 HOME 最長 60 秒）同一個編號可能已被別人建好：鎖裡再查一次權限
-        if not await _can_modify_project(identity, project.id):
-            raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
-        # 讀不到當下那一列時 get_project_root_path 回 None，當作新建（往要驗證的方向錯）
-        old_root = await get_project_root_path(project.id)
-        if old_root != project.root_path:
+        allowed = await _can_modify_project(identity, project.id)
+        await _refuse_unless_mine(allowed, identity, project.id)
+        now = await project_workspaces.now_of(project.id)
+        change = project_workspaces.change_asked(now, project.root_path, project.place, identity)
+        if change.kind.fresh:
             await require_fresh_now(request)
         try:
-            await project_binding.prepare_binding(project.id, project.root_path)
+            if change.in_touka:
+                await project_binding.prepare_binding(project.id, change.root)
         except project_binding.BindingRefusedError as exc:
             raise _binding_refused(exc) from exc
-        await _write_project(project, identity)
-        # 換了資料夾就停掉舊的指令（ADR-0363）
-        await project_binding.leave_folder(project.id, old_root, project.root_path)
-    return {"status": "success", "project_id": project.id}
+        await _write_project(project, identity, project_workspaces.seen_of(now))
+        # 換了資料夾就停掉舊的指令（ADR-0363）；在電腦上的專案原本登記的位置要從那一列拿
+        await project_binding.leave_folder(project.id, now.root if now else None, change.root)
+    left = await look_again(project_workspaces.folders_lost(now, change))  # 電腦上的（ADR-0378）
+    return {"status": "success", "project_id": project.id, **asdict(left)}
 
 
 def _binding_refused(exc: project_binding.BindingRefusedError) -> ToukaException:
@@ -1028,7 +1079,12 @@ def _binding_refused(exc: project_binding.BindingRefusedError) -> ToukaException
     return ToukaException(ErrorCode[exc.code], detail_override=exc.detail, **extra)
 
 
-async def _write_project(project: ProjectModel, identity: AgentIdentity) -> None:
+async def _write_project(
+    project: ProjectModel,
+    identity: AgentIdentity,
+    seen: str | None = project_workspaces.ANY_SEEN,
+) -> None:
+    """``seen``：檢查時看到的樣子；等驗證、清 HOME 的時候被刪掉或改過就不寫."""
     try:
         async with get_async_db() as db:
             updated_at = project.updatedAt or int(get_current_epoch() * 1000)
@@ -1038,7 +1094,12 @@ async def _write_project(project: ProjectModel, identity: AgentIdentity) -> None
             owner_user_id = identity.agent_id if identity.is_human else None
             # 換了資料夾就換專案世代，同一個交易裡讀和寫：先前對這個專案說的話不再算
             await db.execute("BEGIN IMMEDIATE")
-            scope_token, scope_root = await scope_for_write(db, project.id, project.root_path)
+            change = await project_workspaces.settle(
+                db, project.id, project.root_path, project.place, identity, seen
+            )
+            scope_token, scope_root = await scope_for_write(
+                db, project.id, change.root, renew=change.kind.new_scope
+            )
             await db.execute(
                 """
                 INSERT INTO projects (id, name, root_path, description, owner_user_id, updatedAt,
@@ -1055,7 +1116,7 @@ async def _write_project(project: ProjectModel, identity: AgentIdentity) -> None
                 (
                     project.id,
                     project.name,
-                    project.root_path,
+                    change.root,
                     project.description,
                     owner_user_id,
                     updated_at,
@@ -1063,9 +1124,12 @@ async def _write_project(project: ProjectModel, identity: AgentIdentity) -> None
                     scope_root,
                 ),
             )
+            await project_workspaces.write_listing(db, project.id, change)
             await revoke_project(db, project.id, FOLDER_CHANGED, keep_scope=scope_token)
             await away_permits_db.end_if_moved(db, project.id, scope_token)  # 離開許可（ADR-0374）
             await db.commit()
+    except ToukaException:
+        raise
     except Exception as e:
         logger.exception("Failed to save project %s", project.id)
         raise ToukaException(ErrorCode.SYSTEM_ERROR) from e
@@ -1078,14 +1142,16 @@ async def delete_project(
 ) -> dict[str, Any]:
     """刪除專案標記（不影響實體檔案）。"""
     # 佔位編號誰都不能刪：刪除會把所有人家對話的專案欄一起清掉（搶建的列反正不會被使用）
-    if project_id == PLACEHOLDER_PROJECT_ID or not await _can_modify_project(
-        identity, project_id
-    ):
+    if project_id == PLACEHOLDER_PROJECT_ID:
         raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
-    root_path = await get_project_root_path(project_id)
+    await _refuse_unless_mine(await _can_modify_project(identity, project_id), identity, project_id)
     try:
         async with get_async_db() as db:
+            await db.execute("BEGIN IMMEDIATE")
+            now = await project_workspaces.read_now(db, project_id)
+            project_workspaces.refuse_if_someone_elses(now, identity)
             await db.execute("DELETE FROM projects WHERE id = ?", (project_id,))
+            await project_folders_db.forget(db, project_id)
             await db.execute(
                 "UPDATE user_sessions SET project_id = NULL WHERE project_id = ?",
                 (project_id,),
@@ -1094,12 +1160,17 @@ async def delete_project(
             await revoke_project(db, project_id, PROJECT_DELETED)  # 授權清單（ADR-0357）
             await away_permits_db.forget_project(db, project_id)  # 離開許可（ADR-0374）
             await db.commit()
+    except ToukaException:
+        raise
     except Exception as e:
         logger.exception("Failed to delete project %s", project_id)
         raise ToukaException(ErrorCode.SYSTEM_ERROR) from e
-    # 停掉它的指令（ADR-0363）；專用空間再盡力清 HOME（ADR-0332）
-    await project_binding.project_deleted({project_id: root_path})
-    return {"status": "success", "project_id": project_id}
+    # 停掉它的程式與指令（ADR-0378、ADR-0363），互相不等；專用空間再盡力清 HOME（ADR-0332）
+    left, _ = await asyncio.gather(
+        look_again(taken_from_project(now.folders if now else None, None)),
+        project_binding.project_deleted({project_id: now.last_root if now else None}),
+    )
+    return {"status": "success", "project_id": project_id, **asdict(left)}
 
 
 # --- Project Overview & Files ---
@@ -1179,8 +1250,14 @@ async def get_project_overview(
 
             internal = {"owner_user_id", *PROJECT_INTERNAL_COLUMNS}
             project_public = {k: v for k, v in dict(project).items() if k not in internal}
+            place = await project_folders_db.read_place(db, project_id)
+            project_public["on_computer"] = place is not None and project_folders_db.on_computer(
+                place["root_path"], listed=place["listed"] is not None
+            )
+            names = await project_workspaces.names_shown_to(identity)
             return {
-                "project": project_public,  # 授權用與專案世代的欄位不給用戶端
+                # 授權用與專案世代的欄位不給用戶端
+                "project": project_public | _folders_shown(names, project_id),
                 "recent_audits": [dict(a) for a in audits],
                 "sessions": [dict(s) for s in sessions],
                 "agents": agents,
@@ -1229,6 +1306,7 @@ async def get_project_files(
     # 讀取專案根目錄 (SSOT: get_project_root_path，與 project_tools 同源)。
     root_path_raw = await get_project_root_path(project_id)
     if not root_path_raw:
+        await refuse_if_on_computer(project_id)
         raise ToukaException(
             ErrorCode.SESSION_NOT_FOUND, detail_override="Project root path not found"
         )
@@ -1292,6 +1370,7 @@ async def download_project(
         raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
     root_path = await get_project_root_path(project_id)
     if not root_path:
+        await refuse_if_on_computer(project_id)
         raise ToukaException(
             ErrorCode.SESSION_NOT_FOUND, detail_override="Project root path not found"
         )

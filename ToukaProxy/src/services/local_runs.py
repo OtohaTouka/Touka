@@ -32,6 +32,7 @@ from src.services.local_bridge import (
 from src.services.local_folder_access import FolderPass
 from src.services.running_commands import running_commands
 from src.services.stream_buffer_service import stream_buffer_service
+from src.utils.local_bridge_gate import Asker, MayUse
 from src.utils.presence import TURN_STREAM_ID
 from src.utils.secrets import (
     PRIVATE_KEY_TO_END,
@@ -45,10 +46,11 @@ from src.utils.task_utils import spawn_logged
 from src.utils.time_utils import get_monotonic_ms
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Awaitable, Callable, Collection, Iterable
 
     from src.models.local_bridge import LocalRunList
     from src.services.local_bridge import LocalBridge
+    from src.services.local_folder_access import Seen as Looked
     from src.services.running_commands import CommandOwner, RunningCommand
 
 MAX_REMEMBERED_RUNS: Final = 200
@@ -118,14 +120,16 @@ class LocalRun:
 
 @dataclass(frozen=True)
 class FolderGone:
-    """設定頁剛從哪個資料夾拿掉了誰；名稱照小幫手視窗上顯示的."""
+    """剛從哪個資料夾拿掉了誰；名稱照小幫手視窗上顯示的."""
 
-    folders: frozenset[str]  # 小寫；改過開放名稱時舊的、新的都算
+    folders: frozenset[str] | None  # 小寫；改過開放名稱時舊的、新的都算；``None`` 是全部
     souls: frozenset[str]
+    others: bool = False  # 反過來：``souls`` 還能用，其他的都拿掉了
 
     def shows(self, folder: str, soul: str) -> bool:
         """回報裡的這一個是不是."""
-        return folder.casefold() in self.folders and soul in self.souls
+        here = self.folders is None or folder.casefold() in self.folders
+        return here and (soul in self.souls) != self.others
 
 
 @dataclass(frozen=True)
@@ -492,7 +496,7 @@ class LocalRuns:
             lease="",
             generation=generation,
             until=0,
-            may_use=FolderPass(person, "", ()),
+            may_use=FolderPass(Asker(person, ""), ()),
         )
         if self._make_room():
             self._runs.setdefault(ident, run)  # 別人的紀錄剛好是這個編號：不蓋掉
@@ -524,30 +528,38 @@ class LocalRuns:
             run.finished, run.until = False, self._clock() + STOP_UNKNOWN_SECONDS
         return self.stop_soon(run)
 
-    async def stop_refused(self, person: str, generation: int, gone: FolderGone) -> int:
-        """名單上拿掉了靈魂：停掉它在那個資料夾裡跑的，回還沒確認停下來的有幾個（背景照樣送）.
+    def stop_refused(
+        self, person: str, generation: int, gone: Collection[FolderGone], looked: Looked
+    ) -> tuple[list[LocalRun], bool]:
+        """靈魂已經不能用那個資料夾的都開始停；回在停的，和有沒有查不到的（那些不停）.
 
         也看小幫手回報的：Touka 重開過就不認得了。回報不能信，所以只拿來多停，不拿來少停。
         """
+        owner = (person, generation)
         runs = [
             run
             for run in self._runs.values()
-            if (run.person, run.generation) == (person, generation)
-            and not self._over(run)
-            and not run.may_use()
+            if (run.person, run.generation) == owner and not self._over(run)
         ]
         for row in self._bridge().run_list().running or []:
-            known = self._known(row.job, person, generation) or self._known(
-                row.run, person, generation
-            )
-            if known is None and gone.shows(row.folder, row.soul):
-                runs.append(self._unknown(row.run, person, generation))
-            elif known is not None and self._over(known) and not known.may_use():
+            known = self._known(row.job, *owner) or self._known(row.run, *owner)
+            if known is None and any(one.shows(row.folder, row.soul) for one in gone):
+                runs.append(self._unknown(row.run, *owner))
+            elif known is not None and self._over(known):
                 runs.append(known)  # Touka 以為它停了，小幫手說還在跑
-        tried = [self._stop_again(run).wait() for run in runs]
+        answers = [(run, run.may_use(looked)) for run in runs]
+        stopping = [run for run, may_use in answers if may_use is MayUse.NO]
+        for run in stopping:
+            self._stop_again(run)
+        return stopping, any(may_use is MayUse.UNKNOWN for _run, may_use in answers)
+
+    async def still_stopping(self, runs: Iterable[LocalRun]) -> int:
+        """等到第一次都送完，最多到畫面的時限；回還沒確認停下來的有幾個（背景照樣送）."""
+        waiting = list(runs)
+        tried = [run.stopping.wait() for run in waiting if run.stopping is not None]
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(asyncio.gather(*tried), PAGE_STOP_WAIT_SECONDS)
-        return sum(not run.stopped for run in runs)
+        return sum(not run.stopped for run in waiting)
 
     # --- 人停掉的 ---
 

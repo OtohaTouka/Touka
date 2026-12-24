@@ -49,7 +49,14 @@ from src.utils.group_member_view import (
     peer_block,
     split_group_turn,
 )
-from src.utils.local_bridge_gate import LOCAL_TURN_KEY, LocalTurn, local_files_allowed
+from src.utils.local_bridge_gate import (
+    LOCAL_TALK_KEY,
+    LOCAL_TURN_KEY,
+    LocalTalk,
+    LocalTurn,
+    Whose,
+    local_files_allowed,
+)
 from src.utils.mcp_request_identity import is_group_model, user_scoped_mcp_allowed
 from src.utils.permission_grants import NameGrant
 from src.utils.presence import TURN_PRESENCE
@@ -101,6 +108,7 @@ def _foreground() -> PipelineContext:
     ctx["resumable_stream"] = True
     ctx[TURN_PRESENCE] = fresh()
     ctx["human_principal_id"] = "human-a"
+    ctx[LOCAL_TALK_KEY] = LocalTalk("s", Whose.OWN, web=True)
     return ctx
 
 
@@ -414,15 +422,17 @@ async def test_members_get_the_conversation_id_so_stop_reaches_them(
     assert [kwargs.get("session_id") for _request, kwargs in seen] == ["sess-g", "sess-g"]
 
 
-async def test_members_cannot_run_programs_on_the_persons_computer(
+async def test_members_cannot_reach_the_persons_computer(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """起點是這個人自己和靈魂聊天才有的，成員的 ctx 從這一輪複製，要清掉（ADR-0353）."""
+    """起點與對話是誰的，是這個人自己和靈魂聊天才算；成員的 ctx 從這一輪複製，要清掉."""
     seen = _install(monkeypatch, {"Alice": ["好"], "Bob": ["嗯"]})
     ctx = PipelineContext(identity=GROUP_ADMIN)
     ctx[LOCAL_TURN_KEY] = turn = LocalTurn("group-admin", "a" * 64, "L" * 22)
+    ctx[LOCAL_TALK_KEY] = LocalTalk("s", Whose.OWN, web=True)
     await _run([_user("@A @B 早")], ctx)
     assert [kwargs["nested"][LOCAL_TURN_KEY] for _request, kwargs in seen] == [None, None]
+    assert [kwargs["nested"][LOCAL_TALK_KEY] for _request, kwargs in seen] == [None, None]
     assert ctx[LOCAL_TURN_KEY] == turn
 
 

@@ -17,7 +17,6 @@ from src.models.identity import AgentIdentity
 from src.models.local_bridge import LocalFolderEntry, LocalJobResult
 from src.models.safety import AuthPoliciesConfig
 from src.services import approval_flow
-from src.services import local_folder_access as access_module
 from src.services import tool_executor as executor_module
 from src.services import tool_previews as previews_module
 from src.services.approval_service import approval_service
@@ -30,6 +29,7 @@ from src.tools.builtin import local_helper as tool_module
 from src.utils.local_bridge_signing import sign_decision, text_fingerprint
 from src.utils.presence import TURN_PRESENCE
 
+from tests.support.local_turn import OWN_TALK, given
 from tests.support.presence import fresh
 from tests.support.session_db import empty_session_db as empty_session_db
 
@@ -73,7 +73,7 @@ def bridge(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
         monkeypatch.setattr(module, "get_local_bridge", lambda: bridge)
         monkeypatch.setattr(module, "get_local_pairing_store", lambda: store)
         monkeypatch.setattr(module, "has_another_owner", lambda *_args: False)
-    monkeypatch.setattr(access_module, "folders_for", lambda *_who: FOLDERS)
+    given(monkeypatch, FOLDERS)
     shipped = json.loads(
         (REPO / "ToukaProxy" / "config" / "auth_policies.json.example").read_text(encoding="utf-8")
     )
@@ -106,6 +106,7 @@ def _ctx(mode: str) -> dict[str, Any]:
         "is_toukasoul": True,
         "human_principal_id": "Owner",
         "model": "Soul",
+        **OWN_TALK,
     }
 
 

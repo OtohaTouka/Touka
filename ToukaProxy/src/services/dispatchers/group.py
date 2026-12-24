@@ -42,7 +42,7 @@ from src.utils.group_member_view import (
     member_messages,
     neutralize_system_markers,
 )
-from src.utils.local_bridge_gate import LOCAL_TURN_KEY
+from src.utils.local_bridge_gate import LOCAL_TALK_KEY, LOCAL_TURN_KEY
 from src.utils.mcp_request_identity import GROUP_MEMBER_FLAG
 from src.utils.owner_message import SENT_STATE_KEY
 from src.utils.progress_events import TURN_SPEND_CAP, group_event
@@ -267,7 +267,8 @@ async def dispatch_group_stream(
         # 成員的 ctx 看起來和直接跟靈魂聊天一樣：標成群聊，執行器才不讓它用使用者各自授權的 MCP
         nested_ctx[GROUP_MEMBER_FLAG] = True
         nested_ctx[SENT_STATE_KEY] = None  # 人的話是對整個群聊說的，成員不拿來當授權依據
-        nested_ctx[LOCAL_TURN_KEY] = None  # 成員不能在使用者電腦上跑程式（ADR-0353）
+        # 成員碰不到使用者的電腦：不能跑程式（ADR-0353），也看不到檔案
+        nested_ctx[LOCAL_TURN_KEY] = nested_ctx[LOCAL_TALK_KEY] = None
         nested_ctx[PROJECT_RULES_KEY] = None  # 專案的 AGENTS.md 不進群聊（ADR-0363 PR 4）
         # 失敗句不混進成員的話：由這裡補給外面，下一位只看到「這一輪出錯」（ADR-0322）
         nested_ctx["caller_sends_failure_text"] = True

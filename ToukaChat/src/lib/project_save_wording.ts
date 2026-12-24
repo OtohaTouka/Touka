@@ -26,14 +26,15 @@ const HOME_REASONS: ReadonlySet<string> = new Set([
   "executor_project_root_mismatch",
 ]);
 
-/** 專用空間登記專用的錯誤碼：用錯誤碼自己的說明。 */
-const SPACE_CODES: ReadonlySet<ErrorCode> = new Set<ErrorCode>([
+/** 用錯誤碼自己的說明：專用空間的登記，和資料夾已經被改過（舊分頁、等待時改掉，ADR-0378）。 */
+const CODES_THAT_EXPLAIN: ReadonlySet<ErrorCode> = new Set<ErrorCode>([
   "PROJECT_FOLDER_TAKEN",
   "PROJECT_FOLDER_MISSING",
   "PROJECT_HOME_NOT_CLEARED",
+  "PROJECT_PLACE_CHANGED",
 ]);
 
-/** 存專案失敗時給人看的一句話：專用空間的原因 → 清不掉 HOME 的原因 → 專用空間的錯誤碼 → 一般的「存不了」。 */
+/** 存專案失敗時給人看的一句話：專用空間的原因 → 清不掉 HOME 的原因 → 有自己說明的錯誤碼 → 一般的「存不了」。 */
 export function projectSaveFailureText(t: TFunction, failure: ProjectSaveFailure): string {
   const { code, reason } = failure;
   if (code === "VALIDATION_ERROR" && reason && SPACE_REASONS.has(reason)) {
@@ -42,6 +43,6 @@ export function projectSaveFailureText(t: TFunction, failure: ProjectSaveFailure
   if (code === "PROJECT_HOME_NOT_CLEARED" && reason && HOME_REASONS.has(reason)) {
     return t(`projects.projects_view.home_reasons.${reason}`);
   }
-  if (code && SPACE_CODES.has(code)) return errorMsg(code);
+  if (code && CODES_THAT_EXPLAIN.has(code)) return errorMsg(code);
   return t("projects.projects_view.save_failed");
 }

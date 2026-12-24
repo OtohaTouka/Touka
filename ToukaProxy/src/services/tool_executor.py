@@ -12,7 +12,7 @@ import logging
 from collections import OrderedDict
 from contextlib import nullcontext
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, get_args
 
 from src.models.advertised_tools import AdvertisedTools
 from src.models.identity import AgentIdentity
@@ -97,13 +97,14 @@ from src.tools.contracts import (
 from src.tools.execution_context import APPROVED_BY_AUTO_REVIEWER, build_execution_context_kwargs
 from src.tools.execution_policy import ToolExecutionClass, classify_registered_tool
 from src.utils.auth_mode import AUTO_MODES, normalize_auth_mode
-from src.utils.command_safety import effective_shell
-from src.utils.dynamic_shell import DYNAMIC_SHELL_REVIEW
+from src.utils.command_safety import DynamicShellKind, effective_shell
+from src.utils.dynamic_shell import DYNAMIC_SHELL_REVIEW, plain_forms
 from src.utils.hard_floor import floor_tool_action
 from src.utils.isolation_policy import LOCAL_TERMINAL_TOOL
 from src.utils.mcp_request_identity import USER_SCOPED_MCP_UNAVAILABLE, user_scoped_mcp_allowed
 from src.utils.mcp_request_identity import mcp_request_context as build_mcp_request_context
 from src.utils.presence import (
+    AWAY_PERMIT_COMMAND,
     PRESENCE_LAPSED,
     RELAXABLE_TURN,
     SUBAGENT_PROJECT_COMMANDS,
@@ -532,6 +533,26 @@ async def _prepared_by_class(
         return NOT_CHECKED
 
 
+def _human_only_suggestion(call: _ApprovalCall) -> str:
+    """只有人能核准、又沒有人在場時的建議：預設不要重試、不要繞過.
+
+    照離開許可、看不懂的動態 shell 換個寫法就能送審（ADR-0374 D4c），先說怎麼換；底線與黑名單
+    （看得懂、用變數拼出來的也是）換了一樣不行，照舊不說；hook 要人確認時也是.
+    """
+    blocked = blocked_call_suggestion(call.ctx)
+    kind = human_only_detail(call.decision.metadata)
+    reviewable = call.isolation.away and autonomy_service.relaxations().dynamic_shell_review
+    if call.pre_hooks.ask or not reviewable or kind not in get_args(DynamicShellKind):
+        return blocked
+    if call.policy_context is None or plain_forms(call.policy_context.resource) is not None:
+        return blocked
+    return (
+        "If it can be written so the reviewer can read it (> only to a relative path in the "
+        "project, only variables set in the same command; see the tool description), call it "
+        f"again that way. Otherwise: {blocked}"
+    )
+
+
 def _unattended_denial(
     call: _ApprovalCall, review: ReviewOutcome | None, *, human_only: bool
 ) -> str | None:
@@ -549,7 +570,7 @@ def _unattended_denial(
     if human_only:
         # H1 錨（headless fail-closed）：HUMAN_ONLY 連終端也直接拒絕
         return approval_flow.human_only_unavailable_error(
-            name, call.decision.reason, suggestion=blocked_call_suggestion(ctx)
+            name, call.decision.reason, suggestion=_human_only_suggestion(call)
         )
     if call.pre_hooks.ask:
         # hook 要求人核准：無人在場一律拒絕，終端也不落到遺留通道（ADR-0292）
@@ -1337,6 +1358,7 @@ class ToolExecutor:
                 "attended_turn": attended_turn(ctx),
                 # C 段的放寬（ADR-0371、ADR-0375）：可以放寬的這一輪與各自的開關（只由伺服器算）
                 RELAXABLE_TURN: relaxable_turn(ctx, now, web_turn=on_web_stream(ctx)),
+                AWAY_PERMIT_COMMAND: isolation.away is not None,  # 這一條照離開許可（ADR-0374）
                 READONLY_COMMANDS: autonomy_service.relaxations().readonly_commands,
                 DYNAMIC_SHELL_REVIEW: autonomy_service.relaxations().dynamic_shell_review,
                 "own_task_list": await _own_task_list(name, policy_action, args, identity, ctx),

@@ -9,7 +9,6 @@ import pytest
 from src.models.identity import AgentIdentity
 from src.models.local_bridge import LocalFolderEntry, LocalJobResult
 from src.services import local_bridge as bridge_module
-from src.services import local_folder_access as access_module
 from src.services import tool_previews as previews_module
 from src.services.approval_service import ApprovalResolution
 from src.services.tool_errors import extract_error_class, extract_field
@@ -22,6 +21,7 @@ from src.services.tool_previews import (
 )
 from src.utils.presence import TURN_PRESENCE
 
+from tests.support.local_turn import OWN_TALK, given
 from tests.support.presence import fresh
 
 SOUL = AgentIdentity.for_role(agent_id="Soul", role="Owner")
@@ -49,6 +49,7 @@ def _ctx(**overrides: Any) -> dict[str, Any]:
         "resumable_stream": True,
         TURN_PRESENCE: fresh(),
         "human_principal_id": "Owner",
+        **OWN_TALK,
     }
     ctx.update(overrides)
     return ctx
@@ -64,7 +65,7 @@ def bridge(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     monkeypatch.setattr(previews_module, "get_local_bridge", lambda: bridge)
     monkeypatch.setattr(previews_module, "get_local_pairing_store", lambda: store)
     monkeypatch.setattr(previews_module, "has_another_owner", lambda *_args: False)
-    monkeypatch.setattr(access_module, "folders_for", lambda *_who: FOLDERS)
+    given(monkeypatch, FOLDERS)
     return bridge
 
 
