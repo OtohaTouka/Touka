@@ -15,7 +15,7 @@ const B = { key: 'b'.repeat(64), name: 'models' };
 const PROJECT: Project = { id: 'p', name: 'Games', root_path: '/ws/games', description: '', updatedAt: 0 };
 const ELSEWHERE: Project = { ...PROJECT, root_path: '', on_computer: true };
 const place = (more: Partial<ProjectPlaceView> = {}): ProjectPlaceView =>
-  ({ where: 'touka', chosen: false, folders: [], main: null, touka_root: '', seen: 's', ...more });
+  ({ where: 'touka', chosen: false, folders: [], main: null, touka_root: '/ws/games', seen: 's', ...more });
 const mine = (more?: Partial<ProjectPlaceView>): PlaceRead => ({ kind: 'mine', place: place(more) });
 const CHOSEN = mine({ where: 'computer', chosen: true, folders: [A, B], main: A.key, touka_root: '/ws/before' });
 const TOUKA = { seen: 's', to: 'touka' as const };
@@ -58,6 +58,14 @@ const ROWS: Record<string, Row> = {
     project: ELSEWHERE, read: CHOSEN, isAdmin: false,
     shows: { ask: 'both', to: 'computer' },
     sends: { root_path: '', place: { seen: 's', to: 'computer', folders: [A.key, B.key], main: A.key } },
+  },
+  '清單是舊的：在別的分頁換了位置，用讀到的': {
+    project: { ...PROJECT, root_path: '/ws/before' }, read: mine(), isAdmin: false,
+    shows: { root: '/ws/games' }, sends: { root_path: '/ws/games', place: TOUKA },
+  },
+  '清單是舊的：在別的分頁改回 Touka 裡了': {
+    project: ELSEWHERE, read: mine(), isAdmin: true,
+    shows: { from: 'touka', to: 'touka', root: '/ws/games' }, sends: { root_path: '/ws/games', place: TOUKA },
   },
   '別的管理員，在 Touka 裡': {
     project: PROJECT, read: { kind: 'theirs' }, isAdmin: true,

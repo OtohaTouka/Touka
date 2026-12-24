@@ -11,6 +11,7 @@ import { ProjectBranchChip } from '../ProjectBranchChip';
 let head: GitHeadView | null;
 let projectId: string | null;
 let onComputer: boolean;
+let owner: string | undefined;
 const seen: Array<string | null> = [];
 
 vi.mock('@/hooks/useProjectGit', () => ({
@@ -25,7 +26,7 @@ vi.mock('@/lib/providers/SessionListProvider', () => ({
   useSessionList: () => ({ sessions: [{ id: 's1', project_id: projectId }] }),
 }));
 vi.mock('@/lib/providers/ProjectProvider', () => ({
-  useProjects: () => ({ projects: [{ id: 'p1', name: '方塊\u202E遊戲', on_computer: onComputer }] }),
+  useProjects: () => ({ projects: [{ id: 'p1', name: '方塊\u202E遊戲', on_computer: onComputer, owned_by: owner }] }),
 }));
 
 const OK: GitHeadView = { state: 'ok', branch: 'feature', detached: null, head: null, worktrees: [], push_to_main: false };
@@ -35,6 +36,7 @@ describe('ProjectBranchChip', () => {
     head = OK;
     projectId = 'p1';
     onComputer = false;
+    owner = undefined;
     seen.length = 0;
   });
 
@@ -61,11 +63,22 @@ describe('ProjectBranchChip', () => {
 
   it('資料夾在電腦上：不問 git，寫「在電腦上」（ADR-0378）', () => {
     onComputer = true;
+    owner = 'you';
     head = null;
     render(<ProjectBranchChip />);
     const label = i18n.t('git.chip_label_no_branch', { project: '方塊\\u202e遊戲' });
     const chip = screen.getByRole('status', { name: [label, i18n.t('git.on_computer')].join(i18n.t('git.label_separator')) });
     expect(chip).toHaveTextContent(i18n.t('git.on_computer'));
+    expect(seen).toEqual([null]);
+  });
+
+  it('不知道資料夾在哪裡（沒有主人的）：不說在電腦上，也不問 git', () => {
+    onComputer = true;
+    owner = 'nobody';
+    head = null;
+    render(<ProjectBranchChip />);
+    expect(screen.getByRole('status', { name: i18n.t('git.chip_label_no_branch', { project: '方塊\\u202e遊戲' }) })).toBeInTheDocument();
+    expect(screen.queryByText(new RegExp(i18n.t('git.on_computer')))).not.toBeInTheDocument();
     expect(seen).toEqual([null]);
   });
 

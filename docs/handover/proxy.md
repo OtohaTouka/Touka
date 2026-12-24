@@ -15,8 +15,8 @@
   - 寫 `projects.root_path` 或 `project_local_folders` 只經存專案的端點。
   - 任何會讓「誰能用」變少的寫入，寫完要叫 `local_folder_recheck.look_again`（畫面要說還有幾個沒停）或 `look_again_soon`，並在 `tests/unit/test_local_folder_recheck_security.py` 的 `WHO_LOOKS_AGAIN` 登記，沒登記就失敗。
   - 問「能不能用」的答案是 `MayUse`，不能當布林值用；「現在查不到」不能當成不可以：程式會被停掉、人按過的核准會不見。
-  - 畫面還沒做的：把專案設成「在電腦上」時提醒它是哪個靈魂的形象來源（後端會拒絕，形象照舊）；用 @ 帶檔案時說檔案在電腦上（現在是空的選單）；設定頁的專案名稱、專案頁的「到設定」做成按鈕；改到電腦上之前先說這個專案下載不下載得了。
-  - `on_computer`、`owned_by`、`computer_folders` 沒有回應模型，不在 `api.ts` 裡，前端的專案型別是手寫的（`lib/types.ts` 的 `ProjectFolder`）。清單沒有 `on_computer` 是不確定，不是在 Touka 裡。
+  - 畫面還沒做的：把專案設成「在電腦上」時提醒它是哪個靈魂的形象來源（存得進去，但形象會停用，改回 Touka 的專用空間才會恢復）；用 @ 帶檔案時說檔案在電腦上（現在是空的選單）；設定頁的專案名稱、專案頁的「到設定」做成按鈕；改到電腦上之前先說這個專案下載不下載得了。
+  - `on_computer`、`owned_by`、`computer_folders` 沒有回應模型，不在 `api.ts` 裡，前端的專案型別是手寫的（`lib/types.ts` 的 `Project`）。清單沒有 `on_computer` 是不確定，不是在 Touka 裡。
   - 資料夾清單變少（`projects` 不是空的）的地方都要重抓專案清單，不然專案卡片還寫著舊的。
   - 新的程式用到專案時不要自己讀 `root_path`：工具問 `isolation/policy.project_refusal`（先問是誰的、再問在哪裡），要路徑的經 `project_root_gate.check_project_root`。讀不到要拒絕，不能當成沒有專案，不然指令會改在靈魂的個人空間跑。
   - 新的內建工具要在 `tests/unit/test_project_elsewhere_security.py` 分類（在專案裡做事／不受影響），沒分類就失敗。

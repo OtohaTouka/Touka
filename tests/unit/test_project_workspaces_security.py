@@ -704,7 +704,7 @@ async def test_the_owner_sees_enough_to_change_it(projects):
     }
     assert [one.name for one in views[LISTED].folders] == ["ComfyUI", "models"]
     root = (await _row(IN_TOUKA))["root_path"]
-    assert [views[one].touka_root for one in (IN_TOUKA, LISTED, BOTH)] == ["", HOME_BEFORE, root]
+    assert [views[one].touka_root for one in (IN_TOUKA, LISTED, BOTH)] == [root, HOME_BEFORE, root]
     assert len({view.seen for view in views.values()}) == 4
     assert views[LISTED].seen == await _seen(LISTED)
 

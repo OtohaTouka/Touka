@@ -64,7 +64,7 @@ describe('useProjects.saveProject 的結果', () => {
 
 describe('useProjects.fetchProjectPlace（ADR-0378）', () => {
   beforeEach(() => vi.mocked(fetchTouka).mockReset());
-  const PLACE = { where: 'touka', chosen: false, folders: [], main: null, touka_root: '', seen: 's' };
+  const PLACE = { where: 'touka', chosen: false, folders: [], main: null, touka_root: '/ws/a', seen: 's' };
   const refused = (reason?: string) => ({ detail: { code: 'AUTH_PERMISSION_DENIED', id: 1, reason } });
 
   it.each([

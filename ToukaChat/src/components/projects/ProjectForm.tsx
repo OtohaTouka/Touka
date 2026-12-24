@@ -31,8 +31,8 @@ export function ProjectForm({ request, project, isAdmin, read, onComputer, onSav
     isAdmin: boolean;
     /** 小幫手的名單；`null` 是不能問。 */
     read: LocalHelperFolders | null;
-    /** 選了「我的電腦上」：要開始問小幫手。 */
-    onComputer: () => void;
+    /** 現在選的是不是「我的電腦上」：是的時候才問小幫手。 */
+    onComputer: (chosen: boolean) => void;
     onSave: (values: ProjectFormValues) => Promise<ProjectSaveResult>;
     /** 手上的專案清單舊了，重抓好才繼續。 */
     onStale: () => Promise<void>;
@@ -55,8 +55,9 @@ export function ProjectForm({ request, project, isAdmin, read, onComputer, onSav
     const draft = placeDraft(project, found, edit, isAdmin);
     const known = !project || (found !== null && found.kind !== 'gone' && found.kind !== 'failed');
     const notices = known ? placeNotices(project, found, draft) : [];
+    const onPc = known && draft.ask !== 'nothing' && draft.to === 'computer';
+    useEffect(() => { onComputer(onPc); return () => onComputer(false); }, [onPc, onComputer]);
     const change = (next: PlaceEdit) => {
-        if (next.to === 'computer') onComputer();
         setMissing(null);
         setEdit(current => ({ ...current, ...next }));
     };
@@ -64,10 +65,9 @@ export function ProjectForm({ request, project, isAdmin, read, onComputer, onSav
     const readPlace = useCallback(async () => {
         if (!projectId) return;
         setFound(null);
-        const place = await fetchProjectPlace(projectId);
+        const [place] = await Promise.all([fetchProjectPlace(projectId), onStale()]);
         setEdit({});
         setFound(place);
-        if (place.kind === 'gone') await onStale();
     }, [projectId, fetchProjectPlace, onStale]);
 
     // eslint-disable-next-line react-hooks/set-state-in-effect -- 打開時讀一次資料夾在哪裡（非同步）
@@ -92,7 +92,6 @@ export function ProjectForm({ request, project, isAdmin, read, onComputer, onSav
         try {
             const result = await onSave({ ...form, ...placeToSend(found, draft) });
             if (!isOutdated(result)) return;
-            await onStale();
             await readPlace();
         } finally {
             setIsSaving(false);
@@ -147,14 +146,14 @@ export function ProjectForm({ request, project, isAdmin, read, onComputer, onSav
             </div>
             {!known && (
                 <div className="mb-4 flex items-center gap-3 text-sm text-foreground" role="status">
-                    <p>{t(`projects.place.${found?.kind === 'gone' || found?.kind === 'failed' ? found.kind : 'reading'}`)}</p>
+                    <p>{t(`projects.place.${found?.kind === 'failed' ? 'reasons.place_unknown' : found ? 'gone' : 'reading'}`)}</p>
                     {found?.kind === 'failed' && (
                         <Button variant="outline" size="sm" onClick={() => void readPlace()}>{t('projects.place.read_again')}</Button>
                     )}
                 </div>
             )}
-            {known && draft.ask === 'nothing' && <p className="mb-4 text-sm text-foreground">{t('projects.place.elsewhere')}</p>}
-            {known && draft.ask !== 'nothing' && draft.to === 'computer' && (
+            {known && draft.ask === 'nothing' && <p className="mb-4 text-sm text-foreground">{t('projects.place.reasons.not_your_project')}</p>}
+            {onPc && (
                 <ProjectComputerField
                     draft={draft}
                     before={found?.kind === 'mine' ? found.place.folders : []}

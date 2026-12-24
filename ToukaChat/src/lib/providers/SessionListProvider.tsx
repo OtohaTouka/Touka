@@ -281,6 +281,12 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
     }
   }, []);
 
+  // 不能放進這個專案（ADR-0378）：說原因；手上的專案清單也舊了
+  const sayRefused = useCallback((reason: string, also = '') => {
+    toast.error(i18n.t(`projects.place.refused.${reason}`) + also);
+    void refreshProjects?.();
+  }, [refreshProjects]);
+
   // 版本舊被擋：是聊天側剪裁造成的，就以剪過的存檔為底接上去再存一次；只接一次（ADR-0302）
   const saveOverTrim = useCallback(async (result: SaveResult, base: Session, intended: Session,
     scope: RequestScope | null): Promise<[SaveResult, Session]> => {
@@ -379,9 +385,8 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
       const refused = projectRefusedReason(result);
       const unlinked = refused !== null && writer.requireAbsence === true;
       if (refused && (unlinked || intended.project_id !== sentBase.project_id)) {
-        // 不能放進這個專案（ADR-0378）：這個修改永遠存不進去，說原因，不停住；手上的專案清單也舊了
-        toast.error(i18n.t(`projects.place.refused.${refused}`) + (unlinked ? i18n.t('projects.place.refused.unlinked') : ''));
-        void refreshProjects?.();
+        // 這個修改永遠存不進去：說原因，不停住
+        sayRefused(refused, unlinked ? i18n.t('projects.place.refused.unlinked') : '');
         if (!unlinked) {
           writer.pending = writer.pending.filter(item => item !== pending);
           writer.result = writer.pending.length ? { status: 'pending' } : { status: 'saved', representation: 'full', revision: writer.confirmed.revision! };
@@ -391,7 +396,9 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
           } catch { return rejectChange(id, writer); }
           return result;
         }
-        // 全新的對話：改成一般對話再存一次
+        // 全新的對話：改成一般對話再存一次；畫面先改，下一次又沒存到時說的話還是真的
+        const { project_id } = intended;
+        setSessions(previous => previous.map(one => one.id === id && one.project_id === project_id ? { ...one, project_id: null } : one));
         intended = { ...intended, project_id: null };
         result = await save(intended, scope);
         if (writers.current.get(id) !== writer || writer.generation !== generation) return result;
@@ -414,14 +421,14 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
       } else {
         writer.halted = true;
         // 底沒對上（bindBase 擋下）或接過剪裁：判斷不了，不留底。存檔前讀存檔失敗只是沒讀到，底照樣是最後確認的內容（ADR-0313）
-        writer.failedBase = grafted || (baseError && baseError.status !== 'unknown') ? undefined : { kind: 'content', session: sentBase };
+        writer.failedBase = grafted || (baseError && baseError.status !== 'unknown') ? undefined : { kind: 'content', session: unlinked ? { ...sentBase, project_id: null } : sentBase };
       }
       writer.result = result;
       writer.pending = writer.pending.filter(item => item !== pending);
       if (isSaved(result)) {
         const latest = getSession(id);
         let preview: Session | undefined;
-        try { preview = pending.deferred || grafted || unlinked ? writer.pending.reduce<Session>((state, item) => item.deferred ? state : applySessionChange(state, item.change), intended) : latest; }
+        try { preview = pending.deferred || grafted ? writer.pending.reduce<Session>((state, item) => item.deferred ? state : applySessionChange(state, item.change), intended) : latest; }
         catch { return rejectChange(id, writer); }
         if (preview) setSessions(previous => replaceSession(previous, { ...preview,
           ...(result.status === 'saved' ? { revision: result.revision } : {}) }));
@@ -433,7 +440,7 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
     sessionOperations.set(operationScope, run);
     operations.current.set(operation, sessionOperations);
     return run;
-  }, [ensureScope, getSession, getWriter, setSessions, save, saveOverTrim, report, bindBase, rejectChange, readSnapshot, refreshProjects]);
+  }, [ensureScope, getSession, getWriter, setSessions, save, saveOverTrim, report, bindBase, rejectChange, readSnapshot, sayRefused]);
 
   const syncSession = useCallback((session: Session, operation?: object, options: { overwrite?: boolean } = {}) => {
     ensureScope();
@@ -572,8 +579,14 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
       if (writers.current.get(id) !== writer || writer.generation !== generation || !isRequestScopeCurrent(scope)) return rejectedSave();
       // 存檔是剪裁造成的：接上去，不把剪掉的寫回去（ADR-0302）
       const grafted = graftOntoTrim(recovery.session, writer.confirmed, draft);
-      const intended = { ...(grafted ?? draft), revision: recovery.revision };
-      const result = await save(intended, scope);
+      let intended = { ...(grafted ?? draft), revision: recovery.revision };
+      let result = await save(intended, scope);
+      const refused = projectRefusedReason(result);
+      if (refused && intended.project_id !== recovery.session.project_id) {
+        sayRefused(refused); // 再試幾次都一樣：放回原本的專案，其他修改照樣存
+        intended = { ...intended, project_id: recovery.session.project_id };
+        result = await save(intended, scope);
+      }
       if (writers.current.get(id) !== writer || writer.generation !== generation) return result;
       writer.recoveryBusy = false;
       writer.result = result;
@@ -594,7 +607,7 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
     });
     writer.tail = run;
     return run;
-  }, [ensureScope, getSession, setSessions, save, report, rejectChange]);
+  }, [ensureScope, getSession, setSessions, save, report, rejectChange, sayRefused]);
 
   // 存檔有別人的新內容時，捨棄這一頁沒存進去的修改、換上伺服器的版本（ADR-0313）。重讀一次，不用核對時留下的舊快照。
   const adoptStoredSession = useCallback(async (id: string): Promise<SaveResult> => {

@@ -28,21 +28,13 @@ const HOME_REASONS: ReadonlySet<string> = new Set([
 
 /** 資料夾在哪裡被拒絕的原因（ADR-0378），兩種語言都有自己的說明。 */
 const PLACE_REASONS: ReadonlySet<string> = new Set([
-  "folder_required",
-  "outside_workspace",
-  "not_your_project",
-  "project_has_no_owner",
-  "folders_unknown",
-  "left_for_computer",
-  "place_unknown",
+  "folder_required", "outside_workspace", "not_your_project", "project_has_no_owner",
+  "folders_unknown", "left_for_computer", "place_unknown",
 ]);
 
 /** 在專案頁要說得更清楚的錯誤碼。 */
 const PLACE_CODES: ReadonlySet<ErrorCode> = new Set<ErrorCode>([
-  "LOCAL_HELPER_FOLDER_NOT_LISTED",
-  "LOCAL_HELPER_NOT_PAIRED_HUMAN",
-  "PROJECT_PLACE_CHANGED",
-  "AUTH_STEP_UP_REQUIRED",
+  "LOCAL_HELPER_FOLDER_NOT_LISTED", "LOCAL_HELPER_NOT_PAIRED_HUMAN", "PROJECT_PLACE_CHANGED", "AUTH_STEP_UP_REQUIRED",
 ]);
 
 /** 錯誤碼自己的說明太籠統，不如一般的「存不了」。 */

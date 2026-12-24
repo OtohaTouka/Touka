@@ -10,12 +10,14 @@ import type { LocalFolderView, Project } from '@/lib/types';
 import ProjectSidebarView from '../ProjectSidebarView';
 
 const audit = { id: 1, tool_name: 'file_edit', summary: '改了檔案', timestamp: 0 };
-const fetchProjectOverview = vi.fn(async (id: string) => ({ project: { id, name: 'Games', root_path: '' }, recent_audits: [audit], sessions: [], agents: [] }));
+const fetchProjectOverview = vi.fn<(id: string) => Promise<unknown>>(async (id) => ({ project: { id, name: 'Games', root_path: '' }, recent_audits: [audit], sessions: [], agents: [] }));
 const fetchProjectFiles = vi.fn(async () => []);
 const rules = vi.fn();
 const askedFolders = vi.fn();
 const askedLease = vi.fn();
 let project: Project;
+let projects: Project[] | undefined;
+let active = 's1';
 let role: string;
 let read: LocalHelperFolders;
 let lease: { kind: string; data?: { state: string } };
@@ -27,12 +29,12 @@ vi.mock('@/hooks/settings/useLocalHelperFolders', () => ({
 vi.mock('@/hooks/settings/useLocalLease', () => ({
   useLocalLease: (enabled: boolean) => { askedLease(enabled); return { lease }; },
 }));
-vi.mock('@/lib/providers/ProjectProvider', () => ({ useProjects: () => ({ projects: [project], refreshProjects: vi.fn() }) }));
+vi.mock('@/lib/providers/ProjectProvider', () => ({ useProjects: () => ({ projects: projects ?? [project], refreshProjects: vi.fn() }) }));
 vi.mock('@/hooks/useProjects', () => ({ useProjects: () => ({ fetchProjectOverview, fetchProjectFiles }) }));
-vi.mock('@/lib/providers/ChatProvider', () => ({ useChat: () => ({ activeSessionId: 's1', handleSwitchSession: vi.fn() }) }));
+vi.mock('@/lib/providers/ChatProvider', () => ({ useChat: () => ({ activeSessionId: active, handleSwitchSession: vi.fn() }) }));
 vi.mock('@/lib/providers/SessionActivityProvider', () => ({ useSessionActivity: () => ({ statusOf: () => 'idle' }) }));
 vi.mock('@/lib/providers/SessionListProvider', () => ({
-  useSessionList: () => ({ sessions: [{ id: 's1', project_id: 'p1', agent_id: 'Mika' }] }),
+  useSessionList: () => ({ sessions: [{ id: 's1', project_id: 'p1', agent_id: 'Mika' }, { id: 's2', project_id: 'gone', agent_id: 'Mika' }] }),
 }));
 vi.mock('../WorkspaceSettings', () => ({ default: () => null }));
 vi.mock('../ProjectReviewerRules', () => ({ default: (props: { canImport?: boolean }) => { rules(props.canImport); return <p>審查規則</p>; } }));
@@ -43,20 +45,23 @@ const A = { key: 'a'.repeat(64), name: 'ComfyUI' };
 const B = { key: 'b'.repeat(64), name: 'models' };
 const open = (one: typeof A, more: Partial<LocalFolderView> = {}): LocalFolderView =>
   ({ id: one.key, name: one.name, path: `x/${one.name}`, writable: false, usable: true, executable: false, souls: [], ...more });
-const listed = (folders: LocalFolderView[], missing: string[] = []): LocalHelperFolders => ({
+const listed = (folders: LocalFolderView[], missing: string[] = [], shared = false): LocalHelperFolders => ({
   kind: 'loaded',
   data: {
     state: 'ok', exposed: false, folders, omitted: 0, souls_unreadable: false, projects_unread: false,
-    choices: [{ id: 'Mika', shared: false, missing_tools: missing }, { id: 'Other', shared: false, missing_tools: ['local_files', 'local_terminal'] }],
+    choices: [{ id: 'Mika', shared, missing_tools: missing }, { id: 'Other', shared: false, missing_tools: ['local_files', 'local_terminal'] }],
   },
 });
 const p = (key: string, options?: Record<string, unknown>) => i18n.t(`projects.place.${key}`, options);
+const LACKS = ['shared', 'files_tool', 'program_tool', 'lease', 'lease_stuck'];
 const lacks = (key: string) => screen.queryByText(p(`lacks.${key}`, { soul: 'Mika' }));
 const show = (isOpen = true) => act(async () => { render(<ProjectSidebarView isOpen={isOpen} />); });
 
 beforeEach(() => {
   vi.clearAllMocks();
   project = { id: 'p1', name: 'Games', root_path: '', description: '', updatedAt: 0, on_computer: true, owned_by: 'you', computer_folders: [A, B] };
+  projects = undefined;
+  active = 's1';
   role = 'admin';
   read = listed([open(A, { executable: true, writable: true }), open(B)]);
   lease = { kind: 'loaded', data: { state: 'active' } };
@@ -74,7 +79,7 @@ describe('右側欄：在電腦上的專案', () => {
     expect(screen.queryByText('改了檔案')).not.toBeInTheDocument();
     expect(screen.getByText('審查規則')).toBeInTheDocument();
     expect(rules).toHaveBeenLastCalledWith(false);
-    expect(['files_tool', 'program_tool', 'lease'].map(lacks)).toEqual([null, null, null]);
+    expect(LACKS.filter(lacks)).toEqual([]);
   });
 
   it('在 Touka 裡的專案：照舊，不問小幫手', async () => {
@@ -97,6 +102,13 @@ describe('右側欄：在電腦上的專案', () => {
     expect(['files_tool', 'program_tool'].filter((one) => lacks(one))).toEqual(expected);
   });
 
+  it('靈魂還有別的擁有者：只說這個，不叫人去勾工具或開租約', async () => {
+    read = listed([open(A, { executable: true }), open(B)], ['local_files', 'local_terminal'], true);
+    lease = { kind: 'loaded', data: { state: 'none' } };
+    await show();
+    expect(LACKS.filter(lacks)).toEqual(['shared']);
+  });
+
   it('沒有能跑程式的資料夾：不提跑程式的工具，也不問租約', async () => {
     read = listed([open(A), open(B)], ['local_files', 'local_terminal']);
     lease = { kind: 'loaded', data: { state: 'none' } };
@@ -108,14 +120,17 @@ describe('右側欄：在電腦上的專案', () => {
   });
 
   it.each([
-    ['沒開', { kind: 'loaded', data: { state: 'none' } }, true],
-    ['開著', { kind: 'loaded', data: { state: 'active' } }, false],
-    ['還在讀', { kind: 'loading' }, false],
-    ['讀不到', { kind: 'failed' }, false],
+    ['沒開', { kind: 'loaded', data: { state: 'none' } }, ['lease']],
+    ['結束了', { kind: 'loaded', data: { state: 'ended' } }, ['lease']],
+    ['暫停中', { kind: 'loaded', data: { state: 'paused' } }, ['lease_stuck']],
+    ['看不到狀態', { kind: 'loaded', data: { state: 'unknown' } }, ['lease_stuck']],
+    ['開著', { kind: 'loaded', data: { state: 'active' } }, []],
+    ['還在讀', { kind: 'loading' }, []],
+    ['讀不到', { kind: 'failed' }, []],
   ])('租約%s', async (_name, state, said) => {
     lease = state;
     await show();
-    expect(lacks('lease') !== null).toBe(said);
+    expect(LACKS.filter(lacks)).toEqual(said);
   });
 
   it('右側欄收起來：不問小幫手', async () => {
@@ -135,6 +150,21 @@ describe('右側欄：在電腦上的專案', () => {
     await show();
     expect(askedFolders.mock.calls.some(([enabled]) => enabled)).toBe(false);
     expect(screen.queryByText(p('helper.not_admin')) !== null).toBe(saysWhy);
-    expect(['files_tool', 'program_tool', 'lease'].map(lacks)).toEqual([null, null, null]);
+    expect(LACKS.filter(lacks)).toEqual([]);
+  });
+
+  it('換到讀不到的專案：不留著上一個的名稱和對話，說讀不到', async () => {
+    projects = [];
+    const seen = { id: 'other', title: '上一個專案的對話', updatedAt: 0 };
+    fetchProjectOverview.mockImplementation(async (id) => (id === 'gone' ? null
+      : { project: { id, name: 'Games', root_path: '/ws/games' }, recent_audits: [], sessions: [seen], agents: ['Mika'] }));
+    let view: ReturnType<typeof render> | undefined;
+    await act(async () => { view = render(<ProjectSidebarView isOpen />); });
+    expect(screen.getByRole('heading', { name: 'Games' })).toBeInTheDocument();
+    active = 's2';
+    await act(async () => { view?.rerender(<ProjectSidebarView isOpen />); });
+    expect(screen.getByRole('heading', { name: p('gone') })).toBeInTheDocument();
+    expect(screen.queryByText('/ws/games')).not.toBeInTheDocument();
+    expect(screen.queryByText('上一個專案的對話')).not.toBeInTheDocument();
   });
 });

@@ -34,10 +34,11 @@ vi.mock('@/hooks/useProjects', () => ({
 
 const t = (key: string, options?: Record<string, unknown>) => i18n.t(`projects.projects_view.${key}`, options);
 const field = (key: string) => screen.getByLabelText(t(`${key}_label`));
-/** 打開編輯，等讀到資料夾在哪裡（ADR-0378） */
-const openEdit = (project = PROJECT) => act(async () => {
-  fireEvent.click(screen.getByRole('button', { name: t('edit_project_aria', { name: project.name }) }));
-});
+/** 打開編輯，等讀到資料夾在哪裡（ADR-0378）；打開時重抓的那一次清單不算在後面 */
+const openEdit = async (project = PROJECT) => {
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: t('edit_project_aria', { name: project.name }) })); });
+  refreshProjects.mockClear();
+};
 const save = () => fireEvent.click(screen.getByRole('button', { name: t('save_button') }));
 
 async function show() {
@@ -50,9 +51,10 @@ describe('ProjectsView', () => {
   beforeEach(() => {
     for (const mock of [saveProject, deleteProject, refreshProjects, refreshSessions, confirmToast]) mock.mockReset();
     fetchProjectSpace.mockReset().mockResolvedValue(null);
-    fetchProjectPlace.mockReset().mockResolvedValue({
-      kind: 'mine', place: { where: 'touka', chosen: false, folders: [], main: null, touka_root: '', seen: 'seen-1' },
-    });
+    fetchProjectPlace.mockReset().mockImplementation(async (id: string) => ({
+      kind: 'mine',
+      place: { where: 'touka', chosen: false, folders: [], main: null, seen: 'seen-1', touka_root: (id === OTHER.id ? OTHER : PROJECT).root_path },
+    }));
     vi.mocked(toast.error).mockReset();
   });
 

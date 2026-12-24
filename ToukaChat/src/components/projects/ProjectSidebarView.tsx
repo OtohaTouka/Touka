@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { 
     Folder,
     FileText,
@@ -46,13 +46,14 @@ function useFolderChanges(projectId: string | null | undefined, rootPath: string
     return seen.changes;
 }
 
-export default function ProjectSidebarView({ isOpen = true }: { isOpen?: boolean }) {
+export default function ProjectSidebarView({ isOpen }: { isOpen: boolean }) {
     const { t } = useTranslation();
     const { sessions: allSessions } = useSessionList();
     const { activeSessionId, handleSwitchSession } = useChat();
     const { statusOf } = useSessionActivity();
     const { fetchProjectOverview, fetchProjectFiles } = useProjects();
-    const [overview, setOverview] = useState<ProjectOverview | null>(null);
+    const [loaded, setLoaded] = useState<{ id: string; overview: ProjectOverview | null }>();
+    const asked = useRef(0);
     const [fileTree, setFileTree] = useState<FileNode[]>([]);
     const [isLoading, setIsLoading] = useState(false);
     const [refreshes, setRefreshes] = useState(0);
@@ -60,6 +61,8 @@ export default function ProjectSidebarView({ isOpen = true }: { isOpen?: boolean
     // Get current project_id from active session
     const activeSession = allSessions.find(s => s.id === activeSessionId);
     const projectId = activeSession?.project_id;
+    const here = loaded?.id === projectId ? loaded : undefined; // 換了專案就不用上一個的，讀不到也一樣
+    const overview = here?.overview;
     // 名稱與路徑讀共用的清單：在專案頁改了，這裡馬上跟著變
     const { projects, refreshProjects } = useProjectList();
     const listed = projects.find(p => p.id === projectId);
@@ -72,14 +75,15 @@ export default function ProjectSidebarView({ isOpen = true }: { isOpen?: boolean
     const fetchData = useCallback(async () => {
         if (!projectId) return;
         setIsLoading(true);
-        
+        const turn = ++asked.current;
         try {
             const [ovData, treeData] = await Promise.all([
                 fetchProjectOverview(projectId),
                 onComputer ? [] : fetchProjectFiles(projectId)
             ]);
 
-            if (ovData) setOverview(ovData);
+            if (turn !== asked.current) return; // 比較晚問的才算
+            setLoaded(before => ({ id: projectId, overview: ovData ?? (before?.id === projectId ? before.overview : null) }));
             setFileTree(treeData);
         } finally {
             setIsLoading(false);
@@ -88,13 +92,8 @@ export default function ProjectSidebarView({ isOpen = true }: { isOpen?: boolean
 
 
     useEffect(() => {
-        if (projectId) {
-            fetchData();
-        } else {
-            setOverview(null);
-            setFileTree([]);
-        }
-    }, [projectId, fetchData, folderChanges]);
+        void fetchData();
+    }, [fetchData, folderChanges]);
 
     return (
         <div className="flex flex-col h-full shrink-0">
@@ -105,7 +104,7 @@ export default function ProjectSidebarView({ isOpen = true }: { isOpen?: boolean
                         <p className="text-sm font-medium text-foreground">{t('projects.project_sidebar_view.no_project_linked')}</p>
                         <p className="text-xs mt-2 text-muted-foreground">{t('projects.project_sidebar_view.go_to_project_management')}</p>
                     </div>
-                ) : (isLoading && !overview) ? (
+                ) : !here ? (
                     <div className="flex items-center justify-center h-48">
                         <RefreshCw className="w-6 h-6 animate-spin text-primary" />
                     </div>
@@ -115,7 +114,7 @@ export default function ProjectSidebarView({ isOpen = true }: { isOpen?: boolean
                         <div className="flex flex-col gap-1.5">
                             <div className="flex items-center justify-between">
                                 <h3 className="font-bold text-base text-foreground truncate">
-                                    {listed?.name || overview?.project.name || t('projects.project_sidebar_view.loading')}
+                                    {listed?.name || overview?.project.name || t('projects.place.gone')}
                                 </h3>
                                 <Button
                                     variant="ghost"

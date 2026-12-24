@@ -44,7 +44,7 @@ export function placeDraft(
     lost,
     from,
     to: edit.to ?? from ?? "touka",
-    root: edit.root ?? (from === "computer" ? now?.touka_root : project?.root_path) ?? "",
+    root: edit.root ?? (now ? now.touka_root : project?.root_path) ?? "",
     folders: edit.folders ?? now?.folders ?? [],
     main: edit.main === undefined ? now?.main ?? null : edit.main,
   };
@@ -69,10 +69,10 @@ export function placeMissing(name: string, draft: PlaceDraft): "name" | "root" |
 export function placeNotices(project: Project | undefined, read: PlaceRead | null, draft: PlaceDraft): string[] {
   if (!project || draft.ask === "nothing" || draft.lost) return [];
   if (draft.from !== draft.to) return draft.to === "computer" ? ["to_computer"] : ["to_touka", "stops"];
-  if (draft.to === "touka") return draft.root === project.root_path ? [] : ["moved"];
-  const before = read?.kind === "mine" ? read.place.folders : [];
+  const now = read?.kind === "mine" ? read.place : null; // 清單可能是舊的，讀到的才算
+  if (draft.to === "touka") return draft.root === (now ? now.touka_root : project.root_path) ? [] : ["moved"];
   const left = new Set(draft.folders.map((one) => one.key));
-  if (before.every((one) => left.has(one.key))) return [];
+  if (!now || now.folders.every((one) => left.has(one.key))) return [];
   return left.size ? ["stops"] : ["none_left", "stops"];
 }
 

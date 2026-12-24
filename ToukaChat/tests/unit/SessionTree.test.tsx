@@ -478,6 +478,12 @@ describe('SessionTree — 放進電腦上的專案（ADR-0378）', () => {
     expect(state.handleSetProject).toHaveBeenCalledWith('a1', 'p1');
   });
 
+  it('無痕對話：放得進自己的，但說用不到電腦上的資料夾', async () => {
+    const item = await openProjects('sidebar.session_item.manage_project_association', { incognito: true });
+    expect(await item('我的')).toHaveTextContent(place('menu_apart'));
+    expect(await item('我的')).not.toHaveAttribute('aria-disabled');
+  });
+
   it.each<[string, Partial<Session>, string, unknown, boolean]>([
     ['從電腦上的專案移出', { project_id: 'p1' }, '一般', saved, true],
     ['沒存成', { project_id: 'p1' }, '一般', { status: 'failed', error_code: 1 }, false],

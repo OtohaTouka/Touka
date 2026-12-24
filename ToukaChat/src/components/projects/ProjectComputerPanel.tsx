@@ -23,12 +23,13 @@ export function ProjectComputerPanel({ project, soul, isOpen }: { project: Proje
     const { lease } = useLocalLease(asks && isOpen && runs);
     const notice = project.owned_by === 'you' ? helperNotice(read) : null;
 
-    const choices = helper.kind === 'loaded' ? helper.data.choices ?? [] : [];
-    const missing = choices.find((one) => one.id === soul)?.missing_tools ?? [];
-    const lacks = [
+    const choice = helper.kind === 'loaded' ? helper.data.choices?.find((one) => one.id === soul) : undefined;
+    const missing = choice?.missing_tools ?? [];
+    const state = lease.kind === 'loaded' ? lease.data.state : 'active';
+    const lacks = choice?.shared ? ['shared'] : [
         (ways.has('read_only') || ways.has('writable')) && missing.includes('local_files') && 'files_tool',
         runs && missing.includes('local_terminal') && 'program_tool',
-        runs && lease.kind === 'loaded' && lease.data.state !== 'active' && 'lease',
+        runs && state !== 'active' && (state === 'none' || state === 'ended' ? 'lease' : 'lease_stuck'),
     ].filter((one) => one !== false);
 
     return (

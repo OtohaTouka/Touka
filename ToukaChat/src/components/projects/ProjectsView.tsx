@@ -24,8 +24,8 @@ import { ProjectForm, type ProjectFormValues } from './ProjectForm';
 /** 開著的表單：沒有 `project` 就是新增。`serial` 每開一張新的就換；再按同一個只換物件，表單回到畫面上。 */
 interface OpenForm { serial: number; project?: Project }
 
-/** 剛存好或刪除，在電腦上跑的程式還沒確認停下來（ADR-0378）。 */
-interface Unsettled extends LeftRunning { done: 'saved' | 'deleted' }
+/** 改好了，在電腦上跑的程式還沒確認停下來（ADR-0378）；`theirs`：刪的是別人的，要在他的電腦上看。 */
+interface Unsettled extends LeftRunning { name: string; theirs?: boolean }
 
 export function ProjectsView() {
     const { t } = useTranslation();
@@ -42,7 +42,7 @@ export function ProjectsView() {
     const [unsettled, setUnsettled] = useState<Unsettled | null>(null);
     const mineOnComputer = projects.some(one => one.owned_by === 'you');
     // 用得到才問小幫手：能配對的只有管理員
-    const helper = useLocalHelperFolders(isAdmin && (mineOnComputer || (picking && openForm !== null)));
+    const helper = useLocalHelperFolders(isAdmin && (mineOnComputer || picking));
     const folders = isAdmin ? helper : null;
     const helperSays = mineOnComputer ? helperNotice(folders) : null;
     const opened = useRef(0);
@@ -54,11 +54,12 @@ export function ProjectsView() {
         refreshProjects();
     }, [refreshProjects]);
 
-    const settle = (done: Unsettled['done'], left?: LeftRunning) =>
-        setUnsettled(left && (left.still_stopping > 0 || left.unseen) ? { ...left, done } : null);
+    // 零個只是這一次沒有要停的，不代表之前的停好了：不收掉
+    const settle = (left: LeftRunning | undefined, whose: Pick<Unsettled, 'name' | 'theirs'>) => {
+        if (left && (left.still_stopping > 0 || left.unseen)) setUnsettled({ ...left, ...whose });
+    };
 
     const showForm = (project?: Project) => {
-        setPicking(false);
         openedFrom.current = document.activeElement;
         opened.current += 1;
         const serial = opened.current;
@@ -82,7 +83,7 @@ export function ProjectsView() {
             // 存的時候改開了別的表單（清工具暫存最長 60 秒）：那一個不關；重開的是同一個專案就一起關，
             // 它填的是存之前的舊內容
             setOpenForm(current => (current?.serial === openForm.serial || current?.project?.id === id ? null : current));
-            settle('saved', result.left);
+            settle(result.left, { name: values.name });
             await refreshProjects();
         } else {
             // D-fix: 後端拒絕（403 權限 / 422 越界 root_path / 5xx）時表單保持開啟並提示，
@@ -92,7 +93,7 @@ export function ProjectsView() {
         return result;
     };
 
-    const handleDelete = ({ id, on_computer }: Project) => {
+    const handleDelete = ({ id, name, on_computer, owned_by }: Project) => {
         confirmToast(
             t(on_computer ? 'projects.place.delete_confirm' : 'projects.projects_view.delete_confirm_message'),
             async () => {
@@ -102,7 +103,7 @@ export function ProjectsView() {
                     toast.error(projectSaveFailureText(t, result, 'delete_failed'));
                     return;
                 }
-                settle('deleted', result.left);
+                settle(result.left, { name, theirs: owned_by === 'someone_else' });
                 // 正在編輯的就是它：收起表單，不然再按儲存會用同一個編號把它建回來
                 setOpenForm(current => (current?.project?.id === id ? null : current));
                 // 刪專案會清掉它底下對話的專案欄，對話版本跟著變：不重抓對話，下一則會存不進去
@@ -163,9 +164,8 @@ export function ProjectsView() {
                 <div role="status">
                     {unsettled && (
                         <p className="mb-8 p-4 rounded-2xl border border-border bg-card text-sm text-foreground">
-                            {t(`projects.place.left.${unsettled.done}`)}
-                            {t(`projects.place.left.${unsettled.still_stopping > 0 ? 'still' : 'unseen'}`, { n: unsettled.still_stopping })}
-                            {t(`projects.place.left.${isAdmin ? 'admin' : 'other'}`)}
+                            {t(`projects.place.left.${unsettled.still_stopping > 0 ? 'still' : 'unseen'}`, { n: unsettled.still_stopping, name: unsettled.name })}
+                            {t(`projects.place.left.${unsettled.theirs ? 'owner' : isAdmin ? 'admin' : 'other'}`)}
                         </p>
                     )}
                 </div>
@@ -177,7 +177,7 @@ export function ProjectsView() {
                         project={openForm.project && (projects.find(one => one.id === openForm.project?.id) ?? openForm.project)}
                         isAdmin={isAdmin}
                         read={folders}
-                        onComputer={() => setPicking(true)}
+                        onComputer={setPicking}
                         onSave={handleSave}
                         onStale={refreshProjects}
                         onCancel={closeForm}

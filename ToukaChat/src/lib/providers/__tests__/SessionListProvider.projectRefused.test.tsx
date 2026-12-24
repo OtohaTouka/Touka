@@ -118,6 +118,30 @@ describe('原本就有的對話', () => {
   });
 });
 
+describe('按「僅重試保存」', () => {
+  it('被拒絕：說原因，放回原本的專案，其他修改照樣存', async () => {
+    const list = await mount([session()]);
+    const answers = vi.mocked(fetchTouka).getMockImplementation()!;
+    vi.mocked(fetchTouka).mockImplementation(async (url, path, init) => {
+      if (init?.method === 'POST') throw new TypeError('offline');
+      return answers(url, path, init);
+    });
+    await act(async () => { await list.current.updateSession('s1', (now) => ({ ...now, title: 'new', project_id: 'theirs' })); });
+    expect(list.current.getPersistence('s1')?.status).toBe('unknown');
+    vi.mocked(fetchTouka).mockImplementation(answers);
+    await act(async () => { await list.current.recheckSession('s1'); });
+    let result: SaveResult | undefined;
+    await act(async () => { result = await list.current.retrySaveSession('s1'); });
+    expect(posts.map((one) => one.project_id)).toEqual(['theirs', 'old']);
+    expect(result?.status).toBe('saved');
+    expect(list.current.getPersistence('s1')?.status).toBe('saved');
+    expect(list.current.sessions[0]).toMatchObject({ title: 'new', project_id: 'old' });
+    expect(stored).toMatchObject({ title: 'new', project_id: 'old' });
+    expect(vi.mocked(toast.error).mock.calls.filter(([text]) => text === saysNo('not_your_project'))).toHaveLength(1);
+    expect(refreshProjects).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('全新的對話', () => {
   it('改成一般對話存起來，說原因；之後照樣存得進去', async () => {
     stored = null;
@@ -134,12 +158,13 @@ describe('全新的對話', () => {
     expect(stored).toMatchObject({ title: 'new', project_id: null });
   });
 
-  it('改成一般對話那次也沒存成：照舊說沒存好，不當成存好了', async () => {
+  it('改成一般對話那次也沒存成：照舊說沒存好；畫面已經是一般對話，之後重試也不再送原本的專案', async () => {
     stored = null;
     const list = await mount([]);
     vi.mocked(fetchTouka).mockImplementation(async (_url, path, init) => {
       if (path.includes('snapshot=true')) return reply(200, { exists: false, revision: 'none', session: null });
       const sent = JSON.parse(String(init?.body)) as Session;
+      posts.push(sent);
       if (!sent.project_id) throw new TypeError('offline');
       return reply(403, { detail: { code: 'AUTH_PERMISSION_DENIED', id: 1, reason: 'not_your_project' } });
     });
@@ -147,5 +172,7 @@ describe('全新的對話', () => {
     await act(async () => { result = await list.current.syncSession(session({ project_id: 'theirs' })); });
     expect(result?.status).toBe('unknown');
     expect(list.current.getPersistence('s1')?.status).toBe('unknown');
+    expect(posts.map((one) => one.project_id)).toEqual(['theirs', null]);
+    expect(list.current.sessions[0].project_id).toBeNull();
   });
 });

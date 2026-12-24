@@ -82,7 +82,6 @@ export interface StartStreamParams {
   model: string;
   protocol: BackendProtocol;
   proxyUrl: string;
-  projectId?: string;
   authLevel: string;
   activeSkills: string[];
   onBeforeSend?: (payload: Record<string, unknown>) => Promise<boolean | void>;
@@ -398,7 +397,7 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
 
   const startStream = useCallback(async (params: StartStreamParams): Promise<boolean> => {
     const { sessionId, baseTree, userText, resolvedInput, attachment, parentId,
-      model, protocol, proxyUrl, projectId, authLevel, activeSkills,
+      model, protocol, proxyUrl, authLevel, activeSkills,
       onBeforeSend, onSkillInstallRequest, onAskUser, onHookBlocked, incognito, deepResearch, mcpDispatcher, effort,
       skipArtifactChecks, origin, typed, editedFrom, reuseUserId } = params;
 
@@ -482,7 +481,7 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
 
     void fetchChatStream(
       messagesForStream,
-      { provider: "proxy", baseUrl: proxyUrl, model, protocol, project_id: projectId, session_id: sessionId,
+      { provider: "proxy", baseUrl: proxyUrl, model, protocol, project_id: latest.project_id ?? undefined, session_id: sessionId,
         auth_level: authLevel, active_skills: activeSkills, incognito, deepResearch, mcpDispatcher, requestScope, artifactChecks,
         effort: isGroup ? undefined : effort, // 群聊沒有選單：換過去之前選的不能套到每一位成員
         ui_persistence: incognito ? { mode: 'incognito', user_parent_id: userMsgId, assistant_node_id: assistantMsgId } :

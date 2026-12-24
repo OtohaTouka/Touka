@@ -18,7 +18,7 @@ export function openFolders(read: LocalHelperFolders | null): LocalFolderView[] 
 /** 整塊的狀態，只說一次（翻譯的 key）；正常、還在讀時沒有。`read` 是 `null`：不是管理員，不問小幫手。 */
 export function helperNotice(read: LocalHelperFolders | null): string | null {
     if (!read) return `${HELPER}not_admin`;
-    if (read.kind === "denied") return `${HELPER}someone_else`;
+    if (read.kind === "denied") return "projects.place.codes.LOCAL_HELPER_NOT_PAIRED_HUMAN";
     if (read.kind === "failed") {
         return read.code === "LOCAL_HELPER_NOT_PAIRED" ? `${HELPER}not_paired` : `${PAGE}folders_failed`;
     }

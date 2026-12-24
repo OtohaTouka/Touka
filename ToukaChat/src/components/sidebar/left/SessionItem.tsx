@@ -6,6 +6,7 @@ import {
     MoreVertical, Download, Pencil, Trash2, Home, Ban, Scissors, Folder, UserRound
 } from "lucide-react";
 import { useAvatarSource } from '@/hooks/useAvatarSource';
+import { GROUP_CHAT_ID } from '@/lib/chat/messageNavigation';
 import { cn } from '@/lib/utils';
 import { Session, Project } from '@/lib/types';
 import type { SessionWorkStatus } from '@/lib/session_activity';
@@ -89,9 +90,12 @@ function ProjectMenuItem({ project, note, chosen, disabled, onClick }: {
   );
 }
 
-/** 對話放進電腦上的專案會怎樣，或為什麼不行（ADR-0378）；在 Touka 裡的沒有。 */
-const linkNote = ({ on_computer, owned_by }: Project) =>
-  !on_computer ? null : owned_by === 'you' ? 'menu_yours' : owned_by === 'nobody' ? 'no_chat.nobodys' : 'no_chat.theirs';
+/** 對話放進電腦上的專案會怎樣，或為什麼不行（ADR-0378）；在 Touka 裡的沒有。群聊和無痕對話放得進去，但用不到。 */
+const linkNote = ({ on_computer, owned_by }: Project, { incognito, agent_id }: Session) => {
+  if (!on_computer) return null;
+  if (owned_by !== 'you') return owned_by === 'nobody' ? 'no_chat.nobodys' : 'no_chat.theirs';
+  return incognito || agent_id?.toLowerCase() === GROUP_CHAT_ID.toLowerCase() ? 'menu_apart' : 'menu_yours';
+};
 
 export function SessionItem({
   session,
@@ -312,7 +316,7 @@ export function SessionItem({
                     <ProjectMenuItem
                       key={p.id}
                       project={p}
-                      note={linkNote(p) && t(`projects.place.${linkNote(p)}`)}
+                      note={linkNote(p, session) && t(`projects.place.${linkNote(p, session)}`)}
                       chosen={session.project_id === p.id}
                       disabled={p.on_computer && p.owned_by !== 'you'}
                       onClick={() => onSetProject(session.id, p.id)}

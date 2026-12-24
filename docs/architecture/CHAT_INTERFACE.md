@@ -69,7 +69,7 @@
 
 ## 專案頁的下載按鈕（ADR-0332 PR B）
 
-- 每張專案卡片都有一直看得到的「下載」按鈕（`projects.projects_view.download_aria` 帶專案名稱）。按下先跳 `confirmToast`：zip 裡是代理人寫的程式，用 VS Code 開時選「不信任」（`download_confirm_message`）；確認後才下載；打包時按鈕停用並顯示 `download_in_progress`。
+- 每張專案卡片都有一直看得到的「下載」按鈕（`projects.projects_view.download_aria` 帶專案名稱）；資料夾在電腦上的專案沒有，檔案本來就在那裡（ADR-0378）。按下先跳 `confirmToast`：zip 裡是代理人寫的程式，用 VS Code 開時選「不信任」（`download_confirm_message`）；確認後才下載；打包時按鈕停用並顯示 `download_in_progress`。
 - `useProjects.downloadProject(project)` 回 `ProjectDownloadResult`：經 `fetchTouka` 打 `GET /v1/ui/projects/{id}/download`（id 經 `encodeURIComponent`），成功時把 blob 交給暫時的 `<a download>` 存檔、40 秒後收回網址，回 `{ok: true}`；被拒絕是 `{ok: false, code?, reason?}`；斷線只有 `{ok: false}`。不做帶 token 的下載連結。
 - `lib/project_download.ts`：`projectDownloadFileName(name, now)` 是專案名稱（Windows 保留字元、控制字元、雙向控制字元換成 `_`，去掉頭尾空白與點，最多 60 字，空的用 `project`）加 `-YYYY-MM-DD.zip`；`projectDownloadFailureText` 選一句：`VALIDATION_ERROR` 加下載的原因 → `download_reasons.<原因>`，加專用空間的形狀 → 和登記同一句 `space_reasons.<原因>`；`REQUEST_TOO_LARGE` 加超過上限的原因 → `download_reasons.<原因>`；`PROJECT_DOWNLOAD_BUSY`、`PROJECT_FOLDER_TAKEN` → 錯誤碼的說明；`PROJECT_FOLDER_MISSING` → `download_folder_missing`；`AUTH_PERMISSION_DENIED` → `download_not_allowed`（只有主人能下載）；其他 → `download_failed`。
 
@@ -81,18 +81,18 @@
 
 ## 專案的資料夾在電腦上（ADR-0378）
 
-- 表單的規則只在 `lib/project_place.ts`（看得到什麼、缺什麼、存下去會怎樣、送什麼出去），`ProjectForm`、`ProjectPlaceField` 只負責畫。打開編輯先讀 `GET /v1/ui/projects/{id}/place`，讀到之前不能存；回應的比對碼原樣送回。只有管理員看得到「我的電腦上」，也只有管理員、而且用得到時才問小幫手（`useLocalHelperFolders`）；一般使用者不送請求。
+- 表單的規則只在 `lib/project_place.ts`（看得到什麼、缺什麼、存下去會怎樣、送什麼出去），`ProjectForm`、`ProjectPlaceField` 只負責畫。打開編輯先讀 `GET /v1/ui/projects/{id}/place`，讀到之前不能存；同時重抓專案清單；填的路徑與資料夾用讀到的，不用清單上的，因為清單可能是別的分頁改之前的。回應的比對碼原樣送回。「我的電腦上」只有管理員看得到，另外就是專案已經在自己電腦上的主人（被降級的還收得回來：可以拿掉資料夾、改回 Touka 裡）。只有管理員、而且用得到時才問小幫手（`useLocalHelperFolders`）；一般使用者不送請求。
 - 主人自己選的才送資料夾清單；不是主人的只送名稱和說明（換 Touka 裡的路徑照舊）。存的時候回 `PROJECT_PLACE_CHANGED` 或 `folder_required`：重抓清單、重讀位置，打好的名稱和說明留著，不自己重送。
-- 資料夾現在能做什麼由 `components/projects/computer_folders.ts` 一處說，專案卡片、表單、右側欄都用它。小幫手離線、太久沒回報、配對的是別人時只說一次原因，資料夾只寫名稱，不說成沒有開放；名單沒列完（`omitted`）時找不到的也不說。
-- 存好或刪除之後，回應的 `still_stopping`、`unseen` 不是零就說「還有幾個程式沒確認停下來」和去哪裡看。
-- 右側欄：這種專案不讀檔案樹、git、授權、最近的變更；多一塊 `ProjectComputerPanel`，說這段對話的靈魂還缺哪個工具、要不要開租約；右側欄收起來就不問小幫手。頂列的分支不問 git，寫「在電腦上」。
-- 對話選單：別人的、沒有主人的停用並說為什麼；形象來源不能選電腦上的專案。移出自己電腦上的專案，存好之後說哪些程式會停。
-- 放不進專案（403 加 `project_has_no_owner`、`not_your_project`、`conversation_has_no_owner`、`not_your_conversation`）永遠存不進去，`SessionListProvider` 不停在「還沒存好」：原本就有的對話退掉這個修改、留著排在後面的；全新的對話改成一般對話再存一次。`place_unknown`（500）照舊當成沒確認。
+- 資料夾現在能做什麼由 `components/projects/computer_folders.ts` 一處說，專案卡片、表單、右側欄都用它。小幫手離線、太久沒回報、配對的是別人時只說一次原因，資料夾只寫名稱，不說成沒有開放；名單沒列完（`omitted`）時找不到的也不說，表單說還有幾個沒列出來。
+- 存好或刪除之後，回應的 `still_stopping` 不是零或 `unseen` 是真的，就說哪個專案還有幾個程式沒確認停下來、去哪裡看（刪的是別人的專案時，請專案主人在他的電腦上看）。下一次存檔回零個不收掉這句話：那只是那一次沒有要停的。
+- 右側欄：這種專案不讀檔案樹、git、授權、最近的變更；多一塊 `ProjectComputerPanel`，說這段對話的靈魂還缺哪個工具、要不要開租約；靈魂還有別的擁有者時只說這個，因為勾什麼都用不到。右側欄收起來就不問小幫手。換到讀不到的專案時說讀不到，不留著上一個專案的內容。頂列的分支不問 git，寫「在電腦上」；沒有主人的不寫，因為不知道在哪裡。
+- 對話選單：別人的、沒有主人的停用並說為什麼；群聊和無痕對話放得進自己的，但說用不到電腦上的資料夾；形象來源不能選電腦上的專案。移出自己電腦上的專案，存好之後說哪些程式會停。
+- 放不進專案（403 加 `project_has_no_owner`、`not_your_project`、`conversation_has_no_owner`、`not_your_conversation`）永遠存不進去，`SessionListProvider` 不停在「還沒存好」：原本就有的對話退掉這個修改、留著排在後面的；全新的對話改成一般對話（畫面先改）再存一次；按「僅重試保存」時遇到，放回存檔的專案，其他修改照樣存。送訊息時帶的 `project_id` 取存好之後的。`place_unknown`（500）照舊當成沒確認。
 
 ## 專案頁登記失敗的原因（ADR-0332、ADR-0378）
 
-- `useProjects.saveProject` 回 `ProjectSaveResult`：成功是 `{ok: true}`；被拒絕是 `{ok: false, code?, reason?}`（`getResponseErrorCode`、`getResponseDetailString(res, "reason")`；斷線時兩個都沒有）。
-- `lib/project_save_wording.ts` 的 `projectSaveFailureText` 選一句：`VALIDATION_ERROR` 加專用空間的原因 → `projects.projects_view.space_reasons.<原因>`；`PROJECT_HOME_NOT_CLEARED` 加不會自己好的原因（`protected_location`、`scan_limit`、`executor_no_project_root`、`executor_project_root_mismatch`）→ `projects.projects_view.home_reasons.<原因>`；`PROJECT_FOLDER_TAKEN`、`PROJECT_FOLDER_MISSING`、`PROJECT_HOME_NOT_CLEARED`、`PROJECT_PLACE_CHANGED` → 錯誤碼自己的說明（`error.project.*`）；其他 → `projects.projects_view.save_failed`。表單保持開啟。
+- `useProjects.saveProject`、`deleteProject` 回 `ProjectSaveResult`：成功是 `{ok: true, left}`（`left` 是還沒確認停下來的程式）；被拒絕是 `{ok: false, code?, reason?}`（`getResponseErrorCode`、`getResponseDetailString(res, "reason")`；斷線時兩個都沒有）。
+- `lib/project_save_wording.ts` 的 `projectSaveFailureText` 選一句：`VALIDATION_ERROR` 加專用空間的原因 → `projects.projects_view.space_reasons.<原因>`；`PROJECT_HOME_NOT_CLEARED` 加不會自己好的原因（`protected_location`、`scan_limit`、`executor_no_project_root`、`executor_project_root_mismatch`）→ `projects.projects_view.home_reasons.<原因>`；資料夾在哪裡的原因（`PLACE_REASONS`）→ `projects.place.reasons.<原因>`；在專案頁要說得更清楚的錯誤碼（`PLACE_CODES`）→ `projects.place.codes.<錯誤碼>`；其他錯誤碼 → 它自己的說明；沒有錯誤碼，或說明太籠統的三個（`AUTH_PERMISSION_DENIED`、`SYSTEM_ERROR`、`VALIDATION_ERROR`）→ `projects.projects_view.save_failed`（刪除是 `delete_failed`）。表單保持開啟。
 - 審批卡的 `project_not_in_executor` 改說專案不在專用空間（`touka-projects`）與怎麼放進去。
 
 ## 刪掉的代理人的舊對話（ADR-0326 PR 3a）

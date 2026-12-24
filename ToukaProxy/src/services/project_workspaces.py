@@ -333,7 +333,7 @@ def view_of(now: Now, person: str | None) -> ProjectPlaceView:
         chosen=bool(chosen and chosen.folders),
         folders=chosen.folders if chosen else [],
         main=chosen.main if chosen else None,
-        touka_root=now.last_root if now.on_computer else "",
+        touka_root=now.last_root,
         seen=now.seen,
     )
 

@@ -31,6 +31,7 @@ export function ProjectBranchChip() {
   const listed = projects.find((p) => p.id === projectId);
   // 資料夾在電腦上的，Touka 讀不到 git（ADR-0378）
   const onComputer = listed?.on_computer === true;
+  const saysComputer = onComputer && listed.owned_by !== 'nobody'; // 沒有主人的，不知道在哪裡
   const head = useProjectGitHead(onComputer ? null : projectId, useTurnEndKey());
   if (!projectId) return null;
 
@@ -44,7 +45,7 @@ export function ProjectBranchChip() {
     ...(worktrees.length > 0 ? [t("git.worktrees", { count: worktrees.length })] : []),
     ...(pushToMain ? [t("git.push_to_main")] : []),
     ...(pushUnknown ? [t("git.push_unknown")] : []),
-    ...(onComputer ? [t("git.on_computer")] : []),
+    ...(saysComputer ? [t("git.on_computer")] : []),
   ].join(t("git.label_separator"));
 
   return (
@@ -53,7 +54,7 @@ export function ProjectBranchChip() {
       <span className="truncate">
         {project}
         {branch && <span className="font-mono text-foreground">・{branch}</span>}
-        {onComputer && <span>・{t("git.on_computer")}</span>}
+        {saysComputer && <span>・{t("git.on_computer")}</span>}
       </span>
       {worktrees.length > 0 && (
         <span

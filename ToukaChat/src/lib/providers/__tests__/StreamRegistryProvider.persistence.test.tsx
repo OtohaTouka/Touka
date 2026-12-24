@@ -73,6 +73,16 @@ describe('actual registry user-turn persistence barrier', () => {
     expect(second).toBe(false);
     expect(h.wire).toHaveBeenCalledTimes(1);
   });
+  it('專案用存好之後的：排在前面的「放進專案」被拒絕，送給模型的不能還是那一個（ADR-0378）', async () => {
+    h.sessions[0].project_id = 'theirs';
+    h.save.mockImplementation(async () => {
+      h.sessions = h.sessions.map(session => ({ ...session, project_id: 'old' }));
+      return { status: 'saved', representation: 'full', revision: 'user' };
+    });
+    const { result } = renderHook(() => useStreamRegistry(), { wrapper });
+    await act(async () => { await result.current.startStream(params()); });
+    expect(h.wire.mock.calls[0][1]).toMatchObject({ project_id: 'old', session_id: 's1' });
+  });
   it.each([
     { status: 'failed', error_code: 1302 }, { status: 'unknown', error_code: 1302 },
     { status: 'saved', representation: 'text', revision: 'text' }, { status: 'skipped', reason: 'no_text' },

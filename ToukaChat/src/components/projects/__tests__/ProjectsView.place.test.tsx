@@ -7,6 +7,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { toast } from 'sonner';
 import i18n from '@/lib/i18n';
 import type { LocalHelperFolders } from '@/hooks/settings/useLocalHelperFolders';
+import type { ProjectSaveResult } from '@/hooks/useProjects';
 import type { PlaceRead } from '@/lib/project_place';
 import type { LocalFolderPage, LocalFolderView, Project } from '@/lib/types';
 import { ProjectsView } from '../ProjectsView';
@@ -49,7 +50,7 @@ const listed = (folders: LocalFolderView[], more: Partial<LocalFolderPage> = {})
   ({ kind: 'loaded', data: { state: 'ok', exposed: false, folders, omitted: 0, souls_unreadable: false, projects_unread: false, ...more } });
 const PLACE = { where: 'computer' as const, chosen: true, folders: [A, C], main: A.key, touka_root: '/ws/before', seen: 's1' };
 const mine: PlaceRead = { kind: 'mine', place: PLACE };
-const inTouka: PlaceRead = { kind: 'mine', place: { ...PLACE, where: 'touka', chosen: false, folders: [], main: null, touka_root: '' } };
+const inTouka: PlaceRead = { kind: 'mine', place: { ...PLACE, where: 'touka', chosen: false, folders: [], main: null, touka_root: '/ws/games' } };
 
 const p = (key: string, options?: Record<string, unknown>) => i18n.t(`projects.place.${key}`, options);
 const v = (key: string, options?: Record<string, unknown>) => i18n.t(`projects.projects_view.${key}`, options);
@@ -93,6 +94,29 @@ describe('新增專案', () => {
       id: expect.stringMatching(/^proj-/), name: 'Art', description: '', root_path: '',
       place: { seen: null, to: 'computer', folders: [B.key, A.key], main: B.key },
     });
+  });
+
+  it('再按一次新增：表單還是選著「我的電腦上」，照樣問小幫手；關掉就不問', async () => {
+    await show();
+    await add();
+    fireEvent.click(radio(p('computer')));
+    await add();
+    expect(box('ComfyUI')).toBeInTheDocument();
+    expect(asked).toHaveBeenLastCalledWith(true);
+    await press(v('cancel_button'));
+    expect(asked).toHaveBeenLastCalledWith(false);
+  });
+
+  it.each([
+    ['一個都沒開放', 0, 'projects.place.nothing_open'],
+    ['有開放的沒列出來', 1, 'settings.local_helper_tab.folders_omitted'],
+  ])('名單是空的，%s：說的不一樣', async (_name, omitted, said) => {
+    read = listed([], { omitted });
+    await show();
+    await add();
+    fireEvent.click(radio(p('computer')));
+    const both = ['projects.place.nothing_open', 'settings.local_helper_tab.folders_omitted'].map((key) => i18n.t(key, { count: omitted }));
+    expect(both.filter((text) => screen.queryByText(text))).toEqual([i18n.t(said, { count: omitted })]);
   });
 
   it('一般使用者：只有路徑，沒有選項，也不問小幫手', async () => {
@@ -146,7 +170,7 @@ describe('編輯專案', () => {
     expect(screen.getByText(p('reading'))).toBeInTheDocument();
     expect(screen.getByRole('button', { name: v('save_button') })).toBeDisabled();
     await act(async () => answer({ kind: 'failed' }));
-    expect(screen.getByText(p('failed'))).toBeInTheDocument();
+    expect(screen.getByText(p('reasons.place_unknown'))).toBeInTheDocument();
     fetchProjectPlace.mockResolvedValueOnce(inTouka);
     await press(p('read_again'));
     expect(screen.getByRole('button', { name: v('save_button') })).toBeEnabled();
@@ -179,6 +203,22 @@ describe('編輯專案', () => {
     expect(saveProject.mock.calls[0][0].place).toEqual({ seen: 's1', to: 'computer', folders: [], main: null });
   });
 
+  it('主要的資料夾也用現在的名稱', async () => {
+    projects = [MINE];
+    read = listed([open({ ...A, name: C.name }), open({ ...C, name: A.name })]); // 兩個互換了名稱
+    await show();
+    await edit();
+    expect(within(screen.getByRole('group', { name: p('main_label') })).getByLabelText(C.name)).toBeChecked();
+  });
+
+  it('清單還說在 Touka 裡、其實已經在電腦上：照讀到的顯示，也問小幫手', async () => {
+    projects = [BASE];
+    await show();
+    await edit();
+    expect(box('ComfyUI').closest('label')).toHaveTextContent(p('way.executable'));
+    expect(asked).toHaveBeenLastCalledWith(true);
+  });
+
   it('改回 Touka 裡：路徑先填原本的位置，說會停', async () => {
     projects = [MINE];
     await show();
@@ -208,7 +248,7 @@ describe('編輯專案', () => {
     await show();
     await edit();
     expect(radio(p('computer'))).toBeDisabled();
-    expect(screen.getByText(p(`blocked.${kind}`))).toBeInTheDocument();
+    expect(screen.getByText(p(`reasons.${kind === 'theirs' ? 'not_your_project' : 'project_has_no_owner'}`))).toBeInTheDocument();
     nameIt('New');
     await save();
     expect(saveProject).toHaveBeenCalledWith({ id: 'p1', name: 'New', description: '', root_path: '/ws/games' });
@@ -219,23 +259,26 @@ describe('編輯專案', () => {
     fetchProjectPlace.mockResolvedValue({ kind: 'theirs' });
     await show();
     await edit();
-    expect(screen.getByText(p('elsewhere'))).toBeInTheDocument();
+    expect(screen.getByText(p('reasons.not_your_project'))).toBeInTheDocument();
     expect(screen.queryByRole('radio')).not.toBeInTheDocument();
     await save();
     expect(saveProject).toHaveBeenCalledWith({ id: 'p1', name: 'Games', description: '', root_path: '' });
   });
 
-  it('剛剛被改過：重抓清單和位置，打好的名稱留著，不自己重送', async () => {
+  it.each<[string, ProjectSaveResult, string]>([
+    ['剛剛被改過', { ok: false, code: 'PROJECT_PLACE_CHANGED' }, 'codes.PROJECT_PLACE_CHANGED'],
+    ['要重新選資料夾', { ok: false, code: 'VALIDATION_ERROR', reason: 'folder_required' }, 'reasons.folder_required'],
+  ])('%s：重抓清單和位置，打好的名稱留著，不自己重送', async (_name, refused, why) => {
     projects = [MINE];
     await show();
     await edit();
     nameIt('New name');
     fireEvent.click(box('ComfyUI'));
-    saveProject.mockResolvedValueOnce({ ok: false, code: 'PROJECT_PLACE_CHANGED' });
+    saveProject.mockResolvedValueOnce(refused);
     fetchProjectPlace.mockResolvedValueOnce({ kind: 'mine', place: { ...PLACE, folders: [B], main: B.key, seen: 's2' } });
     refreshProjects.mockClear();
     await save();
-    expect(toast.error).toHaveBeenCalledWith(p('codes.PROJECT_PLACE_CHANGED'));
+    expect(toast.error).toHaveBeenCalledWith(p(why));
     expect(refreshProjects).toHaveBeenCalledTimes(1);
     expect(screen.getByLabelText(v('field_name_label'))).toHaveValue('New name');
     expect(box('models')).toBeChecked();
@@ -277,7 +320,7 @@ describe('專案卡片', () => {
 
   it.each<[string, LocalHelperFolders, string]>([
     ['沒有配對', { kind: 'failed', code: 'LOCAL_HELPER_NOT_PAIRED' }, 'projects.place.helper.not_paired'],
-    ['配對的是別人', { kind: 'denied' }, 'projects.place.helper.someone_else'],
+    ['配對的是別人', { kind: 'denied' }, 'projects.place.codes.LOCAL_HELPER_NOT_PAIRED_HUMAN'],
     ['讀不到', { kind: 'failed' }, 'settings.local_helper_tab.folders_failed'],
     ['停止服務中', listed([open(A)], { exposed: true }), 'settings.local_helper_tab.folders_exposed'],
     ['沒連上', listed([], { state: 'offline' }), 'settings.local_helper_tab.folders_offline'],
@@ -306,13 +349,12 @@ describe('專案卡片', () => {
 });
 
 describe('存好或刪除之後，程式還沒停', () => {
-  const said = (done: string, how: string, where: string, n = 0) =>
-    `${p(`left.${done}`)}${p(`left.${how}`, { n })}${p(`left.${where}`)}`;
+  const said = (how: string, where: string, n = 0) => `${p(`left.${how}`, { n, name: 'Games' })}${p(`left.${where}`)}`;
 
   it.each<[string, { still_stopping: number; unseen: boolean }, string, string]>([
-    ['還有兩個', { still_stopping: 2, unseen: false }, 'admin', said('saved', 'still', 'admin', 2)],
-    ['看不到', { still_stopping: 0, unseen: true }, 'admin', said('saved', 'unseen', 'admin')],
-    ['不是管理員，到小幫手看', { still_stopping: 1, unseen: true }, 'user', said('saved', 'still', 'other', 1)],
+    ['還有兩個', { still_stopping: 2, unseen: false }, 'admin', said('still', 'admin', 2)],
+    ['看不到', { still_stopping: 0, unseen: true }, 'admin', said('unseen', 'admin')],
+    ['不是管理員，到小幫手看', { still_stopping: 1, unseen: true }, 'user', said('still', 'other', 1)],
   ])('存好：%s', async (_name, left, who, text) => {
     role = who;
     projects = [MINE];
@@ -325,17 +367,20 @@ describe('存好或刪除之後，程式還沒停', () => {
     saveProject.mockResolvedValueOnce({ ok: true, left: { still_stopping: 0, unseen: false } });
     await edit();
     await save();
-    expect(screen.queryByText(text)).not.toBeInTheDocument(); // 都停了就不用再說
+    expect(screen.getByText(text)).toBeInTheDocument(); // 這次沒有要停的，不代表上次的停好了
   });
 
-  it('刪除：先說電腦上的檔案不會刪、程式會停；刪完還沒停的說出來', async () => {
-    projects = [MINE];
+  it.each<[string, Partial<Project>, string]>([
+    ['自己的', {}, 'admin'],
+    ['別人的：那份清單只有他看得到，請他去看', { owned_by: 'someone_else', computer_folders: undefined }, 'owner'],
+  ])('刪除%s：先說電腦上的檔案不會刪、程式會停；刪完還沒停的說出來', async (_name, more, where) => {
+    projects = [{ ...MINE, ...more }];
     deleteProject.mockResolvedValueOnce({ ok: true, left: { still_stopping: 1, unseen: false } });
     await show();
     await press(v('delete_project_aria', { name: 'Games' }));
     expect(confirmToast.mock.calls[0][0]).toBe(p('delete_confirm'));
     await act(async () => { await confirmToast.mock.calls[0][1](); });
-    expect(screen.getByText(said('deleted', 'still', 'admin', 1))).toBeInTheDocument();
+    expect(screen.getByText(said('still', where, 1))).toBeInTheDocument();
   });
 
   it('刪不掉：說原因', async () => {

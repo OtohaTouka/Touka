@@ -44,7 +44,7 @@ export function ProjectPlaceChoice({ draft, onChange }: Pick<PlaceFieldProps, 'd
                     <span>
                         {t(`projects.place.${where}`)}
                         {where === 'computer' && draft.notMine && (
-                            <span className={`block ${NOTE_CLASS}`}>{t(`projects.place.blocked.${draft.notMine}`)}</span>
+                            <span className={`block ${NOTE_CLASS}`}>{t(`projects.place.reasons.${draft.notMine === 'theirs' ? 'not_your_project' : 'project_has_no_owner'}`)}</span>
                         )}
                     </span>
                 </label>
@@ -68,6 +68,7 @@ export function ProjectComputerField({ draft, before, read, missing, focusRef, o
     ];
     const full = chosen.size >= MAX_PROJECT_FOLDERS;
     const notice = helperNotice(read);
+    const omitted = open && read?.kind === 'loaded' ? read.data.omitted : 0;
     const pickMain = draft.folders.length > 1 || (draft.folders.length === 1 && !draft.main);
 
     return (
@@ -75,7 +76,8 @@ export function ProjectComputerField({ draft, before, read, missing, focusRef, o
             <fieldset className="space-y-2" aria-describedby="project-folders-help">
                 <legend className={LABEL_CLASS}>{t('projects.place.folders_label')}</legend>
                 {notice && <p className="text-sm text-foreground">{t(notice)}</p>}
-                {open && rows.length === 0 && <p className="text-sm text-foreground">{t('projects.place.nothing_open')}</p>}
+                {omitted > 0 ? <p className="text-sm text-foreground">{t('settings.local_helper_tab.folders_omitted', { count: omitted })}</p>
+                    : open && rows.length === 0 && <p className="text-sm text-foreground">{t('projects.place.nothing_open')}</p>}
                 {rows.map((folder, index) => (
                     <label key={folder.key} className={ROW_CLASS}>
                         <input
@@ -99,7 +101,7 @@ export function ProjectComputerField({ draft, before, read, missing, focusRef, o
             {pickMain && (
                 <fieldset className="space-y-2" aria-describedby="project-main-help">
                     <legend className={LABEL_CLASS}>{t('projects.place.main_label')}</legend>
-                    {draft.folders.map((folder) => (
+                    {shownFolders(draft.folders, read).map((folder) => (
                         <label key={folder.key} className={ROW_CLASS}>
                             <input
                                 type="radio"
