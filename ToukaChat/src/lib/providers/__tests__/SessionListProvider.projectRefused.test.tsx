@@ -175,4 +175,23 @@ describe('全新的對話', () => {
     expect(posts.map((one) => one.project_id)).toEqual(['theirs', null]);
     expect(list.current.sessions[0].project_id).toBeNull();
   });
+
+  it('改成一般對話那次其實存好了、只是沒收到回應：之後改的名稱，核對之後重試得進去', async () => {
+    stored = null;
+    const list = await mount([]);
+    const answers = vi.mocked(fetchTouka).getMockImplementation()!;
+    vi.mocked(fetchTouka).mockImplementation(async (url, path, init) => {
+      const answer = await answers(url, path, init);
+      if (init?.method === 'POST' && answer.ok) throw new TypeError('offline');
+      return answer;
+    });
+    await act(async () => { await list.current.syncSession(session({ project_id: 'theirs' })); });
+    vi.mocked(fetchTouka).mockImplementation(answers);
+    await act(async () => { await list.current.updateSession('s1', (now) => ({ ...now, title: 'new' })); });
+    await act(async () => { await list.current.recheckSession('s1'); });
+    let result: SaveResult | undefined;
+    await act(async () => { result = await list.current.retrySaveSession('s1'); });
+    expect(result?.status).toBe('saved');
+    expect(stored).toMatchObject({ title: 'new', project_id: null });
+  });
 });

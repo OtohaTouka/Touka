@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import React from 'react';
 import { toast } from 'sonner';
 import i18n from '@/lib/i18n';
+import { GROUP_CHAT_ID } from '@/lib/chat/messageNavigation';
 import { formatToTaipeiDate } from '@/lib/time_utils';
 import { SessionTree } from '@/components/sidebar/left/SessionTree';
 import type { AgentInfo, AgentsStatus } from '@/lib/providers/AgentProvider';
@@ -478,8 +479,10 @@ describe('SessionTree — 放進電腦上的專案（ADR-0378）', () => {
     expect(state.handleSetProject).toHaveBeenCalledWith('a1', 'p1');
   });
 
-  it('無痕對話：放得進自己的，但說用不到電腦上的資料夾', async () => {
-    const item = await openProjects('sidebar.session_item.manage_project_association', { incognito: true });
+  it.each<[string, Partial<Session>]>([
+    ['無痕對話', { incognito: true }], ['群聊', { agent_id: GROUP_CHAT_ID }],
+  ])('%s：放得進自己的，但說用不到電腦上的資料夾', async (_name, extra) => {
+    const item = await openProjects('sidebar.session_item.manage_project_association', extra);
     expect(await item('我的')).toHaveTextContent(place('menu_apart'));
     expect(await item('我的')).not.toHaveAttribute('aria-disabled');
   });
