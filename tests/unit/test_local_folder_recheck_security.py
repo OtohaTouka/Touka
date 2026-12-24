@@ -10,7 +10,7 @@ import asyncio
 import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from src.core.exceptions import ErrorCode, ToukaException
@@ -147,6 +147,19 @@ async def test_moving_the_conversation_out_stops_it(rig: LocalRig, to: str | Non
     assert _stops(rig) == []  # 沒有送專案：沒有搬
     assert (await ui_save(SESSION, OWNER, project_id=to)).persistence.status == "saved"
     await _until(lambda: _stops(rig) == ["run-1"])
+
+
+async def test_a_save_that_moves_nothing_does_not_look_again(
+    rig: LocalRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """每說一句話都會存一次；沒有搬就不用重看所有的程式."""
+    looked = Mock()
+    monkeypatch.setattr(ui_sessions, "look_again_soon", looked)
+    assert (await ui_save(SESSION, OWNER, title="renamed")).persistence.status == "saved"
+    assert (await ui_save(SESSION, OWNER, project_id=PROJECT)).persistence.status == "saved"
+    looked.assert_not_called()
+    assert (await ui_save(SESSION, OWNER, project_id=None)).persistence.status == "saved"
+    looked.assert_called_once_with()
 
 
 async def test_moving_out_with_an_unknown_result_still_looks(
@@ -295,6 +308,26 @@ async def test_what_is_still_unsure_is_not_said_to_somebody_else(
     assert await look_again([Taken("someone", KEY, FOLDER)]) == Left()
     monkeypatch.setattr(recheck_module, "open_folders", broken)  # 看的時候出錯也一樣
     assert await look_again() == Left()
+    assert (await look_again([OUT_OF_PROJECT])).unseen is True
+
+
+async def test_a_pairing_that_could_not_be_read_once_is_not_all_stopped(
+    rig: LocalRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """配對檔剛好讀不到一次時，不能說成都停了."""
+    await _forgotten(rig)
+    store = recheck_module.get_local_pairing_store()
+    reads = iter([None])  # 第一次讀不到，之後照舊
+
+    class Once:
+        def current(self) -> Any:
+            return next(reads, store.current())
+
+    def broken(_self: Any) -> Any:
+        raise OSError
+
+    monkeypatch.setattr(recheck_module, "get_local_pairing_store", Once)
+    monkeypatch.setattr(type(rig.souls), "_load", broken)
     assert (await look_again([OUT_OF_PROJECT])).unseen is True
 
 
@@ -527,17 +560,20 @@ async def test_a_folder_taken_back_leaves_every_project_of_his(rig: LocalRig) ->
     await add_project(PROJECT, FOLDER, "Other", main=FOLDER)
     await add_project("only", FOLDER, main=FOLDER)
     await add_project("without", "Other")
+    await add_project("both", FOLDER, "Other", main="Other")
     await add_project("theirs", FOLDER)
     await change("UPDATE project_local_folders SET person = 'someone' WHERE project_id = 'theirs'")
     await change("UPDATE project_local_folders SET touka_root = 'Disk/before'")
-    assert await project_workspaces.take_out(PERSON, KEY) == [f"Name of {PROJECT}", "Name of only"]
+    left = await project_workspaces.take_out(PERSON, KEY)
+    assert sorted(left or []) == sorted(f"Name of {one}" for one in (PROJECT, "only", "both"))
     assert await project_workspaces.names_of(PERSON) == {
-        PROJECT: ["Other"], "only": [], "without": ["Other"],
+        PROJECT: ["Other"], "only": [], "without": ["Other"], "both": ["Other"],
     }  # fmt: skip
     async with async_db.get_async_db() as db:
         rows = await (await db.execute("SELECT * FROM project_local_folders")).fetchall()
     assert {row["touka_root"] for row in rows} == {"Disk/before"}  # 檔案還在：別人不能登記到那裡
-    assert {row["project_id"]: row["main"] for row in rows}["only"] is None
+    main = {row["project_id"]: row["main"] for row in rows}
+    assert (main["only"], main["both"]) == (None, folder_key(place_of("Other")))  # 沒拿掉的留著
 
 
 async def test_when_it_cannot_be_written_it_is_said(

@@ -318,8 +318,9 @@ async def local_rig(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **ctx: Any)
         "get_local_folder_souls": lambda: souls,
         "get_folder_recheck": lambda: recheck,
     }
-    modules = (execution_module, runs_module, pairing_module, bridge_module, access_module)
-    for module in (*modules, recheck_module):
+    for module in (
+        execution_module, runs_module, pairing_module, bridge_module, access_module, recheck_module,
+    ):  # fmt: skip
         for name, value in wiring.items():
             if hasattr(module, name):
                 monkeypatch.setattr(module, name, value)

@@ -22,7 +22,7 @@ from src.services.local_folder_souls import folder_key
 from src.services.project_workspaces import names_of
 from src.services.resource_manager import resource_manager
 from src.utils import async_db, project_folders_db
-from src.utils.local_bridge_gate import Asker
+from src.utils.local_bridge_gate import Asker, MayUse
 
 from tests.support.hook_wiring import SOUL
 from tests.support.local_turn import (
@@ -321,6 +321,22 @@ async def _waiting_list(rig: LocalRig, soul: str, conversation: str = "") -> asy
     return waiting
 
 
+async def test_an_approval_waits_while_it_cannot_be_checked(rig: LocalRig) -> None:
+    """人剛按的核准，不因為資料庫忙一下就作廢."""
+    rig.helper.on["propose"] = lambda _job: None
+    busy: list[MayUse] = []
+    guard = Mock(side_effect=lambda *_a: busy.pop() if busy else MayUse.YES)
+    waiting = asyncio.create_task(rig.bridge.submit("propose", {}, "Mio", guard=guard))
+    while not (jobs := rig.helper.named("propose")):
+        await asyncio.sleep(0.01)
+    busy.extend([MayUse.UNKNOWN] * 2)
+    pairing = rig.wiring["get_local_pairing_store"]().current()
+    assert pairing is not None
+    assert await router_module.confirm_job(jobs[0].id, pairing) == router_module.LocalJobAck()
+    assert not busy
+    waiting.cancel()
+
+
 async def test_removing_a_soul_calls_back_what_waits_for_a_person(rig: LocalRig) -> None:
     waiting = await _waiting_list(rig, SOUL.agent_id)
     await _ask("POST", REMOVE, {"id": GAMES, "souls": [SOUL.agent_id]})
@@ -433,17 +449,21 @@ async def test_a_folder_taken_out_whose_souls_could_not_be_forgotten(
     assert answer.json()["souls_kept"] is True
 
 
+@pytest.mark.parametrize("had", [(), (SHARED,)])
 async def test_a_soul_that_gets_another_owner_is_taken_off(
-    rig: LocalRig, monkeypatch: pytest.MonkeyPatch
+    rig: LocalRig, monkeypatch: pytest.MonkeyPatch, had: tuple[str, ...]
 ) -> None:
+    """只改名稱、擁有的靈魂沒有變多時不查，也不寫警告."""
     await rig.souls.add(PERSON, GAMES, FOLDER, ["Tidy", SHARED])
     monkeypatch.setattr(admin_module.away_permits, "end_not_allowed", AsyncMock())
-    users = type("U", (), {"admin_update_user": lambda *_a, **_k: _User()})()
+    before = type("Before", (), {"owned_agents": had})
+    answers = {"get_user": lambda *_a: before, "admin_update_user": lambda *_a, **_k: _User()}
+    users = type("U", (), answers)()
     app.dependency_overrides[admin_module.require_admin] = lambda: ME
     app.dependency_overrides[admin_module.get_user_service] = lambda: users
     monkeypatch.setattr(admin_module, "acting_user_id", AsyncMock(return_value=PERSON))
     assert (await _ask("PATCH", "/v1/admin/users/u2", {})).status_code == 200
-    assert await _picked() == [SOUL.agent_id, "Tidy"]
+    assert (SHARED in await _picked()) is bool(had)
 
 
 class _User:
@@ -451,7 +471,7 @@ class _User:
 
     id, email, role, is_active = "u2", "u2@example.com", "normal", True
     display_name = avatar_url = bio = None
-    owned_agents: tuple[str, ...] = ()
+    owned_agents: tuple[str, ...] = (SHARED,)
 
 
 async def test_a_failed_save_does_not_undo_the_change_of_owner(
