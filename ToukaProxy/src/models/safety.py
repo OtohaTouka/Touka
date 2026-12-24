@@ -13,7 +13,8 @@ YOLO            ALLOW        ALLOW     ALLOW        ALLOW
 
 執行器裡、可放寬的一輪、整條都只看不改的指令：Manual CONFIRM／Auto ALLOW／YOLO ALLOW（ADR-0371，
 ``_readonly_command``；開關 ``readonly_commands`` 關掉就回到上表）。同樣的條件下，看得懂的動態 shell
-在 Auto 是 REVIEW（ADR-0375，``_human_only_shell``；開關 ``dynamic_shell_review``）。
+在 Auto 是 REVIEW（ADR-0375，``_human_only_shell``；開關 ``dynamic_shell_review``）；照離開許可的
+那一條也是（ADR-0374 D4c），只看不改的指令那時仍然 REVIEW。
 
 REVIEW＝交給 Auto 審查員（U2c-3，``services/auto_reviewer.py``，由 ToolExecutor 呼叫）。
 ¹ 例外（ADR-0354）：有人在場的聊天那一輪、改這段對話自己的任務清單的四個記帳動作
@@ -62,7 +63,12 @@ from src.utils.isolation_policy import (
     requires_isolation,
 )
 from src.utils.local_command import read_local_command
-from src.utils.presence import PARENT_PRESENCE_LAPSED, PARENT_TURN_ENDED, RELAXABLE_TURN
+from src.utils.presence import (
+    AWAY_PERMIT_COMMAND,
+    PARENT_PRESENCE_LAPSED,
+    PARENT_TURN_ENDED,
+    RELAXABLE_TURN,
+)
 from src.utils.readonly_command import (
     READONLY_COMMAND_REASON,
     READONLY_COMMANDS,
@@ -293,16 +299,20 @@ def _subagent_command_denial(context: PolicyContext, terminal: bool) -> PolicyDe
     return PolicyDecision(effect="DENY", reason=f"{SUBAGENT_DENY_PREFIX}{reason}")
 
 
-def attended_executor_relaxation(environment: Mapping[str, Any], *, switch: str) -> bool:
+def attended_executor_relaxation(
+    environment: Mapping[str, Any], *, switch: str, or_permit: bool = False
+) -> bool:
     """執行器裡、可放寬的一輪、Auto 或 YOLO、開關開著（ADR-0371、ADR-0375）.
 
     ``RELAXABLE_TURN`` 與開關都只由伺服器算（``presence.relaxable_turn``、``autonomy_service``）；
+    ``or_permit``：這一條照離開許可（``AWAY_PERMIT_COMMAND``，也只由伺服器算）時也算（ADR-0374）。
     子代理在這裡另外擋一次：窄開關打開的子代理照舊送審（ADR-0333）。
     """
     mode = environment.get("auth_level")
+    by_permit = or_permit and environment.get(AWAY_PERMIT_COMMAND) is True
     return (
         environment.get(switch) is True
-        and environment.get(RELAXABLE_TURN) is True
+        and (environment.get(RELAXABLE_TURN) is True or by_permit)
         and mode in AUTO_MODES
         and environment.get("subagent_run") is not True
         and not environment.get("read_only_run")
@@ -343,10 +353,11 @@ def _human_only_shell(context: PolicyContext, rules: SafetyRules) -> DynamicShel
     """Auto 下只有人能核准的動態 shell 種類；沒有，或能改交審查員的回 None（ADR-0375）.
 
     規則 P：每一種平常寫法今天就交審查員，才交審查員；底線與黑名單直接拿來判，不另外寫一份。
+    照離開許可的那一條也一樣（ADR-0374 D4c）；回種類的那些，沒有人在就是拒絕。
     """
     kind = dynamic_shell_kind(context.resource)
     if kind is None or not attended_executor_relaxation(
-        context.environment, switch=DYNAMIC_SHELL_REVIEW
+        context.environment, switch=DYNAMIC_SHELL_REVIEW, or_permit=True
     ):
         return kind
     forms = plain_forms(context.resource)
@@ -612,8 +623,8 @@ class AuthPoliciesConfig(BasePolicyModel):
             if terminal and (shell := _human_only_shell(context, self.policies)) is not None:
                 return PolicyDecision(
                     effect="HUMAN_ONLY",
-                    reason="Command uses dynamic shell syntax in Auto mode: only a human "
-                    "can approve",
+                    reason="Command uses dynamic shell syntax that only a human can approve "
+                    "in Auto mode",
                     metadata={HUMAN_ONLY_KEY: shell},
                 )
             if risk == "safe":

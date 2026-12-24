@@ -10,7 +10,8 @@ KF-4、Auto 經審查員放行、IDE（ADR-0246 決定 9）。本總表會碰到
 ADR-0246 決定 3：終端指令與 dangerous 工具交給審查員，有人在場時審查員可能放行；無人在場
 一律不送審、直接拒絕），逐格列在 ``_APPROVED_WIDENING``；KF-4 逐格列在下方 ``_KF4_WIDENING``
 （U2c-5）；第五項 C1（ADR-0371）與第六項 C2（ADR-0375）是執行器裡的放寬，列在
-``_READONLY_WIDENING``、``_SHELL_WIDENING`` 與兩份終端層的表。IDE 的格子在
+``_READONLY_WIDENING``、``_SHELL_WIDENING`` 與兩份終端層的表；第六項在離開許可期間（ADR-0374
+D4c）只多同樣那幾格。IDE 的格子在
 ``ToukaIDE/src/__tests__/authPolicy.test.ts``（U2c-7），本檔只管 Proxy 的決策。
 多出任何一格都算變寬，測試轉紅。
 """
@@ -27,7 +28,7 @@ from src.models.policy import PolicyContext
 from src.models.safety import AuthPoliciesConfig
 from src.services.permission_service import permission_service
 from src.utils.dynamic_shell import DYNAMIC_SHELL_REVIEW
-from src.utils.presence import RELAXABLE_TURN
+from src.utils.presence import AWAY_PERMIT_COMMAND, RELAXABLE_TURN
 from src.utils.readonly_command import READONLY_COMMANDS
 
 _EXAMPLE = (
@@ -366,3 +367,56 @@ def test_terminal_relaxation_widens_exactly_these_cells(monkeypatch, key, wideni
         != _strategy(mode, command, present=present, switch=False)
     }
     assert changed == widening
+
+
+# D4c（ADR-0374 2026-12-24 修訂，Owner 290 第 5b 題甲）：主人不在、這一條照離開許可時，多出來的只有
+# C2 那幾格，而且一樣只是交審查員；只看不改的指令照舊每一條都送審，YOLO 的串接也不放行。
+_BOTH_SWITCHES = {READONLY_COMMANDS: True, DYNAMIC_SHELL_REVIEW: True}
+
+
+def _permit_effects(mode: str, name: str, *, terminal: bool) -> tuple[str, str]:
+    """主人不在時，沒有許可與照許可的結果（政策層，或終端那一層）。"""
+    config = AuthPoliciesConfig.model_validate(json.loads(_EXAMPLE.read_text(encoding="utf-8")))
+    effects = []
+    for by_permit in (False, True):
+        values = {RELAXABLE_TURN: False, AWAY_PERMIT_COMMAND: by_permit, **_BOTH_SWITCHES}
+        if terminal:
+            effects.append(
+                permission_service.classify_command(
+                    _TERMINAL_COMMANDS[name],
+                    _ACTOR,
+                    mode,
+                    isolation="executor",
+                    relaxation=values,
+                )
+            )
+            continue
+        action, resource, tool_action = _READONLY_ACTIONS[name]
+        environment = {"auth_level": mode, "isolation": "executor", **values}
+        if tool_action is not None:
+            environment["tool_action"] = tool_action
+        context = PolicyContext(
+            actor=_ACTOR, resource=resource, action=action, environment=environment
+        )
+        effects.append(config.evaluate(context).effect)
+    return effects[0], effects[1]
+
+
+@pytest.mark.parametrize(
+    ("terminal", "widened"),
+    [
+        (False, {("Auto", "ls_redirect")}),
+        (True, {("Auto", "redirect"), ("Auto", "heredoc"), ("Auto", "variable")}),
+    ],
+    ids=["policy", "terminal"],
+)
+def test_an_away_permit_widens_exactly_these_cells(monkeypatch, terminal, widened):
+    config = AuthPoliciesConfig.model_validate(json.loads(_EXAMPLE.read_text(encoding="utf-8")))
+    monkeypatch.setattr(permission_service, "evaluate_policy", config.evaluate)
+    cells = {
+        (mode, name): _permit_effects(mode, name, terminal=terminal)
+        for mode in ("Manual", "Auto", "YOLO")
+        for name in (_TERMINAL_COMMANDS if terminal else _READONLY_ACTIONS)
+    }
+    changed = {cell: effects for cell, effects in cells.items() if effects[0] != effects[1]}
+    assert changed == dict.fromkeys(widened, ("HUMAN_ONLY", "REVIEW"))

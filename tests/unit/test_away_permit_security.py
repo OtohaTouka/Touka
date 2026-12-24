@@ -292,16 +292,18 @@ async def test_the_floor_is_still_only_yours(rig: AwayTurnRig) -> None:
     assert await waiting() == [("execute_command", "human_only")]
 
 
-async def test_a_shell_form_only_the_reviewer_may_read_stays_yours_while_away(
-    rig: AwayTurnRig,
-) -> None:
-    """看得懂的動態 shell 在場時交審查員（ADR-0375），離開許可的那一輪不放寬（D4c 才會）."""
+async def test_shell_forms_the_reviewer_may_read_go_to_it_while_away_too(rig: AwayTurnRig) -> None:
+    """看得懂的動態 shell：在場時（ADR-0375）與離開許可的那一輪都交審查員；看不懂的照舊拒絕.
+
+    細節在 ``test_away_permit_dynamic_shell_security.py``。
+    """
     await rig.run("D=src; ls $D > o.txt")
-    assert rig.reviewer.calls == 1 and len(rig.started) == 1
     await rig.leave()
-    result = await rig.run("D=src; ls $D > o.txt")
+    await rig.run("D=src; ls $D > o.txt")
+    assert rig.reviewer.calls == 2 and len(rig.started) == 2
+    result = await rig.run("ls $(pwd) > o.txt")
     assert reason(result) not in (None, PRESENCE_LAPSED)
-    assert rig.reviewer.calls == 1 and len(rig.started) == 1
+    assert rig.reviewer.calls == 2 and len(rig.started) == 2
     assert await waiting() == [("execute_command", "human_only")]
 
 

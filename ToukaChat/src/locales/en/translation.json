@@ -975,7 +975,7 @@
       "readonly_commands": "Read-only commands run directly",
       "readonly_commands_help": "Turned off, commands like ls and cat go to the reviewer first in Auto, and chains of them do not run on their own in YOLO. While on, a search of a whole folder (grep -r) can read the project's .env without a review.",
       "dynamic_shell_review": "Writing into the project with > and variables go to the reviewer",
-      "dynamic_shell_review_help": "Turned off, commands in Auto that write files with >, use a heredoc or use variables need your click every time. Mainly for projects in a dedicated space."
+      "dynamic_shell_review_help": "Turned off, commands in Auto that write files with >, use a heredoc or use variables need your click every time, and are not run while you're away with a permit. Mainly for projects in a dedicated space."
     },
     "away_permit": {
       "title": "Away permit",
@@ -1978,14 +1978,14 @@
       "button": "Keep working while I'm away…",
       "title": "Keep working while you're away",
       "intro": "After you press \"Start, I'm stepping away\", it carries on in this conversation's project without waiting for you, and approval cards waiting for you are withdrawn. If it doesn't open, pressing this doesn't count as stepping away. Until it ends, the permit covers every turn of this conversation. If the work changes, end it and open a new one.",
-      "can": "It can: read and change files, and run commands in the project (tests included). The reviewer checks every command first, and only allowed ones run. File changes don't go through the reviewer and aren't limited by what you write below; only commands are checked.",
-      "never": "It won't: commit or push with git, delete files with the delete tool, start subagents, use external tools (MCP) you signed in to, touch commands or files on your computer, do anything only you can approve, or run commands that use variables, $(…) or > to write a file. These, and whatever the reviewer turns down, go on the \"Waiting for you\" list.",
+      "can": "It can: read and change files, and run commands in the project (tests included). The reviewer checks every command first, and only allowed ones run; that includes writing to a file in the project with > and using variables set in the same command (an administrator may have turned this off). File changes don't go through the reviewer and aren't limited by what you write below; only commands are checked.",
+      "never": "It won't: commit or push with git, delete files with the delete tool, start subagents, use external tools (MCP) you signed in to, touch commands or files on your computer, do anything only you can approve, or run commands whose effect can't be read for sure (such as ones with $(…), writing outside the project with >, or using a variable that isn't set in the command). These, and whatever the reviewer turns down, go on the \"Waiting for you\" list.",
       "needs": "An Auto reviewer model has to be selected and the executor has to be running; otherwise every command is refused.",
       "caution": "A command can still delete or break files, and the reviewer may not catch everything. Commit your work before you leave.",
       "cost": "This costs API money. It stops at your total, but finishes the step in progress first, so it can go a little over. Money that tools pay other companies directly (such as web search in research, external tools and image generation) isn't counted in the total.",
       "ends": "It ends when time runs out, the money is spent, you press \"End permit\" or Stop, you switch to Manual or another project, you change your password or sign out everywhere, or an administrator turns it off or unticks you. One turn lasts at most 12 hours, and wraps up early if it uses all its steps or the reviewer blocks it 3 times in a row or 20 times in total.",
       "goal_label": "What the reviewer judges by",
-      "goal_help": "Only the reviewer sees this; the soul doesn't. To give it work, tell it in the conversation first. Say which commands may run and which may not. Put limits that must always hold here too: anything you add while it is replying counts for that turn only. It can't be edited later; end the permit and open a new one.",
+      "goal_help": "Only the reviewer sees this; the soul doesn't. To give it work, tell it in the conversation first. Say which commands may run and which may not; programs it writes itself usually aren't allowed unless you say so here. Put limits that must always hold here too: anything you add while it is replying counts for that turn only. It can't be edited later; end the permit and open a new one.",
       "goal_placeholder": "For example: tests and checks for the login page may run. Don't run commands that touch the database or upgrade packages.",
       "budget_label": "Most it may spend (USD)",
       "budget_help": "Required, up to {{max}}",
