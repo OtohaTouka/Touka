@@ -119,6 +119,38 @@ async def test_no_report_or_a_failure_leaves_the_turn_alone(
 
 
 @pytest.mark.asyncio
+async def test_in_a_projects_conversation_it_says_whose_each_folder_is(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mine = [
+        (_folder("Game"), Source.PROJECT_MAIN),
+        (_folder("Art"), Source.PROJECT),
+        (_folder("Notes"), Source.OWN),
+    ]
+    monkeypatch.setattr(layer_module, "folders_for", lambda _asker: Mine(mine, unsure=False))
+    text = _text(await _sent())
+    assert layer_module.OF_THE_PROJECT in text
+    assert '- "Game" (this project\'s main folder): read and change' in text
+    assert '- "Art" (this project): read and change' in text
+    assert '- "Notes" (your own): read and change' in text
+    assert layer_module.MAY_BE_MORE not in text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("own", [True, False])
+async def test_when_the_projects_folders_are_unknown_it_says_there_may_be_more(
+    monkeypatch: pytest.MonkeyPatch, own: bool
+) -> None:
+    listed = [(_folder("Notes"), Source.OWN)] if own else []
+    monkeypatch.setattr(layer_module, "folders_for", lambda _asker: Mine(listed, unsure=True))
+    text = _text(await _sent())
+    assert ('"Notes"' in text) is own
+    assert layer_module.MAY_BE_MORE in text
+    # 沒有給本機工具時，說了也沒有用
+    assert _text(await _sent(advertised_tools=AdvertisedTools(native=frozenset()))) == "hi"
+
+
+@pytest.mark.asyncio
 async def test_a_name_cannot_close_the_block_or_start_a_line(
     folders: list[LocalFolderEntry],
 ) -> None:
