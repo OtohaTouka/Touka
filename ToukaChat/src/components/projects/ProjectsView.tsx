@@ -4,6 +4,8 @@ import { useState, useEffect, useRef } from 'react';
 import { useTranslation } from "react-i18next";
 import { Folder, Plus, Calendar, HardDrive, Pencil, Trash2, AlertCircle, Download } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { useAuth } from '@/contexts/AuthContext';
+import { useLocalHelperFolders } from '@/hooks/settings/useLocalHelperFolders';
 import { useChat } from '@/lib/providers/ChatProvider';
 import { useModels } from '@/lib/providers/ModelProvider';
 import { useProjects as useProjectList } from '@/lib/providers/ProjectProvider';
@@ -11,14 +13,19 @@ import { useSessionList } from '@/lib/providers/SessionListProvider';
 import { getSystemEpoch, formatToTaipeiDate } from '@/lib/time_utils';
 
 import { toast } from 'sonner';
-import { useProjects, Project } from '@/hooks/useProjects';
+import { useProjects, Project, type LeftRunning, type ProjectSaveResult } from '@/hooks/useProjects';
 import { projectSaveFailureText } from '@/lib/project_save_wording';
 import { projectDownloadFailureText } from '@/lib/project_download';
 import { useConfirmToast } from '@/hooks/useConfirmToast';
+import { helperNotice } from './computer_folders';
+import { ProjectComputerFolders } from './ProjectComputerFolders';
 import { ProjectForm, type ProjectFormValues } from './ProjectForm';
 
 /** 開著的表單：沒有 `project` 就是新增。`serial` 每開一張新的就換；再按同一個只換物件，表單回到畫面上。 */
 interface OpenForm { serial: number; project?: Project }
+
+/** 改好了，在電腦上跑的程式還沒確認停下來（ADR-0378）；`theirs`：刪的是別人的，要在他的電腦上看。 */
+interface Unsettled extends LeftRunning { name: string; theirs?: boolean }
 
 export function ProjectsView() {
     const { t } = useTranslation();
@@ -28,7 +35,16 @@ export function ProjectsView() {
     const { refreshSessions } = useSessionList();
     const { saveProject, deleteProject, downloadProject } = useProjects();
     const { confirmToast } = useConfirmToast();
+    const { user } = useAuth();
+    const isAdmin = user?.role === 'admin';
     const [openForm, setOpenForm] = useState<OpenForm | null>(null);
+    const [picking, setPicking] = useState(false); // 表單選了「我的電腦上」
+    const [unsettled, setUnsettled] = useState<Unsettled | null>(null);
+    const mineOnComputer = projects.some(one => one.owned_by === 'you');
+    // 用得到才問小幫手：能配對的只有管理員
+    const helper = useLocalHelperFolders(isAdmin && (mineOnComputer || picking));
+    const folders = isAdmin ? helper : null;
+    const helperSays = mineOnComputer ? helperNotice(folders) : null;
     const opened = useRef(0);
     const openedFrom = useRef<Element | null>(null);
     // 正在打包下載的專案（伺服器同時只做一個，打包時按鈕停用）
@@ -37,6 +53,11 @@ export function ProjectsView() {
     useEffect(() => {
         refreshProjects();
     }, [refreshProjects]);
+
+    // 零個只是這一次沒有要停的，不代表之前的停好了：不收掉
+    const settle = (left: LeftRunning | undefined, whose: Pick<Unsettled, 'name' | 'theirs'>) => {
+        if (left && (left.still_stopping > 0 || left.unseen)) setUnsettled({ ...left, ...whose });
+    };
 
     const showForm = (project?: Project) => {
         openedFrom.current = document.activeElement;
@@ -51,8 +72,8 @@ export function ProjectsView() {
         if (openedFrom.current instanceof HTMLElement) openedFrom.current.focus();
     };
 
-    const handleSave = async (values: ProjectFormValues) => {
-        if (!openForm || !values.name || !values.root_path) return;
+    const handleSave = async (values: ProjectFormValues): Promise<ProjectSaveResult> => {
+        if (!openForm) return { ok: false };
 
         // 編輯帶原本的編號：後端同一個端點就是更新
         const id = openForm.project?.id ?? `proj-${getSystemEpoch()}`;
@@ -62,24 +83,27 @@ export function ProjectsView() {
             // 存的時候改開了別的表單（清工具暫存最長 60 秒）：那一個不關；重開的是同一個專案就一起關，
             // 它填的是存之前的舊內容
             setOpenForm(current => (current?.serial === openForm.serial || current?.project?.id === id ? null : current));
+            settle(result.left, { name: values.name });
             await refreshProjects();
         } else {
             // D-fix: 後端拒絕（403 權限 / 422 越界 root_path / 5xx）時表單保持開啟並提示，
             // 不再靜默假成功；專用空間的登記規則（ADR-0332）說出被拒絕的原因。
             toast.error(projectSaveFailureText(t, result));
         }
+        return result;
     };
 
-    const handleDelete = (id: string) => {
+    const handleDelete = ({ id, name, on_computer, owned_by }: Project) => {
         confirmToast(
-            t('projects.projects_view.delete_confirm_message'),
+            t(on_computer ? 'projects.place.delete_confirm' : 'projects.projects_view.delete_confirm_message'),
             async () => {
                 // D-fix: 顯式檢查刪除結果，失敗時提示（deleteProject 現依 res.ok 誠實回傳）。
-                const ok = await deleteProject(id);
-                if (!ok) {
-                    toast.error(t('projects.projects_view.delete_failed'));
+                const result = await deleteProject(id);
+                if (!result.ok) {
+                    toast.error(projectSaveFailureText(t, result, 'delete_failed'));
                     return;
                 }
+                settle(result.left, { name, theirs: owned_by === 'someone_else' });
                 // 正在編輯的就是它：收起表單，不然再按儲存會用同一個編號把它建回來
                 setOpenForm(current => (current?.project?.id === id ? null : current));
                 // 刪專案會清掉它底下對話的專案欄，對話版本跟著變：不重抓對話，下一則會存不進去
@@ -137,14 +161,30 @@ export function ProjectsView() {
                     </Button>
                 </div>
 
+                <div role="status">
+                    {unsettled && (
+                        <p className="mb-8 p-4 rounded-2xl border border-border bg-card text-sm text-foreground">
+                            {t(`projects.place.left.${unsettled.still_stopping > 0 ? 'still' : 'unseen'}`, { n: unsettled.still_stopping, name: unsettled.name })}
+                            {t(`projects.place.left.${unsettled.theirs ? 'owner' : isAdmin ? 'admin' : 'other'}`)}
+                        </p>
+                    )}
+                </div>
+
                 {openForm && (
                     <ProjectForm
                         key={openForm.serial}
                         request={openForm}
+                        project={openForm.project && (projects.find(one => one.id === openForm.project?.id) ?? openForm.project)}
+                        isAdmin={isAdmin}
+                        read={folders}
+                        onComputer={setPicking}
                         onSave={handleSave}
+                        onStale={refreshProjects}
                         onCancel={closeForm}
                     />
                 )}
+
+                {helperSays && <p className="mb-6 text-sm text-foreground">{t(helperSays)}</p>}
 
                 {isLoading ? (
                     <div className="flex flex-col items-center justify-center py-20 opacity-50">
@@ -184,7 +224,7 @@ export function ProjectsView() {
                                             variant="ghost"
                                             size="icon"
                                             aria-label={t('projects.projects_view.delete_project_aria', { name: project.name })}
-                                            onClick={() => handleDelete(project.id)}
+                                            onClick={() => handleDelete(project)}
                                             className="h-9 w-9 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-lg"
                                         >
                                             <Trash2 size={18} />
@@ -193,10 +233,12 @@ export function ProjectsView() {
                                 </div>
                                 <h3 className="text-xl font-bold mb-2 group-hover:text-primary transition-colors text-foreground">{project.name}</h3>
                                 <div className="space-y-3 mb-6">
+                                    {project.on_computer ? <ProjectComputerFolders project={project} read={folders} /> : (
                                     <div className="flex items-center gap-2 text-sm text-muted-foreground font-medium bg-muted/50 p-2 rounded-lg truncate">
                                         <HardDrive size={14} className="shrink-0" />
                                         <span className="truncate">{project.root_path}</span>
                                     </div>
+                                    )}
                                     {project.description && (
                                         <p className="text-sm text-muted-foreground line-clamp-2 h-10 leading-relaxed">
                                             {project.description}
@@ -207,14 +249,20 @@ export function ProjectsView() {
                                         {t('projects.projects_view.updated_at', { date: formatToTaipeiDate(project.updatedAt) })}
                                     </div>
                                 </div>
+                                {project.on_computer && project.owned_by !== 'you' && (
+                                    <p className="mb-2 text-xs text-muted-foreground">
+                                        {t(`projects.place.no_chat.${project.owned_by === 'nobody' ? 'nobodys' : 'theirs'}`)}
+                                    </p>
+                                )}
                                 <div className="flex gap-2 pt-2 border-t border-border/50 mt-auto">
                                     <Button 
                                         className="flex-1 rounded-xl font-bold text-xs gap-2 py-5"
+                                        disabled={project.on_computer && project.owned_by !== 'you'}
                                         onClick={() => startProjectSession(project)}
                                     >
                                         <Plus size={14} /> {t('projects.projects_view.open_session_button')}
                                     </Button>
-                                    <Button
+                                    {!project.on_computer && <Button
                                         variant="outline"
                                         aria-label={t('projects.projects_view.download_aria', { name: project.name })}
                                         className="rounded-xl font-bold text-xs gap-2 py-5"
@@ -225,7 +273,7 @@ export function ProjectsView() {
                                         {downloadingId === project.id
                                             ? t('projects.projects_view.download_in_progress')
                                             : t('projects.projects_view.download_button')}
-                                    </Button>
+                                    </Button>}
                                 </div>
                             </div>
                         ))}
@@ -238,7 +286,7 @@ export function ProjectsView() {
                     </div>
                     <div>
                         <h4 className="font-bold text-foreground mb-1">{t('projects.projects_view.about_title')}</h4>
-                        <p className="text-sm text-muted-foreground leading-relaxed">
+                        <p className="text-sm text-muted-foreground leading-relaxed whitespace-pre-line">
                             {t('projects.projects_view.about_description')}
                         </p>
                     </div>

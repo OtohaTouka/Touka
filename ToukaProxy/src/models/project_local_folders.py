@@ -48,7 +48,7 @@ class ProjectPlaceView(BaseModel):
     folders: list[ProjectFolder]
     main: str | None
     touka_root: str = Field(
-        description="原本在 Touka 裡的位置，改回來時填好用；現在就在 Touka 裡時是空的"
+        description="在 Touka 裡的位置；現在在電腦上時是原本的位置，改回來時填好用"
     )
     seen: str
 

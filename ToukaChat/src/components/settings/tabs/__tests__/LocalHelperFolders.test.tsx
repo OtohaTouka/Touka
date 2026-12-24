@@ -273,7 +273,7 @@ describe('LocalHelperFolders（ADR-0330）', () => {
             state.folders = listed();
             render(<Shown status={ONLINE} />);
             fireEvent.click(screen.getByRole('button', { name: '拿掉「Notes」' }));
-            expect(screen.queryByText(/專案/)).toBeNull();
+            expect(screen.queryByText(/^專案/)).toBeNull();
         });
 
         it.each([
@@ -285,11 +285,11 @@ describe('LocalHelperFolders（ADR-0330）', () => {
             revoking.outcome = done({ removed: true, ...changes });
             const { rerender } = render(<Shown status={ONLINE} />);
             expect(screen.getByText('已從開放名單拿掉「Notes」。')).toBeDefined();
-            expect(screen.queryAllByText(/專案/).map((one) => one.textContent)).toEqual(texts);
+            expect(screen.queryAllByText(/^專案/).map((one) => one.textContent)).toEqual(texts);
             revoking.outcome = done({ removed: true, souls_kept: true, ...changes });
             rerender(<Shown status={ONLINE} />);
             expect(screen.getByText(/選過的靈魂沒清掉/)).toBeDefined();
-            expect(screen.queryAllByText(/專案/).map((one) => one.textContent)).toEqual(texts);
+            expect(screen.queryAllByText(/^專案/).map((one) => one.textContent)).toEqual(texts);
         });
 
         it('英文也說那是專案的名稱', async () => {

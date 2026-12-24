@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { logSSOTError } from '@/lib/error_handler';
+import type { ErrorCode } from '@/lib/error_codes';
+import { getResponseErrorCode, logSSOTError } from '@/lib/error_handler';
 import { LOCAL_HELPER_REFRESH_MS } from './useLocalHelper';
 
 const FORBIDDEN = 403;
@@ -11,14 +12,15 @@ type BridgeRequest = (signal: AbortSignal) => Promise<Response>;
 export type LocalBridgeRead<T> =
     | { kind: 'loading' }
     | { kind: 'denied' }
-    | { kind: 'failed' }
+    | { kind: 'failed'; code?: ErrorCode }
     | { kind: 'loaded'; data: T };
 
 async function readOnce<T>(request: BridgeRequest): Promise<LocalBridgeRead<T>> {
     try {
         const res = await request(AbortSignal.timeout(LOCAL_BRIDGE_TIMEOUT_MS));
         if (res.status === FORBIDDEN) return { kind: 'denied' };
-        return res.ok ? { kind: 'loaded', data: (await res.json()) as T } : { kind: 'failed' };
+        if (!res.ok) return { kind: 'failed', code: await getResponseErrorCode(res) };
+        return { kind: 'loaded', data: (await res.json()) as T };
     } catch (err) {
         logSSOTError(err, 'useLocalBridgeRead');
         return { kind: 'failed' };

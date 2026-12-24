@@ -1007,18 +1007,13 @@ async def list_projects(
 ) -> list[dict[str, Any]]:
     """列出呼叫者可存取的專案（依擁有權過濾）。"""
     projects = await session_service.get_all_projects() or []
-    names = await project_workspaces.names_shown_to(identity)
+    said = await project_workspaces.shown_to(identity)
     accessible = []
     for project in projects:
         if await _can_access_project(identity, project.get("id")):
-            project.pop("owner_user_id", None)  # internal authz field — not exposed to clients
-            accessible.append(project | _folders_shown(names, project["id"]))
+            owner = project.pop("owner_user_id", None)  # internal authz — not exposed to clients
+            accessible.append(project | said(project, owner))
     return accessible
-
-
-def _folders_shown(names: dict[str, list[str]], project_id: str) -> dict[str, list[str]]:
-    """電腦上的資料夾名稱，只有主人自己看得到（ADR-0378）."""
-    return {"computer_folders": names[project_id]} if project_id in names else {}
 
 
 @router.get("/projects/{project_id}/place")
@@ -1254,10 +1249,10 @@ async def get_project_overview(
             project_public["on_computer"] = place is not None and project_folders_db.on_computer(
                 place["root_path"], listed=place["listed"] is not None
             )
-            names = await project_workspaces.names_shown_to(identity)
+            said = await project_workspaces.shown_to(identity)
             return {
                 # 授權用與專案世代的欄位不給用戶端
-                "project": project_public | _folders_shown(names, project_id),
+                "project": project_public | said(project_public, project["owner_user_id"]),
                 "recent_audits": [dict(a) for a in audits],
                 "sessions": [dict(s) for s in sessions],
                 "agents": agents,

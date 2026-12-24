@@ -11,6 +11,9 @@ import type { MessageNode } from '@/lib/tree_history';
 export const SYSTEM_SPEAKER = "System";
 /** 群聊的 agent id：後端 ToukaProxy/src/utils/mcp_request_identity.py 的 GROUP_MODEL（tests/unit/test_tool_records.py 核對）；後端分派比對不分大小寫。 */
 export const GROUP_CHAT_ID = 'ToukaGroup';
+/** 群聊和無痕對話用不到使用者電腦上的資料夾（ADR-0378）。 */
+export const cannotUseComputer = (session?: { incognito?: boolean; agent_id?: string | null }) =>
+  !!session?.incognito || session?.agent_id?.toLowerCase() === GROUP_CHAT_ID.toLowerCase();
 
 /** 至少幾條線才顯示導覽列（比的是線數，不是對話回合數）。 */
 export const MIN_NAV_TICKS = 2;

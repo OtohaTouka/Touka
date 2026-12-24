@@ -28,7 +28,24 @@ const CODES: Array<[ErrorCode, string]> = [
   ['PROJECT_FOLDER_TAKEN', 'error.project.folder_taken'],
   ['PROJECT_FOLDER_MISSING', 'error.project.folder_missing'],
   ['PROJECT_HOME_NOT_CLEARED', 'error.project.home_not_cleared'],
-  ['PROJECT_PLACE_CHANGED', 'error.project.place_changed'],
+  ['LOCAL_HELPER_NOT_PAIRED', 'error.local_helper.not_paired'],
+  ['AUTH_ADMIN_REQUIRED', 'error.auth.admin_required'],
+];
+// 資料夾在哪裡（ADR-0378）：原因、錯誤碼 → 專案頁自己的說明
+const PLACE_REASONS: Array<[ErrorCode, string]> = [
+  ['VALIDATION_ERROR', 'folder_required'],
+  ['VALIDATION_ERROR', 'outside_workspace'],
+  ['AUTH_PERMISSION_DENIED', 'not_your_project'],
+  ['AUTH_PERMISSION_DENIED', 'project_has_no_owner'],
+  ['LOCAL_HELPER_FOLDER_NOT_LISTED', 'folders_unknown'],
+  ['PROJECT_FOLDER_TAKEN', 'left_for_computer'],
+  ['SYSTEM_ERROR', 'place_unknown'],
+];
+const PLACE_CODES: ErrorCode[] = [
+  'LOCAL_HELPER_FOLDER_NOT_LISTED',
+  'LOCAL_HELPER_NOT_PAIRED_HUMAN',
+  'PROJECT_PLACE_CHANGED',
+  'AUTH_STEP_UP_REQUIRED',
 ];
 
 describe('projectSaveFailureText（專用空間的登記，ADR-0332）', () => {
@@ -47,6 +64,21 @@ describe('projectSaveFailureText（專用空間的登記，ADR-0332）', () => {
     expect(projectSaveFailureText(t, { code, reason: 'executor_unreachable' })).toBe(i18n.t(key));
   });
 
+  it.each([
+    ...PLACE_REASONS.map(([code, reason]) => [{ code, reason }, `projects.place.reasons.${reason}`] as const),
+    ...PLACE_CODES.map((code) => [{ code }, `projects.place.codes.${code}`] as const),
+  ])('資料夾在哪裡被拒：%o → 自己的說明（兩語都有）', (failure, key) => {
+    expect(i18n.exists(key, { lng: 'zh-TW' })).toBe(true);
+    expect(i18n.exists(key, { lng: 'en' })).toBe(true);
+    expect(projectSaveFailureText(t, failure)).toBe(i18n.t(key));
+  });
+
+  it('刪除：同一套說明，沒有的說「刪除失敗」', () => {
+    expect(projectSaveFailureText(t, {}, 'delete_failed')).toBe(i18n.t('projects.projects_view.delete_failed'));
+    expect(projectSaveFailureText(t, { code: 'SYSTEM_ERROR', reason: 'place_unknown' }, 'delete_failed'))
+      .toBe(i18n.t('projects.place.reasons.place_unknown'));
+  });
+
   it.each(HOME_REASONS)('清不掉 HOME 的原因 %s → 自己的說明（兩語都有，不說稍後再試）', (reason) => {
     const key = `projects.projects_view.home_reasons.${reason}`;
     expect(i18n.exists(key, { lng: 'zh-TW' })).toBe(true);
@@ -62,7 +94,9 @@ describe('projectSaveFailureText（專用空間的登記，ADR-0332）', () => {
     ['專用空間的原因但不是驗證錯誤', { code: 'AUTH_PERMISSION_DENIED' as ErrorCode, reason: 'project_linked' }],
     ['專用空間的原因但沒有錯誤碼', { reason: 'project_linked' }],
     ['清不掉 HOME 的原因但是別的錯誤碼', { code: 'AUTH_PERMISSION_DENIED' as ErrorCode, reason: 'scan_limit' }],
-    ['其他錯誤碼', { code: 'AUTH_PERMISSION_DENIED' as ErrorCode }],
+    ['沒有權限，沒說原因', { code: 'AUTH_PERMISSION_DENIED' as ErrorCode }],
+    ['伺服器出錯，沒說原因', { code: 'SYSTEM_ERROR' as ErrorCode }],
+    ['位置的原因但沒有錯誤碼', { reason: 'folder_required' }],
     ['斷線（什麼都沒有）', {}],
   ])('%s → 一般的「存不了」', (_name, failure) => {
     expect(projectSaveFailureText(t, failure)).toBe(GENERIC);
