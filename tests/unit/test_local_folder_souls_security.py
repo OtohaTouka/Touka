@@ -40,6 +40,7 @@ async def test_nobody_can_use_a_folder_nobody_was_picked_for(store: LocalFolderS
     assert not store.allows(PERSON, "Ren", GAMES)
     assert not store.allows(PERSON, "Mio", NOTES)
     assert not store.allows("someone-else", "Mio", GAMES)
+    assert not store.allows(PERSON, "Mio")  # 沒說是哪個資料夾也不行
 
 
 def test_the_same_folder_in_another_letter_case_is_the_same_folder() -> None:
