@@ -1,6 +1,7 @@
 """Integration test for System Degradation (Resilience)."""
 
 import pytest
+from src.services.identity_router import get_verified_identity
 
 from tests.helpers.claude_stream import delegate_stream_to_create
 
@@ -11,8 +12,11 @@ def mock_anthropic(mock_anthropic):
     return delegate_stream_to_create(mock_anthropic)
 
 
-def test_tool_list_degraded_status(auth_client):
+def test_tool_list_degraded_status(auth_client, mock_identity):
     """驗證系統降級時，工具清單會顯示警告標籤 (Identity SSOT)。"""
+    # 全系統的工具清單只給管理員與 Debugger 看，其他人拿到空清單（ADR-0377）
+    overrides = auth_client.app.dependency_overrides
+    overrides[get_verified_identity] = lambda: mock_identity(role="Debugger")
     # 1. 正常狀態
     auth_client.app.state.context["system_degraded"] = False
     resp_normal = auth_client.get("/v1/debug/tools")

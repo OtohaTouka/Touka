@@ -21,7 +21,7 @@ from src.services.command_ownership import call_owner
 from src.services.execution_broker import spawn_exec
 from src.services.git_write import GitStep, GitWriteRefused, commit, new_branch
 from src.services.isolation.agent_command import command_scope, prepare_command, take_grant
-from src.services.isolation.policy import session_project_id
+from src.services.isolation.policy import project_refusal, refusal_told, session_project_id
 from src.services.isolation.profiles import configured_projects_root
 from src.services.isolation.project_space import structural_scope
 from src.services.isolation.runners import (
@@ -192,10 +192,17 @@ def _caller(kwargs: dict[str, Any], action: str, public: dict[str, Any]) -> Agen
 
 async def _project_root(kwargs: dict[str, Any], identity: AgentIdentity) -> Path:
     """專案只來自 ctx 或 session 綁的專案；要過共用閘門，而且在專用空間裡."""
-    project_id = await session_project_id(kwargs.get("_ctx") or {}, kwargs.get("session_id"))
+    ctx, session_id = kwargs.get("_ctx") or {}, kwargs.get("session_id")
+    project_id = await session_project_id(ctx, session_id)
     verdict = None
     if project_id:
         verdict = await check_project_root(project_id, identity, structural=True)
+    if verdict is None or not verdict.root:
+        # 核准之後才換掉的、或剛好讀不到：說對原因，不說成沒有專案（ADR-0378）
+        why = await project_refusal(ctx, session_id, found=(project_id, None))
+        if why:
+            message, suggestion = refusal_told(why)
+            raise GitWriteRefused(PERMISSION_DENIED, why, message, suggestion=suggestion)
     if verdict is None or verdict.reason or not verdict.root:
         raise GitWriteRefused(
             PERMISSION_DENIED, "no_project", "This conversation has no project git_write can use."

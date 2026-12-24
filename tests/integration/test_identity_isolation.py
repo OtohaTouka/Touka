@@ -1,6 +1,7 @@
 """Integration test for Identity Isolation (Sovereignty Protection)."""
 
 from src.services.resource_manager import resource_manager
+from src.services.identity_router import get_verified_identity
 from src.services.identity_service import identity_service
 
 
@@ -20,8 +21,11 @@ def test_vault_path_isolation(mock_identity):
     assert "Bob" in str(bob_vault)
     assert alice_vault != bob_vault
 
-def test_identity_object_integrity_in_request(auth_client):
+def test_identity_object_integrity_in_request(auth_client, mock_identity):
     """驗證請求進入後，Pipeline 確實將 Header 轉換為正確化身物件。"""
+    # 這份清單只給管理員與 Debugger 看（ADR-0377）
+    overrides = auth_client.app.dependency_overrides
+    overrides[get_verified_identity] = lambda: mock_identity(role="Debugger")
     response = auth_client.get("/v1/debug/tools")
     assert response.status_code == 200
     data = response.json()
@@ -43,7 +47,7 @@ def test_unauthorized_agent_access(auth_client, mock_identity):
         "X-Agent-ID": stranger.agent_id
     })
     
-    # 嘗試存取需要 Owner 權限的端點
+    # 嘗試存取管理員與 Debugger 才看得到內容的端點
     response = auth_client.get("/v1/debug/tools")
     
     # 權限不足應返回 200 + 空清單 (根據 debug.py 邏輯)

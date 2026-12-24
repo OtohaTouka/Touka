@@ -20,6 +20,8 @@ import {
 
 interface AgentActivityStripProps {
   progress?: ProgressMap;
+  /** 這一輪已經停了：「正在整理」不會再有結果，不畫。 */
+  ended?: boolean;
 }
 
 function kindIcon(kind: string) {
@@ -56,11 +58,12 @@ const kindOrder = (kind: string) => LAST_KINDS.indexOf(kind);
  * 群聊 roster、創建流水線、工具重試）渲染成一排可掃視的狀態膠囊，
  * 讓使用者在 agent 進行複數行動時看得到「現在跑到哪、共幾步」。
  */
-export function AgentActivityStrip({ progress }: AgentActivityStripProps) {
+export function AgentActivityStrip({ progress, ended = false }: AgentActivityStripProps) {
   const { t } = useTranslation();
   const items: AgentProgress[] = progress
     ? Object.values(progress)
         .filter((p) => p.kind !== GENERATION_FAILURE_KIND && p.kind !== PROVIDER_WAIT_KIND)
+        .filter((p) => !ended || p.kind !== 'compaction' || p.state === 'done' || p.state === 'failed')
         .sort((a, b) => kindOrder(a.kind) - kindOrder(b.kind))
     : [];
   if (items.length === 0) return null;

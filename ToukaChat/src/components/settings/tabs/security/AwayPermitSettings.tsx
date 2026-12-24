@@ -48,7 +48,10 @@ function AccountRow({ user, most, onChange }: AccountRowProps) {
           step="any"
           aria-label={t("settings.away_permit.limit_label", { name })}
           value={typing ?? most}
-          onChange={({ target: { value } }) => { setTyping(value); onChange(Number(value)); }}
+          onChange={({ target: { value } }) => {
+            setTyping(value);
+            onChange(Number(value));
+          }}
           onBlur={() => setTyping(null)}
           className="w-32 rounded-xl"
         />
@@ -64,8 +67,10 @@ function AccountRow({ user, most, onChange }: AccountRowProps) {
 export function AwayPermitSettings({ othersSaving }: { othersSaving: boolean }) {
   const { t } = useTranslation();
   const { config, hasReviewer, users, loading, draft, setEnabled, setAccount, saving, save } = useAwayPermitSettings(othersSaving);
-  const mostFor = (id: string) =>
-    id in draft.accounts ? draft.accounts[id] : config?.accounts?.[id]?.max_total_usd ?? null;
+  const mostFor = (id: string) => {
+    if (id in draft.accounts) return draft.accounts[id];
+    return config?.accounts?.[id]?.max_total_usd ?? null;
+  };
 
   return (
     <section className="space-y-6 pt-12 border-t border-border">

@@ -20,15 +20,15 @@ from src.services.identity_router import get_verified_identity
 from src.services.resource_manager import resource_manager
 from src.utils.secrets import MASK, is_masked, mask_secret
 
-OWNER = AgentIdentity.for_role(agent_id="OwnerUser", role="Owner", is_human=True, capabilities=[])
+ADMIN = AgentIdentity.for_role(agent_id="AdminUser", role="admin", is_human=True)
 
 
 @pytest.fixture
-def owner_client(tmp_path, monkeypatch):
-    """以 Owner 身分、connections.json 指向 tmp 檔的測試客戶端。"""
+def admin_client(tmp_path, monkeypatch):
+    """以管理員身分、connections.json 指向 tmp 檔的測試客戶端。"""
     cfg = tmp_path / "connections.json"
     monkeypatch.setattr("src.routers.connections.CONFIG_PATH", str(cfg))
-    app.dependency_overrides[get_verified_identity] = lambda: OWNER
+    app.dependency_overrides[get_verified_identity] = lambda: ADMIN
     with TestClient(app) as client:
         yield client, cfg
     app.dependency_overrides.clear()
@@ -71,8 +71,8 @@ def test_is_masked():
 
 # ---- GET 遮罩 ----
 
-def test_get_masks_set_key_never_echoes_real(owner_client):
-    client, cfg = owner_client
+def test_get_masks_set_key_never_echoes_real(admin_client):
+    client, cfg = admin_client
     _seed(cfg, [
         _conn("c1", "sk-REAL-secret"),
         _conn("c2", None, provider="ollama", url="http://localhost:11434"),
@@ -88,8 +88,8 @@ def test_get_masks_set_key_never_echoes_real(owner_client):
 
 # ---- POST write-only ----
 
-def test_post_masked_key_preserves_existing(owner_client):
-    client, cfg = owner_client
+def test_post_masked_key_preserves_existing(admin_client):
+    client, cfg = admin_client
     _seed(cfg, [_conn("c1", "sk-OLD")])
     # 前端把未變更連線的遮罩值原樣送回
     resp = client.post("/v1/ui/connections", json=[_conn("c1", MASK)])
@@ -99,9 +99,9 @@ def test_post_masked_key_preserves_existing(owner_client):
     assert MASK not in cfg.read_text(encoding="utf-8")  # 遮罩佔位絕不落盤
 
 
-def test_post_masked_key_this_backend_never_stored_saves_no_key(owner_client):
+def test_post_masked_key_this_backend_never_stored_saves_no_key(admin_client):
     """換後端後，瀏覽器只存遮罩，送來的連線這台沒有真值可保留：存成沒有金鑰，不把佔位當金鑰。"""
-    client, cfg = owner_client
+    client, cfg = admin_client
     _seed(cfg, [_conn("c-here", "sk-HERE")])
     resp = client.post(
         "/v1/ui/connections",
@@ -114,8 +114,8 @@ def test_post_masked_key_this_backend_never_stored_saves_no_key(owner_client):
     assert MASK not in cfg.read_text(encoding="utf-8")
 
 
-def test_post_real_key_overwrites(owner_client):
-    client, cfg = owner_client
+def test_post_real_key_overwrites(admin_client):
+    client, cfg = admin_client
     _seed(cfg, [_conn("c1", "sk-OLD")])
     resp = client.post("/v1/ui/connections", json=[_conn("c1", "sk-NEW")])
     assert resp.status_code == 200
@@ -123,8 +123,8 @@ def test_post_real_key_overwrites(owner_client):
     assert on_disk["apiKey"] == "sk-NEW"
 
 
-def test_post_new_connection_writes_real_key(owner_client):
-    client, cfg = owner_client
+def test_post_new_connection_writes_real_key(admin_client):
+    client, cfg = admin_client
     _seed(cfg, [])
     resp = client.post("/v1/ui/connections", json=[_conn("c2", "sk-FRESH", provider="custom")])
     assert resp.status_code == 200
@@ -133,8 +133,8 @@ def test_post_new_connection_writes_real_key(owner_client):
     assert on_disk["apiKey"] == "sk-FRESH"
 
 
-def test_post_empty_string_clears_key(owner_client):
-    client, cfg = owner_client
+def test_post_empty_string_clears_key(admin_client):
+    client, cfg = admin_client
     _seed(cfg, [_conn("c1", "sk-OLD")])
     # 明確空字串（非遮罩）→ 視為清除
     resp = client.post("/v1/ui/connections", json=[_conn("c1", "")])
@@ -145,8 +145,8 @@ def test_post_empty_string_clears_key(owner_client):
 
 # ---- SSRF 守衛（Phase 2b：拒絕指向 metadata/link-local 的連線網址） ----
 
-def test_post_rejects_metadata_url(owner_client):
-    client, cfg = owner_client
+def test_post_rejects_metadata_url(admin_client):
+    client, cfg = admin_client
     _seed(cfg, [])
     resp = client.post(
         "/v1/ui/connections",
@@ -156,8 +156,8 @@ def test_post_rejects_metadata_url(owner_client):
     assert not (resource_manager.read_json(str(cfg)) or {}).get("connections")  # 未落盤
 
 
-def test_post_rejects_non_http_scheme(owner_client):
-    client, cfg = owner_client
+def test_post_rejects_non_http_scheme(admin_client):
+    client, cfg = admin_client
     _seed(cfg, [])
     resp = client.post(
         "/v1/ui/connections",
@@ -166,9 +166,9 @@ def test_post_rejects_non_http_scheme(owner_client):
     assert 400 <= resp.status_code < 500
 
 
-def test_post_allows_localhost_url(owner_client):
+def test_post_allows_localhost_url(admin_client):
     """自架 Ollama localhost 為合法目標，必須放行。"""
-    client, cfg = owner_client
+    client, cfg = admin_client
     _seed(cfg, [])
     resp = client.post(
         "/v1/ui/connections",
@@ -179,9 +179,9 @@ def test_post_allows_localhost_url(owner_client):
     assert on_disk["url"] == "http://localhost:11434"
 
 
-def test_post_rejects_empty_url(owner_client):
+def test_post_rejects_empty_url(admin_client):
     """空網址明確報錯（不再存得下、刷新時才靜默失敗）。"""
-    client, cfg = owner_client
+    client, cfg = admin_client
     _seed(cfg, [])
     resp = client.post(
         "/v1/ui/connections",
@@ -193,9 +193,9 @@ def test_post_rejects_empty_url(owner_client):
 
 # ---- Q2 守衛：角色分離 ＋ 重複偵測（Phase 4b） ----
 
-def test_post_blocks_overlap_with_system_key(owner_client, monkeypatch):
+def test_post_blocks_overlap_with_system_key(admin_client, monkeypatch):
     """官方供應商已在系統金鑰設定 → 連線頁擋（角色分離）。"""
-    client, cfg = owner_client
+    client, cfg = admin_client
     _seed(cfg, [])
     monkeypatch.setattr("src.config.DEEPSEEK_API_KEY", "sk-system", raising=False)
     resp = client.post(
@@ -205,9 +205,9 @@ def test_post_blocks_overlap_with_system_key(owner_client, monkeypatch):
     assert 400 <= resp.status_code < 500
 
 
-def test_post_allows_provider_connection_without_system_key(owner_client, monkeypatch):
+def test_post_allows_provider_connection_without_system_key(admin_client, monkeypatch):
     """同供應商但系統未設金鑰 → 不算重疊，放行。"""
-    client, cfg = owner_client
+    client, cfg = admin_client
     _seed(cfg, [])
     monkeypatch.setattr("src.config.DEEPSEEK_API_KEY", None, raising=False)
     resp = client.post(
@@ -217,9 +217,9 @@ def test_post_allows_provider_connection_without_system_key(owner_client, monkey
     assert resp.status_code == 200
 
 
-def test_post_blocks_duplicate_endpoint(owner_client):
+def test_post_blocks_duplicate_endpoint(admin_client):
     """提交清單內 (provider, url) 相同 → 擋（網址正規化後比對）。"""
-    client, cfg = owner_client
+    client, cfg = admin_client
     _seed(cfg, [])
     resp = client.post(
         "/v1/ui/connections",
@@ -231,9 +231,9 @@ def test_post_blocks_duplicate_endpoint(owner_client):
     assert 400 <= resp.status_code < 500
 
 
-def test_post_overlap_guard_is_case_insensitive(owner_client, monkeypatch):
+def test_post_overlap_guard_is_case_insensitive(admin_client, monkeypatch):
     """provider 大小寫變化不可繞過角色分離守衛（複審 #4b 補強）。"""
-    client, cfg = owner_client
+    client, cfg = admin_client
     _seed(cfg, [])
     monkeypatch.setattr("src.config.DEEPSEEK_API_KEY", "sk-system", raising=False)
     resp = client.post(
@@ -243,9 +243,9 @@ def test_post_overlap_guard_is_case_insensitive(owner_client, monkeypatch):
     assert 400 <= resp.status_code < 500
 
 
-def test_post_duplicate_endpoint_case_insensitive(owner_client):
+def test_post_duplicate_endpoint_case_insensitive(admin_client):
     """provider 大小寫變化不可繞過重複端點偵測。"""
-    client, cfg = owner_client
+    client, cfg = admin_client
     _seed(cfg, [])
     resp = client.post(
         "/v1/ui/connections",
@@ -257,9 +257,9 @@ def test_post_duplicate_endpoint_case_insensitive(owner_client):
     assert 400 <= resp.status_code < 500
 
 
-def test_post_blocks_duplicate_api_key(owner_client):
+def test_post_blocks_duplicate_api_key(admin_client):
     """提交清單內同一把真值金鑰用於多個連線 → 擋。"""
-    client, cfg = owner_client
+    client, cfg = admin_client
     _seed(cfg, [])
     resp = client.post(
         "/v1/ui/connections",
@@ -271,8 +271,8 @@ def test_post_blocks_duplicate_api_key(owner_client):
     assert 400 <= resp.status_code < 500
 
 
-def test_post_a_malformed_ipv6_url_is_the_callers_mistake(owner_client):
-    client, cfg = owner_client
+def test_post_a_malformed_ipv6_url_is_the_callers_mistake(admin_client):
+    client, cfg = admin_client
     _seed(cfg, [_conn("c1", "sk-REAL")])
     before = cfg.read_bytes()
     resp = client.post(

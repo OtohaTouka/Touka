@@ -36,7 +36,7 @@ from src.services.resource_manager import resource_manager
 from src.services.review import review_loop
 from src.tools import file_verbs, project_tools, subagent_tools, terminal
 from src.tools import mission_tools as mission_tools_module
-from src.tools.builtin import git_tool, tool_registry
+from src.tools.builtin import git_tool, git_write_tool, tool_registry
 from src.utils import async_db, project_rules_db
 from src.utils.async_db import PLACEHOLDER_PROJECT_ID, read_project_place
 from src.utils.isolation_policy import ISOLATION_REQUIRED_TOOLS, TERMINAL_TOOLS
@@ -61,6 +61,8 @@ if TYPE_CHECKING:
 
 CHAT, FREE_CHAT = "chat-bound", "chat-free"
 DEBUGGER = AgentIdentity.for_role("PlaceDebugger", "Debugger", is_human=False, capabilities=[])
+STRANGER = AgentIdentity.for_role("placeGuest", "Base", is_human=True, capabilities=[])
+UNREAD = {PROJECT_PLACE_UNREAD, policy.PROJECT_OWNER_UNREAD}
 ELSEWHERE = (BLANK, LISTED, BOTH)
 
 
@@ -294,7 +296,7 @@ async def test_the_terminal_still_starts_for_a_project_in_touka(projects, monkey
 
 
 async def _reaches_with(
-    monkeypatch: pytest.MonkeyPatch, who: AgentIdentity = SOUL
+    monkeypatch: pytest.MonkeyPatch, who: AgentIdentity = SOUL, asker: str | None = None
 ) -> tuple[Any, list[Any]]:
     """跑一次指令；回（結果, 走到下一步時拿到的（專案編號, 專案根））."""
     used: list[Any] = []
@@ -304,9 +306,10 @@ async def _reaches_with(
         raise InterruptedError
 
     monkeypatch.setattr(terminal, "call_owner", owner)
+    ctx = _ctx(identity=who, session_project_requester=asker)
     try:
         out = await terminal.execute_command(
-            "ls", who, session_id=CHAT, _ctx=_ctx(identity=who), _call_id="c", auth_level="YOLO"
+            "ls", who, session_id=CHAT, _ctx=ctx, _call_id="c", auth_level="YOLO"
         )
     except InterruptedError:
         out = None
@@ -335,9 +338,10 @@ async def _each_failed_read(run: Any) -> list[Any]:
     return results
 
 
+@pytest.mark.parametrize("asker", [None, PERSON.agent_id], ids=["system", "owner"])
 @pytest.mark.parametrize("who", [SOUL, DEBUGGER], ids=lambda one: one.agent_id)
 async def test_one_failed_read_does_not_move_the_command_to_the_personal_space(
-    projects, tmp_path, who
+    projects, tmp_path, who, asker
 ):
     """每次只讓一次讀取失敗：不是照樣在專案裡跑，就是說查不到，不會拿掉專案（或它的編號）去跑.
 
@@ -347,12 +351,12 @@ async def test_one_failed_read_does_not_move_the_command_to_the_personal_space(
     if who is DEBUGGER:
         await _put_the_project_outside(tmp_path)
     with pytest.MonkeyPatch.context() as patch:
-        _out, used = await _reaches_with(patch, who)
+        _out, used = await _reaches_with(patch, who, asker)
     ((project_id, root),) = used
     assert project_id == IN_TOUKA and root is not None
-    results = await _each_failed_read(lambda patch: _reaches_with(patch, who))
+    results = await _each_failed_read(lambda patch: _reaches_with(patch, who, asker))
     for out, again in results:
-        assert again == used or (not again and _reason(out) == PROJECT_PLACE_UNREAD)
+        assert again == used or (not again and _reason(out) in UNREAD)
     assert any(not again for _out, again in results)
 
 
@@ -377,13 +381,39 @@ async def test_one_failed_read_is_not_told_as_no_project(projects):
     async def git(_patch: Any) -> str:
         return await git_tool.git("status", **same)
 
-    usual = {files: "No project selected", git: "no_project"}
+    async def commit(_patch: Any) -> str:
+        return await git_write_tool.git_write(
+            "new_branch", branch="f", auth_level="YOLO", **same
+        )
+
+    usual = {files: "No project selected", git: "no_project", commit: "no_project"}
     for run, no_project in usual.items():
         results = await _each_failed_read(run)
         told = [one for one in results if PROJECT_PLACE_UNREAD in one]
         assert told, run
         for one in set(results) - set(told):
             assert no_project not in one and "not found" not in one, one
+
+
+@pytest.mark.parametrize(
+    ("bound", "asker", "why"),
+    [
+        (LISTED, PERSON, PROJECT_ON_COMPUTER),
+        (LISTED, STRANGER, policy.PROJECT_NOT_YOURS),
+        (IN_TOUKA, STRANGER, policy.PROJECT_NOT_YOURS),
+        (None, PERSON, "no_project"),
+    ],
+)
+async def test_git_write_says_why_when_it_changed_after_the_approval(projects, bound, asker, why):
+    """核准之後才換掉的專案不經過政策那一道：工具自己也要說對原因."""
+    if bound:
+        await bind_chat(CHAT, bound)
+    ctx = _ctx(session_project_requester=asker.agent_id)
+    out = await git_write_tool.git_write(
+        "new_branch", branch="f", auth_level="YOLO", identity=SOUL, session_id=CHAT, _ctx=ctx
+    )
+    assert _reason(out) == why
+    assert "computer" not in out or why == PROJECT_ON_COMPUTER
 
 
 @pytest.mark.parametrize("asked", ELSEWHERE)
@@ -433,36 +463,167 @@ async def test_file_tools_and_git_say_why_when_only_the_request_names_it(project
 # --- 聊天端點：哪個專案算請求帶來的 ----------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("asked", "access", "kept"),
-    [
-        (LISTED, AsyncMock(return_value=True), LISTED),
-        (LISTED, AsyncMock(side_effect=OSError), LISTED),  # 查不出來：指令照樣要問它在哪裡
-        (LISTED, AsyncMock(return_value=False), None),  # 看不到的不透露
-        (PLACEHOLDER_PROJECT_ID, AsyncMock(return_value=True), None),
-        (None, AsyncMock(return_value=True), None),
-    ],
-)
-async def test_the_chat_endpoint_notes_the_requested_project(monkeypatch, asked, access, kept):
-    monkeypatch.setattr(proxy_router, "_can_access_project", access)
-    monkeypatch.setattr(
-        proxy_router.session_service, "get_project_owner", AsyncMock(return_value=PERSON.agent_id)
-    )
+async def _requested(who: AgentIdentity, asked: str | None) -> str | None:
     ctx = PipelineContext()
     request: Any = SimpleNamespace(project_id=asked, model=SOUL.agent_id)
-    await proxy_router._authorize_request_project(request, ctx, PERSON)
-    assert ctx.get(REQUESTED_PROJECT) == kept
+    await proxy_router._authorize_request_project(request, ctx, who)
+    return ctx.get(REQUESTED_PROJECT)
+
+
+@pytest.mark.parametrize(
+    ("who", "asked", "kept"),
+    [
+        (PERSON, LISTED, LISTED),
+        (STRANGER, LISTED, None),  # 看不到的不透露
+        (PERSON, "no-such-project", None),
+        (PERSON, PLACEHOLDER_PROJECT_ID, None),
+        (PERSON, None, None),
+    ],
+)
+async def test_the_chat_endpoint_notes_the_requested_project(projects, who, asked, kept):
+    assert await _requested(who, asked) == kept
+
+
+async def test_the_requested_project_is_not_dropped_when_a_read_fails(projects, monkeypatch):
+    """無痕對話只有這一個專案編號：查不出來就丟掉的話，指令會改在個人空間跑."""
+    kept = await _each_failed_read(lambda _patch: _requested(PERSON, LISTED))
+    assert kept and set(kept) == {LISTED}
+    monkeypatch.setattr(proxy_router, "_can_access_project", AsyncMock(side_effect=OSError))
+    assert await _requested(PERSON, LISTED) == LISTED
+
+
+# --- 對話可以共用、專案不行（ADR-0377）：先問是誰的，再問在哪裡 -------------------------------
+
+
+@pytest.mark.parametrize("project_id", [IN_TOUKA, *ELSEWHERE])
+async def test_someone_else_only_hears_that_it_is_not_theirs(projects, project_id):
+    await bind_chat(CHAT, project_id)
+    ctx = _ctx(session_project_requester=STRANGER.agent_id)
+    assert await policy.project_refusal(ctx, CHAT) == policy.PROJECT_NOT_YOURS
+    assert (await _level("execute_command", ctx, CHAT)).reason == policy.PROJECT_NOT_YOURS
+    # 不在專案裡跑的工具：那一輪本來就用不到這個專案，照舊
+    assert (await _level("create_mcp", ctx, CHAT)).refused is False
+
+
+@pytest.mark.parametrize("project_id", ELSEWHERE)
+async def test_the_owner_hears_where_it_is(projects, project_id):
+    await bind_chat(CHAT, project_id)
+    ctx = _ctx(session_project_requester=PERSON.agent_id)
+    assert await policy.project_refusal(ctx, CHAT) == PROJECT_ON_COMPUTER
+    for tool in ("execute_command", "create_mcp"):
+        assert (await _level(tool, ctx, CHAT)).reason == PROJECT_ON_COMPUTER
+
+
+async def _hide_the_owners() -> None:
+    """只有「專案是誰的」讀不到；在哪裡還讀得到."""
+    async with async_db.get_async_db() as db:
+        await db.execute("ALTER TABLE projects RENAME COLUMN owner_user_id TO owner_gone")
+        await db.commit()
+
+
+@pytest.fixture
+async def theirs_bound(projects) -> dict[str, Any]:
+    """對話中途被改綁成別人的專案；這一輪請求的是開口的人自己的、在他電腦上的那個."""
+    async with async_db.get_async_db() as db:
+        await db.execute(
+            "INSERT INTO projects (id, name, root_path, owner_user_id, updatedAt) "
+            "VALUES ('p_theirs', 'theirs', 'nowhere', ?, 1)",
+            (STRANGER.agent_id,),
+        )
+        await db.commit()
+    await bind_chat(CHAT, "p_theirs")
+    return _ctx(session_project_requester=PERSON.agent_id, **{REQUESTED_PROJECT: LISTED})
+
+
+async def test_someone_elses_project_does_not_hide_where_your_own_is(theirs_bound, monkeypatch):
+    """不能因為綁的用不到，就當成這一輪和電腦上的專案沒有關係."""
+    for tool in ("execute_command", "create_mcp", "scaffold_mcp"):
+        level = await _level(tool, theirs_bound, CHAT)
+        assert (level.refused, level.reason) == (True, PROJECT_ON_COMPUTER), tool
+    kept = await file_verbs._where_kept("personal", {"_ctx": theirs_bound, "session_id": CHAT})
+    assert kept == {"note": file_verbs.KEPT_IN_TOUKA}
+    runner = AsyncMock(return_value=review_loop.ReviewOutcome("REVISING", None, "d", "note"))
+    await _review(monkeypatch, runner, verification_cmd=None, **theirs_bound)
+    assert runner.await_args.kwargs["on_computer"] is True
+
+
+async def test_someone_elses_requested_project_is_never_described(projects):
+    """陌生人帶別人的專案編號來：不管哪一次讀不到，都不會說它在誰的電腦上."""
+
+    async def asks(_patch: Any) -> str | None:
+        ctx = _ctx(session_project_requester=STRANGER.agent_id)
+        ctx[REQUESTED_PROJECT] = await _requested(STRANGER, LISTED)
+        return await policy.project_refusal(ctx, None)
+
+    assert await asks(None) is None
+    results = await _each_failed_read(asks)
+    assert results and set(results) <= {None, policy.PROJECT_OWNER_UNREAD}
+    kept = _ctx(session_project_requester=STRANGER.agent_id, **{REQUESTED_PROJECT: LISTED})
+    assert await policy.project_refusal(kept, None) is None
+
+
+async def test_a_project_bound_while_it_is_checked_is_not_described(projects, monkeypatch):
+    """讀完綁定才被綁上別人的專案：這一次說沒有，下一次說不是他的，不會說它在哪裡."""
+    read, asked = policy.read_session_project, []
+
+    async def then_bound(session_id: str) -> str | None:
+        asked.append(await read(session_id))
+        await bind_chat(CHAT, LISTED)
+        return asked[-1]
+
+    monkeypatch.setattr(policy, "read_session_project", then_bound)
+    ctx = _ctx(session_project_requester=STRANGER.agent_id)
+    assert await policy.project_refusal(ctx, CHAT) in {None, policy.PROJECT_NOT_YOURS}
+    assert await policy.project_refusal(ctx, CHAT) == policy.PROJECT_NOT_YOURS
+    assert asked[0] is None
+
+
+async def test_a_sub_agent_hears_the_right_note_for_each_reason(projects):
+    await bind_chat(CHAT, LISTED)
+    theirs = await _scope(_ctx(session_id=CHAT, session_project_requester=STRANGER.agent_id))
+    prompt = subagent_tools._subagent_user_prompt("x", theirs)
+    assert subagent_tools.NO_PROJECT_NOTE in prompt
+    assert subagent_tools.ON_COMPUTER_NOTE not in prompt
+    await _hide_the_owners()
+    unread = await _scope(_ctx(session_id=CHAT, session_project_requester=PERSON.agent_id))
+    assert unread.elsewhere == policy.PROJECT_OWNER_UNREAD and unread.read_only
+    prompt = subagent_tools._subagent_user_prompt("x", unread)
+    assert subagent_tools.PLACE_UNREAD_NOTE in prompt
+
+
+@pytest.mark.parametrize("reason", sorted({policy.PROJECT_NOT_YOURS, *UNREAD, PROJECT_ON_COMPUTER}))
+def test_every_reason_tells_a_sub_agent_to_hand_back(reason):
+    _message, suggestion = policy.denial_text(
+        "execute_command", "Subagent", f"project_space_refused:{reason}"
+    )
+    assert "tell the user" not in suggestion.lower()
+
+
+async def test_a_review_does_not_run_when_the_owner_is_unknown(projects, monkeypatch):
+    """沒有驗證指令也一樣：讀不到是誰的，也就不知道成果在不在電腦上."""
+    await bind_chat(CHAT, LISTED)
+    await _hide_the_owners()
+    runner = AsyncMock()
+    ctx = {"session_project_requester": PERSON.agent_id}
+    out = await _review(monkeypatch, runner, verification_cmd=None, **ctx)
+    assert _reason(out) == policy.PROJECT_OWNER_UNREAD
+    runner.assert_not_awaited()
 
 
 # --- 看板的互審 ----------------------------------------------------------------
 
 
-async def _review(monkeypatch: pytest.MonkeyPatch, runner: AsyncMock) -> str:
+async def _review(
+    monkeypatch: pytest.MonkeyPatch,
+    runner: AsyncMock,
+    verification_cmd: str | None = "pytest",
+    **more: Any,
+) -> str:
     monkeypatch.setattr(review_loop, "run_review_round", runner)
-    task = SimpleNamespace(id="t1", status="DOING", verification_cmd="pytest")
+    task = SimpleNamespace(id="t1", status="DOING", verification_cmd=verification_cmd)
     mission = SimpleNamespace(tasks=[task], goal="g", mission_id="m")
     manager = MagicMock(get_current_mission=AsyncMock(return_value=mission))
-    ctx = _ctx()
+    ctx = _ctx(**more)
     call = SimpleNamespace(
         identity=SOUL, manager=manager, ctx=ctx, target_agent_id=None, conversation="c1"
     )
@@ -563,6 +724,33 @@ SUB = AgentIdentity.for_role("sub_1", "Subagent", is_human=False, capabilities=[
 
 async def _scope(ctx: dict[str, Any]) -> subagent_tools.SubagentScope:
     return await subagent_tools._subagent_scope(ctx, SUB, False, "stream-1")
+
+
+def _sub_ctx(base: dict[str, Any], scope: subagent_tools.SubagentScope) -> PipelineContext:
+    ctx = PipelineContext(**base)
+    ctx["identity"] = SUB
+    ctx["session_id"] = None  # 子代理沒有自己的對話
+    subagent_tools._mark_subagent_run(ctx, base, "x", scope)
+    return ctx
+
+
+@pytest.mark.parametrize("asked", [None, LISTED, IN_TOUKA])
+async def test_a_sub_agents_tools_say_where_the_project_is(projects, asked):
+    """提示說在電腦上，工具卻說沒有專案的話，它會照工具說的回報."""
+    await bind_chat(CHAT, LISTED)
+    base = _ctx(session_id=CHAT, **{REQUESTED_PROJECT: asked})
+    ctx = _sub_ctx(base, await _scope(base))
+    assert ctx.get("project_id") is None
+    assert await policy.project_refusal(ctx, None) == PROJECT_ON_COMPUTER
+    assert base[REQUESTED_PROJECT] == asked  # 主代理那一份不動
+
+
+async def test_a_sub_agent_of_a_usual_project_keeps_it(projects):
+    await bind_chat(CHAT, IN_TOUKA)
+    base = _ctx(session_id=CHAT)
+    ctx = _sub_ctx(base, await _scope(base))
+    assert (ctx.get("project_id"), ctx.get(REQUESTED_PROJECT)) == (IN_TOUKA, None)
+    assert await policy.project_refusal(ctx, None) is None
 
 
 @pytest.mark.parametrize("project_id", ELSEWHERE)

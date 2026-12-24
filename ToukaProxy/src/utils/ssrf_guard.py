@@ -1,7 +1,7 @@
 # ruff: noqa: TRY003  # UnsafeUrlError 的描述性訊息於 raise 處構造（小模組、訊息即文件）
 """SSRF 防護 (Outbound URL Guard) —— 對「使用者/管理者可設定的對外請求 URL」做最小必要驗證。
 
-Touka 為自架、單一擁有者、連線需 Owner/Debugger/admin 角色的系統；使用者**合法地**會把連線
+Touka 為自架、單一擁有者、連線需 admin/Debugger 角色的系統；使用者**合法地**會把連線
 指向自架/區網的 LLM 端點（Ollama localhost:11434、LiteLLM localhost:4000、區網伺服器、容器
 DNS 名稱）。因此本守衛**刻意不封鎖 loopback/私網**——那會破壞核心自架情境——而是封鎖在此
 威脅模型下「絕無正當用途、卻是 SSRF 主要標的」的目標：

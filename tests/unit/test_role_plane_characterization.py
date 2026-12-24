@@ -4,8 +4,12 @@
 身分空間**的 allow/deny 拍照固定成表格驅動測試。之後所有遷移批（P2–P5）的驗收鐵律：
 **這裡一個 cell 都不能變**；P6 的刻意行為修正必須以對本檔的**顯式 diff＋理由**呈現。
 
+**ADR-0377 的刻意改變**：`agent_owner` 這一格在全部 14 個原本放行它的閘改成拒絕。理由：一般帳號
+帶 `X-Agent-ID` 切成自己的靈魂就是這個形狀，不能因此管全系統的設定。原三元組只剩
+{admin, Debugger}；原 {Owner, admin} 的 5 個改成 admin-only（錯誤碼跟著變）。工具面 `_gate` 不變。
+
 **涵蓋邊界（誠實標明，經獨立驗證覆核）**：本檔涵蓋**全部 21 個可匯入的 `_require_*`
-角色閘 helper**（三種混合形狀——三元組／{Owner,admin}／admin-only）＋**工具面 `_gate`**
+角色閘 helper**（兩種形狀——{admin, Debugger}／admin-only）＋**工具面 `_gate`**
 （tools/builtin/creation.py，{Owner,admin}，回拒絕字串而非 raise，守 create_skill/tool/mcp）
 ＋None 未認證＝可匯入角色閘的完整集合。`resource_manager` 乾淨樣板（is_owner／
 get_vault_root）於 test_role_plane_path_characterization.py。**不在本 P0 純矩陣內**者
@@ -78,32 +82,32 @@ SHAPES: dict[str, AgentIdentity] = {
 }
 ALL_SHAPE_KEYS = frozenset(SHAPES)
 
-# ── 三種閘家族的「允許集合」（其餘＝拒絕）——由拆分前現行碼推導，run 對帳 ──────
-# 三元組 {Owner, Debugger, admin}
-_TRIAD_ALLOW = frozenset({"human_admin", "assumed_admin", "agent_owner", "agent_debugger"})
-# {Owner, admin}（刻意排除 Debugger）
+# ── 各家族的「允許集合」（其餘＝拒絕）──────────────────────────────────────
+# {admin, Debugger}：全系統設定；靈魂（Owner）不行（ADR-0377）
+_ADMIN_DEBUGGER_ALLOW = frozenset({"human_admin", "assumed_admin", "agent_debugger"})
+# {Owner, admin}（刻意排除 Debugger）：只剩對話裡的建立工具用
 _OWNER_ADMIN_ALLOW = frozenset({"human_admin", "assumed_admin", "agent_owner"})
 # admin-only（role == "admin"，無 is_human 檢查）
 _ADMIN_ONLY_ALLOW = frozenset({"human_admin", "assumed_admin"})
 
 # 閘 → 允許集合。key 用 "module:helper" 便於失敗定位。
 GATES: dict[str, tuple[object, frozenset[str]]] = {
-    # ── 三元組 {Owner, Debugger, admin}（9 個；排程 CRUD 的閘隨 routers/scheduler.py 刪除）──
-    "connections:_require_connections_role": (_require_connections_role, _TRIAD_ALLOW),
-    "autonomy:_require_autonomy_role": (_require_autonomy_role, _TRIAD_ALLOW),
-    "custom_models:_require_models_role": (_require_models_role, _TRIAD_ALLOW),
-    "models:_require_models_mgmt": (_require_models_mgmt, _TRIAD_ALLOW),
-    "mcp:_require_mcp_role": (_require_mcp_role, _TRIAD_ALLOW),
-    "observability:_require_privileged": (_require_privileged, _TRIAD_ALLOW),
-    "identity:_require_identity_role": (_require_identity_role, _TRIAD_ALLOW),
-    "skills:_require_skills_role": (_require_skills_role, _TRIAD_ALLOW),
-    "debug:_require_debug_role": (_require_debug_role, _TRIAD_ALLOW),
-    # ── {Owner, admin}（5 個，Debugger 刻意排除）──
-    "creation:_require_creation_role": (_require_creation_role, _OWNER_ADMIN_ALLOW),
-    "feedback:_require_owner_role": (g_feedback_owner, _OWNER_ADMIN_ALLOW),
-    "skills:_require_owner_role": (g_skills_owner, _OWNER_ADMIN_ALLOW),
-    "bots:_require_bots_role": (_require_bots_role, _OWNER_ADMIN_ALLOW),
-    "debug:_require_reset_role": (_require_reset_role, _OWNER_ADMIN_ALLOW),
+    # ── {admin, Debugger}（9 個；排程 CRUD 的閘隨 routers/scheduler.py 刪除）──
+    "connections:_require_connections_role": (_require_connections_role, _ADMIN_DEBUGGER_ALLOW),
+    "autonomy:_require_autonomy_role": (_require_autonomy_role, _ADMIN_DEBUGGER_ALLOW),
+    "custom_models:_require_models_role": (_require_models_role, _ADMIN_DEBUGGER_ALLOW),
+    "models:_require_models_mgmt": (_require_models_mgmt, _ADMIN_DEBUGGER_ALLOW),
+    "mcp:_require_mcp_role": (_require_mcp_role, _ADMIN_DEBUGGER_ALLOW),
+    "observability:_require_privileged": (_require_privileged, _ADMIN_DEBUGGER_ALLOW),
+    "identity:_require_identity_role": (_require_identity_role, _ADMIN_DEBUGGER_ALLOW),
+    "skills:_require_skills_role": (_require_skills_role, _ADMIN_DEBUGGER_ALLOW),
+    "debug:_require_debug_role": (_require_debug_role, _ADMIN_DEBUGGER_ALLOW),
+    # ── admin-only（原 {Owner, admin} 的 5 個，ADR-0377）──
+    "creation:_require_creation_role": (_require_creation_role, _ADMIN_ONLY_ALLOW),
+    "feedback:_require_owner_role": (g_feedback_owner, _ADMIN_ONLY_ALLOW),
+    "skills:_require_owner_role": (g_skills_owner, _ADMIN_ONLY_ALLOW),
+    "bots:_require_bots_role": (_require_bots_role, _ADMIN_ONLY_ALLOW),
+    "debug:_require_reset_role": (_require_reset_role, _ADMIN_ONLY_ALLOW),
     # ── admin-only（6 個，role != "admin"，無 is_human 檢查）──
     "admin:require_admin": (g_admin_require_admin, _ADMIN_ONLY_ALLOW),
     "config:_require_config_role": (_require_config_role, _ADMIN_ONLY_ALLOW),
@@ -119,13 +123,12 @@ _MATRIX_PARAMS = [
     for shape_key in sorted(ALL_SHAPE_KEYS)
 ]
 
-# 拒絕時的精確錯誤碼（ADR-0239 純重構安全網）：三元組與 {Owner,admin} 回
+# 拒絕時的精確錯誤碼（ADR-0239 純重構安全網）：{admin, Debugger} 回
 # AUTH_PERMISSION_DENIED；admin-only 回 AUTH_ADMIN_REQUIRED。未認證（None）同一代碼。
 _PD = ErrorCode.AUTH_PERMISSION_DENIED
 _ADM = ErrorCode.AUTH_ADMIN_REQUIRED
 _DENY_CODE_BY_ALLOW: dict[frozenset[str], ErrorCode] = {
-    _TRIAD_ALLOW: _PD,
-    _OWNER_ADMIN_ALLOW: _PD,
+    _ADMIN_DEBUGGER_ALLOW: _PD,
     _ADMIN_ONLY_ALLOW: _ADM,
 }
 GATE_DENY_CODE: dict[str, ErrorCode] = {
@@ -156,10 +159,10 @@ def test_gate_denies_none_identity(gate_key: str):
 
 
 def test_gate_deny_codes_are_pinned_per_family():
-    """錯誤碼分佈拍照：14 個 PD（三元組 9＋{Owner,admin} 5）、6 個 ADM（admin-only）。"""
+    """錯誤碼分佈拍照：9 個 PD（{admin, Debugger}）、11 個 ADM（admin-only）。"""
     codes = list(GATE_DENY_CODE.values())
-    assert codes.count(_PD) == 14
-    assert codes.count(_ADM) == 6
+    assert codes.count(_PD) == 9
+    assert codes.count(_ADM) == 11
 
 
 # ── 已認證閘 _require_authenticated（4 個）：任何非 None 身分放行並回傳原物件 ──────
@@ -240,14 +243,14 @@ def test_tool_layer_creation_gate_denies_none_identity():
 
 
 def test_assumed_admin_conflation_is_captured():
-    """admin 代打產物（role=admin/is_human=False）通過所有三元組與 admin-only 閘。
+    """admin 代打產物（role=admin/is_human=False）通過 {admin, Debugger} 與 admin-only 閘。
 
     這正是需求要根治的混淆：閘無視 is_human，把人類 admin 值當通行證。
     P5 的驗收＝admin 代打**仍**通過管理閘（保權）；P6-d 落地後此形態不可建構。
     """
     art = SHAPES["assumed_admin"]
-    _require_mcp_role(art)         # 三元組：通過
-    _require_creation_role(art)    # {Owner,admin}：通過
+    _require_mcp_role(art)         # {admin, Debugger}：通過
+    _require_creation_role(art)    # admin-only：通過
     g_admin_require_admin(art)     # admin-only：通過（role=="admin"，不看 is_human）
 
 

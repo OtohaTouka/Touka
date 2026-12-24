@@ -373,7 +373,8 @@ def annotate_history(
         effective = RECORD_BRIEF if RECORD_BRIEF in (window, level) else RECORD_DETAILED
         record = render_tool_record(
             node.get("steps"), effective,
-            stopped=node.get(INTERRUPTED_FIELD) is True, dropped=node.get(STEPS_DROPPED_FIELD),
+            stopped=node.get(INTERRUPTED_FIELD) is True or node.get("generationStopped") is True,
+            dropped=node.get(STEPS_DROPPED_FIELD),
         ) if window else ""
         out.append(annotate_node(_neutralized(node), tool_record=record))
     return out

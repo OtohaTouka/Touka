@@ -26,7 +26,7 @@ from src.services.providers import registry
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/autonomy", tags=["autonomy"])
 
-# Require Owner/Debugger/admin to manage autonomy configuration.
+# Require admin/Debugger to manage autonomy configuration.
 _require_autonomy_role = require_privileged
 # 審查員設定（auto_review）只給人類 admin（R-2c ③ #1）：model 決定 Auto 的資料送到哪家廠商，
 # headless_terminal 會讓所有靈魂無人在場的終端指令改成送審（ADR-0246 決定 8，要人類決定才開）。

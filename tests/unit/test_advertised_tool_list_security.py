@@ -47,6 +47,7 @@ from src.routers import heartbeat
 from src.services import approval_flow, proxy_service
 from src.services import tool_executor as executor_module
 from src.services.auto_reviewer import auto_reviewer
+from src.services.identity_router import get_verified_identity
 from src.services.isolation.consent import consent_ledger
 from src.services.permission_service import permission_service
 from src.services.soul_service import SoulService
@@ -1090,8 +1091,11 @@ async def test_b14_same_round_runs_only_the_listed_call(gates, quiet_loop):
 
 
 async def test_c6_debug_execute_runs_unlisted_tools_with_the_switch_explicitly_off(
-    auth_client, gates, monkeypatch
+    auth_client, mock_identity, gates, monkeypatch
 ):
+    # 這個端點只收管理員與 Debugger（ADR-0377）
+    overrides = auth_client.app.dependency_overrides
+    overrides[get_verified_identity] = lambda: mock_identity(role="Debugger")
     created: list[dict] = []
 
     def _spy(*args: Any, **kwargs: Any) -> ToolExecutor:

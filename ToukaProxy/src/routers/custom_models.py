@@ -49,7 +49,7 @@ def _get_model_lock(model_id: str) -> asyncio.Lock:  # noqa: IDENTITY_SSOT
     return _model_locks[model_id]
 
 
-# Require Owner/Debugger/admin to manage custom models.
+# Require admin/Debugger to manage custom models.
 _require_models_role = require_privileged
 
 

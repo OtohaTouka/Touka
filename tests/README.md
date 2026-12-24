@@ -99,6 +99,7 @@ tests/
 | `ToukaChat/src/lib/__tests__/stream_tree.regenerate.test.ts` | 重新產生沿用原本那則、被擋下只拿掉空回覆、就地改文字並拿掉工具步驟的位置 |
 | `ToukaChat/src/lib/providers/__tests__/ChatProvider.editRegenerate.test.tsx` | 這一輪那則怎麼來的由誰標：打字、編輯、重新產生、改 AI 的回覆（不送出） |
 | `ToukaChat/src/lib/providers/__tests__/StreamRegistryProvider.regenerate.test.tsx` | 送給後端的 `typed`、`edited_from`；重新產生不建新節點、被 hook 擋下還原；無痕不帶 |
+| `ToukaChat/src/lib/providers/__tests__/StreamRegistryProvider.stopSaved.test.tsx` | ADR-0231 決定 6：停好了存一次、答應之前不收下一則並說明、沒送到照舊提示、核准卡不收走；做到一半的步驟標法、後端已存好時不蓋掉、存好（或之後換上存檔）後跟得上別處的下一輪；「再停一次」停成了補標結果不明、已存好或接回的不動，接回時拿掉停止標示 |
 | `ToukaChat/src/hooks/__tests__/useChatStream.appendPoint.test.tsx` | 下一則接在畫面上的最後一則：刪掉重新產生的回覆之後、心跳或別的視窗寫進來之後；「繼續」的提示懸空時接在被打斷那則；指定靈魂時照指定的送 |
 | `ToukaChat/e2e-real/regenerate-edit.spec.ts` | 實際驗證：送出、重新產生、刪掉新回覆再接著說、改 AI 的回覆、改自己的話，並核對沙盒資料庫裡的送出紀錄 |
 | `ToukaChat/e2e-real/cite-owner-message.spec.ts` | 實際驗證：在輸入框說過「以後都不用問」，之後靈魂引用那句、審查員看到完整原文並記下，聊天有提示、側欄看得到；Manual 與子代理看不到這個工具 |
@@ -336,7 +337,7 @@ tests/
 | `unit/test_evolution_links_security.py` | R15：演化的提案、實作與部署在技能資料夾換成連結時不寫入、不讀取另一端（用真的流程）；`mkdir_tool`、四個檔案方法與部署讀檔遇到連結回 `skill_changed`，不合格技能名稱回 `invalid_skill_id`；POSIX 的檔案連結：寫、讀與部署讀檔拒絕，刪除只刪連結本身。 |
 | `unit/test_sandbox_state_access.py` | ADR-0293 PR 2 P7：ST 的兩個存取函式（`proxy_state_zone`、`proxy_state_owner`）的判斷順序：版面沒設 ST、RM 沒設、兩者解析後不同、名稱不合格；`state_dirs` 經區內方法建資料夾、交出 `zone_text`；MCP 分類基準與 `refuse_deployed` 在兩者不同時當隔離不可用；監看器的 ST 可寫判斷與補權限。 |
 | `unit/test_sandbox_state_links_security.py` | R15：ST 裡的連結：`state_dirs` 經連結的 `ST/proxy/agents` 拒絕；刪除靈魂清 proxy 那一層時連結只刪連結、上層是連結就拒絕；開機清 tmp 時連結不跟、其他種類保留、舊垃圾刪掉；ST 的自測在自己的資料夾跑、經交接交給啟動器、跑完刪掉，自測資料夾是連結就拒絕。 |
-| `unit/test_soul_name_path_security.py` | 靈魂與代理人的名稱不會被當成路徑，也不能用別名（只差大小寫、8.3 短檔名）指到別人的資料夾：靈魂查詢與名稱快取、vault 與統計路徑、頭像、ToukaMemory 的 legacy／soul 資料夾、靈魂三個端點、自訂模型的新 ID、舊對話統計、同步與切分存檔、`is_owner`、用編輯建立靈魂的權限、檔案工具與專案根目錄的網路路徑與 Docker 的主機路徑（ADR-0303）；Linux 用「存在但不在列表裡」模擬別名；防線讓碰到哨兵網路主機的檔案系統呼叫與沙盒外的寫入都判失敗 |
+| `unit/test_soul_name_path_security.py` | 靈魂與代理人的名稱不會被當成路徑，也不能用別名（只差大小寫、8.3 短檔名）指到別人的資料夾：靈魂查詢與名稱快取、vault 與統計路徑、頭像、ToukaMemory 的 legacy／soul 資料夾、靈魂三個端點、自訂模型的新 ID、不能取系統代理人的名稱（ADR-0377）、舊對話統計、同步與切分存檔、`is_owner`、用編輯建立靈魂的權限、檔案工具與專案根目錄的網路路徑與 Docker 的主機路徑（ADR-0303）；Linux 用「存在但不在列表裡」模擬別名；防線讓碰到哨兵網路主機的檔案系統呼叫與沙盒外的寫入都判失敗 |
 | `unit/test_identity_safeguards_security.py` | ADR-0304：首裝卡帶記號、系統認領後失效、認領前照常可用、重送時角色不變；使用者只收 access token，寫了使用者 id 的卡不是人類、LDH 不發卡給使用者 id；讀不到使用者清單時拒絕；檔案工具只拿到 session 綁定的專案；還原中刪靈魂（驗密碼之前）、刪除與改名自訂模型（含經 `/v1/models` 刪除、改名途中才開始還原）回 409；`/heartbeat/test`、`GET /`、`/mcp/hub/sync` 不回例外原文 |
 | `unit/test_drive_bound.py` | `same_drive` 在解析之前用字面比對目標和根的磁碟或網路分享（`PureWindowsPath` 參數化，Linux CI 也測得到；ADR-0303） |
 | `unit/test_skill_snapshot_path_security.py` | 技能名稱與內容快照的代理人名稱不會被當成路徑：技能的讀、寫、刪、打包、安裝、啟用、建立引擎都拒絕路徑與只差大小寫的名稱，目錄列不完整也拒絕，合規名稱照常可用；系統技能不能被更新、安裝覆蓋或刪除（沒載入、內建名稱的資料夾不在也一樣），安裝包不能自稱系統技能、建立引擎只有管理員能建系統技能，載入不受檔案數量影響、單一項讀不到時其餘照列；快照拒絕路徑名稱，以及和代理人清單不逐字相同的名稱；從網址安裝只收 https。寫入都限在沙盒內，紅燈也不會寫出去。 |
@@ -499,14 +500,14 @@ tests/
 | `unit/test_session_scope_provenance_security.py` | 受管 INSERT=1、舊 schema migration=0 且冪等、換綁降級與不提升、偽造 marker／未來時間無效、公開投影隱藏及 revision、同靈魂／set_home 保留。 |
 | `unit/test_heartbeat_session_scope_security.py` | 喚醒與排程執行的歸屬、independent 欄位 presence、每靈魂預設、保留 ID／家 ID 碰撞、retrigger、HTTP 403 固定碼、模型前與最後保存重驗（ADR-0323 起一個脈衝只存一次）、背景失敗不追加或剪裁；忙時略過而別人的無痕不算忙、SNS 寫進家之後長回合照樣存得進去、「上次未完成」等重跑真的開始才拿掉（ADR-0372）。 |
 | `unit/test_sns_session_scope_security.py` | 每靈魂頻道與座標編碼、同擁有者 retarget／跨擁有者拒絕、群聊不存單靈魂、壞家不 fallback、送出前重驗歸屬（改歸別的靈魂或串流期間被刪掉都不送、不重建，ADR-0322 PR 2a）、真 Monitor 下目標靈魂與 session 固定、pipeline 不帶身分。 |
-| `unit/test_session_scope_dispatch_security.py` | 人類串流准入與 marker、非人類／execution mismatch／無新靈魂權／舊 revision 拒絕、生成失敗／no_text／再換靈魂不恢復標記、舊 dispatcher、兩種工具競態與刪除不重建、剪裁前閘；無痕不能指到別人的對話（ADR-0372）。 |
+| `unit/test_session_scope_dispatch_security.py` | 人類串流准入與 marker、非人類／execution mismatch／無新靈魂權／舊 revision 拒絕、生成失敗／no_text／再換靈魂不恢復標記、舊 dispatcher、兩種工具競態與刪除不重建、剪裁前閘；無痕不能指到別人的對話（ADR-0372）；別人的對話在入口就拒絕，跳過入口時後面那幾道仍各自會擋（ADR-0377）。 |
 | `support/session_scope.py` | 沙盒 DB、合成靈魂與人類擁有關係、原列比對；不替換儲存實作、不含獨立測試。 |
 
 既有回歸檔的調整原因如下，未減少安全斷言：
 
 | 檔案 | 調整原因 |
 |---|---|
-| `integration/test_heartbeat_retrigger.py` | 改提供 strict snapshot 與完整家欄，讓真正執行歸屬閘驗證外靈魂拒絕；原人類授權與 Auto 斷言保留。 |
+| `integration/test_heartbeat_retrigger.py` | 改提供 strict snapshot 與完整家欄，讓真正執行歸屬閘驗證外靈魂拒絕；原人類授權與 Auto 斷言保留；對話綁了別人的專案 403、「上次沒做完」那一筆留著（ADR-0377）。 |
 | `unit/test_dispatcher_resumable.py` | 擁有者競態改在真沙盒 DB 變更，驗證交易內准入會看到新列，不能只替換舊讀取入口；串流開始前已停止的請求回 `PROMPT_STOPPED`、不建串流、不送模型（含無痕，ADR-0292）。 |
 | `unit/test_heartbeat_awaken_hardening_security.py` | 初始提示 append 替身明確回保存成功，避免新失敗檢查提前中斷消毒案例；合成憑證常數更名。 |
 | `unit/test_heartbeat_modes_security.py` | 脈衝讀取替身提供 execution snapshot 與 revision，維持模式／工具政策測試的範圍。 |
@@ -557,7 +558,9 @@ tests/
 | `test_unauthenticated_chat_security.py` ⭐ | **ADR-0245**：沒登入不能聊天——外部無卡（4 個聊天路徑）與系統認領後的本機無卡（X-Agent-ID 冒稱靈魂）一律 401 `AUTH_INVALID_TOKEN`，人設、家對話、上游呼叫都沒被觸及；首裝前本機領卡仍發 DebugAgent；SNS 內部路徑不經 HTTP 閘、沒有身分照常回覆 |
 | `test_soul_target_ownership_security.py` ⭐ | **ADR-0245 修補**：非擁有者不能指定別人的靈魂——normal 使用者（沒有靈魂或只擁有別的靈魂）、經 `/auth/register` 剛註冊登入的帳號（真 token）、別的靈魂的代理 token、擁有者切進自己的靈魂後再指定別的靈魂，在 `/v1/messages` 與 `/v1/chat/completions` 都 403 `AUTH_PERMISSION_DENIED`，人設、家對話、上游都沒碰（`model` 與 `X-Touka-Soul-ID` 兩種指定法）；擁有者、admin、靈魂自己、DebugAgent、admin 代打照舊；子代理拿靈魂當 `sub_model` 組裝時 403；群聊每位成員都檢查，一位不行整輪不派發，靈魂代理只能點自己；出貨範本 HeartbeatTester 不能進群聊；SNS 內部路徑（沒有身分）指定靈魂照舊回覆 |
 | `test_soul_target_bypass_security.py` ⭐ | **ADR-0245 修補・再審**：靈魂目標檢查的繞法——標頭指自己的靈魂＋model 指別人同名的自訂模型、`../soul/<靈魂>` 與 `..\soul\<靈魂>` 穿越，都只套自己的靈魂；`custom_soul` 路徑不離開 `custom/`、CustomModelLayer 不把靈魂目錄當自訂模型；SoulLayer 注入前再驗；建立、改名自訂模型拒絕靈魂名稱（409，含 `ToukaSoul`／`toukasoul-` 前綴與 `@` 寫法）與含 `\`、`..` 的 ID（422），靈魂設定不被改寫；ToukaChat 靈魂對話裡的子代理不繼承父靈魂與 session 標頭（照常組裝、不清父 session 中斷旗標、不改父 ctx），拿靈魂當 sub_model 仍 403，沒指定模型時（ToukaChat 靈魂對話、心跳）用父靈魂的大腦；計分卡對別人的靈魂（含 `@`、`ToukaSoul-` 寫法）403，自己的靈魂與一般模型照跑 |
-| `test_session_binding_security.py` ⭐ | **ADR-0245 修補・session 歸屬**：擁有 Bob 的人帶 Alice 的 session_id（一般與可預測的 `sns_telegram_*` 形式、兩個聊天端點）→ 不注入 Alice 的前情摘要、回覆不寫進 Alice 的 session、綁定不被改成 Bob；Bob 自己的 session 照注入照寫回；舊前綴 `ToukaSoul<Bob>` 綁定正規化後照舊；session 綁在 Alice 仍要呼叫者能驅動 Alice（別的靈魂代理 False、Alice 本身與內部路徑 True）；SNS 綁 Bob 的流程照舊回覆並寫回；normal 使用者用一般模型帶別人的 session_id → 回覆不寫進去、不觸發剪裁，自己的一般模型對話照舊寫回並觸發剪裁檢查 |
+| `test_session_binding_security.py` ⭐ | **ADR-0245 修補・session 歸屬**：擁有 Bob 的人帶 Alice 的 session_id（一般與可預測的 `sns_telegram_*` 形式、兩個聊天端點）→ 不注入 Alice 的前情摘要、回覆不寫進 Alice 的 session、綁定不被改成 Bob；Bob 自己的 session 照注入照寫回；舊前綴 `ToukaSoul<Bob>` 綁定正規化後照舊；session 綁在 Alice 仍要呼叫者能驅動 Alice（別的靈魂代理 False、Alice 本身與內部路徑 True）；SNS 綁 Bob 的流程照舊回覆並寫回；normal 使用者用一般模型帶別人的 session_id → 回覆不寫進去、不觸發剪裁，自己的一般模型對話照舊寫回並觸發剪裁檢查；ADR-0377 起入口先回 403，後面兩道防線用略過入口的方式各自測 |
+| `test_soul_switch_authority_security.py` ⭐ | **ADR-0377・靈魂不是管理員（禁令 20 的對應檔）**：一般帳號切成自己的靈魂，管全系統的端點一個一個打，都要被拒絕、錯誤碼對、沒有任何變動，端點的數量也釘住；被指派成 Debugger 的靈魂照 Owner 算；共有的靈魂只碰得到「每一位主人都擁有」的靈魂（主人都有最近的上線時間，免得假綠）；上一次真正送出的內容只給管理員與 Debugger；留在函式裡的檢查與只給管理員的依賴用程式結構釘住；管理員、代打、首次安裝的本機卡照舊 |
+| `test_chat_session_access_security.py` ⭐ | **ADR-0377・對話可以共用，專案不行（禁令 20 的對應檔）**：真的聊天入口、沙盒資料庫、真的工具：對話編號的每一種帶法、無痕、兩個聊天入口，別人的對話在模型開始前就拒絕，讀不到是誰的也拒絕；共用對話裡別人的專案看不到也動不了，三種模式都不跳卡、不送審；檔案與 git 說原因；中途才建立或綁上、換了主人（包括讀到一半換）也擋；有驗證指令的互審不審；子代理與群聊帶同一個核對；專案的審查規則誰開口都照樣檢查；等核准卡時換主人就作廢；專案主人、管理員、沒有主人的專案照舊 |
 | `test_session_binding_attack_security.py` ⭐ | **ADR-0245 修補・綁定改寫**：Owner 代理對沒有人類擁有者的別人一般模型 session，`can_access_session` 不放行、`_persist_assistant_turn`（預設開啟存取檢查）不寫回、不建 buffer（attack_a／attack_c）；`connect_mcp_server`／`activate_skill` 對綁定非本人的 session 拒絕、不改綁定（attack_b），自己的 session 照舊成功；`set_home` 把別人 session 設成自己 agent 的家 → 403，自己的照舊（attack_d）；被 403 的靈魂請求不清中斷旗標、擁有者放行後有清；set_home 綁定對照表（7 呼叫者×5 session 狀態×2 家對話狀態，寫死 200／403，被拒且已有家對話時另驗原家對話不被動）＋兩個非正式標籤（前綴／ToukaGroup）探針 403；正向回歸：靈魂/心跳寫自己 session、心跳家對話工具寫入過守衛、`GET /v1/ui/sessions` 對擁有者人類／admin／admin 代打／X-Agent-ID 代打成自己的靈魂各回完全相等的 id 集合、明細自己 200 別人 403；還沒建立的心跳／SNS 頻道編號不能被一般模型的舊串流佔住（ADR-0372） |
 | `test_interjection_endpoint_security.py` ⭐ | **ADR-0249 第 4a 段・插話端點**：三端點登記在 `/v1` 與根路徑；請求只有 text、urgent，多送核准／模式／工具／角色欄位 422；越權（非發起者、admin 非發起者、失去對話擁有權 → 403）；代理身分（非 admin 的 X-Agent-ID 代打、靈魂 token、DebugAgent 即使是自己的串流也 403，admin 與 admin 代打可以）；跨 stream（舊 stream_id 三方法都 404、新串流看不到舊插話、別的對話的 id 404、已結束的串流不能再加入、缺 stream_id 422）；超量（第 11 則 429、收回後可再加、4,001 字 422）；已交給模型的收回 409；無痕只在記憶體、不碰 DB、串流結束清空；ADR-0292：UserPromptSubmit hook 擋下的不進佇列、事件內容標明是否無痕、hook 的補充說明不改插話、hook 服務出錯照常進佇列、沒權限的請求不送 hook、hook 執行期間串流換代就不加入、擋下理由最多 4,000 字 |
 | `test_interjection_queue.py` ⭐ | **ADR-0249 第 4a 段・插話佇列**：Protocol 成員完整、上限常數（10 則／4,000 字／600 秒）；drain 原子改 pending(step) 且不重複取出、狀態只能照 queued→pending→delivered／undelivered 走、只能收回 queued；每串流上限（已送達也算）與長度、空白；(session, stream) 鍵隔離；clear 一個串流或整個對話；TTL 過期改未送達、閒置清掉但保留 pending；串流完成／錯誤／停止／換代／退休／逾時收割都清空該串流，開新串流清掉同對話殘留，被拒的取代不清擁有者的佇列，預設單例接線 |
@@ -653,7 +656,7 @@ tests/
 | `test_sec_batch_delta.py` | P8/P16/P17/P18/P19/P20/P21/P23：Docker non-root、symlink防護、`ast.literal_eval→json.loads`、autonomy鎖、請求體大小限制、版本固定、permission熱重載鎖，以及4個Python workspace members禁loose `>=` pin；ADR-0251 起 P23 用 `git ls-files` 檢查所有版控中的 `.env*.example`（目前 4 個）不含三把金鑰的公開值（比對鍵名＋值），讀真根 `.env` 的 `test_env_heartbeat_token_cleared` 已刪（跳過少 1 個） |
 | `test_sec_batch_epsilon.py` | P24/P28：LDH 速率限制、P28 撤回（ADR-0259：沒有 TTL 設定、沒有清除函式、啟動的資料庫初始化後舊非家對話仍在）；P26、P29 在 `test_heartbeat_awaken_hardening_security.py`（舊審查報告丙-6） |
 | `test_config_env_admin_security.py` ⭐ | **DA1**：`GET/POST /config/env` 收緊為 admin（原僅 `get_current_user`）；非 admin / 無身分 → 401/403，防 `TOUKA_AUTH_SECRET` 簽章金鑰外洩 |
-| `test_identity_admin_security.py` ⭐ | **DA2**：`POST /identity` 收緊為 admin-only（Owner→403）防自我提權成 admin；role 欄位 `ASSIGNABLE_AGENT_ROLES` 白名單（非法→422）；GET 維持 Owner 可讀 |
+| `test_identity_admin_security.py` ⭐ | **DA2**：`POST /identity` 收緊為 admin-only（Owner→403）防自我提權成 admin；role 欄位 `ASSIGNABLE_AGENT_ROLES` 白名單（非法→422）；GET 靈魂也 403（ADR-0377） |
 | `test_ui_sessions_idor_security.py` ⭐ | **DA3**：UI 會話 IDOR 防護，`_can_access_session`（重用 `is_owner`）：list 過濾、跨擁有者讀/刪→403、admin 全見 |
 | `test_ui_projects_idor_security.py` ⭐ | **DA4**：`/ui/projects*`（list/overview/files/save/delete）與 legacy export IDOR；`_can_access_project`／`_can_modify_project`（擁有權由會話 agent 推導）；跨擁有者→403、`get_project_files` 任意目錄外洩封堵 |
 | `test_ui_workspace_settings_auth.py` ⭐ | **DA5**：`POST /ui/settings/workspace`（全域 workspace 根目錄）收緊為 admin；非 admin POST→403、GET 維持已認證可讀 |
@@ -715,7 +718,7 @@ tests/
 | `test_incognito_manual_only_security.py` ⭐ | **無痕一律 Manual**（ADR-0246 U2c-9：無痕無法追溯）：純函式 `enforce_incognito_manual` 只動無痕、非無痕原樣；同一個 session id 已存成 Auto／YOLO（tmp_path SQLite）、請求與 ctx 也帶 Auto／YOLO，無痕仍是 Manual，不無痕則照存的模式；心跳與子代理組裝帶無痕標記時 ToolLayer 給 Manual、不帶照舊；子代理執行用的 ctx（不經 ToolLayer）父代理無痕就是 Manual、否則照父代理的模式；R-2c：只有 `ui_persistence.mode="incognito"`（`model_construct` 繞過 schema）時 ToolLayer 仍給 Manual、proxy 把 `ctx["incognito"]` 設成 True |
 | `test_heartbeat_modes_security.py` ⭐ | **心跳模式與 KF-4**（ADR-0246 U2c-5，假 Completer、不打 API）：從 `/v1/heartbeat/awaken` 入口經脈衝的 ToolLayer 到真的 ToolExecutor——safe→Auto：請求帶工具（不含 `ask_user`）、safe 類 `write` 照跑、終端與 `delete` 拒絕、審查員沒被呼叫；full→YOLO：非地板指令會跑、`docker compose down`／`cat .env` 仍拒絕；看不懂（`Safe`）→Manual；session 存的模式（YOLO／Manual）不套到心跳；脈衝不跑 MonitorLayer、保留 `/awaken` 設的 session 與原意；靈魂 `enabled_tools` 照樣收斂心跳的工具；呼叫端漏設 `heartbeat_run` 時脈衝自己補上、仍不採 session 的模式 |
 | `test_reviewer_models_endpoint.py` | **審查員模型清單**（ADR-0246 U2c-6，假金鑰）：`GET /v1/autonomy/reviewer-models` 只列供應商金鑰已設定、啟用中的一般模型（排除沒金鑰的供應商、靈魂、停用、自訂模型、不用金鑰的端點型供應商），依 id 排序；根路徑對等；非 Owner／Debugger／admin 回 403 |
-| `test_autonomy_reviewer_authority_security.py` ⭐ | **審查員設定只有人類 admin 能改**（ADR-0246 R-2c，假金鑰、tmp_path 設定檔）：`auto_review` 有變更時（模型或 `headless_terminal`）非 admin 擁有者經 X-Agent-ID、靈魂本身、Debugger、admin 代打都 403 `AUTH_ADMIN_REQUIRED`、設定不變；一般人類擁有者連 POST 都 403；人類 admin 可改；清單外的模型（沒金鑰、靈魂、停用、不存在）422 `VALIDATION_ERROR`；沒動 `auto_review` 時預算欄位照舊 Owner／Debugger 能改；舊模型沒金鑰時不擋沒改模型的存檔與只改開關 |
+| `test_autonomy_reviewer_authority_security.py` ⭐ | **審查員設定只有人類 admin 能改**（ADR-0246 R-2c，假金鑰、tmp_path 設定檔）：`auto_review` 有變更時（模型或 `headless_terminal`）非 admin 擁有者經 X-Agent-ID、靈魂本身、Debugger、admin 代打都 403 `AUTH_ADMIN_REQUIRED`、設定不變；一般人類擁有者連 POST 都 403；人類 admin 可改；清單外的模型（沒金鑰、靈魂、停用、不存在）422 `VALIDATION_ERROR`；沒動 `auto_review` 時預算欄位 admin／Debugger 能改，靈魂 403（ADR-0377）；舊模型沒金鑰時不擋沒改模型的存檔與只改開關 |
 | `test_user_intent_presence_security.py` ⭐ | **使用者原意與在場判斷**（ADR-0246 U2c-2）：對話原意只取最後 3 則人類訊息（排除 `name="System"` nudge、系統寫入的 user 訊息、tool_result）、逐則截到 1,000 字、標成資料且不可變；MonitorLayer 產生、子代理不覆寫、無痕不寫 log 不碰資料庫；心跳用消毒後的 init_prompt、UI 重跑用最後一則人類節點，兩者都設 `heartbeat_run`；子代理設 `subagent_run`＋`dispatch_run`、原意只帶父原意（R-2c：派工目標是代理人轉述、不收）；SNS 外人訊息（`【SNS 外部訊息】` 開頭）不算原意，對話與 UI 重跑都排除；前端內嵌的附件從第一個標記起排除（含偽造結束標記、只有附件、已上傳檔案提示）；ToolLayer 只對子代理沿用父模式；子代理遇到 CONFIRM／HUMAN_ONLY 立刻拒絕、不跳卡（`asyncio.timeout` 防卡死）、`_interactive=False`；繼承 YOLO 仍擋底線指令；MCP `execution_kind`／origin／互動出口依標記；心跳的 MCP 呼叫不使用 workload OAuth（`HEARTBEAT_WORKLOAD_OAUTH_ENABLED` 維持關閉） |
 | `test_system_speaker_contract.py` | **訊息導覽列・系統發言者常數**：前端 `SYSTEM_SPEAKER`（`lib/chat/messageNavigation.ts`）與後端 `user_intent.SYSTEM_SPEAKER` 相同；心跳寫的 user 角色「請繼續」（ADR-0323 起只剩一則）以 `name=user_intent.SYSTEM_SPEAKER` 寫入（AST 檢查，改回字面值或拿掉會失敗）。 |
 | `test_security_policies.py` | PermissionService 安全政策讀取、`auth_level` 三模式矩陣判定（退役的 ReadOnly 當 Manual） |
@@ -886,10 +889,10 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 
 | 檔案 | 說明 |
 |------|------|
-| `test_role_plane_characterization.py` ⭐ | **ADR-0141／0239**（ADR-0254 刪掉排程閘道少 9 個，PD 16 → 15）：凍結全部角色閘的放行矩陣與精確錯誤碼（`AUTH_PERMISSION_DENIED`／`AUTH_ADMIN_REQUIRED`）、None 身分拒絕、`require_authenticated` 與 `require_admin_human` 矩陣；ADR-0239 改為共用 gateway 前後結果相同。 |
+| `test_role_plane_characterization.py` ⭐ | **ADR-0141／0239**（ADR-0254 刪掉排程閘道少 9 個，PD 16 → 15）：凍結全部角色閘的放行矩陣與精確錯誤碼（`AUTH_PERMISSION_DENIED`／`AUTH_ADMIN_REQUIRED`）、None 身分拒絕、`require_authenticated` 與 `require_admin_human` 矩陣；ADR-0239 改為共用 gateway 前後結果相同；ADR-0377 起管全系統的閘是「管理員與 Debugger」或只有管理員，靈魂的 Owner 不放行。 |
 | `test_permission_matrix_baseline.py` ⭐ | 權限表示法 P0：矩陣 case，凍結生產／fallback 的 Gate 1、Gate 2、技能與 MCP 答案；P2 後兩閘門分歧歸零且僅 4 個指定 Gate 2 cell 翻轉；ADR-0245 後 Guest 那一列改為 Subagent（同一份 13 項） |
 | `test_guest_role_retirement.py` ⭐ | **ADR-0245**：Guest 退役——子代理的 Subagent 角色工具與改名前的 Guest 逐項相同（字面值清單）；Owner 不再繼承 Guest、答案不變；舊 permissions／identity_map 的 Guest 值讀取時略過、記警告、不改檔（靈魂被覆寫成 Guest 時改當 Base，不升級成 Owner）；舊 Guest 不當 Subagent 用，沒有 Subagent 的舊檔＝子代理沒有工具 |
-| `test_soul_only_agent_roles.py` ⭐ | **ADR-0245**：只有靈魂、DebugAgent、DispatchAgent 套用 override／tag 規則與 default_role，其他 ID 一律 Base、無能力；舊 `ToukaSoul<靈魂>` 前綴 ID 在 `resolve_role_and_caps`、`get_identity`、token 驗證都是 Base、無能力、不能喚醒，真的靈魂照舊 Owner＋能力（R-2a）；被略過而原本會給角色或能力的設定項只記一次警告、不改檔（tmp 合成檔）；X-Agent-ID 只能切進靈魂（admin／擁有者切非靈魂→403）；`POST /identity` 拒非允許 ID（422＋`rejected_agent_ids`），`GET /identity` 與 `/identity/agents` 只列允許 ID，存檔保留檔內被略過的舊覆寫；前端 `ASSIGNABLE_AGENT_ROLES` 與後端一致 |
+| `test_soul_only_agent_roles.py` ⭐ | **ADR-0245**：只有靈魂、DebugAgent、DispatchAgent 套用 override／tag 規則與 default_role，其他 ID 一律 Base、無能力；舊 `ToukaSoul<靈魂>` 前綴 ID 在 `resolve_role_and_caps`、`get_identity`、token 驗證都是 Base、無能力、不能喚醒，真的靈魂照舊 Owner＋能力（R-2a）；被略過而原本會給角色或能力的設定項只記一次警告、不改檔（tmp 合成檔）；X-Agent-ID 只能切進靈魂（admin／擁有者切非靈魂→403）；`POST /identity` 拒非允許 ID（422＋`rejected_agent_ids`），`GET /identity` 與 `/identity/agents` 只列允許 ID，存檔保留檔內被略過的舊覆寫；前端 `ASSIGNABLE_AGENT_ROLES` 與後端一致；系統代理人名稱的資料夾不算靈魂，切不過去（ADR-0377） |
 | `test_permission_grants.py` ⭐ | 權限表示法 P1：純值測試，涵蓋 `NameGrant`／`McpGrant` 的 open-ended、deny-all、拒絕優先、self-only 繼承與全域地板 |
 | `test_permission_service.py` | 權限表示法 P2／P5：`resolve_grants` 唯一解析器、全入口委派、Owner 零硬編、全域工具／MCP 拒絕地板，以及執行期 reload 語意 |
 | `test_permission_config_reload_resilience.py` ⭐ | 權限表示法 P5：啟動期壞設定 fail-fast；熱重載壞設定保留 last-good、audit＋degraded health＋成功復原；不存在／空白／`{}` bootstrap fallback |
@@ -965,7 +968,7 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_module_isolation.py` | 微服務邊界隔離：ToukaHeartbeat 無法匯入 ToukaProxy 的 `src.*` 模組 |
 | `test_heartbeat_storage_recovery.py` ⭐ | StorageService 自癒：`config.json` 含 `//` 註解時自動重生成；`config.json.example` 必須是合法 JSON |
 | `test_heartbeat_token_ssot.py` ⭐ | heartbeat_token SSOT 優先鏈：env var > config.json > 自動生成；`verify_schedule_token` 靜態確認使用 `get_token()` |
-| `test_custom_models_idor.py` ⭐ | 自定義模型 IDOR 防護：Owner A 無法讀取/覆蓋 Owner B 的模型資料 |
+| `test_custom_models_idor.py` ⭐ | 自定義模型 IDOR 防護：過得了設定的門、但模型不是他的，照樣不能讀取或覆蓋；靈魂連門都過不了（ADR-0377） |
 | `test_user_service.py` | `UserService` CRUD：建立、更新、刪除使用者，`refresh_token_jti` 廢止 |
 | `test_user_service_concurrency.py` ⭐ | `UserService` 並發安全：`update_user_profile`/`admin_update_user` 鎖外讀取 stale snapshot 覆蓋並發 token rotation 修復驗證 |
 | `test_auth_service_data_resilience.py` ⭐ | `AuthService` 資料韌性：`_read_users` 損壞靜默回傳 `[]` 導致使用者資料全滅修復驗證；`_write_users` 原子寫入保護 |
@@ -1255,7 +1258,7 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_soul_identity_handshake.py` | 本地環境無 `X-Agent-ID` 時自動升級為 DebugAgent 並存取靈魂 |
 | `test_agent_isolation.py` | Agent 資源物理隔離：Alice 無法讀取 Bob 的 soul/custom 目錄 |
 | `test_admin_rbac.py` | 管理員 RBAC：`/v1/admin/users` 角色保護、非 admin 拒絕 |
-| `test_authz_dependency_precedence.py` ⭐ | **ADR-0239**：`Depends` 閘在錯誤 body 下仍先回 403、函式內呼叫的閘回 422，合法 body 時回 403；reset 排除 Debugger；skills 安裝端點僅 Owner／admin 放行（安裝服務以 mock 取代）。 |
+| `test_authz_dependency_precedence.py` ⭐ | **ADR-0239**：`Depends` 閘在錯誤 body 下仍先回 403、函式內呼叫的閘回 422，合法 body 時回 403；reset 排除 Debugger；skills 安裝端點僅管理員放行（ADR-0377；安裝服務以 mock 取代）。 |
 | `test_souls_rbac.py` | 靈魂端點 RBAC：admin 看全部、使用者只看擁有的靈魂、代理身分看到空清單 |
 
 ### 系統功能
@@ -1276,7 +1279,7 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_dispatch_mcp_transport.py` | 真 socket modern discover／tools、request-scoped progress SSE 與 peer-close；退役 GET /sse 及 POST /sse/messages/ 均 404。 |
 | `test_dispatch_supervisor_lifespan.py` ⭐ | **ADR-0082**：DISPATCH_AUTOSPAWN 預設關閉／明示啟動、stats wiring，以及 protocol cleanup 失敗後仍繼續停止 dispatch。 |
 | `test_dispatch_bidirectional.py` ⭐ | ADR-0051 雙向回呼通道整合測試：非 localhost 來源拒 403、未注冊 token 拒 401、完整 roundtrip（注冊→callback POST→Event 解除阻擋） |
-| `test_creation_route.py` ⭐ | ADR-0069 創建路由（TestClient）：無身分→401、錯角色→403、Owner skill/mcp/scaffold→200 committed、驗證失敗→200+errors（非 500）、多餘欄位→422（`extra=forbid`）；`_require_creation_role` 純函式 gate 單測；`eval_scoring` 時評分拿到發起建立的身分（skill／mcp／scaffold 各 1，ADR-0244） |
+| `test_creation_route.py` ⭐ | ADR-0069 創建路由（TestClient）：無身分→401、錯角色（包括靈魂的 Owner，ADR-0377）→403、管理員 skill/mcp/scaffold→200 committed、驗證失敗→200+errors（非 500）、多餘欄位→422（`extra=forbid`）；`_require_creation_role` 純函式 gate 單測；`eval_scoring` 時評分拿到發起建立的身分（skill／mcp／scaffold 各 1，ADR-0244） |
 | `test_creation_smoke.py` | **M4**：sandbox creation stub支援modern discover及功能驗證。 |
 | `test_creation_scaffold_smoke.py` ⭐ | ADR-0069／0199：scaffold 生成 SDK v2 `MCPServer` stub，auto／legacy 皆真啟動並通過 SMOKE 握手（scaffold→create 端到端） |
 
@@ -1326,7 +1329,7 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_tool_loop_budget.py` | （ADR-0146）：工具輪預算取代 nudge 續圈——純文字回覆就結束回合；互動預設不限、無人在場一律有限（排程值＞全域保險絲＞保底 50）；額度用完不執行本輪工具、改走無工具收尾；每日配額只算無人在場的脈衝。ADR-0269 起 `test_interactive_multi_tool_rounds_unlimited_by_default`、`test_bounded_run_wraps_up_gracefully` 兩個測試的授權設定（patch 的 NameGrant）從只有 `vault_tools` 補成 `vault_tools`＋7 個檔案動詞（read、list、find、grep、write、edit、delete，常數 `_VAULT_TOOLS_WITH_SUCCESSORS`）；斷言不變，因為這兩個測試要驗的是預算與多輪行為：舊名 `vault_tools` 仍走 shim，只是新規則要求它的後繼動詞都在這一輪的清單上，否則回 `not_advertised` |
 | `test_soul_identity_handshake.py` | 靈魂身分握手：本地環境自動升級 DebugAgent |
 | `test_sse_auth_query.py` | SSE 認證與端點：驗證 EventSource token 降級驗證流程與連線完整性 |
-| `test_heartbeat_retrigger.py` ⭐ | ADR-0078：UI 一鍵重新觸發（擁有者 202＋自清單清除／非擁有者 403／會話 404；強制 Auto）；R-2c：Debugger 與靈魂自己 403、別的靈魂的對話 403（連兩個靈魂都擁有也一樣）、人類擁有者與 admin 在自己的對話照常以 Auto 跑；重跑的開始時間在派發前讀出、不傳初始提示（ADR-0322 PR 3） |
+| `test_heartbeat_retrigger.py` ⭐ | ADR-0078：UI 一鍵重新觸發（擁有者 202＋自清單清除／非擁有者 403／會話 404；強制 Auto）；R-2c：Debugger 與靈魂自己 403、別的靈魂的對話 403（連兩個靈魂都擁有也一樣）、人類擁有者與 admin 在自己的對話照常以 Auto 跑；重跑的開始時間在派發前讀出、不傳初始提示（ADR-0322 PR 3）；對話綁了別人的專案 403、那一筆留著，跑的那一輪也核對專案主人（ADR-0377） |
 | `test_process_group_kill.py` ⭐ | ADR-0078 P5d：`terminate_process_tree` 真殺以新行程群組啟動的子進程（平台相依） |
 | `test_isolation_linux.py` ⭐ | （Auto 的動態 shell：試用時的兩條指令在真執行器裡跑、隨機 300 條看得懂的指令和真的 bash 對照、bash 的內建指令與自帶變數和名單核對、經連結寫不出專案、降級後被拒；ADR-0375）（+4：只看不改的串接在真執行器裡 Auto、YOLO 都直接跑、YOLO 會寫檔的串接照舊不跑、降級後被拒，網路設定不安全時照 `net` 跳過；ADR-0371）（+1：刪除靈魂前的清除經真執行器清空自己的 home／tmp，權限被拿掉的資料夾也清、連結不跟；ADR-0272，marker `isolation_linux`；Windows 上整個模組算一個跳過；`TOUKA_REQUIRE_LANDLOCK=1` 時 Landlock 不可用、或 Fast Open／MPTCP 沒關就失敗而不是跳過；沒設時跳過並寫出原因，例如「網路設定不安全（net_tcp_fastopen），landlock 層不可用，且沒設 TOUKA_REQUIRE_LANDLOCK」）：真核心——pin 自測、讀寫區與唯讀執行區的 shebang、符號連結與硬連結設定檔略過、必要路徑錯誤的失敗標記、spec 上限、pin fd 重開仍被拒、繼承的 fd 被關、封鎖埠（共用規則集與自建）、讀不到 `/proc/1` 與父行程的 environ、信號與抽象 socket、PDEATHSIG（spawn 端先結束時不執行）；封鎖埠也擋 bind；pin 搬到 fd 100 以上、shell 重用低號 fd 不受影響；Fast Open 開著時自測照樣通過、另外回報 `net`，層級 none、原因不落到 `fs_9p`，人核准的隔離降級仍讀不到受保護的路徑；自測 fixture 隨機名稱；monitor 與 runner 端到端；終端與驗證指令讀不到其他代理人、soul、`.env`，專案根換成符號連結就拒絕，pytest 以專案根為 rootdir、資料夾裡子專案的 `testpaths` 照常；專案授權（Touka 目錄、名稱大小寫、上層 `pytest.ini`）；演化建置、驗證與 rlimit。在 Docker 跑：用 `tests/docker/Dockerfile.isolation-test`（建在 proxy 映像上）的一次性容器，`--network none`、`--sysctl net.ipv4.tcp_fastopen=0`（沒加時層級是 `net_tcp_fastopen`，靠 landlock 層的案例在設了 `TOUKA_REQUIRE_LANDLOCK=1` 時全部失敗）、`--init`（直接 `docker run … pytest` 時 pytest 是 PID 1，本來就會收養孤兒行程，伺服器沒設 `PR_SET_CHILD_SUBREAPER` 的退化會被蓋掉，setsid 的兩個案例照樣通過；加 `--init` 時 pytest 的 pid 是 7）、唯讀掛工作資料夾，直接指定 `tests/integration/test_isolation_linux.py`（寫 `tests/` 會收集到映像沒裝依賴的模組而中斷）；突變腳本 `tests/docker/isolation_mutations.py`（清單 38 項；腳本自己是 PID 1、pytest 是它的子行程，所以 `server_subreaper_off` 有沒有 `--init` 都會紅）。第 2 輪修正整合後（`wt/iso-c2` `75a3306f`）：hardened 與開發版各 44 passed，突變 27 項全紅；全量 pytest 10201 passed／8 skipped／6 failed（6 個 E1）。第 2 輪補修正 FE：hardened 與開發版（加 sysctl、設 REQUIRE）各 46 passed，突變 32 項全紅；不加 sysctl、沒設 REQUIRE（模擬 GitHub contracts job 原生執行，不能代替真的 runner）29 passed／17 skipped、都寫了原因；不加 sysctl、設 REQUIRE 時 17 failed。C2-2 +66：狀態 fd 指令寫不進去、失敗代碼經狀態 fd 送到、每次啟動照實讀網路設定、可信直譯器是 root 擁有；`repair_chain` 經 `/proc/self/fd` 對 O_PATH fd chmod、不跟連結、不修別人擁有與多連結的檔；權限自癒（代理人資料夾被鎖後檔案動詞自動恢復、append 不多寫一份、soul、快照與記憶庫備份不修、`ST/proxy` 與 `custom` 根由定期檢查修回）；執行器伺服器（真 unix socket：隔離內連不上控制通道、setsid 出去的行程被收、`max_seconds` 與斷線殺掉遠端群組、共用規則集擋連線與 bind、ipc 被改權限 5 秒內修回、設定有錯保持存活、同一個 ipc 不起第二個）；終端、驗證指令、演化經真的執行器（in-process）跑；9p 掃描快取與 inode；compose 的 healthcheck；CI 主機要達到 landlock 層。整合 10（`afaf46d7`）：加 sysctl、設 REQUIRE 112 passed；不加 sysctl、不設 REQUIRE 0 failed／94 passed／18 skipped（都帶 `[skip:…]` 標籤，就是 GitHub isolation job 的 pass A）。第 3 輪 +6（+8、−2）：啟動器自己設 NoNewPrivs、`oom_score_adj` 500、umask 022；執行器的兩個私有資料夾執行中被開成 777 時 5 秒內收回、停機時被改則重啟時先收回再服務（原本「state／ipc 有群組位元判 `private_dir`」的兩案因此拿掉）、是連結或不是自己擁有時不碰並判 `private_dir`。R3a（`a53d493d`）：加 sysctl、設 REQUIRE 118 passed，再加 `--init` 118 passed；不加 sysctl、不設 REQUIRE 0 failed／100 passed／18 skipped。第 4 輪 +2：重啟時 state 或 ipc 是 000 也先改回 0700 再服務（777 那兩案照舊）；執行中 `ctl.sock` 被改成 666 時 5 秒內收回 0600。R4a：加 sysctl、設 REQUIRE 120 passed，再加 `--init` 120 passed；不加 sysctl、不設 REQUIRE 0 failed／102 passed／18 skipped。R4c（修好突變腳本的 basetemp 之後）：120 passed，清單 33 項全紅（hardened 加 `--init`，跑一次），第 3、4 輪受影響的項目重驗都紅。執行器的端到端：`docker compose -p touka-iso-<名稱> -f tests/docker/isolation.compose.yml up --abort-on-container-exit --exit-code-from iso-client`（檢查腳本 `executor_check.py` 11 項、`landlock_proxy_check.py` 2 項，網路都是 internal、不連外）；C2-3 起加上 MCP stdio 案例（Landlock／executor 各 10）：真判定與 SDK discover/list/call、檔案隔離、200 KiB 與超限單行、EOF 恰好通知 owner 一次、三種關閉路徑收掉同群組孫行程、40 MiB stderr（超過讀取端的緩衝）、失敗代碼與三次嘗試、目標的 PDEATHSIG；U3e-1（`:u3e` 映像）：加 sysctl、設 REQUIRE 145 passed，再加 `--init` 145 passed；不加 sysctl、不設 REQUIRE 0 failed／105 passed／40 skipped；突變 38 項全紅。ADR-0292：代理人的檔案動詞（不跟隨連結）在個人空間、子資料夾或檔案被鎖住時經 `ResourceManager` 權限自癒，讀、編輯、列出當次成功，寫入、刪除下一次成功，不記成白名單外 |
 
@@ -1524,7 +1527,7 @@ python scripts/guard_all.py
 | 部署等價性 | `test_docker_deployment.py`、`guard_dependencies.py` |
 | Native NPM Build | `test_native_npm_guard.py`（Guard #25） |
 | 來回計算 SSOT | `test_sliding_window_service.py`（ADR-0036） |
-| 創建主權（Creation Sovereignty） | `guard_creation_sovereignty.py`（Guard #29，ADR-0069）：路由 Owner/admin 把關＋禁繞引擎直寫＋門面純度 |
+| 創建主權（Creation Sovereignty） | `guard_creation_sovereignty.py`（Guard #29，ADR-0069）：路由管理員把關＋禁繞引擎直寫＋門面純度 |
 | 權限對照（Permissions Registry） | `guard_permissions_registry.py`（Guard #32，ADR-0088）：permissions.json 角色工具權限必對應真實 `tool_registry`，防改名/移除後漂移 |
 | 依賴鎖檔 / 環境一致（Environment Parity） | `guard_environment_parity.py`（Guard #30，ADR-0071 amended by ADR-0117）：4個Python workspace members的base＋optional dependencies／dev group↔uv.lock逐項比對、installable member editable-source要求、Python版本一致與釘版政策（禁`>=`） |
 | 測試自癒與真實 ID 匿名化 | 測試前後自清洗與真實 ID 匿名化、動態模型降級防禦（ADR-0073） |
@@ -1711,6 +1714,7 @@ python scripts/guard_all.py
 | `e2e-real/model-switch.spec.ts` ⭐ | 實際驗證：和靈魂聊過的對話換成一般模型，下一則就不帶靈魂的人設；家對話選別的模型只跳說明，照樣能聊 |
 | `src/lib/__tests__/mentions.test.ts`、`src/components/ui/__tests__/MentionInput.test.tsx` | ADR-0363 PR 6：`@檔案` 的寫法、個數、附不了時怎麼說；選單什麼時候去讀清單、沒有符合的項目時 Enter 照常送出 |
 | `e2e-real/web-fetch.spec.ts` ⭐ | ADR-0363 PR 5 實際驗證：使用者寫過的網址才去抓，靈魂自己拼的被拒絕；勾了 `research` 就有 `web_fetch` |
+| `e2e-real/shared-conversation-project.spec.ts` ⭐ | ADR-0377 實際驗證：兩個一般帳號共同擁有一個靈魂、一段對話綁甲的專案；甲那一輪讀得到專案的檔，乙接著聊時工具說是別人的專案、拿不到內容，畫面看得出來；甲再聊一次照樣讀得到 |
 | `e2e-real/project-rules.spec.ts` ⭐ | ADR-0363 PR 4 實際驗證：專案根的 `AGENTS.md` 第一次請求就有；子資料夾那份等靈魂讀了裡面的檔才有 |
 | `e2e-real/project-on-computer.spec.ts` ⭐ | ADR-0378 實際驗證：專案的資料夾在使用者電腦上時，靈魂一開始就知道；指令與專案檔案直接說原因、不跳審批卡、不改在別的地方做 |
 | `ToukaChat/e2e-real/context-trim.spec.ts` ⭐ | ADR-0368 實際驗證：沙盒的 `model_context_windows.json` 把上限設小，同一個大檔讀三次，每一步都把上一份換成一句話、這一輪做完，畫面只有一則提示、帶總數 2，重新整理後還是一則 |
@@ -1753,6 +1757,8 @@ python scripts/guard_all.py
 | `e2e-real/busy-and-continue.spec.ts` ⭐ | ADR-0373 實際驗證：廠商忙線時看得到倒數、重新整理後接著數、等完就回答；倒數中按停止不再送；廠商要求等太久就停下、按「繼續」做完；回覆寫到輸出上限自動接著寫完、重新整理後還在 |
 | `e2e-real/turn-limits.spec.ts` ⭐ | ADR-0372 實際驗證：設定頁把一輪花費上限調到一步就到，做完那一步停下、原因與金額看得到、存檔有 `endedBy`，重新整理後還在，調回後按「繼續」做完；純文字接著寫 3 次仍到輸出上限有提示、重新整理後還在（會改全域設定，跑完還原） |
 | `e2e-real/stop-not-sent.spec.ts` ⭐ | ADR-0353 PR 7-0 實際驗證：停止沒送到後端時畫面說得出來、不會自己消失；「再停一次」真的停得掉；重新整理後接回那一輪、停止鈕還在，也停得掉 |
+| `e2e-real/stop-saved.spec.ts` ⭐ | ADR-0231 決定 6 實際驗證：按停止、後端停好了就存好停下來的那一則，不跳保存提示，下一則送得出去，重新整理後標示還在；等核准時停止寫「沒有執行」、沒有能按的卡，下一則也照實告訴靈魂 |
+| `e2e-real/phone-composer.spec.ts` | 手機寬度、靈魂名字很長時，輸入框的「傳送」「停止」「排隊」都在畫面裡 |
 | `src/lib/__tests__/visible_text.test.ts`、`src/hooks/settings/__tests__/useDevChannel.test.ts`、`useDevChannelHistory.test.ts`、`src/components/settings/tabs/__tests__/DevChannelSwitchCard.test.tsx`、`DevChannelReports.test.tsx`、`DevChannelAnnouncements.test.tsx`、`DevChannelTab.test.tsx` | ADR-0335 PR 2：開發者通道設定頁：每一類看不見的字元跳脫、回報與公告保留的空白不同；憑證只在記憶體、作廢或換人時清掉；打開與換人的確認文案條件、關閉直接送；錯誤碼對到訊息；不可信標示、純文字、最新的在上；讀不到或壞檔照實顯示；晚回來的舊請求不蓋新結果 |
 | `src/components/chat/__tests__/IncognitoHookNotice.test.tsx` ⭐ | ADR-0292 無痕提示：有 hook 才提示、一般對話不查、中途打開下一則就提示、查不到維持上次 |
 | `e2e/mcp-oauth.spec.ts` ⭐ | ADR-0206 P8-A Playwright：callback 當前 URL 無 state/code canary、local/session storage 與 console/message surface 無秘密、exact origin/source opaque message。 |

@@ -1,6 +1,6 @@
 """Feedback Router 整合測試（HAX G15/G6，ADR-0084）。
 
-驗證提交/還原/撤回端點與授權閘（檢視端點僅 Owner/admin）。沿用 conftest 的
+驗證提交/還原/撤回端點與授權閘（檢視全體回饋僅管理員）。沿用 conftest 的
 auth_client（預設 DebugAgent/Owner），符合「測試只碰 Debug/Dispatch 身分」。
 """
 
@@ -52,14 +52,13 @@ def test_dislike_with_reason_then_retract(auth_client):
     assert "m2" not in g2.json()["feedbacks"]
 
 
-def test_recent_is_owner_only(auth_client, mock_identity):
-    # 預設 Owner 可讀
-    assert auth_client.get("/v1/feedback/recent").status_code == 200
-    # 非 Owner（Manual）→ 403
-    app.dependency_overrides[get_verified_identity] = lambda: mock_identity(
-        agent_id="DebugAgent", role="Manual"
-    )
+def test_recent_is_admin_only(auth_client, mock_identity):
+    # 預設身分是靈魂的角色（Owner）：看不到所有人的回饋（ADR-0377）
     assert auth_client.get("/v1/feedback/recent").status_code == 403
+    for role, expected in (("Manual", 403), ("Debugger", 403), ("admin", 200)):
+        identity = mock_identity(agent_id="DebugAgent", role=role)
+        app.dependency_overrides[get_verified_identity] = lambda who=identity: who
+        assert auth_client.get("/v1/feedback/recent").status_code == expected, role
 
 
 def test_invalid_feedback_type_rejected(auth_client):

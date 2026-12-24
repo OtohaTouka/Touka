@@ -497,7 +497,7 @@ export function ChatArea({
               )}
             />
             <div className="flex items-center justify-between px-3 py-2 bg-transparent border-t border-border/30 overflow-hidden">
-              <div className="flex flex-wrap items-center gap-1">
+              <div className="flex min-w-0 flex-wrap items-center gap-1">
                 <input type="file" ref={fileInputRef} className="hidden" accept="image/*,text/*,.md,.markdown,.csv,.tsv,.json,.log,.xml,.yml,.yaml,.toml,.ini,.html,.css,.js,.jsx,.ts,.tsx,.py,.go,.rs,.java,.sh,.sql,.vue,.svelte,.pdf,.docx,.xlsx,.pptx" onChange={handleFileChange} />
                 <Button 
                   variant="ghost" 
@@ -561,7 +561,7 @@ export function ChatArea({
                 <div className="w-px h-4 bg-border/60 mx-1"></div>
                 
                 <Select value={selectedModel} onValueChange={handleModelChange}>
-                  <SelectTrigger aria-label={t('chat.chat_area.select_model')} className="h-8 bg-transparent border-none text-xs font-bold uppercase focus:ring-0 focus:ring-offset-0 cursor-pointer text-muted-foreground hover:text-primary hover:bg-primary/5 transition-all shadow-none px-2 w-auto gap-2">
+                  <SelectTrigger aria-label={t('chat.chat_area.select_model')} className="h-8 max-w-full bg-transparent border-none text-xs font-bold uppercase focus:ring-0 focus:ring-offset-0 cursor-pointer text-muted-foreground hover:text-primary hover:bg-primary/5 transition-all shadow-none px-2 w-auto gap-2">
                     <SelectValue placeholder={t('chat.chat_area.select_model')} />
                   </SelectTrigger>
                   <SelectContent className="bg-popover border-border">
@@ -582,7 +582,7 @@ export function ChatArea({
                 <EffortSelector session={currentSession} model={selectedModel} />
               </div>
               
-              <div className="flex items-center gap-2">
+              <div className="flex shrink-0 items-center gap-2">
                 {/* WCAG 4.1.3：串流開始/完成的 sr-only 宣告器——逐 token 不轟炸 SR，
                     僅在狀態切換時宣告（aria-live 不唸初始渲染、只唸後續變化） */}
                 <div role="status" className="sr-only">

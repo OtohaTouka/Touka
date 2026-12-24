@@ -47,6 +47,14 @@ describe('ToolStepTracker — P2b live output', () => {
     expect(container.querySelector('.text-status-warning')).toBeNull();
   });
 
+  it.each([['notRun', true], ['還在等', false]])('外掛的表單：%s時能不能按', (_kind, notRun) => {
+    render(<ToolStepTracker steps={[{
+      id: 'f1', tool: 'srv__ask', args: null, status: 'awaiting_approval', ...(notRun && { notRun: true }),
+      interaction: { execId: 'f1', kind: 'elicitation_form', message: '選一個', schema: {} },
+    }]} />);
+    expect(screen.queryAllByRole('button', { name: /送出並繼續|拒絕|取消/ })).toHaveLength(notRun ? 0 : 3);
+  });
+
   // 審查指出：上一則的步驟沒有核准資料，核准卡本來就不會出現，擋不住「沒有執行卻還畫核准卡」。
   // 這裡帶上畫面自己的核准資料（execId、倒數）：步驟一旦標成沒有執行，就不能再出現能按的卡。
   it('never shows a clickable approval card for a step a restart ended, even with approval data (ADR-0364)', () => {

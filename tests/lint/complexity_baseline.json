@@ -15,7 +15,7 @@
   "ToukaProxy/src/routers/heartbeat.py::_process_heartbeat_loop": 20,
   "ToukaProxy/src/routers/heartbeat.py::awaken_agent": 18,
   "ToukaProxy/src/routers/models.py::check_model_health": 16,
-  "ToukaProxy/src/routers/souls.py::update_soul": 23,
+  "ToukaProxy/src/routers/souls.py::update_soul": 22,
   "ToukaProxy/src/services/agent_detector.py::detect_target_agent": 19,
   "ToukaProxy/src/services/completion.py::complete_once": 19,
   "ToukaProxy/src/services/dispatcher.py::dispatch_request": 28,

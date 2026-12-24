@@ -115,14 +115,21 @@ export async function setChatHome(token: string, sessionId: string, agentId: str
   await call("POST", "/v1/ui/sessions/set_home", token, { session_id: sessionId, agent_id: agentId, is_home: true });
 }
 
-/** 根目錄放沙盒裡（`folder` 是沙盒裡的資料夾名）：相對路徑會落到後端的工作目錄。 */
+/** 換工作區的位置（只有管理員），回傳原本的；用完要換回去，後端是整批案例共用的。 */
+export async function switchWorkspace(adminToken: string, root: string): Promise<string> {
+  const before = await call<{ workspace_root: string }>("GET", "/v1/ui/settings/workspace", adminToken);
+  await call("POST", "/v1/ui/settings/workspace", adminToken, { workspace_root: root });
+  return before.workspace_root;
+}
+
+/** 根目錄放沙盒裡（`folder` 是沙盒裡的資料夾名，或另外建的暫存資料夾的完整路徑）：相對路徑會落到後端的工作目錄。 */
 export async function createProject(token: string, id: string, name: string, folder = "e2e-real-project"): Promise<void> {
   const sandboxRoot = process.env[ENV_SANDBOX_ROOT];
   if (!sandboxRoot) throw new Error(`${ENV_SANDBOX_ROOT} is not set`);
   await call("POST", "/v1/ui/projects/save", token, {
     id,
     name,
-    root_path: path.join(sandboxRoot, folder),
+    root_path: path.resolve(sandboxRoot, folder),
     description: "實際驗證用",
   });
 }

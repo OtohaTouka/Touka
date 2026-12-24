@@ -64,7 +64,8 @@ export function PresenceReminder({ sessionId, noticeArea, permit, permitButton }
     );
   }
 
-  const text = `chat.presence.${left > 0 ? 'warning' : 'lapsed'}${permit ? `_${permit}` : ''}`;
+  const stage = left > 0 ? 'warning' : 'lapsed';
+  const text = permit ? `chat.presence.${stage}_${permit}` : `chat.presence.${stage}`;
   const notice = (
     <section
       role="status"

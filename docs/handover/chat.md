@@ -6,7 +6,7 @@
 
 ## 現況
 
-- **等廠商的倒數（2026-12-23，ADR-0373，第二批 B2；分支 `claude/b2-b2-busy-continue`）**：`ProviderWaitNotice` 只在這則正在串流時顯示，截止時間在事件進樹前算好。實際驗證 `e2e-real/busy-and-continue.spec.ts`；e2e 的連線不串流，只有 429 會久等。順帶看到的既有行為：按停止後馬上送下一則，會先被「尚無法確認對話是否已保存」擋住、草稿留著（一般停止也一樣，這次沒改）。
+- **等廠商的倒數（2026-12-23，ADR-0373，第二批 B2；分支 `claude/b2-b2-busy-continue`）**：`ProviderWaitNotice` 只在這則正在串流時顯示，截止時間在事件進樹前算好。實際驗證 `e2e-real/busy-and-continue.spec.ts`；e2e 的連線不串流，只有 429 會久等。按停止後的保存提示已在 2026-12-24 修掉（ADR-0231 決定 6）。
 - **長回合與一輪花費（2026-12-23，ADR-0372，第二批 B1b；分支 `claude/b2-b1b-long-turns`）**：系統結束的一輪和 Touka 重開共用 `InterruptedTurnNotice`，標題看節點 `endedBy`；新增結束原因要同時改 `interruptedTurn.ts` 的 `SYSTEM_ENDS`、`InterruptedTurnNotice` 的標題、兩語翻譯與後端 `progress_events.SYSTEM_ENDS`（跨端測試會擋）。分頁關著時存下的那則有原因、沒有金額。網路斷一下會停在「不確定」、要重新整理才接得回來，排進 B3。實際驗證 `e2e-real/turn-limits.spec.ts` 會改全域的一輪花費上限，跑完還原。
 - **被打斷的那一輪與「繼續」（2026-12-22，ADR-0367，第二批 A2；分支 `claude/b2-a2-resume-interrupted`）**：`InterruptedTurnNotice` 放在被打斷那則上方；按「繼續」經 `ChatProvider.handleContinue`（讀存檔 → `useContinueTurn` → 再讀 → 照重新產生沿用提示那則送）；判斷只在 `lib/chat/interruptedTurn.ts`：`canContinue` 和後端 `continuable` 同條件；`isContinuePrompt` 比後端 `is_continue_prompt` 寬（不比對字），只管畫面；`CONTINUE_ORIGIN` 有雙端契約測試。用對話綁的靈魂送，不看模型選單。側欄 `InterruptedRunsNotice` 對 `kind: "turn"` 給「開啟對話」。實際驗證 `e2e-real/restart-continue.spec.ts` 會重開後端（`RunningBackend.restart`，沙盒改由 harness 建與清），串行。更新 Docker 後才看得到。
 - **子代理做了什麼（2026-12-17，ADR-0359 PR 3；在 `dev`）**：子代理卡片的每一項下面多一塊步驟與完整輸出，只能看。資料只經 `hooks/useSubagentRun.ts`（打開才讀、跑的時候每 3 秒、看不見時不讀），顯示在 `SubagentSteps.tsx`；工具步驟的一列搬到 `ToolStepRow.tsx`，主代理和子代理共用。
@@ -33,7 +33,7 @@
 - **網頁版家對話不再重複送給模型（2026-10-29）**：網頁版一般（非無痕）聊天、目前對話就是家對話時，SoulLayer 不再插家對話（前端送的就是這個對話完整的線性路徑）；條件是請求帶 persistent `ui_persistence` 且路由核准 `ui_authorized`，兩者都要。子對話、SNS 家對話模式、IDE 與沒帶 `ui_persistence` 的請求照舊插入。約定寫在 PROXY／CHAT／MEMORY_INTERFACE：前端改成只送最近幾輪之前要先改後端。
 - **首次設定精靈改密碼後請重新登入、登入後接續（2026-10-23，ADR-0053 補記）**：第 2 步改完密碼不再直接前進（舊卡已被撤銷，ADR-0144），改請使用者重新登入；接續點存在瀏覽器（`useSetupResume`，1 小時、用過即刪），同一位管理員登入且還有沒設定完的項目時精靈開在下一步，登入頁看到有效接續點會說明。非臨時密碼時第 2 步可「保留目前密碼」；第 7 步會重讀狀態。只改 ToukaChat；登入頁其餘文字仍是寫死的英文（原本就這樣）。尚未部署。
 
-- **模型失敗之後不用按按鈕（2026-11-06，ADR-0231 決定 6，路線圖 3c）**：後端回「生成失敗、沒寫」，畫面用 user 保存的版本把失敗那則（含「這一輪回覆失敗」標示）存一次，不跳保存提示；另一個裝置先改過時照舊提示。換靈魂那一輪、或這一輪的工具先改過對話（例如啟用技能）時模型失敗，照舊提示（ADR-0276）；按「停止」可能也會跳同一組提示（讀程式推測，這次沒改）。
+- **模型失敗之後不用按按鈕（2026-11-06，ADR-0231 決定 6，路線圖 3c）**：後端回「生成失敗、沒寫」，畫面用 user 保存的版本把失敗那則（含「這一輪回覆失敗」標示）存一次，不跳保存提示；另一個裝置先改過時照舊提示。換靈魂那一輪、或這一輪的工具先改過對話（例如啟用技能）時模型失敗，照舊提示（ADR-0276）；這兩種情況按「停止」也照舊提示；停止沒送到、別的分頁按的停止、回覆剛好寫完或對話剛被別處改過時也是，其餘按停止不再跳（2026-12-24）。
 
 ## 也和這裡有關
 

@@ -1280,7 +1280,8 @@ async def execute_command(
     )
     project_id = await session_project_id(ctx, session_id)
     project_root = await session_project_root(ctx, session_id)
-    # 讀完才問：讀到一半才指到電腦上、或剛才那一次讀不到，都不會改在個人空間跑（ADR-0378）
+    # 讀完才問：讀到一半才變成別人的專案、才指到電腦上，或剛才那一次讀不到，都不會改在個人空間跑
+    # （ADR-0377、0378）
     if refused := await project_error(ctx, session_id, found=(project_id, project_root)):
         return refused
     owner = call_owner(identity, ctx, session_id, project_id, project_root, since)

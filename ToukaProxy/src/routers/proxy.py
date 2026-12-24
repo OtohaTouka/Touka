@@ -8,12 +8,13 @@ from fastapi import APIRouter, Depends, HTTPException, Request  # noqa: TC002
 from src.adapters.schemas import AnthropicRequest, OpenAIChatRequest  # noqa: TC001
 from src.core.exceptions import ErrorCode, ToukaException
 from src.handlers.adapters.base import THINKING_PROFILE_KEY, ThinkingProfile
+from src.middleware.layers.monitor import turn_session_id
 from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity  # noqa: TC001
 from src.models.session_persistence import FailedResult
 from src.routers.models import list_all_models
 from src.routers.ui_sessions import _can_access_project, _can_access_session
-from src.services.authorization_gateway import require_authenticated
+from src.services.authorization_gateway import project_requester, require_authenticated
 from src.services.auto_reviewer import BreakerScope
 from src.services.away_permits import away_permits
 from src.services.completion import PURPOSE_INLINE_COMPLETION, thinking_profile_for
@@ -22,11 +23,17 @@ from src.services.model_manager import model_manager
 from src.services.project_place import REQUESTED_PROJECT
 from src.services.proxy_service import process_proxy_request
 from src.services.running_commands import TURN_MARK_KEY
-from src.utils.async_db import PLACEHOLDER_PROJECT_ID, SessionPersistenceError, session_service
+from src.utils.async_db import (
+    PLACEHOLDER_PROJECT_ID,
+    SessionPersistenceError,
+    canonical_agent_id,
+    session_service,
+)
 from src.utils.auth_mode import request_is_incognito
 from src.utils.away_permit import AWAY_PERMIT
 from src.utils.mcp_request_identity import is_group_model
 from src.utils.presence import TURN_BREAKER_SCOPE, TURN_PRESENCE, TurnPresence
+from src.utils.project_rules_db import read_project_owner
 from src.utils.time_utils import get_current_epoch
 
 logger = logging.getLogger(__name__)
@@ -96,6 +103,41 @@ def _apply_chat_request_context(
     ctx["mcp_dispatcher"] = request.mcp_dispatcher
 
 
+async def _authorize_request_session(
+    request: OpenAIChatRequest | AnthropicRequest, ctx: PipelineContext, identity: AgentIdentity
+) -> None:
+    """請求帶的對話編號（本文或兩個標頭）要是這個人能用的，兩個聊天端點最先檢查（ADR-0377）.
+
+    不能用 → 403；不存在 → 照舊當新對話；讀不到是誰的 → 不放行。無痕不存檔，但會佔住這個編號，
+    一樣要查（ADR-0372）。對話綁的專案另外核對主人（``isolation.policy``），這裡只記要核對誰。
+    """
+    ctx["session_project_requester"] = project_requester(identity)
+    session_id = turn_session_id(request, ctx["headers"])
+    if session_id is None:
+        return
+    try:
+        bound = await session_service.session_binding(session_id)
+    except SessionPersistenceError:
+        raise ToukaException(ErrorCode.SESSION_SAVE_FAILED) from None
+    if bound is None:
+        return
+    # 舊前綴的寫法是同一個靈魂：正規化再比
+    soul = canonical_agent_id(AgentIdentity(agent_id=bound.agent_id)) if bound.agent_id else None
+    if not _can_access_session(identity, soul, bound.owner_user_id):
+        logger.warning("Refused a turn in a conversation %s cannot use", identity.agent_id)
+        raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
+
+
+async def _owner_was_unread(identity: AgentIdentity, project_id: str) -> bool:
+    """剛才說看不到，其實是讀不到主人（``_can_access_project`` 兩種都回 False）：再嚴格讀一次."""
+    try:
+        owner = await read_project_owner(project_id)
+    except Exception:
+        logger.exception("Could not read who owns the requested project")
+        return True
+    return identity.is_human and owner == identity.agent_id
+
+
 async def _authorize_request_project(
     request: OpenAIChatRequest | AnthropicRequest,
     ctx: PipelineContext,
@@ -131,6 +173,8 @@ async def _authorize_request_project(
         )
         return
     logger.warning("Dropped a request project %s cannot read", identity.agent_id)
+    if await _owner_was_unread(identity, project_id):
+        ctx[REQUESTED_PROJECT] = project_id
     request.project_id = None
 
 
@@ -173,13 +217,6 @@ async def _authorize_ui_persistence(
         # 離開許可（ADR-0374）：沒開也放，跑到一半才開的才看得到；群聊、無痕、別人的對話不放
         if session.get("owner_user_id") == identity.agent_id and not is_group_model(request.model):
             ctx[AWAY_PERMIT] = away_permits.handle(request.session_id, identity.agent_id)
-    else:  # 無痕不存檔，但會佔住這個編號：別人的對話一樣不行（ADR-0372）
-        try:
-            bound = await session_service.session_binding(request.session_id)
-        except SessionPersistenceError:
-            raise ToukaException(ErrorCode.SESSION_SAVE_FAILED) from None
-        if bound and not _can_access_session(identity, bound.agent_id, bound.owner_user_id):
-            raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
     ctx["ui_requester"] = identity
     ctx["ui_authorized"] = True
 
@@ -196,6 +233,7 @@ async def proxy_anthropic_messages(
     ctx_dict = fast_request.app.state.context.copy()
     ctx = PipelineContext(**ctx_dict)
     _apply_chat_request_context(ctx, request, fast_request, identity)
+    await _authorize_request_session(request, ctx, identity)
     await _authorize_request_project(request, ctx, identity)
 
     await _authorize_ui_persistence(request, ctx, identity)
@@ -221,6 +259,7 @@ async def proxy_chat_completions(
     ctx_dict = fast_request.app.state.context.copy()
     ctx = PipelineContext(**ctx_dict)
     _apply_chat_request_context(ctx, request, fast_request, identity)
+    await _authorize_request_session(request, ctx, identity)
     await _authorize_request_project(request, ctx, identity)
     await _authorize_ui_persistence(request, ctx, identity)
     return await process_proxy_request(request, ctx, is_anthropic=False)

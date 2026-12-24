@@ -284,9 +284,7 @@ async def test_a_settings_import_preview_fires_nothing(hooks, monkeypatch):
 async def test_a_hub_entry_that_could_not_be_installed_fires_nothing(hooks, monkeypatch):
     hub = MagicMock(install=AsyncMock(return_value={"status": "invalid_entry", "hub_id": "x"}))
     monkeypatch.setattr(mcp_router, "MCPHubService", lambda **_kwargs: hub)
-    response = await mcp_router.install_mcp_from_hub(
-        MagicMock(hub_id="x", env_vars={}), MagicMock(is_owner_or_admin=lambda: True)
-    )
+    response = await mcp_router.install_mcp_from_hub(MagicMock(hub_id="x", env_vars={}), _ADMIN)
     assert response.status_code == 422
     await asyncio.sleep(0.05)
     assert hooks.http.calls == []

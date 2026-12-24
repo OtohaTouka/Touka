@@ -21,13 +21,17 @@ export type SystemEnd = (typeof SYSTEM_ENDS)[number];
 export const isSystemEnd = (value: unknown): value is SystemEnd => (SYSTEM_ENDS as readonly unknown[]).includes(value);
 
 /** 一輪停下時的一個步驟；和後端 interrupted_turn.py 的 `_marked_step` 相同（共用黃金案例 turnEndedSteps.golden.json）。 */
-function endedStep(step: ToolStep): ToolStep {
+export function endedStep(step: ToolStep): ToolStep {
   const awaiting = step.status === 'awaiting_approval';
   if (step.status === 'running' || (awaiting && step.approval?.decision === 'approved')) {
     return { ...step, status: 'running', resultUnknown: true };
   }
   return awaiting ? { ...step, notRun: true } : step;
 }
+
+/** 這一頁先斷了線、那一輪後來才停：中間批准過沒有、做完沒有都不知道，沒做完的都算結果不明（被拒絕、已經標過的照舊）。 */
+export const lostTrackStep = (step: ToolStep): ToolStep =>
+  endedStep(step.status === 'awaiting_approval' && !step.approval?.decision && !step.notRun ? { ...step, status: 'running' } : step);
 
 /** 系統結束了這一輪：在那則回覆記下原因與沒做完的步驟。這份之後會整份蓋掉後端存的，所以標法要一樣。 */
 export function markTurnEnded(tree: TreeHistory, id: string, endedBy: SystemEnd): TreeHistory {

@@ -363,17 +363,17 @@ def test_legacy_soul_route_brain_reads_as_not_set(legacy):
 
 def test_legacy_soul_route_brain_makes_chat_ask_for_a_model(auth_client, global_test_sandbox):
     """舊值不偷換成寫死模型：聊天回 409 AGENT_BRAIN_NOT_SET，不分派。"""
-    soul_dir = Path(global_test_sandbox) / "soul" / "DebugAgent"
+    soul_dir = Path(global_test_sandbox) / "soul" / "BrainSoul"
     soul_dir.mkdir(parents=True, exist_ok=True)
-    (soul_dir / "soul.md").write_text("I am DebugAgent", encoding="utf-8")
+    (soul_dir / "soul.md").write_text("I am BrainSoul", encoding="utf-8")
     (soul_dir / "config.json").write_text('{"is_toukasoul": true}', encoding="utf-8")
-    set_active_brain(AgentIdentity(agent_id="DebugAgent"), "ToukaSoulDebugAgent")
+    set_active_brain(AgentIdentity(agent_id="BrainSoul"), "ToukaSoulBrainSoul")
     dispatch = AsyncMock(return_value={"ok": True})
     with patch("src.services.proxy_service.dispatch_request", dispatch):
         response = auth_client.post(
             "/v1/chat/completions",
-            json={"model": "DebugAgent", "messages": [{"role": "user", "content": "hi"}]},
-            headers={"X-Touka-Soul-ID": "DebugAgent"},
+            json={"model": "BrainSoul", "messages": [{"role": "user", "content": "hi"}]},
+            headers={"X-Touka-Soul-ID": "BrainSoul"},
         )
     assert response.status_code == 409, response.text
     assert response.json()["detail"]["code"] == "AGENT_BRAIN_NOT_SET"
