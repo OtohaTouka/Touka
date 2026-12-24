@@ -413,6 +413,28 @@ async def test_a_busy_moment_does_not_waste_his_approval(
     assert ran or _reason(said) == "folder_unclear"
 
 
+async def test_the_last_look_waits_a_little_for_the_database(
+    rig: LocalRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """開跑前剛好忙一下：每一眼都會稍等再問，不是連問幾次就把人按的核准作廢."""
+    left: list[int] = []
+
+    def project_of(session: str) -> Any:
+        if left:
+            left.pop()
+            raise OSError
+        return async_db.conversation_project(session)
+
+    async def busy_for_a_while() -> None:
+        # 不等的話，從頭問幾次加上最後一次就用完了
+        left[:] = [1] * (execution_module.LAST_LOOKS + 2)
+
+    monkeypatch.setattr(access_module, "conversation_project", project_of)
+    rig.helper.before_confirm = busy_for_a_while
+    assert "exit code 0" in await rig.run()
+    assert rig.helper.answers == [True]
+
+
 @pytest.mark.parametrize("busy", [True, False])
 async def test_the_last_look_before_it_starts(rig: LocalRig, busy: bool) -> None:
     """按了核准、要開跑的那一刻：專案把它拿掉了是不要；查不到是稍後再試，兩種都沒有跑."""
