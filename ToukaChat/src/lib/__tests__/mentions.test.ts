@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { canMention, extractMentionPaths, MAX_MENTIONED_FILES, MAX_TRIED, pickMention, resolveMentions, typingMention } from "../mentions";
+import i18n from "@/lib/i18n";
+import { canMention, extractMentionPaths, MAX_MENTIONED_FILES, MAX_TRIED, noFilesText, pickMention, resolveMentions, typingMention } from "../mentions";
 
-const { files, refused, asked } = vi.hoisted(() => ({
+const { files, refused, asked, away } = vi.hoisted(() => ({
   files: {} as Record<string, string>, refused: {} as Record<string, string>, asked: [] as string[],
+  away: { now: false },
 }));
 
 vi.mock("../connections", () => ({
@@ -11,6 +13,7 @@ vi.mock("../connections", () => ({
     asked.push(url);
     expect(options.signal).toBeInstanceOf(AbortSignal); // 卡住的檔不能讓訊息永遠送不出去
     const path = new URL(url, "http://x").searchParams.get("path") ?? "";
+    if (away.now) return Response.json({ detail: { code: "PROJECT_ON_COMPUTER" } }, { status: 409 });
     if (path in files) return Response.json({ path, text: files[path] });
     return Response.json({ detail: { reason: refused[path] ?? "missing" } }, { status: 422 });
   },
@@ -18,6 +21,7 @@ vi.mock("../connections", () => ({
 
 beforeEach(() => {
   asked.length = 0;
+  away.now = false;
   for (const table of [files, refused]) for (const name of Object.keys(table)) delete table[name];
 });
 
@@ -52,6 +56,13 @@ describe("extractMentionPaths", () => {
     "正在打的「%s」", (before, typing) => { expect(typingMention(before)).toBe(typing); });
 });
 
+describe("noFilesText：專案在電腦上", () => {
+  it.each([
+    ["一般對話", { agent_id: "Fay" }, "no_mention"], ["還沒選靈魂", undefined, "no_mention"],
+    ["群聊", { agent_id: "toukagroup" }, "no_mention_apart"], ["無痕", { incognito: true }, "no_mention_apart"],
+  ])("%s", (_name, session, key) => { expect(noFilesText(i18n.t, session)).toBe(i18n.t(`projects.place.${key}`)); });
+});
+
 describe("canMention：檔名選了就變成你說的話", () => {
   it.each([
     ["docs/todo.md", true], ["文件/my notes.md", true], ["app/[id]/page.tsx", true],
@@ -82,13 +93,21 @@ describe("resolveMentions", () => {
     expect(found.notAttached).toEqual(["no.md", "Makefile"]);
   });
 
+  it("專案在電腦上：說是這個原因；不像檔名的照樣不提", async () => {
+    away.now = true;
+    const found = await resolveMentions("@小明 看 @no.md，npm i @types/node", "p1");
+    expect(found).toEqual({ text: "@小明 看 @no.md，npm i @types/node", notAttached: ["no.md"], onComputer: true });
+    away.now = false;
+    expect((await resolveMentions("看 @no.md", "p1")).onComputer).toBe(false);
+  });
+
   it("手打時後面直接接中文：附不上，但要說", async () => {
     files["todo.md"] = "x";
     expect((await resolveMentions("看 @todo.md的第二段", "p1")).notAttached).toEqual(["todo.md的第二段"]);
   });
 
   it("沒綁專案就不去讀", async () => {
-    expect(await resolveMentions("看 @a.md")).toEqual({ text: "看 @a.md", notAttached: [] });
+    expect(await resolveMentions("看 @a.md")).toEqual({ text: "看 @a.md", notAttached: [], onComputer: false });
     expect(asked).toEqual([]);
   });
 

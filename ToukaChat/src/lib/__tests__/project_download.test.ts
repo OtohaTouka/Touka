@@ -71,6 +71,13 @@ describe('projectDownloadFailureText', () => {
     );
   });
 
+  it('已經改到電腦上（先存了才確認下載）→ 說要改回來，不叫人再試', () => {
+    expectBothLanguages('projects.projects_view.download_on_computer');
+    expect(projectDownloadFailureText(t, { code: 'PROJECT_ON_COMPUTER' })).toBe(
+      i18n.t('projects.projects_view.download_on_computer'),
+    );
+  });
+
   it('資料夾不在 → 下載用的說明（不是登記用的）', () => {
     expectBothLanguages('projects.projects_view.download_folder_missing');
     expect(projectDownloadFailureText(t, { code: 'PROJECT_FOLDER_MISSING' })).toBe(

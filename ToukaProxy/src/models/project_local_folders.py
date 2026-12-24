@@ -38,6 +38,22 @@ class ProjectFolders(_Strict):
         return self
 
 
+class NoDownload(BaseModel):
+    """不能從網頁下載的原因；和按下載時回的錯誤一樣。``SYSTEM_ERROR`` 是查不出來."""
+
+    code: str
+    reason: str | None = None
+
+
+class LeavingTouka(BaseModel):
+    """改到電腦上之後，這裡下載不了、形象讀不到：先說現在能不能下載、哪些靈魂的形象在裡面."""
+
+    no_download: NoDownload | None = Field(
+        description="空的是沒有看到不能下載的原因；數量與大小的上限要打包時才知道"
+    )
+    avatar_of: list[str]
+
+
 class ProjectPlaceView(BaseModel):
     """專案的資料夾在哪裡，給專案主人改的時候看；``seen`` 送回來比對有沒有被改過."""
 
@@ -51,6 +67,9 @@ class ProjectPlaceView(BaseModel):
         description="在 Touka 裡的位置；現在在電腦上時是原本的位置，改回來時填好用"
     )
     seen: str
+    leaving: LeavingTouka | None = Field(
+        default=None, description="只有現在在 Touka 裡、而且能改到電腦上的人（管理員）才有"
+    )
 
 
 class ProjectPlaceWish(_Strict):

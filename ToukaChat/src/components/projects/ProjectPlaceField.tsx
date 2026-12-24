@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import type { LocalHelperFolders } from '@/hooks/settings/useLocalHelperFolders';
 import { MAX_PROJECT_FOLDERS, withFolder, type PlaceDraft, type PlaceEdit } from '@/lib/project_place';
 import type { ProjectFolder } from '@/lib/types';
+import { HelperSettingsLink } from './HelperSettingsLink';
 import { helperNotice, openFolders, shownFolders, wayOf, type ShownFolder } from './computer_folders';
 
 const LABEL_CLASS = "text-xs font-bold uppercase tracking-wider text-muted-foreground";
@@ -97,6 +98,7 @@ export function ProjectComputerField({ draft, before, read, missing, focusRef, o
                 {missing && <p role="alert" className="text-sm text-destructive">{missing}</p>}
                 {full && <p className={NOTE_CLASS}>{t('projects.place.limit', { max: MAX_PROJECT_FOLDERS })}</p>}
                 <p id="project-folders-help" className={`${NOTE_CLASS} whitespace-pre-line`}>{t('projects.place.folders_help')}</p>
+                <HelperSettingsLink />
             </fieldset>
             {pickMain && (
                 <fieldset className="space-y-2" aria-describedby="project-main-help">

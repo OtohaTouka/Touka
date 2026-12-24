@@ -11,17 +11,19 @@ import { pickMention, typingMention } from "@/lib/mentions";
 interface MentionInputProps extends React.TextareaHTMLAttributes<HTMLTextAreaElement> {
   /** 這段對話的專案：`@` 列出它的檔案；沒綁就只有 `@codebase`。 */
   projectId?: string;
+  /** 專案的檔案帶不了（在使用者的電腦上，ADR-0378）時要說的話；有這句就不去讀清單。 */
+  noFiles?: string;
 }
 
 const CODEBASE = "codebase";
 const MAX_SHOWN_FILES = 10;
 
-export function MentionInput({ value, onChange, onKeyDown, className, projectId, ...props }: MentionInputProps) {
+export function MentionInput({ value, onChange, onKeyDown, className, projectId, noFiles, ...props }: MentionInputProps) {
   const { t } = useTranslation();
   const [showMentions, setShowMentions] = useState(false);
   const [mentionQuery, setMentionQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
-  const projectFiles = useProjectFilePaths(projectId, showMentions);
+  const projectFiles = useProjectFilePaths(noFiles ? undefined : projectId, showMentions);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -32,7 +34,9 @@ export function MentionInput({ value, onChange, onKeyDown, className, projectId,
     ...projectFiles.filter(path => path.toLowerCase().includes(query)).slice(0, MAX_SHOWN_FILES),
   ];
   // 沒有可選的就當沒開：Enter 照常送出。輸入框被外面清空或換掉（送出、切換對話）也算關了
-  const menuOpen = showMentions && items.length > 0 && String(value ?? "").includes(`@${mentionQuery}`);
+  const typing = showMentions && String(value ?? "").includes(`@${mentionQuery}`);
+  const menuOpen = typing && items.length > 0;
+  const noteOpen = typing && !!noFiles;
 
   const selectedRowRef = useRef<HTMLDivElement>(null);
   useEffect(() => { selectedRowRef.current?.scrollIntoView?.({ block: "nearest" }); }, [selectedIndex, menuOpen]);
@@ -43,11 +47,11 @@ export function MentionInput({ value, onChange, onKeyDown, className, projectId,
 
     const selectionStart = e.target.selectionStart;
     const textBeforeCursor = val.slice(0, selectionStart);
-    const typing = typingMention(textBeforeCursor);
+    const mention = typingMention(textBeforeCursor);
 
-    if (typing !== null) {
+    if (mention !== null) {
       setShowMentions(true);
-      setMentionQuery(typing);
+      setMentionQuery(mention);
       setSelectedIndex(0);
       
       // 計算彈出視窗位置 (簡化版：僅放在上方)
@@ -91,6 +95,8 @@ export function MentionInput({ value, onChange, onKeyDown, className, projectId,
       } else if (e.key === "Escape") {
         setShowMentions(false);
       }
+    } else if (noteOpen && e.key === "Escape") {
+      setShowMentions(false);
     } else {
       if (onKeyDown) onKeyDown(e);
     }
@@ -98,7 +104,8 @@ export function MentionInput({ value, onChange, onKeyDown, className, projectId,
 
   return (
     <div className="relative w-full" ref={containerRef}>
-      {menuOpen && (
+      {noFiles && <p role="status" className="sr-only">{noteOpen && noFiles}</p>}
+      {(menuOpen || noteOpen) && (
         <div
           onMouseDown={e => e.preventDefault()} // 不讓輸入框失焦，清單才不會先關掉
           className="absolute bottom-full left-0 mb-2 w-full max-w-md bg-popover border border-border rounded-xl shadow-2xl z-[500] overflow-hidden animate-in fade-in slide-in-from-bottom-2 duration-200"
@@ -129,6 +136,7 @@ export function MentionInput({ value, onChange, onKeyDown, className, projectId,
                 </div>
               </div>
             ))}
+            {noteOpen && <p aria-hidden className="px-3 py-2 text-xs text-foreground">{noFiles}</p>}
           </div>
         </div>
       )}

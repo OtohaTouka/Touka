@@ -78,7 +78,8 @@ vi.mock('../RunningSubagentsContext', () => ({
     return children;
   },
 }));
-vi.mock('@/lib/providers/ProjectProvider', () => ({ useProjects: () => ({ projects: [] }) }));
+const projects = vi.hoisted(() => ({ list: [] as { id: string; name: string; on_computer?: boolean }[] }));
+vi.mock('@/lib/providers/ProjectProvider', () => ({ useProjects: () => ({ projects: projects.list }) }));
 vi.mock('@/hooks/useFeedback', () => ({
   useFeedback: () => ({ feedbackState: {}, submit: vi.fn() }),
 }));
@@ -112,7 +113,7 @@ vi.mock('../AwayPermitDock', () => ({ AwayPermitDock: () => null }));
 const taskListSync = vi.hoisted(() => vi.fn());
 vi.mock('@/hooks/useTaskList', () => ({ useTaskListSync: taskListSync }));
 vi.mock('@/components/ui/MentionInput', () => ({
-  MentionInput: () => <textarea data-testid="mention-input" />,
+  MentionInput: ({ noFiles }: { noFiles?: string }) => <textarea data-testid="mention-input" data-no-files={noFiles} />,
 }));
 vi.mock('@/components/ui/select', () => ({
   Select: ({ onValueChange, children }: { onValueChange: (id: string) => void; children: React.ReactNode }) => (
@@ -367,6 +368,24 @@ describe('ChatArea 群聊旗標（ADR-0342）', () => {
     models.selected = model;
     renderChatArea();
     expect(groupFlag()).toBe(expected);
+  });
+});
+
+describe('ChatArea 的 @（ADR-0378）：專案在電腦上時帶不了檔案', () => {
+  const said = () => screen.getByTestId('mention-input').getAttribute('data-no-files');
+  afterEach(() => { projects.list = []; models.selected = 'm1'; });
+
+  it.each([
+    ['Touka 裡的專案', false, 'm1', {}, null],
+    ['電腦上的', true, 'm1', {}, 'projects.place.no_mention'],
+    ['新對話還沒送第一則，選了群聊', true, 'ToukaGroup', {}, 'projects.place.no_mention_apart'],
+    ['原本是群聊，換成靈魂', true, 'm1', { agent_id: 'ToukaGroup' }, 'projects.place.no_mention'],
+    ['無痕', true, 'm1', { incognito: true }, 'projects.place.no_mention_apart'],
+  ])('%s', (_name, on_computer, model, session, expected) => {
+    projects.list = [{ id: 'p1', name: 'P', on_computer }];
+    models.selected = model;
+    renderChatArea({ project_id: 'p1', ...session });
+    expect(said()).toBe(expected);
   });
 });
 
