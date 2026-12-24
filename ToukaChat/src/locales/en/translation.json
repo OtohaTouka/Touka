@@ -3038,6 +3038,7 @@
       "download_in_progress": "Packing…",
       "download_failed": "Failed to download the project. Try again in a little while.",
       "download_not_allowed": "Only the project's owner can download it (an old project without an owner is for admins only).",
+      "download_on_computer": "This project's files are on the computer now. Move it back into Touka to download it.",
       "download_folder_missing": "This project's folder isn't in the project space.",
       "download_reasons": {
         "not_dedicated_space": "Only projects in the dedicated project space (touka-projects) can be downloaded from the web page.",
@@ -3071,7 +3072,7 @@
       },
       "folders_label": "Folders to use",
       "nothing_open": "The helper has no open folders yet. Open one in the helper's main window first.",
-      "folders_help": "In this project's conversations, all your souls can use the folders you tick, without choosing souls in the settings (not souls you share with someone else). If a folder is not listed, open it in the helper's main window first.\nTo write Python programs or set up an environment, choose a folder that can run programs. Projects that need npm or git should stay in Touka for now.",
+      "folders_help": "In this project's conversations, all your souls can use the folders you tick, without choosing souls in the settings (not souls you share with someone else). If a folder is not listed, open it in the helper's main window first.\nTo write Python programs or set up an environment, choose a folder that can run programs. Projects that need npm or git should stay in Touka for now.\nThe files stay on the computer: this page cannot list or download them, and @ cannot bring them into a message.",
       "limit": "A project can use at most {{max}} folders.",
       "main_label": "Main folder",
       "main_help": "Souls use the main folder unless you say otherwise.",
@@ -3085,7 +3086,13 @@
       },
       "notice": {
         "moved": "Before changing the folder, wait for replies and background commands still running in this project: a command that already started can still reach the old folder. After the change: files are not moved, and new actions only touch the new folder; \"no need to ask again\" entries and permissions you gave earlier no longer count, even if you change it back; in the dedicated project space, tool leftovers (HOME) from the new folder's last use are cleared.",
-        "to_computer": "Files in Touka are neither moved nor deleted, but after this change you cannot see or download them here until you change it back. To keep a copy, press Download on the project's card first. Souls can no longer use container commands in this project, and running ones stop. Things that need no more asking and away permits end, and do not come back if you change it back.",
+        "to_computer": "Files in Touka are neither moved nor deleted, but after this change you cannot see or download them here until you change it back. Souls can no longer use container commands in this project, and running ones stop. Things that need no more asking and away permits end, and do not come back if you change it back.",
+        "download_first": "To keep a copy, download it now (only files that git tracks; too many or too large files are refused once you press it).",
+        "cannot_download": "It cannot be downloaded from here now: {{why}}",
+        "copy_yourself": "To keep a copy, copy it yourself from the registered location, \"{{root}}\".",
+        "copy_from_docker": "The files are in the project space inside Docker, where File Explorer cannot see them. To keep a copy, take them out with docker compose cp as the \"dedicated project space\" section of README_QUICKSTART describes.",
+        "leaving_unknown": "Touka cannot tell right now whether this project can be downloaded or whether a soul's look is kept in it. Close this and press Edit again to check once more.",
+        "avatar": "The look of {{souls}} is kept in this project. After the change it cannot be read, so the look disappears until you move the project back to where it was.",
         "to_touka": "Files on the computer are neither moved nor deleted. Things that need no more asking and away permits end, and do not come back if you change it back.",
         "stops": "Programs that souls run in a folder you take out will stop, unless that folder was also given to the soul.",
         "none_left": "With no folders left, you must choose again before the project can be used. It does not go back into Touka."
@@ -3112,6 +3119,10 @@
         "lease_stuck": "The lease cannot be used right now (paused, or its state is not known). Local helper in the settings says why.",
         "lease": "To run programs, start a lease first: right-click the helper icon at the bottom right and choose “開始租約” (Start lease)."
       },
+      "open_settings": "Open the Local helper settings (new tab)",
+      "no_mention": "This project's files are on the computer, so @ cannot bring them in. Write the file name and ask the soul to look at it.",
+      "no_mention_apart": "This project's files are on the computer, so @ cannot bring them in. Souls in group and incognito chats cannot use them either.",
+      "not_attached": "Not attached: {{files}}. ",
       "menu_yours": "Can use folders on the computer",
       "no_avatar": "Avatar files must be in a project in Touka",
       "moved_out": "Moved out. Programs the soul runs in that project's folders will stop, unless the folder was also given to this soul or the new project uses it too.",

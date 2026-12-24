@@ -40,6 +40,7 @@ export function projectDownloadFailureText(t: TFunction, failure: ProjectDownloa
     return t(`projects.projects_view.download_reasons.${reason}`);
   }
   if (code === "PROJECT_DOWNLOAD_BUSY" || code === "PROJECT_FOLDER_TAKEN") return errorMsg(code);
+  if (code === "PROJECT_ON_COMPUTER") return t("projects.projects_view.download_on_computer");
   if (code === "PROJECT_FOLDER_MISSING") return t("projects.projects_view.download_folder_missing");
   if (code === "AUTH_PERMISSION_DENIED") return t("projects.projects_view.download_not_allowed");
   return t("projects.projects_view.download_failed");
