@@ -205,6 +205,7 @@ def test_the_yolo_rule_says_how_to_see_a_failure_before_a_pipe() -> None:
     """``npm test | tail`` 的 EXIT_CODE 是 tail 的：不提醒，失敗看起來像成功（ADR-0379 限制）."""
     assert "EXIT_CODE shows only the last program" in YOLO_CHAIN_RULE
     assert "set -o pipefail" in YOLO_CHAIN_RULE
+    assert "cut output with tail (head can make a good run look failed)" in YOLO_CHAIN_RULE
 
 
 def test_unknown_mode_is_described_as_manual() -> None:

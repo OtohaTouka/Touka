@@ -97,6 +97,8 @@ _GIVEN_RE: Final = re.compile(
 _NUMBERS: Final = {"?": ("1", "9"), "!": ("", "9")}
 _GLUED_RE: Final = re.compile(r"[A-Za-z0-9]\0|\0[A-Za-z0-9\0]")
 _STILL: Final = _set("mkdir printf test sleep wait true false exit set")
+# 別的程式正開著的檔與管線：同一條裡還在跑，別句拿得到；分開下時已經關了
+_OPEN_RE: Final = re.compile(r"/(?:proc|dev/fd)\b")
 _WORD_START_RE: Final = re.compile(r"(?:(?<![\w.*?\[\]%+/~-])|(?<=\s-\w))(?=[\w.*?\[%+])")
 
 
@@ -157,15 +159,14 @@ def chain_forms(command: str) -> list[str] | None:
 
 def _each_alone(statements: list[_Statement]) -> list[str]:
     # 狀態只有 ``cd``：之後的每一句接上每個可能的資料夾。不收 ``ln``：之後的路徑不是看到的那個
-    folders, forms, piped = [""], dict[str, None](), False
+    folders, forms = [""], dict[str, None]()
     for now in statements:
-        _need(not (piped and now.joiner == "&"))  # 背景裡的管線還開著：後面的句子拿得到它的資料
-        piped = now.joiner == "|" or (piped and now.joiner in {"&&", "||"})
         raw, places, _values = now.raw.strip(), folders[1:], _read(now, folders)
         _need(now.words and not _HEADS & {*now.before} and _literal(now.words[0])[-2:] != "ln")
         alone = now.joiner != "|" and "<" not in raw and not has_chaining_metacharacters(raw)
         _need(alone or _only_looks(now))
         own = _plain_forms(raw)  # 只有這一句：別句設的變數在這裡沒有值
+        _need(not any(map(_OPEN_RE.search, (raw, *own))) and not any(map(_from_root, now.words)))
         forms |= dict.fromkeys(s for f in (raw, *own) for s in (f, f.replace("HEAD^", "HEAD~")))
         for at, line in product(places, own[1:]):  # . ＝沒寫路徑時讀的地方；第二種給 ``^rm prod/``
             head, _space, rest = line.partition(" ")
@@ -173,6 +174,11 @@ def _each_alone(statements: list[_Statement]) -> list[str]:
             forms[f"{line if head == 'git' else head} {_WORD_START_RE.sub(f'{at}/', rest)}"] = None
         _need(len(forms) <= MAX_CHAIN_FORMS and sum(map(len, forms)) <= MAX_PLAIN_CHARS)
     return [*forms]
+
+
+def _from_root(word: _Word) -> bool:
+    """``/`` 開頭的萬用字元：可能比到 ``_OPEN_RE`` 那些（變數可能是空的）."""
+    return _has_glob(word) and "".join(p.text for p in word if not p.variable)[:1] == "/"
 
 
 def _only_looks(now: _Statement) -> bool:

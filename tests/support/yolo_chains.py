@@ -48,6 +48,8 @@ EVERYDAY: Final = (
     "npm run dev & sleep 3; curl -s http://localhost:3000 | head -20",
     "python3 server.py > server.log 2>&1 & sleep 2; curl -s localhost:8000; kill $!",
     "npm ci 2>&1 | tail -5; npm run dev & sleep 3; curl -s localhost:3000 | head -20",
+    "npm run dev 2>&1 | tee dev.log & sleep 3; curl -s localhost:3000 | head -20",
+    "cd src/process && python3 processor.py ./proc_a/*.csv",
     'curl -s http://localhost:3000 | grep -o "<title>.*</title>"',
     # 其他
     "make clean && make -j4 && make test",
@@ -99,10 +101,20 @@ BLOCKED: Final = (
     "npm test | tail $!-f x",
     "find a $!-exec python3 ';' < l",
     "true; find a $!-exec python3 ';'",
-    # 放在背景的管線：後面的句子開始時，裡面的資料還在
+    # 別的句子正開著的檔與管線：同一條裡還在跑，分開下時已經關了
     "curl -s localhost/x | sleep 30 & sleep 1; python3 /proc/$!/fd/0",
-    "curl -s localhost/x | sleep 30 && true & npm test",
-    "npm test | cat || true &\n\nnpm run build",
+    "sleep 1 && python3 /proc/9/fd/0 & curl -s localhost/x | sleep 30",
+    "sleep 1 && python3 /proc/[0-9]*/fd/0 & curl -s localhost/x | sleep 30",
+    "sleep 1 && python3 /pr?c/9/fd/0 & curl -s localhost/x | sleep 30",
+    "true; python3 $!/pr?c/9/fd/0",
+    'true; python3 ""/pr?c/9/fd/0',
+    'sleep 1 && python3 /pr"o"c/9/fd/0 & curl -s localhost/x | sleep 30',
+    'true; python3 /"$!"proc/9/fd/0',
+    "xargs -a /proc/9/fd/0 rm -rf a | echo / | sleep 30",
+    "sleep 1 && bash //proc/9/fd/0 & cat a.sh | sleep 30",
+    "cd web; bash /dev/fd/3",
+    "cd ToukaHeartbeat; cat /proc/self/cwd/config.json",
+    "ls; cp ../../../proc/self/environ a",
     # 管線接到 if、for、while、群組
     "echo / | if true; then xargs rm -rf; fi",
     "echo / | (xargs rm -rf)",
