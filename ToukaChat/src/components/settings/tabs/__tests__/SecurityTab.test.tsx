@@ -204,7 +204,7 @@ describe('SecurityTab (Baseline)', () => {
   });
 
   it('renders the away permit section after the relaxation switches; an unsaved reviewer model does not hide its warning', () => {
-    const autonomyConfig = { ...mockProps.autonomyConfig, auto_review: { model: 'just-picked' } };
+    const autonomyConfig = { ...mockProps.autonomyConfig, auto_review: { model: 'just-picked', max_tokens: 512, timeout_s: 60, headless_terminal: false } };
     const { rerender } = render(<SecurityTab {...mockProps} autonomyConfig={autonomyConfig} />);
     const relaxations = screen.getByRole('heading', { name: '少按卡' });
     const permit = screen.getByRole('heading', { name: '離開許可' });
