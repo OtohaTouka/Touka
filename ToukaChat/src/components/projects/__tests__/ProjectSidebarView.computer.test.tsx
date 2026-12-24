@@ -164,6 +164,22 @@ describe('右側欄：在電腦上的專案', () => {
     expect(LACKS.filter(lacks)).toEqual([]);
   });
 
+  it('還沒選靈魂、或用一般模型的對話：不叫人開租約，開了也用不到', async () => {
+    chat = { agent_id: undefined };
+    read = listed([open(A, { executable: true }), open(B)], []);
+    lease = { kind: 'loaded', data: { state: 'none' } };
+    await show();
+    expect(LACKS.filter(lacks)).toEqual([]);
+  });
+
+  it('清單還沒讀到、專案在電腦上：不畫空的路徑框', async () => {
+    projects = [];
+    fetchProjectOverview.mockResolvedValue({ project: { id: 'p1', name: 'Games', root_path: '' }, recent_audits: [], sessions: [], agents: [] });
+    await show();
+    const heading = screen.getByRole('heading', { name: 'Games' });
+    expect(heading.parentElement?.parentElement?.children).toHaveLength(1); // 只有標題那一列
+  });
+
   it('換到讀不到的專案：不留著上一個的名稱和對話，說讀不到', async () => {
     projects = [];
     const seen = { id: 'other', title: '上一個專案的對話', updatedAt: 0 };

@@ -30,7 +30,7 @@ export function ProjectComputerPanel({ project, session, isOpen }: { project: Pr
     const lacks = cannotUseComputer(session) ? ['apart'] : choice?.shared ? ['shared'] : [
         (ways.has('read_only') || ways.has('writable')) && missing.includes('local_files') && 'files_tool',
         runs && missing.includes('local_terminal') && 'program_tool',
-        runs && state !== 'active' && (state === 'none' || state === 'ended' ? 'lease' : 'lease_stuck'),
+        runs && !!choice && state !== 'active' && (state === 'none' || state === 'ended' ? 'lease' : 'lease_stuck'),
     ].filter((one) => one !== false);
 
     return (

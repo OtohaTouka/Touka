@@ -129,7 +129,7 @@ export default function ProjectSidebarView({ isOpen }: { isOpen: boolean }) {
                             </div>
                             {onComputer ? (
                                 <ProjectComputerPanel project={listed} session={activeSession} isOpen={isOpen} />
-                            ) : known && (
+                            ) : known?.root_path && (
                                 <div className="flex items-center gap-1.5 text-xs text-muted-foreground font-mono bg-muted/50 p-1.5 rounded-md">
                                     <HardDrive className="w-3 h-3 shrink-0" />
                                     <span className="truncate">{known.root_path}</span>
