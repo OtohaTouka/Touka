@@ -132,6 +132,7 @@
   - 第一次綁定（新列或改指到另一個資料夾）先清那個資料夾的 HOME，清不掉：503 `PROJECT_HOME_NOT_CLEARED`，不寫入。`detail.reason` 是清除的原因：多半是暫時的；`protected_location`、`scan_limit`（掃描不過）與 `executor_no_project_root`、`executor_project_root_mismatch`（執行器設定不對）要人處理，專案頁說原因。READY 的專案根不對時不送 START。
   `DELETE /v1/ui/projects/{id}`、刪使用者與自己清資料之後盡力清 HOME，失敗只記 log；拿到登記鎖時已經有別的專案登記了同一個資料夾就不清。專用空間以外的專案完全照舊。
 - 列檔：沒有 proxy 的 `core_list`（專案工具）與 `GET /v1/ui/projects/{id}/files` 都不跟隨連結、代理人資料夾剪掉；檔案清單頁連指向根裡的連結也不列，根在專用空間被拒的形狀（錨點本身、第二層以下、路上有連結）回 403。回應形狀不變。
+- 資料夾在使用者電腦上的專案（2026-12-24，ADR-0378）：`GET /v1/ui/projects/{id}/files`、`/download`、`/git*`、`/reviewer-rules/import` 與設形象來源都回 409 `PROJECT_ON_COMPUTER`（先查權限，看不到專案的人照舊 403）。`POST /v1/ui/projects/save` 把資料夾存成空的回 422 `VALIDATION_ERROR` `reason=folder_required`；已經是空的還能改名。還沒有端點可以把專案指到電腦上。
 
 ## 刪掉的靈魂的封存與個人空間不給同名的新靈魂（2026-11-21，ADR-0328）
 

@@ -24,6 +24,7 @@ from src.models.project_git import GitDiffView, GitHeadView, GitStatusView
 from src.routers.ui_sessions import _can_access_project
 from src.services import git_read
 from src.services.authorization_gateway import require_authenticated
+from src.services.project_place import refuse_if_on_computer
 from src.services.project_root_gate import check_project_root
 from src.utils.git_objects import GitReadError, check_oid
 from src.utils.one_at_a_time import KeyBusyError, OneAtATime
@@ -48,6 +49,7 @@ async def readable_root(project_id: str, identity: AgentIdentity) -> str:
     verdict = await check_project_root(project_id, identity, structural=True)
     if verdict.reason or not verdict.root:
         logger.info("Files of project %s refused (%s).", project_id, verdict.reason)
+        await refuse_if_on_computer(project_id)
         raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
     return verdict.root
 

@@ -913,6 +913,7 @@ repo 是代理人寫得到的：讀取一律在 proxy 內用純 Python 讀 `.git
 | 讀 `.git` 的 I/O（不跟隨連結） | `ResourceManager.git_dir_of`、`git_read`、`git_list`、`git_pack`、`project_lstat`；ToukaMemory `utils/no_follow.lstat_no_follow` |
 | 路徑段的安全判斷 | `utils/repo_paths.py`：`is_safe_part`（RM 的 git 方法每一段都過；控制字元與孤立代理字元也擋）、`split_repo_path`（另擋 `.git` 的各種寫法與像 8.3 短名的段落；`.git` 檔與 `commondir` 寫的位置也照這個擋，`.git` 本身可以）；Windows 名稱與 `.git` 寫法的底層判斷 `is_bad_part`、`is_git_name`、`folded_name` 也給 `archive_names` 用；保留名稱只有 `utils/isolation_policy.WINDOWS_RESERVED_NAMES` 一份（技能名稱共用） |
 | 共用專案根閘門 | `services/project_root_gate.check_project_root`（專案檔案工具已改用；`structural=True` 另看專用空間的結構層）；不能用時給模型的說法是同檔的 `root_refusal`（檔案工具與 `git` 共用；只決定怎麼說，擋不擋看 `ProjectRootVerdict`） |
+| 專案的資料夾在哪裡（ADR-0378） | `services/project_place.place_of`（Touka 裡、使用者的電腦上、沒有專案、無法確認）；資料是 `ui_sessions.db` 的 `projects.root_path`（空的＝電腦上）加 `project_local_folders`，只經 `async_db.read_project_place` 讀；給模型的說法 `PLACE_REFUSALS`、`told_to_soul` 也在同一檔 |
 | 專案清單（前端） | `ToukaChat/src/lib/providers/ProjectProvider.tsx` 的 `useProjects`（`projects`、`isLoading`、`refreshProjects`）；`hooks/useProjects` 只有動作，存檔或刪除後由專案頁重抓 |
 | 金鑰掃描（commit 前的檢查用） | `utils/secrets.find_secrets`、`SecretHit`、`SecretScanIncompleteError`（逾時或命中太多）；分段與時限 `SECRET_SCAN_*`；樣式仍是同檔的 `_CONTENT_SECRET_PATTERNS`（PRIVATE KEY 那條具名為 `_PRIVATE_KEY_PATTERN`，新掃描改找標記） |
 | 金鑰檔名（`.env` 類、Touka 的密碼檔） | `utils/hard_floor.is_secret_path`（共用 `SECRET_FILES`、`SECRET_TAILS`、`is_env_file_name`） |

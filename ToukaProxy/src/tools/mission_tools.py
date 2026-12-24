@@ -40,6 +40,8 @@ from src.services.dispatch_callback_store import get_callback_store
 from src.services.hooks.lifecycle import notify_task_completed, notify_tasks_created
 from src.services.hooks.tool_hooks import STOPPED_REASON
 from src.services.isolation.policy import (
+    project_error,
+    project_refusal,
     session_project_id,
     session_project_id_strict,
     session_project_root,
@@ -47,6 +49,7 @@ from src.services.isolation.policy import (
 from src.services.mission_conversation import ConversationLookupError, board_conversation
 from src.services.mission_status import PLAIN_PROGRESS_WORDS, board_text, task_status_parts
 from src.services.parent_turn import review_should_stop
+from src.services.project_place import PROJECT_ON_COMPUTER
 from src.services.resource_manager import resource_manager
 from src.services.running_commands import running_commands
 from src.services.subagent_registry import subagent_registry
@@ -325,8 +328,23 @@ def _review_approver(call: MissionCall, kwargs: dict[str, Any]) -> CommandApprov
     )
 
 
+def _not_checked_reply(task_id: str, review_status: str) -> str:
+    """專案在使用者的電腦上（ADR-0378）：不算過也不算失敗，請代理人告訴使用者."""
+    return build_tool_error(
+        PERMISSION_DENIED,
+        f"Task '{task_id}' was not checked: its files are on the user's computer, where Touka "
+        "cannot run or read anything by itself. It now waits for a person.",
+        suggestion="Tell the user what was done and how they can check it. Do not say it passed.",
+        reason=PROJECT_ON_COMPUTER,
+        review_status=review_status,
+        review_locked=False,
+    )
+
+
 def _human_gate_reply(task_id: str, outcome: Any) -> str:
     """B1：卡在人類這一關——不叫代理人自己繞去跑指令；與永鎖（一般審查結果）區分."""
+    if outcome.human_gate == PROJECT_ON_COMPUTER:
+        return _not_checked_reply(task_id, outcome.review_status)
     what = "was not run"
     if outcome.human_gate == "human_rejected_command":
         suggestion = (
@@ -425,6 +443,10 @@ async def _request_review(call: MissionCall, kwargs: dict[str, Any]) -> ActionOu
     # 驗證指令的專案根只來自 session（不讀 project_id kwarg）
     project_id = await session_project_id(run_ctx, session_id)
     project_root = await session_project_root(run_ctx, session_id)
+    # 讀完才問，同終端：在電腦上就等人確認；讀不到在哪裡時不審，也不改在個人空間跑（ADR-0378）
+    refused = await project_refusal(run_ctx, session_id)
+    if refused and refused != PROJECT_ON_COMPUTER:
+        return ActionOutcome(await project_error(run_ctx, session_id) or refused)
     owner = call_owner(call.identity, run_ctx, session_id, project_id, project_root, since)
 
     def _stopped() -> bool:
@@ -453,6 +475,7 @@ async def _request_review(call: MissionCall, kwargs: dict[str, Any]) -> ActionOu
             approver=approver,
             reviewer=reviewer,
             project_root=project_root,
+            on_computer=refused == PROJECT_ON_COMPUTER,
             # 讀和寫審查結論用同一組「目標＋對話」（ADR-0343）
             target_agent_id=call.target_agent_id,
             conversation=call.conversation,

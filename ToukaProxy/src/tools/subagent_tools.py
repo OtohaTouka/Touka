@@ -64,12 +64,13 @@ from src.services.dispatch_callback_store import get_callback_store
 from src.services.dispatchers.factory import get_stream_generator
 from src.services.hooks.lifecycle import notify_subagent_stop, run_subagent_start_hooks
 from src.services.hooks.stopping import stopped_since_start
-from src.services.isolation.policy import session_project_id
+from src.services.isolation.policy import project_refusal, session_project_id
 from src.services.isolation.profiles import configured_projects_root
 from src.services.isolation.project_space import structural_scope
 from src.services.model_manager import model_manager
 from src.services.models.model_rules import claude_rules
 from src.services.parent_turn import ParentTurnEndedError, current_stream_id, turn_active
+from src.services.project_place import PROJECT_ON_COMPUTER
 from src.services.project_rules_context import PROJECT_RULES_KEY, ProjectRules
 from src.services.prompt_blocks import PROJECT_CONTEXT, wrap_block
 from src.services.resource_manager import resource_manager
@@ -200,6 +201,11 @@ NO_PROJECT_NOTE = (
     "派你的那段對話沒有綁專案：你只能查看，不能寫檔或做其他修改（這種情況寫的檔只會留在你自己的"
     "暫存空間，誰都看不到，所以不開放）。要交回的內容請全部寫在回報裡。"
 )
+# 專案的資料夾在使用者電腦上時（ADR-0378）：一樣取代 READ_ONLY_NOTE
+ON_COMPUTER_NOTE = (
+    "這段對話的專案在使用者的電腦上，不在 Touka 裡：你碰不到那個資料夾，也不能寫檔或做其他修改。"
+    "任務裡沒有附上需要的檔案內容時，請在回報裡說缺了什麼，由派你的主代理貼給你。"
+)
 # 窄開關打開時（ADR-0333）：怎麼在專案裡跑指令、什麼情況會被拒
 COMMANDS_NOTE = (
     "這個專案裡可以用 execute_command 跑指令：指令從專案根目錄開始，路徑用相對路徑，子資料夾用"
@@ -236,6 +242,7 @@ class SubagentScope:
     project_commands: bool = False
     parent_stream_id: str | None = None
     rules: ProjectRules | None = None  # 派它那一輪可以帶的專案規則（ADR-0363 PR 4）
+    on_computer: bool = False  # 專案在使用者的電腦上（ADR-0378）
 
 
 _NO_SCOPE = SubagentScope()
@@ -338,7 +345,8 @@ def _subagent_user_prompt(
 ) -> str:
     """子代理的自包含任務指示（子代理看不到主對話上下文）。"""
     # 只能看的子代理只放一句：沒綁專案的寫「沒有專案、交回寫在回報裡」，取代一般那句
-    read_only_note = READ_ONLY_NOTE if scope.has_project else NO_PROJECT_NOTE
+    without_project = ON_COMPUTER_NOTE if scope.on_computer else NO_PROJECT_NOTE
+    read_only_note = READ_ONLY_NOTE if scope.has_project else without_project
     notes = [
         *([PROJECT_NOTE] if scope.has_project else []),
         *([PROJECT_WRITE_NOTE] if scope.has_project and not scope.read_only else []),
@@ -681,8 +689,10 @@ async def _subagent_scope(
 ) -> SubagentScope:
     """派出時算一次這個子代理碰得到什麼（ADR-0309、ADR-0333）。"""
     project_id = await session_project_id(base_ctx, base_ctx.get("session_id"))
+    elsewhere = await project_refusal(base_ctx, base_ctx.get("session_id"))
     # 對話的 project_id 可能只是佔位值（心跳建的家是 "default"）：解析得到路徑才算有專案
-    root = await resource_manager.get_project_path(project_id, identity) if project_id else None
+    usable_id = project_id if elsewhere is None else None
+    root = await resource_manager.get_project_path(usable_id, identity) if usable_id else None
     # 沒綁專案（路徑解析不到，含佔位值與一時讀不到）一律只能看：寫的檔只會落在子代理自己的
     # 臨時身分，靈魂和使用者都看不到（第 144 項甲，ADR-0309 修訂）；先算好再判斷能不能跑指令
     read_only = read_only or not root
@@ -698,7 +708,13 @@ async def _subagent_scope(
     rules = base_ctx.get(PROJECT_RULES_KEY)
     same = bool(root) and isinstance(rules, ProjectRules) and rules.project_id == project_id
     return SubagentScope(
-        project_id, bool(root), read_only, commands, parent_stream_id, rules if same else None
+        project_id,
+        bool(root),
+        read_only,
+        commands,
+        parent_stream_id,
+        rules if same else None,
+        on_computer=elsewhere == PROJECT_ON_COMPUTER,
     )
 
 

@@ -77,6 +77,7 @@ from src.services.hooks.lifecycle import notify_config_change
 from src.services.identity_router import get_verified_identity
 from src.services.isolation import profiles, project_binding, project_space
 from src.services.process_registry import process_registry, terminate_processes
+from src.services.project_place import refuse_if_on_computer
 from src.services.project_root_gate import OUTSIDE_WORKSPACE
 from src.services.resource_manager import resource_manager
 from src.services.rhythm_service import rhythm_service
@@ -226,6 +227,7 @@ async def _can_modify_project(caller: AgentIdentity, project_id: str | None) -> 
     return not await session_service.project_exists(project_id)
 
 
+FOLDER_REQUIRED = "folder_required"
 _ROOT_REFUSED = (
     "Project root_path must be inside the workspace root and outside the folders Touka protects."
 )
@@ -1011,6 +1013,9 @@ async def save_project(
         # 讀不到當下那一列時 get_project_root_path 回 None，當作新建（往要驗證的方向錯）
         old_root = await get_project_root_path(project.id)
         if old_root != project.root_path:
+            # 空的代表在使用者的電腦上，不能從這裡指過去（ADR-0378）
+            if not project.root_path.strip():
+                raise ToukaException(ErrorCode.VALIDATION_ERROR, reason=FOLDER_REQUIRED)
             await require_fresh_now(request)
         try:
             await project_binding.prepare_binding(project.id, project.root_path)
@@ -1229,6 +1234,7 @@ async def get_project_files(
     # 讀取專案根目錄 (SSOT: get_project_root_path，與 project_tools 同源)。
     root_path_raw = await get_project_root_path(project_id)
     if not root_path_raw:
+        await refuse_if_on_computer(project_id)
         raise ToukaException(
             ErrorCode.SESSION_NOT_FOUND, detail_override="Project root path not found"
         )
@@ -1292,6 +1298,7 @@ async def download_project(
         raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
     root_path = await get_project_root_path(project_id)
     if not root_path:
+        await refuse_if_on_computer(project_id)
         raise ToukaException(
             ErrorCode.SESSION_NOT_FOUND, detail_override="Project root path not found"
         )

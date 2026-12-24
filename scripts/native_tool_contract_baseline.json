@@ -4765,7 +4765,9 @@
         ],
         "kwargs": "kwargs",
         "reads": [],
-        "dynamic": []
+        "dynamic": [
+          "Name(id='kept', ctx=Load())"
+        ]
       },
       "verb_insert": {
         "parameters": [
@@ -4776,7 +4778,9 @@
         ],
         "kwargs": "kwargs",
         "reads": [],
-        "dynamic": []
+        "dynamic": [
+          "Name(id='kept', ctx=Load())"
+        ]
       },
       "verb_undo": {
         "parameters": [
@@ -4873,6 +4877,24 @@
         ],
         "kwargs": null,
         "reads": [],
+        "dynamic": []
+      },
+      "_where_kept": {
+        "parameters": [
+          "scope",
+          "kwargs"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "kwargs",
+            "_ctx"
+          ],
+          [
+            "kwargs",
+            "session_id"
+          ]
+        ],
         "dynamic": []
       }
     },
@@ -5332,6 +5354,15 @@
           ]
         ],
         "dynamic": []
+      },
+      "_not_checked_reply": {
+        "parameters": [
+          "task_id",
+          "review_status"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
       }
     },
     "ToukaProxy/src/tools/project_tools.py": {
@@ -5342,6 +5373,10 @@
         ],
         "kwargs": "kwargs",
         "reads": [
+          [
+            "kwargs",
+            "_ctx"
+          ],
           [
             "kwargs",
             "identity"
@@ -5361,6 +5396,10 @@
           [
             "kwargs",
             "query"
+          ],
+          [
+            "kwargs",
+            "session_id"
           ]
         ],
         "dynamic": [

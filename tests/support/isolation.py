@@ -12,9 +12,11 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import aiosqlite
 from src.services import mcp_isolation_store
 from src.services.evolution_security import EvolutionPathGuard
 from src.services.isolation import agent_command, evolution_command
+from src.services.isolation import policy as isolation_policy
 from src.services.isolation.consent import consent_ledger
 from src.services.isolation.evolution_command import EvolutionLaunch
 from src.services.isolation.mcp_launch import (
@@ -47,6 +49,7 @@ from src.utils.isolation_policy import (
     effective_abi,
     landlock_features,
 )
+from src.utils.project_rules_db import read_session_project
 
 from tests.support.zone_roots import point_zone_roots
 
@@ -316,6 +319,20 @@ async def passthrough_mcp_launch(*_args: Any, **_kwargs: Any) -> McpLaunch:
     return PASSTHROUGH_MCP
 
 
+async def bound_project_or_none(session_id: str) -> str | None:
+    """沒有建對話資料庫的測試：這段對話沒有綁專案（ADR-0378）.
+
+    產品啟動時一定先建好資料表；缺表時產品照樣拒絕（讀不到不當成沒有專案），只有測試這樣放過。
+    其他讀不到的原因照實丟出去。
+    """
+    try:
+        return await read_session_project(session_id)
+    except aiosqlite.OperationalError as exc:
+        if "no such table" not in str(exc):
+            raise
+        return None
+
+
 def install_isolation_doubles(
     monkeypatch: pytest.MonkeyPatch, level: IsolationLevel = "landlock"
 ) -> PinnedMonitor:
@@ -325,6 +342,7 @@ def install_isolation_doubles(
         monkeypatch.setattr(isolation_monitor, name, getattr(pinned, name))
     monkeypatch.setattr(isolation_monitor, "report_failure", pinned.report_failure)
     monkeypatch.setattr(isolation_monitor, "on_level_change", pinned.on_level_change)
+    monkeypatch.setattr(isolation_policy, "read_session_project", bound_project_or_none)
     monkeypatch.setattr(runner_broker, "acquire", passthrough_acquire)
     monkeypatch.setattr(agent_command, "build_command_profile", passthrough_command_profile)
     monkeypatch.setattr(evolution_command, "evolution_profile", passthrough_evolution_profile)

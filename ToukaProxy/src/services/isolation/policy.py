@@ -38,7 +38,14 @@ from src.services.isolation.status import (
     LevelDecision,
     isolation_monitor,
 )
+from src.services.project_place import (
+    PLACE_REFUSALS,
+    PROJECT_PLACE_UNREAD,
+    REQUESTED_PROJECT,
+    turn_place,
+)
 from src.services.resource_manager import resource_manager
+from src.services.tool_errors import PERMISSION_DENIED, build_tool_error
 from src.utils.async_db import PLACEHOLDER_PROJECT_ID, session_service
 from src.utils.away_permit import AWAY_PERMIT, PermitUnknownError, permit_rules
 from src.utils.isolation_policy import (
@@ -130,6 +137,33 @@ async def session_project_id_strict(
     return _real_project(project_id)
 
 
+async def project_refusal(
+    ctx: Mapping[str, Any] | PipelineContext, session_id: str | None
+) -> str | None:
+    """這一輪的專案不能在 Touka 裡用的原因：在使用者的電腦上，或讀不到在哪裡（ADR-0378）.
+
+    對話綁的和請求帶來、伺服器核對過的都看：無痕對話不存檔，資料庫裡沒有它的專案。讀不到不能當成
+    沒有專案，那樣指令會改在靈魂的個人空間裡跑。
+    """
+    try:
+        bound = await session_project_id_strict(ctx, session_id)
+    except Exception:
+        logger.exception("Could not read which project this conversation uses")
+        return PROJECT_PLACE_UNREAD
+    return (await turn_place(bound, ctx.get(REQUESTED_PROJECT))).refusal
+
+
+async def project_error(
+    ctx: Mapping[str, Any] | PipelineContext, session_id: str | None
+) -> str | None:
+    """``project_refusal`` 的工具錯誤；可以用是 ``None``."""
+    reason = await project_refusal(ctx, session_id)
+    if reason is None:
+        return None
+    message, suggestion = PLACE_REFUSALS[reason]
+    return build_tool_error(PERMISSION_DENIED, message, suggestion=suggestion, reason=reason)
+
+
 def _real_project(project_id: object) -> str | None:
     """心跳建家用的佔位編號不是專案（ADR-0304 2026-11-16 補記）."""
     if not project_id or project_id == PLACEHOLDER_PROJECT_ID:
@@ -185,6 +219,9 @@ async def _decide(
     if not _records_consent(tool, builtin):
         snap = isolation_monitor.snapshot()
         return LevelDecision(snap.level, snap.reason), None
+    # 排在每一個提早回傳的前面；不跳卡、不送審（ADR-0378）
+    if refused := await project_refusal(ctx, session_id):
+        return LevelDecision("none", refused, refused=True), None
     if tool not in ISOLATION_WIRED_ACTIONS:
         return LevelDecision("none", RUNNER_NOT_WIRED), None
     if tool == "create_mcp":
@@ -266,6 +303,11 @@ def denial_text(tool: str, role: str, reason: str | None) -> tuple[str, str]:
     refused = (reason or "").removeprefix(PROJECT_SPACE_DENY_PREFIX)
     if not reason or refused == reason:
         return f"Tool '{tool}' was denied by policy for role '{role}'.", _GENERIC_DENIAL_SUGGESTION
+    if refused in PLACE_REFUSALS:
+        message, suggestion = PLACE_REFUSALS[refused]
+        if role == "Subagent":
+            suggestion = f"Do not retry; {no_human_followup({'subagent_run': True})}."
+        return message, suggestion
     if refused == NOT_IN_PROJECT_SPACE:
         return (
             f"Tool '{tool}' only works for projects in the dedicated project space.",

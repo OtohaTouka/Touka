@@ -3561,7 +3561,8 @@
       "rules_file_too_large": "AGENTS.md is larger than 256 KB. Paste only the part the reviewer needs into the field.",
       "rules_hidden_characters": "The rules contain invisible characters (such as zero-width or text-direction characters, or soft hyphens copied from a web page). Remove them and save again.",
       "git_busy": "Too many git reads at once. Refresh again in a moment.",
-      "git_unsupported": "Could not read this project's git"
+      "git_unsupported": "Could not read this project's git",
+      "on_computer": "This project's folder is on the user's computer and cannot be seen in Touka"
     }
   },
   "git": {
