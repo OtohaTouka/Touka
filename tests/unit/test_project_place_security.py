@@ -13,7 +13,7 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 from unittest.mock import AsyncMock
 
 import pytest
@@ -38,6 +38,7 @@ from src.utils.async_db import (
     get_project_root_path,
     list_project_root_paths,
 )
+from src.utils.local_bridge_gate import LocalTalk, Whose
 
 from tests.support.project_places import (
     BLANK,
@@ -249,15 +250,25 @@ async def test_the_file_tools_and_git_say_it_is_on_the_computer(projects):
 # --- 靈魂知道什麼 ---------------------------------------------------------------
 
 
-async def _told(project_id: str, person: AgentIdentity = PERSON) -> tuple[str, PipelineContext]:
+HIS_OWN: Final = LocalTalk("s", Whose.OWN, web=True)
+
+
+async def _told(
+    project_id: str,
+    person: AgentIdentity = PERSON,
+    *,
+    speaks_as: AgentIdentity = SOUL,
+    talk: LocalTalk | None = HIS_OWN,
+) -> tuple[str, PipelineContext]:
     request = AnthropicRequest(
         model="m", messages=[{"role": "user", "content": "hi"}], project_id=project_id
     )
     ctx = PipelineContext(
-        identity=SOUL,
+        identity=speaks_as,
         human_principal_id=person.agent_id,
         project_authorized=True,
         auth_level="Auto",
+        local_talk=talk,
     )
     await context_layer.ContextLayer().process(request, ctx)
     ctx["asked"] = request
@@ -289,6 +300,23 @@ async def test_a_soul_with_another_owner_does_not_hear_the_names(projects, monke
     text, _ctx = await _told(LISTED)
     assert "ComfyUI" not in text and "models" not in text
     assert "nobody else owns" in text
+
+
+@pytest.mark.parametrize(
+    "turn",
+    [
+        {"speaks_as": PERSON},  # 群聊：這時還是人的身分，這一段會原樣給每一位成員
+        {"talk": LocalTalk("s", Whose.OTHER, web=True)},  # 別人看得到的對話
+        {"talk": LocalTalk("s", Whose.NOBODY, web=True)},
+        {"talk": LocalTalk("s", Whose.OWN)},  # 不是網頁：本來就用不到
+        {"talk": None},
+    ],
+    ids=["group", "someone else's", "nobody's", "not the web", "not noted"],
+)
+async def test_the_names_are_only_told_in_his_own_conversation(projects, turn):
+    text, _ctx = await _told(LISTED, **turn)
+    assert "ComfyUI" not in text and "models" not in text
+    assert "project owner's computer" in text
 
 
 async def test_without_a_clear_choice_the_soul_asks_for_one(projects):

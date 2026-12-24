@@ -17,6 +17,7 @@ from src.models.local_bridge import LocalFolderReport, LocalJobResult
 from src.services import local_execution as execution_module
 from src.services import local_folder_access as access_module
 from src.services import tool_previews as preview_module
+from src.services.local_execution import StartCheck
 from src.services.local_folder_access import (
     FolderPass,
     Seen,
@@ -316,7 +317,10 @@ async def test_a_program_runs_in_the_projects_folder(rig: LocalRig) -> None:
     assert "exit code 0" in await rig.run()
     rig.ctx[LOCAL_TALK_KEY] = LocalTalk("other", Whose.OWN, web=True)
     await add_chat("other", None)
-    assert _reason(await rig.run()) == "folder_not_chosen"
+    refusals = [await rig.run(), await _files(rig, "list")]
+    for said in refusals:  # 兩個工具都說得出：勾它，或把資料夾加進這段對話的專案
+        assert _reason(said) == "folder_not_chosen"
+        assert "add that folder to this conversation's project" in said
     assert len(rig.helper.named("run")) == 1
 
 
@@ -372,6 +376,36 @@ async def test_files_are_not_called_missing_while_it_cannot_be_checked(rig: Loca
     assert told == {"roots": [], "may_be_incomplete": True}
     told = json.loads((await _files(rig, "list")).removeprefix(LOCAL_DATA_NOTICE))
     assert told == {"roots": [{"name": "Games", "access": "write"}]}
+
+
+@pytest.mark.parametrize(("times", "ran"), [(1, True), (2, True), (9, False)])
+async def test_a_busy_moment_does_not_waste_his_approval(
+    rig: LocalRig, monkeypatch: pytest.MonkeyPatch, times: int, ran: bool
+) -> None:
+    """最後那一眼剛好讀不到：帳號和依據一起從頭再問，不是把人剛按的核准作廢；一直讀不到就不跑."""
+    read_account = StartCheck._account_now
+    asked: list[int] = []
+    busy: list[int] = []
+
+    def reading(self: Any) -> str | None:
+        asked.append(1)
+        busy[:] = [1] if len(asked) <= times else []  # 讀完帳號、再問依據的那一刻才忙
+        return read_account(self)
+
+    def project_of(session: str) -> Any:
+        if busy:
+            if ran:
+                busy.clear()
+            raise OSError
+        return async_db.conversation_project(session)
+
+    monkeypatch.setattr(StartCheck, "_account_now", reading)
+    monkeypatch.setattr(access_module, "conversation_project", project_of)
+    said = await rig.run()
+    assert rig.helper.answers == [ran]
+    assert len(asked) == (times + 1 if ran else execution_module.LAST_LOOKS)
+    assert ("exit code 0" in said) is ran
+    assert ran or _reason(said) == "folder_unclear"
 
 
 @pytest.mark.parametrize("busy", [True, False])

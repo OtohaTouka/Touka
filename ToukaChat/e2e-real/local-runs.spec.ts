@@ -1,6 +1,6 @@
 import { expect, test, type APIRequestContext, type Page, type TestInfo } from "@playwright/test";
 import { PASSWORD, row, seedChats } from "./lib/activity";
-import { adminLogin, createSoul, createUser, disableHooks } from "./lib/api";
+import { adminLogin, createProject, createSoul, createUser, disableHooks, placeProject } from "./lib/api";
 import { FAKE_KEY_IN_OUTPUT, localRunRequest } from "./lib/constants";
 import { modelCalls, resetRecorders } from "./lib/control";
 import { connectedText, FakeHelper, newNonce, pairAndConnect, program, runStamp, type HelperJob } from "./lib/fake_helper";
@@ -272,5 +272,71 @@ test("從對話跑：畫面與側欄說在等小幫手，重新整理還在；�
     await page.getByRole("button", { name: /已調用：local_terminal/ }).click();
     await expect(page.getByText(/e2e 完成/)).toBeVisible();
     await shot(page, info, "done");
+  });
+});
+
+test("專案選了電腦上的資料夾：從專案開的對話才用得到；改回 Touka 裡，正在跑的馬上停", async ({ page, request }, info) => {
+  const project = ["e2e-games", "遊戲專案"] as const;
+  const token = await adminLogin();
+  await disableHooks(token);
+  await resetRecorders();
+  await createSoul(token, "ProjectRunSoul", ["local_terminal"]);
+  await createProject(token, ...project, "e2e-games");
+  await seedChats(token, [
+    { id: "games-inside", title: "專案裡的對話", agentId: "ProjectRunSoul", projectId: project[0], updatedAt: 2 },
+    { id: "games-outside", title: "直接找靈魂", agentId: "ProjectRunSoul", updatedAt: 1 },
+  ]);
+  const asked = async (text: string) => {
+    await expect.poll(async () => (await modelCalls()).some(({ turnText }) => turnText.includes(text))).toBe(true);
+    return (await modelCalls()).find(({ turnText }) => turnText.includes(text))!;
+  };
+  await withHelper(page, request, async (helper) => {
+    let over = false;
+    helper.answers = {
+      run: async (job) => {
+        await helper.confirm(job);
+        return { status: "ok", data: { run: "run-games", decided_by: "helper_window" } };
+      },
+      run_output: ({ args }) => {
+        const ended = over ? { running: false, code: null, why: "withdrawn" } : { running: true, code: null, why: null };
+        return { status: "ok", data: { data: "", next: Number(args.start), cut: false, ...ended } };
+      },
+      run_stop: () => {
+        over = true;
+        return { status: "ok", data: { stopped: true, by_person: false } };
+      },
+    };
+    helper.lease = newNonce();
+    await helper.open([GAMES]);
+    await helper.report();
+    await expect(page.getByText(LEASE_ON)).toBeVisible();
+    await expect(page.getByText("還沒選靈魂，現在誰都不能用。")).toBeVisible(); // 名單上誰都沒有，只靠專案
+    await placeProject(token, ...project, { computer: ["Games"] });
+
+    await openChat(page);
+    await clickChatInList(page, "直接找靈魂");
+    await sendMessage(page, "不在專案裡可以跑嗎？");
+    const outside = await asked("不在專案裡可以跑嗎");
+    expect(outside.tools).not.toContain("local_terminal");
+    expect(outside.allText).not.toContain("Games");
+
+    await clickChatInList(page, "專案裡的對話");
+    await sendMessage(page, localRunRequest("Games"));
+    const inside = await asked(localRunRequest("Games"));
+    expect(inside.allText).toMatch(/"Games" \(this project's main folder\): run programs with local_terminal/);
+    await expect.poll(() => helper.jobs.some(({ action }) => action === "run_output"), { timeout: 30_000 }).toBe(true);
+    await shot(page, info, "running");
+
+    // 還在跑的時候專案改回 Touka 裡：不用等這一輪結束
+    const left = await placeProject(token, ...project, { touka: "e2e-games" });
+    expect(left).toMatchObject({ still_stopping: 0 });
+    expect(helper.jobs.filter(({ action }) => action === "run_stop").map(({ args }) => args.run)).toEqual(["run-games"]);
+    await expect(afterToolReply(page)).toBeVisible({ timeout: 60_000 });
+    await shot(page, info, "stopped");
+
+    await sendMessage(page, "改回來之後還能跑嗎？");
+    const after = await asked("改回來之後還能跑嗎");
+    expect(after.tools).not.toContain("local_terminal");
+    expect(after.allText).not.toMatch(/<local_folders>/);
   });
 });

@@ -712,11 +712,13 @@ class LocalBridge:
             self._cancelled.append(job.id)
             self._notify()
 
-    def withdraw_refused(self, *seen: Seen) -> None:
-        """名單改了：還沒動手、靈魂已經不能用的收回來；可能做了的、查不到的照舊等。"""
-        for job in list(self._jobs.values()):
-            if job.standing(*seen) is MayUse.NO:
-                self._refuse(job, MayUse.NO)
+    def withdraw_refused(self, *seen: Seen) -> bool:
+        """名單改了：還沒動手、靈魂已經不能用的收回來；可能做了的、查不到的照舊等。回有沒有查不到的。"""
+        answers = [(job, job.standing(*seen)) for job in self._jobs.values()]
+        for job, answer in answers:
+            if answer is MayUse.NO:
+                self._refuse(job, answer)
+        return any(answer is MayUse.UNKNOWN for _job, answer in answers)
 
     def _refuse(self, job: _Job, answer: MayUse) -> None:
         job.result = _failure(_WHY_NOT[answer])

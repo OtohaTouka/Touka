@@ -1165,9 +1165,11 @@ async def delete_project(
     except Exception as e:
         logger.exception("Failed to delete project %s", project_id)
         raise ToukaException(ErrorCode.SYSTEM_ERROR) from e
-    # 停掉它的程式與指令（ADR-0378、ADR-0363）；專用空間再盡力清 HOME（ADR-0332）
-    left = await look_again(taken_from_project(now.folders if now else None, None))
-    await project_binding.project_deleted({project_id: now.last_root if now else None})
+    # 停掉它的程式與指令（ADR-0378、ADR-0363），互相不等；專用空間再盡力清 HOME（ADR-0332）
+    left, _ = await asyncio.gather(
+        look_again(taken_from_project(now.folders if now else None, None)),
+        project_binding.project_deleted({project_id: now.last_root if now else None}),
+    )
     return {"status": "success", "project_id": project_id, **asdict(left)}
 
 

@@ -100,6 +100,7 @@ WHY_UNSURE: Final = "unsure"
 GONE: Final = "gone"  # 這一輪停止或結束了
 CHANGED: Final = "changed"  # 帳號、租約和這一輪開始時不同，或被叫停
 TOO_MANY: Final = "too_many"  # 還在跑的記不下了
+LAST_LOOKS: Final = 3  # 開始前最後那幾項剛好讀不到時，最多從頭問幾次；小幫手只等 10 秒
 
 _UNSAFE: Final = re.compile(UNSAFE_TEXT_PATTERN)
 
@@ -489,8 +490,12 @@ class StartCheck:
         ):
             self.why = WHY_SPOKE
             return None
-        await settled(command.may_use)
-        mark = await asyncio.to_thread(self._account_now)
+        mark = None
+        for _ in range(LAST_LOOKS):
+            await settled(command.may_use)
+            mark = await asyncio.to_thread(self._account_now)
+            if command.may_use() is not MayUse.UNKNOWN:  # 讀帳號時資料庫剛好忙：人按的核准不能作廢
+                break
         return lambda job: self._decide(job, mark)
 
     def _account_now(self) -> str | None:

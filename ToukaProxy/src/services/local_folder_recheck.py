@@ -71,8 +71,9 @@ def taken_from_project(before: ProjectFolders | None, after: ProjectFolders | No
 
 
 def _gone(one: Taken, names: dict[str, str], keep: frozenset[str]) -> FolderGone:
-    """小幫手回報裡的哪些算；開放名稱改過時，回報裡的是現在的名稱."""
-    folders = frozenset({one.name.casefold(), names.get(one.key, one.name).casefold()})
+    """小幫手回報裡的哪些算；開放名稱改過時，回報裡的是現在的名稱，舊的可能已經是別的資料夾."""
+    others = {name.casefold() for key, name in names.items() if key != one.key}
+    folders = frozenset({one.name.casefold(), names.get(one.key, one.name).casefold()}) - others
     souls = keep if one.souls is None else one.souls
     shown = frozenset(shown_name(soul, "-") for soul in souls)
     return FolderGone(folders, shown, others=one.souls is None)
@@ -115,7 +116,7 @@ class FolderRecheck:
             self._waiting = frozenset()
             return _Look([])
         bridge, seen, person = get_local_bridge(), Seen(), pairing.human_id
-        bridge.withdraw_refused(seen)
+        unsure = bridge.withdraw_refused(seen)
         # 換過配對的人刪自己的專案，不能停到現在這個人的
         taken = {one for one in self._waiting if one.person == person}
         picked = get_local_folder_souls().picked(person)
@@ -126,12 +127,14 @@ class FolderRecheck:
         keep = {one.key: frozenset(one.souls) for one in picked or []}
         gone = [_gone(one, names, keep.get(one.key, frozenset())) for one in taken - waiting]
         stopping, unclear = get_local_runs().stop_refused(person, pairing.generation, gone, seen)
+        unclear = unclear or unsure or bool(waiting)
         self._waiting = frozenset(waiting)
         only_files = {folder_key(one.path) for one in opened if not one.executable}
         blind = bridge.run_list().running is None and any(
             one.key not in only_files for one in taken
         )
-        return _Look(stopping, unseen=blind or bool(waiting), unclear=unclear or bool(waiting))
+        # 這次沒有拿掉什麼（只是改名）、或拿掉的是別人的：還在停的和這次無關，不說也不等
+        return _Look(stopping if taken else [], blind or bool(waiting), unclear)
 
 
 @lru_cache(maxsize=1)

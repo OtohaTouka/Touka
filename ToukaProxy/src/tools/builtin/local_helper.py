@@ -135,7 +135,8 @@ _REFUSED: Final[dict[str, str]] = {
     ),
     AVAILABILITY_NOT_CHOSEN: _denied(
         "The user has not let this soul use any folder. Ask the user to press 選靈魂 and tick "
-        "this soul on a folder in Touka's settings, under 本機小幫手.",
+        "this soul on a folder in Touka's settings, under 本機小幫手, or to add that folder to "
+        "this conversation's project.",
         "folder_not_chosen",
     ),
     AVAILABILITY_PROGRAMS_ONLY: _denied(

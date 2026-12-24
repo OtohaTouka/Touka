@@ -175,16 +175,65 @@ async def test_a_soul_that_gets_another_owner_is_stopped(
     await _until(lambda: _stops(rig) == ["run-1"])
 
 
-async def test_what_waits_for_a_person_is_called_back(rig: LocalRig) -> None:
-    waiting = asyncio.create_task(
-        rig.bridge.submit(
-            "propose", {}, SOUL.agent_id,
-            guard=access_module.FolderPass(Asker(PERSON, SOUL.agent_id, SESSION), (KEY,)),
-        )
-    )  # fmt: skip
+async def _propose(rig: LocalRig) -> asyncio.Task[Any]:
+    """一張在等人按的卡，只靠這段對話的專案."""
+    guard = access_module.FolderPass(Asker(PERSON, SOUL.agent_id, SESSION), (KEY,))
+    waiting = asyncio.create_task(rig.bridge.submit("propose", {}, SOUL.agent_id, guard=guard))
     await _until(lambda: rig.helper.named("propose") != [])
+    return waiting
+
+
+async def test_what_waits_for_a_person_is_called_back(rig: LocalRig) -> None:
+    waiting = await _propose(rig)
     await ui_sessions.delete_project(PROJECT, OWNER)
     assert (await asyncio.wait_for(waiting, 1)).code == "folder_taken"
+
+
+async def test_what_could_not_be_checked_is_called_back_later(
+    rig: LocalRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """只有等人按的、沒有程式在跑：也要由背景再看，不能留著一張沒有用的卡."""
+    waiting = await _propose(rig)
+    with monkeypatch.context() as patch:
+        patch.setattr(access_module, "conversation_project", _unreadable)
+        await ui_sessions.delete_project(PROJECT, OWNER)
+        await asyncio.sleep(0.1)
+        assert not waiting.done()
+    assert (await asyncio.wait_for(waiting, 1)).code == "folder_taken"
+
+
+async def test_touka_does_not_wait_for_the_computer_to_stop_its_own(
+    rig: LocalRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """電腦上的停不下來時，專案在 Touka 裡的指令照樣馬上停."""
+    monkeypatch.setattr("src.services.local_runs.PAGE_STOP_WAIT_SECONDS", 5)
+    await _running(rig)
+    rig.helper.on["run_stop"] = lambda _job: None
+    stopped = asyncio.Event()
+    deleted = AsyncMock(side_effect=lambda _roots: stopped.set())
+    monkeypatch.setattr(ui_sessions.project_binding, "project_deleted", deleted)
+    deleting = asyncio.create_task(ui_sessions.delete_project(PROJECT, OWNER))
+    await asyncio.wait_for(stopped.wait(), 1)
+    assert not deleting.done()
+    deleting.cancel()
+
+
+async def test_an_unrelated_change_says_nothing_about_the_others(
+    rig: LocalRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """有一個一直停不下來時，別人改自己專案的名稱不用陪著等，也不會聽到還有幾個."""
+    monkeypatch.setattr("src.services.local_runs.PAGE_STOP_WAIT_SECONDS", 5)
+    await add_project("other", "Other")
+    await _running(rig)
+    rig.helper.on["run_stop"] = lambda _job: None
+    await change("UPDATE user_sessions SET project_id = NULL")
+    look_again_soon()
+    await _until(lambda: _stops(rig) == ["run-1"])
+    body = ui_sessions.ProjectModel(id="other", name="New name", root_path="")
+    async with asyncio.timeout(2):
+        saved = await ui_sessions.save_project(body, bare_request(), OWNER)
+        theirs = await look_again([Taken("someone", KEY, FOLDER)])
+    assert (saved["still_stopping"], saved["unseen"], theirs) == (0, False, Left())
 
 
 # --- Touka 重開過，只有小幫手的回報認得 ---
@@ -210,6 +259,24 @@ async def test_a_folder_renamed_since_is_found_by_its_name_now(rig: LocalRig) ->
     await _forgotten(rig)
     await look_again([Taken(PERSON, KEY, "An older name")])
     assert _stops(rig) == ["r2"]
+
+
+async def test_its_old_name_may_be_another_folder_now(rig: LocalRig) -> None:
+    """名稱已經給了別的資料夾：那裡的程式沒有被拿掉."""
+    await _forgotten(rig)
+    await look_again([Taken(PERSON, folder_key(place_of("Moved away")), FOLDER)])
+    assert _stops(rig) == []
+
+
+async def test_a_soul_with_another_owner_is_found_without_the_list(
+    rig: LocalRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """它只靠專案用過，名單上沒有它；別的靈魂照樣跑."""
+    await _forgotten(rig)
+    others = frozenset({"Project only"})
+    monkeypatch.setattr(local_folder_settings, "souls_of_others", lambda _person: others)
+    await local_folder_settings.forget_shared()
+    await _until(lambda: _stops(rig) == ["r2"])
 
 
 async def test_an_unreadable_list_stops_nobody_until_it_can_be_read(
@@ -457,11 +524,31 @@ async def test_a_folder_taken_back_leaves_every_project_of_his(rig: LocalRig) ->
 async def test_when_it_cannot_be_written_it_is_said(
     rig: LocalRig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    broken = AsyncMock(side_effect=OSError)
-    monkeypatch.setattr(project_workspaces.project_folders_db, "write", broken)
+    """全部一起成功或一起沒有：說沒拿成的時候，不能已經拿掉了一半."""
+    await add_project("second", FOLDER)
+    before = await project_workspaces.names_of(PERSON)
+    write, told = project_workspaces.project_folders_db.write, []
+
+    async def second_time_fails(*args: Any) -> None:
+        told.append(args)
+        if len(told) == 2:
+            raise OSError
+        await write(*args)
+
+    monkeypatch.setattr(project_workspaces.project_folders_db, "write", second_time_fails)
     assert await project_workspaces.take_out(PERSON, KEY) is None
+    assert len(told) == 2
+    assert await project_workspaces.names_of(PERSON) == before == {
+        PROJECT: [FOLDER], "second": [FOLDER],
+    }  # fmt: skip
     asker = Asker(PERSON, SOUL.agent_id, SESSION)
     assert access_module.FolderPass(asker, (KEY,))() is MayUse.YES
+
+
+async def test_a_row_that_makes_no_sense_does_not_stop_the_others(rig: LocalRig) -> None:
+    await add_project("broken", FOLDER)
+    await change("UPDATE project_local_folders SET folders = '{' WHERE project_id = 'broken'")
+    assert await project_workspaces.take_out(PERSON, KEY) == [f"Name of {PROJECT}"]
 
 
 # --- 登記：每一個會改變「誰能用」的寫入，都要說誰會再看一次 ---
@@ -473,11 +560,16 @@ _WRITES: Final = re.compile(
     re.IGNORECASE,
 )
 _NOT_WHO: Final = "不碰專案是誰的、在哪裡，也不碰對話是誰的、屬於哪個專案"
-_RUNS_STOPPED: Final = "這段對話或這個靈魂的程式已經照停止名單停了（ADR-0363），含電腦上的"
+_RUNS_STOPPED: Final = (
+    "這段對話或這個靈魂的程式已經照停止名單停了（ADR-0363），含電腦上的；"
+    "Touka 重開過就停不到（限制）"
+)
 WHO_LOOKS_AGAIN: Final = {
     "routers/ui_sessions.py::_write_project": "save_project 寫完叫 look_again",
     "routers/ui_sessions.py::delete_project": "自己叫 look_again",
     "services/user_service.py::UserService.add_owned_agent": "還沒有人用；建立靈魂時的主人",
+    "services/user_service.py::UserService.admin_update_user": "端點寫完叫 forget_shared",
+    "services/user_service.py::UserService.create_user": "端點不給靈魂；給了要叫 forget_shared",
     "services/user_service.py::UserService.claim_owned_agent": "新的靈魂；刪掉的：" + _RUNS_STOPPED,
     "services/user_service.py::UserService.remove_owned_agent": "少一個擁有者只會變寬",
     "services/user_service.py::UserService.rename_owned_agent": "改名：舊的編號不能再用",
@@ -515,6 +607,11 @@ def _writers(path: Path) -> set[str]:
                 inside = target.id if isinstance(target, ast.Name) else where
             sql = isinstance(child, ast.Constant) and isinstance(child.value, str)
             if sql and _WRITES.search(child.value):
+                found.add(inside)
+            # 用欄位名稱寫的（setattr）、建立時就給的
+            named = isinstance(child, ast.Constant) and child.value == "owned_agents"
+            given = isinstance(child, ast.keyword) and child.arg == "owned_agents"
+            if path.name == "user_service.py" and (named or given):
                 found.add(inside)
             owned = isinstance(child, ast.Attribute) and child.attr == "owned_agents"
             if owned and isinstance(child.ctx, ast.Store):

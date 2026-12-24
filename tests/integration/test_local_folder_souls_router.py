@@ -28,13 +28,14 @@ from tests.support.local_turn import (
     FOLDER,
     PERSON,
     PLACE,
+    SESSION,
     folder_report,
     local_rig,
     place_of,
     run_report,
     run_row,
 )
-from tests.support.project_in_use import add_project, change
+from tests.support.project_in_use import add_chat, add_project, change, look_it_up
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -144,6 +145,24 @@ async def test_a_folder_taken_out_leaves_the_projects_too(
     assert (answer["removed"], answer["souls_kept"]) == (True, False)
     if readable:
         assert await names_of(PERSON) == {"one": ["New"]}
+
+
+async def test_what_waits_there_for_a_project_is_called_back(
+    rig: LocalRig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """專案那一筆要先拿掉再收回：順序反過來，靠專案用的那張卡收不回來."""
+    monkeypatch.setattr(async_db, "get_db_path", lambda: tmp_path / "projects.db")
+    await async_db.init_db_async()
+    await add_project("one", FOLDER)
+    await add_chat(SESSION, "one")
+    look_it_up(monkeypatch)
+    await rig.souls.drop(PERSON, GAMES, None)
+    waiting = await _waiting_list(rig, SOUL.agent_id, SESSION)
+    result = router_module.LocalRevokeResult(status="done", name=FOLDER, removed=True)
+    monkeypatch.setattr(router_module, "revoke_result_from", lambda _raw: (result, None))
+    monkeypatch.setattr(rig.bridge, "submit", AsyncMock())
+    await _ask("POST", f"{URL}/revoke", {"name": FOLDER, "path": PLACE, "change": "remove"})
+    assert (await asyncio.wait_for(waiting, 1)).code == "folder_taken"
 
 
 async def test_who_may_use_an_unlisted_folder_can_always_be_seen(
@@ -281,10 +300,10 @@ async def test_malformed_requests(rig: LocalRig, body: dict[str, Any]) -> None:
         assert (await _ask("POST", url, body)).status_code == 422
 
 
-async def _waiting_list(rig: LocalRig, soul: str) -> asyncio.Task[Any]:
+async def _waiting_list(rig: LocalRig, soul: str, conversation: str = "") -> asyncio.Task[Any]:
     """一張正在等人按的搬移清單，小幫手已經拿走."""
     rig.helper.on["propose"] = lambda _job: None
-    guard = FolderPass(Asker(PERSON, soul), (GAMES,))
+    guard = FolderPass(Asker(PERSON, soul, conversation), (GAMES,))
     waiting = asyncio.create_task(rig.bridge.submit("propose", {}, soul, guard=guard))
     while not rig.helper.named("propose"):
         await asyncio.sleep(0.01)
