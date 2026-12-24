@@ -1000,7 +1000,7 @@ async def list_projects(
     identity: AgentIdentity = Depends(_require_authenticated),  # noqa: B008
 ) -> list[dict[str, Any]]:
     """列出呼叫者可存取的專案（依擁有權過濾）。"""
-    projects = await session_service.get_all_projects()
+    projects = await session_service.get_all_projects() or []
     names = await project_workspaces.names_shown_to(identity)
     accessible = []
     for project in projects:

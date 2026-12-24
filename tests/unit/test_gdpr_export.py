@@ -37,6 +37,7 @@ from tests.support.project_places import (
     MAIN,
     MORE,
     PERSON,
+    break_one_read,
 )
 from tests.support.project_places import projects as projects
 
@@ -216,6 +217,14 @@ async def test_export_says_when_folders_are_unreadable(
     assert len(mine) == 4 and len(times) == 2
     assert ("computer_folders" in json.dumps(mine)) == (2 not in failing)
     assert [one["reason"] for one in skipped].count("project_folders_unavailable") == 1
+
+
+async def test_export_says_when_the_projects_are_unreadable(projects, zone_data_root, monkeypatch):
+    """整份專案讀不到：不能看起來像 Touka 沒有存他的專案."""
+    with monkeypatch.context() as patch:
+        break_one_read(patch, 2)  # 第一次是對話，第二次是專案
+        mine, skipped = await _projects_exported(monkeypatch)
+    assert mine == [] and [one["reason"] for one in skipped] == ["projects_unavailable"]
 
 
 async def test_export_includes_owner_user_id_bare_model_conversations(zone_data_root, monkeypatch):

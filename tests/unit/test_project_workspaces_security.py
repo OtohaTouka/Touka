@@ -853,8 +853,12 @@ async def test_a_delete_that_fails_changes_nothing(projects, monkeypatch, broken
     assert await _row(LISTED) is None and await _project_in("s1") is None
 
 
-async def test_one_failed_read_does_not_open_a_left_over_project(projects, monkeypatch):
-    """沒有主人也沒有對話的專案只有管理員能動：讀不到它在不在時，不當成新專案."""
+@pytest.mark.parametrize("who", [OTHER, SAME_NAME])
+async def test_one_failed_read_does_not_open_a_left_over_project(projects, monkeypatch, who):
+    """沒有主人也沒有對話的專案只有管理員能動：讀不到它在不在時，不當成新專案.
+
+    靈魂的「這個人是誰」也是 ``None``：和沒有主人不是同一個人。
+    """
     async with get_async_db() as db:
         await db.execute("UPDATE projects SET owner_user_id = NULL")
         await db.commit()
@@ -862,7 +866,7 @@ async def test_one_failed_read_does_not_open_a_left_over_project(projects, monke
     for which in range(1, 10):
         with monkeypatch.context() as patch:
             opened = break_one_read(patch, which)
-            refused = await _refused(ui_sessions.delete_project(IN_TOUKA, OTHER))
+            refused = await _refused(ui_sessions.delete_project(IN_TOUKA, who))
         assert refused[0] in (DENIED.value, ErrorCode.SYSTEM_ERROR.value), which
         assert await _row(IN_TOUKA) == before, which
         if opened[0] < which:

@@ -1400,8 +1400,8 @@ class SessionService:
             return done
 
     @staticmethod
-    async def get_all_projects() -> list[dict[str, Any]]:
-        """獲取所有專案（依更新時間排序）；專案世代的欄位只給伺服器用，不帶出去。
+    async def get_all_projects() -> list[dict[str, Any]] | None:
+        """獲取所有專案（依更新時間排序），讀不到是 ``None``；專案世代的欄位只給伺服器用，不帶出去。
 
         ``on_computer``：資料夾在專案主人的電腦上（ADR-0378）；不確定時沒有這一欄。
         """
@@ -1420,7 +1420,7 @@ class SessionService:
             ]
         except Exception:
             logger.exception("Error listing projects")
-            return []
+            return None
 
     @staticmethod
     async def get_project_agent_ids(project_id: str) -> list[str]:
