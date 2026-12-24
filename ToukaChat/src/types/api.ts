@@ -7718,7 +7718,7 @@ export interface paths {
         };
         /**
          * List Folders
-         * @description 配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂用（ADR-0330、ADR-0376）。
+         * @description 配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂和專案用（ADR-0330、0376、0378）。
          */
         get: operations["list_folders_v1_local_bridge_folders_get"];
         put?: never;
@@ -8071,7 +8071,7 @@ export interface paths {
         };
         /**
          * List Folders
-         * @description 配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂用（ADR-0330、ADR-0376）。
+         * @description 配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂和專案用（ADR-0330、0376、0378）。
          */
         get: operations["list_folders_local_bridge_folders_get"];
         put?: never;
@@ -12244,6 +12244,21 @@ export interface components {
              * @default false
              */
             souls_unreadable: boolean;
+            /**
+             * Projects Unread
+             * @default false
+             */
+            projects_unread: boolean;
+        };
+        /**
+         * LocalFolderProject
+         * @description 用這個資料夾的專案（ADR-0378）；只有這個人自己的.
+         */
+        LocalFolderProject: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
         };
         /**
          * LocalFolderRemembered
@@ -12256,6 +12271,8 @@ export interface components {
             name: string;
             /** Souls */
             souls: string[];
+            /** Projects */
+            projects?: components["schemas"]["LocalFolderProject"][];
         };
         /**
          * LocalFolderReport
@@ -12325,6 +12342,8 @@ export interface components {
             id: string;
             /** Souls */
             souls: string[];
+            /** Projects */
+            projects?: components["schemas"]["LocalFolderProject"][];
         };
         /**
          * LocalHelloRequest
@@ -12605,7 +12624,8 @@ export interface components {
          * @description 縮小名單的結果。
          *
          *     ``done`` 才有名稱，拿掉的帶 ``removed``、改成只能讀的帶 ``writable``；``error`` 只有代碼，
-         *     前端照代碼說有沒有改。``souls_kept``：拿掉了，但「給哪些靈魂用」沒清掉（ADR-0376）。
+         *     前端照代碼說有沒有改。``souls_kept``：拿掉了，但「給哪些靈魂用」沒清掉（ADR-0376）；
+         *     ``projects``：哪些專案也不再用它，``projects_kept``：專案那邊沒清掉（ADR-0378）。
          */
         LocalRevokeResult: {
             /**
@@ -12626,6 +12646,13 @@ export interface components {
              * @default false
              */
             souls_kept: boolean;
+            /** Projects */
+            projects?: string[];
+            /**
+             * Projects Kept
+             * @default false
+             */
+            projects_kept: boolean;
         };
         /**
          * LocalRunAnswer

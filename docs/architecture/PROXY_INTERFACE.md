@@ -137,8 +137,11 @@
   - `GET /v1/ui/projects/{id}/place`：只有專案主人。看不到這個專案的人、專案不存在：403，沒有 `reason`；看得到但不是主人的（管理員、共用靈魂的人）：403，`reason` 是 `not_your_project` 或 `project_has_no_owner`；讀不到是 500 `SYSTEM_ERROR` `reason=place_unknown`，稍後再試。回 `{where: "touka"|"computer", chosen, folders: [{key, name}], main, touka_root, seen}`；`where` 是 `computer` 而 `chosen=false` 是要重新選（在 Touka 裡一律是 `false`），`touka_root` 是原本在 Touka 裡的位置（現在就在 Touka 裡時是空的；被降級的主人不一定能改回那裡，工作區外是 422 `outside_workspace`），`seen` 是比對碼。
   - `POST /v1/ui/projects/save` 多一個選填的 `place: {seen, to: "touka"|"computer", folders, main}`。`to` 是 `computer` 時 `root_path` 要空、`touka` 時要有而且不帶 `folders`，不然 422。`folders` 是指紋，不收名稱和路徑，最多 8 個。專案主人存檔一律帶它（`seen` 來自上面那個端點，新專案是 `null`），不然在 Touka 裡換資料夾時擋不住舊分頁；別的管理員、沒有主人的專案不帶，帶了是 403，只能改名稱、說明與 Touka 裡的資料夾。
   - 不帶 `place` 時和以前一樣，但不能把選過電腦上資料夾的專案改回 Touka 裡：409 `PROJECT_PLACE_CHANGED`（1315）。`seen` 對不起來、等待時被別人改過或刪掉也是它，請重新整理。
-  - 多出電腦上的資料夾：現在一律 422 `reason=not_available_yet`（W1b-3 打開）。打開之後，專案主人不是管理員回 403 `AUTH_ADMIN_REQUIRED`，沒配對回 `LOCAL_HELPER_NOT_PAIRED` 那幾個錯誤，從 Touka 指過去或新專案卻一個都沒選是 422 `reason=folder_required`，小幫手沒開著那個資料夾回 `LOCAL_HELPER_FOLDER_NOT_LISTED`（小幫手離線或還沒回報時 `reason=folders_unknown`，等一下再試就好）。
+  - 多出電腦上的資料夾：專案主人不是管理員回 403 `AUTH_ADMIN_REQUIRED`，沒配對回 `LOCAL_HELPER_NOT_PAIRED` 那幾個錯誤，從 Touka 指過去或新專案卻一個都沒選是 422 `reason=folder_required`，小幫手沒開著那個資料夾回 `LOCAL_HELPER_FOLDER_NOT_LISTED`（小幫手離線或還沒回報時 `reason=folders_unknown`，等一下再試就好）。
   - `GET /v1/ui/projects/list`、`/{id}/overview` 的專案多 `on_computer`（清單讀不到有哪些在電腦上時，有資料夾的專案沒有這一欄，不要當成在 Touka 裡）；`computer_folders`（名稱）只有主人自己看得到。
+  - 存專案與刪專案的回應多 `still_stopping`（電腦上還沒確認停下來的程式數）與 `unseen`（看不到小幫手在跑什麼，可能還沒停）；沒有少掉電腦上的資料夾時是 `0`、`false`。
+  - `POST /v1/ui/sessions/{id}` 把對話搬進電腦上的專案：不是專案主人 403 `AUTH_PERMISSION_DENIED` `reason=not_your_project`（沒有主人的專案是 `project_has_no_owner`），不是自己的對話 `not_your_conversation`，很早以前沒有記主人的對話 `conversation_has_no_owner`；讀不到專案在哪裡是 500 `SYSTEM_ERROR` `reason=place_unknown`。
+  - 靈魂能用哪些電腦資料夾：專案的對話是專案選的加上自己被挑到的，其他對話只有自己被挑到的。當下查不到時工具回 `reason=folder_unclear`，可以稍後再試，不算使用者拒絕。
 
 ## 刪掉的靈魂的封存與個人空間不給同名的新靈魂（2026-11-21，ADR-0328）
 
@@ -225,6 +228,7 @@
   - `POST /v1/local-bridge/folders/souls` 讓這些靈魂也能用，要本人驗證。資料夾要在小幫手新鮮的回報裡（否則 409 `LOCAL_HELPER_FOLDER_NOT_LISTED`），靈魂要存在、沒有別的擁有者（否則 409 `LOCAL_HELPER_SOUL_NOT_ALLOWED`）；等著存的時候換成別人配對或解除了，回 409 `LOCAL_HELPER_PAIRING_CHANGED`；存不了 503 `LOCAL_HELPER_SOULS_NOT_SAVED`，沒有改。
   - `POST /v1/local-bridge/folders/souls/remove` 拿掉，不用本人驗證，小幫手沒連上也可以。`still_stopping` 是還沒確認停下來的程式數；`unseen` 是看不到小幫手在跑什麼，可能還沒停。
   - `GET /v1/local-bridge/folders` 每個資料夾多 `id`、`souls`；另有 `remembered`（沒列出來、但還記得給誰）、`choices`（可以挑的靈魂）、`souls_unreadable`。`folders/revoke` 拿掉時一起清掉，清不掉回 `souls_kept: true`。
+  - 哪些專案在用（ADR-0378）：`folders` 與 `remembered` 的每一個多 `projects: [{id, name}]`（只有自己的專案）；讀不到時 `projects_unread: true`，不要說成沒有專案在用。`folders/revoke` 拿掉時專案也不再用它，`projects` 是從哪些專案拿掉的名稱，沒拿成是 `projects_kept: true`。
   - `DELETE /v1/souls/{soul_id}` 也從每個資料夾拿掉它，沒清成照常成功，`skipped` 多一個 `"local_folders"`；建立同名的新靈魂時清不掉就不建，回 503 `LOCAL_HELPER_SOULS_NOT_SAVED`。
   - 靈魂端：沒挑到時工具不列，配對的人自己的那一輪說原因；呼叫時的原因是 `folder_not_chosen`、`folder_taken`（中間被拿掉）、`folder_paused`、`folders_unknown`（還沒有新鮮的回報，可以再試）。
 - 協議第 5 版：先確認是 Touka、poll 回覆蓋章、租約（2026-12-09，ADR-0353 PR 3a）：

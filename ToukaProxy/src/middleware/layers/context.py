@@ -9,6 +9,7 @@ from src.adapters.content_normalize import append_text_part, append_to_last_user
 from src.adapters.schemas import OpenAIMessage
 from src.middleware.base import ProxyLayer
 from src.models.context import PipelineContext
+from src.services.authorization_gateway import has_another_owner
 from src.services.isolation.profiles import configured_projects_root
 from src.services.isolation.project_space import structural_scope
 from src.services.mission_status import (
@@ -17,7 +18,7 @@ from src.services.mission_status import (
     task_reason,
     task_status_parts,
 )
-from src.services.project_place import PROJECT_ELSEWHERE, place_of, told_to_soul
+from src.services.project_place import PROJECT_ELSEWHERE, Place, place_of, told_to_soul
 from src.services.project_rules_context import open_project_rules
 from src.services.prompt_blocks import (
     ALL_BLOCK_TAGS,
@@ -64,7 +65,11 @@ async def _project_context(project_id: str, ctx: PipelineContext) -> str:
     """
     place = await place_of(project_id)
     ctx[PROJECT_ELSEWHERE] = place.refusal is not None
-    if (elsewhere := told_to_soul(place, ctx.get("human_principal_id"))) is not None:
+    person, soul = ctx.get("human_principal_id"), ctx.identity
+    named = place.kind == Place.ON_COMPUTER and person and soul
+    if named and has_another_owner(soul, person):
+        person = None  # 別的擁有者看得到這個靈魂的對話和記憶：不說資料夾名稱
+    if (elsewhere := told_to_soul(place, person)) is not None:
         return elsewhere
     text = await get_project_context(project_id)
     if text and await _commands_start_in_project(project_id):

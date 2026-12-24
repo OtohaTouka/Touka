@@ -54,7 +54,7 @@ _INTRO: Final = (
     "the folder or those tools are missing in this turn, you cannot reach it now: say so. An "
     "incognito or group conversation never has them, so the user needs a normal conversation. "
     "Otherwise ask the user to check 設定 → 本機小幫手 (the helper is running, and the folder is "
-    "given to you) and that your abilities include local_files and local_terminal."
+    "open there) and that your abilities include local_files and local_terminal."
 )
 _LIMITS: Final = (
     "These do not work here and are refused: execute_command, git tools, files with "
@@ -69,7 +69,7 @@ _NOT_CHOSEN: Final = (
 )
 _SOMEONE_ELSES: Final = (
     "This project's folder is on the project owner's computer, not in Touka. Only the owner can "
-    "work in it with you, so you cannot reach it in this conversation."
+    "work in it, with a soul that nobody else owns, so you cannot reach it in this conversation."
 )
 
 

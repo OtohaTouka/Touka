@@ -16,7 +16,7 @@ from src.models.local_bridge import LocalFolderReport, LocalJobResult
 from src.services import local_execution as execution_module
 from src.services import local_folder_access as access_module
 from src.services import tool_previews as preview_module
-from src.services.local_folder_access import FolderPass, files_state, programs_state
+from src.services.local_folder_access import FolderPass, Seen, files_state, programs_state
 from src.services.local_folder_souls import folder_key
 from src.services.local_runs import FolderGone
 from src.services.tool_errors import extract_error_class
@@ -427,7 +427,10 @@ async def test_after_it_was_taken_away_only_stopping_is_left(rig: LocalRig) -> N
 
 async def _stop_refused(rig: LocalRig, *souls: str, folder: str = FOLDER) -> int:
     gone = FolderGone(frozenset({folder.casefold()}), frozenset(souls))
-    return await execution_module.get_local_runs().stop_refused(PERSON, 1, gone)
+    runs = execution_module.get_local_runs()
+    stopping, unclear = runs.stop_refused(PERSON, 1, [gone], Seen())
+    assert not unclear
+    return await runs.still_stopping(stopping)
 
 
 async def test_what_it_left_running_there_is_stopped(rig: LocalRig) -> None:

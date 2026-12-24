@@ -18,21 +18,20 @@ from src.models.local_folder_souls import (
     LocalSoulChoice,
 )
 from src.services.authorization_gateway import souls_of_others
-from src.services.local_bridge import get_local_bridge
 from src.services.local_bridge_pairing import get_local_pairing_store
-from src.services.local_execution import shown_name
 from src.services.local_folder_access import open_folders
+from src.services.local_folder_recheck import Taken, look_again, look_again_soon
 from src.services.local_folder_souls import folder_key, get_local_folder_souls
-from src.services.local_runs import FolderGone, get_local_runs
 from src.services.soul_service import soul_service
 from src.utils import soul_io
 from src.utils.isolation_policy import LOCAL_TERMINAL_TOOL
 from src.utils.soul_tool_selection import ToolSelection
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Mapping
 
     from src.models.local_bridge import LocalFolderList
+    from src.models.local_folder_souls import LocalFolderProject
 
 logger = logging.getLogger(__name__)
 
@@ -55,12 +54,15 @@ def _choice(soul: str, *, shared: bool) -> LocalSoulChoice:
     )
 
 
-def folder_page(person: str, listed: LocalFolderList) -> LocalFolderPage:
+def folder_page(
+    person: str, listed: LocalFolderList, using: Mapping[str, list[LocalFolderProject]] | None
+) -> LocalFolderPage:
     """設定頁看的；清單上沒有的也列（沒有開放、沒有回報），才看得到還記得給誰、可以清掉.
 
     ``listed`` 由呼叫端在事件迴圈上取：通道沒有鎖，這裡讀檔、可以放到執行緒。
+    ``using``：哪些專案在用（路徑的指紋 → 專案），讀不到是 ``None``。
     """
-    store = get_local_folder_souls()
+    store, projects = get_local_folder_souls(), using or {}
     kept = {entry.key: entry for entry in store.entries(person)}
     folders = None
     if listed.folders is not None:
@@ -72,6 +74,7 @@ def folder_page(person: str, listed: LocalFolderList) -> LocalFolderPage:
                     **one.model_dump(),
                     id=folder_key(one.path),
                     souls=entry.souls if entry is not None else [],
+                    projects=projects.get(folder_key(one.path), []),
                 )
             )
     others = souls_of_others(person)
@@ -79,11 +82,14 @@ def folder_page(person: str, listed: LocalFolderList) -> LocalFolderPage:
         **listed.model_dump(exclude={"folders"}),
         folders=folders,
         remembered=[
-            LocalFolderRemembered(id=entry.key, name=entry.name, souls=entry.souls)
-            for entry in kept.values()
+            LocalFolderRemembered(
+                id=one.key, name=one.name, souls=one.souls, projects=projects.get(one.key, [])
+            )
+            for one in kept.values()
         ],
         choices=[_choice(s, shared=s in others) for s in sorted(soul_io.list_soul_ids())],
         souls_unreadable=store.unreadable,
+        projects_unread=using is None,
     )
 
 
@@ -109,26 +115,13 @@ async def let_use(person: str, folder: str, souls: list[str]) -> None:
     await get_local_folder_souls().add(person, folder, name_now(), souls, still_allowed)
 
 
-async def take_away(
-    person: str, generation: int, folder: str, souls: Iterable[str]
-) -> LocalFolderSoulsResult:
+async def take_away(person: str, folder: str, souls: Iterable[str]) -> LocalFolderSoulsResult:
     """拿掉這些靈魂；回還有幾個程式沒確認停下來，和看不看得到小幫手在跑什麼."""
-    store, bridge = get_local_folder_souls(), get_local_bridge()
-    named = [entry.name for entry in store.entries(person) if entry.key == folder]
-    # 開放名稱改過時，回報裡的是現在的名稱
-    listed = [one for one in open_folders() or [] if folder_key(one.path) == folder]
-    named += [one.name for one in listed]
+    store = get_local_folder_souls()
+    name = next((one.name for one in store.entries(person) if one.key == folder), "")
     gone = await store.drop(person, folder, souls)
-    bridge.withdraw_refused()
-    if not gone:
-        return LocalFolderSoulsResult()
-    shown = frozenset(shown_name(soul, "-") for soul in gone)
-    names = frozenset(name.casefold() for name in named)
-    left = await get_local_runs().stop_refused(person, generation, FolderGone(names, shown))
-    runs = not listed or listed[0].executable
-    return LocalFolderSoulsResult(
-        still_stopping=left, unseen=runs and bridge.run_list().running is None
-    )
+    left = await look_again([Taken(person, folder, name, frozenset(gone))] if gone else [])
+    return LocalFolderSoulsResult(still_stopping=left.still_stopping, unseen=left.unseen)
 
 
 async def forget_shared() -> None:
@@ -139,12 +132,14 @@ async def forget_shared() -> None:
     pairing = get_local_pairing_store().current()
     if pairing is None or pairing.human_id is None:
         return
-    person, store = pairing.human_id, get_local_folder_souls()
-    souls = {soul for entry in store.entries(person) for soul in entry.souls}
+    person, store, taken = pairing.human_id, get_local_folder_souls(), []
+    entries = store.entries(person)
+    souls = {soul for entry in entries for soul in entry.souls}
     try:
         shared = souls & await asyncio.to_thread(souls_of_others, person)
         if shared:
             await store.forget_souls(shared)
+            taken = [Taken(person, one.key, one.name, frozenset(shared)) for one in entries]
     except Exception:
         logger.exception("Souls with another owner were not removed from the local folders")
-    get_local_bridge().withdraw_refused()
+    look_again_soon(taken)

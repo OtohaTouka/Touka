@@ -283,6 +283,14 @@ async def test_someone_else_does_not_hear_the_names(projects):
     assert "本機小幫手" not in text and "user's computer" not in text  # 看自己的設定沒有用
 
 
+async def test_a_soul_with_another_owner_does_not_hear_the_names(projects, monkeypatch):
+    """別的擁有者看得到這個靈魂的對話和記憶；它本來就不能用這些資料夾（ADR-0378）."""
+    monkeypatch.setattr(context_layer, "has_another_owner", lambda _soul, _person: True)
+    text, _ctx = await _told(LISTED)
+    assert "ComfyUI" not in text and "models" not in text
+    assert "nobody else owns" in text
+
+
 async def test_without_a_clear_choice_the_soul_asks_for_one(projects):
     for project_id in (BLANK, BOTH):
         text, _ctx = await _told(project_id)

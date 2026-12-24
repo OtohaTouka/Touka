@@ -33,7 +33,7 @@ _PLACE_BEFORE = (
 # 專案已經不在的列不算（舊版刪的專案會留下，重開時清）
 _LISTED = (
     "SELECT f.project_id, f.project_id AS listed, f.person, f.folders, f.main, f.touka_root, "
-    "p.root_path "
+    "p.name, p.root_path "
     "FROM project_local_folders AS f JOIN projects AS p ON p.id = f.project_id"
 )
 # 對話的內容和這幾欄在同一列、排在前面：不走這個索引，每問一次都要讀完整段對話

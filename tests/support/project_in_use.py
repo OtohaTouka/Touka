@@ -37,14 +37,16 @@ async def change(sql: str, *values: Any) -> None:
         await db.commit()
 
 
-async def add_project(project: str, *names: str, main: str | None = None) -> None:
-    """``PERSON`` 的專案，放在電腦上的這幾個開放資料夾."""
+async def add_project(
+    project: str, *names: str, main: str | None = None, at: str | None = None
+) -> None:
+    """``PERSON`` 的專案，放在電腦上的這幾個開放資料夾；``at`` 是只有一個時它的完整路徑."""
     await change(
         "INSERT OR REPLACE INTO projects (id, name, root_path, owner_user_id, updatedAt) "
         "VALUES (?, ?, '', ?, 1)",
         project, f"Name of {project}", PERSON,
     )  # fmt: skip
-    folders = json.dumps([{"key": folder_key(place_of(one)), "name": one} for one in names])
+    folders = json.dumps([{"key": folder_key(at or place_of(one)), "name": one} for one in names])
     await change(
         "INSERT OR REPLACE INTO project_local_folders "
         "(project_id, person, folders, main, touka_root, updated_at) VALUES (?, ?, ?, ?, '', 1)",
@@ -54,9 +56,10 @@ async def add_project(project: str, *names: str, main: str | None = None) -> Non
 
 async def add_chat(session: str, project: str | None, owner: str | None = PERSON) -> None:
     await change(
-        "INSERT OR REPLACE INTO user_sessions (id, title, agent_id, project_id, owner_user_id) "
-        "VALUES (?, 'chat', ?, ?, ?)",
-        session, SOUL.agent_id, project, owner,
+        "INSERT OR REPLACE INTO user_sessions "
+        "(id, title, messages, agent_id, project_id, owner_user_id, updatedAt, last_activity_at) "
+        "VALUES (?, 'chat', ?, ?, ?, ?, 1, 1)",
+        session, '{"messages": {}, "currentId": null}', SOUL.agent_id, project, owner,
     )  # fmt: skip
 
 
@@ -83,6 +86,13 @@ def cannot_look(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         yield
 
 
+def look_it_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    """這段對話的專案真的從資料庫查；這個靈魂還在，沒有別的擁有者."""
+    monkeypatch.setattr(access_module, "conversation_project", async_db.conversation_project)
+    monkeypatch.setattr(access_module, "souls_of_others", lambda _person: frozenset())
+    monkeypatch.setattr(soul_io, "list_soul_ids", lambda: [SOUL.agent_id])
+
+
 @contextlib.asynccontextmanager
 async def project_rig(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **ctx: Any) -> Any:
     """``local_rig``，但這個靈魂不在名單上：開放的那個資料夾只有這段對話的專案有選."""
@@ -94,8 +104,6 @@ async def project_rig(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **ctx: An
     async with local_rig(tmp_path, monkeypatch, **ctx) as rig:
         rig_: LocalRig = rig
         await rig_.souls.drop(PERSON, folder_key(PLACE), None)
-        monkeypatch.setattr(access_module, "conversation_project", async_db.conversation_project)
-        monkeypatch.setattr(access_module, "souls_of_others", lambda _person: frozenset())
-        monkeypatch.setattr(soul_io, "list_soul_ids", lambda: [SOUL.agent_id])
+        look_it_up(monkeypatch)
         monkeypatch.setattr(gate_module, "ASK_AGAIN_SECONDS", (0.02, 0.04, 0.08))
         yield rig_

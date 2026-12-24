@@ -9,6 +9,7 @@ import asyncio
 import contextlib
 import logging
 import re
+from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any
 
@@ -78,6 +79,7 @@ from src.services.chat_trim_wait import closing_saves
 from src.services.hooks.lifecycle import notify_config_change
 from src.services.identity_router import get_verified_identity
 from src.services.isolation import profiles, project_binding, project_space
+from src.services.local_folder_recheck import look_again, look_again_soon, taken_from_project
 from src.services.process_registry import process_registry, terminate_processes
 from src.services.project_place import refuse_if_on_computer
 from src.services.project_root_gate import OUTSIDE_WORKSPACE
@@ -566,8 +568,10 @@ async def save_session(
     # upsert_session directly and bypass this route, so they are unaffected.
     existing_project_id = existing["project_id"] if existing else None
     project_linked = bool(session.project_id) and session.project_id != existing_project_id
-    if project_linked and not await _can_access_project(identity, session.project_id):
-        raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
+    if project_linked:
+        if not await _can_access_project(identity, session.project_id):
+            raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
+        await project_workspaces.refuse_moving_in(session.project_id, existing, identity)
 
     changes = _authorized_changes(session, existing, identity)
     fields = changes.model_fields_set
@@ -591,6 +595,8 @@ async def save_session(
     result = await session_service.save_ui_session(
         session.id, session.revision, changes, identity, target
     )
+    if "project_id" in fields and (session.project_id or None) != (existing_project_id or None):
+        look_again_soon()  # 搬離專案就不能再用它的電腦資料夾；存檔結果不明時也看（ADR-0378）
     if result.status != "saved":
         return SessionSaveResponse(session_id=session_id, persistence=result)
     closing_saves.saved(session_id)  # 叫醒等畫面收尾保存的剪裁（ADR-0302）
@@ -1063,7 +1069,8 @@ async def save_project(
         await _write_project(project, identity, project_workspaces.seen_of(now))
         # 換了資料夾就停掉舊的指令（ADR-0363）；在電腦上的專案原本登記的位置要從那一列拿
         await project_binding.leave_folder(project.id, now.root if now else None, change.root)
-    return {"status": "success", "project_id": project.id}
+    left = await look_again(project_workspaces.folders_lost(now, change))  # 電腦上的（ADR-0378）
+    return {"status": "success", "project_id": project.id, **asdict(left)}
 
 
 def _binding_refused(exc: project_binding.BindingRefusedError) -> ToukaException:
@@ -1158,9 +1165,10 @@ async def delete_project(
     except Exception as e:
         logger.exception("Failed to delete project %s", project_id)
         raise ToukaException(ErrorCode.SYSTEM_ERROR) from e
-    # 停掉它的指令（ADR-0363）；專用空間再盡力清 HOME（ADR-0332）
+    # 停掉它的程式與指令（ADR-0378、ADR-0363）；專用空間再盡力清 HOME（ADR-0332）
+    left = await look_again(taken_from_project(now.folders if now else None, None))
     await project_binding.project_deleted({project_id: now.last_root if now else None})
-    return {"status": "success", "project_id": project_id}
+    return {"status": "success", "project_id": project_id, **asdict(left)}
 
 
 # --- Project Overview & Files ---

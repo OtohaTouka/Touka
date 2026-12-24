@@ -79,8 +79,7 @@ def _workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def pointing(monkeypatch: pytest.MonkeyPatch) -> None:
-    """下一段（W1b-3）打開之後的樣子：可以指到電腦上，配對的人開著三個資料夾."""
-    monkeypatch.setattr(project_workspaces, "CAN_POINT_AT_COMPUTER", True)
+    """配對的人開著三個資料夾."""
     monkeypatch.setattr(project_workspaces, "opened_to", lambda _identity: OPENED)
 
 
@@ -240,24 +239,6 @@ def test_taking_back_does_not_need_the_helper(case):
     now, root, place, (kind, _root, listing, _before) = CHANGES[case]
     change = change_of(now, root, place, person=ME, opened=NOBODY)
     assert (change.kind, change.listing) == (kind, listing)
-
-
-@pytest.mark.parametrize(
-    "case",
-    [
-        "new on the computer",
-        "to the computer",
-        "one more",
-        "chosen again",
-        "an old project, chosen",
-    ],
-)
-def test_pointing_at_the_computer_is_not_open_yet(case):
-    """誰能用還沒做（W1b-3）：在那之前沒有任何一條路會多出電腦上的資料夾."""
-    now, root, place, _change = CHANGES[case]
-    with pytest.raises(ToukaException) as caught:
-        change_of(now, root, place, person=ME, opened=OPENED)
-    assert _refusal(caught) == (INVALID.value, "not_available_yet")
 
 
 def test_a_list_of_another_person_does_not_count(pointing):
@@ -524,7 +505,6 @@ def helper(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
             folder_list=lambda: SimpleNamespace(folders=world.folders),
         ),
     )
-    monkeypatch.setattr(project_workspaces, "CAN_POINT_AT_COMPUTER", True)
     return world
 
 

@@ -18,7 +18,9 @@ from src.services import agent_leftovers, local_folder_settings, local_runs
 from src.services.identity_router import get_verified_identity
 from src.services.local_folder_access import FolderPass
 from src.services.local_folder_souls import folder_key
+from src.services.project_workspaces import names_of
 from src.services.resource_manager import resource_manager
+from src.utils import async_db, project_folders_db
 from src.utils.local_bridge_gate import Asker
 
 from tests.support.hook_wiring import SOUL
@@ -32,6 +34,7 @@ from tests.support.local_turn import (
     run_report,
     run_row,
 )
+from tests.support.project_in_use import add_project, change
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -89,9 +92,8 @@ async def test_the_page_shows_who_may_use_what_and_who_can_be_picked(rig: LocalR
     page = await _page()
     shown = [(one["name"], one["path"], one["souls"]) for one in page["folders"]]
     assert shown == [(FOLDER, PLACE, [SOUL.agent_id]), ("New", place_of("New"), [])]
-    assert page["remembered"] == [
-        {"id": folder_key("Disk/Gone"), "name": "Gone", "souls": ["Tidy"]}
-    ]
+    gone = {"id": folder_key("Disk/Gone"), "name": "Gone", "souls": ["Tidy"], "projects": []}
+    assert page["remembered"] == [gone]
     assert page["choices"] == [
         {"id": SOUL.agent_id, "shared": False, "missing_tools": []},
         {"id": SHARED, "shared": True, "missing_tools": []},
@@ -100,11 +102,55 @@ async def test_the_page_shows_who_may_use_what_and_who_can_be_picked(rig: LocalR
     assert page["souls_unreadable"] is False
 
 
+async def test_the_page_shows_which_projects_use_a_folder(
+    rig: LocalRig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """在專案的對話裡，沒有挑的靈魂也能用：看得到是哪些專案（ADR-0378）；只有自己的."""
+    monkeypatch.setattr(async_db, "get_db_path", lambda: tmp_path / "projects.db")
+    await async_db.init_db_async()
+    rig.bridge.accept_report(1, folder_report(FOLDER, "New").model_copy(update={"revision": 2}))
+    await rig.souls.add(PERSON, folder_key(place_of("Gone")), "Gone", ["Tidy"])
+    await add_project("one", FOLDER, "Gone", "Never seen")
+    await add_project("two", FOLDER)
+    await add_project("theirs", FOLDER)
+    await change("UPDATE project_local_folders SET person = 'x' WHERE project_id = 'theirs'")
+    page = await _page()
+    one, two = ({"id": id_, "name": f"Name of {id_}"} for id_ in ("one", "two"))
+    assert [row["projects"] for row in page["folders"]] == [[one, two], []]
+    assert [(row["name"], row["projects"]) for row in page["remembered"]] == [("Gone", [one])]
+    assert page["projects_unread"] is False
+    monkeypatch.setattr(project_folders_db, "listed_rows", AsyncMock(side_effect=OSError))
+    page = await _page()
+    assert (page["projects_unread"], page["folders"][0]["projects"]) == (True, [])
+    assert page["folders"][0]["souls"] == [SOUL.agent_id]  # 其他的照樣看得到
+
+
+@pytest.mark.parametrize("readable", [True, False])
+async def test_a_folder_taken_out_leaves_the_projects_too(
+    rig: LocalRig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, readable: bool
+) -> None:
+    monkeypatch.setattr(async_db, "get_db_path", lambda: tmp_path / "projects.db")
+    await async_db.init_db_async()
+    await add_project("one", FOLDER, "New")
+    if not readable:
+        monkeypatch.setattr(project_folders_db, "listed_rows", AsyncMock(side_effect=OSError))
+    result = router_module.LocalRevokeResult(status="done", name=FOLDER, removed=True)
+    monkeypatch.setattr(router_module, "revoke_result_from", lambda _raw: (result, None))
+    monkeypatch.setattr(rig.bridge, "submit", AsyncMock())
+    body = {"name": FOLDER, "path": PLACE, "change": "remove"}
+    answer = (await _ask("POST", f"{URL}/revoke", body)).json()
+    said = (["Name of one"], False) if readable else ([], True)
+    assert (answer["projects"], answer["projects_kept"]) == said
+    assert (answer["removed"], answer["souls_kept"]) == (True, False)
+    if readable:
+        assert await names_of(PERSON) == {"one": ["New"]}
+
+
 async def test_who_may_use_an_unlisted_folder_can_always_be_seen(
     rig: LocalRig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """小幫手沒列出來、或根本沒連上：也看得到還記得給誰，才拿得掉."""
-    kept = [{"id": GAMES, "name": FOLDER, "souls": [SOUL.agent_id]}]
+    kept = [{"id": GAMES, "name": FOLDER, "souls": [SOUL.agent_id], "projects": []}]
     partial = folder_report("New").model_copy(update={"revision": 2, "omitted": 1})
     rig.bridge.accept_report(1, partial)
     assert (await _page())["remembered"] == kept

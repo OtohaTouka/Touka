@@ -27,6 +27,7 @@ from src.services import local_bridge as bridge_module
 from src.services import local_bridge_pairing as pairing_module
 from src.services import local_execution as execution_module
 from src.services import local_folder_access as access_module
+from src.services import local_folder_recheck as recheck_module
 from src.services import local_runs as runs_module
 from src.services.local_bridge_pairing import LocalPairingStore
 from src.services.local_execution import LocalCommand, begin_local_turn
@@ -309,14 +310,16 @@ async def local_rig(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **ctx: Any)
     await store.create(PERSON)
     souls = LocalFolderSoulsStore(path=tmp_path / "local_bridge" / "folder_souls.json")
     await souls.add(PERSON, folder_key(PLACE), FOLDER, [SOUL.agent_id])
-    runs = runs_module.LocalRuns(lambda: bridge)
+    runs, recheck = runs_module.LocalRuns(lambda: bridge), recheck_module.FolderRecheck()
     wiring: dict[str, Callable[[], Any]] = {
         "get_local_bridge": lambda: bridge,
         "get_local_pairing_store": lambda: store,
         "get_local_runs": lambda: runs,
         "get_local_folder_souls": lambda: souls,
+        "get_folder_recheck": lambda: recheck,
     }
-    for module in (execution_module, runs_module, pairing_module, bridge_module, access_module):
+    modules = (execution_module, runs_module, pairing_module, bridge_module, access_module)
+    for module in (*modules, recheck_module):
         for name, value in wiring.items():
             if hasattr(module, name):
                 monkeypatch.setattr(module, name, value)

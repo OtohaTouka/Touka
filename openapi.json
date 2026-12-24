@@ -19197,7 +19197,7 @@
           "local-bridge"
         ],
         "summary": "List Folders",
-        "description": "配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂用（ADR-0330、ADR-0376）。",
+        "description": "配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂和專案用（ADR-0330、0376、0378）。",
         "operationId": "list_folders_v1_local_bridge_folders_get",
         "responses": {
           "200": {
@@ -19985,7 +19985,7 @@
           "local-bridge"
         ],
         "summary": "List Folders",
-        "description": "配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂用（ADR-0330、ADR-0376）。",
+        "description": "配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂和專案用（ADR-0330、0376、0378）。",
         "operationId": "list_folders_local_bridge_folders_get",
         "responses": {
           "200": {
@@ -29302,6 +29302,11 @@
             "type": "boolean",
             "title": "Souls Unreadable",
             "default": false
+          },
+          "projects_unread": {
+            "type": "boolean",
+            "title": "Projects Unread",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -29311,6 +29316,25 @@
         ],
         "title": "LocalFolderPage",
         "description": "設定頁看的：開放名單、誰能用、還能挑誰."
+      },
+      "LocalFolderProject": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "LocalFolderProject",
+        "description": "用這個資料夾的專案（ADR-0378）；只有這個人自己的."
       },
       "LocalFolderRemembered": {
         "properties": {
@@ -29329,6 +29353,13 @@
             },
             "type": "array",
             "title": "Souls"
+          },
+          "projects": {
+            "items": {
+              "$ref": "#/components/schemas/LocalFolderProject"
+            },
+            "type": "array",
+            "title": "Projects"
           }
         },
         "type": "object",
@@ -29470,6 +29501,13 @@
             },
             "type": "array",
             "title": "Souls"
+          },
+          "projects": {
+            "items": {
+              "$ref": "#/components/schemas/LocalFolderProject"
+            },
+            "type": "array",
+            "title": "Projects"
           }
         },
         "additionalProperties": false,
@@ -30250,6 +30288,18 @@
             "type": "boolean",
             "title": "Souls Kept",
             "default": false
+          },
+          "projects": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Projects"
+          },
+          "projects_kept": {
+            "type": "boolean",
+            "title": "Projects Kept",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -30258,7 +30308,7 @@
           "status"
         ],
         "title": "LocalRevokeResult",
-        "description": "縮小名單的結果。\n\n``done`` 才有名稱，拿掉的帶 ``removed``、改成只能讀的帶 ``writable``；``error`` 只有代碼，\n前端照代碼說有沒有改。``souls_kept``：拿掉了，但「給哪些靈魂用」沒清掉（ADR-0376）。"
+        "description": "縮小名單的結果。\n\n``done`` 才有名稱，拿掉的帶 ``removed``、改成只能讀的帶 ``writable``；``error`` 只有代碼，\n前端照代碼說有沒有改。``souls_kept``：拿掉了，但「給哪些靈魂用」沒清掉（ADR-0376）；\n``projects``：哪些專案也不再用它，``projects_kept``：專案那邊沒清掉（ADR-0378）。"
       },
       "LocalRunAnswer": {
         "properties": {
