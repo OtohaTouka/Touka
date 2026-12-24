@@ -362,7 +362,7 @@ def _env_file_updates(
             updates |= {key: stored[key], url: file_url}
         elif key in stored or any(v and k.upper() == key for k, v in environ.items()):
             # 整組照容器；缺的也明寫，Settings 才不會再從 .env 撿到另一處的
-            updates |= {key: env_key, url: env_url or default}
+            updates |= {key: env_key, url: env_url or (default if env_key else file_url)}
     # Settings 不分大小寫、取最後一個：環境裡同一個鍵的其他寫法也給同一個值
     named = _PAIR_NAMES & updates.keys()
     return updates | {k: updates[k.upper()] for k in environ if k.upper() in named}

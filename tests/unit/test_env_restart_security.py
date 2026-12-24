@@ -468,6 +468,31 @@ def test_a_comment_in_the_container_is_not_a_url(monkeypatch, env_path, caplog, 
     assert url in caplog.text
 
 
+@pytest.mark.parametrize("nothing", ["# no key needed", '" "'])
+@pair
+def test_a_url_added_next_to_a_blank_key_is_used(monkeypatch, env_path, key, url, nothing):
+    """金鑰那行只有註解或空白、之後才在 ``.env`` 加網址：不能改連預設的那個."""
+    container = {key: nothing.strip('"')}
+    settings = _boot(monkeypatch, env_path, container, {key: nothing, url: URL_B})
+    assert _pair_in_use(settings, key, url) == ("", URL_B)
+
+
+@pytest.mark.parametrize("bom", [b"", b"\xef\xbb\xbf"])
+@pair
+def test_a_filled_in_key_never_joins_the_container_url(
+    monkeypatch, env_path, caplog, key, url, bom
+):
+    """``.env`` 的金鑰是變數補出來的、網址不同：檔頭有 BOM、金鑰在第一行也一樣."""
+    stored = {key: "${TOUKA_TEST_HOST:-" + NEW_KEY + "}", url: URL_B}
+    _container(monkeypatch, env_path, {url: URL_A}, stored)
+    _forget(monkeypatch, {"TOUKA_TEST_HOST", f"\ufeff{key}"})
+    env_path.write_bytes(bom + env_path.read_bytes())
+    config_utils.bootstrap_env()
+    config._use_env_file()
+    assert _pair_in_use(config.Settings(), key, url) == ("", URL_A)
+    assert key in caplog.text
+
+
 @pytest.mark.parametrize("stored", [f"{URL_A}/", URL_B])
 @pair
 def test_a_server_without_a_key_is_left_alone(monkeypatch, env_path, caplog, key, url, stored):
