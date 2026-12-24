@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.identity import AgentIdentity
-from src.services import paired_account as account_module
+from src.services import live_account as account_module
 from src.services.paired_account import paired_account_now
 from src.utils.local_bridge_gate import (
     AVAILABILITY_HIDDEN,

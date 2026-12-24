@@ -51,6 +51,7 @@ from src.services.turn_checkpoints import (
     turn_checkpoint,
 )
 from src.utils.async_db import SessionPersistenceError, SessionSnapshot, session_service
+from src.utils.away_permit import away_turn
 from src.utils.brain_persistence import record_working_brain
 from src.utils.history_manager import TreeMessageManager
 from src.utils.interrupted_turn import (
@@ -936,6 +937,7 @@ async def dispatch_request(
                 hook_fields=hook_events.base_payload(context),
                 presence=context.get(TURN_PRESENCE),  # 同一個物件：各入口更新它（ADR-0366）
                 scopes=_turn_scopes(context),
+                away=away_turn(context),  # 這一輪開始時的事實（ADR-0374）
             )
         except StreamOwnershipError:
             raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED) from None

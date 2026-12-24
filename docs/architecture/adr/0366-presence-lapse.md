@@ -1,6 +1,6 @@
 # ADR-0366：「在場」改看你最後一次操作
 
-- 狀態：✅ 已實作（amended by [ADR-0372](0372-turn-limits-and-spend-cap.md)：1 小時牆已拆，降級之後這一輪還在，真機可以驗收；amended by [ADR-0374](0374-away-permit-and-waiting-list.md)：降級後被擋下的動作記進「等你回來」清單）
+- 狀態：✅ 已實作（amended by [ADR-0372](0372-turn-limits-and-spend-cap.md)：1 小時牆已拆，降級之後這一輪還在，真機可以驗收；amended by [ADR-0374](0374-away-permit-and-waiting-list.md)：降級後被擋下的動作記進「等你回來」清單；開了離開許可的那一輪，專案裡的終端指令送審後可以跑）
 - 日期：2026-12-22
 - 決策者：維護者（第二批計畫第 6 版，第 290 項「全部照建議」）
 - 修訂：[ADR-0246](0246-model-layer-stage-2b-2c.md) U2c-2 決定 2（在場的判斷）、[ADR-0333](0333-subagent-project-commands.md)（窄開關與子代理的指令）、[ADR-0354](0354-review-breaker-per-turn-and-manual-task-list.md)（擋下計數不受影響的界線）、[ADR-0356](0356-auto-review-attended-project-turns.md)（寬鬆標準多一個條件）、[ADR-0146](0146-tool-round-budget.md)（降級後的工具輪）、[ADR-0355](0355-approval-card-stats.md)（卡的結局多 `lapsed`）、[ADR-0357](0357-sent-message-records.md)（新的解算者不算人說「不」）、[ADR-0318](0318-stop-timeout-failure-made-clear.md)（收回的卡和停止分開）、[ADR-0281](0281-tool-list-follow-ups.md)、[ADR-0312](0312-local-helper-for-host-files.md)、[ADR-0353](0353-local-helper-runs-programs.md)、[ADR-0272](0272-iso-c2-agent-command-isolation-and-executor.md)、[ADR-0148](0148-skill-advertising-rbac-and-install-approval.md)、[ADR-0341](0341-git-visible-and-usable.md)
@@ -62,3 +62,5 @@
 ## 2026-12-23 修訂（[ADR-0374](0374-away-permit-and-waiting-list.md)）
 
 - 降級之後被擋下的動作（包括沒跳卡就被拒的）記進對話的「等你回來」清單，只有對話主人看得到。判斷與給模型的字不變；核准卡統計照舊只記收回的卡。
+
+離開許可（D4a-2，預設關）是降級後唯一的例外：主人離開前開了許可時，那一輪在許可的專案裡的終端指令照樣送審，放行才跑；工具輪照許可的輪數，不是 50。`attended_now`、`turn_lapsed`、`commands_attended` 都不改，其他要人核准的動作照樣拒絕。`TurnPresence` 多一個 `reset_breaker` 旗標，只有照許可做事時才看。有許可時，終端執行前重算也把模式再封頂一次。

@@ -15,6 +15,7 @@ from src.routers.models import list_all_models
 from src.routers.ui_sessions import _can_access_project, _can_access_session
 from src.services.authorization_gateway import require_authenticated
 from src.services.auto_reviewer import BreakerScope
+from src.services.away_permits import away_permits
 from src.services.completion import PURPOSE_INLINE_COMPLETION, thinking_profile_for
 from src.services.local_execution import begin_local_turn
 from src.services.model_manager import model_manager
@@ -22,6 +23,7 @@ from src.services.proxy_service import process_proxy_request
 from src.services.running_commands import TURN_MARK_KEY
 from src.utils.async_db import PLACEHOLDER_PROJECT_ID, SessionPersistenceError, session_service
 from src.utils.auth_mode import request_is_incognito
+from src.utils.away_permit import AWAY_PERMIT
 from src.utils.mcp_request_identity import is_group_model
 from src.utils.presence import TURN_BREAKER_SCOPE, TURN_PRESENCE, TurnPresence
 from src.utils.time_utils import get_current_epoch
@@ -165,6 +167,9 @@ async def _authorize_ui_persistence(
         ctx["ui_persistent_turn"] = True
         # 在他電腦上跑程式的起點（ADR-0353 PR 6a）：驗過登入卡、這段對話是他的
         await begin_local_turn(ctx, identity, session.get("owner_user_id"))
+        # 離開許可（ADR-0374）：沒開也放，跑到一半才開的才看得到；群聊、無痕、別人的對話不放
+        if session.get("owner_user_id") == identity.agent_id and not is_group_model(request.model):
+            ctx[AWAY_PERMIT] = away_permits.handle(request.session_id, identity.agent_id)
     else:  # 無痕不存檔，但會佔住這個編號：別人的對話一樣不行（ADR-0372）
         try:
             bound = await session_service.session_binding(request.session_id)

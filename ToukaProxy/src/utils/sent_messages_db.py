@@ -18,6 +18,7 @@ import secrets
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
+from src.utils.away_permits_db import DROP_TRIGGER as AWAY_PERMITS_DROP_TRIGGER
 from src.utils.owner_message import (
     OwnMessage,
     ProjectScopeNow,
@@ -79,6 +80,8 @@ KNOWN_TRIGGERS: Final = {
     "turn_checkpoints_follow_session": TURN_CHECKPOINT_DROP_TRIGGER,
     # 「等你回來」清單（ADR-0374）：重建在 waiting_items_db.forget_all
     "waiting_items_follow_session": WAITING_ITEMS_DROP_TRIGGER,
+    # 離開許可（ADR-0374）：重建在 away_permits_db.forget_all
+    "away_permits_follow_session": AWAY_PERMITS_DROP_TRIGGER,
 }
 _PLAIN_OBJECT = re.compile(r"CREATE (?:TABLE|(?:UNIQUE )?INDEX)\s")
 

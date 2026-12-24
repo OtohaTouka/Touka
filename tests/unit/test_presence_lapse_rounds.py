@@ -11,6 +11,8 @@ from typing import Any
 import pytest
 from src.handlers import react_core
 from src.services.rhythm_service import HEADLESS_FALLBACK_ROUNDS, RhythmService
+from src.services.turn_spend import TURN_SPEND, TurnSpend
+from src.utils.away_permit import PermitMeter, PermitRules
 from src.utils.presence import PARENT_PRESENCE, TURN_PRESENCE
 from src.utils.turn_notices import (
     NOTICE_PRESENCE_LAPSED,
@@ -112,6 +114,41 @@ def test_a_finite_budget_keeps_its_own_wording(rhythm):
     lines, reason = react_core._round_budget(None, "fin", ctx, watch)
     assert _kinds(lines) == [(NOTICE_ROUNDS_EXHAUSTED, 1)]
     assert reason == "工具輪額度已盡（1 輪）"
+
+
+def _permit(max_rounds: int) -> PermitRules:
+    return PermitRules("p", "做完", "/f", max_rounds, 10.0, 4e9, PermitMeter(0.0))
+
+
+def test_a_permit_gives_its_own_rounds(rhythm):
+    """離開許可（ADR-0374）：許可 200 輪，第 201 輪收尾；中途結束而且已超過 50 輪，下一輪就收尾."""
+    clock, watch = fresh(), react_core._LapseWatch()
+    clock.left = True
+    for ends_at, rounds in ((None, 200), (60, 60)):
+        ledger = TurnSpend(None)
+        ctx = {"resumable_stream": True, TURN_PRESENCE: clock, TURN_SPEND: ledger}
+        ledger.follow(_permit(200), clock)
+        rhythm.initialize_session("away", 0)
+        for used in range(rounds):
+            assert react_core._round_budget(None, "away", ctx, watch)[1] is None, used
+        if ends_at is not None:
+            ledger.follow(None, clock)
+        lines, reason = react_core._round_budget(None, "away", ctx, watch)
+        cap = HEADLESS_FALLBACK_ROUNDS if ends_at else 200
+        assert _kinds(lines) == [(NOTICE_PRESENCE_ROUNDS_EXHAUSTED, cap)]
+        assert reason == f"改用沒人在場的規則後，沒人在場的 {cap} 輪已用完"
+        rhythm.forget_lapse("away")
+
+
+def test_a_permit_does_not_lift_a_configured_budget(rhythm):
+    clock, ledger = fresh(), TurnSpend(None)
+    clock.left = True
+    ledger.follow(_permit(200), clock)
+    ctx = {"resumable_stream": True, TURN_PRESENCE: clock, TURN_SPEND: ledger}
+    rhythm.initialize_session("limited", 2)
+    watch = react_core._LapseWatch()
+    reasons = [react_core._round_budget(None, "limited", ctx, watch)[1] for _ in range(3)]
+    assert reasons == [None, None, "工具輪額度已盡（2 輪）"]
 
 
 @pytest.mark.parametrize(

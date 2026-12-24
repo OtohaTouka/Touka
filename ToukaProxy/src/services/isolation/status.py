@@ -99,6 +99,7 @@ if TYPE_CHECKING:
     from src.services.isolation.executor_client import ExecutorReady
     from src.services.isolation.profiles import Location, SandboxLayout
     from src.services.isolation.project_space import ProjectScope
+    from src.utils.away_permit import PermitRules
     from src.utils.isolation_policy import IsolationLevel
     from src.utils.permission_repair import PermissionRepairHook
 
@@ -220,6 +221,7 @@ class LevelDecision:
     level: IsolationLevel
     reason: str | None = None
     refused: bool = False
+    away: PermitRules | None = None  # 靠哪一張離開許可才算 ``executor``（ADR-0374）
 
     @property
     def refused_reason(self) -> str | None:

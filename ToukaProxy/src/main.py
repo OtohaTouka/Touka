@@ -75,6 +75,7 @@ from .routers.ask_user import router as ask_user_router
 from .routers.auth import router as auth_router
 from .routers.autonomy import router as autonomy_router
 from .routers.avatar import router as avatar_router
+from .routers.away_permit import router as away_permit_router
 from .routers.bots import router as bots_router
 from .routers.chat_upload import router as chat_upload_router
 from .routers.config import router as config_router
@@ -802,6 +803,7 @@ CORE_ROUTERS = [
     ui_interjections_router,
     ui_continue_router,
     waiting_list_router,  # ADR-0374：「等你回來」清單（只讀）
+    away_permit_router,  # ADR-0374：離開許可（看、開、結束）
     setup_router,
     feedback_router,
     ask_user_router,

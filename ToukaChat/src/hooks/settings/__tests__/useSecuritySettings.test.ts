@@ -89,4 +89,13 @@ describe('useSecuritySettings.saveAutonomy', () => {
     expect(JSON.parse(mockFetch.mock.calls[0][2].body).relaxations).toEqual(changed);
     expect(result.current.autonomyConfig?.relaxations).toEqual(changed);
   });
+
+  // 離開許可（ADR-0374）還沒有設定畫面：舊分頁存別的設定時送出去，會把剛關掉的開關又打開
+  it('the away permit section is never sent and what was read stays', async () => {
+    const { result } = renderHook(() => useSecuritySettings());
+    const read = { ...config(7), away_permit: { enabled: true, accounts: { u1: { max_total_usd: 5 } } } } as AutonomyConfig;
+    await act(async () => { await result.current.saveAutonomy(read); });
+    expect(JSON.parse(mockFetch.mock.calls[0][2].body)).toEqual({ quota: { daily_max: 7 } });
+    expect(result.current.autonomyConfig).toEqual(read);
+  });
 });

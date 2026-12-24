@@ -92,6 +92,7 @@ from src.tools.contracts import (
 )
 from src.tools.terminal import stop_agent_commands
 from src.utils.auth_mode import enforce_incognito_manual
+from src.utils.away_permit import AWAY_PERMIT
 from src.utils.brain_persistence import get_active_brain
 from src.utils.local_bridge_gate import LOCAL_TURN_KEY
 from src.utils.model_text import single_line
@@ -392,6 +393,7 @@ def _mark_subagent_run(
     # 「在場」（ADR-0366）：看派它那一輪的同一個時鐘，自己那一格清掉（不從父 ctx 繼承）
     ctx[PARENT_PRESENCE] = clock_for_subagent(base_ctx)
     ctx[TURN_PRESENCE] = None
+    ctx[AWAY_PERMIT] = None  # 離開許可只給主對話（ADR-0374）；花費仍記同一本帳（下面的 TURN_SPEND）
     # 審查員擋下次數（ADR-0354）：算在派它那一輪（或那次沒人在場的執行）的子代理那一格，同一輪的
     # 子代理合算；父 ctx 還沒有就先建在父 ctx 上。自己的兩個鍵清掉，不從父 ctx 繼承
     ctx[PARENT_BREAKER_SCOPE] = breaker_scope_for(base_ctx, unattended_breakers)

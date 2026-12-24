@@ -9028,7 +9028,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AutonomyConfigModel"
+                  "$ref": "#/components/schemas/AutonomyConfigModel-Output"
                 }
               }
             }
@@ -9051,7 +9051,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/AutonomyConfigModel"
+                "$ref": "#/components/schemas/AutonomyConfigModel-Input"
               }
             }
           },
@@ -9129,7 +9129,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AutonomyConfigModel"
+                  "$ref": "#/components/schemas/AutonomyConfigModel-Output"
                 }
               }
             }
@@ -9152,7 +9152,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/AutonomyConfigModel"
+                "$ref": "#/components/schemas/AutonomyConfigModel-Input"
               }
             }
           },
@@ -17704,6 +17704,332 @@
         }
       }
     },
+    "/v1/ui/sessions/{session_id}/away-permit": {
+      "get": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "Get Away Permit",
+        "description": "現在能不能開、最多多少，和這段對話目前或上一張許可；時間是 epoch 秒.",
+        "operationId": "get_away_permit_v1_ui_sessions__session_id__away_permit_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AwayPermitStatus"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "Open Away Permit",
+        "description": "開一張並立刻離開；寫好之前那一輪結束或被取代了，就結束這一張、回 404.",
+        "operationId": "open_away_permit_v1_ui_sessions__session_id__away_permit_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "stream_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Stream Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AwayPermitOpenRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AwayPermitView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "End Away Permit",
+        "description": "結束許可；沒有開著的也回成功。那一輪繼續，照沒人在場、沒有許可的規則.",
+        "operationId": "end_away_permit_v1_ui_sessions__session_id__away_permit_delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response End Away Permit V1 Ui Sessions  Session Id  Away Permit Delete"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/sessions/{session_id}/away-permit": {
+      "get": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "Get Away Permit",
+        "description": "現在能不能開、最多多少，和這段對話目前或上一張許可；時間是 epoch 秒.",
+        "operationId": "get_away_permit_ui_sessions__session_id__away_permit_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AwayPermitStatus"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "Open Away Permit",
+        "description": "開一張並立刻離開；寫好之前那一輪結束或被取代了，就結束這一張、回 404.",
+        "operationId": "open_away_permit_ui_sessions__session_id__away_permit_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "stream_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Stream Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AwayPermitOpenRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AwayPermitView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "End Away Permit",
+        "description": "結束許可；沒有開著的也回成功。那一輪繼續，照沒人在場、沒有許可的規則.",
+        "operationId": "end_away_permit_ui_sessions__session_id__away_permit_delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response End Away Permit Ui Sessions  Session Id  Away Permit Delete"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/admin/setup/status": {
       "get": {
         "tags": [
@@ -24094,7 +24420,7 @@
         "title": "AutoReviewConfig",
         "description": "Auto 審查員（ADR-0246 U2c-3）。\n\nmodel 預設空白＝未設定：每次要審的動作都以「審查員未設定」轉人（有人在場）或拒絕（無人\n在場）。headless_terminal 預設 False：無人在場的終端指令直接拒絕、不送審（ADR-0246 決定 8）。\ntimeout_s 預設 60（r55，ADR-0271）：逾時＝轉人／拒絕，不是放行條件。"
       },
-      "AutonomyConfigModel": {
+      "AutonomyConfigModel-Input": {
         "properties": {
           "version": {
             "anyOf": [
@@ -24182,6 +24508,106 @@
           },
           "relaxations": {
             "$ref": "#/components/schemas/RelaxationsConfig"
+          },
+          "away_permit": {
+            "$ref": "#/components/schemas/AwayPermitConfig"
+          }
+        },
+        "type": "object",
+        "title": "AutonomyConfigModel",
+        "description": "自主行為系統配置模型 (SSOT)"
+      },
+      "AutonomyConfigModel-Output": {
+        "properties": {
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version",
+            "description": "策略版本 (e.g. 1.0.0)"
+          },
+          "author": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author",
+            "description": "策略建立者"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At",
+            "description": "建立時間 (UNIX Epoch)"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At",
+            "description": "更新時間 (UNIX Epoch)"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description",
+            "description": "策略描述"
+          },
+          "global_config": {
+            "$ref": "#/components/schemas/GlobalConfig"
+          },
+          "react_loop": {
+            "$ref": "#/components/schemas/ReactLoopConfig"
+          },
+          "self_repair": {
+            "$ref": "#/components/schemas/SelfRepairConfig"
+          },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaConfig"
+          },
+          "cap": {
+            "$ref": "#/components/schemas/CapConfig"
+          },
+          "turn_cap": {
+            "$ref": "#/components/schemas/TurnCapConfig"
+          },
+          "sandbox_limits": {
+            "$ref": "#/components/schemas/SandboxLimits"
+          },
+          "auto_review": {
+            "$ref": "#/components/schemas/AutoReviewConfig"
+          },
+          "relaxations": {
+            "$ref": "#/components/schemas/RelaxationsConfig"
+          },
+          "away_permit": {
+            "$ref": "#/components/schemas/AwayPermitConfig"
           }
         },
         "type": "object",
@@ -24350,6 +24776,209 @@
         ],
         "title": "AvatarSourceView",
         "description": "設好的形象來源；``updated_at`` 是 epoch 毫秒."
+      },
+      "AwayPermitAccount": {
+        "properties": {
+          "max_total_usd": {
+            "type": "number",
+            "maximum": 1000.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Max Total Usd",
+            "default": 20.0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "AwayPermitAccount",
+        "description": "管理員勾選的一個帳號：一張離開許可最多能填多少（USD）。"
+      },
+      "AwayPermitConfig": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "default": false
+          },
+          "accounts": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/AwayPermitAccount"
+            },
+            "type": "object",
+            "maxProperties": 200,
+            "title": "Accounts"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "AwayPermitConfig",
+        "description": "離開許可的開關與名單（ADR-0374）。預設關，所以不放進 ``RelaxationsConfig``（那一組預設開）。\n\n人類管理員不用在名單上；只有人類管理員能改，名單也只給他們看。"
+      },
+      "AwayPermitOpenRequest": {
+        "properties": {
+          "goal": {
+            "type": "string",
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Goal"
+          },
+          "max_total_usd": {
+            "type": "number",
+            "maximum": 1000.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Max Total Usd"
+          },
+          "hours": {
+            "type": "integer",
+            "maximum": 168.0,
+            "minimum": 1.0,
+            "title": "Hours",
+            "default": 12
+          },
+          "max_rounds": {
+            "type": "integer",
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "title": "Max Rounds",
+            "default": 200
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "goal",
+          "max_total_usd"
+        ],
+        "title": "AwayPermitOpenRequest",
+        "description": "開一張許可：這次要做什麼、最多花多少、多久、幾個工具輪."
+      },
+      "AwayPermitStatus": {
+        "properties": {
+          "blocked_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "not_allowed",
+                  "needs_project",
+                  "needs_auto_mode",
+                  "already_open",
+                  "turn_started_manual",
+                  "turn_not_supported",
+                  "reviewer_stopped",
+                  "no_active_turn"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocked Reason"
+          },
+          "maximum_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maximum Usd"
+          },
+          "permit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AwayPermitView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "blocked_reason",
+          "maximum_usd",
+          "permit"
+        ],
+        "title": "AwayPermitStatus",
+        "description": "現在能不能開（None＝能）、一張最多多少（None＝不能用），和目前或上一張."
+      },
+      "AwayPermitView": {
+        "properties": {
+          "goal": {
+            "type": "string",
+            "title": "Goal"
+          },
+          "max_total_usd": {
+            "type": "number",
+            "title": "Max Total Usd"
+          },
+          "max_rounds": {
+            "type": "integer",
+            "title": "Max Rounds"
+          },
+          "spent_usd": {
+            "type": "number",
+            "title": "Spent Usd"
+          },
+          "opened_at": {
+            "type": "number",
+            "title": "Opened At"
+          },
+          "expires_at": {
+            "type": "number",
+            "title": "Expires At"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "ended_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "closed",
+                  "stopped",
+                  "expired",
+                  "spent",
+                  "manual_mode",
+                  "conversation_changed",
+                  "project_changed",
+                  "account_changed",
+                  "not_allowed",
+                  "other"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "goal",
+          "max_total_usd",
+          "max_rounds",
+          "spent_usd",
+          "opened_at",
+          "expires_at",
+          "ended_at",
+          "ended_reason"
+        ],
+        "title": "AwayPermitView",
+        "description": "給主人看的一張；許可編號、帳號記號、專案世代與資料夾不給。時間是 epoch 秒."
       },
       "BackgroundActivity": {
         "properties": {

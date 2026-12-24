@@ -134,7 +134,7 @@ class RhythmService:
         return self._lapse_rounds.get(request_id, 0)
 
     def forget_lapse(self, request_id: str) -> None:
-        """這一輪結束：降級後的計數不留。"""
+        """這一輪結束，或照離開許可重新算（ADR-0374）：降級後的計數不留。"""
         self._lapse_rounds.pop(request_id, None)
 
     def get_used_rounds(self, request_id: str) -> int:
