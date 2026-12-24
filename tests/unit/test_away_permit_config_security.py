@@ -3,7 +3,8 @@
 - 值不是剛好 ``true`` 就是關；讀不到、整份壞掉、這一段寫壞都是「不知道」（``None``），不當成關，
   才不會因為讀檔出錯一次就把許可永久結束。
 - 檔案寫錯不擋開機，GET、POST 照樣能用，從頁面修得回來。
-- 名單只給人類管理員看；靈魂把看到的原樣送回不會清掉名單。
+- 名單只給人類管理員看；Debugger 與代打的管理員把看到的原樣送回不會清掉名單。
+  靈魂身分整個端點都不能用（ADR-0377）。
 - 存好之後馬上結束不再成立的許可（誰存的都一樣）；人類管理員送了這一段時，結束失敗要看得到。
 
 沙箱：autonomy.json 指到 tmp_path，不連任何供應商。
@@ -23,8 +24,14 @@ from src.models.autonomy import AutonomyConfigModel, AwayPermitConfig
 from src.services.autonomy import AutonomyService, autonomy_service
 from src.utils.bootstrap import validate_live_configs
 
-from tests.unit.test_autonomy_reviewer_authority_security import WHO, _Caller
-from tests.unit.test_relaxation_switch_security import _EXAMPLE, NOT_ADMIN
+from tests.unit.test_autonomy_reviewer_authority_security import (
+    PASS_THE_GATE,
+    REFUSAL,
+    SOULS,
+    WHO,
+    _Caller,
+)
+from tests.unit.test_relaxation_switch_security import _EXAMPLE
 from tests.unit.test_relaxation_switch_security import client as client
 from tests.unit.test_relaxation_switch_security import config_file as config_file
 
@@ -226,18 +233,26 @@ def test_a_broken_section_can_be_repaired_from_the_page(
     assert _shown(client) == _in_effect() == ON
     _write(config_file, section)
     autonomy_service.reload_all()
-    assert _post(client, "soul_itself").status_code == 200
+    assert _post(client, "debugger").status_code == 200
     assert _in_effect() == OFF
 
 
-@pytest.mark.parametrize("who", NOT_ADMIN)
+@pytest.mark.parametrize("who", PASS_THE_GATE)
 def test_only_a_human_admin_sees_the_list(client, ended, who: str) -> None:
     assert _post(client, "admin", away_permit=ON).status_code == 200
     assert _shown(client, who) == HIDDEN
     assert _shown(client) == ON
 
 
-@pytest.mark.parametrize("who", NOT_ADMIN)
+@pytest.mark.parametrize("who", SOULS)
+def test_a_soul_does_not_even_see_the_switch(client, ended, who: str) -> None:
+    assert _post(client, "admin", away_permit=ON).status_code == 200
+    _Caller.identity = WHO[who]
+    response = client.get("/v1/autonomy")
+    assert (response.status_code, response.json()["detail"]["code"]) == (403, REFUSAL[who])
+
+
+@pytest.mark.parametrize("who", REFUSAL)
 @pytest.mark.parametrize(
     "change",
     [
@@ -253,18 +268,18 @@ def test_nobody_else_changes_it(client, ended, who: str, change: dict[str, Any])
     ended.seen.clear()
     response = _post(client, who, away_permit=change)
     assert response.status_code == 403, response.text
-    assert response.json()["detail"]["code"] == "AUTH_ADMIN_REQUIRED"
+    assert response.json()["detail"]["code"] == REFUSAL[who]
     assert _in_effect() == ON
     assert ended.seen == []
 
 
-@pytest.mark.parametrize("who", NOT_ADMIN)
+@pytest.mark.parametrize("who", REFUSAL)
 def test_nobody_else_can_turn_it_on(client, ended, who: str) -> None:
     assert _post(client, who, away_permit={"enabled": True}).status_code == 403
     assert _in_effect() == OFF
 
 
-@pytest.mark.parametrize("who", ["owner_via_x_agent_id", "soul_itself", "debugger"])
+@pytest.mark.parametrize("who", PASS_THE_GATE)
 @pytest.mark.parametrize("sections", [{}, {"away_permit": {}}, {"away_permit": HIDDEN}])
 def test_sending_back_what_was_seen_keeps_the_list(
     client, config_file, ended, who: str, sections: dict[str, Any]
@@ -310,7 +325,8 @@ def test_a_change_leaves_who_and_what_in_the_log(client, ended, caplog) -> None:
         "(True, 1) -> (True, 1)",
     ]
     assert all(WHO["admin"].agent_id in line for line in lines)
-    # 特權身分的靈魂也讀得到系統 log（``/logs/recent``），名單只給人類管理員看：編號與金額不寫
+    # Debugger 與代打的管理員也讀得到系統 log（``/logs/recent``），名單只給人類管理員看：
+    # 編號與金額不寫
     assert not any(text in caplog.text for text in ("u1", "u2", "7.5", "20.0", "9.25"))
 
 
@@ -321,10 +337,10 @@ def test_replacing_a_section_nobody_could_read_leaves_a_line(
     _write(config_file, {"enabled": True, "accounts": {"u1": {"max_total_usd": 5000}}})
     autonomy_service.reload_all()
     with caplog.at_level(logging.WARNING, logger="src.routers.autonomy"):
-        assert _post(client, "soul_itself").status_code == 200
-        assert _post(client, "soul_itself").status_code == 200  # 已經看得懂了：不多寫
+        assert _post(client, "debugger").status_code == 200
+        assert _post(client, "debugger").status_code == 200  # 已經看得懂了：不多寫
     (line,) = [r.getMessage() for r in caplog.records if "changed by" in r.getMessage()]
-    assert line.startswith("AUDIT") and WHO["soul_itself"].agent_id in line
+    assert line.startswith("AUDIT") and WHO["debugger"].agent_id in line
     assert line.endswith("None -> (False, 0)")
 
 
@@ -338,18 +354,18 @@ def test_permits_are_checked_after_every_save(client, ended) -> None:
     assert ended.seen == [True, True, False]  # 新的設定已經生效才查
     ended.checked = False  # 沒送這一段的人不是來改它的：查不到只記錄
     assert _post(client, "admin").status_code == 200
-    assert _post(client, "soul_itself").status_code == 200
+    assert _post(client, "debugger").status_code == 200
     assert ended.seen == [True, True, False, False, False]
 
 
 def test_a_broken_section_someone_else_saves_as_off_ends_them_at_once(
     client, config_file, ended
 ) -> None:
-    """靈魂存別的設定，寫壞的那一段變成「關」：馬上結束，管理員再打開也不復活."""
+    """別人存別的設定，寫壞的那一段變成「關」：馬上結束，管理員再打開也不復活."""
     _write(config_file, {"enabled": True, "accounts": {"u1": {"max_total_usd": 5000}}})
     autonomy_service.reload_all()
     assert _in_effect() is None
-    assert _post(client, "soul_itself").status_code == 200
+    assert _post(client, "debugger").status_code == 200
     assert _in_effect() == OFF and ended.seen == [False]
 
 

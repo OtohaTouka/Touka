@@ -191,7 +191,7 @@ graph TB
     r_autonomy --> sv_autonomy
     r_custom_models --> sv_resource
     r_stats --> sv_session
-    r_creation -->|"Owner/admin 創建"| sv_identity
+    r_creation -->|"管理員創建"| sv_identity
 
     %% ── Middleware 攔截鏈 ──
     mw_sec -.->|"每個請求"| proxy

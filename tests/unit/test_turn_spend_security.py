@@ -18,7 +18,7 @@ from src.services.autonomy import autonomy_service
 from src.services.turn_spend import TURN_SPEND
 from src.utils import bootstrap
 
-from tests.unit.test_autonomy_reviewer_authority_security import _post
+from tests.unit.test_autonomy_reviewer_authority_security import PASS_THE_GATE, REFUSAL, _post
 from tests.unit.test_autonomy_reviewer_authority_security import client as client
 
 _SRC = Path(__file__).resolve().parents[2] / "ToukaProxy" / "src"
@@ -31,13 +31,11 @@ def _stored() -> dict[str, Any] | None:
 
 
 @pytest.mark.parametrize("change", [RAISED, {"enabled": False}])
-@pytest.mark.parametrize(
-    "who", ["owner_via_x_agent_id", "soul_itself", "debugger", "admin_assuming_soul"]
-)
+@pytest.mark.parametrize("who", REFUSAL)
 def test_a_soul_cannot_change_its_own_cap(client: Any, who: str, change: dict[str, Any]) -> None:
     response = _post(client, who, turn_cap=change)
     assert response.status_code == 403, response.text
-    assert response.json()["detail"]["code"] == "AUTH_ADMIN_REQUIRED"
+    assert response.json()["detail"]["code"] == REFUSAL[who]
     assert _stored() is None
 
 
@@ -53,11 +51,11 @@ def test_a_human_admin_can_change_it_and_it_takes_effect(client: Any) -> None:
 def test_leaving_it_out_keeps_the_stored_value(client: Any) -> None:
     """更新前開著的分頁送整份設定時不知道這段：不能悄悄改回預設，也不算變更."""
     _post(client, "admin", turn_cap={"enabled": True, "max_cost_usd": 2.5})
-    for who in ("soul_itself", "admin"):
+    for who in (*PASS_THE_GATE, "admin"):
         assert _post(client, who).status_code == 200
         assert _stored() == {"enabled": True, "max_cost_usd": 2.5}
     # 原樣送回也不算變更
-    response = _post(client, "soul_itself", turn_cap={"enabled": True, "max_cost_usd": 2.5})
+    response = _post(client, "debugger", turn_cap={"enabled": True, "max_cost_usd": 2.5})
     assert response.status_code == 200
 
 

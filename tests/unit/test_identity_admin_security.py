@@ -63,8 +63,10 @@ def test_post_identity_admin_passes_auth(admin_client: TestClient):
     assert admin_client.post("/identity", json=VALID_BODY).status_code not in (401, 403)
 
 
-def test_get_identity_owner_still_allowed(owner_client: TestClient):
-    """Reading the map stays permissive (Owner/Debugger/admin)."""
+def test_get_identity_is_for_admins_and_not_for_souls(owner_client: TestClient):
+    """A soul (Owner role) can no longer read every soul's role either (ADR-0377)."""
+    assert owner_client.get("/identity").status_code == 403
+    app.dependency_overrides[get_verified_identity] = lambda: ADMIN
     assert owner_client.get("/identity").status_code == 200
 
 

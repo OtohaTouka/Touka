@@ -273,6 +273,7 @@ Heartbeat 呼叫時會根據請求參數與角色定義決定整次 run 的模�
 - **端點**: `POST /v1/heartbeat/retrigger`
 - **認證**：以**人類擁有者**身分驗證（`get_verified_identity` + `resource_manager.is_owner`），**非** service token——供登入使用者從 UI 直接重跑自己擁有的 agent。
 - **守衛**：擁有權守衛（`is_owner`）＋ 能力守衛（`can_awaken`，須具 `heartbeat_awakening`）＋ 會話須存在（404）。重跑一律以 Auto 執行，所以再過 session 寫入同一個模式授權：只有 admin 或人類擁有者（Debugger 旁路與代理身分都 403）；會話的 `agent_id` 必須是這個靈魂、呼叫者要能存取它，否則 403（R-2c，ADR-0246）。
+- **專案**：對話綁的專案是別人的（或當下讀不到主人）時回 403 `AUTH_PERMISSION_DENIED`，在任何變動之前，「上次未完成」照留；admin 不受限（ADR-0377）。跑到一半才綁上的專案也照按的那個人核對。
 - **安全**：**強制 `Auto`**（UI 重新觸發永不升級 `YOLO`；無人在場不跑終端、不叫審查員）；`pulse_count` 夾在 `1..5`；仍受每日配額約束。
 - **刪除、重置、清除期間**：回 409 `AGENT_RESET_IN_PROGRESS`、不派發，「上次未完成」照留（ADR-0287）。
 - **這段對話有一輪正在跑時**：回 409 `SESSION_TURN_RUNNING`（1235）、不派發，「上次未完成」照留（ADR-0372）。

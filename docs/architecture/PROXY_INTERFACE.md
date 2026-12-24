@@ -1,6 +1,6 @@
 # ToukaProxy 標準化介面文件 (Standardized Interface)
 
-> **TL;DR** — JWT 雙軌 Token（Access 1h + Refresh 30d；`auth_service.py` `now_sec + 3600` 為 SSOT）；所有端點需 `Depends(get_verified_identity)` 或在 `endpoint_auth_allowlist.py`；三種模式 Manual/Auto/YOLO＋程式常數底線＋Auto 審查員（ADR-0246）；`/heartbeat/awaken` token 驗證唯一入口 `verify_heartbeat_token()` Depends；MCP workload OAuth（ADR-0207）只開 HEARTBEAT、要求單一 Proxy process＋local filesystem lock，enterprise 維持 fail-closed；MCP client／server 為 modern-only `2026-07-28`（ADR-0221），discovery 錯誤 fail-loud 不重連 legacy；`/v1/creation/*` 創建端點限 Owner/admin。
+> **TL;DR** — JWT 雙軌 Token（Access 1h + Refresh 30d；`auth_service.py` `now_sec + 3600` 為 SSOT）；所有端點需 `Depends(get_verified_identity)` 或在 `endpoint_auth_allowlist.py`；三種模式 Manual/Auto/YOLO＋程式常數底線＋Auto 審查員（ADR-0246）；`/heartbeat/awaken` token 驗證唯一入口 `verify_heartbeat_token()` Depends；MCP workload OAuth（ADR-0207）只開 HEARTBEAT、要求單一 Proxy process＋local filesystem lock，enterprise 維持 fail-closed；MCP client／server 為 modern-only `2026-07-28`（ADR-0221），discovery 錯誤 fail-loud 不重連 legacy；`/v1/creation/*` 創建端點限管理員（ADR-0377）。
 
 ## 按「繼續」被打斷的那一輪（2026-12-22，ADR-0367）
 
@@ -275,7 +275,7 @@
 
 - 首裝卡（LDH 在 `X-New-Auth-Token` 發的卡）帶記號 `src: "ldh"`。系統認領後（有任何完成真密碼設定的使用者），帶記號的卡一律 401 `AUTH_INVALID_TOKEN`；認領前，卡的身分和發卡時一樣（不帶類型旗標）。`X-Agent-ID` 是使用者 id 時 LDH 不發卡。
 - 使用者只收 `type: "access"` 的 token：中央 Bearer 閘（`verify_token`）與 `get_current_user`（`/auth/*` 等）對沒有 type、`sub` 是使用者的 token 回 401。
-- 檔案工具的 `project_id` 只來自 ctx 或 session 綁定的專案（`isolation/policy.session_project_id`），模型在參數裡填的值不採用；沒有綁定時工具拿到 None。
+- 檔案工具的 `project_id` 只來自 ctx 或 session 綁定的專案（`isolation/policy.session_project_id`），模型在參數裡填的值不採用；沒有綁定時工具拿到 None。對話是兩個人共用的時候，專案只有專案主人（與管理員、Debugger）開口的那一輪用得到；其他人的那一輪，用到專案的工具會拒絕並說原因（`project_of_another_user`；讀不到主人是 `project_owner_unread`），不改在個人空間執行（ADR-0377）。
 - 還原進行中（`restore_in_progress()`）回 409 `SYSTEM_RESTORE_IN_PROGRESS`（1414）：`DELETE /v1/souls/{id}`（身分檢查之後、驗密碼之前）、`DELETE /v1/ui/custom_models/{id}`、`POST /v1/ui/custom_models/{id}/rename`，以及對自訂模型的 `DELETE /v1/models/{id}`。
 - `GET /v1/heartbeat/test` 要管理員（2026-11-09；沒登入回 401 或 403，非管理員回 403）。
 - `POST /v1/mcp/hub/sync` 失敗改回標準錯誤 500 `SYSTEM_ERROR`（原本是 `{"error": <例外原文>}`）；`GET /v1/heartbeat/test` 連不到時 `message` 是固定文字；`GET /` 的 `degraded_reason` 只剩類別（`Memory System module not found.`／`dependency error.`／`crash.`），細節在伺服器 log。
@@ -356,7 +356,7 @@
 - 取消註冊五步每步都做；有失敗時回 500 `SOUL_UNREGISTER_INCOMPLETE`（1420），`detail.failed_steps` 是步驟名稱（`models`、`agents_registry`、`brain`、`owners`、`identity_override`），不帶例外原文。資料已刪，再刪一次會補清。成功回應不變。
 - `POST /v1/admin/agents/{target}/reset` 與 DebugAgent 重置：刪除靈魂進行中也回 409 `AGENT_RESET_IN_PROGRESS`。重置時叫這個靈魂正在跑的心跳停下（照常重置）；`AGENT_RESET_IN_PROGRESS` 的訊息改成「另一個重置、記憶清除或刪除靈魂正在進行」（ADR-0293 起是「另一個重置、記憶清除，或刪除、改名代理人的操作正在進行」）。
 - `POST /v1/system/restore/run`：刪除靈魂進行中同樣回 409 `AGENT_RESET_IN_PROGRESS`。
-- `POST /v1/heartbeat/awaken`、`POST /v1/heartbeat/retrigger`：這個靈魂正在刪除、重置或清除時回 409 `AGENT_RESET_IN_PROGRESS`；`/awaken` 在寫初始提示前再看一次；細節見 HEARTBEAT_INTERFACE。這段對話有一輪正在跑時 `/retrigger` 回 409 `SESSION_TURN_RUNNING`，`/awaken` 回 202 `status: "skipped"`（ADR-0372）。
+- `POST /v1/heartbeat/awaken`、`POST /v1/heartbeat/retrigger`：這個靈魂正在刪除、重置或清除時回 409 `AGENT_RESET_IN_PROGRESS`；`/awaken` 在寫初始提示前再看一次；細節見 HEARTBEAT_INTERFACE。這段對話有一輪正在跑時 `/retrigger` 回 409 `SESSION_TURN_RUNNING`，`/awaken` 回 202 `status: "skipped"`（ADR-0372）。`/retrigger` 的對話綁了呼叫者不能用的專案時回 403 `AUTH_PERMISSION_DENIED`，「上次未完成」照留（ADR-0377）。
 - 參數與回應形狀不變；OpenAPI 只有刪除端點的說明文字更新。錯誤碼多 1419、1420，兩語 i18n 各兩個鍵。
 
 ## 刪除靈魂清隔離家目錄、密碼重輸錯誤碼（2026-10-21）
@@ -416,7 +416,7 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 
 啟發式先於來源，包含一般資料夾引用；Filesystem／docgen 的哨兵也會解析後判定，可能因此成為自建、不能沿用第三方的額外資料夾授權。來源不明、紀錄讀不到時不放寬；讀不到的 stdio 一律當自建、不用額外資料夾。`bound` 只綁 command／args／url 的正規 JSON SHA-256，不含 env；不符時自建來源保留，第三方／scaffold 當未標示，額外資料夾失效。
 
-- `GET /mcp/{name}/isolation`：需 Owner／Debugger／admin，回 `server`、`class`、`origin`、`record_state`（`ok/none/stale/unreadable`）、`sandbox_paths`、`bound`、`can_mark_agent`。
+- `GET /mcp/{name}/isolation`：需 admin／Debugger，回 `server`、`class`、`origin`、`record_state`（`ok/none/stale/unreadable`）、`sandbox_paths`、`bound`、`can_mark_agent`。
 - `PUT /mcp/{name}/isolation`：另需人類請求者與 CSRF；body 必帶目前 `bound`，選填 `origin="agent"`、`sandbox_paths=[{path, access}]`。最多 16 個絕對資料夾路徑，access 只收 `ro/rw`；只有第三方／scaffold 可有非空清單，存檔及啟動都重驗永不授權。改為自建會清掉清單。
 - 條目已變回 422 `mcp_entry_changed`；來源／路徑拒絕沿用 `VALIDATION_ERROR` 的代碼字串；紀錄讀不到回 500 `PERSISTENCE_ERROR` 且不覆寫。一般設定存檔的 `isolation_cleared` 列出因程式或非人類 env 變動而清除資料夾授權的名稱。
 - 隔離設定寫入鎖、同意帳本與技能鎖以單一 Proxy 行程為前提（ADR-0207）；改多行程前須先換跨行程鎖。
@@ -471,6 +471,7 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 ## 模型溝通層第 2a 段：只留靈魂（ADR-0245）
 
 - 聊天要登入：`/messages`、`/chat/completions`（含 `/v1`）沒有已驗證身分回 401 `AUTH_INVALID_TOKEN`，不進 pipeline；首次安裝前的本機領卡照舊（禁令 60）。`/chat/upload` 只放行人類、admin 代打與 Owner／Debugger，其餘回 403 `AUTH_UNAUTHORIZED_ACCESS`。
+- 對話編號要有權（ADR-0377）：請求本文或 `X-Touka-Session-ID`、`X-ToukaChat-Session-ID` 帶的對話已經存在、而請求的人不能用時，回 403 `AUTH_PERMISSION_DENIED`，不進 pipeline，無痕也一樣；讀不到歸屬回 `SESSION_SAVE_FAILED`；不存在的編號照舊當新對話。切成靈魂時只能用那個靈魂自己的對話。
 - 指定靈魂要有權（修補）：`model`、`X-Touka-Soul-ID`、session 連結或身分解析出的目標是靈魂時，人類要擁有它或是 admin，代理只能是靈魂本身或 DebugAgent（admin 經 X-Agent-ID 代打仍算 admin），否則在套人設之前回 403 `AUTH_PERMISSION_DENIED`。群聊每位成員同樣檢查，有一位不行整輪不派發，回串流內錯誤訊息（HTTP 200，和其他群聊錯誤相同）。SNS 內部路徑沒有身分：單一靈魂照上面「SNS 單靈魂偵測」的規則，群聊照機器人綁的靈魂（`sns_soul`）檢查成員；沒有身分也沒有 `sns_soul` 的群聊不派發（ADR-0327）。SoulLayer 注入前對真的要注入的靈魂再驗一次；同名自訂模型不能換掉已授權的靈魂。`POST /ui/custom_models/{id}` 建立新模型與 `POST /ui/custom_models/{id}/rename` 的新 ID：和靈魂撞名回 409 `MODEL_ALREADY_EXISTS`（ADR-0250 起不分大小寫，也擋和其他自訂模型只差大小寫），含 `/`、反斜線或 `..` 回 422 `VALIDATION_ERROR`。`POST /v1/debug/scorecard/run` 的 `model` 解析成靈魂時，呼叫者也要通過同一條規則，否則 403。沒有新增錯誤碼。
 - 代理角色：`Owner`／`Base`／`Subagent`／`Debugger`／`System`（Guest 退役，Subagent 只給 in-process 子代理）。只有靈魂、DebugAgent、DispatchAgent 套用 `identity_map` 的覆寫、類型規則與能力；其他 ID 一律 Base、沒有能力，live 設定的舊值讀取時略過並記 AUDIT 警告、不改檔。舊 `ToukaSoul<靈魂>` 前綴 ID 不算靈魂：token 驗證與 `get_identity` 都解析成 Base、沒有能力。
 - X-Agent-ID 只能切進靈魂：人類 token（擁有者或管理員）帶 X-Agent-ID 指向非靈魂 ID 回 403 `AUTH_PERMISSION_DENIED`；管理員切進靈魂仍是 ADR-0141 選項 A。
@@ -523,7 +524,7 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 - 審批事件：`tool_approval_request` 多兩個選用欄位，`review_reason`（審查員轉人的理由，截到 300 字）與 `human_only: true`（只有人能核准）；沒有新事件種類，核准仍走 `/v1/tools/approve/{exec_id}`，只有人類核准能滿足 `HUMAN_ONLY`。
 - 一輪花費上限：`GET`／`POST /v1/autonomy` 多 `turn_cap`（`enabled` 預設 true、`max_cost_usd` 預設 5，大於 0、最多 1000，不合法回 422；ADR-0372）。有變更時只有人類 admin 能改（其他回 403 `AUTH_ADMIN_REQUIRED`）；請求沒帶這段時保留現值。要關掉用 `enabled: false`；手改設定檔寫 0，啟動檢查會中止啟動。
 - 離開許可的開關與名單：`GET`／`POST /v1/autonomy` 多 `away_permit`（`enabled` 預設 false、`accounts`：帳號編號 → `max_total_usd`；ADR-0374）。`accounts` 只給人類 admin 看，其他人看到空的；有變更時只有人類 admin 能改（其他 403）。沒送的欄位沿用現值，送 `accounts` 就整份換。設定檔寫壞時當成關，不擋啟動，可以從這裡存一次修好；任何人存別的設定也會把壞掉的那一段換成關（寫一行 AUDIT）。每次存好都查一次開著的許可，不再成立的馬上結束。人類 admin 送了這一段、但開著的許可沒辦法全部查完時回 500 `PERSISTENCE_ERROR`：設定已經存好，再存一次會重試。改使用者（`PATCH /v1/admin/users/{id}`）遇到同樣的情況只寫 log，匯入設定寫在結果的 `warnings`。
-- 審查員設定：`GET`／`POST /v1/autonomy` 多 `auto_review` 區塊（`model`、`max_tokens`、`timeout_s`、`headless_terminal`；`model` 預設空白＝每次轉人或拒絕）。`auto_review` 有變更時只有人類 admin 能改（其他回 403 `AUTH_ADMIN_REQUIRED`，其他欄位照舊 Owner／Debugger／admin）；新設定的 `model` 必須空白或在 reviewer-models 清單內，否則 422 `VALIDATION_ERROR`（R-2c）。新端點 `GET /v1/autonomy/reviewer-models`（Owner／Debugger／admin）回 `{"models":[{"id","name","provider"}]}`，只列供應商金鑰已設定、啟用中的一般模型。費用經 `complete_once` 記在被審的靈魂、provider 標籤 `auto_reviewer`。
+- 審查員設定：`GET`／`POST /v1/autonomy` 多 `auto_review` 區塊（`model`、`max_tokens`、`timeout_s`、`headless_terminal`；`model` 預設空白＝每次轉人或拒絕）。`auto_review` 有變更時只有人類 admin 能改（Debugger 與 admin 代打回 403 `AUTH_ADMIN_REQUIRED`；其他欄位 admin／Debugger 能改。靈魂與一般使用者整個端點都不能用，403 `AUTH_PERMISSION_DENIED`，ADR-0377）；新設定的 `model` 必須空白或在 reviewer-models 清單內，否則 422 `VALIDATION_ERROR`（R-2c）。新端點 `GET /v1/autonomy/reviewer-models`（admin／Debugger）回 `{"models":[{"id","name","provider"}]}`，只列供應商金鑰已設定、啟用中的一般模型。費用經 `complete_once` 記在被審的靈魂、provider 標籤 `auto_reviewer`。
 - 放寬類的開關（ADR-0370）：`GET`／`POST /v1/autonomy` 多 `relaxations` 區塊，每一欄一個開關、預設 true、同一條規則：值不是剛好 `true` 就是關（檔案和請求都是）。目前的欄位：`card_waits_for_owner`（有人在場的網頁那一輪，審批卡等到你回來）、`readonly_commands`（執行器裡、可放寬的一輪，整條只看不改的指令在 Auto 不送審、在 YOLO 串起來也照跑，ADR-0371）、`dynamic_shell_review`（同條件下，Auto 裡看得懂的動態 shell 改交審查員，ADR-0375）。GET 給實際生效的值：`autonomy.json` 讀不到、整份壞掉，或這一段不是物件、有不認得的鍵時全是 false；檔案不存在時照預設。這一段寫錯不擋啟動。POST 沒送的鍵（或整段）沿用生效中的值；和生效中的值不同時只有人類 admin 能改（其他身分 403 `AUTH_ADMIN_REQUIRED`）；請求裡不認得的鍵、不是物件的 `relaxations` 回 422。
 - `<continuity>` 多「這段對話是什麼」（SNS 一律外人、家、心跳在家或頻道、子對話、內部頻道、無痕）；SNS 訊息在固定開頭之後多一行平台、私訊或公開、發言者名稱（中和過）與代號、附件數（ADR-0322 PR 3）。
 - 心跳：`security_level` 的 `safe`→Auto、`full`→YOLO、其他→Manual；`/retrigger` 固定 Auto。脈衝在 `dispatch_request` 前跑 ToolLayer，請求第一次帶工具（KF-4）。
@@ -569,16 +570,16 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 ## 靈魂與代理人的名稱、用編輯建立靈魂（ADR-0303，2026-11-07）
 
 - **名稱**：`POST /v1/souls`、`POST /v1/souls/{soul_id}`、`DELETE /v1/souls/{soul_id}` 的 ID 要是單一段（`is_zone_segment`），否則 422 `VALIDATION_ERROR`，檢查在任何檔案系統呼叫之前（建立時也在 collection 撞名檢查之前）。已有資料夾時，名稱要逐字出現在目錄列表裡，只差大小寫或 8.3 短檔名的別名回 422；列不完整或個人空間的根解析不到回 `SOUL_VAULT_ERROR`。查哪些位置：
-  - 建立，或用編輯建立、轉換：`soul`、`legacy`、`custom`、`stats` 與個人空間（`soul_io.check_new_agent_name`）；新 ID 也不能含 `~`（Windows 8.3 短檔名的標記）。
+  - 建立，或用編輯建立、轉換：`soul`、`legacy`、`custom`、`stats` 與個人空間（`soul_io.check_new_agent_name`）；新 ID 也不能含 `~`（Windows 8.3 短檔名的標記），也不能是系統代理人的名稱（`DebugAgent`、`DispatchAgent`，不分大小寫，ADR-0377），422 `VALIDATION_ERROR`。
   - 編輯既有靈魂：只查 `soul`（`legacy`、個人空間只差大小寫時不擋）。
   - 刪除：`soul`、`legacy` 與個人空間。不可刪名單（DebugAgent）不分大小寫，一律 403。
 - **用編輯建立或轉換**（`POST /v1/souls/{soul_id}`）：只有重新輸入密碼的人類管理員能建立新資料夾或把未標成靈魂的資料夾轉成靈魂，也照建立時檢查名稱與 collection 撞名。非人類：
   - 只能編輯逐字存在、已標成靈魂的資料夾，否則 403 `AUTH_PERMISSION_DENIED`，在驗證模型之前就回。這也包括只改人設寫進未標靈魂的資料夾。
-  - Owner 角色只能編輯自己，或和自己有同一位人類擁有者的靈魂；沒有擁有者的不行。
+  - Owner 角色只能編輯自己，或「擁有自己的每一位都擁有它」的靈魂（`require_own_soul`，ADR-0377）；沒有擁有者的不行。
   - Debugger 可以編輯任何已存在的靈魂。
 - **查靈魂**（`X-Touka-Soul-ID`、`X-Agent-ID` 切換、前景與心跳）：名稱不合規或不是逐字的資料夾名稱，就不算靈魂。別名的警告每個名稱只記一次。
 - **頭像** `GET /v1/users/{user_id}/avatar`：`user_id` 不是單一段回 404，不碰檔案系統。
-- **舊對話** `GET /v1/stats/legacy/{agent_id}`、`POST /v1/stats/legacy/{agent_id}/sync`：在擁有權檢查之前先經 `agent_service.check_known_target`（和內容快照共用）。不是單一段回 422；不是查自己時，不在代理人清單裡回 403。這也包括已刪除代理人留下的資料夾。
+- **舊對話** `GET /v1/stats/legacy/{agent_id}`、`POST /v1/stats/legacy/{agent_id}/sync`：在擁有權檢查之前先經 `agent_service.check_known_target`（和內容快照共用）。不是單一段回 422；不是查自己時，不在代理人清單裡回 403。這也包括已刪除代理人留下的資料夾。擁有權檢查之後，靈魂身分另外要過 `require_own_soul`（ADR-0377）。
 - **擁有權**（`ResourceManager.is_owner` 的非人類 Owner 角色）：逐字找不到擁有者時，只差大小寫的寫法找到別的擁有者就拒絕；沒有逐字擁有者的目標只放行逐字已知的代理人（`agent_service.is_known_id`）。30 天寬限期只看逐字的擁有者。Owner 角色查不存在的自訂模型，從 404 變成 403。
 - **自訂模型**：建立新模型與改名的新 ID 不能含 `~`，也不能是任何代理人資料夾的別名，否則 422 `VALIDATION_ERROR`（只差 ASCII 大小寫的自我改名不查別名）。
 - **切分存進舊對話庫** `POST /v1/ui/sessions/legacy/export`：ID 不能當資料夾名的對話（一般模型，如 `ollama/llama3:8b`）回 422 `VALIDATION_ERROR`。以前這類對話存進用模型 ID 拼成的巢狀資料夾。
@@ -899,7 +900,7 @@ edit_soul沿既有0-based/min50/protected delete，五個動作共用檔名與�
 - **靈魂的設定檔讀不出來（ADR-0361 決定 11）**：`GET /v1/souls` 那一筆 `config` 是 `{}`，`config_problem` 是 `broken`（內容壞了，或巢狀超過 64 層）、`missing`（登記過的靈魂，設定檔不見了）或 `locked`（暫時打不開），正常是 `null`；`POST /v1/souls/{soul_id}` 內容壞掉或不見時照送來的重建（壞檔留在 `.bak`、舊對話不失效），暫時打不開回 `PERSISTENCE_ERROR`、不寫。`GET /ui/custom_models`（清單與單筆）也有 `config_problem`（`broken`、`locked`、`null`），存檔規則相同。
 - **MCP 2026 合約（ADR-0198～0200／0221）**：現行 modern-only 的 runtime `ProtocolServerConfig` 與 wire `MCPServerItem` 只接受 `protocol_mode="2026-07-28"`；保留 `auth_mode`、`auth_profile_id`、`capability_policy`，移除 `sse_compat_enabled`。必須真送 `server/discover`，完整驗證 version／capabilities 後才 adopt；包含 `-32601 Method Not Found` 在內的 discovery 或 validation error 全部 fail-loud，不重連 legacy。
 - **舊 UI 防覆寫**：POST 只寫 client 明示欄位；舊版 UI 省略上述遷移欄位時，必須從磁碟既有條目 carry over，不得以 schema 預設把 OAuth／protocol policy 洗回預設值。帶 headers 的舊 remote runtime 條目保守推導 `auth_mode=static_headers`。
-- **`POST /mcp/hub/install` (N3 fix)**：必須帶有效 JWT；只接受 `Owner`、`admin` 角色安裝 MCP server。
+- **`POST /mcp/hub/install` (N3 fix)**：必須帶有效 JWT；只接受管理員（含代打），其他 403 `AUTH_ADMIN_REQUIRED`（ADR-0377）。
 - **更新 MCP 與舊金鑰（ADR-0361 決定 14）**：`GET /mcp/hub` 每筆帶 `keeps_credentials`（精選、官方為真；條目自己寫的不算）。`/mcp/hub/install` 同名重裝時，只有它為真才沿用舊 `env`（順序：配方預設、舊值、這次填的、提示字）；工具限制與 `enabled` 一律沿用。
 
 ### 1.6a MCP runtime request boundary（ADR-0198）⭐
@@ -1045,7 +1046,7 @@ edit_soul沿既有0-based/min50/protected delete，五個動作共用檔名與�
 
 ### 1.7 連線管理端點安全 (N1/N2 fix) ⭐
 - **端點**: `GET/POST /ui/connections`、`GET /ui/connections/status`
-- **N1/N2 fix**：全端點加入 `_require_connections_role()` dependency；只接受 `Owner`、`Debugger`、`admin`。
+- **N1/N2 fix**：全端點加入 `_require_connections_role()` dependency；只接受 `admin`（含代打）、`Debugger`（ADR-0377）。
 - **N9 fix**：`/status` 端點回傳消毒後的錯誤狀態（`"ok"` 或 `"connection_error"`），不回傳含 API key 的原始 exception string。
 - **控制面／上游隔離（ADR-0208）**：`provider=proxy` 只代表 ToukaChat → ToukaProxy 控制面，
   不參與 Proxy 的模型探索。其他受管理 connection 才可建立模型上游路由。
@@ -1057,7 +1058,7 @@ edit_soul沿既有0-based/min50/protected delete，五個動作共用檔名與�
 
 ### 1.8 Project Overview IDOR 防護 (N10 fix) ⭐
 - **端點**: `GET /ui/projects/{project_id}/overview`
-- **N10 fix**：加入 `Depends(get_verified_identity)` + Owner/Debugger/admin 角色檢查，防止匿名枚舉其他使用者的專案稽核日誌。
+- **N10 fix**：加入 `Depends(get_verified_identity)` + 專案歸屬檢查（主人、admin、Debugger），防止匿名枚舉其他使用者的專案稽核日誌。
 
 ### 1.9 全域安全中間件 (P11/P19 fix) ⭐
 - **SecurityHeadersMiddleware**（`ToukaProxy/src/middleware/security_headers.py`）：每個回應自動加入：
@@ -1115,7 +1116,7 @@ edit_soul沿既有0-based/min50/protected delete，五個動作共用檔名與�
 
 ### 1.11 Debug 工具執行安全 (P14 fix, DA20 修正) ⭐
 - **端點**: `POST /debug/execute`
-- Debugger 角色執行工具前，系統以 Gate-1 SSOT API `permission_service.get_allowed_tools(identity)` 取得不可變 `NameGrant`，再由 `is_tool_allowed(tool_name, grant)` 校驗；不獲授權回 403。空 grant＝不加端點專屬限制，`open_ended` 正確表達原本的 `"*"`。Owner 與 admin 免此端點專屬檢查。
+- Debugger 角色執行工具前，系統以 Gate-1 SSOT API `permission_service.get_allowed_tools(identity)` 取得不可變 `NameGrant`，再由 `is_tool_allowed(tool_name, grant)` 校驗；不獲授權回 403。空 grant＝不加端點專屬限制，`open_ended` 正確表達原本的 `"*"`。admin 免此端點專屬檢查；靈魂不能用這個端點（ADR-0377）。
 - **DA20 修正**：原實作對回傳 `list[str]` 的 `get_capabilities_by_id(...)` 誤呼 `.get("allowed_tools")` → `AttributeError`／一執行即 500；改用上述既有 SSOT API（功能 bug 修復，非可利用）。
 
 ### 1.11a 權限表示法收斂（P2）⭐
@@ -1126,7 +1127,8 @@ edit_soul沿既有0-based/min50/protected delete，五個動作共用檔名與�
 ### 1.12 跨用戶 IDOR 防護：Debug 快照 / Souls 覆寫 (DA17) ⭐
 - **端點**: `GET /debug/context-snapshot`、`POST /debug/context-snapshot/export`、`POST /souls/{soul_id}`（`update_soul`）
 - **問題**：原僅檢 `role in {Owner,Debugger,admin}`，再以呼叫者提供的 `agent_id`/`soul_id` 建 `AgentIdentity(role='Owner')` 取/匯出/**覆寫**，完全跳過擁有權 → 非 admin 的 Owner（真人 assume 自己的 Owner agent 即可達）能讀/匯出/覆寫他人 soul/context。
-- **修復**：三處加 `resource_manager.is_owner(target, caller)`（admin/Debugger 旁路、自身放行）；跨擁有者 read→回空（不洩）、export/update→403。
+- **修復**：三處加 `resource_manager.is_owner(target, caller)`（admin/Debugger 旁路、自身放行）；跨擁有者一律 403。
+- **靈魂身分看別的靈魂（2026-12-24，ADR-0377）**：三處另外要過 `require_own_soul`：只能是自己，或擁有自己的每一位都擁有的靈魂；不行一律 403。`GET /debug/context-snapshot` 的 `include_last_payload`（上一次真正送出的內容）只有 admin 與 Debugger 能帶，其他人 403。
 - **快照的代理人名稱（2026-11-06）**：兩個快照端點先確認名稱，再檢查擁有權。`agent_id` 不是單一安全段（`is_zone_segment`）→ 422；不是查自己、不是系統代理人，也不和代理人清單（`agent_service.get_all_agents`）的名稱逐字相同 → 403（和跨擁有者同一個答案）。只差大小寫、帶舊前綴的寫法不算認得。
 
 ### 1.12 連線管理並發安全 (P9 fix) ⭐
@@ -1236,19 +1238,19 @@ Touka 的 Skill 系統已完全遷移至 [Anthropic Agent Skills 開放標準](h
 - **Pull 模式 auto-trigger**：`SkillLayer` 常駐注入 `system-skill-dispatcher`（動態列出非系統 skill 的 name+description）；Agent 自主呼叫 `activate_skill(skill_id)` 寫入 `session.active_skills`，下一輪以 `header ∪ active_skills` 注入（仿 `connect_mcp_server` 範式，免 RBAC 的 dispatcher 常駐）。
 - **技能名稱（2026-11-06）**：所有接技能名稱的操作（讀、寫、刪、打包、安裝、`activate_skill`）只經 `SkillService._skill_dir`：名稱要過 `is_skill_segment`，已有同名資料夾時要和目錄列表的實際名稱完全相同（擋只差大小寫的別名），目錄列不完整時拒絕。讀取回「不存在」（`GET` 與匯出 404、資源清單空、`activate_skill` 回找不到）；新增或更新、刪除、安裝回 `VALIDATION_ERROR`（422）；`SkillModel.id` 也驗證（OpenAPI 不變）。名稱不合規的資料夾不列出。
 - **系統技能（2026-11-06）**：內建名稱（兩個調度員、`deep-research-coordinator`，不分大小寫，資料夾不在也算）、載入的清單或磁碟上的 `SKILL.md` 任一標成系統技能就算；`POST /v1/skills`、兩種安裝覆蓋它、`DELETE` 都回 `AUTH_PERMISSION_DENIED`（403）。安裝包自稱系統技能回 422；`POST /v1/creation/skill` 帶 `is_system: true` 只有管理員可以，其他人 403。調度員同步不經這些端點。
-- **端點**：`GET /v1/skills/list`、`GET /v1/skills/{skill_id}`、`POST /v1/skills`（建立/更新）、`DELETE /v1/skills/{skill_id}`（`is_system` 受保護不可刪）、`GET /v1/skills/{skill_id}/export`（打包為 `.skill` ZIP 下載）、`POST /v1/skills/install`（Owner/admin 由 URL 安裝）。安裝只收 https，受 `ALLOWED_SKILL_DOMAINS` SSRF 白名單 + `follow_redirects=False` + zip-bomb 防護（entry/解壓/下載上限）+ `.bak` 原子覆寫保護。
+- **端點**：`GET /v1/skills/list`、`GET /v1/skills/{skill_id}`、`POST /v1/skills`（建立/更新）、`DELETE /v1/skills/{skill_id}`（`is_system` 受保護不可刪）、`GET /v1/skills/{skill_id}/export`（打包為 `.skill` ZIP 下載）、`POST /v1/skills/install`（管理員由 URL 安裝）。安裝只收 https，受 `ALLOWED_SKILL_DOMAINS` SSRF 白名單 + `follow_redirects=False` + zip-bomb 防護（entry/解壓/下載上限）+ `.bak` 原子覆寫保護。
 
 ---
 
 ## 🏭 創建引擎 API (Creation Engine — ADR-0069) ⭐
 
-Touka 原生創建引擎將 **MCP 與 Skill 收斂為同一條創建流水線**：SPEC → VALIDATE → 🆕SMOKE（沙箱試跑）→ COMMIT（原子寫入＋上線）→ 🆕EVAL（後置、非阻斷評測）。對外開放（Phase D）後，Owner/admin 可經 HTTP 或 agent 對話從零創建產物，全程走既有安全閘門。
+Touka 原生創建引擎將 **MCP 與 Skill 收斂為同一條創建流水線**：SPEC → VALIDATE → 🆕SMOKE（沙箱試跑）→ COMMIT（原子寫入＋上線）→ 🆕EVAL（後置、非阻斷評測）。對外開放（Phase D）後，管理員可經 HTTP、靈魂可經對話從零創建產物，全程走既有安全閘門。
 
-- **端點（皆 Owner/admin 限定）**：
+- **端點（皆管理員限定，ADR-0377）**：
   - `POST /v1/creation/skill`：由 `SkillCreateRequest` 創建 skill（委派 `SkillService.update_skill`，`config/skills/` SSOT）。
   - `POST /v1/creation/mcp`：由 `McpCreateRequest` 註冊 MCP server（委派 `MCPHubService.register_server`，`server_config.json` SSOT）。
   - `POST /v1/creation/scaffold`：由 `ScaffoldCreateRequest`（高階 `name`+`description`+`tools[]`）**決定性生成** SDK v2 `MCPServer` stub（零 LLM、零付費，handoff `sdk_major=2`）至 `config/mcp_servers/<name>/server.py`，可選 `activate=true` 直接餵入 create 流水線。
-- **角色把關（SSOT）**：`_require_creation_role`（`_CREATION_ROLES = {"Owner", "admin"}`）。無 token → 401 `AUTH_INVALID_TOKEN`；角色不符 → 403 `AUTH_PERMISSION_DENIED`。
+- **角色把關（SSOT）**：`_require_creation_role`（`require_admin_authority`）。無 token → 401 `AUTH_INVALID_TOKEN`；角色不符 → 403 `AUTH_ADMIN_REQUIRED`。
 - **錯誤語意（不報 500）**：VALIDATE / SMOKE 失敗回 **200 + `errors[]`**（`committed=false`，產物未上線）；只有「無身分（401）」「錯角色（403）」與「多餘欄位（`extra="forbid"` → 422）」由 dependency / pydantic 擋下。非預期例外才 `SYSTEM_ERROR`。
 - **不覆寫不變量**：CREATE 嚴禁覆寫既有 id（id 衝突於 VALIDATE 擋下）——以引擎層硬約束保護既有 skill / MCP 條目與 `data/soul|custom|personal_drive|legacy|vault`。
 - **共用薄門面（DRY/SSOT）**：HTTP 路由（`routers/creation.py`）與 agent 對話工具（`tools/builtin/creation.py`：`create_skill`/`create_mcp`/`scaffold_mcp`）**共用同一編排層** `services/creation/api.py`（不依賴 fastapi、無角色邏輯）。
@@ -1357,7 +1359,7 @@ Touka 原生創建引擎將 **MCP 與 Skill 收斂為同一條創建流水線**�
 - **端點**: `GET /v1/stats/legacy/{agent_id}` / `POST /v1/stats/legacy/{agent_id}/sync`
 - **修復（2026-05-20）**：兩個端點原本忽略 URL `{agent_id}` 路徑參數，僅使用 JWT identity。修復後：
   1. URL `agent_id` 明確捕捉為 `str` 路徑參數
-  2. 呼叫 `resource_manager.is_owner(AgentIdentity.from_str(agent_id), identity)` 進行授權驗證
+  2. 呼叫 `resource_manager.is_owner(AgentIdentity.from_str(agent_id), identity)` 進行授權驗證；靈魂身分另外要過 `require_own_soul`（擁有它的每一位都擁有目標，ADR-0377）
   3. 所有服務呼叫使用 URL `agent_id`（而非 JWT 身分）
 - **失敗照實回報（ADR-0253）**：兩個端點以前出錯也回 200（`{"status": "error", …}`），現在：
   - `GET` 讀統計失敗回 500 `SYSTEM_ERROR`；舊對話庫還不存在時回 0，不建目錄或資料庫。

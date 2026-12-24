@@ -33,7 +33,11 @@ if TYPE_CHECKING:
 
 MODEL = "M1"
 _ADMIN = AgentIdentity.for_role("link-sec-admin", "admin", is_human=True)
-_STRANGER = AgentIdentity.for_role("link-sec-stranger", "Owner", is_human=True)
+# 都碰不到這個模型：一般使用者在設定閘門就擋（ADR-0377），代打的管理員由擁有權檢查擋
+_STRANGERS = {
+    "user": AgentIdentity.for_role("link-sec-stranger", "normal", is_human=True),
+    "admin-as-a-soul": AgentIdentity(agent_id="link-sec-soul", human_role="admin"),
+}
 
 
 @pytest.fixture
@@ -120,10 +124,13 @@ def test_delete_stops_the_model_commands_first(
     assert not folder.exists()
 
 
-def test_the_models_tab_checks_ownership(zone_data_root: Path, stop: AsyncMock) -> None:
-    """設定頁「模型」分頁的刪除也查擁有權：不是擁有者的一般使用者 403，資料夾不動."""
+@pytest.mark.parametrize("who", _STRANGERS)
+def test_the_models_tab_checks_ownership(
+    zone_data_root: Path, stop: AsyncMock, who: str
+) -> None:
+    """設定頁「模型」分頁的刪除也查擁有權：不是擁有者的 403，資料夾不動."""
     folder = _model(zone_data_root)
-    app.dependency_overrides[get_verified_identity] = lambda: _STRANGER
+    app.dependency_overrides[get_verified_identity] = lambda: _STRANGERS[who]
 
     resp = _send("DELETE", f"/v1/models/{MODEL}")
 

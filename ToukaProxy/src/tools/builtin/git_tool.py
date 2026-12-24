@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 from src.models.identity import AgentIdentity
 from src.services import git_read
-from src.services.isolation.policy import session_project_id
+from src.services.isolation.policy import project_error, session_project_id
 from src.services.project_root_gate import RootRefusal, check_project_root, root_refusal
 from src.services.tool_errors import (
     INTERNAL_ERROR,
@@ -285,7 +285,8 @@ async def git(action: str = "", **kwargs: Any) -> str:
     if isinstance(root, RootRefusal):
         return root.as_tool_error()
     if root is None:
-        return build_tool_error(
+        refused = await project_error(kwargs.get("_ctx") or {}, kwargs.get("session_id"))
+        return refused or build_tool_error(
             PERMISSION_DENIED,
             "This conversation has no project whose git can be read.",
             reason="no_project",

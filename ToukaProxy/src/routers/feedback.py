@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
 from src.models.identity import AgentIdentity  # noqa: TC001
-from src.services.authorization_gateway import require_authenticated, require_owner_or_admin
+from src.services.authorization_gateway import require_admin_authority, require_authenticated
 from src.services.feedback_store import FeedbackStore
 
 router = APIRouter(prefix="/feedback", tags=["feedback"])
@@ -21,8 +21,8 @@ router = APIRouter(prefix="/feedback", tags=["feedback"])
 _require_authenticated = require_authenticated
 
 
-# 檢視全體回饋僅限 Owner/admin。
-_require_owner_role = require_owner_or_admin
+# 檢視全體回饋僅限管理員（ADR-0377；別名沿用舊名）。
+_require_owner_role = require_admin_authority
 
 
 class FeedbackSubmitRequest(BaseModel):
@@ -106,6 +106,6 @@ async def get_recent_feedback(
     limit: int = 50,
     _identity: AgentIdentity = Depends(_require_owner_role),  # noqa: B008
 ) -> list[FeedbackItem]:
-    """檢視頁用：最近回饋清單（僅 Owner/admin）。"""
+    """檢視頁用：最近回饋清單（僅管理員）。"""
     rows = await FeedbackStore.get_recent(limit)
     return [FeedbackItem(**row) for row in rows]

@@ -859,6 +859,73 @@ async def test_admin_still_creates_and_converts_by_editing(zone_data_root, soul_
     assert soul_ops.count("free") == 2  # 用編輯建立或轉換時也檢查 collection 撞名
 
 
+# ── 系統代理人的名稱（ADR-0377）──────────────────────────────────────────────
+SYSTEM_NAMES = ["DebugAgent", "debugagent", "DispatchAgent"]
+
+
+def _left_behind(data: Path) -> list[str]:
+    """各代理人資料夾位置裡有沒有留下東西（不分大小寫）."""
+    taken = {name.casefold() for name in SYSTEM_NAMES}
+    bases = ("soul", "legacy", "custom", "stats", "personal_drive")
+    return [
+        f"{base}/{path.name}"
+        for base in bases
+        if (data / base).is_dir()
+        for path in (data / base).iterdir()
+        if path.name.casefold() in taken
+    ]
+
+
+@pytest.mark.parametrize("name", SYSTEM_NAMES)
+async def test_a_soul_cannot_be_created_with_a_system_agents_name(zone_data_root, soul_ops, name):
+    request = SoulCreateRequest(agent_id=name, config=SoulConfig(base_model=None))
+    with pytest.raises(ToukaException) as exc:
+        await souls_router.create_soul(request, ADMIN)
+    assert _code(exc) is ErrorCode.VALIDATION_ERROR
+    assert _left_behind(zone_data_root) == []
+
+
+@pytest.mark.parametrize("name", SYSTEM_NAMES)
+async def test_editing_cannot_create_a_soul_with_a_system_agents_name(
+    zone_data_root, soul_ops, monkeypatch, name
+):
+    monkeypatch.setattr(souls_router, "get_active_brain", lambda _identity: None)
+    request = SoulUpdateRequest(config=SoulConfig(is_toukasoul=True), persona="p")
+    with pytest.raises(ToukaException) as exc:
+        await souls_router.update_soul(name, request, ADMIN)
+    assert _code(exc) is ErrorCode.VALIDATION_ERROR
+    assert _left_behind(zone_data_root) == []
+
+
+@pytest.mark.parametrize("name", SYSTEM_NAMES)
+async def test_editing_cannot_turn_a_system_agents_folder_into_a_soul(
+    zone_data_root, soul_ops, monkeypatch, name
+):
+    folder = _make_soul(zone_data_root, name, is_soul=False)
+    monkeypatch.setattr(souls_router, "get_active_brain", lambda _identity: None)
+    request = SoulUpdateRequest(config=SoulConfig(is_toukasoul=True), persona="p")
+    with pytest.raises(ToukaException) as exc:
+        await souls_router.update_soul(name, request, ADMIN)
+    assert _code(exc) is ErrorCode.VALIDATION_ERROR
+    assert json.loads((folder / "config.json").read_text("utf-8")) == {"is_toukasoul": False}
+    assert (folder / "soul.md").read_text("utf-8") == f"persona of {name}"
+
+
+@pytest.mark.parametrize(("name", "renamed_from"), [
+    ("DebugAgent", "debugagent"), ("DebugAgent", None), ("dispatchagent", "zzSomething"),
+])
+def test_renaming_cannot_reach_a_system_agents_name(zone_data_root, name, renamed_from):
+    """只改大小寫的改名會提早通過其他檢查；系統代理人的名稱要排在它前面."""
+    with pytest.raises(ToukaException) as exc:
+        soul_io.check_new_agent_name(AgentIdentity(agent_id=name), renamed_from=renamed_from)
+    assert _code(exc) is ErrorCode.VALIDATION_ERROR
+
+
+@pytest.mark.parametrize("name", ["DebugAgent2", "MyDebugAgent", "Debug Agent"])
+def test_names_that_only_look_similar_are_still_allowed(zone_data_root, name):
+    soul_io.check_new_agent_name(AgentIdentity(agent_id=name))
+
+
 # ── C. is_owner ────────────────────────────────────────────────────────────────
 def test_owner_path_does_not_treat_an_alias_as_ownerless(monkeypatch):
     """只差大小寫的寫法即使被認得，擁有者還是 B：拒絕的理由是擁有者，不是不認得."""
@@ -928,6 +995,18 @@ def test_shares_human_owner(monkeypatch):
     assert shares(AgentIdentity(agent_id="zzSoulOfB"), OWNER_A) is False
     assert shares(AgentIdentity(agent_id="zzsister"), OWNER_A) is False
     assert shares(AgentIdentity(agent_id="zzNobody"), OWNER_A) is False
+
+
+def test_a_shared_soul_only_counts_what_every_owner_has(monkeypatch):
+    """共同擁有的 X：每一位主人都有的才算；只有其中一位（管理員）有的不算（ADR-0377）."""
+    both = ["zzShared", "zzBoth"]
+    _users(monkeypatch, ("userA", both), ("admin", [*both, "zzAdmins"]))
+    shares = authorization_gateway.shares_human_owner
+    shared = AgentIdentity.for_role(agent_id="zzShared", role="Owner")
+    assert shares(AgentIdentity(agent_id="zzBoth"), shared) is True
+    assert shares(AgentIdentity(agent_id="zzAdmins"), shared) is False
+    nobodys = AgentIdentity.for_role(agent_id="zzNobodys", role="Owner")
+    assert shares(AgentIdentity(agent_id="zzBoth"), nobodys) is False
 
 
 # ── 舊對話統計與同步 ──────────────────────────────────────────────────────────

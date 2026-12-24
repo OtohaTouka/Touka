@@ -2,6 +2,8 @@
 
 > C2-3 現況補註：創建的 SMOKE／EVAL 已接 runner、共用一次 grant；來源由呼叫程式決定，HTTP 在 none 不試跑，YOLO 依創建工具的全域／本機層級執行。 詳見 ADR-0275。
 
+> 🔧 **[ADR-0377](0377-soul-is-not-an-administrator.md) 修訂（2026-12-24）**：`/v1/creation/*` 路由改成只有管理員能用；對話裡的建立工具照舊給靈魂。
+
 ## 狀態
 
 ✅ 已接受（Phase 1 脊椎 + Phase A SMOKE + Phase B EVAL + Phase C SCAFFOLD + Phase D 路由/工具/守衛/ModelJudge 已實作——ADR 完整落地）

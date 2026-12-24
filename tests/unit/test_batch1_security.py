@@ -19,14 +19,16 @@ from src.services.identity_router import get_verified_identity
 
 KNOWN_INSECURE_TOKEN = "touka_heartbeat_secret_2026"  # noqa: S105
 
+ADMIN = AgentIdentity.for_role(agent_id="batch1-admin", role="admin", is_human=True)
+# 靈魂的角色：不能管連線、不能裝 MCP（ADR-0377）
 OWNER = AgentIdentity.for_role(agent_id="DebugAgent", role="Owner", capabilities=[])
 # ADR-0245：Guest 退役，低權限樣本改用 Base（沒有代理角色的非靈魂）。
 GUEST = AgentIdentity.for_role(agent_id="LowAgent", role="Base", capabilities=[])
 
 
 @pytest.fixture
-def owner_client():
-    app.dependency_overrides[get_verified_identity] = lambda: OWNER
+def admin_client():
+    app.dependency_overrides[get_verified_identity] = lambda: ADMIN
     with TestClient(app) as c:
         yield c
     app.dependency_overrides.clear()
@@ -40,9 +42,9 @@ def no_auth_client():
     app.dependency_overrides.clear()
 
 
-@pytest.fixture
-def guest_client():
-    app.dependency_overrides[get_verified_identity] = lambda: GUEST
+@pytest.fixture(params=[GUEST, OWNER], ids=["base", "soul"])
+def guest_client(request):
+    app.dependency_overrides[get_verified_identity] = lambda: request.param
     with TestClient(app) as c:
         yield c
     app.dependency_overrides.clear()
@@ -97,22 +99,22 @@ def test_connections_status_requires_auth(no_auth_client: TestClient):
 
 
 def test_connections_guest_is_denied(guest_client: TestClient):
-    """A low-privilege (Base) identity must not access connection management (only Owner/admin)."""
+    """An agent identity (Base or a soul) must not access connection management."""
     resp = guest_client.get("/ui/connections")
     assert resp.status_code == 403, (
         f"Low-privilege identity must be denied GET /ui/connections, got {resp.status_code}"
     )
 
 
-def test_connections_owner_can_list(owner_client: TestClient):
-    """Owner identity must be able to list connections."""
-    resp = owner_client.get("/ui/connections")
+def test_connections_admin_can_list(admin_client: TestClient):
+    """An admin must be able to list connections."""
+    resp = admin_client.get("/ui/connections")
     assert resp.status_code == 200
 
 
-def test_connections_status_sanitized(owner_client: TestClient):
+def test_connections_status_sanitized(admin_client: TestClient):
     """GET /ui/connections/status must NOT return raw internal error objects."""
-    resp = owner_client.get("/ui/connections/status")
+    resp = admin_client.get("/ui/connections/status")
     assert resp.status_code == 200
     data = resp.json()
     # Must be a list/dict of sanitized info, not raw exception strings
@@ -132,17 +134,17 @@ def test_mcp_hub_install_requires_auth(no_auth_client: TestClient):
 
 
 def test_mcp_hub_install_guest_denied(guest_client: TestClient):
-    """A low-privilege (Base) identity must not install MCP tools (only Owner/admin)."""
+    """An agent identity (Base or a soul) must not install MCP tools (admin only)."""
     resp = guest_client.post("/mcp/hub/install", json={"hub_id": "some-tool"})
     assert resp.status_code == 403, (
         f"Low-privilege identity must be denied POST /mcp/hub/install, got {resp.status_code}"
     )
 
 
-def test_mcp_hub_install_owner_passes_auth(owner_client: TestClient):
-    """Owner identity must pass the auth check (may fail for other reasons like hub not found)."""
-    resp = owner_client.post("/mcp/hub/install", json={"hub_id": "nonexistent-tool"})
+def test_mcp_hub_install_admin_passes_auth(admin_client: TestClient):
+    """An admin must pass the auth check (may fail for other reasons like hub not found)."""
+    resp = admin_client.post("/mcp/hub/install", json={"hub_id": "nonexistent-tool"})
     # Not 401 or 403 — auth passes, but may be 404 (hub not found) or 200
     assert resp.status_code not in (401, 403), (
-        f"Owner must pass auth check, got {resp.status_code}"
+        f"Admin must pass auth check, got {resp.status_code}"
     )

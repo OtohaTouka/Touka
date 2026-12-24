@@ -64,7 +64,12 @@ from src.services.isolation.agent_command import (
     prepare_command,
     take_grant,
 )
-from src.services.isolation.policy import away_rules, session_project_id, session_project_root
+from src.services.isolation.policy import (
+    away_rules,
+    project_error,
+    session_project_id,
+    session_project_root,
+)
 from src.services.isolation.runners import (
     ISOLATION_UNAVAILABLE,
     IsolationUnavailableError,
@@ -1275,6 +1280,9 @@ async def execute_command(
     )
     project_id = await session_project_id(ctx, session_id)
     project_root = await session_project_root(ctx, session_id)
+    # 讀完才問：讀到一半才變成別人的專案也擋得到，不會改在個人空間跑（ADR-0377）
+    if refused := await project_error(ctx, session_id):
+        return refused
     owner = call_owner(identity, ctx, session_id, project_id, project_root, since)
     # 在場在執行當下重算（ADR-0366）：降級後專用空間的層級變 none，政策當下記下的 grant 也一樣
     # 離開許可（ADR-0374）：只有照「現在這一張」審過、之後主人沒回來過的指令算數

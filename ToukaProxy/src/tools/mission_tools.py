@@ -40,6 +40,7 @@ from src.services.dispatch_callback_store import get_callback_store
 from src.services.hooks.lifecycle import notify_task_completed, notify_tasks_created
 from src.services.hooks.tool_hooks import STOPPED_REASON
 from src.services.isolation.policy import (
+    project_error,
     session_project_id,
     session_project_id_strict,
     session_project_root,
@@ -425,6 +426,9 @@ async def _request_review(call: MissionCall, kwargs: dict[str, Any]) -> ActionOu
     # 驗證指令的專案根只來自 session（不讀 project_id kwarg）
     project_id = await session_project_id(run_ctx, session_id)
     project_root = await session_project_root(run_ctx, session_id)
+    # 驗證指令不能用這個專案就不審，也不改在個人空間跑；讀完才問，同終端（ADR-0377）
+    if task.verification_cmd and (refused := await project_error(run_ctx, session_id)):
+        return ActionOutcome(refused)
     owner = call_owner(call.identity, run_ctx, session_id, project_id, project_root, since)
 
     def _stopped() -> bool:
