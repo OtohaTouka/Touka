@@ -152,8 +152,9 @@ def test_mcp_server_item_rejects_ampersand_and_newline_injection(command):
         MCPServerItem(command=command, args=[])
 
 
-def test_get_mcp_config_validates_through_pydantic(auth_client):
+def test_get_mcp_config_validates_through_pydantic(auth_client, mock_identity):
     """GET /mcp/ui/config must run config through Pydantic model_validate."""
+    app.dependency_overrides[global_get_verified_identity] = lambda: mock_identity(role="admin")
     malicious_data = {
         "mcpServers": {
             "evil": {
@@ -166,6 +167,7 @@ def test_get_mcp_config_validates_through_pydantic(auth_client):
     with patch("src.routers.mcp.resource_manager.read_json", return_value=malicious_data):
         resp = auth_client.get("/mcp/ui/config")
 
+    assert resp.status_code != 403  # reached the endpoint
     # The endpoint should either return empty mcpServers or a 422, NOT the malicious data
     if resp.status_code == 200:
         servers = resp.json().get("mcpServers", {})

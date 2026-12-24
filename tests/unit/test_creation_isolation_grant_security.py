@@ -37,6 +37,8 @@ from tests.support.isolation import (
 )
 
 ACTOR = AgentIdentity.for_role("CreationProbe", "Owner")
+# 創建路由只收管理員（ADR-0377）；對話裡的建立工具照舊用靈魂
+ADMIN = AgentIdentity.for_role("creation-admin", "admin", is_human=True)
 
 
 async def test_smoke_without_context_never_acquires_or_connects(monkeypatch):
@@ -201,7 +203,7 @@ def test_http_none_never_runs_a_trial(monkeypatch, tmp_path, route, payload, run
     monkeypatch.setattr(isolation_monitor, "snapshot", monitor.snapshot)
     monkeypatch.setattr(isolation_monitor, "local_level", monitor.local_level)
     connect, _stack = _connection(monkeypatch)
-    app.dependency_overrides[get_verified_identity] = lambda: ACTOR
+    app.dependency_overrides[get_verified_identity] = lambda: ADMIN
     with TestClient(app) as client:
         response = client.post(
             f"/v1/creation/{route}",

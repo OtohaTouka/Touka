@@ -23,7 +23,7 @@ from src.services.permission_service import permission_service
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/identity", tags=["identity"])
 
-# Require Owner/Debugger/admin to READ identity mappings.
+# Require admin/Debugger to READ identity mappings.
 _require_identity_role = require_privileged
 
 

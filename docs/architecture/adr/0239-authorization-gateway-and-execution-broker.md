@@ -1,6 +1,6 @@
 # ADR-0239：Authorization Gateway 與 ExecutionBroker（純重構）
 
-- 狀態：✅ 已接受（維護者 2026-10-09 核准計畫；[ADR-0272](0272-iso-c2-agent-command-isolation-and-executor.md) 修訂：子程序仍只經 ExecutionBroker 啟動，runner 只改寫啟動參數，exec 類呼叫只准出現在 `sandbox_kernel/launcher.py`；執行器伺服器也經 broker 啟動啟動器，ratchet 不放寬）
+- 狀態：✅ 已接受（維護者 2026-10-09 核准計畫；[ADR-0272](0272-iso-c2-agent-command-isolation-and-executor.md) 修訂：子程序仍只經 ExecutionBroker 啟動，runner 只改寫啟動參數，exec 類呼叫只准出現在 `sandbox_kernel/launcher.py`；執行器伺服器也經 broker 啟動啟動器，ratchet 不放寬；[ADR-0377](0377-soul-is-not-an-administrator.md) 修訂：拿掉 `require_owner_or_admin`，`require_privileged` 改看管理員與 Debugger〔`is_admin_or_debugger`〕，`group_settings` 改用 `require_admin_authority`）
 - 日期：2026-10-09
 - 決策者：維護者
 - 影響範圍：`ToukaProxy/src/routers/*` 的角色檢查 helper、`services/authorization_gateway.py`（新增）、`services/execution_broker.py`（新增）、terminal／dispatch supervisor／review evidence／evolution／system backup／restore／`/mcp/scan` 的子程序啟動、`tests/lint/` ratchet 測試

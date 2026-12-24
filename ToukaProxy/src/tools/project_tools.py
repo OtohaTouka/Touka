@@ -8,6 +8,7 @@
 import logging
 from typing import Any
 
+from src.services.isolation.policy import project_error
 from src.services.project_root_gate import check_project_root, root_refusal
 from src.utils.async_db import add_project_event
 
@@ -92,7 +93,8 @@ async def project_tools(action: str, path: str | None = None, **kwargs: Any) -> 
     identity = kwargs.get("identity")
 
     if not project_id:
-        return "Error: No project selected."
+        refused = await project_error(kwargs.get("_ctx") or {}, kwargs.get("session_id"))
+        return refused or "Error: No project selected."
 
     # 獲取專案路徑沙盒 (SSOT - Resource Sovereignty)：共用專案根閘門（連結、受保護的位置）。
     # A-fix: 傳入呼叫者身分，使 _resolve_project_path 對非 admin/Debugger 套用工作區

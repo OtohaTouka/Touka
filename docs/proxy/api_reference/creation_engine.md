@@ -1,6 +1,6 @@
 # 創建引擎 (Creation Engine — ADR-0069)
 
-> **TL;DR** — `creation_engine.create(kind, spec)` 是 MCP 與 Skill 創建的**單一編排入口**。一條固定流水線 **VALIDATE → SMOKE → COMMIT →（後置）EVAL**；每種產物以 `CreationKind` 策略插入（SOLID-OCP），重用既有 SSOT（`SkillService` / `MCPHubService`），**CREATE 不覆寫既有 id**。對外經 `/v1/creation/*`（Owner/admin）與 agent 對話工具開放，兩者共用薄門面 `services/creation/api.py`。
+> **TL;DR** — `creation_engine.create(kind, spec)` 是 MCP 與 Skill 創建的**單一編排入口**。一條固定流水線 **VALIDATE → SMOKE → COMMIT →（後置）EVAL**；每種產物以 `CreationKind` 策略插入（SOLID-OCP），重用既有 SSOT（`SkillService` / `MCPHubService`），**CREATE 不覆寫既有 id**。對外經 `/v1/creation/*`（管理員，ADR-0377）與 agent 對話工具開放，兩者共用薄門面 `services/creation/api.py`。
 
 本頁為**開發者參考**：說明子系統結構、擴充方式與安全不變量，並由 mkdocstrings 自動渲染各類別的最新 API（與程式碼同步、不漂移）。對外端點的請求/回應契約見 [PROXY_INTERFACE.md §創建引擎 API](../../architecture/PROXY_INTERFACE.md)；架構決策見 [ADR-0069](../../architecture/adr/0069-touka-native-creation-engine.md)。
 
@@ -51,7 +51,7 @@ flowchart LR
 
 | 入口 | 位置 | 把關 |
 |------|------|------|
-| HTTP 路由 `POST /v1/creation/{skill,mcp,scaffold}` | `routers/creation.py` | `_require_creation_role`（Owner/admin）。無 token→401、錯角色→403、多餘欄位（`extra=forbid`）→422 |
+| HTTP 路由 `POST /v1/creation/{skill,mcp,scaffold}` | `routers/creation.py` | `_require_creation_role`（管理員，ADR-0377）。無 token→401、錯角色→403、多餘欄位（`extra=forbid`）→422 |
 | Agent 對話工具 `create_skill` / `create_mcp` / `scaffold_mcp` | `tools/builtin/creation.py` | `_gate(identity)`：非 Owner/admin 回 `❌ 權限不足`（facade 不被 await） |
 
 > **錯誤語意**：VALIDATE / SMOKE 失敗 → **200 + `errors[]`**（`committed=false`，產物未上線）；只有非預期例外才 `SYSTEM_ERROR`（500）。
@@ -60,7 +60,7 @@ flowchart LR
 
 ## 🔒 安全與不變量
 
-1. **權限門檻**：所有創建路由都經 `_require_creation_role`（`_CREATION_ROLES = {"Owner", "admin"}`）；agent 工具同樣先 gate。由 **Creation Sovereignty Guard #29**（`scripts/guard_creation_sovereignty.py`）靜態執法。
+1. **權限門檻**：所有創建路由都經 `_require_creation_role`（只有管理員）；agent 工具另有自己的門檻（Owner 或管理員）。由 **Creation Sovereignty Guard #29**（`scripts/guard_creation_sovereignty.py`）靜態執法。
 2. **CREATE 不覆寫**：id 衝突於 VALIDATE 關卡擋下——以引擎層**確定性硬約束**落實「不更動既有 agent 資料」；只寫新產物，`data/soul|custom|personal_drive|legacy|vault` 完全不碰。
 3. **禁繞引擎**：creation 套件**以外**的模組不得直呼 `.update_skill()` / `.register_server()`（Guard #29 規則 2；allowlist：定義處 + `routers/skills.py`）。
 4. **門面純度**：`services/creation/api.py` 不得 `import fastapi`（Guard #29 規則 3），確保 route 與 agent 工具雙介面共用。
@@ -92,7 +92,7 @@ await creation_api.create_skill(spec, eval_scoring=True)
 4. 若要對外開放：在 `routers/creation.py` 加端點（**務必**帶 `_require_creation_role`，否則 Guard #29 失敗）、在 `services/creation/api.py` 加對應委派函式、（選）在 `tools/builtin/creation.py` 加 agent 工具。
 5. 動到請求/回應模型時重跑 `python scripts/update_openapi.py`（否則 Schema 同步守衛 #17 失敗）。
 
-> **鐵則**：新 adapter 的寫入路徑也必須遵守「CREATE 不覆寫既有」；新對外端點必須 Owner/admin 把關。
+> **鐵則**：新 adapter 的寫入路徑也必須遵守「CREATE 不覆寫既有」；新對外端點必須管理員把關。
 
 ---
 

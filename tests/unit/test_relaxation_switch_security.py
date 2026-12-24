@@ -25,7 +25,12 @@ from src.services.autonomy import AutonomyConfigHealth, AutonomyService, autonom
 from src.services.identity_router import get_verified_identity
 from src.utils.bootstrap import ConfigValidationError, validate_live_configs
 
-from tests.unit.test_autonomy_reviewer_authority_security import WHO, _Caller
+from tests.unit.test_autonomy_reviewer_authority_security import (
+    PASS_THE_GATE,
+    REFUSAL,
+    WHO,
+    _Caller,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -34,7 +39,6 @@ _EXAMPLE = Path(__file__).resolve().parents[2] / "ToukaProxy" / "config" / "auto
 FIELDS = list(RelaxationsConfig.model_fields)
 ALL_ON = dict.fromkeys(FIELDS, True)
 ALL_OFF = dict.fromkeys(FIELDS, False)
-NOT_ADMIN = ["owner_via_x_agent_id", "soul_itself", "debugger", "admin_assuming_soul"]
 NOT_TRUE = [False, "true", "false", "yes", 0, 1, None, [], {}]
 # 整段讀不懂：不是物件，或多了不認得的鍵（打錯字的「關」、比這一版新的設定檔）
 MALFORMED = [None, True, "off", 1, [], ["x"], {"no_such_switch": True}, {**ALL_ON, "typo": False}]
@@ -178,13 +182,13 @@ def test_what_is_shown_is_what_is_in_effect_and_it_can_be_repaired(
 
 
 @pytest.mark.parametrize("field", FIELDS)
-@pytest.mark.parametrize("who", NOT_ADMIN)
+@pytest.mark.parametrize("who", REFUSAL)
 def test_only_a_human_admin_changes_a_switch(client, field: str, who: str):
     for current, change in ((ALL_ON, False), (_with(field, False), True)):
         assert _post(client, "admin", relaxations=current).status_code == 200
         response = _post(client, who, relaxations={field: change})
         assert response.status_code == 403, response.text
-        assert response.json()["detail"]["code"] == "AUTH_ADMIN_REQUIRED"
+        assert response.json()["detail"]["code"] == REFUSAL[who]
         assert _in_effect() == current
 
 
@@ -233,8 +237,8 @@ def test_a_request_value_follows_the_same_rule(client, value: Any):
     assert _in_effect() == _with(FIELDS[0], False)
 
 
-@pytest.mark.parametrize("who", ["owner_via_x_agent_id", "soul_itself", "debugger"])
-def test_the_other_settings_need_no_admin_and_keep_the_switches(client, who: str):
+@pytest.mark.parametrize("who", PASS_THE_GATE)
+def test_the_other_settings_need_no_human_admin_and_keep_the_switches(client, who: str):
     """整份送回生效中的值、舊客戶端沒送這一段，都存得了別的設定，也不會打開關掉的開關."""
     assert _post(client, "admin", relaxations=ALL_OFF).status_code == 200
     for sections in ({"relaxations": ALL_OFF}, {}, {"relaxations": {}}):
@@ -255,10 +259,10 @@ def test_a_request_that_makes_no_sense_is_refused(client, section: Any):
 def test_saving_while_the_file_is_unreadable_turns_nothing_on(
     client, config_file, monkeypatch, sections: dict[str, Any]
 ):
-    """讀不到時不知道原本關了沒：一般 Owner 存別的設定，寫回檔案的一定是全部關."""
+    """讀不到時不知道原本關了沒：不是人類 admin 的人存別的設定，寫回檔案的一定是全部關."""
     _unreadable(monkeypatch, {"quota": {"daily_max": 0}, "relaxations": ALL_ON})
     assert _shown(client) == _in_effect() == ALL_OFF
-    assert _post(client, "owner_via_x_agent_id", **sections).status_code == 200
+    assert _post(client, "debugger", **sections).status_code == 200
     assert autonomy_service.config_health.degraded is False
     assert _in_effect() == _saved(config_file) == ALL_OFF
 
@@ -266,7 +270,8 @@ def test_saving_while_the_file_is_unreadable_turns_nothing_on(
 def test_turning_a_switch_on_while_unreadable_needs_a_human_admin(client, monkeypatch):
     _unreadable(monkeypatch, {"quota": {"daily_max": 0}})
     on = {"relaxations": {FIELDS[0]: True}}
-    assert _post(client, "owner_via_x_agent_id", **on).status_code == 403
+    refused = _post(client, "debugger", **on)
+    assert refused.json()["detail"]["code"] == REFUSAL["debugger"]
     assert _in_effect() == ALL_OFF
     assert _post(client, "admin", **on).status_code == 200
     assert _in_effect() == {**ALL_OFF, FIELDS[0]: True}

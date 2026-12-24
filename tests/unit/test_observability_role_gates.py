@@ -4,7 +4,7 @@
 （``proxy_payload.log`` 含實際請求 payload）只要「任何已驗證身分」（含 Guest 級
 agent token）即可讀——繞過工具層 Gate-1 的 vault 範圍管制；``/events`` 連身分驗證
 都沒有（系統事件後來整個拿掉）。本檔釘死：
-(1) 五端點掛 Owner/Debugger/admin 三元組閘（與 debug.py 對齊），低權角色 403；
+(1) 五端點掛 admin/Debugger 的閘（與 debug.py 對齊），低權角色 403；
     人類 normal 角色一併拒絕（跨 agent 資料非成員面）；
 (2) ``/events`` 與 ``/ws/events`` 不存在。
 """

@@ -39,6 +39,7 @@ from src.services.isolation.status import (
     isolation_monitor,
 )
 from src.services.resource_manager import resource_manager
+from src.services.tool_errors import PERMISSION_DENIED, build_tool_error
 from src.utils.async_db import PLACEHOLDER_PROJECT_ID, session_service
 from src.utils.away_permit import AWAY_PERMIT, PermitUnknownError, permit_rules
 from src.utils.isolation_policy import (
@@ -56,7 +57,7 @@ from src.utils.presence import (
     commands_attended,
     no_human_followup,
 )
-from src.utils.project_rules_db import read_session_project
+from src.utils.project_rules_db import read_project_owner, read_session_project
 from src.utils.time_utils import get_current_epoch
 from src.utils.touka_dirs import SCAN_LIMIT
 
@@ -80,6 +81,19 @@ _TEMPORARY_REFUSALS = frozenset(
     {SCAN_LIMIT, PROBE_PENDING, BLOCK_PORTS_INCOMPLETE, EXECUTOR_UNREACHABLE, CHECK_FAILED}
     | RELAY_FAILURE_CODES
 )
+# 對話綁的專案這一輪不能用（ADR-0377）：原因 →（說明、建議）
+PROJECT_NOT_YOURS = "project_of_another_user"
+PROJECT_OWNER_UNREAD = "project_owner_unread"
+_PROJECT_REFUSALS = {
+    PROJECT_NOT_YOURS: (
+        "This conversation's project belongs to another user, so this turn cannot use it.",
+        "Do not retry or do it somewhere else; tell the user to use a project of their own.",
+    ),
+    PROJECT_OWNER_UNREAD: (
+        "Touka could not check whose project this conversation uses, so nothing was done.",
+        "This is usually temporary; try once more, then tell the user.",
+    ),
+}
 # 子代理的指令被拒絕的原因（ADR-0333）
 _SUBAGENT_DENIALS = {
     SUBAGENT_COMMANDS_NOT_ALLOWED: (
@@ -107,27 +121,79 @@ async def session_project_id(
 
     檔案工具、終端與驗證指令共用（ADR-0304）；不讀模型給的參數。session 綁定專案時
     已檢查過擁有權（``ui_sessions.save_session``）。心跳建家用的佔位編號不是專案，
-    回 None（就算有人搶建了同名的列也不用；ADR-0304 2026-11-16 補記）。
+    回 None（就算有人搶建了同名的列也不用；ADR-0304 2026-11-16 補記）。專案主人每次都核對
+    （``usable_project``），不能用或讀不到都是 None；要說得出原因的用 ``project_refusal``。
     """
     project_id = ctx.get("project_id")
     if not project_id and session_id:
         session = await session_service.get_session_by_id(session_id)
         project_id = session.get("project_id") if session else None
-    return _real_project(project_id)
+    try:
+        return await usable_project(ctx, project_id)
+    except Exception:
+        logger.exception("Project owner lookup failed; no project is used")
+        return None
 
 
 async def session_project_id_strict(
     ctx: Mapping[str, Any] | PipelineContext, session_id: str | None
 ) -> str | None:
-    """同 ``session_project_id``，但對話的專案讀不到（資料庫錯誤）時丟例外。
+    """這段對話綁的專案，不管開口的人能不能用；讀不到（資料庫錯誤）時丟例外。
 
     Auto 審查員的專案規則檢查用（ADR-0340 E3）：``get_session_by_id`` 出錯時回 None，當成沒有
-    專案會略過規則、直接放行；丟出去由審查員轉人。
+    專案會略過規則、直接放行；丟出去由審查員轉人。規則只讓審查變嚴，所以別人開口的那一輪也要照
+    樣檢查（ADR-0377）；要拿專案來用的，再過一次 ``usable_project``。
     """
     project_id = ctx.get("project_id")
     if not project_id and session_id:
         project_id = await read_session_project(session_id)
     return _real_project(project_id)
+
+
+async def usable_project(
+    ctx: Mapping[str, Any] | PipelineContext, project_id: object
+) -> str | None:
+    """對話能一起用，專案不一定：開口的人不是專案主人就當成沒有專案（ADR-0377）.
+
+    聊天入口寫 ``session_project_requester``；沒寫（心跳、SNS、管理員）不核對。每次用都查，這一輪
+    開始之後才綁上或換掉的專案也一樣。沒有主人的專案照舊：能用這段對話就能用。
+    """
+    project = _real_project(project_id)
+    requester = ctx.get("session_project_requester")
+    if project is None or requester is None:
+        return project
+    owner = await read_project_owner(project)
+    if not owner or owner == requester:
+        return project
+    logger.info("The project of this conversation belongs to someone else; not used this turn")
+    return None
+
+
+async def project_refusal(
+    ctx: Mapping[str, Any] | PipelineContext, session_id: str | None
+) -> str | None:
+    """對話綁了專案、這一輪卻不能用的原因；沒綁或能用是 None（ADR-0377）."""
+    if ctx.get("session_project_requester") is None:
+        return None
+    try:
+        bound = await session_project_id_strict(ctx, session_id)
+        if bound is None or await usable_project(ctx, bound):
+            return None
+    except Exception:
+        logger.exception("Could not check whose project this conversation uses")
+        return PROJECT_OWNER_UNREAD
+    return PROJECT_NOT_YOURS
+
+
+async def project_error(
+    ctx: Mapping[str, Any] | PipelineContext, session_id: str | None
+) -> str | None:
+    """``project_refusal`` 的工具錯誤：要說原因（禁令 59），不能改在靈魂的個人空間做（ADR-0377）."""
+    reason = await project_refusal(ctx, session_id)
+    if reason is None:
+        return None
+    message, suggestion = _PROJECT_REFUSALS[reason]
+    return build_tool_error(PERMISSION_DENIED, message, suggestion=suggestion, reason=reason)
 
 
 def _real_project(project_id: object) -> str | None:
@@ -192,6 +258,8 @@ async def _decide(
         return LevelDecision(snap.level, snap.reason), None
     if tool == "scaffold_mcp":
         return isolation_monitor.local_level(), None
+    if tool in PROJECT_TOOLS and (refused := await project_refusal(ctx, session_id)):
+        return LevelDecision("none", refused, refused=True), None  # 不跳卡、不送審（ADR-0377）
     project_root = await session_project_root(ctx, session_id) if tool in PROJECT_TOOLS else None
     projects = configured_projects_root()
     if ctx.get("subagent_run") is True and not structural_scope(project_root, projects).dedicated:
@@ -266,6 +334,8 @@ def denial_text(tool: str, role: str, reason: str | None) -> tuple[str, str]:
     refused = (reason or "").removeprefix(PROJECT_SPACE_DENY_PREFIX)
     if not reason or refused == reason:
         return f"Tool '{tool}' was denied by policy for role '{role}'.", _GENERIC_DENIAL_SUGGESTION
+    if refused in _PROJECT_REFUSALS:
+        return _PROJECT_REFUSALS[refused]
     if refused == NOT_IN_PROJECT_SPACE:
         return (
             f"Tool '{tool}' only works for projects in the dedicated project space.",

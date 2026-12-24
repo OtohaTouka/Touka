@@ -13,7 +13,7 @@ from src.main import app
 from src.models.identity import AgentIdentity
 from src.services.identity_router import get_verified_identity
 
-_OWNER = AgentIdentity.for_role(agent_id="DebugAgent", role="Owner", capabilities=[])
+_ADMIN = AgentIdentity.for_role(agent_id="AdminUser", role="admin", is_human=True)
 
 
 def _post_health(model_id: str, owner: str, key_name: str) -> dict:
@@ -35,7 +35,7 @@ def _post_health(model_id: str, owner: str, key_name: str) -> dict:
             captured["post_kwargs"] = kwargs
             return type("Resp", (), {"status_code": 200})()
 
-    app.dependency_overrides[get_verified_identity] = lambda: _OWNER
+    app.dependency_overrides[get_verified_identity] = lambda: _ADMIN
     try:
         with patch(f"src.config.{key_name}", "fake-key"), patch(
             "src.routers.models.get_model_metadata", return_value={"owned_by": owner}

@@ -27,7 +27,7 @@ from src.services.agent_reset.delete_guard import (
 )
 from src.services.agent_reset.orchestrator import destructive_op, refuse_linked_drive
 from src.services.auth_service import AuthService
-from src.services.authorization_gateway import shares_human_owner
+from src.services.authorization_gateway import require_own_soul
 from src.services.dispatchers.route_family import is_selectable_brain
 from src.services.identity_router import get_verified_identity
 from src.services.isolation.home_wipe import HomeWipeError, wipe_agent_homes
@@ -293,6 +293,8 @@ async def list_souls(
         if not soul_dir.is_dir():
             return {"souls": []}
 
+        # 一般使用者看到自己擁有的；靈魂只看到自己（ADR-0377）
+        visible = identity.owned_agents if identity.is_human else [identity.agent_id]
         souls = []
         for folder_path in soul_dir.iterdir():
             if not folder_path.is_dir():
@@ -300,13 +302,8 @@ async def list_souls(
 
             folder = folder_path.name
 
-            # RBAC 過濾 (Gate 2 — 資料存取主權)
-            # 1. 管理員或擁有者 (不論是否為人類)：允許存取全部
-            # 2. 一般人類使用者：僅允許存取 owned_agents 清單中的靈魂
-            # 3. 其他非人類 Agent：一律不允許枚舉
-            if identity.is_privileged():
-                pass
-            elif not identity.is_human or folder not in identity.owned_agents:
+            # RBAC 過濾 (Gate 2 — 資料存取主權)：管理員與 Debugger 看全部
+            if not identity.is_admin_or_debugger() and folder not in visible:
                 continue
             persona_path = folder_path / "soul.md"
             persona = ""
@@ -375,16 +372,7 @@ async def update_soul(
                 "🚫 Cross-owner soul update denied: %s → %s", verified.agent_id, soul_id
             )
             raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
-        # ADR-0303：切成靈魂的使用者（Owner 角色）只能改同一位人類擁有者的靈魂，沒有擁有者的不行
-        if (
-            verified.agent_role == "Owner"
-            and verified.agent_id != soul_id
-            and not shares_human_owner(target, verified)
-        ):
-            logger.warning(
-                "🚫 Soul update outside the owner's souls: %s → %s", verified.agent_id, soul_id
-            )
-            raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
+        require_own_soul(verified, target)  # ADR-0303、ADR-0377：沒有擁有者的也不行
     # Use an Owner identity for vault access (permission already decided above).
     identity = AgentIdentity(agent_id=soul_id, agent_role="Owner")
     # 名稱是單一段、soul/<id> 不是別名（sec-9 PR 1b）：先於任何路徑操作。

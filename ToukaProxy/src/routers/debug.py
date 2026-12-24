@@ -20,7 +20,8 @@ from src.services import context_snapshot_service
 from src.services.agent_reset.orchestrator import reset_debug_agent_data
 from src.services.agent_service import agent_service
 from src.services.authorization_gateway import (
-    require_owner_or_admin,
+    require_admin_authority,
+    require_own_soul,
     require_privileged,
     require_soul_access,
 )
@@ -47,8 +48,8 @@ async def get_debug_tools(
     identity: AgentIdentity = Depends(get_verified_identity)  # noqa: B008
 ) -> Any:
     """獲取全系統可用的工具 Schema 清單 (SSOT)。"""
-    # 僅限 Owner／Debugger／人類 admin（與 _require_debug_role 三元組對齊）
-    if not identity or not identity.is_privileged():
+    # 僅限管理員／Debugger（與 _require_debug_role 對齊）；不符照舊回空清單
+    if not identity or not identity.is_admin_or_debugger():
         agent_id = identity.agent_id if identity else "Anonymous"
         role = identity.display_role if identity else "None"
         logger.warning(f"🚫 Unauthorized tools access attempt by {agent_id} (Role: {role})")
@@ -137,10 +138,10 @@ async def get_context_snapshot(
 ) -> Any:
     """預先檢視指定 agent 「組裝完成的系統提示」（ADR-0133：跑真實 pipeline、停在模型前）。
 
-    僅限 Owner／Debugger／人類 admin 存取（與 ``_require_debug_role`` 三元組對齊；admin
-    曾在 IDOR 修復時涵蓋、重寫後遺失）。拒絕一律 403 fail-loud——早年回 200＋空 blocks
-    會把權限問題偽裝成「組裝壞掉」（前端只見空白、無從報錯）。``include_last_payload``
-    → 併回最近一筆實際送出的 payload（static 預覽 vs 實際送出對照）。
+    管理員與 Debugger 都看得到；靈魂只看得到自己，或擁有它的每一位都擁有的靈魂（ADR-0377）；
+    其他人不行。拒絕一律 403 fail-loud——早年回 200＋空 blocks 會把權限問題偽裝成「組裝壞掉」
+    （前端只見空白、無從報錯）。``include_last_payload`` → 併回最近一筆實際送出的 payload
+    （static 預覽 vs 實際送出對照），只給管理員與 Debugger，其他人帶了也是 403。
     """
     if not identity or not identity.is_privileged():
         agent_label = identity.agent_id if identity else "Anonymous"
@@ -159,6 +160,10 @@ async def get_context_snapshot(
         logger.warning(
             "🚫 Cross-owner context-snapshot denied: %s → %s", identity.agent_id, agent_id
         )
+        raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
+    require_own_soul(identity, target)
+    # 上一次真正送出的內容不分是誰那一輪的，共同擁有者的專案規則檔也在裡面（ADR-0377）
+    if include_last_payload and not identity.is_admin_or_debugger():
         raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
 
     # 以目標 agent 的**真實身分**（真實角色→真實工具面）組裝；base_ctx 取自 app.state
@@ -187,7 +192,7 @@ async def export_context_snapshot(
     """輸出指定 agent 的 context 快照為 Markdown 檔案，並回傳其內容。
 
     匯出路徑：data/snapshots/{agent_id}.md。
-    僅限 Owner／Debugger／人類 admin 存取（與讀取端點同閘）。
+    誰能用和讀取端點一樣：管理員與 Debugger；靈魂只限自己，或擁有它的每一位都擁有的靈魂。
     """
     if not identity or not identity.is_privileged():
         agent_label = identity.agent_id if identity else "Anonymous"
@@ -210,6 +215,7 @@ async def export_context_snapshot(
             agent_id,
         )
         raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
+    require_own_soul(identity, target)
 
     snapshot_identity = identity_service.get_identity(agent_id) or target
     base_ctx = dict(getattr(request.app.state, "context", {}) or {})
@@ -246,8 +252,8 @@ async def debug_execute_tool(
     payload: ToolExecuteRequest,
     identity: AgentIdentity = Depends(get_verified_identity)  # noqa: B008
 ) -> Any:
-    """真實執行工具指令 (僅限 Debugger/Owner)。"""
-    if not identity or not identity.is_privileged():
+    """真實執行工具指令 (僅限管理員／Debugger)。"""
+    if not identity or not identity.is_admin_or_debugger():
         agent_label = identity.agent_id if identity else "Anonymous"
         logger.warning(f"🚫 Unauthorized tool execution attempt by {agent_label}")
         raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
@@ -337,13 +343,13 @@ class ScorecardRunRequest(BaseModel):
 _require_debug_role = require_privileged
 
 
-# 破壞性重置專用閘：Owner/admin（**排除 Debugger**），比 _require_debug_role 嚴。
+# 破壞性重置專用閘：管理員（**排除 Debugger**；ADR-0377 起靈魂也不行），比 _require_debug_role 嚴。
 #
 # reset 不僅清資料、還會觸發全系統備份（捕捉所有 agent 的 soul/vault/.env），故對齊
 # admin-gated 的 /system/backup/run。Debugger 是 LDH 對「無 token 同網段客戶端」自動發放
 # 的角色（DebugAgent→Debugger），排除它即擋掉無認證 LAN 觸發此破壞性端點的路徑
 # （ADR-0104 對抗式複審 R2/R8）。計分卡 run/stream 仍用 _require_debug_role、不受影響。
-_require_reset_role = require_owner_or_admin
+_require_reset_role = require_admin_authority
 
 
 class DebugResetRequest(BaseModel):
@@ -364,7 +370,7 @@ async def debug_reset(
 ) -> Any:
     """破壞性清除 DebugAgent 全部累積資料（保留身分/註冊），**備份優先**。
 
-    僅限 **Owner/admin**（排除 Debugger，見 ``_require_reset_role``）；需 ``confirm=true`` 且
+    僅限 **管理員**（排除 Debugger，見 ``_require_reset_role``）；需 ``confirm=true`` 且
     ``confirm_agent_id`` 字面為 "DebugAgent"（雙重確認）——任一不符即 ``VALIDATION_ERROR``
     （一筆都不刪）。實際刪除前會先跑全系統備份，備份失敗即中止。安全閘 ``assert_resettable``
     硬鎖 DebugAgent，真實 agent（Jin/Yan/Code…）永遠拒絕（縱有人改前端送入別的 id 也擋下）。

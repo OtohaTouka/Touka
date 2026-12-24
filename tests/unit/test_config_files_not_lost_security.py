@@ -32,7 +32,7 @@ from tests.support.locked_file import lock
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-OWNER = AgentIdentity.for_role(agent_id="OwnerUser", role="Owner", is_human=True)
+ADMIN = AgentIdentity.for_role(agent_id="AdminUser", role="admin", is_human=True)
 SOUL = AgentIdentity.for_role(agent_id="Installer", role="Owner", is_human=False)
 HIDDEN = "sk-very-secret-key"
 """放進每個壞檔裡的字；任何錯誤訊息都不能出現它。"""
@@ -111,7 +111,7 @@ def client(box: Path) -> TestClient:
     app = FastAPI()
     for module in (bots, connections, group_settings, mcp):
         app.include_router(module.router)
-    app.dependency_overrides[get_verified_identity] = lambda: OWNER
+    app.dependency_overrides[get_verified_identity] = lambda: ADMIN
     return TestClient(app, raise_server_exceptions=False)
 
 

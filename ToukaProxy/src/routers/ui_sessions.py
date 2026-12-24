@@ -1148,7 +1148,7 @@ async def get_project_overview(
     """取得專案概觀：最近紀錄、參與模型、相關會話。
 
     N10 fix: requires authenticated identity to prevent IDOR attacks.
-    Owner/Debugger/admin can access any project; other roles are blocked.
+    admin/Debugger can access any project; others only their own.
     """
     if not identity:
         raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)

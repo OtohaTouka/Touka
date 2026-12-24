@@ -40,7 +40,7 @@ from src.tools import subagent_tools
 from src.utils.async_db import SessionSnapshot
 from src.utils.brain_persistence import get_active_brain, set_active_brain
 
-AGENT_ID = "DebugAgent"
+AGENT_ID = "BrainSoul"
 _STEPUP_PW = "CaseLookupPass123!"
 _CHAT = "/v1/chat/completions"
 _CHAT_BODY = {"model": AGENT_ID, "messages": [{"role": "user", "content": "hi"}]}

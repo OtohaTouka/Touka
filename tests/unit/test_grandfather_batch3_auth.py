@@ -77,8 +77,9 @@ def test_models_health_requires_auth():
     assert resp.status_code in (401, 403), f"Got {resp.status_code}"
 
 
-def test_models_refresh_owner_passes():
-    c = _as_owner()
+def test_models_refresh_admin_passes():
+    _override(ADMIN)
+    c = TestClient(app, raise_server_exceptions=False)
     with patch.object(
         _model_manager_singleton,
         "refresh_all_dynamic_models",
