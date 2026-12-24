@@ -13,6 +13,11 @@ export function quoted(t: TFunction, names: string[]): string {
     return joined(t, names.map((name) => t(`${PREFIX}quoted`, { name })));
 }
 
+/** 靈魂要勾了這個工具，才用得到這個資料夾。 */
+export function toolFor(folder: LocalFolderView): string {
+    return folder.executable ? "local_terminal" : "local_files";
+}
+
 interface WhoMayUse {
     text: string;
     /** 看起來誰都還不能用，要去選。 */

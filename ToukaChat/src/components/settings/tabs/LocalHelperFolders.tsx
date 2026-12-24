@@ -10,7 +10,7 @@ import type { LocalFolderPage, LocalFolderView, LocalHelperStatus, LocalRevokeRe
 import { LocalFolderSouls, LocalSoulsNotice } from "./LocalFolderSouls";
 import { LocalHelperFolderRow } from "./LocalHelperFolderRow";
 import { LocalRememberedFolders } from "./LocalRememberedFolders";
-import { quoted } from "./local_folder_words";
+import { quoted, toolFor } from "./local_folder_words";
 
 const PREFIX = "settings.local_helper_tab.";
 const RESULT_PREFIX = `${PREFIX}revoke_result.`;
@@ -111,17 +111,19 @@ export function LocalHelperFolders({ status, folders, onChanged }: LocalHelperFo
         return folder.executable ? "folders_confirm_remove_program" : "folders_confirm_remove";
     };
 
-    /** 拿掉資料夾時，用它的專案會怎樣；讀不到不能當成沒有。 */
+    /** 拿掉資料夾時，用它的專案會怎樣（照最新的名單）；讀不到不能當成沒有。 */
     const projectsWarning = ({ folder, change }: Asking) => {
         if (change !== "remove") return null;
-        const names = (folder.projects ?? []).map((one) => one.name);
+        const now = shown.find((one) => one.id === folder.id) ?? folder;
+        const names = (now.projects ?? []).map((one) => one.name);
         if (names.length) return t(`${PREFIX}folders_confirm_projects`, { projects: quoted(t, names) });
         return read?.projects_unread ? t(`${PREFIX}folders_confirm_projects_unread`) : null;
     };
 
-    /** 剛拿掉的靈魂，從專案還用得到這個資料夾（和別人共有的、已經不在的，專案的也不能用）。 */
+    /** 剛拿掉的靈魂，從專案還用得到這個資料夾（共有的、不在了的、能力沒勾的，專案的也用不到）。 */
     const stillByProject = (folder: LocalFolderView) => {
-        const names = taken.filter((id) => list?.choices?.some((soul) => soul.id === id && !soul.shared));
+        const able = (list?.choices ?? []).filter((soul) => !soul.shared && !soul.missing_tools?.includes(toolFor(folder)));
+        const names = taken.filter((id) => able.some((soul) => soul.id === id));
         if (souls.outcome?.kind !== "done" || !names.length || !folder.projects?.length) return "";
         const projects = quoted(t, folder.projects.map((one) => one.name));
         return t(`${PREFIX}souls.still_by_project`, { souls: quoted(t, names), projects });

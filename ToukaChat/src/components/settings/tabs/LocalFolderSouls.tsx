@@ -5,7 +5,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import type { SoulsOutcome } from "@/hooks/settings/useLocalFolderSouls";
 import { errorMsg } from "@/lib/error_handler";
 import type { LocalFolderView, LocalSoulChoice } from "@/lib/types";
-import { whoMayUse } from "./local_folder_words";
+import { toolFor, whoMayUse } from "./local_folder_words";
 
 const PREFIX = "settings.local_helper_tab.souls.";
 
@@ -43,7 +43,7 @@ export function LocalFolderSouls(props: LocalFolderSoulsProps) {
     const { t } = useTranslation();
     const [open, setOpen] = useState(false);
     const picked = new Set(folder.souls);
-    const tool = folder.executable ? "local_terminal" : "local_files";
+    const tool = toolFor(folder);
     const rest = choices.filter((soul) => !soul.shared && !picked.has(soul.id)).map((soul) => soul.id);
 
     // 名單上有、但這個靈魂已經不在了：只能拿掉

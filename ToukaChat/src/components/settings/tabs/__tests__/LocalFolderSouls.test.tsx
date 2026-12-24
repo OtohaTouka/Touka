@@ -174,12 +174,6 @@ describe('LocalRememberedFolders（ADR-0376）', () => {
         expect(clear.disabled).toBe(true);
     });
 
-    it('專案也選了它：說清掉靈魂不會動到專案', () => {
-        const folder = { ...OLD, projects: [{ id: 'p1', name: 'Alpha' }] };
-        render(<LocalRememberedFolders remembered={[folder]} pending={false} onForget={onForget} />);
-        expect(screen.getByText('「Old」：Hana、Yuki（專案「Alpha」也選了它，清掉靈魂不會動到專案）')).toBeDefined();
-    });
-
     it('沒有就不顯示', () => {
         const { container } = render(<LocalRememberedFolders remembered={[]} pending={false} onForget={onForget} />);
         expect(container.textContent).toBe('');
