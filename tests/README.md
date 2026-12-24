@@ -425,6 +425,8 @@ tests/
 | `unit/test_local_protocol_parity.py` | ADR-0312：小幫手和 Touka 兩份協議相同 |
 | `unit/test_local_bridge_folders.py` | ADR-0330：Touka 收下的開放名單：離線、等待、過期、新舊與重開、換配對清掉；版本不符說是哪一邊舊 |
 | `unit/test_local_folder_souls_security.py` | ADR-0376：名單檔：沒挑就不能用、讀不懂與讀不到、換人配對、同名靈魂、上限 |
+| `unit/test_project_place_security.py` | ADR-0378：專案的資料夾在 Touka 裡、電腦上、沒有或無法確認；在電腦上時誰都拿不到專案根、網頁端點說明原因、靈魂聽到的說法 |
+| `unit/test_project_elsewhere_security.py` | ADR-0378：專案在電腦上時每個內建工具怎麼辦（分類）、三種模式都拒絕、終端不改到個人空間、看板互審等人確認、子代理只能看而且工具說的原因和提示一樣、寫進個人空間會說明；和 ADR-0377 合起來時先問是誰的、讀不到就拒絕 |
 | `unit/test_local_folder_access_security.py` | ADR-0376：靈魂現在能用哪些資料夾：對新鮮的回報、暫停、別的擁有者、中間被拿掉 |
 | `unit/test_local_bridge_guard_security.py` | ADR-0376：交給小幫手之前再查一次、收回等人按的、停掉被拿掉的靈魂跑的程式 |
 | `unit/test_local_folders_notice.py` | ADR-0376：請求尾端的 `<local_folders>`：只列它能用的、不放路徑、名稱當資料 |
@@ -728,7 +730,7 @@ tests/
 
 ### 隔離執行環境（ADR-0272）
 
-所有 pytest 預設裝上隔離替身（`tests/conftest.py`＋`tests/support/isolation.py`）：層級釘在 `landlock`、runner 直通、每個測試前後清空同意、來源讀取與啟動帳本及技能鎖（C2-2 起另有 autouse fixture 在每個測試前後重設權限自癒的掛鉤；替身 `PinnedMonitor` 和真的 monitor 逐案比對層級、原因與降級去處，含執行器去處與封鎖埠）；只有 `tests/integration/test_isolation_linux.py` 用 `real_isolation` 拿真的 monitor 與 runner。
+所有 pytest 預設裝上隔離替身（`tests/conftest.py`＋`tests/support/isolation.py`）：層級釘在 `landlock`、runner 直通、每個測試前後清空同意、來源讀取與啟動帳本及技能鎖（C2-2 起另有 autouse fixture 在每個測試前後重設權限自癒的掛鉤；替身 `PinnedMonitor` 和真的 monitor 逐案比對層級、原因與降級去處，含執行器去處與封鎖埠）、沒有建對話資料庫時當成沒有綁專案（ADR-0378；產品自己是拒絕）；只有 `tests/integration/test_isolation_linux.py` 用 `real_isolation` 拿真的 monitor 與 runner。
 
 C2-3 的來源、正式啟動、創建試跑與演化驗證也沿用這個沙盒；決策見 ADR-0275。下表列出測試索引；Linux 案例須在 Linux 收集及執行。
 
@@ -1715,6 +1717,7 @@ python scripts/guard_all.py
 | `e2e-real/web-fetch.spec.ts` ⭐ | ADR-0363 PR 5 實際驗證：使用者寫過的網址才去抓，靈魂自己拼的被拒絕；勾了 `research` 就有 `web_fetch` |
 | `e2e-real/shared-conversation-project.spec.ts` ⭐ | ADR-0377 實際驗證：兩個一般帳號共同擁有一個靈魂、一段對話綁甲的專案；甲那一輪讀得到專案的檔，乙接著聊時工具說是別人的專案、拿不到內容，畫面看得出來；甲再聊一次照樣讀得到 |
 | `e2e-real/project-rules.spec.ts` ⭐ | ADR-0363 PR 4 實際驗證：專案根的 `AGENTS.md` 第一次請求就有；子資料夾那份等靈魂讀了裡面的檔才有 |
+| `e2e-real/project-on-computer.spec.ts` ⭐ | ADR-0378 實際驗證：專案的資料夾在使用者電腦上時，靈魂一開始就知道；指令與專案檔案直接說原因、不跳審批卡、不改在別的地方做 |
 | `ToukaChat/e2e-real/context-trim.spec.ts` ⭐ | ADR-0368 實際驗證：沙盒的 `model_context_windows.json` 把上限設小，同一個大檔讀三次，每一步都把上一份換成一句話、這一輪做完，畫面只有一則提示、帶總數 2，重新整理後還是一則 |
 | `ToukaChat/e2e-real/context-compact.spec.ts` ⭐ | ADR-0369 實際驗證：沙盒上限設小，先放一段很長的較早對話，再讀 4 個小檔（清不掉）和一個大檔，清完還太滿時較早的內容換成假摘要員的摘要＋使用者原話，最近 3 步留著，這一輪做完，分隔線重新整理後還在 |
 | `e2e-real/see-images.spec.ts` ⭐ | ADR-0363 PR 3a 實際驗證：靈魂讀專案裡的圖，看得到圖的模型下一次請求裡有那張圖，看不到的只收到一句話；畫面上沒有圖的內容 |

@@ -1,6 +1,7 @@
 # ADR-0377：靈魂不是管理員；對話可以共用，專案不行
 
 - 狀態：✅ 已實作（大審查第 3 批，越權）
+- 2026-12-24：[ADR-0378](0378-project-folder-on-the-users-computer.md) 在同一個問題後面多問「專案在哪裡」（決定 9、11 的原因多兩種），並補上限制 13。決定 11 最後一句收緊：沒有驗證指令的互審，只有專案是別人的時才照常；讀不到主人或位置時不審，在電腦上時等人確認。
 - 日期：2026-12-24
 - 決策者：維護者（核准大審查第 3 批的計畫；規則文字「Owner／管理員」改「管理員」另外同意）
 - 修訂：[ADR-0239](0239-authorization-gateway-and-execution-broker.md)（拿掉 `require_owner_or_admin`，`require_privileged` 改看管理員與 Debugger）、[ADR-0104](0104-debugagent-destructive-reset.md)（重置改成只有管理員，當時否決過）、[ADR-0246](0246-model-layer-stage-2b-2c.md)（自主設定與審查員清單的端點）、[ADR-0303](0303-soul-names-and-who-can-create-souls.md)（`shares_human_owner` 收緊、系統代理人的名稱不能取）、[ADR-0147](0147-soul-role-type-binding.md)（DebugAgent、DispatchAgent 不算靈魂）、[ADR-0304](0304-identity-safeguards.md) 決定 5（對話綁的專案每次使用都核對）、[ADR-0372](0372-turn-limits-and-spend-cap.md) 決定 11（檢查搬到聊天入口最前面）、[ADR-0309](0309-subagent-project-and-read-only.md)（子代理「沒有專案」的說明）、[ADR-0069](0069-touka-native-creation-engine.md)、[ADR-0074](0074-skill-catalog-curated-real-skill-install.md)、[ADR-0084](0084-message-feedback-collection.md)（建立、安裝與看所有回饋的端點改成只有管理員）
@@ -69,7 +70,7 @@
 10. MCP 的資源與提示詞五個端點，管理員原本就 403，現在只剩 Debugger 能用。修它等於放寬，不放在這裡。
 11. 管理員把某人的靈魂指派成 Debugger 時，它在網頁對話裡用工具仍是 Debugger 的權限；這是管理員自己設的。
 12. 讀不到專案主人時，看、修改、刪除專案的檢查仍會改看對話歸屬（原本就有），工具這一側已經改成拒絕。
-13. 資料庫剛好只有讀專案那一次失敗、後面的核對又成功時，指令仍可能在靈魂的個人空間跑；碰不到別人的專案，和以前一樣。
+13. 資料庫剛好只有讀專案那一次失敗、後面的核對又成功時，指令仍可能在靈魂的個人空間跑；碰不到別人的專案，和以前一樣。（ADR-0378 已補上：兩次讀到的對不起來就拒絕。）
 14. 靈魂主動發訊息時用哪一個機器人，還沒有照擁有者挑，之後的 PR 處理。
 
 ## 測試

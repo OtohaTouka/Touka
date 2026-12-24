@@ -30,6 +30,8 @@ from memory_server.tools.file_journal import FileJournal, JournalStore
 from memory_server.tools.file_op_args import FileOpError
 from src.services import tool_errors
 from src.services.document_text import ReadSink
+from src.services.isolation.policy import project_refusal
+from src.services.project_place import PROJECT_ON_COMPUTER
 from src.tools.project_tools import FIND_OPTIONS, GREP_OPTIONS, given, project_tools
 from src.tools.vault_tools import incognito_scope_error, subagent_scope_error, vault_tools
 from src.utils.auth_mode import INCOGNITO_HIDDEN_VAULTS, incognito_hides_vault
@@ -47,6 +49,9 @@ _RESERVED_KEYS = frozenset({
     "view_range", "line", "text", "depth",
     "replace_all", "create_only", "regex", "case_sensitive", "glob", "context", "journal", "images",
 })
+
+# 專案的資料夾在使用者電腦上時，寫進個人空間的結果多帶這一句（ADR-0378）
+KEPT_IN_TOUKA = "This file is in Touka, not on the user's computer. Tell the user where it is."
 
 # 全部對話的帳本（看過哪一版、最近一次改動怎麼復原）：行程內、重啟即清、不落任何 .bak 檔。
 _JOURNALS = JournalStore()
@@ -234,7 +239,18 @@ async def verb_write(
     if mode == "create_only":
         params["create_only"] = True
     action = "append" if mode == "append" else "write"
-    return await _dispatch(scope, action, params, _clean(kwargs))
+    result = await _dispatch(scope, action, params, _clean(kwargs))
+    if not str(result).startswith("Success"):
+        return result
+    return " ".join([str(result), *(await _where_kept(scope, kwargs)).values()])
+
+
+async def _where_kept(scope: str, kwargs: dict[str, Any]) -> dict[str, str]:
+    """寫成功的結果要不要多說檔案在 Touka 裡."""
+    if scope == "project":
+        return {}
+    place = await project_refusal(kwargs.get("_ctx") or {}, kwargs.get("session_id"))
+    return {"note": KEPT_IN_TOUKA} if place == PROJECT_ON_COMPUTER else {}
 
 
 def _preview(journal: FileJournal) -> str | None:
@@ -267,7 +283,10 @@ async def verb_edit(
     # P2a-2：成功→結構化成功＋變更後片段（省重讀；含 ❌/Error: 內容也不被誤判）。
     places = journal.change.places if journal.change else 1
     where = f" ({places} places)" if places > 1 else ""
-    return tool_errors.build_tool_success(f"Edited {path}{where}", preview=_preview(journal))
+    kept = await _where_kept(scope, kwargs)
+    return tool_errors.build_tool_success(
+        f"Edited {path}{where}", preview=_preview(journal), **kept
+    )
 
 
 async def verb_insert(
@@ -284,7 +303,8 @@ async def verb_insert(
         return result
     # P2a-2：結構化成功＋含插入行的變更後片段。
     message = str(result).removeprefix("Success: ")
-    return tool_errors.build_tool_success(message, preview=_preview(journal))
+    kept = await _where_kept(scope, kwargs)
+    return tool_errors.build_tool_success(message, preview=_preview(journal), **kept)
 
 
 async def verb_undo(scope: str, path: str, **kwargs: Any) -> Any:

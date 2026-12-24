@@ -33,6 +33,7 @@ from src.services.isolation.profiles import configured_projects_root
 from src.services.isolation.project_space import structural_scope
 from src.services.live_account import AccountUnknownError, live_person
 from src.services.parent_turn import turn_active
+from src.services.project_place import place_of
 from src.utils import away_permits_db
 from src.utils.agent_spellings import legacy_spellings
 from src.utils.async_db import guarded_db
@@ -169,7 +170,7 @@ async def _in_use(session_id: str, owner_id: str) -> tuple[PermitState, PermitRe
 async def _space_folder(state: PermitState) -> str:
     """專案在專用空間裡的資料夾（解析路徑、查連結）；不在裡面就不能用."""
     scope = await asyncio.to_thread(structural_scope, state.root_path, configured_projects_root())
-    if scope.kind != "ok":
+    if scope.kind != "ok" or (await place_of(state.project_id)).refusal:  # ADR-0378
         raise _not_usable("needs_project")
     return str(scope.path)
 

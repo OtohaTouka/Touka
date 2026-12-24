@@ -68,7 +68,7 @@ from src.services.hooks.lifecycle import notify_heartbeat_start, notify_heartbea
 from src.services.hooks.stopping import request_stopped, stop_baseline, stopped_since_start
 from src.services.identity_router import get_verified_identity
 from src.services.identity_service import identity_service
-from src.services.isolation.policy import project_refusal
+from src.services.isolation.policy import owner_refusal
 from src.services.mainline_service import inject_mainline
 from src.services.model_manager import model_manager
 from src.services.permission_service import permission_service
@@ -1162,7 +1162,7 @@ async def retrigger_heartbeat(
     # 對話綁的專案是別人的：派了也做不成，還會把那一筆「上次沒做完」用掉（ADR-0377）
     requester = project_requester(identity)
     bound = {"session_project_requester": requester, "project_id": session_data.get("project_id")}
-    if await project_refusal(bound, None):
+    if await owner_refusal(bound, None):
         raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
     await _refuse_old_home(req.session_id, identity)  # 舊家不重跑；新家記開始用（ADR-0306）
     # 丙-4：正在重置、清除或刪除這個靈魂時不重跑，「上次未完成」照留。放在最後一個 await 之後，
