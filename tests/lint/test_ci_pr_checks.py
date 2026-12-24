@@ -141,6 +141,27 @@ def test_ci_runs_toukaide_checks_serially_on_the_pinned_node() -> None:
     )
 
 
+def test_ci_type_checks_the_frontend_test_files_where_its_packages_are_installed() -> None:
+    scripts = json.loads((ROOT / "ToukaChat/package.json").read_text(encoding="utf-8"))["scripts"]
+    # The first project is the product only; the plain one also covers every test file.
+    assert scripts["guard:typecheck"].split(" && ") == [
+        "npx tsc --project tsconfig.guard.json --noEmit",
+        "npx tsc --noEmit",
+    ]
+    include = json.loads((ROOT / "ToukaChat/tsconfig.json").read_text(encoding="utf-8"))
+    assert {"**/*.ts", "**/*.tsx"} <= set(include["include"])
+    assert include["exclude"] == ["node_modules"]
+    found = []
+    for name, job in _jobs().items():
+        runs = [run for directory, run in _run_steps(job) if directory == "ToukaChat"]
+        if "npm run guard:typecheck" in runs:
+            found.append((name, job, runs))
+    assert len(found) == 1, "CI must run guard:typecheck in ToukaChat in exactly one job"
+    name, job, runs = found[0]
+    _assert_blocking(name, job)
+    assert runs.index("npm ci --ignore-scripts") < runs.index("npm run guard:typecheck")
+
+
 def _pr_section() -> str:
     text = CONTRIBUTING.read_text(encoding="utf-8")
     return text.split("### PR 前必做", 1)[1].split("\n### ", 1)[0]

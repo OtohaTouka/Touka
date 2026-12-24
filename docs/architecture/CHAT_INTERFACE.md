@@ -370,8 +370,8 @@ POST upsert／DELETE 必帶 If-Match；mutation mutex 防重送，stale generati
 已知錯誤沿生成ERRORS訊息，未知detail或Error.message用固定安全fallback，不能把後端原文反射到alert／toast。
 `sync_to_clock`／`max_runs` 本次沒有新增功能，也不顯示成功生效的承諾。
 
-`guard:typecheck` 涵蓋 tsconfig.guard 的 app source、排除測試；另執行本地 tsc 的
-`tsconfig.json --noEmit` 才涵蓋完整 app/test。詳 [ADR-0230](adr/0230-heartbeat-transaction-and-credential-contracts.md)。
+`guard:typecheck` 先檢查 tsconfig.guard 的 app source（含未使用的匯入），再用 `tsconfig.json`
+檢查完整的 app 與測試（2026-12-24，ADR-0054 修訂）；CI 的 frontend 工作與 Guard #27 都跑這兩段。詳 [ADR-0230](adr/0230-heartbeat-transaction-and-credential-contracts.md)。
 
 本文件定義了 ToukaChat 前端對話系統的核心介面、佈局規範以及單一事實來源 (SSOT)。
 

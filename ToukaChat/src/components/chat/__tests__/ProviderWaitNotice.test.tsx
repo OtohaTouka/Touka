@@ -19,7 +19,7 @@ vi.mock('next/image', () => ({ default: () => null }));
 
 const START = 1_800_000_000_000;
 const waiting = (seconds: number, extra: Partial<AgentProgress> = {}): AgentProgress =>
-  ({ kind: 'provider_wait', state: 'waiting', seconds, deadline: START + seconds * 1000, attempt: 3, max: 8, ...extra });
+  ({ kind: 'provider_wait', state: 'waiting', deadline: START + seconds * 1000, attempt: 3, max: 8, ...extra });
 const pass = (ms: number) => act(() => { clock.now += ms; vi.advanceTimersByTime(ms); });
 
 describe('ProviderWaitNotice', () => {

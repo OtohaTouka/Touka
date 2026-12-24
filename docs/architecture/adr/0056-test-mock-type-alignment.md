@@ -2,6 +2,8 @@
 
 > **現況**：mock 加 `hashed_password` 的做法作廢：User 已沒有這個欄位（DA22 安全修訂）。
 
+> 修訂（2026-12-24）：決策 2 的 `tests/unit/test_test_file_typescript.py` 已刪除，改由 `guard:typecheck`（Guard #27，ADR-0054）檢查全部前端測試檔，CI 的 frontend 工作與本機守衛都會跑。原本那條在 CI 的 pytest 工作裡找不到前端套件，沒有檢查也算過，而且只看 9 個檔。
+
 **狀態**：✅ 已接受（安全修訂 by DA22 InfoSec 修復：User=UserOut 已無 hashed_password 欄，測試 mock 現正確省略——**讀者勿照文中「每個 User mock 加 hashed_password」重新引入被移除的安全欄位**（TS 現會拒）；型別對齊原則不變、守衛 test_admin_userout_security.py 執法）  
 **日期**：2026-05-29  
 **影響範圍**：ToukaChat 測試檔案、vitest.config.ts  
@@ -110,7 +112,7 @@ expect(agentMsg.steps).toHaveLength(1);
 | 元素 | SSOT 來源 |
 |------|-----------|
 | Mock 必填欄位 | TypeScript 介面（`lib/types.ts`、`contexts/AuthContext.tsx`、`types/api.ts`） |
-| 測試型別正確性驗證 | `tests/unit/test_test_file_typescript.py` |
+| 測試型別正確性驗證 | `guard:typecheck`（Guard #27，ADR-0054 修訂） |
 | 測試執行設定 | `ToukaChat/vitest.config.ts` |
 
 ---

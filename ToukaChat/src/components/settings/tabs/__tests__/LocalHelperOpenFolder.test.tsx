@@ -29,7 +29,8 @@ vi.mock('@/hooks/settings/useLocalOpenRequest', () => ({ useLocalOpenRequest: ()
 
 import { LocalHelperOpenFolder } from '../LocalHelperOpenFolder';
 
-const ONLINE = { paired: true, online: true, helper_version: '0.2.0' };
+const ONLINE = { paired: true, online: true, helper_version: '0.2.0', runs_programs: false, reports_runs: false };
+const OFFLINE = { ...ONLINE, online: false, helper_version: null };
 
 function refused(code: string): Outcome {
     return { kind: 'result', result: { status: 'refused', code, name: null, writable: null } };
@@ -43,22 +44,21 @@ describe('LocalHelperOpenFolder（ADR-0320）', () => {
     });
 
     it.each([
-        { paired: false, online: false, helper_version: null },
-        { paired: true, online: false, helper_version: null },
+        { ...OFFLINE, paired: false },
+        OFFLINE,
     ])('沒配對或小幫手沒開就不顯示', (status) => {
         const { container } = render(<LocalHelperOpenFolder status={status} />);
         expect(container.textContent).toBe('');
     });
 
     it('等待中或已有結果時，小幫手斷線也繼續顯示', () => {
-        const offline = { paired: true, online: false, helper_version: null };
         request.pending = true;
-        const { unmount } = render(<LocalHelperOpenFolder status={offline} />);
+        const { unmount } = render(<LocalHelperOpenFolder status={OFFLINE} />);
         expect(screen.getByText('請到小幫手的視窗查看並決定（2 分鐘內）。')).toBeDefined();
         unmount();
         request.pending = false;
         request.outcome = refused('no_decision');
-        render(<LocalHelperOpenFolder status={offline} />);
+        render(<LocalHelperOpenFolder status={OFFLINE} />);
         expect(screen.getByText('2 分鐘內沒有在小幫手的視窗決定，沒有開放。')).toBeDefined();
         fireEvent.change(screen.getByLabelText('資料夾路徑'), { target: { value: 'D:\\相片' } });
         expect((screen.getByRole('button', { name: '請小幫手開放' }) as HTMLButtonElement).disabled).toBe(true);
