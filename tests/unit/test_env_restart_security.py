@@ -246,7 +246,8 @@ def test_a_key_cleared_on_the_page_stays_cleared_next_to_a_lower_case_line(
 
 @pytest.mark.parametrize(
     ("container_url", "stored_url", "expected"),
-    [(None, URL_B, URL_B), (URL_A, URL_B, URL_A), ("", URL_B, URL_B), (URL_A, None, URL_A)],
+    [(None, URL_B, URL_B), (URL_A, URL_B, URL_A), ("", URL_B, URL_B), (URL_A, None, URL_A),
+     ("# the relay", URL_B, URL_B)],
 )
 @pytest.mark.parametrize("empty_key", [False, True])
 @pair

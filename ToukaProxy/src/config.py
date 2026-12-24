@@ -346,7 +346,7 @@ def _env_file_updates(
         k.upper(): "" if _is_blank(v) else v.strip()
         for k, v in environ.items() if not file_wins or k in startup_keys
     }
-    empty = {k for k, v in environ.items() if not v.strip() and not container.get(k)}
+    empty = {k for k, v in environ.items() if _is_blank(v) and not container.get(k)}
     updates = {k: v for k, v in stored.items() if k in empty}
     if file_wins:
         updates |= {k: stored[k] for k in ENV_FILE_WINS if k in stored}
