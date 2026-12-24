@@ -164,12 +164,15 @@ describe('右側欄：在電腦上的專案', () => {
     expect(LACKS.filter(lacks)).toEqual([]);
   });
 
-  it('還沒選靈魂、或用一般模型的對話：不叫人開租約，開了也用不到', async () => {
-    chat = { agent_id: undefined };
+  it.each([
+    ['剛開、還沒說話的對話：先提醒開租約', undefined, ['lease']],
+    ['用一般模型的對話：不叫人開租約，開了也用不到', 'gemini-pro', []],
+  ])('%s', async (_name, agent_id, expected) => {
+    chat = { agent_id };
     read = listed([open(A, { executable: true }), open(B)], []);
     lease = { kind: 'loaded', data: { state: 'none' } };
     await show();
-    expect(LACKS.filter(lacks)).toEqual([]);
+    expect(LACKS.filter(lacks)).toEqual(expected);
   });
 
   it('清單還沒讀到、專案在電腦上：不畫空的路徑框', async () => {
