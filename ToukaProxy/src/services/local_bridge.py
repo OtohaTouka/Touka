@@ -675,10 +675,13 @@ class LocalBridge:
         (self._queue.appendleft if stopping else self._queue.append)(job)
         self._notify()
         try:
-            return await self._await_outcome(job)
+            result = await self._await_outcome(job)
         except asyncio.CancelledError:
             self._abandon(job)
             raise
+        if result.status == "ok" and job.refused:  # 等的時候被拿掉了：看到的內容不給
+            return _failure(CODE_FOLDER_TAKEN)
+        return result
 
     def _abandon(self, job: _Job) -> None:
         if self._jobs.pop(job.id, None) is not None and job.sent:

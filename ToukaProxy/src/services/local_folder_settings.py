@@ -92,11 +92,16 @@ async def let_use(person: str, folder: str, souls: list[str]) -> None:
     entry = next((one for one in open_folders() or [] if folder_key(one.path) == folder), None)
     if entry is None:
         raise ToukaException(ErrorCode.LOCAL_HELPER_FOLDER_NOT_LISTED)
-    known = await asyncio.to_thread(soul_io.list_soul_ids)
-    others = await asyncio.to_thread(souls_of_others, person)
-    if not set(souls) <= set(known) - others:
-        raise ToukaException(ErrorCode.LOCAL_HELPER_SOUL_NOT_ALLOWED)
-    await get_local_folder_souls().add(person, folder, entry.name, souls)
+
+    def still_allowed() -> None:
+        """輪到它存的那一刻再看：等的時候可能換了配對、靈魂多了擁有者或刪掉了."""
+        pairing = get_local_pairing_store().current()
+        if pairing is None or pairing.human_id != person:
+            raise ToukaException(ErrorCode.LOCAL_HELPER_PAIRING_CHANGED)
+        if not set(souls) <= set(soul_io.list_soul_ids()) - souls_of_others(person):
+            raise ToukaException(ErrorCode.LOCAL_HELPER_SOUL_NOT_ALLOWED)
+
+    await get_local_folder_souls().add(person, folder, entry.name, souls, still_allowed)
 
 
 async def take_away(

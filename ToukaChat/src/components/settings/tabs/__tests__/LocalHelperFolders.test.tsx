@@ -137,6 +137,26 @@ describe('LocalHelperFolders（ADR-0330）', () => {
         expect(state.onChanged).toHaveBeenCalledTimes(1);
     });
 
+    it('改完、還沒重讀好之前不能再勾：畫面上還是改之前的', async () => {
+        const choices = [{ id: 'Hana' }, { id: 'Yuki' }];
+        state.folders = listed({ choices, remembered: [{ id: 'b2', name: 'Old', souls: ['Hana'] }] });
+        const { rerender } = render(<Shown status={ONLINE} />);
+        fireEvent.click(screen.getByRole('button', { name: '選哪些靈魂可以用「Drafts」' }));
+        // 送出去之後、收到結果之前剛好又讀到一份：那也是改之前的
+        let finish = () => {};
+        souls.change.mockReturnValueOnce(new Promise<void>((resolve) => (finish = resolve)));
+        fireEvent.click(screen.getByRole('checkbox', { name: /Yuki/ }));
+        state.folders = listed({ choices, remembered: [{ id: 'b2', name: 'Old', souls: ['Hana'] }] });
+        rerender(<Shown status={ONLINE} />);
+        await act(async () => finish());
+        const box = () => screen.getByRole('checkbox', { name: /Yuki/ });
+        const forget = () => screen.getByRole('button', { name: '清掉「Old」記得的靈魂' });
+        expect([box(), forget()].map((one) => one.hasAttribute('disabled'))).toEqual([true, true]);
+        state.folders = listed({ choices, remembered: [{ id: 'b2', name: 'Old', souls: ['Hana'] }] });
+        rerender(<Shown status={ONLINE} />);
+        expect([box(), forget()].map((one) => one.hasAttribute('disabled'))).toEqual([false, false]);
+    });
+
     it('結果顯示在改的那一列；前面的資料夾不見了，打開的名單還開著', () => {
         state.folders = listed({ choices: [{ id: 'Hana' }] });
         souls.outcome = { kind: 'failed' };
@@ -184,8 +204,11 @@ describe('LocalHelperFolders（ADR-0330）', () => {
 
     it('不是配對的人', () => {
         state.folders = { kind: 'denied' };
+        souls.outcome = { kind: 'done', stillStopping: 2, unseen: false }; // 配對剛被別人換掉
+        souls.target = 'n1';
         render(<Shown status={ONLINE} />);
         expect(screen.getByText('只有產生配對碼的人看得到開放中的資料夾。')).toBeDefined();
+        expect(screen.queryByRole('status')).toBeNull();
     });
 
     it('讀不到', () => {

@@ -91,6 +91,40 @@ async def test_work_that_may_have_been_done_is_not_called_back(bridge: LocalBrid
         await asyncio.wait_for(waiting, 1)
 
 
+@pytest.mark.parametrize("action", ["read", "list", "preview"])
+async def test_what_comes_back_after_it_was_taken_away_is_not_given(
+    bridge: LocalBridge, action: str
+) -> None:
+    """名單改了、還沒叫收回的那一刻，小幫手剛好回了."""
+    allowed = _Allowed()
+    waiting, job = await _sent(bridge, action, allowed)
+    allowed.now = False
+    assert bridge.deliver(job, 1, LocalJobResult(status="ok", data={"text": "secret"}))
+    result = await asyncio.wait_for(waiting, 1)
+    assert (result.status, result.code, result.data) == ("error", CODE_FOLDER_TAKEN, None)
+
+
+async def test_what_was_done_or_refused_is_told_even_after_it_was_taken_away(
+    bridge: LocalBridge,
+) -> None:
+    """做了就說做了；人說的「不」也不能換成別的原因."""
+    allowed = _Allowed()
+    listing, job = await _sent(bridge, "propose", allowed)
+    assert bridge.confirm(job, 1)
+    making, made = await _sent(bridge, "create_file", allowed)
+    asked, no = await _sent(bridge, "propose", allowed)
+    allowed.now = False
+    assert bridge.deliver(job, 1, LocalJobResult(status="ok", data={"n": 1}))
+    assert bridge.deliver(made, 1, LocalJobResult(status="ok", data={"n": 2}))
+    assert bridge.deliver(no, 1, LocalJobResult(status="error", code="rejected"))
+    got = [await asyncio.wait_for(one, 1) for one in (listing, making, asked)]
+    assert [(one.status, one.code, one.data) for one in got] == [
+        ("ok", None, {"n": 1}),
+        ("ok", None, {"n": 2}),
+        ("error", "rejected", None),
+    ]
+
+
 async def test_work_still_in_the_queue_is_never_sent(bridge: LocalBridge) -> None:
     allowed = _Allowed()
     waiting = asyncio.create_task(bridge.submit("create_file", {}, "Mio", guard=allowed))

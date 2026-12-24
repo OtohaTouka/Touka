@@ -227,6 +227,8 @@ async def local_files(action: str = "list", **kwargs: Any) -> str:
         "items": kwargs.get("items"),
         "reason": kwargs.get("reason"),
     }
+    if action == "list" and not values["path"]:  # 說明寫的預設值，模型常照填：也是列出全部
+        values["path"] = None
     args = {
         name: values[name] for name in _ACTION_FIELDS.get(action, ()) if values[name] is not None
     }

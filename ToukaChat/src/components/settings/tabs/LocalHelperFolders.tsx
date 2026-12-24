@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { useLocalFolderRevoke, type RevokeOutcome } from "@/hooks/settings/useLocalFolderRevoke";
@@ -85,6 +85,11 @@ export function LocalHelperFolders({ status, folders, onChanged }: LocalHelperFo
     const [asking, setAsking] = useState<Asking | null>(null);
     const { pending, outcome, revoke } = useLocalFolderRevoke();
     const souls = useLocalFolderSouls();
+    const [outdated, setOutdated] = useState<Folders | null>(null);
+    const latest = useRef(folders);
+    useEffect(() => {
+        latest.current = folders;
+    }, [folders]);
 
     if (!status.paired) return null;
 
@@ -94,6 +99,8 @@ export function LocalHelperFolders({ status, folders, onChanged }: LocalHelperFo
     const message = !status.online && read ? LIST_STATE_MESSAGES.offline : notice(folders);
     const shown = list?.folders ?? [];
     const result = outcome ? revokeMessage(outcome) : null;
+    // 改完、還沒重讀好：畫面上還是改之前的，先不能再勾
+    const soulsPending = souls.pending || outdated === folders;
 
     const question = ({ folder, change }: Asking) => {
         if (change === "read_only") return "folders_confirm_read_only";
@@ -108,6 +115,7 @@ export function LocalHelperFolders({ status, folders, onChanged }: LocalHelperFo
 
     const changeSouls = async (id: string, names: string[], give: boolean) => {
         await souls.change(id, names, give);
+        setOutdated(latest.current);
         onChanged();
     };
     const soulsNotice = <LocalSoulsNotice outcome={souls.outcome} />;
@@ -133,7 +141,7 @@ export function LocalHelperFolders({ status, folders, onChanged }: LocalHelperFo
                             <LocalFolderSouls
                                 folder={folder}
                                 choices={list.choices ?? []}
-                                pending={souls.pending}
+                                pending={soulsPending}
                                 onChange={(names, give) => void changeSouls(folder.id, names, give)}
                             >
                                 {souls.target === folder.id && soulsNotice}
@@ -150,10 +158,10 @@ export function LocalHelperFolders({ status, folders, onChanged }: LocalHelperFo
             )}
             <LocalRememberedFolders
                 remembered={read?.remembered ?? []}
-                pending={souls.pending}
+                pending={soulsPending}
                 onForget={(folder) => void changeSouls(folder.id, folder.souls, false)}
             />
-            {!shown.some((folder) => folder.id === souls.target) && soulsNotice}
+            {folders.kind !== "denied" && !shown.some((folder) => folder.id === souls.target) && soulsNotice}
             {list && asking && (
                 <div className="space-y-2">
                     <p className="text-sm text-foreground">

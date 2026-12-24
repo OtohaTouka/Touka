@@ -110,10 +110,21 @@ class LocalFolderSoulsStore:
             logger.exception("The list of souls for local folders was not saved")
             raise ToukaException(ErrorCode.LOCAL_HELPER_SOULS_NOT_SAVED) from exc
 
-    async def add(self, person: str, key: str, name: str, souls: Iterable[str]) -> None:
-        """讓這些靈魂也能用這個資料夾；別人配對時存的、讀不懂的從空的開始."""
+    async def add(
+        self,
+        person: str,
+        key: str,
+        name: str,
+        souls: Iterable[str],
+        check: Callable[[], None] = lambda: None,
+    ) -> None:
+        """讓這些靈魂也能用這個資料夾；別人配對時存的、讀不懂的從空的開始.
+
+        ``check`` 在鎖裡、寫之前叫，不行就丟例外：和刪除靈魂、換配對清名單的先後才不會錯過。
+        """
 
         def change(record: FolderSoulsRecord | None) -> FolderSoulsRecord:
+            check()
             folders = {e.key: e for e in record.folders} if _is_of(record, person) else {}
             already = folders[key].souls if key in folders else []
             together = list(dict.fromkeys([*already, *souls]))

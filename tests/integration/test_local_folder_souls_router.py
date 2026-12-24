@@ -11,12 +11,14 @@ from httpx import ASGITransport, AsyncClient
 from src.core.exceptions import ErrorCode, ToukaException
 from src.main import app
 from src.models.identity import AgentIdentity
+from src.models.local_folder_souls import FolderSouls, FolderSoulsRecord
 from src.routers import admin as admin_module
 from src.routers import local_bridge as router_module
 from src.services import agent_leftovers, local_folder_settings, local_runs
 from src.services.identity_router import get_verified_identity
 from src.services.local_folder_access import FolderPass
 from src.services.local_folder_souls import folder_key
+from src.services.resource_manager import resource_manager
 
 from tests.support.hook_wiring import SOUL
 from tests.support.local_turn import (
@@ -86,7 +88,9 @@ async def test_the_page_shows_who_may_use_what_and_who_can_be_picked(rig: LocalR
     page = await _page()
     shown = [(one["name"], one["path"], one["souls"]) for one in page["folders"]]
     assert shown == [(FOLDER, PLACE, [SOUL.agent_id]), ("New", place_of("New"), [])]
-    assert page["remembered"] == [{"id": folder_key("Disk/Gone"), "name": "Gone", "souls": ["Tidy"]}]
+    assert page["remembered"] == [
+        {"id": folder_key("Disk/Gone"), "name": "Gone", "souls": ["Tidy"]}
+    ]
     assert page["choices"] == [
         {"id": SOUL.agent_id, "shared": False, "missing_tools": []},
         {"id": SHARED, "shared": True, "missing_tools": []},
@@ -137,6 +141,49 @@ async def test_what_cannot_be_picked(rig: LocalRig, body: dict[str, Any], code: 
     answer = await _ask("POST", ADD, body)
     assert (answer.status_code, answer.json()["detail"]["code"]) == (409, code)
     assert [entry.souls for entry in rig.souls.entries(PERSON)] == [[SOUL.agent_id]]
+
+
+@pytest.mark.parametrize(
+    ("changed", "code"),
+    [
+        ("pairing", "LOCAL_HELPER_PAIRING_CHANGED"),
+        ("unpaired", "LOCAL_HELPER_PAIRING_CHANGED"),
+        ("shared", "LOCAL_HELPER_SOUL_NOT_ALLOWED"),
+        ("deleted", "LOCAL_HELPER_SOUL_NOT_ALLOWED"),
+    ],
+)
+async def test_what_changed_while_it_waited_to_be_saved_counts(
+    rig: LocalRig, monkeypatch: pytest.MonkeyPatch, changed: str, code: str
+) -> None:
+    """按下去的時候可以，輪到它存的時候不行了：不存，也不蓋掉別人剛挑的."""
+    pairing, settings = rig.wiring["get_local_pairing_store"](), local_folder_settings
+    theirs = FolderSoulsRecord(
+        human_id="someone", folders=[FolderSouls(key=GAMES, name=FOLDER, souls=["Yuki"])]
+    )
+    load = rig.souls._load
+
+    def meanwhile() -> FolderSoulsRecord | None:
+        monkeypatch.setattr(rig.souls, "_load", load)
+        if changed == "pairing":
+            pairing._write(pairing.current().model_copy(update={"human_id": "someone"}))
+            resource_manager.write_json(rig.souls._file(), theirs.model_dump())
+        elif changed == "unpaired":
+            gone = {"token_hash": None, "human_id": None, "decision_key": None}
+            pairing._write(pairing.current().model_copy(update=gone))
+        elif changed == "shared":
+            monkeypatch.setattr(settings, "souls_of_others", lambda _who: frozenset({"Tidy"}))
+        else:
+            monkeypatch.setattr(settings.soul_io, "list_soul_ids", lambda: [SOUL.agent_id])
+        return load()
+
+    monkeypatch.setattr(rig.souls, "_load", meanwhile)
+    answer = await _ask("POST", ADD, {"id": GAMES, "souls": ["Tidy"]})
+    assert (answer.status_code, answer.json()["detail"]["code"]) == (409, code)
+    assert [one.souls for one in rig.souls.entries(PERSON)] == (
+        [] if changed == "pairing" else [[SOUL.agent_id]]
+    )
+    if changed == "pairing":
+        assert rig.souls.entries("someone") == theirs.folders
 
 
 async def test_nothing_is_added_while_the_helper_is_quiet(

@@ -213,13 +213,17 @@ async def test_its_own_folder_is_found_whatever_the_letter_case(rig: LocalRig) -
     assert [job.args for job in rig.helper.named("read")] == [{"path": "mINE/a.txt"}]
 
 
-async def test_listing_everything_shows_only_its_own(rig: LocalRig) -> None:
+@pytest.mark.parametrize("args", [{}, {"path": ""}])
+async def test_listing_everything_shows_only_its_own(rig: LocalRig, args: dict[str, Any]) -> None:
+    """說明寫的預設值是空字串，模型照填也是「省略」."""
     rig.bridge.accept_report(1, _report(Mine="files", Secret="files"))
     await _pick(rig, "Mine")
     roots = [{"name": "Mine", "access": "write"}, {"name": "Secret", "access": "write"}]
     _helper_does(rig, "list", roots=roots)
-    said = await _files(rig, "list")
+    said = await _files(rig, "list", **args)
     assert json.loads(said.removeprefix(LOCAL_DATA_NOTICE)) == {"roots": roots[:1]}
+    assert [job.args for job in rig.helper.named("list")] == [{}]
+    assert "not_found" in await _files(rig, "read", path="")
 
 
 async def test_a_folder_that_runs_programs_is_for_the_other_tool(rig: LocalRig) -> None:
