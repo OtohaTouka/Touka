@@ -198,10 +198,12 @@ async def test_export_says_what_is_on_the_computer(projects, zone_data_root, mon
 
 
 async def test_export_says_when_folders_are_unreadable(projects, zone_data_root, monkeypatch):
-    async def broken(_person):
+    """專案本身照樣給，不能變成一份空的卻不說."""
+
+    async def broken(_db):
         raise OSError
 
-    monkeypatch.setattr(gx, "names_of", broken)
+    monkeypatch.setattr("src.utils.project_folders_db.listed_rows", broken)
     mine, skipped = await _projects_exported(monkeypatch)
     assert len(mine) == 4 and "computer_folders" not in json.dumps(mine)
     assert "project_folders_unavailable" in [one["reason"] for one in skipped]

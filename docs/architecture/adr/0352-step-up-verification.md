@@ -1,6 +1,7 @@
 # ADR-0352：本人驗證（step-up）
 
 - 狀態：🚧 實作中（PR 1a 後端核心、1b 通行密鑰與還原比對與管理員重設、2a 套到每個端點；PR 2c 隔離外的執行、2b 前端）
+- 修訂（2026-12-24，[ADR-0378](0378-project-folder-on-the-users-computer.md) 決定 9）：存專案什麼時候要當下驗證，改看是哪一種改動；讀不到那一列就拒絕，不當作新建。
 - 日期：2026-12-09
 - 決策者：維護者（總覽板第 191 項回「191 1到7照建議 8丙③④，③④要拿掉…」，第 1 題用 08:09 改過的版本「兩種都做，但是多一個兩個都關掉的選項，讓使用者自己決定要不要開這個功能」，2026-12-09 08:39）
 - 相關：[ADR-0334](0334-refresh-session-per-device.md)（每處一張續期卡）、[ADR-0336](0336-logout-here-or-everywhere.md)（只登出這一處、登出所有地方）、[ADR-0337](0337-trust-only-touka-web-pages.md)（`verify_origin`）、[ADR-0239](0239-authorization-gateway-and-execution-broker.md)（授權閘道）、[ADR-0312](0312-local-helper-for-host-files.md)（本機小幫手）
@@ -97,7 +98,7 @@ Owner 12/10 回「201 甲」（PR 2 拆 2a 後端、2b 前端）、「203 甲」
 28. **要看內容才知道的四個端點**（`UPGRADES_IN_ENDPOINT`；表裡 `ACTION`，端點裡用 `authorization_gateway.require_fresh_now` 升級：先查來源、再套第 27 點、最後才作廢票）：
    - 存檔把對話的模式往上切（Manual < Auto < YOLO；對話還不存在時當作 Manual）。
    - 設定快照真的套用（`dry_run` 只預覽，照 `ACTION`）。
-   - 新建專案或改 `root_path`（在 `binding_lock` 裡對照當下那一列；讀不到那一列當作新建）。
+   - 新建專案、換資料夾（含改到使用者電腦上、改回來）、多加一個電腦上的資料夾（ADR-0378；在 `binding_lock` 裡對照當下那一列，讀不到就拒絕）。拿掉一個、換主要的不用。
    - 帶 `isolation_ack`（同意降低隔離，可能是不隔離直接跑）重啟 MCP。
    新入口 `POST /ui/sessions/{id}/manual`（`NONE`）：把對話切回 Manual，沒驗證也能做；和存檔同一條路（同一把鎖、交易內重驗權限），不收前端的版本，本來就是 Manual 不寫，回新版本讓前端接著整份存檔。
 29. **其他後端項目**：

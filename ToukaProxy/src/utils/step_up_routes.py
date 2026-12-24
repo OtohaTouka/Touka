@@ -170,7 +170,7 @@ UPGRADES_IN_ENDPOINT = frozenset(
     for name in (
         "ui_sessions.save_session",  # 把對話的模式往上切到 Auto／YOLO
         "system.import_settings",  # 真的套用（dry_run 只預覽）
-        "ui_sessions.save_project",  # 新建專案或改 root_path
+        "ui_sessions.save_project",  # 新建專案、換資料夾、多加一個電腦上的（ADR-0378）
         "mcp.restart_mcp_server",  # 帶 isolation_ack（同意降低隔離）
     )
 )

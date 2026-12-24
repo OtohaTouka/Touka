@@ -472,14 +472,15 @@ def shares_a_soul(monkeypatch: pytest.MonkeyPatch) -> None:
 async def test_sharing_a_soul_is_not_owning_the_project(
     projects, fresh, pointing, shares_a_soul, monkeypatch
 ):
-    """讀不到主人時會改看靈魂；存的時候讀到真的主人，就不讓他改名、換資料夾."""
+    """讀不到主人時會改看靈魂；存和刪的時候讀到真的主人，就不讓他改名、換資料夾、刪掉."""
     monkeypatch.setattr(session_service, "get_project_owner", AsyncMock(return_value=None))
     root = (await _row(IN_TOUKA))["root_path"]
     for project_id, sent in ((IN_TOUKA, root), (LISTED, "")):
         before = await _row(project_id)
-        refused = await _refused(_save(project_id, sent, who=OTHER))
-        assert refused == (DENIED.value, "not_your_project")
-        assert await _row(project_id) == before
+        delete = ui_sessions.delete_project(project_id, OTHER)
+        for ask in (_save(project_id, sent, who=OTHER), delete):
+            assert await _refused(ask) == (DENIED.value, "not_your_project")
+            assert await _row(project_id) == before
 
 
 async def test_sharing_a_soul_does_not_say_where_nobodys_project_is(
@@ -495,6 +496,8 @@ async def test_sharing_a_soul_does_not_say_where_nobodys_project_is(
     assert refused == (DENIED.value, "project_has_no_owner")
     await _save(LISTED, "", who=OTHER)
     assert (await _row(LISTED))["name"] == "New name"
+    await ui_sessions.delete_project(LISTED, OTHER)  # 刪得掉，和以前一樣
+    assert await _row(LISTED) is None
 
 
 # --- 誰的小幫手、現在開著什麼 ------------------------------------------------------
@@ -507,8 +510,11 @@ def helper(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     """配對的是專案主人，小幫手開著一個資料夾；``opened_to`` 是真的."""
     entry = LocalFolderEntry(name="Comfy", path=PLACE, writable=True, usable=True)
     world = SimpleNamespace(paired=ME, generation=1, folders=[entry])
-    record = lambda: SimpleNamespace(human_id=world.paired, generation=1)  # noqa: E731
-    store = SimpleNamespace(current=lambda: world.paired and record())
+
+    def current() -> SimpleNamespace | None:
+        return world.paired and SimpleNamespace(human_id=world.paired, generation=1)
+
+    store = SimpleNamespace(current=current)
     monkeypatch.setattr(local_folder_access, "get_local_pairing_store", lambda: store)
     monkeypatch.setattr(
         local_folder_access,
@@ -577,8 +583,8 @@ async def test_an_owner_who_is_no_longer_an_admin_can_still_take_it_back(project
     assert await _refused(outside) == (INVALID.value, "outside_workspace")
 
 
-async def test_without_the_older_table_everything_still_works(projects, fresh):
-    """還原舊備份、還沒重開：改名、填 Touka 的資料夾、刪除都不失敗."""
+async def test_without_the_older_table_everything_still_works(projects, fresh, pointing):
+    """還原舊備份、還沒重開：改名、填 Touka 的資料夾、刪除、指到電腦上都不失敗."""
     root = (await _row(IN_TOUKA))["root_path"]
     async with get_async_db() as db:
         await db.execute("DROP TABLE project_local_folders")
@@ -590,6 +596,17 @@ async def test_without_the_older_table_everything_still_works(projects, fresh):
     assert {one["id"]: one["on_computer"] for one in listed} == {
         IN_TOUKA: False, LISTED: True, BOTH: False
     }  # fmt: skip
+    await _save(IN_TOUKA, "", await _wish(IN_TOUKA, NEW))
+    assert (await place_of(IN_TOUKA)).folders == _listing(NEW)
+
+
+async def test_the_placeholder_project_has_no_place_to_show(projects):
+    """心跳的佔位編號不是專案：就算有人搶先建了那一列，也不說它在哪裡."""
+    async with get_async_db() as db:
+        await db.execute("UPDATE projects SET id = ? WHERE id = ?", (PLACEHOLDER_PROJECT_ID, BLANK))
+        await db.commit()
+    refused = await _refused(ui_sessions.get_project_place(PLACEHOLDER_PROJECT_ID, OWNER))
+    assert refused == (DENIED.value, None)
 
 
 # --- 等的時候變了、寫到一半失敗 -----------------------------------------------------
@@ -751,7 +768,7 @@ async def test_what_counts_as_changed_meanwhile(projects):
 async def test_an_unreadable_place_is_not_shown_as_touka(projects, monkeypatch):
     break_one_read(monkeypatch, 1)
     refused = await _refused(ui_sessions.get_project_place(LISTED, OWNER))
-    assert refused[0] == ErrorCode.SYSTEM_ERROR.value
+    assert refused == (ErrorCode.SYSTEM_ERROR.value, "place_unknown")
 
 
 async def _shown(project_id: str, who: AgentIdentity) -> list[dict[str, Any]]:
@@ -775,7 +792,35 @@ async def test_the_list_works_without_the_names(projects, monkeypatch):
         assert shown["on_computer"] and "computer_folders" not in shown
 
 
+async def test_the_list_works_when_nobody_knows_which_are_on_a_computer(projects, monkeypatch):
+    """專案照列；有資料夾的可能兩邊都有值，說不準就不說."""
+    unreadable = AsyncMock(side_effect=OSError)
+    monkeypatch.setattr(project_workspaces.project_folders_db, "listed_rows", unreadable)
+    shown = {one["id"]: one.get("on_computer") for one in await ui_sessions.list_projects(OWNER)}
+    assert {one: shown[one] for one in (IN_TOUKA, BLANK, LISTED, BOTH)} == {
+        IN_TOUKA: None, BLANK: True, LISTED: True, BOTH: None
+    }  # fmt: skip
+
+
 # --- 刪掉 ------------------------------------------------------------------------
+
+
+async def test_a_failed_read_does_not_half_delete(projects, monkeypatch):
+    """逐次讓一次讀取失敗：不是刪好了，就是拒絕而且還在."""
+    before, refused = await _row(LISTED), 0
+    for which in range(1, 40):
+        with monkeypatch.context() as patch:
+            opened = break_one_read(patch, which)
+            try:
+                await ui_sessions.delete_project(LISTED, PERSON)
+                assert await _row(LISTED) is None, which
+                await _put_back(before, ME)
+            except ToukaException:
+                refused += 1
+                assert await _row(LISTED) == before, which
+        if opened[0] < which:
+            break
+    assert refused and which < 39
 
 
 async def test_deleting_takes_the_list_with_it(projects):

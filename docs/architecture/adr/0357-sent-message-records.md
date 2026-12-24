@@ -2,7 +2,7 @@
 
 - 狀態：✅ 已接受（第二批 PR-B0；2026-12-16 PR-B1 補上授權清單的存放、列出與刪除，PR-B2a 讓審查員記下、使用、取消授權，PR-B2b 讓代理人請審查員看你較早說過的那句）。
 - 修訂（2026-12-22，[ADR-0367](0367-continue-interrupted-turn.md)）：伺服器寫的「繼續」提示永遠沒有送出紀錄（`admit_ui_stream` 認出它就先清掉 `typed`／`edited_from`），開始那一輪照「沒有紀錄的一輪」記開口（`note_spoke`）。
-- 修訂（2026-12-24，[ADR-0378](0378-project-folder-on-the-users-computer.md)）：專案的資料夾在使用者電腦上時，不列 `cite_owner_message`。
+- 修訂（2026-12-24，[ADR-0378](0378-project-folder-on-the-users-computer.md)）：專案的資料夾在使用者電腦上時，不列 `cite_owner_message`；決定 4 的換記號多三種：改到電腦上、多加一個電腦上的資料夾、改回 Touka 裡（就算是同一個位置）。
 - 日期：2026-12-15
 - 決策者：維護者。
   - 12/15 07:10：授權清單只由審查員依維護者的原話維護，代理人只能指出是哪一則訊息。

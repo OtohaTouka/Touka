@@ -4,7 +4,8 @@
 
 - 會多出資料夾的（指過去、多加一個）：要是專案主人、配對的人，而且小幫手現在開著它。
 - 變窄的、改回 Touka 裡：只要專案主人。不看配對，也不看他是不是管理員，不然收不回來。
-- 不帶 ``place`` 的請求（只改名、舊分頁）不能改變在電腦上的專案的位置。
+- 不帶 ``place`` 的請求（只改名、舊分頁）不能改變選過電腦上資料夾的專案的位置；沒選過的舊專案
+  （資料夾一直是空的）除外，填路徑就是搬回 Touka 裡。
 - 舊分頁靠 ``seen`` 擋：世代、位置、清單的指紋算出來的，猜不到，也推不回去。
 """
 
@@ -62,7 +63,7 @@ class Kind(StrEnum):
 
     @property
     def new_scope(self) -> bool:
-        """一定要換專案世代：``scope_for_write`` 只比 ``root_path``，看不出這三種."""
+        """一定要換專案世代：``scope_for_write`` 只和 ``scope_root`` 比，這三種都可能一樣."""
         return self in (Kind.TO_COMPUTER, Kind.TO_TOUKA, Kind.ADDED)
 
 
@@ -81,6 +82,11 @@ class Now:
     def on_computer(self) -> bool:
         """在使用者的電腦上（含要重新選的）."""
         return project_folders_db.on_computer(self.root, listed=self.listed)
+
+    @property
+    def last_root(self) -> str:
+        """在 Touka 裡的位置；改到電腦上的是原本那個，HOME 還在那裡."""
+        return self.root or self.touka_root
 
     def chosen_by(self, person: str | None) -> ProjectFolders | None:
         """這個人選的清單；記的是別人就不算."""
@@ -165,7 +171,7 @@ def _on_computer(now: Now | None, place: ProjectPlaceWish, person: str, opened: 
     return Change(
         kind, "", in_touka=False,
         listing=ProjectFolders(person=person, folders=folders, main=place.main),
-        touka_root=(now.root or now.touka_root) if now is not None else "",
+        touka_root=now.last_root if now is not None else "",
     )  # fmt: skip
 
 
@@ -192,15 +198,17 @@ def change_of(
     return _on_computer(now, place, str(person), opened)
 
 
+def refuse_if_someone_elses(now: Now | None, identity: AgentIdentity) -> None:
+    """存和刪都再比一次：端點先問過能不能改，但那次讀不到主人時會當成沒有主人."""
+    if now is not None and now.owner is not None and not identity.is_admin_or_debugger():
+        _only_the_owner(now, person_of(identity))
+
+
 def change_asked(
     now: Now | None, root: str, place: ProjectPlaceWish | None, identity: AgentIdentity
 ) -> Change:
-    """這個人現在送來的是哪一種改動；從看小幫手到回答之間不等別的.
-
-    端點先問過能不能改，但讀不到主人時會當成沒有主人；這裡讀到了，就再比一次。
-    """
-    if now is not None and now.owner is not None and not identity.is_admin_or_debugger():
-        _only_the_owner(now, person_of(identity))
+    """這個人現在送來的是哪一種改動；從看小幫手到回答之間不等別的."""
+    refuse_if_someone_elses(now, identity)
     opened = opened_to(identity) if place is not None else Opened({})
     return change_of(now, root, place, person=person_of(identity), opened=opened)
 
@@ -236,13 +244,13 @@ async def read_now(db: aiosqlite.Connection, project_id: str) -> Now | None:
 
 
 async def now_of(project_id: str) -> Now | None:
-    """同上，自己開連線；讀不到時請使用者稍後再試，不當成新專案."""
+    """同上，自己開連線；讀不到是 ``SYSTEM_ERROR``（``place_unknown``），不當成新專案."""
     try:
         async with async_db.get_async_db() as db:
             return await read_now(db, project_id)
     except Exception as exc:
         logger.exception("Could not read where project %s is.", project_id)
-        raise ToukaException(ErrorCode.SYSTEM_ERROR) from exc
+        raise _refuse(ErrorCode.SYSTEM_ERROR, "place_unknown") from exc
 
 
 def person_of(identity: AgentIdentity) -> str | None:
@@ -296,7 +304,7 @@ def view_of(now: Now, person: str | None) -> ProjectPlaceView:
         chosen=bool(chosen and chosen.folders),
         folders=chosen.folders if chosen else [],
         main=chosen.main if chosen else None,
-        touka_root=(now.root or now.touka_root) if now.on_computer else "",
+        touka_root=now.last_root if now.on_computer else "",
         seen=now.seen,
     )
 

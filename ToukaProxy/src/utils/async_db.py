@@ -578,6 +578,22 @@ def _owned_by(row: dict[str, Any] | None, requester: AgentIdentity) -> dict[str,
     return row
 
 
+async def _on_a_computer(db: aiosqlite.Connection) -> set[str] | None:
+    """選過電腦上資料夾的專案；讀不到是 ``None``，專案清單照樣列得出來."""
+    try:
+        return {row["project_id"] for row in await project_folders_db.listed_rows(db)}
+    except Exception:
+        logger.exception("Could not read which projects are on a computer")
+        return None
+
+
+def _said_where(row: aiosqlite.Row, listed: set[str] | None) -> dict[str, bool]:
+    if listed is None and (row["root_path"] or "").strip():
+        return {}  # 可能兩邊都有值：不確定就不說
+    there = project_folders_db.on_computer(row["root_path"], listed=row["id"] in (listed or ()))
+    return {"on_computer": there}
+
+
 def _get_session_lock(session_id: str) -> asyncio.Lock:
     if session_id not in _session_locks:
         _session_locks[session_id] = asyncio.Lock()
@@ -1387,7 +1403,7 @@ class SessionService:
     async def get_all_projects() -> list[dict[str, Any]]:
         """獲取所有專案（依更新時間排序）；專案世代的欄位只給伺服器用，不帶出去。
 
-        ``on_computer``：資料夾在專案主人的電腦上（ADR-0378）。
+        ``on_computer``：資料夾在專案主人的電腦上（ADR-0378）；不確定時沒有這一欄。
         """
         internal = sent_messages_db.PROJECT_INTERNAL_COLUMNS
         try:
@@ -1396,14 +1412,10 @@ class SessionService:
                 db.execute("SELECT * FROM projects ORDER BY updatedAt DESC") as cursor,
             ):
                 rows = await cursor.fetchall()
-                listed = {one["project_id"] for one in await project_folders_db.listed_rows(db)}
+                listed = await _on_a_computer(db)
             return [
                 {k: v for k, v in dict(row).items() if k not in internal}
-                | {
-                    "on_computer": project_folders_db.on_computer(
-                        row["root_path"], listed=row["id"] in listed
-                    )
-                }
+                | _said_where(row, listed)
                 for row in rows
             ]
         except Exception:

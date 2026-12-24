@@ -13499,7 +13499,7 @@
           "UI Sessions"
         ],
         "summary": "Save Project",
-        "description": "儲存或更新專案。\n\n新建專案、換資料夾、多出電腦上的資料夾時要當下驗證（ADR-0352 PR 2a D7-5；資料夾決定靈魂碰得到\n什麼）；哪一種改動由 ``project_workspaces.change_of`` 在鎖裡對照當下那一列（ADR-0378）。只改名稱、\n說明照路由等級（1 小時）。",
+        "description": "儲存或更新專案。\n\n新建專案、換資料夾、多出電腦上的資料夾時要當下驗證（ADR-0352 PR 2a D7-5；資料夾決定靈魂碰得到\n什麼）；哪一種改動由 ``project_workspaces.change_of`` 在鎖裡對照當下那一列（ADR-0378）。\n只改名稱、說明照路由等級（1 小時）。",
         "operationId": "save_project_v1_ui_projects_save_post",
         "requestBody": {
           "content": {
@@ -14685,7 +14685,7 @@
           "UI Sessions"
         ],
         "summary": "Save Project",
-        "description": "儲存或更新專案。\n\n新建專案、換資料夾、多出電腦上的資料夾時要當下驗證（ADR-0352 PR 2a D7-5；資料夾決定靈魂碰得到\n什麼）；哪一種改動由 ``project_workspaces.change_of`` 在鎖裡對照當下那一列（ADR-0378）。只改名稱、\n說明照路由等級（1 小時）。",
+        "description": "儲存或更新專案。\n\n新建專案、換資料夾、多出電腦上的資料夾時要當下驗證（ADR-0352 PR 2a D7-5；資料夾決定靈魂碰得到\n什麼）；哪一種改動由 ``project_workspaces.change_of`` 在鎖裡對照當下那一列（ADR-0378）。\n只改名稱、說明照路由等級（1 小時）。",
         "operationId": "save_project_ui_projects_save_post",
         "requestBody": {
           "content": {
@@ -34500,7 +34500,7 @@
                 "type": "null"
               }
             ],
-            "description": "要改資料夾在哪裡時才送（ADR-0378）；放在電腦上時 root_path 送空的"
+            "description": "資料夾在哪裡（ADR-0378）。專案主人每次存都帶：seen 來自 GET …/place，新專案是 null；別的管理員、沒有主人的專案不帶。放在電腦上時 root_path 送空的"
           }
         },
         "type": "object",
@@ -34525,7 +34525,7 @@
           "chosen": {
             "type": "boolean",
             "title": "Chosen",
-            "description": "false＝在電腦上，但要重新選是哪幾個"
+            "description": "只有 where 是 computer 時看：false＝要重新選是哪幾個；在 Touka 裡都是 false"
           },
           "folders": {
             "items": {
@@ -34548,7 +34548,7 @@
           "touka_root": {
             "type": "string",
             "title": "Touka Root",
-            "description": "原本在 Touka 裡的位置，改回來時填好用"
+            "description": "原本在 Touka 裡的位置，改回來時填好用；現在就在 Touka 裡時是空的"
           },
           "seen": {
             "type": "string",

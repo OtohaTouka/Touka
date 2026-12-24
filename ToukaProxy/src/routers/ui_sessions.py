@@ -349,7 +349,8 @@ class ProjectModel(BaseModel):
     updatedAt: int | None = None
     place: ProjectPlaceWish | None = Field(
         default=None,
-        description="要改資料夾在哪裡時才送（ADR-0378）；放在電腦上時 root_path 送空的",
+        description="資料夾在哪裡（ADR-0378）。專案主人每次存都帶：seen 來自 GET …/place，"
+        "新專案是 null；別的管理員、沒有主人的專案不帶。放在電腦上時 root_path 送空的",
     )
 
     @model_validator(mode="after")
@@ -1131,9 +1132,11 @@ async def delete_project(
         identity, project_id
     ):
         raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
-    root_path = await project_binding.home_root(project_id)
     try:
         async with get_async_db() as db:
+            await db.execute("BEGIN IMMEDIATE")
+            now = await project_workspaces.read_now(db, project_id)
+            project_workspaces.refuse_if_someone_elses(now, identity)
             await db.execute("DELETE FROM projects WHERE id = ?", (project_id,))
             await project_folders_db.forget(db, project_id)
             await db.execute(
@@ -1144,11 +1147,13 @@ async def delete_project(
             await revoke_project(db, project_id, PROJECT_DELETED)  # 授權清單（ADR-0357）
             await away_permits_db.forget_project(db, project_id)  # 離開許可（ADR-0374）
             await db.commit()
+    except ToukaException:
+        raise
     except Exception as e:
         logger.exception("Failed to delete project %s", project_id)
         raise ToukaException(ErrorCode.SYSTEM_ERROR) from e
     # 停掉它的指令（ADR-0363）；專用空間再盡力清 HOME（ADR-0332）
-    await project_binding.project_deleted({project_id: root_path})
+    await project_binding.project_deleted({project_id: now.last_root if now else None})
     return {"status": "success", "project_id": project_id}
 
 

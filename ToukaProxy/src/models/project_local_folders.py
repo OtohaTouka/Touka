@@ -42,10 +42,14 @@ class ProjectPlaceView(BaseModel):
     """專案的資料夾在哪裡，給專案主人改的時候看；``seen`` 送回來比對有沒有被改過."""
 
     where: Literal["touka", "computer"]
-    chosen: bool = Field(description="false＝在電腦上，但要重新選是哪幾個")
+    chosen: bool = Field(
+        description="只有 where 是 computer 時看：false＝要重新選是哪幾個；在 Touka 裡都是 false"
+    )
     folders: list[ProjectFolder]
     main: str | None
-    touka_root: str = Field(description="原本在 Touka 裡的位置，改回來時填好用")
+    touka_root: str = Field(
+        description="原本在 Touka 裡的位置，改回來時填好用；現在就在 Touka 裡時是空的"
+    )
     seen: str
 
 

@@ -29,7 +29,7 @@ from src.services.resource_manager import resource_manager
 from src.services.running_commands import folder_scope, running_commands
 from src.services.running_commands import project_scope as project_scope_id
 from src.utils import project_folders_db
-from src.utils.async_db import get_async_db, read_project_place, session_service
+from src.utils.async_db import get_async_db, session_service
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -196,18 +196,8 @@ async def forget_bindings(root_paths: Iterable[str | None]) -> None:
                 logger.exception("Project space home of %s not cleared", scope.name)
 
 
-async def home_root(project_id: str) -> str | None:
-    """刪專案前：它在 Touka 裡的位置，改到電腦上的是原本那個（HOME 還在）；讀不到回 None."""
-    try:
-        row = await read_project_place(project_id)
-    except Exception:
-        logger.exception("Could not read where project %s was", project_id)
-        return None
-    return (row["root_path"] or "").strip() or row["touka_root"] if row else None
-
-
 async def _home_roots_of(user_id: str) -> dict[str, str | None]:
-    """這個使用者的專案在 Touka 裡的位置（同 ``home_root``）；讀不到就拋錯."""
+    """這個使用者的專案在 Touka 裡的位置；改到電腦上的是原本那個（HOME 還在）。讀不到就拋錯."""
     async with get_async_db() as db:
         listed = await project_folders_db.listed_rows(db)
         cursor = await db.execute(
@@ -218,12 +208,19 @@ async def _home_roots_of(user_id: str) -> dict[str, str | None]:
     return {row["id"]: (row["root_path"] or "").strip() or left.get(row["id"]) for row in rows}
 
 
-async def clear_owned_projects(user_id: str) -> int:
+async def clear_owned_projects(user_id: str, *, account_gone: bool = False) -> int:
     """刪掉這個使用者擁有的專案列（``clear_projects_owned_by``）、停掉它們的指令、盡力清 HOME.
 
-    先記下有哪些專案、在哪裡；讀不到就不刪，刪了就停不到還在跑的指令。
+    先記下有哪些專案、在哪裡；讀不到就不刪，刪了就停不到還在跑的指令。帳號已經刪掉的
+    （``account_gone``）照樣刪列：他和他的靈魂的指令那時就停了，留著的也沒有人能再清一次。
     """
-    roots = await _home_roots_of(user_id) if user_id else {}
+    try:
+        roots = await _home_roots_of(user_id) if user_id else {}
+    except Exception:
+        if not account_gone:
+            raise
+        logger.exception("Could not read where the projects of deleted user %s were", user_id)
+        roots = {}
     cleared = await session_service.clear_projects_owned_by(user_id)
     await project_deleted(roots)
     return cleared

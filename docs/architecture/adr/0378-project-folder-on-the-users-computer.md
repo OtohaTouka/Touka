@@ -3,7 +3,7 @@
 - 狀態：🚧 分四段做（W1b-1 後端判斷、W1b-2 怎麼改已實作；W1b-3 誰能用、W1b-4 畫面還沒做）
 - 日期：2026-12-24
 - 決策者：維護者（「設好的工作區，可以指定成專案的資料夾」；工作區當專案的計畫第 5 版，第 313 項「可以」）
-- 修訂：[ADR-0332](0332-dedicated-project-space.md)（專案在哪裡）、[ADR-0304](0304-identity-safeguards.md)（檔案工具用哪個專案）、[ADR-0357](0357-sent-message-records.md)（請審查員看較早的話）、[ADR-0376](0376-choose-souls-for-each-local-folder.md)（決定 8：誰聽得到資料夾名稱）、[ADR-0377](0377-soul-is-not-an-administrator.md)（決定 9、11：不能用的原因多兩種，和主人一起問；限制 13 不再成立）
+- 修訂：[ADR-0332](0332-dedicated-project-space.md)（專案在哪裡）、[ADR-0304](0304-identity-safeguards.md)（檔案工具用哪個專案）、[ADR-0352](0352-step-up-verification.md)（存專案什麼時候要當下驗證）、[ADR-0357](0357-sent-message-records.md)（請審查員看較早的話、什麼時候換專案世代）、[ADR-0376](0376-choose-souls-for-each-local-folder.md)（決定 8：誰聽得到資料夾名稱）、[ADR-0377](0377-soul-is-not-an-administrator.md)（決定 9、11：不能用的原因多兩種，和主人一起問；限制 13 不再成立）
 - 影響範圍（W1b-1）：ToukaProxy 新 `services/project_place.py`、`models/project_local_folders.py`；`utils/async_db.py`（新表 `project_local_folders`、`get_project_root_path`）、`services/project_root_gate.py`、`services/isolation/policy.py`、`middleware/layers/context.py`；網頁端點多一個錯誤碼 `PROJECT_ON_COMPUTER`
 - 影響範圍（W1b-2）：ToukaProxy 新 `services/project_workspaces.py`、`utils/project_folders_db.py`；`routers/ui_sessions.py`（存專案、`GET /ui/projects/{id}/place`、清單與概覽）、`services/isolation/project_binding.py`、`utils/sent_messages_db.py`、`services/gdpr_export_service.py`；錯誤碼 `PROJECT_PLACE_CHANGED`
 
@@ -34,13 +34,17 @@
    - 管理員照舊能改別人專案的名稱和 Touka 裡的資料夾，但不能替別人決定放在電腦上的哪裡。沒有主人的專案也不行。
 9. **會多出資料夾的才要當下驗證、配對的人、而且小幫手現在開著那個資料夾；收回來的不用。** 拿掉一個、換主要的、改回 Touka 裡，只要是專案主人，不看配對也不看他現在是不是管理員，不然被降級或換了配對就收不回來。最後一個也能拿掉，專案變成要重新選，不會變回 Touka 裡。改回 Touka 裡是換資料夾，照舊要當下驗證。
 10. **舊分頁不會蓋掉新的設定。** 看位置的端點給一個比對碼（專案世代、位置、清單的指紋一起算，推不回去），改的時候送回來；不一樣就 409 `PROJECT_PLACE_CHANGED`。等當下驗證、清 HOME 的時候專案被刪掉或改過，寫入前同一個交易裡再比一次，也是這個錯誤，不會把刪掉的專案建回來。
+    - 只擋得住帶了 `place` 的請求，和改選過電腦上資料夾的專案的請求。在 Touka 裡從一個資料夾換到另一個、請求又沒帶 `place` 時照舊不比對，所以 W1b-4 的畫面在專案主人存檔時一律帶。
+    - 存和刪都在交易裡用讀到的主人再比一次：端點先問的那一次讀不到主人時，會改看對話用的是誰的靈魂。
 11. **改到電腦上、多一個資料夾、改回 Touka 裡，都換專案世代**，之前對這個專案說過的話、給審查員的授權、離開許可不再算。`root_path` 可能沒有變（多一個、改回同一個位置），所以不只比它，一律換。拿掉一個、換主要的不換。
-12. **改到電腦上之後，Touka 裡原本的資料夾還算這個專案的**：檔案還留在裡面，別的專案不能登記它；在裡面跑的指令照樣停掉。改回來時先清那個資料夾的 HOME；刪專案、刪帳號時也清。退回舊版時已經讓別的專案登記進來的，那個專案照常能用，之後才來登記的照樣不行。
+12. **改到電腦上之後，專用空間（ADR-0332）裡原本的資料夾還算這個專案的**：檔案還留在裡面，別的專案不能登記它；在裡面跑的指令照樣停掉。改回來時先清那個資料夾的 HOME；刪專案、刪帳號時也清。兩邊都有值、選回現在登記著的那一個時不清也不停：它一直是這個專案的。專用空間以外的資料夾和以前一樣，不查重複、不清，別的專案也能指到同一個位置。退回舊版時已經讓別的專案登記進來的，那個專案照常能用，之後才來登記的照樣不行。
 
 ## 限制
 
 - 專案清單、概覽只說在不在電腦上；資料夾名稱只給主人自己看。個資匯出有名稱，沒有指紋與原本的位置；讀不到時 `skipped` 寫 `project_folders_unavailable`。
 - 改到電腦上時，Touka 裡的檔案不會搬過去，也不會刪。
+- 改位置、刪專案時只停 Touka 裡的指令。電腦上已經在跑的程式還不會停；W1b-3 打開之前要一起做。
+- 還原備份時，清單回到備份那時的樣子，後來拿掉的資料夾會回來（和 ADR-0376 的靈魂名單一樣）；只有管理員能還原，專案世代全部換掉。
 - 早就存在的空資料夾專案（只有管理員經由 API 才存得出來，畫面不給留空），指令以前在靈魂的個人空間裡跑，現在會被拒絕，要重新選一次資料夾。
 - 退回這一版之前的 Touka：新表留著但沒有人看，這種專案變回「沒有資料夾」。
 

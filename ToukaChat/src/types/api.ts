@@ -5736,8 +5736,8 @@ export interface paths {
          * @description 儲存或更新專案。
          *
          *     新建專案、換資料夾、多出電腦上的資料夾時要當下驗證（ADR-0352 PR 2a D7-5；資料夾決定靈魂碰得到
-         *     什麼）；哪一種改動由 ``project_workspaces.change_of`` 在鎖裡對照當下那一列（ADR-0378）。只改名稱、
-         *     說明照路由等級（1 小時）。
+         *     什麼）；哪一種改動由 ``project_workspaces.change_of`` 在鎖裡對照當下那一列（ADR-0378）。
+         *     只改名稱、說明照路由等級（1 小時）。
          */
         post: operations["save_project_v1_ui_projects_save_post"];
         delete?: never;
@@ -6202,8 +6202,8 @@ export interface paths {
          * @description 儲存或更新專案。
          *
          *     新建專案、換資料夾、多出電腦上的資料夾時要當下驗證（ADR-0352 PR 2a D7-5；資料夾決定靈魂碰得到
-         *     什麼）；哪一種改動由 ``project_workspaces.change_of`` 在鎖裡對照當下那一列（ADR-0378）。只改名稱、
-         *     說明照路由等級（1 小時）。
+         *     什麼）；哪一種改動由 ``project_workspaces.change_of`` 在鎖裡對照當下那一列（ADR-0378）。
+         *     只改名稱、說明照路由等級（1 小時）。
          */
         post: operations["save_project_ui_projects_save_post"];
         delete?: never;
@@ -14388,7 +14388,7 @@ export interface components {
             description: string | null;
             /** Updatedat */
             updatedAt?: number | null;
-            /** @description 要改資料夾在哪裡時才送（ADR-0378）；放在電腦上時 root_path 送空的 */
+            /** @description 資料夾在哪裡（ADR-0378）。專案主人每次存都帶：seen 來自 GET …/place，新專案是 null；別的管理員、沒有主人的專案不帶。放在電腦上時 root_path 送空的 */
             place?: components["schemas"]["ProjectPlaceWish"] | null;
         };
         /**
@@ -14403,7 +14403,7 @@ export interface components {
             where: "touka" | "computer";
             /**
              * Chosen
-             * @description false＝在電腦上，但要重新選是哪幾個
+             * @description 只有 where 是 computer 時看：false＝要重新選是哪幾個；在 Touka 裡都是 false
              */
             chosen: boolean;
             /** Folders */
@@ -14412,7 +14412,7 @@ export interface components {
             main: string | null;
             /**
              * Touka Root
-             * @description 原本在 Touka 裡的位置，改回來時填好用
+             * @description 原本在 Touka 裡的位置，改回來時填好用；現在就在 Touka 裡時是空的
              */
             touka_root: string;
             /** Seen */

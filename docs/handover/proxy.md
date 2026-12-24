@@ -12,7 +12,9 @@
   - 原本就有、這次沒修：被刪除帳號的登入卡最多 1 小時內還能聊天（拿不到舊對話、設定與任何人的專案）；管理員被降權時，開著的終端串流不會斷；MCP 的資源與提示詞五個端點只剩 Debugger 能用；取背景指令的結果與停止它只比對靈魂（`tools/terminal` 的 `get_command_result`、`stop_command`），共同擁有者開的也算在內，要收就讓紀錄記下是誰開的、在哪個專案。
   - 原本就有、寫實際驗證時發現：共用的對話裡，一個人剛聊完的 10 分鐘內，另一位主人送訊息會被拒絕（畫面是「連線錯誤」和「尚無法確認對話是否已保存」），因為完成的串流還留給剛才開口的人接回（`stream_buffer_service.create` 比開口的人，保留 `STREAM_BUFFER_TTL_SECONDS`）。候選：已完成的串流讓看得到這段對話的人接著聊。
 - **專案的資料夾可以在使用者的電腦上（2026-12-24，ADR-0378，W1b-1、W1b-2；分支 `claude/pc-workspace-w1b2`）**：後端分得出來、也會改了；還不能指到電腦上（`project_workspaces.CAN_POINT_AT_COMPUTER`），誰能用（W1b-3）、畫面（W1b-4）還沒做。
-  - 寫 `projects.root_path` 或 `project_local_folders` 只經存專案的端點；W1b-4 的畫面一定要送 `place.seen`，不然舊分頁擋不住。
+  - 寫 `projects.root_path` 或 `project_local_folders` 只經存專案的端點。
+  - **W1b-3 打開常數之前**：拿掉一個資料夾、改回 Touka 裡、刪專案、刪帳號、清個資這幾處，要收回等人按的工作、停掉電腦上沒有依據的程式；現在只停 Touka 裡的指令。還原備份會帶回後來拿掉的資料夾，是接受下來的（ADR-0378 限制）。
+  - **W1b-4 的畫面要做的**：(1) 專案主人存檔一律帶 `place`（`seen` 來自 `GET …/place`，新專案是 `null`）；別的管理員、沒有主人的專案不能帶，會 403。(2) 表單現在 `root_path` 空的就不送也不說原因，電腦上的專案改不了名。(3) 清單對兩邊都有值的專案照樣給舊的 `root_path`，原樣送回會一直 409；看 `on_computer` 改送空的，沒有 `on_computer` 是不確定。(4) `projectSaveFailureText` 只認得 `PROJECT_PLACE_CHANGED`，要補 `folder_required`、`not_available_yet`、`folders_unknown`、`not_your_project`、`project_has_no_owner`、`place_unknown`、`LOCAL_HELPER_*`、`AUTH_ADMIN_REQUIRED`。(5) `on_computer`、`computer_folders` 沒有回應模型，不在 `api.ts` 裡，前端的專案型別是手寫的。
   - 新的程式用到專案時不要自己讀 `root_path`：工具問 `isolation/policy.project_refusal`（先問是誰的、再問在哪裡），要路徑的經 `project_root_gate.check_project_root`。讀不到要拒絕，不能當成沒有專案，不然指令會改在靈魂的個人空間跑。
   - 新的內建工具要在 `tests/unit/test_project_elsewhere_security.py` 分類（在專案裡做事／不受影響），沒分類就失敗。
 - **離開許可的畫面（2026-12-24，ADR-0374，第二批 D4b；分支 `claude/b2-d4b-away-permit-ui`）**：對話裡開、看、結束許可、清掉「等你回來」清單，和管理員的開關與名單都有了；預設關。還沒做：真機看一次（沙盒沒有執行器，許可期間真的跑指令只有 pytest 驗過）。要維護者決定：設定匯出會帶出名單裡的帳號編號（ADR-0112）。
