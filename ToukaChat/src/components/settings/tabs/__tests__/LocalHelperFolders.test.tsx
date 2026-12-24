@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import React from 'react';
-import '@/lib/i18n';
+import i18n from '@/lib/i18n';
 import type { SoulsOutcome } from '@/hooks/settings/useLocalFolderSouls';
 
 type Folders =
@@ -175,8 +175,137 @@ describe('LocalHelperFolders（ADR-0330）', () => {
     it('選過的靈魂讀不出來時說出來；沒開放但還記得的列出來', () => {
         state.folders = listed({ souls_unreadable: true, remembered: [{ id: 'b2', name: 'Old', souls: ['Hana'] }] });
         render(<Shown status={ONLINE} />);
-        expect(screen.getByText(/選過的靈魂讀不出來，現在哪個靈魂都不能用這些資料夾/)).toBeDefined();
+        expect(screen.getByText(/選過的靈魂讀不出來：除了專案在用的，現在哪個靈魂都不能用這些資料夾/)).toBeDefined();
+        expect(screen.queryByText(/還沒選靈魂/)).toBeNull(); // 可能選過，只是讀不到
         expect(screen.getByText('「Old」：Hana')).toBeDefined();
+    });
+
+    describe('專案也在用（ADR-0378）', () => {
+        const PROJECTS = [{ id: 'p1', name: 'Alpha' }, { id: 'p2', name: 'Beta' }];
+        const used = (changes: Record<string, unknown> = {}) => {
+            const { folders } = (listed() as { data: Record<string, unknown[]> }).data;
+            return listed({ folders: [{ ...(folders[0] as object), projects: PROJECTS, ...changes }, folders[1]], choices: CHOICES });
+        };
+        const CHOICES = [
+            { id: 'Hana', shared: false },
+            { id: 'Shared', shared: true },
+            { id: 'Plain', shared: false, missing_tools: ['local_files'] },
+        ];
+
+        it('哪一個資料夾有專案在用，就寫在那一列', () => {
+            state.folders = used();
+            render(<Shown status={ONLINE} />);
+            const rows = screen.getAllByRole('listitem').map((row) => row.textContent);
+            expect(rows[0]).toMatch(/只有專案「Alpha」、「Beta」的對話能用/);
+            expect(rows[1]).toMatch(/現在誰都不能用/);
+        });
+
+        it('讀不到有哪些專案在用：每一列都不說誰都不能用', () => {
+            state.folders = listed({ projects_unread: true });
+            render(<Shown status={ONLINE} />);
+            expect(screen.getAllByText(/讀不到有沒有專案在用它/)).toHaveLength(2);
+            expect(screen.queryByText(/誰都不能用/)).toBeNull();
+        });
+
+        async function takeOff(soul: string, outcome: SoulsOutcome) {
+            state.folders = used({ souls: [soul] });
+            souls.target = 'n1';
+            const { rerender } = render(<Shown status={ONLINE} />);
+            fireEvent.click(screen.getByRole('button', { name: '選哪些靈魂可以用「Notes」' }));
+            await act(async () => {
+                fireEvent.click(screen.getByRole('checkbox', { name: new RegExp(soul) }));
+            });
+            souls.outcome = outcome;
+            state.folders = used();
+            rerender(<Shown status={ONLINE} />);
+            return screen.getAllByRole('status')[0].textContent;
+        }
+
+        it('拿掉靈魂之後，它從專案還用得到：說是哪個專案，程式沒停的也照說', async () => {
+            const text = await takeOff('Hana', { kind: 'done', stillStopping: 1, unseen: false });
+            expect(text).toMatch(/還有 1 個沒有確認停下來.*「Hana」在專案「Alpha」、「Beta」的對話裡還用得到它。/);
+        });
+
+        it.each(['Shared', 'Gone', 'Plain'])('%s 連專案的也不能用（共有的、不在了、能力沒勾）：不說還用得到', async (soul) => {
+            expect(await takeOff(soul, { kind: 'done', stillStopping: 0, unseen: false })).toBe('');
+        });
+
+        it('拿掉之後又勾回來：不再說還用得到', async () => {
+            const nothing: SoulsOutcome = { kind: 'done', stillStopping: 0, unseen: false };
+            expect(await takeOff('Hana', nothing)).toMatch(/還用得到/);
+            await act(async () => {
+                fireEvent.click(screen.getByRole('checkbox', { name: /Hana/ }));
+            });
+            expect(screen.getAllByRole('status')[0].textContent).toBe('');
+        });
+
+        it('沒收到結果：不說還用得到', async () => {
+            expect(await takeOff('Hana', { kind: 'failed' })).not.toMatch(/還用得到/);
+        });
+
+        it('拿掉資料夾之前列出哪些專案在用；改成只能看不說', () => {
+            state.folders = used({ writable: true });
+            render(<Shown status={ONLINE} />);
+            fireEvent.click(screen.getByRole('button', { name: '拿掉「Notes」' }));
+            const warning = '專案「Alpha」、「Beta」也不再用它；之後重新開放，要在專案裡再選一次。';
+            expect(screen.getByText(warning)).toBeDefined();
+            fireEvent.click(screen.getByRole('button', { name: '把「Notes」改成只能看' }));
+            expect(screen.queryByText(warning)).toBeNull();
+        });
+
+        it('拿掉資料夾之前讀不到專案：說讀不到，不當成沒有', () => {
+            state.folders = listed({ projects_unread: true });
+            render(<Shown status={ONLINE} />);
+            fireEvent.click(screen.getByRole('button', { name: '拿掉「Notes」' }));
+            expect(screen.getByText(/現在讀不到有沒有專案在用它；有的話也不再用它/)).toBeDefined();
+        });
+
+        it('確認框開著時名單更新了：照新的說', () => {
+            state.folders = listed({ projects_unread: true });
+            const { rerender } = render(<Shown status={ONLINE} />);
+            fireEvent.click(screen.getByRole('button', { name: '拿掉「Notes」' }));
+            state.folders = used();
+            rerender(<Shown status={ONLINE} />);
+            expect(screen.getByText(/^專案「Alpha」、「Beta」也不再用它/)).toBeDefined();
+        });
+
+        it('沒有專案在用：確認框不提專案', () => {
+            state.folders = listed();
+            render(<Shown status={ONLINE} />);
+            fireEvent.click(screen.getByRole('button', { name: '拿掉「Notes」' }));
+            expect(screen.queryByText(/專案/)).toBeNull();
+        });
+
+        it.each([
+            [{}, []],
+            [{ projects: ['Alpha', 'Beta'] }, ['專案「Alpha」、「Beta」也不再用它。']],
+            [{ projects_kept: true }, ['專案那邊沒有清掉：再開放同一個位置，用它的專案馬上又能用。']],
+        ])('拿掉之後說專案那邊怎麼了 %j', (changes, texts) => {
+            state.folders = listed({ folders: [] });
+            revoking.outcome = done({ removed: true, ...changes });
+            const { rerender } = render(<Shown status={ONLINE} />);
+            expect(screen.getByText('已從開放名單拿掉「Notes」。')).toBeDefined();
+            expect(screen.queryAllByText(/專案/).map((one) => one.textContent)).toEqual(texts);
+            revoking.outcome = done({ removed: true, souls_kept: true, ...changes });
+            rerender(<Shown status={ONLINE} />);
+            expect(screen.getByText(/選過的靈魂沒清掉/)).toBeDefined();
+            expect(screen.queryAllByText(/專案/).map((one) => one.textContent)).toEqual(texts);
+        });
+
+        it('英文也說那是專案的名稱', async () => {
+            await i18n.changeLanguage('en');
+            try {
+                state.folders = used();
+                revoking.outcome = done({ removed: true, projects: ['Alpha'] });
+                render(<Shown status={ONLINE} />);
+                expect(screen.getByText(/only conversations in these projects may use it: "Alpha", "Beta"\.$/)).toBeDefined();
+                expect(screen.getByText('These projects no longer use it either: "Alpha".')).toBeDefined();
+                fireEvent.click(screen.getByRole('button', { name: 'Remove "Notes"' }));
+                expect(screen.getByText(/^These projects will stop using it too: "Alpha", "Beta"\./)).toBeDefined();
+            } finally {
+                await i18n.changeLanguage('zh-TW');
+            }
+        });
     });
 
     it('沒列出的個數，也說靈魂用不到', () => {

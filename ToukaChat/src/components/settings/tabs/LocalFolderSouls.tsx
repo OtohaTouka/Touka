@@ -5,12 +5,12 @@ import { Checkbox } from "@/components/ui/checkbox";
 import type { SoulsOutcome } from "@/hooks/settings/useLocalFolderSouls";
 import { errorMsg } from "@/lib/error_handler";
 import type { LocalFolderView, LocalSoulChoice } from "@/lib/types";
+import { toolFor, whoMayUse } from "./local_folder_words";
 
 const PREFIX = "settings.local_helper_tab.souls.";
-export const NAMES_SEPARATOR = "settings.local_helper_tab.open_result.contained_separator";
 
-/** 給或拿掉靈魂之後要說的話；沒有問題就不說。 */
-export function LocalSoulsNotice({ outcome }: { outcome: SoulsOutcome | null }) {
+/** 給或拿掉靈魂之後要說的話；沒有問題就不說。``also`` 接在後面。 */
+export function LocalSoulsNotice({ outcome, also = "" }: { outcome: SoulsOutcome | null; also?: string }) {
     const { t } = useTranslation();
     const text = () => {
         if (outcome === null) return "";
@@ -20,12 +20,14 @@ export function LocalSoulsNotice({ outcome }: { outcome: SoulsOutcome | null }) 
         return outcome.unseen ? t(`${PREFIX}unseen`) : "";
     };
     // 一直都在，裡面的字變了讀螢幕的軟體才會念
-    return <p role="status" className="text-sm text-foreground">{text()}</p>;
+    return <p role="status" className="text-sm text-foreground">{[text(), also].filter(Boolean).join(" ")}</p>;
 }
 
 interface LocalFolderSoulsProps {
     folder: LocalFolderView;
     choices: LocalSoulChoice[];
+    projectsUnread: boolean;
+    soulsUnreadable: boolean;
     pending: boolean;
     onChange: (souls: string[], give: boolean) => void;
     /** 最近一次改它的結果。 */
@@ -33,14 +35,15 @@ interface LocalFolderSoulsProps {
 }
 
 /**
- * 一個資料夾給哪些靈魂用（ADR-0376）。沒選就誰都不能用；勾或取消馬上生效。
+ * 一個資料夾給哪些靈魂用（ADR-0376）。沒選的只有在用它的專案裡能用（ADR-0378）；勾或取消馬上生效。
  * 能不能用由 Touka 每次執行時再查，這裡只是讓人改名單。
  */
-export function LocalFolderSouls({ folder, choices, pending, onChange, children }: LocalFolderSoulsProps) {
+export function LocalFolderSouls(props: LocalFolderSoulsProps) {
+    const { folder, choices, pending, onChange, children } = props;
     const { t } = useTranslation();
     const [open, setOpen] = useState(false);
     const picked = new Set(folder.souls);
-    const tool = folder.executable ? "local_terminal" : "local_files";
+    const tool = toolFor(folder);
     const rest = choices.filter((soul) => !soul.shared && !picked.has(soul.id)).map((soul) => soul.id);
 
     // 名單上有、但這個靈魂已經不在了：只能拿掉
@@ -55,9 +58,9 @@ export function LocalFolderSouls({ folder, choices, pending, onChange, children 
 
     return (
         <div className="space-y-2">
-            <p className={folder.souls.length ? "text-xs text-muted-foreground" : "text-xs text-destructive"}>
-                {folder.souls.length ? t(`${PREFIX}picked`, { names: folder.souls.join(t(NAMES_SEPARATOR)) }) : t(`${PREFIX}none`)}
-            </p>
+            {whoMayUse(t, folder, { souls: props.soulsUnreadable, projects: props.projectsUnread }).map(({ text, nobody }) => (
+                <p key={text} className={nobody ? "text-xs text-destructive" : "text-xs text-muted-foreground"}>{text}</p>
+            ))}
             <Button
                 variant="outline"
                 size="sm"

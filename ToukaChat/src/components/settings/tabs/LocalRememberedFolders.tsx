@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import type { LocalFolderRemembered } from "@/lib/types";
-import { NAMES_SEPARATOR } from "./LocalFolderSouls";
+import { joined } from "./local_folder_words";
 
 const PREFIX = "settings.local_helper_tab.souls.";
 
@@ -23,7 +23,7 @@ export function LocalRememberedFolders({ remembered, pending, onForget }: LocalR
                 {remembered.map((folder) => (
                     <li key={folder.id} className="flex items-center gap-2 text-xs text-foreground">
                         <span className="break-all">
-                            {t(`${PREFIX}remembered_row`, { name: folder.name, names: folder.souls.join(t(NAMES_SEPARATOR)) })}
+                            {t(`${PREFIX}remembered_row`, { name: folder.name, names: joined(t, folder.souls) })}
                         </span>
                         <Button
                             variant="outline"
