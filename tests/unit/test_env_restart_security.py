@@ -352,7 +352,75 @@ def test_a_url_that_cannot_be_filled_in_is_not_the_official_one(
     container = {names[name]: value for name, value in container.items()}
     settings = _boot(monkeypatch, env_path, container, {key: NEW_KEY, url: reference})
     assert _pair_in_use(settings, key, url) == (NEW_KEY, reference)
+    assert sum(url in record.getMessage() for record in caplog.records) == 1  # 不說兩種原因
+
+
+@pytest.mark.parametrize(("line", "container"), [
+    *((colon + URL_B, container) for colon in (": ", " : ")
+      for container in ({}, {"url": ""}, {"key": OLD_KEY}, {"key": "", "url": ""})),
+    # 容器沒有這個鍵時，記憶套件把 NUL 放進環境就會丟錯、啟動不了
+    *(("=" + URL_B + "\0\0", container) for container in ({"url": ""}, {"key": "", "url": ""})),
+])
+@pair
+def test_a_url_line_touka_cannot_read_is_not_the_official_one(
+    monkeypatch, env_path, caplog, key, url, container, line
+):
+    """``鍵: 值`` 只有 compose 讀得懂；寫到一半斷電的也不知道是哪裡。都不能當成沒寫網址."""
+    names = {"key": key, "url": url}
+    _container(monkeypatch, env_path, {names[k]: v for k, v in container.items()}, {key: NEW_KEY})
+    _forget(monkeypatch, {url} - {names[k] for k in container})
+    with env_path.open("a", encoding="utf-8") as file:
+        file.write(url + line)
+    config_utils.bootstrap_env()
+    config._use_env_file()
+    assert _pair_in_use(config.Settings(), key, url) == (NEW_KEY, f"${{{url}}}")
     assert url in caplog.text
+
+
+@pytest.mark.parametrize("line", ["", "# {url}={value}", " #{url}={value}", "NOTE=see {url} below"])
+@pytest.mark.parametrize("container", [{}, {"key": OLD_KEY}, {"key": "", "url": ""}])
+@pair
+def test_no_url_line_is_the_official_url(monkeypatch, env_path, caplog, key, url, container, line):
+    """最常見的用法：只寫金鑰，網址沒寫或整行註解掉."""
+    names = {"key": key, "url": url}
+    _container(monkeypatch, env_path, {names[k]: v for k, v in container.items()}, {key: NEW_KEY})
+    _forget(monkeypatch, {"NOTE", url} - {names[k] for k in container})
+    with env_path.open("a", encoding="utf-8") as file:
+        file.write(line.format(url=url, value=URL_B))
+    config_utils.bootstrap_env()
+    config._use_env_file()
+    assert _pair_in_use(config.Settings(), key, url) == (NEW_KEY, _default(url))
+    assert url not in caplog.text
+
+
+@pair
+def test_a_byte_order_mark_does_not_hide_the_first_line(monkeypatch, env_path, key, url):
+    """記事本存的 ``.env`` 檔頭有 BOM：compose 照樣讀得到第一行，Touka 也要."""
+    _container(monkeypatch, env_path, {key: OLD_KEY}, {url: URL_B, key: NEW_KEY})
+    env_path.write_bytes(b"\xef\xbb\xbf" + env_path.read_bytes())
+    config_utils.bootstrap_env()
+    config._use_env_file()
+    assert _pair_in_use(config.Settings(), key, url) == (NEW_KEY, URL_B)
+
+
+@pair
+def test_a_comment_in_the_container_is_not_a_url(monkeypatch, env_path, caplog, key, url):
+    """內附的 compose 把 ``網址=   # 說明`` 的註解帶進容器：和 ``.env`` 一樣當成沒寫."""
+    note = "# leave empty for the official one"
+    settings = _boot(monkeypatch, env_path, {key: OLD_KEY, url: note}, {key: NEW_KEY, url: note})
+    assert _pair_in_use(settings, key, url) == (NEW_KEY, _default(url))
+    assert url not in caplog.text
+
+
+@pair
+def test_a_key_built_from_a_variable_is_not_sent_to_the_container_url(
+    monkeypatch, env_path, caplog, key, url
+):
+    """金鑰寫成有備用值的變數，記憶套件會先展開放進環境：一樣不能配上容器的網址，而且要說."""
+    stored = {key: "${TOUKA_TEST_HOST:-synthetic-new-key}", url: URL_B}
+    settings = _boot(monkeypatch, env_path, {url: URL_A}, stored)
+    assert _pair_in_use(settings, key, url) == ("", URL_A)
+    assert key in caplog.text
 
 
 @pair
@@ -382,6 +450,16 @@ def test_a_variable_counts_only_when_it_has_a_real_value(
     container = line if place == "environment" else {}
     settings = _boot(monkeypatch, env_path, container, lines)
     assert _pair_in_use(settings, key, url) == (NEW_KEY, host if filled else reference)
+
+
+@pytest.mark.parametrize("line", ["", "${TOUKA_TEST_OTHER:-https://api.openai.com/v1}"])
+@pair
+def test_the_file_can_take_a_container_variable_away(monkeypatch, env_path, key, url, line):
+    """容器有這個變數，``.env`` 前面的行又改成空的或備用值：以後面讀到的為準，不算有值."""
+    monkeypatch.delenv("TOUKA_TEST_OTHER", raising=False)
+    stored = {"TOUKA_TEST_HOST": line, key: NEW_KEY, url: "${TOUKA_TEST_HOST}"}
+    settings = _boot(monkeypatch, env_path, {"TOUKA_TEST_HOST": URL_B}, stored)
+    assert _pair_in_use(settings, key, url) == (NEW_KEY, "${TOUKA_TEST_HOST}")
 
 
 @pytest.mark.parametrize("reference", ["${TOUKA_TEST_HOST:-https://api.openai.com/v1}", URL_B])

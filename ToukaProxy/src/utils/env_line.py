@@ -27,6 +27,11 @@ from src.utils.secrets import MASK
 _ENV_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)?")
 _QUOTES = ("'", '"', "`")
+# ``safe_env_value`` 的規則，給兩個入口的錯誤訊息用
+VALUE_RULE = (
+    "plain text without line breaks or NUL, not starting with a quote or '# ', "
+    "without '$' or a '#' after a space"
+)
 
 
 def breaks_env_line(text: str) -> bool:

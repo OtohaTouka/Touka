@@ -390,6 +390,18 @@ def test_inherited_public_dispatch_token_is_dropped(monkeypatch, env_file, publi
     assert child_env["DISPATCH_TOKEN"] == ""
 
 
+@pytest.mark.parametrize("failure", ["bootstrap_off", "read_only"])
+def test_a_comment_is_never_the_dispatch_token_of_the_child(monkeypatch, env_file, failure):
+    """``DISPATCH_TOKEN=   # 說明``：compose 把註解帶進容器，寫不回 `.env` 時子程序也不能拿到它."""
+    note = "# leave empty to generate"
+    env_file.write_text(f"DISPATCH_TOKEN=   {note}\n", encoding="utf-8")
+    _set_process_value(monkeypatch, "DISPATCH_TOKEN", note)
+    monkeypatch.setattr(config, "is_bootstrap_enabled", lambda: failure != "bootstrap_off")
+    monkeypatch.setattr(config, "set_key", MagicMock(side_effect=PermissionError("read-only")))
+
+    assert DispatchSupervisor().build_child_env()["DISPATCH_TOKEN"] == ""
+
+
 @pytest.mark.parametrize(
     "stored", [*_values_of("DISPATCH_TOKEN"), "$TOUKA_TEST_HOST", "${TOUKA_TEST_HOST:-fallback}"]
 )

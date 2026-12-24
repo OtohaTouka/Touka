@@ -16,7 +16,7 @@ from src.services import embedding_service
 from src.services.auth_service import AuthService
 from src.services.providers import registry
 from src.utils.atomic_file import read_env_text, replace_env_text
-from src.utils.env_line import merge_env_text, safe_env_value, safe_model_name
+from src.utils.env_line import VALUE_RULE, merge_env_text, safe_env_value, safe_model_name
 
 
 def _is_running_in_docker() -> bool:
@@ -58,10 +58,7 @@ def setup_value_problem(field: str, value: str) -> str | None:
     值要讓兩個讀者讀成同一個（``safe_env_value``）；嵌入模型只收模型名稱。
     """
     if not safe_env_value(value):
-        return (
-            f"{field} must be plain text without line breaks or NUL, not starting with a quote "
-            "or '# ', without '$' or a '#' after a space"
-        )
+        return f"{field} must be {VALUE_RULE}"
     if field == "embedding_model" and not safe_model_name(value):
         return f"{field} must be a model name such as owner/name"
     return None

@@ -17,9 +17,8 @@ from src.services.hooks.lifecycle import notify_config_change
 from src.services.model_manager import model_manager
 from src.services.providers import registry
 from src.services.step_up_service import check_global_change
-from src.utils.atomic_file import read_env_text as _read_env_text
-from src.utils.atomic_file import replace_env_text
-from src.utils.env_line import merge_env_text, safe_env_key, safe_env_value
+from src.utils.atomic_file import read_env_text, replace_env_text
+from src.utils.env_line import VALUE_RULE, merge_env_text, safe_env_key, safe_env_value
 from src.utils.secrets import MASK as _MASK  # 遮罩 SSOT（向後相容別名）
 from src.utils.secrets import mask_value as _mask_value
 
@@ -56,10 +55,7 @@ class EnvUpdate(BaseModel):
         不加引號寫入，兩個讀者（python-dotenv、Docker compose）讀法不同時會多出別的設定或換掉值。
         """
         if not all(safe_env_key(key) and safe_env_value(val) for key, val in v.items()):
-            msg = (
-                "keys must be variable names; values must be plain text without line breaks "
-                "or NUL, not starting with a quote, without '$' or a '#' after a space"
-            )
+            msg = f"keys must be variable names; values must be {VALUE_RULE}"
             raise ValueError(msg)
         return v
 
@@ -124,7 +120,7 @@ async def update_env(
     """
     check_global_change(AuthService().get_all_users(), await acting_user_id(request, _identity))
     env_path, _ = _env_file_paths()
-    before = _read_env_text(env_path)
+    before = read_env_text(env_path)
     checked = embedding_service.env_model_change(before, merge_env_text(before, update.settings))
     if checked is not None and await run_memory_job(
         embedding_service.model_change_requires_confirmation, checked
@@ -134,7 +130,7 @@ async def update_env(
     try:
         # 讀改寫整段持共用鎖：切換嵌入模型在記憶工作者上同時寫 .env（ADR-0288）
         with ENV_FILE_LOCK:
-            current = _read_env_text(env_path)
+            current = read_env_text(env_path)
             refused = _unchecked_model_change(current, update.settings, checked)
             if not refused:
                 replace_env_text(env_path, merge_env_text(current, update.settings))

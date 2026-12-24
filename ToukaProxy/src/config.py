@@ -1,5 +1,6 @@
 """Touka 全域配置管理 (Env SSOT)."""
 
+import io
 import logging
 import os
 import re
@@ -336,7 +337,8 @@ def _env_file_updates(
 ) -> dict[str, str]:
     """算出要寫回環境的鍵，不動環境；``file_wins`` 時廠商金鑰和網址一定來自同一處（ADR-0151）."""
     container = {
-        k.upper(): v.strip() for k, v in environ.items() if not file_wins or k in startup_keys
+        k.upper(): "" if ENV_NOTE.match(v) else v.strip()
+        for k, v in environ.items() if not file_wins or k in startup_keys
     }
     empty = {k for k, v in environ.items() if not v.strip() and not container.get(k)}
     updates = {k: v for k, v in stored.items() if k in empty}
@@ -352,7 +354,7 @@ def _env_file_updates(
                 updates[key] = env_key
         elif key in stored and same_url:
             updates |= {key: stored[key], url: file_url}
-        elif key in stored or env_key:
+        elif key in stored or env_key or env_url:
             # 整組照容器；缺的也明寫，Settings 才不會再從 .env 撿到另一處的
             updates |= {key: env_key, url: env_url or default}
     # Settings 不分大小寫、取最後一個：環境裡同一個鍵的其他寫法也給同一個值
@@ -364,15 +366,21 @@ def _use_env_file() -> None:
     """只重開、沒重建容器時，環境還是建立當時的值：用 .env 補空值，並套用以 .env 為準的設定."""
     if not is_bootstrap_enabled():
         return
+    path = resolve_env_file_path()
+    text = path.read_text("utf-8-sig") if path.is_file() else ""
     # 先合併大小寫寫法、取最後一個（同 Settings），再濾掉空的：清空的鍵才不會被舊的那行補回來
     raw, values = (
         {(k.upper() if k.upper() in _PAIR_NAMES else k): v or "" for k, v in lines.items()}
-        for lines in (dotenv_values(resolve_env_file_path(), interpolate=i) for i in (False, True))
+        for lines in (dotenv_values(stream=io.StringIO(text), interpolate=i) for i in (False, True))
     )
+    # 有寫、但讀不懂的網址（``鍵: 值`` 只有 compose 懂；NUL 是寫到一半斷電）：當成變數沒有值
+    for url in PROVIDER_KEY_URLS.values():
+        if "\0" in raw.get(url, "\0") and re.search(rf"(?im)^\s*(?:export\s+)?{url}\b", text):
+            raw[url] = f"${{{url}}}"
     # 網址的變數沒有值就留原文：補成備用值或官方網址，會把閘道的金鑰送過去
     given = {k for k in STARTUP_ENV_KEYS if os.environ.get(k, "").strip()}
     known, stored = set(given), {}
-    for k, v in values.items():
+    for k, v in (dict.fromkeys(raw, "") | values).items():
         filled = v.strip() and known.issuperset(re.findall(r"\$\{([^}:]*)", raw[k]))
         (known.add if filled else known.discard)(k)
         if _is_usable(k, raw[k]):
@@ -380,14 +388,12 @@ def _use_env_file() -> None:
     updates = _env_file_updates(
         os.environ, STARTUP_ENV_KEYS, stored, file_wins=bool(os.environ.get("TOUKA_ENV_FILE"))
     )
-    replaced = sorted(
-        k for k, v in updates.items()
-        if v == stored.get(k) and os.environ.get(k, "").strip() not in ("", v)
-    )
-    kept = sorted(  # 容器有網址、.env 的寫成變數：本來就要重建才會變，不提醒
-        k for k, v in updates.items() if k in stored
-        and ("$" in v if v == stored[k] else k not in given or "$" not in raw[k])
-    )
+    from_file = {k for k, v in updates.items() if v == stored.get(k)}
+    replaced = sorted(k for k in from_file & given if updates[k] != os.environ[k].strip())
+    # 容器有值、.env 的寫成變數：本來就要重建才會變，不提醒
+    variables = {k for k, v in raw.items() if "$" in v}
+    kept = (updates.keys() - from_file) & ((stored.keys() - variables) | (variables - given))
+    kept |= {k for k in from_file if "$" in updates[k]}
     os.environ.update(updates)
     if replaced:
         logger.warning(".env 和容器環境不同，已改用 .env 的：%s", ", ".join(replaced))
@@ -395,7 +401,7 @@ def _use_env_file() -> None:
         logger.warning(
             "金鑰和網址要成對，先照容器的。要用 .env：金鑰和網址都寫進 .env、不用變數，別處的拿掉，"
             "再重建容器（docker compose up -d；GHCR 安裝要加 -f docker-compose.ghcr.yml）：%s",
-            ", ".join(kept),
+            ", ".join(sorted(kept)),
         )
 
 
@@ -772,8 +778,7 @@ def usable_secret(key: str, current: str) -> str:
         stored = ""
     if _is_usable(key, stored):
         apply_runtime_env({key: stored})
-        reason = "是公開過的值或只有註解" if public else "在執行環境裡是空的"
-        logger.warning("%s %s，改用 .env 已存的值。", key, reason)
+        logger.warning("%s 在執行環境裡沒有能用的值，改用 .env 已存的值。", key)
         return stored
     if public:
         logger.warning("%s 是公開過的值或只有註解，不採用。", key)

@@ -388,7 +388,7 @@ def test_a_switch_appearing_while_waiting_is_refused(
 ) -> None:
     effective(E5)
     texts = iter([f"EMBEDDING_MODEL={E5}\n", f"EMBEDDING_MODEL={MINILM}\n"])
-    monkeypatch.setattr(config_router, "_read_env_text", lambda _path: next(texts))
+    monkeypatch.setattr(config_router, "read_env_text", lambda _path: next(texts))
     before = env_file.read_bytes()
 
     with pytest.raises(ToukaException):
