@@ -141,13 +141,14 @@ def _with_stored_keys(connections: list[ConnectionItem]) -> tuple[list[dict[str,
     stored = {c.get("id"): c for c in _stored_connections()}
     resolved, moved, missing = [], [], []
     for c in connections:
-        item, old = c.model_dump(), stored.get(c.id) or {}
+        typed = (c.apiKey or "").strip()  # 只打了空白等於沒填
+        item, old = c.model_dump() | {"apiKey": typed and c.apiKey}, stored.get(c.id) or {}
         changed = bool(old.get("apiKey")) and not same_destination(old.get("url"), c.url)
         # 去空白後再判遮罩 → 防「遮罩值補空白」繞過 write-only 保護
-        typed = (c.apiKey or "").strip()
         masked = is_masked(typed)
         if masked or not typed:
-            if changed and all("proxy" in (p, c.id) for p in (old.get("provider"), c.provider)):
+            same_kind = c.provider == old.get("provider", "custom")
+            if changed and same_kind and "proxy" in (c.provider, c.id):
                 # 每台裝置送來的是自己連 Touka 的網址，也不一定知道有金鑰：不是要改存的
                 item |= {"url": old["url"], "apiKey": old["apiKey"]}
             elif masked:

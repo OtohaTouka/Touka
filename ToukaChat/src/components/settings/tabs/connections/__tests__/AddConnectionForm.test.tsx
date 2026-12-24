@@ -63,8 +63,8 @@ describe('AddConnectionForm 換網址要重填金鑰（ADR-0361 決定 14 修訂
     fireEvent.change(screen.getAllByRole('textbox')[1], { target: { value } });
   const save = () => fireEvent.click(screen.getByRole('button', { name: '儲存變更' }));
 
-  function edit(editing: Connection, onSave = vi.fn(async (..._args: unknown[]) => {})) {
-    const props = { onAdd: vi.fn(), onCancelEdit: vi.fn(), editing, onSave };
+  function edit(editing: Connection, onSave = vi.fn(async (..._args: unknown[]) => {}), inUse = false) {
+    const props = { onAdd: vi.fn(), onCancelEdit: vi.fn(), editing, onSave, inUse };
     render(<AddConnectionForm {...props} />);
     return onSave;
   }
@@ -99,6 +99,15 @@ describe('AddConnectionForm 換網址要重填金鑰（ADR-0361 決定 14 修訂
     fireEvent.keyDown(screen.getAllByRole('combobox')[0], { key: 'Enter' });
     fireEvent.keyDown(screen.getByRole('option', { name: /LiteLLM/ }), { key: 'Enter' });
     expect(screen.getByText(NEEDED)).toBeTruthy();
+    expect(screen.queryByText(note)).toBeNull();
+  });
+
+  it('正在連的那一筆：說明是換後端、金鑰不會跟過去；只差 /v1 不算換', () => {
+    edit({ ...conn, provider: 'proxy', url: 'http://localhost:8000' }, undefined, true);
+    const note = '這是這個瀏覽器正在連的 Touka。存檔會換到新網址並登出（會先問你）；這裡填的金鑰不會跟過去，要到那邊重新填。';
+    setUrl('http://office.lan:8000');
+    expect(screen.getByText(note)).toBeTruthy();
+    setUrl('http://localhost:8000/v1');
     expect(screen.queryByText(note)).toBeNull();
   });
 
