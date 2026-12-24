@@ -284,7 +284,8 @@ def _script(chars: int, after: str) -> str:
         ("set +e", "set +e; ls > o; echo $?", "set -e; ls > o; echo $?"),
         ("雙引號裡的 \\$", 'echo "\\$5" > o', "echo '$5' > o"),
         ("整條最多 8,000 字", _script(8_100, ""), _script(7_800, "")),
-        ("或值會變的變數時更短", _script(6_200, "; echo $?"), _script(5_000, "; echo $?")),
+        ("長文字不在 heredoc 裡", f"echo '{'a' * 6_200}' > o", f"echo '{'a' * 5_800}' > o"),
+        ("值會變的變數時更短", _script(6_200, "; echo $?"), _script(5_000, "; echo $?")),
     ],
 )
 def test_the_tool_description_says_what_still_needs_a_person(wording, refused, reviewed):
