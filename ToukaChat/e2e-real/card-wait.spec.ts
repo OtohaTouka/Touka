@@ -79,6 +79,8 @@ test("少按卡：全部關掉存檔，重新開頁還是關、其他設定不�
   const token = await adminLogin();
   const before = await autonomyConfig(token);
   await loginInBrowser(page);
+  await relaxationSwitches(page);
+  await expect(page.getByRole("switch", { name: "寫進專案的 > 與變數改交審查員", exact: true })).toBeVisible();
   for (const on of [false, true]) {
     for (const toggle of await relaxationSwitches(page)) {
       await expect(toggle).toBeChecked({ checked: !on });

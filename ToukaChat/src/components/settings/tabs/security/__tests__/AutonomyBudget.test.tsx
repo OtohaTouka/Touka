@@ -85,7 +85,10 @@ describe('AutonomyBudget save (ADR-0371)', () => {
     const current = makeConfig();
     render(
       <AutonomyBudget
-        autonomyConfig={{ ...current, relaxations: { card_waits_for_owner: true, readonly_commands: true } }}
+        autonomyConfig={{
+          ...current,
+          relaxations: { card_waits_for_owner: true, readonly_commands: true, dynamic_shell_review: true },
+        }}
         setAutonomyConfig={vi.fn()}
         isSavingAutonomy={false}
         saveAutonomy={save}
