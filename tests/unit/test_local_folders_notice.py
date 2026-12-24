@@ -15,8 +15,10 @@ from src.models.advertised_tools import AdvertisedTools
 from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity
 from src.models.local_bridge import LocalFolderEntry
+from src.services.local_folder_access import Mine, Source
 from src.services.prompt_blocks import LOCAL_FOLDERS, REQUEST_TAIL_TAGS
 from src.services.proxy_service import pipeline
+from src.utils.local_bridge_gate import Asker
 
 SOUL = AgentIdentity.for_role("Hana", "Owner")
 BOTH = AdvertisedTools(native=frozenset({"local_files", "local_terminal"}))
@@ -31,11 +33,12 @@ def _folder(name: str, **changes: bool) -> LocalFolderEntry:
 @pytest.fixture
 def folders(monkeypatch: pytest.MonkeyPatch) -> list[LocalFolderEntry]:
     mine = [_folder("Games", executable=True), _folder("Notes"), _folder("Photos", writable=False)]
-    monkeypatch.setattr(
-        layer_module,
-        "folders_for",
-        lambda person, soul: mine if (person, soul) == ("owner-1", "Hana") else [],
-    )
+
+    def listed(asker: Asker) -> Mine:
+        shown = mine if (asker.person, asker.soul) == ("owner-1", "Hana") else []
+        return Mine([(one, Source.OWN) for one in shown], unsure=False)
+
+    monkeypatch.setattr(layer_module, "folders_for", listed)
     return mine
 
 

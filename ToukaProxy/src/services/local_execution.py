@@ -25,14 +25,16 @@ from src.services.interjection_queue import interjection_queue
 from src.services.local_bridge import (
     ACTION_RUN_PRESENCE,
     CODE_FOLDER_TAKEN,
+    CODE_FOLDER_UNCLEAR,
     get_local_bridge,
 )
 from src.services.local_bridge_pairing import get_local_pairing_store
 from src.services.local_folder_access import (
     NO_REPORT,
     SEE_HELPER,
+    UNCLEAR,
     by_name,
-    folders_for,
+    folders_ready,
     not_open,
     pass_for,
     programs_state,
@@ -57,7 +59,10 @@ from src.utils.local_bridge_gate import (
     AVAILABILITY_SHARED_SOUL,
     LOCAL_TURN_KEY,
     LocalTurn,
+    MayUse,
+    asker_of,
     local_run_availability,
+    settled,
 )
 from src.utils.local_bridge_signing import (
     DECIDED_BY_HELPER_PROMPT,
@@ -78,6 +83,7 @@ if TYPE_CHECKING:
     from src.services.local_runs import LocalRun
     from src.services.running_commands import CommandOwner
     from src.services.stream_buffer_service import TurnAnswers
+    from src.utils.local_bridge_gate import Asker
 
 logger = logging.getLogger(__name__)
 
@@ -89,7 +95,8 @@ WHY_REVIEWER: Final = "reviewer"
 WHY_SPOKE: Final = "spoke"
 WHY_REFUSED: Final = "refused"
 WHY_UNSURE: Final = "unsure"
-# 不能開始的原因（``StartCheck.why``；另外有 ``WHY_REFUSED``、``WHY_SPOKE``、``CODE_FOLDER_TAKEN``）
+# 不能開始的原因（``StartCheck.why``；另外有 ``WHY_REFUSED``、``WHY_SPOKE``、``CODE_FOLDER_TAKEN``、
+# ``CODE_FOLDER_UNCLEAR``）
 GONE: Final = "gone"  # 這一輪停止或結束了
 CHANGED: Final = "changed"  # 帳號、租約和這一輪開始時不同，或被叫停
 TOO_MANY: Final = "too_many"  # 還在跑的記不下了
@@ -261,7 +268,8 @@ NOT_CHOSEN: Final = refused(
     "The user has not let this soul use any folder that runs programs.",
     "folder_not_chosen",
     "Ask the user to press 選靈魂 and tick this soul on a folder marked 可以跑程式, in Touka's "
-    "settings under 本機小幫手. Do not try another way.",
+    "settings under 本機小幫手, or to add that folder to this conversation's project. Do not try "
+    "another way.",
 )
 PRESENCE_LAPSED_RUN: Final = refused(
     "The user stepped away, or has not done anything in this conversation for over an hour, so "
@@ -311,7 +319,8 @@ async def prepare_local_call(
         return PRESENCE_LAPSED_RUN
     if state != AVAILABILITY_OFFERED:
         return _NOT_NOW.get(state, NO_FOLDER)
-    folder = _find_folder(turn.person, identity.agent_id, values.get("folder", ""))
+    asker = asker_of(ctx, turn.person)
+    folder = await _find_folder(asker, values.get("folder", ""))
     if isinstance(folder, str):
         return folder
     mark = await asyncio.to_thread(paired_account_now, turn.person)
@@ -334,7 +343,7 @@ async def prepare_local_call(
         folder=folder.name,
         path=folder.path,
         subfolder=values.get("subfolder", ""),
-        may_use=pass_for(turn.person, identity.agent_id, [folder]),
+        may_use=pass_for(asker, [folder]),
         turn=turn,
         conversation=await _conversation_title(session_id),
         owner=owner,
@@ -395,13 +404,15 @@ def _about_a_run(
     )
 
 
-def _find_folder(person: str, soul: str, name: str) -> LocalFolderEntry | str:
-    folders = folders_for(person, soul)
-    if folders is None:
+async def _find_folder(asker: Asker, name: str) -> LocalFolderEntry | str:
+    mine = await folders_ready(asker, [name])
+    if mine is None:
         return NO_REPORT
-    runs = [one for one in folders if one.executable]
+    runs = [one for one in mine.entries if one.executable]
     found = by_name(runs, name)
     if found is None:
+        if mine.unsure:
+            return UNCLEAR
         message = "No folder with that name is open to this soul for running programs."
         return not_open(message, [one for one in runs if one.usable])
     return found if found.usable else SEE_HELPER
@@ -459,7 +470,8 @@ def changed_since(command: LocalCommand, ctx: Any) -> str | None:
 class StartCheck:
     """小幫手要啟動程式了，Touka 最後看一次.
 
-    要等的先做（送出紀錄，最後才讀帳號），``_decide`` 回到事件迴圈後一口氣比完，中間不再等別的。
+    要等的先做（送出紀錄、資料夾查不到時稍等，最後才讀帳號），``_decide`` 回到事件迴圈後一口氣比完，
+    中間不再等別的。
     ``why`` 是沒答應的原因，``run`` 是答應時登記的那一個。
     """
 
@@ -477,6 +489,7 @@ class StartCheck:
         ):
             self.why = WHY_SPOKE
             return None
+        await settled(command.may_use)
         mark = await asyncio.to_thread(self._account_now)
         return lambda job: self._decide(job, mark)
 
@@ -488,14 +501,14 @@ class StartCheck:
         return paired_account_now(person)
 
     def _decide(self, job: str, mark: str | None) -> bool:
-        command, ctx = self._command, self._ctx
+        command, ctx, allowed = self._command, self._ctx, self._command.may_use()
         held = destructive_ops.is_held(ctx["identity"])  # 正在重置或刪除這個靈魂
         if held or own_turn_over(ctx) or not own_web_turn_present(ctx, get_current_epoch()):
             self.why = GONE
         elif not _still_the_same(command.turn, mark, command.owner):
             self.why = CHANGED
-        elif not command.may_use():
-            self.why = CODE_FOLDER_TAKEN
+        elif allowed is not MayUse.YES:
+            self.why = CODE_FOLDER_TAKEN if allowed is MayUse.NO else CODE_FOLDER_UNCLEAR
         else:
             self.why = changed_since(command, ctx)
         if self.why is None:

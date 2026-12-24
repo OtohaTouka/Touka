@@ -19,6 +19,7 @@ from src.services.identity_router import get_verified_identity
 from src.services.local_folder_access import FolderPass
 from src.services.local_folder_souls import folder_key
 from src.services.resource_manager import resource_manager
+from src.utils.local_bridge_gate import Asker
 
 from tests.support.hook_wiring import SOUL
 from tests.support.local_turn import (
@@ -126,7 +127,7 @@ async def test_a_damaged_list_is_said_and_can_be_started_over(
 async def test_picking_a_soul_lets_it_in(rig: LocalRig) -> None:
     assert (await _ask("POST", ADD, {"id": GAMES, "souls": ["Tidy"]})).status_code == 200
     assert await _picked() == [SOUL.agent_id, "Tidy"]
-    assert rig.souls.allows(PERSON, "Tidy", GAMES)
+    assert GAMES in (rig.souls.folders_of(PERSON, "Tidy") or ())
 
 
 @pytest.mark.parametrize(
@@ -237,7 +238,7 @@ async def test_malformed_requests(rig: LocalRig, body: dict[str, Any]) -> None:
 async def _waiting_list(rig: LocalRig, soul: str) -> asyncio.Task[Any]:
     """一張正在等人按的搬移清單，小幫手已經拿走."""
     rig.helper.on["propose"] = lambda _job: None
-    guard = FolderPass(PERSON, soul, (GAMES,))
+    guard = FolderPass(Asker(PERSON, soul), (GAMES,))
     waiting = asyncio.create_task(rig.bridge.submit("propose", {}, soul, guard=guard))
     while not rig.helper.named("propose"):
         await asyncio.sleep(0.01)
@@ -318,11 +319,11 @@ async def test_removing_someone_who_was_not_there_changes_nothing(rig: LocalRig)
 
 async def test_pairing_again_keeps_the_list_only_for_the_same_person(rig: LocalRig) -> None:
     assert (await _ask("POST", "/v1/local-bridge/pairing")).status_code == 200
-    assert rig.souls.allows(PERSON, SOUL.agent_id, GAMES)
+    assert GAMES in (rig.souls.folders_of(PERSON, SOUL.agent_id) or ())
     other = AgentIdentity.for_role("Other", "admin", is_human=True)
     app.dependency_overrides[get_verified_identity] = lambda: other
     assert (await _ask("POST", "/v1/local-bridge/pairing")).status_code == 200
-    assert not rig.souls.allows(PERSON, SOUL.agent_id, GAMES)
+    assert rig.souls.folders_of(PERSON, SOUL.agent_id) == frozenset()
     assert rig.souls.entries("Other") == []
 
 

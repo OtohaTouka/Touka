@@ -57,6 +57,11 @@ async def _started(
         ctx[key] = rig.ctx[key]
     if card:
         ctx[TURN_MARK_KEY] = rig.ctx[TURN_MARK_KEY]
+    bound = SimpleNamespace(agent_id=SOUL.agent_id, owner_user_id=owner)
+    binding = AsyncMock(return_value=bound)
+    monkeypatch.setattr(proxy_router.session_service, "session_binding", binding)
+    ctx["headers"] = {}
+    await proxy_router._authorize_request_session(request, ctx, rig.ctx["ui_requester"])
     await proxy_router._authorize_ui_persistence(request, ctx, rig.ctx["ui_requester"])
     assert ctx.get(TURN_STREAM_ID) is None
     return ctx

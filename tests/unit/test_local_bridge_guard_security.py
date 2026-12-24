@@ -9,17 +9,18 @@ import pytest
 from src.models.local_bridge import LocalJobResult
 from src.services.local_bridge import CODE_FOLDER_TAKEN, LocalBridge
 from src.services.local_bridge_results import failure_text
+from src.utils.local_bridge_gate import MayUse
 
 TICK = 0.02
 
 
 class _Allowed:
-    """還能不能用；``now`` 改成 False 就是被拿掉了."""
+    """還能不能用；``now`` 改成 ``NO`` 就是被拿掉了，``UNKNOWN`` 是資料庫剛好忙."""
 
     def __init__(self) -> None:
-        self.now = True
+        self.now = MayUse.YES
 
-    def __call__(self) -> bool:
+    def __call__(self) -> MayUse:
         return self.now
 
 
@@ -45,7 +46,7 @@ async def test_an_approved_list_is_refused_when_the_folder_was_taken_away(
 ) -> None:
     allowed = _Allowed()
     waiting, job = await _sent(bridge, "propose", allowed)
-    allowed.now = False
+    allowed.now = MayUse.NO
     assert not bridge.confirm(job, 1)
     result = await asyncio.wait_for(waiting, 1)
     assert (result.status, result.code) == ("error", CODE_FOLDER_TAKEN)
@@ -63,7 +64,7 @@ async def test_waiting_work_is_called_back(bridge: LocalBridge, action: str) -> 
     allowed = _Allowed()
     waiting, job = await _sent(bridge, action, allowed)
     other, kept = await _sent(bridge, action, _Allowed())
-    allowed.now = False
+    allowed.now = MayUse.NO
     bridge.withdraw_refused()
     assert (await asyncio.wait_for(waiting, 1)).code == CODE_FOLDER_TAKEN
     # 小幫手下次來就收起視窗；已經讀到的內容也不收
@@ -83,7 +84,7 @@ async def test_work_that_may_have_been_done_is_not_called_back(bridge: LocalBrid
     listing, job = await _sent(bridge, "propose", allowed)
     assert bridge.confirm(job, 1)
     making, made = await _sent(bridge, "create_file", allowed)
-    allowed.now = False
+    allowed.now = MayUse.NO
     bridge.withdraw_refused()
     for waiting, one in ((listing, job), (making, made)):
         assert not waiting.done()
@@ -98,7 +99,7 @@ async def test_what_comes_back_after_it_was_taken_away_is_not_given(
     """名單改了、還沒叫收回的那一刻，小幫手剛好回了."""
     allowed = _Allowed()
     waiting, job = await _sent(bridge, action, allowed)
-    allowed.now = False
+    allowed.now = MayUse.NO
     assert bridge.deliver(job, 1, LocalJobResult(status="ok", data={"text": "secret"}))
     result = await asyncio.wait_for(waiting, 1)
     assert (result.status, result.code, result.data) == ("error", CODE_FOLDER_TAKEN, None)
@@ -113,7 +114,7 @@ async def test_what_was_done_or_refused_is_told_even_after_it_was_taken_away(
     assert bridge.confirm(job, 1)
     making, made = await _sent(bridge, "create_file", allowed)
     asked, no = await _sent(bridge, "propose", allowed)
-    allowed.now = False
+    allowed.now = MayUse.NO
     assert bridge.deliver(job, 1, LocalJobResult(status="ok", data={"n": 1}))
     assert bridge.deliver(made, 1, LocalJobResult(status="ok", data={"n": 2}))
     assert bridge.deliver(no, 1, LocalJobResult(status="error", code="rejected"))
@@ -129,7 +130,7 @@ async def test_work_still_in_the_queue_is_never_sent(bridge: LocalBridge) -> Non
     allowed = _Allowed()
     waiting = asyncio.create_task(bridge.submit("create_file", {}, "Mio", guard=allowed))
     await asyncio.sleep(0)
-    allowed.now = False
+    allowed.now = MayUse.NO
     bridge.withdraw_refused()
     assert (await asyncio.wait_for(waiting, 1)).code == CODE_FOLDER_TAKEN
     got = await bridge.poll(1, "0.18.0", hold=0)
@@ -143,7 +144,7 @@ async def test_work_for_a_folder_already_taken_away_is_answered_at_once(
 ) -> None:
     """不用等小幫手下次來拿."""
     allowed = _Allowed()
-    allowed.now = False
+    allowed.now = MayUse.NO
     result = await asyncio.wait_for(bridge.submit("read", {}, "Mio", guard=allowed), 0.5)
     assert result.code == CODE_FOLDER_TAKEN
 
@@ -154,7 +155,7 @@ async def test_work_is_looked_at_again_when_it_leaves_the_queue(bridge: LocalBri
     waiting = asyncio.create_task(bridge.submit("create_file", {}, "Mio", guard=allowed))
     following = asyncio.create_task(bridge.submit("read", {}, "Mio", guard=_Allowed()))
     await asyncio.sleep(0)
-    allowed.now = False
+    allowed.now = MayUse.NO
     got = await bridge.poll(1, "0.18.0", hold=0)
     assert got is not None
     assert got.job is not None

@@ -434,6 +434,7 @@ async def confirm_job(
     bridge = get_local_bridge()
     if bridge.is_run(job_id):
         return await _answer_run(job_id, pairing, body)
+    await bridge.settle(job_id)
     if not bridge.confirm(job_id, pairing.generation):
         raise ToukaException(ErrorCode.LOCAL_HELPER_JOB_GONE)
     return LocalJobAck()

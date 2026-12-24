@@ -428,6 +428,7 @@ tests/
 | `unit/test_project_place_security.py` | ADR-0378：專案的資料夾在 Touka 裡、電腦上、沒有或無法確認；在電腦上時誰都拿不到專案根、網頁端點說明原因、靈魂聽到的說法 |
 | `unit/test_project_workspaces_security.py` | ADR-0378：怎麼改專案的資料夾：每一種改動要不要當下驗證、誰能改、舊分頁與等待時被改掉、多一個和改回來會換專案世代、讀不到就不寫、清單與概覽不洩漏 |
 | `unit/test_project_elsewhere_security.py` | ADR-0378：專案在電腦上時每個內建工具怎麼辦（分類）、三種模式都拒絕、終端不改到個人空間、看板互審等人確認、子代理只能看而且工具說的原因和提示一樣、寫進個人空間會說明；和 ADR-0377 合起來時先問是誰的、讀不到就拒絕 |
+| `unit/test_project_folders_in_use_security.py` | ADR-0378：專案選的電腦資料夾給誰用：對話、專案、清單都要是同一個人的，資料庫忙、還原中或讀錯時不猜，送出前、開跑前、給看輸出前各再查一次；真的資料庫 |
 | `unit/test_local_folder_access_security.py` | ADR-0376：靈魂現在能用哪些資料夾：對新鮮的回報、暫停、別的擁有者、中間被拿掉 |
 | `unit/test_local_bridge_guard_security.py` | ADR-0376：交給小幫手之前再查一次、收回等人按的、停掉被拿掉的靈魂跑的程式 |
 | `unit/test_local_folders_notice.py` | ADR-0376：請求尾端的 `<local_folders>`：只列它能用的、不放路徑、名稱當資料 |

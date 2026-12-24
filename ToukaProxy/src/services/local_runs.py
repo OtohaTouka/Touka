@@ -32,6 +32,7 @@ from src.services.local_bridge import (
 from src.services.local_folder_access import FolderPass
 from src.services.running_commands import running_commands
 from src.services.stream_buffer_service import stream_buffer_service
+from src.utils.local_bridge_gate import Asker, MayUse
 from src.utils.presence import TURN_STREAM_ID
 from src.utils.secrets import (
     PRIVATE_KEY_TO_END,
@@ -492,7 +493,7 @@ class LocalRuns:
             lease="",
             generation=generation,
             until=0,
-            may_use=FolderPass(person, "", ()),
+            may_use=FolderPass(Asker(person, ""), ()),
         )
         if self._make_room():
             self._runs.setdefault(ident, run)  # 別人的紀錄剛好是這個編號：不蓋掉
@@ -534,7 +535,7 @@ class LocalRuns:
             for run in self._runs.values()
             if (run.person, run.generation) == (person, generation)
             and not self._over(run)
-            and not run.may_use()
+            and run.may_use() is MayUse.NO
         ]
         for row in self._bridge().run_list().running or []:
             known = self._known(row.job, person, generation) or self._known(
@@ -542,7 +543,7 @@ class LocalRuns:
             )
             if known is None and gone.shows(row.folder, row.soul):
                 runs.append(self._unknown(row.run, person, generation))
-            elif known is not None and self._over(known) and not known.may_use():
+            elif known is not None and self._over(known) and known.may_use() is MayUse.NO:
                 runs.append(known)  # Touka 以為它停了，小幫手說還在跑
         tried = [self._stop_again(run).wait() for run in runs]
         with contextlib.suppress(TimeoutError):

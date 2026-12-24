@@ -23,6 +23,7 @@ from src.services.local_bridge import (
     ACTION_RUN,
     CODE_BUSY,
     CODE_FOLDER_TAKEN,
+    CODE_FOLDER_UNCLEAR,
     CODE_RESULT_UNKNOWN,
     RUN_DECISION_SECONDS,
     RunTicket,
@@ -49,8 +50,10 @@ from src.services.local_execution import (
     refused,
     shown_name,
 )
+from src.services.local_folder_access import UNCLEAR
 from src.services.local_runs import STOPPED_BY_TOUKA, STOPPED_IN_HELPER, get_local_runs
 from src.utils.isolation_policy import LOCAL_TERMINAL_TOOL
+from src.utils.local_bridge_gate import MayUse, settled
 from src.utils.local_bridge_signing import (
     DECIDED_BY_HELPER_PROMPT,
     DECIDED_BY_REVIEWER,
@@ -127,6 +130,7 @@ _NOT_STARTED: Final[dict[str, str]] = {
         "Stop the ones that are no longer needed first.",
     ),
     CODE_FOLDER_TAKEN: failure_text(LocalJobResult(status="error", code=CODE_FOLDER_TAKEN)),
+    CODE_FOLDER_UNCLEAR: UNCLEAR,
 }
 
 # 輸出和裡面的檔案一樣：拿掉之後（含跑到一半、正在看）就不給看了，停止照常（ADR-0376）
@@ -235,8 +239,9 @@ async def _run(command: LocalCommand, ctx: Any, screen: _Screen) -> str:
     notes = _who_allowed(command, data.get("decided_by"), ctx)
     seen = await get_local_runs().latest(run, seconds=FIRST_WAIT_SECONDS, show=screen.show)
     await _count_stop(run, ctx)
-    if not run.may_use():
-        return _OUTPUT_KEPT_BACK
+    kept_back = await _kept_back(run)
+    if kept_back is not None:
+        return kept_back
     if isinstance(seen, LocalJobResult):
         started = (
             f"Run {run_id} has started, but its output could not be read yet ({seen.code}). Read "
@@ -338,7 +343,7 @@ def _is_a_no(result: LocalJobResult) -> bool:
     """人說了「不」，或不知道他按了沒有（回報沒送到、斷線）：從嚴。沒送出去、收回來的不算."""
     if result.status == "refused":
         return result.code in _A_NO
-    return result.code not in {CODE_BUSY, CODE_FOLDER_TAKEN}
+    return result.code not in {CODE_BUSY, CODE_FOLDER_TAKEN, CODE_FOLDER_UNCLEAR}
 
 
 async def _did_not_start(
@@ -405,17 +410,33 @@ async def _stop(run: LocalRun, ctx: Any) -> str:
     )
 
 
+async def _kept_back(run: LocalRun) -> str | None:
+    """輸出現在不能給它看的原因；可以就是 ``None``."""
+    allowed = await settled(run.may_use)
+    if allowed is MayUse.UNKNOWN:
+        return tool_errors.build_tool_error(
+            tool_errors.UPSTREAM_ERROR,
+            f"Run {run.id} has started, but Touka could not check just now whether this soul may "
+            "still use its folder, so its output is not shown.",
+            suggestion="Read it with action=result in a moment. Do not send the command again.",
+            reason=CODE_FOLDER_UNCLEAR,
+        )
+    return None if allowed is MayUse.YES else _OUTPUT_KEPT_BACK
+
+
 async def _result(call: LocalCall, run: LocalRun, ctx: Any, screen: _Screen) -> str:
-    if not run.may_use():  # 讀完再看一次：等的時候也可能被拿掉
-        return _OUTPUT_KEPT_BACK
+    kept_back = await _kept_back(run)  # 讀完再看一次：等的時候也可能被拿掉
+    if kept_back is not None:
+        return kept_back
     runs, wait = get_local_runs(), float(call.wait)
     if call.start is None:
         seen = await runs.latest(run, seconds=wait, show=screen.show)
     else:
         seen = await runs.page(run, call.start, seconds=wait)
     await _count_stop(run, ctx)
-    if not run.may_use():
-        return _OUTPUT_KEPT_BACK
+    kept_back = await _kept_back(run)
+    if kept_back is not None:
+        return kept_back
     return failure_text(seen) if isinstance(seen, LocalJobResult) else _describe(run, seen, [])
 
 

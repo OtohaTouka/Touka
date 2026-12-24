@@ -19,7 +19,11 @@ from src.services.local_bridge_pairing import get_local_pairing_store
 from src.services.local_bridge_results import failure_text
 from src.services.local_folder_access import files_state, pass_for_files
 from src.tools.contracts import validate_native_arguments
-from src.utils.local_bridge_gate import AVAILABILITY_OFFERED, local_files_availability
+from src.utils.local_bridge_gate import (
+    AVAILABILITY_OFFERED,
+    asker_of,
+    local_files_availability,
+)
 from src.utils.local_bridge_signing import derive_decided_by
 from src.utils.time_utils import get_current_epoch
 
@@ -155,7 +159,7 @@ class LocalFilesPreviewer:
         if error is not None:
             return None
         soul = str(ctx.get("agent_id") or "")
-        may_use = pass_for_files(pairing.human_id, soul, validated)
+        may_use = await pass_for_files(asker_of(ctx, pairing.human_id), validated)
         if isinstance(may_use, str):
             return may_use
         await announce()

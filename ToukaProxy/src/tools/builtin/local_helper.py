@@ -33,6 +33,7 @@ from src.utils.local_bridge_gate import (
     AVAILABILITY_PROGRAMS_ONLY,
     AVAILABILITY_SEE_HELPER,
     AVAILABILITY_SHARED_SOUL,
+    asker_of,
     local_files_availability,
 )
 from src.utils.local_bridge_signing import sign_decision, text_fingerprint
@@ -232,8 +233,8 @@ async def local_files(action: str = "list", **kwargs: Any) -> str:
     args = {
         name: values[name] for name in _ACTION_FIELDS.get(action, ()) if values[name] is not None
     }
-    agent_id, person = str(ctx.get("agent_id") or ""), str(ctx.get("human_principal_id"))
-    may_use = pass_for_files(person, agent_id, args)
+    agent_id, asker = str(ctx.get("agent_id") or ""), asker_of(ctx, ctx["human_principal_id"])
+    may_use = await pass_for_files(asker, args)
     if isinstance(may_use, str):
         return may_use
     emit = kwargs.get("_emit_event")
@@ -254,7 +255,7 @@ async def local_files(action: str = "list", **kwargs: Any) -> str:
         return failure_text(result)
     data = result.data or {}
     if may_use is None:
-        data = only_mine(person, agent_id, data)
+        data = await only_mine(asker, data)
     text = json.dumps(data, ensure_ascii=False)
     if action in _ACTIONS_RETURNING_FILE_DATA:
         return f"{LOCAL_DATA_NOTICE}{text}"
