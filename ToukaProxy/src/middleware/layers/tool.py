@@ -158,6 +158,14 @@ def _local_tool_state(
     return state == AVAILABILITY_OFFERED, reason if ticked else ""
 
 
+def _denied_for_now(tool_name: str, reason: str) -> dict[str, str]:
+    """這一輪用不到的一筆；等一下也不會好的（別的擁有者、沒有選它）不標成暫時用不到."""
+    entry = {"tool": tool_name, "reason": reason}
+    if reason in {SHARED_SOUL_REASON, FOLDER_NOT_CHOSEN_REASON}:
+        return entry
+    return entry | {"kind": DENIAL_KIND_UNAVAILABLE}
+
+
 def _schema_names(schemas: Any) -> frozenset[str]:
     return frozenset(
         name for schema in schemas if (name := (schema.get("function") or {}).get("name"))
@@ -346,10 +354,7 @@ class ToolLayer(ProxyLayer):
 
              # 政策和角色都放行才說是暫時用不到：否則叫人打開小幫手也沒用
              if not_now:
-                 entry = {"tool": tool_name, "reason": not_now}
-                 if not_now not in {SHARED_SOUL_REASON, FOLDER_NOT_CHOSEN_REASON}:
-                     entry["kind"] = DENIAL_KIND_UNAVAILABLE
-                 denied_tools.append(entry)
+                 denied_tools.append(_denied_for_now(tool_name, not_now))
                  builtin_filtered = True
                  continue
 

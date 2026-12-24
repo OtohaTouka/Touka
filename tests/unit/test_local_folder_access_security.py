@@ -13,7 +13,6 @@ import pytest
 from src.models.identity import AgentIdentity
 from src.models.local_bridge import LocalFolderReport, LocalJobResult
 from src.services import local_execution as execution_module
-from src.services import local_folder_access as access_module
 from src.services import tool_previews as preview_module
 from src.services.local_folder_access import files_state, programs_state
 from src.services.local_folder_souls import folder_key

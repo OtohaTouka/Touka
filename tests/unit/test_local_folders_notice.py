@@ -73,10 +73,13 @@ async def test_it_says_the_name_and_what_can_be_done_but_no_path(
 
 @pytest.mark.asyncio
 async def test_only_what_the_offered_tools_can_reach(folders: list[LocalFolderEntry]) -> None:
-    files = _text(await _sent(advertised_tools=AdvertisedTools(native=frozenset({"local_files"}))))
+    def only(name: str) -> AdvertisedTools:
+        return AdvertisedTools(native=frozenset({name}))
+
+    files = _text(await _sent(advertised_tools=only("local_files")))
     assert "Notes" in files
     assert "Games" not in files
-    runs = _text(await _sent(advertised_tools=AdvertisedTools(native=frozenset({"local_terminal"}))))
+    runs = _text(await _sent(advertised_tools=only("local_terminal")))
     assert "Games" in runs
     assert "Notes" not in runs
 
