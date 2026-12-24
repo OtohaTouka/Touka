@@ -284,6 +284,12 @@ class SoulService:
                 logger.exception(f"Error reading soul.md for {target.agent_id}")
         return system_prompt, self._read_config(agent_dir, target)
 
+    def get_soul_config(self, identity: str | AgentIdentity) -> dict:
+        """只要設定、不要人格時用；沒有這個靈魂也回空 dict，不寫日誌（設定頁會一直重讀）."""
+        target = _as_identity(identity)
+        agent_dir = self._soul_dir(target)
+        return self._read_config(agent_dir, target) if agent_dir is not None else {}
+
     def _read_config(self, agent_dir: Path, identity: AgentIdentity) -> dict:
         """讀靈魂資料夾的 config.json；沒有或讀不出來回空 dict."""
         config_path = agent_dir / "config.json"

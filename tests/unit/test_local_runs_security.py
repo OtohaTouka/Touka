@@ -31,6 +31,7 @@ from tests.support.local_turn import (
     FOLDER,
     LEASE,
     MARK,
+    MAY_USE,
     PERSON,
     PLAIN,
     SESSION,
@@ -339,7 +340,7 @@ class _Alone:
 def _alone(output: bytes, **state: Any) -> tuple[LocalRuns, Any, _Alone, list[str]]:
     bridge = _Alone(Program(output, **state))
     runs = LocalRuns(lambda: bridge)  # type: ignore[arg-type, return-value]
-    run = module.LocalRun("j", PERSON, "s", SESSION, MARK, LEASE, 1, 1e12, id="r")
+    run = module.LocalRun("j", PERSON, "s", SESSION, MARK, LEASE, 1, 1e12, MAY_USE, id="r")
     return runs, run, bridge, []
 
 

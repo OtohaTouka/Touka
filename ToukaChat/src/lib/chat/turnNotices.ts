@@ -39,7 +39,8 @@ const TURN_NOTICE_KINDS = [
   'context_compacted',
   'context_compaction_stuck',
   'output_truncated',
-  'auto_continued'
+  'auto_continued',
+  'reviewer_stopped'
 ] as const;
 
 /** 審查員改了授權清單（ADR-0357）：不是警告，另外顯示，也能展開。 */

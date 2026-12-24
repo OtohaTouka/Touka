@@ -150,7 +150,7 @@ export interface MessageNode {
   endedBy?: string;
   /** 後端存的步驟太多時，沒記下的步數。 */
   stepsDropped?: number;
-  /** ADR-0318：使用者停止了這一輪；畫面不變，組歷史時加記號（後端原樣收存）。 */
+  /** ADR-0318：這一輪被停止；畫面寫「這一則停在這裡」，組歷史時加記號（後端原樣收存）。 */
   generationStopped?: boolean;
   /** ADR-0322：SNS 回覆送不出去（後端寫入）；畫面標「沒有送到」，組歷史時加記號。 */
   deliveryFailed?: boolean;

@@ -929,6 +929,24 @@
     "msg": "小幫手的配對已經換過，請貼新的配對碼",
     "i18n": "error.local_helper.pairing_changed"
   },
+  "LOCAL_HELPER_SOULS_NOT_SAVED": {
+    "id": 7010,
+    "status": 503,
+    "msg": "哪些靈魂能用這個資料夾沒有存成，請再試一次",
+    "i18n": "error.local_helper.souls_not_saved"
+  },
+  "LOCAL_HELPER_FOLDER_NOT_LISTED": {
+    "id": 7011,
+    "status": 409,
+    "msg": "這個資料夾現在不在小幫手開放的清單上",
+    "i18n": "error.local_helper.folder_not_listed"
+  },
+  "LOCAL_HELPER_SOUL_NOT_ALLOWED": {
+    "id": 7012,
+    "status": 409,
+    "msg": "這個靈魂不能用你的電腦：已經不在了，或還有別的擁有者",
+    "i18n": "error.local_helper.soul_not_allowed"
+  },
   "DEV_CHANNEL_INVALID_TOKEN": {
     "id": 8001,
     "status": 401,

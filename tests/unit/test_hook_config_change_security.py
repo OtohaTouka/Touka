@@ -60,6 +60,7 @@ _NOT_SETTINGS: dict[str, set[str]] = {
         "ui_interjections.add_interjection", "ui_continue.continue_interrupted_turn",
         "ui_interjections.retract_interjection", "feedback.submit_feedback",
         "stats.trigger_legacy_sync",
+        "waiting_list.clear_waiting_items",  # 清掉看過的「等你回來」（ADR-0374）
     },
     "本人驗證（帳號自己的驗證方式與單次票，不是系統設定，ADR-0352 PR 2a 掛上）": {
         "step_up.step_up_totp_begin", "step_up.step_up_totp_confirm", "step_up.step_up_verify",
@@ -109,6 +110,9 @@ _NOT_SETTINGS: dict[str, set[str]] = {
         "local_bridge.end_lease",
         # 停掉一個程式：只能縮小，停的是小幫手那邊的程式（ADR-0353 PR 7a）
         "local_bridge.stop_run",
+    },
+    "電腦上的資料夾給哪些靈魂用（和配對放在一起、綁配對的人，不在設定檔，ADR-0376）": {
+        "local_bridge.add_folder_souls", "local_bridge.remove_folder_souls",
     },
     "開發者通道（暫時功能；開關與憑證是通道狀態、不在設定檔，回報與公告是通道資料，ADR-0335）": {
         "dev_channel.set_switch", "dev_channel.create_credential",

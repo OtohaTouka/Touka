@@ -592,7 +592,7 @@
           "souls"
         ],
         "summary": "Delete Soul",
-        "description": "刪除靈魂及其全部 SSOT 面（ADR-0142 D2/D4/D5）：admin 步升＋冪等清除。\n\n清除範圍：三實體目錄（soul／legacy／personal_drive）＋models.json／agents_registry／\nbrain_settings／各使用者 owned_agents／identity_map override（兩種寫法）＋任務看板\n（ADR-0325）＋統計 ``data/stats/<id>``＋還綁著它的舊對話（取消註冊之後、鎖內解除綁定，自己的\n頻道刪掉；ADR-0326 決定 10）＋綁著它的 SNS 機器人（放開鎖之後關掉、停掉，不看名字有沒有人用）\n＋心跳排程（放開鎖之後；ADR-0326）；統計、對話、機器人、排程沒清成的列進 skipped\n（``stats``、``sessions``、``bots``、``schedules``）。**冪等**——孤兒（空目錄、零註冊）照清、清完\nagent_id 可重用（直解「建立失敗連清都清不掉」）。記憶 vault 與聊天 sessions 本身由既有的\nper-agent 破壞性重置清（刪除前要求記憶已清，用過的靈魂一定先重置；重置會刪掉它的對話）。\n\n舊審查報告丙-4（ADR-0287）：從檢查到取消註冊整段持有破壞性操作鎖並標記目標（和重置、\n清除互斥，期間心跳不開跑）；還有心跳在跑就叫它停下、回 409，什麼都不清。",
+        "description": "刪除靈魂及其全部 SSOT 面（ADR-0142 D2/D4/D5）：admin 步升＋冪等清除。\n\n清除範圍：三實體目錄（soul／legacy／personal_drive）＋models.json／agents_registry／\nbrain_settings／各使用者 owned_agents／identity_map override（兩種寫法）＋任務看板\n（ADR-0325）＋統計 ``data/stats/<id>``＋還綁著它的舊對話（取消註冊之後、鎖內解除綁定，自己的\n頻道刪掉；ADR-0326 決定 10）＋綁著它的 SNS 機器人（放開鎖之後關掉、停掉，不看名字有沒有人用）\n＋心跳排程（放開鎖之後；ADR-0326）＋它在電腦上能用的資料夾（ADR-0376）；統計、對話、機器人、\n排程、資料夾沒清成的列進 skipped（``stats``、``sessions``、``bots``、\n``schedules``、``local_folders``）。**冪等**——孤兒（空目錄、零註冊）照清、清完\nagent_id 可重用（直解「建立失敗連清都清不掉」）。記憶 vault 與聊天 sessions 本身由既有的\nper-agent 破壞性重置清（刪除前要求記憶已清，用過的靈魂一定先重置；重置會刪掉它的對話）。\n\n舊審查報告丙-4（ADR-0287）：從檢查到取消註冊整段持有破壞性操作鎖並標記目標（和重置、\n清除互斥，期間心跳不開跑）；還有心跳在跑就叫它停下、回 409，什麼都不清。",
         "operationId": "delete_soul_v1_souls__soul_id__delete",
         "security": [
           {
@@ -796,7 +796,7 @@
           "souls"
         ],
         "summary": "Delete Soul",
-        "description": "刪除靈魂及其全部 SSOT 面（ADR-0142 D2/D4/D5）：admin 步升＋冪等清除。\n\n清除範圍：三實體目錄（soul／legacy／personal_drive）＋models.json／agents_registry／\nbrain_settings／各使用者 owned_agents／identity_map override（兩種寫法）＋任務看板\n（ADR-0325）＋統計 ``data/stats/<id>``＋還綁著它的舊對話（取消註冊之後、鎖內解除綁定，自己的\n頻道刪掉；ADR-0326 決定 10）＋綁著它的 SNS 機器人（放開鎖之後關掉、停掉，不看名字有沒有人用）\n＋心跳排程（放開鎖之後；ADR-0326）；統計、對話、機器人、排程沒清成的列進 skipped\n（``stats``、``sessions``、``bots``、``schedules``）。**冪等**——孤兒（空目錄、零註冊）照清、清完\nagent_id 可重用（直解「建立失敗連清都清不掉」）。記憶 vault 與聊天 sessions 本身由既有的\nper-agent 破壞性重置清（刪除前要求記憶已清，用過的靈魂一定先重置；重置會刪掉它的對話）。\n\n舊審查報告丙-4（ADR-0287）：從檢查到取消註冊整段持有破壞性操作鎖並標記目標（和重置、\n清除互斥，期間心跳不開跑）；還有心跳在跑就叫它停下、回 409，什麼都不清。",
+        "description": "刪除靈魂及其全部 SSOT 面（ADR-0142 D2/D4/D5）：admin 步升＋冪等清除。\n\n清除範圍：三實體目錄（soul／legacy／personal_drive）＋models.json／agents_registry／\nbrain_settings／各使用者 owned_agents／identity_map override（兩種寫法）＋任務看板\n（ADR-0325）＋統計 ``data/stats/<id>``＋還綁著它的舊對話（取消註冊之後、鎖內解除綁定，自己的\n頻道刪掉；ADR-0326 決定 10）＋綁著它的 SNS 機器人（放開鎖之後關掉、停掉，不看名字有沒有人用）\n＋心跳排程（放開鎖之後；ADR-0326）＋它在電腦上能用的資料夾（ADR-0376）；統計、對話、機器人、\n排程、資料夾沒清成的列進 skipped（``stats``、``sessions``、``bots``、\n``schedules``、``local_folders``）。**冪等**——孤兒（空目錄、零註冊）照清、清完\nagent_id 可重用（直解「建立失敗連清都清不掉」）。記憶 vault 與聊天 sessions 本身由既有的\nper-agent 破壞性重置清（刪除前要求記憶已清，用過的靈魂一定先重置；重置會刪掉它的對話）。\n\n舊審查報告丙-4（ADR-0287）：從檢查到取消註冊整段持有破壞性操作鎖並標記目標（和重置、\n清除互斥，期間心跳不開跑）；還有心跳在跑就叫它停下、回 409，什麼都不清。",
         "operationId": "delete_soul_souls__soul_id__delete",
         "security": [
           {
@@ -5904,26 +5904,6 @@
         }
       }
     },
-    "/v1/monitor/summary": {
-      "get": {
-        "tags": [
-          "observability"
-        ],
-        "summary": "Get System Monitor Summary",
-        "description": "提供系統運行狀態的綜合彙整",
-        "operationId": "get_system_monitor_summary_v1_monitor_summary_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          }
-        }
-      }
-    },
     "/health": {
       "get": {
         "tags": [
@@ -6302,26 +6282,6 @@
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
                 }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/monitor/summary": {
-      "get": {
-        "tags": [
-          "observability"
-        ],
-        "summary": "Get System Monitor Summary",
-        "description": "提供系統運行狀態的綜合彙整",
-        "operationId": "get_system_monitor_summary_monitor_summary_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
               }
             }
           }
@@ -17694,6 +17654,67 @@
             }
           }
         }
+      },
+      "delete": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "Clear Waiting Items",
+        "description": "清掉看過的（編號到 ``through_id`` 為止）；之後才進來的留著，沒有可清的也回成功.",
+        "operationId": "clear_waiting_items_v1_ui_sessions__session_id__waiting_delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "through_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Through Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Clear Waiting Items V1 Ui Sessions  Session Id  Waiting Delete"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/ui/sessions/{session_id}/waiting": {
@@ -17727,6 +17748,67 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/WaitingListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "Clear Waiting Items",
+        "description": "清掉看過的（編號到 ``through_id`` 為止）；之後才進來的留著，沒有可清的也回成功.",
+        "operationId": "clear_waiting_items_ui_sessions__session_id__waiting_delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "through_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Through Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Clear Waiting Items Ui Sessions  Session Id  Waiting Delete"
                 }
               }
             }
@@ -19019,7 +19101,7 @@
           "local-bridge"
         ],
         "summary": "List Folders",
-        "description": "配對的人本人看小幫手開放了哪些資料夾（ADR-0330）。以小幫手主視窗為準。",
+        "description": "配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂用（ADR-0330、ADR-0376）。",
         "operationId": "list_folders_v1_local_bridge_folders_get",
         "responses": {
           "200": {
@@ -19027,7 +19109,101 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/LocalFolderList"
+                  "$ref": "#/components/schemas/LocalFolderPage"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/local-bridge/folders/souls": {
+      "post": {
+        "tags": [
+          "local-bridge"
+        ],
+        "summary": "Add Folder Souls",
+        "description": "配對的人本人讓這些靈魂也能用這個資料夾（ADR-0376）。放寬，所以要當下驗證。",
+        "operationId": "add_folder_souls_v1_local_bridge_folders_souls_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocalFolderSoulsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalFolderSoulsResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/local-bridge/folders/souls/remove": {
+      "post": {
+        "tags": [
+          "local-bridge"
+        ],
+        "summary": "Remove Folder Souls",
+        "description": "配對的人本人不讓這些靈魂用這個資料夾；它們在那裡跑的停掉。只能縮小，不要求本人驗證。",
+        "operationId": "remove_folder_souls_v1_local_bridge_folders_souls_remove_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocalFolderSoulsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalFolderSoulsResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -19713,7 +19889,7 @@
           "local-bridge"
         ],
         "summary": "List Folders",
-        "description": "配對的人本人看小幫手開放了哪些資料夾（ADR-0330）。以小幫手主視窗為準。",
+        "description": "配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂用（ADR-0330、ADR-0376）。",
         "operationId": "list_folders_local_bridge_folders_get",
         "responses": {
           "200": {
@@ -19721,7 +19897,101 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/LocalFolderList"
+                  "$ref": "#/components/schemas/LocalFolderPage"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/local-bridge/folders/souls": {
+      "post": {
+        "tags": [
+          "local-bridge"
+        ],
+        "summary": "Add Folder Souls",
+        "description": "配對的人本人讓這些靈魂也能用這個資料夾（ADR-0376）。放寬，所以要當下驗證。",
+        "operationId": "add_folder_souls_local_bridge_folders_souls_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocalFolderSoulsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalFolderSoulsResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/local-bridge/folders/souls/remove": {
+      "post": {
+        "tags": [
+          "local-bridge"
+        ],
+        "summary": "Remove Folder Souls",
+        "description": "配對的人本人不讓這些靈魂用這個資料夾；它們在那裡跑的停掉。只能縮小，不要求本人驗證。",
+        "operationId": "remove_folder_souls_local_bridge_folders_souls_remove_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocalFolderSoulsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalFolderSoulsResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -25004,6 +25274,12 @@
               }
             ],
             "title": "Ended Reason"
+          },
+          "expires_in_seconds": {
+            "type": "number",
+            "title": "Expires In Seconds",
+            "description": "還有幾秒到期（伺服器算的，畫面不用自己的時鐘比）；已結束是 0.",
+            "readOnly": true
           }
         },
         "type": "object",
@@ -25015,7 +25291,8 @@
           "opened_at",
           "expires_at",
           "ended_at",
-          "ended_reason"
+          "ended_reason",
+          "expires_in_seconds"
         ],
         "title": "AwayPermitView",
         "description": "給主人看的一張；許可編號、帳號記號、專案世代與資料夾不給。時間是 epoch 秒."
@@ -28875,7 +29152,7 @@
         "title": "LocalFolderEntry",
         "description": "一個開放的資料夾（ADR-0330）。完整路徑只給配對的人看，不給模型、不寫日誌。"
       },
-      "LocalFolderList": {
+      "LocalFolderPage": {
         "properties": {
           "state": {
             "type": "string",
@@ -28896,7 +29173,7 @@
             "anyOf": [
               {
                 "items": {
-                  "$ref": "#/components/schemas/LocalFolderEntry"
+                  "$ref": "#/components/schemas/LocalFolderView"
                 },
                 "type": "array"
               },
@@ -28910,6 +29187,25 @@
             "type": "integer",
             "title": "Omitted",
             "default": 0
+          },
+          "remembered": {
+            "items": {
+              "$ref": "#/components/schemas/LocalFolderRemembered"
+            },
+            "type": "array",
+            "title": "Remembered"
+          },
+          "choices": {
+            "items": {
+              "$ref": "#/components/schemas/LocalSoulChoice"
+            },
+            "type": "array",
+            "title": "Choices"
+          },
+          "souls_unreadable": {
+            "type": "boolean",
+            "title": "Souls Unreadable",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -28917,8 +29213,36 @@
         "required": [
           "state"
         ],
-        "title": "LocalFolderList",
-        "description": "設定頁看的開放名單。只有 ``ok`` 時才有 ``folders``。"
+        "title": "LocalFolderPage",
+        "description": "設定頁看的：開放名單、誰能用、還能挑誰."
+      },
+      "LocalFolderRemembered": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "souls": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Souls"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "souls"
+        ],
+        "title": "LocalFolderRemembered",
+        "description": "清單上沒有、但還記得給誰的（沒有開放，或小幫手沒有回報它）；再開放就沿用."
       },
       "LocalFolderReport": {
         "properties": {
@@ -28966,6 +29290,104 @@
         ],
         "title": "LocalFolderReport",
         "description": "小幫手回報的開放名單（ADR-0330）。\n\n``instance`` 每次啟動不同；同一次啟動裡 ``revision`` 越大越新。"
+      },
+      "LocalFolderSoulsRequest": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Id"
+          },
+          "souls": {
+            "items": {
+              "type": "string",
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Souls"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "souls"
+        ],
+        "title": "LocalFolderSoulsRequest",
+        "description": "設定頁給或拿掉靈魂；資料夾用清單上的 ``id`` 指."
+      },
+      "LocalFolderSoulsResult": {
+        "properties": {
+          "still_stopping": {
+            "type": "integer",
+            "title": "Still Stopping",
+            "default": 0
+          },
+          "unseen": {
+            "type": "boolean",
+            "title": "Unseen",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "LocalFolderSoulsResult",
+        "description": "拿掉之後還有幾個程式沒確認停下來（背景會一直送）."
+      },
+      "LocalFolderView": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "path": {
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Path"
+          },
+          "writable": {
+            "type": "boolean",
+            "title": "Writable"
+          },
+          "usable": {
+            "type": "boolean",
+            "title": "Usable"
+          },
+          "executable": {
+            "type": "boolean",
+            "title": "Executable",
+            "default": false
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Id"
+          },
+          "souls": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Souls"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "path",
+          "writable",
+          "usable",
+          "id",
+          "souls"
+        ],
+        "title": "LocalFolderView",
+        "description": "設定頁的一列：小幫手回報的，加上誰能用."
       },
       "LocalHelloRequest": {
         "properties": {
@@ -29727,6 +30149,11 @@
               }
             ],
             "title": "Writable"
+          },
+          "souls_kept": {
+            "type": "boolean",
+            "title": "Souls Kept",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -29735,7 +30162,7 @@
           "status"
         ],
         "title": "LocalRevokeResult",
-        "description": "縮小名單的結果。\n\n``done`` 才有名稱，拿掉的帶 ``removed``、改成只能讀的帶 ``writable``；``error`` 只有代碼，\n前端照代碼說有沒有改。"
+        "description": "縮小名單的結果。\n\n``done`` 才有名稱，拿掉的帶 ``removed``、改成只能讀的帶 ``writable``；``error`` 只有代碼，\n前端照代碼說有沒有改。``souls_kept``：拿掉了，但「給哪些靈魂用」沒清掉（ADR-0376）。"
       },
       "LocalRunAnswer": {
         "properties": {
@@ -30354,6 +30781,32 @@
         ],
         "title": "LocalRunView",
         "description": "設定頁看的一個；``session_id`` 是 Touka 還記得的那段對話，重開過就沒有。"
+      },
+      "LocalSoulChoice": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "shared": {
+            "type": "boolean",
+            "title": "Shared",
+            "default": false
+          },
+          "missing_tools": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Missing Tools"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "LocalSoulChoice",
+        "description": "可以挑的靈魂。``shared``：還有別的擁有者，不能挑；``missing_tools``：還沒勾的本機工具."
       },
       "LoginRequest": {
         "properties": {

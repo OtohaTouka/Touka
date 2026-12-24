@@ -158,9 +158,16 @@ def only_admins_own(identity: AgentIdentity) -> bool:
 
 def has_another_owner(identity: AgentIdentity, human_id: str) -> bool:
     """除了這個人以外，還有別的使用者擁有這個代理人（照 ``users.json`` 的 ``owned_agents``）。"""
-    return any(
-        identity.agent_id in user.owned_agents and user.id != human_id
+    return identity.agent_id in souls_of_others(human_id)
+
+
+def souls_of_others(human_id: str) -> frozenset[str]:
+    """除了這個人以外的使用者擁有的代理人；一次要看很多個時用，帳號檔只讀一次。"""
+    return frozenset(
+        agent
         for user in AuthService().get_all_users()
+        if user.id != human_id
+        for agent in user.owned_agents
     )
 
 

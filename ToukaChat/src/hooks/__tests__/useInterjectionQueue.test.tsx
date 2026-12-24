@@ -26,7 +26,7 @@ const toastError = vi.mocked(toast.error);
 const scope = { proxyOrigin: 'http://proxy.test', authenticatedPrincipalId: 'owner', authEpoch: 1 };
 const target = { sessionId: 'sess/1', streamId: 'stream-1', requestScope: scope };
 const serverItem = (id: string, text: string, urgent = false) =>
-  ({ id, text, urgent, status: 'queued', step: null, created_at: 1 });
+  ({ id, text, urgent, status: 'queued' as const, step: null, created_at: 1 });
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
 beforeEach(() => {

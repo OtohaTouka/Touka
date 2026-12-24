@@ -105,6 +105,7 @@ from src.utils.turn_notices import (
     NOTICE_PRESENCE_ROUNDS_EXHAUSTED,
     NOTICE_RECORD_IMITATION,
     NOTICE_REFUSAL,
+    NOTICE_REVIEWER_STOPPED,
     NOTICE_ROUNDS_EXHAUSTED,
     NOTICE_SAFETY,
     NOTICE_TOOL_HALLUCINATION,
@@ -744,7 +745,10 @@ def _round_budget(
         lines.append(sse_line(notice))
         return lines, reason
     if _reviewer_stopped(context):
-        return lines, "審查員擋下太多次"
+        reason = "審查員擋下太多次"
+        notice = turn_notice_event(NOTICE_REVIEWER_STOPPED, f"⚠️ {reason}，進行最後總結。")
+        lines.append(sse_line(notice))
+        return lines, reason
     if not rhythm_service.consume_round(request_id, lapse_cap=lapse_cap):
         if lapse_cap is not None and rhythm_service.lapse_used(request_id) >= lapse_cap:
             reason = f"改用沒人在場的規則後，沒人在場的 {lapse_cap} 輪已用完"

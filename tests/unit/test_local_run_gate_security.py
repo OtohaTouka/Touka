@@ -18,8 +18,10 @@ from src.utils.local_bridge_gate import (
     AVAILABILITY_HIDDEN,
     AVAILABILITY_NO_FOLDER,
     AVAILABILITY_NO_LEASE,
+    AVAILABILITY_NOT_CHOSEN,
     AVAILABILITY_OFFERED,
     AVAILABILITY_OLD_HELPER,
+    AVAILABILITY_SHARED_SOUL,
     LOCAL_TURN_KEY,
     LocalTurn,
     local_run_availability,
@@ -49,10 +51,18 @@ def _asked(ctx: dict[str, Any] | None = None, **facts: Any) -> str:
         "human_id": PERSON,
         "helper_version": "0.17.0",
         "lease": LEASE,
-        "has_folder": True,
         "has_other_owner": lambda *_who: False,
+        "folders": lambda *_who: AVAILABILITY_OFFERED,
     } | facts
     return local_run_availability(whole, **given)
+
+
+def _no_folder(*_who: Any) -> str:
+    return AVAILABILITY_NO_FOLDER
+
+
+def _not_chosen(*_who: Any) -> str:
+    return AVAILABILITY_NOT_CHOSEN
 
 
 def test_everything_in_place() -> None:
@@ -82,6 +92,8 @@ def test_everything_in_place() -> None:
 )
 def test_one_thing_about_the_turn_is_off(ctx: dict[str, Any]) -> None:
     assert _asked(ctx) == AVAILABILITY_HIDDEN
+    # 這時連「靈魂還有別的擁有者」也不說
+    assert _asked(ctx, has_other_owner=lambda *_who: True) == AVAILABILITY_HIDDEN
 
 
 @pytest.mark.parametrize(
@@ -90,10 +102,11 @@ def test_one_thing_about_the_turn_is_off(ctx: dict[str, Any]) -> None:
         {"human_id": None},
         {"human_id": "someone"},
         {"helper_version": None},
+        {"helper_version": None, "has_other_owner": lambda *_who: True},
         {"helper_version": "0.16.9", "own_turn": False},
-        {"helper_version": "0.16.9", "has_other_owner": lambda *_who: True},
-        {"has_other_owner": lambda *_who: True},
         {"own_turn": False},
+        {"own_turn": False, "has_other_owner": lambda *_who: True},
+        {"human_id": "someone", "has_other_owner": lambda *_who: True},
         {"request_model": "ToukaGroup"},
     ],
     ids=lambda facts: "-".join(facts),
@@ -102,11 +115,38 @@ def test_one_thing_around_it_is_off(facts: dict[str, Any]) -> None:
     assert _asked(**facts) == AVAILABILITY_HIDDEN
 
 
+def test_a_shared_soul_is_said_before_anything_else() -> None:
+    """去更新小幫手、開租約、開放資料夾都沒有用，不能先叫人做那些."""
+    asked: list[tuple[Any, str]] = []
+
+    def shared(soul: Any, person: str) -> bool:
+        asked.append((soul, person))
+        return True
+
+    for facts in ({}, {"helper_version": "0.16.9"}, {"lease": None}, {"folders": _not_chosen}):
+        assert _asked(has_other_owner=shared, **facts) == AVAILABILITY_SHARED_SOUL
+    assert asked == [(SOUL, PERSON)] * 4
+
+
 def test_what_the_person_can_fix_is_said() -> None:
     for version in ("0.16.9", "new"):
         assert _asked(helper_version=version, lease=None) == AVAILABILITY_OLD_HELPER
-    assert _asked(lease=None, has_folder=False) == AVAILABILITY_NO_LEASE
-    assert _asked(has_folder=False) == AVAILABILITY_NO_FOLDER
+        assert _asked(helper_version=version, folders=_not_chosen) == AVAILABILITY_OLD_HELPER
+    assert _asked(lease=None, folders=_no_folder) == AVAILABILITY_NO_LEASE
+    assert _asked(folders=_no_folder) == AVAILABILITY_NO_FOLDER
+
+
+def test_a_soul_nobody_picked_is_not_told_to_open_a_lease() -> None:
+    """開了租約它還是用不到."""
+    asked: list[tuple[Any, str]] = []
+
+    def folders(soul: Any, person: str) -> str:
+        asked.append((soul, person))
+        return AVAILABILITY_NOT_CHOSEN
+
+    assert _asked(lease=None, folders=folders) == AVAILABILITY_NOT_CHOSEN
+    assert _asked(folders=folders) == AVAILABILITY_NOT_CHOSEN
+    assert asked == [(SOUL, PERSON)] * 2
 
 
 # --- 嚴格查帳號：有任何不確定就是不能跑 ---

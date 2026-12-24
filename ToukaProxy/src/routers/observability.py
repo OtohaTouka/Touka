@@ -3,10 +3,8 @@
 import asyncio
 import json
 import logging
-from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any
-from zoneinfo import ZoneInfo
 
 import psutil
 from fastapi import APIRouter, Depends, Request
@@ -42,7 +40,7 @@ from src.services.mcp_isolation_store import McpIsolationStore
 from src.services.permission_service import permission_service
 from src.services.resource_manager import resource_manager
 from src.utils.soul_tool_selection import TOOL_COMPANIONS
-from src.utils.time_utils import get_current_epoch, get_current_taipei_iso
+from src.utils.time_utils import get_current_taipei_iso
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="", tags=["observability"])
@@ -544,40 +542,3 @@ async def get_proxy_payload_logs(
     """讀取 proxy_payload.log 並解析為結構化 JSON。含實際請求 payload → 僅限管理員／Debugger。"""
     _require_privileged(identity)
     return _read_proxy_payload_logs(limit)
-
-
-@router.get("/monitor/summary")
-async def get_system_monitor_summary():
-    """提供系統運行狀態的綜合彙整"""
-    base_dir = resource_manager.get_base_path()
-
-    # 統計最近一小時的請求量
-    proxy_log = Path(base_dir) / "logs" / "proxy_payload.log"
-    requests_last_hour = 0
-    if Path(proxy_log).exists():
-        try:
-            now_epoch = get_current_epoch()
-            one_hour_ago = datetime.fromtimestamp(now_epoch - 3600, ZoneInfo("Asia/Taipei"))
-            content = resource_manager.read_file_text(proxy_log)
-            if content:
-                for line in reversed(content.splitlines()[-200:]):
-                    try:
-                        data = json.loads(line.strip())
-                        ts = datetime.fromisoformat(data["timestamp"])
-                        if ts.tzinfo is None:
-                            ts = ts.replace(tzinfo=ZoneInfo("Asia/Taipei"))
-                            
-                        if ts > one_hour_ago:
-                            requests_last_hour += 1
-                        else:
-                            break
-                    except Exception:
-                        pass
-        except Exception:
-            pass
-
-    return {
-        "status": "healthy",
-        "requests_last_hour": requests_last_hour,
-        "uptime_seconds": int(get_current_epoch()),  # 簡化，實際應記錄啟動時間
-    }

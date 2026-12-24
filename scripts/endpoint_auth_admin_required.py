@@ -100,6 +100,9 @@ ADMIN_REQUIRED: list[dict[str, str]] = [
     {"method": "get", "path": "/local-bridge/folders"},
     # 配對的人在設定頁拿掉或改成只能讀（ADR-0330 2b）
     {"method": "post", "path": "/local-bridge/folders/revoke"},
+    # 配對的人挑哪些靈魂能用一個開放的資料夾（ADR-0376；拿掉只會縮小，不驗本人驗證）
+    {"method": "post", "path": "/local-bridge/folders/souls"},
+    {"method": "post", "path": "/local-bridge/folders/souls/remove"},
     # 配對的人看小幫手回報的租約、要求結束（協議第 5 版；收回租約不驗本人驗證）
     {"method": "get", "path": "/local-bridge/lease"},
     {"method": "post", "path": "/local-bridge/lease/end"},

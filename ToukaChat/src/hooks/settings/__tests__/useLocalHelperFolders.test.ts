@@ -70,6 +70,18 @@ describe('useLocalHelperFolders（ADR-0330）', () => {
         await waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(2));
     });
 
+    it('內容一樣，重讀到的也是新的一份：畫面靠它知道重讀好了（ADR-0376）', async () => {
+        mockFetch.mockImplementation(() => reply(LISTED));
+        const { result, rerender } = renderHook(({ refresh }) => useLocalHelperFolders(true, refresh), {
+            initialProps: { refresh: 0 },
+        });
+        await waitFor(() => expect(result.current.kind).toBe('loaded'));
+        const before = result.current;
+        rerender({ refresh: 1 });
+        await waitFor(() => expect(result.current).not.toBe(before));
+        expect(result.current).toEqual(before);
+    });
+
     it('讀不到時標失敗', async () => {
         mockFetch.mockImplementation(() => Promise.reject(new Error('down')));
         const { result } = renderHook(() => useLocalHelperFolders(true));

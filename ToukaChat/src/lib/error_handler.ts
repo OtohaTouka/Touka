@@ -158,6 +158,17 @@ export async function getErrorMessage(error: unknown, fallbackCode: ErrorCode = 
 }
 
 /**
+ * 設定值沒存進 .env 時的說明。值被擋下時 FastAPI 的 detail 是清單，裡面有送出的值（可能是金鑰），
+ * 而且放上畫面會讓 React 整頁空白：改說規則。
+ */
+export function envSaveError(body: unknown, fallback: string): string {
+  const detail = (body as { detail?: unknown } | null)?.detail;
+  if (Array.isArray(detail)) return i18n.t("error.config.value_rejected");
+  const message = typeof detail === "string" ? detail : (detail as { message?: unknown } | undefined)?.message;
+  return typeof message === "string" ? message : fallback;
+}
+
+/**
  * 將錯誤記錄到控制台 (遵循 SSOT 規範，不使用硬編碼字串)
  */
 export function logSSOTError(error: unknown, context: string) {

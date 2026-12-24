@@ -12,6 +12,11 @@ const REFUSED_WORDS: Readonly<Record<string, string>> = {
   run_paused: 'no_lease',
   old_helper: 'old_helper',
   no_folder: 'no_folder',
+  shared_soul: 'shared_soul',
+  folder_not_chosen: 'folder_not_chosen',
+  folder_taken: 'folder_taken',
+  folder_paused: 'folder_paused',
+  folders_unknown: 'folders_unknown',
   run_rejected: 'rejected',
   run_no_answer: 'no_answer',
 };

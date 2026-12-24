@@ -290,8 +290,9 @@ export interface paths {
          *     brain_settings／各使用者 owned_agents／identity_map override（兩種寫法）＋任務看板
          *     （ADR-0325）＋統計 ``data/stats/<id>``＋還綁著它的舊對話（取消註冊之後、鎖內解除綁定，自己的
          *     頻道刪掉；ADR-0326 決定 10）＋綁著它的 SNS 機器人（放開鎖之後關掉、停掉，不看名字有沒有人用）
-         *     ＋心跳排程（放開鎖之後；ADR-0326）；統計、對話、機器人、排程沒清成的列進 skipped
-         *     （``stats``、``sessions``、``bots``、``schedules``）。**冪等**——孤兒（空目錄、零註冊）照清、清完
+         *     ＋心跳排程（放開鎖之後；ADR-0326）＋它在電腦上能用的資料夾（ADR-0376）；統計、對話、機器人、
+         *     排程、資料夾沒清成的列進 skipped（``stats``、``sessions``、``bots``、
+         *     ``schedules``、``local_folders``）。**冪等**——孤兒（空目錄、零註冊）照清、清完
          *     agent_id 可重用（直解「建立失敗連清都清不掉」）。記憶 vault 與聊天 sessions 本身由既有的
          *     per-agent 破壞性重置清（刪除前要求記憶已清，用過的靈魂一定先重置；重置會刪掉它的對話）。
          *
@@ -353,8 +354,9 @@ export interface paths {
          *     brain_settings／各使用者 owned_agents／identity_map override（兩種寫法）＋任務看板
          *     （ADR-0325）＋統計 ``data/stats/<id>``＋還綁著它的舊對話（取消註冊之後、鎖內解除綁定，自己的
          *     頻道刪掉；ADR-0326 決定 10）＋綁著它的 SNS 機器人（放開鎖之後關掉、停掉，不看名字有沒有人用）
-         *     ＋心跳排程（放開鎖之後；ADR-0326）；統計、對話、機器人、排程沒清成的列進 skipped
-         *     （``stats``、``sessions``、``bots``、``schedules``）。**冪等**——孤兒（空目錄、零註冊）照清、清完
+         *     ＋心跳排程（放開鎖之後；ADR-0326）＋它在電腦上能用的資料夾（ADR-0376）；統計、對話、機器人、
+         *     排程、資料夾沒清成的列進 skipped（``stats``、``sessions``、``bots``、
+         *     ``schedules``、``local_folders``）。**冪等**——孤兒（空目錄、零註冊）照清、清完
          *     agent_id 可重用（直解「建立失敗連清都清不掉」）。記憶 vault 與聊天 sessions 本身由既有的
          *     per-agent 破壞性重置清（刪除前要求記憶已清，用過的靈魂一定先重置；重置會刪掉它的對話）。
          *
@@ -2405,26 +2407,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/monitor/summary": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get System Monitor Summary
-         * @description 提供系統運行狀態的綜合彙整
-         */
-        get: operations["get_system_monitor_summary_v1_monitor_summary_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/health": {
         parameters: {
             query?: never;
@@ -2663,26 +2645,6 @@ export interface paths {
          * @description 讀取 proxy_payload.log 並解析為結構化 JSON。含實際請求 payload → 僅限管理員／Debugger。
          */
         get: operations["get_proxy_payload_logs_logs_proxy_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/monitor/summary": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get System Monitor Summary
-         * @description 提供系統運行狀態的綜合彙整
-         */
-        get: operations["get_system_monitor_summary_monitor_summary_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -7195,7 +7157,11 @@ export interface paths {
         get: operations["list_waiting_items_v1_ui_sessions__session_id__waiting_get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Clear Waiting Items
+         * @description 清掉看過的（編號到 ``through_id`` 為止）；之後才進來的留著，沒有可清的也回成功.
+         */
+        delete: operations["clear_waiting_items_v1_ui_sessions__session_id__waiting_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -7215,7 +7181,11 @@ export interface paths {
         get: operations["list_waiting_items_ui_sessions__session_id__waiting_get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Clear Waiting Items
+         * @description 清掉看過的（編號到 ``through_id`` 為止）；之後才進來的留著，沒有可清的也回成功.
+         */
+        delete: operations["clear_waiting_items_ui_sessions__session_id__waiting_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -7706,11 +7676,51 @@ export interface paths {
         };
         /**
          * List Folders
-         * @description 配對的人本人看小幫手開放了哪些資料夾（ADR-0330）。以小幫手主視窗為準。
+         * @description 配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂用（ADR-0330、ADR-0376）。
          */
         get: operations["list_folders_v1_local_bridge_folders_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/local-bridge/folders/souls": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Folder Souls
+         * @description 配對的人本人讓這些靈魂也能用這個資料夾（ADR-0376）。放寬，所以要當下驗證。
+         */
+        post: operations["add_folder_souls_v1_local_bridge_folders_souls_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/local-bridge/folders/souls/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove Folder Souls
+         * @description 配對的人本人不讓這些靈魂用這個資料夾；它們在那裡跑的停掉。只能縮小，不要求本人驗證。
+         */
+        post: operations["remove_folder_souls_v1_local_bridge_folders_souls_remove_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8019,11 +8029,51 @@ export interface paths {
         };
         /**
          * List Folders
-         * @description 配對的人本人看小幫手開放了哪些資料夾（ADR-0330）。以小幫手主視窗為準。
+         * @description 配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂用（ADR-0330、ADR-0376）。
          */
         get: operations["list_folders_local_bridge_folders_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/local-bridge/folders/souls": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Folder Souls
+         * @description 配對的人本人讓這些靈魂也能用這個資料夾（ADR-0376）。放寬，所以要當下驗證。
+         */
+        post: operations["add_folder_souls_local_bridge_folders_souls_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/local-bridge/folders/souls/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove Folder Souls
+         * @description 配對的人本人不讓這些靈魂用這個資料夾；它們在那裡跑的停掉。只能縮小，不要求本人驗證。
+         */
+        post: operations["remove_folder_souls_local_bridge_folders_souls_remove_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -10315,6 +10365,11 @@ export interface components {
             ended_at: number | null;
             /** Ended Reason */
             ended_reason: ("closed" | "stopped" | "expired" | "spent" | "manual_mode" | "conversation_changed" | "project_changed" | "account_changed" | "not_allowed" | "other") | null;
+            /**
+             * Expires In Seconds
+             * @description 還有幾秒到期（伺服器算的，畫面不用自己的時鐘比）；已結束是 0.
+             */
+            readonly expires_in_seconds: number;
         };
         /**
          * BackgroundActivity
@@ -12117,10 +12172,10 @@ export interface components {
             executable: boolean;
         };
         /**
-         * LocalFolderList
-         * @description 設定頁看的開放名單。只有 ``ok`` 時才有 ``folders``。
+         * LocalFolderPage
+         * @description 設定頁看的：開放名單、誰能用、還能挑誰.
          */
-        LocalFolderList: {
+        LocalFolderPage: {
             /**
              * State
              * @enum {string}
@@ -12132,12 +12187,33 @@ export interface components {
              */
             exposed: boolean;
             /** Folders */
-            folders?: components["schemas"]["LocalFolderEntry"][] | null;
+            folders?: components["schemas"]["LocalFolderView"][] | null;
             /**
              * Omitted
              * @default 0
              */
             omitted: number;
+            /** Remembered */
+            remembered?: components["schemas"]["LocalFolderRemembered"][];
+            /** Choices */
+            choices?: components["schemas"]["LocalSoulChoice"][];
+            /**
+             * Souls Unreadable
+             * @default false
+             */
+            souls_unreadable: boolean;
+        };
+        /**
+         * LocalFolderRemembered
+         * @description 清單上沒有、但還記得給誰的（沒有開放，或小幫手沒有回報它）；再開放就沿用.
+         */
+        LocalFolderRemembered: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Souls */
+            souls: string[];
         };
         /**
          * LocalFolderReport
@@ -12158,6 +12234,55 @@ export interface components {
             folders: components["schemas"]["LocalFolderEntry"][];
             /** Omitted */
             omitted: number;
+        };
+        /**
+         * LocalFolderSoulsRequest
+         * @description 設定頁給或拿掉靈魂；資料夾用清單上的 ``id`` 指.
+         */
+        LocalFolderSoulsRequest: {
+            /** Id */
+            id: string;
+            /** Souls */
+            souls: string[];
+        };
+        /**
+         * LocalFolderSoulsResult
+         * @description 拿掉之後還有幾個程式沒確認停下來（背景會一直送）.
+         */
+        LocalFolderSoulsResult: {
+            /**
+             * Still Stopping
+             * @default 0
+             */
+            still_stopping: number;
+            /**
+             * Unseen
+             * @default false
+             */
+            unseen: boolean;
+        };
+        /**
+         * LocalFolderView
+         * @description 設定頁的一列：小幫手回報的，加上誰能用.
+         */
+        LocalFolderView: {
+            /** Name */
+            name: string;
+            /** Path */
+            path: string;
+            /** Writable */
+            writable: boolean;
+            /** Usable */
+            usable: boolean;
+            /**
+             * Executable
+             * @default false
+             */
+            executable: boolean;
+            /** Id */
+            id: string;
+            /** Souls */
+            souls: string[];
         };
         /**
          * LocalHelloRequest
@@ -12438,7 +12563,7 @@ export interface components {
          * @description 縮小名單的結果。
          *
          *     ``done`` 才有名稱，拿掉的帶 ``removed``、改成只能讀的帶 ``writable``；``error`` 只有代碼，
-         *     前端照代碼說有沒有改。
+         *     前端照代碼說有沒有改。``souls_kept``：拿掉了，但「給哪些靈魂用」沒清掉（ADR-0376）。
          */
         LocalRevokeResult: {
             /**
@@ -12454,6 +12579,11 @@ export interface components {
             removed?: boolean | null;
             /** Writable */
             writable?: boolean | null;
+            /**
+             * Souls Kept
+             * @default false
+             */
+            souls_kept: boolean;
         };
         /**
          * LocalRunAnswer
@@ -12674,6 +12804,21 @@ export interface components {
             starting: boolean;
             /** Session Id */
             session_id?: string | null;
+        };
+        /**
+         * LocalSoulChoice
+         * @description 可以挑的靈魂。``shared``：還有別的擁有者，不能挑；``missing_tools``：還沒勾的本機工具.
+         */
+        LocalSoulChoice: {
+            /** Id */
+            id: string;
+            /**
+             * Shared
+             * @default false
+             */
+            shared: boolean;
+            /** Missing Tools */
+            missing_tools?: string[];
         };
         /**
          * LoginRequest
@@ -20151,26 +20296,6 @@ export interface operations {
             };
         };
     };
-    get_system_monitor_summary_v1_monitor_summary_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-        };
-    };
     health_check_health_get: {
         parameters: {
             query?: never;
@@ -20451,26 +20576,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_system_monitor_summary_monitor_summary_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
                 };
             };
         };
@@ -27960,6 +28065,41 @@ export interface operations {
             };
         };
     };
+    clear_waiting_items_v1_ui_sessions__session_id__waiting_delete: {
+        parameters: {
+            query: {
+                through_id: number;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_waiting_items_ui_sessions__session_id__waiting_get: {
         parameters: {
             query?: never;
@@ -27978,6 +28118,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WaitingListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_waiting_items_ui_sessions__session_id__waiting_delete: {
+        parameters: {
+            query: {
+                through_id: number;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
                 };
             };
             /** @description Validation Error */
@@ -28844,7 +29019,73 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LocalFolderList"];
+                    "application/json": components["schemas"]["LocalFolderPage"];
+                };
+            };
+        };
+    };
+    add_folder_souls_v1_local_bridge_folders_souls_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalFolderSoulsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalFolderSoulsResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_folder_souls_v1_local_bridge_folders_souls_remove_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalFolderSoulsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalFolderSoulsResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -29310,7 +29551,73 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LocalFolderList"];
+                    "application/json": components["schemas"]["LocalFolderPage"];
+                };
+            };
+        };
+    };
+    add_folder_souls_local_bridge_folders_souls_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalFolderSoulsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalFolderSoulsResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_folder_souls_local_bridge_folders_souls_remove_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalFolderSoulsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalFolderSoulsResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

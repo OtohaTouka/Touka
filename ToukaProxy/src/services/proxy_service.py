@@ -10,6 +10,7 @@ from typing import Any
 from src.core.exceptions import ErrorCode, ToukaException
 from src.middleware.layers.dev_channel import DevChannelLayer
 from src.middleware.layers.hooks import HookLayer
+from src.middleware.layers.local_folders import LocalFoldersLayer
 from src.middleware.layers.monitor import turn_session_id
 from src.models.identity import AgentIdentity
 from src.services import human_voice
@@ -46,6 +47,7 @@ pipeline = ProxyPipeline([
     SoulLayer(),        # Level 1 靈魂注入
     SkillLayer(),
     ToolLayer(),
+    LocalFoldersLayer(),  # ADR-0376：這個靈魂能用電腦上的哪些資料夾
     DevChannelLayer(),  # ADR-0335：有沒看的開發者公告時附一行提醒（暫時功能）
 ])
 

@@ -34,6 +34,7 @@ from src.utils.presence import (
     TURN_BREAKER_SCOPE,
     TURN_PRESENCE,
 )
+from src.utils.turn_notices import NOTICE_REVIEWER_STOPPED
 
 from tests.support.away import (
     CHAT,
@@ -573,6 +574,7 @@ async def test_a_tripped_reviewer_ends_the_turn_under_a_permit(run: AwayRun) -> 
     await run.go(6, **{TURN_BREAKER_SCOPE: scope})
     assert len(run.ran) == 3 and run.sent == 5
     assert run.stopped is None and not run.capped()
+    assert len(run.progress(NOTICE_REVIEWER_STOPPED)) == 1
 
 
 async def test_opening_after_it_tripped_goes_on(run: AwayRun) -> None:
@@ -603,6 +605,7 @@ async def test_without_a_permit_a_tripped_reviewer_does_not_end_the_turn(
         run.at[1] = _out
     await run.go(4, **{TURN_BREAKER_SCOPE: scope})
     assert len(run.ran) == 4 and scope.main.consecutive == 3
+    assert run.progress(NOTICE_REVIEWER_STOPPED) == []
 
 
 async def test_a_subagent_is_not_ended_by_blocked_commands(run: AwayRun) -> None:

@@ -491,8 +491,9 @@ async def delete_soul(
     brain_settings／各使用者 owned_agents／identity_map override（兩種寫法）＋任務看板
     （ADR-0325）＋統計 ``data/stats/<id>``＋還綁著它的舊對話（取消註冊之後、鎖內解除綁定，自己的
     頻道刪掉；ADR-0326 決定 10）＋綁著它的 SNS 機器人（放開鎖之後關掉、停掉，不看名字有沒有人用）
-    ＋心跳排程（放開鎖之後；ADR-0326）；統計、對話、機器人、排程沒清成的列進 skipped
-    （``stats``、``sessions``、``bots``、``schedules``）。**冪等**——孤兒（空目錄、零註冊）照清、清完
+    ＋心跳排程（放開鎖之後；ADR-0326）＋它在電腦上能用的資料夾（ADR-0376）；統計、對話、機器人、
+    排程、資料夾沒清成的列進 skipped（``stats``、``sessions``、``bots``、
+    ``schedules``、``local_folders``）。**冪等**——孤兒（空目錄、零註冊）照清、清完
     agent_id 可重用（直解「建立失敗連清都清不掉」）。記憶 vault 與聊天 sessions 本身由既有的
     per-agent 破壞性重置清（刪除前要求記憶已清，用過的靈魂一定先重置；重置會刪掉它的對話）。
 
@@ -551,6 +552,7 @@ async def delete_soul(
             raise ToukaException(ErrorCode.SOUL_VAULT_ERROR)
         # 統計（ADR-0326）：刪不掉不擋，列進 skipped；建立同名靈魂時會再清一次
         stats_removed = agent_leftovers.remove_stats_on_soul_delete(identity)
+        folders_forgotten = await agent_leftovers.forget_folders_on_soul_delete(identity)
         storage = soul_io.purge_soul_storage(soul_id)
         failed = _unregister_soul(identity)
         # 舊對話（ADR-0326 決定 10）：取消註冊之後、還在鎖內，只動本機資料庫。正常流程下重置已經
@@ -564,6 +566,8 @@ async def delete_soul(
     skipped = [f"{base}:{status}" for base, status in storage.items() if status != "removed"]
     if not stats_removed:
         skipped.append("stats")
+    if not folders_forgotten:
+        skipped.append("local_folders")
     if not sessions_released:
         skipped.append("sessions")
     skipped.extend(after_delete)

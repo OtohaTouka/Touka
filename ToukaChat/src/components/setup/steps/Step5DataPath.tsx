@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { Loader2 } from 'lucide-react';
 import { SetupStatus } from '@/hooks/useSetupStatus';
 import { getActiveProxyUrl, fetchTouka } from '@/lib/connections';
-import { logSSOTError } from '@/lib/error_handler';
+import { envSaveError, logSSOTError } from '@/lib/error_handler';
 
 interface Props {
   status: SetupStatus | null;
@@ -38,11 +38,7 @@ export function Step5DataPath({ status, onNext }: Props) {
       });
       if (!res.ok) {
         const d = await res.json().catch(() => ({}));
-        // ToukaException 的 detail 為物件 {message,…}；FastAPI 預設為字串——兩者皆容忍，
-        // 避免 setError(物件) 導致 React 崩潰。
-        const detail = d?.detail;
-        const msg = (typeof detail === "string" ? detail : detail?.message) ?? t("setup.step5.errors.save_failed");
-        setError(msg);
+        setError(envSaveError(d, t("setup.step5.errors.save_failed")));
         return;
       }
       onNext();
