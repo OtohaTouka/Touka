@@ -99,9 +99,12 @@ export function ConnectionsTab({ isSystemRefreshing, onRefresh }: Props) {
                 key={editing ? editing.id : 'add'}
                 onAdd={addConnection}
                 editing={editing}
-                onSave={(id, draft, changeKey) => {
-                    updateConnection(id, draft, changeKey);
-                    setEditing(null);
+                inUse={editing?.id === activeId}
+                onSave={async (id, draft, changeKey) => {
+                    // 沒存成就留著表單，剛打的金鑰不用重打；等的時候改去編輯別條的話，不關別條的。
+                    if (await updateConnection(id, draft, changeKey)) {
+                        setEditing(cur => cur?.id === id ? null : cur);
+                    }
                 }}
                 onCancelEdit={() => setEditing(null)}
             />

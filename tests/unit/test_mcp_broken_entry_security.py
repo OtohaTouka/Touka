@@ -284,7 +284,7 @@ def test_one_bad_value_does_not_clear_the_other_keys(path: Path, client: TestCli
     reply = client.post("/mcp/ui/config", json={"mcpServers": {"broken": stale}})
 
     assert reply.status_code == 200, reply.text
-    assert saved(path)["broken"]["env"] == {"TOKEN": HIDDEN, "PORT": ""}
+    assert saved(path)["broken"]["env"] == {"TOKEN": HIDDEN, "PORT": "80"}
 
 
 @pytest.mark.parametrize("sent", ["another", "itself"])

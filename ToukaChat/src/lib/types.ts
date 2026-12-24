@@ -165,6 +165,7 @@ export interface McpServerStatus {
 }
 
 export type McpHubServer = components["schemas"]["MCPHubServerItem"];
+export type ConnectionsSaved = components["schemas"]["ConnectionsSaved"];
 export type McpConfigSaveResponse = components["schemas"]["McpConfigSaveResponse"];
 export type InvalidMcpServer = components["schemas"]["InvalidMcpServer"];
 export type McpIsolationView = components["schemas"]["McpIsolationView"];

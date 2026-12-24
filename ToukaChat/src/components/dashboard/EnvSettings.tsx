@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback } from "react";
 import {
     Save, RefreshCw, AlertTriangle,
     CheckCircle, Database, History,
-    Clock, FileArchive, Zap, Trash2, HardDrive, Key, Download, Lock
+    Clock, FileArchive, Zap, Trash2, HardDrive, Key, Download, Lock, Loader2
 } from "lucide-react";
 import { toast } from "sonner";
 import { useTranslation, Trans } from "react-i18next";
@@ -60,6 +60,8 @@ export function EnvSettings() {
     // P2（ADR-0108）：加密下載——下載前設密碼短語，後端即時加密成 WinZip-AES-256 zip。
     const [downloadTarget, setDownloadTarget] = useState<string | null>(null);
     const [downloadPassphrase, setDownloadPassphrase] = useState("");
+    const [downloadPassword, setDownloadPassword] = useState("");
+    const [isDownloading, setIsDownloading] = useState(false);
     // P3（ADR-0109）：自動備份排程。
     const [schedule, setSchedule] = useState<BackupSchedule | null>(null);
     const [isSavingSchedule, setIsSavingSchedule] = useState(false);
@@ -169,15 +171,29 @@ export function EnvSettings() {
         }
     };
 
-    const handleDownload = async (filename: string, passphrase: string) => {
+    const closeDownload = () => {
+        setDownloadTarget(null);
+        setDownloadPassphrase("");
+        setDownloadPassword("");
+    };
+
+    // 加密好、開始傳就關視窗，檔案在背景收；失敗時密語留著，只清掉登入密碼。
+    const handleDownload = async (filename: string) => {
+        setIsDownloading(true);
         const proxyUrl = getActiveProxyUrl();
         try {
             const res = await fetchTouka(proxyUrl, `/v1/system/backups/${filename}/download`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ passphrase }),
+                body: JSON.stringify({
+                    passphrase: downloadPassphrase, current_password: downloadPassword,
+                }),
+            }).finally(() => {
+                setDownloadPassword("");
+                setIsDownloading(false);
             });
             if (res.ok) {
+                closeDownload();
                 const blob = await res.blob();
                 const url = URL.createObjectURL(blob);
                 const a = document.createElement("a");
@@ -551,11 +567,11 @@ export function EnvSettings() {
                 </DialogContent>
             </Dialog>
 
-            {/* P2（ADR-0108）：加密下載對話框——設密碼短語（≥8）後後端即時加密串流。 */}
-            <Dialog open={!!downloadTarget} onOpenChange={(o) => { if (!o) { setDownloadTarget(null); setDownloadPassphrase(""); } }}>
+            {/* P2（ADR-0108）：加密下載對話框——設密碼短語（≥12）並重打登入密碼，後端即時加密串流。 */}
+            <Dialog open={!!downloadTarget} onOpenChange={(o) => { if (!o && !isDownloading) closeDownload(); }}>
                 <DialogContent
                     overlayClassName="bg-background/60 backdrop-blur-md"
-                    className="bg-card border border-border rounded-3xl p-8 max-w-md w-full shadow-2xl space-y-6"
+                    className="bg-card border border-border rounded-3xl p-8 max-w-md w-full max-h-[85vh] overflow-y-auto shadow-2xl space-y-6"
                 >
                     <div className="flex items-center gap-4 text-primary">
                         <div className="w-12 h-12 rounded-2xl bg-primary/10 flex items-center justify-center">
@@ -575,6 +591,7 @@ export function EnvSettings() {
                         <input
                             id="download-pw"
                             type="password"
+                            autoComplete="new-password"
                             value={downloadPassphrase}
                             onChange={(e) => setDownloadPassphrase(e.target.value)}
                             placeholder={t("dashboard.env_settings.download_passphrase_placeholder")}
@@ -582,29 +599,41 @@ export function EnvSettings() {
                         />
                     </div>
 
+                    <div className="space-y-1.5">
+                        <label htmlFor="download-login-pw" className="flex items-center gap-1.5 text-xs font-bold text-muted-foreground">
+                            <Lock className="w-3 h-3" /> {t("dashboard.env_settings.download_password_label")}
+                        </label>
+                        <input
+                            id="download-login-pw"
+                            type="password"
+                            autoComplete="current-password"
+                            value={downloadPassword}
+                            onChange={(e) => setDownloadPassword(e.target.value)}
+                            className="w-full bg-background border border-input rounded-xl px-4 py-2.5 text-sm outline-none focus:ring-2 focus:ring-primary/50 transition-all"
+                        />
+                    </div>
+
                     <div className="grid grid-cols-2 gap-3 pt-2">
                         <button
-                            onClick={() => { setDownloadTarget(null); setDownloadPassphrase(""); }}
-                            className="py-3 rounded-xl text-xs font-black uppercase tracking-widest border border-border hover:bg-accent transition-colors"
+                            onClick={closeDownload}
+                            disabled={isDownloading}
+                            className="py-3 rounded-xl text-xs font-black uppercase tracking-widest border border-border hover:bg-accent transition-colors disabled:opacity-50"
                         >
                             {t("dashboard.env_settings.cancel")}
                         </button>
                         <button
-                            onClick={() => {
-                                if (downloadTarget) handleDownload(downloadTarget, downloadPassphrase);
-                                setDownloadTarget(null);
-                                setDownloadPassphrase("");
-                            }}
-                            disabled={downloadPassphrase.length < 12}
-                            className="bg-primary-button py-3 text-primary-foreground shadow-lg shadow-primary/20 transition-all rounded-xl text-xs font-black uppercase tracking-widest hover:opacity-90 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
+                            onClick={() => { if (downloadTarget) handleDownload(downloadTarget); }}
+                            disabled={isDownloading || downloadPassphrase.length < 12 || !downloadPassword}
+                            className="flex items-center justify-center gap-2 bg-primary-button py-3 text-primary-foreground shadow-lg shadow-primary/20 transition-all rounded-xl text-xs font-black uppercase tracking-widest hover:opacity-90 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
                         >
+                            {isDownloading && <Loader2 size={14} className="animate-spin" />}
                             {t("dashboard.env_settings.download_action")}
                         </button>
                     </div>
                 </DialogContent>
             </Dialog>
 
-            {/* ADR-0112：設定快照（可攜、零機密的設定匯入／匯出）*/}
+            {/* ADR-0112：設定快照（可攜、金鑰遮掉的設定匯入／匯出）*/}
             <SettingsSnapshotCard />
         </div>
     );

@@ -15,6 +15,7 @@ vi.mock('@/lib/error_handler', async importOriginal => ({
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), loading: vi.fn(), dismiss: vi.fn() } }));
 
 import { fetchTouka, getActiveProxyUrl } from '@/lib/connections';
+import { logSSOTError } from '@/lib/error_handler';
 import { toast } from 'sonner';
 import { useConnectionSettings } from '../useConnectionSettings';
 
@@ -98,6 +99,88 @@ describe('設定檔讀不出來（ADR-0361）', () => {
         await act(async () => { await result.current.saveConnections([conn]); });
 
         expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('connections.json'));
+    });
+});
+
+describe('存檔時金鑰沒跟過去（ADR-0361 決定 14 修訂）', () => {
+    const keyed = { ...conn, apiKey: '••••••••' };
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mockProxyUrl.mockReturnValue('');
+        window.localStorage.setItem('touka_connections', JSON.stringify([keyed]));
+    });
+    /** 存檔回 `saved`；之後的模型刷新、讀回清單、讀狀態由 `after` 決定。 */
+    const backend = (saved: () => Response, after: (path: string) => Promise<Response>) =>
+        mockFetch.mockImplementation(async (_u: string, path: string, init?: RequestInit) =>
+            path === '/v1/ui/connections' && init?.method === 'POST' ? saved() : after(path));
+    const moved = { ...conn, name: 'B', url: 'http://b' };
+
+    it('後端要求重填（409）：說出是哪條連線，回 false，畫面還原', async () => {
+        backend(
+            () => refusal('SECRET_REENTRY_REQUIRED', { names: 'a, b' }),
+            async () => new Response('[]'));
+        const { result } = renderHook(() => useConnectionSettings());
+
+        let ok = true;
+        await act(async () => { ok = await result.current.updateConnection('c1', moved, false); });
+
+        expect(ok).toBe(false);
+        expect(toast.error).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('「a, b」'));
+        expect(result.current.connections).toEqual([keyed]);
+    });
+
+    it('存好了但有連線沒有金鑰：提醒是哪幾條', async () => {
+        backend(
+            () => new Response(JSON.stringify({ keys_missing: ['公司的', '家裡的'] })),
+            async () => new Response('[]'));
+        const { result } = renderHook(() => useConnectionSettings());
+
+        let ok = false;
+        await act(async () => { ok = await result.current.updateConnection('c1', moved, true); });
+
+        expect(ok).toBe(true);
+        expect(toast.warning).toHaveBeenCalledExactlyOnceWith(
+            '已存檔，但這些連線沒有金鑰：公司的, 家裡的。用得到的話，請按編輯重新填。');
+        expect(toast.success).not.toHaveBeenCalled();
+        expect(toast.error).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['模型刷新沒有回應', '/v1/models/refresh'],
+        ['讀回清單沒有回應', '/v1/ui/connections'],
+        ['讀狀態沒有回應', '/v1/ui/connections/status'],
+    ])('後端已存好，只是%s：仍算存檔成功，不還原', async (_name, down) => {
+        backend(
+            () => new Response(JSON.stringify({ status: 'success', keys_missing: [] })),
+            async path => {
+                if (path === down) throw new Error('down');
+                return new Response('[]');
+            });
+        const { result } = renderHook(() => useConnectionSettings());
+
+        let ok = false;
+        await act(async () => { ok = await result.current.updateConnection('c1', moved, true); });
+
+        expect(ok).toBe(true);
+        expect(result.current.connections).toEqual([{ ...moved }]);
+        expect(toast.error).not.toHaveBeenCalled();
+        expect(toast.success).toHaveBeenCalledTimes(1);
+        expect(logSSOTError).toHaveBeenCalled(); // 沒有不聲不響
+    });
+
+    it('換 Touka 網址還沒確認：回 false，表單才會留著', async () => {
+        const proxy = { ...conn, id: 'p', provider: 'proxy', protocol: 'proxy', url: '' };
+        window.localStorage.setItem('touka_connections', JSON.stringify([proxy]));
+        const { result } = renderHook(() => useConnectionSettings());
+
+        let ok = true;
+        await act(async () => {
+            const draft = { ...proxy, url: 'http://other:8000' };
+            ok = await result.current.updateConnection('p', draft, false);
+        });
+
+        expect(ok).toBe(false);
+        expect(mockFetch).not.toHaveBeenCalled();
     });
 });
 

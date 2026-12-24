@@ -107,6 +107,7 @@ from src.services.mcp_isolation_store import McpIsolationStore, bound_of
 from src.services.permission_service import permission_service
 from src.utils.async_db import session_service
 from src.utils.mcp_secrets import redact_values, sanitize_diagnostic, secret_values
+from src.utils.stored_credentials import entry_secrets
 from src.utils.task_utils import spawn_logged
 from src.utils.time_utils import get_current_epoch, get_monotonic_ms
 
@@ -1590,13 +1591,13 @@ class ProtocolManager:
             )
 
     def _sanitize_for(self, name: str, msg: str) -> str:
-        """脫敏（供回傳前端）：先遮罩該伺服器 env 的實際值（公開工具網址除外），
+        """脫敏（供回傳前端）：先遮罩該伺服器設定裡的實值，再套用通用路徑/token backstop。
 
-        再套用通用路徑/token backstop。env 值才是真正會被傳進子進程、最可能洩漏的機密。
+        實值是 env（公開工具網址除外）、寫死的標頭與帶金鑰的參數（``entry_secrets``）。
         """
         cfg = self.registry.get_server(name)
-        values = self._launch_secrets.get(name, set()) | set(
-            secret_values(cfg.env or {}) if cfg else ()
+        values = self._launch_secrets.get(name, set()) | (
+            entry_secrets(cfg.model_dump()) if cfg else set()
         )
         return sanitize_diagnostic(redact_values(msg or "", values))
 

@@ -4,6 +4,7 @@ import { Terminal, ShieldAlert, Key, Check, X, Loader2 } from "lucide-react";
 import { useTranslation, Trans } from "react-i18next";
 
 import { McpHubServer } from "@/lib/types";
+import type { dropsOldCredentials } from "@/lib/mcp_version";
 import {
     Dialog,
     DialogContent,
@@ -14,8 +15,8 @@ import {
 interface McpInstallModalProps {
     isOpen: boolean;
     server: McpHubServer | null;
-    /** 已經裝過同名的，但先前填的金鑰不會沿用：要說，不然更新後就連不上了 */
-    dropsCredentials: boolean;
+    /** 已經裝過同名的，但先前填的金鑰不會沿用的原因：要說，不然更新後就連不上了 */
+    dropsCredentials: ReturnType<typeof dropsOldCredentials>;
     onClose: () => void;
     onConfirm: (envVars: Record<string, string>) => Promise<void>;
 }
@@ -91,7 +92,9 @@ export function McpInstallModal({
 
                         {dropsCredentials && (
                             <p role="note" className="rounded-2xl border border-status-warning/30 bg-status-warning/10 p-4 text-xs leading-relaxed text-foreground">
-                                {t('modals.mcp_install_modal.credentials_dropped')}
+                                {t(dropsCredentials === 'moved'
+                                    ? 'modals.mcp_install_modal.credentials_moved'
+                                    : 'modals.mcp_install_modal.credentials_dropped')}
                             </p>
                         )}
 

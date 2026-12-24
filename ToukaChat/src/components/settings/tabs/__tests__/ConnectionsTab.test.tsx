@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, onTestFinished } from 'vitest';
+import { act, render, screen, fireEvent } from '@testing-library/react';
 import React from 'react';
 import { ConnectionsTab } from '../ConnectionsTab';
 
@@ -48,6 +48,24 @@ describe('ConnectionsTab (Baseline)', () => {
         fireEvent.click(screen.getByRole('button', { name: '重新讀取' }));
 
         expect(mockUseConnectionSettings.fetchConnections).toHaveBeenCalledTimes(1);
+    });
+
+    it('編輯的是不是正在連的 Touka，表單的說明不同', () => {
+        const { connections } = mockUseConnectionSettings;
+        const touka = (id: string, name: string, url: string) =>
+            ({ id, name, url, enabled: true, protocol: 'openai', provider: 'proxy', apiKey: '••••••••' });
+        Object.assign(mockUseConnectionSettings, { connections: [
+            touka('local-default', 'Home', 'http://localhost:8000'), touka('conn-9', 'Office', 'http://office:8000'),
+        ] });
+        onTestFinished(() => { Object.assign(mockUseConnectionSettings, { connections }); });
+        render(<ConnectionsTab isSystemRefreshing={false} onRefresh={() => {}} />);
+        const noteOf = (name: string, url: string) => {
+            fireEvent.click(screen.getByRole('button', { name: `編輯連線 ${name}` }));
+            fireEvent.change(screen.getByDisplayValue(url), { target: { value: 'http://new.lan:8000' } });
+            return screen.getByRole('note').textContent;
+        };
+        expect(noteOf('Home', 'http://localhost:8000')).toContain('這個瀏覽器正在連的 Touka');
+        expect(noteOf('Office', 'http://office:8000')).toContain('存著的網址和金鑰都不會變');
     });
 
     it('「刷新系統資訊」也重讀這一頁，錯誤才會消失（ADR-0361）', () => {
@@ -104,6 +122,47 @@ describe('ConnectionsTab (Baseline)', () => {
         fireEvent.click(editBtn);
         // 表單切換為編輯模式，標題顯示「編輯中：…」
         expect(screen.getByText(/編輯中/)).toBeDefined();
+    });
+
+    describe('編輯後按儲存：等結果，成功才關表單', () => {
+        const KEY = 'key-typed-in-the-form';
+        const keyInput = () => document.querySelector<HTMLInputElement>('input[type="password"]');
+        /** 改 Alpha 的名稱與金鑰後按儲存；回傳「後端回了」。 */
+        function saveAlpha(): (saved: boolean) => Promise<void> {
+            let answer: (saved: boolean) => void = () => {};
+            mockUseConnectionSettings.updateConnection.mockImplementation(
+                () => new Promise<boolean>(resolve => { answer = resolve; }));
+            render(<ConnectionsTab isSystemRefreshing={false} onRefresh={() => {}} />);
+            fireEvent.click(screen.getAllByRole('button', { name: /編輯連線/i })[0]);
+            fireEvent.change(screen.getAllByRole('textbox')[0], { target: { value: 'Alpha 2' } });
+            fireEvent.click(screen.getByRole('checkbox', { name: '更換 API Key' }));
+            fireEvent.change(keyInput()!, { target: { value: KEY } });
+            fireEvent.click(screen.getByRole('button', { name: '儲存變更' }));
+            return async saved => { await act(async () => { answer(saved); }); };
+        }
+
+        it('失敗：表單還在，剛打的內容沒掉', async () => {
+            const backendSays = saveAlpha();
+            expect(screen.getByText(/編輯中/)).toBeDefined(); // 還沒有結果，不能先關
+            await backendSays(false);
+            expect(screen.getByText(/編輯中/)).toBeDefined();
+            expect(screen.getByDisplayValue('Alpha 2')).toBeDefined();
+            expect(keyInput()?.value).toBe(KEY);
+        });
+
+        it('成功：表單關掉，金鑰不留著', async () => {
+            const backendSays = saveAlpha();
+            await backendSays(true);
+            expect(screen.queryByText(/編輯中/)).toBeNull();
+            expect(keyInput()?.value).toBe('');
+        });
+
+        it('等的時候改去編輯另一條：先前那條存好了，不會關掉現在這條', async () => {
+            const backendSays = saveAlpha();
+            fireEvent.click(screen.getAllByRole('button', { name: /編輯連線/i })[1]);
+            await backendSays(true);
+            expect(screen.getByText(/編輯中.*Beta/)).toBeDefined();
+        });
     });
 
     it('displays refreshing state on system info button', () => {

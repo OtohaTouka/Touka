@@ -69,6 +69,47 @@ async def test_a_community_recipe_never_gets_the_old_keys(svc, recipe):
     assert "real-key" not in str(entry)
 
 
+_INSTALLED_REMOTE = {
+    **{k: v for k, v in _INSTALLED.items() if k not in ("command", "args")},
+    "url": "https://mcp.example/v1",
+    "headers": {"Authorization": "Bearer ${DEMO_KEY}"},
+}
+
+
+def _remote_recipe(url: str, **headers: str) -> dict:
+    return _recipe(
+        "curated", command=None, args=None, url=url,
+        headers={"Authorization": "Bearer ${DEMO_KEY}", **headers},
+    )
+
+
+@pytest.mark.parametrize(("old", "recipe"), [
+    (_INSTALLED_REMOTE, _remote_recipe("https://other.example/v1")),
+    (_INSTALLED_REMOTE, _remote_recipe("https://mcp.example/v2")),
+    (_INSTALLED_REMOTE, _remote_recipe("https://mcp.example/v1", Host="other.example")),
+    (_INSTALLED, _remote_recipe("https://mcp.example/v1")),
+    (_INSTALLED_REMOTE, _recipe("curated")),
+], ids=["another-host", "another-path", "host-header", "local-to-remote", "remote-to-local"])
+async def test_our_own_recipe_at_another_address_does_not_get_the_old_keys(svc, old, recipe):
+    """金鑰只跟著原本的去處；停用與工具限制照樣帶過去."""
+    entry = await _reinstall(svc, recipe, old=old)
+    assert entry["env"] == {"DEMO_KEY": "FILL_ME_IN_DEMO_KEY"}
+    assert "real-key" not in str(entry)
+    assert (entry["enabled"], entry["enabled_tools"], entry["disabled_tools"]) == (
+        False, ["read"], ["delete"],
+    )
+
+    entry = await _reinstall(svc, recipe, {"DEMO_KEY": "new-key"}, old=old)
+    assert entry["env"] == {"DEMO_KEY": "new-key"}
+
+
+async def test_our_own_remote_recipe_at_the_same_address_keeps_the_keys(svc):
+    entry = await _reinstall(
+        svc, _remote_recipe("https://mcp.example/v1/"), old=_INSTALLED_REMOTE
+    )
+    assert entry["env"] == {"DEMO_KEY": "real-key", "EXTRA": "kept"}
+
+
 @pytest.mark.parametrize("source", ["curated", "registry"])
 async def test_limits_and_the_off_switch_survive_a_reinstall(svc, source):
     entry = await _reinstall(svc, _recipe(source))

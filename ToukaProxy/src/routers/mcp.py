@@ -4,6 +4,7 @@
 """
 
 import asyncio
+import json
 import logging
 import re
 from pathlib import Path
@@ -92,7 +93,12 @@ from src.utils.mcp_origin import (
 )
 from src.utils.mcp_remote import validate_remote_url
 from src.utils.mcp_security import is_command_safe
-from src.utils.secrets import is_masked, mask_value
+from src.utils.stored_credentials import (
+    has_masks,
+    mask_mcp_entry,
+    mcp_secret_would_move,
+    restore_masked,
+)
 from src.utils.time_utils import get_current_epoch
 
 if TYPE_CHECKING:
@@ -144,8 +150,8 @@ class MCPServerItem(BaseModel):
     command: str | None = None
     args: list[str] = []
     env: dict[str, str] | None = None
-    # remote 形狀（streamable HTTP，ADR-0192）：憑證留在 env、header 以 ${VAR} 引用，
-    # 故 headers 本身非機密、無須比照 env 做遮罩回填。
+    # remote 形狀（streamable HTTP，ADR-0192）：憑證留在 env、header 以 ${VAR} 引用；
+    # 寫死在 headers 的值比照 env 遮罩與補回，只有純 ${VAR} 看得到。
     url: str | None = None
     headers: dict[str, str] | None = None
     enabled: bool = True
@@ -679,20 +685,20 @@ async def get_server_prompt(
 
 
 def _redact_env(config_dict: dict[str, Any]) -> dict[str, Any]:
-    """GET write-only：遮罩 mcpServers 各 server 的 env secret 類值（非機密鍵維持明文）。"""
-    for server in (config_dict.get("mcpServers") or {}).values():
-        env = server.get("env")
-        if isinstance(env, dict):
-            server["env"] = {k: mask_value(k, v) for k, v in env.items()}
+    """GET write-only：各 server 像金鑰的 env 與寫死的 header 換成遮罩（其他維持明文）。"""
+    servers = config_dict.get("mcpServers") or {}
+    for name, server in servers.items():
+        servers[name] = mask_mcp_entry(server, for_export=False)
     return config_dict
 
 
 def _preserve_masked_env(
-    incoming: dict[str, Any], existing_servers: dict[str, Any]
+    incoming: dict[str, Any], existing_servers: dict[str, Any], *, human: bool = False
 ) -> dict[str, Any]:
     """POST write-only：還原前端不應竄改的磁碟既值。
 
-    - 遮罩佔位的 env 值 → 還原為磁碟既值（sentinel 永不落盤）。
+    - 遮罩佔位的 env 與 header 值 → 還原為磁碟既值（sentinel 永不落盤）。會交給別的對象
+      （``mcp_secret_would_move``）或找不到既值時整份拒絕，一次列完（ADR-0361 決定 14 修訂）。
     - ``vault_jail_arg``（per-agent 隔離政策）→ 前端未回傳（None）時自磁碟還原，避免一次設定
       存檔就把隔離政策清掉（複審 High：jail fails open on routine save）。
     - ``enabled_tools``／``disabled_tools``（ADR-0195 軸 A 工具治理）→ 同理由還原：任何不認得
@@ -701,15 +707,19 @@ def _preserve_masked_env(
     - P6 cache/listener/header/icon/telemetry 政策同樣是 installation 安全設定；舊前端未回傳
       時必須保留，不能因日常存檔重置成預設。
     """
+    refused: set[str] = set()
     for name, server in (incoming.get("mcpServers") or {}).items():
         old = existing_servers.get(name) or {}
         preserved = mcp_tool_policy.carry_over_policy(server, old)
         server.clear()
         server.update(preserved)
-        env = server.get("env")
-        if isinstance(env, dict):
-            old_env = old.get("env") or {}
-            server["env"] = {k: (old_env.get(k, "") if is_masked(v) else v) for k, v in env.items()}
+        if has_masks(server) and mcp_secret_would_move(old, server, human=human):
+            refused.add(name)
+        for part in ("env", "headers"):
+            if isinstance(server.get(part), dict):
+                server[part], gone = restore_masked(server[part], old.get(part) or {})
+                if gone:
+                    refused.add(name)
         if not server.get("vault_jail_arg") and old.get("vault_jail_arg"):
             server["vault_jail_arg"] = old["vault_jail_arg"]
         if server.get("enabled_tools") is None and old.get("enabled_tools") is not None:
@@ -728,16 +738,20 @@ def _preserve_masked_env(
         ):
             if field not in server and field in old:
                 server[field] = old[field]
+    if refused:
+        raise ToukaException(ErrorCode.SECRET_REENTRY_REQUIRED, names=", ".join(sorted(refused)))
     return incoming
 
 
 def _prepare_config_for_save(
     config: MCPConfigResponse,
     existing_servers: dict[str, Any],
+    *,
+    human: bool = False,
 ) -> dict[str, Any]:
     """保留 wire 未明示欄位；避免 Pydantic 預設值覆寫磁碟既有政策。"""
     incoming = config.model_dump(exclude_unset=True, include={"mcpServers"})
-    return _preserve_masked_env(incoming, existing_servers)
+    return _preserve_masked_env(incoming, existing_servers, human=human)
 
 
 @router.get("/ui/config", response_model=McpConfigView)
@@ -754,7 +768,7 @@ async def get_mcp_config(
     document = config_document.read_for_update(get_mcp_config_path(), _check_page_shape)
     understood, invalid = _split_servers(document.get("mcpServers", {}))
     servers = {name: item.model_dump() for name, item in understood.items()}
-    # P1：回傳前遮罩 env secret 類值（已設定不洩漏內容；write-only）。
+    # P1：回傳前遮罩 env 與 header 的金鑰（已設定不洩漏內容；write-only）。
     return {**_redact_env({"mcpServers": servers}), "invalid_servers": list(invalid.values())}
 
 
@@ -788,6 +802,7 @@ def _before_repair(name: str, entry: dict[str, Any]) -> dict[str, Any]:
     """送來同名的一台要修好它時，當作「原本的」條目。
 
     要帶過去的欄位寫錯型別就拒絕存檔：當成沒有的話，停用的工具會被打開（ADR-0361）。
+    env 與 headers 裡寫成數字或布林的值轉成文字留著，不然補不回來會擋住整份存檔。
     """
     try:
         MCPServerItem.model_validate(entry)
@@ -797,9 +812,16 @@ def _before_repair(name: str, entry: dict[str, Any]) -> dict[str, Any]:
             if field in MCPServerItem.model_fields and field not in _FROM_THE_PAGE:
                 where = config_document.place(("mcpServers", name, *error["loc"]))
                 raise config_document.unreadable(get_mcp_config_path(), where) from None
-    env = entry.get("env")
-    strings = {k: v for k, v in env.items() if isinstance(v, str)} if isinstance(env, dict) else {}
-    return {**entry, "env": strings}
+    texts = {
+        part: {
+            k: v if isinstance(v, str) else json.dumps(v)
+            for k, v in entry[part].items()
+            if isinstance(v, str | int | float)
+        }
+        for part in ("env", "headers")
+        if isinstance(entry.get(part), dict)
+    }
+    return {**entry, "env": {}, "headers": {}, **texts}
 
 
 def _is_human_requester(identity: AgentIdentity) -> bool:
@@ -846,12 +868,13 @@ async def save_mcp_config(
         for name in invalid
         if name in config.mcpServers and isinstance(on_disk[name], dict)
     }
-    # P1 write-only：收到的遮罩佔位 env 還原為磁碟既值（sentinel 永不落盤）。
-    incoming = _prepare_config_for_save(config, existing_servers).get("mcpServers") or {}
+    # P1 write-only：遮罩佔位還原為磁碟既值；不能還原就在寫任何一個檔之前拒絕。
+    human = _is_human_requester(identity)
+    prepared = _prepare_config_for_save(config, existing_servers, human=human)
+    incoming = prepared.get("mcpServers") or {}
     resolved = {**document, "mcpServers": {**kept, **incoming}}
     store = McpIsolationStore(config_path.parent)
     cleared: list[str] = []
-    human = _is_human_requester(identity)
     if names := changed_programs(existing_servers, incoming, human=human):
         reconcile = reconcile_saved_entries(
             existing_servers, incoming, names, human=human

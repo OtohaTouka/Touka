@@ -224,6 +224,12 @@ export const ERRORS = {
     msg: "A settings file cannot be understood, so nothing was changed",
     i18n: "error.config.unreadable"
   },
+  SECRET_REENTRY_REQUIRED: {
+    id: 1314,
+    status: 409,
+    msg: "The address, name or program changed, so the saved keys were not carried over; enter them again and save. Nothing was changed",
+    i18n: "error.config.secret_reentry"
+  },
   EMBEDDING_MODEL_SWITCH_NEEDS_CONFIRMATION: {
     id: 1311,
     status: 409,

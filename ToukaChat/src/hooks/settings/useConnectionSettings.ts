@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { useConfirmToast } from '@/hooks/useConfirmToast';
 import { useStoredConnections } from '@/hooks/useStoredConnections';
-import { Connection } from '@/lib/types';
+import { Connection, ConnectionsSaved } from '@/lib/types';
 import { applyConnectionEdit, type ConnectionDraft } from '@/lib/connectionEdit';
 import {
     PROXY_PROBE_TIMEOUT_MS,
@@ -154,13 +154,18 @@ export function useConnectionSettings(onConnectionsUpdated?: () => void) {
                 reason = await getConfigProblem(res);
                 throw new Error(`save connections ${res.status}`);
             }
+            const saved = (await res.json().catch(() => ({}))) as Partial<ConnectionsSaved>;
             // 後端已收下真值：記憶體裡也只留遮罩，之後的存檔不會再送一次舊值（讀回清單失敗或回空清單時也一樣）。
             if (getActiveProxyUrl() === proxyUrl) setConnections(maskConnectionKeys(newConns));
-            await fetchTouka(proxyUrl, "/v1/models/refresh", { method: 'POST' });
+            // 已經存好了：下面三步失敗只記錄，不還原畫面、不說存檔失敗（後兩步自己會接住錯誤）。
+            await fetchTouka(proxyUrl, "/v1/models/refresh", { method: 'POST' })
+                .catch(err => logSSOTError(err, "useConnectionSettings:refresh"));
             if (onConnectionsUpdated) onConnectionsUpdated();
             await fetchConnections();
             await fetchConnectionStatus();
-            toast.success(t('settings.connections_tab.saved'));
+            const names = saved.keys_missing?.join(', ');
+            if (names) toast.warning(t('settings.connections_tab.keys_missing', { names }));
+            else toast.success(t('settings.connections_tab.saved'));
             return true;
         } catch (_err) {
             logSSOTError(_err, "useConnectionSettings:sync");
@@ -180,8 +185,10 @@ export function useConnectionSettings(onConnectionsUpdated?: () => void) {
     };
 
     // 編輯：金鑰保留邏輯交給共用純函式 applyConnectionEdit（changeKey=false 時保留既有金鑰）。
+    // 回傳有沒有存好，表單才知道能不能關。
     const updateConnection = (id: string, draft: ConnectionDraft, changeKey: boolean) => {
-        saveConnections(connections.map(c => c.id === id ? applyConnectionEdit(c, draft, changeKey) : c));
+        return saveConnections(
+            connections.map(c => c.id === id ? applyConnectionEdit(c, draft, changeKey) : c));
     };
 
     return {
