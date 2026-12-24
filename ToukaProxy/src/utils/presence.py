@@ -46,6 +46,8 @@ PRESENCE_LAPSED: Final = "presence_lapsed"  # 給模型的原因碼
 PARENT_PRESENCE_LAPSED: Final = "parent_presence_lapsed"  # 子代理的指令被拒的原因碼
 # 政策 environment 鍵：C 段放寬看的這一輪（ADR-0371；只由伺服器用 ``relaxable_turn`` 算）
 RELAXABLE_TURN: Final = "relaxable_turn"
+# 政策 environment 鍵：這一條照離開許可（ADR-0374 D4c）；執行器與終端都只填 ``away_rules`` 的結果
+AWAY_PERMIT_COMMAND: Final = "away_permit_command"
 
 # P7 擋下次數放在哪（ADR-0354）：值都是 ``auto_reviewer.BreakerScope``，只由伺服器寫
 TURN_BREAKER_SCOPE = "turn_breaker_scope"  # 有人在場的聊天那一輪（聊天端點建請求時放）

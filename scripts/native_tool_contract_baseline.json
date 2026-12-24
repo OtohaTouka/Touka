@@ -6418,6 +6418,7 @@
           "ctx",
           "now",
           "strategy",
+          "covered",
           "void"
         ],
         "kwargs": null,
