@@ -61,6 +61,10 @@ describe('ToolStepRow：在使用者電腦上跑的程式', () => {
     ['old_helper', /小幫手版本太舊/],
     ['no_folder', /還沒有可以跑程式的資料夾/],
     ['shared_soul', /這個靈魂還有別的擁有者/],
+    ['folder_not_chosen', /按「選靈魂」/],
+    ['folder_taken', /從那個資料夾拿掉了/],
+    ['folder_paused', /原因寫在小幫手主視窗/],
+    ['folders_unknown', /小幫手還沒說開放了哪些資料夾/],
     ['run_rejected', '你在小幫手按了拒絕，沒有跑。'],
     ['run_no_answer', '時間到了，沒有人在小幫手按，沒有跑。'],
   ])('不用按開就看得到為什麼沒有跑（%s）', (reason, text) => {

@@ -2,7 +2,7 @@ import { useCallback, useState } from 'react';
 import { fetchTouka, getActiveProxyUrl } from '@/lib/connections';
 import type { ErrorCode } from '@/lib/error_codes';
 import { getResponseErrorCode, logSSOTError } from '@/lib/error_handler';
-import type { LocalFolderEntry, LocalRevokeRequest, LocalRevokeResult } from '@/lib/types';
+import type { LocalFolderView, LocalRevokeRequest, LocalRevokeResult } from '@/lib/types';
 
 const REVOKE_PATH = '/v1/local-bridge/folders/revoke';
 
@@ -32,7 +32,7 @@ export function useLocalFolderRevoke() {
     const [outcome, setOutcome] = useState<RevokeOutcome | null>(null);
 
     const revoke = useCallback(
-        async (folder: Pick<LocalFolderEntry, 'name' | 'path'>, change: LocalRevokeRequest['change']): Promise<RevokeOutcome> => {
+        async (folder: Pick<LocalFolderView, 'name' | 'path'>, change: LocalRevokeRequest['change']): Promise<RevokeOutcome> => {
             setPending(true);
             setOutcome(null);
             let next: RevokeOutcome;

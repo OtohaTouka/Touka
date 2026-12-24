@@ -14,9 +14,10 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from src.models.identity import AgentIdentity
-from src.models.local_bridge import LocalJobResult
+from src.models.local_bridge import LocalFolderEntry, LocalJobResult
 from src.models.safety import AuthPoliciesConfig
 from src.services import approval_flow
+from src.services import local_folder_access as access_module
 from src.services import tool_executor as executor_module
 from src.services import tool_previews as previews_module
 from src.services.approval_service import approval_service
@@ -39,6 +40,8 @@ REPO = Path(__file__).resolve().parents[2]
 SOUL = AgentIdentity.for_role(agent_id="Soul", role="Owner")
 PAIRED = MagicMock(human_id="Owner", generation=1)
 KEY = bytes(range(32))
+# 這個檔的測試不看是哪個資料夾；誰能用哪個在 ``test_local_folder_access_security.py``
+FOLDERS = [LocalFolderEntry(name="下載", path="Disk/下載", writable=True, usable=True)]
 ITEMS = [{"op": "delete", "path": "下載/a.txt"}]
 ARGS = {"action": "propose", "items": ITEMS, "reason": "清"}
 PREVIEW_DATA = {
@@ -70,6 +73,7 @@ def bridge(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
         monkeypatch.setattr(module, "get_local_bridge", lambda: bridge)
         monkeypatch.setattr(module, "get_local_pairing_store", lambda: store)
         monkeypatch.setattr(module, "has_another_owner", lambda *_args: False)
+    monkeypatch.setattr(access_module, "folders_for", lambda *_who: FOLDERS)
     shipped = json.loads(
         (REPO / "ToukaProxy" / "config" / "auth_policies.json.example").read_text(encoding="utf-8")
     )

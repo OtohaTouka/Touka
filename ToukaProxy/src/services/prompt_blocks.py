@@ -44,6 +44,7 @@ APPROVAL_CONTEXT = "approval_context"  # ADR-0316：這一輪的模式、在場�
 DEV_CHANNEL_NOTICE = "dev_channel_notice"  # ADR-0335：有沒看的開發者公告時一行提醒（只有則數）
 ARTIFACT_CHECKS = "artifact_checks"  # ADR-0339：上一則回覆的成品預覽有沒有出錯（網頁送來的資料）
 COMMAND_NOTICES = "command_notices"  # A5：背景指令結束的通知（資料，接在給模型的工具結果後面）
+LOCAL_FOLDERS = "local_folders"  # ADR-0376：這個靈魂能用電腦上的哪些資料夾（名稱是資料，不放路徑）
 
 # 全部已知的 system-prompt 區塊 tag（供 Phase B breakdown parser 列舉）。
 ALL_BLOCK_TAGS: tuple[str, ...] = (
@@ -65,6 +66,7 @@ ALL_BLOCK_TAGS: tuple[str, ...] = (
     DEV_CHANNEL_NOTICE,
     ARTIFACT_CHECKS,
     COMMAND_NOTICES,
+    LOCAL_FOLDERS,
 )
 
 # 每回合會變動的區塊（P4c 穩定前綴細分用）：只有排在「最早一個波動區塊」**之前**的
@@ -81,6 +83,7 @@ VOLATILE_SYSTEM_TAGS: tuple[str, ...] = (
 # COMMAND_NOTICES 也會接在這一次的工具結果後面，同樣不進下一輪歷史（工具紀錄由事件組成）。
 REQUEST_TAIL_TAGS: tuple[str, ...] = (
     IDE_CONTEXT, CONTINUITY, HOOK_OUTPUT, DEV_CHANNEL_NOTICE, ARTIFACT_CHECKS, COMMAND_NOTICES,
+    LOCAL_FOLDERS,
 )
 
 # 不隨回合變動、可跨回合快取的 system 區塊。ALL_BLOCK_TAGS 每個標籤都要剛好歸進
