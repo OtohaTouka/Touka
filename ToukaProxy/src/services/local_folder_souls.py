@@ -120,7 +120,7 @@ class LocalFolderSoulsStore:
     ) -> None:
         """讓這些靈魂也能用這個資料夾；別人配對時存的、讀不懂的從空的開始.
 
-        ``check`` 在鎖裡、寫之前叫，不行就丟例外：和刪除靈魂、換配對清名單的先後才不會錯過。
+        ``check`` 在鎖裡、寫之前叫，不行就丟例外：已經換了配對、刪了靈魂之後，不會再存進舊的。
         """
 
         def change(record: FolderSoulsRecord | None) -> FolderSoulsRecord:

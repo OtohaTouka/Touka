@@ -150,6 +150,7 @@ async def test_what_cannot_be_picked(rig: LocalRig, body: dict[str, Any], code: 
         ("unpaired", "LOCAL_HELPER_PAIRING_CHANGED"),
         ("shared", "LOCAL_HELPER_SOUL_NOT_ALLOWED"),
         ("deleted", "LOCAL_HELPER_SOUL_NOT_ALLOWED"),
+        ("closed", "LOCAL_HELPER_FOLDER_NOT_LISTED"),
     ],
 )
 async def test_what_changed_while_it_waited_to_be_saved_counts(
@@ -172,6 +173,8 @@ async def test_what_changed_while_it_waited_to_be_saved_counts(
             pairing._write(pairing.current().model_copy(update=gone))
         elif changed == "shared":
             monkeypatch.setattr(settings, "souls_of_others", lambda _who: frozenset({"Tidy"}))
+        elif changed == "closed":
+            rig.bridge.accept_report(1, folder_report("New").model_copy(update={"revision": 2}))
         else:
             monkeypatch.setattr(settings.soul_io, "list_soul_ids", lambda: [SOUL.agent_id])
         return load()

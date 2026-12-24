@@ -89,19 +89,24 @@ def folder_page(person: str, listed: LocalFolderList) -> LocalFolderPage:
 
 async def let_use(person: str, folder: str, souls: list[str]) -> None:
     """讓這些靈魂也能用這個資料夾."""
-    entry = next((one for one in open_folders() or [] if folder_key(one.path) == folder), None)
-    if entry is None:
+
+    def name_now() -> str:
+        """這個資料夾現在的開放名稱；沒有開放就拒絕."""
+        for one in open_folders() or []:
+            if folder_key(one.path) == folder:
+                return one.name
         raise ToukaException(ErrorCode.LOCAL_HELPER_FOLDER_NOT_LISTED)
 
     def still_allowed() -> None:
-        """輪到它存的那一刻再看：等的時候可能換了配對、靈魂多了擁有者或刪掉了."""
+        """輪到它存的那一刻再看：等的時候可能換了配對、拿掉了資料夾、靈魂多了擁有者或刪掉了."""
         pairing = get_local_pairing_store().current()
         if pairing is None or pairing.human_id != person:
             raise ToukaException(ErrorCode.LOCAL_HELPER_PAIRING_CHANGED)
         if not set(souls) <= set(soul_io.list_soul_ids()) - souls_of_others(person):
             raise ToukaException(ErrorCode.LOCAL_HELPER_SOUL_NOT_ALLOWED)
+        name_now()
 
-    await get_local_folder_souls().add(person, folder, entry.name, souls, still_allowed)
+    await get_local_folder_souls().add(person, folder, name_now(), souls, still_allowed)
 
 
 async def take_away(

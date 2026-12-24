@@ -29,6 +29,7 @@ async function readOnce<T>(request: BridgeRequest): Promise<LocalBridgeRead<T>> 
  * 定時讀一樣只給配對的人看的東西（開放名單、租約、在跑的程式）：只放在這裡的記憶體，不寫進瀏覽器
  * 儲存。不是配對的人就停止讀取，不每 10 秒記一次錯。``refresh`` 變了就馬上再讀一次。
  * ``request`` 要寫在元件外面：每次都是同一個函式，才不會一直重讀。
+ * 每次讀完都是新的一份，內容一樣也是：畫面靠它知道重讀好了，才讓人再改。
  */
 export function useLocalBridgeRead<T>(
     request: BridgeRequest,
