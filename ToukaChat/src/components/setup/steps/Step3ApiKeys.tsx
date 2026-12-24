@@ -7,7 +7,7 @@ import { SetupStatus } from '@/hooks/useSetupStatus';
 import { PROVIDER_KEYS } from '@/lib/providerKeys';
 import { ProviderKeyInputs } from '@/components/common/ProviderKeyInputs';
 import { getActiveProxyUrl, fetchTouka } from '@/lib/connections';
-import { logSSOTError } from '@/lib/error_handler';
+import { envSaveError, logSSOTError } from '@/lib/error_handler';
 
 interface Props {
   status: SetupStatus | null;
@@ -49,7 +49,7 @@ export function Step3ApiKeys({ status, onNext }: Props) {
       });
       if (!res.ok) {
         const d = await res.json().catch(() => ({}));
-        setError(d.detail ?? t("setup.step3.errors.save_failed"));
+        setError(envSaveError(d, t("setup.step3.errors.save_failed")));
         return;
       }
       onNext();

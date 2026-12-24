@@ -19,7 +19,14 @@ from src.routers.config import _require_config_role
 from src.routers.setup import get_setup_service, require_admin
 from src.services import embedding_service, setup_service
 from src.services.setup_service import SetupService
-from src.utils.env_line import breaks_env_line, safe_env_key, safe_env_value, safe_model_name
+from src.utils.env_line import (
+    breaks_env_line,
+    merge_env_text,
+    safe_env_key,
+    safe_env_value,
+    safe_model_name,
+)
+from src.utils.secrets import MASK
 
 from tests.helpers.step_up_users import isolated_users
 
@@ -27,6 +34,8 @@ from tests.helpers.step_up_users import isolated_users
 BREAKS = [
     "\n", "\r", "\r\n", "\0", "\v", "\f", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029",
 ]
+# python-dotenv 與 compose 讀法不同，或都會切掉後半段
+REREAD = ["abc$def", "x$", "${HOME}/x", "p@ss#1$", "a #b", "a\t#b", " #b"]
 QUOTED = ["'tok' X=1", '"tok" X=1', "`tok` X=1", "  'tok' X=1"]
 # 孤立的代理字元寫不成 UTF-8：設定頁以前會先清空 .env 再寫，寫到一半丟錯就留下空檔
 LONE_SURROGATE = "x" + chr(0xD800) + "y"
@@ -93,12 +102,23 @@ def test_values_starting_with_a_quote_are_refused(value):
     assert not safe_env_value(value)
 
 
+@pytest.mark.parametrize("value", REREAD)
+def test_values_read_back_differently_are_refused(value):
+    assert not safe_env_value(value)
+
+
+@pytest.mark.parametrize("value", ["# a", " # a", "#", "## a", "#\u8aaa\u660e"])
+def test_values_read_as_a_comment_are_refused(value):
+    """重開時會被當成 ``鍵=  # 說明`` 的註解：存檔成功卻不生效，不如不收."""
+    assert not safe_env_value(value)
+
+
 def test_values_that_cannot_be_written_as_utf8_are_refused():
     assert not safe_env_value(LONE_SURROGATE)
 
 
 @pytest.mark.parametrize(
-    "value", ["plain-value with spaces=and equals", "sub\\folder\\name", "ab'c", "p@ss#1$"]
+    "value", ["plain-value with spaces=and equals", "sub\\folder\\name", "ab'c", "p@ss#1", "#abc"]
 )
 def test_ordinary_values_are_allowed(value):
     assert safe_env_value(value)
@@ -130,7 +150,9 @@ def test_odd_model_names_are_refused(name):
 
 
 @pytest.mark.parametrize("field", FIELDS)
-@pytest.mark.parametrize("bad", [*(f"value{ch}{SECRET_LINE}" for ch in BREAKS), *QUOTED])
+@pytest.mark.parametrize(
+    "bad", [*(f"value{ch}{SECRET_LINE}" for ch in BREAKS), *QUOTED, *REREAD]
+)
 def test_setup_service_refuses_and_writes_nothing(env_file, field, bad):
     values = {"dispatch_token": "fine-token-value", field: bad}
     with pytest.raises(ValueError, match=field):
@@ -183,6 +205,8 @@ def test_setup_endpoint_refuses_an_injected_setting(env_file, monkeypatch, body)
         {"SOME_KEY": "v\0"},
         {"SOME_KEY": f"tok\u2028{SECRET_LINE}"},
         {"SOME_KEY": f"'tok' {SECRET_LINE}"},
+        {"SOME_KEY": "abc$def"},
+        {"SOME_KEY": "a #b"},
         {"SOME\nTOUKA_AUTH_SECRET": "v"},
         {"export SOME_KEY": "v"},
         {"SOME KEY": "v"},
@@ -210,6 +234,18 @@ def test_config_env_refuses_a_value_that_cannot_be_written(env_for_config):
         resp = client.post("/config/env", content=body, headers=headers)
     assert resp.status_code in (422, 500)
     assert env_for_config.read_text(encoding="utf-8") == ORIGINAL
+
+
+@pytest.mark.parametrize("line", ["export SOME_KEY=old", "SOME_KEY = old", "  SOME_KEY=old"])
+def test_a_saved_key_replaces_the_line_however_it_was_written(line):
+    """兩個讀者都認得的寫法就地換掉，不在檔尾多一行、把舊值留在檔裡."""
+    merged = merge_env_text(f"A=1\n{line}\nB=2\n", {"SOME_KEY": "new"})
+    assert merged == "A=1\nSOME_KEY=new\nB=2\n"
+
+
+def test_a_masked_value_is_never_written():
+    """畫面把遮罩原樣送回來時，檔案裡有的留著、沒有的也不寫進去."""
+    assert merge_env_text("A=real\n", {"A": MASK, "NOT_YET": MASK}) == "A=real\n"
 
 
 # ── 換嵌入模型 ───────────────────────────────────────────────────────

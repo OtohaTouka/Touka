@@ -1,13 +1,12 @@
 """Setup Service — First-Run Setup Wizard backend logic.
 
-Reads system configuration state and writes values to .env via python-dotenv.
+Reads system configuration state and writes values to .env in one replacement.
 Follows SOLID SRP: this service owns only setup-status detection and .env mutation.
 """
 
 import os
 from pathlib import Path
 
-from dotenv import set_key
 from memory_server.config_utils import DEFAULT_EMBEDDING_MODEL
 from pydantic import BaseModel
 
@@ -16,7 +15,8 @@ from src.core.exceptions import ErrorCode, ToukaException
 from src.services import embedding_service
 from src.services.auth_service import AuthService
 from src.services.providers import registry
-from src.utils.env_line import safe_env_value, safe_model_name
+from src.utils.atomic_file import read_env_text, replace_env_text
+from src.utils.env_line import VALUE_RULE, merge_env_text, safe_env_value, safe_model_name
 
 
 def _is_running_in_docker() -> bool:
@@ -55,10 +55,10 @@ def _reject_public_secret(key: str, value: str, field: str) -> None:
 def setup_value_problem(field: str, value: str) -> str | None:
     """設定精靈的欄位能不能寫進 .env（ADR-0352 PR 1a 審查）；能就回 None，不能回原因（不含值）。
 
-    值不能斷行、不能以引號開頭（兩個讀者讀法不同，會多出一行別的設定）；嵌入模型只收模型名稱。
+    值要讓兩個讀者讀成同一個（``safe_env_value``）；嵌入模型只收模型名稱。
     """
     if not safe_env_value(value):
-        return f"{field} must be plain text without line breaks or NUL, not starting with a quote"
+        return f"{field} must be {VALUE_RULE}"
     if field == "embedding_model" and not safe_model_name(value):
         return f"{field} must be a model name such as owner/name"
     return None
@@ -167,7 +167,7 @@ class SetupService:
     ) -> None:
         """Write provided values to the .env file.
 
-        Validates all fields before writing any to prevent partial writes.
+        Validates all fields first, then replaces the file once: every field is saved or none.
         ``data_path`` (SANCTUARY_DATA_PATH) 與 ``workspace_root`` (WORKSPACE_ROOT) 皆為
         供 docker compose 掛載的宿主路徑：原生模式驗證其為既有目錄，容器模式跳過存在性
         檢查（宿主路徑對容器不可見，由掛載時把關）。Raises ValueError for blank values, a
@@ -226,5 +226,6 @@ class SetupService:
                 and not self.uses_embedding_model(embedding_model)
             ):
                 raise ToukaException(ErrorCode.EMBEDDING_MODEL_SWITCH_NEEDS_CONFIRMATION)
-            for env_var, value in writes:
-                set_key(str(self._env_file_path), env_var, value, quote_mode="never")
+            if writes:  # 沒有欄位就不碰檔案，也不生出空檔
+                text = read_env_text(self._env_file_path)
+                replace_env_text(self._env_file_path, merge_env_text(text, dict(writes)))

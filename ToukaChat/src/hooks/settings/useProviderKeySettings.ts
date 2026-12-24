@@ -37,7 +37,8 @@ export function useProviderKeySettings() {
         }
     }, []);
 
-    const saveKeys = useCallback(async (entries: Record<string, string>): Promise<boolean> => {
+    // 'rejected'：值寫不進 .env（422）
+    const saveKeys = useCallback(async (entries: Record<string, string>): Promise<boolean | 'rejected'> => {
         // 只送有輸入（非空）的鍵——空輸入＝不變更、不覆寫既有金鑰。
         const settings: Record<string, string> = {};
         for (const [env, val] of Object.entries(entries)) {
@@ -59,7 +60,7 @@ export function useProviderKeySettings() {
                 await fetchStatuses();
                 return true;
             }
-            return false;
+            return res.status === 422 ? 'rejected' : false;
         } catch (err) {
             logSSOTError(err, 'useProviderKeySettings:save');
             return false;

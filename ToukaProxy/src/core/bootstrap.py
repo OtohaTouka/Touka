@@ -8,10 +8,15 @@
 """
 
 import logging
+import os
 import shutil
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
+
+# 程序啟動當下環境裡有哪些鍵。記憶套件匯入時會把 .env 缺的鍵補進環境，之後就分不出是容器給的
+# 還是檔案補的；main.py 最先匯入本模組，記下的是補之前的樣子。
+STARTUP_ENV_KEYS: frozenset[str] = frozenset(os.environ)
 
 
 def hydrate_config_examples(source_dir: Path, target_dir: Path) -> None:
@@ -31,7 +36,7 @@ def hydrate_config_examples(source_dir: Path, target_dir: Path) -> None:
         logger.info("✅ %s restored.", target_name)
 
 
-def ensure_system_bootstrap(root_path: Path) -> None:
+def ensure_system_bootstrap(root_path: Path, *, restore_env: bool = True) -> None:
     """確保系統基礎環境已完成引導與自癒 (Self-healing).
     
     執行流程:
@@ -41,12 +46,13 @@ def ensure_system_bootstrap(root_path: Path) -> None:
     
     Args:
         root_path (Path): 系統根目錄實體路徑。
+        restore_env (bool): 真正在用的 .env 在別處而且已經存在時傳 False，不在這裡多建一份。
     """
     # 1. 處理 .env (SSOT: 系統運行根目錄)
     env_file = root_path / ".env"
     env_example = root_path / ".env.example"
     
-    if not env_file.exists() and env_example.exists():
+    if restore_env and not env_file.exists() and env_example.exists():
         logger.warning("⚠️ .env missing. Restoring from .env.example...")
         shutil.copy(env_example, env_file)
         logger.info("✅ .env restored.")
