@@ -158,6 +158,7 @@ def test_ci_type_checks_the_frontend_test_files_where_its_packages_are_installed
             found.append((name, job, runs))
     assert len(found) == 1, "CI must run guard:typecheck in ToukaChat in exactly one job"
     name, job, runs = found[0]
+    assert name == "frontend", "the branch rules require the job by this name"
     _assert_blocking(name, job)
     assert runs.index("npm ci --ignore-scripts") < runs.index("npm run guard:typecheck")
 
