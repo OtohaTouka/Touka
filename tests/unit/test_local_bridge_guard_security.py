@@ -104,6 +104,16 @@ async def test_work_still_in_the_queue_is_never_sent(bridge: LocalBridge) -> Non
     assert got.cancelled == []
 
 
+async def test_work_for_a_folder_already_taken_away_is_answered_at_once(
+    bridge: LocalBridge,
+) -> None:
+    """不用等小幫手下次來拿."""
+    allowed = _Allowed()
+    allowed.now = False
+    result = await asyncio.wait_for(bridge.submit("read", {}, "Mio", guard=allowed), 0.5)
+    assert result.code == CODE_FOLDER_TAKEN
+
+
 async def test_work_is_looked_at_again_when_it_leaves_the_queue(bridge: LocalBridge) -> None:
     """名單先改、還沒叫收回的那一刻，小幫手剛好來拿：不交出去，也不耽誤下一件."""
     allowed = _Allowed()

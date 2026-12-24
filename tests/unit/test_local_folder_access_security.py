@@ -306,7 +306,11 @@ async def test_taking_the_folder_away_calls_waiting_work_back(
     gone = "Two" if "Two" in str(args) else "Mine"
     await rig.souls.drop(PERSON, folder_key(f"Disk/{gone}"), [SOUL.agent_id])
     # 名單先改、還沒叫回來的那一刻人剛好按了核准：也不做
-    assert not rig.bridge.confirm(rig.helper.named(action)[0].id, 1)
+    job = rig.helper.named(action)[0].id
+    done = rig.bridge.confirm(job, 1)
+    if done:  # 做了就給結果，不然收尾會一直等它
+        rig.bridge.deliver(job, 1, LocalJobResult(status="ok", data={}))
+    assert not done
     rig.bridge.withdraw_refused()
     said = await asyncio.wait_for(waiting, 2)
     assert "no longer lets this soul use that folder" in said
@@ -366,9 +370,12 @@ async def test_taken_away_while_the_window_waits_for_a_person(rig: LocalRig) -> 
     await rig.souls.drop(PERSON, folder_key(PLACE), None)
     rig.bridge.withdraw_refused()
     _says_it_was_taken_away(await asyncio.wait_for(waiting, 2))
+    answers = execution_module.answers_of(rig.ctx)
+    assert answers is not None
+    assert not answers.refused  # 記成拒絕的話，這一輪剩下的都要人按
     await rig.souls.add(PERSON, folder_key(PLACE), FOLDER, [SOUL.agent_id])
     del rig.helper.on["run"]
-    assert "exit code 0" in await rig.run()  # 沒有記成拒絕，下一個照常
+    assert "exit code 0" in await rig.run()
 
 
 def test_every_reason_not_to_start_has_words() -> None:

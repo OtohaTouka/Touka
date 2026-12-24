@@ -280,13 +280,6 @@ _NOT_NOW: Final = {
     AVAILABILITY_NOT_CHOSEN: NOT_CHOSEN,
     AVAILABILITY_SEE_HELPER: SEE_HELPER,
 }
-# 輸出和裡面的檔案一樣：拿掉之後（含跑到一半、正在看）就不給看了，停止照常
-OUTPUT_KEPT_BACK: Final = refused(
-    "The user no longer lets this soul use that folder: Touka stops the program there, and its "
-    "output is not shown.",
-    CODE_FOLDER_TAKEN,
-    "Stop sending commands in this turn. Tell the user where things stand.",
-)
 _NO_SUCH_RUN: Final = tool_errors.build_tool_error(
     tool_errors.RESOURCE_NOT_FOUND,
     "This conversation has no such run: wrong id, an earlier lease, or Touka was restarted.",
@@ -393,8 +386,6 @@ def _about_a_run(
         or not _still_the_same(turn, turn.mark, owner)
     ):
         return _NO_SUCH_RUN
-    if action == RESULT and not run.may_use():
-        return OUTPUT_KEPT_BACK
     return LocalCall(
         {"own_web_turn": own_web_turn(ctx), "tool_action": action},
         run=run,

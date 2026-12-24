@@ -35,7 +35,6 @@ from src.services.local_execution import (
     CHANGED,
     GONE,
     NOT_OFFERED,
-    OUTPUT_KEPT_BACK,
     START_OVER,
     TOO_MANY,
     WHY_REFUSED,
@@ -129,6 +128,14 @@ _NOT_STARTED: Final[dict[str, str]] = {
     ),
     CODE_FOLDER_TAKEN: failure_text(LocalJobResult(status="error", code=CODE_FOLDER_TAKEN)),
 }
+
+# 輸出和裡面的檔案一樣：拿掉之後（含跑到一半、正在看）就不給看了，停止照常（ADR-0377）
+_OUTPUT_KEPT_BACK: Final = refused(
+    "The user no longer lets this soul use that folder: Touka stops the program there, and its "
+    "output is not shown.",
+    CODE_FOLDER_TAKEN,
+    _TALK_FIRST,
+)
 
 # 小幫手說的「為什麼停下來」；跑完的另外寫結束碼
 _STOPPED_BECAUSE: Final[dict[str, str]] = {
@@ -229,7 +236,7 @@ async def _run(command: LocalCommand, ctx: Any, screen: _Screen) -> str:
     seen = await get_local_runs().latest(run, seconds=FIRST_WAIT_SECONDS, show=screen.show)
     await _count_stop(run, ctx)
     if not run.may_use():
-        return OUTPUT_KEPT_BACK
+        return _OUTPUT_KEPT_BACK
     if isinstance(seen, LocalJobResult):
         started = (
             f"Run {run_id} has started, but its output could not be read yet ({seen.code}). Read "
@@ -406,7 +413,7 @@ async def _result(call: LocalCall, run: LocalRun, ctx: Any, screen: _Screen) -> 
         seen = await runs.page(run, call.start, seconds=wait)
     await _count_stop(run, ctx)
     if not run.may_use():
-        return OUTPUT_KEPT_BACK
+        return _OUTPUT_KEPT_BACK
     return failure_text(seen) if isinstance(seen, LocalJobResult) else _describe(run, seen, [])
 
 
