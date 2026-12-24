@@ -309,6 +309,16 @@ Guard #23 以 HIGH／CRITICAL 為阻擋門檻；moderate／low 隨上游相容�
 
 以下是歷次內部審計與修補的紀錄。C1–N12、P1–P34、DA1–DA28、SP1–SP8 這類編號是當時審計批次裡的項目代號；設計與取捨寫在各項附的 ADR。開源之前的修補發生在私人 repo，文中的 PR 編號與 commit 在這個 repo 找不到。
 
+### 存好的金鑰會跟著網址換地方；匯出檔看得到幾種金鑰；下載備份不用登入密碼（2026-12-24，大審查第 4 批，ADR-0361、0112、0192、0108 修訂）
+
+| 弱點 | 嚴重度 | 修正與驗證 |
+|---|---|---|
+| 連線或 MCP 換了網址、名稱，或匯入的設定檔換了網址或程式時，伺服器會自動把存好的金鑰補回去，舊金鑰就送到新的地方，畫面沒有說。要有管理員或 Debugger 的權限，或由管理員匯入別人給的檔 | 🟠 High | 補回之前先比對去處（`utils/stored_credentials.py` 的 `same_destination`、`mcp_secret_would_move`）：換了就在寫檔之前拒絕，409 `SECRET_REENTRY_REQUIRED` 列出要重填的名稱；匯入時那一筆維持本機並列出來；MCP 市集的連線位置換了，更新時不帶舊金鑰。`tests/unit/test_stored_credentials_security.py`、`tests/unit/test_connections_key_destination_security.py`、`tests/unit/test_mcp_secret_destination_security.py`、`tests/unit/test_settings_snapshot_secrets_security.py`、`ToukaChat/e2e-real/connection-key-destination.spec.ts` |
+| 直接寫在 MCP 標頭、參數、網址裡的金鑰，以及名稱不像金鑰的環境變數，在設定匯出檔裡是原文；寫死的標頭在 MCP 設定頁與錯誤訊息裡也是原文 | 🟡 Medium | 匯出檔遮掉環境變數（開關除外）、寫死的標頭，以及參數、程式與網址裡認得出來的金鑰，型別寫錯或不認得的欄位不帶（連線也是）；設定頁與錯誤訊息遮掉寫死的標頭（`mask_mcp_entry`、`entry_secrets`）；明文匯出也記稽核。`tests/unit/test_settings_snapshot_secrets_security.py`、`tests/unit/test_mcp_env_masking.py` |
+| 下載備份只要管理員的登入卡，不用密碼；備份裡有 `.env` 的全部金鑰，加密的密碼短語由下載的人自己訂 | 🟠 High | 要重打登入密碼，驗登入的本人（代打時也是），在看檔名與加密之前。`tests/unit/test_backup_download_password_security.py` |
+
+殘餘：管理員改本機 MCP 的程式或參數時照舊保留金鑰；匯出檔只遮認得出來的，分享前請自己看一遍；MCP 設定頁看得到程式、參數與網址原文，連線設定頁看得到網址原文，金鑰請放在環境變數或連線的金鑰欄；下載密碼打錯次數的上限另外處理。其他限制見 [ADR-0361](docs/architecture/adr/0361-settings-files-are-not-lost.md) 與 [ADR-0112](docs/architecture/adr/0112-settings-import-export.md) 文末。
+
 ### 切成自己靈魂的一般帳號能管全系統的設定；共用對話時用得到別人的專案（2026-12-24，大審查第 3 批，ADR-0377）
 
 | 弱點 | 嚴重度 | 修正與驗證 |
@@ -1178,7 +1188,7 @@ BK1–BK3 為備份運維強化，BK4 為下載時即時加密（ADR-0108），B
 | **BK1** | `ToukaProxy/src/routers/system.py`（`run_restore`） | 破壞性還原無密碼確認 | 🟠 High | 改採密碼重輸閘（`get_current_user` 需人類 admin JWT ＋ `verify_password`）；被竊 access token 單獨無法觸發。`verify_origin` CSRF 與 `validate_no_symlink_escape` 維持 |
 | **BK2** | `ToukaProxy/src/routers/system.py`（`delete_backup`） | 刪除端點的範圍/路徑安全 | 🟢 Low | admin-only ＋ CSRF ＋ `validate_no_symlink_escape`（擋 `../`、`%2f`）＋ 僅允許 `.zip` ＋ 經 ResourceManager 刪除 |
 | **BK3** | `ToukaProxy/src/routers/system.py`（`backup_stats`） | `shutil.disk_usage` 未處理 OSError | 🟡 Medium | admin-only；磁碟不可量測時優雅降級 `free_disk_mb=0` |
-| **BK4** | `ToukaProxy/src/routers/system.py`（`download_backup`）＋ `services/backup_crypto.py` | 備份下載會把全系統機密以明文外送 | 🟠 High | 下載時即時加密成 WinZip-AES-256，明文 zip 永不出網；admin ＋ CSRF ＋ 路徑守衛 ＋ passphrase ≥12 ＋ `Semaphore(2)` 限併發；加密中途失敗經 ResourceManager 清除半成品 |
+| **BK4** | `ToukaProxy/src/routers/system.py`（`download_backup`）＋ `services/backup_crypto.py` | 備份下載會把全系統機密以明文外送 | 🟠 High | 下載時即時加密成 WinZip-AES-256，明文 zip 永不出網；admin ＋ CSRF ＋ 登入密碼（2026-12-24 起）＋ 路徑守衛 ＋ passphrase ≥12 ＋ `Semaphore(2)` 限併發；加密中途失敗經 ResourceManager 清除半成品 |
 | **BK5** | `ToukaProxy/src/routers/system.py`＋`services/backup_scheduler_service.py` | 排程設定端點與自動備份循環的授權/併發/失敗韌性 | 🟡 Medium | `GET/POST /system/backup/schedule` admin-only ＋ POST CSRF ＋ pydantic 驗證（`extra=forbid`）；備份失敗仍消耗窗口、`backup_execution_lock` 序列化手動與排程備份、`_config_lock` 序列化設定 read-modify-write |
 | **BK6** | `ToukaProxy/src/services/gdpr_export_service.py`＋`routers/auth.py`（`export_my_data`）＋ ToukaMemory `tools.export_facts` | 自助 GDPR 匯出：個資範圍化、機密排除、唯讀、加密 | 🟠 High | 身分取自 JWT（僅本人）＋ CSRF ＋ 密碼再驗 ＋ 強制 AES-256（密語 ≥12、串流後即刪、取消亦清）；profile 白名單脫敏；facts 經唯讀 `export_facts` 依 `agent_id` 範圍化；純唯讀 |
 

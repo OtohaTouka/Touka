@@ -246,7 +246,8 @@
       "save": "儲存變更",
       "cancel": "取消",
       "change_key_label": "更換 API Key",
-      "key_kept_hint": "保留現有金鑰（勾選上方以更換）"
+      "key_kept_hint": "保留現有金鑰（勾選上方以更換）",
+      "key_needed_hint": "網址換了，原本的金鑰不會跟過去。請填新網址要用的金鑰；不需要金鑰就留空。"
     }
   },
   "common": {
@@ -905,6 +906,7 @@
     },
     "mcp_server_form": {
       "errors": {
+        "name_taken": "這個名稱已經有另一台 MCP 伺服器在用，請換一個名稱。",
         "invalid_env_json": "環境變數格式錯誤，請確保為正確的 JSON 物件 (例如: {\"KEY\": \"VAL\"})",
         "invalid_headers_json": "標頭格式錯誤，請確保為正確的 JSON 物件 (例如: {\"Authorization\": \"Bearer ${MY_TOKEN}\"})"
       },
@@ -927,6 +929,7 @@
       "headers_ph": "例如: {\"Authorization\": \"Bearer ${MY_TOKEN}\"}",
       "env_label": "環境變數 (Env JSON, 選填)",
       "env_ph": "例如: {\"API_KEY\": \"xxx\"}",
+      "keys_needed_hint": "你改了名稱、網址或連線方式。顯示成圓點的金鑰不會跟過去，請把圓點換成真的值再存。",
       "finish_edit_button": "完成編輯",
       "add_button": "手動加入",
       "cancel_button": "取消"
@@ -1281,6 +1284,7 @@
       "refresh_system_info": "刷新系統資訊",
       "empty_state": "尚未建立任何連線來源。",
       "saved": "連線已儲存",
+      "keys_missing": "已存檔，但這些連線沒有金鑰：{{names}}。用得到的話，請按編輯重新填。",
       "delete_confirm": "刪除連線「{{name}}」？已儲存的 API 金鑰會一併移除。",
       "delete_confirm_label": "刪除",
       "proxy_switch_confirm": "要把後端換成 {{url}} 嗎？確認後，這個帳號在目前後端的所有裝置都會登出，這個瀏覽器會回到登入頁。",
@@ -2636,9 +2640,10 @@
       "stats_free": "可用空間 {{free}} MB",
       "download_backup_aria": "下載備份 {{filename}}",
       "download_title": "加密下載備份",
-      "download_body": "備份含 .env 與所有 API 金鑰。下載前請設定密碼短語加密（至少 12 字）；之後用 7-Zip / WinRAR 輸入此密碼即可開啟。請妥善保存此密碼——遺失將無法解開。",
+      "download_body": "備份含 .env 與所有 API 金鑰。下載前請設定密碼短語加密（至少 12 字）；之後用 7-Zip / WinRAR 輸入此密碼即可開啟。請妥善保存此密碼——遺失將無法解開。備份很大時，加密要等一下，開始下載後視窗會自己關。",
       "download_passphrase_label": "加密密碼短語",
       "download_passphrase_placeholder": "至少 12 個字元",
+      "download_password_label": "你的登入密碼",
       "download_action": "加密並下載",
       "download_success": "加密備份已開始下載",
       "download_failed": "加密下載失敗",
@@ -2663,7 +2668,7 @@
     },
     "settings_snapshot": {
       "title": "設定快照（匯入／匯出）",
-      "intro": "把系統的可調設定匯出成檔，或匯入到另一台機器／還原已知良好基線。僅含設定旋鈕——不含 API 金鑰、使用者資料或代理人靈魂（與系統備份／個資匯出區隔）。",
+      "intro": "把系統的可調設定匯出成檔，或匯入到另一台機器／還原已知良好基線。不含使用者資料或代理人靈魂；認得出來的金鑰與 MCP 的環境變數都會遮掉：換電腦要重填，同一台電腦匯入時維持現在的值（電腦壞掉請用系統備份還原）。認不出來的短金鑰可能還在，分享前請看一遍。",
       "export_heading": "匯出目前設定",
       "export_button": "匯出",
       "export_success": "設定快照已開始下載",
@@ -2687,7 +2692,7 @@
       "backup_made": "✅ 已自動建立匯入前備份（如需還原可至備份清單）",
       "applied_count": "涵蓋設定區：{{count}} 個",
       "requires_restart": "⚠️ 下列設定區需重啟才完全生效：{{sections}}",
-      "skipped_secrets": "下列機密未匯入、需手動補填：{{items}}"
+      "skipped_secrets": "下列設定值未匯入、需手動補填：{{items}}"
     },
     "vault_dashboard": {
       "health": {
@@ -2906,6 +2911,7 @@
       "configure_api_credentials": "配置 API 憑證 (安全隔離)",
       "env_input_placeholder": "輸入 {{req}}...",
       "credentials_dropped": "你已經裝過同名的伺服器。這個項目由社群提供，先前填的金鑰不會沿用；需要金鑰的話要重新填，不然更新後可能連不上。",
+      "credentials_moved": "這個項目的連線位置換了，先前填的金鑰不會沿用；需要金鑰的話要重新填，不然更新後可能連不上。",
       "command_review": "指令審核",
       "endpoint_review": "端點審核",
       "button_later": "下次再說",
@@ -3406,7 +3412,9 @@
       "unreadable_at": "「{{file}}」的內容讀不懂（位置：{{where}}），所以沒有改動。請修好它；或把它移到別處再重開 Touka，會從範本重建（金鑰要重新填）。",
       "unavailable": "現在讀不到或寫不進設定檔（可能正被別的程式使用，或沒有權限），請稍後再試；一直這樣的話，看後端紀錄是哪個檔。",
       "embedding_switch_needs_confirmation": "這樣換嵌入模型會讓既有記憶的語意搜尋失效，沒有存檔。請用首次設定精靈換（會先問你），或改 .env 的 EMBEDDING_MODEL 後重新啟動（Docker 要重建容器；沒設 TOUKA_ENV_FILE、模型又是用環境變數給的，才是改環境變數）。",
-      "value_rejected": "值不能有 $、空白後面的 #、換行，也不能用引號或「# 」開頭，所以沒有存檔。"
+      "value_rejected": "值不能有 $、空白後面的 #、換行，也不能用引號或「# 」開頭，所以沒有存檔。",
+      "secret_reentry": "網址、名稱或程式改了，存好的金鑰不會自動跟過去。請把金鑰重新填一次再存。這次沒有存檔。",
+      "secret_reentry_for": "「{{names}}」的網址、名稱或程式和原本的不同，存好的金鑰不會自動跟過去。請把金鑰重新填一次再存；如果你沒有改這些，請重新整理頁面再試。這次沒有存檔。"
     },
     "resource": {
       "not_found": "找不到請求的資源"

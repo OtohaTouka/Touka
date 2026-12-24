@@ -273,7 +273,9 @@ def test_downloading_a_backup_needs_an_enrolled_admin(client):
     _, admin_headers = _user("admin@test.com", role="admin")
     _user("t@test.com", role="admin", enrolled=True)
     resp = client.post(
-        "/system/backups/x.zip/download", json={"passphrase": "p" * 16}, headers=admin_headers
+        "/system/backups/x.zip/download",
+        json={"passphrase": "p" * 16, "current_password": PW},
+        headers=admin_headers,
     )
     assert resp.status_code == 403 and resp.json()["detail"]["code"] == DENIED
 
@@ -282,7 +284,7 @@ def test_enrolled_admin_gets_past_the_download_check(client):
     admin, admin_headers = _user("admin@test.com", role="admin", enrolled=True)
     resp = _fresh(
         client, "POST", "/system/backups/x.zip/download", admin, admin_headers,
-        json={"passphrase": "p" * 16},
+        json={"passphrase": "p" * 16, "current_password": PW},
     )
     assert resp.json()["detail"]["code"] == "SYSTEM_BACKUP_NOT_FOUND"
 

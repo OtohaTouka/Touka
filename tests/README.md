@@ -112,6 +112,7 @@ tests/
 | `ToukaChat/src/lib/__tests__/stream_tree.toolWaiting.test.ts`、`src/lib/providers/__tests__/StreamRegistryProvider.toolWaiting.test.tsx`、`src/components/chat/__tests__/ToolStepRow.localProgram.test.tsx` | 對話裡在使用者電腦上跑的那一列：在等小幫手（事件白名單、不留 `false`、串流怎麼結束都拿掉）、隔離在哪個資料夾、沒有跑的原因 |
 | `ToukaChat/e2e-real/login-page.spec.ts` | 實際驗證：登入頁與註冊頁重新整理後還在、表單在畫面中間；打錯網址會回到首頁或登入頁 |
 | `ToukaChat/e2e-real/tools-page.spec.ts` | 實際驗證：拿掉外掛後，工具頁照常列出內建與記憶工具，也搜尋得到（ADR-0362） |
+| `ToukaChat/e2e-real/connection-key-destination.spec.ts` | 實際驗證（ADR-0361 決定 14、ADR-0112 D2、ADR-0108 的修訂）：連線換網址時金鑰欄自己打開，重填、留空各一次；開著的舊頁存檔被拒絕並說出是哪一條、檔案不變；MCP 改名字要重填；匯出檔沒有金鑰、匯入時會換去處的那一筆不動並列出來；下載備份的登入密碼打錯與打對；手機看得完說明、不橫向捲動 |
 | `ToukaChat/src/hooks/__tests__/useProjectReviewGrants.test.ts`、`src/components/projects/__tests__/ProjectReviewGrants.test.tsx` | 授權清單的讀與刪、403 不當錯誤、讀不到要說、晚到的舊回應不蓋過；完整原話、看不見的字元標出來、刪之前確認 |
 | `ToukaChat/src/lib/__tests__/stream_tree.origin.test.ts` | 點擊送出在 user 節點寫 `touch`，打字送出的沒有這個欄位 |
 | `ToukaChat/e2e-real/auto-review-notice.spec.ts` | 實際驗證：設定頁寫明審查員會收到哪些內容 |
@@ -788,7 +789,12 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_permission_repair_security.py` ⭐ | （假掛鉤、假 EACCES，Windows 也能跑）：重試與不重試、只處理 Linux 上帶 filename 的 EACCES、巢狀只處理最外層、白名單（原路徑與 resolve 後都要過）與保護層、兩種政策拒絕（errno 是 None）、頻率限制與時間窗、`permission_relock`、`denied_burst` 與彙總告警、掛鉤出錯時原例外照丟、系統快照與記憶庫升級備份（ADR-0270）在白名單外、多執行緒計數 |
 | `test_config_unreadable_fail_closed_security.py` ⭐ | （合併 ADR-0271 後 +2：autonomy 讀不到時送前最壞估算 `would_exceed` 也算超額、`complete_once` 不送出）：7 個設定載入器讀不到時不比檔案寬——auth_policies 啟動讀不到全部拒絕、autonomy 每一項最嚴（審查員逾時用模型預設）、MCP 寫入端讀不到不改檔、設定資料夾列不出來中止啟動、`/health` degraded；其他 5 個鎖住原本的行為；自癒不覆寫讀不到的檔 |
 | `test_config_files_not_lost_security.py` ⭐ | ADR-0361：連線、機器人、群聊白名單、MCP、Hub、裝技能、匯入設定、靈魂別名遇到讀不懂或暫時讀不到的設定檔時，原檔一個位元都不變、說出哪個檔哪裡、不帶內容；以前讀得進來的寫法照樣讀得進來 |
-| `test_mcp_update_keys_security.py` ⭐ | ADR-0361 決定 14：同名重裝 MCP 時舊金鑰只給精選與官方的條目；社群條目（含自己寫「精選」的、同配方的、換網址的）都不帶；停用與工具限制一律保留 |
+| `test_mcp_update_keys_security.py` ⭐ | ADR-0361 決定 14：同名重裝 MCP 時舊金鑰只給精選與官方的條目；社群條目（含自己寫「精選」的、同配方的、換網址的）都不帶；精選條目換了網址、`Host` 標頭或本機／遠端時也不帶，只升版本照舊；停用與工具限制一律保留 |
+| `test_stored_credentials_security.py` ⭐ | ADR-0361 決定 14 修訂：存好的金鑰會不會跟著換去處（純函式）——兩個網址是不是同一個去處、MCP 換程式／網址／`Host` 標頭、遮罩補回、設定頁與匯出檔遮什麼與留什麼、錯誤訊息要遮的實值、超長文字的處理時間 |
+| `test_connections_key_destination_security.py` ⭐ | ADR-0361 決定 14 修訂：連線換了網址又沒重填金鑰就拒絕存檔並一次列出名稱，檔案不變；沒有金鑰可用的照存並列出；別台裝置的 Proxy 網址不擋存檔；只差寫法、改名稱、停用照舊 |
+| `test_mcp_secret_destination_security.py` ⭐ | ADR-0361 決定 14 修訂：MCP 換網址、連線方式、名稱（代理人另加程式、參數、環境變數、標頭）時金鑰要重填，設定檔與隔離紀錄都不變；新網址收不到舊金鑰（假傳輸層）；設定頁與錯誤訊息看不到金鑰，試著猜也看不出對錯；夾著圓點的值不會存進去；日常存檔照舊 |
+| `test_settings_snapshot_secrets_security.py` ⭐ | ADR-0112 D2 修訂：設定匯出檔的各個位置都沒有金鑰、一台寫壞不擋整份；同一台電腦匯出再匯入不變；會讓金鑰換去處的那一筆維持本機並警告；沒有還原的環境變數列出名稱；換一台電腦仍是唯讀、缺的列在待補清單；舊版拒收新檔；明文匯出也有稽核，代打時記本人 |
+| `test_backup_download_password_security.py` ⭐ | ADR-0108 修訂：下載備份要重打登入密碼；打錯時不看檔名也不加密；管理員切成靈魂代打時驗的與記的都是本人 |
 | `test_soul_self_edit_security.py` ⭐ | ADR-0361：靈魂用 `edit_soul` 改自己的檔，五種動作 × 受保護檔名的各種寫法都拒絕、不改檔；`config.json` 改完一定是 JSON 物件、靈魂的記號還在、工具清單是字串（含復原），`soul.md` 不能太短；平常的改法照舊；同一則回覆先讀再改，讀到的是改之前的內容（ADR-0363）。 |
 | `test_mcp_broken_entry_security.py` ⭐ | ADR-0361：MCP 一台寫錯時其他台照常載入與存檔，寫錯的那台只有點名才刪，紀錄與回應不帶內容 |
 | `test_config_save_is_whole.py` | ADR-0361：存設定寫到一半出錯時原檔不變、不留暫存檔；Windows 上被占用時重試；`.env` 的權限位元與就地寫的退路；靈魂選的模型存不了時說實話 |

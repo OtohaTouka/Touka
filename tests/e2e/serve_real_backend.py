@@ -116,8 +116,15 @@ approval_stats.record_auto_allow("execute_command", "readonly_command", skip=Fal
 KEEP_ALIVE_S = 3600
 
 
+# harness 的管線只留給這個行程。子行程（系統備份的腳本）也拿到同一條的話，Windows 上它一啟動就會等
+# 下面那個執行緒讀完，備份永遠做不完。
+stop_pipe = os.dup(sys.stdin.fileno())
+os.dup2(os.open(os.devnull, os.O_RDONLY), sys.stdin.fileno())
+
+
 def _stop_when_stdin_closes(server: uvicorn.Server) -> None:
-    sys.stdin.buffer.read()
+    while os.read(stop_pipe, 1024):
+        pass
     server.should_exit = True
 
 

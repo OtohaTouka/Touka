@@ -33,6 +33,7 @@ from src.utils.config_document import (
 )
 from src.utils.secrets import is_masked, mask_secret
 from src.utils.ssrf_guard import UnsafeUrlError, validate_outbound_url
+from src.utils.stored_credentials import same_destination
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/ui/connections", tags=["UI Connections"])
@@ -61,6 +62,13 @@ class ConnectionItem(BaseModel):
     protocol: str = "openai"
     enabled: bool = True
 
+
+
+class ConnectionsSaved(BaseModel):
+    """存檔結果；``keys_missing`` 是照樣存了、但沒有金鑰的那幾條的名稱。"""
+
+    status: str = "success"
+    keys_missing: list[str] = []
 
 
 class _StoredConnections(BaseModel):
@@ -128,6 +136,32 @@ def _check_connection_conflicts(connections: list[ConnectionItem]) -> None:
             seen_key_hashes.add(key_hash)
 
 
+def _with_stored_keys(connections: list[ConnectionItem]) -> tuple[list[dict[str, Any]], list[str]]:
+    """遮罩換回磁碟上的金鑰；``(要寫的, 沒有金鑰的名稱)``。網址換了去處就拒絕，一次列完。"""
+    stored = {c.get("id"): c for c in _stored_connections()}
+    resolved, moved, missing = [], [], []
+    for c in connections:
+        item, old = c.model_dump(), stored.get(c.id) or {}
+        changed = bool(old.get("apiKey")) and not same_destination(old.get("url"), c.url)
+        # 去空白後再判遮罩 → 防「遮罩值補空白」繞過 write-only 保護
+        typed = (c.apiKey or "").strip()
+        masked = is_masked(typed)
+        if masked or not typed:
+            if changed and "proxy" in (old.get("provider"), c.id):
+                # 每台裝置送來的是自己連 Touka 的網址，也不一定知道有金鑰：不是要改存的
+                item |= {"url": old["url"], "apiKey": old["apiKey"]}
+            elif masked:
+                item["apiKey"] = old.get("apiKey")
+                if changed:
+                    moved.append(c.name or c.id)
+        if not item["apiKey"] and (masked or changed):
+            missing.append(c.name or c.id)
+        resolved.append(item)
+    if moved:
+        raise ToukaException(ErrorCode.SECRET_REENTRY_REQUIRED, names=", ".join(moved))
+    return resolved, missing
+
+
 @router.get("", response_model=list[ConnectionItem])
 async def list_connections(
     _identity: AgentIdentity = Depends(_require_connections_role),  # noqa: B008
@@ -144,11 +178,12 @@ async def list_connections(
 async def save_connections(
     connections: list[ConnectionItem],
     _identity: AgentIdentity = Depends(_require_connections_role),  # noqa: B008
-) -> dict[str, str]:
+) -> ConnectionsSaved:
     """儲存外部 API 連線設定。(N1/N2 fix: requires admin/Debugger)
 
     安全（write-only 金鑰）：收到遮罩佔位的 apiKey 代表「未變更」→ 以 id 對應、保留磁碟上
-    既有真值，遮罩值絕不落盤。真值或空字串則照常寫入（空＝清除/無金鑰）。
+    既有真值，遮罩值絕不落盤。真值或空字串則照常寫入（空＝清除/無金鑰）。網址換了去處時
+    不保留：整份拒絕並列出名稱，請使用者重填（Proxy 那一筆除外；ADR-0361 決定 14 修訂）。
 
     SSRF 守衛：先驗證每個連線網址（拒絕 metadata/link-local 等受封鎖目標；自架/區網
     localhost/私網仍放行），在落盤前擋下不安全設定，避免日後發現/路由對其發請求。
@@ -176,15 +211,7 @@ async def save_connections(
 
     with _connections_lock:  # P9 fix: prevent concurrent file corruption
         try:
-            existing_keys = {c.get("id"): c.get("apiKey") for c in _stored_connections()}
-            resolved: list[dict[str, Any]] = []
-            for c in connections:
-                item = c.model_dump()
-                # 去空白後再判遮罩 → 防「遮罩值補空白」繞過 write-only 保護
-                if is_masked((item.get("apiKey") or "").strip()):
-                    item["apiKey"] = existing_keys.get(item.get("id"))
-                resolved.append(item)
-
+            resolved, missing = _with_stored_keys(connections)
             resource_manager.make_dir(Path(CONFIG_PATH).parent)
             resource_manager.write_json(
                 CONFIG_PATH,
@@ -193,13 +220,13 @@ async def save_connections(
             )
             model_manager.invalidate_custom_routes(resolved)
             logger.info("✅ Connections synchronized and saved to %s", CONFIG_PATH)
-        except ToukaException:  # 讀不出來：原因要照樣回給畫面，不包成系統錯誤
+        except ToukaException:  # 讀不出來、要重填金鑰：原因要照樣回給畫面，不包成系統錯誤
             raise
         except Exception as exc:
             logger.exception("Failed to save connections.json")
             raise ToukaException(ErrorCode.SYSTEM_ERROR, error_output=str(exc)) from exc
     notify_config_change("connections")
-    return {"status": "success"}
+    return ConnectionsSaved(keys_missing=missing)
 
 
 @router.get("/status")

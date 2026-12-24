@@ -1879,7 +1879,7 @@
           "UI Connections"
         ],
         "summary": "Save Connections",
-        "description": "儲存外部 API 連線設定。(N1/N2 fix: requires admin/Debugger)\n\n安全（write-only 金鑰）：收到遮罩佔位的 apiKey 代表「未變更」→ 以 id 對應、保留磁碟上\n既有真值，遮罩值絕不落盤。真值或空字串則照常寫入（空＝清除/無金鑰）。\n\nSSRF 守衛：先驗證每個連線網址（拒絕 metadata/link-local 等受封鎖目標；自架/區網\nlocalhost/私網仍放行），在落盤前擋下不安全設定，避免日後發現/路由對其發請求。",
+        "description": "儲存外部 API 連線設定。(N1/N2 fix: requires admin/Debugger)\n\n安全（write-only 金鑰）：收到遮罩佔位的 apiKey 代表「未變更」→ 以 id 對應、保留磁碟上\n既有真值，遮罩值絕不落盤。真值或空字串則照常寫入（空＝清除/無金鑰）。網址換了去處時\n不保留：整份拒絕並列出名稱，請使用者重填（Proxy 那一筆除外；ADR-0361 決定 14 修訂）。\n\nSSRF 守衛：先驗證每個連線網址（拒絕 metadata/link-local 等受封鎖目標；自架/區網\nlocalhost/私網仍放行），在落盤前擋下不安全設定，避免日後發現/路由對其發請求。",
         "operationId": "save_connections_v1_ui_connections_post",
         "requestBody": {
           "content": {
@@ -1901,11 +1901,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": {
-                    "type": "string"
-                  },
-                  "type": "object",
-                  "title": "Response Save Connections V1 Ui Connections Post"
+                  "$ref": "#/components/schemas/ConnectionsSaved"
                 }
               }
             }
@@ -1992,7 +1988,7 @@
           "UI Connections"
         ],
         "summary": "Save Connections",
-        "description": "儲存外部 API 連線設定。(N1/N2 fix: requires admin/Debugger)\n\n安全（write-only 金鑰）：收到遮罩佔位的 apiKey 代表「未變更」→ 以 id 對應、保留磁碟上\n既有真值，遮罩值絕不落盤。真值或空字串則照常寫入（空＝清除/無金鑰）。\n\nSSRF 守衛：先驗證每個連線網址（拒絕 metadata/link-local 等受封鎖目標；自架/區網\nlocalhost/私網仍放行），在落盤前擋下不安全設定，避免日後發現/路由對其發請求。",
+        "description": "儲存外部 API 連線設定。(N1/N2 fix: requires admin/Debugger)\n\n安全（write-only 金鑰）：收到遮罩佔位的 apiKey 代表「未變更」→ 以 id 對應、保留磁碟上\n既有真值，遮罩值絕不落盤。真值或空字串則照常寫入（空＝清除/無金鑰）。網址換了去處時\n不保留：整份拒絕並列出名稱，請使用者重填（Proxy 那一筆除外；ADR-0361 決定 14 修訂）。\n\nSSRF 守衛：先驗證每個連線網址（拒絕 metadata/link-local 等受封鎖目標；自架/區網\nlocalhost/私網仍放行），在落盤前擋下不安全設定，避免日後發現/路由對其發請求。",
         "operationId": "save_connections_ui_connections_post",
         "requestBody": {
           "content": {
@@ -2014,11 +2010,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": {
-                    "type": "string"
-                  },
-                  "type": "object",
-                  "title": "Response Save Connections Ui Connections Post"
+                  "$ref": "#/components/schemas/ConnectionsSaved"
                 }
               }
             }
@@ -11967,9 +11959,12 @@
           "system"
         ],
         "summary": "Download Backup",
-        "description": "以密碼短語把備份即時加密成 WinZip-AES-256 zip 後串流下載（ADR-0108）。\n\n伺服器端明文 zip 永不以明文出網；下載產物可被 7-Zip/WinRAR 以密碼開啟。admin only。\n備份裡有認證金鑰與 users.json（能偽造登入卡、解開別人的驗證碼 App）：有人打開了本人驗證，\n下載的管理員自己也要打開（ADR-0352）。",
+        "description": "以密碼短語把備份即時加密成 WinZip-AES-256 zip 後串流下載（ADR-0108）。\n\n伺服器端明文 zip 永不以明文出網；下載產物可被 7-Zip/WinRAR 以密碼開啟。admin only。\n備份裡有認證金鑰與 users.json（能偽造登入卡、解開別人的驗證碼 App）：有人打開了本人驗證，\n下載的管理員自己也要打開（ADR-0352）。另要重打登入密碼，驗的是登入的本人（ADR-0108 修訂）。",
         "operationId": "download_backup_v1_system_backups__filename__download_post",
         "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
           {
             "HTTPBearer": []
           }
@@ -12095,7 +12090,7 @@
           "system"
         ],
         "summary": "Export Settings",
-        "description": "匯出可攜設定快照（admin）。零機密、零使用者資料（ADR-0112）。\n\n預設回傳明文 JSON（可 git diff／審閱）；``encrypt=true`` 時以密語封成 AES-256 zip 串流下載。\n唯讀、不洩漏機密（MCP env／連線金鑰已遮罩），故無密碼閘；POST 仍經 CSRF Origin 守衛。",
+        "description": "匯出可攜設定快照（admin）；不含使用者資料（ADR-0112）。\n\n預設回傳明文 JSON（可 git diff／審閱）；``encrypt=true`` 時以密語封成 AES-256 zip 串流下載。\n唯讀、無密碼閘；POST 仍經 CSRF Origin 守衛。認得出來的金鑰都遮掉；認不出來的短字串可能還在，\n分享前請看一遍。",
         "operationId": "export_settings_v1_system_settings_export_post",
         "requestBody": {
           "content": {
@@ -12480,9 +12475,12 @@
           "system"
         ],
         "summary": "Download Backup",
-        "description": "以密碼短語把備份即時加密成 WinZip-AES-256 zip 後串流下載（ADR-0108）。\n\n伺服器端明文 zip 永不以明文出網；下載產物可被 7-Zip/WinRAR 以密碼開啟。admin only。\n備份裡有認證金鑰與 users.json（能偽造登入卡、解開別人的驗證碼 App）：有人打開了本人驗證，\n下載的管理員自己也要打開（ADR-0352）。",
+        "description": "以密碼短語把備份即時加密成 WinZip-AES-256 zip 後串流下載（ADR-0108）。\n\n伺服器端明文 zip 永不以明文出網；下載產物可被 7-Zip/WinRAR 以密碼開啟。admin only。\n備份裡有認證金鑰與 users.json（能偽造登入卡、解開別人的驗證碼 App）：有人打開了本人驗證，\n下載的管理員自己也要打開（ADR-0352）。另要重打登入密碼，驗的是登入的本人（ADR-0108 修訂）。",
         "operationId": "download_backup_system_backups__filename__download_post",
         "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
           {
             "HTTPBearer": []
           }
@@ -12608,7 +12606,7 @@
           "system"
         ],
         "summary": "Export Settings",
-        "description": "匯出可攜設定快照（admin）。零機密、零使用者資料（ADR-0112）。\n\n預設回傳明文 JSON（可 git diff／審閱）；``encrypt=true`` 時以密語封成 AES-256 zip 串流下載。\n唯讀、不洩漏機密（MCP env／連線金鑰已遮罩），故無密碼閘；POST 仍經 CSRF Origin 守衛。",
+        "description": "匯出可攜設定快照（admin）；不含使用者資料（ADR-0112）。\n\n預設回傳明文 JSON（可 git diff／審閱）；``encrypt=true`` 時以密語封成 AES-256 zip 串流下載。\n唯讀、無密碼閘；POST 仍經 CSRF Origin 守衛。認得出來的金鑰都遮掉；認不出來的短字串可能還在，\n分享前請看一遍。",
         "operationId": "export_settings_system_settings_export_post",
         "requestBody": {
           "content": {
@@ -25424,11 +25422,18 @@
             "minLength": 12,
             "title": "Passphrase",
             "description": "加密下載的密碼短語（≥12 字）"
+          },
+          "current_password": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Current Password",
+            "description": "操作者密碼"
           }
         },
         "type": "object",
         "required": [
-          "passphrase"
+          "passphrase",
+          "current_password"
         ],
         "title": "BackupDownloadRequest",
         "description": "加密下載請求模型（ADR-0108）."
@@ -26095,6 +26100,26 @@
         ],
         "title": "ConnectionItem",
         "description": "單一外部 API 連線設定模型。"
+      },
+      "ConnectionsSaved": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "default": "success"
+          },
+          "keys_missing": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Keys Missing",
+            "default": []
+          }
+        },
+        "type": "object",
+        "title": "ConnectionsSaved",
+        "description": "存檔結果；``keys_missing`` 是照樣存了、但沒有金鑰的那幾條的名稱。"
       },
       "ContinueTurnRequest": {
         "properties": {

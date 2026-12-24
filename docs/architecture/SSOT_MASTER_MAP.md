@@ -660,7 +660,7 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 | **ToukaIDE Marketplace Candidate** | `ToukaIDE/package.json`＋`package-lock.json`＋`scripts/build_marketplace_candidate.py`＋`scripts/deterministic_vsix.py` | `touka.ide.marketplace-candidate.v1` canonical manifest＋一份universal VSIX | **現行IDE發行SSOT（ADR-0218）**：`@vscode/vsce@4.1.1` direct exact pin；以 exact Node 直接執行 package-local npm 與 repo-local vsce。Builder要求clean release inputs與版本tag→HEAD，bundle後重驗source，repo外create-only輸出並綁commit／tag／publisher／MIT／archive與exact members。Marketplace登入／upload／readback仍是獨立人工gate；Open VSX不在範圍。步驟見`docs/guides/toukaide-marketplace-release.md`。 |
 | **Dependency Audit Coverage／CPU Source Identity** | `scripts/dependency_audit_coverage.py`＋`docs/security/torch-cpu-advisory-identity.json` | frozen lock projection＋exact query pairing＋官方來源紀錄 | **ADR-0223 coverage/error-path 實作切片已接受**：覆蓋跨平台 marker，CPU advisory 身分綁官方來源與 hash；first-party editable 由 workspace 身分獨立分類。缺列、錯配、未證明來源／skip 均 INCOMPLETE；JSON 不是版本 lock 或弱點豁免清單。 |
 | **SNS 表單憑證與退役 Storage Keys** | SNS 單一領域 Hook＋`ToukaChat/src/hooks/useLocalStorage.ts` 清除接縫 | React memory-only state＋精確 retired-key 清單 | **ADR-0224 SNS 修復切片與完整前端驗證已接受**：全 app 接線清除舊 SNS keys，不讀回秘密、不清無關 storage；單 Hook 擁有表單，成功／失敗／卸載 scrub。尚未部署，關閉／離線舊 client 必須載入新版才能清除；不宣稱 secure erase 或已全數清空。 |
-| **瀏覽器連線清單的金鑰遮罩** | `ToukaProxy/src/utils/secrets.py` 的 `MASK`（正本）＋`ToukaChat/src/lib/secretMask.ts` 的 `SECRET_MASK`（鏡像） | 字面常數；`tests/lint/test_connection_key_mask_security.py` 釘兩邊逐字相同，也逐行攔下新增的未遮罩寫入點 | 瀏覽器的 `touka_connections` 只存遮罩：`lib/connections.ts` 的 `maskConnectionKeys` 經 `useStoredConnections` 與 `publishConnections` 套在每次讀寫；`StoredConnectionKeyCleanup` 換掉舊版存的真值。後端收到遮罩就保留它存的真值，沒有就存成沒有金鑰。 |
+| **瀏覽器連線清單的金鑰遮罩** | `ToukaProxy/src/utils/secrets.py` 的 `MASK`（正本）＋`ToukaChat/src/lib/secretMask.ts` 的 `SECRET_MASK`（鏡像） | 字面常數；`tests/lint/test_connection_key_mask_security.py` 釘兩邊逐字相同，也逐行攔下新增的未遮罩寫入點 | 瀏覽器的 `touka_connections` 只存遮罩：`lib/connections.ts` 的 `maskConnectionKeys` 經 `useStoredConnections` 與 `publishConnections` 套在每次讀寫；`StoredConnectionKeyCleanup` 換掉舊版存的真值。後端收到遮罩就保留它存的真值，沒有就存成沒有金鑰；網址換了去處就拒絕（見 §3-K「存好的金鑰」）。 |
 | **自癒範本** | `ToukaProxy/config/*.json.example` → `${TOUKA_CONFIG_DIR}/*.json` | `Git Tracked → Runtime` | **SSOT 恢復基準（ADR-0209）**：來源範本唯讀且受 Git 追蹤；只在目標缺少時建立 runtime JSON，不覆寫既有設定。Production 來源／目標可同目錄；pytest 目標只能是 session temp sandbox。 |
 | **認證密鑰 (Secret)**| `.env: TOUKA_AUTH_SECRET` | `Sensitive Environment` | **認證 SSOT**: 簽署與驗證 JWT Token 的唯一事實來源。公開值拒用見 ADR-0251（`config.PUBLIC_SECRET_VALUES`）。 |
 | **身分與能力 (Ident)** | `${TOUKA_CONFIG_DIR}/identity_map.json` | `JSON` | 身分標籤規則、個體角色 Override (role)、**心跳喚醒權限 (capabilities: heartbeat_awakening)** 與 **工作分派特權代理 (capabilities: can_supervise_dispatch)** 的權威來源。寫入只經 `permission_service.edit_identity_map`（行程鎖、鎖內重讀磁碟、原子寫入後立刻重載，ADR-0326）。 |
@@ -857,6 +857,15 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 | `ToukaProxy/src/utils/sns_reach.py` 的 `sns_may_reach` | 機器人綁的靈魂的外人能不能叫到某個靈魂：同一個靈魂可以，否則來源要恰好一位人類擁有者、而且這位也擁有目標。閘道「不加 @ 轉給別的靈魂」與群聊分發器共用。和 `authorization_gateway.shares_human_owner` 不同（多了同一個靈魂、來源恰好一位擁有者），不能互相替代。 |
 | `ToukaProxy/src/models/context.py` 的 `PipelineContext.sns_soul` | 只由 SNS 閘道寫入（機器人綁的靈魂，正式化過）；群聊沒有呼叫者身分時的檢查依據，有身分時不讀。 |
 | `ToukaProxy/src/services/dispatchers/group.py` 的 `_refusal` | 群聊名單的唯一放行判斷：有身分用 `can_drive_soul`，沒有身分照 `sns_soul` 用 `sns_may_reach`，兩者都沒有就不派發。 |
+
+### 3-K. 資訊安全守衛層：存好的金鑰（ADR-0361 決定 14 修訂）
+
+| 來源 | 責任與使用邊界 |
+|---|---|
+| `ToukaProxy/src/utils/stored_credentials.py` 的 `same_destination`、`mcp_secret_would_move` | 補回存好的金鑰之前，「去處變了嗎」的唯一判斷（純函式）：連線存檔、MCP 設定頁存檔、MCP Hub 更新、設定匯入共用。新的「遮罩換回原值」入口也要先問它。前端 `ToukaChat/src/lib/connectionEdit.ts` 的 `sameDestination` 只決定要不要先提醒，不是判斷依據。 |
+| 同檔的 `restore_masked`、`has_masks` | 遮罩換回原值；找不到原值時回名稱，由呼叫端拒絕或列出，不補空字串。 |
+| 同檔的 `mask_mcp_entry`、`mask_url`、`mask_args` | MCP 條目與網址給人看的樣子：設定頁與匯出檔共用，匯出檔遮得更多。金鑰的名稱與形狀仍以 `utils/secrets.py` 為準，這裡只補標頭、參數與網址的位置。 |
+| 同檔的 `entry_secrets` | MCP 錯誤訊息要遮的實值（環境變數、寫死的標頭、帶金鑰的參數），`protocols/manager.py` 用；遮的動作仍是 `utils/mcp_secrets.py`。 |
 
 ### 3-K. 資訊安全守衛層：開發者通道（ADR-0335）
 
