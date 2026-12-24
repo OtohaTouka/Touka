@@ -6,7 +6,7 @@
 
 ## 現況
 
-- **靈魂不是管理員；對話可以共用，專案不行（2026-12-24，ADR-0377，大審查第 3 批；分支 `claude/fix-soul-authority`）**：做完，還沒合進 `dev`、還沒更新 Docker。更新後一般帳號會感覺到的只有對話那三種（ADR 的「一般使用者會感覺到的改變」）。
+- **靈魂不是管理員；對話可以共用，專案不行（2026-12-24，ADR-0377，大審查第 3 批，PR 364）**：還沒更新 Docker。更新後一般帳號會感覺到的只有對話那三種（ADR 的「一般使用者會感覺到的改變」）。
   - 等維護者決定：對話裡的三個建立工具要不要限制（現在照舊）。要限制時在工具的門檻擋，不能靠核准卡（YOLO 沒有卡）；也不要直接用 `only_admins_own`，它會連沒有主人的靈魂一起擋。
   - 建議排在小幫手開放給所有人之前：心跳排程記下是誰建的，喚醒時重查他還在用、還擁有靈魂，再寫進同一個 `session_project_requester`；家模式也一樣。要改 ToukaHeartbeat 的排程資料。
   - 原本就有、這次沒修：被刪除帳號的登入卡最多 1 小時內還能聊天（拿不到舊對話、設定與任何人的專案）；管理員被降權時，開著的終端串流不會斷；MCP 的資源與提示詞五個端點只剩 Debugger 能用；取背景指令的結果與停止它只比對靈魂（`tools/terminal` 的 `get_command_result`、`stop_command`），共同擁有者開的也算在內，要收就讓紀錄記下是誰開的、在哪個專案。
@@ -18,6 +18,7 @@
   - **W1b-4 的畫面要做的**：(1) 專案主人存檔一律帶 `place`（`seen` 來自 `GET …/place`，新專案是 `null`）；別的管理員、沒有主人的專案不能帶，會 403。(2) 表單現在 `root_path` 空的就不送也不說原因，電腦上的專案改不了名。(3) 清單對兩邊都有值的專案照樣給舊的 `root_path`，原樣送回會一直 409；看 `on_computer` 改送空的，沒有 `on_computer` 是不確定。(4) `projectSaveFailureText` 只認得 `PROJECT_PLACE_CHANGED`，要補 `folder_required`、`folders_unknown`、`not_your_project`、`project_has_no_owner`、`place_unknown`、`outside_workspace`（被降級的主人改回工作區外）、`LOCAL_HELPER_*`、`AUTH_ADMIN_REQUIRED`；`PROJECT_FOLDER_TAKEN` 的 `left_for_computer` 要說「有一個改到電腦上的專案原本放在這裡，把它改到別處或刪掉才能用」，不能說「已經登記成另一個專案」。(5) `on_computer`、`computer_folders` 沒有回應模型，不在 `api.ts` 裡，前端的專案型別是手寫的。(6) 存專案、刪專案回的 `still_stopping`、`unseen` 要說；搬對話被拒絕的四種 `reason` 要說。(7) 設定頁列出 `projects`、`projects_unread`，拿掉資料夾之後說從哪些專案拿掉（`projects`、`projects_kept`）。(8) 對話搬離電腦上的專案時，存檔的回應沒說有程式會停：畫面自己知道原本在哪個專案、有沒有程式在跑，由畫面說。
   - 新的程式用到專案時不要自己讀 `root_path`：工具問 `isolation/policy.project_refusal`（先問是誰的、再問在哪裡），要路徑的經 `project_root_gate.check_project_root`。讀不到要拒絕，不能當成沒有專案，不然指令會改在靈魂的個人空間跑。
   - 新的內建工具要在 `tests/unit/test_project_elsewhere_security.py` 分類（在專案裡做事／不受影響），沒分類就失敗。
+- **離開許可期間，看得懂的動態 shell 也送審（2026-12-24，ADR-0374 修訂，第二批 D4c）**：寫進專案的 `>`、有引號的 heredoc、同一條指令設過的變數，審查員放行才跑；開關是 `dynamic_shell_review`。還沒更新 Docker，沒有在真的執行器裡跑過「開許可、離開、再跑」整段（和 D4b 的真機一起看）。沒放行的會算進「連續擋下 3 次就收尾」，審查標準比在場時嚴。
 - **離開許可的畫面（2026-12-24，ADR-0374，第二批 D4b；分支 `claude/b2-d4b-away-permit-ui`）**：對話裡開、看、結束許可、清掉「等你回來」清單，和管理員的開關與名單都有了；預設關。還沒做：真機看一次（沙盒沒有執行器，許可期間真的跑指令只有 pytest 驗過）。要維護者決定：設定匯出會帶出名單裡的帳號編號（ADR-0112）。
 - **忙線耐心等、自動接著寫（2026-12-23，ADR-0373，第二批 B2；分支 `claude/b2-b2-busy-continue`）**：兩個閘在 `react_core`：`_web_turn`（久等、倒數）與 `_long_turn`（自動接續、停下可以「繼續」，多含心跳）；新入口要不要有，改這兩個，別在別處判斷。`MAX_SEND_ATTEMPTS = 1` 是計量工具的總開關，新的重試或接續要看它。離開許可（D4a）改工具輪時只改 `_lapse_cap`。還沒做：真機看一次（和 B1a、B1b 一起）；Anthropic 協議的網頁固定送 `max_tokens: 4096`，所以不接續。
 - **長回合與花費上限（2026-12-23，ADR-0372，第二批 B1b；分支 `claude/b2-b1b-long-turns`）**：還在做的一輪最久 12 小時（以前 1 小時就收）；系統結束先給原因、存好才送終態，節點記 `endedBy`、可以「繼續」；一輪花費上限預設 US$5（`autonomy.json` 的 `turn_cap`）。

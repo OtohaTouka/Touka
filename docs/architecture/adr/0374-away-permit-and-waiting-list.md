@@ -2,11 +2,13 @@
 
 - 狀態：✅ 已實作（第二批：「等你回來」清單 D4a-1、離開許可 D4a-2、畫面 D4b；離開許可預設關）
 - 日期：2026-12-23
+- 2026-12-24 修訂（第二批 D4c）：許可期間，看得懂的動態 shell（寫進專案的 `>`、同一條指令設過的變數…）也交審查員，不再因為你不在就直接拒絕；修訂 [ADR-0375](0375-dynamic-shell-to-reviewer.md) 決定 2、[ADR-0246](0246-model-layer-stage-2b-2c.md) 事先核准的變寬第 6 項、[ADR-0272](0272-iso-c2-agent-command-isolation-and-executor.md)「有隔離不放寬任何規則」的例外（見文末）
 - 決策者：維護者（第二批計畫第 6 版，第 290 項「全部照建議」）
 - 修訂：[ADR-0366](0366-presence-lapse.md)（「降級後沒跳卡就被拒的看不到」改成記進清單；降級後的例外：離開許可）、[ADR-0370](0370-card-waits-for-owner.md)（收回的卡記進清單；「我先離開」立一個旗標）、[ADR-0246](0246-model-layer-stage-2b-2c.md)（決定 8：沒人在場也送審的例外多一個）、[ADR-0333](0333-subagent-project-commands.md)（專用空間裡沒人在場能跑指令的不只子代理）、[ADR-0354](0354-review-breaker-per-turn-and-manual-task-list.md)（開許可算一次人核准）、[ADR-0372](0372-turn-limits-and-spend-cap.md)（花費上限與工具輪照許可）
 - 影響範圍（D4a-1）：ToukaProxy 新 `utils/waiting_items_db.py`（表、觸發器、保留期）、新 `services/waiting_list.py`（要不要記、原因碼對照、預覽）、新 `models/waiting_list.py`、新 `routers/waiting_list.py`（`GET /ui/sessions/{id}/waiting`）；`services/tool_executor.py`・`services/approval_flow.py`・`tools/terminal.py`・`tools/builtin/`（`local_helper`・`local_terminal`・`system`・`evolution`）（記錄點）、`utils/async_db.py`（`SessionService.note_waiting`・`waiting_items`、建表、還原失效）、`utils/sent_messages_db.py`（`KNOWN_TRIGGERS`）、`utils/mcp_request_identity.py`（`USER_SCOPED_MCP_UNAVAILABLE`）、`main.py`
 - 影響範圍（D4a-2）：ToukaProxy 新 `utils/away_permit.py`（這一輪能不能用、`permit_rules`）、`services/away_permits.py`（開、結束、即時檢查）、`utils/away_permits_db.py`（表與觸發器）、`models/away_permit.py`、`routers/away_permit.py`、`services/live_account.py`；`models/autonomy.py`・`services/autonomy.py`・`routers/autonomy.py`（開關與名單）；`services/isolation/policy.py`（`away_rules`）・`services/tool_executor.py`・`tools/terminal.py`・`tools/execution_context.py`（`_away_permit_id`）；`services/auto_reviewer.py`（`AWAY_NOTE`）・`utils/user_intent.py`・`utils/presence.py`（`take_breaker_reset`）；`services/turn_spend.py`・`handlers/react_core.py`；`services/human_voice.py`（`said_this_turn`：要不要附 `REFUSED_NOTE`）；`services/dispatcher.py`・`services/stream_buffer_service.py`（`away_turn`：這一輪能不能用的事實；`reset_breaker` 旗標）；`routers/proxy.py`・`tools/subagent_tools.py`；結束條件掛在 `utils/async_db.py`・`routers/{ui_sessions,admin,system}.py`
 - 影響範圍（D4b）：ToukaChat 新 `hooks/`（`useSessionResource`・`useAwayPermit`・`useWaitingList`・`useSending`）、新 `lib/chat/awayPermitForm.ts`、新 `components/chat/`（`AwayPermitDialog`・`AwayPermitDock`・`WaitingListDock`）、`PresenceReminder`・`ChatFooter`・`ChatArea`、設定頁新 `hooks/settings/useAwayPermitSettings.ts` 與 `components/settings/tabs/security/AwayPermitSettings.tsx`；ToukaProxy `routers/waiting_list.py`（`DELETE`）、`waiting_items_db.clear_items`・`SessionService.clear_waiting`、`models/away_permit.py`（`expires_in_seconds`）、`handlers/react_core.py`・`utils/turn_notices.py`（小提示 `reviewer_stopped`）
+- 影響範圍（D4c）：ToukaProxy `utils/presence.py`（`AWAY_PERMIT_COMMAND`）・`models/safety.py`（`_human_only_shell`、`attended_executor_relaxation` 的 `or_permit`）・`services/permission_service.py`（`RELAXATION_KEYS`）・`services/tool_executor.py`・`tools/terminal.py`；ToukaChat 只改說明文字
 
 ## 背景
 
@@ -24,7 +26,7 @@ B1a（ADR-0366）之後，你離開 1 小時或按「我先離開」，這一輪
    | 碼 | 什麼時候 |
    |---|---|
    | `presence_lapsed` | 因為你離開才不做：審查員在沒人在場時不受理、只是因為沒有隔離而要人核准、收回的卡、審完才降級、你授權的 MCP、你電腦上的指令與檔案 |
-   | `human_only` | 只有你能核准：底線 F1～F8、動態 shell |
+   | `human_only` | 只有你能核准：底線 F1～F8、動態 shell（許可期間只剩看不懂的、平常寫法碰到底線或黑名單的，和開關關著時的，見文末 2026-12-24 修訂） |
    | `hook` | hook 要人確認 |
    | `breaker` | 審查員這一輪擋下太多次 |
    | `review_denied` | 審查員不准 |
@@ -43,7 +45,7 @@ B1a（ADR-0366）之後，你離開 1 小時或按「我先離開」，這一輪
 9. **預設關，管理員開**：`autonomy.json` 的 `away_permit`（`enabled` 與 `accounts` 名單）。只有人類管理員能改，改了寫 AUDIT；名單只給人類管理員看，所以 AUDIT 只寫開關和名單有幾個人（特權角色的靈魂也讀得到系統 log）。能開的人是啟用中的人類帳號，而且現在的角色是 admin 或在名單上；名單上的人有自己的總額最大值，調低馬上算數。讀不到或寫壞分開處理：這一次拒絕，但不把開著的許可結束掉；沒有這一段才是「關」。
 10. **開一張要寫清楚**：目標（必填，最多 1,000 字，有看不見的字就拒收、不截斷）、總額（US$，必填）、多久（預設 12 小時，最多 7 天）、工具輪數（預設 200，最多 1,000；每一輪、每次離開各自從頭算，見決定 16）。整張許可的總量只有金額和期限兩個；金額不含工具自己直接向廠商付的錢（見已知限制）。端點要「當下驗證」（step-up），開成功就等於按「我先離開」。只有對話主人本人能開，管理員不能替別人開。這一輪用不到（不是網頁開始的、群聊、無痕、一開始就是 Manual、審查員累計已擋下 20 次）時拒絕，並說明原因，不會開成一張沒用的。
 11. **判斷只有一個入口**：`permit_rules(ctx, now)`，每次即時查資料庫、帳號與設定，不留上一次的答案。指令只有兩處會問：隔離政策和終端執行前的重算，都經 `away_rules`；花費與工具輪用同一個答案（`follow_permit`）。`commands_attended` 不改，在場時根本不問許可，所以沒人開許可時，每一條路的結果都和以前一樣。
-12. **範圍只有專案裡的終端指令**（`execute_command`、`bash`）：主對話、專用空間、執行器在線、要跑的資料夾就是許可的那一個。寫檔的工具在 Auto、YOLO 本來就不跳卡，不受影響；git 寫入、互審的驗證指令、`delete`、派子代理、你授權的 MCP、你電腦上的指令與檔案都不在內，照沒人在場的規則拒絕。底線（F1～F8）、動態 shell、黑名單、hook、專案規則一條都沒有放寬。
+12. **範圍只有專案裡的終端指令**（`execute_command`、`bash`）：主對話、專用空間、執行器在線、要跑的資料夾就是許可的那一個。寫檔的工具在 Auto、YOLO 本來就不跳卡，不受影響；git 寫入、互審的驗證指令、`delete`、派子代理、你授權的 MCP、你電腦上的指令與檔案都不在內，照沒人在場的規則拒絕。底線（F1～F8）、動態 shell、黑名單、hook、專案規則一條都沒有放寬（動態 shell 裡看得懂的，2026-12-24 起改成也送審，見文末）。
 13. **每一條都送審**：不管 Auto 或 YOLO（降級時 YOLO 本來就封頂成 Auto），只看不改的指令也送。審查員收到的原意是許可的目標，加上這段對話最近 3 則人的話，含你在這一輪裡插的；標準不變，系統提示後面多一段 `AWAY_NOTE`，說明這個來源是什麼、人不在，而且對話裡的話可能有別人寫的：只能幫忙看懂目標、可以禁止，不能自己當成放行的理由。你在這一輪裡說過審查員看不到的話時，再多一段 `REFUSED_NOTE`：不說是什麼，要它遇到你可能拒絕過或禁止過的動作就不放行，除非目標清楚要求。算法是伺服器數到你開口的次數（`human_inputs`）比「整則都給審查員看」的插話多：按核准卡或小幫手視窗的拒絕、回答靈魂的提問、插話過期、收回、沒被接受（hook 擋下、太長、佇列滿）、只送得出一部分（超過 1,000 字、從附件標記起被截掉）或整則被當成系統寫的而不送，或這一輪插了超過 3 則。提問的回答不把內容給審查員，因為問題是靈魂寫的（禁令 64 ③）。審查員不放行的，不管是拒絕還是要轉人，都不跑，記進清單。沒有許可時送出的內容一個字都不變（測試釘住雜湊）。
 14. **照哪一張審的，就只能在那一張下跑**：審查員放行時，執行器把許可編號和你是第幾次離開（`TurnPresence.touches`，你每次操作或離開都加 1）放進可信參數 `_away_permit_id`；終端重算時要「現在有效的許可」和它同一張、你也還是同一次離開才算數。所以送審、排隊或執行前的空檔裡你回來過，那個核准就作廢，又離開了也一樣：送審的內容在審查員想之前就寫好了，看不到你後來說的話。這時靈魂收到 `review_void`：那次審查不算數，還需要就再叫一次；再叫一次就重新送審。它不記進清單，因為不是你離開才不做；許可真的沒了的話，再叫的那一次會照沒人在場的規則拒絕、記進清單。只有當下已經到花費上限、這一輪不會再叫時（通常是審這一條剛好把錢花完）馬上就記；先重查許可再判斷，審查時換了一張的照新的那張。因為別的原因停下的見已知限制。沒審過的、用在場的寬鬆標準審的、照上一張（目標不同）審的、你按卡核准之後才開許可的，都不跑。送審時只能用一種標準：你剛好回來就照在場的，不拿許可的放行。許可在審完之後沒了、或你在那個空檔回來了，那個核准也跟著作廢，不會改在別的專案或靈魂自己的空間裡跑；你在場的話，靈魂再叫一次就照在場的規則（你回來時對話是 YOLO 的話，不必再叫，照 YOLO 直接跑）。
 15. **比資料夾**：許可記下開的時候那個專案的實際資料夾，兩處都和要跑的資料夾比。專案根與許可是兩個時間點讀的，中間換專案不能變成在別人的專案裡跑。不同只是這一次用不到，不結束許可。
@@ -124,7 +126,6 @@ B1a（ADR-0366）之後，你離開 1 小時或按「我先離開」，這一輪
 
 ## 留給後面的 PR
 
-- **D4c（許可期間的動態 shell）**：政策與終端要看同一個由伺服器算的「這次照許可」鍵；這個 PR 沒有放。
 - **D2、D3（叫醒）**：開那一輪時放同一種物件，花費、結束條件、送審都沿用；那一輪沒有在場時鐘，所以 `turn_may_use_permit` 要多一個「叫醒的一輪」分支。在那之前，沒有人開始的執行一律不能用。
 
 ## 不受影響
@@ -132,3 +133,23 @@ B1a（ADR-0366）之後，你離開 1 小時或按「我先離開」，這一輪
 清單：所有權限判斷、審查員的輸入、給模型的字、核准卡統計、`execute_to_queue` 送出的事件都和之前一樣。
 
 離開許可：沒開的時候什麼都不變。終端執行前把 YOLO 再封頂成 Auto，也只在有許可時才做（照許可審過的本來就是 Auto）；沒有許可時，YOLO 的一輪剛好在執行器放行之後、終端開始之前降級，結果和以前一樣。
+
+## 2026-12-24 修訂：許可期間，看得懂的動態 shell 也送審（D4c）
+
+維護者核准（第 290 項，一頁計畫第 5b 題甲）。
+
+以前開了離開許可，`pytest > out.log`、`D=src; ls $D` 這類指令還是一律不做，記成「只有你能核准」；你在場時同樣的指令早就是交審查員（ADR-0375）。現在許可期間也一樣：交審查員，放行才跑。
+
+28. **只多這一格**：哪些算看得懂，照 ADR-0375 的規則 P，一個字沒改；改成的是送審，不是放行。要照許可跑的那一條（決定 11、12 的條件全部成立）、層級 `executor`、不是子代理、開關 `relaxations.dynamic_shell_review` 開著，缺一個就照舊拒絕。看不懂的（`$(…)`、`eval`、寫到專案外、用了指令裡沒設過的變數…）照舊拒絕，原因還是 `human_only`，記進清單。只看不改的指令不吃這一格，許可期間照舊每一條都送審（決定 13）。底線、黑名單、hook、專案規則照舊；審查員不放行、失敗、沒設定都是不跑；審查員的系統提示一個字沒改。沒開許可、或這一輪用不到許可的（心跳、派工、SNS、子代理、群聊、無痕、VS Code）和以前完全一樣。
+29. **「這一條照許可」只有一個判斷、一個鍵**：判斷是決定 11 的 `away_rules`；結果放進政策 environment 的 `AWAY_PERMIT_COMMAND`，由伺服器填。執行器填的是隔離政策這一次問到的結果；終端開始前重問一次，要是「現在這一張、同一次離開」而且就是送審時的那一張（決定 14 的 `covered`）才算。`models/safety` 只讀這個鍵，不自己再判一次。請求、ctx、模型的參數裡同名的欄位都沒有作用；誰寫這個鍵、誰讀它，測試逐檔釘住。
+30. **審完之後變了就不跑**：到期、花完、停止、換專案、關掉離開許可、你回來過、換了一張，照決定 14 核准作廢；決定 14 的例外也照舊：審查員還在想的時候你回來了，而對話是 YOLO，就照 YOLO 的規則，不必再審（單獨一條的直接跑，串起來的照舊不自動跑）。`dynamic_shell_review` 在空檔裡被關掉，終端自己再讀一次，也不跑；許可還有效，所以原因和清單都是 `human_only`，和一開始就關著一樣，不說是因為你離開。
+31. **看不懂的，告訴靈魂可以換寫法**：同樣的事換個寫法就能送審（紀錄檔寫進專案，不要寫 `/tmp`），只說「不要重試」會讓它放棄做得到的事。所以許可期間、開關開著、因為動態 shell 看不懂而拒絕的，`suggestion` 先說怎麼換；拒絕與 `reason` 不變，換了寫法一樣要審查員放行。底線與黑名單（用變數拼出來、看得懂的也算）、開關關著、沒開許可、hook 要人確認的，建議照舊是不要重試、不要繞過。
+
+限制：
+
+- **審查員用平常的標準，比你在場時嚴**：目標清楚包含的才放行；靈魂自己寫的程式（用 heredoc 寫出 `a.py` 再跑），目標要明確說可以跑，不然轉人，也就是不跑。實際會放行多少，沒有用真的模型試過。
+- **沒放行的現在會計次**：這些指令以前一開始就拒絕，不送審、不計次，那一輪繼續；現在審查員不放行就算進「連續擋下 3 次」，到了這一輪就收尾（決定 17），後面平常的指令也不再送審。一開始就拒絕的（看不懂、底線）照舊不算。
+- **審查員看不到 `>` 會蓋掉的檔案裡有什麼**。它看得到整條指令、你寫的目標和最近 3 則話；`>` 會換掉整個檔，這和審查員平常放行 `cp`、`tee` 一樣。離開前先提交一次 git，不能動的檔案寫進目標。
+- ADR-0375 的「限制」全部照樣適用；在那裡「照舊要人按的」，在許可期間就是不做。
+- 開許可的畫面寫「管理員可能關掉」，不顯示開關現在是開還是關。
+- 沒有在真的執行器裡試過「開著許可、你離開、再跑這種指令」這一整段：沙盒沒有執行器，這一段只有 pytest（工具執行、政策、終端是真的，模型、隔離層級和啟動是假的）；讀法和真的 bash 的對照是 ADR-0375 既有的 Linux CI。

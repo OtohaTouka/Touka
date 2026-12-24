@@ -34,7 +34,11 @@ from memory_server.utils.no_follow import LINK_REFUSED_MESSAGE, LinkRefusedError
 from memory_server.utils.zone_paths import HandoffKind, ZonePath, ZoneSegmentError
 from src.models.identity import AgentIdentity  # noqa: TC001, TC002
 from src.services import destructive_ops, tool_errors, waiting_list
-from src.services.approval_flow import presence_lapsed_error, window_unshowable
+from src.services.approval_flow import (
+    human_only_unavailable_error,
+    presence_lapsed_error,
+    window_unshowable,
+)
 from src.services.approval_stats import approval_stats, skip_for
 from src.services.autonomy import autonomy_service
 from src.services.command_notices import (
@@ -116,6 +120,7 @@ from src.utils.command_safety import (
 from src.utils.dynamic_shell import DYNAMIC_SHELL_REVIEW
 from src.utils.isolation_policy import IsolationLevel
 from src.utils.presence import (
+    AWAY_PERMIT_COMMAND,
     PARENT_IDENTITY,
     PARENT_PRESENCE_LAPSED,
     PARENT_TURN_ENDED,
@@ -153,7 +158,8 @@ def _classify_command_strategy(
     """終端指令政策（SSOT：``permission_service.classify_command``，含 C5 升級）。
 
     ``isolation`` 是這次執行取回的 grant 層級；沒給才退回代理人層級（全域預設）。
-    ``relaxation`` 是這裡當下算的放寬值（ADR-0371），只有這一輪與兩個開關（ADR-0375）。
+    ``relaxation`` 是這裡當下算的放寬值（ADR-0371）：這一輪、照不照離開許可（ADR-0374）與
+    兩個開關（ADR-0375）。
     """
     return permission_service.classify_command(
         command, identity, auth_level, isolation=isolation, relaxation=relaxation
@@ -1190,20 +1196,27 @@ def _refused_at_start(
     return _too_many_running(owner) if background else None
 
 
-async def _policy_refusal(command: str, ctx: Any, now: float, strategy: str, *, void: bool) -> str:
+async def _policy_refusal(
+    command: str, ctx: Any, now: float, strategy: str, *, covered: bool, void: bool
+) -> str:
     """政策沒放行、也沒有人或審查員核准時的拒絕.
 
     已降級的說降級，不說是危險指令（ADR-0366）：層級變 none、YOLO 封頂成 Auto 後要審查員卻沒審過，
     或執行器放行只看不改的指令之後、到這裡之前剛好降級，變回要送審（ADR-0371）。因為降級才拒絕的
     記進「等你回來」清單（ADR-0374）。``void``＝照離開許可審過、那次核准不算數了：再叫一次就會重審，
-    到時候才記；錢剛好花完的這一輪接著就停，不會再叫，所以當下就記。
+    到時候才記；錢剛好花完的這一輪接著就停，不會再叫，所以當下就記。``covered``＝許可照舊算數：變成
+    只有人能核准（剛好關掉 ADR-0375 的開關）就這樣說、這樣記，不說是因為離開。
     """
     lapsed = strategy != "DENY" and commands_lapsed(ctx, now)
+    human_only = covered and strategy == "HUMAN_ONLY"
     if lapsed and void:
         await follow_permit(ctx)  # 審查時可能換了一張：和主迴圈一樣先重查，才知道這一輪停不停
     if lapsed and (not void or turn_spend(ctx).reached()):
         await waiting_list.note(
-            ctx, tool="execute_command", code=PRESENCE_LAPSED, args={"command": command}
+            ctx,
+            tool="execute_command",
+            code="human_only" if human_only else PRESENCE_LAPSED,
+            args={"command": command},
         )
     if strategy != "DENY" and void:
         return tool_errors.build_tool_error(
@@ -1212,6 +1225,12 @@ async def _policy_refusal(command: str, ctx: Any, now: float, strategy: str, *, 
             f"while they are away changed or could not be read, so the review is void: {command}",
             suggestion="Call it again if it is still needed; it will be checked again.",
             reason="review_void",
+        )
+    if human_only:
+        return human_only_unavailable_error(
+            "execute_command",
+            "A setting changed after the review, and now only a human can approve this command",
+            suggestion=blocked_call_suggestion(ctx),
         )
     if lapsed:
         return _lapsed(command, ctx)
@@ -1308,6 +1327,7 @@ async def execute_command(
         isolation=scope.grant.policy_level,
         relaxation={
             RELAXABLE_TURN: relaxable_turn(ctx, now, web_turn=on_web_stream(ctx)),
+            AWAY_PERMIT_COMMAND: covered,  # 照「現在這一張」審過的才算（ADR-0374）
             READONLY_COMMANDS: autonomy_service.relaxations().readonly_commands,
             DYNAMIC_SHELL_REVIEW: autonomy_service.relaxations().dynamic_shell_review,
         },
@@ -1326,7 +1346,7 @@ async def execute_command(
     )
     human_approved = strategy in ("HUMAN_ONLY", "REVIEW") and preapproved
     if strategy not in RUNNABLE_STRATEGIES and not (human_approved or reviewer_approved):
-        return await _policy_refusal(command, ctx, now, strategy, void=void)
+        return await _policy_refusal(command, ctx, now, strategy, covered=covered, void=void)
     dangerous = strategy != "ALLOW"
     waits = dangerous and not (kwargs.get("_hitl_preapproved") or reviewer_approved)
     refused = _refused_at_start(command, ctx, owner, background=background or waits)
@@ -1659,7 +1679,8 @@ EXECUTE_COMMAND_SCHEMA = {
             "直接跑（例如 ls、cat、grep、head、wc、find，不含 -exec、-delete；不含 git，看 git 用 "
             "git 工具；管理員可能關掉，VS Code 與子代理不適用）。Auto 模式下，指令裡有 $（變數、"
             "$(…)）、寫進檔案的 > 或 >>、反引號、eval 時只有人能核准，沒人在場就會被拒；一樣在執行"
-            "器裡、有人在場的網頁對話，寫到專案裡相對路徑的 >、>>、<<'EOF'、同一條指令設過的變數、"
+            "器裡、有人在場的網頁對話（開著離開許可時，使用者不在也算），"
+            "寫到專案裡相對路徑的 >、>>、<<'EOF'、同一條指令設過的變數、"
             "$!、$? 改由審查員看（指令名、> 的檔名不能是變數；> 的檔名不能有空格或括號；"
             "git 那一句不能有變數或寫檔的 >；"
             "bash -c、xargs、env、npx 那一句不能有變數；heredoc 的結尾字要加引號，不能給 bash、sh、"
