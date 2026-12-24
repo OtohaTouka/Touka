@@ -229,6 +229,11 @@ async def test_the_users_own_list_needs_no_database(
     rig: LocalRig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     await rig.souls.add(PERSON, folder_key(PLACE), FOLDER, [SOUL.agent_id])
+    asked: list[str] = []
+    with monkeypatch.context() as patch:
+        patch.setattr(access_module, "conversation_project", asked.append)
+        assert PASS() is MayUse.YES
+    assert asked == []
     with cannot_look(monkeypatch):
         assert PASS() is MayUse.YES
         assert "exit code 0" in await rig.run()

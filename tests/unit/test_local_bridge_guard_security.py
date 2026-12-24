@@ -7,7 +7,12 @@ from typing import Any
 
 import pytest
 from src.models.local_bridge import LocalJobResult
-from src.services.local_bridge import CODE_FOLDER_TAKEN, LocalBridge
+from src.services.local_bridge import (
+    CODE_FOLDER_TAKEN,
+    CODE_FOLDER_UNCLEAR,
+    UNCLEAR_SECONDS,
+    LocalBridge,
+)
 from src.services.local_bridge_results import failure_text
 from src.utils.local_bridge_gate import MayUse
 
@@ -162,6 +167,25 @@ async def test_work_is_looked_at_again_when_it_leaves_the_queue(bridge: LocalBri
     assert (got.job.action, got.cancelled) == ("read", [])
     assert (await asyncio.wait_for(waiting, 1)).code == CODE_FOLDER_TAKEN
     following.cancel()
+
+
+async def test_work_that_cannot_be_checked_waits_its_turn_but_not_for_ever(
+    bridge: LocalBridge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """資料庫忙一下就輪得到；一直查不到就回稍後再試，不讓人等到整件工作過期."""
+    allowed = _Allowed()
+    waiting = asyncio.create_task(bridge.submit("read", {}, "Mio", guard=allowed))
+    await asyncio.sleep(0)
+    allowed.now = MayUse.UNKNOWN
+    began = bridge._clock()
+    for later, done in ((0, False), (UNCLEAR_SECONDS - 1, False), (UNCLEAR_SECONDS + 1, True)):
+        monkeypatch.setattr(bridge, "_clock", lambda later=later: began + later)
+        got = await bridge.poll(1, "0.18.0", hold=0)
+        assert got is not None
+        assert got.job is None
+        await asyncio.sleep(TICK * 2)
+        assert waiting.done() is done
+    assert (await waiting).code == CODE_FOLDER_UNCLEAR
 
 
 async def test_work_without_a_guard_is_left_alone(bridge: LocalBridge) -> None:
