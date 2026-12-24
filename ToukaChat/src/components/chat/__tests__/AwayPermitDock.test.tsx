@@ -262,7 +262,7 @@ describe('AwayPermitDock', () => {
       return reply(409, { detail: { code: 'AWAY_PERMIT_NOT_USABLE', reason: 'already_open' } });
     };
     submit();
-    await waitFor(() => expect(screen.getByText(/以這一張為準。你現在算不算離開，看輸入框上方的提示/).textContent).toContain('別人的'));
+    await waitFor(() => expect(screen.getByText(/以那一張為準。你現在算不算離開，看輸入框上方的提示/).textContent).toContain('別人的'));
     expect(screen.queryByText(/還沒離開/)).toBeNull();
     expect(screen.getByRole('alert').textContent).toBe(text('blocked.already_open'));
     expect(button('start')!.disabled).toBe(true);
@@ -334,7 +334,7 @@ describe('AwayPermitDock', () => {
       change(field, value);
       submit();
       await waitFor(() => expect(screen.getByRole('alert').textContent).toBe(text('blocked.already_open')));
-      expect(screen.getByText(/以這一張為準。你現在算不算離開/).textContent).toContain('可以跑測試');
+      expect(screen.getByText(/以那一張為準。你現在算不算離開/).textContent).toContain('可以跑測試');
       expect(screen.getByLabelText<HTMLInputElement>(text(field)).value).toBe(value);
       expect(button('start')!.disabled).toBe(true);
       expect(posts()).toHaveLength(2);
@@ -344,7 +344,7 @@ describe('AwayPermitDock', () => {
       const reread = await firstUnknown();
       change('goal_label', '只能看，不要改東西');
       reread(status(mine));
-      await waitFor(() => expect(screen.getByText(/以這一張為準。你現在算不算離開/)).toBeTruthy());
+      await waitFor(() => expect(screen.getByText(/以那一張為準。你現在算不算離開/)).toBeTruthy());
       expect(goal()).toBe('只能看，不要改東西');
     });
 
@@ -395,6 +395,19 @@ describe('AwayPermitDock', () => {
     await answer(reply(422, { detail: { code: 'AWAY_PERMIT_OVER_MAXIMUM' } }));
     await waitFor(() => expect(screen.getByRole('alert').textContent).toBe(said.description));
     expect(toastError).toHaveBeenCalledTimes(1);
+  });
+
+  it('等的時候換了版面（整個重新掛上），被拒絕也會用提示說', async () => {
+    const { unmount } = show(status(null));
+    await waitFor(() => expect(button('button')).toBeTruthy());
+    fill();
+    const answer = holdOpening();
+    submit();
+    unmount();
+    expect(toastError).not.toHaveBeenCalled();
+    await answer(reply(422, { detail: { code: 'AWAY_PERMIT_OVER_MAXIMUM' } }));
+    const said = { description: i18n.t('error.away_permit.over_maximum'), duration: Infinity, closeButton: true };
+    await waitFor(() => expect(toastError).toHaveBeenCalledExactlyOnceWith(text('title'), said));
   });
 
   it('送出後關掉，開成了就只有橫幅', async () => {

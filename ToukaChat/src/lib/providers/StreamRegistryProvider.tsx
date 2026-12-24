@@ -200,10 +200,14 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
     setStreams(next);
   }, []);
 
+  /** 停下來而且存好了，之後看存檔。沒有 persistence＝還在等後端說停好了沒有：照樣顯示這一則、不收下一則。 */
+  const isSettled = useCallback((state: StreamState | undefined) => state?.status === 'error' && !!state.persistence &&
+    isSaved(getPersistence(state.sessionId) ?? unknownSave()), [getPersistence]);
+
   const getStream = useCallback((sessionId: string) => {
     const state = streams[sessionId];
-    return state?.status === 'error' && isSaved(getPersistence(sessionId) ?? unknownSave()) ? undefined : state;
-  }, [streams, getPersistence]);
+    return isSettled(state) ? undefined : state;
+  }, [streams, isSettled]);
 
   // 完成時把最終樹寫回 session（沿用既有 useChatStream onDone 的寫回模式）
   // blockedText：hook 擋下的訊息（ADR-0292）；對話標題是用它開頭建的就一起換掉。
@@ -339,7 +343,8 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
       });
     };
 
-    const onError = async (err: unknown) => {
+    // stopArrived：自己按停止時，後端有沒有說停好了
+    const onError = async (err: unknown, stopArrived?: Promise<boolean>) => {
       const last = streamsRef.current[sessionId];
       if (!last || !ownsStream() || last.settling) return;
       const current = { ...last, tree: stopWaiting(last.tree, last.assistantMsgId) };
@@ -368,8 +373,10 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
       }
       // hook 或舊家擋下時後端什麼都沒存（請求在送模型前就被拒）：和沒有文字的完成一樣，由這裡把
       // 拿掉這一輪的樹照 revision 存回去；其他錯誤照舊不存，等人核對後再明示重試。
-      const result = hookBlocked
-        ? await persistDone(s, { status: 'skipped', reason: 'no_text' }, 'completed', blockedText ?? '')
+      // 停好了也一樣：後端不存被停止的那一則，由這裡存一次；沒停成的照舊等人核對（它可能還在做、之後自己存）
+      const notWritten = hookBlocked || (!s.incognito && cancelled && await stopArrived);
+      const result = notWritten
+        ? await persistDone(s, { status: 'skipped', reason: 'no_text' }, 'completed', hookBlocked ? blockedText ?? '' : undefined)
         : await persistDone(s, unknownSave(), cancelled ? 'cancelled' : 'error');
       if (ownsStream()) commit(prev => {
         if (s.incognito && isSaved(result)) { const next = { ...prev }; delete next[sessionId]; return next; }
@@ -388,7 +395,7 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
 
     const existing = streamsRef.current;
     // 同 session 已在進行中 → 不重入；達並發上限且為新 session → 拒絕
-    if (existing[sessionId] && (existing[sessionId].status !== 'error' || !isSaved(getPersistence(sessionId) ?? unknownSave()))) return false;
+    if (existing[sessionId] && !isSettled(existing[sessionId])) return false;
     if (Object.values(existing).filter(stream => ['saving', 'waiting', 'streaming'].includes(stream.status)).length >= MAX_CONCURRENT_STREAMS) {
       toast.warning(t('hooks.use_chat_stream.background_limit_reached'));
       return false;
@@ -473,7 +480,7 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
     );
 
     return true;
-  }, [commit, createStreamCallbacks, registerSimHandlers, updateSession, beginProducer, getSession, getPersistence, t]);
+  }, [commit, createStreamCallbacks, registerSimHandlers, updateSession, beginProducer, getSession, isSettled, t]);
 
   // ── ADR-0081：重整後接回進行中的串流 ──────────────────────────────
   const resumeStream = useCallback(async (sessionId: string, value: unknown) => {
@@ -563,10 +570,10 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
   }, [sessions, resumeStream]);
 
   /** 送出停止；沒送到就說到人關掉為止，旁邊可以再停一次（不用重新整理：無痕一整理就沒了）。 */
-  const deliverStop = useCallback((s: StreamState) => {
+  const deliverStop = useCallback((s: StreamState): Promise<boolean> => {
     let sending = false;
-    const send = async (again: boolean): Promise<void> => {
-      if (sending) return;
+    const send = async (again: boolean): Promise<boolean> => {
+      if (sending) return false;
       sending = true;
       // 自己數時間：途中要續登入的話，那一段不看 signal
       const signal = AbortSignal.timeout(STOP_TIMEOUT_MS);
@@ -578,13 +585,14 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
       sending = false;
       // 換了帳號或重新登入：自動送的那次不說；人按的要說，但這裡停不到它了
       const reachable = isRequestScopeCurrent(s.requestScope);
-      if (!reachable && !again) return;
+      if (!reachable && !again) return stopped;
       if (!stopped) {
         toast.error(t('hooks.use_chat_stream.stop_not_sent'), { duration: Infinity, closeButton: true,
           action: reachable && { label: t('hooks.use_chat_stream.stop_again'), onClick: () => { void send(true); } } });
       } else if (again) toast.success(t('hooks.use_chat_stream.stop_sent'));
+      return stopped;
     };
-    void send(false);
+    return send(false);
   }, [t]);
 
   const stopStream = useCallback((sessionId: string) => {
@@ -595,10 +603,10 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
       commit(prev => { const next = { ...prev }; delete next[sessionId]; return next; });
       return;
     }
-    deliverStop(s);
+    const stopArrived = deliverStop(s);
     const callbacks = createStreamCallbacks(sessionId, s.controller);
     // 先退休回調接收權，再 abort；讀取層的晚到 AbortError 不得完成第二次。
-    void callbacks.onError({ name: 'AbortError' });
+    void callbacks.onError({ name: 'AbortError' }, stopArrived);
     s.controller.abort();
   }, [commit, createStreamCallbacks, deliverStop]);
 
