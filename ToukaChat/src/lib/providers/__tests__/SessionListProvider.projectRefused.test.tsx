@@ -33,7 +33,7 @@ const session = (extra: Partial<Session> = {}): Session => ({
 let stored: Session | null;
 let revision: number;
 let posts: Session[];
-let refusal: { status: number; reason: string };
+let refusal: { status: number; reason: string; always?: boolean };
 const waits: Array<Promise<void>> = [];
 
 const saysNo = (reason: string) => i18n.t(`projects.place.refused.${reason}`);
@@ -53,7 +53,7 @@ beforeEach(() => {
     await waits.shift();
     const sent = JSON.parse(String(init.body)) as Session;
     posts.push(sent);
-    if (sent.project_id === 'theirs' && stored?.project_id !== 'theirs') {
+    if (refusal.always || (sent.project_id === 'theirs' && stored?.project_id !== 'theirs')) {
       return reply(refusal.status, { detail: { code: 'AUTH_PERMISSION_DENIED', id: 1, reason: refusal.reason } });
     }
     stored = { ...session(), ...stored, ...sent };
@@ -107,6 +107,7 @@ describe('原本就有的對話', () => {
 
   it.each([
     ['讀不到專案在哪裡（500）', 500, 'place_unknown'],
+    ['原因一樣但是 500', 500, 'not_your_project'],
     ['403 但不是這四種原因', 403, 'something_else'],
   ])('%s：照舊當成沒確認，修改留著等人核對', async (_name, status, reason) => {
     refusal = { status, reason };
@@ -115,6 +116,15 @@ describe('原本就有的對話', () => {
     expect(list.current.sessions[0].project_id).toBe('theirs');
     expect(list.current.getPersistence('s1')?.status).toBe('unknown');
     expect(refreshProjects).not.toHaveBeenCalled();
+  });
+
+  it('沒有換專案的修改被拒：不說成不能放進專案，修改也不丟掉', async () => {
+    refusal.always = true;
+    const list = await mount([session()]);
+    await act(async () => { await list.current.updateSession('s1', (now) => ({ ...now, title: 'new' })); });
+    expect(list.current.sessions[0].title).toBe('new');
+    expect(list.current.getPersistence('s1')?.status).toBe('failed');
+    expect(toast.error).not.toHaveBeenCalledWith(saysNo('not_your_project'));
   });
 });
 

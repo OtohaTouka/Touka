@@ -68,6 +68,14 @@ describe('ProjectSidebarView', () => {
     expect(screen.getByRole('heading', { name: '舊名字' })).toBeInTheDocument();
   });
 
+  it('換專案、新的還沒讀到：先不畫上一個專案的內容', async () => {
+    const change = await show([P1, P2]);
+    fetchProjectOverview.mockReturnValueOnce(new Promise(() => {}));
+    active = 's2';
+    await change([P1]);
+    expect(screen.queryByRole('heading')).not.toBeInTheDocument();
+  });
+
   it('改名：馬上是新名字，不重讀檔案', async () => {
     const change = await show([P1, P2]);
     await change([{ ...P1, name: '落磚' }, P2]);
