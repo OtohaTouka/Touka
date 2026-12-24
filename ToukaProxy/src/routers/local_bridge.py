@@ -78,6 +78,7 @@ from src.services.local_bridge import (
 )
 from src.services.local_bridge_log import Refusal
 from src.services.local_bridge_pairing import get_local_pairing_store
+from src.services.local_folder_access import pairing_of
 from src.services.local_folder_souls import folder_key, get_local_folder_souls
 from src.services.local_lease_signal import read_paired_account
 from src.services.local_runs import get_local_runs
@@ -96,22 +97,6 @@ router = APIRouter(prefix="/local-bridge", tags=["local-bridge"])
 _require_admin_human = require_admin_human
 # 開放名單有完整路徑（含使用者名稱），瀏覽器與中間的快取都不留（ADR-0330）
 _NO_STORE: Final = "no-store"
-
-
-def _pairing_of(admin: AgentIdentity) -> LocalPairingRecord:
-    """配對紀錄，而且這個人就是產生配對碼的那位（ADR-0312 決定 5）。
-
-    人和鑰匙只讀這一次，不會一個來自舊配對、一個來自新配對。
-    """
-    record = get_local_pairing_store().current()
-    if record is None:
-        raise ToukaException(ErrorCode.LOCAL_HELPER_NOT_PAIRED)
-    if record.human_id != admin.agent_id:
-        raise ToukaException(ErrorCode.LOCAL_HELPER_NOT_PAIRED_HUMAN)
-    if get_local_bridge().generation not in (None, record.generation):
-        # 新的配對剛寫進檔案，記憶體裡還是上一個人的：不能給他看，也不能替他停
-        raise ToukaException(ErrorCode.LOCAL_HELPER_PAIRING_CHANGED)
-    return record
 
 
 async def _require_local_helper_token(
@@ -182,7 +167,7 @@ async def list_folders(
     admin: Annotated[AgentIdentity, Depends(_require_admin_human)],
 ) -> LocalFolderPage:
     """配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂用（ADR-0330、ADR-0376）。"""
-    _pairing_of(admin)
+    pairing_of(admin)
     response.headers["Cache-Control"] = _NO_STORE
     listed = get_local_bridge().folder_list()
     return await asyncio.to_thread(local_folder_settings.folder_page, admin.agent_id, listed)
@@ -196,7 +181,7 @@ async def add_folder_souls(
 ) -> LocalFolderSoulsResult:
     """配對的人本人讓這些靈魂也能用這個資料夾（ADR-0376）。放寬，所以要當下驗證。"""
     require_trusted_origin(request)
-    _pairing_of(admin)
+    pairing_of(admin)
     await local_folder_settings.let_use(admin.agent_id, body.id, body.souls)
     return LocalFolderSoulsResult()
 
@@ -209,7 +194,7 @@ async def remove_folder_souls(
 ) -> LocalFolderSoulsResult:
     """配對的人本人不讓這些靈魂用這個資料夾；它們在那裡跑的停掉。只能縮小，不要求本人驗證。"""
     require_trusted_origin(request)
-    generation = _pairing_of(admin).generation
+    generation = pairing_of(admin).generation
     return await local_folder_settings.take_away(admin.agent_id, generation, body.id, body.souls)
 
 
@@ -224,7 +209,7 @@ async def revoke_folder(
     只能縮小；小幫手驗章後直接做、不跳視窗。成功時設定頁的清單跟著改。內容不寫日誌。
     """
     require_trusted_origin(request)
-    record = _pairing_of(admin)
+    record = pairing_of(admin)
     key = decision_key_from_hex(record.decision_key)
     if key is None:
         return LocalRevokeResult(status="error", code=CODE_NEEDS_NEW_PAIRING)
@@ -256,7 +241,7 @@ async def request_open(
 ) -> LocalOpenResult:
     """配對的人本人請小幫手開放資料夾（ADR-0320）。小幫手一律跳視窗，人決定或時間到才有結果。"""
     require_trusted_origin(request)
-    record = _pairing_of(admin)
+    record = pairing_of(admin)
     key = decision_key_from_hex(record.decision_key)
     if key is None:
         return LocalOpenResult(status="refused", code=CODE_NEEDS_NEW_PAIRING)
@@ -367,7 +352,7 @@ async def lease_status(
     admin: Annotated[AgentIdentity, Depends(_require_admin_human)],
 ) -> LocalLeaseStatus:
     """配對的人本人看小幫手回報的租約。只供參考：真正決定能不能跑的是小幫手。"""
-    _pairing_of(admin)
+    pairing_of(admin)
     response.headers["Cache-Control"] = _NO_STORE
     return get_local_bridge().lease_view()
 
@@ -380,7 +365,7 @@ async def end_lease(
 ) -> LocalLeaseEndResult:
     """配對的人本人要小幫手結束租約。只能縮小，所以不要求本人驗證（上層計畫「收回租約不驗」）。"""
     require_trusted_origin(request)
-    _pairing_of(admin)
+    pairing_of(admin)
     ending = get_local_bridge().request_end_lease(body.lease_id)
     return LocalLeaseEndResult(status="ending" if ending else "changed")
 
@@ -417,7 +402,7 @@ async def list_runs(
     admin: Annotated[AgentIdentity, Depends(_require_admin_human)],
 ) -> LocalRunList:
     """配對的人本人看正在跑的與最近跑完的程式（ADR-0353 PR 7a）。以小幫手主視窗為準。"""
-    _pairing_of(admin)
+    pairing_of(admin)
     response.headers["Cache-Control"] = _NO_STORE
     return get_local_runs().listed(admin.agent_id)
 
@@ -430,7 +415,7 @@ async def stop_run(
 ) -> LocalRunStopResult:
     """配對的人本人停掉一個程式。只能停，所以不要求本人驗證；沒確認的在背景重送。"""
     require_trusted_origin(request)
-    generation = _pairing_of(admin).generation
+    generation = pairing_of(admin).generation
     status = await get_local_runs().stop_from_page(body.id, admin.agent_id, generation)
     return LocalRunStopResult(status=status)
 

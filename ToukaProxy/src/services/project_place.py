@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any, Final
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.project_local_folders import ProjectFolders
 from src.utils import async_db
+from src.utils.project_folders_db import on_computer
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -103,7 +104,10 @@ class ProjectPlace:
         return reasons.get(self.kind)
 
 
-def _folders_of(project_id: str, row: Any) -> ProjectFolders | None:
+def folders_of(project_id: str, row: Any) -> ProjectFolders | None:
+    """選好的是哪幾個；沒有選過、兩邊都有值、讀不懂時是 ``None``，要重新選."""
+    if row["listed"] is None or (row["root_path"] or "").strip():
+        return None
     try:
         folders = json.loads(row["folders"])
         return ProjectFolders.model_validate(
@@ -125,11 +129,9 @@ async def place_of(project_id: str | None) -> ProjectPlace:
         return ProjectPlace(Place.UNREADABLE)
     if row is None:
         return ProjectPlace(Place.NOWHERE)
-    empty, listed = not (row["root_path"] or "").strip(), row["listed"] is not None
-    if not empty and not listed:
+    if not on_computer(row["root_path"], listed=row["listed"] is not None):
         return ProjectPlace(Place.IN_TOUKA, row["name"], registered=row["root_path"])
-    folders = _folders_of(project_id, row) if empty and listed else None
-    return ProjectPlace(Place.ON_COMPUTER, row["name"], folders)
+    return ProjectPlace(Place.ON_COMPUTER, row["name"], folders_of(project_id, row))
 
 
 async def turn_place(*project_ids: str | None) -> ProjectPlace:

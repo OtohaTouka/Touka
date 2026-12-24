@@ -22,6 +22,7 @@ from src.models.local_bridge import (
     LocalRunConfirm,
     LocalRunReport,
 )
+from src.routers import local_bridge as router_module
 from src.services import local_bridge as bridge_module
 from src.services import local_bridge_pairing as pairing_module
 from src.services import local_execution as execution_module
@@ -277,6 +278,17 @@ def run_report(**changes: Any) -> LocalRunReport:
         "waiting": None, "running": [], "recent": [],
     }  # fmt: skip
     return LocalRunReport.model_validate(values | changes)
+
+
+def swap_bridge(
+    monkeypatch: pytest.MonkeyPatch, *, bridge: LocalBridge | None = None, store: Any = None
+) -> None:
+    """配對的端點和它問的服務（``local_folder_access.pairing_of``）換成同一組替身."""
+    for module in (router_module, access_module):
+        if bridge is not None:
+            monkeypatch.setattr(module, "get_local_bridge", lambda: bridge)
+        if store is not None:
+            monkeypatch.setattr(module, "get_local_pairing_store", lambda: store)
 
 
 @contextlib.asynccontextmanager

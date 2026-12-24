@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
+from src.core.exceptions import ErrorCode, ToukaException
 from src.services import tool_errors
 from src.services.local_bridge import get_local_bridge
 from src.services.local_bridge_pairing import get_local_pairing_store
@@ -25,7 +26,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
     from src.models.identity import AgentIdentity
-    from src.models.local_bridge import LocalFolderEntry
+    from src.models.local_bridge import LocalFolderEntry, LocalPairingRecord
 
 NO_REPORT: Final = tool_errors.build_tool_error(
     tool_errors.UPSTREAM_ERROR,
@@ -45,6 +46,22 @@ _LEFT_OUT: Final = (
     " The local helper left some open folders out of its list, and this may be one of them: its "
     "main window says why."
 )
+
+
+def pairing_of(admin: AgentIdentity) -> LocalPairingRecord:
+    """配對紀錄，而且這個人就是產生配對碼的那位（ADR-0312 決定 5）。
+
+    人和鑰匙只讀這一次，不會一個來自舊配對、一個來自新配對。
+    """
+    record = get_local_pairing_store().current()
+    if record is None:
+        raise ToukaException(ErrorCode.LOCAL_HELPER_NOT_PAIRED)
+    if record.human_id != admin.agent_id:
+        raise ToukaException(ErrorCode.LOCAL_HELPER_NOT_PAIRED_HUMAN)
+    if get_local_bridge().generation not in (None, record.generation):
+        # 新的配對剛寫進檔案，記憶體裡還是上一個人的：不能給他看，也不能替他停
+        raise ToukaException(ErrorCode.LOCAL_HELPER_PAIRING_CHANGED)
+    return record
 
 
 @dataclass(frozen=True)

@@ -198,9 +198,9 @@ async def _fill_missing_scopes(db: aiosqlite.Connection) -> None:
 
 
 async def scope_for_write(
-    db: aiosqlite.Connection, project_id: str, root_path: str
+    db: aiosqlite.Connection, project_id: str, root_path: str, *, renew: bool = False
 ) -> tuple[str, str]:
-    """寫專案時該存的 (記號, 記號的資料夾)：新專案、換了資料夾就換新記號.
+    """寫專案時該存的 (記號, 記號的資料夾)：新專案、換了資料夾就換新記號（``renew`` 是一定換）.
 
     和 ``scope_root`` 比，不和舊的 ``root_path`` 比：在沒有這個功能的舊版本換過資料夾的專案，
     兩者已經不同，重新存檔才會回到一致。
@@ -209,7 +209,7 @@ async def scope_for_write(
         "SELECT scope_token, scope_root FROM projects WHERE id = ?", (project_id,)
     )
     row = await cursor.fetchone()
-    if row is None or not row[0] or row[1] != root_path:
+    if renew or row is None or not row[0] or row[1] != root_path:
         return new_scope_token(), root_path
     return row[0], row[1]
 

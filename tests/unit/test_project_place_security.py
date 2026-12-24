@@ -154,6 +154,17 @@ async def test_no_database_yet_means_no_project(tmp_path, monkeypatch):
     assert not path.exists()
 
 
+async def test_lists_of_projects_an_older_version_deleted_go_away_at_start(projects):
+    """舊版刪專案、刪帳號時不會刪這張表：重開時清掉，不留著誰的資料夾名稱."""
+    async with get_async_db() as db:
+        await db.execute("DELETE FROM projects WHERE id = ?", (LISTED,))
+        await db.commit()
+    await async_db.init_db_async()
+    async with get_async_db() as db:
+        cursor = await db.execute("SELECT project_id FROM project_local_folders")
+        assert [row[0] for row in await cursor.fetchall()] == [BOTH]
+
+
 async def test_an_older_database_without_the_table_still_answers(projects):
     async with get_async_db() as db:
         await db.execute("DROP TABLE project_local_folders")
@@ -340,18 +351,30 @@ async def test_a_stranger_does_not_learn_where_it_is(projects):
         assert await _code(call) == ErrorCode.AUTH_PERMISSION_DENIED.value, name
 
 
-async def _save(monkeypatch: pytest.MonkeyPatch, project_id: str, root: str, name: str) -> Any:
+async def _save(
+    monkeypatch: pytest.MonkeyPatch,
+    project_id: str,
+    root: str,
+    name: str,
+    who: AgentIdentity = ADMIN,
+) -> Any:
     monkeypatch.setattr(ui_sessions, "require_fresh_now", AsyncMock())
     body = ui_sessions.ProjectModel(id=project_id, name=name, root_path=root)
-    return await ui_sessions.save_project(body, None, ADMIN)
+    return await ui_sessions.save_project(body, None, who)
 
 
-@pytest.mark.parametrize("project_id", ["p_new", IN_TOUKA, LISTED, BOTH])
+@pytest.mark.parametrize("project_id", ["p_new", IN_TOUKA])
 @pytest.mark.parametrize("root", ["", "   "])
-async def test_a_project_cannot_be_saved_without_a_folder(projects, monkeypatch, project_id, root):
+@pytest.mark.parametrize("who", [ADMIN, PERSON])
+async def test_a_project_cannot_be_saved_without_a_folder(
+    projects, monkeypatch, project_id, root, who
+):
     before = await list_project_root_paths()
-    code = await _code(_save(monkeypatch, project_id, root, "x"))
-    assert code == ErrorCode.VALIDATION_ERROR.value
+    with pytest.raises(ToukaException) as caught:
+        await _save(monkeypatch, project_id, root, "x", who)
+    refused = caught.value.detail
+    assert refused["code"] == ErrorCode.VALIDATION_ERROR.value
+    assert refused["reason"] == "folder_required"
     assert await list_project_root_paths() == before
 
 

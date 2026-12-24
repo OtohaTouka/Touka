@@ -3553,7 +3553,8 @@
       "rules_hidden_characters": "規則裡有看不見的字元（例如零寬、改變文字方向，或從網頁複製帶進來的軟連字號），請刪掉再存。",
       "git_busy": "同時讀 git 的請求太多，請稍後再重新整理",
       "git_unsupported": "讀不了這個專案的 git",
-      "on_computer": "這個專案的資料夾在使用者的電腦上，Touka 裡看不到"
+      "on_computer": "這個專案的資料夾在使用者的電腦上，Touka 裡看不到",
+      "place_changed": "這個專案的資料夾已經改過，請重新整理"
     }
   },
   "git": {

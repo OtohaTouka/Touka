@@ -38,6 +38,7 @@
 ### 專案管理 (UI Projects) ⭐
 - `GET /ui/projects/list` - 列出所有專案
 - `POST /ui/projects/save` - 建立或同步新專案 (ProjectModel)
+- `GET /ui/projects/{project_id}/place` - 專案的資料夾在哪裡、改它時要送回的比對碼（只有專案主人，ADR-0378）
 - `DELETE /ui/projects/{project_id}` - 刪除專案標記
 - `GET /ui/projects/{project_id}/overview` - 取得專案概觀 (審計、參與者、相關對話)
 - `GET /ui/projects/{project_id}/files` - 取得專案檔案樹 (支援 4 層遞迴)
@@ -113,6 +114,7 @@
   "updatedAt": 171XXXXX
 }
 ```
+`place`（選填）：資料夾在 Touka 裡或使用者的電腦上，欄位與什麼時候要帶見 `docs/architecture/PROXY_INTERFACE.md`「改專案的資料夾在哪裡」（ADR-0378）。
 
 ---
 
