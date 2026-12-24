@@ -97,8 +97,11 @@ _GIVEN_RE: Final = re.compile(
 _NUMBERS: Final = {"?": ("1", "9"), "!": ("", "9")}
 _GLUED_RE: Final = re.compile(r"[A-Za-z0-9]\0|\0[A-Za-z0-9\0]")
 _STILL: Final = _set("mkdir printf test sleep wait true false exit set")
-# 別的程式正開著的檔與管線：同一條裡還在跑，別句拿得到；分開下時已經關了
-_OPEN_RE: Final = re.compile(r"/(?:proc|dev/fd)\b")
+# 別的程式正開著的檔與管線：同一條裡還在跑，別句拿得到；等前一句跑完再下就沒有這件事
+_OPEN_RE: Final = re.compile(
+    r"/proc(?![\w.-])|/dev/(?:[\w.-]*/)*(?:fd|std(?:in|out|err))(?![\w.-])"
+)
+_OPEN_NAMES: Final = ("proc", "dev", "fd", "stdin", "stdout", "stderr")
 _WORD_START_RE: Final = re.compile(r"(?:(?<![\w.*?\[\]%+/~-])|(?<=\s-\w))(?=[\w.*?\[%+])")
 
 
@@ -166,7 +169,7 @@ def _each_alone(statements: list[_Statement]) -> list[str]:
         alone = now.joiner != "|" and "<" not in raw and not has_chaining_metacharacters(raw)
         _need(alone or _only_looks(now))
         own = _plain_forms(raw)  # 只有這一句：別句設的變數在這裡沒有值
-        _need(not any(map(_OPEN_RE.search, (raw, *own))) and not any(map(_from_root, now.words)))
+        _need(not any(map(_OPEN_RE.search, (raw, *own))) and not any(map(_may_be_open, now.words)))
         forms |= dict.fromkeys(s for f in (raw, *own) for s in (f, f.replace("HEAD^", "HEAD~")))
         for at, line in product(places, own[1:]):  # . ＝沒寫路徑時讀的地方；第二種給 ``^rm prod/``
             head, _space, rest = line.partition(" ")
@@ -176,9 +179,12 @@ def _each_alone(statements: list[_Statement]) -> list[str]:
     return [*forms]
 
 
-def _from_root(word: _Word) -> bool:
-    """``/`` 開頭的萬用字元：可能比到 ``_OPEN_RE`` 那些（變數可能是空的）."""
-    return _has_glob(word) and "".join(p.text for p in word if not p.variable)[:1] == "/"
+def _may_be_open(word: _Word) -> bool:
+    """從 ``/`` 開始或往上走的萬用字元，可能比到 ``_OPEN_RE`` 那些（變數可能是空的）."""
+    path = re.sub(r"\[[^/]*", "*", "".join(p.text for p in word if not p.variable))
+    away = _has_glob(word) and (path[:1] == "/" or ".." in path)
+    globs = [part for part in path.split("/") if re.search(r"[*?]", part)]
+    return away and any(fnmatchcase(name, glob) for glob in globs for name in _OPEN_NAMES)
 
 
 def _only_looks(now: _Statement) -> bool:

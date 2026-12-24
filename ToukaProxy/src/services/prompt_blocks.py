@@ -21,8 +21,8 @@ YOLO_CHAIN_RULE = (  # ADR-0379；<approval_context> 與被擋時的建議共用
     "While the person here is active, plain commands joined by ;, && or || run in the executor as "
     "they are; after | only tee, tail, head, grep, sort, wc and the like. EXIT_CODE shows only "
     "the last program, so a failed test before | or ; looks like success: start with "
-    "set -o pipefail, join with && and cut output with tail (head can make a good run look "
-    "failed). Send anything else as separate calls, each from the project folder: "
+    "set -o pipefail, join with &&, and shorten output with tail, not head (head can make a "
+    "good run look failed). Send anything else as separate calls, each from the project folder: "
     ".venv/bin/python instead of source, code with ; or < in a file. If a part is refused on "
     "its own too, tell the user what it would do."
 )
