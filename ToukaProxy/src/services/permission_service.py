@@ -30,6 +30,7 @@ from src.services.isolation.status import isolation_monitor
 from src.services.resource_manager import resource_manager
 from src.services.soul_service import soul_service
 from src.utils.command_safety import has_chaining_metacharacters
+from src.utils.dynamic_shell import DYNAMIC_SHELL_REVIEW
 from src.utils.permission_defaults import (
     DEFAULT_PERMISSIONS_CONFIG as DEFAULT_PERMISSIONS_DATA,
 )
@@ -78,7 +79,7 @@ _RETIRED_ROLE_FALLBACK = "Base"
 _NON_AGENT_ROLE = "Base"
 
 # 呼叫端能帶進政策 environment 的放寬值（ADR-0371）：只收這幾個鍵，帶不進模式、層級或子代理的鍵
-RELAXATION_KEYS: Final = frozenset({RELAXABLE_TURN, READONLY_COMMANDS})
+RELAXATION_KEYS: Final = frozenset({RELAXABLE_TURN, READONLY_COMMANDS, DYNAMIC_SHELL_REVIEW})
 
 
 def _relaxation_values(relaxation: Mapping[str, bool] | None) -> dict[str, bool]:

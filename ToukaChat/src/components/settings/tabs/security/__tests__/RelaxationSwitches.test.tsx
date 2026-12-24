@@ -12,7 +12,7 @@ import type { AutonomyConfig } from '@/lib/types';
 import en from '@/locales/en/translation.json';
 import zhTW from '@/locales/zh-TW/translation.json';
 
-const KEYS = ['card_waits_for_owner', 'readonly_commands'] as const;
+const KEYS = ['card_waits_for_owner', 'readonly_commands', 'dynamic_shell_review'] as const;
 const ALL_ON = Object.fromEntries(KEYS.map(key => [key, true]));
 const BASE = { quota: { daily_max: 7 }, relaxations: ALL_ON } as unknown as AutonomyConfig;
 
