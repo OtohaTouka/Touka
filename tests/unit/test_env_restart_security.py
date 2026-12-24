@@ -109,6 +109,22 @@ def _boot(
     return settings
 
 
+def _boot_with(
+    monkeypatch, path: Path, container: dict[str, str], line: str, key: str, url: str
+) -> config.Settings:
+    """``.env`` 有新金鑰，後面接 ``line``（``{url}``、``{lower}`` 換成網址的鍵名）."""
+    container = {{"key": key, "url": url}.get(name, name): v for name, v in container.items()}
+    line = line.format(url=url, lower=url.lower())
+    _forget(monkeypatch, {"NOTE", "H", "TOUKA_TEST_HOST", url, url.lower(), f"{url}.bak",
+                          f"{url}-old", f"MY_{url}", f"{url}:{URL_B}?a"} - set(container))
+    _container(monkeypatch, path, container, {key: NEW_KEY})
+    with path.open("a", encoding="utf-8") as file:
+        file.write(line)
+    config_utils.bootstrap_env()
+    config._use_env_file()
+    return config.Settings()
+
+
 def _pair_in_use(settings: config.Settings, key: str, url: str) -> tuple[str, str]:
     """生效的金鑰與網址；有些地方直接讀環境，兩邊要一致."""
     in_use = (getattr(settings, key) or "", getattr(settings, url))
@@ -191,10 +207,12 @@ def test_every_spelling_in_the_environment_gets_the_same_pair(key, url):
     """Linux 環境變數分大小寫，``Settings`` 不分、取最後一個；Windows 只有大寫，所以直接測函式."""
     container = {key: OLD_KEY, url.lower(): URL_A}
     late = {key: OLD_KEY, url: URL_A, url.lower(): URL_B}  # 小寫那個是記憶套件從 .env 補的
+    late_key = {url: URL_A, key.lower(): NEW_KEY}  # 同上：.env 的金鑰寫成變數，補進來的是展開後的
     both_lower = {key.lower(): OLD_KEY, url.lower(): URL_A}
     for environ, startup, stored, expected in (
         (container, container, {url: URL_B}, (OLD_KEY, URL_A)),
         (late, {key, url}, {key: NEW_KEY, url: URL_B}, (OLD_KEY, URL_A)),
+        (late_key, {url}, {url: URL_B}, ("", URL_A)),
         (both_lower, both_lower, {key: NEW_KEY, url: URL_A}, (NEW_KEY, URL_A)),
     ):
         updates = config._env_file_updates(environ, startup, stored, file_wins=True)
@@ -230,15 +248,16 @@ def test_a_key_cleared_on_the_page_stays_cleared_next_to_a_lower_case_line(
     ("container_url", "stored_url", "expected"),
     [(None, URL_B, URL_B), (URL_A, URL_B, URL_A), ("", URL_B, URL_B), (URL_A, None, URL_A)],
 )
+@pytest.mark.parametrize("empty_key", [False, True])
 @pair
 def test_without_any_key_the_url_reads_as_before(
-    monkeypatch, env_path, key, url, container_url, stored_url, expected
+    monkeypatch, env_path, key, url, empty_key, container_url, stored_url, expected
 ):
     """LiteLLM 可以不用金鑰：兩邊都沒有金鑰時網址照舊."""
     settings = _boot(
         monkeypatch,
         env_path,
-        {} if container_url is None else {url: container_url},
+        ({key: ""} if empty_key else {}) | ({} if container_url is None else {url: container_url}),
         {} if stored_url is None else {url: stored_url},
     )
     assert _pair_in_use(settings, key, url) == ("", expected)
@@ -356,41 +375,59 @@ def test_a_url_that_cannot_be_filled_in_is_not_the_official_one(
 
 
 @pytest.mark.parametrize(("line", "container"), [
-    *((colon + URL_B, container) for colon in (": ", " : ")
-      for container in ({}, {"url": ""}, {"key": OLD_KEY}, {"key": "", "url": ""})),
+    *((line, container) for line in (
+        "{url}: " + URL_B, "{url} : " + URL_B, "{url}:" + URL_B, "export {url}: " + URL_B, "{url}",
+        "{url} " + URL_B, "{lower}: " + URL_B, "{url}=\n{url}: " + URL_B,
+        "{url}=" + URL_A + "\n{url}: " + URL_B, "{url}:" + URL_B + "?a=b",
+        "H=\n{url}=${{H}}" + URL_B,
+    ) for container in ({}, {"url": ""}, {"key": OLD_KEY}, {"key": "", "url": "# official one"})),
     # 容器沒有這個鍵時，記憶套件把 NUL 放進環境就會丟錯、啟動不了
-    *(("=" + URL_B + "\0\0", container) for container in ({"url": ""}, {"key": "", "url": ""})),
+    *(("{url}=" + URL_B + "\0\0", {"key": key, "url": url})
+      for key, url in ((OLD_KEY, ""), ("", ""), (OLD_KEY, "# official one"))),
+    ("H=" + URL_B + "\0\n{url}=${{H}}", {"key": OLD_KEY, "url": "", "H": URL_A}),
 ])
 @pair
 def test_a_url_line_touka_cannot_read_is_not_the_official_one(
     monkeypatch, env_path, caplog, key, url, container, line
 ):
-    """``鍵: 值`` 只有 compose 讀得懂；寫到一半斷電的也不知道是哪裡。都不能當成沒寫網址."""
-    names = {"key": key, "url": url}
-    _container(monkeypatch, env_path, {names[k]: v for k, v in container.items()}, {key: NEW_KEY})
-    _forget(monkeypatch, {url} - {names[k] for k in container})
-    with env_path.open("a", encoding="utf-8") as file:
-        file.write(url + line)
-    config_utils.bootstrap_env()
-    config._use_env_file()
-    assert _pair_in_use(config.Settings(), key, url) == (NEW_KEY, f"${{{url}}}")
+    """``鍵: 值``、只有鍵名（主機的值）只有 compose 懂；寫到一半斷電的也不知道值。都不能當成沒寫."""
+    settings = _boot_with(monkeypatch, env_path, container, line, key, url)
+    assert _pair_in_use(settings, key, url)[0] == NEW_KEY
+    assert getattr(settings, url).startswith("${")
     assert url in caplog.text
 
 
-@pytest.mark.parametrize("line", ["", "# {url}={value}", " #{url}={value}", "NOTE=see {url} below"])
+@pytest.mark.parametrize("line", ["{url}: " + URL_B, "{url}", "{url}=" + URL_B + "\0"])
+@pair
+def test_a_url_line_touka_cannot_read_keeps_the_container_pair(
+    monkeypatch, env_path, caplog, key, url, line
+):
+    """不知道 ``.env`` 的網址是哪裡，就不能把新金鑰配上容器的網址."""
+    settings = _boot_with(monkeypatch, env_path, {"key": OLD_KEY, "url": URL_A}, line, key, url)
+    assert _pair_in_use(settings, key, url) == (OLD_KEY, URL_A)
+    assert key in caplog.text
+
+
+@pytest.mark.parametrize("line", [
+    "", "# {url}=" + URL_B, " #{url}=" + URL_B, "# {url}: " + URL_B, "NOTE=see {url} below",
+    "{url}.bak=" + URL_B, "{url}-old=" + URL_B, "{url}.bak: " + URL_B, "MY_{url}=" + URL_B,
+    'NOTE="my notes\n{url} is not needed\n{url}: none\n"', "{url}: " + URL_B + "\n{url}=",
+])
 @pytest.mark.parametrize("container", [{}, {"key": OLD_KEY}, {"key": "", "url": ""}])
 @pair
 def test_no_url_line_is_the_official_url(monkeypatch, env_path, caplog, key, url, container, line):
-    """最常見的用法：只寫金鑰，網址沒寫或整行註解掉."""
-    names = {"key": key, "url": url}
-    _container(monkeypatch, env_path, {names[k]: v for k, v in container.items()}, {key: NEW_KEY})
-    _forget(monkeypatch, {"NOTE", url} - {names[k] for k in container})
-    with env_path.open("a", encoding="utf-8") as file:
-        file.write(line.format(url=url, value=URL_B))
-    config_utils.bootstrap_env()
-    config._use_env_file()
-    assert _pair_in_use(config.Settings(), key, url) == (NEW_KEY, _default(url))
+    """最常見的用法：只寫金鑰，網址沒寫、整行註解掉、改名留著，或最後一行是空的."""
+    settings = _boot_with(monkeypatch, env_path, container, line, key, url)
+    assert _pair_in_use(settings, key, url) == (NEW_KEY, _default(url))
     assert url not in caplog.text
+
+
+@pair
+def test_the_last_url_line_sees_the_lines_before_it(monkeypatch, env_path, key, url):
+    """同一個網址寫兩行：以最後一行為準，它上面才定義的變數也算有值."""
+    line = "{url}=" + URL_A + "\nTOUKA_TEST_HOST=" + URL_B + "\n{url}=${{TOUKA_TEST_HOST}}"
+    settings = _boot_with(monkeypatch, env_path, {"key": OLD_KEY}, line, key, url)
+    assert _pair_in_use(settings, key, url) == (NEW_KEY, URL_B)
 
 
 @pair
@@ -403,6 +440,21 @@ def test_a_byte_order_mark_does_not_hide_the_first_line(monkeypatch, env_path, k
     assert _pair_in_use(config.Settings(), key, url) == (NEW_KEY, URL_B)
 
 
+@pytest.mark.parametrize("blank", [True, False])
+def test_a_byte_order_mark_does_not_replace_the_login_secret(monkeypatch, env_path, blank):
+    """不管有沒有 ``TOUKA_ENV_FILE``：第一行就是金鑰時照樣沿用，不能產生新的."""
+    _without_env_file_setting(monkeypatch, env_path, blank=blank)
+    key = "TOUKA_AUTH_SECRET"
+    _container(monkeypatch, env_path, {}, {key: NEW_KEY})
+    env_path.write_bytes(b"\xef\xbb\xbf" + env_path.read_bytes())
+    assert config.usable_secret(key, "") == NEW_KEY
+    monkeypatch.delenv(key)
+    config.load_env_file_into_environ()
+    assert config.get_full_env()[key] == NEW_KEY
+    monkeypatch.delenv(key)
+    assert config.Settings(_env_file=env_path).TOUKA_AUTH_SECRET == NEW_KEY
+
+
 @pair
 def test_a_comment_in_the_container_is_not_a_url(monkeypatch, env_path, caplog, key, url):
     """內附的 compose 把 ``網址=   # 說明`` 的註解帶進容器：和 ``.env`` 一樣當成沒寫."""
@@ -410,6 +462,19 @@ def test_a_comment_in_the_container_is_not_a_url(monkeypatch, env_path, caplog, 
     settings = _boot(monkeypatch, env_path, {key: OLD_KEY, url: note}, {key: NEW_KEY, url: note})
     assert _pair_in_use(settings, key, url) == (NEW_KEY, _default(url))
     assert url not in caplog.text
+    # 沒有 ``.env`` 的金鑰、網址又填不進來：改用官方網址時要說
+    settings = _boot(monkeypatch, env_path, {key: OLD_KEY, url: note}, {url: "${TOUKA_TEST_HOST}"})
+    assert _pair_in_use(settings, key, url) == (OLD_KEY, _default(url))
+    assert url in caplog.text
+
+
+@pytest.mark.parametrize("stored", [f"{URL_A}/", URL_B])
+@pair
+def test_a_server_without_a_key_is_left_alone(monkeypatch, env_path, caplog, key, url, stored):
+    """自架的 LiteLLM 可以不用金鑰：網址照容器的，不要叫人去填金鑰."""
+    settings = _boot(monkeypatch, env_path, {url: URL_A}, {url: stored})
+    assert _pair_in_use(settings, key, url) == ("", URL_A)
+    assert caplog.text == ""
 
 
 @pair

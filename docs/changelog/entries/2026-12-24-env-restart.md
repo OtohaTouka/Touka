@@ -16,7 +16,7 @@
 - 要換這三家的網址時，金鑰和網址一起改好再重開。只在 `.env` 加上網址、金鑰還是舊的，重開後舊金鑰會送到新網址。
 - 在畫面清掉廠商金鑰後，要重建容器（`docker compose up -d`；GHCR 安裝要加 `-f docker-compose.ghcr.yml`）才算真的清掉，只重開會再回來。
 - `.env` 裡的金鑰或 `EMBEDDING_MODEL` 有 `$` 時（例如參照主機的環境變數），照舊用容器建立時的值，改了要重建容器才生效。沒用 compose 的 `env_file` 或 `docker run --env-file` 載入 `.env` 的，金鑰請直接寫值，不要寫 `$名稱`。
-- OpenAI、LiteLLM、DeepSeek 的網址寫成 `${變數}`、變數又沒帶進容器時，不會改用備用值或官方網址：先照容器的那一組，容器也沒有網址時那家不能用，log 會寫出是哪個鍵。請直接寫網址。
+- OpenAI、LiteLLM、DeepSeek 的網址寫成 `${變數}`、變數又沒帶進容器時（寫成 `鍵: 網址` 或只寫鍵名也一樣，那只有 Docker 懂），不會改用備用值或官方網址：先照容器的那一組，容器也沒有網址時那家不能用，log 會寫出是哪個鍵。請直接寫網址。
 - 金鑰那一行的等號後面不要只寫註解（`鍵=   # 說明`）：Docker 會把註解當成值。Touka 現在當成沒有填；`#` 後面直接接字的（`#abc`）才算值。
 
 參考：[ADR-0151](../../architecture/adr/0151-env-persistence-anchor-decouple.md) 的 2026-12-24 修訂

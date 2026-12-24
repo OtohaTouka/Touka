@@ -44,7 +44,7 @@ def swap_in(ready: Path, target: Path) -> None:
 
 def read_env_text(path: Path) -> str:
     """設定檔目前的內容；還沒有設定檔回空字串。"""
-    return path.read_text(encoding="utf-8") if path.exists() else ""
+    return path.read_text(encoding="utf-8-sig") if path.exists() else ""
 
 
 def replace_env_text(path: Path, text: str) -> None:

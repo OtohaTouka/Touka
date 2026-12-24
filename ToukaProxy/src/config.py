@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from dotenv import dotenv_values, load_dotenv, set_key
+from dotenv.parser import parse_stream
 from pydantic import Field, computed_field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -83,7 +84,7 @@ class Settings(BaseSettings):
     """
 
     model_config = SettingsConfigDict(
-        env_file_encoding="utf-8",
+        env_file_encoding="utf-8-sig",
         extra="ignore",
     )
 
@@ -302,6 +303,8 @@ PUBLIC_SECRET_VALUES: dict[str, frozenset[str]] = {
 }
 # 整段是註解（``鍵=   # 說明``）；``#abc`` 是一般的值。``utils/env_line`` 寫入前也用這個判斷
 ENV_NOTE = re.compile(r"\s*#+(?:[^!-~]|\Z)")
+_LINE_START = re.compile(r"\s*(?:export\s+)?([^\s=:]*)\s*(:?)")  # .env 一行的鍵名與後面的冒號
+_REFERENCE = re.compile(r"\$\{([^}:]*)(?::-[^}]*)?\}")  # 同 python-dotenv
 
 
 def is_public_secret(key: str, value: str) -> bool:
@@ -309,12 +312,15 @@ def is_public_secret(key: str, value: str) -> bool:
     return value.strip() in PUBLIC_SECRET_VALUES.get(key, frozenset())
 
 
+def _is_blank(value: str) -> bool:
+    return not value.strip() or ENV_NOTE.match(value) is not None
+
+
 def _is_usable(key: str, value: str) -> bool:
     """空白、只有註解、公開過的、含 NUL（寫到一半斷電）或 ``$`` 的，都當成 .env 沒有這個值."""
     # $ 多半是參照主機變數：只有 compose 展開得了，字面誰都猜得到。網址不是秘密，照舊
     unsafe = "\0" if key in PROVIDER_KEY_URLS.values() else "\0$"
-    empty = not value.strip() or ENV_NOTE.match(value) or set(unsafe) & set(value)
-    return not empty and not is_public_secret(key, value)
+    return not (_is_blank(value) or set(unsafe) & set(value) or is_public_secret(key, value))
 
 
 # 廠商金鑰 → 它的網址設定。registry 匯入本模組，不能反過來取；測試比對兩邊一致。
@@ -337,7 +343,7 @@ def _env_file_updates(
 ) -> dict[str, str]:
     """算出要寫回環境的鍵，不動環境；``file_wins`` 時廠商金鑰和網址一定來自同一處（ADR-0151）."""
     container = {
-        k.upper(): "" if ENV_NOTE.match(v) else v.strip()
+        k.upper(): "" if _is_blank(v) else v.strip()
         for k, v in environ.items() if not file_wins or k in startup_keys
     }
     empty = {k for k, v in environ.items() if not v.strip() and not container.get(k)}
@@ -354,7 +360,7 @@ def _env_file_updates(
                 updates[key] = env_key
         elif key in stored and same_url:
             updates |= {key: stored[key], url: file_url}
-        elif key in stored or env_key or env_url:
+        elif key in stored or any(v and k.upper() == key for k, v in environ.items()):
             # 整組照容器；缺的也明寫，Settings 才不會再從 .env 撿到另一處的
             updates |= {key: env_key, url: env_url or default}
     # Settings 不分大小寫、取最後一個：環境裡同一個鍵的其他寫法也給同一個值
@@ -364,27 +370,23 @@ def _env_file_updates(
 
 def _use_env_file() -> None:
     """只重開、沒重建容器時，環境還是建立當時的值：用 .env 補空值，並套用以 .env 為準的設定."""
-    if not is_bootstrap_enabled():
-        return
     path = resolve_env_file_path()
-    text = path.read_text("utf-8-sig") if path.is_file() else ""
-    # 先合併大小寫寫法、取最後一個（同 Settings），再濾掉空的：清空的鍵才不會被舊的那行補回來
-    raw, values = (
-        {(k.upper() if k.upper() in _PAIR_NAMES else k): v or "" for k, v in lines.items()}
-        for lines in (dotenv_values(stream=io.StringIO(text), interpolate=i) for i in (False, True))
-    )
-    # 有寫、但讀不懂的網址（``鍵: 值`` 只有 compose 懂；NUL 是寫到一半斷電）：當成變數沒有值
-    for url in PROVIDER_KEY_URLS.values():
-        if "\0" in raw.get(url, "\0") and re.search(rf"(?im)^\s*(?:export\s+)?{url}\b", text):
-            raw[url] = f"${{{url}}}"
-    # 網址的變數沒有值就留原文：補成備用值或官方網址，會把閘道的金鑰送過去
-    given = {k for k in STARTUP_ENV_KEYS if os.environ.get(k, "").strip()}
-    known, stored = set(given), {}
-    for k, v in (dict.fromkeys(raw, "") | values).items():
-        filled = v.strip() and known.issuperset(re.findall(r"\$\{([^}:]*)", raw[k]))
-        (known.add if filled else known.discard)(k)
-        if _is_usable(k, raw[k]):
-            stored[k] = v if filled else raw[k]
+    if not (is_bootstrap_enabled() and path.is_file()):
+        return
+    env = {k: v for k, v in os.environ.items() if k in STARTUP_ENV_KEYS and not _is_blank(v)}
+    given, raw = set(env), {}
+    # 一行一行看，最後一行為準（同 Settings）。網址不知道是哪裡就留 ``${名稱}``：補成備用值或
+    # 官方網址，會把閘道的金鑰送過去
+    for line in parse_stream(io.StringIO(path.read_text("utf-8-sig"))):
+        name, colon = _LINE_START.findall(line.original.string)[0]
+        # 只有鍵名、``鍵: 值``（這兩種只有 compose 懂）、含 NUL（寫到一半斷電）：不知道值
+        known = not colon and line.value is not None and "\0" not in line.value
+        k = (known and line.key) or name
+        k = k.upper() if k.upper() in _PAIR_NAMES else k
+        raw[k] = v = line.value if known else f"${{{k}}}"
+        known = known and not any(_is_blank(env.get(n, "")) for n in _REFERENCE.findall(v))
+        env[k] = _REFERENCE.sub(lambda m: env[m[1]], v) if known else ""
+    stored = {k: env[k] or v for k, v in raw.items() if _is_usable(k, v)}
     updates = _env_file_updates(
         os.environ, STARTUP_ENV_KEYS, stored, file_wins=bool(os.environ.get("TOUKA_ENV_FILE"))
     )
@@ -704,7 +706,7 @@ def persist_generated_secrets(updates: dict[str, str]) -> bool:
     temporary_path: Path | None = None
     try:
         with ENV_FILE_LOCK:
-            existing = env_path.read_text(encoding="utf-8") if env_path.exists() else ""
+            existing = env_path.read_text(encoding="utf-8-sig") if env_path.exists() else ""
             output: list[str] = []
             written: set[str] = set()
             for line in existing.splitlines():
@@ -754,7 +756,7 @@ def env_file_exists() -> bool:
 
 def read_persisted_secret_values(keys: tuple[str, ...]) -> dict[str, str]:
     """Read selected values from the authoritative .env without logging secrets."""
-    values = dotenv_values(resolve_env_file_path())
+    values = dotenv_values(resolve_env_file_path(), encoding="utf-8-sig")
     return {
         key: value if isinstance(value, str) else ""
         for key in keys
@@ -772,7 +774,7 @@ def usable_secret(key: str, current: str) -> str:
     if not public and (current.strip() or not is_bootstrap_enabled()):
         return current
     try:
-        values = dotenv_values(resolve_env_file_path(), interpolate=False)
+        values = dotenv_values(resolve_env_file_path(), interpolate=False, encoding="utf-8-sig")
         stored = (values.get(key) or "").strip()
     except (OSError, UnicodeDecodeError):
         stored = ""
@@ -816,7 +818,7 @@ def _read_env_keys(path: Path) -> set[str]:
     """讀取 .env 的鍵名集合（不解析值、不載入；缺檔/讀不到回空集）。"""
     keys: set[str] = set()
     try:
-        content = path.read_text(encoding="utf-8")
+        content = path.read_text(encoding="utf-8-sig")
     except (OSError, UnicodeDecodeError):
         return keys
     for raw in content.splitlines():
@@ -859,7 +861,7 @@ def verify_env_persistence_integrity(
     # `-e` 注入 API 金鑰（探針鍵不進 .env）、.env 只有自動生成的 token —— 健康部署卻被
     # 「探針鍵全缺」誤判。僅比對鍵值於進程內、不落日誌。
     try:
-        persisted_values = dotenv_values(path)
+        persisted_values = dotenv_values(path, encoding="utf-8-sig")
     except (OSError, UnicodeDecodeError):
         persisted_values = {}
     for token_key in _AUTO_PERSISTED_TOKEN_KEYS:
@@ -894,7 +896,7 @@ def load_env_file_into_environ() -> None:
     """
     if not is_bootstrap_enabled():
         return
-    load_dotenv(resolve_env_file_path(), override=False)
+    load_dotenv(resolve_env_file_path(), override=False, encoding="utf-8-sig")
 
 
 def _resolve_heartbeat_token(current: str) -> str:
