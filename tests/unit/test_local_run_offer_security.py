@@ -17,7 +17,13 @@ from src.routers import proxy as proxy_router
 from src.services import local_execution as execution_module
 from src.services.running_commands import TURN_MARK_KEY
 from src.tools import subagent_tools
-from src.utils.local_bridge_gate import LOCAL_TURN_KEY, LocalTurn
+from src.utils.local_bridge_gate import (
+    LOCAL_TALK_KEY,
+    LOCAL_TURN_KEY,
+    LocalTalk,
+    LocalTurn,
+    Whose,
+)
 from src.utils.presence import TURN_STREAM_ID
 
 from tests.support.hook_wiring import SOUL
@@ -89,6 +95,7 @@ async def test_it_is_listed_before_the_stream_exists(
 ) -> None:
     ctx = await _started(rig, monkeypatch)
     assert ctx[LOCAL_TURN_KEY] == LocalTurn(PERSON, MARK, LEASE)
+    assert ctx[LOCAL_TALK_KEY] == LocalTalk(SESSION, Whose.OWN, web=True)
     assert await _listed(ctx) == (True, "")
 
 
