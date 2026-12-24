@@ -7,17 +7,24 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { usePresenceTurns } from '@/lib/chat/presenceStore';
 import { captureRequestScope, fetchTouka, isRequestScopeCurrent } from '@/lib/connections';
 import { logSSOTError } from '@/lib/error_handler';
+import { getSystemEpoch } from '@/lib/time_utils';
 
 const POLL_MS = 30_000;
 /** 卡片 0.5 秒內收回，寫進清單最多再等 1 秒左右：離開之後補讀一次才看得到。 */
 const SETTLE_MS = 2_000;
+/** 伺服器一直不回時最多等這麼久（和 `useTaskList` 一樣），才會標成讀不到、按鈕才不會卡在「…中」。 */
+const TIMEOUT_MS = 20_000;
 
-/** 送到這段對話底下；換了帳號或後端時回 null（結果不能用）。 */
+/** 送到這段對話底下，太久沒有回音就丟出 `TimeoutError`；換了帳號或後端時回 null（結果不能用）。 */
 export async function sendToSession(sessionId: string, path: string, init?: RequestInit): Promise<Response | null> {
   const scope = captureRequestScope();
   if (!scope) return null;
   const url = `/v1/ui/sessions/${encodeURIComponent(sessionId)}/${path}`;
-  const response = await fetchTouka(scope.proxyOrigin, url, { ...init, nonStreaming: true, requestScope: scope });
+  const signal = AbortSignal.timeout(TIMEOUT_MS);
+  // 憑證到期時 fetchTouka 先續期，那一段不看 signal：時間到就不等了，續期好了也不會再送出去
+  const late = new Promise<never>((_, fail) => { signal.addEventListener('abort', () => fail(signal.reason)); });
+  const request = fetchTouka(scope.proxyOrigin, url, { ...init, nonStreaming: true, requestScope: scope, signal });
+  const response = await Promise.race([late, request]);
   return isRequestScopeCurrent(scope) ? response : null;
 }
 
@@ -25,13 +32,15 @@ interface Reading<T> {
   data: T | null;
   /** 最近一次讀不到；`data` 留著舊的。 */
   failed: boolean;
+  /** 最後一次讀到的本機時間，只拿來顯示。 */
+  readAt: number | null;
 }
 
 /** `isLive`：要不要一直重讀，到點時才問；要傳穩定的函式。換對話要用新的元件（`key`）。 */
 export function useSessionResource<T>(
   sessionId: string, name: 'away-permit' | 'waiting', revision: string | undefined, isLive: (data: T) => boolean,
 ) {
-  const [reading, setReading] = useState<Reading<T>>({ data: null, failed: false });
+  const [reading, setReading] = useState<Reading<T>>({ data: null, failed: false, readAt: null });
   const latest = useRef(reading); // 計時器要看的是現在的，不是掛上那一刻的
   const sequence = useRef(0); // 晚到的舊回應不用
   const turn = usePresenceTurns(({ turns }) => {
@@ -47,7 +56,7 @@ export function useSessionResource<T>(
   /** 手上已有伺服器給的新資料時用；之前發出的讀取作廢。 */
   const setData = useCallback((data: T | null) => {
     sequence.current += 1;
-    show({ data, failed: false });
+    show({ data, failed: false, readAt: getSystemEpoch() });
   }, [show]);
 
   /** undefined＝讀不到；null＝沒有（403、404 也算）。 */

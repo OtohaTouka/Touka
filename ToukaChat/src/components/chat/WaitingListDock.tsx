@@ -14,10 +14,14 @@ import { formatToTaipeiTime } from '@/lib/time_utils';
 const WHEN = { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' } as const;
 const COMMAND_TOOLS = ['execute_command', 'bash'];
 
-export function WaitingListDock({ sessionId, revision }: { sessionId: string; revision: string | undefined }) {
+/** `refocus`：按鈕跟著清單不見時，把掉了的焦點放到還在的地方。 */
+export function WaitingListDock(
+  { sessionId, revision, refocus }: { sessionId: string; revision: string | undefined; refocus: () => void },
+) {
   const { t } = useTranslation();
   const { items, failed, clear } = useWaitingList(sessionId, revision);
-  const [expanded, setExpanded] = useState(false);
+  const [through, setThrough] = useState<number | null>(null); // 打開時最新那一筆；之後才多的看得到，但不清
+  const expanded = through !== null;
   const { sending, send } = useSending('WaitingListDock:clear');
   const listId = useId();
   if (items.length === 0 && !failed) return null;
@@ -31,7 +35,7 @@ export function WaitingListDock({ sessionId, revision }: { sessionId: string; re
           type="button"
           aria-expanded={expanded}
           aria-controls={listId}
-          onClick={() => setExpanded(!expanded)}
+          onClick={() => setThrough(expanded ? null : items[0].id)}
           className="flex w-full items-center gap-2 text-left font-medium text-foreground"
         >
           <Chevron aria-hidden className="h-4 w-4 shrink-0 text-muted-foreground" />
@@ -60,7 +64,10 @@ export function WaitingListDock({ sessionId, revision }: { sessionId: string; re
             size="sm"
             variant="outline"
             disabled={sending}
-            onClick={() => { void send(clear, t('chat.waiting.clear_failed')); }}
+            onClick={() => {
+              const clearSeen = async () => { await clear(through); setThrough(null); refocus(); };
+              void send(clearSeen, t('chat.waiting.clear_failed'));
+            }}
           >
             {t(sending ? 'chat.waiting.clearing' : 'chat.waiting.clear')}
           </Button>

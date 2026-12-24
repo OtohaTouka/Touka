@@ -5,13 +5,15 @@
  */
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { useAwayPermit, type OpenResult } from '@/hooks/useAwayPermit';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
 import { formatUsd } from '@/hooks/useProgress';
 import { useSending } from '@/hooks/useSending';
-import { EMPTY_FORM } from '@/lib/chat/awayPermitForm';
+import { EMPTY_FORM, readForm } from '@/lib/chat/awayPermitForm';
 import { errorMsg } from '@/lib/error_handler';
+import { formatToTaipeiTime } from '@/lib/time_utils';
 import type { AwayPermitOpenRequest } from '@/lib/types';
 import { AwayPermitDialog } from './AwayPermitDialog';
 import { PresenceReminder } from './PresenceReminder';
@@ -21,12 +23,13 @@ type Refusal = Extract<OpenResult, { opened: false }>;
 const FRAME = 'space-y-1 rounded-xl border border-border bg-muted/30 px-3 py-2 text-sm';
 
 /** 沒開成功的說明；`failed`＝現在還讀不到，不能說沒開成。 */
-function refusalText(t: TFunction, { code, reason, unsure }: Refusal, failed: boolean): string {
+function refusalText(t: TFunction, { code, reason, unsure, late }: Refusal, failed: boolean): string {
   if (code === 'VALIDATION_ERROR') return t('chat.away.goal_hidden');
   const why = code === 'STREAM_NOT_FOUND' ? 'no_active_turn' : reason;
   const known = why ? t(`chat.away.blocked.${why}`, { defaultValue: '' }) : '';
   if (known || code) return known || errorMsg(code!);
-  return t(unsure && failed ? 'chat.away.open_unsure' : 'chat.away.open_failed');
+  if (unsure && failed) return t('chat.away.open_unsure');
+  return t(late ? 'chat.away.open_late' : 'chat.away.open_failed');
 }
 
 function timeLeft(t: TFunction, seconds: number): string {
@@ -39,15 +42,18 @@ interface AwayPermitDockProps {
   sessionId: string;
   revision: string | undefined;
   noticeArea: HTMLElement | null;
+  /** 按的那顆不見時，把掉了的焦點放到還在的地方；按下就不見的那顆先自己放掉焦點。 */
+  refocus: () => void;
 }
 
-export function AwayPermitDock({ sessionId, revision, noticeArea }: AwayPermitDockProps) {
+export function AwayPermitDock({ sessionId, revision, noticeArea, refocus }: AwayPermitDockProps) {
   const { t } = useTranslation();
-  const { status, failed, landed, open, end } = useAwayPermit(sessionId, revision);
+  const { status, failed, readAt, landed, open, end } = useAwayPermit(sessionId, revision);
   const [form, setForm] = useState(EMPTY_FORM);
   const [asking, setAsking] = useState(false);
   const [refusal, setRefusal] = useState<Refusal | null>(null);
   const [opening, setOpening] = useState(false);
+  const closed = useRef(false); // 送出後先關掉了對話框：沒開成就改用提示說，不會自己消失
   const ending = useSending('AwayPermitDock:end');
   const [seen, setSeen] = useLocalStorage<number>(`touka_away_seen:${sessionId}`, 0);
   const openButton = useRef<HTMLButtonElement>(null);
@@ -60,7 +66,8 @@ export function AwayPermitDock({ sessionId, revision, noticeArea }: AwayPermitDo
 
   const title = t(failed ? 'chat.away.unknown_title' : 'chat.away.running_title');
   const done = () => { setAsking(false); setForm(EMPTY_FORM); };
-  if (landed && form !== EMPTY_FORM) done(); // 不知道結果的那一次其實開成了
+  // 不知道結果的那一次其實開成了；內容已經改過就不收，讓人看到開著的是哪一張
+  if (landed && JSON.stringify(landed) === JSON.stringify(readForm(form, status?.maximum_usd ?? 0))) done();
 
   const onSubmit = async (request: AwayPermitOpenRequest) => {
     setOpening(true);
@@ -68,7 +75,11 @@ export function AwayPermitDock({ sessionId, revision, noticeArea }: AwayPermitDo
     const result = await open(request);
     setOpening(false);
     if (result.opened) done();
-    else setRefusal(result);
+    else if (!closed.current) setRefusal(result);
+    else {
+      const description = refusalText(t, result, result.unsure === true);
+      toast.error(t('chat.away.title'), { description, duration: Infinity, closeButton: true });
+    }
   };
 
   return (
@@ -83,12 +94,12 @@ export function AwayPermitDock({ sessionId, revision, noticeArea }: AwayPermitDo
               size="sm"
               variant="outline"
               disabled={ending.sending}
-              title={t('chat.away.end_hint')}
-              onClick={() => { void ending.send(end, t('chat.away.end_failed')); }}
+              onClick={() => { void ending.send(() => end().then(refocus), t('chat.away.end_failed')); }}
             >
               {t(ending.sending ? 'chat.away.ending' : 'chat.away.end')}
             </Button>
           </div>
+          {failed && readAt !== null && <p>{t('chat.away.read_failed', { time: formatToTaipeiTime(readAt) })}</p>}
           {!failed && !usable && status?.blocked_reason && (
             <p>{t('chat.away.unusable', { reason: t(`chat.away.blocked.${status.blocked_reason}`) })}</p>
           )}
@@ -102,6 +113,7 @@ export function AwayPermitDock({ sessionId, revision, noticeArea }: AwayPermitDo
             </span>
           </p>
           <p className="max-h-24 overflow-y-auto whitespace-pre-wrap break-words">{t('chat.away.goal', { goal: permit.goal })}</p>
+          <p className="text-xs text-muted-foreground">{t('chat.away.end_hint')}</p>
         </section>
       )}
       {permit && !running && permit.ended_reason !== 'closed' && permit.opened_at !== seen && (
@@ -110,7 +122,7 @@ export function AwayPermitDock({ sessionId, revision, noticeArea }: AwayPermitDo
             <p>{t(`chat.away.ended.${permit.ended_reason ?? 'other'}`)}</p>
             <p>{t('chat.away.spent_total', { spent: formatUsd(permit.spent_usd) })}</p>
           </div>
-          <Button type="button" size="sm" variant="outline" onClick={() => setSeen(permit.opened_at)}>
+          <Button type="button" size="sm" variant="outline" onClick={event => { event.currentTarget.blur(); setSeen(permit.opened_at); refocus(); }}>
             {t('chat.away.seen')}
           </Button>
         </section>
@@ -118,25 +130,25 @@ export function AwayPermitDock({ sessionId, revision, noticeArea }: AwayPermitDo
       <PresenceReminder
         sessionId={sessionId}
         noticeArea={noticeArea}
-        permitUsable={usable}
+        permit={usable ? 'permit' : running && failed ? 'unsure' : undefined}
         permitButton={!running && status?.maximum_usd != null && (
-          <Button ref={openButton} type="button" size="sm" variant="ghost" onClick={() => { setRefusal(null); setAsking(true); }}>
+          <Button ref={openButton} type="button" size="sm" variant="ghost" onClick={() => { setRefusal(null); setAsking(true); closed.current = false; }}>
             {t('chat.away.button')}
           </Button>
         )}
       />
       <AwayPermitDialog
         open={asking}
-        onClose={() => setAsking(false)}
+        onClose={() => { setAsking(false); closed.current = true; }}
         form={form}
         onChange={setForm}
-        blocked={status?.blocked_reason ?? null}
-        existing={running ? permit : null}
+        blocked={opening ? null : status?.blocked_reason ?? null}
+        existing={running && !opening ? permit : null}
         maximumUsd={status?.maximum_usd ?? 0}
         notice={refusal && refusalText(t, refusal, failed)}
         busy={opening}
         onSubmit={request => { void onSubmit(request); }}
-        returnFocus={() => (endButton.current ?? openButton.current)?.focus()}
+        returnFocus={() => { (endButton.current ?? openButton.current)?.focus(); refocus(); }}
       />
     </>
   );

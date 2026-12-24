@@ -1,5 +1,5 @@
 /**
- * 「等你回來」清單（ADR-0374）：靈魂寫的字照字面顯示、每一種原因都有字、只清看過的、沒清掉就留著。
+ * 「等你回來」清單（ADR-0374）：靈魂寫的字照字面顯示、每一種原因都有字、只清打開時清單上有的、沒清掉就留著。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -31,7 +31,8 @@ const text = (key: string, values: object = {}) => i18n.t(`chat.waiting.${key}`,
 const title = (count: number) => screen.queryByRole('button', { name: text('title', { count }) });
 const cleared = () => fetchTouka.mock.calls.filter(([, , init]) => init.method === 'DELETE').map(call => call[1]);
 
-const dock = (revision = 'r1') => <WaitingListDock sessionId="s1" revision={revision} />;
+const dock = (revision = 'r1') => <WaitingListDock sessionId="s1" revision={revision} refocus={() => {}} />;
+const clearButton = () => screen.getByRole<HTMLButtonElement>('button', { name: text('clear') });
 async function openList(items: Item[]) {
   server.items = items;
   const view = render(dock());
@@ -95,13 +96,43 @@ describe('WaitingListDock', () => {
     }
   });
 
-  it('清掉：只清畫面上看到的（送最大的編號），之後才進來的留著', async () => {
+  it('清掉：只清打開時清單上有的（送那時最大的編號），清完收成一行', async () => {
     await openList([item(7), item(5)]);
-    server.items = [item(8), item(7), item(5)];
-    fireEvent.click(screen.getByRole('button', { name: text('clear') }));
+    server.items = [item(8), item(7), item(5)]; // 按下去之前才進來，畫面上還沒有
+    fireEvent.click(clearButton());
     await waitFor(() => expect(title(1)).toBeTruthy());
     expect(cleared()).toEqual(['/v1/ui/sessions/s1/waiting?through_id=7']);
+    expect(title(1)!.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByRole('listitem')).toBeNull();
+  });
+
+  it('打開之後才多出來的：看得到，但清掉時留著；再打開一次才清得掉', async () => {
+    const view = await openList([item(7), item(5)]);
+    server.items = [item(8), item(7), item(5)];
+    view.rerender(dock('r2'));
+    await waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(3));
+    fireEvent.click(clearButton());
+    await waitFor(() => expect(title(1)).toBeTruthy());
+    expect(cleared()).toEqual(['/v1/ui/sessions/s1/waiting?through_id=7']);
+    fireEvent.click(title(1)!);
     expect(screen.getByRole('listitem').textContent).toContain('run 8');
+    fireEvent.click(clearButton());
+    await waitFor(() => expect(title(1)).toBeNull());
+    expect(cleared().at(-1)).toBe('/v1/ui/sessions/s1/waiting?through_id=8');
+  });
+
+  it('清除中不能再按，只送一次', async () => {
+    await openList([item(1)]);
+    let finish: (response: Response) => void = () => {};
+    fetchTouka.mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }));
+    fireEvent.click(clearButton());
+    const clearing = screen.getByRole<HTMLButtonElement>('button', { name: text('clearing') });
+    expect(clearing.disabled).toBe(true);
+    fireEvent.click(clearing);
+    expect(cleared()).toHaveLength(1);
+    server.items = [];
+    await act(async () => { finish(reply(200)); });
+    expect(title(1)).toBeNull();
   });
 
   it('沒清掉：說一聲，清單還在', async () => {

@@ -105,10 +105,12 @@ describe('PresenceReminder', () => {
     expect(stillHere()).toBeTruthy();
   });
 
-  it('預告說的是「之後要你核准的動作不做」，不說會停掉正在跑的指令', () => {
-    for (const lng of ['zh-TW', 'en']) {
-      expect(i18n.t('chat.presence.warning', { lng, minutes: 3 })).toMatch(/要你核准的動作會直接不做|needs your approval after that won't be done/);
-    }
+  it('預告在 Manual、Auto、YOLO 都對：不再開始新的指令，刪檔、派子代理、要核准的不做，已經在跑的繼續', () => {
+    const warning = (lng: string) => i18n.t('chat.presence.warning', { lng, minutes: 3 });
+    expect(warning('zh-TW')).toBe(
+      '再 3 分鐘沒操作，就當你離開了：之後不再開始新的指令，刪檔、派子代理和要你核准的動作也直接不做；已經在跑的指令會繼續。',
+    );
+    expect(warning('en')).toMatch(/won't start new commands, delete files, start subagents or do anything that needs your approval\. Commands already running carry on/);
   });
 
   describe('有離開許可時（ADR-0374）', () => {
@@ -121,14 +123,23 @@ describe('PresenceReminder', () => {
     it.each([
       [3600, 'attended_permit', null], [300, 'warning_permit', 'warning'], [0, 'lapsed_permit', 'lapsed'],
     ])('用得到：剩 %i 秒時改說照離開許可做', (seconds, now, usual) => {
-      draw(seconds, { permitUsable: true });
+      draw(seconds, { permit: 'permit' });
       expect(screen.getByText(i18n.t(`chat.presence.${now}`, { minutes: 5 }))).toBeTruthy();
       if (usual) expect(screen.queryByText(i18n.t(`chat.presence.${usual}`, { minutes: 5 }))).toBeNull();
       expect(stillHere() === null).toBe(seconds > 300);
     });
 
+    it.each(['zh-TW', 'en'])('現在讀不到許可（%s）：兩種可能都說；還有很多時間時不說照許可做', (lng) => {
+      const say = (key: string) => i18n.t(`chat.presence.${key}`, { lng, minutes: 5 });
+      for (const key of ['warning_unsure', 'lapsed_unsure']) {
+        expect(say(key)).toMatch(lng === 'en' ? /can't be read.*under the permit.*new commands/ : /讀不到離開許可.*照許可.*不再開始新的指令/);
+      }
+      draw(3600, { permit: 'unsure' });
+      expect(screen.queryByText(i18n.t('chat.presence.attended_permit'))).toBeNull();
+    });
+
     it('還有很多時間時的那句是一般文字，不會被念出來', () => {
-      draw(3600, { permitUsable: true });
+      draw(3600, { permit: 'permit' });
       expect(screen.queryByRole('status')).toBeNull();
     });
 

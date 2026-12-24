@@ -7,20 +7,31 @@ import { act, renderHook } from '@testing-library/react';
 import { applyPresenceTouch, clearPresence, usePresenceTurns } from '@/lib/chat/presenceStore';
 import { sendToSession, useSessionResource } from '../useSessionResource';
 
-const { fetchTouka, logSSOTError, scope } = vi.hoisted(() => ({
-  fetchTouka: vi.fn(), logSSOTError: vi.fn(),
+const { fetchTouka, logSSOTError, scope, clock } = vi.hoisted(() => ({
+  fetchTouka: vi.fn(), logSSOTError: vi.fn(), clock: { now: 1_800_000_000_000 },
   scope: { now: { proxyOrigin: 'http://proxy' } as { proxyOrigin: string } | null },
 }));
 vi.mock('@/lib/connections', () => ({
   captureRequestScope: () => scope.now, fetchTouka, isRequestScopeCurrent: (seen: unknown) => seen === scope.now,
 }));
 vi.mock('@/lib/error_handler', () => ({ logSSOTError }));
+vi.mock('@/lib/time_utils', () => ({ getSystemEpoch: () => clock.now }));
 
 interface Data { value: number; live?: boolean }
 const isLive = (data: Data) => data.live === true;
 const reply = (status: number, body: unknown = {}) => new Response(JSON.stringify(body), { status });
 const answers = (body: Data) => fetchTouka.mockImplementation(async () => reply(200, body));
 const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+/** 照真的瀏覽器：時間到就中止；假時鐘管不到 `AbortSignal.timeout`，所以換成聽假時鐘的。 */
+const fakeTimeout = () => vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(new DOMException('timed out', 'TimeoutError')), ms);
+  return controller.signal;
+});
+/** 伺服器接了連線就不回；只有請求自己中止才會結束。 */
+const hangs = (_origin: string, _path: string, init: RequestInit) => new Promise<Response>((_done, fail) => {
+  init.signal?.addEventListener('abort', () => fail(init.signal?.reason));
+});
 const mount = (revision = 'r1') => renderHook(
   (props: { revision: string }) => useSessionResource<Data>('s 1', 'waiting', props.revision, isLive),
   { initialProps: { revision } },
@@ -36,12 +47,12 @@ describe('useSessionResource', () => {
   });
   afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
 
-  it('打開就讀這段對話的（編號經過編碼）', async () => {
+  it('打開就讀這段對話的（編號經過編碼），記下讀到的時間', async () => {
     answers({ value: 1 });
     const { result } = mount();
-    expect(result.current).toMatchObject({ data: null, failed: false });
+    expect(result.current).toMatchObject({ data: null, failed: false, readAt: null });
     await pass(0);
-    expect(result.current).toMatchObject({ data: { value: 1 }, failed: false });
+    expect(result.current).toMatchObject({ data: { value: 1 }, failed: false, readAt: clock.now });
     expect(fetchTouka).toHaveBeenCalledExactlyOnceWith(
       'http://proxy', '/v1/ui/sessions/s%201/waiting', expect.objectContaining({ cache: 'no-store', nonStreaming: true }),
     );
@@ -108,15 +119,73 @@ describe('useSessionResource', () => {
     expect(fetchTouka).toHaveBeenCalledTimes(1);
   });
 
+  it('分頁先看得見、後來切走：不再每 30 秒讀；切回來才讀', async () => {
+    answers({ value: 1, live: true });
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    mount();
+    await pass(2_000);
+    expect(fetchTouka).toHaveBeenCalledTimes(2);
+    visibility.mockReturnValue('hidden');
+    act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+    await pass(300_000);
+    expect(fetchTouka).toHaveBeenCalledTimes(2);
+    visibility.mockReturnValue('visible');
+    act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+    await pass(0);
+    expect(fetchTouka).toHaveBeenCalledTimes(3);
+  });
+
+  it('伺服器接了連線卻一直不回：20 秒後標成讀不到，舊的留著；之後回得了就恢復', async () => {
+    fakeTimeout();
+    fetchTouka.mockResolvedValueOnce(reply(200, { value: 1, live: true }));
+    const { result } = mount();
+    await pass(0);
+    fetchTouka.mockImplementation(hangs);
+    await pass(2_000); // 補讀的那一次掛住
+    await pass(19_999);
+    expect(result.current.failed).toBe(false);
+    await pass(1);
+    expect(result.current).toMatchObject({ data: { value: 1, live: true }, failed: true });
+    expect(logSSOTError).toHaveBeenCalledTimes(1);
+    answers({ value: 2 });
+    await pass(30_000);
+    expect(result.current).toMatchObject({ data: { value: 2 }, failed: false });
+  });
+
+  it('登入憑證到期、續期卡住（請求還沒送出去，不看中止）：一樣 20 秒後標成讀不到', async () => {
+    fakeTimeout();
+    fetchTouka.mockImplementation(() => new Promise<Response>(() => {}));
+    const { result } = mount();
+    await pass(19_999);
+    expect(result.current.failed).toBe(false);
+    await pass(1);
+    expect(result.current.failed).toBe(true);
+    expect(fetchTouka.mock.calls[0][2].signal.aborted).toBe(true); // 續期之後看到已經中止，不會再送
+  });
+
+  it('舊的那一次讀失敗得比較晚：後面那次已經讀到，不改成讀不到', async () => {
+    fakeTimeout();
+    fetchTouka.mockImplementationOnce(hangs);
+    const { result, rerender } = mount();
+    await pass(10_000);
+    answers({ value: 2 });
+    rerender({ revision: 'r2' });
+    await pass(10_000); // 第一次的 20 秒到了
+    expect(fetchTouka).toHaveBeenCalledTimes(2);
+    expect(result.current).toMatchObject({ data: { value: 2 }, failed: false });
+    expect(logSSOTError).not.toHaveBeenCalled();
+  });
+
   it('讀不到：舊的留著、標記讀不到、只記錄一次；讀到了就恢復', async () => {
     fetchTouka.mockResolvedValueOnce(reply(200, { value: 1 }));
     const { result, rerender } = mount();
     await pass(0);
     fetchTouka.mockImplementation(async () => reply(500));
+    clock.now += 5_000;
     rerender({ revision: 'r2' });
     await pass(62_000);
     expect(fetchTouka.mock.calls.length).toBeGreaterThan(3);
-    expect(result.current).toMatchObject({ data: { value: 1 }, failed: true });
+    expect(result.current).toMatchObject({ data: { value: 1 }, failed: true, readAt: clock.now - 5_000 });
     expect(logSSOTError).toHaveBeenCalledTimes(1);
     answers({ value: 2 });
     await pass(30_000);

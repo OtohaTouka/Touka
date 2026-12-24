@@ -17,12 +17,12 @@ const USERS = [
 ] as User[];
 const actions = { setEnabled: vi.fn(), setAccount: vi.fn(), save: vi.fn() };
 
-function show(over: Record<string, unknown> = {}, hasReviewer = true) {
+function show(over: Record<string, unknown> = {}) {
   settings.current = {
     config: { enabled: true, accounts: { u1: { max_total_usd: 5 } } }, users: USERS, loading: false,
-    draft: { accounts: {} }, saving: false, ...actions, ...over,
+    draft: { accounts: {} }, saving: false, hasReviewer: true, ...actions, ...over,
   };
-  return render(<AwayPermitSettings hasReviewer={hasReviewer} />);
+  return render(<AwayPermitSettings othersSaving={false} />);
 }
 const box = (name: string) => screen.getByRole('checkbox', { name });
 const amount = (name: string) => screen.queryByLabelText(text.limit_label.replace('{{name}}', name)) as HTMLInputElement | null;
@@ -64,17 +64,42 @@ describe('AwayPermitSettings', () => {
     expect(amount('noname@x')!.value).toBe('20');
   });
 
-  it('金額：合法的才寫進去；打到一半的留在畫面上，離開就回到原本的', () => {
+  it('金額打到一半時，畫面上照打的（空的就是空的，不會自己變成 0）', () => {
     show();
     const field = amount('小明')!;
-    fireEvent.change(field, { target: { value: '7.5' } });
-    expect(actions.setAccount).toHaveBeenLastCalledWith('u1', 7.5);
-    actions.setAccount.mockClear();
-    for (const bad of ['', '0', '1001']) fireEvent.change(field, { target: { value: bad } });
-    expect(actions.setAccount).not.toHaveBeenCalled();
-    expect(field.value).toBe('1001');
-    fireEvent.blur(field);
-    expect(field.value).toBe('5');
+    for (const typed of ['7.5', '', '0', '0.5']) {
+      fireEvent.change(field, { target: { value: typed } });
+      expect(actions.setAccount).toHaveBeenLastCalledWith('u1', Number(typed));
+      expect(field.value).toBe(typed);
+    }
+  });
+
+  it.each([
+    ['超過 1,000', ['5', '50', '500', '5000'], 5000],
+    ['用倒退鍵清空', ['5', ''], 0],
+    ['改成 0', ['0'], 0],
+    ['負的', ['-5'], -5],
+  ])('金額%s：不會悄悄存成打到一半的數字；離開欄位後也說要填多少、不能存', (_name, typed, last) => {
+    const { unmount } = show({ config: { enabled: true, accounts: { u1: { max_total_usd: 50 } } } });
+    expect(screen.queryByRole('alert')).toBeNull();
+    for (const value of typed) fireEvent.change(amount('小明')!, { target: { value } });
+    expect(actions.setAccount).toHaveBeenLastCalledWith('u1', last);
+    unmount();
+    show({ draft: { accounts: { u1: last } } }); // 離開欄位之後
+    expect(amount('小明')!.value).toBe(String(last));
+    expect(screen.getByRole('alert').textContent).toBe(text.bad_amount);
+    expect(text.bad_amount).toContain('US$1,000');
+    expect(screen.getByRole('button', { name: text.save_button })).toHaveProperty('disabled', true);
+  });
+
+  it('剛好 1,000 或很小的金額可以存；填錯的那個帳號取消勾選後也可以存', () => {
+    for (const most of [1000, 0.01, null]) {
+      const { unmount } = show({ draft: { accounts: { u1: most } } });
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(screen.getByRole('button', { name: text.save_button })).toHaveProperty('disabled', false);
+      unmount();
+    }
+    expect(text.accounts_help).toContain('US$1,000');
   });
 
   it('沒有改動也能按儲存（上次沒查完時再按一次）；儲存中不能再按', () => {
@@ -109,7 +134,7 @@ describe('AwayPermitSettings', () => {
   });
 
   it('沒選審查員的模型才警告', () => {
-    const { unmount } = show({}, false);
+    const { unmount } = show({ hasReviewer: false });
     expect(screen.getByText(text.no_reviewer)).toBeTruthy();
     unmount();
     show();

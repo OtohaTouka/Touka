@@ -1,10 +1,10 @@
 "use client";
 /**
- * 「在場」提醒（ADR-0366）：距離你最後一次操作快滿 1 小時時，先說「之後要你核准的動作會直接不做」，
+ * 「在場」提醒（ADR-0366）：距離你最後一次操作快滿 1 小時時，先說之後不再開始新的指令、要核准的不做，
  * 給一個「我還在」；到點之後改說已改用沒人在場的規則，「我還在」照樣在（按了就恢復）。
  * 「我先離開」（C4）：這一輪立刻改用沒人在場的規則、等著的卡收回；剩 5 分鐘以上只放這一顆小按鈕，
  * 快到點時和「我還在」並列，已降級時不放。倒數只用本機時鐘（後端給的是「還有幾秒」）。
- * 有離開許可時改說照許可做（ADR-0374）。
+ * 有離開許可時改說照許可做；許可現在讀不到時，說不確定會照哪一種（ADR-0374）。
  */
 import { useEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -22,13 +22,13 @@ interface PresenceReminderProps {
   sessionId: string;
   /** 輸入框上方的固定位置：快到點與已降級畫在那裡，訊息往上捲也看得到；沒有就畫在原處。 */
   noticeArea?: HTMLElement | null;
-  /** 離開許可現在用得到：離開後照許可做，不是停下來。 */
-  permitUsable?: boolean;
+  /** `permit`＝離開許可現在用得到，離開後照許可做；`unsure`＝最後讀到時開著、現在讀不到。 */
+  permit?: 'permit' | 'unsure';
   /** 放在「我先離開」旁邊。 */
   permitButton?: ReactNode;
 }
 
-export function PresenceReminder({ sessionId, noticeArea, permitUsable, permitButton }: PresenceReminderProps) {
+export function PresenceReminder({ sessionId, noticeArea, permit, permitButton }: PresenceReminderProps) {
   const { t } = useTranslation();
   const { entry, confirm, leave } = usePresenceConfirm(sessionId);
   const [now, setNow] = useState(() => getSystemEpoch());
@@ -57,14 +57,14 @@ export function PresenceReminder({ sessionId, noticeArea, permitUsable, permitBu
   if (left > PRESENCE_WARN_SECONDS) {
     return (
       <div className="flex flex-wrap items-center justify-end gap-2">
-        {permitUsable && <p className="min-w-48 flex-1 text-sm">{t('chat.presence.attended_permit')}</p>}
+        {permit === 'permit' && <p className="min-w-48 flex-1 text-sm">{t('chat.presence.attended_permit')}</p>}
         {permitButton}
         {leaveButton}
       </div>
     );
   }
 
-  const text = `chat.presence.${left > 0 ? 'warning' : 'lapsed'}${permitUsable ? '_permit' : ''}`;
+  const text = `chat.presence.${left > 0 ? 'warning' : 'lapsed'}${permit ? `_${permit}` : ''}`;
   const notice = (
     <section
       role="status"

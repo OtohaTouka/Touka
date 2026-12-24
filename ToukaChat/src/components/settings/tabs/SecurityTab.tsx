@@ -83,7 +83,7 @@ export function SecurityTab({
             />
 
             {/* 6. 離開許可（ADR-0374）：自己讀、自己存 */}
-            <AwayPermitSettings hasReviewer={!!autonomyConfig?.auto_review?.model} />
+            <AwayPermitSettings othersSaving={isSavingAutonomy} />
         </div>
     );
 }

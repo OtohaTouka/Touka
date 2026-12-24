@@ -13,6 +13,8 @@ import { Switch } from "@/components/ui/switch";
 /** 和後端 AwayPermitAccount 的預設、上界一樣；後端會再驗一次。 */
 const DEFAULT_USD = 20;
 const MAX_USD = 1000;
+/** 有勾選、但金額不能用：照打的留著、不能存，不然會悄悄存成打到一半的數字。 */
+const outOfRange = (most?: number | null) => most != null && !(most > 0 && most <= MAX_USD);
 
 interface AccountRowProps {
   user: User;
@@ -23,14 +25,9 @@ interface AccountRowProps {
 
 function AccountRow({ user, most, onChange }: AccountRowProps) {
   const { t } = useTranslation();
-  const [typing, setTyping] = useState<string | null>(null); // 打到一半的不是合法金額：不寫進設定
+  const [typing, setTyping] = useState<string | null>(null); // 照打的顯示：空的不會自己變成 0
   const name = user.display_name || user.email;
   const isAdmin = user.role === "admin";
-  const change = (raw: string) => {
-    setTyping(raw);
-    const amount = Number(raw);
-    if (amount > 0 && amount <= MAX_USD) onChange(amount);
-  };
   return (
     <li className="flex min-h-10 flex-wrap items-center gap-3">
       <Checkbox
@@ -51,19 +48,22 @@ function AccountRow({ user, most, onChange }: AccountRowProps) {
           step="any"
           aria-label={t("settings.away_permit.limit_label", { name })}
           value={typing ?? most}
-          onChange={(event) => change(event.target.value)}
+          onChange={({ target: { value } }) => { setTyping(value); onChange(Number(value)); }}
           onBlur={() => setTyping(null)}
           className="w-32 rounded-xl"
         />
+      )}
+      {outOfRange(most) && (
+        <p role="alert" className="w-full text-xs text-destructive">{t("settings.away_permit.bad_amount")}</p>
       )}
     </li>
   );
 }
 
 /** 「離開許可」：誰能在離開前准靈魂繼續跑指令、一張最多多少（ADR-0374）。只有人類管理員能存。 */
-export function AwayPermitSettings({ hasReviewer }: { hasReviewer: boolean }) {
+export function AwayPermitSettings({ othersSaving }: { othersSaving: boolean }) {
   const { t } = useTranslation();
-  const { config, users, loading, draft, setEnabled, setAccount, saving, save } = useAwayPermitSettings();
+  const { config, hasReviewer, users, loading, draft, setEnabled, setAccount, saving, save } = useAwayPermitSettings(othersSaving);
   const mostFor = (id: string) =>
     id in draft.accounts ? draft.accounts[id] : config?.accounts?.[id]?.max_total_usd ?? null;
 
@@ -78,7 +78,7 @@ export function AwayPermitSettings({ hasReviewer }: { hasReviewer: boolean }) {
         </div>
         <Button
           onClick={() => void save()}
-          disabled={saving || !config}
+          disabled={saving || !config || Object.values(draft.accounts).some(outOfRange)}
           className="bg-primary-button text-white rounded-xl text-xs font-bold hover:opacity-90 transition-all shadow-lg shadow-primary/20"
         >
           {saving ? <RefreshCw className="w-3 h-3 animate-spin" /> : t("settings.away_permit.save_button")}

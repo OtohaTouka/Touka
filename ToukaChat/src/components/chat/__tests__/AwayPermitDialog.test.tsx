@@ -1,6 +1,6 @@
 /**
  * 開離開許可的表單（ADR-0374）：目標一開始是空的、說清楚誰看得到這段話與什麼不經過審查員、
- * 不合範圍不能按、每一種原因兩種語言都有字、已經有一張時說「你還沒離開」。
+ * 不合範圍不能按、每一種原因兩種語言都有字、已經有一張時不說你離開了沒有。
  */
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -56,10 +56,10 @@ describe('AwayPermitDialog', () => {
     expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ goal: '可以跑測試', max_total_usd: 2.5, hours: 12, max_rounds: 200 });
   });
 
-  it('說清楚：這段話它自己看不到、改檔案不經過審查員、每一輪都有效、沒有審查員就都被拒絕', () => {
+  it('說清楚：這段話它自己看不到、改檔案不經過審查員、每一輪都有效、沒開成不算離開、沒有審查員就都被拒絕', () => {
     render(<Host />);
     const dialog = screen.getByRole('dialog');
-    for (const words of ['它自己看不到', '改檔案不經過審查員', '每一輪都有效', '每條指令都會被拒絕', '會花 API 費用',
+    for (const words of ['它自己看不到', '改檔案不經過審查員', '每一輪都有效', '沒有開成功的話，按這一下不算離開', '每條指令都會被拒絕', '會花 API 費用',
       '不算在總額裡', '你插的話只有那一輪算數', '每次離開都重新算']) {
       expect(dialog.textContent).toContain(words);
     }
@@ -87,29 +87,53 @@ describe('AwayPermitDialog', () => {
     expect(readForm({ ...FILLED, hours: '1', max_rounds: '1' }, 5)).not.toBeNull();
   });
 
-  it('現在不能開：上面寫原因、不能按，打的字還在', () => {
+  it('現在不能開：原因寫在說明的前面（手機上先看到）、不能按，打的字還在', () => {
     render(<Host form={FILLED} blocked="needs_project" />);
-    expect(screen.getByText(i18n.t('chat.away.blocked.needs_project'))).toBeTruthy();
+    const [reason] = screen.getAllByText(i18n.t('chat.away.blocked.needs_project'));
+    const intro = screen.getByText(i18n.t('chat.away.intro'));
+    expect(reason.compareDocumentPosition(intro) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(start().disabled).toBe(true);
     expect(field('goal').value).toBe('可以跑測試');
   });
 
-  it('已經有一張：寫出那一張的內容（照字面）與「你還沒離開」，不能按', () => {
+  it('填到一半才變成不能開：按鈕旁邊也說原因、會被念出來；之前沒開成功的說明讓給它', () => {
+    const { rerender } = render(<Host form={FILLED} notice="沒有開成功，請再試一次。" />);
+    rerender(<Host form={FILLED} notice="沒有開成功，請再試一次。" blocked="no_active_turn" />);
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toBe(i18n.t('chat.away.blocked.no_active_turn'));
+    expect(field('rounds').compareDocumentPosition(alert) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(alert.compareDocumentPosition(start()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it.each([['zh-TW', '你填的內容沒有用上'], ['en', "What you entered isn't in use"]])(
+    '已經有一張的短句（%s）自己就說得清楚：你填的沒有用上', (lng, words) => {
+      expect(i18n.t('chat.away.blocked.already_open', { lng })).toContain(words);
+    },
+  );
+
+  it('已經有一張：寫出那一張的內容（照字面）、你算不算離開看提示，不能按', () => {
     render(<Host form={FILLED} blocked="already_open" existing={EXISTING} />);
-    const text = screen.getByText(/你也還沒離開/).textContent;
+    const text = screen.getByText(/你填的內容沒有用上。你現在算不算離開，看輸入框上方的提示/).textContent;
+    expect(text).not.toContain('還沒離開');
     expect(text).toContain('$7.00');
     expect(text).toContain('<b>別的</b>');
     expect(start().disabled).toBe(true);
     expect(field('goal').value).toBe('可以跑測試');
   });
 
-  it('沒開成功的說明會被念出來，字還在；開啟中不能再按', () => {
+  it('沒開成功的說明會被念出來，字還在；開啟中不能再按、也不能改內容', () => {
     const view = render(<Host form={FILLED} notice="沒有開成功" />);
     expect(screen.getByRole('alert').textContent).toBe('沒有開成功');
     expect(field('goal').value).toBe('可以跑測試');
+    expect(screen.queryByRole('button', { name: i18n.t('chat.away.cancel') })).toBeNull(); // 送出過了，可能晚一點才開好
     view.unmount();
     render(<Host form={FILLED} busy />);
     expect(screen.getByRole<HTMLButtonElement>('button', { name: i18n.t('chat.away.starting') }).disabled).toBe(true);
+    // 這時改的字不會送出去，開好後看到的就會和生效的不一樣
+    expect((['goal', 'budget', 'hours', 'rounds'] as const).map(name => field(name).disabled)).toEqual([true, true, true, true]);
+    expect(screen.queryByRole('button', { name: i18n.t('chat.away.cancel') })).toBeNull(); // 送出後關掉不會撤回
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('chat.away.close') }));
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it('取消與 Esc 都只是關掉', () => {
@@ -118,6 +142,10 @@ describe('AwayPermitDialog', () => {
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
     expect(onClose).toHaveBeenCalledTimes(2);
     expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it('英文的「專用空間」和專案畫面同一個名字', () => {
+    expect(i18n.t('chat.away.blocked.needs_project', { lng: 'en' })).toContain('dedicated project space (touka-projects)');
   });
 
   it.each(['zh-TW', 'en'])('不能開的 8 種原因、結束的 10 種原因都有字（%s）', async (language) => {

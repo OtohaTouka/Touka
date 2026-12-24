@@ -23,12 +23,11 @@ interface AwayPermitDialogProps {
   onClose: () => void;
   form: AwayPermitForm;
   onChange: (form: AwayPermitForm) => void;
-  /** 現在為什麼不能開；null＝可以。 */
+  /** 現在為什麼不能開；null＝可以，或正在開（那時看到的可能就是自己這一張）。 */
   blocked: AwayPermitStatus['blocked_reason'];
-  /** 已經有一張開著的。 */
   existing: AwayPermitView | null;
   maximumUsd: number;
-  /** 沒開成功的說明。 */
+  /** 沒開成功的說明；現在不能開時，按鈕旁邊改說不能開的原因。 */
   notice: string | null;
   busy: boolean;
   onSubmit: (request: AwayPermitOpenRequest) => void;
@@ -42,32 +41,34 @@ export function AwayPermitDialog({
   const { t } = useTranslation();
   const id = useId();
   const request = readForm(form, maximumUsd);
+  const why = blocked && t(`chat.away.blocked.${blocked}`);
   const obstacle = existing
     ? t('chat.away.existing', { max: formatUsd(existing.max_total_usd), goal: existing.goal })
-    : blocked && t(`chat.away.blocked.${blocked}`);
+    : why;
   return (
     <Dialog open={open} onOpenChange={next => { if (!next) onClose(); }}>
       <DialogContent
         onCloseAutoFocus={event => { event.preventDefault(); returnFocus(); }}
-        className="bg-card border-border max-h-full w-11/12 max-w-lg space-y-4 overflow-y-auto rounded-3xl border p-6 shadow-2xl"
+        className="bg-card border-border max-h-full w-11/12 max-w-lg scroll-pb-32 space-y-4 overflow-y-auto rounded-3xl border p-6 shadow-2xl"
       >
         <DialogTitle className="text-foreground text-lg font-black">{t('chat.away.title')}</DialogTitle>
-        <DialogDescription asChild>
-          <div className="text-foreground/80 space-y-2 text-sm leading-relaxed">
-            {SCOPE.map(part => <p key={part}>{t(`chat.away.${part}`)}</p>)}
-          </div>
-        </DialogDescription>
         {obstacle && (
           <p className="whitespace-pre-wrap break-words rounded-xl border border-border bg-muted/30 px-3 py-2 text-sm font-medium text-foreground">
             {obstacle}
           </p>
         )}
+        <DialogDescription asChild>
+          <div className="text-foreground/80 space-y-2 text-sm leading-relaxed">
+            {SCOPE.map(part => <p key={part}>{t(`chat.away.${part}`)}</p>)}
+          </div>
+        </DialogDescription>
         <div className="space-y-2">
           <Label htmlFor={`${id}-goal`}>{t('chat.away.goal_label')}</Label>
           <Textarea
             id={`${id}-goal`}
             aria-describedby={`${id}-goal-help`}
             maxLength={1000}
+            disabled={busy}
             placeholder={t('chat.away.goal_placeholder')}
             value={form.goal}
             onChange={event => onChange({ ...form, goal: event.target.value })}
@@ -84,6 +85,7 @@ export function AwayPermitDialog({
                 type="number"
                 min={0}
                 step={step}
+                disabled={busy}
                 aria-describedby={`${id}-${name}-help`}
                 value={form[field]}
                 onChange={event => onChange({ ...form, [field]: event.target.value })}
@@ -94,9 +96,9 @@ export function AwayPermitDialog({
             </div>
           ))}
         </div>
-        {notice && <p role="alert" className="text-sm text-status-error">{notice}</p>}
+        {(why || notice) && <p role="alert" className="sticky -bottom-5 rounded-xl border border-border bg-card px-3 py-2 text-sm text-status-error">{why || notice}</p>}
         <div className="flex flex-wrap justify-end gap-3">
-          <Button type="button" variant="outline" onClick={onClose}>{t('chat.away.cancel')}</Button>
+          <Button type="button" variant="outline" onClick={onClose}>{t(busy || notice ? 'chat.away.close' : 'chat.away.cancel')}</Button>
           <Button
             type="button"
             disabled={busy || blocked !== null || !request}

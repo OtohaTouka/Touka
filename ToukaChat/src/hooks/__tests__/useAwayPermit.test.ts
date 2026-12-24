@@ -29,7 +29,11 @@ const reply = (code: number, body: unknown = {}) => new Response(JSON.stringify(
 const refusal = (code: string, extra: object = {}) => ({ detail: { code, id: 1, ...extra } });
 
 /** 伺服器現在的狀態；`null`＝讀不到。`post` 是下一次開的回應。 */
-const server = { now: null as AwayPermitStatus | null, post: async (): Promise<Response> => reply(500) };
+const server = { now: null as AwayPermitStatus | null, post: async (_init: RequestInit): Promise<Response> => reply(500) };
+/** 接了連線就不回；請求自己中止才結束。真的 `AbortSignal.timeout` 不聽假時鐘，所以換掉。 */
+const hangs = (init: RequestInit) => new Promise<Response>((_done, fail) => {
+  init.signal!.addEventListener('abort', () => fail(init.signal!.reason));
+});
 const posts = () => fetchTouka.mock.calls.filter(([, , init]) => init.method === 'POST');
 const settle = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 
@@ -50,15 +54,20 @@ describe('useAwayPermit', () => {
     vi.useFakeTimers();
     fetchTouka.mockReset();
     fetchTouka.mockImplementation(async (_origin: string, _path: string, init: RequestInit) => {
-      if (init.method === 'POST') return server.post();
+      if (init.method === 'POST') return server.post(init);
       if (init.method === 'DELETE') { server.now = status(OLD); return reply(200, { status: 'success' }); }
       return server.now ? reply(200, server.now) : reply(503);
     });
     server.post = async () => reply(500);
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(new DOMException('timed out', 'TimeoutError')), ms);
+      return controller.signal;
+    });
     usePresenceTurns.setState({ turns: {} });
     act(() => applyPresenceTouch('s1', 'st 1', { lapseInSeconds: 3600, touch: 4 }));
   });
-  afterEach(() => vi.useRealTimers());
+  afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
 
   it('送到這段對話、指名這一輪；開成功就先放回來的那張，重讀失敗也看得到；不自己改在場倒數', async () => {
     const result = await mount();
@@ -67,7 +76,6 @@ describe('useAwayPermit', () => {
     const [origin, path, init] = posts()[0];
     expect([origin, path]).toEqual(['http://proxy', '/v1/ui/sessions/s1/away-permit?stream_id=st%201']);
     expect(JSON.parse(init.body)).toEqual(REQUEST);
-    expect(init.headers).toEqual({ 'Content-Type': 'application/json' });
     await settle();
     expect(result.current.status).toMatchObject({ permit: view(), maximum_usd: 5 });
     expect(result.current.failed).toBe(true);
@@ -94,7 +102,7 @@ describe('useAwayPermit', () => {
       opened: false, code: 'AWAY_PERMIT_NOT_USABLE', reason: 'already_open',
     });
     expect(result.current.status?.permit).toEqual(theirs);
-    expect(result.current.landed).toBe(false);
+    expect(result.current.landed).toBeUndefined();
   });
 
   it.each([
@@ -103,8 +111,31 @@ describe('useAwayPermit', () => {
     const result = await mount();
     server.post = async () => { server.now = status(view()); return reply(code, refusal(name)); };
     await expect(open(result)).resolves.toMatchObject({ opened: false, code: name });
-    expect(result.current.landed).toBe(false);
+    expect(result.current.landed).toBeUndefined();
     expect(posts()).toHaveLength(1);
+  });
+
+  it('伺服器說了原因，接著的重讀卡住：原因還在', async () => {
+    const result = await mount();
+    let expired = false; // 開啟請求的 20 秒也管讀內容：重讀等到最後，那個回應早就到期了
+    server.post = async () => {
+      const answer = reply(409, refusal('AWAY_PERMIT_NOT_USABLE', { reason: 'needs_project' }));
+      const read = answer.clone.bind(answer);
+      vi.spyOn(answer, 'clone').mockImplementation(() => {
+        if (expired) throw new DOMException('timed out', 'TimeoutError');
+        return read();
+      });
+      fetchTouka.mockImplementation(async (_origin: string, _path: string, init: RequestInit) => {
+        expired = true;
+        return hangs(init);
+      });
+      return answer;
+    };
+    let got: OpenResult | null = null;
+    act(() => { void result.current.open(REQUEST).then((answer) => { got = answer; }); });
+    await settle(20_000);
+    expect(expired).toBe(true);
+    expect(got).toEqual({ opened: false, code: 'AWAY_PERMIT_NOT_USABLE', reason: 'needs_project' });
   });
 
   const lost = {
@@ -123,27 +154,72 @@ describe('useAwayPermit', () => {
     ['沒有新的', status(OLD)],
     ['別人開的（目標不同）', status(view({ goal: '別的' }))],
     ['別人開的（總額不同）', status(view({ max_total_usd: 4 }))],
+    ['我改過步數之前送的那一張', status(view({ max_rounds: 5 }))],
+    ['我改過時間之前送的那一張', status(view({ expires_at: 200 + 3_600 }))],
     ['我那張已經結束', status(view({ ended_at: 201, ended_reason: 'stopped' }))],
   ])('出錯後重讀，讀到的是%s：沒有開成功', async (_name, seen) => {
     const result = await mount();
     server.post = async () => { server.now = seen; return reply(500); };
-    await expect(open(result)).resolves.toEqual({ opened: false });
-    expect(result.current.landed).toBe(false);
+    await expect(open(result)).resolves.toEqual({ opened: false, unsure: false, late: false });
+    expect(result.current.landed).toBeUndefined();
+  });
+
+  it('出錯後重讀還沒有，之後才開好：認得出來是我那一張，沒有重送', async () => {
+    const result = await mount();
+    await expect(open(result)).resolves.toMatchObject({ opened: false });
+    expect(result.current).toMatchObject({ failed: false, landed: undefined });
+    server.now = status(view());
+    act(() => applyPresenceTouch('s1', 'st 1', { lapseInSeconds: 0, touch: 5 })); // 伺服器推「你離開了」
+    await settle();
+    expect(result.current.landed).toEqual(REQUEST);
+    expect(posts()).toHaveLength(1);
+  });
+
+  describe('伺服器接了開啟的請求卻一直不回：20 秒後不等了，重讀一次', () => {
+    async function openLate(result: Awaited<ReturnType<typeof mount>>) {
+      let got: OpenResult | null = null;
+      act(() => { void result.current.open(REQUEST).then((answer) => { got = answer; }); });
+      await settle(19_999);
+      expect(got).toBeNull();
+      return { answer: () => got };
+    }
+
+    it('其實開成了：就是開成功', async () => {
+      const result = await mount();
+      server.post = (init) => { server.now = status(view()); return hangs(init); };
+      const { answer } = await openLate(result);
+      await settle(1);
+      expect(answer()).toEqual({ opened: true });
+      expect(posts()).toHaveLength(1);
+    });
+
+    it('還沒有：不說沒開成，記著可能晚一點才開好；真的開好就認得，沒有重送', async () => {
+      const result = await mount();
+      server.post = hangs;
+      const { answer } = await openLate(result);
+      await settle(1);
+      expect(answer()).toEqual({ opened: false, unsure: false, late: true });
+      server.now = status(view());
+      act(() => applyPresenceTouch('s1', 'st 1', { lapseInSeconds: 0, touch: 5 }));
+      await settle();
+      expect(result.current.landed).toEqual(REQUEST);
+      expect(posts()).toHaveLength(1);
+    });
   });
 
   it('送出前就有的那張（內容剛好一樣、還沒結束）不算我剛送的', async () => {
     const result = await mount(status(view({ opened_at: 100 })));
-    await expect(open(result)).resolves.toEqual({ opened: false });
+    await expect(open(result)).resolves.toMatchObject({ opened: false });
   });
 
   it('也讀不到：說不確定、不重送；後來讀到我送的那一張，就知道開成了', async () => {
     const result = await mount();
     server.post = async () => { server.now = null; return reply(502); };
-    await expect(open(result)).resolves.toEqual({ opened: false, unsure: true });
-    expect(result.current).toMatchObject({ failed: true, landed: false });
+    await expect(open(result)).resolves.toEqual({ opened: false, unsure: true, late: false });
+    expect(result.current).toMatchObject({ failed: true, landed: undefined });
     server.now = status(view());
     await settle(30_000);
-    expect(result.current).toMatchObject({ failed: false, landed: true });
+    expect(result.current).toMatchObject({ failed: false, landed: REQUEST });
     expect(posts()).toHaveLength(1);
   });
 

@@ -84,6 +84,9 @@ async function reload(page: Page): Promise<void> {
   await closeDrawer(page);
 }
 
+/** 按的那顆按鈕不見之後，焦點還留在頁面裡，不是掉回整頁開頭。 */
+const expectFocusKept = (page: Page) => expect.poll(() => page.evaluate(() => document.activeElement !== document.body)).toBe(true);
+
 /** 登入、打開對話、換成 Auto（存好了才算），再送一則讓模型扣住：這一輪正在回覆。 */
 async function startReplying(page: Page, ready: Ready): Promise<void> {
   await loginInBrowser(page, ready.email, PASSWORD);
@@ -119,6 +122,27 @@ async function lookAt(page: Page, info: TestInfo, step: string, focus?: Locator)
       .filter((element) => element.scrollWidth > element.clientWidth + 1)
       .map((element) => `${element.tagName}.${element.className} ${element.scrollWidth} > ${element.clientWidth}`));
   expect(tooWide, step).toEqual([]);
+}
+
+/** 按「結束許可」之後馬上去打字：伺服器晚一點才回來，游標不會被搶走，打的字一個不少。 */
+async function endWhileTyping(page: Page): Promise<void> {
+  await button(page, OPEN).click();
+  expect((await fillAndStart(page, GOAL)).status()).toBe(201);
+  let letThrough!: () => void;
+  const gate = new Promise<void>((resolve) => { letThrough = resolve; });
+  await page.route(PERMIT_URL, async (route) => {
+    if (route.request().method() === "DELETE") await gate;
+    await route.continue();
+  });
+  await button(page, END).click();
+  const box = page.locator("textarea"); // 回覆中的提示字和平常不一樣，所以不用提示字找
+  await box.click();
+  await page.keyboard.type("half ");
+  letThrough();
+  await expect(banner(page)).toHaveCount(0);
+  await page.keyboard.type("done");
+  await expect(box).toHaveValue("half done");
+  await box.fill("");
 }
 
 async function mainFlow(name: string, page: Page, context: BrowserContext, info: TestInfo): Promise<void> {
@@ -166,6 +190,8 @@ async function mainFlow(name: string, page: Page, context: BrowserContext, info:
     await button(page, END).click();
     expect((await ended).status()).toBe(200);
     await expect(banner(page)).toHaveCount(0);
+    await expectFocusKept(page);
+    await endWhileTyping(page);
     await expect(button(page, OPEN)).toBeVisible();
     await expect(page.getByText("你結束了離開許可。")).toHaveCount(0); // 自己按的不用再說
   } finally {
@@ -198,6 +224,7 @@ async function waitingFlow(name: string, page: Page, info: TestInfo): Promise<vo
     await button(section, CLEAR).click();
     expect((await cleared).status()).toBe(200);
     await expect(list).toHaveCount(0);
+    await expectFocusKept(page);
 
     await releaseModel();
     await expect(stopButton(page)).toHaveCount(0);
@@ -205,6 +232,52 @@ async function waitingFlow(name: string, page: Page, info: TestInfo): Promise<vo
     await reload(page);
     await page.waitForTimeout(SETTLED_MS);
     await expect(list).toHaveCount(0);
+  } finally {
+    await Promise.allSettled([releaseModel(), stopChat(ready.token, ready.chat)]);
+  }
+}
+
+/** 貼在最下面的原因不蓋住正要填的欄位：視窗縮成手機跳出鍵盤後的高度，用 Tab 一欄一欄走。 */
+async function expectFieldsAboveReason(page: Page, dialog: Locator): Promise<void> {
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: size.width, height: 480 });
+  await dialog.evaluate((element) => { element.scrollTop = 0; });
+  await dialog.getByLabel(GOAL_LABEL).focus();
+  for (const label of [BUDGET_LABEL, "多久（小時）", "每一輪最多做幾步"]) {
+    await page.keyboard.press("Tab");
+    const field = dialog.getByLabel(label);
+    await expect(field).toBeFocused();
+    const bottom = await field.evaluate((element) => element.getBoundingClientRect().bottom);
+    const reason = await dialog.getByRole("alert").evaluate((element) => element.getBoundingClientRect().top);
+    expect(bottom, label).toBeLessThanOrEqual(reason);
+  }
+  await page.setViewportSize(size);
+}
+
+/** 金額填好的時候那一輪剛好結束：開始鍵停用，眼前就看得到為什麼，不用往上捲。 */
+async function turnEndsWhileFilling(name: string, page: Page, info: TestInfo): Promise<void> {
+  const ready = await prepare(name, "填到一半", { project: true });
+  await allow(ready);
+  try {
+    await startReplying(page, ready);
+    await button(page, OPEN).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel(GOAL_LABEL).fill(GOAL);
+    await dialog.getByLabel(BUDGET_LABEL).fill("2");
+    await button(dialog, START).scrollIntoViewIfNeeded();
+    await expect(button(dialog, START)).toBeEnabled();
+    await expect(dialog.getByRole("alert")).toHaveCount(0);
+    await releaseModel();
+    await expect(dialog.getByRole("alert")).toHaveText("它現在沒有在回覆。先傳訊息交代要做什麼，它開始回覆之後再按。");
+    await expect(dialog.getByRole("alert")).toBeInViewport({ ratio: 1 });
+    await expect(button(dialog, START)).toBeDisabled();
+    await expect(dialog.getByLabel(GOAL_LABEL)).toHaveValue(GOAL);
+    await lookAt(page, info, "midway", button(dialog, START));
+    await expectFieldsAboveReason(page, dialog);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(button(page, OPEN)).toHaveCount(0);
+    await expectFocusKept(page);
   } finally {
     await Promise.allSettled([releaseModel(), stopChat(ready.token, ready.chat)]);
   }
@@ -239,10 +312,24 @@ test("設定：打開並勾選帳號，重新開頁還在、其他設定不變�
   await loginInBrowser(page);
   const section = await permitSettings(page);
   const checkbox = (scope: Locator, { email }: Ready) => scope.getByRole("checkbox", { name: email });
-  await expect(section.getByText("管理員：一律能用，一張最多 US$1,000").first()).toBeVisible();
+  await expect(section.getByText("管理員：不用勾，開關打開就能用，一張最多 US$1,000").first()).toBeVisible();
   await section.getByRole("switch", { name: "允許使用離開許可" }).click();
   await checkbox(section, first).click();
-  await section.getByLabel(`${first.email} 一張最多（美元）`).fill("3");
+  const amount = section.getByLabel(`${first.email} 一張最多（美元）`);
+  const badAmount = section.getByRole("alert").filter({ hasText: "請填大於 0、不超過 US$1,000 的金額，才能儲存。" });
+  await amount.press("End");
+  for (const left of ["2", ""]) { // 20 用倒退鍵清空：不會悄悄存成剩下的 2
+    await amount.press("Backspace");
+    await expect(amount).toHaveValue(left);
+  }
+  await expect(badAmount).toBeVisible();
+  await expect(button(section, "儲存離開許可")).toBeDisabled();
+  await amount.pressSequentially("5000"); // 也不會悄悄存成打到一半的 500
+  await expect(badAmount).toBeVisible();
+  await expect(button(section, "儲存離開許可")).toBeDisabled();
+  await lookAt(page, info, "settings-over", section.getByRole("alert"));
+  await amount.fill("3");
+  await expect(badAmount).toHaveCount(0);
   await lookAt(page, info, "settings", button(section, "儲存離開許可"));
   await saveSettings(page, "儲存離開許可");
   const saved = { enabled: true, accounts: { [first.id]: { max_total_usd: 3 } } };
@@ -268,6 +355,7 @@ test("設定：打開並勾選帳號，重新開頁還在、其他設定不變�
 
   try {
     await checkbox(oldSection, second).click();
+    await oldSection.getByLabel(`${first.email} 一張最多（美元）`).fill("1"); // 甲在別頁取消了：只改金額不會加回去
     await saveSettings(old, "儲存離開許可");
     const after = await autonomyConfig(token);
     expect(after.away_permit).toEqual({ enabled: true, accounts: { [second.id]: { max_total_usd: 20 } } });
@@ -296,6 +384,28 @@ test.describe("手機", () => {
   test("手機：等你回來，不橫向捲動", async ({ page }, info) => {
     await waitingFlow("PhoneWaiting", page, info);
   });
+
+  test("手機：不能開的原因，一打開對話框就看得到", async ({ page }, info) => {
+    const ready = await prepare("PhoneBlocked", "沒有專案");
+    await allow(ready);
+    try {
+      await startReplying(page, ready);
+      await button(page, OPEN).click();
+      const reason = page.getByRole("dialog").getByText("這段對話要先連到你自己的專案，而且專案要放在專用空間裡。").first();
+      await expect(reason).toBeInViewport({ ratio: 1 });
+      await lookAt(page, info, "blocked-top");
+    } finally {
+      await Promise.allSettled([releaseModel(), stopChat(ready.token, ready.chat)]);
+    }
+  });
+
+  test("手機：填到一半那一輪結束了，開始鍵旁邊看得到原因；關掉後焦點還在頁面裡", async ({ page }, info) => {
+    await turnEndsWhileFilling("PhoneMidway", page, info);
+  });
+});
+
+test("填到一半那一輪結束了：開始鍵旁邊看得到原因；關掉後焦點還在頁面裡", async ({ page }, info) => {
+  await turnEndsWhileFilling("Midway", page, info);
 });
 
 test("兩個分頁各填一張：第二頁不會以為開好了，字還在", async ({ page, context }, info) => {
@@ -321,10 +431,13 @@ test("兩個分頁各填一張：第二頁不會以為開好了，字還在", as
     expect((await fillAndStart(second, "另一頁寫的話")).status()).toBe(409);
     letThrough();
     const dialog = second.getByRole("dialog");
-    await expect(dialog).toContainText("這次沒有開新的，你也還沒離開");
+    await expect(dialog).toContainText("你填的內容沒有用上。你現在算不算離開，看輸入框上方的提示");
     await expect(dialog).toContainText(GOAL);
     await expect(dialog.getByLabel(GOAL_LABEL)).toHaveValue("另一頁寫的話");
     await expect(button(dialog, START)).toBeDisabled();
+    await button(dialog, START).scrollIntoViewIfNeeded();
+    await expect(dialog.getByRole("alert")).toHaveText("這段對話已經有一張開著的許可，你填的內容沒有用上。");
+    await expect(dialog.getByRole("alert")).toBeInViewport({ ratio: 1 });
     await lookAt(second, info, "refused", button(dialog, START));
   } finally {
     await Promise.allSettled([releaseModel(), stopChat(ready.token, ready.chat)]);
@@ -401,7 +514,7 @@ test("快到點的預告：訊息往上捲也看得到，也不會把畫面拉�
       await route.fulfill({ response, body: near });
     });
     await reload(page);
-    const notice = page.getByRole("status").filter({ hasText: "分鐘沒操作，就當你離開了：之後要你核准的動作會直接不做。" });
+    const notice = page.getByRole("status").filter({ hasText: "分鐘沒操作，就當你離開了：之後不再開始新的指令，刪檔、派子代理和要你核准的動作也直接不做；已經在跑的指令會繼續。" });
     await expect(notice).toBeInViewport({ ratio: 1 });
     // 打開對話時會自己捲到最新一則，等它捲完再往上捲
     await page.waitForTimeout(SETTLED_MS);

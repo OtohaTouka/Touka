@@ -6,7 +6,7 @@
 - 修訂：[ADR-0366](0366-presence-lapse.md)（「降級後沒跳卡就被拒的看不到」改成記進清單；降級後的例外：離開許可）、[ADR-0370](0370-card-waits-for-owner.md)（收回的卡記進清單；「我先離開」立一個旗標）、[ADR-0246](0246-model-layer-stage-2b-2c.md)（決定 8：沒人在場也送審的例外多一個）、[ADR-0333](0333-subagent-project-commands.md)（專用空間裡沒人在場能跑指令的不只子代理）、[ADR-0354](0354-review-breaker-per-turn-and-manual-task-list.md)（開許可算一次人核准）、[ADR-0372](0372-turn-limits-and-spend-cap.md)（花費上限與工具輪照許可）
 - 影響範圍（D4a-1）：ToukaProxy 新 `utils/waiting_items_db.py`（表、觸發器、保留期）、新 `services/waiting_list.py`（要不要記、原因碼對照、預覽）、新 `models/waiting_list.py`、新 `routers/waiting_list.py`（`GET /ui/sessions/{id}/waiting`）；`services/tool_executor.py`・`services/approval_flow.py`・`tools/terminal.py`・`tools/builtin/`（`local_helper`・`local_terminal`・`system`・`evolution`）（記錄點）、`utils/async_db.py`（`SessionService.note_waiting`・`waiting_items`、建表、還原失效）、`utils/sent_messages_db.py`（`KNOWN_TRIGGERS`）、`utils/mcp_request_identity.py`（`USER_SCOPED_MCP_UNAVAILABLE`）、`main.py`
 - 影響範圍（D4a-2）：ToukaProxy 新 `utils/away_permit.py`（這一輪能不能用、`permit_rules`）、`services/away_permits.py`（開、結束、即時檢查）、`utils/away_permits_db.py`（表與觸發器）、`models/away_permit.py`、`routers/away_permit.py`、`services/live_account.py`；`models/autonomy.py`・`services/autonomy.py`・`routers/autonomy.py`（開關與名單）；`services/isolation/policy.py`（`away_rules`）・`services/tool_executor.py`・`tools/terminal.py`・`tools/execution_context.py`（`_away_permit_id`）；`services/auto_reviewer.py`（`AWAY_NOTE`）・`utils/user_intent.py`・`utils/presence.py`（`take_breaker_reset`）；`services/turn_spend.py`・`handlers/react_core.py`；`services/human_voice.py`（`said_this_turn`：要不要附 `REFUSED_NOTE`）；`services/dispatcher.py`・`services/stream_buffer_service.py`（`away_turn`：這一輪能不能用的事實；`reset_breaker` 旗標）；`routers/proxy.py`・`tools/subagent_tools.py`；結束條件掛在 `utils/async_db.py`・`routers/{ui_sessions,admin,system}.py`
-- 影響範圍（D4b）：ToukaChat 新 `hooks/`（`useSessionResource`・`useAwayPermit`・`useWaitingList`・`useSending`）、新 `lib/chat/awayPermitForm.ts`、新 `components/chat/`（`AwayPermitDialog`・`AwayPermitDock`・`WaitingListDock`）、`PresenceReminder`・`ChatFooter`・`ChatArea`、設定頁新 `hooks/settings/useAwayPermitSettings.ts` 與 `components/settings/tabs/security/AwayPermitSettings.tsx`；ToukaProxy `routers/waiting_list.py`（`DELETE`）、`waiting_items_db.clear_items`・`SessionService.clear_waiting`、`models/away_permit.py`（`expires_in_seconds`）
+- 影響範圍（D4b）：ToukaChat 新 `hooks/`（`useSessionResource`・`useAwayPermit`・`useWaitingList`・`useSending`）、新 `lib/chat/awayPermitForm.ts`、新 `components/chat/`（`AwayPermitDialog`・`AwayPermitDock`・`WaitingListDock`）、`PresenceReminder`・`ChatFooter`・`ChatArea`、設定頁新 `hooks/settings/useAwayPermitSettings.ts` 與 `components/settings/tabs/security/AwayPermitSettings.tsx`；ToukaProxy `routers/waiting_list.py`（`DELETE`）、`waiting_items_db.clear_items`・`SessionService.clear_waiting`、`models/away_permit.py`（`expires_in_seconds`）、`handlers/react_core.py`・`utils/turn_notices.py`（小提示 `reviewer_stopped`）
 
 ## 背景
 
@@ -55,27 +55,31 @@ B1a（ADR-0366）之後，你離開 1 小時或按「我先離開」，這一輪
 ## 決定：畫面（D4b）
 
 20. **目標是空的，也說清楚給誰看**：表單不預先填任何字，尤其不能填靈魂寫的：這段話是審查員的依據。旁邊照實寫「只有審查員看得到，它自己看不到」，要交代工作請先在對話裡說。金額也沒有預設值。按下去之前先寫明能做什麼、不會做什麼、改檔案不經過審查員、會花多少錢（不含工具直接付給別家的）、什麼時候結束、步數每一輪每次離開都重新算。
-21. **開沒開成照伺服器說的**：只有 201 才算開好、才當你離開了。被拒絕（4xx）說原因，不算開成功；「已經有一張開著」會把那一張的內容寫出來，讓你知道這次沒有開新的。沒收到回應或伺服器出錯時不自動再送一次，重讀一次狀態，並寫「還不確定有沒有開成」。你填的字都留著；之後讀到其實開成了，表單才收起。
+21. **開沒開成照伺服器說的**：只有 201 才算開好、才當你離開了；表單開頭就寫「沒有開成功的話，按這一下不算離開」。被拒絕（4xx）說原因，不算開成功；「已經有一張開著」會把那一張的內容寫出來，讓你知道你填的沒有用上，但不說你現在算不算離開：兩個分頁時，先開成的那一頁已經讓這一輪當你離開了，要看輸入框上方的提示。自己這一次還在路上時，不說「已經有一張」，填的欄位也先鎖住，送出去的和畫面上的才會一樣。最多等 20 秒；太久沒有回音或伺服器出錯時不自動再送一次，重讀一次狀態：讀不到寫「不確定有沒有開成功」；等太久、現在還沒有開好的寫「可能晚一點才開好」，不說沒開成。你填的字都留著；之後讀到其實開成了，表單才收起。但你已經改過內容的話不收起（不管有沒有再按一次）：寫出開著的那一張的內容、你填的沒有用上，你後來打的字也還在。現在不能開的原因，表單最上面寫一次、「開始，我先離開」上方也寫一次，會被報讀軟體念出來；這一次捲到哪裡都貼在對話框看得到的最下面：填到一半那一輪結束時，不用捲就知道為什麼不能按。送出後的按鈕寫「關閉」，不寫「取消」，因為關掉不會撤回；關掉之後才沒開成的，用不會自己消失的提示說原因。
 22. **剩多久由伺服器給**（`expires_in_seconds`）：畫面不拿 `expires_at` 和你電腦的時鐘相減，兩邊時鐘不一樣也對。
-23. **不把用不到的許可說成在用**：許可開著，但這一輪現在用不到（`blocked_reason`）或讀不到最新狀態時，照實寫，不寫「正照許可做」。結束後說明原因與總花費，按「知道了」就不再出現；記的是許可的開啟時間。
-24. **清掉清單只清你看過的**：`DELETE …/waiting?through_id=` 帶畫面上最新一筆的編號，之後才進來的留著。只有對話主人本人能清，每次寫一行 AUDIT。
+23. **不把用不到的許可說成在用**：許可開著，但這一輪現在用不到（`blocked_reason`）或讀不到最新狀態時，照實寫，不寫「正照許可做」。讀不到時也寫最後一次讀到是幾點；伺服器接了連線卻不回，20 秒後就算讀不到；離開超過 1 小時回來時登入憑證多半過期，要先續期，續期卡住也算在這 20 秒裡，之後續期好了也不會把那一次補送出去。讀不到、而最後讀到時許可還開著的話，「快到點」與「已改用」的說明也只說不確定會照哪一種，不說它停下來了。結束後說明原因與總花費，按「知道了」就不再出現；記的是許可的開啟時間。你自己按「結束許可」的不另外說明。審查員擋下太多次、這一輪先收尾時，那一則回覆下面有一則小提示（`reviewer_stopped`）。
+24. **清掉清單只清你打開時就在上面的**：打開清單那一刻記下最新一筆的編號，`DELETE …/waiting?through_id=` 帶這個編號。打開之後才多出來的照樣顯示，但這一次不清：它加在最上面，你可能沒注意到。清完清單收成一行；還有沒清的，再打開就看得到、也清得掉。只有對話主人本人能清，每次寫一行 AUDIT。
 25. **清單的字不能變成你說的話**：工具名與預覽照純文字顯示，沒有「照這個做」的按鈕，也不會填進輸入框。
-26. **預告放在看得到的地方**：剩 5 分鐘以內與「已改用沒人在場的規則」放在輸入框上方的固定位置，往上捲也看得到。對話原本在工具多的一輪裡會停止往下捲，三個原因一起修：開頭的外距量不到、送出後停在長回覆的開頭、下面的區塊變高時不跟。你自己往上捲的時候不會被拉回去。
-27. **開關與名單在同一塊、一起存**（「設定 → 安全設定 → 離開許可」）：存在同一段設定、同一個權限，分兩頁會讓人以為勾了就能用。按儲存時先重讀一次，只套你改過的，沒動過的照剛讀到的：早先開著的分頁不會把別處取消的帳號、關掉的開關帶回來；也不送「少按卡」的開關。儲存前重讀不到就不存，你改的留著。設定存好、但有開著的許可沒查完時照實說「請再按一次儲存」，所以沒有改動也按得下去。
+26. **預告放在看得到的地方，三種模式都說得對**：剩 5 分鐘以內與「已改用沒人在場的規則」放在輸入框上方的固定位置，往上捲也看得到。沒有許可時，Manual、Auto、YOLO 到點後都不再開始新的指令，所以預告不能只說「要你核准的動作不做」；到點後 YOLO 當成 Auto，原本不用你按的刪檔工具、派子代理也直接不做，所以這兩件也寫出來（列為危險的外部工具同樣不做，預告沒有寫）；已經在跑的指令（背景的也是）不會停，那一輪也會繼續做別的事（例如 Auto、YOLO 下改檔案）。對話原本在工具多的一輪裡會停止往下捲，三個原因一起修：開頭的外距量不到、送出後停在長回覆的開頭、下面的區塊變高時不跟。你自己往上捲的時候不會被拉回去。
+27. **開關與名單在同一塊、一起存**（「設定 → 安全設定 → 離開許可」）：存在同一段設定、同一個權限，分兩頁會讓人以為勾了就能用。按儲存時先重讀一次，只套你改過的，沒動過的照剛讀到的：早先開著的分頁不會把別處取消的帳號、關掉的開關帶回來（只改那個帳號的金額也不會加回去；開關切過去又切回「開」算沒動過），也不送「少按卡」的開關。最後切回「關」的照樣送出關：你選的是關、畫面也寫著關，別處這時打開了也會關掉，只會變嚴。儲存前重讀不到就不存；沒有明確存成功的，你改的都留著，再按一次會送一樣的。存的時候又改的，留到下一次儲存。`PERSISTENCE_ERROR` 在存之前、存好之後都可能出現，送出之後才斷線、或中間的代理回沒有代號的 5xx 也一樣，畫面分不出來，所以只說「不確定有沒有全部生效，請再按一次儲存」；沒有改動也按得下去。金額是空的、0 或超過 US$1,000 時照打的留著、說要填多少、不能存，不會悄悄存成打到一半的數字（空的離開欄位後顯示 0）。「還沒選審查員」的警告看伺服器存的，不看別的卡片還沒存的。
 
 ## 已知限制
 
 畫面：
 
-- 打開本人驗證的帳號，在網頁上開不了許可，也存不了「離開許可」的設定：網頁還沒有驗證流程的畫面，會照實說被拒絕。
+- 打開本人驗證的帳號，在網頁上開不了許可，也存不了「離開許可」的設定：網頁還沒有驗證流程的畫面，會照實說被拒絕。清掉「等你回來」清單也要 1 小時內驗證過（和刪對話一樣），不然畫面只說「沒有清掉，請再按一次」，再按也一樣。結束許可和「我先離開」不用驗證。
 - 儲存設定時，「重讀」到「送出」之間有極短的空檔：同一瞬間在兩頁儲存，後面的蓋掉前面的。
 - 名單裡已經刪掉的帳號不會列出來，也不影響別人；它留在設定檔裡沒有作用。
 - 執行器沒在跑或沒選審查員模型時開得成，但每條指令都會被拒；表單裡有寫，開之前不會擋。
-- 串流的暫存快滿時，別的分頁收不到「你離開了」的推送：要等切回那個分頁、那一輪結束或重新整理才更新。那一頁本來就知道有許可開著的話，最多 30 秒。
+- 串流的暫存快滿時，「你離開了」的推送會送不出來，按「開始，我先離開」的那一頁和別的分頁都可能收不到，會繼續寫你在場：要等切回那個分頁、那一輪結束或重新整理才更新。已經看得到許可開著的那一頁，橫幅上的時間和花費照樣最多 30 秒跟上。
 - 清掉清單時，這個版本不認得原因的那幾列（畫面沒顯示）也會一起清掉。
 - 還原備份會重建整張清單、編號從頭算：還原之前就開著的舊分頁，還沒重讀就按「都看過了，清掉」，可能清到還原之後才進來的。
-- 「審查員擋下太多次」只出現在那一輪收尾的說明，沒有自己的小提示。
-- 結束許可的影響（在跑的背景指令不會停）寫在按鈕的提示文字，滑鼠停在上面才看得到，手機上看不到。
+- 結束許可、清掉清單最多也等 20 秒：太久沒有回音就說沒有成功、請再按一次，但伺服器可能晚一點才做完。再按一次沒有壞處。
+- 開許可的對話框關掉、又換到別的對話時，沒開成的提示照樣會跳，但沒有寫是哪一段對話。
+- 剛打開對話、一次都還沒讀到許可時，畫面不知道有沒有開著的：讀不到也不會說，「快到點」的說明照沒有許可的說法。
+- 設定頁的讀取與儲存沒有時限：伺服器一直不回時，「儲存離開許可」會一直轉，要重新整理再看。
+- 英文介面裡的時間（最後讀到是幾點、清單每一件的時間）仍是中文的寫法，例如「下午12:55」：全站共用的時間格式都這樣，不在這裡另外改。
+- 預告說「不再開始新的指令」有一個例外：只能改設定檔打開的 `auto_review.headless_terminal`（預設關）會讓靈魂自己空間裡的指令改成送審，審查員放行就會跑。
 
 離開許可：
 
