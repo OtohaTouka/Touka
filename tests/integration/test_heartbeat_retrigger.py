@@ -8,6 +8,7 @@ from __future__ import annotations
 from unittest.mock import AsyncMock
 
 import pytest
+import pytest_asyncio
 from src.main import app
 from src.models.identity import AgentIdentity
 from src.routers import heartbeat as hb
@@ -15,7 +16,9 @@ from src.services import destructive_ops
 from src.services.autonomy import autonomy_service
 from src.services.continuity_service import HeartbeatWake
 from src.services.identity_router import get_verified_identity
-from src.utils.async_db import SessionService, SessionSnapshot
+from src.utils.async_db import SessionService, SessionSnapshot, get_async_db
+
+from tests.support.session_db import empty_session_db as empty_session_db
 
 # R-2c ③ #2：重跑一律以 Auto 執行，只有 admin 或該靈魂的人類擁有者能按（與 session 寫入的
 # 模式授權同一個判斷）；對話必須屬於這個靈魂、呼叫者要能存取那個對話。
@@ -321,3 +324,68 @@ def test_retrigger_says_so_when_a_reply_is_running(auth_client, monkeypatch, moc
     assert resp.json()["detail"]["code"] == "SESSION_TURN_RUNNING"
     loop_spy.assert_not_awaited()
     assert [r["session_id"] for r in autonomy_service.get_interrupted_runs()] == ["sess-x"]
+
+
+# ── 對話綁的專案（ADR-0377）：重跑也不能用別人的 ────────────────────────────────────
+ADMIN = AgentIdentity.for_role("retrigger-admin", "admin", is_human=True)
+
+
+@pytest_asyncio.fixture
+async def projects(empty_session_db) -> None:
+    """兩個專案：一個是重跑的人的，一個是共同擁有這個靈魂的另一個人的。"""
+    async with get_async_db() as db:
+        for project_id, owner in (("mine", HUMAN_OWNER.agent_id), ("theirs", "co-owner")):
+            await db.execute(
+                "INSERT INTO projects (id, name, root_path, owner_user_id, updatedAt) "
+                "VALUES (?, ?, ?, ?, 1)",
+                (project_id, project_id, "nowhere", owner),
+            )
+        await db.commit()
+
+
+def _retrigger(auth_client, monkeypatch, mock_identity, caller, project_id) -> tuple:
+    """重跑一次；回（回應, 迴圈的替身, 「開始用新家」的替身）。"""
+    loop_spy = _arm(monkeypatch, mock_identity, {**OWN_SESSION, "project_id": project_id})
+    home = AsyncMock(return_value=None)
+    monkeypatch.setattr(hb, "_refuse_old_home", home)
+    monkeypatch.setattr(
+        autonomy_service, "_interrupted_runs", [{"session_id": "sess-x", "agent": "DebugAgent"}]
+    )
+    _as(caller)
+    resp = auth_client.post(
+        "/v1/heartbeat/retrigger", json={"agent_id": "DebugAgent", "session_id": "sess-x"}
+    )
+    return resp, loop_spy, home
+
+
+def test_retrigger_is_refused_when_the_project_is_someone_elses(
+    projects, auth_client, monkeypatch, mock_identity
+):
+    """擋在記「開始用新家」之前：什麼都沒動，「上次未完成」那筆留著。"""
+    resp, loop_spy, home = _retrigger(
+        auth_client, monkeypatch, mock_identity, HUMAN_OWNER, "theirs"
+    )
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["detail"]["code"] == "AUTH_PERMISSION_DENIED"
+    loop_spy.assert_not_awaited()
+    home.assert_not_awaited()
+    assert [r["session_id"] for r in autonomy_service.get_interrupted_runs()] == ["sess-x"]
+
+
+@pytest.mark.parametrize(
+    ("caller", "project_id", "requester"),
+    [
+        (HUMAN_OWNER, "mine", HUMAN_OWNER.agent_id),
+        (HUMAN_OWNER, None, HUMAN_OWNER.agent_id),
+        (ADMIN, "theirs", None),
+    ],
+    ids=["own_project", "no_project", "admin"],
+)
+def test_retrigger_tells_the_loop_whose_project_it_may_use(
+    projects, auth_client, monkeypatch, mock_identity, caller, project_id, requester
+):
+    """跑到一半才綁上的專案也要核對：派出去的 ctx 帶著按下重跑的人；管理員不核對。"""
+    resp, loop_spy, home = _retrigger(auth_client, monkeypatch, mock_identity, caller, project_id)
+    assert resp.status_code == 202, resp.text
+    home.assert_awaited_once()
+    assert loop_spy.await_args.args[3].get("session_project_requester") == requester

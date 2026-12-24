@@ -27,7 +27,7 @@ from src.services.agent_reset.delete_guard import (
 )
 from src.services.agent_reset.orchestrator import destructive_op, refuse_linked_drive
 from src.services.auth_service import AuthService
-from src.services.authorization_gateway import shares_human_owner
+from src.services.authorization_gateway import require_own_soul
 from src.services.dispatchers.route_family import is_selectable_brain
 from src.services.identity_router import get_verified_identity
 from src.services.isolation.home_wipe import HomeWipeError, wipe_agent_homes
@@ -293,6 +293,8 @@ async def list_souls(
         if not soul_dir.is_dir():
             return {"souls": []}
 
+        # 一般使用者看到自己擁有的；靈魂只看到自己（ADR-0377）
+        visible = identity.owned_agents if identity.is_human else [identity.agent_id]
         souls = []
         for folder_path in soul_dir.iterdir():
             if not folder_path.is_dir():
@@ -300,13 +302,8 @@ async def list_souls(
 
             folder = folder_path.name
 
-            # RBAC 過濾 (Gate 2 — 資料存取主權)
-            # 1. 管理員或擁有者 (不論是否為人類)：允許存取全部
-            # 2. 一般人類使用者：僅允許存取 owned_agents 清單中的靈魂
-            # 3. 其他非人類 Agent：一律不允許枚舉
-            if identity.is_privileged():
-                pass
-            elif not identity.is_human or folder not in identity.owned_agents:
+            # RBAC 過濾 (Gate 2 — 資料存取主權)：管理員與 Debugger 看全部
+            if not identity.is_admin_or_debugger() and folder not in visible:
                 continue
             persona_path = folder_path / "soul.md"
             persona = ""
@@ -375,16 +372,7 @@ async def update_soul(
                 "🚫 Cross-owner soul update denied: %s → %s", verified.agent_id, soul_id
             )
             raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
-        # ADR-0303：切成靈魂的使用者（Owner 角色）只能改同一位人類擁有者的靈魂，沒有擁有者的不行
-        if (
-            verified.agent_role == "Owner"
-            and verified.agent_id != soul_id
-            and not shares_human_owner(target, verified)
-        ):
-            logger.warning(
-                "🚫 Soul update outside the owner's souls: %s → %s", verified.agent_id, soul_id
-            )
-            raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
+        require_own_soul(verified, target)  # ADR-0303、ADR-0377：沒有擁有者的也不行
     # Use an Owner identity for vault access (permission already decided above).
     identity = AgentIdentity(agent_id=soul_id, agent_role="Owner")
     # 名稱是單一段、soul/<id> 不是別名（sec-9 PR 1b）：先於任何路徑操作。
@@ -503,8 +491,9 @@ async def delete_soul(
     brain_settings／各使用者 owned_agents／identity_map override（兩種寫法）＋任務看板
     （ADR-0325）＋統計 ``data/stats/<id>``＋還綁著它的舊對話（取消註冊之後、鎖內解除綁定，自己的
     頻道刪掉；ADR-0326 決定 10）＋綁著它的 SNS 機器人（放開鎖之後關掉、停掉，不看名字有沒有人用）
-    ＋心跳排程（放開鎖之後；ADR-0326）；統計、對話、機器人、排程沒清成的列進 skipped
-    （``stats``、``sessions``、``bots``、``schedules``）。**冪等**——孤兒（空目錄、零註冊）照清、清完
+    ＋心跳排程（放開鎖之後；ADR-0326）＋它在電腦上能用的資料夾（ADR-0376）；統計、對話、機器人、
+    排程、資料夾沒清成的列進 skipped（``stats``、``sessions``、``bots``、
+    ``schedules``、``local_folders``）。**冪等**——孤兒（空目錄、零註冊）照清、清完
     agent_id 可重用（直解「建立失敗連清都清不掉」）。記憶 vault 與聊天 sessions 本身由既有的
     per-agent 破壞性重置清（刪除前要求記憶已清，用過的靈魂一定先重置；重置會刪掉它的對話）。
 
@@ -563,6 +552,7 @@ async def delete_soul(
             raise ToukaException(ErrorCode.SOUL_VAULT_ERROR)
         # 統計（ADR-0326）：刪不掉不擋，列進 skipped；建立同名靈魂時會再清一次
         stats_removed = agent_leftovers.remove_stats_on_soul_delete(identity)
+        folders_forgotten = await agent_leftovers.forget_folders_on_soul_delete(identity)
         storage = soul_io.purge_soul_storage(soul_id)
         failed = _unregister_soul(identity)
         # 舊對話（ADR-0326 決定 10）：取消註冊之後、還在鎖內，只動本機資料庫。正常流程下重置已經
@@ -576,6 +566,8 @@ async def delete_soul(
     skipped = [f"{base}:{status}" for base, status in storage.items() if status != "removed"]
     if not stats_removed:
         skipped.append("stats")
+    if not folders_forgotten:
+        skipped.append("local_folders")
     if not sessions_released:
         skipped.append("sessions")
     skipped.extend(after_delete)

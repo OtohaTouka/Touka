@@ -34,6 +34,7 @@ from src.services.prompt_blocks import (
     HARNESS_CONTEXT,
     HOOK_OUTPUT,
     IDE_CONTEXT,
+    LOCAL_FOLDERS,
     MCP_UNAVAILABLE,
     MISSION_AWARENESS,
     PERSONA,
@@ -181,6 +182,13 @@ BLOCK_META: dict[str, dict[str, str]] = {
         "source": "command_notices（記憶體裡還沒看過的背景指令結束；ADR-0365，資料）",
         "kind": "per_request",
         "mock": "（背景指令結束後，下一個工具結果才帶；預覽沒有對話，不會取走）",
+    },
+    LOCAL_FOLDERS: {
+        "name": "Local Folders",
+        "layer": "LocalFoldersLayer（附在最後一則 user 訊息尾端，非 system）",
+        "source": "小幫手回報的開放資料夾，對上使用者挑的靈魂（ADR-0376；名稱是資料，不放路徑）",
+        "kind": "per_request",
+        "mock": "（這一輪有列本機工具、而且有給這個靈魂的資料夾時才注入）",
     },
 }
 

@@ -1,6 +1,6 @@
 # ADR-0372：還在做的一輪沒有 1 小時牆、系統結束寫出原因、一輪的花費上限
 
-- 狀態：✅ 已實作（第二批 B1b；接在 A2〔ADR-0367〕、A4〔ADR-0368〕、B4〔ADR-0369〕之後；amended by [ADR-0373](0373-wait-when-busy-and-write-on.md)：多兩種停下的原因 `turn_provider_busy`、`turn_provider_quota`，`TurnSpend` 多記等了幾秒，截斷先自動接著寫；amended by [ADR-0374](0374-away-permit-and-waiting-list.md)：照離開許可做事時，花費與工具輪照許可）
+- 狀態：✅ 已實作（第二批 B1b；接在 A2〔ADR-0367〕、A4〔ADR-0368〕、B4〔ADR-0369〕之後；amended by [ADR-0373](0373-wait-when-busy-and-write-on.md)：多兩種停下的原因 `turn_provider_busy`、`turn_provider_quota`，`TurnSpend` 多記等了幾秒，截斷先自動接著寫；amended by [ADR-0374](0374-away-permit-and-waiting-list.md)：照離開許可做事時，花費與工具輪照許可；amended by [ADR-0377](0377-soul-is-not-an-administrator.md)：決定 11 的檢查搬到聊天入口最前面，不只無痕，每個帶對話編號的請求都查）
 - 日期：2026-12-23
 - 決策者：維護者（總覽板第 290 項「全部照建議」核准第二批計畫第 6 版）；細節與兩項追加（決定 8、9）由主代理定案
 - 修訂：[ADR-0081](0081-resumable-stream-cursor-buffer.md)（孤兒保險改成看工作還在不在、保活行不存、位元組上限、終態在存檔後送）；[ADR-0231](0231-session-persistence-outcomes-and-revisions.md)、[ADR-0364](0364-turn-checkpoints.md)（對話在別處被改過而基底還在時再存一次；系統結束改回 saved、插話保留）；[ADR-0248](0248-model-layer-stage-3b.md) D3（一次模型回應最長 1,800 秒）；[ADR-0254](0254-iso-c1-small-fixes-and-execution-gaps.md)（純文字截斷有提示）；[ADR-0146](0146-tool-round-budget.md)（一輪花費上限和工具輪並列，停下時不做最後總結）；[ADR-0244](0244-model-layer-stage-1b.md)（旁路呼叫同時記進這一輪）；[ADR-0319](0319-tool-records-carried-into-next-turn.md)（步驟滿了留最近的、停下的那則先寫最後 6 步）；[ADR-0322](0322-who-said-it-and-which-conversation.md)（小提示滿了時整回合的種類都進得去）；[ADR-0366](0366-presence-lapse.md)（牆已拆，降級看得到效果）；[ADR-0367](0367-continue-interrupted-turn.md)（`endedBy`；心跳停下的那則也能「繼續」，沒有主人的對話看靈魂是誰的）；[ADR-0323](0323-group-heartbeat-home-tool-results.md)（心跳遇到對話忙時略過）；[ADR-0363](0363-soul-basic-tools.md) 第 2 節（失去存取時連正在跑的那一輪也停）
@@ -20,7 +20,7 @@
    - **後面多了別人的訊息也一樣**（SNS「在家模式」的外人訊息，或它晚到的回覆）：這一輪的問題還在目前這條主線上、回覆還沒寫過、也沒有更新的請求或回覆在跑時，把回覆插在問題和下一則之間，目前位置留在最後那則。外人的訊息一則都不少，順序是「問題、這一輪的回覆、後來的訊息」。下一則在這一輪開始前就有了（使用者切回舊的回覆），或問題已經不在主線上（換了分支），就不插、照舊不存。
    - 插入後主線可能連續兩則回覆。Claude 與 Gemini 送出前合成一則，相容 Chat 與 Responses 照順序各送一則；短的一輪結束後才收到 SNS 回覆時本來就是這個形狀。
    - 插入後這一輪的回覆不是主線最後一則：開著的分頁不把還沒送達的插話自動送出，放回輸入框。自動送出會掛在那則回覆下面，外人的訊息就被岔到別的分支；失敗或到上限時還會自動開新的一輪。
-5. **步驟留最近的。** 執行過的滿 30 步時丟最舊的已完成步驟，正在跑、等核准的不丟。工具紀錄只有 `interrupted` 的那則改寫法：先詳寫最後 6 步，再一行「較早 N 步」（含沒存下來的）；900 字放不下時從最舊的開始移到「較早」，最後一步一定詳寫，停下時正在跑的才不會被截掉；其他回覆一字不變，提示快取不受影響。
+5. **步驟留最近的。** 執行過的滿 30 步時丟最舊的已完成步驟，正在跑、等核准的不丟。工具紀錄只有 `interrupted` 的那則（2026-12-24 起也含使用者按停止的 `generationStopped`：不然步驟多時，停下時正在跑的那步會讀不到）改寫法：先詳寫最後 6 步，再一行「較早 N 步」（含沒存下來的）；900 字放不下時從最舊的開始移到「較早」，最後一步一定詳寫，停下時正在跑的才不會被截掉；其他回覆一字不變，提示快取不受影響。
 6. **一輪的帳（`TurnSpend`）。** 一輪一個物件，群聊成員與子代理共用。每一筆只記一次，只有兩個記帳點：
 
    | 花費 | 記帳點 |

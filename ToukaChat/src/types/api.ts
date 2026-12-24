@@ -290,8 +290,9 @@ export interface paths {
          *     brain_settings／各使用者 owned_agents／identity_map override（兩種寫法）＋任務看板
          *     （ADR-0325）＋統計 ``data/stats/<id>``＋還綁著它的舊對話（取消註冊之後、鎖內解除綁定，自己的
          *     頻道刪掉；ADR-0326 決定 10）＋綁著它的 SNS 機器人（放開鎖之後關掉、停掉，不看名字有沒有人用）
-         *     ＋心跳排程（放開鎖之後；ADR-0326）；統計、對話、機器人、排程沒清成的列進 skipped
-         *     （``stats``、``sessions``、``bots``、``schedules``）。**冪等**——孤兒（空目錄、零註冊）照清、清完
+         *     ＋心跳排程（放開鎖之後；ADR-0326）＋它在電腦上能用的資料夾（ADR-0376）；統計、對話、機器人、
+         *     排程、資料夾沒清成的列進 skipped（``stats``、``sessions``、``bots``、
+         *     ``schedules``、``local_folders``）。**冪等**——孤兒（空目錄、零註冊）照清、清完
          *     agent_id 可重用（直解「建立失敗連清都清不掉」）。記憶 vault 與聊天 sessions 本身由既有的
          *     per-agent 破壞性重置清（刪除前要求記憶已清，用過的靈魂一定先重置；重置會刪掉它的對話）。
          *
@@ -353,8 +354,9 @@ export interface paths {
          *     brain_settings／各使用者 owned_agents／identity_map override（兩種寫法）＋任務看板
          *     （ADR-0325）＋統計 ``data/stats/<id>``＋還綁著它的舊對話（取消註冊之後、鎖內解除綁定，自己的
          *     頻道刪掉；ADR-0326 決定 10）＋綁著它的 SNS 機器人（放開鎖之後關掉、停掉，不看名字有沒有人用）
-         *     ＋心跳排程（放開鎖之後；ADR-0326）；統計、對話、機器人、排程沒清成的列進 skipped
-         *     （``stats``、``sessions``、``bots``、``schedules``）。**冪等**——孤兒（空目錄、零註冊）照清、清完
+         *     ＋心跳排程（放開鎖之後；ADR-0326）＋它在電腦上能用的資料夾（ADR-0376）；統計、對話、機器人、
+         *     排程、資料夾沒清成的列進 skipped（``stats``、``sessions``、``bots``、
+         *     ``schedules``、``local_folders``）。**冪等**——孤兒（空目錄、零註冊）照清、清完
          *     agent_id 可重用（直解「建立失敗連清都清不掉」）。記憶 vault 與聊天 sessions 本身由既有的
          *     per-agent 破壞性重置清（刪除前要求記憶已清，用過的靈魂一定先重置；重置會刪掉它的對話）。
          *
@@ -830,7 +832,7 @@ export interface paths {
         };
         /**
          * List Connections
-         * @description 列出所有已設定的外部 API 連線。(N1/N2 fix: requires Owner/admin)
+         * @description 列出所有已設定的外部 API 連線。(N1/N2 fix: requires admin/Debugger)
          *
          *     安全（遮罩 SSOT）：apiKey 真值**永不回前端**——已設定者回遮罩佔位、未設定者維持空。
          *     前端編輯時把遮罩佔位原樣送回 → POST 端據此保留既有真值（write-only）。
@@ -839,7 +841,7 @@ export interface paths {
         put?: never;
         /**
          * Save Connections
-         * @description 儲存外部 API 連線設定。(N1/N2 fix: requires Owner/admin)
+         * @description 儲存外部 API 連線設定。(N1/N2 fix: requires admin/Debugger)
          *
          *     安全（write-only 金鑰）：收到遮罩佔位的 apiKey 代表「未變更」→ 以 id 對應、保留磁碟上
          *     既有真值，遮罩值絕不落盤。真值或空字串則照常寫入（空＝清除/無金鑰）。
@@ -886,7 +888,7 @@ export interface paths {
         };
         /**
          * List Connections
-         * @description 列出所有已設定的外部 API 連線。(N1/N2 fix: requires Owner/admin)
+         * @description 列出所有已設定的外部 API 連線。(N1/N2 fix: requires admin/Debugger)
          *
          *     安全（遮罩 SSOT）：apiKey 真值**永不回前端**——已設定者回遮罩佔位、未設定者維持空。
          *     前端編輯時把遮罩佔位原樣送回 → POST 端據此保留既有真值（write-only）。
@@ -895,7 +897,7 @@ export interface paths {
         put?: never;
         /**
          * Save Connections
-         * @description 儲存外部 API 連線設定。(N1/N2 fix: requires Owner/admin)
+         * @description 儲存外部 API 連線設定。(N1/N2 fix: requires admin/Debugger)
          *
          *     安全（write-only 金鑰）：收到遮罩佔位的 apiKey 代表「未變更」→ 以 id 對應、保留磁碟上
          *     既有真值，遮罩值絕不落盤。真值或空字串則照常寫入（空＝清除/無金鑰）。
@@ -964,7 +966,7 @@ export interface paths {
         put?: never;
         /**
          * Restart Mcp Server
-         * @description 重啟單一 MCP 伺服器（關閉舊連線並重生）。Owner/Debugger/admin＋CSRF。
+         * @description 重啟單一 MCP 伺服器（關閉舊連線並重生）。admin/Debugger＋CSRF。
          *
          *     不寫設定、只重生已設定的伺服器（破壞性低）；但**會中斷該伺服器進行中的工具呼叫**。
          *     回傳重啟後的最新狀態供前端即時更新。body 帶 ``isolation_ack`` 時是手動啟動等隔離的
@@ -1217,7 +1219,7 @@ export interface paths {
          * Install Mcp From Hub
          * @description 從 Hub 安裝指定的 MCP 伺服器到系統配置。
          *
-         *     N3 fix: requires Owner or admin identity — installing an MCP server writes
+         *     N3 fix: requires admin identity (ADR-0377) — installing an MCP server writes
          *     to server_config.json which then gets executed, making this a privileged action.
          */
         post: operations["install_mcp_from_hub_v1_mcp_hub_install_post"];
@@ -1258,7 +1260,7 @@ export interface paths {
         put?: never;
         /**
          * Restart Mcp Server
-         * @description 重啟單一 MCP 伺服器（關閉舊連線並重生）。Owner/Debugger/admin＋CSRF。
+         * @description 重啟單一 MCP 伺服器（關閉舊連線並重生）。admin/Debugger＋CSRF。
          *
          *     不寫設定、只重生已設定的伺服器（破壞性低）；但**會中斷該伺服器進行中的工具呼叫**。
          *     回傳重啟後的最新狀態供前端即時更新。body 帶 ``isolation_ack`` 時是手動啟動等隔離的
@@ -1511,7 +1513,7 @@ export interface paths {
          * Install Mcp From Hub
          * @description 從 Hub 安裝指定的 MCP 伺服器到系統配置。
          *
-         *     N3 fix: requires Owner or admin identity — installing an MCP server writes
+         *     N3 fix: requires admin identity (ADR-0377) — installing an MCP server writes
          *     to server_config.json which then gets executed, making this a privileged action.
          */
         post: operations["install_mcp_from_hub_mcp_hub_install_post"];
@@ -2253,7 +2255,7 @@ export interface paths {
          * Get Memory List
          * @description 讀取 ToukaMemory 事實庫（透過整合層，不直接操作 SQLite）。
          *
-         *     跨 agent 全量列示（記憶寶庫）→ 僅限 Owner／Debugger／人類 admin。
+         *     跨 agent 全量列示（記憶寶庫）→ 僅限管理員／Debugger。
          *     ToukaProxy 獨立運作（無 ToukaMemory 整合）時優雅降級回傳空列表。
          */
         get: operations["get_memory_list_v1_memory_list_get"];
@@ -2294,7 +2296,7 @@ export interface paths {
         };
         /**
          * Get Logs Alias
-         * @description 取得代理 Payload 日誌 (別名)。含實際請求 payload → 僅限三元組角色。
+         * @description 取得代理 Payload 日誌 (別名)。含實際請求 payload → 僅限管理員／Debugger。
          */
         get: operations["get_logs_alias_v1_logs_get"];
         put?: never;
@@ -2314,7 +2316,7 @@ export interface paths {
         };
         /**
          * Get System Logs Alias
-         * @description 取得系統狀態日誌 (別名)。僅限三元組角色。
+         * @description 取得系統狀態日誌 (別名)。僅限管理員／Debugger。
          */
         get: operations["get_system_logs_alias_v1_system_logs_get"];
         put?: never;
@@ -2374,7 +2376,7 @@ export interface paths {
         };
         /**
          * Get Recent Logs
-         * @description 讀取 data/logs/system_status.log 的最新幾行。僅限三元組角色。
+         * @description 讀取 data/logs/system_status.log 的最新幾行。僅限管理員／Debugger。
          */
         get: operations["get_recent_logs_v1_logs_recent_get"];
         put?: never;
@@ -2394,7 +2396,7 @@ export interface paths {
         };
         /**
          * Get Proxy Payload Logs
-         * @description 讀取 proxy_payload.log 並解析為結構化 JSON。含實際請求 payload → 僅限三元組角色。
+         * @description 讀取 proxy_payload.log 並解析為結構化 JSON。含實際請求 payload → 僅限管理員／Debugger。
          */
         get: operations["get_proxy_payload_logs_v1_logs_proxy_get"];
         put?: never;
@@ -2499,7 +2501,7 @@ export interface paths {
          * Get Memory List
          * @description 讀取 ToukaMemory 事實庫（透過整合層，不直接操作 SQLite）。
          *
-         *     跨 agent 全量列示（記憶寶庫）→ 僅限 Owner／Debugger／人類 admin。
+         *     跨 agent 全量列示（記憶寶庫）→ 僅限管理員／Debugger。
          *     ToukaProxy 獨立運作（無 ToukaMemory 整合）時優雅降級回傳空列表。
          */
         get: operations["get_memory_list_memory_list_get"];
@@ -2540,7 +2542,7 @@ export interface paths {
         };
         /**
          * Get Logs Alias
-         * @description 取得代理 Payload 日誌 (別名)。含實際請求 payload → 僅限三元組角色。
+         * @description 取得代理 Payload 日誌 (別名)。含實際請求 payload → 僅限管理員／Debugger。
          */
         get: operations["get_logs_alias_logs_get"];
         put?: never;
@@ -2560,7 +2562,7 @@ export interface paths {
         };
         /**
          * Get System Logs Alias
-         * @description 取得系統狀態日誌 (別名)。僅限三元組角色。
+         * @description 取得系統狀態日誌 (別名)。僅限管理員／Debugger。
          */
         get: operations["get_system_logs_alias_system_logs_get"];
         put?: never;
@@ -2620,7 +2622,7 @@ export interface paths {
         };
         /**
          * Get Recent Logs
-         * @description 讀取 data/logs/system_status.log 的最新幾行。僅限三元組角色。
+         * @description 讀取 data/logs/system_status.log 的最新幾行。僅限管理員／Debugger。
          */
         get: operations["get_recent_logs_logs_recent_get"];
         put?: never;
@@ -2640,7 +2642,7 @@ export interface paths {
         };
         /**
          * Get Proxy Payload Logs
-         * @description 讀取 proxy_payload.log 並解析為結構化 JSON。含實際請求 payload → 僅限三元組角色。
+         * @description 讀取 proxy_payload.log 並解析為結構化 JSON。含實際請求 payload → 僅限管理員／Debugger。
          */
         get: operations["get_proxy_payload_logs_logs_proxy_get"];
         put?: never;
@@ -2858,10 +2860,10 @@ export interface paths {
          * Get Context Snapshot
          * @description 預先檢視指定 agent 「組裝完成的系統提示」（ADR-0133：跑真實 pipeline、停在模型前）。
          *
-         *     僅限 Owner／Debugger／人類 admin 存取（與 ``_require_debug_role`` 三元組對齊；admin
-         *     曾在 IDOR 修復時涵蓋、重寫後遺失）。拒絕一律 403 fail-loud——早年回 200＋空 blocks
-         *     會把權限問題偽裝成「組裝壞掉」（前端只見空白、無從報錯）。``include_last_payload``
-         *     → 併回最近一筆實際送出的 payload（static 預覽 vs 實際送出對照）。
+         *     管理員與 Debugger 都看得到；靈魂只看得到自己，或擁有它的每一位都擁有的靈魂（ADR-0377）；
+         *     其他人不行。拒絕一律 403 fail-loud——早年回 200＋空 blocks 會把權限問題偽裝成「組裝壞掉」
+         *     （前端只見空白、無從報錯）。``include_last_payload`` → 併回最近一筆實際送出的 payload
+         *     （static 預覽 vs 實際送出對照），只給管理員與 Debugger，其他人帶了也是 403。
          */
         get: operations["get_context_snapshot_v1_debug_context_snapshot_get"];
         put?: never;
@@ -2884,7 +2886,7 @@ export interface paths {
          * @description 輸出指定 agent 的 context 快照為 Markdown 檔案，並回傳其內容。
          *
          *     匯出路徑：data/snapshots/{agent_id}.md。
-         *     僅限 Owner／Debugger／人類 admin 存取（與讀取端點同閘）。
+         *     誰能用和讀取端點一樣：管理員與 Debugger；靈魂只限自己，或擁有它的每一位都擁有的靈魂。
          */
         get: operations["export_context_snapshot_v1_debug_context_snapshot_export_get"];
         put?: never;
@@ -2906,7 +2908,7 @@ export interface paths {
         put?: never;
         /**
          * Debug Execute Tool
-         * @description 真實執行工具指令 (僅限 Debugger/Owner)。
+         * @description 真實執行工具指令 (僅限管理員／Debugger)。
          */
         post: operations["debug_execute_tool_v1_debug_execute_post"];
         delete?: never;
@@ -2928,7 +2930,7 @@ export interface paths {
          * Debug Reset
          * @description 破壞性清除 DebugAgent 全部累積資料（保留身分/註冊），**備份優先**。
          *
-         *     僅限 **Owner/admin**（排除 Debugger，見 ``_require_reset_role``）；需 ``confirm=true`` 且
+         *     僅限 **管理員**（排除 Debugger，見 ``_require_reset_role``）；需 ``confirm=true`` 且
          *     ``confirm_agent_id`` 字面為 "DebugAgent"（雙重確認）——任一不符即 ``VALIDATION_ERROR``
          *     （一筆都不刪）。實際刪除前會先跑全系統備份，備份失敗即中止。安全閘 ``assert_resettable``
          *     硬鎖 DebugAgent，真實 agent（Jin/Yan/Code…）永遠拒絕（縱有人改前端送入別的 id 也擋下）。
@@ -3011,10 +3013,10 @@ export interface paths {
          * Get Context Snapshot
          * @description 預先檢視指定 agent 「組裝完成的系統提示」（ADR-0133：跑真實 pipeline、停在模型前）。
          *
-         *     僅限 Owner／Debugger／人類 admin 存取（與 ``_require_debug_role`` 三元組對齊；admin
-         *     曾在 IDOR 修復時涵蓋、重寫後遺失）。拒絕一律 403 fail-loud——早年回 200＋空 blocks
-         *     會把權限問題偽裝成「組裝壞掉」（前端只見空白、無從報錯）。``include_last_payload``
-         *     → 併回最近一筆實際送出的 payload（static 預覽 vs 實際送出對照）。
+         *     管理員與 Debugger 都看得到；靈魂只看得到自己，或擁有它的每一位都擁有的靈魂（ADR-0377）；
+         *     其他人不行。拒絕一律 403 fail-loud——早年回 200＋空 blocks 會把權限問題偽裝成「組裝壞掉」
+         *     （前端只見空白、無從報錯）。``include_last_payload`` → 併回最近一筆實際送出的 payload
+         *     （static 預覽 vs 實際送出對照），只給管理員與 Debugger，其他人帶了也是 403。
          */
         get: operations["get_context_snapshot_debug_context_snapshot_get"];
         put?: never;
@@ -3037,7 +3039,7 @@ export interface paths {
          * @description 輸出指定 agent 的 context 快照為 Markdown 檔案，並回傳其內容。
          *
          *     匯出路徑：data/snapshots/{agent_id}.md。
-         *     僅限 Owner／Debugger／人類 admin 存取（與讀取端點同閘）。
+         *     誰能用和讀取端點一樣：管理員與 Debugger；靈魂只限自己，或擁有它的每一位都擁有的靈魂。
          */
         get: operations["export_context_snapshot_debug_context_snapshot_export_get"];
         put?: never;
@@ -3059,7 +3061,7 @@ export interface paths {
         put?: never;
         /**
          * Debug Execute Tool
-         * @description 真實執行工具指令 (僅限 Debugger/Owner)。
+         * @description 真實執行工具指令 (僅限管理員／Debugger)。
          */
         post: operations["debug_execute_tool_debug_execute_post"];
         delete?: never;
@@ -3081,7 +3083,7 @@ export interface paths {
          * Debug Reset
          * @description 破壞性清除 DebugAgent 全部累積資料（保留身分/註冊），**備份優先**。
          *
-         *     僅限 **Owner/admin**（排除 Debugger，見 ``_require_reset_role``）；需 ``confirm=true`` 且
+         *     僅限 **管理員**（排除 Debugger，見 ``_require_reset_role``）；需 ``confirm=true`` 且
          *     ``confirm_agent_id`` 字面為 "DebugAgent"（雙重確認）——任一不符即 ``VALIDATION_ERROR``
          *     （一筆都不刪）。實際刪除前會先跑全系統備份，備份失敗即中止。安全閘 ``assert_resettable``
          *     硬鎖 DebugAgent，真實 agent（Jin/Yan/Code…）永遠拒絕（縱有人改前端送入別的 id 也擋下）。
@@ -3358,7 +3360,7 @@ export interface paths {
         };
         /**
          * Export Skill
-         * @description 打包技能目錄為 .skill 檔下載。需 Owner/Debugger/admin。
+         * @description 打包技能目錄為 .skill 檔下載。需 admin/Debugger。
          */
         get: operations["export_skill_v1_skills__skill_id__export_get"];
         put?: never;
@@ -3380,7 +3382,7 @@ export interface paths {
         put?: never;
         /**
          * Install Skill
-         * @description 從受信任 URL 下載 .skill 並安裝。需 Owner/admin 權限。
+         * @description 從受信任 URL 下載 .skill 並安裝。需管理員權限。
          */
         post: operations["install_skill_v1_skills_install_post"];
         delete?: never;
@@ -3420,7 +3422,7 @@ export interface paths {
         put?: never;
         /**
          * Install Catalog Skill
-         * @description 從策展目錄安裝真技能（逐檔釘 commit raw 抓取）。需 Owner/admin 權限。
+         * @description 從策展目錄安裝真技能（逐檔釘 commit raw 抓取）。需管理員權限。
          */
         post: operations["install_catalog_skill_v1_skills_catalog_install_post"];
         delete?: never;
@@ -3506,7 +3508,7 @@ export interface paths {
         };
         /**
          * Export Skill
-         * @description 打包技能目錄為 .skill 檔下載。需 Owner/Debugger/admin。
+         * @description 打包技能目錄為 .skill 檔下載。需 admin/Debugger。
          */
         get: operations["export_skill_skills__skill_id__export_get"];
         put?: never;
@@ -3528,7 +3530,7 @@ export interface paths {
         put?: never;
         /**
          * Install Skill
-         * @description 從受信任 URL 下載 .skill 並安裝。需 Owner/admin 權限。
+         * @description 從受信任 URL 下載 .skill 並安裝。需管理員權限。
          */
         post: operations["install_skill_skills_install_post"];
         delete?: never;
@@ -3568,7 +3570,7 @@ export interface paths {
         put?: never;
         /**
          * Install Catalog Skill
-         * @description 從策展目錄安裝真技能（逐檔釘 commit raw 抓取）。需 Owner/admin 權限。
+         * @description 從策展目錄安裝真技能（逐檔釘 commit raw 抓取）。需管理員權限。
          */
         post: operations["install_catalog_skill_skills_catalog_install_post"];
         delete?: never;
@@ -3632,7 +3634,7 @@ export interface paths {
         put?: never;
         /**
          * Create Skill Endpoint
-         * @description 建立 skill（Owner/admin）；只有管理員能建立系統技能（建好後經 API 改不了、刪不掉）。
+         * @description 建立 skill（管理員）；系統技能建好後經 API 改不了、刪不掉。
          */
         post: operations["create_skill_endpoint_v1_creation_skill_post"];
         delete?: never;
@@ -3652,7 +3654,7 @@ export interface paths {
         put?: never;
         /**
          * Create Mcp Endpoint
-         * @description 建立 MCP server（既有指令；Owner/admin）。
+         * @description 建立 MCP server（既有指令；管理員）。
          */
         post: operations["create_mcp_endpoint_v1_creation_mcp_post"];
         delete?: never;
@@ -3672,7 +3674,7 @@ export interface paths {
         put?: never;
         /**
          * Scaffold Mcp Endpoint
-         * @description 從零 scaffold 一個 MCP server（Owner/admin）；activate=True 則接著走完整流水線。
+         * @description 從零 scaffold 一個 MCP server（管理員）；activate=True 則接著走完整流水線。
          */
         post: operations["scaffold_mcp_endpoint_v1_creation_scaffold_post"];
         delete?: never;
@@ -3692,7 +3694,7 @@ export interface paths {
         put?: never;
         /**
          * Create Skill Endpoint
-         * @description 建立 skill（Owner/admin）；只有管理員能建立系統技能（建好後經 API 改不了、刪不掉）。
+         * @description 建立 skill（管理員）；系統技能建好後經 API 改不了、刪不掉。
          */
         post: operations["create_skill_endpoint_creation_skill_post"];
         delete?: never;
@@ -3712,7 +3714,7 @@ export interface paths {
         put?: never;
         /**
          * Create Mcp Endpoint
-         * @description 建立 MCP server（既有指令；Owner/admin）。
+         * @description 建立 MCP server（既有指令；管理員）。
          */
         post: operations["create_mcp_endpoint_creation_mcp_post"];
         delete?: never;
@@ -3732,7 +3734,7 @@ export interface paths {
         put?: never;
         /**
          * Scaffold Mcp Endpoint
-         * @description 從零 scaffold 一個 MCP server（Owner/admin）；activate=True 則接著走完整流水線。
+         * @description 從零 scaffold 一個 MCP server（管理員）；activate=True 則接著走完整流水線。
          */
         post: operations["scaffold_mcp_endpoint_creation_scaffold_post"];
         delete?: never;
@@ -5781,7 +5783,7 @@ export interface paths {
          * @description 取得專案概觀：最近紀錄、參與模型、相關會話。
          *
          *     N10 fix: requires authenticated identity to prevent IDOR attacks.
-         *     Owner/Debugger/admin can access any project; other roles are blocked.
+         *     admin/Debugger can access any project; others only their own.
          */
         get: operations["get_project_overview_v1_ui_projects__project_id__overview_get"];
         put?: never;
@@ -6226,7 +6228,7 @@ export interface paths {
          * @description 取得專案概觀：最近紀錄、參與模型、相關會話。
          *
          *     N10 fix: requires authenticated identity to prevent IDOR attacks.
-         *     Owner/Debugger/admin can access any project; other roles are blocked.
+         *     admin/Debugger can access any project; others only their own.
          */
         get: operations["get_project_overview_ui_projects__project_id__overview_get"];
         put?: never;
@@ -7510,7 +7512,7 @@ export interface paths {
         };
         /**
          * Get Recent Feedback
-         * @description 檢視頁用：最近回饋清單（僅 Owner/admin）。
+         * @description 檢視頁用：最近回饋清單（僅管理員）。
          */
         get: operations["get_recent_feedback_v1_feedback_recent_get"];
         put?: never;
@@ -7570,7 +7572,7 @@ export interface paths {
         };
         /**
          * Get Recent Feedback
-         * @description 檢視頁用：最近回饋清單（僅 Owner/admin）。
+         * @description 檢視頁用：最近回饋清單（僅管理員）。
          */
         get: operations["get_recent_feedback_feedback_recent_get"];
         put?: never;
@@ -7674,11 +7676,51 @@ export interface paths {
         };
         /**
          * List Folders
-         * @description 配對的人本人看小幫手開放了哪些資料夾（ADR-0330）。以小幫手主視窗為準。
+         * @description 配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂用（ADR-0330、ADR-0376）。
          */
         get: operations["list_folders_v1_local_bridge_folders_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/local-bridge/folders/souls": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Folder Souls
+         * @description 配對的人本人讓這些靈魂也能用這個資料夾（ADR-0376）。放寬，所以要當下驗證。
+         */
+        post: operations["add_folder_souls_v1_local_bridge_folders_souls_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/local-bridge/folders/souls/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove Folder Souls
+         * @description 配對的人本人不讓這些靈魂用這個資料夾；它們在那裡跑的停掉。只能縮小，不要求本人驗證。
+         */
+        post: operations["remove_folder_souls_v1_local_bridge_folders_souls_remove_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7987,11 +8029,51 @@ export interface paths {
         };
         /**
          * List Folders
-         * @description 配對的人本人看小幫手開放了哪些資料夾（ADR-0330）。以小幫手主視窗為準。
+         * @description 配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂用（ADR-0330、ADR-0376）。
          */
         get: operations["list_folders_local_bridge_folders_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/local-bridge/folders/souls": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Folder Souls
+         * @description 配對的人本人讓這些靈魂也能用這個資料夾（ADR-0376）。放寬，所以要當下驗證。
+         */
+        post: operations["add_folder_souls_local_bridge_folders_souls_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/local-bridge/folders/souls/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove Folder Souls
+         * @description 配對的人本人不讓這些靈魂用這個資料夾；它們在那裡跑的停掉。只能縮小，不要求本人驗證。
+         */
+        post: operations["remove_folder_souls_local_bridge_folders_souls_remove_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -9488,7 +9570,7 @@ export interface paths {
         put?: never;
         /**
          * Update Whitelist
-         * @description 更新群聊白名單 (僅限 Owner).
+         * @description 更新群聊白名單（僅限管理員）.
          */
         post: operations["update_whitelist_group_whitelist_post"];
         delete?: never;
@@ -9515,7 +9597,7 @@ export interface paths {
         put?: never;
         /**
          * Update Whitelist
-         * @description 更新群聊白名單 (僅限 Owner).
+         * @description 更新群聊白名單（僅限管理員）.
          */
         post: operations["update_whitelist_v1_group_whitelist_post"];
         delete?: never;
@@ -12090,10 +12172,10 @@ export interface components {
             executable: boolean;
         };
         /**
-         * LocalFolderList
-         * @description 設定頁看的開放名單。只有 ``ok`` 時才有 ``folders``。
+         * LocalFolderPage
+         * @description 設定頁看的：開放名單、誰能用、還能挑誰.
          */
-        LocalFolderList: {
+        LocalFolderPage: {
             /**
              * State
              * @enum {string}
@@ -12105,12 +12187,33 @@ export interface components {
              */
             exposed: boolean;
             /** Folders */
-            folders?: components["schemas"]["LocalFolderEntry"][] | null;
+            folders?: components["schemas"]["LocalFolderView"][] | null;
             /**
              * Omitted
              * @default 0
              */
             omitted: number;
+            /** Remembered */
+            remembered?: components["schemas"]["LocalFolderRemembered"][];
+            /** Choices */
+            choices?: components["schemas"]["LocalSoulChoice"][];
+            /**
+             * Souls Unreadable
+             * @default false
+             */
+            souls_unreadable: boolean;
+        };
+        /**
+         * LocalFolderRemembered
+         * @description 清單上沒有、但還記得給誰的（沒有開放，或小幫手沒有回報它）；再開放就沿用.
+         */
+        LocalFolderRemembered: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Souls */
+            souls: string[];
         };
         /**
          * LocalFolderReport
@@ -12131,6 +12234,55 @@ export interface components {
             folders: components["schemas"]["LocalFolderEntry"][];
             /** Omitted */
             omitted: number;
+        };
+        /**
+         * LocalFolderSoulsRequest
+         * @description 設定頁給或拿掉靈魂；資料夾用清單上的 ``id`` 指.
+         */
+        LocalFolderSoulsRequest: {
+            /** Id */
+            id: string;
+            /** Souls */
+            souls: string[];
+        };
+        /**
+         * LocalFolderSoulsResult
+         * @description 拿掉之後還有幾個程式沒確認停下來（背景會一直送）.
+         */
+        LocalFolderSoulsResult: {
+            /**
+             * Still Stopping
+             * @default 0
+             */
+            still_stopping: number;
+            /**
+             * Unseen
+             * @default false
+             */
+            unseen: boolean;
+        };
+        /**
+         * LocalFolderView
+         * @description 設定頁的一列：小幫手回報的，加上誰能用.
+         */
+        LocalFolderView: {
+            /** Name */
+            name: string;
+            /** Path */
+            path: string;
+            /** Writable */
+            writable: boolean;
+            /** Usable */
+            usable: boolean;
+            /**
+             * Executable
+             * @default false
+             */
+            executable: boolean;
+            /** Id */
+            id: string;
+            /** Souls */
+            souls: string[];
         };
         /**
          * LocalHelloRequest
@@ -12411,7 +12563,7 @@ export interface components {
          * @description 縮小名單的結果。
          *
          *     ``done`` 才有名稱，拿掉的帶 ``removed``、改成只能讀的帶 ``writable``；``error`` 只有代碼，
-         *     前端照代碼說有沒有改。
+         *     前端照代碼說有沒有改。``souls_kept``：拿掉了，但「給哪些靈魂用」沒清掉（ADR-0376）。
          */
         LocalRevokeResult: {
             /**
@@ -12427,6 +12579,11 @@ export interface components {
             removed?: boolean | null;
             /** Writable */
             writable?: boolean | null;
+            /**
+             * Souls Kept
+             * @default false
+             */
+            souls_kept: boolean;
         };
         /**
          * LocalRunAnswer
@@ -12647,6 +12804,21 @@ export interface components {
             starting: boolean;
             /** Session Id */
             session_id?: string | null;
+        };
+        /**
+         * LocalSoulChoice
+         * @description 可以挑的靈魂。``shared``：還有別的擁有者，不能挑；``missing_tools``：還沒勾的本機工具.
+         */
+        LocalSoulChoice: {
+            /** Id */
+            id: string;
+            /**
+             * Shared
+             * @default false
+             */
+            shared: boolean;
+            /** Missing Tools */
+            missing_tools?: string[];
         };
         /**
          * LoginRequest
@@ -28847,7 +29019,73 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LocalFolderList"];
+                    "application/json": components["schemas"]["LocalFolderPage"];
+                };
+            };
+        };
+    };
+    add_folder_souls_v1_local_bridge_folders_souls_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalFolderSoulsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalFolderSoulsResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_folder_souls_v1_local_bridge_folders_souls_remove_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalFolderSoulsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalFolderSoulsResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -29313,7 +29551,73 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LocalFolderList"];
+                    "application/json": components["schemas"]["LocalFolderPage"];
+                };
+            };
+        };
+    };
+    add_folder_souls_local_bridge_folders_souls_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalFolderSoulsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalFolderSoulsResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_folder_souls_local_bridge_folders_souls_remove_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalFolderSoulsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalFolderSoulsResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

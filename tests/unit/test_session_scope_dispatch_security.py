@@ -280,8 +280,11 @@ STRANGER = AgentIdentity.for_role("other-human", "normal", is_human=True, owned_
 WITHOUT_SOULS = AgentIdentity.for_role(HUMAN.agent_id, "normal", is_human=True)
 
 
-async def ask_ui(who, *, sid="chat", mode="incognito"):
-    """兩個聊天端點共用的那道檢查；回（結果, ctx）."""
+async def ask_ui(who, *, sid="chat", mode="incognito", entry=True):
+    """兩個聊天端點共用的檢查，照端點的順序；回（結果, ctx）.
+
+    ``entry=False``：只跑存檔那一道，不經過最前面的對話編號檢查（ADR-0377）.
+    """
     fields = {"mode": mode, "user_parent_id": "u", "assistant_node_id": "new"}
     if mode == "persistent":
         fields["revision"] = "stale"
@@ -289,8 +292,14 @@ async def ask_ui(who, *, sid="chat", mode="incognito"):
         model="m", messages=[{"role": "user", "content": "hi"}], stream=True, session_id=sid,
         incognito=mode == "incognito", ui_persistence=fields,
     )
-    ctx = PipelineContext()
-    return await attempt(proxy_router._authorize_ui_persistence(req, ctx, who)), ctx
+    ctx = PipelineContext(headers={})
+
+    async def checks():
+        if entry:
+            await proxy_router._authorize_request_session(req, ctx, who)
+        await proxy_router._authorize_ui_persistence(req, ctx, who)
+
+    return await attempt(checks()), ctx
 
 
 @pytest.mark.parametrize("who", [STRANGER, B], ids=["person", "another_soul"])
@@ -303,7 +312,7 @@ async def test_incognito_cannot_sit_on_somebody_elses_conversation(who):
     before = await raw_row()
     refused, ctx = await ask_ui(who)
     assert isinstance(refused, ToukaException), refused
-    usual, _ctx = await ask_ui(who, mode="persistent")
+    usual, _ctx = await ask_ui(who, mode="persistent", entry=False)
     assert refused.code.name == usual.code.name == "AUTH_PERMISSION_DENIED"
     assert (refused.status_code, refused.detail) == (usual.status_code, usual.detail)
     assert refused.status_code == 403

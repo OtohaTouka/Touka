@@ -39,6 +39,13 @@ vi.mock('../LocalRunsPanel', () => ({
         return <p>在跑的程式</p>;
     },
 }));
+const listed = vi.fn();
+vi.mock('../LocalHelperFolders', () => ({
+    LocalHelperFolders: () => {
+        React.useEffect(() => listed(), []);
+        return null;
+    },
+}));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 import { toast } from 'sonner';
@@ -158,11 +165,10 @@ describe('LocalHelperTab（ADR-0312）', () => {
         expect(screen.getByText('請小幫手開放資料夾')).toBeDefined();
     });
 
-    it('開放名單只在小幫手開著時讀', () => {
-        helper.status = { paired: true, online: false, helper_version: null };
+    it('配對了就讀開放名單：小幫手沒連上也要看得到還記得給誰用', () => {
         const { rerender } = render(<LocalHelperTab />);
         expect(folders.enabledWith.at(-1)).toBe(false);
-        helper.status = { paired: true, online: true, helper_version: '0.18.0', runs_programs: true };
+        helper.status = { paired: true, online: false, helper_version: null };
         rerender(<LocalHelperTab />);
         expect(folders.enabledWith.at(-1)).toBe(true);
     });
@@ -180,13 +186,13 @@ describe('LocalHelperTab（ADR-0312）', () => {
 
     it('換成自己配對之後重新讀：之前說過「不是你」的不留著', () => {
         helper.status = { paired: true, online: false, helper_version: null };
-        mounted.mockClear();
         const { rerender } = render(<LocalHelperTab />);
         rerender(<LocalHelperTab />);
-        expect(mounted).toHaveBeenCalledTimes(1);
+        expect([mounted.mock.calls.length, listed.mock.calls.length]).toEqual([1, 1]);
         helper.code = 'new.code';
         rerender(<LocalHelperTab />);
-        expect(mounted).toHaveBeenCalledTimes(2);
+        // 上一次選靈魂的結果、按到一半的確認框也不留
+        expect([mounted.mock.calls.length, listed.mock.calls.length]).toEqual([2, 2]);
     });
 
     it('這一版小幫手不能跑程式：只說一句，不顯示租約', () => {
@@ -197,10 +203,11 @@ describe('LocalHelperTab（ADR-0312）', () => {
     });
 
     it.each([
-        [{ executable: true, usable: true }, true],
-        [{ executable: true, usable: false }, false],
-        [{ executable: false, usable: true }, false],
-    ])('能跑程式時顯示租約，並說有沒有能用的資料夾（%j）', (folder, expected) => {
+        [{ executable: true, usable: true, souls: ['Hana'] }, true],
+        [{ executable: true, usable: true, souls: [] }, false],
+        [{ executable: true, usable: false, souls: ['Hana'] }, false],
+        [{ executable: false, usable: true, souls: ['Hana'] }, false],
+    ])('能跑程式時顯示租約，並說有沒有開放好、也選了靈魂的資料夾（%j）', (folder, expected) => {
         helper.status = { paired: true, online: true, helper_version: '0.18.0', runs_programs: true };
         folders.value = {
             kind: 'loaded',

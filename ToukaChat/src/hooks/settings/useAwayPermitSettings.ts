@@ -59,8 +59,10 @@ export function useAwayPermitSettings(othersSaving: boolean) {
   }, [othersSaving]);
 
   /** 切回原本的「開」就當沒動過；選了關一律照關送（只會變嚴）。還在存的時候不知道之後的「原本」，照按的記。 */
-  const setEnabled = (enabled: boolean) =>
-    setDraft((old) => ({ ...old, enabled: enabled && config?.enabled && !saving ? undefined : enabled }));
+  const setEnabled = (enabled: boolean) => {
+    const untouched = enabled && config?.enabled && !saving;
+    setDraft((old) => ({ ...old, enabled: untouched ? undefined : enabled }));
+  };
   const setAccount = (id: string, maxUsd: number | null) =>
     setDraft((old) => ({ ...old, accounts: { ...old.accounts, [id]: maxUsd } }));
 

@@ -48,8 +48,8 @@
 |------|----------|------|
 | `is_admin_authority()` | 人類 `admin`（含 admin 代打） | `human_role == "admin"` |
 | `is_admin_human()` | 人類本人而且是 `admin`（不含 admin 代打） | `is_human and is_admin_authority()` |
-| `is_privileged()` | `{admin, Owner, Debugger}` | `is_admin_authority() or agent_role in ("Owner","Debugger")` |
-| `is_owner_or_admin()` | `{admin, Owner}`（排除 Debugger） | `is_admin_authority() or agent_role == "Owner"` |
+| `is_privileged()` | `{admin, Owner, Debugger}` | `is_admin_authority() or agent_role in ("Owner","Debugger")`。只用在看板、上傳到自己的空間、編輯靈魂與內容快照；管全系統設定的端點不用（ADR-0377） |
+| `is_owner_or_admin()` | `{admin, Owner}`（排除 Debugger） | `is_admin_authority() or agent_role == "Owner"`。只剩對話裡的建立工具用；路由不用（ADR-0377） |
 | `is_admin_or_debugger()` | `{admin, Debugger}`（排除 Owner） | `is_admin_authority() or agent_role == "Debugger"` |
 
 資源主權（跨 agent 存取、vault/工作區路徑）另由 `resource_manager` 的 `is_owner`／`get_vault_root`
@@ -81,7 +81,7 @@
 - **不繼承**目標 agent 的軀體工具權限，也**不取得** `is_owner`／vault／工作區旁路
   （那些要求 `is_human`）——代打是「管理」而非「變成那個 agent」。
 
-非 admin 擁有者代打 ＝ 成為目標軀體（`agent_role=目標角色`、`human_role=None`），無管理權。
+非 admin 擁有者代打 ＝ 成為目標軀體（`agent_role=目標角色`、`human_role=None`），無管理權：全系統設定、日誌、記憶寶庫與安裝端點一律 403（ADR-0377）。靈魂被指派成 Debugger 時，一般帳號切進去照 Owner 算。
 
 X-Agent-ID 只能切進靈魂（ADR-0245）：擁有者或管理員切向自訂模型、群聊、DebugAgent、DispatchAgent 或任意 ID，一律 403 `AUTH_PERMISSION_DENIED`。
 

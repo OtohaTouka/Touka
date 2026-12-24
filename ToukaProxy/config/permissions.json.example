@@ -45,7 +45,7 @@
       "allowed_mcp_servers": []
     },
     "Debugger": {
-      "desc": "除錯／計分卡專用：繼承 Owner 全工具面，僅 DebugAgent 映射至此（debug／計分卡端點皆 owner/admin gated）。",
+      "desc": "除錯／計分卡專用：繼承 Owner 全工具面，僅 DebugAgent 映射至此（debug／計分卡端點只收管理員與 Debugger）。",
       "inherits": ["Owner"]
     }
   },

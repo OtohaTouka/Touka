@@ -33,21 +33,21 @@
 *   **三層 Progressive Disclosure**：metadata 常駐 → body 觸發 → resources 按需，降低 context 佔用。
 *   **MCP 自動掛載**：`mcp_servers` 由同目錄 `.mcp.json` 的 top-level keys 推導，同一檔案同時服務 Touka 內部掛載與外部 AI 安裝 plugin 的客戶端 MCP 註冊。
 *   **Pull 模式 auto-trigger**：`system-skill-dispatcher` 常駐列出 skill 清單，Agent 自主呼叫 `activate_skill(skill_id)` 寫入 `session.active_skills`，下一輪生效（仿 `connect_mcp_server`）。
-*   **打包分發**：`GET /v1/skills/{id}/export` 匯出 `.skill`（ZIP）；`POST /v1/skills/install`（Owner/admin）由 URL 安裝，受 `ALLOWED_SKILL_DOMAINS` SSRF 白名單 + `follow_redirects=False` + zip-bomb 防護 + `.bak` 原子覆寫保護。
+*   **打包分發**：`GET /v1/skills/{id}/export` 匯出 `.skill`（ZIP）；`POST /v1/skills/install`（管理員）由 URL 安裝，受 `ALLOWED_SKILL_DOMAINS` SSRF 白名單 + `follow_redirects=False` + zip-bomb 防護 + `.bak` 原子覆寫保護。
 *   **Dispatch 自動召喚（ADR-0067，CaC）**：`dispatch_initialize_mission` 加 `auto_invoke` 參數，mission 建立後依 `ToukaDispatch/config/dispatch_hooks.json` 白名單以 `subprocess`（`shell=False`、env-only 傳一次性 `mission_token`、whitelist 淨化子環境）fire-and-forget 召喚外部 AI。新增 executor 只改設定不改程式碼；全域 `DISPATCH_TOKEN` 主金鑰絕不外洩。
 
 ### 0.7 🏭 原生創建引擎 (Creation Engine) ⭐ *New in 1.2.0*
 *   **一引擎兩產物（ADR-0069）**：MCP 與 Skill 收斂為同一條創建流水線——SPEC → VALIDATE → 🆕SMOKE（沙箱試跑）→ COMMIT（原子寫入＋上線）→ 🆕EVAL（後置、非阻斷評測）。引擎只編排，每種產物以 `CreationKind` 策略插入（SOLID-OCP），重用既有 SSOT（skill 委派 `SkillService`、MCP 委派 `MCPHubService.register_server`），**CREATE 不覆寫既有 id**（引擎層硬約束，保護既有 agent 資料）。
 *   **SMOKE 沙箱試跑**：註冊前以白名單底（`LAUNCH_ENV_ALLOWLIST`，和正式安裝的 MCP 同一份，ADR-0254）＋spec 宣告的 env 真啟動 MCP 握手（`initialize` + `tools/list ≥ 1`）+ 逾時 + 保證拆除；skill 做 SKILL.md round-trip 乾跑（不執行碼）。失敗即不 commit。
 *   **SCAFFOLD 決定性生成（零 LLM、零付費）**：`McpScaffolder` 由高階 `McpScaffoldSpec` 生成可執行 FastMCP server stub 至 `config/mcp_servers/<name>/server.py`，餵入既有 create 流水線；注入防護（識別字校驗 + `repr()` 轉義 + 型別白名單 + `ast.parse()` 兜底 + 名稱單段 slug 防穿越）。
-*   **對外開放（Owner/admin）**：`POST /v1/creation/{skill,mcp,scaffold}` 路由＋ agent 對話工具（`create_skill`/`create_mcp`/`scaffold_mcp`），共用薄門面 `services/creation/api.py`（DRY/SSOT）。驗證/SMOKE 失敗回 **200+errors（不報 500）**、無 token→401、錯角色→403。
+*   **對外開放**：`POST /v1/creation/{skill,mcp,scaffold}` 路由（管理員）＋對話工具（靈魂；`create_skill`/`create_mcp`/`scaffold_mcp`），共用薄門面 `services/creation/api.py`（DRY/SSOT）。驗證/SMOKE 失敗回 **200+errors（不報 500）**、無 token→401、錯角色→403。
 *   **EVAL / ModelJudge（雙閘預設關、零成本）**：commit 後生成唯讀評測基線 `config/evals/<kind>/<id>.eval.md`；LLM 計分需 `TOUKA_EVAL_JUDGE_ENABLED` ＋ `eval_scoring=True` 兩閘全開才花 token，fail-safe 0.0 不阻斷 commit。
-*   **主權守衛**：Creation Sovereignty Guard #29（`scripts/guard_creation_sovereignty.py`）強制路由 Owner/admin 把關＋禁繞引擎直呼 `update_skill`/`register_server`＋門面不依賴 fastapi。
+*   **主權守衛**：Creation Sovereignty Guard #29（`scripts/guard_creation_sovereignty.py`）強制路由管理員把關＋禁繞引擎直呼 `update_skill`/`register_server`＋門面不依賴 fastapi。
 
 ### 0.8 🧙 首次設定精靈與嵌入模型生命週期 (Setup Wizard & Embedding Lifecycle) ⭐ *New 2026-07-02 · ADR-0118*
 *   **即時金鑰存取 (registry.get_key_by_id) ⭐（延伸 ADR-0099）**：新增 `registry.get_key_by_id(provider_id)` SSOT 便捷方法，供分派器即時讀取供應商金鑰。`dispatchers/factory.py` 的 gemini 分支改用 `registry.get_key_by_id("gemini")`（即時），取代過期的 `from src.config import GEMINI_API_KEY`；claude 分支改以 `anthropic_client.with_options(api_key=registry.get_key_by_id("anthropic"))` 逐請求套用（共用 httpx pool）。使精靈寫入的金鑰免重啟即時生效。OpenAI 相容供應商原已透過 `get_provider_info → registry.get_key` 即時取用。
 *   **嵌入模型生命週期三動作嚴格分離（延伸 ADR-0070）**：新增 `src/services/embedding_service.py`，將三個動作徹底切分——(1) **DOWNLOAD** 僅將模型檔抓取至 HF cache（背景任務＋輪詢狀態、逐檔 `hf_hub_download` byte 進度、以 `snapshot_download local_files_only` 做 cache-skip；純追加、絕不 `force_download`、不刪任何模型；ADR-0314 起只抓 sentence-transformers 用得到的檔，e5 約 1.1GB），不觸碰任何向量／facts；(2) **SWITCH** 寫入 `EMBEDDING_MODEL` 並重置 `MemoryManager` singleton（免重啟），`evaluate_switch` **預設要求使用者確認**（`force` 旗標），即時評估證明安全才不用，`POST /v1/config/env` 與 `POST /v1/admin/setup/apply` 也用同一條規則（ADR-0315）；(3) **RE-EMBED** 僅離線維運（`reembed_memory.py`），絕不自動觸發、絕不觸碰 `core_memory.db`（facts 為無損 SSOT，向量為衍生索引）。
-*   **新增管理端點（Owner/admin）**：
+*   **新增管理端點（管理員）**：
     *   `POST /v1/admin/setup/embedding/download` — 觸發模型下載背景任務。
     *   `GET /v1/admin/setup/embedding/download-status` — 輪詢下載進度／狀態。
     *   `POST /v1/admin/setup/embedding/switch` `{model, force}` — 切換嵌入模型；存在既有記憶且模型不同時需 `force=true`。

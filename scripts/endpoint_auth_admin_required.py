@@ -16,8 +16,10 @@
 每個條目格式：{"method": "<http verb>", "path": "<router prefix + route path>"}
 （**精確匹配**，非 prefix——admin 等級不該被前綴吞掉）。
 
-注意：owner 級守衛（``_require_owner_role``，skills.py/feedback.py）屬 agent 角色
-平面、不在本表範圍。
+注意：接 ``require_admin_authority`` 但沿用舊名的別名（``_require_owner_role``、
+``_require_creation_role``、``_require_bots_role``、``_require_reset_role``）名稱不含
+``require_admin``，本守衛認不出，不列在本表；由 ``test_soul_switch_authority_security.py``
+釘住（ADR-0377）。
 """
 
 from __future__ import annotations
@@ -98,6 +100,9 @@ ADMIN_REQUIRED: list[dict[str, str]] = [
     {"method": "get", "path": "/local-bridge/folders"},
     # 配對的人在設定頁拿掉或改成只能讀（ADR-0330 2b）
     {"method": "post", "path": "/local-bridge/folders/revoke"},
+    # 配對的人挑哪些靈魂能用一個開放的資料夾（ADR-0376；拿掉只會縮小，不驗本人驗證）
+    {"method": "post", "path": "/local-bridge/folders/souls"},
+    {"method": "post", "path": "/local-bridge/folders/souls/remove"},
     # 配對的人看小幫手回報的租約、要求結束（協議第 5 版；收回租約不驗本人驗證）
     {"method": "get", "path": "/local-bridge/lease"},
     {"method": "post", "path": "/local-bridge/lease/end"},

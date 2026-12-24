@@ -90,9 +90,9 @@
 *   **verify_heartbeat_token SSOT** ⭐：`ToukaProxy/src/routers/heartbeat.py` — `/heartbeat/awaken` 的 service token 驗證唯一事實來源；其餘端點嚴禁重複實作 JWT/token 驗證邏輯（ADR-0034 SOLID-SRP）
 *   **跨身分分派代理與邊界防護** ⭐：`MissionManager` 中的 `can_supervise_dispatch` 校驗 — 系統嚴格執行物理路徑監獄。唯一合法的跨身分目錄讀寫，僅限於呼叫方 AgentIdentity 在 `identity_map.json` 中配置有 `"can_supervise_dispatch"` 能力且目標為 `DispatchAgent` 看板。任何其他未獲授權的跨身分存取皆會被 ResourceManager 阻斷。
 *   **端點驗證守衛（已補修代表）**：
-    - `routers/connections.py` `_require_connections_role()` — `/ui/connections` Owner/Debugger/admin only
-    - `routers/mcp.py` hub/install — Owner/admin only
-    - `routers/ui_sessions.py` project overview — Owner/Debugger/admin only（N10 IDOR fix）
+    - `routers/connections.py` `_require_connections_role()` — `/ui/connections` admin/Debugger only（ADR-0377）
+    - `routers/mcp.py` hub/install — admin only（ADR-0377）
+    - `routers/ui_sessions.py` project overview — 專案主人／admin／Debugger（N10 IDOR fix）
     - `routers/models.py` `_require_models_mgmt()` — refresh/patch/delete/health
     - `routers/terminal.py` — history 端點認證 + None bypass 修復
 *   **安全常數 SSOT**（位於 `ToukaProxy/src/config.py` Pydantic Settings）：

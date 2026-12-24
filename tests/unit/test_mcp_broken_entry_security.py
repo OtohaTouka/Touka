@@ -28,7 +28,7 @@ from src.utils.secrets import MASK
 if TYPE_CHECKING:
     from pathlib import Path
 
-OWNER = AgentIdentity.for_role(agent_id="OwnerUser", role="Owner", is_human=True)
+ADMIN = AgentIdentity.for_role(agent_id="AdminUser", role="admin", is_human=True)
 HIDDEN = "sk-very-secret-key"
 GOOD = {"command": "node", "args": ["good.js"], "env": {"TOKEN": HIDDEN}}
 
@@ -66,7 +66,7 @@ def client(path: Path) -> TestClient:
     del path
     app = FastAPI()
     app.include_router(mcp.router)
-    app.dependency_overrides[get_verified_identity] = lambda: OWNER
+    app.dependency_overrides[get_verified_identity] = lambda: ADMIN
     return TestClient(app, raise_server_exceptions=False)
 
 

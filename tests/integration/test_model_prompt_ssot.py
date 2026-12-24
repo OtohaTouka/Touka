@@ -30,7 +30,7 @@ def test_soul_layer_middleware_injection(
 ):
     """驗證 SoulLayer 中介軟體確實攔截並注入了提示詞。"""
     # 1. 在 Sandbox 中建立靈魂檔案
-    agent_id = "DebugAgent"
+    agent_id = "PromptSoul"
     soul_dir = Path(global_test_sandbox) / "soul" / agent_id
     soul_dir.mkdir(parents=True, exist_ok=True)
     (soul_dir / "soul.md").write_text(f"I am {agent_id}", encoding="utf-8")

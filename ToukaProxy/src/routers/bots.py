@@ -11,7 +11,7 @@ from pydantic import BaseModel
 
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.identity import AgentIdentity  # noqa: TC001
-from src.services.authorization_gateway import require_owner_or_admin
+from src.services.authorization_gateway import require_admin_authority
 from src.services.bot_service import bot_service, flatten_agent_id
 from src.services.hooks.lifecycle import notify_config_change
 from src.utils.secrets import is_masked, mask_secret
@@ -91,11 +91,9 @@ def _preserve_tokens(
     return result
 
 # Batch5 S4: bot config controls external messaging channels (token = channel
-# credential). Tightened to {Owner, admin}; Debugger (auto-assigned to
-# unauthenticated LAN clients) is excluded, aligning with the reset/destructive
-# role posture (ADR-0104 _require_reset_role) and sliding_window admin-only.
-# Require Owner/admin to read or write bot configurations.
-_require_bots_role = require_owner_or_admin
+# credential): admin only (ADR-0377), aligning with the reset/destructive role
+# posture (ADR-0104 _require_reset_role) and sliding_window admin-only.
+_require_bots_role = require_admin_authority
 
 
 class BotConfigItem(BaseModel):

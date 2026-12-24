@@ -20,11 +20,13 @@ from src.routers import local_bridge as router_module
 from src.services import local_execution as execution_module
 from src.services.hooks.stopping import stop_baseline
 from src.services.local_execution import begin_local_turn
+from src.services.local_folder_souls import folder_key
 from src.services.rhythm_service import rhythm_service
 from touka_local import __version__
 from touka_local.connection import ToukaClient
 from touka_local.runs import Output
 
+from tests.support.hook_wiring import SOUL
 from tests.support.local_turn import MARK, PERSON, PLAIN, SESSION, TICK, local_rig, run_row
 from tests.unit.local_helper.test_local_helper_run_jobs import ARGS, _Helper
 
@@ -136,6 +138,8 @@ async def both(
             async with asyncio.timeout(5):
                 while rig.bridge.lease_for_run() is None or not rig.bridge.folder_list().folders:
                     await asyncio.sleep(TICK)
+            for folder in rig.bridge.folder_list().folders:  # 小幫手真的回報的位置（ADR-0376）
+                await rig.souls.add(PERSON, folder_key(folder.path), folder.name, [SOUL.agent_id])
             rig.ctx |= stop_baseline(SESSION)
             await begin_local_turn(rig.ctx, rig.ctx["ui_requester"], PERSON)
             yield made

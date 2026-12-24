@@ -50,12 +50,12 @@ Touka 為本機部署系統（localhost），安全邊界設計如下：
 | **Hook（管理員設定的程式與 HTTP）** | 預設關閉；`hooks.json` 只經 `PUT /v1/hooks`（人類 admin、revision 比對、CSRF Origin）改，代理人用終端讀寫屬底線 F2（檔案動詞與 MCP 不經底線，靠專案根限制），不在設定匯出／匯入裡。hook 只能擋下或要人確認，不能放行、不能改寫參數、不能推翻底線或代替人核准；command 不經 shell、環境不含金鑰，參數裡的路徑必須在 `config/hooks/`，程式不能指到代理人寫得到的地方（存檔與每次執行前都查）；一般使用者的專案根不能放在受保護的位置；http 不跟隨轉址、整次請求有逾時、有大小上限、標頭不替換環境變數；回給模型的輸出當資料，群聊不當點名；hook 失敗不擋（禁令 67，ADR-0292） |
 | **模式授權** | 只有 admin 或該靈魂的擁有者能把對話存成 Auto／YOLO，在 session 寫入時判定；請求參數不是模式來源（ADR-0246） |
 | **檔案存取** | ResourceManager 路徑主權隔離（`is_relative_to()` + `validate_no_symlink_escape()` 雙重檢查）；**原子寫入**（temp+fsync+`os.replace`）防寫到一半損毀（ADR-0078） |
-| **心跳重新觸發（UI）** | `POST /v1/heartbeat/retrigger` 限 admin 或人類擁有者（Debugger 不旁路）、對話須屬於該靈魂 + 能力閘（`can_awaken`）+ **強制 Auto**（無人在場不跑終端、不叫審查員），永不升級 YOLO（ADR-0078、ADR-0246） |
+| **心跳重新觸發（UI）** | `POST /v1/heartbeat/retrigger` 限 admin 或人類擁有者（Debugger 不旁路）、對話須屬於該靈魂、對話綁的專案不能是別人的（ADR-0377） + 能力閘（`can_awaken`）+ **強制 Auto**（無人在場不跑終端、不叫審查員），永不升級 YOLO（ADR-0078、ADR-0246） |
 | **ToukaDispatch 認證** | 只提供 Streamable HTTP `/mcp`，舊 `/sse`＋`/sse/messages/` 回 404；DISPATCH_TOKEN／一次性 mission_token handshake 換 session token（TTL=3600s），每次 tool call 重驗 transport/audience/method/generation；store 只留 digest 與授權分面（ADR-0201） |
 | **MCP 通訊** | ToukaIDE 只綁 loopback；`/mcp` 每個 request 都重驗啟動期隨機 Bearer，空 token fail-closed，Host／Origin 另驗證（ADR-0202） |
 | **分級授權（IDE）** | Manual／YOLO 兩種（IDE 沒有審查員），黑名單在兩種模式都直接拒絕；人類在 Touka 卡片核准過的那一次呼叫帶 HMAC「由人核准」標記才免第二次確認（ADR-0246） |
 | **ToukaIDE Webview** | script／style 只載入 VSIX 封裝內 `${cspSource}`，禁止 CDN、inline script/style 與 Webview connect；Extension→Webview 動態值一律以 `textContent` 顯示、保留換行，不解析 Markdown／HTML（ADR-0219） |
-| **創建端點（Creation Engine）** | `/v1/creation/*` 限 Owner/admin（`_require_creation_role`）；scaffold 生成以識別字校驗 + `repr()` 轉義 + `ast.parse()` 兜底 + 單段 slug 防穿越；CREATE 不覆寫既有 id；由 Creation Sovereignty Guard #29 執法（ADR-0069） |
+| **創建端點（Creation Engine）** | `/v1/creation/*` 限管理員（`_require_creation_role`，ADR-0377）；scaffold 生成以識別字校驗 + `repr()` 轉義 + `ast.parse()` 兜底 + 單段 slug 防穿越；CREATE 不覆寫既有 id；由 Creation Sovereignty Guard #29 執法（ADR-0069） |
 | **安全標頭** | 全域 `SecurityHeadersMiddleware`：X-Content-Type-Options / X-Frame-Options / Referrer-Policy |
 | **請求體大小** | `RequestSizeLimitMiddleware`：超過 10MB 回 413，防 DoS |
 | **Refresh Token Replay** | jti 輪換機制，每個裝置一張卡：重用舊 token 立即撤銷全部裝置的 session（ADR-0334） |
@@ -92,11 +92,11 @@ Touka 為本機部署系統（localhost），安全邊界設計如下：
 
 ### 目前只適合一個人或互相信任的人使用
 
-Touka 的權限是以「使用者都互相信任」來設計的：擁有靈魂的使用者權限很大，帳號之間的隔離也不完整。請不要把帳號開給不信任的人，也不要在沒有額外防護的情況下把服務開到網路上（預設只綁本機）。
+Touka 的權限是以「使用者都互相信任」來設計的：擁有靈魂的使用者權限很大（例如靈魂在對話裡能建立整個系統共用的技能與 MCP 設定，ADR-0377 的限制），帳號之間的隔離也不完整。請不要把帳號開給不信任的人，也不要在沒有額外防護的情況下把服務開到網路上（預設只綁本機）。
 
 ### SNS 機器人誰都能私訊（ADR-0327）
 
-知道機器人帳號的人都能私訊它，機器人沒有「誰能和它聊」的名單。外人叫得到的靈魂只限機器人綁的靈魂，以及它唯一的人類擁有者的其他靈魂（ADR-0276、ADR-0327）；這些靈魂的家原文、前情與舊家尾端照舊會進回給外人的請求（維護者 2026-11-07、2026-11-08 的決定）。另外，管理員或任何擁有靈魂的使用者都能改機器人綁哪個靈魂、替任何靈魂加群聊別名（設定頁不檢查擁有者），所以一般使用者可以把機器人改綁到別人的靈魂再從 SNS 跟它聊；在「互相信任的人使用」的前提下照留。
+知道機器人帳號的人都能私訊它，機器人沒有「誰能和它聊」的名單。外人叫得到的靈魂只限機器人綁的靈魂，以及它唯一的人類擁有者的其他靈魂（ADR-0276、ADR-0327）；這些靈魂的家原文、前情與舊家尾端照舊會進回給外人的請求（維護者 2026-11-07、2026-11-08 的決定）。機器人綁哪個靈魂、群聊別名只有管理員能改（ADR-0377）。
 
 ### MCP 隔離的邊界與已知限制（C2-3）
 
@@ -147,6 +147,7 @@ Touka 的權限是以「使用者都互相信任」來設計的：擁有靈魂�
 
 - 讀取不跳視窗。檔案裡的惡意文字可能誘導代理人，用上網工具把讀到的內容送出去，這條路不經小幫手。只開放必要的資料夾。
 - 被讀的內容會送給模型廠商。
+- 每個資料夾只給你挑的靈魂用（ADR-0376），名單放在 Touka，小幫手不知道也不核對：Touka 被攻破時不算數。同一個開放名稱換成別的資料夾、小幫手還沒回報的時候（通常幾秒，沒送到時最多 75 秒），挑給舊資料夾的靈魂會用到新的那個；還原舊備份會一起還原舊名單。
 - Touka 被攻破時，開放資料夾的內容讀得到，也能多出文字檔。沒打開「照 Touka 的模式核准」（預設）時不能搬、不能刪；打開時，照模式核准的搬移與刪除有上限：1 小時內最多 10 份、100 項或 300 個（每份 20 項、200 個以內），刪除的在回收桶、搬移可以在小幫手復原；超過的、有像金鑰或可執行檔的、跨開放資料夾的，都要人在小幫手視窗按（ADR-0317）。被攻破的 Touka 也能送「請小幫手開放資料夾」：不論位置能不能開放都跳視窗、預設拒絕與只能看，連續 3 次沒核准停收 10 分鐘，人動手之前收不到和位置有關的回報，所以不能藉此探出開放資料夾以外的位置（ADR-0320）。
 - Auto 的審查員只看參數（禁令 64），看不出路徑是一個檔還是一整個資料夾，可能放行刪掉一個資料夾（100 項以內）。要靠回收桶救回。
 - 常見金鑰檔名不給讀只是減少誤讀，不是邊界；邊界是使用者開放的資料夾。
@@ -308,6 +309,16 @@ Guard #23 以 HIGH／CRITICAL 為阻擋門檻；moderate／low 隨上游相容�
 ## Known Resolved Vulnerabilities
 
 以下是歷次內部審計與修補的紀錄。C1–N12、P1–P34、DA1–DA28、SP1–SP8 這類編號是當時審計批次裡的項目代號；設計與取捨寫在各項附的 ADR。開源之前的修補發生在私人 repo，文中的 PR 編號與 commit 在這個 repo 找不到。
+
+### 切成自己靈魂的一般帳號能管全系統的設定；共用對話時用得到別人的專案（2026-12-24，大審查第 3 批，ADR-0377）
+
+| 弱點 | 嚴重度 | 修正與驗證 |
+|---|---|---|
+| 一般帳號打 API 時切成自己擁有的靈魂，角色是 `Owner`，而管全系統的 58 個端點（連線與金鑰、機器人、MCP、技能、模型、自主設定、建立、重置、所有人的記憶與紀錄）也放行它；靈魂被指派成 Debugger 時更多。共同擁有一個靈魂時，也能以它的身分改到、看到共同擁有者其他的靈魂。網頁、VS Code 外掛、小幫手不會這樣送，要自己組請求；單人部署碰不到 | 🟠 High（多人部署） | 這些端點只看管理員權威與 Debugger（`require_privileged`），其中 11 個只有管理員（`require_admin_authority`）；帶靈魂記號的身分一律擋，被指派成 Debugger 的靈魂換成 `Owner`（`identity_router.get_optional_identity`）；切成靈魂後看或改別的靈魂要「擁有它的每一位都擁有目標」（`authorization_gateway.require_own_soul`）；上一次真正送給模型的內容只有管理員與 Debugger 看得到。`tests/unit/test_soul_switch_authority_security.py` |
+| 聊天請求帶的對話編號，有幾種帶法沒有核對是誰的；共同擁有一個靈魂的人接著聊對方的對話時，用得到對話綁的專案（檔案、git、指令），包括這一輪中途才綁上的，以及重新觸發心跳 | 🟠 High（多人部署） | 兩個聊天入口最先核對對話編號，讀不到是誰的就拒絕（`routers/proxy._authorize_request_session`）；專案每次使用都核對開口的人是不是專案主人（`isolation/policy.usable_project`），不能用就拒絕並說原因，不改在靈魂的個人空間執行；要跑的指令在核准與審查之前擋一次、執行前再擋一次。`tests/unit/test_chat_session_access_security.py`、`tests/integration/test_heartbeat_retrigger.py`、`ToukaChat/e2e-real/shared-conversation-project.spec.ts` |
+| 靈魂可以取名成系統自己用的代理人（`DebugAgent`、`DispatchAgent`），得到它們的角色 | 🟡 Medium（多人部署） | 新的靈魂與自訂模型不能用這兩個名稱，不分大小寫（`soul_io.check_new_agent_name`）；已有的同名資料夾不當成靈魂、不刪檔案（`soul_service.is_toukasoul`）。`tests/unit/test_soul_name_path_security.py`、`tests/unit/test_soul_only_agent_roles.py` |
+
+殘餘：對話裡的三個建立工具照舊；心跳排程不核對專案主人；其他限制見 [ADR-0377](docs/architecture/adr/0377-soul-is-not-an-administrator.md)。
 
 ### 只重開容器時金鑰被換掉；不用登入的狀態頁（2026-12-24，ADR-0151 修訂）
 

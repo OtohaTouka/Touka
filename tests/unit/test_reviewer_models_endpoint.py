@@ -18,7 +18,7 @@ from src.services.identity_router import get_verified_identity
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-OWNER = AgentIdentity.for_role(agent_id="DebugAgent", role="Owner", capabilities=[])
+ADMIN = AgentIdentity.for_role(agent_id="AdminUser", role="admin", is_human=True)
 BASE = AgentIdentity.for_role(agent_id="DebugAgent", role="Base", capabilities=[])
 
 MODELS: list[dict[str, Any]] = [
@@ -54,7 +54,7 @@ def client_as(monkeypatch: pytest.MonkeyPatch) -> Iterator[object]:
 
 
 def test_lists_only_models_whose_provider_key_is_set(client_as) -> None:
-    resp = client_as(OWNER).get("/v1/autonomy/reviewer-models")
+    resp = client_as(ADMIN).get("/v1/autonomy/reviewer-models")
     assert resp.status_code == 200
     assert resp.json() == {
         "models": [
@@ -65,7 +65,7 @@ def test_lists_only_models_whose_provider_key_is_set(client_as) -> None:
 
 
 def test_root_path_parity(client_as) -> None:
-    resp = client_as(OWNER).get("/autonomy/reviewer-models")
+    resp = client_as(ADMIN).get("/autonomy/reviewer-models")
     assert resp.status_code == 200
     assert [m["id"] for m in resp.json()["models"]] == ["claude-haiku-5-5", "deepseek-chat"]
 

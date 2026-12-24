@@ -27,7 +27,7 @@ from src.utils.time_utils import get_current_epoch
 
 router = APIRouter(prefix="/models", tags=["models"])
 
-# Require Owner/Debugger/admin to refresh, modify, or delete models.
+# Require admin/Debugger to refresh, modify, or delete models.
 _require_models_mgmt = require_privileged
 logger = logging.getLogger(__name__)
 

@@ -3826,30 +3826,10 @@
       }
     },
     "ToukaProxy/src/tools/builtin/local_helper.py": {
-      "propose_result_note": {
+      "_denied": {
         "parameters": [
-          "decided_by"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
-      "_not_offered": {
-        "parameters": [],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
-      "_shared_soul": {
-        "parameters": [],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
-      "decision_signer": {
-        "parameters": [
-          "preview",
-          "key"
+          "message",
+          "reason"
         ],
         "kwargs": null,
         "reads": [],
@@ -3861,6 +3841,15 @@
           "emit",
           "call_id",
           "hint"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "decision_signer": {
+        "parameters": [
+          "preview",
+          "key"
         ],
         "kwargs": null,
         "reads": [],
@@ -3925,6 +3914,14 @@
             "reason"
           ]
         ],
+        "dynamic": []
+      },
+      "propose_result_note": {
+        "parameters": [
+          "decided_by"
+        ],
+        "kwargs": null,
+        "reads": [],
         "dynamic": []
       }
     },
@@ -5347,6 +5344,10 @@
         "reads": [
           [
             "kwargs",
+            "_ctx"
+          ],
+          [
+            "kwargs",
             "identity"
           ],
           [
@@ -5364,6 +5365,10 @@
           [
             "kwargs",
             "query"
+          ],
+          [
+            "kwargs",
+            "session_id"
           ]
         ],
         "dynamic": [

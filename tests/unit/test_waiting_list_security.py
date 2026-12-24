@@ -20,11 +20,11 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from src.models.advertised_tools import AdvertisedTools
 from src.models.identity import AgentIdentity
-from src.models.local_bridge import LocalJobResult
+from src.models.local_bridge import LocalFolderEntry, LocalJobResult
 from src.models.policy import PolicyDecision
 from src.routers import ui_interjections as interjection_mod
 from src.routers import waiting_list as waiting_router
-from src.services import approval_flow, waiting_list
+from src.services import approval_flow, local_folder_access, waiting_list
 from src.services import tool_executor as executor_module
 from src.services.approval_service import approval_service
 from src.services.auto_reviewer import AutoReviewer, BreakerScope, ReviewOutcome
@@ -353,6 +353,8 @@ def local_files(monkeypatch):
     monkeypatch.setattr(local_helper, "get_local_bridge", lambda: bridge)
     monkeypatch.setattr(local_helper, "get_local_pairing_store", lambda: paired)
     monkeypatch.setattr(local_helper, "has_another_owner", lambda *_who: False)
+    games = LocalFolderEntry(name="Games", path="Disk/Games", writable=True, usable=True)
+    monkeypatch.setattr(local_folder_access, "folders_for", lambda *_who: [games])
     monkeypatch.setattr(executor_module.tool_previews, "tool_preview", AsyncMock(return_value=None))
     return submit
 

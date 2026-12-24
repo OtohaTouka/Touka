@@ -2,6 +2,7 @@
 
 - 狀態：✅ 已接受（2b＋2c 已完成；取代 ADR-0021 的四階矩陣與 MonitorLayer 降級閘；修訂 ADR-0143 的四級決策表；修訂 ADR-0018 §5、§6 的四級與等級鎖定；修訂 ADR-0089 的「全等級（含 ReadOnly）」；修訂 ADR-0078 的「UI 重新觸發強制 SafeAuto」。細節見「取代與修訂」；[ADR-0272](0272-iso-c2-agent-command-isolation-and-executor.md) 修訂：決策表多「隔離層級」一個維度〔`none` 時 Auto／YOLO 只有人能核准〕、ADR-0272 決定 4〔YOLO 無人在場的 dangerous MCP 只有人能核准〕、F5 的兩個演化舊別名、審查員 `<environment>` 的 `isolation`；[ADR-0333](0333-subagent-project-commands.md) 修訂決定 8：全域 `headless_terminal` 不變，窄開關打開的子代理的指令沒人在場也送審；[ADR-0346](0346-approval-card-hidden-characters.md) 2026-12-05 修訂 `request_review` 的拒絕原因：多一種 `approval_card_unshowable`；[ADR-0354](0354-review-breaker-per-turn-and-manual-task-list.md) 2026-12-10 修訂 P7（跟著「這一輪」走、人核准審查員造成的卡就清連續次數）與 Manual 決策表〔有人在場時改這段對話自己任務清單的四個記帳動作直接放行〕；[ADR-0356](0356-auto-review-attended-project-turns.md) 2026-12-15 修訂使用者原意的範圍與審查員的標準〔人在場、在專用空間的專案裡做事時預設放行、有風險才轉人〕）
 - 2026-12-24 由 [ADR-0374](0374-away-permit-and-waiting-list.md) 修訂（第二批 D4c）：離開許可的那一條，看得懂的動態 shell 也交審查員；事先核准的變寬第 6 項多這一種（見文末）
+- 2026-12-24 由 [ADR-0377](0377-soul-is-not-an-administrator.md) 修訂（大審查第 3 批）：自主設定與審查員清單的端點只收管理員與 Debugger，靈魂身分連沒有另外限制的欄位也不能讀、不能改
 - 2026-12-23 由 [ADR-0374](0374-away-permit-and-waiting-list.md) 修訂（第二批 D4a-2）：決定 8 的例外多一個，主人開了離開許可的那一輪，專案裡的終端指令沒人在場也送審（見文末）
 - 2026-12-23 由 [ADR-0375](0375-dynamic-shell-to-reviewer.md) 修訂（第二批 C2）：執行器裡、可放寬的一輪，Auto 的動態 shell 裡看得懂、每一種平常寫法今天就交審查員的，改交審查員；決策表多一列、事先核准的變寬多第 6 項（見文末）
 - 2026-12-22 由 [ADR-0371](0371-readonly-commands-and-yolo-chaining.md) 修訂（第二批 C1）：執行器裡、可放寬的一輪，整條只看不改的終端指令在 Auto 不送審查員，在 YOLO 串起來也照跑；決策表多一列、事先核准的變寬多第 5 項（見文末）

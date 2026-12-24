@@ -13,7 +13,7 @@ import { GENERATION_FAILURE_KIND, reduceProgress } from '@/hooks/useProgress';
 import type { ChatAttachment } from '@/lib/chat/attachment';
 import type { Interjection } from '@/lib/types';
 import { ROUND_INTERRUPTED_EVENT, parseRoundInterruptedEvent } from '@/lib/chat/interjections';
-import { isSystemEnd, markTurnEnded } from '@/lib/chat/interruptedTurn';
+import { endedStep, isSystemEnd, markTurnEnded } from '@/lib/chat/interruptedTurn';
 import { TURN_NOTICE_EVENT, addNotice, parseTurnNoticeEvent } from '@/lib/chat/turnNotices';
 import { CHANGED_FILES_FIELD, TURN_FILES_EVENT, parseTurnFiles } from '@/lib/chat/turnFiles';
 import { waitsAtHelper } from '@/lib/chat/localProgram';
@@ -48,9 +48,16 @@ export function markGenerationFailed(tree: TreeHistory, assistantId: string): Tr
   return flagNode(tree, assistantId, 'generationFailed');
 }
 
-/** 使用者停止了這一輪：在那則回覆記下，下一輪送給模型時帶記號（ADR-0318）。 */
-export function markGenerationStopped(tree: TreeHistory, assistantId: string): TreeHistory {
-  return flagNode(tree, assistantId, 'generationStopped');
+/**
+ * 使用者按了停止：在那則回覆記下，下一輪送給模型時帶記號（ADR-0318）。
+ * `markStep`：沒做完的步驟怎麼標，真的停了就和系統結束的一樣；還不知道停了沒有給 null，核准卡可能還在等人按。
+ */
+export function markGenerationStopped(tree: TreeHistory, assistantId: string,
+  markStep: ((step: ToolStep) => ToolStep) | null = endedStep): TreeHistory {
+  const marked = flagNode(tree, assistantId, 'generationStopped');
+  const node = marked.messages[assistantId];
+  if (!markStep || !node?.steps) return marked;
+  return { ...marked, messages: { ...marked.messages, [assistantId]: { ...node, steps: node.steps.map(markStep) } } };
 }
 
 export interface BuildStreamNodesParams {

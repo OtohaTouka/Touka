@@ -9,7 +9,7 @@ function authState(role = 'normal'): ReturnType<typeof useAuth> {
     return {
         user: { id: 'owned-user', email: 'owned@example.com', status: 'active', role, owned_agents: ['AgentAlpha'] },
         isAuthenticated: true, isLoading: false, accessToken: 'synthetic',
-        login: vi.fn(), logout: vi.fn(), refreshUser: vi.fn(),
+        login: vi.fn(), logout: vi.fn(), logoutEverywhere: vi.fn(), logoutNotice: null, refreshUser: vi.fn(),
     };
 }
 

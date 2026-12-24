@@ -136,9 +136,11 @@ async def get_optional_identity(
                                 is_human=False,  # 身分切換為代理人模式執行
                                 capabilities=caps,
                             )
+                        # 靈魂可能被指派成 Debugger；那個角色過得了全系統設定的閘門，一般帳號
+                        # 切進去照 Owner 算（ADR-0377）。工具面不變：Debugger 繼承 Owner
                         return AgentIdentity.for_role(
                             header_agent_id,
-                            assumed_role,
+                            "Owner" if assumed_role == "Debugger" else assumed_role,
                             is_human=False,  # 身分切換為代理人模式執行
                             capabilities=caps,
                         )

@@ -57,6 +57,7 @@ from src.protocols.mcp.mrtr import (
 )
 from src.protocols.mcp.sdk_adapter import UNKNOWN_PROTOCOL_VERSION
 from src.services.authorization_gateway import (
+    require_admin_authority,
     require_fresh_now,
     require_human_requester,
     require_privileged,
@@ -102,7 +103,7 @@ if TYPE_CHECKING:
     )
 
 
-# Require Owner/Debugger/admin to manage MCP servers.
+# Require admin/Debugger to manage MCP servers.
 _require_mcp_role = require_privileged
 
 
@@ -366,7 +367,7 @@ async def restart_mcp_server(
     body: McpRestartRequest | None = None,
     identity: AgentIdentity = Depends(_require_mcp_role),  # noqa: B008
 ) -> dict[str, Any]:
-    """重啟單一 MCP 伺服器（關閉舊連線並重生）。Owner/Debugger/admin＋CSRF。
+    """重啟單一 MCP 伺服器（關閉舊連線並重生）。admin/Debugger＋CSRF。
 
     不寫設定、只重生已設定的伺服器（破壞性低）；但**會中斷該伺服器進行中的工具呼叫**。
     回傳重啟後的最新狀態供前端即時更新。body 帶 ``isolation_ack`` 時是手動啟動等隔離的
@@ -1183,11 +1184,10 @@ async def install_mcp_from_hub(
 ) -> Any:
     """從 Hub 安裝指定的 MCP 伺服器到系統配置。
 
-    N3 fix: requires Owner or admin identity — installing an MCP server writes
+    N3 fix: requires admin identity (ADR-0377) — installing an MCP server writes
     to server_config.json which then gets executed, making this a privileged action.
     """
-    if not identity or not identity.is_owner_or_admin():
-        raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
+    require_admin_authority(identity)
     svc = MCPHubService(hub_path=get_mcp_hub_path(), config_path=get_mcp_config_path())
     result = await svc.install(hub_id=request.hub_id, env_vars=request.env_vars)
 

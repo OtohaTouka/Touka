@@ -6,7 +6,7 @@
 （ADR-0246 決定 8：要人類決定才開）。現在：
 
 - `auto_review` 有變更時只有人類 admin 能改（`require_admin_human`，admin 代打也不算）；
-  其他自主預算欄位照舊 Owner／Debugger／admin。
+  其他自主預算欄位是 admin／Debugger，靈魂身分整個端點都不能用（ADR-0377）。
 - 改了 `auto_review.model` 時，新值必須空白或在 reviewer-models 清單內，否則 422。
 
 沙箱：autonomy.json 指到 tmp_path，金鑰只用假值，不連任何供應商。
@@ -42,6 +42,16 @@ WHO: dict[str, AgentIdentity] = {
         "rv-owner", "normal", is_human=True, owned_agents=[SOUL]
     ),
 }
+# 不是人類 admin 的人改「只有人類 admin 能改」的欄位時的錯誤碼：靈魂在端點的閘門就擋（ADR-0377），
+# 過得了閘門的由欄位自己那一道擋。其他自主設定的測試也用這一份。
+REFUSAL = {
+    "owner_via_x_agent_id": "AUTH_PERMISSION_DENIED",
+    "soul_itself": "AUTH_PERMISSION_DENIED",
+    "debugger": "AUTH_ADMIN_REQUIRED",
+    "admin_assuming_soul": "AUTH_ADMIN_REQUIRED",
+}
+SOULS = [who for who, code in REFUSAL.items() if code == "AUTH_PERMISSION_DENIED"]
+PASS_THE_GATE = [who for who in REFUSAL if who not in SOULS]
 MODELS: list[dict[str, Any]] = [
     {"id": "claude-haiku-5-5", "name": "Claude Haiku 5.5", "owned_by": "anthropic"},
     {"id": "gpt-5", "owned_by": "openai"},  # 沒金鑰
@@ -90,13 +100,11 @@ def _stored_review() -> dict[str, Any]:
     [{"model": "claude-haiku-5-5"}, {"headless_terminal": True}],
     ids=["model", "headless_terminal"],
 )
-@pytest.mark.parametrize(
-    "who", ["owner_via_x_agent_id", "soul_itself", "debugger", "admin_assuming_soul"]
-)
+@pytest.mark.parametrize("who", REFUSAL)
 def test_only_a_human_admin_may_change_the_reviewer(client, who, change):
     response = _post(client, who, auto_review=change)
     assert response.status_code == 403, response.text
-    assert response.json()["detail"]["code"] == "AUTH_ADMIN_REQUIRED"
+    assert response.json()["detail"]["code"] == REFUSAL[who]
     assert _stored_review() == {}
 
 
@@ -128,15 +136,26 @@ def test_reviewer_model_outside_the_list_is_rejected(client, model):
     assert _stored_review() == {}
 
 
-@pytest.mark.parametrize("who", ["owner_via_x_agent_id", "soul_itself", "debugger"])
-def test_budget_fields_keep_the_old_authority(client, who):
-    """沒動 auto_review（前端整份送回原值）：預算欄位照舊 Owner／Debugger／admin 能改。"""
+@pytest.mark.parametrize("who", PASS_THE_GATE)
+def test_budget_fields_need_no_human_admin(client, who):
+    """沒動 auto_review（前端整份送回原值）：預算欄位 Debugger 與管理員代打照舊能改。"""
     assert _post(client, "admin", auto_review={"model": "claude-haiku-5-5"}).status_code == 200
     unchanged = _stored_review()
     response = _post(client, who, quota={"daily_max": 7}, auto_review=unchanged)
     assert response.status_code == 200, response.text
     assert autonomy_service.config["quota"]["daily_max"] == 7
     assert _stored_review() == unchanged
+
+
+@pytest.mark.parametrize("who", SOULS)
+def test_a_soul_cannot_change_the_budget_fields(client, who):
+    """靈魂身分連沒有另外限制的欄位也不能改，也讀不到（ADR-0377）."""
+    assert _post(client, "admin").status_code == 200
+    response = _post(client, who, quota={"daily_max": 7})
+    assert response.status_code == 403, response.text
+    assert response.json()["detail"]["code"] == REFUSAL[who]
+    assert autonomy_service.config["quota"]["daily_max"] == 50
+    assert client.get("/v1/autonomy").status_code == 403
 
 
 def test_unchanged_stale_model_does_not_block_budget_saves(client, monkeypatch):

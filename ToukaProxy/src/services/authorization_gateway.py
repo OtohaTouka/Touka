@@ -1,15 +1,16 @@
 """授權閘道 (Authorization Gateway) — 路由角色檢查的唯一實作（ADR-0239）。
 
 各 router 原本各自定義的 ``_require_*`` 角色 helper 只是 ``AgentIdentity`` 判斷式的薄包裝，
-歸納為 4 類相同行為加 1 個特例。本模組提供這 5 個共用函式，router 以「保留原名稱的別名」
+原本歸納為 4 類相同行為加 1 個特例；ADR-0377 拿掉 Owner／admin 那一類，剩 4 個共用函式。
+router 以「保留原名稱的別名」
 引用（例如 ``_require_mcp_role = require_privileged``），端點簽名、依賴順序、Guard #24／#29
 的名稱辨識與 dependency override 皆不變。
 
 共同契約：同步 ``def``、唯一參數 ``identity`` 依賴 ``get_verified_identity``、不記錄日誌、
 通過時回傳原 identity。拒絕的錯誤碼：
 
-- ``require_privileged``：``is_privileged()``（Owner/Debugger/admin）→ ``AUTH_PERMISSION_DENIED``
-- ``require_owner_or_admin``：``is_owner_or_admin()``（排除 Debugger）→ ``AUTH_PERMISSION_DENIED``
+- ``require_privileged``：``is_admin_or_debugger()``（管理員、管理員代打、Debugger；靈魂不行）→
+  ``AUTH_PERMISSION_DENIED``
 - ``require_admin_authority``：``is_admin_authority()`` → ``AUTH_ADMIN_REQUIRED``
 - ``require_authenticated``：任何已認證身分 → ``AUTH_PERMISSION_DENIED``
 - ``require_admin_human``：人類且 admin → ``AUTH_ADMIN_REQUIRED``（自 ``routers/mcp_oauth.py``
@@ -26,7 +27,10 @@
 ``only_admins_own``（ADR-0292）：某個代理人是不是只有人類管理員擁有（專案根的限制只套用在
 一般使用者能用的靈魂）。
 
-``shares_human_owner``（ADR-0303）：兩個代理人是不是有同一位人類擁有者（非人類編輯靈魂用）。
+``require_own_soul``（ADR-0303、ADR-0377）：靈魂身分只能碰自己，或擁有它的每個人都擁有的靈魂
+（編輯靈魂、內容快照與舊對話統計用）。
+
+``project_requester``（ADR-0377）：這一輪用對話綁的專案時，要拿來和專案主人比的那個人。
 
 ``require_fresh_verification``（ADR-0352）：本人驗證的「每次都要當下驗證」；打開了本人驗證的人類，
 這個請求要帶一張綁這處、綁請求摘要的單次票。沒打開的照舊通過（有管理員登記時照 D6 受限）。
@@ -67,17 +71,8 @@ logger = logging.getLogger(__name__)
 def require_privileged(
     identity: AgentIdentity | None = Depends(get_verified_identity),  # noqa: B008
 ) -> AgentIdentity:
-    """三元組閘：Owner／Debugger／人類 admin（``is_privileged``）。"""
-    if not identity or not identity.is_privileged():
-        raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
-    return identity
-
-
-def require_owner_or_admin(
-    identity: AgentIdentity | None = Depends(get_verified_identity),  # noqa: B008
-) -> AgentIdentity:
-    """{Owner, admin} 閘：刻意排除 Debugger（``is_owner_or_admin``）。"""
-    if not identity or not identity.is_owner_or_admin():
+    """全系統設定閘：管理員權威或 Debugger（``is_admin_or_debugger``）；靈魂（Owner）不行。"""
+    if not identity or not identity.is_admin_or_debugger():
         raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
     return identity
 
@@ -163,9 +158,16 @@ def only_admins_own(identity: AgentIdentity) -> bool:
 
 def has_another_owner(identity: AgentIdentity, human_id: str) -> bool:
     """除了這個人以外，還有別的使用者擁有這個代理人（照 ``users.json`` 的 ``owned_agents``）。"""
-    return any(
-        identity.agent_id in user.owned_agents and user.id != human_id
+    return identity.agent_id in souls_of_others(human_id)
+
+
+def souls_of_others(human_id: str) -> frozenset[str]:
+    """除了這個人以外的使用者擁有的代理人；一次要看很多個時用，帳號檔只讀一次。"""
+    return frozenset(
+        agent
         for user in AuthService().get_all_users()
+        if user.id != human_id
+        for agent in user.owned_agents
     )
 
 
@@ -189,16 +191,33 @@ def owned_only_by_active_admin(identity: AgentIdentity, human_id: str) -> bool:
 
 
 def shares_human_owner(target: AgentIdentity, caller: AgentIdentity) -> bool:
-    """有一位人類使用者同時擁有 ``target`` 與 ``caller``（``owned_agents`` 逐字比對）。
+    """擁有 ``caller`` 的每一位人類也都擁有 ``target``（``owned_agents`` 逐字比對）；沒人擁有不算。
 
-    非人類用「編輯靈魂」改別的靈魂時用（sec-9 PR 1b、ADR-0303）：切成靈魂的使用者只能改自己
-    擁有的靈魂；沒有擁有者的靈魂不算。SNS 外人能叫到哪些靈魂另有 ``utils.sns_reach.sns_may_reach``
-    （多了同一個靈魂直接成立、來源恰好一位擁有者，ADR-0327），不能互相替代。
+    切成靈魂之後看不出是哪一位擁有者，所以有一位沒有 ``target`` 就不行，不然共同擁有者會碰到
+    別人的靈魂（ADR-0303、ADR-0377）。SNS 另有 ``utils.sns_reach.sns_may_reach``（同一個靈魂
+    直接成立、來源恰好一位擁有者，ADR-0327），不能互相替代。
     """
-    return any(
-        target.agent_id in user.owned_agents and caller.agent_id in user.owned_agents
-        for user in AuthService().get_all_users()
-    )
+    owners = [u for u in AuthService().get_all_users() if caller.agent_id in u.owned_agents]
+    return bool(owners) and all(target.agent_id in user.owned_agents for user in owners)
+
+
+def require_own_soul(caller: AgentIdentity, target: AgentIdentity) -> None:
+    """靈魂（Owner 角色）只能碰自己或 ``shares_human_owner`` 的靈魂；其他角色由呼叫端自己檢查."""
+    if caller.agent_role != "Owner" or caller.agent_id == target.agent_id:
+        return
+    if not shares_human_owner(target, caller):
+        logger.warning("🚫 Outside the owner's souls: %s → %s", caller.agent_id, target.agent_id)
+        raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
+
+
+def project_requester(caller: AgentIdentity) -> str | None:
+    """用對話綁的專案時要核對的人；管理員與 Debugger 不用核對，回 None（ADR-0377）.
+
+    專案主人只會是人類：靈魂、被刪帳號留下的卡回空字串，對不上任何主人。
+    """
+    if caller.is_admin_or_debugger():
+        return None
+    return caller.agent_id if caller.is_human else ""
 
 
 def require_soul_access(identity: AgentIdentity, soul: AgentIdentity) -> None:

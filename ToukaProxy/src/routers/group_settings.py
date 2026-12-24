@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from src.config import get_config_dir
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.identity import AgentIdentity  # noqa: TC001
+from src.services.authorization_gateway import require_admin_authority
 from src.services.group_router import drop_legacy_sections
 from src.services.hooks.lifecycle import notify_config_change
 from src.services.identity_router import get_verified_identity
@@ -80,13 +81,8 @@ async def update_whitelist(
     data: GroupWhitelist,
     identity: AgentIdentity | None = Depends(get_verified_identity),  # noqa: B008
 ) -> dict:
-    """更新群聊白名單 (僅限 Owner)."""
-    if not identity:
-        raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
-    # RBAC 權限校驗 (SOLID - Gate 2)：人類 admin（users.json 角色）與 RBAC Owner 皆可管理群聊白名單
-    # （擁有者決策；對齊 admin.py require_admin 的人類角色檢查）。
-    if not identity.is_owner_or_admin():
-        raise ToukaException(ErrorCode.AUTH_OWNER_REQUIRED)
+    """更新群聊白名單（僅限管理員）."""
+    require_admin_authority(identity)  # 在函式裡查：本文格式錯時照舊先回 422
 
     path = _get_whitelist_path()
     aligned_dump = _align_ids_with_ssot(data)

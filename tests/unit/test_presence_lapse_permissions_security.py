@@ -348,6 +348,7 @@ def test_user_scoped_mcp_and_local_files_need_a_fresh_clock():
         pairing=pairing,
         online=True,
         has_other_owner=lambda *_: False,
+        folders=lambda *_: "offered",
     )
     assert state == AVAILABILITY_HIDDEN
 
