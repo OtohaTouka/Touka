@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import React from 'react';
+import { toast } from 'sonner';
+import i18n from '@/lib/i18n';
 import { formatToTaipeiDate } from '@/lib/time_utils';
 import { SessionTree } from '@/components/sidebar/left/SessionTree';
 import type { AgentInfo, AgentsStatus } from '@/lib/providers/AgentProvider';
@@ -18,10 +20,12 @@ const state = vi.hoisted(() => ({
   userId: 'user-1' as string | undefined,
   handleSetHome: vi.fn(),
   handleUnsetHome: vi.fn(),
+  handleSetProject: vi.fn(),
   handleStartEdit: vi.fn(),
   editingSessionId: null as string | null,
 }));
 
+vi.mock('sonner', () => ({ toast: { info: vi.fn(), error: vi.fn() } }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: state.userId ? { id: state.userId } : null }) }));
 vi.mock('@/lib/providers/SessionListProvider', () => ({ useSessionList: () => ({ sessions: state.sessions }) }));
 vi.mock('@/lib/providers/AgentProvider', () => ({ useAgents: () => ({ agents: state.agents, agentsStatus: state.agentsStatus }) }));
@@ -31,7 +35,7 @@ vi.mock('@/lib/providers/ChatProvider', () => ({
     activeSessionId: state.activeSessionId,
     handleSetHome: state.handleSetHome,
     handleUnsetHome: state.handleUnsetHome,
-    handleSetProject: vi.fn(),
+    handleSetProject: state.handleSetProject,
   }),
 }));
 vi.mock('@/lib/providers/SessionActivityProvider', () => ({
@@ -439,6 +443,58 @@ describe('SessionTree — 設為家', () => {
     openMenu(/^Alice/);
     expect(await screen.findByRole('menuitem', { name: '取消家對話' })).toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: '設為家對話' })).toBeNull();
+  });
+});
+
+describe('SessionTree — 放進電腦上的專案（ADR-0378）', () => {
+  const inTouka: Project = { id: 'p0', name: '一般', root_path: '/ws/a', description: '', updatedAt: 0 };
+  const mine: Project = { ...inTouka, id: 'p1', name: '我的', root_path: '', on_computer: true, owned_by: 'you', computer_folders: [] };
+  const theirs: Project = { ...mine, id: 'p2', name: '別人的', owned_by: 'someone_else' };
+  const nobodys: Project = { ...mine, id: 'p3', name: '沒主人的', owned_by: 'nobody' };
+  const place = (key: string) => i18n.t(`projects.place.${key}`);
+  const saved = { status: 'saved', representation: 'full', revision: 'r' };
+
+  async function openProjects(menu: string, extra: Partial<Session> = {}) {
+    state.projects = [inTouka, mine, theirs, nobodys];
+    state.sessions = [session('a1', 'Alice', 2, extra)];
+    renderTree();
+    fireEvent.keyDown(row(extra.is_home ? /^Alice/ : /^a1/), { key: 'F10', shiftKey: true });
+    fireEvent.keyDown(await screen.findByRole('menuitem', { name: i18n.t(menu) }), { key: 'ArrowRight' });
+    return (name: string) => screen.findByRole('menuitem', { name: new RegExp(`^${name}`) });
+  }
+
+  beforeEach(() => { vi.clearAllMocks(); state.handleSetProject.mockResolvedValue(saved); });
+
+  it('自己的說會用得到電腦上的資料夾；別人的、沒主人的停用並說為什麼', async () => {
+    const item = await openProjects('sidebar.session_item.manage_project_association');
+    expect(await item('一般')).toHaveTextContent(/^一般$/);
+    expect(await item('我的')).toHaveTextContent(place('menu_yours'));
+    expect(await item('我的')).not.toHaveAttribute('aria-disabled');
+    for (const [name, why] of [['別人的', 'no_chat.theirs'], ['沒主人的', 'no_chat.nobodys']]) {
+      expect(await item(name)).toHaveTextContent(place(why));
+      expect(await item(name)).toHaveAttribute('aria-disabled', 'true');
+    }
+    fireEvent.click(await item('我的'));
+    expect(state.handleSetProject).toHaveBeenCalledWith('a1', 'p1');
+  });
+
+  it.each<[string, Partial<Session>, string, unknown, boolean]>([
+    ['從電腦上的專案移出', { project_id: 'p1' }, '一般', saved, true],
+    ['沒存成', { project_id: 'p1' }, '一般', { status: 'failed', error_code: 1 }, false],
+    ['再選同一個', { project_id: 'p1' }, '我的', saved, false],
+    ['從 Touka 裡的專案移出', { project_id: 'p0' }, '我的', saved, false],
+  ])('%s：該不該說程式會停', async (_name, extra, to, result, said) => {
+    state.handleSetProject.mockResolvedValue(result);
+    const item = await openProjects('sidebar.session_item.manage_project_association', extra);
+    await act(async () => { fireEvent.click(await item(to)); });
+    expect(vi.mocked(toast.info).mock.calls).toEqual(said ? [[place('moved_out')]] : []);
+  });
+
+  it('形象來源：電腦上的專案停用並說為什麼', async () => {
+    const item = await openProjects('sidebar.session_item.avatar_source', { is_home: true, home_for_agent: 'Alice' });
+    expect(await item('一般')).not.toHaveAttribute('aria-disabled');
+    expect(await item('我的')).toHaveAttribute('aria-disabled', 'true');
+    expect(await item('我的')).toHaveTextContent(place('no_avatar'));
   });
 });
 

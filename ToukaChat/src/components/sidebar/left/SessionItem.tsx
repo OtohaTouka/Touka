@@ -67,6 +67,32 @@ interface SessionItemProps {
   onSetProject: (sessionId: string, projectId: string | null) => void;
 }
 
+/** 選單裡的一個專案；`note` 是名稱下面的小字，停用時說為什麼。 */
+function ProjectMenuItem({ project, note, chosen, disabled, onClick }: {
+  project: Project; note: string | null; chosen?: boolean; disabled?: boolean; onClick: () => void;
+}) {
+  return (
+    <DropdownMenuItem
+      disabled={disabled}
+      onClick={onClick}
+      className={cn(
+        "flex items-center gap-2 px-2 py-2 text-sm font-medium rounded-lg cursor-pointer hover:bg-accent transition-colors",
+        chosen && "bg-primary/10 text-primary"
+      )}
+    >
+      <Folder className="w-4 h-4 shrink-0" />
+      <span className="min-w-0">
+        <span className="block truncate">{project.name}</span>
+        {note && <span className="block text-xs text-muted-foreground">{note}</span>}
+      </span>
+    </DropdownMenuItem>
+  );
+}
+
+/** 對話放進電腦上的專案會怎樣，或為什麼不行（ADR-0378）；在 Touka 裡的沒有。 */
+const linkNote = ({ on_computer, owned_by }: Project) =>
+  !on_computer ? null : owned_by === 'you' ? 'menu_yours' : owned_by === 'nobody' ? 'no_chat.nobodys' : 'no_chat.theirs';
+
 export function SessionItem({
   session,
   isActive,
@@ -283,17 +309,14 @@ export function SessionItem({
                   </DropdownMenuItem>
                   <div className="h-px bg-border my-1" />
                   {projects.map(p => (
-                    <DropdownMenuItem
+                    <ProjectMenuItem
                       key={p.id}
+                      project={p}
+                      note={linkNote(p) && t(`projects.place.${linkNote(p)}`)}
+                      chosen={session.project_id === p.id}
+                      disabled={p.on_computer && p.owned_by !== 'you'}
                       onClick={() => onSetProject(session.id, p.id)}
-                      className={cn(
-                        "flex items-center gap-2 px-2 py-2 text-sm font-medium rounded-lg cursor-pointer hover:bg-accent transition-colors",
-                        session.project_id === p.id && "bg-primary/10 text-primary"
-                      )}
-                    >
-                      <Folder className="w-4 h-4" />
-                      <span className="truncate">{p.name}</span>
-                    </DropdownMenuItem>
+                    />
                   ))}
                 </DropdownMenuSubContent>
               </DropdownMenuPortal>
@@ -326,14 +349,13 @@ export function SessionItem({
                     </DropdownMenuItem>
                     <div className="h-px bg-border my-1" />
                     {projects.map(p => (
-                      <DropdownMenuItem
+                      <ProjectMenuItem
                         key={p.id}
+                        project={p}
+                        note={p.on_computer ? t('projects.place.no_avatar') : null}
+                        disabled={p.on_computer}
                         onClick={() => { if (session.agent_id) void setAvatarSource(session.agent_id, p.id); }}
-                        className="flex items-center gap-2 px-2 py-2 text-sm font-medium rounded-lg cursor-pointer hover:bg-accent transition-colors"
-                      >
-                        <Folder className="w-4 h-4" />
-                        <span className="truncate">{p.name}</span>
-                      </DropdownMenuItem>
+                      />
                     ))}
                   </DropdownMenuSubContent>
                 </DropdownMenuPortal>

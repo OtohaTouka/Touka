@@ -286,7 +286,7 @@ export function ProjectsView() {
                     </div>
                     <div>
                         <h4 className="font-bold text-foreground mb-1">{t('projects.projects_view.about_title')}</h4>
-                        <p className="text-sm text-muted-foreground leading-relaxed">
+                        <p className="text-sm text-muted-foreground leading-relaxed whitespace-pre-line">
                             {t('projects.projects_view.about_description')}
                         </p>
                     </div>

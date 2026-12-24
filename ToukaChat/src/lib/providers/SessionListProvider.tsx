@@ -5,13 +5,15 @@ import type { Session, SaveResult, StreamTerminalEvent, SessionSnapshot } from "
 import { captureRequestScope, isRequestScopeCurrent, subscribeCredentialScope, fetchTouka } from "../connections";
 import type { RequestScope } from "../connections";
 import { logSSOTError, errorMsg, getResponseErrorCode } from "@/lib/error_handler";
+import i18n from "@/lib/i18n";
+import { useRefreshProjects } from "./ProjectProvider";
 import { toast } from "sonner";
 import { ERRORS } from '../error_codes';
 import { countRounds } from '../context_usage';
 import { getLinearMessages, migrateFlatToTree } from '../tree_history';
 import { applySessionChange, applySetHome, replaceSession, mergeSessionRefresh, parseSaveResult,
   unknownSave, rejectedSave, isSaved, isOldHomeRefused, sessionWritePayload, sessionContentKey, matchesSessionContent, parseSessionSnapshot,
-  sameStoredBase, homeFieldsOf } from '../session_persistence';
+  sameStoredBase, homeFieldsOf, parseProjectRefused, projectRefusedReason } from '../session_persistence';
 import type { PersistenceState, SessionChange } from '../session_persistence';
 import { graftOntoTrim } from '../trim_graft';
 import { clearFailureDetails } from '../chat/failureDetailStore';
@@ -109,6 +111,7 @@ const retryAllowed = (writer: SessionWriter, draft: Session): boolean => {
 };
 
 export function SessionListProvider({ children }: { children: React.ReactNode }) {
+  const refreshProjects = useRefreshProjects();
   const [sessions, renderSessions] = useState<Session[]>([]);
   const sessionsRef = useRef<Session[]>([]);
   const writers = useRef(new Map<string, SessionWriter>());
@@ -262,6 +265,8 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
       if (!isRequestScopeCurrent(scope)) return unknownSave();
       const body: unknown = await res.json();
       if (!isRequestScopeCurrent(scope) || controller.signal.aborted) return unknownSave();
+      const refused = parseProjectRefused(res.status, body);
+      if (refused) return refused;
       if (res.status !== 200 || !res.ok || !body || typeof body !== 'object' ||
           !('status' in body) || body.status !== 'success' || !('session_id' in body) ||
           body.session_id !== session.id || !('persistence' in body)) return unknownSave();
@@ -371,6 +376,26 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
       if (!baseError) [result, intended] = await saveOverTrim(result, writer.confirmed, intended, scope);
       const grafted = intended !== sent;
       if (writers.current.get(id) !== writer || writer.generation !== generation) return result;
+      const refused = projectRefusedReason(result);
+      const unlinked = refused !== null && writer.requireAbsence === true;
+      if (refused && (unlinked || intended.project_id !== sentBase.project_id)) {
+        // 不能放進這個專案（ADR-0378）：這個修改永遠存不進去，說原因，不停住；手上的專案清單也舊了
+        toast.error(i18n.t(`projects.place.refused.${refused}`) + (unlinked ? i18n.t('projects.place.refused.unlinked') : ''));
+        void refreshProjects?.();
+        if (!unlinked) {
+          writer.pending = writer.pending.filter(item => item !== pending);
+          writer.result = writer.pending.length ? { status: 'pending' } : { status: 'saved', representation: 'full', revision: writer.confirmed.revision! };
+          try {
+            const kept = writer.pending.reduce<Session>((state, item) => item.deferred ? state : applySessionChange(state, item.change), writer.confirmed);
+            setSessions(previous => replaceSession(previous, kept));
+          } catch { return rejectChange(id, writer); }
+          return result;
+        }
+        // 全新的對話：改成一般對話再存一次
+        intended = { ...intended, project_id: null };
+        result = await save(intended, scope);
+        if (writers.current.get(id) !== writer || writer.generation !== generation) return result;
+      }
       if (isOldHomeRefused(result)) {
         // 舊家唯讀（ADR-0307）：這個修改永遠存不進去，退回存檔的內容，不留等人核對的保存失敗
         writer.pending = writer.pending.filter(item => item !== pending);
@@ -396,7 +421,7 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
       if (isSaved(result)) {
         const latest = getSession(id);
         let preview: Session | undefined;
-        try { preview = pending.deferred || grafted ? writer.pending.reduce<Session>((state, item) => item.deferred ? state : applySessionChange(state, item.change), intended) : latest; }
+        try { preview = pending.deferred || grafted || unlinked ? writer.pending.reduce<Session>((state, item) => item.deferred ? state : applySessionChange(state, item.change), intended) : latest; }
         catch { return rejectChange(id, writer); }
         if (preview) setSessions(previous => replaceSession(previous, { ...preview,
           ...(result.status === 'saved' ? { revision: result.revision } : {}) }));
@@ -408,7 +433,7 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
     sessionOperations.set(operationScope, run);
     operations.current.set(operation, sessionOperations);
     return run;
-  }, [ensureScope, getSession, getWriter, setSessions, save, saveOverTrim, report, bindBase, rejectChange, readSnapshot]);
+  }, [ensureScope, getSession, getWriter, setSessions, save, saveOverTrim, report, bindBase, rejectChange, readSnapshot, refreshProjects]);
 
   const syncSession = useCallback((session: Session, operation?: object, options: { overwrite?: boolean } = {}) => {
     ensureScope();

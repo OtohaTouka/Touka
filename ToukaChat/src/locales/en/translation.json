@@ -2985,7 +2985,7 @@
       "save_failed": "Failed to save the project. Check your permissions and the root path, then try again.",
       "delete_failed": "Failed to delete the project. Please try again.",
       "page_title": "Projects",
-      "page_subtitle": "Register a folder in Touka as a project, so agents know where to work and can change its files",
+      "page_subtitle": "Register a folder in Touka or on your computer as a project, so agents know where to work and can use its files",
       "add_project_button": "New Project",
       "create_form_title": "Create New Project Link",
       "edit_form_title": "Edit project link",
@@ -3008,7 +3008,7 @@
       "updated_at": "Updated: {{date}}",
       "open_session_button": "Open Project Conversation",
       "about_title": "About Project Awareness",
-      "about_description": "Once a project is linked, Touka automatically tags the current working directory for agents behind the scenes. This means agents can read or modify code in that directory directly via the Terminal tool, without you manually copying paths. Make sure the absolute path you provide is correct.",
+      "about_description": "Once a project is linked, Touka automatically tags the current working directory for agents behind the scenes. This means agents can read or modify code in that directory directly via the Terminal tool, without you manually copying paths. Make sure the absolute path you provide is correct.\nThe folder can also be on your computer (install the helper first): agents read files and run programs through the helper, and each folder's settings decide what they can do.",
       "space_reasons": {
         "project_space_root": "You can't register the whole project space (touka-projects) as a project. Pick a folder inside it.",
         "project_not_top_level": "Projects in the project space must be a folder directly inside touka-projects, not a folder deeper down.",
@@ -3107,6 +3107,16 @@
         "files_tool": "\"{{soul}}\" does not have the tool for files on the computer (local_files). Tick it in the soul's tool settings.",
         "program_tool": "\"{{soul}}\" does not have the tool for running programs on the computer (local_terminal). Tick it in the soul's tool settings.",
         "lease": "To run programs, open a lease in the helper's main window first."
+      },
+      "menu_yours": "Can use folders on the computer",
+      "no_avatar": "Avatar files must be in a project in Touka",
+      "moved_out": "Moved out. Programs the soul runs in that project's folders will stop, unless the folder was also given to this soul or the new project uses it too.",
+      "refused": {
+        "project_has_no_owner": "The conversation cannot go into this project: it has no owner, and nobody knows where its folder is. ",
+        "not_your_project": "The conversation cannot go into this project: its folder is on someone else's computer, and only the owner can use it. ",
+        "conversation_has_no_owner": "This conversation was started long ago without an owner, so it cannot go into a project on a computer. Start a new one in the project. ",
+        "not_your_conversation": "This conversation belongs to someone else, so it cannot go into a project on a computer. ",
+        "unlinked": "It is now a normal conversation."
       },
       "delete_confirm": "Delete this project link? Files on the computer are not deleted. Programs in folders that souls could use only because of this project will stop.",
       "left": {

@@ -2974,7 +2974,7 @@
       "save_failed": "儲存專案失敗，請確認權限與根目錄路徑後再試。",
       "delete_failed": "刪除專案失敗，請稍後再試。",
       "page_title": "專案管理",
-      "page_subtitle": "把 Touka 裡的資料夾登記成專案，代理人就知道在哪裡做事、能改裡面的檔案",
+      "page_subtitle": "把 Touka 裡或你電腦上的資料夾登記成專案，代理人就知道在哪裡做事、能用裡面的檔案",
       "add_project_button": "新增專案",
       "create_form_title": "建立新專案連結",
       "edit_form_title": "編輯專案連結",
@@ -2997,7 +2997,7 @@
       "updated_at": "更新於: {{date}}",
       "open_session_button": "開啟專案對話",
       "about_title": "關於專案意識",
-      "about_description": "連結專案後，Touka 會在背後自動為代理人標註當前的工作目錄。這意味著代理人可以透過 Terminal 工具直接讀取或修改該目錄下的程式碼，無需你手動複製路徑。請確保提供的絕對路徑正確無誤。",
+      "about_description": "連結專案後，Touka 會在背後自動為代理人標註當前的工作目錄。這意味著代理人可以透過 Terminal 工具直接讀取或修改該目錄下的程式碼，無需你手動複製路徑。請確保提供的絕對路徑正確無誤。\n資料夾也可以在你的電腦上（要先裝小幫手）：代理人透過小幫手看檔案、跑程式，能做什麼由每個資料夾的設定決定。",
       "space_reasons": {
         "project_space_root": "不能把整個專用空間（touka-projects）登記成專案：請選它裡面的一個資料夾。",
         "project_not_top_level": "專用空間裡的專案必須是 touka-projects 底下第一層的資料夾，不能是更裡面的子資料夾。",
@@ -3096,6 +3096,16 @@
         "files_tool": "「{{soul}}」還沒勾「在電腦上看和整理檔案」的工具（local_files），請到靈魂的工具設定勾選。",
         "program_tool": "「{{soul}}」還沒勾「在電腦上跑程式」的工具（local_terminal），請到靈魂的工具設定勾選。",
         "lease": "要跑程式，請先到小幫手主視窗開租約。"
+      },
+      "menu_yours": "會用得到電腦上的資料夾",
+      "no_avatar": "形象的檔案要放在 Touka 裡的專案",
+      "moved_out": "已經移出。靈魂在那個專案的資料夾裡跑的程式會停；資料夾另外有選給這個靈魂、或新的專案也有選的，不會停。",
+      "refused": {
+        "project_has_no_owner": "不能把對話放進這個專案：它沒有記主人，也不知道資料夾在哪裡。",
+        "not_your_project": "不能把對話放進這個專案：資料夾在別人的電腦上，只有專案主人能用。",
+        "conversation_has_no_owner": "這段對話是很早以前開的，沒有記主人，不能放進電腦上的專案；請在專案裡開新對話。",
+        "not_your_conversation": "這段對話是別人的，不能放進電腦上的專案。",
+        "unlinked": "已改成一般對話。"
       },
       "delete_confirm": "確定要刪除此專案連結嗎？電腦上的檔案不會刪。靈魂因為這個專案才用得到資料夾的，在裡面跑的程式會停。",
       "left": {
