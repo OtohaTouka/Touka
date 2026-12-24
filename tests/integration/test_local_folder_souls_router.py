@@ -171,6 +171,7 @@ async def test_what_changed_while_it_waited_to_be_saved_counts(
         elif changed == "unpaired":
             gone = {"token_hash": None, "human_id": None, "decision_key": None}
             pairing._write(pairing.current().model_copy(update=gone))
+            rig.bridge.invalidate(pairing.generation())  # 真的解除時名單也沒了
         elif changed == "shared":
             monkeypatch.setattr(settings, "souls_of_others", lambda _who: frozenset({"Tidy"}))
         elif changed == "closed":
