@@ -5904,26 +5904,6 @@
         }
       }
     },
-    "/v1/monitor/summary": {
-      "get": {
-        "tags": [
-          "observability"
-        ],
-        "summary": "Get System Monitor Summary",
-        "description": "提供系統運行狀態的綜合彙整",
-        "operationId": "get_system_monitor_summary_v1_monitor_summary_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          }
-        }
-      }
-    },
     "/health": {
       "get": {
         "tags": [
@@ -6302,26 +6282,6 @@
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
                 }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/monitor/summary": {
-      "get": {
-        "tags": [
-          "observability"
-        ],
-        "summary": "Get System Monitor Summary",
-        "description": "提供系統運行狀態的綜合彙整",
-        "operationId": "get_system_monitor_summary_monitor_summary_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
               }
             }
           }

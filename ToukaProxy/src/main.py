@@ -5,6 +5,10 @@
 
 from __future__ import annotations
 
+# 要比 memory_server 早：先記下環境原本有哪些鍵（ADR-0151 修訂）
+from src.core.bootstrap import STARTUP_ENV_KEYS  # noqa: F401
+
+# isort: split
 import importlib
 import os
 import sys

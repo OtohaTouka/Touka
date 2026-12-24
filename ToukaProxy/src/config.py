@@ -1,17 +1,22 @@
 """Touka 全域配置管理 (Env SSOT)."""
 
+import io
 import logging
 import os
+import re
 import secrets
 import tempfile
 import threading
-from collections.abc import MutableMapping
+from collections.abc import Collection, Mapping, MutableMapping
 from pathlib import Path
 from typing import Any, Literal
 
 from dotenv import dotenv_values, load_dotenv, set_key
+from dotenv.parser import parse_stream
 from pydantic import Field, computed_field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from .core.bootstrap import STARTUP_ENV_KEYS, ensure_system_bootstrap
 
 logger = logging.getLogger(__name__)
 
@@ -75,11 +80,11 @@ class Settings(BaseSettings):
     """Touka 全域配置模型 (Env SSOT).
 
     使用 Pydantic BaseSettings 實施強型別驗證與環境變數注入。
-    優先級：環境變數 > .env 檔案 > 預設值。
+    優先級：環境變數 > .env 檔案 > 預設值；例外見 ``_use_env_file``（空值與以 .env 為準的設定）。
     """
 
     model_config = SettingsConfigDict(
-        env_file_encoding="utf-8",
+        env_file_encoding="utf-8-sig",
         extra="ignore",
     )
 
@@ -269,9 +274,6 @@ class Settings(BaseSettings):
 
 # --- 實體化與引導 (Bootstrap Logic) ---
 
-# 實體化全域配置物件 (SSOT 唯一出口)
-settings = Settings()
-
 
 def is_bootstrap_enabled() -> bool:
     """Bootstrap/自癒是否啟用（測試/沙盒設 TOUKA_BOOTSTRAP_ENABLED=false 時為 False）.
@@ -282,14 +284,139 @@ def is_bootstrap_enabled() -> bool:
     return os.environ.get("TOUKA_BOOTSTRAP_ENABLED", "true").lower() == "true"
 
 
-# 延遲匯入以避免循環依賴
-def _trigger_bootstrap() -> None:
-    if not is_bootstrap_enabled():
+# 三把自動持久化密鑰歷來公開過的值（出貨預設、範本佔位、文件範例；禁令 15）。比對一定看
+# 「鍵名＋值」：別的鍵（如 SEARXNG_SECRET）用到同一個佔位字串不算。三個解析點與設定精靈共用。
+PUBLIC_SECRET_VALUES: dict[str, frozenset[str]] = {
+    "HEARTBEAT_TOKEN": frozenset(
+        {"touka_heartbeat_secret_2026", "<your-generated-heartbeat-token>", "your_secure_token"}
+    ),
+    "TOUKA_AUTH_SECRET": frozenset(
+        {
+            "TOUKA_INSECURE_DEFAULT_SECRET_FOR_DEV",
+            "touka_default_secret_2026",
+            "<your-random-secret>",
+        }
+    ),
+    "DISPATCH_TOKEN": frozenset(
+        {"<your-generated-dispatch-token>", "touka_dispatch_secret_2026", "your_secret"}
+    ),
+}
+# 整段是註解（``鍵=   # 說明``）；``#abc`` 是一般的值。``utils/env_line`` 寫入前也用這個判斷
+ENV_NOTE = re.compile(r"\s*#+(?:[^!-~]|\Z)")
+_LINE_START = re.compile(r"\s*(?:export\s+)?([^\s=:]*)\s*(:?)")  # .env 一行的鍵名與後面的冒號
+_REFERENCE = re.compile(r"\$\{([^}:]*)(?::-[^}]*)?\}")  # 同 python-dotenv
+
+
+def is_public_secret(key: str, value: str) -> bool:
+    """去掉前後空白後，``value`` 是否為 ``key`` 歷來公開過的值。"""
+    return value.strip() in PUBLIC_SECRET_VALUES.get(key, frozenset())
+
+
+def _is_blank(value: str) -> bool:
+    return not value.strip() or ENV_NOTE.match(value) is not None
+
+
+def _is_usable(key: str, value: str) -> bool:
+    """空白、只有註解、公開過的、含 NUL（寫到一半斷電）或 ``$`` 的，都當成 .env 沒有這個值."""
+    # $ 多半是參照主機變數：只有 compose 展開得了，字面誰都猜得到。網址不是秘密，照舊
+    unsafe = "\0" if key in PROVIDER_KEY_URLS.values() else "\0$"
+    return not (_is_blank(value) or set(unsafe) & set(value) or is_public_secret(key, value))
+
+
+# 廠商金鑰 → 它的網址設定。registry 匯入本模組，不能反過來取；測試比對兩邊一致。
+PROVIDER_KEY_URLS = {
+    "OPENAI_API_KEY": "OPENAI_BASE_URL",
+    "LITELLM_API_KEY": "LITELLM_BASE_URL",
+    "DEEPSEEK_API_KEY": "DEEPSEEK_BASE_URL",
+}
+_PAIR_NAMES = {*PROVIDER_KEY_URLS, *PROVIDER_KEY_URLS.values()}
+# 有設 TOUKA_ENV_FILE 時，其他以 .env 為準的設定。HEARTBEAT_TOKEN 不列：心跳容器也拿著舊值。
+ENV_FILE_WINS = (
+    "TOUKA_AUTH_SECRET", "DISPATCH_TOKEN", "EMBEDDING_MODEL",
+    "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GROK_API_KEY", "XAI_API_KEY", "TAVILY_API_KEY",
+)
+
+
+def _env_file_updates(
+    environ: Mapping[str, str], startup_keys: Collection[str], stored: Mapping[str, str],
+    *, file_wins: bool,
+) -> dict[str, str]:
+    """算出要寫回環境的鍵，不動環境；``file_wins`` 時廠商金鑰和網址一定來自同一處（ADR-0151）."""
+    container = {
+        k.upper(): "" if _is_blank(v) else v.strip()
+        for k, v in environ.items() if not file_wins or k in startup_keys
+    }
+    empty = {k for k, v in environ.items() if _is_blank(v) and not container.get(k)}
+    updates = {k: v for k, v in stored.items() if k in empty}
+    if file_wins:
+        updates |= {k: stored[k] for k in ENV_FILE_WINS if k in stored}
+    for key, url in PROVIDER_KEY_URLS.items():
+        default = str(Settings.model_fields[url].default)
+        env_key, env_url = container.get(key, ""), container.get(url, "")
+        file_url = stored.get(url, default)
+        same_url = not env_url or env_url.rstrip("/") == file_url.rstrip("/")
+        if not file_wins:
+            if key in updates and not same_url:
+                updates[key] = env_key
+        elif key in stored and same_url:
+            updates |= {key: stored[key], url: file_url}
+        elif key in stored or any(v and k.upper() == key for k, v in environ.items()):
+            # 整組照容器；缺的也明寫，Settings 才不會再從 .env 撿到另一處的
+            updates |= {key: env_key, url: env_url or (default if env_key else file_url)}
+    # Settings 不分大小寫、取最後一個：環境裡同一個鍵的其他寫法也給同一個值
+    named = _PAIR_NAMES & updates.keys()
+    return updates | {k: updates[k.upper()] for k in environ if k.upper() in named}
+
+
+def _use_env_file() -> None:
+    """只重開、沒重建容器時，環境還是建立當時的值：用 .env 補空值，並套用以 .env 為準的設定."""
+    path = resolve_env_file_path()
+    if not (is_bootstrap_enabled() and path.is_file()):
         return
+    env = {k: v for k, v in os.environ.items() if k in STARTUP_ENV_KEYS and not _is_blank(v)}
+    given, raw = set(env), {}
+    # 一行一行看，最後一行為準（同 Settings）。網址不知道是哪裡就留 ``${名稱}``：補成備用值或
+    # 官方網址，會把閘道的金鑰送過去
+    for line in parse_stream(io.StringIO(path.read_text("utf-8-sig"))):
+        name, colon = _LINE_START.findall(line.original.string)[0]
+        # 只有鍵名、``鍵: 值``（這兩種只有 compose 懂）、含 NUL（寫到一半斷電）：不知道值
+        known = not colon and line.value is not None and "\0" not in line.value
+        k = (known and line.key) or name
+        k = k.upper() if k.upper() in _PAIR_NAMES else k
+        raw[k] = v = line.value if known else f"${{{k}}}"
+        known = known and not any(_is_blank(env.get(n, "")) for n in _REFERENCE.findall(v))
+        env[k] = _REFERENCE.sub(lambda m: env[m[1]], v) if known else ""
+    stored = {k: env[k] or v for k, v in raw.items() if _is_usable(k, v)}
+    updates = _env_file_updates(
+        os.environ, STARTUP_ENV_KEYS, stored, file_wins=bool(os.environ.get("TOUKA_ENV_FILE"))
+    )
+    from_file = {k for k, v in updates.items() if v == stored.get(k)}
+    replaced = sorted(k for k in from_file & given if updates[k] != os.environ[k].strip())
+    # 容器有值、.env 的寫成變數：本來就要重建才會變，不提醒
+    variables = {k for k, v in raw.items() if "$" in v}
+    kept = (updates.keys() - from_file) & ((stored.keys() - variables) | (variables - given))
+    kept |= {k for k in from_file if "$" in updates[k]}
+    os.environ.update(updates)
+    if replaced:
+        logger.warning(".env 和容器環境不同，已改用 .env 的：%s", ", ".join(replaced))
+    if kept:
+        logger.warning(
+            "金鑰和網址要成對，先照容器的。要用 .env：金鑰和網址都寫進 .env、不用變數，別處的拿掉，"
+            "再重建容器（docker compose up -d；GHCR 安裝要加 -f docker-compose.ghcr.yml）：%s",
+            ", ".join(sorted(kept)),
+        )
 
-    from .core.bootstrap import ensure_system_bootstrap  # noqa: LOCAL_IMPORT_BAN
 
-    ensure_system_bootstrap(WORKSPACE_ROOT)
+_use_env_file()
+
+# 實體化全域配置物件 (SSOT 唯一出口)
+settings = Settings()
+
+
+def _trigger_bootstrap() -> None:
+    if is_bootstrap_enabled():
+        # 真正在用的 .env 已經有了，就不在根目錄多建一份（下次啟動會改讀那份空的）
+        ensure_system_bootstrap(WORKSPACE_ROOT, restore_env=not resolve_env_file_path().is_file())
 
 
 _trigger_bootstrap()
@@ -579,7 +706,7 @@ def persist_generated_secrets(updates: dict[str, str]) -> bool:
     temporary_path: Path | None = None
     try:
         with ENV_FILE_LOCK:
-            existing = env_path.read_text(encoding="utf-8") if env_path.exists() else ""
+            existing = env_path.read_text(encoding="utf-8-sig") if env_path.exists() else ""
             output: list[str] = []
             written: set[str] = set()
             for line in existing.splitlines():
@@ -629,7 +756,7 @@ def env_file_exists() -> bool:
 
 def read_persisted_secret_values(keys: tuple[str, ...]) -> dict[str, str]:
     """Read selected values from the authoritative .env without logging secrets."""
-    values = dotenv_values(resolve_env_file_path())
+    values = dotenv_values(resolve_env_file_path(), encoding="utf-8-sig")
     return {
         key: value if isinstance(value, str) else ""
         for key in keys
@@ -637,47 +764,26 @@ def read_persisted_secret_values(keys: tuple[str, ...]) -> dict[str, str]:
     }
 
 
-# 三把自動持久化密鑰歷來公開過的值（出貨預設、範本佔位、文件範例；禁令 15）。比對一定看
-# 「鍵名＋值」：別的鍵（如 SEARXNG_SECRET）用到同一個佔位字串不算。三個解析點與設定精靈共用。
-PUBLIC_SECRET_VALUES: dict[str, frozenset[str]] = {
-    "HEARTBEAT_TOKEN": frozenset(
-        {"touka_heartbeat_secret_2026", "<your-generated-heartbeat-token>", "your_secure_token"}
-    ),
-    "TOUKA_AUTH_SECRET": frozenset(
-        {
-            "TOUKA_INSECURE_DEFAULT_SECRET_FOR_DEV",
-            "touka_default_secret_2026",
-            "<your-random-secret>",
-        }
-    ),
-    "DISPATCH_TOKEN": frozenset(
-        {"<your-generated-dispatch-token>", "touka_dispatch_secret_2026", "your_secret"}
-    ),
-}
-
-
-def is_public_secret(key: str, value: str) -> bool:
-    """去掉前後空白後，``value`` 是否為 ``key`` 歷來公開過的值。"""
-    return value.strip() in PUBLIC_SECRET_VALUES.get(key, frozenset())
-
-
 def usable_secret(key: str, current: str) -> str:
     """公開值一律不採用；回傳可用的值，空字串＝交給呼叫端「產生並寫回」.
 
     ``.env`` 已存非公開值時沿用它並同步到執行中的程序、不寫檔：容器只重啟、沒重建時程序環境
-    仍是公開值，不能每次重啟都換一個值。log 只寫鍵名、不寫值。
+    仍是公開值或空的，不能每次重啟都換一個值。log 只寫鍵名、不寫值。
     """
-    if not is_public_secret(key, current):
+    public = is_public_secret(key, current) or ENV_NOTE.match(current)
+    if not public and (current.strip() or not is_bootstrap_enabled()):
         return current
     try:
-        stored = read_persisted_secret_values((key,)).get(key, "").strip()
+        values = dotenv_values(resolve_env_file_path(), interpolate=False, encoding="utf-8-sig")
+        stored = (values.get(key) or "").strip()
     except (OSError, UnicodeDecodeError):
         stored = ""
-    if stored and not is_public_secret(key, stored):
+    if _is_usable(key, stored):
         apply_runtime_env({key: stored})
-        logger.warning("%s 是公開過的值，改用 .env 已存的值。", key)
+        logger.warning("%s 在執行環境裡沒有能用的值，改用 .env 已存的值。", key)
         return stored
-    logger.warning("%s 是公開過的值，不採用。", key)
+    if public:
+        logger.warning("%s 是公開過的值或只有註解，不採用。", key)
     return ""
 
 
@@ -712,7 +818,7 @@ def _read_env_keys(path: Path) -> set[str]:
     """讀取 .env 的鍵名集合（不解析值、不載入；缺檔/讀不到回空集）。"""
     keys: set[str] = set()
     try:
-        content = path.read_text(encoding="utf-8")
+        content = path.read_text(encoding="utf-8-sig")
     except (OSError, UnicodeDecodeError):
         return keys
     for raw in content.splitlines():
@@ -755,7 +861,7 @@ def verify_env_persistence_integrity(
     # `-e` 注入 API 金鑰（探針鍵不進 .env）、.env 只有自動生成的 token —— 健康部署卻被
     # 「探針鍵全缺」誤判。僅比對鍵值於進程內、不落日誌。
     try:
-        persisted_values = dotenv_values(path)
+        persisted_values = dotenv_values(path, encoding="utf-8-sig")
     except (OSError, UnicodeDecodeError):
         persisted_values = {}
     for token_key in _AUTO_PERSISTED_TOKEN_KEYS:
@@ -785,12 +891,12 @@ def load_env_file_into_environ() -> None:
     native 直接跑 ``uvicorn src.main:app`` 時無人載入，導致「走 ``os.environ``」的讀取
     （``EMBEDDING_MODEL`` 等非 Settings 欄位、setup 精靈狀態）永遠讀不到 .env、退回預設。
     此處補上；``override=False`` 保持「真實環境變數 > .env 檔」的既有優先序（與 pydantic
-    一致）。gated by :func:`is_bootstrap_enabled`——測試/沙盒為 False → no-op，杜絕真實
-    金鑰污染 ``os.environ``（比照 conftest 的沙盒隔離）。
+    一致；例外已由 ``_use_env_file`` 先寫進環境）。gated by :func:`is_bootstrap_enabled`——測試/
+    沙盒為 False → no-op，杜絕真實金鑰污染 ``os.environ``（比照 conftest 的沙盒隔離）。
     """
     if not is_bootstrap_enabled():
         return
-    load_dotenv(resolve_env_file_path(), override=False)
+    load_dotenv(resolve_env_file_path(), override=False, encoding="utf-8-sig")
 
 
 def _resolve_heartbeat_token(current: str) -> str:

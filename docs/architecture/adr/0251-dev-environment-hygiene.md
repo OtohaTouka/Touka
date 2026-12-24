@@ -65,12 +65,12 @@
 
 - 單一對照表在 `ToukaProxy/src/config.py`：`PUBLIC_SECRET_VALUES: dict[str, frozenset[str]]`，三把金鑰共 9 個值（出處見下表）。比對看「鍵名＋值」、去掉前後空白（`is_public_secret`）；別的鍵（例如 `SEARXNG_SECRET`）用到同一個佔位字串不算。
 - `usable_secret(key, current)`：
-  1. 不是公開值就原樣回傳。
+  1. 不是公開值就原樣回傳。空值與整段是註解的例外（2026-12-24，ADR-0151 修訂）：bootstrap 開著時照第 2 步先看 `.env`，那裡也沒有才回空；bootstrap 關閉時原樣回傳。
   2. 是公開值時讀 `.env` 已存的值（`read_persisted_secret_values`）；它非空、也不是公開值，就 `apply_runtime_env` 同步到執行中的程序並回傳它，不寫檔。容器只重啟、沒重建時程序環境仍是公開值，這樣才不會每次重啟都換一個值（登入金鑰則是每次登出所有人）。
   3. 否則回空字串，交給各解析點既有的「產生並寫回 `.env`」流程。
   - log 只寫鍵名、不寫值。
 - 三個解析點都經它：`_resolve_heartbeat_token`、`AuthSecretManager.get_secret`、`DispatchSupervisor.build_child_env`。派工那邊最後再確保子程序環境不帶公開值，包括從父環境繼承來的。設定精靈 `SetupService._is_dispatch_token_default` 改用同一份對照表（空值也算），另外兩個派工公開值現在也會顯示「還是預設值」。
-- 寫不回或 bootstrap 關閉時 fail-closed：心跳只剩 JWT、登入金鑰用臨時值（重啟後 token 失效）、派工子程序不帶 token（拒絕所有請求）。
+- 寫不回或 bootstrap 關閉時 fail-closed：心跳只剩 JWT、登入金鑰用臨時值（重啟後 token 失效）、派工子程序拿到空的 token（拒絕所有請求；2026-12-24 起，以前是不帶這個鍵，子程序會從 `.env` 補回公開值）。
 - `ToukaProxy/.env.example` 的心跳註解改成 `# HEARTBEAT_TOKEN=`。
 - 刪掉讀真 `.env` 的 `test_sec_batch_delta.py::test_env_heartbeat_token_cleared`（跳過數 8 → 7）；`test_env_example_has_no_real_secrets` 改成用 `git ls-files` 檢查所有版控中的 `.env*.example`（目前 4 個），新範本自動納入。
 - 對人類的影響：設定剛好是公開值時，啟動後會自動換新；更新後要執行一次 `docker compose up -d`（只按重新啟動不夠，在那之前心跳喚醒和排程管理頁會失敗）；登入金鑰被換掉時所有人要重新登入一次。值本來就不是公開值時沒有副作用。`DISPATCH_TOKEN` 依 ADR-0064 不離開 Touka 程序，換掉人類感覺不到。

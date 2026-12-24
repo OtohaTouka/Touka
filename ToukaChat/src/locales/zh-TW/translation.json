@@ -410,7 +410,7 @@
       "restart_notice": "金鑰即時生效、無需重啟；存檔後會自動探測該供應商金鑰是否有效並回報。",
       "probe_valid": "✓ 金鑰有效，已更新可用模型",
       "probe_invalid": "✗ 金鑰無效（{{code}}）",
-      "probe_cleared": "已清除",
+      "probe_cleared": "已清除。重建容器後才算真的清掉，只重開會再回來",
       "clear": "清除",
       "clear_confirm": "要移除 {{provider}} 的金鑰嗎？",
       "get_key_link": "取得金鑰 ↗"
@@ -1720,9 +1720,9 @@
       "memory_store_unreadable": "讀不到記憶庫：暫時查不到、也存不了記憶。請先找團隊。若團隊請你自己還原：先按「立即建立備份」存下現在的狀態，再選最近一份正常時的快照（對話和設定也會一起回到那時）。",
       "memory_upgrade_failed": "記憶庫升級沒有完成，目前停在舊版：記憶可以查，暫時不能新增。重新啟動 Touka 會再試一次；一直失敗請換回上一版 Touka 並告訴團隊。記憶庫沒有被改動，不需要還原。",
       "memory_new_store_beside_backups": "記憶庫是新的，但旁邊有升級前的備份。如果你剛還原過或改過資料路徑，記憶可能不在這裡；請先不要存新記憶，找團隊。",
-      "embedding_model_mismatch_name": "有 {{count}} 個靈魂的記憶索引是用「{{index_model}}」建的，和現在設定的嵌入模型「{{configured_model}}」不同：這些記憶暫時用語意搜尋找不到（記憶本身沒有遺失）。要恢復：把嵌入模型設定改回「{{index_model}}」後重新啟動 Touka（Docker 要重建容器；模型是用環境變數設定的，要改環境變數）；或在 Touka 停止時用重新嵌入工具以「{{configured_model}}」重建。",
-      "embedding_model_mismatch_length": "有 {{count}} 個靈魂的記憶索引向量長度是 {{index_dim}}，和現在設定的嵌入模型「{{configured_model}}」不同，是用別的模型建的：這些記憶暫時用語意搜尋找不到（記憶本身沒有遺失）。要恢復：把嵌入模型設定改回當初建索引的模型後重新啟動 Touka（Docker 要重建容器；模型是用環境變數設定的，要改環境變數）；或在 Touka 停止時用重新嵌入工具以「{{configured_model}}」重建。",
-      "embedding_model_mismatch_sample": "有 {{count}} 個靈魂的記憶索引和現在設定的嵌入模型「{{configured_model}}」對不上（抽查幾筆，算出來的向量不同），應該是用別的模型建的：這些記憶暫時用語意搜尋找不到（記憶本身沒有遺失）。要恢復：把嵌入模型設定改回當初建索引的模型後重新啟動 Touka（Docker 要重建容器；模型是用環境變數設定的，要改環境變數）；或在 Touka 停止時用重新嵌入工具以「{{configured_model}}」重建。",
+      "embedding_model_mismatch_name": "有 {{count}} 個靈魂的記憶索引是用「{{index_model}}」建的，和現在設定的嵌入模型「{{configured_model}}」不同：這些記憶暫時用語意搜尋找不到（記憶本身沒有遺失）。要恢復：把 .env 的 EMBEDDING_MODEL 改回「{{index_model}}」後重新啟動 Touka（Docker 要重建容器；沒設 TOUKA_ENV_FILE、模型又是用環境變數給的，才是改環境變數）；或在 Touka 停止時用重新嵌入工具重建，要加上 --model {{configured_model}}。",
+      "embedding_model_mismatch_length": "有 {{count}} 個靈魂的記憶索引向量長度是 {{index_dim}}，和現在設定的嵌入模型「{{configured_model}}」不同，是用別的模型建的：這些記憶暫時用語意搜尋找不到（記憶本身沒有遺失）。要恢復：把 .env 的 EMBEDDING_MODEL 改回當初建索引的模型後重新啟動 Touka（Docker 要重建容器；沒設 TOUKA_ENV_FILE、模型又是用環境變數給的，才是改環境變數）；或在 Touka 停止時用重新嵌入工具重建，要加上 --model {{configured_model}}。",
+      "embedding_model_mismatch_sample": "有 {{count}} 個靈魂的記憶索引和現在設定的嵌入模型「{{configured_model}}」對不上（抽查幾筆，算出來的向量不同），應該是用別的模型建的：這些記憶暫時用語意搜尋找不到（記憶本身沒有遺失）。要恢復：把 .env 的 EMBEDDING_MODEL 改回當初建索引的模型後重新啟動 Touka（Docker 要重建容器；沒設 TOUKA_ENV_FILE、模型又是用環境變數給的，才是改環境變數）；或在 Touka 停止時用重新嵌入工具重建，要加上 --model {{configured_model}}。",
       "warning_marker": "記憶系統有警告，詳情在右側欄"
     },
     "system_notice": {
@@ -3268,7 +3268,8 @@
       "unreadable": "設定檔的內容讀不懂，所以沒有改動。請修好它；或把它移到別處再重開 Touka，會從範本重建（金鑰要重新填）。",
       "unreadable_at": "「{{file}}」的內容讀不懂（位置：{{where}}），所以沒有改動。請修好它；或把它移到別處再重開 Touka，會從範本重建（金鑰要重新填）。",
       "unavailable": "現在讀不到或寫不進設定檔（可能正被別的程式使用，或沒有權限），請稍後再試；一直這樣的話，看後端紀錄是哪個檔。",
-      "embedding_switch_needs_confirmation": "這樣換嵌入模型會讓既有記憶的語意搜尋失效，沒有存檔。請用首次設定精靈換（會先問你），或改設定檔的模型後重新啟動（Docker 要重建容器；用環境變數設模型的改環境變數）。"
+      "embedding_switch_needs_confirmation": "這樣換嵌入模型會讓既有記憶的語意搜尋失效，沒有存檔。請用首次設定精靈換（會先問你），或改 .env 的 EMBEDDING_MODEL 後重新啟動（Docker 要重建容器；沒設 TOUKA_ENV_FILE、模型又是用環境變數給的，才是改環境變數）。",
+      "value_rejected": "值不能有 $、空白後面的 #、換行，也不能用引號或「# 」開頭，所以沒有存檔。"
     },
     "resource": {
       "not_found": "找不到請求的資源"
