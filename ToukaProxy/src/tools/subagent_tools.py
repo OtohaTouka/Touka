@@ -75,10 +75,9 @@ from src.services.model_manager import model_manager
 from src.services.models.model_rules import claude_rules
 from src.services.parent_turn import ParentTurnEndedError, current_stream_id, turn_active
 from src.services.project_place import (
+    PARENT_REFUSAL,
     PROJECT_ON_COMPUTER,
     PROJECT_PLACE_UNREAD,
-    REQUESTED_PROJECT,
-    place_of,
 )
 from src.services.project_rules_context import PROJECT_RULES_KEY, ProjectRules
 from src.services.prompt_blocks import PROJECT_CONTEXT, wrap_block
@@ -261,7 +260,6 @@ class SubagentScope:
     parent_stream_id: str | None = None
     rules: ProjectRules | None = None  # 派它那一輪可以帶的專案規則（ADR-0363 PR 4）
     elsewhere: str | None = None  # 專案不能在 Touka 裡用的原因（ADR-0378）
-    elsewhere_id: str | None = None  # 對話綁的那個專案不在 Touka 裡：給工具說原因用，不能拿來用
 
 
 _NO_SCOPE = SubagentScope()
@@ -409,9 +407,8 @@ def _mark_subagent_run(
     ctx[LOCAL_TURN_KEY] = None  # 子代理不能在使用者電腦上跑程式（ADR-0353）
     # 專案只來自對話的綁定，不收模型填的值；工具清單（組裝）與權限判定（執行）都讀這裡
     ctx["project_id"] = scope.project_id
-    # 子代理沒有自己的對話，查不到綁的專案：不寫的話工具會說沒有專案（ADR-0378）
-    if scope.elsewhere_id:
-        ctx[REQUESTED_PROJECT] = scope.elsewhere_id
+    # 子代理沒有自己的對話，查不到綁的專案：不寫的話工具會說沒有專案，和提示不一樣（ADR-0378）
+    ctx[PARENT_REFUSAL] = scope.elsewhere if scope.elsewhere in _ELSEWHERE_NOTES else None
     ctx["subagent_read_only"] = scope.read_only
     ctx[PROJECT_RULES_KEY] = scope.rules.fresh() if scope.rules else None  # 不和父代理共用
     # 窄開關（ADR-0333）：每次都覆寫，不從父 ctx 繼承；記帳身分只收真的身分物件
@@ -718,7 +715,6 @@ async def _subagent_scope(
         base_ctx, base_ctx.get("session_id"), found=found, caller=identity
     )
     usable_id, root = found if elsewhere is None else (None, None)
-    bound_elsewhere = elsewhere is not None and (await place_of(project_id)).refusal is not None
     # 沒綁專案（路徑解析不到，含佔位值與一時讀不到）一律只能看：寫的檔只會落在子代理自己的
     # 臨時身分，靈魂和使用者都看不到（第 144 項甲，ADR-0309 修訂）；先算好再判斷能不能跑指令
     read_only = read_only or not root
@@ -741,7 +737,6 @@ async def _subagent_scope(
         parent_stream_id,
         rules if same else None,
         elsewhere=elsewhere,
-        elsewhere_id=project_id if bound_elsewhere else None,
     )
 
 

@@ -210,10 +210,21 @@ async def test_a_project_in_touka_or_none_is_not_refused(projects):
 async def test_not_knowing_where_it_is_refuses_too(projects, monkeypatch):
     await bind_chat(CHAT, IN_TOUKA)
     break_database(monkeypatch)
-    level = await _level("execute_command", _ctx(), CHAT)
-    assert (level.reason, level.refused) == (PROJECT_PLACE_UNREAD, True)
+    for tool in ("execute_command", "create_mcp"):
+        level = await _level(tool, _ctx(), CHAT)
+        assert (level.reason, level.refused) == (PROJECT_PLACE_UNREAD, True), tool
     error = json.loads(await policy.project_error(_ctx(), CHAT) or "")
     assert error["reason"] == PROJECT_PLACE_UNREAD
+
+
+async def test_not_knowing_whose_it_is_refuses_too(projects):
+    """不在專案裡跑的建立工具也一樣：說不定它在開口的人自己的電腦上."""
+    await bind_chat(CHAT, LISTED)
+    await _hide_the_owners()
+    ctx = _ctx(session_project_requester=PERSON.agent_id)
+    for tool in ("execute_command", "create_mcp"):
+        level = await _level(tool, ctx, CHAT)
+        assert (level.reason, level.refused) == (policy.PROJECT_OWNER_UNREAD, True), tool
 
 
 async def test_not_knowing_which_project_it_is_refuses_too(projects, monkeypatch):
@@ -488,7 +499,11 @@ async def test_the_requested_project_is_not_dropped_when_a_read_fails(projects, 
     """無痕對話只有這一個專案編號：查不出來就丟掉的話，指令會改在個人空間跑."""
     kept = await _each_failed_read(lambda _patch: _requested(PERSON, LISTED))
     assert kept and set(kept) == {LISTED}
-    monkeypatch.setattr(proxy_router, "_can_access_project", AsyncMock(side_effect=OSError))
+    with monkeypatch.context() as patch:
+        patch.setattr(proxy_router, "_can_access_project", AsyncMock(side_effect=OSError))
+        assert await _requested(PERSON, LISTED) == LISTED
+    break_database(monkeypatch)  # 一直讀不到（不只一次）
+    monkeypatch.setattr(project_rules_db, "get_async_db", async_db.get_async_db)
     assert await _requested(PERSON, LISTED) == LISTED
 
 
@@ -597,6 +612,8 @@ def test_every_reason_tells_a_sub_agent_to_hand_back(reason):
         "execute_command", "Subagent", f"project_space_refused:{reason}"
     )
     assert "tell the user" not in suggestion.lower()
+    assert "approv" not in suggestion.lower()  # 這幾種核准了也沒有用
+    assert "report" in suggestion
 
 
 async def test_a_review_does_not_run_when_the_owner_is_unknown(projects, monkeypatch):
@@ -653,11 +670,13 @@ async def test_a_review_for_a_project_in_touka_is_unchanged(projects, monkeypatc
     assert runner.await_args.kwargs["on_computer"] is False
 
 
-async def test_a_review_does_not_run_when_the_place_is_unknown(projects, monkeypatch):
+@pytest.mark.parametrize("command", ["pytest", None])
+async def test_a_review_does_not_run_when_the_place_is_unknown(projects, monkeypatch, command):
     await bind_chat(CHAT, IN_TOUKA)
     break_database(monkeypatch)
     runner = AsyncMock()
-    assert _reason(await _review(monkeypatch, runner)) == PROJECT_PLACE_UNREAD
+    out = await _review(monkeypatch, runner, verification_cmd=command)
+    assert _reason(out) == PROJECT_PLACE_UNREAD
     runner.assert_not_awaited()
 
 
@@ -743,6 +762,35 @@ async def test_a_sub_agents_tools_say_where_the_project_is(projects, asked):
     assert ctx.get("project_id") is None
     assert await policy.project_refusal(ctx, None) == PROJECT_ON_COMPUTER
     assert base[REQUESTED_PROJECT] == asked  # 主代理那一份不動
+
+
+@pytest.mark.parametrize("which", ["place", "owner"])
+async def test_a_sub_agents_tools_say_it_could_not_be_checked(projects, which):
+    """派出那一刻讀不到：之後讀得到了，工具說的也要和提示一樣，不說沒有專案."""
+    await bind_chat(CHAT, IN_TOUKA)
+    base = _ctx(session_id=CHAT, session_project_requester=PERSON.agent_id)
+    if which == "place":
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(policy, "usable_project", AsyncMock(return_value=IN_TOUKA))
+            break_database(patch)
+            scope = await _scope(base)
+    else:
+        await _hide_the_owners()
+        scope = await _scope(base)
+    why = PROJECT_PLACE_UNREAD if which == "place" else policy.PROJECT_OWNER_UNREAD
+    assert scope.elsewhere == why
+    ctx = _sub_ctx(base, scope)
+    same = {"identity": SUB, "session_id": None, "_ctx": ctx}
+    assert _reason(await project_tools.project_tools("list", ".", project_id=None, **same)) == why
+    assert _reason(await git_tool.git("status", **same)) == why
+
+
+async def test_a_sub_agent_of_someone_elses_project_has_no_project(projects):
+    """別人的專案對子代理就是沒有（ADR-0377）."""
+    await bind_chat(CHAT, LISTED)
+    base = _ctx(session_id=CHAT, session_project_requester=STRANGER.agent_id)
+    ctx = _sub_ctx(base, await _scope(base))
+    assert await policy.project_refusal(ctx, None) is None
 
 
 async def test_a_sub_agent_of_a_usual_project_keeps_it(projects):

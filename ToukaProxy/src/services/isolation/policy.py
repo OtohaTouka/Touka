@@ -39,6 +39,7 @@ from src.services.isolation.status import (
     isolation_monitor,
 )
 from src.services.project_place import (
+    PARENT_REFUSAL,
     PLACE_REFUSALS,
     PROJECT_PLACE_UNREAD,
     REQUESTED_PROJECT,
@@ -224,6 +225,8 @@ async def project_refusal(
     ``found`` 是呼叫端剛查到、接著要用的（專案編號, 專案根）：那兩個查詢讀不到時都回 ``None``，
     只有那一次讀不到的話，在這裡和讀得到的對一遍。查的時候用的不是 ``ctx`` 的身分就給 ``caller``。
     """
+    if told := ctx.get(PARENT_REFUSAL):  # 子代理：派出那一刻就不能用
+        return str(told)
     asked = ctx.get(REQUESTED_PROJECT)
     try:
         bound = await session_project_id_strict(ctx, session_id)
@@ -265,7 +268,7 @@ def refusal_told(reason: str, *, subagent: bool = False) -> tuple[str, str]:
     """``project_refusal`` 的原因：（說明, 建議）；子代理碰不到使用者的電腦，只能交回給主代理."""
     message, suggestion = _PROJECT_REFUSALS[reason]
     if subagent:
-        suggestion = f"Do not retry; {no_human_followup({'subagent_run': True})}."
+        suggestion = "Do not retry; say this in your report to the agent that dispatched you."
     return message, suggestion
 
 

@@ -67,6 +67,10 @@ class PipelineContext(BaseModel):
     requested_project_id: str | None = Field(
         default=None, description="請求帶的專案編號（只有聊天端點的 router 設）"
     )
+    # 子代理沒有自己的對話：它的工具照派出那一刻的原因說，和提示一致（ADR-0378）
+    parent_project_refusal: str | None = Field(
+        default=None, description="派出子代理時專案不能用的原因（只有派工時由系統寫）"
+    )
 
     # 專案自己的規則檔可不可以帶（ADR-0363 PR 4）：開口的人就是專案主人才行
     project_rules_allowed: bool = Field(

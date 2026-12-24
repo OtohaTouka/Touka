@@ -30,6 +30,7 @@ PROJECT_PLACE_UNREAD: Final = "project_place_unread"
 PROJECT_ELSEWHERE: Final = "project_elsewhere"
 # 聊天端點寫進 ctx：請求帶來的專案編號，請求的人看得到（或當下查不出來）
 REQUESTED_PROJECT: Final = "requested_project_id"
+PARENT_REFUSAL: Final = "parent_project_refusal"
 # 原因 → 給模型的（說明, 建議）；檔案動詞、git 與指令共用。不帶名稱與位置
 PLACE_REFUSALS: Final[Mapping[str, tuple[str, str]]] = {
     PROJECT_ON_COMPUTER: (
