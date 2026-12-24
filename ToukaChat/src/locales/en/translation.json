@@ -2118,7 +2118,7 @@
       "cancel": "Cancel",
       "save_and_resend": "Save & Resend",
       "generation_failed": "This reply failed and did not finish.",
-      "generation_stopped": "Stop was pressed.",
+      "generation_stopped": "This reply stops here.",
       "delivery_failed": "This reply was not delivered to {{platform}}.",
       "delivery_failed_other": "This reply was not delivered to the external platform.",
       "generation_failed_vendor_said": "The provider said: ",

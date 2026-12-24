@@ -33,7 +33,7 @@ test.afterEach(async () => { await releaseModel(); });
 test("按停止：不跳保存提示，下一則直接送得出去", async ({ page }, info) => {
   const token = await stopOnce(page, "stop-saved-next", "StopSavedNext");
   await expect(stopButton(page)).toHaveCount(0);
-  await expect(page.getByText("已按停止。")).toBeVisible();
+  await expect(page.getByText("這一則停在這裡。")).toBeVisible();
   await expectNoSaveNotice(page);
   await shot(page, info, "stopped");
   await releaseModel();

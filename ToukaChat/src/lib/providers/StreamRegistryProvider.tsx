@@ -517,6 +517,7 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
     // 從頭重播只重建本回合的串流欄位；保留既有節點其餘擴充、附件及其他分支。
     tree = { ...tree, messages: { ...tree.messages, [assistantMsgId]: {
       ...tree.messages[assistantMsgId], content: '', thinking: '', steps: [], progress: {}, interjections: [], interruptions: [], notices: [],
+      generationStopped: undefined, // 停止沒送到、之後接回來：真的停了結尾會再標
     } } };
     const producer = beginProducer(sessionId);
     if (!producer) return;
@@ -602,11 +603,21 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
       if (!stopped) {
         toast.error(t('hooks.use_chat_stream.stop_not_sent'), { duration: Infinity, closeButton: true,
           action: reachable && { label: t('hooks.use_chat_stream.stop_again'), onClick: () => { void send(true); } } });
-      } else if (again) toast.success(t('hooks.use_chat_stream.stop_sent'));
+      } else if (again) {
+        toast.success(t('hooks.use_chat_stream.stop_sent'));
+        // 第一次沒送到時步驟先不標；現在真的停了，畫面和草稿都補標。草稿已經換上存檔的就不動
+        const mark = (tree: TreeHistory) => markGenerationStopped(tree, s.assistantMsgId);
+        commit(prev => prev[s.sessionId]?.controller !== s.controller ? prev
+          : { ...prev, [s.sessionId]: { ...prev[s.sessionId], tree: mark(prev[s.sessionId].tree) } });
+        const draft = getSession(s.sessionId);
+        if (draft && migrateFlatToTree(draft.messages).messages[s.assistantMsgId]?.generationStopped) {
+          void updateSession(s.sessionId, current => ({ ...current, messages: mark(migrateFlatToTree(current.messages)) }));
+        }
+      }
       return stopped;
     };
     return send(false);
-  }, [t]);
+  }, [t, commit, getSession, updateSession]);
 
   const stopStream = useCallback((sessionId: string) => {
     const s = streamsRef.current[sessionId];

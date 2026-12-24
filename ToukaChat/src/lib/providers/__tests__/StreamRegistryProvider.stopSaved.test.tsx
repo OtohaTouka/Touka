@@ -49,7 +49,7 @@ function fakeServer(stop: () => Promise<Response>) {
   let push: (line: unknown) => void = () => {};
   const save = (sent: Stored & { revision: string }) => {
     if (sent.revision !== `r${revision}`) return { status: 'failed', error_code: ERRORS.SESSION_SAVE_FAILED.id };
-    stored = { messages: sent.messages };
+    stored = { ...stored, ...sent };
     revision += 1;
     return { status: 'saved', representation: 'full', revision: `r${revision}` };
   };
@@ -88,7 +88,7 @@ function fakeServer(stop: () => Promise<Response>) {
     say: (content: string) => push({ choices: [{ delta: { content } }] }),
     event: (line: Record<string, unknown>) => push(line),
     /** 不經過這一頁的寫入：後端自己存，或別的裝置。 */
-    elsewhere: (messages: Stored['messages']) => { stored = { messages }; revision += 1; },
+    elsewhere: (messages: Stored['messages']) => { stored = { ...stored, messages }; revision += 1; },
     /** 別的裝置開了下一輪，正在回覆。 */
     startElsewhere: (user: string) => {
       live = { type: 'touka_stream_started', session_id: 's1', stream_id: 'st2', user_parent_id: user, assistant_node_id: 'other' };
@@ -220,5 +220,58 @@ describe('按停止之後的保存', () => {
     expect(warnings()).toContain(i18n.t('hooks.use_chat_stream.stop_not_sent'));
     expect(card()).toMatchObject({ status: 'awaiting_approval' });
     expect(card()?.notRun).toBeUndefined();
+  });
+
+  /** 有一張等核准的卡、第一次停止沒送到；之後的停止送得到。 */
+  async function missedOnce() {
+    let tries = 0;
+    const server = fakeServer(async () => { if (++tries === 1) throw new TypeError('offline'); return json({ status: 'success' }); });
+    const { result } = await send();
+    await act(async () => {
+      server.event({ type: 'tool_approval_request', call_id: 'card', exec_id: 'e1', tool: 'write_file', args: {}, timeout: 300 });
+    });
+    const reply = () => Object.values(result.current.registry.getStream('s1')?.tree.messages ?? {}).at(-1);
+    await waitFor(() => expect(reply()?.steps).toHaveLength(1));
+    await act(async () => { result.current.registry.stopStream('s1'); });
+    await waitFor(() => expect(result.current.list.getPersistence('s1')).toMatchObject({ status: 'unknown' }));
+    const save = async () => {
+      await act(async () => { await result.current.list.recheckSession('s1'); });
+      await act(async () => { await result.current.list.retrySaveSession('s1'); });
+      await waitFor(() => expect(server.nodes()).toHaveLength(2));
+    };
+    return { server, result, reply, save };
+  }
+
+  it('第一次沒送到、「再停一次」停成了：畫面和之後存下來的都寫沒有執行', async () => {
+    const { server, reply, save } = await missedOnce();
+    const [, options] = vi.mocked(toast.error).mock.calls.find(([text]) => text === i18n.t('hooks.use_chat_stream.stop_not_sent'))!;
+    await act(async () => { (options!.action as unknown as { onClick: () => void }).onClick(); });
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith(i18n.t('hooks.use_chat_stream.stop_sent')));
+    expect(reply()?.steps?.[0]).toMatchObject({ notRun: true });
+    await save();
+    expect(Object.values(server.messages().messages).at(-1)).toMatchObject({ generationStopped: true, steps: [{ id: 'card', notRun: true }] });
+  });
+
+  it('沒送到、半截先存了，之後接回還在跑的那一輪：不再帶著停止的標示', async () => {
+    const { server, result, reply, save } = await missedOnce();
+    await save();
+    expect(Object.values(server.messages().messages).at(-1)).toMatchObject({ generationStopped: true });
+    await waitFor(async () => expect(await result.current.registry.checkSessionStream('s1', { recheck: true })).toBe(true));
+    await waitFor(() => expect(reply()).toMatchObject({ role: 'assistant', content: '' }));
+    expect(reply()?.generationStopped).toBeUndefined();
+  });
+
+  it('停好了但存不進去（別處剛改過）：照舊提示，畫面上的步驟照樣標好', async () => {
+    const server = fakeServer(async () => json({ status: 'success' }));
+    const { result } = await send();
+    await act(async () => {
+      server.event({ type: 'tool_approval_request', call_id: 'card', exec_id: 'e1', tool: 'write_file', args: {}, timeout: 300 });
+    });
+    const steps = () => Object.values(result.current.registry.getStream('s1')?.tree.messages ?? {}).at(-1)?.steps;
+    await waitFor(() => expect(steps()).toHaveLength(1));
+    server.elsewhere(server.messages());
+    await act(async () => { result.current.registry.stopStream('s1'); });
+    await waitFor(() => expect(result.current.list.getPersistence('s1')).toMatchObject({ status: 'failed' }));
+    expect(steps()).toMatchObject([{ id: 'card', notRun: true }]);
   });
 });

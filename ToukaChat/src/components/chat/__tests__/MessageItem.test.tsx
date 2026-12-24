@@ -425,7 +425,7 @@ describe('MessageItem：文字和工具照順序（chat-readability A2）', () =
     expect(screen.queryByText('chat.emotion_marker.label')).toBeNull();
   });
 
-  it('停下來的回覆寫明按過停止，沒有字的也一樣；沒停的、已經有「由使用者中斷」小提示的不寫', () => {
+  it('停下來的回覆寫明停在這裡，沒有字的也一樣；沒停的、已經有「由使用者中斷」小提示的不寫', () => {
     translation.current = (key: string) => key;
     const msg = { ...mockHistory.messages['2'], role: 'assistant' as const, content: '' };
     const { rerender } = render(<MessageItem {...defaultProps} msg={{ ...msg, generationStopped: true }} />);
