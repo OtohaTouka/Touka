@@ -24,6 +24,14 @@ from src.services.human_voice import human_refused
 from src.services.interjection_queue import interjection_queue
 from src.services.local_bridge import ACTION_RUN_PRESENCE, get_local_bridge
 from src.services.local_bridge_pairing import get_local_pairing_store
+from src.services.local_folder_access import (
+    NO_REPORT,
+    by_name,
+    folders_for,
+    not_open,
+    pass_for,
+    programs_state,
+)
 from src.services.local_review import local_review_for
 from src.services.local_runs import get_local_runs
 from src.services.paired_account import paired_account_now
@@ -37,6 +45,7 @@ from src.utils.isolation_policy import LOCAL_EXECUTE_ACTION, LOCAL_TERMINAL_TOOL
 from src.utils.local_bridge_gate import (
     AVAILABILITY_HIDDEN,
     AVAILABILITY_NO_LEASE,
+    AVAILABILITY_NOT_CHOSEN,
     AVAILABILITY_OFFERED,
     AVAILABILITY_OLD_HELPER,
     AVAILABILITY_SHARED_SOUL,
@@ -58,6 +67,9 @@ if TYPE_CHECKING:
     from src.models.identity import AgentIdentity
     from src.models.local_bridge import LocalFolderEntry
     from src.models.policy import PolicyContext, PolicyDecision
+    from src.services.local_folder_access import (
+        FolderPass,
+    )
     from src.services.local_review import LocalReview
     from src.services.local_runs import LocalRun
     from src.services.running_commands import CommandOwner
@@ -77,6 +89,7 @@ WHY_UNSURE: Final = "unsure"
 GONE: Final = "gone"  # 這一輪停止或結束了
 CHANGED: Final = "changed"  # 帳號、租約和這一輪開始時不同，或被叫停
 TOO_MANY: Final = "too_many"  # 還在跑的記不下了
+FOLDER_TAKEN: Final = "folder_taken"  # 使用者剛把這個靈魂從那個資料夾拿掉（ADR-0375）
 
 _UNSAFE: Final = re.compile(UNSAFE_TEXT_PATTERN)
 
@@ -90,6 +103,7 @@ class LocalCommand:
     folder: str
     path: str
     subfolder: str
+    may_use: FolderPass
     turn: LocalTurn
     conversation: str
     owner: CommandOwner
@@ -178,15 +192,6 @@ async def begin_local_turn(ctx: Any, requester: AgentIdentity, owner_id: str | N
     ctx[LOCAL_TURN_KEY] = LocalTurn(person, mark, lease)
 
 
-def runnable_folders() -> list[LocalFolderEntry]:
-    """小幫手最近回報的名單裡，現在可以跑程式的."""
-    return [
-        folder
-        for folder in get_local_bridge().folder_list().folders or []
-        if folder.executable and folder.usable
-    ]
-
-
 def local_availability(ctx: Any, *, request_model: str | None, own_turn: bool = True) -> str:
     """這一輪能不能在使用者電腦上跑程式；列工具與每次執行共用."""
     pairing, bridge = get_local_pairing_store().current(), get_local_bridge()
@@ -196,8 +201,8 @@ def local_availability(ctx: Any, *, request_model: str | None, own_turn: bool = 
         human_id=pairing.human_id if pairing is not None else None,
         helper_version=bridge.helper_version,
         lease=bridge.lease_for_run(),
-        has_folder=bool(runnable_folders()),
         has_other_owner=has_another_owner,
+        folders=programs_state,
         own_turn=own_turn,
     )
 
@@ -249,6 +254,12 @@ NO_FOLDER: Final = refused(
     "no_folder",
     "Ask the user to open one in the local helper. Do not try another way.",
 )
+NOT_CHOSEN: Final = refused(
+    "The user has not let this soul use any folder on their computer.",
+    "folder_not_chosen",
+    "Ask the user to tick this soul for a folder in Touka's settings, under 本機小幫手. "
+    "Do not try another way.",
+)
 PRESENCE_LAPSED_RUN: Final = refused(
     "The user stepped away, or has not done anything in this conversation for over an hour, so "
     "nothing runs on their computer until they do.",
@@ -261,6 +272,7 @@ START_OVER: Final = refused(
     "start_over",
     "Tell the user, and wait for their next message.",
 )
+_NOT_NOW: Final = {AVAILABILITY_NO_LEASE: NO_LEASE, AVAILABILITY_NOT_CHOSEN: NOT_CHOSEN}
 _NO_SUCH_RUN: Final = tool_errors.build_tool_error(
     tool_errors.RESOURCE_NOT_FOUND,
     "This conversation has no such run: wrong id, an earlier lease, or Touka was restarted.",
@@ -291,8 +303,8 @@ async def prepare_local_call(
     if turn_lapsed(ctx, get_current_epoch()):  # 降級後不跑（ADR-0366）；看輸出、停止照常
         return PRESENCE_LAPSED_RUN
     if state != AVAILABILITY_OFFERED:
-        return NO_LEASE if state == AVAILABILITY_NO_LEASE else NO_FOLDER
-    folder = _find_folder(values.get("folder", ""))
+        return _NOT_NOW.get(state, NO_FOLDER)
+    folder = _find_folder(turn.person, identity.agent_id, values.get("folder", ""))
     if isinstance(folder, str):
         return folder
     mark = await asyncio.to_thread(paired_account_now, turn.person)
@@ -315,6 +327,7 @@ async def prepare_local_call(
         folder=folder.name,
         path=folder.path,
         subfolder=values.get("subfolder", ""),
+        may_use=pass_for(turn.person, identity.agent_id, [folder]),
         turn=turn,
         conversation=await _conversation_title(session_id),
         owner=owner,
@@ -364,6 +377,7 @@ def _about_a_run(
     if action == RESULT and (
         (run.mark, run.lease) != (turn.mark, turn.lease)
         or not _still_the_same(turn, turn.mark, owner)
+        or not run.may_use()  # 停止照常；輸出和裡面的檔案一樣，拿掉之後就不給看
     ):
         return _NO_SUCH_RUN
     return LocalCall(
@@ -375,17 +389,13 @@ def _about_a_run(
     )
 
 
-def _find_folder(name: str) -> LocalFolderEntry | str:
-    folders = runnable_folders()
-    found = next((one for one in folders if one.name.casefold() == name.casefold()), None)
-    if found is not None:
-        return found
-    return tool_errors.build_tool_error(
-        tool_errors.RESOURCE_NOT_FOUND,
-        "No folder with that name is open for running programs.",
-        suggestion="Use one of open_folders.",
-        open_folders=[one.name for one in folders],
-    )
+def _find_folder(person: str, soul: str, name: str) -> LocalFolderEntry | str:
+    folders = folders_for(person, soul)
+    if folders is None:
+        return NO_REPORT
+    runnable = [one for one in folders if one.executable and one.usable]
+    message = "No folder with that name is open to this soul for running programs."
+    return by_name(runnable, name) or not_open(message, runnable)
 
 
 async def _person_present(soul: str) -> bool:
@@ -475,6 +485,8 @@ class StartCheck:
             self.why = GONE
         elif not _still_the_same(command.turn, mark, command.owner):
             self.why = CHANGED
+        elif not command.may_use():
+            self.why = FOLDER_TAKEN
         else:
             self.why = changed_since(command, ctx)
         if self.why is None:
@@ -484,6 +496,7 @@ class StartCheck:
                 mark=str(mark),
                 lease=str(command.turn.lease),
                 owner=command.owner,
+                may_use=command.may_use,
                 ctx=ctx,
             )
             self.why = None if self.run is not None else TOO_MANY

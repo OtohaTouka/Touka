@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { Button } from "@/components/ui/button";
@@ -83,16 +83,23 @@ function outcomeMessage(outcome: OpenOutcome, t: TFunction): Message {
 
 interface LocalHelperOpenFolderProps {
     status: LocalHelperStatus;
+    /** 開放好了，要重讀名單：接著在那裡選靈魂（ADR-0375）。 */
+    onOpened: () => void;
 }
 
 /**
  * 從設定頁請小幫手開放資料夾（ADR-0320）。配對了、小幫手開著時顯示；
  * 等待中或已有結果時，小幫手斷線也繼續顯示，結果才看得到。
  */
-export function LocalHelperOpenFolder({ status }: LocalHelperOpenFolderProps) {
+export function LocalHelperOpenFolder({ status, onOpened }: LocalHelperOpenFolderProps) {
     const { t } = useTranslation();
     const { pending, outcome, requestOpen } = useLocalOpenRequest();
     const [path, setPath] = useState("");
+    const opened = outcome?.kind === "result" && outcome.result.status === "opened";
+
+    useEffect(() => {
+        if (opened) onOpened();
+    }, [opened, onOpened]);
 
     if (!status.paired || (!status.online && !pending && outcome === null)) return null;
 
@@ -119,6 +126,7 @@ export function LocalHelperOpenFolder({ status }: LocalHelperOpenFolderProps) {
             {!pending && message && (
                 <p className="text-sm text-foreground">{t(`${RESULT_PREFIX}${message.key}`, message.values)}</p>
             )}
+            {!pending && opened && <p className="text-xs text-muted-foreground">{t(`${RESULT_PREFIX}pick_souls`)}</p>}
             {!pending && alreadyOpen && (
                 <p className="text-xs text-muted-foreground">{t(`${RESULT_PREFIX}already_open_note`)}</p>
             )}

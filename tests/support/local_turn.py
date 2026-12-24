@@ -25,9 +25,12 @@ from src.models.local_bridge import (
 from src.services import local_bridge as bridge_module
 from src.services import local_bridge_pairing as pairing_module
 from src.services import local_execution as execution_module
+from src.services import local_folder_access as access_module
 from src.services import local_runs as runs_module
 from src.services.local_bridge_pairing import LocalPairingStore
 from src.services.local_execution import LocalCommand, begin_local_turn
+from src.services.local_folder_access import FolderPass
+from src.services.local_folder_souls import LocalFolderSoulsStore, folder_key
 from src.services.running_commands import TURN_MARK_KEY, command_owner, running_commands
 from src.services.stream_buffer_service import stream_buffer_service
 from src.utils.isolation_policy import LOCAL_TERMINAL_TOOL
@@ -59,6 +62,13 @@ PLAIN: Final = r".\.venv\Scripts\python.exe -"
 UNCLEAR: Final = "md saves && echo done"
 FOLDER: Final = "Games"
 PLACE: Final = "相片/家 2026/Games"
+# 使用者挑了這個靈魂用這個資料夾（ADR-0375）
+MAY_USE: Final = FolderPass(PERSON, SOUL.agent_id, (folder_key(PLACE),))
+
+
+def place_of(name: str) -> str:
+    """每個開放名稱一個自己的位置；``FOLDER`` 的是 ``PLACE``."""
+    return PLACE.replace(FOLDER, name)
 
 
 def local_command(**changes: Any) -> LocalCommand:
@@ -69,6 +79,7 @@ def local_command(**changes: Any) -> LocalCommand:
         "folder": FOLDER,
         "path": PLACE,
         "subfolder": "",
+        "may_use": MAY_USE,
         "turn": LocalTurn(PERSON, MARK, LEASE),
         "conversation": "對話",
         "owner": command_owner(
@@ -188,6 +199,8 @@ class LocalRig:
     ctx: dict[str, Any]
     executor: Any
     stream_id: str
+    souls: LocalFolderSoulsStore
+    wiring: dict[str, Callable[[], Any]]  # 其他模組要換成同一份時用
     mark: str | None = MARK
     streamed: list[str] = field(default_factory=list)
 
@@ -224,7 +237,7 @@ def folder_report(*names: str, executable: bool = True, usable: bool = True) -> 
     return LocalFolderReport(
         protocol=5, instance="I" * 22, revision=1, exposed=False, omitted=0,
         folders=[
-            {"name": name, "path": PLACE, "writable": True, "usable": usable,
+            {"name": name, "path": place_of(name), "writable": True, "usable": usable,
              "executable": executable}
             for name in names
         ],
@@ -268,17 +281,21 @@ def run_report(**changes: Any) -> LocalRunReport:
 
 @contextlib.asynccontextmanager
 async def local_rig(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **ctx: Any) -> Any:
-    """配對、租約、資料夾都好的一輪；小幫手在背景收工作."""
+    """配對、租約、資料夾、挑好的靈魂都好的一輪；小幫手在背景收工作."""
     bridge = bridge_module.LocalBridge(check_interval=TICK)
     store = LocalPairingStore(path=tmp_path / "local_bridge" / "pairing.json")
     await store.create(PERSON)
+    souls = LocalFolderSoulsStore(path=tmp_path / "local_bridge" / "folder_souls.json")
+    await souls.add(PERSON, folder_key(PLACE), FOLDER, [SOUL.agent_id])
     runs = runs_module.LocalRuns(lambda: bridge)
-    for module in (execution_module, runs_module, pairing_module, bridge_module):
-        for name, value in (
-            ("get_local_bridge", lambda: bridge),
-            ("get_local_pairing_store", lambda: store),
-            ("get_local_runs", lambda: runs),
-        ):
+    wiring: dict[str, Callable[[], Any]] = {
+        "get_local_bridge": lambda: bridge,
+        "get_local_pairing_store": lambda: store,
+        "get_local_runs": lambda: runs,
+        "get_local_folder_souls": lambda: souls,
+    }
+    for module in (execution_module, runs_module, pairing_module, bridge_module, access_module):
+        for name, value in wiring.items():
             if hasattr(module, name):
                 monkeypatch.setattr(module, name, value)
     tool_module = importlib.import_module("src.tools.builtin.local_terminal")
@@ -305,7 +322,7 @@ async def local_rig(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **ctx: Any)
     rig = LocalRig(
         helper, bridge, rig_ctx,
         executor_with(monkeypatch, {LOCAL_TERMINAL_TOOL: tool_module.local_terminal}),
-        entry.stream_id,
+        entry.stream_id, souls, wiring,
     )  # fmt: skip
     monkeypatch.setattr(execution_module, "paired_account_now", lambda _who: rig.mark)
     serving = asyncio.create_task(helper.serve())

@@ -23,10 +23,13 @@ from src.services.local_bridge import (
 )
 from src.services.local_bridge_pairing import get_local_pairing_store
 from src.services.local_bridge_results import DO_NOT_WORK_AROUND, failure_text
+from src.services.local_folder_access import files_state, only_mine, pass_for_files
 from src.services.tool_previews import ToolPreview
 from src.utils.local_bridge_gate import (
+    AVAILABILITY_NOT_CHOSEN,
     AVAILABILITY_OFFERED,
     AVAILABILITY_OFFLINE,
+    AVAILABILITY_PROGRAMS_ONLY,
     AVAILABILITY_SHARED_SOUL,
     local_files_availability,
 )
@@ -122,6 +125,17 @@ def _shared_soul() -> str:
     )
 
 
+def _no_folder_for_it() -> str:
+    return tool_errors.build_tool_error(
+        tool_errors.PERMISSION_DENIED,
+        "The user has not let this soul use any folder that this tool can read.",
+        suggestion="Ask the user to tick this soul for a folder in Touka's settings, under "
+        f"本機小幫手. {DO_NOT_WORK_AROUND}",
+        denied_tool="local_files",
+        reason="folder_not_chosen",
+    )
+
+
 def decision_signer(preview: object, key: bytes | None) -> Callable[[str], LocalDecision] | None:
     """照模式核准過、配對有鑰匙時，回一個拿工作編號蓋章的函式；否則不送決定，小幫手跳視窗。
 
@@ -182,12 +196,15 @@ async def local_files(action: str = "list", **kwargs: Any) -> str:
         pairing=store.current(),
         online=bridge.online,
         has_other_owner=has_another_owner,
+        folders=files_state,
     )
     if availability != AVAILABILITY_OFFERED:
         if availability == AVAILABILITY_OFFLINE:
             return failure_text(LocalJobResult(status="error", code=CODE_OFFLINE))
         if availability == AVAILABILITY_SHARED_SOUL:
             return _shared_soul()
+        if availability in {AVAILABILITY_NOT_CHOSEN, AVAILABILITY_PROGRAMS_ONLY}:
+            return _no_folder_for_it()
         # 這一輪開始時列得出來、現在卻不行：你離開了才記進「等你回來」清單（``note`` 自己看）
         await waiting_list.note(
             ctx,
@@ -207,24 +224,29 @@ async def local_files(action: str = "list", **kwargs: Any) -> str:
     args = {
         name: values[name] for name in _ACTION_FIELDS.get(action, ()) if values[name] is not None
     }
-    agent_id = str(ctx.get("agent_id") or "")
+    agent_id, person = str(ctx.get("agent_id") or ""), str(ctx.get("human_principal_id"))
+    may_use = pass_for_files(person, agent_id, args)
+    if isinstance(may_use, str):
+        return may_use
     emit = kwargs.get("_emit_event")
     call_id = kwargs.get("_call_id")
     if action == ACTION_NEEDING_CONFIRM:
         signer = decision_signer(kwargs.get("_tool_preview"), store.decision_key())
-        submission = bridge.submit(action, args, agent_id, signer=signer)
+        submission = bridge.submit(action, args, agent_id, signer=signer, guard=may_use)
         if emit is not None and call_id:
             hint = WAITING_HINT if signer is None else MODE_WAITING_HINT
             result = await await_with_waiting_hint(submission, emit, str(call_id), hint)
         else:
             result = await submission
     else:
-        result = await bridge.submit(action, args, agent_id)
+        result = await bridge.submit(action, args, agent_id, guard=may_use)
     if result.status != "ok":
         if result.code == _REJECTED:
             await human_refused(ctx.get("session_id"), ctx.get(TURN_STREAM_ID))
         return failure_text(result)
     data = result.data or {}
+    if may_use is None:
+        data = only_mine(person, agent_id, data)
     text = json.dumps(data, ensure_ascii=False)
     if action in _ACTIONS_RETURNING_FILE_DATA:
         return f"{LOCAL_DATA_NOTICE}{text}"

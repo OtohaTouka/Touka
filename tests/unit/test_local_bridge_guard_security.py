@@ -1,0 +1,119 @@
+"""交給小幫手的工作在等的時候，靈魂被拿掉了那個資料夾（ADR-0375）."""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any
+
+import pytest
+from src.models.local_bridge import LocalJobResult
+from src.services.local_bridge import CODE_FOLDER_TAKEN, LocalBridge
+from src.services.local_bridge_results import failure_text
+
+TICK = 0.02
+
+
+class _Allowed:
+    """還能不能用；``now`` 改成 False 就是被拿掉了."""
+
+    def __init__(self) -> None:
+        self.now = True
+
+    def __call__(self) -> bool:
+        return self.now
+
+
+@pytest.fixture
+async def bridge() -> LocalBridge:
+    made = LocalBridge(check_interval=TICK)
+    await made.poll(1, "0.18.0", hold=0)
+    return made
+
+
+async def _sent(bridge: LocalBridge, action: str, guard: Any) -> tuple[Any, str]:
+    """交出去，而且小幫手已經拿走."""
+    waiting = asyncio.create_task(bridge.submit(action, {}, "Mio", guard=guard))
+    while True:
+        got = await bridge.poll(1, "0.18.0", hold=TICK)
+        assert got is not None
+        if got.job is not None:
+            return waiting, got.job.id
+
+
+async def test_an_approved_list_is_refused_when_the_folder_was_taken_away(
+    bridge: LocalBridge,
+) -> None:
+    allowed = _Allowed()
+    waiting, job = await _sent(bridge, "propose", allowed)
+    allowed.now = False
+    assert not bridge.confirm(job, 1)
+    result = await asyncio.wait_for(waiting, 1)
+    assert (result.status, result.code) == ("error", CODE_FOLDER_TAKEN)
+
+
+async def test_an_approved_list_goes_on_when_nothing_changed(bridge: LocalBridge) -> None:
+    waiting, job = await _sent(bridge, "propose", _Allowed())
+    assert bridge.confirm(job, 1)
+    assert bridge.deliver(job, 1, LocalJobResult(status="ok", data={}))
+    assert (await asyncio.wait_for(waiting, 1)).status == "ok"
+
+
+@pytest.mark.parametrize("action", ["propose", "read", "list", "preview"])
+async def test_waiting_work_is_called_back(bridge: LocalBridge, action: str) -> None:
+    allowed = _Allowed()
+    waiting, job = await _sent(bridge, action, allowed)
+    other, kept = await _sent(bridge, action, _Allowed())
+    allowed.now = False
+    bridge.withdraw_refused()
+    assert (await asyncio.wait_for(waiting, 1)).code == CODE_FOLDER_TAKEN
+    # 小幫手下次來就收起視窗；已經讀到的內容也不收
+    got = await bridge.poll(1, "0.18.0", hold=0)
+    assert got is not None
+    assert got.cancelled == [job]
+    assert not bridge.deliver(job, 1, LocalJobResult(status="ok", data={"text": "secret"}))
+    assert not other.done()
+    assert action != "propose" or bridge.confirm(kept, 1)
+    assert bridge.deliver(kept, 1, LocalJobResult(status="ok", data={}))
+    await asyncio.wait_for(other, 1)
+
+
+async def test_work_that_may_have_been_done_is_not_called_back(bridge: LocalBridge) -> None:
+    # 已經核准在做的、交出去就會做的：說「沒有做」會是假的
+    allowed = _Allowed()
+    listing, job = await _sent(bridge, "propose", allowed)
+    assert bridge.confirm(job, 1)
+    making, made = await _sent(bridge, "create_file", allowed)
+    allowed.now = False
+    bridge.withdraw_refused()
+    for waiting, one in ((listing, job), (making, made)):
+        assert not waiting.done()
+        assert bridge.deliver(one, 1, LocalJobResult(status="ok", data={}))
+        await asyncio.wait_for(waiting, 1)
+
+
+async def test_work_still_in_the_queue_is_never_sent(bridge: LocalBridge) -> None:
+    allowed = _Allowed()
+    waiting = asyncio.create_task(bridge.submit("create_file", {}, "Mio", guard=allowed))
+    await asyncio.sleep(0)
+    allowed.now = False
+    bridge.withdraw_refused()
+    assert (await asyncio.wait_for(waiting, 1)).code == CODE_FOLDER_TAKEN
+    got = await bridge.poll(1, "0.18.0", hold=0)
+    assert got is not None
+    assert got.job is None
+    assert got.cancelled == []
+
+
+async def test_work_without_a_guard_is_left_alone(bridge: LocalBridge) -> None:
+    waiting, job = await _sent(bridge, "request_open", None)
+    bridge.withdraw_refused()
+    await asyncio.sleep(0)
+    assert not waiting.done()
+    assert bridge.deliver(job, 1, LocalJobResult(status="refused", code="not_opened"))
+    await asyncio.wait_for(waiting, 1)
+
+
+def test_the_soul_is_told_what_happened() -> None:
+    text = failure_text(LocalJobResult(status="error", code=CODE_FOLDER_TAKEN))
+    assert "nothing was" in text
+    assert "folder" in text

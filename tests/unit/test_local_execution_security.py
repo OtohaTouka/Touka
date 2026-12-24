@@ -30,6 +30,7 @@ from src.services.local_execution import (
     begin_local_turn,
     prepare_local_call,
 )
+from src.services.local_folder_souls import folder_key
 from src.services.local_review import LocalReview
 from src.services.rhythm_service import rhythm_service
 from src.services.running_commands import (
@@ -64,6 +65,7 @@ from tests.support.local_turn import (
     folder_report,
     local_command,
     local_rig,
+    place_of,
     run_report,
 )
 from tests.support.session_db import empty_session_db as empty_session_db
@@ -425,15 +427,20 @@ async def test_an_older_helper_gets_nothing(rig: LocalRig, version: str) -> None
         (folder_report(), "no_folder"),
         (folder_report(FOLDER, executable=False), "no_folder"),
         (folder_report(FOLDER, usable=False), "no_folder"),
-        (folder_report("Other"), "resource_not_found"),
+        (folder_report("Other"), "folder_not_chosen"),
     ],
-    ids=["none", "not executable", "not usable", "another name"],
+    ids=["none", "not executable", "not usable", "not picked"],
 )
 async def test_the_folder_has_to_be_open_for_programs(
     rig: LocalRig, report: Any, reason: str
 ) -> None:
     rig.bridge.accept_report(1, report.model_copy(update={"revision": 2}))
     assert reason in await rig.run()
+    assert rig.sent == []
+
+
+async def test_another_name_is_not_found(rig: LocalRig) -> None:
+    assert "resource_not_found" in await rig.run(folder="Other")
     assert rig.sent == []
 
 
@@ -617,6 +624,10 @@ async def test_a_refused_file_list_counts_too(
     monkeypatch.setattr(files, "get_local_pairing_store", execution_module.get_local_pairing_store)
     monkeypatch.setattr(files, "has_another_owner", lambda *_who: False)
     rig.helper.on["propose"] = _refuse(code)
+    both = folder_report(FOLDER, "下載").model_copy(update={"revision": 2})
+    both.folders[1].executable = False
+    rig.bridge.accept_report(1, both)
+    await rig.souls.add(PERSON, folder_key(place_of("下載")), "下載", [SOUL.agent_id])
     item = {"op": "delete", "path": "下載/a.txt"}
     text = await files.local_files(action="propose", items=[item], reason="清", _ctx=rig.ctx)
     assert code in text

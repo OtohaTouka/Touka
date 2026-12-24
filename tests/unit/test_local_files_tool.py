@@ -6,7 +6,7 @@ import asyncio
 import json
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
 from src.adapters.openai_to_gemini import _convert_schema_to_gemini
@@ -14,10 +14,11 @@ from src.middleware.layers import tool as tool_layer_module
 from src.middleware.layers.tool import ToolLayer
 from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity
-from src.models.local_bridge import LocalJobResult
+from src.models.local_bridge import LocalFolderEntry, LocalJobResult
 from src.models.safety import BUILTIN_TOOL_RISK, MIN_TOOL_RISK, AuthPoliciesConfig
 from src.services import authorization_gateway as gateway_module
 from src.services import local_bridge as bridge_module
+from src.services import local_folder_access as access_module
 from src.services import tool_executor as executor_module
 from src.services.approval_service import approval_service
 from src.services.auto_reviewer import ReviewOutcome
@@ -30,6 +31,7 @@ from src.tools.builtin.schemas import LOCAL_FILES_SCHEMA
 from src.tools.contracts import validate_native_arguments
 from src.utils.local_bridge_gate import (
     AVAILABILITY_HIDDEN,
+    AVAILABILITY_NOT_CHOSEN,
     AVAILABILITY_OFFERED,
     AVAILABILITY_OFFLINE,
     AVAILABILITY_SHARED_SOUL,
@@ -46,6 +48,16 @@ from tests.support.presence import fresh
 REPO = Path(__file__).resolve().parents[2]
 SOUL = AgentIdentity.for_role(agent_id="Soul", role="Owner")
 PAIRED = MagicMock(human_id="Owner", generation=1)
+# 這個檔的測試不看是哪個資料夾；誰能用哪個在 ``test_local_folder_access_security.py``
+FOLDERS = [
+    LocalFolderEntry(name=name, path=f"D:/{name}", writable=True, usable=True)
+    for name in ("下載", "a", "b", "c", "a.txt")
+]
+
+
+@pytest.fixture(autouse=True)
+def _may_use_the_folders(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(access_module, "folders_for", lambda *_who: FOLDERS)
 
 
 def _ctx(**overrides: Any) -> dict[str, Any]:
@@ -109,9 +121,36 @@ def test_availability(ctx: dict[str, Any], pairing: Any, online: bool, expected:
             pairing=pairing,
             online=online,
             has_other_owner=lambda _identity, _human: False,
+            folders=lambda *_who: AVAILABILITY_OFFERED,
         )
         == expected
     )
+
+
+def test_what_the_folders_say_is_the_answer_only_while_the_helper_is_on() -> None:
+    asked: list[tuple[Any, str]] = []
+
+    def folders(identity: Any, human_id: str) -> str:
+        asked.append((identity, human_id))
+        return AVAILABILITY_NOT_CHOSEN
+
+    def state(ctx: dict[str, Any], *, online: bool = True, shared: bool = False) -> str:
+        return local_files_availability(
+            ctx,
+            now=get_current_epoch(),
+            request_model="Soul",
+            pairing=PAIRED,
+            online=online,
+            has_other_owner=lambda *_who: shared,
+            folders=folders,
+        )
+
+    assert state(_ctx(human_principal_id="Someone")) == AVAILABILITY_HIDDEN
+    assert state(_ctx(), shared=True) == AVAILABILITY_SHARED_SOUL
+    assert state(_ctx(), online=False) == AVAILABILITY_OFFLINE
+    assert asked == []
+    assert state(_ctx()) == AVAILABILITY_NOT_CHOSEN
+    assert asked == [(SOUL, "Owner")]
 
 
 @pytest.mark.parametrize("online", [True, False])
@@ -130,6 +169,7 @@ def test_a_soul_someone_else_also_owns_gets_only_the_reason(online: bool) -> Non
             pairing=PAIRED,
             online=online,
             has_other_owner=other_owner,
+            folders=lambda *_who: AVAILABILITY_NOT_CHOSEN,
         )
         == AVAILABILITY_SHARED_SOUL
     )
@@ -156,6 +196,7 @@ def test_only_the_paired_person_hears_the_soul_is_shared(
         pairing=pairing,
         online=True,
         has_other_owner=lambda *_who: True,
+        folders=lambda *_who: AVAILABILITY_OFFERED,
     )
     assert state == AVAILABILITY_HIDDEN
 
@@ -203,7 +244,7 @@ async def _call(action: str = "list", ctx: dict[str, Any] | None = None, **kwarg
 async def test_list_goes_to_the_helper(wired: MagicMock) -> None:
     result = await _call(path="下載", depth=2)
     assert json.loads(result.removeprefix(tool_module.LOCAL_DATA_NOTICE)) == {"entries": []}
-    wired.submit.assert_awaited_once_with("list", {"path": "下載", "depth": 2}, "Soul")
+    wired.submit.assert_awaited_once_with("list", {"path": "下載", "depth": 2}, "Soul", guard=ANY)
 
 
 @pytest.mark.asyncio
@@ -253,7 +294,7 @@ async def test_propose_forwards_the_list(wired: MagicMock) -> None:
     wired.submit.return_value = LocalJobResult(status="ok", data={"applied": 2})
     await _call("propose", items=items, reason="整理")
     wired.submit.assert_awaited_once_with(
-        "propose", {"items": items, "reason": "整理"}, "Soul", signer=None
+        "propose", {"items": items, "reason": "整理"}, "Soul", signer=None, guard=ANY
     )
 
 

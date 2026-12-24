@@ -19019,7 +19019,7 @@
           "local-bridge"
         ],
         "summary": "List Folders",
-        "description": "配對的人本人看小幫手開放了哪些資料夾（ADR-0330）。以小幫手主視窗為準。",
+        "description": "配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂用（ADR-0330、ADR-0375）。",
         "operationId": "list_folders_v1_local_bridge_folders_get",
         "responses": {
           "200": {
@@ -19027,7 +19027,101 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/LocalFolderList"
+                  "$ref": "#/components/schemas/LocalFolderPage"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/local-bridge/folders/souls": {
+      "post": {
+        "tags": [
+          "local-bridge"
+        ],
+        "summary": "Add Folder Souls",
+        "description": "配對的人本人讓這些靈魂也能用這個資料夾（ADR-0375）。放寬，所以要當下驗證。",
+        "operationId": "add_folder_souls_v1_local_bridge_folders_souls_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocalFolderSoulsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalFolderSoulsResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/local-bridge/folders/souls/remove": {
+      "post": {
+        "tags": [
+          "local-bridge"
+        ],
+        "summary": "Remove Folder Souls",
+        "description": "配對的人本人不讓這些靈魂用這個資料夾；它們在那裡跑的停掉。只能縮小，不要求本人驗證。",
+        "operationId": "remove_folder_souls_v1_local_bridge_folders_souls_remove_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocalFolderSoulsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalFolderSoulsResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -19713,7 +19807,7 @@
           "local-bridge"
         ],
         "summary": "List Folders",
-        "description": "配對的人本人看小幫手開放了哪些資料夾（ADR-0330）。以小幫手主視窗為準。",
+        "description": "配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂用（ADR-0330、ADR-0375）。",
         "operationId": "list_folders_local_bridge_folders_get",
         "responses": {
           "200": {
@@ -19721,7 +19815,101 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/LocalFolderList"
+                  "$ref": "#/components/schemas/LocalFolderPage"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/local-bridge/folders/souls": {
+      "post": {
+        "tags": [
+          "local-bridge"
+        ],
+        "summary": "Add Folder Souls",
+        "description": "配對的人本人讓這些靈魂也能用這個資料夾（ADR-0375）。放寬，所以要當下驗證。",
+        "operationId": "add_folder_souls_local_bridge_folders_souls_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocalFolderSoulsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalFolderSoulsResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/local-bridge/folders/souls/remove": {
+      "post": {
+        "tags": [
+          "local-bridge"
+        ],
+        "summary": "Remove Folder Souls",
+        "description": "配對的人本人不讓這些靈魂用這個資料夾；它們在那裡跑的停掉。只能縮小，不要求本人驗證。",
+        "operationId": "remove_folder_souls_local_bridge_folders_souls_remove_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocalFolderSoulsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalFolderSoulsResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -28875,7 +29063,7 @@
         "title": "LocalFolderEntry",
         "description": "一個開放的資料夾（ADR-0330）。完整路徑只給配對的人看，不給模型、不寫日誌。"
       },
-      "LocalFolderList": {
+      "LocalFolderPage": {
         "properties": {
           "state": {
             "type": "string",
@@ -28896,7 +29084,7 @@
             "anyOf": [
               {
                 "items": {
-                  "$ref": "#/components/schemas/LocalFolderEntry"
+                  "$ref": "#/components/schemas/LocalFolderView"
                 },
                 "type": "array"
               },
@@ -28910,6 +29098,25 @@
             "type": "integer",
             "title": "Omitted",
             "default": 0
+          },
+          "remembered": {
+            "items": {
+              "$ref": "#/components/schemas/LocalFolderRemembered"
+            },
+            "type": "array",
+            "title": "Remembered"
+          },
+          "choices": {
+            "items": {
+              "$ref": "#/components/schemas/LocalSoulChoice"
+            },
+            "type": "array",
+            "title": "Choices"
+          },
+          "souls_unreadable": {
+            "type": "boolean",
+            "title": "Souls Unreadable",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -28917,8 +29124,36 @@
         "required": [
           "state"
         ],
-        "title": "LocalFolderList",
-        "description": "設定頁看的開放名單。只有 ``ok`` 時才有 ``folders``。"
+        "title": "LocalFolderPage",
+        "description": "設定頁看的：開放名單、誰能用、還能挑誰."
+      },
+      "LocalFolderRemembered": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "souls": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Souls"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "souls"
+        ],
+        "title": "LocalFolderRemembered",
+        "description": "現在沒有開放、但還記得給誰的；同一個路徑再開放就沿用."
       },
       "LocalFolderReport": {
         "properties": {
@@ -28966,6 +29201,99 @@
         ],
         "title": "LocalFolderReport",
         "description": "小幫手回報的開放名單（ADR-0330）。\n\n``instance`` 每次啟動不同；同一次啟動裡 ``revision`` 越大越新。"
+      },
+      "LocalFolderSoulsRequest": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Id"
+          },
+          "souls": {
+            "items": {
+              "type": "string",
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Souls"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "souls"
+        ],
+        "title": "LocalFolderSoulsRequest",
+        "description": "設定頁給或拿掉靈魂；資料夾用清單上的 ``id`` 指."
+      },
+      "LocalFolderSoulsResult": {
+        "properties": {
+          "still_stopping": {
+            "type": "integer",
+            "title": "Still Stopping",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "title": "LocalFolderSoulsResult",
+        "description": "拿掉之後還有幾個程式沒確認停下來（背景會一直送）."
+      },
+      "LocalFolderView": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "path": {
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Path"
+          },
+          "writable": {
+            "type": "boolean",
+            "title": "Writable"
+          },
+          "usable": {
+            "type": "boolean",
+            "title": "Usable"
+          },
+          "executable": {
+            "type": "boolean",
+            "title": "Executable",
+            "default": false
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Id"
+          },
+          "souls": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Souls"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "path",
+          "writable",
+          "usable",
+          "id",
+          "souls"
+        ],
+        "title": "LocalFolderView",
+        "description": "設定頁的一列：小幫手回報的，加上誰能用."
       },
       "LocalHelloRequest": {
         "properties": {
@@ -30354,6 +30682,32 @@
         ],
         "title": "LocalRunView",
         "description": "設定頁看的一個；``session_id`` 是 Touka 還記得的那段對話，重開過就沒有。"
+      },
+      "LocalSoulChoice": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "shared": {
+            "type": "boolean",
+            "title": "Shared",
+            "default": false
+          },
+          "missing_tools": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Missing Tools"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "LocalSoulChoice",
+        "description": "可以挑的靈魂。``shared``：還有別的擁有者，不能挑；``missing_tools``：還沒勾的本機工具."
       },
       "LoginRequest": {
         "properties": {

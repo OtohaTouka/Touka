@@ -17,6 +17,7 @@ from src.services.authorization_gateway import has_another_owner
 from src.services.local_bridge import ACTION_NEEDING_CONFIRM, ACTION_PREVIEW, get_local_bridge
 from src.services.local_bridge_pairing import get_local_pairing_store
 from src.services.local_bridge_results import failure_text
+from src.services.local_folder_access import files_state, pass_for_files
 from src.tools.contracts import validate_native_arguments
 from src.utils.local_bridge_gate import AVAILABILITY_OFFERED, local_files_availability
 from src.utils.local_bridge_signing import derive_decided_by
@@ -146,17 +147,23 @@ class LocalFilesPreviewer:
             pairing=pairing,
             online=bridge.online,
             has_other_owner=has_another_owner,
+            folders=files_state,
         )
         if pairing is None or availability != AVAILABILITY_OFFERED:
             return None
         validated, error = validate_native_arguments(LOCAL_FILES_TOOL, args)
         if error is not None:
             return None
+        soul = str(ctx.get("agent_id") or "")
+        may_use = pass_for_files(pairing.human_id, soul, validated)
+        if isinstance(may_use, str):
+            return may_use
         await announce()
         result = await bridge.submit(
             ACTION_PREVIEW,
             {"items": validated["items"], "reason": validated["reason"]},
-            str(ctx.get("agent_id") or ""),
+            soul,
+            guard=may_use,
         )
         if result.status != "ok":
             return failure_text(result)

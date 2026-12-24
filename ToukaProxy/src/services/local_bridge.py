@@ -95,6 +95,8 @@ CODE_NO_DECISION: Final = "no_decision"
 CODE_TIMED_OUT: Final = "timed_out"
 CODE_RESULT_UNKNOWN: Final = "result_unknown"
 CODE_PAIRING_CHANGED: Final = "pairing_changed"
+# 等的時候，這個靈魂被拿掉了那個資料夾（ADR-0375）；一定什麼都沒做
+CODE_FOLDER_TAKEN: Final = "folder_taken"
 
 ACTION_NEEDING_CONFIRM: Final = "propose"
 ACTION_PREVIEW: Final = "preview"
@@ -217,6 +219,7 @@ class _Job:
     deadline: float
     decision: LocalDecision | LocalRunDecision | None = None
     run: RunTicket | None = None
+    guard: Callable[[], bool] | None = None  # 這個靈魂還能不能用那個資料夾
     sent: bool = False
     asked: bool = False  # 小幫手問過了：跑程式只回答一次
     confirmed: bool = False
@@ -226,6 +229,11 @@ class _Job:
     def may_have_run(self) -> bool:
         """小幫手可能已經動手了，失敗時不能說沒事。"""
         return self.confirmed or (self.sent and self.action in _MUTATING_WITHOUT_CONFIRM)
+
+    @property
+    def refused(self) -> bool:
+        """還沒動手，而且靈魂已經不能用那個資料夾了。"""
+        return self.guard is not None and not self.may_have_run and not self.guard()
 
 
 @dataclass(frozen=True)
@@ -635,10 +643,12 @@ class LocalBridge:
         *,
         signer: Callable[[str], LocalDecision | LocalRunDecision] | None = None,
         run: RunTicket | None = None,
+        guard: Callable[[], bool] | None = None,
     ) -> LocalJobResult:
         """交一件工作給小幫手，等結果。呼叫端被取消時，小幫手下次輪詢會知道。
 
         ``signer`` 拿到這件工作的編號後蓋章（ADR-0317）；鑰匙不進通道。``run`` 只有跑程式才有。
+        ``guard`` 說這個靈魂還能不能用那個資料夾（ADR-0375），不能等別的。
         停止程式不受件數限制，也排在最前面。
         """
         stopping = action == ACTION_RUN_STOP
@@ -655,6 +665,7 @@ class LocalBridge:
             deadline=self._clock() + _touka_wait(action),
             decision=signer(job_id) if signer is not None else None,
             run=run,
+            guard=guard,
         )
         self._jobs[job.id] = job
         (self._queue.appendleft if stopping else self._queue.append)(job)
@@ -669,6 +680,16 @@ class LocalBridge:
         if self._jobs.pop(job.id, None) is not None and job.sent:
             self._cancelled.append(job.id)
             self._notify()
+
+    def withdraw_refused(self) -> None:
+        """名單改了：還沒動手、靈魂已經不能用的收回來；可能做了的照舊等結果。"""
+        for job in [one for one in self._jobs.values() if one.refused]:
+            self._refuse(job)
+
+    def _refuse(self, job: _Job) -> None:
+        job.result = _failure(CODE_FOLDER_TAKEN)
+        self._abandon(job)
+        self._notify()
 
     def _stalled_outcome(self, job: _Job) -> LocalJobResult | None:
         if self._clock() >= job.deadline:
@@ -692,6 +713,9 @@ class LocalBridge:
         """人按了核准。只有還等得到結果的搬移、刪除清單才回 True，回 False 就不能動手。"""
         job = self._waiting(job_id, generation, ACTION_NEEDING_CONFIRM)
         if job is None:
+            return False
+        if job.refused:
+            self._refuse(job)
             return False
         self._confirmed(job)
         return True

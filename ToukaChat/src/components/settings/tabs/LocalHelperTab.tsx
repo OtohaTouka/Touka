@@ -1,4 +1,4 @@
-import { Fragment, useState } from "react";
+import { Fragment, useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { HardDrive } from "lucide-react";
 import { toast } from "sonner";
@@ -28,6 +28,7 @@ export function LocalHelperTab() {
     const { status, failed, code, busy, createPairing, revokePairing } = useLocalHelper();
     const [pending, setPending] = useState<PendingAction>(null);
     const [refresh, setRefresh] = useState(0);
+    const reread = useCallback(() => setRefresh((value) => value + 1), []);
     const connected = status !== null && status.paired && status.online;
     const folders = useLocalHelperFolders(connected, refresh);
     const programFolder =
@@ -131,8 +132,8 @@ export function LocalHelperTab() {
                         {connected && !status.runs_programs && (
                             <p className="text-sm text-muted-foreground">{t("settings.local_helper_tab.cannot_run")}</p>
                         )}
-                        <LocalHelperFolders status={status} folders={folders} onChanged={() => setRefresh((value) => value + 1)} />
-                        <LocalHelperOpenFolder status={status} />
+                        <LocalHelperFolders status={status} folders={folders} onChanged={reread} />
+                        <LocalHelperOpenFolder status={status} onOpened={reread} />
                     </div>
                 )
             )}

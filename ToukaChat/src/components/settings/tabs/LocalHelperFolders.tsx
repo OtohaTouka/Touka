@@ -4,14 +4,15 @@ import { Button } from "@/components/ui/button";
 import { useLocalFolderRevoke, type RevokeOutcome } from "@/hooks/settings/useLocalFolderRevoke";
 import type { LocalHelperFolders as Folders } from "@/hooks/settings/useLocalHelperFolders";
 import type { ErrorCode } from "@/lib/error_codes";
-import type { LocalFolderEntry, LocalFolderList, LocalHelperStatus, LocalRevokeRequest } from "@/lib/types";
+import type { LocalFolderPage, LocalFolderView, LocalHelperStatus, LocalRevokeRequest } from "@/lib/types";
 import { LocalHelperFolderRow } from "./LocalHelperFolderRow";
+import { LocalRememberedFolders } from "./LocalRememberedFolders";
 
 const PREFIX = "settings.local_helper_tab.";
 const RESULT_PREFIX = `${PREFIX}revoke_result.`;
 
 // 清單以外的狀態各說一句；只有 ok 才有清單（ADR-0330）
-const LIST_STATE_MESSAGES: Record<Exclude<LocalFolderList["state"], "ok">, string> = {
+const LIST_STATE_MESSAGES: Record<Exclude<LocalFolderPage["state"], "ok">, string> = {
     offline: "folders_offline",
     waiting: "folders_waiting",
     stale: "folders_stale",
@@ -58,7 +59,7 @@ function revokeMessage(outcome: RevokeOutcome): Message {
 }
 
 interface Asking {
-    folder: LocalFolderEntry;
+    folder: LocalFolderView;
     change: LocalRevokeRequest["change"];
 }
 
@@ -105,6 +106,7 @@ export function LocalHelperFolders({ status, folders, onChanged }: LocalHelperFo
             <p className="text-xs text-muted-foreground">{t(`${PREFIX}folders_help`)}</p>
             {message && <p className="text-sm text-muted-foreground">{t(`${PREFIX}${message}`)}</p>}
             {list?.exposed && <p className="text-sm text-destructive">{t(`${PREFIX}folders_exposed`)}</p>}
+            {list?.souls_unreadable && <p className="text-sm text-destructive">{t(`${PREFIX}souls.unreadable`)}</p>}
             {list && shown.length === 0 && <p className="text-sm text-muted-foreground">{t(`${PREFIX}folders_empty`)}</p>}
             {list && shown.length > 0 && (
                 <ul className="space-y-2">
@@ -112,9 +114,11 @@ export function LocalHelperFolders({ status, folders, onChanged }: LocalHelperFo
                         <LocalHelperFolderRow
                             key={`${index}:${folder.path}`}
                             folder={folder}
+                            choices={list.choices ?? []}
                             canChange={!list.exposed}
                             disabled={pending}
                             onAsk={(change) => setAsking({ folder, change })}
+                            onSoulsChanged={onChanged}
                         />
                     ))}
                 </ul>
@@ -125,6 +129,7 @@ export function LocalHelperFolders({ status, folders, onChanged }: LocalHelperFo
             {list && list.omitted > 0 && (
                 <p className="text-xs text-muted-foreground">{t(`${PREFIX}folders_omitted`, { count: list.omitted })}</p>
             )}
+            {list && <LocalRememberedFolders remembered={list.remembered ?? []} onChanged={onChanged} />}
             {visible && asking && (
                 <div className="space-y-2">
                     <p className="text-sm text-foreground">

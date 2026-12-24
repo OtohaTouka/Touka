@@ -1,6 +1,6 @@
 """刪掉的靈魂留下、不該給同名新靈魂的設定與數字（ADR-0326）.
 
-依靈魂編號存放、靈魂刪掉後還留著的四樣：心跳排程（ToukaHeartbeat）、綁著它的 SNS 機器人
+依靈魂編號存放、靈魂刪掉後還留著的五樣：能用電腦上的哪些資料夾（ADR-0375）、心跳排程（ToukaHeartbeat）、綁著它的 SNS 機器人
 （``bots.json`` 與正在跑的 adapter）、身分設定（``identity_map.json`` 的 ``agent_overrides``）、統計
 （``data/stats/<編號>``）。各自的讀寫仍在原處（排程橋、``bot_service``、``permission_service``、
 ``resource_manager``），這裡只組合。看板歸 ``mission_boards``（ADR-0325）。舊對話的解除綁定在
@@ -8,7 +8,8 @@
 殘留的封存搬到 ``data/retired``（``resource_manager.retire_legacy_dir``）、殘留的個人空間刪掉
 （``soul_io.remove_soul_drive``），都在建立靈魂的最後一步（PR 3b，ADR-0328）。
 
-- 刪除靈魂：鎖內刪統計（``remove_stats_on_soul_delete``）；身分設定在取消註冊那步刪；取消註冊之後、
+- 刪除靈魂：鎖內刪統計（``remove_stats_on_soul_delete``）、從電腦上的資料夾名單拿掉
+  （``forget_folders_on_soul_delete``）；身分設定在取消註冊那步刪；取消註冊之後、
   還在鎖內解除舊對話的綁定（``release_sessions_on_soul_delete``；正常流程下重置已刪光，是安全網）；
   放開鎖之後 ``clean_up_after_delete``：機器人一律停用（不看名字有沒有人用），排程先確認名字仍然
   沒人用再刪，最後等停用的機器人停下來；沒清成的回給呼叫端列進 ``skipped``。
@@ -32,6 +33,7 @@ from src.core.exceptions import ErrorCode, ToukaException
 from src.services import mission_boards
 from src.services.bot_service import BotsDisabled, bot_service
 from src.services.heartbeat_schedule_bridge import HeartbeatScheduleBridge
+from src.services.local_folder_souls import get_local_folder_souls
 from src.services.permission_service import permission_service
 from src.services.resource_manager import resource_manager
 from src.utils import soul_io
@@ -81,16 +83,27 @@ def _remove_stats(identity: AgentIdentity) -> bool:
     return True
 
 
+async def forget_folders_on_soul_delete(identity: AgentIdentity) -> bool:
+    """刪除靈魂時（鎖內）從電腦上每個資料夾的名單拿掉；存不成回 False，建立同名靈魂時再清一次."""
+    try:
+        await get_local_folder_souls().forget_soul(identity)
+    except ToukaException:
+        logger.exception("❌ %s was not removed from the local folders", identity.agent_id)
+        return False
+    return True
+
+
 async def clear_for_new_soul(identity: AgentIdentity) -> None:
     """建立靈魂前清這個名字的舊排程、機器人、身分設定、統計、對話、檔案；呼叫端已判定名字沒人用.
 
-    排程清不掉（連不上、結果不明）丟原本的錯誤碼；機器人設定（讀不出來、寫不進去）、身分設定、
+    排程、能用的資料夾清不掉（連不上、結果不明、存不成）丟原本的錯誤碼；機器人設定（讀不出來、寫不進去）、身分設定、
     統計清不掉丟 ``SYSTEM_ERROR``；對話解除不了丟 ``SESSION_SAVE_FAILED``；封存搬不走、個人空間
     刪不掉丟 ``SOUL_VAULT_ERROR``。正在跑的機器人不論設定寫不寫得成都先停。丟出時靈魂什麼都還沒建。
     """
     removed = await _remove_schedules(identity)
     if removed:
         logger.info("🧹 Removed %d old schedule(s) of %s", removed, identity.agent_id)
+    await get_local_folder_souls().forget_soul(identity)
     disabled = bot_service.disable_bots_for(identity)
     await bot_service.stop_adapters(disabled.adapters)
     if not disabled.config_ok:

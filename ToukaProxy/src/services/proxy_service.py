@@ -21,6 +21,7 @@ from src.utils.async_db import SessionPersistenceError, session_service
 from ..middleware.layers.context import ContextLayer
 from ..middleware.layers.custom_model_layer import CustomModelLayer
 from ..middleware.layers.monitor import MonitorLayer
+from ..middleware.layers.local_folders import LocalFoldersLayer
 from ..middleware.layers.native_model_layer import NativeModelLayer
 from ..middleware.layers.skill import SkillLayer
 from ..middleware.layers.soul import SoulLayer
@@ -46,6 +47,7 @@ pipeline = ProxyPipeline([
     SoulLayer(),        # Level 1 靈魂注入
     SkillLayer(),
     ToolLayer(),
+    LocalFoldersLayer(),  # ADR-0375：這個靈魂能用電腦上的哪些資料夾
     DevChannelLayer(),  # ADR-0335：有沒看的開發者公告時附一行提醒（暫時功能）
 ])
 

@@ -563,6 +563,7 @@ async def delete_soul(
             raise ToukaException(ErrorCode.SOUL_VAULT_ERROR)
         # 統計（ADR-0326）：刪不掉不擋，列進 skipped；建立同名靈魂時會再清一次
         stats_removed = agent_leftovers.remove_stats_on_soul_delete(identity)
+        folders_forgotten = await agent_leftovers.forget_folders_on_soul_delete(identity)
         storage = soul_io.purge_soul_storage(soul_id)
         failed = _unregister_soul(identity)
         # 舊對話（ADR-0326 決定 10）：取消註冊之後、還在鎖內，只動本機資料庫。正常流程下重置已經
@@ -576,6 +577,8 @@ async def delete_soul(
     skipped = [f"{base}:{status}" for base, status in storage.items() if status != "removed"]
     if not stats_removed:
         skipped.append("stats")
+    if not folders_forgotten:
+        skipped.append("local_folders")
     if not sessions_released:
         skipped.append("sessions")
     skipped.extend(after_delete)

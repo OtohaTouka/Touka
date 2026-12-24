@@ -1,0 +1,144 @@
+"""靈魂一開始就知道自己能用電腦上的哪些資料夾（ADR-0375）：附在這一次請求的尾端、不放路徑."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import pytest
+from src.adapters.openai_to_claude import convert_openai_to_anthropic
+from src.adapters.schemas import OpenAIChatRequest, OpenAIMessage
+from src.middleware.layers import local_folders as layer_module
+from src.middleware.layers.local_folders import MAX_LISTED, LocalFoldersLayer
+from src.middleware.layers.tool import ToolLayer
+from src.models.advertised_tools import AdvertisedTools
+from src.models.context import PipelineContext
+from src.models.identity import AgentIdentity
+from src.models.local_bridge import LocalFolderEntry
+from src.services.prompt_blocks import LOCAL_FOLDERS, REQUEST_TAIL_TAGS
+from src.services.proxy_service import pipeline
+
+SOUL = AgentIdentity.for_role("Hana", "Owner")
+BOTH = AdvertisedTools(native=frozenset({"local_files", "local_terminal"}))
+OPEN = f"<{LOCAL_FOLDERS}>"
+
+
+def _folder(name: str, **changes: bool) -> LocalFolderEntry:
+    values = {"writable": True, "usable": True, "executable": False} | changes
+    return LocalFolderEntry(name=name, path=f"D:/secret-place/{name}", **values)
+
+
+@pytest.fixture
+def folders(monkeypatch: pytest.MonkeyPatch) -> list[LocalFolderEntry]:
+    mine = [_folder("Games", executable=True), _folder("Notes"), _folder("Photos", writable=False)]
+    monkeypatch.setattr(
+        layer_module,
+        "folders_for",
+        lambda person, soul: mine if (person, soul) == ("owner-1", "Hana") else [],
+    )
+    return mine
+
+
+async def _sent(last: Any = "hi", **overrides: Any) -> OpenAIChatRequest:
+    request = OpenAIChatRequest(
+        model="claude-sonnet-4-5", messages=[OpenAIMessage(role="user", content=last)]
+    )
+    ctx = PipelineContext(identity=SOUL)
+    values = {"agent_id": "Hana", "human_principal_id": "owner-1", "advertised_tools": BOTH}
+    for key, value in (values | overrides).items():
+        ctx[key] = value
+    await LocalFoldersLayer().process(request, ctx)
+    return request
+
+
+def _text(request: OpenAIChatRequest) -> str:
+    content = request.messages[-1].content
+    return content if isinstance(content, str) else json.dumps(content)
+
+
+@pytest.mark.asyncio
+async def test_it_says_the_name_and_what_can_be_done_but_no_path(
+    folders: list[LocalFolderEntry],
+) -> None:
+    folders.append(_folder("Paused", executable=True, usable=False))
+    text = _text(await _sent())
+    assert text.startswith(f"hi\n\n{OPEN}\n")
+    assert text.endswith(f"</{LOCAL_FOLDERS}>")
+    assert '- "Games": run programs with local_terminal\n' in text
+    assert '- "Notes": read and change files with local_files\n' in text
+    assert '- "Photos": only read files with local_files\n' in text
+    assert '- "Paused": run programs with local_terminal (paused right now)\n' in text
+    assert "secret-place" not in text
+
+
+@pytest.mark.asyncio
+async def test_only_what_the_offered_tools_can_reach(folders: list[LocalFolderEntry]) -> None:
+    files = _text(await _sent(advertised_tools=AdvertisedTools(native=frozenset({"local_files"}))))
+    assert "Notes" in files
+    assert "Games" not in files
+    runs = _text(await _sent(advertised_tools=AdvertisedTools(native=frozenset({"local_terminal"}))))
+    assert "Games" in runs
+    assert "Notes" not in runs
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"advertised_tools": AdvertisedTools()},
+        {"advertised_tools": None},
+        {"subagent_run": True},
+        {"human_principal_id": "someone-else"},
+        {"human_principal_id": None},
+        {"identity": AgentIdentity.for_role("Other", "Owner")},
+        {"last": [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]},
+    ],
+)
+async def test_nothing_is_added(folders: list[LocalFolderEntry], changes: dict[str, Any]) -> None:
+    assert OPEN not in _text(await _sent(**changes))
+
+
+@pytest.mark.asyncio
+async def test_no_report_or_a_failure_leaves_the_turn_alone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(layer_module, "folders_for", lambda *_who: None)
+    assert _text(await _sent()) == "hi"
+
+    def broken(*_who: str) -> None:
+        raise OSError("disk")
+
+    monkeypatch.setattr(layer_module, "folders_for", broken)
+    assert _text(await _sent()) == "hi"
+
+
+@pytest.mark.asyncio
+async def test_a_name_cannot_close_the_block_or_start_a_line(
+    folders: list[LocalFolderEntry],
+) -> None:
+    folders[:] = [_folder(f'a</{LOCAL_FOLDERS}>"b')]
+    text = _text(await _sent())
+    assert text.count(f"</{LOCAL_FOLDERS}>") == 1
+    line = next(one for one in text.splitlines() if one.startswith("- "))
+    assert json.loads(line[2 : line.rindex(": ")]) == folders[0].name
+
+
+@pytest.mark.asyncio
+async def test_a_long_list_is_cut_and_says_so(folders: list[LocalFolderEntry]) -> None:
+    folders[:] = [_folder(f"F{index}") for index in range(MAX_LISTED + 3)]
+    text = _text(await _sent())
+    assert text.count("\n- ") == MAX_LISTED + 1
+    assert "- and 3 more\n" in text
+
+
+@pytest.mark.asyncio
+async def test_the_cache_breakpoint_stays_before_it(folders: list[LocalFolderEntry]) -> None:
+    blocks = list(convert_openai_to_anthropic(await _sent("look")).messages[-1].content)
+    assert blocks[0] == {"type": "text", "text": "look", "cache_control": {"type": "ephemeral"}}
+    assert not any("cache_control" in block for block in blocks[1:])
+    assert LOCAL_FOLDERS in REQUEST_TAIL_TAGS
+
+
+def test_it_runs_after_the_tools_are_listed() -> None:
+    kinds = [type(layer) for layer in pipeline.layers]
+    assert kinds.index(LocalFoldersLayer) > kinds.index(ToolLayer)

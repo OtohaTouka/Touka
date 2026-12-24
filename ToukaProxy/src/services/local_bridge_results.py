@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Final
 from src.services import tool_errors
 from src.services.local_bridge import (
     CODE_BUSY,
+    CODE_FOLDER_TAKEN,
     CODE_NO_DECISION,
     CODE_OFFLINE,
     CODE_PAIRING_CHANGED,
@@ -37,6 +38,11 @@ _BRIDGE_FAILURES: Final[dict[str, tuple[str, str, str]]] = {
     CODE_PAIRING_CHANGED: (
         tool_errors.UPSTREAM_ERROR,
         "The local helper pairing changed while this request was waiting.",
+        DO_NOT_WORK_AROUND,
+    ),
+    CODE_FOLDER_TAKEN: (
+        tool_errors.PERMISSION_DENIED,
+        "The user no longer lets this soul use that folder, so nothing was done.",
         DO_NOT_WORK_AROUND,
     ),
     CODE_NO_DECISION: (
