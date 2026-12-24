@@ -366,11 +366,13 @@ def test_a_password_written_as_a_number_is_hidden() -> None:
 
 
 @pytest.mark.parametrize("for_export", [True, False])
-def test_a_folder_on_drive_h_is_not_a_header_flag(for_export: bool) -> None:
-    """``H:`` 開頭的路徑和別的磁碟一樣看得到；遮掉的話換電腦匯入時整台會被略過."""
-    entry = {"command": "H:\\node.exe", "args": ["H:\\mcp\\server.js", "--root", "H:/data"]}
-    out = mask_mcp_entry(entry | {"env": {"DATA_DIR": "H:\\data"}}, for_export=for_export)
-    assert out == entry | {"env": {"DATA_DIR": MASK if for_export else "H:\\data"}}
+@pytest.mark.parametrize("drive", ["C", "H"])
+def test_a_folder_on_any_drive_stays_visible(drive: str, for_export: bool) -> None:
+    """``H:`` 開頭的路徑不是 ``-H`` 標頭旗標；遮掉的話換電腦匯入時整台會被略過."""
+    folder = rf"{drive}:\work"
+    entry = {"command": rf"{folder}\node.exe", "args": [rf"{folder}\s.js", "-r", f"{drive}:/work"]}
+    out = mask_mcp_entry(entry | {"env": {"WORK_DIR": folder}}, for_export=for_export)
+    assert out == entry | {"env": {"WORK_DIR": MASK if for_export else folder}}
 
 
 def test_a_full_entry_keeps_everything_that_is_not_a_key() -> None:
