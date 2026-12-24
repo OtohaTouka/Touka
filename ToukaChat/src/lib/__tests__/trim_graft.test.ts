@@ -66,14 +66,16 @@ describe('graftOntoTrim（ADR-0302）', () => {
     expect(graftOntoTrim(trimmed(), broken, withNext('n7'))).toBeNull();
   });
 
-  it.each([['半截', '', true], ['全文', undefined, false]])('按停止時後端已經寫完又剪過：畫面上是%s', (_kind, content, refused) => {
+  it.each([['半截', ''], ['全文，步驟可能還停在執行中', undefined]])('按停止時後端已經寫完又剪過：不蓋掉。畫面上是%s', (_kind, content) => {
     const confirmed = base();
     delete confirmed.messages.messages.n7;
     confirmed.messages.messages.n6.childrenIds = [];
     confirmed.messages.currentId = 'n6';
     const local = base();
     local.messages.messages.n7 = { ...local.messages.messages.n7, generationStopped: true, ...(content !== undefined && { content }) };
-    expect(graftOntoTrim(trimmed(), confirmed, local) === null).toBe(refused);
+    expect(graftOntoTrim(trimmed(), confirmed, local)).toBeNull();
+    local.messages.messages.n7 = base().messages.messages.n7;
+    expect(graftOntoTrim(trimmed(), confirmed, local)).not.toBeNull();
   });
 
   it('逾時那條路：存檔最後是這一輪的文字版，畫面還沒確認過它，換成本機的富版', () => {

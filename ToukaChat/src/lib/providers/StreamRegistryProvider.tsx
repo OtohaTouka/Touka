@@ -209,6 +209,13 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
     return isSettled(state) ? undefined : state;
   }, [streams, isSettled]);
 
+  // 存好了（當下存好，或之後重新核對、換上存檔）就不再登記：留著會跟不上別處的下一輪，之後改標題時畫面也會跳回這一則
+  useEffect(() => {
+    if (Object.values(streams).some(isSettled)) {
+      commit(prev => Object.fromEntries(Object.entries(prev).filter(([, state]) => !isSettled(state))));
+    }
+  }, [streams, sessions, isSettled, commit]);
+
   // 完成時把最終樹寫回 session（沿用既有 useChatStream onDone 的寫回模式）
   // blockedText：hook 擋下的訊息（ADR-0292）；對話標題是用它開頭建的就一起換掉。
   const persistDone = useCallback(async (s: StreamState, terminal: SaveResult,
@@ -360,11 +367,11 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
       const hookBlocked = !cancelled && !brainNotice && (notifyHookBlocked(err) || notifyOldHome(err));
       // hook 擋下的這一輪從樹裡拿掉再存回去：之後心跳、摘要等讀存檔的地方都看不到它（ADR-0292）
       const blockedText = hookBlocked ? current.tree.messages[current.tree.messages[current.assistantMsgId]?.parentId ?? '']?.content : undefined;
-      // 被停止的標在回覆上（ADR-0318）；網路錯誤不標：不知道後端有沒有跑完
+      // 被停止的標在回覆上（ADR-0318）；網路錯誤不標：不知道後端有沒有跑完。自己按的先不動步驟，停好了再說
       const s = hookBlocked ? { ...current, tree: current.regeneratedFrom !== undefined
         ? dropBlockedReply(current.tree, current.assistantMsgId, current.regeneratedFrom)
         : dropBlockedTurn(current.tree, current.assistantMsgId) }
-        : cancelled ? { ...current, tree: markGenerationStopped(current.tree, current.assistantMsgId) } : current;
+        : cancelled ? { ...current, tree: markGenerationStopped(current.tree, current.assistantMsgId, !stopArrived) } : current;
       if (hookBlocked) onHookBlocked?.();
       commit(prev => ({ ...prev, [sessionId]: { ...s, settling: true, status: 'error' } }));
       if (!cancelled) {
@@ -374,14 +381,14 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
       // hook 或舊家擋下時後端什麼都沒存（請求在送模型前就被拒）：和沒有文字的完成一樣，由這裡把
       // 拿掉這一輪的樹照 revision 存回去；其他錯誤照舊不存，等人核對後再明示重試。
       // 停好了也一樣：後端不存被停止的那一則，由這裡存一次；沒停成的照舊等人核對（它可能還在做、之後自己存）
-      const notWritten = hookBlocked || (!s.incognito && cancelled && await stopArrived);
-      const result = notWritten
-        ? await persistDone(s, { status: 'skipped', reason: 'no_text' }, 'completed', hookBlocked ? blockedText ?? '' : undefined)
-        : await persistDone(s, unknownSave(), cancelled ? 'cancelled' : 'error');
+      const stopped = cancelled && !!(await stopArrived);
+      const ended = stopped ? { ...s, tree: markGenerationStopped(s.tree, s.assistantMsgId) } : s;
+      const result = hookBlocked || (stopped && !s.incognito)
+        ? await persistDone(ended, { status: 'skipped', reason: 'no_text' }, 'completed', hookBlocked ? blockedText ?? '' : undefined)
+        : await persistDone(ended, unknownSave(), cancelled ? 'cancelled' : 'error');
       if (ownsStream()) commit(prev => {
-        // 存好就不再登記：留著會跟不上別處的下一輪，之後改標題時畫面也會跳回這一則
-        if (isSaved(result)) { const next = { ...prev }; delete next[sessionId]; return next; }
-        return { ...prev, [sessionId]: { ...s, settling: true, status: 'error', persistence: result } };
+        if (s.incognito && isSaved(result)) { const next = { ...prev }; delete next[sessionId]; return next; }
+        return { ...prev, [sessionId]: { ...ended, settling: true, status: 'error', persistence: result } };
       });
     };
 

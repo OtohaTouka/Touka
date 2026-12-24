@@ -80,7 +80,7 @@ export function buildApiHistory<R extends string>(
     const interjections = neutralizedInterjections(m.interjections);
     const level = levels[i];
     const record = level ? renderToolRecord(m.steps, level,
-      { stopped: m.interrupted === true, dropped: m.stepsDropped }) : '';
+      { stopped: m.interrupted === true || m.generationStopped === true, dropped: m.stepsDropped }) : '';
     return buildApiMessage({
       role: m.role,
       content: m.id === userMsgId ? content

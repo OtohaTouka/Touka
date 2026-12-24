@@ -72,8 +72,8 @@ function isTrimOf(stored: Session, storedTree: TreeHistory, base: Session, baseT
   const last = kept[kept.length - 1];
   const mine = localTree.messages[last.id];
   const textReply = !baseTree.messages[last.id] && mine?.role === 'assistant';
-  // 按停止時後端其實已經寫完、存好了：畫面上的半截不能蓋掉全文
-  if (textReply && mine.generationStopped && mine.content !== last.content) return false;
+  // 按停止時後端其實已經寫完、存好了：畫面上停下來的那份不能蓋掉它
+  if (textReply && mine.generationStopped) return false;
   const shared = textReply ? kept.slice(0, -1) : kept;
   const basePath = trunk(baseTree);
   const offset = basePath.length - shared.length;

@@ -1,12 +1,13 @@
 /**
  * 按「停止」之後（ADR-0231 決定 6）：後端答應停好了，就由畫面把停下來的那一則存一次，不跳保存提示；
- * 還沒答應之前照樣顯示、不收下一則；沒送到的照舊提示。用真的兩個 Provider，假的只有伺服器。
+ * 還沒答應之前照樣顯示（核准卡還能按）、不收下一則；沒送到的照舊提示。用真的兩個 Provider，假的只有伺服器。
  */
 import React from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { toast } from 'sonner';
 import { clearAccessToken, setAccessToken } from '@/lib/connections';
+import { ERRORS } from '@/lib/error_codes';
 import i18n from '@/lib/i18n';
 import { DebugProvider } from '@/lib/providers/DebugProvider';
 import { SessionListProvider, useSessionList } from '@/lib/providers/SessionListProvider';
@@ -47,7 +48,7 @@ function fakeServer(stop: () => Promise<Response>) {
   let live: Record<string, unknown> | null = null;
   let push: (line: unknown) => void = () => {};
   const save = (sent: Stored & { revision: string }) => {
-    if (sent.revision !== `r${revision}`) return { status: 'failed', error_code: 1302 };
+    if (sent.revision !== `r${revision}`) return { status: 'failed', error_code: ERRORS.SESSION_SAVE_FAILED.id };
     stored = { messages: sent.messages };
     revision += 1;
     return { status: 'saved', representation: 'full', revision: `r${revision}` };
@@ -166,23 +167,32 @@ describe('按停止之後的保存', () => {
     ]);
   });
 
-  it('後端其實已經寫完、存了全文：不蓋掉，照舊提示', async () => {
+  it.each([
+    ['畫面上是半截：照舊提示', '前半和後半', 'failed'], ['畫面上也是全文：安靜換上存檔', '前半', 'saved'],
+  ])('後端其實已經寫完、存好了：不蓋掉。%s', async (_kind, full, status) => {
     const server = fakeServer(async () => json({ status: 'success' }));
     const { result } = await send();
     await act(async () => { server.say('前半'); });
     await waitFor(() => expect(result.current.registry.getStream('s1')?.aiText).toBe('前半'));
     const { tree, assistantMsgId } = result.current.registry.getStream('s1')!;
-    server.elsewhere({ ...tree, messages: { ...tree.messages, [assistantMsgId]: { ...tree.messages[assistantMsgId], content: '前半和後半' } } });
+    server.elsewhere({ ...tree, messages: { ...tree.messages, [assistantMsgId]: { ...tree.messages[assistantMsgId], content: full } } });
     await act(async () => { result.current.registry.stopStream('s1'); });
-    await waitFor(() => expect(result.current.list.getPersistence('s1')).toMatchObject({ status: 'failed' }));
-    expect(server.nodes()).toEqual([['user', 'hi', false], ['assistant', '前半和後半', false]]);
-    expect(warnings()).toContain('SESSION_SAVE_FAILED');
+    await waitFor(() => expect(result.current.list.getPersistence('s1')).toMatchObject({ status }));
+    expect(server.nodes()).toEqual([['user', 'hi', false], ['assistant', full, false]]);
+    expect(warnings()).toEqual(status === 'failed' ? expect.arrayContaining(['SESSION_SAVE_FAILED']) : []);
   });
 
-  it('存好之後不再登記這一輪：別處開的下一輪跟得上', async () => {
-    const server = fakeServer(async () => json({ status: 'success' }));
+  it.each([['當下存好', true], ['沒送到，之後換上存檔', false]])('存好之後不再登記這一輪，別處開的下一輪跟得上：%s', async (_when, arrived) => {
+    const server = fakeServer(async () => { if (!arrived) throw new TypeError('offline'); return json({ status: 'success' }); });
     const { result } = await send();
+    const { tree } = result.current.registry.getStream('s1')!;
     await act(async () => { result.current.registry.stopStream('s1'); });
+    if (!arrived) {
+      await waitFor(() => expect(result.current.list.getPersistence('s1')).toMatchObject({ status: 'unknown' }));
+      server.elsewhere(tree);
+      await act(async () => { await result.current.list.recheckSession('s1'); });
+      await act(async () => { await result.current.list.adoptStoredSession('s1'); });
+    }
     await waitFor(() => expect(result.current.list.getPersistence('s1')).toMatchObject({ status: 'saved', revision: 'r3' }));
     const before = server.messages();
     const last = before.currentId as string;
@@ -195,12 +205,20 @@ describe('按停止之後的保存', () => {
     await waitFor(() => expect(result.current.registry.getStream('s1')?.assistantMsgId).toBe('other'));
   });
 
-  it('沒送到：靈魂可能還在做、之後自己會存，所以不搶著存，照舊提示', async () => {
+  it('沒送到：靈魂可能還在做、之後自己會存，所以不搶著存，照舊提示；還在等的核准卡不收走', async () => {
     const server = fakeServer(async () => { throw new TypeError('offline'); });
     const { result } = await send();
+    const card = () => Object.values(result.current.registry.getStream('s1')?.tree.messages ?? {}).at(-1)?.steps?.[0];
+    await act(async () => {
+      server.event({ type: 'tool_approval_request', call_id: 'card', exec_id: 'e1', tool: 'write_file', args: {}, timeout: 300 });
+    });
+    await waitFor(() => expect(card()).toMatchObject({ status: 'awaiting_approval' }));
     await act(async () => { result.current.registry.stopStream('s1'); });
+    expect(card()?.notRun).toBeUndefined();
     await waitFor(() => expect(result.current.list.getPersistence('s1')).toMatchObject({ status: 'unknown' }));
     expect(server.nodes()).toEqual([['user', 'hi', false]]);
     expect(warnings()).toContain(i18n.t('hooks.use_chat_stream.stop_not_sent'));
+    expect(card()).toMatchObject({ status: 'awaiting_approval' });
+    expect(card()?.notRun).toBeUndefined();
   });
 });

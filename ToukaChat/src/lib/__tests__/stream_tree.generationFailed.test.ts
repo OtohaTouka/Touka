@@ -40,4 +40,17 @@ describe('markGenerationStopped', () => {
     expect(tree.messages.reply.generationStopped).toBeUndefined();
     expect(markGenerationStopped(tree, 'missing')).toBe(tree);
   });
+
+  it('真的停了才把沒做完的步驟標成沒做完；還不知道就不動，核准卡還能按', () => {
+    const steps = [
+      { id: 'busy', tool: 'exec', args: {}, status: 'running' as const },
+      { id: 'card', tool: 'write', args: {}, status: 'awaiting_approval' as const },
+    ];
+    const open = { ...tree, messages: { ...tree.messages, reply: { ...tree.messages.reply, steps } } };
+    const pressed = markGenerationStopped(open, 'reply', false).messages.reply;
+    expect(pressed).toMatchObject({ generationStopped: true, steps });
+    expect(markGenerationStopped(open, 'reply').messages.reply.steps).toEqual([
+      { ...steps[0], resultUnknown: true }, { ...steps[1], notRun: true },
+    ]);
+  });
 });

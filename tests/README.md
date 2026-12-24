@@ -99,7 +99,7 @@ tests/
 | `ToukaChat/src/lib/__tests__/stream_tree.regenerate.test.ts` | 重新產生沿用原本那則、被擋下只拿掉空回覆、就地改文字並拿掉工具步驟的位置 |
 | `ToukaChat/src/lib/providers/__tests__/ChatProvider.editRegenerate.test.tsx` | 這一輪那則怎麼來的由誰標：打字、編輯、重新產生、改 AI 的回覆（不送出） |
 | `ToukaChat/src/lib/providers/__tests__/StreamRegistryProvider.regenerate.test.tsx` | 送給後端的 `typed`、`edited_from`；重新產生不建新節點、被 hook 擋下還原；無痕不帶 |
-| `ToukaChat/src/lib/providers/__tests__/StreamRegistryProvider.stopSaved.test.tsx` | ADR-0231 決定 6：停好了存一次、答應之前不收下一則並說明、沒送到照舊提示；做到一半的步驟標法、後端已存全文時不蓋掉、存好後跟得上別處的下一輪 |
+| `ToukaChat/src/lib/providers/__tests__/StreamRegistryProvider.stopSaved.test.tsx` | ADR-0231 決定 6：停好了存一次、答應之前不收下一則並說明、沒送到照舊提示、核准卡不收走；做到一半的步驟標法、後端已存好時不蓋掉、存好（或之後換上存檔）後跟得上別處的下一輪 |
 | `ToukaChat/src/hooks/__tests__/useChatStream.appendPoint.test.tsx` | 下一則接在畫面上的最後一則：刪掉重新產生的回覆之後、心跳或別的視窗寫進來之後；「繼續」的提示懸空時接在被打斷那則；指定靈魂時照指定的送 |
 | `ToukaChat/e2e-real/regenerate-edit.spec.ts` | 實際驗證：送出、重新產生、刪掉新回覆再接著說、改 AI 的回覆、改自己的話，並核對沙盒資料庫裡的送出紀錄 |
 | `ToukaChat/e2e-real/cite-owner-message.spec.ts` | 實際驗證：在輸入框說過「以後都不用問」，之後靈魂引用那句、審查員看到完整原文並記下，聊天有提示、側欄看得到；Manual 與子代理看不到這個工具 |
