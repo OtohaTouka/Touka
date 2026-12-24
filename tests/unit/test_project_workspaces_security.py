@@ -870,6 +870,23 @@ async def test_one_failed_read_does_not_open_a_left_over_project(projects, monke
     assert 3 < which < 9
 
 
+async def test_a_new_project_is_not_called_a_missing_permission(
+    projects, fresh, monkeypatch, tmp_path
+):
+    """一般帳號新建專案時剛好有一次讀不到：照做或請他再試，不說成沒有權限."""
+    refused = []
+    for which in range(1, 40):
+        with monkeypatch.context() as patch:
+            opened = break_one_read(patch, which)
+            try:
+                await _save(f"new-{which}", str(tmp_path / "workspace" / "other"), who=PERSON)
+            except ToukaException as exc:
+                refused.append(exc.detail["code"])
+        if opened[0] < which:
+            break
+    assert set(refused) == {ErrorCode.SYSTEM_ERROR.value} and which < 39
+
+
 async def test_a_project_from_before_generations_can_be_deleted(projects):
     """剛還原 2026-12-15 以前的備份、還沒重開：沒有世代那兩欄也刪得掉."""
     async with get_async_db() as db:
