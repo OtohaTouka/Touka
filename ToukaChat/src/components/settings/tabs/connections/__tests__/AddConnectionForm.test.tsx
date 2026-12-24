@@ -89,6 +89,19 @@ describe('AddConnectionForm 換網址要重填金鑰（ADR-0361 決定 14 修訂
     expect(screen.getByRole('checkbox')).toBeEnabled();
   });
 
+  it('Touka Proxy 那一種：說明留空就不會改；換成別的供應商就照一般的說明', () => {
+    edit({ ...conn, provider: 'proxy', url: 'http://localhost:8000' });
+    setUrl('http://office.lan:8000');
+    const note = '金鑰留空的話，存著的網址和金鑰都不會變。要換網址，請把金鑰一起重填，或刪掉這一筆再新增。';
+    expect(screen.getByText(note)).toBeTruthy();
+    expect(screen.queryByText(NEEDED)).toBeNull();
+    Element.prototype.scrollIntoView = vi.fn();
+    fireEvent.keyDown(screen.getAllByRole('combobox')[0], { key: 'Enter' });
+    fireEvent.keyDown(screen.getByRole('option', { name: /LiteLLM/ }), { key: 'Enter' });
+    expect(screen.getByText(NEEDED)).toBeTruthy();
+    expect(screen.queryByText(note)).toBeNull();
+  });
+
   it('只差結尾斜線、大小寫、預設埠：不打開', () => {
     edit(conn);
     for (const tail of ['api.openai.com/v1/', 'API.OpenAI.com/v1', 'api.openai.com:443/v1']) {

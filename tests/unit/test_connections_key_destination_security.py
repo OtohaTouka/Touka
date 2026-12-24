@@ -163,6 +163,22 @@ def test_the_touka_entry_of_another_device_does_not_block_saving(
     assert saved(path) == {"proxy": seen | kept, "a": conn("a", OTHER_KEY, enabled=False)}
 
 
+@pytest.mark.parametrize(("key", "status"), [(MASK, 409), ("", 200)], ids=["masked", "empty"])
+def test_a_touka_entry_turned_into_another_provider_follows_the_general_rule(
+    path: Path, client: TestClient, key: str, status: int
+) -> None:
+    """新增表單的供應商預設就是 Proxy，之後才回來改的人：不能說存好了卻留著舊網址與舊金鑰."""
+    old = conn("a", KEY, provider="proxy", url="http://localhost:8000")
+    seed(path, old)
+    sent = conn("a", key, provider="litellm", url="http://litellm.lan:4000")
+
+    reply = client.post("/ui/connections", json=[sent])
+
+    assert reply.status_code == status, reply.text
+    assert saved(path) == {"a": old if status == 409 else sent}
+    assert status == 409 or reply.json()["keys_missing"] == ["Relay a"]
+
+
 def test_calling_an_entry_proxy_does_not_carry_its_key(path: Path, client: TestClient) -> None:
     """看的是存著的那一筆是不是 Proxy，不是送來的說法."""
     seed(path, conn("a", KEY))

@@ -225,7 +225,8 @@ export function AddConnectionForm({ onAdd, editing, onSave, onCancelEdit }: Prop
           )}
           {urlMoved && (
             <p role="note" className="text-xs text-status-warning pl-1">
-              {t('connections.edit.key_needed_hint')}
+              {t(editing?.provider === 'proxy' && newConnProvider === 'proxy'
+                ? 'connections.edit.proxy_needs_key_hint' : 'connections.edit.key_needed_hint')}
             </p>
           )}
         </div>

@@ -227,9 +227,9 @@ def test_masks_are_restored_and_the_unknown_ones_are_named() -> None:
     assert missing == ["D", "F"]
 
 
-@pytest.mark.parametrize("value", [f"Bearer {MASK}", f"{MASK}x", f"{MASK}{MASK}"])
+@pytest.mark.parametrize("value", [f"Bearer {MASK}", f"{MASK}x", f"{MASK}{MASK}", MASK[1:]])
 def test_dots_inside_a_value_are_never_taken_as_a_key(value: str) -> None:
-    """畫面給的是圓點，很容易只改前面幾個字就存：不能把圓點當成金鑰存進去."""
+    """畫面給的是圓點，很容易只改前面幾個字、多刪一個就存：不能把圓點當成金鑰存進去."""
     assert restore_masked({"A": value}, {"A": "a"}) == ({}, ["A"])
 
 

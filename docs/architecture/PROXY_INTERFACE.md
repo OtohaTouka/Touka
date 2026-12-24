@@ -1061,7 +1061,7 @@ edit_soul沿既有0-based/min50/protected delete，五個動作共用檔名與�
 - **端點**: `GET/POST /ui/connections`、`GET /ui/connections/status`
 - **N1/N2 fix**：全端點加入 `_require_connections_role()` dependency；只接受 `admin`（含代打）、`Debugger`（ADR-0377）。
 - **N9 fix**：`/status` 端點回傳消毒後的錯誤狀態（`"ok"` 或 `"connection_error"`），不回傳含 API key 的原始 exception string。
-- **金鑰只跟著原本的去處（ADR-0361 決定 14 修訂，2026-12-24）**：`POST /ui/connections` 收到遮罩而網址換了去處時，整份拒絕：409 `SECRET_REENTRY_REQUIRED`（1314），`detail.names` 列出所有要重填的連線。只差協定或主機的大小寫、結尾斜線、預設埠、網址裡的帳密，算同一個去處。Proxy 那一筆例外：每台裝置送來的是自己連 Touka 的網址，沒重填金鑰時（遮罩或空的都算）存著的網址與金鑰都不動、不拒絕。成功回 `ConnectionsSaved`（`status`、`keys_missing`）；`keys_missing` 是照樣存了但沒有金鑰的連線（找不到原值，或換了去處又留空）。
+- **金鑰只跟著原本的去處（ADR-0361 決定 14 修訂，2026-12-24）**：`POST /ui/connections` 收到遮罩而網址換了去處時，整份拒絕：409 `SECRET_REENTRY_REQUIRED`（1314），`detail.names` 列出所有要重填的連線。只差協定或主機的大小寫、結尾斜線、預設埠、網址裡的帳密，算同一個去處。Proxy 那一筆（存著的與送來的供應商都是 Proxy）例外：每台裝置送來的是自己連 Touka 的網址，沒重填金鑰時（遮罩或空的都算）存著的網址與金鑰都不動、不拒絕。成功回 `ConnectionsSaved`（`status`、`keys_missing`）；`keys_missing` 是照樣存了但沒有金鑰的連線（找不到原值，或換了去處又留空）。
 - **控制面／上游隔離（ADR-0208）**：`provider=proxy` 只代表 ToukaChat → ToukaProxy 控制面，
   不參與 Proxy 的模型探索。其他受管理 connection 才可建立模型上游路由。
 - **路由原子性（ADR-0208）**：自訂 endpoint＋key 只存在不可變 `CustomModelRoute` 記憶體
@@ -1071,7 +1071,7 @@ edit_soul沿既有0-based/min50/protected delete，五個動作共用檔名與�
   也一律回 422，不得被 Pydantic 當未知 extra 靜默忽略。JWT／refresh／LDH 行為不變。
 
 ### 1.7a 設定匯出／匯入與下載備份（ADR-0112、ADR-0108 的 2026-12-24 修訂）⭐
-- **`POST /system/settings/export`**（管理員、CSRF）：MCP 的環境變數（開關除外）、寫死的標頭，程式、參數與網址裡認得出來的金鑰，以及連線的金鑰都遮掉；Touka 不認得或型別寫錯的欄位不帶（MCP 與連線都是）。認不出來的短字串可能還在。`schema_version` 是 2，舊版 Touka 會拒收。明文與加密都記稽核，記的是登入的本人。
+- **`POST /system/settings/export`**（管理員、CSRF）：MCP 的環境變數（開關除外）、寫死的標頭，程式、參數與網址裡認得出來的金鑰，以及連線的金鑰都遮掉；Touka 不認得的欄位不帶（MCP 與連線都是），MCP 的環境變數、標頭、參數型別寫錯時也不帶。認不出來的短字串可能還在。`schema_version` 是 2，舊版 Touka 會拒收。明文與加密都記稽核，記的是登入的本人。
 - **`POST /system/settings/import`**（管理員、CSRF、套用時重打密碼）：會讓本機存好的金鑰換去處的那一筆整筆維持本機，列在 `warnings`，別筆照常；預覽（`dry_run`）與兩種模式都一樣。只要有開關以外的環境變數、寫死的標頭或認得出來的金鑰，就算存著金鑰。環境變數在檔案裡沒有值，維持本機現在的；不像金鑰的那幾個，名稱也列在 `warnings`。本機沒有那一筆、檔案裡的網址或參數又被遮住時不匯入，也列在 `warnings`。目標沒有值可補的環境變數與標頭列在 `skipped_secrets`（標頭寫成 `mcp:名稱:headers.標頭`）。
 - **`POST /system/backups/{filename}/download`**（管理員、CSRF）：請求多了必填的 `current_password`（登入密碼，驗登入的本人，代打時也是）；錯了回 403 `AUTH_REAUTH_FAILED`，在看檔名與加密之前。`passphrase` 至少 12 字。
 

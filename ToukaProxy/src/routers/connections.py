@@ -147,7 +147,7 @@ def _with_stored_keys(connections: list[ConnectionItem]) -> tuple[list[dict[str,
         typed = (c.apiKey or "").strip()
         masked = is_masked(typed)
         if masked or not typed:
-            if changed and "proxy" in (old.get("provider"), c.id):
+            if changed and all("proxy" in (p, c.id) for p in (old.get("provider"), c.provider)):
                 # 每台裝置送來的是自己連 Touka 的網址，也不一定知道有金鑰：不是要改存的
                 item |= {"url": old["url"], "apiKey": old["apiKey"]}
             elif masked:

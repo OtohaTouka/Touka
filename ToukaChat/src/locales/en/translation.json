@@ -247,7 +247,8 @@
       "cancel": "Cancel",
       "change_key_label": "Change API key",
       "key_kept_hint": "Keeping current key (check above to replace)",
-      "key_needed_hint": "The address changed, and the saved key does not go with it. Enter the key for the new address, or leave this empty if it needs none."
+      "key_needed_hint": "The address changed, and the saved key does not go with it. Enter the key for the new address, or leave this empty if it needs none.",
+      "proxy_needs_key_hint": "If you leave the key empty, the saved address and key both stay as they are. To change the address, enter the key again too, or delete this entry and add a new one."
     }
   },
   "common": {
