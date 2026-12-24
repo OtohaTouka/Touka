@@ -226,6 +226,7 @@
 - （已過時，2026-11-16 更正）子代理拿不到專案：ADR-0309 起子代理派出時用對話綁定的專案算一次、寫進子代理的 ctx，檔案工具看得到。
 - （2026-11-17 已修，ADR-0318 PR 2：子代理跟著那段對話的停止一起停）同步派子代理（沒列 `mission_tools` 的 `dispatch_subagent`，以及 `dispatch_subagent_group`）時按停止：子代理照樣跑完、花額度，結果收不回；留給可視性第二批（停止與逾時）兩個一起改（ADR-0316 PR 2 補記）。
 - YOLO 的串接指令（`;`、`&&`、`|` 等）：執行器判 ALLOW 不跳核准卡，終端的 `classify_command` 升成 CONFIRM 走舊 ToukaUI 通道，網頁聊天裡等於被擋（原本就有；ADR-0316 只把說法改成照實寫）。候選：執行器與終端用同一個判斷，有人在場時跳聊天核准卡。（2026-12-23，ADR-0371：執行器裡、可放寬的一輪，整條只看不改的串接已照跑；一般串接照跑〔C5〕在 C2 之後另開 PR，做法改成「完全認得的寫法才跑」。）
+- Auto 的動態 shell（ADR-0375）：`utils/dynamic_shell.py` 寫出每一種平常寫法，今天的底線與黑名單判每一種。要多收一種寫法就改允許名單，先加測試，再看 CI 的 bash 對照（`test_isolation_linux.py`）；不要改底線用的 `shell_parse.py`，也不要在這裡補底線的缺口（要補就補底線，兩邊一起變嚴）。候選：`$HOME`、`$PWD`、`<<-`、引號外的反斜線（`find -exec … \;`）；YOLO 要不要也能跑 heredoc 還沒決定。
 - 原生 `/v1/messages` 第一輪不清用戶端放在訊息上的快取斷點；system 有會變區塊（看板、舊摘要、沒連上的 MCP）時切成兩個斷點，用戶端帶兩個以上就超過 4 個、Anthropic 回 400（原本就有，ADR-0316 審查時發現）。候選：第一輪先把用戶端訊息斷點收斂到 1 個。
 - OpenAI 形狀的 system 內容是 list 時，`inject_openai_system` 的 `content += str` 會把字元一個個塞進 list，專案等說明會被默默丟掉（原本就有，以前是直接出錯；ADR-0316 審查時發現）。
 - 【推測】刪除靈魂的「不可刪」名單（`routers/souls.py` 的 `_UNDELETABLE_SOULS`）比對分大小寫；在不分大小寫的檔案系統（Windows 本機整合模式）上，`DELETE /v1/souls/debugagent` 可能刪到 DebugAgent 的資料夾（要 admin 密碼；原本就有，ADR-0287 審查時發現、範圍外）。

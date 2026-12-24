@@ -34062,6 +34062,11 @@
             "type": "boolean",
             "title": "Readonly Commands",
             "default": true
+          },
+          "dynamic_shell_review": {
+            "type": "boolean",
+            "title": "Dynamic Shell Review",
+            "default": true
           }
         },
         "additionalProperties": false,

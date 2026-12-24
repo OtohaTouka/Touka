@@ -14255,6 +14255,11 @@ export interface components {
              * @default true
              */
             readonly_commands: boolean;
+            /**
+             * Dynamic Shell Review
+             * @default true
+             */
+            dynamic_shell_review: boolean;
         };
         /**
          * ResetRetained
