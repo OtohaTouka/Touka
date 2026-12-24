@@ -2405,26 +2405,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/monitor/summary": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get System Monitor Summary
-         * @description 提供系統運行狀態的綜合彙整
-         */
-        get: operations["get_system_monitor_summary_v1_monitor_summary_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/health": {
         parameters: {
             query?: never;
@@ -2663,26 +2643,6 @@ export interface paths {
          * @description 讀取 proxy_payload.log 並解析為結構化 JSON。含實際請求 payload → 僅限三元組角色。
          */
         get: operations["get_proxy_payload_logs_logs_proxy_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/monitor/summary": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get System Monitor Summary
-         * @description 提供系統運行狀態的綜合彙整
-         */
-        get: operations["get_system_monitor_summary_monitor_summary_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -20164,26 +20124,6 @@ export interface operations {
             };
         };
     };
-    get_system_monitor_summary_v1_monitor_summary_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-        };
-    };
     health_check_health_get: {
         parameters: {
             query?: never;
@@ -20464,26 +20404,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_system_monitor_summary_monitor_summary_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
                 };
             };
         };

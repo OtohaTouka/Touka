@@ -36,7 +36,7 @@
 - 當下驗證（`authorization_gateway.require_fresh_verification`）：打開了本人驗證的人類，請求要帶標頭 `X-Touka-Step-Up: <票>`；沒有或不對回 403 `AUTH_STEP_UP_REQUIRED`（1122），`detail.step_up = {level: "fresh", digest}`。前端拿 `digest` 打 `POST /verify` 換票（120 秒、只能用一次、綁這處與這個請求的方法、路徑、查詢字串、`X-Agent-ID`、內容），再帶票原樣重送。沒打開的帳號照舊通過；有人打開時代理卡拒絕；表單或 multipart 請求拒絕（`VALIDATION_ERROR`）；還原進行中回 409 `AUTH_STEP_UP_UNAVAILABLE`。1a 只套在本人驗證自己的端點（換手機、重發恢復碼、關閉），其他端點 PR 2 套。
 - 錯誤碼：`AUTH_STEP_UP_FAILED`（1123，403：碼、登記憑證、密碼加恢復碼不對）、`AUTH_STEP_UP_LOCKED`（1124，429，`detail.retry_after` 秒）、`AUTH_STEP_UP_UNAVAILABLE`（1125，409：沒登記、還原中、認證金鑰下次重啟可能會變所以不能登記、解不開秘密）。開始登記時密碼錯是 `AUTH_REAUTH_FAILED`（1111）。
 - 帳號之間：有任何人打開了本人驗證時，`POST /admin/users`、`PATCH`／`DELETE /admin/users/{id}`、`POST /system/restore/run`、`POST /system/backups/{filename}/download`、`POST /admin/setup/apply`（任何欄位）、`POST /admin/setup/embedding/switch`、`POST /config/env`，執行的人類（Bearer 的使用者，admin 用 `X-Agent-ID` 代打時仍是 admin 自己）自己也要打開，否則 403 `AUTH_PERMISSION_DENIED`。沒有人打開時照舊。
-- 寫 `.env` 的鍵與值（`utils/env_line.py`）：`POST /config/env` 的鍵要是一般變數名稱；`POST /admin/setup/apply` 的欄位與 `/config/env` 的值不能有任何斷行字元（`str.splitlines` 會切的）或 NUL、不能以引號開頭、要寫得成 UTF-8；`embedding_model` 與 `POST /admin/setup/embedding/switch` 的 `model` 只收模型名稱（`名稱` 或 `擁有者/名稱`，字母、數字、`.`、`_`、`-`）。不合格回 422（值裡有孤立代理字元時框架的 422 回應寫不出來，會變成 500），什麼都不寫。
+- 寫 `.env` 的鍵與值（`utils/env_line.py`）：`POST /config/env` 的鍵要是一般變數名稱；`POST /admin/setup/apply` 的欄位與 `/config/env` 的值不能有任何斷行字元（`str.splitlines` 會切的）或 NUL、不能以引號或「`# `」（註解）開頭、不能有 `$` 或空白後面的 `#`、要寫得成 UTF-8；`embedding_model` 與 `POST /admin/setup/embedding/switch` 的 `model` 只收模型名稱（`名稱` 或 `擁有者/名稱`，字母、數字、`.`、`_`、`-`）。不合格回 422（值裡有孤立代理字元時框架的 422 回應寫不出來，會變成 500），什麼都不寫。
 - users.json：`RefreshSession` 多 `verified_at`、`step_up_failures`、`step_up_locked_at`、`step_up_lock_sec`、`recovery_attempts`、`recovery_window_start`、`fresh_ticket`；`User` 多 `step_up`。`UserOut` 不變（不帶出）。還原腳本解出 users.json 時清掉每處的 `verified_at`、`fresh_ticket` 與每個帳號的 `pending_totp`。
 - **PR 1b（通行密鑰、恢復、重新確認、關閉）**，同樣還沒掛：`POST /webauthn/register/begin` body `{current_password?}`（沒登記要密碼，已登記要當下驗證的票，最多 10 把）回 `WebAuthnRegistrationStart` `{options, pending_token, expires_in}`（`options` 是 `navigator.credentials.create()` 的 JSON）；`POST /webauthn/register/confirm` body `{pending_token, credential, name}` 回 `{enrolled, verified_at, recovery_codes?}`；`POST /webauthn/options` 回 `{options, expires_in}`（`navigator.credentials.get()`）；`POST /verify` 的 body 變成 `{method: "totp", code, digest?}` 或 `{method: "webauthn", credential, digest?}`，對應欄位剛好一個，否則 422；`POST /recovery/webauthn` body `{current_password, code}` 回 `WebAuthnRegistrationStart`；`POST /recovery/webauthn/retry` body `{pending_token}` 重拿選項；`POST /reconfirm/begin` body `{current_password, method, credential_id?}`（要票）回 `{reconfirm_token, expires_in, options?}`；`POST /reconfirm/confirm` body `{reconfirm_token, code}` 或 `{reconfirm_token, method: "webauthn", credential}` 回 `StepUpStatus`；`DELETE /webauthn/{credential_id}`、`DELETE /auth/step-up`（關閉）都要票、回 `StepUpStatus`。`DELETE /totp` 改成只移除 TOTP（之後沒有能用的方式才等於關閉）。
 - 1b 的行為：通行密鑰只能從 `http://localhost:網頁埠`（加上明列的 localhost 來源）用，`StepUpStatus.webauthn_origins` 列出來；核對失敗回 403 `AUTH_STEP_UP_FAILED`、不計入暫停；options、verify、`/webauthn/register/confirm`、`/recovery/webauthn/retry`、`/reconfirm/confirm` 合計每處 300 秒 20 次，超過 429 `AUTH_STEP_UP_LOCKED`。403 回應附的 `digest` 是行程內金鑰的 HMAC（含使用者與那一處），Proxy 重開後舊的對不上（回 403，重新驗證）；Proxy 要單一行程。恢復進行中、待確認的方式驗證回 409 `AUTH_STEP_UP_UNAVAILABLE`（不計次）。票作廢後方式組合若已改變（別處移除、恢復等），要票的端點回 403 `AUTH_STEP_UP_REQUIRED`（不附摘要），重新驗證再做。`StepUpStatus` 多 `methods`（`{type, id?, name?, created_at, last_used_at?, backed_up?, needs_reconfirm}`）、`usable`、`recovery_in_progress_until`、`recovery_codes_issued_at`、`webauthn_origins`。
@@ -207,7 +207,7 @@
 
 - 人類管理員用（admin 代打不算）：`POST /v1/local-bridge/pairing` 產生或換新配對碼，明文只回一次；`DELETE /v1/local-bridge/pairing` 解除；`GET /v1/local-bridge/status` 看狀態。寫入另查 CSRF Origin。
 - 小幫手用（標頭 `X-Touka-Local-Token`，只代表這條通道，不轉成身分）：`POST /v1/local-bridge/poll` 最多等 5 秒，回下一件工作、已取消的編號、主機掛載根；`POST /v1/local-bridge/jobs/{id}/confirm` 人按核准後問 Touka 還要不要做，不是 200 就不動手；`POST /v1/local-bridge/jobs/{id}/result` 回報結果。
-- 工具 `local_files`：`action` 是 `list`、`read`、`create_folder`、`create_file`、`propose`。只列給配對本人和靈魂的前景對話；無痕對話、靈魂有別的擁有者時不提供，靈魂有自己的工具清單時要勾了才有。小幫手沒開時工具不列，經 `<tool_availability>` 告訴配對本人。
+- 工具 `local_files`：`action` 是 `list`、`read`、`create_folder`、`create_file`、`propose`。只列給配對本人和靈魂的前景對話；無痕對話、靈魂有別的擁有者時不提供，靈魂有自己的工具清單時要勾了才有。小幫手沒開、靈魂有別的擁有者時工具不列，經 `<tool_availability>` 告訴配對本人原因。
 - 錯誤碼：`LOCAL_HELPER_INVALID_TOKEN`（401）、`LOCAL_HELPER_PROTOCOL_MISMATCH`（409）、`LOCAL_HELPER_JOB_GONE`（410）、`LOCAL_HELPER_RESULT_TOO_LARGE`（413）、`LOCAL_HELPER_NOT_PAIRED`（409）、`LOCAL_HELPER_NOT_PAIRED_HUMAN`（403）。
 - 請小幫手開放資料夾（2026-11-17，ADR-0320）：`POST /v1/local-bridge/open-requests`，body `{"path": "..."}`（1～1024 字、不能有控制字元，否則 422）。只給產生配對碼的人類管理員本人（別的管理員 403 `LOCAL_HELPER_NOT_PAIRED_HUMAN`、還沒配對 409 `LOCAL_HELPER_NOT_PAIRED`），一定要帶信任的 Origin（沒帶或不信任 403 `AUTH_PERMISSION_DENIED`）。小幫手一定跳視窗，回應最多等 150 秒：`{status: "opened"|"refused"|"error", code, name, writable}`；`opened` 才有名稱與權限，其他看 `code`（`not_opened`、`no_decision`、`not_openable`、`open_paused`、`bad_signature`、`needs_new_pairing`、`approval_busy`、`approval_cooldown`、`helper_offline`、`result_unknown`、`bad_result` 等；舊版小幫手回 `bad_request`）。關掉頁面不會撤回請求。
 - `settings.SANCTUARY_DATA_PATH`、`MEMORY_SYSTEM_SRC_DIR`、`HEARTBEAT_CONFIG_DIR`：compose 的掛載來源，只用來告訴小幫手哪裡不能開放。
@@ -222,7 +222,7 @@
   - 開放名單每筆多 `executable`（可以跑程式；一定可寫，否則 422），預設 `false`；設定頁「改成只能讀」時一併改成 `false`。小幫手 0.8.1 起（PR 3b）可能回報 `true`；收回時 Touka 照小幫手回報的 `removed` 更新清單（可以跑程式的資料夾不論請求哪種改法都整筆拿掉）。
   - 錯誤碼多 `LOCAL_HELPER_NEEDS_NEW_PAIRING`（409）、`LOCAL_HELPER_BAD_REQUEST`（400）、`LOCAL_HELPER_PAIRING_CHANGED`（409）。
 - 在使用者電腦上跑程式（2026-12-20，ADR-0353 PR 6a；協議版號不變，只給 0.17.0 以上的小幫手）：
-  - 工具 `local_terminal`：`run`（`folder`、`command`、`input`、`subfolder`）、`result`（`run`、`start`、`wait_seconds`）、`stop`（`run`）。只列給配對的人自己從網頁開始、自己的對話，而且有租約、有可以跑程式的資料夾；少後兩樣時經 `<tool_availability>` 告訴本人。不建網頁的審批卡，人的核准只在小幫手的視窗。
+  - 工具 `local_terminal`：`run`（`folder`、`command`、`input`、`subfolder`）、`result`（`run`、`start`、`wait_seconds`）、`stop`（`run`）。只列給配對的人自己從網頁開始、自己的對話，而且有租約、有可以跑程式的資料夾；少後兩樣，或靈魂有別的擁有者（先說這個）時，經 `<tool_availability>` 告訴本人；已經列出、這一輪中途才多了別的擁有者時，呼叫會收到 `shared_soul`。不建網頁的審批卡，人的核准只在小幫手的視窗。
   - 工作多四種動作：`run`（帶 `decision`：一次性號碼、指紋、誰決定的、章；`decided_by` 是 `auto_review`、`yolo` 或 `helper_prompt`，網頁按的不能用）、`run_output`、`run_stop`（不佔名額、排在最前面）、`run_presence`。
   - 確認 `POST /v1/local-bridge/jobs/{id}/confirm`：先看那件工作是哪一種。搬移、刪除照舊，不看本體的內容（不送，或任何 JSON 物件），回 `{"ok": true}`；`run` 要 `{nonce, helper_nonce}`（少一個或格式不對 400 `LOCAL_HELPER_BAD_REQUEST`），回 `{act, job, nonce, helper_nonce, start}`，原文的章在 `X-Touka-Local-Signature`。`start` 是 `true` 只會有一次，之後一律 `false`。
 - 租約與程式給設定頁看（2026-12-23，ADR-0353 PR 7a；協議版號不變，0.18.0 以上的小幫手才會回報）：
@@ -1064,7 +1064,7 @@ edit_soul沿既有0-based/min50/protected delete，五個動作共用檔名與�
 
 ### 1.10 觀測端點認證 (P22 fix) ⭐
 - `/logs`、`/logs/recent`、`/logs/proxy`、`/memory`、`/memory/list`、`/memory/health`、`/tools`、`/tools_stats`、`/system_logs` 均需帶有效 `Depends(get_verified_identity)`。
-- 僅 `/health`、`/system_health`、`/monitor` 列為公開（allowlist）。
+- 僅 `/health`、`/system_health` 列為公開（allowlist）。`/monitor/summary` 2026-12-24 移除，外部監控用 `/health`。
 
 ### 1.10b 韌性可觀察性 (Resilience Observability) — ADR-0078 ⭐
 - **`GET /v1/stats` 折入 `interrupted_runs`**：ToukaProxy 啟動時 `autonomy_service.scan_and_clear_interrupted()` 掃描各 agent `autonomy_log.json` 殘留的 `heartbeat_in_flight` 標記（上次當機/被關時未跑完的背景脈衝），供前端系統面板「上次有 N 件沒做完的事」通知（標題不分心跳或網頁那一輪，見 1.10b 的 `kind`；沿用 `daily_quota`/`background_activity` 的 fold 技巧，免改 openapi/api.ts）。
@@ -1149,7 +1149,7 @@ edit_soul沿既有0-based/min50/protected delete，五個動作共用檔名與�
 
 ### 啟動序列
 當 `ToukaProxy` 啟動時，會觸發 `ensure_system_bootstrap()`：
-1. **環境自癒**：自動從 `.env.example` 復原缺失的 `.env`。
+1. **環境自癒**：真正在用的 `.env`（`resolve_env_file_path()`）不存在時，從 `.env.example` 複製到根目錄。
 2. **配置自癒**：自動從 `config/*.json.example` 復原缺失的配置檔案。
 3. **法律稽核**：確保環境變數與進程操作僅限於白名單檔案中 (TID251)。
 
@@ -1306,7 +1306,7 @@ Touka 原生創建引擎將 **MCP 與 Skill 收斂為同一條創建流水線**�
 - **前端守衛**: 透過 `guard_env.ts` 攔截 `process.env` 與 `import.meta.env`，確保前端配置同樣遵循 SSOT 原則。
 - **自癒能力**: 支援 `.env` 自動發現與缺失配置自動復原。
 - **環境感知互斥載入 (ADR-0052)** ⭐：系統支援整合與解耦分開運行。當以大一統整合模式執行時，系統強制載入並統一讀取根目錄 `.env`；當分開獨立運行某個子專案時，強制載入並讀取子專案目錄下的 `.env`，不得混載或相互覆蓋。
-- **`.env` 寫入路徑 SSOT 與 `TOUKA_ENV_FILE` 覆寫（2026-07-02，ADR-0118，延伸 ADR-0052／禁令 38）** ⭐：`routers/config.py` 的 `POST /v1/config/env` 讀寫 `.env` 一律經 `src.config.resolve_env_file_path()`（SSOT），移除裸相對 `".env"`。`resolve_env_file_path()` 新增最高優先權環境覆寫 `TOUKA_ENV_FILE`（高於整合／獨立模式自動偵測）；`docker-compose.yml` 設 `TOUKA_ENV_FILE=/app/host_root/.env`（**ADR-0151**：`./:/app/host_root` 恆掛 compose 目錄＝compose `env_file` 讀取的同一 .env，與 `WORKSPACE_ROOT` **解耦**；舊制 `/app/workspace/.env` 綁 `WORKSPACE_ROOT`，指向 repo 以外即寫幽靈 .env）→ 精靈與自動生成的金鑰**跨容器重建持久化**並於重啟重新注入。寫入後 `apply_runtime_env()` 同步 `os.environ` ＋ settings ＋ 模組層 `src.config` 常數（免重啟即時生效）。
+- **`.env` 寫入路徑 SSOT 與 `TOUKA_ENV_FILE` 覆寫（2026-07-02，ADR-0118，延伸 ADR-0052／禁令 38）** ⭐：`routers/config.py` 的 `POST /v1/config/env` 讀寫 `.env` 一律經 `src.config.resolve_env_file_path()`（SSOT），移除裸相對 `".env"`。`resolve_env_file_path()` 新增最高優先權環境覆寫 `TOUKA_ENV_FILE`（高於整合／獨立模式自動偵測）；`docker-compose.yml` 設 `TOUKA_ENV_FILE=/app/host_root/.env`（**ADR-0151**：`./:/app/host_root` 恆掛 compose 目錄＝compose `env_file` 讀取的同一 .env，與 `WORKSPACE_ROOT` **解耦**；舊制 `/app/workspace/.env` 綁 `WORKSPACE_ROOT`，指向 repo 以外即寫幽靈 .env）→ 精靈與自動生成的金鑰**跨容器重建持久化**；只重開、沒重建時由 `config._use_env_file()` 讀回（空值、金鑰與嵌入模型，ADR-0151 修訂），容器建立時已經有的其他設定要重建容器才換。`POST /admin/setup/apply` 一次換掉整份檔，寫不進去回 500 `SYSTEM_ERROR`、檔案不變。寫入後 `apply_runtime_env()` 同步 `os.environ` ＋ settings ＋ 模組層 `src.config` 常數（免重啟即時生效）。
 - **設定介面換嵌入模型要先過確認規則（2026-11-15，ADR-0315）**：`POST /v1/config/env` 與 `POST /v1/admin/setup/apply` 只在這次寫入真的改了設定檔裡的嵌入模型時（用 dotenv 解析寫入前後的內容：`export`、空白、值裡夾換行都算；鍵名寫法不同的每一行各算一個模型，任何一個變了都算改到，寫完後不同寫法各寫各的模型時一律拒絕；沒有這行或值是空的當內建預設），在記憶工作者上用和精靈同一條規則評估；要確認時回 **409 `EMBEDDING_MODEL_SWITCH_NEEDS_CONFIRMATION`（1311）**，整筆不寫、`.env` 完全不變，請改用精靈（會先問）或手動改設定檔後重新啟動。評估在拿 `ENV_FILE_LOCK` 之前做；鎖內重讀設定檔，出現沒評估過的換法也拒絕。只存金鑰等不動模型的寫入不看記憶、照舊寫入。
 - **寫 `.env` 共用一把鎖（2026-10-28，ADR-0288）**：`POST /v1/config/env`、首裝精靈、密鑰持久化與切換嵌入模型（在記憶工作者上）寫 `.env` 時，讀改寫整段持 `src.config.ENV_FILE_LOCK`，同時寫不會互相蓋掉；只管 Proxy 這個行程。回應不變。
 - **`POST /v1/config/env` 寫入失敗錯誤消毒（2026-07-02，E#21 security）** ⭐：`update_env` 的 500 回應不再夾帶原始例外字串（移除 `error_output=str(e)`）；統一回乾淨的 `SYSTEM_ERROR`，詳情僅寫入 `logger.exception`。雖為 admin-only 端點，仍避免洩漏檔案系統路徑。
@@ -1409,7 +1409,7 @@ Touka 原生創建引擎將 **MCP 與 Skill 收斂為同一條創建流水線**�
 - **角色限制**: 僅限 `role="admin"` 的使用者存取。
 - **功能**:
     - `GET /status`: 回傳系統設定狀態摘要（`SetupStatus`）。欄位：`dispatch_token_is_default`、`auth_secret_persisted`、`api_keys_configured`、`is_admin_temp_password`、`data_path_is_default`、`workspace_root_is_default`（新增，見下 2026-07-02）、`embedding_model`。
-    - `POST /apply`: 將提供的設定值寫入 `.env`（使用 `python-dotenv set_key()`）。支援欄位：`dispatch_token`、`auth_secret`、`data_path`、`workspace_root`（新增，見下 2026-07-02）、`embedding_model`。`dispatch_token`／`auth_secret` 是歷來公開過的值時回 422、整份不寫（ADR-0254）。`embedding_model` 會換掉設定檔裡的模型而需要確認時回 409、整份不寫（ADR-0315）。
+    - `POST /apply`: 將提供的設定值寫入 `.env`：先算出整份新內容，再一次換檔（`merge_env_text`＋`replace_env_text`），全部存好或全部不變；寫不進去回 `SYSTEM_ERROR`。支援欄位：`dispatch_token`、`auth_secret`、`data_path`、`workspace_root`（新增，見下 2026-07-02）、`embedding_model`。`dispatch_token`／`auth_secret` 是歷來公開過的值時回 422、整份不寫（ADR-0254）。`embedding_model` 會換掉設定檔裡的模型而需要確認時回 409、整份不寫（ADR-0315）。
 - **實作**: `ToukaProxy/src/routers/setup.py` + `ToukaProxy/src/services/setup_service.py`。
 - **is_temp_password 欄位**: `UserRecord.is_temp_password`（`users.json` SSOT）首次啟動設為 `True`，`admin_update_user` 變更密碼後自動清除。
 

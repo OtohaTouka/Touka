@@ -30,12 +30,12 @@ def test_explicit_environment_never_uses_implicit_discovery(
     real_load = config_utils.load_dotenv
     calls: list[Path] = []
 
-    def owned_load(*, dotenv_path: str | Path | None = None) -> bool:
+    def owned_load(*, dotenv_path: str | Path | None = None, encoding: str) -> bool:
         assert dotenv_path is not None, "implicit environment discovery attempted"
         path = Path(dotenv_path)
         assert path == selected
         calls.append(path)
-        return real_load(dotenv_path=path)
+        return real_load(dotenv_path=path, encoding=encoding)
 
     monkeypatch.setattr(config_utils, "load_dotenv", owned_load)
     # The RED command protects collection; only after the safe seam exists may
@@ -62,7 +62,7 @@ def test_absent_or_empty_explicit_keeps_existing_initial_discovery(
     monkeypatch.setattr(config_utils, "load_dotenv", loader)
     monkeypatch.delenv("PYTHON_DOTENV_DISABLED", raising=False)
     config_utils.bootstrap_env()
-    loader.assert_called_once_with()
+    loader.assert_called_once_with(encoding="utf-8-sig")
 
 
 def test_no_explicit_keeps_bounded_three_level_fallback(
@@ -82,6 +82,6 @@ def test_no_explicit_keeps_bounded_three_level_fallback(
     monkeypatch.delenv("PYTHON_DOTENV_DISABLED", raising=False)
     config_utils.bootstrap_env()
     assert loader.call_args_list == [
-        call(),
-        *(call(dotenv_path=parent / ".env") for parent in candidates),
+        call(encoding="utf-8-sig"),
+        *(call(dotenv_path=parent / ".env", encoding="utf-8-sig") for parent in candidates),
     ]

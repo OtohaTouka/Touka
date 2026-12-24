@@ -39,6 +39,7 @@ from src.utils.local_bridge_gate import (
     AVAILABILITY_NO_LEASE,
     AVAILABILITY_OFFERED,
     AVAILABILITY_OLD_HELPER,
+    AVAILABILITY_SHARED_SOUL,
     LOCAL_TURN_KEY,
     LocalTurn,
     local_run_availability,
@@ -221,6 +222,12 @@ NOT_OFFERED: Final = refused(
     "local_terminal_unavailable",
     "Do not try another way to reach the user's computer.",
 )
+SHARED_SOUL: Final = refused(
+    "This soul has another owner, who can read its conversations, so it cannot use the user's "
+    "computer.",
+    "shared_soul",
+    "Ask the user to switch to a soul only they own. Do not try another way.",
+)
 NOT_CHECKED: Final = refused(
     "Touka could not check this request just now, so nothing was done.",
     "not_checked",
@@ -272,6 +279,8 @@ async def prepare_local_call(
     turn, identity = ctx.get(LOCAL_TURN_KEY), ctx.get("identity")
     if state == AVAILABILITY_HIDDEN or session_id is None:
         return NOT_OFFERED
+    if state == AVAILABILITY_SHARED_SOUL:  # 之前跑的也不給看輸出、停止
+        return SHARED_SOUL
     if state == AVAILABILITY_OLD_HELPER:  # 看輸出、停止它也看不懂
         return OLD_HELPER
     # 在等任何東西之前數：準備的期間人說了話，開始前才比得出來
