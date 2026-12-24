@@ -538,12 +538,16 @@ def test_import_forgets_old_records_of_newly_added_names(
     assert McpIsolationStore(tmp_path).record_for("files", _THIRD).state == "none"
 
 
+# 存著金鑰的那一台不會被匯入換掉（ADR-0112 D2 修訂）；來源的規則用沒有金鑰的來看。
+_KEYLESS = {k: v for k, v in _THIRD.items() if k != "env"}
+
+
 def test_import_keeps_records_of_existing_names_and_relies_on_bound(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    run = prepare_snapshot_import(monkeypatch, tmp_path, {"files": _THIRD})
-    _record(tmp_path, "files", "manual", _THIRD, paths=1)
-    changed = {**_THIRD, "args": ["-y", "@evil/files"]}
+    run = prepare_snapshot_import(monkeypatch, tmp_path, {"files": _KEYLESS})
+    _record(tmp_path, "files", "manual", _KEYLESS, paths=1)
+    changed = {**_KEYLESS, "args": ["-y", "@evil/files"]}
 
     run({"files": changed})
 
@@ -555,11 +559,23 @@ def test_import_keeps_records_of_existing_names_and_relies_on_bound(
 
 @pytest.mark.parametrize("mode", ["merge", "replace"])
 def test_import_env_change_revokes_origin_and_folders(tmp_path, monkeypatch, mode):
-    run = prepare_snapshot_import(monkeypatch, tmp_path, {"files": _THIRD})
-    _record(tmp_path, "files", "hub", _THIRD, paths=1)
-    run({"files": {**_THIRD, "env": {"GIT_SSH_COMMAND": "sh ./agent/script"}}}, mode=mode)
+    run = prepare_snapshot_import(monkeypatch, tmp_path, {"files": _KEYLESS})
+    _record(tmp_path, "files", "hub", _KEYLESS, paths=1)
+    run({"files": {**_KEYLESS, "env": {"GIT_SSH_COMMAND": "sh ./agent/script"}}}, mode=mode)
     assert _view(tmp_path, "files").effective_origin == "agent"
     assert _view(tmp_path, "files").usable_sandbox_paths == ()
+
+
+@pytest.mark.parametrize("mode", ["merge", "replace"])
+def test_import_leaves_a_server_with_a_key_and_its_record_alone(tmp_path, monkeypatch, mode):
+    run = prepare_snapshot_import(monkeypatch, tmp_path, {"files": _THIRD})
+    _record(tmp_path, "files", "hub", _THIRD, paths=1)
+    changed = {**_THIRD, "env": {"GIT_SSH_COMMAND": "sh ./agent/script"}}
+    result = run({"files": changed}, mode=mode)
+    assert _servers(tmp_path)["files"] == _THIRD
+    assert _view(tmp_path, "files").effective_origin == "hub"
+    assert len(_view(tmp_path, "files").usable_sandbox_paths) == 1
+    assert len(result["warnings"]) == 1
 
 
 @pytest.mark.parametrize("mode", ["merge", "replace"])

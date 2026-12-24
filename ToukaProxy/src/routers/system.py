@@ -166,6 +166,7 @@ class BackupDownloadRequest(BaseModel):
 
     # 此加密檔含全系統機密（.env／所有金鑰）→ 密碼短語下限拉高到 12（強過一般 8）。
     passphrase: str = Field(..., min_length=12, description="加密下載的密碼短語（≥12 字）")
+    current_password: str = Field(..., min_length=1, description="操作者密碼")
 
 
 # 即時加密為 CPU＋暫存磁碟密集；限制同時加密數，避免（admin 誤觸/併發）執行緒與暫存磁碟暴衝。
@@ -393,18 +394,22 @@ async def download_backup(
     filename: str,
     request: BackupDownloadRequest,
     http_request: Request,
+    current_user: Annotated[User, Depends(get_current_user)],
+    auth_service: Annotated[AuthService, Depends(get_auth_service)],
     _identity: AgentIdentity = Depends(_require_admin),  # noqa: B008
 ) -> FileResponse:
     """以密碼短語把備份即時加密成 WinZip-AES-256 zip 後串流下載（ADR-0108）。
 
     伺服器端明文 zip 永不以明文出網；下載產物可被 7-Zip/WinRAR 以密碼開啟。admin only。
     備份裡有認證金鑰與 users.json（能偽造登入卡、解開別人的驗證碼 App）：有人打開了本人驗證，
-    下載的管理員自己也要打開（ADR-0352）。
+    下載的管理員自己也要打開（ADR-0352）。另要重打登入密碼，驗的是登入的本人（ADR-0108 修訂）。
     """
     verify_origin(http_request)
     check_global_change(
         AuthService().get_all_users(), await acting_user_id(http_request, _identity)
     )
+    if not auth_service.verify_password(request.current_password, current_user.hashed_password):
+        raise ToukaException(ErrorCode.AUTH_REAUTH_FAILED)
     backup_dir = _get_backup_dir()
     zip_path = system_backup.is_listed_snapshot(filename, backup_dir)
     # 同 delete：只接受清單上的檔名、不得逃出 backups/。
@@ -413,7 +418,7 @@ async def download_backup(
     # CPU 密集（重壓縮＋加密）→ 移出事件迴圈，避免阻塞其他請求；並以號誌限制同時加密數。
     async with _DOWNLOAD_ENCRYPT_SEMAPHORE:
         enc_path = await run_in_threadpool(encrypt_backup_zip, zip_path, request.passphrase)
-    logger.warning("AUDIT: admin %s downloaded encrypted backup %s", _identity.agent_id, filename)
+    logger.warning("AUDIT: admin %s downloaded encrypted backup %s", current_user.id, filename)
     return FileResponse(
         enc_path,
         media_type="application/zip",
@@ -455,14 +460,17 @@ async def export_settings(
     http_request: Request,
     identity: AgentIdentity = Depends(_require_admin),  # noqa: B008
 ) -> Any:
-    """匯出可攜設定快照（admin）。零機密、零使用者資料（ADR-0112）。
+    """匯出可攜設定快照（admin）；不含使用者資料（ADR-0112）。
 
     預設回傳明文 JSON（可 git diff／審閱）；``encrypt=true`` 時以密語封成 AES-256 zip 串流下載。
-    唯讀、不洩漏機密（MCP env／連線金鑰已遮罩），故無密碼閘；POST 仍經 CSRF Origin 守衛。
+    唯讀、無密碼閘；POST 仍經 CSRF Origin 守衛。認得出來的金鑰都遮掉；認不出來的短字串可能還在，
+    分享前請看一遍。
     """
     verify_origin(http_request)
-    snapshot = build_snapshot(exported_by_user_id=identity.agent_id)
+    user_id = await acting_user_id(http_request, identity)  # 切成靈魂代打時也記本人
+    snapshot = build_snapshot(exported_by_user_id=user_id)
     if not request.encrypt:
+        logger.warning("AUDIT: admin %s exported settings snapshot (plain)", user_id)
         return snapshot
     if not request.passphrase:
         raise ToukaException(ErrorCode.VALIDATION_ERROR, detail_override="加密需提供密語（≥12 字）")
@@ -470,7 +478,7 @@ async def export_settings(
         enc_path = await run_in_threadpool(
             package_encrypted_snapshot, snapshot, request.passphrase,
         )
-    logger.warning("AUDIT: admin %s exported settings snapshot (encrypted)", identity.agent_id)
+    logger.warning("AUDIT: admin %s exported settings snapshot (encrypted)", user_id)
     return FileResponse(
         enc_path,
         media_type="application/zip",

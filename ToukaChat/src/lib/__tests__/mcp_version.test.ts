@@ -52,17 +52,52 @@ describe('hubEntryConfigKey／buildInstalledEntry（ADR-0192 補齊 ADR-0190 的
   it('後端說可以沿用時：保留既有 env、僅以新輸入覆蓋同名鍵', () => {
     const ours = { ...HUB, keeps_credentials: true };
     expect(buildInstalledEntry(ours, { DUP: 'fresh' }, KEYED).env).toEqual({ OLD: 'keep', DUP: 'fresh' });
-    expect(dropsOldCredentials(ours, { fetch: KEYED })).toBe(false);
+    expect(dropsOldCredentials(ours, { fetch: KEYED })).toBeNull();
+  });
+
+  it('只換參數（升版）：精選條目照舊帶金鑰', () => {
+    const upgraded = { ...HUB, keeps_credentials: true, args: ['mcp-server-fetch==2.0.0'] };
+    expect(buildInstalledEntry(upgraded, {}, KEYED).env).toEqual(KEYED.env);
+    expect(dropsOldCredentials(upgraded, { fetch: KEYED })).toBeNull();
+  });
+
+  const MOVED: [string, McpHubServerView, InstalledMcpConfig[string]][] = [
+    ['換了網址', REMOTE_HUB, { url: 'https://old.example/mcp', env: KEYED.env }],
+    ['本機換遠端', REMOTE_HUB, KEYED],
+    ['遠端換本機', HUB, { url: 'https://old.example/mcp', env: KEYED.env }],
+  ];
+  // ADR-0361 決定 14 修訂
+  it.each(MOVED)('%s：精選條目也不帶舊金鑰，工具限制與停用仍帶', (_name, server, old) => {
+    const ours = { ...server, keeps_credentials: true };
+    const installed = { ...old, enabled: false, enabled_tools: ['only_this'] };
+    const entry = buildInstalledEntry(ours, { DUP: 'fresh' }, installed);
+    expect(entry.env).toEqual({ DUP: 'fresh' });
+    expect(entry.enabled).toBe(false);
+    expect(entry.enabled_tools).toEqual(['only_this']);
+    expect(buildInstalledEntry(ours, {}, installed).env).toBeUndefined();
+    const config = { [hubEntryConfigKey(ours)]: installed };
+    expect(dropsOldCredentials(ours, config)).toBe('moved');
+    // 社群條目也換了位置時，說的是位置換了
+    expect(dropsOldCredentials(server, config)).toBe('moved');
+  });
+
+  it('同一個端點只差寫法、或舊的沒有金鑰：不提示', () => {
+    const ours = { ...REMOTE_HUB, keeps_credentials: true };
+    const same = { url: 'https://ACME.example/mcp/', env: { K: 'v' } };
+    expect(buildInstalledEntry(ours, {}, same).env).toEqual({ K: 'v' });
+    expect(dropsOldCredentials(ours, { 'acme-hosted': same })).toBeNull();
+    const noKeys = { url: 'https://old.example/mcp' };
+    expect(dropsOldCredentials(ours, { 'acme-hosted': noKeys })).toBeNull();
   });
 
   it.each([false, undefined])('後端沒說可以沿用（%s）：舊金鑰一個都不帶，要提示重填（ADR-0361 修訂）', (keeps) => {
     const theirs = { ...HUB, keeps_credentials: keeps };
     expect(buildInstalledEntry(theirs, { DUP: 'fresh' }, KEYED).env).toEqual({ DUP: 'fresh' });
     expect(buildInstalledEntry(theirs, {}, KEYED).env).toBeUndefined();
-    expect(dropsOldCredentials(theirs, { fetch: KEYED })).toBe(true);
-    expect(dropsOldCredentials(theirs, { other: KEYED })).toBe(false);
-    expect(dropsOldCredentials(theirs, { fetch: { command: 'uvx', env: {} } })).toBe(false);
-    expect(dropsOldCredentials(null, { fetch: KEYED })).toBe(false);
+    expect(dropsOldCredentials(theirs, { fetch: KEYED })).toBe('community');
+    expect(dropsOldCredentials(theirs, { other: KEYED })).toBeNull();
+    expect(dropsOldCredentials(theirs, { fetch: { command: 'uvx', env: {} } })).toBeNull();
+    expect(dropsOldCredentials(null, { fetch: KEYED })).toBeNull();
   });
 
   it.each([HUB, REMOTE_HUB])('更新不會把停用的打開；第一次安裝是啟用的', (server) => {

@@ -844,7 +844,8 @@ export interface paths {
          * @description 儲存外部 API 連線設定。(N1/N2 fix: requires admin/Debugger)
          *
          *     安全（write-only 金鑰）：收到遮罩佔位的 apiKey 代表「未變更」→ 以 id 對應、保留磁碟上
-         *     既有真值，遮罩值絕不落盤。真值或空字串則照常寫入（空＝清除/無金鑰）。
+         *     既有真值，遮罩值絕不落盤。真值或空字串則照常寫入（空＝清除/無金鑰）。網址換了去處時
+         *     不保留：整份拒絕並列出名稱，請使用者重填（Proxy 那一筆除外；ADR-0361 決定 14 修訂）。
          *
          *     SSRF 守衛：先驗證每個連線網址（拒絕 metadata/link-local 等受封鎖目標；自架/區網
          *     localhost/私網仍放行），在落盤前擋下不安全設定，避免日後發現/路由對其發請求。
@@ -900,7 +901,8 @@ export interface paths {
          * @description 儲存外部 API 連線設定。(N1/N2 fix: requires admin/Debugger)
          *
          *     安全（write-only 金鑰）：收到遮罩佔位的 apiKey 代表「未變更」→ 以 id 對應、保留磁碟上
-         *     既有真值，遮罩值絕不落盤。真值或空字串則照常寫入（空＝清除/無金鑰）。
+         *     既有真值，遮罩值絕不落盤。真值或空字串則照常寫入（空＝清除/無金鑰）。網址換了去處時
+         *     不保留：整份拒絕並列出名稱，請使用者重填（Proxy 那一筆除外；ADR-0361 決定 14 修訂）。
          *
          *     SSRF 守衛：先驗證每個連線網址（拒絕 metadata/link-local 等受封鎖目標；自架/區網
          *     localhost/私網仍放行），在落盤前擋下不安全設定，避免日後發現/路由對其發請求。
@@ -5109,7 +5111,7 @@ export interface paths {
          *
          *     伺服器端明文 zip 永不以明文出網；下載產物可被 7-Zip/WinRAR 以密碼開啟。admin only。
          *     備份裡有認證金鑰與 users.json（能偽造登入卡、解開別人的驗證碼 App）：有人打開了本人驗證，
-         *     下載的管理員自己也要打開（ADR-0352）。
+         *     下載的管理員自己也要打開（ADR-0352）。另要重打登入密碼，驗的是登入的本人（ADR-0108 修訂）。
          */
         post: operations["download_backup_v1_system_backups__filename__download_post"];
         delete?: never;
@@ -5153,10 +5155,11 @@ export interface paths {
         put?: never;
         /**
          * Export Settings
-         * @description 匯出可攜設定快照（admin）。零機密、零使用者資料（ADR-0112）。
+         * @description 匯出可攜設定快照（admin）；不含使用者資料（ADR-0112）。
          *
          *     預設回傳明文 JSON（可 git diff／審閱）；``encrypt=true`` 時以密語封成 AES-256 zip 串流下載。
-         *     唯讀、不洩漏機密（MCP env／連線金鑰已遮罩），故無密碼閘；POST 仍經 CSRF Origin 守衛。
+         *     唯讀、無密碼閘；POST 仍經 CSRF Origin 守衛。認得出來的金鑰都遮掉；認不出來的短字串可能還在，
+         *     分享前請看一遍。
          */
         post: operations["export_settings_v1_system_settings_export_post"];
         delete?: never;
@@ -5352,7 +5355,7 @@ export interface paths {
          *
          *     伺服器端明文 zip 永不以明文出網；下載產物可被 7-Zip/WinRAR 以密碼開啟。admin only。
          *     備份裡有認證金鑰與 users.json（能偽造登入卡、解開別人的驗證碼 App）：有人打開了本人驗證，
-         *     下載的管理員自己也要打開（ADR-0352）。
+         *     下載的管理員自己也要打開（ADR-0352）。另要重打登入密碼，驗的是登入的本人（ADR-0108 修訂）。
          */
         post: operations["download_backup_system_backups__filename__download_post"];
         delete?: never;
@@ -5396,10 +5399,11 @@ export interface paths {
         put?: never;
         /**
          * Export Settings
-         * @description 匯出可攜設定快照（admin）。零機密、零使用者資料（ADR-0112）。
+         * @description 匯出可攜設定快照（admin）；不含使用者資料（ADR-0112）。
          *
          *     預設回傳明文 JSON（可 git diff／審閱）；``encrypt=true`` 時以密語封成 AES-256 zip 串流下載。
-         *     唯讀、不洩漏機密（MCP env／連線金鑰已遮罩），故無密碼閘；POST 仍經 CSRF Origin 守衛。
+         *     唯讀、無密碼閘；POST 仍經 CSRF Origin 守衛。認得出來的金鑰都遮掉；認不出來的短字串可能還在，
+         *     分享前請看一遍。
          */
         post: operations["export_settings_system_settings_export_post"];
         delete?: never;
@@ -10471,6 +10475,11 @@ export interface components {
              * @description 加密下載的密碼短語（≥12 字）
              */
             passphrase: string;
+            /**
+             * Current Password
+             * @description 操作者密碼
+             */
+            current_password: string;
         };
         /**
          * BackupInfo
@@ -10819,6 +10828,22 @@ export interface components {
              * @default true
              */
             enabled: boolean;
+        };
+        /**
+         * ConnectionsSaved
+         * @description 存檔結果；``keys_missing`` 是照樣存了、但沒有金鑰的那幾條的名稱。
+         */
+        ConnectionsSaved: {
+            /**
+             * Status
+             * @default success
+             */
+            status: string;
+            /**
+             * Keys Missing
+             * @default []
+             */
+            keys_missing: string[];
         };
         /**
          * ContinueTurnRequest
@@ -17750,9 +17775,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: string;
-                    };
+                    "application/json": components["schemas"]["ConnectionsSaved"];
                 };
             };
             /** @description Validation Error */
@@ -17827,9 +17850,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: string;
-                    };
+                    "application/json": components["schemas"]["ConnectionsSaved"];
                 };
             };
             /** @description Validation Error */

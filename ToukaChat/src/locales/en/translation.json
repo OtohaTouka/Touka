@@ -246,7 +246,10 @@
       "save": "Save changes",
       "cancel": "Cancel",
       "change_key_label": "Change API key",
-      "key_kept_hint": "Keeping current key (check above to replace)"
+      "key_kept_hint": "Keeping current key (check above to replace)",
+      "key_needed_hint": "The address changed, and the saved key does not go with it. Enter the key for the new address, or leave this empty if it needs none.",
+      "proxy_needs_key_hint": "If you leave the key empty, the saved address and key both stay as they are. To change the address, enter the key again too, or delete this entry and add a new one.",
+      "proxy_switch_hint": "This is the Touka this browser is connected to. Saving switches to the new address and signs you out (you will be asked first). A key entered here does not go along; enter it again over there."
     }
   },
   "common": {
@@ -1030,6 +1033,7 @@
       "refresh_system_info": "Refresh System Info",
       "empty_state": "No connections created yet.",
       "saved": "Connections saved",
+      "keys_missing": "Saved, but these connections have no key: {{names}}. If they need one, edit them and enter it again.",
       "delete_confirm": "Delete connection \"{{name}}\"? Its saved API key will be removed.",
       "delete_confirm_label": "Delete",
       "proxy_switch_confirm": "Switch the backend to {{url}}? This account will be signed out on all devices for the current backend, and this browser will go to the login page.",
@@ -1124,6 +1128,7 @@
     },
     "mcp_server_form": {
       "errors": {
+        "name_taken": "Another MCP server already uses this name. Choose a different one.",
         "invalid_env_json": "Invalid env format. Make sure it is a valid JSON object (e.g. {\"KEY\": \"VAL\"}).",
         "invalid_headers_json": "Invalid headers format. Make sure it is a valid JSON object (e.g. {\"Authorization\": \"Bearer ${MY_TOKEN}\"})."
       },
@@ -1146,6 +1151,7 @@
       "headers_ph": "e.g. {\"Authorization\": \"Bearer ${MY_TOKEN}\"}",
       "env_label": "Env (JSON, optional)",
       "env_ph": "e.g. {\"API_KEY\": \"xxx\"}",
+      "keys_needed_hint": "You changed the name, the address or the connection type. Keys shown as dots are not carried over; replace the dots with the real values before saving.",
       "finish_edit_button": "Finish Editing",
       "add_button": "Add Manually",
       "cancel_button": "Cancel"
@@ -2656,9 +2662,10 @@
       "stats_free": "{{free}} MB free",
       "download_backup_aria": "Download backup {{filename}}",
       "download_title": "Download encrypted backup",
-      "download_body": "The backup contains .env and all API keys. Set a passphrase to encrypt it before download (at least 12 characters); you can then open it with 7-Zip / WinRAR using this passphrase. Keep it safe — if lost, the backup cannot be opened.",
+      "download_body": "The backup contains .env and all API keys. Set a passphrase to encrypt it before download (at least 12 characters); you can then open it with 7-Zip / WinRAR using this passphrase. Keep it safe — if lost, the backup cannot be opened. A large backup takes a while to encrypt; this window closes by itself when the download starts.",
       "download_passphrase_label": "Encryption passphrase",
       "download_passphrase_placeholder": "At least 12 characters",
+      "download_password_label": "Your login password",
       "download_action": "Encrypt & download",
       "download_success": "Encrypted backup download started",
       "download_failed": "Encrypted download failed",
@@ -2683,7 +2690,7 @@
     },
     "settings_snapshot": {
       "title": "Config Snapshot (Import / Export)",
-      "intro": "Export the system's tunable settings to a file, or import them to another instance / restore a known-good baseline. Config knobs only — no API keys, user data, or agent souls (distinct from System Backup / data export).",
+      "intro": "Export the system's tunable settings to a file, or import them to another instance / restore a known-good baseline. No user data or agent souls. Keys that can be recognised and MCP environment variables are masked: enter them again on another computer; on this one, importing keeps the current values (if this computer breaks, restore a system backup instead). A short key that cannot be recognised may still be there: read the file before you share it.",
       "export_heading": "Export current settings",
       "export_button": "Export",
       "export_success": "Config snapshot download started",
@@ -2707,7 +2714,7 @@
       "backup_made": "✅ Pre-import backup created (restore from the backups list if needed)",
       "applied_count": "Sections covered: {{count}}",
       "requires_restart": "⚠️ These sections need a restart to fully take effect: {{sections}}",
-      "skipped_secrets": "These secrets were not imported and need manual entry: {{items}}"
+      "skipped_secrets": "These values were not imported and need manual entry: {{items}}"
     },
     "vault_dashboard": {
       "health": {
@@ -2928,6 +2935,7 @@
       "configure_api_credentials": "Configure API Credentials (isolated)",
       "env_input_placeholder": "Enter {{req}}...",
       "credentials_dropped": "A server with this name is already installed. This entry comes from the community, so the keys you entered before are not carried over. If it needs keys, enter them again, or it may not connect after the update.",
+      "credentials_moved": "This entry now connects to a different address, so the keys you entered before are not carried over. If it needs keys, enter them again, or it may not connect after the update.",
       "command_review": "Command Review",
       "endpoint_review": "Endpoint Review",
       "button_later": "Maybe Later",
@@ -3516,7 +3524,9 @@
       "unreadable_at": "\"{{file}}\" cannot be understood (at: {{where}}), so nothing was changed. Fix the file, or move it elsewhere and restart Touka to rebuild it from the template (keys must be entered again).",
       "unavailable": "The settings file cannot be read or written right now (another program may be using it, or permission is missing). Try again later; if it keeps happening, the backend log says which file.",
       "embedding_switch_needs_confirmation": "This embedding model change would stop semantic search on existing memories, so nothing was saved. Use the setup wizard (it asks first), or edit EMBEDDING_MODEL in .env and restart (with Docker, recreate the container; change the environment variable instead only if it sets the model and TOUKA_ENV_FILE is not set).",
-      "value_rejected": "Nothing was saved: a value cannot contain $, a # after a space, or a line break, and cannot start with a quote or \"# \"."
+      "value_rejected": "Nothing was saved: a value cannot contain $, a # after a space, or a line break, and cannot start with a quote or \"# \".",
+      "secret_reentry": "The address, name or program changed, so the saved keys were not carried over. Enter the keys again, then save. Nothing was saved this time.",
+      "secret_reentry_for": "\"{{names}}\": the address, name or program differs from the saved one, so the saved keys were not carried over. Enter the keys again, then save. If you did not change these, reload the page and try again. Nothing was saved this time."
     },
     "resource": {
       "not_found": "The requested resource was not found"

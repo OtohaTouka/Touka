@@ -171,7 +171,7 @@ ADR-0293 移除個人空間的備援 I/O：`MemoryManager.get_personal_drive_dir
 | `routers/tools_approval.py` | approve_tool_call, reject_tool_call, cancel_tool_interaction | `B008` | 🔴 不可修復 | hitl-unification H2／ADR-0205：統一審批／MRTR 解算端點的 get_verified_identity 依賴注入（Guard #24 合規；is_human 硬性閘在函式體） |
 | `routers/stats.py` | get_legacy_sync_stats, trigger_legacy_sync | `IDENTITY_SSOT` | 🔴 不可修復 | FastAPI 路由層：`agent_id: str` 為 URL path 參數；`AgentIdentity.from_str()` 轉換在函式體內完成，is_owner() 執行授權驗證 |
 | `routers/stats.py` | import 區 | `TC002` | 🔴 不可修復 | ADR-0082：`Request` 用於 `/stats` 端點簽名取 `app.state.dispatch_supervisor`；FastAPI DI 需執行期型別（同 heartbeat.py / dispatch_callback.py 慣例） |
-| `routers/system.py` | get_sliding_window_config, update_sliding_window_config, run_restore (get_current_user + auth_service 密碼閘), backup_stats, delete_backup, download_backup, get_backup_schedule, update_backup_schedule, export_settings, import_settings (get_current_user + auth_service 密碼閘) | `B008` | 🔴 不可修復 | FastAPI 依賴注入專用模式，Depends() 置於參數預設值（軌1 Phase 1：還原密碼閘/刪除/統計；Phase 2：加密下載；Phase 3：排程讀寫端點；ADR-0112：設定快照匯出/匯入端點） |
+| `routers/system.py` | get_sliding_window_config, update_sliding_window_config, run_restore (get_current_user + auth_service 密碼閘), backup_stats, delete_backup, download_backup, get_backup_schedule, update_backup_schedule, export_settings, import_settings (get_current_user + auth_service 密碼閘) | `B008` | 🔴 不可修復 | FastAPI 依賴注入專用模式，Depends() 置於參數預設值（軌1 Phase 1：還原密碼閘/刪除/統計；Phase 2：加密下載，登入密碼閘用 Annotated、不加豁免；Phase 3：排程讀寫端點；ADR-0112：設定快照匯出/匯入端點） |
 | `models/sliding_window.py` | keep_must_be_positive, upper_must_exceed_keep | `TRY003` | 🟢 已修復 | 已重構為專屬例外 SlidingWindowValidationError |
 
 ### MCP OAuth 基礎設施（ADR-0206）

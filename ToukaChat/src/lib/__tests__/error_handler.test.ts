@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { getCollisionMessage, getErrorMessage } from '../error_handler';
+import { getCollisionMessage, getConfigProblem, getErrorMessage } from '../error_handler';
 
 // C2（soul-crud repair）：ToukaException 的實際 wire 形狀是 FastAPI 再包一層 detail —
 // {"detail": {"code","id","message","i18n"}}。修復前 getErrorMessage 只在頂層找 id，
@@ -67,6 +67,32 @@ describe('Auto reviewer error codes 1118–1120 have translations (ADR-0246 U2c-
     expect(en.error.auth.auto_review_denied).toBe('The Auto reviewer refused this action');
     expect(en.error.auth.auto_review_headless_terminal).toBe('Terminal commands do not run in Auto mode while no one is present');
     expect(en.error.auth.auto_review_unavailable).toBe('This action needs a human decision and no one is present');
+  });
+});
+
+describe('getConfigProblem — 換了去處要重填金鑰（ADR-0361 決定 14 修訂）', () => {
+  const refused = (extra: object = {}) => new Response(JSON.stringify({ detail: {
+    code: 'SECRET_REENTRY_REQUIRED', id: 1314, message: 'x', ...extra,
+  } }), { status: 409 });
+
+  it('後端給了名稱：訊息說出是哪幾個，名稱照原樣顯示', async () => {
+    const msg = await getConfigProblem(refused({ names: 'My <API> & Co, 第二個' }));
+    expect(msg).toBe('「My <API> & Co, 第二個」的網址、名稱或程式和原本的不同，'
+      + '存好的金鑰不會自動跟過去。請把金鑰重新填一次再存；'
+      + '如果你沒有改這些，請重新整理頁面再試。這次沒有存檔。');
+  });
+
+  const NO_NAMES = [{}, { names: '' }, { names: ['a'] }];
+  it.each(NO_NAMES)('沒有名稱（%o）：用一般訊息，不是代碼', async (extra) => {
+    expect(await getConfigProblem(refused(extra)))
+      .toBe('網址、名稱或程式改了，存好的金鑰不會自動跟過去。'
+        + '請把金鑰重新填一次再存。這次沒有存檔。');
+  });
+
+  it('英文也有這兩句', async () => {
+    const en = (await import('@/locales/en/translation.json')).default;
+    expect(en.error.config.secret_reentry).toContain('Nothing was saved');
+    expect(en.error.config.secret_reentry_for).toContain('{{names}}');
   });
 });
 

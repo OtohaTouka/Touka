@@ -34,6 +34,7 @@
 15. **假伺服器撐得比客戶端久，MCP 斷線不連帶（2026-12-04，維護者核准第 151 項第 3 題甲：只改測試）**：PR #220 的第一次執行有 3 條 MCP 測試一起紅，後端紀錄 `MCP 連線中斷 server=e2e：ReadError`，重跑全綠。原因是閒置切斷的時間對撞：產品的 HTTP 客戶端閒置 5 秒丟連線，uvicorn 與 Node 的伺服器預設也是 5 秒，而伺服器從送完回應就開始計時、比客戶端早一點；客戶端剛好拿伺服器已經關掉的連線送請求，就收到 ReadError（Windows 多半是 RemoteProtocolError）。MCP 客戶端把它往外拋，整條連線結束；產品不自動重連，之後的 MCP 測試全部失敗。只用 uvicorn＋httpx 的本機實驗：閒置 0.2 秒、請求間隔 0.2 秒時 300 次錯 63 次，閒置 600 秒時 0 次。
     - 假 MCP、假模型、hook 接收端的閒置時間都設成 1 小時，永遠是客戶端先丟連線；`tests/lint/test_e2e_real_contract.py` 釘住三處都至少 60 秒。
     - 2026-12-15 補上測試用的 Touka 後端（維護者核准第 219 項甲：只改測試）：PR #270 重跑時 `local-helper.spec.ts` 的 `/poll` 出現 `socket hang up`。Playwright 的請求連線整趟共用、自己不會先丟，那條測試兩次請求大約隔 5 秒，對上 uvicorn 預設的 5 秒（從機制推論並在本機重現，沒有看那次的紀錄檔）。`serve_real_backend.py` 也設成 1 小時，比整趟執行長；`tests/lint/test_e2e_real_contract.py` 釘住它不短於 workflow 的時間上限（40 分鐘）。沒有改用請求重試，重試會蓋掉真的斷線。
+    - 2026-12-24 測試用的 Touka 後端不再把 harness 的輸入管線傳給它開的程式：Windows 上，系統備份的腳本一啟動就會等那條管線，備份永遠做不完。只改測試，產品沒有這條管線。
     - 假 MCP 多一個只給測試用的斷線開關（`/control/abort-next`，只綁本機）：下一個帶 id 的 MCP 請求（可只限 `tools/call`）在回應前把那條連線硬斷，重現產品的失聯。
     - 用 MCP 的測試開頭呼叫 `ensureMcpConnected`（`lib/mcp.ts`）：連著就不做事；只有確實是連線斷了（`backend.log` 多了斷線紀錄而且狀態是 error）才按重新啟動，並寫一行到輸出資料夾的 `mcp-reconnects.log`、印到 stderr、加註記；清單是空的、開機沒連上、斷路器開著或其他錯誤，一律讓測試失敗。只看斷線紀錄、不看 `last_error`：工具呼叫中途斷線時，工具失敗的錯誤可能比斷線的晚寫進去。
     - 隔離只擋連帶：真的又斷線時，斷在用 MCP 的測試裡，那一條照樣紅；斷在不用 MCP 的測試裡，只會留下一筆 `reconnect`，CI 照樣綠、要看產物才知道。算「連續 20 次沒有因為不穩而失敗」（決定 8）時，`mcp-reconnects.log` 裡有不是 `mcp-recovery.spec.ts` 的 `reconnect` 紀錄，那次也算一次不穩。〔2026-12-04 修訂：重連紀錄看不到斷在最後一支 MCP 測試之後的斷線，改數 `backend.log` 的斷線行，見決定 17、18。〕

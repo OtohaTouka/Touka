@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import React from 'react';
 import { McpInstallModal } from '../McpInstallModal';
+import type { dropsOldCredentials } from '@/lib/mcp_version';
 
 const SERVER = {
   id: 'official-fetch',
@@ -20,7 +21,8 @@ const REMOTE_SERVER = {
   env_requirements: ['MCP_AUTHORIZATION'],
 } as never;
 
-function renderModal(server: never, dropsCredentials = false) {
+type Dropped = ReturnType<typeof dropsOldCredentials>;
+function renderModal(server: never, dropsCredentials: Dropped = null) {
   return render(
     <McpInstallModal
       isOpen
@@ -48,11 +50,18 @@ describe('McpInstallModal 安全警示對等', () => {
 
 describe('McpInstallModal：舊金鑰不會沿用時要說（ADR-0361 修訂）', () => {
   it('只在真的不會沿用時提示', () => {
-    const { unmount } = renderModal(REMOTE_SERVER, true);
-    expect(screen.getByRole('note')).toHaveTextContent('先前填的金鑰不會沿用');
+    const { unmount } = renderModal(REMOTE_SERVER, 'community');
+    expect(screen.getByRole('note')).toHaveTextContent('這個項目由社群提供，先前填的金鑰不會沿用');
     unmount();
     renderModal(REMOTE_SERVER);
     expect(screen.queryByRole('note')).toBeNull();
+  });
+
+  it('連線位置換了：說的是這個原因，不是「由社群提供」', () => {
+    renderModal(REMOTE_SERVER, 'moved');
+    const note = screen.getByRole('note');
+    expect(note).toHaveTextContent('這個項目的連線位置換了，先前填的金鑰不會沿用');
+    expect(note).not.toHaveTextContent('社群');
   });
 });
 

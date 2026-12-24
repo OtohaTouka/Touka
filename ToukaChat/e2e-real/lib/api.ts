@@ -165,6 +165,11 @@ export function restartMcp(token: string, name: string): Promise<{ status: strin
   return call("POST", `/v1/mcp/${name}/restart`, token);
 }
 
+/** 照現在的連線設定重讀模型清單：直接改過沙盒的 ``connections.json`` 之後用。 */
+export async function refreshModels(token: string): Promise<void> {
+  await call("POST", "/v1/models/refresh", token);
+}
+
 export async function disableHooks(token: string): Promise<void> {
   const current = await call<{ health: { revision: string | null } }>("GET", "/v1/hooks", token);
   await call("PUT", "/v1/hooks", token, {

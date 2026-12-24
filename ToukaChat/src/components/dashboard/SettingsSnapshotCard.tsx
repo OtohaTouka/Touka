@@ -358,7 +358,7 @@ function SnapshotSummary({ summary, t }: { summary: ImportResult; t: (k: string,
                 </p>
             )}
             {summary.warnings.length > 0 && (
-                <ul className="list-disc space-y-0.5 pl-4 text-muted-foreground">
+                <ul className="list-disc space-y-0.5 pl-4 text-status-warning">
                     {summary.warnings.map((w, i) => <li key={i}>{w}</li>)}
                 </ul>
             )}
