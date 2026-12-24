@@ -14,7 +14,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from src.config import get_config_dir, is_bootstrap_enabled
-from src.models.autonomy import RelaxationsConfig, TurnCapConfig
+from src.models.autonomy import AwayPermitConfig, RelaxationsConfig, TurnCapConfig
 from src.models.identity import AgentIdentity
 from src.services.resource_manager import resource_manager
 from src.utils.time_utils import get_current_taipei_iso
@@ -91,6 +91,13 @@ class AutonomyService:
             return RelaxationsConfig.all_off()
         return RelaxationsConfig.effective(self.config.get("relaxations", {}))
 
+    def away_permit(self) -> AwayPermitConfig | None:
+        """離開許可的開關與名單；讀不到、整份壞掉或這一段寫壞是 ``None``＝不知道（ADR-0374）.
+
+        沒有這一段是確定的「關」，會永久結束許可；載入時整份一次換上，別的執行緒才不會看成關。
+        """
+        return AwayPermitConfig.effective(self.config.get("away_permit", {}))
+
     def _load_config(self, config_file: Path | None = None) -> None:
         """從物理檔案載入自主權配置並正規化為新制形狀 (SSOT).
 
@@ -115,6 +122,7 @@ class AutonomyService:
                 "react_loop": {"max_tool_rounds": 1},
                 "cap": {"enabled": True, "max_total_cost_usd": 0.0},
                 "self_repair": {"enabled": False},
+                "away_permit": None,  # 不知道，不是關（ADR-0374）
             }
             self._config_health = AutonomyConfigHealth(
                 degraded=True, reason="autonomy_config_unreadable"
@@ -132,7 +140,7 @@ class AutonomyService:
         self._config_health = AutonomyConfigHealth()
         if data is None:
             # 預設保底配置（新制形狀）
-            self.config = {
+            config: dict[str, Any] = {
                 "quota": {"daily_max": 50, "reset_hour": 0},
                 "react_loop": {"max_tool_rounds": 0},
                 # 總量上限閘（opt-in，預設關閉）：累計成本超過上限即停自主行動。
@@ -140,7 +148,9 @@ class AutonomyService:
             }
             if resource_manager.exists(target):
                 # 壞檔：不知道管理員有沒有關掉，放寬的開關全關（不退回較寬的預設，ADR-0370）
-                self.config["relaxations"] = RelaxationsConfig.all_off().model_dump()
+                config["relaxations"] = RelaxationsConfig.all_off().model_dump()
+                config["away_permit"] = None
+            self.config = config
             return
 
         migrated = self._normalize_config(data)
@@ -152,6 +162,11 @@ class AutonomyService:
                 "true or false, or a key this version does not know; in effect until a human "
                 "admin saves it again: %s",
                 relaxations.model_dump(),
+            )
+        if self.away_permit() is None:
+            logger.warning(
+                "AUDIT: the away_permit section of the autonomy config makes no sense; away "
+                "permits cannot be used until a human admin saves it again."
             )
         if migrated and config_file is None and is_bootstrap_enabled():
             try:

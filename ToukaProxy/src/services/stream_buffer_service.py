@@ -43,6 +43,7 @@ from src.models.session_persistence import (
 )
 from src.services.interjection_queue import InterjectionQueue, interjection_queue
 from src.services.rhythm_service import rhythm_service
+from src.utils.away_permit import AwayTurn
 from src.utils.owner_citation import TurnCitations
 from src.utils.presence import TurnPresence, lapse_in_seconds
 from src.utils.progress_events import (
@@ -115,6 +116,7 @@ class StreamEntry:
     # 開始收尾的時間（正常做完、失敗、系統結束都用它）：之後不看時間與大小上限
     settling_since: float | None = None
     incognito: bool = False
+    away: AwayTurn | None = None  # 這一輪能不能用離開許可的事實（ADR-0374）；不能用的沒有
 
 
 @dataclass(eq=False)
@@ -158,6 +160,7 @@ class StreamBufferService:
         presence: TurnPresence | None = None,
         scopes: frozenset[str] = frozenset(),
         incognito: bool = False,
+        away: AwayTurn | None = None,
     ) -> StreamEntry:
         """單 event-loop 無 await 的替換；不留舊／新 entry 交錯建立窗口。
 
@@ -200,6 +203,7 @@ class StreamBufferService:
             presence=presence,
             scopes=scopes,
             incognito=incognito or (admission is not None and admission.mode == "incognito"),
+            away=away,
         )
         if admission is not None:
             entry.started = StreamStartedEvent(
@@ -495,7 +499,7 @@ class StreamBufferService:
             return None
         clock = entry.presence
         clock.last_action_at = float(get_current_epoch())
-        clock.left = False
+        clock.left = clock.reset_breaker = False  # 回來過：之後自然降級不算剛離開
         clock.touches += 1
         self._push_presence(entry)
         return clock
@@ -511,6 +515,7 @@ class StreamBufferService:
         if entry is None or entry.presence is None:
             return None
         clock = entry.presence
+        clock.reset_breaker = True  # 已經離開也立：之後才開許可一樣算（ADR-0374）
         if not clock.left:
             clock.left = True
             clock.touches += 1
@@ -525,6 +530,12 @@ class StreamBufferService:
         if entry.admission is None or entry.owner is None:
             return None
         return entry.presence
+
+    def away_turn(self, session_id: str, stream_id: str | None) -> AwayTurn | None:
+        """這一輪能不能用離開許可的事實；不在進行中、不存檔的沒有（ADR-0374）."""
+        if stream_id is None or self.persistence_mode(session_id, stream_id) != "persistent":
+            return None
+        return self._streams[session_id].away
 
     def _owned_entry(
         self, session_id: str | None, stream_id: str | None, identity: AgentIdentity

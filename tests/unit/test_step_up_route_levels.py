@@ -171,6 +171,9 @@ def _key_for(method: str, path: str) -> str:
         ("POST", "/ui/sessions/{session_id}/commands/{execution_id}/stop", StepUpLevel.NONE),
         ("GET", "/ui/sessions/{session_id}/commands", StepUpLevel.VIEW),
         ("GET", "/ui/sessions/{session_id}/waiting", StepUpLevel.VIEW),  # ADR-0374
+        ("GET", "/ui/sessions/{session_id}/away-permit", StepUpLevel.VIEW),
+        ("POST", "/ui/sessions/{session_id}/away-permit", StepUpLevel.FRESH),
+        ("DELETE", "/ui/sessions/{session_id}/away-permit", StepUpLevel.NONE),
         ("POST", "/ui/sessions/{session_id}/manual", StepUpLevel.NONE),
         # ADR-0357：刪授權是往嚴的方向，不必驗證；看照預設
         ("DELETE", "/ui/projects/{project_id}/review-grants/{grant_id}", StepUpLevel.NONE),

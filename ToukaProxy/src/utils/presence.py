@@ -70,6 +70,7 @@ class TurnPresence:
 
     last_action_at: float
     left: bool = False  # 按了「我先離開」：立刻降級（``note_owner_left`` 設成 True，C4）
+    reset_breaker: bool = False  # 離開時立起：開離開許可算一次人核准（``take_breaker_reset``）
     touches: int = 0  # 每記一次加 1；前端用來分辨接回串流時重播的舊事件
 
     def __copy__(self) -> "TurnPresence":
@@ -79,7 +80,7 @@ class TurnPresence:
         return self
 
 
-def _clock_lapsed(clock: object, now: float) -> bool:
+def clock_lapsed(clock: object, now: float) -> bool:
     """讀不到時鐘（沒有、型別不對）算降級；按了離開或滿 1 小時沒操作也是。"""
     if not isinstance(clock, TurnPresence):
         return True
@@ -89,7 +90,7 @@ def _clock_lapsed(clock: object, now: float) -> bool:
 def presence_lapsed(ctx: Any, now: float) -> bool:
     """這一輪的時鐘已降級；子代理只看派它那一輪的時鐘（不看從父 ctx 複製來的那一個）。"""
     key = PARENT_PRESENCE if ctx.get("subagent_run") is True else TURN_PRESENCE
-    return _clock_lapsed(ctx.get(key), now)
+    return clock_lapsed(ctx.get(key), now)
 
 
 def clock_for_subagent(parent_ctx: Any) -> TurnPresence | None:
@@ -104,6 +105,15 @@ def clock_for_subagent(parent_ctx: Any) -> TurnPresence | None:
     if is_human_present(parent_ctx):
         return TurnPresence(last_action_at=0.0, left=True)
     return None
+
+
+def take_breaker_reset(ctx: Any) -> bool:
+    """離開時立的旗標還在就用掉、回 True（ADR-0374）；只在照離開許可做事時問，只認自己的時鐘。"""
+    clock = ctx.get(TURN_PRESENCE)
+    if not isinstance(clock, TurnPresence) or not clock.reset_breaker:
+        return False
+    clock.reset_breaker = False
+    return True
 
 
 def lapse_in_seconds(clock: TurnPresence, now: float) -> float:
@@ -160,7 +170,7 @@ def _mode_capped(ctx: Any, now: float) -> bool:
     """YOLO 要不要封頂成 Auto：子代理只看派它那一輪有時鐘而且已降級（心跳派出的沒有時鐘）。"""
     if ctx.get("subagent_run") is True:
         parent = ctx.get(PARENT_PRESENCE)
-        return isinstance(parent, TurnPresence) and _clock_lapsed(parent, now)
+        return isinstance(parent, TurnPresence) and clock_lapsed(parent, now)
     return turn_lapsed(ctx, now)
 
 

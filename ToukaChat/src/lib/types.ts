@@ -238,7 +238,7 @@ export interface Project {
     updatedAt: number;
 }
 
-export type AutonomyConfig = components["schemas"]["AutonomyConfigModel"];
+export type AutonomyConfig = components["schemas"]["AutonomyConfigModel-Input"];
 export type ReviewerModelOption = components["schemas"]["ReviewerModelOption"];
 export type SlidingWindowConfig = components["schemas"]["SlidingWindowConfig"];
 

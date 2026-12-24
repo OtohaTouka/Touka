@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.autonomy import (
     AutonomyConfigModel,
+    AwayPermitConfig,
     RelaxationsConfig,
     ReviewerModelOption,
     ReviewerModelsResponse,
@@ -17,6 +18,7 @@ from src.models.autonomy import (
 from src.models.identity import AgentIdentity  # noqa: TC001
 from src.services.authorization_gateway import require_admin_human, require_privileged
 from src.services.autonomy import autonomy_service
+from src.services.away_permits import away_permits
 from src.services.hooks.lifecycle import notify_config_change
 from src.services.models import model_manager
 from src.services.providers import registry
@@ -35,10 +37,34 @@ _require_relaxation_admin = require_admin_human
 
 
 def _current_config() -> AutonomyConfigModel:
-    """目前生效的設定：放寬開關照實際生效的值（讀不到或寫壞時全關，ADR-0370）."""
+    """目前生效的設定：放寬開關與離開許可照實際生效的值（讀不到或寫壞時是關，ADR-0370）."""
+    permit = autonomy_service.away_permit() or AwayPermitConfig()
     return AutonomyConfigModel.model_validate(
-        {**autonomy_service.config, "relaxations": autonomy_service.relaxations().model_dump()}
+        {
+            **autonomy_service.config,
+            "relaxations": autonomy_service.relaxations().model_dump(),
+            "away_permit": permit.model_dump(),
+        }
     )
+
+
+def _shown_permit(permit: AwayPermitConfig, identity: AgentIdentity) -> AwayPermitConfig:
+    """這個人看得到的那一份：名單只給人類管理員（特權角色的靈魂也讀得到這個端點）."""
+    return permit if identity.is_admin_human() else permit.model_copy(update={"accounts": {}})
+
+
+def _wanted_permit(
+    sent: AwayPermitConfig, current: AwayPermitConfig, identity: AgentIdentity
+) -> AwayPermitConfig:
+    """要存的離開許可設定：沒送的欄位（或整段）沿用現值；和他看得到的不同就是要改，只有人類管理員能."""
+    seen = _shown_permit(current, identity)
+    wanted = AwayPermitConfig.model_validate(
+        {**seen.model_dump(), **sent.model_dump(exclude_unset=True)}
+    )
+    if wanted == seen:
+        return current
+    require_admin_human(identity)  # 打開之後，名單上的人離開時靈魂還能跑指令、花錢
+    return wanted
 
 
 @router.get("", response_model=AutonomyConfigModel)
@@ -50,7 +76,9 @@ async def get_autonomy_config(
     Returns:
         AutonomyConfigModel: 目前生效的自主權配置。
     """
-    return _current_config()
+    shown = _current_config()
+    shown.away_permit = _shown_permit(shown.away_permit, _identity)
+    return shown
 
 
 def _has_provider_key(owned_by: str) -> bool:
@@ -115,8 +143,14 @@ async def update_autonomy_config(
     relaxations = RelaxationsConfig.model_validate({**effective.relaxations.model_dump(), **sent})
     if relaxations != effective.relaxations:
         _require_relaxation_admin(_identity)
+    permit_before = autonomy_service.away_permit()
+    permit = _wanted_permit(new_config.away_permit, effective.away_permit, _identity)
     success = autonomy_service.update_config(
-        {**new_config.model_dump(), "relaxations": relaxations.model_dump()}
+        {
+            **new_config.model_dump(),
+            "relaxations": relaxations.model_dump(),
+            "away_permit": permit.model_dump(),
+        }
     )
     if success:
         if relaxations != effective.relaxations:
@@ -126,7 +160,18 @@ async def update_autonomy_config(
                 effective.relaxations.model_dump(),
                 relaxations.model_dump(),
             )
+        if permit != permit_before:  # 寫壞的（None）被換成「關」也要記
+            logger.warning(  # 特權身分的靈魂也讀得到系統 log：名單上是誰、多少錢都不寫
+                "AUDIT: away permit settings (on, accounts) changed by %s: %s -> %s",
+                _identity.agent_id,
+                permit_before and (permit_before.enabled, len(permit_before.accounts)),
+                (permit.enabled, len(permit.accounts)),
+            )
         notify_config_change("autonomy")
+        sent_permit = "away_permit" in new_config.model_fields_set and _identity.is_admin_human()
+        # 誰存的、有沒有變都查一次：上次可能結束到一半失敗。失敗時設定已存好，再存一次會重試
+        if not await away_permits.end_not_allowed() and sent_permit:
+            raise ToukaException(ErrorCode.PERSISTENCE_ERROR)
         return {"status": "success", "message": "Autonomy configuration updated and saved."}
     
     raise ToukaException(ErrorCode.CONFIG_SAVE_FAILED)

@@ -4628,6 +4628,7 @@
           "call_id",
           "context",
           "approved_by",
+          "away_permit_id",
           "tool_preview",
           "local_call",
           "tool_images"
@@ -6374,7 +6375,8 @@
           "command",
           "ctx",
           "now",
-          "strategy"
+          "strategy",
+          "void"
         ],
         "kwargs": null,
         "reads": [],
@@ -6398,6 +6400,10 @@
           [
             "kwargs",
             "_approved_by"
+          ],
+          [
+            "kwargs",
+            "_away_permit_id"
           ],
           [
             "kwargs",
