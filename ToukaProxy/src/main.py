@@ -802,7 +802,7 @@ CORE_ROUTERS = [
     subagent_runs_router,  # ADR-0359：子代理做了什麼（只讀）
     ui_interjections_router,
     ui_continue_router,
-    waiting_list_router,  # ADR-0374：「等你回來」清單（只讀）
+    waiting_list_router,  # ADR-0374：「等你回來」清單（看與清掉）
     away_permit_router,  # ADR-0374：離開許可（看、開、結束）
     setup_router,
     feedback_router,

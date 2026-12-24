@@ -7155,7 +7155,11 @@ export interface paths {
         get: operations["list_waiting_items_v1_ui_sessions__session_id__waiting_get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Clear Waiting Items
+         * @description 清掉看過的（編號到 ``through_id`` 為止）；之後才進來的留著，沒有可清的也回成功.
+         */
+        delete: operations["clear_waiting_items_v1_ui_sessions__session_id__waiting_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -7175,7 +7179,11 @@ export interface paths {
         get: operations["list_waiting_items_ui_sessions__session_id__waiting_get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Clear Waiting Items
+         * @description 清掉看過的（編號到 ``through_id`` 為止）；之後才進來的留著，沒有可清的也回成功.
+         */
+        delete: operations["clear_waiting_items_ui_sessions__session_id__waiting_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -10275,6 +10283,11 @@ export interface components {
             ended_at: number | null;
             /** Ended Reason */
             ended_reason: ("closed" | "stopped" | "expired" | "spent" | "manual_mode" | "conversation_changed" | "project_changed" | "account_changed" | "not_allowed" | "other") | null;
+            /**
+             * Expires In Seconds
+             * @description 還有幾秒到期（伺服器算的，畫面不用自己的時鐘比）；已結束是 0.
+             */
+            readonly expires_in_seconds: number;
         };
         /**
          * BackgroundActivity
@@ -27880,6 +27893,41 @@ export interface operations {
             };
         };
     };
+    clear_waiting_items_v1_ui_sessions__session_id__waiting_delete: {
+        parameters: {
+            query: {
+                through_id: number;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_waiting_items_ui_sessions__session_id__waiting_get: {
         parameters: {
             query?: never;
@@ -27898,6 +27946,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WaitingListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_waiting_items_ui_sessions__session_id__waiting_delete: {
+        parameters: {
+            query: {
+                through_id: number;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
                 };
             };
             /** @description Validation Error */
