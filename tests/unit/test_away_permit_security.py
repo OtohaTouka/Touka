@@ -19,6 +19,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
+from unittest.mock import AsyncMock
 
 import pytest
 from src.models.context import PipelineContext
@@ -37,7 +38,12 @@ from src.services.human_voice import human_refused, human_spoke, said_this_turn
 from src.services.interjection_queue import interjection_queue
 from src.services.isolation import policy as policy_module
 from src.services.isolation.consent import ConsentKey, consent_ledger
-from src.services.isolation.policy import away_rules, policy_level
+from src.services.isolation.policy import (
+    PROJECT_NOT_YOURS,
+    PROJECT_OWNER_UNREAD,
+    away_rules,
+    policy_level,
+)
 from src.services.isolation.status import LevelDecision
 from src.services.turn_spend import (
     TURN_SPEND,
@@ -90,6 +96,11 @@ _ESCALATE = '{"verdict": "escalate", "reason": "a person should look at this"}'
 @pytest.fixture(autouse=True)
 def _clean(monkeypatch):
     yield from clean_approval_state(monkeypatch)
+
+
+def _why_not(result: str) -> str:
+    """專案不能用的原因碼：送審前那一次有前綴，終端開始前那一次沒有."""
+    return str(reason(result)).rpartition(":")[2]
 
 
 def _user_text(rig: AwayTurnRig, index: int = -1) -> str:
@@ -771,12 +782,51 @@ async def test_every_ending_refuses_the_next_command(rig: AwayTurnRig, name: str
     result = await rig.run("ls")
     assert rig.gap is None and rig.reviewer.calls == (1 if when == "gap" else 0)
     assert "[EXIT_CODE" not in result and rig.started == []
+    given_away = name == "project given away"  # 專案換了主人：先說專案不是你的（ADR-0377）
     if when == "gap":
-        assert reason(result) == REVIEW_VOID
+        assert _why_not(result) == (PROJECT_NOT_YOURS if given_away else REVIEW_VOID)
         again = await rig.run("ls")  # 照著再叫一次：許可真的沒了，這次說你離開了
         assert "[EXIT_CODE" not in again and rig.started == []
-        if not name.endswith("deleted"):
+        if given_away:
+            assert _why_not(again) == PROJECT_NOT_YOURS and await waiting() == []
+        elif not name.endswith("deleted"):
             assert await waiting() == [("execute_command", PRESENCE_LAPSED)]
+
+
+@pytest.mark.parametrize("when", ["before", "review", "gap"])
+async def test_a_co_owners_project_is_never_used(rig: AwayTurnRig, when: str) -> None:
+    """許可開著時，對話改綁共同擁有者的專案：不在那裡跑，也不改到個人空間跑（ADR-0377）."""
+    await execute("UPDATE projects SET owner_user_id = 'co-owner' WHERE id = ?", OTHER_PROJECT)
+    await rig.leave()
+
+    async def _bound_elsewhere() -> None:
+        await execute("UPDATE user_sessions SET project_id = ?", OTHER_PROJECT)
+
+    if when == "before":
+        await _bound_elsewhere()
+    elif when == "review":
+        rig.reviewer.meanwhile = _bound_elsewhere
+    else:
+        rig.gap = _bound_elsewhere
+    assert _why_not(await rig.run("ls")) == PROJECT_NOT_YOURS
+    assert rig.gap is None and rig.reviewer.meanwhile is None and rig.started == []
+    assert rig.reviewer.calls == (0 if when == "before" else 1)
+    assert _why_not(await rig.run("ls")) == PROJECT_NOT_YOURS and rig.started == []
+
+
+async def test_an_unread_project_owner_refuses_and_keeps_the_permit(
+    rig: AwayTurnRig, monkeypatch
+) -> None:
+    """當下讀不到專案是誰的：不跑、說原因；讀得到之後照同一張許可重新送審."""
+    await rig.leave()
+    with monkeypatch.context() as patch:
+        unread = AsyncMock(side_effect=OSError("locked"))
+        patch.setattr(policy_module, "read_project_owner", unread)
+        assert _why_not(await rig.run("ls")) == PROJECT_OWNER_UNREAD
+    assert rig.reviewer.calls == 0 and rig.started == []
+    assert await rig.away.valid() is not None
+    await rig.run("ls")
+    assert rig.reviewer.calls == 1 and len(rig.started) == 1
 
 
 async def test_spent_in_the_gap(rig: AwayTurnRig) -> None:

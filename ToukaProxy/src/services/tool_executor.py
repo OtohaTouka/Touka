@@ -537,12 +537,12 @@ def _human_only_suggestion(call: _ApprovalCall) -> str:
     """只有人能核准、又沒有人在場時的建議：預設不要重試、不要繞過.
 
     照離開許可、看不懂的動態 shell 換個寫法就能送審（ADR-0374 D4c），先說怎麼換；底線與黑名單
-    （看得懂、用變數拼出來的也是）換了一樣不行，照舊不說.
+    （看得懂、用變數拼出來的也是）換了一樣不行，照舊不說；hook 要人確認時也是.
     """
     blocked = blocked_call_suggestion(call.ctx)
     kind = human_only_detail(call.decision.metadata)
     reviewable = call.isolation.away and autonomy_service.relaxations().dynamic_shell_review
-    if not reviewable or kind not in get_args(DynamicShellKind):
+    if call.pre_hooks.ask or not reviewable or kind not in get_args(DynamicShellKind):
         return blocked
     if call.policy_context is None or plain_forms(call.policy_context.resource) is not None:
         return blocked

@@ -52,7 +52,13 @@ from tests.helpers.away_turn import reason, waiting
 from tests.helpers.away_turn import rig as rig
 from tests.support.away import CHAT, GOAL, PROJECT, execute
 from tests.support.away import away as away
-from tests.support.hook_wiring import REVIEW_DENY, cards, clean_approval_state
+from tests.support.hook_wiring import (
+    REVIEW_DENY,
+    cards,
+    clean_approval_state,
+    group,
+    install_hooks,
+)
 from tests.support.session_scope import A
 from tests.support.session_scope import scope_db as scope_db
 from tests.unit.test_away_permit_security import _AT_THE_END, REVIEW_VOID
@@ -287,6 +293,21 @@ async def test_what_only_you_can_approve_is_refused_without_a_review(
     suggestion = json.loads(result)["suggestion"]
     assert suggestion.endswith(blocked_call_suggestion(rig.ctx))
     assert (_REWRITE in suggestion) is (command in _NOT_UNDERSTOOD)
+
+
+async def test_no_rewrite_is_suggested_when_a_hook_wants_a_person(
+    rig: AwayTurnRig, monkeypatch, tmp_path
+) -> None:
+    """hook 要人確認時，換了寫法一樣不跑."""
+    hooks = install_hooks(tmp_path, monkeypatch)
+    hooks.configure({"PreToolUse": [group()]})
+    hooks.http.bodies["PreToolUse"] = (
+        '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask"}}'
+    )
+    await rig.leave()
+    result = await rig.run("echo $(id) > o")
+    assert reason(result) == "human_only" and _REWRITE not in result
+    assert rig.reviewer.calls == 0 and rig.started == []
 
 
 async def test_the_same_work_written_another_way_goes_to_the_reviewer(rig: AwayTurnRig) -> None:
