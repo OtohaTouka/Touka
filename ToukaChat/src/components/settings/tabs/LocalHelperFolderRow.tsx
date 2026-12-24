@@ -11,7 +11,7 @@ interface LocalHelperFolderRowProps {
     canChange: boolean;
     disabled: boolean;
     onAsk: (change: LocalRevokeRequest["change"]) => void;
-    /** 給哪些靈魂用（ADR-0378）。 */
+    /** 給哪些靈魂用（ADR-0377）。 */
     children: ReactNode;
 }
 

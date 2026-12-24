@@ -7706,7 +7706,7 @@ export interface paths {
         };
         /**
          * List Folders
-         * @description 配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂用（ADR-0330、ADR-0378）。
+         * @description 配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂用（ADR-0330、ADR-0377）。
          */
         get: operations["list_folders_v1_local_bridge_folders_get"];
         put?: never;
@@ -7728,7 +7728,7 @@ export interface paths {
         put?: never;
         /**
          * Add Folder Souls
-         * @description 配對的人本人讓這些靈魂也能用這個資料夾（ADR-0378）。放寬，所以要當下驗證。
+         * @description 配對的人本人讓這些靈魂也能用這個資料夾（ADR-0377）。放寬，所以要當下驗證。
          */
         post: operations["add_folder_souls_v1_local_bridge_folders_souls_post"];
         delete?: never;
@@ -8059,7 +8059,7 @@ export interface paths {
         };
         /**
          * List Folders
-         * @description 配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂用（ADR-0330、ADR-0378）。
+         * @description 配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂用（ADR-0330、ADR-0377）。
          */
         get: operations["list_folders_local_bridge_folders_get"];
         put?: never;
@@ -8081,7 +8081,7 @@ export interface paths {
         put?: never;
         /**
          * Add Folder Souls
-         * @description 配對的人本人讓這些靈魂也能用這個資料夾（ADR-0378）。放寬，所以要當下驗證。
+         * @description 配對的人本人讓這些靈魂也能用這個資料夾（ADR-0377）。放寬，所以要當下驗證。
          */
         post: operations["add_folder_souls_local_bridge_folders_souls_post"];
         delete?: never;
@@ -12588,7 +12588,7 @@ export interface components {
          * @description 縮小名單的結果。
          *
          *     ``done`` 才有名稱，拿掉的帶 ``removed``、改成只能讀的帶 ``writable``；``error`` 只有代碼，
-         *     前端照代碼說有沒有改。``souls_kept``：拿掉了，但「給哪些靈魂用」沒清掉（ADR-0378）。
+         *     前端照代碼說有沒有改。``souls_kept``：拿掉了，但「給哪些靈魂用」沒清掉（ADR-0377）。
          */
         LocalRevokeResult: {
             /**

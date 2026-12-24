@@ -865,7 +865,7 @@ REPORT_URL = "/v1/local-bridge/folder-report"
 FOLDERS_URL = "/v1/local-bridge/folders"
 # 路徑不以磁碟代號開頭（PATH_LITERAL_SSOT）；只要夠特別，搜得到有沒有進日誌
 REPORTED_PATH = "Someone/Private Notes 2026"
-# 誰能用哪個（ADR-0378）在 ``test_local_folder_souls_router.py``
+# 誰能用哪個（ADR-0377）在 ``test_local_folder_souls_router.py``
 NOBODY_PICKED = {"remembered": [], "choices": [], "souls_unreadable": False}
 
 

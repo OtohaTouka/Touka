@@ -138,7 +138,7 @@ async def both(
             async with asyncio.timeout(5):
                 while rig.bridge.lease_for_run() is None or not rig.bridge.folder_list().folders:
                     await asyncio.sleep(TICK)
-            for folder in rig.bridge.folder_list().folders:  # 小幫手真的回報的位置（ADR-0378）
+            for folder in rig.bridge.folder_list().folders:  # 小幫手真的回報的位置（ADR-0377）
                 await rig.souls.add(PERSON, folder_key(folder.path), folder.name, [SOUL.agent_id])
             rig.ctx |= stop_baseline(SESSION)
             await begin_local_turn(rig.ctx, rig.ctx["ui_requester"], PERSON)

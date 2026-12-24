@@ -385,7 +385,9 @@ class LocalListInput(PublicToolInput):
 
     action: Literal["list"]
     path: str = Field(
-        "", max_length=MAX_LOCAL_PATH_CHARS, description="開放名稱/相對路徑；省略時列出你能用的資料夾"
+        "",
+        max_length=MAX_LOCAL_PATH_CHARS,
+        description="開放名稱/相對路徑；省略時列出你能用的資料夾",
     )
     depth: int = Field(1, ge=1, le=MAX_LOCAL_LIST_DEPTH, description="往下列幾層")
 

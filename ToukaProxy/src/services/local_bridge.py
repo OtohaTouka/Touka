@@ -95,7 +95,7 @@ CODE_NO_DECISION: Final = "no_decision"
 CODE_TIMED_OUT: Final = "timed_out"
 CODE_RESULT_UNKNOWN: Final = "result_unknown"
 CODE_PAIRING_CHANGED: Final = "pairing_changed"
-# 等的時候，這個靈魂被拿掉了那個資料夾（ADR-0378）；一定什麼都沒做
+# 等的時候，這個靈魂被拿掉了那個資料夾（ADR-0377）；一定什麼都沒做
 CODE_FOLDER_TAKEN: Final = "folder_taken"
 
 ACTION_NEEDING_CONFIRM: Final = "propose"
@@ -648,7 +648,7 @@ class LocalBridge:
         """交一件工作給小幫手，等結果。呼叫端被取消時，小幫手下次輪詢會知道。
 
         ``signer`` 拿到這件工作的編號後蓋章（ADR-0317）；鑰匙不進通道。``run`` 只有跑程式才有。
-        ``guard`` 說這個靈魂還能不能用那個資料夾（ADR-0378），不能等別的。
+        ``guard`` 說這個靈魂還能不能用那個資料夾（ADR-0377），不能等別的。
         停止程式不受件數限制，也排在最前面。
         """
         stopping = action == ACTION_RUN_STOP

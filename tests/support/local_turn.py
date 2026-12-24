@@ -62,7 +62,7 @@ PLAIN: Final = r".\.venv\Scripts\python.exe -"
 UNCLEAR: Final = "md saves && echo done"
 FOLDER: Final = "Games"
 PLACE: Final = "相片/家 2026/Games"
-# 使用者挑了這個靈魂用這個資料夾（ADR-0378）
+# 使用者挑了這個靈魂用這個資料夾（ADR-0377）
 MAY_USE: Final = FolderPass(PERSON, SOUL.agent_id, (folder_key(PLACE),))
 
 

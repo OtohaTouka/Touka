@@ -1,5 +1,5 @@
 /**
- * ADR-0378：設定頁勾哪些靈魂能用一個開放的資料夾；現在沒有開放的可以清掉。
+ * ADR-0377：設定頁勾哪些靈魂能用一個開放的資料夾；現在沒有開放的可以清掉。
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, within } from '@testing-library/react';
@@ -25,7 +25,7 @@ function show(changes: Partial<typeof FOLDER> = {}, pending = false) {
 
 const box = (name: RegExp) => screen.getByRole<HTMLButtonElement>('checkbox', { name });
 
-describe('LocalFolderSouls（ADR-0378）', () => {
+describe('LocalFolderSouls（ADR-0377）', () => {
     beforeEach(() => vi.clearAllMocks());
 
     it('還沒選：說現在誰都不能用，勾了就送出', () => {
@@ -108,7 +108,7 @@ describe('LocalFolderSouls（ADR-0378）', () => {
     });
 });
 
-describe('LocalRememberedFolders（ADR-0378）', () => {
+describe('LocalRememberedFolders（ADR-0377）', () => {
     const OLD = { id: 'b2', name: 'Old', souls: ['Hana', 'Yuki'] };
     const onForget = vi.fn();
 

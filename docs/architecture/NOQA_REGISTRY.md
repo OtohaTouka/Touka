@@ -39,7 +39,7 @@ ADR-0293 移除個人空間的備援 I/O：`MemoryManager.get_personal_drive_dir
 | `RAISE_STRING_BAN` | 17 | 後端 raise硬編碼字串合法豁免（已全面重構為自定義異常）；+3 ADR-0135 mission_manager.finalize_mission（空 verdict／無 mission／未全 DONE 校驗，沿用同檔既有慣例）；+7 ADR-0137 mission_manager 互審 gate（_save_mission_unlocked 落盤不變式 review gate＋cmd 鎖 ×2、record_review can_review／review_status／無 mission／自簽／task 不存在 ×5）；-7 ADR-0343 PR 2 mission_manager 步驟規則改丟自訂的 `TaskListRuleError`（initialize 相依不存在／成環 ×2、update_task 狀態圖／重設失敗／BLOCKED 原因／相依未完成 ×4、record_review task 不存在 ×1）；-6 ADR-0343 PR 2 審查修正 finalize_mission ×3、record_review review_status／無 mission／自簽 ×3 同樣改丟 `TaskListRuleError`（record_review 的 can_review 是 `PermissionError`，留著） |
 | `BCRYPT_IMPORT_SSOT` | 0 | 目前無豁免（auth_service.py 為白名單，不需 noqa） |
 | `SQLITE3_IMPORT_BAN` | 0 | 目前無豁免（原 container-security runtime smoke 已隨 ADR-0238 移除）。 |
-| `FILELOCK_ASYNC_SSOT` | 6 | 服務層必須使用 AsyncFileLock；mission_lock.py 為既有定義點（ADR-0049）；ADR-0206 keyring atomic writer 與 OAuth profile fence；ADR-0207 workload profile/delegation JSON generation CAS 各一個定義點 |
+| `FILELOCK_ASYNC_SSOT` | 7 | 服務層必須使用 AsyncFileLock；mission_lock.py 為既有定義點（ADR-0049）；ADR-0206 keyring atomic writer 與 OAuth profile fence；ADR-0207 workload profile/delegation JSON generation CAS 各一個定義點 |
 | `PATH_LITERAL_SSOT` | 23 | 硬編碼物理路徑合法豁免：`test_io_prison.py` 的惡意攻擊 payload 字面量（`C:\Windows\win.ini`／`Z:\` 跨磁碟逃逸樣本）——path-escape 安全測試本質需要真實注入路徑，非業務路徑；+3 ADR-0303 `test_drive_bound.py` 的 Windows 路徑字串（純字串比對，不碰檔案系統）；+1 ADR-0303 `test_soul_name_path_security.py` 的 `HOST_WORKSPACE`（Docker 裡主機 Windows 路徑的樣本字串，只在 Linux 解析成相對路徑）；+9 ADR-0312 `test_local_bridge_service.py` 的掛載路徑樣本（純字串轉換，不碰檔案系統）；+2 ADR-0353 PR 5 `tests/support/local_commands.py` 的指令樣本（純字串比對）。 |
 | `CONSOLE_BAN` | 1 | 前端直接 console.log/warn/error 合法豁免：`error_handler.ts` L76 是 `logSSOTError()` 的 SSOT 封裝層 |
 | `ERROR_SSOT_VIOLATION` | 1 | 明示 UI admission 的固定 typed precommit 衝突結果須 HTTP 409；不反射原輸入。 |
@@ -182,6 +182,7 @@ ADR-0293 移除個人空間的備援 I/O：`MemoryManager.get_personal_drive_dir
 | `protocols/mcp/oauth/profile.py` | L17 | `FILELOCK_ASYNC_SSOT` | 🔴 不可修復 | per-profile mutation／egress fence 的單一跨 coroutine／process 鎖定邊界，防止 profile 變更與 discovery/DCR/token request 競態。 |
 | `protocols/mcp/oauth/workload/models.py` | L1 | `TC002` | 🔴 不可修復 | `SecretStr` 與 `OAuthAuthorizationSlotKey` 參與 Pydantic 執行期 schema／nested validation，移入 TYPE_CHECKING 會留下未完成模型。 |
 | `services/local_bridge_pairing.py` | import 區 | `FILELOCK_ASYNC_SSOT` | 🔴 不可修復 | 小幫手配對檔換新與解除的 read-modify-write 要經檔案鎖（禁令 21、37，ADR-0312） |
+| `services/local_folder_souls.py` | import 區 | `FILELOCK_ASYNC_SSOT` | 🔴 不可修復 | 哪些靈魂能用電腦上的資料夾，改名單的 read-modify-write 要經檔案鎖（禁令 21、37，ADR-0377） |
 | `protocols/mcp/oauth/workload/profile.py` | import 區 | `FILELOCK_ASYNC_SSOT` | 🔴 不可修復 | workload profile JSON generation CAS 的單一跨 coroutine/process mutation lock；同步 FileLock 會阻塞事件迴圈。 |
 | `protocols/mcp/oauth/workload/delegation.py` | import 區 | `FILELOCK_ASYNC_SSOT` | 🔴 不可修復 | owner delegation JSON generation CAS 的單一跨 coroutine/process mutation lock。 |
 | `routers/mcp_oauth_workload.py` | control endpoints（27） | `B008` | 🔴 不可修復 | ADR-0207：admin/owner identity、lifespan control、rotation services 使用 FastAPI `Depends()` 注入。 |

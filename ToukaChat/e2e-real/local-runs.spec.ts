@@ -29,11 +29,11 @@ function stopButton(page: Page) {
   return page.getByRole("button", { name: /^停止/ });
 }
 
-/** 在設定頁勾哪個靈魂能用「Games」（ADR-0378）：開放了也要勾，它才用得到。 */
+/** 在設定頁勾哪個靈魂能用「Games」（ADR-0377）：開放了也要勾，它才用得到。 */
 async function letUse(page: Page, soul: string): Promise<void> {
   await page.getByRole("button", { name: "選哪些靈魂可以用「Games」" }).click();
   await page.getByRole("checkbox", { name: soul }).click();
-  await expect(page.getByText(`可以用的靈魂：${soul}`)).toBeVisible();
+  await expect(page.getByText(new RegExp(`^可以用的靈魂：.*${soul}`))).toBeVisible(); // 前面的測試勾過的也會記得
 }
 
 async function shotOf(page: Page, info: TestInfo, step: string, text: string | RegExp): Promise<void> {

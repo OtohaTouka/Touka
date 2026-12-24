@@ -186,7 +186,7 @@ BLOCK_META: dict[str, dict[str, str]] = {
     LOCAL_FOLDERS: {
         "name": "Local Folders",
         "layer": "LocalFoldersLayer（附在最後一則 user 訊息尾端，非 system）",
-        "source": "小幫手回報的開放資料夾，對上使用者挑的靈魂（ADR-0378；名稱是資料，不放路徑）",
+        "source": "小幫手回報的開放資料夾，對上使用者挑的靈魂（ADR-0377；名稱是資料，不放路徑）",
         "kind": "per_request",
         "mock": "（這一輪有列本機工具、而且有給這個靈魂的資料夾時才注入）",
     },

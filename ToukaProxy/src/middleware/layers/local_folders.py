@@ -1,4 +1,4 @@
-"""靈魂一開始就知道自己能用電腦上的哪些資料夾（ADR-0378）.
+"""靈魂一開始就知道自己能用電腦上的哪些資料夾（ADR-0377）.
 
 放在 ToolLayer 之後：這一輪列得出本機工具、最後一則 user 訊息是人送的文字時，在它的尾端附一小段。
 只有開放名稱、能做什麼、有沒有暫停，不放路徑（ADR-0330）。只在這一次請求、不進歷史
@@ -40,7 +40,8 @@ def _line(folder: LocalFolderEntry) -> str:
     if folder.executable:
         may = f"run programs with {LOCAL_TERMINAL_TOOL}"
     else:
-        may = f"{'read and change' if folder.writable else 'only read'} files with {LOCAL_FILES_TOOL}"
+        may = "read and change" if folder.writable else "only read"
+        may = f"{may} files with {LOCAL_FILES_TOOL}"
     return f"- {name}: {may}{'' if folder.usable else ' (paused right now)'}"
 
 
