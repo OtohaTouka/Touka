@@ -1,6 +1,6 @@
 # ADR-0372：還在做的一輪沒有 1 小時牆、系統結束寫出原因、一輪的花費上限
 
-- 狀態：✅ 已實作（第二批 B1b；接在 A2〔ADR-0367〕、A4〔ADR-0368〕、B4〔ADR-0369〕之後；amended by [ADR-0373](0373-wait-when-busy-and-write-on.md)：多兩種停下的原因 `turn_provider_busy`、`turn_provider_quota`，`TurnSpend` 多記等了幾秒，截斷先自動接著寫）
+- 狀態：✅ 已實作（第二批 B1b；接在 A2〔ADR-0367〕、A4〔ADR-0368〕、B4〔ADR-0369〕之後；amended by [ADR-0373](0373-wait-when-busy-and-write-on.md)：多兩種停下的原因 `turn_provider_busy`、`turn_provider_quota`，`TurnSpend` 多記等了幾秒，截斷先自動接著寫；amended by [ADR-0374](0374-away-permit-and-waiting-list.md)：照離開許可做事時，花費與工具輪照許可）
 - 日期：2026-12-23
 - 決策者：維護者（總覽板第 290 項「全部照建議」核准第二批計畫第 6 版）；細節與兩項追加（決定 8、9）由主代理定案
 - 修訂：[ADR-0081](0081-resumable-stream-cursor-buffer.md)（孤兒保險改成看工作還在不在、保活行不存、位元組上限、終態在存檔後送）；[ADR-0231](0231-session-persistence-outcomes-and-revisions.md)、[ADR-0364](0364-turn-checkpoints.md)（對話在別處被改過而基底還在時再存一次；系統結束改回 saved、插話保留）；[ADR-0248](0248-model-layer-stage-3b.md) D3（一次模型回應最長 1,800 秒）；[ADR-0254](0254-iso-c1-small-fixes-and-execution-gaps.md)（純文字截斷有提示）；[ADR-0146](0146-tool-round-budget.md)（一輪花費上限和工具輪並列，停下時不做最後總結）；[ADR-0244](0244-model-layer-stage-1b.md)（旁路呼叫同時記進這一輪）；[ADR-0319](0319-tool-records-carried-into-next-turn.md)（步驟滿了留最近的、停下的那則先寫最後 6 步）；[ADR-0322](0322-who-said-it-and-which-conversation.md)（小提示滿了時整回合的種類都進得去）；[ADR-0366](0366-presence-lapse.md)（牆已拆，降級看得到效果）；[ADR-0367](0367-continue-interrupted-turn.md)（`endedBy`；心跳停下的那則也能「繼續」，沒有主人的對話看靈魂是誰的）；[ADR-0323](0323-group-heartbeat-home-tool-results.md)（心跳遇到對話忙時略過）；[ADR-0363](0363-soul-basic-tools.md) 第 2 節（失去存取時連正在跑的那一輪也停）
@@ -67,3 +67,7 @@
 - `tests/unit/test_stream_buffer_service.py`、`test_turn_checkpoints.py`、`test_long_turn_presence.py`（真的 dispatcher、主迴圈與執行器：61 分鐘降級、「我還在」恢復、12 小時才結束）、`tests/proxy/upstream/test_turn_spend.py`、`tests/unit/test_turn_spend_security.py`、`test_continuity_event_hooks.py`、`test_heartbeat_run_checks.py`、`test_heartbeat_session_scope_security.py`（真的 SNS 寫入與真的脈衝）、`test_session_scope_dispatch_security.py`；連續兩則回覆送到四家的樣子：`tests/proxy/upstream/test_two_replies_in_a_row.py`。
 - 實際驗證 `ToukaChat/e2e-real/turn-limits.spec.ts`：從設定頁把上限調到一步就到，停下的原因、金額與步驟都在，重新整理後還在，調回後按「繼續」做完；純文字截斷有提示。12 小時與緩衝滿只用 pytest 驗。
 - 前後端共用黃金案例：`toolRecords.golden.json`（`stopped`）、`turnEndedSteps.golden.json`。
+
+## 2026-12-23 修訂（[ADR-0374](0374-away-permit-and-waiting-list.md)）
+
+每輪上限只管你在場的那一段。這一輪降級之後而且有離開許可時，花的錢記進許可的總額，用完就停；沒開每輪上限的人也一樣。畫面上的上限是「已花＋許可剩下的」。你回來後換回每輪上限，許可那一段不算進去。子代理共用同一本帳，但不能換規則。

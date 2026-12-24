@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Response
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.identity import AgentIdentity
 from src.models.waiting_list import WaitingListResponse
-from src.routers.ui_sessions import SessionPersistenceRoute
+from src.routers.ui_sessions import SessionPersistenceRoute, ensure_own_session
 from src.services.authorization_gateway import require_human_requester
 from src.utils.async_db import SessionPersistenceError, session_service
 
@@ -25,12 +25,8 @@ async def list_waiting_items(
 ) -> WaitingListResponse:
     """你離開之後，這段對話裡被擋下的動作（最近 30 天，新的在前）."""
     response.headers["Cache-Control"] = "no-store"
+    await ensure_own_session(session_id, identity)
     try:
-        bound = await session_service.session_binding(session_id)
-        if bound is None:
-            raise ToukaException(ErrorCode.SESSION_NOT_FOUND)
-        if not identity.is_human or bound.owner_user_id != identity.agent_id:
-            raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
         items = await session_service.waiting_items(session_id, identity.agent_id)
     except SessionPersistenceError:
         raise ToukaException(ErrorCode.SESSION_SAVE_FAILED) from None

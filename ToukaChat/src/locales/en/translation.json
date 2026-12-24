@@ -3294,6 +3294,11 @@
       "agent_brain_not_set": "This agent has no primary model yet. Choose one in Soul Core.",
       "name_ambiguous": "Several models differ from this name only in letter case, so it is unclear which one to use"
     },
+    "away_permit": {
+      "not_allowed": "This account cannot open an away permit right now",
+      "not_usable": "An away permit cannot be used for this conversation right now",
+      "over_maximum": "The amount is more than this account may use"
+    },
     "session": {
       "not_found": "Session not found",
       "stream_not_found": "No resumable stream for this session (it may have expired)",

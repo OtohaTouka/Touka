@@ -376,7 +376,9 @@ async def test_ui_persistence_marks_only_the_persistent_user_node(sandbox_db: Pa
     saved_ctx, private_ctx = PipelineContext(), PipelineContext()
 
     await proxy_router._authorize_ui_persistence(
-        SimpleNamespace(ui_persistence=persistent, session_id="ui-s"), saved_ctx, UI_OWNER
+        SimpleNamespace(ui_persistence=persistent, session_id="ui-s", model="S"),
+        saved_ctx,
+        UI_OWNER,
     )
     await proxy_router._authorize_ui_persistence(
         SimpleNamespace(ui_persistence=incognito, session_id="ui-s"), private_ctx, UI_OWNER

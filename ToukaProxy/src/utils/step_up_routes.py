@@ -74,6 +74,8 @@ _FRESH = _levels(
     "mcp_oauth_workload.start_workload_key_rotation", "mcp_oauth_workload.put_owner_delegation",
     # 靈魂與 bot
     "souls.create_soul", "souls.update_soul", "souls.delete_soul", "bots.save_bots_config",
+    # 離開許可：開了之後主人不在也能跑指令、花錢（ADR-0374）
+    "away_permit.open_away_permit",
     # 還原與備份
     "system.run_restore", "system.download_backup", "system.delete_backup",
     "system.update_backup_schedule",
@@ -121,6 +123,7 @@ _NONE = _levels(
     "tools_approval.reject_tool_call", "tools_approval.cancel_tool_interaction",
     "terminal.reject_command", "ui_interjections.retract_interjection",
     "ui_interjections.leave_for_now",
+    "away_permit.end_away_permit",
     "dev_channel.revoke_credential", "local_bridge.delete_pairing", "local_bridge.revoke_folder",
     "local_bridge.end_lease", "local_bridge.stop_run", "mcp_oauth.disconnect_mcp_oauth",
     "mcp_oauth_workload.revoke_workload_credential", "mcp_oauth_workload.delete_owner_delegation",

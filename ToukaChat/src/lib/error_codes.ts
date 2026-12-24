@@ -368,6 +368,24 @@ export const ERRORS = {
     msg: "This conversation already has a reply running; wait for it to finish or stop it, then try again",
     i18n: "error.session.turn_running"
   },
+  AWAY_PERMIT_NOT_ALLOWED: {
+    id: 1236,
+    status: 403,
+    msg: "This account cannot open an away permit right now",
+    i18n: "error.away_permit.not_allowed"
+  },
+  AWAY_PERMIT_NOT_USABLE: {
+    id: 1237,
+    status: 409,
+    msg: "An away permit cannot be used for this conversation right now",
+    i18n: "error.away_permit.not_usable"
+  },
+  AWAY_PERMIT_OVER_MAXIMUM: {
+    id: 1238,
+    status: 422,
+    msg: "The amount is more than this account may use",
+    i18n: "error.away_permit.over_maximum"
+  },
   SESSION_OLD_HOME_NOT_DELETABLE: {
     id: 1224,
     status: 409,

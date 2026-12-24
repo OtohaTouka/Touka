@@ -24,6 +24,7 @@ from src.services.authorization_gateway import (
     require_admin_authority,
     require_admin_human,
 )
+from src.services.away_permits import away_permits
 from src.services.isolation.project_binding import clear_owned_projects
 from src.services.user_service import UserService
 from src.utils.csrf_guard import verify_origin
@@ -127,6 +128,8 @@ async def update_user(
         updated.email,
         updated.role,
     )
+    # 降級、停權：離開許可馬上結束（ADR-0374）；人已經改好了，查不到只記錄，下次用到再查
+    await away_permits.end_not_allowed()
     return updated
 
 

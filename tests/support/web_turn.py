@@ -21,6 +21,7 @@ from tests.support.presence import fresh
 if TYPE_CHECKING:
     import pytest
     from src.services.stream_buffer_service import StreamEntry
+    from src.utils.away_permit import AwayTurn
     from src.utils.presence import TurnPresence
 
 OWNER = AgentIdentity.for_role(agent_id="web-owner", role="normal", is_human=True)
@@ -46,8 +47,10 @@ async def web_turn(
     owner: AgentIdentity = OWNER,
     clock: TurnPresence | None = None,
     persistent: bool = False,
+    away: AwayTurn | None = None,
 ) -> tuple[StreamEntry, TurnPresence, dict[str, Any]]:
-    """開一條網頁串流；回傳（串流、時鐘、要併進 ctx 的欄位）。``persistent``：會存檔的那種。"""
+    """開一條網頁串流；回傳（串流、時鐘、要併進 ctx 的欄位）。``persistent``：會存檔的那種。
+    ``away``：這一輪能不能用離開許可的事實（ADR-0374）。"""
     turn_clock = clock if clock is not None else fresh()
     admission = (
         PersistedStreamAdmission(
@@ -57,7 +60,7 @@ async def web_turn(
         else IncognitoStreamAdmission(mode="incognito", user_parent_id="u", assistant_node_id="a")
     )
     entry = await buffer.create(
-        session_id, identity=owner, admission=admission, presence=turn_clock
+        session_id, identity=owner, admission=admission, presence=turn_clock, away=away
     )
     extra = {
         "session_id": session_id,

@@ -30,6 +30,8 @@ class ToolExecutionContextKwargs(TypedDict):
     auth_level: str
     _hitl_preapproved: bool
     _approved_by: str | None
+    # 照哪一張離開許可、主人哪一次離開審的（ADR-0374）；不是照許可放行的是 None
+    _away_permit_id: tuple[str, int] | None
     # 核准前的預覽與誰決定的（ADR-0317）；沒有預覽時是 None
     _tool_preview: ToolPreview | None
     # 核對過的本機指令（ADR-0353 PR 6a）；只有 ``local_terminal`` 有
@@ -60,6 +62,7 @@ def build_execution_context_kwargs(
     call_id: str,
     context: dict[str, Any],
     approved_by: str | None = None,
+    away_permit_id: tuple[str, int] | None = None,
     tool_preview: ToolPreview | None = None,
     local_call: LocalCall | None = None,
     tool_images: ToolImages | None = None,
@@ -75,6 +78,7 @@ def build_execution_context_kwargs(
         "auth_level": auth_level,
         "_hitl_preapproved": hitl_preapproved,
         "_approved_by": approved_by,
+        "_away_permit_id": away_permit_id,
         "_tool_preview": tool_preview,
         "_local_call": local_call,
         "_tool_images": tool_images,

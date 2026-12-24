@@ -31,5 +31,9 @@
     "card_waits_for_owner": true,
     "readonly_commands": true,
     "dynamic_shell_review": true
+  },
+  "away_permit": {
+    "enabled": false,
+    "accounts": {}
   }
 }
