@@ -290,8 +290,9 @@ export interface paths {
          *     brain_settings／各使用者 owned_agents／identity_map override（兩種寫法）＋任務看板
          *     （ADR-0325）＋統計 ``data/stats/<id>``＋還綁著它的舊對話（取消註冊之後、鎖內解除綁定，自己的
          *     頻道刪掉；ADR-0326 決定 10）＋綁著它的 SNS 機器人（放開鎖之後關掉、停掉，不看名字有沒有人用）
-         *     ＋心跳排程（放開鎖之後；ADR-0326）；統計、對話、機器人、排程沒清成的列進 skipped
-         *     （``stats``、``sessions``、``bots``、``schedules``）。**冪等**——孤兒（空目錄、零註冊）照清、清完
+         *     ＋心跳排程（放開鎖之後；ADR-0326）＋它在電腦上能用的資料夾（ADR-0376）；統計、對話、機器人、
+         *     排程、資料夾沒清成的列進 skipped（``stats``、``sessions``、``bots``、
+         *     ``schedules``、``local_folders``）。**冪等**——孤兒（空目錄、零註冊）照清、清完
          *     agent_id 可重用（直解「建立失敗連清都清不掉」）。記憶 vault 與聊天 sessions 本身由既有的
          *     per-agent 破壞性重置清（刪除前要求記憶已清，用過的靈魂一定先重置；重置會刪掉它的對話）。
          *
@@ -353,8 +354,9 @@ export interface paths {
          *     brain_settings／各使用者 owned_agents／identity_map override（兩種寫法）＋任務看板
          *     （ADR-0325）＋統計 ``data/stats/<id>``＋還綁著它的舊對話（取消註冊之後、鎖內解除綁定，自己的
          *     頻道刪掉；ADR-0326 決定 10）＋綁著它的 SNS 機器人（放開鎖之後關掉、停掉，不看名字有沒有人用）
-         *     ＋心跳排程（放開鎖之後；ADR-0326）；統計、對話、機器人、排程沒清成的列進 skipped
-         *     （``stats``、``sessions``、``bots``、``schedules``）。**冪等**——孤兒（空目錄、零註冊）照清、清完
+         *     ＋心跳排程（放開鎖之後；ADR-0326）＋它在電腦上能用的資料夾（ADR-0376）；統計、對話、機器人、
+         *     排程、資料夾沒清成的列進 skipped（``stats``、``sessions``、``bots``、
+         *     ``schedules``、``local_folders``）。**冪等**——孤兒（空目錄、零註冊）照清、清完
          *     agent_id 可重用（直解「建立失敗連清都清不掉」）。記憶 vault 與聊天 sessions 本身由既有的
          *     per-agent 破壞性重置清（刪除前要求記憶已清，用過的靈魂一定先重置；重置會刪掉它的對話）。
          *

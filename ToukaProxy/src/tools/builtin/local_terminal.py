@@ -406,6 +406,8 @@ async def _stop(run: LocalRun, ctx: Any) -> str:
 
 
 async def _result(call: LocalCall, run: LocalRun, ctx: Any, screen: _Screen) -> str:
+    if not run.may_use():  # 讀完再看一次：等的時候也可能被拿掉
+        return _OUTPUT_KEPT_BACK
     runs, wait = get_local_runs(), float(call.wait)
     if call.start is None:
         seen = await runs.latest(run, seconds=wait, show=screen.show)

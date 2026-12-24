@@ -519,8 +519,8 @@ class LocalRuns:
     def _stop_again(self, run: LocalRun) -> asyncio.Event:
         """人要它停：以前放棄過、以為停了的也再送."""
         if run.finished and not run.stopped and run.answered:
-            run.stopping = None  # 上次沒送成就放棄了，或只是 Touka 以為它停了：再送一次
-        if not run.lease and not run.stopped:  # 不認得的：每按一次都重新算一分鐘
+            run.stopping = None  # 上次沒送成就放棄了，或只是 Touka 以為它停了：再送
+        if (run.finished or not run.lease) and not run.stopped:  # 每按一次都重新算一分鐘
             run.finished, run.until = False, self._clock() + STOP_UNKNOWN_SECONDS
         return self.stop_soon(run)
 

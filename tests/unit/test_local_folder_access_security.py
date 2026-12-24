@@ -409,9 +409,11 @@ async def test_after_it_was_taken_away_only_stopping_is_left(rig: LocalRig) -> N
     rig.helper.program.running, rig.helper.program.output = True, b"secret\n"
     assert "still running" in await rig.run()
     await rig.souls.drop(PERSON, folder_key(PLACE), [SOUL.agent_id])
+    asked = len(rig.helper.named("run_output"))
     said = await rig.call({"action": "result", "run": "run-1"})
     assert "folder_taken" in said
     assert "secret" not in said
+    assert len(rig.helper.named("run_output")) == asked  # 不用等小幫手就知道不給看
     assert "confirmed" in await rig.call({"action": "stop", "run": "run-1"})
 
 
@@ -457,6 +459,43 @@ async def test_what_touka_took_for_ended_is_stopped_too(rig: LocalRig) -> None:
     rig.bridge.accept_run_report(1, run_report(running=rows))
     assert await _stop_refused(rig, SOUL.agent_id) == 0
     assert [job.args["run"] for job in rig.helper.named("run_stop")] == [run.id]
+
+
+async def test_a_stop_that_does_not_arrive_is_sent_again(rig: LocalRig) -> None:
+    """Touka 以為停了的那一個也一樣：畫面說會再送，就真的要送."""
+    rig.helper.program.running = True
+    assert "still running" in await rig.run()
+    run = next(iter(execution_module.get_local_runs()._runs.values()))
+    run.finished, run.stopping = True, asyncio.Event()
+    run.stopping.set()
+    await rig.souls.drop(PERSON, folder_key(PLACE), [SOUL.agent_id])
+    rows = [run_row(run.job, run.id, soul=SOUL.agent_id)]
+    rig.bridge.accept_run_report(1, run_report(running=rows))
+    rig.helper.on["run_stop"] = lambda _job: LocalJobResult(status="error", code="helper_busy")
+    assert await _stop_refused(rig, SOUL.agent_id) == 1
+    del rig.helper.on["run_stop"]
+    async with asyncio.timeout(2):
+        while not run.stopped:
+            await asyncio.sleep(0.01)
+    assert not rig.helper.program.running
+
+
+async def test_only_what_the_soul_may_not_use_is_stopped_and_counted_once(
+    rig: LocalRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("src.services.local_runs.PAGE_STOP_WAIT_SECONDS", 0.05)
+    rig.helper.program.running = True
+    assert "still running" in await rig.run()
+    run = next(iter(execution_module.get_local_runs()._runs.values()))
+    rows = [run_row(run.job, run.id, soul=SOUL.agent_id)]
+    rig.bridge.accept_run_report(1, run_report(running=rows))
+    run.finished = True  # Touka 以為停了，但它還能用那個資料夾
+    assert await _stop_refused(rig, SOUL.agent_id) == 0
+    assert rig.helper.named("run_stop") == []
+    run.finished = False
+    await rig.souls.drop(PERSON, folder_key(PLACE), [SOUL.agent_id])
+    rig.helper.on["run_stop"] = lambda _job: None  # 小幫手沒有回
+    assert await _stop_refused(rig, SOUL.agent_id) == 1  # 紀錄和回報說的是同一個
 
 
 async def test_the_page_hears_what_has_not_stopped(

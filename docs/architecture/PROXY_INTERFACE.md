@@ -207,7 +207,7 @@
 
 - 人類管理員用（admin 代打不算）：`POST /v1/local-bridge/pairing` 產生或換新配對碼，明文只回一次；`DELETE /v1/local-bridge/pairing` 解除；`GET /v1/local-bridge/status` 看狀態。寫入另查 CSRF Origin。
 - 小幫手用（標頭 `X-Touka-Local-Token`，只代表這條通道，不轉成身分）：`POST /v1/local-bridge/poll` 最多等 5 秒，回下一件工作、已取消的編號、主機掛載根；`POST /v1/local-bridge/jobs/{id}/confirm` 人按核准後問 Touka 還要不要做，不是 200 就不動手；`POST /v1/local-bridge/jobs/{id}/result` 回報結果。
-- 工具 `local_files`：`action` 是 `list`、`read`、`create_folder`、`create_file`、`propose`。只列給配對本人和靈魂的前景對話；無痕對話、靈魂有別的擁有者時不提供，靈魂有自己的工具清單時要勾了才有。小幫手沒開、靈魂有別的擁有者時工具不列，經 `<tool_availability>` 告訴配對本人原因。
+- 工具 `local_files`：`action` 是 `list`、`read`、`create_folder`、`create_file`、`propose`。只列給配對本人和靈魂的前景對話；無痕對話、靈魂有別的擁有者時不提供，靈魂有自己的工具清單時要勾了才有，而且至少要有一個給檔案用的資料夾挑了這個靈魂（ADR-0376）。小幫手沒開、沒挑到、靈魂有別的擁有者時工具不列，經 `<tool_availability>` 告訴配對本人原因。
 - 錯誤碼：`LOCAL_HELPER_INVALID_TOKEN`（401）、`LOCAL_HELPER_PROTOCOL_MISMATCH`（409）、`LOCAL_HELPER_JOB_GONE`（410）、`LOCAL_HELPER_RESULT_TOO_LARGE`（413）、`LOCAL_HELPER_NOT_PAIRED`（409）、`LOCAL_HELPER_NOT_PAIRED_HUMAN`（403）。
 - 請小幫手開放資料夾（2026-11-17，ADR-0320）：`POST /v1/local-bridge/open-requests`，body `{"path": "..."}`（1～1024 字、不能有控制字元，否則 422）。只給產生配對碼的人類管理員本人（別的管理員 403 `LOCAL_HELPER_NOT_PAIRED_HUMAN`、還沒配對 409 `LOCAL_HELPER_NOT_PAIRED`），一定要帶信任的 Origin（沒帶或不信任 403 `AUTH_PERMISSION_DENIED`）。小幫手一定跳視窗，回應最多等 150 秒：`{status: "opened"|"refused"|"error", code, name, writable}`；`opened` 才有名稱與權限，其他看 `code`（`not_opened`、`no_decision`、`not_openable`、`open_paused`、`bad_signature`、`needs_new_pairing`、`approval_busy`、`approval_cooldown`、`helper_offline`、`result_unknown`、`bad_result` 等；舊版小幫手回 `bad_request`）。關掉頁面不會撤回請求。
 - `settings.SANCTUARY_DATA_PATH`、`MEMORY_SYSTEM_SRC_DIR`、`HEARTBEAT_CONFIG_DIR`：compose 的掛載來源，只用來告訴小幫手哪裡不能開放。
@@ -218,6 +218,7 @@
   - `POST /v1/local-bridge/folders/souls` 讓這些靈魂也能用，要本人驗證。資料夾要在小幫手新鮮的回報裡（否則 409 `LOCAL_HELPER_FOLDER_NOT_LISTED`），靈魂要存在、沒有別的擁有者（否則 409 `LOCAL_HELPER_SOUL_NOT_ALLOWED`）；存不了 503 `LOCAL_HELPER_SOULS_NOT_SAVED`，沒有改。
   - `POST /v1/local-bridge/folders/souls/remove` 拿掉，不用本人驗證，小幫手沒連上也可以。`still_stopping` 是還沒確認停下來的程式數；`unseen` 是看不到小幫手在跑什麼，可能還沒停。
   - `GET /v1/local-bridge/folders` 每個資料夾多 `id`、`souls`；另有 `remembered`（沒列出來、但還記得給誰）、`choices`（可以挑的靈魂）、`souls_unreadable`。`folders/revoke` 拿掉時一起清掉，清不掉回 `souls_kept: true`。
+  - `DELETE /v1/souls/{soul_id}` 也從每個資料夾拿掉它，沒清成照常成功，`skipped` 多一個 `"local_folders"`；建立同名的新靈魂時清不掉就不建，回 503 `LOCAL_HELPER_SOULS_NOT_SAVED`。
   - 靈魂端：沒挑到時工具不列，配對的人自己的那一輪說原因；呼叫時的原因是 `folder_not_chosen`、`folder_taken`（中間被拿掉）、`folder_paused`、`folders_unknown`（還沒有新鮮的回報，可以再試）。
 - 協議第 5 版：先確認是 Touka、poll 回覆蓋章、租約（2026-12-09，ADR-0353 PR 3a）：
   - **打招呼** `POST /v1/local-bridge/hello`：不帶權杖、不需要登入，body `{protocol, helper_nonce, key_id}`（`helper_nonce` 22 字 base64url；`key_id` 是 `HMAC-SHA256(配對鑰匙, "touka-local/key-id")` 的前 16 個十六進位字元）。回 `{protocol, proof}`：`protocol` 一律是 Touka 自己的版號（不看請求的），`proof` 用通道鑰匙 `HMAC-SHA256(配對鑰匙, "touka-local/v5/channel")` 蓋在 `{act: "hello", hn, protocol}` 上。不改任何狀態，也不記版本不符；下面三種 409 和「小幫手比 Touka 新」只寫進伺服器日誌（每種 10 分鐘最多一行），設定頁不受影響；格式不對與 Host 不對不記。Host 不是 `127.0.0.1`、`localhost`、`[::1]`（埠不限）400 `LOCAL_HELPER_BAD_REQUEST`；沒配對 409 `LOCAL_HELPER_NOT_PAIRED`；配對沒有鑰匙 409 `LOCAL_HELPER_NEEDS_NEW_PAIRING`；`key_id` 對不上 409 `LOCAL_HELPER_PAIRING_CHANGED`。409 的內容是 `{"detail": {"code": 名稱, "id": 編號, ...}}`，小幫手看名稱。不限流。**這個入口的格式永久不變**，以後改版時設定頁才說得出哪一邊舊。
@@ -227,7 +228,7 @@
   - 開放名單每筆多 `executable`（可以跑程式；一定可寫，否則 422），預設 `false`；設定頁「改成只能讀」時一併改成 `false`。小幫手 0.8.1 起（PR 3b）可能回報 `true`；收回時 Touka 照小幫手回報的 `removed` 更新清單（可以跑程式的資料夾不論請求哪種改法都整筆拿掉）。
   - 錯誤碼多 `LOCAL_HELPER_NEEDS_NEW_PAIRING`（409）、`LOCAL_HELPER_BAD_REQUEST`（400）、`LOCAL_HELPER_PAIRING_CHANGED`（409）。
 - 在使用者電腦上跑程式（2026-12-20，ADR-0353 PR 6a；協議版號不變，只給 0.17.0 以上的小幫手）：
-  - 工具 `local_terminal`：`run`（`folder`、`command`、`input`、`subfolder`）、`result`（`run`、`start`、`wait_seconds`）、`stop`（`run`）。只列給配對的人自己從網頁開始、自己的對話，而且有租約、有可以跑程式的資料夾；少後兩樣，或靈魂有別的擁有者（先說這個）時，經 `<tool_availability>` 告訴本人；已經列出、這一輪中途才多了別的擁有者時，呼叫會收到 `shared_soul`。不建網頁的審批卡，人的核准只在小幫手的視窗。
+  - 工具 `local_terminal`：`run`（`folder`、`command`、`input`、`subfolder`）、`result`（`run`、`start`、`wait_seconds`）、`stop`（`run`）。只列給配對的人自己從網頁開始、自己的對話，而且有租約、有挑了這個靈魂的可以跑程式的資料夾（ADR-0376）；少後兩樣，或靈魂有別的擁有者（先說這個）時，經 `<tool_availability>` 告訴本人；已經列出、這一輪中途才多了別的擁有者時，呼叫會收到 `shared_soul`。不建網頁的審批卡，人的核准只在小幫手的視窗。
   - 工作多四種動作：`run`（帶 `decision`：一次性號碼、指紋、誰決定的、章；`decided_by` 是 `auto_review`、`yolo` 或 `helper_prompt`，網頁按的不能用）、`run_output`、`run_stop`（不佔名額、排在最前面）、`run_presence`。
   - 確認 `POST /v1/local-bridge/jobs/{id}/confirm`：先看那件工作是哪一種。搬移、刪除照舊，不看本體的內容（不送，或任何 JSON 物件），回 `{"ok": true}`；`run` 要 `{nonce, helper_nonce}`（少一個或格式不對 400 `LOCAL_HELPER_BAD_REQUEST`），回 `{act, job, nonce, helper_nonce, start}`，原文的章在 `X-Touka-Local-Signature`。`start` 是 `true` 只會有一次，之後一律 `false`。
 - 租約與程式給設定頁看（2026-12-23，ADR-0353 PR 7a；協議版號不變，0.18.0 以上的小幫手才會回報）：

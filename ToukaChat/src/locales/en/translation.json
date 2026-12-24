@@ -1436,7 +1436,7 @@
         "shared": "(has another owner, so it cannot use your computer)",
         "gone": "(this soul no longer exists)",
         "missing_tool": "({{tool}} is not ticked in its abilities, so picking it is not enough: Soul core → Edit soul → Abilities)",
-        "still_stopping": "Removed. {{count}} of its programs there have not confirmed they stopped; Touka keeps sending the stop. See the list of programs above.",
+        "still_stopping": "Removed. {{count}} of its programs there have not confirmed they stopped; Touka keeps sending the stop for a while. See the list of programs above.",
         "unseen": "Removed. Touka cannot see what the helper is running right now: if that folder can run programs, the soul's programs there may not have stopped yet; check the helper.",
         "unknown": "No reply, so it may or may not have changed. Check the list above.",
         "unreadable": "The souls you picked cannot be read, so no soul can use these folders. Picking again starts a new list.",
