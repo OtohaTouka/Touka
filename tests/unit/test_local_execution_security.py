@@ -400,9 +400,14 @@ async def test_only_his_own_web_turn(rig: LocalRig, how: str, mode: str) -> None
 async def test_a_soul_somebody_else_also_owns(
     rig: LocalRig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    assert "exit code 0" in await rig.run()
+    sent, asked = len(rig.sent), len(rig.helper.jobs)
     monkeypatch.setattr(execution_module, "has_another_owner", lambda *_who: True)
-    assert "local_terminal_unavailable" in await rig.run()
-    assert rig.sent == []
+    assert "shared_soul" in await rig.run()
+    # 之前跑的也看不到輸出、停不到：和換了人一樣
+    for action in ("result", "stop"):
+        assert "shared_soul" in await rig.call({"action": action, "run": "r" * 22})
+    assert (len(rig.sent), len(rig.helper.jobs)) == (sent, asked)
 
 
 @pytest.mark.parametrize("version", ["0.16.0", "1", "0.17"])

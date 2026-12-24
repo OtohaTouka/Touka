@@ -23,6 +23,7 @@ AVAILABILITY_HIDDEN: Final = "hidden"
 AVAILABILITY_NO_LEASE: Final = "no_lease"
 AVAILABILITY_NO_FOLDER: Final = "no_folder"
 AVAILABILITY_OLD_HELPER: Final = "old_helper"
+AVAILABILITY_SHARED_SOUL: Final = "shared_soul"
 
 # 這一輪的起點（``LocalTurn``）：只由聊天端點在驗過登入卡、確認對話是他的之後寫一次。群聊成員與
 # 子代理的 ctx 是複製來的，要清成 ``None``
@@ -63,7 +64,7 @@ def local_files_availability(
     online: bool,
     has_other_owner: Callable[[AgentIdentity, str], bool],
 ) -> str:
-    """列出工具（offered）、不列但告訴配對本人原因（offline）、什麼都不說（hidden）。
+    """列出工具（offered）、不列但告訴配對本人原因（offline、shared_soul）、什麼都不說（hidden）。
 
     這一輪超過 1 小時沒操作（ADR-0366）時 hidden：降級後不碰使用者電腦上的檔案。
     """
@@ -72,10 +73,11 @@ def local_files_availability(
         or turn_lapsed(ctx, now)
         or not local_files_allowed(ctx, request_model=request_model)
         or ctx.get("human_principal_id") != pairing.human_id
-        # 別人擁有的靈魂看得到自己的對話和記憶，讀進來的檔案就等於給了那個人
-        or has_other_owner(ctx["identity"], pairing.human_id)
     ):
         return AVAILABILITY_HIDDEN
+    # 別人擁有的靈魂看得到自己的對話和記憶，讀進來的檔案就等於給了那個人
+    if has_other_owner(ctx["identity"], pairing.human_id):
+        return AVAILABILITY_SHARED_SOUL
     return AVAILABILITY_OFFERED if online else AVAILABILITY_OFFLINE
 
 
@@ -107,9 +109,11 @@ def local_run_availability(
         or not requester.is_human
         or requester.agent_id != human_id
         or helper_version is None
-        or has_other_owner(ctx["identity"], human_id)
     ):
         return AVAILABILITY_HIDDEN
+    # 排在小幫手太舊、沒有租約前面：那些做好了，這個靈魂還是用不到
+    if has_other_owner(ctx["identity"], human_id):
+        return AVAILABILITY_SHARED_SOUL
     if not helper_runs_commands(helper_version):
         return AVAILABILITY_OLD_HELPER
     if lease is None:

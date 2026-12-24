@@ -20,6 +20,7 @@ from src.utils.local_bridge_gate import (
     AVAILABILITY_NO_LEASE,
     AVAILABILITY_OFFERED,
     AVAILABILITY_OLD_HELPER,
+    AVAILABILITY_SHARED_SOUL,
     LOCAL_TURN_KEY,
     LocalTurn,
     local_run_availability,
@@ -82,6 +83,8 @@ def test_everything_in_place() -> None:
 )
 def test_one_thing_about_the_turn_is_off(ctx: dict[str, Any]) -> None:
     assert _asked(ctx) == AVAILABILITY_HIDDEN
+    # 這時連「靈魂還有別的擁有者」也不說
+    assert _asked(ctx, has_other_owner=lambda *_who: True) == AVAILABILITY_HIDDEN
 
 
 @pytest.mark.parametrize(
@@ -90,16 +93,30 @@ def test_one_thing_about_the_turn_is_off(ctx: dict[str, Any]) -> None:
         {"human_id": None},
         {"human_id": "someone"},
         {"helper_version": None},
+        {"helper_version": None, "has_other_owner": lambda *_who: True},
         {"helper_version": "0.16.9", "own_turn": False},
-        {"helper_version": "0.16.9", "has_other_owner": lambda *_who: True},
-        {"has_other_owner": lambda *_who: True},
         {"own_turn": False},
+        {"own_turn": False, "has_other_owner": lambda *_who: True},
+        {"human_id": "someone", "has_other_owner": lambda *_who: True},
         {"request_model": "ToukaGroup"},
     ],
     ids=lambda facts: "-".join(facts),
 )
 def test_one_thing_around_it_is_off(facts: dict[str, Any]) -> None:
     assert _asked(**facts) == AVAILABILITY_HIDDEN
+
+
+def test_a_shared_soul_is_said_before_anything_else() -> None:
+    """去更新小幫手、開租約、開放資料夾都沒有用，不能先叫人做那些."""
+    asked: list[tuple[Any, str]] = []
+
+    def shared(soul: Any, person: str) -> bool:
+        asked.append((soul, person))
+        return True
+
+    for facts in ({}, {"helper_version": "0.16.9"}, {"lease": None}, {"has_folder": False}):
+        assert _asked(has_other_owner=shared, **facts) == AVAILABILITY_SHARED_SOUL
+    assert asked == [(SOUL, PERSON)] * 4
 
 
 def test_what_the_person_can_fix_is_said() -> None:

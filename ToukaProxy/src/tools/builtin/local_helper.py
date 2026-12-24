@@ -27,6 +27,7 @@ from src.services.tool_previews import ToolPreview
 from src.utils.local_bridge_gate import (
     AVAILABILITY_OFFERED,
     AVAILABILITY_OFFLINE,
+    AVAILABILITY_SHARED_SOUL,
     local_files_availability,
 )
 from src.utils.local_bridge_signing import sign_decision, text_fingerprint
@@ -110,6 +111,17 @@ def _not_offered() -> str:
     )
 
 
+def _shared_soul() -> str:
+    return tool_errors.build_tool_error(
+        tool_errors.PERMISSION_DENIED,
+        "This soul has another owner, who can read its conversations, so it cannot use the "
+        "user's files. Ask the user to switch to a soul only they own.",
+        suggestion=DO_NOT_WORK_AROUND,
+        denied_tool="local_files",
+        reason="shared_soul",
+    )
+
+
 def decision_signer(preview: object, key: bytes | None) -> Callable[[str], LocalDecision] | None:
     """照模式核准過、配對有鑰匙時，回一個拿工作編號蓋章的函式；否則不送決定，小幫手跳視窗。
 
@@ -174,6 +186,8 @@ async def local_files(action: str = "list", **kwargs: Any) -> str:
     if availability != AVAILABILITY_OFFERED:
         if availability == AVAILABILITY_OFFLINE:
             return failure_text(LocalJobResult(status="error", code=CODE_OFFLINE))
+        if availability == AVAILABILITY_SHARED_SOUL:
+            return _shared_soul()
         # 這一輪開始時列得出來、現在卻不行：你離開了才記進「等你回來」清單（``note`` 自己看）
         await waiting_list.note(
             ctx,

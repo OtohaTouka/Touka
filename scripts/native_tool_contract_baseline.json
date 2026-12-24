@@ -3840,6 +3840,12 @@
         "reads": [],
         "dynamic": []
       },
+      "_shared_soul": {
+        "parameters": [],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
       "decision_signer": {
         "parameters": [
           "preview",

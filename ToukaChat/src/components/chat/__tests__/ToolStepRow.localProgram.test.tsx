@@ -60,6 +60,7 @@ describe('ToolStepRow：在使用者電腦上跑的程式', () => {
     ['run_paused', /沒有可以用的租約/],
     ['old_helper', /小幫手版本太舊/],
     ['no_folder', /還沒有可以跑程式的資料夾/],
+    ['shared_soul', /這個靈魂還有別的擁有者/],
     ['run_rejected', '你在小幫手按了拒絕，沒有跑。'],
     ['run_no_answer', '時間到了，沒有人在小幫手按，沒有跑。'],
   ])('不用按開就看得到為什麼沒有跑（%s）', (reason, text) => {
