@@ -249,8 +249,9 @@ def test_yolo_heredocs_and_substitutions_still_escalate():
     assert _classify("true; echo $(id)", "YOLO", **on) == "CONFIRM"
 
 
-def _script(lines: int) -> str:
-    return "cat > a.py <<'E'\n" + "a = 1\n" * lines + "E\npython3 a.py; echo $?"
+def _script(chars: int, after: str) -> str:
+    """``chars`` 個字的內文寫進檔案再跑；整條只多幾十個字."""
+    return "cat > a.py <<'E'\n" + "a = 1\n" * (chars // 6) + "E\npython3 a.py" + after
 
 
 @pytest.mark.parametrize(
@@ -282,7 +283,8 @@ def _script(lines: int) -> str:
         ("time", "time ls > o", "ls > o"),
         ("set +e", "set +e; ls > o; echo $?", "set -e; ls > o; echo $?"),
         ("雙引號裡的 \\$", 'echo "\\$5" > o', "echo '$5' > o"),
-        ("太長（約 5,000 字）", _script(1_700), _script(800)),
+        ("整條最多 8,000 字", _script(8_100, ""), _script(7_800, "")),
+        ("或值會變的變數時更短", _script(6_200, "; echo $?"), _script(5_000, "; echo $?")),
     ],
 )
 def test_the_tool_description_says_what_still_needs_a_person(wording, refused, reviewed):

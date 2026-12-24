@@ -1656,7 +1656,7 @@ EXECUTE_COMMAND_SCHEMA = {
             "bash -c、xargs、env、npx 那一句不能有變數；heredoc 的結尾字要加引號，不能給 bash、sh、"
             "xargs 讀，會刪檔的腳本不能再帶參數、環境變數或接管線（先寫成檔案再跑）；for 的清單與 "
             "cd 的資料夾要寫死；不能有 $(…)、$HOME、X=$Y、source、( )、{ }、[[ ]]、time、set +e、"
-            "雙引號裡的 \\$；不能太長（約 5,000 字）；"
+            "雙引號裡的 \\$；整條最多 8,000 字，有 $?、$! 或值會變的變數時更短；"
             "管理員可能關掉），"
             "紀錄檔與下載檔要寫在專案裡，不要寫 /tmp。寫檔請用 write，長指令請用"
             " background=true（不要用 & 或 $!），停止用 stop_command。何時不要用："
