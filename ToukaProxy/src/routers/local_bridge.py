@@ -241,7 +241,7 @@ async def revoke_folder(
     if revoked.removed is True:
         # 拿掉了就不記得給誰；之後再開放同一個，要重新挑（ADR-0377）
         try:
-            await get_local_folder_souls().remove(admin.agent_id, folder_key(body.path), None)
+            await get_local_folder_souls().drop(admin.agent_id, folder_key(body.path), None)
         except ToukaException:  # 已經寫日誌；資料夾真的拿掉了，不能說成沒有改
             revoked.souls_kept = True
         bridge.withdraw_refused()

@@ -125,7 +125,7 @@ class LocalFolderSoulsStore:
 
         await self._change(change)
 
-    async def remove(self, person: str, key: str, souls: Iterable[str] | None) -> list[str]:
+    async def drop(self, person: str, key: str, souls: Iterable[str] | None) -> list[str]:
         """拿掉這些靈魂（``None`` 是整個資料夾）；回真的拿掉了誰."""
         gone: list[str] = []
 

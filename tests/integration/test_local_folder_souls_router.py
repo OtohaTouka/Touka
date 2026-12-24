@@ -82,11 +82,11 @@ async def _picked(folder: str = GAMES) -> list[str]:
 
 async def test_the_page_shows_who_may_use_what_and_who_can_be_picked(rig: LocalRig) -> None:
     rig.bridge.accept_report(1, folder_report(FOLDER, "New").model_copy(update={"revision": 2}))
-    await rig.souls.add(PERSON, folder_key("D:/Gone"), "Gone", ["Tidy"])
+    await rig.souls.add(PERSON, folder_key("Disk/Gone"), "Gone", ["Tidy"])
     page = await _page()
     shown = [(one["name"], one["path"], one["souls"]) for one in page["folders"]]
     assert shown == [(FOLDER, PLACE, [SOUL.agent_id]), ("New", place_of("New"), [])]
-    assert page["remembered"] == [{"id": folder_key("D:/Gone"), "name": "Gone", "souls": ["Tidy"]}]
+    assert page["remembered"] == [{"id": folder_key("Disk/Gone"), "name": "Gone", "souls": ["Tidy"]}]
     assert page["choices"] == [
         {"id": SOUL.agent_id, "shared": False, "missing_tools": []},
         {"id": SHARED, "shared": True, "missing_tools": []},
@@ -130,7 +130,7 @@ async def test_picking_a_soul_lets_it_in(rig: LocalRig) -> None:
     [
         ({"id": GAMES, "souls": ["Tidy", SHARED]}, "LOCAL_HELPER_SOUL_NOT_ALLOWED"),
         ({"id": GAMES, "souls": ["Nobody"]}, "LOCAL_HELPER_SOUL_NOT_ALLOWED"),
-        ({"id": folder_key("D:/Gone"), "souls": ["Tidy"]}, "LOCAL_HELPER_FOLDER_NOT_LISTED"),
+        ({"id": folder_key("Disk/Gone"), "souls": ["Tidy"]}, "LOCAL_HELPER_FOLDER_NOT_LISTED"),
     ],
 )
 async def test_what_cannot_be_picked(rig: LocalRig, body: dict[str, Any], code: str) -> None:
@@ -207,7 +207,7 @@ async def test_another_owner_calls_back_what_waits_for_a_person(
     await rig.souls.add(PERSON, GAMES, FOLDER, [SHARED])
     waiting = await _waiting_list(rig, SHARED)
     if not saved:
-        await rig.souls.remove(PERSON, GAMES, [SHARED])
+        await rig.souls.drop(PERSON, GAMES, [SHARED])
         monkeypatch.setattr(
             local_folder_settings, "souls_of_others", Mock(side_effect=OSError("users"))
         )
@@ -298,7 +298,7 @@ async def test_a_folder_taken_out_whose_souls_could_not_be_forgotten(
     monkeypatch.setattr(router_module, "revoke_result_from", lambda _raw: (result, None))
     monkeypatch.setattr(rig.bridge, "submit", AsyncMock())
     failing = AsyncMock(side_effect=ToukaException(ErrorCode.LOCAL_HELPER_SOULS_NOT_SAVED))
-    monkeypatch.setattr(rig.souls, "remove", failing)
+    monkeypatch.setattr(rig.souls, "drop", failing)
     body = {"name": FOLDER, "path": PLACE, "change": "remove"}
     answer = await _ask("POST", f"{URL}/revoke", body)
     assert (answer.status_code, answer.json()["removed"]) == (200, True)

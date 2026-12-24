@@ -41,7 +41,7 @@ SOUL = AgentIdentity.for_role(agent_id="Soul", role="Owner")
 PAIRED = MagicMock(human_id="Owner", generation=1)
 KEY = bytes(range(32))
 # 這個檔的測試不看是哪個資料夾；誰能用哪個在 ``test_local_folder_access_security.py``
-FOLDERS = [LocalFolderEntry(name="下載", path="D:/下載", writable=True, usable=True)]
+FOLDERS = [LocalFolderEntry(name="下載", path="Disk/下載", writable=True, usable=True)]
 ITEMS = [{"op": "delete", "path": "下載/a.txt"}]
 ARGS = {"action": "propose", "items": ITEMS, "reason": "清"}
 PREVIEW_DATA = {

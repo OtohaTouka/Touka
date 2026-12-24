@@ -50,7 +50,7 @@ SOUL = AgentIdentity.for_role(agent_id="Soul", role="Owner")
 PAIRED = MagicMock(human_id="Owner", generation=1)
 # 這個檔的測試不看是哪個資料夾；誰能用哪個在 ``test_local_folder_access_security.py``
 FOLDERS = [
-    LocalFolderEntry(name=name, path=f"D:/{name}", writable=True, usable=True)
+    LocalFolderEntry(name=name, path=f"Disk/{name}", writable=True, usable=True)
     for name in ("下載", "a", "b", "c", "a.txt")
 ]
 

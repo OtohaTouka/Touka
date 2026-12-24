@@ -353,7 +353,7 @@ def local_files(monkeypatch):
     monkeypatch.setattr(local_helper, "get_local_bridge", lambda: bridge)
     monkeypatch.setattr(local_helper, "get_local_pairing_store", lambda: paired)
     monkeypatch.setattr(local_helper, "has_another_owner", lambda *_who: False)
-    games = LocalFolderEntry(name="Games", path="D:/Games", writable=True, usable=True)
+    games = LocalFolderEntry(name="Games", path="Disk/Games", writable=True, usable=True)
     monkeypatch.setattr(local_folder_access, "folders_for", lambda *_who: [games])
     monkeypatch.setattr(executor_module.tool_previews, "tool_preview", AsyncMock(return_value=None))
     return submit

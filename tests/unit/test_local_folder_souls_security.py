@@ -19,8 +19,8 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 PERSON = "owner-1"
-GAMES = folder_key(r"D:\Games")
-NOTES = folder_key(r"D:\Notes")
+GAMES = folder_key("Disk/Games")
+NOTES = folder_key("Disk/Notes")
 
 
 @pytest.fixture
@@ -45,8 +45,8 @@ async def test_nobody_can_use_a_folder_nobody_was_picked_for(store: LocalFolderS
 
 def test_the_same_folder_in_another_letter_case_is_the_same_folder() -> None:
     # 和小幫手同一套：``exec_records`` 的 casefold 後雜湊
-    assert folder_key(r"d:\GAMES") == GAMES
-    assert folder_key(r"D:\Games2") != GAMES
+    assert folder_key("disk/GAMES") == GAMES
+    assert folder_key("Disk/Games2") != GAMES
 
 
 async def test_the_file_keeps_no_full_path(store: LocalFolderSoulsStore, path: Path) -> None:
@@ -70,18 +70,18 @@ async def test_adding_keeps_the_others_and_updates_the_name(store: LocalFolderSo
 
 async def test_taking_away_says_who_really_lost_it(store: LocalFolderSoulsStore) -> None:
     await store.add(PERSON, GAMES, "Games", ["Mio", "Ren"])
-    assert await store.remove(PERSON, GAMES, ["Mio", "Nobody"]) == ["Mio"]
+    assert await store.drop(PERSON, GAMES, ["Mio", "Nobody"]) == ["Mio"]
     assert not store.allows(PERSON, "Mio", GAMES)
     assert store.allows(PERSON, "Ren", GAMES)
     # 最後一個也拿掉：整筆不留
-    assert await store.remove(PERSON, GAMES, ["Ren"]) == ["Ren"]
+    assert await store.drop(PERSON, GAMES, ["Ren"]) == ["Ren"]
     assert store.entries(PERSON) == []
 
 
 async def test_forgetting_a_folder_removes_the_whole_entry(store: LocalFolderSoulsStore) -> None:
     await store.add(PERSON, GAMES, "Games", ["Mio"])
     await store.add(PERSON, NOTES, "Notes", ["Mio"])
-    assert await store.remove(PERSON, GAMES, None) == ["Mio"]
+    assert await store.drop(PERSON, GAMES, None) == ["Mio"]
     assert store.folders_of(PERSON, "Mio") == {NOTES}
 
 
@@ -162,7 +162,7 @@ async def test_a_disk_error_is_not_an_empty_list(
         # 讀不到就不能當成空的寫回去：會把別的靈魂一起弄丟
         for change in (
             store.add(PERSON, NOTES, "Notes", ["Ren"]),
-            store.remove(PERSON, GAMES, ["Mio"]),
+            store.drop(PERSON, GAMES, ["Mio"]),
             store.forget_souls(["Mio"]),
         ):
             with pytest.raises(ToukaException) as caught:
@@ -182,7 +182,7 @@ async def test_a_failed_write_is_reported_and_changes_nothing(
     with monkeypatch.context() as patched:
         patched.setattr(souls_module.resource_manager, "write_json", fails)
         with pytest.raises(ToukaException):
-            await store.remove(PERSON, GAMES, ["Mio"])
+            await store.drop(PERSON, GAMES, ["Mio"])
     assert store.allows(PERSON, "Mio", GAMES)
 
 

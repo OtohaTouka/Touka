@@ -25,7 +25,7 @@ OPEN = f"<{LOCAL_FOLDERS}>"
 
 def _folder(name: str, **changes: bool) -> LocalFolderEntry:
     values = {"writable": True, "usable": True, "executable": False} | changes
-    return LocalFolderEntry(name=name, path=f"D:/secret-place/{name}", **values)
+    return LocalFolderEntry(name=name, path=f"Disk/secret-place/{name}", **values)
 
 
 @pytest.fixture

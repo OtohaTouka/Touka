@@ -108,7 +108,7 @@ async def take_away(
     # 開放名稱改過時，回報裡的是現在的名稱
     listed = [one for one in open_folders() or [] if folder_key(one.path) == folder]
     named += [one.name for one in listed]
-    gone = await store.remove(person, folder, souls)
+    gone = await store.drop(person, folder, souls)
     bridge.withdraw_refused()
     if not gone:
         return LocalFolderSoulsResult()

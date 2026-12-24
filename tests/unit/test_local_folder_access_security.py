@@ -55,7 +55,7 @@ def _report(revision: int = 2, omitted: int = 0, **folders: str) -> LocalFolderR
     return LocalFolderReport(
         protocol=5, instance="I" * 22, revision=revision, exposed=False, omitted=omitted,
         folders=[
-            {"name": name, "path": f"D:/{name}", "writable": True, "usable": "paused" not in kind,
+            {"name": name, "path": f"Disk/{name}", "writable": True, "usable": "paused" not in kind,
              "executable": "files" not in kind}
             for name, kind in folders.items()
         ],
@@ -74,7 +74,7 @@ async def rig(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[
 
 async def _pick(rig: LocalRig, *names: str, soul: AgentIdentity = SOUL) -> None:
     for name in names:
-        await rig.souls.add(PERSON, folder_key(f"D:/{name}"), name, [soul.agent_id])
+        await rig.souls.add(PERSON, folder_key(f"Disk/{name}"), name, [soul.agent_id])
 
 
 async def _files(rig: LocalRig, action: str, **args: Any) -> str:
@@ -125,7 +125,7 @@ async def test_which_tools_a_soul_gets(
 async def test_folders_the_helper_left_out_are_not_called_missing(
     rig: LocalRig, folders: dict[str, str], picked: str, state: str
 ) -> None:
-    await rig.souls.remove(PERSON, folder_key(PLACE), None)
+    await rig.souls.drop(PERSON, folder_key(PLACE), None)
     rig.bridge.accept_report(1, _report(omitted=1, **folders))
     await _pick(rig, *picked)
     assert files_state(SOUL, PERSON) == state
@@ -266,7 +266,7 @@ async def test_a_paused_folder_for_files_sends_the_user_to_the_helper(rig: Local
 async def test_work_is_not_sent_when_the_folder_went_away_on_the_way(rig: LocalRig) -> None:
     """查過之後、送出之前被拿掉：不進佇列，小幫手不會跳視窗."""
     may_use = FolderPass(PERSON, SOUL.agent_id, (folder_key(PLACE),))
-    await rig.souls.remove(PERSON, folder_key(PLACE), None)
+    await rig.souls.drop(PERSON, folder_key(PLACE), None)
     result = await rig.bridge.submit("read", {"path": FOLDER}, SOUL.agent_id, guard=may_use)
     assert (result.status, result.code) == ("error", "folder_taken")
     assert rig.helper.jobs == []
@@ -290,7 +290,7 @@ async def test_taking_the_folder_away_calls_waiting_work_back(
     while not rig.helper.named(action):
         await asyncio.sleep(0.01)
     gone = "Two" if "Two" in str(args) else "Mine"
-    await rig.souls.remove(PERSON, folder_key(f"D:/{gone}"), [SOUL.agent_id])
+    await rig.souls.drop(PERSON, folder_key(f"Disk/{gone}"), [SOUL.agent_id])
     # 名單先改、還沒叫回來的那一刻人剛好按了核准：也不做
     assert not rig.bridge.confirm(rig.helper.named(action)[0].id, 1)
     rig.bridge.withdraw_refused()
@@ -309,11 +309,11 @@ async def test_a_program_runs_only_where_the_soul_may(rig: LocalRig) -> None:
     assert json.loads(said.removeprefix("❌ "))["open_folders"] == ["Mine"]
     assert rig.helper.named("run") == []
     assert "exit code 0" in await rig.run(folder="mine")
-    assert [job.args["path"] for job in rig.helper.named("run")] == ["D:/Mine"]
+    assert [job.args["path"] for job in rig.helper.named("run")] == ["Disk/Mine"]
 
 
 async def test_a_soul_nobody_picked_is_told_so(rig: LocalRig) -> None:
-    await rig.souls.remove(PERSON, folder_key(PLACE), None)
+    await rig.souls.drop(PERSON, folder_key(PLACE), None)
     said = await rig.run()
     assert "folder_not_chosen" in said
     assert rig.helper.named("run") == []
@@ -338,7 +338,7 @@ def _says_it_was_taken_away(said: str) -> None:
 
 
 async def test_taken_away_right_before_it_starts(rig: LocalRig) -> None:
-    rig.helper.before_confirm = lambda: rig.souls.remove(PERSON, folder_key(PLACE), None)
+    rig.helper.before_confirm = lambda: rig.souls.drop(PERSON, folder_key(PLACE), None)
     _says_it_was_taken_away(await rig.run())
     assert rig.helper.answers == [False]
 
@@ -349,7 +349,7 @@ async def test_taken_away_while_the_window_waits_for_a_person(rig: LocalRig) -> 
     waiting = asyncio.create_task(rig.run())
     while not rig.helper.named("run"):
         await asyncio.sleep(0.01)
-    await rig.souls.remove(PERSON, folder_key(PLACE), None)
+    await rig.souls.drop(PERSON, folder_key(PLACE), None)
     rig.bridge.withdraw_refused()
     _says_it_was_taken_away(await asyncio.wait_for(waiting, 2))
     await rig.souls.add(PERSON, folder_key(PLACE), FOLDER, [SOUL.agent_id])
@@ -371,7 +371,7 @@ async def test_output_that_arrives_after_it_was_taken_away_is_kept_back(rig: Loc
     program.running, program.output = True, b"secret\n"
 
     async def answer_late(job: Any) -> LocalJobResult:
-        await rig.souls.remove(PERSON, folder_key(PLACE), None)
+        await rig.souls.drop(PERSON, folder_key(PLACE), None)
         return rig.helper.output_of(program, job.args["start"])
 
     rig.helper.on["run_output"] = answer_late
@@ -387,7 +387,7 @@ async def test_output_that_arrives_after_it_was_taken_away_is_kept_back(rig: Loc
 async def test_after_it_was_taken_away_only_stopping_is_left(rig: LocalRig) -> None:
     rig.helper.program.running, rig.helper.program.output = True, b"secret\n"
     assert "still running" in await rig.run()
-    await rig.souls.remove(PERSON, folder_key(PLACE), [SOUL.agent_id])
+    await rig.souls.drop(PERSON, folder_key(PLACE), [SOUL.agent_id])
     said = await rig.call({"action": "result", "run": "run-1"})
     assert "folder_taken" in said
     assert "secret" not in said
@@ -404,7 +404,7 @@ async def test_what_it_left_running_there_is_stopped(rig: LocalRig) -> None:
     assert "still running" in await rig.run()
     assert await _stop_refused(rig, SOUL.agent_id) == 0
     assert rig.helper.named("run_stop") == []  # 名單沒變：不停
-    await rig.souls.remove(PERSON, folder_key(PLACE), [SOUL.agent_id])
+    await rig.souls.drop(PERSON, folder_key(PLACE), [SOUL.agent_id])
     assert await _stop_refused(rig, SOUL.agent_id) == 0
     assert [job.args["run"] for job in rig.helper.named("run_stop")] == ["run-1"]
     assert not rig.helper.program.running
@@ -429,7 +429,7 @@ async def test_what_touka_took_for_ended_is_stopped_too(rig: LocalRig) -> None:
     run = next(iter(execution_module.get_local_runs()._runs.values()))
     run.finished, run.stopping = True, asyncio.Event()  # 以前叫停沒送成就放棄了
     run.stopping.set()
-    await rig.souls.remove(PERSON, folder_key(PLACE), [SOUL.agent_id])
+    await rig.souls.drop(PERSON, folder_key(PLACE), [SOUL.agent_id])
     assert await _stop_refused(rig, SOUL.agent_id) == 0
     assert rig.helper.named("run_stop") == []  # 回報沒說它在跑
     rows = [run_row(run.job, run.id, soul=SOUL.agent_id)]
