@@ -181,8 +181,9 @@ def test_copied_contexts_drop_the_start() -> None:
     """子代理的 ctx 從父 ctx 複製，要清掉；群聊成員的在 ``test_group_round_tools.py``."""
     ctx = PipelineContext(identity=SOUL)
     ctx[LOCAL_TURN_KEY] = LocalTurn(PERSON, MARK, LEASE)
+    ctx[LOCAL_TALK_KEY] = LocalTalk(SESSION, Whose.OWN, web=True)
     subagent_tools._mark_subagent_run(ctx, {}, "goal", subagent_tools._NO_SCOPE)
-    assert ctx[LOCAL_TURN_KEY] is None
+    assert (ctx[LOCAL_TURN_KEY], ctx[LOCAL_TALK_KEY]) == (None, None)
 
 
 def test_every_tool_on_the_users_computer_goes_through_the_gate() -> None:
