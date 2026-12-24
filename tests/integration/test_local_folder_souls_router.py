@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from typing import TYPE_CHECKING, Any
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, MagicMock, Mock
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -282,9 +282,12 @@ async def test_taking_the_folder_out_forgets_who_had_it(
     result = router_module.LocalRevokeResult(status="done", name=FOLDER, removed=removed)
     monkeypatch.setattr(router_module, "revoke_result_from", lambda _raw: (result, None))
     monkeypatch.setattr(rig.bridge, "submit", AsyncMock())
+    withdraw = MagicMock()
+    monkeypatch.setattr(rig.bridge, "withdraw_refused", withdraw)
     body = {"name": FOLDER, "path": PLACE, "change": "remove"}
     assert (await _ask("POST", f"{URL}/revoke", body)).json()["removed"] is removed
     assert len(rig.souls.entries(PERSON)) == left
+    assert withdraw.called is removed  # 在等人按的清單也收回來
 
 
 async def test_a_folder_taken_out_whose_souls_could_not_be_forgotten(

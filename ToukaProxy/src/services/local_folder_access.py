@@ -118,6 +118,8 @@ def pass_for_files(person: str, soul: str, args: Mapping[str, Any]) -> FolderPas
             if folder is not None:
                 message = "That folder runs programs, so only local_terminal can read it."
             return not_open(message, [one for one in folders if not one.executable])
+        if not folder.usable:
+            return SEE_HELPER
         used.append(folder)
     return pass_for(person, soul, used) if used else None
 

@@ -51,12 +51,12 @@ OTHER = AgentIdentity.for_role(agent_id="OtherSoul", role="Owner", is_human=Fals
 
 
 def _report(revision: int = 2, omitted: int = 0, **folders: str) -> LocalFolderReport:
-    """每個資料夾是 ``files``、``runs`` 或 ``paused``（可以跑程式、暫停中）；位置照名稱."""
+    """每個資料夾是 ``files`` 或 ``runs``，暫停中的再加 ``paused``；位置照名稱."""
     return LocalFolderReport(
         protocol=5, instance="I" * 22, revision=revision, exposed=False, omitted=omitted,
         folders=[
-            {"name": name, "path": f"D:/{name}", "writable": True, "usable": kind != "paused",
-             "executable": kind != "files"}
+            {"name": name, "path": f"D:/{name}", "writable": True, "usable": "paused" not in kind,
+             "executable": "files" not in kind}
             for name, kind in folders.items()
         ],
     )  # fmt: skip
@@ -237,21 +237,30 @@ async def test_a_soul_with_no_folder_is_told_who_can_change_that(rig: LocalRig) 
 
 
 @pytest.mark.parametrize(
-    ("folders", "word"),
+    ("folders", "omitted", "word"),
     [
-        ({"Secret": "files"}, "tick this soul"),
-        ({"Mine": "runs"}, "local_terminal"),
-        ({}, "main window"),
+        ({"Secret": "files"}, 0, "tick this soul"),
+        ({"Mine": "runs"}, 0, "local_terminal"),
+        ({}, 1, "main window"),
+        ({}, 0, "No folder is open"),
     ],
 )
 async def test_why_there_is_no_folder_for_files(
-    rig: LocalRig, folders: dict[str, str], word: str
+    rig: LocalRig, folders: dict[str, str], omitted: int, word: str
 ) -> None:
-    rig.bridge.accept_report(1, _report(omitted=0 if folders else 1, **folders))
+    rig.bridge.accept_report(1, _report(omitted=omitted, **folders))
     await _pick(rig, "Mine")
     said = await _files(rig, "list")
     assert extract_error_class(said) == "permission_denied"
     assert word in said
+
+
+async def test_a_paused_folder_for_files_sends_the_user_to_the_helper(rig: LocalRig) -> None:
+    """小幫手只會說「不是使用者開放的」，聽起來像要重新開放，那沒有用."""
+    rig.bridge.accept_report(1, _report(Mine="files", Two="files paused"))
+    await _pick(rig, "Mine", "Two")
+    assert "folder_paused" in await _files(rig, "read", path="Two/a.txt")
+    assert rig.helper.jobs == []
 
 
 async def test_work_is_not_sent_when_the_folder_went_away_on_the_way(rig: LocalRig) -> None:
@@ -380,7 +389,7 @@ async def test_after_it_was_taken_away_only_stopping_is_left(rig: LocalRig) -> N
     assert "still running" in await rig.run()
     await rig.souls.remove(PERSON, folder_key(PLACE), [SOUL.agent_id])
     said = await rig.call({"action": "result", "run": "run-1"})
-    assert extract_error_class(said) == "resource_not_found"
+    assert "folder_taken" in said
     assert "secret" not in said
     assert "confirmed" in await rig.call({"action": "stop", "run": "run-1"})
 
@@ -411,6 +420,22 @@ async def test_what_touka_forgot_is_stopped_from_the_report(rig: LocalRig) -> No
     rig.bridge.accept_run_report(1, run_report(running=rows))
     assert await _stop_refused(rig, SOUL.agent_id) == 0
     assert [job.args["run"] for job in rig.helper.named("run_stop")] == ["r1"]
+
+
+async def test_what_touka_took_for_ended_is_stopped_too(rig: LocalRig) -> None:
+    """Touka 記得它、但以為停了；小幫手說還在跑."""
+    rig.helper.program.running = True
+    assert "still running" in await rig.run()
+    run = next(iter(execution_module.get_local_runs()._runs.values()))
+    run.finished, run.stopping = True, asyncio.Event()  # 以前叫停沒送成就放棄了
+    run.stopping.set()
+    await rig.souls.remove(PERSON, folder_key(PLACE), [SOUL.agent_id])
+    assert await _stop_refused(rig, SOUL.agent_id) == 0
+    assert rig.helper.named("run_stop") == []  # 回報沒說它在跑
+    rows = [run_row(run.job, run.id, soul=SOUL.agent_id)]
+    rig.bridge.accept_run_report(1, run_report(running=rows))
+    assert await _stop_refused(rig, SOUL.agent_id) == 0
+    assert [job.args["run"] for job in rig.helper.named("run_stop")] == [run.id]
 
 
 async def test_the_page_hears_what_has_not_stopped(

@@ -136,7 +136,7 @@ export function LocalHelperTab() {
                         {connected && !status.runs_programs && (
                             <p className="text-sm text-muted-foreground">{t("settings.local_helper_tab.cannot_run")}</p>
                         )}
-                        <LocalHelperFolders status={status} folders={folders} onChanged={reread} />
+                        <LocalHelperFolders key={`folders-${code}`} status={status} folders={folders} onChanged={reread} />
                         <LocalHelperOpenFolder status={status} onOpened={reread} />
                     </div>
                 )

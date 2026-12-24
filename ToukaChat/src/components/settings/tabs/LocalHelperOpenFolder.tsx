@@ -126,7 +126,9 @@ export function LocalHelperOpenFolder({ status, onOpened }: LocalHelperOpenFolde
             {!pending && message && (
                 <p className="text-sm text-foreground">{t(`${RESULT_PREFIX}${message.key}`, message.values)}</p>
             )}
-            {!pending && opened && <p className="text-xs text-muted-foreground">{t(`${RESULT_PREFIX}pick_souls`)}</p>}
+            {!pending && (opened || alreadyOpen) && (
+                <p className="text-xs text-muted-foreground">{t(`${RESULT_PREFIX}pick_souls`)}</p>
+            )}
             {!pending && alreadyOpen && (
                 <p className="text-xs text-muted-foreground">{t(`${RESULT_PREFIX}already_open_note`)}</p>
             )}

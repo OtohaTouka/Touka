@@ -39,6 +39,13 @@ vi.mock('../LocalRunsPanel', () => ({
         return <p>在跑的程式</p>;
     },
 }));
+const listed = vi.fn();
+vi.mock('../LocalHelperFolders', () => ({
+    LocalHelperFolders: () => {
+        React.useEffect(() => listed(), []);
+        return null;
+    },
+}));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 import { toast } from 'sonner';
@@ -179,13 +186,13 @@ describe('LocalHelperTab（ADR-0312）', () => {
 
     it('換成自己配對之後重新讀：之前說過「不是你」的不留著', () => {
         helper.status = { paired: true, online: false, helper_version: null };
-        mounted.mockClear();
         const { rerender } = render(<LocalHelperTab />);
         rerender(<LocalHelperTab />);
-        expect(mounted).toHaveBeenCalledTimes(1);
+        expect([mounted.mock.calls.length, listed.mock.calls.length]).toEqual([1, 1]);
         helper.code = 'new.code';
         rerender(<LocalHelperTab />);
-        expect(mounted).toHaveBeenCalledTimes(2);
+        // 上一次選靈魂的結果、按到一半的確認框也不留
+        expect([mounted.mock.calls.length, listed.mock.calls.length]).toEqual([2, 2]);
     });
 
     it('這一版小幫手不能跑程式：只說一句，不顯示租約', () => {

@@ -566,7 +566,9 @@ class LocalBridge:
     def _next_job(self) -> _Job | None:
         while self._queue:
             job = self._queue.popleft()
-            if job.id in self._jobs:
+            if job.refused:  # 名單剛改、還沒叫收回
+                self._refuse(job)
+            elif job.id in self._jobs:
                 job.sent = True
                 return job
         return None

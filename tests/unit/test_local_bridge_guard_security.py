@@ -104,6 +104,21 @@ async def test_work_still_in_the_queue_is_never_sent(bridge: LocalBridge) -> Non
     assert got.cancelled == []
 
 
+async def test_work_is_looked_at_again_when_it_leaves_the_queue(bridge: LocalBridge) -> None:
+    """名單先改、還沒叫收回的那一刻，小幫手剛好來拿：不交出去，也不耽誤下一件."""
+    allowed = _Allowed()
+    waiting = asyncio.create_task(bridge.submit("create_file", {}, "Mio", guard=allowed))
+    following = asyncio.create_task(bridge.submit("read", {}, "Mio", guard=_Allowed()))
+    await asyncio.sleep(0)
+    allowed.now = False
+    got = await bridge.poll(1, "0.18.0", hold=0)
+    assert got is not None
+    assert got.job is not None
+    assert (got.job.action, got.cancelled) == ("read", [])
+    assert (await asyncio.wait_for(waiting, 1)).code == CODE_FOLDER_TAKEN
+    following.cancel()
+
+
 async def test_work_without_a_guard_is_left_alone(bridge: LocalBridge) -> None:
     waiting, job = await _sent(bridge, "request_open", None)
     bridge.withdraw_refused()

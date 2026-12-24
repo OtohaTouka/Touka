@@ -26,6 +26,7 @@ from src.services.local_bridge_results import DO_NOT_WORK_AROUND, failure_text
 from src.services.local_folder_access import SEE_HELPER, files_state, only_mine, pass_for_files
 from src.services.tool_previews import ToolPreview
 from src.utils.local_bridge_gate import (
+    AVAILABILITY_NO_FOLDER,
     AVAILABILITY_NOT_CHOSEN,
     AVAILABILITY_OFFERED,
     AVAILABILITY_OFFLINE,
@@ -125,6 +126,11 @@ _REFUSED: Final[dict[str, str]] = {
         "This soul has another owner, who can read its conversations, so it cannot use the "
         "user's files. Ask the user to switch to a soul only they own.",
         "shared_soul",
+    ),
+    AVAILABILITY_NO_FOLDER: _denied(
+        "No folder is open for files right now. The user opens one in the local helper, or in "
+        "Touka's settings under 本機小幫手.",
+        "no_folder",
     ),
     AVAILABILITY_NOT_CHOSEN: _denied(
         "The user has not let this soul use any folder. Ask the user to press 選靈魂 and tick "

@@ -542,6 +542,8 @@ class LocalRuns:
             )
             if known is None and gone.shows(row.folder, row.soul):
                 runs.append(self._unknown(row.run, person, generation))
+            elif known is not None and self._over(known) and not known.may_use():
+                runs.append(known)  # Touka 以為它停了，小幫手說還在跑
         tried = [self._stop_again(run).wait() for run in runs]
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(asyncio.gather(*tried), PAGE_STOP_WAIT_SECONDS)

@@ -124,7 +124,7 @@ async def take_away(
 async def forget_shared() -> None:
     """靈魂多了別的擁有者：從名單拿掉，之後要重新挑（本來就馬上不能用了）.
 
-    人已經改好了，這裡不成只記錄：每次使用都會再查有沒有別的擁有者。
+    人已經改好了，這裡不成只記錄：每次呼叫都會再查有沒有別的擁有者（已經在等人按的那一張除外）。
     """
     pairing = get_local_pairing_store().current()
     if pairing is None or pairing.human_id is None:

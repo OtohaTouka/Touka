@@ -71,6 +71,9 @@ test("租約：開著、暫停、要求結束、小幫手說結束了", async ({
     await letUse(page, "LeaseSoul");
     await expect(page.getByText("（做完了）")).toHaveCount(2); // 開放好、也選了靈魂才算
     await shotOf(page, info, "souls", "可以用的靈魂：LeaseSoul");
+    await page.getByRole("checkbox", { name: "LeaseSoul" }).click(); // 拿掉
+    await expect(page.getByText("還沒選靈魂，現在誰都不能用。")).toBeVisible();
+    await expect(page.getByText("（做完了）")).toHaveCount(1);
     await expect(page.getByText("可以跑程式", { exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: /改成只能看$/ })).toHaveCount(0);
     await shotOf(page, info, "on", LEASE_ON);

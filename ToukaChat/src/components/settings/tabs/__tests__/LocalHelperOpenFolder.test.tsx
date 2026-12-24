@@ -176,5 +176,6 @@ describe('LocalHelperOpenFolder（ADR-0320）', () => {
         render(<LocalHelperOpenFolder status={ONLINE} onOpened={onOpened} />);
         expect(screen.getByText(text)).toBeDefined();
         expect(screen.getByText('裡面的 Git 專案、連結與受保護的名稱仍然用不了。')).toBeDefined();
+        expect(screen.getByText(/開放中的資料夾.*選靈魂.*哪些靈魂可以用/)).toBeDefined();
     });
 });
