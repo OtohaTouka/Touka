@@ -1,6 +1,8 @@
+import type { TFunction } from "i18next";
 import { getActiveProxyUrl, fetchTouka } from "./connections";
 import { getResponseDetailString, getResponseErrorCode, logSSOTError } from "./error_handler";
 import { buildTextInlinePart } from "./chat/uploadClassify";
+import { cannotUseComputer } from "./chat/messageNavigation";
 import { shownGitName } from "./git_display";
 
 /** 一則訊息最多附幾個檔（每個最多 64 KB，後端擋）。 */
@@ -21,6 +23,10 @@ export interface ResolvedMentions {
   /** 附不了是因為專案的檔案在使用者的電腦上（ADR-0378）。 */
   onComputer: boolean;
 }
+
+/** 專案在電腦上時 `@` 帶不了檔案；群聊和無痕的靈魂也看不到，就不叫人請它去看。 */
+export const noFilesText = (t: TFunction, session?: Parameters<typeof cannotUseComputer>[0]) =>
+  t(cannotUseComputer(session) ? "projects.place.no_mention_apart" : "projects.place.no_mention");
 
 // `@` 前面接著這些就不是檔案：信箱、`medium.com/@user`、`node_modules/@types`
 const BEFORE = "(?:^|[^A-Za-z0-9_./])";

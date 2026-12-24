@@ -12160,6 +12160,7 @@ export interface components {
          * @description 改到電腦上之後，這裡下載不了、形象讀不到：先說現在能不能下載、哪些靈魂的形象在裡面.
          */
         LeavingTouka: {
+            /** @description 空的是沒有看到不能下載的原因；數量與大小的上限要打包時才知道 */
             no_download: components["schemas"]["NoDownload"] | null;
             /** Avatar Of */
             avatar_of: string[];
@@ -14083,7 +14084,7 @@ export interface components {
         };
         /**
          * NoDownload
-         * @description 不能從網頁下載的原因；和按下載時回的錯誤一樣.
+         * @description 不能從網頁下載的原因；和按下載時回的錯誤一樣。``SYSTEM_ERROR`` 是查不出來.
          */
         NoDownload: {
             /** Code */

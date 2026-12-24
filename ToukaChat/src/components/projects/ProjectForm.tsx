@@ -33,8 +33,8 @@ export function ProjectForm({ request, project, isAdmin, read, downloading, onDo
     isAdmin: boolean;
     /** 小幫手的名單；`null` 是不能問。 */
     read: LocalHelperFolders | null;
-    /** 正在打包（同時只做一個）。 */
-    downloading: boolean;
+    /** 正在打包哪個專案（同時只做一個）。 */
+    downloading: string | null;
     onDownload: (project: Project) => void;
     /** 現在選的是不是「我的電腦上」：是的時候才問小幫手。 */
     onComputer: (chosen: boolean) => void;
@@ -180,8 +180,8 @@ export function ProjectForm({ request, project, isAdmin, read, downloading, onDo
                 {notices.map((notice) => <p key={notice}>{t(`projects.place.notice.${notice}`, says)}</p>)}
             </div>
             {project && notices.includes('download_first') && (
-                <Button variant="outline" size="sm" className="mb-4" disabled={downloading} onClick={() => onDownload(project)}>
-                    {t(`projects.projects_view.${downloading ? 'download_in_progress' : 'download_button'}`)}
+                <Button variant="outline" size="sm" className="mb-4" disabled={downloading !== null} onClick={() => onDownload(project)}>
+                    {t(`projects.projects_view.${downloading === project.id ? 'download_in_progress' : 'download_button'}`)}
                 </Button>
             )}
             <div className="space-y-2 mb-6">

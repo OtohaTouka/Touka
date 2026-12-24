@@ -1037,17 +1037,18 @@ async def get_project_place(
 
 
 async def _leaving_touka(identity: AgentIdentity, project_id: str, root_path: str) -> LeavingTouka:
-    """只是提醒：查的時候出錯就說不能下載，專案照樣改得了."""
-    refused = None
+    """只是提醒：查的時候出錯就說查不出來，專案照樣改得了；資料夾用不了時，形象本來就讀不到."""
+    refused: NoDownload | None = None
+    souls: list[str] = []
     try:
         _, folder = await _folder_to_pack(identity, project_id, root_path)
+        souls = await avatar_sources_db.souls_showing(project_id, identity.agent_id)
         await asyncio.to_thread(project_download.index_entries, folder)
     except ToukaException as exc:
         refused = NoDownload(code=exc.code.value, reason=exc.detail.get("reason"))
     except Exception:
         logger.exception("Could not tell whether project %s can be downloaded.", project_id)
-        refused = NoDownload(code=ErrorCode.SYSTEM_ERROR.value)
-    souls = await avatar_sources_db.souls_showing(project_id, identity.agent_id)
+        refused, souls = NoDownload(code=ErrorCode.SYSTEM_ERROR.value), []
     return LeavingTouka(no_download=refused, avatar_of=souls)
 
 

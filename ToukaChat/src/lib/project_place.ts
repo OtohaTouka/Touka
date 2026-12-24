@@ -65,14 +65,22 @@ export function placeMissing(name: string, draft: PlaceDraft): "name" | "root" |
   return draft.folders.length || draft.from === "computer" ? null : "folders";
 }
 
+/** 改到電腦上之前怎麼留一份。專用空間在 Docker 裡，檔案總管看不到；資料夾不見了就沒有東西好複製。 */
+function keepACopy(refused: { code: string; reason?: string | null } | null | undefined): string[] {
+  if (!refused) return ["download_first"];
+  if (refused.code === "SYSTEM_ERROR") return ["leaving_unknown"];
+  if (refused.code === "PROJECT_FOLDER_MISSING") return ["cannot_download"];
+  const outside = refused.reason === "not_dedicated_space" || refused.reason === "project_space_unavailable";
+  return ["cannot_download", outside ? "copy_yourself" : "copy_from_docker"];
+}
+
 /** 存下去會怎樣，要先說的（`projects.place.notice` 底下的）。 */
 export function placeNotices(project: Project | undefined, read: PlaceRead | null, draft: PlaceDraft): string[] {
   if (!project || draft.ask === "nothing" || draft.lost) return [];
   const now = read?.kind === "mine" ? read.place : null; // 清單可能是舊的，讀到的才算
   if (draft.from !== draft.to) {
     if (draft.to === "touka") return ["to_touka", "stops"];
-    const copy = now?.leaving?.no_download ? "cannot_download" : "download_first";
-    return ["to_computer", copy, ...(now?.leaving?.avatar_of.length ? ["avatar"] : [])];
+    return ["to_computer", ...keepACopy(now?.leaving?.no_download), ...(now?.leaving?.avatar_of.length ? ["avatar"] : [])];
   }
   if (draft.to === "touka") return draft.root === (now ? now.touka_root : project.root_path) ? [] : ["moved"];
   const left = new Set(draft.folders.map((one) => one.key));

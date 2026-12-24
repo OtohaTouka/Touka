@@ -4,7 +4,7 @@ import { getSystemEpoch } from '../lib/time_utils';
 import { toast } from 'sonner';
 import { getActiveConnection, getActiveProxyUrl, captureRequestScope, isRequestScopeCurrent } from '../lib/connections';
 import { effortOf } from '@/lib/effort';
-import { resolveMentions } from '../lib/mentions';
+import { noFilesText, resolveMentions } from '../lib/mentions';
 import { migrateFlatToTree, type TreeHistory } from '../lib/tree_history';
 import { typedParentOf } from '../lib/chat/interruptedTurn';
 import type { ChatAttachment } from '../lib/chat/attachment';
@@ -125,7 +125,7 @@ export function useChatStream({
     if (mentions.notAttached.length) {
       const files = mentions.notAttached.join(', ');
       toast.warning(mentions.onComputer
-        ? `${t('projects.place.not_attached', { files })}${t('projects.place.no_mention')}`
+        ? `${t('projects.place.not_attached', { files })}${noFilesText(t, getSession(sessionId))}`
         : t('hooks.use_chat_stream.files_not_attached', { files }));
     }
 

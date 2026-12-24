@@ -437,27 +437,33 @@ async def test_reading_needs_the_same_owner(space: Path, identity: AgentIdentity
         assert _is(await _refused(call), ErrorCode.AUTH_PERMISSION_DENIED)
 
 
-async def test_the_project_page_knows_whose_look_is_kept_in_the_project(space: Path):
-    """改到電腦上之後讀不到形象（ADR-0378）：只說自己設的、還有效的、用這個專案的."""
+async def _kept_in(project_id: str) -> list[str]:
+    """專案頁說改到電腦上之後形象會不見的靈魂（主人是管理員時）."""
     owner = OWNER.model_copy(update={"human_role": "admin"})
+    place = await ui_sessions.get_project_place(project_id, owner)
+    assert place.leaving is not None
+    return place.leaving.avatar_of
 
-    async def shown() -> list[str]:
-        place = await ui_sessions.get_project_place(P, owner)
-        assert place.leaving is not None
-        return place.leaving.avatar_of
 
-    assert await shown() == []
+async def test_the_project_page_knows_whose_look_is_kept_in_the_project(space: Path):
+    """只說自己設的、還有效的、用這個專案的（ADR-0378）."""
+
+    async def sql(statement: str, *values: str) -> None:
+        async with get_async_db() as conn:
+            await conn.execute(statement, values)
+            await conn.commit()
+
+    assert await _kept_in(P) == []
     await _set(CO_OWNER, P_CO)
-    async with get_async_db() as conn:  # 別人以前設的，專案後來換了主人
-        await conn.execute("UPDATE avatar_sources SET project_id = ?", (P,))
-        await conn.commit()
-    assert await shown() == []
+    await sql("UPDATE avatar_sources SET project_id = ?", P)  # 別人設的，專案後來換了主人
+    assert await _kept_in(P) == []
+    await sql("UPDATE projects SET owner_user_id = ?", OWNER.agent_id)
+    await _set(project_id=P_CO)
+    assert (await _kept_in(P), await _kept_in(P_CO)) == ([], [SOUL_ID])
     await _set()
-    assert await shown() == [SOUL_ID]
-    async with get_async_db() as conn:
-        await conn.execute("UPDATE avatar_sources SET scope_version = 0")
-        await conn.commit()
-    assert await shown() == []
+    assert (await _kept_in(P), await _kept_in(P_CO)) == ([SOUL_ID], [])
+    await sql("UPDATE avatar_sources SET scope_version = 0")
+    assert await _kept_in(P) == []
 
 
 async def test_not_set_yet_and_cleared(space: Path):
@@ -589,6 +595,7 @@ async def test_a_project_moved_out_of_the_space_is_not_used(space: Path):
     error = await _refused(avatar.get_avatar(OWNER, agent=SOUL_ID))
     assert _is(error, ErrorCode.AVATAR_SOURCE_UNAVAILABLE)
     assert error.detail.get("reason") == "not_dedicated_space"
+    assert await _kept_in(P) == []  # 已經讀不到了，不說改到電腦上之後才會不見
 
 
 async def test_reset_purges_the_source_and_deleting_the_soul_does_not_wait_for_it(space: Path):

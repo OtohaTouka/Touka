@@ -294,8 +294,8 @@ describe('編輯專案', () => {
 });
 
 describe('改到電腦上之前', () => {
-  const choose = async (leaving: LeavingTouka) => {
-    projects = [{ ...BASE, root_path: '/ws/older' }]; // 清單是舊的：照讀到的說
+  const choose = async (leaving: LeavingTouka, others: Project[] = []) => {
+    projects = [{ ...BASE, root_path: '/ws/older' }, ...others]; // 清單是舊的：照讀到的說
     fetchProjectPlace.mockResolvedValue({ kind: 'mine', place: { ...inTouka.place, leaving } });
     await show();
     await edit();
@@ -320,10 +320,18 @@ describe('改到電腦上之前', () => {
   });
 
   it('不能下載的：說為什麼、要自己從哪裡複製，沒有按鈕', async () => {
-    await choose({ no_download: { code: 'VALIDATION_ERROR', reason: 'no_git' }, avatar_of: [] });
-    const why = v('download_reasons.no_git');
-    expect(screen.getByText(p('notice.cannot_download', { why, root: '/ws/games' }))).toBeInTheDocument();
+    await choose({ no_download: { code: 'VALIDATION_ERROR', reason: 'not_dedicated_space' }, avatar_of: [] });
+    expect(screen.getByText(p('notice.cannot_download', { why: v('download_reasons.not_dedicated_space') }))).toBeInTheDocument();
+    expect(screen.getByText(p('notice.copy_yourself', { root: '/ws/games' }))).toBeInTheDocument();
     expect(downloadHere()).not.toBeInTheDocument();
+  });
+
+  it('正在打包別的專案：不能按，但不說成這個在打包', async () => {
+    await choose({ no_download: null, avatar_of: [] }, [{ ...BASE, id: 'p2', name: 'Other' }]);
+    downloadProject.mockReturnValueOnce(new Promise(() => {}));
+    await press(v('download_aria', { name: 'Other' }));
+    await act(async () => { void confirmToast.mock.calls[0][1](); });
+    expect(within(form()).getByRole('button', { name: v('download_button') })).toBeDisabled();
   });
 
   it('有靈魂的形象放在裡面：說是誰的；選回 Touka 裡就都不提', async () => {

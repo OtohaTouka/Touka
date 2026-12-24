@@ -806,6 +806,17 @@ async def test_a_check_that_breaks_does_not_stop_the_project_from_being_changed(
     assert place.leaving.no_download == NoDownload(code="SYSTEM_ERROR", reason=None)
 
 
+async def test_not_knowing_whose_look_is_inside_does_not_stop_it_either(
+    space, place_of_project, monkeypatch
+):
+    space.track({"README.md": b"hello"})
+    monkeypatch.setattr(avatar_sources_db, "souls_showing", AsyncMock(side_effect=OSError))
+    place = await place_of_project()
+    assert place.seen == "seen" and place.leaving is not None
+    assert place.leaving.no_download == NoDownload(code="SYSTEM_ERROR", reason=None)
+    assert place.leaving.avatar_of == []
+
+
 @pytest.mark.parametrize(("identity", "root"), [(OWNER, None), (ADMIN_OWNER, "")])
 async def test_only_someone_who_can_move_it_out_of_touka_waits_for_the_check(
     space, place_of_project, monkeypatch, identity, root

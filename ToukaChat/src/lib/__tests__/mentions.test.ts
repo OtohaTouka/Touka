@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { canMention, extractMentionPaths, MAX_MENTIONED_FILES, MAX_TRIED, pickMention, resolveMentions, typingMention } from "../mentions";
+import i18n from "@/lib/i18n";
+import { canMention, extractMentionPaths, MAX_MENTIONED_FILES, MAX_TRIED, noFilesText, pickMention, resolveMentions, typingMention } from "../mentions";
 
 const { files, refused, asked, away } = vi.hoisted(() => ({
   files: {} as Record<string, string>, refused: {} as Record<string, string>, asked: [] as string[],
@@ -53,6 +54,13 @@ describe("extractMentionPaths", () => {
 
   it.each([["看 @", ""], ["看 @doc", "doc"], ["看@文件/", "文件/"], ["me@exam", null], ["x.com/@us", null], ["看 @a.ts ", null]])(
     "正在打的「%s」", (before, typing) => { expect(typingMention(before)).toBe(typing); });
+});
+
+describe("noFilesText：專案在電腦上", () => {
+  it.each([
+    ["一般對話", { agent_id: "Fay" }, "no_mention"], ["還沒選靈魂", undefined, "no_mention"],
+    ["群聊", { agent_id: "toukagroup" }, "no_mention_apart"], ["無痕", { incognito: true }, "no_mention_apart"],
+  ])("%s", (_name, session, key) => { expect(noFilesText(i18n.t, session)).toBe(i18n.t(`projects.place.${key}`)); });
 });
 
 describe("canMention：檔名選了就變成你說的話", () => {

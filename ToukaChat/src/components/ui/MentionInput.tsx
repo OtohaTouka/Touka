@@ -11,19 +11,19 @@ import { pickMention, typingMention } from "@/lib/mentions";
 interface MentionInputProps extends React.TextareaHTMLAttributes<HTMLTextAreaElement> {
   /** 這段對話的專案：`@` 列出它的檔案；沒綁就只有 `@codebase`。 */
   projectId?: string;
-  /** 專案的檔案在使用者的電腦上（ADR-0378）：讀不到，`@` 帶不了，只說明。 */
-  onComputer?: boolean;
+  /** 專案的檔案帶不了（在使用者的電腦上，ADR-0378）時要說的話；有這句就不去讀清單。 */
+  noFiles?: string;
 }
 
 const CODEBASE = "codebase";
 const MAX_SHOWN_FILES = 10;
 
-export function MentionInput({ value, onChange, onKeyDown, className, projectId, onComputer, ...props }: MentionInputProps) {
+export function MentionInput({ value, onChange, onKeyDown, className, projectId, noFiles, ...props }: MentionInputProps) {
   const { t } = useTranslation();
   const [showMentions, setShowMentions] = useState(false);
   const [mentionQuery, setMentionQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
-  const projectFiles = useProjectFilePaths(onComputer ? undefined : projectId, showMentions);
+  const projectFiles = useProjectFilePaths(noFiles ? undefined : projectId, showMentions);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -36,7 +36,7 @@ export function MentionInput({ value, onChange, onKeyDown, className, projectId,
   // 沒有可選的就當沒開：Enter 照常送出。輸入框被外面清空或換掉（送出、切換對話）也算關了
   const typing = showMentions && String(value ?? "").includes(`@${mentionQuery}`);
   const menuOpen = typing && items.length > 0;
-  const noteOpen = typing && !!onComputer;
+  const noteOpen = typing && !!noFiles;
 
   const selectedRowRef = useRef<HTMLDivElement>(null);
   useEffect(() => { selectedRowRef.current?.scrollIntoView?.({ block: "nearest" }); }, [selectedIndex, menuOpen]);
@@ -104,6 +104,7 @@ export function MentionInput({ value, onChange, onKeyDown, className, projectId,
 
   return (
     <div className="relative w-full" ref={containerRef}>
+      {noFiles && <p role="status" className="sr-only">{noteOpen && noFiles}</p>}
       {(menuOpen || noteOpen) && (
         <div
           onMouseDown={e => e.preventDefault()} // 不讓輸入框失焦，清單才不會先關掉
@@ -135,7 +136,7 @@ export function MentionInput({ value, onChange, onKeyDown, className, projectId,
                 </div>
               </div>
             ))}
-            {noteOpen && <p className="px-3 py-2 text-xs text-foreground">{t("projects.place.no_mention")}</p>}
+            {noteOpen && <p aria-hidden className="px-3 py-2 text-xs text-foreground">{noFiles}</p>}
           </div>
         </div>
       )}

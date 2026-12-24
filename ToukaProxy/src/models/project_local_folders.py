@@ -39,7 +39,7 @@ class ProjectFolders(_Strict):
 
 
 class NoDownload(BaseModel):
-    """不能從網頁下載的原因；和按下載時回的錯誤一樣."""
+    """不能從網頁下載的原因；和按下載時回的錯誤一樣。``SYSTEM_ERROR`` 是查不出來."""
 
     code: str
     reason: str | None = None
@@ -48,7 +48,9 @@ class NoDownload(BaseModel):
 class LeavingTouka(BaseModel):
     """改到電腦上之後，這裡下載不了、形象讀不到：先說現在能不能下載、哪些靈魂的形象在裡面."""
 
-    no_download: NoDownload | None
+    no_download: NoDownload | None = Field(
+        description="空的是沒有看到不能下載的原因；數量與大小的上限要打包時才知道"
+    )
     avatar_of: list[str]
 
 

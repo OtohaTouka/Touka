@@ -82,7 +82,7 @@ test("在專案頁選電腦上的資料夾：對話馬上用得到；改回 Touk
     await shot(page, info, "chat");
 
     await composer(page).pressSequentially("看 @notes.md");
-    await expect(page.getByText(NO_MENTION)).toBeVisible();
+    await expect(page.getByText(NO_MENTION).and(page.locator("[aria-hidden]"))).toBeVisible();
     await shot(page, info, "mention-note");
     await resetRecorders();
     await composer(page).press("Enter"); // 說明開著也送得出去
@@ -110,7 +110,8 @@ test("在專案頁選電腦上的資料夾：對話馬上用得到；改回 Touk
     await page.getByRole("radio", { name: "我的電腦上" }).check();
     await page.getByRole("checkbox", { name: /^ComfyUI/ }).check();
     await expect(page.getByText(/^Touka 裡的檔案不會搬過去/)).toBeVisible();
-    await expect(page.getByText(/^現在不能從這裡下載：.*請自己從「.*project-folders」複製。$/)).toBeVisible();
+    await expect(page.getByText(/^現在不能從這裡下載：只有專用空間/)).toBeVisible();
+    await expect(page.getByText(/請自己從登記的位置「.*project-folders」複製。$/)).toBeVisible();
     await shot(page, info, "before-leaving");
     await page.getByRole("button", { name: "儲存專案" }).click();
     await expect(card).toContainText("可以跑 Python");

@@ -54,6 +54,7 @@ import { getSystemEpoch } from '@/lib/time_utils';
 import { bridgeApplyArtifact } from '@/lib/bridge';
 import { canonicalSoulId, fixedSoulOf } from '@/lib/session_tree';
 import { logSSOTError } from '@/lib/error_handler';
+import { noFilesText } from '@/lib/mentions';
 import { toast } from 'sonner';
 import {
   Select,
@@ -488,7 +489,7 @@ export function ChatArea({
               onPaste={handlePaste}
               onKeyDown={composer.onKeyDown}
               projectId={currentSession?.project_id ?? undefined}
-              onComputer={currentProject?.on_computer}
+              noFiles={currentProject?.on_computer ? noFilesText(t, currentSession) : undefined}
               placeholder={isModelOffline ? t('chat.chat_area.placeholder_model_offline') : isSending ? t('chat.interjection.generating_hint') : (isIDE ? t('chat.chat_area.placeholder_enter_command') : t('chat.chat_area.placeholder_enter_command_or_chat'))}
               disabled={isModelOffline}
               className={cn(

@@ -60,10 +60,10 @@
 
 19. **畫面照伺服器說的做，不自己猜。** 是不是自己的專案由伺服器說（`owned_by`），看不到小幫手時說看不到，不說成沒有開放；讀不到專案在哪裡時不能存。拿掉的是主要的資料夾時不替人選新的，靈魂會先問。
 20. **搬不進專案的對話不能卡住。** 被拒絕的那四種原因再存幾次都一樣：原本就有的對話退回原本的專案，全新的對話改成一般對話存起來，兩種都說原因。讀不到專案在哪裡時不是這樣，照舊等人核對。
-21. **改到電腦上之前，先說會少掉什麼。** 看位置的端點多一欄 `leaving`：現在能不能下載（不能的話，原因和按下載時一樣）、哪些靈魂的形象放在這個專案裡。只給現在能改過去的人（管理員，而且是專案主人），因為別人看不到那個選項，檢查根目錄還可能要掃很久。它只是提醒：查的時候出錯就說不能下載，專案照樣改得了。
-    - 能下載的，表單裡直接放「下載」；不能的說原因，和請他自己從哪個資料夾複製。
+21. **改到電腦上之前，先說會少掉什麼。** 看位置的端點多一欄 `leaving`：現在有沒有不能下載的原因（和按下載時一樣；檔案數與大小的上限要打包時才知道，畫面也這樣說）、哪些靈魂的形象放在這個專案裡、現在讀得到。只給現在能改過去的人（管理員，而且是專案主人），因為別人看不到那個選項，檢查根目錄還可能要掃很久。它只是提醒：查的時候出錯就說現在查不出來，專案照樣改得了。
+    - 能下載的，表單裡直接放「下載」。不能的說原因和怎麼留一份：不在專用空間的，從登記的位置自己複製；在專用空間的，檔案在 Docker 裡（檔案總管看到的是空資料夾），照 README_QUICKSTART 用 `docker compose cp` 拿；資料夾不見了的，不叫人去複製。
     - 形象來源的設定留著，改回原本的位置就會恢復。只說自己設的，不說別人設的。
-    - 對話裡打 `@` 時說帶不了，送出後也用這個原因說沒附上；不像檔名的（`@小明`）照舊不提。
+    - 對話裡打 `@` 時說帶不了，送出後也用這個原因說沒附上；不像檔名的（`@小明`）照舊不提。群聊和無痕對話的靈魂用不到電腦上的資料夾，就不叫人請它去看。
 
 ## 限制
 
@@ -84,6 +84,6 @@
 
 ## 測試
 
-`tests/unit/test_project_place_security.py`（在哪裡、誰拿得到路徑、網頁端點）、`tests/unit/test_project_elsewhere_security.py`（指令、git、互審、子代理、離開許可、和 ADR-0377 合起來的順序）、`tests/unit/test_project_workspaces_security.py`（怎麼改：每一種改動、誰能改、舊分頁、等驗證時被改掉、讀不到）、`tests/unit/test_project_folders_in_use_security.py`（誰能用、查不到時）、`tests/unit/test_local_folder_recheck_security.py`（改了馬上停、搬對話、收回整個資料夾、登記表）、`tests/unit/local_helper/test_local_run_both_sides_security.py`（接上真的小幫手程式）、`test_project_space_binding_security.py`（原本的資料夾）；實際驗證 `ToukaChat/e2e-real/project-on-computer.spec.ts`、`local-runs.spec.ts`（專案的對話才用得到；跑到一半改回 Touka 裡就停）。
+`tests/unit/test_project_place_security.py`（在哪裡、誰拿得到路徑、網頁端點）、`tests/unit/test_project_elsewhere_security.py`（指令、git、互審、子代理、離開許可、和 ADR-0377 合起來的順序）、`tests/unit/test_project_workspaces_security.py`（怎麼改：每一種改動、誰能改、舊分頁、等驗證時被改掉、讀不到）、`tests/unit/test_project_folders_in_use_security.py`（誰能用、查不到時）、`tests/unit/test_project_download_security.py` 與 `test_avatar_source_security.py`（改到電腦上之前先說的）、`tests/unit/test_local_folder_recheck_security.py`（改了馬上停、搬對話、收回整個資料夾、登記表）、`tests/unit/local_helper/test_local_run_both_sides_security.py`（接上真的小幫手程式）、`test_project_space_binding_security.py`（原本的資料夾）；實際驗證 `ToukaChat/e2e-real/project-on-computer.spec.ts`、`local-runs.spec.ts`（專案的對話才用得到；跑到一半改回 Touka 裡就停）。
 
 *Last Updated: 2026-12-24*

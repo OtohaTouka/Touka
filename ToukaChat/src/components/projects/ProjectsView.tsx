@@ -181,7 +181,7 @@ export function ProjectsView() {
                         project={openForm.project && (projects.find(one => one.id === openForm.project?.id) ?? openForm.project)}
                         isAdmin={isAdmin}
                         read={folders}
-                        downloading={downloadingId !== null}
+                        downloading={downloadingId}
                         onDownload={handleDownload}
                         onComputer={setPicking}
                         onSave={handleSave}

@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import i18n from "@/lib/i18n";
 import { MentionInput } from "../MentionInput";
 
 const asked = vi.hoisted(() => [] as string[]);
@@ -19,11 +18,11 @@ vi.mock("@/lib/connections", () => ({
   },
 }));
 
-function Box({ projectId, onComputer, onKeyDown }: { projectId?: string; onComputer?: boolean; onKeyDown?: (key: string) => void }) {
+function Box({ projectId, noFiles, onKeyDown }: { projectId?: string; noFiles?: string; onKeyDown?: (key: string) => void }) {
   const [value, setValue] = useState("");
   return (
     <>
-      <MentionInput value={value} onChange={e => setValue(e.target.value)} projectId={projectId} onComputer={onComputer} onKeyDown={e => onKeyDown?.(e.key)} />
+      <MentionInput value={value} onChange={e => setValue(e.target.value)} projectId={projectId} noFiles={noFiles} onKeyDown={e => onKeyDown?.(e.key)} />
       <button onClick={() => setValue("")}>clear</button>
     </>
   );
@@ -77,11 +76,14 @@ describe("MentionInput", () => {
 
   it("專案在電腦上：說 @ 帶不了，不去讀；Enter 照樣送得出去，Esc 先收起說明", () => {
     const onKeyDown = vi.fn();
-    const note = () => screen.queryByText(i18n.t("projects.place.no_mention"));
-    render(<Box projectId="p1" onComputer onKeyDown={onKeyDown} />);
+    const note = () => screen.queryByText("帶不了", { selector: "[aria-hidden]" });
+    render(<Box projectId="p1" noFiles="帶不了" onKeyDown={onKeyDown} />);
+    const heard = screen.getByRole("status"); // 一直都在，讀螢幕的人才聽得到
+    expect(heard.textContent).toBe("");
     expect(note()).toBeNull();
     const box = type("看 @main");
     expect(note()).toBeTruthy();
+    expect(heard.textContent).toBe("帶不了");
     fireEvent.keyDown(box, { key: "Enter" });
     expect(onKeyDown.mock.calls).toEqual([["Enter"]]);
     fireEvent.keyDown(box, { key: "Escape" });
@@ -91,6 +93,9 @@ describe("MentionInput", () => {
     type("看 @");
     expect(note()).toBeTruthy();
     expect(screen.getByText("@codebase")).toBeTruthy(); // 這一個還是能用
+    fireEvent.click(screen.getByText("clear")); // 送出之後清空
+    expect(note()).toBeNull();
+    expect(heard.textContent).toBe("");
     type("看 @a.md 然後");
     expect(note()).toBeNull();
     expect(asked).toEqual([]);
