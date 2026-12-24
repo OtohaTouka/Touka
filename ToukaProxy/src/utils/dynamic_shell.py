@@ -15,13 +15,14 @@ import posixpath
 import re
 import shlex
 from dataclasses import dataclass, field
+from fnmatch import fnmatchcase
 from itertools import chain, pairwise, product
 from typing import Final, NamedTuple
 
 from src.utils.card_text import problems
 from src.utils.command_safety import dynamic_shell_kind
 from src.utils.git_command import GIT_COMMAND_WORDS
-from src.utils.hard_floor import DELETE_WORDS, PROGRAM_STARTERS, REMOVE_CALL_RE
+from src.utils.hard_floor import DELETE_WORDS, MOVE_WORDS, PROGRAM_STARTERS, REMOVE_CALL_RE
 
 DYNAMIC_SHELL_REVIEW: Final = "dynamic_shell_review"  # 政策 environment 與設定檔的開關鍵
 MAX_DYNAMIC_COMMAND_CHARS: Final = 8_000  # 含 heredoc 內文
@@ -47,8 +48,9 @@ _TOKEN_RE: Final = re.compile(
 _ASSIGN_RE: Final = re.compile(rf"({_NAME})=(.*)", re.DOTALL)
 _COMMAND_RE: Final = re.compile(r"[\w.+/-]+|[:\[]")
 _UNSPLIT_RE: Final = re.compile(r"[\w@%+=:,./-]*")  # 沒加引號也不會拆開、不會展開的值
-_WORD_END_RE: Final = re.compile(r"[^\w./*?\[\]^-]+")  # 引號裡的程式碼也拆成字
-_REMOVES: Final = DELETE_WORDS | {"mv", "rsync", "-delete"}  # 底線算成刪除、搬走或清空的
+_WORD_END_RE: Final = re.compile(r"[^\w./-]+")  # 引號裡的程式碼也拆成字
+# 底線算成刪除、搬走或清空的；另有 ``git clean``
+_REMOVES: Final = DELETE_WORDS | MOVE_WORDS | {"rsync", "robocopy", "-delete"}
 _BARE_RE: Final = re.compile(r"[\w@%+=:,./*?\[\]^-]+")  # 重寫時不加引號；萬用字元讓底線看到
 
 
@@ -114,6 +116,10 @@ class _Statement:
     writes: bool = False
     before: list[str] = field(default_factory=list)  # 寫好的保留字與賦值
     after: list[str] = field(default_factory=list)  # 寫好的內文與重導向
+
+
+# 一條管線的每一段：那一句、代完值的字、會展開的程式名
+_Pipe = list[tuple[_Statement, list[str], set[str]]]
 
 
 def plain_forms(command: str) -> list[str] | None:
@@ -320,7 +326,7 @@ def _write(
     statements: list[_Statement], pick: dict[str, str], numbers: set[str], limit: int
 ) -> tuple[str, str]:
     text, words = list[str](), list[str]()
-    pipes = list[list[tuple[_Statement, list[str]]]]()  # 每條管線：每一段與代完值的字
+    pipes = list[_Pipe]()
     marked = {**pick, **dict.fromkeys(numbers, "\0")}
     size = 0
     for now in statements:
@@ -332,56 +338,58 @@ def _write(
         for word in now.words:
             _need_apart(word, marked)
         # 沒加引號、代完是空的字會消失
-        filled = zip(map("".join, parts), now.words, strict=True)
+        filled = [*zip(map("".join, parts), now.words, strict=True)]
         argv = [f for f, w in filled if f or any(p.quoted for p in w)]
+        globs = {posixpath.basename(f).lower() for f, w in filled if _has_glob(w)}
         _need(not _CHANGES_RE.match("\0".join([*argv, ""])))
-        programs = set(map(posixpath.basename, argv))  # 代完值再看：``X=bash; timeout 5 $X -c …``
-        _need(not (now.signs and _may_run(programs, PROGRAM_STARTERS)))
+        # 代完值再看：``X=bash; timeout 5 $X -c …``
+        programs = {posixpath.basename(word).lower() for word in argv}
+        _need(not (now.signs and _may_run(programs, globs, PROGRAM_STARTERS)))
         dollars = now.signs - {"write_redirect"}  # 引號裡的也算：``PAGER='…$D…' git log``
-        _need(not ((dollars or now.writes) and _may_run(programs, GIT_COMMAND_WORDS)))
+        _need(not ((dollars or now.writes) and _may_run(programs, globs, GIT_COMMAND_WORDS)))
         text += [now.joiner, *now.before, *map(_quote, argv), *now.after]
         words += [now.joiner, *argv] if argv else []
         if now.joiner != "|":
             pipes.append([])
-        pipes[-1].append((now, argv))
+        pipes[-1].append((now, argv, globs))
     _need(all(map(_body_stays_put, pipes)))
     plain = " ".join(words).lstrip(";&|\n ")
     _need(_nothing_runs_inside(plain))
     return " ".join(filter(None, text)), plain
 
 
-def _body_stays_put(pipe: list[tuple[_Statement, list[str]]]) -> bool:
+def _body_stays_put(pipe: _Pipe) -> bool:
     """這條管線的 heredoc 內文，寫成 ``-c 內文`` 底線就看得全；沒有內文也算.
 
-    交給啟動器（``xargs rm``）時內文是別人的參數；還有參數、賦值或別段管線時，刪的可能是那裡的路徑。
-    底線要在同一句看到路徑和刪除，這裡寫不出可靠的那一句，所以停，不猜。
+    交給啟動器（``xargs rm``）時內文是別人的參數；交給 shell 時，還沒跑的行是裡面那支程式的輸入。
+    還有參數、賦值或別段管線時，刪的可能是那裡的路徑。底線要在同一句看到路徑和刪除，這裡寫不出可靠的
+    那一句，所以停，不猜。
     """
-    bodies = "\n".join(now.body for now, _argv in pipe if now.body.strip())
-    assigned = [word for now, _argv in pipe for word in now.before if "=" in word]
-    argv = pipe[0][1]
-    alone = len(pipe) == 1 and not assigned
-    if not bodies or (alone and argv in (["bash"], ["sh"])):
+    bodies = "\n".join(now.body for now, *_rest in pipe if now.body.strip())
+    if not bodies:
         return True
-    words = "\n".join(chain(assigned, *(argv for _now, argv in pipe)))
+    assigned = [word for now, *_rest in pipe for word in now.before if "=" in word]
+    words = "\n".join(chain(assigned, *(argv for _now, argv, _globs in pipe)))
     outside, inside = (
-        set(map(posixpath.basename, _WORD_END_RE.split(text))) for text in (words, bodies)
+        {posixpath.basename(word).lower() for word in _WORD_END_RE.split(text)}
+        for text in (words, bodies)
     )
-    if _may_run(outside, PROGRAM_STARTERS | _REMOVES) or REMOVE_CALL_RE.search(words):
+    globs = set[str]().union(*(globs for _now, _argv, globs in pipe))
+    if _may_run(outside, globs, PROGRAM_STARTERS | _REMOVES) or _may_remove(outside, words):
         return False
-    return (alone and argv[1:] in ([], ["-"])) or not (
-        inside & _REMOVES or REMOVE_CALL_RE.search(bodies)
-    )
+    alone = len(pipe) == 1 and not assigned and pipe[0][1][1:] in ([], ["-"])
+    return alone or not _may_remove(inside, bodies)
 
 
-def _may_run(programs: set[str], known: frozenset[str]) -> bool:
-    """``/bin/ba?h``、``/bin/b[^x]sh`` 也算：只比萬用字元前後；整個都是 * 的不算（``rm $X/*``）."""
-    ends = [
-        (re.split(r"[*?\[]", name)[0], re.split(r"[*?\]]", name)[-1])
-        for name in programs
-        if re.search(r"[*?\[]", name) and name.strip("*")
-    ]
+def _may_remove(words: set[str], text: str) -> bool:
+    return bool(words & _REMOVES or {"git", "clean"} <= words or REMOVE_CALL_RE.search(text))
+
+
+def _may_run(programs: set[str], globs: set[str], known: frozenset[str]) -> bool:
+    """``/bin/ba?h``、``/bin/b[^x]sh`` 也算：中括號當成 *；整個都是 * 的不算（``rm $X/*``）."""
+    patterns = [re.sub(r"\[.*\]", "*", glob) for glob in globs if glob.strip("*")]
     return bool(programs & known) or any(
-        word.startswith(first) and word.endswith(last) for first, last in ends for word in known
+        fnmatchcase(word, pattern) for pattern in patterns for word in known
     )
 
 

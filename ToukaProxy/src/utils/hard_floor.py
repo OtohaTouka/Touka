@@ -150,7 +150,7 @@ _POWER_ARGS: Final = frozenset({"poweroff", "reboot", "halt", "--shutdown", "kex
 _CONTAINER_WORDS: Final = frozenset({"docker", "docker-compose", "podman"})
 _CONTAINER_STOP: Final = frozenset({"up", "down", "stop", "restart", "kill", "rm", "prune"})
 DELETE_WORDS: Final = frozenset({"rm", "rmdir", "rd", "del", "erase", "remove-item", "ri"})
-_MOVE_WORDS: Final = frozenset({"mv", "move", "move-item", "mi", "ren", "rename", "rename-item"})
+MOVE_WORDS: Final = frozenset({"mv", "move", "move-item", "mi", "ren", "rename", "rename-item"})
 _PATH_BACKSLASH_RE: Final = re.compile(r"\\(?=[\w.])")  # D:\proj 的反斜線是路徑；\( \; 是跳脫
 _HOME_WORDS: Final = frozenset({"~", "$home", "${home}", "%userprofile%", "$env:userprofile"})
 _FIND_NAME_FILTERS: Final = frozenset({"-name", "-iname", "-path", "-ipath", "-regex", "-iregex"})
@@ -719,7 +719,7 @@ def _removes(words: list[str]) -> bool:
     """刪除、搬走或清空：rm、mv 類、find -delete、rsync --delete、robocopy /MIR、git clean。"""
     name, args = words[0], [a.lower() for a in words[1:]]
     return (
-        name in DELETE_WORDS | _MOVE_WORDS
+        name in DELETE_WORDS | MOVE_WORDS
         or (name == "find" and _find_runs(args, DELETE_WORDS))
         or (name == "rsync" and any(a.startswith("--delete") for a in args))
         or (name == "robocopy" and any(a in {"/mir", "/purge"} for a in args))

@@ -257,6 +257,12 @@ def test_yolo_heredocs_and_substitutions_still_escalate():
         ("git 那一句不能有變數或寫檔的 >", "git diff > a.patch", "git diff; ls > o"),
         ("npx 那一句不能有變數", "P=3000; npx vite --port $P", "P=3000; vite --port $P"),
         ("heredoc 的結尾字要加引號", "cat > a <<E\nb\nE", "cat > a <<'E'\nb\nE"),
+        ("不能給 bash、sh、xargs 讀", "bash > o <<'E'\nls\nE", "cat > o <<'E'\nls\nE"),
+        (
+            "會刪檔的腳本不能再帶參數、環境變數或接管線",
+            "D=a python3 - > o <<'E'\nos.remove('b')\nE",
+            "python3 - > o <<'E'\nos.remove('b')\nE",
+        ),
         ("for 的清單", "for f in *.py; do ls $f; done", "for f in a.py; do ls $f; done"),
         ("cd 的資料夾要寫死", "D=b; cd $D && ls > o", "cd b && ls > o"),
         ("不能有 $(…)", "echo $(id) > o", "echo id > o"),

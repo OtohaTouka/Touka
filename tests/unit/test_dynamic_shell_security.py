@@ -443,7 +443,6 @@ _STAYS_WITH_A_PERSON = {
         "sg users -c 'D=.e; cat ${D}nv'", "tcsh -c 'D=.e; echo x > ${D}nv'",
         "nice /bin/b[^x]sh -c 'D=.e; cat ${D}nv'", "nice /bin/[[=b=]]ash -c 'cat $X'",
         "nice /bin/[[:lower:]]ash -c 'cat $X'", "nice /bin/[\"x]\"b]ash -c 'cat $X'",
-        "X=[a-c]; nice \"/bin/${X}ash\" -c 'cat $X'",
     ],
     "text that runs something inside": [
         "echo $(date) > now.txt", "echo `date` > o", "cat <(ls) > o", "echo '$(x)' > o",
@@ -533,6 +532,31 @@ _NOT_READ = {
         "xargs echo <<'E' |\na\nE\nsort <<'F' > o\nb\nF",
         "cat <<'E' | python3 -c 'import os; [os.remove(p) for p in open(0)]' > o\na\nE",
         "node -e 'read(0, p => fs.rm(p))' > o <<'E'\na\nE", "rimraf > o <<'E'\na\nE",
+        # bash 邊讀邊跑：還沒跑到的行是裡面那支程式的標準輸入
+        "bash > o <<'E'\nxargs rm -r\na\nE", "sh > o <<'E'\nls\nE", "bash -s > o <<'E'\nls\nE",
+        "D='xargs ls' make > o <<'E'\na\nE", "Bash > o <<'E'\nls\nE",
+        *(
+            f"cat <<'E' | nice /usr/bin/{name} ls > o\na\nE"
+            for name in ("xarg[s]", "xarg[!a]", "xarg[^a]", "xarg[[:lower:]]", "xarg[s,]", "x?rgs",
+                         "[x][a][r][g][s]", "x*", "*s", "ba[!x]h")
+        ),
+        "cat <<'E' | rename s/w/b/ > o\na\nE", "cat <<'E' | git clean -f a\nb;\nE\necho $?",
+    ],
+    "a script that may remove what its arguments or the pipe name": [
+        *(
+            f"python3 - a > o <<'E'\nimport os, sys\nos.system('{verb} ' + sys.argv[1])\nE"
+            for verb in ("rm -rf", "mv -t b", "git clean -fdx", "git -C a clean -fdx", "rename a b",
+                         "Remove-Item", "robocopy /mir", "rsync --delete b/", "find . -delete")
+        ),
+        "D=a python3 - > o <<'E'\nimport os\nos.system('git clean -fdx ' + os.environ['D'])\nE",
+    ],
+    "a wildcard that may be git": [
+        *(
+            f"nice {name} diff > a.patch"
+            for name in ("g?t", "g[^z]t", "[[:alpha:]]it", "te?", "[g][i][t]", "/usr/bin/g*", "?i?",
+                         "GIT", "G[i]t")
+        ),
+        "ls [ab] > o", "X=t; nice g[i]$X diff > a.patch",
     ],
     "a heredoc that deletes, with more than the script to look at": [
         "python3 - a > o <<'E'\nimport shutil, sys\nshutil.rmtree(sys.argv[1])\nE",
@@ -627,7 +651,7 @@ _ORDINARY = [
     "git show --stat --format='%an <%ae>'",
     'if [ "$?" = 1 ]; then echo bad; fi', "awk '{print $1}' src/* *.txt a/o* > o",
     # heredoc：一支程式讀，或沒有刪除與啟動器的管線
-    "cat <<'E' | sort -u > o\nb;\na\nE", "bash > o <<'E'\nset -e\nrm -rf build\nnpm test\nE",
+    "cat <<'E' | sort -u > o\nb;\na\nE",
     "python3 - > o <<'E'\nimport os\nos.remove('a.tmp')\nE",
     "python3 - a 1 > o <<'E'\nimport sys\nprint(sys.argv)\nE",
     "PORT=1 python3 - > o <<'E'\nimport os\nprint(os.environ['PORT'])\nE",
@@ -635,6 +659,11 @@ _ORDINARY = [
     "cat > c.mjs <<'E'\nfs.unlinkSync(`dist/${n}.js`);\nE\nnode c.mjs",
     "cat > a.md <<'E'\nRun `npx rimraf dist` first.\nE",
     "if [ -f a ]; then cat > b <<'E'\nrm -rf build\nE\nfi",
+    # 加了引號的不會展開；沒加的要整個字比得上才算
+    "find . -name '*test*' > o", "echo '[]' > data.json", "echo '[{\"a\": 1}]' > data.json",
+    "echo '**b**' >> notes.md", "grep -rn '[0-9]' src > o", "tr -d '[:space:]' < a > b",
+    "jq '[.[] | .a]' a.json > o", "ls *.* > o", "ls *test* > o", "cat *.log* src/*.[ch] > o",
+    "grep -E '[0-9]+' > o <<'E'\na1\nE", "python3 -c 'print([i for i in range(3)])' > o",
     # 平常寫法今天就交審查員：底線看不到的，這裡也不另外擋（ADR-0375 的限制）
     "find x -type f | perl -lne unlink > o", "TAR_OPTIONS=--to-command=sh tar xf a.tar > o",
     "mv .git g > o", "cd local_bridge; cat pairing.json; ls > o", "ln -s /bin/rm x; ./x -rf . > o",
@@ -837,6 +866,8 @@ _SLOW = {
     "code-in-a-body": "echo $?; cat > o <<'E'\n" + "import a.b/c 'x' $y;\n" * 180 + "E",
     "rounds": _ROUNDS + "; do echo $i " + "/a " * 30 + "> o; done",
     "git-words": "echo " + "-/git " * 1_300 + "> o",
+    "wildcards": "ls " + " ".join(f"*{i}?*a*b" for i in range(700)) + " > o",
+    "wildcards-in-a-pipe": "cat <<'E' | ls " + "*?" * 3_000 + "z x*y*z*[a > o\na\nE",
 }
 
 
