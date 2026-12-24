@@ -22,6 +22,7 @@ from src.services.hooks.tool_hooks import (
 from src.services.local_bridge import (
     ACTION_RUN,
     CODE_BUSY,
+    CODE_FOLDER_TAKEN,
     CODE_RESULT_UNKNOWN,
     RUN_DECISION_SECONDS,
     RunTicket,
@@ -125,7 +126,16 @@ _NOT_STARTED: Final[dict[str, str]] = {
         "too_many",
         "Stop the ones that are no longer needed first.",
     ),
+    CODE_FOLDER_TAKEN: failure_text(LocalJobResult(status="error", code=CODE_FOLDER_TAKEN)),
 }
+
+# 輸出和裡面的檔案一樣：拿掉之後（含跑到一半、正在看）就不給看了，停止照常（ADR-0376）
+_OUTPUT_KEPT_BACK: Final = refused(
+    "The user no longer lets this soul use that folder: Touka stops the program there, and its "
+    "output is not shown.",
+    CODE_FOLDER_TAKEN,
+    _TALK_FIRST,
+)
 
 # 小幫手說的「為什麼停下來」；跑完的另外寫結束碼
 _STOPPED_BECAUSE: Final[dict[str, str]] = {
@@ -225,6 +235,8 @@ async def _run(command: LocalCommand, ctx: Any, screen: _Screen) -> str:
     notes = _who_allowed(command, data.get("decided_by"), ctx)
     seen = await get_local_runs().latest(run, seconds=FIRST_WAIT_SECONDS, show=screen.show)
     await _count_stop(run, ctx)
+    if not run.may_use():
+        return _OUTPUT_KEPT_BACK
     if isinstance(seen, LocalJobResult):
         started = (
             f"Run {run_id} has started, but its output could not be read yet ({seen.code}). Read "
@@ -287,6 +299,7 @@ async def _send(
             check=check,
             decide_within=_TOO_SHORT_TO_ASK if hurry else RUN_DECISION_SECONDS,
         ),
+        guard=command.may_use,
     )
     asking = command.decided_by == DECIDED_BY_HELPER_PROMPT
     hint = WAITING_FOR_PERSON if asking else WAITING_BY_MODE
@@ -322,10 +335,10 @@ async def _watch_window(sent: list[str], screen: _Screen, *, asking: bool) -> No
 
 
 def _is_a_no(result: LocalJobResult) -> bool:
-    """人說了「不」，或不知道他按了沒有（回報沒送到、斷線）：從嚴。工作太多沒送出去的不算."""
+    """人說了「不」，或不知道他按了沒有（回報沒送到、斷線）：從嚴。沒送出去、收回來的不算."""
     if result.status == "refused":
         return result.code in _A_NO
-    return result.code != CODE_BUSY
+    return result.code not in {CODE_BUSY, CODE_FOLDER_TAKEN}
 
 
 async def _did_not_start(
@@ -393,12 +406,16 @@ async def _stop(run: LocalRun, ctx: Any) -> str:
 
 
 async def _result(call: LocalCall, run: LocalRun, ctx: Any, screen: _Screen) -> str:
+    if not run.may_use():  # 讀完再看一次：等的時候也可能被拿掉
+        return _OUTPUT_KEPT_BACK
     runs, wait = get_local_runs(), float(call.wait)
     if call.start is None:
         seen = await runs.latest(run, seconds=wait, show=screen.show)
     else:
         seen = await runs.page(run, call.start, seconds=wait)
     await _count_stop(run, ctx)
+    if not run.may_use():
+        return _OUTPUT_KEPT_BACK
     return failure_text(seen) if isinstance(seen, LocalJobResult) else _describe(run, seen, [])
 
 

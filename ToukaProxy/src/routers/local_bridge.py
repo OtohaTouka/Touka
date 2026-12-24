@@ -29,7 +29,6 @@ from src.models.local_bridge import (
     MAX_JOB_RESULT_BYTES,
     PROTOCOL_VERSION,
     SIGNATURE_HEADER,
-    LocalFolderList,
     LocalFolderReport,
     LocalHelloRequest,
     LocalHelloResponse,
@@ -57,6 +56,12 @@ from src.models.local_bridge import (
     helper_reports_runs,
     helper_runs_commands,
 )
+from src.models.local_folder_souls import (
+    LocalFolderPage,
+    LocalFolderSoulsRequest,
+    LocalFolderSoulsResult,
+)
+from src.services import local_folder_settings
 from src.services.authorization_gateway import require_admin_human
 from src.services.local_bridge import (
     ACTION_REQUEST_OPEN,
@@ -73,6 +78,7 @@ from src.services.local_bridge import (
 )
 from src.services.local_bridge_log import Refusal
 from src.services.local_bridge_pairing import get_local_pairing_store
+from src.services.local_folder_souls import folder_key, get_local_folder_souls
 from src.services.local_lease_signal import read_paired_account
 from src.services.local_runs import get_local_runs
 from src.utils.csrf_guard import require_trusted_origin, verify_origin
@@ -128,6 +134,8 @@ async def create_pairing(
     """產生配對碼；已經有配對時舊的立刻失效。"""
     verify_origin(request)
     store = get_local_pairing_store()
+    # 先清別人配對時挑的靈魂，清不掉就不換（ADR-0376）；同一個人換配對碼時留著
+    await get_local_folder_souls().keep_only(admin.agent_id)
     created = await store.create(admin.agent_id)
     bridge, generation = get_local_bridge(), store.generation()
     bridge.invalidate(generation)
@@ -168,15 +176,41 @@ async def helper_status(
     )
 
 
-@router.get("/folders", response_model=LocalFolderList)
+@router.get("/folders", response_model=LocalFolderPage)
 async def list_folders(
     response: Response,
     admin: Annotated[AgentIdentity, Depends(_require_admin_human)],
-) -> LocalFolderList:
-    """配對的人本人看小幫手開放了哪些資料夾（ADR-0330）。以小幫手主視窗為準。"""
+) -> LocalFolderPage:
+    """配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂用（ADR-0330、ADR-0376）。"""
     _pairing_of(admin)
     response.headers["Cache-Control"] = _NO_STORE
-    return get_local_bridge().folder_list()
+    listed = get_local_bridge().folder_list()
+    return await asyncio.to_thread(local_folder_settings.folder_page, admin.agent_id, listed)
+
+
+@router.post("/folders/souls", response_model=LocalFolderSoulsResult)
+async def add_folder_souls(
+    body: LocalFolderSoulsRequest,
+    request: Request,
+    admin: Annotated[AgentIdentity, Depends(_require_admin_human)],
+) -> LocalFolderSoulsResult:
+    """配對的人本人讓這些靈魂也能用這個資料夾（ADR-0376）。放寬，所以要當下驗證。"""
+    require_trusted_origin(request)
+    _pairing_of(admin)
+    await local_folder_settings.let_use(admin.agent_id, body.id, body.souls)
+    return LocalFolderSoulsResult()
+
+
+@router.post("/folders/souls/remove", response_model=LocalFolderSoulsResult)
+async def remove_folder_souls(
+    body: LocalFolderSoulsRequest,
+    request: Request,
+    admin: Annotated[AgentIdentity, Depends(_require_admin_human)],
+) -> LocalFolderSoulsResult:
+    """配對的人本人不讓這些靈魂用這個資料夾；它們在那裡跑的停掉。只能縮小，不要求本人驗證。"""
+    require_trusted_origin(request)
+    generation = _pairing_of(admin).generation
+    return await local_folder_settings.take_away(admin.agent_id, generation, body.id, body.souls)
 
 
 @router.post("/folders/revoke", response_model=LocalRevokeResult)
@@ -204,6 +238,13 @@ async def revoke_folder(
     revoked, stamp = revoke_result_from(result)
     if stamp is not None:
         bridge.apply_revoke(record.generation, body, stamp, removed=revoked.removed is True)
+    if revoked.removed is True:
+        # 拿掉了就不記得給誰；之後再開放同一個，要重新挑（ADR-0376）
+        try:
+            await get_local_folder_souls().drop(admin.agent_id, folder_key(body.path), None)
+        except ToukaException:  # 已經寫日誌；資料夾真的拿掉了，不能說成沒有改
+            revoked.souls_kept = True
+        bridge.withdraw_refused()
     return revoked
 
 
