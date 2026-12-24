@@ -13,6 +13,8 @@
 > [ADR-0375](0375-dynamic-shell-to-reviewer.md) 補註（2026-12-23）：再多一項例外，看得懂的動態 shell 在 Auto 改交審查員（條件相同，見文末）。
 >
 > [ADR-0374](0374-away-permit-and-waiting-list.md) 補註（2026-12-24）：上一項例外多一種情況，主人不在、照離開許可跑的那一條也適用（見文末）。
+>
+> [ADR-0379](0379-yolo-chains-same-as-one-by-one.md) 補註（2026-12-25）：再多一項例外，和一句一句分開下一樣的串接在 YOLO 直接跑（條件同第一項，見文末）。
 
 - 狀態：✅ 已接受（隔離第二批（iso-c2）第一、二段；維護者 2026-10-15 核准隔離計畫第二批；2026-10-16 決定 C2-1＋C2-2 合成這一個 PR，C2-3〔MCP 伺服器的隔離〕另開 PR、另一份 ADR、另做一次對抗式審查。本 ADR 只寫這個 PR 合併後的實際行為：C2-3 合併前，MCP 伺服器〔Hub 第三方、自建、演化部署的〕和合併前一樣沒有隔離，見「已知限制」）
 - 日期：2026-10-15（C2-2：2026-10-16）
@@ -98,7 +100,7 @@
 - 決定 2：要隔離的動作在層級 `none`（缺值、看不懂也算）時，Auto、YOLO 改成 HUMAN_ONLY（`AuthPoliciesConfig.evaluate` 的最後一步，程式常數）；審查員與 YOLO 都不能放行，無人在場拒絕；Manual 照舊；DENY 不放寬；底線已是 HUMAN_ONLY 時保留底線的理由。
 - 同意帳本（`services/isolation/consent.py`，記憶體）：政策評估時以（代理人、對話、call_id）記下層級與 subject（正規化參數的 canonical JSON 的 sha256，例如終端是指令加實際 shell）；人核准層級 `none` 的卡時，請求的 `payload.isolation_ack` 必須等於卡上的降級去處才記同意（端點 422；`approval_flow` 再核一次，不符就是 `approval_isolation_unacknowledged`）；執行前用自己的參數重算 subject 取回。只能用一次、10 分鐘過期、同一個鍵出現不同 subject 兩筆都作廢、同一個鍵重新記錄時清掉舊的同意、最多 4,096 筆。
 - `RunnerBroker.acquire`：政策層級不是 `none` 時只能用同一層級，層級掉了就拒絕；`none` 有同意時用當下最強、不弱於卡片的方式（本機 Landlock 與 ST 都可用、kernel 雜湊一致〔`kernel_outdated` 或讀不到 kernel 時舊啟動器會拒絕新的 spec 鍵，一律當用不了〕、需要的路徑都能授權就用 Landlock；卡片寫「未隔離」才直接執行；卡片寫「隔離降級」但現在用不了就拒絕）；`none` 沒同意一律拒絕，回 `upstream_error`、原因 `isolation_unavailable`。終端的舊 ToukaUI 審批通道標不出隔離，`none` 時直接拒絕。profile 組不出來（ST 沒設或寫不進去）時，只有同意是 `direct` 才改用不需要 ST、標成不完整的 profile（broker 只會給 `DirectRunner`），所以沒重建時人核准「未隔離」就能跑；其他照舊拒絕，`isolation_reason` 帶真正原因 `sandbox_state_unconfigured`。
-- 有隔離不放寬任何規則（例外只有 [ADR-0371](0371-readonly-commands-and-yolo-chaining.md) ：執行器裡、可放寬的一輪，整條只看不改的指令在 Auto 不送審、在 YOLO 串起來也照跑；與 [ADR-0375](0375-dynamic-shell-to-reviewer.md)：同樣的條件，看得懂的動態 shell 在 Auto 改交審查員，照離開許可跑的那一條也是，[ADR-0374](0374-away-permit-and-waiting-list.md)）：審查員看得到層級，prompt 寫明只供參考。審查員看的層級由 `reviewer_level` 給：只有經 runner 的內建工具（`ISOLATION_WIRED_ACTIONS`）給政策層級，其餘（含所有 MCP 工具）一律 `none`，決策表的層級不變；給 `none` 而不拿掉欄位，因為 `ReviewRequest` 的預設就是 `none`，也和缺值當 `none` 一致。
+- 有隔離不放寬任何規則（例外只有 [ADR-0371](0371-readonly-commands-and-yolo-chaining.md) ：執行器裡、可放寬的一輪，整條只看不改的指令在 Auto 不送審、在 YOLO 串起來也照跑；與 [ADR-0375](0375-dynamic-shell-to-reviewer.md)：同樣的條件，看得懂的動態 shell 在 Auto 改交審查員，照離開許可跑的那一條也是，[ADR-0374](0374-away-permit-and-waiting-list.md)；與 [ADR-0379](0379-yolo-chains-same-as-one-by-one.md)：同樣的條件，和一句一句分開下一樣的串接在 YOLO 直接跑）：審查員看得到層級，prompt 寫明只供參考。審查員看的層級由 `reviewer_level` 給：只有經 runner 的內建工具（`ISOLATION_WIRED_ACTIONS`）給政策層級，其餘（含所有 MCP 工具）一律 `none`，決策表的層級不變；給 `none` 而不拿掉欄位，因為 `ReviewRequest` 的預設就是 `none`，也和缺值當 `none` 一致。
 
 ### 決策表與決定 4
 
@@ -439,3 +441,7 @@ scaffold 在隔離試跑時將 APPDATA 參數對映到 personal_drive 根，與�
 ## 2026-12-24 修訂（[ADR-0374](0374-away-permit-and-waiting-list.md)，D4c）
 
 - 上一項例外的「可放寬的一輪」多一種：主人離開前開了離開許可，照那張許可跑的那一條。一樣要層級 `executor`、開關開著，改成的一樣是交審查員，不是直接放行。只看不改的指令免審（ADR-0371）不跟著適用。
+
+## 2026-12-25 修訂（[ADR-0379](0379-yolo-chains-same-as-one-by-one.md)）
+
+- 「有隔離不放寬任何規則」再多一項例外：YOLO 的串接，拆成一句一句分開下做的事一樣、而且每一句單獨下今天就會直接跑的，終端不升級。條件同 ADR-0371 那一項：層級 `executor`、可放寬的一輪、開關 `relaxations.yolo_chains` 開著。`landlock`、`none` 照舊；離開許可期間不適用。

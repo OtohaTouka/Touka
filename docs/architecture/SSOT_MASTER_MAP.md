@@ -206,7 +206,7 @@
 | 整次 run 金額（畫面 `token_usage` 與稽核 CSV 同一個值） | `services/telemetry.py` `run_cost_usd`、`is_long_prompt`；`handlers/react_core.py` `_RunUsage.long_totals` | `react_core`、`log_usage_audit(cost_usd=)` |
 | 這一回合 Auto 審查員的花費（畫面另外一顆，不加進 `token_usage`；ADR-0342 PR C） | `services/auto_reviewer.py` `ReviewUsage`、`_usage_of`、`REVIEW_USAGE_CTX`；`services/tool_executor.py` `_report_review_usage`；`utils/progress_events.py` `review_usage_event` | `ToolExecutor` 送審處；子代理（`tools/subagent_tools.py`）與心跳的每個脈衝（`routers/heartbeat.py`）歸零；ToukaChat `useProgress.describeProgress`、`AgentActivityStrip` |
 | 審查員等待預設與上限 | `models/autonomy.py` `AutoReviewConfig.timeout_s`（60，`gt=0, le=120`）＋`config/autonomy.json.example`；前端 `useAutoReviewSettings` `REVIEWER_TIMEOUT_MAX_S`（對齊 `le=120`） | `auto_reviewer._config`；ToukaChat 審查員卡片 |
-| 放寬類的開關（第二批 C 段） | `models/autonomy.py` `RelaxationsConfig`（一欄一個開關，預設 true；只有剛好 `true` 是開，`effective()` 對寫壞的一段回全關）＋`config/autonomy.json.example` 的 `relaxations`；實際生效的值只看 `autonomy_service.relaxations()`（讀不到、整份壞掉或這一段寫壞時全關），`routers/autonomy._current_config()` 給 GET 與 POST 比對；啟動健檢用 `StoredAutonomyConfig`（這一段寫錯不中止）；沒送的鍵沿用、只有人類 admin 能改。ADR-0370 決定 11。欄位：`card_waits_for_owner`（C4）、`readonly_commands`（C1，ADR-0371）、`dynamic_shell_review`（C2，ADR-0375） |
+| 放寬類的開關（第二批 C 段） | `models/autonomy.py` `RelaxationsConfig`（一欄一個開關，預設 true；只有剛好 `true` 是開，`effective()` 對寫壞的一段回全關）＋`config/autonomy.json.example` 的 `relaxations`；實際生效的值只看 `autonomy_service.relaxations()`（讀不到、整份壞掉或這一段寫壞時全關），`routers/autonomy._current_config()` 給 GET 與 POST 比對；啟動健檢用 `StoredAutonomyConfig`（這一段寫錯不中止）；沒送的鍵沿用、只有人類 admin 能改。ADR-0370 決定 11。欄位：`card_waits_for_owner`（C4）、`readonly_commands`（C1，ADR-0371）、`dynamic_shell_review`（C2，ADR-0375）、`yolo_chains`（C5，ADR-0379） |
 | 人工實測的最壞估價取貴檔 | `tests/smoke/manual/memory_eval_probe.py` `_dearest_rate` | 記憶評估工具、`thinking_latency_probe.py` |
 | 記憶評估的價目依據（查不到拒跑、家族估價標示；ADR-0284） | `tests/smoke/manual/memory_eval_probe.py` `_price_basis`（讀 `pricing.resolve` 與價目表私有部分） | 記憶評估工具（延遲實測腳本不用） |
 | 記憶評估的通過率範圍、兩次比較、評估程式雜湊（ADR-0284） | `tests/memory_eval/stats.py`（`wilson`、`newcombe`、`eval_code_hash`、`EVAL_CODE_FILES`、`compare_reports`） | `runner.BatchReport`、`memory_eval_probe.py`、比較工具 `python -m tests.memory_eval.stats` |
@@ -424,6 +424,7 @@
 | 硬地板類別（F1–F8）與「只有人能核准」的類別（程式常數，設定檔關不掉） | `src/utils/hard_floor.py`（`classify_hard_floor`、`HUMAN_ONLY_CATEGORIES`） | `AuthPoliciesConfig.evaluate` 最前面（Gate 2、`classify_command`、MCP MRTR、工具廣告都經過它） |
 | 照 shell 規則拆句、去掉引號（底線與只看不改共用；ADR-0371） | `src/utils/shell_parse.py`（`shell_statements`、`shell_words`、`substitutions`） | `hard_floor`（F8 與 find）、`readonly_command` |
 | 動態 shell 看不看得懂、每一種平常寫法（放寬用，看不懂就停；和底線的拆句器刻意分開；ADR-0375） | `src/utils/dynamic_shell.py`（`plain_forms`、四個上限）；哪些程式會把參數或輸入再當指令跑 `hard_floor.PROGRAM_STARTERS` | `models/safety._human_only_shell`（拿底線與黑名單判每一種） |
+| YOLO 的串接等不等於一句一句分開下、每一句單獨下的平常寫法（看不懂就停；ADR-0379） | `src/utils/dynamic_shell.py`（`chain_forms`、`MAX_CHAIN_FORMS`；讀法和上一列共用，`\|` 後面能放的程式看 `readonly_command` 與同檔的名單） | `models/safety` 的 YOLO 那一格（`_clean`：拿底線與黑名單判每一種，放行時帶原因 `yolo_chains`）、`PermissionService.classify_command` 看那個原因（不升級） |
 | `HUMAN_ONLY` 無人在場的錯誤 | `approval_flow.human_only_unavailable_error` | `ToolExecutor`、`tools/terminal`（離開許可審過之後才變成只有人能核准，ADR-0374） |
 | 三種模式名稱與舊值讀取對照 | `src/utils/auth_mode.py`（`AuthMode`、`AUTH_MODE_READ_MAP`、`normalize_auth_mode`） | 儲存層讀取、ToolLayer、`ui_sessions`、`debug`、`heartbeat`、MCP MRTR；前端型別來自 openapi |
 | 無痕一律 Manual | `auth_mode.enforce_incognito_manual` | ToolLayer（所有模式來源之後最後套一次）、`subagent_tools._run_subagent`（子代理執行 ctx） |
@@ -435,6 +436,8 @@
 | 只看不改的指令（程式名單、逐指令的參數名單、長度與句數上限；ADR-0371） | `src/utils/readonly_command.py`（`is_readonly_command`、`READONLY_PROGRAMS`、`MAX_READONLY_COMMAND_CHARS`、`MAX_READONLY_STATEMENTS`、`SOURCE_KINDS`、`READONLY_COMMAND_REASON`） | `models/safety._readonly_command`（Auto 不送審）、`PermissionService.classify_command` 看它放行的原因（YOLO 的串接不升級）；統計碼 `review_codes.AUTO_ALLOW_CODES` |
 | 只看不改指令免審開著沒（`relaxations.readonly_commands`；ADR-0371） | `autonomy_service.relaxations().readonly_commands`（規則見上面「放寬類的開關」，ADR-0370） | `tool_executor`、`tools/terminal`、ToolLayer 的 `<approval_context>` |
 | 看得懂的動態 shell 改交審查員開著沒（`relaxations.dynamic_shell_review`；ADR-0375） | `autonomy_service.relaxations().dynamic_shell_review`（規則見上面「放寬類的開關」，ADR-0370） | `tool_executor`、`tools/terminal` |
+| YOLO 的串接直接跑開著沒（`relaxations.yolo_chains`；ADR-0379） | `autonomy_service.relaxations().yolo_chains`（規則見上面「放寬類的開關」，ADR-0370） | `tools/terminal`（只有終端會把串接升級）、ToolLayer 的 `<approval_context>`（層級是 `landlock` 時照舊勸它拆開） |
+| 靈魂讀到的「哪些串接直接跑、其他怎麼拆」（ADR-0379） | `prompt_blocks.YOLO_CHAIN_RULE` | `build_approval_context`、`tools/terminal` 被擋時的建議 |
 | 有沒有人在場 | `src/utils/presence.py`（`is_human_present`，只看伺服器設的 `heartbeat_run`／`subagent_run`／`dispatch_run`） | ToolExecutor、ToolLayer、MCP 互動出口 |
 | 使用者原意（審查員的資料） | `src/utils/user_intent.py`（`UserIntent`） | MonitorLayer、心跳、UI 重跑、子代理 → 審查員 |
 | 使用者原意（新標準，範圍較大；ADR-0356） | `src/utils/user_intent.py` `chat_intent_attended`（`AttendedIntent`、`ATTENDED_MAX_MESSAGES`、`ATTENDED_TOTAL_CHARS`）；存下的一則話寫成什麼字 `said_in`（只看 `role` 與 `content`）；只在 `sent_messages_db.record_turn` 算，放在 `SentState.intent`，不看請求帶來的訊息（ADR-0357） | `admit_ui_stream` → dispatcher → `attended_review` |
@@ -549,7 +552,7 @@
 
 | 責任 | 唯一來源 | 使用者 |
 |---|---|---|
-| 指令 → ALLOW／CONFIRM／REVIEW／HUMAN_ONLY／DENY（含 C5 串接字元升級；2c 起含底線與 Auto 審查員，ADR-0246；執行器裡、可放寬的一輪，整條只看不改的串接不升級，ADR-0371；Auto 看得懂的動態 shell 是 REVIEW，ADR-0375、0374） | `PermissionService.classify_command`（`relaxation` 只有終端傳） | `execute_command`、互審 `policy_command_gate`（不傳 `relaxation`，照舊） |
+| 指令 → ALLOW／CONFIRM／REVIEW／HUMAN_ONLY／DENY（含 C5 串接字元升級；2c 起含底線與 Auto 審查員，ADR-0246；執行器裡、可放寬的一輪，整條只看不改的串接不升級，ADR-0371，和一句一句分開下一樣的也不升級，ADR-0379；Auto 看得懂的動態 shell 是 REVIEW，ADR-0375、0374） | `PermissionService.classify_command`（`relaxation` 只有終端傳） | `execute_command`、互審 `policy_command_gate`（不傳 `relaxation`，照舊） |
 | 串接字元偵測（純函式） | `src/utils/command_safety.py` | 同上 |
 | 子程序淨化環境（呼叫端 env 亦過同一道過濾） | `EvolutionPathGuard.get_clean_env`／`strip_sensitive_env` | terminal、互審蒐證、演化沙箱 |
 | 子程序啟動與新行程群組 | `execution_broker.spawn_exec`／`run_sync`（ADR-0239） | 全部子程序（例外見 `tests/lint/test_security_kernel_ratchet.py`） |

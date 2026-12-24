@@ -24,6 +24,11 @@ const RELAXATION_SWITCHES: readonly { key: RelaxationKey; label: string; help: s
     label: "settings.relaxations.dynamic_shell_review",
     help: "settings.relaxations.dynamic_shell_review_help",
   },
+  {
+    key: "yolo_chains",
+    label: "settings.relaxations.yolo_chains",
+    help: "settings.relaxations.yolo_chains_help",
+  },
 ];
 
 interface Props {

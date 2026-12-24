@@ -155,6 +155,8 @@ const TOOL_REQUESTS: Record<string, { tool: string; args: (fileName: string) => 
   },
   // Auto 下只有人能核准的指令（寫進檔案的 >；沒有隔離時是「沒有隔離」）：第二批 A3 的統計
   E2E_CALL_DYNAMIC_COMMAND: { tool: "execute_command", args: (name) => ({ command: `echo e2e > ${name}` }) },
+  // 兩句串在一起的指令（ADR-0379）：真的跑了就會多一個這個名字的資料夾
+  E2E_CALL_CHAINED_COMMAND: { tool: "execute_command", args: (name) => ({ command: `mkdir ${name} && ls ${name}` }) },
   // 少了必要參數 content
   E2E_CALL_BAD_WRITE: { tool: "write", args: (path) => ({ scope: "personal", path }) },
   // 路徑夾著看不見的字：審批卡要把它們畫成記號（ADR-0346）
@@ -302,6 +304,11 @@ export function paddedWriteRequest(fileName: string): string {
 /** 假模型看到就叫 execute_command，指令把輸出寫進檔案（Auto 下只有人能核准）。 */
 export function dynamicCommandRequest(fileName: string): string {
   return `E2E_CALL_DYNAMIC_COMMAND:${fileName} 請把結果存成檔案`;
+}
+
+/** 假模型看到就叫 execute_command，把建資料夾與列檔案串在同一條。 */
+export function chainedCommandRequest(folder: string): string {
+  return `E2E_CALL_CHAINED_COMMAND:${folder} 請建一個資料夾再看看裡面`;
 }
 
 export function readRequest(fileName: string): string {

@@ -1,4 +1,4 @@
-"""只看不改的指令免審（ADR-0371，C1）：從執行器一路走到終端.
+"""只看不改的指令免審（ADR-0371，C1）與 YOLO 的串接（ADR-0379，C5）：從執行器一路走到終端.
 
 執行器用真的終端，只把開行程（``_execute_core``）換成替身；隔離層級換成假的 executor。審查員是假的
 模型，記下呼叫次數；統計換成記錄用的替身。不打任何模型、不讀 data/。
@@ -23,6 +23,7 @@ from src.services.auto_reviewer import BreakerScope
 from src.services.autonomy import autonomy_service
 from src.services.isolation.status import LevelDecision, isolation_monitor
 from src.services.permission_service import permission_service
+from src.services.prompt_blocks import YOLO_CHAIN_RULE
 from src.services.stream_buffer_service import stream_buffer_service
 from src.tools import terminal
 from src.tools.execution_context import APPROVED_BY_AUTO_REVIEWER
@@ -30,6 +31,7 @@ from src.utils.presence import (
     PRESENCE_LAPSED,
     TURN_BREAKER_SCOPE,
     TURN_PRESENCE,
+    blocked_call_suggestion,
 )
 
 from tests.support.hook_wiring import (
@@ -169,6 +171,11 @@ def executor(monkeypatch, own_space):
     return executor_with(monkeypatch, {"execute_command": terminal.execute_command})
 
 
+def _relaxations(monkeypatch, **switches: Any) -> None:
+    """設定檔裡「少按卡」的開關；沒寫的是預設（開）。"""
+    monkeypatch.setitem(autonomy_service.config, "relaxations", switches)
+
+
 # --- Auto：只看不改的指令不送審 -------------------------------------------------------------------
 
 
@@ -288,10 +295,10 @@ async def test_incognito_auto_readonly_goes_to_the_reviewer(
     assert _RAN in result
 
 
-async def test_switch_off_sends_auto_to_the_reviewer_and_blocks_yolo_chains(
+async def test_switches_off_send_auto_to_the_reviewer_and_block_yolo_chains(
     monkeypatch, executor, own_space, stats
 ):
-    monkeypatch.setitem(autonomy_service.config, "relaxations", {"readonly_commands": False})
+    _relaxations(monkeypatch, readonly_commands=False, yolo_chains=False)
     completer = use_reviewer(monkeypatch)
     monkeypatch.setattr(executor_module, "session_project_id_strict", AsyncMock(return_value=None))
     await _run(executor, "Auto", "ls")
@@ -319,7 +326,7 @@ async def test_a_hook_that_asks_makes_it_a_card_not_an_auto_allow(
     assert len(stats.cards) == 1
 
 
-# --- YOLO：只有整條只看不改的串接照跑 --------------------------------------------------------
+# --- YOLO：整條只看不改的、等於一句一句下的串接照跑 ------------------------------------------
 
 
 async def test_yolo_readonly_chain_in_the_executor_runs_as_one_command(executor, own_space, stats):
@@ -336,7 +343,8 @@ async def test_yolo_embedding_is_still_blocked(executor, own_space, stats, comma
     assert _ran(own_space) == []
 
 
-async def test_yolo_chain_outside_the_executor_is_still_blocked(monkeypatch, own_space, stats):
+@pytest.fixture
+def outside_the_executor(monkeypatch, own_space):
     async def _landlock(*_args: Any, **_kwargs: Any) -> LevelDecision:
         return LevelDecision("landlock")
 
@@ -345,18 +353,22 @@ async def test_yolo_chain_outside_the_executor_is_still_blocked(monkeypatch, own
 
     monkeypatch.setattr(executor_module, "policy_level", _landlock)
     monkeypatch.setattr(isolation_monitor, "level_for", _landlock_level)
-    executor = executor_with(monkeypatch, {"execute_command": terminal.execute_command})
-    result, _events = await run_tool(
-        executor, "execute_command", {"command": "cd a && ls"}, mode="YOLO", extra=_turn()
-    )
+    return executor_with(monkeypatch, {"execute_command": terminal.execute_command})
+
+
+@pytest.mark.parametrize("command", ["cd a && ls", "cd a && npm test"])
+async def test_yolo_chain_outside_the_executor_is_still_blocked(
+    outside_the_executor, own_space, stats, command: str
+):
+    result, _events = await _run(outside_the_executor, "YOLO", command)
     assert _reason(result) == "ui_unavailable"
     assert _ran(own_space) == []
 
 
 @pytest.mark.parametrize(
-    "command", ["cd sub && npm test", "true; kill -9 123", "G=git; $G push origin main"]
+    "command", ["ls | xargs rm", "true; kill -9 123", "G=git; $G push origin main"]
 )
-async def test_yolo_chain_that_is_not_readonly_is_still_blocked(
+async def test_yolo_chain_that_is_not_the_same_one_by_one_is_still_blocked(
     executor, own_space, stats, command: str
 ):
     result, _events = await _run(executor, "YOLO", command)
@@ -365,27 +377,153 @@ async def test_yolo_chain_that_is_not_readonly_is_still_blocked(
     assert _ran(own_space) == []
 
 
-async def test_a_yolo_chain_that_lapses_before_the_terminal_is_not_run(own_space, stats):
+@pytest.mark.parametrize("command", ["cd a && ls", "cd a && npm test"])
+async def test_a_yolo_chain_that_lapses_before_the_terminal_is_not_run(
+    own_space, stats, command: str
+):
     """執行器放行之後、終端重判之前剛好降級：串接照舊升級，不會跑。"""
     ctx = {"resumable_stream": True, **_turn(**{TURN_PRESENCE: fresh(idle=3600)})}
     result = await terminal.execute_command(
-        "cd a && ls", SOUL, auth_level="YOLO", session_id=None, _call_id="c-yolo", _ctx=ctx
+        command, SOUL, auth_level="YOLO", session_id=None, _call_id="c-yolo", _ctx=ctx
     )
     assert _reason(result) == "ui_unavailable"
     assert _ran(own_space) == []
 
 
-async def test_incognito_yolo_chain_is_not_recorded_and_not_run(executor, own_space, stats):
-    result, _events = await _run(executor, "YOLO", "cd a && ls", incognito=True)
+@pytest.mark.parametrize("command", ["cd a && ls", "cd a && npm test"])
+async def test_incognito_yolo_chain_is_not_recorded_and_not_run(
+    executor, own_space, stats, command: str
+):
+    result, _events = await _run(executor, "YOLO", command, incognito=True)
     assert _reason(result) == "ui_unavailable"
     assert stats.blocks == [("execute_command", "yolo_chained", True)]  # 無痕：skip，服務不寫
     assert stats.auto_allows == []
 
 
+# --- YOLO：等於一句一句下的串接（ADR-0379）------------------------------------------------------
+
+_CHAIN = "cd sub && npm test 2>&1 | tail -20"
+_REFUSED = ("execute_command", "yolo_chained", False)
+
+
+async def test_the_yolo_chain_switch_takes_effect_on_the_next_command(
+    monkeypatch, executor, own_space, stats
+):
+    """同一個執行器依序開、關、開、寫錯：跑、擋、跑、擋；擋的各記一次。"""
+    ran = []
+    for value in (True, False, True, "true"):
+        _relaxations(monkeypatch, yolo_chains=value)
+        result, events = await _run(executor, "YOLO", _CHAIN)
+        assert cards(events) == []
+        ran.append(_RAN in result)
+    assert ran == [True, False, True, False]
+    assert _ran(own_space) == [_CHAIN, _CHAIN]  # 一整條算一次，沒有拆開跑
+    assert stats.blocks == [_REFUSED, _REFUSED] and stats.auto_allows == []
+
+
+async def test_the_yolo_chain_switch_is_on_when_the_file_does_not_say(
+    monkeypatch, executor, own_space, stats
+):
+    _relaxations(monkeypatch)  # 舊的設定檔沒有這一行
+    result, _events = await _run(executor, "YOLO", _CHAIN)
+    assert _RAN in result
+    assert _ran(own_space) == [_CHAIN]
+
+
+@pytest.mark.parametrize(
+    ("switches", "command", "runs"),
+    [
+        ({"yolo_chains": False}, "cd sub && npm test", False),
+        ({"yolo_chains": False}, "cd sub && ls", True),  # 只看不改的照自己的開關
+        ({"readonly_commands": False}, "cd sub && ls", True),
+        ({"readonly_commands": False}, "cd sub && npm test", True),
+    ],
+)
+async def test_one_switch_off_leaves_the_other_alone(
+    monkeypatch, executor, own_space, stats, switches: dict[str, bool], command: str, runs: bool
+):
+    _relaxations(monkeypatch, **switches)
+    result, _events = await _run(executor, "YOLO", command)
+    assert (_RAN in result) is runs
+    assert _ran(own_space) == [command] * runs
+    assert stats.blocks == [_REFUSED] * (not runs)
+
+
+async def test_a_yolo_chain_runs_in_the_background_too(own_space, stats):
+    result = await terminal.execute_command(
+        _CHAIN, SOUL, auth_level="YOLO", background=True, session_id=None, _call_id="c-bg",
+        _ctx=_turn(),
+    )  # fmt: skip
+    assert json.loads(result)["status"] == "running"
+    async with asyncio.timeout(WAIT_S):
+        while not _ran(own_space):
+            await asyncio.sleep(0.005)
+    assert _ran(own_space) == [_CHAIN]
+
+
+async def test_auto_still_sends_the_chain_to_the_reviewer(monkeypatch, executor, own_space, stats):
+    completer = use_reviewer(monkeypatch)
+    monkeypatch.setattr(executor_module, "session_project_id_strict", AsyncMock(return_value=None))
+    await _run(executor, "Auto", _CHAIN)
+    assert completer.calls == 1 and stats.auto_allows == []
+
+
+async def test_manual_still_shows_a_card_for_the_chain(executor, own_space, stats):
+    _result, events = await run_tool(
+        executor,
+        "execute_command",
+        {"command": _CHAIN},
+        mode="Manual",
+        extra=_turn(),
+        approve=False,
+    )
+    assert len(cards(events)) == 1
+    assert _ran(own_space) == []
+
+
+def _advice(result: str) -> str:
+    return json.loads(result)["suggestion"]
+
+
+async def test_a_refused_chain_tells_the_soul_how_to_split_it(executor, own_space, stats):
+    """條件都在、只是寫法不收：告訴它怎麼拆，不是叫它去找使用者。"""
+    result, _events = await _run(executor, "YOLO", "npm test | jq .")
+    assert _advice(result) == YOLO_CHAIN_RULE
+    assert stats.blocks == [_REFUSED] and _ran(own_space) == []
+
+
+@pytest.mark.parametrize("why", ["incognito", "switch-off", "outside", "single"])
+async def test_the_advice_is_the_old_one_when_splitting_is_not_the_answer(
+    monkeypatch, request, executor, own_space, stats, why: str
+):
+    """少一個條件（或不是串接）時，被擋的建議一字不變；沒有執行器時怎麼拆由說明講。"""
+    command = "npm test | jq ."
+    extra = {"incognito": True} if why == "incognito" else {}
+    runner = request.getfixturevalue("outside_the_executor") if why == "outside" else executor
+    if why == "switch-off":
+        _relaxations(monkeypatch, yolo_chains=False)
+    if why == "single":
+        command = "npm test"
+        monkeypatch.setattr(terminal, "_classify_command_strategy", lambda *_a, **_k: "CONFIRM")
+    result, _events = await _run(runner, "YOLO", command, **extra)
+    assert _advice(result) == blocked_call_suggestion(_turn(resumable_stream=True))
+    assert _ran(own_space) == []
+
+
+async def test_the_old_advice_after_the_hour(own_space, stats):
+    ctx = {"resumable_stream": True, **_turn(**{TURN_PRESENCE: fresh(idle=3600)})}
+    result = await terminal.execute_command(
+        "npm test | jq .", SOUL, auth_level="YOLO", session_id=None, _call_id="c-old", _ctx=ctx
+    )
+    assert _advice(result) == blocked_call_suggestion(ctx)
+
+
 # --- 和審批卡長等、「我先離開」一起（ADR-0370，C4）-------------------------------------
 
 
-@pytest.mark.parametrize(("mode", "command"), [("Auto", "ls"), ("YOLO", "cd a && ls")])
+@pytest.mark.parametrize(
+    ("mode", "command"), [("Auto", "ls"), ("YOLO", "cd a && ls"), ("YOLO", "cd a && npm test")]
+)
 async def test_leaving_for_now_ends_the_relaxation_at_once(
     monkeypatch, executor, own_space, stats, mode: str, command: str
 ):
@@ -454,7 +592,9 @@ async def test_a_readonly_card_is_void_once_the_executor_is_gone(
 
 
 @pytest.mark.usefixtures("hook_asks")
-@pytest.mark.parametrize(("mode", "command"), [("Auto", "ls"), ("YOLO", "cd a && ls")])
+@pytest.mark.parametrize(
+    ("mode", "command"), [("Auto", "ls"), ("YOLO", "cd a && ls"), ("YOLO", "cd a && npm test")]
+)
 async def test_a_human_approval_counts_after_the_switch_is_turned_off(
     monkeypatch, executor, own_space, mode: str, command: str
 ):
@@ -463,9 +603,7 @@ async def test_a_human_approval_counts_after_the_switch_is_turned_off(
         executor,
         mode,
         command,
-        lambda: monkeypatch.setitem(
-            autonomy_service.config, "relaxations", {"readonly_commands": False}
-        ),
+        lambda: _relaxations(monkeypatch, readonly_commands=False, yolo_chains=False),
     )
     assert _RAN in result
     assert _ran(own_space) == [command]
@@ -567,11 +705,12 @@ async def test_a_vs_code_turn_keeps_the_reviewer_and_the_chain_rule(
     assert _RAN in result and _ran(own_space) == ["ls | head"]  # 審查員放行才跑
 
 
+@pytest.mark.parametrize("command", ["ls | head", "npm test | head"])
 @pytest.mark.parametrize("protocol", ["chat/completions", "messages"])
 async def test_a_vs_code_yolo_chain_is_still_blocked(
-    one_command_turn, own_space, stats, protocol: str
+    one_command_turn, own_space, stats, protocol: str, command: str
 ):
-    result = await one_command_turn(protocol, _ide_body("YOLO"), "ls | head")
+    result = await one_command_turn(protocol, _ide_body("YOLO"), command)
     assert _reason(result) == "ui_unavailable"
     assert _ran(own_space) == []
 

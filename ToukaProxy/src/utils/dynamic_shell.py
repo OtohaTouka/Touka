@@ -6,6 +6,9 @@ r"""Auto 的動態 shell：寫成平常的樣子再判（ADR-0375，C2；純函�
 
 讀法要和 bash 一模一樣：**認得的才算**，其他一律 ``None``。不共用 ``shell_parse``：那邊看不懂時盡量
 多看到，這裡看不懂就停。
+
+``chain_forms`` 用同一套讀法看 YOLO 的串接（ADR-0379，C5）：拆成一句一句分開下要做一樣的事，政策再判
+整條與每一句單獨下的平常寫法。
 """
 
 from __future__ import annotations
@@ -20,14 +23,17 @@ from itertools import chain, pairwise, product
 from typing import Final, NamedTuple
 
 from src.utils.card_text import problems
-from src.utils.command_safety import dynamic_shell_kind
+from src.utils.command_safety import dynamic_shell_kind, has_chaining_metacharacters
 from src.utils.git_command import GIT_COMMAND_WORDS
 from src.utils.hard_floor import DELETE_WORDS, MOVE_WORDS, PROGRAM_STARTERS, REMOVE_CALL_RE
+from src.utils.readonly_command import is_readonly_command
 
 DYNAMIC_SHELL_REVIEW: Final = "dynamic_shell_review"  # 政策 environment 與設定檔的開關鍵
+YOLO_CHAINS: Final = "yolo_chains"  # 同上；也是放行的原因（ADR-0379）
 MAX_DYNAMIC_COMMAND_CHARS: Final = 8_000  # 含 heredoc 內文
 MAX_PLAIN_FORMS: Final = 32  # 幾組值；也是一個變數的值、``cd`` 可能停在的資料夾的上限
 MAX_PLAIN_CHARS: Final = 12_000  # 全部寫法合計：判斷是同步的，底線看長的很慢
+MAX_CHAIN_FORMS: Final = 100  # 串接的寫法，每一種都要判一次
 MAX_GLOB_CHARS: Final = 255  # 檔名最長 255；一長串沒收尾的 ``[`` 比對要好幾秒
 
 _NAME: Final = r"[A-Za-z_][A-Za-z0-9_]*+"
@@ -90,6 +96,8 @@ _GIVEN_RE: Final = re.compile(
 # 黏著字母或數字就代表不了（``python$?`` 可能是 python3），不收；``\0`` 是還沒代進去的數字
 _NUMBERS: Final = {"?": ("1", "9"), "!": ("", "9")}
 _GLUED_RE: Final = re.compile(r"[A-Za-z0-9]\0|\0[A-Za-z0-9\0]")
+_STILL: Final = _set("mkdir printf test sleep wait true false exit set")
+_WORD_START_RE: Final = re.compile(r"(?:(?<![\w.*?\[\]%+/~-])|(?<=\s-\w))(?=[\w.*?\[%+])")
 
 
 class _Unclear(Exception):
@@ -113,6 +121,7 @@ class _Statement:
     redirects: list[tuple[str, str]] = field(default_factory=list)
     redirect_at: float = math.inf  # 第一個重導向前面有幾個字
     body: str = ""  # heredoc 內文
+    raw: str = ""  # 原文，不含接續符號與註解
     signs: set[str | None] = field(default_factory=set)  # 變數，與引號、內文裡的 ``$``、``>``
     writes: bool = False
     before: list[str] = field(default_factory=list)  # 寫好的保留字與賦值
@@ -134,6 +143,45 @@ def plain_forms(command: str) -> list[str] | None:
         return _plain_forms(command)
     except _Unclear:
         return None
+
+
+def chain_forms(command: str) -> list[str] | None:
+    """YOLO 的串接：整條與每一句單獨下的平常寫法；``None``＝不等於一句一句下，照舊擋（ADR-0379）."""
+    try:
+        _need(has_chaining_metacharacters(command))
+        command = re.sub(r"(?<=HEAD)~(?=\d)", "^", command)  # 字中間的 ~ 只是字
+        return [*_plain_forms(command), *_each_alone(_split(command)[0])]
+    except _Unclear:
+        return None
+
+
+def _each_alone(statements: list[_Statement]) -> list[str]:
+    # 狀態只有 ``cd``：之後的每一句接上每個可能的資料夾。不收 ``ln``：之後的路徑不是看到的那個
+    folders, forms, piped = [""], dict[str, None](), False
+    for now in statements:
+        _need(not (piped and now.joiner == "&"))  # 背景裡的管線還開著：後面的句子拿得到它的資料
+        piped = now.joiner == "|" or (piped and now.joiner in {"&&", "||"})
+        raw, places, _values = now.raw.strip(), folders[1:], _read(now, folders)
+        _need(now.words and not _HEADS & {*now.before} and _literal(now.words[0])[-2:] != "ln")
+        alone = now.joiner != "|" and "<" not in raw and not has_chaining_metacharacters(raw)
+        _need(alone or _only_looks(now))
+        own = _plain_forms(raw)  # 只有這一句：別句設的變數在這裡沒有值
+        forms |= dict.fromkeys(s for f in (raw, *own) for s in (f, f.replace("HEAD^", "HEAD~")))
+        for at, line in product(places, own[1:]):  # . ＝沒寫路徑時讀的地方；第二種給 ``^rm prod/``
+            head, _space, rest = line.partition(" ")
+            forms[line + _WORD_START_RE.sub(f"./{at}/", f" {rest} . {raw}")] = None
+            forms[f"{line if head == 'git' else head} {_WORD_START_RE.sub(f'{at}/', rest)}"] = None
+        _need(len(forms) <= MAX_CHAIN_FORMS and sum(map(len, forms)) <= MAX_PLAIN_CHARS)
+    return [*forms]
+
+
+def _only_looks(now: _Statement) -> bool:
+    """放在 ``|`` 後面也不會跑、不會刪它讀到的：C1 的只看不改、``_STILL``、``tee``."""
+    argv = [*map(_literal, now.words)]  # 有變數就不收：``$!`` 可能是空的，後面那半就變成選項
+    tee = argv[0] == "tee" and all(w == "-a" or re.fullmatch(_PATH, w) for w in argv[1:])
+    plain = re.sub(r"[$`<>(){}\\~#!]", "x", shlex.join(argv))  # 引號裡的這些只是字
+    looks = tee or argv[0] in _STILL or is_readonly_command(plain)
+    return looks and not now.before and not any(map(_has_glob, now.words))
 
 
 def _need(ok: object) -> None:
@@ -190,6 +238,7 @@ def _split(command: str) -> tuple[list[_Statement], str]:
         kind, now, at = token.lastgroup or "", statements[-1], token.end()
         outside.append(token[0])
         _need(kind == "operator" or not (closing and "\n" in token[0]))
+        now.raw += {"operator": "", "comment": "", "blank": " "}.get(kind, token[0])
         if kind in {"variable", "single", "double", "plain"}:
             if word is None:
                 word = []

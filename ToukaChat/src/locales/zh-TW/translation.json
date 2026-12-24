@@ -1101,9 +1101,11 @@
       "card_waits_for_owner": "核准卡等你回來",
       "card_waits_for_owner_help": "關掉後，新的核准卡 3 分鐘沒人按就自動拒絕。",
       "readonly_commands": "只看不改的指令直接跑",
-      "readonly_commands_help": "關掉後，Auto 的 ls、cat 這類指令照舊先送審查員，YOLO 把它們串起來時照舊不會自己跑。開著時，整個資料夾的搜尋（grep -r）會讀到專案裡的 .env，不經過審查員。",
+      "readonly_commands_help": "關掉後，Auto 的 ls、cat 這類指令照舊先送審查員（YOLO 的串接看下面「YOLO 可以把指令串在一起跑」）。開著時，整個資料夾的搜尋（grep -r）會讀到專案裡的 .env，不經過審查員。",
       "dynamic_shell_review": "寫進專案的 > 與變數改交審查員",
-      "dynamic_shell_review_help": "關掉後，Auto 的指令裡有寫檔的 >、heredoc 或變數時，照舊每次都要你按；你開了離開許可離開時就不做。主要對專用空間的專案有效。"
+      "dynamic_shell_review_help": "關掉後，Auto 的指令裡有寫檔的 >、heredoc 或變數時，照舊每次都要你按；你開了離開許可離開時就不做。主要對專用空間的專案有效。",
+      "yolo_chains": "YOLO 可以把指令串在一起跑",
+      "yolo_chains_help": "關掉後，YOLO 裡用 &&、; 或 | 串起來的指令不會自己跑，靈魂要一條一條下；整條都只是查看的，要連上面的「只看不改的指令直接跑」一起關才會停。只在執行器裡、你在場的那一輪有效；看不懂的寫法本來就不跑。"
     },
     "away_permit": {
       "title": "離開許可",

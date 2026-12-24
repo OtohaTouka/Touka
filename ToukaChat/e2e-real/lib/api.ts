@@ -189,6 +189,12 @@ export async function setTurnCap(token: string, cap: { enabled: boolean; max_cos
   await call("POST", "/v1/autonomy", token, { ...current, turn_cap: cap });
 }
 
+/** 「少按卡」的一個開關（ADR-0370）；整份設定讀回來只換這一欄。 */
+export async function setRelaxation(token: string, key: keyof NonNullable<AutonomyConfig["relaxations"]>, on: boolean): Promise<void> {
+  const current = await autonomyConfig(token);
+  await call("POST", "/v1/autonomy", token, { ...current, relaxations: { ...current.relaxations, [key]: on } });
+}
+
 /** 離開許可的開關與名單（ADR-0374）；整份設定讀回來只換這一段。 */
 export async function setAwayPermit(token: string, config: NonNullable<AutonomyConfig["away_permit"]>): Promise<void> {
   const current = await call<object>("GET", "/v1/autonomy", token);

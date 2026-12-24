@@ -460,7 +460,8 @@ async def test_the_review_is_void_once_things_changed(
 async def test_coming_back_to_a_yolo_turn_runs_it_like_yolo(rig: AwayTurnRig) -> None:
     """決定 14 的例外：審查時你回來、對話是 YOLO，放行的照 YOLO 跑、不作廢；不准的照舊不跑.
 
-    照 YOLO 的規則：單獨一條的才直接跑，串起來的照舊要你按（這裡沒有卡，所以不跑）。
+    照 YOLO 的規則：單獨一條的、和一句一句分開下一樣的串接（ADR-0379）直接跑，其他串起來的
+    照舊要你按（這裡沒有卡，所以不跑）。
     """
     await rig.leave()
     rig.reviewer.meanwhile = lambda: _come_back(rig)
@@ -476,6 +477,11 @@ async def test_coming_back_to_a_yolo_turn_runs_it_like_yolo(rig: AwayTurnRig) ->
         rig.reviewer.meanwhile = lambda: _come_back(rig)
         assert "[EXIT_CODE" not in await rig.run(chained, mode="YOLO")
         assert rig.reviewer.meanwhile is None and _commands(rig) == [_WRITE]
+    same = "make clean && make"
+    rig.step_out()
+    rig.reviewer.meanwhile = lambda: _come_back(rig)
+    assert _RAN in await rig.run(same, mode="YOLO")
+    assert rig.reviewer.meanwhile is None and _commands(rig) == [_WRITE, same]
 
 
 @pytest.mark.parametrize("when", ["review", "gap"])

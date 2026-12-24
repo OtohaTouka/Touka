@@ -104,6 +104,7 @@ from tests.support.dynamic_shell import (
 from tests.support.isolation import match_state_root
 from tests.support.presence import fresh
 from tests.support.web_turn import install_buffer, web_turn
+from tests.support.yolo_chains import FOLDER_AND_PIPE
 from tests.support.zone_records import expect_zone_refusal, raises_zone
 from tests.support.zone_roots import point_zone_roots
 
@@ -3040,7 +3041,7 @@ async def test_executor_timeout_kills_the_remote_command(tmp_path, monkeypatch, 
 # ── 只看不改的指令免審（ADR-0371）：真的執行器 ──────────────────────────
 
 
-_RELAXATIONS = {"readonly_commands": True, "dynamic_shell_review": True}
+_RELAXATIONS = {"readonly_commands": True, "dynamic_shell_review": True, "yolo_chains": True}
 _PROXY_CONFIG = Path(__file__).resolve().parents[2] / "ToukaProxy" / "config"
 
 
@@ -3084,15 +3085,28 @@ async def test_readonly_command_runs_in_the_executor_without_review(
     assert "[EXIT_CODE: 0]" in result and "hello" in result
 
 
-async def test_yolo_chain_that_writes_is_not_run_in_the_executor(
+async def test_yolo_chain_that_equals_single_commands_runs_in_the_executor(
+    tmp_path, monkeypatch, executor, touka_landlock_requirement
+):
+    """ADR-0379：一整條一次跑完，``cd`` 留到後面的句子、``|`` 後面收得到前面的輸出."""
+    wiring = await _executor_wiring(monkeypatch, executor, tmp_path)
+    _readonly_wiring(monkeypatch, wiring, touka_landlock_requirement)
+    result = await _run_in_executor(FOLDER_AND_PIPE, "YOLO", await _attended_turn(monkeypatch))
+    assert "[EXIT_CODE: 0]" in result, result
+    assert (wiring.drive / "sub" / "a.txt").read_text(encoding="utf-8") == "one\ntwo\n"
+    assert (wiring.drive / "sub" / "b.txt").read_text(encoding="utf-8") == "two\n"
+
+
+async def test_yolo_chain_that_feeds_another_program_is_not_run_in_the_executor(
     tmp_path, monkeypatch, executor, touka_landlock_requirement
 ):
     wiring = await _executor_wiring(monkeypatch, executor, tmp_path)
     _readonly_wiring(monkeypatch, wiring, touka_landlock_requirement)
     monkeypatch.setattr(terminal, "_is_touka_ui_available", lambda: False)
-    result = await _run_in_executor("mkdir sub && ls", "YOLO", await _attended_turn(monkeypatch))
+    (wiring.drive / "keep.txt").write_text("keep\n", encoding="utf-8")
+    result = await _run_in_executor("ls | xargs rm", "YOLO", await _attended_turn(monkeypatch))
     assert json.loads(result)["reason"] == "ui_unavailable"
-    assert not (wiring.drive / "sub").exists()
+    assert (wiring.drive / "keep.txt").exists()
 
 
 async def test_readonly_command_after_the_hour_is_refused_in_the_executor(
