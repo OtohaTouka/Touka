@@ -23,7 +23,11 @@ from src.models.subagent_origin import ORIGIN_FILE, SubagentOrigin
 from src.services.activity_registry import activity_registry
 from src.services.agent_service import agent_service
 from src.services.approval_stats import approval_stats
-from src.services.authorization_gateway import can_access_session, require_admin_human
+from src.services.authorization_gateway import (
+    can_access_session,
+    require_admin_human,
+    require_own_soul,
+)
 from src.services.autonomy import autonomy_service
 from src.services.identity_router import get_verified_identity
 from src.services.models.pricing_status import pricing_status
@@ -192,6 +196,7 @@ async def get_legacy_sync_stats(
     await asyncio.to_thread(agent_service.check_known_target, target, identity)
     if not resource_manager.is_owner(target, identity):
         raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
+    require_own_soul(identity, target)
     try:
         from memory_server.services.manager import MemoryManager
 
@@ -233,6 +238,7 @@ async def trigger_legacy_sync(
     await asyncio.to_thread(agent_service.check_known_target, target, identity)
     if not resource_manager.is_owner(target, identity):
         raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
+    require_own_soul(identity, target)
     try:
         from memory_server.services.manager import MemoryManager
 

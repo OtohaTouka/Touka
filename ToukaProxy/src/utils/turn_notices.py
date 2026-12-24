@@ -66,6 +66,7 @@ CONTEXT_STUCK_TEXT = "⚠️ 整理過較早的內容仍然放不下，這一輪
 NOTICE_OUTPUT_TRUNCATED = "output_truncated"
 OUTPUT_TRUNCATED_TEXT = "✂️ 回覆到了輸出上限，後面沒有寫完。"
 NOTICE_AUTO_CONTINUED = "auto_continued"  # 寫到輸出上限，自動接著寫（ADR-0373）；帶第幾次與上限
+NOTICE_REVIEWER_STOPPED = "reviewer_stopped"  # 照離開許可做事時審查員擋太多次，先收尾（ADR-0374）
 NOTICE_KINDS = (
     NOTICE_TOOL_FINISHED,
     NOTICE_TOOL_FAILED,
@@ -93,6 +94,7 @@ NOTICE_KINDS = (
     NOTICE_CONTEXT_STUCK,
     NOTICE_OUTPUT_TRUNCATED,
     NOTICE_AUTO_CONTINUED,
+    NOTICE_REVIEWER_STOPPED,
 )
 # 只講單一工具的小提示（帶 ``call_id``）：畫面上那個工具已經有一列時不重複列出；其他種類是整回合的
 # 警告，醒目顯示。和前端 ``turnNotices.ts`` 同名常數一字不差（測試比對）。

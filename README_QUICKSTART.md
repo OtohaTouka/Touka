@@ -86,7 +86,7 @@ HEARTBEAT_CONFIG_DIR=./heartbeat-config
 TOUKA_MCP_OAUTH_WORKLOAD_FILESYSTEM_KIND=local
 ```
 
-範本寫的嵌入模型是中英都好的 `intfloat/multilingual-e5-base`（ADR-0314）：第一次打開設定精靈、在第 1 步按下一步時會先下載，約 1.1GB，存在 `hf-cache`；離線時可以先略過，第一次用記憶時再下載。主機記憶體只有 2GB 時，複製後把 `EMBEDDING_MODEL` 改成 `all-MiniLM-L6-v2`。升級時沿用原本的 `.env`，模型不會變；已經有記憶的安裝不要直接改這一行，換模型後舊記憶要離線重新嵌入才搜得到（見 `ToukaMemory/README.md`）。不用本指南的 compose、自己 `docker run` 或寫部署檔時，要把 `.env` 存在容器外並設 `TOUKA_ENV_FILE`，或用環境變數明寫 `EMBEDDING_MODEL`：否則每次建新容器都會照範本重建設定，升級後模型會換掉。
+範本寫的嵌入模型是中英都好的 `intfloat/multilingual-e5-base`（ADR-0314）：第一次打開設定精靈、在第 1 步按下一步時會先下載，約 1.1GB，存在 `hf-cache`；離線時可以先略過，第一次用記憶時再下載。主機記憶體只有 2GB 時，複製後把 `EMBEDDING_MODEL` 改成 `all-MiniLM-L6-v2`。升級時沿用原本的 `.env`，模型不會變；已經有記憶的安裝不要直接改這一行，換模型後舊記憶要離線重新嵌入才搜得到（見 `ToukaMemory/README.md`）。不用本指南的 compose、自己 `docker run` 或寫部署檔時，要把 `.env` 存在容器外並設 `TOUKA_ENV_FILE`，或用環境變數明寫 `EMBEDDING_MODEL`：否則每次建新容器都會照範本重建設定，升級後模型會換掉。自己把設定檔掛到 `/app/ToukaProxy/.env`、沒設 `TOUKA_ENV_FILE` 的，也要在裡面明寫 `EMBEDDING_MODEL`，沒寫就用內建的英文模型；用 http 開 localhost 以外的網址時，還要寫 `SECURE_COOKIES=false`，否則每次重新整理都會登出。
 
 `WORKSPACE_ROOT` 未設定時使用 Compose 預設工作區。不要把 token 或 API key 貼在命令列、Issue 或終端輸出；範本的空 secret 留給產品 bootstrap 產生並持久化。
 
@@ -144,6 +144,16 @@ docker compose -f docker-compose.ghcr.yml exec touka-proxy cat /app/ToukaProxy/c
 ```
 
 開啟 <http://localhost:3001>，依初始憑證登入、變更密碼，透過產品 UI 完成連線／API key／模型設定。MCP 客戶端使用 <http://localhost:8083/mcp>；舊 `/sse` 已退役。四個 host ports 都只綁 `127.0.0.1`。
+
+### 改了 `.env` 之後：重開和重建不同
+
+- 重開（`restart`、重開機）：容器還是用建立當時的環境變數。Touka 只會另外從 `.env` 讀回容器裡沒有或是空的設定、金鑰（`TOUKA_AUTH_SECRET`、`DISPATCH_TOKEN`、各廠商與 Tavily）和 `EMBEDDING_MODEL`。
+- 重建（`docker compose -f docker-compose.ghcr.yml up -d`）：全部照 `.env` 現在的內容。改了容器裡已經有的網址、埠、路徑或其他設定，要重建才生效。換過 `HEARTBEAT_TOKEN` 時，Proxy 和 Heartbeat 要一起重建。
+- `.env` 裡的金鑰或 `EMBEDDING_MODEL` 有 `$` 時（例如 `TOUKA_AUTH_SECRET=$MY_SECRET`，值放在主機的環境變數），重開仍用容器建立時的值，改了要重建。沒用 compose 的 `env_file` 或 `docker run --env-file` 載入 `.env` 的部署，金鑰請直接寫值，不要寫 `$名稱`。
+- 在畫面清掉廠商金鑰後，也要重建才算真的清掉；只重開，容器裡的舊金鑰會再回來。
+- 有設 `TOUKA_ENV_FILE` 時（內附的 compose 都有），OpenAI、LiteLLM、DeepSeek 的金鑰和網址一定用同一處的。容器裡已經有網址、而且和 `.env` 的不同時，重開後先照容器的那一組，log 會提醒。容器裡還沒有網址時（範本沒有這一行），重開就會用 `.env` 的新網址和 `.env` 的金鑰：請把兩個一起改好再重開，不然舊金鑰會送到新網址。
+- 有設 `TOUKA_ENV_FILE` 時，這三家的金鑰和網址要寫在同一個地方。網址用 `environment:` 或 `-e` 給、金鑰只在 `.env`（例如在設定頁存的），那家會沒有金鑰；反過來，會改用官方的預設網址。把兩個都寫進 `.env`、另外給的拿掉就好。
+- 自己用 `environment:`、`-e` 或 shell 變數給上面那些金鑰或 `EMBEDDING_MODEL` 的部署：有設 `TOUKA_ENV_FILE` 時，現在是 `.env` 裡的值優先。請把新值寫進 `.env`，或把 `.env` 裡那一行刪掉。嵌入模型換掉後，舊記憶會搜不到，側欄的警告會寫怎麼恢復。
 
 ### 從原始碼建置
 

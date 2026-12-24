@@ -29,6 +29,7 @@ from src.core.exceptions import ErrorCode, ToukaException
 from src.models.identity import AgentIdentity
 from src.models.session_persistence import UiGenerationStopped
 from src.services import tool_errors
+from src.services.auto_reviewer import attended_cell, unattended_breakers
 from src.services.autonomy import autonomy_service
 from src.services.compactor import (
     KEEP_STEPS,
@@ -66,10 +67,11 @@ from src.services.telemetry import (
 )
 from src.services.tool_executor import ToolExecutor, fallback_call_id
 from src.services.tool_images import SentImages, ToolImages
-from src.services.turn_spend import turn_spend
+from src.services.turn_spend import follow_permit, turn_spend
 from src.utils.ask_user_stop import ask_user_stop_text
+from src.utils.away_permit import flush_permit
 from src.utils.isolation_policy import TERMINAL_TOOLS
-from src.utils.presence import TURN_STREAM_ID, is_human_present, turn_lapsed
+from src.utils.presence import TURN_STREAM_ID, is_human_present, take_breaker_reset, turn_lapsed
 from src.utils.progress_events import (
     TURN_PROVIDER_BUSY,
     TURN_PROVIDER_QUOTA,
@@ -103,6 +105,7 @@ from src.utils.turn_notices import (
     NOTICE_PRESENCE_ROUNDS_EXHAUSTED,
     NOTICE_RECORD_IMITATION,
     NOTICE_REFUSAL,
+    NOTICE_REVIEWER_STOPPED,
     NOTICE_ROUNDS_EXHAUSTED,
     NOTICE_SAFETY,
     NOTICE_TOOL_HALLUCINATION,
@@ -475,6 +478,7 @@ async def _compact(
 ) -> AsyncGenerator[str]:
     """把較早的內容換成摘要（ADR-0369）；沒東西可整理、失敗或按停止時請求不改."""
     room, context = space.room, space.context
+    await follow_permit(context)
     if turn_spend(context).reached():  # 下一步不會送，摘要也不花
         return
     cut = space.adapter.replace_history(space.state, KEEP_STEPS)
@@ -558,7 +562,8 @@ def _spend_lines(context: dict[str, Any]) -> list[str]:
     if context.get("ui_authorized") is not True:
         return []
     spend = turn_spend(context)
-    return [sse_line(turn_spend_event(spend.spent_usd, spend.cap_usd, estimated=spend.estimated))]
+    cap = spend.shown_cap_usd()
+    return [sse_line(turn_spend_event(spend.spent_usd, cap, estimated=spend.estimated))]
 
 
 def _closing_lines(stop: StopReason, turn: Turn, context: dict[str, Any]) -> list[str]:
@@ -701,9 +706,21 @@ class _LapseWatch:
 
 
 def _lapse_cap(context: dict[str, Any]) -> int | None:
-    """已降級的一輪從那一刻起最多再跑幾輪；沒降級回 None（ADR-0366）."""
-    lapsed = turn_lapsed(context, get_current_epoch())
-    return HEADLESS_FALLBACK_ROUNDS if lapsed else None
+    """已降級的一輪從那一刻起最多再跑幾輪；沒降級回 None（ADR-0366）；離開許可照它的輪數."""
+    if not turn_lapsed(context, get_current_epoch()):
+        return None
+    permit = turn_spend(context).permit()
+    return HEADLESS_FALLBACK_ROUNDS if permit is None else permit.max_rounds
+
+
+def _reviewer_stopped(context: dict[str, Any]) -> bool:
+    """照離開許可做事時審查員擋下太多次（ADR-0374）：沒有人能按卡，這一輪收尾；剛開許可的先歸零."""
+    cell = attended_cell(context, unattended_breakers)
+    if cell is None or turn_spend(context).permit() is None:
+        return False
+    if take_breaker_reset(context):
+        cell.human_approved()
+    return cell.tripped_code() is not None
 
 
 def _round_budget(
@@ -725,6 +742,11 @@ def _round_budget(
     if over_budget:
         reason = "已達總量上限（累計成本）"
         notice = turn_notice_event(NOTICE_COST_EXHAUSTED, f"⚠️ {reason}，進行最後總結。")
+        lines.append(sse_line(notice))
+        return lines, reason
+    if _reviewer_stopped(context):
+        reason = "審查員擋下太多次"
+        notice = turn_notice_event(NOTICE_REVIEWER_STOPPED, f"⚠️ {reason}，進行最後總結。")
         lines.append(sse_line(notice))
         return lines, reason
     if not rhythm_service.consume_round(request_id, lapse_cap=lapse_cap):
@@ -999,6 +1021,7 @@ async def _send_step(
                 or turn_spend(context).reached())
 
     while True:
+        await follow_permit(context)  # 離開許可可能在工具跑、等廠商的時候才開或結束（ADR-0374）
         sent.raw, t_send = None, get_current_epoch()
         try:
             async with aclosing(pump_send_round(space.send(), urgent)) as rounds:
@@ -1329,6 +1352,7 @@ async def run_react_loop(  # noqa: PLR0915
                 final_raw = raw
                 break
 
+            await follow_permit(context)  # 一次模型呼叫可能很久：先重查，輪數與金額才照現在的
             if not turn.tool_calls:
                 cont_lines, go_on = _continue_after_cut(
                     space, cont, turn, raw, wrapping_up=wrapping_up, allow_react=allow_react)
@@ -1417,6 +1441,7 @@ async def run_react_loop(  # noqa: PLR0915
     finally:
         rhythm_service.forget_lapse(request_id)
         await adapter.close(state)
+        await flush_permit(context)
 
     for _line in interjection_finish():  # 回合結束：還沒送達的回給前端（[DONE] 之前）
         yield _line

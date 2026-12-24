@@ -2,6 +2,7 @@
 
 - 狀態：✅ 已實作。一頁計畫由維護者核准（2026-11-15）。
 - 日期：2026-11-15
+- 修訂：2026-12-24，有設 `TOUKA_ENV_FILE` 時 `.env` 的模型優先（[ADR-0151](0151-env-persistence-anchor-decouple.md) 修訂）。提示改成先改 `.env`，重建時加 `--model`；「範圍外」第 1 點（只重啟會退回舊模型）因此修好
 - 決策者：維護者
 - 相關：[ADR-0314](0314-new-installs-default-to-multilingual-embedding.md)（新安裝預設 e5，本 ADR 做它的三個後續）、[ADR-0118](0118-setup-wizard-reliability-and-embedding-lifecycle.md)（下載、切換、重新嵌入三動作）、[ADR-0070](0070-chinese-vector-memory-migration.md)（重建工具）、[ADR-0256](0256-memory-store-upgrade-record-and-sources.md)（事實的 `embedding_model` 只當參考）、[ADR-0288](0288-memory-io-on-one-worker-thread.md)（記憶工作者）
 - 影響範圍：`ToukaMemory/src/memory_server/utils/embedding_index.py`（新）、`utils/qdrant_meta.py`（新）、`services/index_check.py`（新）、`vector.py`、`services/reembed.py`、`services/manager.py`、`factual.py`、`config_utils.py`、`ToukaMemory/scripts/reembed_memory.py`、`ToukaProxy/src/services/embedding_service.py`、`routers/config.py`、`routers/setup.py`、`services/setup_service.py`、`routers/observability.py`、`main.py`、`services/memory_scrub/qdrant_meta.py`、`ToukaProxy/config/errors.json.example`、`ToukaChat` 的記憶提示與精靈警告

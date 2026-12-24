@@ -22,7 +22,8 @@ export class SandboxRepo {
     fs.mkdirSync(this.root, { recursive: true });
     const empty = path.join(home, "empty.gitconfig");
     fs.writeFileSync(empty, "");
-    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+    const env = { ...process.env };
+    for (const key of Object.keys(env)) if (key.startsWith("GIT_")) delete env[key];
     this.env = { ...env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: empty, HOME: home, XDG_CONFIG_HOME: home };
     this.settings = [
       `core.hooksPath=${hooks}`, "core.fsmonitor=false", "core.autocrlf=false", "commit.gpgSign=false",

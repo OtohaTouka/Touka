@@ -51,6 +51,7 @@ from src.utils.command_output_buffer import LIVE_MAX_CHARS, MAX_SAVED_OUTPUT_BYT
 from src.utils.presence import PARENT_IDENTITY, PARENT_SESSION_ID
 
 from tests.helpers.bare_request import bare_request
+from tests.support.project_places import point_at_computer
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -121,6 +122,7 @@ async def space(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     yield SimpleNamespace(folder=folder, watched=watched, wipes=wipes, workspace=workspace)
     async with get_async_db() as db:
         await db.execute("DELETE FROM projects WHERE id LIKE 'long-%'")
+        await db.execute("DELETE FROM project_local_folders WHERE project_id LIKE 'long-%'")
         await db.commit()
 
 
@@ -160,9 +162,9 @@ async def test_moving_a_project_stops_the_new_folder_first_and_the_old_one_last(
     at_write: list[bool] = []
     write = ui_sessions._write_project
 
-    async def _write(project: Any, identity: AgentIdentity) -> None:
+    async def _write(project: Any, identity: AgentIdentity, *checked: Any) -> None:
         at_write.append(_stopped(space.watched["old"]))
-        await write(project, identity)
+        await write(project, identity, *checked)
 
     monkeypatch.setattr(ui_sessions, "_write_project", _write)
     space.wipes.clear()
@@ -170,6 +172,15 @@ async def test_moving_a_project_stops_the_new_folder_first_and_the_old_one_last(
     assert space.wipes == [("new", True)]
     assert at_write == [False]  # 舊資料夾的要寫入之後才停：寫入失敗就不該停
     assert _stopped(space.watched["old"])
+
+
+async def test_pointing_a_project_at_the_computer_stops_the_folder_in_touka(space, monkeypatch):
+    """原本的資料夾還記著（改回來時用），但沒有專案在用了：裡面的指令照樣全部停（ADR-0378）."""
+    await _save("long-a", space.folder("a"))
+    space.watched["a"] = _command(folder="a")
+    by_id, other = _command(project_id="long-a"), _command(folder="b", project_id="long-b")
+    await point_at_computer(monkeypatch, "long-a", USER)
+    assert _stopped(space.watched["a"]) and _stopped(by_id) and not _stopped(other)
 
 
 async def test_moving_a_project_outside_the_dedicated_space_stops_its_commands(space):

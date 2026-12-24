@@ -592,7 +592,7 @@
           "souls"
         ],
         "summary": "Delete Soul",
-        "description": "刪除靈魂及其全部 SSOT 面（ADR-0142 D2/D4/D5）：admin 步升＋冪等清除。\n\n清除範圍：三實體目錄（soul／legacy／personal_drive）＋models.json／agents_registry／\nbrain_settings／各使用者 owned_agents／identity_map override（兩種寫法）＋任務看板\n（ADR-0325）＋統計 ``data/stats/<id>``＋還綁著它的舊對話（取消註冊之後、鎖內解除綁定，自己的\n頻道刪掉；ADR-0326 決定 10）＋綁著它的 SNS 機器人（放開鎖之後關掉、停掉，不看名字有沒有人用）\n＋心跳排程（放開鎖之後；ADR-0326）；統計、對話、機器人、排程沒清成的列進 skipped\n（``stats``、``sessions``、``bots``、``schedules``）。**冪等**——孤兒（空目錄、零註冊）照清、清完\nagent_id 可重用（直解「建立失敗連清都清不掉」）。記憶 vault 與聊天 sessions 本身由既有的\nper-agent 破壞性重置清（刪除前要求記憶已清，用過的靈魂一定先重置；重置會刪掉它的對話）。\n\n舊審查報告丙-4（ADR-0287）：從檢查到取消註冊整段持有破壞性操作鎖並標記目標（和重置、\n清除互斥，期間心跳不開跑）；還有心跳在跑就叫它停下、回 409，什麼都不清。",
+        "description": "刪除靈魂及其全部 SSOT 面（ADR-0142 D2/D4/D5）：admin 步升＋冪等清除。\n\n清除範圍：三實體目錄（soul／legacy／personal_drive）＋models.json／agents_registry／\nbrain_settings／各使用者 owned_agents／identity_map override（兩種寫法）＋任務看板\n（ADR-0325）＋統計 ``data/stats/<id>``＋還綁著它的舊對話（取消註冊之後、鎖內解除綁定，自己的\n頻道刪掉；ADR-0326 決定 10）＋綁著它的 SNS 機器人（放開鎖之後關掉、停掉，不看名字有沒有人用）\n＋心跳排程（放開鎖之後；ADR-0326）＋它在電腦上能用的資料夾（ADR-0376）；統計、對話、機器人、\n排程、資料夾沒清成的列進 skipped（``stats``、``sessions``、``bots``、\n``schedules``、``local_folders``）。**冪等**——孤兒（空目錄、零註冊）照清、清完\nagent_id 可重用（直解「建立失敗連清都清不掉」）。記憶 vault 與聊天 sessions 本身由既有的\nper-agent 破壞性重置清（刪除前要求記憶已清，用過的靈魂一定先重置；重置會刪掉它的對話）。\n\n舊審查報告丙-4（ADR-0287）：從檢查到取消註冊整段持有破壞性操作鎖並標記目標（和重置、\n清除互斥，期間心跳不開跑）；還有心跳在跑就叫它停下、回 409，什麼都不清。",
         "operationId": "delete_soul_v1_souls__soul_id__delete",
         "security": [
           {
@@ -796,7 +796,7 @@
           "souls"
         ],
         "summary": "Delete Soul",
-        "description": "刪除靈魂及其全部 SSOT 面（ADR-0142 D2/D4/D5）：admin 步升＋冪等清除。\n\n清除範圍：三實體目錄（soul／legacy／personal_drive）＋models.json／agents_registry／\nbrain_settings／各使用者 owned_agents／identity_map override（兩種寫法）＋任務看板\n（ADR-0325）＋統計 ``data/stats/<id>``＋還綁著它的舊對話（取消註冊之後、鎖內解除綁定，自己的\n頻道刪掉；ADR-0326 決定 10）＋綁著它的 SNS 機器人（放開鎖之後關掉、停掉，不看名字有沒有人用）\n＋心跳排程（放開鎖之後；ADR-0326）；統計、對話、機器人、排程沒清成的列進 skipped\n（``stats``、``sessions``、``bots``、``schedules``）。**冪等**——孤兒（空目錄、零註冊）照清、清完\nagent_id 可重用（直解「建立失敗連清都清不掉」）。記憶 vault 與聊天 sessions 本身由既有的\nper-agent 破壞性重置清（刪除前要求記憶已清，用過的靈魂一定先重置；重置會刪掉它的對話）。\n\n舊審查報告丙-4（ADR-0287）：從檢查到取消註冊整段持有破壞性操作鎖並標記目標（和重置、\n清除互斥，期間心跳不開跑）；還有心跳在跑就叫它停下、回 409，什麼都不清。",
+        "description": "刪除靈魂及其全部 SSOT 面（ADR-0142 D2/D4/D5）：admin 步升＋冪等清除。\n\n清除範圍：三實體目錄（soul／legacy／personal_drive）＋models.json／agents_registry／\nbrain_settings／各使用者 owned_agents／identity_map override（兩種寫法）＋任務看板\n（ADR-0325）＋統計 ``data/stats/<id>``＋還綁著它的舊對話（取消註冊之後、鎖內解除綁定，自己的\n頻道刪掉；ADR-0326 決定 10）＋綁著它的 SNS 機器人（放開鎖之後關掉、停掉，不看名字有沒有人用）\n＋心跳排程（放開鎖之後；ADR-0326）＋它在電腦上能用的資料夾（ADR-0376）；統計、對話、機器人、\n排程、資料夾沒清成的列進 skipped（``stats``、``sessions``、``bots``、\n``schedules``、``local_folders``）。**冪等**——孤兒（空目錄、零註冊）照清、清完\nagent_id 可重用（直解「建立失敗連清都清不掉」）。記憶 vault 與聊天 sessions 本身由既有的\nper-agent 破壞性重置清（刪除前要求記憶已清，用過的靈魂一定先重置；重置會刪掉它的對話）。\n\n舊審查報告丙-4（ADR-0287）：從檢查到取消註冊整段持有破壞性操作鎖並標記目標（和重置、\n清除互斥，期間心跳不開跑）；還有心跳在跑就叫它停下、回 409，什麼都不清。",
         "operationId": "delete_soul_souls__soul_id__delete",
         "security": [
           {
@@ -1850,7 +1850,7 @@
           "UI Connections"
         ],
         "summary": "List Connections",
-        "description": "列出所有已設定的外部 API 連線。(N1/N2 fix: requires Owner/admin)\n\n安全（遮罩 SSOT）：apiKey 真值**永不回前端**——已設定者回遮罩佔位、未設定者維持空。\n前端編輯時把遮罩佔位原樣送回 → POST 端據此保留既有真值（write-only）。",
+        "description": "列出所有已設定的外部 API 連線。(N1/N2 fix: requires admin/Debugger)\n\n安全（遮罩 SSOT）：apiKey 真值**永不回前端**——已設定者回遮罩佔位、未設定者維持空。\n前端編輯時把遮罩佔位原樣送回 → POST 端據此保留既有真值（write-only）。",
         "operationId": "list_connections_v1_ui_connections_get",
         "responses": {
           "200": {
@@ -1879,7 +1879,7 @@
           "UI Connections"
         ],
         "summary": "Save Connections",
-        "description": "儲存外部 API 連線設定。(N1/N2 fix: requires Owner/admin)\n\n安全（write-only 金鑰）：收到遮罩佔位的 apiKey 代表「未變更」→ 以 id 對應、保留磁碟上\n既有真值，遮罩值絕不落盤。真值或空字串則照常寫入（空＝清除/無金鑰）。\n\nSSRF 守衛：先驗證每個連線網址（拒絕 metadata/link-local 等受封鎖目標；自架/區網\nlocalhost/私網仍放行），在落盤前擋下不安全設定，避免日後發現/路由對其發請求。",
+        "description": "儲存外部 API 連線設定。(N1/N2 fix: requires admin/Debugger)\n\n安全（write-only 金鑰）：收到遮罩佔位的 apiKey 代表「未變更」→ 以 id 對應、保留磁碟上\n既有真值，遮罩值絕不落盤。真值或空字串則照常寫入（空＝清除/無金鑰）。\n\nSSRF 守衛：先驗證每個連線網址（拒絕 metadata/link-local 等受封鎖目標；自架/區網\nlocalhost/私網仍放行），在落盤前擋下不安全設定，避免日後發現/路由對其發請求。",
         "operationId": "save_connections_v1_ui_connections_post",
         "requestBody": {
           "content": {
@@ -1963,7 +1963,7 @@
           "UI Connections"
         ],
         "summary": "List Connections",
-        "description": "列出所有已設定的外部 API 連線。(N1/N2 fix: requires Owner/admin)\n\n安全（遮罩 SSOT）：apiKey 真值**永不回前端**——已設定者回遮罩佔位、未設定者維持空。\n前端編輯時把遮罩佔位原樣送回 → POST 端據此保留既有真值（write-only）。",
+        "description": "列出所有已設定的外部 API 連線。(N1/N2 fix: requires admin/Debugger)\n\n安全（遮罩 SSOT）：apiKey 真值**永不回前端**——已設定者回遮罩佔位、未設定者維持空。\n前端編輯時把遮罩佔位原樣送回 → POST 端據此保留既有真值（write-only）。",
         "operationId": "list_connections_ui_connections_get",
         "responses": {
           "200": {
@@ -1992,7 +1992,7 @@
           "UI Connections"
         ],
         "summary": "Save Connections",
-        "description": "儲存外部 API 連線設定。(N1/N2 fix: requires Owner/admin)\n\n安全（write-only 金鑰）：收到遮罩佔位的 apiKey 代表「未變更」→ 以 id 對應、保留磁碟上\n既有真值，遮罩值絕不落盤。真值或空字串則照常寫入（空＝清除/無金鑰）。\n\nSSRF 守衛：先驗證每個連線網址（拒絕 metadata/link-local 等受封鎖目標；自架/區網\nlocalhost/私網仍放行），在落盤前擋下不安全設定，避免日後發現/路由對其發請求。",
+        "description": "儲存外部 API 連線設定。(N1/N2 fix: requires admin/Debugger)\n\n安全（write-only 金鑰）：收到遮罩佔位的 apiKey 代表「未變更」→ 以 id 對應、保留磁碟上\n既有真值，遮罩值絕不落盤。真值或空字串則照常寫入（空＝清除/無金鑰）。\n\nSSRF 守衛：先驗證每個連線網址（拒絕 metadata/link-local 等受封鎖目標；自架/區網\nlocalhost/私網仍放行），在落盤前擋下不安全設定，避免日後發現/路由對其發請求。",
         "operationId": "save_connections_ui_connections_post",
         "requestBody": {
           "content": {
@@ -2105,7 +2105,7 @@
           "mcp"
         ],
         "summary": "Restart Mcp Server",
-        "description": "重啟單一 MCP 伺服器（關閉舊連線並重生）。Owner/Debugger/admin＋CSRF。\n\n不寫設定、只重生已設定的伺服器（破壞性低）；但**會中斷該伺服器進行中的工具呼叫**。\n回傳重啟後的最新狀態供前端即時更新。body 帶 ``isolation_ack`` 時是手動啟動等隔離的\n自建 MCP：要人類請求者，``generation``、``bound`` 與降級去處都要和現在的一樣；同意降低隔離\n（去處可以是不隔離直接跑）要當下驗證（ADR-0352 PR 2a D7-7）。",
+        "description": "重啟單一 MCP 伺服器（關閉舊連線並重生）。admin/Debugger＋CSRF。\n\n不寫設定、只重生已設定的伺服器（破壞性低）；但**會中斷該伺服器進行中的工具呼叫**。\n回傳重啟後的最新狀態供前端即時更新。body 帶 ``isolation_ack`` 時是手動啟動等隔離的\n自建 MCP：要人類請求者，``generation``、``bound`` 與降級去處都要和現在的一樣；同意降低隔離\n（去處可以是不隔離直接跑）要當下驗證（ADR-0352 PR 2a D7-7）。",
         "operationId": "restart_mcp_server_v1_mcp__server_name__restart_post",
         "security": [
           {
@@ -2710,7 +2710,7 @@
           "mcp"
         ],
         "summary": "Install Mcp From Hub",
-        "description": "從 Hub 安裝指定的 MCP 伺服器到系統配置。\n\nN3 fix: requires Owner or admin identity — installing an MCP server writes\nto server_config.json which then gets executed, making this a privileged action.",
+        "description": "從 Hub 安裝指定的 MCP 伺服器到系統配置。\n\nN3 fix: requires admin identity (ADR-0377) — installing an MCP server writes\nto server_config.json which then gets executed, making this a privileged action.",
         "operationId": "install_mcp_from_hub_v1_mcp_hub_install_post",
         "requestBody": {
           "content": {
@@ -2786,7 +2786,7 @@
           "mcp"
         ],
         "summary": "Restart Mcp Server",
-        "description": "重啟單一 MCP 伺服器（關閉舊連線並重生）。Owner/Debugger/admin＋CSRF。\n\n不寫設定、只重生已設定的伺服器（破壞性低）；但**會中斷該伺服器進行中的工具呼叫**。\n回傳重啟後的最新狀態供前端即時更新。body 帶 ``isolation_ack`` 時是手動啟動等隔離的\n自建 MCP：要人類請求者，``generation``、``bound`` 與降級去處都要和現在的一樣；同意降低隔離\n（去處可以是不隔離直接跑）要當下驗證（ADR-0352 PR 2a D7-7）。",
+        "description": "重啟單一 MCP 伺服器（關閉舊連線並重生）。admin/Debugger＋CSRF。\n\n不寫設定、只重生已設定的伺服器（破壞性低）；但**會中斷該伺服器進行中的工具呼叫**。\n回傳重啟後的最新狀態供前端即時更新。body 帶 ``isolation_ack`` 時是手動啟動等隔離的\n自建 MCP：要人類請求者，``generation``、``bound`` 與降級去處都要和現在的一樣；同意降低隔離\n（去處可以是不隔離直接跑）要當下驗證（ADR-0352 PR 2a D7-7）。",
         "operationId": "restart_mcp_server_mcp__server_name__restart_post",
         "security": [
           {
@@ -3391,7 +3391,7 @@
           "mcp"
         ],
         "summary": "Install Mcp From Hub",
-        "description": "從 Hub 安裝指定的 MCP 伺服器到系統配置。\n\nN3 fix: requires Owner or admin identity — installing an MCP server writes\nto server_config.json which then gets executed, making this a privileged action.",
+        "description": "從 Hub 安裝指定的 MCP 伺服器到系統配置。\n\nN3 fix: requires admin identity (ADR-0377) — installing an MCP server writes\nto server_config.json which then gets executed, making this a privileged action.",
         "operationId": "install_mcp_from_hub_mcp_hub_install_post",
         "requestBody": {
           "content": {
@@ -5622,7 +5622,7 @@
           "observability"
         ],
         "summary": "Get Memory List",
-        "description": "讀取 ToukaMemory 事實庫（透過整合層，不直接操作 SQLite）。\n\n跨 agent 全量列示（記憶寶庫）→ 僅限 Owner／Debugger／人類 admin。\nToukaProxy 獨立運作（無 ToukaMemory 整合）時優雅降級回傳空列表。",
+        "description": "讀取 ToukaMemory 事實庫（透過整合層，不直接操作 SQLite）。\n\n跨 agent 全量列示（記憶寶庫）→ 僅限管理員／Debugger。\nToukaProxy 獨立運作（無 ToukaMemory 整合）時優雅降級回傳空列表。",
         "operationId": "get_memory_list_v1_memory_list_get",
         "responses": {
           "200": {
@@ -5672,7 +5672,7 @@
           "observability"
         ],
         "summary": "Get Logs Alias",
-        "description": "取得代理 Payload 日誌 (別名)。含實際請求 payload → 僅限三元組角色。",
+        "description": "取得代理 Payload 日誌 (別名)。含實際請求 payload → 僅限管理員／Debugger。",
         "operationId": "get_logs_alias_v1_logs_get",
         "security": [
           {
@@ -5719,7 +5719,7 @@
           "observability"
         ],
         "summary": "Get System Logs Alias",
-        "description": "取得系統狀態日誌 (別名)。僅限三元組角色。",
+        "description": "取得系統狀態日誌 (別名)。僅限管理員／Debugger。",
         "operationId": "get_system_logs_alias_v1_system_logs_get",
         "security": [
           {
@@ -5816,7 +5816,7 @@
           "observability"
         ],
         "summary": "Get Recent Logs",
-        "description": "讀取 data/logs/system_status.log 的最新幾行。僅限三元組角色。",
+        "description": "讀取 data/logs/system_status.log 的最新幾行。僅限管理員／Debugger。",
         "operationId": "get_recent_logs_v1_logs_recent_get",
         "security": [
           {
@@ -5863,7 +5863,7 @@
           "observability"
         ],
         "summary": "Get Proxy Payload Logs",
-        "description": "讀取 proxy_payload.log 並解析為結構化 JSON。含實際請求 payload → 僅限三元組角色。",
+        "description": "讀取 proxy_payload.log 並解析為結構化 JSON。含實際請求 payload → 僅限管理員／Debugger。",
         "operationId": "get_proxy_payload_logs_v1_logs_proxy_get",
         "security": [
           {
@@ -5898,26 +5898,6 @@
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
                 }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/monitor/summary": {
-      "get": {
-        "tags": [
-          "observability"
-        ],
-        "summary": "Get System Monitor Summary",
-        "description": "提供系統運行狀態的綜合彙整",
-        "operationId": "get_system_monitor_summary_v1_monitor_summary_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
               }
             }
           }
@@ -6026,7 +6006,7 @@
           "observability"
         ],
         "summary": "Get Memory List",
-        "description": "讀取 ToukaMemory 事實庫（透過整合層，不直接操作 SQLite）。\n\n跨 agent 全量列示（記憶寶庫）→ 僅限 Owner／Debugger／人類 admin。\nToukaProxy 獨立運作（無 ToukaMemory 整合）時優雅降級回傳空列表。",
+        "description": "讀取 ToukaMemory 事實庫（透過整合層，不直接操作 SQLite）。\n\n跨 agent 全量列示（記憶寶庫）→ 僅限管理員／Debugger。\nToukaProxy 獨立運作（無 ToukaMemory 整合）時優雅降級回傳空列表。",
         "operationId": "get_memory_list_memory_list_get",
         "responses": {
           "200": {
@@ -6076,7 +6056,7 @@
           "observability"
         ],
         "summary": "Get Logs Alias",
-        "description": "取得代理 Payload 日誌 (別名)。含實際請求 payload → 僅限三元組角色。",
+        "description": "取得代理 Payload 日誌 (別名)。含實際請求 payload → 僅限管理員／Debugger。",
         "operationId": "get_logs_alias_logs_get",
         "security": [
           {
@@ -6123,7 +6103,7 @@
           "observability"
         ],
         "summary": "Get System Logs Alias",
-        "description": "取得系統狀態日誌 (別名)。僅限三元組角色。",
+        "description": "取得系統狀態日誌 (別名)。僅限管理員／Debugger。",
         "operationId": "get_system_logs_alias_system_logs_get",
         "security": [
           {
@@ -6220,7 +6200,7 @@
           "observability"
         ],
         "summary": "Get Recent Logs",
-        "description": "讀取 data/logs/system_status.log 的最新幾行。僅限三元組角色。",
+        "description": "讀取 data/logs/system_status.log 的最新幾行。僅限管理員／Debugger。",
         "operationId": "get_recent_logs_logs_recent_get",
         "security": [
           {
@@ -6267,7 +6247,7 @@
           "observability"
         ],
         "summary": "Get Proxy Payload Logs",
-        "description": "讀取 proxy_payload.log 並解析為結構化 JSON。含實際請求 payload → 僅限三元組角色。",
+        "description": "讀取 proxy_payload.log 並解析為結構化 JSON。含實際請求 payload → 僅限管理員／Debugger。",
         "operationId": "get_proxy_payload_logs_logs_proxy_get",
         "security": [
           {
@@ -6302,26 +6282,6 @@
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
                 }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/monitor/summary": {
-      "get": {
-        "tags": [
-          "observability"
-        ],
-        "summary": "Get System Monitor Summary",
-        "description": "提供系統運行狀態的綜合彙整",
-        "operationId": "get_system_monitor_summary_monitor_summary_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
               }
             }
           }
@@ -6901,7 +6861,7 @@
           "debug"
         ],
         "summary": "Get Context Snapshot",
-        "description": "預先檢視指定 agent 「組裝完成的系統提示」（ADR-0133：跑真實 pipeline、停在模型前）。\n\n僅限 Owner／Debugger／人類 admin 存取（與 ``_require_debug_role`` 三元組對齊；admin\n曾在 IDOR 修復時涵蓋、重寫後遺失）。拒絕一律 403 fail-loud——早年回 200＋空 blocks\n會把權限問題偽裝成「組裝壞掉」（前端只見空白、無從報錯）。``include_last_payload``\n→ 併回最近一筆實際送出的 payload（static 預覽 vs 實際送出對照）。",
+        "description": "預先檢視指定 agent 「組裝完成的系統提示」（ADR-0133：跑真實 pipeline、停在模型前）。\n\n管理員與 Debugger 都看得到；靈魂只看得到自己，或擁有它的每一位都擁有的靈魂（ADR-0377）；\n其他人不行。拒絕一律 403 fail-loud——早年回 200＋空 blocks 會把權限問題偽裝成「組裝壞掉」\n（前端只見空白、無從報錯）。``include_last_payload`` → 併回最近一筆實際送出的 payload\n（static 預覽 vs 實際送出對照），只給管理員與 Debugger，其他人帶了也是 403。",
         "operationId": "get_context_snapshot_v1_debug_context_snapshot_get",
         "security": [
           {
@@ -6959,7 +6919,7 @@
           "debug"
         ],
         "summary": "Export Context Snapshot",
-        "description": "輸出指定 agent 的 context 快照為 Markdown 檔案，並回傳其內容。\n\n匯出路徑：data/snapshots/{agent_id}.md。\n僅限 Owner／Debugger／人類 admin 存取（與讀取端點同閘）。",
+        "description": "輸出指定 agent 的 context 快照為 Markdown 檔案，並回傳其內容。\n\n匯出路徑：data/snapshots/{agent_id}.md。\n誰能用和讀取端點一樣：管理員與 Debugger；靈魂只限自己，或擁有它的每一位都擁有的靈魂。",
         "operationId": "export_context_snapshot_v1_debug_context_snapshot_export_get",
         "security": [
           {
@@ -7005,7 +6965,7 @@
           "debug"
         ],
         "summary": "Debug Execute Tool",
-        "description": "真實執行工具指令 (僅限 Debugger/Owner)。",
+        "description": "真實執行工具指令 (僅限管理員／Debugger)。",
         "operationId": "debug_execute_tool_v1_debug_execute_post",
         "requestBody": {
           "content": {
@@ -7052,7 +7012,7 @@
           "debug"
         ],
         "summary": "Debug Reset",
-        "description": "破壞性清除 DebugAgent 全部累積資料（保留身分/註冊），**備份優先**。\n\n僅限 **Owner/admin**（排除 Debugger，見 ``_require_reset_role``）；需 ``confirm=true`` 且\n``confirm_agent_id`` 字面為 \"DebugAgent\"（雙重確認）——任一不符即 ``VALIDATION_ERROR``\n（一筆都不刪）。實際刪除前會先跑全系統備份，備份失敗即中止。安全閘 ``assert_resettable``\n硬鎖 DebugAgent，真實 agent（Jin/Yan/Code…）永遠拒絕（縱有人改前端送入別的 id 也擋下）。",
+        "description": "破壞性清除 DebugAgent 全部累積資料（保留身分/註冊），**備份優先**。\n\n僅限 **管理員**（排除 Debugger，見 ``_require_reset_role``）；需 ``confirm=true`` 且\n``confirm_agent_id`` 字面為 \"DebugAgent\"（雙重確認）——任一不符即 ``VALIDATION_ERROR``\n（一筆都不刪）。實際刪除前會先跑全系統備份，備份失敗即中止。安全閘 ``assert_resettable``\n硬鎖 DebugAgent，真實 agent（Jin/Yan/Code…）永遠拒絕（縱有人改前端送入別的 id 也擋下）。",
         "operationId": "debug_reset_v1_debug_reset_post",
         "requestBody": {
           "content": {
@@ -7221,7 +7181,7 @@
           "debug"
         ],
         "summary": "Get Context Snapshot",
-        "description": "預先檢視指定 agent 「組裝完成的系統提示」（ADR-0133：跑真實 pipeline、停在模型前）。\n\n僅限 Owner／Debugger／人類 admin 存取（與 ``_require_debug_role`` 三元組對齊；admin\n曾在 IDOR 修復時涵蓋、重寫後遺失）。拒絕一律 403 fail-loud——早年回 200＋空 blocks\n會把權限問題偽裝成「組裝壞掉」（前端只見空白、無從報錯）。``include_last_payload``\n→ 併回最近一筆實際送出的 payload（static 預覽 vs 實際送出對照）。",
+        "description": "預先檢視指定 agent 「組裝完成的系統提示」（ADR-0133：跑真實 pipeline、停在模型前）。\n\n管理員與 Debugger 都看得到；靈魂只看得到自己，或擁有它的每一位都擁有的靈魂（ADR-0377）；\n其他人不行。拒絕一律 403 fail-loud——早年回 200＋空 blocks 會把權限問題偽裝成「組裝壞掉」\n（前端只見空白、無從報錯）。``include_last_payload`` → 併回最近一筆實際送出的 payload\n（static 預覽 vs 實際送出對照），只給管理員與 Debugger，其他人帶了也是 403。",
         "operationId": "get_context_snapshot_debug_context_snapshot_get",
         "security": [
           {
@@ -7279,7 +7239,7 @@
           "debug"
         ],
         "summary": "Export Context Snapshot",
-        "description": "輸出指定 agent 的 context 快照為 Markdown 檔案，並回傳其內容。\n\n匯出路徑：data/snapshots/{agent_id}.md。\n僅限 Owner／Debugger／人類 admin 存取（與讀取端點同閘）。",
+        "description": "輸出指定 agent 的 context 快照為 Markdown 檔案，並回傳其內容。\n\n匯出路徑：data/snapshots/{agent_id}.md。\n誰能用和讀取端點一樣：管理員與 Debugger；靈魂只限自己，或擁有它的每一位都擁有的靈魂。",
         "operationId": "export_context_snapshot_debug_context_snapshot_export_get",
         "security": [
           {
@@ -7325,7 +7285,7 @@
           "debug"
         ],
         "summary": "Debug Execute Tool",
-        "description": "真實執行工具指令 (僅限 Debugger/Owner)。",
+        "description": "真實執行工具指令 (僅限管理員／Debugger)。",
         "operationId": "debug_execute_tool_debug_execute_post",
         "requestBody": {
           "content": {
@@ -7372,7 +7332,7 @@
           "debug"
         ],
         "summary": "Debug Reset",
-        "description": "破壞性清除 DebugAgent 全部累積資料（保留身分/註冊），**備份優先**。\n\n僅限 **Owner/admin**（排除 Debugger，見 ``_require_reset_role``）；需 ``confirm=true`` 且\n``confirm_agent_id`` 字面為 \"DebugAgent\"（雙重確認）——任一不符即 ``VALIDATION_ERROR``\n（一筆都不刪）。實際刪除前會先跑全系統備份，備份失敗即中止。安全閘 ``assert_resettable``\n硬鎖 DebugAgent，真實 agent（Jin/Yan/Code…）永遠拒絕（縱有人改前端送入別的 id 也擋下）。",
+        "description": "破壞性清除 DebugAgent 全部累積資料（保留身分/註冊），**備份優先**。\n\n僅限 **管理員**（排除 Debugger，見 ``_require_reset_role``）；需 ``confirm=true`` 且\n``confirm_agent_id`` 字面為 \"DebugAgent\"（雙重確認）——任一不符即 ``VALIDATION_ERROR``\n（一筆都不刪）。實際刪除前會先跑全系統備份，備份失敗即中止。安全閘 ``assert_resettable``\n硬鎖 DebugAgent，真實 agent（Jin/Yan/Code…）永遠拒絕（縱有人改前端送入別的 id 也擋下）。",
         "operationId": "debug_reset_debug_reset_post",
         "requestBody": {
           "content": {
@@ -8087,7 +8047,7 @@
           "skills"
         ],
         "summary": "Export Skill",
-        "description": "打包技能目錄為 .skill 檔下載。需 Owner/Debugger/admin。",
+        "description": "打包技能目錄為 .skill 檔下載。需 admin/Debugger。",
         "operationId": "export_skill_v1_skills__skill_id__export_get",
         "security": [
           {
@@ -8133,7 +8093,7 @@
           "skills"
         ],
         "summary": "Install Skill",
-        "description": "從受信任 URL 下載 .skill 並安裝。需 Owner/admin 權限。",
+        "description": "從受信任 URL 下載 .skill 並安裝。需管理員權限。",
         "operationId": "install_skill_v1_skills_install_post",
         "requestBody": {
           "content": {
@@ -8211,7 +8171,7 @@
           "skills"
         ],
         "summary": "Install Catalog Skill",
-        "description": "從策展目錄安裝真技能（逐檔釘 commit raw 抓取）。需 Owner/admin 權限。",
+        "description": "從策展目錄安裝真技能（逐檔釘 commit raw 抓取）。需管理員權限。",
         "operationId": "install_catalog_skill_v1_skills_catalog_install_post",
         "requestBody": {
           "content": {
@@ -8458,7 +8418,7 @@
           "skills"
         ],
         "summary": "Export Skill",
-        "description": "打包技能目錄為 .skill 檔下載。需 Owner/Debugger/admin。",
+        "description": "打包技能目錄為 .skill 檔下載。需 admin/Debugger。",
         "operationId": "export_skill_skills__skill_id__export_get",
         "security": [
           {
@@ -8504,7 +8464,7 @@
           "skills"
         ],
         "summary": "Install Skill",
-        "description": "從受信任 URL 下載 .skill 並安裝。需 Owner/admin 權限。",
+        "description": "從受信任 URL 下載 .skill 並安裝。需管理員權限。",
         "operationId": "install_skill_skills_install_post",
         "requestBody": {
           "content": {
@@ -8582,7 +8542,7 @@
           "skills"
         ],
         "summary": "Install Catalog Skill",
-        "description": "從策展目錄安裝真技能（逐檔釘 commit raw 抓取）。需 Owner/admin 權限。",
+        "description": "從策展目錄安裝真技能（逐檔釘 commit raw 抓取）。需管理員權限。",
         "operationId": "install_catalog_skill_skills_catalog_install_post",
         "requestBody": {
           "content": {
@@ -8778,7 +8738,7 @@
           "creation"
         ],
         "summary": "Create Skill Endpoint",
-        "description": "建立 skill（Owner/admin）；只有管理員能建立系統技能（建好後經 API 改不了、刪不掉）。",
+        "description": "建立 skill（管理員）；系統技能建好後經 API 改不了、刪不掉。",
         "operationId": "create_skill_endpoint_v1_creation_skill_post",
         "requestBody": {
           "content": {
@@ -8825,7 +8785,7 @@
           "creation"
         ],
         "summary": "Create Mcp Endpoint",
-        "description": "建立 MCP server（既有指令；Owner/admin）。",
+        "description": "建立 MCP server（既有指令；管理員）。",
         "operationId": "create_mcp_endpoint_v1_creation_mcp_post",
         "requestBody": {
           "content": {
@@ -8872,7 +8832,7 @@
           "creation"
         ],
         "summary": "Scaffold Mcp Endpoint",
-        "description": "從零 scaffold 一個 MCP server（Owner/admin）；activate=True 則接著走完整流水線。",
+        "description": "從零 scaffold 一個 MCP server（管理員）；activate=True 則接著走完整流水線。",
         "operationId": "scaffold_mcp_endpoint_v1_creation_scaffold_post",
         "requestBody": {
           "content": {
@@ -8919,7 +8879,7 @@
           "creation"
         ],
         "summary": "Create Skill Endpoint",
-        "description": "建立 skill（Owner/admin）；只有管理員能建立系統技能（建好後經 API 改不了、刪不掉）。",
+        "description": "建立 skill（管理員）；系統技能建好後經 API 改不了、刪不掉。",
         "operationId": "create_skill_endpoint_creation_skill_post",
         "requestBody": {
           "content": {
@@ -8966,7 +8926,7 @@
           "creation"
         ],
         "summary": "Create Mcp Endpoint",
-        "description": "建立 MCP server（既有指令；Owner/admin）。",
+        "description": "建立 MCP server（既有指令；管理員）。",
         "operationId": "create_mcp_endpoint_creation_mcp_post",
         "requestBody": {
           "content": {
@@ -9013,7 +8973,7 @@
           "creation"
         ],
         "summary": "Scaffold Mcp Endpoint",
-        "description": "從零 scaffold 一個 MCP server（Owner/admin）；activate=True 則接著走完整流水線。",
+        "description": "從零 scaffold 一個 MCP server（管理員）；activate=True 則接著走完整流水線。",
         "operationId": "scaffold_mcp_endpoint_creation_scaffold_post",
         "requestBody": {
           "content": {
@@ -9068,7 +9028,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AutonomyConfigModel"
+                  "$ref": "#/components/schemas/AutonomyConfigModel-Output"
                 }
               }
             }
@@ -9091,7 +9051,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/AutonomyConfigModel"
+                "$ref": "#/components/schemas/AutonomyConfigModel-Input"
               }
             }
           },
@@ -9169,7 +9129,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AutonomyConfigModel"
+                  "$ref": "#/components/schemas/AutonomyConfigModel-Output"
                 }
               }
             }
@@ -9192,7 +9152,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/AutonomyConfigModel"
+                "$ref": "#/components/schemas/AutonomyConfigModel-Input"
               }
             }
           },
@@ -13485,13 +13445,61 @@
         ]
       }
     },
+    "/v1/ui/projects/{project_id}/place": {
+      "get": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "Get Project Place",
+        "description": "專案的資料夾在哪裡，和改它時要送回來的比對碼；只有專案主人看得到（ADR-0378）。",
+        "operationId": "get_project_place_v1_ui_projects__project_id__place_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectPlaceView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/ui/projects/save": {
       "post": {
         "tags": [
           "UI Sessions"
         ],
         "summary": "Save Project",
-        "description": "儲存或更新專案。\n\n新建專案或 ``root_path`` 改變時要當下驗證（ADR-0352 PR 2a D7-5；``root_path`` 決定靈魂碰得到\n哪個資料夾）；判斷在鎖裡對照當下那一列。只改名稱、說明照路由等級（1 小時）。",
+        "description": "儲存或更新專案。\n\n新建專案、換資料夾、多出電腦上的資料夾時要當下驗證（ADR-0352 PR 2a D7-5；資料夾決定靈魂碰得到\n什麼）；哪一種改動由 ``project_workspaces.change_of`` 在鎖裡對照當下那一列（ADR-0378）。\n只改名稱、說明照路由等級（1 小時）。",
         "operationId": "save_project_v1_ui_projects_save_post",
         "requestBody": {
           "content": {
@@ -13666,7 +13674,7 @@
           "UI Sessions"
         ],
         "summary": "Get Project Overview",
-        "description": "取得專案概觀：最近紀錄、參與模型、相關會話。\n\nN10 fix: requires authenticated identity to prevent IDOR attacks.\nOwner/Debugger/admin can access any project; other roles are blocked.",
+        "description": "取得專案概觀：最近紀錄、參與模型、相關會話。\n\nN10 fix: requires authenticated identity to prevent IDOR attacks.\nadmin/Debugger can access any project; others only their own.",
         "operationId": "get_project_overview_v1_ui_projects__project_id__overview_get",
         "security": [
           {
@@ -14623,13 +14631,61 @@
         ]
       }
     },
+    "/ui/projects/{project_id}/place": {
+      "get": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "Get Project Place",
+        "description": "專案的資料夾在哪裡，和改它時要送回來的比對碼；只有專案主人看得到（ADR-0378）。",
+        "operationId": "get_project_place_ui_projects__project_id__place_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectPlaceView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/ui/projects/save": {
       "post": {
         "tags": [
           "UI Sessions"
         ],
         "summary": "Save Project",
-        "description": "儲存或更新專案。\n\n新建專案或 ``root_path`` 改變時要當下驗證（ADR-0352 PR 2a D7-5；``root_path`` 決定靈魂碰得到\n哪個資料夾）；判斷在鎖裡對照當下那一列。只改名稱、說明照路由等級（1 小時）。",
+        "description": "儲存或更新專案。\n\n新建專案、換資料夾、多出電腦上的資料夾時要當下驗證（ADR-0352 PR 2a D7-5；資料夾決定靈魂碰得到\n什麼）；哪一種改動由 ``project_workspaces.change_of`` 在鎖裡對照當下那一列（ADR-0378）。\n只改名稱、說明照路由等級（1 小時）。",
         "operationId": "save_project_ui_projects_save_post",
         "requestBody": {
           "content": {
@@ -14804,7 +14860,7 @@
           "UI Sessions"
         ],
         "summary": "Get Project Overview",
-        "description": "取得專案概觀：最近紀錄、參與模型、相關會話。\n\nN10 fix: requires authenticated identity to prevent IDOR attacks.\nOwner/Debugger/admin can access any project; other roles are blocked.",
+        "description": "取得專案概觀：最近紀錄、參與模型、相關會話。\n\nN10 fix: requires authenticated identity to prevent IDOR attacks.\nadmin/Debugger can access any project; others only their own.",
         "operationId": "get_project_overview_ui_projects__project_id__overview_get",
         "security": [
           {
@@ -17694,6 +17750,67 @@
             }
           }
         }
+      },
+      "delete": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "Clear Waiting Items",
+        "description": "清掉看過的（編號到 ``through_id`` 為止）；之後才進來的留著，沒有可清的也回成功.",
+        "operationId": "clear_waiting_items_v1_ui_sessions__session_id__waiting_delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "through_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Through Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Clear Waiting Items V1 Ui Sessions  Session Id  Waiting Delete"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/ui/sessions/{session_id}/waiting": {
@@ -17727,6 +17844,393 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/WaitingListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "Clear Waiting Items",
+        "description": "清掉看過的（編號到 ``through_id`` 為止）；之後才進來的留著，沒有可清的也回成功.",
+        "operationId": "clear_waiting_items_ui_sessions__session_id__waiting_delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "through_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Through Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Clear Waiting Items Ui Sessions  Session Id  Waiting Delete"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/ui/sessions/{session_id}/away-permit": {
+      "get": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "Get Away Permit",
+        "description": "現在能不能開、最多多少，和這段對話目前或上一張許可；時間是 epoch 秒.",
+        "operationId": "get_away_permit_v1_ui_sessions__session_id__away_permit_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AwayPermitStatus"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "Open Away Permit",
+        "description": "開一張並立刻離開；寫好之前那一輪結束或被取代了，就結束這一張、回 404.",
+        "operationId": "open_away_permit_v1_ui_sessions__session_id__away_permit_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "stream_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Stream Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AwayPermitOpenRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AwayPermitView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "End Away Permit",
+        "description": "結束許可；沒有開著的也回成功。那一輪繼續，照沒人在場、沒有許可的規則.",
+        "operationId": "end_away_permit_v1_ui_sessions__session_id__away_permit_delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response End Away Permit V1 Ui Sessions  Session Id  Away Permit Delete"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/sessions/{session_id}/away-permit": {
+      "get": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "Get Away Permit",
+        "description": "現在能不能開、最多多少，和這段對話目前或上一張許可；時間是 epoch 秒.",
+        "operationId": "get_away_permit_ui_sessions__session_id__away_permit_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AwayPermitStatus"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "Open Away Permit",
+        "description": "開一張並立刻離開；寫好之前那一輪結束或被取代了，就結束這一張、回 404.",
+        "operationId": "open_away_permit_ui_sessions__session_id__away_permit_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "stream_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Stream Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AwayPermitOpenRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AwayPermitView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "End Away Permit",
+        "description": "結束許可；沒有開著的也回成功。那一輪繼續，照沒人在場、沒有許可的規則.",
+        "operationId": "end_away_permit_ui_sessions__session_id__away_permit_delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response End Away Permit Ui Sessions  Session Id  Away Permit Delete"
                 }
               }
             }
@@ -18297,7 +18801,7 @@
           "feedback"
         ],
         "summary": "Get Recent Feedback",
-        "description": "檢視頁用：最近回饋清單（僅 Owner/admin）。",
+        "description": "檢視頁用：最近回饋清單（僅管理員）。",
         "operationId": "get_recent_feedback_v1_feedback_recent_get",
         "security": [
           {
@@ -18445,7 +18949,7 @@
           "feedback"
         ],
         "summary": "Get Recent Feedback",
-        "description": "檢視頁用：最近回饋清單（僅 Owner/admin）。",
+        "description": "檢視頁用：最近回饋清單（僅管理員）。",
         "operationId": "get_recent_feedback_feedback_recent_get",
         "security": [
           {
@@ -18693,7 +19197,7 @@
           "local-bridge"
         ],
         "summary": "List Folders",
-        "description": "配對的人本人看小幫手開放了哪些資料夾（ADR-0330）。以小幫手主視窗為準。",
+        "description": "配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂用（ADR-0330、ADR-0376）。",
         "operationId": "list_folders_v1_local_bridge_folders_get",
         "responses": {
           "200": {
@@ -18701,7 +19205,101 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/LocalFolderList"
+                  "$ref": "#/components/schemas/LocalFolderPage"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/local-bridge/folders/souls": {
+      "post": {
+        "tags": [
+          "local-bridge"
+        ],
+        "summary": "Add Folder Souls",
+        "description": "配對的人本人讓這些靈魂也能用這個資料夾（ADR-0376）。放寬，所以要當下驗證。",
+        "operationId": "add_folder_souls_v1_local_bridge_folders_souls_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocalFolderSoulsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalFolderSoulsResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/local-bridge/folders/souls/remove": {
+      "post": {
+        "tags": [
+          "local-bridge"
+        ],
+        "summary": "Remove Folder Souls",
+        "description": "配對的人本人不讓這些靈魂用這個資料夾；它們在那裡跑的停掉。只能縮小，不要求本人驗證。",
+        "operationId": "remove_folder_souls_v1_local_bridge_folders_souls_remove_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocalFolderSoulsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalFolderSoulsResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -19387,7 +19985,7 @@
           "local-bridge"
         ],
         "summary": "List Folders",
-        "description": "配對的人本人看小幫手開放了哪些資料夾（ADR-0330）。以小幫手主視窗為準。",
+        "description": "配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂用（ADR-0330、ADR-0376）。",
         "operationId": "list_folders_local_bridge_folders_get",
         "responses": {
           "200": {
@@ -19395,7 +19993,101 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/LocalFolderList"
+                  "$ref": "#/components/schemas/LocalFolderPage"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/local-bridge/folders/souls": {
+      "post": {
+        "tags": [
+          "local-bridge"
+        ],
+        "summary": "Add Folder Souls",
+        "description": "配對的人本人讓這些靈魂也能用這個資料夾（ADR-0376）。放寬，所以要當下驗證。",
+        "operationId": "add_folder_souls_local_bridge_folders_souls_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocalFolderSoulsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalFolderSoulsResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/local-bridge/folders/souls/remove": {
+      "post": {
+        "tags": [
+          "local-bridge"
+        ],
+        "summary": "Remove Folder Souls",
+        "description": "配對的人本人不讓這些靈魂用這個資料夾；它們在那裡跑的停掉。只能縮小，不要求本人驗證。",
+        "operationId": "remove_folder_souls_local_bridge_folders_souls_remove_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocalFolderSoulsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalFolderSoulsResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -22814,7 +23506,7 @@
           "Group Chat Settings"
         ],
         "summary": "Update Whitelist",
-        "description": "更新群聊白名單 (僅限 Owner).",
+        "description": "更新群聊白名單（僅限管理員）.",
         "operationId": "update_whitelist_group_whitelist_post",
         "requestBody": {
           "content": {
@@ -22890,7 +23582,7 @@
           "Group Chat Settings"
         ],
         "summary": "Update Whitelist",
-        "description": "更新群聊白名單 (僅限 Owner).",
+        "description": "更新群聊白名單（僅限管理員）.",
         "operationId": "update_whitelist_v1_group_whitelist_post",
         "requestBody": {
           "content": {
@@ -24134,7 +24826,7 @@
         "title": "AutoReviewConfig",
         "description": "Auto 審查員（ADR-0246 U2c-3）。\n\nmodel 預設空白＝未設定：每次要審的動作都以「審查員未設定」轉人（有人在場）或拒絕（無人\n在場）。headless_terminal 預設 False：無人在場的終端指令直接拒絕、不送審（ADR-0246 決定 8）。\ntimeout_s 預設 60（r55，ADR-0271）：逾時＝轉人／拒絕，不是放行條件。"
       },
-      "AutonomyConfigModel": {
+      "AutonomyConfigModel-Input": {
         "properties": {
           "version": {
             "anyOf": [
@@ -24222,6 +24914,106 @@
           },
           "relaxations": {
             "$ref": "#/components/schemas/RelaxationsConfig"
+          },
+          "away_permit": {
+            "$ref": "#/components/schemas/AwayPermitConfig"
+          }
+        },
+        "type": "object",
+        "title": "AutonomyConfigModel",
+        "description": "自主行為系統配置模型 (SSOT)"
+      },
+      "AutonomyConfigModel-Output": {
+        "properties": {
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version",
+            "description": "策略版本 (e.g. 1.0.0)"
+          },
+          "author": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author",
+            "description": "策略建立者"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At",
+            "description": "建立時間 (UNIX Epoch)"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At",
+            "description": "更新時間 (UNIX Epoch)"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description",
+            "description": "策略描述"
+          },
+          "global_config": {
+            "$ref": "#/components/schemas/GlobalConfig"
+          },
+          "react_loop": {
+            "$ref": "#/components/schemas/ReactLoopConfig"
+          },
+          "self_repair": {
+            "$ref": "#/components/schemas/SelfRepairConfig"
+          },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaConfig"
+          },
+          "cap": {
+            "$ref": "#/components/schemas/CapConfig"
+          },
+          "turn_cap": {
+            "$ref": "#/components/schemas/TurnCapConfig"
+          },
+          "sandbox_limits": {
+            "$ref": "#/components/schemas/SandboxLimits"
+          },
+          "auto_review": {
+            "$ref": "#/components/schemas/AutoReviewConfig"
+          },
+          "relaxations": {
+            "$ref": "#/components/schemas/RelaxationsConfig"
+          },
+          "away_permit": {
+            "$ref": "#/components/schemas/AwayPermitConfig"
           }
         },
         "type": "object",
@@ -24390,6 +25182,216 @@
         ],
         "title": "AvatarSourceView",
         "description": "設好的形象來源；``updated_at`` 是 epoch 毫秒."
+      },
+      "AwayPermitAccount": {
+        "properties": {
+          "max_total_usd": {
+            "type": "number",
+            "maximum": 1000.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Max Total Usd",
+            "default": 20.0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "AwayPermitAccount",
+        "description": "管理員勾選的一個帳號：一張離開許可最多能填多少（USD）。"
+      },
+      "AwayPermitConfig": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "default": false
+          },
+          "accounts": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/AwayPermitAccount"
+            },
+            "type": "object",
+            "maxProperties": 200,
+            "title": "Accounts"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "AwayPermitConfig",
+        "description": "離開許可的開關與名單（ADR-0374）。預設關，所以不放進 ``RelaxationsConfig``（那一組預設開）。\n\n人類管理員不用在名單上；只有人類管理員能改，名單也只給他們看。"
+      },
+      "AwayPermitOpenRequest": {
+        "properties": {
+          "goal": {
+            "type": "string",
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Goal"
+          },
+          "max_total_usd": {
+            "type": "number",
+            "maximum": 1000.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Max Total Usd"
+          },
+          "hours": {
+            "type": "integer",
+            "maximum": 168.0,
+            "minimum": 1.0,
+            "title": "Hours",
+            "default": 12
+          },
+          "max_rounds": {
+            "type": "integer",
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "title": "Max Rounds",
+            "default": 200
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "goal",
+          "max_total_usd"
+        ],
+        "title": "AwayPermitOpenRequest",
+        "description": "開一張許可：這次要做什麼、最多花多少、多久、幾個工具輪."
+      },
+      "AwayPermitStatus": {
+        "properties": {
+          "blocked_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "not_allowed",
+                  "needs_project",
+                  "needs_auto_mode",
+                  "already_open",
+                  "turn_started_manual",
+                  "turn_not_supported",
+                  "reviewer_stopped",
+                  "no_active_turn"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocked Reason"
+          },
+          "maximum_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maximum Usd"
+          },
+          "permit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AwayPermitView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "blocked_reason",
+          "maximum_usd",
+          "permit"
+        ],
+        "title": "AwayPermitStatus",
+        "description": "現在能不能開（None＝能）、一張最多多少（None＝不能用），和目前或上一張."
+      },
+      "AwayPermitView": {
+        "properties": {
+          "goal": {
+            "type": "string",
+            "title": "Goal"
+          },
+          "max_total_usd": {
+            "type": "number",
+            "title": "Max Total Usd"
+          },
+          "max_rounds": {
+            "type": "integer",
+            "title": "Max Rounds"
+          },
+          "spent_usd": {
+            "type": "number",
+            "title": "Spent Usd"
+          },
+          "opened_at": {
+            "type": "number",
+            "title": "Opened At"
+          },
+          "expires_at": {
+            "type": "number",
+            "title": "Expires At"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "ended_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "closed",
+                  "stopped",
+                  "expired",
+                  "spent",
+                  "manual_mode",
+                  "conversation_changed",
+                  "project_changed",
+                  "account_changed",
+                  "not_allowed",
+                  "other"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended Reason"
+          },
+          "expires_in_seconds": {
+            "type": "number",
+            "title": "Expires In Seconds",
+            "description": "還有幾秒到期（伺服器算的，畫面不用自己的時鐘比）；已結束是 0.",
+            "readOnly": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "goal",
+          "max_total_usd",
+          "max_rounds",
+          "spent_usd",
+          "opened_at",
+          "expires_at",
+          "ended_at",
+          "ended_reason",
+          "expires_in_seconds"
+        ],
+        "title": "AwayPermitView",
+        "description": "給主人看的一張；許可編號、帳號記號、專案世代與資料夾不給。時間是 epoch 秒."
       },
       "BackgroundActivity": {
         "properties": {
@@ -28246,7 +29248,7 @@
         "title": "LocalFolderEntry",
         "description": "一個開放的資料夾（ADR-0330）。完整路徑只給配對的人看，不給模型、不寫日誌。"
       },
-      "LocalFolderList": {
+      "LocalFolderPage": {
         "properties": {
           "state": {
             "type": "string",
@@ -28267,7 +29269,7 @@
             "anyOf": [
               {
                 "items": {
-                  "$ref": "#/components/schemas/LocalFolderEntry"
+                  "$ref": "#/components/schemas/LocalFolderView"
                 },
                 "type": "array"
               },
@@ -28281,6 +29283,25 @@
             "type": "integer",
             "title": "Omitted",
             "default": 0
+          },
+          "remembered": {
+            "items": {
+              "$ref": "#/components/schemas/LocalFolderRemembered"
+            },
+            "type": "array",
+            "title": "Remembered"
+          },
+          "choices": {
+            "items": {
+              "$ref": "#/components/schemas/LocalSoulChoice"
+            },
+            "type": "array",
+            "title": "Choices"
+          },
+          "souls_unreadable": {
+            "type": "boolean",
+            "title": "Souls Unreadable",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -28288,8 +29309,36 @@
         "required": [
           "state"
         ],
-        "title": "LocalFolderList",
-        "description": "設定頁看的開放名單。只有 ``ok`` 時才有 ``folders``。"
+        "title": "LocalFolderPage",
+        "description": "設定頁看的：開放名單、誰能用、還能挑誰."
+      },
+      "LocalFolderRemembered": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "souls": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Souls"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "souls"
+        ],
+        "title": "LocalFolderRemembered",
+        "description": "清單上沒有、但還記得給誰的（沒有開放，或小幫手沒有回報它）；再開放就沿用."
       },
       "LocalFolderReport": {
         "properties": {
@@ -28337,6 +29386,104 @@
         ],
         "title": "LocalFolderReport",
         "description": "小幫手回報的開放名單（ADR-0330）。\n\n``instance`` 每次啟動不同；同一次啟動裡 ``revision`` 越大越新。"
+      },
+      "LocalFolderSoulsRequest": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Id"
+          },
+          "souls": {
+            "items": {
+              "type": "string",
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Souls"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "souls"
+        ],
+        "title": "LocalFolderSoulsRequest",
+        "description": "設定頁給或拿掉靈魂；資料夾用清單上的 ``id`` 指."
+      },
+      "LocalFolderSoulsResult": {
+        "properties": {
+          "still_stopping": {
+            "type": "integer",
+            "title": "Still Stopping",
+            "default": 0
+          },
+          "unseen": {
+            "type": "boolean",
+            "title": "Unseen",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "LocalFolderSoulsResult",
+        "description": "拿掉之後還有幾個程式沒確認停下來（背景會一直送）."
+      },
+      "LocalFolderView": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "path": {
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Path"
+          },
+          "writable": {
+            "type": "boolean",
+            "title": "Writable"
+          },
+          "usable": {
+            "type": "boolean",
+            "title": "Usable"
+          },
+          "executable": {
+            "type": "boolean",
+            "title": "Executable",
+            "default": false
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Id"
+          },
+          "souls": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Souls"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "path",
+          "writable",
+          "usable",
+          "id",
+          "souls"
+        ],
+        "title": "LocalFolderView",
+        "description": "設定頁的一列：小幫手回報的，加上誰能用."
       },
       "LocalHelloRequest": {
         "properties": {
@@ -29098,6 +30245,11 @@
               }
             ],
             "title": "Writable"
+          },
+          "souls_kept": {
+            "type": "boolean",
+            "title": "Souls Kept",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -29106,7 +30258,7 @@
           "status"
         ],
         "title": "LocalRevokeResult",
-        "description": "縮小名單的結果。\n\n``done`` 才有名稱，拿掉的帶 ``removed``、改成只能讀的帶 ``writable``；``error`` 只有代碼，\n前端照代碼說有沒有改。"
+        "description": "縮小名單的結果。\n\n``done`` 才有名稱，拿掉的帶 ``removed``、改成只能讀的帶 ``writable``；``error`` 只有代碼，\n前端照代碼說有沒有改。``souls_kept``：拿掉了，但「給哪些靈魂用」沒清掉（ADR-0376）。"
       },
       "LocalRunAnswer": {
         "properties": {
@@ -29725,6 +30877,32 @@
         ],
         "title": "LocalRunView",
         "description": "設定頁看的一個；``session_id`` 是 Touka 還記得的那段對話，重開過就沒有。"
+      },
+      "LocalSoulChoice": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "shared": {
+            "type": "boolean",
+            "title": "Shared",
+            "default": false
+          },
+          "missing_tools": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Missing Tools"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "LocalSoulChoice",
+        "description": "可以挑的靈魂。``shared``：還有別的擁有者，不能挑；``missing_tools``：還沒勾的本機工具."
       },
       "LoginRequest": {
         "properties": {
@@ -33253,6 +34431,29 @@
         "title": "ProjectFileText",
         "description": "一個檔的全文；``path`` 照請求的寫法."
       },
+      "ProjectFolder": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Key"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Name"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "key",
+          "name"
+        ],
+        "title": "ProjectFolder",
+        "description": "一個開放資料夾：路徑的指紋與最後看到的名稱。不存完整路徑（ADR-0330）。"
+      },
       "ProjectModel": {
         "properties": {
           "id": {
@@ -33289,6 +34490,17 @@
               }
             ],
             "title": "Updatedat"
+          },
+          "place": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectPlaceWish"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "資料夾在哪裡（ADR-0378）。專案主人每次存都帶：seen 來自 GET …/place，新專案是 null；別的管理員、沒有主人的專案不帶。放在電腦上時 root_path 送空的"
           }
         },
         "type": "object",
@@ -33299,6 +34511,113 @@
         ],
         "title": "ProjectModel",
         "description": "專案元數據模型。"
+      },
+      "ProjectPlaceView": {
+        "properties": {
+          "where": {
+            "type": "string",
+            "enum": [
+              "touka",
+              "computer"
+            ],
+            "title": "Where"
+          },
+          "chosen": {
+            "type": "boolean",
+            "title": "Chosen",
+            "description": "只有 where 是 computer 時看：false＝要重新選是哪幾個；在 Touka 裡都是 false"
+          },
+          "folders": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectFolder"
+            },
+            "type": "array",
+            "title": "Folders"
+          },
+          "main": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Main"
+          },
+          "touka_root": {
+            "type": "string",
+            "title": "Touka Root",
+            "description": "原本在 Touka 裡的位置，改回來時填好用；現在就在 Touka 裡時是空的"
+          },
+          "seen": {
+            "type": "string",
+            "title": "Seen"
+          }
+        },
+        "type": "object",
+        "required": [
+          "where",
+          "chosen",
+          "folders",
+          "main",
+          "touka_root",
+          "seen"
+        ],
+        "title": "ProjectPlaceView",
+        "description": "專案的資料夾在哪裡，給專案主人改的時候看；``seen`` 送回來比對有沒有被改過."
+      },
+      "ProjectPlaceWish": {
+        "properties": {
+          "seen": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seen"
+          },
+          "to": {
+            "type": "string",
+            "enum": [
+              "touka",
+              "computer"
+            ],
+            "title": "To"
+          },
+          "folders": {
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "type": "array",
+            "maxItems": 8,
+            "title": "Folders"
+          },
+          "main": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Main"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "seen",
+          "to"
+        ],
+        "title": "ProjectPlaceWish",
+        "description": "要把專案的資料夾放在哪裡。``seen`` 是看到的比對碼，新專案是 ``null``."
       },
       "QuotaConfig": {
         "properties": {
@@ -33472,6 +34791,11 @@
           "readonly_commands": {
             "type": "boolean",
             "title": "Readonly Commands",
+            "default": true
+          },
+          "dynamic_shell_review": {
+            "type": "boolean",
+            "title": "Dynamic Shell Review",
             "default": true
           }
         },

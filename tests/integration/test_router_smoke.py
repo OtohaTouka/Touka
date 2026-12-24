@@ -9,7 +9,6 @@
 from __future__ import annotations
 
 import pytest
-import src.routers.observability as _obs_module
 from fastapi.testclient import TestClient
 from src.main import app
 from src.models.identity import AgentIdentity
@@ -24,7 +23,7 @@ from src.services.permission_service import permission_service
 
 @pytest.fixture
 def admin_auth_client(mock_identity):
-    """admin 角色 TestClient — 用於 _require_admin 端點（system/backups 等）。"""
+    """admin 角色 TestClient — 用於只收管理員（或管理員與 Debugger）的全系統端點。"""
     permission_service.reload_all()
     admin_identity = mock_identity(agent_id="DebugAgent", role="admin")
     identity_service.issue_token(admin_identity)
@@ -79,29 +78,29 @@ def test_get_agents_returns_list(user_auth_client):
 
 # --- autonomy ---
 
-def test_get_autonomy_not_500(auth_client):
+def test_get_autonomy_not_500(admin_auth_client):
     """GET /v1/autonomy 不應回傳 500（smoke test）"""
-    resp = auth_client.get("/v1/autonomy")
+    resp = admin_auth_client.get("/v1/autonomy")
     assert resp.status_code != 500
 
 
-def test_get_autonomy_returns_200(auth_client):
+def test_get_autonomy_returns_200(admin_auth_client):
     """GET /v1/autonomy 應回傳 200"""
-    resp = auth_client.get("/v1/autonomy")
+    resp = admin_auth_client.get("/v1/autonomy")
     assert resp.status_code == 200
 
 
 # --- bots（回傳 BotsData Pydantic model，序列化高風險端點）---
 
-def test_get_bots_not_500(auth_client):
+def test_get_bots_not_500(admin_auth_client):
     """GET /v1/bots 不應回傳 500（smoke test；BotsData Pydantic model 序列化驗證）"""
-    resp = auth_client.get("/v1/bots")
+    resp = admin_auth_client.get("/v1/bots")
     assert resp.status_code != 500
 
 
-def test_get_bots_has_discord_telegram(auth_client):
+def test_get_bots_has_discord_telegram(admin_auth_client):
     """GET /v1/bots 應包含 discord / telegram 欄位"""
-    resp = auth_client.get("/v1/bots")
+    resp = admin_auth_client.get("/v1/bots")
     assert resp.status_code == 200
     data = resp.json()
     assert "discord" in data
@@ -124,15 +123,15 @@ def test_get_config_env_returns_200(admin_auth_client):
 
 # --- custom_models ---
 
-def test_get_custom_models_not_500(auth_client):
+def test_get_custom_models_not_500(admin_auth_client):
     """GET /v1/ui/custom_models 不應回傳 500（smoke test）"""
-    resp = auth_client.get("/v1/ui/custom_models")
+    resp = admin_auth_client.get("/v1/ui/custom_models")
     assert resp.status_code != 500
 
 
-def test_get_custom_models_has_models_key(auth_client):
+def test_get_custom_models_has_models_key(admin_auth_client):
     """GET /v1/ui/custom_models 應包含 models 欄位"""
-    resp = auth_client.get("/v1/ui/custom_models")
+    resp = admin_auth_client.get("/v1/ui/custom_models")
     assert resp.status_code == 200
     assert "models" in resp.json()
 
@@ -167,15 +166,15 @@ def test_get_permissions_returns_200(admin_auth_client):
 
 # --- skills ---
 
-def test_get_skills_list_not_500(auth_client):
+def test_get_skills_list_not_500(admin_auth_client):
     """GET /v1/skills/list 不應回傳 500（smoke test）"""
-    resp = auth_client.get("/v1/skills/list")
+    resp = admin_auth_client.get("/v1/skills/list")
     assert resp.status_code != 500
 
 
-def test_get_skills_list_has_skills(auth_client):
+def test_get_skills_list_has_skills(admin_auth_client):
     """GET /v1/skills/list 應包含 skills 欄位"""
-    resp = auth_client.get("/v1/skills/list")
+    resp = admin_auth_client.get("/v1/skills/list")
     assert resp.status_code == 200
     assert "skills" in resp.json()
 
@@ -327,24 +326,10 @@ def test_get_terminal_history_returns_200(human_admin_client):
     assert resp.status_code == 200
 
 
-# ── observability.py Bug 修復驗證（TDD）────────────────────────────────────
-# 驗證 F821（time 未定義）與 datetime import 順序問題已修復
-
-def test_observability_module_has_datetime_at_module_level():
-    """datetime 必須在模組頂層 import，不能在函式體內（避免 import 順序 bug）"""
-    assert hasattr(_obs_module, "datetime"), "datetime 必須在模組頂層 import"
+# --- 已移除的狀態頁（全面檢查第 171 項）---
 
 
-def test_get_monitor_summary_not_500(auth_client):
-    """GET /monitor/summary 不應回傳 500（smoke test）"""
-    resp = auth_client.get("/monitor/summary")
-    assert resp.status_code != 500
-
-
-def test_get_monitor_summary_returns_200(auth_client):
-    """GET /monitor/summary 應回傳 200 且包含 requests_last_hour（int）"""
-    resp = auth_client.get("/monitor/summary")
-    assert resp.status_code == 200
-    data = resp.json()
-    assert "requests_last_hour" in data
-    assert isinstance(data["requests_last_hour"], int)
+@pytest.mark.parametrize("path", ["/monitor/summary", "/v1/monitor/summary"])
+def test_the_public_status_page_is_gone(auth_client, path):
+    """不用登入就回系統狀態的頁面已移除；外部監控用 /health."""
+    assert auth_client.get(path).status_code == 404

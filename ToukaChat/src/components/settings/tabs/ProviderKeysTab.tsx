@@ -27,14 +27,14 @@ export function ProviderKeysTab() {
     useDirtyGuard("provider-keys", hasInput);  // C5：未存草稿守衛
 
     const handleSave = async () => {
-        const ok = await saveKeys(inputs);
-        if (ok) {
+        const result = await saveKeys(inputs);
+        if (result === true) {
             setInputs({});
             setSaved(true);
             setError(null);
         } else {
             // 儲存失敗（最常見為非管理員 403／後端不可達）—— 不再靜默，明示原因。
-            setError(errorMsg('CONFIG_SAVE_FAILED'));
+            setError(result === 'rejected' ? t("error.config.value_rejected") : errorMsg('CONFIG_SAVE_FAILED'));
         }
     };
 

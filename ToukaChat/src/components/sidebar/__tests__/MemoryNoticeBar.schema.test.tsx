@@ -51,6 +51,16 @@ describe('MemoryNoticeBar schema notices', () => {
     expect(messages(en)[key]?.length ?? 0).toBeGreaterThan(0);
   });
 
+  // ADR-0151 修訂：有設 TOUKA_ENV_FILE 時 .env 的模型優先，只改環境變數沒有用；
+  // 重建工具讀的是環境變數，不給 --model 會重建成另一個模型。
+  it.each(EMBEDDING_KEYS)('tells where the model is really set in %s', key => {
+    for (const text of [messages(zhTW)[key], messages(en)[key]]) {
+      expect(text).toContain('.env');
+      expect(text).toContain('TOUKA_ENV_FILE');
+      expect(text).toContain('--model {{configured_model}}');
+    }
+  });
+
   it('shows the embedding model warning as an alert as prominent as the degraded banner', () => {
     render(
       <>

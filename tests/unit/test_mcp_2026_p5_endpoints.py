@@ -195,6 +195,13 @@ def p5_manager(monkeypatch: pytest.MonkeyPatch) -> _P5Manager:
 
 
 @pytest.fixture
+def debugger_client(auth_client: TestClient, mock_identity):
+    """閘門只收管理員與 Debugger（ADR-0377）；資源與提示詞另看 agent 角色的 MCP 授權."""
+    app.dependency_overrides[get_verified_identity] = lambda: mock_identity(role="Debugger")
+    return auth_client
+
+
+@pytest.fixture
 def unprivileged_client():
     identity = AgentIdentity.for_role("BaseP5", "Base")
     app.dependency_overrides[get_verified_identity] = lambda: identity
@@ -204,10 +211,10 @@ def unprivileged_client():
 
 
 def test_tools_endpoint_preserves_full_descriptor_and_policy(
-    auth_client: TestClient,
+    debugger_client: TestClient,
     p5_manager: _P5Manager,
 ):
-    response = auth_client.get("/v1/mcp/srv/tools")
+    response = debugger_client.get("/v1/mcp/srv/tools")
     assert response.status_code == 200
     body = response.json()
     tool = body["tools"][0]
@@ -230,25 +237,25 @@ def test_tools_endpoint_preserves_full_descriptor_and_policy(
     ],
 )
 def test_catalog_endpoints_have_typed_responses(
-    auth_client: TestClient,
+    debugger_client: TestClient,
     p5_manager: _P5Manager,
     path: str,
     item_key: str,
 ):
-    response = auth_client.get(path)
+    response = debugger_client.get(path)
     assert response.status_code == 200
     assert response.json()["items"][0][item_key]
 
 
 def test_resource_read_and_prompt_get_are_post_and_untrusted(
-    auth_client: TestClient,
+    debugger_client: TestClient,
     p5_manager: _P5Manager,
 ):
-    resource = auth_client.post(
+    resource = debugger_client.post(
         "/v1/mcp/srv/resources/read",
         json={"uri": "touka-resource://fixture/readme"},
     )
-    prompt = auth_client.post(
+    prompt = debugger_client.post(
         "/v1/mcp/srv/prompts/get",
         json={"name": "review", "arguments": {"topic": "security"}},
     )
@@ -261,10 +268,10 @@ def test_resource_read_and_prompt_get_are_post_and_untrusted(
 
 
 def test_malicious_resource_uri_returns_validation_error(
-    auth_client: TestClient,
+    debugger_client: TestClient,
     p5_manager: _P5Manager,
 ):
-    response = auth_client.post(
+    response = debugger_client.post(
         "/v1/mcp/srv/resources/read",
         json={"uri": "file:///etc/passwd"},
     )
@@ -280,7 +287,7 @@ def test_p5_catalogs_reject_unprivileged_identity(
 
 
 def test_p5_data_plane_obeys_mcp_server_permission(
-    auth_client: TestClient,
+    debugger_client: TestClient,
     p5_manager: _P5Manager,
     monkeypatch: pytest.MonkeyPatch,
 ):
@@ -289,5 +296,5 @@ def test_p5_data_plane_obeys_mcp_server_permission(
         "is_mcp_server_allowed",
         lambda _server, _identity: False,
     )
-    assert auth_client.get("/v1/mcp/srv/resources").status_code == 403
-    assert auth_client.get("/v1/mcp/srv/prompts").status_code == 403
+    assert debugger_client.get("/v1/mcp/srv/resources").status_code == 403
+    assert debugger_client.get("/v1/mcp/srv/prompts").status_code == 403

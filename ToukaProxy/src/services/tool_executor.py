@@ -12,7 +12,7 @@ import logging
 from collections import OrderedDict
 from contextlib import nullcontext
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, get_args
 
 from src.models.advertised_tools import AdvertisedTools
 from src.models.identity import AgentIdentity
@@ -66,6 +66,7 @@ from src.services.hooks.tool_hooks import (
     run_post_tool_hooks,
     run_pre_tool_hooks,
 )
+from src.services.human_voice import said_this_turn
 from src.services.isolation.policy import (
     denial_text,
     policy_level,
@@ -96,15 +97,18 @@ from src.tools.contracts import (
 from src.tools.execution_context import APPROVED_BY_AUTO_REVIEWER, build_execution_context_kwargs
 from src.tools.execution_policy import ToolExecutionClass, classify_registered_tool
 from src.utils.auth_mode import AUTO_MODES, normalize_auth_mode
-from src.utils.command_safety import effective_shell
+from src.utils.command_safety import DynamicShellKind, effective_shell
+from src.utils.dynamic_shell import DYNAMIC_SHELL_REVIEW, plain_forms
 from src.utils.hard_floor import floor_tool_action
 from src.utils.isolation_policy import LOCAL_TERMINAL_TOOL
 from src.utils.mcp_request_identity import USER_SCOPED_MCP_UNAVAILABLE, user_scoped_mcp_allowed
 from src.utils.mcp_request_identity import mcp_request_context as build_mcp_request_context
 from src.utils.presence import (
+    AWAY_PERMIT_COMMAND,
     PRESENCE_LAPSED,
     RELAXABLE_TURN,
     SUBAGENT_PROJECT_COMMANDS,
+    TURN_STREAM_ID,
     attended_now,
     attended_turn,
     blocked_call_suggestion,
@@ -113,6 +117,7 @@ from src.utils.presence import (
     presence_lapsed,
     project_subagent_parent,
     relaxable_turn,
+    take_breaker_reset,
     turn_lapsed,
 )
 from src.utils.progress_events import repair_event, review_usage_event
@@ -151,6 +156,7 @@ from src.utils.turn_notices import (
     tool_exception_notice,
     turn_notice_event,
 )
+from src.utils.user_intent import away_permit_intent
 
 if TYPE_CHECKING:
     import asyncio
@@ -424,6 +430,8 @@ class _Clearance:
     ask_in_helper: str | None = None  # 本機指令要人在小幫手的視窗按：為什麼（代碼）
     # 這次放行用的是在場的審查標準（送審時有人在場、審查員放行）；執行前已降級的就不跑
     reviewed_attended: bool = False
+    # 照哪一張離開許可、主人哪一次離開審完放行的（ADR-0374）：終端只在兩個都一樣時跑
+    away_permit_id: tuple[str, int] | None = None
 
 
 def _readonly_level(call: _ApprovalCall, clearance: _Clearance) -> object:
@@ -525,22 +533,44 @@ async def _prepared_by_class(
         return NOT_CHECKED
 
 
+def _human_only_suggestion(call: _ApprovalCall) -> str:
+    """只有人能核准、又沒有人在場時的建議：預設不要重試、不要繞過.
+
+    照離開許可、看不懂的動態 shell 換個寫法就能送審（ADR-0374 D4c），先說怎麼換；底線與黑名單
+    （看得懂、用變數拼出來的也是）換了一樣不行，照舊不說；hook 要人確認時也是.
+    """
+    blocked = blocked_call_suggestion(call.ctx)
+    kind = human_only_detail(call.decision.metadata)
+    reviewable = call.isolation.away and autonomy_service.relaxations().dynamic_shell_review
+    if call.pre_hooks.ask or not reviewable or kind not in get_args(DynamicShellKind):
+        return blocked
+    if call.policy_context is None or plain_forms(call.policy_context.resource) is not None:
+        return blocked
+    return (
+        "If it can be written so the reviewer can read it (> only to a relative path in the "
+        "project, only variables set in the same command; see the tool description), call it "
+        f"again that way. Otherwise: {blocked}"
+    )
+
+
 def _unattended_denial(
     call: _ApprovalCall, review: ReviewOutcome | None, *, human_only: bool
 ) -> str | None:
     """要人核准、但沒人在場時的拒絕文字；回 None＝終端走 terminal.py 的遺留通道照跑。
 
-    這一輪超過 1 小時沒操作（ADR-0366）放在最前面：模型看得到原因，終端也不落到遺留通道。
+    這一輪超過 1 小時沒操作（ADR-0366）放在最前面：模型看得到原因，終端也不落到遺留通道。照離開許可
+    審過的（ADR-0374）說真正的原因。
     專用空間降級後改判的 HUMAN_ONLY 也走這裡，所以排在底線那一關之前（碰到底線的也說降級，
     結果一樣是拒絕，統計照舊記原本的原因碼）。
     """
     name, ctx = call.name, call.ctx
-    if turn_lapsed(ctx, get_current_epoch()):
+    lapsed = turn_lapsed(ctx, get_current_epoch())
+    if lapsed and call.isolation.away is None:
         return approval_flow.presence_lapsed_error(name, ctx)
     if human_only:
         # H1 錨（headless fail-closed）：HUMAN_ONLY 連終端也直接拒絕
         return approval_flow.human_only_unavailable_error(
-            name, call.decision.reason, suggestion=blocked_call_suggestion(ctx)
+            name, call.decision.reason, suggestion=_human_only_suggestion(call)
         )
     if call.pre_hooks.ask:
         # hook 要求人核准：無人在場一律拒絕，終端也不落到遺留通道（ADR-0292）
@@ -563,7 +593,7 @@ def _unattended_denial(
             denied_tool=name,
             reason="approval_required",
         )
-    return None
+    return approval_flow.presence_lapsed_error(name, ctx) if lapsed else None
 
 
 async def _note_waiting(
@@ -893,6 +923,7 @@ class ToolExecutor:
         )
         # 有人在場而且沒降級（ADR-0366）：降級後照沒人在場的規則
         interactive = attended_now(call.ctx, get_current_epoch())
+        away = None if interactive else call.isolation.away  # 剛好回來就照在場的標準，不用許可
         may_ask = interactive and (needs_human or decision.effect == "REVIEW")
         target = await self._card_target(call) if may_ask else None
         review: ReviewOutcome | None = None
@@ -951,6 +982,7 @@ class ToolExecutor:
             approved_by=approved_by,
             escalated_reason=escalated_reason,
             reviewed_attended=interactive and review is not None,
+            away_permit_id=(away.permit_id, away.absence) if away and approved_by else None,
         )
 
     async def _run_auto_review(self, call: _ApprovalCall, interactive: bool) -> ReviewOutcome:
@@ -959,7 +991,8 @@ class ToolExecutor:
         窄開關打開的子代理（ADR-0333）：指令照樣送審（不看全域 ``headless_terminal``），費用記在
         派它的靈魂身上。擋下次數算在哪一格見 ``auto_reviewer.breaker_cell_for``（ADR-0354：
         子代理算在派它那一輪的另一格）；同一格前面還有審查在問時，先送一個等待審查的狀態。
-        能不能用新標準（預設放行、有風險才轉人）只在這裡問一次 ``attended_review``。
+        能不能用新標準（預設放行、有風險才轉人）只在這裡問一次 ``attended_review``；照離開許可審的
+        （ADR-0374）一律用平常的標準，不問。
         """
         args, session_id = call.args, call.session_id
         # 在使用者電腦上跑的指令有自己的標準，看的是核對過的那一份（ADR-0353）
@@ -967,10 +1000,15 @@ class ToolExecutor:
         is_local = local is not None
         if local is not None:
             args = local.shown()
+        away, ctx = None if interactive else call.isolation.away, call.ctx
+        user_intent, refused = ctx.get("user_intent"), False
+        if away:  # 離開之前在這一輪裡說的也要看得到，標準不變（ADR-0374）
+            said, refused = said_this_turn(session_id, ctx.get(TURN_STREAM_ID))
+            user_intent = away_permit_intent(away.goal, user_intent, said)
         facts = ActionFacts(call.name, args, builtin=call.builtin, terminal=call.is_terminal)
         attended = (
             None
-            if is_local
+            if is_local or away
             else await attended_context_for(call.ctx, facts, session_id, now=get_current_epoch())
         )
         cell = breaker_cell_for(call.ctx, unattended_breakers)
@@ -985,12 +1023,15 @@ class ToolExecutor:
                 # 和 terminal._execute_core 共用：非 Windows 一律 bash
                 shell_kind=effective_shell(args.get("env")) if call.is_terminal else None,
                 human_present=interactive,
-                user_intent=call.ctx.get("user_intent"),
+                user_intent=user_intent,
                 session_id=session_id,
                 breaker=cell,
                 stopped=lambda: review_should_stop(call.ctx),
                 isolation=reviewer_level(call.name, call.isolation, builtin=call.builtin),
                 subagent_command=call.is_terminal and _subagent_commands(call.ctx),
+                away_permit_command=away is not None,
+                refused_this_turn=refused,
+                take_reset=lambda: away is not None and take_breaker_reset(ctx),
                 # E3：這一輪的專案（ctx 優先，子代理的 session_id 是 None；不看模型參數）；
                 # 讀不到時丟例外、由審查員轉人，不當成沒有專案
                 project_lookup=lambda: session_project_id_strict(call.ctx, session_id),
@@ -1315,9 +1356,11 @@ class ToolExecutor:
                 "parent_present": not presence_lapsed(ctx, now),
                 # Manual 下不跳卡的內部記帳（ADR-0354）：有人在場的聊天那一輪、只改自己的清單
                 "attended_turn": attended_turn(ctx),
-                # C 段的放寬（ADR-0371）：可以放寬的這一輪、只看不改指令的開關（只由伺服器算）
+                # C 段的放寬（ADR-0371、ADR-0375）：可以放寬的這一輪與各自的開關（只由伺服器算）
                 RELAXABLE_TURN: relaxable_turn(ctx, now, web_turn=on_web_stream(ctx)),
+                AWAY_PERMIT_COMMAND: isolation.away is not None,  # 這一條照離開許可（ADR-0374）
                 READONLY_COMMANDS: autonomy_service.relaxations().readonly_commands,
+                DYNAMIC_SHELL_REVIEW: autonomy_service.relaxations().dynamic_shell_review,
                 "own_task_list": await _own_task_list(name, policy_action, args, identity, ctx),
             },
         )
@@ -1562,6 +1605,7 @@ class ToolExecutor:
                 hitl_preapproved=hitl_preapproved,
                 # U2c-3：Auto 審查員放行 REVIEW 的可信標記（模型自帶的同名參數會被覆寫）
                 approved_by=approved_by,
+                away_permit_id=clearance.away_permit_id,
                 # ADR-0317：核准前的預覽與誰決定的（同上，模型送不進來）
                 tool_preview=preview,
                 local_call=local,

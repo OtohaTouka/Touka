@@ -193,6 +193,8 @@ async def test_soul_layer_rechecks_the_soul_it_injects(probe: dict[str, Any]) ->
 # --------------------------------------------------------------------------- #
 
 _OWN_AGENT = AgentIdentity.for_role(OWN_SOUL, "Owner", is_human=False)
+# 被指派成 Debugger 的靈魂：過得了設定閘門（ADR-0377），用來看靈魂自己那一道檢查
+_OWN_DEBUGGER = AgentIdentity.for_role(OWN_SOUL, "Debugger")
 _ADMIN = AgentIdentity.for_role("u2s-admin", "admin", is_human=True)
 _MODEL_BODY = {"name": "x", "description": "", "systemPrompt": "CUSTOM", "config": {}}
 
@@ -214,8 +216,8 @@ def _models_post(url: str, caller: AgentIdentity, body: dict[str, Any]) -> Any:
 def test_create_custom_model_named_like_a_soul_is_rejected(
     probe: dict[str, Any], victim_dirs: dict[str, Path], owned_list: MagicMock
 ) -> None:
-    """靈魂代理建立和別人的靈魂同名的自訂模型 → 409，沒有建出目錄。"""
-    resp = _models_post(f"/v1/ui/custom_models/{VICTIM}", _OWN_AGENT, _MODEL_BODY)
+    """建立和別人的靈魂同名的自訂模型 → 409，沒有建出目錄。"""
+    resp = _models_post(f"/v1/ui/custom_models/{VICTIM}", _ADMIN, _MODEL_BODY)
     assert resp.status_code == 409, resp.text
     assert resp.json()["detail"]["code"] == "MODEL_ALREADY_EXISTS"
     assert not victim_dirs["custom"].exists()
@@ -231,7 +233,7 @@ def test_create_custom_model_with_soul_alias_is_rejected(
     """MonitorLayer 會認成靈魂的寫法（前綴、@、toukasoul-）都算撞名 → 409，不建目錄。"""
     prefixed = _base() / "custom" / alias
     try:
-        resp = _models_post(f"/v1/ui/custom_models/{alias}", _OWN_AGENT, _MODEL_BODY)
+        resp = _models_post(f"/v1/ui/custom_models/{alias}", _ADMIN, _MODEL_BODY)
         assert resp.status_code == 409, resp.text
         assert resp.json()["detail"]["code"] == "MODEL_ALREADY_EXISTS"
         assert not prefixed.exists()
@@ -285,7 +287,7 @@ def test_create_plain_custom_model_still_works(
     """一般名稱照舊建立。"""
     mine = _base() / "custom" / "U2sPlain"
     try:
-        resp = _models_post("/v1/ui/custom_models/U2sPlain", _OWN_AGENT, _MODEL_BODY)
+        resp = _models_post("/v1/ui/custom_models/U2sPlain", _ADMIN, _MODEL_BODY)
         assert resp.status_code == 200, resp.text
         assert (mine / "config.json").exists()
     finally:
@@ -394,12 +396,13 @@ def _scorecard(model: str, caller: AgentIdentity, monkeypatch: pytest.MonkeyPatc
         return client.post("/v1/debug/scorecard/run", json={"model": model, "budget_usd": 0.5})
 
 
+@pytest.mark.parametrize("caller", [_OWN_AGENT, _OWN_DEBUGGER], ids=["owner", "debugger"])
 @pytest.mark.parametrize("model", [VICTIM, f"@{VICTIM}", f"ToukaSoul-{VICTIM}"])
 def test_scorecard_on_another_soul_is_denied(
-    model: str, probe: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+    model: str, caller: AgentIdentity, probe: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """擁有者用 X-Agent-ID 切進自己的靈魂後，對別人的靈魂跑計分卡 → 403。"""
-    resp = _scorecard(model, _OWN_AGENT, monkeypatch)
+    """靈魂對別人的靈魂跑計分卡 → 403：Owner 角色在閘門就擋，Debugger 由靈魂目標檢查擋。"""
+    resp = _scorecard(model, caller, monkeypatch)
     assert resp.status_code == 403, resp.text
     assert resp.json()["detail"]["code"] == "AUTH_PERMISSION_DENIED"
 
@@ -408,7 +411,7 @@ def test_scorecard_on_another_soul_is_denied(
 def test_scorecard_on_own_soul_or_plain_model_still_runs(
     model: str, probe: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """自己的靈魂、一般模型 → 照舊開跑。"""
-    resp = _scorecard(model, _OWN_AGENT, monkeypatch)
+    """過得了閘門的靈魂：自己、一般模型 → 照舊開跑。"""
+    resp = _scorecard(model, _OWN_DEBUGGER, monkeypatch)
     assert resp.status_code == 200, resp.text
     assert resp.json()["job_id"].startswith("sc_")

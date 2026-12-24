@@ -19,6 +19,11 @@ const RELAXATION_SWITCHES: readonly { key: RelaxationKey; label: string; help: s
     label: "settings.relaxations.readonly_commands",
     help: "settings.relaxations.readonly_commands_help",
   },
+  {
+    key: "dynamic_shell_review",
+    label: "settings.relaxations.dynamic_shell_review",
+    help: "settings.relaxations.dynamic_shell_review_help",
+  },
 ];
 
 interface Props {

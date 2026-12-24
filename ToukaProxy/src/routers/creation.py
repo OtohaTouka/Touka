@@ -1,4 +1,4 @@
-"""ADR-0069 Phase D — 創建路由（Owner/admin 限定）。委派 services.creation.api（DRY）。
+"""ADR-0069 Phase D — 創建路由（管理員限定）。委派 services.creation.api（DRY）。
 
 prefix 不含 ``/v1``（由 main.py 集中加，ApiPrefixSovereignty）。驗證/SMOKE 失敗回
 200 + ``errors``（引擎不丟例外）；無 token → 401、角色不符 → 403 由依賴丟。
@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.identity import AgentIdentity  # noqa: TC001
-from src.services.authorization_gateway import require_owner_or_admin
+from src.services.authorization_gateway import require_admin_authority
 from src.services.creation import api as creation_api
 from src.services.creation.kinds import launch_context
 from src.services.creation.models import (
@@ -31,8 +31,8 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/creation", tags=["creation"])
 
-# 限 Owner/admin 使用創建引擎。
-_require_creation_role = require_owner_or_admin
+# 只有管理員能經路由使用創建引擎（ADR-0377）；靈魂在對話裡用建立工具。
+_require_creation_role = require_admin_authority
 
 
 class SkillCreateRequest(BaseModel):
@@ -132,10 +132,7 @@ async def create_skill_endpoint(
     request: SkillCreateRequest,
     identity: AgentIdentity = Depends(_require_creation_role),  # noqa: B008
 ) -> CreationResponse:
-    """建立 skill（Owner/admin）；只有管理員能建立系統技能（建好後經 API 改不了、刪不掉）。"""
-    if request.is_system and not identity.is_admin_authority():
-        logger.warning("🚫 Only admins may create a system skill: %r", request.id)
-        raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
+    """建立 skill（管理員）；系統技能建好後經 API 改不了、刪不掉。"""
     spec = SkillSpec(
         id=request.id,
         name=request.name,
@@ -168,7 +165,7 @@ async def create_mcp_endpoint(
     request: McpCreateRequest,
     identity: AgentIdentity = Depends(_require_creation_role),  # noqa: B008
 ) -> CreationResponse:
-    """建立 MCP server（既有指令；Owner/admin）。"""
+    """建立 MCP server（既有指令；管理員）。"""
     spec = McpSpec(
         name=request.name,
         command=request.command,
@@ -198,7 +195,7 @@ async def scaffold_mcp_endpoint(
     request: ScaffoldCreateRequest,
     identity: AgentIdentity = Depends(_require_creation_role),  # noqa: B008
 ) -> CreationResponse:
-    """從零 scaffold 一個 MCP server（Owner/admin）；activate=True 則接著走完整流水線。"""
+    """從零 scaffold 一個 MCP server（管理員）；activate=True 則接著走完整流水線。"""
     spec = McpScaffoldSpec(
         name=request.name,
         description=request.description,

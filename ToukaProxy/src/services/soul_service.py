@@ -23,7 +23,7 @@ from memory_server.utils.zone_paths import is_zone_segment
 
 from src.adapters.content_normalize import normalize_message_content
 from src.adapters.schemas import OpenAIMessage
-from src.models.identity import AgentIdentity
+from src.models.identity import SYSTEM_AGENT_IDS, AgentIdentity
 from src.services.client_system import split as split_client_system
 from src.services.prompt_blocks import ALL_BLOCK_TAGS, CONVERSATION_SUMMARY, PERSONA, wrap_block
 from src.utils.group_member_view import neutralize_peer_markers
@@ -284,6 +284,12 @@ class SoulService:
                 logger.exception(f"Error reading soul.md for {target.agent_id}")
         return system_prompt, self._read_config(agent_dir, target)
 
+    def get_soul_config(self, identity: str | AgentIdentity) -> dict:
+        """只要設定、不要人格時用；沒有這個靈魂也回空 dict，不寫日誌（設定頁會一直重讀）."""
+        target = _as_identity(identity)
+        agent_dir = self._soul_dir(target)
+        return self._read_config(agent_dir, target) if agent_dir is not None else {}
+
     def _read_config(self, agent_dir: Path, identity: AgentIdentity) -> dict:
         """讀靈魂資料夾的 config.json；沒有或讀不出來回空 dict."""
         config_path = agent_dir / "config.json"
@@ -395,6 +401,8 @@ class SoulService:
             
         # 2. 靈魂資料夾逐字存在（名稱檢查與別名見 _soul_dir），只列一次目錄
         target = _as_identity(identity)
+        if target.agent_id in SYSTEM_AGENT_IDS:  # 有同名資料夾也不是靈魂（ADR-0377）
+            return False
         agent_dir = self._soul_dir(target)
         if agent_dir is None:
             return False

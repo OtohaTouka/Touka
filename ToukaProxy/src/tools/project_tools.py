@@ -8,6 +8,8 @@
 import logging
 from typing import Any
 
+from src.services.isolation.policy import project_error
+from src.services.project_place import REQUESTED_PROJECT
 from src.services.project_root_gate import check_project_root, root_refusal
 from src.utils.async_db import add_project_event
 
@@ -91,8 +93,15 @@ async def project_tools(action: str, path: str | None = None, **kwargs: Any) -> 
     project_id = kwargs.get("project_id")
     identity = kwargs.get("identity")
 
-    if not project_id:
-        return "Error: No project selected."
+    # 這一輪請求的專案和綁的不同時兩個都要問：請求的在電腦上，也不能動 Touka 裡那個（ADR-0378）。
+    # 同一個就由下面的閘門問：多查一次，同一則回覆裡先讀再刪的順序就更容易顛倒（ADR-0363）
+    ctx = kwargs.get("_ctx") or {}
+    asked = ctx.get(REQUESTED_PROJECT)
+    if not project_id or (asked and asked != project_id):
+        found = None if project_id else (None, None)
+        refused = await project_error(ctx, kwargs.get("session_id"), found=found)
+        if refused or not project_id:
+            return refused or "Error: No project selected."
 
     # 獲取專案路徑沙盒 (SSOT - Resource Sovereignty)：共用專案根閘門（連結、受保護的位置）。
     # A-fix: 傳入呼叫者身分，使 _resolve_project_path 對非 admin/Debugger 套用工作區
@@ -102,7 +111,8 @@ async def project_tools(action: str, path: str | None = None, **kwargs: Any) -> 
         refusal = await root_refusal(project_id, verdict)
         if refusal is not None:
             return refusal.as_tool_error()
-        return f"Error: Project root for '{project_id}' not found."
+        unread = await project_error(ctx, kwargs.get("session_id"), found=(project_id, None))
+        return unread or f"Error: Project root for '{project_id}' not found."
     root_bound, agent = verdict.root, verdict.agent
     # 代理人的根上面查過就是真實路徑：core ops 再解析時變成別的地方，就是查過之後才換成連結，
     # 拒絕（root_is_real，ADR-0292 決定 12）

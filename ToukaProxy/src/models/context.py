@@ -58,6 +58,20 @@ class PipelineContext(BaseModel):
         default=False, description="請求帶的專案已核對可以看（只有聊天端點的 router 設）"
     )
 
+    # 用對話綁的專案時要核對的人（ADR-0377）：群聊成員與子代理從父 ctx 複製，照同一個人核對
+    session_project_requester: str | None = Field(
+        default=None, description="對話綁的專案要是這個人的才能用；None＝不核對（系統寫入）"
+    )
+
+    # 這次請求帶來、核對過看得到（或當下查不出來）的專案：和對話綁的一起問在哪裡（ADR-0378）
+    requested_project_id: str | None = Field(
+        default=None, description="請求帶的專案編號（只有聊天端點的 router 設）"
+    )
+    # 子代理沒有自己的對話：它的工具照派出那一刻的原因說，和提示一致（ADR-0378）
+    parent_project_refusal: str | None = Field(
+        default=None, description="派出子代理時專案不能用的原因（只有派工時由系統寫）"
+    )
+
     # 專案自己的規則檔可不可以帶（ADR-0363 PR 4）：開口的人就是專案主人才行
     project_rules_allowed: bool = Field(
         default=False, description="可以帶專案的 AGENTS.md（只有聊天端點的 router 設）"

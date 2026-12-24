@@ -6,7 +6,7 @@
 
 本檔釘死兩件事：
 (1) admin 三端點放行——context-snapshot／export／tools 與 ``_require_debug_role``
-    三元組（Owner/Debugger/admin）對齊；
+    （admin/Debugger）對齊；
 (2) snapshot GET 的拒絕改 403 fail-loud（與 export 一致），不再 200＋空 blocks
     ——靜默拒絕會把權限問題偽裝成「組裝壞掉」。
 """

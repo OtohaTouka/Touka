@@ -14,7 +14,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from src.services.isolation.executor_session import PROJECT_ROOT_NAME
 from src.services.isolation.home_wipe import HomeWipeError, wipe_project_home
@@ -28,6 +28,7 @@ from src.services.isolation.project_space import (
 from src.services.resource_manager import resource_manager
 from src.services.running_commands import folder_scope, running_commands
 from src.services.running_commands import project_scope as project_scope_id
+from src.utils import project_folders_db
 from src.utils.async_db import get_async_db, session_service
 
 if TYPE_CHECKING:
@@ -44,6 +45,10 @@ _SPACE_RULE = (
     "Projects in the dedicated project space must be a folder directly inside it, written "
     "under the workspace root (for example <workspace root>/touka-projects/<folder>)."
 )
+
+
+# 登記著它的專案改到使用者電腦上了，專案清單上看不出來（ADR-0378）
+LEFT_FOR_COMPUTER: Final = "left_for_computer"
 
 
 class BindingRefusedError(Exception):
@@ -129,9 +134,23 @@ async def _claims(scope: ProjectScope) -> list[tuple[str, str]]:
     比結構層解析出的名稱，不比字串：寫法不同、結尾斜線都算同一個。讀不到登記就拋錯
     （不當成沒有重複）。
     """
-    name = (scope.name or "").casefold()
     async with get_async_db() as db, db.execute("SELECT id, root_path FROM projects") as cursor:
         rows = [(row["id"], row["root_path"]) for row in await cursor.fetchall()]
+    return await _in_folder(scope, rows)
+
+
+async def _left_by_another(project_id: str, scope: ProjectScope) -> bool:
+    """別的專案改到使用者電腦上之前是不是在這個資料夾：檔案還在裡面，不能給人用（ADR-0378）."""
+    async with get_async_db() as db:
+        left = await project_folders_db.listed_rows(db)
+    rows = [(row["project_id"], row["touka_root"]) for row in left]
+    return any(other_id != project_id for other_id, _name in await _in_folder(scope, rows))
+
+
+async def _in_folder(
+    scope: ProjectScope, rows: list[tuple[str, str | None]]
+) -> list[tuple[str, str]]:
+    name = (scope.name or "").casefold()
     claims = []
     for other_id, other_root in rows:
         other = await project_scope(other_root)
@@ -153,7 +172,11 @@ async def _already_bound(project_id: str, scope: ProjectScope) -> bool:
     claims = await _claims(scope)
     if any(other_id != project_id for other_id, _name in claims):
         raise BindingRefusedError("PROJECT_FOLDER_TAKEN")
-    return any(name == scope.name for _id, name in claims)
+    if any(name == scope.name for _id, name in claims):
+        return True
+    if await _left_by_another(project_id, scope):
+        raise BindingRefusedError("PROJECT_FOLDER_TAKEN", LEFT_FOR_COMPUTER)
+    return False
 
 
 async def forget_bindings(root_paths: Iterable[str | None]) -> None:
@@ -177,12 +200,33 @@ async def forget_bindings(root_paths: Iterable[str | None]) -> None:
                 logger.exception("Project space home of %s not cleared", scope.name)
 
 
-async def clear_owned_projects(user_id: str) -> int:
-    """刪掉這個使用者擁有的專案列（``clear_projects_owned_by``）、停掉它們的指令、盡力清 HOME."""
-    projects = await session_service.get_all_projects() if user_id else []
-    owned = [p for p in projects if p.get("owner_user_id") == user_id]
+async def _home_roots_of(user_id: str) -> dict[str, str | None]:
+    """這個使用者的專案在 Touka 裡的位置；改到電腦上的是原本那個（HOME 還在）。讀不到就拋錯."""
+    async with get_async_db() as db:
+        listed = await project_folders_db.listed_rows(db)
+        cursor = await db.execute(
+            "SELECT id, root_path FROM projects WHERE owner_user_id = ?", (user_id,)
+        )
+        rows = await cursor.fetchall()
+    left = {row["project_id"]: row["touka_root"] for row in listed}
+    return {row["id"]: (row["root_path"] or "").strip() or left.get(row["id"]) for row in rows}
+
+
+async def clear_owned_projects(user_id: str, *, account_gone: bool = False) -> int:
+    """刪掉這個使用者擁有的專案列（``clear_projects_owned_by``）、停掉它們的指令、盡力清 HOME.
+
+    先記下有哪些專案、在哪裡；讀不到就不刪，刪了就停不到還在跑的指令。帳號已經刪掉的
+    （``account_gone``）照樣刪列：他和他的靈魂的指令那時就停了，留著的也沒有人能再清一次。
+    """
+    try:
+        roots = await _home_roots_of(user_id) if user_id else {}
+    except Exception:
+        if not account_gone:
+            raise
+        logger.exception("Could not read where the projects of deleted user %s were", user_id)
+        roots = {}
     cleared = await session_service.clear_projects_owned_by(user_id)
-    await project_deleted({str(p["id"]): p.get("root_path") for p in owned})
+    await project_deleted(roots)
     return cleared
 
 

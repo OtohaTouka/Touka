@@ -36,7 +36,9 @@ from src.services.soul_service import soul_service
 from src.services.ui_conversation_reader import conversation_page, project_conversation
 
 from . import (
+    away_permits_db,
     home_transitions,
+    project_folders_db,
     review_grants_db,
     sent_messages_db,
     turn_checkpoints_db,
@@ -137,8 +139,8 @@ async def get_async_db() -> AsyncIterator[aiosqlite.Connection]:
 
 
 @asynccontextmanager
-async def _grants_db() -> AsyncIterator[aiosqlite.Connection]:
-    """授權清單與「等你回來」清單的讀寫都走這裡：還原還沒收尾時丟例外，不當成沒有.
+async def guarded_db() -> AsyncIterator[aiosqlite.Connection]:
+    """授權清單、「等你回來」清單與離開許可的讀寫都走這裡：還原還沒收尾時丟例外，不當成沒有.
 
     前後各看一次標記：前面擋還原到一半，後面擋做到一半資料庫被換掉（寫進去的可能被備份蓋掉）。
     """
@@ -299,6 +301,7 @@ async def _write_session_row(db: aiosqlite.Connection, row: dict[str, Any]) -> N
             row["session_scope_version"],
         ),
     )
+    await away_permits_db.end_if_changed(db, row)  # 離開許可（ADR-0374）：改回來也不復活
 
 
 def _apply_session_changes(
@@ -471,6 +474,8 @@ _INVALIDATE_AGENT_SQL = {
     ),
     # 形象來源（ADR-0351）：同名的新靈魂、還原後都要重新設
     "avatar_sources": "UPDATE avatar_sources SET scope_version = 0 WHERE agent_id IN (?, ?)",
+    # 離開許可（ADR-0374）：同名的新靈魂不接手；還原後另外整張表清空
+    "away_permits": "DELETE FROM away_permits WHERE agent_id IN (?, ?)",
 }
 # 形象來源跟著專案走：刪專案、刪使用者的專案時刪列（ADR-0351）
 _FORGET_PROJECT_AVATAR_SQL = "DELETE FROM avatar_sources WHERE project_id = ?"
@@ -521,7 +526,7 @@ _LIST_HOME_RECORDS_SQL = {
         "SELECT * FROM avatar_sources WHERE agent_id IN (?, ?) ORDER BY owner_user_id"
     ),
 }
-_SCOPED_SOUL_TABLES = tuple(_INVALIDATE_AGENT_SQL)
+_SCOPED_SOUL_TABLES = tuple(_INVALIDATE_ALL_SQL)
 _HOME_RECORD_TABLES = tuple(_PURGE_HOME_RECORDS_SQL)
 _CREATE_AVATAR_SOURCES_SQL = (
     "CREATE TABLE IF NOT EXISTS avatar_sources ("
@@ -571,6 +576,22 @@ def _owned_by(row: dict[str, Any] | None, requester: AgentIdentity) -> dict[str,
     if owner != requester.agent_id and (owner or soul not in requester.owned_agents):
         raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
     return row
+
+
+async def _on_a_computer(db: aiosqlite.Connection) -> set[str] | None:
+    """選過電腦上資料夾的專案；讀不到是 ``None``，專案清單照樣列得出來."""
+    try:
+        return {row["project_id"] for row in await project_folders_db.listed_rows(db)}
+    except Exception:
+        logger.exception("Could not read which projects are on a computer")
+        return None
+
+
+def _said_where(row: aiosqlite.Row, listed: set[str] | None) -> dict[str, bool]:
+    if listed is None and (row["root_path"] or "").strip():
+        return {}  # 可能兩邊都有值：不確定就不說
+    there = project_folders_db.on_computer(row["root_path"], listed=row["id"] in (listed or ()))
+    return {"on_computer": there}
 
 
 def _get_session_lock(session_id: str) -> asyncio.Lock:
@@ -1279,19 +1300,19 @@ class SessionService:
     @staticmethod
     async def current_review_grants(project_id: str) -> list[ReviewGrantView]:
         """這個專案現在有效的授權清單（ADR-0357）."""
-        async with _grants_db() as db:
+        async with guarded_db() as db:
             return await review_grants_db.list_current(db, project_id)
 
     @staticmethod
     async def review_grants_said_by(user_id: str) -> list[dict[str, Any]]:
         """依這個人說的話記下的授權（個人資料匯出）."""
-        async with _grants_db() as db:
+        async with guarded_db() as db:
             return await review_grants_db.said_by(db, user_id)
 
     @staticmethod
     async def revoke_review_grant(project_id: str, grant_id: str, revoked_by: str) -> bool:
         """撤銷一筆；沒有這一筆回 False."""
-        async with _grants_db() as db:
+        async with guarded_db() as db:
             await db.execute("BEGIN IMMEDIATE")
             found = await review_grants_db.revoke_one(
                 db, project_id, grant_id, revoked_by, by_human=True
@@ -1304,7 +1325,7 @@ class SessionService:
         session_id: str, tool: str, preview: str, reason_code: WaitingReason
     ) -> None:
         """「等你回來」清單記一列（ADR-0374）；沒有這段對話、或它沒有主人時不寫."""
-        async with _grants_db() as db:
+        async with guarded_db() as db:
             await waiting_items_db.add_item(db, session_id, tool, preview, reason_code)
             await db.commit()
 
@@ -1315,7 +1336,7 @@ class SessionService:
         讀不到丟 ``SessionPersistenceError``；還原還沒收尾照樣丟 ``SYSTEM_RESTORE_IN_PROGRESS``。
         """
         try:
-            async with _grants_db() as db:
+            async with guarded_db() as db:
                 items = await waiting_items_db.list_items(db, session_id, owner_user_id)
                 await waiting_items_db.drop_expired(db)
                 return items
@@ -1323,15 +1344,28 @@ class SessionService:
             raise SessionPersistenceError from None
 
     @staticmethod
+    async def clear_waiting(session_id: str, owner_user_id: str, through_id: int) -> int:
+        """主人清掉看過的（編號到 ``through_id`` 為止），回清了幾列；例外同 ``waiting_items``."""
+        try:
+            async with guarded_db() as db:
+                cleared = await waiting_items_db.clear_items(
+                    db, session_id, owner_user_id, through_id
+                )
+                await db.commit()
+                return cleared
+        except aiosqlite.Error:
+            raise SessionPersistenceError from None
+
+    @staticmethod
     async def any_review_grant_revoked(session_id: str) -> bool:
         """這段對話的話記下的授權，有沒有被撤銷過的."""
-        async with _grants_db() as db:
+        async with guarded_db() as db:
             return await review_grants_db.any_revoked(db, session_id)
 
     @staticmethod
     async def review_grant_state(session_id: str, latest_node_id: str) -> GrantState | None:
         """審查員送審前看的：這段對話的專案世代、有效的清單與撤銷，同一個讀交易."""
-        async with _grants_db() as db:
+        async with guarded_db() as db:
             await db.execute("BEGIN")
             return await review_grants_db.read_state(db, session_id, latest_node_id)
 
@@ -1341,7 +1375,7 @@ class SessionService:
 
         呼叫端還不知道說話的是不是這段對話的主人時給 ``speaker_id``，不是就不記。
         """
-        async with _grants_db() as db:
+        async with guarded_db() as db:
             await db.execute("BEGIN IMMEDIATE")
             if speaker_id is None or await sent_messages_db.owns(db, session_id, speaker_id):
                 await sent_messages_db.note_spoke(db, session_id)
@@ -1357,7 +1391,7 @@ class SessionService:
         new: review_grants_db.NewGrant | None,
     ) -> tuple[list[str], str | None]:
         """審查員的撤銷與建立，同一個交易；回（真的撤銷的, 新的編號，沒建立是 None）."""
-        async with _grants_db() as db:
+        async with guarded_db() as db:
             await db.execute("BEGIN IMMEDIATE")
             done = await review_grants_db.settle(
                 db, project_id, session_id, owner_id, latest_node_id, revoke, new
@@ -1366,8 +1400,11 @@ class SessionService:
             return done
 
     @staticmethod
-    async def get_all_projects() -> list[dict[str, Any]]:
-        """獲取所有專案（依更新時間排序）；專案世代的欄位只給伺服器用，不帶出去。"""
+    async def get_all_projects() -> list[dict[str, Any]] | None:
+        """獲取所有專案（依更新時間排序），讀不到是 ``None``；專案世代的欄位只給伺服器用，不帶出去。
+
+        ``on_computer``：資料夾在專案主人的電腦上（ADR-0378）；不確定時沒有這一欄。
+        """
         internal = sent_messages_db.PROJECT_INTERNAL_COLUMNS
         try:
             async with (
@@ -1375,10 +1412,15 @@ class SessionService:
                 db.execute("SELECT * FROM projects ORDER BY updatedAt DESC") as cursor,
             ):
                 rows = await cursor.fetchall()
-            return [{k: v for k, v in dict(row).items() if k not in internal} for row in rows]
+                listed = await _on_a_computer(db)
+            return [
+                {k: v for k, v in dict(row).items() if k not in internal}
+                | _said_where(row, listed)
+                for row in rows
+            ]
         except Exception:
             logger.exception("Error listing projects")
-            return []
+            return None
 
     @staticmethod
     async def get_project_agent_ids(project_id: str) -> list[str]:
@@ -1421,7 +1463,8 @@ class SessionService:
 
         用於區分「建立新專案」(id 尚未持久化) 與「操作既有孤兒專案」(無 owner、無
         session 的遺留列)——後者不可由非 admin 修改/刪除。get_project_owner 回 None
-        無法區分此二者 (無列 vs 列存在但 owner 為 NULL)，故另設此述詞。
+        無法區分此二者 (無列 vs 列存在但 owner 為 NULL)，故另設此述詞。讀不到時丟
+        ``SYSTEM_ERROR``：當成新專案的話，一次讀取失敗就能讓別人刪掉遺留列。
         """
         if not project_id:
             return False
@@ -1431,9 +1474,9 @@ class SessionService:
                 db.execute("SELECT 1 FROM projects WHERE id = ? LIMIT 1", (project_id,)) as cursor,
             ):
                 return await cursor.fetchone() is not None
-        except Exception:
+        except Exception as exc:
             logger.exception("Error checking project existence for %s", project_id)
-            return False
+            raise ToukaException(ErrorCode.SYSTEM_ERROR) from exc
 
     @staticmethod
     async def clear_projects_owned_by(user_id: str) -> int:
@@ -1459,7 +1502,9 @@ class SessionService:
                 # 刪除專案設定列（不觸碰 root_path 實體資料夾）
                 await db.execute("DELETE FROM projects WHERE id = ?", (pid,))
                 await forget_project_avatar_sources(db, pid)
+                await project_folders_db.forget(db, pid)
                 await review_grants_db.revoke_project(db, pid, review_grants_db.PROJECT_DELETED)
+                await away_permits_db.forget_project(db, pid)  # 離開許可（ADR-0374）
             if await _has_table(db, "avatar_sources"):  # ADR-0351：這位人類設的形象來源
                 await db.execute(_FORGET_PERSON_AVATAR_SQL, (user_id,))
             await db.commit()
@@ -1649,9 +1694,9 @@ class SessionService:
                     (target, alias, target, alias),
                 )
                 # 舊前情與換家紀錄不給同名的新靈魂看（ADR-0305、0306）
-                for table in _SCOPED_SOUL_TABLES:
+                for table, sql in _INVALIDATE_AGENT_SQL.items():
                     if await _has_table(db, table):
-                        await db.execute(_INVALIDATE_AGENT_SQL[table], (target, alias))
+                        await db.execute(sql, (target, alias))
                 await db.commit()
         except Exception:
             raise ToukaException(ErrorCode.SESSION_SAVE_FAILED) from None
@@ -1690,7 +1735,7 @@ class SessionService:
                     await db.execute(_FORGET_AGENT_MARKS_SQL, (target, alias))
                 if await _has_table(db, "avatar_sources"):  # 靈魂刪掉了，形象來源不留
                     await db.execute(_FORGET_AGENT_AVATAR_SQL, (target, alias))
-                for table in ("soul_prelude_segments", "soul_home_transitions"):
+                for table in ("soul_prelude_segments", "soul_home_transitions", "away_permits"):
                     if await _has_table(db, table):
                         await db.execute(_INVALIDATE_AGENT_SQL[table], (target, alias))
                 await db.commit()
@@ -1724,6 +1769,7 @@ class SessionService:
                     await review_grants_db.forget_all(db)  # 存了序號，要跟序號一起重來
                     await turn_checkpoints_db.forget_all(db)  # 備份帶回來的半截內容不信
                     await waiting_items_db.forget_all(db)  # 「等你回來」清單也不信
+                    await away_permits_db.forget_all(db)  # 備份帶回來的離開許可一律不算
                     await db.commit()
             resource_manager.remove_file(get_restore_pending_path())
         except Exception as exc:
@@ -1996,20 +2042,29 @@ async def get_project_context(project_id: str) -> str:
         return ""
 
 
+async def read_project_place(project_id: str) -> aiosqlite.Row | None:
+    """專案的名稱、根目錄，和它在使用者電腦上的資料夾（ADR-0378）；讀不到時丟例外.
+
+    解讀只在 ``services/project_place.py``。``listed`` 是 NULL＝沒有選過電腦上的資料夾。
+    """
+    if not get_db_path().exists():
+        return None
+    async with get_async_db() as db:
+        return await project_folders_db.read_place(db, project_id)
+
+
 async def get_project_root_path(project_id: str) -> str | None:
-    """獲取特定專案的物理根目錄路徑 (SSOT)。"""
-    if not project_id or not get_db_path().exists():
+    """獲取特定專案的物理根目錄路徑 (SSOT)；資料夾在使用者電腦上的專案沒有（ADR-0378）。"""
+    if not project_id:
         return None
     try:
-        async with (
-            get_async_db() as db,
-            db.execute("SELECT root_path FROM projects WHERE id = ?", (project_id,)) as cursor,
-        ):
-            row = await cursor.fetchone()
-            return row["root_path"] if row else None
+        row = await read_project_place(project_id)
     except Exception:
         logger.exception("Error fetching project root path for %s", project_id)
         return None
+    if row is None or row["listed"] is not None:
+        return None
+    return row["root_path"] if (row["root_path"] or "").strip() else ""
 
 
 async def list_project_root_paths() -> list[str]:
@@ -2174,6 +2229,8 @@ async def init_db_async() -> None:
         )
         # 靈魂的形象來源（ADR-0351）：讀寫在 utils/avatar_sources_db.py；範圍版本和對話一起失效
         await db.execute(_CREATE_AVATAR_SOURCES_SQL)
+        # 專案在使用者電腦上的資料夾（ADR-0378）
+        await project_folders_db.prepare(db)
         await db.commit()
 
         # Migration: Add missing columns
@@ -2233,7 +2290,9 @@ async def init_db_async() -> None:
         await review_grants_db.create_table(db)
         await turn_checkpoints_db.create_table(db)  # 回合存檔點（ADR-0364）
         await waiting_items_db.create_table(db)  # 「等你回來」清單（ADR-0374）
+        await away_permits_db.create_table(db)  # 離開許可（ADR-0374）
 
         await db.commit()
         await waiting_items_db.drop_expired(db)
+        await away_permits_db.drop_expired(db)
     logger.info("📁 Async Database initialized at %s", get_db_path())

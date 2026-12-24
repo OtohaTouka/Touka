@@ -48,7 +48,11 @@ from src.services.hooks.stopping import request_stopped
 from src.services.hooks.tool_hooks import STOPPED_REASON
 from src.services.human_voice import human_refused, remember_spoken
 from src.services.isolation.consent import ConsentKey, consent_ledger, consent_subject
-from src.services.isolation.policy import policy_level, session_project_id_strict
+from src.services.isolation.policy import (
+    policy_level,
+    session_project_id_strict,
+    usable_project,
+)
 from src.services.isolation.profiles import authorize_derived_path, current_layout
 from src.services.isolation.status import isolation_monitor
 from src.services.parent_turn import on_web_stream, own_turn_over
@@ -520,7 +524,7 @@ async def card_project(ctx: Mapping[str, Any], session_id: str | None) -> object
     不能用出錯回 None 的查詢：讀不到和「沒有專案」要分開。
     """
     try:
-        project_id = await session_project_id_strict(ctx, session_id)
+        project_id = await usable_project(ctx, await session_project_id_strict(ctx, session_id))
         return await read_project_generation(project_id) if project_id else None
     except Exception:
         logger.warning("The conversation's project could not be read for an approval card")

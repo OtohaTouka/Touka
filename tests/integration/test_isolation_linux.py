@@ -83,7 +83,8 @@ from src.services.resource_manager import resource_manager
 from src.services.review import evidence
 from src.tools import terminal
 from src.tools.builtin import evolution
-from src.utils import touka_dirs
+from src.tools.execution_context import APPROVED_BY_AUTO_REVIEWER
+from src.utils import dynamic_shell, touka_dirs
 from src.utils.mcp_origin import OriginRecord, RawMcpEntry, classify
 from src.utils.permission_repair import set_permission_repair
 from src.utils.time_utils import get_monotonic_ms
@@ -91,6 +92,15 @@ from src.utils.touka_dirs import scan_below
 
 from tests.helpers import mcp_asgi_peers
 from tests.helpers.evolution_stdio_peer import EVOLUTION_PROBE_SOURCE, build_skill_venv
+from tests.support.dynamic_shell import (
+    COMPARE_SCRIPT,
+    REAL_NUMBERS,
+    TRIAL_3,
+    TRIAL_6_IN_PROJECT,
+    bash_cases,
+    misread,
+    runnable,
+)
 from tests.support.isolation import match_state_root
 from tests.support.presence import fresh
 from tests.support.web_turn import install_buffer, web_turn
@@ -3030,6 +3040,7 @@ async def test_executor_timeout_kills_the_remote_command(tmp_path, monkeypatch, 
 # ── 只看不改的指令免審（ADR-0371）：真的執行器 ──────────────────────────
 
 
+_RELAXATIONS = {"readonly_commands": True, "dynamic_shell_review": True}
 _PROXY_CONFIG = Path(__file__).resolve().parents[2] / "ToukaProxy" / "config"
 
 
@@ -3043,7 +3054,7 @@ def _readonly_wiring(monkeypatch, wiring, touka_landlock_requirement: bool) -> N
         json.loads((_PROXY_CONFIG / "auth_policies.json.example").read_text(encoding="utf-8"))
     )
     monkeypatch.setattr(permission_service, "evaluate_policy", policy.evaluate)
-    monkeypatch.setattr(autonomy_service, "config", {"relaxations": {"readonly_commands": True}})
+    monkeypatch.setattr(autonomy_service, "config", {"relaxations": _RELAXATIONS})
     monkeypatch.setattr(terminal, "take_grant", lambda *_a, **_k: wiring.grant)
 
 
@@ -3055,9 +3066,10 @@ async def _attended_turn(monkeypatch, *, idle: float = 0) -> dict:
     return {**fields, "incognito": False}
 
 
-async def _run_in_executor(command: str, mode: str, ctx: dict) -> str:
+async def _run_in_executor(command: str, mode: str, ctx: dict, **trusted) -> str:
     return await terminal.execute_command(
-        command, ALICE, env="wsl", auth_level=mode, session_id=None, _call_id="c-c1", _ctx=ctx
+        command, ALICE, env="wsl", auth_level=mode, session_id=None, _call_id="c-c1", _ctx=ctx,
+        **trusted,
     )
 
 
@@ -3092,6 +3104,146 @@ async def test_readonly_command_after_the_hour_is_refused_in_the_executor(
     result = await _run_in_executor("ls", "Auto", lapsed)
     assert "[EXIT_CODE" not in result
     assert json.loads(result)["reason"] == "presence_lapsed"
+
+
+# ── Auto 的動態 shell 改交審查員（ADR-0375）：真的執行器與真的 bash ───────────────────────
+
+
+async def _run_reviewed(monkeypatch, command: str, *, idle: float = 0) -> str:
+    """審查員放行過的 Auto 指令：終端自己再判一次，只有「交審查員」的才跑（只有人能核准的不跑）.
+
+    跑了就只回結束代碼與輸出（前面的標題會重印指令，斷言會比到指令自己的字）。
+    """
+    result = await _run_in_executor(
+        command,
+        "Auto",
+        await _attended_turn(monkeypatch, idle=idle),
+        _approved_by=APPROVED_BY_AUTO_REVIEWER,
+    )
+    return result[max(result.find("[EXIT_CODE"), 0) :]
+
+
+async def test_heredoc_writes_a_script_and_runs_it_in_the_executor(
+    tmp_path, monkeypatch, executor, touka_landlock_requirement
+):
+    """2026-12-22 試用的第 3 則逐字：檔案內容一字不差，程式真的畫出圖."""
+    wiring = await _executor_wiring(monkeypatch, executor, tmp_path)
+    _readonly_wiring(monkeypatch, wiring, touka_landlock_requirement)
+    result = await _run_reviewed(monkeypatch, TRIAL_3)
+    assert result.startswith("[EXIT_CODE: 0]\nok "), result
+    body = TRIAL_3.split("<<'EOF'\n", 1)[1].rsplit("EOF\n", 1)[0]
+    assert (wiring.drive / "make_chart.py").read_text(encoding="utf-8") == body
+    assert (wiring.drive / "sales_chart.png").read_bytes().startswith(b"\x89PNG")
+
+
+_TRIAL_SERVER = """
+from http.server import HTTPServer, SimpleHTTPRequestHandler
+server = HTTPServer(("127.0.0.1", 8765), SimpleHTTPRequestHandler)
+print("serving", flush=True)
+server.serve_forever()
+"""
+
+
+async def test_background_server_is_started_checked_and_stopped_in_the_executor(
+    tmp_path, monkeypatch, executor, touka_landlock_requirement
+):
+    """試用的第 6 則（紀錄檔寫在專案裡）：``$!`` 真的是那個伺服器，``kill $PID`` 真的停掉它."""
+    wiring = await _executor_wiring(monkeypatch, executor, tmp_path)
+    _readonly_wiring(monkeypatch, wiring, touka_landlock_requirement)
+    (wiring.drive / "server.py").write_text(_TRIAL_SERVER, encoding="utf-8")
+    result = await _run_reviewed(monkeypatch, TRIAL_6_IN_PROJECT)
+    assert re.search(r"PID=\d+", result), result
+    assert "stopped" in result and "STILL RUNNING" not in result, result
+    assert "connection refused (expected)" in result, result
+    assert "serving" in (wiring.drive / "server.log").read_text(encoding="utf-8")
+    if shutil.which("curl"):  # 映像裡可能沒有 curl
+        assert "HTTP 200" in result, result
+
+
+async def test_every_accepted_command_means_the_same_to_the_real_bash(
+    tmp_path, monkeypatch, executor
+):
+    """``plain_forms`` 說看得懂的：bash 真的收到的參數與寫出的檔，平常寫法裡都有."""
+    wiring = await _executor_wiring(monkeypatch, executor, tmp_path)
+    monkeypatch.setattr(dynamic_shell, "_NUMBERS", REAL_NUMBERS)
+    cases = bash_cases()
+    folder = wiring.drive / "compare"
+    (folder / "cases").mkdir(parents=True)
+    for index, (command, plain) in enumerate(cases):
+        for name, text in ((f"{index:04}", command), (f"{index:04}r", runnable(plain))):
+            (folder / "cases" / name).write_bytes(text.encode("utf-8"))
+    (folder / "compare.sh").write_text(COMPARE_SCRIPT, encoding="utf-8")
+    exit_code, output, _ms = await terminal._execute_core(
+        "cd compare && bash compare.sh",
+        "wsl",
+        wiring.zone,
+        None,
+        timeout=300,
+        scope=CommandScope(ALICE, wiring.grant),
+    )
+    assert exit_code == 0 and "compared" in output, output
+    wrong, reached = [], 0
+    for index, (command, plain) in enumerate(cases):
+        logs = [(folder / "logs" / f"{index:04}{run}").read_bytes() for run in ("", "r")]
+        ran = folder / "runs" / f"{index:04}"
+        files = {p.relative_to(ran).as_posix() for p in ran.rglob("*") if p.is_file()} - {"f0"}
+        reached += bool(logs[0])
+        if found := misread(plain, *logs, files):
+            wrong.append((command, found))
+    assert wrong == []
+    assert reached > len(cases) * 0.7  # 大部分真的跑到了
+
+
+async def test_the_name_lists_cover_the_real_bash(tmp_path, monkeypatch, executor):
+    """bash 升版多了內建指令、關鍵字或自己會給值的變數時，這條會紅：要先決定它們算哪一種."""
+    wiring = await _executor_wiring(monkeypatch, executor, tmp_path)
+    scope = CommandScope(ALICE, wiring.grant)
+
+    async def run(command: str) -> None:
+        exit_code, output, _ms = await terminal._execute_core(
+            command, "wsl", wiring.zone, None, timeout=60, scope=scope
+        )
+        assert exit_code == 0, output
+
+    await run("compgen -b > b.txt; compgen -k >> b.txt; compgen -v > v.txt")
+    words = set((wiring.drive / "b.txt").read_text(encoding="utf-8").split())
+    names = set((wiring.drive / "v.txt").read_text(encoding="utf-8").split())
+    assert {"printf", "cd", "read", "while"} <= words and {"HOME", "RANDOM"} <= names
+    assert words - dynamic_shell._UNREAD - dynamic_shell._BUILTINS == set()
+    listed = (dynamic_shell._BASH_NAMES_RE, dynamic_shell._GIVEN_RE)
+    assert {n for n in names if not any(known.fullmatch(n) for known in listed)} == set()
+    # 寫在別的程式前面時（``RANDOM=IFS=1 cmd``），沒有一個名字會改到這個 shell 自己的值
+    lines = [f'{n}={v} /bin/true; echo "$X" $Y' for n in sorted(names) for v in ("X=9", "IFS=1")]
+    (wiring.drive / "p.sh").write_text("\n".join(["X=1 Y=a1b", *lines, ""]), encoding="utf-8")
+    await run("bash p.sh > o.txt 2> e.txt")
+    seen = (wiring.drive / "o.txt").read_text(encoding="utf-8").splitlines()
+    assert seen == ["1 a1b"] * len(lines)
+
+
+async def test_a_redirect_through_a_link_cannot_leave_the_executor_folder(
+    tmp_path, monkeypatch, executor, touka_landlock_requirement
+):
+    """從文字看不出是連結的寫入：Landlock 擋下，外面的檔不變."""
+    wiring = await _executor_wiring(monkeypatch, executor, tmp_path)
+    _readonly_wiring(monkeypatch, wiring, touka_landlock_requirement)
+    (wiring.drive / "link").symlink_to(wiring.dirs.outside)
+    result = await _run_reviewed(
+        monkeypatch, "echo x > link/keep.txt; echo x > link/new.txt; echo ok > ok.txt"
+    )
+    assert (wiring.drive / "ok.txt").read_text(encoding="utf-8") == "ok\n", result
+    assert (wiring.dirs.outside / "keep.txt").read_text(encoding="utf-8") == "keep\n"
+    assert not (wiring.dirs.outside / "new.txt").exists()
+
+
+async def test_a_reviewed_redirect_after_the_hour_is_refused_in_the_executor(
+    tmp_path, monkeypatch, executor, touka_landlock_requirement
+):
+    wiring = await _executor_wiring(monkeypatch, executor, tmp_path)
+    _readonly_wiring(monkeypatch, wiring, touka_landlock_requirement)
+    result = await _run_reviewed(monkeypatch, "echo x > late.txt", idle=3600)
+    assert "[EXIT_CODE" not in result
+    assert json.loads(result)["reason"] == "presence_lapsed"
+    assert not (wiring.drive / "late.txt").exists()
 
 
 async def test_soul_delete_wipe_empties_its_executor_home(tmp_path, monkeypatch, executor):

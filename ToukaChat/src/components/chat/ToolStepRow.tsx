@@ -245,7 +245,9 @@ export function ToolStepRow({ step, notes, card, readOnly = false }: ToolStepRow
       {!readOnly && step.approval && (displayStatus === 'awaiting' || step.approval.decision) && (
         <ToolApprovalCard step={step} />
       )}
-      {!readOnly && step.interaction && <McpInteractionCard step={step} />}
+      {!readOnly && step.interaction && (displayStatus === 'awaiting' || step.interaction.decision) && (
+        <McpInteractionCard step={step} />
+      )}
 
       {isOpen && !!step.result && (
         <div className="mt-1 border rounded-lg border-border bg-muted/50 max-h-64 overflow-y-auto custom-scrollbar">

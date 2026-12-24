@@ -162,6 +162,7 @@ export const MessageItem = React.memo(({
   // 「繼續」（ADR-0367）：群聊、舊家、送出中都不給按；伺服器在交易裡再驗一次
   const mayContinue = !!handleContinue && !groupChat && !readOnly && !isSending;
   const interrupted = msg.role === 'assistant' && msg.interrupted === true;
+  const saysStopped = msg.notices?.some(notice => notice.kind === 'interrupted');  // 心跳、SNS 被停時的小提示
 
   const branchSwitcher = !readOnly && hasSiblings
     ? <BranchSwitcher siblings={siblings} index={currentBranchIdx} onSwitch={handleSwitchMessage} /> : null;
@@ -292,6 +293,9 @@ export const MessageItem = React.memo(({
               {msg.role === 'assistant' && msg.generationFailed && !interrupted && (
                 <GenerationFailedNotice messageId={msg.id} failure={msg.progress?.[GENERATION_FAILURE_KIND]} />
               )}
+              {msg.role === 'assistant' && msg.generationStopped && !streamingReply && !saysStopped && (
+                <p className="text-sm text-muted-foreground">{t('chat.message_item.generation_stopped')}</p>
+              )}
               {msg.role === 'assistant' && msg.deliveryFailed === true && (
                 <DeliveryFailedNotice platform={msg.deliveryPlatform} />
               )}
@@ -299,7 +303,7 @@ export const MessageItem = React.memo(({
                 <ProviderWaitNotice wait={msg.progress?.[PROVIDER_WAIT_KIND]} />
               )}
               {msg.role === 'assistant' && msg.progress && (
-                <AgentActivityStrip progress={msg.progress} />
+                <AgentActivityStrip progress={msg.progress} ended={msg.generationStopped || msg.generationFailed} />
               )}
               {!timeline && msg.role === 'assistant' && msg.steps && msg.steps.length > 0 && (
                 <ToolStepTracker steps={msg.steps} notes={stepNotes} />

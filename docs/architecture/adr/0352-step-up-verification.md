@@ -1,6 +1,7 @@
 # ADR-0352：本人驗證（step-up）
 
 - 狀態：🚧 實作中（PR 1a 後端核心、1b 通行密鑰與還原比對與管理員重設、2a 套到每個端點；PR 2c 隔離外的執行、2b 前端）
+- 修訂（2026-12-24，[ADR-0378](0378-project-folder-on-the-users-computer.md) 決定 9）：存專案什麼時候要當下驗證，改看是哪一種改動；讀不到那一列就拒絕，不當作新建。
 - 日期：2026-12-09
 - 決策者：維護者（總覽板第 191 項回「191 1到7照建議 8丙③④，③④要拿掉…」，第 1 題用 08:09 改過的版本「兩種都做，但是多一個兩個都關掉的選項，讓使用者自己決定要不要開這個功能」，2026-12-09 08:39）
 - 相關：[ADR-0334](0334-refresh-session-per-device.md)（每處一張續期卡）、[ADR-0336](0336-logout-here-or-everywhere.md)（只登出這一處、登出所有地方）、[ADR-0337](0337-trust-only-touka-web-pages.md)（`verify_origin`）、[ADR-0239](0239-authorization-gateway-and-execution-broker.md)（授權閘道）、[ADR-0312](0312-local-helper-for-host-files.md)（本機小幫手）
@@ -40,10 +41,10 @@ Owner 要讓靈魂在自己的電腦上跑指令（host-exec 計畫，第 191 �
 9. **帳號之間**（`check_global_change`）：有任何人登記了，影響別人或所有人的管理動作，執行的人類（Bearer 的使用者；admin 用 `X-Agent-ID` 代打時仍是 admin 自己）自己也要登記；找不到執行者一律拒絕。沒有人登記時照舊。
    - 管理員對使用者的寫入：`POST /admin/users`、`PATCH`／`DELETE /admin/users/{id}`，在同一次原子寫入裡判斷。只擋「改登記了的人」不夠：沒登記的管理員能建一個新管理員，或替沒登記的人升權、改密碼，再替那個帳號登記，就成了登記了的管理員。
    - 還原（`POST /system/restore/run`）、下載備份（`POST /system/backups/{f}/download`：備份裡有認證金鑰與 users.json，拿到就能偽造登入卡、解開別人的 TOTP）。
-   - 寫 `.env`：`/admin/setup/apply` 的每個欄位、`POST /admin/setup/embedding/switch`（換嵌入模型）、`POST /config/env`（那裡存認證金鑰；寫新值或寫空字串都會讓重啟後換金鑰）。寫 `.env` 的地方用 `git grep -n "set_key\|_merge_env_text"` 盤點，其餘只有自己產生的十六進位金鑰（`persist_generated_secret(s)`）、還原，與啟動時 `.env` 不存在才從 `.env.example` 複製（`core/bootstrap.py`）。
+   - 寫 `.env`：`/admin/setup/apply` 的每個欄位、`POST /admin/setup/embedding/switch`（換嵌入模型）、`POST /config/env`（那裡存認證金鑰；寫新值或寫空字串都會讓重啟後換金鑰）。寫 `.env` 的地方用 `git grep -n "set_key\|merge_env_text"` 盤點，其餘只有自己產生的十六進位金鑰（`persist_generated_secret(s)`）、還原，與啟動時 `.env` 不存在才從 `.env.example` 複製（`core/bootstrap.py`）。
    - 寫進 `.env` 的鍵與值（`utils/env_line.py`，三個入口都在請求模型擋、回 422，寫入的函式再擋一次）：`.env` 有兩個讀者，Proxy 的 python-dotenv 與 Docker compose 的 compose-go，讀法不同。不然能在 `dispatch_token` 這類欄位夾帶一行 `TOUKA_AUTH_SECRET=`，繞過上面的判斷。
      - 鍵只收一般的變數名稱。
-     - 值不能有 `str.splitlines` 會切的任何字元或 NUL（Unicode 的行分隔在之後重寫 `.env` 時會變成真的換行），也不能以引號開頭（不加引號寫入時，compose-go 讀完那段引號就接著讀下一條設定）；也要寫得成 UTF-8（孤立的代理字元會讓設定頁寫到一半出錯、留下空的 `.env`）。
+     - 值不能有 `str.splitlines` 會切的任何字元或 NUL（Unicode 的行分隔在之後重寫 `.env` 時會變成真的換行），也不能以引號開頭（不加引號寫入時，compose-go 讀完那段引號就接著讀下一條設定）；也要寫得成 UTF-8（孤立的代理字元會讓設定頁寫到一半出錯、留下空的 `.env`）。2026-12-24 起也不能有 `$`（compose 會展開 `$名稱`，python-dotenv 只展開 `${名稱}`）或空白後面的 `#`（當成註解，後半段會被切掉），也不能以 `# ` 開頭（整段是註解）；已存的值不動。
      - 嵌入模型只收模型名稱（`名稱` 或 `擁有者/名稱`，字母、數字、`.`、`_`、`-`）：換模型用 `set_key` 預設的單引號寫，兩邊對引號裡反斜線的讀法不同。
    - 之後「會影響本機執行的設定」也用 `check_global_change`。原本只擋目標的 `may_manage_user`／`check_may_manage` 已移除。
 10. **還原**：還原整份蓋回 users.json，已登出或被撤銷的那處會連同驗證時間一起回來。
@@ -97,7 +98,7 @@ Owner 12/10 回「201 甲」（PR 2 拆 2a 後端、2b 前端）、「203 甲」
 28. **要看內容才知道的四個端點**（`UPGRADES_IN_ENDPOINT`；表裡 `ACTION`，端點裡用 `authorization_gateway.require_fresh_now` 升級：先查來源、再套第 27 點、最後才作廢票）：
    - 存檔把對話的模式往上切（Manual < Auto < YOLO；對話還不存在時當作 Manual）。
    - 設定快照真的套用（`dry_run` 只預覽，照 `ACTION`）。
-   - 新建專案或改 `root_path`（在 `binding_lock` 裡對照當下那一列；讀不到那一列當作新建）。
+   - 新建專案、換資料夾（含改到使用者電腦上、改回來）、多加一個電腦上的資料夾（ADR-0378；在 `binding_lock` 裡對照當下那一列，讀不到就拒絕）。拿掉一個、換主要的不用。
    - 帶 `isolation_ack`（同意降低隔離，可能是不隔離直接跑）重啟 MCP。
    新入口 `POST /ui/sessions/{id}/manual`（`NONE`）：把對話切回 Manual，沒驗證也能做；和存檔同一條路（同一把鎖、交易內重驗權限），不收前端的版本，本來就是 Manual 不寫，回新版本讓前端接著整份存檔。
 29. **其他後端項目**：

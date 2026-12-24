@@ -23,10 +23,18 @@ from src.routers import local_bridge as router_module
 from src.services.identity_router import get_verified_identity
 from src.services.local_bridge import OPEN_DECISION_SECONDS, LocalBridge
 from src.services.local_bridge_pairing import LocalPairingStore
+from src.services.local_folder_souls import folder_key
 from src.services.local_runs import LocalRuns
 from src.utils.local_bridge_signing import sign_open_request, sign_revoke, text_fingerprint
 
-from tests.support.local_turn import LEASE, ended_row, lease_seen, run_report, run_row
+from tests.support.local_turn import (
+    LEASE,
+    ended_row,
+    lease_seen,
+    run_report,
+    run_row,
+    swap_bridge,
+)
 
 ADMIN = AgentIdentity.for_role("Owner", "admin", is_human=True)
 POLL = {"protocol": PROTOCOL_VERSION, "helper_version": "1.0", "helper_nonce": "N" * 22}
@@ -37,8 +45,7 @@ HEADER = "X-Touka-Local-Token"
 def wired(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> Iterator[LocalBridge]:
     bridge = LocalBridge()
     store = LocalPairingStore(path=tmp_path / "pairing.json")
-    monkeypatch.setattr(router_module, "get_local_bridge", lambda: bridge)
-    monkeypatch.setattr(router_module, "get_local_pairing_store", lambda: store)
+    swap_bridge(monkeypatch, bridge=bridge, store=store)
     monkeypatch.setattr(router_module, "POLL_HOLD_SECONDS", 0)
     runs = LocalRuns(lambda: bridge)
     monkeypatch.setattr(router_module, "get_local_runs", lambda: runs)
@@ -842,7 +849,7 @@ def test_the_person_and_the_key_come_from_one_read(
     second = first.model_copy(update={"decision_key": bytes(range(1, 33)).hex()})
     channel = "shifting-store-channel"
     store = _ShiftingStore([first, second], channel)
-    monkeypatch.setattr(router_module, "get_local_pairing_store", lambda: store)
+    swap_bridge(monkeypatch, store=store)
     _poll(client, channel)
     _response, job = _open_and_answer(client, channel, {"status": "refused", "code": "not_opened"})
     decision = job["decision"]
@@ -864,6 +871,8 @@ REPORT_URL = "/v1/local-bridge/folder-report"
 FOLDERS_URL = "/v1/local-bridge/folders"
 # 路徑不以磁碟代號開頭（PATH_LITERAL_SSOT）；只要夠特別，搜得到有沒有進日誌
 REPORTED_PATH = "Someone/Private Notes 2026"
+# 誰能用哪個（ADR-0376）在 ``test_local_folder_souls_router.py``
+NOBODY_PICKED = {"remembered": [], "choices": [], "souls_unreadable": False}
 
 
 def _folder_report(**changes: Any) -> dict[str, Any]:
@@ -937,7 +946,7 @@ def test_the_owner_sees_the_reported_folders(client: TestClient) -> None:
         "exposed": False,
         "folders": None,
         "omitted": 0,
-    }
+    } | NOBODY_PICKED
     response = _send_report(client, token, _folder_report())
     assert response.status_code == 200
     assert response.json() == {"ok": True}
@@ -953,10 +962,12 @@ def test_the_owner_sees_the_reported_folders(client: TestClient) -> None:
                 "writable": True,
                 "usable": True,
                 "executable": False,
+                "id": folder_key(REPORTED_PATH),
+                "souls": [],
             }
         ],
         "omitted": 0,
-    }
+    } | NOBODY_PICKED
 
 
 def test_a_new_pairing_forgets_the_reported_folders(client: TestClient) -> None:
@@ -1160,6 +1171,7 @@ def test_a_revoke_is_stamped_and_updates_the_shown_list(client: TestClient) -> N
         "name": "Notes",
         "removed": None,
         "writable": False,
+        "souls_kept": False,
     }
     listed = client.get(FOLDERS_URL).json()
     assert listed["folders"] == [
@@ -1169,6 +1181,8 @@ def test_a_revoke_is_stamped_and_updates_the_shown_list(client: TestClient) -> N
             "writable": False,
             "usable": True,
             "executable": False,
+            "id": folder_key(REPORTED_PATH),
+            "souls": [],
         }
     ]
     # 縮小之前就在路上的舊回報晚到，不會把清單蓋回去
@@ -1314,6 +1328,7 @@ def test_helper_answers_to_a_revoke_are_mapped(
         "name": None,
         "removed": None,
         "writable": None,
+        "souls_kept": False,
     }
     assert client.get(FOLDERS_URL).json()["folders"][0]["writable"] is True
 

@@ -104,6 +104,8 @@ def test_authorize_auth_mode(requested: str, is_admin: bool, owns_agent: bool, e
 
 
 # ── 動態 shell 寫法（ADR-0246 決定 4：只有人能核准的那一半）─────────────────────────
+# 認得的範圍不變。執行器裡、可放寬的一輪，看得懂的改交審查員（ADR-0375）：哪些看得懂在
+# test_dynamic_shell_security.py，政策在 test_dynamic_shell_policy_security.py。
 
 
 @pytest.mark.parametrize(

@@ -24,7 +24,7 @@ ADR-0107（自助清空個人資料）已將「使用者自助資料匯出（GDP
 SRP 抽出於 auth.py 外。`create_encrypted_export()`：async 收集 → `run_in_threadpool` 建明文 ZIP（檔案以 `zf.write` 由磁碟串流，不整檔入記憶體）→ 信號量下 `encrypt_backup_zip` → **明文暫存即刪（即使加密失敗）**。完全不寫入/修改任何既有資料（含 agent/soul），符合常駐約束。
 
 ### D3 — 匯出範圍（「完整」定義；含/排除明確化）
-**含**：`profile.json`（脫敏**白名單**——顯式列舉可攜欄位，將來新欄位不會意外洩漏）、頭像、`conversations.json`（僅本人自有 agent）、`projects.json`（僅本人擁有）、每個自有 agent 的 `facts.json`（語意記憶）與 `files/`（個人硬碟）、`manifest.json` + `README.txt`（GDPR 知情）。（2026-12-16 起多 `review_grants.json`：審查員從本人說過的話記下的授權，含已撤銷的出處，[ADR-0357](0357-sent-message-records.md)。）
+**含**：`profile.json`（脫敏**白名單**——顯式列舉可攜欄位，將來新欄位不會意外洩漏）、頭像、`conversations.json`（僅本人自有 agent）、`projects.json`（僅本人擁有；2026-12-24 起，資料夾在本人電腦上的專案帶資料夾名稱，[ADR-0378](0378-project-folder-on-the-users-computer.md)）、每個自有 agent 的 `facts.json`（語意記憶）與 `files/`（個人硬碟）、`manifest.json` + `README.txt`（GDPR 知情）。（2026-12-16 起多 `review_grants.json`：審查員從本人說過的話記下的授權，含已撤銷的出處，[ADR-0357](0357-sent-message-records.md)。）
 **排除**（README/manifest 載明理由）：帳號機密（密碼雜湊／所有 token/JTI——安全，非可攜個資）、vector 嵌入（衍生、非人類可讀；其來源 facts 已含）、agent 人格設定 soul/system-prompt（系統配置）、全域系統設定（非個人資料）。
 
 ### D4 — 跨子系統：ToukaMemory 新增唯讀 `export_facts` 動作

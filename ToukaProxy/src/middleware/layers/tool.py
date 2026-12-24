@@ -22,6 +22,7 @@ from src.services.autonomy import autonomy_service
 from src.services.local_bridge import get_local_bridge
 from src.services.local_bridge_pairing import get_local_pairing_store
 from src.services.local_execution import local_availability
+from src.services.local_folder_access import files_state
 from src.services.mission_conversation import (
     BOARD_NOT_READ_NOTE,
     ConversationLookupError,
@@ -55,9 +56,13 @@ from src.utils.isolation_policy import LOCAL_TERMINAL_TOOL
 from src.utils.local_bridge_gate import (
     AVAILABILITY_NO_FOLDER,
     AVAILABILITY_NO_LEASE,
+    AVAILABILITY_NOT_CHOSEN,
     AVAILABILITY_OFFERED,
     AVAILABILITY_OFFLINE,
     AVAILABILITY_OLD_HELPER,
+    AVAILABILITY_PROGRAMS_ONLY,
+    AVAILABILITY_SEE_HELPER,
+    AVAILABILITY_SHARED_SOUL,
     local_files_availability,
 )
 from src.utils.mcp_request_identity import (
@@ -93,6 +98,23 @@ UNAVAILABLE_TOOLS_HEADING: Final = (
     "以下工具這一輪暫時用不到，不是權限問題——請勿呼叫、也不要聲稱已執行；需要時照原因提醒使用者："
 )
 LOCAL_HELPER_OFFLINE_REASON: Final = "使用者電腦上的本機小幫手沒開；需要時請使用者打開小幫手"
+# 真的不准（對方看得到這個靈魂的對話），所以列在政策限制那一種
+SHARED_SOUL_REASON: Final = (
+    "這個靈魂還有別的擁有者，所以不能用使用者的電腦；"
+    "使用者要用時，請他換一個只有自己擁有的靈魂"
+)
+FOLDER_NOT_CHOSEN_REASON: Final = (
+    "使用者開放的資料夾都還沒有給這個靈魂用；"
+    "需要時請使用者到「設定 → 本機小幫手」，在資料夾那一列按「選靈魂」勾它"
+)
+PROGRAM_FOLDER_NOT_CHOSEN_REASON: Final = (
+    "可以跑程式的資料夾還沒有給這個靈魂用；需要時請使用者到「設定 → 本機小幫手」，"
+    "在標著「可以跑程式」的那一列按「選靈魂」勾它"
+)
+SEE_HELPER_REASON: Final = (
+    "使用者電腦上的資料夾現在用不到（暫停中，或小幫手沒能列出來）；"
+    "需要時請使用者看小幫手主視窗寫的原因"
+)
 # 在使用者電腦上跑程式（ADR-0353 PR 6a）：配對的本人才看得到原因
 _LOCAL_RUN_REASONS: Final = {
     AVAILABILITY_OLD_HELPER: "使用者的本機小幫手版本太舊，還不能跑程式；需要時請使用者更新小幫手",
@@ -101,8 +123,28 @@ _LOCAL_RUN_REASONS: Final = {
         "需要時請使用者在電腦右下角的小幫手圖示按右鍵，選「開始租約」"
     ),
     AVAILABILITY_NO_FOLDER: "本機小幫手還沒有可以跑程式的資料夾；需要時請使用者去開放一個",
+    AVAILABILITY_NOT_CHOSEN: PROGRAM_FOLDER_NOT_CHOSEN_REASON,
+    AVAILABILITY_SEE_HELPER: SEE_HELPER_REASON,
+    AVAILABILITY_SHARED_SOUL: SHARED_SOUL_REASON,
+}
+_LOCAL_FILES_REASONS: Final = {
+    AVAILABILITY_OFFLINE: LOCAL_HELPER_OFFLINE_REASON,
+    AVAILABILITY_NO_FOLDER: (
+        "使用者還沒有在本機小幫手開放資料夾；"
+        "需要時請使用者到「設定 → 本機小幫手」開放一個，並勾這個靈魂"
+    ),
+    AVAILABILITY_NOT_CHOSEN: FOLDER_NOT_CHOSEN_REASON,
+    AVAILABILITY_SEE_HELPER: SEE_HELPER_REASON,
+    AVAILABILITY_PROGRAMS_ONLY: (
+        "給這個靈魂用的資料夾都是可以跑程式的，這個工具看不到；裡面的檔案用 local_terminal 看"
+    ),
+    AVAILABILITY_SHARED_SOUL: SHARED_SOUL_REASON,
 }
 _LOCAL_TOOLS: Final = frozenset({"local_files", LOCAL_TERMINAL_TOOL})
+# 等一下也不會好的，要人去改
+_NEEDS_A_CHANGE: Final = frozenset(
+    {SHARED_SOUL_REASON, FOLDER_NOT_CHOSEN_REASON, PROGRAM_FOLDER_NOT_CHOSEN_REASON}
+)
 
 
 def _local_tool_state(
@@ -125,9 +167,18 @@ def _local_tool_state(
         pairing=get_local_pairing_store().current(),
         online=get_local_bridge().online,
         has_other_owner=has_another_owner,
+        folders=files_state,
     )
-    offline = state == AVAILABILITY_OFFLINE and ticked
-    return state == AVAILABILITY_OFFERED, LOCAL_HELPER_OFFLINE_REASON if offline else ""
+    reason = _LOCAL_FILES_REASONS.get(state, "")
+    return state == AVAILABILITY_OFFERED, reason if ticked else ""
+
+
+def _denied_for_now(tool_name: str, reason: str) -> dict[str, str]:
+    """這一輪用不到的一筆；等一下也不會好的（別的擁有者、沒有選它）不標成暫時用不到."""
+    entry = {"tool": tool_name, "reason": reason}
+    if reason in _NEEDS_A_CHANGE:
+        return entry
+    return entry | {"kind": DENIAL_KIND_UNAVAILABLE}
 
 
 def _schema_names(schemas: Any) -> frozenset[str]:
@@ -318,13 +369,7 @@ class ToolLayer(ProxyLayer):
 
              # 政策和角色都放行才說是暫時用不到：否則叫人打開小幫手也沒用
              if not_now:
-                 denied_tools.append(
-                     {
-                         "tool": tool_name,
-                         "reason": not_now,
-                         "kind": DENIAL_KIND_UNAVAILABLE,
-                     }
-                 )
+                 denied_tools.append(_denied_for_now(tool_name, not_now))
                  builtin_filtered = True
                  continue
 

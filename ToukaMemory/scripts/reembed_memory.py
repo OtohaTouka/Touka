@@ -10,7 +10,8 @@
 沒給 ``--model`` 時用設定的嵌入模型（環境或設定檔的 ``EMBEDDING_MODEL``，都沒有用內建預設），
 開跑先印出用哪個、從哪來；給了和設定不同的照跑、印警告（ADR-0315）。``--agents`` 可指定 agent。
 Docker 裡用 ``docker compose exec`` 跑時讀的是容器建立時的環境；要用目前設定檔的值，請用
-``docker compose run --rm``。
+``docker compose run --rm``。環境變數另外給了模型時兩種都讀到環境的，而有設 ``TOUKA_ENV_FILE`` 的
+Touka 用 ``.env`` 的（ADR-0151 修訂）：請用 ``--model`` 給側欄警告裡的「現在設定的模型」。
 """
 import argparse
 import sys
@@ -49,7 +50,8 @@ def main() -> None:
     print(f"[*] model = {model}  (from: {source})")
     if configured is not None:
         print(f"[WARN] --model 和設定的嵌入模型（{configured}）不同：重建後 Touka 會提示這些記憶")
-        print("       用的是別的模型、語意搜尋用不到，直到設定改成同一個模型。")
+        print("       用的是別的模型、語意搜尋用不到，直到設定改成同一個模型。有設 TOUKA_ENV_FILE")
+        print("       而且 .env 寫的就是 --model 這個時，Touka 用的是 .env 的，不用理會這個警告。")
     print(f"[*] vault = {args.vault}")
     try:
         factual = open_factual_store_for_reembed(args.vault)

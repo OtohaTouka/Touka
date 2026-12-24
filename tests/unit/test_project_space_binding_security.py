@@ -39,6 +39,7 @@ from src.utils.async_db import get_async_db, get_project_root_path, init_db_asyn
 from src.utils.touka_dirs import PROTECTED_LOCATION, SCAN_LIMIT
 
 from tests.helpers.bare_request import bare_request
+from tests.support.project_places import point_at_computer
 
 USER = AgentIdentity.for_role(agent_id="bindUser", role="Base", is_human=True, capabilities=[])
 OTHER = AgentIdentity.for_role(agent_id="bindOther", role="Base", is_human=True, capabilities=[])
@@ -94,6 +95,7 @@ async def space(tmp_path, monkeypatch) -> _Space:
     yield _Space(workspace, anchor, wipes)
     async with get_async_db() as db:
         await db.execute("DELETE FROM projects WHERE id LIKE 'bind-%'")
+        await db.execute("DELETE FROM project_local_folders WHERE project_id LIKE 'bind-%'")
         await db.commit()
 
 
@@ -200,6 +202,107 @@ async def test_a_project_created_while_waiting_for_the_lock_is_not_taken_over(
     assert _code(raised.value) == ErrorCode.AUTH_PERMISSION_DENIED.value
     assert await get_project_root_path("bind-a") == mine
     assert space.wipes.calls == []
+
+
+# --- 指到電腦上之後，原本的資料夾（ADR-0378） ------------------------------------------------
+
+
+@pytest.mark.parametrize("second", [USER, OTHER, ADMIN])
+async def test_a_folder_left_for_the_computer_stays_taken(space, monkeypatch, second):
+    """檔案還留在裡面：別的專案（含主人自己另開的）不能登記它，也不會清到它的 HOME."""
+    root = space.folder("repo")
+    await _save("bind-a", root)
+    await point_at_computer(monkeypatch, "bind-a", USER)
+    space.wipes.calls.clear()
+    exc = await _refused("bind-b", root, second)
+    assert _code(exc) == ErrorCode.PROJECT_FOLDER_TAKEN.value
+    assert exc.detail["reason"] == "left_for_computer"  # 清單上找不到是誰，要說得出來
+    assert space.wipes.calls == []
+
+
+async def test_coming_back_to_the_folder_in_touka_wipes_its_home_again(space, monkeypatch):
+    root = space.folder("repo")
+    await _save("bind-a", root)
+    await point_at_computer(monkeypatch, "bind-a", USER)
+    space.wipes.calls.clear()
+    place = await ui_sessions.get_project_place("bind-a", USER)
+    model = ProjectModel(
+        id="bind-a", name="a", root_path=root, place={"seen": place.seen, "to": "touka"}
+    )
+    await ui_sessions.save_project(model, bare_request(), identity=USER)
+    assert [name for name, _path in space.wipes.calls] == ["repo"]
+    assert await get_project_root_path("bind-a") == root
+
+
+@pytest.mark.parametrize("how", ["delete", "account"])
+async def test_deleting_a_project_on_the_computer_wipes_the_home_it_left(space, monkeypatch, how):
+    root = space.folder("repo")
+    await _save("bind-a", root)
+    await point_at_computer(monkeypatch, "bind-a", USER)
+    space.wipes.calls.clear()
+    if how == "delete":
+        await ui_sessions.delete_project("bind-a", identity=USER)
+    else:
+        assert await project_binding.clear_owned_projects(USER.agent_id) == 1
+    assert [name for name, _path in space.wipes.calls] == ["repo"]
+    await _save("bind-b", root, OTHER)  # 之後就能登記
+
+
+async def test_a_project_gone_while_the_home_is_wiped_is_not_brought_back(space):
+    """清 HOME 最長 60 秒：那段時間專案被刪掉，寫入前再看一次，不會建回來."""
+    await _save("bind-a", space.folder("repo"))
+
+    async def _deleted() -> None:
+        async with get_async_db() as db:
+            await db.execute("DELETE FROM projects WHERE id = 'bind-a'")
+            await db.commit()
+
+    space.wipes.during = _deleted
+    exc = await _refused("bind-a", space.folder("other"))
+    assert _code(exc) == ErrorCode.PROJECT_PLACE_CHANGED.value
+    assert await get_project_root_path("bind-a") is None
+
+
+async def test_the_project_an_older_version_let_in_still_works(space, monkeypatch):
+    """舊版不知道那個資料夾還算別人的，讓它登記過：升級回來，它照樣能改名、下載."""
+    root = space.folder("repo")
+    await _save("bind-a", root)
+    await point_at_computer(monkeypatch, "bind-a", USER)
+    await _insert("bind-b", root, OTHER.agent_id)
+    space.wipes.calls.clear()
+    await _save("bind-b", root, OTHER)
+    assert await project_binding.owns_folder("bind-b", await project_binding.project_scope(root))
+    assert space.wipes.calls == []
+
+
+async def test_two_places_back_to_the_folder_it_still_has_keeps_its_home(space, monkeypatch):
+    """兩邊都有值、選回登記著的那一個：一直是它的，沒有別人用過，HOME 不清."""
+    root = space.folder("repo")
+    await _save("bind-a", root)
+    await point_at_computer(monkeypatch, "bind-a", USER)
+    async with get_async_db() as db:  # 退回舊版時填的
+        await db.execute("UPDATE projects SET root_path = ? WHERE id = 'bind-a'", (root,))
+        await db.commit()
+    space.wipes.calls.clear()
+    place = {"seen": (await ui_sessions.get_project_place("bind-a", USER)).seen, "to": "touka"}
+    model = ProjectModel(id="bind-a", name="a", root_path=root, place=place)
+    await ui_sessions.save_project(model, bare_request(), identity=USER)
+    assert await get_project_root_path("bind-a") == root and space.wipes.calls == []
+
+
+async def test_projects_that_cannot_be_read_are_not_cleared(space, monkeypatch):
+    """清自己的資料：讀不到有哪些專案就不刪，不然還在跑的指令沒有人停.
+
+    帳號已經刪掉的（``account_gone``）照樣刪列，見 ``test_admin_rbac.py``。
+    """
+    root = space.folder("repo")
+    await _save("bind-a", root)
+    with monkeypatch.context() as patch:
+        unreadable = AsyncMock(side_effect=OSError)
+        patch.setattr(project_binding.project_folders_db, "listed_rows", unreadable)
+        with pytest.raises(OSError):
+            await project_binding.clear_owned_projects(USER.agent_id)
+    assert await get_project_root_path("bind-a") == root
 
 
 # --- 一資料夾一專案 -------------------------------------------------------------------------

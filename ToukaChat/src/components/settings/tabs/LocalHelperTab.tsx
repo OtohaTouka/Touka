@@ -1,4 +1,4 @@
-import { Fragment, useState } from "react";
+import { Fragment, useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { HardDrive } from "lucide-react";
 import { toast } from "sonner";
@@ -28,14 +28,19 @@ export function LocalHelperTab() {
     const { status, failed, code, busy, createPairing, revokePairing } = useLocalHelper();
     const [pending, setPending] = useState<PendingAction>(null);
     const [refresh, setRefresh] = useState(0);
+    const reread = useCallback(() => setRefresh((value) => value + 1), []);
     const connected = status !== null && status.paired && status.online;
-    const folders = useLocalHelperFolders(connected, refresh);
+    const folders = useLocalHelperFolders(status?.paired === true, refresh);
+    // 「裝好之後」的第二步：開放好、也選了靈魂才算做完
     const programFolder =
-        folders.kind === "loaded" && (folders.data.folders ?? []).some((folder) => folder.executable && folder.usable);
+        connected &&
+        folders.kind === "loaded" &&
+        (folders.data.folders ?? []).some((folder) => folder.executable && folder.usable && folder.souls.length > 0);
 
     const run = async (action: () => Promise<boolean>) => {
         setPending(null);
-        if (!(await action())) toast.error(t("settings.local_helper_tab.action_failed"));
+        if (await action()) reread(); // 換成自己配對之後，之前說過「不是你」的名單要重讀
+        else toast.error(t("settings.local_helper_tab.action_failed"));
     };
 
     const copyCode = async () => {
@@ -131,8 +136,8 @@ export function LocalHelperTab() {
                         {connected && !status.runs_programs && (
                             <p className="text-sm text-muted-foreground">{t("settings.local_helper_tab.cannot_run")}</p>
                         )}
-                        <LocalHelperFolders status={status} folders={folders} onChanged={() => setRefresh((value) => value + 1)} />
-                        <LocalHelperOpenFolder status={status} />
+                        <LocalHelperFolders key={`folders-${code}`} status={status} folders={folders} onChanged={reread} />
+                        <LocalHelperOpenFolder status={status} onOpened={reread} />
                     </div>
                 )
             )}

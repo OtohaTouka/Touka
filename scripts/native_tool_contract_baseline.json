@@ -3826,24 +3826,10 @@
       }
     },
     "ToukaProxy/src/tools/builtin/local_helper.py": {
-      "propose_result_note": {
+      "_denied": {
         "parameters": [
-          "decided_by"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
-      "_not_offered": {
-        "parameters": [],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
-      "decision_signer": {
-        "parameters": [
-          "preview",
-          "key"
+          "message",
+          "reason"
         ],
         "kwargs": null,
         "reads": [],
@@ -3855,6 +3841,15 @@
           "emit",
           "call_id",
           "hint"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "decision_signer": {
+        "parameters": [
+          "preview",
+          "key"
         ],
         "kwargs": null,
         "reads": [],
@@ -3919,6 +3914,14 @@
             "reason"
           ]
         ],
+        "dynamic": []
+      },
+      "propose_result_note": {
+        "parameters": [
+          "decided_by"
+        ],
+        "kwargs": null,
+        "reads": [],
         "dynamic": []
       }
     },
@@ -4628,6 +4631,7 @@
           "call_id",
           "context",
           "approved_by",
+          "away_permit_id",
           "tool_preview",
           "local_call",
           "tool_images"
@@ -4761,7 +4765,9 @@
         ],
         "kwargs": "kwargs",
         "reads": [],
-        "dynamic": []
+        "dynamic": [
+          "Name(id='kept', ctx=Load())"
+        ]
       },
       "verb_insert": {
         "parameters": [
@@ -4772,7 +4778,9 @@
         ],
         "kwargs": "kwargs",
         "reads": [],
-        "dynamic": []
+        "dynamic": [
+          "Name(id='kept', ctx=Load())"
+        ]
       },
       "verb_undo": {
         "parameters": [
@@ -4869,6 +4877,24 @@
         ],
         "kwargs": null,
         "reads": [],
+        "dynamic": []
+      },
+      "_where_kept": {
+        "parameters": [
+          "scope",
+          "kwargs"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "kwargs",
+            "_ctx"
+          ],
+          [
+            "kwargs",
+            "session_id"
+          ]
+        ],
         "dynamic": []
       }
     },
@@ -5328,6 +5354,15 @@
           ]
         ],
         "dynamic": []
+      },
+      "_not_checked_reply": {
+        "parameters": [
+          "task_id",
+          "review_status"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
       }
     },
     "ToukaProxy/src/tools/project_tools.py": {
@@ -5338,6 +5373,10 @@
         ],
         "kwargs": "kwargs",
         "reads": [
+          [
+            "kwargs",
+            "_ctx"
+          ],
           [
             "kwargs",
             "identity"
@@ -5357,6 +5396,10 @@
           [
             "kwargs",
             "query"
+          ],
+          [
+            "kwargs",
+            "session_id"
           ]
         ],
         "dynamic": [
@@ -6374,7 +6417,9 @@
           "command",
           "ctx",
           "now",
-          "strategy"
+          "strategy",
+          "covered",
+          "void"
         ],
         "kwargs": null,
         "reads": [],
@@ -6398,6 +6443,10 @@
           [
             "kwargs",
             "_approved_by"
+          ],
+          [
+            "kwargs",
+            "_away_permit_id"
           ],
           [
             "kwargs",

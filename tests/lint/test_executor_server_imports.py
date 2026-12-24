@@ -97,6 +97,13 @@ def test_every_imported_project_module_is_in_the_code_file_list() -> None:
                 assert module.replace(".", "/") + ".py" in listed, module
 
 
+def test_the_packages_on_the_way_to_the_server_import_nothing() -> None:
+    """``python -m`` 會先跑沿路每一層 ``__init__.py``：那裡匯入的東西也會進執行器容器。"""
+    for package in (PROXY / "src", PROXY / "src" / "services", ISOLATION):
+        tree = ast.parse((package / "__init__.py").read_text(encoding="utf-8"))
+        assert _imported_modules(tree) == [], package.name
+
+
 def test_the_server_does_import_the_broker() -> None:
     """正向對照：掃描真的看得到伺服器的專案匯入（掃描壞掉時這裡會紅）。"""
     tree = ast.parse(FILES[0].read_text(encoding="utf-8"))

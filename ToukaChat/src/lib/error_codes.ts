@@ -368,6 +368,24 @@ export const ERRORS = {
     msg: "This conversation already has a reply running; wait for it to finish or stop it, then try again",
     i18n: "error.session.turn_running"
   },
+  AWAY_PERMIT_NOT_ALLOWED: {
+    id: 1236,
+    status: 403,
+    msg: "This account cannot open an away permit right now",
+    i18n: "error.away_permit.not_allowed"
+  },
+  AWAY_PERMIT_NOT_USABLE: {
+    id: 1237,
+    status: 409,
+    msg: "An away permit cannot be used for this conversation right now",
+    i18n: "error.away_permit.not_usable"
+  },
+  AWAY_PERMIT_OVER_MAXIMUM: {
+    id: 1238,
+    status: 422,
+    msg: "The amount is more than this account may use",
+    i18n: "error.away_permit.over_maximum"
+  },
   SESSION_OLD_HOME_NOT_DELETABLE: {
     id: 1224,
     status: 409,
@@ -433,6 +451,18 @@ export const ERRORS = {
     status: 409,
     msg: "讀不了這個專案的 git（沒有 git、格式不支援、git 資料在專案外、太大或讀太久）",
     i18n: "error.project.git_unsupported"
+  },
+  PROJECT_ON_COMPUTER: {
+    id: 1239,
+    status: 409,
+    msg: "這個專案的資料夾在使用者的電腦上，Touka 裡看不到",
+    i18n: "error.project.on_computer"
+  },
+  PROJECT_PLACE_CHANGED: {
+    id: 1315,
+    status: 409,
+    msg: "這個專案的資料夾已經改過，請重新整理",
+    i18n: "error.project.place_changed"
   },
   TERMINAL_APPROVAL_NOT_FOUND: {
     id: 1208,
@@ -913,6 +943,24 @@ export const ERRORS = {
     status: 409,
     msg: "小幫手的配對已經換過，請貼新的配對碼",
     i18n: "error.local_helper.pairing_changed"
+  },
+  LOCAL_HELPER_SOULS_NOT_SAVED: {
+    id: 7010,
+    status: 503,
+    msg: "哪些靈魂能用這個資料夾沒有存成，請再試一次",
+    i18n: "error.local_helper.souls_not_saved"
+  },
+  LOCAL_HELPER_FOLDER_NOT_LISTED: {
+    id: 7011,
+    status: 409,
+    msg: "這個資料夾現在不在小幫手開放的清單上",
+    i18n: "error.local_helper.folder_not_listed"
+  },
+  LOCAL_HELPER_SOUL_NOT_ALLOWED: {
+    id: 7012,
+    status: 409,
+    msg: "這個靈魂不能用你的電腦：已經不在了，或還有別的擁有者",
+    i18n: "error.local_helper.soul_not_allowed"
   },
   DEV_CHANNEL_INVALID_TOKEN: {
     id: 8001,

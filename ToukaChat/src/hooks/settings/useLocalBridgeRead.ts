@@ -4,7 +4,7 @@ import { LOCAL_HELPER_REFRESH_MS } from './useLocalHelper';
 
 const FORBIDDEN = 403;
 /** 這麼久沒有回來就當沒收到：不一直顯示舊的，按鈕也不一直停用。 */
-const TIMEOUT_MS = 30_000;
+export const LOCAL_BRIDGE_TIMEOUT_MS = 30_000;
 
 type BridgeRequest = (signal: AbortSignal) => Promise<Response>;
 
@@ -16,7 +16,7 @@ export type LocalBridgeRead<T> =
 
 async function readOnce<T>(request: BridgeRequest): Promise<LocalBridgeRead<T>> {
     try {
-        const res = await request(AbortSignal.timeout(TIMEOUT_MS));
+        const res = await request(AbortSignal.timeout(LOCAL_BRIDGE_TIMEOUT_MS));
         if (res.status === FORBIDDEN) return { kind: 'denied' };
         return res.ok ? { kind: 'loaded', data: (await res.json()) as T } : { kind: 'failed' };
     } catch (err) {
@@ -29,6 +29,7 @@ async function readOnce<T>(request: BridgeRequest): Promise<LocalBridgeRead<T>> 
  * 定時讀一樣只給配對的人看的東西（開放名單、租約、在跑的程式）：只放在這裡的記憶體，不寫進瀏覽器
  * 儲存。不是配對的人就停止讀取，不每 10 秒記一次錯。``refresh`` 變了就馬上再讀一次。
  * ``request`` 要寫在元件外面：每次都是同一個函式，才不會一直重讀。
+ * 每次讀完都是新的一份，內容一樣也是：畫面靠它知道重讀好了，才讓人再改。
  */
 export function useLocalBridgeRead<T>(
     request: BridgeRequest,
@@ -66,7 +67,7 @@ export function useLocalBridgeRead<T>(
 /** 送一個要求；被拒或沒收到回覆都是 ``null``，那時畫面要說「不確定」。 */
 export async function askLocalBridge<T>(request: BridgeRequest): Promise<T | null> {
     try {
-        const res = await request(AbortSignal.timeout(TIMEOUT_MS));
+        const res = await request(AbortSignal.timeout(LOCAL_BRIDGE_TIMEOUT_MS));
         return res.ok ? ((await res.json()) as T) : null;
     } catch (err) {
         logSSOTError(err, 'askLocalBridge');

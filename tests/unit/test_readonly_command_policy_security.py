@@ -146,7 +146,8 @@ def test_relaxation_needs_the_relaxable_turn_key_itself():
 @pytest.mark.parametrize(
     ("command", "kind"), [("grep -rn eval .", "eval"), ("echo %PATH%", "variable")]
 )
-def test_auto_dynamic_shell_stays_human_only_when_relaxed(command: str, kind: str):
+def test_the_readonly_switch_alone_does_not_relax_dynamic_shell(command: str, kind: str):
+    """只開這個開關時照舊；動態 shell 另有開關（test_dynamic_shell_policy_security.py）。"""
     decision = _decide(command)
     assert (decision.effect, decision.metadata.get("human_only")) == ("HUMAN_ONLY", kind)
 

@@ -1,5 +1,5 @@
 import path from "node:path";
-import type { ApprovalStatsResponse, AutonomyConfig, McpServerStatus, SessionActivity } from "@/lib/types";
+import type { ApprovalStatsResponse, AutonomyConfig, AwayPermitStatus, McpServerStatus, SessionActivity, WaitingListResponse } from "@/lib/types";
 import {
   API_ORIGIN,
   ENV_EMAIL,
@@ -115,14 +115,21 @@ export async function setChatHome(token: string, sessionId: string, agentId: str
   await call("POST", "/v1/ui/sessions/set_home", token, { session_id: sessionId, agent_id: agentId, is_home: true });
 }
 
-/** 根目錄放沙盒裡（`folder` 是沙盒裡的資料夾名）：相對路徑會落到後端的工作目錄。 */
+/** 換工作區的位置（只有管理員），回傳原本的；用完要換回去，後端是整批案例共用的。 */
+export async function switchWorkspace(adminToken: string, root: string): Promise<string> {
+  const before = await call<{ workspace_root: string }>("GET", "/v1/ui/settings/workspace", adminToken);
+  await call("POST", "/v1/ui/settings/workspace", adminToken, { workspace_root: root });
+  return before.workspace_root;
+}
+
+/** 根目錄放沙盒裡（`folder` 是沙盒裡的資料夾名，或另外建的暫存資料夾的完整路徑）：相對路徑會落到後端的工作目錄。 */
 export async function createProject(token: string, id: string, name: string, folder = "e2e-real-project"): Promise<void> {
   const sandboxRoot = process.env[ENV_SANDBOX_ROOT];
   if (!sandboxRoot) throw new Error(`${ENV_SANDBOX_ROOT} is not set`);
   await call("POST", "/v1/ui/projects/save", token, {
     id,
     name,
-    root_path: path.join(sandboxRoot, folder),
+    root_path: path.resolve(sandboxRoot, folder),
     description: "實際驗證用",
   });
 }
@@ -154,6 +161,21 @@ export async function hooksEnabled(token: string): Promise<boolean> {
 export async function setTurnCap(token: string, cap: { enabled: boolean; max_cost_usd: number }): Promise<void> {
   const current = await call<object>("GET", "/v1/autonomy", token);
   await call("POST", "/v1/autonomy", token, { ...current, turn_cap: cap });
+}
+
+/** 離開許可的開關與名單（ADR-0374）；整份設定讀回來只換這一段。 */
+export async function setAwayPermit(token: string, config: NonNullable<AutonomyConfig["away_permit"]>): Promise<void> {
+  const current = await call<object>("GET", "/v1/autonomy", token);
+  await call("POST", "/v1/autonomy", token, { ...current, away_permit: config });
+}
+
+/** 這段對話能不能開離開許可，和目前或上一張（ADR-0374）。 */
+export function awayPermit(token: string, sessionId: string): Promise<AwayPermitStatus> {
+  return call("GET", `/v1/ui/sessions/${encodeURIComponent(sessionId)}/away-permit`, token);
+}
+
+export async function waitingItems(token: string, sessionId: string): Promise<WaitingListResponse["items"]> {
+  return (await call<WaitingListResponse>("GET", `/v1/ui/sessions/${encodeURIComponent(sessionId)}/waiting`, token)).items;
 }
 
 export async function setSlidingWindow(token: string, config: object): Promise<void> {

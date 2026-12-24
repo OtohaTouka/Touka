@@ -105,7 +105,7 @@ describe('SkillSelector', () => {
     updateSession: mockUpdateSession, getSession: vi.fn(), getPersistence: vi.fn(),
     beginProducer: vi.fn(), completeProducer: vi.fn(), scopeKey: 'test',
     recheckSession: vi.fn(), retrySaveSession: vi.fn(), canRetrySave: vi.fn(), canAdoptStored: vi.fn(), adoptStoredSession: vi.fn(), prepareResume: vi.fn(),
-    listLoaded: true, discoverSession: vi.fn(), applySavedHome: vi.fn(),
+    listLoaded: true, discoverSession: vi.fn(), pullStoredSession: vi.fn(), applySavedHome: vi.fn(),
   });
 
   beforeEach(() => {

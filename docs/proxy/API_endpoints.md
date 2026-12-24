@@ -2,7 +2,7 @@
 /
 **版本**: 1.0.0  
 **最後更新**: 2026年6月1日  
-**更新說明**: 新增 Touka 原生創建引擎端點 `/v1/creation/{skill,mcp,scaffold}`（Owner/admin，ADR-0069）。前次：Skill 系統遷移至 Anthropic 標準 SKILL.md 目錄格式（ADR-0066）+ ToukaDispatch `auto_invoke` 自動召喚（ADR-0067）。
+**更新說明**: 新增 Touka 原生創建引擎端點 `/v1/creation/{skill,mcp,scaffold}`（管理員，ADR-0069、ADR-0377）。前次：Skill 系統遷移至 Anthropic 標準 SKILL.md 目錄格式（ADR-0066）+ ToukaDispatch `auto_invoke` 自動召喚（ADR-0067）。
 
 > 📌 **重要提示**：記憶系統工具（`memory_tools`, `vault_tools`, `project_tools`）已下沉至 ToukaMemory 模組，並依 ADR-0116 採**整合模式單一部署**，由 Proxy 同行程掛載。Proxy 扮演薄路由；工具內部的 `get_resource_proxy()` 只回傳注入的真實 `ResourceManager`，取不到即 fail-loud，不提供獨立 MCP 模式或自動 I/O fallback。更多詳情見 [記憶系統介面合約](../architecture/MEMORY_INTERFACE.md)。
 
@@ -38,6 +38,7 @@
 ### 專案管理 (UI Projects) ⭐
 - `GET /ui/projects/list` - 列出所有專案
 - `POST /ui/projects/save` - 建立或同步新專案 (ProjectModel)
+- `GET /ui/projects/{project_id}/place` - 專案的資料夾在哪裡、改它時要送回的比對碼（只有專案主人，ADR-0378）
 - `DELETE /ui/projects/{project_id}` - 刪除專案標記
 - `GET /ui/projects/{project_id}/overview` - 取得專案概觀 (審計、參與者、相關對話)
 - `GET /ui/projects/{project_id}/files` - 取得專案檔案樹 (支援 4 層遞迴)
@@ -54,7 +55,7 @@
 - `POST /v1/skills` - 建立或更新技能
 - `DELETE /v1/skills/{skill_id}` - 刪除技能（`is_system` 受保護）
 - `GET /v1/skills/{skill_id}/export` - 打包技能為 `.skill`（ZIP）下載 ⭐ *ADR-0066*
-- `POST /v1/skills/install` - 由 URL 安裝 `.skill`（Owner/admin，SSRF 白名單 + zip-bomb 防護）⭐ *ADR-0066*
+- `POST /v1/skills/install` - 由 URL 安裝 `.skill`（管理員，SSRF 白名單 + zip-bomb 防護）⭐ *ADR-0066*
 - `GET /v1/permissions` - 獲取當前分級權限設定 (SSOT)
 - `POST /v1/permissions` - 更新分級權限設定
 - `GET /v1/identity` - 獲取身分與能力映射 (Identity Map SSOT)
@@ -66,9 +67,9 @@
 - `GET /v1/hooks/active` - 有沒有啟用中的 hook 會收到對話內容，只回布林值（任何已登入身分）⭐ *ADR-0292*
 
 ### 創建引擎 (Creation Engine) ⭐ *ADR-0069*
-- `POST /v1/creation/skill` - 創建 skill（Owner/admin；走 VALIDATE→SMOKE→COMMIT→EVAL 流水線）
-- `POST /v1/creation/mcp` - 註冊 MCP server（Owner/admin）
-- `POST /v1/creation/scaffold` - 決定性生成 FastMCP server stub（Owner/admin；可選 `activate` 直接餵入創建流水線）
+- `POST /v1/creation/skill` - 創建 skill（管理員；走 VALIDATE→SMOKE→COMMIT→EVAL 流水線）
+- `POST /v1/creation/mcp` - 註冊 MCP server（管理員）
+- `POST /v1/creation/scaffold` - 決定性生成 FastMCP server stub（管理員；可選 `activate` 直接餵入創建流水線）
 > 驗證/SMOKE 失敗回 **200 + `errors[]`**（產物未上線，不報 500）；無 token→401、錯角色→403、多餘欄位（`extra=forbid`）→422。CREATE 不覆寫既有 id。
 
 ### 可觀測性 (Observability)
@@ -113,6 +114,7 @@
   "updatedAt": 171XXXXX
 }
 ```
+`place`（選填）：資料夾在 Touka 裡或使用者的電腦上，欄位與什麼時候要帶見 `docs/architecture/PROXY_INTERFACE.md`「改專案的資料夾在哪裡」（ADR-0378）。
 
 ---
 

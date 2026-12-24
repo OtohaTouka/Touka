@@ -35,7 +35,7 @@ from src.utils.local_bridge_signing import key_id, sign_hello, sign_poll
 from src.utils.local_bridge_token import hash_token
 from touka_local.protocol import SIGNATURE_HEADER, error_name
 
-from tests.support.local_turn import lease_seen, run_report
+from tests.support.local_turn import lease_seen, run_report, swap_bridge
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -62,8 +62,7 @@ OLD_HELPER = "0.8.1"
 def wired(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> Iterator[LocalPairingStore]:
     bridge = LocalBridge()
     store = LocalPairingStore(path=tmp_path / "pairing.json")
-    monkeypatch.setattr(router_module, "get_local_bridge", lambda: bridge)
-    monkeypatch.setattr(router_module, "get_local_pairing_store", lambda: store)
+    swap_bridge(monkeypatch, bridge=bridge, store=store)
     monkeypatch.setattr(router_module, "POLL_HOLD_SECONDS", 0)
     # 預設配對的人帳號能用；要看別的情況的測試再換掉
     monkeypatch.setattr(router_module, "read_paired_account", lambda _human: MARK)

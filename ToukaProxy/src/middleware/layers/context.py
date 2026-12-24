@@ -17,6 +17,7 @@ from src.services.mission_status import (
     task_reason,
     task_status_parts,
 )
+from src.services.project_place import PROJECT_ELSEWHERE, place_of, told_to_soul
 from src.services.project_rules_context import open_project_rules
 from src.services.prompt_blocks import (
     ALL_BLOCK_TAGS,
@@ -56,8 +57,15 @@ async def _commands_start_in_project(project_id: str) -> bool:
     return structural_scope(Path(translated), configured_projects_root()).kind == "ok"
 
 
-async def _project_context(project_id: str) -> str:
-    """專案說明；專用空間的專案多一句指令從這裡開始、用相對路徑、被擋時直接拒絕."""
+async def _project_context(project_id: str, ctx: PipelineContext) -> str:
+    """專案說明；專用空間的專案多一句指令從這裡開始、用相對路徑、被擋時直接拒絕.
+
+    資料夾在使用者電腦上（或讀不到在哪裡）時換一種說法，並且記進 ctx 給後面的 ToolLayer。
+    """
+    place = await place_of(project_id)
+    ctx[PROJECT_ELSEWHERE] = place.refusal is not None
+    if (elsewhere := told_to_soul(place, ctx.get("human_principal_id"))) is not None:
+        return elsewhere
     text = await get_project_context(project_id)
     if text and await _commands_start_in_project(project_id):
         return text + COMMANDS_START_HERE
@@ -161,7 +169,8 @@ class ContextLayer(ProxyLayer):
         project_id = getattr(request, "project_id", None)
         if project_id and ctx.get("project_authorized"):
             # 專案名稱與路徑來自使用者設定，先跳脫系統標籤字元（ADR-0316）
-            project_ctx = neutralize_tags(await _project_context(project_id) or "", ALL_BLOCK_TAGS)
+            described = await _project_context(project_id, ctx)
+            project_ctx = neutralize_tags(described or "", ALL_BLOCK_TAGS)
             rules = await open_project_rules(project_id, ctx)  # 專案自己的 AGENTS.md
             safe_ctx = "\n".join(filter(None, [project_ctx, rules]))
             if safe_ctx:

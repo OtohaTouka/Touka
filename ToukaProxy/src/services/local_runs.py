@@ -29,6 +29,7 @@ from src.services.local_bridge import (
     CODE_BAD_RESULT,
     get_local_bridge,
 )
+from src.services.local_folder_access import FolderPass
 from src.services.running_commands import running_commands
 from src.services.stream_buffer_service import stream_buffer_service
 from src.utils.presence import TURN_STREAM_ID
@@ -90,6 +91,7 @@ class LocalRun:
     lease: str
     generation: int | None
     until: float
+    may_use: FolderPass  # 靈魂還能不能用那個資料夾
     id: str = ""
     entry: RunningCommand | None = None  # 停止名單上的那一筆
     finished: bool = False
@@ -112,6 +114,18 @@ class LocalRun:
     def by_person(self) -> bool:
         """人在小幫手停掉的；分不出是誰停的就當成是人."""
         return self.unseen or self.why == STOPPED_IN_HELPER
+
+
+@dataclass(frozen=True)
+class FolderGone:
+    """設定頁剛從哪個資料夾拿掉了誰；名稱照小幫手視窗上顯示的."""
+
+    folders: frozenset[str]  # 小寫；改過開放名稱時舊的、新的都算
+    souls: frozenset[str]
+
+    def shows(self, folder: str, soul: str) -> bool:
+        """回報裡的這一個是不是."""
+        return folder.casefold() in self.folders and soul in self.souls
 
 
 @dataclass(frozen=True)
@@ -219,7 +233,15 @@ class LocalRuns:
     # --- 誰的 ---
 
     def begin(
-        self, job: str, *, person: str, mark: str, lease: str, owner: CommandOwner, ctx: Any
+        self,
+        job: str,
+        *,
+        person: str,
+        mark: str,
+        lease: str,
+        owner: CommandOwner,
+        may_use: FolderPass,
+        ctx: Any,
     ) -> LocalRun | None:
         """Touka 答應開始的那一刻登記，並跟著這一輪；記不下回 ``None``，就不能開始."""
         if not self._make_room():
@@ -234,6 +256,7 @@ class LocalRuns:
             lease=lease,
             generation=bridge.generation,
             until=self._clock() + bridge.lease_seconds_left(),
+            may_use=may_use,
         )
         self._runs[job] = run
         run.entry = running_commands.add(owner)
@@ -469,6 +492,7 @@ class LocalRuns:
             lease="",
             generation=generation,
             until=0,
+            may_use=FolderPass(person, "", ()),
         )
         if self._make_room():
             self._runs.setdefault(ident, run)  # 別人的紀錄剛好是這個編號：不蓋掉
@@ -482,11 +506,7 @@ class LocalRuns:
         run = self._known(ident, *owner) or self._unknown(ident, *owner)
         # 到 ``human_refused`` 記下這一輪之前都沒有 await：同時要送出的指令才不會搶先
         run.said_no = True
-        if run.finished and not run.stopped and run.answered:
-            run.stopping = None  # 上次沒送成就放棄了，或只是 Touka 以為它停了：再送一次
-        if not run.lease and not run.stopped:  # 不認得的：每按一次都重新算一分鐘
-            run.finished, run.until = False, self._clock() + STOP_UNKNOWN_SECONDS
-        tried = self.stop_soon(run)
+        tried = self._stop_again(run)
         turn = stream_buffer_service.active_stream_id(run.session_id)
         if turn is not None and self.take_person_stop(run):
             await human_refused(run.session_id, turn)
@@ -495,6 +515,39 @@ class LocalRuns:
         if not run.stopped:
             return "asked"
         return "gone" if run.gone else "stopped"
+
+    def _stop_again(self, run: LocalRun) -> asyncio.Event:
+        """人要它停：以前放棄過、以為停了的也再送."""
+        if run.finished and not run.stopped and run.answered:
+            run.stopping = None  # 上次沒送成就放棄了，或只是 Touka 以為它停了：再送
+        if (run.finished or not run.lease) and not run.stopped:  # 每按一次都重新算一分鐘
+            run.finished, run.until = False, self._clock() + STOP_UNKNOWN_SECONDS
+        return self.stop_soon(run)
+
+    async def stop_refused(self, person: str, generation: int, gone: FolderGone) -> int:
+        """名單上拿掉了靈魂：停掉它在那個資料夾裡跑的，回還沒確認停下來的有幾個（背景照樣送）.
+
+        也看小幫手回報的：Touka 重開過就不認得了。回報不能信，所以只拿來多停，不拿來少停。
+        """
+        runs = [
+            run
+            for run in self._runs.values()
+            if (run.person, run.generation) == (person, generation)
+            and not self._over(run)
+            and not run.may_use()
+        ]
+        for row in self._bridge().run_list().running or []:
+            known = self._known(row.job, person, generation) or self._known(
+                row.run, person, generation
+            )
+            if known is None and gone.shows(row.folder, row.soul):
+                runs.append(self._unknown(row.run, person, generation))
+            elif known is not None and self._over(known) and not known.may_use():
+                runs.append(known)  # Touka 以為它停了，小幫手說還在跑
+        tried = [self._stop_again(run).wait() for run in runs]
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(asyncio.gather(*tried), PAGE_STOP_WAIT_SECONDS)
+        return sum(not run.stopped for run in runs)
 
     # --- 人停掉的 ---
 

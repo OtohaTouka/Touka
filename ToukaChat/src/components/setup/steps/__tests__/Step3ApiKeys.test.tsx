@@ -15,7 +15,10 @@ vi.mock('@/lib/connections', () => ({
   getActiveProxyUrl: vi.fn(() => 'http://localhost:8000'),
   fetchTouka: vi.fn(),
 }));
-vi.mock('@/lib/error_handler', () => ({ logSSOTError: vi.fn() }));
+vi.mock('@/lib/error_handler', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/error_handler')>()),
+  logSSOTError: vi.fn(),
+}));
 
 const status: SetupStatus = {
   dispatch_token_is_default: false,
@@ -66,6 +69,23 @@ describe('Step3ApiKeys 精靈金鑰輸入（永不回填＋不吞失敗）', () 
     fireEvent.change(pwds[1], { target: { value: 'sk-openai' } });
     fireEvent.click(screen.getByRole('button'));
     expect(await screen.findByText('沒有權限')).toBeInTheDocument();
+    expect(onNext).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    // FastAPI 擋下請求時 detail 是清單，裡面還有送出的金鑰：直接放上畫面會整頁空白
+    ['值被擋下', [{ type: 'value_error', loc: ['body', 'settings'], msg: 'Value error', input: { OPENAI_API_KEY: 'sk-secret # x' } }],
+      '值不能有 $、空白後面的 #、換行，也不能用引號或「# 」開頭，所以沒有存檔。'],
+    ['後端的結構化錯誤', { code: 'SYSTEM_ERROR', message: '系統發生錯誤' }, '系統發生錯誤'],
+    ['沒有說明', undefined, '金鑰儲存失敗'],
+  ])('%s：畫面說得出原因、不前進、不顯示金鑰', async (_name, detail, expected) => {
+    (fetchTouka as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: false, json: () => Promise.resolve({ detail }) });
+    const onNext = vi.fn();
+    render(<Step3ApiKeys status={status} onNext={onNext} />);
+    fireEvent.change(document.querySelectorAll('input[type="password"]')[1], { target: { value: 'sk-secret # x' } });
+    fireEvent.click(screen.getByRole('button'));
+    expect(await screen.findByText(expected)).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain('sk-secret');
     expect(onNext).not.toHaveBeenCalled();
   });
 

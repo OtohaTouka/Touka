@@ -1,4 +1,4 @@
-"""「等你回來」清單（D4a-1，ADR-0374）：你離開之後被擋下的動作記一列，只有對話主人看得到.
+"""「等你回來」清單（D4a-1、D4b，ADR-0374）：你離開之後被擋下的動作記一列，只有對話主人看得到、清得掉.
 
 清單只記錄，不改任何判斷：每條都同時核對工具沒有跑、模型看到的拒絕和沒有清單時一樣。降級靠把
 這一輪時鐘的最後一次操作往回撥。全部沙盒：SQLite 在 tmp_path，審查員模型、隔離層級、MCP 與
@@ -20,11 +20,11 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from src.models.advertised_tools import AdvertisedTools
 from src.models.identity import AgentIdentity
-from src.models.local_bridge import LocalJobResult
+from src.models.local_bridge import LocalFolderEntry, LocalJobResult
 from src.models.policy import PolicyDecision
 from src.routers import ui_interjections as interjection_mod
 from src.routers import waiting_list as waiting_router
-from src.services import approval_flow, waiting_list
+from src.services import approval_flow, local_folder_access, waiting_list
 from src.services import tool_executor as executor_module
 from src.services.approval_service import approval_service
 from src.services.auto_reviewer import AutoReviewer, BreakerScope, ReviewOutcome
@@ -353,6 +353,8 @@ def local_files(monkeypatch):
     monkeypatch.setattr(local_helper, "get_local_bridge", lambda: bridge)
     monkeypatch.setattr(local_helper, "get_local_pairing_store", lambda: paired)
     monkeypatch.setattr(local_helper, "has_another_owner", lambda *_who: False)
+    games = LocalFolderEntry(name="Games", path="Disk/Games", writable=True, usable=True)
+    monkeypatch.setattr(local_folder_access, "folders_for", lambda *_who: [games])
     monkeypatch.setattr(executor_module.tool_previews, "tool_preview", AsyncMock(return_value=None))
     return submit
 
@@ -754,6 +756,23 @@ async def _get(identity: AgentIdentity | None, session_id: str = _SESSION) -> An
         return await client.get(f"/v1/ui/sessions/{session_id}/waiting")
 
 
+async def _clear(
+    identity: AgentIdentity | None, through_id: object, session_id: str = _SESSION, **headers: str
+) -> Any:
+    params = {} if through_id is None else {"through_id": through_id}
+    async with _client(identity) as client:
+        url = f"/v1/ui/sessions/{session_id}/waiting"
+        return await client.delete(url, params=params, headers=headers)
+
+
+async def _listed(*commands: str) -> list[int]:
+    """照順序各記一筆；回資料庫裡現在的編號，舊的在前."""
+    ctx = {"resumable_stream": True, **_away()}
+    for command in commands:
+        await waiting_list.note(ctx, tool="bash", args={"command": command}, code="human_only")
+    return [row["id"] for row in await _rows()]
+
+
 async def test_the_owner_reads_the_list_newest_first():
     ctx = {"resumable_stream": True, **_away()}
     for command, code in (("first", "presence_lapsed"), ("second", "human_only")):
@@ -775,7 +794,7 @@ async def test_an_empty_list_is_fine():
     assert (response.status_code, response.json()) == (200, {"items": []})
 
 
-@pytest.mark.parametrize(
+_NOT_THE_OWNER = pytest.mark.parametrize(
     "caller",
     [
         ADMIN,
@@ -798,6 +817,9 @@ async def test_an_empty_list_is_fine():
         "nobody",
     ],
 )
+
+
+@_NOT_THE_OWNER
 async def test_nobody_else_reads_it(caller):
     ctx = {"resumable_stream": True, **_away()}
     await waiting_list.note(ctx, tool="bash", args={"command": "mine"}, code="human_only")
@@ -806,16 +828,61 @@ async def test_nobody_else_reads_it(caller):
     assert "mine" not in response.text
 
 
+async def test_the_owner_clears_what_was_seen(caplog):
+    """看過的清掉；看完之後才被擋下的留著，再按一次也算成功."""
+    seen = (await _listed("first", "second"))[-1]
+    await _listed("came in later")
+    response = await _clear(HUMAN, seen)
+    assert (response.status_code, response.json()) == (200, {"status": "success"})
+    assert f"AUDIT: {HUMAN.agent_id} cleared 2 waiting entries of conversation chat" in caplog.text
+    left = [item["preview"] for item in (await _get(HUMAN)).json()["items"]]
+    assert left == ["came in later"]
+    assert (await _clear(HUMAN, seen)).status_code == 200
+    assert len(await _rows()) == 1
+
+
+@_NOT_THE_OWNER
+async def test_nobody_else_clears_the_list(caller):
+    (only,) = await _listed("mine")
+    response = await _clear(caller, only)
+    assert response.status_code == 403
+    assert len(await _rows()) == 1
+
+
+async def test_clearing_needs_the_same_site_and_a_real_number():
+    (only,) = await _listed("mine")
+    assert (await _clear(HUMAN, only, origin="https://evil.example")).status_code == 403
+    for through_id in (None, 0, -1, 2**63, "all"):  # 2**63：SQLite 放不下的數
+        response = await _clear(HUMAN, through_id)
+        assert response.status_code == 422, through_id
+        assert "VALIDATION_ERROR" in response.text
+    assert len(await _rows()) == 1
+    assert (await _clear(HUMAN, 2**63 - 1)).status_code == 200
+
+
+async def test_clearing_while_the_database_is_busy_has_its_code():
+    (only,) = await _listed("mine")
+    async with _database_held():
+        started = time.monotonic()
+        response = await _clear(HUMAN, only)
+        assert time.monotonic() - started < 3.5  # SQLite 預設等 5 秒
+    assert response.status_code == 500
+    assert "SESSION_SAVE_FAILED" in response.text
+    assert len(await _rows()) == 1
+
+
 async def test_a_conversation_without_an_owner_belongs_to_nobody():
     assert await async_db.session_service.upsert_session(
         "ownerless", "t", {"messages": {}}, identity=A
     )
     assert (await _get(HUMAN, "ownerless")).status_code == 403
     assert (await _get(ADMIN, "ownerless")).status_code == 403
+    assert (await _clear(HUMAN, 1, "ownerless")).status_code == 403
 
 
 async def test_a_conversation_that_does_not_exist_is_not_found():
     assert (await _get(HUMAN, "nope")).status_code == 404
+    assert (await _clear(HUMAN, 1, "nope")).status_code == 404
 
 
 async def test_a_busy_database_still_shows_the_list(caplog):
@@ -849,6 +916,6 @@ async def test_the_list_is_refused_while_a_restore_is_pending(tmp_path, monkeypa
     marker = tmp_path / "restore-mark"
     marker.touch()
     monkeypatch.setattr(async_db, "get_restore_pending_path", lambda: marker)
-    response = await _get(HUMAN)
-    assert response.status_code == 409
-    assert "SYSTEM_RESTORE_IN_PROGRESS" in response.text
+    for response in (await _get(HUMAN), await _clear(HUMAN, 1)):
+        assert response.status_code == 409
+        assert "SYSTEM_RESTORE_IN_PROGRESS" in response.text

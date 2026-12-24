@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -43,6 +43,7 @@ class IntentSource(StrEnum):
     CHAT = "chat"  # 對話：最後 3 則人類訊息
     HEARTBEAT = "heartbeat_init_prompt"  # 心跳：排程寫的 init_prompt（已消毒）
     RETRIGGER = "retrigger_last_human"  # UI 重跑：最後一則人類節點
+    AWAY_PERMIT = "away_permit"  # 離開許可：主人開許可時寫的目標，這一輪原本的原意在 parent
     SUBAGENT = "subagent"  # 子代理：沒有人類訊息，人類原意在 parent（派工目標是代理人轉述，不收）
 
 
@@ -229,6 +230,17 @@ def retrigger_intent(linear_messages: Any) -> UserIntent:
     texts = _human_texts(linear_messages, (PULSE_NUDGE_PREFIX, SYSTEM_NUDGE_PREFIX))
     last = [body for body in (_heartbeat_prompt_body(t) for t in texts[-1:]) if body]
     return UserIntent(IntentSource.RETRIGGER, tuple(last))
+
+
+def away_permit_intent(goal: str, parent: Any, said: Sequence[str] = ()) -> UserIntent:
+    """離開許可：主人離開前寫的目標，再帶這段對話最近 3 則人的話（ADR-0374；則數照禁令 64）。
+
+    ``said`` 是這一輪進行中插的話：原意在開頭就算好了，不接上去就看不到「不要做」。
+    """
+    spoken = [_truncate(text) for one in said if (text := _human_text(one, _CHAT_EXCLUDED))]
+    before = parent if isinstance(parent, UserIntent) else UserIntent(IntentSource.CHAT, ())
+    words = replace(before, messages=(*before.messages, *spoken)[-INTENT_MAX_MESSAGES:])
+    return UserIntent(IntentSource.AWAY_PERMIT, (_truncate(goal),), words)
 
 
 def subagent_intent(parent: Any) -> UserIntent:

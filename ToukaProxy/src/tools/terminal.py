@@ -34,7 +34,11 @@ from memory_server.utils.no_follow import LINK_REFUSED_MESSAGE, LinkRefusedError
 from memory_server.utils.zone_paths import HandoffKind, ZonePath, ZoneSegmentError
 from src.models.identity import AgentIdentity  # noqa: TC001, TC002
 from src.services import destructive_ops, tool_errors, waiting_list
-from src.services.approval_flow import presence_lapsed_error, window_unshowable
+from src.services.approval_flow import (
+    human_only_unavailable_error,
+    presence_lapsed_error,
+    window_unshowable,
+)
 from src.services.approval_stats import approval_stats, skip_for
 from src.services.autonomy import autonomy_service
 from src.services.command_notices import (
@@ -64,7 +68,12 @@ from src.services.isolation.agent_command import (
     prepare_command,
     take_grant,
 )
-from src.services.isolation.policy import session_project_id, session_project_root
+from src.services.isolation.policy import (
+    away_rules,
+    project_error,
+    session_project_id,
+    session_project_root,
+)
 from src.services.isolation.runners import (
     ISOLATION_UNAVAILABLE,
     IsolationUnavailableError,
@@ -90,6 +99,7 @@ from src.services.running_commands import (
     RunningCommand,
     running_commands,
 )
+from src.services.turn_spend import follow_permit, turn_spend
 from src.tools.execution_context import APPROVED_BY_AUTO_REVIEWER
 from src.utils import approval_window
 from src.utils import command_output_file as cof
@@ -107,8 +117,10 @@ from src.utils.command_safety import (
     has_chaining_metacharacters,
     shell_note,
 )
+from src.utils.dynamic_shell import DYNAMIC_SHELL_REVIEW
 from src.utils.isolation_policy import IsolationLevel
 from src.utils.presence import (
+    AWAY_PERMIT_COMMAND,
     PARENT_IDENTITY,
     PARENT_PRESENCE_LAPSED,
     PARENT_TURN_ENDED,
@@ -118,6 +130,7 @@ from src.utils.presence import (
     blocked_call_suggestion,
     commands_attended,
     commands_lapsed,
+    effective_auth_level,
     is_subagent_run,
     no_human_followup,
     relaxable_turn,
@@ -145,7 +158,8 @@ def _classify_command_strategy(
     """終端指令政策（SSOT：``permission_service.classify_command``，含 C5 升級）。
 
     ``isolation`` 是這次執行取回的 grant 層級；沒給才退回代理人層級（全域預設）。
-    ``relaxation`` 是這裡當下算的放寬值（ADR-0371），只有這一輪與開關兩個鍵。
+    ``relaxation`` 是這裡當下算的放寬值（ADR-0371）：這一輪、照不照離開許可（ADR-0374）與
+    兩個開關（ADR-0375）。
     """
     return permission_service.classify_command(
         command, identity, auth_level, isolation=isolation, relaxation=relaxation
@@ -1182,17 +1196,43 @@ def _refused_at_start(
     return _too_many_running(owner) if background else None
 
 
-async def _policy_refusal(command: str, ctx: Any, now: float, strategy: str) -> str:
+async def _policy_refusal(
+    command: str, ctx: Any, now: float, strategy: str, *, covered: bool, void: bool
+) -> str:
     """政策沒放行、也沒有人或審查員核准時的拒絕.
 
     已降級的說降級，不說是危險指令（ADR-0366）：層級變 none、YOLO 封頂成 Auto 後要審查員卻沒審過，
     或執行器放行只看不改的指令之後、到這裡之前剛好降級，變回要送審（ADR-0371）。因為降級才拒絕的
-    記進「等你回來」清單（ADR-0374）。
+    記進「等你回來」清單（ADR-0374）。``void``＝照離開許可審過、那次核准不算數了：再叫一次就會重審，
+    到時候才記；錢剛好花完的這一輪接著就停，不會再叫，所以當下就記。``covered``＝許可照舊算數：變成
+    只有人能核准（剛好關掉 ADR-0375 的開關）就這樣說、這樣記，不說是因為離開。
     """
-    if strategy != "DENY" and commands_lapsed(ctx, now):
+    lapsed = strategy != "DENY" and commands_lapsed(ctx, now)
+    human_only = covered and strategy == "HUMAN_ONLY"
+    if lapsed and void:
+        await follow_permit(ctx)  # 審查時可能換了一張：和主迴圈一樣先重查，才知道這一輪停不停
+    if lapsed and (not void or turn_spend(ctx).reached()):
         await waiting_list.note(
-            ctx, tool="execute_command", code=PRESENCE_LAPSED, args={"command": command}
+            ctx,
+            tool="execute_command",
+            code="human_only" if human_only else PRESENCE_LAPSED,
+            args={"command": command},
         )
+    if strategy != "DENY" and void:
+        return tool_errors.build_tool_error(
+            tool_errors.PERMISSION_DENIED,
+            "Command was not run: after it was reviewed, the user came back, or the permit to work "
+            f"while they are away changed or could not be read, so the review is void: {command}",
+            suggestion="Call it again if it is still needed; it will be checked again.",
+            reason="review_void",
+        )
+    if human_only:
+        return human_only_unavailable_error(
+            "execute_command",
+            "A setting changed after the review, and now only a human can approve this command",
+            suggestion=blocked_call_suggestion(ctx),
+        )
+    if lapsed:
         return _lapsed(command, ctx)
     return tool_errors.build_tool_error(
         tool_errors.PERMISSION_DENIED,
@@ -1259,15 +1299,27 @@ async def execute_command(
     )
     project_id = await session_project_id(ctx, session_id)
     project_root = await session_project_root(ctx, session_id)
+    # 讀完才問：讀到一半才變成別人的專案、才指到電腦上，或剛才那一次讀不到，都不會改在個人空間跑
+    # （ADR-0377、0378）
+    if refused := await project_error(ctx, session_id, found=(project_id, project_root)):
+        return refused
     owner = call_owner(identity, ctx, session_id, project_id, project_root, since)
     # 在場在執行當下重算（ADR-0366）：降級後專用空間的層級變 none，政策當下記下的 grant 也一樣
+    # 離開許可（ADR-0374）：只有照「現在這一張」審過、之後主人沒回來過的指令算數
+    away = await away_rules(ctx, project_root, get_current_epoch())
     now = get_current_epoch()
-    scope = await command_scope(identity, project_root, grant, attended=commands_attended(ctx, now))
+    permit_id = kwargs.get("_away_permit_id")
+    covered = away is not None and (away.permit_id, away.absence) == permit_id
+    void = permit_id is not None and not covered
+    attended = covered or commands_attended(ctx, now)
+    scope = await command_scope(identity, project_root, grant, attended=attended)
 
     # --- 🛡️ 統一安全政策核查 (SSOT Permission Gate) ---
     auth_level = kwargs.get("auth_level", "Manual")
+    if away:  # 有許可時模式再封頂一次；沒有許可時和以前一樣
+        auth_level = effective_auth_level(ctx, now, level=auth_level)
     # 獲取安全決策 (ALLOW, CONFIRM, DENY) — C5: metachar escalation included
-    # 放寬只收伺服器當下算的這兩個值（ADR-0371）；子代理的鍵不傳：窄開關的子代理照舊送審
+    # 放寬只收伺服器當下算的這幾個值（ADR-0371、ADR-0375）；子代理的鍵不傳：窄開關的子代理照舊送審
     strategy = _classify_command_strategy(
         command,
         identity,
@@ -1275,7 +1327,9 @@ async def execute_command(
         isolation=scope.grant.policy_level,
         relaxation={
             RELAXABLE_TURN: relaxable_turn(ctx, now, web_turn=on_web_stream(ctx)),
+            AWAY_PERMIT_COMMAND: covered,  # 照「現在這一張」審過的才算（ADR-0374）
             READONLY_COMMANDS: autonomy_service.relaxations().readonly_commands,
+            DYNAMIC_SHELL_REVIEW: autonomy_service.relaxations().dynamic_shell_review,
         },
     )
 
@@ -1286,11 +1340,13 @@ async def execute_command(
     # 這裡只重新分類（地板、黑名單、模式），不再呼叫審查員。
     preapproved = kwargs.get("_hitl_preapproved") is True
     reviewer_approved = (
-        strategy == "REVIEW" and kwargs.get("_approved_by") == APPROVED_BY_AUTO_REVIEWER
+        strategy == "REVIEW"
+        and kwargs.get("_approved_by") == APPROVED_BY_AUTO_REVIEWER
+        and not void  # 那一張現在用不到就不算數：換了專案也不改在別處跑
     )
     human_approved = strategy in ("HUMAN_ONLY", "REVIEW") and preapproved
     if strategy not in RUNNABLE_STRATEGIES and not (human_approved or reviewer_approved):
-        return await _policy_refusal(command, ctx, now, strategy)
+        return await _policy_refusal(command, ctx, now, strategy, covered=covered, void=void)
     dangerous = strategy != "ALLOW"
     waits = dangerous and not (kwargs.get("_hitl_preapproved") or reviewer_approved)
     refused = _refused_at_start(command, ctx, owner, background=background or waits)
@@ -1622,9 +1678,20 @@ EXECUTE_COMMAND_SCHEMA = {
             "不要自己用 > 導進檔案或手抄。在執行器裡、有人在場的網頁對話，只看不改的指令在 Auto "
             "直接跑（例如 ls、cat、grep、head、wc、find，不含 -exec、-delete；不含 git，看 git 用 "
             "git 工具；管理員可能關掉，VS Code 與子代理不適用）。Auto 模式下，指令裡有 $（變數、"
-            "$(…)）、寫進檔案的 > 或 >>、反引號、eval 時只有人能核准，沒人在場就會被拒：寫檔請用 "
-            "write，長指令請用 background=true（不要用 & 或 $!），停止用 stop_command。何時不要"
-            "用：單純讀寫檔案請優先用檔案動詞（read／write／edit 等——更安全、可審計、免核准）。"
+            "$(…)）、寫進檔案的 > 或 >>、反引號、eval 時只有人能核准，沒人在場就會被拒；一樣在執行"
+            "器裡、有人在場的網頁對話（開著離開許可時，使用者不在也算），"
+            "寫到專案裡相對路徑的 >、>>、<<'EOF'、同一條指令設過的變數、"
+            "$!、$? 改由審查員看（指令名、> 的檔名不能是變數；> 的檔名不能有空格或括號；"
+            "git 那一句不能有變數或寫檔的 >；"
+            "bash -c、xargs、env、npx 那一句不能有變數；heredoc 的結尾字要加引號，不能給 bash、sh、"
+            "xargs 讀，會刪檔的腳本不能再帶參數、環境變數或接管線（先寫成檔案再跑）；for 的清單與 "
+            "cd 的資料夾要寫死；不能有 $(…)、$HOME、X=$Y、source、( )、{ }、[[ ]]、time、set +e、"
+            "雙引號裡的 \\$；整條最多 8,000 字，長文字不在 heredoc 裡、內文單引號很多，"
+            "或有 $?、$!、值會變的變數時更短；"
+            "管理員可能關掉），"
+            "紀錄檔與下載檔要寫在專案裡，不要寫 /tmp。寫檔請用 write，長指令請用"
+            " background=true（不要用 & 或 $!），停止用 stop_command。何時不要用："
+            "單純讀寫檔案請優先用檔案動詞（read／write／edit 等——更安全、可審計、免核准）。"
         ),
         "parameters": {
             "type": "object",

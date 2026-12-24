@@ -43,7 +43,7 @@ degraded／recovery_required，不能以空排程或新 token 覆蓋原件。由
 
 管理 API、手動 trigger、ProxyClient 共用 TokenProvider。shared setting 非空才允許 outbound；
 持久 fallback／產品生成可供本機管理，不能推論另一服務接受。未 ready 時 task／HTTP 都不建立。
-更新憑證需重啟兩服務以載入同一持久 .env；沒有 hot rotation。請不要把真 token 放在命令列或回報中。
+更新憑證需重建兩個容器（`docker compose up -d`，GHCR 安裝要加 `-f docker-compose.ghcr.yml`；不用 Docker 時重啟兩服務）以載入同一持久 .env；沒有 hot rotation。請不要把真 token 放在命令列或回報中。
 
 Chat 排程改走 Proxy 真人權限橋接，一般 user 限 owned agents，admin 全域；更新需 If-Match，
 衝突須重新讀取，timeout 表示結果未知，成功但刷新失敗不能重送。詳[介面](../docs/architecture/HEARTBEAT_INTERFACE.md)。

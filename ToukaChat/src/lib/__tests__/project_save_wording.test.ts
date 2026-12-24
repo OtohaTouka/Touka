@@ -28,6 +28,7 @@ const CODES: Array<[ErrorCode, string]> = [
   ['PROJECT_FOLDER_TAKEN', 'error.project.folder_taken'],
   ['PROJECT_FOLDER_MISSING', 'error.project.folder_missing'],
   ['PROJECT_HOME_NOT_CLEARED', 'error.project.home_not_cleared'],
+  ['PROJECT_PLACE_CHANGED', 'error.project.place_changed'],
 ];
 
 describe('projectSaveFailureText（專用空間的登記，ADR-0332）', () => {

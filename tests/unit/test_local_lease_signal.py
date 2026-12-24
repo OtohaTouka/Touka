@@ -16,8 +16,8 @@ from unittest.mock import patch
 import pytest
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.local_bridge import ACCOUNT_BLOCKED, ACCOUNT_UNKNOWN
+from src.services import live_account as account_module
 from src.services import local_lease_signal as module
-from src.services import paired_account as account_module
 from src.services.auth_service import AuthService
 from src.services.local_lease_signal import UNREADABLE_PAUSE_SECONDS, read_paired_account
 from src.services.user_service import UserService

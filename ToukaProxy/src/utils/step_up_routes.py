@@ -74,13 +74,15 @@ _FRESH = _levels(
     "mcp_oauth_workload.start_workload_key_rotation", "mcp_oauth_workload.put_owner_delegation",
     # 靈魂與 bot
     "souls.create_soul", "souls.update_soul", "souls.delete_soul", "bots.save_bots_config",
+    # 離開許可：開了之後主人不在也能跑指令、花錢（ADR-0374）
+    "away_permit.open_away_permit",
     # 還原與備份
     "system.run_restore", "system.download_backup", "system.delete_backup",
     "system.update_backup_schedule",
     # 除錯
     "debug.debug_execute_tool", "debug.debug_reset",
     # 小幫手、開發者通道
-    "local_bridge.create_pairing", "local_bridge.request_open",
+    "local_bridge.create_pairing", "local_bridge.request_open", "local_bridge.add_folder_souls",
     "dev_channel.set_switch", "dev_channel.create_credential",
     # 舊的核准通道（只剩無人在場的非同步終端、技能安裝、建立能力）
     "terminal.approve_command",
@@ -96,6 +98,7 @@ _ACTION = _levels(
     "ui_sessions.save_session",
     "ui_sessions.set_home_session", "ui_sessions.delete_session", "ui_sessions.export_legacy",
     "ui_sessions.delete_project", "ui_sessions.save_project", "chat_upload.upload_chat_file",
+    "waiting_list.clear_waiting_items",  # 刪對話也會刪掉這份清單：兩條路的門檻一樣（ADR-0374）
     # 核准與回答（隔離外、碰到底線的卡在 PR 2c 升級）
     "tools_approval.approve_tool_call", "ask_user.submit_answer", "heartbeat.retrigger_heartbeat",
     # 個人資料
@@ -121,8 +124,10 @@ _NONE = _levels(
     "tools_approval.reject_tool_call", "tools_approval.cancel_tool_interaction",
     "terminal.reject_command", "ui_interjections.retract_interjection",
     "ui_interjections.leave_for_now",
+    "away_permit.end_away_permit",
     "dev_channel.revoke_credential", "local_bridge.delete_pairing", "local_bridge.revoke_folder",
-    "local_bridge.end_lease", "local_bridge.stop_run", "mcp_oauth.disconnect_mcp_oauth",
+    "local_bridge.end_lease", "local_bridge.stop_run", "local_bridge.remove_folder_souls",
+    "mcp_oauth.disconnect_mcp_oauth",
     "mcp_oauth_workload.revoke_workload_credential", "mcp_oauth_workload.delete_owner_delegation",
     "auth.get_me", "system.get_restore_status", "review_grants.delete_review_grant",
 )
@@ -141,9 +146,8 @@ _PUBLIC = _levels(
     "mcp_oauth.complete_mcp_oauth_form_post", "mcp_oauth.complete_mcp_oauth_query",
     # 公開的 GET
     "observability.health_check", "observability.get_system_health",
-    "observability.get_system_monitor_summary", "proxy.proxy_models_list",
-    "models.search_models", "models.get_model", "src.main.get_user_avatar",
-    "src.main.root_identity",
+    "proxy.proxy_models_list", "models.search_models", "models.get_model",
+    "src.main.get_user_avatar", "src.main.root_identity",
 )
 
 # ── /auth/step-up/*：要票的端點已掛 require_fresh_verification ──
@@ -166,7 +170,7 @@ UPGRADES_IN_ENDPOINT = frozenset(
     for name in (
         "ui_sessions.save_session",  # 把對話的模式往上切到 Auto／YOLO
         "system.import_settings",  # 真的套用（dry_run 只預覽）
-        "ui_sessions.save_project",  # 新建專案或改 root_path
+        "ui_sessions.save_project",  # 新建專案、換資料夾、多加一個電腦上的（ADR-0378）
         "mcp.restart_mcp_server",  # 帶 isolation_ack（同意降低隔離）
     )
 )

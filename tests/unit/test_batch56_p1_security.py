@@ -3,7 +3,7 @@
 Covers the P1-A backend-security trio surfaced by the settings UX review:
   - S2: path-traversal hardening on POST /system/restore/run (filename param)
   - S3: CSRF Origin guard on POST /system/restore/run and POST /system/backup/run
-  - S4: SNS bots role tightened to {Owner, admin} (Debugger removed)
+  - S4: SNS bots role is admin only (Debugger removed; souls removed by ADR-0377)
 
 ⚠️ The restore endpoint schedules a BackgroundTask that runs `os._exit(0)`.
 In Starlette's TestClient background tasks execute synchronously after the
@@ -177,7 +177,7 @@ def test_restore_no_origin_passes_csrf_then_404_on_missing():
 
 
 # ---------------------------------------------------------------------------
-# S4 — SNS bots role tightened to {Owner, admin} (Debugger removed)
+# S4 — SNS bots role is admin only (Debugger removed; souls removed by ADR-0377)
 # ---------------------------------------------------------------------------
 
 def test_bots_post_debugger_forbidden():
@@ -201,11 +201,11 @@ def test_bots_post_admin_passes():
     assert resp.status_code not in (401, 403), f"admin must pass, got {resp.status_code}"
 
 
-def test_bots_post_owner_passes():
+def test_bots_post_owner_forbidden():
     c = _client(OWNER)
     resp = c.post("/bots", json={"discord": [], "telegram": []})
     _clear()
-    assert resp.status_code not in (401, 403), f"Owner must pass, got {resp.status_code}"
+    assert resp.status_code == 403, f"a soul must be forbidden, got {resp.status_code}"
 
 
 def test_bots_post_normal_forbidden():

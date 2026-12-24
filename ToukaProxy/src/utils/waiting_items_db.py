@@ -57,6 +57,12 @@ _LIST = (
     "FROM waiting_items AS w JOIN user_sessions AS s ON s.id = w.session_id "
     "WHERE s.id = ? AND s.owner_user_id = ? AND w.created_at > ? ORDER BY w.id DESC"
 )
+# 編號只增不重用（還原重建整張表才從頭算）：看完之後才進來的編號更大，不會沒看到就被清掉。
+# 主人條件在同一句，中途換主人也刪不到
+_CLEAR = (
+    "DELETE FROM waiting_items WHERE session_id = ? AND id <= ? AND EXISTS ("
+    "SELECT 1 FROM user_sessions WHERE id = ? AND owner_user_id = ?)"
+)
 
 
 def _oldest_kept() -> int:
@@ -106,6 +112,15 @@ async def list_items(
         except ValidationError:
             logger.warning("The waiting list has an entry this version does not know")
     return items
+
+
+async def clear_items(
+    db: aiosqlite.Connection, session_id: str, owner_user_id: str, through_id: int
+) -> int:
+    """刪掉主人看過的，回刪了幾列；資料庫忙就放棄，不久等."""
+    await db.execute(_SHORT_WAIT)
+    cursor = await db.execute(_CLEAR, (session_id, through_id, session_id, owner_user_id))
+    return cursor.rowcount
 
 
 async def forget_all(db: aiosqlite.Connection) -> None:

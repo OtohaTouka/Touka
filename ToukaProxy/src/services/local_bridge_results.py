@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Final
 from src.services import tool_errors
 from src.services.local_bridge import (
     CODE_BUSY,
+    CODE_FOLDER_TAKEN,
     CODE_NO_DECISION,
     CODE_OFFLINE,
     CODE_PAIRING_CHANGED,
@@ -39,6 +40,11 @@ _BRIDGE_FAILURES: Final[dict[str, tuple[str, str, str]]] = {
         "The local helper pairing changed while this request was waiting.",
         DO_NOT_WORK_AROUND,
     ),
+    CODE_FOLDER_TAKEN: (
+        tool_errors.PERMISSION_DENIED,
+        "The user no longer lets this soul use that folder, so nothing was done.",
+        DO_NOT_WORK_AROUND,
+    ),
     CODE_NO_DECISION: (
         tool_errors.TIMEOUT_EXCEEDED,
         "No answer came in time, so nothing was changed.",
@@ -62,7 +68,9 @@ def failure_text(result: LocalJobResult) -> str:
     known = _BRIDGE_FAILURES.get(result.code or "")
     if known is not None:
         error_class, message, suggestion = known
-        return tool_errors.build_tool_error(error_class, message, suggestion=suggestion)
+        return tool_errors.build_tool_error(
+            error_class, message, suggestion=suggestion, reason=result.code
+        )
     if result.status == "refused":
         return tool_errors.build_tool_error(
             tool_errors.PERMISSION_DENIED,

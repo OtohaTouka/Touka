@@ -2,7 +2,7 @@
 
 管理使用者自訂的外部 API 連線（OpenAI 相容端點等）。
 
-N1/N2 fix: All endpoints require a verified identity with Owner/Debugger/admin role.
+N1/N2 fix: All endpoints require a verified identity with the admin or Debugger role.
            The /status endpoint sanitizes error messages to prevent credential leakage.
 """
 
@@ -81,7 +81,7 @@ def _stored_connections() -> list[dict[str, Any]]:
     return read_for_update(CONFIG_PATH, _check_shape).get("connections", [])
 
 
-# Require Owner/Debugger/admin to manage connections (N1/N2 fix).
+# Require admin/Debugger to manage connections (N1/N2 fix).
 _require_connections_role = require_privileged
 
 
@@ -132,7 +132,7 @@ def _check_connection_conflicts(connections: list[ConnectionItem]) -> None:
 async def list_connections(
     _identity: AgentIdentity = Depends(_require_connections_role),  # noqa: B008
 ) -> list[dict[str, Any]]:
-    """列出所有已設定的外部 API 連線。(N1/N2 fix: requires Owner/admin)
+    """列出所有已設定的外部 API 連線。(N1/N2 fix: requires admin/Debugger)
 
     安全（遮罩 SSOT）：apiKey 真值**永不回前端**——已設定者回遮罩佔位、未設定者維持空。
     前端編輯時把遮罩佔位原樣送回 → POST 端據此保留既有真值（write-only）。
@@ -145,7 +145,7 @@ async def save_connections(
     connections: list[ConnectionItem],
     _identity: AgentIdentity = Depends(_require_connections_role),  # noqa: B008
 ) -> dict[str, str]:
-    """儲存外部 API 連線設定。(N1/N2 fix: requires Owner/admin)
+    """儲存外部 API 連線設定。(N1/N2 fix: requires admin/Debugger)
 
     安全（write-only 金鑰）：收到遮罩佔位的 apiKey 代表「未變更」→ 以 id 對應、保留磁碟上
     既有真值，遮罩值絕不落盤。真值或空字串則照常寫入（空＝清除/無金鑰）。

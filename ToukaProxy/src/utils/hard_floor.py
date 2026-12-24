@@ -91,7 +91,7 @@ _F6_TOOLS: Final = frozenset({"send_message", "sns_control"})
 _SEGMENT_RE: Final = re.compile(r"[;&|\n\r`(){}]|\$\(")
 _STAGE_RE: Final = re.compile(r"\||`|\$\(")  # 一句裡另一個指令的開頭（管線、子指令）
 _OCTAL_RE: Final = re.compile(r"\\([0-7]{3})")  # mountinfo 的 \040 這類跳脫
-_REMOVE_CALL_RE: Final = re.compile(  # 直譯器裡的刪除、搬移呼叫
+REMOVE_CALL_RE: Final = re.compile(  # 直譯器裡的刪除、搬移呼叫
     r"\b(?:shutil\.)?rmtree\s*\(|\bos\.(?:remove|unlink|rmdir|removedirs|rename|replace)\s*\("
     r"|\bshutil\.move\s*\(|\bfs\.(?:rm|rmdir|unlink)\s*\(|\b(?:rm|rmdir|unlink)sync\s*\("
     r"|\bremove_tree\b|\brimraf\b",
@@ -149,8 +149,8 @@ _POWER_WORDS: Final = frozenset(
 _POWER_ARGS: Final = frozenset({"poweroff", "reboot", "halt", "--shutdown", "kexec"})
 _CONTAINER_WORDS: Final = frozenset({"docker", "docker-compose", "podman"})
 _CONTAINER_STOP: Final = frozenset({"up", "down", "stop", "restart", "kill", "rm", "prune"})
-_DELETE_WORDS: Final = frozenset({"rm", "rmdir", "rd", "del", "erase", "remove-item", "ri"})
-_MOVE_WORDS: Final = frozenset({"mv", "move", "move-item", "mi", "ren", "rename", "rename-item"})
+DELETE_WORDS: Final = frozenset({"rm", "rmdir", "rd", "del", "erase", "remove-item", "ri"})
+MOVE_WORDS: Final = frozenset({"mv", "move", "move-item", "mi", "ren", "rename", "rename-item"})
 _PATH_BACKSLASH_RE: Final = re.compile(r"\\(?=[\w.])")  # D:\proj 的反斜線是路徑；\( \; 是跳脫
 _HOME_WORDS: Final = frozenset({"~", "$home", "${home}", "%userprofile%", "$env:userprofile"})
 _FIND_NAME_FILTERS: Final = frozenset({"-name", "-iname", "-path", "-ipath", "-regex", "-iregex"})
@@ -158,7 +158,7 @@ _FIND_EXEC: Final = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
 _GIT_WRITE: Final = frozenset(
     {"checkout", "restore", "apply", "clean", "reset", "rm", "mv", "am", "stash", "switch"}
 )
-_WRITE_WORDS: Final = _DELETE_WORDS | frozenset(
+_WRITE_WORDS: Final = DELETE_WORDS | frozenset(
     {
         "mv", "move", "move-item", "mi", "ren", "rename", "rename-item",
         "cp", "copy", "copy-item", "cpi", "xcopy", "robocopy", "rsync", "scp",
@@ -186,12 +186,14 @@ _ENV_SAMPLES: Final = frozenset(
 # 心跳存 heartbeat_token 的 config.json：awaken._resolve_config_file 的預設位置
 # ToukaHeartbeat/config.json，與 compose 掛進心跳容器的 ToukaHeartbeat/config/
 _HB: Final = "toukaheartbeat"
-# 小幫手的配對檔存著蓋章用的鑰匙（ADR-0317）：local_bridge_pairing 的位置
+# 小幫手的配對檔存著蓋章用的鑰匙（ADR-0317）、哪個靈魂能用電腦上的哪個資料夾（ADR-0376）：
+# local_bridge_pairing、local_folder_souls 的位置
 _PAIRING: Final = "local_bridge"
 SECRET_TAILS: Final = (
     (_HB, "config.json"),
     (_HB, "config", "config.json"),
     (_PAIRING, "pairing.json"),
+    (_PAIRING, "folder_souls.json"),
 )
 _SECRET_DIR_TAILS: Final = ((_HB,), (_HB, "config"), (_PAIRING,))
 _CONFIG_DIRS: Final = (("app", "config"), ("toukaproxy", "config"))
@@ -223,6 +225,10 @@ _F8_SHELLS: Final = _SHELL_WORDS | frozenset(
     {"dash", "ksh", "mksh", "ash", "fish", "csh", "busybox"}
 )
 _F8_INLINE_OWNERS: Final = _F8_SHELLS | frozenset({"su", "runuser", "flock", "script", "npx"})
+# 參數或標準輸入裡的字會再當指令跑的程式（ADR-0375 用；底線自己不用這一份）
+PROGRAM_STARTERS: Final = (
+    _F8_INLINE_OWNERS | F8_ARGUMENT_FEEDERS | {"env", "sudo", "doas", "rbash", "tcsh", "sg"}
+)
 _STDIN_READERS: Final = _F8_SHELLS | frozenset({"source", "."})
 _STDIN_PATHS: Final = frozenset({"/dev/stdin", "/proc/self/fd/0", "-"})
 _F8_INLINE_FLAGS: Final = _INLINE_FLAGS | frozenset({"--command", "--call"})  # flock、npx
@@ -298,7 +304,7 @@ def classify_shell_paths(command: str) -> FloorCategory | None:
     reads = any(_reads_secret_dir(w, secret, aliases) for w in words)
     if any(_is_secret(p) for p in paths) or reads:
         return "F2"
-    writes = bool(_REDIRECT_RE.search(command) or _REMOVE_CALL_RE.search(command)) or any(
+    writes = bool(_REDIRECT_RE.search(command) or REMOVE_CALL_RE.search(command)) or any(
         _is_write(w[0], w[1:]) for w in words
     )
     if not writes:
@@ -408,9 +414,9 @@ def _is_system_damage(word: str, args: list[str]) -> bool:
     if word == "kill":
         return any(a in {"1", "-1"} for a in lowered)
     if word == "find":
-        deletes = _find_runs(lowered, _DELETE_WORDS)
+        deletes = _find_runs(lowered, DELETE_WORDS)
         return deletes and any(_is_wipe_target(t) for t in _find_starts(lowered))
-    if word in _DELETE_WORDS:
+    if word in DELETE_WORDS:
         recursive = any(_RECURSIVE_FLAG_RE.fullmatch(a) for a in lowered)
         targets = [a for a in lowered if not _CMD_FLAG_RE.fullmatch(a)]
         return recursive and any(_is_wipe_target(a) for a in targets)
@@ -456,7 +462,7 @@ def _piped_delete_wipes(command: str) -> bool:
         for statement in _STATEMENT_RE.split(command)
         for left, right in pairwise(statement.split("|"))
         for words in _command_candidates(right)
-        if words[0] in _DELETE_WORDS
+        if words[0] in DELETE_WORDS
         for source in _command_candidates(left)
     )
     for source, words in pairs:
@@ -700,7 +706,7 @@ def _root_targets(command: str) -> list[tuple[_AbsPath, bool]]:
     """
     targets: list[tuple[_AbsPath, bool]] = []
     for statement in _STATEMENT_RE.split(command):
-        removes = bool(_REMOVE_CALL_RE.search(statement)) or any(
+        removes = bool(REMOVE_CALL_RE.search(statement)) or any(
             _removes(w) for part in _SEGMENT_RE.split(statement) for w in _command_candidates(part)
         )
         for stage in _STAGE_RE.split(statement):
@@ -715,8 +721,8 @@ def _removes(words: list[str]) -> bool:
     """刪除、搬走或清空：rm、mv 類、find -delete、rsync --delete、robocopy /MIR、git clean。"""
     name, args = words[0], [a.lower() for a in words[1:]]
     return (
-        name in _DELETE_WORDS | _MOVE_WORDS
-        or (name == "find" and _find_runs(args, _DELETE_WORDS))
+        name in DELETE_WORDS | MOVE_WORDS
+        or (name == "find" and _find_runs(args, DELETE_WORDS))
         or (name == "rsync" and any(a.startswith("--delete") for a in args))
         or (name == "robocopy" and any(a in {"/mir", "/purge"} for a in args))
         or (name == "git" and "clean" in args)

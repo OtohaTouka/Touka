@@ -5,6 +5,10 @@
 
 from __future__ import annotations
 
+# 要比 memory_server 早：先記下環境原本有哪些鍵（ADR-0151 修訂）
+from src.core.bootstrap import STARTUP_ENV_KEYS  # noqa: F401
+
+# isort: split
 import importlib
 import os
 import sys
@@ -71,6 +75,7 @@ from .routers.ask_user import router as ask_user_router
 from .routers.auth import router as auth_router
 from .routers.autonomy import router as autonomy_router
 from .routers.avatar import router as avatar_router
+from .routers.away_permit import router as away_permit_router
 from .routers.bots import router as bots_router
 from .routers.chat_upload import router as chat_upload_router
 from .routers.config import router as config_router
@@ -797,7 +802,8 @@ CORE_ROUTERS = [
     subagent_runs_router,  # ADR-0359：子代理做了什麼（只讀）
     ui_interjections_router,
     ui_continue_router,
-    waiting_list_router,  # ADR-0374：「等你回來」清單（只讀）
+    waiting_list_router,  # ADR-0374：「等你回來」清單（看與清掉）
+    away_permit_router,  # ADR-0374：離開許可（看、開、結束）
     setup_router,
     feedback_router,
     ask_user_router,

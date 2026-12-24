@@ -20,7 +20,7 @@ interface FeedbackRow {
 
 /**
  * HAX G15 — 擁有者檢視頁：唯讀列出最近的回饋（讚/倒讚＋原因＋時間）。
- * 僅 Owner/admin 可讀（後端 owner-gate）；非授權者優雅降為空狀態。
+ * 僅管理員可讀（後端把關，ADR-0377）；非授權者優雅降為空狀態。
  */
 export function FeedbackLog() {
   const { t } = useTranslation();

@@ -22,6 +22,7 @@ _READ = "SELECT reviewer_rules FROM projects WHERE id = ?"
 _WRITE = "UPDATE projects SET reviewer_rules = ? WHERE id = ?"
 _GENERATION = "SELECT scope_token, root_path FROM projects WHERE id = ?"
 _SESSION_PROJECT = "SELECT project_id FROM user_sessions WHERE id = ?"
+_PROJECT_OWNER = "SELECT owner_user_id FROM projects WHERE id = ?"
 
 
 async def read_reviewer_rules(project_id: str) -> str | None:
@@ -41,6 +42,13 @@ async def read_session_project(session_id: str) -> str | None:
     if row is None or not row[0]:
         return None
     return str(row[0])
+
+
+async def read_project_owner(project_id: str) -> str | None:
+    """專案主人；專案不在或沒有主人回 None。資料庫讀不到時丟例外，不當成沒有主人."""
+    async with get_async_db() as db, db.execute(_PROJECT_OWNER, (project_id,)) as cursor:
+        row = await cursor.fetchone()
+    return row[0] if row else None
 
 
 async def read_project_generation(project_id: str) -> tuple[str, str | None, str | None]:

@@ -2,9 +2,9 @@
 
 公開值一律不採用，三個解析點（心跳 token、登入簽章金鑰、派工 token）都一樣：
 - `.env` 已存非公開值 → 沿用它並同步到執行中的程序，不寫檔（容器只重啟、沒重建時，
-  程序環境還是公開值；不能每次重啟都換一個值）。
+  程序環境還是公開值或空的；不能每次重啟都換一個值）。
 - 否則 → 產生新的隨機值寫回 `.env`。
-- 寫不回或 bootstrap 關閉 → fail-closed：心跳只剩 JWT、登入金鑰用臨時值、派工子程序不帶 token。
+- 寫不回或 bootstrap 關閉 → fail-closed：心跳只剩 JWT、登入金鑰用臨時值、派工子程序拿到空的 token。
 
 比對一定是「鍵名＋值」：別的鍵用到同一個佔位字串不算。所有 `.env` 都是 tmp_path 裡的
 暫存檔；`apply_runtime_env` 改到的 os.environ／settings／config 常數都由 monkeypatch 還原。
@@ -29,6 +29,7 @@ from src.models.identity import AgentIdentity
 from src.routers import heartbeat
 from src.routers.heartbeat import HeartbeatAwakenRequest, verify_heartbeat_token
 from src.routers.setup import get_setup_service
+from src.services import dispatch_supervisor
 from src.services.dispatch_supervisor import DispatchSupervisor
 from src.services.identity_router import get_verified_identity
 from src.services.setup_service import SetupService
@@ -177,7 +178,7 @@ def test_public_value_fails_closed_without_touching_env(monkeypatch, env_file, c
         assert len(resolved) == 64  # 既有的臨時隨機值
         assert not _is_listed(key, resolved)
     else:
-        assert resolved is None  # 子程序不帶 token → 派工拒絕所有請求
+        assert resolved == ""  # 子程序拿到空的 token → 派工拒絕所有請求
     assert env_file.read_bytes() == original
 
 
@@ -207,6 +208,91 @@ def test_public_process_value_uses_persisted_value_without_writing(
     assert key in caplog.text
     assert public not in caplog.text
     assert stored not in caplog.text
+
+
+@pytest.mark.parametrize("empty", ["", "  "], ids=["empty", "blank"])
+@pytest.mark.parametrize("key", KEYS)
+def test_empty_process_value_uses_persisted_value_without_writing(
+    monkeypatch, env_file, caplog, key, empty
+):
+    """容器建立時金鑰還是空的、之後才存進 `.env`：只重開時沿用，不能產生新的把它蓋掉."""
+    stored = f"stored-non-public-{key.lower()}-value"
+    env_file.write_text(f"# kept\n{key}={stored}\n", encoding="utf-8")
+    original = env_file.read_bytes()
+    _set_process_value(monkeypatch, key, empty)
+    caplog.set_level(logging.INFO)
+
+    assert _resolve(key, empty) == stored
+    assert env_file.read_bytes() == original
+    assert config.get_full_env()[key] == stored
+    assert getattr(config.settings, key) == stored
+    assert key in caplog.text
+    assert "公開" not in caplog.text
+    assert stored not in caplog.text
+
+
+@pytest.mark.parametrize("key", KEYS)
+def test_a_torn_persisted_value_is_replaced_instead_of_stopping_startup(monkeypatch, env_file, key):
+    """寫到一半斷電、尾巴是 NUL 的值放不進環境變數：當成沒有值，換一把新的."""
+    env_file.write_text(f"UNRELATED=keep\n{key}=torn\0\0", encoding="utf-8")
+    _set_process_value(monkeypatch, key, "")
+
+    resolved = _resolve(key, "")
+
+    assert resolved
+    assert "torn" not in resolved
+    assert dotenv_values(env_file) == {"UNRELATED": "keep", key: resolved}
+
+
+@pytest.mark.parametrize(
+    "reference", ["$TOUKA_TEST_HOST", "${TOUKA_TEST_HOST:-fallback}", "   # set somewhere else"]
+)
+@pytest.mark.parametrize("key", KEYS)
+def test_a_reference_in_the_file_is_not_used_as_the_secret(monkeypatch, env_file, key, reference):
+    """參照主機變數的字面（或它的備用值）猜得到：當成沒有值，換一把隨機的."""
+    env_file.write_text(f"{key}={reference}\n", encoding="utf-8")
+    monkeypatch.delenv("TOUKA_TEST_HOST", raising=False)
+    _set_process_value(monkeypatch, key, "")
+
+    resolved = _resolve(key, "")
+
+    assert resolved
+    assert resolved not in (reference, "fallback")
+    assert dotenv_values(env_file) == {key: resolved}
+
+
+@pytest.mark.parametrize("key", KEYS)
+def test_a_comment_in_the_process_is_not_used_as_the_secret(monkeypatch, env_file, key):
+    """``鍵=   # 說明``：容器建立時就把那句註解當成值帶進來，誰都猜得到."""
+    note = "# put your own secret here"
+    env_file.write_text(f"{key}=   {note}\n", encoding="utf-8")
+    _set_process_value(monkeypatch, key, note)
+
+    resolved = _resolve(key, note)
+
+    assert resolved
+    assert resolved != note
+    assert dotenv_values(env_file) == {key: resolved}
+
+
+@pytest.mark.parametrize("key", KEYS)
+def test_a_stored_secret_that_starts_with_a_hash_is_kept(monkeypatch, env_file, key):
+    env_file.write_text(f'{key}="#operator-secret"\n', encoding="utf-8")
+    _set_process_value(monkeypatch, key, "")
+
+    assert _resolve(key, "") == "#operator-secret"
+    assert dotenv_values(env_file) == {key: "#operator-secret"}
+
+
+@pytest.mark.parametrize("key", KEYS)
+def test_empty_process_value_stays_empty_when_bootstrap_is_off(monkeypatch, env_file, key):
+    env_file.write_text(f"{key}=stored-value\n", encoding="utf-8")
+    monkeypatch.setattr(config, "is_bootstrap_enabled", lambda: False)
+    _set_process_value(monkeypatch, key, "")
+
+    assert config.usable_secret(key, "") == ""
+    assert _resolve(key, "") != "stored-value"
+    assert config.get_full_env()[key] == ""
 
 
 @pytest.mark.parametrize("key", KEYS)
@@ -301,7 +387,38 @@ def test_inherited_public_dispatch_token_is_dropped(monkeypatch, env_file, publi
 
     child_env = DispatchSupervisor().build_child_env()
 
-    assert "DISPATCH_TOKEN" not in child_env
+    assert child_env["DISPATCH_TOKEN"] == ""
+
+
+@pytest.mark.parametrize("failure", ["bootstrap_off", "read_only"])
+def test_a_comment_is_never_the_dispatch_token_of_the_child(monkeypatch, env_file, failure):
+    """``DISPATCH_TOKEN=   # 說明``：compose 把註解帶進容器，寫不回 `.env` 時子程序也不能拿到它."""
+    note = "# leave empty to generate"
+    env_file.write_text(f"DISPATCH_TOKEN=   {note}\n", encoding="utf-8")
+    _set_process_value(monkeypatch, "DISPATCH_TOKEN", note)
+    monkeypatch.setattr(config, "is_bootstrap_enabled", lambda: failure != "bootstrap_off")
+    monkeypatch.setattr(config, "set_key", MagicMock(side_effect=PermissionError("read-only")))
+
+    assert DispatchSupervisor().build_child_env()["DISPATCH_TOKEN"] == ""
+
+
+@pytest.mark.parametrize(
+    "stored", [*_values_of("DISPATCH_TOKEN"), "$TOUKA_TEST_HOST", "${TOUKA_TEST_HOST:-fallback}"]
+)
+def test_the_child_never_picks_an_unusable_dispatch_token_up_from_the_file(
+    monkeypatch, env_file, stored
+):
+    """寫不回 `.env` 時子程序拿到空的 token：它自己會再載入 `.env`，沒有這個鍵就會補回來."""
+    env_file.write_text(f"DISPATCH_TOKEN={stored}\n", encoding="utf-8")
+    monkeypatch.setattr(dispatch_supervisor, "persist_generated_secret", lambda *_: False)
+    monkeypatch.delenv("TOUKA_TEST_HOST", raising=False)
+    monkeypatch.delenv("DISPATCH_TOKEN", raising=False)
+    monkeypatch.setattr(config.settings, "DISPATCH_TOKEN", "")
+
+    # 子程序匯入記憶套件時，環境裡沒有的鍵從 .env 補（load_dotenv 不蓋已有的，空的也算有）
+    seen_by_child = {**dotenv_values(env_file), **DispatchSupervisor().build_child_env()}
+
+    assert seen_by_child["DISPATCH_TOKEN"] == ""
 
 
 # --------------------------------------------------------------------------- #

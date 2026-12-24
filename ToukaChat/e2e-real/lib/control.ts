@@ -96,16 +96,40 @@ export function sentRecords(sessionId: string): SentRecord[] {
 /**
  * 把沙盒裡的專案放進專用空間（`tests/e2e/serve_real_backend.py` 的 `TOUKA_PROJECTS_DIR`），審查員才用新標準。
  * 登記端點要執行器先清資料夾，沙盒沒有執行器，所以直接寫沙盒的資料庫；指令照樣跑不了。
+ * `ownerId`：沙盒不在一般帳號能登記的位置，要一般帳號自己的專案時，由管理員建好再改成他的。
  */
-export function moveToProjectSpace(projectId: string): void {
+export function moveToProjectSpace(projectId: string, ownerId?: string): void {
   const root = process.env[ENV_SANDBOX_ROOT];
   if (!root) throw new Error(`${ENV_SANDBOX_ROOT} is not set`);
   const folder = path.join(root, "workspace", "touka-projects", projectId);
   fs.mkdirSync(folder);
   const db = new DatabaseSync(sessionDatabase(), { timeout: 5_000 });
   try {
-    const moved = db.prepare("UPDATE projects SET root_path = ?, scope_root = ? WHERE id = ?").run(folder, folder, projectId);
+    const moved = db
+      .prepare("UPDATE projects SET root_path = ?, scope_root = ?, owner_user_id = COALESCE(?, owner_user_id) WHERE id = ?")
+      .run(folder, folder, ownerId ?? null, projectId);
     expect(moved.changes).toBe(1);
+  } finally {
+    db.close();
+  }
+}
+
+/**
+ * 把沙盒裡的專案指到使用者電腦上的資料夾（ADR-0378）：還沒有端點能設，所以直接寫沙盒的資料庫。
+ * 配對的人是專案的主人；`main` 是主要的那個。
+ */
+export function moveToComputer(projectId: string, folders: string[], main: string): void {
+  const listed = folders.map((name, i) => ({ key: String(i).repeat(64), name }));
+  const db = new DatabaseSync(sessionDatabase(), { timeout: 5_000 });
+  try {
+    const added = db
+      .prepare(
+        "INSERT INTO project_local_folders (project_id, person, folders, main, touka_root, updated_at) " +
+          "SELECT id, owner_user_id, ?, ?, root_path, 1790000000000 FROM projects WHERE id = ?",
+      )
+      .run(JSON.stringify(listed), listed.find((one) => one.name === main)?.key ?? null, projectId);
+    expect(added.changes).toBe(1);
+    expect(db.prepare("UPDATE projects SET root_path = '' WHERE id = ?").run(projectId).changes).toBe(1);
   } finally {
     db.close();
   }

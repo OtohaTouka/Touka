@@ -3,10 +3,8 @@
 import asyncio
 import json
 import logging
-from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any
-from zoneinfo import ZoneInfo
 
 import psutil
 from fastapi import APIRouter, Depends, Request
@@ -42,7 +40,7 @@ from src.services.mcp_isolation_store import McpIsolationStore
 from src.services.permission_service import permission_service
 from src.services.resource_manager import resource_manager
 from src.utils.soul_tool_selection import TOOL_COMPANIONS
-from src.utils.time_utils import get_current_epoch, get_current_taipei_iso
+from src.utils.time_utils import get_current_taipei_iso
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="", tags=["observability"])
@@ -163,15 +161,15 @@ def collect_memory_notices() -> list[dict[str, Any]]:
     ]
 
 
-# 記憶寶庫／日誌端點閘（2026-07-07 權限稽查收緊；對齊 debug.py 三元組）。這些端點
+# 記憶寶庫／日誌端點閘（2026-07-07 權限稽查收緊；對齊 debug.py）。這些端點
 # 回傳跨 agent 記憶內容與實際請求 payload，先前任何已驗證身分（含 Guest 級 token）
 # 皆可讀＝繞過工具層 Gate-1 的 vault 範圍管制。人類 normal 角色一併拒絕——跨 agent
 # 資料非成員面；日後成員要看「自己 agent」的記憶，應另做擁有權過濾版而非放寬此閘。
 
 
-# 跨 agent 記憶／日誌類端點的角色閘（ADR-0141：三元組 → is_privileged 謂詞）。
+# 跨 agent 記憶／日誌類端點的角色閘（ADR-0141、ADR-0377）。
 #
-# 不符一律 403 fail-loud。人類 admin 或特權 agent（Owner/Debugger）放行。
+# 不符一律 403 fail-loud。管理員與 Debugger 放行，靈魂（Owner）不行。
 _require_privileged = require_privileged
 # 隔離狀態（側欄橫幅）：任何已登入身分即可讀（ADR-0239 授權閘道的別名）。
 _require_authenticated = require_authenticated
@@ -318,7 +316,7 @@ async def get_memory_list(
 ):
     """讀取 ToukaMemory 事實庫（透過整合層，不直接操作 SQLite）。
 
-    跨 agent 全量列示（記憶寶庫）→ 僅限 Owner／Debugger／人類 admin。
+    跨 agent 全量列示（記憶寶庫）→ 僅限管理員／Debugger。
     ToukaProxy 獨立運作（無 ToukaMemory 整合）時優雅降級回傳空列表。
     """
     _require_privileged(identity)
@@ -405,7 +403,7 @@ async def get_logs_alias(
     limit: int = 20,
     identity: AgentIdentity = Depends(get_verified_identity),  # noqa: B008
 ):
-    """取得代理 Payload 日誌 (別名)。含實際請求 payload → 僅限三元組角色。"""
+    """取得代理 Payload 日誌 (別名)。含實際請求 payload → 僅限管理員／Debugger。"""
     _require_privileged(identity)
     return _read_proxy_payload_logs(limit)
 
@@ -415,7 +413,7 @@ async def get_system_logs_alias(
     lines: int = 50,
     identity: AgentIdentity = Depends(get_verified_identity),  # noqa: B008
 ):
-    """取得系統狀態日誌 (別名)。僅限三元組角色。"""
+    """取得系統狀態日誌 (別名)。僅限管理員／Debugger。"""
     _require_privileged(identity)
     return _read_system_logs(lines)
 
@@ -531,7 +529,7 @@ async def get_recent_logs(
     lines: int = 50,
     identity: AgentIdentity = Depends(get_verified_identity),  # noqa: B008
 ):
-    """讀取 data/logs/system_status.log 的最新幾行。僅限三元組角色。"""
+    """讀取 data/logs/system_status.log 的最新幾行。僅限管理員／Debugger。"""
     _require_privileged(identity)
     return _read_system_logs(lines)
 
@@ -541,43 +539,6 @@ async def get_proxy_payload_logs(
     limit: int = 20,
     identity: AgentIdentity = Depends(get_verified_identity),  # noqa: B008
 ):
-    """讀取 proxy_payload.log 並解析為結構化 JSON。含實際請求 payload → 僅限三元組角色。"""
+    """讀取 proxy_payload.log 並解析為結構化 JSON。含實際請求 payload → 僅限管理員／Debugger。"""
     _require_privileged(identity)
     return _read_proxy_payload_logs(limit)
-
-
-@router.get("/monitor/summary")
-async def get_system_monitor_summary():
-    """提供系統運行狀態的綜合彙整"""
-    base_dir = resource_manager.get_base_path()
-
-    # 統計最近一小時的請求量
-    proxy_log = Path(base_dir) / "logs" / "proxy_payload.log"
-    requests_last_hour = 0
-    if Path(proxy_log).exists():
-        try:
-            now_epoch = get_current_epoch()
-            one_hour_ago = datetime.fromtimestamp(now_epoch - 3600, ZoneInfo("Asia/Taipei"))
-            content = resource_manager.read_file_text(proxy_log)
-            if content:
-                for line in reversed(content.splitlines()[-200:]):
-                    try:
-                        data = json.loads(line.strip())
-                        ts = datetime.fromisoformat(data["timestamp"])
-                        if ts.tzinfo is None:
-                            ts = ts.replace(tzinfo=ZoneInfo("Asia/Taipei"))
-                            
-                        if ts > one_hour_ago:
-                            requests_last_hour += 1
-                        else:
-                            break
-                    except Exception:
-                        pass
-        except Exception:
-            pass
-
-    return {
-        "status": "healthy",
-        "requests_last_hour": requests_last_hour,
-        "uptime_seconds": int(get_current_epoch()),  # 簡化，實際應記錄啟動時間
-    }

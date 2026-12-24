@@ -12,7 +12,9 @@ YOLO            ALLOW        ALLOW     ALLOW        ALLOW
 ==============  ===========  ========  ===========  ===========
 
 執行器裡、可放寬的一輪、整條都只看不改的指令：Manual CONFIRM／Auto ALLOW／YOLO ALLOW（ADR-0371，
-``_readonly_command``；開關 ``readonly_commands`` 關掉就回到上表）。
+``_readonly_command``；開關 ``readonly_commands`` 關掉就回到上表）。同樣的條件下，看得懂的動態 shell
+在 Auto 是 REVIEW（ADR-0375，``_human_only_shell``；開關 ``dynamic_shell_review``）；照離開許可的
+那一條也是（ADR-0374 D4c），只看不改的指令那時仍然 REVIEW。
 
 REVIEW＝交給 Auto 審查員（U2c-3，``services/auto_reviewer.py``，由 ToolExecutor 呼叫）。
 ¹ 例外（ADR-0354）：有人在場的聊天那一輪、改這段對話自己的任務清單的四個記帳動作
@@ -20,7 +22,7 @@ REVIEW＝交給 Auto 審查員（U2c-3，``services/auto_reviewer.py``，由 Too
 
 硬地板（``utils/hard_floor.py`` 程式常數）在最前面判斷，設定檔關不掉：F1–F4、F7、F8（推送與
 改 git 紀錄，ADR-0341）三種模式、F5、F6 在 Auto 下都改成 HUMAN_ONLY（只有人能核准），但不把
-DENY 放寬。Auto 下含動態 shell 寫法的指令也是 HUMAN_ONLY。黑名單恆 DENY（凌駕一切、
+DENY 放寬。Auto 下含動態 shell 寫法的指令也是 HUMAN_ONLY（例外見上）。黑名單恆 DENY（凌駕一切、
 含 YOLO 與 read_only 類）。終端指令（terminal_execute）一律算 dangerous（舊 safe_whitelist
 已拿掉）。read_only 類＝三模式 ALLOW 免 HITL（ADR-0089 語意由 tool_risk 承接）。
 看不懂的模式值一律 CONFIRM（等同 Manual）。
@@ -44,7 +46,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 from src.utils.auth_mode import AUTO_MODES
-from src.utils.command_safety import dynamic_shell_kind
+from src.utils.command_safety import DynamicShellKind, dynamic_shell_kind
+from src.utils.dynamic_shell import DYNAMIC_SHELL_REVIEW, plain_forms
 from src.utils.hard_floor import (
     AUTO_HUMAN_ONLY_CATEGORIES,
     FLOOR_LABELS,
@@ -60,7 +63,12 @@ from src.utils.isolation_policy import (
     requires_isolation,
 )
 from src.utils.local_command import read_local_command
-from src.utils.presence import PARENT_PRESENCE_LAPSED, PARENT_TURN_ENDED, RELAXABLE_TURN
+from src.utils.presence import (
+    AWAY_PERMIT_COMMAND,
+    PARENT_PRESENCE_LAPSED,
+    PARENT_TURN_ENDED,
+    RELAXABLE_TURN,
+)
 from src.utils.readonly_command import (
     READONLY_COMMAND_REASON,
     READONLY_COMMANDS,
@@ -291,16 +299,20 @@ def _subagent_command_denial(context: PolicyContext, terminal: bool) -> PolicyDe
     return PolicyDecision(effect="DENY", reason=f"{SUBAGENT_DENY_PREFIX}{reason}")
 
 
-def attended_executor_relaxation(environment: Mapping[str, Any], *, switch: str) -> bool:
-    """執行器裡、可放寬的一輪、Auto 或 YOLO、開關開著（ADR-0371）.
+def attended_executor_relaxation(
+    environment: Mapping[str, Any], *, switch: str, or_permit: bool = False
+) -> bool:
+    """執行器裡、可放寬的一輪、Auto 或 YOLO、開關開著（ADR-0371、ADR-0375）.
 
     ``RELAXABLE_TURN`` 與開關都只由伺服器算（``presence.relaxable_turn``、``autonomy_service``）；
+    ``or_permit``：這一條照離開許可（``AWAY_PERMIT_COMMAND``，也只由伺服器算）時也算（ADR-0374）。
     子代理在這裡另外擋一次：窄開關打開的子代理照舊送審（ADR-0333）。
     """
     mode = environment.get("auth_level")
+    by_permit = or_permit and environment.get(AWAY_PERMIT_COMMAND) is True
     return (
         environment.get(switch) is True
-        and environment.get(RELAXABLE_TURN) is True
+        and (environment.get(RELAXABLE_TURN) is True or by_permit)
         and mode in AUTO_MODES
         and environment.get("subagent_run") is not True
         and not environment.get("read_only_run")
@@ -319,7 +331,7 @@ def _readonly_command(
     """整條都只看不改的終端指令，在可以放寬的那一輪直接放行（ADR-0371）；其他回 None.
 
     只換掉送審：黑名單逐句再比一次；底線之後在 ``evaluate`` 照樣覆蓋（``cat .env`` 仍是 F2），動態
-    shell 寫法 ``is_readonly_command`` 一律不算，所以 Auto 的「只有人能核准」不會被這裡蓋掉。
+    shell 寫法 ``is_readonly_command`` 一律不算，不會在這裡放行（見 ``_human_only_shell``）。
     """
     if not (
         terminal
@@ -335,6 +347,25 @@ def _readonly_command(
         reason=READONLY_COMMAND_REASON,
         metadata={READONLY_COMMAND_REASON: level},
     )
+
+
+def _human_only_shell(context: PolicyContext, rules: SafetyRules) -> DynamicShellKind | None:
+    """Auto 下只有人能核准的動態 shell 種類；沒有，或能改交審查員的回 None（ADR-0375）.
+
+    規則 P：每一種平常寫法今天就交審查員，才交審查員；底線與黑名單直接拿來判，不另外寫一份。
+    照離開許可的那一條也一樣（ADR-0374 D4c）；回種類的那些，沒有人在就是拒絕。
+    """
+    kind = dynamic_shell_kind(context.resource)
+    if kind is None or not attended_executor_relaxation(
+        context.environment, switch=DYNAMIC_SHELL_REVIEW, or_permit=True
+    ):
+        return kind
+    forms = plain_forms(context.resource)
+    if forms is None or any(
+        classify_hard_floor("terminal_execute", form) or rules.check_match(form) for form in forms
+    ):
+        return kind
+    return None
 
 
 def _require_isolation(context: PolicyContext, decision: PolicyDecision) -> PolicyDecision:
@@ -589,11 +620,11 @@ class AuthPoliciesConfig(BasePolicyModel):
             return readonly
 
         if level == "Auto":
-            if terminal and (shell := dynamic_shell_kind(resource)) is not None:
+            if terminal and (shell := _human_only_shell(context, self.policies)) is not None:
                 return PolicyDecision(
                     effect="HUMAN_ONLY",
-                    reason="Command uses dynamic shell syntax in Auto mode: only a human "
-                    "can approve",
+                    reason="Command uses dynamic shell syntax that only a human can approve "
+                    "in Auto mode",
                     metadata={HUMAN_ONLY_KEY: shell},
                 )
             if risk == "safe":

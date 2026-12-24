@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -37,8 +38,19 @@ from src.services.isolation.status import (
     LevelDecision,
     isolation_monitor,
 )
-from src.services.resource_manager import resource_manager
+from src.services.project_place import (
+    PARENT_REFUSAL,
+    PLACE_REFUSALS,
+    PROJECT_PLACE_UNREAD,
+    REQUESTED_PROJECT,
+    Place,
+    place_of,
+    turn_place,
+)
+from src.services.resource_manager import bypasses_project_jail, resource_manager
+from src.services.tool_errors import PERMISSION_DENIED, build_tool_error
 from src.utils.async_db import PLACEHOLDER_PROJECT_ID, session_service
+from src.utils.away_permit import AWAY_PERMIT, PermitUnknownError, permit_rules
 from src.utils.isolation_policy import (
     GIT_WRITE_TOOL,
     ISOLATION_REQUIRED_TOOLS,
@@ -54,7 +66,7 @@ from src.utils.presence import (
     commands_attended,
     no_human_followup,
 )
-from src.utils.project_rules_db import read_session_project
+from src.utils.project_rules_db import read_project_owner, read_session_project
 from src.utils.time_utils import get_current_epoch
 from src.utils.touka_dirs import SCAN_LIMIT
 
@@ -62,6 +74,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from src.models.context import PipelineContext
+    from src.utils.away_permit import PermitRules
     from src.utils.isolation_policy import IsolationLevel
 
 logger = logging.getLogger(__name__)
@@ -77,6 +90,20 @@ _TEMPORARY_REFUSALS = frozenset(
     {SCAN_LIMIT, PROBE_PENDING, BLOCK_PORTS_INCOMPLETE, EXECUTOR_UNREACHABLE, CHECK_FAILED}
     | RELAY_FAILURE_CODES
 )
+# 對話綁的專案這一輪不能用（ADR-0377、0378）：原因 →（說明、建議）
+PROJECT_NOT_YOURS = "project_of_another_user"
+PROJECT_OWNER_UNREAD = "project_owner_unread"
+_PROJECT_REFUSALS = {
+    **PLACE_REFUSALS,
+    PROJECT_NOT_YOURS: (
+        "This conversation's project belongs to another user, so this turn cannot use it.",
+        "Do not retry or do it somewhere else; tell the user to use a project of their own.",
+    ),
+    PROJECT_OWNER_UNREAD: (
+        "Touka could not check whose project this conversation uses, so nothing was done.",
+        "This is usually temporary; try once more, then tell the user.",
+    ),
+}
 # 子代理的指令被拒絕的原因（ADR-0333）
 _SUBAGENT_DENIALS = {
     SUBAGENT_COMMANDS_NOT_ALLOWED: (
@@ -104,27 +131,151 @@ async def session_project_id(
 
     檔案工具、終端與驗證指令共用（ADR-0304）；不讀模型給的參數。session 綁定專案時
     已檢查過擁有權（``ui_sessions.save_session``）。心跳建家用的佔位編號不是專案，
-    回 None（就算有人搶建了同名的列也不用；ADR-0304 2026-11-16 補記）。
+    回 None（就算有人搶建了同名的列也不用；ADR-0304 2026-11-16 補記）。專案主人每次都核對
+    （``usable_project``），不能用或讀不到都是 None；要說得出原因的用 ``project_refusal``。
     """
     project_id = ctx.get("project_id")
     if not project_id and session_id:
         session = await session_service.get_session_by_id(session_id)
         project_id = session.get("project_id") if session else None
-    return _real_project(project_id)
+    try:
+        return await usable_project(ctx, project_id)
+    except Exception:
+        logger.exception("Project owner lookup failed; no project is used")
+        return None
 
 
 async def session_project_id_strict(
     ctx: Mapping[str, Any] | PipelineContext, session_id: str | None
 ) -> str | None:
-    """同 ``session_project_id``，但對話的專案讀不到（資料庫錯誤）時丟例外。
+    """這段對話綁的專案，不管開口的人能不能用；讀不到（資料庫錯誤）時丟例外。
 
     Auto 審查員的專案規則檢查用（ADR-0340 E3）：``get_session_by_id`` 出錯時回 None，當成沒有
-    專案會略過規則、直接放行；丟出去由審查員轉人。
+    專案會略過規則、直接放行；丟出去由審查員轉人。規則只讓審查變嚴，所以別人開口的那一輪也要照
+    樣檢查（ADR-0377）；要拿專案來用的，再過一次 ``usable_project``。
     """
     project_id = ctx.get("project_id")
     if not project_id and session_id:
         project_id = await read_session_project(session_id)
     return _real_project(project_id)
+
+
+async def usable_project(
+    ctx: Mapping[str, Any] | PipelineContext, project_id: object
+) -> str | None:
+    """對話能一起用，專案不一定：開口的人不是專案主人就當成沒有專案（ADR-0377）.
+
+    聊天入口寫 ``session_project_requester``；沒寫（心跳、SNS、管理員）不核對。每次用都查，這一輪
+    開始之後才綁上或換掉的專案也一樣。沒有主人的專案照舊：能用這段對話就能用。
+    """
+    project = _real_project(project_id)
+    requester = ctx.get("session_project_requester")
+    if project is None or requester is None:
+        return project
+    owner = await read_project_owner(project)
+    if not owner or owner == requester:
+        return project
+    logger.info("The project of this conversation belongs to someone else; not used this turn")
+    return None
+
+
+async def owner_refusal(
+    ctx: Mapping[str, Any] | PipelineContext, session_id: str | None
+) -> str | None:
+    """對話綁的專案是別人的，或當下讀不到是誰的（ADR-0377）；沒綁、能用、不用核對是 None."""
+    if ctx.get("session_project_requester") is None:
+        return None
+    try:
+        bound = await session_project_id_strict(ctx, session_id)
+        if bound is None or await usable_project(ctx, bound):
+            return None
+    except Exception:
+        logger.exception("Could not check whose project this conversation uses")
+        return PROJECT_OWNER_UNREAD
+    return PROJECT_NOT_YOURS
+
+
+async def _lost_project(
+    caller: AgentIdentity, bound: str | None, project_id: str | None, root: Path | str | None
+) -> bool:
+    """對話綁了專案，剛才卻沒查到編號或專案根，而且不是因為位置在工作區外（那種照舊）."""
+    if bound is None or (project_id and root):
+        return False
+    place = await place_of(bound)
+    if place.kind != Place.IN_TOUKA:
+        return place.refusal is not None
+    return bypasses_project_jail(caller) or await resource_manager.is_within_workspace(
+        place.registered
+    )
+
+
+async def project_refusal(
+    ctx: Mapping[str, Any] | PipelineContext,
+    session_id: str | None,
+    *,
+    found: tuple[str | None, Path | str | None] | None = None,
+    caller: AgentIdentity | None = None,
+) -> str | None:
+    """這一輪的專案不能在 Touka 裡用的原因；沒有專案、能用是 None（ADR-0377、0378）.
+
+    對話綁的和請求帶來、伺服器核對過的都看：無痕對話不存檔，資料庫裡沒有它的專案。先濾掉不是開口
+    的人的，只問剩下的在哪裡：別人的專案不說它的位置。讀不到不能當成沒有專案，那樣指令會改在靈魂
+    的個人空間裡跑。
+
+    ``found`` 是呼叫端剛查到、接著要用的（專案編號, 專案根）：那兩個查詢讀不到時都回 ``None``，
+    只有那一次讀不到的話，在這裡和讀得到的對一遍。查的時候用的不是 ``ctx`` 的身分就給 ``caller``。
+    """
+    if told := ctx.get(PARENT_REFUSAL):  # 子代理：派出那一刻就不能用
+        return str(told)
+    asked = ctx.get(REQUESTED_PROJECT)
+    try:
+        bound = await session_project_id_strict(ctx, session_id)
+        mine = await usable_project(ctx, bound)
+        asked = mine if asked == bound else await usable_project(ctx, asked)
+    except Exception:
+        logger.exception("Could not read which project this conversation uses, or whose it is")
+        checks_owner = ctx.get("session_project_requester") is not None
+        return PROJECT_OWNER_UNREAD if checks_owner else PROJECT_PLACE_UNREAD
+    refused = (await turn_place(mine, asked)).refusal
+    if refused is None and bound and not mine:
+        return PROJECT_NOT_YOURS
+    if refused is None and found is not None:
+        lost = await _lost_project(caller or _caller(ctx), mine, *found)
+        return PROJECT_PLACE_UNREAD if lost else None
+    return refused
+
+
+async def project_error(
+    ctx: Mapping[str, Any] | PipelineContext,
+    session_id: str | None,
+    *,
+    found: tuple[str | None, Path | str | None] | None = None,
+) -> str | None:
+    """``project_refusal`` 的工具錯誤：要說原因（禁令 59），不能改在靈魂的個人空間做."""
+    reason = await project_refusal(ctx, session_id, found=found)
+    if reason is None:
+        return None
+    return refusal_error(reason, ctx)
+
+
+def refusal_error(reason: str, ctx: Mapping[str, Any] | PipelineContext) -> str:
+    """已經知道 ``project_refusal`` 的原因時用，不再查一次."""
+    message, suggestion = refusal_told(reason, subagent=ctx.get("subagent_run") is True)
+    return build_tool_error(PERMISSION_DENIED, message, suggestion=suggestion, reason=reason)
+
+
+def refusal_told(reason: str, *, subagent: bool = False) -> tuple[str, str]:
+    """``project_refusal`` 的原因：（說明, 建議）；子代理碰不到使用者的電腦，只能交回給主代理."""
+    message, suggestion = _PROJECT_REFUSALS[reason]
+    if subagent:
+        suggestion = "Do not retry; say this in your report to the agent that dispatched you."
+    return message, suggestion
+
+
+def _caller(ctx: Mapping[str, Any] | PipelineContext) -> AgentIdentity:
+    """拿專案根用的身分；沒有的話照 ``get_project_path`` 退回系統身分（受限）."""
+    identity = ctx.get("identity")
+    return identity if isinstance(identity, AgentIdentity) else AgentIdentity(agent_id="System")
 
 
 def _real_project(project_id: object) -> str | None:
@@ -141,10 +292,26 @@ async def session_project_root(
     project_id = await session_project_id(ctx, session_id)
     if not project_id:
         return None
-    identity = ctx.get("identity")
-    caller = identity if isinstance(identity, AgentIdentity) else None
-    root = await resource_manager.get_project_path(project_id, caller)
+    root = await resource_manager.get_project_path(project_id, _caller(ctx))
     return Path(root) if root else None
+
+
+async def away_rules(
+    ctx: Mapping[str, Any] | PipelineContext, project_root: Path | None, now: float
+) -> PermitRules | None:
+    """離開許可（ADR-0374）：主人不在、要跑的資料夾就是許可的那個專案才算；在場時不問.
+
+    只有終端指令用，政策與執行前各問一次。專案根和許可是兩個時間點讀的，中間換專案時不能在別的
+    專案裡跑，所以要比資料夾；不同只是這一次用不到，許可照舊。
+    """
+    try:
+        rules = None if commands_attended(ctx, now) else await permit_rules(ctx, now)
+    except PermitUnknownError:
+        return None
+    if rules is None:
+        return None
+    scope = structural_scope(project_root, configured_projects_root())
+    return rules if scope.kind == "ok" and str(scope.path) == rules.folder else None
 
 
 def _records_consent(tool: str, builtin: bool) -> bool:
@@ -164,6 +331,11 @@ async def _decide(
     if not _records_consent(tool, builtin):
         snap = isolation_monitor.snapshot()
         return LevelDecision(snap.level, snap.reason), None
+    # 排在每一個提早回傳的前面；不跳卡、不送審（ADR-0377、0378）。專案是別人的，這一輪就用不到它：
+    # 不在專案裡跑的（建立 MCP 等）照舊
+    refused = await project_refusal(ctx, session_id)
+    if refused and (tool in PROJECT_TOOLS or refused != PROJECT_NOT_YOURS):
+        return LevelDecision("none", refused, refused=True), None
     if tool not in ISOLATION_WIRED_ACTIONS:
         return LevelDecision("none", RUNNER_NOT_WIRED), None
     if tool == "create_mcp":
@@ -179,7 +351,9 @@ async def _decide(
     if tool == GIT_WRITE_TOOL and not structural_scope(project_root, projects).dedicated:
         # git 寫入只在專用空間（ADR-0341）：其他專案任何模式都拒絕，不跳卡、不送審
         return LevelDecision("none", NOT_IN_PROJECT_SPACE, refused=True), project_root
-    attended = commands_attended(ctx, get_current_epoch())
+    terminal = tool in TERMINAL_TOOLS
+    away = await away_rules(ctx, project_root, get_current_epoch()) if terminal else None
+    attended = away is not None or commands_attended(ctx, get_current_epoch())
     try:
         decision = await isolation_monitor.level_for(identity, project_root, attended=attended)
     except Exception:
@@ -188,7 +362,7 @@ async def _decide(
             raise
         logger.exception("Isolation level check failed for a project space command (%s)", tool)
         return LevelDecision("none", CHECK_FAILED, refused=True), project_root
-    return decision, project_root
+    return replace(decision, away=away if decision.level == "executor" else None), project_root
 
 
 async def policy_level(
@@ -220,7 +394,7 @@ async def policy_level(
             ConsentKey.of(identity, session_id, call_id),
             level=decision.level,
             subject=consent_subject(tool, args),
-            reason=decision.reason,
+            reason=AWAY_PERMIT if decision.away else decision.reason,
             project_root=project_root,
             executor_eligible=eligible,
         )
@@ -243,6 +417,8 @@ def denial_text(tool: str, role: str, reason: str | None) -> tuple[str, str]:
     refused = (reason or "").removeprefix(PROJECT_SPACE_DENY_PREFIX)
     if not reason or refused == reason:
         return f"Tool '{tool}' was denied by policy for role '{role}'.", _GENERIC_DENIAL_SUGGESTION
+    if refused in _PROJECT_REFUSALS:
+        return refusal_told(refused, subagent=role == "Subagent")
     if refused == NOT_IN_PROJECT_SPACE:
         return (
             f"Tool '{tool}' only works for projects in the dedicated project space.",

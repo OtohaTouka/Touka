@@ -23,10 +23,16 @@ from src.services.local_bridge import (
 )
 from src.services.local_bridge_pairing import get_local_pairing_store
 from src.services.local_bridge_results import DO_NOT_WORK_AROUND, failure_text
+from src.services.local_folder_access import SEE_HELPER, files_state, only_mine, pass_for_files
 from src.services.tool_previews import ToolPreview
 from src.utils.local_bridge_gate import (
+    AVAILABILITY_NO_FOLDER,
+    AVAILABILITY_NOT_CHOSEN,
     AVAILABILITY_OFFERED,
     AVAILABILITY_OFFLINE,
+    AVAILABILITY_PROGRAMS_ONLY,
+    AVAILABILITY_SEE_HELPER,
+    AVAILABILITY_SHARED_SOUL,
     local_files_availability,
 )
 from src.utils.local_bridge_signing import sign_decision, text_fingerprint
@@ -99,15 +105,45 @@ _ACTION_FIELDS: Final[dict[str, tuple[str, ...]]] = {
 }
 
 
-def _not_offered() -> str:
+def _denied(message: str, reason: str) -> str:
     return tool_errors.build_tool_error(
         tool_errors.PERMISSION_DENIED,
-        "The local files tool is only available to the paired person in a foreground "
-        "conversation with a soul, while the helper is running.",
+        message,
         suggestion=DO_NOT_WORK_AROUND,
         denied_tool="local_files",
-        reason="local_files_unavailable",
+        reason=reason,
     )
+
+
+_NOT_OFFERED: Final = _denied(
+    "The local files tool is only available to the paired person in a foreground conversation "
+    "with a soul, while the helper is running.",
+    "local_files_unavailable",
+)
+_REFUSED: Final[dict[str, str]] = {
+    AVAILABILITY_OFFLINE: failure_text(LocalJobResult(status="error", code=CODE_OFFLINE)),
+    AVAILABILITY_SHARED_SOUL: _denied(
+        "This soul has another owner, who can read its conversations, so it cannot use the "
+        "user's files. Ask the user to switch to a soul only they own.",
+        "shared_soul",
+    ),
+    AVAILABILITY_NO_FOLDER: _denied(
+        "No folder is open for files right now. The user opens one in the local helper, or in "
+        "Touka's settings under 本機小幫手.",
+        "no_folder",
+    ),
+    AVAILABILITY_NOT_CHOSEN: _denied(
+        "The user has not let this soul use any folder. Ask the user to press 選靈魂 and tick "
+        "this soul on a folder in Touka's settings, under 本機小幫手.",
+        "folder_not_chosen",
+    ),
+    AVAILABILITY_PROGRAMS_ONLY: _denied(
+        "Every folder this soul may use is for running programs; read and write the files there "
+        "with local_terminal.",
+        "programs_only",
+    ),
+    AVAILABILITY_SEE_HELPER: SEE_HELPER,
+}
 
 
 def decision_signer(preview: object, key: bytes | None) -> Callable[[str], LocalDecision] | None:
@@ -170,10 +206,11 @@ async def local_files(action: str = "list", **kwargs: Any) -> str:
         pairing=store.current(),
         online=bridge.online,
         has_other_owner=has_another_owner,
+        folders=files_state,
     )
     if availability != AVAILABILITY_OFFERED:
-        if availability == AVAILABILITY_OFFLINE:
-            return failure_text(LocalJobResult(status="error", code=CODE_OFFLINE))
+        if availability in _REFUSED:
+            return _REFUSED[availability]
         # 這一輪開始時列得出來、現在卻不行：你離開了才記進「等你回來」清單（``note`` 自己看）
         await waiting_list.note(
             ctx,
@@ -181,7 +218,7 @@ async def local_files(action: str = "list", **kwargs: Any) -> str:
             code=PRESENCE_LAPSED,
             args={"action": action, "path": kwargs.get("path")},
         )
-        return _not_offered()
+        return _NOT_OFFERED
 
     values = {
         "path": kwargs.get("path"),
@@ -190,27 +227,34 @@ async def local_files(action: str = "list", **kwargs: Any) -> str:
         "items": kwargs.get("items"),
         "reason": kwargs.get("reason"),
     }
+    if action == "list" and not values["path"]:  # 說明寫的預設值，模型常照填：也是列出全部
+        values["path"] = None
     args = {
         name: values[name] for name in _ACTION_FIELDS.get(action, ()) if values[name] is not None
     }
-    agent_id = str(ctx.get("agent_id") or "")
+    agent_id, person = str(ctx.get("agent_id") or ""), str(ctx.get("human_principal_id"))
+    may_use = pass_for_files(person, agent_id, args)
+    if isinstance(may_use, str):
+        return may_use
     emit = kwargs.get("_emit_event")
     call_id = kwargs.get("_call_id")
     if action == ACTION_NEEDING_CONFIRM:
         signer = decision_signer(kwargs.get("_tool_preview"), store.decision_key())
-        submission = bridge.submit(action, args, agent_id, signer=signer)
+        submission = bridge.submit(action, args, agent_id, signer=signer, guard=may_use)
         if emit is not None and call_id:
             hint = WAITING_HINT if signer is None else MODE_WAITING_HINT
             result = await await_with_waiting_hint(submission, emit, str(call_id), hint)
         else:
             result = await submission
     else:
-        result = await bridge.submit(action, args, agent_id)
+        result = await bridge.submit(action, args, agent_id, guard=may_use)
     if result.status != "ok":
         if result.code == _REJECTED:
             await human_refused(ctx.get("session_id"), ctx.get(TURN_STREAM_ID))
         return failure_text(result)
     data = result.data or {}
+    if may_use is None:
+        data = only_mine(person, agent_id, data)
     text = json.dumps(data, ensure_ascii=False)
     if action in _ACTIONS_RETURNING_FILE_DATA:
         return f"{LOCAL_DATA_NOTICE}{text}"

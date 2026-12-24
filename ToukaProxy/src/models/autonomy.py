@@ -1,8 +1,12 @@
 """自主行為配置模型 (Autonomy Models)."""
 
+from typing import Final
+
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from .permissions import BasePolicyModel
+
+MAX_AWAY_PERMIT_USD: Final = 1000  # 一張離開許可的總額，任何人都不能超過
 
 
 class GlobalConfig(BaseModel):
@@ -81,6 +85,7 @@ class RelaxationsConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
     card_waits_for_owner: bool = True  # C4：有人在場的網頁那一輪，卡片等到你回來
     readonly_commands: bool = True  # C1：只看不改的指令直接跑（ADR-0371）
+    dynamic_shell_review: bool = True  # C2：看得懂的動態 shell 在 Auto 改交審查員（ADR-0375）
 
     @field_validator("*", mode="before")
     @classmethod
@@ -99,6 +104,35 @@ class RelaxationsConfig(BaseModel):
             return cls.model_validate(stored)
         except ValidationError:
             return cls.all_off()
+
+class AwayPermitAccount(BaseModel):
+    """管理員勾選的一個帳號：一張離開許可最多能填多少（USD）。"""
+
+    model_config = ConfigDict(extra="forbid")
+    max_total_usd: float = Field(default=20.0, gt=0, le=MAX_AWAY_PERMIT_USD, allow_inf_nan=False)
+
+class AwayPermitConfig(BaseModel):
+    """離開許可的開關與名單（ADR-0374）。預設關，所以不放進 ``RelaxationsConfig``（那一組預設開）。
+
+    人類管理員不用在名單上；只有人類管理員能改，名單也只給他們看。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool = False  # 不是剛好 true 就是關
+    accounts: dict[str, AwayPermitAccount] = Field(default_factory=dict, max_length=200)  # 鍵＝帳號
+
+    @field_validator("enabled", mode="before")
+    @classmethod
+    def _only_true_is_on(cls, value: object) -> bool:
+        return value is True
+
+    @classmethod
+    def effective(cls, stored: object) -> "AwayPermitConfig | None":
+        """設定檔裡這一段的值；寫壞是 None（不知道），不當成關：關會把開著的許可永久結束。"""
+        try:
+            return cls.model_validate(stored)
+        except ValidationError:
+            return None
 
 class ReviewerModelOption(BaseModel):
     """審查員選單的一個選項（ADR-0246）。"""
@@ -121,11 +155,17 @@ class AutonomyConfigModel(BasePolicyModel):
     sandbox_limits: SandboxLimits = Field(default_factory=SandboxLimits)
     auto_review: AutoReviewConfig = Field(default_factory=AutoReviewConfig)
     relaxations: RelaxationsConfig = Field(default_factory=RelaxationsConfig)
+    away_permit: AwayPermitConfig = Field(default_factory=AwayPermitConfig)
 
 class StoredAutonomyConfig(AutonomyConfigModel):
-    """autonomy.json 的啟動健檢用（ADR-0370）：放寬那一段寫錯只當作關，不中止啟動；請求照舊 422。"""
+    """autonomy.json 的啟動健檢用（ADR-0370）：放寬與離開許可寫錯只當作關，不中止啟動。"""
 
     @field_validator("relaxations", mode="before")
     @classmethod
     def _as_in_effect(cls, value: object) -> RelaxationsConfig:
         return RelaxationsConfig.effective(value)
+
+    @field_validator("away_permit", mode="before")
+    @classmethod
+    def _broken_permit_is_off(cls, value: object) -> AwayPermitConfig:
+        return AwayPermitConfig.effective(value) or AwayPermitConfig()

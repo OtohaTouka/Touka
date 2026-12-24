@@ -2,6 +2,7 @@
 
 - 狀態：✅ 已接受（第一批 PR-2）。[ADR-0357](0357-sent-message-records.md) 修訂：2026-12-16 起多一類 `grant`（授權清單的變動）；分類與卡上的第一句多 `scope_changed`（審查期間這段對話的專案或它的資料夾換了），算真的問了模型。2026-12-22 第二批 A3 修訂（決定 9、10）：只有人能核准的卡記原因，舊終端通道的拒絕另外記。
 - 2026-12-22 由 [ADR-0371](0371-readonly-commands-and-yolo-chaining.md) 修訂：統計多一種列 `auto_allow`（Auto 下只看不改、沒問審查員就放行的終端指令；見文末）。
+- 2026-12-23 由 [ADR-0375](0375-dynamic-shell-to-reviewer.md) 修訂：決定 9 提到的 C2 做好了，執行器裡看得懂的動態 shell 改交審查員（見文末）。
 - 日期：2026-12-15
 - 決策者：維護者。
   - 12/10 18:40 第 206 項回甲：核准第一批計畫第 5 版（含 PR-2 送審統計）。
@@ -62,3 +63,7 @@
 ## 2026-12-22 修訂（[ADR-0371](0371-readonly-commands-and-yolo-chaining.md)）
 
 - 統計多一種列 `kind=auto_allow`（碼 `readonly_command`，放在結局那一欄）：Auto 下只看不改、沒問審查員就放行的終端指令。和 `block` 相反：`block` 是沒跳卡就被擋，`auto_allow` 是沒跳卡就跑了。不算進卡數、每天的卡數與工具排行；無痕不記；hook 要人確認而跳了卡的算卡。端點多 `auto_allows_by_code`。`yolo_chained` 少了執行器裡整條只看不改的串接，其他照舊。
+
+## 2026-12-23 修訂（[ADR-0375](0375-dynamic-shell-to-reviewer.md)）
+
+- 決定 9 的四類寫法與優先順序不變，`dynamic_shell_kind` 一字沒改。執行器裡、可放寬的一輪，看得懂的動態 shell 改交審查員，不再記成只有人能核准的原因；審查員轉人而跳的卡照審查員的原因記。所以 `write_redirect`、`variable` 兩類的卡會變少，剩下的是看不懂、寫到專案外、平常寫法本來就要人按、不在執行器裡或開關關掉的；沒有隔離的照舊記 `unisolated`。
