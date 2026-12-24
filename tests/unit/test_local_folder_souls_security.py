@@ -209,9 +209,8 @@ async def test_too_many_souls_for_one_folder_is_refused(
 
 
 async def test_both_spellings_of_a_soul_are_forgotten(store: LocalFolderSoulsStore) -> None:
-    soul = AgentIdentity(agent_id="Mio")
-    await store.add(PERSON, GAMES, "Games", [soul.agent_id])
-    await store.forget_soul(soul)
+    await store.add(PERSON, GAMES, "Games", ["Mio", "ToukaSoulMio"])
+    await store.forget_soul(AgentIdentity(agent_id="Mio"))
     assert store.entries(PERSON) == []
 
 

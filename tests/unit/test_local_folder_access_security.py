@@ -7,12 +7,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pytest
 from src.models.identity import AgentIdentity
 from src.models.local_bridge import LocalFolderReport, LocalJobResult
 from src.services import local_execution as execution_module
+from src.services import local_folder_access as access_module
 from src.services import tool_previews as preview_module
 from src.services.local_folder_access import FolderPass, files_state, programs_state
 from src.services.local_folder_souls import folder_key
@@ -261,6 +263,18 @@ async def test_a_paused_folder_for_files_sends_the_user_to_the_helper(rig: Local
     await _pick(rig, "Mine", "Two")
     assert "folder_paused" in await _files(rig, "read", path="Two/a.txt")
     assert rig.helper.jobs == []
+
+
+async def test_a_pass_ends_with_the_pairing(
+    rig: LocalRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """換人配對、解除配對的那一刻名單可能還沒清掉：舊的通行證也不能用."""
+    may_use = FolderPass(PERSON, SOUL.agent_id, (folder_key(PLACE),))
+    assert may_use()
+    for now in (SimpleNamespace(human_id="someone-else"), None):
+        store = SimpleNamespace(current=lambda now=now: now)
+        monkeypatch.setattr(access_module, "get_local_pairing_store", lambda store=store: store)
+        assert not may_use()
 
 
 async def test_work_is_not_sent_when_the_folder_went_away_on_the_way(rig: LocalRig) -> None:
