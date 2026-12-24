@@ -90,7 +90,7 @@ class FolderRecheck:
     def look(self, taken: Iterable[Taken] = ()) -> _Look:
         """現在看一次；查不到的由背景再看。新的一次從頭算，不等背景睡完一分鐘."""
         pairing = get_local_pairing_store().current()
-        new = {one for one in taken if pairing is not None and one.person == pairing.human_id}
+        new = {one for one in taken if pairing is None or one.person == pairing.human_id}
         self._waiting |= new
         found = self._look()
         if self._later is not None:
@@ -154,4 +154,4 @@ async def look_again(taken: Iterable[Taken] = ()) -> Left:
 def look_again_soon(taken: Iterable[Taken] = ()) -> None:
     """同上，不等停下來：呼叫的地方沒有畫面可以說."""
     if get_folder_recheck().look(taken).unseen:
-        logger.warning("Programs Touka does not know about may still run in a folder taken away")
+        logger.warning("Access was taken away; programs Touka does not know about may still run")

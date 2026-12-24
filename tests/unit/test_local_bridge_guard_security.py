@@ -188,6 +188,29 @@ async def test_work_that_cannot_be_checked_waits_its_turn_but_not_for_ever(
     assert (await waiting).code == CODE_FOLDER_UNCLEAR
 
 
+async def test_work_that_could_not_be_checked_keeps_its_place(bridge: LocalBridge) -> None:
+    """查不到的先讓後面的走；查得到之後，照原本的先後送."""
+    unclear = [_Allowed(), _Allowed()]
+    waiting = [
+        asyncio.create_task(bridge.submit(action, {}, "Mio", guard=guard))
+        for action, guard in (("read", unclear[0]), ("list", unclear[1]), ("preview", _Allowed()))
+    ]
+    await asyncio.sleep(0)
+    for one in unclear:
+        one.now = MayUse.UNKNOWN
+    sent = []
+    for answer in (MayUse.UNKNOWN, MayUse.YES, MayUse.YES):
+        for one in unclear:
+            one.now = answer
+        got = await bridge.poll(1, "0.18.0", hold=0)
+        assert got is not None
+        assert got.job is not None
+        sent.append(got.job.action)
+    assert sent == ["preview", "read", "list"]
+    for one in waiting:
+        one.cancel()
+
+
 async def test_work_without_a_guard_is_left_alone(bridge: LocalBridge) -> None:
     waiting, job = await _sent(bridge, "request_open", None)
     bridge.withdraw_refused()
