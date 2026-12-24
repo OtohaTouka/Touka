@@ -158,11 +158,10 @@ describe('LocalHelperTab（ADR-0312）', () => {
         expect(screen.getByText('請小幫手開放資料夾')).toBeDefined();
     });
 
-    it('開放名單只在小幫手開著時讀', () => {
-        helper.status = { paired: true, online: false, helper_version: null };
+    it('配對了就讀開放名單：小幫手沒連上也要看得到還記得給誰用', () => {
         const { rerender } = render(<LocalHelperTab />);
         expect(folders.enabledWith.at(-1)).toBe(false);
-        helper.status = { paired: true, online: true, helper_version: '0.18.0', runs_programs: true };
+        helper.status = { paired: true, online: false, helper_version: null };
         rerender(<LocalHelperTab />);
         expect(folders.enabledWith.at(-1)).toBe(true);
     });
@@ -197,14 +196,15 @@ describe('LocalHelperTab（ADR-0312）', () => {
     });
 
     it.each([
-        [{ executable: true, usable: true }, true],
-        [{ executable: true, usable: false }, false],
-        [{ executable: false, usable: true }, false],
-    ])('能跑程式時顯示租約，並說有沒有能用的資料夾（%j）', (folder, expected) => {
+        [{ executable: true, usable: true, souls: ['Hana'] }, true],
+        [{ executable: true, usable: true, souls: [] }, false],
+        [{ executable: true, usable: false, souls: ['Hana'] }, false],
+        [{ executable: false, usable: true, souls: ['Hana'] }, false],
+    ])('能跑程式時顯示租約，並說有沒有開放好、也選了靈魂的資料夾（%j）', (folder, expected) => {
         helper.status = { paired: true, online: true, helper_version: '0.18.0', runs_programs: true };
         folders.value = {
             kind: 'loaded',
-            data: { state: 'ok', exposed: false, folders: [{ name: 'Game', path: 'D:\\Game', writable: true, souls: [], ...folder }], omitted: 0 },
+            data: { state: 'ok', exposed: false, folders: [{ name: 'Game', path: 'D:\\Game', writable: true, ...folder }], omitted: 0 },
         };
         render(<LocalHelperTab />);
         expect(screen.getByText(`租約 ${expected}`)).toBeDefined();

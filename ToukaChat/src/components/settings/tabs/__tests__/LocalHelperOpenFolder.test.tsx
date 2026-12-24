@@ -157,10 +157,10 @@ describe('LocalHelperOpenFolder（ADR-0320）', () => {
         const { rerender } = render(<LocalHelperOpenFolder status={ONLINE} onOpened={onOpened} />);
         rerender(<LocalHelperOpenFolder status={ONLINE} onOpened={onOpened} />);
         expect(onOpened).toHaveBeenCalledTimes(1);
-        expect(screen.getByText(/還沒有靈魂能用.*選靈魂/)).toBeDefined();
+        expect(screen.getByText(/開放中的資料夾.*選靈魂.*哪些靈魂可以用/)).toBeDefined();
         request.outcome = refused('no_decision');
         rerender(<LocalHelperOpenFolder status={ONLINE} onOpened={onOpened} />);
-        expect(screen.queryByText(/還沒有靈魂能用/)).toBeNull();
+        expect(screen.queryByText(/哪些靈魂可以用/)).toBeNull();
         expect(onOpened).toHaveBeenCalledTimes(1);
     });
 

@@ -18,6 +18,7 @@ from src.models.identity import AgentIdentity
 from src.services.hooks.events import last_user_prompt
 from src.services.local_folder_access import folders_for
 from src.services.prompt_blocks import LOCAL_FOLDERS, wrap_block
+from src.services.tool_previews import LOCAL_FILES_TOOL
 from src.utils.isolation_policy import LOCAL_TERMINAL_TOOL
 
 if TYPE_CHECKING:
@@ -26,7 +27,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-LOCAL_FILES_TOOL: Final = "local_files"
 MAX_LISTED: Final = 20
 INTRO: Final = (
     "System notice (not a message from the user): folders on the user's computer that you may "
@@ -40,7 +40,7 @@ def _line(folder: LocalFolderEntry) -> str:
     if folder.executable:
         may = f"run programs with {LOCAL_TERMINAL_TOOL}"
     else:
-        may = f"{'read and change' if folder.writable else 'only read'} files with local_files"
+        may = f"{'read and change' if folder.writable else 'only read'} files with {LOCAL_FILES_TOOL}"
     return f"- {name}: {may}{'' if folder.usable else ' (paused right now)'}"
 
 

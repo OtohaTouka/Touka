@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import React from 'react';
 import '@/lib/i18n';
+import type { SoulsOutcome } from '@/hooks/settings/useLocalFolderSouls';
 
 type Folders =
     | { kind: 'loading' }
@@ -26,13 +27,13 @@ const revoking = {
 };
 vi.mock('@/hooks/settings/useLocalFolderRevoke', () => ({ useLocalFolderRevoke: () => revoking }));
 
-// 給哪些靈魂用（ADR-0378）有自己的測試；這裡只看有沒有把資料交過去
-vi.mock('../LocalFolderSouls', () => ({
-    LocalSoulsNotice: () => null,
-    LocalFolderSouls: ({ folder, choices, onChanged }: { folder: { name: string }; choices: unknown[]; onChanged: () => void }) => (
-        <button onClick={onChanged}>{`靈魂 ${folder.name} ${choices.length}`}</button>
-    ),
-}));
+const souls = {
+    pending: false,
+    outcome: null as SoulsOutcome | null,
+    target: '',
+    change: vi.fn(async (_id: string, _souls: string[], _give: boolean): Promise<void> => undefined),
+};
+vi.mock('@/hooks/settings/useLocalFolderSouls', () => ({ useLocalFolderSouls: () => souls }));
 
 import { LocalHelperFolders } from '../LocalHelperFolders';
 
@@ -53,8 +54,8 @@ function listed(changes: Record<string, unknown> = {}): Folders {
             state: 'ok',
             exposed: false,
             folders: [
-                { name: 'Notes', path: 'D:\\Example\\Notes', writable: false, usable: true },
-                { name: 'Drafts', path: 'E:\\Drafts', writable: true, usable: false },
+                { id: 'n1', name: 'Notes', path: 'D:\\Example\\Notes', writable: false, usable: true, souls: [] },
+                { id: 'd1', name: 'Drafts', path: 'E:\\Drafts', writable: true, usable: false, souls: [] },
             ],
             omitted: 0,
             ...changes,
@@ -76,13 +77,29 @@ describe('LocalHelperFolders（ADR-0330）', () => {
         state.folders = { kind: 'loading' };
         revoking.pending = false;
         revoking.outcome = null;
+        souls.pending = false;
+        souls.outcome = null;
+        souls.target = '';
     });
 
-    it('小幫手沒開著時不顯示', () => {
-        const { container } = render(
-            <Shown status={{ ...ONLINE, online: false }} />,
-        );
+    it('還沒配對時不顯示', () => {
+        const { container } = render(<Shown status={{ ...ONLINE, paired: false, online: false }} />);
         expect(container.textContent).toBe('');
+    });
+
+    it('小幫手沒連上：不顯示舊清單，但看得到還記得給誰、清得掉，剛才的結果也還在', async () => {
+        state.folders = listed({ remembered: [{ id: 'b2', name: 'Old', souls: ['Hana'] }] });
+        souls.outcome = { kind: 'done', stillStopping: 2, unseen: false };
+        souls.target = 'n1';
+        render(<Shown status={{ ...ONLINE, online: false }} />);
+        expect(screen.getByText('小幫手沒有連線，看不到目前開放的資料夾。')).toBeDefined();
+        expect(screen.queryByText('Notes')).toBeNull();
+        expect(screen.getByRole('status').textContent).toMatch(/還有 2 個沒有確認停下來/);
+        await act(async () => {
+            fireEvent.click(screen.getByRole('button', { name: '清掉「Old」記得的靈魂' }));
+        });
+        expect(souls.change).toHaveBeenCalledWith('b2', ['Hana'], false);
+        expect(state.onChanged).toHaveBeenCalledTimes(1);
     });
 
     it('列出名稱、完整路徑、權限與暫停中', () => {
@@ -107,11 +124,32 @@ describe('LocalHelperFolders（ADR-0330）', () => {
         expect(screen.queryByRole('button', { name: /改成只能看/ })).toBeNull();
     });
 
-    it('每個資料夾都能選靈魂；改了就重讀', () => {
+    it('每個資料夾都能選靈魂；送完才重讀', async () => {
+        let finish = () => {};
+        souls.change.mockReturnValueOnce(new Promise<void>((resolve) => (finish = resolve)));
         state.folders = listed({ choices: [{ id: 'Hana' }, { id: 'Yuki' }] });
         render(<Shown status={ONLINE} />);
-        fireEvent.click(screen.getByRole('button', { name: '靈魂 Drafts 2' }));
+        fireEvent.click(screen.getByRole('button', { name: '選哪些靈魂可以用「Drafts」' }));
+        fireEvent.click(screen.getByRole('checkbox', { name: /Yuki/ }));
+        expect(souls.change).toHaveBeenCalledWith('d1', ['Yuki'], true);
+        expect(state.onChanged).not.toHaveBeenCalled();
+        await act(async () => finish());
         expect(state.onChanged).toHaveBeenCalledTimes(1);
+    });
+
+    it('結果顯示在改的那一列；前面的資料夾不見了，打開的名單還開著', () => {
+        state.folders = listed({ choices: [{ id: 'Hana' }] });
+        souls.outcome = { kind: 'failed' };
+        souls.target = 'd1';
+        const { rerender } = render(<Shown status={ONLINE} />);
+        fireEvent.click(screen.getByRole('button', { name: '選哪些靈魂可以用「Drafts」' }));
+        const rows = screen.getAllByRole('listitem');
+        expect(rows[1].textContent).toMatch(/不確定有沒有改/);
+        expect(rows[0].textContent).not.toMatch(/不確定有沒有改/);
+        const { folders } = (state.folders as { data: Record<string, unknown[]> }).data;
+        state.folders = listed({ choices: [{ id: 'Hana' }], folders: folders.slice(1) });
+        rerender(<Shown status={ONLINE} />);
+        expect(screen.getByRole('checkbox', { name: /Hana/ })).toBeDefined();
     });
 
     it('選過的靈魂讀不出來時說出來；沒開放但還記得的列出來', () => {
@@ -168,7 +206,7 @@ describe('LocalHelperFolders（ADR-0330）', () => {
     });
 
     describe('可以跑程式的資料夾（ADR-0353 PR 7b）', () => {
-        const program = { name: 'Game', path: 'D:\\Game', writable: true, executable: true, usable: true };
+        const program = { id: 'g1', souls: [], name: 'Game', path: 'D:\\Game', writable: true, executable: true, usable: true };
 
         it('寫「可以跑程式」，只能拿掉，旁邊有使用規則', () => {
             state.folders = listed({ folders: [program] });
@@ -197,7 +235,7 @@ describe('LocalHelperFolders（ADR-0330）', () => {
         state.folders = listed();
         render(<Shown status={ONLINE} />);
         fireEvent.click(screen.getByRole('button', { name: '拿掉「Notes」' }));
-        expect(screen.getByText('確定從開放名單拿掉「Notes」？代理人就用不到它了；要加回請到小幫手主視窗。')).toBeDefined();
+        expect(screen.getByText('確定從開放名單拿掉「Notes」？代理人就用不到它了，選過的靈魂也會清掉；要加回請到小幫手主視窗，再重新選靈魂。')).toBeDefined();
         fireEvent.click(screen.getByRole('button', { name: '取消' }));
         expect(revoking.revoke).not.toHaveBeenCalled();
         expect(screen.queryByText(/確定從開放名單拿掉/)).toBeNull();

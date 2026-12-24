@@ -31,14 +31,15 @@ describe('useLocalFolderSouls（ADR-0378）', () => {
         [true, '/v1/local-bridge/folders/souls'],
         [false, '/v1/local-bridge/folders/souls/remove'],
     ])('給是 %s：送到 %s', async (give, path) => {
-        mockFetch.mockImplementation(() => reply({ still_stopping: 2 }));
+        mockFetch.mockImplementation(() => reply({ still_stopping: 2, unseen: true }));
         const after = await send(give);
         expect(mockFetch).toHaveBeenCalledWith('http://x', path, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ id: 'a1', souls: ['Hana', 'Yuki'] }),
+            signal: expect.any(AbortSignal), // Touka 卡住時勾選框不會一直停用
         });
-        expect(after.outcome).toEqual({ kind: 'done', stillStopping: 2 });
+        expect(after.outcome).toEqual({ kind: 'done', stillStopping: 2, unseen: true });
+        expect(after.target).toBe('a1');
         expect(after.pending).toBe(false);
     });
 

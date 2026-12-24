@@ -12230,7 +12230,7 @@ export interface components {
         };
         /**
          * LocalFolderRemembered
-         * @description 現在沒有開放、但還記得給誰的；同一個路徑再開放就沿用.
+         * @description 清單上沒有、但還記得給誰的（沒有開放，或小幫手沒有回報它）；再開放就沿用.
          */
         LocalFolderRemembered: {
             /** Id */
@@ -12280,6 +12280,11 @@ export interface components {
              * @default 0
              */
             still_stopping: number;
+            /**
+             * Unseen
+             * @default false
+             */
+            unseen: boolean;
         };
         /**
          * LocalFolderView
@@ -12583,7 +12588,7 @@ export interface components {
          * @description 縮小名單的結果。
          *
          *     ``done`` 才有名稱，拿掉的帶 ``removed``、改成只能讀的帶 ``writable``；``error`` 只有代碼，
-         *     前端照代碼說有沒有改。
+         *     前端照代碼說有沒有改。``souls_kept``：拿掉了，但「給哪些靈魂用」沒清掉（ADR-0378）。
          */
         LocalRevokeResult: {
             /**
@@ -12599,6 +12604,11 @@ export interface components {
             removed?: boolean | null;
             /** Writable */
             writable?: boolean | null;
+            /**
+             * Souls Kept
+             * @default false
+             */
+            souls_kept: boolean;
         };
         /**
          * LocalRunAnswer

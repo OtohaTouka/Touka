@@ -1,21 +1,20 @@
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
-import { useLocalFolderSouls } from "@/hooks/settings/useLocalFolderSouls";
 import type { LocalFolderRemembered } from "@/lib/types";
-import { LocalSoulsNotice } from "./LocalFolderSouls";
+import { NAMES_SEPARATOR } from "./LocalFolderSouls";
 
 const PREFIX = "settings.local_helper_tab.souls.";
 
 interface LocalRememberedFoldersProps {
     remembered: LocalFolderRemembered[];
-    onChanged: () => void;
+    pending: boolean;
+    onForget: (folder: LocalFolderRemembered) => void;
 }
 
-/** 現在沒有開放、但還記得給誰的資料夾（ADR-0378）：同一個位置再開放就沿用，不要的可以清掉。 */
-export function LocalRememberedFolders({ remembered, onChanged }: LocalRememberedFoldersProps) {
+/** 開放名單上沒有、但還記得給誰的資料夾（ADR-0378）：小幫手沒連上時也看得到、清得掉。 */
+export function LocalRememberedFolders({ remembered, pending, onForget }: LocalRememberedFoldersProps) {
     const { t } = useTranslation();
-    const { pending, outcome, change } = useLocalFolderSouls();
-    if (!remembered.length) return <LocalSoulsNotice outcome={outcome} />;
+    if (!remembered.length) return null;
 
     return (
         <div className="space-y-2">
@@ -24,21 +23,20 @@ export function LocalRememberedFolders({ remembered, onChanged }: LocalRemembere
                 {remembered.map((folder) => (
                     <li key={folder.id} className="flex items-center gap-2 text-xs text-foreground">
                         <span className="break-all">
-                            {t(`${PREFIX}remembered_row`, { name: folder.name, names: folder.souls.join("、") })}
+                            {t(`${PREFIX}remembered_row`, { name: folder.name, names: folder.souls.join(t(NAMES_SEPARATOR)) })}
                         </span>
                         <Button
                             variant="outline"
                             size="sm"
                             disabled={pending}
                             aria-label={t(`${PREFIX}forget_label`, { name: folder.name })}
-                            onClick={() => void change(folder.id, folder.souls, false).then(onChanged)}
+                            onClick={() => onForget(folder)}
                         >
                             {t(`${PREFIX}forget`)}
                         </Button>
                     </li>
                 ))}
             </ul>
-            <LocalSoulsNotice outcome={outcome} />
         </div>
     );
 }

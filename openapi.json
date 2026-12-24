@@ -29153,7 +29153,7 @@
           "souls"
         ],
         "title": "LocalFolderRemembered",
-        "description": "現在沒有開放、但還記得給誰的；同一個路徑再開放就沿用."
+        "description": "清單上沒有、但還記得給誰的（沒有開放，或小幫手沒有回報它）；再開放就沿用."
       },
       "LocalFolderReport": {
         "properties": {
@@ -29236,6 +29236,11 @@
             "type": "integer",
             "title": "Still Stopping",
             "default": 0
+          },
+          "unseen": {
+            "type": "boolean",
+            "title": "Unseen",
+            "default": false
           }
         },
         "type": "object",
@@ -30055,6 +30060,11 @@
               }
             ],
             "title": "Writable"
+          },
+          "souls_kept": {
+            "type": "boolean",
+            "title": "Souls Kept",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -30063,7 +30073,7 @@
           "status"
         ],
         "title": "LocalRevokeResult",
-        "description": "縮小名單的結果。\n\n``done`` 才有名稱，拿掉的帶 ``removed``、改成只能讀的帶 ``writable``；``error`` 只有代碼，\n前端照代碼說有沒有改。"
+        "description": "縮小名單的結果。\n\n``done`` 才有名稱，拿掉的帶 ``removed``、改成只能讀的帶 ``writable``；``error`` 只有代碼，\n前端照代碼說有沒有改。``souls_kept``：拿掉了，但「給哪些靈魂用」沒清掉（ADR-0378）。"
       },
       "LocalRunAnswer": {
         "properties": {

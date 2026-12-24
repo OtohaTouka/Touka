@@ -4,7 +4,7 @@ import { LOCAL_HELPER_REFRESH_MS } from './useLocalHelper';
 
 const FORBIDDEN = 403;
 /** 這麼久沒有回來就當沒收到：不一直顯示舊的，按鈕也不一直停用。 */
-const TIMEOUT_MS = 30_000;
+export const LOCAL_BRIDGE_TIMEOUT_MS = 30_000;
 
 type BridgeRequest = (signal: AbortSignal) => Promise<Response>;
 
@@ -16,7 +16,7 @@ export type LocalBridgeRead<T> =
 
 async function readOnce<T>(request: BridgeRequest): Promise<LocalBridgeRead<T>> {
     try {
-        const res = await request(AbortSignal.timeout(TIMEOUT_MS));
+        const res = await request(AbortSignal.timeout(LOCAL_BRIDGE_TIMEOUT_MS));
         if (res.status === FORBIDDEN) return { kind: 'denied' };
         return res.ok ? { kind: 'loaded', data: (await res.json()) as T } : { kind: 'failed' };
     } catch (err) {
@@ -66,7 +66,7 @@ export function useLocalBridgeRead<T>(
 /** 送一個要求；被拒或沒收到回覆都是 ``null``，那時畫面要說「不確定」。 */
 export async function askLocalBridge<T>(request: BridgeRequest): Promise<T | null> {
     try {
-        const res = await request(AbortSignal.timeout(TIMEOUT_MS));
+        const res = await request(AbortSignal.timeout(LOCAL_BRIDGE_TIMEOUT_MS));
         return res.ok ? ((await res.json()) as T) : null;
     } catch (err) {
         logSSOTError(err, 'askLocalBridge');

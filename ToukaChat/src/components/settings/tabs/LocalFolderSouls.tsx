@@ -1,51 +1,54 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { useLocalFolderSouls, type SoulsOutcome } from "@/hooks/settings/useLocalFolderSouls";
+import type { SoulsOutcome } from "@/hooks/settings/useLocalFolderSouls";
 import { errorMsg } from "@/lib/error_handler";
 import type { LocalFolderView, LocalSoulChoice } from "@/lib/types";
 
 const PREFIX = "settings.local_helper_tab.souls.";
+export const NAMES_SEPARATOR = "settings.local_helper_tab.open_result.contained_separator";
 
 /** 給或拿掉靈魂之後要說的話；沒有問題就不說。 */
 export function LocalSoulsNotice({ outcome }: { outcome: SoulsOutcome | null }) {
     const { t } = useTranslation();
-    if (outcome === null || (outcome.kind === "done" && outcome.stillStopping === 0)) return null;
-    const text =
-        outcome.kind === "refused"
-            ? errorMsg(outcome.code)
-            : outcome.kind === "failed"
-              ? t(`${PREFIX}unknown`)
-              : t(`${PREFIX}still_stopping`, { count: outcome.stillStopping });
-    return <p className="text-sm text-foreground">{text}</p>;
+    const text = () => {
+        if (outcome === null) return "";
+        if (outcome.kind === "refused") return errorMsg(outcome.code);
+        if (outcome.kind === "failed") return t(`${PREFIX}unknown`);
+        if (outcome.stillStopping) return t(`${PREFIX}still_stopping`, { count: outcome.stillStopping });
+        return outcome.unseen ? t(`${PREFIX}unseen`) : "";
+    };
+    // 一直都在，裡面的字變了讀螢幕的軟體才會念
+    return <p role="status" className="text-sm text-foreground">{text()}</p>;
 }
 
 interface LocalFolderSoulsProps {
     folder: LocalFolderView;
     choices: LocalSoulChoice[];
-    /** 送出過了（成不成都算），要重讀名單。 */
-    onChanged: () => void;
+    pending: boolean;
+    onChange: (souls: string[], give: boolean) => void;
+    /** 最近一次改它的結果。 */
+    children?: ReactNode;
 }
 
 /**
  * 一個資料夾給哪些靈魂用（ADR-0378）。沒選就誰都不能用；勾或取消馬上生效。
  * 能不能用由 Touka 每次執行時再查，這裡只是讓人改名單。
  */
-export function LocalFolderSouls({ folder, choices, onChanged }: LocalFolderSoulsProps) {
+export function LocalFolderSouls({ folder, choices, pending, onChange, children }: LocalFolderSoulsProps) {
     const { t } = useTranslation();
     const [open, setOpen] = useState(false);
-    const { pending, outcome, change } = useLocalFolderSouls();
     const picked = new Set(folder.souls);
     const tool = folder.executable ? "local_terminal" : "local_files";
     const rest = choices.filter((soul) => !soul.shared && !picked.has(soul.id)).map((soul) => soul.id);
 
-    const set = async (souls: string[], give: boolean) => {
-        await change(folder.id, souls, give);
-        onChanged();
-    };
+    // 名單上有、但這個靈魂已經不在了：只能拿掉
+    const gone = folder.souls.filter((id) => !choices.some((soul) => soul.id === id));
+    const label = t(`${PREFIX}pick_label`, { name: folder.name });
 
     const note = (soul: LocalSoulChoice) => {
+        if (gone.includes(soul.id)) return t(`${PREFIX}gone`);
         if (soul.shared) return t(`${PREFIX}shared`);
         return soul.missing_tools?.includes(tool) ? t(`${PREFIX}missing_tool`, { tool }) : null;
     };
@@ -53,25 +56,25 @@ export function LocalFolderSouls({ folder, choices, onChanged }: LocalFolderSoul
     return (
         <div className="space-y-2">
             <p className={folder.souls.length ? "text-xs text-muted-foreground" : "text-xs text-destructive"}>
-                {folder.souls.length ? t(`${PREFIX}picked`, { names: folder.souls.join("、") }) : t(`${PREFIX}none`)}
+                {folder.souls.length ? t(`${PREFIX}picked`, { names: folder.souls.join(t(NAMES_SEPARATOR)) }) : t(`${PREFIX}none`)}
             </p>
             <Button
                 variant="outline"
                 size="sm"
                 aria-expanded={open}
-                aria-label={t(`${PREFIX}${open ? "close_label" : "pick_label"}`, { name: folder.name })}
+                aria-label={open ? t(`${PREFIX}close_label`, { name: folder.name }) : label}
                 onClick={() => setOpen(!open)}
             >
                 {t(`${PREFIX}${open ? "close" : "pick"}`)}
             </Button>
             {open && (
-                <div className="space-y-2">
-                    {choices.map((soul) => (
+                <div role="group" aria-label={label} className="space-y-2">
+                    {[...choices, ...gone.map((id): LocalSoulChoice => ({ id, shared: true }))].map((soul) => (
                         <label key={soul.id} className="flex items-start gap-2 text-sm text-foreground">
                             <Checkbox
                                 checked={picked.has(soul.id)}
                                 disabled={pending || (soul.shared && !picked.has(soul.id))}
-                                onCheckedChange={(state) => void set([soul.id], state === true)}
+                                onCheckedChange={(state) => onChange([soul.id], state === true)}
                             />
                             <span>
                                 {soul.id}
@@ -79,12 +82,12 @@ export function LocalFolderSouls({ folder, choices, onChanged }: LocalFolderSoul
                             </span>
                         </label>
                     ))}
-                    <Button variant="outline" size="sm" disabled={pending || !rest.length} onClick={() => void set(rest, true)}>
+                    <Button variant="outline" size="sm" disabled={pending || !rest.length} onClick={() => onChange(rest, true)}>
                         {t(`${PREFIX}all`)}
                     </Button>
                 </div>
             )}
-            {!pending && <LocalSoulsNotice outcome={outcome} />}
+            {children}
         </div>
     );
 }
