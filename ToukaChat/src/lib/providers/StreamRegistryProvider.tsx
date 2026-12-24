@@ -21,6 +21,7 @@ import { useSessionList } from "./SessionListProvider";
 import type { SessionProducer } from './SessionListProvider';
 import { useDebug } from "./DebugProvider";
 import { buildUserTurnTree, continueFromUserNode, appendAssistantNode, restoreAssistantNode, applyChunkToTree, applyThinkingToTree, applyEventToTree, markGenerationFailed, markGenerationStopped, recordInterjection, stampNodeTime, dropBlockedReply, dropBlockedTurn, hasPendingApproval, stopWaiting } from "../stream_tree";
+import { lostTrackStep } from "../chat/interruptedTurn";
 import { applyInterjectionEvent } from "../chat/interjectionStore";
 import { rememberFailureDetail } from "../chat/failureDetailStore";
 import { applyTaskListEvent } from "../chat/taskListStore";
@@ -371,7 +372,7 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
       const s = hookBlocked ? { ...current, tree: current.regeneratedFrom !== undefined
         ? dropBlockedReply(current.tree, current.assistantMsgId, current.regeneratedFrom)
         : dropBlockedTurn(current.tree, current.assistantMsgId) }
-        : cancelled ? { ...current, tree: markGenerationStopped(current.tree, current.assistantMsgId, !stopArrived) } : current;
+        : cancelled ? { ...current, tree: markGenerationStopped(current.tree, current.assistantMsgId, stopArrived ? null : undefined) } : current;
       if (hookBlocked) onHookBlocked?.();
       commit(prev => ({ ...prev, [sessionId]: { ...s, settling: true, status: 'error' } }));
       if (!cancelled) {
@@ -605,19 +606,18 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
           action: reachable && { label: t('hooks.use_chat_stream.stop_again'), onClick: () => { void send(true); } } });
       } else if (again) {
         toast.success(t('hooks.use_chat_stream.stop_sent'));
-        // 第一次沒送到時步驟先不標；現在真的停了，畫面和草稿都補標。草稿已經換上存檔的就不動
-        const mark = (tree: TreeHistory) => markGenerationStopped(tree, s.assistantMsgId);
-        commit(prev => prev[s.sessionId]?.controller !== s.controller ? prev
-          : { ...prev, [s.sessionId]: { ...prev[s.sessionId], tree: mark(prev[s.sessionId].tree) } });
-        const draft = getSession(s.sessionId);
-        if (draft && migrateFlatToTree(draft.messages).messages[s.assistantMsgId]?.generationStopped) {
-          void updateSession(s.sessionId, current => ({ ...current, messages: mark(migrateFlatToTree(current.messages)) }));
-        }
+        // 第一次沒送到時步驟先不標；現在真的停了，畫面和還沒存的草稿都補標（無痕沒有登記，只有草稿）。
+        // 登記不在（已經存好、換上存檔）或換了一條（接回去、下一則）：不知道的比那邊多，不動
+        const held = streamsRef.current[s.sessionId];
+        if (held ? held.controller !== s.controller || isSettled(held) : !s.incognito) return stopped;
+        const mark = (tree: TreeHistory) => markGenerationStopped(tree, s.assistantMsgId, lostTrackStep);
+        if (held) commit(prev => ({ ...prev, [s.sessionId]: { ...held, tree: mark(held.tree) } }));
+        void updateSession(s.sessionId, current => ({ ...current, messages: mark(migrateFlatToTree(current.messages)) }));
       }
       return stopped;
     };
     return send(false);
-  }, [t, commit, getSession, updateSession]);
+  }, [t, commit, isSettled, updateSession]);
 
   const stopStream = useCallback((sessionId: string) => {
     const s = streamsRef.current[sessionId];

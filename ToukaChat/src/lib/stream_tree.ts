@@ -50,13 +50,14 @@ export function markGenerationFailed(tree: TreeHistory, assistantId: string): Tr
 
 /**
  * 使用者按了停止：在那則回覆記下，下一輪送給模型時帶記號（ADR-0318）。
- * `ended`：真的停了，沒做完的步驟標法和系統結束的一樣；還不知道停了沒有就別標，核准卡可能還在等人按。
+ * `markStep`：沒做完的步驟怎麼標，真的停了就和系統結束的一樣；還不知道停了沒有給 null，核准卡可能還在等人按。
  */
-export function markGenerationStopped(tree: TreeHistory, assistantId: string, ended = true): TreeHistory {
+export function markGenerationStopped(tree: TreeHistory, assistantId: string,
+  markStep: ((step: ToolStep) => ToolStep) | null = endedStep): TreeHistory {
   const marked = flagNode(tree, assistantId, 'generationStopped');
   const node = marked.messages[assistantId];
-  if (!ended || !node?.steps) return marked;
-  return { ...marked, messages: { ...marked.messages, [assistantId]: { ...node, steps: node.steps.map(endedStep) } } };
+  if (!markStep || !node?.steps) return marked;
+  return { ...marked, messages: { ...marked.messages, [assistantId]: { ...node, steps: node.steps.map(markStep) } } };
 }
 
 export interface BuildStreamNodesParams {

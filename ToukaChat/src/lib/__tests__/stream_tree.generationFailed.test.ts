@@ -3,6 +3,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import { markGenerationFailed, markGenerationStopped } from '../stream_tree';
+import { lostTrackStep } from '@/lib/chat/interruptedTurn';
+import type { ToolStep } from '@/lib/tree_history';
 import type { TreeHistory } from '../tree_history';
 
 const tree: TreeHistory = {
@@ -47,10 +49,19 @@ describe('markGenerationStopped', () => {
       { id: 'card', tool: 'write', args: {}, status: 'awaiting_approval' as const },
     ];
     const open = { ...tree, messages: { ...tree.messages, reply: { ...tree.messages.reply, steps } } };
-    const pressed = markGenerationStopped(open, 'reply', false).messages.reply;
+    const pressed = markGenerationStopped(open, 'reply', null).messages.reply;
     expect(pressed).toMatchObject({ generationStopped: true, steps });
     expect(markGenerationStopped(open, 'reply').messages.reply.steps).toEqual([
       { ...steps[0], resultUnknown: true }, { ...steps[1], notRun: true },
+    ]);
+  });
+
+  it('斷線之後才停的：還沒看到決定的核准卡可能批准過，寫結果不明；看到被拒絕、已經標過沒執行的照舊', () => {
+    const card = { id: 'card', tool: 'write', args: {}, status: 'awaiting_approval' as const };
+    const refused = { ...card, approval: { decision: 'rejected' as const } };
+    const notRun = { ...card, notRun: true };
+    expect([card, refused, notRun, { ...card, status: 'success' as const }].map(step => lostTrackStep(step as ToolStep))).toEqual([
+      { ...card, status: 'running', resultUnknown: true }, { ...refused, notRun: true }, notRun, { ...card, status: 'success' },
     ]);
   });
 });
