@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 import pytest_asyncio
+from src.models import away_permit as permit_models
 from src.models.away_permit import AwayPermitOpenRequest
 from src.services import away_permits as service_module
 from src.services import live_account
@@ -139,6 +140,7 @@ async def away(scope_db: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setattr(async_db, "get_restore_pending_path", lambda: tmp_path / "restore-mark")
     made = Away(monkeypatch, scope_db.users, spaces)
     monkeypatch.setattr(service_module, "get_current_epoch", made.clock)
+    monkeypatch.setattr(permit_models, "get_current_epoch", made.clock)  # 剩餘秒數
     monkeypatch.setattr(away_permits_db, "get_current_epoch_ms", lambda: int(made.now * 1000))
     made.configure(LISTED)
     await add_project(PROJECT, spaces / PROJECT)

@@ -104,4 +104,61 @@ describe('PresenceReminder', () => {
     expect(screen.getByText(i18n.t('chat.presence.lapsed'))).toBeTruthy();
     expect(stillHere()).toBeTruthy();
   });
+
+  it('預告說的是「之後要你核准的動作不做」，不說會停掉正在跑的指令', () => {
+    for (const lng of ['zh-TW', 'en']) {
+      expect(i18n.t('chat.presence.warning', { lng, minutes: 3 })).toMatch(/要你核准的動作會直接不做|needs your approval after that won't be done/);
+    }
+  });
+
+  describe('有離開許可時（ADR-0374）', () => {
+    const open = <button type="button">離開時繼續工作…</button>;
+    const draw = (lapseInSeconds: number, props: object = {}) => {
+      act(() => applyPresenceTouch('s1', `st-${lapseInSeconds}`, { lapseInSeconds, touch: 0 }));
+      return render(<PresenceReminder sessionId="s1" {...props} />);
+    };
+
+    it.each([
+      [3600, 'attended_permit', null], [300, 'warning_permit', 'warning'], [0, 'lapsed_permit', 'lapsed'],
+    ])('用得到：剩 %i 秒時改說照離開許可做', (seconds, now, usual) => {
+      draw(seconds, { permitUsable: true });
+      expect(screen.getByText(i18n.t(`chat.presence.${now}`, { minutes: 5 }))).toBeTruthy();
+      if (usual) expect(screen.queryByText(i18n.t(`chat.presence.${usual}`, { minutes: 5 }))).toBeNull();
+      expect(stillHere() === null).toBe(seconds > 300);
+    });
+
+    it('還有很多時間時的那句是一般文字，不會被念出來', () => {
+      draw(3600, { permitUsable: true });
+      expect(screen.queryByRole('status')).toBeNull();
+    });
+
+    it.each([3600, 300, 0])('剩 %i 秒：開啟按鈕都在；沒給就和以前一樣', (seconds) => {
+      const usual = draw(seconds);
+      expect(screen.queryByRole('button', { name: '離開時繼續工作…' })).toBeNull();
+      expect(screen.queryByText(i18n.t('chat.presence.attended_permit'))).toBeNull();
+      usual.unmount();
+      draw(seconds, { permitButton: open });
+      expect(screen.getByRole('button', { name: '離開時繼續工作…' })).toBeTruthy();
+    });
+  });
+
+  it('快到點與已降級畫在輸入框上方固定的位置，不跟著訊息捲走；剩很多時間的留在原處', () => {
+    vi.useFakeTimers();
+    const area = document.createElement('div');
+    document.body.append(area);
+    act(() => applyPresenceTouch('s1', 'st-1', { lapseInSeconds: 301, touch: 0 }));
+    const view = render(<PresenceReminder sessionId="s1" noticeArea={area} />);
+    expect(area.textContent).toBe('');
+    expect(view.container.contains(leaveNow())).toBe(true);
+    clock.now += 2_000;
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect(area.textContent).toContain(i18n.t('chat.presence.warning', { minutes: 5 }));
+    expect(area.contains(stillHere())).toBe(true);
+    expect(view.container.textContent).toBe('');
+    clock.now += 300_000;
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect(area.textContent).toContain(i18n.t('chat.presence.lapsed'));
+    view.unmount();
+    area.remove();
+  });
 });

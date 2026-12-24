@@ -1,27 +1,38 @@
 "use client";
 /**
- * 「在場」提醒（ADR-0366）：距離你最後一次操作快滿 1 小時時，先說「再幾分鐘沒操作就停止跑指令」，
+ * 「在場」提醒（ADR-0366）：距離你最後一次操作快滿 1 小時時，先說「之後要你核准的動作會直接不做」，
  * 給一個「我還在」；到點之後改說已改用沒人在場的規則，「我還在」照樣在（按了就恢復）。
  * 「我先離開」（C4）：這一輪立刻改用沒人在場的規則、等著的卡收回；剩 5 分鐘以上只放這一顆小按鈕，
  * 快到點時和「我還在」並列，已降級時不放。倒數只用本機時鐘（後端給的是「還有幾秒」）。
+ * 有離開許可時改說照許可做（ADR-0374）。
  */
-import { useEffect, useState } from 'react';
-import { toast } from 'sonner';
+import { useEffect, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { PRESENCE_WARN_SECONDS, secondsLeft } from '@/lib/chat/presence';
-import { logSSOTError } from '@/lib/error_handler';
 import { getSystemEpoch } from '@/lib/time_utils';
 import { usePresenceConfirm } from '@/hooks/usePresenceConfirm';
+import { useSending } from '@/hooks/useSending';
 
 /** 多久重算一次剩幾秒。 */
 const TICK_MS = 1000;
 
-export function PresenceReminder({ sessionId }: { sessionId: string }) {
+interface PresenceReminderProps {
+  sessionId: string;
+  /** 輸入框上方的固定位置：快到點與已降級畫在那裡，訊息往上捲也看得到；沒有就畫在原處。 */
+  noticeArea?: HTMLElement | null;
+  /** 離開許可現在用得到：離開後照許可做，不是停下來。 */
+  permitUsable?: boolean;
+  /** 放在「我先離開」旁邊。 */
+  permitButton?: ReactNode;
+}
+
+export function PresenceReminder({ sessionId, noticeArea, permitUsable, permitButton }: PresenceReminderProps) {
   const { t } = useTranslation();
   const { entry, confirm, leave } = usePresenceConfirm(sessionId);
   const [now, setNow] = useState(() => getSystemEpoch());
-  const [sending, setSending] = useState(false);
+  const { sending, send } = useSending('PresenceReminder');
 
   useEffect(() => {
     if (!entry) return;
@@ -37,41 +48,36 @@ export function PresenceReminder({ sessionId }: { sessionId: string }) {
   if (!entry) return null;
   const left = secondsLeft(entry.deadline, now);
 
-  const press = async (action: () => Promise<boolean>, where: string) => {
-    setSending(true);
-    try {
-      await action();
-    } catch (error) {
-      logSSOTError(error, `PresenceReminder:${where}`);
-      toast.error(t('chat.presence.failed'));
-    } finally {
-      setSending(false);
-    }
-  };
+  const press = (action: () => Promise<boolean>) => { void send(action, t('chat.presence.failed')); };
   const leaveButton = (
-    <Button type="button" size="sm" variant="ghost" disabled={sending} onClick={() => { void press(leave, 'leave'); }}>
+    <Button type="button" size="sm" variant="ghost" disabled={sending} onClick={() => press(leave)}>
       {t('chat.presence.leave')}
     </Button>
   );
   if (left > PRESENCE_WARN_SECONDS) {
-    return <div className="flex justify-end">{leaveButton}</div>;
+    return (
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {permitUsable && <p className="min-w-48 flex-1 text-sm">{t('chat.presence.attended_permit')}</p>}
+        {permitButton}
+        {leaveButton}
+      </div>
+    );
   }
 
-  return (
+  const text = `chat.presence.${left > 0 ? 'warning' : 'lapsed'}${permitUsable ? '_permit' : ''}`;
+  const notice = (
     <section
       role="status"
       aria-live="polite"
-      className="flex items-center gap-3 rounded-xl border border-border bg-muted/30 px-3 py-2 text-sm"
+      className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-muted/30 px-3 py-2 text-sm"
     >
-      <p className="min-w-0 flex-1 text-foreground">
-        {left > 0
-          ? t('chat.presence.warning', { minutes: Math.max(1, Math.ceil(left / 60)) })
-          : t('chat.presence.lapsed')}
-      </p>
-      <Button type="button" size="sm" variant="outline" disabled={sending} onClick={() => { void press(confirm, 'confirm'); }}>
+      <p className="min-w-48 flex-1 text-foreground">{t(text, { minutes: Math.ceil(left / 60) })}</p>
+      <Button type="button" size="sm" variant="outline" disabled={sending} onClick={() => press(confirm)}>
         {t('chat.presence.still_here')}
       </Button>
+      {permitButton}
       {left > 0 && leaveButton}
     </section>
   );
+  return noticeArea ? createPortal(notice, noticeArea) : notice;
 }

@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from typing import Final, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
 from src.models.autonomy import MAX_AWAY_PERMIT_USD
 from src.utils.hidden_text import has_hidden_characters
+from src.utils.time_utils import get_current_epoch
 
 DEFAULT_HOURS, MAX_HOURS = 12, 168  # 7 天：多次傳訊息後離開不用重開；一輪本身最長 12 小時
 DEFAULT_ROUNDS, MAX_ROUNDS = 200, 1000
@@ -35,6 +36,14 @@ class AwayPermitView(BaseModel):
     expires_at: float
     ended_at: float | None
     ended_reason: EndReason | None
+
+    @computed_field
+    @property
+    def expires_in_seconds(self) -> float:
+        """還有幾秒到期（伺服器算的，畫面不用自己的時鐘比）；已結束是 0."""
+        if self.ended_at is not None:
+            return 0.0
+        return max(0.0, self.expires_at - get_current_epoch())
 
 
 class AwayPermitStatus(BaseModel):
