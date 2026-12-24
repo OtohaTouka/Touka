@@ -63,6 +63,7 @@ describe('ToolStepRow：在使用者電腦上跑的程式', () => {
     ['shared_soul', /這個靈魂還有別的擁有者/],
     ['folder_not_chosen', /按「選靈魂」/],
     ['folder_taken', /從那個資料夾拿掉了/],
+    ['folder_unclear', /剛好查不到/],
     ['folder_paused', /原因寫在小幫手主視窗/],
     ['folders_unknown', /小幫手還沒說開放了哪些資料夾/],
     ['run_rejected', '你在小幫手按了拒絕，沒有跑。'],

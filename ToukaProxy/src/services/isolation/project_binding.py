@@ -25,6 +25,8 @@ from src.services.isolation.project_space import (
     is_project_folder,
     structural_scope,
 )
+from src.services.local_folder_recheck import look_again_soon, taken_from_project
+from src.services.project_place import folders_of
 from src.services.resource_manager import resource_manager
 from src.services.running_commands import folder_scope, running_commands
 from src.services.running_commands import project_scope as project_scope_id
@@ -35,6 +37,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
     from src.services.isolation.project_space import ProjectScope
+    from src.services.local_folder_recheck import Taken
 
 logger = logging.getLogger(__name__)
 
@@ -200,8 +203,11 @@ async def forget_bindings(root_paths: Iterable[str | None]) -> None:
                 logger.exception("Project space home of %s not cleared", scope.name)
 
 
-async def _home_roots_of(user_id: str) -> dict[str, str | None]:
-    """這個使用者的專案在 Touka 裡的位置；改到電腦上的是原本那個（HOME 還在）。讀不到就拋錯."""
+async def _projects_of(user_id: str) -> tuple[dict[str, str | None], list[Taken]]:
+    """這個使用者的專案在 Touka 裡的位置，和用著的電腦資料夾；讀不到就拋錯.
+
+    改到電腦上的，位置是原本那個（HOME 還在）。
+    """
     async with get_async_db() as db:
         listed = await project_folders_db.listed_rows(db)
         cursor = await db.execute(
@@ -209,7 +215,9 @@ async def _home_roots_of(user_id: str) -> dict[str, str | None]:
         )
         rows = await cursor.fetchall()
     left = {row["project_id"]: row["touka_root"] for row in listed}
-    return {row["id"]: (row["root_path"] or "").strip() or left.get(row["id"]) for row in rows}
+    roots = {row["id"]: (row["root_path"] or "").strip() or left.get(row["id"]) for row in rows}
+    chosen = [folders_of(row["project_id"], row) for row in listed if row["project_id"] in roots]
+    return roots, [one for folders in chosen for one in taken_from_project(folders, None)]
 
 
 async def clear_owned_projects(user_id: str, *, account_gone: bool = False) -> int:
@@ -219,13 +227,14 @@ async def clear_owned_projects(user_id: str, *, account_gone: bool = False) -> i
     （``account_gone``）照樣刪列：他和他的靈魂的指令那時就停了，留著的也沒有人能再清一次。
     """
     try:
-        roots = await _home_roots_of(user_id) if user_id else {}
+        roots, taken = await _projects_of(user_id) if user_id else ({}, [])
     except Exception:
         if not account_gone:
             raise
         logger.exception("Could not read where the projects of deleted user %s were", user_id)
-        roots = {}
+        roots, taken = {}, []
     cleared = await session_service.clear_projects_owned_by(user_id)
+    look_again_soon(taken)  # 在他電腦上跑的（ADR-0378）
     await project_deleted(roots)
     return cleared
 

@@ -107,7 +107,7 @@ tests/
 | `ToukaChat/e2e-real/card-wait.spec.ts` | 實際驗證（ADR-0370）：你在場時審批卡不倒數、寫「會等你回來」，重新整理後一樣；按「我先離開」卡片收回、顯示收回的徽章，提醒列改說已降級、只留「我還在」；按「我還在」收起、只剩「我先離開」；最後沒有留下在跑的串流。安全設定「少按卡」的每一個開關：關掉存檔，重新開頁還是關、其他設定不變，再打開也一樣；一般使用者看不到安全設定 |
 | `ToukaChat/e2e-real/away-permit.spec.ts` | 實際驗證（ADR-0374 的畫面，桌面與 375×812、深淺色都截圖、不能橫向捲動）：設定頁打開並勾選帳號，重新開頁還在、其他設定不變、金額清空或超過上限不能存，開著的舊分頁不會把別處關掉的帶回來；開離開許可（目標與金額一開始是空的）、橫幅、「我還在」、再離開、第二個分頁、重新整理、結束；「等你回來」清單在那一輪結束前就出現、檔名照字面、清掉後重新整理也沒有；填到一半那一輪結束，開始鍵旁邊看得到原因、關掉後焦點還在；按結束後馬上打字，游標不被搶走；兩個分頁各填一張，第二頁說沒開成、字還在；停止後說明原因與花費，按「知道了」不再出現；沒勾選的帳號看不到、沒有專案的說原因；往上捲也看得到「快到點」的預告、不會被拉回最下面；一輪有好幾張工具卡、任務清單中途才出現時，畫面一直跟著最新內容 |
 | `ToukaChat/e2e-real/local-helper.spec.ts` | 實際驗證：配對、請小幫手開放資料夾、看開放名單、改成只能看；章和三方共用的固定測資相同（假小幫手在 `lib/fake_helper.ts`） |
-| `ToukaChat/e2e-real/local-runs.spec.ts` | 實際驗證（ADR-0353 PR 7b）：租約的各種狀態與結束、在跑的程式與停止（沒送到、還沒確認、之後斷線，各說各的）、從對話跑時「等你到小幫手按」與側欄，重新整理還在；靈魂還有別的擁有者時不給它用、但模型知道原因 |
+| `ToukaChat/e2e-real/local-runs.spec.ts` | 實際驗證（ADR-0353 PR 7b）：租約的各種狀態與結束、在跑的程式與停止（沒送到、還沒確認、之後斷線，各說各的）、從對話跑時「等你到小幫手按」與側欄，重新整理還在；靈魂還有別的擁有者時不給它用、但模型知道原因；專案選了電腦上的資料夾時，從專案開的對話才用得到，跑到一半改回 Touka 裡就停（ADR-0378） |
 | `ToukaChat/src/hooks/settings/__tests__/useLocalRuns.test.ts`、`src/components/settings/tabs/__tests__/LocalLeasePanel.test.tsx`、`LocalRunsPanel.test.tsx` | 設定頁的租約與在跑的程式：一種狀態一句話、每個原因代碼、確認到一半換了租約不會結束到新的、停止的三種回答 |
 | `ToukaChat/src/lib/__tests__/stream_tree.toolWaiting.test.ts`、`src/lib/providers/__tests__/StreamRegistryProvider.toolWaiting.test.tsx`、`src/components/chat/__tests__/ToolStepRow.localProgram.test.tsx` | 對話裡在使用者電腦上跑的那一列：在等小幫手（事件白名單、不留 `false`、串流怎麼結束都拿掉）、隔離在哪個資料夾、沒有跑的原因 |
 | `ToukaChat/e2e-real/login-page.spec.ts` | 實際驗證：登入頁與註冊頁重新整理後還在、表單在畫面中間；打錯網址會回到首頁或登入頁 |
@@ -428,6 +428,8 @@ tests/
 | `unit/test_project_place_security.py` | ADR-0378：專案的資料夾在 Touka 裡、電腦上、沒有或無法確認；在電腦上時誰都拿不到專案根、網頁端點說明原因、靈魂聽到的說法 |
 | `unit/test_project_workspaces_security.py` | ADR-0378：怎麼改專案的資料夾：每一種改動要不要當下驗證、誰能改、舊分頁與等待時被改掉、多一個和改回來會換專案世代、讀不到就不寫、清單與概覽不洩漏 |
 | `unit/test_project_elsewhere_security.py` | ADR-0378：專案在電腦上時每個內建工具怎麼辦（分類）、三種模式都拒絕、終端不改到個人空間、看板互審等人確認、子代理只能看而且工具說的原因和提示一樣、寫進個人空間會說明；和 ADR-0377 合起來時先問是誰的、讀不到就拒絕 |
+| `unit/test_project_folders_in_use_security.py` | ADR-0378：專案選的電腦資料夾給誰用：對話、專案、清單都要是同一個人的，資料庫忙、還原中或讀錯時不猜，送出前、開跑前、給看輸出前各再查一次；真的資料庫 |
+| `unit/test_local_folder_recheck_security.py` | ADR-0378：專案少了電腦資料夾、對話搬走時馬上收回與停掉；查不到的不停、背景再看；誰能把對話搬進去；小幫手收回時專案一起拿掉；每個會改變「誰能用」的寫入都有登記 |
 | `unit/test_local_folder_access_security.py` | ADR-0376：靈魂現在能用哪些資料夾：對新鮮的回報、暫停、別的擁有者、中間被拿掉 |
 | `unit/test_local_bridge_guard_security.py` | ADR-0376：交給小幫手之前再查一次、收回等人按的、停掉被拿掉的靈魂跑的程式 |
 | `unit/test_local_folders_notice.py` | ADR-0376：請求尾端的 `<local_folders>`：只列它能用的、不放路徑、名稱當資料 |

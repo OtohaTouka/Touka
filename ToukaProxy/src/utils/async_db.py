@@ -11,6 +11,7 @@ import copy
 import hashlib
 import json
 import logging
+import sqlite3
 import uuid
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -2053,6 +2054,22 @@ async def read_project_place(project_id: str) -> aiosqlite.Row | None:
         return await project_folders_db.read_place(db, project_id)
 
 
+def conversation_project(session_id: str) -> sqlite3.Row | None:
+    """這段對話、它的專案和專案選的電腦資料夾，直接讀一次；沒有選過的專案是 ``None``（ADR-0378）.
+
+    開始跑程式前的最後一次確認中間不能等別的，所以是同步的，也不等鎖：寫的那邊要靠同一個事件迴圈才
+    寫得完。讀不到（忙、還原中、索引或表還沒建）一律丟例外，呼叫端當成不知道。
+    """
+    db = sqlite3.connect(f"{get_db_path().resolve().as_uri()}?mode=ro", uri=True, timeout=0)
+    try:
+        db.row_factory = sqlite3.Row
+        row = db.execute(project_folders_db.OF_CONVERSATION, (session_id,)).fetchone()
+    finally:
+        db.close()
+    _refuse_during_restore()  # 讀完才看：讀的時候資料庫可能正被換掉
+    return row
+
+
 async def get_project_root_path(project_id: str) -> str | None:
     """獲取特定專案的物理根目錄路徑 (SSOT)；資料夾在使用者電腦上的專案沒有（ADR-0378）。"""
     if not project_id:
@@ -2266,6 +2283,7 @@ async def init_db_async() -> None:
         # 解除綁定時綁的是誰（ADR-0326 決定 10）：只由 release_agent_sessions 寫，存檔不寫
         if "former_agent_id" not in columns:
             await db.execute("ALTER TABLE user_sessions ADD COLUMN former_agent_id TEXT")
+        await db.execute(project_folders_db.CREATE_PLACE_INDEX)  # 欄位都補完才建得了
 
         # 換家交接紀錄與子對話回報位置（3d PR 2a，ADR-0306）：升級時既有子對話的回報位置
         # 設在當下內容，不補寫歷史；之後新建的子對話沒有位置（全部算新內容）。

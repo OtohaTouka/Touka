@@ -5,7 +5,8 @@
 
 - 沒有紀錄＝誰都不能用。檔案不見、讀不懂、是別人配對時存的都一樣；讀不懂的不自動覆寫，人重新挑了
   才換新的。
-- 磁碟讀不到（和讀不懂不同）時不能寫：會把沒看到的那些一起弄丟。
+- 磁碟讀不到（和讀不懂不同）時不能寫：會把沒看到的那些一起弄丟。問誰能用時是不知道：照樣不給用，
+  但不當成被拿掉了（ADR-0378）。
 """
 
 from __future__ import annotations
@@ -40,7 +41,7 @@ def folder_key(path: str) -> str:
 
 
 class LocalFolderSoulsStore:
-    """名單檔。``allows`` 是同步的：開始跑程式前的最後一次確認中間不能等別的."""
+    """名單檔。``folders_of`` 是同步的：開始跑程式前的最後一次確認中間不能等別的."""
 
     def __init__(self, path: Path | None = None) -> None:
         self._path = path
@@ -59,12 +60,15 @@ class LocalFolderSoulsStore:
         return FolderSoulsRecord.model_validate_json(resource_manager.read_file_text(path))
 
     def _read(self) -> FolderSoulsRecord | None:
+        """讀不懂當成沒有；磁碟的錯照原樣丟."""
         try:
             record = self._load()
-        except (OSError, ValueError):
+        except (OSError, ValueError) as exc:
             if not self._problem_noted:
                 self._problem_noted = True
                 logger.warning("The souls picked for local folders are unusable; none may use one")
+            if isinstance(exc, OSError):
+                raise
             return None
         self._problem_noted = False
         return record
@@ -79,17 +83,23 @@ class LocalFolderSoulsStore:
         return False
 
     def entries(self, person: str) -> list[FolderSouls]:
-        """這個人配對時挑過的每一個資料夾."""
-        record = self._read()
-        return record.folders if record is not None and record.human_id == person else []
+        """這個人配對時挑過的每一個資料夾；讀不到當成沒有，要分的看 ``picked``."""
+        return self.picked(person) or []
 
-    def folders_of(self, person: str, soul: str) -> frozenset[str]:
-        """這個靈魂能用的資料夾."""
-        return frozenset(entry.key for entry in self.entries(person) if soul in entry.souls)
+    def picked(self, person: str) -> list[FolderSouls] | None:
+        """同上；磁碟剛好讀不到是 ``None``，不知道."""
+        try:
+            record = self._read()
+        except OSError:
+            return None
+        return record.folders if _is_of(record, person) else []
 
-    def allows(self, person: str, soul: str, *keys: str) -> bool:
-        """這個靈魂能不能用這些資料夾；每一個都要能用，一個都沒說就是不能."""
-        return bool(keys) and set(keys) <= self.folders_of(person, soul)
+    def folders_of(self, person: str, soul: str) -> frozenset[str] | None:
+        """這個靈魂能用的資料夾；磁碟剛好讀不到是 ``None``."""
+        picked = self.picked(person)
+        if picked is None:
+            return None
+        return frozenset(entry.key for entry in picked if soul in entry.souls)
 
     async def _change(
         self, change: Callable[[FolderSoulsRecord | None], FolderSoulsRecord | None]

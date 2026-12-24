@@ -310,6 +310,12 @@ Guard #23 以 HIGH／CRITICAL 為阻擋門檻；moderate／low 隨上游相容�
 
 以下是歷次內部審計與修補的紀錄。C1–N12、P1–P34、DA1–DA28、SP1–SP8 這類編號是當時審計批次裡的項目代號；設計與取捨寫在各項附的 ADR。開源之前的修補發生在私人 repo，文中的 PR 編號與 commit 在這個 repo 找不到。
 
+### 接著聊別人的對話時，電腦上的檔案內容會存進那段對話（2026-12-24，ADR-0378）
+
+| 弱點 | 嚴重度 | 修正與驗證 |
+|---|---|---|
+| 配對小幫手的管理員從網頁以外的地方（IDE、相容 API）接著聊別人的對話時，靈魂照樣用得到他電腦上開放的資料夾，讀到的內容存進對話，對話的主人看得到。要是他自己這樣送，別人不能替他觸發；一個人用的部署碰不到 | 🔵 Low（多人部署） | 兩個聊天入口核對對話編號時一起記下對話是誰的（`routers/proxy._authorize_request_session`），別人的對話、或沒有記下是誰的，本機檔案與程式的工具都不給（`local_bridge_gate.local_files_allowed`）。`tests/unit/test_project_folders_in_use_security.py`、`tests/unit/test_chat_session_access_security.py` |
+
 ### 資料庫剛好讀不到時，別人刪得掉專案（2026-12-24，ADR-0378）
 
 | 弱點 | 嚴重度 | 修正與驗證 |

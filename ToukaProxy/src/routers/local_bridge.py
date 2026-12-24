@@ -79,9 +79,11 @@ from src.services.local_bridge import (
 from src.services.local_bridge_log import Refusal
 from src.services.local_bridge_pairing import get_local_pairing_store
 from src.services.local_folder_access import pairing_of
+from src.services.local_folder_recheck import look_again_soon
 from src.services.local_folder_souls import folder_key, get_local_folder_souls
 from src.services.local_lease_signal import read_paired_account
 from src.services.local_runs import get_local_runs
+from src.services.project_workspaces import projects_using, take_out
 from src.utils.csrf_guard import require_trusted_origin, verify_origin
 from src.utils.local_bridge_host import is_loopback_host
 from src.utils.local_bridge_signing import (
@@ -166,11 +168,12 @@ async def list_folders(
     response: Response,
     admin: Annotated[AgentIdentity, Depends(_require_admin_human)],
 ) -> LocalFolderPage:
-    """配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂用（ADR-0330、ADR-0376）。"""
+    """配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂和專案用（ADR-0330、0376、0378）。"""
+    using = await projects_using(admin.agent_id)
     pairing_of(admin)
     response.headers["Cache-Control"] = _NO_STORE
     listed = get_local_bridge().folder_list()
-    return await asyncio.to_thread(local_folder_settings.folder_page, admin.agent_id, listed)
+    return await asyncio.to_thread(local_folder_settings.folder_page, admin.agent_id, listed, using)
 
 
 @router.post("/folders/souls", response_model=LocalFolderSoulsResult)
@@ -194,8 +197,8 @@ async def remove_folder_souls(
 ) -> LocalFolderSoulsResult:
     """配對的人本人不讓這些靈魂用這個資料夾；它們在那裡跑的停掉。只能縮小，不要求本人驗證。"""
     require_trusted_origin(request)
-    generation = pairing_of(admin).generation
-    return await local_folder_settings.take_away(admin.agent_id, generation, body.id, body.souls)
+    pairing_of(admin)
+    return await local_folder_settings.take_away(admin.agent_id, body.id, body.souls)
 
 
 @router.post("/folders/revoke", response_model=LocalRevokeResult)
@@ -229,7 +232,9 @@ async def revoke_folder(
             await get_local_folder_souls().drop(admin.agent_id, folder_key(body.path), None)
         except ToukaException:  # 已經寫日誌；資料夾真的拿掉了，不能說成沒有改
             revoked.souls_kept = True
-        bridge.withdraw_refused()
+        names = await take_out(admin.agent_id, folder_key(body.path))
+        revoked.projects, revoked.projects_kept = names or [], names is None
+        look_again_soon()  # 收回等人按的；在跑的程式小幫手收回時自己先停了
     return revoked
 
 
@@ -434,6 +439,7 @@ async def confirm_job(
     bridge = get_local_bridge()
     if bridge.is_run(job_id):
         return await _answer_run(job_id, pairing, body)
+    await bridge.settle(job_id)
     if not bridge.confirm(job_id, pairing.generation):
         raise ToukaException(ErrorCode.LOCAL_HELPER_JOB_GONE)
     return LocalJobAck()

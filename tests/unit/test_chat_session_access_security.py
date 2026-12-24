@@ -40,6 +40,7 @@ from src.tools.builtin import git_tool, git_write_tool
 from src.tools.mission_tools import mission_tools
 from src.utils import async_db
 from src.utils.async_db import SessionPersistenceError
+from src.utils.local_bridge_gate import LOCAL_TALK_KEY, Whose
 from src.utils.project_rules_db import write_reviewer_rules
 
 from tests.helpers.away_turn import _fake_executor
@@ -178,6 +179,25 @@ async def test_someone_elses_conversation_is_refused(chat, path, via, incognito)
         ErrorCode.AUTH_PERMISSION_DENIED.value,
     )
     assert chat.turns == []
+
+
+@pytest.mark.parametrize("path", PATHS)
+async def test_the_turn_knows_whose_conversation_it_is(chat, path):
+    """電腦上的檔案只給自己的對話；不是網頁的持久模式就沒有專案那一種（ADR-0378）."""
+    await _seed("nobody", owner_user_id=None)
+    turns = [
+        (HUMAN, CHAT, "body", Whose.OWN),
+        (HUMAN, CHAT, "X-Touka-Session-ID", Whose.OWN),
+        (GUEST, CHAT, "body", Whose.OTHER),
+        (GUEST, CHAT, "X-ToukaChat-Session-ID", Whose.OTHER),
+        (ADMIN, "nobody", "body", Whose.NOBODY),
+        (HUMAN, "not saved yet", "body", Whose.UNSAVED),
+    ]
+    for who, session_id, via, whose in turns:
+        response = await chat.post(who, session_id, path=path, via=via)
+        assert response.status_code == 200, response.text
+        talk = chat.turns[-1][LOCAL_TALK_KEY]
+        assert (talk.whose, talk.web) == (whose, False), (who.agent_id, session_id, via)
 
 
 @pytest.mark.parametrize("path", PATHS)

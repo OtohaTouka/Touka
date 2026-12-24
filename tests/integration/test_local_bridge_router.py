@@ -872,7 +872,12 @@ FOLDERS_URL = "/v1/local-bridge/folders"
 # 路徑不以磁碟代號開頭（PATH_LITERAL_SSOT）；只要夠特別，搜得到有沒有進日誌
 REPORTED_PATH = "Someone/Private Notes 2026"
 # 誰能用哪個（ADR-0376）在 ``test_local_folder_souls_router.py``
-NOBODY_PICKED = {"remembered": [], "choices": [], "souls_unreadable": False}
+NOBODY_PICKED = {
+    "remembered": [],
+    "choices": [],
+    "souls_unreadable": False,
+    "projects_unread": False,
+}
 
 
 def _folder_report(**changes: Any) -> dict[str, Any]:
@@ -964,6 +969,7 @@ def test_the_owner_sees_the_reported_folders(client: TestClient) -> None:
                 "executable": False,
                 "id": folder_key(REPORTED_PATH),
                 "souls": [],
+                "projects": [],
             }
         ],
         "omitted": 0,
@@ -1172,6 +1178,8 @@ def test_a_revoke_is_stamped_and_updates_the_shown_list(client: TestClient) -> N
         "removed": None,
         "writable": False,
         "souls_kept": False,
+        "projects": [],
+        "projects_kept": False,
     }
     listed = client.get(FOLDERS_URL).json()
     assert listed["folders"] == [
@@ -1183,6 +1191,7 @@ def test_a_revoke_is_stamped_and_updates_the_shown_list(client: TestClient) -> N
             "executable": False,
             "id": folder_key(REPORTED_PATH),
             "souls": [],
+            "projects": [],
         }
     ]
     # 縮小之前就在路上的舊回報晚到，不會把清單蓋回去
@@ -1329,6 +1338,8 @@ def test_helper_answers_to_a_revoke_are_mapped(
         "removed": None,
         "writable": None,
         "souls_kept": False,
+        "projects": [],
+        "projects_kept": False,
     }
     assert client.get(FOLDERS_URL).json()["folders"][0]["writable"] is True
 

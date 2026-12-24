@@ -27,15 +27,16 @@ from src.services import local_bridge as bridge_module
 from src.services import local_bridge_pairing as pairing_module
 from src.services import local_execution as execution_module
 from src.services import local_folder_access as access_module
+from src.services import local_folder_recheck as recheck_module
 from src.services import local_runs as runs_module
 from src.services.local_bridge_pairing import LocalPairingStore
 from src.services.local_execution import LocalCommand, begin_local_turn
-from src.services.local_folder_access import FolderPass
+from src.services.local_folder_access import Basis, FolderPass
 from src.services.local_folder_souls import LocalFolderSoulsStore, folder_key
 from src.services.running_commands import TURN_MARK_KEY, command_owner, running_commands
 from src.services.stream_buffer_service import stream_buffer_service
 from src.utils.isolation_policy import LOCAL_TERMINAL_TOOL
-from src.utils.local_bridge_gate import LocalTurn
+from src.utils.local_bridge_gate import LOCAL_TALK_KEY, Asker, LocalTalk, LocalTurn, Whose
 from src.utils.presence import TURN_PRESENCE, TURN_STREAM_ID
 from touka_local.protocol import Decision
 from touka_local.signing import run_signature_ok
@@ -48,7 +49,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     import pytest
-    from src.models.local_bridge import LocalJob
+    from src.models.local_bridge import LocalFolderEntry, LocalJob
     from src.services.local_bridge import LocalBridge
 
 # 每一圈等多久。Windows 的計時約 16 毫秒一格，比它短的等待馬上返回：整個迴圈空轉，讀資料庫的執行緒
@@ -64,7 +65,9 @@ UNCLEAR: Final = "md saves && echo done"
 FOLDER: Final = "Games"
 PLACE: Final = "相片/家 2026/Games"
 # 使用者挑了這個靈魂用這個資料夾（ADR-0376）
-MAY_USE: Final = FolderPass(PERSON, SOUL.agent_id, (folder_key(PLACE),))
+# 本人在網頁上、自己的對話：聊天端點寫進 ctx 的那一格
+OWN_TALK: Final = {LOCAL_TALK_KEY: LocalTalk(SESSION, Whose.OWN, web=True)}
+MAY_USE: Final = FolderPass(Asker(PERSON, SOUL.agent_id), (folder_key(PLACE),))
 
 
 def place_of(name: str) -> str:
@@ -234,6 +237,14 @@ class LocalRig:
         ]
 
 
+def given(monkeypatch: pytest.MonkeyPatch, folders: list[LocalFolderEntry]) -> None:
+    """這些資料夾開著，而且名單上都有這個靈魂."""
+    keys = frozenset(folder_key(one.path) for one in folders)
+    basis = Basis(own=keys, project=(), main=None, unsure=False)
+    monkeypatch.setattr(access_module, "basis_of", lambda *_args, **_kw: basis)
+    monkeypatch.setattr(access_module, "open_folders", lambda: folders)
+
+
 def folder_report(*names: str, executable: bool = True, usable: bool = True) -> LocalFolderReport:
     return LocalFolderReport(
         protocol=5, instance="I" * 22, revision=1, exposed=False, omitted=0,
@@ -299,14 +310,17 @@ async def local_rig(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **ctx: Any)
     await store.create(PERSON)
     souls = LocalFolderSoulsStore(path=tmp_path / "local_bridge" / "folder_souls.json")
     await souls.add(PERSON, folder_key(PLACE), FOLDER, [SOUL.agent_id])
-    runs = runs_module.LocalRuns(lambda: bridge)
+    runs, recheck = runs_module.LocalRuns(lambda: bridge), recheck_module.FolderRecheck()
     wiring: dict[str, Callable[[], Any]] = {
         "get_local_bridge": lambda: bridge,
         "get_local_pairing_store": lambda: store,
         "get_local_runs": lambda: runs,
         "get_local_folder_souls": lambda: souls,
+        "get_folder_recheck": lambda: recheck,
     }
-    for module in (execution_module, runs_module, pairing_module, bridge_module, access_module):
+    for module in (
+        execution_module, runs_module, pairing_module, bridge_module, access_module, recheck_module,
+    ):  # fmt: skip
         for name, value in wiring.items():
             if hasattr(module, name):
                 monkeypatch.setattr(module, name, value)
@@ -318,6 +332,8 @@ async def local_rig(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **ctx: Any)
     monkeypatch.setattr(runs_module, "LOOK_AGAIN_SECONDS", TICK)
     monkeypatch.setattr(runs_module, "STOP_AGAIN_SECONDS", TICK)
     monkeypatch.setattr(execution_module, "has_another_owner", lambda *_who: False)
+    # 這段對話沒有放在電腦上的專案；有的在 ``test_project_folders_in_use_security.py``，用真的資料庫
+    monkeypatch.setattr(access_module, "conversation_project", lambda _conversation: None)
 
     key = store.decision_key()
     assert key is not None
@@ -328,6 +344,7 @@ async def local_rig(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **ctx: Any)
         "identity": SOUL, "agent_id": SOUL.agent_id, "is_toukasoul": True,
         "resumable_stream": True, TURN_PRESENCE: fresh(),
         "session_id": SESSION, "human_principal_id": PERSON,
+        **OWN_TALK,
         "ui_requester": person, "ui_authorized": True, "source_message_id": "m1",
         TURN_MARK_KEY: running_commands.mark(), TURN_STREAM_ID: entry.stream_id, **ctx,
     }  # fmt: skip

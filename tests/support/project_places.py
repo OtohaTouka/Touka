@@ -58,8 +58,7 @@ async def bind_chat(session_id: str, project_id: str | None) -> None:
 async def point_at_computer(
     monkeypatch: pytest.MonkeyPatch, project_id: str, who: AgentIdentity, *, key: str = MAIN
 ) -> None:
-    """經存專案的端點把它指到電腦上（W1b-3 才打開的那條路；開著的資料夾是假的）."""
-    monkeypatch.setattr(project_workspaces, "CAN_POINT_AT_COMPUTER", True)
+    """經存專案的端點把它指到電腦上（開著的資料夾是假的）."""
     opened = project_workspaces.Opened({key: "Opened"})
     monkeypatch.setattr(project_workspaces, "opened_to", lambda _identity: opened)
     monkeypatch.setattr(ui_sessions, "require_fresh_now", AsyncMock())

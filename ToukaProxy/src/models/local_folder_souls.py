@@ -55,11 +55,21 @@ class LocalFolderSoulsResult(BaseModel):
     unseen: bool = False
 
 
+class LocalFolderProject(BaseModel):
+    """用這個資料夾的專案（ADR-0378）；只有這個人自己的."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    name: str
+
+
 class LocalFolderView(LocalFolderEntry):
     """設定頁的一列：小幫手回報的，加上誰能用."""
 
     id: FolderKey
     souls: list[str]
+    projects: list[LocalFolderProject] = Field(default_factory=list)
 
 
 class LocalFolderRemembered(BaseModel):
@@ -68,6 +78,7 @@ class LocalFolderRemembered(BaseModel):
     id: FolderKey
     name: str
     souls: list[str]
+    projects: list[LocalFolderProject] = Field(default_factory=list)
 
 
 class LocalSoulChoice(BaseModel):
@@ -86,3 +97,5 @@ class LocalFolderPage(LocalFolderList):
     choices: list[LocalSoulChoice] = Field(default_factory=list)
     # 名單檔讀不懂：誰都不能用，要重新挑
     souls_unreadable: bool = False
+    # 讀不到有哪些專案在用；不能說成沒有
+    projects_unread: bool = False

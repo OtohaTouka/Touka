@@ -19,9 +19,11 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Final
 
 from src.core.exceptions import ErrorCode, ToukaException
+from src.models.local_folder_souls import LocalFolderProject
 from src.models.project_local_folders import ProjectFolder, ProjectFolders, ProjectPlaceView
 from src.services.authorization_gateway import require_admin_human
 from src.services.local_folder_access import open_folders, pairing_of
+from src.services.local_folder_recheck import taken_from_project
 from src.services.local_folder_souls import folder_key
 from src.services.project_place import folders_of
 from src.utils import async_db, project_folders_db
@@ -33,11 +35,10 @@ if TYPE_CHECKING:
 
     from src.models.identity import AgentIdentity
     from src.models.project_local_folders import ProjectPlaceWish
+    from src.services.local_folder_recheck import Taken
 
 logger = logging.getLogger(__name__)
 
-# 誰能用這些資料夾還沒做（W1b-3）：在那之前誰都不能多出電腦上的資料夾
-CAN_POINT_AT_COMPUTER = False
 FOLDER_REQUIRED: Final = "folder_required"
 ANY_SEEN: Final = "*"  # 不比對；真的比對碼是十六進位
 _SEEN_CHARS: Final = 32
@@ -140,8 +141,6 @@ def _still_there(now: Now) -> Change:
 
 
 def _may_add(new: list[str], opened: Opened) -> None:
-    if not CAN_POINT_AT_COMPUTER:
-        raise _refuse(ErrorCode.VALIDATION_ERROR, "not_available_yet")
     if opened.refused is not None:
         raise opened.refused
     if any(key not in opened.names for key in new):
@@ -196,6 +195,31 @@ def change_of(
     if place.to == "touka":
         return _in_touka(now, root)
     return _on_computer(now, place, str(person), opened)
+
+
+def folders_lost(now: Now | None, change: Change) -> list[Taken]:
+    """這次改動讓專案少了哪幾個電腦上的資料夾."""
+    if now is None or not (change.in_touka or change.listing):
+        return []
+    return taken_from_project(now.folders, change.listing)
+
+
+async def refuse_moving_in(
+    project_id: str, conversation: Mapping[str, Any] | None, identity: AgentIdentity
+) -> None:
+    """把對話搬進電腦上的專案，會替它的靈魂多給資料夾：只有專案主人能搬自己的對話.
+
+    讀不到專案在哪裡也不行（``SYSTEM_ERROR``）。``conversation`` 是存檔前的樣子，新對話是 ``None``。
+    """
+    now = await now_of(project_id)
+    if now is None or not now.on_computer:
+        return
+    person = person_of(identity)
+    _only_the_owner(now, person)
+    if conversation is not None and conversation.get("owner_user_id") != person:
+        old = not conversation.get("owner_user_id")  # 很早以前的對話沒有記主人：開新的就好
+        reason = "conversation_has_no_owner" if old else "not_your_conversation"
+        raise _refuse(ErrorCode.AUTH_PERMISSION_DENIED, reason)
 
 
 def refuse_if_someone_elses(now: Now | None, identity: AgentIdentity) -> None:
@@ -312,16 +336,64 @@ def view_of(now: Now, person: str | None) -> ProjectPlaceView:
     )
 
 
-async def names_of(person: str) -> dict[str, list[str]]:
-    """這個人選好的資料夾名稱（專案編號 → 名稱）；讀不到時丟例外."""
+async def take_out(person: str, key: str) -> list[str] | None:
+    """小幫手收回了這個資料夾：這個人的專案都不再用它；回從哪些拿掉（名稱），沒拿成是 ``None``."""
+    try:
+        return await _take_out(person, key)
+    except Exception:
+        logger.exception("A folder taken away is still chosen by projects.")
+        return None
+
+
+async def _take_out(person: str, key: str) -> list[str]:
+    """清空了也留著那一列和原本在 Touka 裡的位置：檔案還在那裡，不能讓別的專案登記到它."""
+    names = []
+    async with async_db.get_async_db() as db:
+        await db.execute("BEGIN IMMEDIATE")
+        for row in await project_folders_db.listed_rows(db):
+            before = folders_of(row["project_id"], row)
+            if before is None or before.person != person:
+                continue
+            kept = [one for one in before.folders if one.key != key]
+            if len(kept) == len(before.folders):
+                continue
+            main = before.main if before.main != key else None
+            after = ProjectFolders(person=person, folders=kept, main=main)
+            await project_folders_db.write(db, row["project_id"], after, row["touka_root"] or "")
+            names.append(row["name"])
+        await db.commit()
+    return names
+
+
+async def _chosen_by(person: str) -> dict[LocalFolderProject, list[ProjectFolder]]:
+    """這個人的每個專案選了哪些；讀不到時丟例外."""
     async with async_db.get_async_db() as db:
         rows = await project_folders_db.listed_rows(db)
-    chosen = {row["project_id"]: folders_of(row["project_id"], row) for row in rows}
+    chosen = [(row, folders_of(row["project_id"], row)) for row in rows]
     return {
-        project_id: [one.name for one in listing.folders]
-        for project_id, listing in chosen.items()
+        LocalFolderProject(id=row["project_id"], name=row["name"]): listing.folders
+        for row, listing in chosen
         if listing is not None and listing.person == person
     }
+
+
+async def names_of(person: str) -> dict[str, list[str]]:
+    """這個人選好的資料夾名稱（專案編號 → 名稱）；讀不到時丟例外."""
+    chosen = await _chosen_by(person)
+    return {project.id: [one.name for one in folders] for project, folders in chosen.items()}
+
+
+async def projects_using(person: str) -> dict[str, list[LocalFolderProject]] | None:
+    """設定頁：每個資料夾有哪些專案在用（路徑的指紋 → 專案）；讀不到是 ``None``."""
+    using: dict[str, list[LocalFolderProject]] = {}
+    try:
+        for project, folders in (await _chosen_by(person)).items():
+            for one in folders:
+                using.setdefault(one.key, []).append(project)
+    except Exception:
+        logger.exception("Could not read which projects use the computer folders.")
+        return None
+    return using
 
 
 async def names_shown_to(identity: AgentIdentity) -> dict[str, list[str]]:
