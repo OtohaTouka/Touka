@@ -1,9 +1,10 @@
-"""設定頁挑哪個資料夾給哪些靈魂用（ADR-0375）：誰能改、看到什麼、拿掉之後停下來的、什麼時候忘記."""
+"""設定頁挑哪個資料夾給哪些靈魂用（ADR-0378）：誰能改、看到什麼、拿掉之後停下來的、什麼時候忘記."""
 
 from __future__ import annotations
 
+import asyncio
 from typing import TYPE_CHECKING, Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -14,6 +15,7 @@ from src.routers import admin as admin_module
 from src.routers import local_bridge as router_module
 from src.services import agent_leftovers, local_folder_settings, local_runs
 from src.services.identity_router import get_verified_identity
+from src.services.local_folder_access import FolderPass
 from src.services.local_folder_souls import folder_key
 
 from tests.support.hook_wiring import SOUL
@@ -56,11 +58,9 @@ async def rig(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[
             settings.soul_io, "list_soul_ids", lambda: [SOUL.agent_id, "Tidy", SHARED]
         )
         monkeypatch.setattr(
-            settings.soul_service, "get_soul_data", lambda soul: ("", tools.get(soul, {}))
+            settings.soul_service, "get_soul_config", lambda soul: tools.get(soul, {})
         )
-        monkeypatch.setattr(
-            settings, "has_another_owner", lambda soul, _person: soul.agent_id == SHARED
-        )
+        monkeypatch.setattr(settings, "souls_of_others", lambda _person: frozenset({SHARED}))
         app.dependency_overrides[get_verified_identity] = lambda: ME
         yield made
         app.dependency_overrides.clear()
@@ -95,10 +95,17 @@ async def test_the_page_shows_who_may_use_what_and_who_can_be_picked(rig: LocalR
     assert page["souls_unreadable"] is False
 
 
-async def test_a_folder_left_out_of_the_report_is_not_called_gone(rig: LocalRig) -> None:
+async def test_who_may_use_an_unlisted_folder_can_always_be_seen(
+    rig: LocalRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """小幫手沒列出來、或根本沒連上：也看得到還記得給誰，才拿得掉."""
+    kept = [{"id": GAMES, "name": FOLDER, "souls": [SOUL.agent_id]}]
     partial = folder_report("New").model_copy(update={"revision": 2, "omitted": 1})
     rig.bridge.accept_report(1, partial)
-    assert (await _page())["remembered"] == []
+    assert (await _page())["remembered"] == kept
+    monkeypatch.setattr("src.services.local_bridge.FOLDER_REPORT_MAX_AGE_SECONDS", -1.0)
+    page = await _page()
+    assert (page["folders"], page["remembered"]) == (None, kept)
 
 
 async def test_a_damaged_list_is_said_and_can_be_started_over(
@@ -176,11 +183,44 @@ async def test_malformed_requests(rig: LocalRig, body: dict[str, Any]) -> None:
         assert (await _ask("POST", url, body)).status_code == 422
 
 
+async def _waiting_list(rig: LocalRig, soul: str) -> asyncio.Task[Any]:
+    """一張正在等人按的搬移清單，小幫手已經拿走."""
+    rig.helper.on["propose"] = lambda _job: None
+    guard = FolderPass(PERSON, soul, (GAMES,))
+    waiting = asyncio.create_task(rig.bridge.submit("propose", {}, soul, guard=guard))
+    while not rig.helper.named("propose"):
+        await asyncio.sleep(0.01)
+    return waiting
+
+
+async def test_removing_a_soul_calls_back_what_waits_for_a_person(rig: LocalRig) -> None:
+    waiting = await _waiting_list(rig, SOUL.agent_id)
+    await _ask("POST", REMOVE, {"id": GAMES, "souls": [SOUL.agent_id]})
+    assert (await asyncio.wait_for(waiting, 1)).code == "folder_taken"
+
+
+@pytest.mark.parametrize("saved", [True, False])
+async def test_another_owner_calls_back_what_waits_for_a_person(
+    rig: LocalRig, monkeypatch: pytest.MonkeyPatch, *, saved: bool
+) -> None:
+    """查不出來有沒有別的擁有者時也一樣叫回不能用的，而且不讓改帳號的人看到失敗."""
+    await rig.souls.add(PERSON, GAMES, FOLDER, [SHARED])
+    waiting = await _waiting_list(rig, SHARED)
+    if not saved:
+        await rig.souls.remove(PERSON, GAMES, [SHARED])
+        monkeypatch.setattr(
+            local_folder_settings, "souls_of_others", Mock(side_effect=OSError("users"))
+        )
+    await local_folder_settings.forget_shared()
+    assert (await asyncio.wait_for(waiting, 1)).code == "folder_taken"
+
+
 async def test_removing_a_soul_stops_what_it_runs_there(rig: LocalRig) -> None:
     rig.helper.program.running = True
+    rig.bridge.accept_run_report(1, run_report())
     assert "still running" in await rig.run()
     answer = await _ask("POST", REMOVE, {"id": GAMES, "souls": [SOUL.agent_id]})
-    assert answer.json() == {"still_stopping": 0}
+    assert answer.json() == {"still_stopping": 0, "unseen": False}
     assert not rig.helper.program.running
     assert await _picked() == []
 
@@ -197,14 +237,28 @@ async def test_removing_says_how_many_have_not_stopped(
     rows = [run_row("j1", "r1", soul=SOUL.agent_id, folder="Now")]
     rig.bridge.accept_run_report(1, run_report(running=rows))
     answer = await _ask("POST", REMOVE, {"id": GAMES, "souls": [SOUL.agent_id]})
-    assert answer.json() == {"still_stopping": 1}
+    assert answer.json() == {"still_stopping": 1, "unseen": False}
+
+
+@pytest.mark.parametrize(
+    ("executable", "removed", "unseen"),
+    [(True, SOUL.agent_id, True), (False, SOUL.agent_id, False), (True, "Tidy", False)],
+)
+async def test_removing_says_when_the_programs_cannot_be_seen(
+    rig: LocalRig, *, executable: bool, removed: str, unseen: bool
+) -> None:
+    """小幫手還沒回報在跑什麼：不說成都停了。只能看檔案的資料夾、本來就沒有它的不用說."""
+    listed = folder_report(FOLDER, executable=executable).model_copy(update={"revision": 2})
+    rig.bridge.accept_report(1, listed)
+    answer = await _ask("POST", REMOVE, {"id": GAMES, "souls": [removed]})
+    assert answer.json() == {"still_stopping": 0, "unseen": unseen}
 
 
 async def test_removing_someone_who_was_not_there_changes_nothing(rig: LocalRig) -> None:
     rig.helper.program.running = True
     assert "still running" in await rig.run()
     answer = await _ask("POST", REMOVE, {"id": GAMES, "souls": ["Tidy"]})
-    assert answer.json() == {"still_stopping": 0}
+    assert answer.json() == {"still_stopping": 0, "unseen": False}
     assert rig.helper.program.running
 
 
@@ -231,6 +285,21 @@ async def test_taking_the_folder_out_forgets_who_had_it(
     body = {"name": FOLDER, "path": PLACE, "change": "remove"}
     assert (await _ask("POST", f"{URL}/revoke", body)).json()["removed"] is removed
     assert len(rig.souls.entries(PERSON)) == left
+
+
+async def test_a_folder_taken_out_whose_souls_could_not_be_forgotten(
+    rig: LocalRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """小幫手已經拿掉了：說清楚還記得給誰，不說成沒有改."""
+    result = router_module.LocalRevokeResult(status="done", name=FOLDER, removed=True)
+    monkeypatch.setattr(router_module, "revoke_result_from", lambda _raw: (result, None))
+    monkeypatch.setattr(rig.bridge, "submit", AsyncMock())
+    failing = AsyncMock(side_effect=ToukaException(ErrorCode.LOCAL_HELPER_SOULS_NOT_SAVED))
+    monkeypatch.setattr(rig.souls, "remove", failing)
+    body = {"name": FOLDER, "path": PLACE, "change": "remove"}
+    answer = await _ask("POST", f"{URL}/revoke", body)
+    assert (answer.status_code, answer.json()["removed"]) == (200, True)
+    assert answer.json()["souls_kept"] is True
 
 
 async def test_a_soul_that_gets_another_owner_is_taken_off(
@@ -261,7 +330,7 @@ async def test_a_failed_save_does_not_undo_the_change_of_owner(
     failing = AsyncMock(side_effect=ToukaException(ErrorCode.LOCAL_HELPER_SOULS_NOT_SAVED))
     monkeypatch.setattr(rig.souls, "forget_souls", failing)
     await local_folder_settings.forget_shared()
-    failing.assert_awaited_once_with([SHARED])
+    failing.assert_awaited_once_with({SHARED})
 
 
 async def test_a_deleted_soul_is_forgotten_and_a_failure_is_reported(

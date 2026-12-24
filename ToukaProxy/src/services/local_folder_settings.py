@@ -1,22 +1,23 @@
-"""設定頁：每個開放的資料夾給哪些靈魂用（ADR-0375）.
+"""設定頁：每個開放的資料夾給哪些靈魂用（ADR-0378）.
 
 給靈魂要對上小幫手新鮮的回報；拿掉不用（只會變窄），先存名單，再停掉它在那裡跑的、收回等人按的。
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import TYPE_CHECKING, Any
 
 from src.core.exceptions import ErrorCode, ToukaException
-from src.models.identity import AgentIdentity
 from src.models.local_folder_souls import (
     LocalFolderPage,
     LocalFolderRemembered,
+    LocalFolderSoulsResult,
     LocalFolderView,
     LocalSoulChoice,
 )
-from src.services.authorization_gateway import has_another_owner
+from src.services.authorization_gateway import souls_of_others
 from src.services.local_bridge import get_local_bridge
 from src.services.local_bridge_pairing import get_local_pairing_store
 from src.services.local_execution import shown_name
@@ -38,24 +39,24 @@ logger = logging.getLogger(__name__)
 LOCAL_TOOLS = ("local_files", LOCAL_TERMINAL_TOOL)
 
 
-def _choice(person: str, soul: str) -> LocalSoulChoice:
+def _choice(soul: str, *, shared: bool) -> LocalSoulChoice:
     """設定讀不出來的靈魂照樣列（列工具時也當成沒有另外勾選）."""
     config: dict[str, Any] = {}
     try:
-        config = soul_service.get_soul_data(soul)[1]
+        config = soul_service.get_soul_config(soul)
     except Exception:
         logger.exception("The settings of %s could not be read", soul)
     ticked = config.get("enabled_tools")
     selection = ToolSelection.parse(ticked or [])
     return LocalSoulChoice(
         id=soul,
-        shared=has_another_owner(AgentIdentity(agent_id=soul), person),
+        shared=shared,
         missing_tools=[t for t in LOCAL_TOOLS if ticked and not selection.selects(t)],
     )
 
 
 def folder_page(person: str, listed: LocalFolderList) -> LocalFolderPage:
-    """設定頁看的；現在沒有開放的也列，才看得到還記得給誰、可以清掉.
+    """設定頁看的；清單上沒有的也列（沒有開放、沒有回報），才看得到還記得給誰、可以清掉.
 
     ``listed`` 由呼叫端在事件迴圈上取：通道沒有鎖，這裡讀檔、可以放到執行緒。
     """
@@ -73,18 +74,15 @@ def folder_page(person: str, listed: LocalFolderList) -> LocalFolderPage:
                     souls=entry.souls if entry is not None else [],
                 )
             )
-    # 有省略的時候，沒列出來的可能其實開著：不說成沒有開放
-    settled = folders is not None and not listed.omitted
+    others = souls_of_others(person)
     return LocalFolderPage(
         **listed.model_dump(exclude={"folders"}),
         folders=folders,
         remembered=[
             LocalFolderRemembered(id=entry.key, name=entry.name, souls=entry.souls)
             for entry in kept.values()
-        ]
-        if settled
-        else [],
-        choices=[_choice(person, soul) for soul in sorted(soul_io.list_soul_ids())],
+        ],
+        choices=[_choice(s, shared=s in others) for s in sorted(soul_io.list_soul_ids())],
         souls_unreadable=store.unreadable,
     )
 
@@ -94,28 +92,33 @@ async def let_use(person: str, folder: str, souls: list[str]) -> None:
     entry = next((one for one in open_folders() or [] if folder_key(one.path) == folder), None)
     if entry is None:
         raise ToukaException(ErrorCode.LOCAL_HELPER_FOLDER_NOT_LISTED)
-    known = set(soul_io.list_soul_ids())
-    for soul in souls:
-        if soul not in known or has_another_owner(AgentIdentity(agent_id=soul), person):
-            raise ToukaException(ErrorCode.LOCAL_HELPER_SOUL_NOT_ALLOWED)
+    known = await asyncio.to_thread(soul_io.list_soul_ids)
+    others = await asyncio.to_thread(souls_of_others, person)
+    if not set(souls) <= set(known) - others:
+        raise ToukaException(ErrorCode.LOCAL_HELPER_SOUL_NOT_ALLOWED)
     await get_local_folder_souls().add(person, folder, entry.name, souls)
 
 
 async def take_away(
-    person: str, generation: int, folder: str, souls: Iterable[str] | None
-) -> int:
-    """拿掉這些靈魂（``None`` 是整個資料夾）；回還有幾個程式沒確認停下來."""
-    store = get_local_folder_souls()
+    person: str, generation: int, folder: str, souls: Iterable[str]
+) -> LocalFolderSoulsResult:
+    """拿掉這些靈魂；回還有幾個程式沒確認停下來，和看不看得到小幫手在跑什麼."""
+    store, bridge = get_local_folder_souls(), get_local_bridge()
     named = [entry.name for entry in store.entries(person) if entry.key == folder]
     # 開放名稱改過時，回報裡的是現在的名稱
-    named += [one.name for one in open_folders() or [] if folder_key(one.path) == folder]
+    listed = [one for one in open_folders() or [] if folder_key(one.path) == folder]
+    named += [one.name for one in listed]
     gone = await store.remove(person, folder, souls)
-    get_local_bridge().withdraw_refused()
+    bridge.withdraw_refused()
     if not gone:
-        return 0
+        return LocalFolderSoulsResult()
     shown = frozenset(shown_name(soul, "-") for soul in gone)
     names = frozenset(name.casefold() for name in named)
-    return await get_local_runs().stop_refused(person, generation, FolderGone(names, shown))
+    left = await get_local_runs().stop_refused(person, generation, FolderGone(names, shown))
+    runs = not listed or listed[0].executable
+    return LocalFolderSoulsResult(
+        still_stopping=left, unseen=runs and bridge.run_list().running is None
+    )
 
 
 async def forget_shared() -> None:
@@ -128,10 +131,10 @@ async def forget_shared() -> None:
         return
     person, store = pairing.human_id, get_local_folder_souls()
     souls = {soul for entry in store.entries(person) for soul in entry.souls}
-    shared = [s for s in souls if has_another_owner(AgentIdentity(agent_id=s), person)]
     try:
+        shared = souls & await asyncio.to_thread(souls_of_others, person)
         if shared:
             await store.forget_souls(shared)
-    except ToukaException:
+    except Exception:
         logger.exception("Souls with another owner were not removed from the local folders")
     get_local_bridge().withdraw_refused()

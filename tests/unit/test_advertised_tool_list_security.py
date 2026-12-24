@@ -1187,6 +1187,8 @@ _FIELD_RULES: dict[str, tuple[str, ...]] = {  # 白名單：每個檔恰好這�
     _EXECUTOR_MODULE: ("get-read",),
     # ADR-0335：開發者通道的提醒層讀一次，只用來決定要不要附公告提醒（不寫、不影響核對）
     "ToukaProxy/src/middleware/layers/dev_channel.py": ("get-read",),
+    # ADR-0378：本機資料夾的名單層讀一次，只用來決定要不要附、附哪幾個（不寫、不影響核對）
+    "ToukaProxy/src/middleware/layers/local_folders.py": ("get-read",),
     _LIVE_EPISODE: ("subscript-store",),
 }
 

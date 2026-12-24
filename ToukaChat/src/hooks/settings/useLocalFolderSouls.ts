@@ -21,7 +21,7 @@ async function outcomeFrom(res: Response): Promise<SoulsOutcome> {
     return code ? { kind: 'refused', code } : { kind: 'failed' };
 }
 
-/** 給或拿掉能用一個資料夾的靈魂（ADR-0375）；在 Touka 改了就生效，不用到小幫手按。 */
+/** 給或拿掉能用一個資料夾的靈魂（ADR-0378）；在 Touka 改了就生效，不用到小幫手按。 */
 export function useLocalFolderSouls() {
     const [pending, setPending] = useState(false);
     const [outcome, setOutcome] = useState<SoulsOutcome | null>(null);

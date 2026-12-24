@@ -1,4 +1,4 @@
-"""這個靈魂現在能用電腦上的哪些資料夾（ADR-0375）：小幫手新鮮的回報，對上使用者挑的名單.
+"""這個靈魂現在能用電腦上的哪些資料夾（ADR-0378）：小幫手新鮮的回報，對上使用者挑的名單.
 
 列工具、每次執行、開始跑程式前最後一次、人核准搬移清單之後都問這裡，不各寫一份。只看路徑的指紋和
 名單，不改變小幫手自己的檢查：資料夾開不開放、能不能寫，仍然由它決定。
@@ -18,6 +18,7 @@ from src.utils.local_bridge_gate import (
     AVAILABILITY_NOT_CHOSEN,
     AVAILABILITY_OFFERED,
     AVAILABILITY_PROGRAMS_ONLY,
+    AVAILABILITY_SEE_HELPER,
 )
 
 if TYPE_CHECKING:
@@ -31,6 +32,18 @@ NO_REPORT: Final = tool_errors.build_tool_error(
     "The local helper has not told Touka which folders are open yet, so nothing was done.",
     suggestion="Try again in a moment. If it keeps happening, tell the user to look at the helper.",
     reason="folders_unknown",
+)
+SEE_HELPER: Final = tool_errors.build_tool_error(
+    tool_errors.PERMISSION_DENIED,
+    "The folder on the user's computer cannot be used right now: it is paused, or the local "
+    "helper left it out of its list.",
+    suggestion="Ask the user to look at the local helper's main window; it says why. Do not try "
+    "another way.",
+    reason="folder_paused",
+)
+_LEFT_OUT: Final = (
+    " The local helper left some open folders out of its list, and this may be one of them: its "
+    "main window says why."
 )
 
 
@@ -80,7 +93,7 @@ def not_open(message: str, folders: Iterable[LocalFolderEntry]) -> str:
     """沒有開放、和沒有給這個靈魂，說法一樣；只列它能用的."""
     return tool_errors.build_tool_error(
         tool_errors.RESOURCE_NOT_FOUND,
-        message,
+        message + (_LEFT_OUT if get_local_bridge().folder_list().omitted else ""),
         suggestion="Use one of open_folders. The user picks which souls may use a folder in "
         "Touka's settings, under 本機小幫手.",
         open_folders=[one.name for one in folders],
@@ -122,6 +135,16 @@ def _without_report(person: str, soul: str) -> str:
     return AVAILABILITY_OFFERED if chosen else AVAILABILITY_NOT_CHOSEN
 
 
+def _nothing_for(person: str, soul: str, others: list[LocalFolderEntry]) -> str:
+    """它一個都沒有。給它的可能就是小幫手沒列出來的那個：那時不叫人去勾、去開放."""
+    listed = get_local_bridge().folder_list()
+    given = get_local_folder_souls().folders_of(person, soul)
+    unlisted = given - {folder_key(one.path) for one in listed.folders or []}
+    if listed.omitted and (unlisted or not others):
+        return AVAILABILITY_SEE_HELPER
+    return AVAILABILITY_NOT_CHOSEN if others else AVAILABILITY_NO_FOLDER
+
+
 def files_state(identity: AgentIdentity, person: str) -> str:
     """``local_files`` 有沒有資料夾可用."""
     folders = folders_for(person, identity.agent_id)
@@ -131,7 +154,7 @@ def files_state(identity: AgentIdentity, person: str) -> str:
         return AVAILABILITY_OFFERED
     if folders:
         return AVAILABILITY_PROGRAMS_ONLY
-    return AVAILABILITY_NOT_CHOSEN if open_folders() else AVAILABILITY_NO_FOLDER
+    return _nothing_for(person, identity.agent_id, open_folders() or [])
 
 
 def programs_state(identity: AgentIdentity, person: str) -> str:
@@ -142,5 +165,7 @@ def programs_state(identity: AgentIdentity, person: str) -> str:
     mine = [one for one in folders if one.executable]
     if any(one.usable for one in mine):
         return AVAILABILITY_OFFERED
-    others = any(one.executable for one in open_folders() or [])
-    return AVAILABILITY_NOT_CHOSEN if others and not mine else AVAILABILITY_NO_FOLDER
+    if mine:
+        return AVAILABILITY_SEE_HELPER
+    others = [one for one in open_folders() or [] if one.executable]
+    return _nothing_for(person, identity.agent_id, others)

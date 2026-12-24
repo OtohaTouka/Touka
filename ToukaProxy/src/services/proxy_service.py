@@ -47,7 +47,7 @@ pipeline = ProxyPipeline([
     SoulLayer(),        # Level 1 靈魂注入
     SkillLayer(),
     ToolLayer(),
-    LocalFoldersLayer(),  # ADR-0375：這個靈魂能用電腦上的哪些資料夾
+    LocalFoldersLayer(),  # ADR-0378：這個靈魂能用電腦上的哪些資料夾
     DevChannelLayer(),  # ADR-0335：有沒看的開發者公告時附一行提醒（暫時功能）
 ])
 

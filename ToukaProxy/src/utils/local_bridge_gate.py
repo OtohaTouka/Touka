@@ -24,8 +24,9 @@ AVAILABILITY_NO_LEASE: Final = "no_lease"
 AVAILABILITY_NO_FOLDER: Final = "no_folder"
 AVAILABILITY_OLD_HELPER: Final = "old_helper"
 AVAILABILITY_SHARED_SOUL: Final = "shared_soul"
-AVAILABILITY_NOT_CHOSEN: Final = "not_chosen"  # 開放的資料夾都沒有挑這個靈魂（ADR-0375）
+AVAILABILITY_NOT_CHOSEN: Final = "not_chosen"  # 開放的資料夾都沒有挑這個靈魂（ADR-0378）
 AVAILABILITY_PROGRAMS_ONLY: Final = "programs_only"  # 挑給它的都是可以跑程式的
+AVAILABILITY_SEE_HELPER: Final = "see_helper"  # 暫停中，或小幫手沒列出來：原因在它的主視窗
 
 # 這一輪的起點（``LocalTurn``）：只由聊天端點在驗過登入卡、確認對話是他的之後寫一次。群聊成員與
 # 子代理的 ctx 是複製來的，要清成 ``None``

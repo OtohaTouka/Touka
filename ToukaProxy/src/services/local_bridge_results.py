@@ -68,7 +68,9 @@ def failure_text(result: LocalJobResult) -> str:
     known = _BRIDGE_FAILURES.get(result.code or "")
     if known is not None:
         error_class, message, suggestion = known
-        return tool_errors.build_tool_error(error_class, message, suggestion=suggestion)
+        return tool_errors.build_tool_error(
+            error_class, message, suggestion=suggestion, reason=result.code
+        )
     if result.status == "refused":
         return tool_errors.build_tool_error(
             tool_errors.PERMISSION_DENIED,

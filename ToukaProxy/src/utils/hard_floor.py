@@ -186,7 +186,7 @@ _ENV_SAMPLES: Final = frozenset(
 # 心跳存 heartbeat_token 的 config.json：awaken._resolve_config_file 的預設位置
 # ToukaHeartbeat/config.json，與 compose 掛進心跳容器的 ToukaHeartbeat/config/
 _HB: Final = "toukaheartbeat"
-# 小幫手的配對檔存著蓋章用的鑰匙（ADR-0317）、哪個靈魂能用電腦上的哪個資料夾（ADR-0375）：
+# 小幫手的配對檔存著蓋章用的鑰匙（ADR-0317）、哪個靈魂能用電腦上的哪個資料夾（ADR-0378）：
 # local_bridge_pairing、local_folder_souls 的位置
 _PAIRING: Final = "local_bridge"
 SECRET_TAILS: Final = (

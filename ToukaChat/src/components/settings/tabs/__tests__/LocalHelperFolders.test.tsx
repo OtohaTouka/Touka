@@ -26,7 +26,7 @@ const revoking = {
 };
 vi.mock('@/hooks/settings/useLocalFolderRevoke', () => ({ useLocalFolderRevoke: () => revoking }));
 
-// 給哪些靈魂用（ADR-0375）有自己的測試；這裡只看有沒有把資料交過去
+// 給哪些靈魂用（ADR-0378）有自己的測試；這裡只看有沒有把資料交過去
 vi.mock('../LocalFolderSouls', () => ({
     LocalSoulsNotice: () => null,
     LocalFolderSouls: ({ folder, choices, onChanged }: { folder: { name: string }; choices: unknown[]; onChanged: () => void }) => (

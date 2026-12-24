@@ -1,4 +1,4 @@
-"""電腦上的每個開放資料夾給哪些靈魂用（ADR-0375）：名單檔與設定頁的請求."""
+"""電腦上的每個開放資料夾給哪些靈魂用（ADR-0378）：名單檔與設定頁的請求."""
 
 from __future__ import annotations
 
@@ -51,6 +51,8 @@ class LocalFolderSoulsResult(BaseModel):
     """拿掉之後還有幾個程式沒確認停下來（背景會一直送）."""
 
     still_stopping: int = 0
+    # 看不到小幫手的程式清單：可能還有 Touka 不認得的在跑
+    unseen: bool = False
 
 
 class LocalFolderView(LocalFolderEntry):
@@ -61,7 +63,7 @@ class LocalFolderView(LocalFolderEntry):
 
 
 class LocalFolderRemembered(BaseModel):
-    """現在沒有開放、但還記得給誰的；同一個路徑再開放就沿用."""
+    """清單上沒有、但還記得給誰的（沒有開放，或小幫手沒有回報它）；再開放就沿用."""
 
     id: FolderKey
     name: str

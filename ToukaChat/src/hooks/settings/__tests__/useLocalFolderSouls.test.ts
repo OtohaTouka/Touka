@@ -1,5 +1,5 @@
 /**
- * ADR-0375：設定頁給或拿掉能用一個資料夾的靈魂。
+ * ADR-0378：設定頁給或拿掉能用一個資料夾的靈魂。
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
@@ -24,7 +24,7 @@ async function send(give: boolean) {
     return result.current;
 }
 
-describe('useLocalFolderSouls（ADR-0375）', () => {
+describe('useLocalFolderSouls（ADR-0378）', () => {
     beforeEach(() => vi.clearAllMocks());
 
     it.each([

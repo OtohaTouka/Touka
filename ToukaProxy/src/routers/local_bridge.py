@@ -134,7 +134,7 @@ async def create_pairing(
     """產生配對碼；已經有配對時舊的立刻失效。"""
     verify_origin(request)
     store = get_local_pairing_store()
-    # 先清別人配對時挑的靈魂，清不掉就不換（ADR-0375）；同一個人換配對碼時留著
+    # 先清別人配對時挑的靈魂，清不掉就不換（ADR-0378）；同一個人換配對碼時留著
     await get_local_folder_souls().keep_only(admin.agent_id)
     created = await store.create(admin.agent_id)
     bridge, generation = get_local_bridge(), store.generation()
@@ -181,7 +181,7 @@ async def list_folders(
     response: Response,
     admin: Annotated[AgentIdentity, Depends(_require_admin_human)],
 ) -> LocalFolderPage:
-    """配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂用（ADR-0330、ADR-0375）。"""
+    """配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂用（ADR-0330、ADR-0378）。"""
     _pairing_of(admin)
     response.headers["Cache-Control"] = _NO_STORE
     listed = get_local_bridge().folder_list()
@@ -194,7 +194,7 @@ async def add_folder_souls(
     request: Request,
     admin: Annotated[AgentIdentity, Depends(_require_admin_human)],
 ) -> LocalFolderSoulsResult:
-    """配對的人本人讓這些靈魂也能用這個資料夾（ADR-0375）。放寬，所以要當下驗證。"""
+    """配對的人本人讓這些靈魂也能用這個資料夾（ADR-0378）。放寬，所以要當下驗證。"""
     require_trusted_origin(request)
     _pairing_of(admin)
     await local_folder_settings.let_use(admin.agent_id, body.id, body.souls)
@@ -210,10 +210,7 @@ async def remove_folder_souls(
     """配對的人本人不讓這些靈魂用這個資料夾；它們在那裡跑的停掉。只能縮小，不要求本人驗證。"""
     require_trusted_origin(request)
     generation = _pairing_of(admin).generation
-    left = await local_folder_settings.take_away(
-        admin.agent_id, generation, body.id, body.souls
-    )
-    return LocalFolderSoulsResult(still_stopping=left)
+    return await local_folder_settings.take_away(admin.agent_id, generation, body.id, body.souls)
 
 
 @router.post("/folders/revoke", response_model=LocalRevokeResult)
@@ -242,8 +239,11 @@ async def revoke_folder(
     if stamp is not None:
         bridge.apply_revoke(record.generation, body, stamp, removed=revoked.removed is True)
     if revoked.removed is True:
-        # 拿掉了就不記得給誰；之後再開放同一個，要重新挑（ADR-0375）
-        await get_local_folder_souls().remove(admin.agent_id, folder_key(body.path), None)
+        # 拿掉了就不記得給誰；之後再開放同一個，要重新挑（ADR-0378）
+        try:
+            await get_local_folder_souls().remove(admin.agent_id, folder_key(body.path), None)
+        except ToukaException:  # 已經寫日誌；資料夾真的拿掉了，不能說成沒有改
+            revoked.souls_kept = True
     return revoked
 
 

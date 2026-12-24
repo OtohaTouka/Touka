@@ -1,4 +1,4 @@
-"""電腦上的哪個資料夾給哪些靈魂用：名單檔的讀寫（ADR-0375）.
+"""電腦上的哪個資料夾給哪些靈魂用：名單檔的讀寫（ADR-0378）.
 
 放在配對檔旁邊、另開一個檔：配對檔不收多出來的欄位，退回舊版會變成沒配對。每次都從磁碟讀，還原備份
 馬上就算。
@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Final
 from filelock import AsyncFileLock, Timeout  # noqa: FILELOCK_ASYNC_SSOT
 
 from src.core.exceptions import ErrorCode, ToukaException
-from src.models.local_folder_souls import FolderSouls, FolderSoulsRecord
+from src.models.local_folder_souls import MAX_SOULS_PER_FOLDER, FolderSouls, FolderSoulsRecord
 from src.services.resource_manager import resource_manager
 from src.utils.agent_spellings import legacy_spellings
 
@@ -64,7 +64,7 @@ class LocalFolderSoulsStore:
         except (OSError, ValueError):
             if not self._problem_noted:
                 self._problem_noted = True
-                logger.warning("The list of souls for local folders is unusable; nobody may use one")
+                logger.warning("The souls picked for local folders are unusable; none may use one")
             return None
         self._problem_noted = False
         return record
@@ -116,11 +116,11 @@ class LocalFolderSoulsStore:
         def change(record: FolderSoulsRecord | None) -> FolderSoulsRecord:
             folders = {e.key: e for e in record.folders} if _is_of(record, person) else {}
             already = folders[key].souls if key in folders else []
-            folders[key] = FolderSouls(
-                key=key, name=name, souls=list(dict.fromkeys([*already, *souls]))
-            )
-            if len(folders) > MAX_REMEMBERED_FOLDERS:
+            together = list(dict.fromkeys([*already, *souls]))
+            count = len({*folders, key})
+            if count > MAX_REMEMBERED_FOLDERS or len(together) > MAX_SOULS_PER_FOLDER:
                 raise ToukaException(ErrorCode.LOCAL_HELPER_SOULS_NOT_SAVED)
+            folders[key] = FolderSouls(key=key, name=name, souls=together)
             return FolderSoulsRecord(human_id=person, folders=list(folders.values()))
 
         await self._change(change)

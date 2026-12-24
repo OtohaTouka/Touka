@@ -1,4 +1,4 @@
-"""電腦上的哪個資料夾給哪些靈魂用：名單檔（ADR-0375）.
+"""電腦上的哪個資料夾給哪些靈魂用：名單檔（ADR-0378）.
 
 沒有紀錄、讀不懂、換了別人配對，都是誰都不能用。
 """
@@ -194,6 +194,17 @@ async def test_too_many_folders_is_refused_instead_of_dropping_one(
         await store.add(PERSON, NOTES, "Notes", ["Mio"])
     assert caught.value.code == ErrorCode.LOCAL_HELPER_SOULS_NOT_SAVED
     assert store.folders_of(PERSON, "Mio") == {GAMES}
+
+
+async def test_too_many_souls_for_one_folder_is_refused(
+    store: LocalFolderSoulsStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(souls_module, "MAX_SOULS_PER_FOLDER", 2)
+    await store.add(PERSON, GAMES, "Games", ["Mio", "Ren"])
+    with pytest.raises(ToukaException) as caught:
+        await store.add(PERSON, GAMES, "Games", ["Yuki"])
+    assert caught.value.code == ErrorCode.LOCAL_HELPER_SOULS_NOT_SAVED
+    assert not store.allows(PERSON, "Yuki", GAMES)
 
 
 async def test_both_spellings_of_a_soul_are_forgotten(store: LocalFolderSoulsStore) -> None:

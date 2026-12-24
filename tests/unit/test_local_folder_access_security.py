@@ -1,4 +1,4 @@
-"""電腦上的每個資料夾只有使用者挑的靈魂能用（ADR-0375）：列工具、看檔案、搬移清單、跑程式.
+"""電腦上的每個資料夾只有使用者挑的靈魂能用（ADR-0378）：列工具、看檔案、搬移清單、跑程式.
 
 名單檔本身在 ``test_local_folder_souls_security.py``；這裡用真的通道、真的名單、假的小幫手。
 """
@@ -14,18 +14,20 @@ from src.models.identity import AgentIdentity
 from src.models.local_bridge import LocalFolderReport, LocalJobResult
 from src.services import local_execution as execution_module
 from src.services import tool_previews as preview_module
-from src.services.local_folder_access import files_state, programs_state
+from src.services.local_folder_access import FolderPass, files_state, programs_state
 from src.services.local_folder_souls import folder_key
 from src.services.local_runs import FolderGone
 from src.services.tool_errors import extract_error_class
 from src.services.tool_previews import LocalFilesPreviewer
 from src.tools.builtin import local_helper as files_module
 from src.tools.builtin.local_helper import LOCAL_DATA_NOTICE, local_files
+from src.tools.builtin.local_terminal import _NOT_STARTED
 from src.utils.local_bridge_gate import (
     AVAILABILITY_NO_FOLDER,
     AVAILABILITY_NOT_CHOSEN,
     AVAILABILITY_OFFERED,
     AVAILABILITY_PROGRAMS_ONLY,
+    AVAILABILITY_SEE_HELPER,
 )
 
 from tests.support.hook_wiring import SOUL
@@ -96,8 +98,8 @@ def _helper_does(rig: LocalRig, action: str, **data: Any) -> None:
         ({"A": "runs"}, "A", AVAILABILITY_PROGRAMS_ONLY, AVAILABILITY_OFFERED),
         ({"A": "runs", "B": "files"}, "B", AVAILABILITY_OFFERED, AVAILABILITY_NOT_CHOSEN),
         ({"A": "runs", "B": "files"}, "AB", AVAILABILITY_OFFERED, AVAILABILITY_OFFERED),
-        # 給它的那個暫停中：不叫人去挑靈魂，挑過了
-        ({"A": "paused", "B": "runs"}, "A", AVAILABILITY_PROGRAMS_ONLY, AVAILABILITY_NO_FOLDER),
+        # 給它的那個暫停中：不叫人去挑靈魂，也不叫人去開放，都做過了
+        ({"A": "paused", "B": "runs"}, "A", AVAILABILITY_PROGRAMS_ONLY, AVAILABILITY_SEE_HELPER),
         # 名單上有，但現在沒有開放
         ({"B": "files"}, "A", AVAILABILITY_NOT_CHOSEN, AVAILABILITY_NO_FOLDER),
     ],
@@ -110,6 +112,31 @@ async def test_which_tools_a_soul_gets(
     await _pick(rig, *folders, soul=OTHER)
     assert (files_state(SOUL, PERSON), programs_state(SOUL, PERSON)) == (files, programs)
     assert files_state(SOUL, "someone") != AVAILABILITY_OFFERED
+
+
+@pytest.mark.parametrize(
+    ("folders", "picked", "state"),
+    [
+        ({"B": "files"}, "A", AVAILABILITY_SEE_HELPER),  # 給它的那個可能就是沒列出來的
+        ({"B": "files"}, "", AVAILABILITY_NOT_CHOSEN),
+        ({}, "", AVAILABILITY_SEE_HELPER),  # 有開放，只是都沒列出來
+    ],
+)
+async def test_folders_the_helper_left_out_are_not_called_missing(
+    rig: LocalRig, folders: dict[str, str], picked: str, state: str
+) -> None:
+    await rig.souls.remove(PERSON, folder_key(PLACE), None)
+    rig.bridge.accept_report(1, _report(omitted=1, **folders))
+    await _pick(rig, *picked)
+    assert files_state(SOUL, PERSON) == state
+
+
+async def test_naming_a_folder_that_was_left_out_points_at_the_helper(rig: LocalRig) -> None:
+    rig.bridge.accept_report(1, _report(omitted=1, Mine="files"))
+    await _pick(rig, "Mine")
+    assert "left some open folders out" in await _files(rig, "read", path="Long/a.txt")
+    rig.bridge.accept_report(1, _report(revision=3, Mine="files"))
+    assert "left some open folders out" not in await _files(rig, "read", path="Long/a.txt")
 
 
 async def test_before_the_helper_reports_a_picked_soul_still_sees_the_tools(
@@ -210,6 +237,33 @@ async def test_a_soul_with_no_folder_is_told_who_can_change_that(rig: LocalRig) 
 
 
 @pytest.mark.parametrize(
+    ("folders", "word"),
+    [
+        ({"Secret": "files"}, "tick this soul"),
+        ({"Mine": "runs"}, "local_terminal"),
+        ({}, "main window"),
+    ],
+)
+async def test_why_there_is_no_folder_for_files(
+    rig: LocalRig, folders: dict[str, str], word: str
+) -> None:
+    rig.bridge.accept_report(1, _report(omitted=0 if folders else 1, **folders))
+    await _pick(rig, "Mine")
+    said = await _files(rig, "list")
+    assert extract_error_class(said) == "permission_denied"
+    assert word in said
+
+
+async def test_work_is_not_sent_when_the_folder_went_away_on_the_way(rig: LocalRig) -> None:
+    """查過之後、送出之前被拿掉：不進佇列，小幫手不會跳視窗."""
+    may_use = FolderPass(PERSON, SOUL.agent_id, (folder_key(PLACE),))
+    await rig.souls.remove(PERSON, folder_key(PLACE), None)
+    result = await rig.bridge.submit("read", {"path": FOLDER}, SOUL.agent_id, guard=may_use)
+    assert (result.status, result.code) == ("error", "folder_taken")
+    assert rig.helper.jobs == []
+
+
+@pytest.mark.parametrize(
     ("action", "args"),
     [
         ("read", {"path": "Mine/a.txt"}),
@@ -256,11 +310,69 @@ async def test_a_soul_nobody_picked_is_told_so(rig: LocalRig) -> None:
     assert rig.helper.named("run") == []
 
 
+async def test_a_paused_folder_is_said_to_be_paused(rig: LocalRig) -> None:
+    rig.bridge.accept_report(1, _report(Mine="paused", Other="runs"))
+    await _pick(rig, "Mine")
+    assert "main window" in await rig.run(folder="Mine")  # 一個能用的都沒有
+    await _pick(rig, "Other")
+    said = await rig.run(folder="mine")
+    assert extract_error_class(said) == "permission_denied"
+    assert "paused" in said
+    assert "picks which souls" not in said
+    assert rig.helper.named("run") == []
+
+
+def _says_it_was_taken_away(said: str) -> None:
+    assert extract_error_class(said) == "permission_denied"
+    assert json.loads(said.removeprefix("❌ "))["reason"] == "folder_taken"
+    assert "no longer lets this soul use that folder" in said
+
+
 async def test_taken_away_right_before_it_starts(rig: LocalRig) -> None:
     rig.helper.before_confirm = lambda: rig.souls.remove(PERSON, folder_key(PLACE), None)
-    said = await rig.run()
-    assert "folder_taken" in said
+    _says_it_was_taken_away(await rig.run())
     assert rig.helper.answers == [False]
+
+
+async def test_taken_away_while_the_window_waits_for_a_person(rig: LocalRig) -> None:
+    """等人按的指令收回來；不是人說「不」."""
+    rig.helper.on["run"] = lambda _job: None
+    waiting = asyncio.create_task(rig.run())
+    while not rig.helper.named("run"):
+        await asyncio.sleep(0.01)
+    await rig.souls.remove(PERSON, folder_key(PLACE), None)
+    rig.bridge.withdraw_refused()
+    _says_it_was_taken_away(await asyncio.wait_for(waiting, 2))
+    await rig.souls.add(PERSON, folder_key(PLACE), FOLDER, [SOUL.agent_id])
+    del rig.helper.on["run"]
+    assert "exit code 0" in await rig.run()  # 沒有記成拒絕，下一個照常
+
+
+def test_every_reason_not_to_start_has_words() -> None:
+    reasons = {
+        execution_module.GONE, execution_module.CHANGED, execution_module.TOO_MANY,
+        execution_module.WHY_REFUSED, execution_module.WHY_SPOKE, "folder_taken",
+    }  # fmt: skip
+    assert set(_NOT_STARTED) == reasons
+
+
+async def test_output_that_arrives_after_it_was_taken_away_is_kept_back(rig: LocalRig) -> None:
+    """問到一半拿掉的：剛開始跑的那次、之後看輸出的那次都一樣."""
+    program = rig.helper.program
+    program.running, program.output = True, b"secret\n"
+
+    async def answer_late(job: Any) -> LocalJobResult:
+        await rig.souls.remove(PERSON, folder_key(PLACE), None)
+        return rig.helper.output_of(program, job.args["start"])
+
+    rig.helper.on["run_output"] = answer_late
+    said = await rig.run()
+    assert "secret" not in said
+    _says_it_was_taken_away(said)
+    await rig.souls.add(PERSON, folder_key(PLACE), FOLDER, [SOUL.agent_id])
+    said = await rig.call({"action": "result", "run": "run-1"})
+    assert "secret" not in said
+    _says_it_was_taken_away(said)
 
 
 async def test_after_it_was_taken_away_only_stopping_is_left(rig: LocalRig) -> None:

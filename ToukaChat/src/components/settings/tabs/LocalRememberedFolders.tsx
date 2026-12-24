@@ -11,7 +11,7 @@ interface LocalRememberedFoldersProps {
     onChanged: () => void;
 }
 
-/** 現在沒有開放、但還記得給誰的資料夾（ADR-0375）：同一個位置再開放就沿用，不要的可以清掉。 */
+/** 現在沒有開放、但還記得給誰的資料夾（ADR-0378）：同一個位置再開放就沿用，不要的可以清掉。 */
 export function LocalRememberedFolders({ remembered, onChanged }: LocalRememberedFoldersProps) {
     const { t } = useTranslation();
     const { pending, outcome, change } = useLocalFolderSouls();

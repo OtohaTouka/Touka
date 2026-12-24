@@ -22,10 +22,15 @@ from src.services.attended_review import own_web_turn, own_web_turn_present
 from src.services.authorization_gateway import has_another_owner
 from src.services.human_voice import human_refused
 from src.services.interjection_queue import interjection_queue
-from src.services.local_bridge import ACTION_RUN_PRESENCE, get_local_bridge
+from src.services.local_bridge import (
+    ACTION_RUN_PRESENCE,
+    CODE_FOLDER_TAKEN,
+    get_local_bridge,
+)
 from src.services.local_bridge_pairing import get_local_pairing_store
 from src.services.local_folder_access import (
     NO_REPORT,
+    SEE_HELPER,
     by_name,
     folders_for,
     not_open,
@@ -48,6 +53,7 @@ from src.utils.local_bridge_gate import (
     AVAILABILITY_NOT_CHOSEN,
     AVAILABILITY_OFFERED,
     AVAILABILITY_OLD_HELPER,
+    AVAILABILITY_SEE_HELPER,
     AVAILABILITY_SHARED_SOUL,
     LOCAL_TURN_KEY,
     LocalTurn,
@@ -67,9 +73,7 @@ if TYPE_CHECKING:
     from src.models.identity import AgentIdentity
     from src.models.local_bridge import LocalFolderEntry
     from src.models.policy import PolicyContext, PolicyDecision
-    from src.services.local_folder_access import (
-        FolderPass,
-    )
+    from src.services.local_folder_access import FolderPass
     from src.services.local_review import LocalReview
     from src.services.local_runs import LocalRun
     from src.services.running_commands import CommandOwner
@@ -85,11 +89,10 @@ WHY_REVIEWER: Final = "reviewer"
 WHY_SPOKE: Final = "spoke"
 WHY_REFUSED: Final = "refused"
 WHY_UNSURE: Final = "unsure"
-# 不能開始的原因（``StartCheck.why``；另外有 ``WHY_REFUSED``、``WHY_SPOKE``）
+# 不能開始的原因（``StartCheck.why``；另外有 ``WHY_REFUSED``、``WHY_SPOKE``、``CODE_FOLDER_TAKEN``）
 GONE: Final = "gone"  # 這一輪停止或結束了
 CHANGED: Final = "changed"  # 帳號、租約和這一輪開始時不同，或被叫停
 TOO_MANY: Final = "too_many"  # 還在跑的記不下了
-FOLDER_TAKEN: Final = "folder_taken"  # 使用者剛把這個靈魂從那個資料夾拿掉（ADR-0375）
 
 _UNSAFE: Final = re.compile(UNSAFE_TEXT_PATTERN)
 
@@ -255,10 +258,10 @@ NO_FOLDER: Final = refused(
     "Ask the user to open one in the local helper. Do not try another way.",
 )
 NOT_CHOSEN: Final = refused(
-    "The user has not let this soul use any folder on their computer.",
+    "The user has not let this soul use any folder that runs programs.",
     "folder_not_chosen",
-    "Ask the user to tick this soul for a folder in Touka's settings, under 本機小幫手. "
-    "Do not try another way.",
+    "Ask the user to press 選靈魂 and tick this soul on a folder marked 可以跑程式, in Touka's "
+    "settings under 本機小幫手. Do not try another way.",
 )
 PRESENCE_LAPSED_RUN: Final = refused(
     "The user stepped away, or has not done anything in this conversation for over an hour, so "
@@ -272,7 +275,11 @@ START_OVER: Final = refused(
     "start_over",
     "Tell the user, and wait for their next message.",
 )
-_NOT_NOW: Final = {AVAILABILITY_NO_LEASE: NO_LEASE, AVAILABILITY_NOT_CHOSEN: NOT_CHOSEN}
+_NOT_NOW: Final = {
+    AVAILABILITY_NO_LEASE: NO_LEASE,
+    AVAILABILITY_NOT_CHOSEN: NOT_CHOSEN,
+    AVAILABILITY_SEE_HELPER: SEE_HELPER,
+}
 _NO_SUCH_RUN: Final = tool_errors.build_tool_error(
     tool_errors.RESOURCE_NOT_FOUND,
     "This conversation has no such run: wrong id, an earlier lease, or Touka was restarted.",
@@ -393,9 +400,12 @@ def _find_folder(person: str, soul: str, name: str) -> LocalFolderEntry | str:
     folders = folders_for(person, soul)
     if folders is None:
         return NO_REPORT
-    runnable = [one for one in folders if one.executable and one.usable]
-    message = "No folder with that name is open to this soul for running programs."
-    return by_name(runnable, name) or not_open(message, runnable)
+    runs = [one for one in folders if one.executable]
+    found = by_name(runs, name)
+    if found is None:
+        message = "No folder with that name is open to this soul for running programs."
+        return not_open(message, [one for one in runs if one.usable])
+    return found if found.usable else SEE_HELPER
 
 
 async def _person_present(soul: str) -> bool:
@@ -486,7 +496,7 @@ class StartCheck:
         elif not _still_the_same(command.turn, mark, command.owner):
             self.why = CHANGED
         elif not command.may_use():
-            self.why = FOLDER_TAKEN
+            self.why = CODE_FOLDER_TAKEN
         else:
             self.why = changed_since(command, ctx)
         if self.why is None:

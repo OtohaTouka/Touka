@@ -29,7 +29,7 @@ interface LocalFolderSoulsProps {
 }
 
 /**
- * 一個資料夾給哪些靈魂用（ADR-0375）。沒選就誰都不能用；勾或取消馬上生效。
+ * 一個資料夾給哪些靈魂用（ADR-0378）。沒選就誰都不能用；勾或取消馬上生效。
  * 能不能用由 Touka 每次執行時再查，這裡只是讓人改名單。
  */
 export function LocalFolderSouls({ folder, choices, onChanged }: LocalFolderSoulsProps) {

@@ -426,7 +426,7 @@ async def test_an_older_helper_gets_nothing(rig: LocalRig, version: str) -> None
     [
         (folder_report(), "no_folder"),
         (folder_report(FOLDER, executable=False), "no_folder"),
-        (folder_report(FOLDER, usable=False), "no_folder"),
+        (folder_report(FOLDER, usable=False), "folder_paused"),
         (folder_report("Other"), "folder_not_chosen"),
     ],
     ids=["none", "not executable", "not usable", "not picked"],

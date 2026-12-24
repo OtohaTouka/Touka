@@ -7706,7 +7706,7 @@ export interface paths {
         };
         /**
          * List Folders
-         * @description 配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂用（ADR-0330、ADR-0375）。
+         * @description 配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂用（ADR-0330、ADR-0378）。
          */
         get: operations["list_folders_v1_local_bridge_folders_get"];
         put?: never;
@@ -7728,7 +7728,7 @@ export interface paths {
         put?: never;
         /**
          * Add Folder Souls
-         * @description 配對的人本人讓這些靈魂也能用這個資料夾（ADR-0375）。放寬，所以要當下驗證。
+         * @description 配對的人本人讓這些靈魂也能用這個資料夾（ADR-0378）。放寬，所以要當下驗證。
          */
         post: operations["add_folder_souls_v1_local_bridge_folders_souls_post"];
         delete?: never;
@@ -8059,7 +8059,7 @@ export interface paths {
         };
         /**
          * List Folders
-         * @description 配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂用（ADR-0330、ADR-0375）。
+         * @description 配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂用（ADR-0330、ADR-0378）。
          */
         get: operations["list_folders_local_bridge_folders_get"];
         put?: never;
@@ -8081,7 +8081,7 @@ export interface paths {
         put?: never;
         /**
          * Add Folder Souls
-         * @description 配對的人本人讓這些靈魂也能用這個資料夾（ADR-0375）。放寬，所以要當下驗證。
+         * @description 配對的人本人讓這些靈魂也能用這個資料夾（ADR-0378）。放寬，所以要當下驗證。
          */
         post: operations["add_folder_souls_local_bridge_folders_souls_post"];
         delete?: never;
