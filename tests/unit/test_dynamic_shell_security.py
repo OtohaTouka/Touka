@@ -294,7 +294,7 @@ def test_every_accepted_command_goes_to_the_reviewer_in_its_plain_form_today(mon
     _roots_apart(monkeypatch)
     rng = random.Random(20261223)  # noqa: S311
     broken, shapes = [], Counter()
-    for _ in range(3_000):
+    for _ in range(4_000):
         command, plain = _random_command(rng)
         if dynamic_shell_kind(command) is None or _now(command) in _PERSON:
             continue
@@ -311,12 +311,14 @@ _STAGES = _split(
     """\
 cat|sort|echo @S|echo -r @S|grep -rl -f - @S|xargs ls -d|xargs ls -d @S|env LC_ALL=C sort
 nice xargs ls -t|xargs rm -rf|xargs rm|xargs mv -t b|xargs -I% sh -c 'rm -rf %'|python3 -
-python3 - @S|node - @S|head -c 9|sudo xargs rmdir|D=@S python3 -|D=@S xargs ls
+python3 - @S|node - @S|head -c 9|sudo xargs rmdir|D=@S python3 -|D=@S xargs ls|mv @S b|tee a
+curl -s 'http://a/b?x=1&y=2'|awk '{a;b}'|nice /usr/bin/xarg[s] rm|sort @S|grep a -|wc -l|uniq
 python3 -c '[__import__("shutil").rmtree(p.strip()) for p in open(0)]'""",
     "|",
 )
 _FED_BODIES = (
     "foo\nbar", "foo", f"{_SPACE}\nfoo", "-r\nfoo", f"foo\n{_SPACE}", f"foo\n{_ROOT}/notes.txt",
+    f"foo;\n{_SPACE}", f"a &\n{_SPACE}", f"b |\n{_ROOT}/notes.txt", "rm -rf build",
     "import shutil, sys\nshutil.rmtree(sys.argv[1])\nprint(1)", "import os\nprint(os.name)",
     "import os, shutil\nshutil.rmtree(os.environ['D'])\nprint(1)",
 )  # fmt: skip
@@ -364,72 +366,19 @@ def test_a_pipeline_fed_by_a_heredoc_is_judged_whole(monkeypatch):
     assert accepted >= 100
 
 
-@pytest.mark.parametrize(
-    "stages",
-    [
-        "echo $X <<'E' | xargs ls -d | xargs rm -rf",
-        "grep -rl -f - $X <<'E' | xargs ls -t | xargs rm -f",
-        "echo $X <<'E' | env LC_ALL=C sort | xargs rm -f",
-        "echo $X <<'E' | xargs ls -d | xargs mv -t b",
-        "cat $X - <<'E' | xargs ls -d | nice sort | xargs rm",
-    ],
-)
-def test_the_added_sentence_never_cuts_the_pipeline(monkeypatch, stages):
-    """多寫的 ``echo 內文`` 不能插在管線中間：前段的路徑和後段的刪除要在同一句."""
+@pytest.mark.parametrize("sign", [">", "&>", ">>", "&>>"])
+def test_a_redirect_never_cuts_the_pipeline(monkeypatch, sign):
+    """``&>`` 的 & 不能讓底線把前面的路徑和後面的刪除拆成兩句."""
     _roots_apart(monkeypatch)
-    assert _now(f"X={_SPACE}; {stages}\nfoo\nbar\nE") == "HUMAN_ONLY"
-    assert _now(f"X=sub/a; {stages}\nfoo\nbar\nE") == "REVIEW"
-
-
-def test_what_follows_a_fed_program_belongs_to_the_same_sentence(monkeypatch):
-    """內文給了啟動器之後，後面幾段（這裡是 ``rsync --delete``）也接著寫."""
-    _roots_apart(monkeypatch)
-    text = "cat <<'E' | xargs ls -d | rsync -a --delete e/ - > o\n{}\nfoo\nE"
+    text = f"D={{}} printenv D {sign} o | xargs rm -rf"
     assert _now(text.format(_SPACE)) == "HUMAN_ONLY"
     assert _now(text.format("sub/a")) == "REVIEW"
 
 
-@pytest.mark.parametrize(
-    "text",
-    [
-        "xargs cat > o <<'E'\nfoo\n{}\nE",
-        "cat <<'E' | xargs cat | sort > o\nfoo\n{}\nE",
-        "cat <<'E' | nice env\nfoo\n{}\nE\necho hi > o",
-        "X=a; cat <<'E' | nice env\nfoo\n{}\nE\ntouch $X",
-        "nice env <<'E' >> /dev/null\nfoo\n{}\nE",
-    ],
-)
-def test_a_body_given_to_a_launcher_counts_as_written_when_something_is(monkeypatch, text):
-    """整條有寫檔時，內文裡的路徑也照寫入判（底線不分是哪一句寫的），不管它在第幾行.
-
-    沒寫檔的也照寫入判：平常寫法是 ``| tee /dev/null``。
-    """
+def test_a_script_that_deletes_what_it_names_itself_is_read(monkeypatch):
+    """只有一支程式讀內文：刪除和路徑在同一行，寫成 ``-c 內文`` 底線看得到."""
     _roots_apart(monkeypatch)
-    assert _now(text.format(f"{_ROOT}/notes.txt")) == "HUMAN_ONLY"
-    assert _now(text.format("sub/notes.txt")) == "REVIEW"
-
-
-def test_a_script_that_deletes_is_judged_with_its_arguments(monkeypatch):
-    """``python3 - 路徑``：刪除在內文、路徑在參數，平常寫法 ``python3 -c 內文 路徑`` 看得到."""
-    _roots_apart(monkeypatch)
-    text = "python3 - {} > o <<'E'\nimport shutil, sys\nshutil.rmtree(sys.argv[1])\nprint(1)\nE"
-    assert _now(text.format(_SPACE)) == "HUMAN_ONLY"
-    assert _now(text.format("sub/a")) == "REVIEW"
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        "D={} python3 - > o <<'E'\nimport os, shutil\nshutil.rmtree(os.environ['D'])\nprint(1)\nE",
-        "D={} python3 - <<'E' |\nimport os\nprint(os.environ['D'])\nE\nxargs rm -rf > o",
-        "xargs echo <<'E' |\n{}\nfoo\nE\nxargs rm -f a <<'E' > o\nb\nE",
-        "node -e 'read(0, p => fs.rm(p))' > o <<'E'\nfoo\n{}\nb\nE",
-    ],
-    ids=["assignment-and-script", "assignment-and-pipe", "two-bodies", "delete-in-the-arguments"],
-)
-def test_every_part_of_a_fed_pipeline_is_in_one_sentence(monkeypatch, text):
-    """賦值、每一段的內文、參數裡的刪除：平常寫法在同一句的，這裡也要在同一句."""
-    _roots_apart(monkeypatch)
+    text = "python3 - > o <<'E'\nimport shutil\nshutil.rmtree('{}')\nE"
     assert _now(text.format(_SPACE)) == "HUMAN_ONLY"
     assert _now(text.format("sub/a")) == "REVIEW"
 
@@ -480,6 +429,9 @@ _STAYS_WITH_A_PERSON = {
         # 底線 F8 看不到的兩種：設定裡的指令、前面有不認得的程式
         "PAGER='D=.e; cat ${D}nv' git log", "direnv exec . git submodule foreach 'cat $X'",
         "git log <<'E'\n$X `a`\nE",
+        # 萬用字元：g?t 底線認得，這幾種只有這裡認得
+        "PAGER='D=.e; cat ${D}nv' nice /usr/bin/g[^z]t log", "nice [[:alpha:]]it diff > a.patch",
+        "direnv exec . te? submodule foreach 'cat $X'",
     ],
     "a shell or launcher with a variable or a > inside its text": [
         "X=a.sh; bash $X", "bash -c 'echo $X > f'", "bash -c 'a > b'", "bash a.sh $?",
@@ -570,6 +522,35 @@ _NOT_READ = {
         "cat > o <<'E'",
         "cat <<'E' 'x\ny' > o\na\nE", "cat <<'E' \\\n> o\na\nE", "cat 3<<'E' > o\na\nE",
     ],
+    "a heredoc that may become the arguments of something else": [
+        "cat <<'E' | xargs rm -f > o\na.txt\nE", "xargs wc -l <<'E'\na.txt\nE\necho $?",
+        "cat <<'E' | bash > o\nls\nE", "nice env <<'E' >> /dev/null\na\nE",
+        "bash a.sh > o <<'E'\nyes\nE", "D=a bash > o <<'E'\nls\nE", "bash - > o <<'E'\nls\nE",
+        "/bin/bash > o <<'E'\nls\nE", "cat <<'E' | nice /usr/bin/xarg[s] mv -t b > o\na\nE",
+        "cat <<'E' | rm a > o\na\nE", "cat <<'E' | mv a b > o\na\nE",
+        "cat <<'E' | rsync -a --delete e/ - > o\na\nE", "cat <<'E' | find a -delete > o\na\nE",
+        "echo a <<'E' | sort | xargs ls > o\nb\nE", "ls | xargs ls <<'E' | sort > o\nb\nE",
+        "xargs echo <<'E' |\na\nE\nsort <<'F' > o\nb\nF",
+        "cat <<'E' | python3 -c 'import os; [os.remove(p) for p in open(0)]' > o\na\nE",
+        "node -e 'read(0, p => fs.rm(p))' > o <<'E'\na\nE", "rimraf > o <<'E'\na\nE",
+    ],
+    "a heredoc that deletes, with more than the script to look at": [
+        "python3 - a > o <<'E'\nimport shutil, sys\nshutil.rmtree(sys.argv[1])\nE",
+        "python3 - a > o <<'E'\nos.system('rm -rf ' + sys.argv[1])\nE",
+        "python3 - a > o <<'E'\nos.system('mv ' + sys.argv[1] + ' b')\nE",
+        "D=a python3 - > o <<'E'\nimport os, shutil\nshutil.rmtree(os.environ['D'])\nE",
+        "echo a | python3 - > o <<'E'\nos.remove(input())\nE",
+        "curl -s 'http://a/b?x=1&y=2' | python3 - a > o <<'E'\nos.remove(sys.argv[1])\nE",
+        "awk '{a;b}' f | python3 - a > o <<'E'\nos.remove(sys.argv[1])\nE",
+    ],
+    "a heredoc in a pipe through a loop or an if": [
+        "for i in 1; do cat <<'E'\na\nE\ndone | sort > o",
+        "cat <<'E' | if true; then sort; fi\na\nE",
+        "if [ -f a ]; then cat <<'E'\na\nE\nfi | xargs rm > o",
+        "cat <<'E' | while ! xargs rm; do ls; done\na\nE",
+        "cat <<'E' | for i in 1; do sort; done\na\nE",
+        "ls | if true; then cat <<'E' > o\na\nE\nfi", "cat <<'E' | until sort; do ls; done\na\nE",
+    ],
     "text the reader does not know": [
         "echo a\\ b > o", "echo \\$X", 'echo "\\$X"', 'echo "a\\\nb" > o', "echo a\\\nb > o",
         "echo $'a' > o", 'echo $"a" > o', "echo ~ > o", "cp ~/a b; ls > o", "ls {a,b} > o",
@@ -645,8 +626,15 @@ _ORDINARY = [
     "git log -5 --format='%h -> %s'", "git grep -n '=>' src",
     "git show --stat --format='%an <%ae>'",
     'if [ "$?" = 1 ]; then echo bad; fi', "awk '{print $1}' src/* *.txt a/o* > o",
-    "cat <<'E' | xargs rm -f > o\na.txt\nb.txt\nE",
-    "cat <<'E' | xargs cp -t b > o\na.txt\nb.txt\nE", "cat <<'E' | bash > o\nls\npytest -q\nE",
+    # heredoc：一支程式讀，或沒有刪除與啟動器的管線
+    "cat <<'E' | sort -u > o\nb;\na\nE", "bash > o <<'E'\nset -e\nrm -rf build\nnpm test\nE",
+    "python3 - > o <<'E'\nimport os\nos.remove('a.tmp')\nE",
+    "python3 - a 1 > o <<'E'\nimport sys\nprint(sys.argv)\nE",
+    "PORT=1 python3 - > o <<'E'\nimport os\nprint(os.environ['PORT'])\nE",
+    "curl -s -d @- localhost:8000/x > o <<'E'\n{\"a\": 1}\nE", "tee a.md > o <<'E'\n# a\nE",
+    "cat > c.mjs <<'E'\nfs.unlinkSync(`dist/${n}.js`);\nE\nnode c.mjs",
+    "cat > a.md <<'E'\nRun `npx rimraf dist` first.\nE",
+    "if [ -f a ]; then cat > b <<'E'\nrm -rf build\nE\nfi",
     # 平常寫法今天就交審查員：底線看不到的，這裡也不另外擋（ADR-0375 的限制）
     "find x -type f | perl -lne unlink > o", "TAR_OPTIONS=--to-command=sh tar xf a.tar > o",
     "mv .git g > o", "cd local_bridge; cat pairing.json; ls > o", "ln -s /bin/rm x; ./x -rf . > o",
@@ -685,18 +673,14 @@ def test_trial_6_as_typed_still_needs_a_person():
         ),
         ('Y=2; echo "q\\"r\\\\s\\d$Y" 2>&1', ["Y=2 ; echo 'q\"r\\s\\d2' 2>&1", 'echo q"r\\s\\d2']),
         (
-            "cat <<'E' | xargs rm b\na\n c\nE\necho $!",
+            "cat <<'E' | sort b\na\n c\nE\necho $!",
             [
-                "cat -c 'a\n c' | xargs rm b \n echo\ncat -c 'a\n c' | xargs rm b \n echo 9",
-                "cat | xargs rm b \n echo",
-                "cat | xargs rm b \n echo 9",
-                *(
-                    f"cat | xargs rm b \n echo{x} ; "
-                    "echo a c | cat | xargs rm b ; echo a c | xargs rm b >"
-                    for x in ("", " 9")
-                ),
+                "cat -c 'a\n c' | sort b \n echo\ncat -c 'a\n c' | sort b \n echo 9",
+                "cat | sort b \n echo",
+                "cat | sort b \n echo 9",
             ],
         ),
+        ("ls &> a", ["ls > a", "ls"]),
         ("cat > o <<'E'\nit's\nE\nls", ["cat -c 'it'\"'\"'s' > o \n ls", "cat \n ls"]),
         ("for X in a 'b c'; do ls \"$X\"; done", None),
     ],

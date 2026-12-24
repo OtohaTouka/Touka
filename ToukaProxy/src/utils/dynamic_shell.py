@@ -47,6 +47,8 @@ _TOKEN_RE: Final = re.compile(
 _ASSIGN_RE: Final = re.compile(rf"({_NAME})=(.*)", re.DOTALL)
 _COMMAND_RE: Final = re.compile(r"[\w.+/-]+|[:\[]")
 _UNSPLIT_RE: Final = re.compile(r"[\w@%+=:,./-]*")  # 沒加引號也不會拆開、不會展開的值
+_WORD_END_RE: Final = re.compile(r"[^\w./*?\[\]^-]+")  # 引號裡的程式碼也拆成字
+_REMOVES: Final = DELETE_WORDS | {"mv", "rsync", "-delete"}  # 底線算成刪除、搬走或清空的
 _BARE_RE: Final = re.compile(r"[\w@%+=:,./*?\[\]^-]+")  # 重寫時不加引號；萬用字元讓底線看到
 
 
@@ -54,7 +56,6 @@ def _set(text: str) -> frozenset[str]:
     return frozenset(text.split())
 
 
-_FED: Final = DELETE_WORDS | PROGRAM_STARTERS  # 刪除指令可能包在 ``sh -c``、``env -S`` 裡
 _HEADS: Final = _set("if then elif else fi while until do done !")
 _BUILTINS: Final = _set("echo printf test [ : true false kill wait cd pwd exit break continue set")
 _SET_RE: Final = re.compile(r"set(?: -[eux]+)*(?: -[eux]*o pipefail)?")  # 只會少跑，不改變讀法
@@ -120,7 +121,7 @@ def plain_forms(command: str) -> list[str] | None:
 
     第一段是每一組值的整條（值代完、引號只留必要的、寫入的檔接上 ``cd`` 到的資料夾）接在一起：前後
     兩句、迴圈的前後兩圈可以用到不同時候的值。後面每一組值再各寫一次只有字的（沒有引號、賦值與重
-    導向）：黑名單有的規則只比開頭或結尾。最後是內文會被當成參數的管線（``_as_arguments``）。
+    導向）：黑名單有的規則只比開頭或結尾。
     """
     try:
         return _plain_forms(command)
@@ -140,27 +141,32 @@ def _plain_forms(command: str) -> list[str]:
     _need(_nothing_runs_inside(outside))
     values: dict[str, set[str]] = {}
     numbers = set(_NUMBERS)
-    folders, certain = [""], True
+    folders, certain, flows = [""], True, False
     for now, following in pairwise([*statements, _Statement()]):
         found = _read(now, folders)
+        inside = {"for", *_HEADS} & {*now.before}
+        flows |= bool(now.joiner == "|" and inside)
+        flows |= bool(following.joiner == "|" and inside & {"fi", "done"})
         # 開頭一連串的賦值一定執行到（中間的 set、cd 用不到變數）；其他的值也可能是空的
         # （``A=1 && B=2 &`` 兩個都在背景）
         idle = not now.words or (not found and _bare(now.words[0]) in {"set", "cd"})
         certain = certain and now.redirect_at == math.inf and following.joiner in {"", ";", "\n"}
-        certain = certain and idle and not {"for", *_HEADS} & {*now.before}
+        certain = certain and idle and not inside
         for name, choices, number in found:
             numbers |= {name} if number else set()
             if not (_BASH_NAMES_RE.fullmatch(name) or _GIVEN_RE.fullmatch(name)):
                 values.setdefault(name, set() if certain else {""}).update(choices)
     _need(len(folders) == 1 or not any({"for", "while", "until"} & {*s.before} for s in statements))
+    # 管線流進或流出 if、for、while：看不出內文給了裡面的誰
+    _need(not (flows and any(s.body.strip() for s in statements)))
     names = {part.text for s in statements for word in s.words for part in word if part.variable}
     used = {name: _NUMBERS.get(name) or sorted(values.get(name, ())) for name in sorted(names)}
     _need(0 < math.prod(map(len, used.values())) <= MAX_PLAIN_FORMS)  # 沒設過的變數沒有值：0 種
     picks = [dict(zip(used, pick, strict=True)) for pick in product(*used.values())]
     limit = MAX_PLAIN_CHARS // len(picks)
     written = [_write(statements, pick, numbers, limit) for pick in picks]
-    texts, words, fed = zip(*written, strict=True)
-    forms = ["\n".join(texts), *words, *filter(None, fed)]
+    texts, words = zip(*written, strict=True)
+    forms = ["\n".join(texts), *words]
     _need(sum(map(len, forms)) <= MAX_PLAIN_CHARS)
     return forms
 
@@ -261,7 +267,8 @@ def _read(now: _Statement, folders: list[str]) -> list[_Set]:
     _need(sum(map(len, folders)) * len(now.redirects) <= MAX_PLAIN_CHARS)
     for sign, target in now.redirects:  # join：``/dev/null`` 前面的資料夾不算
         paths = (posixpath.normpath(posixpath.join(folder, target)) for folder in folders)
-        now.after += [f"{sign} {path}" for path in dict.fromkeys(paths)]
+        # ``&>`` 的 & 會被底線當成斷句
+        now.after += [f"{sign.lstrip('&')} {path}" for path in dict.fromkeys(paths)]
     if command == "cd":
         _need(len(words) == 2 and re.fullmatch(_PATH, _literal(words[1])))
         folders += [posixpath.join(folder, _literal(words[1])) for folder in folders]
@@ -311,9 +318,9 @@ def _need_apart(word: _Word, values: dict[str, str]) -> None:
 
 def _write(
     statements: list[_Statement], pick: dict[str, str], numbers: set[str], limit: int
-) -> tuple[str, str, str]:
-    text, words, fed = list[str](), list[str](), list[str]()
-    line, bodies = list[list[str]](), list[str]()  # 現在這條管線：每一段的字與賦值；heredoc 內文
+) -> tuple[str, str]:
+    text, words = list[str](), list[str]()
+    pipes = list[list[tuple[_Statement, list[str]]]]()  # 每條管線：每一段與代完值的字
     marked = {**pick, **dict.fromkeys(numbers, "\0")}
     size = 0
     for now in statements:
@@ -329,45 +336,52 @@ def _write(
         argv = [f for f, w in filled if f or any(p.quoted for p in w)]
         _need(not _CHANGES_RE.match("\0".join([*argv, ""])))
         programs = set(map(posixpath.basename, argv))  # 代完值再看：``X=bash; timeout 5 $X -c …``
-        _need(not (now.signs and any(map(_may_start_programs, programs))))
+        _need(not (now.signs and _may_run(programs, PROGRAM_STARTERS)))
         dollars = now.signs - {"write_redirect"}  # 引號裡的也算：``PAGER='…$D…' git log``
-        _need(not ((dollars or now.writes) and programs & GIT_COMMAND_WORDS))
+        _need(not ((dollars or now.writes) and _may_run(programs, GIT_COMMAND_WORDS)))
         text += [now.joiner, *now.before, *map(_quote, argv), *now.after]
         words += [now.joiner, *argv] if argv else []
         if now.joiner != "|":
-            fed += _as_arguments(line, bodies)
-            line, bodies = [], []
-        line.append(["|", *argv, *(name for name in now.before if "=" in name)])
-        bodies += now.body.split()
-    fed += _as_arguments(line, bodies)
-    # 連同整條的字、一律當成有寫檔：有的規則看整條，不分是哪一句
-    whole = [*words, *fed, ">"] if fed else []
-    plain, extra = (" ".join(part).lstrip(";&|\n ") for part in (words, whole))
-    _need(_nothing_runs_inside(plain) and _nothing_runs_inside(extra))
-    return " ".join(filter(None, text)), plain, extra
+            pipes.append([])
+        pipes[-1].append((now, argv))
+    _need(all(map(_body_stays_put, pipes)))
+    plain = " ".join(words).lstrip(";&|\n ")
+    _need(_nothing_runs_inside(plain))
+    return " ".join(filter(None, text)), plain
 
 
-def _as_arguments(line: list[list[str]], bodies: list[str]) -> list[str]:
-    """內文變成參數，``echo 內文 | xargs rm``；沒有內文、沒有刪除或啟動器就不寫.
+def _body_stays_put(pipe: list[tuple[_Statement, list[str]]]) -> bool:
+    """這條管線的 heredoc 內文，寫成 ``-c 內文`` 底線就看得全；沒有內文也算.
 
-    整條管線一句：底線要在同一句看到路徑和刪除。從每個啟動器開始再各一句：有的規則只看緊接著的那段。
+    交給啟動器（``xargs rm``）時內文是別人的參數；還有參數、賦值或別段管線時，刪的可能是那裡的路徑。
+    底線要在同一句看到路徑和刪除，這裡寫不出可靠的那一句，所以停，不猜。
     """
-    starts = [at for at, stage in enumerate(line) if _FED & set(map(posixpath.basename, stage))]
-    whole = " ".join(chain(bodies, *line))
-    if not bodies or not (starts or REMOVE_CALL_RE.search(whole)):
-        return []
-    starts = sorted({0, *starts})
-    _need(len(starts) * len(whole) <= MAX_PLAIN_CHARS)  # 先量再寫
-    return [word for at in starts for word in chain([";", "echo"], bodies, *line[at:])]
+    bodies = "\n".join(now.body for now, _argv in pipe if now.body.strip())
+    assigned = [word for now, _argv in pipe for word in now.before if "=" in word]
+    argv = pipe[0][1]
+    alone = len(pipe) == 1 and not assigned
+    if not bodies or (alone and argv in (["bash"], ["sh"])):
+        return True
+    words = "\n".join(chain(assigned, *(argv for _now, argv in pipe)))
+    outside, inside = (
+        set(map(posixpath.basename, _WORD_END_RE.split(text))) for text in (words, bodies)
+    )
+    if _may_run(outside, PROGRAM_STARTERS | _REMOVES) or REMOVE_CALL_RE.search(words):
+        return False
+    return (alone and argv[1:] in ([], ["-"])) or not (
+        inside & _REMOVES or REMOVE_CALL_RE.search(bodies)
+    )
 
 
-def _may_start_programs(name: str) -> bool:
+def _may_run(programs: set[str], known: frozenset[str]) -> bool:
     """``/bin/ba?h``、``/bin/b[^x]sh`` 也算：只比萬用字元前後；整個都是 * 的不算（``rm $X/*``）."""
-    first, last = re.split(r"[*?\[]", name)[0], re.split(r"[*?\]]", name)[-1]
-    return name in PROGRAM_STARTERS or (
-        first != name
-        and name.strip("*") != ""
-        and any(known.startswith(first) and known.endswith(last) for known in PROGRAM_STARTERS)
+    ends = [
+        (re.split(r"[*?\[]", name)[0], re.split(r"[*?\]]", name)[-1])
+        for name in programs
+        if re.search(r"[*?\[]", name) and name.strip("*")
+    ]
+    return bool(programs & known) or any(
+        word.startswith(first) and word.endswith(last) for first, last in ends for word in known
     )
 
 

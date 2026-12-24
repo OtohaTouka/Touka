@@ -3197,21 +3197,27 @@ async def test_every_accepted_command_means_the_same_to_the_real_bash(
 async def test_the_name_lists_cover_the_real_bash(tmp_path, monkeypatch, executor):
     """bash 升版多了內建指令、關鍵字或自己會給值的變數時，這條會紅：要先決定它們算哪一種."""
     wiring = await _executor_wiring(monkeypatch, executor, tmp_path)
-    exit_code, output, _ms = await terminal._execute_core(
-        "compgen -b > b.txt; compgen -k >> b.txt; compgen -v > v.txt",
-        "wsl",
-        wiring.zone,
-        None,
-        timeout=60,
-        scope=CommandScope(ALICE, wiring.grant),
-    )
-    assert exit_code == 0, output
+    scope = CommandScope(ALICE, wiring.grant)
+
+    async def run(command: str) -> None:
+        exit_code, output, _ms = await terminal._execute_core(
+            command, "wsl", wiring.zone, None, timeout=60, scope=scope
+        )
+        assert exit_code == 0, output
+
+    await run("compgen -b > b.txt; compgen -k >> b.txt; compgen -v > v.txt")
     words = set((wiring.drive / "b.txt").read_text(encoding="utf-8").split())
     names = set((wiring.drive / "v.txt").read_text(encoding="utf-8").split())
     assert {"printf", "cd", "read", "while"} <= words and {"HOME", "RANDOM"} <= names
     assert words - dynamic_shell._UNREAD - dynamic_shell._BUILTINS == set()
     listed = (dynamic_shell._BASH_NAMES_RE, dynamic_shell._GIVEN_RE)
     assert {n for n in names if not any(known.fullmatch(n) for known in listed)} == set()
+    # 寫在別的程式前面時（``RANDOM=IFS=1 cmd``），沒有一個名字會改到這個 shell 自己的值
+    lines = [f'{n}={v} /bin/true; echo "$X" $Y' for n in sorted(names) for v in ("X=9", "IFS=1")]
+    (wiring.drive / "p.sh").write_text("\n".join(["X=1 Y=a1b", *lines, ""]), encoding="utf-8")
+    await run("bash p.sh > o.txt 2> e.txt")
+    seen = (wiring.drive / "o.txt").read_text(encoding="utf-8").splitlines()
+    assert seen == ["1 a1b"] * len(lines)
 
 
 async def test_a_redirect_through_a_link_cannot_leave_the_executor_folder(

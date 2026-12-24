@@ -195,13 +195,13 @@ def test_the_owners_blacklist_reads_the_plain_forms(command: str):
 @pytest.mark.parametrize(
     "command",
     [
-        "bash deploy.sh > o <<'E'\nyes\nE",
-        "mytool deploy > o <<'E'\nos.remove('a')\nE",
-        "xargs make cleanup <<'E' | > o\na\nE",
+        "bash deploy.sh > o",
+        "mytool deploy > o <<'E'\nyes\nE",
+        "make cleanup >> o 2>&1 <<'E'\na\nE",
     ],
 )
-def test_the_added_sentence_never_hides_the_end_of_the_command(command: str):
-    """規則比結尾時，另外寫的 ``echo 內文 | 指令`` 不能接在只有字的那一種後面."""
+def test_the_heredoc_and_the_redirect_never_hide_the_end_of_the_command(command: str):
+    """規則比結尾時，只有字的那一種後面不能接內文與重導向."""
     policy = _policy()
     policy.policies.critical_blacklist += [r"^bash\s+deploy\.sh\s*$", r"^mytool\s+deploy\s*$",
                                            r"cleanup\s*$"]  # fmt: skip
