@@ -185,7 +185,6 @@
   "unit/test_subagent_results.py",
   "unit/test_system_backup.py",
   "unit/test_telemetry_pricing.py",
-  "unit/test_test_file_typescript.py",
   "unit/test_time_utils_monotonic.py",
   "unit/test_tool_errors_structured.py",
   "unit/test_tool_events.py",

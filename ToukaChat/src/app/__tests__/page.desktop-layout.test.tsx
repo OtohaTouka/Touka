@@ -13,11 +13,11 @@
  * （含掛上時依目前狀態呼叫一次，見套件的 callPanelCallbacks）。
  * useLocalStorage 與 useArtifacts 用真的（jsdom localStorage、zustand store），狀態變化才是真的。
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest';
 import { render, screen, fireEvent, act, within } from '@testing-library/react';
 import React from 'react';
 
-type PanelEntry = { collapsed: boolean; collapse: ReturnType<typeof vi.fn>; expand: ReturnType<typeof vi.fn> };
+type PanelEntry = { collapsed: boolean; collapse: Mock<() => void>; expand: Mock<() => void> };
 
 const { panels, leftSidebarProps, ideMode, simulationMode, panelMountSync } = vi.hoisted(() => ({
     panels: {} as Record<string, PanelEntry>,
@@ -103,7 +103,7 @@ function resetPanels(leftCollapsed: boolean) {
     panels[RIGHT] = { collapsed: true, collapse: vi.fn(), expand: vi.fn() };
 }
 
-function renderPage({ storedCollapsed = false, panelCollapsed = storedCollapsed } = {}) {
+function renderPage({ storedCollapsed = false, panelCollapsed = storedCollapsed }: { storedCollapsed?: boolean; panelCollapsed?: boolean } = {}) {
     window.localStorage.setItem('touka_sidebar_collapsed', JSON.stringify(storedCollapsed));
     resetPanels(panelCollapsed);
     return render(<ChatPage />);

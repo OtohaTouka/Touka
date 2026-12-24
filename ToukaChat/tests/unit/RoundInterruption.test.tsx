@@ -44,7 +44,7 @@ describe('MessageItem：從存檔的節點讀回仍看得到', () => {
   it('節點帶 interruptions 時在時間軸顯示', () => {
     render(<MessageItem msg={node} history={{ messages: { a1: node }, currentId: 'a1' }} isSending={false}
       isIDE={false} editingMessageId={null} setEditingMessageId={vi.fn()} editValue="" setEditValue={vi.fn()}
-      handleCopy={vi.fn()} handleEditMessage={vi.fn()} handleDeleteMessage={vi.fn()} handleRegenerate={vi.fn()}
+      handleCopy={vi.fn()} handleEditMessage={vi.fn()} openedWith={{ current: '' }} handleDeleteMessage={vi.fn()} handleRegenerate={vi.fn()}
       handleSwitchMessage={vi.fn()} handleApplyCode={vi.fn(async () => true)} />);
     expect(screen.getByText('第 4 步：這一輪被你打斷')).toBeInTheDocument();
   });
