@@ -268,6 +268,14 @@ async def test_only_those_still_on_the_list_go_on(rig: LocalRig) -> None:
     assert _stops(rig) == ["r2"]
 
 
+async def test_a_folder_the_project_keeps_is_not_taken_away(rig: LocalRig) -> None:
+    """兩個拿掉一個：只停那一個裡的，還留著的照樣跑."""
+    await add_project(PROJECT, FOLDER, "Elsewhere")
+    await _forgotten(rig)
+    await _save(FOLDER)
+    assert _stops(rig) == ["r3"]
+
+
 async def test_a_folder_renamed_since_is_found_by_its_name_now(rig: LocalRig) -> None:
     await _forgotten(rig)
     await look_again([Taken(PERSON, KEY, "An older name")])
