@@ -40,7 +40,7 @@ const server = {
   post: async (_init: RequestInit): Promise<Response> => reply(500),
   end: async (): Promise<Response> => reply(500),
 };
-const text = (key: string, values: object = {}) => i18n.t(`chat.away.${key}`, values);
+const text = (key: string, values: Record<string, unknown> = {}) => i18n.t(`chat.away.${key}`, values);
 const button = (key: string) => screen.queryByRole<HTMLButtonElement>('button', { name: text(key) });
 const banner = (title = 'running_title') => screen.queryByRole('region', { name: text(title) });
 

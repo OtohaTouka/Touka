@@ -27,7 +27,7 @@ const REASONS: Item['reason_code'][] = [
 ];
 const reply = (status: number, body: unknown = {}) => new Response(JSON.stringify(body), { status });
 const server = { items: [] as Item[], down: false, clear: 200 };
-const text = (key: string, values: object = {}) => i18n.t(`chat.waiting.${key}`, values);
+const text = (key: string, values: Record<string, unknown> = {}) => i18n.t(`chat.waiting.${key}`, values);
 const title = (count: number) => screen.queryByRole('button', { name: text('title', { count }) });
 const cleared = () => fetchTouka.mock.calls.filter(([, , init]) => init.method === 'DELETE').map(call => call[1]);
 
