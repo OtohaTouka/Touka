@@ -205,15 +205,15 @@ class ExecRecords:
         text = json.dumps({"v": _FORMAT, "path": path}, ensure_ascii=True)
         durable_write_text(self._no_network_files(path)[0], text)
 
-    def network_closed(self, path: str) -> bool:
-        """有沒有記號；看不出來就當成有。"""
+    def network_closed(self, path: str) -> bool | None:
+        """有沒有記號；看不出來是 None（算不算關著由呼叫的人決定）。"""
         for file in self._no_network_files(path):
             try:
                 file.lstat()
             except FileNotFoundError:
                 continue
             except OSError:
-                pass
+                return None
             return True
         return False
 

@@ -83,6 +83,18 @@ def _break(monkeypatch: pytest.MonkeyPatch, *, the_list: bool, the_mark: bool) -
         monkeypatch.setattr(records_module, "durable_write_text", fail)
 
 
+def _hide_marks(monkeypatch: pytest.MonkeyPatch) -> None:
+    """看不出有沒有記號（權限、磁碟讀取錯誤）。"""
+    look = Path.lstat
+
+    def denied(path: Path) -> Any:
+        if path.parent.name == NO_NETWORK_FOLDER:
+            raise PermissionError(5, "denied")
+        return look(path)
+
+    monkeypatch.setattr(Path, "lstat", denied)
+
+
 # --- 存檔的格式 ---
 
 
@@ -180,7 +192,7 @@ def test_nothing_starts_until_it_is_written_down(
         save(file, text)
 
     def marking(file: Path, text: str) -> None:
-        seen.append((_number(world), False))
+        seen.append((_number(world), _online(world)))
         mark(file, text)
 
     monkeypatch.setattr(grants_module, "durable_replace_text", saving)
@@ -331,6 +343,78 @@ def test_when_nothing_can_be_written_a_person_has_to_open_it_again(
         assert not _usable(world)
     world.restart()
     assert not _usable(world)
+    # 存好之前就重開：關掉這件事不見了，視窗照實寫可以上網（ADR-0382 的限制）
+    assert world.book.opens_online(COMFY)
+
+
+def test_the_mark_is_made_up_for_even_if_the_list_still_cannot_be_saved(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """兩個都沒存進去，後來只有名單檔還被占住：記號自己補上，重開後才不會變回能上網。"""
+    world.open()
+    with monkeypatch.context() as patch:
+        _break(patch, the_list=True, the_mark=True)
+        assert _refused(lambda: _close(world)) == "stopped_not_saved"
+    with monkeypatch.context() as patch:
+        _break(patch, the_list=True, the_mark=False)
+        world.settle()
+        assert (len(_marks(world)), world.book.unsaved) == (1, True)
+        assert _close(world)[2] == CHANGE_NO_NETWORK
+        world.restart()
+        assert not _online(world)
+        assert not world.book.opens_online(COMFY)
+
+
+def test_a_mark_that_was_only_half_written_is_enough(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """寫到一半失敗會留下暫存檔，重開後就是關著：不用停用資料夾。"""
+    world.open()
+
+    def half(file: Path, _text: str) -> None:
+        file.parent.mkdir(parents=True, exist_ok=True)
+        temporary_path(file).write_text("", encoding="utf-8")
+        raise OSError(28, "disk full")
+
+    with monkeypatch.context() as patch:
+        _break(patch, the_list=True, the_mark=True)
+        patch.setattr(records_module, "durable_write_text", half)
+        assert _close(world)[2] == CHANGE_NO_NETWORK
+        assert _usable(world)
+        world.restart()
+        assert (_online(world), _usable(world)) == (False, True)
+
+
+def test_not_knowing_whether_there_is_a_mark_is_not_saved(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """看不出有沒有記號：讀的時候當成關著，但不能當成已經存好了。"""
+    world.open()
+    with monkeypatch.context() as patch:
+        _break(patch, the_list=True, the_mark=True)
+        _hide_marks(patch)
+        assert _refused(lambda: _close(world)) == "stopped_not_saved"
+        assert not _usable(world)
+    world.restart()
+    assert not _usable(world)
+
+
+def test_only_the_mark_is_missing_so_only_the_mark_is_written_again(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """名單早就存好了：不重寫名單、修改次數不變，再關一次也不說沒存成。"""
+    world.open()
+    with monkeypatch.context() as patch:
+        _break(patch, the_list=False, the_mark=True)
+        _close(world)
+        revision = world.book.revision
+        _break(patch, the_list=True, the_mark=True)
+        world.settle()
+        assert (world.book.unsaved, world.book.revision) == (True, revision)
+        assert _close(world)[1:] == (revision, CHANGE_NO_NETWORK)
+        assert _usable(world)
+    world.settle()
+    assert (len(_marks(world)), world.book.unsaved) == (1, False)
 
 
 def test_what_could_not_be_written_is_written_later(
@@ -365,14 +449,7 @@ def test_another_unsaved_change_does_not_pause_a_closed_folder(
 
 def test_a_mark_that_cannot_be_read_counts(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     world.open()
-    look = Path.lstat
-
-    def denied(path: Path) -> Any:
-        if path.parent.name == NO_NETWORK_FOLDER:
-            raise PermissionError(5, "denied")
-        return look(path)
-
-    monkeypatch.setattr(Path, "lstat", denied)
+    _hide_marks(monkeypatch)
     world.restart()
     assert not _online(world)
 
@@ -491,6 +568,22 @@ def test_taking_it_out_without_saving_keeps_it_closed(
     assert world.records.network_closed(COMFY)
 
 
+def test_a_removal_that_is_saved_later_takes_the_mark_away_too(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """拿掉前說過「重新開放會變回可以上網」：名單晚一點才存好也一樣。"""
+    world.open()
+    _close(world)
+    with monkeypatch.context() as patch:
+        _break(patch, the_list=True, the_mark=False)
+        assert _refused(lambda: world.book.remove("ComfyUI")) == "stopped_not_saved"
+        world.settle()
+        assert len(_marks(world)) == 1
+    world.settle()
+    assert (_marks(world), world.book.unsaved) == ([], False)
+    assert world.open().network
+
+
 def test_a_mark_that_cannot_be_taken_away_keeps_it_closed(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -504,11 +597,14 @@ def test_a_mark_that_cannot_be_taken_away_keeps_it_closed(
             raise PermissionError(5, "denied")
         remove(path, missing_ok=missing_ok)
 
-    monkeypatch.setattr(Path, "unlink", stuck)
-    world.book.remove("ComfyUI")
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "unlink", stuck)
+        world.book.remove("ComfyUI")
+        world.settle()
+        assert not world.book.opens_online(COMFY)
+        assert not world.open(online=True).network
     world.settle()
-    assert not world.book.opens_online(COMFY)
-    assert not world.open(online=True).network
+    assert (len(_marks(world)), world.book.unsaved) == (1, False)
 
 
 def test_opening_leaves_no_mark_when_it_can_go_online(world: World) -> None:

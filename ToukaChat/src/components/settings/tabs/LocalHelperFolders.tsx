@@ -93,8 +93,8 @@ interface LocalHelperFoldersProps {
 export function LocalHelperFolders({ status, folders, onChanged }: LocalHelperFoldersProps) {
     const { t } = useTranslation();
     const [asking, setAsking] = useState<Asking | null>(null);
-    // 按了確定的那一次，和收到結果時的清單（還在等是 null）
-    const [sent, setSent] = useState<(Asking & { seen: Folders | null }) | null>(null);
+    // 按了確定的那一次，和收到結果時的清單（還在等是 null）；closed 是之後重讀到它真的關著
+    const [sent, setSent] = useState<(Asking & { seen: Folders | null; closed?: boolean }) | null>(null);
     const [undone, setUndone] = useState<RevokeOutcome | null>(null);
     const { pending, outcome, revoke } = useLocalFolderRevoke();
     const souls = useLocalFolderSouls();
@@ -113,9 +113,13 @@ export function LocalHelperFolders({ status, folders, onChanged }: LocalHelperFo
     const message = !status.online && read ? LIST_STATE_MESSAGES.offline : notice(folders);
     const shown = list?.folders ?? [];
     const latestOf = (folder: LocalFolderView) => shown.find((one) => one.id === folder.id) ?? folder;
-    // 關掉之後重讀到又可以上網（重新開放過）：「已關掉」從此不再說，清單之後讀不到也一樣
-    const reopened = sent?.seen && sent.seen !== folders && shown.some((one) => one.id === sent.folder.id && one.network);
-    if (reopened && outcome !== undone && outcome?.kind === "result" && outcome.result.network === false) setUndone(outcome);
+    // 「已關掉」說到重讀的清單裡它不見了，或關著之後又可以上網為止（都是重新開放過），之後不再說
+    const turnedOff = outcome?.kind === "result" && outcome.result.network === false && outcome !== undone;
+    if (turnedOff && list && sent?.seen && sent.seen !== folders) {
+        const now = shown.find((one) => one.id === sent.folder.id);
+        if (!now || (sent.closed && now.network)) setUndone(outcome);
+        else if (now.network === false && !sent.closed) setSent({ ...sent, closed: true });
+    }
     const results = outcome && outcome !== undone ? revokeMessages(outcome, sent, t) : [];
     // 改完、還沒重讀好：畫面上還是改之前的，先不能再勾
     const soulsPending = souls.pending || outdated === folders;

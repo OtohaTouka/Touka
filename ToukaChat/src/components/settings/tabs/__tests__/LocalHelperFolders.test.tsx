@@ -409,6 +409,21 @@ describe('LocalHelperFolders（ADR-0330）', () => {
             });
         }
 
+        it('剛收到結果就畫出一份舊的清單：「已關掉」還在；資料夾從清單拿掉之後才不再說', async () => {
+            state.folders = listed({ folders: [{ ...program, network: true }] });
+            const { rerender } = render(<Shown status={ONLINE} />);
+            await press('關掉「Game」上網', done({ name: 'Game', network: false }));
+            revoking.outcome = done({ name: 'Game', network: false });
+            state.folders = listed({ folders: [{ ...program, network: true }] }); // 改之前就算好的
+            rerender(<Shown status={ONLINE} />);
+            expect(screen.getByText(/已關掉「Game」上網/)).toBeDefined();
+            state.folders = listed({ folders: [] });
+            rerender(<Shown status={ONLINE} />);
+            state.folders = listed({ folders: [{ ...program, network: null }] });
+            rerender(<Shown status={ONLINE} />);
+            expect(screen.queryByText(/已關掉「Game」上網/)).toBeNull();
+        });
+
         it('重新開放成可以上網之後，不再留著「已關掉」', async () => {
             state.folders = listed({ folders: [{ ...program, network: true }] });
             const { rerender } = render(<Shown status={ONLINE} />);
