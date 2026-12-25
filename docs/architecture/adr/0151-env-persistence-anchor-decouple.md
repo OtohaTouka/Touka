@@ -275,8 +275,9 @@
 - 三把金鑰只看設定頁寫的那個 `.env`。不用 Docker、又寫在另一個 `.env`（例如專案根目錄那一個）的變數不會換成
   隨機的，請直接寫值。兩個檔都寫成變數時，第一次啟動換成隨機的，再開一次又回到另一個檔的備用值，兩個都要改。
 - 沒設 `TOUKA_ENV_FILE` 時，啟動之後才新增的另一個 `.env` 不會列入決定 2、3 的判斷。
-- 看不出是「沒寫」還是「變數沒有值」、一律當成沒寫而用預設網址的兩種情況，都要沒設 `TOUKA_ENV_FILE`：容器沒有掛載
-  設定檔、環境給的網址是空的；`ToukaMemory/.env` 和專案根目錄的 `.env` 都在，而網址寫在根目錄那一個。請直接寫值。
+- 看不出是「沒寫」還是「變數沒有值」、一律當成沒寫而用預設網址的兩種情況：環境給的網址是空的，而設定檔裡沒有這一家的
+  網址（或沒有設定檔），有沒有設 `TOUKA_ENV_FILE` 都一樣；沒設 `TOUKA_ENV_FILE`，`ToukaMemory/.env` 和專案根目錄的
+  `.env` 都在，而網址寫在根目錄那一個。請把網址直接寫進設定檔。
 
 **測試**：`tests/unit/test_env_provider_url_security.py`、`tests/unit/test_env_restart_security.py`、
 `tests/unit/test_env_line_break_security.py`、`ToukaChat/e2e-real/provider-key-pending-restart.spec.ts`。
