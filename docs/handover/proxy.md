@@ -227,7 +227,7 @@
 - 外部 OpenAI／Anthropic 相容客戶端帶家對話 session id、自己送完整歷史、沒有 `ui_persistence` 時，家對話會重複，後端分辨不出來（2026-10-29 修網頁版家對話重複時發現）。SNS 家對話模式原本也會讓最新一句送兩次（先寫進家對話、再只送這一句）；ADR-0292 把 SNS 外人訊息改成 pipeline 跑完才寫，已一併修好（`test_sns_gateway.py` 驗順序）。
 - 上下文快照（`context_snapshot_service.py`）沒有 session，在家對話本身照樣列出 Home Messages 一欄，沒反映 2026-10-29 起網頁版在家對話本身不插家對話。
 - `<harness_context>` 的固定文字裡就有 `<conversation_summary>` 字樣，`to_cached_system` 找最早的波動區塊時會在 harness 中間切開，`tool_availability`、`validation_protocol` 被留在波動段，只影響快取命中（ADR-0139 起就有；ADR-0285 審查時發現）。
-- 審查員的準確率、拒答率、解析失敗率與延遲沒有實測（ADR-0246；要照禁令 61 逐批揭露與同意）。只有審「在使用者電腦上跑程式」的那份提示測過一次（2026-12-25，27 題，`claude-sonnet-5-5`；ADR-0353）。
+- 審查員的準確率、拒答率、解析失敗率與延遲沒有實測（ADR-0246；要照禁令 61 逐批揭露與同意）。只有審「在使用者電腦上跑程式」的那份提示測過一次（2026-12-25，27 題，`claude-sonnet-5-5` 與 `claude-haiku-5-5`；ADR-0353）。
 - 心跳在 YOLO、無人在場時會用 MCP 工具（MCP 工具不經底線分類；ADR-0246 已知限制）。
 - 【推測】不是經靈魂、而是直接用小寫名稱聊天時，查表找得到自訂連線，但送出的模型名仍是使用者寫的小寫，自訂端點可能不認得。
 - ADR-0250 其他已知限制：代理人仍可寫 `config.base_model`（照存、不驗、不動主要模型）；模型清單在存檔當下沒載入時，有效 ID 也會被判無效。
