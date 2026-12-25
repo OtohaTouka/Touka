@@ -39,7 +39,6 @@ async def test_managed_bootstrap_persists_only_workload_key_name(tmp_path: Path)
         lock_path=tmp_path / "workload-key.lock",
         bootstrap_enabled=True,
         persist=_persist,
-        reload_current=lambda: "",
         current_name=WORKLOAD_CURRENT,
         retiring_name=WORKLOAD_RETIRED,
         rotation_phase_name=WORKLOAD_PHASE,

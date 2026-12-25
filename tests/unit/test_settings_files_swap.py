@@ -470,7 +470,7 @@ def test_the_stored_sign_in_secret_is_found_while_the_env_file_is_replaced(
 def test_the_stored_keys_are_read_again_while_the_env_file_is_replaced(
     env_file: Path, swap: Swap
 ) -> None:
-    """MCP 授權的金鑰重讀、換金鑰時會問這裡：剛好在換檔就回空的，那一次會白白失敗."""
+    """MCP 授權的金鑰開機、重讀、換金鑰時都問這裡：剛好在換檔就回空的，會以為還沒有金鑰."""
     env_file.write_text(f"TOUKA_MCP_OAUTH_KEY={STORED}\n", encoding="utf-8")
     swap.hide(env_file)
 

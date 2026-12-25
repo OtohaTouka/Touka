@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import secrets
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -18,7 +19,7 @@ from src.config import (
     OAUTH_STATE_TTL_SECONDS,
     OAUTH_WORKER_LIVENESS_SECONDS,
 )
-from src.protocols.mcp.oauth.keyring import OAuthKeyRingProvider
+from src.protocols.mcp.oauth.keyring import OAuthKeyFormatError, OAuthKeyRingProvider
 from src.protocols.mcp.oauth.models import OAuthAuthorizationSlotKey, OAuthKeyRotationPhase
 from src.protocols.mcp.oauth.outbound import (
     OAuthHttpClient,
@@ -35,6 +36,8 @@ from src.protocols.mcp.oauth.service import ConnectorAuthService
 from src.protocols.mcp.oauth.store import OAuthSqliteStore
 from src.protocols.registry import ProtocolRegistry
 from src.utils.time_utils import get_current_epoch
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -70,13 +73,22 @@ class McpOAuthRuntimeBundle:
     async def run_maintenance(self) -> None:
         """Run durable clock validation and bounded cleanup until lifespan cancellation。"""
         while True:
-            now = self.clock()
-            if await self.store.observe_clock(
-                now=now,
-                max_rollback_seconds=OAUTH_MAX_CLOCK_ROLLBACK_SECONDS,
-            ):
-                await self.store.cleanup(now=now)
-                await self.rotation.maintain(now=now)
+            try:
+                now = self.clock()
+                if await self.store.observe_clock(
+                    now=now,
+                    max_rollback_seconds=OAUTH_MAX_CLOCK_ROLLBACK_SECONDS,
+                ):
+                    await self.store.cleanup(now=now)
+                    await self.rotation.maintain(now=now)
+                else:
+                    logger.warning("The clock went back: every MCP sign-in must be connected again")
+            except Exception as exc:
+                logger.warning(
+                    "OAuth maintenance round failed (%s); it runs again in %.0f seconds",
+                    type(exc).__name__,
+                    self.cleanup_interval_seconds,
+                )
             await self.sleeper(self.cleanup_interval_seconds)
 
     async def aclose(self) -> None:
@@ -168,6 +180,8 @@ async def build_mcp_oauth_runtime_bundle(
         source=config.key_source,
         current_value=config.current_key,
         retiring_json=config.retiring_keys_json,
+        rotation_phase=config.rotation_phase,
+        key_epoch=config.key_epoch,
         lock_path=config_dir / "mcp_oauth_secret_writer.lock",
         bootstrap_enabled=config.bootstrap_enabled,
         persist=persist_secret,
@@ -175,7 +189,12 @@ async def build_mcp_oauth_runtime_bundle(
         reload_values=read_secrets,
     )
     keyring = await key_provider.load()
-    rotation_phase = OAuthKeyRotationPhase(config.rotation_phase)
+    try:
+        rotation_phase = OAuthKeyRotationPhase(key_provider.active.phase)
+        key_epoch = int(key_provider.active.epoch)
+    except ValueError:
+        # Never the text itself: two lines run together put a key in it.
+        raise OAuthKeyFormatError() from None
     managed_ring_disagrees = (
         rotation_phase == OAuthKeyRotationPhase.STABLE and bool(keyring.retiring)
     ) or (
@@ -193,7 +212,7 @@ async def build_mcp_oauth_runtime_bundle(
         config_dir / "mcp_oauth.sqlite3",
         keyring,
         initial_rotation_phase=rotation_phase,
-        initial_key_epoch=config.key_epoch,
+        initial_key_epoch=key_epoch,
     )
     await store.prepare_schema()
     now = get_current_epoch()
@@ -240,7 +259,29 @@ async def build_mcp_oauth_runtime_bundle(
         worker_liveness_seconds=OAUTH_WORKER_LIVENESS_SECONDS,
         batch_size=OAUTH_KEY_ROTATION_BATCH_SIZE,
     )
-    await rotation.maintain(now=now)
+    try:
+        record = await rotation.maintain(now=now)
+    except Exception as exc:
+        record = await rotation.status()
+        needed = {record.current_kid, record.retiring_kid or record.current_kid}
+        if config.key_source != "managed" or not needed <= {*store.key_ids}:
+            raise
+        # Every key is in hand: only the key change waits, sign-ins keep working.
+        logger.warning("OAuth key change is on hold (%s); it runs again later", type(exc).__name__)
+    if config.key_source == "managed" and record.current_kid not in store.key_ids:
+        logger.warning(
+            "The OAuth key in use (%s) is not the one this database was written with (%s); "
+            "earlier sign-ins cannot be read",
+            store.key_ids[0],
+            record.current_kid,
+        )
+    elif config.key_source == "managed" and keyring.current.kid != store.key_ids[0]:
+        logger.warning(
+            ".env holds another OAuth key (%s) than the one in use (%s), which only this "
+            "container still has: put it back in .env before the container is replaced",
+            keyring.current.kid,
+            store.key_ids[0],
+        )
     return McpOAuthRuntimeBundle(
         runtime=runtime,
         outbound=outbound,
