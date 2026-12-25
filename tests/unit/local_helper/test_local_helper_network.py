@@ -12,6 +12,7 @@ from touka_local import exec_records as records_module
 from touka_local import grants as grants_module
 from touka_local.errors import Refused
 from touka_local.exec_records import NO_NETWORK_FOLDER
+from touka_local.fsops import previous_path, temporary_path
 from touka_local.grants import LIST_BROKEN, Grant
 from touka_local.revoke import CHANGE_NO_NETWORK, CHANGE_READ_ONLY, CHANGE_REMOVE
 
@@ -207,6 +208,24 @@ def test_the_mark_also_beats_a_list_from_before(
         assert not _online(world)
     world.restart()
     assert not _online(world)
+
+
+@pytest.mark.parametrize("left", [temporary_path, previous_path])
+def test_a_mark_left_half_written_counts(
+    world: World, monkeypatch: pytest.MonkeyPatch, left: Callable[[Path], Path]
+) -> None:
+    """寫記號寫到一半斷電：只剩暫存的那一份，也算關著；重新開放時一起刪掉。"""
+    world.open()
+    with monkeypatch.context() as patch:
+        _break(patch, the_list=True, the_mark=False)
+        _close(world)
+        (mark,) = (world.folder / "exec" / NO_NETWORK_FOLDER).iterdir()
+        mark.rename(left(mark))
+    world.restart()
+    assert not _online(world)
+    world.book.remove("ComfyUI")
+    world.settle()
+    assert list((world.folder / "exec" / NO_NETWORK_FOLDER).iterdir()) == []
 
 
 def test_when_nothing_can_be_written_the_folder_has_to_be_opened_again(

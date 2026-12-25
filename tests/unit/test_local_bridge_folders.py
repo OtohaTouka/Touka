@@ -186,7 +186,9 @@ def test_what_the_helper_says_about_the_internet_is_listed(bridge: LocalBridge) 
     assert _known(bridge) == {"On": True, "Off": False, "Files": None}
 
 
-@pytest.mark.parametrize("answer", [None, _network(revision=1, On=False), _network(SECOND, 9)])
+@pytest.mark.parametrize(
+    "answer", [None, _network(revision=1, On=False), _network(SECOND, 9, On=False)]
+)
 def test_an_answer_for_another_list_is_not_used(
     bridge: LocalBridge, answer: LocalNetworkReport | None
 ) -> None:
@@ -213,8 +215,11 @@ def test_an_older_or_foreign_answer_changes_nothing(bridge: LocalBridge) -> None
 
 def test_closing_the_internet_changes_only_that(bridge: LocalBridge) -> None:
     _poll(bridge)
+    listed = _report(revision=4, names=("Run", "Other"))
+    runs = {"writable": True, "executable": True}
+    listed.folders = [one.model_copy(update=runs) for one in listed.folders]
     bridge.accept_network(GENERATION, _network(revision=4, Run=True, Other=True))
-    bridge.accept_report(GENERATION, _report(revision=4, names=("Run", "Other")))
+    bridge.accept_report(GENERATION, listed)
     before = bridge.folder_list().folders
     _revoke(bridge, "Run", 5, network=False)
     assert _known(bridge) == {"Run": False, "Other": True}
