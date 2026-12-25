@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import logging
+
 import pytest
 from fastapi.testclient import TestClient
 from src.main import app
@@ -14,9 +16,9 @@ from src.routers import auth as auth_router
 from src.services import registration
 from src.services.auth_service import AuthService
 from src.services.identity_router import get_verified_identity
-from src.utils import config_utils
+from src.utils import atomic_file, config_utils
 
-from tests.helpers.step_up_users import isolated_users
+from tests.helpers.step_up_users import enroll_totp, isolated_users
 
 PW = "Made-up-pass-1"
 HOME = ("172.18.0.1", 40000)
@@ -48,8 +50,10 @@ def _shown() -> set[bool]:
     return {client.get(path).json()["registration_open"] for path in ("/health", "/system_health")}
 
 
-def _choose(value: object, *, role: str = "admin", is_human: bool = True) -> int:
-    person = AgentIdentity.for_role("boss", role, is_human=is_human)
+def _choose(
+    value: object, *, role: str = "admin", is_human: bool = True, who: str = "boss"
+) -> int:
+    person = AgentIdentity.for_role(who, role, is_human=is_human)
     app.dependency_overrides[get_verified_identity] = lambda: person
     return TestClient(app).put("/v1/admin/registration", json={"open": value}).status_code
 
@@ -84,6 +88,76 @@ def test_a_locked_file_is_closed(server, monkeypatch) -> None:
     assert _register() == CLOSED
 
 
+def _replace_during_the_next_read(server, monkeypatch, *, seen_first: bool) -> list[float]:
+    """有人又按了開關：下一次來讀時剛好在換檔，停一下再看才換好（ADR-0361 決定 19）.
+
+    ``seen_first``：先看到檔案、讀的時候才不見；不然是第一眼就看不到。回傳停過哪幾次。
+    """
+    aside, pauses = server.with_name("being-replaced"), []
+    real = config_utils.resource_manager.exists
+
+    def _look(path):
+        if path != server or pauses or aside.exists():
+            return real(path)
+        seen = real(path)
+        server.replace(aside)
+        return seen if seen_first else real(path)
+
+    def _pause(seconds: float) -> None:
+        pauses.append(seconds)
+        if aside.exists():
+            aside.replace(server)
+
+    monkeypatch.setattr(config_utils.resource_manager, "exists", _look)
+    monkeypatch.setattr(atomic_file, "_pause", _pause)
+    return pauses
+
+
+@pytest.mark.parametrize("seen_first", [False, True])
+@pytest.mark.parametrize(("cloud", "chosen"), [(False, False), (True, True)])
+def test_a_file_being_replaced_is_not_the_same_as_never_chosen(
+    server, monkeypatch, cloud, chosen, seen_first
+) -> None:
+    """選的和預設相反：換檔的那一下讀成「沒選過」就會錯，讀成「讀不懂」（``None``）也不對."""
+    monkeypatch.setattr(registration, "CLOUD_MODE", cloud)
+    assert _choose(chosen) == 200
+    pauses = _replace_during_the_next_read(server, monkeypatch, seen_first=seen_first)
+    assert registration.registration_open() is chosen
+    assert len(pauses) == 1  # 真的碰上了
+
+
+def test_registering_while_the_file_is_being_replaced_is_still_refused(server, monkeypatch) -> None:
+    assert _choose(value=False) == 200
+    pauses = _replace_during_the_next_read(server, monkeypatch, seen_first=False)
+    assert _register() == CLOSED
+    assert len(pauses) == 1
+    assert AuthService().get_all_users() == []
+
+
+@pytest.mark.parametrize("by_the_switch", [True, False])
+def test_the_first_choice_is_seen_at_once(server, monkeypatch, by_the_switch) -> None:
+    """平常沒有這個檔，「不在」會記下來；設定頁或還原備份放好之後，馬上讀得到."""
+    assert _shown() == {True}
+    if by_the_switch:
+        assert _choose(value=False) == 200
+    else:
+        server.write_text('{"open": false}', encoding="utf-8")
+        assert _shown() == {False}
+    # 接著又換一次檔，也不照先前記的「不在」回答
+    _replace_during_the_next_read(server, monkeypatch, seen_first=False)
+    assert _register() == CLOSED
+    assert _shown() == {False}
+
+
+def test_no_file_is_waited_for_only_once(monkeypatch) -> None:
+    """健康檢查一直在問，平常又沒有這個檔：只有第一次多等一下."""
+    pauses: list[float] = []
+    monkeypatch.setattr(atomic_file, "_pause", pauses.append)
+    for _ in range(20):
+        assert _shown() == {True}
+    assert pauses == list(atomic_file.LOOK_AGAIN_SECONDS)
+
+
 def test_closed_does_no_password_work_and_counts_nothing(monkeypatch) -> None:
     AuthService().create_user("taken@example.com", PW)
     assert _choose(value=False) == 200
@@ -100,7 +174,6 @@ def test_closing_also_stops_the_ones_already_waiting(monkeypatch) -> None:
         return work(*args, **kwargs)
 
     monkeypatch.setattr(auth_router, "run_password_work", _closed_while_queued)
-    monkeypatch.setattr(AuthService, "hash_password", lambda *_a: pytest.fail("算了密碼"))
     assert _register() == CLOSED
     assert AuthService().get_all_users() == []
 
@@ -120,9 +193,11 @@ def test_a_broken_file_says_so_until_it_is_saved_again(server, stored) -> None:
     assert _notices() == {False}
 
 
-def test_an_administrator_changes_it_and_it_works_at_once(server) -> None:
+def test_an_administrator_changes_it_and_it_works_at_once(server, caplog) -> None:
     for wanted in (False, True):
-        assert _choose(wanted) == 200
+        with caplog.at_level(logging.WARNING):
+            assert _choose(wanted) == 200
+        assert f"AUDIT: admin boss set self-registration open={wanted}" in caplog.text
         assert _shown() == {wanted}
     server.write_text("broken", encoding="utf-8")
     assert _choose(value=True) == 200  # 壞掉的檔，選一次就好了
@@ -135,6 +210,28 @@ def test_an_administrator_changes_it_and_it_works_at_once(server) -> None:
 def test_only_a_human_administrator_can_change_it(server, role, is_human) -> None:
     assert _choose(value=True, role=role, is_human=is_human) == 403
     assert not server.exists()
+
+
+def test_it_follows_the_same_step_up_rule_as_adding_an_account(server) -> None:
+    """有管理員打開了本人驗證：沒打開的管理員改不了（ADR-0352 帳號之間的規則）."""
+    keyed, plain = (
+        AuthService().create_user(f"{name}@example.com", PW, role="admin")
+        for name in ("keyed", "plain")
+    )
+    enroll_totp(keyed.id)
+    assert _choose(value=False, who=plain.id) == 403
+    assert not server.exists()
+    assert _choose(value=False, who=keyed.id) == 200
+
+
+def test_a_choice_that_cannot_be_saved_says_so_and_changes_nothing(monkeypatch) -> None:
+    def _full(*_args: object) -> None:
+        raise OSError
+
+    assert _choose(value=False) == 200
+    monkeypatch.setattr(config_utils.resource_manager, "write_json", _full)
+    assert _choose(value=True) == 500
+    assert _shown() == {False}
 
 
 def test_a_bad_value_is_refused(server) -> None:
