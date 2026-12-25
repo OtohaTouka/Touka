@@ -995,7 +995,7 @@ async def export_legacy(
         raise ToukaException(ErrorCode.VALIDATION_ERROR) from e
     except Exception as e:
         logger.exception("Failed to export legacy chat")
-        raise ToukaException(ErrorCode.SYSTEM_ERROR, error_output=f"Export failed: {e!s}") from e
+        raise ToukaException(ErrorCode.SYSTEM_ERROR) from e
     if not archived:
         # 沒有可歸檔的訊息：不能回成功，否則前端會把這段當作已存好而剪掉
         raise ToukaException(ErrorCode.VALIDATION_ERROR)

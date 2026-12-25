@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 import { useConfirmToast } from '@/hooks/useConfirmToast';
 import { useStoredConnections } from '@/hooks/useStoredConnections';
 import { Connection, ConnectionsSaved } from '@/lib/types';
-import { applyConnectionEdit, type ConnectionDraft } from '@/lib/connectionEdit';
+import { editInList, type ConnectionDraft } from '@/lib/connectionEdit';
 import {
     PROXY_PROBE_TIMEOUT_MS,
     activeProxyUrlOf,
@@ -184,11 +184,10 @@ export function useConnectionSettings(onConnectionsUpdated?: () => void) {
         saveConnections(connections.filter(c => c.id !== id));
     };
 
-    // 編輯：金鑰保留邏輯交給共用純函式 applyConnectionEdit（changeKey=false 時保留既有金鑰）。
+    // 編輯：金鑰保留邏輯交給共用純函式 editInList（changeKey=false 時保留既有金鑰）。
     // 回傳有沒有存好，表單才知道能不能關。
     const updateConnection = (id: string, draft: ConnectionDraft, changeKey: boolean) => {
-        return saveConnections(
-            connections.map(c => c.id === id ? applyConnectionEdit(c, draft, changeKey) : c));
+        return saveConnections(editInList(connections, id, draft, changeKey));
     };
 
     return {

@@ -4,7 +4,7 @@ import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Loader2 } from 'lucide-react';
 import { getActiveProxyUrl, fetchTouka } from '@/lib/connections';
-import { logSSOTError } from '@/lib/error_handler';
+import { envSaveError, logSSOTError } from '@/lib/error_handler';
 
 interface Props {
   onNext: () => void;
@@ -30,7 +30,8 @@ export function Step6CreateUser({ onNext }: Props) {
       });
       if (!res.ok) {
         const d = await res.json().catch(() => ({}));
-        setError(d.detail ?? t("setup.step6.errors.create_failed"));
+        const failed = t("setup.step6.errors.create_failed");
+        setError(envSaveError(d, failed, failed));
         return;
       }
       setCreated((prev) => [...prev, email]);

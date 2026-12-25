@@ -18,6 +18,10 @@ describe('useProviderKeySettings.saveKeys', () => {
     [200, { key_probe: { OPENAI_API_KEY: 'valid' } }, true],
     [422, { detail: [{ type: 'value_error' }] }, 'rejected'],
     [403, { detail: '沒有權限' }, false],
+    // 名稱是金鑰的變數名稱：訊息說得出是哪一把
+    [409, { detail: { code: 'SECRET_REENTRY_REQUIRED', names: 'OPENAI_API_KEY' } },
+      '「OPENAI_API_KEY」的網址、名稱或程式和原本的不同，存好的金鑰不會自動跟過去。'
+      + '請把金鑰重新填一次再存；如果你沒有改這些，請重新整理頁面再試。這次沒有存檔。'],
   ])('後端回 %s', async (status, body, expected) => {
     vi.mocked(fetchTouka).mockImplementation(async (_url, _path, init) =>
       init?.method === 'POST' ? json(status, body) : json(200, { definitions: [] }));

@@ -243,7 +243,7 @@ async def refresh_models(
         new_count = await _model_manager.refresh_all_dynamic_models()
     except Exception as e:
         logger.exception("Failed to refresh models")
-        raise ToukaException(ErrorCode.SYSTEM_ERROR, error_output=str(e)) from e
+        raise ToukaException(ErrorCode.SYSTEM_ERROR) from e
 
     total = len(_model_manager.get_models())
     discovery_errors = _model_manager.get_discovery_errors()
@@ -285,7 +285,7 @@ async def update_model_settings(
         raise
     except Exception as e:
         logger.exception("Failed to update model settings")
-        raise ToukaException(ErrorCode.SYSTEM_ERROR, error_output=str(e)) from e
+        raise ToukaException(ErrorCode.SYSTEM_ERROR) from e
     else:
         notify_config_change("models")
         return {"status": "success"}
@@ -311,7 +311,7 @@ async def delete_model(
         raise
     except Exception as e:
         logger.exception("Failed to delete model")
-        raise ToukaException(ErrorCode.SYSTEM_ERROR, error_output=str(e)) from e
+        raise ToukaException(ErrorCode.SYSTEM_ERROR) from e
     else:
         notify_config_change("models")
         return {"status": "success"}
@@ -463,8 +463,7 @@ async def check_model_health(
 
         elif owner == "openai":
             # OpenAI 健康檢查
-            from src.config import OPENAI_API_KEY
-            api_key = OPENAI_API_KEY
+            api_key = registry.get_key_by_id("openai")
             if not api_key:
                 return ModelHealthResponse(
                     model_id=model_id,
@@ -475,7 +474,7 @@ async def check_model_health(
             # 禁令 22: follow_redirects=False。
             async with httpx.AsyncClient(follow_redirects=False) as client:
                 resp = await client.post(
-                    "https://api.openai.com/v1/chat/completions",
+                    registry.chat_completions_url(registry.spec_by_id("openai")),
                     headers={"Authorization": f"Bearer {api_key}"},
                     json={
                         "model": model_id,

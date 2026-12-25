@@ -33,7 +33,7 @@ CALLER = AgentIdentity(agent_id="LockAdmin")  # 角色由路由的 Depends 把�
 
 
 def _settings_page(_env: Path) -> None:
-    update = config_router.EnvUpdate(settings={KEY: VALUE})
+    update = config_router.EnvUpdate(settings={"TAVILY_API_KEY": VALUE})
     asyncio.run(config_router.update_env(update, bare_request(), CALLER))
 
 
@@ -56,7 +56,7 @@ def _embedding_switch(_env: Path) -> None:
 
 # 寫入的地方 → 它寫的 key
 WRITERS: dict[str, tuple[Callable[[Path], None], str]] = {
-    "settings_page": (_settings_page, KEY),
+    "settings_page": (_settings_page, "TAVILY_API_KEY"),  # 設定頁只收名單上的鍵
     "one_secret": (_one_secret, KEY),
     "secret_set": (_secret_set, KEY),
     "setup_wizard": (_setup_wizard, "EMBEDDING_MODEL"),

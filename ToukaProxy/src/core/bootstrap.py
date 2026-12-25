@@ -14,9 +14,9 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-# 程序啟動當下環境裡有哪些鍵。記憶套件匯入時會把 .env 缺的鍵補進環境，之後就分不出是容器給的
-# 還是檔案補的；main.py 最先匯入本模組，記下的是補之前的樣子。
-STARTUP_ENV_KEYS: frozenset[str] = frozenset(os.environ)
+# 程序啟動當下環境裡有哪些鍵；空的不算，之後會用 .env 的值補。記憶套件匯入時會把 .env 缺的鍵補進
+# 環境，之後就分不出是容器給的還是檔案補的；main.py 最先匯入本模組，記下的是補之前的樣子。
+STARTUP_ENV_KEYS: frozenset[str] = frozenset(k for k, v in os.environ.items() if v.strip())
 
 
 def hydrate_config_examples(source_dir: Path, target_dir: Path) -> None:

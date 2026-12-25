@@ -8,6 +8,9 @@ import { errorMsg } from "@/lib/error_handler";
 import { useConfirmToast } from "@/hooks/useConfirmToast";
 import { useDirtyGuard } from "@/components/settings/SettingsDirtyContext";
 
+// 有自己一句話的結果；後端多出新的結果時只說「已存檔」。
+const PROBE_RESULTS = ["valid", "cleared", "pending_restart", "unverified"];
+
 export function ProviderKeysTab() {
     const { t } = useTranslation();
     const { statuses, loading, saving, lastProbe, saveKeys, clearKey } = useProviderKeySettings();
@@ -34,7 +37,8 @@ export function ProviderKeysTab() {
             setError(null);
         } else {
             // 儲存失敗（最常見為非管理員 403／後端不可達）—— 不再靜默，明示原因。
-            setError(result === 'rejected' ? t("error.config.value_rejected") : errorMsg('CONFIG_SAVE_FAILED'));
+            const reason = result === 'rejected' ? t("error.config.value_rejected") : result;
+            setError(reason || errorMsg('CONFIG_SAVE_FAILED'));
         }
     };
 
@@ -87,11 +91,11 @@ export function ProviderKeysTab() {
                         {Object.entries(lastProbe).map(([env, verdict]) => {
                             const label = PROVIDER_KEYS.find(p => p.env === env)?.label ?? env;
                             const isInvalid = verdict.startsWith("invalid:");
-                            const msg = verdict === "valid"
-                                ? t("settings.provider_keys_tab.probe_valid")
-                                : isInvalid
-                                    ? t("settings.provider_keys_tab.probe_invalid", { code: verdict.slice("invalid:".length) })
-                                    : t("settings.provider_keys_tab.probe_cleared");
+                            const known = PROBE_RESULTS.includes(verdict) ? verdict : "saved";
+                            const code = verdict.slice("invalid:".length);
+                            const msg = isInvalid
+                                ? t("settings.provider_keys_tab.probe_invalid", { code })
+                                : t(`settings.provider_keys_tab.probe_${known}`);
                             return (
                                 <div key={env} className={isInvalid ? "text-destructive" : "text-muted-foreground"}>
                                     <span className="font-medium">{label}</span>: {msg}
