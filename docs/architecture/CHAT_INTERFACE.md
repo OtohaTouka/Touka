@@ -300,7 +300,7 @@ MCP 設定的重啟回應為 `busy`／`waiting` 時，`useMcpSettings` 刷新清
 
 - 卡片：隔離標示拆成 `IsolationNotice`，用哪幾句由純函式 `lib/isolation_wording.ts` 決定（卡片與橫幅共用）。主句看 `fallback`：`executor`「會在執行器裡執行」、`landlock`「會在 Touka 主容器內以檔案隔離執行」、`direct`「未隔離」；開頭的原因子句（`isolationClause`）依序是不在執行器範圍、執行器不能用（預期執行器時其他非埠原因也算）、網路設定（去處是執行器時）、讀不到連線設定、要封鎖的埠太多；結尾（`isolationTcpTails`）有 `tcp` 寫擋得住，沒有時分別寫擋不住內部服務與本機上游埠、自訂連線與 MCP 的上游埠可能沒擋，執行器另接「和 Touka 在不同容器、共用同一個核心」；原因那幾行（`isolationReasonCodes`）在去處是 `direct` 時把本機原因放最前，再補網路設定與封鎖埠、去重，每行都附補救方式；網路設定的覆寫要加在 `touka-proxy`，預期執行器時加在 `touka-proxy` 與 `touka-executor`。新原因碼兩語都有說明（`chat.tool_approval_card.isolation.*`，`interpreter_untrusted` 照實際檢查寫）。`stream_tree`／`tree_history` 解析並保留 `expected`、`net`、`blockPortsIssue`、`localIssue`；型別不對的事實丟掉，看不懂的 `expected` 不保留。
 - 隔離橫幅：`useIsolationStatus`（登入後經 `fetchTouka` 打 `GET /v1/isolation`，憑證換了或每 30 秒重問，沒有結果回 null）＋`IsolationBanner`（右側欄、`role="alert"`、和降級橫幅同樣式）：層級低於預期時寫「隔離比預期弱」與原因（含補救；預期執行器而原因是連不上或權杖不對時，補一句控制通道的權限可能被改），層級照預期但沒有 `tcp` 時寫埠沒擋（核心不夠新），`repairs.permission_relock` 時寫自癒額度用完；`denied_burst` 不顯示；原因文字共用 `useIsolationReasonText`。原生 Windows 不會出現（預期就是 `none`）。
-- 通用提示：`SystemStatusContext` 讀 `/health` 的 `system_notices`（格式不對的略過，未登入也看得到）；`NoticeBar` 成為共用元件，`MemoryNoticeBar` 與新的 `SystemNoticeBar`（右側欄）都用它；左側身分列的 `systemWarning` 標記只反映系統提示（記憶提示照舊用 `hasMemoryWarning`）。翻譯 `sidebar.system_notice.*`（自主設定、安全規則讀不到，附恢復指令）、`sidebar.isolation_banner.*`。
+- 通用提示：`SystemStatusContext` 讀 `/health` 的 `system_notices`（格式不對的略過，未登入也看得到）；`NoticeBar` 成為共用元件，`MemoryNoticeBar` 與新的 `SystemNoticeBar`（右側欄）都用它；左側身分列的 `systemWarning` 標記只反映系統提示（記憶提示照舊用 `hasMemoryWarning`）。翻譯 `sidebar.system_notice.*`（自主設定、安全規則讀不到，附恢復指令；註冊開關讀不懂，附怎麼修）、`sidebar.isolation_banner.*`。
 
 ## 模式與登入結果（ADR-0232）
 
@@ -427,6 +427,8 @@ SNS 設定由單一 `useSnsBotSettings` 實例管理純記憶體表單。只有�
 - **路由導向**: 
     - 未登入時：除了 `/login` 與 `/register`，其餘路徑自動跳轉至登入頁。
     - 已登入時：訪問 `/login` 或 `/register` 自動跳轉至首頁。
+    - 自己註冊關著時（ADR-0381；`SystemStatusContext` 的 `status.registrationOpen` 是 `false`，值來自 `/health`）：登入頁的「Register」與註冊頁的表單換成 `error.auth.registration_closed`。還不知道、連不上或後端是舊版時是 `undefined`，畫面照舊、由後端擋；重查時保留上一次的值，不閃回「Register」。
+    - 註冊失敗的原因和登入一樣經 `safeAuthError`；422 說信箱可能用過或格式不對（`app.register_page.check_email`）。
 - **載入過度**: 使用 `Skeleton` 或 `Loader2` 元件覆蓋載入中的空白期，確保 UX 韌性。
 
 ---
@@ -529,6 +531,8 @@ SNS 設定由單一 `useSnsBotSettings` 實例管理純記憶體表單。只有�
 3. **領域資料鉤子 (SSOT Hooks)**
     *   資料的讀取 (`fetchTouka`)、儲存 (`localStorage`) 與更新邏輯不再混雜於 UI 元件中。
     *   系統透過 `src/hooks/settings/` 內專屬的鉤子 (如 `useConnectionSettings`, `useSecuritySettings`) 確保各領域狀態獨立互不污染。
+    *   「開放自己註冊帳號」（ADR-0381）：`RegistrationCard`（使用者管理頁）只經 `useRegistrationSetting` 讀寫，讀 `/health` 的值、存 `PUT /v1/admin/registration`，存好才動、再重查一次；後端沒有這個值時不顯示。
+    *   個人資料（`GeneralTab`）只送改過的欄位（ADR-0381）；太長時由 `updateOwnProfile` 說三個上限（`settings.general_tab.profile_too_long`）。
     *   MCP P5 將 `useMcpTools`、`useMcpResources`、`useMcpPrompts` 分離；設定面由
         `McpFeatureExplorer` 依後端 `supported` capability 只顯示真實存在的
         Tools／Resources／Prompts。所有型別引用 `openapi.json` 生成的

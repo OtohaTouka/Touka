@@ -112,7 +112,7 @@ tests/
 | `ToukaChat/e2e-real/local-runs.spec.ts` | 實際驗證（ADR-0353 PR 7b）：租約的各種狀態與結束、在跑的程式與停止（沒送到、還沒確認、之後斷線，各說各的）、從對話跑時「等你到小幫手按」與側欄，重新整理還在；靈魂還有別的擁有者時不給它用、但模型知道原因；專案選了電腦上的資料夾時，從專案開的對話才用得到，跑到一半改回 Touka 裡就停（ADR-0378） |
 | `ToukaChat/src/hooks/settings/__tests__/useLocalRuns.test.ts`、`src/components/settings/tabs/__tests__/LocalLeasePanel.test.tsx`、`LocalRunsPanel.test.tsx` | 設定頁的租約與在跑的程式：一種狀態一句話、每個原因代碼、確認到一半換了租約不會結束到新的、停止的三種回答 |
 | `ToukaChat/src/lib/__tests__/stream_tree.toolWaiting.test.ts`、`src/lib/providers/__tests__/StreamRegistryProvider.toolWaiting.test.tsx`、`src/components/chat/__tests__/ToolStepRow.localProgram.test.tsx` | 對話裡在使用者電腦上跑的那一列：在等小幫手（事件白名單、不留 `false`、串流怎麼結束都拿掉）、隔離在哪個資料夾、沒有跑的原因 |
-| `ToukaChat/e2e-real/login-page.spec.ts` | 實際驗證：登入頁與註冊頁重新整理後還在、表單在畫面中間；打錯網址會回到首頁或登入頁 |
+| `ToukaChat/e2e-real/login-page.spec.ts` | 實際驗證：登入頁與註冊頁重新整理後還在、表單在畫面中間；打錯網址會回到首頁或登入頁；管理員關掉自己註冊後，開著的舊表單送不出去、登入頁改說找管理員（ADR-0381） |
 | `ToukaChat/e2e-real/password-tries.spec.ts` | 實際驗證（ADR-0380）：改密碼連錯 10 次後，畫面說怎麼繼續、人還在設定頁沒有被登出；照它說的登出再登入，馬上能改 |
 | `ToukaChat/e2e-real/tools-page.spec.ts` | 實際驗證：拿掉外掛後，工具頁照常列出內建與記憶工具，也搜尋得到（ADR-0362） |
 | `ToukaChat/e2e-real/connection-key-destination.spec.ts` | 實際驗證（ADR-0361 決定 14、ADR-0112 D2、ADR-0108 的修訂）：連線換網址時金鑰欄自己打開，重填、留空各一次；開著的舊頁存檔被拒絕並說出是哪一條、檔案不變，清掉別處填的金鑰時也說出是哪一條；正在連的 Touka 改供應商時先說會換後端，沒確認就沒變；MCP 改名字要重填；匯出檔沒有金鑰、匯入時會換去處的那一筆不動並列出來；下載備份的登入密碼打錯與打對；手機看得完說明、不橫向捲動 |
@@ -828,8 +828,8 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_soul_self_edit_security.py` ⭐ | ADR-0361：靈魂用 `edit_soul` 改自己的檔，五種動作 × 受保護檔名的各種寫法都拒絕、不改檔；`config.json` 改完一定是 JSON 物件、靈魂的記號還在、工具清單是字串（含復原），`soul.md` 不能太短；平常的改法照舊；同一則回覆先讀再改，讀到的是改之前的內容（ADR-0363）。 |
 | `test_mcp_broken_entry_security.py` ⭐ | ADR-0361：MCP 一台寫錯時其他台照常載入與存檔，寫錯的那台只有點名才刪，紀錄與回應不帶內容 |
 | `test_config_save_is_whole.py` | ADR-0361：存設定寫到一半出錯時原檔不變、不留暫存檔；Windows 上被占用時重試；`.env` 的權限位元與就地寫的退路；靈魂選的模型存不了時說實話 |
-| `test_registration_switch_security.py` | 自己註冊帳號的開關（ADR-0381）：預設、壞檔當作關、關著不算密碼不記次數、排隊時關掉、只有人類管理員能改 |
-| `test_profile_length_security.py` | 個人資料每一欄的長度上限；已經太長的舊資料照樣讀得進來 |
+| `test_registration_switch_security.py` ⭐ | 自己註冊帳號的開關（ADR-0381）：預設、壞檔當作關而且說出來、關著不算密碼不記次數、排隊時關掉、換檔的那一下不當成沒選過、剛存好馬上讀得到、沒有檔時只等一次、只有人類管理員能改、照本人驗證的規則 |
+| `test_profile_length_security.py` | 個人資料每一欄的長度上限（ADR-0381）；已經太長的舊資料照樣讀得進來、改得了別的欄位 |
 | `test_settings_files_swap.py` | ADR-0361 決定 19：換檔的瞬間看不到設定檔、或讀的時候才不見時，不當成沒有——讀設定、改完整份寫回、讀寫 `.env` 與存好的登入金鑰、啟動時補檔、備份與還原；故意刪掉的仍回到預設值，平常就沒有的檔只等一次 |
 | `test_isolation_status_endpoint_security.py`、`test_health_system_notices.py`、`test_isolation_card_fields.py` ⭐ | `GET /isolation` 沒登入 401、只有層級與原因代碼（沒有路徑、權杖、digest、金鑰、代理人 ID）、`repairs` 的鍵與計數來自真的 monitor；MCP 互斥計數、設定讀取失敗代碼與狀態轉換警告；`/health` 的 `system_notices`；卡片的 `expected`、`net`、`block_ports_issue`、`local_issue`，創建照帳本層級、scaffold 顯示本機 features、合成未接線工具維持 direct。 |
 | `ToukaChat/src/components/settings/tabs/mcp/__tests__/McpServerItem.test.tsx` | **新增**：等待／暫停／未隔離徽章、按原因恢復、不露原始原因碼；自建等待的自動恢復與手動入口說明、MCP 專用原因優先並沿用共用 hook；停用、遠端與未啟動不誤標 |
@@ -1740,6 +1740,7 @@ python scripts/guard_all.py
 | `src/lib/__tests__/connections.logout-scope.security.test.ts` | ADR-0336 兩種登出的連線層：預設只登出這裡、換後端打登出所有地方且舊後端 404 時改打舊登出、其他錯誤不改打；`logoutEverywhereTouka` 四種結果、只有成功與失效清卡、讀內容時逾時算不確定、10 秒上限、算認證端點（不先續期）、送出中重新登入或換後端時不清卡 |
 | `src/contexts/__tests__/AuthContext.logout-everywhere.test.tsx` | ADR-0336 `AuthContext.logoutEverywhere`：這次清了卡才回登入頁並留結果（`logoutNotice`）、失敗與不確定留在原畫面、送出中按了登出又開始登入時不中止那次登入、下一次登入與一般登出清掉結果 |
 | `auth/LoginLogoutNotice.test.tsx` | ADR-0336 登入頁顯示「登出所有地方」的結果：成功、這處本來就失效兩種說法（提示會隨 Toaster 卸載，ADR-0297 決定 8），沒有結果時不顯示 |
+| `auth/RegistrationClosed.test.tsx`、`src/components/settings/tabs/__tests__/RegistrationCard.test.tsx`、`GeneralTab.profile.test.tsx` | ADR-0381 自己註冊的開關：關著時登入頁與註冊頁改說找管理員、還不知道時照舊、註冊失敗的各種原因、設定頁的開關存得住與存不了、後端是舊版時不顯示；個人資料只送改過的欄位 |
 | `src/components/security/__tests__/FrameGuard.test.tsx`、`src/lib/__tests__/framed.test.ts` | ADR-0337 不讓框住：被框（不分來源）時只顯示提示，底下不畫、不掛上（所以不續期；有沒有打後端由 `e2e-real/other-port.spec.ts` 比對續期卡證明）；沒被框時照常；`isFramed` 看自己是不是最上層 |
 | `tests/unit/serveConfig.test.ts` | ADR-0337 `public/serve.json`：用 `serve` 自己的 Ajv 與 schema、同樣的選項檢查格式（寫錯 `serve` 會結束、網頁容器一直重啟），並釘住所有回應帶 `X-Frame-Options: DENY` 與 `frame-ancestors 'none'; frame-src 'none'`（後者 2026-12-08 起，框不能換網址；實際驗證的網頁伺服器照這份加標頭）。2026-12-19 起另用 `serve` 自己的程式、照 `Dockerfile.prod` 的啟動參數送幾頁：每個網址拿到自己的頁面、不認得的是 404、不列出資料夾 |
 | `src/lib/__tests__/canonical_host.test.ts`、`src/contexts/__tests__/AuthContext.loopback-host.test.tsx` | login-refresh PR 1 **網頁換成後端的本機名字**：`localhost` 與 `127.0.0.1` 兩個方向都換，埠、路徑、查詢（不重新編碼）、`#` 原樣；名字一樣、後端同源、和建置預設不同、`[::1]`、區網、公開網域、`vscode-webview://`、http 對 https、帶記號、網址壞掉都不換；到了新網址只拿掉記號；拿掉記號時保留 history 原本的狀態；要換時 `AuthContext` 不打 `/auth/refresh`、保持載入中 |

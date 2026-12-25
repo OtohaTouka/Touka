@@ -72,6 +72,8 @@ SECURE_COOKIES=true
 
 > ⚠️ 前面沒有會自己寫 `X-Real-IP` 和 `X-Forwarded-For` 的網頁代理，就不要打開 `CLOUD_MODE`；打開了，登入次數限制等於沒有。第四步的 nginx 範本兩個都寫好了。前面還有 CDN 或別的代理時，要先在 nginx 還原真正的來源位址，不然所有人會算成 CDN 那幾個位址，登入次數會一起被用掉。
 
+> `CLOUD_MODE=true` 時，自己註冊帳號預設是關的：登入頁不給註冊，新帳號由管理員在「設定 → 使用者管理」新增。想讓連得到的人自己註冊，在同一頁打開「開放自己註冊帳號」。從舊版更新時也會關上；以前註冊的帳號都還在，請到使用者管理看一遍（ADR-0381）。
+
 ### 選配：啟用 MCP 互動式 OAuth（ADR-0206）
 
 P8-A 預設關閉。只有在建立 `ToukaProxy/config/mcp_oauth_profiles.json` 並設定公開 HTTPS callback origin 後才啟用：
