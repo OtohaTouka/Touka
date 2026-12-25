@@ -52,6 +52,7 @@ from tests.support.isolation import (
     match_state_root,
     pinned_snapshot,
 )
+from tests.support.soul_owners import admins_own_souls as admins_own_souls
 from tests.support.zone_roots import point_zone_roots
 
 SKILL = "probe_skill"
@@ -403,6 +404,7 @@ async def test_direct_consent_keeps_the_rlimit_preexec(
     assert dict(calls) == {"FSIZE": (5 * MB, 5 * MB), "CPU": (17, 18), "AS": (64 * MB, 64 * MB)}
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 async def test_none_without_consent_never_spawns(monkeypatch, tmp_path, evolution_env, spawned):
     _isolation(monkeypatch, tmp_path, NONE)
     deploy, verify = AsyncMock(), AsyncMock()
@@ -415,6 +417,7 @@ async def test_none_without_consent_never_spawns(monkeypatch, tmp_path, evolutio
     deploy.assert_not_awaited()
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 async def test_isolation_lost_before_verify_stops_without_running_it(
     monkeypatch, tmp_path, evolution_env, spawned
 ):

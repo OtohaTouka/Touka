@@ -45,6 +45,7 @@ import {
 // 二、技能安裝視窗（模型申請安裝技能市場裡的技能）：名稱、參數裡的看不見的字變記號，參數裡的空白也畫出來。
 //     絕不按核准（會寫設定並啟動 npx）；收尾用 API 拒絕，「下次再說」只關視窗、後端會一直等。
 // 三、市場項目的參數夾著換頁字元：視窗畫不出來，不跳視窗、不安裝，模型收到「畫不出來」的拒絕。
+// 四、靈魂的主人裡有一般帳號（ADR-0377 決定 14）：不跳視窗、不安裝，那一步寫沒有執行，模型收到要找管理員。
 // 演化部署視窗要建 venv 與隔離 runner，這裡叫不出來，靠單元測試；它和技能安裝是同一個視窗元件。
 
 async function expectNoRawCharacters(area: Locator, codes: number[]): Promise<void> {
@@ -89,12 +90,17 @@ test("審查員轉人的理由：看不見的字畫成記號，重新整理後�
   await expect.poll(async () => (await sessionActivity(adminToken)).streams).toEqual([]);
 });
 
-/** 有 request_skill_install 工具的靈魂與帳號（Manual：自帶視窗直接跳出來，不先跳一般卡）。 */
-async function skillAccount(name: string, soul: string): Promise<{ email: string; token: string }> {
+/**
+ * 有 request_skill_install 工具的靈魂與帳號（Manual：自帶視窗直接跳出來，不先跳一般卡）。
+ * 靈魂的主人是建立它的管理員和這個帳號：這個帳號也是管理員時才裝得了（ADR-0377 決定 14）。
+ */
+async function skillAccount(
+  name: string, soul: string, role: "normal" | "admin" = "admin",
+): Promise<{ email: string; token: string }> {
   const adminToken = await adminLogin();
   await createSoul(adminToken, soul, [...SOUL_TOOLS, "request_skill_install"]);
   const email = `activity-${name}@touka.io`;
-  await createUser(adminToken, email, PASSWORD, [soul]);
+  await createUser(adminToken, email, PASSWORD, [soul], role);
   return { email, token: await login(email, PASSWORD) };
 }
 
@@ -147,6 +153,26 @@ test.describe("技能安裝視窗", () => {
       await shot(page, info, "skill-unshowable");
     } finally {
       await Promise.allSettled([stopChat(token, "skill-unshowable")]);
+    }
+    await expect.poll(async () => (await sessionActivity(token)).streams).toEqual([]);
+  });
+
+  test("靈魂的主人裡有一般帳號：不跳視窗、不安裝，模型收到要找管理員", async ({ page }, info) => {
+    const { email, token } = await skillAccount("skill-general", "SkillGeneralSoul", "normal");
+    await seedChats(token, [{ id: "skill-general", title: "一般帳號裝技能", agentId: "SkillGeneralSoul", updatedAt: 1 }]);
+    await loginInBrowser(page, email, PASSWORD);
+    try {
+      await clickChatInList(page, "一般帳號裝技能");
+      await sendMessage(page, skillInstallRequest(MARKET_SKILL_SHOWN));
+      await expect(afterToolReply(page)).toBeVisible({ timeout: 30_000 });
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await expect(approveButton(page)).toHaveCount(0);
+      expect(await lastToolResultForModel()).toContain("admins_only");
+      await page.getByText(/沒有執行：/).first().click();
+      await expect(page.getByText(/tell the user to ask an admin/).first()).toBeVisible();
+      await shot(page, info, "skill-general");
+    } finally {
+      await Promise.allSettled([stopChat(token, "skill-general")]);
     }
     await expect.poll(async () => (await sessionActivity(token)).streams).toEqual([]);
   });

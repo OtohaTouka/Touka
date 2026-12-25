@@ -21,6 +21,8 @@ from src.tools.builtin import system
 from telegram.error import InvalidToken, NetworkError
 from telegram.ext import ExtBot
 
+from tests.support.soul_owners import admins_own_souls as admins_own_souls
+
 if TYPE_CHECKING:
     from pathlib import Path
 
@@ -83,6 +85,7 @@ async def test_a_refused_redirect_does_not_show_the_login(caplog):
 # ── 安裝技能 ──────────────────────────────────────────────────────────
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 async def test_a_skill_that_does_not_start_never_repeats_what_was_typed(
     monkeypatch, caplog, tmp_path: Path
 ):

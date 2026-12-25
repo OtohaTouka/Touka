@@ -89,6 +89,7 @@ from src.services.review_grants import words_taken_back
 from src.services.soul_service import soul_service
 from src.services.turn_spend import bind_turn_spend
 from src.tools.builtin import BUILTIN_EXECUTION_BINDINGS, LEGACY_ADVERTISED_SUCCESSORS
+from src.tools.builtin.creation import system_tool_refusal, writes_system_settings
 from src.tools.builtin.schemas import LEGACY_SHIM_SCHEMAS, missing_required_error
 from src.tools.contracts import (
     has_native_contract,
@@ -772,6 +773,14 @@ class ToolExecutor:
             reason=USER_SCOPED_MCP_UNAVAILABLE,
         )
 
+    def _system_settings_denial(
+        self, name: str, args: dict[str, Any], identity: AgentIdentity
+    ) -> str | None:
+        """寫進全系統設定的內建工具看主人是誰；擋下時不跳卡、不送審（ADR-0377 決定 14）."""
+        if name not in self.tool_registry or not writes_system_settings(name, args):
+            return None
+        return system_tool_refusal(identity)
+
     async def _await_human_approval(
         self,
         *,
@@ -1241,7 +1250,7 @@ class ToolExecutor:
             )
             if self._enforce_advertised
             else None
-        )
+        ) or self._system_settings_denial(name, args, identity)
         if offer_denial is not None:
             await queue.put(
                 ToolCallEvent(

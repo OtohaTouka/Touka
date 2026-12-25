@@ -28,8 +28,12 @@ from src.tools.builtin.system import MARKET_FILENAME, request_skill_install
 from src.utils import approval_window, tool_events
 from src.utils.config_utils import MCP_CONFIG_FILENAME
 
+from tests.support.soul_owners import admins_own_souls as admins_own_souls
+
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+pytestmark = pytest.mark.usefixtures("admins_own_souls")
 
 _IDENTITY = AgentIdentity.for_role(agent_id="DebugAgent", role="Owner")
 

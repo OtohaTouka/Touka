@@ -92,7 +92,7 @@ Touka 為本機部署系統（localhost），安全邊界設計如下：
 
 ### 目前只適合一個人或互相信任的人使用
 
-Touka 的權限是以「使用者都互相信任」來設計的：擁有靈魂的使用者權限很大（例如靈魂在對話裡能建立整個系統共用的技能與 MCP 設定，ADR-0377 的限制），帳號之間的隔離也不完整。請不要把帳號開給不信任的人，也不要在沒有額外防護的情況下把服務開到網路上（預設只綁本機）。
+Touka 的權限是以「使用者都互相信任」來設計的：擁有靈魂的使用者權限很大（例如能按靈魂的核准卡、在伺服器上跑指令），帳號之間的隔離也不完整。請不要把帳號開給不信任的人，也不要在沒有額外防護的情況下把服務開到網路上（預設只綁本機）。
 
 ### SNS 機器人誰都能私訊（ADR-0327）
 
@@ -320,6 +320,14 @@ Guard #23 以 HIGH／CRITICAL 為阻擋門檻；moderate／low 隨上游相容�
 
 以下是歷次內部審計與修補的紀錄。C1–N12、P1–P34、DA1–DA28、SP1–SP8 這類編號是當時審計批次裡的項目代號；設計與取捨寫在各項附的 ADR。開源之前的修補發生在私人 repo，文中的 PR 編號與 commit 在這個 repo 找不到。
 
+### 一般帳號的靈魂能在對話裡加全系統共用的技能與 MCP（2026-12-25，ADR-0377 決定 14）
+
+| 弱點 | 嚴重度 | 修正與驗證 |
+|---|---|---|
+| 對話裡有五個工具會寫進整個系統共用的技能與 MCP 設定。其中三個建立工具一般帳號的靈魂也能用：核准卡由那個帳號自己按，YOLO 沒有卡；寫進去之後，其他人的靈魂也會用到。部署與市集安裝那兩個本來就要管理員按視窗 | 🟠 High（多人部署） | 五個都只有主人全是管理員的靈魂能用，管理員自己在設定頁加；執行器在跳卡與送審之前先擋，工具自己再擋一次，讀不到主人就拒絕（`tools/builtin/creation.system_tool_refusal`）。`tests/unit/test_system_tools_ownership_security.py` |
+
+殘餘：以前加過的不會移除，請管理員在設定頁看一遍技能與 MCP 清單。沒有隔離的安裝（Windows 直接跑、舊的映像或核心）裡，靈魂的主人核准的指令與建置用 Touka 自己的權限跑，仍改得到這些設定檔，所以帳號照舊只適合給信任的人。
+
 ### 換廠商網址時存好的金鑰會跟過去；中轉站的金鑰送到官方；猜得到的自動金鑰（2026-12-25，大審查第 4 批，ADR-0151、0248、0099 修訂）
 
 | 弱點 | 嚴重度 | 修正與驗證 |
@@ -364,7 +372,7 @@ Guard #23 以 HIGH／CRITICAL 為阻擋門檻；moderate／low 隨上游相容�
 | 聊天請求帶的對話編號，有幾種帶法沒有核對是誰的；共同擁有一個靈魂的人接著聊對方的對話時，用得到對話綁的專案（檔案、git、指令），包括這一輪中途才綁上的，以及重新觸發心跳 | 🟠 High（多人部署） | 兩個聊天入口最先核對對話編號，讀不到是誰的就拒絕（`routers/proxy._authorize_request_session`）；專案每次使用都核對開口的人是不是專案主人（`isolation/policy.usable_project`），不能用就拒絕並說原因，不改在靈魂的個人空間執行；要跑的指令在核准與審查之前擋一次、執行前再擋一次。`tests/unit/test_chat_session_access_security.py`、`tests/integration/test_heartbeat_retrigger.py`、`ToukaChat/e2e-real/shared-conversation-project.spec.ts` |
 | 靈魂可以取名成系統自己用的代理人（`DebugAgent`、`DispatchAgent`），得到它們的角色 | 🟡 Medium（多人部署） | 新的靈魂與自訂模型不能用這兩個名稱，不分大小寫（`soul_io.check_new_agent_name`）；已有的同名資料夾不當成靈魂、不刪檔案（`soul_service.is_toukasoul`）。`tests/unit/test_soul_name_path_security.py`、`tests/unit/test_soul_only_agent_roles.py` |
 
-殘餘：對話裡的三個建立工具照舊；心跳排程不核對專案主人；其他限制見 [ADR-0377](docs/architecture/adr/0377-soul-is-not-an-administrator.md)。
+殘餘：心跳排程不核對專案主人；其他限制見 [ADR-0377](docs/architecture/adr/0377-soul-is-not-an-administrator.md)。
 
 ### 只重開容器時金鑰被換掉；不用登入的狀態頁（2026-12-24，ADR-0151 修訂）
 

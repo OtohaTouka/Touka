@@ -85,9 +85,11 @@ export async function createSoul(
   });
 }
 
-/** 新的一般帳號，擁有這些靈魂。回傳帳號 ID。 */
-export async function createUser(adminToken: string, email: string, password: string, ownedAgents: string[]): Promise<string> {
-  const user = await call<{ id: string }>("POST", "/v1/admin/users", adminToken, { email, password, role: "normal" });
+/** 新帳號（沒說就是一般帳號），擁有這些靈魂。回傳帳號 ID。 */
+export async function createUser(
+  adminToken: string, email: string, password: string, ownedAgents: string[], role: "normal" | "admin" = "normal",
+): Promise<string> {
+  const user = await call<{ id: string }>("POST", "/v1/admin/users", adminToken, { email, password, role });
   await call("PATCH", `/v1/admin/users/${user.id}`, adminToken, { owned_agents: ownedAgents });
   return user.id;
 }

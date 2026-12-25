@@ -52,7 +52,7 @@ flowchart LR
 | 入口 | 位置 | 把關 |
 |------|------|------|
 | HTTP 路由 `POST /v1/creation/{skill,mcp,scaffold}` | `routers/creation.py` | `_require_creation_role`（管理員，ADR-0377）。無 token→401、錯角色→403、多餘欄位（`extra=forbid`）→422 |
-| Agent 對話工具 `create_skill` / `create_mcp` / `scaffold_mcp` | `tools/builtin/creation.py` | `_gate(identity)`：非 Owner/admin 回 `❌ 權限不足`（facade 不被 await） |
+| Agent 對話工具 `create_skill` / `create_mcp` / `scaffold_mcp` | `tools/builtin/creation.py` | `_gate(identity)`：主人全是管理員的靈魂（ADR-0377 決定 14）；其他回 `permission_denied`（facade 不被 await） |
 
 > **錯誤語意**：VALIDATE / SMOKE 失敗 → **200 + `errors[]`**（`committed=false`，產物未上線）；只有非預期例外才 `SYSTEM_ERROR`（500）。
 
@@ -60,7 +60,7 @@ flowchart LR
 
 ## 🔒 安全與不變量
 
-1. **權限門檻**：所有創建路由都經 `_require_creation_role`（只有管理員）；agent 工具另有自己的門檻（Owner 或管理員）。由 **Creation Sovereignty Guard #29**（`scripts/guard_creation_sovereignty.py`）靜態執法。
+1. **權限門檻**：所有創建路由都經 `_require_creation_role`（只有管理員）；agent 工具另有自己的門檻（主人全是管理員的靈魂）。由 **Creation Sovereignty Guard #29**（`scripts/guard_creation_sovereignty.py`）靜態執法。
 2. **CREATE 不覆寫**：id 衝突於 VALIDATE 關卡擋下——以引擎層**確定性硬約束**落實「不更動既有 agent 資料」；只寫新產物，`data/soul|custom|personal_drive|legacy|vault` 完全不碰。
 3. **禁繞引擎**：creation 套件**以外**的模組不得直呼 `.update_skill()` / `.register_server()`（Guard #29 規則 2；allowlist：定義處 + `routers/skills.py`）。
 4. **門面純度**：`services/creation/api.py` 不得 `import fastapi`（Guard #29 規則 3），確保 route 與 agent 工具雙介面共用。

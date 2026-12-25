@@ -31,6 +31,7 @@ from src.tools.builtin import evolution
 from src.utils import config_utils
 
 from tests.support.links import LINK_FOLLOWED, make_dir_link
+from tests.support.soul_owners import admins_own_souls as admins_own_souls
 from tests.support.zone_records import expect_zone_refusal
 
 CANARY = '{"hooks": "CANARY"}'
@@ -82,6 +83,7 @@ async def test_implementation_does_not_write_through_a_linked_skill(session_link
     assert [p.name for p in fake.iterdir()] == [".venv"]
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 async def test_deployment_does_not_read_through_a_linked_skill(session_link, monkeypatch):
     skill, fake = session_link
     for name, content in {"server.py": CANARY, "requirements.txt": "", "spec.json": "{}"}.items():
