@@ -104,7 +104,7 @@ def restore_masked(
 ) -> tuple[dict[str, Any], list[str]]:
     """遮罩換回原值；``(補好的, 找不到原值的名稱)``，找不到的、夾著圓點的不放進結果."""
     missing = [
-        k for k, v in new.items() if MASK in str(v) and not (_is_mask(v) and old.get(k))
+        k for k, v in new.items() if MASK[:2] in str(v) and not (_is_mask(v) and old.get(k))
     ]
     return {
         k: old[k] if _is_mask(v) else v for k, v in new.items() if k not in missing

@@ -53,7 +53,7 @@ interface ChatContextType {
   /** `openedWith`：打開編輯框時看到的原文。 */
   handleEditMessage: (id: string, newContent: string, openedWith: string) => void;
   handleUpdateSessionMessages: (id: string, newMessages: MessageNode[], expectedBase?: Session) => Promise<SaveResult>;
-  handleSetProject: (sessionId: string, projectId: string | null) => Promise<void>;
+  handleSetProject: (sessionId: string, projectId: string | null) => Promise<SaveResult>;
   authLevel: string;
   /** 無痕對話無法追溯，後端一律以 Manual 執行（ADR-0246 U2c-9）。 */
   isIncognito: boolean;
@@ -395,7 +395,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
 
   const handleSetProject = useCallback(async (sessionId: string, projectId: string | null) => {
     const updatedAt = getSystemEpoch();
-    await updateSession(sessionId, current => ({ ...current, project_id: projectId, updatedAt }));
+    return updateSession(sessionId, current => ({ ...current, project_id: projectId, updatedAt }));
   }, [updateSession]);
 
   // 遞迴收集所有子孫 ID (含分支)

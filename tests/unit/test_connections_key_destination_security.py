@@ -129,7 +129,7 @@ def test_a_mask_this_computer_never_stored_is_saved_without_a_key_and_named(
     assert MASK not in path.read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize("empty", ["", None], ids=["empty", "null"])
+@pytest.mark.parametrize("empty", ["", None, "  "], ids=["empty", "null", "blank"])
 def test_a_new_address_without_a_key_is_saved_and_named(
     path: Path, client: TestClient, empty: str | None
 ) -> None:
@@ -139,20 +139,21 @@ def test_a_new_address_without_a_key_is_saved_and_named(
     reply = client.post("/ui/connections", json=[conn("a", empty, url=MOVED["host"])])
 
     assert (reply.status_code, reply.json()["keys_missing"]) == (200, ["Relay a"])
-    assert (saved(path)["a"]["url"], saved(path)["a"]["apiKey"]) == (MOVED["host"], empty)
+    assert (saved(path)["a"]["url"], saved(path)["a"]["apiKey"]) == (MOVED["host"], "")
 
 
 @pytest.mark.parametrize(
     "new_key", [MASK, "", None, NEW_KEY], ids=["untouched", "not-known", "null", "typed"]
 )
+@pytest.mark.parametrize("id_", ["local-default", "proxy"])
 def test_the_touka_entry_of_another_device_does_not_block_saving(
-    path: Path, client: TestClient, new_key: str | None
+    path: Path, client: TestClient, new_key: str | None, id_: str
 ) -> None:
     """Proxy 那一筆是「這個瀏覽器用哪個網址連 Touka」，每台裝置不同，存檔時整份送來.
 
     沒重填金鑰（含那台裝置不知道後來填過金鑰）：存的網址與金鑰都不動。重填了就照送來的。
     """
-    touka = conn("proxy", KEY, provider="proxy", url="http://localhost:8000")
+    touka = conn(id_, KEY, provider="proxy", url="http://localhost:8000")
     seed(path, touka, conn("a", OTHER_KEY))
     seen = touka | {"url": "http://192.168.1.5:8000", "apiKey": new_key, "name": "Renamed"}
 
@@ -160,7 +161,24 @@ def test_the_touka_entry_of_another_device_does_not_block_saving(
 
     assert (reply.status_code, reply.json().get("keys_missing")) == (200, []), reply.text
     kept = {} if new_key == NEW_KEY else {"url": touka["url"], "apiKey": KEY}
-    assert saved(path) == {"proxy": seen | kept, "a": conn("a", OTHER_KEY, enabled=False)}
+    assert saved(path) == {id_: seen | kept, "a": conn("a", OTHER_KEY, enabled=False)}
+
+
+@pytest.mark.parametrize(("key", "status"), [(MASK, 409), ("", 200)], ids=["masked", "empty"])
+@pytest.mark.parametrize("id_", ["a", "proxy"])
+def test_a_touka_entry_turned_into_another_provider_follows_the_general_rule(
+    path: Path, client: TestClient, key: str, status: int, id_: str
+) -> None:
+    """新增表單的供應商預設就是 Proxy，之後才回來改的人：不能說存好了卻留著舊網址與舊金鑰."""
+    old = conn(id_, KEY, provider="proxy", url="http://localhost:8000")
+    seed(path, old)
+    sent = conn(id_, key, provider="litellm", url="http://litellm.lan:4000")
+
+    reply = client.post("/ui/connections", json=[sent])
+
+    assert reply.status_code == status, reply.text
+    assert saved(path) == {id_: old if status == 409 else sent}
+    assert status == 409 or reply.json()["keys_missing"] == [sent["name"]]
 
 
 def test_calling_an_entry_proxy_does_not_carry_its_key(path: Path, client: TestClient) -> None:

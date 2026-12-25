@@ -29139,6 +29139,35 @@
         "title": "LastResetStatus",
         "description": "最後一次重置的結果，只存在行程記憶體（舊審查報告丙-5，ADR-0289）.\n\n伺服器重啟後回 ``idle``。失敗只記錯誤碼，不放路徑或例外原文（禁令 23）。"
       },
+      "LeavingTouka": {
+        "properties": {
+          "no_download": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NoDownload"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "空的是沒有看到不能下載的原因；數量與大小的上限要打包時才知道"
+          },
+          "avatar_of": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Avatar Of"
+          }
+        },
+        "type": "object",
+        "required": [
+          "no_download",
+          "avatar_of"
+        ],
+        "title": "LeavingTouka",
+        "description": "改到電腦上之後，這裡下載不了、形象讀不到：先說現在能不能下載、哪些靈魂的形象在裡面."
+      },
       "LegacyExportRequest": {
         "properties": {
           "agent_id": {
@@ -33724,6 +33753,31 @@
         "title": "ModelsListResponse",
         "description": "模型列表響應。"
       },
+      "NoDownload": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "title": "NoDownload",
+        "description": "不能從網頁下載的原因；和按下載時回的錯誤一樣。``SYSTEM_ERROR`` 是查不出來."
+      },
       "OAuthKeyRotationPhase": {
         "type": "string",
         "enum": [
@@ -34623,11 +34677,22 @@
           "touka_root": {
             "type": "string",
             "title": "Touka Root",
-            "description": "原本在 Touka 裡的位置，改回來時填好用；現在就在 Touka 裡時是空的"
+            "description": "在 Touka 裡的位置；現在在電腦上時是原本的位置，改回來時填好用"
           },
           "seen": {
             "type": "string",
             "title": "Seen"
+          },
+          "leaving": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LeavingTouka"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "只有現在在 Touka 裡、而且能改到電腦上的人（管理員）才有"
           }
         },
         "type": "object",

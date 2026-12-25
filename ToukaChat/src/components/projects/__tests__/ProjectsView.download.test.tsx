@@ -19,6 +19,8 @@ const PROJECT = {
 };
 
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: { role: 'user' } }) }));
+vi.mock('@/hooks/settings/useLocalHelperFolders', () => ({ useLocalHelperFolders: () => ({ kind: 'loading' }) }));
 vi.mock('@/lib/providers/ChatProvider', () => ({ useChat: () => ({ handleNewSession: vi.fn() }) }));
 vi.mock('@/lib/providers/ModelProvider', () => ({ useModels: () => ({ availableModels: [] }) }));
 vi.mock('@/hooks/useConfirmToast', () => ({ useConfirmToast: () => ({ confirmToast }) }));

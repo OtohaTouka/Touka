@@ -13,18 +13,21 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
+import { toast } from 'sonner';
 import { useChatStream } from '../useChatStream';
+import i18n from '@/lib/i18n';
 import type { Session } from '@/lib/types';
 import type { StartStreamParams } from '@/lib/providers/StreamRegistryProvider';
 
 const h = vi.hoisted(() => ({
   startStream: vi.fn<(params: StartStreamParams) => Promise<boolean>>(),
   sessions: [] as Session[],
-  save: vi.fn(), current: true,
+  save: vi.fn(), current: true, model: 'gemini-2.5-flash',
+  mentions: { notAttached: [] as string[], onComputer: false },
 }));
 
 vi.mock('@/lib/providers/ModelProvider', () => ({
-  useModels: () => ({ selectedModel: 'gemini-2.5-flash' }),
+  useModels: () => ({ selectedModel: h.model }),
 }));
 vi.mock('@/lib/providers/SessionListProvider', () => ({
   useSessionList: () => ({ sessions: h.sessions,
@@ -48,7 +51,9 @@ vi.mock('@/lib/providers/DebugProvider', () => ({
 vi.mock('@/lib/providers/StreamRegistryProvider', () => ({
   useStreamRegistry: () => ({ startStream: h.startStream, stopStream: vi.fn() }),
 }));
-vi.mock('@/lib/mentions', () => ({ resolveMentions: async (text: string) => ({ text, notAttached: [] }) }));
+vi.mock('@/lib/mentions', async (original) => ({
+  ...(await original<typeof import('@/lib/mentions')>()), resolveMentions: async (text: string) => ({ text, ...h.mentions }),
+}));
 vi.mock('@/lib/connections', () => ({ getActiveConnection: () => ({}), getActiveProxyUrl: () => 'http://x',
   captureRequestScope: () => ({}), isRequestScopeCurrent: () => h.current }));
 
@@ -72,6 +77,8 @@ describe('useChatStream 無痕旗標來源（HAX G17 wipe 競態防護）', () =
     h.save.mockReset().mockImplementation(async (session: Session) => session.incognito
       ? { status: 'skipped', reason: 'incognito' } : { status: 'saved', representation: 'full', revision: 'r1' });
     h.current = true;
+    h.model = 'gemini-2.5-flash';
+    h.mentions = { notAttached: [], onComputer: false };
     h.sessions = [];
     window.localStorage.clear();
   });
@@ -144,6 +151,23 @@ describe('useChatStream 無痕旗標來源（HAX G17 wipe 競態防護）', () =
       ['typed', undefined, undefined], ['touch', true, 'touch'],
     ]);
   });
+  it.each([
+    ['一般對話', {}, 'Fay', 'no_mention'],
+    ['無痕', { incognito: true }, 'Fay', 'no_mention_apart'],
+    ['這一輪換成群聊', { agent_id: 'Fay' }, 'ToukaGroup', 'no_mention_apart'],
+    ['這一輪從群聊換回靈魂', { agent_id: 'ToukaGroup' }, 'Fay', 'no_mention'],
+  ])('專案在電腦上，沒附上檔案時說為什麼：%s', async (_name, session, model, why) => {
+    const warned = vi.spyOn(toast, 'warning').mockReturnValue('');
+    h.model = model;
+    h.mentions = { notAttached: ['a.md', 'b.md'], onComputer: true };
+    h.sessions = [{ id: 's1', title: 's1', messages: [], updatedAt: 1, ...session }];
+    const { result } = renderStream('s1');
+    await act(async () => { await result.current.handleSendStream('看 @a.md @b.md', null); });
+    expect(warned.mock.calls).toEqual([[i18n.t('projects.place.not_attached', { files: 'a.md, b.md' }) + i18n.t(`projects.place.${why}`)]]);
+    expect(h.startStream).toHaveBeenCalledTimes(1);
+    warned.mockRestore();
+  });
+
   it('registry 回報未啟動時保留輸入', async () => {
     h.sessions = [{ id: 's1', title: 's1', messages: [], updatedAt: 1, agent_id: 'agent' }];
     h.startStream.mockResolvedValue(false);

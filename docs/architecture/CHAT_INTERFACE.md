@@ -69,7 +69,7 @@
 
 ## 專案頁的下載按鈕（ADR-0332 PR B）
 
-- 每張專案卡片都有一直看得到的「下載」按鈕（`projects.projects_view.download_aria` 帶專案名稱）。按下先跳 `confirmToast`：zip 裡是代理人寫的程式，用 VS Code 開時選「不信任」（`download_confirm_message`）；確認後才下載；打包時按鈕停用並顯示 `download_in_progress`。
+- 每張專案卡片都有一直看得到的「下載」按鈕（`projects.projects_view.download_aria` 帶專案名稱）；資料夾在電腦上的專案沒有，檔案本來就在那裡（ADR-0378）。按下先跳 `confirmToast`：zip 裡是代理人寫的程式，用 VS Code 開時選「不信任」（`download_confirm_message`）；確認後才下載；打包時按鈕停用並顯示 `download_in_progress`。
 - `useProjects.downloadProject(project)` 回 `ProjectDownloadResult`：經 `fetchTouka` 打 `GET /v1/ui/projects/{id}/download`（id 經 `encodeURIComponent`），成功時把 blob 交給暫時的 `<a download>` 存檔、40 秒後收回網址，回 `{ok: true}`；被拒絕是 `{ok: false, code?, reason?}`；斷線只有 `{ok: false}`。不做帶 token 的下載連結。
 - `lib/project_download.ts`：`projectDownloadFileName(name, now)` 是專案名稱（Windows 保留字元、控制字元、雙向控制字元換成 `_`，去掉頭尾空白與點，最多 60 字，空的用 `project`）加 `-YYYY-MM-DD.zip`；`projectDownloadFailureText` 選一句：`VALIDATION_ERROR` 加下載的原因 → `download_reasons.<原因>`，加專用空間的形狀 → 和登記同一句 `space_reasons.<原因>`；`REQUEST_TOO_LARGE` 加超過上限的原因 → `download_reasons.<原因>`；`PROJECT_DOWNLOAD_BUSY`、`PROJECT_FOLDER_TAKEN` → 錯誤碼的說明；`PROJECT_FOLDER_MISSING` → `download_folder_missing`；`AUTH_PERMISSION_DENIED` → `download_not_allowed`（只有主人能下載）；其他 → `download_failed`。
 
@@ -79,10 +79,23 @@
 - 表單是 `components/projects/ProjectForm.tsx`，新增與編輯共用，在清單上方；按編輯或新增時焦點移到名稱欄（畫面跟著捲上去）。編輯帶原本的編號打 `POST /v1/ui/projects/save`。換資料夾時先提醒後果（檔案不搬、授權不再算、專用空間清 HOME）；右欄發現資料夾換了會重讀檔案樹、git 與授權。路徑範例取自 `GET /v1/ui/settings/workspace` 的 `project_space`，沒有就用本機寫法。
 - 側欄的專案分組用名稱記收合狀態，改名後那一組會重新展開。
 
-## 專案頁登記失敗的原因（ADR-0332）
+## 專案的資料夾在電腦上（ADR-0378）
 
-- `useProjects.saveProject` 回 `ProjectSaveResult`：成功是 `{ok: true}`；被拒絕是 `{ok: false, code?, reason?}`（`getResponseErrorCode`、`getResponseDetailString(res, "reason")`；斷線時兩個都沒有）。
-- `lib/project_save_wording.ts` 的 `projectSaveFailureText` 選一句：`VALIDATION_ERROR` 加專用空間的原因 → `projects.projects_view.space_reasons.<原因>`；`PROJECT_HOME_NOT_CLEARED` 加不會自己好的原因（`protected_location`、`scan_limit`、`executor_no_project_root`、`executor_project_root_mismatch`）→ `projects.projects_view.home_reasons.<原因>`；`PROJECT_FOLDER_TAKEN`、`PROJECT_FOLDER_MISSING`、`PROJECT_HOME_NOT_CLEARED`、`PROJECT_PLACE_CHANGED` → 錯誤碼自己的說明（`error.project.*`）；其他 → `projects.projects_view.save_failed`。表單保持開啟。
+- 表單的規則只在 `lib/project_place.ts`（看得到什麼、缺什麼、存下去會怎樣、送什麼出去），`ProjectForm`、`ProjectPlaceField` 只負責畫。打開編輯先讀 `GET /v1/ui/projects/{id}/place`，讀到之前不能存；同時重抓專案清單；填的路徑與資料夾用讀到的，不用清單上的，因為清單可能是別的分頁改之前的；名稱和說明沒打過的跟著重抓的清單。回應的比對碼原樣送回。「我的電腦上」只有管理員看得到，另外就是專案已經在自己電腦上的主人（被降級的還收得回來：可以拿掉資料夾、改回 Touka 裡）。只有管理員、而且用得到時才問小幫手（`useLocalHelperFolders`）；一般使用者不送請求。
+- 主人自己選的才送資料夾清單；不是主人的只送名稱和說明（換 Touka 裡的路徑照舊）。存的時候回 `PROJECT_PLACE_CHANGED` 或 `folder_required`：重抓清單、重讀位置，打好的名稱和說明留著，不自己重送。
+- 資料夾現在能做什麼由 `components/projects/computer_folders.ts` 一處說，專案卡片、表單、右側欄都用它。小幫手離線、太久沒回報、配對的是別人時只說一次原因，資料夾只寫名稱，不說成沒有開放；名單沒列完（`omitted`）時找不到的也不說，表單說還有幾個沒列出來。
+- 存好或刪除之後，回應的 `still_stopping` 不是零或 `unseen` 是真的，就說處理了哪個專案、電腦上還有幾個程式沒確認停下來（數的是那個人全部還在停的，不只這個專案的）、去哪裡看（刪的是別人的專案時，請專案主人在他的電腦上看）。下一次存檔回零個不收掉這句話：那只是那一次沒有要停的。
+- 右側欄：這種專案不讀檔案樹、git、授權、最近的變更；多一塊 `ProjectComputerPanel`，說這段對話的靈魂還缺哪個工具、要不要開租約；靈魂還有別的擁有者、群聊、無痕對話只說那一句，因為勾什麼都用不到。右側欄收起來就不問小幫手。換到讀不到的專案時說讀不到，不留著上一個專案的內容。頂列的分支不問 git，寫「在電腦上」；沒有主人的不寫，因為不知道在哪裡。
+- 對話選單：別人的、沒有主人的停用並說為什麼；群聊和無痕對話放得進自己的，但說用不到電腦上的資料夾；形象來源不能選電腦上的專案。移出自己電腦上的專案，存好之後說哪些程式會停。
+- 改到電腦上之前（`placeNotices`）：照讀位置時的 `leaving` 說，能下載的放下載按鈕（和卡片同一個流程，同時只做一個），不能的說原因和怎麼留一份（`keepACopy`：不在專用空間的自己複製，在專用空間的照 README_QUICKSTART 從 Docker 拿，資料夾不見了的不提）；有靈魂的形象放在裡面時說是誰的；`SYSTEM_ERROR` 說查不出來。
+- 到設定的「本機小幫手」一律用 `HelperSettingsLink`：只有管理員看得到，開新分頁（`?view=settings&tab=local_helper`），填到一半的表單才不會不見。
+- 這種專案的對話打 `@`（`MentionInput` 的 `noFiles`，那句話由 `lib/mentions.ts` 的 `noFilesText` 給）：不讀檔案清單，說檔案帶不了，讀螢幕的人也聽得到。`@codebase` 還能選，列著時 Enter 是選它；只有說明時 Enter 照樣送出，Esc 先收起說明。送出時後端回 `PROJECT_ON_COMPUTER` 也說是這個原因。群聊和無痕對話不叫人請靈魂去看。
+- 放不進專案（403 加 `project_has_no_owner`、`not_your_project`、`conversation_has_no_owner`、`not_your_conversation`）永遠存不進去，`SessionListProvider` 不停在「還沒存好」：原本就有的對話退掉這個修改、留著排在後面的；全新的對話改成一般對話（畫面先改）再存一次；按「僅重試保存」時遇到，放回存檔的專案，其他修改照樣存。送訊息時帶的 `project_id` 取存好之後的。`place_unknown`（500）照舊當成沒確認。
+
+## 專案頁登記失敗的原因（ADR-0332、ADR-0378）
+
+- `useProjects.saveProject`、`deleteProject` 回 `ProjectSaveResult`：成功是 `{ok: true, left}`（`left` 是還沒確認停下來的程式）；被拒絕是 `{ok: false, code?, reason?}`（`getResponseErrorCode`、`getResponseDetailString(res, "reason")`；斷線時兩個都沒有）。
+- `lib/project_save_wording.ts` 的 `projectSaveFailureText` 選一句：`VALIDATION_ERROR` 加專用空間的原因 → `projects.projects_view.space_reasons.<原因>`；`PROJECT_HOME_NOT_CLEARED` 加不會自己好的原因（`protected_location`、`scan_limit`、`executor_no_project_root`、`executor_project_root_mismatch`）→ `projects.projects_view.home_reasons.<原因>`；資料夾在哪裡的原因（`PLACE_REASONS`）→ `projects.place.reasons.<原因>`；在專案頁要說得更清楚的錯誤碼（`PLACE_CODES`）→ `projects.place.codes.<錯誤碼>`；其他錯誤碼 → 它自己的說明；沒有錯誤碼，或說明太籠統的三個（`AUTH_PERMISSION_DENIED`、`SYSTEM_ERROR`、`VALIDATION_ERROR`）→ `projects.projects_view.save_failed`（刪除是 `delete_failed`）。表單保持開啟。
 - 審批卡的 `project_not_in_executor` 改說專案不在專用空間（`touka-projects`）與怎麼放進去。
 
 ## 刪掉的代理人的舊對話（ADR-0326 PR 3a）
@@ -106,7 +119,8 @@
 - 請小幫手開放資料夾（ADR-0320）：配對而且小幫手開著時，這一頁多一個 `LocalHelperOpenFolder` 區塊（小幫手離線時按鈕停用）（狀態由 `LocalHelperTab` 用 props 傳下去，不另開計時器）。資料層是 `useLocalOpenRequest`：去掉前後空白與一組引號後 POST，自帶中止訊號（離開頁面就中止、最多等 170 秒）。小幫手一定跳視窗，結果要等人在小幫手決定或 2 分鐘到；關掉頁面不會撤回。先看 HTTP 狀態：403、409 才用 `getResponseErrorCode` 查代碼，422 是路徑不合格式，401、5xx、網路錯誤說沒有收到結果（請求可能已經交給小幫手）；等待中或已有結果時，小幫手斷線也繼續顯示這個區塊；每個小幫手代碼都有一句話，舊版小幫手的 `bad_request`、`not_supported` 說要更新。也可以照舊在小幫手主視窗加。
 - 開放中的資料夾（ADR-0330）：配對而且小幫手開著時，`LocalHelperFolders` 區塊列出名稱、完整路徑、只能看或可以改、暫停中；被看見時警告；寫明以小幫手主視窗為準與怎麼叫出主視窗。資料層 `useLocalHelperFolders` 每 10 秒讀 `GET /v1/local-bridge/folders`，403（不是配對的人）就停止讀取；清單只放在記憶體。`/status` 的 `version_problem` 讓 `LocalHelperTab` 說要重裝小幫手或更新 Touka，不再說「小幫手沒有連上」。
 - 拿掉、改成只能讀（ADR-0330 2b）：`LocalHelperFolders` 的每一列（`LocalHelperFolderRow`）有「拿掉」，可以改的另有「改成只能看」，按了先確認，被看見時沒有按鈕，送出中寫「正在請小幫手改」，送出中或已有結果時小幫手斷線也照樣顯示結果；資料層 `useLocalFolderRevoke` 呼叫 `POST /v1/local-bridge/folders/revoke`，成功後馬上重讀清單（`useLocalHelperFolders` 的第二個參數）。結果用 `revoke_result.*` 說成「已拿掉／已改成只能看」「沒有改（原因）」或「不確定有沒有改」。`LocalHelperOpenFolder` 對 `already_open` 說「已經在開放的『X』裡面」並提醒裡面的 Git 專案、連結與受保護的名稱仍然用不了，對帶 `contains` 的回答說包住了哪些。
-- 選靈魂（ADR-0376）：每一列的 `LocalFolderSouls` 列出靈魂與勾選框（別的擁有者的勾不起來、能力沒勾工具的說去哪裡勾、已經不在的只能拿掉），改了就送、送完重讀。`LocalRememberedFolders` 列出沒有開放或沒有回報、但還記得給誰的，小幫手沒連上時也看得到、清得掉（所以開放名單改成配對了就讀）。資料層 `useLocalFolderSouls`：最近一次的結果顯示在改的那一列，那一列不在了就放在下面。四個步驟的第二步要開放好、也選了靈魂才算做完。
+- 選靈魂（ADR-0376）：每一列的 `LocalFolderSouls` 列出靈魂與勾選框（別的擁有者的勾不起來、能力沒勾工具的說去哪裡勾、已經不在的只能拿掉），改了就送、送完重讀。`LocalRememberedFolders` 列出沒有開放或沒有回報、但還記得給誰的，小幫手沒連上時也看得到、清得掉（所以開放名單改成配對了就讀）。資料層 `useLocalFolderSouls`：最近一次的結果顯示在改的那一列，那一列不在了就放在下面。四個步驟的第二步要開放好、也選了靈魂（或有專案在用）才算做完。
+- 專案也在用的（ADR-0378）：誰能用由 `local_folder_words.whoMayUse` 一處說（挑好的靈魂、用它的專案、哪一樣讀不到）；`projects_unread`、`souls_unreadable` 時不能說誰都不能用。拿掉資料夾前列出專案，拿掉後照回應的 `projects`、`projects_kept` 說；拿掉靈魂後它從專案還用得到時也說。
 - 租約與在跑的程式（ADR-0353 PR 7b）：`LocalLeasePanel`、`LocalRunsPanel` 只有連著又不能跑（`runs_programs` 是假）時不顯示，改說一句；沒連上時留著，說「看不到」；換配對碼時用 `key` 重新掛上，403 之後才會再讀。資料層 `useLocalLease`、`useLocalRuns` 和開放名單共用 `useLocalBridgeRead`（每 10 秒讀、30 秒沒回來算讀不到、舊回應不蓋新的、403 就停、送出後馬上重讀、只放記憶體）。原因代碼在 `lease.why`、`lease.end_by`、`runs.why`，不認得的用 `other`；小幫手給的指令、名稱都過 `showWords`。靈魂名稱與對話標題先用頁面上的，Touka 不知道時用小幫手給的。可以跑程式的資料夾（`executable`）沒有「改成只能看」。開放名單由 `LocalHelperTab` 讀好傳下去，四個步驟也要用。
 - 對話裡在使用者電腦上跑的那一列（ADR-0353 PR 7b）：`tool_waiting` 事件在步驟上記 `waitingAtHelper`（`stream_tree`；不存檔，不等了就拿掉整個欄位，串流結束時由 `StreamRegistryProvider` 呼叫 `stopWaiting`），列上寫「等你到小幫手按」，側欄用「等您處理」，收起來的工具組也露在外面。資料夾、沒有跑的原因在 `lib/chat/localProgram.ts`。新的串流事件要加進 `connections.ts` 的白名單，不然會被默默丟掉。
 - 審批卡的「小幫手掃描到的清單」（ADR-0317）：`HelperPreview` 元件，等寬字、可以捲動。解析在 `stream_tree`（`ToolStepPreview`，型別在 `tree_history.ts` 手寫，同 `review_reason`）；卡片完整顯示時核准請求帶 `payload.preview_ack`，卡片答完就把 ack 丟掉，不留在對話紀錄。清單放在參數之後、緊接著按鈕，代理人寫的理由假造不了它下面的位置。

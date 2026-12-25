@@ -26,16 +26,26 @@ const HOME_REASONS: ReadonlySet<string> = new Set([
   "executor_project_root_mismatch",
 ]);
 
-/** 用錯誤碼自己的說明：專用空間的登記，和資料夾已經被改過（舊分頁、等待時改掉，ADR-0378）。 */
-const CODES_THAT_EXPLAIN: ReadonlySet<ErrorCode> = new Set<ErrorCode>([
-  "PROJECT_FOLDER_TAKEN",
-  "PROJECT_FOLDER_MISSING",
-  "PROJECT_HOME_NOT_CLEARED",
-  "PROJECT_PLACE_CHANGED",
+/** 資料夾在哪裡被拒絕的原因（ADR-0378），兩種語言都有自己的說明。 */
+const PLACE_REASONS: ReadonlySet<string> = new Set([
+  "folder_required", "outside_workspace", "not_your_project", "project_has_no_owner",
+  "folders_unknown", "left_for_computer", "place_unknown",
 ]);
 
-/** 存專案失敗時給人看的一句話：專用空間的原因 → 清不掉 HOME 的原因 → 有自己說明的錯誤碼 → 一般的「存不了」。 */
-export function projectSaveFailureText(t: TFunction, failure: ProjectSaveFailure): string {
+/** 在專案頁要說得更清楚的錯誤碼。 */
+const PLACE_CODES: ReadonlySet<ErrorCode> = new Set<ErrorCode>([
+  "LOCAL_HELPER_FOLDER_NOT_LISTED", "LOCAL_HELPER_NOT_PAIRED_HUMAN", "PROJECT_PLACE_CHANGED", "AUTH_STEP_UP_REQUIRED",
+]);
+
+/** 錯誤碼自己的說明太籠統，不如一般的「存不了」。 */
+const VAGUE_CODES: ReadonlySet<ErrorCode> = new Set<ErrorCode>([
+  "AUTH_PERMISSION_DENIED",
+  "SYSTEM_ERROR",
+  "VALIDATION_ERROR",
+]);
+
+/** 存或刪專案失敗時給人看的一句話：原因的說明 → 錯誤碼的說明 → 一般的「存不了」（`fallback`）。 */
+export function projectSaveFailureText(t: TFunction, failure: ProjectSaveFailure, fallback = "save_failed"): string {
   const { code, reason } = failure;
   if (code === "VALIDATION_ERROR" && reason && SPACE_REASONS.has(reason)) {
     return t(`projects.projects_view.space_reasons.${reason}`);
@@ -43,6 +53,8 @@ export function projectSaveFailureText(t: TFunction, failure: ProjectSaveFailure
   if (code === "PROJECT_HOME_NOT_CLEARED" && reason && HOME_REASONS.has(reason)) {
     return t(`projects.projects_view.home_reasons.${reason}`);
   }
-  if (code && CODES_THAT_EXPLAIN.has(code)) return errorMsg(code);
-  return t("projects.projects_view.save_failed");
+  if (code && reason && PLACE_REASONS.has(reason)) return t(`projects.place.reasons.${reason}`);
+  if (code && PLACE_CODES.has(code)) return t(`projects.place.codes.${code}`);
+  if (code && !VAGUE_CODES.has(code)) return errorMsg(code);
+  return t(`projects.projects_view.${fallback}`);
 }

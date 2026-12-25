@@ -39,12 +39,12 @@ const P2 = { id: 'p2', name: 'Other', root_path: '/ws/other' };
 async function show(list: typeof projects) {
   projects = list;
   let view: ReturnType<typeof render> | undefined;
-  await act(async () => { view = render(<ProjectSidebarView />); });
+  await act(async () => { view = render(<ProjectSidebarView isOpen />); });
   fetchProjectFiles.mockClear();
   gitMounts.mockClear();
   return async (next: typeof projects) => {
     projects = next;
-    await act(async () => { view?.rerender(<ProjectSidebarView />); });
+    await act(async () => { view?.rerender(<ProjectSidebarView isOpen />); });
   };
 }
 
@@ -55,6 +55,25 @@ describe('ProjectSidebarView', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     active = 's1';
+  });
+
+  it('換專案之後才到的舊回答不算：不寫成讀不到，也不一直轉', async () => {
+    let late: (value: { project: { id: string; name: string; root_path: string }; recent_audits: []; sessions: []; agents: [] }) => void = () => {};
+    fetchProjectOverview.mockReturnValueOnce(new Promise((resolve) => { late = resolve; }));
+    const change = await show([P1]);
+    active = 's2'; // 不在清單上的：名稱只能從這次的回答來
+    await change([P1]);
+    expect(screen.getByRole('heading', { name: '舊名字' })).toBeInTheDocument();
+    await act(async () => late({ project: { id: 'p1', name: '晚到的', root_path: '/晚' }, recent_audits: [], sessions: [], agents: [] }));
+    expect(screen.getByRole('heading', { name: '舊名字' })).toBeInTheDocument();
+  });
+
+  it('換專案、新的還沒讀到：先不畫上一個專案的內容', async () => {
+    const change = await show([P1, P2]);
+    fetchProjectOverview.mockReturnValueOnce(new Promise(() => {}));
+    active = 's2';
+    await change([P1]);
+    expect(screen.queryByRole('heading')).not.toBeInTheDocument();
   });
 
   it('改名：馬上是新名字，不重讀檔案', async () => {

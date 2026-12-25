@@ -1,6 +1,6 @@
 # ADR-0378：專案的資料夾可以在使用者的電腦上
 
-- 狀態：🚧 分四段做（W1b-1 後端判斷、W1b-2 怎麼改、W1b-3 誰能用已實作；W1b-4 畫面還沒做）
+- 狀態：✅ 已實作（W1b-1 後端判斷、W1b-2 怎麼改、W1b-3 誰能用、W1b-4 畫面）
 - 日期：2026-12-24
 - 決策者：維護者（「設好的工作區，可以指定成專案的資料夾」；工作區當專案的計畫第 5 版，第 313 項「可以」）
 - 修訂：[ADR-0332](0332-dedicated-project-space.md)（專案在哪裡）、[ADR-0304](0304-identity-safeguards.md)（檔案工具用哪個專案）、[ADR-0352](0352-step-up-verification.md)（存專案什麼時候要當下驗證）、[ADR-0357](0357-sent-message-records.md)（請審查員看較早的話、什麼時候換專案世代）、[ADR-0376](0376-choose-souls-for-each-local-folder.md)（決定 1、3、5、7、8：專案是第二種依據、查不到不等於不可以、專案改了也馬上停、誰聽得到資料夾名稱）、[ADR-0377](0377-soul-is-not-an-administrator.md)（決定 9、11：不能用的原因多兩種，和主人一起問；限制 13 不再成立）
@@ -58,9 +58,16 @@
 17. **從小幫手收回整個資料夾時，這個人的專案也不再用它。** 整個拿掉，不留名稱；拿掉的是最後一個時，專案變成要重新選，原本在 Touka 裡的位置照樣留給它。不換專案世代，因為只會變窄。沒拿成就說出來（`projects_kept`）。
 18. **靈魂分得出哪些是專案的**：`<local_folders>` 標出這個專案主要的、這個專案的、你自己的，並且說沒特別說就在專案主要的資料夾裡做，要用自己的先說是哪一個。沒有專案那一種時，說法和以前一字不差。
 
+19. **畫面照伺服器說的做，不自己猜。** 是不是自己的專案由伺服器說（`owned_by`），看不到小幫手時說看不到，不說成沒有開放；讀不到專案在哪裡時不能存。拿掉的是主要的資料夾時不替人選新的，靈魂會先問。
+20. **搬不進專案的對話不能卡住。** 被拒絕的那四種原因再存幾次都一樣：原本就有的對話退回原本的專案，全新的對話改成一般對話存起來，兩種都說原因。讀不到專案在哪裡時不是這樣，照舊等人核對。
+21. **改到電腦上之前，先說會少掉什麼。** 看位置的端點多一欄 `leaving`：現在有沒有不能下載的原因（和按下載時一樣；檔案數與大小的上限要打包時才知道，畫面也這樣說）、哪些靈魂的形象放在這個專案裡、現在讀得到。只給現在能改過去的人（管理員，而且是專案主人），因為別人看不到那個選項，檢查根目錄還可能要掃很久。它只是提醒：查的時候出錯就說現在查不出來，專案照樣改得了。
+    - 能下載的，表單裡直接放「下載」。不能的說原因和怎麼留一份：不在專用空間的，從登記的位置自己複製；在專用空間的，檔案在 Docker 裡（檔案總管看到的是空資料夾），照 README_QUICKSTART 用 `docker compose cp` 拿；資料夾不見了的，不叫人去複製。
+    - 形象來源的設定留著，改回原本的位置就會恢復。只說自己設的，不說別人設的。
+    - 對話裡打 `@` 時說帶不了，送出後也用這個原因說沒附上；不像檔名的（`@小明`）照舊不提。群聊和無痕對話的靈魂用不到電腦上的資料夾，就不叫人請它去看。
+
 ## 限制
 
-- 專案清單、概覽只說在不在電腦上；資料夾名稱只給主人自己看。個資匯出有名稱，沒有指紋與原本的位置；讀不到時 `skipped` 寫 `project_folders_unavailable`，整份專案讀不到時寫 `projects_unavailable`。
+- 專案清單、概覽只說在不在電腦上；在電腦上的再說是你的、別人的還是沒有主人（不說是誰）。選了哪些資料夾（名稱與指紋）只給主人自己看。個資匯出有名稱，沒有指紋與原本的位置；讀不到時 `skipped` 寫 `project_folders_unavailable`，整份專案讀不到時寫 `projects_unavailable`。
 - 改到電腦上時，Touka 裡的檔案不會搬過去，也不會刪。
 - 同一個開放名稱換了資料夾（回報沒送到時最多 75 秒）、同一個人換一台電腦而路徑一樣，會沿用選好的（和 ADR-0376 一樣）；現在影響的是專案裡所有對話的靈魂。
 - 換成別人配對再換回來：挑給靈魂的名單要重挑，專案的清單留著。那是主人自己當下驗證過才選的，小幫手也要重新開放那個資料夾才用得到。
@@ -71,10 +78,12 @@
 - 配對檔讀不到照舊當成沒有配對，不是「現在查不到」：拿掉資料夾的那一刻連續讀不到時，正在跑的不會停，也不說還有幾個，要到下一次有人改別的、租約結束或人自己停。
 - 還原備份時，清單回到備份那時的樣子，後來拿掉的資料夾會回來（和 ADR-0376 的靈魂名單一樣）；只有管理員能還原，專案世代全部換掉。
 - 早就存在的空資料夾專案（只有管理員經由 API 才存得出來，畫面不給留空），指令以前在靈魂的個人空間裡跑，現在會被拒絕，要重新選一次資料夾。
+- 兩個分頁同時改同一個專案的名稱或說明，後存的那邊算（比對碼只管資料夾在哪裡）；重抓專案清單失敗時，沒動過的名稱和說明會用上一次讀到的存回去。
+- 還沒選靈魂、或用一般模型的對話放進電腦上的專案，左側選單仍寫「會用得到」；一般模型其實用不到，要選靈魂。
 - 退回這一版之前的 Touka：新表留著但沒有人看，這種專案變回「沒有資料夾」。
 
 ## 測試
 
-`tests/unit/test_project_place_security.py`（在哪裡、誰拿得到路徑、網頁端點）、`tests/unit/test_project_elsewhere_security.py`（指令、git、互審、子代理、離開許可、和 ADR-0377 合起來的順序）、`tests/unit/test_project_workspaces_security.py`（怎麼改：每一種改動、誰能改、舊分頁、等驗證時被改掉、讀不到）、`tests/unit/test_project_folders_in_use_security.py`（誰能用、查不到時）、`tests/unit/test_local_folder_recheck_security.py`（改了馬上停、搬對話、收回整個資料夾、登記表）、`tests/unit/local_helper/test_local_run_both_sides_security.py`（接上真的小幫手程式）、`test_project_space_binding_security.py`（原本的資料夾）；實際驗證 `ToukaChat/e2e-real/project-on-computer.spec.ts`、`local-runs.spec.ts`（專案的對話才用得到；跑到一半改回 Touka 裡就停）。
+`tests/unit/test_project_place_security.py`（在哪裡、誰拿得到路徑、網頁端點）、`tests/unit/test_project_elsewhere_security.py`（指令、git、互審、子代理、離開許可、和 ADR-0377 合起來的順序）、`tests/unit/test_project_workspaces_security.py`（怎麼改：每一種改動、誰能改、舊分頁、等驗證時被改掉、讀不到）、`tests/unit/test_project_folders_in_use_security.py`（誰能用、查不到時）、`tests/unit/test_project_download_security.py` 與 `test_avatar_source_security.py`（改到電腦上之前先說的）、`tests/unit/test_local_folder_recheck_security.py`（改了馬上停、搬對話、收回整個資料夾、登記表）、`tests/unit/local_helper/test_local_run_both_sides_security.py`（接上真的小幫手程式）、`test_project_space_binding_security.py`（原本的資料夾）；實際驗證 `ToukaChat/e2e-real/project-on-computer.spec.ts`、`local-runs.spec.ts`（專案的對話才用得到；跑到一半改回 Touka 裡就停）。
 
 *Last Updated: 2026-12-24*

@@ -41,11 +41,13 @@ vi.mock('../LocalRunsPanel', () => ({
 }));
 const listed = vi.fn();
 vi.mock('../LocalHelperFolders', () => ({
-    LocalHelperFolders: () => {
+    LocalHelperFolders: ({ onChanged }: { onChanged: () => void }) => {
         React.useEffect(() => listed(), []);
-        return null;
+        return <button onClick={onChanged}>名單變了</button>;
     },
 }));
+const refreshProjects = vi.fn();
+vi.mock('@/lib/providers/ProjectProvider', () => ({ useRefreshProjects: () => refreshProjects }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 import { toast } from 'sonner';
@@ -205,9 +207,11 @@ describe('LocalHelperTab（ADR-0312）', () => {
     it.each([
         [{ executable: true, usable: true, souls: ['Hana'] }, true],
         [{ executable: true, usable: true, souls: [] }, false],
+        [{ executable: true, usable: true, souls: [], projects: [] }, false],
+        [{ executable: true, usable: true, souls: [], projects: [{ id: 'p1', name: 'Alpha' }] }, true],
         [{ executable: true, usable: false, souls: ['Hana'] }, false],
         [{ executable: false, usable: true, souls: ['Hana'] }, false],
-    ])('能跑程式時顯示租約，並說有沒有開放好、也選了靈魂的資料夾（%j）', (folder, expected) => {
+    ])('能跑程式時顯示租約，並說有沒有開放好、也有誰能用的資料夾（%j）', (folder, expected) => {
         helper.status = { paired: true, online: true, helper_version: '0.18.0', runs_programs: true };
         folders.value = {
             kind: 'loaded',
@@ -216,6 +220,14 @@ describe('LocalHelperTab（ADR-0312）', () => {
         render(<LocalHelperTab />);
         expect(screen.getByText(`租約 ${expected}`)).toBeDefined();
         expect(screen.getByText('在跑的程式')).toBeDefined();
+    });
+
+    it('資料夾名單變了：專案也重抓（拿掉的資料夾，用它的專案也少一個）', () => {
+        helper.status = { paired: true, online: true, helper_version: '0.18.0' };
+        render(<LocalHelperTab />);
+        expect(refreshProjects).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByRole('button', { name: '名單變了' }));
+        expect(refreshProjects).toHaveBeenCalledTimes(1);
     });
 
     it('沒配對：說只有 Windows、去哪裡裝', () => {

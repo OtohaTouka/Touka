@@ -4,6 +4,7 @@ import { Loader2, PlusCircle, Save } from "lucide-react";
 import { Connection } from "@/lib/types";
 import { PROVIDER_CATALOG, PROVIDER_IDS, resolvePrefillUrl, type ProviderKey } from "@/lib/providerCatalog";
 import { sameDestination, type ConnectionDraft } from "@/lib/connectionEdit";
+import { normalizeProxyUrl } from "@/lib/connections";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -27,9 +28,10 @@ interface Props {
   onSave?: (id: string, draft: ConnectionDraft, changeKey: boolean) => Promise<void>;
   /** 取消編輯（回到新增模式）。 */
   onCancelEdit?: () => void;
+  inUse?: boolean; // 編輯的是這個瀏覽器正在連的 Touka：改網址是換後端
 }
 
-export function AddConnectionForm({ onAdd, editing, onSave, onCancelEdit }: Props) {
+export function AddConnectionForm({ onAdd, editing, onSave, onCancelEdit, inUse }: Props) {
   const { t } = useTranslation();
   const isEditing = !!editing;
   // 由 editing 初始化欄位；父層以 key={editing.id} 重掛載本元件，故切換編輯目標時會帶入新值。
@@ -45,6 +47,8 @@ export function AddConnectionForm({ onAdd, editing, onSave, onCancelEdit }: Prop
   // 換了去處，後端不會把原本的金鑰帶過去：金鑰欄自己打開；網址改回來就收起。
   const urlMoved = !!editing?.apiKey && !sameDestination(editing.url, newConnUrl);
   const replacesKey = changeKey || urlMoved;
+  const isTouka = editing?.provider === 'proxy' && newConnProvider === 'proxy';
+  const switches = isTouka && inUse && normalizeProxyUrl(newConnUrl) !== normalizeProxyUrl(editing.url);
   // P5-#4 請求逾時（以「秒」輸入、存 ms）。空＝不限。
   const [newConnTimeout, setNewConnTimeout] = useState(
     editing?.requestTimeoutMs ? String(editing.requestTimeoutMs / 1000) : "",
@@ -225,7 +229,8 @@ export function AddConnectionForm({ onAdd, editing, onSave, onCancelEdit }: Prop
           )}
           {urlMoved && (
             <p role="note" className="text-xs text-status-warning pl-1">
-              {t('connections.edit.key_needed_hint')}
+              {switches ? t('connections.edit.proxy_switch_hint')
+                : t(isTouka ? 'connections.edit.proxy_needs_key_hint' : 'connections.edit.key_needed_hint')}
             </p>
           )}
         </div>

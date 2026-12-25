@@ -171,7 +171,7 @@
       "default_warning": "⚠️ 目前使用開發者預設路徑 — 建議設定自訂路徑。",
       "path_label": "資料目錄路徑 (SANCTUARY_DATA_PATH)",
       "path_placeholder": "例如 C:/ToukaSanctuary/data",
-      "workspace_label": "工作區根目錄 (WORKSPACE_ROOT)",
+      "workspace_label": "Touka 的專案根目錄 (WORKSPACE_ROOT)",
       "workspace_placeholder": "例如 D:/MyProjects",
       "workspace_hint": "AI 代理人的檔案工具會在此目錄內讀寫你的專案檔案（對應容器內 /app/workspace）。",
       "restart_note": "以上為宿主（本機）目錄路徑，寫入 .env 後需執行 `docker compose up` 才會掛載生效；屆時 Touka 會取得該目錄的完整讀寫（CRUD）權限。",
@@ -247,7 +247,9 @@
       "cancel": "取消",
       "change_key_label": "更換 API Key",
       "key_kept_hint": "保留現有金鑰（勾選上方以更換）",
-      "key_needed_hint": "網址換了，原本的金鑰不會跟過去。請填新網址要用的金鑰；不需要金鑰就留空。"
+      "key_needed_hint": "網址換了，原本的金鑰不會跟過去。請填新網址要用的金鑰；不需要金鑰就留空。",
+      "proxy_needs_key_hint": "金鑰留空的話，存著的網址和金鑰都不會變。要換網址，請把金鑰一起重填，或刪掉這一筆再新增。",
+      "proxy_switch_hint": "這是這個瀏覽器正在連的 Touka。存檔會換到新網址並登出（會先問你）；這裡填的金鑰不會跟過去，要到那邊重新填。"
     }
   },
   "common": {
@@ -1387,7 +1389,7 @@
     },
     "local_helper_tab": {
       "heading": "本機小幫手",
-      "intro": "小幫手是裝在你電腦上的程式（只有 Windows），讓靈魂能在你開放的資料夾裡看檔案、新建檔案和資料夾、整理檔案；開了租約，還能在「可以跑程式」的資料夾裡跑程式。開放資料夾可以在下面請小幫手，也可以在小幫手視窗裡加，都要你在電腦上按核准；開放後還要選哪些靈魂可以用。靈魂有自己的工具清單時，要勾選這些工具才用得到；無痕對話不能用。",
+      "intro": "小幫手是裝在你電腦上的程式（只有 Windows），讓靈魂能在你開放的資料夾裡看檔案、新建檔案和資料夾、整理檔案；開了租約，還能在「可以跑程式」的資料夾裡跑程式。開放資料夾可以在下面請小幫手，也可以在小幫手視窗裡加，都要你在電腦上按核准；開放後還要選哪些靈魂可以用，或在專案頁把它放進專案。靈魂有自己的工具清單時，要勾選這些工具才用得到；無痕對話不能用。",
       "install_help": "到 GitHub 的 ToukaLocal 頁面複製安裝指令，在你的 Windows 電腦上安裝，再回這裡產生配對碼。",
       "cannot_run": "這一版小幫手還不能跑程式；有新版時，小幫手主視窗會出現更新。檔案的功能照常。",
       "status_unpaired": "還沒有配對",
@@ -1443,12 +1445,18 @@
         "already_open": "已經在開放的「{{name}}」裡面（{{detail}}），小幫手沒有跳視窗。",
         "already_open_paused": "{{permission}}，暫停中",
         "already_open_note": "裡面的 Git 專案、連結與受保護的名稱仍然用不了。",
-        "pick_souls": "接著看上面「開放中的資料夾」那一列（可能要等十幾秒才出現），用「選靈魂」確認哪些靈魂可以用。"
+        "pick_souls": "接著看上面「開放中的資料夾」那一列（可能要等十幾秒才出現），用「選靈魂」確認哪些靈魂可以用，或在專案頁把它放進專案。"
       },
       "status_helper_older": "已配對，小幫手版本太舊：請在小幫手主視窗按「檢查更新」；沒有這個按鈕的話，請到 GitHub 的 ToukaLocal 頁面複製安裝指令重新安裝",
       "status_touka_older": "已配對，Touka 比小幫手舊：請更新 Touka",
       "souls": {
         "none": "還沒選靈魂，現在誰都不能用。",
+        "none_projects_unread": "還沒選靈魂；現在讀不到有沒有專案在用它。",
+        "quoted": "「{{name}}」",
+        "projects_too": "專案{{projects}}的對話也能用。",
+        "projects_only": "沒有另外挑靈魂，只有專案{{projects}}的對話能用。",
+        "projects_too_unread": "現在讀不到有沒有專案也在用它。",
+        "still_by_project": "{{souls}}在專案{{projects}}的對話裡還用得到它。",
         "picked": "可以用的靈魂：{{names}}",
         "pick": "選靈魂",
         "pick_label": "選哪些靈魂可以用「{{name}}」",
@@ -1461,14 +1469,14 @@
         "still_stopping": "已經拿掉。它在那裡跑的程式還有 {{count}} 個沒有確認停下來，Touka 會再送一陣子停止；請看上面的程式清單。",
         "unseen": "已經拿掉。現在看不到小幫手在跑哪些程式：那個資料夾可以跑程式的話，它在那裡跑的可能還沒停，請到小幫手看。",
         "unknown": "沒收到結果，不確定有沒有改。請看上面的名單。",
-        "unreadable": "選過的靈魂讀不出來，現在哪個靈魂都不能用這些資料夾。重新選一次就會換成新的名單。",
+        "unreadable": "選過的靈魂讀不出來：除了專案在用的，現在哪個靈魂都不能用這些資料夾。重新選一次就會換成新的名單。",
         "remembered": "上面沒有列出來、但還記得給誰用的（沒有開放，或小幫手現在沒有回報它）。同一個位置再開放、再連上就照舊；不要的現在就可以清掉。",
         "remembered_row": "「{{name}}」：{{names}}",
         "forget": "清掉",
         "forget_label": "清掉「{{name}}」記得的靈魂"
       },
       "folders_heading": "開放中的資料夾",
-      "folders_help": "開放後還要選哪些靈魂可以用，沒選的用不到；選靈魂在這裡改就生效。資料夾以小幫手主視窗為準。可以在這裡拿掉或改成只能看（可以跑程式的只能拿掉）；要加回、改回可以改，或開放成可以跑程式，請到小幫手主視窗：從桌面（或 %LOCALAPPDATA%\\ToukaLocal）開 ToukaLocal.cmd 就會叫出來。",
+      "folders_help": "開放後還要選哪些靈魂可以用，或在專案頁把它放進專案；選靈魂在這裡改就生效。資料夾以小幫手主視窗為準。可以在這裡拿掉或改成只能看（可以跑程式的只能拿掉）；要加回、改回可以改，或開放成可以跑程式，請到小幫手主視窗：從桌面（或 %LOCALAPPDATA%\\ToukaLocal）開 ToukaLocal.cmd 就會叫出來。",
       "folders_denied": "只有產生配對碼的人看得到開放中的資料夾。",
       "folders_failed": "讀不到開放中的資料夾，請稍後再試。",
       "folders_offline": "小幫手沒有連線，看不到目前開放的資料夾。",
@@ -1489,10 +1497,14 @@
       "folders_remove_label": "拿掉「{{name}}」",
       "folders_confirm_read_only": "確定把「{{name}}」改成只能看？代理人就不能改裡面的東西；要改回可以改，請到小幫手主視窗。",
       "folders_confirm_remove": "確定從開放名單拿掉「{{name}}」？代理人就用不到它了，選過的靈魂也會清掉；要加回請到小幫手主視窗，再重新選靈魂。",
+      "folders_confirm_projects": "專案{{projects}}也不再用它；之後重新開放，要在專案裡再選一次。",
+      "folders_confirm_projects_unread": "現在讀不到有沒有專案在用它；有的話也不再用它，之後重新開放，要在專案裡再選一次。",
       "folders_revoke_waiting": "正在請小幫手改，最多等 30 秒。",
       "revoke_result": {
         "removed": "已從開放名單拿掉「{{name}}」。",
         "removed_souls_kept": "已從開放名單拿掉「{{name}}」，但選過的靈魂沒清掉：再開放同一個位置，它們馬上又能用。請在下面按「清掉」。",
+        "projects_left": "專案{{projects}}也不再用它。",
+        "projects_kept": "專案那邊沒有清掉：再開放同一個位置，用它的專案馬上又能用。",
         "read_only": "已把「{{name}}」改成只能看。",
         "not_found": "名單已經變了，沒有改。請重新整理。",
         "helper_exposed": "小幫手為了安全停止服務中，沒有改。",
@@ -1590,7 +1602,7 @@
         "title": "裝好之後你要做的",
         "done": "（做完了）",
         "lease": "開始租約：在右下角小幫手圖示按右鍵選「開始租約」，一次 7 天。",
-        "folder": "開放一個可以跑程式的資料夾：在小幫手主視窗按「新建空資料夾並開放成可以跑程式」或「開放成可以跑程式」。它問要不要放一份 Python 時，要跑 Python 就選要。開放好後，在下面「開放中的資料夾」那一列按「選靈魂」，勾要用它的靈魂。",
+        "folder": "開放一個可以跑程式的資料夾：在小幫手主視窗按「新建空資料夾並開放成可以跑程式」或「開放成可以跑程式」。它問要不要放一份 Python 時，要跑 Python 就選要。開放好後，在下面「開放中的資料夾」那一列按「選靈魂」，勾要用它的靈魂，或在專案頁把它放進專案。",
         "approval": "決定要不要每個都按：在小幫手主視窗勾選「照 Touka 的模式核准清單與靈魂的指令」，就照對話的模式核准；沒勾的話，每一個都要你在小幫手按。",
         "soul": "讓靈魂用得到：靈魂核心 → 編輯靈魂 → 能力，勾選 local_terminal。一個工具都沒勾的靈魂不用改。靈魂如果還有別的擁有者，不能用你的電腦。"
       },
@@ -2973,17 +2985,16 @@
       "save_failed": "儲存專案失敗，請確認權限與根目錄路徑後再試。",
       "delete_failed": "刪除專案失敗，請稍後再試。",
       "page_title": "專案管理",
-      "page_subtitle": "連結本機資料夾，賦予代理人空間意識與 CRUD 權限",
+      "page_subtitle": "把資料夾登記成專案，代理人就知道在哪裡做事、能用裡面的檔案",
       "add_project_button": "新增專案",
       "create_form_title": "建立新專案連結",
       "edit_form_title": "編輯專案連結",
       "field_name_label": "專案名稱",
       "field_name_placeholder": "例如：ToukaChat 重構",
-      "field_root_path_label": "本機根目錄路徑 (絕對路徑)",
+      "field_root_path_label": "Touka 裡的資料夾路徑 (絕對路徑)",
       "field_root_path_placeholder": "例如：D:/Projects/MyApp",
       "field_root_path_example": "例如：{{path}}",
       "project_space_hint": "這個 Touka 在 Docker 裡，專案請放在專用空間（{{space}}）的第一層。資料夾要先在容器裡建好再登記（用檔案總管建的，Touka 看不到），做法見 README_QUICKSTART 的「專用空間」一節。",
-      "folder_change_notice": "換資料夾之前，先等這個專案裡進行中的回覆和背景指令結束：已經在跑的指令還碰得到舊資料夾。換了之後：檔案不會搬過去，新的動作只會碰新的資料夾；「不用再問的事」和你之前說過的放行都不再算，換回來也不會恢復；在專用空間裡，新資料夾上次留下的工具暫存（HOME）會清掉。",
       "field_description_label": "專案描述 (選填)",
       "field_description_placeholder": "描述此專案的目標...",
       "cancel_button": "取消",
@@ -2997,14 +3008,14 @@
       "updated_at": "更新於: {{date}}",
       "open_session_button": "開啟專案對話",
       "about_title": "關於專案意識",
-      "about_description": "連結專案後，Touka 會在背後自動為代理人標註當前的工作目錄。這意味著代理人可以透過 Terminal 工具直接讀取或修改該目錄下的程式碼，無需你手動複製路徑。請確保提供的絕對路徑正確無誤。",
+      "about_description": "連結專案後，Touka 會在背後自動為代理人標註當前的工作目錄。這意味著代理人可以透過 Terminal 工具直接讀取或修改該目錄下的程式碼，無需你手動複製路徑。請確保提供的絕對路徑正確無誤。\n管理員也可以用自己電腦上的資料夾（要先裝小幫手）：代理人透過小幫手看檔案、跑程式，能做什麼由每個資料夾的設定決定。",
       "space_reasons": {
         "project_space_root": "不能把整個專用空間（touka-projects）登記成專案：請選它裡面的一個資料夾。",
         "project_not_top_level": "專用空間裡的專案必須是 touka-projects 底下第一層的資料夾，不能是更裡面的子資料夾。",
         "project_name_unsafe": "這個資料夾名稱不能用（開頭或結尾有空白，或是「.」「..」）。請改資料夾名稱再登記。",
         "project_linked": "路徑裡有捷徑（連結）或「..」：專用空間的專案要寫實際的資料夾路徑。",
         "project_space_unavailable": "這個 Touka 沒有設定專用空間（touka-projects），所以不能登記這個位置。專用空間只有 Docker 部署有；Docker 部署請照升級說明更新 compose 後再試。",
-        "project_path_form": "專用空間的專案要用工作區根目錄的寫法登記，例如「<工作區根目錄>/touka-projects/<資料夾>」。"
+        "project_path_form": "專用空間的專案要用 Touka 專案根目錄的寫法登記，例如「<專案根目錄>/touka-projects/<資料夾>」。"
       },
       "home_reasons": {
         "protected_location": "這個資料夾裡有像 Touka 資料或程式的東西（例如叫 soul 的資料夾，或 Touka 自己的程式碼），或路徑上有連結；為了保護 Touka，這裡的指令不會執行。請移走或改名後再登記。",
@@ -3019,6 +3030,7 @@
       "download_in_progress": "打包中…",
       "download_failed": "下載專案失敗，請稍後再試。",
       "download_not_allowed": "只有專案的主人可以下載這個專案（沒有主人的舊專案只限管理員）。",
+      "download_on_computer": "這個專案的檔案現在在電腦上，改回 Touka 裡才能下載。",
       "download_folder_missing": "專用空間裡找不到這個專案的資料夾。",
       "download_reasons": {
         "not_dedicated_space": "只有專用空間（touka-projects）裡的專案可以從網頁下載。",
@@ -3033,8 +3045,108 @@
         "too_many_files": "要下載的檔案或資料夾太多，超過下載的上限。",
         "too_large": "要下載的檔案太大，超過下載的上限。",
         "walk_too_large": "專案資料夾裡的項目太多或花太久，超過下載的上限。",
-        "outside_workspace": "這個專案不在工作區裡，不能下載。",
+        "outside_workspace": "這個專案不在 Touka 的專案根目錄裡，不能下載。",
         "scan_limit": "Touka 還沒檢查完這個專案的資料夾（可能還在背景檢查），請稍後再試。一直這樣的話，可能是專案太大，或裡面有資料夾的權限被改掉、讀不到：太大的話請縮小專案；權限的修法見 README_QUICKSTART 的「專用空間」一節。"
+      }
+    },
+    "place": {
+      "where_label": "資料夾在",
+      "touka": "Touka 裡",
+      "computer": "我的電腦上",
+      "reading": "正在讀這個專案的資料夾在哪裡…",
+      "read_again": "再讀一次",
+      "gone": "這個專案不在了，或你現在不能用它。",
+      "lost": "這個專案是很早以前建的，沒有記主人，也不知道資料夾在哪裡。填一個 Touka 裡的資料夾就能繼續用；留空就只改名稱和說明。",
+      "missing": {
+        "name": "請填專案名稱。",
+        "root": "請填資料夾路徑。",
+        "folders": "請至少勾一個資料夾。"
+      },
+      "folders_label": "用哪些資料夾",
+      "nothing_open": "小幫手還沒有開放任何資料夾，請先到小幫手主視窗開放。",
+      "folders_help": "在這個專案的對話裡，你的靈魂都用得到勾起來的資料夾，不用在設定裡另外選靈魂（和別人共用的靈魂不行）。清單裡沒有的，請先到小幫手主視窗開放。\n要寫 Python 程式或裝環境，請選可以跑程式的。需要 npm 或 git 的專案，現在請留在 Touka 裡。\n檔案留在電腦上：這裡看不到檔案清單、不能下載，也不能用 @ 帶檔案。",
+      "limit": "一個專案最多選 {{max}} 個。",
+      "main_label": "主要的",
+      "main_help": "你沒有特別說時，靈魂用主要的那個。",
+      "main_none": "還沒選主要的：靈魂會先問你用哪一個。",
+      "way": {
+        "read_only": "只能看文字檔",
+        "writable": "可以新建、搬移、刪除，不能改既有檔案的內容",
+        "executable": "可以跑 Python；npm 和 git 現在不行",
+        "paused": "暫停中，現在用不到",
+        "closed": "現在沒有開放，用不到"
+      },
+      "notice": {
+        "moved": "換資料夾之前，先等這個專案裡進行中的回覆和背景指令結束：已經在跑的指令還碰得到舊資料夾。換了之後：檔案不會搬過去，新的動作只會碰新的資料夾；「不用再問的事」和你之前說過的放行都不再算，換回來也不會恢復；在專用空間裡，新資料夾上次留下的工具暫存（HOME）會清掉。",
+        "to_computer": "Touka 裡的檔案不會搬過去，也不會刪；但改完之後這裡看不到也下載不了，改回來才拿得到。靈魂在這個專案裡不能再用容器的指令，正在跑的會停。「不用再問的事」和離開許可會作廢，改回來也不會恢復。",
+        "download_first": "要留一份的話，現在先下載（只有 git 追蹤的檔案；檔案太多或太大時下載不了，按了才知道）。",
+        "cannot_download": "現在不能從這裡下載：{{why}}",
+        "copy_yourself": "要留一份的話，請自己從登記的位置「{{root}}」複製。",
+        "copy_from_docker": "檔案在 Docker 的專用空間裡，檔案總管看不到。要留一份的話，照 README_QUICKSTART 的「專用空間」一節用 docker compose cp 拿出來。",
+        "leaving_unknown": "現在查不出能不能下載、有沒有靈魂的形象放在這個專案裡。關掉再按一次編輯會重查。",
+        "avatar": "「{{souls}}」的形象檔案放在這個專案裡：改完之後讀不到，形象會不見；改回原本的位置才會恢復。",
+        "to_touka": "電腦上的檔案不會搬過來，也不會刪。「不用再問的事」和離開許可會作廢，改回來也不會恢復。",
+        "stops": "靈魂在拿掉的資料夾裡跑的程式會停；那個資料夾另外有選給它用的，不會停。",
+        "none_left": "全部拿掉之後，要重新選資料夾才能用，不會變回 Touka 裡。"
+      },
+      "helper": {
+        "not_admin": "你現在不是管理員，看不到電腦上的資料夾現在能不能用。",
+        "not_paired": "還沒有配對小幫手，電腦上的資料夾用不到。請到設定的「本機小幫手」配對。"
+      },
+      "card": {
+        "theirs": "在專案主人的電腦上",
+        "nobodys": "不知道資料夾在哪裡，請到「專案管理」編輯這個專案，重新填",
+        "unread": "現在讀不到選了哪些資料夾",
+        "none": "在你的電腦上，但還沒選資料夾，請到「專案管理」編輯這個專案來選"
+      },
+      "no_chat": {
+        "theirs": "只有專案主人能用它開對話。",
+        "nobodys": "填好資料夾才能用它開對話。"
+      },
+      "lacks": {
+        "apart": "群聊和無痕對話用不到電腦上的資料夾",
+        "files_tool": "「{{soul}}」的能力沒有勾 local_files，用不到電腦上的檔案：靈魂核心 → 編輯靈魂 → 能力。",
+        "program_tool": "「{{soul}}」的能力沒有勾 local_terminal，不能在電腦上跑程式：靈魂核心 → 編輯靈魂 → 能力。",
+        "shared": "「{{soul}}」還有別的擁有者，不能用你的電腦。",
+        "lease_stuck": "租約現在不能用（暫停中，或看不到狀態），原因在設定的「本機小幫手」。",
+        "lease": "要跑程式，請先開租約：在右下角小幫手圖示按右鍵選「開始租約」。"
+      },
+      "open_settings": "打開「本機小幫手」設定（新分頁）",
+      "no_mention": "這個專案的檔案在電腦上，不能用 @ 帶進來。直接寫檔名，請靈魂自己去看。",
+      "no_mention_apart": "這個專案的檔案在電腦上，不能用 @ 帶進來；群聊和無痕對話的靈魂也用不到。",
+      "not_attached": "沒有附上：{{files}}。",
+      "menu_yours": "會用得到電腦上的資料夾",
+      "no_avatar": "形象的檔案要放在 Touka 裡的專案",
+      "moved_out": "已經移出。靈魂在那個專案的資料夾裡跑的程式會停；資料夾另外有選給這個靈魂、或新的專案也有選的，不會停。",
+      "refused": {
+        "project_has_no_owner": "不能把對話放進這個專案：它沒有記主人，也不知道資料夾在哪裡。",
+        "not_your_project": "不能把對話放進這個專案：資料夾在別人的電腦上，只有專案主人能用。",
+        "conversation_has_no_owner": "這段對話沒有記主人（很早以前開的，或 Touka 自己開的），不能放進電腦上的專案；請在專案裡開新對話。",
+        "not_your_conversation": "這段對話是別人的，不能放進電腦上的專案。",
+        "unlinked": "已改成一般對話。"
+      },
+      "delete_confirm": "確定要刪除此專案連結嗎？電腦上的檔案不會刪。靈魂因為這個專案才用得到資料夾的，在裡面跑的程式會停。",
+      "left": {
+        "still": "處理「{{name}}」之後，電腦上還有 {{n}} 個程式沒確認停下來，",
+        "unseen": "處理「{{name}}」之後，看不到電腦上的程式停了沒，",
+        "admin": "請到設定的「本機小幫手」看程式清單。",
+        "other": "請在你的電腦上打開小幫手主視窗，從那裡看、從那裡停。",
+        "owner": "請專案主人在他的電腦上打開小幫手主視窗，從那裡看、從那裡停。"
+      },
+      "reasons": {
+        "folder_required": "要選一個資料夾。",
+        "outside_workspace": "這個帳號只能用「Touka 的專案根目錄」裡面的位置，請換一個路徑。",
+        "not_your_project": "只有專案主人能把資料夾放到電腦上，或改電腦上的。",
+        "project_has_no_owner": "這個專案是很早以前建的，沒有記主人，不能放到電腦上；請新增一個專案。",
+        "folders_unknown": "現在看不到小幫手開放了哪些資料夾，請確認它開著，等一下再存。",
+        "left_for_computer": "有一個改到電腦上的專案原本放在這裡；把那個專案改到別處或刪掉，才能用這個資料夾。",
+        "place_unknown": "現在讀不到這個專案的資料夾在哪裡，所以還不能改，請稍後再試。"
+      },
+      "codes": {
+        "LOCAL_HELPER_FOLDER_NOT_LISTED": "有一個資料夾現在沒有開放，請重新勾選。",
+        "LOCAL_HELPER_NOT_PAIRED_HUMAN": "小幫手現在是和另一個人配對，這裡用不到你電腦上的資料夾，也不能加進專案。",
+        "PROJECT_PLACE_CHANGED": "這個專案的資料夾剛剛被改過，已經換成最新的，請看一次再存。",
+        "AUTH_STEP_UP_REQUIRED": "這個帳號打開了本人驗證，但網頁還沒有驗證視窗，所以現在做不了這個動作。"
       }
     },
     "review_grants": {
@@ -3077,7 +3189,6 @@
     "project_sidebar_view": {
       "no_project_linked": "目前的對話尚未關聯任何專案",
       "go_to_project_management": "請前往「專案管理」開啟或新增專案對話",
-      "loading": "讀取中...",
       "refresh_project_data": "重新整理專案資料",
       "file_tree_heading": "專案檔案樹 (預覽 4 層)",
       "empty_or_loading_directory": "空目錄或讀取中",
@@ -3092,7 +3203,7 @@
     },
     "workspace_settings": {
       "host_path_updated": "主機路徑設定已更新",
-      "section_title": "工作區設定 (Workspace Root)",
+      "section_title": "Touka 的專案根目錄",
       "host_absolute_path_label": "主機絕對路徑 (例如 D:/Projects)",
       "host_path_placeholder": "請輸入主機路徑...",
       "save_host_path_aria": "儲存主機路徑",
@@ -3590,6 +3701,7 @@
     "untracked_not_listed": "忽略規則太多，新檔不列",
     "truncated": "只列前 {{count}} 個檔",
     "push_to_main": "注意：在終端不帶參數 git push 可能會推到 main 或 master（這個 repo 的設定，或這個分支的上游是 main）",
+    "on_computer": "在電腦上",
     "push_unknown": "看不出不帶參數的 git push 會推到哪裡",
     "run_warning": "在這個資料夾自己打 git 指令時，git 會照 repo 裡的設定執行程式（靈魂改得到）；推送前先檢查，或用乾淨的 clone。",
     "label_separator": "，",

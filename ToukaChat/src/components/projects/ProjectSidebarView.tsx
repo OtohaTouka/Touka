@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { 
     Folder,
     FileText,
@@ -25,9 +25,16 @@ import WorkspaceSettings from './WorkspaceSettings';
 import ProjectReviewerRules from './ProjectReviewerRules';
 import ProjectReviewGrants from './ProjectReviewGrants';
 import GitPanel from './GitPanel';
+import { ProjectComputerPanel } from './ProjectComputerPanel';
 
-import { useProjects, ProjectOverview, FileNode } from '@/hooks/useProjects';
+import { useProjects, Project, ProjectOverview, FileNode } from '@/hooks/useProjects';
 import { useProjects as useProjectList } from '@/lib/providers/ProjectProvider';
+
+/** 專案的資料夾在哪裡，濃縮成一串：換位置、換電腦上的資料夾都會變；清單還沒讀到時沒有。 */
+function placeKey(project: Project | undefined): string | undefined {
+    if (!project) return undefined;
+    return [project.root_path, project.on_computer, ...(project.computer_folders ?? []).map((one) => one.key)].join('|');
+}
 
 /** 這個專案的資料夾被改過幾次（清單第一次讀到、換成別的專案都不算）：改了就重讀檔案樹、git 與授權。 */
 function useFolderChanges(projectId: string | null | undefined, rootPath: string | undefined): number {
@@ -39,13 +46,14 @@ function useFolderChanges(projectId: string | null | undefined, rootPath: string
     return seen.changes;
 }
 
-export default function ProjectSidebarView() {
+export default function ProjectSidebarView({ isOpen }: { isOpen: boolean }) {
     const { t } = useTranslation();
     const { sessions: allSessions } = useSessionList();
     const { activeSessionId, handleSwitchSession } = useChat();
     const { statusOf } = useSessionActivity();
     const { fetchProjectOverview, fetchProjectFiles } = useProjects();
-    const [overview, setOverview] = useState<ProjectOverview | null>(null);
+    const [loaded, setLoaded] = useState<{ id: string; overview: ProjectOverview | null }>();
+    const asked = useRef(0);
     const [fileTree, setFileTree] = useState<FileNode[]>([]);
     const [isLoading, setIsLoading] = useState(false);
     const [refreshes, setRefreshes] = useState(0);
@@ -53,10 +61,14 @@ export default function ProjectSidebarView() {
     // Get current project_id from active session
     const activeSession = allSessions.find(s => s.id === activeSessionId);
     const projectId = activeSession?.project_id;
+    const here = loaded?.id === projectId ? loaded : undefined; // 換了專案就不用上一個的，讀不到也一樣
+    const overview = here?.overview;
     // 名稱與路徑讀共用的清單：在專案頁改了，這裡馬上跟著變
     const { projects, refreshProjects } = useProjectList();
     const listed = projects.find(p => p.id === projectId);
-    const folderChanges = useFolderChanges(projectId, listed?.root_path);
+    const known = listed ?? overview?.project;
+    const folderChanges = useFolderChanges(projectId, placeKey(listed));
+    const onComputer = listed?.on_computer === true; // Touka 碰不到它的檔案：不讀檔案樹、git（ADR-0378）
     // Sessions other than the active one (the empty list must trigger a fallback —
     // `[].map() || <p>` never fired because an empty array is truthy).
     const otherSessions = overview?.sessions.filter(s => s.id !== activeSessionId).slice(0, 5) ?? [];
@@ -64,29 +76,24 @@ export default function ProjectSidebarView() {
     const fetchData = useCallback(async () => {
         if (!projectId) return;
         setIsLoading(true);
-        
+        const turn = ++asked.current;
         try {
             const [ovData, treeData] = await Promise.all([
                 fetchProjectOverview(projectId),
-                fetchProjectFiles(projectId)
+                onComputer ? [] : fetchProjectFiles(projectId)
             ]);
 
-            if (ovData) setOverview(ovData);
+            if (turn !== asked.current) return; // 比較晚問的才算
+            setLoaded(before => ({ id: projectId, overview: ovData ?? (before?.id === projectId ? before.overview : null) }));
             setFileTree(treeData);
         } finally {
             setIsLoading(false);
         }
-    }, [projectId, fetchProjectOverview, fetchProjectFiles]);
-
+    }, [projectId, onComputer, fetchProjectOverview, fetchProjectFiles]);
 
     useEffect(() => {
-        if (projectId) {
-            fetchData();
-        } else {
-            setOverview(null);
-            setFileTree([]);
-        }
-    }, [projectId, fetchData, folderChanges]);
+        void fetchData();
+    }, [fetchData, folderChanges]);
 
     return (
         <div className="flex flex-col h-full shrink-0">
@@ -97,7 +104,7 @@ export default function ProjectSidebarView() {
                         <p className="text-sm font-medium text-foreground">{t('projects.project_sidebar_view.no_project_linked')}</p>
                         <p className="text-xs mt-2 text-muted-foreground">{t('projects.project_sidebar_view.go_to_project_management')}</p>
                     </div>
-                ) : (isLoading && !overview) ? (
+                ) : !here ? (
                     <div className="flex items-center justify-center h-48">
                         <RefreshCw className="w-6 h-6 animate-spin text-primary" />
                     </div>
@@ -106,8 +113,8 @@ export default function ProjectSidebarView() {
                         {/* Header */}
                         <div className="flex flex-col gap-1.5">
                             <div className="flex items-center justify-between">
-                                <h3 className="font-bold text-base text-foreground truncate">
-                                    {listed?.name || overview?.project.name || t('projects.project_sidebar_view.loading')}
+                                <h3 className={cn("font-bold text-base text-foreground", known && "truncate")}>
+                                    {known?.name ?? t('projects.place.gone')}
                                 </h3>
                                 <Button
                                     variant="ghost"
@@ -120,13 +127,17 @@ export default function ProjectSidebarView() {
                                     <RefreshCw className={cn("w-4 h-4", isLoading && "animate-spin")} />
                                 </Button>
                             </div>
-                            <div className="flex items-center gap-1.5 text-xs text-muted-foreground font-mono bg-muted/50 p-1.5 rounded-md">
-                                <HardDrive className="w-3 h-3 shrink-0" />
-                                <span className="truncate">{listed?.root_path ?? overview?.project.root_path}</span>
-                            </div>
+                            {onComputer ? (
+                                <ProjectComputerPanel project={listed} session={activeSession} isOpen={isOpen} />
+                            ) : known?.root_path && (
+                                <div className="flex items-center gap-1.5 text-xs text-muted-foreground font-mono bg-muted/50 p-1.5 rounded-md">
+                                    <HardDrive className="w-3 h-3 shrink-0" />
+                                    <span className="truncate">{known.root_path}</span>
+                                </div>
+                            )}
                         </div>
 
-                        <GitPanel key={`${projectId}-${folderChanges}`} projectId={projectId} />
+                        {!onComputer && <><GitPanel key={`${projectId}-${folderChanges}`} projectId={projectId} />
 
                         {/* File Tree */}
                         <div className="flex flex-col gap-2">
@@ -144,6 +155,8 @@ export default function ProjectSidebarView() {
                                 )}
                             </div>
                         </div>
+
+                        </>}
 
                         {/* Collaborators (Models) */}
                         <div className="flex flex-col gap-2">
@@ -204,7 +217,7 @@ export default function ProjectSidebarView() {
                         </div>
                         
                         {/* Audit Log Hint */}
-                        {overview?.recent_audits && overview.recent_audits.length > 0 && (
+                        {!onComputer && overview?.recent_audits && overview.recent_audits.length > 0 && (
                             <div className="flex flex-col gap-2">
                                 <div className="flex items-center gap-2 mb-1">
                                     <Activity className="w-4 h-4 text-primary" />
@@ -221,8 +234,8 @@ export default function ProjectSidebarView() {
                             </div>
                         )}
 
-                        <ProjectReviewGrants key={`grants-${projectId}`} projectId={projectId} refresh={refreshes + folderChanges} />
-                        <ProjectReviewerRules key={`rules-${projectId}`} projectId={projectId} />
+                        {!onComputer && <ProjectReviewGrants key={`grants-${projectId}`} projectId={projectId} refresh={refreshes + folderChanges} />}
+                        <ProjectReviewerRules key={`rules-${projectId}`} projectId={projectId} canImport={!onComputer} />
                     </div>
                 )}
             </div>
