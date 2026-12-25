@@ -1,13 +1,13 @@
 /**
  * ADR-0318：上一輪沒做完的記號。被使用者停止（generationStopped）或出錯（generationFailed）的
  * 那則 AI 回覆，組下一輪的 API 訊息時在 content 最前面加一行；角色仍是 assistant、回合數不變。
- * ADR-0322：SNS 回覆送不出去（deliveryFailed）的再加一行「沒有送到」，排在停止／出錯之後。
+ * ADR-0322：SNS 回覆送不出去（deliveryFailed）的再加一行「沒有完整送到」，排在停止／出錯之後。
  * 給模型看的固定文字（不是畫面文字，不走 i18n）；後端 utils/interjection_notes.py 同名常數
  * 要一起改（跨端一致性測試以純文字比對）。
  */
 export const TURN_STOPPED_NOTE = '〔本回合被使用者停止，沒有做完〕';
 export const TURN_FAILED_NOTE = '〔本回合出錯，沒有完成〕';
-export const TURN_UNDELIVERED_NOTE_TEMPLATE = '〔這則回覆沒有送到 {platform}〕';
+export const TURN_UNDELIVERED_NOTE_TEMPLATE = '〔這則回覆沒有完整送到 {platform}〕';
 export const DELIVERY_PLATFORM_NAMES: Record<string, string> = { discord: 'Discord', telegram: 'Telegram' };
 export const OTHER_PLATFORM_NAME = '外部平台';
 

@@ -509,8 +509,15 @@ tests/
 | `unit/test_session_scope_storage_security.py` | append/upsert/CAS 交易內歸屬閘、匿名／外靈魂拒寫、UI 兩側授權與空草稿／非空換綁、家欄忽略、set_home 原子性、壞家／多家／退休家不定位或注入、保留 ID、競爭建立與損壞樹。 |
 | `unit/test_session_scope_provenance_security.py` | 受管 INSERT=1、舊 schema migration=0 且冪等、換綁降級與不提升、偽造 marker／未來時間無效、公開投影隱藏及 revision、同靈魂／set_home 保留。 |
 | `unit/test_heartbeat_session_scope_security.py` | 喚醒與排程執行的歸屬、independent 欄位 presence、每靈魂預設、保留 ID／家 ID 碰撞、retrigger、HTTP 403 固定碼、模型前與最後保存重驗（ADR-0323 起一個脈衝只存一次）、背景失敗不追加或剪裁；忙時略過而別人的無痕不算忙、SNS 寫進家之後長回合照樣存得進去、「上次未完成」等重跑真的開始才拿掉（ADR-0372）。 |
-| `unit/test_sns_session_scope_security.py` | 每靈魂頻道與座標編碼、同擁有者 retarget／跨擁有者拒絕、群聊不存單靈魂、壞家不 fallback、送出前重驗歸屬（改歸別的靈魂或串流期間被刪掉都不送、不重建，ADR-0322 PR 2a）、真 Monitor 下目標靈魂與 session 固定、pipeline 不帶身分。 |
+| `unit/test_sns_session_scope_security.py` | 每靈魂頻道與座標編碼、同擁有者 retarget、寫到別人的靈魂時由機器人自己的靈魂回答（2026-12-25 刻意改變，原本整則拒絕）、群聊不存單靈魂、壞家不 fallback、送出前重驗歸屬（改歸別的靈魂或串流期間被刪掉都不送、不重建，ADR-0322 PR 2a）、真 Monitor 下目標靈魂與 session 固定、pipeline 不帶身分。 |
 | `unit/test_session_scope_dispatch_security.py` | 人類串流准入與 marker、非人類／execution mismatch／無新靈魂權／舊 revision 拒絕、生成失敗／no_text／再換靈魂不恢復標記、舊 dispatcher、兩種工具競態與刪除不重建、剪裁前閘；無痕不能指到別人的對話（ADR-0372）；別人的對話在入口就拒絕，跳過入口時後面那幾道仍各自會擋（ADR-0377）。 |
+| `unit/test_sns_address_rules.py` | 大審查第 6 批（ADR-0327）：外人訊息裡什麼算點名（信箱、網址、`<@編號>`、`@everyone`、不在白名單的不算；同一個靈魂只算第一次，其他的 `@` 換成全形）、找名字前拿掉信箱與網址、名字的前後邊界、寫壞的註冊表誰都沒叫到、很長的輸入不會變慢 |
+| `unit/test_sns_turns.py` | 第 6 批：真 SQLite 下由誰回答、存進哪裡，認不出來時由自己的靈魂回答；全新頻道同時來五則都有回覆而且問答成對；哪些要等、哪些不用等；等的時候機器人停用、換主人或靈魂不見就拒絕；取消、失敗、等太久都不會卡住後面的；一個人連發時別人只等一則，自己等太久的不接；一台機器人同時最多回四則：滿了照順序等、不丟，重新載入後共用同一份，做完、失敗、取消都還名額，等對話的不佔名額，拿到名額時再查一次；Telegram 等再久都照順序；排隊中的算工作、正在送的只算一則；指令記號從收到時起算；接真的 Telegram 套件（假的伺服器，不連網）：一個人連發時別人一樣只等一則，十個聊天室同時來時一次回四則，存設定時正在寫的送得到、排隊的會被告知 |
+| `unit/test_sns_bot_loops_security.py` ⭐ | 第 6 批：兩台、三台機器人互相提到只回人那一次；長回覆與錯誤句都不會叫醒別的機器人；Discord 自動貼文不回；Telegram 的匿名管理員與頻道身分照樣回，自動轉進討論群的頻道貼文不回 |
+| `unit/test_sns_split.py` | 第 6 批：太長的切在換行、空白或硬切，表情不會切成兩半，最多 10 段、省略時寫明，隨機文字不掉字；兩種寫法是不是同一個靈魂 |
+| `unit/test_sns_own_bot_security.py` ⭐ | 第 6 批：靈魂只從自己的機器人發訊息、別人的一次都沒用到；自己的有好幾台時一段都沒送出才換下一台；送到一半機器人改給別人時剩下的不送；太長被省略時會說；沒有身分、參數不對、送一半各回哪一種錯誤；金鑰不進紀錄與結果 |
+| `unit/test_sns_delivery.py` | 第 6 批：長回覆照順序到；只到一部分或後面省略都不算成功；存設定時正在寫的 Telegram 回覆照樣送完；Telegram 要求等一下時等一次；兩則長訊息不穿插 |
+| `unit/test_sns_bot_start.py` | 第 6 批：金鑰開頭相同的都啟動、整把相同的第二台不啟動並寫明；幾乎同時存兩次設定時只啟動一次、不誤報；寫壞的一筆或一個平台不影響其他；連不上會再試（間隔換成 0，不真的等），設定錯的不再試；等著再試或卡在啟動時停得下來 |
 | `support/session_scope.py` | 沙盒 DB、合成靈魂與人類擁有關係、原列比對；不替換儲存實作、不含獨立測試。 |
 
 既有回歸檔的調整原因如下，未減少安全斷言：
@@ -524,7 +531,7 @@ tests/
 | `unit/test_session_binding_security.py` | 退休 SNS 列只由沙盒 SQL 模擬舊資料；正常 SNS 改用受管每靈魂頻道並驗保存回覆。 |
 | `unit/test_session_owner_attribution.py` | 既有代理對話 seed／update 明帶相同 agent identity，驗 owner 不被後寫者改動，不再藉匿名寫入建立測試前提。 |
 | `unit/test_session_persistence_ordering.py` | 家對話經 set_home 建立，剪裁用綁定靈魂，保留 stale revision、公開 null 與 rich-save 競態斷言。 |
-| `unit/test_sns_channel_history.py` | **ADR-0319 PR 4・SNS 頻道歷史**：最近 24 小時、最多 10 則、token 上限留最新的；沒有時間與 system 的節點不帶；從外人那則開始、相鄰外人訊息合併、沒回覆的註明在界線裡；助理只帶簡短工具紀錄；出錯與沒有送到的記號（ADR-0322）；界線、中和與每則標時間；主線只在 SNS 獨立頻道加、放在這一輪前面、家模式不重複 |
+| `unit/test_sns_channel_history.py` | **ADR-0319 PR 4・SNS 頻道歷史**：最近 24 小時、最多 10 則、token 上限留最新的；沒有時間與 system 的節點不帶；從外人那則開始、相鄰外人訊息合併、沒回覆的註明在界線裡；助理只帶簡短工具紀錄；出錯與沒有完整送到的記號（ADR-0322）；界線、中和與每則標時間；主線只在 SNS 獨立頻道加、放在這一輪前面、家模式不重複 |
 | `unit/test_sns_gateway.py` | 替身提供正式靈魂與同擁有者關係、嚴格家快照及成功 append，頻道 ID 期望改為每靈魂完整座標雜湊；被 UserPromptSubmit hook 擋下的外人訊息不寫進對話、不回覆也不往外丟錯（家對話與獨立對話）、其他錯誤照舊寫、外人訊息寫好才讀回覆（寫不進去就不讀）、家對話模式在 pipeline 之後才寫（家對話不重複）（ADR-0292）。 |
 
 其餘受快照／條件提交影響的回歸檔，測試數量不變，逐檔分類如下：
@@ -628,7 +635,7 @@ tests/
 | `test_reviewer_cost.py` | **ADR-0342 PR C・審查員花費**：審查員帶回每次的 token 與花費（含沒給出可用判決的那次、專案規則檢查）；執行器每回合加總送 `review_usage`（累計值、新的一輪從零、沒送審不送、同一輪同時送審）；不改 `token_usage`、執行器不再記帳；子代理與心跳的每個脈衝從零開始；Claude 原生出口也送；同一個 ctx 同時記兩次用量，讀、加、存回之間不讓出（ADR-0354 後直接測記帳函式） |
 | `test_sns_notice_leak_security.py` | **ADR-0322 PR 2b**：真的 `react_core` 迴圈接真的 SNS，工具出例外時外送的只有模型的文字、存下的小提示已消毒（SECURITY.md） |
 | `test_approval_wording.py` ⭐ | **ADR-0318 PR 4・核准的說法**：人按的、審查員放行的各寫一行，沒經過核准的不寫，解算的人不寫出來；JSON 結果加 `approval` 鍵；審查員轉人的理由核准與拒絕都交給模型、單行、中和、有上限；取消、拒絕、逾時說法不同；找不到待審算取消；這一輪被停止時待審的卡收成已取消 |
-| `test_previous_turn_marks.py` ⭐ | **ADR-0318 PR 3・上一輪沒做完的記號**：和前端 `turnNotes.ts` 純文字比對相同；停止與出錯都加、停止優先、只認 `true`；在插話標註之前；空回覆加了記號不再被合併；回合數不變；家原文帶記號；SNS「沒有送到」記號與平台名稱和前端一致、排在出錯之後（ADR-0322） |
+| `test_previous_turn_marks.py` ⭐ | **ADR-0318 PR 3・上一輪沒做完的記號**：和前端 `turnNotes.ts` 純文字比對相同；停止與出錯都加、停止優先、只認 `true`；在插話標註之前；空回覆加了記號不再被合併；回合數不變；家原文帶記號；SNS「沒有完整送到」記號與平台名稱和前端一致、排在出錯之後（ADR-0322） |
 | `test_interjection_notes.py` ⭐ | **ADR-0249 第 4a 段・伺服器端重組標註**：範本與前端 `INTERJECTION_NOTE_TEMPLATE` 純文字比對相同；照步數排、只取已送達有文字的；只改助理節點、不改原節點；回合數不變；心跳脈衝訊息、主線帶的家原文（`home_messages_of`）、摘要輸入都帶標註 |
 | `test_c4_c5_c6_c7_security.py` | C4/C5/C6/C7：路徑穿越、Shell metachar 注入（升級成 CONFIRM 的日誌不含指令的任何片段，禁令 23 同類）、演化工具名稱只經 MCP 協定傳遞、不進程式碼或 argv、Webhook 驗簽框架 |
 | `test_subagent_result_forgery_security.py` ⭐ | （ADR-0324）子代理結果不能被主代理偽造：個人空間舊位置的假結果不被採用（憑證發過照舊等真結果、沒發過回憑證不明、真結果照樣拿到）；結果存在不屬於任何代理人資料夾的系統暫存、檔名不含憑證、別的代理人讀不到、編號大小寫不影響；7 天清理在存、讀與啟動時跑、只清頂層，資料夾不存在時不建，啟動時清理失敗不影響啟動；重置保留清單與匯出的不含清單都列出它 |
@@ -644,7 +651,7 @@ tests/
 | `test_task_list_view.py` ⭐ | （ADR-0343 PR 3）任務清單推到畫面：精簡版與完整版的欄位白名單（沒有 `metadata`、`evidence_digest`、`reviewer_id`；`artifact_ref` 與 `artifact_refs` 分開）、舊內容超過上限截短、畫面上限和存檔上限相同、畫面合約只匯入 pydantic；事件就是精簡版、登記在 `TRANSPORT_MODELS`、名字不撞、`openapi.json` 與 `api.ts` 有型別；寫入動作與帶結論的 `finalize` 各送一次、只讀與沒寫入的不送（互審也不送）、只有串流請求（不是子代理、排程叫醒、外部派工）、有對話、不是 DispatchAgent 那張才送、送失敗不影響工具結果；`get_board` 每步一行、中和區塊標籤；發請求的人要能用這段對話。 |
 | `test_task_list_endpoint_security.py` ⭐ | （ADR-0343 PR 3）讀取入口 `GET /v1/ui/sessions/{session_id}/task-list`：別人的對話 403、admin 與代理自己的對話、不存在與沒有清單回 `null`、`ToukaSoul<名字>` 正規化、群聊與外部派工的對話回 `null`（真的有那張也一樣）、沒人認得的標籤回 `null` 不建鎖、超過 128 字的編號回 `null`、標頭不能換成別的靈魂、沒登入被擋、清單檔讀不懂回 `null` 且不覆蓋、路上有連結回 `null`、資料庫讀不到回固定錯誤、系統錯誤回固定 500 不帶細節、路由有回應模型；舊入口 `/v1/ui/mission` 兩條路徑都沒有路由（PR 4）。 |
 | `test_mission_board_lifecycle.py` | （ADR-0325）看板跟著代理人走：刪除靈魂與自訂模型、同名與只差大小寫的舊模型（刪除與改名）、改名搬看板與失敗回滾、建立時清殘留看板（所有拒絕檢查之後）、別的身分有看板時 409、判斷讀不到時不建立（含 users.json 壞掉）、重置、備份與還原、個人資料匯出。 |
-| `test_sns_reach_security.py` ⭐ | （ADR-0327）SNS 外人只叫得到機器人擁有者的靈魂：Telegram 只剩 `/start`、試著 `/switch` 後訊息仍交給綁的靈魂；`sns_may_reach` 的各種情況；真的閘道接真的群聊分發器：別的擁有者的靈魂、整句拒絕、同一位擁有者照常、`ToukaSoul` 前綴、沒有或兩位擁有者、沿用的名單、讀不到使用者清單、沒有身分也沒有 `sns_soul`；閘道只在換目標時讀使用者清單 |
+| `test_sns_reach_security.py` ⭐ | （ADR-0327）SNS 外人只叫得到機器人擁有者的靈魂：Telegram 只剩 `/start`、試著 `/switch` 後訊息仍交給綁的靈魂；`sns_may_reach` 的各種情況；真的閘道接真的群聊分發器：別的擁有者的靈魂、整句拒絕、同一位擁有者照常、`ToukaSoul` 前綴、沒有或兩位擁有者、沿用的名單、讀不到使用者清單、沒有身分也沒有 `sns_soul`；閘道只在換目標時讀使用者清單（排隊前後各一次） |
 | `test_samename_takeover_security.py` ⭐ | （ADR-0326 PR 1）刪掉的靈魂留下的東西不給同名的新靈魂：用真的 ToukaHeartbeat app（ASGI，不連網路），刪除與兩條建立路徑的排程、身分設定、統計；拒絕在清除之前（兩條建立路徑）；名字有人用時不清（模型清單停用、離線的也算）；刪除時統計與鎖外清排程失敗都不擋（含意料外的例外）、15 秒上限；轉換資料夾也擋人類同名；身分對照從磁碟重讀、立刻生效、兩個寫入交錯不互蓋；排程逐筆刪的版本衝突與次數上限；用編輯建立的兩道撞名檢查；自訂模型聊天身分仍是人類。 |
 | `test_samename_archive_security.py` ⭐ | （ADR-0328，同名接手 PR 3b）刪掉的靈魂留下的封存與個人空間不給同名的新靈魂：真的靈魂路由與 conftest 沙盒，殘留直接寫進 data 根；建立時封存搬到 `data/retired`（內容原樣、新封存是空的）、個人空間補刪（根是連結只刪連結）、搬不走或刪不掉不建立、名字有人用不動、用編輯建立也做；搬移本身：data 路徑有連結、只改名不複製、名字太長用雜湊、撞名與上限、連結拒絕（整個 `legacy` 是管理員的連結時照常）、受保護路徑（整個資料夾連到別處時另一端也算）；備份與還原收 `retired` |
 | `test_samename_sessions_security.py` ⭐ | （ADR-0326 PR 3a）刪掉的代理人的舊對話不給同名的新代理人：真的靈魂與自訂模型路由、真的對話資料庫，殘留直接寫進資料庫；新擁有者在清單、讀取、刪除、GDPR 匯出、舊專案都碰不到，原本的人類照樣看得到；殘留的家、頻道（刪掉、新頻道會回報、舊版本號寫不進新頻道）、回報位置刪掉與前情失效、舊家不再唯讀；兩種寫法；交易全有或全無；刪除靈魂在鎖內取消註冊之後、失敗不擋刪除；四條建立／改名路徑、名字有人用不動、失敗不建立；人類接著聊的改綁規則 |
@@ -656,7 +663,7 @@ tests/
 | `test_h3_h4_security.py` | H3/H4：記憶內容 Prompt Injection 偵測、沙箱環境變數強化 |
 | `test_h5_m6_security.py` | H5/M6：Heartbeat Token 隨機生成與持久化 |
 | `test_m1_m4_security.py` | M1/M4：CSRF Origin 驗證、MCP config Pydantic 欄位驗證 |
-| `test_m2_m3_security.py` | M2/M3：審核佇列上限 50、SNS regex 有界量詞防 ReDoS |
+| `test_m2_m3_security.py` | M2/M3：審核佇列上限 50、SNS 別名比對（`utils/sns_address.py` 的 `MENTION`）有界量詞防 ReDoS |
 | `test_batch1_security.py` | H5殘留 / N1/N2/N3：Heartbeat config 殘留清理、connections 端點驗證、MCP hub install 驗證 |
 | `test_batch2_security.py` | N4/N5/N6：`users.json` threading.Lock 原子寫入、terminal asyncio.Lock、NPM package name 嚴格正則 |
 | `test_batch3_security.py` | N7/N8/N9/N10/N11：錯誤消毒防憑證洩漏、`follow_redirects=False`、project IDOR、user_service TOCTOU |
@@ -812,7 +819,7 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_env_provider_url_security.py` ⭐ | ADR-0151 修訂：設定頁換廠商網址沒有同時給新金鑰就整筆拒絕、`.env` 不變；只收名單上的鍵；網址寫成變數、檔案裡留著金鑰或網址的舊行、來自系統環境變數或先讀到的另一個 `.env` 都算；收下的設定重開後一定是新金鑰配新網址；新金鑰等重開才開始用；空白的網址等於沒寫，寫成變數沒有值的不算 |
 | `test_openai_relay_destination_security.py` ⭐ | ADR-0248 修訂：設了 OpenAI 中轉站，模型清單、金鑰測試、健康檢查與對話都只送中轉站；走 Responses 的模型改用 Chat 格式；中轉站查不到清單回「無法確認」不說金鑰無效；官方網址照舊 |
 | `test_error_detail_no_exception_text_security.py` ⭐ | 禁令 23：掃整個 `ToukaProxy/src`，`except` 裡丟出的錯誤不能帶例外原文（先存進變數再帶也抓得到；名單只收自己寫的固定說明；直接回傳的掃不到）；機器人設定、群聊白名單、聊天請求、系統紀錄、整輪計分實際出錯時，回應沒有原文、紀錄檔有 |
-| `test_log_credentials_security.py` ⭐ | 禁令 23：Telegram 金鑰設錯時紀錄裡沒有那把金鑰、看得出是哪個靈魂的；MCP 網址的帳號密碼不進紀錄；安裝技能後沒啟動成功時，回給模型與紀錄的都只有例外的類型 |
+| `test_log_credentials_security.py` ⭐ | 禁令 23：Telegram 金鑰設錯或連不上時（連不上會自己再試）紀錄裡沒有那把金鑰、看得出是哪個靈魂的；MCP 網址的帳號密碼不進紀錄；安裝技能後沒啟動成功時，回給模型與紀錄的都只有例外的類型 |
 | `test_connections_key_destination_security.py` ⭐ | ADR-0361 決定 14 修訂：連線換了網址又沒重填金鑰就拒絕存檔並一次列出名稱，檔案不變；沒有金鑰可用的照存並列出；別台裝置的 Proxy 網址不擋存檔（只有 id 是 proxy 的舊資料也算）；網址沒變、金鑰清掉了照存並列一次；只差寫法、改名稱、停用照舊 |
 | `test_mcp_secret_destination_security.py` ⭐ | ADR-0361 決定 14 修訂：MCP 換網址、連線方式、名稱（代理人另加程式、參數、環境變數、標頭）時金鑰要重填，設定檔與隔離紀錄都不變；新網址收不到舊金鑰（假傳輸層）；設定頁與錯誤訊息看不到金鑰，試著猜也看不出對錯；夾著圓點的值不會存進去；日常存檔照舊 |
 | `test_settings_snapshot_secrets_security.py` ⭐ | ADR-0112 D2 修訂：設定匯出檔的各個位置都沒有金鑰、一台寫壞不擋整份；同一台電腦匯出再匯入不變；會讓金鑰換去處的那一筆維持本機並警告；沒有還原的環境變數列出名稱；換一台電腦仍是唯讀、缺的列在待補清單；舊版拒收新檔；明文匯出也有稽核，代打時記本人 |
@@ -1151,7 +1158,7 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_memory_tool_contracts.py` | （ADR-0228；ADR-0263 加 2 個：公開欄位 `include_history`、`content`，`operation` 列出 supersede、`content` 的描述分 save 與 manage_dups）：記憶工具公開 schema 的欄位與描述、`query` 回事實庫的正式 ID、`manage_dups` resolve 的公開 operation、`query` 的非預設篩選傳到兩個庫；ADR-0256 起語意結果要回查事實庫，替身補 `get_active_facts`，個數不變 |
 | `test_sns_gateway.py` | `SNSGatewayService`：預設 Agent 路由、`@alias` 覆蓋、Session ID 隔離、SSE chunk 聚合；R-2c：home／independent 兩種模式存檔與送出的外人訊息都帶 `【SNS 外部訊息】` 開頭、不算人類原意；開頭之後多一行平台與發言者（ADR-0322 PR 3） |
 | `test_model_error_text_security.py` | 模型回合失敗的文字：`RoundError` 建立時遮罩與限長、遮兩次不變；四家廠商走真回合比對送出的字串；SNS 單人外送固定文字、對話裡只存出錯旗標；群聊成員失敗時外送一次（SNS 固定文字、一般群聊已遮罩），下一位只看到出錯標記；心跳脈衝失敗與整個心跳出例外都只存出錯旗標，失敗句與錯誤原文不進對話（ADR-0322）；子代理都遮過 |
-| `test_group_soul_only.py` ⭐ | **ADR-0245**：群聊只限靈魂——白名單只認 ToukaSoul 區、別名解析到 agents_registry 的靈魂；指向原始模型或 regex 的別名被拒；registry 裡不是靈魂的成員不能被點名、白名單值不是靈魂時不退回比對別名本身；舊歷史裡解析不到的點名略過、最新一則仍嚴格驗證（R-2a）；舊 Native／Custom 項目略過並記警告、檔案不動（tmp 合成設定）；設定 API 只回、只收靈魂區；群聊派發與 SNS `@別名` 只到靈魂；hook 補充說明（`<hook_output>` 區塊）裡的 `@別名` 不算點名（ADR-0292）；這一句沒點名時沿用之前的點名，同一位只回答一次並標明沿用、舊標籤的別名經白名單解析（ADR-0322） |
+| `test_group_soul_only.py` ⭐ | **ADR-0245**：群聊只限靈魂——白名單只認 ToukaSoul 區、別名解析到 agents_registry 的靈魂；指向原始模型或 regex 的別名被拒；registry 裡不是靈魂的成員不能被點名、白名單值不是靈魂時不退回比對別名本身；舊歷史裡解析不到的點名略過、最新一則仍嚴格驗證（R-2a）；舊 Native／Custom 項目略過並記警告、檔案不動（tmp 合成設定）；設定 API 只回、只收靈魂區；群聊派發與 SNS `@別名` 只到靈魂，不在白名單的 `@名字` 不進群聊、由機器人自己的靈魂回答；hook 補充說明（`<hook_output>` 區塊）裡的 `@別名` 不算點名（ADR-0292）；這一句沒點名時沿用之前的點名，同一位只回答一次並標明沿用、舊標籤的別名經白名單解析（ADR-0322） |
 | `test_reply_failure_marks.py` | **ADR-0322 PR 2a**：心跳與 SNS 的失敗、送不出去——SNS 先送再存、送出前檢查歸屬、失敗時外送文字＋固定失敗文字而只存文字、零文字失敗也留節點、只有空白的回覆不送也不算沒送到、送不出去記 `deliveryFailed`、送出後存檔失敗只記 log；心跳脈衝失敗保留已寫的文字並在那一則加旗標（ADR-0323 起不再分段） |
 | `test_group_member_view.py` | **ADR-0322**：群聊每位成員看到的訊息——照分發器格式切段、自己的算 assistant、別人的包成群聊成員發言放到 user 那側、相鄰 user 合併（含圖片區塊）、這一輪說過的人、同一位連續被點兩次補接續發言、成員出錯的標記、多行插話與開頭像標籤的一般回覆、各處的假標記換掉（含工具結果區塊）、串流守門換掉偽造的成員標籤（跨片段、回覆開頭、名字夾看不見的字元、最長寫法） |
 | `test_home_sees_elsewhere.py` | **ADR-0323**：家知道去過哪——`group_turn`、`sns_turn` 會重複、SNS 主題一律雜湊；事件表讀回 24 小時內的次數；一般群聊每位說完的成員記一筆（失敗、無痕不算，沒有對話編號用固定字）；SNS 送到才記（單人在家模式不記、群聊照分發器的名單）；家裡多一行；子對話與心跳頻道寫出自己的編號 |
@@ -1784,6 +1791,7 @@ python scripts/guard_all.py
 | `e2e-real/mcp-recovery.spec.ts` ⭐ | ADR-0295 決定 15 實際驗證：假 MCP 斷在健康檢查、斷在工具呼叫中，產品都停在失聯（後端紀錄多一行斷線、狀態 error），測試端重新啟動後工具照常用、表單答案回到模型；釘住產品斷線不自動重連的現況 |
 | `e2e-real/session-save.spec.ts` ⭐ | ADR-0295 實際驗證：這一頁新建的對話點一下再送、切走再點回來再送、設家後下一則與改名、設家又取消、輪流換家後舊家再送、連續換兩次家（清單只剩最後一段是家）、回覆還在跑時設家或把家換走、收尾保存延後期間設家（都不跳提示，ADR-0301）、回覆後重新整理（存檔不變、沒有提示、下一則直接送出）、有工具步驟的回覆重新整理後完整、原頁沒存完整內容時重播補回、模型失敗恢復後重新整理、模型清單延後 2 秒時先按送出（提示還在載入、文字留著），清單回來再送才有回覆且模型只收到一次 |
 | `e2e-real/interrupted-turn.spec.ts` ⭐ | ADR-0364 實際驗證：直接存一段 Touka 重開時被打斷、已合併回來的對話（`generationFailed`＋`interrupted`），打開後跑到一半的步驟寫「結果不明」、等核准的寫「沒有執行」，工具組摘要照實寫、整組沒有轉圈或閃爍、沒有可以按的核准卡 |
+| `e2e-real/sns-not-fully-delivered.spec.ts` ⭐ | ADR-0322、ADR-0327 實際驗證：直接存一段後端標好的對話（不連 Discord），那一則下面寫「沒有完整送到 Discord」、對方可能看到多少、可以怎麼做；中文與英文各看一次 |
 | `e2e-real/busy-and-continue.spec.ts` ⭐ | ADR-0373 實際驗證：廠商忙線時看得到倒數、重新整理後接著數、等完就回答；倒數中按停止不再送；廠商要求等太久就停下、按「繼續」做完；回覆寫到輸出上限自動接著寫完、重新整理後還在 |
 | `e2e-real/turn-limits.spec.ts` ⭐ | ADR-0372 實際驗證：設定頁把一輪花費上限調到一步就到，做完那一步停下、原因與金額看得到、存檔有 `endedBy`，重新整理後還在，調回後按「繼續」做完；純文字接著寫 3 次仍到輸出上限有提示、重新整理後還在（會改全域設定，跑完還原） |
 | `e2e-real/stop-not-sent.spec.ts` ⭐ | ADR-0353 PR 7-0 實際驗證：停止沒送到後端時畫面說得出來、不會自己消失；「再停一次」真的停得掉；重新整理後接回那一輪、停止鈕還在，也停得掉 |

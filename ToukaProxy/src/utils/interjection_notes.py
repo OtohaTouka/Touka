@@ -6,7 +6,7 @@
 完全相同（跨端一致性測試以純文字比對）。純函式、不改傳入的節點。
 
 被使用者停止（``generationStopped``）或出錯（``generationFailed``）的那一則，最前面再加一行
-固定記號（ADR-0318）；SNS 送不出去（``deliveryFailed``，ADR-0322）的再加一行「沒有送到」。
+固定記號（ADR-0318）；SNS 送不出去（``deliveryFailed``，ADR-0322）的再加一行「沒有完整送到」。
 和前端 ``ToukaChat/src/lib/chat/turnNotes.ts`` 同名常數相同。
 """
 
@@ -22,7 +22,7 @@ INTERJECTION_NOTE_TEMPLATE = "〔本回合中使用者補充（第 {step} 步）
 TURN_STOPPED_NOTE = "〔本回合被使用者停止，沒有做完〕"
 TURN_FAILED_NOTE = "〔本回合出錯，沒有完成〕"
 # SNS 回覆送不出去（ADR-0322 PR 2）：平台只用固定名稱；前端同名常數要一起改
-TURN_UNDELIVERED_NOTE_TEMPLATE = "〔這則回覆沒有送到 {platform}〕"
+TURN_UNDELIVERED_NOTE_TEMPLATE = "〔這則回覆沒有完整送到 {platform}〕"
 DELIVERY_PLATFORM_NAMES = {"discord": "Discord", "telegram": "Telegram"}
 OTHER_PLATFORM_NAME = "外部平台"
 

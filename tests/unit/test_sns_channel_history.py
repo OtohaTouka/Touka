@@ -202,7 +202,7 @@ def test_failed_and_undelivered_replies_carry_their_marks():
     reply = history[1]["content"]
     assert TURN_FAILED_NOTE in reply
     assert TURN_UNDELIVERED_NOTE_TEMPLATE.replace("{platform}", "Discord") in reply
-    assert reply.index(TURN_FAILED_NOTE) < reply.index("〔這則回覆沒有送到")
+    assert reply.index(TURN_FAILED_NOTE) < reply.index("〔這則回覆沒有完整送到")
     assert "查到一半" in reply
 
 
