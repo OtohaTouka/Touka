@@ -11,13 +11,15 @@ import { clickChatInList, loginInBrowser, openChat, openSideMenu, sendMessage, s
 
 const SOUL = "YoloChainSoul";
 const SWITCH = "YOLO 可以把指令串在一起跑";
+/** 沒有執行器時卡片上的說法：Windows 是「未隔離」，Linux（CI）還有檔案隔離，是「隔離降級」。 */
+const NO_EXECUTOR = /^(未隔離|隔離降級)$/;
 /** 給靈魂看的英文（prompt_blocks.py）：開著說哪些串接會跑，關掉照舊勸它一條一條下。 */
 const CHAINS_RUN = "plain commands joined by ;, && or || run in the executor as they are";
 const CHAINS_DO_NOT_RUN = "Shell commands that chain or embed other commands";
 
 /**
  * 新的一段對話換成 YOLO，叫靈魂下一條串接的指令：跳出要人按的卡，拒絕，確定沒有跑。回傳靈魂那一輪讀到的文字。
- * 一段對話只問一次：假模型每則都用同一個呼叫編號，第二次的卡會少了「未隔離」那一塊。
+ * 一段對話只問一次：假模型每則都用同一個呼叫編號，第二次的卡會少了隔離那一塊。
  */
 async function askForChain(page: Page, info: TestInfo, token: string, name: string): Promise<string> {
   const title = `串接 ${name}`;
@@ -34,7 +36,7 @@ async function askForChain(page: Page, info: TestInfo, token: string, name: stri
   try {
     await sendMessage(page, chainedCommandRequest(name));
     await expect(approveButton(page)).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByText("未隔離", { exact: true })).toBeVisible();
+    await expect(page.getByText(NO_EXECUTOR)).toBeVisible();
     await shot(page, info, `${name}-card`, approveButton(page));
     expect(sandboxHasFile(name)).toBe(false);
     await page.getByRole("button", { name: "拒絕", exact: true }).click();

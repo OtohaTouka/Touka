@@ -124,7 +124,7 @@ BLOCKED: Final = (
     "cd web; bash /dev/sh*/../fd/3",
     "cd web; bash /dev/stdin",
     "cd web; bash /dev/stderr",
-    'cd web; bash /dev/"$!"/fd/3',
+    'cd web; python3 /dev/"$!"/fd/3',
     "bash /dev/stdout & sleep 1; curl -s localhost/x",
     "sleep 1 && make -f ../../../../pr?c/9/fd/0 & cat a.sh | sleep 30",
     "true; python3 /[^a]roc/9/cwd/a",
