@@ -99,6 +99,7 @@ describe('ConnectionsTab (Baseline)', () => {
             if (change.url) fireEvent.change(screen.getByDisplayValue(url), { target: { value: change.url } });
 
             expect(shown()).toEqual([expected]);
+            expect(screen.queryByText(/保留現有金鑰/)).toBeNull(); // 不能一邊說保留、一邊說要再填
         });
     });
 

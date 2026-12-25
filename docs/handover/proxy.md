@@ -25,7 +25,7 @@
   - 資料夾清單變少（`projects` 不是空的）的地方都要重抓專案清單，不然專案卡片還寫著舊的。
   - 新的程式用到專案時不要自己讀 `root_path`：工具問 `isolation/policy.project_refusal`（先問是誰的、再問在哪裡），要路徑的經 `project_root_gate.check_project_root`。讀不到要拒絕，不能當成沒有專案，不然指令會改在靈魂的個人空間跑。
   - 新的內建工具要在 `tests/unit/test_project_elsewhere_security.py` 分類（在專案裡做事／不受影響），沒分類就失敗。
-- **YOLO 的串接，和一句一句分開下一樣的直接跑（2026-12-25，ADR-0379，第二批 C5；分支 `claude/c5-yolo-chains`）**：開關 `yolo_chains` 預設開。還沒合進 `dev`、還沒更新 Docker；真的跑完一條只有 Linux CI 的整合測試驗得到。
+- **YOLO 的串接，和一句一句分開下一樣的直接跑（2026-12-25，ADR-0379，第二批 C5；PR 373 已合進 `dev`）**：開關 `yolo_chains` 預設開。還沒更新 Docker；真的跑完一條只有 Linux CI 的整合測試驗得到。
   - 要多收一種寫法：先在 `tests/support/yolo_chains.py` 加例子，確定「分開下做一樣的事、每一句今天就會直接跑」，再改 `utils/dynamic_shell.chain_forms`。不要在這裡補底線，要補就補 `hard_floor`，單獨與串接一起變嚴。
   - `cd` 之後把短路徑接上資料夾再判，只認得常見的寫法，少數和別的字黏著寫的認不出來。單獨下、用別的寫法換資料夾，今天也一樣，所以沒有在這裡補。
   - 更新 Docker 時告訴使用者：以前關掉「只看不改的指令直接跑」的人，要連「YOLO 可以把指令串在一起跑」一起關，YOLO 才會和更新前一樣。

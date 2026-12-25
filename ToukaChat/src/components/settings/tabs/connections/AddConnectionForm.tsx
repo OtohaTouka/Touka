@@ -218,7 +218,7 @@ export function AddConnectionForm({ onAdd, editing, onSave, onCancelEdit, switch
               onChange={e => setNewConnApiKey(e.target.value)}
               className="bg-background border border-border rounded-xl px-4 py-2.5 text-sm h-11"
             />
-          ) : (
+          ) : !switches && (
             <p className="text-xs text-muted-foreground italic pl-1">{t('connections.edit.key_kept_hint')}</p>
           )}
           {(urlMoved || switches) && (

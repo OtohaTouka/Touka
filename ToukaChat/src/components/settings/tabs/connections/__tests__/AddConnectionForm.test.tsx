@@ -64,7 +64,7 @@ describe('AddConnectionForm 換網址要重填金鑰（ADR-0361 決定 14 修訂
     fireEvent.change(screen.getAllByRole('textbox')[1], { target: { value } });
   const save = () => fireEvent.click(screen.getByRole('button', { name: '儲存變更' }));
 
-  const SWITCHES = '存檔會換後端並登出（會先問你）。金鑰不會跟過去，換過去之後要再填；其他改動也請再看一次。';
+  const SWITCHES = '存檔會換後端並登出（會先問你）。金鑰不會跟過去，用得到的話，換過去之後再填；其他改動也請再看一次。';
   const pickProvider = (name: RegExp) => {
     Element.prototype.scrollIntoView = vi.fn();
     fireEvent.keyDown(screen.getAllByRole('combobox')[0], { key: 'Enter' });
