@@ -494,7 +494,7 @@ LOCAL_TERMINAL_SCHEMA = {
             "不能用：dir、del、>nul、PowerShell、git、用 curl 連 https；列檔、刪檔、寫檔、連網"
             "都用 Python，不要改用 http 或關掉憑證檢查，不想看的輸出寫到 %TEMP% 裡的檔。"
             "more、findstr 看不懂中文，findstr \"^\" 會弄丟沒有換行的最後一行。"
-            "Python 開頭多印一行 Failed to find real location 是正常的。結束碼 0 不代表真的做到了；"
+            "Python 開頭多印一行 Failed to find real location 是正常的，不用跟人說。結束碼 0 不代表真的做到了；"
             "190 可能是位置不對，也可能是程式自己回的，不要自動重跑。"
         ),
         "parameters": native_parameters("local_terminal"),
