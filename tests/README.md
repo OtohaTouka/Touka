@@ -830,6 +830,7 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_config_save_is_whole.py` | ADR-0361：存設定寫到一半出錯時原檔不變、不留暫存檔；Windows 上被占用時重試；`.env` 的權限位元與就地寫的退路；靈魂選的模型存不了時說實話 |
 | `test_registration_switch_security.py` | 自己註冊帳號的開關（ADR-0381）：預設、壞檔當作關、關著不算密碼不記次數、排隊時關掉、只有人類管理員能改 |
 | `test_profile_length_security.py` | 個人資料每一欄的長度上限；已經太長的舊資料照樣讀得進來 |
+| `test_settings_files_swap.py` | ADR-0361 決定 19：換檔的瞬間看不到設定檔、或讀的時候才不見時，不當成沒有——讀設定、改完整份寫回、讀寫 `.env` 與存好的登入金鑰、啟動時補檔、備份與還原；故意刪掉的仍回到預設值，平常就沒有的檔只等一次 |
 | `test_isolation_status_endpoint_security.py`、`test_health_system_notices.py`、`test_isolation_card_fields.py` ⭐ | `GET /isolation` 沒登入 401、只有層級與原因代碼（沒有路徑、權杖、digest、金鑰、代理人 ID）、`repairs` 的鍵與計數來自真的 monitor；MCP 互斥計數、設定讀取失敗代碼與狀態轉換警告；`/health` 的 `system_notices`；卡片的 `expected`、`net`、`block_ports_issue`、`local_issue`，創建照帳本層級、scaffold 顯示本機 features、合成未接線工具維持 direct。 |
 | `ToukaChat/src/components/settings/tabs/mcp/__tests__/McpServerItem.test.tsx` | **新增**：等待／暫停／未隔離徽章、按原因恢復、不露原始原因碼；自建等待的自動恢復與手動入口說明、MCP 專用原因優先並沿用共用 hook；停用、遠端與未啟動不誤標 |
 | `ToukaChat/src/components/settings/tabs/mcp/__tests__/MyServersView.test.tsx` | **新增**：常駐啟動入口與忙碌停用、三種去處與能力、雙語未隔離與 TCP 風險、最新來源／bound、取消／讀取失敗／未知能力、單次同意、拒絕後重新確認；非自建等待不給降級入口 |

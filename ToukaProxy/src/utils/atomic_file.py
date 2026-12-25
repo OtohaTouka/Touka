@@ -1,4 +1,4 @@
-"""先寫好暫存檔再換過去（ADR-0361）：換檔那一步的重試，與整份換掉 ``.env``.
+"""先寫好暫存檔再換過去（ADR-0361）：換檔那一步的重試、整份換掉 ``.env``，與別人換檔時怎麼看.
 
 一般檔案走 ``ResourceManager.write_file_text``（它也用這裡的 ``swap_in``）。``.env`` 另外寫：它要
 保留原本的權限位元，Linux 主機上 compose 是用主機的使用者讀它。
@@ -15,6 +15,10 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 logger = logging.getLogger(__name__)
 
@@ -25,7 +29,67 @@ _FIRST_PAUSE_SECONDS = 0.01  # 之後每次加倍，合計約 0.15 秒（和 Aut
 
 _NO_NEW_FILE = {errno.EACCES, errno.EPERM, errno.EROFS}
 
+LOOK_AGAIN_SECONDS = (0.005, 0.02)
+"""看不到檔案時停多久再看；換檔時看不到的時間約 1 毫秒（ADR-0380 決定 12）。"""
+_GONE = {errno.ENOENT, errno.ENODATA}  # 換檔的瞬間讀檔，容器裡看到的是這兩種
+_known_missing: set[Path] = set()
+
 _pause = time.sleep
+
+
+def really_missing(
+    path: Path, exists: Callable[[Path], bool] | None = None, *, remember: bool = True
+) -> bool:
+    """檔案真的不在。從 Windows 掛進容器的資料夾，別人換檔的瞬間會看成不在，所以停一下再看兩次.
+
+    確認過不在的記下來，之後馬上回答：平常就沒有的檔很常被問，有的在主迴圈上。看到檔案在、或自己
+    放好它（``swap_in``、``create_only``）就忘記。``.env`` 很少問，又有別的寫法（``set_key``）會建
+    它，所以不記也不查（``remember=False``）。走 ``ResourceManager`` 的人把它的 ``exists`` 傳進來。
+    """
+    look = exists or type(path).exists
+    if look(path):
+        _known_missing.discard(path)
+        return False
+    if remember and path in _known_missing:
+        return True
+    for seconds in LOOK_AGAIN_SECONDS:
+        _pause(seconds)
+        if look(path):
+            return False
+    if remember:
+        _known_missing.add(path)
+    return True
+
+
+def read_again(read: Callable[..., str], path: Path | str, **options: str) -> str:
+    """讀檔；看到了、讀的時候才不見的也是在換檔，停一下再讀。一直不在或別的錯誤照樣丟出去."""
+    for seconds in LOOK_AGAIN_SECONDS:
+        try:
+            return read(path, **options)
+        except OSError as exc:
+            if exc.errno not in _GONE:
+                raise
+        _pause(seconds)
+    return read(path, **options)
+
+
+def create_only(path: Path, content: bytes) -> bool:
+    """只建新檔；剛好有人放好了就留他那一份、回 ``False``。寫不完就刪掉，不留寫到一半的檔."""
+    try:
+        file = path.open("xb")
+    except FileExistsError:
+        return False
+    finally:
+        _known_missing.discard(path)
+    try:
+        with file:
+            file.write(content)
+            file.flush()
+            os.fsync(file.fileno())
+    except OSError:
+        path.unlink(missing_ok=True)
+        raise
+    return True
 
 
 def swap_in(ready: Path, target: Path) -> None:
@@ -39,12 +103,15 @@ def swap_in(ready: Path, target: Path) -> None:
                 raise
             _pause(_FIRST_PAUSE_SECONDS * 2 ** (attempt - 1))
         else:
+            _known_missing.discard(target)
             return
 
 
 def read_env_text(path: Path) -> str:
     """設定檔目前的內容；還沒有設定檔回空字串。"""
-    return path.read_text(encoding="utf-8-sig") if path.exists() else ""
+    if really_missing(path, Path.is_file, remember=False):
+        return ""
+    return read_again(Path.read_text, path, encoding="utf-8-sig")
 
 
 def replace_env_text(path: Path, text: str) -> None:

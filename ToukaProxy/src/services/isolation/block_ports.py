@@ -27,6 +27,7 @@ from src.config import settings
 from src.sandbox_kernel.spec import MAX_PORT
 from src.services.isolation.profiles import blocked_ports
 from src.services.resource_manager import resource_manager
+from src.utils.atomic_file import read_again, really_missing
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -143,13 +144,13 @@ def _read_ports(
 ) -> ConnectionsRead:
     """讀設定檔（會碰磁碟：在執行緒裡呼叫）；不拋例外.
 
-    只有 ``exists`` 正常回 False 才算「沒有」；``exists``、讀檔、解析的任何例外與結構不對都是
+    只有 ``exists`` 每次都正常回 False 才算「沒有」；``exists``、讀檔、解析的任何例外與結構不對都是
     讀不到。
     """
     try:
-        if not resource_manager.exists(path):
+        if really_missing(path, resource_manager.exists):
             return ConnectionsRead(ok=True)
-        document = json.loads(resource_manager.read_file_text(path))
+        document = json.loads(read_again(resource_manager.read_file_text, path))
     except Exception as exc:  # 只留型別名稱：JSONDecodeError.doc 是整份原文（含金鑰）
         return ConnectionsRead(ok=False, error=type(exc).__name__)
     ports = extract(document)

@@ -17,6 +17,7 @@ from src.config import get_config_dir, is_bootstrap_enabled
 from src.models.autonomy import AwayPermitConfig, RelaxationsConfig, TurnCapConfig
 from src.models.identity import AgentIdentity
 from src.services.resource_manager import resource_manager
+from src.utils.atomic_file import read_again, really_missing
 from src.utils.time_utils import get_current_taipei_iso
 
 logger = logging.getLogger(__name__)
@@ -38,10 +39,10 @@ class AutonomyConfigHealth:
 
 def _read_config_file(target: Path) -> dict[str, Any] | None:
     """讀設定檔：不存在或壞檔回 None（同 read_json）；存在卻讀不到時拋 OSError。"""
-    if not resource_manager.exists(target):
+    if really_missing(target, resource_manager.exists):
         return None
     try:
-        data = json.loads(resource_manager.read_file_text(target))
+        data = json.loads(read_again(resource_manager.read_file_text, target))
     except ValueError:
         logger.warning("⚠️ Corrupt JSON detected at %s; treating as empty.", target)
         return None

@@ -18,6 +18,7 @@ from pydantic import Field, computed_field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .core.bootstrap import STARTUP_ENV_KEYS, ensure_system_bootstrap
+from .utils.atomic_file import read_env_text, really_missing
 
 logger = logging.getLogger(__name__)
 
@@ -381,7 +382,7 @@ def _use_env_file() -> None:
     path = resolve_env_file_path()
     if not is_bootstrap_enabled():
         return
-    text = path.read_text("utf-8-sig") if path.is_file() else ""  # 沒有檔也要補空白的網址
+    text = read_env_text(path)  # 沒有檔也要補空白的網址
     env = {k: v for k, v in os.environ.items() if k in STARTUP_ENV_KEYS and not is_blank_env(v)}
     given, raw = set(env), {}
     # 一行一行看，最後一行為準（同 Settings）。網址不知道是哪裡就留 ``${名稱}``：補成備用值或
@@ -436,7 +437,8 @@ settings = Settings()
 def _trigger_bootstrap() -> None:
     if is_bootstrap_enabled():
         # 真正在用的 .env 已經有了，就不在根目錄多建一份（下次啟動會改讀那份空的）
-        ensure_system_bootstrap(WORKSPACE_ROOT, restore_env=not resolve_env_file_path().is_file())
+        no_env = really_missing(resolve_env_file_path(), Path.is_file, remember=False)
+        ensure_system_bootstrap(WORKSPACE_ROOT, restore_env=no_env)
 
 
 _trigger_bootstrap()
@@ -704,7 +706,9 @@ def persist_generated_secret(key: str, value: str) -> bool:
         return False
     try:
         with ENV_FILE_LOCK:
-            set_key(str(resolve_env_file_path()), key, value, quote_mode="never")
+            env_path = resolve_env_file_path()
+            really_missing(env_path, remember=False)  # 看不到時 set_key 當成空檔：先等別人換完
+            set_key(str(env_path), key, value, quote_mode="never")
     except OSError:
         logger.exception("Failed to persist generated secret %s to .env", key)
         return False
@@ -726,7 +730,7 @@ def persist_generated_secrets(updates: dict[str, str]) -> bool:
     temporary_path: Path | None = None
     try:
         with ENV_FILE_LOCK:
-            existing = env_path.read_text(encoding="utf-8-sig") if env_path.exists() else ""
+            existing = read_env_text(env_path)
             output: list[str] = []
             written: set[str] = set()
             for line in existing.splitlines():
@@ -776,7 +780,7 @@ def env_file_exists() -> bool:
 
 def read_persisted_secret_values(keys: tuple[str, ...]) -> dict[str, str]:
     """Read selected values from the authoritative .env without logging secrets."""
-    values = dotenv_values(resolve_env_file_path(), encoding="utf-8-sig")
+    values = dotenv_values(stream=io.StringIO(read_env_text(resolve_env_file_path())))
     return {
         key: value if isinstance(value, str) else ""
         for key in keys
@@ -789,7 +793,7 @@ def _unfilled_reference(key: str, current: str) -> bool:
     if key in STARTUP_ENV_KEYS or not is_bootstrap_enabled():
         return False
     try:
-        text = resolve_env_file_path().read_text("utf-8-sig")
+        text = read_env_text(resolve_env_file_path())
     except (OSError, UnicodeDecodeError):
         return False
     # 鍵名不分大小寫（同 Settings）：Windows 上小寫的那行會先占住，後面寫回的隨機值用不到
@@ -821,7 +825,8 @@ def usable_secret(key: str, current: str) -> str:
     if not known and (current.strip() or not is_bootstrap_enabled()):
         return current
     try:
-        values = dotenv_values(resolve_env_file_path(), interpolate=False, encoding="utf-8-sig")
+        text = read_env_text(resolve_env_file_path())
+        values = dotenv_values(stream=io.StringIO(text), interpolate=False)
         stored = (values.get(key) or "").strip()
     except (OSError, UnicodeDecodeError):
         stored = ""
