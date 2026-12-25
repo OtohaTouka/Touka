@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from memory_server.models.conversation_search import conversation_ref
+from memory_server.services import legacy_store
 from memory_server.tools.legacy_vault import FULL_TEXT_PART_CHARS
 from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity
@@ -104,12 +105,17 @@ async def test_parts_join_back_to_the_exact_text(
     assert [len(_text(result)) for result in results] == [PART, PART, 777]
     assert "".join(_text(result) for result in results) == text
     tag = "chat_conversation" if stored == "ui" else "legacy_conversation"
-    for number, result in enumerate(results, 1):
+    spans = ["第 1–20000 字", "第 20001–40000 字", "第 40001–40777 字"]
+    for number, (result, span) in enumerate(zip(results, spans, strict=True), 1):
         assert cap_tool_result(result) == result
         assert f'<historical_data source="{tag}" trust="untrusted">' in result
         header = result.split("<historical_data", 1)[0]
         assert f"全文共 {len(text)} 字，分 3 段" in header
-        assert f"這是第 {number} 段" in header
+        assert f"這是第 {number} 段（{span}）" in header
+        # an attachment's marker is only in the part it starts in; the speaker label is in all
+        assert ("可能是附件或引用的內容" in header) == (number > 1)
+        assert ("可能是裝置時鐘" in header) == (stored == "ui")
+        assert ("時間記成匯入那天" in header) == (stored == "legacy")
         assert f"(2026-05-13 00:00 Asia/Taipei) [使用者] [{stored}] 對話「標題」\n" in result
     scope = f'、source="{source}"' if source == stored else ""
     assert results[0].endswith(f'還沒完：用 message_ref="{ref}"{scope}、part=2 讀下一段。')
@@ -155,9 +161,10 @@ async def test_the_archive_hands_over_only_the_asked_message(
     conversation_db.legacy(LONG, mid="m1")
     conversation_db.legacy("other " + LONG, mid="m2")
     ref = conversation_ref("legacy-s", "m1", "user", LONG)
-    store = conversation_db.manager.get_legacy_sync_service().get_store(A)
-    page = store.query_messages(limit=10, ref=ref)
-    assert (page.total, [row.message_id for row in page.rows]) == (1, ["m1"])
+    for source in ("legacy", "all"):
+        conversation_db.legacy_rows.clear()
+        assert _text(await search(message_ref=ref, source=source)) == LONG
+        assert conversation_db.legacy_rows == [["m1"]]
 
 
 async def test_a_lone_surrogate_in_another_message_does_not_break_reading(
@@ -200,7 +207,8 @@ async def test_search_only_adds_the_ref_and_one_hint(conversation_db: Conversati
         f"2. {row}\n   「short」\n"
         "</historical_data>\n"
         "還有 1 則：用 offset=2 看下一頁。\n"
-        '附 message_ref 的只列出開頭；要讀全文，再查一次，只給它、source="legacy"。'
+        '附 message_ref 的只列出開頭；要讀全文，再用一次 action="conversations"，'
+        '帶那一則的 message_ref、source="legacy"，其他條件都不給。'
     )
     last = await search(source="legacy", page_size=2, offset=2)
     assert "「" + "y" * 300 + "」" in last and "message_ref" not in last
@@ -277,6 +285,28 @@ async def test_ref_survives_archiving_but_not_an_edit(conversation_db: Conversat
 
     conversation_db.legacy(LONG + "!", mid="m0", sid="chat")  # upsert: same id, new text
     _missing(await search(message_ref=ref))
+
+
+@pytest.mark.parametrize("taken_by", [("first", LONG), ("chat", "older " + LONG)])
+async def test_ref_survives_archiving_under_a_taken_id(
+    conversation_db: ConversationDB, taken_by: tuple[str, str]
+) -> None:
+    """The archive already holds that id (a split chat, an older text): a ``~v`` row is made."""
+    service = conversation_db.manager.get_legacy_sync_service()
+    await conversation_db.ui("chat", LONG)
+    ref = _shown_ref(await search())
+    for sid, text in (taken_by, ("chat", LONG)):
+        message = {"id": "m0", "role": "user", "content": text, "timestamp": DAY}
+        payload = {"id": sid, "title": f"title of {sid}", "messages": [message]}
+        assert service.archive_payload(A, payload, "window.json") == 1
+    await conversation_db.execute("DELETE FROM user_sessions WHERE id = ?", ("chat",))
+
+    conversation_db.legacy_rows.clear()
+    moved = await search(message_ref=ref)
+
+    assert _text(moved) == LONG and "[legacy] 對話「title of chat」" in moved
+    ((stored_id,),) = conversation_db.legacy_rows
+    assert stored_id.startswith("m0~v")
 
 
 async def test_archived_older_text_reads_back_as_the_search_showed_it(
@@ -500,14 +530,27 @@ async def test_reading_an_old_go_ahead_adds_no_human_words(
     assert chat_intent(messages).messages == ("what did I say?",)
 
 
-async def test_reading_leaves_both_stores_untouched(conversation_db: ConversationDB) -> None:
+async def test_reading_leaves_both_stores_untouched(
+    conversation_db: ConversationDB, monkeypatch: pytest.MonkeyPatch
+) -> None:
     await conversation_db.ui("chat", "short")
     path = conversation_db.legacy(LONG)
     ref = _shown_ref(await search())
     before = _files(path.parent)
     conversation_db.statements.clear()
+    opened: list[str] = []
+    connect = legacy_store.sqlite3.connect
+
+    def observed(database: Any, *args: Any, **kwargs: Any) -> Any:
+        opened.append(str(database))
+        return connect(database, *args, **kwargs)
+
+    monkeypatch.setattr(legacy_store.sqlite3, "connect", observed)
     assert _text(await search(message_ref=ref)) == LONG
     assert _files(path.parent) == before
+    assert [uri.rsplit("/", 1)[1] for uri in opened if path.name in uri] == [
+        f"{path.name}?mode=ro"
+    ]
     allowed = ("SELECT", "BEGIN", "COMMIT", "ROLLBACK")
     assert conversation_db.statements
     assert all(sql.lstrip().upper().startswith(allowed) for sql in conversation_db.statements)

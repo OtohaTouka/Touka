@@ -113,7 +113,10 @@ async def search_conversations(
     end = offset + len(rows)
     more = f"\n還有 {total - end} 則：用 offset={end} 看下一頁。" if total > end else ""
     if any(len(row.content) > PREVIEW_CHARS for row in rows):
-        more += f"\n附 message_ref 的只列出開頭；要讀全文，再查一次，只給它{_scope(source)}。"
+        more += (
+            '\n附 message_ref 的只列出開頭；要讀全文，再用一次 action="conversations"，'
+            f"帶那一則的 message_ref{_scope(source)}，其他條件都不給。"
+        )
     return f"{header}\n這頁是第 {offset + 1}–{end} 則。\n{body}{more}"
 
 
@@ -130,6 +133,8 @@ def _format_part(pages: list[ConversationPage], source: str, ref: str, part: int
     start = (part - 1) * FULL_TEXT_PART_CHARS
     text = row.content[start : start + FULL_TEXT_PART_CHARS]
     header += f"，這是第 {part} 段（第 {start + 1}–{start + len(text)} 字）。"
+    if part > 1:  # 附件標記只在它開始的那一段，後面的段光看說話的人會以為是他自己寫的
+        header += "這一段從中間接續，可能是附件或引用的內容，不一定是說話的人自己寫的。"
     note = _TIME_NOTE if row.source == "legacy" else _UI_NOTE
     body = wrap_historical_data(_SOURCE_TAGS[row.source], f"{_row_heading(row)}\n{text}")
     more = "這是最後一段。"
