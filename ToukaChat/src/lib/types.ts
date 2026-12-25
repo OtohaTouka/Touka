@@ -329,13 +329,14 @@ export interface SkillInstallRequest {
     name: string;
     description: string;
     command: string;
-    // 演化部署（skill_creation_approval_request，is_creation=true）僅帶 source_code，
+    // 演化部署（skill_creation_approval_request，is_creation=true）僅帶 source_code 與 dependencies，
     // 不含 args／permissions／env_requirements（launch command 於核准後才組出）——故三者
     // 對安裝事件必填、對部署事件為選填。
     args?: string[];
     permissions?: string[];
     env_requirements?: string[];
     source_code?: string;
+    dependencies?: string; // 部署時要裝的套件清單全文；空字串＝沒有
     is_creation?: boolean;
 }
 

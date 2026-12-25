@@ -55,7 +55,7 @@ ADR-0346 讓聊天裡的工具審批卡把看不見的字畫成 `⟨U+XXXX⟩`�
 - MCP 伺服器的表單（`mcp_interaction_request` 的 `message`、`schema`）：內容來自 MCP 伺服器，欄位名稱會被當成鍵，要另外設計；`ask_user` 的問題是使用者回答，不是核准執行。
 - 不關掉舊終端通道（產品決定）；它的 `bash_start`、`bash_result` 通知與 `/terminal/history` 裡其他事件的指令照舊（不是核准畫面，Touka 也沒有畫面顯示它們）。
 - Auto 審查員自己仍看原始參數（ADR-0346 已列）；舊對話裡已存下的理由照舊；展開工具步驟時看到的、給模型的說明（含審查員理由）照舊是原字。
-- 演化部署視窗不顯示依賴清單：Manual、Auto 在前一步的審批卡上看過，YOLO 沒有任何畫面顯示（照舊）。
+- 演化部署視窗不顯示依賴清單：Manual、Auto 在前一步的審批卡上看過，YOLO 沒有任何畫面顯示（照舊）。〔2026-12-25 由 [ADR-0275](0275-mcp-server-and-creation-trial-isolation.md) 文末修訂：視窗列出整份清單，畫不出 pip 讀法時照本 ADR 不跳視窗。〕
 - 技能安裝視窗的空字串參數看不見（前端用空白接成一行）。
 - 部署視窗的換行規則只適用於由 CPython 讀的 `server.py`；Linux 上未實跑（CPython 用二進位讀原始碼、換行由它自己的 tokenizer 處理，應該一樣；性質測試在 Linux CI 跑）。
 - 設定頁的「從目錄安裝」「輸入網址安裝」（`SkillInstallModal`）是使用者自己發起的動作，不是核准模型的要求。

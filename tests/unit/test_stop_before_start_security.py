@@ -61,6 +61,7 @@ from src.utils.presence import (
 from src.utils.user_intent import chat_intent
 
 from tests.support.hook_wiring import group, install_hooks
+from tests.support.isolation import record_evolution_build
 from tests.support.presence import fresh
 from tests.support.review import FakeCompleter
 from tests.support.session_db import empty_session_db as empty_session_db
@@ -879,12 +880,13 @@ async def test_an_evolved_tool_is_not_deployed_after_stop(monkeypatch, drive, st
         evolution, "request_approval", _approved_after_stop if stopped else _approved
     )
     monkeypatch.setattr(evolution, "McpIsolationStore", MagicMock())
+    built = record_evolution_build(monkeypatch)
     save = MagicMock()
     monkeypatch.setattr(evolution.config_utils, "save_config_json", save)
     result = await evolution.request_mcp_creation(
         _SKILL, identity=_SOUL, _interactive=True, _ctx=_command_ctx()
     )
-    assert save.called is (not stopped)
+    assert save.called is bool(built) is (not stopped)
     if stopped:
         assert json.loads(result)["reason"] == "stopped_by_user"
 

@@ -40,7 +40,9 @@ export default function McpInstallModal({ installRequest, onClose }: McpInstallM
         try {
             const success = await confirmInstall(installRequest.id, envVars);
             if (success) {
-                toast.success(t('modals.evolution_modal.install_success'));
+                toast.success(installRequest.is_creation
+                    ? t('modals.evolution_modal.creation_approved')
+                    : t('modals.evolution_modal.install_success'));
                 onClose();
             }
         } catch (err) {
@@ -103,6 +105,16 @@ export default function McpInstallModal({ installRequest, onClose }: McpInstallM
                         </div>
                     )}
 
+                    {/* 演化部署要裝的套件：整份照原樣列出，沒有也說清楚（ADR-0275） */}
+                    {installRequest.dependencies !== undefined && (
+                        <div className="space-y-4">
+                            <h4 className="text-sm font-bold text-foreground">{t('modals.evolution_modal.deps_heading')}</h4>
+                            <pre className="p-4 bg-muted border border-border rounded-2xl font-mono text-xs text-foreground whitespace-pre-wrap break-all">
+                                {installRequest.dependencies || t('modals.evolution_modal.deps_none')}
+                            </pre>
+                        </div>
+                    )}
+
                     {/* Step 1: Environment Variables */}
                     {installRequest.env_requirements && installRequest.env_requirements.length > 0 && (
                         <div className="space-y-4">
@@ -128,7 +140,7 @@ export default function McpInstallModal({ installRequest, onClose }: McpInstallM
 
                     {/* Step 2: Command Preview — 僅安裝事件（有 launch command＋args）渲染。
                         演化部署（is_creation）於核准後才組出啟動指令，審核標的是上方
-                        source_code，故此區塊略過（亦避免 args 為空時崩潰）。 */}
+                        source_code 與套件清單，故此區塊略過（亦避免 args 為空時崩潰）。 */}
                     {installRequest.args && (
                     <div className="space-y-4">
                         <h4 className="text-sm font-bold flex items-center gap-2 text-foreground">
