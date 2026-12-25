@@ -111,6 +111,11 @@ class PipelineContext(BaseModel):
         description="最後一次模型回應的停止原因（end／max_tokens／refusal 等；系統寫入）",
     )
 
+    # 滑動視窗用（ADR-0092 修訂）：主迴圈正常結束時寫，心跳每個脈衝開始前歸零
+    opening_input_tokens: int = Field(
+        default=0, description="這一輪第一步的總輸入 token；0＝沒有回報（系統寫入）"
+    )
+
     # 深入研究模式（ADR-0087）：旗標啟用時注入研究協調 Skill、引導多步搜尋＋引用報告
     deep_research: bool = Field(default=False, description="深入研究模式")
 

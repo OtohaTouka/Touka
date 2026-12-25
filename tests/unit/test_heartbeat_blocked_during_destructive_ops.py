@@ -172,7 +172,7 @@ async def test_the_loop_stops_before_the_next_pulse_once_held(loop_env):
 
 async def test_the_loop_stays_registered_until_trimming_ends(loop_env):
     seen_while_trimming: list[list[str]] = []
-    loop_env.trim.side_effect = lambda *_a: seen_while_trimming.append(
+    loop_env.trim.side_effect = lambda *_a, **_k: seen_while_trimming.append(
         destructive_ops.running_heartbeats(_who(AGENT))
     )
     await _run("hb-trim")
@@ -264,7 +264,7 @@ async def test_the_in_flight_marker_is_cleared_before_trimming(loop_env):
     """剪裁中當機不會把跑完的心跳列成「上次未完成」。"""
     order: list[str] = []
     loop_env.clear_in_flight.side_effect = lambda *_a: order.append("in_flight")
-    loop_env.trim.side_effect = lambda *_a: order.append("trim")
+    loop_env.trim.side_effect = lambda *_a, **_k: order.append("trim")
     await _run("hb-order")
     assert order == ["in_flight", "trim"]
 
@@ -312,7 +312,7 @@ async def test_the_registration_is_removed_on_every_exit(loop_env, monkeypatch, 
 async def test_the_activity_stays_visible_until_trimming_ends(loop_env):
     """剪裁期間畫面仍顯示「背景跑中」，和刪除說「心跳還在跑」一致。"""
     seen: list[bool] = []
-    loop_env.trim.side_effect = lambda *_a: seen.append(
+    loop_env.trim.side_effect = lambda *_a, **_k: seen.append(
         "hb-visible" in hb.activity_registry.snapshot()
     )
     await _run("hb-visible")

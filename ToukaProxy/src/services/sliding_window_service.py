@@ -40,8 +40,8 @@ from src.utils.history_manager import TreeMessageManager, count_rounds_from_line
 from src.utils.soul_prelude_db import insert_segment_tx, list_live_segments
 from src.utils.task_utils import spawn_logged
 from src.utils.time_utils import get_current_epoch, get_current_epoch_ms
-from src.utils.token_estimator import estimate_messages_tokens
-from src.utils.tool_records import annotate_history
+from src.utils.token_estimator import estimate_messages_tokens, next_turn_tokens
+from src.utils.tool_records import read_view
 
 if TYPE_CHECKING:
     import aiosqlite
@@ -183,7 +183,7 @@ class SlidingWindowService:
 
         回傳 (legacy_messages, kept_messages)。保證完整 pair 邊界、保底
         min_keep_pairs、kept[0] 重定錨。對話太小或無需剪 → legacy 回空。
-        ``sent``：同一串照送出時的樣子（含工具紀錄，ADR-0319），token 照它估；切的是 ``messages``。
+        ``sent``：同一串照送出時的樣子（含工具紀錄與附件），token 照它估；切的是 ``messages``。
         """
         costed = messages if sent is None else sent
         pairs = self._pair_indices(messages)
@@ -234,23 +234,13 @@ class SlidingWindowService:
         return ""
 
     @staticmethod
-    def _current_total_tokens(linear: list[dict[str, Any]], model: str) -> int:
-        """估當前完整 context token 數。
+    def _current_total_tokens(sent: list[dict[str, Any]], model: str, opening: int = 0) -> int:
+        """下一輪會送出多少 token（``next_turn_tokens``）。
 
-        優先：最近一則帶 authoritative token_usage 的訊息（= 上一輪完整 context
-        大小、含 overhead）。無則 fallback 本地估對話 token（偏低、無 overhead）。
+        ``opening`` 是這一輪第一步廠商回報的總輸入，含系統提示、工具與前情。節點上瀏覽器存的用量
+        不看：那是每一步的累加，工具多的一輪會大好幾倍。
         """
-        for msg in reversed(linear):
-            if not isinstance(msg, dict):
-                continue
-            prog = msg.get("progress")
-            if isinstance(prog, dict):
-                tu = prog.get("token_usage")
-                if isinstance(tu, dict):
-                    tot = tu.get("total_tokens")
-                    if isinstance(tot, (int, float)) and tot > 0:
-                        return int(tot)
-        return estimate_messages_tokens(linear, model)
+        return next_turn_tokens(sent, opening, model)
 
     def _check_model_cooldown(self, session_id: str, model: str) -> bool:
         """換模型冷卻：回 True 表示『剛換模型，本輪應跳過剪裁』（並更新 last-seen）。"""
@@ -322,6 +312,8 @@ class SlidingWindowService:
         identity: AgentIdentity,
         session_id: str,
         abandon: Abandon | None = None,
+        *,
+        opening: int = 0,
     ) -> bool:
         """ACID-safe 滑動視窗主入口。
 
@@ -329,11 +321,12 @@ class SlidingWindowService:
         兩授權觸發點，避免兩條路徑同時讀改同一 session 樹造成競態。
         ``abandon``（聊天側，ADR-0302）：讀到存檔後、寫摘要前（重讀一次）、存回前各問一次，
         回 True 就不剪；存回前傳 None。
+        ``opening``：剛結束那一輪開頭送出多少 token（主迴圈寫在 ctx），0＝沒有回報、照存檔估。
         剪成功後在對話鎖外、在背景做前情合併（拿靈魂鎖，ADR-0305 鎖的順序；審查 F4），剪裁不等它；
         合併失敗只記 log。
         """
         async with self._get_lock(session_id):
-            trimmed = await self._check_and_trim_inner(identity, session_id, abandon)
+            trimmed = await self._check_and_trim_inner(identity, session_id, abandon, opening)
         if trimmed:
             merge = soul_prelude_merge.merge_if_needed(
                 identity, self.load_config(), home_id=session_id
@@ -374,6 +367,7 @@ class SlidingWindowService:
         identity: AgentIdentity,
         session_id: str,
         abandon: Abandon | None = None,
+        opening: int = 0,
     ) -> bool:
         """check_and_trim 的實際邏輯（呼叫端已持 per-session 鎖）。
 
@@ -426,9 +420,9 @@ class SlidingWindowService:
             )
             return False
 
-        # 本地估算照送出時的樣子（含工具紀錄，用現在的輪數組；ADR-0319）；有權威用量時照舊以它為準
-        sent = annotate_history(linear)
-        current_total = self._current_total_tokens(sent, model)
+        # 對話照送出時的樣子估（含工具紀錄與附件，用現在的輪數組；ADR-0319）；超出它的是固定開銷
+        sent = read_view(linear)
+        current_total = self._current_total_tokens(sent, model, opening)
         usage_pct = min(100.0, current_total / window * 100) if window > 0 else 0.0
         if not self.should_trim(usage_pct, config):
             logger.debug(

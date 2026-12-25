@@ -111,7 +111,7 @@ async def test_recorded_after_trim_and_after_activity_cleared(
     monkeypatch.setattr(hb, "_execute_single_pulse", AsyncMock(return_value=1))
     seen_during_trim: list[list[str]] = []
 
-    async def _trim(_identity, _sid, _abandon):
+    async def _trim(_identity, _sid, _abandon, **_kwargs):
         seen_during_trim.append(_finished())
 
     monkeypatch.setattr(hb.sliding_window_service, "check_and_trim", _trim)

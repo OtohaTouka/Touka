@@ -19,6 +19,7 @@ from memory_server.services import legacy_store as legacy_store_module
 from memory_server.services.legacy_store import LegacyStore
 from memory_server.services.legacy_sync import LegacySyncService
 from memory_server.services.manager import MemoryManager
+from src.handlers.react_core import _RunUsage
 from src.models.identity import AgentIdentity
 from src.models.session_persistence import SavedResult, UnknownResult
 from src.models.sliding_window import SlidingWindowConfig
@@ -27,6 +28,7 @@ from src.services import soul_prelude_service
 from src.services.sliding_window_service import SlidingWindowService
 from src.utils.async_db import SessionSnapshot
 from src.utils.history_manager import TreeMessageManager
+from src.utils.token_estimator import estimate_messages_tokens
 from src.utils.tool_record_marks import TOOL_RECORD_HEADER
 
 # ── helpers ────────────────────────────────────────────────────────────────
@@ -622,48 +624,31 @@ def test_resolve_model_skips_empty_string_and_non_dict_entries():
     assert SlidingWindowService._resolve_model(linear) == "claude"
 
 
-def test_current_total_tokens_uses_authoritative_usage():
-    """Most-recent authoritative progress.token_usage.total_tokens wins and is
-    returned as int (estimate fallback must NOT be consulted)."""
-    linear = [
-        {
-            "id": "m0",
-            "role": "assistant",
-            "progress": {"token_usage": {"total_tokens": 111}},
-        },
-        {
-            "id": "m1",
-            "role": "assistant",
-            "progress": {"token_usage": {"total_tokens": 4242}},
-        },
-    ]
-    with patch(
-        "src.services.sliding_window_service.estimate_messages_tokens",
-        return_value=999999,
-    ) as mock_est:
-        total = SlidingWindowService._current_total_tokens(linear, "claude")
-    assert total == 4242
-    mock_est.assert_not_called()
+def test_next_turn_size_is_the_opening_plus_the_last_answer():
+    """下一輪＝這一輪開頭送出的＋最後一則；系統提示與工具只算在開頭那個數字裡."""
+    sent = _msgs("user", "assistant", "user", "assistant")
+    last = estimate_messages_tokens(sent[-1:])
+    assert last > 0
+    assert SlidingWindowService._current_total_tokens(sent, "claude", 50_000) == 50_000 + last
 
 
-def test_current_total_tokens_falls_back_to_estimate():
-    """No authoritative usage (total_tokens absent / not > 0) → falls back to
-    estimate_messages_tokens(linear, model)."""
-    linear = [
-        {"id": "m0", "role": "user"},  # no progress
-        {
-            "id": "m1",
-            "role": "assistant",
-            "progress": {"token_usage": {"total_tokens": 0}},  # 0 → not authoritative
-        },
-    ]
-    with patch(
-        "src.services.sliding_window_service.estimate_messages_tokens",
-        return_value=777,
-    ) as mock_est:
-        total = SlidingWindowService._current_total_tokens(linear, "claude")
-    assert total == 777
-    mock_est.assert_called_once_with(linear, "claude")
+@pytest.mark.parametrize("opening", [0, 200], ids=["not_reported", "compacted_in_turn"])
+def test_the_stored_size_still_counts_after_an_in_turn_compaction(opening: int):
+    """開頭那個數字沒回報，或一輪中整理過才送成（變得很小）：用存檔的估計，不會以為還很空."""
+    sent = _long_dialogue(3)
+    assert SlidingWindowService._current_total_tokens(
+        sent, "claude", opening
+    ) == estimate_messages_tokens(sent)
+
+
+@pytest.mark.parametrize("name", ["total", "total_tokens"])
+def test_numbers_stored_by_the_browser_are_ignored(name: str):
+    """節點上的用量是瀏覽器存的，而且是每一步的累加：不看."""
+    sent = _msgs("user", "assistant")
+    sent[1]["progress"] = {"token_usage": {name: 4_242_000}}
+    assert SlidingWindowService._current_total_tokens(
+        sent, "claude"
+    ) == estimate_messages_tokens(sent)
 
 
 def test_rebuild_tree_empty_returns_empty_tree():
@@ -727,7 +712,9 @@ def _concurrency_probe(svc: SlidingWindowService) -> dict:
     """把 _check_and_trim_inner 換成併發探針：記錄同時在臨界區內的最大數。"""
     state = {"now": 0, "max": 0}
 
-    async def _slow_inner(identity: AgentIdentity, session_id: str, _abandon=None) -> bool:
+    async def _slow_inner(
+        identity: AgentIdentity, session_id: str, _abandon=None, _opening: int = 0
+    ) -> bool:
         state["now"] += 1
         state["max"] = max(state["max"], state["now"])
         await asyncio.sleep(0.05)  # 撐開重疊視窗
@@ -929,7 +916,7 @@ async def test_the_local_estimate_counts_the_tool_records(monkeypatch, total):
     svc = SlidingWindowService()
     seen: dict = {}
 
-    def current_total(linear, model):
+    def current_total(linear, model, _opening):
         seen["total"] = linear
         return total
 
@@ -970,7 +957,7 @@ async def test_home_trim_uses_home_window_for_claude_1m(monkeypatch, model, trim
         windows.append(window)
         return ([], list(messages))
 
-    monkeypatch.setattr(svc, "_current_total_tokens", lambda _linear, _model: 185_000)
+    monkeypatch.setattr(svc, "_current_total_tokens", lambda *_a: 185_000)
     monkeypatch.setattr(svc, "_resolve_model", staticmethod(lambda _linear: model))
     monkeypatch.setattr(svc, "_check_model_cooldown", lambda _sid, _model: False)
     monkeypatch.setattr(svc, "compute_split_by_tokens", split)
@@ -984,3 +971,66 @@ async def test_home_trim_uses_home_window_for_claude_1m(monkeypatch, model, trim
         )
         await svc.check_and_trim(DEBUG_IDENTITY, f"sess-home-{model}")
     assert windows == ([200_000] if trims else [])
+
+
+# ── 照真的送出量剪（B5a）：這一輪開頭的輸入量＋最後一則 ─────────────────────────
+
+_ANSWER_TOKENS = 4_000  # 每則幾 token；加上每則 4 token 的結構，一輪是 8,008
+
+
+def _long_dialogue(pairs: int) -> list[dict]:
+    linear = _msgs(*(["user", "assistant"] * pairs))
+    for node in linear:
+        node["content"] = "字" * _ANSWER_TOKENS
+    return linear
+
+
+def _opening_of(linear: list[dict], fixed: int) -> int:
+    """這一輪開頭送出多少：固定開銷（系統提示、工具、前情）＋最後那則回覆以外的對話."""
+    return fixed + estimate_messages_tokens(linear[:-1])
+
+
+async def _kept_rounds(linear: list[dict], opening: int) -> int:
+    """整個剪裁跑一次（視窗 200K、八成動手、剪到一半），回存回去的對話剩幾輪."""
+    svc = SlidingWindowService()
+    with (
+        patch.object(svc, "load_config", return_value=_cfg_pct(trigger_pct=80)),
+        patch("src.services.sliding_window_service.session_service") as mock_ss,
+        patch("src.services.sliding_window_service.get_home_window", return_value=200_000),
+    ):
+        mock_ss.read_persistence_snapshot = AsyncMock(
+            return_value=SessionSnapshot(_make_session(linear), "before")
+        )
+        mock_ss.conditional_save_session = AsyncMock(return_value=_SAVED)
+        assert await svc.check_and_trim(DEBUG_IDENTITY, "sess-1", opening=opening) is True
+        changes = mock_ss.conditional_save_session.await_args.args[2]
+    return svc.count_rounds(TreeMessageManager.get_linear_path(changes.messages))
+
+
+@pytest.mark.asyncio
+async def test_a_tool_heavy_turn_does_not_cut_home_to_the_minimum():
+    """讀了很多檔的一輪：最後一步很大，下一輪不會帶那些工具結果，照第一步的大小剪."""
+    linear = _long_dialogue(20)
+    linear[-1]["progress"] = {"token_usage": {"total": 1_500_000}}
+    usage = _RunUsage()
+    usage.add({"prompt_tokens": 1}, _opening_of(linear, 30_000))
+    usage.add({"prompt_tokens": 1}, 700_000)
+    assert await _kept_rounds(linear, usage.first_input) == 8  # 100K − 30K 放得下 8 輪
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("fixed", "kept"), [(0, 12), (60_000, 4), (100_000, 2)])
+async def test_a_large_fixed_part_cuts_deeper(fixed: int, kept: int):
+    """目標是「全部加起來降到一半」：固定開銷越大，留下的對話越少，最少留 2 輪."""
+    linear = _long_dialogue(20)
+    assert await _kept_rounds(linear, _opening_of(linear, fixed)) == kept
+
+
+@pytest.mark.asyncio
+async def test_attached_text_is_dialogue_not_fixed_part():
+    """夾的文字檔送出時在對話裡：不算進去就會被當成固定開銷，一次剪到剩 2 輪."""
+    linear = _long_dialogue(10)
+    for node in linear[::2]:
+        node["attachment"] = {"type": "text", "url": "", "name": "n", "text": "檔" * 8_000}
+    opening = 30_000 + estimate_messages_tokens(linear[:-1]) + 10 * 8_000
+    assert await _kept_rounds(linear, opening) == 4  # 一輪約 16K：100K − 30K 放得下 4 輪

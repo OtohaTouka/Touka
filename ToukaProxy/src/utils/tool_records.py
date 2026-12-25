@@ -23,7 +23,11 @@ import json
 import re
 from typing import Any, Literal
 
-from src.adapters.content_normalize import normalize_message_content
+from src.adapters.content_normalize import (
+    append_text_part,
+    message_text,
+    normalize_message_content,
+)
 from src.services.tool_errors import (
     INTERNAL_ERROR,
     PERMISSION_DENIED,
@@ -378,3 +382,31 @@ def annotate_history(
         ) if window else ""
         out.append(annotate_node(_neutralized(node), tool_record=record))
     return out
+
+
+_ATTACHED_DETAIL = {"text": "text", "file_ref": "relpath"}  # 附件種類：送出時帶哪一欄
+
+
+def _with_attachment(node: dict[str, Any]) -> dict[str, Any]:
+    attachment = node.get("attachment")
+    if not isinstance(attachment, dict):
+        return node
+    kind = attachment.get("type")
+    if kind == "image":
+        text = {"type": "text", "text": message_text(node.get("content"))}
+        return {**node, "content": [text, {"type": "image_url"}]}
+    detail = attachment.get(_ATTACHED_DETAIL.get(kind, ""))
+    if not detail:
+        return node
+    added = neutralize_record_markers(f"\n\n[Attached file: {attachment.get('name')}]\n{detail}")
+    return {**node, "content": append_text_part(node.get("content") or "", added)}
+
+
+def read_view(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """存下的一條路徑照送出的樣子攤平：``annotate_history`` 再接上附件；不改傳入的節點.
+
+    附件存在節點的另一欄，網頁送出時才接進內容（前端 ``buildApiMessage``）。這裡只用來估大小，
+    不會送出，不必逐字相同：文字檔接檔名與全文，上傳檔接檔名與路徑，圖片只留一個位置
+    （算一張圖的量，不搬 base64）。
+    """
+    return [_with_attachment(node) for node in annotate_history(messages)]

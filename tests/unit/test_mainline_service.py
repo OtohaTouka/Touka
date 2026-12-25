@@ -675,3 +675,125 @@ async def test_soul_layer_tells_the_mainline_about_sns(monkeypatch, sns):
     ctx = PipelineContext(is_toukasoul=True, agent_id=A.agent_id, sns_source=sns)
     await soul_layer.SoulLayer().process(_request(), ctx)
     assert seen["sns"] is sns
+
+
+# --- 子對話帶的家原文有上限（B5a） --------------------------------------------
+
+
+_HOME_NOTE = "原文在家對話"
+_FRAME = 120  # 歷史資料界線與「前面還有幾則」那行，估算用
+
+
+async def _long_home(count: int, *, chars: int, first: str = "user") -> None:
+    """家有 ``count`` 則，每則 ``chars`` 個字，第一則是 ``first``."""
+    other = {"user": "assistant", "assistant": "user"}
+    nodes = {
+        f"h{i}": {
+            "id": f"h{i}",
+            "role": first if i % 2 == 0 else other[first],
+            "content": f"家第{i}則" + "字" * chars,
+            "parentId": f"h{i - 1}" if i else None,
+            "timestamp": 1_700_000_000_000 + i,
+        }
+        for i in range(count)
+    }
+    await seed("long-home", tree={"messages": nodes, "currentId": f"h{count - 1}"})
+    assert await async_db.session_service.set_home("home", A, False)
+    async with async_db.get_async_db() as db:  # 只留這一個家：舊家原文另有自己的額度
+        await db.execute("DELETE FROM user_sessions WHERE id = 'home'")
+        await db.commit()
+    assert await async_db.session_service.set_home("long-home", A, True)
+
+
+@pytest.fixture
+def _builtin_windows(monkeypatch):
+    """上限只看內建表，不看機器上的設定檔."""
+    monkeypatch.setattr("src.utils.config_utils.read_config_json", lambda _name: None)
+
+
+async def _sent_home(model: str, **where) -> list[dict]:
+    """這一輪帶出去的家原文（角色與內容）."""
+    request = _request()
+    request.model = model
+    await mainline_service.inject_mainline(request, A, mode="chat", **where)
+    assert "前情的一段" in _system(request)  # 前情一律照帶
+    assert _dialogue(request)[-1] == "這一輪"
+    return [m for m in request.messages if isinstance(m, dict) and "家第" in str(m["content"])]
+
+
+@pytest.mark.usefixtures("_builtin_windows")
+@pytest.mark.parametrize(("count", "chars"), [(60, 100), (300, 6)], ids=["long", "many_short"])
+async def test_child_carries_only_the_newest_quarter_of_home(count: int, chars: int):
+    """家太長：子對話只帶最新的，最多模型上限的四分之一（連同每則前面的時間），寫明前面還有幾則."""
+    await _long_home(count, chars=chars)
+    sent = await _sent_home("gpt-4", session_id="child", sends_own_history=True)  # 上限 8,192
+    size = estimate_messages_tokens(sent)
+    assert 8_192 // 4 - 300 < size <= 8_192 // 4 + _FRAME
+    assert f"家第{count - 1}則" in sent[-1]["content"]
+    assert f"家前面還有 {count - len(sent)} 則，{_HOME_NOTE}" in sent[0]["content"]
+    assert f"家第{count - len(sent)}則" in sent[0]["content"]
+
+
+@pytest.mark.usefixtures("_builtin_windows")
+@pytest.mark.parametrize("cap", [500, 610, 720, 830, 940])
+async def test_capped_home_starts_with_the_user(monkeypatch, cap: int):
+    """截短後第一則要是使用者那則（Claude 的規定）；每則約 110，額度落在奇數則或偶數則都一樣."""
+    monkeypatch.setattr(mainline_service, "HOME_TEXT_MAX_TOKENS", cap)
+    await _long_home(60, chars=90)
+    sent = await _sent_home("claude-opus-4-8", session_id="child")
+    assert sent[0]["role"] == "user" and sent[-1]["role"] == "assistant"
+    assert estimate_messages_tokens(sent) <= cap + _FRAME
+
+
+@pytest.mark.usefixtures("_builtin_windows")
+@pytest.mark.parametrize(
+    "model", ["claude-opus-4-8", "gemini-2.5-pro", "claude-haiku-4-5"],
+    ids=["claude_1m", "gemini_1m", "claude_200k"],
+)
+async def test_large_windows_stop_at_the_fixed_cap(model: str):
+    """1M 型號的四分之一是 25 萬：固定停在 5 萬；200K 型號的四分之一剛好也是 5 萬."""
+    await _long_home(80, chars=1_000)
+    sent = await _sent_home(model, session_id="child")
+    assert 47_000 < estimate_messages_tokens(sent) <= 50_000 + _FRAME
+
+
+@pytest.mark.usefixtures("_builtin_windows")
+async def test_a_home_too_big_for_one_message_is_left_out(monkeypatch):
+    """最新那則自己就放不下：不帶原文，前情照帶（``_sent_home`` 已核對）."""
+    monkeypatch.setattr(mainline_service, "HOME_TEXT_MAX_TOKENS", 50)
+    await _long_home(4, chars=90)
+    assert await _sent_home("claude-opus-4-8", session_id="child") == []
+
+
+@pytest.mark.usefixtures("_builtin_windows")
+@pytest.mark.parametrize(
+    ("session_id", "count", "model", "extra"),
+    [
+        ("long-home", 60, "gpt-4", {}),
+        ("long-home", 60, "gpt-4", {"sns": True}),
+        (None, 60, "gpt-4", {}),
+        ("child", 7, "claude-opus-4-8", {}),
+    ],
+    ids=["ide_home", "sns_home", "no_conversation", "child_under_the_cap"],
+)
+async def test_the_cap_leaves_home_ide_and_group_alone(session_id, count, model, extra):
+    """上限只給放不下的子對話：家的 IDE／SNS 家模式、沒有對話編號、放得下的子對話一則不少."""
+    await _long_home(count, chars=100, first="assistant")
+    sent = await _sent_home(model, session_id=session_id, **extra)
+    assert len(sent) == count
+    assert _HOME_NOTE not in sent[0]["content"]
+
+
+@pytest.mark.usefixtures("_builtin_windows")
+@pytest.mark.parametrize(
+    ("mode", "session_id", "count"),
+    [("group", None, 60), ("heartbeat", "long-home", 0), ("heartbeat", "child", 0)],
+)
+async def test_group_and_heartbeat_do_not_get_the_cap(mode, session_id, count):
+    await _long_home(60, chars=100)
+    request = _request()
+    request.model = "gpt-4"
+    await mainline_service.inject_mainline(request, A, mode=mode, session_id=session_id)
+    lines = [line for line in _dialogue(request) if "家第" in line]
+    assert len(lines) == count
+    assert _HOME_NOTE not in "".join(lines)

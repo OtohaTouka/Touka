@@ -513,6 +513,52 @@ async def test_ui_real_producer_saves_fixed_node_before_typed_terminal(
     assert saved.session["owner_user_id"] == UI_OWNER.agent_id
 
 
+def _patch_sized_generator(monkeypatch, tokens):
+    """主迴圈的替身：正常結束前把這一輪開頭的輸入量寫進 ctx（真的那段在 react_core 測）."""
+
+    async def get(_model, _request, _identity, _request_id, _start, context, **_kwargs):
+        async def stream():
+            yield _sse("done")
+            context["opening_input_tokens"] = tokens
+
+        return stream()
+
+    monkeypatch.setattr(dispatcher_mod, "get_stream_generator", get)
+
+
+@pytest.mark.asyncio
+async def test_the_finished_turn_hands_its_opening_size_to_the_trim(
+    sandbox_db, fresh_buffer, monkeypatch
+):
+    await _ui_seed("ui")
+    request = await _ui_request("ui")
+    _patch_sized_generator(monkeypatch, 54_321)
+    monkeypatch.setattr(dispatcher_mod, "record_working_brain", Mock())
+    trim = AsyncMock()
+    monkeypatch.setattr(dispatcher_mod, "_maybe_trim_after_chat", trim)
+    await _response_events(await _ui_dispatch(request))
+    assert trim.call_args.kwargs == {"opening": 54_321}
+
+
+@pytest.mark.asyncio
+async def test_the_legacy_stream_hands_its_opening_size_to_the_trim(
+    sandbox_db, fresh_buffer, monkeypatch
+):
+    """編輯器（舊串流）在家裡聊的那一輪也一樣."""
+    identity = AgentIdentity(agent_id="DebugAgent")
+    await _seed_user_turn("sess-size", identity)
+    _patch_sized_generator(monkeypatch, 54_321)
+    monkeypatch.setattr(dispatcher_mod, "record_working_brain", Mock())
+    trim = AsyncMock()
+    monkeypatch.setattr(dispatcher_mod, "_maybe_trim_after_chat", trim)
+    ctx = PipelineContext(session_id="sess-size", identity=identity)
+    ctx["resumable_stream"] = True
+    await _response_events(await dispatcher_mod.dispatch_request(
+        "test-model", _FakeRequest(), identity, "req", 0.0, ctx
+    ))
+    assert trim.call_args.kwargs == {"opening": 54_321}
+
+
 @pytest.mark.parametrize("fault", ["false", "raise", "generation_create", "generation_iter"])
 @pytest.mark.asyncio
 async def test_ui_failure_never_reports_saved_or_trims_partial(

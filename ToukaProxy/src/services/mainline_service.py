@@ -7,7 +7,7 @@
 |---|---|---|
 | 網頁版家本身（送完整紀錄） | 帶 | 不帶 |
 | 家，但 IDE、SNS 家模式（只送最新一句） | 帶 | 帶 |
-| 子對話（網頁、IDE；帶對話編號、不是家） | 帶 | 帶，每則內容前標時間 |
+| 子對話（網頁、IDE；帶對話編號、不是家） | 帶 | 帶最新的（有上限），每則內容前標時間 |
 | 沒有對話編號的請求 | 帶 | 帶，不標時間 |
 | 群聊 | 帶 | 照舊帶 |
 | 心跳（在家或子對話） | 帶 | 不帶（在家時自己的歷史就是家；子對話時全文太貴） |
@@ -15,6 +15,9 @@
 
 SNS 來的請求（獨立頻道、家模式、群聊；外人觸發）前情不帶子對話回報，其他照舊（ADR-0307）。
 SNS 獨立頻道另外在這一輪前面帶這個頻道最近的對話（``sns_channel_history``，ADR-0319 PR 4）。
+
+子對話帶的家原文最多是模型上限的 ``HOME_TEXT_SHARE``、而且不超過 ``HOME_TEXT_MAX_TOKENS``：放不下
+只帶最新的，寫明前面還有幾則；連最新那則都放不下就不帶，前情照帶。其他地方不限。
 
 換家後、交接完成前（3d PR 2a，ADR-0306）：還沒交接完的舊家原文依紀錄順序排在家原文前面，
 各自標成「交接中的舊家」、每則標時間；上表帶家原文的都帶，網頁版家本身與心跳在家時也帶
@@ -34,10 +37,11 @@ SNS 獨立頻道另外在這一輪前面帶這個頻道最近的對話（``sns_c
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Final, Literal
 
 from src.core.exceptions import ToukaException
 from src.models.identity import AgentIdentity  # noqa: TC001
+from src.services.models.context_window_registry import get_context_window
 from src.services.sliding_window_config import load_sliding_window_config
 from src.services.sns_channel_history import inject_channel_history
 from src.services.soul_prelude_service import prelude_view, render_prelude, summaries_shown_for
@@ -50,6 +54,14 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 type MainlineMode = Literal["chat", "group", "heartbeat", "incognito"]
+
+# 子對話帶的家原文上限（ADR-0305 修訂）：模型上限的四分之一，1M 型號也只到 5 萬 token
+HOME_TEXT_SHARE: Final = 0.25
+HOME_TEXT_MAX_TOKENS: Final = 50_000
+
+
+def _home_text_cap(model: str) -> int:
+    return min(int(get_context_window(model) * HOME_TEXT_SHARE), HOME_TEXT_MAX_TOKENS)
 
 
 async def _home_session(identity: AgentIdentity, *, heartbeat: bool) -> dict[str, Any] | None:
@@ -154,12 +166,14 @@ async def inject_mainline(
     in_home = home_id is not None and session_id == home_id
     old_homes = await _old_homes(identity, heartbeat=heartbeat) if in_home or not heartbeat else []
     current = session_id if sends_own_history else None
+    child = mode == "chat" and session_id is not None and session_id != home_id
     await soul_service.inject_home_messages(  # 用同一次讀到的家，沒有家就是空的
         request,
         identity,
         home_messages=home_messages_of(home, current) if home and not heartbeat else [],
-        stamp_times=mode == "chat" and session_id is not None and session_id != home_id,
+        stamp_times=child,
         old_homes=[home_messages_of(old) for old in old_homes],
+        home_token_cap=_home_text_cap(request.model) if child else None,
     )
     if sns and session_id:  # SNS 獨立頻道帶自己最近的對話；頻道不能當家（ADR-0319）
         await inject_channel_history(request, session_id)

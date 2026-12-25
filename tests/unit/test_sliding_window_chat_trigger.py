@@ -99,6 +99,23 @@ async def test_no_trim_without_a_resolvable_soul(
     assert bool(warned) is (reason is not None)
 
 
+@pytest.mark.parametrize("closing", [False, True], ids=["legacy_stream", "web"])
+async def test_the_opening_size_reaches_the_trim(souls: dict[str, dict], closing: bool) -> None:
+    """這一輪開頭送出多少一路交到剪裁（B5a）；沒有的時候是 0，剪裁照存檔估."""
+    waiter = _waiter("sess-size") if closing else None
+    with patch(_SS) as mock_ss, patch(_SW) as mock_sw:
+        mock_ss.get_session_by_id = AsyncMock(
+            return_value={"is_home": True, "home_for_agent": _SOUL}
+        )
+        # 存檔已離開文字版：畫面存過了，不等
+        mock_ss.read_persistence_snapshot = AsyncMock(return_value=MagicMock(revision="r2"))
+        mock_sw.check_and_trim = AsyncMock(return_value=True)
+        await _maybe_trim_after_chat("sess-size", waiter, opening=12_345)
+        await _maybe_trim_after_chat("sess-size")
+    sizes = [call.kwargs["opening"] for call in mock_sw.check_and_trim.await_args_list]
+    assert sizes == [12_345, 0]
+
+
 # ── 端到端（沙盒）：聊天側剪裁的舊對話與同步都落在靈魂名下 ─────────────────────────
 
 
@@ -467,7 +484,7 @@ _SCHEDULE = "src.services.dispatcher.home_handover.schedule"
 async def test_a_home_turn_schedules_maintenance_after_the_trim(souls: dict[str, dict]) -> None:
     order: list[str] = []
 
-    async def trim(*_args: Any) -> bool:
+    async def trim(*_args: Any, **_kwargs: Any) -> bool:
         order.append("trim")
         return True
 

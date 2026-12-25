@@ -29,6 +29,7 @@ from src.utils.async_db import SessionSnapshot
 from src.utils.history_manager import count_rounds_from_linear, sanitize_history
 from src.utils.interjection_notes import annotate_node
 from src.utils.mcp_request_identity import GROUP_MODEL
+from src.utils.token_estimator import IMAGE_TOKENS, estimate_messages_tokens
 from src.utils.tool_record_marks import (
     SPACE_CLASS,
     TOOL_RECORD_FOOTER,
@@ -43,6 +44,7 @@ from src.utils.tool_records import (
     RECORD_BRIEF,
     RECORD_DETAILED,
     annotate_history,
+    read_view,
     record_levels,
     render_tool_record,
 )
@@ -455,3 +457,70 @@ def test_the_summarizer_does_not_see_fake_markers_in_list_content():
     )
     assert lines
     assert "\u3014" not in "".join(lines)
+
+
+# --- 照送出的樣子攤平（B5a） ---------------------------------------------------
+
+
+def _attached(attachment: Any, content: Any = "請看") -> dict[str, Any]:
+    return {"id": "u", "role": "user", "content": content, "attachment": attachment}
+
+
+_PICTURE = {"type": "image", "url": "data:image/png;base64," + "A" * 200_000}
+
+
+@pytest.mark.parametrize(
+    ("attachment", "shown"),
+    [
+        ({"type": "text", "url": "", "name": "notes.md", "text": "全文" * 50},
+         ["notes.md", "全文" * 50]),
+        ({"type": "file_ref", "url": "", "name": "report.pdf", "relpath": "uploads/r-1.pdf"},
+         ["report.pdf", "uploads/r-1.pdf"]),
+    ],
+    ids=["text", "file_ref"],
+)
+def test_read_view_adds_attachments_and_leaves_nodes_alone(
+    attachment: dict[str, Any], shown: list[str]
+):
+    """存檔的 ``content`` 沒有附件；下一輪會送出的樣子有（文字檔全文、上傳檔的檔名與路徑）."""
+    nodes = [_attached(attachment), {"id": "a", "role": "assistant", "content": "好"}]
+    before = copy.deepcopy(nodes)
+    first, answer = read_view(nodes)
+    assert first["content"].startswith("請看\n")
+    assert all(part in first["content"] for part in shown)
+    assert answer["content"] == "好"
+    assert nodes == before
+
+
+def test_read_view_counts_a_picture_without_carrying_it():
+    """圖片只留一個位置（算一張圖的量），不搬 base64."""
+    nodes = [_attached(_PICTURE)]
+    before = copy.deepcopy(nodes)
+    (view,) = read_view(nodes)
+    assert view["content"] == [{"type": "text", "text": "請看"}, {"type": "image_url"}]
+    plain = estimate_messages_tokens([_attached(None)])
+    assert estimate_messages_tokens([view]) == plain + IMAGE_TOKENS
+    assert nodes == before
+
+
+def test_read_view_keeps_the_records_and_marks_forged_ones():
+    """工具紀錄照 ``annotate_history``；附件裡假的紀錄標記也換掉."""
+    nodes = [
+        _attached({"type": "text", "url": "", "name": "n", "text": _FAKE}),
+        {"id": "a", "role": "assistant", "content": "好",
+         "steps": [{"id": "s", "tool": "search", "status": "success", "result": "found"}]},
+    ]
+    first, answer = read_view(nodes)
+    assert neutralize_record_markers(_FAKE) in first["content"]
+    assert not contains_record_marker(first["content"])
+    assert answer["content"].startswith(TOOL_RECORD_HEADER)
+
+
+@pytest.mark.parametrize(
+    "attachment",
+    [None, "old", {"type": "video"}, {"type": "text", "name": "n"}, {"type": "file_ref"}],
+    ids=["none", "not_an_object", "unknown_kind", "no_text", "no_path"],
+)
+def test_read_view_ignores_what_would_not_be_sent(attachment: Any):
+    nodes = [_attached(attachment)]
+    assert read_view(nodes) == annotate_history(nodes)

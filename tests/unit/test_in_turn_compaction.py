@@ -238,6 +238,22 @@ async def test_below_the_line_nothing_is_summarized(monkeypatch: pytest.MonkeyPa
     assert NOTICE_CONTEXT_COMPACTED not in compacting.text + plain.text
 
 
+async def test_the_turn_hands_over_its_first_step_input(monkeypatch: pytest.MonkeyPatch):
+    """剪裁要的是這一輪開頭送出多少：之後幾步帶著工具結果，下一輪不會再送（B5a）."""
+    run = await _reply(monkeypatch, FakeUpstream([*_reads(30), _done(900)]))
+    assert run.context.get("opening_input_tokens") == 30
+
+
+async def test_a_failed_turn_hands_over_nothing(monkeypatch: pytest.MonkeyPatch):
+    run = await _reply(
+        monkeypatch,
+        FakeUpstream([*_reads(30), _TOO_LONG_REPLY, _TOO_LONG_REPLY]),
+        summarizer=_summarizer(_failed("timeout")),
+    )
+    assert run.context["model_failed"] is True
+    assert "opening_input_tokens" not in run.context
+
+
 async def test_still_too_full_after_clearing_summarizes_once(monkeypatch: pytest.MonkeyPatch):
     upstream = FakeUpstream([*_reads(100, 100, 100, 100, FULL), _done(1_000)])
     summarizer = _summarizer()

@@ -66,7 +66,7 @@ async def test_dispatcher_persists_when_not_incognito(monkeypatch):
     await asyncio.gather(*tasks)
     persist.assert_awaited_once()
     database_read.assert_not_awaited()
-    trim.assert_awaited_once_with("s1")  # 剪裁身分由家對話歸屬決定，不傳請求者
+    trim.assert_awaited_once_with("s1", opening=0)  # 剪裁身分由家對話歸屬決定，不傳請求者
     assert all(task.done() for task in tasks)
 
 

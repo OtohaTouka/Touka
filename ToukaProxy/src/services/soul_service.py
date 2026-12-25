@@ -46,6 +46,8 @@ OLD_HOME_HISTORY_SOURCE = "old_home_pending_handover"
 OLD_HOME_TOKEN_BUDGET = 8000
 OLD_HOME_OMITTED_NOTE = "（這段舊家前面還有 {count} 則，原文留在舊家）"
 OLD_HOME_SKIPPED_NOTE = "（另有 {homes} 段舊家共 {count} 則沒有帶，原文留在舊家）"
+# 子對話帶的家原文超過上限時（ADR-0305 修訂）
+HOME_OMITTED_NOTE = "（家前面還有 {count} 則，原文在家對話）"
 
 
 def _as_identity(identity: str | AgentIdentity) -> AgentIdentity:
@@ -130,26 +132,52 @@ def stamp_message_times(msgs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
+def _tail_start(msgs: list[dict[str, Any]], budget: int) -> tuple[int, int]:
+    """從最新的往前收：（從第幾則開始帶, 剩下的額度），有放不下的額度就歸零.
+
+    從使用者那則開始（Claude 規定送出的第一則要是使用者），跳過的也算沒帶。
+    """
+    start, remaining = len(msgs), budget
+    for message in reversed(msgs):
+        cost = estimate_messages_tokens([message])
+        if cost > remaining:
+            remaining = 0
+            break
+        remaining -= cost
+        start -= 1
+    while start < len(msgs) and msgs[start].get("role") != "user":
+        start += 1
+    return start, remaining
+
+
+def _with_note(msgs: list[dict[str, Any]], note: str) -> list[dict[str, Any]]:
+    """第一則前面寫一行說明；沒有說明或沒有訊息就原樣."""
+    if not (msgs and note):
+        return msgs
+    return [{**msgs[0], "content": _add_text(msgs[0]["content"], note, before=True)}, *msgs[1:]]
+
+
+def _newest_home(msgs: list[dict[str, Any]], cap: int | None) -> list[dict[str, Any]]:
+    """家原文最多 ``cap`` token（None＝不限）：放不下只帶最新的，寫明前面還有幾則.
+
+    全部放得下就一則不少；連最新那則都放不下回空清單。
+    """
+    if cap is None:
+        return msgs
+    start, left = _tail_start(msgs, cap)
+    if left or not start:
+        return msgs
+    return _with_note(msgs[start:], HOME_OMITTED_NOTE.format(count=start))
+
+
 def _old_home_tails(
     old_homes: Sequence[list[dict[str, Any]]],
 ) -> list[tuple[list[dict[str, Any]], int]]:
-    """（帶的尾端、前面省略幾則），照原順序；從最新的舊家尾端往前收，額度用完就停.
-
-    尾端從使用者那則開始（Claude 規定送出的第一則要是使用者），跳過的算進省略數。
-    """
+    """（帶的尾端、前面省略幾則），照原順序；從最新的舊家尾端往前收，額度用完就停."""
     remaining = OLD_HOME_TOKEN_BUDGET
     tails = []
     for msgs in reversed(old_homes):
-        start = len(msgs)
-        for message in reversed(msgs):
-            cost = estimate_messages_tokens([message])
-            if cost > remaining:
-                remaining = 0
-                break
-            remaining -= cost
-            start -= 1
-        while start < len(msgs) and msgs[start].get("role") != "user":
-            start += 1
+        start, remaining = _tail_start(msgs, remaining)
         tails.append((msgs[start:], start))
     return tails[::-1]
 
@@ -158,11 +186,9 @@ def _old_home_block(
     msgs: list[dict[str, Any]], omitted: int, skipped_note: str | None = None
 ) -> list[dict[str, Any]]:
     """舊家尾端：每則標時間，第一則前面寫說明（另有幾段沒帶、這段前面還有幾則），再包歷史資料界線."""
-    stamped = stamp_message_times(msgs)
     omitted_note = OLD_HOME_OMITTED_NOTE.format(count=omitted) if omitted else None
     note = "".join(text for text in (skipped_note, omitted_note) if text)
-    if note:
-        stamped[0] = {**stamped[0], "content": _add_text(stamped[0]["content"], note, before=True)}
+    stamped = _with_note(stamp_message_times(msgs), note)
     return mark_history(stamped, source=OLD_HOME_HISTORY_SOURCE)
 
 
@@ -512,6 +538,7 @@ class SoulService:
         home_messages: list[dict[str, Any]],
         stamp_times: bool = False,
         old_homes: Sequence[list[dict[str, Any]]] = (),
+        home_token_cap: int | None = None,
     ) -> None:
         """為請求注入家園訊息（記憶錨點） (Identity SSOT).
 
@@ -523,16 +550,17 @@ class SoulService:
             old_homes (Sequence[list]): 還沒交接完的舊家原文，依紀錄順序排在家原文前面；
                 各自包一層「交接中的舊家」歷史資料界線、每則標時間；總量有上限，只帶尾端
                 （``OLD_HOME_TOKEN_BUDGET``，ADR-0306）.
+            home_token_cap (int | None): 家原文最多幾 token（連同標的時間）；None＝不限.
         """
         if isinstance(identity, str):
             identity = AgentIdentity(agent_id=identity)
 
         agent_id = identity.agent_id
         blocks = _old_home_blocks(old_homes)
-        if home_messages:  # 先標時間再包界線：時間在界線裡面
-            blocks.append(
-                mark_history(stamp_message_times(home_messages) if stamp_times else home_messages)
-            )
+        # 先標時間再包界線：時間在界線裡面
+        home = stamp_message_times(home_messages) if stamp_times else home_messages
+        if home := _newest_home(home, home_token_cap):
+            blocks.append(mark_history(home))
         home_msgs = [m for block in blocks for m in block]  # 歷史資料界線，不是指令
         if not home_msgs:
             return

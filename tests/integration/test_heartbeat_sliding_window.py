@@ -144,11 +144,40 @@ async def test_a_busy_home_is_not_trimmed(busy: tuple[bool, ...], trims: int):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("sizes", "handed"), [((40_000, 90_000), 90_000), ((40_000, None), 0)],
+    ids=["last_pulse_counts", "last_pulse_reported_nothing"],
+)
+async def test_a_pulse_does_not_reuse_the_last_opening(sizes: tuple, handed: int):
+    """各脈衝共用 ctx：剪裁拿最後一個脈衝開頭送出多少；它沒寫就是 0，不留上一個的（B5a）."""
+    ctx = _make_ctx()
+    left = list(sizes)
+
+    async def _pulse(*_args, **_kwargs):
+        size = left.pop(0)
+        if size is not None:  # 主迴圈只在正常結束時寫
+            ctx["opening_input_tokens"] = size
+        return 1
+
+    with (
+        patch("src.routers.heartbeat._execute_single_pulse", side_effect=_pulse),
+        patch("src.routers.heartbeat.asyncio.sleep", new=AsyncMock()),
+        _patch_health(),
+        _patch_trim() as mock_trim,
+    ):
+        await _process_heartbeat_loop(
+            final_session_id=_SESSION_ID, identity=DEBUG_IDENTITY, model_override=None,
+            ctx=ctx, pulse_count=2, pulse_slots=1, t0=0.0, init_prompt="", is_home_mode=True,
+        )
+    assert mock_trim.await_args.kwargs == {"opening": handed}
+
+
+@pytest.mark.asyncio
 async def test_check_and_trim_called_with_correct_args():
     """check_and_trim receives the correct identity and session_id."""
     captured: list[tuple] = []
 
-    async def _fake_trim(identity, session_id, _abandon):
+    async def _fake_trim(identity, session_id, _abandon, *, opening):
         captured.append((identity, session_id))
         return False
 
@@ -187,7 +216,7 @@ async def test_check_and_trim_called_after_all_pulses():
         call_order.append("pulse")
         return 1
 
-    async def _fake_trim(identity, session_id, _abandon):
+    async def _fake_trim(identity, session_id, _abandon, *, opening):
         call_order.append("trim")
         return False
 

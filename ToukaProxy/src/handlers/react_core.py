@@ -662,6 +662,7 @@ class _RunUsage:
     spend: TurnSpend | None = None
     totals: dict[str, int] = field(default_factory=dict)
     long_totals: dict[str, int] = field(default_factory=dict)
+    first_input: int = 0  # 第一步的總輸入：這一輪開頭送出多少，還沒有工具結果
     last_input: int = 0
     estimated: bool = False  # 有任何一輪是估的（3b 裁定 6；標記只進畫面事件與日誌）
 
@@ -671,6 +672,7 @@ class _RunUsage:
             self.totals[key] = self.totals.get(key, 0) + value
             if long:
                 self.long_totals[key] = self.long_totals.get(key, 0) + value
+        self.first_input = self.first_input or total_input
         self.last_input = total_input
         if self.spend is not None:
             self.spend.book_usage(usage, model=self.model)
@@ -1449,6 +1451,7 @@ async def run_react_loop(  # noqa: PLR0915
     # 3b-U5a：截斷、拒答、安全過濾照實回報；拒答與安全過濾另給一則可讀提示。
     stop = _read_stop_reason(adapter, state, final_raw)
     context["final_stop_reason"] = stop  # 子代理據此認出最後一輪被切斷（ADR-0254 修訂）
+    context["opening_input_tokens"] = run_usage.first_input  # 滑動視窗據此算下一輪多大
     for _line in _closing_lines(stop, turn, context):
         yield _line
 

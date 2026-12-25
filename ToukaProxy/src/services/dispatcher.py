@@ -90,6 +90,7 @@ class _UiTurn:
     admission: UiPersistence
     execution: AgentIdentity | None
     checkpoint: TurnCheckpoint
+    context: Mapping[str, Any] | None = None
 
 
 def _unknown_ui_save() -> UnknownResult:
@@ -284,6 +285,7 @@ async def _pump_ui_stream(
     execution: AgentIdentity | None = None,
     turn_files: TurnFilesTracker = NO_TURN_FILES,
     checkpoint: TurnCheckpoint = NO_CHECKPOINT,
+    context: Mapping[str, Any] | None = None,
 ) -> None:
     """明示 UI 契約：固定基底、獨立生成/保存終態.
 
@@ -292,7 +294,9 @@ async def _pump_ui_stream(
     本人失去存取，ADR-0372）先關掉生成，再和失敗走同一個收尾：存好才送終態。
     ``turn_files``：回合卡片（ADR-0341 PR 3），生成前拍快照；正常結束與出錯時送卡片，按停止不送。
     """
-    turn = _UiTurn(session_id, stream_id, model_name, requester, admission, execution, checkpoint)
+    turn = _UiTurn(
+        session_id, stream_id, model_name, requester, admission, execution, checkpoint, context
+    )
     snapshot: SessionSnapshot | None = None
     full_content = ""
     tool_steps = ToolStepCollector()
@@ -427,7 +431,9 @@ async def _finish_completed_turn(
             turn.session_id, result.revision, turn.admission.assistant_node_id, turn.requester
         )
         spawn_logged(
-            _maybe_trim_after_chat(turn.session_id, closing_save),
+            _maybe_trim_after_chat(
+                turn.session_id, closing_save, opening=_opening_tokens(turn.context)
+            ),
             f"sliding_window_chat:{turn.session_id}",
         )
     else:
@@ -593,7 +599,14 @@ def _bound_soul_identity(agent_id: Any) -> AgentIdentity | None:
     return identity_service.get_identity(passport["agent_id"])
 
 
-async def _maybe_trim_after_chat(session_id: str, closing_save: ClosingSave | None = None) -> None:
+def _opening_tokens(context: Mapping[str, Any] | None) -> int:
+    """這一輪開頭送出多少 token（主迴圈正常結束時寫）；沒有就 0，剪裁照存檔估."""
+    return 0 if context is None else context.get("opening_input_tokens", 0)
+
+
+async def _maybe_trim_after_chat(
+    session_id: str, closing_save: ClosingSave | None = None, *, opening: int = 0
+) -> None:
     """聊天回合落盤後的背景工作（ADR-0092 Phase D / 禁令 28 第二授權觸發點；ADR-0307）。
 
     剪裁只剪家對話（子對話排除，對齊 heartbeat）；`check_and_trim` 內含 per-session 鎖、
@@ -618,7 +631,7 @@ async def _maybe_trim_after_chat(session_id: str, closing_save: ClosingSave | No
             closing_saves.discard(closing_save)
     try:
         if is_home:
-            await _trim_home_after_chat(session_id, soul, closing_save)
+            await _trim_home_after_chat(session_id, soul, closing_save, opening)
     finally:
         if owner is not None:  # 剪裁失敗也排：交接和剪裁是兩件事
             home_handover.schedule(owner)
@@ -632,13 +645,13 @@ async def _is_old_home(session_id: str) -> bool:
 
 
 async def _trim_home_after_chat(
-    session_id: str, soul: AgentIdentity | None, closing_save: ClosingSave | None
+    session_id: str, soul: AgentIdentity | None, closing_save: ClosingSave | None, opening: int
 ) -> None:
     if soul is None:
         logger.warning("SlidingWindow: home session %s has no soul owner; skip trim", session_id)
         return
     if closing_save is None:
-        await sliding_window_service.check_and_trim(soul, session_id)
+        await sliding_window_service.check_and_trim(soul, session_id, opening=opening)
         return
 
     def abandon(stored: dict[str, Any] | None) -> bool:
@@ -652,7 +665,7 @@ async def _trim_home_after_chat(
             )
         )
 
-    await sliding_window_service.check_and_trim(soul, session_id, abandon)
+    await sliding_window_service.check_and_trim(soul, session_id, abandon, opening=opening)
 
 
 async def _closing_save_arrived(closing_save: ClosingSave, soul: AgentIdentity | None) -> bool:
@@ -730,7 +743,7 @@ async def _pump_stream_to_buffer(
         # 不阻斷 finish；禁令 28 第二觸發點、禁令 57）。沒有權限寫回就不剪。
         if persisted:
             spawn_logged(
-                _maybe_trim_after_chat(session_id),
+                _maybe_trim_after_chat(session_id, opening=_opening_tokens(context)),
                 f"sliding_window_chat:{session_id}",
             )
         else:
@@ -949,6 +962,7 @@ async def dispatch_request(
                 turn_checkpoint(
                     session_id, admission.assistant_node_id, entry, token=checkpoint_token
                 ),
+                context,
             ),
             name=f"ui-stream-pump:{session_id}",
         )

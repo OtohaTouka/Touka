@@ -739,6 +739,7 @@ async def _process_heartbeat_loop(
             ctx["heartbeat_wake"] = replace(wake, pulse=i + 1, total=pulse_count)
             ctx["model_failed"] = False
             ctx["model_error_type"] = None
+            ctx["opening_input_tokens"] = 0  # 只在正常結束時寫：不留上一個脈衝的
             ctx[REVIEW_USAGE_CTX] = NO_REVIEW_USAGE
             ctx[TURN_SPEND] = None  # 每個脈衝一本新的帳、一份上限（ADR-0372）
             ran, turns = await _run_pulse(
@@ -834,6 +835,7 @@ async def _process_heartbeat_loop(
                         identity, final_session_id,
                         lambda _stored: stream_buffer_service.is_busy(
                             final_session_id, incognito=False),
+                        opening=ctx["opening_input_tokens"],
                     )
                 except Exception:
                     logger.exception(

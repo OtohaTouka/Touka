@@ -154,3 +154,13 @@ def estimate_messages_tokens(
         total += estimate_tokens(_coerce_content(content), model)
         total += _PER_MESSAGE_OVERHEAD_TOKENS
     return total
+
+
+def next_turn_tokens(sent: list[dict[str, Any]], opening: int, model: str = "") -> int:
+    """下一輪會送出多少：這一輪開頭送出的＋最後一則，和 ``sent`` 的估計取較大的。
+
+    ``sent`` 是下一輪真的會送的那幾則。``opening`` 沒有回報（0）時就是 ``sent`` 的估計；這一輪太長、
+    一輪中整理過才送成時，``opening`` 是整理後的小數字，也要靠 ``sent`` 才看得出下一輪一樣太長。
+    """
+    last = estimate_messages_tokens(sent[-1:], model)
+    return max(estimate_messages_tokens(sent, model), opening + last)
