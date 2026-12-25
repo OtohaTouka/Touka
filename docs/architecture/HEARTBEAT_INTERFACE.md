@@ -313,7 +313,7 @@ Heartbeat 呼叫時會根據請求參數與角色定義決定整次 run 的模�
 finally:
     if is_home_mode and end not in ("error", "busy"):
         # 第三個參數：正在回覆的對話不剪（ADR-0372）；整次都因為對話忙而略過的不叫
-        # opening：最後一個脈衝第一步的總輸入；每個脈衝開始前歸零，0＝照存檔估（ADR-0092 修訂）
+        # opening：最後一個脈衝第一步送出的（不含提示那則）；每個脈衝開始前歸零，0＝照存檔估（ADR-0092 修訂）
         await sliding_window_service.check_and_trim(
             identity, final_session_id, abandon, opening=ctx["opening_input_tokens"])
 ```
