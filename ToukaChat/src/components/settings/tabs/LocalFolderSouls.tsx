@@ -76,8 +76,11 @@ export function LocalFolderSouls(props: LocalFolderSoulsProps) {
                         <label key={soul.id} className="flex items-start gap-2 text-sm text-foreground">
                             <Checkbox
                                 checked={picked.has(soul.id)}
-                                disabled={pending || (soul.shared && !picked.has(soul.id))}
-                                onCheckedChange={(state) => onChange([soul.id], state === true)}
+                                disabled={soul.shared && !picked.has(soul.id)}
+                                // 送出中只擋按下去：停用的話鍵盤焦點會不見
+                                aria-disabled={pending}
+                                className={pending ? "opacity-50" : undefined}
+                                onCheckedChange={(state) => { if (!pending) onChange([soul.id], state === true); }}
                             />
                             <span>
                                 {soul.id}

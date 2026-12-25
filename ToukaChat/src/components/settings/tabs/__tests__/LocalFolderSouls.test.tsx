@@ -137,9 +137,12 @@ describe('LocalFolderSouls（ADR-0376）', () => {
         expect(onChange).toHaveBeenCalledWith(['Yuki'], true);
     });
 
-    it('送出中全部停用', () => {
+    it('送出中按了沒有用，勾選框留著鍵盤焦點', () => {
         show({}, true);
-        expect(box(/Hana/).disabled).toBe(true);
+        // 只擋按下去，不停用：停用的框會丟掉鍵盤焦點，用鍵盤的人要從頭再找一次
+        expect([box(/Hana/).disabled, box(/Hana/).getAttribute('aria-disabled')]).toEqual([false, 'true']);
+        fireEvent.click(box(/Hana/));
+        expect(onChange).not.toHaveBeenCalled();
         expect(screen.getByRole<HTMLButtonElement>('button', { name: '全部勾選' }).disabled).toBe(true);
     });
 
