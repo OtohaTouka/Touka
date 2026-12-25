@@ -26,7 +26,7 @@ import sys
 import tempfile
 import time
 import zipfile
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path, PurePosixPath
@@ -111,6 +111,13 @@ SNAPSHOT_WORKDIR_PREFIX = ".snapshot-"  # SQLite 複本的工作資料夾（中�
 # （腳本不載入 Proxy，數值由測試核對兩邊一致）
 PUBLISH_RENAME_ATTEMPTS = 3
 PUBLISH_RETRY_DELAY_S = 0.5
+# 看不到檔案時停多久再看；同 atomic_file.LOOK_AGAIN_SECONDS（由測試核對兩邊一致）
+LOOK_AGAIN_SECONDS = (0.005, 0.02)
+# Proxy 換檔前的暫存檔：馬上就改名，列出來也打包不到。依序是 ``write_file_text`` 與
+# ``replace_env_text``、不跟隨連結的寫法（任務看板）、``soul_io`` 的兩個固定檔名
+SWAP_TEMP = re.compile(
+    r"\..+\.[a-z0-9_]{8}\.tmp|\.[0-9a-f]{24}\.tmp|(soul\.md|config\.json)\.tmp"
+)
 _SUPPORTS_DIR_FSYNC = os.name != "nt"  # Windows 不支援對資料夾 fsync
 # 本人驗證（ADR-0352）：還原時清掉的欄位。腳本不載入 Proxy，名稱由測試核對和 models 一致。
 USERS_FILENAME = "users.json"
@@ -520,6 +527,22 @@ def scrub_step_up_verification(
     return json.dumps(doc, ensure_ascii=True).encode("ascii")
 
 
+def _really_missing(path: Path) -> bool:
+    """從 Windows 掛進容器的資料夾，別人換檔的瞬間會看成不在：停一下再看兩次才信."""
+    for seconds in LOOK_AGAIN_SECONDS:
+        if path.exists():
+            return False
+        time.sleep(seconds)
+    return not path.exists()
+
+
+def _is_listed_file(path: Path) -> bool:
+    """剛列出來的是不是要收的檔案（不收換檔前的暫存檔）."""
+    if SWAP_TEMP.fullmatch(path.name):
+        return False
+    return path.is_file() or (not _really_missing(path) and path.is_file())
+
+
 def _write_atomically(dst: Path, data: bytes) -> None:
     """暫存檔寫完再換上；已有的檔案保留原本的權限（暫存檔建立時是 0600）。"""
     fd, tmp_name = tempfile.mkstemp(prefix=f"{dst.name}.", suffix=".tmp", dir=dst.parent)
@@ -531,7 +554,7 @@ def _write_atomically(dst: Path, data: bytes) -> None:
             os.fsync(handle.fileno())
         with contextlib.suppress(FileNotFoundError):
             shutil.copymode(dst, tmp)
-        _replace_with_retry(tmp, dst)
+        _retry_while_locked(tmp.replace, dst)
     finally:
         with contextlib.suppress(FileNotFoundError):
             tmp.unlink()
@@ -581,19 +604,22 @@ class RestoreAbortedError(Exception):
 
 
 def read_users_snapshot(path: Path) -> UsersSnapshot:
-    """讀還原前的 users.json；檔在卻讀不到時重試，還是不行就中止（不當成重灌）."""
+    """讀還原前的 users.json；讀不到就重試。每次都不在才是重灌，檔在卻讀不到就中止."""
+    locked = False
     for attempt in range(SNAPSHOT_READ_ATTEMPTS):
+        if attempt:
+            time.sleep(SNAPSHOT_RETRY_DELAY_S)
         try:
             raw = path.read_bytes()
         except FileNotFoundError:
-            return UsersSnapshot(None)
+            continue
         except OSError:
-            if attempt + 1 >= SNAPSHOT_READ_ATTEMPTS:
-                raise RestoreAbortedError from None
-            time.sleep(SNAPSHOT_RETRY_DELAY_S)
+            locked = True
             continue
         return UsersSnapshot(raw, _snapshot_users(raw)[1])
-    raise RestoreAbortedError
+    if locked:
+        raise RestoreAbortedError
+    return UsersSnapshot(None)
 
 
 def prepare_users_members(
@@ -676,7 +702,7 @@ def _filtered_env_text(env_path: Path) -> str:
 
 
 def _env_has_oauth_key(env_path: Path) -> bool:
-    if not env_path.exists():
+    if _really_missing(env_path):
         return False
     for line in env_path.read_text(encoding="utf-8").splitlines():
         key = _env_key(line)
@@ -798,7 +824,7 @@ class BackupEngine:
 
         # 1. .env
         env_path = self.resolver.get_env_path()
-        if Path(env_path).exists():
+        if not _really_missing(Path(env_path)):
             items.append((env_path, ".env"))
 
         # 2. Proxy Configs
@@ -810,7 +836,7 @@ class BackupEngine:
 
         # 3. Heartbeat Config
         hb_config = self.resolver.get_heartbeat_config_path()
-        if Path(hb_config).exists():
+        if not _really_missing(Path(hb_config)):
             items.append((hb_config, "config/heartbeat/config.json"))
 
         # 4. Sanctuary Data
@@ -823,7 +849,7 @@ class BackupEngine:
                 if not folder_path.exists():
                     continue
                 for full_path in folder_path.rglob("*"):
-                    if full_path.is_file():
+                    if _is_listed_file(full_path):
                         rel_path = full_path.relative_to(data_path)
                         # zipfile 會將 Path 統一成正斜線（跨平台）
                         arcname = Path("data") / rel_path
@@ -834,7 +860,7 @@ class BackupEngine:
             # 根層 DB——使 DebugAgent 重置宣稱的「備份優先」對 sessions/feedback 形同虛設（清了卻
             # 無從還原）。明確納入，讓全系統備份名副其實（restore 的 data/ 分支已能處理根層成員）。
             for db_file in sorted(Path(data_path).glob("*.db")):
-                if db_file.is_file():
+                if _is_listed_file(db_file):
                     items.append((db_file, Path("data") / db_file.name))
 
         return items
@@ -871,6 +897,7 @@ def _write_items(zipf: zipfile.ZipFile, items: list[tuple], work: Path) -> None:
     sidecars = {MEMORY_DB_ARC.with_name(MEMORY_DB_ARC.name + s) for s in SQLITE_SIDECAR_SUFFIXES}
     qdrant_dir = None
     for src, arc in items:
+        _really_missing(Path(src))  # 正在換的先等它換完；真的不見了，下面照舊失敗
         name = PurePosixPath(str(arc).replace("\\", "/"))
         if str(name) == ".env":
             zipf.writestr(".env", _filtered_env_text(Path(src)))
@@ -1264,7 +1291,7 @@ def _publish_new(tmp: Path, backup_dir: Path, stem: str) -> Path:
         except FileExistsError:
             continue
         try:
-            _replace_with_retry(tmp, final)
+            _retry_while_locked(tmp.replace, final)
         except BaseException:
             _drop_empty_placeholder(final)
             raise
@@ -1274,11 +1301,11 @@ def _publish_new(tmp: Path, backup_dir: Path, stem: str) -> Path:
     raise FileExistsError(msg)
 
 
-def _replace_with_retry(tmp: Path, final: Path) -> None:
+def _retry_while_locked(action: Callable[..., object], *args: object) -> None:
     """Windows 上剛 fsync 完的大檔常被防毒或索引暫時占用：PermissionError 時隔一下再試。"""
     for attempt in range(1, PUBLISH_RENAME_ATTEMPTS + 1):
         try:
-            tmp.replace(final)
+            action(*args)
         except PermissionError:
             if attempt == PUBLISH_RENAME_ATTEMPTS:
                 raise
@@ -1347,9 +1374,9 @@ class RestoreMarker:
         self._path = data_root / RESTORE_PENDING_FILENAME
 
     def renew(self) -> None:
-        """再寫一次；還沒放過就不做."""
+        """再寫一次；還沒放過就不做。就地寫：換掉整個檔的瞬間，Proxy 會看成沒有在還原."""
         if self._path is not None:
-            _write_atomically(self._path, RESTORE_PENDING_CONTENT)
+            _retry_while_locked(self._path.write_bytes, RESTORE_PENDING_CONTENT)
 
     @contextlib.contextmanager
     def around(self, arcname: str) -> Iterator[None]:

@@ -1,7 +1,7 @@
 # ADR-0361：設定檔讀不出來時不當成空的寫回；存設定先寫好新檔再換過去
 
 - 狀態：✅ 已實作
-- 日期：2026-12-19；2026-12-24 修訂（決定 14，見文末；2026-12-25 補充第 5、8 點）
+- 日期：2026-12-19；2026-12-24 修訂（決定 14，見文末；2026-12-25 補充第 5、8 點）；2026-12-25 加決定 19
 - 決策者：維護者（總覽板第 253、256、265 項）
 - 相關：[ADR-0096](0096-live-config-boot-validation.md)（啟動健檢）、[ADR-0326](0326-deleted-soul-leftovers-not-inherited.md)（停用機器人）、[ADR-0352](0352-step-up-verification.md)（`.env` 的寫入）、[ADR-0275](0275-mcp-server-and-creation-trial-isolation.md)（隔離紀錄）、[ADR-0288](0288-memory-io-on-one-worker-thread.md)（記憶診斷）；2026-12-24 的修訂另見 [ADR-0112](0112-settings-import-export.md)、[ADR-0192](0192-mcp-remote-streamable-http-transport.md)、[ADR-0108](0108-backup-download-on-the-fly-encryption.md)。
 - 影響範圍：新 `utils/config_document.py`、`utils/atomic_file.py`；連線、機器人、群聊白名單、MCP、MCP Hub、靈魂裝技能、設定匯入、靈魂別名、靈魂選的模型與 `.env` 的讀寫；這四個設定頁。第二個 PR：靈魂改自己的檔（`tools/builtin/system.py`）、靈魂設定頁、記憶診斷（`tools/diag.py`）。第三個 PR（決定 13～18）：用量統計、Hub 安裝與網頁更新、技能存檔、還原腳本的 `.env`、自訂模型頁、模型清單；拿掉系統事件。
@@ -31,6 +31,13 @@
 16. **設定頁的兩種狀態共用 `config_document.read_for_page`**：自訂模型也有 `config_problem`，規則和靈魂相同；重建時沿用原本的 ID，不照預設名稱改名。巢狀超過 64 層、或含半個字元（落單的代理字元）也算 `broken`：回應送不出去時，整份清單都會 500。
 17. **靈魂的設定檔不見（`missing`）**：登記過（模型清單有 Touka 自己登記的 `ToukaSoul<id>`，外部連線回報的同名模型不算）而且資料夾還在時，還是同一個靈魂，存檔重建、舊對話留著。同名的檢查照樣全部要過，非人類照樣不行；只跳過讓舊對話失效。沒登記過的分不出來，照舊當成新的。資料夾整個不見時一律讓舊對話失效，先只存人格也一樣。
 18. **一筆壞掉只影響那一筆**：`models.json` 沒有可用 `id` 的條目載入時略過並記警告，下次存檔時消失；搜尋從清單的結果篩，看單筆時也略過它。模型設定存檔失敗時，記憶體裡正在用的也換回原本的。
+19. **看不到設定檔時，隔一下再看兩次才信**（2026-12-25）。從 Windows 掛進容器的資料夾，換檔的瞬間檔案會看成不在（約 1 毫秒，量到的數字見 [ADR-0380](0380-sign-in-limits-and-password-work.md) 決定 12）。決定 1 把「沒有檔」當成空的，所以剛好在讀的程式會用預設值，或只帶著自己那一筆整份寫回，別的設定就沒了。
+    - 判斷只寫在 `atomic_file.really_missing`：隔 5、20 毫秒各再看一次。確認過不在的記在記憶體，之後馬上回答；看到檔案，或 `swap_in`、`create_only` 放好它之後就忘記。平常就沒有的檔不會每次都等。問 `.env` 的不照這個記憶回答：`set_key` 也會建它，不經過這兩個。
+    - 看到了、讀的時候才不見的，也隔一下再讀兩次（`atomic_file.read_again`）。一直讀不到就是讀取失敗，不是沒有檔：`read_for_update` 回 `PERSISTENCE_ERROR`。
+    - 走這兩個的：`read_for_update`、`config_utils`、權限的三個檔（含改寫 `identity_map.json` 之前的重讀）、MCP 清單的載入、自主設定、開發者通道、隔離要擋的埠；`.env` 是 `read_env_text`（網頁與精靈存檔、啟動時套用、`usable_secret`、`read_persisted_secret_values`、`persist_generated_secrets`）。其他讀取仍只看一次，見限制。`set_key` 看不到檔案時會從空的開始寫，所以先等一下再叫它。
+    - 啟動時補檔只建新檔（`create_only`），有沒有範本都一樣，已經有的不蓋掉；寫不完就刪掉，不留寫到一半的檔。
+    - `manage_backup.py` 是另一個程式，照樣再看兩次。`.env` 列進清單之後一直不在，備份就失敗；列清單時三次都沒看到，照舊當成沒有 `.env`（見限制）。換檔用的暫存檔照名稱認，不收：`write_file_text` 與 `replace_env_text` 的、不跟隨連結的寫法的，和靈魂的 `soul.md.tmp`、`config.json.tmp`。還原前讀帳號檔，每次都不在才當成重灌。還原的標記放好之後，每次重寫都是就地寫，不換掉整個檔：Proxy 只看它在不在。第一次放仍是換檔，那時什麼都還沒還原。
+    - 不照 ADR-0380「讀到過就不可能不在」的做法：設定檔可以故意刪掉來回到預設值，這一點不變。
 
 「系統事件」（`GET /events`、`WebSocket /ws/events`、`log_event`、`/monitor/summary` 的 `active_events_count`）沒有人寫入、也沒有畫面在用，一起拿掉；驗證閘對 WebSocket 的檢查留著。
 
@@ -49,11 +56,15 @@
 - 社群的 MCP 每次更新都要重填金鑰。`/hub/install` 重裝時，快取、圖示與遙測的開關會回到預設值；網頁的更新會保留。
 - `.env` 的擁有者會變成容器的使用者，和 `set_key` 一直以來相同。
 - `models.json` 整份載入失敗後的行為沒有改。
+- 決定 19 管的是換檔的那一瞬間，不是兩個人同時改同一個檔：後存的仍會蓋掉先存的。檔案不見超過 25 毫秒時照舊當成沒有。
+- 決定 19 沒有改到、仍只看一次的讀取（列的是找到的，不保證全部），剛好碰到時那一次用預設值或當成沒有：`ResourceManager.read_json`（`agents_registry.json`、啟動機器人時的 `bots.json`、群聊白名單、`sliding_window.json` 等）、對話中讀的靈魂設定（`soul_service._read_config`）、小幫手的配對檔、設定頁顯示的 `.env`（`GET /config/env`）與金鑰名稱檢查、`env_file_exists`（那一次打不開本人驗證）、沒設 `TOUKA_ENV_FILE` 時找 `.env` 的判斷（兩份 compose 都有設），以及剛啟動的程式第一次讀 `users.json`（Proxy 和 `step_up_reset.py`）。
+- `.env` 有幾處是套件自己開檔：`set_key` 之前會先等，看完到它開檔之間還有一點點空隙；啟動時的 `Settings()` 與 `load_dotenv` 只看一次。MCP 授權的金鑰（預設關閉的功能，ADR-0206）要不要產生新的，看的是 `Settings()` 讀到的值，所以那一次剛好看不到 `.env`、環境變數裡也沒有時，存好的金鑰仍可能被換掉；重讀與換金鑰走 `read_persisted_secret_values`，會再看。
+- 備份列清單時三次都沒看到 `.env`，就不收它、照樣說完成；用這種備份還原會在寫入任何設定之前停下。暫存檔只照名稱認：名稱長得一樣的檔（例如 `.notes.abcd1234.tmp`）也不收，不會說，個人空間與自訂模型的資料夾不照這個規則；靈魂其他檔的暫存檔（例如 `notes.md.tmp`）仍會列進去，打包前剛好改名時整份備份會失敗。列資料夾內容時，換檔中的名稱會不會漏掉沒有量過。
 - 用量統計打不開的期間不記帳，花費總量上限也看不到新的花費；長期沒有權限會一直這樣，每次都記錯誤。
 
 ## 驗證
 
-`tests/unit/test_config_files_not_lost_security.py`、`test_mcp_broken_entry_security.py`、`test_config_save_is_whole.py`；`test_soul_self_edit_security.py`、`test_soul_primary_model_choice.py`、`test_diag_personal_drive.py`；`ToukaChat` 四個設定 hook 與靈魂頁的測試；改壞驗證後端、前端都全部變紅。`ToukaChat/e2e-real/config-unreadable.spec.ts`。第三個 PR：`test_usage_record_not_lost.py`、`test_mcp_update_keys_security.py`、`test_skill_service_dir.py`、`test_restore_env_whole.py`、`test_custom_model_broken_settings.py`、`test_soul_session_reuse_security.py`、`test_model_list_bad_entry.py`、`test_model_delete_persist.py`。
+`tests/unit/test_config_files_not_lost_security.py`、`test_mcp_broken_entry_security.py`、`test_config_save_is_whole.py`；`test_soul_self_edit_security.py`、`test_soul_primary_model_choice.py`、`test_diag_personal_drive.py`；`ToukaChat` 四個設定 hook 與靈魂頁的測試；改壞驗證後端、前端都全部變紅。`ToukaChat/e2e-real/config-unreadable.spec.ts`。第三個 PR：`test_usage_record_not_lost.py`、`test_mcp_update_keys_security.py`、`test_skill_service_dir.py`、`test_restore_env_whole.py`、`test_custom_model_broken_settings.py`、`test_soul_session_reuse_security.py`、`test_model_list_bad_entry.py`、`test_model_delete_persist.py`。決定 19：`test_settings_files_swap.py`。
 
 ## 回復
 

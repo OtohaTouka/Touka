@@ -6,10 +6,12 @@
 
 import json
 import logging
+from pathlib import Path
 from typing import Any
 
 from src.config import CONFIG_DIR
 from src.services.resource_manager import resource_manager
+from src.utils.atomic_file import read_again, really_missing
 
 logger = logging.getLogger(__name__)
 MCP_CONFIG_FILENAME = "server_config.json"
@@ -17,19 +19,17 @@ MCP_CONFIG_FILENAME = "server_config.json"
 
 def config_exists(filename: str) -> bool:
     """檢查設定檔是否存在。"""
-    path = CONFIG_DIR / filename
-    return path.exists()
+    return not really_missing(CONFIG_DIR / filename)
 
 
 def read_config_json(filename: str) -> dict[str, Any] | None:
     """讀取 JSON 設定檔。"""
     path = CONFIG_DIR / filename
-    if not path.exists():
+    if really_missing(path):
         return None
 
     try:
-        with path.open(encoding="utf-8") as f:
-            return json.load(f)
+        return json.loads(read_again(Path.read_text, path, encoding="utf-8"))
     except Exception:
         logger.exception(f"Error reading config {filename}")
         return None
@@ -38,13 +38,12 @@ def read_config_json(filename: str) -> dict[str, Any] | None:
 def read_config_json_with_fallback(filename: str) -> dict[str, Any] | None:
     """讀取 JSON 設定檔，並具備 UTF-16 回退機制。"""
     path = CONFIG_DIR / filename
-    if not path.exists():
+    if really_missing(path):
         return None
 
     try:
         # 優先嘗試 UTF-8
-        with path.open(encoding="utf-8") as f:
-            return json.load(f)
+        return json.loads(read_again(Path.read_text, path, encoding="utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
         try:
             # 回退到 UTF-16
@@ -57,7 +56,7 @@ def read_config_json_with_fallback(filename: str) -> dict[str, Any] | None:
 
 def config_file_exists(filename: str) -> bool:
     """設定檔在不在（分得出「還沒有」與「讀不出來」）。"""
-    return (CONFIG_DIR / filename).exists()
+    return not really_missing(CONFIG_DIR / filename)
 
 
 def save_config_json(filename: str, data: dict[str, Any]) -> None:
