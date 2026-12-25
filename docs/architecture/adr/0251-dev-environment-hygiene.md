@@ -65,7 +65,7 @@
 
 - 單一對照表在 `ToukaProxy/src/config.py`：`PUBLIC_SECRET_VALUES: dict[str, frozenset[str]]`，三把金鑰共 9 個值（出處見下表）。比對看「鍵名＋值」、去掉前後空白（`is_public_secret`）；別的鍵（例如 `SEARXNG_SECRET`）用到同一個佔位字串不算。
 - `usable_secret(key, current)`：
-  1. 不是公開值就原樣回傳。空值與整段是註解的例外（2026-12-24，ADR-0151 修訂）：bootstrap 開著時照第 2 步先看 `.env`，那裡也沒有才回空；bootstrap 關閉時原樣回傳。
+  1. 不是公開值就原樣回傳。空值與整段是註解的例外（2026-12-24，ADR-0151 修訂）：bootstrap 開著時照第 2 步先看 `.env`，那裡也沒有才回空；bootstrap 關閉時原樣回傳。整個值寫成變數卻沒有值的，也照第 2、3 步處理（2026-12-25，ADR-0151 修訂）。
   2. 是公開值時讀 `.env` 已存的值（`read_persisted_secret_values`）；它非空、也不是公開值，就 `apply_runtime_env` 同步到執行中的程序並回傳它，不寫檔。容器只重啟、沒重建時程序環境仍是公開值，這樣才不會每次重啟都換一個值（登入金鑰則是每次登出所有人）。
   3. 否則回空字串，交給各解析點既有的「產生並寫回 `.env`」流程。
   - log 只寫鍵名、不寫值。

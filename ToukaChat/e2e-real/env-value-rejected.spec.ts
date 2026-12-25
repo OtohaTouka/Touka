@@ -4,7 +4,8 @@ import { loginInBrowser, openSideMenu, shot } from "./lib/ui";
 // 值寫不進 .env 時後端回 422、detail 是清單：精靈不能整頁空白，三個地方都要說原因（ADR-0151 修訂）。
 // 每次送出都會被擋下，沙盒的 .env 不變。
 
-const REASON = "值不能有 $、空白後面的 #、換行，也不能用引號或「# 」開頭，所以沒有存檔。";
+const REASON = "值不能有 $、空白後面的 #、換行，不能用引號或「# 」開頭，"
+  + "前後也不能有全形空白之類的特殊空白，所以沒有存檔。";
 const BAD_KEY = "e2e-key # my note";
 
 test("設定頁：金鑰有不能用的字元時說原因", async ({ page }, info) => {

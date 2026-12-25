@@ -313,9 +313,10 @@ class ModelManager:
     async def probe_provider_keys(self, env_names: set[str]) -> dict[str, str]:
         """探測「金鑰剛變動」的官方供應商：合法則發現其模型（自動上架），回探測結果。
 
-        回傳 {env_name: "valid" | "invalid:<code>" | "cleared"}。僅針對受影響的供應商
-        （不對全部 fan-out），且皆為官方固定端點（無 SSRF 疑慮）。清除（金鑰空）→ "cleared"，
-        其模型由 get_models 的 health 邏輯自動標離線（反向生命週期，免在此刪除）。
+        回傳 {env_name: "valid" | "invalid:<code>" | "unverified" | "cleared"}。僅針對受影響的
+        供應商（不對全部 fan-out），送去的是設定裡那一家的網址。OpenAI 設了中轉站時，很多沒有
+        模型清單：只有拒絕這把金鑰才算 invalid，其他查不到的回 "unverified"。清除（金鑰空）→
+        "cleared"，其模型由 get_models 的 health 邏輯自動標離線（反向生命週期，免在此刪除）。
         """
         result: dict[str, str] = {}
         for spec in registry.discoverable_specs():
@@ -331,6 +332,11 @@ class ModelManager:
                 await getattr(self, method_name)()  # 經 _run_discovery，記錄 _discovery_errors
             err = self._discovery_errors.get(spec.id)
             verdict = f"invalid:{err['code']}" if err else "valid"
+            relay = spec.id == "openai" and not registry.is_official_openai(
+                registry.get_route_url(spec)
+            )
+            if relay and err and err["code"] != "auth":
+                verdict = "unverified"
             for env in affected:
                 result[env] = verdict
         return result

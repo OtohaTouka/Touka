@@ -335,5 +335,6 @@ def test_writing_the_env_file_needs_an_enrolled_admin(client):
     admin, admin_headers = _user("admin@test.com", role="admin")
     _user("t@test.com", role="admin", enrolled=True)
     _as_admin(admin, gate=_require_config_role)
-    resp = client.post("/config/env", json={"settings": {"SOME_KEY": "v"}}, headers=admin_headers)
+    body = {"settings": {"TAVILY_API_KEY": "v"}}
+    resp = client.post("/config/env", json=body, headers=admin_headers)
     assert resp.status_code == 403 and resp.json()["detail"]["code"] == DENIED
