@@ -435,6 +435,25 @@ def test_it_never_opens_wider_than_the_window_said(world: World) -> None:
     assert not world.book.opens_online(COMFY)
 
 
+def test_closing_while_the_window_is_open_still_counts(world: World) -> None:
+    """視窗寫可以上網，按確認之前 Touka 那邊關掉了：開出來是關著的。"""
+    world.open()
+    _close(world)
+    assert not world.open(online=True).network
+    world.restart()
+    assert not _online(world)
+
+
+def test_when_both_files_are_broken_it_opens_offline(world: World) -> None:
+    """不知道以前關過沒有：當成關過。拿掉再開放就是新的一次。"""
+    world.open()
+    (note,) = _notes(world)
+    note.write_text("{", encoding="utf-8")
+    world.write_list("{")
+    assert not world.book.opens_online(COMFY)
+    assert not world.open().network
+
+
 def test_taking_it_out_without_saving_keeps_it_closed(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
