@@ -29,7 +29,7 @@ from src.services.audit_service import audit_service
 from src.services.isolation.status import isolation_monitor
 from src.services.resource_manager import resource_manager
 from src.services.soul_service import soul_service
-from src.utils.atomic_file import really_missing
+from src.utils.atomic_file import read_again, really_missing
 from src.utils.command_safety import has_chaining_metacharacters
 from src.utils.dynamic_shell import DYNAMIC_SHELL_REVIEW, YOLO_CHAINS
 from src.utils.permission_defaults import (
@@ -310,7 +310,7 @@ class PermissionService:
             return True
 
         try:
-            raw_text = resource_manager.read_file_text(self.config_path).strip()
+            raw_text = read_again(resource_manager.read_file_text, self.config_path).strip()
             if not raw_text or raw_text == "{}":
                 self.roles_config = DEFAULT_PERMISSIONS_MODEL
                 self._permission_config_health = PermissionConfigHealth()
@@ -351,7 +351,7 @@ class PermissionService:
             return
 
         try:
-            raw_text = resource_manager.read_file_text(self.identity_path).strip()
+            raw_text = read_again(resource_manager.read_file_text, self.identity_path).strip()
             if not raw_text or raw_text == "{}":
                 self.identity_map = DEFAULT_IDENTITY_MAP
                 return
@@ -372,7 +372,7 @@ class PermissionService:
             return
 
         try:
-            raw_text = resource_manager.read_file_text(self.policy_path).strip()
+            raw_text = read_again(resource_manager.read_file_text, self.policy_path).strip()
             if not raw_text or raw_text == "{}":
                 self.policies = DEFAULT_AUTH_POLICIES
                 return
@@ -825,7 +825,7 @@ class PermissionService:
         if really_missing(self.identity_path):
             return {}
         try:
-            raw_text = resource_manager.read_file_text(self.identity_path).strip()
+            raw_text = read_again(resource_manager.read_file_text, self.identity_path).strip()
             data = json.loads(raw_text) if raw_text else {}
         except (OSError, ValueError):
             logger.exception("Identity map %s could not be read", self.identity_path)

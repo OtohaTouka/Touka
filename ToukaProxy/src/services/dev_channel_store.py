@@ -45,7 +45,7 @@ from src.models.dev_channel import (
     FailureNote,
 )
 from src.services.resource_manager import resource_manager
-from src.utils.atomic_file import really_missing
+from src.utils.atomic_file import read_again, really_missing
 from src.utils.dev_channel_redact import known_error_class, redact_report_text
 from src.utils.local_bridge_token import hash_token, new_token
 from src.utils.time_utils import get_current_epoch
@@ -268,7 +268,7 @@ class DevChannelStore:
         path = self._dir() / name
         if really_missing(path, resource_manager.exists):
             return None
-        return resource_manager.read_file_text_no_follow(path)
+        return read_again(resource_manager.read_file_text_no_follow, path)
 
     def _warn_once(self, name: str) -> None:
         if name not in self._warned:

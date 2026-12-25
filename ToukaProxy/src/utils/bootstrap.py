@@ -16,8 +16,7 @@ from src.models.identity import IdentityMapConfig
 from src.models.permissions import PermissionsConfig
 from src.models.safety import AuthPoliciesConfig
 from src.models.sliding_window import SlidingWindowConfig
-from src.services.resource_manager import resource_manager
-from src.utils.atomic_file import really_missing
+from src.utils.atomic_file import create_only, really_missing
 
 logger = logging.getLogger(__name__)
 
@@ -127,9 +126,9 @@ def ensure_configs() -> list[str]:
         else:
             # 3. 若無範本，建立預設的合法 JSON 結構 (空字典)
             try:
-                resource_manager.write_json(target_path, {})
-                logger.info("🆕 已建立預設設定檔 (空白): %s", filename)
-                restored_files.append(filename)
+                if create_only(target_path, b"{}"):
+                    logger.info("🆕 已建立預設設定檔 (空白): %s", filename)
+                    restored_files.append(filename)
             except Exception:
                 logger.exception("❌ 建立預設 %s 失敗", filename)
 

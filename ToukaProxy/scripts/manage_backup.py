@@ -113,8 +113,11 @@ PUBLISH_RENAME_ATTEMPTS = 3
 PUBLISH_RETRY_DELAY_S = 0.5
 # 看不到檔案時停多久再看；同 atomic_file.LOOK_AGAIN_SECONDS（由測試核對兩邊一致）
 LOOK_AGAIN_SECONDS = (0.005, 0.02)
-# Proxy 換檔前的暫存檔（``write_file_text``、``replace_env_text``）：馬上就改名，列出來也打包不到
-SWAP_TEMP = re.compile(r"\..+\.[a-z0-9_]{8}\.tmp")
+# Proxy 換檔前的暫存檔：馬上就改名，列出來也打包不到。依序是 ``write_file_text`` 與
+# ``replace_env_text``、不跟隨連結的寫法（任務看板）、``soul_io`` 的兩個固定檔名
+SWAP_TEMP = re.compile(
+    r"\..+\.[a-z0-9_]{8}\.tmp|\.[0-9a-f]{24}\.tmp|(soul\.md|config\.json)\.tmp"
+)
 _SUPPORTS_DIR_FSYNC = os.name != "nt"  # Windows 不支援對資料夾 fsync
 # 本人驗證（ADR-0352）：還原時清掉的欄位。腳本不載入 Proxy，名稱由測試核對和 models 一致。
 USERS_FILENAME = "users.json"

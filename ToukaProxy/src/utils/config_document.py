@@ -2,7 +2,7 @@
 
 讀不出來時不能當成空的：接著整份寫回，原本的金鑰與設定就沒了。三種結果要分清楚——
 
-- 沒有檔：當成空的。看不到時隔一下再看才信，看到之後才不見的算暫時讀不到。
+- 沒有檔：當成空的。看不到時隔一下再看才信；看到之後一直讀不到的算暫時讀不到。
 - 內容壞了（不是 JSON、最外層不是物件、主要的欄位形狀不對）：``CONFIG_UNREADABLE``，要人修。
 - 暫時讀不到（沒有權限、被占用）：``PERSISTENCE_ERROR``，檔案可能好好的，稍後再試。
 
@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any
 
 from src.core.exceptions import ErrorCode, ToukaException
 from src.services.resource_manager import resource_manager
-from src.utils.atomic_file import really_missing
+from src.utils.atomic_file import read_again, really_missing
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -76,7 +76,7 @@ def read_for_update(
     try:
         if really_missing(Path(path), resource_manager.exists):
             return {}
-        text = resource_manager.read_file_text(path)
+        text = read_again(resource_manager.read_file_text, path)
     except UnicodeDecodeError:
         raise unreadable(path, TOP_LEVEL) from None
     except OSError as exc:

@@ -380,7 +380,7 @@ def apply_switch(target_model: str) -> None:
         raise ValueError(msg)
     env_path = resolve_env_file_path()
     with ENV_FILE_LOCK:  # 在記憶工作者上寫，和主迴圈上寫 .env 的地方互斥（ADR-0288）
-        really_missing(env_path)  # 看不到時 set_key 當成空檔：先等別人換完
+        really_missing(env_path, remember=False)  # 看不到時 set_key 當成空檔：先等別人換完
         set_key(str(env_path), "EMBEDDING_MODEL", target)
     apply_runtime_env({"EMBEDDING_MODEL": target})
     _reset_memory_singletons()

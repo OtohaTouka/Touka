@@ -6,11 +6,12 @@
 
 import json
 import logging
+from pathlib import Path
 from typing import Any
 
 from src.config import CONFIG_DIR
 from src.services.resource_manager import resource_manager
-from src.utils.atomic_file import really_missing
+from src.utils.atomic_file import read_again, really_missing
 
 logger = logging.getLogger(__name__)
 MCP_CONFIG_FILENAME = "server_config.json"
@@ -28,8 +29,7 @@ def read_config_json(filename: str) -> dict[str, Any] | None:
         return None
 
     try:
-        with path.open(encoding="utf-8") as f:
-            return json.load(f)
+        return json.loads(read_again(Path.read_text, path, encoding="utf-8"))
     except Exception:
         logger.exception(f"Error reading config {filename}")
         return None
@@ -43,8 +43,7 @@ def read_config_json_with_fallback(filename: str) -> dict[str, Any] | None:
 
     try:
         # 優先嘗試 UTF-8
-        with path.open(encoding="utf-8") as f:
-            return json.load(f)
+        return json.loads(read_again(Path.read_text, path, encoding="utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
         try:
             # 回退到 UTF-16

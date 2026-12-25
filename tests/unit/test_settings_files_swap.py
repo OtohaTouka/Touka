@@ -6,9 +6,12 @@
 
 from __future__ import annotations
 
+import errno
 import importlib.util
 import json
+import os
 import re
+import stat
 import sys
 import zipfile
 from pathlib import Path
@@ -19,6 +22,7 @@ from dotenv import dotenv_values
 from src import config
 from src.core import bootstrap as core_bootstrap
 from src.core.exceptions import ErrorCode, ToukaException
+from src.models.identity import AgentIdentity
 from src.protocols.registry import ProtocolRegistry
 from src.services import autonomy, embedding_service
 from src.services import settings_snapshot_service as snapshots
@@ -27,7 +31,7 @@ from src.services.isolation import block_ports
 from src.services.mcp_hub_service import MCPHubService
 from src.services.permission_service import PermissionService
 from src.services.resource_manager import resource_manager
-from src.utils import atomic_file, config_document, config_utils
+from src.utils import atomic_file, config_document, config_utils, soul_io
 from src.utils import bootstrap as config_bootstrap
 
 if TYPE_CHECKING:
@@ -128,6 +132,38 @@ def test_a_file_this_program_just_wrote_is_looked_at_carefully(tmp_path: Path, s
     assert not atomic_file.really_missing(path)
 
 
+def test_a_look_that_ended_just_before_the_swap_does_not_stick(
+    tmp_path: Path, swap: Swap, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """別人剛好在換上去之前看完三次：檔案換好之後，那個「不在」就不算了."""
+    path = tmp_path / "a.json"
+    real = Path.replace
+
+    def _replace(ready: Path, target: Path) -> Path:
+        assert atomic_file.really_missing(path)
+        return real(ready, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "replace", _replace)
+        resource_manager.write_json(path, {"new": 1})
+    swap.hide(path)
+
+    assert not atomic_file.really_missing(path)
+
+
+@pytest.mark.parametrize(("first", "then"), [(True, False), (False, True)])
+def test_a_look_without_the_memory_neither_uses_it_nor_fills_it(
+    tmp_path: Path, swap: Swap, first: bool, then: bool
+) -> None:
+    """別的程式（或 ``set_key``）後來建了檔：不能拿到以前的「不在」."""
+    path = tmp_path / ".env"
+    assert atomic_file.really_missing(path, remember=first)
+    path.write_text("A=1\n", encoding="utf-8")
+    swap.hide(path)
+
+    assert not atomic_file.really_missing(path, remember=then)
+
+
 # ── 每一個讀的地方 ─────────────────────────────────────────────────────────────
 
 
@@ -192,11 +228,72 @@ def test_no_reader_believes_the_first_look(folder: Path, swap: Swap, reader: str
     assert read(path) == expected
 
 
+def _hide_after_the_first_look(
+    path: Path, swap: Swap, monkeypatch: pytest.MonkeyPatch
+) -> list[str]:
+    """第一次看到檔案之後，讀之前別人就開始換."""
+    hidden: list[str] = []
+
+    def _patch(name: str) -> None:
+        real = getattr(Path, name)
+
+        def _look(self: Path, **kwargs: Any) -> bool:
+            found = real(self, **kwargs)
+            if found and self == path and not hidden:
+                hidden.append(name)
+                swap.hide(path)
+            return found
+
+        monkeypatch.setattr(Path, name, _look)
+
+    _patch("exists")
+    _patch("is_file")
+    return hidden
+
+
+@pytest.mark.parametrize("reader", [name for name in READERS if not name.endswith("exists")])
+def test_no_reader_gives_up_when_the_file_vanishes_after_the_look(
+    folder: Path, swap: Swap, monkeypatch: pytest.MonkeyPatch, reader: str
+) -> None:
+    """看到了、正要讀的時候才開始換：以前身分對照會退回預設角色，直到檔案再改或重新啟動."""
+    document, read, expected = READERS[reader]
+    path = _write(folder / "settings.json", document)
+    hidden = _hide_after_the_first_look(path, swap, monkeypatch)
+
+    assert read(path) == expected
+    assert hidden
+
+
+@pytest.mark.parametrize("code", [errno.EACCES, errno.EIO])
+def test_only_a_file_that_is_gone_is_read_again(swap: Swap, code: int) -> None:
+    """沒有權限、磁碟壞了：停一下也不會好，照原樣丟出去."""
+    tries: list[Path] = []
+
+    def _read(path: Path) -> str:
+        tries.append(path)
+        raise OSError(code, "broken")
+
+    with pytest.raises(OSError, match="broken"):
+        atomic_file.read_again(_read, Path("a.json"))
+    assert len(tries) == 1
+    assert swap.pauses == []
+
+
 def test_the_dev_channel_stays_open_while_its_file_is_replaced(folder: Path, swap: Swap) -> None:
     state = {"enabled": True, "enabled_by": "owner", "enabled_at": 1}
     swap.hide(_write(folder / "state.json", state))
 
     assert DevChannelStore(folder).state().enabled
+
+
+def test_the_dev_channel_stays_open_when_its_file_vanishes_after_the_look(
+    folder: Path, swap: Swap, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state = {"enabled": True, "enabled_by": "owner", "enabled_at": 1}
+    hidden = _hide_after_the_first_look(_write(folder / "state.json", state), swap, monkeypatch)
+
+    assert DevChannelStore(folder).state().enabled
+    assert hidden
 
 
 def test_deleting_a_settings_file_on_purpose_still_means_defaults(folder: Path) -> None:
@@ -289,24 +386,161 @@ ENV_WRITERS: dict[str, Callable[[], object]] = {
 }
 
 
-@pytest.mark.parametrize("writer", ENV_WRITERS)
-def test_the_keys_already_in_the_env_file_stay(
-    tmp_path: Path, swap: Swap, monkeypatch: pytest.MonkeyPatch, writer: str
-) -> None:
+@pytest.fixture
+def env_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """這個測試自己的 ``.env``（還沒建）；環境變數是複本，寫檔不會改到這個行程."""
     path = tmp_path / ".env"
-    path.write_text("KEPT=secret\n", encoding="utf-8")
-    monkeypatch.setenv("TOUKA_ENV_FILE", str(path))
+    monkeypatch.setattr(os, "environ", {**config.get_full_env(), "TOUKA_ENV_FILE": str(path)})
     monkeypatch.setattr(config, "is_bootstrap_enabled", lambda: True)
     monkeypatch.setattr(config, "apply_runtime_env", lambda _updates: None)
     monkeypatch.setattr(embedding_service, "apply_runtime_env", lambda _updates: None)
     monkeypatch.setattr(embedding_service, "_reset_memory_singletons", lambda: None)
-    swap.hide(path)
+    return path
+
+
+@pytest.mark.parametrize("writer", ENV_WRITERS)
+def test_the_keys_already_in_the_env_file_stay(env_file: Path, swap: Swap, writer: str) -> None:
+    assert atomic_file.really_missing(env_file)  # 有人記過「不在」也不能照它回答
+    env_file.write_text("KEPT=secret\n", encoding="utf-8")
+    swap.hide(env_file)
 
     ENV_WRITERS[writer]()
 
-    saved = dotenv_values(path)
+    saved = dotenv_values(env_file)
     assert saved.pop("KEPT") == "secret"
     assert len(saved) == 1
+
+
+@pytest.mark.parametrize("writer", ENV_WRITERS)
+def test_the_first_key_ever_saved_is_kept_by_the_next_save(
+    env_file: Path, swap: Swap, writer: str
+) -> None:
+    """第一次寫之前確認過「沒有這個檔」；接著馬上又寫，不能照那個記憶從空的開始."""
+    ENV_WRITERS[writer]()
+    first = dotenv_values(env_file)
+    assert len(first) == 1
+    swap.hide(env_file)
+
+    assert config.persist_generated_secret("LATER", "w")
+
+    assert dotenv_values(env_file) == {**first, "LATER": "w"}
+
+
+def test_an_env_path_written_another_way_is_not_remembered_as_missing(
+    tmp_path: Path, swap: Swap
+) -> None:
+    """換檔用的是解析過的路徑，問的人用原本的寫法."""
+    (tmp_path / "sub").mkdir()
+    path = tmp_path / "sub" / ".." / ".env"
+    assert atomic_file.read_env_text(path) == ""
+    atomic_file.replace_env_text(path, "A=1\n")
+    swap.hide(tmp_path / ".env")
+
+    assert atomic_file.read_env_text(path) == "A=1\n"
+
+
+STORED = "synthetic-long-enough-value-0001"
+
+
+def test_the_stored_sign_in_secret_is_found_while_the_env_file_is_replaced(
+    env_file: Path, swap: Swap, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """看成沒有，就會產生新的蓋掉它：所有人被登出，用它封存的東西也打不開."""
+    env_file.write_text(f"TOUKA_AUTH_SECRET={STORED}\n", encoding="utf-8")
+    monkeypatch.setattr(config, "STARTUP_ENV_KEYS", frozenset({"TOUKA_AUTH_SECRET"}))
+    swap.hide(env_file)
+
+    assert config.usable_secret("TOUKA_AUTH_SECRET", "") == STORED
+
+
+def test_the_stored_keys_are_read_again_while_the_env_file_is_replaced(
+    env_file: Path, swap: Swap
+) -> None:
+    """MCP 登入的鑰匙圈讀到空的，會產生新的一把寫回去：以前存的就解不開了."""
+    env_file.write_text(f"TOUKA_MCP_OAUTH_KEY={STORED}\n", encoding="utf-8")
+    swap.hide(env_file)
+
+    found = config.read_persisted_secret_values(("TOUKA_MCP_OAUTH_KEY", "NOT_THERE"))
+    assert found == {"TOUKA_MCP_OAUTH_KEY": STORED}
+
+
+def test_a_secret_that_is_only_a_variable_name_is_not_used_during_a_swap(
+    env_file: Path, swap: Swap, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``.env`` 只寫了變數名稱：那幾個字誰都猜得到，剛好在換檔也不能拿來當金鑰."""
+    env_file.write_text("TOUKA_AUTH_SECRET=${NOT_GIVEN}\n", encoding="utf-8")
+    monkeypatch.setattr(config, "STARTUP_ENV_KEYS", frozenset())
+    swap.hide(env_file)
+
+    assert config.usable_secret("TOUKA_AUTH_SECRET", "${NOT_GIVEN}") == ""
+
+
+def test_a_restart_during_a_swap_still_takes_the_values_from_the_env_file(
+    env_file: Path, swap: Swap, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env_file.write_text(f"TAVILY_API_KEY={STORED}\n", encoding="utf-8")
+    monkeypatch.setenv("TAVILY_API_KEY", "old-container-value")
+    monkeypatch.setattr(
+        config, "STARTUP_ENV_KEYS", frozenset({"TOUKA_ENV_FILE", "TAVILY_API_KEY"})
+    )
+    swap.hide(env_file)
+
+    config._use_env_file()
+
+    assert config.get_full_env()["TAVILY_API_KEY"] == STORED
+
+
+def test_start_up_does_not_make_a_second_env_file_during_a_swap(
+    env_file: Path, swap: Swap, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """在根目錄多建一份空的 ``.env``，下次啟動會改讀那一份."""
+    assert atomic_file.really_missing(env_file)  # 有人記過「不在」也不能照它回答
+    env_file.write_text("KEPT=secret\n", encoding="utf-8")
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / ".env.example").write_text("template", encoding="utf-8")
+    monkeypatch.setattr(config, "WORKSPACE_ROOT", root)
+    swap.hide(env_file)
+
+    config._trigger_bootstrap()
+
+    assert not (root / ".env").exists()
+
+
+def test_the_first_key_after_a_start_without_an_env_file_is_kept(
+    env_file: Path, swap: Swap, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """啟動時確認過沒有 ``.env``，之後才建出來：不能照啟動時的記憶回答."""
+    monkeypatch.setattr(config, "WORKSPACE_ROOT", tmp_path / "root")
+    config._trigger_bootstrap()
+    assert config.persist_generated_secret("FIRST", "1")
+    swap.hide(env_file)
+
+    assert config.persist_generated_secret("SECOND", "2")
+
+    assert dotenv_values(env_file) == {"FIRST": "1", "SECOND": "2"}
+
+
+def test_start_up_does_not_trust_an_old_answer_about_the_env_file(
+    tmp_path: Path, swap: Swap
+) -> None:
+    (tmp_path / ".env.example").write_text("template", encoding="utf-8")
+    path = tmp_path / ".env"
+    assert atomic_file.really_missing(path)
+    path.write_text("mine", encoding="utf-8")
+    swap.hide(path)
+
+    core_bootstrap.ensure_system_bootstrap(tmp_path)
+
+    assert path.read_text(encoding="utf-8") == "mine"
+
+
+def test_a_folder_in_place_of_the_env_file_still_counts_as_no_file(tmp_path: Path) -> None:
+    """啟動時讀 ``.env`` 的人以前就這樣看；不能因此開不起來."""
+    path = tmp_path / ".env"
+    path.mkdir()
+
+    assert atomic_file.read_env_text(path) == ""
 
 
 # ── 啟動時照範本補檔 ───────────────────────────────────────────────────────────
@@ -324,10 +558,12 @@ def _ensure(_folder: Path) -> None:
     config_bootstrap.ensure_configs()
 
 
-REPAIRS: dict[str, tuple[str, Callable[[Path], None]]] = {
-    "hydrate": ("settings.json", _hydrate),
-    "env": (".env", _start),
-    "ensure": ("settings.json", _ensure),
+TEMPLATE = '{"from": "template"}'
+REPAIRS: dict[str, tuple[str, Callable[[Path], None], str | None]] = {
+    "hydrate": ("settings.json", _hydrate, TEMPLATE),
+    "env": (".env", _start, TEMPLATE),
+    "ensure": ("settings.json", _ensure, TEMPLATE),
+    "ensure-without-a-template": ("settings.json", _ensure, None),
 }
 
 
@@ -335,10 +571,11 @@ REPAIRS: dict[str, tuple[str, Callable[[Path], None]]] = {
 def repair(
     request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> tuple[Path, Callable[[], None]]:
-    name, run = REPAIRS[request.param]
+    name, run, template = REPAIRS[request.param]
     monkeypatch.setattr(config_bootstrap, "CONFIG_DIR", tmp_path)
     monkeypatch.setattr(config_bootstrap, "ESSENTIAL_CONFIGS", ["settings.json"])
-    (tmp_path / f"{name}.example").write_text("template", encoding="utf-8")
+    if template is not None:
+        (tmp_path / f"{name}.example").write_text(template, encoding="utf-8")
     return tmp_path / name, lambda: run(tmp_path)
 
 
@@ -362,8 +599,8 @@ def test_start_up_never_writes_over_a_file_that_is_there(
     """看了幾次都不在、剛要建的時候別人放好了：留別人那一份，照樣開得起來."""
     path, run = repair
     path.write_text("mine", encoding="utf-8")
-    monkeypatch.setattr(core_bootstrap, "really_missing", lambda *_args: True)
-    monkeypatch.setattr(config_bootstrap, "really_missing", lambda *_args: True)
+    for module in (core_bootstrap, config_bootstrap):
+        monkeypatch.setattr(module, "really_missing", lambda *_args, **_kwargs: True)
 
     run()
 
@@ -371,12 +608,67 @@ def test_start_up_never_writes_over_a_file_that_is_there(
 
 
 @pytest.mark.parametrize("repair", REPAIRS, indirect=True)
-def test_start_up_still_fills_in_what_is_missing(repair: tuple[Path, Callable[[], None]]) -> None:
+def test_start_up_still_fills_in_what_is_missing(
+    repair: tuple[Path, Callable[[], None]], swap: Swap
+) -> None:
+    """補好之後，先前記的「不在」也要忘記：沒有人看過它，接著又在換."""
     path, run = repair
+    example = path.with_name(f"{path.name}.example")
+    expected = example.read_text(encoding="utf-8") if example.exists() else "{}"
+    assert atomic_file.really_missing(path)
 
     run()
 
-    assert path.read_text(encoding="utf-8") == "template"
+    assert path.read_text(encoding="utf-8") == expected
+    swap.hide(path)
+    assert not atomic_file.really_missing(path)
+
+
+def test_a_new_file_that_could_not_be_written_whole_does_not_stay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """磁碟滿了留下寫到一半的檔，下次啟動會以為設定已經有了，讀的時候才說壞掉."""
+    path = tmp_path / "a.json"
+
+    def _full(_handle: int) -> None:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("os.fsync", _full)
+        with pytest.raises(OSError, match="No space"):
+            atomic_file.create_only(path, b"{}")
+    assert not path.exists()
+
+    assert atomic_file.create_only(path, b"{}")
+
+
+def test_a_new_file_that_could_not_be_opened_deletes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """打不開時不是自己建的：那裡可能有別人的檔."""
+    path = _write(tmp_path / "a.json", {"mine": 1})
+
+    def _refused(*_args: Any, **_kwargs: Any) -> None:
+        raise PermissionError(errno.EACCES, "Permission denied")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "open", _refused)
+        with pytest.raises(PermissionError):
+            atomic_file.create_only(path, b"{}")
+
+    assert json.loads(path.read_text(encoding="utf-8")) == {"mine": 1}
+
+
+def test_a_file_from_a_template_keeps_the_permission_bits_of_the_template(tmp_path: Path) -> None:
+    template, target = tmp_path / "a.json.example", tmp_path / "a.json"
+    template.write_text("{}", encoding="utf-8")
+    template.chmod(stat.S_IREAD)  # Windows 上只有「唯讀」這一個位元，兩邊都測得到
+
+    assert core_bootstrap.restore_from_template(template, target)
+
+    assert stat.S_IMODE(target.stat().st_mode) == stat.S_IMODE(template.stat().st_mode)
+    for path in (template, target):
+        path.chmod(stat.S_IREAD | stat.S_IWRITE)  # 讓暫存資料夾清得掉
 
 
 # ── 備份與還原的腳本 ───────────────────────────────────────────────────────────
@@ -527,18 +819,26 @@ def test_a_backup_leaves_out_files_that_are_only_there_for_a_moment(
     folder = zone_data_root / "stats" / "Aria"
     made: list[str] = []
 
-    def _stop(ready: Path, _target: Path) -> None:
-        made.append(ready.name)
+    def _stop(ready: Path | str, _target: Path | str, **_kwargs: Any) -> None:
+        made.append(Path(ready).name)
         raise PermissionError(1, "stop here")
 
-    monkeypatch.setattr("src.services.resource_manager.swap_in", _stop)
-    monkeypatch.setattr(atomic_file, "swap_in", _stop)
-    with pytest.raises(PermissionError):
-        resource_manager.write_file_text(folder / "token_usage.json", "{}")
-    with pytest.raises(PermissionError):
-        atomic_file.replace_env_text(folder / ".env", "A=1\n")
-    assert len(made) == 2
-    mine = ["notes.tmp", ".hidden.tmp", "a.json.draft001.tmp"]
+    monkeypatch.setattr(resource_manager, "get_vault_path", lambda *_args: str(folder))
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "replace", _stop)
+        patch.setattr(os, "replace", _stop)
+        patch.setattr(atomic_file, "RETRY_WHEN_IN_USE", False)
+        with pytest.raises(PermissionError):
+            resource_manager.write_file_text(folder / "token_usage.json", "{}")
+        with pytest.raises(PermissionError):
+            atomic_file.replace_env_text(folder / ".env", "A=1\n")
+        with pytest.raises(PermissionError):  # 任務看板
+            resource_manager.write_file_text_no_follow(folder / "board.json", "{}")
+        for name in ("soul.md", "config.json"):
+            assert not soul_io.write_soul_file(AgentIdentity(agent_id="Aria"), name, "x")
+    assert len(set(made)) == 5
+    mine = ["notes.tmp", "notes.md.tmp", ".hidden.tmp", ".0123456789abcdef.tmp"]
+    mine.append("a.json.draft001.tmp")
     for name in (*made, *mine):
         (folder / name).write_text("x", encoding="utf-8")
 

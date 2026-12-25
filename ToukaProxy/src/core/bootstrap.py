@@ -12,7 +12,7 @@ import os
 import shutil
 from pathlib import Path
 
-from src.utils.atomic_file import really_missing
+from src.utils.atomic_file import create_only, really_missing
 
 logger = logging.getLogger(__name__)
 
@@ -22,12 +22,8 @@ STARTUP_ENV_KEYS: frozenset[str] = frozenset(k for k, v in os.environ.items() if
 
 
 def restore_from_template(template: Path, target: Path) -> bool:
-    """照範本補一份設定檔；只建新檔，剛好有人放好了就留他那一份、回 ``False``."""
-    content = template.read_bytes()
-    try:
-        with target.open("xb") as file:
-            file.write(content)
-    except FileExistsError:
+    """照範本補一份設定檔（含權限位元）；只建新檔，已經有了回 ``False``."""
+    if not create_only(target, template.read_bytes()):
         return False
     shutil.copymode(template, target)
     return True
@@ -66,7 +62,7 @@ def ensure_system_bootstrap(root_path: Path, *, restore_env: bool = True) -> Non
     env_file = root_path / ".env"
     env_example = root_path / ".env.example"
     
-    if restore_env and env_example.exists() and really_missing(env_file):
+    if restore_env and env_example.exists() and really_missing(env_file, remember=False):
         logger.warning("⚠️ .env missing. Restoring from .env.example...")
         if restore_from_template(env_example, env_file):
             logger.info("✅ .env restored.")
