@@ -82,7 +82,8 @@ Mission初始化tasks[].review_required/review_risk/test_log/artifact_refs沿Tas
 - **篩選**：query 預設空，只比完整內容，`%`／`_`／反斜線照字面，ASCII 大小寫不敏感、不做 Unicode casefold；標題不比對。role 只收 user／assistant 或省略。日期 YYYY-MM-DD 為台北整天含頭含尾；格式、日曆或反向範圍錯誤回 `validation_error`。
 - **時間**：沿 `legacy_time` 將秒／毫秒轉為 epoch ms，日期邊界經 `seconds_range_to_ms`；UI 不以 updatedAt 補時間。未知時間無日期時列最後，有日期時排除並列「可見且符合 role／query，但無法按日期判定」數量，legacy 異常時間亦同。呈現標 `Asia/Taipei`，UI 提醒可能是裝置時鐘，legacy 保留原本無時間者記為匯入日的說明。
 - **排序與分頁**：有日期按毫秒、訊息 ID 升冪，無日期兩者降冪；同鍵 legacy 在 ui 前、再按 session ID 升冪，未知時間固定最後。`page_size` 1～20、預設 10，`offset ≥ 0`、預設 0，不叫 limit；all 每來源先取前 `offset + page_size` 筆，再合併切頁，不去重。總數是訊息數；各來源 count/page 在自己的讀取交易內，不保證跨庫或跨頁快照。
-- **呈現**：界線外列實際來源、日期、總數、順序與下一頁 offset；每筆標來源、時間、角色、標題前 80 字及內容前 300 字。歷史資料界線依來源為 `legacy_conversation`／`chat_conversation`／`conversation_search`，資料中的 tag 先中和。刪除 UI 不會刪 legacy 歸檔副本。
+- **呈現**：界線外列實際來源、日期、總數、順序與下一頁 offset；每筆標來源、時間、角色、標題前 80 字及內容前 300 字；截短的另附全文字數與 `message_ref`。歷史資料界線依來源為 `legacy_conversation`／`chat_conversation`／`conversation_search`，資料中的 tag 先中和。刪除 UI 不會刪 legacy 歸檔副本。
+- **讀一則的全文（2026-12-26 修訂）**：`message_ref` 給截短那一列附的編號，`part` 是第幾段（從 1 起，一段最多 `FULL_TEXT_PART_CHARS`＝20,000 字）。走同一個查詢、條件放空，再挑出編號相符的，所以能讀的就是同一個呼叫者查得到的。編號是對話 ID、訊息 ID、角色與全文的雜湊（`conversation_ref`，16 個十六進位字）：搬進舊對話庫後照樣有效，文字改過就失效。界線外寫全長、共幾段、第幾段與下一段怎麼讀；超過最後一段只說共有幾段。找不到一律 `resource_not_found` 同一句，不說原因。只能再給 `source`；給了其他條件，或只給 `part`，回 `validation_error`（值等於預設的不算）。
 - **讀取與錯誤**：Memory 只經資源協定委派啟動時綁好的 SessionService；缺庫在連線前判定，成功回空頁。UI 用普通連線、SELECT 與普通讀取交易，搜尋不初始化／migration，legacy 沿 mode=ro；這是正常 runtime，沒有物理零寫入承諾。不合格 UI 身分、歸屬／家矛盾或無痕回 `permission_denied`；未綁 reader、缺表／marker 欄、壞 DB／JSON／目前鏈或讀取失敗回固定 `internal_error`，不帶原始例外或路徑；任一來源失敗不回部分結果。
 
 ## 記憶庫結構版本與升級（記憶系統第一批段 2，ADR-0256）
