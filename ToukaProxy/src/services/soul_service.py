@@ -133,7 +133,7 @@ def stamp_message_times(msgs: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _tail_start(msgs: list[dict[str, Any]], budget: int) -> tuple[int, int]:
-    """從最新的往前收：（從第幾則開始帶, 剩下的額度），有放不下的額度就歸零.
+    """從最新的往前收：（從第幾則開始帶, 剩下的額度），有放不下的額度就是 -1.
 
     從使用者那則開始（Claude 規定送出的第一則要是使用者），跳過的也算沒帶。
     """
@@ -141,7 +141,7 @@ def _tail_start(msgs: list[dict[str, Any]], budget: int) -> tuple[int, int]:
     for message in reversed(msgs):
         cost = estimate_messages_tokens([message])
         if cost > remaining:
-            remaining = 0
+            remaining = -1
             break
         remaining -= cost
         start -= 1
@@ -160,14 +160,15 @@ def _with_note(msgs: list[dict[str, Any]], note: str) -> list[dict[str, Any]]:
 def _newest_home(msgs: list[dict[str, Any]], cap: int | None) -> list[dict[str, Any]]:
     """家原文最多 ``cap`` token（None＝不限）：放不下只帶最新的，寫明前面還有幾則.
 
-    全部放得下就一則不少；連最新那則都放不下回空清單。
+    全部放得下就一則不少；最新那輪（問的那則起）就放不下時，只送說明那一行。
     """
     if cap is None:
         return msgs
     start, left = _tail_start(msgs, cap)
-    if left or not start:
+    if left >= 0:
         return msgs
-    return _with_note(msgs[start:], HOME_OMITTED_NOTE.format(count=start))
+    note = HOME_OMITTED_NOTE.format(count=start)
+    return _with_note(msgs[start:], note) or [{"role": "user", "content": note}]
 
 
 def _old_home_tails(

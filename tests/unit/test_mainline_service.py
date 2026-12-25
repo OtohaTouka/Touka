@@ -758,11 +758,31 @@ async def test_large_windows_stop_at_the_fixed_cap(model: str):
 
 
 @pytest.mark.usefixtures("_builtin_windows")
-async def test_a_home_too_big_for_one_message_is_left_out(monkeypatch):
-    """最新那則自己就放不下：不帶原文，前情照帶（``_sent_home`` 已核對）."""
-    monkeypatch.setattr(mainline_service, "HOME_TEXT_MAX_TOKENS", 50)
+@pytest.mark.parametrize("cap", [50, 150], ids=["newest_message", "newest_round"])
+async def test_a_newest_round_too_big_leaves_only_the_count(monkeypatch, cap: int):
+    """最新那輪放不下（每則約 110）：不帶原文，但靈魂要知道家裡有幾則沒看到；前情照帶."""
+    monkeypatch.setattr(mainline_service, "HOME_TEXT_MAX_TOKENS", cap)
     await _long_home(4, chars=90)
-    assert await _sent_home("claude-opus-4-8", session_id="child") == []
+    request = _request()
+    request.model = "claude-opus-4-8"
+    await mainline_service.inject_mainline(request, A, mode="chat", session_id="child")
+    sent = [m for m in request.messages if isinstance(m, dict)]
+    assert len(sent) == 1
+    note = sent[0]
+    assert note["role"] == "user" and f"家前面還有 4 則，{_HOME_NOTE}" in note["content"]
+    assert soul_service_module.HOME_HISTORY_SOURCE in note["content"]
+    assert "家第" not in note["content"] and "前情的一段" in _system(request)
+
+
+@pytest.mark.parametrize("first", ["user", "assistant"])
+async def test_a_home_that_just_fits_is_carried_whole(first: str):
+    """剛好用完額度也是放得下：一則不少、不寫說明；差 1 token 才截短."""
+    other = {"user": "assistant", "assistant": "user"}[first]
+    home = [{"role": [first, other][i % 2], "content": "字" * 96} for i in range(6)]
+    size = estimate_messages_tokens(home)
+    assert soul_service_module._newest_home(home, size) == home
+    cut = soul_service_module._newest_home(home, size - 1)
+    assert len(cut) < 6 and _HOME_NOTE in cut[0]["content"]
 
 
 @pytest.mark.usefixtures("_builtin_windows")

@@ -195,8 +195,11 @@ async def test_urgent_mid_stream_drops_the_half_round_and_it_is_not_a_step(monke
                done=False)
     upstream = FakeUpstream([Reply(pieces=[half, _Hold(_urgent(queue, "u改看 b"))]),
                              stream_reply(_TOOL, "one"), _text("好了")]).install(monkeypatch)
-    chunks = await _run(queue, _ctx("r-int-mid", pulse_rounds=2))
+    ctx = _ctx("r-int-mid", pulse_rounds=2)
+    chunks = await _run(queue, ctx)
     assert len(upstream.requests) == 3
+    # 剪裁拿第一個做完的一步回報的 10（扣掉「hi」那則 5），不拿被打斷那次估的（B5a 審查）
+    assert ctx["opening_input_tokens"] == 5
     assert _deltas(chunks) == ["好了"] and _deltas(chunks, "reasoning_content") == []
     assert not any("半截" in c or "想一半" in c for c in chunks)
     assert "半截" not in json.dumps(upstream.sent[1], ensure_ascii=False)

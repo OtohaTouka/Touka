@@ -12,6 +12,7 @@ import asyncio
 import contextlib
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
 
 import pytest
@@ -19,12 +20,12 @@ from memory_server.services import legacy_store as legacy_store_module
 from memory_server.services.legacy_store import LegacyStore
 from memory_server.services.legacy_sync import LegacySyncService
 from memory_server.services.manager import MemoryManager
-from src.handlers.react_core import _RunUsage
 from src.models.identity import AgentIdentity
 from src.models.session_persistence import SavedResult, UnknownResult
 from src.models.sliding_window import SlidingWindowConfig
 from src.services import sliding_window_service as sliding
 from src.services import soul_prelude_service
+from src.services.compactor import opening_besides_turn
 from src.services.sliding_window_service import SlidingWindowService
 from src.utils.async_db import SessionSnapshot
 from src.utils.history_manager import TreeMessageManager
@@ -624,17 +625,22 @@ def test_resolve_model_skips_empty_string_and_non_dict_entries():
     assert SlidingWindowService._resolve_model(linear) == "claude"
 
 
-def test_next_turn_size_is_the_opening_plus_the_last_answer():
-    """下一輪＝這一輪開頭送出的＋最後一則；系統提示與工具只算在開頭那個數字裡."""
-    sent = _msgs("user", "assistant", "user", "assistant")
-    last = estimate_messages_tokens(sent[-1:])
-    assert last > 0
-    assert SlidingWindowService._current_total_tokens(sent, "claude", 50_000) == 50_000 + last
+@pytest.mark.parametrize(
+    ("roles", "turn"),
+    [(("user", "assistant", "user", "assistant"), 2), (("assistant",), 1)],
+    ids=["rounds", "nobody_asked"],
+)
+def test_next_turn_size_is_the_opening_plus_this_turn_as_stored(roles: tuple, turn: int):
+    """下一輪＝這一輪那則以外送出的＋存下的這一輪（問的和答的）；系統提示與工具只算在前面那個."""
+    sent = _msgs(*roles)
+    stored = estimate_messages_tokens(sent[-turn:])
+    assert stored > 0
+    assert SlidingWindowService._current_total_tokens(sent, "claude", 50_000) == 50_000 + stored
 
 
-@pytest.mark.parametrize("opening", [0, 200], ids=["not_reported", "compacted_in_turn"])
-def test_the_stored_size_still_counts_after_an_in_turn_compaction(opening: int):
-    """開頭那個數字沒回報，或一輪中整理過才送成（變得很小）：用存檔的估計，不會以為還很空."""
+@pytest.mark.parametrize("opening", [0, 200], ids=["nothing_handed_over", "too_small"])
+def test_the_stored_size_is_the_least_the_next_turn_sends(opening: int):
+    """沒有開頭那個數字，或廠商少報：用存檔的估計，不會以為還很空."""
     sent = _long_dialogue(3)
     assert SlidingWindowService._current_total_tokens(
         sent, "claude", opening
@@ -986,12 +992,12 @@ def _long_dialogue(pairs: int) -> list[dict]:
 
 
 def _opening_of(linear: list[dict], fixed: int) -> int:
-    """這一輪開頭送出多少：固定開銷（系統提示、工具、前情）＋最後那則回覆以外的對話."""
-    return fixed + estimate_messages_tokens(linear[:-1])
+    """這一輪開頭送出多少：固定開銷（系統提示、工具、前情）＋這一輪以外的對話."""
+    return fixed + estimate_messages_tokens(linear[:-2])
 
 
 async def _kept_rounds(linear: list[dict], opening: int) -> int:
-    """整個剪裁跑一次（視窗 200K、八成動手、剪到一半），回存回去的對話剩幾輪."""
+    """整個剪裁跑一次（視窗 200K、八成動手、剪到一半），回對話剩幾輪；沒剪就是原本的輪數."""
     svc = SlidingWindowService()
     with (
         patch.object(svc, "load_config", return_value=_cfg_pct(trigger_pct=80)),
@@ -1002,7 +1008,8 @@ async def _kept_rounds(linear: list[dict], opening: int) -> int:
             return_value=SessionSnapshot(_make_session(linear), "before")
         )
         mock_ss.conditional_save_session = AsyncMock(return_value=_SAVED)
-        assert await svc.check_and_trim(DEBUG_IDENTITY, "sess-1", opening=opening) is True
+        if not await svc.check_and_trim(DEBUG_IDENTITY, "sess-1", opening=opening):
+            return svc.count_rounds(linear)
         changes = mock_ss.conditional_save_session.await_args.args[2]
     return svc.count_rounds(TreeMessageManager.get_linear_path(changes.messages))
 
@@ -1012,10 +1019,29 @@ async def test_a_tool_heavy_turn_does_not_cut_home_to_the_minimum():
     """讀了很多檔的一輪：最後一步很大，下一輪不會帶那些工具結果，照第一步的大小剪."""
     linear = _long_dialogue(20)
     linear[-1]["progress"] = {"token_usage": {"total": 1_500_000}}
-    usage = _RunUsage()
-    usage.add({"prompt_tokens": 1}, _opening_of(linear, 30_000))
-    usage.add({"prompt_tokens": 1}, 700_000)
-    assert await _kept_rounds(linear, usage.first_input) == 8  # 100K − 30K 放得下 8 輪
+    assert await _kept_rounds(linear, _opening_of(linear, 30_000)) == 8  # 100K − 30K 放得下 8 輪
+
+
+@pytest.mark.asyncio
+async def test_files_named_with_at_do_not_trim_the_home():
+    """``@`` 帶的檔案只在這一輪送、不存：下一輪不會再送，不能因為它把家剪到剩 2 輪."""
+    linear = _long_dialogue(12)  # 約 96K；加固定開銷 40K 是 136K，還不到 160K
+    asked = {**linear[-2], "content": linear[-2]["content"] + "檔" * 90_000}
+    sent = [*linear[:-2], asked]
+    request = SimpleNamespace(messages=[SimpleNamespace(**node) for node in sent])
+    reported = 40_000 + estimate_messages_tokens(sent)
+    assert reported > 200_000
+    assert await _kept_rounds(linear, opening_besides_turn(request, reported)) == 12
+
+
+@pytest.mark.parametrize(
+    ("reported", "opening"), [(5_000, 4_000), (10, 0)], ids=["usual", "too_small"]
+)
+def test_the_opening_leaves_out_what_was_asked_and_is_never_negative(reported: int, opening: int):
+    """扣的是問的那則（後面可能還有編輯器先寫好的開頭）；廠商回報得比它還小就是 0."""
+    messages = [{"role": "user", "content": "長" * 1_000}, {"role": "assistant", "content": "好"}]
+    request = SimpleNamespace(messages=[SimpleNamespace(**message) for message in messages])
+    assert opening_besides_turn(request, reported) == pytest.approx(opening, abs=30)
 
 
 @pytest.mark.asyncio
@@ -1032,5 +1058,5 @@ async def test_attached_text_is_dialogue_not_fixed_part():
     linear = _long_dialogue(10)
     for node in linear[::2]:
         node["attachment"] = {"type": "text", "url": "", "name": "n", "text": "檔" * 8_000}
-    opening = 30_000 + estimate_messages_tokens(linear[:-1]) + 10 * 8_000
+    opening = _opening_of(linear, 30_000) + 9 * 8_000  # 這一輪夾的那份照存檔算
     assert await _kept_rounds(linear, opening) == 4  # 一輪約 16K：100K − 30K 放得下 4 輪

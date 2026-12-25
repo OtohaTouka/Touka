@@ -237,8 +237,8 @@ class SlidingWindowService:
     def _current_total_tokens(sent: list[dict[str, Any]], model: str, opening: int = 0) -> int:
         """下一輪會送出多少 token（``next_turn_tokens``）。
 
-        ``opening`` 是這一輪第一步廠商回報的總輸入，含系統提示、工具與前情。節點上瀏覽器存的用量
-        不看：那是每一步的累加，工具多的一輪會大好幾倍。
+        ``opening`` 是這一輪第一步送出的（不含這一輪那則），含系統提示、工具與前情。節點上瀏覽器存的
+        用量不看：那是每一步的累加，工具多的一輪會大好幾倍。
         """
         return next_turn_tokens(sent, opening, model)
 
@@ -321,7 +321,7 @@ class SlidingWindowService:
         兩授權觸發點，避免兩條路徑同時讀改同一 session 樹造成競態。
         ``abandon``（聊天側，ADR-0302）：讀到存檔後、寫摘要前（重讀一次）、存回前各問一次，
         回 True 就不剪；存回前傳 None。
-        ``opening``：剛結束那一輪開頭送出多少 token（主迴圈寫在 ctx），0＝沒有回報、照存檔估。
+        ``opening``：剛結束那一輪開頭送出多少 token，不含那一輪那則（主迴圈寫在 ctx）；0＝照存檔估。
         剪成功後在對話鎖外、在背景做前情合併（拿靈魂鎖，ADR-0305 鎖的順序；審查 F4），剪裁不等它；
         合併失敗只記 log。
         """

@@ -48,7 +48,7 @@ from src.services.context_room import ContextRoom
 from src.services.rhythm_service import rhythm_service
 from src.services.soul_service import mark_history, stamp_message_times
 from src.services.tool_images import SentImage, SentImages
-from src.utils.token_estimator import IMAGE_TOKENS
+from src.utils.token_estimator import IMAGE_TOKENS, estimate_messages_tokens
 from src.utils.tool_events import ToolCallEvent
 from src.utils.turn_notices import (
     NOTICE_CONTEXT_COMPACTED,
@@ -240,8 +240,53 @@ async def test_below_the_line_nothing_is_summarized(monkeypatch: pytest.MonkeyPa
 
 async def test_the_turn_hands_over_its_first_step_input(monkeypatch: pytest.MonkeyPatch):
     """剪裁要的是這一輪開頭送出多少：之後幾步帶著工具結果，下一輪不會再送（B5a）."""
-    run = await _reply(monkeypatch, FakeUpstream([*_reads(30), _done(900)]))
-    assert run.context.get("opening_input_tokens") == 30
+    run = await _reply(monkeypatch, FakeUpstream([*_reads(300), _done(900)]))
+    asked = estimate_messages_tokens([{"content": "請整理一下"}])
+    assert run.context.get("opening_input_tokens") == 300 - asked
+
+
+_TAIL = f"\n\n<continuity>\n{'時' * 300}\n</continuity>"
+_WITH_FILE = "看這個 @a.md\n\n[Attached file: a.md]\n" + "檔" * 5_000
+_PICTURE = {"type": "image_url", "image_url": {"url": "data:image/png;base64," + "A" * 9_000}}
+
+
+@pytest.mark.parametrize(
+    ("last", "said"),
+    [
+        (_WITH_FILE + _TAIL, 5_000),
+        ([{"type": "text", "text": "看圖"}, _PICTURE, {"type": "text", "text": _TAIL}], 5_000),
+    ],
+    ids=["file_named_with_at", "picture"],
+)
+async def test_this_turns_message_is_left_out_but_not_its_tail(
+    monkeypatch: pytest.MonkeyPatch, last: Any, said: int
+):
+    """這一輪那則下一輪照存下的樣子送，不算在開頭裡；尾端的區塊每一輪都帶，照算（B5a 審查）."""
+    run = await _reply(monkeypatch, FakeUpstream([_done(20_000)]), last=last, window=10**6)
+    assert run.context["opening_input_tokens"] == pytest.approx(20_000 - said, abs=30)
+
+
+async def test_a_turn_compacted_before_its_first_step_hands_over_the_size_before(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """第一次送出就太長、整理過才送成：回報的是整理後的小數字，交出去的要是整理前的（B5a 審查）."""
+    history = [{"role": "user", "content": "OLD " + "z" * 14_000}]  # 約 4,000 token
+    upstream = FakeUpstream([_TOO_LONG_REPLY, _done(500)])
+    run = await _reply(monkeypatch, upstream, history=history)
+    assert "好了" in run.text and 4_000 < run.context["opening_input_tokens"] < 5_000
+
+
+async def test_a_first_step_without_usage_is_estimated(monkeypatch: pytest.MonkeyPatch):
+    """自訂連線第一步沒回報用量：估第一步的，不拿第二步的（那已經帶著工具結果，B5a 審查）."""
+    bodies = [{**_round("read"), "usage": None}, _round(prompt=9_999)]
+    run = await _reply(
+        monkeypatch,
+        FakeUpstream([status_reply(200, json.dumps(body)) for body in bodies]),
+        window=10**6,
+        history=[{"role": "user", "content": "OLD " + "z" * 14_000}],
+        extra={"custom_connection": True},
+    )
+    assert "好了" in run.text and 4_000 < run.context["opening_input_tokens"] < 5_000
 
 
 async def test_a_failed_turn_hands_over_nothing(monkeypatch: pytest.MonkeyPatch):

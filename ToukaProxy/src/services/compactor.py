@@ -31,7 +31,12 @@ from src.services.turn_spend import bind_turn_spend
 from src.utils.group_member_view import neutralize_peer_markers
 from src.utils.model_text import blank_control_chars, single_line
 from src.utils.secrets import redact_secrets_from_content
-from src.utils.token_estimator import IMAGE_TOKENS, estimate_tokens, split_images
+from src.utils.token_estimator import (
+    IMAGE_TOKENS,
+    estimate_messages_tokens,
+    estimate_tokens,
+    split_images,
+)
 from src.utils.tool_record_marks import neutralize_record_markers
 from src.utils.user_intent import INTENT_TRUNCATION_MARK, chat_intent_attended, said_in
 
@@ -270,6 +275,18 @@ def _split_tail(content: Any) -> tuple[str, str]:
         end -= 1
     text, tail = split_request_tail(parts_text(content[:end])[0])
     return text, tail + parts_text(content[end:])[0]  # 每塊本來就以空行開頭
+
+
+def opening_besides_turn(request: Any, reported: int) -> int:
+    """這一輪開頭送出多少，不含這一輪那則：下一輪它照存下的樣子送（``@`` 帶的檔案不存）.
+
+    ``reported`` 是第一步的總輸入；0（沒回報，或整理過才送成）就照開始那份請求估。尾端的區塊每一輪
+    都帶，算在裡面。
+    """
+    content = _before_turn(request)[1]
+    turn = estimate_messages_tokens([{"content": content}])
+    tail = estimate_tokens(_split_tail(content)[1])
+    return max((reported or opening_tokens(request)) - turn + tail, 0)
 
 
 def turn_message(request: Any, window: int) -> tuple[str, str]:

@@ -600,7 +600,7 @@ def _bound_soul_identity(agent_id: Any) -> AgentIdentity | None:
 
 
 def _opening_tokens(context: Mapping[str, Any] | None) -> int:
-    """這一輪開頭送出多少 token（主迴圈正常結束時寫）；沒有就 0，剪裁照存檔估."""
+    """這一輪那則以外，開頭送出多少 token（主迴圈正常結束時寫）；沒有就 0，剪裁照存檔估."""
     return 0 if context is None else context.get("opening_input_tokens", 0)
 
 

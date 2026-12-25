@@ -157,10 +157,11 @@ def estimate_messages_tokens(
 
 
 def next_turn_tokens(sent: list[dict[str, Any]], opening: int, model: str = "") -> int:
-    """下一輪會送出多少：這一輪開頭送出的＋最後一則，和 ``sent`` 的估計取較大的。
+    """下一輪會送出多少：這一輪開頭送出的（``opening``）＋存下的這一輪（最後一則 user 起）.
 
-    ``sent`` 是下一輪真的會送的那幾則。``opening`` 沒有回報（0）時就是 ``sent`` 的估計；這一輪太長、
-    一輪中整理過才送成時，``opening`` 是整理後的小數字，也要靠 ``sent`` 才看得出下一輪一樣太長。
+    ``sent`` 是下一輪真的會送的那幾則，``opening`` 不含這一輪那則。最少是 ``sent`` 的估計：沒有
+    ``opening``（0）或廠商少報時，不會以為還很空。
     """
-    last = estimate_messages_tokens(sent[-1:], model)
-    return max(estimate_messages_tokens(sent, model), opening + last)
+    asked = [index for index, message in enumerate(sent) if message.get("role") == "user"]
+    turn = estimate_messages_tokens(sent[asked[-1] if asked else 0 :], model)
+    return max(estimate_messages_tokens(sent, model), opening + turn)

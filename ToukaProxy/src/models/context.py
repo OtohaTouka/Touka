@@ -113,7 +113,7 @@ class PipelineContext(BaseModel):
 
     # 滑動視窗用（ADR-0092 修訂）：主迴圈正常結束時寫，心跳每個脈衝開始前歸零
     opening_input_tokens: int = Field(
-        default=0, description="這一輪第一步的總輸入 token；0＝沒有回報（系統寫入）"
+        default=0, description="這一輪第一步的總輸入 token，不含這一輪那則；0＝沒有（系統寫入）"
     )
 
     # 深入研究模式（ADR-0087）：旗標啟用時注入研究協調 Skill、引導多步搜尋＋引用報告
