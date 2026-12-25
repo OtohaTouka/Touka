@@ -43,6 +43,8 @@ from src.models.local_bridge import (
     LocalJobResult,
     LocalLeaseReport,
     LocalLeaseSeen,
+    LocalNetworkEntry,
+    LocalNetworkReport,
     LocalPollRequest,
     LocalPollResponse,
     LocalRevokeRequest,
@@ -266,6 +268,13 @@ def test_run_report_matches() -> None:
     assert _constants("runs.py")["MAX_RUNNING"] == MAX_REPORTED_RUNS
 
 
+def test_network_report_matches() -> None:
+    """能不能上網的回報（ADR-0382）：欄位兩邊相同，不然整份被拒、設定頁一直說不確定。"""
+    helper = _constants("protocol.py")
+    assert helper["NETWORK_REPORT_FIELDS"] == frozenset(LocalNetworkReport.model_fields)
+    assert helper["NETWORK_ENTRY_FIELDS"] == frozenset(LocalNetworkEntry.model_fields)
+
+
 def test_only_helpers_that_report_are_said_to() -> None:
     assert helper_reports_runs(helper_version), "現在這一版小幫手會回報"
     assert helper_reports_runs("0.18.0")
@@ -313,10 +322,11 @@ def test_a_lease_that_contradicts_itself_is_refused(wrong: dict[str, object]) ->
 
 
 def test_revoke_and_open_answers_match() -> None:
-    """設定頁縮小名單（ADR-0330 2b）：欄位、兩種改法、章的寫法相同；已開放與包住的回覆也相同。"""
+    """設定頁縮小名單（ADR-0330 2b）：欄位、三種改法、章的寫法相同；已開放與包住的回覆也相同。"""
     revoke = _constants("revoke.py")
     assert revoke["REVOKE_CHANGES"] == get_args(RevokeChange)
-    assert {revoke["CHANGE_REMOVE"], revoke["CHANGE_READ_ONLY"]} == set(get_args(RevokeChange))
+    names = ("CHANGE_REMOVE", "CHANGE_READ_ONLY", "CHANGE_NO_NETWORK")
+    assert {revoke[name] for name in names} == set(get_args(RevokeChange))
     assert _constants("protocol.py")["REVOKE_FIELDS"] == frozenset(LocalRevokeRequest.model_fields)
     assert _constants("signing.py")["ACT_REVOKE"] == ACT_REVOKE
     opening = _constants("open_request.py")

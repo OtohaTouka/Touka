@@ -38,6 +38,7 @@ from src.models.local_bridge import (
     LocalLeaseEndRequest,
     LocalLeaseEndResult,
     LocalLeaseStatus,
+    LocalNetworkReport,
     LocalOpenRequest,
     LocalOpenResult,
     LocalPairingCreated,
@@ -207,7 +208,7 @@ async def revoke_folder(
     request: Request,
     admin: Annotated[AgentIdentity, Depends(_require_admin_human)],
 ) -> LocalRevokeResult:
-    """配對的人本人請小幫手把開放的資料夾拿掉或改成只能讀（ADR-0330 2b）。
+    """配對的人本人請小幫手把開放的資料夾拿掉、改成只能讀或關掉上網（ADR-0330 2b、ADR-0382）。
 
     只能縮小；小幫手驗章後直接做、不跳視窗。成功時設定頁的清單跟著改。內容不寫日誌。
     """
@@ -225,7 +226,7 @@ async def revoke_folder(
     )
     revoked, stamp = revoke_result_from(result)
     if stamp is not None:
-        bridge.apply_revoke(record.generation, body, stamp, removed=revoked.removed is True)
+        bridge.apply_revoke(record.generation, body, stamp, revoked)
     if revoked.removed is True:
         # 拿掉了就不記得給誰；之後再開放同一個，要重新挑（ADR-0376）
         try:
@@ -384,6 +385,18 @@ async def report_folders(
     if report.protocol != PROTOCOL_VERSION:
         raise ToukaException(ErrorCode.LOCAL_HELPER_PROTOCOL_MISMATCH)
     get_local_bridge().accept_report(pairing.generation, report)
+    return LocalJobAck()
+
+
+@router.post("/network-report", response_model=LocalJobAck)
+async def report_network(
+    report: LocalNetworkReport,
+    pairing: Annotated[LocalPairingRecord, Depends(_require_local_helper_token)],
+) -> LocalJobAck:
+    """小幫手回報哪些資料夾能上網（ADR-0382）。只放記憶體，內容不寫日誌；較舊的照樣回成功、不存。"""
+    if report.protocol != PROTOCOL_VERSION:
+        raise ToukaException(ErrorCode.LOCAL_HELPER_PROTOCOL_MISMATCH)
+    get_local_bridge().accept_network(pairing.generation, report)
     return LocalJobAck()
 
 

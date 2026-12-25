@@ -17,7 +17,8 @@ interface LocalHelperFolderRowProps {
 
 /**
  * 開放名單的一列：名稱、權限、暫停中、完整路徑；可以改的才有「改成只能讀」，每一列都有「拿掉」
- * （ADR-0330 2b，只能縮小）。可以跑程式的只有「拿掉」：小幫手不能把它改成只能讀。
+ * （ADR-0330 2b，只能縮小）。可以跑程式的不能改成只能讀，但可以「關掉上網」（ADR-0382）；
+ * 小幫手沒說能不能上網（`null`，多半是舊版）就不顯示，也沒有那個按鈕。
  */
 export function LocalHelperFolderRow({ folder, canChange, disabled, onAsk, children }: LocalHelperFolderRowProps) {
     const { t } = useTranslation();
@@ -27,6 +28,11 @@ export function LocalHelperFolderRow({ folder, canChange, disabled, onAsk, child
             <p className="text-sm text-foreground">
                 <span className="font-bold">{folder.name}</span>{" "}
                 <span className="text-muted-foreground">{t(`${PREFIX}${permission}`)}</span>
+                {folder.executable && folder.network != null && (
+                    <span className="text-muted-foreground">
+                        {" · "}{t(`${PREFIX}${folder.network ? "folders_online" : "folders_no_network"}`)}
+                    </span>
+                )}
                 {!folder.usable && <span className="text-destructive"> {t(`${PREFIX}folders_paused`)}</span>}
             </p>
             <p className="text-xs text-muted-foreground break-all select-all">{folder.path}</p>
@@ -42,6 +48,17 @@ export function LocalHelperFolderRow({ folder, canChange, disabled, onAsk, child
                             onClick={() => onAsk("read_only")}
                         >
                             {t(`${PREFIX}folders_make_read_only`)}
+                        </Button>
+                    )}
+                    {folder.executable && folder.network && (
+                        <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={disabled}
+                            aria-label={t(`${PREFIX}folders_close_network_label`, { name: folder.name })}
+                            onClick={() => onAsk("no_network")}
+                        >
+                            {t(`${PREFIX}folders_close_network`)}
                         </Button>
                     )}
                     <Button

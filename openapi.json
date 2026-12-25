@@ -19316,7 +19316,7 @@
           "local-bridge"
         ],
         "summary": "Revoke Folder",
-        "description": "配對的人本人請小幫手把開放的資料夾拿掉或改成只能讀（ADR-0330 2b）。\n\n只能縮小；小幫手驗章後直接做、不跳視窗。成功時設定頁的清單跟著改。內容不寫日誌。",
+        "description": "配對的人本人請小幫手把開放的資料夾拿掉、改成只能讀或關掉上網（ADR-0330 2b、ADR-0382）。\n\n只能縮小；小幫手驗章後直接做、不跳視窗。成功時設定頁的清單跟著改。內容不寫日誌。",
         "operationId": "revoke_folder_v1_local_bridge_folders_revoke_post",
         "requestBody": {
           "content": {
@@ -19600,6 +19600,60 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/LocalFolderReport"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalJobAck"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/local-bridge/network-report": {
+      "post": {
+        "tags": [
+          "local-bridge"
+        ],
+        "summary": "Report Network",
+        "description": "小幫手回報哪些資料夾能上網（ADR-0382）。只放記憶體，內容不寫日誌；較舊的照樣回成功、不存。",
+        "operationId": "report_network_v1_local_bridge_network_report_post",
+        "parameters": [
+          {
+            "name": "x-touka-local-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "X-Touka-Local-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocalNetworkReport"
               }
             }
           }
@@ -20104,7 +20158,7 @@
           "local-bridge"
         ],
         "summary": "Revoke Folder",
-        "description": "配對的人本人請小幫手把開放的資料夾拿掉或改成只能讀（ADR-0330 2b）。\n\n只能縮小；小幫手驗章後直接做、不跳視窗。成功時設定頁的清單跟著改。內容不寫日誌。",
+        "description": "配對的人本人請小幫手把開放的資料夾拿掉、改成只能讀或關掉上網（ADR-0330 2b、ADR-0382）。\n\n只能縮小；小幫手驗章後直接做、不跳視窗。成功時設定頁的清單跟著改。內容不寫日誌。",
         "operationId": "revoke_folder_local_bridge_folders_revoke_post",
         "requestBody": {
           "content": {
@@ -20388,6 +20442,60 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/LocalFolderReport"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalJobAck"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/local-bridge/network-report": {
+      "post": {
+        "tags": [
+          "local-bridge"
+        ],
+        "summary": "Report Network",
+        "description": "小幫手回報哪些資料夾能上網（ADR-0382）。只放記憶體，內容不寫日誌；較舊的照樣回成功、不存。",
+        "operationId": "report_network_local_bridge_network_report_post",
+        "parameters": [
+          {
+            "name": "x-touka-local-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "X-Touka-Local-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocalNetworkReport"
               }
             }
           }
@@ -29544,6 +29652,17 @@
             "title": "Executable",
             "default": false
           },
+          "network": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Network"
+          },
           "id": {
             "type": "string",
             "pattern": "^[0-9a-f]{64}$",
@@ -30036,6 +30155,64 @@
         "title": "LocalLeaseStatus",
         "description": "設定頁看的租約狀態，只給配對的人。只供參考：真正決定能不能跑的是小幫手。\n\n``ending``：要求結束了，小幫手還沒說結束；``ended``：它說結束了。``unsaved``：結束了，但紀錄還沒寫進\n去，小幫手重開可能又出現。``unknown``：小幫手離線、版本太舊不會回報，或太久沒回報。"
       },
+      "LocalNetworkEntry": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Path"
+          },
+          "network": {
+            "type": "boolean",
+            "title": "Network"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "path",
+          "network"
+        ],
+        "title": "LocalNetworkEntry",
+        "description": "一個可以跑程式的資料夾能不能上網；``path`` 和開放名單的那一筆相同。"
+      },
+      "LocalNetworkReport": {
+        "properties": {
+          "protocol": {
+            "type": "integer",
+            "title": "Protocol"
+          },
+          "instance": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{22}$",
+            "title": "Instance"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Revision"
+          },
+          "folders": {
+            "items": {
+              "$ref": "#/components/schemas/LocalNetworkEntry"
+            },
+            "type": "array",
+            "maxItems": 64,
+            "title": "Folders"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "protocol",
+          "instance",
+          "revision",
+          "folders"
+        ],
+        "title": "LocalNetworkReport",
+        "description": "小幫手回報哪些資料夾能上網（ADR-0382）。``revision`` 和 ``LocalFolderReport`` 是同一個。"
+      },
       "LocalOpenRequest": {
         "properties": {
           "path": {
@@ -30267,7 +30444,8 @@
             "type": "string",
             "enum": [
               "remove",
-              "read_only"
+              "read_only",
+              "no_network"
             ],
             "title": "Change"
           }
@@ -30280,7 +30458,7 @@
           "change"
         ],
         "title": "LocalRevokeRequest",
-        "description": "設定頁請小幫手把一個開放的資料夾拿掉或改成只能讀（ADR-0330 2b）。\n\n名稱與路徑照小幫手回報的那一筆送回去；小幫手兩個都對上同一筆才改。"
+        "description": "設定頁請小幫手把一個開放的資料夾拿掉、改成只能讀，或關掉上網（ADR-0330 2b、ADR-0382）。\n\n名稱與路徑照小幫手回報的那一筆送回去；小幫手兩個都對上同一筆才改。"
       },
       "LocalRevokeResult": {
         "properties": {
@@ -30338,6 +30516,17 @@
             ],
             "title": "Writable"
           },
+          "network": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Network"
+          },
           "souls_kept": {
             "type": "boolean",
             "title": "Souls Kept",
@@ -30362,7 +30551,7 @@
           "status"
         ],
         "title": "LocalRevokeResult",
-        "description": "縮小名單的結果。\n\n``done`` 才有名稱，拿掉的帶 ``removed``、改成只能讀的帶 ``writable``；``error`` 只有代碼，\n前端照代碼說有沒有改。``souls_kept``：拿掉了，但「給哪些靈魂用」沒清掉（ADR-0376）；\n``projects``：哪些專案也不再用它，``projects_kept``：專案那邊沒清掉（ADR-0378）。"
+        "description": "縮小名單的結果。\n\n``done`` 才有名稱，拿掉的帶 ``removed``、改成只能讀的帶 ``writable``、關掉上網的帶 ``network``；\n``error`` 只有代碼，前端照代碼說有沒有改。\n``souls_kept``：拿掉了，但「給哪些靈魂用」沒清掉（ADR-0376）；\n``projects``：哪些專案也不再用它，``projects_kept``：專案那邊沒清掉（ADR-0378）。"
       },
       "LocalRunAnswer": {
         "properties": {

@@ -33,6 +33,7 @@ class LocalReview:
     missing_earlier: bool
     human_inputs: Callable[[], int | None]  # 這一輪進行中人又說了幾次話；None＝那一輪已經結束
     still_owned: Callable[[], Awaitable[bool]]  # 那則的送出紀錄還在；讀不到當成不在
+    offline: bool = False  # 小幫手確定說那個資料夾裡的程式不能上網（ADR-0382）
 
     def said(self) -> dict[str, Any]:
         """放進原意區塊的內容."""

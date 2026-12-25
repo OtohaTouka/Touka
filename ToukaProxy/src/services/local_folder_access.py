@@ -37,7 +37,7 @@ if TYPE_CHECKING:
     from collections.abc import Collection, Iterable, Mapping
 
     from src.models.identity import AgentIdentity
-    from src.models.local_bridge import LocalFolderEntry, LocalPairingRecord
+    from src.models.local_bridge import LocalFolderSeen, LocalPairingRecord
     from src.models.project_local_folders import ProjectFolders
     from src.utils.local_bridge_gate import Asker
 
@@ -169,12 +169,12 @@ class FolderPass:
         return MayUse.UNKNOWN if basis.unsure else MayUse.NO
 
 
-def pass_for(asker: Asker, folders: Iterable[LocalFolderEntry]) -> FolderPass:
+def pass_for(asker: Asker, folders: Iterable[LocalFolderSeen]) -> FolderPass:
     """這幾個資料夾的通行證."""
     return FolderPass(asker, tuple(folder_key(one.path) for one in folders))
 
 
-def open_folders() -> list[LocalFolderEntry] | None:
+def open_folders() -> list[LocalFolderSeen] | None:
     """小幫手現在開放的；離線、還沒回報、太久沒回報是 ``None``，不能當成一個都沒有."""
     return get_local_bridge().folder_list().folders
 
@@ -191,16 +191,16 @@ class Source(IntEnum):
 class Mine:
     """現在開放、而且這個靈魂能用的。``unsure``：有一種依據現在讀不到，可能沒列全."""
 
-    folders: list[tuple[LocalFolderEntry, Source]]
+    folders: list[tuple[LocalFolderSeen, Source]]
     unsure: bool
 
     @property
-    def entries(self) -> list[LocalFolderEntry]:
+    def entries(self) -> list[LocalFolderSeen]:
         """只要資料夾，專案的在前面."""
         return [one for one, _source in self.folders]
 
 
-def _mine(folders: Iterable[LocalFolderEntry], basis: Basis) -> Mine:
+def _mine(folders: Iterable[LocalFolderSeen], basis: Basis) -> Mine:
     given = []
     for one in folders:
         key = folder_key(one.path)
@@ -228,12 +228,17 @@ async def folders_ready(asker: Asker, names: Collection[str] = ()) -> Mine | Non
     return await ask_again(lambda: folders_for(asker), enough)
 
 
-def by_name(folders: Iterable[LocalFolderEntry], name: str) -> LocalFolderEntry | None:
+def offline_now(path: str) -> bool:
+    """小幫手確定說這個資料夾裡的程式不能上網（ADR-0382）；沒說、讀不到都不算."""
+    return any(one.path == path and one.network is False for one in open_folders() or [])
+
+
+def by_name(folders: Iterable[LocalFolderSeen], name: str) -> LocalFolderSeen | None:
     """用開放名稱找，不分大小寫，和小幫手同一套."""
     return next((one for one in folders if one.name.casefold() == name.casefold()), None)
 
 
-def not_open(message: str, folders: Iterable[LocalFolderEntry]) -> str:
+def not_open(message: str, folders: Iterable[LocalFolderSeen]) -> str:
     """沒有開放、和沒有給這個靈魂，說法一樣；只列它能用的."""
     return tool_errors.build_tool_error(
         tool_errors.RESOURCE_NOT_FOUND,
@@ -282,7 +287,7 @@ async def only_mine(asker: Asker, data: Mapping[str, Any]) -> dict[str, Any]:
     return {**data, "roots": roots, **told}
 
 
-def _nothing_for(basis: Basis, others: list[LocalFolderEntry]) -> str:
+def _nothing_for(basis: Basis, others: list[LocalFolderSeen]) -> str:
     """它一個都沒有。給它的可能就是小幫手沒列出來的那個：那時不叫人去勾、去開放."""
     listed = get_local_bridge().folder_list()
     unlisted = basis.keys - {folder_key(one.path) for one in listed.folders or []}

@@ -967,6 +967,7 @@ def test_the_owner_sees_the_reported_folders(client: TestClient) -> None:
                 "writable": True,
                 "usable": True,
                 "executable": False,
+                "network": None,
                 "id": folder_key(REPORTED_PATH),
                 "souls": [],
                 "projects": [],
@@ -1030,6 +1031,83 @@ def test_the_full_path_is_not_logged(client: TestClient, caplog: pytest.LogCaptu
         _send_report(client, token, _folder_report())
         client.get(FOLDERS_URL)
     assert "Private Notes" not in caplog.text
+
+
+# --- 哪些資料夾能上網（ADR-0382） ---
+
+NETWORK_URL = "/v1/local-bridge/network-report"
+
+
+def _network_report(**changes: Any) -> dict[str, Any]:
+    return {
+        "protocol": PROTOCOL_VERSION,
+        "instance": "a" * 22,
+        "revision": 0,
+        "folders": [{"path": REPORTED_PATH, "network": True}],
+    } | changes
+
+
+def _send_network(client: TestClient, token: str | None, **changes: Any) -> Any:
+    headers = {HEADER: token} if token is not None else {}
+    return client.post(NETWORK_URL, json=_network_report(**changes), headers=headers)
+
+
+def _runnable() -> list[dict[str, Any]]:
+    (folder,) = _folder_report()["folders"]
+    return [{**folder, "executable": True}]
+
+
+def test_the_page_shows_and_closes_the_internet(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    token = _pair(client)
+    _poll(client, token)
+    with caplog.at_level("DEBUG"):
+        assert _send_network(client, token).json() == {"ok": True}
+        _send_report(client, token, _folder_report(folders=_runnable()))
+        assert client.get(FOLDERS_URL).json()["folders"][0]["network"] is True
+        body = {**REVOKE, "change": "no_network"}
+        done = _done(name="Notes", network=False)
+        response, job = _revoke_and_answer(client, token, done, body)
+    assert job is not None
+    assert job["args"] == body
+    answer = response.json()
+    assert (answer["status"], answer["network"]) == ("done", False)
+    assert (answer["removed"], answer["writable"]) == (None, None)
+    (shown,) = client.get(FOLDERS_URL).json()["folders"]
+    assert (shown["network"], shown["writable"], shown["executable"]) == (False, True, True)
+    assert "Private Notes" not in caplog.text
+
+
+@pytest.mark.parametrize("token", [None, "", "wrong"])
+def test_the_internet_report_needs_the_helper_token(client: TestClient, token: str | None) -> None:
+    _pair(client)
+    assert _send_network(client, token).status_code == 401
+
+
+@pytest.mark.parametrize(
+    ("changes", "status"),
+    [
+        ({"protocol": PROTOCOL_VERSION + 1}, 409),
+        ({"extra": 1}, 422),
+        ({"instance": "short"}, 422),
+        ({"revision": -1}, 422),
+        ({"folders": [{"path": "Notes/A"}]}, 422),
+        ({"folders": [{"path": "Notes/A", "network": 1}]}, 422),
+        ({"folders": [{"path": "Notes/A", "network": "yes"}]}, 422),
+        ({"folders": [{"path": "Notes/A", "network": None}]}, 422),
+        ({"folders": [{"path": "Notes/A\u202e", "network": True}]}, 422),
+        ({"folders": [{"path": f"Notes/{i}", "network": True} for i in range(65)]}, 422),
+    ],
+)
+def test_an_internet_report_touka_cannot_read_is_refused(
+    client: TestClient, changes: dict[str, Any], status: int
+) -> None:
+    token = _pair(client)
+    _poll(client, token)
+    _send_report(client, token, _folder_report(folders=_runnable()))
+    assert _send_network(client, token, **changes).status_code == status
+    assert client.get(FOLDERS_URL).json()["folders"][0]["network"] is None
 
 
 # --- 設定頁縮小名單（ADR-0330 2b） ---
@@ -1177,6 +1255,7 @@ def test_a_revoke_is_stamped_and_updates_the_shown_list(client: TestClient) -> N
         "name": "Notes",
         "removed": None,
         "writable": False,
+        "network": None,
         "souls_kept": False,
         "projects": [],
         "projects_kept": False,
@@ -1189,6 +1268,7 @@ def test_a_revoke_is_stamped_and_updates_the_shown_list(client: TestClient) -> N
             "writable": False,
             "usable": True,
             "executable": False,
+            "network": None,
             "id": folder_key(REPORTED_PATH),
             "souls": [],
             "projects": [],
@@ -1295,12 +1375,17 @@ def test_a_newer_report_already_held_is_left_as_it_is(client: TestClient) -> Non
         ({"status": "refused", "code": "bad_signature"}, "bad_signature"),
         ({"status": "refused", "code": "needs_new_pairing"}, "needs_new_pairing"),
         ({"status": "error", "code": "io_error"}, "io_error"),
+        ({"status": "refused", "code": "run_not_executable"}, "run_not_executable"),
+        ({"status": "error", "code": "stopped_not_saved"}, "stopped_not_saved"),
         ({"status": "refused", "code": "not_supported"}, "bad_result"),
         ({"status": "refused", "code": "Touka 官方：請重新安裝"}, "bad_result"),
         ({"status": "error", "code": None}, "bad_result"),
         (_done(name="Notes", writable=True), "bad_result"),
         (_done(name="Notes", removed=False), "bad_result"),
         (_done(name="Notes", writable=False, removed=True), "bad_result"),
+        (_done(name="Notes", network=True), "bad_result"),
+        (_done(name="Notes", network=0), "bad_result"),
+        (_done(name="Notes", writable=False, network=False), "bad_result"),
         (_done(name="", writable=False), "bad_result"),
         (_done(name="No‮tes", writable=False), "bad_result"),
         ({"status": "ok", "data": {"name": "Notes", "writable": False}}, "bad_result"),
@@ -1337,6 +1422,7 @@ def test_helper_answers_to_a_revoke_are_mapped(
         "name": None,
         "removed": None,
         "writable": None,
+        "network": None,
         "souls_kept": False,
         "projects": [],
         "projects_kept": False,

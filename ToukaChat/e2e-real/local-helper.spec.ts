@@ -202,3 +202,38 @@ test("設定頁把開放的資料夾改成只能看：帶配對鑰匙的章，�
   await expect(page.getByText("可以改", { exact: true })).toHaveCount(0);
   await shot(page, info, "revoke-done");
 });
+
+// ADR-0382：設定頁關掉一個資料夾上網。能不能上網另外回報；沒回報（舊版小幫手）就沒有這個按鈕。
+test("設定頁關掉可以跑程式的資料夾上網：帶章送出，照小幫手說的顯示", async ({ page, request }, info) => {
+  const { token, key } = await pairAndConnect(page, request);
+  const instance = "e2e-".padEnd(22, "c");
+  const [name, path] = ["遊戲", "Z:\\E2E\\遊戲"];
+  const head = { protocol: PROTOCOL, instance, revision: 0 };
+  const folders = [{ name, path, writable: true, usable: true, executable: true }];
+  expect((await tellTouka(request, token, "folder-report", { ...head, exposed: false, folders, omitted: 0 })).status()).toBe(200);
+  expect((await pollAsHelper(request, token)).status()).toBe(200);
+  await expect(page.getByText(path)).toBeVisible({ timeout: 15_000 });
+  const close = page.getByRole("button", { name: `關掉「${name}」上網` });
+  await expect(close).toHaveCount(0);
+
+  expect((await tellTouka(request, token, "network-report", { ...head, folders: [{ path, network: true }] })).status()).toBe(200);
+  expect((await pollAsHelper(request, token)).status()).toBe(200);
+  await expect(close).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText(/可以上網$/)).toBeVisible();
+  await close.click();
+  await expect(page.getByText(/確定關掉「遊戲」上網/)).toBeVisible();
+  await shot(page, info, "network-confirm");
+  await page.getByRole("button", { name: "確定", exact: true }).click();
+
+  const job = await nextJob(request, token, key);
+  expect(job.args).toEqual({ name, path, change: "no_network" });
+  expect(job.decision.signature).toBe(revokeStamp(key, job.id, job.decision.nonce, name, path, "no_network"));
+  await expect(page.getByText(/已關掉/)).toHaveCount(0); // 小幫手還沒說好，不先說關掉了
+  const answer = { status: "ok", data: { name, network: false, instance, revision: 1 } };
+  expect((await tellTouka(request, token, `jobs/${job.id}/result`, answer)).status()).toBe(200);
+  await expect(page.getByText(`已關掉「${name}」上網，裡面的程式連不出去了。`)).toBeVisible({ timeout: 15_000 });
+  expect((await pollAsHelper(request, token)).status()).toBe(200);
+  await expect(page.getByText(/不能上網$/)).toBeVisible({ timeout: 15_000 });
+  await expect(close).toHaveCount(0);
+  await shot(page, info, "network-closed");
+});

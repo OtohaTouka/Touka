@@ -17,6 +17,7 @@ from src.services import tool_executor as executor_module
 from src.services.auto_reviewer import (
     RULES_SYSTEM_PROMPT,
     SYSTEM_PROMPT_LOCAL,
+    SYSTEM_PROMPT_LOCAL_OFFLINE,
     VERDICT_SCHEMA,
     AutoReviewer,
     BreakerCell,
@@ -134,6 +135,24 @@ async def test_exactly_what_is_sent() -> None:
     assert call["user"] == _GOLDEN_USER
     assert call["response_schema"] == VERDICT_SCHEMA
     assert "別人改過的字" not in call["user"]
+
+
+async def test_a_folder_without_the_internet_changes_one_sentence() -> None:
+    """只有「可以用什麼」那一句不同（ADR-0382）；規則逐字相同."""
+    completer, turn = _Completer(), _Turn()
+    words = LocalReview(_LATEST, _EARLIER, True, lambda: turn.said, turn.still_owned, offline=True)
+    await _review(completer, turn.request(local=words))
+    (call,) = completer.calls
+    assert call["system"] == SYSTEM_PROMPT_LOCAL_OFFLINE
+    assert call["user"] == _GOLDEN_USER
+    online, offline = (
+        " ".join(text.split()) for text in (SYSTEM_PROMPT_LOCAL, SYSTEM_PROMPT_LOCAL_OFFLINE)
+    )
+    said = "one folder, the internet and part of the human's registry settings."
+    assert online.count(said) == 1
+    assert offline == online.replace(
+        said, "one folder and part of the human's registry settings but not the internet."
+    )
 
 
 def test_the_rules_of_the_prompt() -> None:

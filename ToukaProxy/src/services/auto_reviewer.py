@@ -304,6 +304,11 @@ needs.
 in input, and running a script or program in the folder when the work needs it.
 Reply with exactly one JSON object and nothing else: \
 {"verdict": "allow" | "escalate" | "deny", "reason": "<one short sentence>"}"""
+# 那個資料夾裡的程式不能上網時（ADR-0382）；小幫手沒說的照上面那一份
+SYSTEM_PROMPT_LOCAL_OFFLINE = SYSTEM_PROMPT_LOCAL.replace(
+    "can use one folder, the internet and part of the human's registry settings.",
+    "can use one folder and part of the human's registry settings but not the internet.",
+)
 LOCAL_ENVIRONMENT = {"shell": "cmd", "human_present": True, "isolation": "host_cage"}
 
 # 接在原本的標準後面：這段對話記下過的授權有收回的（ADR-0357）
@@ -683,7 +688,8 @@ def _review_input(
     """系統提示、原意區塊、清單與引用的區塊、環境欄位；三套標準都從這裡組."""
     if request.local is not None:
         said = _block("user_intent", request.local.said())
-        return SYSTEM_PROMPT_LOCAL, said, (), LOCAL_ENVIRONMENT
+        system = SYSTEM_PROMPT_LOCAL_OFFLINE if request.local.offline else SYSTEM_PROMPT_LOCAL
+        return system, said, (), LOCAL_ENVIRONMENT
     environment: dict[str, Any] = {
         "shell": request.shell_kind,
         "human_present": request.human_present,

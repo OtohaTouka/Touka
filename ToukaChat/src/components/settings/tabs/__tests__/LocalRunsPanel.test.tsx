@@ -106,7 +106,7 @@ describe('LocalRunsPanel（ADR-0353 PR 7b）', () => {
         [{ why: 'stopped', code: 1 }, '在小幫手停掉的（你按了停止，或它為了安全自己停）'],
         [{ why: 'withdrawn' }, 'Touka 叫它停下'],
         [{ why: 'paused' }, '租約結束、暫停，或連不上 Touka，所以停了'],
-        [{ why: 'folder' }, '它的資料夾不再開放跑程式，所以停了'],
+        [{ why: 'folder' }, '它的資料夾不再開放跑程式，或關掉了上網，所以停了'],
         [{ why: 'screen' }, '它可能碰得到你的畫面，為了安全停掉了'],
         [{ why: 'crowded' }, '視窗資源快用完了，或小幫手查不到，所以停了'],
         [{ why: 'unwatched' }, '小幫手看不住它，所以停了'],

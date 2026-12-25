@@ -30,6 +30,7 @@ from src.models.local_bridge import (
     LocalDecision,
     LocalEndLease,
     LocalFolderList,
+    LocalFolderSeen,
     LocalJob,
     LocalJobResult,
     LocalLeaseStatus,
@@ -61,6 +62,7 @@ if TYPE_CHECKING:
         LocalFolderEntry,
         LocalFolderReport,
         LocalLeaseReport,
+        LocalNetworkReport,
         LocalRevokeRequest,
         LocalRunReport,
     )
@@ -135,7 +137,16 @@ _ALREADY_OPEN_FIELDS: Final = frozenset({"name", "writable", "usable"})
 _CONTAINS_FIELDS: Final = frozenset({"contains"})
 # 縮小名單（ADR-0330 2b）：小幫手回的錯誤代碼只認這幾個，其他一律當成不確定有沒有改
 _REVOKE_HELPER_CODES: Final = frozenset(
-    {"not_found", "helper_exposed", "bad_signature", CODE_NEEDS_NEW_PAIRING, "io_error"}
+    {
+        "not_found",
+        "helper_exposed",
+        "bad_signature",
+        CODE_NEEDS_NEW_PAIRING,
+        "io_error",
+        # 改不成「關掉上網」：名單已經變了；和「停掉了，但小幫手沒存成」（ADR-0382）
+        "run_not_executable",
+        "stopped_not_saved",
+    }
 )
 _REVOKE_STAMP_FIELDS: Final = frozenset({"name", "instance", "revision"})
 _INSTANCE: Final = re.compile(INSTANCE_PATTERN)
@@ -260,6 +271,15 @@ class _FolderReport:
 
 
 @dataclass(frozen=True)
+class _NetworkReport:
+    """哪些資料夾能上網（路徑 → 能不能），只在記憶體。"""
+
+    instance: str
+    revision: int
+    folders: Mapping[str, bool]
+
+
+@dataclass(frozen=True)
 class _RunReport:
     """小幫手最近一次回報的租約與程式，指令已經遮過；只在記憶體。"""
 
@@ -288,6 +308,7 @@ class LocalBridge:
         self._helper_version: str | None = None
         # 開放名單與版本不符（ADR-0330），都只在記憶體；換配對時清掉
         self._report: _FolderReport | None = None
+        self._network: _NetworkReport | None = None
         self._mismatch: tuple[float, int] | None = None
         # 租約與程式現在怎麼樣（ADR-0353 PR 7a），只拿來顯示
         self._run_report: _RunReport | None = None
@@ -444,6 +465,20 @@ class LocalBridge:
             received_at=self._clock(),
         )
 
+    def accept_network(self, generation: int, report: LocalNetworkReport) -> None:
+        """收下小幫手回報的能不能上網（ADR-0382）。不收的和 ``accept_report`` 一樣。"""
+        if generation != self._generation or _is_older(report, self._network):
+            return
+        folders = {entry.path: entry.network for entry in report.folders}
+        self._network = _NetworkReport(report.instance, report.revision, folders)
+
+    def _network_as_of(self, report: _FolderReport) -> Mapping[str, bool]:
+        """和這份名單對得上的；比名單舊、別次啟動的都不算，當成不確定。"""
+        known = self._network
+        if known is None or known.instance != report.instance or known.revision < report.revision:
+            return {}
+        return known.folders
+
     def folder_list(self) -> LocalFolderList:
         """設定頁看的開放名單：離線、還沒回報、太久沒回報都不給清單。"""
         if not self.online:
@@ -453,8 +488,13 @@ class LocalBridge:
             return LocalFolderList(state="waiting")
         if self._clock() - report.received_at > FOLDER_REPORT_MAX_AGE_SECONDS:
             return LocalFolderList(state="stale")
+        network = self._network_as_of(report)
+        folders = [
+            LocalFolderSeen(**entry.model_dump(), network=network.get(entry.path))
+            for entry in report.folders
+        ]
         return LocalFolderList(
-            state="ok", exposed=report.exposed, folders=list(report.folders), omitted=report.omitted
+            state="ok", exposed=report.exposed, folders=folders, omitted=report.omitted
         )
 
     def accept_run_report(self, generation: int, report: LocalRunReport) -> None:
@@ -517,13 +557,12 @@ class LocalBridge:
         generation: int,
         request: LocalRevokeRequest,
         stamp: tuple[str, int],
-        *,
-        removed: bool,
+        done: LocalRevokeResult,
     ) -> None:
         """縮小名單成功後，記憶體裡的清單跟著改（ADR-0330 2b），設定頁重新讀就是新的。
 
-        照小幫手**回報**做了什麼改（``removed``），不照請求的改法：可以跑程式的資料夾
-        兩種改法都會被整筆拿掉（ADR-0353 PR 3b）。
+        照小幫手**回報**做了什麼改（``done``），不照請求的改法：可以跑程式的資料夾要改成只能讀，
+        也是整筆拿掉（ADR-0353 PR 3b）。
 
         ``stamp`` 是小幫手存檔後的（啟動編號, 修改次數）：縮小之前就在路上的舊回報晚到時會被
         丟掉。啟動編號和手上那份不同（小幫手剛重開、新的回報還沒到）就不改，直接清掉。手上那份
@@ -541,8 +580,10 @@ class LocalBridge:
         same = [
             entry.name == request.name and entry.path == request.path for entry in report.folders
         ]
-        if removed:
+        if done.removed:
             folders = tuple(e for e, hit in zip(report.folders, same, strict=True) if not hit)
+        elif done.network is False:
+            folders = report.folders
         else:
             # 改成只能讀時一併不可執行（可以跑程式的資料夾一定可寫）
             folders = tuple(
@@ -550,6 +591,14 @@ class LocalBridge:
                 for e, hit in zip(report.folders, same, strict=True)
             )
         self._report = replace(report, folders=folders, revision=revision)
+        known = self._network
+        if known is None or known.instance != instance or known.revision >= revision:
+            return
+        # 中間還有別的改動：別的資料夾能不能上網要等下一份回報才知道
+        network = dict(known.folders) if known.revision == revision - 1 else {}
+        if done.network is False:
+            network[request.path] = False
+        self._network = _NetworkReport(instance, revision, network)
 
     def invalidate(self, generation: int) -> None:
         """換權杖或解除配對：掛著的輪詢作廢、工作全部失敗、上線狀態清掉。
@@ -561,6 +610,7 @@ class LocalBridge:
         self._last_poll = None
         self._helper_version = None
         self._report = None
+        self._network = None
         self._run_report = None
         self._mismatch = None
         self._lease = None
@@ -816,7 +866,8 @@ class LocalBridge:
 
 
 def _is_older(
-    report: LocalFolderReport | LocalRunReport, current: _FolderReport | LocalRunReport | None
+    report: LocalFolderReport | LocalNetworkReport | LocalRunReport,
+    current: _FolderReport | _NetworkReport | LocalRunReport | None,
 ) -> bool:
     """同一次啟動裡，比手上這份舊。"""
     return (
@@ -959,8 +1010,8 @@ _BAD_REVOKE_RESULT: Final = LocalRevokeResult(status="error", code=CODE_BAD_RESU
 def _revoke_done(data: object) -> tuple[LocalRevokeResult, tuple[str, int]] | None:
     """成功的回報，格式不對回 None。
 
-    名稱、拿掉（removed 是 True）或改成只能讀（writable 是 False）擇一，加上存檔後的啟動編號
-    與修改次數。
+    名稱，拿掉（removed 是 True）、改成只能讀（writable 是 False）、關掉上網（network 是 False）
+    擇一，加上存檔後的啟動編號與修改次數。
     """
     if not isinstance(data, dict) or not _shown_name(data.get("name")):
         return None
@@ -977,6 +1028,8 @@ def _revoke_done(data: object) -> tuple[LocalRevokeResult, tuple[str, int]] | No
         done = LocalRevokeResult(status="done", name=data["name"], removed=True)
     elif keys == _REVOKE_STAMP_FIELDS | {"writable"} and data["writable"] is False:
         done = LocalRevokeResult(status="done", name=data["name"], writable=False)
+    elif keys == _REVOKE_STAMP_FIELDS | {"network"} and data["network"] is False:
+        done = LocalRevokeResult(status="done", name=data["name"], network=False)
     else:
         return None
     return done, (instance, revision)

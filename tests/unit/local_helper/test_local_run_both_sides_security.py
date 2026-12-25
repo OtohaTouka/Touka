@@ -174,6 +174,26 @@ async def test_the_person_decides_in_the_window(both: _Both, *, yes: bool) -> No
     assert ("rejected" in text or "refused" in text) is not yes
 
 
+async def test_closing_the_internet_reaches_touka(both: _Both) -> None:
+    """小幫手說的到得了 Touka；關掉之後送來的程式不能上網（ADR-0382）."""
+
+    def told() -> bool | None:
+        folder = by_name(both.rig.bridge.folder_list().folders or [], NAME)
+        return folder.network if folder is not None else None
+
+    async def until_told(network: bool) -> None:
+        async with asyncio.timeout(5):
+            while told() is not network:
+                await asyncio.sleep(TICK)
+
+    await until_told(True)
+    await both.run(input=CODE)
+    await asyncio.to_thread(both.helper.grants.shrink, NAME, ARGS["path"], "no_network")
+    await until_told(False)
+    await both.run(input=CODE)
+    assert [one.network for one in both.helper.runs.started] == [True, False]
+
+
 async def test_stopping_the_turn_reaches_the_program(both: _Both) -> None:
     both.running = True
     assert "still running" in await both.run(input=CODE)

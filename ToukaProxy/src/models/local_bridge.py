@@ -77,8 +77,8 @@ LocalAction = Literal[
     "run_stop",
     "run_presence",
 ]
-# 設定頁縮小名單只有這兩種改法（ADR-0330 2b）：拿掉、改成只能讀；沒有讓名單變大的
-RevokeChange = Literal["remove", "read_only"]
+# 設定頁縮小名單只有這三種改法（ADR-0330 2b、ADR-0382）：拿掉、改成只能讀、關掉上網；沒有放寬的
+RevokeChange = Literal["remove", "read_only", "no_network"]
 # 照模式的決定只有這三種；在小幫手視窗按的由小幫手自己記（ADR-0317）
 DecidedByMode = Literal["user_card", "auto_review", "yolo"]
 # 跑程式（ADR-0353）：沒有網頁的卡片；``helper_prompt`` 是要人在小幫手的視窗按
@@ -342,12 +342,39 @@ class LocalFolderReport(_Strict):
     omitted: int = Field(ge=0)
 
 
+class LocalNetworkEntry(_Strict):
+    """一個可以跑程式的資料夾能不能上網；``path`` 和開放名單的那一筆相同。"""
+
+    path: str = Field(min_length=1, max_length=MAX_REPORTED_PATH_CHARS)
+    network: bool = Field(strict=True)
+
+    @field_validator("path")
+    @classmethod
+    def _shown_safely(cls, value: str) -> str:
+        return _displayable(value)
+
+
+class LocalNetworkReport(_Strict):
+    """小幫手回報哪些資料夾能上網（ADR-0382）。``revision`` 和 ``LocalFolderReport`` 是同一個。"""
+
+    protocol: int
+    instance: str = Field(pattern=INSTANCE_PATTERN)
+    revision: int = Field(ge=0)
+    folders: list[LocalNetworkEntry] = Field(max_length=MAX_REPORTED_FOLDERS)
+
+
+class LocalFolderSeen(LocalFolderEntry):
+    """開放名單的一筆，加上能不能上網。``None``：小幫手沒說，當成可以上網，但不說成確定。"""
+
+    network: bool | None = None
+
+
 class LocalFolderList(_Strict):
     """設定頁看的開放名單。只有 ``ok`` 時才有 ``folders``。"""
 
     state: Literal["offline", "waiting", "stale", "ok"]
     exposed: bool = False
-    folders: list[LocalFolderEntry] | None = None
+    folders: list[LocalFolderSeen] | None = None
     omitted: int = 0
 
 
@@ -474,7 +501,7 @@ class LocalOpenResult(_Strict):
 
 
 class LocalRevokeRequest(_Strict):
-    """設定頁請小幫手把一個開放的資料夾拿掉或改成只能讀（ADR-0330 2b）。
+    """設定頁請小幫手把一個開放的資料夾拿掉、改成只能讀，或關掉上網（ADR-0330 2b、ADR-0382）。
 
     名稱與路徑照小幫手回報的那一筆送回去；小幫手兩個都對上同一筆才改。
     """
@@ -492,8 +519,9 @@ class LocalRevokeRequest(_Strict):
 class LocalRevokeResult(_Strict):
     """縮小名單的結果。
 
-    ``done`` 才有名稱，拿掉的帶 ``removed``、改成只能讀的帶 ``writable``；``error`` 只有代碼，
-    前端照代碼說有沒有改。``souls_kept``：拿掉了，但「給哪些靈魂用」沒清掉（ADR-0376）；
+    ``done`` 才有名稱，拿掉的帶 ``removed``、改成只能讀的帶 ``writable``、關掉上網的帶 ``network``；
+    ``error`` 只有代碼，前端照代碼說有沒有改。
+    ``souls_kept``：拿掉了，但「給哪些靈魂用」沒清掉（ADR-0376）；
     ``projects``：哪些專案也不再用它，``projects_kept``：專案那邊沒清掉（ADR-0378）。
     """
 
@@ -502,6 +530,7 @@ class LocalRevokeResult(_Strict):
     name: str | None = Field(default=None, max_length=MAX_OPEN_NAME_CHARS)
     removed: bool | None = None
     writable: bool | None = None
+    network: bool | None = None
     souls_kept: bool = False
     projects: list[str] = Field(default_factory=list)
     projects_kept: bool = False

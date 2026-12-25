@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from src.models.identity import AgentIdentity
-from src.models.local_bridge import LocalJobResult
+from src.models.local_bridge import LocalJobResult, LocalNetworkReport
 from src.services import destructive_ops, human_voice
 from src.services import local_execution as execution_module
 from src.services import tool_executor as executor_module
@@ -178,6 +178,40 @@ async def test_auto_asks_the_reviewer_about_the_checked_copy(rig: LocalRig, revi
         "command": PLAIN, "input": "print(1)\n", "folder": FOLDER, "subfolder": "",
     }  # fmt: skip
     assert "相片" not in str(request.arguments)
+
+
+def _internet(rig: LocalRig, *, on: bool, revision: int = 1) -> None:
+    """小幫手回報 ``FOLDER`` 能不能上網（ADR-0382）."""
+    entry = {"path": place_of(FOLDER), "network": on}
+    rig.bridge.accept_network(
+        1,
+        LocalNetworkReport(protocol=5, instance="I" * 22, revision=revision, folders=[entry]),
+    )
+
+
+@pytest.mark.parametrize(("on", "offline"), [(None, False), (True, False), (False, True)])
+async def test_the_reviewer_hears_whether_it_can_go_online(
+    rig: LocalRig, reviewed: Any, on: bool | None, offline: bool
+) -> None:
+    """小幫手沒說的當成可以上網：不能讓審查員以為比較安全."""
+    if on is not None:
+        _internet(rig, on=on)
+    await rig.run(mode="Auto")
+    (request,) = reviewed["requests"]
+    assert request.local.offline is offline
+    assert rig.helper.answers == [True]
+
+
+@pytest.mark.parametrize(("mode", "starts"), [("Auto", False), ("YOLO", True)])
+async def test_a_folder_that_went_back_online_is_reviewed_again(
+    rig: LocalRig, reviewed: Any, mode: str, starts: bool
+) -> None:
+    """審查員看的時候不能上網、要開始時又可以了：那個放行不算."""
+    _internet(rig, on=False)
+    rig.helper.before_confirm = lambda: _internet(rig, on=True, revision=2)
+    text = await rig.run(mode=mode)
+    assert rig.helper.answers == [starts]
+    assert ("Try again in a moment" in text) is not starts
 
 
 async def test_when_the_reviewer_is_not_sure_the_window_asks(rig: LocalRig, reviewed: Any) -> None:

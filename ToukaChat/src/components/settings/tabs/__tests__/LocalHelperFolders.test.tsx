@@ -360,6 +360,40 @@ describe('LocalHelperFolders（ADR-0330）', () => {
     describe('可以跑程式的資料夾（ADR-0353 PR 7b）', () => {
         const program = { id: 'g1', souls: [], name: 'Game', path: 'D:\\Game', writable: true, executable: true, usable: true };
 
+        it.each([
+            [true, '可以上網'],
+            [false, '不能上網'],
+            [null, null],
+            [undefined, null],
+        ])('能不能上網照小幫手說的（%s）；沒說就不顯示，也不能關', (network, text) => {
+            state.folders = listed({ folders: [{ ...program, network }] });
+            render(<Shown status={ONLINE} />);
+            const said = screen.queryByText(/(可以|不能)上網$/);
+            expect(said?.textContent?.replace(/^\W*· /, '') ?? null).toBe(text);
+            const button = screen.queryByRole('button', { name: '關掉「Game」上網' });
+            expect(button !== null).toBe(network === true);
+        });
+
+        it('關掉上網：先說清楚會怎樣，確定了才送，結果照實說', async () => {
+            state.folders = listed({ folders: [{ ...program, network: true }] });
+            revoking.revoke.mockResolvedValueOnce(done({ name: 'Game', network: false }));
+            const { rerender } = render(<Shown status={ONLINE} />);
+            fireEvent.click(screen.getByRole('button', { name: '關掉「Game」上網' }));
+            const asked = screen.getByText(/確定關掉「Game」上網/).textContent ?? '';
+            expect(asked).toMatch(/正在跑的程式會停/);
+            expect(asked).toMatch(/靈魂自己的上網工具不受影響/);
+            expect(asked).toMatch(/小幫手主視窗/);
+            expect(revoking.revoke).not.toHaveBeenCalled();
+            await act(async () => {
+                fireEvent.click(screen.getByRole('button', { name: '確定' }));
+            });
+            expect(revoking.revoke).toHaveBeenCalledWith({ name: 'Game', path: 'D:\\Game' }, 'no_network');
+            expect(state.onChanged).toHaveBeenCalledTimes(1);
+            revoking.outcome = done({ name: 'Game', network: false });
+            rerender(<Shown status={ONLINE} />);
+            expect(screen.getByText('已關掉「Game」上網，裡面的程式連不出去了。')).toBeDefined();
+        });
+
         it('寫「可以跑程式」，只能拿掉，旁邊有使用規則', () => {
             state.folders = listed({ folders: [program] });
             render(<Shown status={ONLINE} />);
@@ -462,7 +496,9 @@ describe('LocalHelperFolders（ADR-0330）', () => {
         [failed('bad_signature'), '小幫手驗不過 Touka 的章，沒有改。請重新產生配對碼。'],
         [failed('needs_new_pairing'), '這個配對沒有鑰匙，沒有改。請重新產生配對碼。'],
         [failed('io_error'), '小幫手存不了名單，沒有改（看小幫手主視窗）。'],
-        [failed('helper_offline'), '小幫手沒有連線，沒有改。'],
+        [failed('run_not_executable'), '名單已經變了，沒有改。請重新整理。'],
+        [failed('stopped_not_saved'), /裡面的程式已經停了，但小幫手存不了名單/],
+        [failed('helper_offline'), '小幫手沒有連線，沒有改。請打開小幫手後再按一次。'],
         [failed('helper_busy'), '小幫手正忙，沒有改。請稍後再試。'],
         [failed('timed_out'), '還沒交給小幫手，沒有改。'],
         [failed('pairing_changed'), '還沒交給小幫手，沒有改。'],
@@ -472,7 +508,7 @@ describe('LocalHelperFolders（ADR-0330）', () => {
         [{ kind: 'denied', code: 'LOCAL_HELPER_NOT_PAIRED_HUMAN' }, '只有產生配對碼的人可以改，沒有改。'],
         [{ kind: 'denied', code: null }, '沒有權限，沒有改。'],
         [{ kind: 'failed' }, '不確定有沒有改，請看清單或小幫手主視窗。'],
-    ] as [RevokeOutcome, string][])('結果 %j', (outcome, text) => {
+    ] as [RevokeOutcome, string | RegExp][])('結果 %j', (outcome, text) => {
         state.folders = listed();
         revoking.outcome = outcome;
         render(<Shown status={ONLINE} />);

@@ -22,13 +22,15 @@ const LIST_STATE_MESSAGES: Record<Exclude<LocalFolderPage["state"], "ok">, strin
     stale: "folders_stale",
 };
 
-// 拿掉或改成只能讀失敗時的說法（ADR-0330 2b）；不認得的一律說「不確定有沒有改」
+// 拿掉、改成只能讀或關掉上網失敗時的說法（ADR-0330 2b、ADR-0382）；不認得的一律說「不確定有沒有改」
 const REVOKE_CODE_MESSAGES: Record<string, string> = {
     not_found: "not_found",
     helper_exposed: "helper_exposed",
     bad_signature: "bad_signature",
     needs_new_pairing: "needs_new_pairing",
     io_error: "io_error",
+    run_not_executable: "not_found",
+    stopped_not_saved: "stopped_not_saved",
     helper_offline: "helper_offline",
     helper_busy: "helper_busy",
     timed_out: "not_sent",
@@ -57,9 +59,10 @@ function revokeMessages(outcome: RevokeOutcome, t: TFunction): Message[] {
         return [{ key: (outcome.code && REVOKE_DENIED_MESSAGES[outcome.code]) || "denied" }];
     }
     if (outcome.kind === "failed") return [{ key: "unknown" }];
-    const { status, code, name, removed, souls_kept, projects, projects_kept } = outcome.result;
+    const { status, code, name, removed, network, souls_kept, projects, projects_kept } = outcome.result;
     if (status !== "done") return [{ key: (code && REVOKE_CODE_MESSAGES[code]) || "unknown" }];
-    const key = souls_kept ? "removed_souls_kept" : removed ? "removed" : "read_only";
+    const changed = network === false ? "no_network" : "read_only";
+    const key = souls_kept ? "removed_souls_kept" : removed ? "removed" : changed;
     const said: Message[] = [{ key, values: { name: name ?? "" } }];
     if (projects?.length) said.push({ key: "projects_left", values: { projects: quoted(t, projects) } });
     if (projects_kept) said.push({ key: "projects_kept" });
@@ -80,7 +83,7 @@ interface LocalHelperFoldersProps {
 
 /**
  * 小幫手開放了哪些資料夾（ADR-0330）：完整路徑只給配對的人看，以小幫手主視窗為準。
- * 這裡只能縮小（拿掉、改成只能讀，2b），按了先確認；加回或改回可以改要到主視窗。
+ * 這裡只能縮小（拿掉、改成只能讀、關掉上網，2b），按了先確認；加回或改回可以改要到主視窗。
  * 配對了就顯示：小幫手沒連上時看不到開放了哪些，但看得到還記得給哪些靈魂用、可以先拿掉（ADR-0376）。
  */
 export function LocalHelperFolders({ status, folders, onChanged }: LocalHelperFoldersProps) {
@@ -108,6 +111,7 @@ export function LocalHelperFolders({ status, folders, onChanged }: LocalHelperFo
 
     const question = ({ folder, change }: Asking) => {
         if (change === "read_only") return "folders_confirm_read_only";
+        if (change === "no_network") return "folders_confirm_no_network";
         return folder.executable ? "folders_confirm_remove_program" : "folders_confirm_remove";
     };
 

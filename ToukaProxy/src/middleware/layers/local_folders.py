@@ -24,7 +24,7 @@ from src.utils.local_bridge_gate import asker_of
 
 if TYPE_CHECKING:
     from src.models.context import PipelineContext
-    from src.models.local_bridge import LocalFolderEntry
+    from src.models.local_bridge import LocalFolderSeen
 
 logger = logging.getLogger(__name__)
 
@@ -49,11 +49,13 @@ _WHOSE: Final = {
 }
 
 
-def _line(folder: LocalFolderEntry, whose: str) -> str:
+def _line(folder: LocalFolderSeen, whose: str) -> str:
     # 名稱是使用者取的：用 JSON 引號包住，也不能提早關掉這一段
     name = json.dumps(folder.name, ensure_ascii=False).replace("<", "\\u003c")
     if folder.executable:
         may = f"run programs with {LOCAL_TERMINAL_TOOL}"
+        if folder.network is False:
+            may = f"{may}, but the user turned off their internet access"
     else:
         may = "read and change" if folder.writable else "only read"
         may = f"{may} files with {LOCAL_FILES_TOOL}"

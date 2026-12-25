@@ -7786,7 +7786,7 @@ export interface paths {
         put?: never;
         /**
          * Revoke Folder
-         * @description 配對的人本人請小幫手把開放的資料夾拿掉或改成只能讀（ADR-0330 2b）。
+         * @description 配對的人本人請小幫手把開放的資料夾拿掉、改成只能讀或關掉上網（ADR-0330 2b、ADR-0382）。
          *
          *     只能縮小；小幫手驗章後直接做、不跳視窗。成功時設定頁的清單跟著改。內容不寫日誌。
          */
@@ -7915,6 +7915,26 @@ export interface paths {
          * @description 小幫手回報開放名單（ADR-0330）。只放記憶體，內容不寫日誌；較舊的照樣回成功、不存。
          */
         post: operations["report_folders_v1_local_bridge_folder_report_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/local-bridge/network-report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report Network
+         * @description 小幫手回報哪些資料夾能上網（ADR-0382）。只放記憶體，內容不寫日誌；較舊的照樣回成功、不存。
+         */
+        post: operations["report_network_v1_local_bridge_network_report_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8139,7 +8159,7 @@ export interface paths {
         put?: never;
         /**
          * Revoke Folder
-         * @description 配對的人本人請小幫手把開放的資料夾拿掉或改成只能讀（ADR-0330 2b）。
+         * @description 配對的人本人請小幫手把開放的資料夾拿掉、改成只能讀或關掉上網（ADR-0330 2b、ADR-0382）。
          *
          *     只能縮小；小幫手驗章後直接做、不跳視窗。成功時設定頁的清單跟著改。內容不寫日誌。
          */
@@ -8268,6 +8288,26 @@ export interface paths {
          * @description 小幫手回報開放名單（ADR-0330）。只放記憶體，內容不寫日誌；較舊的照樣回成功、不存。
          */
         post: operations["report_folders_local_bridge_folder_report_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/local-bridge/network-report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report Network
+         * @description 小幫手回報哪些資料夾能上網（ADR-0382）。只放記憶體，內容不寫日誌；較舊的照樣回成功、不存。
+         */
+        post: operations["report_network_local_bridge_network_report_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -12375,6 +12415,8 @@ export interface components {
              * @default false
              */
             executable: boolean;
+            /** Network */
+            network?: boolean | null;
             /** Id */
             id: string;
             /** Souls */
@@ -12566,6 +12608,30 @@ export interface components {
             blocked?: string[];
         };
         /**
+         * LocalNetworkEntry
+         * @description 一個可以跑程式的資料夾能不能上網；``path`` 和開放名單的那一筆相同。
+         */
+        LocalNetworkEntry: {
+            /** Path */
+            path: string;
+            /** Network */
+            network: boolean;
+        };
+        /**
+         * LocalNetworkReport
+         * @description 小幫手回報哪些資料夾能上網（ADR-0382）。``revision`` 和 ``LocalFolderReport`` 是同一個。
+         */
+        LocalNetworkReport: {
+            /** Protocol */
+            protocol: number;
+            /** Instance */
+            instance: string;
+            /** Revision */
+            revision: number;
+            /** Folders */
+            folders: components["schemas"]["LocalNetworkEntry"][];
+        };
+        /**
          * LocalOpenRequest
          * @description 設定頁請小幫手開放的資料夾路徑（ADR-0320）。路徑規則都由小幫手判斷，這裡只擋控制字元與長度。
          */
@@ -12641,7 +12707,7 @@ export interface components {
         };
         /**
          * LocalRevokeRequest
-         * @description 設定頁請小幫手把一個開放的資料夾拿掉或改成只能讀（ADR-0330 2b）。
+         * @description 設定頁請小幫手把一個開放的資料夾拿掉、改成只能讀，或關掉上網（ADR-0330 2b、ADR-0382）。
          *
          *     名稱與路徑照小幫手回報的那一筆送回去；小幫手兩個都對上同一筆才改。
          */
@@ -12654,14 +12720,15 @@ export interface components {
              * Change
              * @enum {string}
              */
-            change: "remove" | "read_only";
+            change: "remove" | "read_only" | "no_network";
         };
         /**
          * LocalRevokeResult
          * @description 縮小名單的結果。
          *
-         *     ``done`` 才有名稱，拿掉的帶 ``removed``、改成只能讀的帶 ``writable``；``error`` 只有代碼，
-         *     前端照代碼說有沒有改。``souls_kept``：拿掉了，但「給哪些靈魂用」沒清掉（ADR-0376）；
+         *     ``done`` 才有名稱，拿掉的帶 ``removed``、改成只能讀的帶 ``writable``、關掉上網的帶 ``network``；
+         *     ``error`` 只有代碼，前端照代碼說有沒有改。
+         *     ``souls_kept``：拿掉了，但「給哪些靈魂用」沒清掉（ADR-0376）；
          *     ``projects``：哪些專案也不再用它，``projects_kept``：專案那邊沒清掉（ADR-0378）。
          */
         LocalRevokeResult: {
@@ -12678,6 +12745,8 @@ export interface components {
             removed?: boolean | null;
             /** Writable */
             writable?: boolean | null;
+            /** Network */
+            network?: boolean | null;
             /**
              * Souls Kept
              * @default false
@@ -29549,6 +29618,41 @@ export interface operations {
             };
         };
     };
+    report_network_v1_local_bridge_network_report_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-touka-local-token"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalNetworkReport"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalJobAck"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     report_runs_v1_local_bridge_run_report_post: {
         parameters: {
             query?: never;
@@ -30058,6 +30162,41 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["LocalFolderReport"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalJobAck"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    report_network_local_bridge_network_report_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-touka-local-token"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalNetworkReport"];
             };
         };
         responses: {

@@ -99,6 +99,7 @@ _NOT_SETTINGS: dict[str, set[str]] = {
         "local_bridge.create_pairing", "local_bridge.delete_pairing", "local_bridge.poll",
         "local_bridge.confirm_job", "local_bridge.submit_result",
         "local_bridge.report_folders",  # 小幫手回報開放名單，只放記憶體（ADR-0330）
+        "local_bridge.report_network",  # 小幫手回報哪些能上網，只放記憶體（ADR-0382）
         "local_bridge.report_runs",  # 小幫手回報租約與程式，只放記憶體、只給人看（ADR-0353 PR 7a）
         "local_bridge.hello",  # 送權杖之前確認對方是 Touka，不改任何狀態（協議第 5 版）
     },
