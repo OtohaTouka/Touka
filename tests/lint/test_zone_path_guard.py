@@ -2380,6 +2380,10 @@ G1_TEXT_SITES: dict[str, tuple[dict[str, int], str]] = {
         {"src.services.isolation.agent_command:unbound_or_refuse": 1},
         _TF_UNBOUND,
     ),
+    f"{_EVO}:EvolutionLaunch._fresh_home": (
+        {f"{_PROFILES}:sandbox_env": 1},
+        _TF_PROFILE,
+    ),
     f"{_EVO}:acquire_evolution_launch": (
         {_GET_TOOL_ROOT: 1, f"{_EVO}:_profile_for": 1},
         _TF_EVOLUTION,
@@ -2552,7 +2556,7 @@ G1_TEXT_SITES: dict[str, tuple[dict[str, int], str]] = {
         {f"{_EVOLUTION}:_save_deployment": 1, f"{_EVOLUTION}:_venv_python": 1},
         _TF_EVOLUTION,
     ),
-    f"{_EVOLUTION}:write_mcp_implementation": (
+    f"{_EVOLUTION}:_build_environment": (
         {f"{_EVOLUTION}:_venv_python": 1},
         _TF_EVOLUTION,
     ),

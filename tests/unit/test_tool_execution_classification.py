@@ -300,7 +300,7 @@ async def test_terminal_denial_precedes_approval_and_execution(
     assert approval_service.pending_count() == 0
 
 
-@pytest.mark.usefixtures("admins_own_souls")
+@pytest.mark.usefixtures("admins_own_souls", "zone_data_root")
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "name", ["request_skill_install", "request_mcp_creation", "evolution_implement_and_verify"]
@@ -328,9 +328,9 @@ async def test_actual_self_approving_handler_retains_its_own_human_gate(
     monkeypatch.setattr(system_module, "request_approval", own_approval)
     monkeypatch.setattr(evolution_module, "config_utils", config)
     monkeypatch.setattr(evolution_module, "request_approval", own_approval)
-    monkeypatch.setattr(evolution_module.EvolutionPathGuard, "tool_file_exists", lambda *_: True)
-    monkeypatch.setattr(evolution_module.EvolutionPathGuard, "read_tool_file", lambda *_: "{}")
-    monkeypatch.setattr(evolution_module.resource_manager, "read_file_binary", lambda *_: b"{}")
+    # 送審前會核對磁碟上的草稿和送來的一樣（ADR-0275 的 2026-12-25 修訂）：給一份真的
+    for file, text in {"server.py": "pass", "requirements.txt": "", "spec.json": "{}"}.items():
+        evolution_module.EvolutionPathGuard.write_tool_file("synthetic", file, text)
     build = AsyncMock(return_value="Success")
     monkeypatch.setattr(evolution_module, "write_mcp_implementation", build)
     monkeypatch.setattr(
