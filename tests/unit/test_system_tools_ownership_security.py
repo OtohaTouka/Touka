@@ -16,7 +16,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from src.core.exceptions import ErrorCode, ToukaException
-from src.models.identity import AgentIdentity
+from src.models.identity import SYSTEM_AGENT_IDS, AgentIdentity
 from src.models.safety import AuthPoliciesConfig
 from src.models.user import User
 from src.services import authorization_gateway
@@ -214,7 +214,7 @@ async def test_build_and_deploy_is_refused_before_building(monkeypatch, outside,
 
 @pytest.mark.parametrize("submit", [True, False])
 async def test_the_build_tool_checks_deploying_itself(monkeypatch, outside, submit):
-    """只建置與試跑照舊；試過了改成說要找管理員，不叫它再送一次."""
+    """只建置與試跑照舊；試過之後說清楚誰能部署."""
     _owned_by(monkeypatch, _SHARED)
     built = AsyncMock(return_value="Development Success")
     monkeypatch.setattr(evolution, "write_mcp_implementation", built)
@@ -229,9 +229,26 @@ async def test_the_build_tool_checks_deploying_itself(monkeypatch, outside, subm
         _refused(result)
         built.assert_not_awaited()
     else:
-        assert "ask an admin" in result
-        assert "submit_for_deploy=true" not in result
+        built.assert_awaited_once()
+        assert "Only souls whose owners are all admins can deploy" in result
     assert outside.reached == []
+
+
+@pytest.mark.parametrize("name", _CALLS)
+async def test_a_call_without_an_identity_is_refused(outside, name):
+    """執行器一定會帶身分；直接呼叫沒帶時也不放行."""
+    result = await tool_registry[name](**_CALLS[name], _interactive=True)
+
+    assert json.loads(result)["error_class"] == "permission_denied"
+    assert outside.reached == []
+
+
+@pytest.mark.parametrize("agent_id", sorted(SYSTEM_AGENT_IDS))
+def test_system_agents_are_not_told_to_find_an_owner(monkeypatch, agent_id):
+    """它們不是靈魂，給了主人也用不了建立工具，不叫人這樣做."""
+    _owned_by(monkeypatch, _SHARED)
+
+    _refused(creation.system_tool_refusal(AgentIdentity(agent_id=agent_id)) or "")
 
 
 @pytest.mark.parametrize("name", _CALLS)

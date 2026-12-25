@@ -9,6 +9,7 @@ import logging
 from typing import TYPE_CHECKING, Any, Final
 
 from src.core.exceptions import ToukaException
+from src.models.identity import SYSTEM_AGENT_IDS
 from src.services import tool_errors
 from src.services.authorization_gateway import has_another_owner, only_admins_own
 from src.services.creation import api as creation_api
@@ -49,7 +50,7 @@ def system_tool_refusal(identity: AgentIdentity | None) -> str | None:
     try:
         if identity and (identity.is_admin_authority() or only_admins_own(identity)):
             return None
-        soul = identity is not None and not identity.is_human
+        soul = identity and not identity.is_human and identity.agent_id not in SYSTEM_AGENT_IDS
         ownerless = soul and not has_another_owner(identity, "")
     except ToukaException:
         logger.exception("Could not check who owns this soul")
@@ -65,7 +66,7 @@ def system_tool_refusal(identity: AgentIdentity | None) -> str | None:
             "This soul has no owner, so it cannot add skills or MCP servers, which the whole "
             "system shares.",
             suggestion="Do not retry or do it another way. Tell the user that an admin can add it "
-            "in the settings, or give this soul an owner in user management.",
+            "in the settings, or make an admin the owner of this soul in user management.",
             reason="soul_without_owner",
         )
     return tool_errors.build_tool_error(

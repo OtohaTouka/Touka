@@ -554,7 +554,7 @@ async def request_mcp_creation(
 ) -> str:
     """演化第四步：核准創造並部署."""
     agent_id = kwargs.get("agent_id", "Unknown")
-    # DA19：核准視窗要的是 AgentIdentity；派工沒帶時補一個最小的（沒有主人，下一行就拒絕）
+    # DA19：核准視窗要的是 AgentIdentity；執行器一定會帶，直接呼叫沒帶時照 agent_id 查它的主人
     identity = kwargs.get("identity") or AgentIdentity(agent_id=agent_id)
     if refused := system_tool_refusal(identity):
         return refused
@@ -710,8 +710,7 @@ async def evolution_implement_and_verify(
          （request_mcp_creation：使用者審核 → 熱部署）；驗證未過絕不部署。
       4. 隔離 grant 在開頭取一次，建 venv、pip、驗證共用；拿不到隔離就不執行（結構化錯誤）。
     """
-    refused = system_tool_refusal(kwargs.get("identity"))
-    if submit_for_deploy and refused:
+    if submit_for_deploy and (refused := system_tool_refusal(kwargs.get("identity"))):
         return refused  # 不能部署就不先建置
     grant = await _isolation_grant(
         "evolution_implement_and_verify",
@@ -776,9 +775,8 @@ async def evolution_implement_and_verify(
             )
     elif passed:
         sections.append(
-            "Verification passed. This soul cannot deploy it; tell the user to ask an admin."
-            if refused
-            else "Verification passed. Re-run with submit_for_deploy=true to request "
-            "deployment (user approval required)."
+            "Verification passed. Re-run with submit_for_deploy=true to request "
+            "deployment (user approval required). Only souls whose owners are all admins can "
+            "deploy; otherwise tell the user to ask an admin."
         )
     return "\n\n".join(sections)
