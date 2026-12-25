@@ -5,7 +5,7 @@
   2. identity/project_id 透明化——**描述層**明文「由系統自動注入」，刻意不進
      schema required（executor 注入永遠蓋過模型值；宣告 required 反而誘導模型編造）。
   3. 重疊工具描述補「何時用／何時不要用」邊界（project/vault/soul/research/bash）。
-  4. RBAC 門檻寫進描述（create_* 已有「限 Owner/admin」→ 回歸鎖）。
+  4. RBAC 門檻寫進描述（create_* 寫明「限主人全是管理員的靈魂」→ 回歸鎖）。
   5. mission_tools 巢狀壓平：tasks 項改 task_id/dependency_task_ids（runtime 雙收
      正規化、向後相容舊 id/dependencies）；schema 只廣告 artifact_refs（runtime 仍
      收 artifact_ref）。
@@ -254,7 +254,7 @@ def test_mission_tools_identity_note_and_intent():
 
 @pytest.mark.parametrize("schema", [CREATE_SKILL_SCHEMA, CREATE_MCP_SCHEMA, SCAFFOLD_MCP_SCHEMA])
 def test_creation_tools_rbac_marker(schema: dict[str, Any]):
-    assert "Owner/admin" in _fn(schema)["description"]
+    assert "主人全是管理員" in _fn(schema)["description"]
 
 
 # --------------------------------------------------------------------------- #

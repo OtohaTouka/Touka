@@ -28,6 +28,7 @@ from src.tools.builtin import system as system_tools
 from src.utils import config_utils
 
 from tests.support.locked_file import lock
+from tests.support.soul_owners import admins_own_souls as admins_own_souls
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -312,6 +313,7 @@ def test_a_failed_hub_sync_says_which_file(box: Path, client: TestClient) -> Non
     assert reply.json()["detail"]["file"] == "mcp_hub.json"
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 @pytest.mark.parametrize("how", BROKEN)
 async def test_a_soul_is_refused_before_the_owner_is_asked(
     box: Path, monkeypatch: pytest.MonkeyPatch, how: str
@@ -333,6 +335,7 @@ async def test_a_soul_is_refused_before_the_owner_is_asked(
     assert HIDDEN not in result
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 async def test_a_file_broken_while_the_owner_was_deciding_is_still_kept(
     box: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

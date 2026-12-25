@@ -62,6 +62,8 @@ from src.routers.ui_sessions import _require_authenticated as g_ui_sessions_auth
 # 工具面角色閘（獨立驗證覆核發現）：回拒絕字串而非 raise，故另行斷言
 from src.tools.builtin.creation import _gate as g_creation_gate
 
+from tests.support.soul_owners import admins_own_souls as admins_own_souls
+
 # ── 9 個標準身分形態（涵蓋完整 role × is_human 可達空間）──────────────────────
 _A = "AgentX"
 
@@ -224,6 +226,7 @@ def test_require_admin_human_rejects_assumed_admin():
 # membership、無 is_human 檢查。守 create_skill/create_tool/create_mcp 內建工具。
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 @pytest.mark.parametrize("shape_key", sorted(ALL_SHAPE_KEYS))
 def test_tool_layer_creation_gate(shape_key: str):
     """拍照工具面 _gate（allow → None；deny → 非空拒絕字串）。"""

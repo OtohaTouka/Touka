@@ -53,6 +53,7 @@ from src.utils.user_intent import chat_intent
 from tests.support.presence import fresh
 from tests.support.review import RecordingCompleter
 from tests.support.session_db import empty_session_db as empty_session_db
+from tests.support.soul_owners import admins_own_souls as admins_own_souls
 
 # 審查員放行後會查這一輪的專案（ADR-0340 E3）：用建好表的資料庫，不靠測試順序
 pytestmark = pytest.mark.usefixtures("empty_session_db")
@@ -431,6 +432,7 @@ async def test_reviewer_allow_never_satisfies_shell_floor(monkeypatch, category)
     assert completer.calls == []
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 @pytest.mark.parametrize("category", sorted(_FLOOR_TOOLS))
 async def test_reviewer_allow_never_satisfies_tool_floor_in_auto(monkeypatch, category):
     completer = _reviewer(monkeypatch, _ALLOW)

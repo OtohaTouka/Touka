@@ -25,6 +25,8 @@ from src.services.mcp_hub_service import MCPHubService
 from src.tools.builtin.evolution import MCP_CONFIG_FILENAME, request_mcp_creation
 from src.tools.builtin.system import MARKET_FILENAME, request_skill_install
 
+from tests.support.soul_owners import admins_own_souls as admins_own_souls
+
 _IDENTITY = AgentIdentity.for_role(agent_id="Wirer", role="Owner", is_human=False)
 
 _POLICY = {
@@ -168,6 +170,7 @@ async def test_redeploy_refused_without_hotswap(
     mock_approval.assert_not_awaited()
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 @pytest.mark.asyncio
 @patch("src.tools.builtin.evolution.request_approval")
 async def test_deploy_after_removal_requires_fresh_approval(mock_approval, _evolution_harness):
@@ -202,6 +205,7 @@ async def test_deploy_after_removal_requires_fresh_approval(mock_approval, _evol
 # ── 接線點 3：system.request_skill_install（技能市集安裝）────────────────
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 @pytest.mark.asyncio
 @patch("src.tools.builtin.system.request_approval")
 async def test_skill_install_early_returns_on_already_installed(mock_approval):

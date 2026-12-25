@@ -1065,7 +1065,7 @@ edit_soul沿既有0-based/min50/protected delete，五個動作共用檔名與�
 - **端點**: `GET/POST /ui/connections`、`GET /ui/connections/status`
 - **N1/N2 fix**：全端點加入 `_require_connections_role()` dependency；只接受 `admin`（含代打）、`Debugger`（ADR-0377）。
 - **N9 fix**：`/status` 端點回傳消毒後的錯誤狀態（`"ok"` 或 `"connection_error"`），不回傳含 API key 的原始 exception string。
-- **金鑰只跟著原本的去處（ADR-0361 決定 14 修訂，2026-12-24）**：`POST /ui/connections` 收到遮罩而網址換了去處時，整份拒絕：409 `SECRET_REENTRY_REQUIRED`（1314），`detail.names` 列出所有要重填的連線。只差協定或主機的大小寫、結尾斜線、預設埠、網址裡的帳密，算同一個去處。Proxy 那一筆（供應商或 `id` 是 `proxy`，而且這次沒有改供應商）例外：每台裝置送來的是自己連 Touka 的網址，沒重填金鑰時（遮罩或空的都算）存著的網址與金鑰都不動、不拒絕。成功回 `ConnectionsSaved`（`status`、`keys_missing`）；`keys_missing` 是照樣存了但沒有金鑰的連線（找不到原值，或換了去處又留空）。
+- **金鑰只跟著原本的去處（ADR-0361 決定 14 修訂，2026-12-24）**：`POST /ui/connections` 收到遮罩而網址換了去處時，整份拒絕：409 `SECRET_REENTRY_REQUIRED`（1314），`detail.names` 列出所有要重填的連線。只差協定或主機的大小寫、結尾斜線、預設埠、網址裡的帳密，算同一個去處。Proxy 那一筆（供應商或 `id` 是 `proxy`，而且這次沒有改供應商）例外：每台裝置送來的是自己連 Touka 的網址，沒重填金鑰時（遮罩或空的都算）存著的網址與金鑰都不動、不拒絕。成功回 `ConnectionsSaved`（`status`、`keys_missing`）；`keys_missing` 是照樣存了但沒有金鑰的連線：找不到原值，或原本有金鑰、存完沒有了（網址有沒有換都算；分不出有意清除或開著的舊頁面清掉的，都列一次）。
 - **控制面／上游隔離（ADR-0208）**：`provider=proxy` 只代表 ToukaChat → ToukaProxy 控制面，
   不參與 Proxy 的模型探索。其他受管理 connection 才可建立模型上游路由。
 - **路由原子性（ADR-0208）**：自訂 endpoint＋key 只存在不可變 `CustomModelRoute` 記憶體
@@ -1276,7 +1276,7 @@ Touka 原生創建引擎將 **MCP 與 Skill 收斂為同一條創建流水線**�
 - **角色把關（SSOT）**：`_require_creation_role`（`require_admin_authority`）。無 token → 401 `AUTH_INVALID_TOKEN`；角色不符 → 403 `AUTH_ADMIN_REQUIRED`。
 - **錯誤語意（不報 500）**：VALIDATE / SMOKE 失敗回 **200 + `errors[]`**（`committed=false`，產物未上線）；只有「無身分（401）」「錯角色（403）」與「多餘欄位（`extra="forbid"` → 422）」由 dependency / pydantic 擋下。非預期例外才 `SYSTEM_ERROR`。
 - **不覆寫不變量**：CREATE 嚴禁覆寫既有 id（id 衝突於 VALIDATE 擋下）——以引擎層硬約束保護既有 skill / MCP 條目與 `data/soul|custom|personal_drive|legacy|vault`。
-- **共用薄門面（DRY/SSOT）**：HTTP 路由（`routers/creation.py`）與 agent 對話工具（`tools/builtin/creation.py`：`create_skill`/`create_mcp`/`scaffold_mcp`）**共用同一編排層** `services/creation/api.py`（不依賴 fastapi、無角色邏輯）。
+- **共用薄門面（DRY/SSOT）**：HTTP 路由（`routers/creation.py`）與 agent 對話工具（`tools/builtin/creation.py`：`create_skill`/`create_mcp`/`scaffold_mcp`）**共用同一編排層** `services/creation/api.py`（不依賴 fastapi、無角色邏輯）。對話工具只給主人全是管理員的靈魂，`request_mcp_creation`、`request_skill_install` 與帶 `submit_for_deploy=true` 的 `evolution_implement_and_verify` 也是（`SYSTEM_TOOLS`、`writes_system_settings`，ADR-0377 決定 14）：不跳卡、不送審，直接回 `permission_denied`，`reason` 是 `admins_only`，靈魂沒有主人時是 `soul_without_owner`；讀不到主人回 `internal_error`、`reason=owners_unread`。
 - **SMOKE / 注入防護**：MCP 經 `LaunchEnvironmentPolicy.clean` 使用白名單底（`LAUNCH_ENV_ALLOWLIST`，和正式安裝的 MCP 同一份，ADR-0254）＋spec 明示 env 真啟動握手（`initialize` + `tools/list ≥ 1`）+ 逾時 + 保證拆除；skill 做 SKILL.md round-trip 乾跑（不執行碼）。scaffold 生成以識別字校驗（`isidentifier()` + 非關鍵字）、自由文字 `repr()` 轉義、型別白名單、`ast.parse()` 兜底、名稱單段 slug（擋路徑穿越）。
 - **EVAL / ModelJudge（預設關、零成本）**：commit 後生成每產物的唯讀評測基線 `config/evals/<kind>/<id>.eval.md`（衍生回歸物）。LLM-as-judge（`ModelJudge`）採**雙閘**：`TOUKA_EVAL_JUDGE_ENABLED` 環境旗標 ＋ 呼叫時 `eval_scoring=True`，兩者缺一即不計分、零付費；fail-safe 0.0 不阻斷 commit。
 - **主權守衛**：**Creation Sovereignty Guard #29**（`scripts/guard_creation_sovereignty.py`）強制①每個創建端點都有 `_require_creation_role`、②creation 套件外不得繞引擎直呼 `update_skill`/`register_server`、③門面 `api.py` 不依賴 fastapi。

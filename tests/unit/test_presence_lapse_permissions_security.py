@@ -42,6 +42,7 @@ from tests.support.hook_wiring import (
 )
 from tests.support.presence import fresh, lapse
 from tests.support.review import REVIEW_ALLOW, CountingCompleter
+from tests.support.soul_owners import admins_own_souls as admins_own_souls
 from tests.unit.test_project_space_commands_security import space  # noqa: F401 — fixture
 from tests.unit.test_yolo_headless_mcp_security import _ACTOR, _config, _FakeProtocolManager
 from tests.unit.test_yolo_headless_mcp_security import _call as _mcp_call
@@ -414,6 +415,7 @@ async def test_git_write_runs_as_unattended_after_the_hour(monkeypatch, tmp_path
     assert seen == [True, False]
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 async def test_a_skill_install_card_that_outlives_the_hour_does_not_install(monkeypatch):
     clock = fresh()
 

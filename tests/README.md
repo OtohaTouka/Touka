@@ -115,7 +115,7 @@ tests/
 | `ToukaChat/e2e-real/login-page.spec.ts` | 實際驗證：登入頁與註冊頁重新整理後還在、表單在畫面中間；打錯網址會回到首頁或登入頁 |
 | `ToukaChat/e2e-real/password-tries.spec.ts` | 實際驗證（ADR-0380）：改密碼連錯 10 次後，畫面說怎麼繼續、人還在設定頁沒有被登出；照它說的登出再登入，馬上能改 |
 | `ToukaChat/e2e-real/tools-page.spec.ts` | 實際驗證：拿掉外掛後，工具頁照常列出內建與記憶工具，也搜尋得到（ADR-0362） |
-| `ToukaChat/e2e-real/connection-key-destination.spec.ts` | 實際驗證（ADR-0361 決定 14、ADR-0112 D2、ADR-0108 的修訂）：連線換網址時金鑰欄自己打開，重填、留空各一次；開著的舊頁存檔被拒絕並說出是哪一條、檔案不變；MCP 改名字要重填；匯出檔沒有金鑰、匯入時會換去處的那一筆不動並列出來；下載備份的登入密碼打錯與打對；手機看得完說明、不橫向捲動 |
+| `ToukaChat/e2e-real/connection-key-destination.spec.ts` | 實際驗證（ADR-0361 決定 14、ADR-0112 D2、ADR-0108 的修訂）：連線換網址時金鑰欄自己打開，重填、留空各一次；開著的舊頁存檔被拒絕並說出是哪一條、檔案不變，清掉別處填的金鑰時也說出是哪一條；正在連的 Touka 改供應商時先說會換後端，沒確認就沒變；MCP 改名字要重填；匯出檔沒有金鑰、匯入時會換去處的那一筆不動並列出來；下載備份的登入密碼打錯與打對；手機看得完說明、不橫向捲動 |
 | `ToukaChat/src/hooks/__tests__/useProjectReviewGrants.test.ts`、`src/components/projects/__tests__/ProjectReviewGrants.test.tsx` | 授權清單的讀與刪、403 不當錯誤、讀不到要說、晚到的舊回應不蓋過；完整原話、看不見的字元標出來、刪之前確認 |
 | `ToukaChat/src/lib/__tests__/stream_tree.origin.test.ts` | 點擊送出在 user 節點寫 `touch`，打字送出的沒有這個欄位 |
 | `ToukaChat/e2e-real/auto-review-notice.spec.ts` | 實際驗證：設定頁寫明審查員會收到哪些內容 |
@@ -279,6 +279,7 @@ tests/
 | `unit/test_conversations_resource_seam.py` | 真 reader 綁定／未綁定、原 identity 與完整參數透傳、只見 SELECT 與普通交易、缺庫空頁與無效資料庫錯誤分開。 |
 | `support/conversation_search.py` | 合成樹、真雙庫 fixture、Proxy 閘道與結果斷言、SQL／legacy 查詢觀察；無獨立測試。 |
 | `support/session_db.py` | （ADR-0340 E3）`empty_session_db`：`tmp_path` 裡表都建好、沒有資料的對話資料庫。Auto 審查員放行後會查這一輪的專案、讀不到就轉人，會經過審查員放行的測試檔用它，不靠測試先後順序（`test_approval_wording.py`、`test_auto_review_execution_security.py`、`test_hook_wiring_security.py`、`test_ide_human_approval_security.py`、`test_tool_approval_exits.py`）。C4（ADR-0370）起審批卡核准那一刻也讀這一輪的專案、讀不到就作廢，跳卡並核准的測試檔也用它（`test_approval_card_fields_security.py`、`test_approval_stats_recording.py`、`test_evolution_deploy_approval.py`、`test_ext_review_fixes.py`、`test_floor_executor_wiring_security.py`、`test_hard_floor_security.py`、`test_hitl_broker_executor.py`、`test_hook_tool_events_security.py`、`test_isolation_unavailable_fail_closed_security.py`、`test_local_execution_security.py`、`test_local_files_mode_approval.py`、`test_review_awaiting_human_security.py`、`test_review_command_approval_security.py`、`test_tool_info_and_other_paths.py`、`test_unisolated_card_completeness_security.py`，以及 C4 的三個新測試檔）；無獨立測試。 |
+| `support/soul_owners.py` | （ADR-0377）`admins_own_souls`：這個測試裡的靈魂，主人全是管理員。測五個寫進全系統設定的工具的其他行為時掛上 |
 
 ### 規則與交班分流（ADR-0296）
 
@@ -569,6 +570,7 @@ tests/
 | `test_soul_target_bypass_security.py` ⭐ | **ADR-0245 修補・再審**：靈魂目標檢查的繞法——標頭指自己的靈魂＋model 指別人同名的自訂模型、`../soul/<靈魂>` 與 `..\soul\<靈魂>` 穿越，都只套自己的靈魂；`custom_soul` 路徑不離開 `custom/`、CustomModelLayer 不把靈魂目錄當自訂模型；SoulLayer 注入前再驗；建立、改名自訂模型拒絕靈魂名稱（409，含 `ToukaSoul`／`toukasoul-` 前綴與 `@` 寫法）與含 `\`、`..` 的 ID（422），靈魂設定不被改寫；ToukaChat 靈魂對話裡的子代理不繼承父靈魂與 session 標頭（照常組裝、不清父 session 中斷旗標、不改父 ctx），拿靈魂當 sub_model 仍 403，沒指定模型時（ToukaChat 靈魂對話、心跳）用父靈魂的大腦；計分卡對別人的靈魂（含 `@`、`ToukaSoul-` 寫法）403，自己的靈魂與一般模型照跑 |
 | `test_session_binding_security.py` ⭐ | **ADR-0245 修補・session 歸屬**：擁有 Bob 的人帶 Alice 的 session_id（一般與可預測的 `sns_telegram_*` 形式、兩個聊天端點）→ 不注入 Alice 的前情摘要、回覆不寫進 Alice 的 session、綁定不被改成 Bob；Bob 自己的 session 照注入照寫回；舊前綴 `ToukaSoul<Bob>` 綁定正規化後照舊；session 綁在 Alice 仍要呼叫者能驅動 Alice（別的靈魂代理 False、Alice 本身與內部路徑 True）；SNS 綁 Bob 的流程照舊回覆並寫回；normal 使用者用一般模型帶別人的 session_id → 回覆不寫進去、不觸發剪裁，自己的一般模型對話照舊寫回並觸發剪裁檢查；ADR-0377 起入口先回 403，後面兩道防線用略過入口的方式各自測 |
 | `test_soul_switch_authority_security.py` ⭐ | **ADR-0377・靈魂不是管理員（禁令 20 的對應檔）**：一般帳號切成自己的靈魂，管全系統的端點一個一個打，都要被拒絕、錯誤碼對、沒有任何變動，端點的數量也釘住；被指派成 Debugger 的靈魂照 Owner 算；共有的靈魂只碰得到「每一位主人都擁有」的靈魂（主人都有最近的上線時間，免得假綠）；上一次真正送出的內容只給管理員與 Debugger；留在函式裡的檢查與只給管理員的依賴用程式結構釘住；管理員、代打、首次安裝的本機卡照舊 |
+| `test_system_tools_ownership_security.py` ⭐ | **ADR-0377 決定 14・全系統的技能與 MCP（禁令 20 的對應檔）**：五個會寫進全系統設定的對話工具經真的執行器跑，主人裡有一般帳號、沒有主人、讀不到主人都拒絕，三種模式都不跳卡、不送審、不改檔；要求建置完直接部署的一開始就擋；工具自己再擋一次，等視窗之後也再看一次；主人全是管理員的照舊；外部同名的 MCP 工具不受影響；新工具寫進這些設定要加進名單 |
 | `test_chat_session_access_security.py` ⭐ | **ADR-0377・對話可以共用，專案不行（禁令 20 的對應檔）**：真的聊天入口、沙盒資料庫、真的工具：對話編號的每一種帶法、無痕、兩個聊天入口，別人的對話在模型開始前就拒絕，讀不到是誰的也拒絕；共用對話裡別人的專案看不到也動不了，三種模式都不跳卡、不送審；檔案與 git 說原因；中途才建立或綁上、換了主人（包括讀到一半換）也擋；有驗證指令的互審不審；子代理與群聊帶同一個核對；專案的審查規則誰開口都照樣檢查；等核准卡時換主人就作廢；專案主人、管理員、沒有主人的專案照舊 |
 | `test_session_binding_attack_security.py` ⭐ | **ADR-0245 修補・綁定改寫**：Owner 代理對沒有人類擁有者的別人一般模型 session，`can_access_session` 不放行、`_persist_assistant_turn`（預設開啟存取檢查）不寫回、不建 buffer（attack_a／attack_c）；`connect_mcp_server`／`activate_skill` 對綁定非本人的 session 拒絕、不改綁定（attack_b），自己的 session 照舊成功；`set_home` 把別人 session 設成自己 agent 的家 → 403，自己的照舊（attack_d）；被 403 的靈魂請求不清中斷旗標、擁有者放行後有清；set_home 綁定對照表（7 呼叫者×5 session 狀態×2 家對話狀態，寫死 200／403，被拒且已有家對話時另驗原家對話不被動）＋兩個非正式標籤（前綴／ToukaGroup）探針 403；正向回歸：靈魂/心跳寫自己 session、心跳家對話工具寫入過守衛、`GET /v1/ui/sessions` 對擁有者人類／admin／admin 代打／X-Agent-ID 代打成自己的靈魂各回完全相等的 id 集合、明細自己 200 別人 403；還沒建立的心跳／SNS 頻道編號不能被一般模型的舊串流佔住（ADR-0372） |
 | `test_interjection_endpoint_security.py` ⭐ | **ADR-0249 第 4a 段・插話端點**：三端點登記在 `/v1` 與根路徑；請求只有 text、urgent，多送核准／模式／工具／角色欄位 422；越權（非發起者、admin 非發起者、失去對話擁有權 → 403）；代理身分（非 admin 的 X-Agent-ID 代打、靈魂 token、DebugAgent 即使是自己的串流也 403，admin 與 admin 代打可以）；跨 stream（舊 stream_id 三方法都 404、新串流看不到舊插話、別的對話的 id 404、已結束的串流不能再加入、缺 stream_id 422）；超量（第 11 則 429、收回後可再加、4,001 字 422）；已交給模型的收回 409；無痕只在記憶體、不碰 DB、串流結束清空；ADR-0292：UserPromptSubmit hook 擋下的不進佇列、事件內容標明是否無痕、hook 的補充說明不改插話、hook 服務出錯照常進佇列、沒權限的請求不送 hook、hook 執行期間串流換代就不加入、擋下理由最多 4,000 字 |
@@ -811,7 +813,7 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_openai_relay_destination_security.py` ⭐ | ADR-0248 修訂：設了 OpenAI 中轉站，模型清單、金鑰測試、健康檢查與對話都只送中轉站；走 Responses 的模型改用 Chat 格式；中轉站查不到清單回「無法確認」不說金鑰無效；官方網址照舊 |
 | `test_error_detail_no_exception_text_security.py` ⭐ | 禁令 23：掃整個 `ToukaProxy/src`，`except` 裡丟出的錯誤不能帶例外原文（先存進變數再帶也抓得到；名單只收自己寫的固定說明；直接回傳的掃不到）；機器人設定、群聊白名單、聊天請求、系統紀錄、整輪計分實際出錯時，回應沒有原文、紀錄檔有 |
 | `test_log_credentials_security.py` ⭐ | 禁令 23：Telegram 金鑰設錯時紀錄裡沒有那把金鑰、看得出是哪個靈魂的；MCP 網址的帳號密碼不進紀錄；安裝技能後沒啟動成功時，回給模型與紀錄的都只有例外的類型 |
-| `test_connections_key_destination_security.py` ⭐ | ADR-0361 決定 14 修訂：連線換了網址又沒重填金鑰就拒絕存檔並一次列出名稱，檔案不變；沒有金鑰可用的照存並列出；別台裝置的 Proxy 網址不擋存檔；只差寫法、改名稱、停用照舊 |
+| `test_connections_key_destination_security.py` ⭐ | ADR-0361 決定 14 修訂：連線換了網址又沒重填金鑰就拒絕存檔並一次列出名稱，檔案不變；沒有金鑰可用的照存並列出；別台裝置的 Proxy 網址不擋存檔（只有 id 是 proxy 的舊資料也算）；網址沒變、金鑰清掉了照存並列一次；只差寫法、改名稱、停用照舊 |
 | `test_mcp_secret_destination_security.py` ⭐ | ADR-0361 決定 14 修訂：MCP 換網址、連線方式、名稱（代理人另加程式、參數、環境變數、標頭）時金鑰要重填，設定檔與隔離紀錄都不變；新網址收不到舊金鑰（假傳輸層）；設定頁與錯誤訊息看不到金鑰，試著猜也看不出對錯；夾著圓點的值不會存進去；日常存檔照舊 |
 | `test_settings_snapshot_secrets_security.py` ⭐ | ADR-0112 D2 修訂：設定匯出檔的各個位置都沒有金鑰、一台寫壞不擋整份；同一台電腦匯出再匯入不變；會讓金鑰換去處的那一筆維持本機並警告；沒有還原的環境變數列出名稱；換一台電腦仍是唯讀、缺的列在待補清單；舊版拒收新檔；明文匯出也有稽核，代打時記本人 |
 | `test_backup_download_password_security.py` ⭐ | ADR-0108 修訂：下載備份要重打登入密碼；打錯時不看檔名也不加密；管理員切成靈魂代打時驗的與記的都是本人 |
@@ -1185,6 +1187,7 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_mission_concurrency.py` | MissionManager 並發寫入原子性驗證：asyncio.gather 下兩個 update_task coroutine 透過 MissionLock 序列化，確保無 TOCTOU 資料覆寫（ADR-0049） |
 | `test_mission_filelock.py` ⭐ | MissionLock 跨平台 FileLock 行為 TDD 測試（ADR-0049）：async context manager、asyncio.Lock 取得/釋放、FileLock `.json.lock` 路徑驗證、exception safety（FileLock 失敗時 asyncio.Lock 必須釋放）、concurrent coroutine 序列化、cache reset |
 | `test_stream_buffer_service.py` ⭐ | ADR-0081 串流緩衝 SSOT：create/append seq、subscribe 重播（從 0/從 N）與 Condition 跟流、雙訂閱者一致、cancel 連坐 producer、同 session 新建取代舊、TTL 清掃、MAX_CHUNKS 超限終結 error、終態 append no-op；忙不忙可以不算無痕（ADR-0372） |
+| `test_cancelled_read_releases_database.py` | ADR-0231・讀到一半被取消、寫到一半被取消、出錯的工作還留在記憶體裡時，對話、回饋與兩個 MCP 授權資料庫也馬上放開，別的連線存得進去；沒提交的那一筆退回；關兩次也沒事 |
 | `test_dispatcher_resumable.py` ⭐ | ADR-0081／0231 dispatcher 解耦與 UI 持久化：resumable_stream 旗標+session_id → producer 入緩衝、回應改訂閱者；不消費/中途斷線 producer 仍跑完並伺服器端持久化 assistant（驗 sandbox DB 樹）；無旗標原路徑零緩衝零雙寫；無身分跳過持久化不崩潰；還沒開始串流就被停止的請求不換綁對話、不建立串流，換綁期間按的停止也一樣（ADR-0292）；基底與 scope 驗過後模型失敗由後端存失敗那則（ADR-0364 修訂 ADR-0231），按停止、讀基底失敗、scope 不對、無痕照舊什麼都不寫 |
 | `test_stream_resume_endpoints.py` ⭐ | ADR-0081 resume 端點：starting_after 切片重播、無緩衝 STREAM_NOT_FOUND、非擁有者 IDOR 拒絕、active 清單擁有權過濾、stop 擴充取消緩衝串流；還沒開始串流的請求（hook 執行中）由請求者本人不指名停止，只停自己的請求、對話存在時要有存取權才停整個對話（沒有回 403）、查詢期間串流開始了仍要指名（ADR-0292） |
 | `test_ui_activity_security.py` ⭐ | ADR-0300 側欄工作狀態端點：登入、別人的靈魂與串流、對不到靈魂的紀錄只給管理員、無痕、白名單欄位、別人的心跳結束時回應逐字不變、`since` 與上限、不碰對話資料庫；ADR-0342 PR B：子代理只列看得到的靈魂、欄位白名單與長度、無痕不回目標、沒有對話的不列 |
@@ -1226,7 +1229,7 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_creation_eval.py` ⭐ | Phase B EVAL：唯讀評測任務生成、`eval_formatter` 序列化 round-trip、`EvalRunner` 持久化；Phase D `set_judge`（假 judge→0.9，介面含建立者 `identity`，ADR-0244）計分與**預設關**（NoopJudge / 未注入 judge 不計分） |
 | `test_creation_scaffold.py` ⭐ | Phase C SCAFFOLD：`validate_scaffold_spec`/`generate_fastmcp_source`/`McpScaffolder`；識別字校驗、`repr()` 轉義、型別白名單、`ast.parse()` 兜底、名稱 slug 防穿越、不覆寫既有 |
 | `test_creation_api.py` ⭐ | Phase D 薄門面：skill/mcp/scaffold 委派、注入命令→`committed=False`（不 raise）、scaffold→engine 全流水線 |
-| `test_creation_tools.py` ⭐ | Phase D agent 工具：非 Owner→`❌ 權限不足`（facade 未被 await）、Owner→委派回 `✅`、`identity=None` 拒絕 |
+| `test_creation_tools.py` ⭐ | Phase D agent 工具：不是 Owner 的靈魂被拒絕（facade 未被 await）、主人全是管理員的 Owner 靈魂→委派回 `✅`、`identity=None` 拒絕 |
 | `test_model_judge.py` ⭐ | Phase D `ModelJudge`（注入假的 Completer，ADR-0244）：float 解析、clamp[0,1]、例外與 `complete_once` 非成功→0.0 fail-safe、只呼叫一次（purpose `judge`、16 tokens）、main 注入 `complete_once`；啟用卻沒設評分模型時不啟用（ADR-0241） |
 | `test_guard_creation_sovereignty.py` ⭐ | Phase D Guard #29：缺 `_require_creation_role` 路由→違規、非 creation 模組呼叫 `register_server`→違規、`api.py` import fastapi→違規、乾淨案例＋allowlist 無違規 |
 | `test_guard_permissions_registry.py` ⭐ | Guard #32（ADR-0088）：抽 `tool_registry` 鍵為權威工具名集、permissions.json/.example 各角色與全域地板的工具名／MCP 形狀驗證、角色 deny-all 合法、現況 repo 全綠；ADR-0350：記憶的 forget、manage_dups 設成 read_only 時擋下，safe、dangerous 放行；整個記憶工具寫成 read_only 也擋 |
@@ -1754,7 +1757,7 @@ python scripts/guard_all.py
 | `e2e-real/session-attention.spec.ts` ⭐ | ADR-0300 實際驗證：核准與提問與外掛工具亮等您處理、同時提問排隊、重新整理、有新內容的小點、減少動態、無痕、可見範圍、手機、有新內容提示與存檔失敗。 |
 | `e2e-real/approval-card-fields.spec.ts` ⭐ | ADR-0345 實際驗證：假模型叫 write 時多塞數字鍵「0」～「5」與塞滿換行的 `_ctx`，審批卡照 write 的定義列 `scope`、`path`、`content`，其他收成最後一列「(other fields)」（沒有「0」那一列、沒有換行）；重新整理後照樣；按拒絕卡片收掉 |
 | `e2e-real/approval-stats.spec.ts` ⭐ | ADR-0355 實際驗證：Auto 同一輪連派 4 次子代理、假審查員每次轉人；前 3 張卡第一句是「審查員看過但沒有放行」、按拒絕，第 4 張是熔斷卡、第一句是「這次審查員沒有看過這個動作」並說核准會恢復；統計端點的熔斷次數加 1、卡數與問了模型的審查至少各加 4 與 3（統計檔各規格共用，只比差值）；統計頁看得到「連續被擋暫停」與不算在內的審批面 |
-| `e2e-real/approval-windows-hidden-chars.spec.ts` ⭐ | ADR-0347 實際驗證：Auto 審查員轉人（假審查員回 escalate）的理由夾著零寬空格與右到左覆寫，卡上是記號、整頁沒有原本的字，重新整理後照樣；技能安裝視窗（沙盒放 `skill_market.json`、靈魂多給 `request_skill_install`）的名稱與參數畫成記號、參數裡的空白也畫出來，用 API 拒絕收掉、絕不按核准；參數夾著換頁字元時不跳視窗，模型收到 `approval_card_unshowable` |
+| `e2e-real/approval-windows-hidden-chars.spec.ts` ⭐ | ADR-0347 實際驗證：Auto 審查員轉人（假審查員回 escalate）的理由夾著零寬空格與右到左覆寫，卡上是記號、整頁沒有原本的字，重新整理後照樣；技能安裝視窗（沙盒放 `skill_market.json`、靈魂多給 `request_skill_install`）的名稱與參數畫成記號、參數裡的空白也畫出來，用 API 拒絕收掉、絕不按核准；參數夾著換頁字元時不跳視窗，模型收到 `approval_card_unshowable`；靈魂的主人裡有一般帳號時不跳視窗、不安裝，模型收到 `admins_only`（ADR-0377 決定 14） |
 | `e2e-real/approval-card-hidden-chars.spec.ts` ⭐ | ADR-0346 實際驗證：假模型叫 write、路徑夾著不換行空格、零寬空格、右到左覆寫，按任何按鈕之前卡上是三個 `⟨U+XXXX⟩` 記號、整頁文字裡沒有原本的字，重新整理後照樣，按拒絕收掉；路徑夾著換頁字元時不跳卡、沒寫檔，模型收到 `approval_card_unshowable`，展開步驟看得到說明 |
 | `src/lib/__tests__/trim_graft.test.ts`、`src/lib/providers/__tests__/SessionListProvider.trimGraft.test.tsx` ⭐ | ADR-0302：讀後端驗過的共用範例判斷「是不是剪裁造成的」（多寫一則、內容或標題改過、沒剪任何一則都不算）；接上去時被剪的節點、主幹外的分支與舊摘要不寫回，逾時那條換成本機富版，接在被剪範圍或丟掉的分支上、改過被剪的那則都照舊提示；Provider 的一般保存、回覆收尾、「僅重試保存」都接一次、不跳提示，不是剪裁照舊提示、只送一次 |
 | `src/lib/providers/__tests__/SessionListProvider.retryGuard.test.tsx` ⭐ | ADR-0313：「僅重試保存」只在存檔和失敗那次存檔的底對得上時可用（心跳寫過、工具改設定都不准，回應遺失加後端重啟仍可）；改用存檔內容會重讀並換上、下一則照存檔版本送出；回覆收尾比版本號；匯入只有同意覆蓋的那一次以讀到的存檔版本送出 |

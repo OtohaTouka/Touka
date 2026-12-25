@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 import aiosqlite
 
-from src.utils.async_db import get_db_dir
+from src.utils.async_db import ReleasingConnection, get_db_dir
 from src.utils.time_utils import get_current_epoch
 
 if TYPE_CHECKING:
@@ -47,7 +47,7 @@ def _get_lock(session_id: str) -> asyncio.Lock:
 @asynccontextmanager
 async def _get_db() -> AsyncIterator[aiosqlite.Connection]:
     """提供已建表、設好 row_factory 的 feedback.db 連線（自癒：CREATE IF NOT EXISTS）。"""
-    db = await aiosqlite.connect(str(get_feedback_db_path()))
+    db = await aiosqlite.connect(str(get_feedback_db_path()), factory=ReleasingConnection)
     db.row_factory = aiosqlite.Row
     try:
         await db.execute(

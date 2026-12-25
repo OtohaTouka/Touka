@@ -26,6 +26,7 @@ from src.tools import editor, mission_tools, subagent_tools
 from src.tools.builtin import creation, evolution, memory, system
 from src.tools.contracts import PUBLIC_TOOL_CONTRACTS
 
+from tests.support.soul_owners import admins_own_souls as admins_own_souls
 from tests.support.zone_roots import point_zone_roots
 
 if TYPE_CHECKING:
@@ -523,6 +524,7 @@ async def _other_observation(
     return {"subtasks": group.await_args.kwargs["subtasks"]}
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("name", "arguments"), CASES)
 async def test_every_public_field_reaches_real_adapter_backend(
@@ -704,6 +706,7 @@ async def test_real_verifier_clamps_raw_quota_once_only(
     deploy.assert_not_called()
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 @pytest.mark.asyncio
 @pytest.mark.parametrize("author", [None, ""])
 async def test_create_skill_author_omitted_or_empty_uses_identity_metadata(

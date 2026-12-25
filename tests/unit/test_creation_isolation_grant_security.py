@@ -35,6 +35,7 @@ from tests.support.isolation import (
     match_state_root,
     pinned_snapshot,
 )
+from tests.support.soul_owners import admins_own_souls as admins_own_souls
 
 ACTOR = AgentIdentity.for_role("CreationProbe", "Owner")
 # 創建路由只收管理員（ADR-0377）；對話裡的建立工具照舊用靈魂
@@ -82,6 +83,7 @@ def _launcher(monkeypatch, tmp_path, monitor):
     return launcher, layout
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 @pytest.mark.parametrize("tool,origin", [("create_mcp", "creation"), ("scaffold_mcp", "scaffold")])
 async def test_one_grant_shared_by_smoke_eval_and_commit(monkeypatch, tool, origin):
     args = {
@@ -236,6 +238,7 @@ async def test_scaffold_api_uses_local_level(monkeypatch):
     assert context.origin == "scaffold"
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 async def test_direct_consent_is_shared_and_cannot_be_replayed(monkeypatch, tmp_path):
     monitor = PinnedMonitor(snap=pinned_snapshot("none", local_status="unavailable", abi=0))
     _launcher(monkeypatch, tmp_path, monitor)
