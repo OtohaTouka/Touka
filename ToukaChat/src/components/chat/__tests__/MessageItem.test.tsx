@@ -201,19 +201,19 @@ describe('MessageItem', () => {
     expect(screen.queryByTestId('agent-activity-strip')).toBeNull();
   });
 
-  it('ADR-0322 SNS 送不出去的回覆標示沒有送到', () => {
+  it('ADR-0322 SNS 沒有全部送出去的回覆標示沒有完整送到', () => {
     const msg = {
       id: '2', role: 'assistant', content: 'hi', parentId: '1', childrenIds: [],
       deliveryFailed: true, deliveryPlatform: 'discord',
     } as any;
     const { unmount } = render(<MessageItem {...defaultProps} msg={msg} />);
-    expect(screen.getByRole('status')).toHaveTextContent('這則回覆沒有送到 Discord');
+    expect(screen.getByRole('status')).toHaveTextContent('這則回覆沒有完整送到 Discord');
     unmount();
     for (const platform of ['line', 'constructor']) {
       const { unmount: unmountOther } = render(
         <MessageItem {...defaultProps} msg={{ ...msg, deliveryPlatform: platform }} />,
       );
-      expect(screen.getByTestId('delivery-failed-notice')).toHaveTextContent('這則回覆沒有送到外部平台');
+      expect(screen.getByTestId('delivery-failed-notice')).toHaveTextContent('這則回覆沒有完整送到外部平台。對方可能只看到一部分');
       unmountOther();
     }
   });

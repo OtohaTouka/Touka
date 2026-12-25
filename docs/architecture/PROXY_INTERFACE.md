@@ -161,16 +161,29 @@
 
 - `DELETE /v1/souls/{soul_id}`：放開鎖之後，綁著這個名字（兩種寫法、舊格式）的機器人在 `bots.json` 設 `enabled: false`（token 不動），正在跑的停掉，其他機器人不停、不重啟。設定讀不出來或寫不進去照常成功，`skipped` 多一個 `"bots"`；排程沒清成（名字還有人用、連不上、逾時）也多一個 `"schedules"`（PR 1 時只記警告）。回應最多約 25 秒。
 - `POST /v1/souls` 與 `POST /v1/souls/{soul_id}`（用編輯建立新資料夾）：名字不屬於任何代理人時，排程之後同樣停用；`bots.json` 讀不出來或寫不進去回 500 `SYSTEM_ERROR`，什麼都不建。
-- SNS：被停用（或整批重載換掉）的機器人轉來的訊息，閘道一律回 `SESSION_SCOPE_MISMATCH`（外人看到「內部錯誤」）。
+- SNS：被停用（或整批重載換掉）的機器人轉來的訊息，閘道一律回 `SESSION_SCOPE_MISMATCH`（外人看到「內部錯誤」）；排隊中的輪到時再查一次，同樣拒絕（2026-12-25）。
 - `GET`／`POST /v1/bots`：讀不出 `bots.json` 時照 §1.6 的規則拒絕，不當成沒有機器人；讀改寫和停用共用一把程序內鎖。存檔的整批重載每個舊機器人最多等 10 秒，舊機器人一開始就不再轉訊息。
 - 沒有新端點、新錯誤碼；OpenAPI 只有 `DELETE /v1/souls/{soul_id}` 的說明文字改變。
 
 ## SNS 外人只叫得到機器人擁有者的靈魂；拿掉 Telegram `/switch`（2026-11-21，ADR-0327）
 
 - Telegram 只剩 `/start`；打 `/switch` 沒有反應，訊息一律用機器人綁的靈魂。
-- SNS 的「@名字」群聊：成員要是機器人綁的靈魂，或機器人唯一的人類擁有者也擁有的靈魂（`utils/sns_reach.sns_may_reach`，和不加 @ 轉給別的靈魂同一條規則）。有一位不行整輪不派發，串流內回「群聊只限這個機器人的擁有者的靈魂。」（讀不到使用者清單也是這句）。
+- SNS 的「@名字」群聊：成員要是機器人綁的靈魂，或機器人唯一的人類擁有者也擁有的靈魂（`utils/sns_reach.sns_may_reach`，和不加 @ 轉給別的靈魂同一條規則）。有一位不行整輪不派發，串流內回「群聊只限這個機器人的擁有者的靈魂。」（讀不到使用者清單也是這句）。名字要在群聊白名單裡才進群聊（2026-12-25，見下）。
 - `PipelineContext.sns_soul`：SNS 閘道寫入機器人綁的靈魂（正式化過的編號）。群聊沒有呼叫者身分時照它檢查；有身分時不讀。沒有身分也沒有 `sns_soul` 的群聊不派發，回「群聊需要身分，這一輪不派發。」
 - HTTP 端點、有身分的群聊（網頁、IDE、心跳）不變；沒有新端點、新錯誤碼，OpenAPI 不變。
+
+### 社群機器人的修訂（2026-12-25，ADR-0327，大審查第 6 批）
+
+沒有新端點、新錯誤碼、新設定，OpenAPI 不變。
+
+- 由誰回答（`sns_gateway._route`）：點到群聊白名單裡的名字才進群聊（`utils/sns_address.group_mentions_only`；信箱、`<@編號>`、`@everyone`、不在白名單的名字都不算；一則訊息同一個靈魂只算第一次，其他的 `@` 換成全形）。沒有點名才找名字（先拿掉信箱與網址），叫到的不是靈魂、是別人的靈魂或查不出來時，由機器人綁的靈魂回答。只有機器人停用、綁的查不到或不是靈魂才回 `SESSION_SCOPE_MISMATCH`。
+- 機器人不回別的機器人（Discord 含 webhook；Telegram 帶 `sender_chat` 的照樣回），也不回 Telegram 自動轉進討論群的頻道貼文（`is_automatic_forward`）。
+- 一次一則（`services/reply_in_flight.in_turn`）：先排同一個人，再排同一段對話，照抵達順序。Telegram 套件改成同時交出多則（`concurrent_updates`，最多 256 則），先後和 Discord 一樣由這裡排。同一個人排超過 `TURN_WAIT_SECONDS`（300 秒）的不接，閘道丟現有的 `SESSION_TURN_RUNNING`；對話那一隊，Discord 超過 300 秒就不等了、照做，Telegram 一直等（`patient`）。輪到時由誰回答和剛才不同就丟 `SESSION_SCOPE_MISMATCH`。兩種外人都只看到「內部錯誤，請稍後再試」。
+- 同時最多回四則（`sns_gateway.MAX_REPLIES_AT_ONCE`）：輪到自己之後才拿名額，照「平台＋機器人綁的靈魂」算（重新載入設定後，舊機器人還沒回完的照算），單人和群聊都算；滿了一直等，不因為滿了就丟掉（同一個人在同一段對話後面的幾則，仍照上一條最多等 300 秒）。閘道認不出誰有 Touka 帳號，所有發言者都算。
+- 送出（`BaseSNSAdapter.send_parts`、`utils/sns_split.split_message`）：太長的切成最多 10 段照順序送（Discord 2,000、Telegram 4,096，用 UTF-16 算）；再長就停在那裡、最後一段寫明。全部送到而且沒有省略，`send_message` 才回 `True`。送到一半機器人停用時，回覆（`is_reply`）照樣送完，靈魂主動發的停在那裡。新的平台只要寫 `_send_text` 與 `max_chars`。
+- `send_message` 工具（與舊名 `sns_control`）只用說話的靈魂自己的機器人。失敗的 `error_class`：沒有靈魂身分 `permission_denied`；平台不認得、內容或頻道空白、Discord 頻道不是數字 `validation_error`；自己沒有機器人在跑 `resource_not_found`（請使用者到設定頁加一台或打開）；沒送完 `upstream_error`，另帶 `sent_parts`、`total_parts`（不要整則重送）。成功的文字照舊以「✅ Successfully」開頭，後面寫分成幾段、有沒有省略。
+- 啟動：`bots.json` 寫壞的那一筆略過並記警告，其他照常；金鑰整把相同的第二台不啟動並記警告（綁同一個靈魂的不記）。連不上隔 5、10、20 秒再試，最多隔 300 秒；金鑰錯或 Discord 沒開權限的不再試，要改好設定再存檔。
+- 查有沒有工作在跑（`active_work`）的 `sns_replies`：排隊中、還在準備的與群聊也算。
 
 ## 刪掉的靈魂留下的東西不給同名的新靈魂（2026-11-20，ADR-0326 PR 1）
 
@@ -305,7 +318,7 @@
 - 系統說明是小提示（ADR-0322 PR 2b）：工具計時與失敗、工具例外（原文先消毒）、政策攔截、hook 拒絕、沒人在場無法核准、工具輪額度與成本上限、不經網頁時的中斷、拒答、安全過濾、工具幻覺、照抄紀錄、記憶幻覺、誠實度警報都送 `turn_notice` SSE 事件（`utils/turn_notices.py`；`kind` 固定列舉、`params`、給擴充顯示的 `text`），不再接進回覆文字；原本的 `log` 事件不再產生。網頁文字版存檔、心跳、SNS，以及 VS Code 擴充與 API 帶 `session_id` 時的舊串流存檔，把它存在助理節點的 `notices`（每個節點最多 50 則，滿了只有 `review_grant_*` 還進得去，`turn_notices.add_notice`；被停時另標 `generationStopped`）；SNS 只外送模型寫的文字；非串流請求的回覆不會是小提示。組歷史（`annotate_node`、`sanitize_history`）拿掉舊對話裡的日誌行。AI 問問題沒等到回答的那段說明照舊在回覆文字裡（ADR-0308）。「在場」降級（ADR-0366）多三種整回合的小提示：`presence_lapsed`（超過 1 小時沒操作，改用沒人在場的規則）、`presence_restored`（你又操作了）、`presence_rounds_exhausted`（降級後的輪數用完：50 輪，或離開許可的輪數；`params.rounds`）。一輪內清掉較早的工具結果時多一種整回合的小提示 `context_trimmed`（參數 `count`＝這一輪到目前為止清掉的總數；`add_notice` 用後一則蓋掉同種類的前一則，一輪只存一則；ADR-0368）。一輪內把較早的內容換成摘要時多 `context_compacted`（參數 `before_k`、`after_k`，前後估計的千 token）與 `context_compaction_stuck`（整理過仍太長、這一輪要失敗了），都是整回合的小提示（ADR-0369）。
 - 回合卡片（ADR-0341 PR 3）：對話有專案時，網頁串流在回合正常結束或出錯後、終態之前送一個 `turn_files` 事件（`project`、`state`〔`ok`／`busy`／`failed`／`too_large`／`timeout`／`unsupported`／`no_git`／`outside`〕、`base`、`head`、`commits`、`config_changed`、`files`〔`path`、`change`、`additions`、`deletions`、`hash`〕、`truncated`、`approximate`、`unlisted`）；`project` 太長時是 `null`，太長的路徑不列、數進 `unlisted`。按停止與還沒開始生成就出錯不送；回合開始和結束時都沒有 git、git 資料在專案外、格式不支援或專案太大，或什麼都沒改時不送（只有一頭是這些狀態照送，說這一回合沒有比對；開始時讀不了的回合結束時再拍一次快照）。後端存檔與心跳存進助理節點的 `changedFiles`（`utils/turn_files.stored_turn_files` 驗過形狀）；不送給模型。
 - 工具事件的位置與時間（ADR-0342）：`tool_result` 一律帶 `tool`（工具名稱，只加欄位）；`react_core` 轉發給畫面時，`tool_result` 與工具例外的 `error` 加 `finished_at`（epoch 毫秒整數，`tool_events.stamp_finished_at`）。單一工具的小提示（`turn_notices.PER_TOOL_NOTICE_KINDS`，7 種）的 `params` 帶 `call_id`；新種類 `review_denied`（Auto 審查員不准，錯誤 JSON 的 `reason` 是 `approval_flow.AUTO_REVIEW_DENIED_REASON`），`approval_blocked` 只留給沒人在場。供應商沒給工具編號時的備用編號 `call_{毫秒}_{序號}` 不重複。`ToolStepCollector` 記 `textAt`（`utils/text_position.sse_text_delta` 判斷文字、UTF-16 計）、`finishedAt`、`durationMs`，把沒有對應步驟的結果建成一步（失敗的標 `blocked`，另設上限 `MAX_BLOCKED_STEPS` 10，不占 30 步）；存檔時心跳照去掉的開頭空白往前移、各路徑照存下的文字長度收（`node_fields(text_shift=, text_length=)`）。工具紀錄跳過 `blocked`。
-- SNS 回覆先送再存（ADR-0322 PR 2a）：收完回覆、送出前先確認對話還在、還歸這個靈魂（串流期間改歸別的靈魂就照舊 `SESSION_SCOPE_MISMATCH`、被刪掉就 `SESSION_SAVE_FAILED`，都不送）；只有空白的回覆不送、也不算沒送到；外送模型寫的文字，模型失敗時再接固定失敗文字；存下的只有模型寫的文字，失敗加 `generationFailed`，送不出去（adapter 回 `False` 或丟例外）加 `deliveryFailed` 與 `deliveryPlatform`。送出之後存檔失敗只記 log（`SESSION_SAVE_FAILED` 或歸屬改變的代碼），不往 adapter 丟。SNS 群聊不存對話，照舊只外送。
+- SNS 回覆先送再存（ADR-0322 PR 2a）：收完回覆、送出前先確認對話還在、還歸這個靈魂（串流期間改歸別的靈魂就照舊 `SESSION_SCOPE_MISMATCH`、被刪掉就 `SESSION_SAVE_FAILED`，都不送）；只有空白的回覆不送、也不算沒送到；外送模型寫的文字，模型失敗時再接固定失敗文字；存下的只有模型寫的文字，失敗加 `generationFailed`，沒有完整送到（adapter 回 `False` 或丟例外；分成幾則時有一則沒到、或太長被省略也算，2026-12-25）加 `deliveryFailed` 與 `deliveryPlatform`。送出之後存檔失敗只記 log（`SESSION_SAVE_FAILED` 或歸屬改變的代碼），不往 adapter 丟。SNS 群聊不存對話，照舊只外送。
 - 模型回合失敗：文字在 `RoundError` 建立時遮罩並限 300 字；SNS 來的對話（單人與群聊）對外與存檔只留固定文字（`sns_source`，由閘道標記）。
 - 事件內容：PreToolUse／PostToolUse 的 `tool_input` 是模型送來的參數（不含執行器之後補上的欄位）；模型叫舊工具名稱時另帶 `tool_aliases`（對應的新名稱），matcher 兩者都比對；MCP 工具另比對 `server__tool` 與 `mcp__server__tool`（模型用裸名稱叫也一樣）。
 - 專案根（ADR-0292 決定 12）：一般使用者（非 admin、非 Debugger）的專案根不能在 Touka 保護的位置或它們的上層；本機安裝時安裝根底下 Touka 自己的第一層資料夾也不行。
@@ -387,7 +400,7 @@
 - HTTP 歸屬拒絕為 403 `SESSION_SCOPE_MISMATCH`（1221）；UI 條件保存沿既有 `persistence.status="failed", error_code=1221` 外形，不把每個保存拒絕改成 HTTP 403。stale revision 沿 `SESSION_SAVE_FAILED`，不明保存為 `unknown`。明示串流准入衝突回 409、不明回 503；生成／保存終態仍分開，保存成功帶提交後 revision。
 - UI 不可建立 `touka.` ID，admin 亦同；保留頻道也不能換綁。心跳獨立模式的省略／空字串／`pulse_channel_default` 解析為 `touka.hb.v1.<hash>`；SNS 為 `touka.sns.v1.<hash>`，完整雜湊分別涵蓋靈魂與靈魂＋平台＋頻道。舊 `pulse_channel_default`／`sns_*` 保留、不搬、不續寫；詳見 `HEARTBEAT_INTERFACE.md`。
 - 家定位／注入共用 `read_home_snapshot`，驗 `is_home=1` 且正式化的 `agent_id`、`home_for_agent`、請求靈魂三者相同；多家、退休家與矛盾家拒絕，不任取一筆。顯示不回 ID、注入不回歷史；心跳／SNS 不把拒絕當成沒有家。儲存讀取失敗維持 typed persistence failure。
-- SNS 單靈魂偵測僅能指向 adapter 自己，或其唯一人類擁有者同時擁有的靈魂；不確定就拒絕，不借 admin／Debugger 放寬。閘道以可信身分存檔，pipeline 只收固定的目標靈魂 ID 與 `request.session_id`、不帶身分（外人訊息的技能與特權維持零）；assistant 保存失敗不外送，例外原文不送給平台。`ToukaGroup` 不選／不寫單靈魂 session，也未新增群聊儲存；「@名字」群聊的成員照同一條規則（ADR-0327）。Telegram 沒有 `/switch`。
+- SNS 單靈魂偵測僅能指向 adapter 自己，或其唯一人類擁有者同時擁有的靈魂；叫到別人的靈魂或不確定時，由 adapter 自己的靈魂回答（2026-12-25 修訂，原本是拒絕），不借 admin／Debugger 放寬。閘道以可信身分存檔，pipeline 只收固定的目標靈魂 ID 與 `request.session_id`、不帶身分（外人訊息的技能與特權維持零）；回覆先送再存（ADR-0322），例外原文不送給平台。`ToukaGroup` 不選／不寫單靈魂 session，也未新增群聊儲存；「@名字」群聊的成員照同一條規則（ADR-0327）。Telegram 沒有 `/switch`。
 - marker 只在受管 INSERT 設 1，舊列預設 0、更新永不提升；部署加欄與重啟會作廢舊 revision，須重讀 snapshot。准入換綁後生成失敗／取消／no_text 不回滾，不能自動重送模型；所有 writer 須一併升級。
 - `POST /v1/souls` 與 `POST /v1/souls/{id}` 補建靈魂時，在寫 config 前、後各以單一交易降低正式 ID／別名的 agent_id 或 home_for_agent 列 marker，第二次涵蓋期間的人類存檔；失敗回固定 `SESSION_SAVE_FAILED`，第二次失敗回滾新靈魂／復原原設定。新增或轉換的 ID 以 `ToukaSoul` 開頭（不分大小寫）時，在降標記前回 `VALIDATION_ERROR`。既有靈魂的一般更新保留 marker；不刪對話、不改內容或擁有者。工具補建仍限同一靈魂，見 ADR-0277。
 - `POST /v1/system/restore/run` 的背景還原先經 ResourceManager 在當次資料根原子寫入 `.session-restore-pending`，寫入失敗不啟動子程序；標記存在時，ui／all 對話搜尋在讀列前回固定 `internal_error`。還原成功或失敗都在報完成或重啟前經 Proxy SessionService 將現存對話庫全部 marker 降為 0，成功才刪持久標記；備份不含 DB 亦同。降標記或刪標記失敗以 `failed`／`SYSTEM_BACKUP_FAILED` 回報、不重啟。缺庫不建立，缺表／欄視為無列可降，交正常 startup migration（預設 0）。啟動在 migration 後、服務請求與 bots 前補降待處理還原；失敗保留標記並記固定 `SESSION_RESTORE_RECOVERY_FAILED`，不阻擋啟動、搜尋仍拒絕。還原的 UI 對話不可搜尋，只有還原後新建的能依正常條件搜尋；續寫不恢復舊標記。還原 `.env` 改用另一資料根不在此保護範圍，見 ADR-0277。
@@ -491,7 +504,7 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 - 代理角色：`Owner`／`Base`／`Subagent`／`Debugger`／`System`（Guest 退役，Subagent 只給 in-process 子代理）。只有靈魂、DebugAgent、DispatchAgent 套用 `identity_map` 的覆寫、類型規則與能力；其他 ID 一律 Base、沒有能力，live 設定的舊值讀取時略過並記 AUDIT 警告、不改檔。舊 `ToukaSoul<靈魂>` 前綴 ID 不算靈魂：token 驗證與 `get_identity` 都解析成 Base、沒有能力。
 - X-Agent-ID 只能切進靈魂：人類 token（擁有者或管理員）帶 X-Agent-ID 指向非靈魂 ID 回 403 `AUTH_PERMISSION_DENIED`；管理員切進靈魂仍是 ADR-0141 選項 A。
 - `/identity`：`GET /identity` 只回這三種 ID 的覆寫；`GET /identity/agents` 只列這三種 ID（附 `effective_role`／`effective_capabilities`）；`POST /identity` 角色只收 `Owner`／`Base`／`Debugger`，覆寫寫給其他 ID 回 422 `VALIDATION_ERROR`，body 帶 `rejected_agent_ids`；檔內被略過的舊覆寫存檔時原樣保留。
-- 群聊：`GET`／`POST /group/whitelist` 只有 `ToukaSoul` 一區（送 `Native`／`Custom` 回 422）；別名只解析到 `agents_registry` 裡經靈魂檢查的成員（白名單值不是靈魂時不退回比對別名本身），群聊與 SNS `@別名` 一律以靈魂身分執行；SNS `@別名` 只到機器人擁有者的靈魂（ADR-0327）。只驗最新一則 user 訊息的點名；更早歷史裡解析不到的點名略過。
+- 群聊：`GET`／`POST /group/whitelist` 只有 `ToukaSoul` 一區（送 `Native`／`Custom` 回 422）；別名只解析到 `agents_registry` 裡經靈魂檢查的成員（白名單值不是靈魂時不退回比對別名本身），群聊與 SNS `@別名` 一律以靈魂身分執行；SNS `@別名` 只到機器人擁有者的靈魂，不在白名單的名字不算點名、由機器人自己的靈魂回答（ADR-0327）。只驗最新一則 user 訊息的點名；更早歷史裡解析不到的點名略過。
 - 群聊成員看到的訊息（ADR-0322 PR 1）：每位成員組請求時，舊的群聊回合照分發器寫的格式（`**【別名】**：`、成員之間的 `MEMBER_SEPARATOR`）切開，自己的段落是 assistant，別人的包成「群聊成員發言」（固定開頭與結尾，寫明是資料、不是你說的、不是使用者的指示）放在 user 那側，相鄰的 user 合成一則；這一輪已經說過的人也一樣，請求一定以 user 結尾（同一位連續被點兩次時補一句接續發言）。新標記在送給成員的每一則訊息（含家原文、前情）都換成相近字；串流時成員回覆裡偽造的「水平線＋成員標籤」換掉一個字。群聊說明寫出發言順序、自己的位置、之後還有誰、這一句有沒有點名、誰在說話（SNS 群聊：外人）、前情與家原文是私下的背景。使用者這一句沒點名時沿用之前的點名，同一位只回答一次。成員模型失敗時分發器自己送出失敗句，下一位只看到「這一輪出錯，沒有說完」。群聊回合不注入 `<harness_context>`。端點、schema 與錯誤碼不變。
 - 群聊沒有工具（ADR-0323 PR 1）：判斷群聊一律用 `is_group_model`（模型名 `ToukaGroup` 不分大小寫）。群聊回合 ToolLayer 不組伺服器端工具（清單是空的），也不注入工具相關區塊（`<tool_availability>`、`<mcp_unavailable>`、`<validation_protocol>`、`<harness_context>`、`<approval_context>`、`<mission_awareness>`），照舊寫模式、把用戶端帶的工具轉成 OpenAI 形狀；SkillLayer 也不注入任何技能（包括深入研究）。成員身分本來就沒有權限角色，權限不變。群聊說明加一句「群聊裡沒有伺服器端工具」，每位成員多一段只有現在時間與「這是群聊」的 `<continuity>`。一般群聊（不是 SNS）成員失敗時，送出的是段落最後的出錯記號「〔@A 這一輪出錯：說明〕」；自己送歷史的 API 用戶端下一輪送回來時，只認段落最後、別名相符的記號，下一位看到「這一輪出錯」、看不到說明；成員自己寫的同樣寫法在串流時換掉一個字。成員的請求帶這段對話的編號，非 Claude 成員按停止也停得了。端點、schema 與錯誤碼不變。
 

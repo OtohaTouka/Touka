@@ -22,6 +22,7 @@ from src.services.sns_gateway import (
     MAX_SNS_CONTENT_LENGTH,
     SNSGatewayService,
 )
+from src.utils.sns_address import MENTION, group_mentions_only
 
 # ---------------------------------------------------------------------------
 # M2 — Approval Queue: bounded at MAX_PENDING_APPROVALS
@@ -106,38 +107,29 @@ def test_pending_approvals_dict_does_not_grow_beyond_limit():
 
 def test_alias_pattern_matches_normal_mentions():
     """Normal @mentions like @Alice, @代理人 must still be detected."""
-    gateway = SNSGatewayService()
-    assert gateway._has_group_mentions("Hello @Alice how are you")
-    assert gateway._has_group_mentions("@代理人 請回覆")
-    assert gateway._has_group_mentions("Hey @Agent-1 and @Bot_2")
+    souls = {"alice": "Alice", "代理人": "Alice", "agent-1": "Bob", "bot_2": "Carol"}
+    assert group_mentions_only("Hello @Alice how are you", souls)
+    assert group_mentions_only("@代理人 請回覆", souls)
+    text = "Hey @Agent-1 and @Bot_2"
+    assert group_mentions_only(text, souls) == text
 
 
 def test_alias_pattern_does_not_match_plain_text():
     """Text without @ must not produce false positives."""
-    gateway = SNSGatewayService()
-    assert not gateway._has_group_mentions("No mentions here")
-    assert not gateway._has_group_mentions("Email: user at example dot com")
+    souls = {"alice": "Alice"}
+    assert group_mentions_only("No mentions here", souls) is None
+    assert group_mentions_only("Email: user at example dot com", souls) is None
 
 
 def test_alias_pattern_quantifier_is_bounded():
-    """The _ALIAS_PATTERN quantifier must be bounded (e.g. {1,N}) to prevent ReDoS."""
-    pattern_str = SNSGatewayService._ALIAS_PATTERN.pattern
-    # Unbounded quantifier '+' alone (without length limit) is the risk
-    # After M3 fix, it should use {1,N} notation
-    assert "{" in pattern_str, (
-        "M3 fix: _ALIAS_PATTERN must use a bounded quantifier {1,N} instead of bare +"
-    )
+    """The quantifier of MENTION must be bounded (e.g. {1,N}) to prevent ReDoS."""
+    assert "{1,50}" in MENTION.pattern
 
 
 def test_alias_pattern_rejects_excessively_long_alias():
-    """An alias longer than the bound must not be captured as a single match."""
-    long_alias = "@" + "A" * 200  # 200-char alias, well over any reasonable bound
-    matches = SNSGatewayService._ALIAS_PATTERN.findall(long_alias)
-    # The pattern should either not match, or match only the bounded portion
-    for m in matches:
-        assert len(m) <= 100, (
-            f"Matched alias is too long ({len(m)} chars) — quantifier is not bounded"
-        )
+    """An alias longer than the bound is no mention at all, not even its first 50 characters."""
+    assert MENTION.findall("@" + "A" * 50) == ["A" * 50]
+    assert MENTION.findall("@" + "A" * 51) == []
 
 
 def test_max_sns_content_length_constant_exists():

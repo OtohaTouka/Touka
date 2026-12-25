@@ -6,7 +6,7 @@
 - 決策者：維護者（一頁計畫第 2.1 版，總覽板第 87 項回「全部照建議」：SNS 頻道與群聊照舊帶家對話原文並加說明；群聊 PR 合併前小量試真模型）
 - 相關：[ADR-0245](0245-model-layer-stage-2a.md)（群聊成員只限靈魂）、[ADR-0316](0316-keep-harness-blocks-and-state-approval-mode.md)（區塊分組、保留系統加的說明）、[ADR-0318](0318-stop-timeout-failure-made-clear.md)（停止、出錯的記號）、[ADR-0319](0319-tool-records-carried-into-next-turn.md)（工具紀錄的防偽做法）、[ADR-0246](0246-model-layer-stage-2b-2c.md)（審查員只看人類原話）
 - 修訂：[ADR-0305](0305-soul-prelude-mainline.md)（決定 6 的「群聊｜帶｜照舊帶」：照舊帶，另加說明，PR 1）、[ADR-0139](0139-harness-context-block.md)（群聊回合不注入 `<harness_context>`，PR 1）、[ADR-0318](0318-stop-timeout-failure-made-clear.md)（出錯記號用到心跳與 SNS，新增「沒有送到」記號，PR 2a；不經網頁的停止也記 `generationStopped`、子代理不再特別略過日誌行，PR 2b）、[ADR-0319](0319-tool-records-carried-into-next-turn.md)（照抄紀錄與工具幻覺的警告改成小提示，PR 2b）；[ADR-0308](0308-ask-user-timeout-stops-the-turn.md) 那段說明照舊留在回覆文字裡（PR 2b 確認不改）、[ADR-0146](0146-tool-round-budget.md)（心跳寫第幾個脈衝，PR 3）、[ADR-0267](0267-trusted-activity-timeline-and-continuity-v1.md)（`<continuity>` 多對話種類與心跳叫醒，PR 3）
-- 被修訂：2026-11-19 已知限制更正：群聊成員不再收到工具清單與工具相關區塊、多一段精簡 `<continuity>`；API 群聊成員失敗改送出錯記號，網頁本來就不會（by [ADR-0323](0323-group-heartbeat-home-tool-results.md) PR 1）；2026-11-19 決定 7 心跳不再切段，整個脈衝存一則（by ADR-0323 PR 2）；2026-11-19 更正 IDE 歷史的說法，補記非串流與子代理拒答已處理（by ADR-0323 PR 4）
+- 被修訂：2026-11-19 已知限制更正：群聊成員不再收到工具清單與工具相關區塊、多一段精簡 `<continuity>`；API 群聊成員失敗改送出錯記號，網頁本來就不會（by [ADR-0323](0323-group-heartbeat-home-tool-results.md) PR 1）；2026-11-19 決定 7 心跳不再切段，整個脈衝存一則（by ADR-0323 PR 2）；2026-11-19 更正 IDE 歷史的說法，補記非串流與子代理拒答已處理（by ADR-0323 PR 4）；2026-12-25 第 8 節：長回覆分成幾則送，只送到一部分、或太長被省略也算沒送到，文字改成「沒有完整送到」（by [ADR-0327](0327-sns-reach-only-the-bot-owners-souls.md) 的 2026-12-25 修訂）
 - 影響範圍：PR 3：`ToukaProxy/src/services/continuity_service.py`、`utils/sns_sender.py`（新）、`models/sns.py`、`adapters/discord_bot.py`、`adapters/telegram_bot.py`、`services/sns_gateway.py`、`services/prompt_blocks.py`、`services/dialogue_summarizer.py`、`routers/heartbeat.py`、`ToukaHeartbeat/schedule_service.py`、`proxy_client.py`、`awaken.py`、`openapi.json`、`ToukaChat/src/types/api.ts`。PR 2b：`ToukaProxy/src/utils/turn_notices.py`（新）、`services/tool_executor.py`、`handlers/react_core.py`、`handlers/adapters/`（`MidLoopAction`）、`utils/tool_step_collector.py`、`utils/interjection_notes.py`、`utils/history_manager.py`、`routers/heartbeat.py`、`services/sns_gateway.py`、`services/dispatcher.py`、前端 `lib/chat/turnNotices.ts`（新）、`components/chat/TurnNoticeList.tsx`（新）、`stream_tree.ts`、`connections.ts`、`buildApiMessage.ts`、翻譯檔、`ToukaIDE/src/providers/ChatViewProvider.ts`、`ToukaIDE/src/webview/main.js`。PR 2a：`routers/heartbeat.py`、`services/sns_gateway.py`、`utils/interjection_notes.py`、前端 `lib/chat/turnNotes.ts`、`lib/chat/buildApiMessage.ts`、`lib/tree_history.ts`、`components/chat/DeliveryFailedNotice.tsx`（新）、`MessageItem.tsx`、翻譯檔。PR 1：`ToukaProxy/src/utils/group_member_view.py`（新）、`services/dispatchers/group.py`、`services/group_router.py`、`utils/user_intent.py`、`services/soul_service.py`（`_neutralize_history`）、`adapters/content_normalize.py`（`merge_adjacent_users`）、`handlers/react_core.py`、`models/context.py`、`middleware/layers/tool.py`
 
 ## 背景
@@ -86,10 +86,10 @@
 
 - 收完回覆後先送、再存，兩件事都在 `replying(session_id)` 裡（ADR-0307）。外送的是模型寫的文字；模型失敗時再接固定失敗文字「⚠️ 這一輪回覆失敗，請稍後再試。」；存下的只有模型寫的文字。
 - 送出前先用 `read_execution_snapshot` 確認這段對話還在、還歸這個靈魂：串流期間被改歸別的靈魂時照舊拒絕（`SESSION_SCOPE_MISMATCH`），被刪掉時也拒絕（`SESSION_SAVE_FAILED`，外人訊息剛存好，對話不在只可能是被刪了），都不送（`test_sns_assistant_write_rechecks_scope_before_sending`、`test_sns_reply_is_not_sent_when_the_conversation_was_deleted_while_streaming` 鎖住；計畫寫「先送再存」時沒想到這點，實作時補上，刪掉的情況是審查補的）。只有空白的回覆平台本來就會拒收，不送、也不記成沒送到。
-- adapter 回 `False` 或丟例外算沒送到：節點加 `deliveryFailed: true` 與 `deliveryPlatform`（平台代號）。
+- adapter 回 `False` 或丟例外算沒送到：節點加 `deliveryFailed: true` 與 `deliveryPlatform`（平台代號）。〔2026-12-25 修訂：太長的回覆分成幾則送，有一則沒送到、或後面太長被省略，adapter 也回 `False`；不分送到多少，都是同一個欄位。〕
 - 送出之後存檔失敗（回 `False`、歸屬改變、資料庫錯誤）只記 log，不往 adapter 丟：外人已經收到回覆，平台不會再回一句「內部錯誤」。以前反過來：存了沒送。
-- 新記號「〔這則回覆沒有送到 {平台}〕」：前後端同名常數（`interjection_notes.py`／`turnNotes.ts`），平台只用固定名稱（Discord、Telegram，其他寫「外部平台」）。和停止／出錯同時成立時，停止／出錯在前、沒有送到在後，一行一個。
-- 網頁看這段頻道對話時顯示一行「這則回覆沒有送到 Discord。」（i18n；認不得的平台寫「外部平台」）。SNS 頻道歷史（`sns_channel_history`）經 `annotate_node`，兩種記號都看得到。
+- 新記號「〔這則回覆沒有完整送到 {平台}〕」（2026-12-25 前寫「沒有送到」）：前後端同名常數（`interjection_notes.py`／`turnNotes.ts`），平台只用固定名稱（Discord、Telegram，其他寫「外部平台」）。和停止／出錯同時成立時，停止／出錯在前、沒有完整送到在後，一行一個。
+- 網頁看這段頻道對話時顯示一行「這則回覆沒有完整送到 Discord。對方可能只看到一部分，或完全沒看到；需要的話，請自己把內容傳給對方。」（2026-12-25 修訂；i18n；認不得的平台寫「外部平台」）。SNS 頻道歷史（`sns_channel_history`）經 `annotate_node`，兩種記號都看得到。
 - SNS 群聊不存對話，只照舊外送（成員失敗的外送文字由分發器補，決定 5）。
 
 ## 決定（PR 2b：執行記錄只給畫面看）
@@ -182,7 +182,7 @@
 
 - `tests/unit/test_reply_failure_marks.py`（新）：SNS 先送再存、送出前檢查歸屬、模型失敗外送文字＋固定失敗文字而只存文字、零文字失敗也留節點、送不出去（回 `False`、丟例外）記 `deliveryFailed`、送出後存檔失敗只記 log；心跳脈衝失敗保留已寫的文字、零文字失敗留節點、分段後失敗標在最後一段、兩邊都設 `caller_sends_failure_text`。
 - `tests/unit/test_model_error_text_security.py`：真的模型回合失敗時，心跳與 SNS 存下的都只有旗標，失敗句與錯誤原文不進對話；整個心跳出例外只存空的出錯節點。
-- `tests/unit/test_previous_turn_marks.py`：「沒有送到」記號與前端常數、平台名稱一字不差；排在出錯記號之後；只認 `True`。
-- `tests/unit/test_sns_channel_history.py`：頻道歷史帶出錯與沒有送到兩種記號。
+- `tests/unit/test_previous_turn_marks.py`：「沒有完整送到」記號與前端常數、平台名稱一字不差；排在出錯記號之後；只認 `True`。
+- `tests/unit/test_sns_channel_history.py`：頻道歷史帶出錯與沒有完整送到兩種記號。
 - `tests/unit/test_sns_session_scope_security.py`：串流期間對話被刪掉，送出前就拒絕、不重建。
-- 前端：`buildApiMessage.test.ts`（組歷史加記號；`constructor` 這類物件內建名字當成認不得的平台，和後端一樣）、`MessageItem.test.tsx`（畫面顯示「沒有送到」，認不得的平台寫外部平台）。
+- 前端：`buildApiMessage.test.ts`（組歷史加記號；`constructor` 這類物件內建名字當成認不得的平台，和後端一樣）、`MessageItem.test.tsx`（畫面顯示「沒有完整送到」，認不得的平台寫外部平台）。

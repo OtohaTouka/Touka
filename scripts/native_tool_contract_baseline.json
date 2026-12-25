@@ -4334,7 +4334,8 @@
         "parameters": [
           "platform",
           "channel_id",
-          "content"
+          "content",
+          "identity"
         ],
         "kwargs": "_kwargs",
         "reads": [],

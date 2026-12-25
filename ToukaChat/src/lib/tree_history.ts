@@ -152,7 +152,7 @@ export interface MessageNode {
   stepsDropped?: number;
   /** ADR-0318：這一輪被停止；畫面寫「這一則停在這裡」，組歷史時加記號（後端原樣收存）。 */
   generationStopped?: boolean;
-  /** ADR-0322：SNS 回覆送不出去（後端寫入）；畫面標「沒有送到」，組歷史時加記號。 */
+  /** ADR-0322：SNS 回覆送不出去（後端寫入）；畫面標「沒有完整送到」，組歷史時加記號。 */
   deliveryFailed?: boolean;
   /** ADR-0322：送不出去的平台代號（discord、telegram…）；只用來對到固定名稱。 */
   deliveryPlatform?: string;

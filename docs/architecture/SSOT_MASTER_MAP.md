@@ -13,7 +13,7 @@
 | 畫面上的小提示（雙端，ADR-0322 PR 2b） | 後端 `utils/turn_notices.py` `TURN_NOTICE_EVENT`、`NOTICE_KINDS`、`MAX_NOTICES_PER_NODE`、`MAX_NOTICE_CHARS`、舊日誌行樣式 `LEGACY_LOG_LINES`／`LEGACY_LOG_MAX_MIDDLE` 與 `strip_legacy_log_lines()`＋前端 `lib/chat/turnNotices.ts` 同名常數，比對測試 `test_turn_notices.py`；黃金案例 `lib/chat/__tests__/legacyLogLines.golden.json` 前後端共用；單一工具的種類 `PER_TOOL_NOTICE_KINDS`（ADR-0342）同樣兩端同名常數一字不差 |
 | 回合卡片（雙端，ADR-0341 PR 3） | 後端 `utils/turn_files.py` `TURN_FILES_EVENT`、`CHANGED_FILES_FIELD`、`MAX_TURN_FILES`、`MAX_TURN_COMMITS`、`MAX_PATH_CHARS`、`MAX_PROJECT_CHARS`、`TURN_FILES_STATES`、`FILE_CHANGES` 與 `stored_turn_files()`（`services/git_read` 的兩個上限從這裡匯入）＋前端 `lib/chat/turnFiles.ts` 同名常數與 `parseTurnFiles()`（pytest 比對）；事件由 `services/git_turn_changes.py` 組 |
 | 回覆文字與工具步驟的位置（雙端，ADR-0342） | 什麼算回覆文字：後端 `utils/text_position.py` `sse_text_delta`、`utf16_len`＋前端 `lib/chat/streamText.ts` `sseTextDelta`；步驟的 `textAt`／`finishedAt`／`durationMs`／`blocked`：後端 `utils/tool_step_collector.py`（`MAX_BLOCKED_STEPS`、`node_fields(text_shift=, text_length=)`）＋前端 `lib/stream_tree.ts` `applyEventToTree`；黃金案例 `ToukaChat/src/lib/chat/__tests__/toolTimeline.golden.json` 前後端共用（`test_tool_timeline.py`、`toolTimeline.test.ts`）；完成時間 `utils/tool_events.py` `stamp_finished_at` | 畫面 `lib/chat/replyTimeline.ts`（`ReplyTimeline`、`ToolGroupRow`）、心跳／網頁文字版／IDE／SNS 存檔、工具紀錄跳過 `blocked` |
-| 上一輪沒做完的記號（雙端） | 後端 `utils/interjection_notes.py` `TURN_STOPPED_NOTE`、`TURN_FAILED_NOTE`，SNS 沒有送到的 `TURN_UNDELIVERED_NOTE_TEMPLATE`、`DELIVERY_PLATFORM_NAMES`、`OTHER_PLATFORM_NAME`（ADR-0322）＋前端 `lib/chat/turnNotes.ts` 同名常數，純文字比對測試 `test_previous_turn_marks.py`（含 `test_platform_names_are_identical_to_the_frontend`） | `annotate_node`、前端 `buildApiHistory` |
+| 上一輪沒做完的記號（雙端） | 後端 `utils/interjection_notes.py` `TURN_STOPPED_NOTE`、`TURN_FAILED_NOTE`，SNS 沒有完整送到的 `TURN_UNDELIVERED_NOTE_TEMPLATE`、`DELIVERY_PLATFORM_NAMES`、`OTHER_PLATFORM_NAME`（ADR-0322）＋前端 `lib/chat/turnNotes.ts` 同名常數，純文字比對測試 `test_previous_turn_marks.py`（含 `test_platform_names_are_identical_to_the_frontend`） | `annotate_node`、前端 `buildApiHistory` |
 | 心跳在入口被擋的原因 | `services/continuity_events.py` `HeartbeatSkip` | `routers/heartbeat.py` 的 `/awaken`、`continuity_service._run_line` |
 | 這次請求是不是群聊（模型名 `ToukaGroup` 不分大小寫，ADR-0323） | `ToukaProxy/src/utils/mcp_request_identity.py` `is_group_model`（`GROUP_MODEL`） | `SoulLayer`、`ToolLayer`、`SkillLayer`、`services/dispatcher.py` 群聊路由、`user_scoped_mcp_allowed`、`utils/local_bridge_gate.py` |
 | 對話種類、心跳第幾個脈衝與被誰叫醒（觸發與排程種類只認固定值，ADR-0322 PR 3） | `services/continuity_service.py` `KIND_*`、`HeartbeatWake`、`HEARTBEAT_TRIGGERS`、`SCHEDULE_MODES`、`RETRIGGER` | `routers/heartbeat.py` 的 `/awaken`、`/retrigger`、背景迴圈與補充句 |
@@ -845,7 +845,7 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 
 | 來源 | 責任與使用邊界 |
 |---|---|
-| `ToukaProxy/src/utils/agent_spellings.py` 的 `legacy_spellings` | 一個名字的兩種寫法（`<id>`、`ToukaSoul<id>`；DebugAgent 兩格都是自己）。對話查詢、清排程、清身分對照都用它，SQL 照舊固定 `IN (?, ?)`。 |
+| `ToukaProxy/src/utils/agent_spellings.py` 的 `legacy_spellings`、`is_same_agent` | 一個名字的兩種寫法（`<id>`、`ToukaSoul<id>`；DebugAgent 兩格都是自己）。對話查詢、清排程、清身分對照都用它，SQL 照舊固定 `IN (?, ?)`。`is_same_agent` 比兩個編號是不是同一個代理人（兩邊都可以帶前綴，只差大小寫的是另一個），靈魂挑自己的機器人用它。 |
 | `ToukaProxy/src/services/agent_leftovers.py` | 清掉以名字為鍵、靈魂刪了還留著的東西：建立時 `clear_for_new_soul`（排程→電腦上能用的資料夾〔ADR-0376〕→機器人→身分對照→統計→對話→封存與個人空間〔ADR-0328〕，失敗就不建立）；自訂模型建立與改名前 `clear_for_new_custom_model`、刪除後 `release_after_custom_model_delete`（PR 3a，只做對話）、刪除時 `remove_stats_on_soul_delete`、鎖內取消註冊之後的 `release_sessions_on_soul_delete`（PR 3a）與鎖外的 `clean_up_after_delete`（機器人一律停用→排程→等機器人停下來，沒清成的回給 `skipped`；PR 1 時叫 `remove_schedules_after_delete`）（15 秒，不往外丟）。系統用的排程橋只在這裡建。 |
 | `ToukaProxy/src/services/resource_manager.py` 的 `get_retired_dir`（`RETIRED_DIR_NAME`）、`retire_legacy_dir` | 退役資料夾 `data/retired` 的唯一來源與唯一寫入者（ADR-0328）：建立靈魂時把殘留的 `legacy/<名字>` 不跟隨連結地搬到 `retired/legacy/<毫秒時間>-<名字>`；`is_protected_path` 擋代理人寫入；備份清單 `manage_backup.SANCTUARY_FOLDERS` 收它。什麼時候搬由 `agent_leftovers` 決定。 |
 | `ToukaMemory/src/memory_server/utils/no_follow.py` 的 `move_entry_no_follow` | 不跟隨連結的跨資料夾搬移（只改名、不複製，ADR-0328）；`rename_entry_no_follow` 是它的同資料夾版本。 |
@@ -861,6 +861,11 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 | `ToukaProxy/src/utils/sns_reach.py` 的 `sns_may_reach` | 機器人綁的靈魂的外人能不能叫到某個靈魂：同一個靈魂可以，否則來源要恰好一位人類擁有者、而且這位也擁有目標。閘道「不加 @ 轉給別的靈魂」與群聊分發器共用。和 `authorization_gateway.shares_human_owner` 不同（多了同一個靈魂、來源恰好一位擁有者），不能互相替代。 |
 | `ToukaProxy/src/models/context.py` 的 `PipelineContext.sns_soul` | 只由 SNS 閘道寫入（機器人綁的靈魂，正式化過）；群聊沒有呼叫者身分時的檢查依據，有身分時不讀。 |
 | `ToukaProxy/src/services/dispatchers/group.py` 的 `_refusal` | 群聊名單的唯一放行判斷：有身分用 `can_drive_soul`，沒有身分照 `sns_soul` 用 `sns_may_reach`，兩者都沒有就不派發。 |
+| `ToukaProxy/src/utils/sns_address.py` 的 `MENTION`、`group_mentions_only`、`without_addresses` | 外人訊息裡什麼算點名的唯一規則（2026-12-25）：要在群聊白名單裡、同一個靈魂只算第一次；找名字之前拿掉信箱與網址。別名用的字和群聊解析共用 `group_member_view.ALIAS_CHAR_CLASS`。 |
+| `ToukaProxy/src/services/sns_gateway.py` 的 `_route`、`_named_soul` | 外人訊息由誰回答的唯一判斷，排隊前後各算一次、不同就拒絕；換到別的靈魂只有 `sns_may_reach` 這一條路，其他一律由機器人自己的靈魂回答。裡面沒有 `await`，排隊前也不要加，否則先後順序會亂。 |
+| `ToukaProxy/src/services/reply_in_flight.py` 的 `in_turn` | 外人訊息與送出的排隊（同一把鍵一次 `at_once` 個，平常是一個；照先來後到；最多等 `TURN_WAIT_SECONDS`，`patient` 的一直等）。順序固定是「人 → 對話 → 名額 → 送出」，不要反過來。名額＝一台機器人同時最多回幾則（`sns_gateway.MAX_REPLIES_AT_ONCE`），照平台與機器人綁的靈魂算，不跟著機器人物件。平台套件要同時交出多則才排得到（Telegram 的 `concurrent_updates`）。`total()` 給 `active_work`（含排隊中的），`is_replying` 給換家交接（只算正在回的）。 |
+| `ToukaProxy/src/services/bot_service.py` 的 `send_external_message` | 靈魂主動發訊息的唯一出口：只挑綁著這個靈魂的機器人（`is_same_agent`），沒有就不送；送到一半那台停用就停下。 |
+| `ToukaProxy/src/utils/sns_split.py` 的 `split_message` 與 `ToukaProxy/src/protocols/sns_base.py` 的 `send_parts` | 太長的訊息怎麼切、最多幾段（`MAX_SNS_PARTS`）、照順序送、送到幾段（`SentParts`）；各平台只寫 `_send_text` 與 `max_chars`。連不上再試的間隔也在 `sns_base.py`（`retry_waits`）。 |
 
 ### 3-K. 資訊安全守衛層：存好的金鑰（ADR-0361 決定 14 修訂）
 
@@ -884,7 +889,7 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 | `ToukaProxy/src/services/dev_channel_auth.py` 的 `require_dev_channel_token` | 開發者入口唯一的閘：開關檔讀檔出錯時不判斷憑證、一律 503 `DEV_CHANNEL_BUSY`；其餘憑證錯 401、開關關著或開啟者已不是啟用中的管理員 404；只回開關狀態，不產生身分。 |
 | `ToukaProxy/src/services/authorization_gateway.py` 的 `is_active_admin` | 開啟者現在是不是啟用中的管理員（開發者閘與 `owned_only_by_active_admin` 共用）。 |
 | `ToukaProxy/src/utils/hidden_text.py` 的 `has_hidden_characters` | 看不見的字元（控制、格式、私用、代理對、未指派、行與段落分隔）判斷；開發者通道的公告與對象用它拒收；審批卡用單字判斷 `is_hidden_character` 決定哪些字畫成記號（`utils/card_text`，ADR-0346）。另有兩份同樣的類別清單：命令列小工具（只用標準函式庫）與設定頁的 `ToukaChat/src/lib/visible_text.ts`（兩者再加變體選擇符，用來顯示時跳脫）；`test_dev_channel_cli.py` 與 `test_dev_channel_visible_text_sync.py` 比對三份一致。同檔的 `escape_hidden` 是 git 工具的顯示跳脫（見「靈魂看 git 的工具」那列）。 |
-| `ToukaProxy/src/services/active_work.py` 的 `active_work_counts` | 正在跑的工作數量（七類加合計；串流含還沒開始串流的網頁請求，要在事件迴圈上呼叫）；開發者入口與遊戲開發期間更新 Docker 前的檢查都用它，各類數字只從各自的登記表算。 |
+| `ToukaProxy/src/services/active_work.py` 的 `active_work_counts` | 正在跑的工作數量（七類加合計；串流含還沒開始串流的網頁請求，SNS 含排隊中的外人訊息；要在事件迴圈上呼叫）；開發者入口與遊戲開發期間更新 Docker 前的檢查都用它，各類數字只從各自的登記表算。 |
 
 ### 3-K. 資訊安全守衛層：只信任 Touka 自己的網頁（ADR-0337）
 
