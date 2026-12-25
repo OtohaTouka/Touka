@@ -1,5 +1,7 @@
 """跨來源對話搜尋的內部資料與固定錯誤；不攜帶儲存路徑。"""
 
+import hashlib
+import json
 from dataclasses import dataclass
 from typing import Literal
 
@@ -7,7 +9,9 @@ from typing import Literal
 class ConversationSearchError(Exception):
     """來源失敗不可退回部分結果，也不可回顯原始例外。"""
 
-    def __init__(self, reason: Literal["permission_denied", "internal_error"]) -> None:
+    def __init__(
+        self, reason: Literal["permission_denied", "internal_error", "resource_not_found"]
+    ) -> None:
         super().__init__(reason)
         self.reason = reason
 
@@ -23,6 +27,11 @@ class ConversationRow:
     role: str
     content: str
     title: str | None
+
+    @property
+    def ref(self) -> str:
+        """給模型指這一則用的短編號（``conversation_ref``）。"""
+        return conversation_ref(self.session_id, self.message_id, self.role, self.content)
 
 
 @dataclass(frozen=True)
@@ -42,6 +51,16 @@ class ConversationPage:
 def conversation_key(session_id: str, message_id: str) -> str:
     """同一則訊息的比對鍵：所屬對話＋訊息編號（舊對話庫歸檔時兩者都沿用聊天對話的）。"""
     return f"{session_id}\x1f{message_id}"
+
+
+def conversation_ref(session_id: str, message_id: str, role: str, content: str) -> str:
+    """一則訊息的短編號：對話、訊息編號、角色與全文的雜湊；只用來指是哪一則，不是憑證。
+
+    兩個來源裡的同一則編號相同（剪下歸檔後照樣讀得到）；別段對話的同編號訊息與版本列各有自己的
+    編號。文字改過編號就跟著變，分段讀不會前後接到不同版本。
+    """
+    text = json.dumps([session_id, message_id, role]) + content
+    return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()[:16]
 
 
 def sort_conversations(rows: list[ConversationRow], oldest_first: bool) -> list[ConversationRow]:
