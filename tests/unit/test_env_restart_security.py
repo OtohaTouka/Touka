@@ -22,6 +22,9 @@ from pathlib import Path
 import pytest
 from memory_server import config_utils
 from src import config
+from src.core import security
+from src.core.security import AuthSecretManager
+from src.services.dispatch_supervisor import DispatchSupervisor
 from src.services.providers import registry
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -648,12 +651,15 @@ def test_nothing_changes_when_bootstrap_is_off(monkeypatch, env_path):
     assert config.get_full_env() == before
 
 
-def test_a_missing_file_changes_nothing(monkeypatch, env_path):
+def test_a_missing_file_only_fills_in_the_default_addresses(monkeypatch, env_path):
     _container(monkeypatch, env_path, {"OPENAI_API_KEY": "", "TOUKA_AUTH_SECRET": OLD_KEY}, {})
+    _forget(monkeypatch, config.PROVIDER_KEY_URLS.values())
     env_path.unlink()
     before = config.get_full_env()
     config._use_env_file()
-    assert config.get_full_env() == before
+    fields = config.Settings.model_fields
+    addresses = {url: fields[url].default for url in config.PROVIDER_KEY_URLS.values()}
+    assert config.get_full_env() == before | addresses
     assert not env_path.exists()
 
 
@@ -689,6 +695,133 @@ def test_equal_values_are_not_reported(monkeypatch, env_path, caplog, key, url):
     # 網址另外由 environment: 給、.env 沒寫：金鑰一樣就不必每次啟動都提醒
     _boot(monkeypatch, env_path, {key: OLD_KEY, url: URL_A}, {key: OLD_KEY})
     assert caplog.text == ""
+
+
+# ── 三把自動產生的金鑰寫成變數 ──────────────────────────────────────────
+
+SECRETS = ("TOUKA_AUTH_SECRET", "DISPATCH_TOKEN", "HEARTBEAT_TOKEN")
+GOOD = "synthetic-long-enough-value-0001"
+HOST = {"TOUKA_TEST_HOST": GOOD}
+
+
+def _secret_after_a_restart(monkeypatch, key: str, container: dict[str, str]) -> str:
+    """不動 ``.env``、照正式順序重開一次，經那把金鑰自己的取法拿到實際在用的值."""
+    names = {key, key.lower(), "TOUKA_TEST_HOST", "TOUKA-TEST.HOST", "OTHER"}
+    _forget(monkeypatch, names | container.keys())
+    for name, value in container.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(config, "STARTUP_ENV_KEYS", frozenset(config.get_full_env()))
+    config_utils.bootstrap_env()
+    config._use_env_file()
+    current = getattr(config.Settings(), key) or ""
+    config.load_env_file_into_environ()
+    monkeypatch.setattr(config, key, current, raising=False)
+    monkeypatch.setattr(config.settings, key, current)
+    if key == "HEARTBEAT_TOKEN":
+        return config._resolve_heartbeat_token(current)
+    if key == "DISPATCH_TOKEN":
+        return DispatchSupervisor().build_child_env()[key]
+    monkeypatch.setattr(security, key, current)
+    monkeypatch.setattr(AuthSecretManager, "_secret", None)
+    monkeypatch.setattr(AuthSecretManager, "_generated_here", False)
+    return AuthSecretManager.get_secret()
+
+
+@pytest.mark.parametrize(("lines", "container"), [
+    ("{key}=$TOUKA_TEST_HOST", {}),
+    ("{key}=$TOUKA_TEST_HOST", HOST),  # python-dotenv 不展開 ``$名稱``，有值也用不到
+    ('{key}="$TOUKA_TEST_HOST"', {}),
+    ("{key}=${{TOUKA_TEST_HOST}}", {}),
+    ("{key}=${{TOUKA_TEST_HOST:-fallback}}", {}),
+    ("{key}='${{TOUKA_TEST_HOST:-fallback}}'", {}),
+    ("export {key} = ${{TOUKA_TEST_HOST:-fallback}}", {}),
+    ("{key}=${{TOUKA_TEST_HOST:-fallback}}", {"TOUKA_TEST_HOST": " "}),
+    ("{key}=${{TOUKA_TEST_HOST:?must be set}}", {}),
+    ("{key}='${{TOUKA_TEST_HOST:?must be set}}'", {}),
+    ("{key}=${{TOUKA_TEST_HOST:-fall}}${{TOUKA_TEST_OTHER:-back}}", {}),
+    ("{key}=" + GOOD + "\n{key}=${{TOUKA_TEST_HOST:-fallback}}", {}),
+    # 變數寫在後面才有值：金鑰早就用了備用值
+    ("{key}=${{TOUKA_TEST_HOST:-fallback}}\nTOUKA_TEST_HOST=" + GOOD, {}),
+    ("{lower}=${{TOUKA_TEST_HOST:-fallback}}", {}),
+])
+@pytest.mark.parametrize("key", SECRETS)
+def test_a_guessable_secret_is_replaced_by_a_random_one(
+    monkeypatch, env_path, caplog, key, lines, container
+):
+    """變數沒有值時，用到的是字面或備用值，誰都猜得到：換成隨機的並寫回，之後重開不再變."""
+    caplog.set_level(logging.INFO)
+    monkeypatch.delenv("TOUKA_TEST_OTHER", raising=False)
+    text = "# mine\nOTHER=1\n" + lines.format(key=key, lower=key.lower())
+    env_path.write_text(text, encoding="utf-8")
+
+    first = _secret_after_a_restart(monkeypatch, key, container)
+
+    assert len(first) >= 40
+    assert not any(known in first for known in ("fallback", "$", GOOD))
+    assert env_path.read_text(encoding="utf-8").startswith("# mine\nOTHER=1\n")
+    assert key in caplog.text
+    assert "fallback" not in caplog.text
+    assert first not in caplog.text
+    assert _secret_after_a_restart(monkeypatch, key, container) == first
+
+
+@pytest.mark.parametrize(("lines", "container", "expected"), [
+    ("{key}=" + GOOD, {}, GOOD),
+    ("{key}=${{TOUKA_TEST_HOST}}", HOST, GOOD),
+    ("{key}=${{TOUKA_TEST_HOST:-fallback}}", HOST, GOOD),
+    ("TOUKA_TEST_HOST=" + GOOD + "\n{key}=${{TOUKA_TEST_HOST}}", {}, GOOD),
+    ("TOUKA-TEST.HOST=" + GOOD + "\n{key}=${{TOUKA-TEST.HOST}}", {}, GOOD),
+    ("TOUKA-TEST.HOST=" + GOOD + "\n{key}=${{TOUKA-TEST.HOST:-fallback}}", {}, GOOD),
+    ("{key}=${{TOUKA_TEST_HOST:-" + GOOD + "}}", HOST, GOOD),  # 變數的值剛好和備用值一樣
+    ("TOUKA-TEST.HOST=" + GOOD + "\n{key}=${{TOUKA-TEST.HOST:-" + GOOD + "}}", {}, GOOD),
+    ("{key}=${{TOUKA_TEST_HOST}}\n{key}=" + GOOD, {}, GOOD),
+    # 變數那行已經被後面那行換掉
+    ("{key}=${{TOUKA_TEST_HOST}}\n{key}=" + GOOD + "$b9", {}, GOOD + "$b9"),
+    ("{key}=an-older-line\n{key}=${{TOUKA_TEST_HOST}}", HOST, GOOD),
+    # 單引號：compose 也不展開，``$`` 就是值的一部分
+    ("{key}='$abc123-chosen-by-hand'", {}, "$abc123-chosen-by-hand"),
+    ("{key}='$abc123'", {}, "$abc123"),
+    ("{key}='" + GOOD + "$b9'", {}, GOOD + "$b9"),
+    ("{key}=" + GOOD + "$b9", {}, GOOD + "$b9"),  # 只有一部分像變數：照字面用
+    # 容器建立時已經給了值
+    ("{key}=$TOUKA_TEST_HOST", {"key": GOOD}, GOOD),
+    ("{key}=${{TOUKA_TEST_HOST:-fallback}}", {"key": GOOD}, GOOD),
+    # compose 已經換成備用值再給：程式看不出來，照用（ADR-0151 的限制）
+    ("{key}=${{TOUKA_TEST_HOST:-" + GOOD + "}}", {"key": GOOD}, GOOD),
+])
+@pytest.mark.parametrize("key", SECRETS)
+def test_a_secret_with_a_real_value_is_kept(
+    monkeypatch, env_path, key, lines, container, expected
+):
+    env_path.write_text(lines.format(key=key), encoding="utf-8")
+    before = env_path.read_bytes()
+    container = {key if name == "key" else name: value for name, value in container.items()}
+
+    assert _secret_after_a_restart(monkeypatch, key, container) == expected
+    assert env_path.read_bytes() == before
+
+
+@pytest.mark.parametrize("line", ["${TOUKA_TEST_HOST}", "${TOUKA_TEST_HOST:-fallback}", "$HOST"])
+@pytest.mark.parametrize("key", SECRETS)
+def test_a_reference_written_while_running_waits_for_the_next_start(
+    monkeypatch, env_path, key, line
+):
+    """開著時改成下次啟動才有的變數：現在用的還是原本的值，那一行也不能被隨機值蓋掉."""
+    monkeypatch.setattr(config, "STARTUP_ENV_KEYS", frozenset())
+    env_path.write_text(f"{key}={line}\n", encoding="utf-8")
+    monkeypatch.setattr(config.settings, key, GOOD)
+    assert config.usable_secret(key, GOOD) == GOOD
+    if key == "DISPATCH_TOKEN":  # 派工程序當掉後自動重啟就會走到這裡
+        assert DispatchSupervisor().build_child_env()[key] == GOOD
+    assert env_path.read_text(encoding="utf-8") == f"{key}={line}\n"
+
+
+@pytest.mark.parametrize("key", SECRETS)
+def test_a_reference_is_left_alone_when_bootstrap_is_off(monkeypatch, env_path, key):
+    """寫不回去就不換：每次重開都換一把，大家會一直被登出."""
+    env_path.write_text(f"{key}=$TOUKA_TEST_HOST\n", encoding="utf-8")
+    monkeypatch.setattr(config, "is_bootstrap_enabled", lambda: False)
+    assert config.usable_secret(key, "$TOUKA_TEST_HOST") == "$TOUKA_TEST_HOST"
 
 
 # ── 表與順序 ─────────────────────────────────────────────────────────
@@ -739,6 +872,7 @@ print(json.dumps([
     os.environ.get("TOUKA_TEST_LATE_KEY"),
     "TOUKA_TEST_LATE_KEY" in config.STARTUP_ENV_KEYS,
     "TOUKA_TEST_EARLY_KEY" in config.STARTUP_ENV_KEYS,
+    "TOUKA_TEST_BLANK_KEY" in config.STARTUP_ENV_KEYS,
 ]))
 """
 
@@ -758,6 +892,7 @@ def test_the_startup_keys_are_recorded_before_the_memory_package_fills_them(tmp_
         "TOUKA_CONFIG_DIR": str(tmp_path / "config"),
         "MEMORY_APP_DATA_DIR": str(tmp_path / "data"),
         "TOUKA_TEST_EARLY_KEY": "from-container",
+        "TOUKA_TEST_BLANK_KEY": "",
     }
     child_env.pop("PYTHON_DOTENV_DISABLED", None)
     child_env.pop("TOUKA_TEST_LATE_KEY", None)
@@ -766,4 +901,4 @@ def test_the_startup_keys_are_recorded_before_the_memory_package_fills_them(tmp_
         cwd=tmp_path, env=child_env, capture_output=True, text=True, timeout=60, check=False,
     )
     assert result.returncode == 0, result.stderr
-    assert json.loads(result.stdout) == ["from-file", False, True]
+    assert json.loads(result.stdout) == ["from-file", False, True, False]

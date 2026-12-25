@@ -22,7 +22,6 @@ from src.services.setup_service import SetupService
 from src.utils.env_line import (
     breaks_env_line,
     merge_env_text,
-    safe_env_key,
     safe_env_value,
     safe_model_name,
 )
@@ -36,6 +35,8 @@ BREAKS = [
 ]
 # python-dotenv 與 compose 讀法不同，或都會切掉後半段
 REREAD = ["abc$def", "x$", "${HOME}/x", "p@ss#1$", "a #b", "a\t#b", " #b"]
+# 前後的特殊空白（全形、不換行、em）：讀回來時被去掉，存的和用的就不是同一個值
+REREAD += ["\u3000tok", "tok\u3000", "tok\u00a0", "\u2003tok", "tok \u3000"]
 QUOTED = ["'tok' X=1", '"tok" X=1', "`tok` X=1", "  'tok' X=1"]
 # 孤立的代理字元寫不成 UTF-8：設定頁以前會先清空 .env 再寫，寫到一半丟錯就留下空檔
 LONE_SURROGATE = "x" + chr(0xD800) + "y"
@@ -118,20 +119,12 @@ def test_values_that_cannot_be_written_as_utf8_are_refused():
 
 
 @pytest.mark.parametrize(
-    "value", ["plain-value with spaces=and equals", "sub\\folder\\name", "ab'c", "p@ss#1", "#abc"]
+    "value",
+    ["plain-value with spaces=and equals", "sub\\folder\\name", "ab'c", "p@ss#1", "#abc",
+     " spaces around ", "\ttab\t", "a\u3000b", ""],
 )
 def test_ordinary_values_are_allowed(value):
     assert safe_env_value(value)
-
-
-@pytest.mark.parametrize("key", ["A_1", "_X", "lower_ok"])
-def test_ordinary_keys_are_allowed(key):
-    assert safe_env_key(key)
-
-
-@pytest.mark.parametrize("key", ["", "1A", "A-B", "A B", " A", "export A", "A=B", "A\nB"])
-def test_odd_keys_are_refused(key):
-    assert not safe_env_key(key)
 
 
 @pytest.mark.parametrize(
@@ -200,16 +193,18 @@ def test_setup_endpoint_refuses_an_injected_setting(env_file, monkeypatch, body)
 @pytest.mark.parametrize(
     "settings",
     [
-        {"SOME_KEY": f"v\n{SECRET_LINE}"},
-        {"SOME_KEY": "v\rX=1"},
-        {"SOME_KEY": "v\0"},
-        {"SOME_KEY": f"tok\u2028{SECRET_LINE}"},
-        {"SOME_KEY": f"'tok' {SECRET_LINE}"},
-        {"SOME_KEY": "abc$def"},
-        {"SOME_KEY": "a #b"},
-        {"SOME\nTOUKA_AUTH_SECRET": "v"},
-        {"export SOME_KEY": "v"},
-        {"SOME KEY": "v"},
+        {"TAVILY_API_KEY": f"v\n{SECRET_LINE}"},
+        {"TAVILY_API_KEY": "v\rX=1"},
+        {"TAVILY_API_KEY": "v\0"},
+        {"TAVILY_API_KEY": f"tok\u2028{SECRET_LINE}"},
+        {"TAVILY_API_KEY": f"'tok' {SECRET_LINE}"},
+        {"TAVILY_API_KEY": "abc$def"},
+        {"TAVILY_API_KEY": "a #b"},
+        {"TAVILY_API_KEY": "tok\u3000"},
+        {"TAVILY_API_KEY": "\u00a0tok"},
+        {"TAVILY_API_KEY\nTOUKA_AUTH_SECRET": "v"},
+        {"export TAVILY_API_KEY": "v"},
+        {"TAVILY_API_KEY ": "v"},
     ],
 )
 def test_config_env_refuses_unsafe_keys_and_values(env_for_config, settings):
@@ -228,7 +223,7 @@ def test_config_env_refuses_a_value_that_cannot_be_written(env_for_config):
     """
     _admin(_require_config_role)
     # json.dumps 把代理字元寫成跳脫序列送出，伺服器解開後才是那個字元
-    body = json.dumps({"settings": {"SOME_KEY": LONE_SURROGATE}})
+    body = json.dumps({"settings": {"TAVILY_API_KEY": LONE_SURROGATE}})
     headers = {"Content-Type": "application/json"}
     with TestClient(app, raise_server_exceptions=False) as client:
         resp = client.post("/config/env", content=body, headers=headers)

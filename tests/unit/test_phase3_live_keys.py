@@ -121,15 +121,15 @@ def test_config_env_save_provider_key_returns_probe(monkeypatch, tmp_path):
 
 
 def test_config_env_non_provider_key_no_probe(monkeypatch, tmp_path):
-    """存非 provider 設定 → 不觸發探測（無 key_probe），訊息維持「需重啟」。"""
+    """存模型廠商以外的設定 → 不觸發探測（無 key_probe），訊息維持「需重啟」。"""
     admin = AgentIdentity.for_role(agent_id="Admin", role="admin", is_human=True, capabilities=[])
     app.dependency_overrides[get_verified_identity] = lambda: admin
     env = tmp_path / ".env"
-    env.write_text("LOG_LEVEL=INFO\n", encoding="utf-8")
+    env.write_text("TAVILY_API_KEY=\n", encoding="utf-8")
     monkeypatch.setenv("TOUKA_ENV_FILE", str(env))  # SSOT：config 端點改走 resolve_env_file_path()
     try:
         with TestClient(app) as client:
-            resp = client.post("/config/env", json={"settings": {"LOG_LEVEL": "DEBUG"}})
+            resp = client.post("/config/env", json={"settings": {"TAVILY_API_KEY": "v"}})
         assert resp.status_code == 200
         assert "key_probe" not in resp.json()
     finally:

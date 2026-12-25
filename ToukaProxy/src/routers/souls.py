@@ -335,7 +335,7 @@ async def list_souls(
             )
     except Exception as e:
         logger.exception("Critical error in list_souls")
-        raise ToukaException(ErrorCode.SYSTEM_ERROR, error_output=str(e)) from e
+        raise ToukaException(ErrorCode.SYSTEM_ERROR) from e
     else:
         return {"souls": souls}
 

@@ -1,6 +1,6 @@
 import { useState, useCallback, useEffect } from 'react';
 import { getActiveProxyUrl, fetchTouka } from '@/lib/connections';
-import { logSSOTError } from '@/lib/error_handler';
+import { getConfigProblem, logSSOTError } from '@/lib/error_handler';
 import { PROVIDER_KEYS, isKeySet } from '@/lib/providerKeys';
 
 /**
@@ -14,7 +14,7 @@ export function useProviderKeySettings() {
     const [statuses, setStatuses] = useState<Record<string, boolean>>({});
     const [loading, setLoading] = useState(false);
     const [saving, setSaving] = useState(false);
-    // 後端存檔後對受影響供應商的金鑰探測結果（env → "valid" | "invalid:<code>" | "cleared"）。
+    // 存檔後每把金鑰的試用結果：valid、invalid:<code>、cleared、pending_restart、unverified。
     const [lastProbe, setLastProbe] = useState<Record<string, string> | null>(null);
 
     const fetchStatuses = useCallback(async () => {
@@ -37,8 +37,8 @@ export function useProviderKeySettings() {
         }
     }, []);
 
-    // 'rejected'：值寫不進 .env（422）
-    const saveKeys = useCallback(async (entries: Record<string, string>): Promise<boolean | 'rejected'> => {
+    // 'rejected'：值寫不進 .env（422）；其他字串是要給人看的原因
+    const saveKeys = useCallback(async (entries: Record<string, string>): Promise<boolean | string> => {
         // 只送有輸入（非空）的鍵——空輸入＝不變更、不覆寫既有金鑰。
         const settings: Record<string, string> = {};
         for (const [env, val] of Object.entries(entries)) {
@@ -60,7 +60,7 @@ export function useProviderKeySettings() {
                 await fetchStatuses();
                 return true;
             }
-            return res.status === 422 ? 'rejected' : false;
+            return res.status === 422 ? 'rejected' : await getConfigProblem(res) ?? false;
         } catch (err) {
             logSSOTError(err, 'useProviderKeySettings:save');
             return false;

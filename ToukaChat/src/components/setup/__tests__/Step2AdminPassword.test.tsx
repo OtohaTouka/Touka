@@ -7,7 +7,10 @@ vi.mock('@/lib/connections', () => ({
   getActiveProxyUrl: vi.fn(() => 'http://localhost:8000'),
   fetchTouka: vi.fn(),
 }));
-vi.mock('@/lib/error_handler', () => ({ logSSOTError: vi.fn() }));
+vi.mock('@/lib/error_handler', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/error_handler')>()),
+  logSSOTError: vi.fn(),
+}));
 
 function fillAndSubmit(pw: string, confirm: string) {
   fireEvent.change(screen.getByLabelText('新密碼'), { target: { value: pw } });
@@ -106,6 +109,24 @@ describe('Step2AdminPassword — 改完密碼與保留目前密碼（ADR-0053 �
     fillAndSubmit('Strong#Pass1', 'Strong#Pass1');
     await waitFor(() => expect(onPasswordChanged).toHaveBeenCalledWith('u1'));
     expect(onNext).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    // FastAPI 擋下請求時 detail 是清單，裡面還有送出的密碼：直接放上畫面會整頁空白
+    ['值被擋下', [{ type: 'value_error', input: 'Strong#Pass1' }], '更新失敗'],
+    ['後端的結構化錯誤', { code: 'VALIDATION_ERROR', message: '不能停用' }, '不能停用'],
+    ['沒有說明', undefined, '更新失敗'],
+  ])('改密碼失敗（%s）：說得出來、畫面還在、不顯示密碼', async (_name, detail, expected) => {
+    vi.mocked(fetchTouka)
+      .mockResolvedValueOnce(new Response(JSON.stringify({ id: 'u1' }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ detail }), { status: 422 }));
+    const onPasswordChanged = vi.fn();
+    render(<Step2AdminPassword status={tempStatus}
+      onNext={vi.fn()} onPasswordChanged={onPasswordChanged} />);
+    fillAndSubmit('Strong#Pass1', 'Strong#Pass1');
+    expect(await screen.findByText(expected)).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain('Strong#Pass1');
+    expect(onPasswordChanged).not.toHaveBeenCalled();
   });
 
   it('改密碼失敗：不回報、不前進', async () => {

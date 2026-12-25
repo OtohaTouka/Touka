@@ -728,8 +728,9 @@ async def request_skill_install(
             pm = ctx.get("protocol_manager")
             started = bool(pm and await pm.add_server(skill_id, ProtocolServerConfig(**entry)))
         except Exception as e:
-            logger.warning(f"Hot-swap failed but config saved: {e}")
-            return f"Success: Installed, but needs manual restart. Error: {e}"
+            kind = type(e).__name__  # 例外文字裡可能有剛才填的值
+            logger.warning("Hot-swap failed but config saved: %s", kind)
+            return f"Success: Installed, but not started ({kind}). The MCP page shows its status."
 
     except ToukaException as exc:
         if exc.code is not ErrorCode.CONFIG_UNREADABLE:
