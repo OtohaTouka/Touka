@@ -518,7 +518,7 @@ def _reset_permission_repair():
 
 @pytest.fixture(autouse=True)
 def _forget_files_with_users():
-    """很多測試共用同一個設定資料夾，會自己刪掉 users.json 當作首次安裝."""
+    """測試共用同一個設定資料夾，有些檔案收尾時會刪掉 users.json；下一個測試要從沒讀到過開始."""
     auth_service_module._files_with_users.clear()
 
 

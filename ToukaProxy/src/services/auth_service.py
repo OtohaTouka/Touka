@@ -459,7 +459,9 @@ class AuthService:
             data = json.loads(content)
             users = [User(**u) for u in data.get("users", [])]
         except Exception:
-            logger.exception("Failed to read users.json — file may be corrupted")
+            logger.exception(
+                "users.json is missing or unreadable; if you deleted it on purpose, restart Touka"
+            )
             raise ToukaException(ErrorCode.PERSISTENCE_ERROR) from None
         if users:
             _files_with_users.add(self.users_file_path)

@@ -333,6 +333,7 @@ Guard #23 以 HIGH／CRITICAL 為阻擋門檻；moderate／low 隨上游相容�
 | 續期（重新整理網頁）和同一個來源的所有人共用次數，家用 Docker 全部的人算同一個來源，別人就能讓你回到登入頁 | 🟡 Medium | 照登入的那一處算，15 分鐘 100 次；沒帶續期卡或卡是壞的不計次。已經作廢的續期卡一直送來（續期或登出），也不再每次重寫使用者檔。`tests/unit/test_login_limits_security.py` |
 | 前面有網頁代理的雲端部署，所有人都算成代理那一個來源 | 🟡 Medium | `CLOUD_MODE` 開著、連進來的是私網或本機，而且代理寫的兩個標頭一致時，才照標頭的位址算（`utils/client_source.py`）。`tests/unit/test_client_source.py`、`tests/unit/test_login_limits_security.py` |
 | 登入的快慢看得出某個信箱有沒有帳號；次數表會留下只問過一次的來源，越長越大 | 🔵 Low | 沒有這個信箱也算一次同樣的雜湊；計數器每個時間窗整張表清一次。`tests/unit/test_login_limits_security.py`、`tests/unit/test_rate_limiter.py` |
+| 設定資料夾從 Windows 掛進容器時（Docker Desktop），換帳號檔的那一瞬間檔案會看成不在，被當成還沒有任何帳號：已登入的請求被拒絕，首次安裝用的本機放行也短暫成立。後者只有 12/25 起的 `dev` 平常會碰到；發布過的版本只有還原備份時才可能 | 🟡 Medium | 讀和換檔錯開（`auth_service._users_swap_lock`）；Proxy 讀到過帳號之後，檔案不在是錯誤，不是首次安裝（`_files_with_users`）。`tests/unit/test_auth_service_data_resilience.py`、`tests/unit/test_ldh_first_run_gate.py` |
 
 驗密碼的那一下別的事照樣在發生，所以驗完會重讀一次帳號：被停權、刪除、登出、換了密碼或降級就停下；改密碼不會蓋掉管理員剛做的重設；重置與刪除靈魂會再看一次有沒有正在還原。殘餘見下方[登入與重打密碼的次數](#登入與重打密碼的次數2026-12-25adr-0380)。
 
