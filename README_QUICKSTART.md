@@ -241,6 +241,6 @@ GHCR 安裝升級時，`proxy-config` volume 裡的設定檔不會跟著映像�
 - [ToukaHeartbeat](ToukaHeartbeat/README.md)：排程服務。
 - [ToukaChat](ToukaChat/README.md)：Web UI。
 - [ToukaIDE](ToukaIDE/README.md)：VS Code 擴充，不是 runtime image。
-- [ToukaLocal](ToukaLocal/README.md)：裝在使用者電腦上的小幫手，讓靈魂經固定動作碰你開放的資料夾（只有 Windows）。安裝用一行指令，只從 GitHub 官方頁面複製：<https://github.com/OtohaTouka/Touka/blob/main/ToukaLocal/README.md>（本機的副本代理人改得到）；Touka 升級時如果協議改版，照同一頁重新安裝。2026-11-16 起搬移與刪除照 Touka 的模式核准，要重新產生配對碼才生效。
+- [ToukaLocal](ToukaLocal/README.md)：裝在使用者電腦上的小幫手，讓靈魂經固定動作碰你開放的資料夾（只有 Windows）；0.18.0 起，你開了租約之後，也能在你指定的資料夾裡跑程式（在隔離環境裡）。安裝用一行指令，只從 GitHub 官方頁面複製：<https://github.com/OtohaTouka/Touka/blob/main/ToukaLocal/README.md>（本機的副本代理人改得到）；以後要更新時，先更新 Touka，再到小幫手主視窗按「檢查更新」；0.9.0 和更早的沒有這個按鈕，照同一頁重新安裝。2026-11-16 起搬移與刪除可以照 Touka 的模式核准：要重新產生配對碼，並在小幫手勾「照 Touka 的模式核准」。
 
 參考：[Compose up](https://docs.docker.com/reference/cli/docker/compose/up/)、[env_file 與版本前提](https://docs.docker.com/compose/how-tos/environment-variables/set-environment-variables/)。
