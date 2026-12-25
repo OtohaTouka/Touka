@@ -13,6 +13,7 @@ import json
 import logging
 import sqlite3
 import uuid
+import weakref
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -127,11 +128,43 @@ def _refuse_during_restore() -> None:
         raise ToukaException(ErrorCode.SYSTEM_RESTORE_IN_PROGRESS)
 
 
+class ReleasingConnection(sqlite3.Connection):
+    """關閉時把還沒讀完的查詢一起收掉，鎖才會馬上放開.
+
+    讀到一半被取消的那一輪（按停止）不會馬上從記憶體消失，它的例外還抓著查詢；sqlite 要等查詢
+    不見才真的關閉，這段時間誰都存不進去，多久不一定（要等 Python 回收）。
+    """
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        """記得開過、還在的查詢."""
+        super().__init__(*args, **kwargs)
+        self._cursors: weakref.WeakSet[sqlite3.Cursor] = weakref.WeakSet()
+
+    def cursor(self, *args: Any, **kwargs: Any) -> Any:
+        """開一個查詢，記下來."""
+        cursor = super().cursor(*args, **kwargs)
+        self._cursors.add(cursor)
+        return cursor
+
+    def execute(self, *args: Any) -> Any:
+        """原本的 ``execute`` 自己開查詢，不經過 ``cursor``，會漏記."""
+        return self.cursor().execute(*args)
+
+    def close(self) -> None:
+        """先收查詢，再關；再關一次也沒事."""
+        try:
+            for cursor in list(self._cursors):
+                cursor.close()
+            self._cursors.clear()
+        finally:
+            super().close()
+
+
 @asynccontextmanager
 async def get_async_db() -> AsyncIterator[aiosqlite.Connection]:
     """提供 aiosqlite 的非同步連線內容管理器。"""
     get_db_dir()
-    db = await aiosqlite.connect(str(get_db_path()))
+    db = await aiosqlite.connect(str(get_db_path()), factory=ReleasingConnection)
     db.row_factory = aiosqlite.Row
     try:
         yield db

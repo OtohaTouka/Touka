@@ -17,6 +17,7 @@ from src.protocols.mcp.oauth.outbound import (
     validate_oauth_endpoint,
 )
 from src.protocols.mcp.oauth.workload import models as workload_models
+from src.utils.async_db import ReleasingConnection
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -56,7 +57,9 @@ class WorkloadOAuthStore:
 
     @asynccontextmanager
     async def _connection(self) -> AsyncIterator[aiosqlite.Connection]:
-        db = await aiosqlite.connect(str(self._db_path), timeout=5.0)
+        db = await aiosqlite.connect(
+            str(self._db_path), timeout=5.0, factory=ReleasingConnection
+        )
         db.row_factory = aiosqlite.Row
         try:
             await db.execute("PRAGMA busy_timeout = 5000")
