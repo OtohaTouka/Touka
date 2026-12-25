@@ -241,6 +241,18 @@ async def test_the_same_text_in_two_chats_reads_back_the_listed_one(
         assert f"對話「title of {sid}」" in await search(message_ref=ref)
 
 
+async def test_the_same_text_said_twice_reads_back_the_listed_one(
+    conversation_db: ConversationDB,
+) -> None:
+    messages = tree(LONG, "short answer", LONG)
+    messages["messages"]["m2"]["timestamp"] = DAY + 3_600_000
+    await conversation_db.ui("chat", "", messages=messages)
+    shown = re.findall(r"\((2026\S+ \S+) .*\n.*?message_ref=(\w+)）", await search())
+    assert [when for when, _ in shown] == ["2026-05-13 01:00", "2026-05-13 00:00"]
+    for when, ref in shown:
+        assert f"({when} Asia/Taipei)" in await search(message_ref=ref)
+
+
 async def test_the_same_text_kept_under_another_role_is_its_own_message(
     conversation_db: ConversationDB,
 ) -> None:
@@ -355,10 +367,18 @@ async def test_a_message_that_stops_being_searchable_stops_being_readable(
 
     await hide(conversation_db)
 
-    assert ref not in await search(**arguments)
-    result = await search(message_ref=ref, **arguments)
-    _missing(result)
-    assert result == await search(message_ref=UNKNOWN_REF, **arguments)
+    listing = await search(**arguments)
+    unknown = await search(message_ref=UNKNOWN_REF, **arguments)
+    # A new id or role gives the hidden message a new ref: that one must not read it either.
+    renamed = [
+        conversation_ref("sns_chat", "m0", "user", LONG),
+        conversation_ref("chat", "m0", "system", LONG),
+    ]
+    for hidden in (ref, *renamed):
+        assert hidden not in listing
+        result = await search(message_ref=hidden, **arguments)
+        _missing(result)
+        assert result == unknown
     if hide is not _restore_backup:
         control = conversation_ref("control", "m0", "user", "control " + LONG)
         assert _text(await search(message_ref=control, **arguments)) == "control " + LONG
