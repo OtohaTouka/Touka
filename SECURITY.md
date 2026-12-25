@@ -243,7 +243,7 @@ Touka 的權限是以「使用者都互相信任」來設計的：擁有靈魂�
 這是經維護者核准的放寬（第二批 C1，第 290 項），不是弱點修復。只在終端指令、模式 Auto 或 YOLO、層級 `executor`、可放寬的一輪（網頁的那一輪、有人在場而且沒降級、請求者是人類、不是無痕；子代理、心跳、派工、SNS、VS Code 都不算：網頁串流上掛的時鐘必須就是這一輪的，和 ADR-0370 同一個判斷）、開關 `relaxations.readonly_commands` 開著時：
 
 - **Auto**：整條都只看不改的指令（`ls`、`cat`、`grep`、`head`、`wc`、`find` 等 20 個程式，不含 `git`；參數逐指令列名單）不送審查員。動態 shell 寫法一律不算（交審查員或只有人能核准，見下一節）；底線（`cat .env` 是 F2）最後照樣覆蓋，黑名單每一句各比一次（`pwd; cat customers.csv` 也比得到 `^cat` 開頭的規則）。Manual 與無痕照舊每條都跳卡。
-- **YOLO**：同一個判斷。整條都只看不改的串接（`cat a.py | head`、`cd sub && ls`）不升級，黑名單一樣逐句比；其他串接與嵌入（`cd x && npm test`、`$(...)`、反引號、`… | sh`）和以前一樣升級成要人核准（C5）。讓一般串接照跑的放寬移到之後的 PR（ADR-0371 決定 3）。
+- **YOLO**：同一個判斷。整條都只看不改的串接（`cat a.py | head`、`cd sub && ls`）不升級，黑名單一樣逐句比；其他串接與嵌入（`$(...)`、反引號、`… | sh`）和以前一樣升級成要人核准（C5）；2026-12-25 起，和一句一句分開下一樣的串接（`cd x && npm test`）另有一個放寬（ADR-0379，見下面「YOLO 的串接」那一節）。
 - **防護**：判斷是純函式（`utils/readonly_command.py`），寧可誤判成「不算」；原文有 `$`、反引號、重導向、括號、反斜線、`~`、`#`、`!`、換行就不算；路徑不出專案（不以 `/` 開頭、沒有 `..`、沒有磁碟代號）；沒加引號的萬用字元只有幾個程式可以有，展開後不能以 `-` 開頭；會執行程式、寫檔、跟連結、搜隱藏檔、永遠不結束的旗標都不在名單裡；去掉引號、接上 `cd` 過的資料夾、拆開旗標值之後再給底線看一次（總字數有上限，太長就不算），讀內容的程式點名隱藏檔、私鑰與帳密檔、放金鑰的資料夾，或萬用字元可能展開成這些的也不算（`cat .e"nv"`、`cd ToukaHeartbeat && cat ./conf*`、`cat users.jso?`、`cat .git/config`、`cd .git && rg x`、`cat id_rsa`、`cat id_rsa.bak`、`cat ToukaHeartbeat/config.json.bak`、`cat prod.env`、`cat id_rs?`、`cat certs/server.*` 都照舊送審；最後一段有萬用字元時只收程式碼與 `txt`、`log`、`csv` 的副檔名；`.env.<任何字>` 的樣式只比常見的幾個，盡力而為）；`rg -g`、`-t` 與 `grep --include` 只收程式碼的副檔名與類型（rg 連比對到的隱藏檔都搜；類型不收 `java`，它還包括 `*.properties`）；黏在短旗標後面的 `=` 不收（`rg -f=/etc/passwd`：rg 會拿掉 `=`）；一次最多 50 句。底線找指令時跳過保留字（`do rm -rf ~`、`then docker compose down` 也看得到，三種模式都是）。在場、開關由伺服器當下算，呼叫端帶不進來；降級後自動失效（專用空間層級變 `none`、自己的空間 `relaxable_turn` 變 False），清關時剛好降級的也收手。看板互審的驗證指令不套用。
 - **已知限制**：遞迴搜尋（`grep -rn foo .`）會讀到專案裡的 `.env`，`diff` 兩個資料夾也會比到隱藏檔（專案裡的 `.git/config`、私鑰也一樣：直接點名會送審，整個資料夾搜尋看得到），以前 Auto 有審查員看得到、現在沒有（Touka 自己的金鑰不在執行器裡）；`rg -g '*.py'`、`-t py` 也會搜同副檔名的隱藏檔（`.x.py`）；金鑰檔只認得名單上的名字，與名字原樣留著的備份（`users.json.bak`、`old_id_rsa`）；備份字樣寫在副檔名前面的（`users.bak.json`）、前面直接接字母或數字的（`oldusers.json`、`myid_rsa`）、叫別的名字的（`deploy_key`、`token.txt`）認不出來；只看不改的輸出照樣進模型（注入面和現在一樣）；專案裡的連結可以讀到執行器看得到的範圍；專案規則與授權清單只作用在審查員，管不到免審的指令（hook 照常）；`grep -P` 這類吃 CPU 的寫法靠時間上限擋；`sort` 輸入太大時會往執行器的暫存區寫中間檔，沒有容量上限，可能把執行器的磁碟空間用滿（專案裡的檔不變）；開關只有人類管理員能改（安全設定的「少按卡」，立刻生效），直接改 `autonomy.json` 要重開 touka-proxy；寫了 `true` 以外的值、這一段寫錯或設定檔讀不到一律當作關（ADR-0370 決定 11）。
 - **測試**：`tests/unit/test_readonly_command_security.py`（允許表、繞法表、底線優先）、`test_readonly_command_policy_security.py`、`test_readonly_command_execution_security.py`、`test_relaxation_switch_security.py`、`test_auth_mode_not_wider_security.py`（變寬的格子逐格列出）。
@@ -258,6 +258,16 @@ Touka 的權限是以「使用者都互相信任」來設計的：擁有靈魂�
 - **防護**：讀法是純函式（`utils/dynamic_shell.py`），字元與寫法是允許名單，讀不準就不放寬；會改變讀法的內建指令與 bash 自己給值的變數名逐一列出，CI 和真的 bash 核對有沒有漏；底線與黑名單直接拿來判，沒有第二份，拆句器與底線的判斷一行沒改。執行器與終端各判一次。長度、寫法數、總字數都有上限。
 - **已知限制**：底線在平常寫法裡看不到的，這裡也看不到，由審查員判：程式再啟動別的程式（`curl … | bash`、`tar --to-command=sh`）、改名與連結（`mv .git g`）、`cd` 之後的相對檔名、先把腳本寫進檔案再跑（和 `write` 再 `bash a.sh` 是同一條路）。連到專案外的連結由 Landlock 擋。讀法是程式對 bash 的理解，CI 用真的執行器與 bash 對照 300 條隨機指令，縮小差距但不能證明沒有差距。
 - **測試**：`tests/unit/test_dynamic_shell_security.py`（規則 P 的隨機核對、讀不懂的寫法、上限）、`test_dynamic_shell_policy_security.py`、`test_auth_mode_not_wider_security.py`（變寬的格子逐格列出）、`tests/integration/test_isolation_linux.py`（真的執行器與 bash）。
+
+### YOLO 的串接，和一句一句分開下一樣的直接跑（ADR-0379，經維護者核准的放寬）
+
+這是經維護者核准的放寬（第二批 C5，第 319 項），不是弱點修復。條件和「只看不改的指令免審」那一節相同，只有 YOLO、開關是 `relaxations.yolo_chains`（預設開）；離開許可期間不適用，子代理、心跳、派工、看板互審的驗證指令也不適用。少一個條件，判決就和放寬前一樣。
+
+- **規則**：一條串接，拆成一句一句分開下做的事一樣，而且每一句單獨下今天就會直接跑，才直接跑。沒有正面認出來的寫法一律照舊擋（升級成要人核准，網頁聊天裡等於不跑）。
+- **防護**：判斷是純函式（`utils/dynamic_shell.chain_forms`），讀法和動態 shell 那一節共用，認得的才算。句子之間只留下 `cd`，之後的每一句接上每個可能停在的資料夾再判；每一句的原文、去掉引號與接上資料夾的樣子，加上整條，都直接拿底線 F1–F8 與黑名單來判，沒有第二份，底線一個字沒改。`|` 後面只能是不會跑、也不會刪它讀到的東西的程式（只看不改的名單、幾個固定的小程式、`tee` 寫進專案），那一句裡不能有變數；任何一句直接寫出 `/proc`、`/dev/fd`、`/dev/stdin`、`/dev/stdout`、`/dev/stderr`，或從 `/` 開始或往上走、有萬用字元的路徑可能走到它們，都不收（同一條裡還在跑的句子，別句拿得到它的資料；只認得直接寫出來的完整路徑）。只有賦值或 `export` 的句子、`source`、`if`、`for`、`while`、heredoc、`$(…)`、反引號、`( … )`、`ln` 都不收。長度、寫法數、總字數都有上限。條件與開關由伺服器在執行當下算，請求與模型的參數帶不進來。
+- **順帶放寬的一種**：上面那些 `|` 後面能用的程式，引號裡的 `|`、`;` 當成文字，單獨下也適用（例如 `grep -E "(passed|failed)" out.log`，原本會被誤擋）。
+- **已知限制**：一次呼叫就能先下載一個檔案、再執行它（每一句分開下本來就直接跑，少的是中間那一步）；在不在場與開關只在一整條開始時看一次，你離開之後，已經開始的那一行會把後面做完（停止鍵與時間上限照舊管整條：一般指令最長 10 分鐘，放在背景跑的最長 8 小時，ADR-0363）；稽核一整條記一次、只記第一個程式名；使用者自己的 hook 看到的是整條字串，只比開頭的規則比不到後面的句子；使用者自己的黑名單逐句比，但換了資料夾之後，只比開頭的規則可能比不到（單獨下、用別的寫法換資料夾，今天也一樣）；底線在單獨下時看不到的，這裡也看不到，要補就補底線，兩邊一起變嚴。以前關掉「只看不改的指令直接跑」的人，要連這個開關一起關，YOLO 才會和更新前一樣。
+- **測試**：`tests/unit/test_yolo_chains_security.py`（要跑的、照舊擋的、逐一拿掉條件、固定種子的隨機比對、時間）、`test_readonly_command_execution_security.py`（走到終端）、`test_auth_mode_not_wider_security.py`（變寬的格子逐格列出）、`tests/integration/test_isolation_linux.py`（真的執行器，只在 Linux CI 跑）。
 
 ### 代理人指令隔離的其他已知限制
 
@@ -998,7 +1008,7 @@ dep1 順帶修好一個既有錯誤：被隔離的 MCP 工具（標頭政策）�
 | **C2** | `ToukaProxy/src/services/auth_service.py` | 預設管理員密碼 | 🔴 Critical | 將 `"admin_password_change_me"` 改為 `secrets.token_urlsafe(16)` 隨機生成 |
 | **C3** | `ToukaProxy/src/routers/proxy.py` | Header 注入身份繞過 | 🔴 Critical | 移除 `X-Agent-ID` Header fallback；未驗證請求固定為 `agent_id="Guest"` |
 | **C4** | `ToukaProxy/src/routers/editor.py` | 路徑穿越（Path Traversal） | 🔴 Critical | 將 `startswith()` 字串比對改為 `Path.is_relative_to()` 正確邊界檢查 |
-| **C5** | `ToukaProxy/src/tools/terminal.py` | Shell 指令注入 | 🔴 Critical | 偵測鏈式 metachar（`; \| && $(...)`）；SafeAuto 下自動升級為 CONFIRM。2026-12-22（ADR-0371）：執行器裡、可放寬的一輪，整條都只看不改的串接不再升級，其他照舊 |
+| **C5** | `ToukaProxy/src/tools/terminal.py` | Shell 指令注入 | 🔴 Critical | 偵測鏈式 metachar（`; \| && $(...)`）；SafeAuto 下自動升級為 CONFIRM。2026-12-22（ADR-0371）：執行器裡、可放寬的一輪，整條都只看不改的串接不再升級，其他照舊。2026-12-25（ADR-0379）：同樣的條件下，和一句一句分開下一樣的串接也不再升級，認不得的寫法照舊 |
 | **C6** | `ToukaProxy/src/tools/builtin/evolution.py` | 演化沙箱程式碼注入 | 🔴 Critical | 提取 `_build_jail_code()`；`tool_name` 改用 `json.dumps()` 轉義 |
 | **C7** | `ToukaProxy/src/services/sns_gateway.py` | Webhook 無驗簽框架 | 🔴 Critical | 新增 `SNSIncomingEvent.is_verified` 欄位與 `_warn_if_unverified()` 警告。2026-11-19（ADR-0324）：Discord（gateway）與 Telegram（long polling）是用 bot token 建立、平台驗證過的連線，建事件時標 `is_verified=True`；測試要求每個 `SNSIncomingEvent(...)` 字面寫出 `is_verified=`。之後加 webhook 型 adapter 必須驗簽才可設 True |
 | **C8** | `ToukaProxy/src/routers/terminal.py` | 終端機審核端點無驗證 | 🔴 Critical | `approve` / `reject` 端點加入 `Depends(get_verified_identity)` 與角色檢查（2026-11-24 收緊成只收人類管理員本人，見外部審查第 12 項） |
@@ -1370,7 +1380,7 @@ ADR-0239 唯讀盤點找到的子程序缺口。每項先有失敗測試，回�
 > - Auto 的新標準（ADR-0356）讓代理人在專用空間的專案裡執行自己寫的程式而不問人：包在腳本、`make`、`npm run` 裡的刪除、推送與外送，審查員和底線都看不到；網路只擋 Touka 自己的埠。插話、回答提問說的限制，審查員在之後的輪次看不到：要一直有效請寫成一則訊息或放進專案規則。覺得太鬆可以把那段對話切回 Manual，從下一則訊息起生效；要立刻停請按停止。
 > - 「這一輪那則是你說的」只看伺服器在你送出那一刻寫下的紀錄（ADR-0357）：別人在你的對話裡加的訊息、改過的字、把你很久以前的話搬到最後當成這一輪說的、說完之後換了專案或資料夾、還原前的紀錄都不算，審查用平常的標準。擋不住的：拿得到你的登入憑證、照網頁格式送的程式；直接換掉資料庫檔或整個資料夾、退回沒有這個功能的版本再還原。
 > - 授權清單（ADR-0357）：審查員能把專案主人說過的「以後這類不用問」記成長期授權，之後對得上的動作比較容易放行。只有審查員能記，依據只認主人親口送出的原話（伺服器存的那份；整則都是程式碼或引文、或有看不見字元的訊息不行；夾在自己的話中間的程式碼、引文與直接貼上的文字只靠審查員判斷）：這一輪那則，或代理人用 `cite_owner_message` 指出的、同一段對話較早的話。代理人只能指出是哪一則，給審查員看的是伺服器存的全文；它可以挑對自己有利的舊話，所以看不到全文的（太長、夾附件）、比最近一次取消還早的、當過依據的都不算；那之後主人插過話、回答過提問、拒絕過核准卡、從編輯器擴充說過話，或對話被動過（後來的話被拿掉、改掉、對調，夾了別人的話）的，也不算；其餘由審查員看後面的話有沒有收回；代理人碰不到清單；清單不會自己放行，底線與專案規則照舊蓋過它。審查員是模型，可能把一次性的話記成長期的、或把範圍寫寬：每次記下聊天裡都有提示，不對就刪。允許一個指令等於信任它會跑到的腳本內容。在對話裡說「不要了」只是盡力，要確定請在側欄刪；刪掉之後，同一段對話裡用平常標準審的動作也會跟審查員說有授權收回了，照不照做靠審查員判斷，要當場擋住就按停止。只有專案主人與人類管理員看得到清單、刪得掉，沒有新增或修改的端點。刪掉的一筆留下撤銷紀錄，同一句話不能再建回來；換資料夾、刪專案、還原之後全部不算。
-> - 上方舊表 C5、DA24、R2 記的是當時的等級名稱：C5 的串接升級（ALLOW→CONFIRM）現在只在 YOLO 碰得到（執行器裡、可放寬的一輪，整條只看不改的不升級，ADR-0371）；Auto 的終端照舊送審查員（例外是同條件下整條只看不改的指令）、動態 shell 寫法只有人能核准（例外是同條件下，或照離開許可跑的那一條，看得懂的改交審查員，ADR-0375、0374）；DA24 看不懂的值現在退回 Manual；R2 的「強制 SafeAuto」現在是 Auto。
+> - 上方舊表 C5、DA24、R2 記的是當時的等級名稱：C5 的串接升級（ALLOW→CONFIRM）現在只在 YOLO 碰得到（執行器裡、可放寬的一輪，整條只看不改的，與和一句一句分開下一樣的不升級，ADR-0371、0379）；Auto 的終端照舊送審查員（例外是同條件下整條只看不改的指令）、動態 shell 寫法只有人能核准（例外是同條件下，或照離開許可跑的那一條，看得懂的改交審查員，ADR-0375、0374）；DA24 看不懂的值現在退回 Manual；R2 的「強制 SafeAuto」現在是 Auto。
 >
 > 詳見 ADR-0246。
 

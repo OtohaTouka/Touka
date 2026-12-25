@@ -12,7 +12,7 @@ import type { AutonomyConfig } from '@/lib/types';
 import en from '@/locales/en/translation.json';
 import zhTW from '@/locales/zh-TW/translation.json';
 
-const KEYS = ['card_waits_for_owner', 'readonly_commands', 'dynamic_shell_review'] as const;
+const KEYS = ['card_waits_for_owner', 'readonly_commands', 'dynamic_shell_review', 'yolo_chains'] as const;
 const ALL_ON = Object.fromEntries(KEYS.map(key => [key, true]));
 const BASE = { quota: { daily_max: 7 }, relaxations: ALL_ON } as unknown as AutonomyConfig;
 
@@ -39,6 +39,13 @@ describe('RelaxationSwitches', () => {
     for (const key of KEYS) {
       expect(zhTW.settings.relaxations[`${key}_help`]).toMatch(/^關掉後/);
       expect(en.settings.relaxations[`${key}_help`]).toMatch(/^Turned off/);
+    }
+  });
+
+  it('the read-only switch and the YOLO switch point to each other by name', () => {
+    for (const { settings: { relaxations } } of [zhTW, en]) {
+      expect(relaxations.readonly_commands_help).toContain(relaxations.yolo_chains);
+      expect(relaxations.yolo_chains_help).toContain(relaxations.readonly_commands);
     }
   });
 

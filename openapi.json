@@ -34937,6 +34937,11 @@
             "type": "boolean",
             "title": "Dynamic Shell Review",
             "default": true
+          },
+          "yolo_chains": {
+            "type": "boolean",
+            "title": "Yolo Chains",
+            "default": true
           }
         },
         "additionalProperties": false,

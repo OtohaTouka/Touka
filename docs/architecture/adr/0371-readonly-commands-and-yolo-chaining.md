@@ -5,6 +5,7 @@
 - 決策者：維護者（第二批計畫第 6 版，第 290 項「全部照建議」；一頁計畫第 4 題甲、第 6 題甲）
 - 修訂：[ADR-0246](0246-model-layer-stage-2b-2c.md) 決定 3 與決策表、[ADR-0272](0272-iso-c2-agent-command-isolation-and-executor.md)（「有隔離不放寬任何規則」的例外）、[ADR-0089](0089-read-only-tool-auto-allow.md)（回歸鎖不變，只加註記）、[ADR-0316](0316-keep-harness-blocks-and-state-approval-mode.md)（Auto 的說法）、[ADR-0355](0355-approval-card-stats.md)（統計多一種列）
 - 2026-12-23 由 [ADR-0375](0375-dynamic-shell-to-reviewer.md) 修訂（第二批 C2）：規則 0 照舊讓動態 shell 不算只看不改；其中看得懂的改交審查員，不再一律只有人能核准（見文末）
+- 2026-12-25 由 [ADR-0379](0379-yolo-chains-same-as-one-by-one.md) 修訂（第二批 C5）：決定 3 移到之後的 PR 的「YOLO 的一般串接」做好了，只有和一句一句分開下一樣的才直接跑（見文末）
 - 影響範圍：ToukaProxy 新 `utils/shell_parse.py`（從 `hard_floor` 搬來的拆句器）、新 `utils/readonly_command.py`；`utils/presence.py`（`relaxable_turn`、`RELAXABLE_TURN`）、`services/parent_turn.py`（`on_web_stream`，和 C4 共用）、`models/safety.py`（`attended_executor_relaxation`、`_readonly_command`、`check_statements`）、`utils/hard_floor.py`（`may_match_secret`、`classify_shell_paths`；底線找指令開頭時多跳過保留字與 `exec -a`、`env -a` 的值，兩種都排在原本要試的之後，所以只會多擋）、`services/permission_service.py`（`relaxation`、`RELAXATION_KEYS`）、`tools/terminal.py`、`services/tool_executor.py`、`models/autonomy.py`（`RelaxationsConfig` 加一欄）・`config/autonomy.json.example`（開關）、`utils/review_codes.py`・`approval_stats_rows.py`・`services/approval_stats.py`・`models/approval_stats.py`（統計）、`services/prompt_blocks.py`・`middleware/layers/tool.py`（說明文字）；ToukaChat `ApprovalStats.tsx`・`RelaxationSwitches.tsx`（加一列）・`useSecuritySettings.ts`（存檔只送有改的與關著的開關）・四句說明（決定 10）
 
 ## 背景
@@ -31,7 +32,7 @@
    - **再看一次底線**：底線 F1～F7 看的是原文，看不到引號接起來的檔名（`cat .e"nv"`）、黏在短旗標上的值（`grep -f.env x`）與 `cd` 之後的相對路徑（`cd ToukaHeartbeat && cat config.json`）。這裡把去掉引號、接上 `cd` 過的資料夾、拆開旗標值之後的字再給底線看一次，命中就不算只看不改、照舊送審。`cd` 不一定成功，每一種組合都看；超過 3 個 `cd`，或各種組合加起來超過 40,000 字就不算（判斷在事件迴圈裡同步跑，太長會卡住整個伺服器）。這裡不看 F8：程式名單沒有 `git`，原文那次已經看過。
    - **讀內容的程式另外不收這幾種路徑**（`_needs_review`；帶路徑的旗標值也看）：隱藏檔與隱藏資料夾（`.env.local`、`.git/config`、`.npmrc`；`cat .gitignore` 也因此照舊送審）、私鑰與帳密檔名（`id_rsa`、`*.key`，名單和 git 工具同一份）、檔名裡含有這些或 Touka 密碼檔名的備份與改名（`id_rsa.bak`、`old_id_rsa`、`server.key.old`、`users.json.bak`；`id_rsa.pub` 也因此送審；要看上層資料夾才認得的兩個也算：`ToukaHeartbeat/config.json.bak`、`local_bridge/pairing.json.old`）、名稱後面接 `.env` 的（`prod.env`、`prod.env.local`）、主機的 SSH 金鑰（`ssh_host_*`）、放金鑰的資料夾（`diff config.json ToukaHeartbeat`），以及可能展開成這些的萬用字元（`cat users.jso?`、`head -- *`）：最後一段有萬用字元時，副檔名只收 `SOURCE_KINDS` 加 `txt`、`log`、`csv`（`*.py`、`src/*.md`），所以 `cat id_rs?`、`cat certs/server.ke?`、`cat s*`、`cat README*`、`cat *.bak`、`cat *.yaml` 都送審。沒給路徑就當作讀現在的資料夾：`rg`、`grep -r` 預設搜那裡，所以 `cd .git && rg x` 照舊送審，`cd sub && rg x` 免審；讀標準輸入的也照這樣算，不逐程式列（`cd .github && ls | grep x` 因此也送審）。空的一段與 `.` 不算一段，所以 `cat Touka*/./config.json`、`cat Touka*//config.json` 也擋得住。`.env.<任何字>` 列不完，樣式只拿常見的幾個比，是盡力而為。`ls du stat echo find cd pwd` 只列檔名與大小，不看這一項。備份字樣寫在副檔名前面的（`users.bak.json`、`users_backup.json`）、字母直接黏在後面的（`server.keybak`）、前面直接接字母或數字的（`oldusers.json`、`myid_rsa`）認不出來，會免審；公開的範本與檔名像金鑰的原始碼（`docker.env.example`、`tests/test_id_rsa.py`）反而會送審，寧可偏嚴。
    - **挑檔案的旗標**：`rg -g`／`--glob`／`--iglob`、`-t`／`--type` 與 `grep --include` 只收 `SOURCE_KINDS` 裡的程式碼副檔名（`*.py`）與類型（`py`），其他樣式一律送審。類型不收 `java`：rg 的一個類型是一組樣式，java 還包括 `*.properties`（設定檔）；`-g '*.java'` 照收。rg 連比對到的隱藏檔與隱藏資料夾都搜：`-g '*rc'` 讀得到 `.npmrc`，`-t sh`、`-t all` 讀得到 `.bashrc`。
-3. **C5（YOLO 的一般串接照跑）移到之後的 PR**：這個 PR 原本也讓 YOLO 在執行器裡照跑一般的串接（`cd x && npm test`），做法是列出「看不出要跑什麼」的寫法、其他都放行。審查連續幾輪都再找到這份清單漏掉的寫法，十多種藏得住指令的串接會直接跑，所以先拿掉。整條只看不改的串接以外，YOLO 的串接和這個 PR 之前完全一樣：照舊升級成要人核准。
+3. **C5（YOLO 的一般串接照跑）移到之後的 PR**（2026-12-25 已做，[ADR-0379](0379-yolo-chains-same-as-one-by-one.md)）：這個 PR 原本也讓 YOLO 在執行器裡照跑一般的串接（`cd x && npm test`），做法是列出「看不出要跑什麼」的寫法、其他都放行。審查連續幾輪都再找到這份清單漏掉的寫法，十多種藏得住指令的串接會直接跑，所以先拿掉。整條只看不改的串接以外，YOLO 的串接和這個 PR 之前完全一樣：照舊升級成要人核准。
    - 新版在 C2 之後另開 PR，**原則反過來：完全認得的寫法才跑**（每一句的指令字、參數與連接方式都認得），認不得的一律照舊要人按。漏列只會多問一次，不會多放行。
 4. **底線與黑名單最後覆蓋**：`cat .env` 照樣是 F2、`ls && git push` 照樣是 F8、`ls; rm -rf /` 照樣被擋。底線自己會拆句，每一句都判；原本 F1～F7 看不到保留字後面的指令（`for i in 1; do rm -rf ~; done`、`if true; then docker compose down; fi`），現在底線找指令時也看保留字後面，三種模式都適用；保留字開頭的那一份仍然留著，`for i in 1; do env -C ~ pwd | xargs rm -rf; done` 要刪的資料夾只有那一份看得到。黑名單原本只拿規則比整串一次，`^cat\s+…` 這種規則只比得到第一句；免審的指令沒有審查員看，所以政策層把每一句（去引號）再各比一次，命中就 DENY（`SafetyRules.check_statements`）。其他指令不多比，和原本一樣。
 5. **伺服器算、呼叫端帶不進來**：`RELAXABLE_TURN` 與開關由執行器（政策 environment）與終端（`relaxation` 參數）各自當下算；`get_execution_strategy` 只收 `RELAXATION_KEYS` 裡的鍵，帶不進模式、層級或子代理的鍵；沒給這次執行的隔離層級時不放寬（退回的代理人層級不算）。**終端只傳這幾個鍵**（[ADR-0375](0375-dynamic-shell-to-reviewer.md) 起多一個開關）：終端那次分類沒有窄開關的鍵，傳子代理的鍵會讓窄開關打開的子代理每條指令都變成 DENY。
@@ -54,7 +55,7 @@
 - 專案規則（禁令 70）與授權清單（ADR-0357）只作用在審查員，管不到免審的指令；PreToolUse hook 照常可以擋，也可以要人確認。
 - VS Code、沒有串流的請求、非人類請求者不套用。
 - **金鑰檔只認得名單上的名字**：叫別的名字的（`deploy_key`、`token.txt`、`credentials.json`）、名字直接黏在別的字後面的（`myid_rsa`）、連資料夾一起改名的（`ToukaHeartbeat.bak/config.json`），和 `*.txt` 剛好比到的 `id_rsa.txt`，`cat` 照樣免審。名字列不完；不想給靈魂看到的金鑰不要放進專案。
-- YOLO 其他的串接與嵌入照舊走舊通道，網頁聊天裡等於被擋、不跳聊天卡（舊候選：有人在場時改跳聊天卡）。
+- YOLO 其他的串接與嵌入照舊走舊通道，網頁聊天裡等於被擋、不跳聊天卡（舊候選：有人在場時改跳聊天卡）。（2026-12-25 起，和一句一句分開下一樣的串接直接跑，[ADR-0379](0379-yolo-chains-same-as-one-by-one.md)；其他照舊。）
 
 ## 已知限制
 
@@ -65,3 +66,10 @@
 ## 2026-12-23 修訂（[ADR-0375](0375-dynamic-shell-to-reviewer.md)）
 
 - 規則 0 不變：動態 shell 一律不算只看不改，不會免審。執行器裡、可放寬的一輪、開關 `relaxations.dynamic_shell_review` 開著時，看得懂的由只有人能核准改成交審查員；兩個開關互不影響。隔離層級「不放寬規則」的例外因此多一項。
+
+## 2026-12-25 修訂（[ADR-0379](0379-yolo-chains-same-as-one-by-one.md)）
+
+- 決定 3：YOLO 的一般串接，拆成一句一句分開下做的事一樣、而且每一句單獨下今天就會直接跑的，現在直接跑。原則就是決定 3 寫的「完全認得的寫法才跑」；認不得的照舊被擋。
+- 決定 8：多一個自己的開關 `relaxations.yolo_chains`，預設開。兩個開關各管各的：只關「只看不改的指令直接跑」時，YOLO 裡整條只看不改的串接照新的規則還是會跑，所以以前關掉過它的人，要連新的開關一起關才會和更新前一樣；設定頁的說明已寫明。
+- 決定 10：YOLO 的說法改了，新開關開著、有人在場的網頁那一輪，說明寫哪些串接會直接跑、其他的怎麼拆。
+- 只看不改的名單沒有改，多一個地方用它：新規則裡 `|` 後面能放的程式。

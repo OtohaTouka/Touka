@@ -86,6 +86,7 @@ class RelaxationsConfig(BaseModel):
     card_waits_for_owner: bool = True  # C4：有人在場的網頁那一輪，卡片等到你回來
     readonly_commands: bool = True  # C1：只看不改的指令直接跑（ADR-0371）
     dynamic_shell_review: bool = True  # C2：看得懂的動態 shell 在 Auto 改交審查員（ADR-0375）
+    yolo_chains: bool = True  # C5：等於一句一句下的串接在 YOLO 直接跑（ADR-0379）
 
     @field_validator("*", mode="before")
     @classmethod

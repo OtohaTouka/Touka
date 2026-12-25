@@ -243,7 +243,7 @@ def test_classify_command_agrees(command: str):
 
 @pytest.mark.usefixtures("example_policy")
 def test_yolo_heredocs_and_substitutions_still_escalate():
-    """只改 Auto：YOLO 的串接與嵌入照舊由 C5 升級（ADR-0371）。"""
+    """只改 Auto：這個開關不碰 YOLO 的串接與嵌入（那邊另有開關，ADR-0379）。"""
     on = {READONLY_COMMANDS: True}
     assert _classify(TRIAL_3, "YOLO", **on) == "CONFIRM"
     assert _classify("true; echo $(id)", "YOLO", **on) == "CONFIRM"

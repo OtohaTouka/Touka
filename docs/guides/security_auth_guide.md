@@ -96,7 +96,7 @@ ABAC／HITL 即時決策。`auth_level` 不儲存在 `permissions.json`：
 | :--- | :--- | :--- |
 | **Manual** | 人工確認 | 唯讀類工具直接放行，其餘工具與指令都要使用者確認 (`CONFIRM`)。 |
 | **Auto** | 審查員把關 | 唯讀與 safe 類放行；終端與高風險工具先交審查員（`REVIEW`；例外：執行器裡、有人在場的網頁那一輪，整條只看不改的指令直接跑，ADR-0371），轉人或失敗時問人，無人在場拒絕；F5、F6 與動態 shell 寫法只有人能核准（執行器裡、有人在場的網頁那一輪，看得懂的動態 shell 改交審查員，ADR-0375）。主人離開前開了離開許可時，許可的專案裡、執行器中的終端指令在主人不在時也逐條交審查員，放行才跑，看得懂的動態 shell 也算（ADR-0374）。 |
-| **YOLO** | 全自動執行 | 除核心黑名單 (`critical_blacklist`) 與底線外，其餘操作皆自動執行。 |
+| **YOLO** | 全自動執行 | 除核心黑名單 (`critical_blacklist`) 與底線外，其餘操作皆自動執行。用 `;`、`&&`、`\|` 這類串在一起的終端指令不自動跑；例外：執行器裡、有人在場的網頁那一輪，整條只看不改的（ADR-0371），以及和一句一句分開下一樣的（ADR-0379）直接跑。 |
 
 三種模式都受程式常數底線約束：刪改 Touka 資料、讀金鑰、改權限設定、改原始碼、系統破壞（F1–F4、F7），以及終端裡的推送、開 PR 與改 git 紀錄、分支或設定（F8，ADR-0341）只有人能核准（`HUMAN_ONLY`），設定檔關不掉（禁令 64，ADR-0246）。舊值讀取時對照：`ReadOnly`、`SafeAuto` 當 `Manual`，`FullYOLO` 當 `YOLO`。無痕對話一律 `Manual`。
 
@@ -140,7 +140,7 @@ ABAC／HITL 即時決策。`auth_level` 不儲存在 `permissions.json`：
 |---------|---------|------|
 | [`utils/csrf_guard.py`](../../ToukaProxy/src/utils/csrf_guard.py) `verify_origin()` | M1 | 終端機審核端點的 CSRF Origin 標頭白名單驗證 |
 | [`utils/rate_limiter.py`](../../ToukaProxy/src/utils/rate_limiter.py) `RateLimiter` | H2 | `/auth/login` IP 滑動視窗速率限制 |
-| `tools/terminal.py` `_classify_command_strategy()` | C5 | Shell metachar 偵測；ALLOW 遇串接字元升級為 CONFIRM（三種模式下只在 YOLO 碰得到；執行器裡、可放寬的一輪，整條只看不改的串接不升級，ADR-0371） |
+| `tools/terminal.py` `_classify_command_strategy()` | C5 | Shell metachar 偵測；ALLOW 遇串接字元升級為 CONFIRM（三種模式下只在 YOLO 碰得到；執行器裡、可放寬的一輪，整條只看不改的，與和一句一句分開下一樣的串接不升級，ADR-0371、0379） |
 | `tools/builtin/evolution.py` `_build_jail_code()` | C6 | 演化沙箱動態程式碼用 `json.dumps()` 轉義 |
 | `services/sns_gateway.py` `_warn_if_unverified()` + `_guard_content_length()` | C7, M3 | SNS event 來源驗證 + 內容長度上限 |
 | `routers/mcp.py` `MCPServerItem.command` validator | M4 | MCP config 反序列化拒絕 shell 注入字元 |

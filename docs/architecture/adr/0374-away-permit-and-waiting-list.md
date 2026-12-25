@@ -3,6 +3,7 @@
 - 狀態：✅ 已實作（第二批：「等你回來」清單 D4a-1、離開許可 D4a-2、畫面 D4b；離開許可預設關）
 - 日期：2026-12-23
 - 2026-12-24 修訂（第二批 D4c）：許可期間，看得懂的動態 shell（寫進專案的 `>`、同一條指令設過的變數…）也交審查員，不再因為你不在就直接拒絕；修訂 [ADR-0375](0375-dynamic-shell-to-reviewer.md) 決定 2、[ADR-0246](0246-model-layer-stage-2b-2c.md) 事先核准的變寬第 6 項、[ADR-0272](0272-iso-c2-agent-command-isolation-and-executor.md)「有隔離不放寬任何規則」的例外（見文末）
+- 2026-12-25 由 [ADR-0379](0379-yolo-chains-same-as-one-by-one.md) 修訂（第二批 C5）：決定 30 的例外，你回來之後照 YOLO 的規則時，和一句一句分開下一樣的串接也直接跑；許可期間不變
 - 決策者：維護者（第二批計畫第 6 版，第 290 項「全部照建議」）
 - 修訂：[ADR-0366](0366-presence-lapse.md)（「降級後沒跳卡就被拒的看不到」改成記進清單；降級後的例外：離開許可）、[ADR-0370](0370-card-waits-for-owner.md)（收回的卡記進清單；「我先離開」立一個旗標）、[ADR-0246](0246-model-layer-stage-2b-2c.md)（決定 8：沒人在場也送審的例外多一個）、[ADR-0333](0333-subagent-project-commands.md)（專用空間裡沒人在場能跑指令的不只子代理）、[ADR-0354](0354-review-breaker-per-turn-and-manual-task-list.md)（開許可算一次人核准）、[ADR-0372](0372-turn-limits-and-spend-cap.md)（花費上限與工具輪照許可）
 - 影響範圍（D4a-1）：ToukaProxy 新 `utils/waiting_items_db.py`（表、觸發器、保留期）、新 `services/waiting_list.py`（要不要記、原因碼對照、預覽）、新 `models/waiting_list.py`、新 `routers/waiting_list.py`（`GET /ui/sessions/{id}/waiting`）；`services/tool_executor.py`・`services/approval_flow.py`・`tools/terminal.py`・`tools/builtin/`（`local_helper`・`local_terminal`・`system`・`evolution`）（記錄點）、`utils/async_db.py`（`SessionService.note_waiting`・`waiting_items`、建表、還原失效）、`utils/sent_messages_db.py`（`KNOWN_TRIGGERS`）、`utils/mcp_request_identity.py`（`USER_SCOPED_MCP_UNAVAILABLE`）、`main.py`
@@ -142,7 +143,7 @@ B1a（ADR-0366）之後，你離開 1 小時或按「我先離開」，這一輪
 
 28. **只多這一格**：哪些算看得懂，照 ADR-0375 的規則 P，一個字沒改；改成的是送審，不是放行。要照許可跑的那一條（決定 11、12 的條件全部成立）、層級 `executor`、不是子代理、開關 `relaxations.dynamic_shell_review` 開著，缺一個就照舊拒絕。看不懂的（`$(…)`、`eval`、寫到專案外、用了指令裡沒設過的變數…）照舊拒絕，原因還是 `human_only`，記進清單。只看不改的指令不吃這一格，許可期間照舊每一條都送審（決定 13）。底線、黑名單、hook、專案規則照舊；審查員不放行、失敗、沒設定都是不跑；審查員的系統提示一個字沒改。沒開許可、或這一輪用不到許可的（心跳、派工、SNS、子代理、群聊、無痕、VS Code）和以前完全一樣。
 29. **「這一條照許可」只有一個判斷、一個鍵**：判斷是決定 11 的 `away_rules`；結果放進政策 environment 的 `AWAY_PERMIT_COMMAND`，由伺服器填。執行器填的是隔離政策這一次問到的結果；終端開始前重問一次，要是「現在這一張、同一次離開」而且就是送審時的那一張（決定 14 的 `covered`）才算。`models/safety` 只讀這個鍵，不自己再判一次。請求、ctx、模型的參數裡同名的欄位都沒有作用；誰寫這個鍵、誰讀它，測試逐檔釘住。
-30. **審完之後變了就不跑**：到期、花完、停止、換專案、關掉離開許可、你回來過、換了一張，照決定 14 核准作廢；決定 14 的例外也照舊：審查員還在想的時候你回來了，而對話是 YOLO，就照 YOLO 的規則，不必再審（單獨一條的直接跑，串起來的照舊不自動跑）。`dynamic_shell_review` 在空檔裡被關掉，終端自己再讀一次，也不跑；許可還有效，所以原因和清單都是 `human_only`，和一開始就關著一樣，不說是因為你離開。
+30. **審完之後變了就不跑**：到期、花完、停止、換專案、關掉離開許可、你回來過、換了一張，照決定 14 核准作廢；決定 14 的例外也照舊：審查員還在想的時候你回來了，而對話是 YOLO，就照 YOLO 的規則，不必再審（單獨一條的直接跑，串起來的照舊不自動跑；2026-12-25 起，和一句一句分開下一樣的串接也直接跑，[ADR-0379](0379-yolo-chains-same-as-one-by-one.md)）。`dynamic_shell_review` 在空檔裡被關掉，終端自己再讀一次，也不跑；許可還有效，所以原因和清單都是 `human_only`，和一開始就關著一樣，不說是因為你離開。
 31. **看不懂的，告訴靈魂可以換寫法**：同樣的事換個寫法就能送審（紀錄檔寫進專案，不要寫 `/tmp`），只說「不要重試」會讓它放棄做得到的事。所以許可期間、開關開著、因為動態 shell 看不懂而拒絕的，`suggestion` 先說怎麼換；拒絕與 `reason` 不變，換了寫法一樣要審查員放行。底線與黑名單（用變數拼出來、看得懂的也算）、開關關著、沒開許可、hook 要人確認的，建議照舊是不要重試、不要繞過。
 
 限制：
