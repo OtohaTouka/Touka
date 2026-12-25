@@ -110,6 +110,7 @@ from touka_local.view import (
     TRAY_TITLE,
     close_hint_text,
     connection_text,
+    exec_confirm_rules,
     lease_close_warning,
     lease_revoke_pending_text,
     starter_left_text,
@@ -1961,6 +1962,38 @@ def test_confirming_shows_where_it_is_until_it_is_open(opening) -> None:
     assert str(window._notice["text"]) == "已開放「Comfy」。"
 
 
+def _shown_texts(widget) -> list[str]:
+    own = [str(widget["text"])] if "text" in widget.keys() else []
+    return own + [text for child in widget.winfo_children() for text in _shown_texts(child)]
+
+
+@pytest.mark.parametrize("online", [True, False])
+def test_the_folder_opens_as_the_window_says(
+    main_window, monkeypatch, tmp_path, online: bool
+) -> None:
+    """視窗開著的時候名單變了：還是照視窗寫的開（ADR-0382）。"""
+    window, _switches, _helper = main_window
+    works: list = []
+    monkeypatch.setattr(app_module, "_spawn", works.append)
+    answers = [online, not online]
+    monkeypatch.setattr(window._grants, "opens_online", lambda _path: answers.pop(0))
+    window._scan_then(str(tmp_path / "Open"), executable=True)
+    shown = window._scan_window
+    assert exec_confirm_rules(online=online) in _shown_texts(shown._window)
+    works.pop(0)()
+    shown._poll()
+    asked: list[object] = []
+
+    def make(_scan, *, online: bool, **_options) -> Grant:
+        asked.append(online)
+        return Grant("Comfy", "D:\\Comfy", writable=True, executable=True, network=online)
+
+    window._cages.open_executable = make
+    shown._confirmed()
+    works.pop(0)()
+    assert asked == [online]
+
+
 def test_cancelling_waits_so_it_can_say_how_much_changed(opening) -> None:
     window, shown, works, confirm = opening
     confirm(OpenStopped("cancelled", "", 34))
@@ -2122,9 +2155,7 @@ def test_the_last_python_is_tidied_up_before_another_folder(
     assert window._starter is last
 
 
-def test_a_python_is_still_taken_away_without_a_thread(
-    main_window, monkeypatch, tmp_path
-) -> None:
+def test_a_python_is_still_taken_away_without_a_thread(main_window, monkeypatch, tmp_path) -> None:
     window, _switches, _helper = main_window
     starter = Starter(tmp_path / "python", _held)
 

@@ -35,6 +35,7 @@ from src.services.local_bridge_results import failure_text
 from src.services.local_execution import (
     CHANGED,
     GONE,
+    NETWORK_UNCLEAR,
     NOT_OFFERED,
     START_OVER,
     TOO_MANY,
@@ -131,6 +132,12 @@ _NOT_STARTED: Final[dict[str, str]] = {
     ),
     CODE_FOLDER_TAKEN: failure_text(LocalJobResult(status="error", code=CODE_FOLDER_TAKEN)),
     CODE_FOLDER_UNCLEAR: UNCLEAR,
+    NETWORK_UNCLEAR: refused(
+        "This was reviewed as a command that cannot reach the internet, and Touka can no longer "
+        "be sure of that, so it was not run.",
+        NETWORK_UNCLEAR,
+        "Send it again if it is still right. It will be reviewed again.",
+    ),
 }
 
 # 輸出和裡面的檔案一樣：拿掉之後（含跑到一半、正在看）就不給看了，停止照常（ADR-0376）

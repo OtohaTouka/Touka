@@ -121,7 +121,7 @@ def _make(book: GrantBook, scan: ScanResult) -> Grant:
     before, _old = book.start_reopening(path)
     book.begin_executable(cage, scan, before)
     book._exec_records.save_baseline(scan.path, accepted(scan.auto_run))
-    return book.finish_executable(cage.name, before)
+    return book.finish_executable(cage.name, before, online=True)
 
 
 def _tidied(book: GrantBook) -> None:

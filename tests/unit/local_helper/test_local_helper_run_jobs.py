@@ -282,7 +282,7 @@ class _Helper:
         cage = Cage(new_cage_name(), ARGS["path"], 1, 1)
         self.grants.begin_executable(cage, scan, None)
         records.save_baseline(scan.path, {})
-        self.grants.finish_executable(cage.name, None)
+        self.grants.finish_executable(cage.name, None, online=True)
         self.watch = FolderWatch(
             look=self._look,
             mounts=self.grants.mount_roots,

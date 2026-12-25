@@ -8,7 +8,6 @@ from touka_local.cage_watch import MAX_UNNAMED, WORD_NEW, WORD_STOPPED, Finding
 from touka_local.cages import CLOSING, MAKING, READY, SPENT, WHOLE_FOLDER, Cage
 from touka_local.executable_scan import MAX_SHOWN_PER_KIND, AutoRunItem, ScanResult
 from touka_local.view import (
-    EXEC_CONFIRM_RULES,
     EXEC_RESTORE_HINT,
     EXEC_SCAN_TITLE,
     EXEC_SCAN_TITLE_PLAIN,
@@ -17,6 +16,7 @@ from touka_local.view import (
     cage_left_text,
     cage_state_text,
     drive_text,
+    exec_confirm_rules,
     exec_progress_text,
     exec_scan_text,
     finding_rest_text,
@@ -90,7 +90,18 @@ def test_the_rules_you_must_follow_are_spelled_out() -> None:
         "開機啟動",
         "排程",
     ):
-        assert words in EXEC_CONFIRM_RULES
+        assert words in exec_confirm_rules(online=True)
+        assert words in exec_confirm_rules(online=False)
+
+
+def test_the_rules_say_whether_it_can_go_online_this_time() -> None:
+    """重新開放和拿掉再開放結果不同，要照這一次的寫（ADR-0382）。"""
+    online, offline = exec_confirm_rules(online=True), exec_confirm_rules(online=False)
+    assert "開放後裡面的程式可以上網" in online
+    assert "還是不能上網" not in online
+    assert "開放後裡面的程式還是不能上網" in offline
+    assert "可以上網，也就傳得出去" not in offline
+    assert "{" not in online + offline
 
 
 def test_progress_is_a_plain_count() -> None:
@@ -106,7 +117,8 @@ def test_a_refusal_names_the_first_place_it_met() -> None:
 
 def test_the_rules_cover_anything_that_points_into_the_folder() -> None:
     for words in ("環境變數", "設定", "捷徑"):
-        assert words in EXEC_CONFIRM_RULES
+        assert words in exec_confirm_rules(online=True)
+        assert words in exec_confirm_rules(online=False)
 
 
 def test_an_ordinary_open_has_its_own_title() -> None:

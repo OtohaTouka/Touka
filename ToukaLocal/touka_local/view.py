@@ -249,7 +249,7 @@ _OPEN_FAILED: Final = "核准了，但沒有開放：{reason}"
 _TOUKA_CHANGES: Final = {
     "touka_removed": "Touka 設定頁拿掉了「{name}」。",
     "touka_read_only": "Touka 設定頁把「{name}」改成只能看。",
-    "touka_no_network": "Touka 設定頁關掉了「{name}」裡的程式上網，正在跑的已經停下。",
+    "touka_no_network": "Touka 設定頁關掉了「{name}」裡的程式上網，正在跑的會停下。",
 }
 _CONTAINS_OPEN: Final = (
     "這一層包住了已經開放的{names}；要開放這一層，至少要先拿掉它們（在 Touka 設定頁或主視窗）"
@@ -364,18 +364,31 @@ _EXEC_KINDS: Final = (
     ("special_acl", "權限特殊的（不沿用上層，或明確開放給所有人）"),
     ("odd_names", "名稱有看不見或容易看錯的字元的（顯示成 ⍰）"),
 )
-EXEC_CONFIRM_RULES: Final = (
+_EXEC_RULES: Final = (
     "按確認之後，這個資料夾只有你、系統和隔離環境裡的程式能用；拿掉之後也不會自動改回原本的權限。\n"
     "開放之後請照這幾點做，隔離環境擋得住裡面的程式，擋不住你自己去執行它寫的檔案：\n"
     "・裡面的東西（.bat、腳本、Python、git 指令）不要用你自己的身分執行；"
     "你原本自己在用的程式（例如自己裝的 ComfyUI）要改成交給靈魂跑。\n"
     "・不要用 VS Code 的信任模式打開這個資料夾；"
     "TortoiseGit 這類外掛光是瀏覽就會跑 git，不要對它開。\n"
-    "・重要的檔案不要放進去：裡面的程式可以上網，也就傳得出去。不需要的話，開放後在 Touka 設定頁"
-    "關掉（重新開放的照原來的設定）。\n"
+    "・{network}\n"
     "・先拿掉這台電腦上任何指到這個資料夾的開機啟動、排程工作、捷徑、程式的設定與環境變數，"
     "不然你登入或用那些程式時，就會用你的身分跑裡面的東西。"
 )
+# 這一次開放之後能不能上網（ADR-0382）
+_EXEC_ONLINE: Final = (
+    "重要的檔案不要放進去：開放後裡面的程式可以上網，也就傳得出去。不需要的話，開放後在 Touka "
+    "設定頁關掉。"
+)
+_EXEC_OFFLINE: Final = (
+    "這個資料夾之前關掉了上網，開放後裡面的程式還是不能上網。要打開的話，開放後先拿掉，再開放一次。"
+    "重要的檔案還是不要放進去：靈魂看得到程式印出來的內容。"
+)
+
+
+def exec_confirm_rules(*, online: bool) -> str:
+    """確認開放成可以跑程式之前要知道的事。"""
+    return _EXEC_RULES.format(network=_EXEC_ONLINE if online else _EXEC_OFFLINE)
 
 
 def _listed(values: list[str]) -> list[str]:

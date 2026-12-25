@@ -4,7 +4,7 @@
   上層）要再開放都要先走訪。紀錄滿了不丟舊的，讀不懂一律往拒絕的方向。
 - **自動執行檔的基準**：人在視窗上看過的那幾個檔與雜湊；定期檢查（``cage_watch.py``）拿來比有沒有
   新出現或被改。沒有基準就是收回過，不能再用。
-- **關掉上網的記號**：名單檔寫不進去、或還是舊的那一份時，重開後照這個算。
+- **能不能上網**：和名單分開記的一份，兩邊都說能才能。關掉時名單可能存不進去，或之後壞掉、換回舊的。
 
 每次都重新讀檔，不在記憶體留一份：檔案在執行中壞掉也會馬上看到。
 """
@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 
 REVOKED_FILE: Final = "exec_revoked.json"
 BASELINE_FOLDER: Final = "exec_baseline"
-NO_NETWORK_FOLDER: Final = "exec_no_network"
+NETWORK_FOLDER: Final = "exec_network"
 # 收回過的位置最多記這麼多；滿了不丟舊的，改成拒絕再開放新的可以跑程式資料夾
 MAX_REVOKED_RECORDS: Final = 64
 # 讀的時候容許比上限多：收回時紀錄滿了照樣補記（上限只擋新開放），不能因此變成讀不懂
@@ -193,31 +193,36 @@ class ExecRecords:
             except OSError:
                 continue
 
-    # --- 關掉上網的記號 ---
+    # --- 能不能上網（ADR-0382）---
 
-    def _no_network_files(self, path: str) -> tuple[Path, ...]:
-        """記號，與寫到一半留下的：有任何一個都算關著。"""
-        file = self._file_for(NO_NETWORK_FOLDER, path)
-        return file, temporary_path(file), previous_path(file)
+    def _network_file(self, path: str) -> Path:
+        return self._file_for(NETWORK_FOLDER, path)
+
+    def network(self, path: str) -> bool | None:
+        """記著能不能上網；沒有記是 None，讀不到或讀不懂就當成不能。"""
+        try:
+            payload = json.loads(read_durable_text(self._network_file(path)))
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError, RecursionError):
+            return False
+        known = isinstance(payload, dict) and payload.get("v") == _FORMAT
+        return known and payload.get("network") is True
+
+    def save_network(self, path: str, *, allowed: bool) -> None:
+        """記下能不能上網。存不進去丟 ``OSError``。"""
+        payload = {"v": _FORMAT, "path": path, "network": allowed}
+        durable_write_text(self._network_file(path), json.dumps(payload, ensure_ascii=True))
 
     def close_network(self, path: str) -> None:
-        """留下「這個資料夾不能上網」。存不進去丟 ``OSError``。"""
-        text = json.dumps({"v": _FORMAT, "path": path}, ensure_ascii=True)
-        durable_write_text(self._no_network_files(path)[0], text)
+        """記下不能上網；寫不進去（磁碟滿了）就整個刪掉。都不行丟 ``OSError``。"""
+        try:
+            self.save_network(path, allowed=False)
+        except OSError:
+            self.forget_network(path)
 
-    def network_closed(self, path: str) -> bool:
-        """有沒有記號；看不出來就當成有。"""
-        for file in self._no_network_files(path):
-            try:
-                file.lstat()
-            except FileNotFoundError:
-                continue
-            except OSError:
-                return True
-            return True
-        return False
-
-    def open_network(self, path: str) -> None:
-        """拿掉記號。拿不掉丟 ``OSError``。"""
-        for file in self._no_network_files(path):
-            file.unlink(missing_ok=True)
+    def forget_network(self, path: str) -> None:
+        """刪掉這一筆，含寫到一半留下的。刪不掉丟 ``OSError``。"""
+        file = self._network_file(path)
+        for one in (file, temporary_path(file), previous_path(file)):
+            one.unlink(missing_ok=True)

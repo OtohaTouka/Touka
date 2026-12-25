@@ -225,7 +225,8 @@ _MODEL_MESSAGES: Final = {
         "Only the user can, in the local helper window."
     ),
     "run_folder_paused": (
-        "That folder cannot run programs right now. The reason is shown in the local helper window."
+        "That folder cannot run programs right now. If its internet access was just turned off, "
+        "sending the command once more will do; otherwise the local helper window says why."
     ),
     "run_touka_folder": (
         "Other accounts on the user's computer can change the Touka folder, or it could not "
@@ -1074,7 +1075,9 @@ class HelperService:
         self._use_nonce(job)
         grant, revision, done = self._grants.shrink(name, path, change)
         logger.info("Touka settings changed the open folder %s: %s", grant.name, done)
-        self.open_outcome = (_TOUKA_DID[done], grant.name)
+        # 本來就不能上網的再關一次：什麼都沒做，不用說
+        if done != CHANGE_NO_NETWORK or grant.network:
+            self.open_outcome = (_TOUKA_DID[done], grant.name)
         return revoke_data(grant, done=done, instance=self._instance, revision=revision)
 
     def _fill_open(self, job_id: str, path: str) -> None:

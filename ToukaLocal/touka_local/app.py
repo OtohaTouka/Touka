@@ -100,7 +100,6 @@ from touka_local.view import (
     APPROVAL_WINDOW_WIDTH,
     EXEC_CLOSE_WARNING,
     EXEC_CONFIRM_LABEL,
-    EXEC_CONFIRM_RULES,
     EXEC_INTERRUPTED,
     EXEC_LEFT_NOTICE,
     EXEC_LEFT_TITLE,
@@ -145,6 +144,7 @@ from touka_local.view import (
     close_hint_text,
     connection_text,
     display_safe,
+    exec_confirm_rules,
     exec_progress_text,
     exec_reopen_text,
     exec_scan_text,
@@ -510,6 +510,7 @@ class ExecScanWindow:
         job: ScanJob,
         *,
         executable: bool,
+        online: bool,
         on_confirm: Callable[[ScanResult], str | ScanJob | None],
         on_opened: Callable[[Grant], None],
         on_close: Callable[[], None],
@@ -541,7 +542,7 @@ class ExecScanWindow:
         if executable:
             ttk.Label(
                 frame,
-                text=EXEC_CONFIRM_RULES,
+                text=exec_confirm_rules(online=online),
                 foreground=_WARNING_COLOR,
                 wraplength=display.px(_APPROVAL_WRAP),
             ).pack(side="bottom", anchor="w", pady=8)
@@ -1171,12 +1172,15 @@ class MainWindow:
             with starter.working:
                 return self._cages.scan(path, prepare=starter.put, **options, **progress)
 
+        # 視窗寫的和開出來的要一樣：之後名單變了，也不會比視窗寫的寬（ADR-0382）
+        online = self._grants.opens_online(path)
+
         def make(scan: ScanResult, **progress: Any) -> Grant:
             if starter is None:
-                return self._cages.open_executable(scan, **options, **progress)
+                return self._cages.open_executable(scan, online=online, **options, **progress)
             with starter.working:
                 grant = self._cages.open_executable(
-                    scan, verify=starter.check, **options, **progress
+                    scan, online=online, verify=starter.check, **options, **progress
                 )
                 starter.kept = True
                 return grant
@@ -1199,6 +1203,7 @@ class MainWindow:
             self._root,
             job,
             executable=executable,
+            online=online,
             on_confirm=confirm,
             on_opened=self._opened,
             on_close=lambda: self._scan_closed(starter),

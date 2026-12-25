@@ -54,12 +54,21 @@ function notice(folders: Folders): string | null {
     return null;
 }
 
-function revokeMessages(outcome: RevokeOutcome, t: TFunction): Message[] {
+interface Asking {
+    folder: LocalFolderView;
+    change: LocalRevokeRequest["change"];
+}
+
+/** 上次請小幫手改的結果。``sent`` 是按了確定的那一次：停了但沒存成時，拿掉的要說靈魂還記著。 */
+function revokeMessages(outcome: RevokeOutcome, sent: Asking | null, t: TFunction): Message[] {
     if (outcome.kind === "denied") {
         return [{ key: (outcome.code && REVOKE_DENIED_MESSAGES[outcome.code]) || "denied" }];
     }
     if (outcome.kind === "failed") return [{ key: "unknown" }];
     const { status, code, name, removed, network, souls_kept, projects, projects_kept } = outcome.result;
+    if (code === "stopped_not_saved" && sent?.change === "remove") {
+        return [{ key: "removed_not_saved", values: { name: sent.folder.name } }];
+    }
     if (status !== "done") return [{ key: (code && REVOKE_CODE_MESSAGES[code]) || "unknown" }];
     const changed = network === false ? "no_network" : "read_only";
     const key = souls_kept ? "removed_souls_kept" : removed ? "removed" : changed;
@@ -67,11 +76,6 @@ function revokeMessages(outcome: RevokeOutcome, t: TFunction): Message[] {
     if (projects?.length) said.push({ key: "projects_left", values: { projects: quoted(t, projects) } });
     if (projects_kept) said.push({ key: "projects_kept" });
     return said;
-}
-
-interface Asking {
-    folder: LocalFolderView;
-    change: LocalRevokeRequest["change"];
 }
 
 interface LocalHelperFoldersProps {
@@ -89,6 +93,7 @@ interface LocalHelperFoldersProps {
 export function LocalHelperFolders({ status, folders, onChanged }: LocalHelperFoldersProps) {
     const { t } = useTranslation();
     const [asking, setAsking] = useState<Asking | null>(null);
+    const [sent, setSent] = useState<(Asking & { seen: Folders }) | null>(null); // 按了確定的那一次，和當時的清單
     const { pending, outcome, revoke } = useLocalFolderRevoke();
     const souls = useLocalFolderSouls();
     const [outdated, setOutdated] = useState<Folders | null>(null);
@@ -105,7 +110,10 @@ export function LocalHelperFolders({ status, folders, onChanged }: LocalHelperFo
     const list = status.online && read?.state === "ok" ? read : null;
     const message = !status.online && read ? LIST_STATE_MESSAGES.offline : notice(folders);
     const shown = list?.folders ?? [];
-    const results = outcome ? revokeMessages(outcome, t) : [];
+    // 關掉之後又重新開放成可以上網：「已關掉」不能留著（還沒重讀的清單不算）
+    const online = sent && sent.seen !== folders && shown.find((one) => one.id === sent.folder.id)?.network;
+    const undone = outcome?.kind === "result" && outcome.result.network === false && online === true;
+    const results = outcome && !undone ? revokeMessages(outcome, sent, t) : [];
     // 改完、還沒重讀好：畫面上還是改之前的，先不能再勾
     const soulsPending = souls.pending || outdated === folders;
 
@@ -135,6 +143,7 @@ export function LocalHelperFolders({ status, folders, onChanged }: LocalHelperFo
 
     const confirm = async (ask: Asking) => {
         setAsking(null);
+        setSent({ ...ask, seen: latest.current });
         const next = await revoke({ name: ask.folder.name, path: ask.folder.path }, ask.change);
         if (next.kind === "result" && next.result.status === "done") onChanged();
     };
@@ -198,6 +207,9 @@ export function LocalHelperFolders({ status, folders, onChanged }: LocalHelperFo
                     <p className="text-sm text-foreground">
                         {t(`${PREFIX}${question(asking)}`, { name: asking.folder.name })}
                     </p>
+                    {asking.change === "remove" && asking.folder.executable && asking.folder.network === false && (
+                        <p className="text-sm text-foreground">{t(`${PREFIX}folders_confirm_reopens_online`)}</p>
+                    )}
                     {projectsWarning(asking) && <p className="text-sm text-foreground">{projectsWarning(asking)}</p>}
                     <div className="flex gap-2">
                         <Button size="sm" disabled={pending} onClick={() => void confirm(asking)}>

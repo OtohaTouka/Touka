@@ -407,13 +407,13 @@ tests/
 | `unit/local_helper/test_local_helper_starter_python.py` | ADR-0353 PR 6b：開放資料夾時放一份 Python：放什麼、斷在中間、被改過、沒開成時只拿掉自己放的 |
 | `unit/local_helper/test_local_helper_state_format.py` | ADR-0358：小幫手寫在磁碟上的每一種紀錄，和 `STATE_FORMAT` 一起釘住（寫檔的函式、決定內容的函式、檔名與格式號） |
 | `unit/local_helper/test_local_helper_presence.py` | ADR-0312 補註（2026-11-24）：小幫手退到背景，什麼時候顯示、叫出或最小化浮出主視窗，按 × 收起或最小化；ADR-0338：原生對話框開著的標記 |
-| `unit/local_helper/test_local_helper_folder_report.py` | ADR-0330：小幫手回報開放名單：內容、壞資料只少那一筆、什麼時候送、修改次數、送失敗不影響輪詢、回報端點 |
+| `unit/local_helper/test_local_helper_folder_report.py` | ADR-0330：小幫手回報開放名單：內容、壞資料只少那一筆、什麼時候送、修改次數、送失敗不影響輪詢、回報端點；能不能上網的回報與舊 Touka 的 404（ADR-0382） |
 | `unit/local_helper/test_local_helper_revoke.py` | ADR-0330 2b：設定頁縮小開放名單：驗章、名稱與路徑都要對上、只會縮小、一次性號碼、主視窗說明 |
 | `unit/local_helper/test_local_helper_bootstrap.py` | ADR-0329：一行指令安裝的雜湊清單、README 那一行與 commit 核對、install.ps1 的安全檢查與冷卻期 |
 | `unit/local_helper/test_local_helper_real_windows.py` | ADR-0312：只在真 Windows 跑：不覆蓋、連結、隱藏屬性、完整搬移與復原；單一實例鎖與叫出主視窗的命名事件（測試用自己的名稱）、開機收起主視窗、× 收起或最小化、叫出、最小化浮出、結束小幫手；ADR-0338：主視窗和系統匣的接線（左鍵、選單只有兩項、從選單結束先叫出再問、對話框開著只問一次、提示與通知、建不起來時的說明、核准視窗不受影響），真的 `tk systray`（Tk 8.6 安靜地建不起來、Tk 9.0 建得起來）、tkinter 真的取的按鈕名稱過得了核對 |
 | `support/unseen_windows.py` | 小幫手測試開的 Tk 視窗桌面上看不到、測完一定關掉：放在螢幕外、透明、工作列沒有按鈕，沒有回應時 Windows 也不另外畫一個；叫到沒換掉的真對話框，測試就失敗，從按鈕叫的也一樣（`unit/local_helper/conftest.py` 替每個測試套上）。`windows_released` 包住每個測試，跑完後由開視窗的那條執行緒回收視窗物件，測試失敗也一樣（留給別的執行緒回收，Tcl 會中止整個 pytest） |
 | `unit/local_helper/test_local_helper_unseen_windows.py` | 上一列的測試（真 Tk、只在 Windows）：視窗真的開著但不在任何螢幕上、測試失敗或換掉 `destroy` 也會關掉、真對話框不會卡住、從 callback 叫的也會讓測試失敗；關掉的視窗在測試跑完時就回收 |
-| `unit/local_helper/test_local_helper_network.py` | ADR-0382：資料夾能不能上網：名單第 2 版與舊檔、關掉的順序、存不進去與重開後還是關、給籠子的能力、回報與舊 Touka |
+| `unit/local_helper/test_local_helper_network.py` | ADR-0382：資料夾能不能上網：名單第 2 版與舊檔、關掉的順序、磁碟滿了與重開後還是關、名單壞掉後重新開放還是關、開出來不比視窗寫的寬 |
 | `unit/local_helper/test_local_helper_exec_grants.py` | ADR-0353 PR 3b：可以跑程式的資料夾在名單裡：檔案格式、只能從主視窗開、收回整筆拿掉並記住、曾經可以跑程式的位置要先走訪、基準就是看過的清單、新建空資料夾、檔案工具看不到 |
 | `unit/local_helper/test_local_helper_exec_locations.py` | ADR-0353 PR 3b：可以跑程式的位置規則：使用者與已知資料夾、PATH、工具會自動讀的位置和它們的上層，比實際位置，讀不到就拒絕 |
 | `unit/local_helper/test_local_helper_auto_run.py` | ADR-0353 PR 3b、4e：哪些項目算會被你的身分自動執行或載入（git、編輯器與 AI 工具設定、捷徑、和常用指令同名的程式） |
@@ -456,7 +456,7 @@ tests/
 | `unit/local_helper/test_local_helper_acl.py` | ADR-0353 PR 4c-2：權限表與識別碼的位元組怎麼拆、怎麼組 |
 | `unit/local_helper/test_local_helper_cage_boot_windows.py` | ADR-0353 PR 4c-2：啟動的那一行在真的 cmd 上：指令一字不差、和直接交給一個 cmd 同一個意思，位置不對不跑、特殊名稱、UTF-8、輸入內容、同名的程式，與 Python 的補丁（只在 Windows、不用籠子） |
 | `unit/local_helper/test_local_command_windows.py` | ADR-0353 PR 5：看得懂的指令在真的 cmd 上開的就是那個程式、收到的就是那些參數（用小幫手啟動的那一行，不在籠子裡） |
-| `unit/local_helper/test_local_helper_cage_launch.py` | ADR-0353 PR 4c-2：在籠子裡開程式的順序與核對、桌面與 WinSta0 的進出、環境變數（假的系統呼叫） |
+| `unit/local_helper/test_local_helper_cage_launch.py` | ADR-0353 PR 4c-2：在籠子裡開程式的順序與核對、桌面與 WinSta0 的進出、環境變數、能上網與不能上網各給哪些能力（假的系統呼叫） |
 | `unit/local_helper/test_local_helper_cage_launch_windows.py` | ADR-0353 PR 4c-2：開程式用的系統呼叫裡不留痕跡的那些（只在 Windows） |
 | `unit/local_helper/test_local_helper_cage_sweep.py` | ADR-0353 PR 4c-2：找籠子還活著的程式、說得準乾不乾淨（假的系統呼叫） |
 | `unit/local_helper/test_local_helper_cage_sweep_windows.py` | ADR-0353 PR 4c-2：列程序、看具名物件資料夾、只結束測試自己開的子程序（只在 Windows） |

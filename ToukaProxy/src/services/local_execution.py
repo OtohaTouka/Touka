@@ -100,6 +100,7 @@ WHY_UNSURE: Final = "unsure"
 GONE: Final = "gone"  # 這一輪停止或結束了
 CHANGED: Final = "changed"  # 帳號、租約和這一輪開始時不同，或被叫停
 TOO_MANY: Final = "too_many"  # 還在跑的記不下了
+NETWORK_UNCLEAR: Final = "network_unclear"  # 審查員以為不能上網，現在不確定了：要重審
 LAST_LOOKS: Final = 3  # 開始前最後那幾項剛好讀不到時，最多從頭問幾次；小幫手只等 10 秒
 
 _UNSAFE: Final = re.compile(UNSAFE_TEXT_PATTERN)
@@ -521,7 +522,7 @@ class StartCheck:
         elif allowed is not MayUse.YES:
             self.why = CODE_FOLDER_TAKEN if allowed is MayUse.NO else CODE_FOLDER_UNCLEAR
         elif self._reviewed_as_offline() and not offline_now(command.path):
-            self.why = CODE_FOLDER_UNCLEAR  # 審查員以為不能上網，現在不確定了：重審
+            self.why = NETWORK_UNCLEAR
         else:
             self.why = changed_since(command, ctx)
         if self.why is None:

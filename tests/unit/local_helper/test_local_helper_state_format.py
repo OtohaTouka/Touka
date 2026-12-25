@@ -29,7 +29,7 @@ WRITERS = {"durable_write_text", "durable_replace_text", "append_line"}
 # 寫紀錄的每一個函式 → 內容的指紋（不含說明與註解）。多一個、少一個、寫的東西變了都會紅
 _WRITTEN: dict[str, str] = {
     "exec_records.py:ExecRecords._write": "eb6defee6a3a1c13",
-    "exec_records.py:ExecRecords.close_network": "e1d17a58a06284c8",
+    "exec_records.py:ExecRecords.save_network": "9855895019238adf",
     "exec_records.py:ExecRecords.save_baseline": "9c49f055037a63c5",
     "grants.py:GrantBook._save": "8df57677b2193eeb",
     "lease.py:LeaseBook._write_latest": "8aa76740c52f3ed5",
@@ -73,7 +73,7 @@ _NAMES = {
     "lease": ("lease.json", 4),
     "revoked": ("exec_revoked.json", 1),
     "baselines": ("exec_baseline", 1),
-    "no network": ("exec_no_network", 1),
+    "network": ("exec_network", 1),
     "cage runs": ("cage_runs.json", 1),
     "run log": "runs",
     "journal": ".json",
@@ -173,7 +173,7 @@ def test_the_names_and_formats_are_known() -> None:
         "lease": (lease.LEASE_FILE, lease._FORMAT),
         "revoked": (exec_records.REVOKED_FILE, exec_records._FORMAT),
         "baselines": (exec_records.BASELINE_FOLDER, exec_records._FORMAT),
-        "no network": (exec_records.NO_NETWORK_FOLDER, exec_records._FORMAT),
+        "network": (exec_records.NETWORK_FOLDER, exec_records._FORMAT),
         "cage runs": (run_records.CAGE_RUNS_FILE, run_records._FORMAT),
         "run log": run_records.RUNS_FOLDER,
         "journal": operations._JOURNAL_SUFFIX,

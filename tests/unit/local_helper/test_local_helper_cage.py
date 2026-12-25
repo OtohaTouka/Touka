@@ -246,11 +246,17 @@ class World:
         )
 
     def open(
-        self, path: str = COMFY, *, scan: Any = None, cancel_after: int | None = None
+        self,
+        path: str = COMFY,
+        *,
+        scan: Any = None,
+        cancel_after: int | None = None,
+        online: bool | None = None,
     ) -> Grant:
         asked = iter(range(10_000))
         return self.keeper.open_executable(
             scan or self.scan(path),
+            online=self.book.opens_online(path) if online is None else online,
             pathext=(),
             special_acl=lambda _path: False,
             cancelled=lambda: cancel_after is not None and next(asked) >= cancel_after,
@@ -714,6 +720,7 @@ def test_what_was_put_in_is_looked_at_after_the_permissions(world) -> None:
     with pytest.raises(OpenStopped, match="folder_busy"):
         world.keeper.open_executable(
             scan,
+            online=True,
             verify=changed,
             pathext=(),
             special_acl=lambda _path: False,
@@ -732,6 +739,7 @@ def test_cancelling_during_that_look_does_not_open_it(world) -> None:
     with pytest.raises(OpenStopped, match="cancelled"):
         world.keeper.open_executable(
             scan,
+            online=True,
             verify=lambda cancelled: pressed.append(cancelled()) or pressed.append(True),
             pathext=(),
             special_acl=lambda _path: False,
@@ -1823,7 +1831,7 @@ def test_a_crash_at_any_step_of_opening(world, monkeypatch, kind) -> None:
     with monkeypatch.context() as patch:
         snapshots = Snapshots(world, patch)
         world.open(scan=scan)
-    assert len(snapshots.taken) == 2 + 1 + len(ITEMS) + 2
+    assert len(snapshots.taken) == 2 + 1 + len(ITEMS) + 3
     for label, place, state in snapshots.taken:
         again = _after_crash(world, place, state)
         _consistent(again, label)
@@ -1868,7 +1876,7 @@ def _fail_write(monkeypatch: pytest.MonkeyPatch, number: int) -> list[str]:
     return seen
 
 
-@pytest.mark.parametrize("number", range(4))
+@pytest.mark.parametrize("number", range(5))
 def test_any_write_that_fails_while_opening(world, monkeypatch, number) -> None:
     with monkeypatch.context() as patch:
         seen = _fail_write(patch, number)

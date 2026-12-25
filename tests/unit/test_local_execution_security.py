@@ -211,7 +211,8 @@ async def test_a_folder_that_went_back_online_is_reviewed_again(
     rig.helper.before_confirm = lambda: _internet(rig, on=True, revision=2)
     text = await rig.run(mode=mode)
     assert rig.helper.answers == [starts]
-    assert ("Try again in a moment" in text) is not starts
+    assert ('"reason": "network_unclear"' in text) is not starts
+    assert ("reviewed again" in text) is not starts
 
 
 async def test_when_the_reviewer_is_not_sure_the_window_asks(rig: LocalRig, reviewed: Any) -> None:

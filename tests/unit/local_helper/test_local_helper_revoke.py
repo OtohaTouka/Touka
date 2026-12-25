@@ -294,8 +294,18 @@ def test_going_offline_answers_with_what_was_done(service, client, book, gate, t
     assert gate.current is None
     assert next(g for g in _saved(tmp_path) if g["name"] == "Run")["network"] is False
     assert open_outcome_text(*service.open_outcome) == (
-        "Touka 設定頁關掉了「Run」裡的程式上網，正在跑的已經停下。"
+        "Touka 設定頁關掉了「Run」裡的程式上網，正在跑的會停下。"
     )
+
+
+def test_closing_it_again_does_not_say_that_programs_stop(service, client, book):
+    """別的分頁還沒更新、又按了一次：什麼都沒停。"""
+    ran = Grant("Run", "D:\\Run", writable=True, executable=True, network=False)
+    book._put([*book.grants(), ran], [])
+    said = service.open_outcome
+    payload = _poll(service, client, _job("Run", "D:\\Run", CHANGE_NO_NETWORK))
+    assert (payload["status"], payload["data"]["network"]) == ("ok", False)
+    assert service.open_outcome == said
 
 
 def test_only_folders_that_run_programs_go_offline(service, client, tmp_path):

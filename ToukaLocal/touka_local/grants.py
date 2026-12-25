@@ -239,7 +239,6 @@ class GrantBook:
     def _load(self) -> None:
         text, self.load_problem = _read(self._file)
         parsed = None if text is None else _parse(text)
-        records = self._exec_records
         if text is not None and parsed is None:
             self.load_problem = LIST_BROKEN
         if self.load_problem == LIST_BROKEN:
@@ -248,11 +247,7 @@ class GrantBook:
         if parsed is None:
             return
         saved, cages, old = parsed
-        # 記號壓過名單檔：關掉的時候名單可能一直存不進去
-        grants = [
-            replace(g, network=g.network and not (records and records.network_closed(g.path)))
-            for g in saved
-        ]
+        grants = [replace(g, network=self._still_online(g, old=old)) for g in saved]
         self.interrupted = tuple(cage.path for cage in cages if cage.state == MAKING)
         listed = [grant.path for grant in grants if grant.executable]
         loaded = []
@@ -267,6 +262,21 @@ class GrantBook:
         if old or grants != saved:
             self.unsaved = True
             self.save_again()
+
+    def _still_online(self, grant: Grant, *, old: bool) -> bool:
+        """名單說能上網，另外記的那一份也說能才算（ADR-0382）：關掉時名單可能一直存不進去。
+
+        舊格式的時候還沒有那一份，第一次讀到就補上。
+        """
+        records = self._exec_records
+        if not grant.network or records is None:
+            return grant.network
+        known = records.network(grant.path)
+        if known is None and old:
+            with contextlib.suppress(OSError):
+                records.save_network(grant.path, allowed=True)
+            return True
+        return known is True
 
     @property
     def revision(self) -> int:
@@ -383,24 +393,29 @@ class GrantBook:
             except OSError as exc:
                 raise Refused("io_error") from exc
 
-    def finish_executable(self, name: str, before: Grant | None) -> Grant:
+    def opens_online(self, path: str) -> bool:
+        """現在把這裡開放成可以跑程式，之後能不能上網（ADR-0382）。
+
+        原本就是的照那一筆；第一次的可以，除非還記著關掉了（名單檔壞掉、換回舊的）。
+        """
+        before = self._at(path)
+        if before is not None and before.executable:
+            return before.network
+        records = self._exec_records
+        return records is None or records.network(path) is not False
+
+    def finish_executable(self, name: str, before: Grant | None, *, online: bool) -> Grant:
         """籠子與權限都好了：名單和籠子的紀錄一次寫進去。原本那一筆被拿掉或改了就不開放。
 
-        不用再看重疊：``making`` 一直佔著這個位置，別的開放都進不來。
+        不用再看重疊：``making`` 一直佔著這個位置，別的開放都進不來。``online`` 是確認視窗寫的：
+        開出來的只會一樣或更嚴。
         """
         with self._lock:
             cage = next((c for c in self._cages if c.name == name and c.state == MAKING), None)
             if cage is None or self._at(cage.path) != before:
                 raise Refused("list_changed")
             kept = before.name if before else self._unique_name(PureWindowsPath(cage.path).name)
-            # 重新開放的照原來那一筆；第一次開放成可以跑程式的都能上網
-            again = before is not None and before.executable
-            network = before.network if before is not None and again else True
-            if not again and self._exec_records is not None:
-                try:
-                    self._exec_records.open_network(cage.path)
-                except OSError as exc:
-                    raise Refused("io_error") from exc
+            network = online and self.opens_online(cage.path)
             grant = Grant(kept, cage.path, writable=True, executable=True, network=network)
             grants = [grant if g == before else g for g in self._grants]
             # 上一個籠子沒整理到的，這次都看過、也設好了
@@ -411,6 +426,8 @@ class GrantBook:
             ]
             cages = [*(c for c in old if not c.finished), replace(cage, state=READY)]
             try:
+                if self._exec_records is not None:
+                    self._exec_records.save_network(cage.path, allowed=network)
                 self._commit(grants if before else [*grants, grant], cages)
             except OSError as exc:
                 raise Refused("io_error") from exc
@@ -525,12 +542,21 @@ class GrantBook:
         return [replace(c, state=CLOSING) if c in mine else c for c in self._cages]
 
     @contextlib.contextmanager
-    def _withdrawing(self, grants: Iterable[Grant]) -> Iterator[None]:
-        """收回：先停裡面的程式，才去等名單的鎖。做不成的話照名單重算，還在名單上的又能跑。"""
-        cages = [c.name for g in grants if g.executable for c in self._open_at(g.path)]
+    def _withdrawing(self, find: Callable[[], Iterable[Grant]]) -> Iterator[None]:
+        """收回：先停裡面的程式，才去等名單的鎖。做不成的話照名單重算，還在名單上的又能跑。
+
+        等的時候可能剛好重新開放好，換了籠子：拿到鎖之後再看一次。
+        """
+
+        def inside() -> list[str]:
+            return [c.name for g in find() if g.executable for c in self._open_at(g.path)]
+
+        cages = inside()
         self._running.withdraw(cages)
         try:
             with self._lock:
+                cages += inside()
+                self._running.withdraw(cages)
                 yield
         finally:
             self._running.refresh(self._may_run, cages)
@@ -584,39 +610,37 @@ class GrantBook:
         if not running:
             self._commit(kept)
             return
-        paths = [grant.path for grant in running]
-        self._put(self._grants, self._closing(*paths))
         for grant in running:
             self._take_back(grant)
-        saved = self._commit_anyway(kept, self._cages)
+        # 名單和籠子一次改：修改次數只加一（Touka 靠它知道中間有沒有別的改動）
+        saved = self._commit_anyway(kept, self._closing(*(grant.path for grant in running)))
         for grant in running:
             if self._exec_records is not None:
                 self._exec_records.drop_baseline(grant.path)
                 if saved:
-                    # 名單上沒有這一筆了，記號留著也沒用；刪不掉的話，下次開放時再刪
+                    # 再開放是新的一次。刪不掉的話，關著的還是關著，要再拿掉一次
                     with contextlib.suppress(OSError):
-                        self._exec_records.open_network(grant.path)
+                        self._exec_records.forget_network(grant.path)
         if not saved:
             raise Refused("stopped_not_saved")
 
     def _close_network(self, grant: Grant) -> None:
         """關掉上網。裡面的程式已經停了，現在也開不了新的；呼叫的人放手之後才又能跑。
 
-        從改記憶體起就算關掉。名單或記號有一個寫進去，重開後就還是關著；兩個都寫不進去就刪基準
-        （磁碟滿了也刪得掉），要人重新開放才能再用。
+        從改記憶體起就算關掉。名單和另外記的那一份有一個改得動，重開後就還是關著；都不行就刪基準，
+        要人重新開放才能再用。
         """
         kept = [replace(g, network=False) if g is grant else g for g in self._grants]
         saved = self._commit_anyway(kept, self._cages)
         records = self._exec_records
-        marked = False
-        if records is not None:
-            with contextlib.suppress(OSError):
-                records.close_network(grant.path)
-                marked = True
-        if not saved and not marked:
-            if records is not None:
+        if records is None:
+            return
+        try:
+            records.close_network(grant.path)
+        except OSError as exc:
+            if not saved:
                 records.drop_baseline(grant.path)
-            raise Refused("stopped_not_saved")
+                raise Refused("stopped_not_saved") from exc
 
     def shrink(self, name: str, path: str, change: str) -> tuple[Grant, int, str]:
         """Touka 設定頁縮小名單（ADR-0330 2b）：名稱（不分大小寫）和路徑都對上同一筆才改。
@@ -633,7 +657,7 @@ class GrantBook:
             return [g for g in self._grants if g.name.casefold() == key and same_path(g.path, path)]
 
         closing = change == CHANGE_NO_NETWORK
-        with self._withdrawing(g for g in mine() if g.network or not closing):
+        with self._withdrawing(lambda: [g for g in mine() if g.network or not closing]):
             found = next(iter(mine()), None)
             if found is None:
                 raise Refused("not_found")
@@ -670,8 +694,12 @@ class GrantBook:
     def remove(self, name: str) -> None:
         """從名單拿掉；可以跑程式的先確定記著這個位置、拿掉後刪基準。"""
         key = name.casefold()
-        with self._withdrawing(g for g in self._grants if g.name.casefold() == key):
-            self._take_out([g for g in self._grants if g.name.casefold() == key])
+
+        def mine() -> list[Grant]:
+            return [g for g in self._grants if g.name.casefold() == key]
+
+        with self._withdrawing(mine):
+            self._take_out(mine())
 
     def set_writable(self, name: str, *, writable: bool) -> None:
         """切換唯讀或可以改。可以跑程式的只能拿掉（收回後不能直接變一般開放）。"""
