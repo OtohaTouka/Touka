@@ -9,6 +9,7 @@ import json
 import logging
 import secrets
 import threading
+import time
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -53,6 +54,8 @@ REFRESH_TOKEN_TTL_SEC = 30 * 24 * 3600
 # 每個帳號最多同時登入幾處（每處一筆 RefreshSession）；超過時最久沒用的那處要重新登入。
 MAX_REFRESH_SESSIONS = 10
 _INVALID_REFRESH_MSG = "Invalid credentials or password"
+# 沒有這個信箱時拿來比的雜湊（輪數和 hash_password 一樣）：有沒有帳號都算一次 bcrypt，回應時間才一樣
+_NO_ACCOUNT_HASH = "$2b$12$zxNupYaD1HQYKSFBthbRqef7gD0OzHNKnQZe.RhzzXlFEr2Zo6npm"
 
 
 @dataclass
@@ -305,6 +308,19 @@ def _decode_refresh_token(refresh_token: str) -> dict[str, Any]:
     return payload
 
 
+def refresh_token_place(refresh_token: str) -> str | None:
+    """這張續期卡是哪一處登入（續期次數照它算，ADR-0380）；簽章不對、過期、不是續期卡回 None.
+
+    同一處換過卡 ``sid`` 不變，次數接著算；升級前沒有 ``sid`` 的舊卡用使用者編號。
+    """
+    try:
+        payload = _decode_refresh_token(refresh_token)
+    except ToukaException:
+        return None
+    sid = payload.get("sid")
+    return f"sid:{sid}" if isinstance(sid, str) else f"user:{payload.get('sub')}"
+
+
 def _token_pair(user_id: str, now_sec: int, session: RefreshSession) -> dict[str, str]:
     """發一組卡。兩張都帶這處的 sid；refresh token 另帶 jti 與 exp。
 
@@ -374,6 +390,18 @@ def access_token_is_stale(payload: dict[str, Any], user: User) -> bool:
     return iat < watermark
 
 
+def require_unchanged(card: dict[str, Any] | None, checked: User, now: User | None) -> User:
+    """驗完密碼再比一次：帳號被刪、停權、換了密碼，或這張卡登出了就 401；回最新的那一份."""
+    if (
+        now is None
+        or not now.is_active
+        or now.hashed_password != checked.hashed_password
+        or access_token_is_stale(card or {}, now)
+    ):
+        raise ToukaException(ErrorCode.AUTH_INVALID_TOKEN)
+    return now
+
+
 def _users_snapshot(users: list[User]) -> list[dict[str, Any]]:
     """比對有沒有改動用（和寫檔同一份欄位）."""
     return [u.model_dump(mode="json") for u in users]
@@ -410,7 +438,15 @@ class AuthService:
         if not self.users_file_path.exists():
             return []
         try:
-            content = self.users_file_path.read_bytes().decode("utf-8")
+            # 寫入在密碼的執行緒裡，會和這裡同時發生；換檔的那一瞬間 Windows 不讓讀
+            for wait in (0.005, 0.01, 0.02, 0.04, None):
+                try:
+                    content = self.users_file_path.read_bytes().decode("utf-8")
+                    break
+                except PermissionError:
+                    if wait is None:
+                        raise
+                    time.sleep(wait)
             data = json.loads(content)
             return [User(**u) for u in data.get("users", [])]
         except Exception:
@@ -453,7 +489,6 @@ class AuthService:
             resource_manager.write_file_binary(tmp_file, json_data)
             
             # Windows 平台併發取代重試防禦
-            import time
             retries = 5
             for attempt in range(retries):
                 try:
@@ -631,7 +666,8 @@ class AuthService:
         換成新的這筆（一個瀏覽器一張卡；被複製走的舊卡也跟著失效）。
         """
         user = self.get_user_by_email(email)
-        if not user or not self.verify_password(password, user.hashed_password):
+        matches = self.verify_password(password, user.hashed_password if user else _NO_ACCOUNT_HASH)
+        if user is None or not matches:
             msg = "Invalid credentials or password"
             raise ToukaException(ErrorCode.AUTH_INVALID_CREDENTIALS, detail_override=msg)
         # DA23: a suspended account must not obtain new tokens. Checked AFTER the
@@ -698,7 +734,8 @@ class AuthService:
             if target is not None and _refresh_allowed(target, payload.get("iat")):
                 _rotate_refresh(target, payload, now_sec, outcome)
 
-        self._atomic_users_write(_mutate_refresh)
+        # 沒改到就不寫檔：作廢的卡一直送來，不會每次都重寫使用者檔
+        self._atomic_users_write(_mutate_refresh, skip_unchanged=True)
         if outcome.reuse:
             raise ToukaException(ErrorCode.AUTH_REFRESH_TOKEN_REUSE)
         if outcome.session is None or not isinstance(user_id, str):
@@ -738,7 +775,7 @@ class AuthService:
                 _log_out_place(target, place)
             revoked.append(True)
 
-        self._atomic_users_write(_mutate)
+        self._atomic_users_write(_mutate, skip_unchanged=True)
         if revoked:
             scope = "every session" if everywhere else "this session"
             logger.info(f"🛡️ Tokens revoked for user {user_id} ({scope})")

@@ -50,11 +50,11 @@ def _no_password_in(caplog: pytest.LogCaptureFixture) -> bool:
     )
 
 
-def test_stepup_success_emits_audit_with_operator_and_target(_admin_identity, caplog):
+async def test_stepup_success_emits_audit_with_operator_and_target(_admin_identity, caplog):
     """步升成功：AUDIT log 含操作者 id ＋對象，且不含密碼。"""
     identity, uid = _admin_identity
     with caplog.at_level(logging.WARNING):
-        _verify_admin_stepup(identity, _PW, _ACTION, _TARGET)  # 不拋＝成功
+        await _verify_admin_stepup(identity, _PW, _ACTION, _TARGET)  # 不拋＝成功
 
     audit = [r.getMessage() for r in caplog.records if "AUDIT" in r.getMessage()]
     assert audit, "步升成功必須留 AUDIT log（可追溯）"
@@ -63,11 +63,11 @@ def test_stepup_success_emits_audit_with_operator_and_target(_admin_identity, ca
     assert _no_password_in(caplog), "AUDIT log 絕不得含密碼值"
 
 
-def test_stepup_failure_emits_audit_with_operator_and_target(_admin_identity, caplog):
+async def test_stepup_failure_emits_audit_with_operator_and_target(_admin_identity, caplog):
     """步升失敗（錯密碼）：拋 AUTH_REAUTH_FAILED，留 AUDIT FAILED log（操作者＋對象、不含密碼）。"""
     identity, uid = _admin_identity
     with caplog.at_level(logging.WARNING), pytest.raises(ToukaException):
-        _verify_admin_stepup(identity, _WRONG_PW, _ACTION, _TARGET)
+        await _verify_admin_stepup(identity, _WRONG_PW, _ACTION, _TARGET)
 
     audit = [r.getMessage() for r in caplog.records if "AUDIT" in r.getMessage()]
     assert audit, "步升失敗必須留 AUDIT log（被竊 session 的攻擊嘗試須可追溯）"

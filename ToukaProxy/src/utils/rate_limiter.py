@@ -28,6 +28,7 @@ class RateLimiter:
         self._max = max_attempts
         self._window = window_sec
         self._attempts: dict[str, list[float]] = {}
+        self._swept_at = 0.0
 
     def is_allowed(self, key: str, now: float) -> bool:
         """Return True when key has not yet exceeded max_attempts in the window.
@@ -39,21 +40,30 @@ class RateLimiter:
             key: Identifying string (e.g. client IP address).
             now: Current epoch timestamp in seconds.
         """
-        cutoff = now - self._window
-        current = [t for t in self._attempts.get(key, []) if t > cutoff]
-        self._attempts[key] = current
+        current = [t for t in self._attempts.get(key, ()) if self._counts(t, now)]
+        if current:
+            self._attempts[key] = current
+        else:
+            self._attempts.pop(key, None)  # 只是問過的來源不留在表裡
         return len(current) < self._max
 
     def record(self, key: str, now: float) -> None:
         """Record one attempt for key at timestamp now.
 
+        Once per window it also drops every expired key: keys can carry an email an outsider typed.
+
         Args:
             key: Identifying string (e.g. client IP address).
             now: Current epoch timestamp in seconds.
         """
-        timestamps = self._attempts.get(key, [])
-        timestamps.append(now)
-        self._attempts[key] = timestamps
+        if not self._counts(self._swept_at, now):
+            self._swept_at = now
+            self._attempts = {k: v for k, v in self._attempts.items() if self._counts(v[-1], now)}
+        self._attempts.setdefault(key, []).append(now)
+
+    def _counts(self, at: float, now: float) -> bool:
+        """兩邊都看：時鐘往回調很多時，留在「未來」的紀錄不會把人一直擋住."""
+        return abs(now - at) < self._window
 
     def reset(self, key: str) -> None:
         """Clear all recorded attempts for key (e.g. after a successful auth).
@@ -62,3 +72,12 @@ class RateLimiter:
             key: Identifying string to reset.
         """
         self._attempts.pop(key, None)
+
+
+def take(now: float, *checks: tuple[RateLimiter, str]) -> bool:
+    """每一格都還沒滿才各記一次；有一格滿了就都不記、回 False（中間沒有 await，同時送也算得準）."""
+    if not all(limiter.is_allowed(key, now) for limiter, key in checks):
+        return False
+    for limiter, key in checks:
+        limiter.record(key, now)
+    return True

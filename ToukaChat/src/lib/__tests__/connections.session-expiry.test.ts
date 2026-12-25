@@ -83,10 +83,10 @@ describe('refreshAccessToken 判死通知（修復 2）', () => {
     expect(onExpired).toHaveBeenCalledTimes(1);
   });
 
-  it('5xx＝暫時性故障 → 保留舊卡、不通知', async () => {
+  it.each([503, 429])('%i＝暫時性故障 → 保留舊卡、不通知', async (code) => {
     const tok = makeJwt(nowSec() + 3600);
     setAccessToken(tok);
-    fetchMock.mockResolvedValue(status(503));
+    fetchMock.mockResolvedValue(status(code));
 
     await refreshAccessToken('http://x');
 
@@ -151,18 +151,19 @@ describe('fetchTouka 帶卡 401 一次性續期重送（修復 2）', () => {
     expect(onExpired).not.toHaveBeenCalled();
   });
 
-  it('密碼重輸打錯（403 AUTH_REAUTH_FAILED）不續期、不重送：同一次點擊只驗一次密碼', async () => {
+  it.each([
+    ['打錯', 403, 'AUTH_REAUTH_FAILED'],
+    ['次數滿了', 429, 'AUTH_RATE_LIMITED'],
+  ])('密碼重輸%s（%i %s）不續期、不重送、不登出：一次點擊只驗一次', async (_why, code, name) => {
     setAccessToken(makeJwt(nowSec() + 3600));
-    fetchMock.mockResolvedValue(
-      Response.json({ detail: { code: 'AUTH_REAUTH_FAILED' } }, { status: 403 }),
-    );
+    fetchMock.mockResolvedValue(Response.json({ detail: { code: name } }, { status: code }));
 
     const resp = await fetchTouka('http://x', '/v1/admin/agents/Jin/reset', {
       method: 'POST',
       body: JSON.stringify({ confirm: true, confirm_agent_id: 'Jin', current_password: 'WRONG' }),
     });
 
-    expect(resp.status).toBe(403);
+    expect(resp.status).toBe(code);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(onExpired).not.toHaveBeenCalled();
     expect(getAccessToken()).not.toBeNull();

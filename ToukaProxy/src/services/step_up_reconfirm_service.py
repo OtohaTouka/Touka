@@ -71,7 +71,9 @@ class StepUpReconfirmService:
         snapshot = self.auth.get_user_by_id(user_id)
         if snapshot is None:
             raise ToukaException(ErrorCode.AUTH_INVALID_TOKEN)
-        password_ok = self.auth.verify_password(current_password, snapshot.hashed_password)
+        password_ok = fresh.consumed and self.auth.verify_password(
+            current_password, snapshot.hashed_password
+        )
 
         def _mutate(users: list[User], result: Result) -> None:
             at = core.current_time()
