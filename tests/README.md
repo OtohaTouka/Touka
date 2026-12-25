@@ -1176,6 +1176,7 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_mission_concurrency.py` | MissionManager 並發寫入原子性驗證：asyncio.gather 下兩個 update_task coroutine 透過 MissionLock 序列化，確保無 TOCTOU 資料覆寫（ADR-0049） |
 | `test_mission_filelock.py` ⭐ | MissionLock 跨平台 FileLock 行為 TDD 測試（ADR-0049）：async context manager、asyncio.Lock 取得/釋放、FileLock `.json.lock` 路徑驗證、exception safety（FileLock 失敗時 asyncio.Lock 必須釋放）、concurrent coroutine 序列化、cache reset |
 | `test_stream_buffer_service.py` ⭐ | ADR-0081 串流緩衝 SSOT：create/append seq、subscribe 重播（從 0/從 N）與 Condition 跟流、雙訂閱者一致、cancel 連坐 producer、同 session 新建取代舊、TTL 清掃、MAX_CHUNKS 超限終結 error、終態 append no-op；忙不忙可以不算無痕（ADR-0372） |
+| `test_cancelled_read_releases_database.py` | ADR-0231・讀到一半被取消、寫到一半被取消、出錯的工作還留在記憶體裡時，對話、回饋與兩個 MCP 授權資料庫也馬上放開，別的連線存得進去；沒提交的那一筆退回；關兩次也沒事 |
 | `test_dispatcher_resumable.py` ⭐ | ADR-0081／0231 dispatcher 解耦與 UI 持久化：resumable_stream 旗標+session_id → producer 入緩衝、回應改訂閱者；不消費/中途斷線 producer 仍跑完並伺服器端持久化 assistant（驗 sandbox DB 樹）；無旗標原路徑零緩衝零雙寫；無身分跳過持久化不崩潰；還沒開始串流就被停止的請求不換綁對話、不建立串流，換綁期間按的停止也一樣（ADR-0292）；基底與 scope 驗過後模型失敗由後端存失敗那則（ADR-0364 修訂 ADR-0231），按停止、讀基底失敗、scope 不對、無痕照舊什麼都不寫 |
 | `test_stream_resume_endpoints.py` ⭐ | ADR-0081 resume 端點：starting_after 切片重播、無緩衝 STREAM_NOT_FOUND、非擁有者 IDOR 拒絕、active 清單擁有權過濾、stop 擴充取消緩衝串流；還沒開始串流的請求（hook 執行中）由請求者本人不指名停止，只停自己的請求、對話存在時要有存取權才停整個對話（沒有回 403）、查詢期間串流開始了仍要指名（ADR-0292） |
 | `test_ui_activity_security.py` ⭐ | ADR-0300 側欄工作狀態端點：登入、別人的靈魂與串流、對不到靈魂的紀錄只給管理員、無痕、白名單欄位、別人的心跳結束時回應逐字不變、`since` 與上限、不碰對話資料庫；ADR-0342 PR B：子代理只列看得到的靈魂、欄位白名單與長度、無痕不回目標、沒有對話的不列 |

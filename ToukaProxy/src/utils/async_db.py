@@ -131,8 +131,8 @@ def _refuse_during_restore() -> None:
 class ReleasingConnection(sqlite3.Connection):
     """關閉時把還沒讀完的查詢一起收掉，鎖才會馬上放開.
 
-    讀到一半被取消的那一輪（按停止）會在串流紀錄裡留十分鐘，它的例外還抓著查詢；sqlite 要等查詢
-    不見才真的關閉，這段時間誰都存不進去。
+    讀到一半被取消的那一輪（按停止）不會馬上從記憶體消失，它的例外還抓著查詢；sqlite 要等查詢
+    不見才真的關閉，這段時間誰都存不進去，多久不一定（要等 Python 回收）。
     """
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
@@ -151,10 +151,13 @@ class ReleasingConnection(sqlite3.Connection):
         return self.cursor().execute(*args)
 
     def close(self) -> None:
-        """先收查詢，再關."""
-        for cursor in list(self._cursors):
-            cursor.close()
-        super().close()
+        """先收查詢，再關；再關一次也沒事."""
+        try:
+            for cursor in list(self._cursors):
+                cursor.close()
+            self._cursors.clear()
+        finally:
+            super().close()
 
 
 @asynccontextmanager

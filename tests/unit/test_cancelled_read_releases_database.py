@@ -1,15 +1,20 @@
 """讀到一半被取消的工作（例如按停止的那一輪）留在記憶體裡時，資料庫也要馬上放開，別人才存得進去.
 
-串流紀錄會把結束的那一輪留十分鐘，它的例外抓著還沒讀完的查詢；sqlite 等查詢不見才真的關閉。
+結束的那一輪先在串流紀錄裡留十分鐘，之後還互相指著，要等 Python 回收；它的例外抓著還沒讀完的查詢，
+sqlite 等查詢不見才真的關閉。兩個 MCP 授權資料庫的讀取也先拿寫入鎖，WAL 一樣會鎖住。
 """
 
 from __future__ import annotations
 
 import asyncio
+from functools import partial
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import aiosqlite
 import pytest
+from src.protocols.mcp.oauth.store import OAuthSqliteStore
+from src.protocols.mcp.oauth.workload.store import WorkloadOAuthStore
 from src.services import feedback_store
 from src.utils import async_db
 
@@ -20,10 +25,7 @@ if TYPE_CHECKING:
 
     Opener = Callable[[], AbstractAsyncContextManager[aiosqlite.Connection]]
 
-DATABASES = [
-    pytest.param((async_db, "get_db_path", "get_async_db"), id="conversations"),
-    pytest.param((feedback_store, "get_feedback_db_path", "_get_db"), id="feedback"),
-]
+DATABASES = ["conversations", "feedback", "mcp_oauth", "mcp_workload"]
 
 
 @pytest.fixture(params=DATABASES)
@@ -31,10 +33,17 @@ async def database(
     request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> tuple[Opener, Path]:
     """自己的資料庫檔，一張有三列的表；鎖住了也不連累別的測試."""
-    module, path_name, opener_name = request.param
     path = tmp_path / "probe.db"
-    monkeypatch.setattr(module, path_name, lambda: path)
-    opener: Opener = getattr(module, opener_name)
+    monkeypatch.setattr(async_db, "get_db_path", lambda: path)
+    monkeypatch.setattr(feedback_store, "get_feedback_db_path", lambda: path)
+    store = SimpleNamespace(_db_path=path)
+    openers: dict[str, Opener] = {
+        "conversations": async_db.get_async_db,
+        "feedback": feedback_store._get_db,
+        "mcp_oauth": partial(OAuthSqliteStore._connection, store),
+        "mcp_workload": partial(WorkloadOAuthStore._connection, store),
+    }
+    opener = openers[request.param]
     async with opener() as db:
         await db.execute("CREATE TABLE lock_probe (n INTEGER)")
         await db.executemany("INSERT INTO lock_probe VALUES (?)", [(1,), (2,), (3,)])
@@ -98,6 +107,14 @@ async def test_a_cancelled_writer_leaves_nothing_behind(database: tuple[Opener, 
 
     assert await _write_elsewhere(path) == [1, 2, 3, 9]  # 沒提交的那一筆退回了
     assert kept.cancelled()
+
+
+async def test_closing_twice_is_harmless(tmp_path: Path) -> None:
+    db = async_db.ReleasingConnection(tmp_path / "probe.db")
+    cursor = db.execute("SELECT 1 UNION SELECT 2")
+    assert cursor.fetchone() == (1,)
+    db.close()
+    db.close()
 
 
 async def test_a_reader_that_only_failed_also_lets_go(database: tuple[Opener, Path]) -> None:
