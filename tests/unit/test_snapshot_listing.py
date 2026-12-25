@@ -149,6 +149,7 @@ def test_l02_prune_uses_the_rule(backups: Path) -> None:
 
 class _Done:
     stdout = "Backup completed: somewhere"
+    stderr = ""
 
 
 def _fake_backup(backups: Path, monkeypatch: pytest.MonkeyPatch, new_names: list[str]) -> None:

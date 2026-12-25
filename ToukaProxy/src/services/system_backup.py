@@ -179,7 +179,7 @@ def create_backup(*, auto: bool = False) -> dict[str, str | None]:
     cmd += script_path_args()
     try:
         before = {entry.name for entry in list_snapshot_files()}
-        run_sync(cmd, capture_output=True, text=True, check=True, env=child_python_env())
+        done = run_sync(cmd, capture_output=True, text=True, check=True, env=child_python_env())
         after = {entry.name for entry in list_snapshot_files()}
     except subprocess.CalledProcessError as e:
         # 腳本輸出可能有路徑與像金鑰的字串：只進伺服器 log（先消毒），不放進回應（禁令 23）。
@@ -189,6 +189,9 @@ def create_backup(*, auto: bool = False) -> dict[str, str | None]:
     except Exception:
         logger.exception("Unexpected error during backup")
         raise ToukaException(ErrorCode.SYSTEM_BACKUP_FAILED) from None
+    for line in done.stderr.splitlines():
+        if line.startswith("WARNING:"):  # 備份做好了，但有東西要讓人知道（例如某個對話庫壞了）
+            logger.warning("Backup script: %s", redact_secrets_from_content(line)[0])
     added = sorted(after - before)
     if len(added) != 1:
         logger.warning("Backup finished but the new snapshot is unclear (%d new files)", len(added))

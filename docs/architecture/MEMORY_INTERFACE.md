@@ -122,7 +122,7 @@ Mission初始化tasks[].review_required/review_risk/test_log/artifact_refs沿Tas
 
 ## 系統快照與刪除靈魂（記憶系統第二批段 6，ADR-0262）
 
-- **快照取一致複本**：`FactualStore.copy_sqlite_snapshot(source, target)` 用 SQLite backup API 複製可能正被寫入的資料庫（來源唯讀連線、絕不改動；有寫入交易時等它結束，拿到某個提交點；複本 `integrity_check` 不是 `ok` 就丟例外；來源不存在丟 `FileNotFoundError`）。系統快照用它取 `core_memory.db` 與 Qdrant 各 collection 的 `storage.sqlite`。放在 factual.py 是因為 sqlite3 只能在禁令 11 的白名單檔匯入；不經 `get_resource_proxy()`（快照子程序不載入 Proxy）。
+- **快照取一致複本**：`FactualStore.copy_sqlite_snapshot(source, target, *, live=False)` 用 SQLite backup API 複製可能正被寫入的資料庫（來源唯讀連線、絕不改動；有寫入交易時等它結束，拿到某個提交點；複本 `integrity_check` 不是 `ok` 就丟例外；來源不存在丟 `FileNotFoundError`）。系統快照用它取 `core_memory.db` 與 Qdrant 各 collection 的 `storage.sqlite`；對話庫與舊對話庫用 `live=True`：分段抄、段與段之間放開鎖，重來或等不到鎖超過 `LIVE_COPY_MAX_SETBACKS` 次丟 `sqlite3.OperationalError`，由快照腳本警告並照原樣複製（ADR-0262 2026-12-26 補記）。放在 factual.py 是因為 sqlite3 只能在禁令 11 的白名單檔匯入；不經 `get_resource_proxy()`（快照子程序不載入 Proxy）。
 - **Qdrant 本機模式**：快照只收 `meta.json` 列出的 collection，複製前後 `meta.json` 要一樣（不一樣重來，最多 5 次）；`.lock` 與殘留資料夾不收。QdrantLocal 建 collection 時就會建出空的 `storage.sqlite`；列了卻沒有 storage 的 collection 照實不收，還原後自動建空的。
 - **刪除靈魂前**：Proxy 用 `MemoryManager.count_agent_memory`（形狀不變，Guard #45 基準不動）與新的 `VectorStore.has_agent_collection(identity)`（collection 還在就算，空的也算）判斷還有沒有記憶；有就擋下、要求先重置（重置清事實與整個 collection）。
 

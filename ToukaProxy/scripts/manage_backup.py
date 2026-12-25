@@ -6,8 +6,8 @@ stats/legacy）打包成單一 zip；還原時可重映射 SANCTUARY_DATA_PATH�
 env-aware 多-.env（ADR-0052）：選真正含 SANCTUARY_DATA_PATH 的那份 .env，而非第一個
 遇到的子專案 .env。Proxy 呼叫時改由參數給路徑（資料根、.env、設定目錄、輸出目錄），不猜。
 
-執行中可能被寫入的 SQLite（記憶庫、Qdrant 各 collection）用 SQLite backup API 取一致複本；
-快照先寫暫存檔再以新檔名發布，絕不覆蓋既有快照。代理人資料夾（個人空間與自訂模型）備份與
+執行中可能被寫入的 SQLite（記憶庫、Qdrant 各 collection、對話庫與舊對話庫）用 SQLite backup API
+取一致複本；快照先寫暫存檔再以新檔名發布，絕不覆蓋既有快照。代理人資料夾（個人空間與自訂模型）備份與
 還原都不跟隨連結（ADR-0293），略過的連結與名稱印出計數。
 """
 import argparse
@@ -68,8 +68,9 @@ SANCTUARY_FOLDERS = [
 ]
 # 還原時 data 成員的第一段只收這些（和 _AGENT_FOLDERS 同一個鍵：normcase 後完全相等）
 _RESTORABLE_FOLDERS = frozenset(os.path.normcase(folder) for folder in SANCTUARY_FOLDERS)
-# data 根底下備份會寫的檔案（第 5 步的 glob）
+# data 根底下備份會寫的檔案（第 4 步的 glob）
 _ROOT_DB_SUFFIX = ".db"
+_OLD_CONVERSATION_FOLDERS = frozenset({"legacy", "retired"})  # 裡面的 .db 也是對話庫
 OAUTH_RUNTIME_FILENAMES = (
     "mcp_oauth.sqlite3",
     "mcp_oauth.sqlite3-wal",
@@ -839,9 +840,16 @@ class BackupEngine:
         if not _really_missing(Path(hb_config)):
             items.append((hb_config, "config/heartbeat/config.json"))
 
-        # 4. Sanctuary Data
+        # 4. Root-level DBs（ADR-0104）：ui_sessions.db / feedback.db 等坐落於 data 根目錄，
+        # 不在任何 SANCTUARY_FOLDERS 子夾內，另外明確納入。要排在舊對話庫前面：剪裁先寫進舊對話庫、
+        # 再從對話庫拿掉，照這個順序抄，最多兩邊都有，不會兩邊都沒有（ADR-0262 補記）。
         data_path = self.resolver.get_sanctuary_path()
         if Path(data_path).exists():
+            for db_file in sorted(Path(data_path).glob("*.db")):
+                if _is_listed_file(db_file):
+                    items.append((db_file, Path("data") / db_file.name))
+
+            # 5. Sanctuary Data
             for folder in SANCTUARY_FOLDERS:
                 if os.path.normcase(folder) in _AGENT_FOLDERS:
                     continue  # 寫 zip 時才走訪（_write_agent_folders）
@@ -854,14 +862,6 @@ class BackupEngine:
                         # zipfile 會將 Path 統一成正斜線（跨平台）
                         arcname = Path("data") / rel_path
                         items.append((full_path, arcname))
-
-            # 5. Root-level DBs（ADR-0104）：ui_sessions.db / feedback.db 等坐落於 data 根目錄，
-            # 不在任何 SANCTUARY_FOLDERS 子夾內。過去 collect_items 只 rglob 子夾，從未納入這些
-            # 根層 DB——使 DebugAgent 重置宣稱的「備份優先」對 sessions/feedback 形同虛設（清了卻
-            # 無從還原）。明確納入，讓全系統備份名副其實（restore 的 data/ 分支已能處理根層成員）。
-            for db_file in sorted(Path(data_path).glob("*.db")):
-                if _is_listed_file(db_file):
-                    items.append((db_file, Path("data") / db_file.name))
 
         return items
 
@@ -893,11 +893,12 @@ class BackupEngine:
 
 
 def _write_items(zipf: zipfile.ZipFile, items: list[tuple], work: Path) -> None:
-    """一般檔照原樣；記憶庫與 Qdrant 改寫一致複本；記憶庫旁的 journal 類檔不收。"""
-    sidecars = {MEMORY_DB_ARC.with_name(MEMORY_DB_ARC.name + s) for s in SQLITE_SIDECAR_SUFFIXES}
+    """一般檔照原樣；記憶庫、Qdrant 與對話庫改寫一致複本，旁邊的 journal 類檔就不收。"""
+    copied = {str(MEMORY_DB_ARC)}
     qdrant_dir = None
-    for src, arc in items:
-        _really_missing(Path(src))  # 正在換的先等它換完；真的不見了，下面照舊失敗
+    # journal 類檔留到最後：旁邊的庫抄成一致複本就不收，已經不在了也不算錯
+    for src, arc in sorted(items, key=lambda item: str(item[1]).endswith(SQLITE_SIDECAR_SUFFIXES)):
+        gone = _really_missing(Path(src))  # 正在換的先等它換完；真的不見了，下面照舊失敗
         name = PurePosixPath(str(arc).replace("\\", "/"))
         if str(name) == ".env":
             zipf.writestr(".env", _filtered_env_text(Path(src)))
@@ -906,7 +907,14 @@ def _write_items(zipf: zipfile.ZipFile, items: list[tuple], work: Path) -> None:
         elif QDRANT_ARC in name.parents:
             if name == QDRANT_ARC / QDRANT_META:
                 qdrant_dir = Path(src).parent
-        elif name not in sidecars:
+        elif (copy := _live_copy(Path(src), name, work)) is not None:
+            zipf.write(copy, arc)
+            copied.add(str(name))
+            with contextlib.suppress(OSError):  # 先還空間；刪不掉就等整個工作資料夾一起刪
+                copy.unlink()
+        elif not str(name).endswith(SQLITE_SIDECAR_SUFFIXES) or not (
+            gone or str(name).rpartition("-")[0] in copied
+        ):
             zipf.write(src, arc)
     if qdrant_dir is not None:
         meta, copies = _qdrant_snapshot(qdrant_dir, work)
@@ -1250,11 +1258,29 @@ class StepUpRestoreReport:
         raise SystemExit(EXIT_FAILED_AFTER_USERS)
 
 
-def _sqlite_copy(source: Path, work: Path) -> Path:
+def _sqlite_copy(source: Path, work: Path, *, live: bool = False) -> Path:
     fd, name = tempfile.mkstemp(suffix=".sqlite", dir=work)
     os.close(fd)
-    FactualStore.copy_sqlite_snapshot(source, Path(name))
+    FactualStore.copy_sqlite_snapshot(source, Path(name), live=live)
     return Path(name)
+
+
+def _live_copy(source: Path, name: PurePosixPath, work: Path) -> Path | None:
+    """對話庫的一致複本；不是對話庫回 None，壞掉或一直鎖著時警告並回 None：呼叫端照原樣收。"""
+    in_scope = len(name.parts) == 2 or name.parts[1] in _OLD_CONVERSATION_FOLDERS
+    if not in_scope or name.suffix != _ROOT_DB_SUFFIX:
+        return None
+    try:
+        with source.open("rb") as handle:
+            wal = handle.read(20)[18:] == b"\x02\x02"  # 檔頭記著 WAL 模式
+        if not wal or source.with_name(f"{source.name}-shm").exists():
+            return _sqlite_copy(source, work, live=True)
+        reason = "WAL database that nobody has open"  # 唯讀打開也會在旁邊多出兩個檔
+    except Exception as exc:
+        reason = str(exc)
+    shown = safe_text(str(name), path=True)
+    print(f"WARNING: {shown} was copied as it is and may be incomplete: {reason}", file=sys.stderr)
+    return None
 
 
 def _qdrant_snapshot(qdrant_dir: Path, work: Path) -> tuple[bytes, dict[str, Path]]:

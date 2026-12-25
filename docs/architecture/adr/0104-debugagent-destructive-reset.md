@@ -1,6 +1,6 @@
 # ADR-0104：DebugAgent 破壞性重置 — 安全閘、備份優先與對抗式複審加固
 
-- **狀態**：✅ 已接受（amended by [ADR-0377](0377-soul-is-not-an-administrator.md)：重置改成只有管理員；下面否決 admin-only 的理由是「擁有者角色是 Owner 時按鈕會失效」，現在人類只有管理員與一般使用者，不成立）
+- **狀態**：✅ 已接受（amended by [ADR-0377](0377-soul-is-not-an-administrator.md)：重置改成只有管理員；下面否決 admin-only 的理由是「擁有者角色是 Owner 時按鈕會失效」，現在人類只有管理員與一般使用者，不成立；[ADR-0262](0262-consistent-snapshots-and-soul-delete-memory-check.md) 2026-12-26 補記：data 根層 `*.db` 改成一致複本，並排在舊對話庫前面抄）
 - **日期**：2026-06-21
 - **影響範圍**：ToukaProxy（agent_reset 套件／debug router／system_backup／manage_backup／async_db／feedback_store／brain_persistence）＋ ToukaMemory（factual／vector／manager）＋ ToukaChat（ScorecardPanel／useDebugReset）
 - **關鍵字**：DebugAgent, 破壞性重置, 安全閘, 備份優先, 完整性自檢, 對抗式複審, Owner/admin, 稽核保留, false-clean, 軌B Batch 6, 建基於 ADR-0101

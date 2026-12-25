@@ -14,6 +14,7 @@ import logging
 import re
 import shutil
 import sqlite3
+import sys
 import threading
 import uuid
 from dataclasses import dataclass
@@ -27,7 +28,7 @@ from memory_server.models.source_ref import load_sources
 from memory_server.utils.content_guard import SAFETY_FLAG_UNREADABLE
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
     from src.models.identity import AgentIdentity
 
@@ -56,6 +57,10 @@ _BACKUP_TMP_RE = re.compile(
     rf"{re.escape(_BACKUP_TMP_SUFFIX)}(?:-journal)?$"
 )
 FACTS_DB_FILE_NAME = "core_memory.db"  # FactualStore 的檔名；快照成員比對也用它
+# 快照抄對話資料庫：一步抄幾頁（4 KB 一頁是 32 MB）就放開鎖讓別人存檔；等不到鎖（第一次等 5 秒）
+# 或中途有人存檔要從頭抄，加起來超過幾次就放棄
+LIVE_COPY_STEP_PAGES = 8192
+LIVE_COPY_MAX_SETBACKS = 2
 
 # --- 清除連備份（重置時人類勾選）：只刪一個身分的列，副本都在記憶體裡處理 ---
 MEMORY_SCRUB_MAX_IMAGE_BYTES = 256 * 1024 * 1024  # 讀進記憶體的資料庫上限；峰值約 2～3 倍
@@ -322,6 +327,22 @@ def find_unmigrated_jsonl_agents(base_dir: str | Path | None = None) -> list[str
     return sorted(agents)
 
 
+def _give_up_on_setbacks() -> Callable[[int, int, int], None]:
+    """``Connection.backup`` 每一步之後呼叫：不順太多次就丟例外（不然它會一直等下去）."""
+    left, setbacks = sys.maxsize, 0
+
+    def watch(status: int, remaining: int, _total: int) -> None:
+        nonlocal left, setbacks
+        busy = status in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+        setbacks += busy or remaining >= left
+        left = left if busy else remaining
+        if setbacks > LIVE_COPY_MAX_SETBACKS:
+            msg = "database stayed busy"
+            raise sqlite3.OperationalError(msg)
+
+    return watch
+
+
 class FactualStore:
     """無損事實資料庫中心.
 
@@ -389,11 +410,12 @@ class FactualStore:
     tracked_connection = _connection
 
     @classmethod
-    def copy_sqlite_snapshot(cls, source: Path, target: Path) -> None:
+    def copy_sqlite_snapshot(cls, source: Path, target: Path, *, live: bool = False) -> None:
         """用 SQLite backup API 把（可能正被寫入的）資料庫複製成一致的一份，給系統快照用.
 
         來源只開唯讀連線、絕不改動；有寫入交易時 backup 會等它結束，拿到的是某個提交點。
         複本的 integrity_check 不是 ok 就丟例外；來源不存在丟 FileNotFoundError。
+        ``live``：隨時有人存檔的庫。分段抄，不讓存檔等太久；一直抄不完或一直鎖著就丟例外。
         """
         if not source.is_file():
             raise FileNotFoundError(errno.ENOENT, "SQLite source not found", str(source))
@@ -402,7 +424,11 @@ class FactualStore:
             cls._connection(source_uri, uri=True) as reader,
             cls._connection(target) as copy,
         ):
-            reader.backup(copy)
+            if live:
+                copy.execute("PRAGMA synchronous = OFF")  # 用完就刪；落盤那段時間也拿著來源的鎖
+                reader.backup(copy, pages=LIVE_COPY_STEP_PAGES, progress=_give_up_on_setbacks())
+            else:
+                reader.backup(copy)
             verdict = copy.execute("PRAGMA integrity_check").fetchone()[0]
         if verdict != "ok":
             msg = f"snapshot integrity_check failed: {verdict}"
