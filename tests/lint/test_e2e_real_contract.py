@@ -6,11 +6,15 @@
 from __future__ import annotations
 
 import ast
+import json
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
 import yaml
+
+from tests.unit.test_installation_entrypoints import BASH
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github/workflows/e2e-real.yml"
@@ -30,6 +34,12 @@ SERVE_CALL = "uvicorn_server.run"
 # 例行跑（ADR-0295 決定 17、18）
 E2E_SPECS = ROOT / "ToukaChat/e2e-real"
 OUTPUT_DIR = "${{ runner.temp }}/e2e-real-output"
+# 分份（ADR-0295 決定 19）：份數寫在 matrix、指令與這裡，三處一起改
+SHARDS = 2
+E2E_COMMAND = f'npm run test:e2e:real -- --shard="$SHARD/{SHARDS}"'
+ARTIFACT_NAME = "e2e-real-output-${{ matrix.shard }}"
+CUTS_ON_PURPOSE = "mcp-recovery.spec.ts"
+SPLITS_A_FILE = re.compile(r"""["'`]parallel["'`]|\.parallel\b""")
 PR_ONLY_CANCEL = "${{ github.event_name == 'pull_request' }}"
 RUN_GROUP = (
     "e2e-real-${{ github.event_name == 'pull_request' && "
@@ -140,6 +150,37 @@ def test_the_daily_run_tests_dev_and_shows_which_commit() -> None:
     assert steps.index(checkout) < steps.index(tested)
 
 
+def test_every_part_of_the_split_suite_runs() -> None:
+    workflow = _workflow()
+    # 整組鍵釘住：env、if、continue-on-error、include／exclude 都可能讓某一份少跑或紅了沒人知道
+    assert set(workflow) == {"name", True, "permissions", "concurrency", "jobs"}  # True 是 on
+    assert list(workflow["jobs"]) == ["e2e-real"]
+    job = workflow["jobs"]["e2e-real"]
+    assert set(job) == {"runs-on", "timeout-minutes", "strategy", "defaults", "steps"}
+    shards = list(range(1, SHARDS + 1))
+    assert job["strategy"] == {"fail-fast": False, "matrix": {"shard": shards}}
+    assert _step(job["steps"], "id", "e2e") == {
+        "id": "e2e",
+        "run": E2E_COMMAND,
+        "env": {"E2E_REAL_OUTPUT_DIR": OUTPUT_DIR, "SHARD": "${{ matrix.shard }}"},
+    }
+    # 同名的產物後傳的會失敗
+    assert _step(job["steps"], "uses", "actions/upload-artifact@")["with"]["name"] == ARTIFACT_NAME
+
+
+def test_the_shard_option_reaches_playwright_which_keeps_files_whole() -> None:
+    # npm 把 -- 後面的參數接在整串指令最後面
+    scripts = json.loads((ROOT / "ToukaChat/package.json").read_text(encoding="utf-8"))["scripts"]
+    last_command = scripts["test:e2e:real"].split("&&")[-1].split()
+    assert last_command == ["playwright", "test", "--config=playwright.real.config.ts"]
+    # 同一個檔的測試有先後；故意斷線的那支拆開，斷線檢查也會放過真的斷線
+    config = (ROOT / "ToukaChat/playwright.real.config.ts").read_text(encoding="utf-8")
+    # 專案那一層也能設，而且蓋過最上層；spec 裡的 parallel 模式同樣會拆開
+    assert "\n  fullyParallel: false,\n" in config and config.count("fullyParallel") == 1
+    for path in E2E_SPECS.rglob("*.ts"):
+        assert not SPLITS_A_FILE.search(path.read_text(encoding="utf-8")), path.name
+
+
 def test_unexpected_mcp_drops_are_reported() -> None:
     steps = _steps(_workflow())
     run_e2e = _step(steps, "id", "e2e")
@@ -154,11 +195,52 @@ def test_unexpected_mcp_drops_are_reported() -> None:
     script = report["run"]
     assert 'log="$E2E_REAL_OUTPUT_DIR/backend.log"' in script
     assert f'grep -F -c "{_lost_log_line()}" "$log" || true' in script
-    assert "extra=$((drops - INTENTIONAL_MCP_DROPS))" in script
+    assert "extra=$((drops - intentional))" in script
     assert 'if [ "$extra" -gt 0 ]; then' in script
     warnings = [line for line in script.splitlines() if DROP_WARNING in line]
     assert len(warnings) == 1 and SHELL_VARIABLE.findall(warnings[0]) == ["extra"]
     assert "$(" not in warnings[0] and "`" not in warnings[0]
+
+
+@pytest.mark.parametrize(
+    ("drops", "reconnected_in", "unexpected"),
+    [
+        pytest.param(2, [CUTS_ON_PURPOSE] * 2, 0, id="only-the-intentional-ones"),
+        pytest.param(3, [CUTS_ON_PURPOSE] * 3, 1, id="a-real-one-next-to-the-intentional-ones"),
+        pytest.param(0, [], 0, id="part-without-that-spec"),
+        pytest.param(1, [], 1, id="real-one-nobody-reconnected"),
+        pytest.param(2, ["session-attention.spec.ts"] * 2, 2, id="real-ones-in-the-other-part"),
+    ],
+)
+def test_drop_check_allows_intentional_drops_only_where_they_happen(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    drops: int,
+    reconnected_in: list[str],
+    unexpected: int,
+) -> None:
+    if BASH is None:  # 不用 PATH 上的第一個：從 PowerShell 跑會拿到 WSL 的
+        pytest.skip("這條測試要 bash")
+    report = _step(_steps(_workflow()), "name", "Report unexpected MCP drops")
+    log = f"WARNING src.protocols.manager: {_lost_log_line()}：ReadError\n" * drops
+    (tmp_path / "backend.log").write_text(f"Started\n{log}", encoding="utf-8")
+    if reconnected_in:  # lib/mcp.ts 重連時才寫，每次一行 JSON.stringify 的結果
+        lines = [
+            json.dumps({"kind": "reconnect", "file": file}, separators=(",", ":")) + "\n"
+            for file in reconnected_in
+        ]
+        (tmp_path / "mcp-reconnects.log").write_text("".join(lines), encoding="utf-8")
+    script = tmp_path / "report.sh"
+    script.write_text(report["run"], encoding="utf-8", newline="\n")
+    monkeypatch.setenv("E2E_REAL_OUTPUT_DIR", str(tmp_path))
+    monkeypatch.setenv("INTENTIONAL_MCP_DROPS", report["env"]["INTENTIONAL_MCP_DROPS"])
+    monkeypatch.setenv("E2E_OUTCOME", "success")
+    done = subprocess.run(  # noqa: S603 - resolved bash, fixed argv, no shell
+        [BASH, "-e", str(script)], capture_output=True, check=True, encoding="utf-8"
+    )
+    warnings = [line for line in done.stdout.splitlines() if line.startswith("::warning")]
+    counts = [line.removeprefix(DROP_WARNING).split()[0] for line in warnings]
+    assert counts == ([str(unexpected)] if unexpected else [])
 
 
 def test_intentional_drops_match_the_specs_that_cut_the_connection() -> None:
@@ -172,11 +254,11 @@ def test_intentional_drops_match_the_specs_that_cut_the_connection() -> None:
         assert ABORT_SWITCH_PATH not in source, path.name  # 開關只經 lib/mcp.ts 打
         if count := len(INTENTIONAL_DROP_CALL.findall(source)):
             calls[path.name] = count
-    assert calls == {"mcp-recovery.spec.ts": int(report["env"]["INTENTIONAL_MCP_DROPS"])}
+    assert calls == {CUTS_ON_PURPOSE: int(report["env"]["INTENTIONAL_MCP_DROPS"])}
     # lib/mcp.ts 裡只有定義與 breakMcpViaHealthCheck 那一次；多包一層 helper 就數不到
     assert len(ARM_CALL.findall((E2E_LIB / "mcp.ts").read_text(encoding="utf-8"))) == 2
     # 故意斷線的測試被跳過時，斷線行變少，會把真的斷線抵掉
-    assert not TEST_SKIPS.search((E2E_SPECS / "mcp-recovery.spec.ts").read_text(encoding="utf-8"))
+    assert not TEST_SKIPS.search((E2E_SPECS / CUTS_ON_PURPOSE).read_text(encoding="utf-8"))
 
 
 def test_no_run_step_interpolates_expressions() -> None:
