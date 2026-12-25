@@ -21,6 +21,8 @@ from src.models.mcp_oauth_workload import (
 )
 from src.protocols.mcp.oauth.models import OAuthAuthorizationSlotKey, OAuthKeyRotationPhase
 from src.protocols.mcp.oauth.outbound import validate_oauth_endpoint
+from src.protocols.mcp.oauth.profile import next_generation
+from src.protocols.mcp.oauth.workload.delegation import WorkloadDelegationConflictError
 from src.protocols.mcp.oauth.workload.metadata import verify_workload_metadata
 from src.protocols.mcp.oauth.workload.models import (
     WorkloadAuditEvent,
@@ -37,7 +39,10 @@ from src.protocols.mcp.oauth.workload.mutation import (
     WorkloadAuthorityMutationCoordinator,
     WorkloadMutationRecoveryRequired,
 )
-from src.protocols.mcp.oauth.workload.profile import WorkloadProfileRepository
+from src.protocols.mcp.oauth.workload.profile import (
+    WorkloadProfileConflictError,
+    WorkloadProfileRepository,
+)
 from src.protocols.mcp.oauth.workload.target import (
     McpOAuthTargetBindingError,
     canonical_mcp_transport_url,
@@ -356,6 +361,9 @@ class WorkloadOAuthControlService:
     ) -> WorkloadOAuthProfile:
         """Persist intent before JSON and publish only after exact confirmation。"""
         existing = await self._profiles.get(profile.profile_id)
+        # Checked before the intent: a recorded intent that never matches stops everyone.
+        if profile.generation != next_generation(existing and existing.generation):
+            raise WorkloadProfileConflictError()
         direction = "expansion" if existing is None else "reduction"
         now = self._clock()
         operation_id = str(uuid4())
@@ -778,6 +786,9 @@ class WorkloadOAuthControlService:
                         authority_key=f"reconcile:{operation_id}",
                         authority_id=transition.authority_id,
                         authority_generation=transition.authority_generation,
+                        mutation_operation_id=(
+                            self._mutation_coordinator.pending_operation_id or operation_id
+                        ),
                         actor_id=actor_id,
                         request_id=request_id,
                     )
@@ -1086,12 +1097,7 @@ class WorkloadOAuthControlService:
         owner_user_id: str,
         execution_agent_id: str,
     ) -> list[WorkloadDelegationRecord]:
-        """Return delegations only after exact active-owner verification。"""
-        if (
-            await self._owners.active_owner_for_agent(execution_agent_id)
-            != owner_user_id
-        ):
-            raise WorkloadControlDenied()
+        """Return only what this person delegated, whoever owns the agent now。"""
         return await self._delegations.list_for_owner_agent(
             owner_user_id=owner_user_id,
             execution_agent_id=execution_agent_id,
@@ -1219,7 +1225,18 @@ class WorkloadOAuthControlService:
         source_grant_id = grant.grant_id
         source_grant_version = grant.grant_version
         existing = await self._delegations.get(delegation_id)
-        generation = existing.generation + 1 if existing is not None else 1
+        if (
+            existing is not None
+            and existing.owner_user_id != owner_user_id
+            and now < existing.expires_at
+            and await self._owners.active_owner_for_agent(existing.execution_agent_id)
+            == existing.owner_user_id
+        ):
+            raise WorkloadDelegationConflictError()
+        generation = 1 + max(
+            existing.generation if existing is not None else 0,
+            await self._store.last_delegation_generation(delegation_id),
+        )
         record = WorkloadDelegationRecord(
             delegation_id=delegation_id,
             owner_user_id=owner_user_id,
@@ -1349,12 +1366,13 @@ class WorkloadOAuthControlService:
         mutation_kind: WorkloadMutationKind,
         source_slot_digest: str | None,
     ) -> WorkloadMutationResponse:
-        """Fence and remove one exact owner delegation without touching P8-A。"""
+        """Fence and remove one exact owner delegation without touching P8-A。
+
+        The person who delegated may always withdraw, also after losing the agent.
+        """
         record = await self._delegations.get(delegation_id)
-        owner = await self._owners.active_owner_for_agent(execution_agent_id)
         if (
             record is None
-            or owner != owner_user_id
             or record.owner_user_id != owner_user_id
             or record.execution_agent_id != execution_agent_id
             or record.status != WorkloadDelegationStatus.ACTIVE

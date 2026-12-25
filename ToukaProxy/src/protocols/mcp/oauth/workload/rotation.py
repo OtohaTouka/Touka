@@ -239,6 +239,17 @@ class WorkloadKeyRotationService:
         self._runtime.invalidate_all_authorities()
         await self._drain(task_ids)
 
+    async def _release_fence(self) -> None:
+        """Reopen admission when nothing but this finished rotation still blocks it。"""
+        fence_id = self._mutation_coordinator.pending_fence_id
+        if fence_id is None:
+            return
+        if not await self._store.runtime_authority_ready(
+            mutation_operation_id=self._mutation_coordinator.pending_operation_id
+        ):
+            raise OAuthKeyRotationError()
+        await self._mutation_coordinator.complete(fence_id=fence_id)
+
     async def _maintain_locked(
         self,
         *,
@@ -247,6 +258,14 @@ class WorkloadKeyRotationService:
         """Maintain rotation while the shared mutation lock is already held。"""
         current_now = self._clock() if now is None else now
         record = await self.status()
+        if (
+            record.phase == OAuthKeyRotationPhase.STABLE
+            and self._mutation_coordinator.pending_mutation_kind
+            not in {None, WorkloadMutationKind.ROTATION.value}
+        ):
+            # Another mutation still waits for its work to stop; only its own recovery may
+            # wait for that work and reopen the fence.
+            return record
         await self._resume_rotation_fence_locked(record=record)
         if self._mutation_coordinator.pending_fence_id is not None:
             await self._drain(frozenset())
@@ -259,16 +278,7 @@ class WorkloadKeyRotationService:
             ):
                 raise OAuthKeyRotationError()
             self._store.replace_keyring(ring)
-            if self._mutation_coordinator.pending_fence_id is not None:
-                if not await self._store.runtime_authority_ready(
-                    mutation_operation_id=(
-                        self._mutation_coordinator.pending_operation_id
-                    )
-                ):
-                    raise OAuthKeyRotationError()
-                await self._mutation_coordinator.complete(
-                    fence_id=self._mutation_coordinator.pending_fence_id
-                )
+            await self._release_fence()
             return record
         if record.phase == OAuthKeyRotationPhase.PREPARE:
             if (
@@ -282,16 +292,7 @@ class WorkloadKeyRotationService:
                 )
                 self._store.replace_keyring(ring)
                 rolled_back = await self.status()
-                if self._mutation_coordinator.pending_fence_id is not None:
-                    if not await self._store.runtime_authority_ready(
-                        mutation_operation_id=(
-                            self._mutation_coordinator.pending_operation_id
-                        )
-                    ):
-                        raise OAuthKeyRotationError()
-                    await self._mutation_coordinator.complete(
-                        fence_id=self._mutation_coordinator.pending_fence_id
-                    )
+                await self._release_fence()
                 return rolled_back
             self._validate_dual(record, ring)
             self._store.replace_keyring(ring)
@@ -328,14 +329,5 @@ class WorkloadKeyRotationService:
                 now=current_now,
             ),
         )
-        if self._mutation_coordinator.pending_fence_id is not None:
-            if not await self._store.runtime_authority_ready(
-                mutation_operation_id=(
-                    self._mutation_coordinator.pending_operation_id
-                )
-            ):
-                raise OAuthKeyRotationError()
-            await self._mutation_coordinator.complete(
-                fence_id=self._mutation_coordinator.pending_fence_id
-            )
+        await self._release_fence()
         return completed

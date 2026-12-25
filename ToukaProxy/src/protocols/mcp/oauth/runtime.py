@@ -25,7 +25,9 @@ from src.protocols.mcp.oauth.models import (
 from src.protocols.mcp.oauth.outbound import validate_oauth_endpoint
 from src.protocols.mcp.oauth.profile import (
     OAuthProfile,
+    OAuthProfileConflictError,
     OAuthProfileRepository,
+    next_generation,
     oauth_profile_fingerprint,
 )
 from src.protocols.mcp.oauth.protocol import OAuthCallbackPayload, OAuthCallbackPolicy
@@ -779,6 +781,10 @@ class McpOAuthRuntimeService:
 
     async def put_profile(self, profile: OAuthProfile) -> OAuthProfile:
         async with self._profiles.profile_guard(profile.profile_id):
+            # Checked before anything is frozen: a wrong number must change nothing.
+            existing = await self._profiles.get(profile.profile_id)
+            if profile.generation != next_generation(existing and existing.generation):
+                raise OAuthProfileConflictError()
             epoch = await self._store.begin_profile_mutation(
                 profile.profile_id,
                 now=self._epoch_clock(),
@@ -795,6 +801,8 @@ class McpOAuthRuntimeService:
 
     async def delete_profile(self, profile_id: str) -> None:
         async with self._profiles.profile_guard(profile_id):
+            if await self._profiles.get(profile_id) is None:
+                raise OAuthProfileConflictError()
             epoch = await self._store.begin_profile_mutation(
                 profile_id,
                 now=self._epoch_clock(),

@@ -425,7 +425,10 @@ async def put_mcp_oauth_profile(
     verify_origin(request)
     if profile_id != profile.profile_id:
         raise ToukaException(ErrorCode.VALIDATION_ERROR)
-    return await runtime.put_profile(profile)
+    try:
+        return await runtime.put_profile(profile)
+    except Exception as exc:
+        _raise_mapped_oauth_error(exc)
 
 
 @router.delete("/admin/mcp/oauth/profiles/{profile_id}", status_code=204)
@@ -436,7 +439,10 @@ async def delete_mcp_oauth_profile(
     runtime: McpOAuthRuntime = Depends(get_mcp_oauth_runtime),  # noqa: B008
 ) -> None:
     verify_origin(request)
-    await runtime.delete_profile(profile_id)
+    try:
+        await runtime.delete_profile(profile_id)
+    except Exception as exc:
+        _raise_mapped_oauth_error(exc)
 
 
 @router.get(

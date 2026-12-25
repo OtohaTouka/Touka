@@ -1116,9 +1116,9 @@ class OAuthSqliteStore:
         async with self._connection() as db:
             await db.execute("BEGIN IMMEDIATE")
             cursor = await db.execute(
-                "UPDATE oauth_grants SET status = CASE WHEN access_expires_at > ? "
-                "THEN ? ELSE ? END, lease_owner = NULL, lease_fence = NULL, "
-                "lease_expires_at = NULL, updated_at = ? WHERE grant_id = ? "
+                "UPDATE oauth_grants SET status = CASE WHEN has_refresh = 1 "
+                "OR access_expires_at > ? THEN ? ELSE ? END, lease_owner = NULL, "
+                "lease_fence = NULL, lease_expires_at = NULL, updated_at = ? WHERE grant_id = ? "
                 "AND grant_version = ? AND status = ? AND lease_owner = ? "
                 "AND lease_fence = ? AND lease_expires_at > ?",
                 (

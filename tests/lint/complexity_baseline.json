@@ -8,7 +8,6 @@
   "ToukaProxy/src/middleware/layers/tool.py::ToolLayer.process": 47,
   "ToukaProxy/src/protocols/manager.py::ProtocolManager._reconnect": 18,
   "ToukaProxy/src/protocols/manager.py::ProtocolManager.initialize_all": 17,
-  "ToukaProxy/src/protocols/mcp/oauth/workload/rotation.py::WorkloadKeyRotationService._maintain_locked": 18,
   "ToukaProxy/src/protocols/mcp/oauth/workload/store.py::WorkloadOAuthStore.prepare_schema": 19,
   "ToukaProxy/src/routers/heartbeat.py::_execute_single_pulse": 23,
   "ToukaProxy/src/routers/heartbeat.py::_process_heartbeat_loop": 20,
