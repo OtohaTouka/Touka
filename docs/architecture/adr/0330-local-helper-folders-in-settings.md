@@ -4,6 +4,7 @@
 - 補註（2026-12-09）：[ADR-0353](0353-local-helper-runs-programs.md) 升協議第 5 版。舊小幫手送的舊格式照這裡的做法收下、回 409、記下版本不符（第 5 版的新欄位在模型裡是選填）；小幫手先打招呼，Touka 一律回自己的版號，比較新時小幫手再送一次只帶 `{protocol, helper_version}` 的 poll，讓 Touka 記下來。打招呼的格式永久不變，以後改版時設定頁照樣說得出是哪一邊舊。開放名單每筆多 `executable`；設定頁「改成只能讀」時一併改成不可執行。
 - 補註（2026-12-09）：ADR-0353 PR 3b：設定頁對可以跑程式的資料夾按「改成只能讀」或「拿掉」，小幫手一律整筆拿掉、回 `removed`；Touka 改成照小幫手的回報更新設定頁的清單，不再只看請求的改法。名單回報的 `executable` 從小幫手 0.8.1 起可能是 `true`。
 - 補註（2026-12-24）：[ADR-0376](0376-choose-souls-for-each-local-folder.md)：每個開放的資料夾要在 Touka 設定頁挑哪些靈魂能用，沒挑的都不能用；小幫手沒連上時也看得到還記得給誰、可以清掉。
+- 補註（2026-12-26）：[ADR-0382](0382-internet-access-per-folder.md)：2b 的縮小多第三種 `no_network`（關掉那個資料夾的上網，回 `network: false`）；能不能上網走另一個回報入口，和開放名單共用修改次數。
 - 日期：2026-11-24
 - 決策者：維護者
 - 相關：[ADR-0312](0312-local-helper-for-host-files.md)（本機小幫手第一版；本 ADR 修訂它的決定 3）、[ADR-0317](0317-local-helper-follows-touka-approval-mode.md)（配對鑰匙與蓋章；2b 修訂它的決定 1、2）、[ADR-0320](0320-ask-the-local-helper-to-open-a-folder.md)（開放請求；本 ADR 修訂它的決定 2、3 與「不採用」最後兩條）
