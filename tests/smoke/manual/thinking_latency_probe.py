@@ -35,23 +35,7 @@ from tests.live_api_policy import (  # noqa: E402
     preflight_live_api_cli,
     validate_live_api_approval,
 )
-
-DEFAULT_ENV_FILE = PROJECT_ROOT / "ToukaProxy" / ".env"
-
-
-class EnvFileRejected(SystemExit):
-    def __init__(self, given: str) -> None:
-        super().__init__(f"--env-file 必須是既有的一般檔案：{given}")
-
-
-def env_file_of(argv: list[str]) -> Path:
-    given = argparse.ArgumentParser(add_help=False)
-    given.add_argument("--env-file")
-    path = given.parse_known_args(argv)[0].env_file
-    if path is not None and not Path(path).is_file():
-        raise EnvFileRejected(path)
-    return DEFAULT_ENV_FILE if path is None else Path(path).resolve(strict=True)
-
+from tests.smoke.lib.env_file import DEFAULT_ENV_FILE, env_file_of  # noqa: E402
 
 if __name__ == "__main__":  # 最早期人工閘：缺旗標時下面的 import 都不會執行
     preflight_live_api_cli(sys.argv[1:])
