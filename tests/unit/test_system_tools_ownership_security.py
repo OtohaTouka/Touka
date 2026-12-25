@@ -1,6 +1,6 @@
 """寫進全系統技能與 MCP 設定的工具：主人裡有一般帳號的靈魂不能用（ADR-0377 決定 14）.
 
-五個工具都經真的執行器跑；帳號、建立引擎、審查員與核准視窗是替身，設定檔在暫存資料夾。
+擋下的都經真的執行器跑；帳號、建立引擎、審查員與核准視窗是替身，設定檔在暫存資料夾。
 """
 
 from __future__ import annotations
@@ -10,6 +10,7 @@ import asyncio
 import contextlib
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock
 
@@ -127,7 +128,11 @@ def _clean_broker() -> Iterator[None]:
 
 
 async def _run(
-    monkeypatch: pytest.MonkeyPatch, name: str, mode: str, identity: AgentIdentity = _SOUL
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    mode: str,
+    args: dict[str, Any] | None = None,
+    identity: AgentIdentity = _SOUL,
 ) -> tuple[str, list[str]]:
     """經真的執行器跑一次，有人在場；跳卡就拒絕。回（結果, 送到畫面的事件種類）."""
     monkeypatch.setattr(permission_service, "evaluate_policy", _POLICY.evaluate)
@@ -141,7 +146,8 @@ async def _run(
     }  # fmt: skip
     queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
     async with asyncio.timeout(15):
-        task = asyncio.create_task(executor.execute_to_queue(name, _CALLS[name], "r", ctx, queue))
+        call = executor.execute_to_queue(name, args or _CALLS[name], "r", ctx, queue)
+        task = asyncio.create_task(call)
         while not task.done():
             for exec_id in list(approval_service._pending):
                 await approval_service.resolve(exec_id, approved=False, resolver="tester")
@@ -155,9 +161,8 @@ async def _run(
 
 def _refused(result: str, reason: str = "admins_only") -> None:
     body = json.loads(result)
-    assert body["error_class"] == (
-        "permission_denied" if reason == "admins_only" else "internal_error"
-    )
+    unread = reason == "owners_unread"
+    assert body["error_class"] == ("internal_error" if unread else "permission_denied")
     assert body["reason"] == reason
 
 
@@ -169,7 +174,8 @@ async def test_refused_before_anyone_is_asked(monkeypatch, outside, name, owners
 
     result, events = await _run(monkeypatch, name, mode)
 
-    _refused(result)
+    # 沒有主人的靈魂只有管理員碰得到，要另外說怎麼處理
+    _refused(result, "soul_without_owner" if owners == "nobody" else "admins_only")
     assert "tool_approval_request" not in events
     assert outside.reached == []
     assert json.loads(outside.servers.read_text(encoding="utf-8")) == {"mcpServers": {}}
@@ -177,12 +183,54 @@ async def test_refused_before_anyone_is_asked(monkeypatch, outside, name, owners
 
 @pytest.mark.parametrize("name", _CALLS)
 async def test_the_tool_itself_checks_too(monkeypatch, outside, name):
-    """演化工具會直接呼叫部署那一步；等核准時主人也可能換過。"""
+    """演化工具會直接呼叫部署那一步；三個建立工具等核准時，主人也可能換過。"""
     _owned_by(monkeypatch, _SHARED)
 
     result = await tool_registry[name](**_CALLS[name], identity=_SOUL, _interactive=True)
 
     _refused(result)
+    assert outside.reached == []
+
+
+_BUILD_TOOL = "evolution_implement_and_verify"
+_BUILD = {
+    "skill_id": "probe", "code": "pass", "test_tool_name": "ping", "test_arguments": {},
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("mode", _MODES)
+async def test_build_and_deploy_is_refused_before_building(monkeypatch, outside, mode):
+    """要求一併部署的演化工具：先說不能部署，不跳卡、不建環境、不改草稿."""
+    _owned_by(monkeypatch, _SHARED)
+    args = {**_BUILD, "submit_for_deploy": True}
+
+    result, events = await _run(monkeypatch, _BUILD_TOOL, mode, args)
+
+    _refused(result)
+    assert "tool_approval_request" not in events
+    assert outside.reached == []
+    assert evolution.EvolutionPathGuard.read_tool_file("probe", "server.py") == "print('hi')"
+
+
+@pytest.mark.parametrize("submit", [True, False])
+async def test_the_build_tool_checks_deploying_itself(monkeypatch, outside, submit):
+    """只建置與試跑照舊；試過了改成說要找管理員，不叫它再送一次."""
+    _owned_by(monkeypatch, _SHARED)
+    built = AsyncMock(return_value="Development Success")
+    monkeypatch.setattr(evolution, "write_mcp_implementation", built)
+    tested = AsyncMock(return_value=SimpleNamespace(text="ok", passed=True))
+    monkeypatch.setattr(evolution, "_verify_mcp", tested)
+
+    result = await evolution.evolution_implement_and_verify(
+        **_BUILD, submit_for_deploy=submit, identity=_SOUL
+    )
+
+    if submit:
+        _refused(result)
+        built.assert_not_awaited()
+    else:
+        assert "ask an admin" in result
+        assert "submit_for_deploy=true" not in result
     assert outside.reached == []
 
 
@@ -196,13 +244,34 @@ async def test_souls_only_admins_own_work_as_before(monkeypatch, outside, name):
     assert len(outside.reached) == 1
 
 
+@pytest.mark.parametrize("name", ["request_mcp_creation", "request_skill_install"])
+async def test_an_owner_added_while_the_window_was_open_counts(monkeypatch, outside, name):
+    """自帶視窗的兩個工具：按了核准之後再看一次主人."""
+    _owned_by(monkeypatch, [_user("admin", ["Alice"])])
+
+    async def approved(**_kw: Any) -> tuple[bool, dict[str, Any]]:
+        _owned_by(monkeypatch, _SHARED)
+        return True, {}
+
+    for module in (evolution, system):
+        monkeypatch.setattr(module, "request_approval", approved)
+
+    result = await tool_registry[name](**_CALLS[name], identity=_SOUL, _interactive=True)
+
+    _refused(result)
+    assert json.loads(outside.servers.read_text(encoding="utf-8")) == {"mcpServers": {}}
+
+
 @pytest.mark.parametrize("name", _CALLS)
 async def test_people_without_a_soul(monkeypatch, outside, name):
-    """直接用一般模型聊天時，身分是那個人自己."""
+    """身分是人的時候，執行器本來就不給內建工具；工具自己的檢查只認管理員."""
     _owned_by(monkeypatch, _SHARED)
     general = AgentIdentity(agent_id="normal", is_human=True, human_role="normal")
     admin = AgentIdentity(agent_id="admin", is_human=True, human_role="admin")
 
+    for person in (general, admin):
+        result, _events = await _run(monkeypatch, name, "YOLO", identity=person)
+        _refused(result, "native_tool_rbac")
     refused = json.loads(await tool_registry[name](**_CALLS[name], identity=general))
     assert refused["error_class"] == "permission_denied"
     with contextlib.suppress(LookupError):
@@ -237,13 +306,42 @@ async def test_an_outside_tool_with_the_same_name_is_left_alone(monkeypatch, out
     assert "admins_only" not in result
 
 
+# 會寫進全系統技能或 MCP 設定的呼叫（建立引擎、技能服務、MCP Hub、設定檔），和這幾個工具自己
+_WRITES = {
+    "create_skill", "create_mcp", "scaffold_and_create_mcp", "scaffold_mcp",
+    "update_skill", "delete_skill", "install_skill_from_catalog", "install_skill_from_url",
+    "register_server", "install", "save_config_json", "add_server",
+    "_save_deployment", "request_mcp_creation", "request_skill_install",
+}  # fmt: skip
+
+
+def _writers(source: str) -> set[str]:
+    """原始碼裡有呼叫 ``_WRITES`` 的函式（類別裡的也算）."""
+    found = set()
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, ast.AsyncFunctionDef | ast.FunctionDef):
+            continue
+        calls = (child.func for child in ast.walk(node) if isinstance(child, ast.Call))
+        if any(getattr(call, "attr", getattr(call, "id", None)) in _WRITES for call in calls):
+            found.add(node.name)
+    return found
+
+
 def test_every_tool_that_writes_the_shared_settings_is_covered():
-    """新工具寫進全系統的技能或 MCP 設定時，要加進 ``SYSTEM_TOOLS`` 並自己再查一次."""
-    marks = ("creation_api.", "save_config_json(", "_save_deployment(skill_id", "add_server(")
+    """新工具寫進全系統的技能或 MCP 設定時，要加進 ``SYSTEM_TOOLS`` 並自己再查一次.
+
+    照名字認得 ``_WRITES`` 裡的寫法；用全新的寫法寫檔時，要自己加進去。
+    """
     writers: set[str] = set()
     for path in (_REPO / "ToukaProxy/src/tools").rglob("*.py"):
-        for node in ast.parse(path.read_text(encoding="utf-8")).body:
-            text = ast.unparse(node)
-            if isinstance(node, ast.AsyncFunctionDef | ast.FunctionDef):
-                writers |= {node.name for mark in marks if mark in text}
-    assert writers - {"_save_deployment"} == creation.SYSTEM_TOOLS == set(_CALLS)
+        writers |= _writers(path.read_text(encoding="utf-8"))
+    covered = creation.SYSTEM_TOOLS | {"evolution_implement_and_verify"}  # 只有要求部署時才擋
+    assert writers - {"_save_deployment"} == covered == set(_CALLS) | {_BUILD_TOOL}
+
+
+@pytest.mark.parametrize(
+    "body",
+    ["skill_service.update_skill(x)", "register_server(x)", "await request_mcp_creation(x)"],
+)
+def test_the_scan_sees_other_ways_to_write(body):
+    assert _writers(f"class A:\n    async def new_tool(x):\n        {body}\n") == {"new_tool"}

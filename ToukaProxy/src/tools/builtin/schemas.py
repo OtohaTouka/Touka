@@ -208,7 +208,7 @@ REQUEST_SKILL_INSTALL_SCHEMA = {
     "type": "function",
     "function": {
         "name": "request_skill_install",
-        "description": "技能安裝申請工具：向使用者提交特定的技能安裝請求。當您在市場搜尋到中意的工具後，請調用此工具進行實體裝載。",
+        "description": "技能安裝申請工具（限主人全是管理員的靈魂）：向使用者提交特定的技能安裝請求。當您在市場搜尋到中意的工具後，請調用此工具進行實體裝載。",
         "parameters": {
             "type": "object",
             "properties": {
@@ -288,7 +288,7 @@ REQUEST_MCP_CREATION_SCHEMA = {
     "type": "function",
     "function": {
         "name": "request_mcp_creation",
-        "description": "演化最終步：代碼審查與發布。向使用者提交生成的源碼與測試報告。核准後將自動熱插拔並啟用此能力。",
+        "description": "演化最終步（限主人全是管理員的靈魂）：代碼審查與發布。向使用者提交生成的源碼與測試報告。核准後將自動熱插拔並啟用此能力。",
         "parameters": {
             "type": "object",
             "properties": {"skill_id": {"type": "string", "description": "欲部署的技能 ID"}},
@@ -371,7 +371,7 @@ EVOLUTION_IMPLEMENT_AND_VERIFY_SCHEMA = {
             "演化第二段：一次完成實體開發（獨立 venv＋依賴安裝＋寫入 server.py）"
             "與沙盒驗證（運行時監獄模擬調用）。需先 evolution_define（未提案會被"
             "拒）。可反覆呼叫迭代修正；驗證通過後以 submit_for_deploy=true 送使用"
-            "者審核並熱部署——驗證未過絕不部署。"
+            "者審核並熱部署（限主人全是管理員的靈魂）——驗證未過絕不部署。"
         ),
         "parameters": native_parameters("evolution_implement_and_verify"),
     },

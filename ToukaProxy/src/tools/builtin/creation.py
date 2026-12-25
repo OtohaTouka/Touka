@@ -1,4 +1,4 @@
-"""ADR-0069 Phase D — 創建 agent 工具（in-chat；管理員或主人全是管理員的靈魂）。委派 services.creation.api。
+"""ADR-0069 Phase D — 對話裡的創建工具（管理員或主人全是管理員的靈魂）。委派 services.creation.api。
 
 身分由 ToolExecutor 注入（``kwargs['identity']``）；先過 ``_gate``，再委派與路由
 **同一個**門面（DRY）。回傳給 agent 的結果字串（失敗是結構化錯誤或以 ❌ 開頭，供成功偵測）。
@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 from src.core.exceptions import ToukaException
 from src.services import tool_errors
-from src.services.authorization_gateway import only_admins_own
+from src.services.authorization_gateway import has_another_owner, only_admins_own
 from src.services.creation import api as creation_api
 from src.services.creation.kinds import launch_context
 from src.services.creation.models import (
@@ -34,26 +34,44 @@ SYSTEM_TOOLS: Final = frozenset(
 )
 
 
-def system_tool_refusal(identity: AgentIdentity) -> str | None:
+def writes_system_settings(name: str, args: dict[str, Any]) -> bool:
+    """這次呼叫會不會寫進全系統的設定；演化工具只有要求一併部署時才算."""
+    return name in SYSTEM_TOOLS or (
+        name == "evolution_implement_and_verify" and args.get("submit_for_deploy") is True
+    )
+
+
+def system_tool_refusal(identity: AgentIdentity | None) -> str | None:
     """``SYSTEM_TOOLS`` 只給管理員與主人全是管理員的靈魂（ADR-0377 決定 14）；能用是 None.
 
     執行器在跳卡與送審之前問一次，工具自己再問一次。讀不到主人就拒絕。
     """
     try:
-        if identity.is_admin_authority() or only_admins_own(identity):
+        if identity and (identity.is_admin_authority() or only_admins_own(identity)):
             return None
+        soul = identity is not None and not identity.is_human
+        ownerless = soul and not has_another_owner(identity, "")
     except ToukaException:
-        logger.exception("Could not check who owns %s", identity.agent_id)
+        logger.exception("Could not check who owns this soul")
         return tool_errors.build_tool_error(
             tool_errors.INTERNAL_ERROR,
             "Touka could not check who owns this soul, so nothing was changed.",
             suggestion="This is usually temporary; try once more, then tell the user.",
             reason="owners_unread",
         )
+    if ownerless:
+        return tool_errors.build_tool_error(
+            tool_errors.PERMISSION_DENIED,
+            "This soul has no owner, so it cannot add skills or MCP servers, which the whole "
+            "system shares.",
+            suggestion="Do not retry or do it another way. Tell the user that an admin can add it "
+            "in the settings, or give this soul an owner in user management.",
+            reason="soul_without_owner",
+        )
     return tool_errors.build_tool_error(
         tool_errors.PERMISSION_DENIED,
-        "Skills and MCP servers are shared by the whole system. Only an admin, or a soul owned "
-        "only by admins, can add them.",
+        "Skills and MCP servers are shared by the whole system. In chat, only souls whose owners "
+        "are all admins can add them.",
         suggestion="Do not retry or do it another way; tell the user to ask an admin to add it "
         "in the settings.",
         reason="admins_only",

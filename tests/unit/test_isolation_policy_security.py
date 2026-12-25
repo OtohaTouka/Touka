@@ -61,8 +61,6 @@ from tests.support.soul_owners import admins_own_souls as admins_own_souls
 if TYPE_CHECKING:
     from src.services.auto_reviewer import ReviewRequest
 
-pytestmark = pytest.mark.usefixtures("admins_own_souls")
-
 _ACTOR = AgentIdentity.for_role(agent_id="IsolationProbe", role="Owner", is_human=False)
 _MISSING = object()  # environment 沒有 isolation 鍵
 
@@ -457,6 +455,7 @@ async def test_mcp_tool_named_like_an_isolation_action_skips_the_ledger(monkeypa
     assert (isolation.fallback if isolation else None) == card
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 @pytest.mark.parametrize("name", ["evolution_implement_and_verify", "create_mcp"])
 async def test_builtin_isolation_action_still_records_the_ledger(monkeypatch, name):
     seen = _deny_everything(monkeypatch)
@@ -620,6 +619,7 @@ def test_hard_floor_and_isolation_stack():
     }
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 @pytest.mark.parametrize("tool", ["create_mcp", "scaffold_mcp"])
 async def test_isolated_creation_tool_is_allowed_in_yolo(monkeypatch, tool):
     """已接 runner 且有隔離時，YOLO 的能力擴張可以執行。"""
@@ -632,6 +632,7 @@ async def test_isolated_creation_tool_is_allowed_in_yolo(monkeypatch, tool):
     assert len(recorder.calls) == 1
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 @pytest.mark.parametrize("tool", ["unwired_probe", "scaffold_mcp"])
 @pytest.mark.parametrize("human_present", [False, True])
 async def test_unwired_or_local_none_is_human_only_in_yolo(

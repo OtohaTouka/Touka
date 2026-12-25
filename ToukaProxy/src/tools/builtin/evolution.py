@@ -623,6 +623,8 @@ async def request_mcp_creation(
             return turn_stopped_error("request_mcp_creation")
         if turn_lapsed(ctx, get_current_epoch()):  # 等卡時超過 1 小時沒操作（ADR-0366）
             return presence_lapsed_error("request_mcp_creation", ctx)
+        if refused := system_tool_refusal(identity):  # 等視窗時主人可能換過
+            return refused
         
         if not approved:
             return f"Rejected: User denied the creation of capability '{skill_id}'."
@@ -708,6 +710,9 @@ async def evolution_implement_and_verify(
          （request_mcp_creation：使用者審核 → 熱部署）；驗證未過絕不部署。
       4. 隔離 grant 在開頭取一次，建 venv、pip、驗證共用；拿不到隔離就不執行（結構化錯誤）。
     """
+    refused = system_tool_refusal(kwargs.get("identity"))
+    if submit_for_deploy and refused:
+        return refused  # 不能部署就不先建置
     grant = await _isolation_grant(
         "evolution_implement_and_verify",
         {
@@ -771,7 +776,9 @@ async def evolution_implement_and_verify(
             )
     elif passed:
         sections.append(
-            "Verification passed. Re-run with submit_for_deploy=true to request "
+            "Verification passed. This soul cannot deploy it; tell the user to ask an admin."
+            if refused
+            else "Verification passed. Re-run with submit_for_deploy=true to request "
             "deployment (user approval required)."
         )
     return "\n\n".join(sections)

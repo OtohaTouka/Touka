@@ -562,7 +562,8 @@ async def search_skill_market(
             res += f"  Permissions: {', '.join(s.get('permissions', []))}\n"
             res += "  ----\n"
         
-        res += "\n[Evolution]: 若符合需求，請發起『安裝申請』(request_skill_install)。"
+        res += "\n[Evolution]: 若符合需求，請發起『安裝申請』(request_skill_install)；"
+        res += "主人不全是管理員的靈魂不能用，請使用者找管理員安裝。"
     except Exception as e:
         logger.exception("🔥 Skill Market Search Error")
         return f"Error: {str(e)}"
@@ -649,9 +650,7 @@ async def request_skill_install(
         str: 申請狀態與安裝結果文字.
     """
     identity = kwargs.get("identity")
-    if not identity:
-        return "Error: Missing identity in request_skill_install."
-    if refused := system_tool_refusal(identity):
+    if refused := system_tool_refusal(identity):  # 沒有身分也擋
         return refused
 
     # ADR-0148（Bug A）：本工具自帶 EvolutionModal 審批（收 env 輸入），已於
@@ -698,6 +697,8 @@ async def request_skill_install(
             return turn_stopped_error("request_skill_install")
         if turn_lapsed(ctx, get_current_epoch()):  # 等卡時超過 1 小時沒操作（ADR-0366）
             return presence_lapsed_error("request_skill_install", ctx)
+        if refused := system_tool_refusal(identity):  # 等視窗時主人可能換過
+            return refused
         
         if not approved:
             return f"Rejected: User denied the installation of skill '{skill_id}'."

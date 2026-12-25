@@ -889,6 +889,7 @@ async def test_an_evolved_tool_is_not_deployed_after_stop(monkeypatch, drive, st
         assert json.loads(result)["reason"] == "stopped_by_user"
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 @pytest.mark.parametrize("stage", ["build", "verify", ""])
 async def test_evolution_stops_before_its_next_stage(monkeypatch, drive, stage):
     """寫好環境之後、驗證之後各看一次：停止後不再跑產生的程式、不跳部署卡."""

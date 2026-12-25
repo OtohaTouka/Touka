@@ -3316,6 +3316,20 @@
     "ToukaMemory/src/memory_server/tools/schemas.py": {},
     "ToukaProxy/src/tools/builtin/__init__.py": {},
     "ToukaProxy/src/tools/builtin/creation.py": {
+      "writes_system_settings": {
+        "parameters": [
+          "name",
+          "args"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "args",
+            "submit_for_deploy"
+          ]
+        ],
+        "dynamic": []
+      },
       "system_tool_refusal": {
         "parameters": [
           "identity"
