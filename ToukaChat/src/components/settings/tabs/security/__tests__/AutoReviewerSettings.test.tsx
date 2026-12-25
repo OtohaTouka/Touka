@@ -119,7 +119,7 @@ describe('AutoReviewerSettings', () => {
     const current = config('claude-haiku-5-5');
     const { saveAutonomy } = renderSettings({
       ...current,
-      relaxations: { card_waits_for_owner: true, readonly_commands: true, dynamic_shell_review: true },
+      relaxations: { card_waits_for_owner: true, readonly_commands: true, dynamic_shell_review: true, yolo_chains: true },
     });
     fireEvent.click(screen.getByRole('button', { name: '儲存審查員設定' }));
     expect(saveAutonomy).toHaveBeenCalledWith(current);

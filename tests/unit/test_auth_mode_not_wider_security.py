@@ -5,13 +5,13 @@
 Manual，所以 SafeAuto→Manual 也要不寬。舊等級的效果是字面值（U2c-1 合入後、本單位改名前
 的決策表＋地板，用範本規則求得），新模式的效果由現行引擎求出。
 
-事先核准的變寬只有 ADR-0246 列的六項。前四項（master §7-4）：ReadOnly→Manual（核准後可寫）、
+事先核准的變寬只有 ADR-0246 列的七項。前四項（master §7-4）：ReadOnly→Manual（核准後可寫）、
 KF-4、Auto 經審查員放行、IDE（ADR-0246 決定 9）。本總表會碰到第一項與第三項（U2c-3，
 ADR-0246 決定 3：終端指令與 dangerous 工具交給審查員，有人在場時審查員可能放行；無人在場
 一律不送審、直接拒絕），逐格列在 ``_APPROVED_WIDENING``；KF-4 逐格列在下方 ``_KF4_WIDENING``
-（U2c-5）；第五項 C1（ADR-0371）與第六項 C2（ADR-0375）是執行器裡的放寬，列在
-``_READONLY_WIDENING``、``_SHELL_WIDENING`` 與兩份終端層的表；第六項在離開許可期間（ADR-0374
-D4c）只多同樣那幾格。IDE 的格子在
+（U2c-5）；第五項 C1（ADR-0371）、第六項 C2（ADR-0375）與第七項 C5（ADR-0379）是執行器裡的
+放寬，列在 ``_READONLY_WIDENING``、``_SHELL_WIDENING`` 與三份終端層的表（第七項在政策層一格都
+不多）；第六項在離開許可期間（ADR-0374 D4c）只多同樣那幾格。IDE 的格子在
 ``ToukaIDE/src/__tests__/authPolicy.test.ts``（U2c-7），本檔只管 Proxy 的決策。
 多出任何一格都算變寬，測試轉紅。
 """
@@ -27,7 +27,7 @@ from src.models.identity import AgentIdentity
 from src.models.policy import PolicyContext
 from src.models.safety import AuthPoliciesConfig
 from src.services.permission_service import permission_service
-from src.utils.dynamic_shell import DYNAMIC_SHELL_REVIEW
+from src.utils.dynamic_shell import DYNAMIC_SHELL_REVIEW, YOLO_CHAINS
 from src.utils.presence import AWAY_PERMIT_COMMAND, RELAXABLE_TURN
 from src.utils.readonly_command import READONLY_COMMANDS
 
@@ -316,8 +316,14 @@ def test_dynamic_shell_switch_widens_exactly_these_cells():
     assert set(widened.values()) == {("HUMAN_ONLY", "REVIEW")}  # 交審查員，不是直接放行
 
 
+def test_yolo_chain_switch_widens_nothing_in_the_policy_itself():
+    """C5（ADR-0379，第 7 項）：YOLO 本來就放行，這裡只換原因；多出來的在終端那一層."""
+    assert _widened_by(YOLO_CHAINS) == {}
+
+
 # 終端那一層（classify_command，含 C5）：多出來的只有只看不改的指令（Auto 的單一句與串接、YOLO 的
-# 串接）；其他串接與嵌入照舊升級。
+# 串接，ADR-0371），和 YOLO 裡等於一句一句下的串接（ADR-0379，只看不改的串接也是一種）；其他串接與
+# 嵌入照舊升級。
 _TERMINAL_COMMANDS = {
     "ls": "ls -la",
     "readonly_chain": "cat a | head -n 3",
@@ -341,12 +347,17 @@ _TERMINAL_WIDENING = frozenset(
 _TERMINAL_SHELL_WIDENING = frozenset(
     {("Auto", "redirect", True), ("Auto", "heredoc", True), ("Auto", "variable", True)}
 )
+_TERMINAL_CHAIN_WIDENING = frozenset({("YOLO", "readonly_chain", True), ("YOLO", "chained", True)})
 
 
 @pytest.mark.parametrize(
     ("key", "widening"),
-    [(READONLY_COMMANDS, _TERMINAL_WIDENING), (DYNAMIC_SHELL_REVIEW, _TERMINAL_SHELL_WIDENING)],
-    ids=["readonly", "dynamic-shell"],
+    [
+        (READONLY_COMMANDS, _TERMINAL_WIDENING),
+        (DYNAMIC_SHELL_REVIEW, _TERMINAL_SHELL_WIDENING),
+        (YOLO_CHAINS, _TERMINAL_CHAIN_WIDENING),
+    ],
+    ids=["readonly", "dynamic-shell", "yolo-chains"],
 )
 def test_terminal_relaxation_widens_exactly_these_cells(monkeypatch, key, widening):
     config = AuthPoliciesConfig.model_validate(json.loads(_EXAMPLE.read_text(encoding="utf-8")))
@@ -371,7 +382,7 @@ def test_terminal_relaxation_widens_exactly_these_cells(monkeypatch, key, wideni
 
 # D4c（ADR-0374 2026-12-24 修訂，Owner 290 第 5b 題甲）：主人不在、這一條照離開許可時，多出來的只有
 # C2 那幾格，而且一樣只是交審查員；只看不改的指令照舊每一條都送審，YOLO 的串接也不放行。
-_BOTH_SWITCHES = {READONLY_COMMANDS: True, DYNAMIC_SHELL_REVIEW: True}
+_ALL_SWITCHES = {READONLY_COMMANDS: True, DYNAMIC_SHELL_REVIEW: True, YOLO_CHAINS: True}
 
 
 def _permit_effects(mode: str, name: str, *, terminal: bool) -> tuple[str, str]:
@@ -379,7 +390,7 @@ def _permit_effects(mode: str, name: str, *, terminal: bool) -> tuple[str, str]:
     config = AuthPoliciesConfig.model_validate(json.loads(_EXAMPLE.read_text(encoding="utf-8")))
     effects = []
     for by_permit in (False, True):
-        values = {RELAXABLE_TURN: False, AWAY_PERMIT_COMMAND: by_permit, **_BOTH_SWITCHES}
+        values = {RELAXABLE_TURN: False, AWAY_PERMIT_COMMAND: by_permit, **_ALL_SWITCHES}
         if terminal:
             effects.append(
                 permission_service.classify_command(

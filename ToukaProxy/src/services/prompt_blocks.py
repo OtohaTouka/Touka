@@ -17,6 +17,15 @@ DEGRADED_NOTE_TEMPLATE = (
     "Memory tools are unavailable this turn{reason}. This does not affect the other tools "
     "in your list; if one fails, its result says so."
 )
+YOLO_CHAIN_RULE = (  # ADR-0379；<approval_context> 與被擋時的建議共用
+    "While the person here is active, plain commands joined by ;, && or || run in the executor as "
+    "they are; after | only tee, tail, head, grep, sort, wc and the like. EXIT_CODE shows only "
+    "the last program, so a failed test before | or ; looks like success: start with "
+    "set -o pipefail, join with &&, and shorten output with tail, not head (head can make a "
+    "good run look failed). Send anything else as separate calls, each from the project folder: "
+    ".venv/bin/python instead of source, code with ; or < in a file. If a part is refused on "
+    "its own too, tell the user what it would do."
+)
 
 
 def build_degraded_note(reason: str) -> str:
@@ -154,9 +163,8 @@ def build_approval_context(
         auth_level: 這一輪的模式（``"Manual"``／``"Auto"``／``"YOLO"``）。
         human_present: 這一輪有沒有人能回答核准卡（``utils.presence.is_human_present``）。
         followup: 沒人在場時，需要核准的動作該交給誰（``utils.presence.no_human_followup``）。
-        attended_relaxation: 只看不改指令免審的開關開著，而且是網頁的那一輪（ADR-0371）；只在
-            Auto、有人在場時改說法
-            （實際判斷另外看執行器與降級）。
+        attended_relaxation: 這個模式的放寬（Auto：ADR-0371；YOLO 的串接：ADR-0379）開關開著，
+            而且是網頁的那一輪；只在有人在場時改說法（實際判斷另外看執行器與降級）。
 
     Returns:
         以 <approval_context> 包覆、前後各帶換行的區塊文字。
@@ -207,7 +215,9 @@ def build_approval_context(
             "approve (hard limits, dangerous MCP tools, and some actions when no isolated "
             "environment is available); with no human here those are denied."
         )
-    if mode == "YOLO":
+    if mode == "YOLO" and human_present and attended_relaxation:
+        lines.append(YOLO_CHAIN_RULE)
+    elif mode == "YOLO":
         lines.append(
             "Shell commands that chain or embed other commands (;, |, &&, ||, backticks, "
             "$(...), line breaks) are not run automatically; split them into single "

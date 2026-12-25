@@ -87,7 +87,7 @@ describe('AutonomyBudget save (ADR-0371)', () => {
       <AutonomyBudget
         autonomyConfig={{
           ...current,
-          relaxations: { card_waits_for_owner: true, readonly_commands: true, dynamic_shell_review: true },
+          relaxations: { card_waits_for_owner: true, readonly_commands: true, dynamic_shell_review: true, yolo_chains: true },
         }}
         setAutonomyConfig={vi.fn()}
         isSavingAutonomy={false}

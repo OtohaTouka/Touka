@@ -14617,6 +14617,11 @@ export interface components {
              * @default true
              */
             dynamic_shell_review: boolean;
+            /**
+             * Yolo Chains
+             * @default true
+             */
+            yolo_chains: boolean;
         };
         /**
          * ResetRetained
