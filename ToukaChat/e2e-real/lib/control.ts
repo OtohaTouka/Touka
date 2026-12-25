@@ -68,6 +68,11 @@ export function sandboxCustomModelText(modelId: string, fileName: string, text?:
   return sandboxText(["custom", modelId, fileName], text);
 }
 
+/** 靈魂自己寫的 MCP 工具資料夾裡的檔（例如提案 ``spec.json``）。 */
+export function sandboxToolText(skillId: string, fileName: string): string {
+  return sandboxText(["mcp_servers", "managed", skillId, fileName]);
+}
+
 export function removeSandboxSoulFile(soulId: string, fileName: string): void {
   const root = process.env[ENV_SANDBOX_ROOT];
   if (!root) throw new Error(`${ENV_SANDBOX_ROOT} is not set`);

@@ -46,8 +46,8 @@ import {
 //     絕不按核准（會寫設定並啟動 npx）；收尾用 API 拒絕，「下次再說」只關視窗、後端會一直等。
 // 三、市場項目的參數夾著換頁字元：視窗畫不出來，不跳視窗、不安裝，模型收到「畫不出來」的拒絕。
 // 四、靈魂的主人裡有一般帳號（ADR-0377 決定 14）：不跳視窗、不安裝，那一步寫沒有執行，模型收到要找管理員。
-// 演化部署視窗要建 venv 與隔離 runner，這裡叫不出來，靠單元測試；它和技能安裝是同一個視窗元件，但
-// 「要安裝的 Python 套件」那一段（ADR-0275）只有部署才有，真瀏覽器裡沒有測，只有 EvolutionModal.creation.test.tsx。
+// 演化部署是同一個視窗元件，但要真的建環境和試跑才叫得出來；那個視窗和「要安裝的 Python 套件」那一段
+// 在 evolution-deploy-window.spec.ts 測，那裡沒有隱藏字元：部署視窗的隱藏字元只有單元測試。
 
 async function expectNoRawCharacters(area: Locator, codes: number[]): Promise<void> {
   const text = await area.innerText();

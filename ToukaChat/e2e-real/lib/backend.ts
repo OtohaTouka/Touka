@@ -145,7 +145,14 @@ function launch(heartbeatToken: string, sandboxRoot: string, resume: boolean): P
     {
       cwd: path.join(REPO_ROOT, "ToukaProxy"),
       detached: !IS_WINDOWS,
-      env: { ...process.env, PYTHONIOENCODING: "utf-8", PYTHONUNBUFFERED: "1" },
+      env: {
+        ...process.env,
+        PYTHONIOENCODING: "utf-8",
+        PYTHONUNBUFFERED: "1",
+        // 靈魂自己寫的工具會真的跑 pip。網路防護管不到子行程，而 pip 就算沒東西要裝也會去 PyPI
+        // 查自己有沒有新版；設了這個就完全不連，要下載的套件直接失敗
+        PIP_NO_INDEX: "1",
+      },
     },
   );
   const closed = new Promise<number | null>((resolve) => child.once("close", resolve));

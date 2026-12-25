@@ -82,6 +82,16 @@ export default function McpInstallModal({ installRequest, onClose }: McpInstallM
                         </p>
                     </div>
 
+                    {/* 演化部署要裝的套件：整份照原樣列出，沒有也說清楚；放在程式前面，不捲動就看得到（ADR-0275） */}
+                    {installRequest.dependencies !== undefined && (
+                        <div className="space-y-4">
+                            <h4 className="text-sm font-bold text-foreground">{t('modals.evolution_modal.deps_heading')}</h4>
+                            <pre className="p-4 bg-muted border border-border rounded-2xl font-mono text-xs text-foreground whitespace-pre-wrap break-all">
+                                {installRequest.dependencies || t('modals.evolution_modal.deps_none')}
+                            </pre>
+                        </div>
+                    )}
+
                     {/* Source Code Review (Phase 3 only) */}
                     {installRequest.source_code && (
                         <div className="space-y-4">
@@ -102,16 +112,6 @@ export default function McpInstallModal({ installRequest, onClose }: McpInstallM
                                     <div className="w-2 h-2 rounded-full bg-status-success/50" />
                                 </div>
                             </div>
-                        </div>
-                    )}
-
-                    {/* 演化部署要裝的套件：整份照原樣列出，沒有也說清楚（ADR-0275） */}
-                    {installRequest.dependencies !== undefined && (
-                        <div className="space-y-4">
-                            <h4 className="text-sm font-bold text-foreground">{t('modals.evolution_modal.deps_heading')}</h4>
-                            <pre className="p-4 bg-muted border border-border rounded-2xl font-mono text-xs text-foreground whitespace-pre-wrap break-all">
-                                {installRequest.dependencies || t('modals.evolution_modal.deps_none')}
-                            </pre>
                         </div>
                     )}
 

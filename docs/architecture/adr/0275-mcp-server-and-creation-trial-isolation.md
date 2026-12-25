@@ -222,7 +222,7 @@ temp/docgen_output 沒有加入權限自癒白名單；它是所有代理人共�
 ### 決定
 
 1. **部署的就是這次送來的**。`evolution_implement_and_verify` 把這次的程式與套件清單直接交給部署（同一行程裡的 tuple，模型只能給 JSON，偽造不了）。磁碟上的兩個檔和它不同，就回 `skill_changed`、不跳視窗。工具檔改成不換換行字，寫出的位元組在每個系統都一樣，才比得出來。
-2. **視窗列出整份套件清單**（事件欄位 `dependencies`，照原樣、空行也在：空行會改變 pip 怎麼接行）；沒有要裝的是空字串，畫面寫「沒有要安裝的套件」。清單和 `server.py` 一樣，畫不出 pip 讀法的（ADR-0347）不跳視窗；CRLF 先當成 LF，單獨的 CR 照樣不行。
+2. **視窗列出整份套件清單**（事件欄位 `dependencies`，照原樣、空行也在：空行會改變 pip 怎麼接行）；沒有要裝的是空字串，畫面寫「沒有要安裝的套件」。清單放在程式前面：核准按鈕一直看得到，清單也要不捲動就看得到。清單和 `server.py` 一樣，畫不出 pip 讀法的（ADR-0347）不跳視窗；CRLF 先當成 LF，單獨的 CR 照樣不行。
 3. **問人之前先確認隔離能用**，免得核准之後才發現建不起來。
 4. **核准之後重建**。再核對一次名稱、凍結與兩個檔，然後刪掉整個技能資料夾，只寫回核准的 `server.py` 與套件清單，用同一個隔離 runner 建 venv、裝套件。
    - `spec.json`（提案）只寫回這次呼叫的識別碼（`skill_id`，視窗沒有顯示）與視窗上的名稱：說明、schema 與其他欄位視窗沒有顯示，別的靈魂或試跑卻寫得到它，部署後的 `server.py` 可能會讀。留著這個檔，是失敗後不必重新提案。
@@ -255,4 +255,4 @@ temp/docgen_output 沒有加入權限自癒白名單；它是所有代理人共�
 
 ### 驗證
 
-`tests/unit/test_evolution_clean_rebuild_security.py`（其中一條用真的 venv 與行程重現上面的情況）、`tests/integration/test_isolation_linux.py` 的 `test_a_trial_that_is_still_running_cannot_write_into_the_deployed_folder`（真的 Landlock：還沒退出的試跑行程寫不進換過的資料夾）、`test_evolution_deployed_freeze_security.py`、`test_evolution_links_security.py`、`ToukaChat/src/components/modals/__tests__/EvolutionModal.creation.test.tsx`。
+`tests/unit/test_evolution_clean_rebuild_security.py`（其中一條用真的 venv 與行程重現上面的情況）、`tests/integration/test_isolation_linux.py` 的 `test_a_trial_that_is_still_running_cannot_write_into_the_deployed_folder`（真的 Landlock：還沒退出的試跑行程寫不進換過的資料夾）、`test_evolution_deployed_freeze_security.py`、`test_evolution_links_security.py`、`ToukaChat/src/components/modals/__tests__/EvolutionModal.creation.test.tsx`；真瀏覽器 `ToukaChat/e2e-real/evolution-deploy-window.spec.ts`（真的建環境、試跑、核准後重建；不連網）。
