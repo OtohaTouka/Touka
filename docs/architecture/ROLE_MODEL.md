@@ -49,7 +49,7 @@
 | `is_admin_authority()` | 人類 `admin`（含 admin 代打） | `human_role == "admin"` |
 | `is_admin_human()` | 人類本人而且是 `admin`（不含 admin 代打） | `is_human and is_admin_authority()` |
 | `is_privileged()` | `{admin, Owner, Debugger}` | `is_admin_authority() or agent_role in ("Owner","Debugger")`。只用在看板、上傳到自己的空間、編輯靈魂與內容快照；管全系統設定的端點不用（ADR-0377） |
-| `is_owner_or_admin()` | `{admin, Owner}`（排除 Debugger） | `is_admin_authority() or agent_role == "Owner"`。只剩對話裡的建立工具用；路由不用（ADR-0377） |
+| `is_owner_or_admin()` | `{admin, Owner}`（排除 Debugger） | `is_admin_authority() or agent_role == "Owner"`。只剩對話裡的建立工具用，而且主人要全是管理員（`only_admins_own`）；路由不用（ADR-0377） |
 | `is_admin_or_debugger()` | `{admin, Debugger}`（排除 Owner） | `is_admin_authority() or agent_role == "Debugger"` |
 
 資源主權（跨 agent 存取、vault/工作區路徑）另由 `resource_manager` 的 `is_owner`／`get_vault_root`

@@ -24,6 +24,8 @@ from mcp import types
 from src.main import app
 from src.tools.builtin import evolution
 
+from tests.support.soul_owners import admins_own_souls as admins_own_souls
+
 _VENV_PYTHON = {True: Path(".venv/Scripts/python.exe"), False: Path(".venv/bin/python")}
 
 
@@ -101,6 +103,7 @@ async def test_local_verification_uses_the_absolute_venv_python(
     assert commands == []
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 @pytest.mark.parametrize("windows", [True, False])
 async def test_deploy_command_is_the_python_the_build_step_created(
     monkeypatch, skill_root, commands, verification, windows

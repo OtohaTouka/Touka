@@ -2,11 +2,12 @@
 
 - 狀態：✅ 已實作（大審查第 3 批，越權）
 - 2026-12-24：[ADR-0378](0378-project-folder-on-the-users-computer.md) 在同一個問題後面多問「專案在哪裡」（決定 9、11 的原因多兩種），並補上限制 13。決定 11 最後一句收緊：沒有驗證指令的互審，只有專案是別人的時才照常；讀不到主人或位置時不審，在電腦上時等人確認。
+- 2026-12-25：補決定 14（維護者決定），限制 1 解除。
 - 日期：2026-12-24
 - 決策者：維護者（核准大審查第 3 批的計畫；規則文字「Owner／管理員」改「管理員」另外同意）
-- 修訂：[ADR-0239](0239-authorization-gateway-and-execution-broker.md)（拿掉 `require_owner_or_admin`，`require_privileged` 改看管理員與 Debugger）、[ADR-0104](0104-debugagent-destructive-reset.md)（重置改成只有管理員，當時否決過）、[ADR-0246](0246-model-layer-stage-2b-2c.md)（自主設定與審查員清單的端點）、[ADR-0303](0303-soul-names-and-who-can-create-souls.md)（`shares_human_owner` 收緊、系統代理人的名稱不能取）、[ADR-0147](0147-soul-role-type-binding.md)（DebugAgent、DispatchAgent 不算靈魂）、[ADR-0304](0304-identity-safeguards.md) 決定 5（對話綁的專案每次使用都核對）、[ADR-0372](0372-turn-limits-and-spend-cap.md) 決定 11（檢查搬到聊天入口最前面）、[ADR-0309](0309-subagent-project-and-read-only.md)（子代理「沒有專案」的說明）、[ADR-0069](0069-touka-native-creation-engine.md)、[ADR-0074](0074-skill-catalog-curated-real-skill-install.md)、[ADR-0084](0084-message-feedback-collection.md)（建立、安裝與看所有回饋的端點改成只有管理員）
+- 修訂：[ADR-0239](0239-authorization-gateway-and-execution-broker.md)（拿掉 `require_owner_or_admin`，`require_privileged` 改看管理員與 Debugger）、[ADR-0104](0104-debugagent-destructive-reset.md)（重置改成只有管理員，當時否決過）、[ADR-0246](0246-model-layer-stage-2b-2c.md)（自主設定與審查員清單的端點）、[ADR-0303](0303-soul-names-and-who-can-create-souls.md)（`shares_human_owner` 收緊、系統代理人的名稱不能取）、[ADR-0147](0147-soul-role-type-binding.md)（DebugAgent、DispatchAgent 不算靈魂）、[ADR-0304](0304-identity-safeguards.md) 決定 5（對話綁的專案每次使用都核對）、[ADR-0372](0372-turn-limits-and-spend-cap.md) 決定 11（檢查搬到聊天入口最前面）、[ADR-0309](0309-subagent-project-and-read-only.md)（子代理「沒有專案」的說明）、[ADR-0069](0069-touka-native-creation-engine.md)、[ADR-0074](0074-skill-catalog-curated-real-skill-install.md)、[ADR-0084](0084-message-feedback-collection.md)（建立、安裝與看所有回饋的端點改成只有管理員）、[ADR-0148](0148-skill-advertising-rbac-and-install-approval.md)、[ADR-0149](0149-evolution-deploy-approval-wiring.md)（對話裡的安裝與部署只給主人全是管理員的靈魂）
 - 相關：[ADR-0141](0141-role-plane-separation.md)（人類與代理人的權限分開）、[ADR-0154](0154-foreground-soul-identity-assumption.md)（在網頁聊天時換成靈魂的身分）、[ADR-0245](0245-model-layer-stage-2a.md)（`X-Agent-ID` 只能切進靈魂）、[ADR-0327](0327-sns-reach-only-the-bot-owners-souls.md)（SNS 另有自己的規則；它照留的「一般使用者能改機器人綁誰」由這次的 A 關上）、[ADR-0343](0343-task-list-per-conversation.md)（`/debug/execute` 現在只剩管理員與 Debugger）
-- 影響範圍：ToukaProxy `services/authorization_gateway.py`、`services/identity_router.py`、`services/isolation/policy.py`、`services/approval_flow.py`、`services/soul_service.py`、`models/context.py`、`routers/`（`bots`・`creation`・`debug`・`feedback`・`group_settings`・`heartbeat`・`mcp`・`proxy`・`skills`・`souls`・`stats`；其他只改說明文字）、`tools/`（`terminal`・`mission_tools`・`project_tools`・`subagent_tools`・`builtin/git_tool`）、`utils/project_rules_db.py`、`utils/soul_io.py`、`scripts/native_tool_contract_baseline.json`；ToukaChat 只有 `api.ts` 的說明文字與一句註解。沒有新端點、沒有新錯誤碼，網頁不用改
+- 影響範圍：ToukaProxy `services/authorization_gateway.py`、`services/identity_router.py`、`services/isolation/policy.py`、`services/approval_flow.py`、`services/soul_service.py`、`models/context.py`、`routers/`（`bots`・`creation`・`debug`・`feedback`・`group_settings`・`heartbeat`・`mcp`・`proxy`・`skills`・`souls`・`stats`；其他只改說明文字）、`tools/`（`terminal`・`mission_tools`・`project_tools`・`subagent_tools`・`builtin/git_tool`・`builtin/creation`・`builtin/evolution`・`builtin/system`）、`services/tool_executor.py`、`utils/project_rules_db.py`、`utils/soul_io.py`、`scripts/native_tool_contract_baseline.json`；ToukaChat 只有 `api.ts` 的說明文字與一句註解。沒有新端點、沒有新錯誤碼，網頁不用改
 
 ## 背景
 
@@ -40,6 +41,10 @@
 
 13. **不能再把靈魂或自訂模型取名 `DebugAgent`、`DispatchAgent`**，不分大小寫，建立、用編輯建立或轉換、改名都一樣（422 `VALIDATION_ERROR`；自訂模型照舊 409）。升級前就有的同名資料夾不當成靈魂、不刪檔案。A 和 C 要一起上：`DebugAgent` 的角色是 Debugger，少了 C，叫這個名字的靈魂仍過得了設定的門。
 
+### D. 對話裡會寫進全系統設定的工具（2026-12-25）
+
+14. **對話裡能加技能或 MCP 的，只有主人全是管理員的靈魂**；管理員自己在設定頁加。技能和 MCP 是整個系統共用的，一般帳號的靈魂在對話裡加一個，所有人的靈魂都會用到；三個建立工具在 Manual、Auto 會跳核准卡，但按的人就是那個帳號自己，YOLO 連卡都沒有（部署與安裝自帶的視窗本來就只有管理員按得了，一起先擋，免得白等）。擋五個工具（`tools/builtin/creation.py` 的 `SYSTEM_TOOLS`）：建立的 `create_skill`、`create_mcp`、`scaffold_mcp`，部署演化工具的 `request_mcp_creation`，從內建市集安裝的 `request_skill_install`。主人裡只要有一位一般帳號就不行（和管理員共有的也是），讀不到主人就拒絕，請模型再試一次。沒有主人的靈魂也不行：不知道它替誰做事，不能當成管理員的；管理員在「使用者管理」把它給一位管理員就好，拒絕時會這樣說。執行器在跳卡、送審之前先擋，工具自己再擋一次，等自帶視窗之後也再看一次：那段時間主人可能換過；這時按核准的人在視窗上仍看到成功，真正的結果（沒有安裝）寫在對話裡。演化工具的提案、寫程式與試跑照舊；要求試跑完直接部署的，一開始就擋。
+
 ## 考慮過、沒有採用
 
 - **看不能用的專案時當成沒有專案**：見決定 9。
@@ -56,9 +61,11 @@
 2. 沒有主人的舊對話，從外掛或直接打 API 會從 200 變成 403；網頁本來就讀不到它。
 3. 管理員把自己的專案綁到一般使用者的對話時，那位使用者用不到。
 
+2026-12-25 再多一種：請靈魂加技能或 MCP 時會被拒絕，要請管理員到設定頁做。管理員和一般帳號共有的靈魂也一樣。
+
 ## 限制
 
-1. **對話裡的三個建立工具照舊**（`create_skill`、`create_mcp`、`scaffold_mcp`）：靈魂可以在對話裡建立，寫的是全系統的技能與 MCP 設定，核准照對話的模式走。要不要限制還沒決定，等維護者回覆；所以帳號仍只適合開給信任的人。
+1. （2026-12-25 由決定 14 收掉：對話裡會寫進全系統設定的工具，只剩主人全是管理員的靈魂能用。沒有隔離的安裝裡，靈魂的主人核准的指令與建置仍改得到這些設定檔，所以帳號照舊只適合給信任的人。）
 2. **保證的範圍是專案登記的主人**：核對的是專案登記時記下的主人；非人類身分建的專案沒有主人，照舊放行。
 3. **心跳排程不核對**：排程還沒有記下是誰建的，喚醒時也不知道。要改排程的資料，另外做。
 4. **擋的是直接用**：共用的對話仍是共用的，雙方都能留言、改模式、按一般的核准卡，這些會影響對方正在進行的這一輪和之後的，包括核准專案主人那一輪在他的專案裡跑的指令（原本就是這樣，另外處理）。取背景指令的結果與停止它，只看是不是同一個靈魂，不看是誰開的，所以共同擁有者開的那一條也算在內，包括在他的專案裡跑的（原本就有，另外處理）。
@@ -66,7 +73,7 @@
 6. 升級前就叫 `DebugAgent`、`DispatchAgent` 的靈魂仍會出現在清單，選了也不是靈魂；檔案要自己搬，人設資料夾和個人空間兩處都要。管理員把 `DebugAgent` 填進某人擁有的清單時，那個人看得到它的對話，但切不過去。
 7. 切成自己靈魂的人（只有直接打 API 才會）用不到自己的專案，和專案頁現在的規則一致。
 8. 沒有主人的舊對話（沒綁代理人的，或綁一般模型的），一般使用者直接打 API 也不能再用。`scripts/backfill_session_owner.py` 會把**所有**沒有主人的對話都歸給同一個人，包括心跳替別人的靈魂建的，所以只有單人部署可以用它補（預設只試算，由維護者自己跑）；多人部署不要用，目前沒有逐段補的工具，那些對話只有管理員能接著用。
-9. 被刪除帳號的登入卡在到期前（最多 1 小時）還能聊天，但拿不到舊對話、設定與任何人的專案；開著的終端串流在管理員被降權之後不會斷。兩件都是原本就有，另外處理。
+9. 開著的終端串流在管理員被降權之後不會斷，原本就有，另外處理。（這一項原本還有一半：被刪除帳號的登入卡在到期前還能聊天。2026-12-25 已修，[ADR-0380](0380-sign-in-limits-and-password-work.md)。）
 10. MCP 的資源與提示詞五個端點，管理員原本就 403，現在只剩 Debugger 能用。修它等於放寬，不放在這裡。
 11. 管理員把某人的靈魂指派成 Debugger 時，它在網頁對話裡用工具仍是 Debugger 的權限；這是管理員自己設的。
 12. 讀不到專案主人時，看、修改、刪除專案的檢查仍會改看對話歸屬（原本就有），工具這一側已經改成拒絕。
@@ -76,3 +83,5 @@
 ## 測試
 
 `tests/unit/test_soul_switch_authority_security.py`：58 個端點逐一用「一般帳號切成自己的靈魂」打，數量也釘住；被指派成 Debugger 的靈魂、共有的靈魂、管理員與首次安裝的對照組；三個留在函式裡的檢查與另外 8 個端點的依賴用程式結構釘住。`tests/unit/test_chat_session_access_security.py`：對話編號的每一種帶法、讀不到、中途才建立或綁專案、換主人、三種模式都不跳卡不送審、檔案與 git 說原因、互審、子代理與群聊、專案的審查規則每個人開口都照樣檢查、等核准卡時換主人就作廢。`tests/integration/test_heartbeat_retrigger.py`、`tests/unit/test_soul_name_path_security.py`、`tests/unit/test_soul_only_agent_roles.py`。實際驗證：`ToukaChat/e2e-real/shared-conversation-project.spec.ts`（兩個一般帳號、一段共用的對話、其中一人的專案）。
+
+決定 14：`tests/unit/test_system_tools_ownership_security.py` 把五個工具都經真的執行器跑：主人只有一般帳號、和管理員共有、沒有主人，三種模式都不跳卡、不送審、設定檔不變；工具自己也擋；主人全是管理員的照舊；讀不到主人就拒絕。另有一條看程式結構：之後有新工具用測試認得的呼叫（建立引擎、技能服務、MCP Hub、存設定檔）寫進這些設定，沒加進名單就會失敗；全新的寫法要自己加進去。瀏覽器的實際驗證在 `ToukaChat/e2e-real/approval-windows-hidden-chars.spec.ts`。

@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from unittest.mock import AsyncMock, patch
 
+import pytest
 from src.models.identity import AgentIdentity
 from src.services import tool_errors
 from src.services.creation.models import (
@@ -13,6 +14,8 @@ from src.services.creation.models import (
     ValidationReport,
 )
 from src.tools.builtin import creation as creation_tools
+
+from tests.support.soul_owners import admins_own_souls as admins_own_souls
 
 _OWNER = AgentIdentity.for_role(agent_id="o", role="Owner")
 _MEMBER = AgentIdentity.for_role(agent_id="m", role="Member")
@@ -46,6 +49,7 @@ async def test_every_creation_tool_says_it_is_a_permission_problem():
         _assert_denied(await tool(identity=_MEMBER, name="x", command="python"))
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 async def test_create_skill_tool_delegates_for_owner():
     with patch.object(
         creation_tools.creation_api,
@@ -59,11 +63,13 @@ async def test_create_skill_tool_delegates_for_owner():
     m.assert_awaited_once()
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 async def test_create_mcp_tool_missing_params():
     out = await creation_tools.create_mcp(identity=_OWNER, name="x")  # 缺 command
     assert out.startswith("❌ 缺少必要參數")
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 async def test_scaffold_mcp_tool_delegates():
     sres = ScaffoldResult(ok=True, server_path="/x/server.py")
     with patch.object(

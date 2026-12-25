@@ -3,7 +3,7 @@
 P1  — Path traversal: is_relative_to must replace startswith on sovereign output.
 P3  — /terminal/stream SSE must require authentication.
 P5  — append_message_to_session must lock to prevent TOCTOU lost writes.
-P6  — /auth/register and /auth/refresh must enforce rate limiting.
+P6  — /auth/register and /auth/refresh must enforce rate limiting (test_login_limits_security.py).
 P11 — Security headers (X-Content-Type-Options, X-Frame-Options, Referrer-Policy).
 P15 — SECURE_COOKIES must default to True.
 """
@@ -19,13 +19,11 @@ import pytest
 from src.config import Settings
 from src.main import app
 from src.models.identity import AgentIdentity
-from src.routers.auth import refresh_rate_limiter, register_rate_limiter
 from src.routers.terminal import terminal_stream
 from src.services.identity_router import get_verified_identity
 from src.utils import async_db
 from src.utils.async_db import SessionService
 from src.utils.history_manager import TreeMessageManager
-from src.utils.time_utils import get_current_epoch
 
 _allowlist_path = Path(__file__).resolve().parents[2] / "scripts" / "endpoint_auth_allowlist.py"
 _spec = importlib.util.spec_from_file_location("endpoint_auth_allowlist", _allowlist_path)
@@ -123,32 +121,7 @@ async def test_append_message_concurrent_no_lost_writes(tmp_path, monkeypatch):
 # P6 — /auth/register and /auth/refresh rate limiting
 # ---------------------------------------------------------------------------
 
-def test_register_rate_limited_after_max_attempts(auth_client):
-    """POST /auth/register beyond rate limit must return 429."""
-    ip = "10.0.0.99"
-    now = get_current_epoch()
-
-    for _ in range(register_rate_limiter._max + 1):
-        register_rate_limiter.record(ip, now)
-
-    assert not register_rate_limiter.is_allowed(ip, now), (
-        "Rate limiter should block after max attempts"
-    )
-    register_rate_limiter.reset(ip)
-
-
-def test_refresh_rate_limited_after_max_attempts(auth_client):
-    """POST /auth/refresh beyond rate limit must return 429."""
-    ip = "10.0.0.100"
-    now = get_current_epoch()
-
-    for _ in range(refresh_rate_limiter._max + 1):
-        refresh_rate_limiter.record(ip, now)
-
-    assert not refresh_rate_limiter.is_allowed(ip, now), (
-        "Rate limiter should block after max attempts"
-    )
-    refresh_rate_limiter.reset(ip)
+# 真的打端點的測試在 tests/unit/test_login_limits_security.py（ADR-0380）
 
 
 # ---------------------------------------------------------------------------

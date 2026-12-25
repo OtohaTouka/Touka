@@ -6,6 +6,8 @@
 
 〔[ADR-0254](0254-iso-c1-small-fixes-and-execution-gaps.md) 修訂：`evolution_implement_and_verify` 不再列入自帶審批（建 venv、pip、匯入代理人寫的 `server.py` 先過一般審批卡，無人在場由 executor 拒絕），推翻本 ADR「語意界線（headless）」那段「沙盒建置與驗證在 headless 可執行、非安全退化」的取捨；`request_mcp_creation` 的部署卡與 headless fail-closed 不變。〕
 
+〔[ADR-0377](0377-soul-is-not-an-administrator.md) 決定 14 修訂（2026-12-25）：`request_mcp_creation` 只有主人全是管理員的靈魂能用，其他一開始就拒絕，不跳視窗。〕
+
 ## 日期
 
 2026-07-12

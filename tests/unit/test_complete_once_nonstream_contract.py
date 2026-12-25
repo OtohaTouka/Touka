@@ -16,7 +16,7 @@ httpx2.MockTransport：
 
 3b-U4b-2（裁定 4）：Responses 模型走非串流 ``responses.create``，真的 openai SDK＋httpx2
 MockTransport：只送 1 次（429 帶 retry-after 也不重送、不等待）、送出內容沒有 ``stream``、
-``store`` 是 false、目的地是常數（OPENAI_BASE_URL 設定與環境變數都不看）；停止原因對應、
+``store`` 是 false、目的地是常數（SDK 自己讀的 OPENAI_BASE_URL 環境變數不影響）；停止原因對應、
 用量扣 cached_tokens 並入帳。
 """
 
@@ -200,8 +200,7 @@ def responses_wire(monkeypatch) -> dict[str, Any]:
     monkeypatch.setattr(ModelManager, "resolve_custom_route", lambda _self, _m:
                         CustomRouteResolution(disposition=CustomRouteDisposition.UNKNOWN))
     monkeypatch.setattr("src.config.OPENAI_API_KEY", "fake-openai", raising=False)
-    monkeypatch.setattr("src.config.OPENAI_BASE_URL", "https://settings.invalid/v1",
-                        raising=False)
+    monkeypatch.setattr("src.config.OPENAI_BASE_URL", "https://api.openai.com/v1", raising=False)
     monkeypatch.setenv("OPENAI_BASE_URL", "https://env.invalid/v1")
     return state
 

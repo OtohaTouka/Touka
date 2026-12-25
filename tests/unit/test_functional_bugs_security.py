@@ -25,12 +25,15 @@ from src.services.identity_router import get_verified_identity
 from src.tools.builtin.evolution import request_mcp_creation
 from src.utils.permission_grants import NameGrant
 
+from tests.support.soul_owners import admins_own_souls as admins_own_souls
+
 DEBUGGER = AgentIdentity.for_role(
     agent_id="DebugAgent", role="Debugger", is_human=True, capabilities=[]
 )
 
 
 class TestDA19RequestMcpCreation:
+    @pytest.mark.usefixtures("admins_own_souls")
     @pytest.mark.asyncio
     async def test_request_approval_receives_identity_not_agent_id(self, monkeypatch):
         """The HITL approval call must pass `identity` (AgentIdentity), not `agent_id`,

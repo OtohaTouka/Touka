@@ -1,7 +1,9 @@
 """模型名 → 路由＋連線資訊（resolve_model_route）與 factory 各入口（ADR-0244，1b-U3）。
 
 3b-U4b-2：官方 OpenAI（非自訂連線）且規則表標 ``uses_responses_api`` 的模型走 Responses，
-base URL 是常數、不看 OPENAI_BASE_URL；自訂連線與其他廠商留在 Chat（ADR-0248 裁定 2、附註 37）。
+base URL 是常數，OPENAI_BASE_URL 只用來判斷是不是官方（2026-12-25 起：改成中轉站就留在 Chat，見
+``test_openai_relay_destination_security.py``）；自訂連線與其他廠商留在 Chat（ADR-0248 裁定 2、
+附註 37）。
 Anthropic 入口也寫入 ``context["model"]``（附註 35）。
 
 factory 的「模型名→走哪一家＋連線資訊」抽成 ``route_family.resolve_model_route``，factory 與
@@ -31,7 +33,7 @@ from src.services.models.routes import (
 
 _IDENTITY = AgentIdentity(agent_id="DebugAgent")
 _GROK_URL = "https://grok.test/v1/chat/completions"
-_RESPONSES_URL = "https://api.openai.com/v1"  # 常數；下方 fixture 把 OPENAI_BASE_URL 設成別的
+_RESPONSES_URL = "https://api.openai.com/v1"  # 常數；環境變數裡的 OPENAI_BASE_URL 不影響它
 
 
 def _resolve_custom(_self, name: str) -> CustomRouteResolution:
@@ -64,7 +66,7 @@ def _catalog(monkeypatch):
     monkeypatch.setattr("src.config.GROK_API_KEY", "fake-grok", raising=False)
     monkeypatch.setattr("src.config.GROK_DEFAULT_URL", _GROK_URL, raising=False)
     monkeypatch.setattr("src.config.OPENAI_API_KEY", "fake-openai", raising=False)
-    monkeypatch.setattr("src.config.OPENAI_BASE_URL", "https://settings.test/v1", raising=False)
+    monkeypatch.setattr("src.config.OPENAI_BASE_URL", _RESPONSES_URL, raising=False)
     monkeypatch.setenv("OPENAI_BASE_URL", "https://env.invalid/v1")
 
 
@@ -208,12 +210,21 @@ def _resolve(name: str) -> ModelRoute:
     ("GPT-6.1-Sol-2026", ModelRoute("responses", api_key="fake-openai", url=_RESPONSES_URL,
                                     provider="OpenAI")),
     ("gpt-6-sol", ModelRoute("openai", api_key="fake-openai",
-                             url="https://settings.test/v1/chat/completions", provider="OpenAI")),
+                             url="https://api.openai.com/v1/chat/completions", provider="OpenAI")),
     ("gpt-6-astra-mine", ModelRoute("openai", api_key="k2", url="http://127.0.0.1:2",
                                     provider="OpenAI", custom=True)),
 ])
 def test_resolve_model_route_matrix(name, expected):
     assert _resolve(name) == expected
+
+
+@pytest.mark.parametrize("name", ["gpt-6-astra", "GPT-6.1-Sol-2026", "gpt-6-sol"])
+def test_every_openai_model_uses_chat_through_a_relay(monkeypatch, name):
+    """規格改變（2026-12-25）：中轉站的金鑰以前會跟著 Responses 送去官方."""
+    monkeypatch.setattr("src.config.OPENAI_BASE_URL", "https://settings.test/v1", raising=False)
+    assert _resolve(name) == ModelRoute(
+        "openai", api_key="fake-openai", url="https://settings.test/v1/chat/completions",
+        provider="OpenAI")
 
 
 @pytest.mark.parametrize("name", ["claude-retired", "mystery-model"])

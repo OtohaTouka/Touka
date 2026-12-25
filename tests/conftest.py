@@ -142,10 +142,12 @@ from src import config as runtime_config  # noqa: E402
 from src.core.logging_config import close_sandbox_log_handlers  # noqa: E402
 from src.main import app, protocol_manager  # noqa: E402
 from src.models.identity import AgentIdentity  # noqa: E402
+from src.routers import auth as auth_router  # noqa: E402
 from src.services import (  # noqa: E402
     approval_stats,
     destructive_ops,
     home_handover,
+    password_work,
     subagent_outputs,
     subagent_runs,
 )
@@ -225,6 +227,12 @@ def _drain_memory_worker() -> None:
     _drain_executor(memory_worker._executor)
 
 
+def _stop_password_work() -> None:
+    """登入與改密碼在執行緒裡寫 users.json：全部做完才能刪沙盒（ADR-0380）。"""
+    for pool in (password_work.sign_in_pool, password_work.retry_pool):
+        pool.shutdown(wait=True)
+
+
 def _close_qdrant_clients() -> None:
     """Qdrant 本機模式握著 vault/_qdrant_db/.lock；只有載入過向量模組才可能有 client。
 
@@ -235,11 +243,12 @@ def _close_qdrant_clients() -> None:
         vector_module.VectorStore.close_all_clients()
 
 
-# 刪沙盒前依序釋放握住它的東西；新的 handle 來源加在這裡（單元測試釘住這五步）。
+# 刪沙盒前依序釋放握住它的東西；新的 handle 來源加在這裡（單元測試釘住這六步）。
 SANDBOX_RELEASE_STEPS.extend(
     [
         ("drain_policy_audit_writes", _drain_policy_audit_writes),
         ("drain_memory_worker", _drain_memory_worker),
+        ("stop_password_work", _stop_password_work),
         ("close_qdrant_clients", _close_qdrant_clients),
         ("close_sqlite_connections", FactualStore.close_all_connections),
         ("close_log_handlers", partial(close_sandbox_log_handlers, SESSION_TMP_DATA_ROOT)),
@@ -533,6 +542,20 @@ def _zone_refusal_records(request):
             target.setLevel(level)
     if mine:
         pytest.fail("未宣告的區例外（ADR-0293 R13）：\n" + zone_records.describe(mine))
+
+
+@pytest.fixture(autouse=True)
+def _fresh_password_counts():
+    """登入、註冊、續期、重打密碼的次數記在行程裡、測試共用同一個來源：每個測試從零開始."""
+    for limiter in (
+        auth_router.login_rate_limiter,
+        auth_router.login_source_limiter,
+        auth_router.register_rate_limiter,
+        auth_router.refresh_rate_limiter,
+        password_work.password_attempts,
+        password_work.password_place_total,
+    ):
+        limiter._attempts.clear()
 
 
 @pytest.fixture

@@ -36,7 +36,7 @@
 - 當下驗證（`authorization_gateway.require_fresh_verification`）：打開了本人驗證的人類，請求要帶標頭 `X-Touka-Step-Up: <票>`；沒有或不對回 403 `AUTH_STEP_UP_REQUIRED`（1122），`detail.step_up = {level: "fresh", digest}`。前端拿 `digest` 打 `POST /verify` 換票（120 秒、只能用一次、綁這處與這個請求的方法、路徑、查詢字串、`X-Agent-ID`、內容），再帶票原樣重送。沒打開的帳號照舊通過；有人打開時代理卡拒絕；表單或 multipart 請求拒絕（`VALIDATION_ERROR`）；還原進行中回 409 `AUTH_STEP_UP_UNAVAILABLE`。1a 只套在本人驗證自己的端點（換手機、重發恢復碼、關閉），其他端點 PR 2 套。
 - 錯誤碼：`AUTH_STEP_UP_FAILED`（1123，403：碼、登記憑證、密碼加恢復碼不對）、`AUTH_STEP_UP_LOCKED`（1124，429，`detail.retry_after` 秒）、`AUTH_STEP_UP_UNAVAILABLE`（1125，409：沒登記、還原中、認證金鑰下次重啟可能會變所以不能登記、解不開秘密）。開始登記時密碼錯是 `AUTH_REAUTH_FAILED`（1111）。
 - 帳號之間：有任何人打開了本人驗證時，`POST /admin/users`、`PATCH`／`DELETE /admin/users/{id}`、`POST /system/restore/run`、`POST /system/backups/{filename}/download`、`POST /admin/setup/apply`（任何欄位）、`POST /admin/setup/embedding/switch`、`POST /config/env`，執行的人類（Bearer 的使用者，admin 用 `X-Agent-ID` 代打時仍是 admin 自己）自己也要打開，否則 403 `AUTH_PERMISSION_DENIED`。沒有人打開時照舊。
-- 寫 `.env` 的鍵與值（`utils/env_line.py`）：`POST /config/env` 的鍵要是一般變數名稱；`POST /admin/setup/apply` 的欄位與 `/config/env` 的值不能有任何斷行字元（`str.splitlines` 會切的）或 NUL、不能以引號或「`# `」（註解）開頭、不能有 `$` 或空白後面的 `#`、要寫得成 UTF-8；`embedding_model` 與 `POST /admin/setup/embedding/switch` 的 `model` 只收模型名稱（`名稱` 或 `擁有者/名稱`，字母、數字、`.`、`_`、`-`）。不合格回 422（值裡有孤立代理字元時框架的 422 回應寫不出來，會變成 500），什麼都不寫。
+- 寫 `.env` 的鍵與值（`utils/env_line.py`）：`POST /config/env` 只收 12 個鍵（2026-12-25，見「換廠商網址要同時給新金鑰」）；`POST /admin/setup/apply` 的欄位與 `/config/env` 的值不能有任何斷行字元（`str.splitlines` 會切的）或 NUL、不能以引號或「`# `」（註解）開頭、不能有 `$` 或空白後面的 `#`、前後不能有全形空白之類的特殊空白、要寫得成 UTF-8；`embedding_model` 與 `POST /admin/setup/embedding/switch` 的 `model` 只收模型名稱（`名稱` 或 `擁有者/名稱`，字母、數字、`.`、`_`、`-`）。不合格回 422（值裡有孤立代理字元時框架的 422 回應寫不出來，會變成 500），什麼都不寫。
 - users.json：`RefreshSession` 多 `verified_at`、`step_up_failures`、`step_up_locked_at`、`step_up_lock_sec`、`recovery_attempts`、`recovery_window_start`、`fresh_ticket`；`User` 多 `step_up`。`UserOut` 不變（不帶出）。還原腳本解出 users.json 時清掉每處的 `verified_at`、`fresh_ticket` 與每個帳號的 `pending_totp`。
 - **PR 1b（通行密鑰、恢復、重新確認、關閉）**，同樣還沒掛：`POST /webauthn/register/begin` body `{current_password?}`（沒登記要密碼，已登記要當下驗證的票，最多 10 把）回 `WebAuthnRegistrationStart` `{options, pending_token, expires_in}`（`options` 是 `navigator.credentials.create()` 的 JSON）；`POST /webauthn/register/confirm` body `{pending_token, credential, name}` 回 `{enrolled, verified_at, recovery_codes?}`；`POST /webauthn/options` 回 `{options, expires_in}`（`navigator.credentials.get()`）；`POST /verify` 的 body 變成 `{method: "totp", code, digest?}` 或 `{method: "webauthn", credential, digest?}`，對應欄位剛好一個，否則 422；`POST /recovery/webauthn` body `{current_password, code}` 回 `WebAuthnRegistrationStart`；`POST /recovery/webauthn/retry` body `{pending_token}` 重拿選項；`POST /reconfirm/begin` body `{current_password, method, credential_id?}`（要票）回 `{reconfirm_token, expires_in, options?}`；`POST /reconfirm/confirm` body `{reconfirm_token, code}` 或 `{reconfirm_token, method: "webauthn", credential}` 回 `StepUpStatus`；`DELETE /webauthn/{credential_id}`、`DELETE /auth/step-up`（關閉）都要票、回 `StepUpStatus`。`DELETE /totp` 改成只移除 TOTP（之後沒有能用的方式才等於關閉）。
 - 1b 的行為：通行密鑰只能從 `http://localhost:網頁埠`（加上明列的 localhost 來源）用，`StepUpStatus.webauthn_origins` 列出來；核對失敗回 403 `AUTH_STEP_UP_FAILED`、不計入暫停；options、verify、`/webauthn/register/confirm`、`/recovery/webauthn/retry`、`/reconfirm/confirm` 合計每處 300 秒 20 次，超過 429 `AUTH_STEP_UP_LOCKED`。403 回應附的 `digest` 是行程內金鑰的 HMAC（含使用者與那一處），Proxy 重開後舊的對不上（回 403，重新驗證）；Proxy 要單一行程。恢復進行中、待確認的方式驗證回 409 `AUTH_STEP_UP_UNAVAILABLE`（不計次）。票作廢後方式組合若已改變（別處移除、恢復等），要票的端點回 403 `AUTH_STEP_UP_REQUIRED`（不附摘要），重新驗證再做。`StepUpStatus` 多 `methods`（`{type, id?, name?, created_at, last_used_at?, backed_up?, needs_reconfirm}`）、`usable`、`recovery_in_progress_until`、`recovery_codes_issued_at`、`webauthn_origins`。
@@ -285,9 +285,9 @@
 ## 身分與防呆（2026-11-07，ADR-0304）
 
 - 首裝卡（LDH 在 `X-New-Auth-Token` 發的卡）帶記號 `src: "ldh"`。系統認領後（有任何完成真密碼設定的使用者），帶記號的卡一律 401 `AUTH_INVALID_TOKEN`；認領前，卡的身分和發卡時一樣（不帶類型旗標）。`X-Agent-ID` 是使用者 id 時 LDH 不發卡。
-- 使用者只收 `type: "access"` 的 token：中央 Bearer 閘（`verify_token`）與 `get_current_user`（`/auth/*` 等）對沒有 type、`sub` 是使用者的 token 回 401。
+- 使用者只收 `type: "access"` 的 token：中央 Bearer 閘（`verify_token`）與 `get_current_user`（`/auth/*` 等）對沒有 type、`sub` 是使用者的 token 回 401。反過來，有 `type: "access"` 但帳號已經不在的卡也回 401，不當成代理人的卡（ADR-0380）；使用者檔不見或是空的時候，所有人的登入卡都是 401。
 - 檔案工具的 `project_id` 只來自 ctx 或 session 綁定的專案（`isolation/policy.session_project_id`），模型在參數裡填的值不採用；沒有綁定時工具拿到 None。對話是兩個人共用的時候，專案只有專案主人（與管理員、Debugger）開口的那一輪用得到；其他人的那一輪，用到專案的工具會拒絕並說原因（`project_of_another_user`；讀不到主人是 `project_owner_unread`），不改在個人空間執行（ADR-0377）。專案的資料夾在使用者電腦上時也拒絕（`project_on_computer`；查不到在哪裡是 `project_place_unread`，ADR-0378）；先問是誰的，別人的專案不說在哪裡。
-- 還原進行中（`restore_in_progress()`）回 409 `SYSTEM_RESTORE_IN_PROGRESS`（1414）：`DELETE /v1/souls/{id}`（身分檢查之後、驗密碼之前）、`DELETE /v1/ui/custom_models/{id}`、`POST /v1/ui/custom_models/{id}/rename`，以及對自訂模型的 `DELETE /v1/models/{id}`。
+- 還原進行中（`restore_in_progress()`）回 409 `SYSTEM_RESTORE_IN_PROGRESS`（1414）：`DELETE /v1/souls/{id}`（身分檢查之後，驗密碼的前後各看一次，ADR-0380）、`DELETE /v1/ui/custom_models/{id}`、`POST /v1/ui/custom_models/{id}/rename`，以及對自訂模型的 `DELETE /v1/models/{id}`。
 - `GET /v1/heartbeat/test` 要管理員（2026-11-09；沒登入回 401 或 403，非管理員回 403）。
 - `POST /v1/mcp/hub/sync` 失敗改回標準錯誤 500 `SYSTEM_ERROR`（原本是 `{"error": <例外原文>}`）；`GET /v1/heartbeat/test` 連不到時 `message` 是固定文字；`GET /` 的 `degraded_reason` 只剩類別（`Memory System module not found.`／`dependency error.`／`crash.`），細節在伺服器 log。
 
@@ -373,7 +373,10 @@
 ## 刪除靈魂清隔離家目錄、密碼重輸錯誤碼（2026-10-21）
 
 - `DELETE /v1/souls/{soul_id}`：記憶與活動檢查之後、刪任何東西之前，清這個 ID 在隔離暫存區的 HOME／TMP（proxy 的 `ST/proxy/agents/<id>`；預期是執行器時另經既有 START 清 `<state_root>/agents/<id>/{home,tmp}`，ADR-0272 限制 26 補記）。清不掉回 503 `SOUL_SANDBOX_HOME_NOT_CLEARED`（1418），什麼都不刪，不帶原因與路徑。
-- 已登入者重輸密碼打錯一律 403 `AUTH_REAUTH_FAILED`（1111），比照靈魂步升：重置（含清除連備份）、還原、設定匯入、`/auth/clear-my-data`、`/auth/export-my-data`、`/auth/change-password`。原本的 401 會讓 `fetchTouka` 續期重送，同一次點擊驗兩次密碼；`AUTH_INVALID_CREDENTIALS`（401）只留給登入。
+- 已登入者重輸密碼打錯一律 403 `AUTH_REAUTH_FAILED`（1111），比照靈魂步升：重置（含清除連備份）、還原、設定匯入、下載備份、`/auth/clear-my-data`、`/auth/export-my-data`、`/auth/change-password`。原本的 401 會讓 `fetchTouka` 續期重送，同一次點擊驗兩次密碼；`AUTH_INVALID_CREDENTIALS`（401）只留給登入。
+- **重輸密碼共用一個次數上限（ADR-0380）** ⭐：九個動作（改密碼、清除我的資料、匯出我的資料、重置、改靈魂、刪靈魂、還原、套用設定匯入、下載備份）照登入的那一處合併計算，15 分鐘內連錯 10 次，或共 50 次（打對也算），就先不驗、回 429 `AUTH_RATE_LIMITED`（1116）。登出再登入是新的一處，馬上能繼續。改靈魂沒帶密碼也算打錯一次；設定匯入的預覽不驗也不記。
+  - 驗完會重讀一次帳號：這時已被停權、刪除、登出或換了密碼回 401 `AUTH_INVALID_TOKEN`，要管理員的動作而已經不是管理員回 403 `AUTH_ADMIN_REQUIRED`，都不會做下去。
+  - 新的「再打一次密碼」一律走 `services/password_work.confirm_password`，不在端點裡直接驗。
 
 ## 對話歸屬、UI 換綁與 SNS（ADR-0276）
 
@@ -517,7 +520,7 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 - 自動接著寫（ADR-0373）：網頁與心跳的回覆寫到輸出上限時，把寫好的放回去、請模型接著寫，最多 3 次，下游收到的文字直接相接，終端 `finish_reason` 看最後一次。請求自己帶 `max_tokens` 的不接。
 - 終端 chunk 的 `finish_reason` 照實回報：截斷 `length`、拒答與安全過濾 `content_filter`，其他維持 `stop`（Claude 原生 `/v1/messages` 出口不動）。拒答多一則正文 delta「⚠️ 模型拒絕回答。」（模型給了拒答文字時附上），安全過濾多一則「⚠️ 回應被廠商的安全過濾擋下。」。
 - 沒跑完的一輪（取消、逾時、斷線、重試放棄的那次）：廠商已回報的用量照記，其餘估算；RoundError 時多一則 `token_usage` 事件帶 `estimated: true`，整次 run 有任何一輪是估的，結尾的 `token_usage` 也帶 `estimated: true`。`token_usage.json` 與稽核 CSV 欄位不變。
-- OpenAI Responses：只有非自訂連線、provider 是官方 OpenAI、規則表標了 `uses_responses_api` 的模型才走 Responses（目的地固定 `config.OPENAI_RESPONSES_BASE_URL`，不讀 `OPENAI_BASE_URL`）；`store=false`；`complete_once` 對這類模型改用非串流 `responses.create`。其他 OpenAI 模型照舊走 Chat Completions。
+- OpenAI Responses：只有非自訂連線、provider 是 OpenAI、`OPENAI_BASE_URL` 是官方網址（`registry.is_official_openai`）、規則表標了 `uses_responses_api` 的模型才走 Responses（目的地固定 `config.OPENAI_RESPONSES_BASE_URL`）；設了中轉站時這些模型也走 Chat Completions，模型清單、存檔時的金鑰測試與健康檢查都問中轉站（2026-12-25，ADR-0248 修訂）；`store=false`；`complete_once` 對這類模型改用非串流 `responses.create`。其他 OpenAI 模型照舊走 Chat Completions。
 - 相容 Chat 不再外送 Touka 內部欄位（`incognito`、`deep_research`、`mcp_dispatcher`、`session_id`、`project_id`、`auth_level`、`ide_context`）、MCP 工具的 `server`／`tool`／`category` 與空的 `tools`（KF-8）。Gemini 送 `generationConfig`，但只有請求的 `maxOutputTokens`／`stopSequences`。
 - Anthropic 形狀入口（IDE 的 `/v1/messages`）接非 Claude 模型時，`tool_use`／`tool_result` 轉成 OpenAI 的 `tool_calls`／`role=tool`（Gemini 再轉成 functionCall／functionResponse），list 形狀的 system 合成字串（KF-9）。
 - Claude 的非串流上限（21,333，Opus 4／4.1 為 8,192）只在主迴圈不串流送出時套用；串流與 `complete_once` 照請求值。
@@ -695,7 +698,7 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 
 - `POST /v1/admin/agents/{target}/reset`（根路徑對等）：
   - 請求 `AgentResetRequest`：`confirm`、`confirm_agent_id`、`current_password`，新增 `scrub_backups: StrictBool = false`、`scrub_acknowledged: StrictBool = false`；`extra="forbid"`（多送或打錯欄位 422）。**預設不勾選時，重置仍保留備份裡的記憶**。
-  - 檢查順序：Origin → 字面確認 → 勾選時 `require_admin_human`（代打 403，不驗密碼）與第二段確認（422 `MEMORY_SCRUB_NOT_ACKNOWLEDGED`，1410）→ 還原進行中（409 `SYSTEM_RESTORE_IN_PROGRESS`，1414，勾不勾都擋）→ 密碼（403 `AUTH_REAUTH_FAILED`）→ 重置。重置或清除進行中 409 `AGENT_RESET_IN_PROGRESS`（1415，取代原本寫死中文的 422）。勾選時協調器再確認一次人類 admin；預檢在工作執行緒讀事實庫：記憶系統不能用 503 `MEMORY_SCRUB_UNAVAILABLE`（1412），撞名 409 `MEMORY_SCRUB_COLLECTION_SHARED`（1411，`detail.collides_with`）；這些都在備份與重置之前，什麼都不刪。
+  - 檢查順序：Origin → 字面確認 → 勾選時 `require_admin_human`（代打 403，不驗密碼）與第二段確認（422 `MEMORY_SCRUB_NOT_ACKNOWLEDGED`，1410）→ 還原進行中（409 `SYSTEM_RESTORE_IN_PROGRESS`，1414，勾不勾都擋）→ 密碼（403 `AUTH_REAUTH_FAILED`；次數滿了 429 `AUTH_RATE_LIMITED`）→ 再看一次還原進行中（驗密碼時別的請求照跑，ADR-0380）→ 重置。重置或清除進行中 409 `AGENT_RESET_IN_PROGRESS`（1415，取代原本寫死中文的 422）。勾選時協調器再確認一次人類 admin；預檢在工作執行緒讀事實庫：記憶系統不能用 503 `MEMORY_SCRUB_UNAVAILABLE`（1412），撞名 409 `MEMORY_SCRUB_COLLECTION_SHARED`（1411，`detail.collides_with`）；這些都在備份與重置之前，什麼都不刪。
   - 回應 `AgentResetResponse`：`agent_id`、`backup`（`BackupResult`：`status`、`message`、`filename`）、`clean`、`stores`、`retained`、`scrub`（`MemoryScrubReport | null`）。清除有跑時 `retained` 不再列升級備份。
   - `MemoryScrubReport`：`requested`、`ran`、`complete`、`reason`、`categories`（`leftovers`、`live`、`upgrade_backups`、`snapshots`，各 `done`／`failed`／`not_started`）、`items`（`kind`、`name`（只有檔名）、`status`、`reason`、`facts_removed`、`collection_removed`、`members_dropped`、`count`）、`own_snapshot`、`memory_remaining`（`null` 表示重查失敗）、`leftovers_removed`。`complete` 與 `reason` 的規則見 ADR-0270 決策 8（重置清掉的記憶大於 0 時，重置前做的那份快照要真的清掉東西，否則 `own_snapshot_unverified`）。29 個原因代碼。
   - 清除開始後任何意外都回 200 加 `complete=false` 的報告；每一種結局都寫一行稽核（`AUDIT: memory-scrub rejected …` 或 `AUDIT: memory-scrub result …`，不帶內容與路徑、檔名 repr）。
@@ -877,12 +880,13 @@ edit_soul沿既有0-based/min50/protected delete，五個動作共用檔名與�
     - **先查來源 (ADR-0337)** ⭐：login、refresh、logout、logout/all（含 `/v1`）一開始就 `verify_origin`：帶了 Origin 而不是 Touka 網頁就 403，在次數限制與讀 cookie 之前；沒帶 Origin 的非瀏覽器呼叫照舊。
     - **憑證儲存**: Access Token 存於前端記憶體；Refresh Token 存於 `HttpOnly` Cookie。
     - **Cookie Secure 旗標 (H1/P15 fix)** ⭐：`SECURE_COOKIES` 預設值為 `True`（生產安全優先）；開發環境透過 `.env` 明確覆蓋 `SECURE_COOKIES=false`。
-    - **登入速率限制 (H2 fix)** ⭐：`/auth/login` 採 IP 滑動視窗（預設 10 次/15 分），超限回 HTTP 429 `AUTH_RATE_LIMITED`；成功登入後計數歸零。
-    - **註冊/刷新速率限制 (P6 fix)** ⭐：`/auth/register` 與 `/auth/refresh` 同樣採 IP 滑動視窗速率限制，防止暴力攻擊。
+    - **登入次數 (H2，ADR-0380 修訂)** ⭐：`/auth/login` 算兩格，任何一格滿了就回 HTTP 429 `AUTH_RATE_LIMITED`，不驗密碼：同一個來源對同一個信箱 10 次／15 分（登入成功只清這一格）、同一個來源全部加起來 50 次／15 分（成功也算、不清）。先記次數再驗密碼。
+    - **註冊與續期次數 (P6，ADR-0380 修訂)** ⭐：`/auth/register` 照來源 10 次／15 分。`/auth/refresh` 照登入的那一處 100 次／15 分，和來源無關；沒帶續期卡或卡是壞的回 401、不計次。
+    - **來源怎麼認 (ADR-0380)**：連線的位址；IPv6 照前 64 位元算同一個。`CLOUD_MODE` 開著、連進來的是私網或本機，而且 `X-Real-IP` 和 `X-Forwarded-For` 最後一個相同時，才照標頭的位址。家用 Docker 的所有人是同一個來源。
     - **換發機制**: `/auth/refresh` 支援靜默刷新，前提是 `users.json` 中的 Refresh Token 尚未過期。沒有帶續期 cookie 回 401 `AUTH_INVALID_TOKEN`（2026-12-16 起；以前回 500 `SYSTEM_ERROR`）。
     - **Token Rotation (H6 fix)** ⭐：每次 `/auth/refresh` 同時簽發新 access token + **新 refresh token**，舊 token 立即失效（限制竊取後的曝險窗口）。例外：同一處上一次換卡後 30 秒內，回的是這處目前那張（同一個 jti）（ADR-0334）。
     - **jti Replay Detection (P13 fix)** ⭐：Refresh token 包含唯一 `jti` claim（UUID）與裝置的 `sid`；`users.json` 的 `refresh_sessions` 每個裝置各存一個合法 jti（最多 10 處，超過時最久沒用的那處要重新登入）；重用舊 token 觸發 `AUTH_REFRESH_TOKEN_REUSE`（HTTP 401）並撤銷全部裝置的 session。寬限內（30 秒，同一處多分頁）改發這處目前的卡。同一個瀏覽器重新登入（`/auth/login` 帶著原本的 refresh cookie）換掉它原本那筆。找不到 `sid`（被擠掉、已撤銷）只回 `AUTH_INVALID_TOKEN`。升級前沒有 `sid` 的卡第一次續期時轉換。回應格式不變：`refresh_token_exp` 是所有裝置裡最晚的（ADR-0334）。判定重用時另設水位，攻擊者手上的 access token 立刻失效（ADR-0334 修訂）。
-    - **自助改密碼 (DA25)** ⭐：`POST /v1/auth/change-password`（`get_current_user`，僅能改自己）——驗當前密碼→設新密碼（`min_length=8`）→清 `is_temp_password`→撤銷 refresh token→刪 bootstrap 一次性密碼檔。補上臨時/一般密碼使用者原本缺失的自助改密通道。
+    - **自助改密碼 (DA25)** ⭐：`POST /v1/auth/change-password`（`get_current_user`，僅能改自己）——驗當前密碼（打錯 403，次數滿了 429，和其他重輸密碼的動作共用，ADR-0380）→設新密碼（`min_length=8`）→清 `is_temp_password`→撤銷 refresh token→刪 bootstrap 一次性密碼檔。補上臨時/一般密碼使用者原本缺失的自助改密通道。
     - **帳號停權強制 (DA23)** ⭐：`User.is_active`（`status=="active"`，SSOT property）在四閘門強制——`authenticate_user`（登入→403）、`verify_token`（中央 Bearer 閘→token 失效）、`get_current_user`（拒絕）、`refresh_access_token`（不換發、不誤觸 replay 撤銷）。停權即時生效；停權與解除停權都撤銷這個帳號全部登入並設水位，解除後要重新登入，之前的卡與 access token 不會復活（ADR-0334 修訂）。
 - **代理人身分 (Agent Identity)**：
     - **身分物件**: 認證後生成 `AgentIdentity`，包含 `owner_user_id` 與技能清單。
@@ -1061,7 +1065,7 @@ edit_soul沿既有0-based/min50/protected delete，五個動作共用檔名與�
 - **端點**: `GET/POST /ui/connections`、`GET /ui/connections/status`
 - **N1/N2 fix**：全端點加入 `_require_connections_role()` dependency；只接受 `admin`（含代打）、`Debugger`（ADR-0377）。
 - **N9 fix**：`/status` 端點回傳消毒後的錯誤狀態（`"ok"` 或 `"connection_error"`），不回傳含 API key 的原始 exception string。
-- **金鑰只跟著原本的去處（ADR-0361 決定 14 修訂，2026-12-24）**：`POST /ui/connections` 收到遮罩而網址換了去處時，整份拒絕：409 `SECRET_REENTRY_REQUIRED`（1314），`detail.names` 列出所有要重填的連線。只差協定或主機的大小寫、結尾斜線、預設埠、網址裡的帳密，算同一個去處。Proxy 那一筆（供應商或 `id` 是 `proxy`，而且這次沒有改供應商）例外：每台裝置送來的是自己連 Touka 的網址，沒重填金鑰時（遮罩或空的都算）存著的網址與金鑰都不動、不拒絕。成功回 `ConnectionsSaved`（`status`、`keys_missing`）；`keys_missing` 是照樣存了但沒有金鑰的連線（找不到原值，或換了去處又留空）。
+- **金鑰只跟著原本的去處（ADR-0361 決定 14 修訂，2026-12-24）**：`POST /ui/connections` 收到遮罩而網址換了去處時，整份拒絕：409 `SECRET_REENTRY_REQUIRED`（1314），`detail.names` 列出所有要重填的連線。只差協定或主機的大小寫、結尾斜線、預設埠、網址裡的帳密，算同一個去處。Proxy 那一筆（供應商或 `id` 是 `proxy`，而且這次沒有改供應商）例外：每台裝置送來的是自己連 Touka 的網址，沒重填金鑰時（遮罩或空的都算）存著的網址與金鑰都不動、不拒絕。成功回 `ConnectionsSaved`（`status`、`keys_missing`）；`keys_missing` 是照樣存了但沒有金鑰的連線：找不到原值，或原本有金鑰、存完沒有了（網址有沒有換都算；分不出有意清除或開著的舊頁面清掉的，都列一次）。
 - **控制面／上游隔離（ADR-0208）**：`provider=proxy` 只代表 ToukaChat → ToukaProxy 控制面，
   不參與 Proxy 的模型探索。其他受管理 connection 才可建立模型上游路由。
 - **路由原子性（ADR-0208）**：自訂 endpoint＋key 只存在不可變 `CustomModelRoute` 記憶體
@@ -1073,7 +1077,7 @@ edit_soul沿既有0-based/min50/protected delete，五個動作共用檔名與�
 ### 1.7a 設定匯出／匯入與下載備份（ADR-0112、ADR-0108 的 2026-12-24 修訂）⭐
 - **`POST /system/settings/export`**（管理員、CSRF）：MCP 的環境變數（開關除外）、寫死的標頭，程式、參數與網址裡認得出來的金鑰，以及連線的金鑰都遮掉；Touka 不認得的欄位不帶（MCP 與連線都是），MCP 的環境變數、標頭、參數型別寫錯時也不帶。認不出來的短字串可能還在。`schema_version` 是 2，舊版 Touka 會拒收。明文與加密都記稽核，記的是登入的本人。
 - **`POST /system/settings/import`**（管理員、CSRF、套用時重打密碼）：會讓本機存好的金鑰換去處的那一筆整筆維持本機，列在 `warnings`，別筆照常；預覽（`dry_run`）與兩種模式都一樣。只要有開關以外的環境變數、寫死的標頭或認得出來的金鑰，就算存著金鑰。環境變數在檔案裡沒有值，維持本機現在的；不像金鑰的那幾個，名稱也列在 `warnings`。本機沒有那一筆、檔案裡的網址或參數又被遮住時不匯入，也列在 `warnings`。目標沒有值可補的環境變數與標頭列在 `skipped_secrets`（標頭寫成 `mcp:名稱:headers.標頭`）。
-- **`POST /system/backups/{filename}/download`**（管理員、CSRF）：請求多了必填的 `current_password`（登入密碼，驗登入的本人，代打時也是）；錯了回 403 `AUTH_REAUTH_FAILED`，在看檔名與加密之前。`passphrase` 至少 12 字。
+- **`POST /system/backups/{filename}/download`**（管理員、CSRF）：請求多了必填的 `current_password`（登入密碼，驗登入的本人，代打時也是）；錯了回 403 `AUTH_REAUTH_FAILED`，次數滿了回 429 `AUTH_RATE_LIMITED`（ADR-0380，套用設定匯入也是），都在看檔名與加密之前。`passphrase` 至少 12 字。
 
 ### 1.8 Project Overview IDOR 防護 (N10 fix) ⭐
 - **端點**: `GET /ui/projects/{project_id}/overview`
@@ -1198,7 +1202,7 @@ edit_soul沿既有0-based/min50/protected delete，五個動作共用檔名與�
 - **輸出**: `alerts`（每筆 `model`、`status`、`retires_at`、`souls`、`reviewer`、`summarizer`）與 `checking`（背景正在查廠商清單，等一下再問會有新結果）。
 - **`status`**: `retiring`（30 天內，含第 30 天）、`overdue`（排定的日期已過）、`date_unknown`（已標停用、沒有日期）、`retired`（官方標示已下架）、`not_found`（`complete_once` 實際呼叫時廠商回找不到模型）。
 - **範圍**: 只算靈魂（`brain_settings` 裡的人類、自訂模型不算），比照 `/stats`（`can_access_session`）；`reviewer`、`summarizer` 只回給人類 admin，其他人連那幾筆都沒有。自訂連線的模型不提醒。
-- **觸發**: 呼叫這個端點會順便看要不要查 Anthropic、OpenAI 的清單（背景、不等結果；成功一天一次，失敗每家隔一小時；`OPENAI_BASE_URL` 被改過就不查 OpenAI）。`MODEL_LIFECYCLE_CHECK_ENABLED=false` 就不對外查。
+- **觸發**: 呼叫這個端點會順便看要不要查 Anthropic、OpenAI 的清單（背景、不等結果；成功一天一次，失敗每家隔一小時；`OPENAI_BASE_URL` 不是官方網址就不查 OpenAI，和 Responses 用同一個判斷）。`MODEL_LIFECYCLE_CHECK_ENABLED=false` 就不對外查。
 
 ### 1b. 快取命中率與價目表（ADR-0311）
 - **`GET /v1/stats` 多兩欄**: `cache_hit_rates`（靈魂 → 用途 → 近 7 天的比例；這段時間沒有輸入是 `null`；範圍和 `token_usage` 相同）、`pricing`（`verified_at`、`has_override`、`estimated_models`；讀不到時整欄是 `null`，其他欄位照舊）。
@@ -1272,7 +1276,7 @@ Touka 原生創建引擎將 **MCP 與 Skill 收斂為同一條創建流水線**�
 - **角色把關（SSOT）**：`_require_creation_role`（`require_admin_authority`）。無 token → 401 `AUTH_INVALID_TOKEN`；角色不符 → 403 `AUTH_ADMIN_REQUIRED`。
 - **錯誤語意（不報 500）**：VALIDATE / SMOKE 失敗回 **200 + `errors[]`**（`committed=false`，產物未上線）；只有「無身分（401）」「錯角色（403）」與「多餘欄位（`extra="forbid"` → 422）」由 dependency / pydantic 擋下。非預期例外才 `SYSTEM_ERROR`。
 - **不覆寫不變量**：CREATE 嚴禁覆寫既有 id（id 衝突於 VALIDATE 擋下）——以引擎層硬約束保護既有 skill / MCP 條目與 `data/soul|custom|personal_drive|legacy|vault`。
-- **共用薄門面（DRY/SSOT）**：HTTP 路由（`routers/creation.py`）與 agent 對話工具（`tools/builtin/creation.py`：`create_skill`/`create_mcp`/`scaffold_mcp`）**共用同一編排層** `services/creation/api.py`（不依賴 fastapi、無角色邏輯）。
+- **共用薄門面（DRY/SSOT）**：HTTP 路由（`routers/creation.py`）與 agent 對話工具（`tools/builtin/creation.py`：`create_skill`/`create_mcp`/`scaffold_mcp`）**共用同一編排層** `services/creation/api.py`（不依賴 fastapi、無角色邏輯）。對話工具只給主人全是管理員的靈魂，`request_mcp_creation`、`request_skill_install` 與帶 `submit_for_deploy=true` 的 `evolution_implement_and_verify` 也是（`SYSTEM_TOOLS`、`writes_system_settings`，ADR-0377 決定 14）：不跳卡、不送審，直接回 `permission_denied`，`reason` 是 `admins_only`，靈魂沒有主人時是 `soul_without_owner`；讀不到主人回 `internal_error`、`reason=owners_unread`。
 - **SMOKE / 注入防護**：MCP 經 `LaunchEnvironmentPolicy.clean` 使用白名單底（`LAUNCH_ENV_ALLOWLIST`，和正式安裝的 MCP 同一份，ADR-0254）＋spec 明示 env 真啟動握手（`initialize` + `tools/list ≥ 1`）+ 逾時 + 保證拆除；skill 做 SKILL.md round-trip 乾跑（不執行碼）。scaffold 生成以識別字校驗（`isidentifier()` + 非關鍵字）、自由文字 `repr()` 轉義、型別白名單、`ast.parse()` 兜底、名稱單段 slug（擋路徑穿越）。
 - **EVAL / ModelJudge（預設關、零成本）**：commit 後生成每產物的唯讀評測基線 `config/evals/<kind>/<id>.eval.md`（衍生回歸物）。LLM-as-judge（`ModelJudge`）採**雙閘**：`TOUKA_EVAL_JUDGE_ENABLED` 環境旗標 ＋ 呼叫時 `eval_scoring=True`，兩者缺一即不計分、零付費；fail-safe 0.0 不阻斷 commit。
 - **主權守衛**：**Creation Sovereignty Guard #29**（`scripts/guard_creation_sovereignty.py`）強制①每個創建端點都有 `_require_creation_role`、②creation 套件外不得繞引擎直呼 `update_skill`/`register_server`、③門面 `api.py` 不依賴 fastapi。
@@ -1336,7 +1340,12 @@ Touka 原生創建引擎將 **MCP 與 Skill 收斂為同一條創建流水線**�
 - **`.env` 寫入路徑 SSOT 與 `TOUKA_ENV_FILE` 覆寫（2026-07-02，ADR-0118，延伸 ADR-0052／禁令 38）** ⭐：`routers/config.py` 的 `POST /v1/config/env` 讀寫 `.env` 一律經 `src.config.resolve_env_file_path()`（SSOT），移除裸相對 `".env"`。`resolve_env_file_path()` 新增最高優先權環境覆寫 `TOUKA_ENV_FILE`（高於整合／獨立模式自動偵測）；`docker-compose.yml` 設 `TOUKA_ENV_FILE=/app/host_root/.env`（**ADR-0151**：`./:/app/host_root` 恆掛 compose 目錄＝compose `env_file` 讀取的同一 .env，與 `WORKSPACE_ROOT` **解耦**；舊制 `/app/workspace/.env` 綁 `WORKSPACE_ROOT`，指向 repo 以外即寫幽靈 .env）→ 精靈與自動生成的金鑰**跨容器重建持久化**；只重開、沒重建時由 `config._use_env_file()` 讀回（空值、金鑰與嵌入模型，ADR-0151 修訂），容器建立時已經有的其他設定要重建容器才換。`POST /admin/setup/apply` 一次換掉整份檔，寫不進去回 500 `SYSTEM_ERROR`、檔案不變。寫入後 `apply_runtime_env()` 同步 `os.environ` ＋ settings ＋ 模組層 `src.config` 常數（免重啟即時生效）。
 - **設定介面換嵌入模型要先過確認規則（2026-11-15，ADR-0315）**：`POST /v1/config/env` 與 `POST /v1/admin/setup/apply` 只在這次寫入真的改了設定檔裡的嵌入模型時（用 dotenv 解析寫入前後的內容：`export`、空白、值裡夾換行都算；鍵名寫法不同的每一行各算一個模型，任何一個變了都算改到，寫完後不同寫法各寫各的模型時一律拒絕；沒有這行或值是空的當內建預設），在記憶工作者上用和精靈同一條規則評估；要確認時回 **409 `EMBEDDING_MODEL_SWITCH_NEEDS_CONFIRMATION`（1311）**，整筆不寫、`.env` 完全不變，請改用精靈（會先問）或手動改設定檔後重新啟動。評估在拿 `ENV_FILE_LOCK` 之前做；鎖內重讀設定檔，出現沒評估過的換法也拒絕。只存金鑰等不動模型的寫入不看記憶、照舊寫入。
 - **寫 `.env` 共用一把鎖（2026-10-28，ADR-0288）**：`POST /v1/config/env`、首裝精靈、密鑰持久化與切換嵌入模型（在記憶工作者上）寫 `.env` 時，讀改寫整段持 `src.config.ENV_FILE_LOCK`，同時寫不會互相蓋掉；只管 Proxy 這個行程。回應不變。
-- **`POST /v1/config/env` 寫入失敗錯誤消毒（2026-07-02，E#21 security）** ⭐：`update_env` 的 500 回應不再夾帶原始例外字串（移除 `error_output=str(e)`）；統一回乾淨的 `SYSTEM_ERROR`，詳情僅寫入 `logger.exception`。雖為 admin-only 端點，仍避免洩漏檔案系統路徑。
+- **`POST /v1/config/env` 寫入失敗錯誤消毒（2026-07-02，E#21 security）** ⭐：`update_env` 的 500 回應不再夾帶原始例外字串（移除 `error_output=str(e)`）；統一回乾淨的 `SYSTEM_ERROR`，詳情僅寫入 `logger.exception`。雖為 admin-only 端點，仍避免洩漏檔案系統路徑。2026-12-25 起所有端點都不再有 `error_output`，丟出的錯誤（`ToukaException`、`raise_error`、`HTTPException`）不帶例外原文，原文只進伺服器紀錄（`tests/unit/test_error_detail_no_exception_text_security.py` 掃整個 `src`）。放在正常回應裡的失敗說明不在此列：計分板每一題的說明、嵌入模型的下載狀態、建立 MCP 或技能時的檢查結果仍可能有原文。
+- **換廠商網址要同時給新金鑰（2026-12-25，ADR-0151 修訂）** ⭐：`POST /v1/config/env`：
+  - 只收 12 個鍵：`ANTHROPIC_API_KEY`、`GEMINI_API_KEY`、`GROK_API_KEY`、`XAI_API_KEY`、`OPENAI_API_KEY`、`DEEPSEEK_API_KEY`、`LITELLM_API_KEY`、`OPENAI_BASE_URL`、`DEEPSEEK_BASE_URL`、`LITELLM_BASE_URL`、`TAVILY_API_KEY`、`EMBEDDING_MODEL`。別的鍵回 422，什麼都不寫；其他設定直接改設定檔。
+  - 換了 OpenAI、LiteLLM 或 DeepSeek 的網址，又沒有同時給那一家的新金鑰：整筆拒絕，409 `SECRET_REENTRY_REQUIRED`（1314），`detail.names` 用逗號列出所有要重填的金鑰，`.env` 不變。只差大小寫、結尾斜線、預設埠不算換。原本就沒有金鑰的那一家可以直接換。填的網址重開後不會生效時（見下一點）也回同一個錯誤，不看有沒有金鑰。
+  - 給了新金鑰仍會被拒的兩種情況：同一把金鑰或同一個網址在 `.env` 裡寫了兩行（後面那行才算數，或大小寫不同），要打開檔案刪掉舊的那行；沒設 `TOUKA_ENV_FILE`，而啟動時系統環境變數裡就有這個金鑰或網址的名稱（空的也算），或先讀到的另一個 `.env`（例如專案根目錄那一個）裡有它的值，要直接改那一處。
+  - `key_probe` 的值：`valid`、`invalid:<代碼>`、`cleared`，新增 `pending_restart`（已存檔；設定檔裡這一家的網址和執行中的不同，新金鑰等重建容器才用，沒有拿去試；LiteLLM 也會有）與 `unverified`（OpenAI 設了中轉站，查不到模型清單，沒辦法確認金鑰）。清空金鑰一律立刻生效。
 
 ## 📦 部署主權 (Deployment Sovereignty) ⭐
 全系統 Docker 鏡像遵循「等價性守衛」原則。

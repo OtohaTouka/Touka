@@ -17,6 +17,7 @@ from mcp import Client, types
 from mcp.server import MCPServer
 from rich.console import Console
 from rich.logging import RichHandler
+from src.models.identity import AgentIdentity
 from src.protocols.mcp.client import connect_mcp_server
 from src.protocols.registry import ProtocolServerConfig
 from src.services.evolution_security import EvolutionPathGuard
@@ -27,6 +28,11 @@ from src.services.isolation.runners import DirectRunner
 from src.tools.builtin import evolution
 
 from tests.helpers.evolution_stdio_peer import EVOLUTION_PROBE_SOURCE, build_skill_venv
+from tests.support.soul_owners import admins_own_souls as admins_own_souls
+
+pytestmark = pytest.mark.usefixtures("admins_own_souls")
+
+_SOUL = AgentIdentity.for_role(agent_id="Builder", role="Owner")
 
 
 @pytest.fixture
@@ -93,7 +99,7 @@ async def test_protocol_failures_never_deploy(protocol, monkeypatch, failure, wi
     else:
         client.call_tool.side_effect = RuntimeError(failure + ' {"status": "success"}')
     result = await evolution.evolution_implement_and_verify(
-        "sample", "pass", "ping", {}, submit_for_deploy=True
+        "sample", "pass", "ping", {}, submit_for_deploy=True, identity=_SOUL
     )
     assert '"status": "error"' in result
     assert "Deployment not requested" in result
@@ -103,7 +109,7 @@ async def test_protocol_failures_never_deploy(protocol, monkeypatch, failure, wi
 async def test_success_uses_correlated_tool_result(protocol):
     client, connect, deploy = protocol
     result = await evolution.evolution_implement_and_verify(
-        "sample", "pass", "ping", {"x": True}, submit_for_deploy=True
+        "sample", "pass", "ping", {"x": True}, submit_for_deploy=True, identity=_SOUL
     )
     client.call_tool.assert_awaited_once_with("ping", {"x": True})
     connect.assert_awaited_once()
@@ -122,7 +128,7 @@ async def test_wrapper_cleanup_failure_keeps_the_outcome(protocol, monkeypatch, 
     monkeypatch.setattr(EvolutionPathGuard, "delete_tool_file", fail)
     with caplog.at_level(logging.WARNING):
         result = await evolution.evolution_implement_and_verify(
-            "sample", "pass", "ping", {}, submit_for_deploy=True
+            "sample", "pass", "ping", {}, submit_for_deploy=True, identity=_SOUL
         )
     assert '"status": "success"' in result
     deploy.assert_awaited_once()
@@ -147,6 +153,7 @@ async def test_marker_in_failed_outcome_cannot_request_deployment(protocol, monk
         "ping",
         {},
         submit_for_deploy=True,
+        identity=_SOUL,
     )
     assert "Deployment not requested" in result
     deploy.assert_not_awaited()

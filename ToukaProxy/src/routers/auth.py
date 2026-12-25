@@ -28,28 +28,49 @@ from starlette.background import BackgroundTask
 from src.config import (
     AUTH_RATE_LIMIT_MAX,
     AUTH_RATE_LIMIT_WINDOW_SEC,
+    CLOUD_MODE,
     SECURE_COOKIES,
 )
 from src.core.exceptions import ErrorCode, ToukaException
 from src.core.security import AuthSecretManager
 from src.models.user import LogoutResult, User, UserCreate, UserOut  # noqa: TC001
-from src.services.auth_service import AuthService, access_token_is_stale, access_token_principal
+from src.services.auth_service import (
+    AuthService,
+    access_token_is_stale,
+    access_token_principal,
+    refresh_token_place,
+)
 from src.services.avatar_service import delete_avatar, save_avatar
 from src.services.gdpr_export_service import create_encrypted_export
 from src.services.isolation.project_binding import clear_owned_projects
+from src.services.password_work import (  # noqa: TC001
+    SignInCard,
+    confirm_password,
+    count_password_attempt,
+    run_password_retry,
+    run_password_work,
+)
 from src.services.resource_manager import resource_manager
 from src.services.user_service import UserService
+from src.utils.client_source import client_source
 from src.utils.csrf_guard import verify_origin
-from src.utils.rate_limiter import RateLimiter
+from src.utils.rate_limiter import RateLimiter, take
 from src.utils.time_utils import get_current_epoch
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth", tags=["auth"])
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login")
 
-# H2 fix: shared rate limiter instance for login endpoint (IP-based sliding window)
+# 登入算兩格（ADR-0380）：同一個來源試同一個信箱（打對只清這格）、
+# 同一個來源全部加起來（成功也算、不清）
+LOGIN_SOURCE_FACTOR = 5
+REFRESH_PLACE_FACTOR = 10  # 續期照登入的那一處算，不照來源
 login_rate_limiter = RateLimiter(
     max_attempts=AUTH_RATE_LIMIT_MAX,
+    window_sec=AUTH_RATE_LIMIT_WINDOW_SEC,
+)
+login_source_limiter = RateLimiter(
+    max_attempts=AUTH_RATE_LIMIT_MAX * LOGIN_SOURCE_FACTOR,
     window_sec=AUTH_RATE_LIMIT_WINDOW_SEC,
 )
 
@@ -59,9 +80,19 @@ register_rate_limiter = RateLimiter(
     window_sec=AUTH_RATE_LIMIT_WINDOW_SEC,
 )
 refresh_rate_limiter = RateLimiter(
-    max_attempts=AUTH_RATE_LIMIT_MAX * 3,
+    max_attempts=AUTH_RATE_LIMIT_MAX * REFRESH_PLACE_FACTOR,
     window_sec=AUTH_RATE_LIMIT_WINDOW_SEC,
 )
+
+
+def _source(request: Request) -> str:
+    """登入與註冊計次用的來源（規則在 ``client_source``）。"""
+    return client_source(
+        request.client.host if request.client else None,
+        request.headers.get("X-Real-IP"),
+        ",".join(request.headers.getlist("X-Forwarded-For")),
+        cloud_mode=CLOUD_MODE,
+    )
 
 
 def get_auth_service() -> AuthService:
@@ -150,13 +181,11 @@ async def register(
     auth_service: AuthService = Depends(get_auth_service),  # noqa: B008
 ) -> UserOut:
     """註冊新使用者。"""
-    client_ip = request.client.host if request.client else "unknown"
-    now = get_current_epoch()
-    if not register_rate_limiter.is_allowed(client_ip, now):
+    if not take(get_current_epoch(), (register_rate_limiter, _source(request))):
         raise ToukaException(ErrorCode.AUTH_RATE_LIMITED)
-    register_rate_limiter.record(client_ip, now)
 
-    return auth_service.create_user(
+    return await run_password_work(
+        auth_service.create_user,
         email=user_data.email,
         password=user_data.password,
         role="normal",
@@ -172,30 +201,24 @@ async def login(
 ) -> dict:
     """使用者登入：核發 Access Token 並在 Cookie 設定 Refresh Token.
 
-    H2 fix: enforces IP-based sliding-window rate limiting.
+    H2、ADR-0380：先記次數、再驗密碼（驗證在執行緒裡，驗完才記的話，同時送很多個就全部過得了檢查）。
     H1 fix: sets Cookie secure flag from SECURE_COOKIES config.
     ADR-0337：先查來源（其他埠的網頁不能換掉這個瀏覽器的續期卡，也不用掉次數）。
     """
     verify_origin(request)
-    client_ip = request.client.host if request.client else "unknown"
-    now = get_current_epoch()
-
-    # H2: check rate limit before attempting authentication
-    if not login_rate_limiter.is_allowed(client_ip, now):
+    source = _source(request)
+    account = f"{source}|{req.email}"
+    if not take(get_current_epoch(), (login_rate_limiter, account), (login_source_limiter, source)):
         raise ToukaException(ErrorCode.AUTH_RATE_LIMITED)
 
-    try:
-        # 同一個瀏覽器重新登入：換掉它原本那張續期卡，不另外多一處（ADR-0334）
-        tokens = auth_service.authenticate_user(
-            req.email, req.password, replaces_refresh_token=request.cookies.get("refresh_token")
-        )
-    except ToukaException:
-        # Record failed attempt only on authentication failure
-        login_rate_limiter.record(client_ip, get_current_epoch())
-        raise
-
-    # Successful login: reset counter for this IP
-    login_rate_limiter.reset(client_ip)
+    # 同一個瀏覽器重新登入：換掉它原本那張續期卡，不另外多一處（ADR-0334）
+    tokens = await run_password_work(
+        auth_service.authenticate_user,
+        req.email,
+        req.password,
+        replaces_refresh_token=request.cookies.get("refresh_token"),
+    )
+    login_rate_limiter.reset(account)
 
     # H1: use helper that reads SECURE_COOKIES config
     _set_refresh_cookie(response, tokens["refresh_token"])
@@ -217,17 +240,15 @@ async def refresh(
 
     H6 fix: also rotates the refresh token (issues a new one in the cookie).
     ADR-0337：先查來源、再算次數與讀 cookie——同一台電腦其他埠的網頁會帶著這個瀏覽器的 cookie，
-    不擋的話能讀到登入卡、換掉續期卡，或用掉你的續期次數（和你共用 127.0.0.1）。
+    不擋的話能讀到登入卡、換掉續期卡，或用掉你的續期次數。
+    ADR-0380：次數照登入的那一處算；沒帶卡或卡無效的本來就換不到，不計次。
     """
     verify_origin(request)
-    client_ip = request.client.host if request.client else "unknown"
-    now = get_current_epoch()
-    if not refresh_rate_limiter.is_allowed(client_ip, now):
-        raise ToukaException(ErrorCode.AUTH_RATE_LIMITED)
-    refresh_rate_limiter.record(client_ip, now)
-
     if not refresh_token:
         raise ToukaException(ErrorCode.AUTH_INVALID_TOKEN, detail_override="Missing refresh token")
+    place = refresh_token_place(refresh_token)
+    if place and not take(get_current_epoch(), (refresh_rate_limiter, place)):
+        raise ToukaException(ErrorCode.AUTH_RATE_LIMITED)
 
     # H6: refresh_access_token now returns both tokens (rotation)
     new_tokens = auth_service.refresh_access_token(refresh_token)
@@ -303,14 +324,17 @@ class ChangePasswordRequest(BaseModel):
 async def change_password(
     req: ChangePasswordRequest,
     current_user: User = Depends(get_current_user),  # noqa: B008
+    card: SignInCard = None,
 ) -> dict:
     """Change the authenticated user's OWN password (DA25).
 
     Requires the current password (a stolen access token alone cannot rotate it); clears
     any temp-password flag and revokes existing refresh tokens, so the user must re-login.
     """
-    UserService().change_own_password(
-        current_user.id, req.current_password, req.new_password
+    count_password_attempt(card, current_user.id)  # 改成功後這一處的卡就作廢，不用清次數
+    change = UserService().change_own_password
+    await run_password_retry(
+        change, current_user.id, req.current_password, req.new_password, card=card
     )
     return {"status": "success", "message": "Password changed. Please log in again."}
 
@@ -391,6 +415,7 @@ async def clear_my_data(
     http_request: Request,
     current_user: User = Depends(get_current_user),  # noqa: B008
     auth_service: AuthService = Depends(get_auth_service),  # noqa: B008
+    card: SignInCard = None,
 ) -> dict:
     """ADR-0107: clear the caller's OWN personal data.
 
@@ -406,8 +431,7 @@ async def clear_my_data(
     No full-system backup (deliberately light per the data scope).
     """
     verify_origin(http_request)
-    if not auth_service.verify_password(req.current_password, current_user.hashed_password):
-        raise ToukaException(ErrorCode.AUTH_REAUTH_FAILED)
+    await confirm_password(card, current_user, req.current_password, auth_service=auth_service)
 
     # 1) Owned-project settings: delete rows + un-link sessions; keep physical folders.
     cleared_projects = await clear_owned_projects(current_user.id)
@@ -454,6 +478,7 @@ async def export_my_data(
     http_request: Request,
     current_user: User = Depends(get_current_user),  # noqa: B008
     auth_service: AuthService = Depends(get_auth_service),  # noqa: B008
+    card: SignInCard = None,
 ) -> FileResponse:
     """ADR-0110：匯出呼叫者本人的完整個資為 AES-256 加密 ZIP（GDPR 資料可攜權）。
 
@@ -465,8 +490,9 @@ async def export_my_data(
     **純唯讀**——完全不修改任何既有資料（含 agent / soul），符合常駐約束。
     """
     verify_origin(http_request)
-    if not auth_service.verify_password(req.current_password, current_user.hashed_password):
-        raise ToukaException(ErrorCode.AUTH_REAUTH_FAILED)
+    current_user = await confirm_password(
+        card, current_user, req.current_password, auth_service=auth_service
+    )
     enc_path = await create_encrypted_export(current_user, req.passphrase)
     logger.warning("AUDIT: user %s exported personal data (GDPR, encrypted)", current_user.id)
     epoch = int(get_current_epoch())

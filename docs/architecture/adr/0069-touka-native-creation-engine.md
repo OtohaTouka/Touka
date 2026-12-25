@@ -2,7 +2,7 @@
 
 > C2-3 現況補註：創建的 SMOKE／EVAL 已接 runner、共用一次 grant；來源由呼叫程式決定，HTTP 在 none 不試跑，YOLO 依創建工具的全域／本機層級執行。 詳見 ADR-0275。
 
-> 🔧 **[ADR-0377](0377-soul-is-not-an-administrator.md) 修訂（2026-12-24）**：`/v1/creation/*` 路由改成只有管理員能用；對話裡的建立工具照舊給靈魂。
+> 🔧 **[ADR-0377](0377-soul-is-not-an-administrator.md) 修訂（2026-12-24）**：`/v1/creation/*` 路由改成只有管理員能用。（2026-12-25）對話裡的建立工具只剩主人全是管理員的靈魂能用。
 
 ## 狀態
 

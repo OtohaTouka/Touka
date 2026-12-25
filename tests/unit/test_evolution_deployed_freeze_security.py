@@ -25,6 +25,9 @@ from src.utils.mcp_origin import ALL_SKILLS_DEPLOYED, DeployedSkills
 
 from tests.support.isolation import match_state_root
 from tests.support.links import make_dir_link
+from tests.support.soul_owners import admins_own_souls as admins_own_souls
+
+pytestmark = pytest.mark.usefixtures("admins_own_souls")
 
 
 @pytest.fixture
@@ -296,6 +299,7 @@ async def test_combined_internal_deploy_reuses_lock(workspace, monkeypatch):
     monkeypatch.setattr(evolution, "McpIsolationStore", store)
     result = await evolution.evolution_implement_and_verify(
         "sample", "pass", "ping", {}, submit_for_deploy=True, _interactive=True,
+        identity=AgentIdentity.for_role(agent_id="Builder", role="Owner"),
     )
     assert "Evolution Success" in result
     assert json.loads(workspace[1].read_text())["mcpServers"]["sample"]["enabled"]

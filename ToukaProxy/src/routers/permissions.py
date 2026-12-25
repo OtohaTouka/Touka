@@ -39,7 +39,7 @@ async def get_permissions(
 
     except Exception as e:
         logger.exception("Error in get_permissions")
-        raise ToukaException(ErrorCode.SYSTEM_ERROR, error_output=str(e)) from e
+        raise ToukaException(ErrorCode.SYSTEM_ERROR) from e
     else:
         return config
 

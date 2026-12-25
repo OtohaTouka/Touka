@@ -181,6 +181,23 @@ def test_a_touka_entry_turned_into_another_provider_follows_the_general_rule(
     assert status == 409 or reply.json()["keys_missing"] == [sent["name"]]
 
 
+@pytest.mark.parametrize("old", [{}, {"provider": "custom"}], ids=["no-provider", "custom"])
+def test_an_old_entry_only_called_proxy_keeps_its_address_and_key(
+    path: Path, client: TestClient, old: dict[str, str]
+) -> None:
+    """舊資料只有 id 是 proxy；讀回來的供應商是預設值，原樣送回不算改供應商."""
+    touka = conn("proxy", KEY, url="http://localhost:8000")
+    del touka["provider"]
+    seed(path, touka | old)
+    (seen,) = client.get("/ui/connections").json()
+    assert (seen["provider"], seen["apiKey"]) == ("custom", MASK)
+
+    reply = client.post("/ui/connections", json=[seen | {"url": "http://192.168.1.5:8000"}])
+
+    assert (reply.status_code, reply.json().get("keys_missing")) == (200, []), reply.text
+    assert saved(path) == {"proxy": touka | {"provider": "custom"}}
+
+
 def test_calling_an_entry_proxy_does_not_carry_its_key(path: Path, client: TestClient) -> None:
     """看的是存著的那一筆是不是 Proxy，不是送來的說法."""
     seed(path, conn("a", KEY))
@@ -241,13 +258,18 @@ def test_moving_a_connection_that_never_had_a_key_says_nothing(
     assert not reply.json().get("keys_missing")
 
 
-def test_clearing_the_key_at_the_same_address_says_nothing(
-    path: Path, client: TestClient
+@pytest.mark.parametrize("empty", ["", None, "  "], ids=["empty", "null", "blank"])
+@pytest.mark.parametrize("provider", ["custom", "proxy"])
+def test_clearing_the_key_at_the_same_address_is_saved_and_named_once(
+    path: Path, client: TestClient, provider: str, empty: str | None
 ) -> None:
-    seed(path, conn("a", KEY))
+    """開著的舊頁面會把別處後來填的金鑰清掉：照存，但說出是哪一條；之後不再提."""
+    seed(path, conn("a", KEY, provider=provider))
+    sent = conn("a", empty, provider=provider)
 
-    reply = client.post("/ui/connections", json=[conn("a", "")])
+    replies = [client.post("/ui/connections", json=[sent]) for _ in range(2)]
 
-    assert reply.status_code == 200, reply.text
-    assert not reply.json().get("keys_missing")
-    assert saved(path)["a"]["apiKey"] == ""
+    assert [(r.status_code, r.json().get("keys_missing")) for r in replies] == [
+        (200, ["Relay a"]), (200, []),
+    ]
+    assert not saved(path)["a"]["apiKey"]

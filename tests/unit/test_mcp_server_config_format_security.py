@@ -29,6 +29,7 @@ from src.tools.builtin import system as system_tools
 from src.utils import config_utils
 from src.utils.skill_mcp_wiring import migrate_stale_server_keys
 
+from tests.support.soul_owners import admins_own_souls as admins_own_souls
 from tests.support.zone_roots import point_zone_roots
 
 if TYPE_CHECKING:
@@ -212,6 +213,7 @@ def _config_utils_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     (tmp_path / "skill_market.json").write_text(json.dumps(_MARKET), encoding="utf-8")
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 @pytest.mark.parametrize(
     ("prepare", "name"),
     [(prepare_skill_install, "weather"), (prepare_evolution_deploy, "calc")],
@@ -327,6 +329,7 @@ def test_snapshot_import_keeps_the_format_and_write_order(
     assert set(assert_legacy_format(tmp_path / SERVER_CONFIG)) == expected
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 async def test_records_follow_the_config_dir_even_when_config_utils_is_mocked(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

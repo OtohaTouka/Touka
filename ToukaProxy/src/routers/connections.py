@@ -155,7 +155,7 @@ def _with_stored_keys(connections: list[ConnectionItem]) -> tuple[list[dict[str,
                 item["apiKey"] = old.get("apiKey")
                 if changed:
                     moved.append(c.name or c.id)
-        if not item["apiKey"] and (masked or changed):
+        if not item["apiKey"] and (masked or old.get("apiKey")):  # 也可能是舊頁面清掉的
             missing.append(c.name or c.id)
         resolved.append(item)
     if moved:
@@ -225,7 +225,7 @@ async def save_connections(
             raise
         except Exception as exc:
             logger.exception("Failed to save connections.json")
-            raise ToukaException(ErrorCode.SYSTEM_ERROR, error_output=str(exc)) from exc
+            raise ToukaException(ErrorCode.SYSTEM_ERROR) from exc
     notify_config_change("connections")
     return ConnectionsSaved(keys_missing=missing)
 

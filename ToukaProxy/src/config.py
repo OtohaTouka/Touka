@@ -5,6 +5,7 @@ import logging
 import os
 import re
 import secrets
+import sys
 import tempfile
 import threading
 from collections.abc import Collection, Mapping, MutableMapping
@@ -191,7 +192,8 @@ class Settings(BaseSettings):
     # H1 fix: defaults True (production-safe); override to False for local HTTP dev
     SECURE_COOKIES: bool = True
     # H2 fix: rate limiting for auth endpoints (sliding window)
-    AUTH_RATE_LIMIT_MAX: int = 10  # max failed attempts per window
+    # 每個來源對每個信箱（ADR-0380）；同一個來源的總量是 5 倍，每一處登入的續期是 10 倍
+    AUTH_RATE_LIMIT_MAX: int = 10
     AUTH_RATE_LIMIT_WINDOW_SEC: int = 900  # 15-minute window
     # Grace window for concurrent multi-tab refresh token rotation (Race Condition fix)
     AUTH_REFRESH_GRACE_PERIOD_SEC: int = 30
@@ -303,8 +305,9 @@ PUBLIC_SECRET_VALUES: dict[str, frozenset[str]] = {
 }
 # 整段是註解（``鍵=   # 說明``）；``#abc`` 是一般的值。``utils/env_line`` 寫入前也用這個判斷
 ENV_NOTE = re.compile(r"\s*#+(?:[^!-~]|\Z)")
-_LINE_START = re.compile(r"\s*(?:export\s+)?([^\s=:]*)\s*(:?)")  # .env 一行的鍵名與後面的冒號
-_REFERENCE = re.compile(r"\$\{([^}:]*)(?::-[^}]*)?\}")  # 同 python-dotenv
+ENV_LINE_START = re.compile(r"\s*(?:export\s+)?([^\s=:]*)\s*(:?)")  # 一行的鍵名與後面的冒號
+_REFERENCE = re.compile(r"\$\{([^}:]*)(?::-([^}]*))?\}")  # 名稱、備用值；同 python-dotenv
+_WHOLE_REFERENCE = re.compile(r"\$(?:\w+|\{.*\})", re.DOTALL)  # 整個值都是變數
 
 
 def is_public_secret(key: str, value: str) -> bool:
@@ -312,7 +315,8 @@ def is_public_secret(key: str, value: str) -> bool:
     return value.strip() in PUBLIC_SECRET_VALUES.get(key, frozenset())
 
 
-def _is_blank(value: str) -> bool:
+def is_blank_env(value: str) -> bool:
+    """``.env`` 的這個值等於沒寫：空白，或整段是註解。"""
     return not value.strip() or ENV_NOTE.match(value) is not None
 
 
@@ -320,7 +324,7 @@ def _is_usable(key: str, value: str) -> bool:
     """空白、只有註解、公開過的、含 NUL（寫到一半斷電）或 ``$`` 的，都當成 .env 沒有這個值."""
     # $ 多半是參照主機變數：只有 compose 展開得了，字面誰都猜得到。網址不是秘密，照舊
     unsafe = "\0" if key in PROVIDER_KEY_URLS.values() else "\0$"
-    return not (_is_blank(value) or set(unsafe) & set(value) or is_public_secret(key, value))
+    return not (is_blank_env(value) or set(unsafe) & set(value) or is_public_secret(key, value))
 
 
 # 廠商金鑰 → 它的網址設定。registry 匯入本模組，不能反過來取；測試比對兩邊一致。
@@ -343,10 +347,10 @@ def _env_file_updates(
 ) -> dict[str, str]:
     """算出要寫回環境的鍵，不動環境；``file_wins`` 時廠商金鑰和網址一定來自同一處（ADR-0151）."""
     container = {
-        k.upper(): "" if _is_blank(v) else v.strip()
+        k.upper(): "" if is_blank_env(v) else v.strip()
         for k, v in environ.items() if not file_wins or k in startup_keys
     }
-    empty = {k for k, v in environ.items() if _is_blank(v) and not container.get(k)}
+    empty = {k for k, v in environ.items() if is_blank_env(v) and not container.get(k)}
     updates = {k: v for k, v in stored.items() if k in empty}
     if file_wins:
         updates |= {k: stored[k] for k in ENV_FILE_WINS if k in stored}
@@ -355,6 +359,9 @@ def _env_file_updates(
         env_key, env_url = container.get(key, ""), container.get(url, "")
         file_url = stored.get(url, default)
         same_url = not env_url or env_url.rstrip("/") == file_url.rstrip("/")
+        # 空的等於沒寫：不明寫的話 Settings 讀到空字串，變成哪裡都不是。寫成變數的不算沒寫
+        if not env_url and url not in stored:
+            updates[url] = default
         if not file_wins:
             if key in updates and not same_url:
                 updates[key] = env_key
@@ -371,22 +378,30 @@ def _env_file_updates(
 def _use_env_file() -> None:
     """只重開、沒重建容器時，環境還是建立當時的值：用 .env 補空值，並套用以 .env 為準的設定."""
     path = resolve_env_file_path()
-    if not (is_bootstrap_enabled() and path.is_file()):
+    if not is_bootstrap_enabled():
         return
-    env = {k: v for k, v in os.environ.items() if k in STARTUP_ENV_KEYS and not _is_blank(v)}
+    text = path.read_text("utf-8-sig") if path.is_file() else ""  # 沒有檔也要補空白的網址
+    env = {k: v for k, v in os.environ.items() if k in STARTUP_ENV_KEYS and not is_blank_env(v)}
     given, raw = set(env), {}
     # 一行一行看，最後一行為準（同 Settings）。網址不知道是哪裡就留 ``${名稱}``：補成備用值或
     # 官方網址，會把閘道的金鑰送過去
-    for line in parse_stream(io.StringIO(path.read_text("utf-8-sig"))):
-        name, colon = _LINE_START.findall(line.original.string)[0]
+    for line in parse_stream(io.StringIO(text)):
+        name, colon = ENV_LINE_START.findall(line.original.string)[0]
         # 只有鍵名、``鍵: 值``（這兩種只有 compose 懂）、含 NUL（寫到一半斷電）：不知道值
         known = not colon and line.value is not None and "\0" not in line.value
         k = (known and line.key) or name
         k = k.upper() if k.upper() in _PAIR_NAMES else k
         raw[k] = v = line.value if known else f"${{{k}}}"
-        known = known and not any(_is_blank(env.get(n, "")) for n in _REFERENCE.findall(v))
+        known = known and not any(is_blank_env(env.get(n, "")) for n, _ in _REFERENCE.findall(v))
         env[k] = _REFERENCE.sub(lambda m: env[m[1]], v) if known else ""
     stored = {k: env[k] or v for k, v in raw.items() if _is_usable(k, v)}
+    urls = set(PROVIDER_KEY_URLS.values())
+    urls -= {k.upper() for k, v in os.environ.items() if not is_blank_env(v)}
+    # 記憶套件先讀的那個 .env 有寫網址、環境裡卻是空的：變數沒有值，也不能補成官方網址
+    for file in getattr(sys.modules.get("memory_server.config_utils"), "FIRST_ENV_FILES", ()):
+        first = dotenv_values(file, interpolate=False, encoding="utf-8-sig")
+        written = {k.upper() for k, v in first.items() if not is_blank_env(v or "")}
+        stored = {u: f"${{{u}}}" for u in urls & written} | stored
     updates = _env_file_updates(
         os.environ, STARTUP_ENV_KEYS, stored, file_wins=bool(os.environ.get("TOUKA_ENV_FILE"))
     )
@@ -396,7 +411,11 @@ def _use_env_file() -> None:
     variables = {k for k, v in raw.items() if "$" in v}
     kept = (updates.keys() - from_file) & ((stored.keys() - variables) | (variables - given))
     kept |= {k for k in from_file if "$" in updates[k]}
-    os.environ.update(updates)
+    os.environ.update({k: updates[k] for k in from_file})
+    # 寫成變數的在補預設網址之前展開：之後才展開，跟著別家網址的這一家，金鑰會送去別家的官方網址
+    own = {k.upper(): v for k, v in dotenv_values(stream=io.StringIO(text)).items()}
+    followed = {u: own.get(u) or "" for u in urls if "$" in stored.get(u, "")}
+    os.environ.update(followed | updates)
     if replaced:
         logger.warning(".env 和容器環境不同，已改用 .env 的：%s", ", ".join(replaced))
     if kept:
@@ -483,7 +502,7 @@ GROK_DEFAULT_URL = "https://api.x.ai/v1/chat/completions"
 # anthropic SDK 沒拿到 base_url 時改連 ANTHROPIC_BASE_URL、金鑰一起送；每個建構點都顯式傳本值。
 ANTHROPIC_API_BASE_URL = "https://api.anthropic.com"
 # 官方 OpenAI Responses 的目的地（ADR-0248 D4／附註 37）：比照上一行刻意用固定常數；
-# OPENAI_BASE_URL 是 Settings 欄位，會被同名環境變數覆寫，Responses 路由不經它。
+# OPENAI_BASE_URL 是 Settings 欄位，會被同名環境變數覆寫；Responses 路由只用它判斷是不是官方。
 OPENAI_RESPONSES_BASE_URL = "https://api.openai.com/v1"
 # anthropic SDK 1.11 會讀、且能改寫請求目的地／憑證／標頭／日誌的環境變數（ADR-0247）：
 # Touka 實際建的一般 client（AsyncAnthropic）會讀的全部，另加各平台 base URL（縱深防禦）。
@@ -764,14 +783,41 @@ def read_persisted_secret_values(keys: tuple[str, ...]) -> dict[str, str]:
     }
 
 
+def _unfilled_reference(key: str, current: str) -> bool:
+    """``.env`` 整個值是變數、這裡又沒有它的值：``current`` 是字面或備用值，誰都猜得到."""
+    if key in STARTUP_ENV_KEYS or not is_bootstrap_enabled():
+        return False
+    try:
+        text = resolve_env_file_path().read_text("utf-8-sig")
+    except (OSError, UnicodeDecodeError):
+        return False
+    # 鍵名不分大小寫（同 Settings）：Windows 上小寫的那行會先占住，後面寫回的隨機值用不到
+    lines = [
+        ((line.value or "").strip(), line.original.string.partition("=")[2].lstrip())
+        for line in parse_stream(io.StringIO(text)) if (line.key or "").upper() == key
+    ]
+    references = [line for line in lines if _WHOLE_REFERENCE.fullmatch(line[0])]
+    if not references or (lines[-1] not in references and lines[-1][0] == current.strip()):
+        return False
+    raw, written = references[-1]
+    if current.strip() == raw:  # 沒展開；單引號、沒有大括號的是使用者自己選的值
+        return raw[1] == "{" or not written.startswith("'")
+    # 用的就是備用值，才算這裡沒有那個變數；其他值是使用者的（例如開著時才把那行改成變數）
+    fallback = _REFERENCE.sub(lambda m: m[2] or "", raw).strip()
+    given = {os.environ.get(name, "").strip() for name, _ in _REFERENCE.findall(raw)}
+    return current.strip() == fallback and fallback not in given - {""}
+
+
 def usable_secret(key: str, current: str) -> str:
     """公開值一律不採用；回傳可用的值，空字串＝交給呼叫端「產生並寫回」.
 
     ``.env`` 已存非公開值時沿用它並同步到執行中的程序、不寫檔：容器只重啟、沒重建時程序環境
     仍是公開值或空的，不能每次重啟都換一個值。log 只寫鍵名、不寫值。
+    寫成變數卻沒有值的也猜得到，一樣不採用（ADR-0151）。
     """
-    public = is_public_secret(key, current) or ENV_NOTE.match(current)
-    if not public and (current.strip() or not is_bootstrap_enabled()):
+    known = is_public_secret(key, current) or ENV_NOTE.match(current)
+    known = known or _unfilled_reference(key, current)
+    if not known and (current.strip() or not is_bootstrap_enabled()):
         return current
     try:
         values = dotenv_values(resolve_env_file_path(), interpolate=False, encoding="utf-8-sig")
@@ -782,8 +828,8 @@ def usable_secret(key: str, current: str) -> str:
         apply_runtime_env({key: stored})
         logger.warning("%s 在執行環境裡沒有能用的值，改用 .env 已存的值。", key)
         return stored
-    if public:
-        logger.warning("%s 是公開過的值或只有註解，不採用。", key)
+    if known:
+        logger.warning("%s 是公開過的值、只有註解，或寫成變數卻沒有值：不採用。", key)
     return ""
 
 

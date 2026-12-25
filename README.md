@@ -78,7 +78,7 @@ Touka 歷經多輪系統性安全審計與深度對抗式複審（涵蓋身分�
 - **JWT 認證**：所有 API 端點強制驗證（Guard #24 端點認證守衛掃描執法）
 - **本機動態握手（LDH）**：只在系統還沒被認領（首次安裝前）時，對完全沒帶憑證的本機請求核發通行證，讓首次設定能建立認證；認領後一律要登入。雲端部署可啟用 `CLOUD_MODE=true` 關閉 LDH
 - **Refresh Token jti 輪換**：重用舊 token 立即撤銷全部 session
-- **速率限制**：登入 / 註冊 / 刷新 token 均有 IP 滑動視窗防護
+- **次數限制**：登入、註冊、續期與再打一次密碼都有次數上限（怎麼算與限制見 [SECURITY.md](SECURITY.md)）
 - **非 root Docker 容器**：三個服務均以 `appuser` 身分執行
 - **Security Header 中間件**：nosniff / X-Frame-Options / Referrer-Policy
 - **請求體大小限制**：預設 10MB，防記憶體耗盡攻擊

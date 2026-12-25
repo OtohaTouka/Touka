@@ -4018,7 +4018,7 @@ export interface paths {
          * Login
          * @description 使用者登入：核發 Access Token 並在 Cookie 設定 Refresh Token.
          *
-         *     H2 fix: enforces IP-based sliding-window rate limiting.
+         *     H2、ADR-0380：先記次數、再驗密碼（驗證在執行緒裡，驗完才記的話，同時送很多個就全部過得了檢查）。
          *     H1 fix: sets Cookie secure flag from SECURE_COOKIES config.
          *     ADR-0337：先查來源（其他埠的網頁不能換掉這個瀏覽器的續期卡，也不用掉次數）。
          */
@@ -4044,7 +4044,8 @@ export interface paths {
          *
          *     H6 fix: also rotates the refresh token (issues a new one in the cookie).
          *     ADR-0337：先查來源、再算次數與讀 cookie——同一台電腦其他埠的網頁會帶著這個瀏覽器的 cookie，
-         *     不擋的話能讀到登入卡、換掉續期卡，或用掉你的續期次數（和你共用 127.0.0.1）。
+         *     不擋的話能讀到登入卡、換掉續期卡，或用掉你的續期次數。
+         *     ADR-0380：次數照登入的那一處算；沒帶卡或卡無效的本來就換不到，不計次。
          */
         post: operations["refresh_v1_auth_refresh_post"];
         delete?: never;
@@ -4268,7 +4269,7 @@ export interface paths {
          * Login
          * @description 使用者登入：核發 Access Token 並在 Cookie 設定 Refresh Token.
          *
-         *     H2 fix: enforces IP-based sliding-window rate limiting.
+         *     H2、ADR-0380：先記次數、再驗密碼（驗證在執行緒裡，驗完才記的話，同時送很多個就全部過得了檢查）。
          *     H1 fix: sets Cookie secure flag from SECURE_COOKIES config.
          *     ADR-0337：先查來源（其他埠的網頁不能換掉這個瀏覽器的續期卡，也不用掉次數）。
          */
@@ -4294,7 +4295,8 @@ export interface paths {
          *
          *     H6 fix: also rotates the refresh token (issues a new one in the cookie).
          *     ADR-0337：先查來源、再算次數與讀 cookie——同一台電腦其他埠的網頁會帶著這個瀏覽器的 cookie，
-         *     不擋的話能讀到登入卡、換掉續期卡，或用掉你的續期次數（和你共用 127.0.0.1）。
+         *     不擋的話能讀到登入卡、換掉續期卡，或用掉你的續期次數。
+         *     ADR-0380：次數照登入的那一處算；沒帶卡或卡無效的本來就換不到，不計次。
          */
         post: operations["refresh_auth_refresh_post"];
         delete?: never;
@@ -4933,8 +4935,8 @@ export interface paths {
          *     寫入會換掉設定檔裡的嵌入模型時，先在記憶工作者上用和精靈一樣的規則評估（ADR-0315）：要確認
          *     的整筆拒絕、什麼都不寫。評估在拿鎖之前（持鎖不能等，ADR-0288）；鎖內重讀，出現沒評估過的
          *     換法也拒絕。沒改到模型的寫入（例如只存金鑰）不看記憶。
-         *     .env 也存認證金鑰（寫新值或寫空字串都會讓重啟後換金鑰）：有人打開了本人驗證，執行者自己也要
-         *     打開（ADR-0352）。
+         *     換廠商網址要同時給那一家的新金鑰，不然整筆拒絕；新金鑰等網址生效（重開）才開始用（ADR-0151）。
+         *     有人打開了本人驗證，執行者自己也要打開（ADR-0352）。
          */
         post: operations["update_env_v1_config_env_post"];
         delete?: never;
@@ -4963,8 +4965,8 @@ export interface paths {
          *     寫入會換掉設定檔裡的嵌入模型時，先在記憶工作者上用和精靈一樣的規則評估（ADR-0315）：要確認
          *     的整筆拒絕、什麼都不寫。評估在拿鎖之前（持鎖不能等，ADR-0288）；鎖內重讀，出現沒評估過的
          *     換法也拒絕。沒改到模型的寫入（例如只存金鑰）不看記憶。
-         *     .env 也存認證金鑰（寫新值或寫空字串都會讓重啟後換金鑰）：有人打開了本人驗證，執行者自己也要
-         *     打開（ADR-0352）。
+         *     換廠商網址要同時給那一家的新金鑰，不然整筆拒絕；新金鑰等網址生效（重開）才開始用（ADR-0151）。
+         *     有人打開了本人驗證，執行者自己也要打開（ADR-0352）。
          */
         post: operations["update_env_config_env_post"];
         delete?: never;

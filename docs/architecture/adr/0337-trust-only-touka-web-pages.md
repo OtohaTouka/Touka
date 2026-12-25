@@ -4,6 +4,7 @@
 - 日期：2026-11-30
 - 決策者：維護者（總覽板第 127 項「全部照建議」：ui-origin 一頁計畫第 3.1 版；最後審查加 2 位對抗式複審、合併後直接更新 Docker）
 - 相關：[ADR-0118](0118-setup-wizard-reliability-and-embedding-lifecycle.md)（E#17 放行本機與私網任意埠，本 ADR 收窄，已回指）、[ADR-0336](0336-logout-here-or-everywhere.md)（「代價與限制」記下的問題，已回指）、[ADR-0320](0320-ask-the-local-helper-to-open-a-folder.md)（`require_trusted_origin`，名單來源改成這裡，已回指）、[ADR-0297](0297-proxy-switch-credentials.md)（換後端）、`SECURITY.md`
+- 修訂（2026-12-25，[ADR-0380](0380-sign-in-limits-and-password-work.md)）：決定 4 說的「續期次數和你共用 127.0.0.1」不再成立，次數改照登入的那一處算；先查來源的順序不變，沒帶續期卡的請求回 401、不計次。
 - 影響範圍：`ToukaProxy/src/utils/ui_origin.py`（新，名單）、`utils/ports.py`（新，埠的解析）、`middleware/ui_origin_cors.py`（新，CORS）、`main.py`（換掉舊的 CORS 名單與正規式、啟動記錄）、`utils/csrf_guard.py`（改用同一份名單）、`routers/auth.py`（login、refresh、logout、logout/all 先查來源）、`services/isolation/profiles.py`（改用 `utils/ports.py`）、`docker-compose.yml`、`docker-compose.ghcr.yml`（後端拿到 `CHAT_PORT`）、`ToukaChat/src/lib/framed.ts`、`components/security/FrameGuard.tsx`、`app/layout.tsx`、兩語翻譯、`ToukaChat/public/serve.json`、`ToukaChat/Dockerfile.prod` 與 `app/not-found.tsx`（2026-12-19 修訂）、`tests/e2e/serve_real_backend.py`（`CHAT_PORT`）、`.env.example`
 
 ## 背景

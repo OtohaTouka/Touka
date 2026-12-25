@@ -20,11 +20,13 @@ Red/Green table (before fix → after fix):
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 from src.core.exceptions import ErrorCode, ToukaException
+from src.models.user import User
 from src.services.auth_service import AuthService
 
 # ---------------------------------------------------------------------------
@@ -231,3 +233,45 @@ def test_admin_password_delivery_failure_never_commits_users(
     assert error.code == ErrorCode.PERSISTENCE_ERROR
     assert "private-path-sentinel" not in str(error)
     assert "private-path-sentinel" not in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# 登入寫使用者檔搬進執行緒後，讀和寫會同時發生；換檔的那一瞬間 Windows 不讓讀（ADR-0380）
+# ---------------------------------------------------------------------------
+
+
+def _refuse_reads(monkeypatch, times: int) -> list[float]:
+    """前 ``times`` 次讀檔被拒；回等待的紀錄（不真的等）."""
+    waits: list[float] = []
+    real, left = Path.read_bytes, [times]
+
+    def read_bytes(self: Path) -> bytes:
+        if self.name == "users.json" and left[0]:
+            left[0] -= 1
+            raise PermissionError(13, "being replaced")
+        return real(self)
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    monkeypatch.setattr(time, "sleep", waits.append)
+    return waits
+
+
+@pytest.fixture
+def auth(tmp_path: Path) -> AuthService:
+    service = AuthService(str(tmp_path / "users.json"))
+    service._write_users([User(id="u1", email="u1@example.com", hashed_password="h")])
+    return service
+
+
+def test_a_read_during_a_replace_waits_and_tries_again(auth, monkeypatch) -> None:
+    waits = _refuse_reads(monkeypatch, 2)
+    assert [u.id for u in auth.get_all_users()] == ["u1"]
+    assert len(waits) == 2
+
+
+def test_a_file_that_stays_closed_is_still_an_error(auth, monkeypatch) -> None:
+    waits = _refuse_reads(monkeypatch, 10**6)
+    with pytest.raises(ToukaException) as raised:
+        auth.get_all_users()
+    assert raised.value.code == ErrorCode.PERSISTENCE_ERROR
+    assert 0 < sum(waits) < 1  # 不會把事件迴圈卡很久

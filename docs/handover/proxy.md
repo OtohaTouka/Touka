@@ -6,14 +6,30 @@
 
 ## 現況
 
-- **存好的金鑰只跟著原本的去處走（2026-12-24，ADR-0361、0112、0192、0108 的修訂，大審查第 4 批前半；分支 `claude/fix-stored-keys`，疊在第 3 批上）**：做完，還沒合進 `dev`、還沒更新 Docker。連線、MCP、MCP Hub、設定匯入匯出、下載備份。
+- **登入次數、重打密碼的上限、刪掉的帳號（2026-12-25，ADR-0380，大審查第 5 批，含第 297 項；分支 `claude/fix-login-limits`）**：做完，還沒合進 `dev`、還沒更新 Docker。
+  - 更新 Docker 前：先用拋棄式容器查一次掛進去的資料夾，在一邊換檔、一邊讀的時候會不會看成「檔案不在」（只掛空的暫存資料夾，不碰 `data/`）。Windows 本機查過沒有；容器裡沒查過。看成不在時，所有人會被當成沒登入。
+  - 更新時告訴使用者：自己設過 `AUTH_RATE_LIMIT_MAX` 的人，那個數字的意思變了；用 `CLOUD_MODE` 的人，前面的網頁代理要自己寫兩個標頭（更新日誌的「更新前請看」）。
+  - 新的「再打一次密碼」一律走 `services/password_work.confirm_password`（端點加 `card: SignInCard = None`），並加進 `test_password_retry_limit_security.py` 的動作清單；不要在端點裡直接驗密碼。從驗完到真正動手之間有 `await` 時，要想清楚那段時間別的請求能改什麼。含 bcrypt 的工作走專用的執行緒（登入與註冊 `run_password_work`、重打密碼 `run_password_retry`），次數先記好再進執行緒。
+  - 本人驗證開放之前，先把它的密碼計算搬進 `run_password_retry`（現在功能沒開放時不會算）。
+  - 等維護者決定：管理員新增帳號、替人改密碼、切成靈魂改靈魂，要不要也先打一次自己的密碼（帳號批，建議要；只擋其中一條沒有用）；還原之後要不要讓每個人重新登入一次（備份批，建議要）。
+  - 原本就有、這次沒修：管理員建帳號與替人改密碼時，密碼仍在處理所有人對話的那條線上算；還原進行中不擋改靈魂、匯入設定與第二個還原；刪除帳號後沒有馬上清掉他的離開許可紀錄；「至少要留一位管理員」的檢查把停用的也算進去；打開網頁時續期次數已滿會看到登入頁而沒有說原因；註冊頁次數滿了只寫註冊失敗。
+  - 候選：429 說還要等多久。
+- **換廠商網址要重填金鑰；中轉站；猜得到的自動金鑰（2026-12-25，ADR-0151、0248、0099 的修訂，大審查第 4 批後半，PR 375）**：還沒更新 Docker。第 4 批的程式到這裡都做完了。
+  - 更新 Docker 前先看更新日誌的「更新前請看」：有沒有用 OpenAI 中轉站、審查員用哪個型號、三把自動金鑰有沒有寫成變數。
+  - 新的錯誤回應不要帶例外原文（`error_output` 已經沒有了）。`test_error_detail_no_exception_text_security.py` 只掃得到 `except` 裡丟出的錯誤，直接回傳、加進清單、經小函式組的掃不到；真的是自己寫的固定說明才加進它的名單，並寫理由。
+  - 新的廠商設定要從網頁存時，加進 `routers/config._WRITABLE_NAMES`；有自己網址的廠商要加進 `config.PROVIDER_KEY_URLS`。「是不是 OpenAI 官方」只問 `registry.is_official_openai`。
+  - 還沒驗證：`gpt-6-astra`、`gpt-6.1-sol` 經中轉站帶工具（要會計量的實測，另外問維護者）。
+  - 原本就有、這次沒修：正常回應裡的失敗說明仍帶例外原文——計分板每一題（`services/scorecard/engine.py`、`runner.py`；`_is_not_testable` 靠文字判斷，要先判斷再換掉）、嵌入模型下載狀態（`embedding_service`）、建立 MCP 或技能的檢查（`creation/smoke.py`、`evaluation.py`）。`.env` 有一行寫到一半（含 NUL）時照舊開不起來，要手動刪掉那一行。
+  - 候選：DeepSeek 的模型清單仍用自己的組法；存檔後「馬上套用」那一步出錯時，回應沒有 `key_probe`，畫面看不到哪一把要等重建。
+- **存好的金鑰只跟著原本的去處走（2026-12-24，ADR-0361、0112、0192、0108 的修訂，大審查第 4 批前半，PR 369）**：還沒更新 Docker。連線、MCP、MCP Hub、設定匯入匯出、下載備份。
+  - 複看留下的四個小修（2026-12-25，分支 `claude/small-followups-1225`）：換後端的說明用存檔的算法；金鑰存完不見了一律列名稱；補兩個缺的測試。
   - 新的「遮罩換回原值」入口一律先問 `utils/stored_credentials.py`（去處變了就請人重填），不要自己比字串；MCP 條目要給人看或寫進匯出檔時用 `mask_mcp_entry`。`ProtocolServerConfig` 新增欄位會自動進匯出檔，裡面可能有金鑰時要在這裡遮。
-  - 接著做第 4 批後半（另一個 PR）。
+  - 第 4 批後半（`.env` 的廠商網址、中轉站、自動產生的金鑰）見上一項。下載備份的登入密碼打錯次數有上限了（ADR-0380）。
   - 可以再改的：連線存檔要等重新整理模型清單結束才關表單，供應商回得慢時會等幾秒；社群機器人的遮罩找不到原值時會變空（第 6 批）；新增連線失敗時表單內容不保留。
 - **靈魂不是管理員；對話可以共用，專案不行（2026-12-24，ADR-0377，大審查第 3 批，PR 364）**：還沒更新 Docker。更新後一般帳號會感覺到的只有對話那三種（ADR 的「一般使用者會感覺到的改變」）。
-  - 等維護者決定：對話裡的三個建立工具要不要限制（現在照舊）。要限制時在工具的門檻擋，不能靠核准卡（YOLO 沒有卡）；也不要直接用 `only_admins_own`，它會連沒有主人的靈魂一起擋。
+  - 對話裡會寫進全系統技能與 MCP 設定的五個工具，只剩主人全是管理員的靈魂能用（2026-12-25 維護者決定，決定 14）。更新 Docker 後請管理員看一遍技能與 MCP 清單，沒有主人的靈魂到「使用者管理」給一位管理員。新工具要寫這些設定時，加進 `creation.SYSTEM_TOOLS` 並自己呼叫 `system_tool_refusal`。
   - 建議排在小幫手開放給所有人之前：心跳排程記下是誰建的，喚醒時重查他還在用、還擁有靈魂，再寫進同一個 `session_project_requester`；家模式也一樣。要改 ToukaHeartbeat 的排程資料。
-  - 原本就有、這次沒修：被刪除帳號的登入卡最多 1 小時內還能聊天（拿不到舊對話、設定與任何人的專案）；管理員被降權時，開著的終端串流不會斷；MCP 的資源與提示詞五個端點只剩 Debugger 能用；取背景指令的結果與停止它只比對靈魂（`tools/terminal` 的 `get_command_result`、`stop_command`），共同擁有者開的也算在內，要收就讓紀錄記下是誰開的、在哪個專案。
+  - 原本就有、這次沒修：管理員被降權時，開著的終端串流不會斷；MCP 的資源與提示詞五個端點只剩 Debugger 能用；取背景指令的結果與停止它只比對靈魂（`tools/terminal` 的 `get_command_result`、`stop_command`），共同擁有者開的也算在內，要收就讓紀錄記下是誰開的、在哪個專案。
   - 原本就有、寫實際驗證時發現：共用的對話裡，一個人剛聊完的 10 分鐘內，另一位主人送訊息會被拒絕（畫面是「連線錯誤」和「尚無法確認對話是否已保存」），因為完成的串流還留給剛才開口的人接回（`stream_buffer_service.create` 比開口的人，保留 `STREAM_BUFFER_TTL_SECONDS`）。候選：已完成的串流讓看得到這段對話的人接著聊。
 - **專案的資料夾可以在使用者的電腦上（2026-12-25，ADR-0378，W1b-1～W1b-4；分支 `claude/pc-workspace-w1b4b`）**：後端和畫面都做好了，只有和小幫手配對的管理員選得到。還沒在真的小幫手上走過一次。
   - 寫 `projects.root_path` 或 `project_local_folders` 只經存專案的端點。
@@ -24,7 +40,7 @@
   - 資料夾清單變少（`projects` 不是空的）的地方都要重抓專案清單，不然專案卡片還寫著舊的。
   - 新的程式用到專案時不要自己讀 `root_path`：工具問 `isolation/policy.project_refusal`（先問是誰的、再問在哪裡），要路徑的經 `project_root_gate.check_project_root`。讀不到要拒絕，不能當成沒有專案，不然指令會改在靈魂的個人空間跑。
   - 新的內建工具要在 `tests/unit/test_project_elsewhere_security.py` 分類（在專案裡做事／不受影響），沒分類就失敗。
-- **YOLO 的串接，和一句一句分開下一樣的直接跑（2026-12-25，ADR-0379，第二批 C5；分支 `claude/c5-yolo-chains`）**：開關 `yolo_chains` 預設開。還沒合進 `dev`、還沒更新 Docker；真的跑完一條只有 Linux CI 的整合測試驗得到。
+- **YOLO 的串接，和一句一句分開下一樣的直接跑（2026-12-25，ADR-0379，第二批 C5；PR 373 已合進 `dev`）**：開關 `yolo_chains` 預設開。還沒更新 Docker；真的跑完一條只有 Linux CI 的整合測試驗得到。
   - 要多收一種寫法：先在 `tests/support/yolo_chains.py` 加例子，確定「分開下做一樣的事、每一句今天就會直接跑」，再改 `utils/dynamic_shell.chain_forms`。不要在這裡補底線，要補就補 `hard_floor`，單獨與串接一起變嚴。
   - `cd` 之後把短路徑接上資料夾再判，只認得常見的寫法，少數和別的字黏著寫的認不出來。單獨下、用別的寫法換資料夾，今天也一樣，所以沒有在這裡補。
   - 更新 Docker 時告訴使用者：以前關掉「只看不改的指令直接跑」的人，要連「YOLO 可以把指令串在一起跑」一起關，YOLO 才會和更新前一樣。
@@ -36,7 +52,7 @@
   - 影響：開發者通道與更新 Docker 前的「有沒有工作在跑」可能要等很久；換家交接與剪裁也等更久；模式與身分在一輪開頭固定，切回 Manual 不影響正在跑的那一輪（要停用停止鍵）；價目表沒有的型號照 US$3／15 估，本機免費模型要在 `model_pricing.json` 填 0。
   - 新的「開始一輪」入口建串流時要帶 `scopes`（`dispatcher._turn_scopes`），前面叫 `_refuse_if_lost_access`，中間不能有 await；不然登出、停權、靈魂換主人停不到它。
   - 記帳點只有兩個（`_RunUsage`、`completion`），新增旁路模型呼叫一律走 `complete_once`；新的「開始一輪」入口要共用 ctx 裡的帳（子代理、群聊）或重開（心跳脈衝）。D4a 可以直接改 `TurnSpend.cap_usd`。
-  - 還沒做：真機驗收（和 B1a 的一起，會花 API 額度）；斷線後停在「不確定」排進 B3；心跳遇到對話忙目前是略過，D1 改成排隊（單次排程撞到就不會再跑，一起處理）；**SNS「在家模式」來訊息時不看對話忙不忙**：長回合存檔時會插在外人的訊息之前（`dispatcher._late_follower`），不會丟；忙時怎麼回外人要先問維護者，也放 D1；Touka 在這時重開仍合不進去（ADR 已知限制）。剛刪除的帳號舊登入卡還能開一輪，排進登入的 PR。
+  - 還沒做：真機驗收（和 B1a 的一起，會花 API 額度）；斷線後停在「不確定」排進 B3；心跳遇到對話忙目前是略過，D1 改成排隊（單次排程撞到就不會再跑，一起處理）；**SNS「在家模式」來訊息時不看對話忙不忙**：長回合存檔時會插在外人的訊息之前（`dispatcher._late_follower`），不會丟；忙時怎麼回外人要先問維護者，也放 D1；Touka 在這時重開仍合不進去（ADR 已知限制）。
   - 看「這段對話忙不忙」時先想要不要算無痕：會寫進對話、怕移走基底的用 `is_busy(…, incognito=False)`；換家、聊天後的剪裁這種要等所有人結束的用預設。
 - **「在場」改看最後一次操作（2026-12-22，ADR-0366，第二批 B1a；分支 `b2-b1a`）**：權限點一律用 `utils/presence.attended_now`／`turn_lapsed`（`now` 由呼叫端用 `get_current_epoch()` 取），模式用 `effective_auth_level`；不要改 `is_human_present`（它也管這一輪結束了沒與擋下計數）。新開「一輪」的入口（例如之後的「繼續」）要在 ctx 放 `TURN_PRESENCE`，`test_presence_clock_security.py` 的 AST 守衛會擋漏放的。互審接縫的 `still_attended`、`mode` 在 `run_review_round`、`command_reviewer` 是必填，底下的 `policy_command_gate`、`collect_evidence` 沒給就當沒人在場。1 小時牆已拆（ADR-0372），真機驗收和 B1b 的一起做；「我先離開」（`note_owner_left`、`/presence/leave`）等 C4。
 - **回合存檔點（2026-12-22，ADR-0364，第二批 A1；在 `dev`）**：網頁持久對話做到一半的一輪，Touka 重開時合併回對話（`generationFailed`＋`interrupted`，跑到一半的步驟 `resultUnknown`、還在等核准的 `notRun`）；模型失敗改由後端存失敗那則。表 `turn_checkpoints` 只經 `SessionService`；新的刪對話路徑不用另外處理（觸發器），新的「讓一輪結束」路徑要想清楚列要不要刪（完成沒存成也要刪，不然重開時被當成被打斷）。更新 Docker 後才生效。
@@ -166,7 +182,7 @@
 - **開發環境整理（2026-10-14，ADR-0251）**：含 AGENTS.md 文字、建置產物宣告 7 行與金鑰的行為改變。
   - AGENTS.md「直譯器主權」之後新增「Windows 本機跑後端測試的前置條件」：Node／npm 版本以兩個 `package.json` 為準（目前 24.21.0／11.19.1，只替這次指令切換）、先在 `ToukaIDE` 跑 `npm run install:controlled`（要跑 guard_all 時 `ToukaChat` 也跑一次，再跑 `npm run gen:artifact-runtime`）、9 個安裝腳本測試用 Git for Windows 的 bash；條件都對時已知只有 E1 的 6 個 failed 與 7 個環境跳過，比這多就查原因。`CONTRIBUTING.md` 的佈建對齊 CI（`ToukaChat`、`ToukaIDE` 都用 `install:controlled`；ADR-0282 起它就是 `npm ci --ignore-scripts`）。
   - `pytest.ini` 加 `addopts = -rfEs`：結尾列出失敗、錯誤與每個跳過的原因。安裝腳本測試從 PATH 上 `git` 的位置推算 bash，`mingw64` 位置多往上一層，從 Git Bash 跑也不再跳過。
-  - 測試沙盒收尾：`tests/conftest.py` 的 `SANDBOX_RELEASE_STEPS` 依序等稽核寫入、關 Qdrant（只在向量模組已載入時）、關 SQLite、關 log handler，再由 `tests/sandbox_cleanup.py` 刪除；`mkdtemp` 後立刻登記 atexit，session fixture 與 `pytest_sessionfinish` 也呼叫同一個函式；刪不掉時結尾印「測試沙盒沒刪乾淨：<路徑>」。強制結束的 pytest 仍會留下沙盒。
+  - 測試沙盒收尾：`tests/conftest.py` 的 `SANDBOX_RELEASE_STEPS` 依序等稽核寫入、等記憶工作者、等密碼執行緒、關 Qdrant（只在向量模組已載入時）、關 SQLite、關 log handler，再由 `tests/sandbox_cleanup.py` 刪除；`mkdtemp` 後立刻登記 atexit，session fixture 與 `pytest_sessionfinish` 也呼叫同一個函式；刪不掉時結尾印「測試沙盒沒刪乾淨：<路徑>」。強制結束的 pytest 仍會留下沙盒。
   - 根目錄 `rebuildable-outputs.txt` 宣告 7 種可以直接刪的建置產物（`ToukaChat` 的 `.next/`、`out/`、`next-env.d.ts`、`src/generated/`、兩個 `tsbuildinfo`，`ToukaIDE/dist/`），由 `test_rebuildable_outputs_declaration.py` 檢查格式與忽略狀態。**要等 dev 合進 main、本機執行 `git fetch origin` 之後，清理工作資料夾前的檢查才採用**；撤回只要刪檔並合進 main。
   - 三把自動持久化金鑰（心跳、登入、派工）不再接受歷來公開過的 9 個值（`config.PUBLIC_SECRET_VALUES`，三個解析點與設定精靈共用）：`.env` 已存非公開值就沿用、不寫檔；否則產生新值寫回；寫不回時 fail-closed。讀真 `.env` 的測試已刪（跳過 8 → 7），範本檢查改成所有版控中的 `.env*.example`。SECURITY.md 三列。
   - **升級時要做的事**：更新後執行一次 `docker compose up -d`（只按重新啟動不夠；設定若剛好是公開值，在那之前心跳喚醒和排程管理頁會失敗）；登入金鑰若被換掉，所有人要重新登入一次。值本來就不是公開值時沒有副作用。
@@ -242,7 +258,6 @@
 - 動作型工具（memory／mission／edit_soul）的廣告 schema 依動作合併同名欄位，只留第一個動作的型別限制（`contracts.action_parameters` 的 setdefault）；hist-bak b 用不同欄位名 `page_size` 避開，共用機制另排（ADR-0274 已知限制）。
 - 刪除、重置、記憶清除期間仍擋不住人自己的前景聊天、SNS、群聊對這個靈魂的寫入（舊審查報告第 3 題乙案，要改工具層）；刪除靠清完家目錄後的再查擋下。叫停要等正在跑的那一輪模型呼叫回來，重置不等它：重置自檢之前寫進來的會顯示「重置後又有新寫入」，之後才寫的不在任何報告裡（ADR-0287）。
 - 還原中不能刪靈魂、刪除或改名自訂模型（2026-11-07，ADR-0304）；用編輯建立或轉換靈魂（`update_soul` 走步升）、建立或更新自訂模型（`POST /v1/ui/custom_models/{id}`，失敗回滾也會刪資料夾）、刪除一般模型（`DELETE /v1/models/{id}` 改 models.json）時還沒有還原檢查，是候選。
-- 其他把例外原文放進錯誤回應的地方（`error_output=str(e)` 約 15 處，例如 `custom_models.py`、`souls.py`、`mcp.py`、`models.py`、`setup.py` 的 `detail_override`，都要登入），ADR-0304 只改了 CodeQL 標的三處，其餘是候選。
 - （2026-11-16 已修，ADR-0304 補記）聊天請求帶的 `project_id` 在 router 核對擁有權；佔位編號 `default` 一律當沒有專案。
 - `_can_access_project` 在主人查詢失敗（回 None）時會改看對話歸屬，可能放行（原本就有，11/16 審查時發現；ADR-0377 之後只剩專案說明、專案頁，以及修改、刪除專案受影響，工具用的專案另查，讀不到就拒絕）；它和 `_can_modify_project` 也可以比照 `can_access_session` 搬到 `authorization_gateway`，免得 router 匯入另一個 router 的私有函式（候選）。
 - 修補前就被搶建的 `default` 專案列：專案頁的清單、概覽、檔案端點仍照擁有權規則讀它；沒有主人的舊 `default` 列會因為「有自己的對話在裡面」讓所有有家對話的人看得到它的檔案清單（候選，11/16 審查時發現）。

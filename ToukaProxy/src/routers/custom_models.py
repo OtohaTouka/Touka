@@ -223,7 +223,7 @@ async def list_custom_models(
         ]
     except Exception as e:
         logger.exception("Error listing custom models")
-        raise ToukaException(ErrorCode.SYSTEM_ERROR, error_output=str(e)) from e
+        raise ToukaException(ErrorCode.SYSTEM_ERROR) from e
     else:
         return {"models": full_models}
 
@@ -286,7 +286,7 @@ async def update_custom_model(
             raise
         except Exception as e:
             logger.exception("Error saving custom model %s", model_id)
-            raise ToukaException(ErrorCode.SYSTEM_ERROR, error_output=str(e)) from e
+            raise ToukaException(ErrorCode.SYSTEM_ERROR) from e
         if not saved:
             # 寫不進去就不回成功、不認領。新建時把寫了一半的資料夾清掉：沒有 config.json 的
             # 資料夾不算模型，之後查看、刪除都找不到它（舊審查報告丙-2）
@@ -355,7 +355,7 @@ async def rename_custom_model(
             raise ToukaException(ErrorCode.MODEL_ALREADY_EXISTS, model_id=new_id) from e
         except Exception as e:
             logger.exception("Error renaming custom model %s to %s", model_id, new_id)
-            raise ToukaException(ErrorCode.SYSTEM_ERROR, error_output=str(e)) from e
+            raise ToukaException(ErrorCode.SYSTEM_ERROR) from e
 
         # 所有人的擁有清單一起換名（一次原子寫入）：admin 替別人改名時擁有權留給原主人，
         # 呼叫者不是人類也照搬；寫不進去就把資料夾與 config 搬回（舊審查報告丙-2）。
@@ -371,7 +371,7 @@ async def rename_custom_model(
                     new_id,
                     _identity.agent_id,
                 )
-            raise ToukaException(ErrorCode.SYSTEM_ERROR, error_output=str(e)) from e
+            raise ToukaException(ErrorCode.SYSTEM_ERROR) from e
         notify_config_change("custom_models")
         return {"status": "success", "old_id": model_id, "new_id": new_id}
 

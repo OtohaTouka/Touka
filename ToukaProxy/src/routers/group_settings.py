@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 from fastapi import APIRouter, Depends
@@ -18,6 +19,7 @@ from src.services.resource_manager import resource_manager
 from src.utils.config_document import BadShapeError, first_problem, read_for_update, require_any_key
 
 router = APIRouter(prefix="/group", tags=["Group Chat Settings"])
+logger = logging.getLogger(__name__)
 
 
 class GroupWhitelist(BaseModel):
@@ -92,7 +94,8 @@ async def update_whitelist(
         resource_manager.make_dir(Path(path).parent)
         resource_manager.write_json(path, aligned_dump, indent=2)
     except Exception as e:
-        raise ToukaException(ErrorCode.CONFIG_SAVE_FAILED, error_output=str(e)) from e
+        logger.exception("Failed to save the group whitelist")
+        raise ToukaException(ErrorCode.CONFIG_SAVE_FAILED) from e
     else:
         notify_config_change("group_whitelist")
         return {"message": "Group whitelist updated and aligned with SSOT."}
