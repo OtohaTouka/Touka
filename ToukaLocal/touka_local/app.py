@@ -217,7 +217,8 @@ _CLOSE_CONFIRM_TEXT: Final = (
 _FILES_IN_USE: Final = (
     "讀不到「{}」，小幫手的設定或配對在裡面。請先關掉這個訊息，再打開一次；一直這樣就重新開機。"
 )
-_REMOVE_STOPS: Final = "拿掉「{}」的話，靈魂在裡面正在跑的程式會停。要拿掉嗎？"
+_REMOVE_STOPS: Final = "拿掉「{}」的話，靈魂在裡面正在跑的程式會停。{}要拿掉嗎？"
+_REMOVE_REOPENS_ONLINE: Final = "它現在不能上網；之後重新開放，會變回可以上網。"
 _CLOSE_CANCELLED: Final = "有視窗在等你決定，小幫手先不關。"
 _CLOSE_BLOCKED_TEXT: Final = "有視窗在等你決定，請先核准或拒絕。"
 _PATHS_PANEL_LINES: Final = 6
@@ -1057,8 +1058,9 @@ class MainWindow:
             self._change_grants(lambda: self._grants.remove(name))
 
     def _ask_to_remove(self, name: str, why: str) -> None:
+        closed = any(g.name == name and not g.network for g in self._grants.grants())
         with self._dialogs.showing():
-            text = why + _REMOVE_STOPS.format(name)
+            text = why + _REMOVE_STOPS.format(name, _REMOVE_REOPENS_ONLINE if closed else "")
             ok = messagebox.askyesno(TRAY_TITLE, text, default="no")
         if ok:
             self._change_grants(lambda: self._grants.remove(name))

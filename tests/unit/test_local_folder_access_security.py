@@ -389,7 +389,7 @@ def test_every_reason_not_to_start_has_words() -> None:
     reasons = {
         execution_module.GONE, execution_module.CHANGED, execution_module.TOO_MANY,
         execution_module.WHY_REFUSED, execution_module.WHY_SPOKE, "folder_taken",
-        "folder_unclear",
+        "folder_unclear", execution_module.NETWORK_UNCLEAR,
     }  # fmt: skip
     assert set(_NOT_STARTED) == reasons
 

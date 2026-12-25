@@ -93,7 +93,9 @@ interface LocalHelperFoldersProps {
 export function LocalHelperFolders({ status, folders, onChanged }: LocalHelperFoldersProps) {
     const { t } = useTranslation();
     const [asking, setAsking] = useState<Asking | null>(null);
-    const [sent, setSent] = useState<(Asking & { seen: Folders }) | null>(null); // 按了確定的那一次，和當時的清單
+    // 按了確定的那一次，和收到結果時的清單（還在等是 null）
+    const [sent, setSent] = useState<(Asking & { seen: Folders | null }) | null>(null);
+    const [undone, setUndone] = useState<RevokeOutcome | null>(null);
     const { pending, outcome, revoke } = useLocalFolderRevoke();
     const souls = useLocalFolderSouls();
     const [outdated, setOutdated] = useState<Folders | null>(null);
@@ -110,10 +112,11 @@ export function LocalHelperFolders({ status, folders, onChanged }: LocalHelperFo
     const list = status.online && read?.state === "ok" ? read : null;
     const message = !status.online && read ? LIST_STATE_MESSAGES.offline : notice(folders);
     const shown = list?.folders ?? [];
-    // 關掉之後又重新開放成可以上網：「已關掉」不能留著（還沒重讀的清單不算）
-    const online = sent && sent.seen !== folders && shown.find((one) => one.id === sent.folder.id)?.network;
-    const undone = outcome?.kind === "result" && outcome.result.network === false && online === true;
-    const results = outcome && !undone ? revokeMessages(outcome, sent, t) : [];
+    const latestOf = (folder: LocalFolderView) => shown.find((one) => one.id === folder.id) ?? folder;
+    // 關掉之後重讀到又可以上網（重新開放過）：「已關掉」從此不再說，清單之後讀不到也一樣
+    const reopened = sent?.seen && sent.seen !== folders && shown.some((one) => one.id === sent.folder.id && one.network);
+    if (reopened && outcome !== undone && outcome?.kind === "result" && outcome.result.network === false) setUndone(outcome);
+    const results = outcome && outcome !== undone ? revokeMessages(outcome, sent, t) : [];
     // 改完、還沒重讀好：畫面上還是改之前的，先不能再勾
     const soulsPending = souls.pending || outdated === folders;
 
@@ -126,8 +129,7 @@ export function LocalHelperFolders({ status, folders, onChanged }: LocalHelperFo
     /** 拿掉資料夾時，用它的專案會怎樣（照最新的名單）；讀不到不能當成沒有。 */
     const projectsWarning = ({ folder, change }: Asking) => {
         if (change !== "remove") return null;
-        const now = shown.find((one) => one.id === folder.id) ?? folder;
-        const names = (now.projects ?? []).map((one) => one.name);
+        const names = (latestOf(folder).projects ?? []).map((one) => one.name);
         if (names.length) return t(`${PREFIX}folders_confirm_projects`, { projects: quoted(t, names) });
         return read?.projects_unread ? t(`${PREFIX}folders_confirm_projects_unread`) : null;
     };
@@ -143,8 +145,9 @@ export function LocalHelperFolders({ status, folders, onChanged }: LocalHelperFo
 
     const confirm = async (ask: Asking) => {
         setAsking(null);
-        setSent({ ...ask, seen: latest.current });
+        setSent({ ...ask, seen: null });
         const next = await revoke({ name: ask.folder.name, path: ask.folder.path }, ask.change);
+        setSent({ ...ask, seen: latest.current });
         if (next.kind === "result" && next.result.status === "done") onChanged();
     };
 
@@ -207,7 +210,7 @@ export function LocalHelperFolders({ status, folders, onChanged }: LocalHelperFo
                     <p className="text-sm text-foreground">
                         {t(`${PREFIX}${question(asking)}`, { name: asking.folder.name })}
                     </p>
-                    {asking.change === "remove" && asking.folder.executable && asking.folder.network === false && (
+                    {asking.change === "remove" && asking.folder.executable && latestOf(asking.folder).network === false && (
                         <p className="text-sm text-foreground">{t(`${PREFIX}folders_confirm_reopens_online`)}</p>
                     )}
                     {projectsWarning(asking) && <p className="text-sm text-foreground">{projectsWarning(asking)}</p>}

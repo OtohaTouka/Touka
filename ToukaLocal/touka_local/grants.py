@@ -247,7 +247,7 @@ class GrantBook:
         if parsed is None:
             return
         saved, cages, old = parsed
-        grants = [replace(g, network=self._still_online(g, old=old)) for g in saved]
+        grants = [replace(g, network=g.network and not self._closed(g.path)) for g in saved]
         self.interrupted = tuple(cage.path for cage in cages if cage.state == MAKING)
         listed = [grant.path for grant in grants if grant.executable]
         loaded = []
@@ -259,24 +259,27 @@ class GrantBook:
                 state = CLOSING
             loaded.append(replace(cage, state=state))
         self._list = _List(grants, loaded)
-        if old or grants != saved:
+        if old or grants != saved or not self._mark_closed(grants):
             self.unsaved = True
             self.save_again()
 
-    def _still_online(self, grant: Grant, *, old: bool) -> bool:
-        """名單說能上網，另外記的那一份也說能才算（ADR-0382）：關掉時名單可能一直存不進去。
+    def _closed(self, path: str) -> bool:
+        """有「關掉上網」的記號（ADR-0382）：名單沒存進去、壞掉、換回舊的，都還是關著。"""
+        return self._exec_records is not None and self._exec_records.network_closed(path)
 
-        舊格式的時候還沒有那一份，第一次讀到就補上。
-        """
+    def _mark_closed(self, grants: list[Grant]) -> bool:
+        """名單上關著的都要有記號，沒有的補上。回傳都有了沒。"""
         records = self._exec_records
-        if not grant.network or records is None:
-            return grant.network
-        known = records.network(grant.path)
-        if known is None and old:
-            with contextlib.suppress(OSError):
-                records.save_network(grant.path, allowed=True)
+        if records is None:
             return True
-        return known is True
+        done = True
+        for grant in grants:
+            if grant.executable and not grant.network and not records.network_closed(grant.path):
+                try:
+                    records.close_network(grant.path)
+                except OSError:
+                    done = False
+        return done
 
     @property
     def revision(self) -> int:
@@ -396,13 +399,12 @@ class GrantBook:
     def opens_online(self, path: str) -> bool:
         """現在把這裡開放成可以跑程式，之後能不能上網（ADR-0382）。
 
-        原本就是的照那一筆；第一次的可以，除非還記著關掉了（名單檔壞掉、換回舊的）。
+        原本就是的照那一筆；第一次的可以，除非還有關掉的記號（名單檔壞掉、換回舊的）。
         """
         before = self._at(path)
         if before is not None and before.executable:
             return before.network
-        records = self._exec_records
-        return records is None or records.network(path) is not False
+        return not self._closed(path)
 
     def finish_executable(self, name: str, before: Grant | None, *, online: bool) -> Grant:
         """籠子與權限都好了：名單和籠子的紀錄一次寫進去。原本那一筆被拿掉或改了就不開放。
@@ -426,8 +428,6 @@ class GrantBook:
             ]
             cages = [*(c for c in old if not c.finished), replace(cage, state=READY)]
             try:
-                if self._exec_records is not None:
-                    self._exec_records.save_network(cage.path, allowed=network)
                 self._commit(grants if before else [*grants, grant], cages)
             except OSError as exc:
                 raise Refused("io_error") from exc
@@ -618,29 +618,24 @@ class GrantBook:
             if self._exec_records is not None:
                 self._exec_records.drop_baseline(grant.path)
                 if saved:
-                    # 再開放是新的一次。刪不掉的話，關著的還是關著，要再拿掉一次
+                    # 再開放是新的一次。記號拿不掉的話，再開放還是關著，要再拿掉一次
                     with contextlib.suppress(OSError):
-                        self._exec_records.forget_network(grant.path)
+                        self._exec_records.open_network(grant.path)
         if not saved:
             raise Refused("stopped_not_saved")
 
     def _close_network(self, grant: Grant) -> None:
         """關掉上網。裡面的程式已經停了，現在也開不了新的；呼叫的人放手之後才又能跑。
 
-        從改記憶體起就算關掉。名單和另外記的那一份有一個改得動，重開後就還是關著；都不行就刪基準，
-        要人重新開放才能再用。
+        從改記憶體起就算關掉。名單和記號有一個存得進去，重開後就還是關著，另一個之後再補；都不行就
+        刪基準，要人重新開放才能再用。
         """
         kept = [replace(g, network=False) if g is grant else g for g in self._grants]
-        saved = self._commit_anyway(kept, self._cages)
-        records = self._exec_records
-        if records is None:
-            return
-        try:
-            records.close_network(grant.path)
-        except OSError as exc:
-            if not saved:
-                records.drop_baseline(grant.path)
-                raise Refused("stopped_not_saved") from exc
+        marked = self._mark_closed([replace(grant, network=False)])
+        if not self._commit_anyway(kept, self._cages) and not marked:
+            if self._exec_records is not None:
+                self._exec_records.drop_baseline(grant.path)
+            raise Refused("stopped_not_saved")
 
     def shrink(self, name: str, path: str, change: str) -> tuple[Grant, int, str]:
         """Touka 設定頁縮小名單（ADR-0330 2b）：名稱（不分大小寫）和路徑都對上同一筆才改。
@@ -666,6 +661,11 @@ class GrantBook:
                     raise Refused("run_not_executable")
                 if found.network:
                     self._close_network(found)
+                elif self.unsaved:
+                    # 上次可能沒存成：再試一次，還是不行就照樣說沒存成
+                    self.save_again()
+                    if self.unsaved and not self._closed(found.path):
+                        raise Refused("stopped_not_saved")
                 return found, self.revision, change
             if change == CHANGE_REMOVE or found.executable:
                 self._take_out([found])
@@ -829,7 +829,7 @@ class GrantBook:
             payload["cages"] = [cage_entry(cage) for cage in cages]
         # ensure_ascii：沒整理到的名稱是籠子取的，可以有寫不成 UTF-8 的字元
         durable_replace_text(self._file, json.dumps(payload, ensure_ascii=True, indent=2))
-        self.unsaved = False
+        self.unsaved = not self._mark_closed(grants)
 
     def _unique_name(self, base: str) -> str:
         taken = {grant.name.casefold() for grant in self._grants}

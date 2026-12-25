@@ -389,11 +389,15 @@ describe('LocalHelperFolders（ADR-0330）', () => {
             [false, true],
             [true, false],
             [null, false],
-        ])('拿掉時提醒重新開放會變回可以上網：只有關著的才說（%s）', (network, told) => {
-            state.folders = listed({ folders: [{ ...program, network }] });
-            render(<Shown status={ONLINE} />);
+        ])('拿掉時提醒重新開放會變回可以上網：只有關著的才說（%s），照最新的清單', (network, told) => {
+            const reminder = '之後重新開放，會變回可以上網。';
+            state.folders = listed({ folders: [{ ...program, network: told }] });
+            const { rerender } = render(<Shown status={ONLINE} />);
             fireEvent.click(screen.getByRole('button', { name: '拿掉「Game」' }));
-            expect(screen.queryByText('之後重新開放，會變回可以上網。') !== null).toBe(told);
+            expect(screen.queryByText(reminder) !== null).toBe(!told);
+            state.folders = listed({ folders: [{ ...program, network }] });
+            rerender(<Shown status={ONLINE} />);
+            expect(screen.queryByText(reminder) !== null).toBe(told);
         });
 
         /** 按了、確定了，小幫手回 ``answer``。 */
@@ -418,6 +422,27 @@ describe('LocalHelperFolders（ADR-0330）', () => {
             state.folders = listed({ folders: [{ ...program, network: true }] });
             rerender(<Shown status={ONLINE} />);
             expect(screen.queryByText(/已關掉「Game」上網/)).toBeNull();
+            for (const later of [{ kind: 'failed' } as const, listed({ folders: [{ ...program, network: null }] })]) {
+                state.folders = later; // 清單讀不到、說不清楚時也不能又冒出來
+                rerender(<Shown status={ONLINE} />);
+                expect(screen.queryByText(/已關掉「Game」上網/)).toBeNull();
+            }
+        });
+
+        it('等小幫手回覆時剛好重讀到還沒改的清單：收到之後照樣說「已關掉」', async () => {
+            state.folders = listed({ folders: [{ ...program, network: true }] });
+            const { rerender } = render(<Shown status={ONLINE} />);
+            const answer = done({ name: 'Game', network: false });
+            let reply: (outcome: RevokeOutcome) => void = () => {};
+            revoking.revoke.mockReturnValueOnce(new Promise<RevokeOutcome>((resolve) => { reply = resolve; }));
+            fireEvent.click(screen.getByRole('button', { name: '關掉「Game」上網' }));
+            fireEvent.click(screen.getByRole('button', { name: '確定' }));
+            state.folders = listed({ folders: [{ ...program, network: true }] });
+            rerender(<Shown status={ONLINE} />);
+            revoking.outcome = answer;
+            await act(async () => reply(answer));
+            rerender(<Shown status={ONLINE} />);
+            expect(screen.getByText(/已關掉「Game」上網/)).toBeDefined();
         });
 
         it('停了但沒存成：拿掉的說靈魂還記著，關掉上網的不說', async () => {

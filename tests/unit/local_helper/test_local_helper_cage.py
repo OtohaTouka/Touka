@@ -1831,7 +1831,7 @@ def test_a_crash_at_any_step_of_opening(world, monkeypatch, kind) -> None:
     with monkeypatch.context() as patch:
         snapshots = Snapshots(world, patch)
         world.open(scan=scan)
-    assert len(snapshots.taken) == 2 + 1 + len(ITEMS) + 3
+    assert len(snapshots.taken) == 2 + 1 + len(ITEMS) + 2
     for label, place, state in snapshots.taken:
         again = _after_crash(world, place, state)
         _consistent(again, label)
@@ -1876,7 +1876,7 @@ def _fail_write(monkeypatch: pytest.MonkeyPatch, number: int) -> list[str]:
     return seen
 
 
-@pytest.mark.parametrize("number", range(5))
+@pytest.mark.parametrize("number", range(4))
 def test_any_write_that_fails_while_opening(world, monkeypatch, number) -> None:
     with monkeypatch.context() as patch:
         seen = _fail_write(patch, number)

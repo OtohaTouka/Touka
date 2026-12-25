@@ -2214,13 +2214,14 @@ def test_one_without_a_cage_has_to_be_opened_again(main_window, monkeypatch) -> 
     assert "不用再開一次" in str(window._notice["text"])
 
 
+@pytest.mark.parametrize("network", [True, False])
 @pytest.mark.parametrize("button", ["_remove", "_toggle"])
 def test_a_folder_that_runs_programs_is_only_removed_after_asking(
-    main_window, monkeypatch, button: str
+    main_window, monkeypatch, button: str, network: bool
 ) -> None:
     window, _switches, _helper = main_window
     book = window._grants
-    running = replace(book.grants()[0], executable=True)
+    running = replace(book.grants()[0], executable=True, network=network)
     monkeypatch.setattr(book, "grants", lambda: [running])
     removed: list[str] = []
     monkeypatch.setattr(book, "remove", removed.append)
@@ -2238,6 +2239,7 @@ def test_a_folder_that_runs_programs_is_only_removed_after_asking(
         assert removed == ([] if kept else [running.name])
     said = f"拿掉「{running.name}」的話，靈魂在裡面正在跑的程式會停"
     assert [said in text for text in asked] == [True, True]
+    assert ["會變回可以上網" in text for text in asked] == [not network] * 2
 
 
 # --- 定期檢查的結果（ADR-0353 PR 4e）---
