@@ -74,7 +74,9 @@ SECURE_COOKIES=true
 
 ### 選配：啟用 MCP 互動式 OAuth（ADR-0206）
 
-P8-A 預設關閉。只有在建立 `ToukaProxy/config/mcp_oauth_profiles.json` 並設定公開 HTTPS callback origin 後才啟用：
+P8-A 預設關閉。打開之前先看 [SECURITY.md](../SECURITY.md)「MCP 授權登入：啟用前必修」：設定頁的「連接帳號」目前還不能用，也只適合一個人使用。
+
+只有在建立 `ToukaProxy/config/mcp_oauth_profiles.json` 並設定公開 HTTPS callback origin 後才啟用：
 
 ```bash
 TOUKA_MCP_OAUTH_USER_ENABLED=true
