@@ -4,7 +4,9 @@ import { RefreshCw } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useConnectionSettings } from "@/hooks/settings/useConnectionSettings";
 import { useConfirmToast } from "@/hooks/useConfirmToast";
-import { activeConnectionOf } from "@/lib/connections";
+import { useActiveProxyUrl } from "@/hooks/useActiveProxyUrl";
+import { activeConnectionOf, activeProxyUrlOf } from "@/lib/connections";
+import { editInList } from "@/lib/connectionEdit";
 import { Connection } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { ConfigProblemNotice } from "@/components/settings/ConfigProblemNotice";
@@ -31,6 +33,7 @@ export function ConnectionsTab({ isSystemRefreshing, onRefresh }: Props) {
         updateConnection
     } = useConnectionSettings();
     const { confirmToast } = useConfirmToast();
+    const proxyUrl = useActiveProxyUrl();
     const [editing, setEditing] = useState<Connection | null>(null);
 
     // 使用中連線：與 getActiveConnection() 相同判定，改自 React state 推導以即時反映勾選。
@@ -99,7 +102,8 @@ export function ConnectionsTab({ isSystemRefreshing, onRefresh }: Props) {
                 key={editing ? editing.id : 'add'}
                 onAdd={addConnection}
                 editing={editing}
-                inUse={editing?.id === activeId}
+                switchesBackend={draft => !!editing
+                    && activeProxyUrlOf(editInList(connections, editing.id, draft, false)) !== proxyUrl}
                 onSave={async (id, draft, changeKey) => {
                     // 沒存成就留著表單，剛打的金鑰不用重打；等的時候改去編輯別條的話，不關別條的。
                     if (await updateConnection(id, draft, changeKey)) {

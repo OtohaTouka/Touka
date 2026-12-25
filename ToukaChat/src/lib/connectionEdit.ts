@@ -53,3 +53,10 @@ export function applyConnectionEdit(
     requestTimeoutMs: draft.requestTimeoutMs,
   };
 }
+
+/** 清單裡的那一筆套上草稿。存檔和「這樣存會不會換後端」的說明都用這一份，兩邊才不會不同。 */
+export function editInList(
+  conns: Connection[], id: string, draft: ConnectionDraft, changeKey: boolean,
+): Connection[] {
+  return conns.map(c => c.id === id ? applyConnectionEdit(c, draft, changeKey) : c);
+}

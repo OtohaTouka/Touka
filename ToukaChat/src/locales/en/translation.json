@@ -249,7 +249,7 @@
       "key_kept_hint": "Keeping current key (check above to replace)",
       "key_needed_hint": "The address changed, and the saved key does not go with it. Enter the key for the new address, or leave this empty if it needs none.",
       "proxy_needs_key_hint": "If you leave the key empty, the saved address and key both stay as they are. To change the address, enter the key again too, or delete this entry and add a new one.",
-      "proxy_switch_hint": "This is the Touka this browser is connected to. Saving switches to the new address and signs you out (you will be asked first). A key entered here does not go along; enter it again over there."
+      "proxy_switch_hint": "Saving switches the backend and signs you out (you will be asked first). The key does not go along; if you need one, enter it after the switch, and check your other changes there too."
     }
   },
   "common": {

@@ -114,7 +114,7 @@ tests/
 | `ToukaChat/src/lib/__tests__/stream_tree.toolWaiting.test.ts`、`src/lib/providers/__tests__/StreamRegistryProvider.toolWaiting.test.tsx`、`src/components/chat/__tests__/ToolStepRow.localProgram.test.tsx` | 對話裡在使用者電腦上跑的那一列：在等小幫手（事件白名單、不留 `false`、串流怎麼結束都拿掉）、隔離在哪個資料夾、沒有跑的原因 |
 | `ToukaChat/e2e-real/login-page.spec.ts` | 實際驗證：登入頁與註冊頁重新整理後還在、表單在畫面中間；打錯網址會回到首頁或登入頁 |
 | `ToukaChat/e2e-real/tools-page.spec.ts` | 實際驗證：拿掉外掛後，工具頁照常列出內建與記憶工具，也搜尋得到（ADR-0362） |
-| `ToukaChat/e2e-real/connection-key-destination.spec.ts` | 實際驗證（ADR-0361 決定 14、ADR-0112 D2、ADR-0108 的修訂）：連線換網址時金鑰欄自己打開，重填、留空各一次；開著的舊頁存檔被拒絕並說出是哪一條、檔案不變；MCP 改名字要重填；匯出檔沒有金鑰、匯入時會換去處的那一筆不動並列出來；下載備份的登入密碼打錯與打對；手機看得完說明、不橫向捲動 |
+| `ToukaChat/e2e-real/connection-key-destination.spec.ts` | 實際驗證（ADR-0361 決定 14、ADR-0112 D2、ADR-0108 的修訂）：連線換網址時金鑰欄自己打開，重填、留空各一次；開著的舊頁存檔被拒絕並說出是哪一條、檔案不變，清掉別處填的金鑰時也說出是哪一條；正在連的 Touka 改供應商時先說會換後端，沒確認就沒變；MCP 改名字要重填；匯出檔沒有金鑰、匯入時會換去處的那一筆不動並列出來；下載備份的登入密碼打錯與打對；手機看得完說明、不橫向捲動 |
 | `ToukaChat/src/hooks/__tests__/useProjectReviewGrants.test.ts`、`src/components/projects/__tests__/ProjectReviewGrants.test.tsx` | 授權清單的讀與刪、403 不當錯誤、讀不到要說、晚到的舊回應不蓋過；完整原話、看不見的字元標出來、刪之前確認 |
 | `ToukaChat/src/lib/__tests__/stream_tree.origin.test.ts` | 點擊送出在 user 節點寫 `touch`，打字送出的沒有這個欄位 |
 | `ToukaChat/e2e-real/auto-review-notice.spec.ts` | 實際驗證：設定頁寫明審查員會收到哪些內容 |
@@ -806,7 +806,7 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_openai_relay_destination_security.py` ⭐ | ADR-0248 修訂：設了 OpenAI 中轉站，模型清單、金鑰測試、健康檢查與對話都只送中轉站；走 Responses 的模型改用 Chat 格式；中轉站查不到清單回「無法確認」不說金鑰無效；官方網址照舊 |
 | `test_error_detail_no_exception_text_security.py` ⭐ | 禁令 23：掃整個 `ToukaProxy/src`，`except` 裡丟出的錯誤不能帶例外原文（先存進變數再帶也抓得到；名單只收自己寫的固定說明；直接回傳的掃不到）；機器人設定、群聊白名單、聊天請求、系統紀錄、整輪計分實際出錯時，回應沒有原文、紀錄檔有 |
 | `test_log_credentials_security.py` ⭐ | 禁令 23：Telegram 金鑰設錯時紀錄裡沒有那把金鑰、看得出是哪個靈魂的；MCP 網址的帳號密碼不進紀錄；安裝技能後沒啟動成功時，回給模型與紀錄的都只有例外的類型 |
-| `test_connections_key_destination_security.py` ⭐ | ADR-0361 決定 14 修訂：連線換了網址又沒重填金鑰就拒絕存檔並一次列出名稱，檔案不變；沒有金鑰可用的照存並列出；別台裝置的 Proxy 網址不擋存檔；只差寫法、改名稱、停用照舊 |
+| `test_connections_key_destination_security.py` ⭐ | ADR-0361 決定 14 修訂：連線換了網址又沒重填金鑰就拒絕存檔並一次列出名稱，檔案不變；沒有金鑰可用的照存並列出；別台裝置的 Proxy 網址不擋存檔（只有 id 是 proxy 的舊資料也算）；網址沒變、金鑰清掉了照存並列一次；只差寫法、改名稱、停用照舊 |
 | `test_mcp_secret_destination_security.py` ⭐ | ADR-0361 決定 14 修訂：MCP 換網址、連線方式、名稱（代理人另加程式、參數、環境變數、標頭）時金鑰要重填，設定檔與隔離紀錄都不變；新網址收不到舊金鑰（假傳輸層）；設定頁與錯誤訊息看不到金鑰，試著猜也看不出對錯；夾著圓點的值不會存進去；日常存檔照舊 |
 | `test_settings_snapshot_secrets_security.py` ⭐ | ADR-0112 D2 修訂：設定匯出檔的各個位置都沒有金鑰、一台寫壞不擋整份；同一台電腦匯出再匯入不變；會讓金鑰換去處的那一筆維持本機並警告；沒有還原的環境變數列出名稱；換一台電腦仍是唯讀、缺的列在待補清單；舊版拒收新檔；明文匯出也有稽核，代打時記本人 |
 | `test_backup_download_password_security.py` ⭐ | ADR-0108 修訂：下載備份要重打登入密碼；打錯時不看檔名也不加密；管理員切成靈魂代打時驗的與記的都是本人 |

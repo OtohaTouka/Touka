@@ -6,7 +6,7 @@
 
 ## 現況
 
-- **換廠商網址要重填金鑰；中轉站；猜得到的自動金鑰（2026-12-25，ADR-0151、0248、0099 的修訂，大審查第 4 批後半；分支 `claude/fix-provider-addresses`）**：做完，還沒合進 `dev`、還沒更新 Docker。第 4 批的程式到這裡都做完了。
+- **換廠商網址要重填金鑰；中轉站；猜得到的自動金鑰（2026-12-25，ADR-0151、0248、0099 的修訂，大審查第 4 批後半，PR 375）**：還沒更新 Docker。第 4 批的程式到這裡都做完了。
   - 更新 Docker 前先看更新日誌的「更新前請看」：有沒有用 OpenAI 中轉站、審查員用哪個型號、三把自動金鑰有沒有寫成變數。
   - 新的錯誤回應不要帶例外原文（`error_output` 已經沒有了）。`test_error_detail_no_exception_text_security.py` 只掃得到 `except` 裡丟出的錯誤，直接回傳、加進清單、經小函式組的掃不到；真的是自己寫的固定說明才加進它的名單，並寫理由。
   - 新的廠商設定要從網頁存時，加進 `routers/config._WRITABLE_NAMES`；有自己網址的廠商要加進 `config.PROVIDER_KEY_URLS`。「是不是 OpenAI 官方」只問 `registry.is_official_openai`。
@@ -14,6 +14,7 @@
   - 原本就有、這次沒修：正常回應裡的失敗說明仍帶例外原文——計分板每一題（`services/scorecard/engine.py`、`runner.py`；`_is_not_testable` 靠文字判斷，要先判斷再換掉）、嵌入模型下載狀態（`embedding_service`）、建立 MCP 或技能的檢查（`creation/smoke.py`、`evaluation.py`）。`.env` 有一行寫到一半（含 NUL）時照舊開不起來，要手動刪掉那一行。
   - 候選：DeepSeek 的模型清單仍用自己的組法；存檔後「馬上套用」那一步出錯時，回應沒有 `key_probe`，畫面看不到哪一把要等重建。
 - **存好的金鑰只跟著原本的去處走（2026-12-24，ADR-0361、0112、0192、0108 的修訂，大審查第 4 批前半，PR 369）**：還沒更新 Docker。連線、MCP、MCP Hub、設定匯入匯出、下載備份。
+  - 複看留下的四個小修（2026-12-25，分支 `claude/small-followups-1225`）：換後端的說明用存檔的算法；金鑰存完不見了一律列名稱；補兩個缺的測試。
   - 新的「遮罩換回原值」入口一律先問 `utils/stored_credentials.py`（去處變了就請人重填），不要自己比字串；MCP 條目要給人看或寫進匯出檔時用 `mask_mcp_entry`。`ProtocolServerConfig` 新增欄位會自動進匯出檔，裡面可能有金鑰時要在這裡遮。
   - 第 4 批後半（`.env` 的廠商網址、中轉站、自動產生的金鑰）見上一項。下載備份的登入密碼打錯次數上限排在第 5 批。
   - 可以再改的：連線存檔要等重新整理模型清單結束才關表單，供應商回得慢時會等幾秒；社群機器人的遮罩找不到原值時會變空（第 6 批）；新增連線失敗時表單內容不保留。
@@ -31,7 +32,7 @@
   - 資料夾清單變少（`projects` 不是空的）的地方都要重抓專案清單，不然專案卡片還寫著舊的。
   - 新的程式用到專案時不要自己讀 `root_path`：工具問 `isolation/policy.project_refusal`（先問是誰的、再問在哪裡），要路徑的經 `project_root_gate.check_project_root`。讀不到要拒絕，不能當成沒有專案，不然指令會改在靈魂的個人空間跑。
   - 新的內建工具要在 `tests/unit/test_project_elsewhere_security.py` 分類（在專案裡做事／不受影響），沒分類就失敗。
-- **YOLO 的串接，和一句一句分開下一樣的直接跑（2026-12-25，ADR-0379，第二批 C5；分支 `claude/c5-yolo-chains`）**：開關 `yolo_chains` 預設開。還沒合進 `dev`、還沒更新 Docker；真的跑完一條只有 Linux CI 的整合測試驗得到。
+- **YOLO 的串接，和一句一句分開下一樣的直接跑（2026-12-25，ADR-0379，第二批 C5；PR 373 已合進 `dev`）**：開關 `yolo_chains` 預設開。還沒更新 Docker；真的跑完一條只有 Linux CI 的整合測試驗得到。
   - 要多收一種寫法：先在 `tests/support/yolo_chains.py` 加例子，確定「分開下做一樣的事、每一句今天就會直接跑」，再改 `utils/dynamic_shell.chain_forms`。不要在這裡補底線，要補就補 `hard_floor`，單獨與串接一起變嚴。
   - `cd` 之後把短路徑接上資料夾再判，只認得常見的寫法，少數和別的字黏著寫的認不出來。單獨下、用別的寫法換資料夾，今天也一樣，所以沒有在這裡補。
   - 更新 Docker 時告訴使用者：以前關掉「只看不改的指令直接跑」的人，要連「YOLO 可以把指令串在一起跑」一起關，YOLO 才會和更新前一樣。
