@@ -66,7 +66,8 @@ function revokeMessages(outcome: RevokeOutcome, sent: Asking | null, t: TFunctio
     }
     if (outcome.kind === "failed") return [{ key: "unknown" }];
     const { status, code, name, removed, network, souls_kept, projects, projects_kept } = outcome.result;
-    if (code === "stopped_not_saved" && sent?.change === "remove") {
+    // 改成只能讀的，剛好變成可以跑程式時小幫手是整筆拿掉
+    if (code === "stopped_not_saved" && sent && sent.change !== "no_network") {
         return [{ key: "removed_not_saved", values: { name: sent.folder.name } }];
     }
     if (status !== "done") return [{ key: (code && REVOKE_CODE_MESSAGES[code]) || "unknown" }];
@@ -93,8 +94,8 @@ interface LocalHelperFoldersProps {
 export function LocalHelperFolders({ status, folders, onChanged }: LocalHelperFoldersProps) {
     const { t } = useTranslation();
     const [asking, setAsking] = useState<Asking | null>(null);
-    // 按了確定的那一次，和收到結果時的清單（還在等是 null）；closed 是之後重讀到它真的關著
-    const [sent, setSent] = useState<(Asking & { seen: Folders | null; closed?: boolean }) | null>(null);
+    // 按了確定的那一次，和收到結果時的清單（還在等是 null）；next 是之後的第一份，可能是改之前就在路上的
+    const [sent, setSent] = useState<(Asking & { seen: Folders | null; next?: Folders }) | null>(null);
     const [undone, setUndone] = useState<RevokeOutcome | null>(null);
     const { pending, outcome, revoke } = useLocalFolderRevoke();
     const souls = useLocalFolderSouls();
@@ -113,12 +114,12 @@ export function LocalHelperFolders({ status, folders, onChanged }: LocalHelperFo
     const message = !status.online && read ? LIST_STATE_MESSAGES.offline : notice(folders);
     const shown = list?.folders ?? [];
     const latestOf = (folder: LocalFolderView) => shown.find((one) => one.id === folder.id) ?? folder;
-    // 「已關掉」說到重讀的清單裡它不見了，或關著之後又可以上網為止（都是重新開放過），之後不再說
+    // 「已關掉」說到它從清單拿掉，或第二份以後的清單寫又可以上網為止（都是重新開放過），之後不再說
     const turnedOff = outcome?.kind === "result" && outcome.result.network === false && outcome !== undone;
-    if (turnedOff && list && sent?.seen && sent.seen !== folders) {
+    if (turnedOff && sent?.seen && sent.seen !== folders) {
         const now = shown.find((one) => one.id === sent.folder.id);
-        if (!now || (sent.closed && now.network)) setUndone(outcome);
-        else if (now.network === false && !sent.closed) setSent({ ...sent, closed: true });
+        if (list && (!now || (now.network && sent.next && sent.next !== folders))) setUndone(outcome);
+        else if (!sent.next) setSent({ ...sent, next: folders });
     }
     const results = outcome && outcome !== undone ? revokeMessages(outcome, sent, t) : [];
     // 改完、還沒重讀好：畫面上還是改之前的，先不能再勾

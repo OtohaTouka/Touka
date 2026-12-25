@@ -424,6 +424,28 @@ describe('LocalHelperFolders（ADR-0330）', () => {
             expect(screen.queryByText(/已關掉「Game」上網/)).toBeNull();
         });
 
+        it('關掉之後一直讀不到清單，讀到時已經又可以上網：不再說「已關掉」', async () => {
+            state.folders = listed({ folders: [{ ...program, network: true }] });
+            const { rerender } = render(<Shown status={ONLINE} />);
+            await press('關掉「Game」上網', done({ name: 'Game', network: false }));
+            revoking.outcome = done({ name: 'Game', network: false });
+            state.folders = { kind: 'failed' };
+            rerender(<Shown status={ONLINE} />);
+            expect(screen.getByText(/已關掉「Game」上網/)).toBeDefined();
+            state.folders = listed({ folders: [{ ...program, network: true }] });
+            rerender(<Shown status={ONLINE} />);
+            expect(screen.queryByText(/已關掉「Game」上網/)).toBeNull();
+        });
+
+        it('改成只能看時剛好變成可以跑程式、又沒存成：小幫手是整筆拿掉，照拿掉的說', async () => {
+            state.folders = listed({ folders: [{ ...program, executable: false, network: null }] });
+            const { rerender } = render(<Shown status={ONLINE} />);
+            await press('把「Game」改成只能看', failed('stopped_not_saved'));
+            revoking.outcome = failed('stopped_not_saved');
+            rerender(<Shown status={ONLINE} />);
+            expect(screen.getByText(/「Game」已經停用.*選過的靈魂和用它的專案還記著/)).toBeDefined();
+        });
+
         it('重新開放成可以上網之後，不再留著「已關掉」', async () => {
             state.folders = listed({ folders: [{ ...program, network: true }] });
             const { rerender } = render(<Shown status={ONLINE} />);

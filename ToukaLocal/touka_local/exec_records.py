@@ -11,8 +11,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
+import time
 from typing import TYPE_CHECKING, Final
 
 from touka_local.errors import Refused
@@ -36,6 +38,18 @@ MAX_REVOKED_RECORDS: Final = 64
 # 讀的時候容許比上限多：收回時紀錄滿了照樣補記（上限只擋新開放），不能因此變成讀不懂
 _MAX_STORED_RECORDS: Final = 4 * MAX_REVOKED_RECORDS
 _FORMAT: Final = 1
+# 看不出有沒有記號（防毒占住、磁碟一時讀錯）時再看幾次
+_LOOK_TRIES: Final = 3
+_LOOK_AGAIN_SECONDS: Final = 0.2
+
+
+def _is_there(file: Path) -> bool:
+    """有沒有這個檔；看不出來丟 ``OSError``。"""
+    try:
+        file.lstat()
+    except FileNotFoundError:
+        return False
+    return True
 
 
 class RecordsUnreadable(Exception):
@@ -206,16 +220,13 @@ class ExecRecords:
         durable_write_text(self._no_network_files(path)[0], text)
 
     def network_closed(self, path: str) -> bool | None:
-        """有沒有記號；看不出來是 None（算不算關著由呼叫的人決定）。"""
-        for file in self._no_network_files(path):
-            try:
-                file.lstat()
-            except FileNotFoundError:
-                continue
-            except OSError:
-                return None
-            return True
-        return False
+        """有沒有記號；看不出來是 None（算不算關著由呼叫的人決定）。一時讀錯的等一下再看。"""
+        for attempt in range(_LOOK_TRIES):
+            if attempt:
+                time.sleep(_LOOK_AGAIN_SECONDS)
+            with contextlib.suppress(OSError):
+                return any(_is_there(file) for file in self._no_network_files(path))
+        return None
 
     def open_network(self, path: str) -> None:
         """拿掉記號。拿不掉丟 ``OSError``。"""

@@ -83,12 +83,13 @@ def _break(monkeypatch: pytest.MonkeyPatch, *, the_list: bool, the_mark: bool) -
         monkeypatch.setattr(records_module, "durable_write_text", fail)
 
 
-def _hide_marks(monkeypatch: pytest.MonkeyPatch) -> None:
-    """看不出有沒有記號（權限、磁碟讀取錯誤）。"""
-    look = Path.lstat
+def _hide_marks(monkeypatch: pytest.MonkeyPatch, *, times: int = 10**6) -> None:
+    """看不出有沒有記號（權限、磁碟讀取錯誤），前 ``times`` 次。"""
+    look, left = Path.lstat, [times]
 
     def denied(path: Path) -> Any:
-        if path.parent.name == NO_NETWORK_FOLDER:
+        if path.parent.name == NO_NETWORK_FOLDER and left[0]:
+            left[0] -= 1
             raise PermissionError(5, "denied")
         return look(path)
 
@@ -464,6 +465,49 @@ def test_a_mark_that_cannot_be_read_counts(world: World, monkeypatch: pytest.Mon
     world.open()
     _hide_marks(monkeypatch)
     world.restart()
+    assert not _online(world)
+
+
+def test_failing_to_look_for_a_mark_once_does_not_close_it(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """剛好讀錯一次就當成關著的話，會存進名單，之後一直都是關的。"""
+    world.open()
+    with monkeypatch.context() as patch:
+        _hide_marks(patch, times=2)
+        world.restart()
+        assert _online(world)
+    assert _marks(world) == []
+
+
+def test_pressing_again_on_one_that_is_closed_only_in_memory(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """啟動時看不出有沒有記號，又什麼都存不進去：磁碟上還寫著能上網，要人重新開放。"""
+    world.open()
+    with monkeypatch.context() as patch:
+        _break(patch, the_list=True, the_mark=True)
+        _hide_marks(patch)
+        world.restart()
+        assert (_online(world), _usable(world)) == (False, True)
+        assert _refused(lambda: _close(world)) == "stopped_not_saved"
+    world.restart()
+    assert not _usable(world)
+
+
+def test_one_that_is_already_saved_does_not_depend_on_the_others(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """這一筆早就存好關著，只差記號；之後別的東西存不進去：再按一次不說沒存成、也不停用。"""
+    world.open()
+    with monkeypatch.context() as patch:
+        _break(patch, the_list=False, the_mark=True)
+        _close(world)
+        _break(patch, the_list=True, the_mark=True)
+        world.book.change_cage("no such cage")
+        assert _close(world)[2] == CHANGE_NO_NETWORK
+        assert _usable(world)
+        world.restart()
     assert not _online(world)
 
 

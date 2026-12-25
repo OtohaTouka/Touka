@@ -185,6 +185,11 @@ def _entry(grant: Grant) -> dict[str, object]:
     return entry
 
 
+def _closed_paths(grants: list[Grant]) -> list[str]:
+    """名單上可以跑程式、不能上網的。"""
+    return [grant.path for grant in grants if grant.executable and not grant.network]
+
+
 class GrantBook:
     """開放名單。檔案壞掉就當作什麼都沒開放。"""
 
@@ -228,6 +233,8 @@ class GrantBook:
         self._list_unsaved = False
         self._marks_behind = False
         self._taken_out: list[str] = []
+        # 名單檔裡已經寫著不能上網的
+        self._closed_on_disk: list[str] = []
         self._load()
 
     @property
@@ -266,6 +273,7 @@ class GrantBook:
                 state = CLOSING
             loaded.append(replace(cage, state=state))
         self._list = _List(grants, loaded)
+        self._closed_on_disk = _closed_paths(saved)
         self._list_unsaved = old or grants != saved
         self.save_again()
 
@@ -278,9 +286,10 @@ class GrantBook:
         return records is not None and records.network_closed(path) is not False
 
     def _stays_closed(self, path: str) -> bool:
-        """關掉的這一筆，重開後還是關著：名單存好了，或真的看得到記號（看不出來的不算）。"""
-        records = self._exec_records
-        return not self._list_unsaved or records is None or records.network_closed(path) is True
+        """關掉的這一筆，重開後還是關著：名單檔裡寫著，或真的看得到記號（看不出來的不算）。"""
+        if any(same_path(closed, path) for closed in self._closed_on_disk):
+            return True
+        return self._exec_records is not None and self._exec_records.network_closed(path) is True
 
     def _settle_marks(self) -> None:
         """名單上關著的都要有記號；拿掉了、名單也存好了的不留記號。做不成的 ``tick`` 再試。"""
@@ -656,10 +665,15 @@ class GrantBook:
         """
         kept = [replace(g, network=False) if g is grant else g for g in self._grants]
         self._commit_anyway(kept, self._cages)
-        if not self._stays_closed(grant.path):
-            if self._exec_records is not None:
-                self._exec_records.drop_baseline(grant.path)
-            raise Refused("stopped_not_saved")
+        self._check_stays_closed(grant)
+
+    def _check_stays_closed(self, grant: Grant) -> None:
+        """重開後不會還是關著的：刪基準，要人重新開放才能再用，並回沒存成。"""
+        if self._stays_closed(grant.path):
+            return
+        if self._exec_records is not None:
+            self._exec_records.drop_baseline(grant.path)
+        raise Refused("stopped_not_saved")
 
     def shrink(self, name: str, path: str, change: str) -> tuple[Grant, int, str]:
         """Touka 設定頁縮小名單（ADR-0330 2b）：名稱（不分大小寫）和路徑都對上同一筆才改。
@@ -688,8 +702,7 @@ class GrantBook:
                     return found, self.revision, change
                 # 上次可能沒存成：再試一次，還是不行就照樣說沒存成
                 self.save_again()
-                if not self._stays_closed(found.path):
-                    raise Refused("stopped_not_saved")
+                self._check_stays_closed(found)
                 return found, self.revision, change
             if change == CHANGE_REMOVE or found.executable:
                 self._take_out([found])
@@ -855,6 +868,7 @@ class GrantBook:
         # ensure_ascii：沒整理到的名稱是籠子取的，可以有寫不成 UTF-8 的字元
         durable_replace_text(self._file, json.dumps(payload, ensure_ascii=True, indent=2))
         self._list_unsaved = False
+        self._closed_on_disk = _closed_paths(grants)
 
     def _unique_name(self, base: str) -> str:
         taken = {grant.name.casefold() for grant in self._grants}
