@@ -22,7 +22,7 @@ from src.protocols.mcp.oauth.models import (
     OAuthCredentialWireBinding,
     OAuthTransactionRecord,
 )
-from src.protocols.mcp.oauth.outbound import validate_oauth_endpoint
+from src.protocols.mcp.oauth.outbound import OAuthUpstreamError, validate_oauth_endpoint
 from src.protocols.mcp.oauth.profile import (
     OAuthProfile,
     OAuthProfileConflictError,
@@ -338,13 +338,16 @@ class McpOAuthRuntimeService:
                 auth_profile_id=profile.profile_id,
             )
             async def disconnect_grant() -> Any:
-                return await self._connector.disconnect(
-                    slot=slot,
-                    private_network_policy=lambda url: profile.allowed_private_cidrs(
-                        server_name,
-                        url,
-                    ),
-                )
+                try:
+                    return await self._connector.disconnect(
+                        slot=slot,
+                        private_network_policy=lambda url: profile.allowed_private_cidrs(
+                            server_name,
+                            url,
+                        ),
+                    )
+                except TimeoutError as exc:  # the other side never answered: say so, like an error
+                    raise OAuthUpstreamError() from exc
 
             if self._delegation_disconnect_fence is None:
                 result = await disconnect_grant()

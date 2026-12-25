@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import httpx2
 import pytest
+from src.protocols.mcp.oauth import service
 from src.protocols.mcp.oauth.keyring import OAuthKeyUnavailableError
 from src.protocols.mcp.oauth.outbound import OAuthHttpClient, OAuthUpstreamError
 
@@ -44,6 +45,21 @@ async def test_disconnecting_a_registered_client_sends_its_password(tmp_path, mo
     assert await touka.disconnect() == 200
     [sent] = touka.server.forms("/revoke")
     assert sent["client_secret"] == [CLIENT_PASSWORD]
+
+
+@pytest.mark.parametrize("trouble", ["down", "silent"])
+async def test_disconnecting_says_when_the_other_side_did_not_answer(
+    tmp_path, monkeypatch, trouble
+):
+    """回錯誤和一直不回答一樣：本機已經作廢，也要說對方沒有收到."""
+    monkeypatch.setattr(service, "OAUTH_DISCONNECT_REVOCATION_TIMEOUT_SECONDS", 0.05)
+    touka = await UserSide(tmp_path).start(monkeypatch)
+    await touka.connect()
+    setattr(touka.server, trouble, True)
+    response = await touka.http.delete(ACCOUNT)
+    assert response.status_code == 502, response.text
+    assert response.json()["detail"]["code"] == "MCP_OAUTH_UPSTREAM_ERROR"
+    assert await touka.grants() == ["tombstoned"]
 
 
 @pytest.mark.parametrize("method", ["none", "client_secret_post", "client_secret_basic"])

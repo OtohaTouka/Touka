@@ -8,6 +8,7 @@ import binascii
 import hashlib
 import hmac
 import json
+import logging
 import re
 import secrets
 from asyncio import to_thread
@@ -20,6 +21,8 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from filelock import AsyncFileLock  # noqa: FILELOCK_ASYNC_SSOT
 from pydantic import BaseModel, ConfigDict
+
+logger = logging.getLogger(__name__)
 
 _KID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 _STATE_DOMAIN = b"touka-mcp-oauth-state-v1\0"
@@ -90,6 +93,10 @@ class OAuthKeyRing:
         self.current = current
         self.retiring = retiring
         self._keys = {key.kid: key for key in keys}
+
+    def contradicts(self, other: OAuthKeyRing) -> bool:
+        """Return whether the other ring has other content under a name held here。"""
+        return any(self._keys.get(kid, key) != key for kid, key in other._keys.items())
 
     @staticmethod
     def _encode(value: bytes) -> str:
@@ -281,8 +288,11 @@ class OAuthKeyRingProvider:
 
     def started_with(self, kid: str) -> OAuthKeyRing | None:
         """Return the key this process was started with, if it is the one asked for。"""
-        ring = self._ring(self._startup) if self._startup.current else None
-        return OAuthKeyRing(current=ring.current) if ring and ring.current.kid == kid else None
+        try:
+            key = OAuthKey.parse(self._startup.current)
+        except OAuthKeyFormatError:
+            return None  # none, or a damaged one: .env may have been put right since
+        return OAuthKeyRing(current=key) if key.kid == kid else None
 
     def _require_saved(self) -> OAuthKeySet:
         saved = self._saved()
@@ -379,5 +389,14 @@ class OAuthKeyRingProvider:
                         raise OAuthKeyUnavailableError()
                     values = replace(values, current=candidate)
         ring = self._ring(values)
+        for key in (ring.current, *ring.retiring):
+            started = self.started_with(key.kid)
+            if started is not None and started.contradicts(ring):
+                logger.warning(
+                    "%s: the key %s has other content in .env than when this container was "
+                    "created; what was written with the earlier content cannot be read",
+                    self._current_name,
+                    key.kid,
+                )
         self.active = values
         return ring

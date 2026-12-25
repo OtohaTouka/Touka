@@ -9,6 +9,7 @@ import sys
 import tempfile
 import threading
 from collections.abc import Collection, Mapping, MutableMapping
+from contextlib import suppress
 from pathlib import Path
 from typing import Any, Literal
 
@@ -762,7 +763,8 @@ def persist_generated_secrets(updates: dict[str, str]) -> bool:
         return False
     finally:
         if temporary_path is not None:
-            temporary_path.chmod(0o600)  # Windows 刪不掉唯讀的檔，裡面有金鑰
+            with suppress(OSError):  # 有些磁碟不能改權限，照樣要刪
+                temporary_path.chmod(0o600)  # Windows 刪不掉唯讀的檔，裡面有金鑰
             temporary_path.unlink(missing_ok=True)
     apply_runtime_env(updates)
     logger.info("🔑 Atomically persisted secret set: %s", ", ".join(sorted(updates)))

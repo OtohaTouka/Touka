@@ -41,6 +41,9 @@ class OAuthRotationKeyProvider(Protocol):
     async def reload(self) -> OAuthKeyRing:
         """Reload the authoritative durable ring."""
 
+    def started_with(self, kid: str) -> OAuthKeyRing | None:
+        """Return the key this process was started with, if it is the one asked for."""
+
     async def retire(self, *, epoch: int) -> OAuthKeyRing:
         """Atomically remove the retiring key after all fences pass."""
 
@@ -95,9 +98,14 @@ class OAuthKeyRotationService:
         if current.phase != OAuthKeyRotationPhase.STABLE:
             raise OAuthKeyRotationError()
         candidate = self._provider.create_rotation_candidate()
-        # The old key is copied from .env: another key there would push out the one in use.
+        # The old key is copied from .env: another key there, or other content under the same
+        # name, would push out the one in use.
         saved = await self._provider.reload()
-        if saved.current.kid != current.current_kid or saved.retiring:
+        if (
+            saved.current.kid != current.current_kid
+            or saved.retiring
+            or self._store.contradicts(saved)
+        ):
             raise OAuthKeyRotationError()
         try:
             prepared = await self._store.begin_key_rotation(
@@ -213,7 +221,11 @@ class OAuthKeyRotationService:
                 return
             if self._store.key_ids == [ring.current.kid]:
                 return  # already in hand: a slip in .env must not replace a key that works
-        elif not (single and record.phase == OAuthKeyRotationPhase.WORKER_CONVERGE):
+        elif self._store.contradicts(ring):
+            raise OAuthKeyRotationError()  # a slip in .env: the change waits for the right key
+        elif single and record.phase == OAuthKeyRotationPhase.WORKER_CONVERGE:
+            return  # _finish drops the old key, once nothing is left that needs it
+        else:
             self._validate_dual_ring(record, ring)
         self._store.replace_keyring(ring)
 
@@ -274,7 +286,7 @@ class OAuthKeyRotationService:
             ring = await self._provider.retire(epoch=record.epoch)
             if ring.current.kid != record.current_kid or ring.retiring:
                 raise OAuthKeyRotationError()
-            self._store.replace_keyring(ring)
+        self._store.replace_keyring(ring)
         if not await self._store.complete_key_rotation(epoch=record.epoch):
             raise OAuthStoreCorruptionError()
         return await self._store.get_key_rotation()

@@ -625,6 +625,9 @@ class WorkloadOAuthControlService:
                     )
                 )
             ):
+                # The record of a wait may be missing (it could not be saved): wait here too.
+                if not await self._drain_all_egress(frozenset()):
+                    raise WorkloadControlRecoveryRequired()
                 await self._mutation_coordinator.complete(
                     fence_id=self._mutation_coordinator.pending_fence_id
                 )

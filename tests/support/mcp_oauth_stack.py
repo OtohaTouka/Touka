@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
@@ -110,7 +111,7 @@ class AuthorizationServer:
     def __init__(self, *, registers: bool, renews: bool) -> None:
         self.requests: list[httpx2.Request] = []
         self.registers, self.renews = registers, renews
-        self.down = False
+        self.down = self.silent = False  # silent＝連得上，作廢的請求卻一直不回答
         self._issued = 0
 
     def forms(self, path: str) -> list[dict[str, list[str]]]:
@@ -118,6 +119,8 @@ class AuthorizationServer:
 
     async def __call__(self, request: httpx2.Request) -> httpx2.Response:
         self.requests.append(request)
+        if self.silent and request.url.path == "/revoke":
+            await asyncio.Event().wait()
         status, body = self._answer(request)
         return httpx2.Response(status, headers=_JSON, json=body)
 
@@ -142,6 +145,8 @@ class AuthorizationServer:
             return 201, {**json.loads(request.content), **issued, "client_secret_expires_at": 0}
         if path == "/revoke":
             sent = parse_qs(request.content.decode()).get("client_secret")
+            if self.down:
+                return 503, {"error": "temporarily_unavailable"}
             if self.registers and sent != [CLIENT_PASSWORD]:
                 return 401, {"error": "invalid_client"}
             return 200, {}

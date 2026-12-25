@@ -83,6 +83,10 @@ class OAuthSqliteStore:
         """Return the names of the keys in hand, the writing one first。"""
         return [key.kid for key in (self._keyring.current, *self._keyring.retiring)]
 
+    def contradicts(self, keyring: OAuthKeyRing) -> bool:
+        """Return whether a key in hand has other content in this ring。"""
+        return self._keyring.contradicts(keyring)
+
     def replace_keyring(self, keyring: OAuthKeyRing) -> None:
         """Atomically replace the process-local read/write key ring."""
         self._keyring = keyring

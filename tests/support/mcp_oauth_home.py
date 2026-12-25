@@ -72,10 +72,15 @@ class Home:
         monkeypatch.setenv("TOUKA_ENV_FILE", str(self.env_path))
         monkeypatch.setattr(config, "is_bootstrap_enabled", lambda: True)
         monkeypatch.setattr(user_bootstrap, "get_current_epoch", lambda: self.now)
-        for name in (*KEYS, *WORKLOAD_KEYS, *SOURCES):  # 存好金鑰時會改這兩處，測完要還原
-            monkeypatch.delenv(name, raising=False)
+        # 啟動和存好金鑰時會寫環境變數、config 的常數與 settings，測完都要還原。本來沒有的環境變數
+        # 要先設再刪才會記下來：只用 delenv 的話，之後寫進去的會留給別的測試。
+        providers = (*config.PROVIDER_KEY_URLS, *config.PROVIDER_KEY_URLS.values())
+        for name in (*KEYS, *WORKLOAD_KEYS, *SOURCES, *providers):
+            monkeypatch.setenv(name, "")
+            monkeypatch.delenv(name)
             if hasattr(config, name):
                 monkeypatch.setattr(config, name, getattr(config, name))
+        monkeypatch.setattr(config, "settings", config.settings.model_copy())
 
     def new_container(self, **extra: str) -> dict[str, str]:
         """``extra``＝compose 的 ``environment:``，贏過 ``.env``."""

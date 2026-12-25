@@ -1295,6 +1295,10 @@ class WorkloadOAuthStore:
             raise WorkloadStoreCorruptionError()
         return int(row["authority_epoch"])
 
+    def contradicts(self, keyring: oauth_keyring.OAuthKeyRing) -> bool:
+        """Return whether a key in hand has other content in this ring。"""
+        return self._keyring.contradicts(keyring)
+
     def replace_keyring(self, keyring: oauth_keyring.OAuthKeyRing) -> None:
         """Swap the in-memory ring only after its durable source is verified。"""
         self._keyring = keyring

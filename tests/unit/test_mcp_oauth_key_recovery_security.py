@@ -17,6 +17,7 @@ from typing import Any
 import aiosqlite
 import pytest
 from src import config
+from src.core.exceptions import ErrorCode, ToukaException
 from src.protocols.mcp.oauth import keyring
 from src.protocols.mcp.oauth.bootstrap import McpOAuthRuntimeBundle
 from src.protocols.mcp.oauth.keyring import (
@@ -27,6 +28,7 @@ from src.protocols.mcp.oauth.keyring import (
 from src.protocols.mcp.oauth.models import OAuthKeyRotationPhase as Phase
 from src.protocols.mcp.oauth.rotation import OAuthKeyRotationError
 from src.protocols.mcp.oauth.store import OAuthStoreCorruptionError
+from src.routers import mcp_oauth, mcp_oauth_workload
 
 from tests.support.mcp_oauth_home import (
     KEYS,
@@ -43,6 +45,7 @@ from tests.support.mcp_oauth_home import (
 KEY, RETIRED, PHASE, EPOCH = KEYS
 LOST = "is not the one this database was written with"
 PUT_BACK = "put it back in .env"
+CHANGED = "has other content in .env"
 both_kinds = pytest.mark.parametrize("names", [KEYS, WORKLOAD_KEYS], ids=["user", "workload"])
 
 
@@ -65,6 +68,11 @@ def provider(home: Home, names=KEYS, *, startup="", source="managed") -> OAuthKe
         rotation_phase_name=names[2],
         key_epoch_name=names[3],
     )
+
+
+def slip(key: str) -> str:
+    """代號不變、內容打錯一個字，仍然是一把看得懂的金鑰."""
+    return key[:-10] + ("A" if key[-10] != "A" else "B") + key[-9:]
 
 
 async def connected(root, monkeypatch, name="home"):
@@ -144,6 +152,17 @@ async def test_the_saved_key_wins_over_the_one_the_container_started_with(
     home.set_env(**{names[0]: new_key("k2"), names[1]: json.dumps([new_key("k1")])})
     ring = await provider(home, names, startup=new_key("k1")).load()
     assert (ring.current.kid, [key.kid for key in ring.retiring]) == ("k2", ["k1"])
+
+
+@both_kinds
+async def test_a_start_says_which_setting_was_changed(tmp_path, monkeypatch, caplog, names):
+    home = Home(tmp_path, monkeypatch)
+    good = new_key("k1")
+    home.set_env(**{names[0]: slip(good)})
+    await provider(home, names, startup=good).load()
+    [told] = warnings_of(caplog).splitlines()
+    assert CHANGED in told
+    assert told.startswith(f"{names[0]}: ")
 
 
 @both_kinds
@@ -269,6 +288,7 @@ async def test_a_change_goes_on_after_the_old_key_left_the_file(tmp_path, monkey
     if not busy:
         touka = await home.boot(container if how == "restart" else home.new_container())
     assert (await touka.rotation.maintain(now=home.now)).phase == Phase.STABLE
+    assert touka.store.key_ids == [home.env().split(":")[1]]  # 舊的那把也從記憶體拿掉
     assert await token_of(touka, home.now) == "access-one"
     await touka.rotation.start(now=home.now)
 
@@ -415,15 +435,83 @@ async def test_a_change_never_starts_from_a_file_that_does_not_match(tmp_path, m
     assert await token_of(touka, home.now) == "access-one"
 
 
-async def test_a_workload_change_never_starts_from_such_a_file(tmp_path, monkeypatch):
-    home = Home(tmp_path, monkeypatch)
-    touka = await home.boot_workload(home.new_container())
-    home.set_env(**{WORKLOAD_KEYS[0]: new_key("k0")})
+async def test_a_change_never_starts_from_a_key_with_other_content(tmp_path, monkeypatch):
+    """代號相同、內容被改到：開始換就會把手上好的那把擠掉."""
+    home, _container, touka = await connected(tmp_path, monkeypatch)
+    home.set_env(**{KEY: slip(home.env())})
+    before = home.env_text()
     with pytest.raises(OAuthKeyRotationError):
         await touka.rotation.start(now=home.now)
     assert await phase(touka) == Phase.STABLE
+    assert home.env_text() == before
+    assert await token_of(touka, home.now) == "access-one"
+
+
+@pytest.mark.parametrize(
+    "mapper",
+    [mcp_oauth._raise_mapped_oauth_error, mcp_oauth_workload._raise_mapped_workload_error],
+    ids=["user", "workload"],
+)
+def test_a_file_that_cannot_be_read_is_a_conflict(mapper):
+    with pytest.raises(ToukaException) as caught:
+        mapper(OAuthKeyFormatError())
+    assert caught.value.code == ErrorCode.MCP_OAUTH_KEY_ROTATION_CONFLICT
+
+
+async def test_the_old_key_stays_in_hand_while_something_needs_it(tmp_path, monkeypatch):
+    home, _container, late = await connected(tmp_path, monkeypatch)
+    touka = await home.boot(home.new_container())
+    await touka.rotation.start(now=home.now)
+    await touka.rotation.maintain(now=home.now)
+    home.now += 700
+    await touka.rotation.maintain(now=home.now)
+    assert await phase(touka) == Phase.WORKER_CONVERGE
+    await connect(late, home.now, "human-c", "late")
+    home.set_env(**{RETIRED: "[]"})
+    with pytest.raises(OAuthStoreCorruptionError):
+        await touka.rotation.maintain(now=home.now + 5)
+    assert await token_of(touka, home.now + 5, "human-c") == "access-late"
+
+
+@pytest.mark.parametrize("env", ["another key", "other content", "old key still there"])
+async def test_a_workload_change_never_starts_from_such_a_file(tmp_path, monkeypatch, env):
+    home = Home(tmp_path, monkeypatch)
+    touka = await home.boot_workload(home.new_container())
+    good = home.env(WORKLOAD_KEYS[0])
+    home.set_env(
+        **{
+            "another key": {WORKLOAD_KEYS[0]: new_key("k0")},
+            "other content": {WORKLOAD_KEYS[0]: slip(good)},
+            "old key still there": {WORKLOAD_KEYS[1]: json.dumps([new_key("k0")])},
+        }[env]
+    )
+    before = home.env_text()
+    for step in (touka.rotation.start, touka.rotation.maintain):  # 按重試也會先跑 maintain
+        with pytest.raises(OAuthKeyRotationError):
+            await step(now=home.now)
+    assert await phase(touka) == Phase.STABLE
     assert touka.rotation._mutation_coordinator.pending_fence_id is None
+    assert touka.store._keyring.current.serialize() == good
+    assert home.env_text() == before
     await touka.aclose()
+
+
+@pytest.mark.parametrize("line", [KEY, RETIRED], ids=["new key", "old key"])
+async def test_other_content_during_a_change_waits_for_the_right_key(tmp_path, monkeypatch, line):
+    home, _container, touka = await connected(tmp_path, monkeypatch)
+    await touka.rotation.start(now=home.now)
+    await connect(touka, home.now, "human-b", "two")
+    good = home.env(line)
+    home.set_env(**{line: slip(good) if line == KEY else json.dumps([slip(json.loads(good)[0])])})
+    home.now += 5
+    with pytest.raises(OAuthKeyRotationError):
+        await touka.rotation.maintain(now=home.now)
+    assert await token_of(touka, home.now) == "access-one"
+    assert await token_of(touka, home.now, "human-b") == "access-two"
+    home.set_env(**{line: good})
+    assert (await finish(home, touka)).phase == Phase.STABLE
+    assert await token_of(touka, home.now) == "access-one"
+    assert await token_of(touka, home.now, "human-b") == "access-two"
 
 
 # ── .env、容器、資料庫說的不一樣 ──────────────────────
@@ -468,12 +556,56 @@ async def test_the_database_decides_between_the_file_and_the_container(
         await touka.rotation.maintain(now=home.now)
 
 
+async def test_three_different_keys_use_the_one_in_the_file(tmp_path, monkeypatch, caplog):
+    """容器那把也不是資料庫記的：不能拿來用."""
+    home, _container, _touka = await connected(tmp_path, monkeypatch)
+    home.set_env(**{KEY: new_key("k0")})
+    home.now += 1000
+    touka = await home.boot(home.new_container(**{KEY: new_key("k9")}))
+    assert key_in_hand(touka) == "k0"
+    assert LOST in warnings_of(caplog)
+
+
+async def test_a_damaged_key_in_the_container_does_not_stop_a_good_one(
+    tmp_path, monkeypatch, caplog
+):
+    """``.env`` 已經改好、只是還沒重建容器."""
+    home, _container, _touka = await connected(tmp_path, monkeypatch)
+    home.set_env(**{KEY: new_key("k0")})
+    home.now += 1000
+    touka = await home.boot(home.new_container(**{KEY: new_key("k9")[:-5]}))
+    assert key_in_hand(touka) == "k0"
+    assert LOST in warnings_of(caplog)
+
+
 async def test_a_slip_in_the_file_does_not_replace_a_working_key(tmp_path, monkeypatch):
     home, _container, touka = await connected(tmp_path, monkeypatch)
-    key = home.env()
-    home.set_env(**{KEY: key[:-10] + ("A" if key[-10] != "A" else "B") + key[-9:]})
+    home.set_env(**{KEY: slip(home.env())})
     await touka.rotation.maintain(now=home.now + 300)
     assert await token_of(touka, home.now) == "access-one"
+
+
+@pytest.mark.parametrize("line", [KEY, RETIRED], ids=["key", "old key"])
+async def test_other_content_under_the_same_name_is_reported(tmp_path, monkeypatch, caplog, line):
+    """只重開時容器還留著原本那把，看得出 ``.env`` 的內容被改過；改回來就讀得到."""
+    home, container, touka = await connected(tmp_path, monkeypatch)
+    name = key_in_hand(touka)
+    if line == RETIRED:
+        await touka.rotation.start(now=home.now)
+    good = home.env(line)
+    home.set_env(**{line: slip(good) if line == KEY else json.dumps([slip(json.loads(good)[0])])})
+    home.now += 1000
+    caplog.clear()
+    touka = await home.boot(container)
+    assert await token_of(touka, home.now) is None
+    [told] = [text for text in warnings_of(caplog).splitlines() if CHANGED in text]
+    assert name in told
+    for key in (container[KEY], home.env(), *json.loads(home.env(RETIRED))):
+        assert key.split(":")[2] not in caplog.text
+    home.set_env(**{line: good})
+    caplog.clear()
+    assert await token_of(await home.boot(container), home.now) == "access-one"
+    assert CHANGED not in warnings_of(caplog)
 
 
 async def test_a_process_that_slept_through_a_change_takes_the_new_key(tmp_path, monkeypatch):
@@ -665,7 +797,7 @@ def test_printing_the_key_set_shows_no_key():
     assert "secret-part" not in repr(keyring.OAuthKeySet("v1:k1:secret-part", "[]", "stable", "1"))
 
 
-@pytest.mark.parametrize("step", ["writing", "replacing"])
+@pytest.mark.parametrize("step", ["writing", "replacing", "setting permissions"])
 def test_a_failed_save_leaves_no_copy_of_the_file(tmp_path, monkeypatch, step):
     """唯讀的 ``.env``（Windows 換不掉、也刪不掉唯讀檔）或磁碟滿：旁邊不能留下帶金鑰的暫存檔."""
     home = Home(tmp_path, monkeypatch)
@@ -683,8 +815,29 @@ def test_a_failed_save_leaves_no_copy_of_the_file(tmp_path, monkeypatch, step):
 
     with monkeypatch.context() as patch:
         patch.setattr(Path, "unlink", unlink)
-        patch.setattr(*((os, "fsync") if step == "writing" else (Path, "replace")), refuse)
+        broken = {"writing": (os, "fsync"), "replacing": (Path, "replace")}
+        patch.setattr(*broken.get(step, (Path, "chmod")), refuse)
         assert not config.persist_generated_secrets({KEY: new_key("k2")})
     home.env_path.chmod(stat.S_IREAD | stat.S_IWRITE)
     assert [file.name for file in home.env_path.parent.iterdir()] == [".env"]
     assert ":k1:" in home.env()
+
+
+async def test_the_stand_in_home_leaves_nothing_behind(tmp_path):
+    """留下一把金鑰的話，之後跑的備份測試會看到它（檔案順序每次不同）."""
+
+    def everywhere() -> dict[str, Any]:
+        constants = {f"config.{name}": getattr(config, name, None) for name in KEYS}
+        settings = {f"settings.{k}": v for k, v in config.settings.model_dump().items()}
+        return {**config.get_full_env(), **settings, **constants}
+
+    before = everywhere()
+    with pytest.MonkeyPatch.context() as patch:
+        await provider(Home(tmp_path / "one", patch)).load()
+    with pytest.MonkeyPatch.context() as patch:
+        home = Home(tmp_path / "two", patch)
+        await home.boot(home.new_container())
+        await (await home.boot_workload(home.new_container())).aclose()
+    after = everywhere()
+    names = before.keys() | after.keys()  # 只印名稱，不印值
+    assert [name for name in names if before.get(name) != after.get(name)] == []

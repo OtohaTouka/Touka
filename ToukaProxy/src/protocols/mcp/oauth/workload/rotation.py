@@ -29,6 +29,7 @@ class WorkloadRotationProvider(Protocol):
     """Dedicated workload-key persistence seam。"""
 
     source: str
+    saved: bool
 
     def create_rotation_candidate(self) -> OAuthKey:
         """Generate but do not persist one next key。"""
@@ -151,7 +152,11 @@ class WorkloadKeyRotationService:
             raise OAuthKeyRotationError()
         candidate = self._provider.create_rotation_candidate()
         saved = await self._provider.reload()
-        if saved.current.kid != current.current_kid or saved.retiring:
+        if (
+            saved.current.kid != current.current_kid
+            or saved.retiring
+            or self._store.contradicts(saved)
+        ):
             raise OAuthKeyRotationError()
         try:
             fence_id = await self._mutation_coordinator.begin(
@@ -270,6 +275,8 @@ class WorkloadKeyRotationService:
         if self._mutation_coordinator.pending_fence_id is not None:
             await self._drain(frozenset())
         ring = await self._provider.reload()
+        if self._store.contradicts(ring):
+            raise OAuthKeyRotationError()  # a slip in .env must not replace a key that works
         if record.phase == OAuthKeyRotationPhase.STABLE:
             if (
                 ring.current.kid != record.current_kid

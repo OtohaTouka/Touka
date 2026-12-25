@@ -145,6 +145,25 @@ async def test_retry_finishes_a_withdrawal_that_timed_out(touka):
     assert await touka.ready()
 
 
+async def test_retry_waits_even_when_the_pending_record_was_not_saved(touka, monkeypatch):
+    touka.give_up_quickly()
+    await touka.admin("PUT", "/profiles/direct-a", json=workload_profile(1))
+    permit = await touka.send_in_flight()
+
+    async def database_is_busy(**_kwargs: object) -> None:
+        raise OSError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(touka.workload.store, "record_pending_revocation", database_is_busy)
+        await touka.admin("DELETE", "/profiles/direct-a?expected_generation=1")
+    assert (await touka.admin("POST", "/recovery/retry")).status_code == 409
+    assert not await touka.ready()
+    await touka.workload.permits.release(permit.permit_id)
+    assert (await touka.admin("POST", "/recovery/retry")).status_code == 200
+    again = await touka.admin("PUT", "/profiles/direct-a", json=workload_profile(1))
+    assert again.status_code == 200
+
+
 async def test_reconciling_while_work_runs_can_be_finished_later(touka, monkeypatch):
     touka.give_up_quickly()
     profiles = touka.control._profiles
