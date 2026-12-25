@@ -401,9 +401,6 @@ def _use_env_file() -> None:
         first = dotenv_values(file, interpolate=False, encoding="utf-8-sig")
         written = {k.upper() for k, v in first.items() if not is_blank_env(v or "")}
         stored = {u: f"${{{u}}}" for u in urls & written} | stored
-    # 寫成變數的先展開：等別家補了預設網址才展開，跟著它的這一家金鑰會送去那裡
-    own = {k.upper(): v for k, v in dotenv_values(stream=io.StringIO(text)).items()}
-    followed = {u: own.get(u) or "" for u in urls if "$" in stored.get(u, "")}
     updates = _env_file_updates(
         os.environ, STARTUP_ENV_KEYS, stored, file_wins=bool(os.environ.get("TOUKA_ENV_FILE"))
     )
@@ -413,6 +410,10 @@ def _use_env_file() -> None:
     variables = {k for k, v in raw.items() if "$" in v}
     kept = (updates.keys() - from_file) & ((stored.keys() - variables) | (variables - given))
     kept |= {k for k in from_file if "$" in updates[k]}
+    os.environ.update({k: updates[k] for k in from_file})
+    # 寫成變數的在補預設網址之前展開：之後才展開，跟著別家網址的這一家，金鑰會送去別家的官方網址
+    own = {k.upper(): v for k, v in dotenv_values(stream=io.StringIO(text)).items()}
+    followed = {u: own.get(u) or "" for u in urls if "$" in stored.get(u, "")}
     os.environ.update(followed | updates)
     if replaced:
         logger.warning(".env 和容器環境不同，已改用 .env 的：%s", ", ".join(replaced))

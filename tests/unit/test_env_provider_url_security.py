@@ -736,6 +736,17 @@ def test_a_fallback_is_not_used_when_the_environment_has_a_blank_address(
     assert in_use not in (RELAY, config.Settings.model_fields[url].default)
 
 
+@pair
+def test_a_value_written_below_the_address_still_counts(native, first_file, monkeypatch, url, key):
+    """變數寫在網址下面、根目錄那個 ``.env`` 又有它的空白行：照樣連得上."""
+    first_file.write_text("TOUKA_TEST_HOST=\n", encoding="utf-8")
+    text = f"{key}={OLD}\n{url}=${{TOUKA_TEST_HOST}}\nTOUKA_TEST_HOST={RELAY}\n"
+    _write(native, text)
+    _forget(monkeypatch, ["TOUKA_TEST_HOST"])
+
+    assert getattr(_restart(monkeypatch), url) == RELAY
+
+
 @pytest.mark.parametrize("line", ["", "{url}=\n"], ids=["not-written", "blank"])
 @pytest.mark.parametrize("fixture", ["path", "native"])
 def test_an_address_that_follows_another_one_does_not_go_to_its_default(
