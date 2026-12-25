@@ -194,7 +194,7 @@ def create_backup(*, auto: bool = False) -> dict[str, str | None]:
         logger.warning("Backup finished but the new snapshot is unclear (%d new files)", len(added))
     else:
         # 每一種備份成功都留一行：更新前靠它確認剛做好的是哪一份。只寫檔名，不寫路徑。
-        logger.warning("AUDIT: backup done: %s", added[0])
+        logger.warning("AUDIT: backup done: %r", added[0])
     return {
         "status": "success",
         "message": "Backup created successfully",

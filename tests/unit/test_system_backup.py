@@ -35,11 +35,14 @@ def test_create_backup_success(monkeypatch, tmp_path):
     assert "output" not in result
 
 
+@pytest.mark.parametrize("auto", [False, True])
 @pytest.mark.parametrize(
     ("new_files", "done"),
     [(["Touka_Backup_1.zip"], True), ([], False), (["Touka_Backup_1.zip", "x.zip"], False)],
 )
-def test_a_finished_backup_leaves_one_audit_line(monkeypatch, tmp_path, caplog, new_files, done):
+def test_a_finished_backup_leaves_one_audit_line(
+    monkeypatch, tmp_path, caplog, new_files, done, auto
+):
     """更新 Docker 前要能從紀錄看出有沒有剛做好的備份；只寫檔名，說不準是哪一份時不說做好了。"""
     script = tmp_path / "manage_backup.py"
     script.write_text("# stub", encoding="utf-8")
@@ -55,10 +58,10 @@ def test_a_finished_backup_leaves_one_audit_line(monkeypatch, tmp_path, caplog, 
 
     monkeypatch.setattr(system_backup.subprocess, "run", _run)
     with caplog.at_level(logging.WARNING, logger=system_backup.logger.name):
-        system_backup.create_backup()
+        system_backup.create_backup(auto=auto)
 
     lines = [r.getMessage() for r in caplog.records if r.name == system_backup.logger.name]
-    assert ("AUDIT: backup done: Touka_Backup_1.zip" in lines) is done
+    assert ("AUDIT: backup done: 'Touka_Backup_1.zip'" in lines) is done
     assert len(lines) == 1
     assert str(tmp_path) not in lines[0]
 
