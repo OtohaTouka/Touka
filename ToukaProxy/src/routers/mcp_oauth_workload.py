@@ -19,6 +19,7 @@ from src.models.mcp_oauth_workload import (
     WorkloadRecoveryItem,
     WorkloadTransitionReconcileRequest,  # noqa: TC001
 )
+from src.protocols.mcp.oauth.keyring import OAuthKeyFormatError, OAuthKeyUnavailableError
 from src.protocols.mcp.oauth.models import OAuthKeyRotationRecord
 from src.protocols.mcp.oauth.rotation import (
     OAuthKeyRotationError,
@@ -127,9 +128,9 @@ def _raise_mapped_workload_error(exc: Exception) -> NoReturn:
         raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED) from exc
     if isinstance(exc, WorkloadControlRecoveryRequired):
         raise ToukaException(ErrorCode.MCP_OAUTH_STALE_AUTHORIZATION) from exc
-    if isinstance(exc, OAuthKeyRotationUnavailableError):
+    if isinstance(exc, (OAuthKeyRotationUnavailableError, OAuthKeyUnavailableError)):
         raise ToukaException(ErrorCode.MCP_OAUTH_KEY_ROTATION_UNAVAILABLE) from exc
-    if isinstance(exc, OAuthKeyRotationError):
+    if isinstance(exc, (OAuthKeyRotationError, OAuthKeyFormatError)):
         raise ToukaException(ErrorCode.MCP_OAUTH_KEY_ROTATION_CONFLICT) from exc
     if isinstance(
         exc,

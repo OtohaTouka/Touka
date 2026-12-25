@@ -151,16 +151,14 @@ class WorkloadDelegationRepository:
         version: str,
         author: str,
     ) -> WorkloadDelegationRecord:
-        """Create generation one or replace using exact generation+1 CAS。"""
+        """Accept only a newer generation than the one on file。
+
+        Numbers may skip: a withdrawn delegation leaves its number used in SQLite.
+        """
         async with self._lock:
             document = await self.load()
             existing = document.delegations.get(delegation.delegation_id)
-            if (
-                existing is None
-                and delegation.generation != 1
-                or existing is not None
-                and delegation.generation != existing.generation + 1
-            ):
+            if existing is not None and delegation.generation <= existing.generation:
                 raise WorkloadDelegationConflictError()
             delegations = dict(document.delegations)
             delegations[delegation.delegation_id] = delegation

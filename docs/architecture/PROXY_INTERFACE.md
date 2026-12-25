@@ -1020,6 +1020,13 @@ edit_soul沿既有0-based/min50/protected delete，五個動作共用檔名與�
 - `POST /mcp/servers/{server}/oauth/start`、`GET .../oauth/status`、
   `DELETE .../oauth` 皆有 `/v1` 對等路徑；start／disconnect 另驗 Origin，並以
   human＋execution soul＋installation/generation＋profile/generation 建 stable slot。
+- 再按一次 `start` 會取消還沒完成的那一次、回新的網址；先開的那個分頁完成時回 422。`reused` 保留在合約裡，
+  正常情況都是 `false`。中斷連線用和換憑證相同的用戶端認證方式通知授權伺服器；對方回錯誤、或 5 秒內沒有
+  回答時回 502，本機的授權照樣作廢（ADR-0206 的 2026-12-26 修訂，下兩條同）。
+- 換金鑰（`POST /admin/mcp/oauth/keys/rotation`）要求金鑰寫在 `.env`、代號和資料庫記的相同、內容和正在用的相同，
+  而且沒有還留著的舊金鑰，否則什麼都不寫就回 409：不在 `.env`、或外部金鑰是 `MCP_OAUTH_KEY_ROTATION_UNAVAILABLE`，其他
+  （含 `.env` 的金鑰看不懂）是 `MCP_OAUTH_KEY_ROTATION_CONFLICT`。
+- 設定檔的版本號不對，或刪除不存在的設定檔：409 `MCP_OAUTH_STALE_AUTHORIZATION`，不凍結任何授權。
 - callback 固定為 `/mcp/oauth/callback`（及 `/v1` parity），只接受全域 policy 綁定的
   method／response mode。預設 `form_post`；query 模式須明示 canary。parser 對 body、欄位
   與單欄 bytes 早期限流，state 在 token exchange 前 CAS 單次消耗。
@@ -1046,6 +1053,12 @@ edit_soul沿既有0-based/min50/protected delete，五個動作共用檔名與�
 - owner delegation 綁 exact P8-A active grant，但不複製 token。owner API 只送 installation/
   generation、exact tool、scope 與 expiry；profile/grant ID/version 由 Proxy 推導。P8-A source
   disconnect 必須先撤銷並 drain 所有衍生 delegation。
+- 列出與收回委託只看是不是登入的人自己委託的，不看他現在還是不是這個靈魂的擁有者；別人的看不到（空清單）、
+  收不回（403）。新增仍要求唯一擁有者。同一個編號的委託屬於別人而且仍有效（沒到期，而且他仍是那個靈魂唯一的
+  在職擁有者）時回 422。委託的版本可以跳號（ADR-0207 的 2026-12-26 修訂，下一條同）。
+- 設定檔的版本號不對回 422，不留下待修復的項目。`recovery/retry` 在收回或改設定的工作還沒停時回 200 加目前的
+  清單（「還在等」沒有記成時回 409 `MCP_OAUTH_STALE_AUTHORIZATION`），停了以後再叫一次才清空。換金鑰的條件與 409 和
+  使用者授權相同；`.env` 的金鑰和正在用的不同時，`recovery/retry` 也可能回同一個 409。
 - 只有單一 Proxy process 可啟用：`TOUKA_MCP_OAUTH_WORKLOAD_FILESYSTEM_KIND=local` 且 lifespan
   取得 `mcp_oauth_p8b_runtime.lock`。remote/unknown filesystem、第二個 process 或多 worker 拒絕啟動。
 - egress 次序固定為 durable audit intent → boot-local permit → permit 後 exact authority recheck → begin send →

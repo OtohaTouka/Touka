@@ -947,7 +947,9 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_mcp_oauth_api.py` ⭐ | **ADR-0206 / P8-A**：start/status/disconnect/admin/callback route、身分/Origin、消毒 ErrorCode、callback streaming body 早停，以及 query success／parse/runtime/unavailable 皆以 no-store HTML 清除 current history。 |
 | `test_mcp_oauth_bearer.py` ⭐ | **ADR-0206 / P8-A＋P8-B delegated refresh**：metadata drift／durable clock fence、refresh scope/token 語意、invalid_grant tombstone、dynamic authority revoke 與 refresh 前重驗；Basic／Post permit form fields 與真 HTTP header/form shape exact match。 |
 | `test_mcp_oauth_bootstrap.py` ⭐ | **ADR-0206 / P8-A**：feature gate、none/static 零 key/DB I/O、managed/external key、query canary、lifespan cleanup 與 injected clock/sleeper maintenance。 |
+| `test_mcp_oauth_connection_security.py` ⭐ | **ADR-0206**：換新憑證失敗下次再試、沒有換新憑證的照樣過期；中斷連線用和換憑證相同的認證方式通知對方，對方回錯誤或一直不回答都說得出來；再按一次連接會取消前一次、給新網址；設定檔版本不對時什麼都不變；不能換的金鑰回 409。整條路的替身在 `tests/support/mcp_oauth_stack.py`。 |
 | `test_mcp_oauth_full_flow.py` ⭐ | **ADR-0206 / P8-A**：mock AS authorization-code＋PKCE、callback、grant 與 request bearer 端到端。 |
+| `test_mcp_oauth_key_recovery_security.py` ⭐ | **ADR-0206／ADR-0207**：金鑰以 `.env` 為準、和容器不同時由資料庫記的那把決定；換金鑰停在任何一步，只重開或重建容器都接得回來；不該開始或不該收尾的一律拒絕而且什麼都不寫；代號相同、內容被改過的不換掉手上那把，重開時會提醒；維護一輪失敗會再試；金鑰不進錯誤文字、log 與留下的暫存檔。主機的替身在 `tests/support/mcp_oauth_home.py`。 |
 | `test_mcp_oauth_keyring.py` ⭐ | **ADR-0206 / P8-A**：32-byte key parser、AES-GCM/AAD、retiring ring、managed cross-process atomic generate/rotation 與 external fail-closed。 |
 | `test_mcp_oauth_manager.py` | **M4**：現代連線OAuth憑證管理與敏感值邊界。 |
 | `test_mcp_oauth_mode_baseline.py` ⭐ | **ADR-0206 / P8-A**：feature off、P8-B modes 與 headless delegation 明確 unsupported。 |
@@ -978,6 +980,7 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_mcp_workload_control.py` ⭐ | **ADR-0207 / P8-B**：profile/credential/metadata/delegation mutation、真 permit barrier、epoch-advanced failure fail-closed、cancel 保留 durable blocker、retry 完成 delegation document delete、source-disconnect exclusion、timeout→restart durable retry、多衍生 delegation 逐一收斂、typed present/absent transition reconcile 與 explicit finalize。source-disconnect exclusion 改成看事件先後：建立委派必須先排到守衛的鎖後面（測試用會回報「有人在等」的鎖），原本的 0.5 秒逾時改成 30 秒卡死保護；原寫法在守衛提早放鎖時照樣通過。 |
 | `test_mcp_workload_delegated_authority.py` ⭐ | **ADR-0207 / P8-B**：exact P8-A active grant authority、不複製 token、撤權/expiry/source generation拒絕。 |
 | `test_mcp_workload_delegation.py` ⭐ | **ADR-0207 / P8-B**：owner delegation JSON CAS、同 generation contention exactly-one-winner、ownership、exact installation/tool/scope/expiry 與 malformed fail-closed。 |
+| `test_mcp_workload_delegation_security.py` ⭐ | **ADR-0207**：收回後可以再委託、版本可以跳號；看得到與收得回只看是不是自己委託的；別人仍有效的委託不能取代，前擁有者留下的不擋新擁有者；設定檔版本不對什麼都不變；收回或對帳等待逾時，工作停了以後重試就完成（「還在等」沒有記成時也一樣）；換金鑰要等別人的工作停。 |
 | `test_mcp_workload_delegation_store.py` ⭐ | **ADR-0207 / P8-B**：delegation SQLite digest mirror、tombstone、source-slot listing、store-side source digest authentication 與 provable legacy backfill。 |
 | `test_mcp_workload_exchange.py` ⭐ | **ADR-0207 / P8-B**：client_secret basic/post、metadata/token endpoint、scope/token validation、final OAuth POST binding、permit 後 authority revalidation、audit-before-egress、retry/redaction。 |
 | `test_mcp_workload_fsm.py` ⭐ | **ADR-0207 / P8-B**：authority transition/revocation 狀態機與非法轉換 fail-closed。 |
