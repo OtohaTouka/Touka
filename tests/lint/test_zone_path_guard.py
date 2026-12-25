@@ -1250,7 +1250,7 @@ G2_SITES: dict[str, tuple[int, str]] = {
     ),
     f"src.config:<module>:{MANAGED_NAME}": (2, _OAUTH),
     f"src.protocols.mcp.oauth.bootstrap:build_mcp_oauth_runtime_bundle:{MANAGED_NAME}": (
-        1,
+        4,
         _OAUTH,
     ),
     f"{_KEYRING}.__init__:{MANAGED_NAME}": (1, _OAUTH),
@@ -1258,8 +1258,12 @@ G2_SITES: dict[str, tuple[int, str]] = {
     f"{_KEYRING}.prepare_rotation:{MANAGED_NAME}": (1, _OAUTH),
     f"{_KEYRING}.retire:{MANAGED_NAME}": (1, _OAUTH),
     f"{_KEYRING}.load:{MANAGED_NAME}": (2, _OAUTH),
-    f"src.protocols.mcp.oauth.rotation:OAuthKeyRotationService.start:{MANAGED_NAME}": (1, _OAUTH),
-    f"src.protocols.mcp.oauth.rotation:OAuthKeyRotationService.maintain:{MANAGED_NAME}": (
+    f"{_KEYRING}._saved:{MANAGED_NAME}": (1, _OAUTH),
+    f"src.protocols.mcp.oauth.rotation:OAuthKeyRotationService._start_locked:{MANAGED_NAME}": (
+        1,
+        _OAUTH,
+    ),
+    f"src.protocols.mcp.oauth.rotation:OAuthKeyRotationService._maintain_locked:{MANAGED_NAME}": (
         1,
         _OAUTH,
     ),

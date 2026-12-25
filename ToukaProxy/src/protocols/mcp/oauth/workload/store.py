@@ -836,6 +836,19 @@ class WorkloadOAuthStore:
             await db.commit()
         return int(epoch_row["authority_epoch"])
 
+    async def last_delegation_generation(self, delegation_id: str) -> int:
+        """Return the highest generation ever used, withdrawn ones included; 0 = never。"""
+        async with (
+            self._connection() as db,
+            db.execute(
+                "SELECT COALESCE(MAX(generation), 0) AS last FROM workload_delegations "
+                "WHERE delegation_id = ?",
+                (delegation_id,),
+            ) as cursor,
+        ):
+            row = await cursor.fetchone()
+        return int(row["last"]) if row is not None else 0
+
     async def get_active_delegation(
         self,
         *,
@@ -1281,6 +1294,10 @@ class WorkloadOAuthStore:
         if row is None:
             raise WorkloadStoreCorruptionError()
         return int(row["authority_epoch"])
+
+    def contradicts(self, keyring: oauth_keyring.OAuthKeyRing) -> bool:
+        """Return whether a key in hand has other content in this ring。"""
+        return self._keyring.contradicts(keyring)
 
     def replace_keyring(self, keyring: oauth_keyring.OAuthKeyRing) -> None:
         """Swap the in-memory ring only after its durable source is verified。"""

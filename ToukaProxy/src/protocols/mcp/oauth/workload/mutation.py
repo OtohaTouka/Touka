@@ -70,6 +70,11 @@ class WorkloadAuthorityMutationCoordinator:
         """Return the durable owner bound to the committed process fence。"""
         return self._pending_operation[0] if self._pending_operation is not None else None
 
+    @property
+    def pending_mutation_kind(self) -> str | None:
+        """Return what kind of mutation the committed process fence belongs to。"""
+        return self._pending_operation[1] if self._pending_operation is not None else None
+
     @asynccontextmanager
     async def serialized(self) -> AsyncIterator[None]:
         """Serialize control, recovery, and key-rotation mutations。"""
