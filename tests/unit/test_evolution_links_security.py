@@ -2,7 +2,8 @@
 
 代理人的指令寫得到 ``mcp_servers/managed/<skill>``：可以把 ``<skill>`` 換成連結，指到假的設定
 資料夾。以前演化的檔案方法先 ``resolve()`` 再讀寫，連結另一端的檔案會被寫進、讀出或送進部署審批卡。
-現在五個檔案方法與部署快照都經區內方法：路上有連結就以 ``skill_changed`` 拒絕，另一端不變。
+現在檔案方法與部署快照都經區內方法：路上有連結就以 ``skill_changed`` 拒絕，另一端不變。刪整個技能
+資料夾（ADR-0275 2026-12-25 修訂）時，連結只刪本身。
 
 - 流程層（只負責在舊程式上紅，R15）：經三個工具入口，用真的 ResourceManager 與
   ``EvolutionPathGuard``。舊程式的 ``MANAGED_BASE_DIR`` 在 import 時固定成 session 根，新舊程式要
@@ -134,12 +135,14 @@ def test_get_tool_root_is_the_literal_zone_text(managed, linked):
 
 @pytest.mark.parametrize("call", [
     lambda: EvolutionPathGuard.mkdir_tool("sample"),
+    lambda: EvolutionPathGuard.mkdir_tool("sample", ".build"),
+    lambda: EvolutionPathGuard.delete_tool_tree("sample", "server.py"),
     lambda: EvolutionPathGuard.write_tool_file("sample", "server.py", "NEW"),
     lambda: EvolutionPathGuard.read_tool_file("sample", "server.py"),
     lambda: EvolutionPathGuard.delete_tool_file("sample", "server.py"),
     lambda: EvolutionPathGuard.tool_file_exists("sample", "server.py"),
     lambda: evolution._deployment_files("sample"),
-], ids=["mkdir", "write", "read", "delete", "exists", "deployment_files"])
+], ids=["mkdir", "mkdir_in", "delete_in", "write", "read", "delete", "exists", "deployment_files"])
 def test_methods_refuse_a_linked_skill(linked, call):
     with expect_zone_refusal("ZoneLinkRefusedError"), pytest.raises(EvolutionRefused) as raised:
         call()
@@ -148,14 +151,37 @@ def test_methods_refuse_a_linked_skill(linked, call):
     _unchanged(linked)
 
 
+def test_deleting_the_environment_does_not_go_through_a_linked_skill(linked):
+    (linked / ".venv").mkdir()
+    (linked / ".venv" / "keep").write_text(CANARY, encoding="utf-8")
+    with expect_zone_refusal("ZoneLinkRefusedError"), pytest.raises(EvolutionRefused) as raised:
+        EvolutionPathGuard.delete_tool_tree("sample", ".venv")
+    assert raised.value.reason == "skill_changed"
+    assert (linked / ".venv" / "keep").exists(), LINK_FOLLOWED
+
+
+@pytest.mark.parametrize("names", [(), (".venv",)])
+def test_deleting_removes_the_link_and_not_the_other_side(managed, linked, names):
+    """整個技能資料夾、或裡面的 ``.venv`` 是連結：只刪連結本身，另一端不動."""
+    if names:
+        _remove_link(managed / "sample")
+        (managed / "sample").mkdir()
+        make_dir_link(managed / "sample" / ".venv", linked)
+    EvolutionPathGuard.delete_tool_tree("sample", *names)
+    _unchanged(linked)
+    assert (managed / "sample").exists() is bool(names)
+    assert not os.path.lexists(managed / "sample" / ".venv")
+
+
 @pytest.mark.parametrize("call", [
     lambda: EvolutionPathGuard.get_tool_root("a/b"),
+    lambda: EvolutionPathGuard.delete_tool_tree(""),
     lambda: EvolutionPathGuard.mkdir_tool("soul"),
     lambda: EvolutionPathGuard.write_tool_file("..", "server.py", "NEW"),
     lambda: EvolutionPathGuard.read_tool_file("", "server.py"),
     lambda: EvolutionPathGuard.delete_tool_file("a\\b", "server.py"),
     lambda: EvolutionPathGuard.tool_file_exists("Personal_Drive", "server.py"),
-], ids=["root", "mkdir", "write", "read", "delete", "exists"])
+], ids=["root", "delete_all", "mkdir", "write", "read", "delete", "exists"])
 def test_methods_refuse_a_bad_skill_name(managed, call):
     with pytest.raises(EvolutionRefused) as raised:
         call()

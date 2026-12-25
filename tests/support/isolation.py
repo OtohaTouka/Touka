@@ -232,6 +232,17 @@ def passthrough_launch(skill_id: str) -> EvolutionLaunch:
     return EvolutionLaunch(PassthroughRunner("landlock"), passthrough_evolution_profile(skill_id))
 
 
+def record_evolution_build(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    """演化建 venv 與裝套件的指令換成記錄器：不起行程、不連網；回傳記下的指令。"""
+    seen: list[list[str]] = []
+
+    async def run(_launch: EvolutionLaunch, _skill_id: str, argv: list[str], **_kw: Any) -> None:
+        seen.append(argv)
+
+    monkeypatch.setattr(EvolutionLaunch, "run", run)
+    return seen
+
+
 @dataclass(frozen=True)
 class FixedBroker:
     """既有測試用：以固定 profile（不在執行器範圍）呼叫真的 ``RunnerBroker.acquire``，回 runner."""

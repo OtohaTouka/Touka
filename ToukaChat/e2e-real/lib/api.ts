@@ -172,6 +172,14 @@ export async function refreshModels(token: string): Promise<void> {
   await call("POST", "/v1/models/refresh", token);
 }
 
+/** 刪掉一台 MCP 伺服器，和設定頁一樣整份存回去；後端會把其他的重新連上。沒有這台就不動。 */
+export async function removeMcpServer(token: string, name: string): Promise<void> {
+  const { mcpServers: servers } = await call<{ mcpServers: Record<string, unknown> }>("GET", "/v1/mcp/ui/config", token);
+  if (!(name in servers)) return;
+  const kept = Object.fromEntries(Object.entries(servers).filter(([each]) => each !== name));
+  await call("POST", "/v1/mcp/ui/config", token, { mcpServers: kept });
+}
+
 export async function disableHooks(token: string): Promise<void> {
   const current = await call<{ health: { revision: string | null } }>("GET", "/v1/hooks", token);
   await call("PUT", "/v1/hooks", token, {

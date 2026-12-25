@@ -6,6 +6,8 @@ Windows 找執行檔不看子程序的 ``cwd``；而且 venv 建在沙盒的 ``.
 部署寫進 ``server_config.json`` 的 ``command`` 同理（原本是 ``<沙盒>/Scripts/python.exe``，少了
 ``.venv``，部署後的伺服器指向不存在的直譯器）。
 
+核准之後環境會重建（ADR-0275 2026-12-25 修訂），``command`` 是重建的那一支。
+
 子程序一律換成記錄器，不建 venv、不連網；data 根換到 ``zone_data_root``（pytest 的 tmp）；
 部署卡與設定寫入換成替身，不寫真的設定檔、不熱掛載。
 """
@@ -45,11 +47,7 @@ def commands(monkeypatch: pytest.MonkeyPatch, skill_root: Path) -> list[dict[str
         seen.append({"cmd": list(cmd_list), "cwd": kwargs.get("cwd")})
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
-    guard = evolution.EvolutionPathGuard
-    monkeypatch.setattr(guard, "tool_file_exists", lambda *_a: False)
-    monkeypatch.setattr(guard, "write_tool_file", lambda *_a: None)
-    monkeypatch.setattr(guard, "delete_tool_file", lambda *_a: True)
-    monkeypatch.setattr(guard, "run_sandbox_command", _run)
+    monkeypatch.setattr(evolution.EvolutionPathGuard, "run_sandbox_command", _run)
     return seen
 
 
@@ -124,12 +122,7 @@ async def test_deploy_command_is_the_python_the_build_step_created(
     config.save_config_json.side_effect = lambda _name, data: saved.update(data)
     monkeypatch.setattr(evolution, "config_utils", config)
     monkeypatch.setattr(evolution, "request_approval", AsyncMock(return_value=(True, {})))
-    monkeypatch.setattr(guard, "tool_file_exists", lambda *_a: True)
-    monkeypatch.setattr(
-        guard, "read_tool_file", lambda _s, name: '{"name": "H3"}' if name == "spec.json" else ""
-    )
-    (skill_root / "server.py").write_bytes(b"pass")
-    (skill_root / "requirements.txt").write_bytes(b"")
+    guard.write_tool_file("skill_h3", "spec.json", '{"name": "H3"}')
     monkeypatch.setattr(app.state, "context", {}, raising=False)  # 不熱掛載
 
     out = await evolution.request_mcp_creation("skill_h3", _interactive=True)
@@ -137,5 +130,6 @@ async def test_deploy_command_is_the_python_the_build_step_created(
     assert out.startswith("Evolution Success")
     entry = saved["mcpServers"]["skill_h3"]
     assert Path(entry["command"]) == built_python
-    assert entry["command"] == pip_install[0]  # 與建置、驗證用的是同一支
+    assert [step["cmd"] for step in commands[2:]] == [venv_create, pip_install]
+    assert entry["command"] == pip_install[0]  # 與建置、驗證、重建用的是同一支
     assert entry["args"] == [str(skill_root / "server.py")]

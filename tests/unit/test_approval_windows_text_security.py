@@ -399,7 +399,8 @@ async def test_deploy_refusal_reaches_the_model_through_implement_and_verify(
     zone_data_root, monkeypatch
 ):
     """``submit_for_deploy=True`` 把部署的回傳以文字接進結果：拒絕的原因照樣看得到."""
-    _seed_skill(("x = 1" + FF + LF).encode())
+    code = "x = 1" + FF + LF
+    _seed_skill(code.encode())
     monkeypatch.setattr(
         evolution, "write_mcp_implementation", AsyncMock(return_value="Development Success")
     )
@@ -409,7 +410,7 @@ async def test_deploy_refusal_reaches_the_model_through_implement_and_verify(
     approval = AsyncMock(return_value=(True, {}))
     monkeypatch.setattr(evolution, "request_approval", approval)
     result = await evolution.evolution_implement_and_verify(
-        _SKILL, "pass", "ping", {}, submit_for_deploy=True, identity=_IDENTITY, _interactive=True
+        _SKILL, code, "ping", {}, submit_for_deploy=True, identity=_IDENTITY, _interactive=True
     )
     assert "approval_card_unshowable" in result
     approval.assert_not_awaited()
