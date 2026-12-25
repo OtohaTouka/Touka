@@ -399,6 +399,19 @@ def test_not_knowing_whether_there_is_a_mark_is_not_saved(
     assert not _usable(world)
 
 
+def test_a_mark_is_written_even_when_nobody_can_tell_whether_it_is_there(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.open()
+    with monkeypatch.context() as patch:
+        _break(patch, the_list=True, the_mark=False)
+        _hide_marks(patch)
+        assert _refused(lambda: _close(world)) == "stopped_not_saved"
+    assert len(_marks(world)) == 1
+    world.restart()
+    assert not _online(world)
+
+
 def test_only_the_mark_is_missing_so_only_the_mark_is_written_again(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -528,6 +541,7 @@ def test_it_never_opens_wider_than_the_window_said(world: World) -> None:
     world.book.remove("ComfyUI")
     world.settle()
     assert not world.open(online=False).network
+    assert len(_marks(world)) == 1
     world.restart()
     assert not _online(world)
     world.write_list("{")
@@ -584,10 +598,14 @@ def test_a_removal_that_is_saved_later_takes_the_mark_away_too(
     assert world.open().network
 
 
+@pytest.mark.parametrize("opened_meanwhile", [True, False])
 def test_a_mark_that_cannot_be_taken_away_keeps_it_closed(
-    world: World, monkeypatch: pytest.MonkeyPatch
+    world: World, monkeypatch: pytest.MonkeyPatch, opened_meanwhile: bool
 ) -> None:
-    """拿掉時記號刪不掉：再開放還是關著，視窗也這樣寫，不會記憶體說能、重開之後又不能。"""
+    """拿掉時記號刪不掉：再開放還是關著，視窗也這樣寫，不會記憶體說能、重開之後又不能。
+
+    還沒再開放的，之後刪得掉就刪掉。
+    """
     world.open()
     _close(world)
     remove = Path.unlink
@@ -602,9 +620,10 @@ def test_a_mark_that_cannot_be_taken_away_keeps_it_closed(
         world.book.remove("ComfyUI")
         world.settle()
         assert not world.book.opens_online(COMFY)
-        assert not world.open(online=True).network
+        if opened_meanwhile:
+            assert not world.open(online=True).network
     world.settle()
-    assert (len(_marks(world)), world.book.unsaved) == (1, False)
+    assert (len(_marks(world)), world.book.unsaved) == (int(opened_meanwhile), False)
 
 
 def test_opening_leaves_no_mark_when_it_can_go_online(world: World) -> None:
