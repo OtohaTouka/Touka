@@ -6,10 +6,10 @@
 
 import json
 import logging
-import shutil
 from pathlib import Path
 
 from src.config import CONFIG_DIR, get_config_dir
+from src.core.bootstrap import restore_from_template
 from src.models.autonomy import StoredAutonomyConfig
 from src.models.hooks import HooksConfig
 from src.models.identity import IdentityMapConfig
@@ -17,6 +17,7 @@ from src.models.permissions import PermissionsConfig
 from src.models.safety import AuthPoliciesConfig
 from src.models.sliding_window import SlidingWindowConfig
 from src.services.resource_manager import resource_manager
+from src.utils.atomic_file import really_missing
 
 logger = logging.getLogger(__name__)
 
@@ -112,15 +113,15 @@ def ensure_configs() -> list[str]:
         example_path = target_path.with_name(target_path.name + ".example")
 
         # 1. 檢查檔案是否已存在 (保護現有資料)
-        if target_path.exists():
+        if not really_missing(target_path):
             continue
 
         # 2. 嘗試從 .example 恢復
         if example_path.exists():
             try:
-                shutil.copy2(example_path, target_path)
-                logger.info("✨ 已從範本恢復設定檔: %s", filename)
-                restored_files.append(filename)
+                if restore_from_template(example_path, target_path):
+                    logger.info("✨ 已從範本恢復設定檔: %s", filename)
+                    restored_files.append(filename)
             except Exception:
                 logger.exception("❌ 恢復 %s 失敗", filename)
         else:

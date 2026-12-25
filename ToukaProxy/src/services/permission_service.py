@@ -29,6 +29,7 @@ from src.services.audit_service import audit_service
 from src.services.isolation.status import isolation_monitor
 from src.services.resource_manager import resource_manager
 from src.services.soul_service import soul_service
+from src.utils.atomic_file import really_missing
 from src.utils.command_safety import has_chaining_metacharacters
 from src.utils.dynamic_shell import DYNAMIC_SHELL_REVIEW, YOLO_CHAINS
 from src.utils.permission_defaults import (
@@ -303,7 +304,7 @@ class PermissionService:
 
     def _load_config(self, *, startup: bool) -> bool:
         """載入 permissions.json；啟動 fail-fast，熱重載保留 last-known-good。"""
-        if not self.config_path.exists():
+        if really_missing(self.config_path):
             self.roles_config = DEFAULT_PERMISSIONS_MODEL
             self._permission_config_health = PermissionConfigHealth()
             return True
@@ -345,7 +346,7 @@ class PermissionService:
     def _load_identity_map(self) -> None:
         """加載 identity_map.json 配置 (身分轉譯核心)."""
         self._ignored_rule_warnings.clear()
-        if not self.identity_path.exists():
+        if really_missing(self.identity_path):
             self.identity_map = DEFAULT_IDENTITY_MAP
             return
 
@@ -366,7 +367,7 @@ class PermissionService:
     def _load_policies(self) -> None:
         """加載 auth_policies.json 配置 (PaC 核心)."""
         self._policy_config_health = PermissionConfigHealth()
-        if not self.policy_path.exists():
+        if really_missing(self.policy_path):
             self.policies = DEFAULT_AUTH_POLICIES
             return
 
@@ -821,7 +822,7 @@ class PermissionService:
 
     def _read_identity_map_file(self) -> dict[str, Any] | None:
         """磁碟上 identity_map.json 的原始 JSON；沒有檔回空的，讀不出來或不是物件回 None."""
-        if not self.identity_path.exists():
+        if really_missing(self.identity_path):
             return {}
         try:
             raw_text = resource_manager.read_file_text(self.identity_path).strip()

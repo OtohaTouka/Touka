@@ -34,6 +34,7 @@ from memory_server.utils.embedding_index import (
 )
 
 from src.config import ENV_FILE_LOCK, apply_runtime_env, resolve_env_file_path
+from src.utils.atomic_file import really_missing
 from src.utils.env_line import safe_model_name
 
 if TYPE_CHECKING:
@@ -379,6 +380,7 @@ def apply_switch(target_model: str) -> None:
         raise ValueError(msg)
     env_path = resolve_env_file_path()
     with ENV_FILE_LOCK:  # 在記憶工作者上寫，和主迴圈上寫 .env 的地方互斥（ADR-0288）
+        really_missing(env_path)  # 看不到時 set_key 當成空檔：先等別人換完
         set_key(str(env_path), "EMBEDDING_MODEL", target)
     apply_runtime_env({"EMBEDDING_MODEL": target})
     _reset_memory_singletons()

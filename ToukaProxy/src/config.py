@@ -18,6 +18,7 @@ from pydantic import Field, computed_field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .core.bootstrap import STARTUP_ENV_KEYS, ensure_system_bootstrap
+from .utils.atomic_file import read_env_text, really_missing
 
 logger = logging.getLogger(__name__)
 
@@ -703,6 +704,7 @@ def persist_generated_secret(key: str, value: str) -> bool:
         return False
     try:
         with ENV_FILE_LOCK:
+            really_missing(resolve_env_file_path())  # 看不到時 set_key 當成空檔：先等別人換完
             set_key(str(resolve_env_file_path()), key, value, quote_mode="never")
     except OSError:
         logger.exception("Failed to persist generated secret %s to .env", key)
@@ -725,7 +727,7 @@ def persist_generated_secrets(updates: dict[str, str]) -> bool:
     temporary_path: Path | None = None
     try:
         with ENV_FILE_LOCK:
-            existing = env_path.read_text(encoding="utf-8-sig") if env_path.exists() else ""
+            existing = read_env_text(env_path)
             output: list[str] = []
             written: set[str] = set()
             for line in existing.splitlines():

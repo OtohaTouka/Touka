@@ -405,6 +405,7 @@ def _flaky_publish(
 
     monkeypatch.setattr(Path, "replace", replace)
     monkeypatch.setattr(mb, "time", SimpleNamespace(sleep=sleeps.append))
+    monkeypatch.setattr(mb, "LOOK_AGAIN_SECONDS", ())  # 只數改名的重試，不數收集時的再看一次
     return calls, sleeps
 
 

@@ -16,6 +16,7 @@ from src.protocols.mcp.oauth.workload.target import (
     canonical_mcp_transport_url,
 )
 from src.utils import mcp_tool_policy
+from src.utils.atomic_file import really_missing
 from src.utils.config_document import first_problem
 from src.utils.mcp_remote import validate_remote_url
 
@@ -265,7 +266,7 @@ class ProtocolRegistry:
         try:
             parsed_servers: dict[str, ProtocolServerConfig] = {}
             parsed_all: dict[str, ProtocolServerConfig] = {}
-            if not Path(self.config_path).exists():
+            if really_missing(Path(self.config_path)):
                 logger.warning(f"設定檔 {self.config_path} 不存在，跳過載入。")
                 data: dict[str, Any] = {}
             else:
