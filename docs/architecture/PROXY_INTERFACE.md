@@ -285,9 +285,9 @@
 ## 身分與防呆（2026-11-07，ADR-0304）
 
 - 首裝卡（LDH 在 `X-New-Auth-Token` 發的卡）帶記號 `src: "ldh"`。系統認領後（有任何完成真密碼設定的使用者），帶記號的卡一律 401 `AUTH_INVALID_TOKEN`；認領前，卡的身分和發卡時一樣（不帶類型旗標）。`X-Agent-ID` 是使用者 id 時 LDH 不發卡。
-- 使用者只收 `type: "access"` 的 token：中央 Bearer 閘（`verify_token`）與 `get_current_user`（`/auth/*` 等）對沒有 type、`sub` 是使用者的 token 回 401。
+- 使用者只收 `type: "access"` 的 token：中央 Bearer 閘（`verify_token`）與 `get_current_user`（`/auth/*` 等）對沒有 type、`sub` 是使用者的 token 回 401。反過來，有 `type: "access"` 但帳號已經不在的卡也回 401，不當成代理人的卡（ADR-0380）；使用者檔不見或是空的時候，所有人的登入卡都是 401。
 - 檔案工具的 `project_id` 只來自 ctx 或 session 綁定的專案（`isolation/policy.session_project_id`），模型在參數裡填的值不採用；沒有綁定時工具拿到 None。對話是兩個人共用的時候，專案只有專案主人（與管理員、Debugger）開口的那一輪用得到；其他人的那一輪，用到專案的工具會拒絕並說原因（`project_of_another_user`；讀不到主人是 `project_owner_unread`），不改在個人空間執行（ADR-0377）。專案的資料夾在使用者電腦上時也拒絕（`project_on_computer`；查不到在哪裡是 `project_place_unread`，ADR-0378）；先問是誰的，別人的專案不說在哪裡。
-- 還原進行中（`restore_in_progress()`）回 409 `SYSTEM_RESTORE_IN_PROGRESS`（1414）：`DELETE /v1/souls/{id}`（身分檢查之後、驗密碼之前）、`DELETE /v1/ui/custom_models/{id}`、`POST /v1/ui/custom_models/{id}/rename`，以及對自訂模型的 `DELETE /v1/models/{id}`。
+- 還原進行中（`restore_in_progress()`）回 409 `SYSTEM_RESTORE_IN_PROGRESS`（1414）：`DELETE /v1/souls/{id}`（身分檢查之後，驗密碼的前後各看一次，ADR-0380）、`DELETE /v1/ui/custom_models/{id}`、`POST /v1/ui/custom_models/{id}/rename`，以及對自訂模型的 `DELETE /v1/models/{id}`。
 - `GET /v1/heartbeat/test` 要管理員（2026-11-09；沒登入回 401 或 403，非管理員回 403）。
 - `POST /v1/mcp/hub/sync` 失敗改回標準錯誤 500 `SYSTEM_ERROR`（原本是 `{"error": <例外原文>}`）；`GET /v1/heartbeat/test` 連不到時 `message` 是固定文字；`GET /` 的 `degraded_reason` 只剩類別（`Memory System module not found.`／`dependency error.`／`crash.`），細節在伺服器 log。
 
@@ -373,7 +373,10 @@
 ## 刪除靈魂清隔離家目錄、密碼重輸錯誤碼（2026-10-21）
 
 - `DELETE /v1/souls/{soul_id}`：記憶與活動檢查之後、刪任何東西之前，清這個 ID 在隔離暫存區的 HOME／TMP（proxy 的 `ST/proxy/agents/<id>`；預期是執行器時另經既有 START 清 `<state_root>/agents/<id>/{home,tmp}`，ADR-0272 限制 26 補記）。清不掉回 503 `SOUL_SANDBOX_HOME_NOT_CLEARED`（1418），什麼都不刪，不帶原因與路徑。
-- 已登入者重輸密碼打錯一律 403 `AUTH_REAUTH_FAILED`（1111），比照靈魂步升：重置（含清除連備份）、還原、設定匯入、`/auth/clear-my-data`、`/auth/export-my-data`、`/auth/change-password`。原本的 401 會讓 `fetchTouka` 續期重送，同一次點擊驗兩次密碼；`AUTH_INVALID_CREDENTIALS`（401）只留給登入。
+- 已登入者重輸密碼打錯一律 403 `AUTH_REAUTH_FAILED`（1111），比照靈魂步升：重置（含清除連備份）、還原、設定匯入、下載備份、`/auth/clear-my-data`、`/auth/export-my-data`、`/auth/change-password`。原本的 401 會讓 `fetchTouka` 續期重送，同一次點擊驗兩次密碼；`AUTH_INVALID_CREDENTIALS`（401）只留給登入。
+- **重輸密碼共用一個次數上限（ADR-0380）** ⭐：九個動作（改密碼、清除我的資料、匯出我的資料、重置、改靈魂、刪靈魂、還原、套用設定匯入、下載備份）照登入的那一處合併計算，15 分鐘內連錯 10 次，或共 50 次（打對也算），就先不驗、回 429 `AUTH_RATE_LIMITED`（1116）。登出再登入是新的一處，馬上能繼續。改靈魂沒帶密碼也算打錯一次；設定匯入的預覽不驗也不記。
+  - 驗完會重讀一次帳號：這時已被停權、刪除、登出或換了密碼回 401 `AUTH_INVALID_TOKEN`，要管理員的動作而已經不是管理員回 403 `AUTH_ADMIN_REQUIRED`，都不會做下去。
+  - 新的「再打一次密碼」一律走 `services/password_work.confirm_password`，不在端點裡直接驗。
 
 ## 對話歸屬、UI 換綁與 SNS（ADR-0276）
 
@@ -696,7 +699,7 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 
 - `POST /v1/admin/agents/{target}/reset`（根路徑對等）：
   - 請求 `AgentResetRequest`：`confirm`、`confirm_agent_id`、`current_password`，新增 `scrub_backups: StrictBool = false`、`scrub_acknowledged: StrictBool = false`；`extra="forbid"`（多送或打錯欄位 422）。**預設不勾選時，重置仍保留備份裡的記憶**。
-  - 檢查順序：Origin → 字面確認 → 勾選時 `require_admin_human`（代打 403，不驗密碼）與第二段確認（422 `MEMORY_SCRUB_NOT_ACKNOWLEDGED`，1410）→ 還原進行中（409 `SYSTEM_RESTORE_IN_PROGRESS`，1414，勾不勾都擋）→ 密碼（403 `AUTH_REAUTH_FAILED`）→ 重置。重置或清除進行中 409 `AGENT_RESET_IN_PROGRESS`（1415，取代原本寫死中文的 422）。勾選時協調器再確認一次人類 admin；預檢在工作執行緒讀事實庫：記憶系統不能用 503 `MEMORY_SCRUB_UNAVAILABLE`（1412），撞名 409 `MEMORY_SCRUB_COLLECTION_SHARED`（1411，`detail.collides_with`）；這些都在備份與重置之前，什麼都不刪。
+  - 檢查順序：Origin → 字面確認 → 勾選時 `require_admin_human`（代打 403，不驗密碼）與第二段確認（422 `MEMORY_SCRUB_NOT_ACKNOWLEDGED`，1410）→ 還原進行中（409 `SYSTEM_RESTORE_IN_PROGRESS`，1414，勾不勾都擋）→ 密碼（403 `AUTH_REAUTH_FAILED`；次數滿了 429 `AUTH_RATE_LIMITED`）→ 再看一次還原進行中（驗密碼時別的請求照跑，ADR-0380）→ 重置。重置或清除進行中 409 `AGENT_RESET_IN_PROGRESS`（1415，取代原本寫死中文的 422）。勾選時協調器再確認一次人類 admin；預檢在工作執行緒讀事實庫：記憶系統不能用 503 `MEMORY_SCRUB_UNAVAILABLE`（1412），撞名 409 `MEMORY_SCRUB_COLLECTION_SHARED`（1411，`detail.collides_with`）；這些都在備份與重置之前，什麼都不刪。
   - 回應 `AgentResetResponse`：`agent_id`、`backup`（`BackupResult`：`status`、`message`、`filename`）、`clean`、`stores`、`retained`、`scrub`（`MemoryScrubReport | null`）。清除有跑時 `retained` 不再列升級備份。
   - `MemoryScrubReport`：`requested`、`ran`、`complete`、`reason`、`categories`（`leftovers`、`live`、`upgrade_backups`、`snapshots`，各 `done`／`failed`／`not_started`）、`items`（`kind`、`name`（只有檔名）、`status`、`reason`、`facts_removed`、`collection_removed`、`members_dropped`、`count`）、`own_snapshot`、`memory_remaining`（`null` 表示重查失敗）、`leftovers_removed`。`complete` 與 `reason` 的規則見 ADR-0270 決策 8（重置清掉的記憶大於 0 時，重置前做的那份快照要真的清掉東西，否則 `own_snapshot_unverified`）。29 個原因代碼。
   - 清除開始後任何意外都回 200 加 `complete=false` 的報告；每一種結局都寫一行稽核（`AUDIT: memory-scrub rejected …` 或 `AUDIT: memory-scrub result …`，不帶內容與路徑、檔名 repr）。
@@ -878,12 +881,13 @@ edit_soul沿既有0-based/min50/protected delete，五個動作共用檔名與�
     - **先查來源 (ADR-0337)** ⭐：login、refresh、logout、logout/all（含 `/v1`）一開始就 `verify_origin`：帶了 Origin 而不是 Touka 網頁就 403，在次數限制與讀 cookie 之前；沒帶 Origin 的非瀏覽器呼叫照舊。
     - **憑證儲存**: Access Token 存於前端記憶體；Refresh Token 存於 `HttpOnly` Cookie。
     - **Cookie Secure 旗標 (H1/P15 fix)** ⭐：`SECURE_COOKIES` 預設值為 `True`（生產安全優先）；開發環境透過 `.env` 明確覆蓋 `SECURE_COOKIES=false`。
-    - **登入速率限制 (H2 fix)** ⭐：`/auth/login` 採 IP 滑動視窗（預設 10 次/15 分），超限回 HTTP 429 `AUTH_RATE_LIMITED`；成功登入後計數歸零。
-    - **註冊/刷新速率限制 (P6 fix)** ⭐：`/auth/register` 與 `/auth/refresh` 同樣採 IP 滑動視窗速率限制，防止暴力攻擊。
+    - **登入次數 (H2，ADR-0380 修訂)** ⭐：`/auth/login` 算兩格，任何一格滿了就回 HTTP 429 `AUTH_RATE_LIMITED`，不驗密碼：同一個來源對同一個信箱 10 次／15 分（登入成功只清這一格）、同一個來源全部加起來 50 次／15 分（成功也算、不清）。先記次數再驗密碼。
+    - **註冊與續期次數 (P6，ADR-0380 修訂)** ⭐：`/auth/register` 照來源 10 次／15 分。`/auth/refresh` 照登入的那一處 100 次／15 分，和來源無關；沒帶續期卡或卡是壞的回 401、不計次。
+    - **來源怎麼認 (ADR-0380)**：連線的位址；IPv6 照前 64 位元算同一個。`CLOUD_MODE` 開著、連進來的是私網或本機，而且 `X-Real-IP` 和 `X-Forwarded-For` 最後一個相同時，才照標頭的位址。家用 Docker 的所有人是同一個來源。
     - **換發機制**: `/auth/refresh` 支援靜默刷新，前提是 `users.json` 中的 Refresh Token 尚未過期。沒有帶續期 cookie 回 401 `AUTH_INVALID_TOKEN`（2026-12-16 起；以前回 500 `SYSTEM_ERROR`）。
     - **Token Rotation (H6 fix)** ⭐：每次 `/auth/refresh` 同時簽發新 access token + **新 refresh token**，舊 token 立即失效（限制竊取後的曝險窗口）。例外：同一處上一次換卡後 30 秒內，回的是這處目前那張（同一個 jti）（ADR-0334）。
     - **jti Replay Detection (P13 fix)** ⭐：Refresh token 包含唯一 `jti` claim（UUID）與裝置的 `sid`；`users.json` 的 `refresh_sessions` 每個裝置各存一個合法 jti（最多 10 處，超過時最久沒用的那處要重新登入）；重用舊 token 觸發 `AUTH_REFRESH_TOKEN_REUSE`（HTTP 401）並撤銷全部裝置的 session。寬限內（30 秒，同一處多分頁）改發這處目前的卡。同一個瀏覽器重新登入（`/auth/login` 帶著原本的 refresh cookie）換掉它原本那筆。找不到 `sid`（被擠掉、已撤銷）只回 `AUTH_INVALID_TOKEN`。升級前沒有 `sid` 的卡第一次續期時轉換。回應格式不變：`refresh_token_exp` 是所有裝置裡最晚的（ADR-0334）。判定重用時另設水位，攻擊者手上的 access token 立刻失效（ADR-0334 修訂）。
-    - **自助改密碼 (DA25)** ⭐：`POST /v1/auth/change-password`（`get_current_user`，僅能改自己）——驗當前密碼→設新密碼（`min_length=8`）→清 `is_temp_password`→撤銷 refresh token→刪 bootstrap 一次性密碼檔。補上臨時/一般密碼使用者原本缺失的自助改密通道。
+    - **自助改密碼 (DA25)** ⭐：`POST /v1/auth/change-password`（`get_current_user`，僅能改自己）——驗當前密碼（打錯 403，次數滿了 429，和其他重輸密碼的動作共用，ADR-0380）→設新密碼（`min_length=8`）→清 `is_temp_password`→撤銷 refresh token→刪 bootstrap 一次性密碼檔。補上臨時/一般密碼使用者原本缺失的自助改密通道。
     - **帳號停權強制 (DA23)** ⭐：`User.is_active`（`status=="active"`，SSOT property）在四閘門強制——`authenticate_user`（登入→403）、`verify_token`（中央 Bearer 閘→token 失效）、`get_current_user`（拒絕）、`refresh_access_token`（不換發、不誤觸 replay 撤銷）。停權即時生效；停權與解除停權都撤銷這個帳號全部登入並設水位，解除後要重新登入，之前的卡與 access token 不會復活（ADR-0334 修訂）。
 - **代理人身分 (Agent Identity)**：
     - **身分物件**: 認證後生成 `AgentIdentity`，包含 `owner_user_id` 與技能清單。
@@ -1074,7 +1078,7 @@ edit_soul沿既有0-based/min50/protected delete，五個動作共用檔名與�
 ### 1.7a 設定匯出／匯入與下載備份（ADR-0112、ADR-0108 的 2026-12-24 修訂）⭐
 - **`POST /system/settings/export`**（管理員、CSRF）：MCP 的環境變數（開關除外）、寫死的標頭，程式、參數與網址裡認得出來的金鑰，以及連線的金鑰都遮掉；Touka 不認得的欄位不帶（MCP 與連線都是），MCP 的環境變數、標頭、參數型別寫錯時也不帶。認不出來的短字串可能還在。`schema_version` 是 2，舊版 Touka 會拒收。明文與加密都記稽核，記的是登入的本人。
 - **`POST /system/settings/import`**（管理員、CSRF、套用時重打密碼）：會讓本機存好的金鑰換去處的那一筆整筆維持本機，列在 `warnings`，別筆照常；預覽（`dry_run`）與兩種模式都一樣。只要有開關以外的環境變數、寫死的標頭或認得出來的金鑰，就算存著金鑰。環境變數在檔案裡沒有值，維持本機現在的；不像金鑰的那幾個，名稱也列在 `warnings`。本機沒有那一筆、檔案裡的網址或參數又被遮住時不匯入，也列在 `warnings`。目標沒有值可補的環境變數與標頭列在 `skipped_secrets`（標頭寫成 `mcp:名稱:headers.標頭`）。
-- **`POST /system/backups/{filename}/download`**（管理員、CSRF）：請求多了必填的 `current_password`（登入密碼，驗登入的本人，代打時也是）；錯了回 403 `AUTH_REAUTH_FAILED`，在看檔名與加密之前。`passphrase` 至少 12 字。
+- **`POST /system/backups/{filename}/download`**（管理員、CSRF）：請求多了必填的 `current_password`（登入密碼，驗登入的本人，代打時也是）；錯了回 403 `AUTH_REAUTH_FAILED`，次數滿了回 429 `AUTH_RATE_LIMITED`（ADR-0380，套用設定匯入也是），都在看檔名與加密之前。`passphrase` 至少 12 字。
 
 ### 1.8 Project Overview IDOR 防護 (N10 fix) ⭐
 - **端點**: `GET /ui/projects/{project_id}/overview`

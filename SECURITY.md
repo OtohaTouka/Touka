@@ -58,6 +58,7 @@ Touka 為本機部署系統（localhost），安全邊界設計如下：
 | **創建端點（Creation Engine）** | `/v1/creation/*` 限管理員（`_require_creation_role`，ADR-0377）；scaffold 生成以識別字校驗 + `repr()` 轉義 + `ast.parse()` 兜底 + 單段 slug 防穿越；CREATE 不覆寫既有 id；由 Creation Sovereignty Guard #29 執法（ADR-0069） |
 | **安全標頭** | 全域 `SecurityHeadersMiddleware`：X-Content-Type-Options / X-Frame-Options / Referrer-Policy |
 | **請求體大小** | `RequestSizeLimitMiddleware`：超過 10MB 回 413，防 DoS |
+| **登入與重打密碼的次數** | 登入照「來源加信箱」10 次、同一個來源全部加起來 50 次；續期照登入的那一處 100 次；再打一次密碼的九個動作共用連錯 10 次、總量 50 次（都是 15 分鐘）。先記次數再驗，密碼在專用的執行緒上算（ADR-0380；限制見下方「登入與重打密碼的次數」） |
 | **Refresh Token Replay** | jti 輪換機制，每個裝置一張卡：重用舊 token 立即撤銷全部裝置的 session（ADR-0334） |
 | **Access Token 撤銷（改密碼）** | access token 帶 `iat`；密碼變更（自助或 admin 代改）蓋 `User.password_changed_at`，兩道 Bearer 閘（`get_current_user`＋`verify_token`）一致拒絕改前簽發的 token——無 1h 殘活窗，被竊 token 隨改密碼即死（ADR-0144） |
 | **本人驗證（step-up，ADR-0352；PR 1a、1b、2a 後端）** | 每個帳號可打開驗證碼 App（TOTP，秘密以認證金鑰派生的 AES-GCM 封存）與通行密鑰（WebAuthn，RP ID 固定 localhost、一律要求使用者驗證，1b）＋10 組恢復碼（只存雜湊），預設關閉；方式組合一改變，舊的登記、票與其他處的驗證時間一起失效；恢復一律移除舊方式重新開始，恢復進行中舊方式不能用；還原帶回來的方式要重新確認；管理員重設只能在主機上留請求、Proxy 啟動時套用；驗證時間存在每處的登入狀態（`RefreshSession.verified_at`），登出、重用偵測、改密碼、停權時跟著消失；敏感動作要帶綁這處與請求摘要的單次票（`X-Touka-Step-Up`，120 秒、只能用一次）；打錯兩層暫停（這處、帳號）；PR 2a 起全 app 的驗證閘依路由等級表（`utils/step_up_routes.py`）檢查：看畫面 24 小時、動作 1 小時內驗證過，敏感設定每次當下驗證；有**管理員**打開之後，沒打開的管理員只能看與做保護動作、沒打開的一般使用者不能做每次驗證的事（只影響自己的除外，回 1126），管理員建立、修改、刪除帳號，以及還原、下載備份、經設定精靈、換嵌入模型或設定頁寫 `.env` 的那道檢查也改看管理員；存檔把模式往上切、設定快照真的套用、新建專案或改路徑、帶隔離同意重啟 MCP 在端點裡升級成當下驗證；有人打開時首裝流程不發卡；PR 2c 合併前不能從關閉打開；還原時清掉每處的驗證狀態 |
@@ -68,7 +69,7 @@ Touka 為本機部署系統（localhost），安全邊界設計如下：
 | **依賴冷卻期與緊急修補** | Python（uv 重新解析）、npm（`npm install`）、GitHub Actions（Dependabot 開的 PR）都只採用上架滿 3 天的版本。緊急修補只有兩級例外，嚴重的每次先問維護者；每天掃一次弱點，有問題開 issue（[禁令 69](docs/rules/deploy.md)、ADR-0299） |
 
 > ⚠️ **雲端部署必讀**：Touka 預設設計為本機使用。若需暴露至公網 VPS，請務必：
-> 1. 設定 `CLOUD_MODE=true`（停用 LDH 自動發卡，改用 X-Real-IP 識別真實客戶端）
+> 1. 設定 `CLOUD_MODE=true`（停用 LDH 自動發卡，登入次數照網頁代理寫的位址算）。前面的網頁代理要自己寫 `X-Real-IP` 和 `X-Forwarded-For` 兩個標頭（內附的 nginx 範本已經寫好）；沒有這樣的代理就不要打開，打開了登入次數限制等於沒有
 > 2. 設定 `TOUKA_AUTH_SECRET`（≥32 字元隨機值）和 `HEARTBEAT_TOKEN`
 > 3. 設定 `SECURE_COOKIES=true` 並在 nginx 反向代理層加入 TLS（HTTPS）
 > 4. 設定 `ALLOWED_ORIGINS` 為你的前端域名（防止 CORS 繞過）
@@ -209,6 +210,7 @@ Touka 的權限是以「使用者都互相信任」來設計的：擁有靈魂�
 - **帳號層暫停可以被拿來鎖人**：偷到一處登入狀態的人可以一直打錯，讓整個帳號的驗證暫停（每次最長 1 小時）。「登出所有地方」能踢掉他，但不會清掉帳號層的計數；恢復碼不受暫停影響，成功後歸零。同一處的竊賊也能用掉那一處的恢復嘗試次數，在同一個瀏覽器重新登入就會換掉那一處。
 - **時鐘往回跳**：同一組碼不能重用的紀錄會讓驗證碼 App 一段時間對不上，要等時鐘追上或用恢復碼。
 - **退回舊映像**：舊版本會丟掉本人驗證的欄位，等於關掉、恢復碼作廢，要重新登記。退回只有 PR 1a 的映像時，還原後待確認的驗證碼 App 會直接變成能用的、通行密鑰被忽略；退回前先重新確認或移除待確認的方式。
+- **開放之前要先搬密碼的計算**：登記與恢復驗密碼時，算的那約 0.2 秒別人的對話會停住。功能沒開放時不會算（ADR-0380），開放之前要改走專用的執行緒。
 - **通行密鑰只能從 `http://localhost:網頁埠` 用**（RP ID 寫死 localhost）；用 IP 或其他網址開時只能用驗證碼 App。通行密鑰用 `none` attestation，排除不了軟體驗證器謊報「有驗證使用者」；只有帳號本人（密碼或當下驗證）能登記。
 - **還原的後果**（1b，12/15 修訂）：還原前才有的方式帶過來但要重新確認（不再消失），恢復碼只留兩邊都有的。所以還原本人驗證上線前的備份（目前所有備份都是）後，已登記的帳號都要在主機上做管理員重設（`step_up_reset --user-sha=<指紋>`，還原報告會印），包括執行還原的管理員；重設後沒登記，管理員也這樣時全系統規則會放寬。帶過來的方式可能是入侵的人加的，不認得的要移除。備份之後被刪的帳號會隨還原回來（含備份的密碼、登入狀態與 `.env` 的金鑰），報告列成 `appeared`。還原前的 users.json 讀不到或算不出來時整個不還原；查過原因後可以加 `--treat-snapshot-unreadable` 再還原，代價是還原前的方式都不帶、可能每個帳號都變成沒登記。還原報告的安全格式只管 stdout。
 - **拿著你裝置的人在你移除它之前能重發恢復碼**；放棄的恢復讓舊方式最多停 10 分鐘（做得到的人本來就能直接完成恢復）。
@@ -327,6 +329,20 @@ Guard #23 以 HIGH／CRITICAL 為阻擋門檻；moderate／low 隨上游相容�
 
 以下是歷次內部審計與修補的紀錄。C1–N12、P1–P34、DA1–DA28、SP1–SP8 這類編號是當時審計批次裡的項目代號；設計與取捨寫在各項附的 ADR。開源之前的修補發生在私人 repo，文中的 PR 編號與 commit 在這個 repo 找不到。
 
+### 登入次數擋不住一直猜；重打密碼沒有上限；刪掉的帳號還能聊天（2026-12-25，大審查第 5 批，ADR-0380）
+
+| 弱點 | 嚴重度 | 修正與驗證 |
+|---|---|---|
+| 登入的次數在驗完密碼之後才記，而且同一個來源有任何人登入成功就整個歸零，所以擋不住一直猜的人 | 🟠 High | 分成「同一個來源試同一個信箱」10 次和「同一個來源全部」50 次兩格；先記再驗，成功只清自己那一格（`rate_limiter.take`、`routers/auth.login`）。`tests/unit/test_login_limits_security.py` |
+| 再打一次密碼的動作（改密碼、清除與匯出我的資料、重置、改靈魂、刪靈魂、還原、匯入設定、下載備份）打錯幾次都不擋，登入被拿走時密碼也猜得到 | 🟠 High | 九個動作共用上限：同一處登入連錯 10 次，或 15 分鐘內共 50 次（打對也算），就先不驗、回 429（`services/password_work.confirm_password`）。`tests/unit/test_password_retry_limit_security.py`、`ToukaChat/e2e-real/password-tries.spec.ts` |
+| 驗一次密碼約 0.2 秒，跑在處理所有人對話的那條線上：不用登入的人一直試，也能讓大家的回覆停頓。本人驗證還沒開放，它的端點也會先算完再拒絕 | 🟡 Medium | 登入、註冊與上面九個動作移到專用的執行緒，登入註冊和重打密碼各排各的，有帳號的人一直打錯也不會排在別人的登入前面；本人驗證的端點在結果已經定了時不算，回答不變。同上兩個測試檔 |
+| 帳號刪掉之後，手上的登入卡最多 1 小時內被當成代理人的卡，還能開新的一輪聊天 | 🟡 Medium（多人部署） | 查不到人的登入卡一律無效，同一個信箱重新建帳號也不會復活（`identity_service.classify_bearer`）。`tests/unit/test_deleted_account_card_security.py`、`tests/unit/test_step_up_gate.py` |
+| 續期（重新整理網頁）和同一個來源的所有人共用次數，家用 Docker 全部的人算同一個來源，別人就能讓你回到登入頁 | 🟡 Medium | 照登入的那一處算，15 分鐘 100 次；沒帶續期卡或卡是壞的不計次。已經作廢的續期卡一直送來（續期或登出），也不再每次重寫使用者檔。`tests/unit/test_login_limits_security.py` |
+| 前面有網頁代理的雲端部署，所有人都算成代理那一個來源 | 🟡 Medium | `CLOUD_MODE` 開著、連進來的是私網或本機，而且代理寫的兩個標頭一致時，才照標頭的位址算（`utils/client_source.py`）。`tests/unit/test_client_source.py`、`tests/unit/test_login_limits_security.py` |
+| 登入的快慢看得出某個信箱有沒有帳號；次數表會留下只問過一次的來源，越長越大 | 🔵 Low | 沒有這個信箱也算一次同樣的雜湊；計數器每個時間窗整張表清一次。`tests/unit/test_login_limits_security.py`、`tests/unit/test_rate_limiter.py` |
+
+驗密碼的那一下別的事照樣在發生，所以驗完會重讀一次帳號：被停權、刪除、登出、換了密碼或降級就停下；改密碼不會蓋掉管理員剛做的重設；重置與刪除靈魂會再看一次有沒有正在還原。殘餘見下方[登入與重打密碼的次數](#登入與重打密碼的次數2026-12-25adr-0380)。
+
 ### 一般帳號的靈魂能在對話裡加全系統共用的技能與 MCP（2026-12-25，ADR-0377 決定 14）
 
 | 弱點 | 嚴重度 | 修正與驗證 |
@@ -365,7 +381,7 @@ Guard #23 以 HIGH／CRITICAL 為阻擋門檻；moderate／low 隨上游相容�
 | 直接寫在 MCP 標頭、參數、網址裡的金鑰，以及名稱不像金鑰的環境變數，在設定匯出檔裡是原文；寫死的標頭在 MCP 設定頁與錯誤訊息裡也是原文 | 🟡 Medium | 匯出檔遮掉環境變數（開關除外）、寫死的標頭，以及參數、程式與網址裡認得出來的金鑰，不認得的欄位不帶（連線也是），環境變數、標頭、參數型別寫錯時也不帶；設定頁與錯誤訊息遮掉寫死的標頭（`mask_mcp_entry`、`entry_secrets`）；明文匯出也記稽核。`tests/unit/test_settings_snapshot_secrets_security.py`、`tests/unit/test_mcp_env_masking.py` |
 | 下載備份只要管理員的登入卡，不用密碼；備份裡有 `.env` 的全部金鑰，加密的密碼短語由下載的人自己訂 | 🟠 High | 要重打登入密碼，驗登入的本人（代打時也是），在看檔名與加密之前。`tests/unit/test_backup_download_password_security.py` |
 
-殘餘：管理員改本機 MCP 的程式或參數時照舊保留金鑰；匯出檔只遮認得出來的，分享前請自己看一遍；MCP 設定頁看得到程式、參數與網址原文，連線設定頁看得到網址原文，金鑰請放在環境變數或連線的金鑰欄；下載密碼打錯次數的上限另外處理。其他限制見 [ADR-0361](docs/architecture/adr/0361-settings-files-are-not-lost.md) 與 [ADR-0112](docs/architecture/adr/0112-settings-import-export.md) 文末。
+殘餘：管理員改本機 MCP 的程式或參數時照舊保留金鑰；匯出檔只遮認得出來的，分享前請自己看一遍；MCP 設定頁看得到程式、參數與網址原文，連線設定頁看得到網址原文，金鑰請放在環境變數或連線的金鑰欄。下載密碼的打錯次數 2026-12-25 起有上限（ADR-0380）。其他限制見 [ADR-0361](docs/architecture/adr/0361-settings-files-are-not-lost.md) 與 [ADR-0112](docs/architecture/adr/0112-settings-import-export.md) 文末。
 
 ### 接著聊別人的對話時，電腦上的檔案內容會存進那段對話（2026-12-24，ADR-0378）
 
@@ -1037,7 +1053,7 @@ dep1 順帶修好一個既有錯誤：被隔離的 MCP 工具（標頭政策）�
 | **C8** | `ToukaProxy/src/routers/terminal.py` | 終端機審核端點無驗證 | 🔴 Critical | `approve` / `reject` 端點加入 `Depends(get_verified_identity)` 與角色檢查（2026-11-24 收緊成只收人類管理員本人，見外部審查第 12 項） |
 | **C9** | `ToukaHeartbeat/awaken.py` | 排程端點無驗證 | 🔴 Critical | `GET/POST/DELETE /v1/schedules` 加入 `verify_schedule_token()` Bearer Token 驗證 |
 | **H1** | `ToukaProxy/src/routers/auth.py` | Cookie 缺 Secure 旗標 | 🟠 High | 新增 `SECURE_COOKIES` 設定；生產環境啟用 HttpOnly + Secure；抽出 `_set_refresh_cookie()` SSOT helper |
-| **H2** | `ToukaProxy/src/routers/auth.py` | 認證端點無速率限制 | 🟠 High | 新增 `RateLimiter`（IP 滑動視窗）；`/auth/login` 失敗計數，超限回 429；成功後重置 |
+| **H2** | `ToukaProxy/src/routers/auth.py` | 認證端點無速率限制 | 🟠 High | 新增 `RateLimiter`（IP 滑動視窗）；`/auth/login` 失敗計數，超限回 429；成功後重置（2026-12-25 起分兩格、先記再驗、成功只清自己那一格，ADR-0380） |
 | **H3** | `ToukaMemory/src/memory_server/services/manager.py` | 記憶體內容注入 | 🟠 High | 新增 `content_guard.py` `sanitize_memory_content()`；偵測 8 種 Prompt Injection 模式；超長內容截斷 |
 | **H4** | `ToukaProxy/src/services/evolution_security.py` | 沙箱環境變數洩漏 | 🟠 High | 擴充黑名單加入 `PYTHON_*`/`LD_*`/`DYLD_*` 等模式；顯式移除 7 個已知危險變數 |
 | **H5** | `ToukaProxy/src/config.py` | Heartbeat Token 硬編碼 | 🟠 High | 移除公開預設值 `"touka_heartbeat_secret_2026"`；預設改為空字串 |
@@ -1071,7 +1087,7 @@ dep1 順帶修好一個既有錯誤：被隔離的 MCP 工具（標頭政策）�
 | **P3** | `ToukaProxy/src/routers/terminal.py` | `/terminal/stream` SSE 無認證 | 🔴 Critical | 加入 `Depends(get_verified_identity)`；從 `endpoint_auth_allowlist.py` 移除（2026-11-24 收緊成只給人類管理員本人，見外部審查第 12 項） |
 | **P4** | `ToukaChat/src/lib/connections.ts` | Access Token 存 localStorage | 🔴 Critical | 移除所有 `touka_auth_token` localStorage 操作；改為模組級 `let _accessToken: string \| null = null`；export `setAccessToken/getAccessToken/clearAccessToken`；`AuthContext.tsx` 同步使用 in-memory 函式 |
 | **P5** | `ToukaProxy/src/utils/async_db.py` | `append_message_to_session` TOCTOU | 🔴 Critical | 模組級 `_session_locks: dict[str, asyncio.Lock]`；`append_message_to_session` 在鎖內執行 |
-| **P6** | `ToukaProxy/src/routers/auth.py` | `/auth/register` 與 `/auth/refresh` 無速率限制 | 🟠 High | 新增 `register_rate_limiter` + `refresh_rate_limiter`（IP 滑動視窗，複用 `RateLimiter`） |
+| **P6** | `ToukaProxy/src/routers/auth.py` | `/auth/register` 與 `/auth/refresh` 無速率限制 | 🟠 High | 新增 `register_rate_limiter` + `refresh_rate_limiter`（IP 滑動視窗，複用 `RateLimiter`）（2026-12-25 起續期照登入的那一處算，ADR-0380） |
 | **P7** | `ToukaProxy/src/services/identity_router.py` | localhost 可 assume 任意 Debugger | 🟠 High | LDH Debugger 分支加入 `owned_agents` 擁有權檢查；admin 免檢 |
 | **P8** | `ToukaProxy/Dockerfile`、`ToukaHeartbeat/Dockerfile`、`ToukaChat/Dockerfile` | Docker 以 root 執行 | 🟠 High | 加入 `useradd appuser` + `chown -R appuser /app` + `USER appuser` |
 | **P9** | `ToukaProxy/src/routers/connections.py` | `save_connections` 無鎖 | 🟠 High | 模組級 `_connections_lock = threading.Lock()`；POST handler 在鎖內執行 |
@@ -1526,7 +1542,7 @@ openai SDK 3.24 為 Responses API 新加入（3b）；建構前就照 Claude 的
 
 以前刪除或改指專案、登出所有地方、改密碼、停權、刪對話、靈魂換主人時，已經在跑的指令不會停，只靠最多 15 分鐘的逾時收掉；這段時間舊指令還讀寫得到新擁有者放進同一個資料夾的檔案，也能在清除之後再寫進 HOME。指令可以跑 8 小時之後不能再靠逾時，改成先改好狀態再停掉，開到一半的也跑不起來，執行器確認行程都沒了才清 HOME；認行程改看啟動器打的、行程自己改不掉的標記（以前看環境變數，清空或冒用別條指令的編號就認不出來）。同時補上隔離原本就有的洞：指令可以用 `prlimit` 改同一個帳號其他行程的資源上限，殺掉別人的指令或弄壞執行器；啟動器現在裝系統呼叫過濾擋掉。不停的情形與其他已知限制見 [ADR-0363](docs/architecture/adr/0363-soul-basic-tools.md)。測試：`test_long_running_commands_security.py`、`test_running_commands_security.py`、`test_executor_server.py`、`test_soul_delete_sandbox_home_security.py`。
 
-2026-12-23（ADR-0372）：一輪最久從 1 小時變成 12 小時，失去存取的人（停權、刪除、登出所有地方、改密碼、登入卡被重用、管理員降級）自己開的、正在回覆的那一輪也由系統停下並存檔；靈魂換了主人時，那個靈魂正在回覆的輪全部停（原主人不能再用插話或「我還在」讓它繼續；用靈魂身分叫一般模型的也算）。例外是群聊：只看是誰開的，成員靈魂換了主人不停整輪，那個成員的指令照停。驗過登入卡、還沒開始串流的請求在開始前再比對一次叫停紀錄，叫停過就 403、不換備援模型再試。別人的不受影響。無痕請求不能指到別人已經存在的對話（403），否則會佔住那段對話最久 12 小時；也不算「對話忙」，別人不能用它讓你的靈魂心跳一直被略過；不是無痕的舊串流路徑也不能佔住還沒建立的內部頻道編號（`touka.`，回覆照給、不建串流緩衝）。價目表的負數單價不採用、輸入回報 0 當成沒回報，免得花費上限永遠到不了。已知限制：剛刪除的帳號，舊登入卡最多 1 小時內還能開一輪一般模型（不能存檔，花費上限有效），由另一個登入的 PR 處理。心跳、外部平台與直接呼叫 API 的串流不在內（指令照 ADR-0363 停）。「繼續」多一種人：沒有主人的對話（心跳自己建的家與頻道）由綁的靈魂的主人按，管理員身分與代理身分照樣 403。切換對話模式仍是下一輪才生效，要立刻停用停止鍵。測試：`test_long_turn_presence.py`、`test_continue_turn_security.py`、`test_session_scope_dispatch_security.py`、`test_heartbeat_session_scope_security.py`、`test_session_binding_attack_security.py`、`test_pricing.py`、`tests/proxy/upstream/test_turn_spend.py`。
+2026-12-23（ADR-0372）：一輪最久從 1 小時變成 12 小時，失去存取的人（停權、刪除、登出所有地方、改密碼、登入卡被重用、管理員降級）自己開的、正在回覆的那一輪也由系統停下並存檔；靈魂換了主人時，那個靈魂正在回覆的輪全部停（原主人不能再用插話或「我還在」讓它繼續；用靈魂身分叫一般模型的也算）。例外是群聊：只看是誰開的，成員靈魂換了主人不停整輪，那個成員的指令照停。驗過登入卡、還沒開始串流的請求在開始前再比對一次叫停紀錄，叫停過就 403、不換備援模型再試。別人的不受影響。無痕請求不能指到別人已經存在的對話（403），否則會佔住那段對話最久 12 小時；也不算「對話忙」，別人不能用它讓你的靈魂心跳一直被略過；不是無痕的舊串流路徑也不能佔住還沒建立的內部頻道編號（`touka.`，回覆照給、不建串流緩衝）。價目表的負數單價不採用、輸入回報 0 當成沒回報，免得花費上限永遠到不了。（當時的限制：剛刪除的帳號，舊登入卡最多 1 小時內還能開一輪一般模型；2026-12-25 已修，ADR-0380。）心跳、外部平台與直接呼叫 API 的串流不在內（指令照 ADR-0363 停）。「繼續」多一種人：沒有主人的對話（心跳自己建的家與頻道）由綁的靈魂的主人按，管理員身分與代理身分照樣 403。切換對話模式仍是下一輪才生效，要立刻停用停止鍵。測試：`test_long_turn_presence.py`、`test_continue_turn_security.py`、`test_session_scope_dispatch_security.py`、`test_heartbeat_session_scope_security.py`、`test_session_binding_attack_security.py`、`test_pricing.py`、`tests/proxy/upstream/test_turn_spend.py`。
 
 ### 底線少認的寫法：`find` 的括號與 `{}`（ADR-0246）、`git` 選項的短縮寫（ADR-0341）（2026-12-19）
 
@@ -1536,6 +1552,32 @@ openai SDK 3.24 為 Responses API 新加入（3b）；建構前就照 Claude 的
 | **FL17** | `utils/hard_floor.py` | 會跑外部程式的 `git` 選項連縮寫都要算 F8（ADR-0341），但只認四個字元以上（含兩個減號）：`git cat-file --t` 是 `--textconv` 的縮寫，會執行 repo 已經設定好的轉換程式，卻沒算。不加選項的 `git diff`、`git log -p` 本來就會執行同樣的設定（已知限制），所以沒有多出新的途徑 | 🟢 Low | 三個字元的縮寫也算；單獨的 `--` 不算。`test_hard_floor_words_security.py` |
 
 > 殘留：引號不成對、超過 64 KiB 或超過 3 層的指令照原本的判斷；變數、腳本、編碼照舊不追。
+
+### 登入與重打密碼的次數（2026-12-25，ADR-0380）
+
+| 做什麼 | 照什麼算 | 15 分鐘的上限 |
+|---|---|---|
+| 登入 | 同一個來源對同一個信箱 | 10 次（打對就歸零） |
+| 登入 | 同一個來源全部加起來 | 50 次（打對也算） |
+| 註冊 | 同一個來源 | 10 次 |
+| 續期（重新整理網頁） | 登入的那一處 | 100 次 |
+| 再打一次密碼的九個動作，共用 | 登入的那一處 | 連錯 10 次，或共 50 次（打對也算） |
+
+前四列照 `AUTH_RATE_LIMIT_MAX`（預設 10）的 1、5、1、10 倍；最後一列是固定的。滿了回 429，不會把人登出。
+
+限制：
+
+- 次數照來源算，擋的是同一個來源的反覆嘗試；換很多網路位址的人仍能繼續試。真正的防線是夠長的密碼。
+- 家用 Docker 看不出是誰連進來，全部算同一個來源。有人故意一直嘗試登入時，只要他不停手，那個信箱就一直登入不了，密碼對也一樣；試得更多時，所有人都是這樣。他停手後最多 15 分鐘恢復，重新啟動 Touka 也會歸零。已經登入的人照常使用，這段時間先不要登出。
+- 直接在電腦上跑，或 `CLOUD_MODE` 開著時，繞過網頁代理直接連到 Touka 的程式不受來源次數約束。家用 Docker 裡，跑在 Touka 主容器裡的程式（例如沒有隔離的 MCP 伺服器）也一樣。
+- 重打密碼的次數上限擋的是反覆猜。拿到管理員登入的人還能建新的管理員、直接改密碼、切成靈魂改靈魂，這要另外修。
+- 拿到某一處登入的人，能把那一處的重打密碼次數用完。登出再登入就能繼續；「登出所有地方」會讓對方的登入失效。
+- 還原刪除前的備份，會連那個帳號和它的舊登入一起帶回來；還原後請再刪除（或停權）那個帳號一次。你自己按的「登出所有地方」只登出你的帳號，管不到別人的。
+- 次數只記在記憶體，重新啟動就歸零。
+- 密碼一次只算幾個（登入與註冊兩個、重打密碼一個，各排各的）。短時間很多人登入時要等，約幾秒，來源很多時會更久。有帳號的人故意一直打錯密碼時，別人重打密碼的動作可能要等好幾分鐘，他不停手就可能一直排不到；停權他的帳號，已經排進去的算完就恢復，重新啟動 Touka 也會恢復。等太久時畫面可能先顯示失敗，動作之後仍可能做完，所以先重新整理看結果，再決定要不要重按。登入不受影響。對話照常。
+- 註冊頁仍會說信箱已經用過，所以看得出某個信箱有沒有帳號。
+
+做法與沒有採用的方案見 [ADR-0380](docs/architecture/adr/0380-sign-in-limits-and-password-work.md)。
 
 ## Out of Scope
 

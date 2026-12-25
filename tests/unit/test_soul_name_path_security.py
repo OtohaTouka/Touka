@@ -217,7 +217,7 @@ def _code(exc: pytest.ExceptionInfo) -> ErrorCode:
 def soul_ops(monkeypatch):
     """靈魂端點的外部依賴換成假的：密碼重驗直接過、記憶與指令清理只記錄."""
     calls: list[str] = []
-    monkeypatch.setattr(souls_router, "_verify_admin_stepup", lambda *_a, **_k: None)
+    monkeypatch.setattr(souls_router, "_verify_admin_stepup", AsyncMock())
     monkeypatch.setattr(souls_router, "assert_memory_cleared", AsyncMock())
     monkeypatch.setattr(souls_router, "assert_timeline_cleared", AsyncMock())
     monkeypatch.setattr(souls_router, "wipe_agent_homes", AsyncMock())

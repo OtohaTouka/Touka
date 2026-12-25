@@ -318,7 +318,9 @@ class StepUpService:
         snapshot = self.auth.get_user_by_id(user_id)
         if snapshot is None:
             raise ToukaException(ErrorCode.AUTH_INVALID_TOKEN)
-        if not is_step_up_enrolled(snapshot) and not AuthSecretManager.is_persistent():
+        if not is_step_up_enrolled(snapshot) and not (
+            AuthSecretManager.is_persistent() and core.can_enable(snapshot)
+        ):
             raise ToukaException(ErrorCode.AUTH_STEP_UP_UNAVAILABLE)
         password_ok = bool(current_password) and self.auth.verify_password(
             current_password or "", snapshot.hashed_password

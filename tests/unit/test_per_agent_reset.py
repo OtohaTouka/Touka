@@ -18,6 +18,7 @@ from unittest.mock import Mock, patch
 import pytest
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.identity import AgentIdentity
+from src.models.user import User
 from src.routers import admin as A
 from src.services.agent_reset import guard as G
 from src.services.agent_reset import orchestrator as O
@@ -162,6 +163,9 @@ async def test_endpoint_happy_path(monkeypatch):
     monkeypatch.setattr(A, "verify_origin", lambda r: None)
     auth = Mock()
     auth.verify_password.return_value = True
+    auth.get_user_by_id.return_value = User(  # 驗完密碼會重讀一次
+        id="admin1", email="admin1@example.com", role="admin", hashed_password="h"
+    )
 
     async def fake_reset(target, actor, **kw):
         return O.ResetReport(agent=target, clean=True)

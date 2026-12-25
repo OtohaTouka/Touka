@@ -113,6 +113,7 @@ tests/
 | `ToukaChat/src/hooks/settings/__tests__/useLocalRuns.test.ts`、`src/components/settings/tabs/__tests__/LocalLeasePanel.test.tsx`、`LocalRunsPanel.test.tsx` | 設定頁的租約與在跑的程式：一種狀態一句話、每個原因代碼、確認到一半換了租約不會結束到新的、停止的三種回答 |
 | `ToukaChat/src/lib/__tests__/stream_tree.toolWaiting.test.ts`、`src/lib/providers/__tests__/StreamRegistryProvider.toolWaiting.test.tsx`、`src/components/chat/__tests__/ToolStepRow.localProgram.test.tsx` | 對話裡在使用者電腦上跑的那一列：在等小幫手（事件白名單、不留 `false`、串流怎麼結束都拿掉）、隔離在哪個資料夾、沒有跑的原因 |
 | `ToukaChat/e2e-real/login-page.spec.ts` | 實際驗證：登入頁與註冊頁重新整理後還在、表單在畫面中間；打錯網址會回到首頁或登入頁 |
+| `ToukaChat/e2e-real/password-tries.spec.ts` | 實際驗證（ADR-0380）：改密碼連錯 10 次後，畫面說怎麼繼續、人還在設定頁沒有被登出；照它說的登出再登入，馬上能改 |
 | `ToukaChat/e2e-real/tools-page.spec.ts` | 實際驗證：拿掉外掛後，工具頁照常列出內建與記憶工具，也搜尋得到（ADR-0362） |
 | `ToukaChat/e2e-real/connection-key-destination.spec.ts` | 實際驗證（ADR-0361 決定 14、ADR-0112 D2、ADR-0108 的修訂）：連線換網址時金鑰欄自己打開，重填、留空各一次；開著的舊頁存檔被拒絕並說出是哪一條、檔案不變，清掉別處填的金鑰時也說出是哪一條；正在連的 Touka 改供應商時先說會換後端，沒確認就沒變；MCP 改名字要重填；匯出檔沒有金鑰、匯入時會換去處的那一筆不動並列出來；下載備份的登入密碼打錯與打對；手機看得完說明、不橫向捲動 |
 | `ToukaChat/src/hooks/__tests__/useProjectReviewGrants.test.ts`、`src/components/projects/__tests__/ProjectReviewGrants.test.tsx` | 授權清單的讀與刪、403 不當錯誤、讀不到要說、晚到的舊回應不蓋過；完整原話、看不見的字元標出來、刪之前確認 |
@@ -190,7 +191,7 @@ tests/
 | `unit/test_step_up_router.py` | **本人驗證端點**（ADR-0352）：2a 起掛進 `CORE_ROUTERS`（`/v1` 對等）；登記流程與 `no-store`；密碼錯；驗證換票後才能重發恢復碼、換手機、關閉；恢復流程；沒有 `sid` 的卡 401；多的欄位 422；6 個會改東西的端點都查來源，來源不對的請求不會把票作廢。1b：16 個端點的來源、`no-store` 與 sid；通行密鑰的登記、驗證、移除、關閉、恢復與重試、重新確認經端點走通；options、verify、登記確認、恢復重試、重新確認第二步共用每處的限速（429）。 |
 | `unit/test_step_up_cross_account.py` | **帳號之間的規則**（ADR-0352 `check_global_change`；每條在「有閘道」與「拿掉閘道、只剩端點」兩種 app 各跑一次，證明端點那一道自己擋得住）：沒人打開時照舊；有管理員打開時，沒打開或找不到的執行者被拒、打開的通過；沒打開的管理員不能建立帳號、替沒打開的人升權或改密碼、改刪任何人（同一次寫入裡判斷，資料不變），打開的可以；端點用 Bearer 找執行者、管理員代打靈魂仍是自己；有管理員打開時，沒打開的管理員不能還原、下載備份、經 setup 寫任何欄位、換嵌入模型、寫 `.env`，打開的能通過這道檢查。 |
 | `unit/test_step_up_route_levels.py` | **路由驗證等級表的守衛**（ADR-0352 PR 2a）：列舉正式 app 的路由，會改東西的都列了、每個鍵剛好對到一個端點；`SELF` 只給 `/auth/step-up`；端點裡升級的四個是 `ACTION` 而且原始碼呼叫升級；`FRESH` 的路由不收表單；`PUBLIC` 的路由不掛人類的登入依賴；每個 API 路由的第一個依賴是驗證閘；幾條真路徑對到的等級。 |
-| `unit/test_step_up_gate.py` | **全 app 的驗證閘**（ADR-0352 PR 2a，迷你 app 掛同一個閘）：沒人打開全部通過；24 小時與 1 小時的窗；`NONE` 免驗證；單次票只能用一次、不帶內容參數也能算摘要；別的來源不會把票作廢；小寫 `bearer`；沒列的會改東西的路由當 `ACTION`；管理員代打看自己；壞卡、登出的 sid、沒 sid 的舊卡由端點回 401；代理卡、被刪帳號的卡當代理；首裝卡在有人打開時拒絕；讀不到 users.json 拒絕；還原中 409；有管理員打開後沒打開的帳號受限（含停權的管理員不算）；WebSocket 別的來源 1008；`classify_bearer` 和 `verify_token` 一致；三個情境標頭各自綁進摘要（換一個的值票就對不上）。 |
+| `unit/test_step_up_gate.py` | **全 app 的驗證閘**（ADR-0352 PR 2a，迷你 app 掛同一個閘）：沒人打開全部通過；24 小時與 1 小時的窗；`NONE` 免驗證；單次票只能用一次、不帶內容參數也能算摘要；別的來源不會把票作廢；小寫 `bearer`；沒列的會改東西的路由當 `ACTION`；管理員代打看自己；壞卡、登出的 sid、沒 sid 的舊卡由端點回 401；代理卡；被刪帳號的卡回 401（ADR-0380）；首裝卡在有人打開時拒絕；讀不到 users.json 拒絕；還原中 409；有管理員打開後沒打開的帳號受限（含停權的管理員不算）；WebSocket 別的來源 1008；`classify_bearer` 和 `verify_token` 一致；三個情境標頭各自綁進摘要（換一個的值票就對不上）。 |
 | `unit/test_step_up_endpoint_upgrades.py` | **正式 app 上的端點升級與其他 2a 項目**（ADR-0352 PR 2a）：存檔把模式往上切要票、往下或不變不用；切回 Manual 的新入口（不用驗證、回版本、不存在 404、別人的 403）；設定快照真的套用、新建專案或改路徑、帶隔離同意重啟 MCP 要票；有管理員打開後沒打開的帳號在真端點被擋、改自己密碼不擋；帳號之間的規則改看管理員與 1126；首裝流程不發卡（讀不到也不發）；不能從關閉打開的情況；摘要綁三個標頭；TOTP 驗證共用限速；四個會比密碼的入口（開始登記 TOTP、通行密鑰、兩種恢復）在比對前算進同一處的限速；有管理員打開後其他人（管理員與一般使用者、TOTP 與通行密鑰）照樣能打開自己的；沒打開的帳號打移除、關閉、重發恢復碼、重新確認被拒而且不寫 users.json；重新確認的第一步也算進限速；切回 Manual 遇到唯讀的舊家回失敗；請改密碼的旗標；路由掛在兩個前綴。 |
 | `unit/test_step_up_restore_scrub.py` | **還原時清掉本人驗證狀態**（ADR-0352）：清每處的驗證時間與票、登記中的秘密，登記好的方式留著；讀不懂原樣回傳、欄位型別不對的略過不中斷；欄位名稱和 models 一致；還原 users.json 寫的是清過的版本、不留暫存檔；大小寫不同或結尾多了句點、空白的名稱也清；保留原本的檔案權限（只在 POSIX 跑）；經 `RestoreEngine.run_restore` 整段還原寫出清過的版本；經 Touka 還原時子程序跑的期間本人驗證不能用、失敗後恢復。1b：和還原前的 users.json 比對（同一個留著、計數取大、公鑰不同用還原前的、只在備份的待確認、恢復碼取交集、還原前確定沒登記的移除、看不懂走保守、重灌後還原保留恢復碼、個別被刪的清空、方式版本取大加一、重跑不變寬鬆、還原前確定沒登記時清掉恢復碼發出時間、已套用的重設請求記號用還原前的、備份裡 id 不是字串不中斷），欄位名稱和 models 對齊；還原後 `temp_password_set_at` 跟著備份；還原前才有的方式照模型格式重建後帶過來並待確認（跨帳號、上限、不合格的不帶）、看不懂的快照不當重灌、固定 seed 的怪資料與性質測試（ADR-0352 決定 17 修訂）；暫停只看還原這一刻仍在暫停中的（和 `lock_active` 逐案比對）、從還原前抄的公鑰與時間先檢查格式、兩邊都是怪資料也不中斷 |
 | `unit/test_step_up_restore_report.py` | **還原的「先算好再寫」與報告**（ADR-0352 決定 17、20）：快照讀不到或算不出來時什麼都不寫、以非 0 結束且不印例外內容；`--treat-snapshot-unreadable`；別名成員用同一份快照；寫出後後面的成員出錯也印報告；五類分類、管理員在前、只有要主機重設的附兩行指令；整段輸出貼進終端機不會被執行；腳本抄的判斷（已登記、能用、快照最外層）和 Proxy 逐案比對；可能就是 users.json 的其他名稱（短檔名、替代資料流、硬連結、`users.json.example`）被略過；快照裡的壞項目只略過那一筆、有壞項目時不算重灌；重複 id 不附指令；重灌時仍列出不見的已登記帳號；寫出後讀不到印報告無法產生 |
@@ -560,7 +561,7 @@ tests/
 | `test_auth_register_security.py` ⭐ | 公開註冊端點防護：強制 `normal` 角色，防止攻擊者透過 body 提升至 `admin` |
 | `test_get_current_user_401.py` ⭐ | `get_current_user` 錯誤碼修復：過期/非法 token、missing sub、user not found 均回 401 `AUTH_INVALID_TOKEN`，不得回 500 |
 | `test_refresh_token_grace_period.py` ⭐ | Refresh Token Rotation 並發 Grace Period（P30）：多 Tab 同 JTI 在 30 秒內不觸發撤銷；grace 後仍撤銷；非 previous_jti 的舊 token 立即撤銷 |
-| `test_rate_limiter.py` | `RateLimiter` 滑動視窗純函式單元測試 |
+| `test_rate_limiter.py` | `RateLimiter` 滑動視窗純函式單元測試；只問過的不留在表裡、過期的定期清掉、時鐘往回調不會一直擋、`take` 全部記或全部不記（ADR-0380） |
 | `test_security_hardening.py` | C1/C2/C3：JWT 密鑰自動生成、管理員密碼隨機化、`X-Agent-ID` Header fallback 移除 |
 | `test_public_secret_values_security.py` ⭐ | （ADR-0251；ADR-0254 +27）：三把自動持久化金鑰拒用歷來公開過的 9 個值——對照表認得每個值（含前後空白）、比對要鍵名＋值；公開值換成新值並寫回暫存 `.env`；bootstrap 關或寫檔失敗時 fail-closed（心跳空、登入用臨時值、派工不帶 token）且暫存 `.env` 不變；程序環境是公開值或空的、`.env` 已存安全值時沿用它、不寫檔（bootstrap 關閉時空的維持空）；`.env` 存的也是公開值、尾巴是 NUL、或參照主機變數（含 `$`）時不沿用；自訂值原樣回傳；公開心跳 token 與用公開登入金鑰簽的心跳 JWT 都叫不醒；派工刪掉繼承來的公開值；設定精靈對公開值與空值顯示還是預設值；ADR-0254 H20：設定精靈 `apply` 收到兩把金鑰的公開值（含前後空白）時丟錯、訊息不帶值、暫存 `.env` 一個字都不改（另一欄是合法值也不寫），`POST /v1/admin/setup/apply` 回 422 `VALIDATION_ERROR`，非公開值照舊寫入（服務與端點各一）。所有 `.env` 都在 `tmp_path` |
 | `test_custom_model_rename_security.py` ⭐ | （ADR-0254 H12）：自訂模型改名來源不見 404 `MODEL_NOT_FOUND`、目標已被占用 409 `MODEL_ALREADY_EXISTS`、搬移出錯 500，三種都不搬擁有權、不改 `config.json`；只差大小寫的改名真的改名並搬擁有權；一般改名的資料夾、`config.json` 的 id、擁有權一起改（釘住）。2026-10-25 補記：config 讀不到、寫不進去、出錯或擁有權寫不進去時資料夾與 config 搬回，搬回失敗、出錯或 id 改不回去有 CRITICAL 的 AUDIT；查看、存檔、改名、刪除用只差大小寫的 ID 都不動；沒有 `config.json` 的資料夾（個人空間）查看、改名、刪除都 404；存檔寫不進去 500、不認領、新建時清掉寫了一半的資料夾；和靈魂同名的舊資料夾不能改名、刪除不動擁有權；新舊 ID 相同不寫；中文新 ID；DebugAgent、DispatchAgent 不能用；config 不是 JSON 物件照樣改名；非人類呼叫者也搬；新建時認領 ID；刪除從所有人的清單拿掉；擁有權換名、拿掉殘留、認領、全部拿掉用沙盒裡真的 users.json。路由測試在 conftest 沙盒，擁有清單寫入換成 MagicMock |
@@ -651,7 +652,7 @@ tests/
 | `test_mission_board_write_deny_security.py` ⭐ | （ADR-0324）AI 的檔案工具不能改任務看板：寫入類動作與 write／edit／insert／delete 碰根目錄的 `missions/`（大小寫、子資料夾、`..`、絕對路徑）都被拒、檔不變、回結構化 permission_denied 並建議 mission_tools；相似名稱照常可寫、讀照常、系統經 MissionManager 照常存看板 |
 | `test_terminal_auth.py` | C8：終端機 `approve`/`reject` 端點 JWT + 角色驗證 |
 | `test_heartbeat_schedules_auth.py` | C9：Heartbeat `/v1/schedules` Bearer Token 驗證 |
-| `test_h1_h2_h6_security.py` | H1/H2/H6：Secure Cookie、IP 速率限制、Refresh Token 輪換 |
+| `test_h1_h2_h6_security.py` | H1/H2/H6：Secure Cookie、登入次數（怎麼算的完整案例在 `test_login_limits_security.py`）、Refresh Token 輪換 |
 | `test_h3_h4_security.py` | H3/H4：記憶內容 Prompt Injection 偵測、沙箱環境變數強化 |
 | `test_h5_m6_security.py` | H5/M6：Heartbeat Token 隨機生成與持久化 |
 | `test_m1_m4_security.py` | M1/M4：CSRF Origin 驗證、MCP config Pydantic 欄位驗證 |
@@ -663,7 +664,11 @@ tests/
 | `test_public_model_route_endpoints.py` ⭐ | **MR1 / ADR-0208**：真 OpenAI／Anthropic router matrix；省略／`null` 接受，空字串、一般字串、數字、物件與 `baseUrl` alias 一律 422，拒絕時 handler call=0。 |
 | `test_n12_sql_fix.py` | N12：家定位共用的 `read_home_snapshot()` 固定 `IN (?, ?)` 字面量，禁止 f-string 動態組裝 SQL |
 | `test_artifact_security.py` | Task 產出物 (artifact_ref) 路徑穿越防禦；任務清單讀取入口帶督導標頭也碰不到外部派工的看板（ADR-0343 PR 4 取代舊 `/ui/mission` 的 IDOR 測試） |
-| `test_sec_batch_alpha.py` | P1/P3/P5/P6/P11/P15：路徑穿越修正、`/terminal/stream` 認證、Session TOCTOU 鎖、速率限制擴展、安全標頭、SECURE_COOKIES 預設 |
+| `test_sec_batch_alpha.py` | P1/P3/P5/P6/P11/P15：路徑穿越修正、`/terminal/stream` 認證、Session TOCTOU 鎖、註冊與續期有次數上限（案例在 `test_login_limits_security.py`）、安全標頭、SECURE_COOKIES 預設 |
+| `test_login_limits_security.py` ⭐ | **登入、註冊、續期的次數（ADR-0380）**：別人登入成功不清你的次數、打對只清自己那一格、同一個來源有總量而且成功也算、信箱的不同寫法是同一格、同時送很多個不多給機會、沒有這個信箱也花一樣的工夫；註冊照來源算；前面有網頁代理時不共用（標頭分成幾行也一樣）、直接連進來的不能自稱別的位址；續期照登入的那一處算（升級前的卡照帳號）、壞的卡不計次、別人不會把你登出、作廢的卡送到續期或登出都不重寫使用者檔 |
+| `test_password_retry_limit_security.py` ⭐ | **再打一次密碼（ADR-0380）**：九個動作逐一檢查連錯上限、打對歸零、打對不清總量、在自己的執行緒上算（登入與註冊也有自己的）而且一次只算幾個、一直打錯的人不會擋住別人登入；驗的那一下被停權、換密碼、刪除、登出、降級、開始還原或重置，動作就停下；還原、重置、刪除靈魂看完有沒有別人在跑之後，別的請求插不進來；清除連備份被擋時稽核寫原因；本人驗證沒開放時不算密碼。新的重打密碼入口要加進 `ACTIONS` |
+| `test_client_source.py` | `utils/client_source.py` 純函式（ADR-0380）：連線位址與代理標頭怎麼變成計次用的來源，標頭什麼時候才算、IPv6 同一戶、認不出來的位址 |
+| `test_deleted_account_card_security.py` ⭐ | **刪掉的帳號（第 297 項，ADR-0380）**：刪掉的帳號，手上的登入卡不能再開新的一輪；同一個信箱重新建帳號，舊卡不復活；代理人的卡照常 |
 | `test_sec_batch_gamma.py` | P7/P9/P13/P14/P22/P25/P27：Debugger assume 擁有權檢查、connections 鎖、Refresh jti replay 防護、Debug 工具白名單、觀測端點認證、刪除廢止 session、Admin 審計日誌 |
 | `test_sec_batch_delta.py` | P8/P16/P17/P18/P19/P20/P21/P23：Docker non-root、symlink防護、`ast.literal_eval→json.loads`、autonomy鎖、請求體大小限制、版本固定、permission熱重載鎖，以及4個Python workspace members禁loose `>=` pin；ADR-0251 起 P23 用 `git ls-files` 檢查所有版控中的 `.env*.example`（目前 4 個）不含三把金鑰的公開值（比對鍵名＋值），讀真根 `.env` 的 `test_env_heartbeat_token_cleared` 已刪（跳過少 1 個） |
 | `test_sec_batch_epsilon.py` | P24/P28：LDH 速率限制、P28 撤回（ADR-0259：沒有 TTL 設定、沒有清除函式、啟動的資料庫初始化後舊非家對話仍在）；P26、P29 在 `test_heartbeat_awaken_hardening_security.py`（舊審查報告丙-6） |
@@ -675,7 +680,7 @@ tests/
 | `test_terminal_clean_env_security.py` ⭐ | **DA6**：terminal `bash()` 子進程改傳淨環境（`EvolutionPathGuard.get_clean_env()`），剝除 `TOUKA_AUTH_SECRET`/API key 等密鑰；驗證 env= 已傳、無 secret-named 變數外洩、PATH 保留 |
 | `test_mcp_scan_removed_security.py` ⭐ | **SP3 移除 `/mcp/scan`**：`/mcp/scan`、`/v1/mcp/scan` 不再註冊，`openapi.json` 無此路徑；`ToukaProxy/src`、`ToukaChat/src` 不再引用 `mcp-scan` 或 `/mcp/scan`。 |
 | `test_execution_broker.py` ⭐ | **ADR-0239**：ExecutionBroker 純轉傳——`new_process_group_kwargs()` 依平台、呼叫時才判斷；`spawn_exec`／`run_sync` 原樣轉傳 argv／kwargs、不注入預設值、不碰回傳物件；全域 patch 的 `subprocess.run`／`asyncio.create_subprocess_exec` 被實際呼叫；模組只依賴標準庫。 |
-| `test_jwt_type_confusion_security.py` ⭐ | **DA7**：JWT type 混淆——`verify_token`/`get_current_user` 拒絕非 access 型 token（refresh/service 當 Bearer→拒；access 與無 type 的 agent token→放） |
+| `test_jwt_type_confusion_security.py` ⭐ | **DA7**：JWT type 混淆——`verify_token`/`get_current_user` 拒絕非 access 型 token（refresh/service 當 Bearer→拒；帳號還在的 access 與無 type 的 agent token→放；帳號不在的 access→拒，ADR-0380） |
 | `test_dispatch_board_integrity.py` ⭐ | **DA8**：`dispatch_update_task` 補 ADR-0064 A3 看板完整性檢查；陳舊外部 session 寫入已替換的 mission→拒、綁當前 mission／內部 session→放行 |
 | `test_dispatch_content_sanitization.py` ⭐ | **DA9**：外部 AI 派發文字（test_log/result_summary）在 `dispatch_update_task` 與 `dispatch_callback` 接上 H3 `content_guard`；驗證 8000 字截斷在兩個邊界皆生效 |
 | `test_low_findings_security.py` ⭐ | **DA11–DA16**（Low/Info 群一檔）：DA11 heartbeat token 改 `secrets.compare_digest`（常數時間）；DA12 `is_owner` Owner-agent 跨用戶存取→拒（同擁有者／自身／System 不受影響）；DA13 agent-tool `text_editor`（含 `_get_safe_path`）沒有呼叫者，ADR-0293 刪除，測試改成斷言它不在；DA14 演化沙箱配額 `_clamp_quota`（model override 只能更嚴、不可超 SSOT）；DA15 skill/MCP metadata 進系統提示前 XML 跳脫——派發器 sync（`_xml_*_entry`）＋ 每請求 `apply_skills_to_request` 的 name 屬性；DA16 移除死碼 `verify_ownership`。（含對抗複審補強：DA12 無主 agent 回歸測試、DA15 apply_skills 跳脫測試）|
@@ -861,7 +866,7 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_measure_coverage.py` | **ADR-0360 決定 7**：`scripts/measure_coverage.py` 的範圍和產品資料夾相同；改動的行（新增、修改、刪除、改名、還沒加進 git、只算分支自己的；不受使用者的 git 設定影響）；只刪行、只改名不會說成沒改；跨行敘述算在敘述上、註解不算；報告裡沒有的檔算沒跑到；各區域彙總、最低的檔、最慢的測試；用迷你專案真的跑一次：各份合併、有測試失敗或沒跑起來時說明並以非零結束、指定測試時標明下限 |
 | `test_health_snapshot.py` | `scripts/health_snapshot.py` 每月體檢：真的建一個小 repo 來量，只有 `gh` 是假的。最早的改動等了多久（main 的修補蓋不掉）、只算自己而且跑完的檢查、最慢的一份、大檔（連續兩份都在長才提醒）、舊測試檔的中位數、產品程式的例外、改最多次的檔、覆蓋率整體與單檔掉多少；拿不到、歷史不夠、資料看不懂都寫原因，不寫 0，也不含帳號與路徑；不受使用者的 git 設定影響；上一份少欄位或格式不同就不比 |
 | `test_pytest_skip_reasons.py` | （ADR-0251）：`pytest.ini` 的 `addopts` 用 `-r` 時同時含 `f`、`E`、`s`（`-r` 會整個換掉預設的 `fE`），結尾列出失敗、錯誤與每個跳過的原因 |
-| `test_session_sandbox_cleanup.py` ⭐ | （ADR-0251）：`tests/sandbox_cleanup.py` 先跑釋放步驟再刪（模擬 WinError 32）、一步失敗不擋其他步驟、晚到的背景寫入不會把沙盒建回來、刪不掉回傳殘留、已不存在時不做事；conftest 的 `SANDBOX_RELEASE_STEPS` 釘住五步（等稽核寫入、等記憶工作者、關 Qdrant、關 SQLite、關 log handler；兩個等待都在關閉之前）；Qdrant 只在向量模組已載入時關；等稽核寫入在直譯器結束時當成已清空、其他拒絕照報；atexit 殘留寫 stderr、fork 出的子程序不刪父程序的沙盒；結尾摘要列出殘留 |
+| `test_session_sandbox_cleanup.py` ⭐ | （ADR-0251）：`tests/sandbox_cleanup.py` 先跑釋放步驟再刪（模擬 WinError 32）、一步失敗不擋其他步驟、晚到的背景寫入不會把沙盒建回來、刪不掉回傳殘留、已不存在時不做事；conftest 的 `SANDBOX_RELEASE_STEPS` 釘住六步（等稽核寫入、等記憶工作者、等密碼執行緒、關 Qdrant、關 SQLite、關 log handler；三個等待都在關閉之前）；Qdrant 只在向量模組已載入時關；等稽核寫入在直譯器結束時當成已清空、其他拒絕照報；atexit 殘留寫 stderr、fork 出的子程序不刪父程序的沙盒；結尾摘要列出殘留 |
 | `test_installation_entrypoints.py` | （ADR-0251 新增 8）：安裝與啟動腳本只在假指令的檔案系統裡跑（9 個 bash 測試用 Git for Windows 的 `bin\bash.exe`）；新增：從 `cmd`、`bin`、`mingw64/bin`（不分大小寫）的 `git.exe` 都找得到 `Git\bin\bash.exe`、`cmd`／`bin` 位置不多往上找、找不到回 None 不退回 WSL、缺 bash 的跳過訊息提到 Git for Windows |
 | `test_public_repo_hygiene.py` | 首裝管理員密碼檔 `ToukaProxy/config/INITIAL_ADMIN_PASSWORD.txt`、代理人建立的 `config/mcp_servers/`，代理人新建的技能（`config/skills/`）與評測（`config/evals/`），啟動時產生的兩個調度員技能檔（ADR-0290），以及管理員放 hook 腳本的 `config/hooks/`（ADR-0292）被 repo 內 `.gitignore` 的規則忽略（不認 `!` 規則，也不認全域 excludes 或 `.git/info/exclude`）；repo 自帶的技能與評測不被忽略（沒有規則命中，或命中的是 `!` 規則）；三份 compose 的 proxy `HOST_WORKSPACE_ROOT` 預設值是 proxy 自己的某個掛載點、三份相同（不寫死主機路徑），而且只有那個掛載的來源跟著 `WORKSPACE_ROOT` 時值才跟著；版控中的 `.env*.example` 沒有生效中（未註解）的磁碟代號絕對路徑 |
 | `test_rebuildable_outputs_declaration.py` ⭐ | （ADR-0251）：根目錄 `rebuildable-outputs.txt`（開發流程的清理檢查讀的建置產物宣告）是一般 UTF-8 檔、沒有 BOM 與空行；每行照清理檢查的格式（相對、`/` 分隔、沒有萬用字元／`..`／`\`／`#`／反引號／前後空白、不含 `.git`／`.toukadev` 段與可重建快取名稱、不重複）；每行被真正的 git 規則忽略（不認 CRLF 空白行變成的空 pattern 與 `!` 規則）、底下沒有被追蹤的檔 |
@@ -993,7 +998,7 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_custom_models_idor.py` ⭐ | 自定義模型 IDOR 防護：過得了設定的門、但模型不是他的，照樣不能讀取或覆蓋；靈魂連門都過不了（ADR-0377） |
 | `test_user_service.py` | `UserService` CRUD：建立、更新、刪除使用者，`refresh_token_jti` 廢止 |
 | `test_user_service_concurrency.py` ⭐ | `UserService` 並發安全：`update_user_profile`/`admin_update_user` 鎖外讀取 stale snapshot 覆蓋並發 token rotation 修復驗證 |
-| `test_auth_service_data_resilience.py` ⭐ | `AuthService` 資料韌性：`_read_users` 損壞靜默回傳 `[]` 導致使用者資料全滅修復驗證；`_write_users` 原子寫入保護 |
+| `test_auth_service_data_resilience.py` ⭐ | `AuthService` 資料韌性：`_read_users` 損壞靜默回傳 `[]` 導致使用者資料全滅修復驗證；`_write_users` 原子寫入保護；正在換檔時稍等再讀，一直讀不到仍是錯誤、不當成沒有使用者（ADR-0380） |
 
 ### 資源管理
 

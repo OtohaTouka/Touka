@@ -22,7 +22,7 @@ from src.config import Settings
 from src.core.exceptions import ToukaException
 from src.main import app
 from src.middleware.ui_origin_cors import UiOriginCORSMiddleware
-from src.routers.auth import get_auth_service, login_rate_limiter, refresh_rate_limiter
+from src.routers.auth import get_auth_service
 from src.services.auth_service import AuthService
 from src.utils import ui_origin
 from src.utils.csrf_guard import require_trusted_origin, verify_origin
@@ -312,8 +312,6 @@ def signed_in(tmp_path):
     svc.create_user(EMAIL, LOGIN_WORD)
     card = svc.authenticate_user(EMAIL, LOGIN_WORD)["refresh_token"]
     app.dependency_overrides[get_auth_service] = lambda: svc
-    refresh_rate_limiter.reset("testclient")
-    login_rate_limiter.reset("testclient")
     try:
         with policy(DEFAULT), TestClient(app) as client:
             client.cookies.set("refresh_token", card)
@@ -363,6 +361,7 @@ def test_cookie_endpoints_still_work_for_the_ui_and_non_browsers(signed_in, path
 @pytest.mark.parametrize(("path", "limiter"), [
     ("/v1/auth/refresh", "refresh_rate_limiter"),
     ("/v1/auth/login", "login_rate_limiter"),
+    ("/v1/auth/login", "login_source_limiter"),
 ])
 def test_other_ports_do_not_use_up_the_rate_limits(signed_in, path, limiter):
     client, _svc = signed_in

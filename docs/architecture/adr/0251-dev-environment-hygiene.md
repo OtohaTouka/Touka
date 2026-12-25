@@ -5,6 +5,7 @@
 - 決策者：維護者
 - 影響範圍：`AGENTS.md`（直譯器主權段之後新增一段）、`CONTRIBUTING.md` 佈建步驟、`pytest.ini`、`tests/conftest.py`、新 `tests/sandbox_cleanup.py`、`tests/unit/test_installation_entrypoints.py`、根目錄新 `rebuildable-outputs.txt`、`ToukaProxy/src/config.py`、`ToukaProxy/src/core/security.py`、`ToukaProxy/src/services/dispatch_supervisor.py`、`ToukaProxy/src/services/setup_service.py`、`ToukaProxy/.env.example`、`tests/unit/test_sec_batch_delta.py`、`SECURITY.md` 三列
 - 相關：ADR-0053（設定精靈的派工 token 提醒）、ADR-0064（派工 token 不離開 Touka 程序）、ADR-0193（測試沙盒與 repo 落盤哨兵）、ADR-0214（自動測試一律沙盒）、ADR-0230（心跳服務憑證）、ADR-0240（Guard #16 快取與工作資料夾清理）、ADR-0250（E1 本機 compose 失敗與上一輪的 8 個跳過）。這些 ADR 的決策都不變。
+- 修訂（[ADR-0380](0380-sign-in-limits-and-password-work.md)，2026-12-25）：D3 的釋放步驟多一步「等密碼執行緒做完」
 - 修正（[ADR-0254](0254-iso-c1-small-fixes-and-execution-gaps.md)）：已知限制「設定精靈的 `apply` 仍可寫入公開值」已修，精靈收到公開值回 422、`.env` 不寫
 
 ## 背景
@@ -32,7 +33,7 @@
 ### D3 測試沙盒收尾
 
 - 新 helper `tests/sandbox_cleanup.py`（只用標準函式庫，不匯入產品）：`remove_session_sandbox(root, release_steps)` 依序跑釋放步驟（一步失敗只記 log、不中斷其他步驟），`gc.collect()`，`rmtree` 重試 3 次，最後 `ignore_errors=True`；回傳刪不掉的路徑或 `None`；資料夾已不存在時不做事，可以重複呼叫。
-- `tests/conftest.py` 有具名清單 `SANDBOX_RELEASE_STEPS`，依序是：等稽核寫入 → 關 Qdrant client → 關 SQLite → 關 log handler。
+- `tests/conftest.py` 有具名清單 `SANDBOX_RELEASE_STEPS`，依序是：等稽核寫入 → 關 Qdrant client → 關 SQLite → 關 log handler。（之後加了兩步，都在關閉之前：等記憶工作者、等密碼執行緒〔ADR-0380〕；現在的順序以程式為準。）
   - 等稽核寫入：對 `PolicyAuditService._executor` 送一個空工作並等它（最多 30 秒）。直譯器結束時 `concurrent.futures` 已先收掉 worker、佇列已清空，這時的 `RuntimeError`（interpreter shutdown）當成已清空，不算失敗。產品程式不改。
   - 關 Qdrant：只在 `memory_server.vector` 已載入時呼叫 `VectorStore.close_all_clients()`；不在 conftest 頂部匯入向量模組，免得每次 pytest 多約 10 秒。
   - 關 SQLite：`FactualStore.close_all_connections()`；關 log handler：`close_sandbox_log_handlers`。

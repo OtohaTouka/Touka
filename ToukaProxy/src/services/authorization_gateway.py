@@ -213,7 +213,7 @@ def require_own_soul(caller: AgentIdentity, target: AgentIdentity) -> None:
 def project_requester(caller: AgentIdentity) -> str | None:
     """用對話綁的專案時要核對的人；管理員與 Debugger 不用核對，回 None（ADR-0377）.
 
-    專案主人只會是人類：靈魂、被刪帳號留下的卡回空字串，對不上任何主人。
+    專案主人只會是人類：靈魂回空字串，對不上任何主人。
     """
     if caller.is_admin_or_debugger():
         return None

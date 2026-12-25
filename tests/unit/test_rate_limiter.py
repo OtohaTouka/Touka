@@ -7,6 +7,7 @@ No HTTP or VS Code API dependencies.
 from __future__ import annotations
 
 import pytest
+from src.utils import rate_limiter
 from src.utils.rate_limiter import RateLimiter
 
 
@@ -93,3 +94,49 @@ def test_reset_clears_attempts(limiter: RateLimiter):
 def test_reset_unknown_key_is_safe(limiter: RateLimiter):
     """reset() on an unknown key must not raise."""
     limiter.reset("no-such-ip")  # should not raise
+
+
+# ---------------------------------------------------------------------------
+# 表會自己清、take 全記或全不記（ADR-0380；完整審查第 8／299 項）
+# ---------------------------------------------------------------------------
+
+T = 1_800_000_000.0
+
+
+def test_asking_leaves_nothing_behind() -> None:
+    limiter = RateLimiter(2, 60)
+    assert limiter.is_allowed("asked", T)
+    limiter.record("tried", T)
+    assert limiter.is_allowed("tried", T + 60)
+    assert limiter._attempts == {}
+
+
+def test_expired_keys_go_away_while_others_keep_trying() -> None:
+    limiter = RateLimiter(2, 60)
+    for i in range(500):
+        limiter.record(f"k{i}", T)
+    limiter.record("later", T + 30)
+    limiter.record("now", T + 61)
+    assert set(limiter._attempts) == {"later", "now"}
+
+
+def test_a_clock_set_back_does_not_block_for_long() -> None:
+    limiter = RateLimiter(1, 60)
+    limiter.record("k", T)
+    assert not limiter.is_allowed("k", T - 30)
+    assert limiter.is_allowed("k", T - 3600)
+
+
+def test_a_clock_set_back_does_not_stop_the_cleaning() -> None:
+    limiter = RateLimiter(1, 60)
+    limiter.record("future", T)
+    limiter.record("k", T - 3600)
+    assert set(limiter._attempts) == {"k"}
+
+
+def test_take_counts_all_or_nothing() -> None:
+    small, big = RateLimiter(1, 60), RateLimiter(5, 60)
+    assert rate_limiter.take(T, (small, "s"), (big, "b"))
+    assert not rate_limiter.take(T, (small, "s"), (big, "b"))
+    assert not rate_limiter.take(T, (big, "b"), (small, "s"))
+    assert len(big._attempts["b"]) == 1
