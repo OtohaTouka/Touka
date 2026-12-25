@@ -438,6 +438,8 @@ def test_it_never_opens_wider_than_the_window_said(world: World) -> None:
 def test_closing_while_the_window_is_open_still_counts(world: World) -> None:
     """視窗寫可以上網，按確認之前 Touka 那邊關掉了：開出來是關著的。"""
     world.open()
+    assert world.book.stop_using(world.book.watched()[0])
+    world.settle()
     _close(world)
     assert not world.open(online=True).network
     world.restart()
