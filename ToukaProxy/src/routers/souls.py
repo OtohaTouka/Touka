@@ -32,6 +32,7 @@ from src.services.dispatchers.route_family import is_selectable_brain
 from src.services.identity_router import get_verified_identity
 from src.services.isolation.home_wipe import HomeWipeError, wipe_agent_homes
 from src.services.models import model_manager
+from src.services.password_work import SignInCard, confirm_password  # noqa: TC001
 from src.services.permission_service import permission_service
 from src.services.resource_manager import resource_manager
 from src.services.user_service import UserService
@@ -59,12 +60,13 @@ _UNDELETABLE_SOULS = frozenset({"DebugAgent"})
 _UNDELETABLE_FOLDED = frozenset(name.casefold() for name in _UNDELETABLE_SOULS)
 
 
-def _verify_admin_stepup(
+async def _verify_admin_stepup(
     identity: AgentIdentity,
     password: str,
     action: str,
     target: str,
     *,
+    card: SignInCard = None,
     refuse_during_restore: bool = False,
 ) -> None:
     """Admin 步升重驗（ADR-0142 D2）：呼叫者須為**登入的人類 admin** 且重新提供密碼。
@@ -73,8 +75,8 @@ def _verify_admin_stepup(
     session 無法靜默摧毀靈魂資料。只有 is_human 的真人有密碼可驗（assumed-admin 代打／
     agent 一律過不了）。成功／失敗皆留 AUDIT log（不記密碼本身）。
 
-    ``refuse_during_restore``：還原中回 409，放在身分檢查之後、驗密碼之前（ADR-0304，
-    和重置一樣）。呼叫端到取破壞性操作鎖之間不能有 await。
+    ``refuse_during_restore``：還原中回 409（ADR-0304，和重置一樣）。驗密碼在執行緒裡，這段時間
+    還原可能開始了，所以驗之前、驗之後各查一次；呼叫端到取破壞性操作鎖之間不能有 await。
     """
     if not identity.is_human or identity.human_role != "admin":
         raise ToukaException(ErrorCode.AUTH_ADMIN_REQUIRED)
@@ -82,11 +84,17 @@ def _verify_admin_stepup(
         raise ToukaException(ErrorCode.SYSTEM_RESTORE_IN_PROGRESS)
     auth_service = AuthService()
     user = auth_service.get_user_by_id(identity.agent_id)
-    if user is None or not auth_service.verify_password(password, user.hashed_password):
+    if user is None:  # 認完身分之後帳號被刪了
+        raise ToukaException(ErrorCode.AUTH_INVALID_TOKEN)
+    try:
+        await confirm_password(card, user, password, auth_service=auth_service, admin=True)
+    except ToukaException:
         logger.warning(
             "AUDIT: soul %s step-up FAILED for admin %s on %s", action, identity.agent_id, target
         )
-        raise ToukaException(ErrorCode.AUTH_REAUTH_FAILED)
+        raise
+    if refuse_during_restore and restore_in_progress():
+        raise ToukaException(ErrorCode.SYSTEM_RESTORE_IN_PROGRESS)
     logger.warning(
         "AUDIT: admin %s performed soul %s on %s (step-up ok)", identity.agent_id, action, target
     )
@@ -345,6 +353,7 @@ async def update_soul(
     soul_id: str,  # noqa: IDENTITY_SSOT
     data: SoulUpdateRequest,
     verified: Annotated[AgentIdentity, Depends(get_verified_identity)],
+    card: SignInCard = None,
 ) -> dict[str, str]:
     """更新靈魂的設定與 Persona (Identity SSOT).
 
@@ -356,7 +365,8 @@ async def update_soul(
     # ADR-0142 D3：人類編輯靈魂資料一律步升重驗密碼；agent（含自我演化）走原本的
     # 角色＋擁有權閘、不受步升影響（agent 無密碼可打，自我演化另由 edit_soul 工具管控）。
     if verified.is_human:
-        _verify_admin_stepup(verified, data.admin_password or "", "update", soul_id)
+        password = data.admin_password or ""
+        await _verify_admin_stepup(verified, password, "update", soul_id, card=card)
     else:
         if not verified.is_privileged():
             raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
@@ -484,6 +494,7 @@ async def delete_soul(
     soul_id: str,  # noqa: IDENTITY_SSOT
     req: SoulDeleteRequest,
     verified: Annotated[AgentIdentity, Depends(get_verified_identity)],
+    card: SignInCard = None,
 ) -> dict[str, Any]:
     """刪除靈魂及其全部 SSOT 面（ADR-0142 D2/D4/D5）：admin 步升＋冪等清除。
 
@@ -500,8 +511,8 @@ async def delete_soul(
     舊審查報告丙-4（ADR-0287）：從檢查到取消註冊整段持有破壞性操作鎖並標記目標（和重置、
     清除互斥，期間心跳不開跑）；還有心跳在跑就叫它停下、回 409，什麼都不清。
     """
-    _verify_admin_stepup(
-        verified, req.admin_password, "delete", soul_id, refuse_during_restore=True
+    await _verify_admin_stepup(
+        verified, req.admin_password, "delete", soul_id, card=card, refuse_during_restore=True
     )
     # 任何大小寫都算（不分大小寫的檔案系統上 debugagent 就是 DebugAgent 的資料夾；sec-9 PR 1b）
     if soul_id.casefold() in _UNDELETABLE_FOLDED:

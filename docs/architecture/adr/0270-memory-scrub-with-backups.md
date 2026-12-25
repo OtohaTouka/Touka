@@ -72,7 +72,7 @@
 - 三層邊界：每一檔（`swap.guard_item`）、每一類別（類別失敗也產生 `kind=category` 的項目）、整個清除（`run_after_reset` 的外層攔截，連準備步驟出錯也在內，端點照常回 200）。
 - `complete` 只有在四類都 `done`、每一項成功（`scrubbed`／`not_needed`／`removed`／`info`）、重查線上殘留為 0、這次重置前做的快照以快照項目出現在結果裡，而且（重置清掉的記憶大於 0 時）那份快照真的清掉了東西（`scrubbed` 且刪了事實或拿掉 collection）時才為真。不完成時 `reason` 取第一個失敗類別，否則依序是 `internal_error`、`recheck_failed`、`own_snapshot_missing`、`own_snapshot_unverified`；只有個別檔失敗時是 `null`。
 - 稽核：
-  - 勾選清除、重置開始前被擋：`AUDIT: memory-scrub rejected actor=%r target=%r reason=%s`，原因有 `not_human`、`not_acknowledged`、`not_confirmed`、`bad_origin`、`bad_password`、`restore_in_progress`、`reset_in_progress`、`not_resettable`、`collection_shared`、`unavailable`、`internal_error`。格式只有清除協調器一份，路由經它寫。
+  - 勾選清除、重置開始前被擋：`AUDIT: memory-scrub rejected actor=%r target=%r reason=%s`，原因有 `not_human`、`not_acknowledged`、`not_confirmed`、`bad_origin`、`bad_password`、`rate_limited`（密碼次數滿了）、`access_changed`（驗密碼的那一下帳號變了；兩個都是 [ADR-0380](0380-sign-in-limits-and-password-work.md) 加的）、`restore_in_progress`、`reset_in_progress`、`not_resettable`、`collection_shared`、`unavailable`、`internal_error`。格式只有清除協調器一份，路由經它寫。
   - 其他結局一律寫一行結果稽核（ID、檔名、代碼與筆數，沒有內容與路徑；檔名 repr，不能偽造另一行）：重置沒完全成功（`reset_not_clean`）、交給清除工作前就結束（`backup_failed`、`cancelled`、`internal_error`，`ran=False`），以及清除跑完（含取消後在背景跑完）。
 - 前端：結果畫面沒完成時總結句一律寫「清除沒有完成：原因」，不拿檔數下結論；只有四類都跑完、只有個別檔沒清掉時，另一句照實寫「這 N 個檔維持原樣…其他 M 個已清除」。沒跑完的類別與沒清掉的中斷暫存逐項列出。只有 `clean` 為真而且（沒勾，或 `scrub.complete` 為真）才跳成功；勾了但回應沒有 `scrub` 時寫「伺服器沒有執行清除」。
 - 斷線、逾時、沒有 Touka 錯誤碼的錯誤回應、或閘道回的 502／504／524，畫面寫「結果不明」（請求自帶 signal，`fetchTouka` 不套連線逾時）；伺服器自己回的錯誤碼（例如 503 `MEMORY_SCRUB_UNAVAILABLE`）仍是明確拒絕。

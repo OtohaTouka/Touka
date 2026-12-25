@@ -6,13 +6,13 @@
 
 from __future__ import annotations
 
-from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock
 
 import aiosqlite
 import pytest
 from src.models.session_persistence import PersistedStreamAdmission
+from src.models.user import User
 from src.routers import admin as admin_router
 from src.routers import system as system_router
 from src.routers import ui_sessions
@@ -312,7 +312,8 @@ def importing(away: Away, monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr(system_router, "notify_config_change", lambda _s: None)
     auth = MagicMock()
     auth.verify_password.return_value = True
-    boss = SimpleNamespace(role="admin", hashed_password="h", id="boss")
+    boss = User(id="boss", email="boss@example.com", role="admin", hashed_password="h")
+    auth.get_user_by_id.return_value = boss  # 驗完密碼會重讀一次
 
     async def run(section: Any, *, dry_run: bool = False) -> dict[str, Any]:
         def apply(*_a: Any, **_k: Any) -> dict[str, Any]:

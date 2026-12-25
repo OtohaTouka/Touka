@@ -43,6 +43,7 @@ from src.services.execution_broker import run_sync
 from src.services.hooks.lifecycle import notify_config_change
 from src.services.memory_scrub import in_progress as memory_scrub_in_progress
 from src.services.models import model_manager
+from src.services.password_work import SignInCard, confirm_password  # noqa: TC001
 from src.services.process_registry import process_registry, terminate_processes
 from src.services.resource_manager import resource_manager
 from src.services.running_commands import EVERYTHING, running_commands
@@ -293,6 +294,7 @@ async def run_restore(
     http_request: Request,
     current_user: User = Depends(get_current_user),  # noqa: B008
     auth_service: AuthService = Depends(get_auth_service),  # noqa: B008
+    card: SignInCard = None,
 ) -> dict[str, Any]:
     """執行系統還原 (警告：這會導致服務重啟)。
 
@@ -305,8 +307,9 @@ async def run_restore(
         raise ToukaException(ErrorCode.AUTH_ADMIN_REQUIRED)
     # ADR-0352：還原會蓋掉所有人的資料；有人打開了本人驗證，執行者自己也要打開
     check_global_change(auth_service.get_all_users(), current_user.id)
-    if not auth_service.verify_password(request.current_password, current_user.hashed_password):
-        raise ToukaException(ErrorCode.AUTH_REAUTH_FAILED)
+    password = request.current_password
+    await confirm_password(card, current_user, password, auth_service=auth_service, admin=True)
+    # 下面到 _record_restore 之間不能有 await：這樣重置與清除不會在檢查之後才開始
     if memory_scrub_in_progress():  # 清除進行中還原，會把清掉的記憶寫回並中途殺掉清除
         raise ToukaException(ErrorCode.MEMORY_SCRUB_IN_PROGRESS)
     if reset_in_progress():  # 重置進行中還原，會被重置中途改掉一半（反過來也一樣擋）
@@ -397,6 +400,7 @@ async def download_backup(
     current_user: Annotated[User, Depends(get_current_user)],
     auth_service: Annotated[AuthService, Depends(get_auth_service)],
     _identity: AgentIdentity = Depends(_require_admin),  # noqa: B008
+    card: SignInCard = None,
 ) -> FileResponse:
     """以密碼短語把備份即時加密成 WinZip-AES-256 zip 後串流下載（ADR-0108）。
 
@@ -408,8 +412,8 @@ async def download_backup(
     check_global_change(
         AuthService().get_all_users(), await acting_user_id(http_request, _identity)
     )
-    if not auth_service.verify_password(request.current_password, current_user.hashed_password):
-        raise ToukaException(ErrorCode.AUTH_REAUTH_FAILED)
+    password = request.current_password
+    await confirm_password(card, current_user, password, auth_service=auth_service, admin=True)
     backup_dir = _get_backup_dir()
     zip_path = system_backup.is_listed_snapshot(filename, backup_dir)
     # 同 delete：只接受清單上的檔名、不得逃出 backups/。
@@ -493,6 +497,7 @@ async def import_settings(
     http_request: Request,
     current_user: User = Depends(get_current_user),  # noqa: B008
     auth_service: AuthService = Depends(get_auth_service),  # noqa: B008
+    card: SignInCard = None,
 ) -> dict[str, Any]:
     """匯入設定快照（admin）。破壞性 → 套用時採密碼重輸（DA25）＋匯入前自動備份。
 
@@ -516,8 +521,8 @@ async def import_settings(
 
     # 套用：當下驗證（PR 2a）→ 密碼重輸（DA25）→ 序列化（防併發競態）→ 還原點備份 → 套用。
     await require_fresh_now(http_request)
-    if not auth_service.verify_password(request.current_password, current_user.hashed_password):
-        raise ToukaException(ErrorCode.AUTH_REAUTH_FAILED)
+    password = request.current_password
+    await confirm_password(card, current_user, password, auth_service=auth_service, admin=True)
     permit_config = autonomy_service.away_permit()
     async with _settings_import_lock:
         pre_import_backup = await run_backup_job(create_backup)  # 與排程備份共用執行鎖

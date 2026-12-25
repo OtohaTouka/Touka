@@ -359,7 +359,9 @@ def recover(
     snapshot = auth.get_user_by_id(user_id)
     if snapshot is None:
         raise ToukaException(ErrorCode.AUTH_INVALID_TOKEN)
-    password_ok = auth.verify_password(current_password, snapshot.hashed_password)
+    password_ok = is_step_up_enrolled(snapshot) and auth.verify_password(
+        current_password, snapshot.hashed_password
+    )
     pw_snapshot = snapshot.hashed_password
     normalized = policy.normalize_recovery_code(code)
     code_hash = AuthService.hash_recovery_code(user_id, normalized) if normalized else None

@@ -386,7 +386,7 @@
 | 責任 | 唯一來源 | 使用者 |
 |---|---|---|
 | 三把自動持久化金鑰（`HEARTBEAT_TOKEN`、`TOUKA_AUTH_SECRET`、`DISPATCH_TOKEN`）歷來公開過的值與拒用判斷（比對鍵名＋值、去掉前後空白；公開值、空值、整個寫成變數卻沒有值的，先沿用 `.env` 已存的能用的值，否則交給產生並寫回；ADR-0151 修訂） | `ToukaProxy/src/config.py`（`PUBLIC_SECRET_VALUES`、`is_public_secret`、`usable_secret`） | 四個模組：`config._resolve_heartbeat_token`、`core/security.py` `AuthSecretManager.get_secret`、`services/dispatch_supervisor.py` `DispatchSupervisor.build_child_env`、`services/setup_service.py` `SetupService._is_dispatch_token_default` 與 `SetupService.apply`（`_reject_public_secret`，ADR-0254）；範本檢查 `test_sec_batch_delta.py::test_env_example_has_no_real_secrets` |
-| pytest 刪沙盒前要先釋放的東西與順序（等稽核寫入 → 關 Qdrant client → 關 SQLite → 關 log handler） | `tests/conftest.py` `SANDBOX_RELEASE_STEPS`；刪除與殘留回報 `tests/sandbox_cleanup.py` `remove_session_sandbox` | conftest 的三個收尾點（`mkdtemp` 後的 atexit、session fixture、`pytest_sessionfinish`）；新的 handle 來源加在清單裡 |
+| pytest 刪沙盒前要先釋放的東西與順序（等稽核寫入 → 等記憶工作者 → 等密碼執行緒〔ADR-0380〕 → 關 Qdrant client → 關 SQLite → 關 log handler） | `tests/conftest.py` `SANDBOX_RELEASE_STEPS`；刪除與殘留回報 `tests/sandbox_cleanup.py` `remove_session_sandbox` | conftest 的三個收尾點（`mkdtemp` 後的 atexit、session fixture、`pytest_sessionfinish`）；新的 handle 來源加在清單裡 |
 | 可以不問人直接刪的建置產物（7 行，從 repo 根算起） | 根目錄 `rebuildable-outputs.txt`（格式以開發流程的清理檢查為準，由 `tests/unit/test_rebuildable_outputs_declaration.py` 先檢查） | 開發流程的清理檢查（只讀 `origin/HEAD` 指到的預設分支上的這個檔） |
 
 ## Touka 待排小任務（2026-10-14，ADR-0250）
@@ -894,6 +894,17 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 | `ToukaProxy/src/utils/ports.py` 的 `parse_port`、`url_port`、`WEB_SCHEMES` | 設定值與網址裡的埠號（範圍上限沿用 `sandbox_kernel/spec.py` 的 `MAX_PORT`；`url_port` 不補預設埠）；名單與隔離層 `profiles.blocked_ports` 共用。`WEB_SCHEMES` 是 http／https 沒寫埠時的預設埠，網頁來源名單與通行密鑰來源（ADR-0352）共用。 |
 | `ToukaChat/src/lib/framed.ts` 的 `isFramed` | 網頁有沒有被放在框裡（不分來源）；`components/security/FrameGuard.tsx` 在模組載入時用它決定要不要掛上整個網頁。正式映像另由 `ToukaChat/public/serve.json` 回不准框住、頁面裡的框不能換網址的標頭（2026-12-08 起 `frame-src 'none'`，ADR-0337 修訂）；它是網頁標頭的唯一來源，實際驗證的網頁伺服器（`e2e-real/lib/static_web.ts`）也照它加。 |
 
+### 3-K. 資訊安全守衛層：登入次數與重打密碼（ADR-0380）
+
+| 來源 | 責任與使用邊界 |
+|---|---|
+| `ToukaProxy/src/utils/client_source.py` 的 `client_source` | 登入與註冊的次數照哪個來源算的唯一判斷（純函式）：連線的位址，IPv6 照前 64 位元；`CLOUD_MODE` 開著、連進來的是私網或本機，而且代理寫的兩個標頭一致時才看標頭。別處要照來源計次也用它，不要自己讀標頭。 |
+| `ToukaProxy/src/utils/rate_limiter.py` 的 `RateLimiter`、`take` | 一段時間內幾次的計數（只在記憶體、只在事件迴圈上用）。好幾格要「都還沒滿才各記一次」用 `take`；先記次數再做事。 |
+| `ToukaProxy/src/services/password_work.py` 的 `confirm_password`、`count_password_attempt` | 「再打一次密碼」的唯一入口與共用的次數（`PASSWORD_RETRY_MAX`、`PASSWORD_PLACE_FACTOR`、`PASSWORD_RETRY_WINDOW_SEC`）：照登入的那一處算，驗完重讀帳號。端點不直接呼叫 `verify_password`；改密碼在寫入的鎖裡核對，只用後者。登入與註冊的格子在 `routers/auth.py`。 |
+| 同檔的 `run_password_work`、`run_password_retry` | 含 bcrypt 的工作一律在專用的執行緒跑，不在事件迴圈上算：登入與註冊兩條、重打密碼一條，各排各的。計數器不能跨執行緒，要先記好再呼叫。 |
+| `ToukaProxy/src/services/auth_service.py` 的 `require_unchanged` | 驗完密碼之後，帳號和登入是不是還和驗的時候一樣（被刪、停權、換了密碼、登出就 401）的唯一一份；`confirm_password` 與 `UserService.change_own_password` 共用。 |
+| `ToukaProxy/src/services/auth_service.py` 的 `refresh_token_place` | 續期次數的鍵：這張續期卡是哪一處登入。 |
+
 ### 3-K. 資訊安全守衛層：本人驗證（ADR-0352）
 
 | 來源 | 責任與使用邊界 |
@@ -902,7 +913,7 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 | `ToukaProxy/src/utils/totp.py` | RFC 6238 的產生、核對（回傳對上的時間步）與 `otpauth://` 網址 |
 | `ToukaProxy/src/utils/step_up_routes.py` | 路由驗證等級表（ADR-0352 PR 2a）：`StepUpLevel`、`ROUTE_LEVELS`（鍵是端點函式的模組加名稱）、端點裡再升級的 `UPGRADES_IN_ENDPOINT`、「只影響自己」的 `SELF_ONLY_ROUTES`。只在這裡定義；守衛 `tests/unit/test_step_up_route_levels.py` 列舉正式 app 的路由核對 |
 | `ToukaProxy/src/services/authorization_gateway.py` 的 `step_up_gate`、`fresh_request_from`、`require_fresh_now` | 全 app 的驗證閘（掛在 `FastAPI(dependencies=...)`）；從請求取當下驗證要看的欄位的唯一一份；端點裡依內容升級成當下驗證 |
-| `ToukaProxy/src/services/identity_service.py` 的 `classify_bearer`、`decode_bearer` | Bearer 卡的分類（人類、代理、首裝卡、無效）的唯一一份，`verify_token` 與驗證閘共用；`decode_bearer` 是驗證閘解卡用的（選項和 `verify_token`、`get_current_user` 一致）。「系統已認領」是 `auth_service.users_claimed` |
+| `ToukaProxy/src/services/identity_service.py` 的 `classify_bearer`、`decode_bearer` | Bearer 卡的分類（人類、代理、首裝卡、無效）的唯一一份，`verify_token` 與驗證閘共用；人的登入卡查不到帳號就是無效（ADR-0380）；`decode_bearer` 是驗證閘解卡用的（選項和 `verify_token`、`get_current_user` 一致）。「系統已認領」是 `auth_service.users_claimed` |
 | `ToukaProxy/src/models/step_up.py`、`models/user.py` | users.json 的本人驗證欄位：每處的 `verified_at`、失敗與暫停、恢復嘗試、`fresh_ticket`；帳號層 `User.step_up`。`UserOut` 不帶出 |
 | `ToukaProxy/src/services/step_up_service.py` | TOTP 的登記、確認、驗證、恢復，重發恢復碼、移除 TOTP、關閉、單次票、狀態（經 `_atomic_users_write`）；當下驗證的判斷 `require_fresh_now`（驗證閘、依賴與端點升級共用；讀 users.json 出錯一律拒絕）、時間窗 `require_recent`、有管理員登記後沒打開的帳號受限 `enrollment_blocks`（2a D6）；帳號之間的規則 `check_global_change`（2a 起看管理員、回 1126；管理員對使用者的寫入、還原、下載備份、寫 `.env`）、還原中的旗標 |
 | `ToukaProxy/src/services/step_up_core.py` | 本人驗證服務共用的唯一一份：`FreshVerification`（帶票的方式版本）、已登記 `is_step_up_enrolled`、能用的 `usable_totp`／`usable_keys`／`has_usable`、恢復進行中 `recovery_until`、失效規則 `methods_changed`／`turn_off`／`remove_or_turn_off`（ADR-0352 第 15 點的表）、失敗與暫停、恢復的前半段 |

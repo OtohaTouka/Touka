@@ -527,6 +527,7 @@
         "no_digit": "Password must include a number.",
         "no_special": "Password must include a special character.",
         "current_incorrect": "Your current password is incorrect.",
+        "too_many": "Too many wrong passwords. Try again in 15 minutes. If you know your password, logging out and back in lets you continue right away. If this wasn't you, choose \"Log Out Everywhere\".",
         "generic": "Could not change password. Please try again."
       }
     },

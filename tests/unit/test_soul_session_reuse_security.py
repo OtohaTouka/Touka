@@ -70,7 +70,7 @@ def soul_lifecycle(conversation_db: ConversationDB, tmp_path: Path, monkeypatch)
     monkeypatch.setattr(souls.memory_collection_guard, "assert_id_free", Mock())
     monkeypatch.setattr(souls, "_update_models_config", Mock())
     monkeypatch.setattr(souls, "_update_agents_registry", Mock())
-    monkeypatch.setattr(souls, "_verify_admin_stepup", Mock())
+    monkeypatch.setattr(souls, "_verify_admin_stepup", AsyncMock())
     monkeypatch.setattr(souls, "assert_memory_cleared", AsyncMock())
     monkeypatch.setattr(souls, "assert_timeline_cleared", AsyncMock())
     monkeypatch.setattr(souls, "_remove_from_all_owned_agents", Mock())
@@ -339,7 +339,7 @@ async def test_prefixed_new_soul_is_refused_before_invalidation(
     before = [await raw_row(sid) for sid in ("canonical", "alias")]
     invalidate = AsyncMock(wraps=async_db.session_service.invalidate_agent_sessions)
     monkeypatch.setattr(async_db.session_service, "invalidate_agent_sessions", invalidate)
-    monkeypatch.setattr(souls, "_verify_admin_stepup", Mock())
+    monkeypatch.setattr(souls, "_verify_admin_stepup", AsyncMock())
     target = f"{prefix}{A.agent_id}"
     with pytest.raises(ToukaException) as caught:
         if entry == "create":

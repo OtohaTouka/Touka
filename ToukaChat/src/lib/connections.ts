@@ -172,7 +172,7 @@ function isAuthEndpoint(cleanPath: string): boolean {
 }
 
 // 批1 ①：single-flight refresh——並發的過期請求共用同一個 /auth/refresh，
-// 避免打爆後端速率限制（refresh 30 次/60s）。
+// 避免打爆後端速率限制（同一處 15 分鐘 100 次）。
 let _refreshPromise: Promise<string | null> | null = null;
 
 /**

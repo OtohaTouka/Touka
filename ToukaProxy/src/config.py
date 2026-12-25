@@ -192,7 +192,8 @@ class Settings(BaseSettings):
     # H1 fix: defaults True (production-safe); override to False for local HTTP dev
     SECURE_COOKIES: bool = True
     # H2 fix: rate limiting for auth endpoints (sliding window)
-    AUTH_RATE_LIMIT_MAX: int = 10  # max failed attempts per window
+    # 每個來源對每個信箱（ADR-0380）；同一個來源的總量是 5 倍，每一處登入的續期是 10 倍
+    AUTH_RATE_LIMIT_MAX: int = 10
     AUTH_RATE_LIMIT_WINDOW_SEC: int = 900  # 15-minute window
     # Grace window for concurrent multi-tab refresh token rotation (Race Condition fix)
     AUTH_REFRESH_GRACE_PERIOD_SEC: int = 30

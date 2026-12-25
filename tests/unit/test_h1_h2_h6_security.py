@@ -80,9 +80,7 @@ def test_login_sets_secure_true_in_prod_mode():
 # ---------------------------------------------------------------------------
 
 def test_login_rate_limit_blocks_after_max_attempts():
-    """After MAX_ATTEMPTS failed logins from the same IP, /auth/login must return 429."""
-    login_rate_limiter.reset("testclient")
-
+    """After MAX_ATTEMPTS tries at one mailbox from one source, /auth/login must return 429."""
     mock_svc = _make_mock_svc(
         side_effect=ToukaException(ErrorCode.AUTH_INVALID_CREDENTIALS)
     )
@@ -101,32 +99,13 @@ def test_login_rate_limit_blocks_after_max_attempts():
         )
 
     app.dependency_overrides.clear()
-    login_rate_limiter.reset("testclient")
 
     assert response.status_code == 429, (
         f"Expected 429 after {max_attempts} attempts, got {response.status_code}"
     )
 
 
-def test_successful_login_resets_rate_limit():
-    """A successful login must reset the rate limit counter for that IP."""
-    login_rate_limiter.reset("testclient")
-
-    mock_svc = _make_mock_svc()
-    app.dependency_overrides[get_auth_service] = lambda: mock_svc
-
-    with TestClient(app) as client:
-        resp = client.post(
-            "/auth/login",
-            json={"email": "ok@x.com", "password": "correct"},
-        )
-
-    app.dependency_overrides.clear()
-    assert resp.status_code == 200
-    # Counter should be 0 after successful login
-    assert len(login_rate_limiter._attempts.get("testclient", [])) == 0
-
-    login_rate_limiter.reset("testclient")
+# 打對之後清哪一格、不清哪一格：tests/unit/test_login_limits_security.py（ADR-0380）
 
 
 # ---------------------------------------------------------------------------

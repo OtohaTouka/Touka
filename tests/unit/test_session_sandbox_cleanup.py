@@ -18,6 +18,7 @@ from unittest.mock import MagicMock
 import pytest
 from memory_server.factual import FactualStore
 from src.core.logging_config import close_sandbox_log_handlers
+from src.services import password_work
 from src.services.audit_service import PolicyAuditService
 
 import tests.conftest as session_conftest
@@ -147,6 +148,7 @@ def test_conftest_release_steps_cover_every_known_handle():
         "close_sqlite_connections",
         "drain_memory_worker",
         "drain_policy_audit_writes",
+        "stop_password_work",
     }
     assert steps["close_log_handlers"].func is close_sandbox_log_handlers
     assert steps["close_log_handlers"].args == (session_conftest.SESSION_TMP_DATA_ROOT,)
@@ -157,6 +159,20 @@ def test_conftest_release_steps_cover_every_known_handle():
     order = [name for name, _ in session_conftest.SANDBOX_RELEASE_STEPS]
     assert order.index("drain_memory_worker") < order.index("close_qdrant_clients")
     assert order.index("drain_memory_worker") < order.index("close_sqlite_connections")
+    # 密碼執行緒會寫 users.json，也會等它做完
+    assert order.index("stop_password_work") < order.index("close_sqlite_connections")
+    assert steps["stop_password_work"] is session_conftest._stop_password_work
+
+
+def test_password_step_waits_for_both_pools(monkeypatch):
+    pools = [MagicMock(), MagicMock()]
+    monkeypatch.setattr(password_work, "sign_in_pool", pools[0])
+    monkeypatch.setattr(password_work, "retry_pool", pools[1])
+
+    session_conftest._stop_password_work()
+
+    for pool in pools:
+        pool.shutdown.assert_called_once_with(wait=True)
 
 
 def test_qdrant_step_closes_clients_of_a_loaded_vector_module(monkeypatch):
