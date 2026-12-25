@@ -217,6 +217,40 @@ const TOOL_REQUESTS: Record<string, { tool: string; args: (fileName: string) => 
   E2E_CALL_MCP: { tool: MCP_TOOL, args: () => ({}) },
 };
 
+// 靈魂自己寫的 MCP 工具（ADR-0275）：只用標準函式庫、答得出試跑問的三件事就好
+export const EVOLVED_SKILL = "e2e-evolved-tool";
+export const EVOLVED_NAME = "實際驗證自製工具";
+export const EVOLVED_CODE = [
+  "import json",
+  "import sys",
+  "",
+  "ANSWERS = {",
+  '    "server/discover": {"supportedVersions": ["2026-07-28"], "capabilities": {"tools": {}}},',
+  '    "tools/list": {"tools": [{"name": "ping", "inputSchema": {"type": "object"}}]},',
+  '    "tools/call": {"content": [{"type": "text", "text": "pong"}], "isError": False},',
+  "}",
+  "for line in sys.stdin:",
+  "    request = json.loads(line)",
+  '    if "id" in request:',
+  '        common = {"resultType": "complete", "cacheScope": "public", "ttlMs": 0}',
+  '        result = {**common, **ANSWERS.get(request["method"], {})}',
+  '        print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}), flush=True)',
+  "",
+].join("\n");
+// 新建的環境裡本來就有 pip，列它不必下載（後端另外設了 PIP_NO_INDEX，見 backend.ts）
+export const EVOLVED_PACKAGE = "pip";
+const evolveWith = (dependencies: string[]) => ({
+  tool: "evolution_implement_and_verify",
+  args: {
+    skill_id: EVOLVED_SKILL,
+    code: EVOLVED_CODE,
+    dependencies,
+    test_tool_name: "ping",
+    test_arguments: {},
+    submit_for_deploy: true,
+  },
+});
+
 const RUN_INIT = {
   tool: "mission_tools",
   args: {
@@ -257,6 +291,15 @@ const TOOL_SEQUENCES: Record<string, { tool: string; args: object }[]> = {
   ],
   // 連派 4 次子代理（Auto 會送審）：前 3 次審查員轉人、人按拒絕，第 4 次熔斷不送審（ADR-0355）
   E2E_SEQ_REVIEW_BREAKER: Array.from({ length: 4 }, () => ({ tool: "dispatch_subagent", args: { goal: SUBAGENT_GOAL } })),
+  // 寫一個自己的工具並送審兩次：先沒有套件，再加一個套件（ADR-0275）
+  E2E_SEQ_EVOLVE: [
+    {
+      tool: "evolution_define",
+      args: { skill_id: EVOLVED_SKILL, name: EVOLVED_NAME, description: "實際驗證", schema: { type: "object" } },
+    },
+    evolveWith([]),
+    evolveWith([EVOLVED_PACKAGE]),
+  ],
   // 同一個大檔讀三次：上限設小時，每一步都清掉上一份，提示只有一則、帶總數（ADR-0368）
   E2E_SEQ_FILL_CONTEXT: Array.from({ length: 3 }, () => ({ tool: "read", args: { scope: "project", path: "big.txt" } })),
   // 讀 4 個小檔再讀一個大檔：清不掉的小結果加上大檔超過上限，較早的內容換成摘要（ADR-0369）
@@ -416,6 +459,11 @@ export const MARKET_COMMAND_ON_WINDOW = `npx -y pkg${cardMarker(0x200b)}x My${ca
 /** 假模型叫 request_skill_install 安裝市場裡的這一項。 */
 export function skillInstallRequest(skillId: string): string {
   return `E2E_CALL_SKILL_INSTALL:${skillId} 請安裝這個技能`;
+}
+
+/** 假模型提案一個自己的工具，再寫好送審兩次（第一次沒有套件，第二次有）。 */
+export function evolveRequest(): string {
+  return "E2E_SEQ_EVOLVE:go 請自己寫一個工具";
 }
 
 export function askRequest(): string {

@@ -310,6 +310,7 @@ async def _sns_reply(content: str, seen: list | None = None) -> str:
     event = SNSIncomingEvent(platform="telegram", sender_id="u1", channel_id="c1", content=content)
     session = MagicMock(
         get_session_by_id=AsyncMock(return_value={"id": "x"}),
+        open_channel_session=AsyncMock(return_value=None),
         append_message_to_session=AsyncMock(),
     )
     with (
@@ -338,7 +339,11 @@ async def test_a_message_from_a_platform_marks_the_start_of_its_turn(cfg, stream
 
 async def test_sns_alias_reaches_only_souls(cfg, streams):
     calls, _ = streams
-    assert "群聊成員只限靈魂" in await _sns_reply("@gem 你好")
+    assert "群聊成員只限靈魂" in await _sns_reply("@壞 你好")
     assert calls == []
+    seen: list = []
+    await _sns_reply("@gem 你好", seen)  # 不在白名單：不是點名，由機器人自己的靈魂回答
+    assert [ctx.get("agent_id") for ctx in seen] == ["Alice"]
+    assert calls == []  # 沒有進群聊
     assert "嗨" in await _sns_reply("@小愛 你好")
     assert [c["identity"].agent_id for c in calls] == ["Alice"]

@@ -3495,7 +3495,8 @@
     "ToukaProxy/src/tools/builtin/evolution.py": {
       "_evolution_refused": {
         "parameters": [
-          "reason"
+          "reason",
+          "note"
         ],
         "kwargs": null,
         "reads": [],
@@ -3564,7 +3565,9 @@
       "_isolation_unavailable": {
         "parameters": [
           "skill_id",
-          "reason"
+          "reason",
+          "note",
+          "hint"
         ],
         "kwargs": null,
         "reads": [],
@@ -3724,6 +3727,10 @@
           ],
           [
             "kwargs",
+            "_evolution_submitted"
+          ],
+          [
+            "kwargs",
             "_interactive"
           ],
           [
@@ -3778,7 +3785,16 @@
           "submit_for_deploy"
         ],
         "kwargs": "kwargs",
-        "reads": [],
+        "reads": [
+          [
+            "kwargs",
+            "_ctx"
+          ],
+          [
+            "kwargs",
+            "identity"
+          ]
+        ],
         "dynamic": [
           "Name(id='clean', ctx=Load())"
         ]
@@ -3787,7 +3803,8 @@
         "parameters": [
           "skill_id",
           "spec",
-          "source_code"
+          "source_code",
+          "requirements"
         ],
         "kwargs": null,
         "reads": [
@@ -3798,6 +3815,70 @@
           [
             "spec",
             "name"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_built_with": {
+        "parameters": [
+          "skill_id",
+          "listed"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_build_environment": {
+        "parameters": [
+          "skill_id",
+          "listed",
+          "grant",
+          "ctx",
+          "fresh"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_still_approved": {
+        "parameters": [
+          "skill_id",
+          "digest"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_deploy_gate": {
+        "parameters": [
+          "identity",
+          "ctx"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_tidy_build": {
+        "parameters": [
+          "skill_id",
+          "built"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_rebuild_for_deploy": {
+        "parameters": [
+          "skill_id",
+          "files",
+          "grant",
+          "ctx"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "files",
+            "requirements.txt"
           ]
         ],
         "dynamic": []
@@ -4253,7 +4334,8 @@
         "parameters": [
           "platform",
           "channel_id",
-          "content"
+          "content",
+          "identity"
         ],
         "kwargs": "_kwargs",
         "reads": [],

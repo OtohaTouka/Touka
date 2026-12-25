@@ -95,18 +95,18 @@ async def test_sns_allows_target_owned_by_adapter_owner(monkeypatch, pipeline, t
     assert (await raw_row(gateway.last_session_id))["agent_id"] == target.agent_id
 
 
-async def test_sns_refuses_content_retarget_to_another_owner(monkeypatch, pipeline):
+async def test_another_owners_soul_in_the_text_is_never_reached(monkeypatch, pipeline):
+    """The bot's own soul answers instead (ADR-0327); nothing is written for the other soul."""
     monkeypatch.setattr(sns, "detect_target_agent", lambda *_: C.agent_id)
-    gateway = sns.SNSGatewayService()
-    outgoing = adapter(A)
-    result = await attempt(gateway.on_event(outgoing, event("please use ScopeC")))
-    pipeline.assert_not_awaited()
-    outgoing.send_message.assert_not_awaited()
-    assert await async_db.session_service.get_all_sessions() == []
-    assert_scope_denied(result)
+    await sns.SNSGatewayService().on_event(adapter(A), event("please use ScopeC"))
+    assert [call.args[0].model for call in pipeline.await_args_list] == [A.agent_id]
+    rows = await async_db.session_service.get_all_sessions()
+    assert [row["agent_id"] for row in rows] == [A.agent_id]
 
 
-async def test_sns_group_does_not_persist_into_adapter_soul(pipeline):
+async def test_sns_group_does_not_persist_into_adapter_soul(monkeypatch, pipeline):
+    names = {"ScopeA": A.agent_id, "ScopeB": B.agent_id}
+    monkeypatch.setattr(sns, "load_whitelist", lambda: names)
     await seed(is_home=True, home_for_agent=A.agent_id)
     before = await raw_row()
     gateway = sns.SNSGatewayService()

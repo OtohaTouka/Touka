@@ -28,7 +28,13 @@ concurrency:
 jobs:
   e2e-real:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60  # 整套約 36～39 分鐘（2026-12）；不能超過測試後端的 KEEP_ALIVE_S
+    # 整套 44～56 分鐘（2026-12-25），分兩份後每份估 22～32 分鐘；60 不能超過測試後端的 KEEP_ALIVE_S。
+    # 有一份接近 45 分鐘就多分一份（決定 19：matrix、指令、測試的 SHARDS 一起改），不要調高上限
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     defaults:
       run:
         working-directory: ToukaChat
@@ -57,11 +63,13 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npx playwright install --with-deps chromium
       - id: e2e
-        run: npm run test:e2e:real
+        run: npm run test:e2e:real -- --shard="$SHARD/2"
         env:
           E2E_REAL_OUTPUT_DIR: ${{ runner.temp }}/e2e-real-output
+          SHARD: ${{ matrix.shard }}
       # 數產品寫進 backend.log 的斷線行，比故意斷的多就發警告；不讓工作失敗，決定 18 用它數無故變紅。
-      # INTENTIONAL_MCP_DROPS 要等於 spec 裡故意斷線的呼叫次數（靜態檢查會比）
+      # INTENTIONAL_MCP_DROPS 要等於 spec 裡故意斷線的呼叫次數（靜態檢查會比）；
+      # 那支 spec 每次斷線後都會記一筆重連，這一份沒有它的紀錄就一次都不准斷
       - name: Report unexpected MCP drops
         if: ${{ !cancelled() && steps.e2e.outcome != 'skipped' }}
         env:
@@ -84,8 +92,12 @@ jobs:
               exit 0
               ;;
           esac
-          echo "MCP drops in backend.log: $drops (intentional $INTENTIONAL_MCP_DROPS)"
-          extra=$((drops - INTENTIONAL_MCP_DROPS))
+          intentional=0
+          if grep -q -F '"file":"mcp-recovery.spec.ts"' "$E2E_REAL_OUTPUT_DIR/mcp-reconnects.log" 2>/dev/null; then
+            intentional=$INTENTIONAL_MCP_DROPS
+          fi
+          echo "MCP drops in backend.log: $drops (intentional $intentional)"
+          extra=$((drops - intentional))
           if [ "$extra" -gt 0 ]; then
             echo "::warning title=Unexpected MCP drop::$extra unexpected; see backend.log and mcp-reconnects.log in the artifact"
           fi
@@ -93,7 +105,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: e2e-real-output
+          name: e2e-real-output-${{ matrix.shard }}
           path: ${{ runner.temp }}/e2e-real-output
           retention-days: 7
           if-no-files-found: warn

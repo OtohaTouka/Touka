@@ -23,7 +23,7 @@ from src.tools.builtin import evolution
 from src.utils import config_utils
 from src.utils.mcp_origin import ALL_SKILLS_DEPLOYED, DeployedSkills
 
-from tests.support.isolation import match_state_root
+from tests.support.isolation import match_state_root, record_evolution_build
 from tests.support.links import make_dir_link
 from tests.support.soul_owners import admins_own_souls as admins_own_souls
 
@@ -35,6 +35,7 @@ def workspace(monkeypatch, tmp_path, zone_data_root):
     layout = replace(evolution_command.current_layout(), data_root=zone_data_root)
     monkeypatch.setattr(evolution_command, "current_layout", lambda: layout)
     monkeypatch.setattr(config_utils, "CONFIG_DIR", tmp_path)
+    record_evolution_build(monkeypatch)  # 部署會重建環境（ADR-0275 2026-12-25 修訂）；這裡不測它
     root = Path(EvolutionPathGuard.get_tool_root("sample"))
     for name, value in {"server.py": "pass", "requirements.txt": "", "spec.json": "{}"}.items():
         EvolutionPathGuard.write_tool_file("sample", name, value)
@@ -351,6 +352,19 @@ async def test_changed_approval_content_is_not_deployed(workspace, monkeypatch, 
     monkeypatch.setattr(config_utils, "save_config_json", save)
     assert json.loads(await invoke("deploy"))["reason"] == "skill_changed"
     save.assert_not_called()
+
+
+async def test_a_change_during_the_rebuild_is_not_deployed(workspace, monkeypatch):
+    """重建時裝的套件也是別人的程式：寫部署條目之前再核對一次（ADR-0275 2026-12-25 修訂）."""
+    root, config = workspace
+
+    async def run(_launch, _skill_id, _argv, **_kwargs):
+        (root / "server.py").write_text("changed", encoding="utf-8")
+
+    monkeypatch.setattr(evolution_command.EvolutionLaunch, "run", run)
+    monkeypatch.setattr(evolution, "request_approval", AsyncMock(return_value=(True, {})))
+    assert json.loads(await invoke("deploy"))["reason"] == "skill_changed"
+    assert not config.exists()
 
 
 async def test_name_taken_during_approval_does_not_change_isolation_record(workspace, monkeypatch):

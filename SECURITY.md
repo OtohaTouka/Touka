@@ -97,7 +97,7 @@ Touka 的權限是以「使用者都互相信任」來設計的：擁有靈魂�
 
 ### SNS 機器人誰都能私訊（ADR-0327）
 
-知道機器人帳號的人都能私訊它，機器人沒有「誰能和它聊」的名單。外人叫得到的靈魂只限機器人綁的靈魂，以及它唯一的人類擁有者的其他靈魂（ADR-0276、ADR-0327）；這些靈魂的家原文、前情與舊家尾端照舊會進回給外人的請求（維護者 2026-11-07、2026-11-08 的決定）。機器人綁哪個靈魂、群聊別名只有管理員能改（ADR-0377）。
+知道機器人帳號的人都能私訊它，機器人沒有「誰能和它聊」的名單。外人叫得到的靈魂只限機器人綁的靈魂，以及它唯一的人類擁有者的其他靈魂（ADR-0276、ADR-0327）；這些靈魂的家原文、前情與舊家尾端照舊會進回給外人的請求（維護者 2026-11-07、2026-11-08 的決定）。機器人綁哪個靈魂、群聊別名只有管理員能改（ADR-0377）。也沒有「一個人能聊幾次、花多少」的上限：2026-12-25 起同一段對話一次只回一則、每台機器人同時最多回四則、對一則訊息每個靈魂只回一次；這些只限同時跑幾則，一天下來的總量不限，所以機器人的帳號只給信任的人。
 
 ### MCP 隔離的邊界與已知限制（C2-3）
 
@@ -283,15 +283,22 @@ MCP 連線的 owner task 與訂閱 supervisor 的 context 已清掉 workload 一
 
 ### 演化部署的審批範圍與設定競爭
 
-部署核准只綁定 `server.py` 與 `requirements.txt` 的原始位元組雜湊，沒有綁定整個 `managed/<skill>`。建置或驗證留下的 `.venv` 內 `.pth`、套件及同名遮蔽模組仍可能在部署後執行；兩檔雜湊相同不代表全部執行內容經過人工審查。部署未改為全目錄快照或乾淨重建。
+2026-12-25 起（ADR-0275 修訂），核准之後會刪掉整個 `managed/<skill>`，只用核准的 `server.py` 與套件清單重建，試跑留下的 `.pth`、套件與同名模組不會跟著部署；提案檔 `spec.json` 只留這次呼叫的識別碼（`skill_id`）與視窗上的名稱。仍有的限制：
 
-`_save_deployment` 與設定頁沒有共用讀改寫鎖；同技能鎖只序列化演化工具，並行存檔仍可能覆蓋別人的設定。
+- 核准的套件本身是被信任的，安裝與執行時都能跑自己的程式；沒有指定版本時裝的是當時的最新版。
+- 沒有隔離時（原生 Windows，或人核准過「未隔離」），逃出去的試跑行程有 Touka 自己的檔案權限，重建擋不住它；試跑也寫得到這台電腦自己的 HOME（例如 pip 的設定），重建時照樣會讀。
+- 舊名 `request_mcp_creation` 直接呼叫時，沒有「這次送來的內容」可以比對，部署的是視窗上看到的那兩個檔。
+- 部署後的伺服器自己的 HOME（只看伺服器名稱）不會清；同名的舊伺服器留下的檔案還在。Python 不從那裡載入程式，但套件可能讀那裡的設定檔。懷疑某個工具被動過手腳時，移除後要換一個識別碼（`skill_id`，就是設定裡 MCP 清單上的名字）部署；只改核准視窗上的名稱沒有用，視窗也不顯示識別碼。
+- 重建後的工具沒有再試跑，起不來時要先到設定移除才能改。以前已經部署的工具沒有重新檢查。
+- 草稿資料夾仍共用：一個靈魂能弄壞另一個靈魂的試跑，或讓它的部署被拒絕，也能改提案的名稱（視窗上看得到），其他東西進不了部署。
+
+`_save_deployment` 與設定頁沒有共用讀改寫鎖；同技能鎖只序列化演化工具，並行存檔仍可能覆蓋別人的設定。最後寫 `server_config.json` 失敗時，`mcp_server_isolation.json` 會留下一筆沒有對應條目、不會用到的來源紀錄。
 
 Windows 的 JailedWriter 只提供可繞過的寫入配額，不是檔案讀取或程序隔離；唯讀開啟與整數 fd 直接通過，`os.open`／`io.open` 等亦可繞過。Windows 仍依未隔離執行的人類同意閘門控制。
 
 ### 演化建置與驗證的殘留程序
 
-本機 Landlock 下，建置或驗證的孫行程若以 `setsid` 離開原程序群組，可能存活到雜湊核對或部署之後，並在退出前繼續持有 `managed/<skill>` 的寫入權。技能鎖與部署後凍結不撤銷既有程序的權限。
+本機 Landlock 下，建置或驗證的孫行程若以 `setsid` 離開原程序群組，可能存活到雜湊核對或部署之後，並在退出前繼續持有原本那個 `managed/<skill>` 的寫入權。技能鎖與部署後凍結不撤銷既有程序的權限；2026-12-25 起部署會換成新的資料夾，舊的權限寫不進去，但它仍能影響還沒部署的草稿，以前已經部署的工具也沒有換過資料夾。
 
 ### Debian 系統套件（liblzma5）
 
@@ -322,6 +329,15 @@ Guard #23 以 HIGH／CRITICAL 為阻擋門檻；moderate／low 隨上游相容�
 
 以下是歷次內部審計與修補的紀錄。C1–N12、P1–P34、DA1–DA28、SP1–SP8 這類編號是當時審計批次裡的項目代號；設計與取捨寫在各項附的 ADR。開源之前的修補發生在私人 repo，文中的 PR 編號與 commit 在這個 repo 找不到。
 
+### 靈魂會用別的靈魂的機器人發訊息；機器人可能一直回、停不下來（2026-12-25，大審查第 6 批，ADR-0327、0276、0326 修訂）
+
+| 弱點 | 嚴重度 | 修正與驗證 |
+|---|---|---|
+| 靈魂主動發訊息到 Discord、Telegram 時，可能用別的靈魂（包括別人的）的機器人送出，對方會以為是那個靈魂說的 | 🟠 High（多人部署） | 只用自己的機器人，沒有就不送並請使用者加一台；送到一半機器人停用或改給別的靈魂時，剩下的不送；沒有靈魂身分一律不送（`bot_service.send_external_message`、`agent_spellings.is_same_agent`）。`tests/unit/test_sns_own_bot_security.py` |
+| 外部平台上的機器人之間、或外人的訊息，能讓靈魂一直回下去或一次回很多則，花費停不下來，別人也等不到回覆 | 🟠 High（有接機器人的部署） | 機器人不回別的機器人，也不回 Discord 的自動貼文與 Telegram 自動轉進討論群的頻道貼文；每台機器人對一則訊息，每個靈魂最多回一次（照群聊白名單裡寫的名稱算；同一個頻道有好幾台時各算各的）；同一段對話一次只回一則，同一個人在同一段對話連續送來的先自己排，別人最多等他一則，他自己等太久的不接；每台機器人同時最多回四則，滿了就排隊（Discord、Telegram 都一樣）。`tests/unit/test_sns_bot_loops_security.py`、`tests/unit/test_sns_address_rules.py`、`tests/unit/test_sns_turns.py` |
+
+外人叫得到的靈魂沒有變多：訊息裡寫到別人的靈魂時，改由機器人自己的靈魂回答，不再整則拒絕（`test_sns_session_scope_security.py`、`test_sns_reach_security.py`）。殘餘：外人聊天的總量仍沒有上限，四則都在回的時候其他人要等（見上方[SNS 機器人誰都能私訊](#sns-機器人誰都能私訊adr-0327)）；沒有連過真的 Discord、Telegram。其他限制見 [ADR-0327](docs/architecture/adr/0327-sns-reach-only-the-bot-owners-souls.md) 文末。
+
 ### 登入次數擋不住一直猜；重打密碼沒有上限；刪掉的帳號還能聊天（2026-12-25，大審查第 5 批，ADR-0380）
 
 | 弱點 | 嚴重度 | 修正與驗證 |
@@ -333,6 +349,7 @@ Guard #23 以 HIGH／CRITICAL 為阻擋門檻；moderate／low 隨上游相容�
 | 續期（重新整理網頁）和同一個來源的所有人共用次數，家用 Docker 全部的人算同一個來源，別人就能讓你回到登入頁 | 🟡 Medium | 照登入的那一處算，15 分鐘 100 次；沒帶續期卡或卡是壞的不計次。已經作廢的續期卡一直送來（續期或登出），也不再每次重寫使用者檔。`tests/unit/test_login_limits_security.py` |
 | 前面有網頁代理的雲端部署，所有人都算成代理那一個來源 | 🟡 Medium | `CLOUD_MODE` 開著、連進來的是私網或本機，而且代理寫的兩個標頭一致時，才照標頭的位址算（`utils/client_source.py`）。`tests/unit/test_client_source.py`、`tests/unit/test_login_limits_security.py` |
 | 登入的快慢看得出某個信箱有沒有帳號；次數表會留下只問過一次的來源，越長越大 | 🔵 Low | 沒有這個信箱也算一次同樣的雜湊；計數器每個時間窗整張表清一次。`tests/unit/test_login_limits_security.py`、`tests/unit/test_rate_limiter.py` |
+| 設定資料夾從 Windows 掛進容器時（Docker Desktop），換帳號檔的那一瞬間檔案會看成不在，被當成還沒有任何帳號：已登入的請求被拒絕，首次安裝用的本機放行也短暫成立。後者只有 12/25 起的 `dev` 平常會碰到；發布過的版本只有還原備份時才可能 | 🟡 Medium | 讀和換檔錯開（`auth_service._users_swap_lock`）；Proxy 讀到過帳號之後，檔案不在是錯誤，不是首次安裝（`_files_with_users`）。`tests/unit/test_auth_service_data_resilience.py`、`tests/unit/test_ldh_first_run_gate.py` |
 
 驗密碼的那一下別的事照樣在發生，所以驗完會重讀一次帳號：被停權、刪除、登出、換了密碼或降級就停下；改密碼不會蓋掉管理員剛做的重設；重置與刪除靈魂會再看一次有沒有正在還原。殘餘見下方[登入與重打密碼的次數](#登入與重打密碼的次數2026-12-25adr-0380)。
 
@@ -343,6 +360,14 @@ Guard #23 以 HIGH／CRITICAL 為阻擋門檻；moderate／low 隨上游相容�
 | 對話裡有五個工具會寫進整個系統共用的技能與 MCP 設定。其中三個建立工具一般帳號的靈魂也能用：核准卡由那個帳號自己按，YOLO 沒有卡；寫進去之後，其他人的靈魂也會用到。部署與市集安裝那兩個本來就要管理員按視窗 | 🟠 High（多人部署） | 五個都只有主人全是管理員的靈魂能用，管理員自己在設定頁加；執行器在跳卡與送審之前先擋，工具自己再擋一次，讀不到主人就拒絕（`tools/builtin/creation.system_tool_refusal`）。`tests/unit/test_system_tools_ownership_security.py` |
 
 殘餘：以前加過的不會移除，請管理員在設定頁看一遍技能與 MCP 清單。沒有隔離的安裝（Windows 直接跑、舊的映像或核心）裡，靈魂的主人核准的指令與建置用 Touka 自己的權限跑，仍改得到這些設定檔，所以帳號照舊只適合給信任的人。
+
+### 更早的試跑留下的東西會跟著部署（2026-12-25，ADR-0275 修訂）
+
+| 弱點 | 嚴重度 | 修正與驗證 |
+|---|---|---|
+| 演化工具的草稿資料夾所有靈魂共用，試跑寫得到整個資料夾（含 `.venv`），環境建一次就一直沿用。核准只核對 `server.py` 與套件清單，視窗只給看 `server.py`。所以一般帳號的靈魂（不能部署，但能試跑）留下的程式，會在管理員的靈魂用同一個名稱部署後，成為整個系統共用的工具的一部分；也能在管理員的試跑裡先把送審的檔案改掉 | 🟡 Medium（多人部署） | 磁碟上的檔案和這次送來的不同就不跳視窗；視窗列出整份套件清單，沒有也說清楚；核准後刪掉整個資料夾，只用核准的內容、新的 HOME 重建（提案檔只留這次呼叫的識別碼與視窗上的名稱），之後再看一次停止、在場、主人與檔案雜湊才寫設定；刪到一半或中斷的環境不會被沿用（`tools/builtin/evolution.py` 的 `_rebuild_for_deploy`、`_still_approved`）。`tests/unit/test_evolution_clean_rebuild_security.py`；真的 Landlock 在 `tests/integration/test_isolation_linux.py` |
+
+殘餘見「演化部署的審批範圍與設定競爭」。以前部署的工具沒有重新檢查：有開帳號給別人用的話，不確定的自建工具請到設定移除，再請靈魂換一個識別碼（`skill_id`）重新部署；用原本的識別碼會沿用舊伺服器的 HOME，裡面的檔案不會清。
 
 ### 換廠商網址時存好的金鑰會跟過去；中轉站的金鑰送到官方；猜得到的自動金鑰（2026-12-25，大審查第 4 批，ADR-0151、0248、0099 修訂）
 
@@ -1046,7 +1071,7 @@ dep1 順帶修好一個既有錯誤：被隔離的 MCP 工具（標頭政策）�
 | **H6** | `ToukaProxy/src/services/auth_service.py` | Refresh Token 無輪換 | 🟠 High | `refresh_access_token()` 改為同時簽發新 refresh token；`/auth/refresh` 端點設置新 cookie |
 | **M1** | `ToukaProxy/src/routers/terminal.py` | CSRF 無防護 | 🟡 Medium | 新增 `csrf_guard.py` `verify_origin()`；approve/reject 端點驗證 `Origin` 標頭，跨域回 403 |
 | **M2** | `ToukaProxy/src/routers/terminal.py` | 審核佇列無上限 | 🟡 Medium | 新增 `MAX_PENDING_APPROVALS = 50`；`request_approval()` 在佇列滿時立即返回，防 OOM |
-| **M3** | `ToukaProxy/src/services/sns_gateway.py` | ReDoS 風險 | 🟡 Medium | `_ALIAS_PATTERN` 量詞 `+` → `{1,50}`；新增 `_guard_content_length()`（10K 字元上限） |
+| **M3** | `ToukaProxy/src/services/sns_gateway.py` | ReDoS 風險 | 🟡 Medium | 別名比對的量詞 `+` → `{1,50}`（2026-12-25 起是 `utils/sns_address.py` 的 `MENTION`）；新增 `_guard_content_length()`（10K 字元上限） |
 | **M4** | `ToukaProxy/src/routers/mcp.py` | MCP Config 反序列化未驗證 | 🟡 Medium | `MCPServerItem.command` 加入 `@field_validator` 拒絕 shell metachar；GET 端點透過 Pydantic 驗證 |
 | **M5** | `ToukaChat/src/lib/connections.ts` | 前端 Header 注入 | 🟡 Medium | 新增 `sanitizeHeaderValue()` 函式；剝除 `\r \n \x00` 後才設定 `X-Touka-Soul-ID` |
 | **M6** | `ToukaHeartbeat/storage_service.py` | Heartbeat Token 明文儲存 | 🟡 Medium | `StorageService._initial_config()` 首次啟動時生成隨機 token 並持久化；重啟後復用 |

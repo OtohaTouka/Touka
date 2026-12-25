@@ -373,9 +373,10 @@ def test_a_file_that_disappears_later_is_an_error_not_a_fresh_install(auth) -> N
     with pytest.raises(ToukaException) as raised:
         fresh.any_claimed_user()
     assert raised.value.code == ErrorCode.PERSISTENCE_ERROR
+    newcomer = User(id="u2", email="b@example.com", hashed_password="x")
     with pytest.raises(ToukaException):
-        fresh._atomic_users_write(lambda users: users.append(User(id="u2", email="b@example.com")))
-    assert not auth.users_file_path.exists()  # 沒有用空清單蓋過去
+        fresh._atomic_users_write(lambda users: users.append(newcomer))
+    assert not auth.users_file_path.exists()  # 沒有用只剩新帳號的清單蓋過去
 
 
 @pytest.mark.parametrize("code", [errno.ENOENT, errno.ENODATA], ids=["gone", "no-data"])

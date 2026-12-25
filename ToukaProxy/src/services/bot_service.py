@@ -1,5 +1,6 @@
 """機器人管理服務模組."""
 import asyncio
+import hashlib
 import logging
 import threading
 from typing import TYPE_CHECKING, Any, NamedTuple
@@ -8,16 +9,17 @@ from src.adapters.discord_bot import DiscordAdapter
 from src.adapters.telegram_bot import TelegramAdapter
 from src.config import get_config_dir
 from src.services.resource_manager import resource_manager
-from src.utils.agent_spellings import legacy_spellings
+from src.utils.agent_spellings import is_same_agent, legacy_spellings
 from src.utils.config_document import BadShapeError, place, read_for_update, require_any_key
 
 if TYPE_CHECKING:
     from src.models.identity import AgentIdentity
-    from src.protocols.sns_base import BaseSNSAdapter
+    from src.protocols.sns_base import BaseSNSAdapter, SentParts
 
 logger = logging.getLogger(__name__)
 
-_PLATFORMS = ("discord", "telegram")
+_ADAPTERS = {"discord": DiscordAdapter, "telegram": TelegramAdapter}
+_PLATFORMS = tuple(_ADAPTERS)
 # 停一個機器人最多等多久（停用與整批重載都平行停，各自計時；ADR-0326）
 BOT_STOP_SECONDS = 10.0
 # bots.json 的讀改寫（禁令 21；ADR-0326）：設定頁的讀取遷移、存檔與停用共用。讀與寫都是同步程式、
@@ -160,7 +162,7 @@ class BotService:
                 async with asyncio.timeout(BOT_STOP_SECONDS):
                     await adapter.stop()
             except Exception:
-                # 只寫綁的名字：執行清單的鍵含 token 開頭
+                # 只寫綁的名字：執行清單的鍵是金鑰的雜湊
                 logger.warning(
                     "A bot bound to %s did not stop cleanly",
                     flatten_agent_id(adapter.agent_id),
@@ -172,40 +174,41 @@ class BotService:
     # handle_bot_request 已由 SNSGatewayService 接管
 
     async def start_bots(self) -> None:
-        """根據配置啟動所有啟用的機器人."""
+        """根據配置啟動所有啟用的機器人；寫壞的那一筆略過並記警告，其他照常（不丟例外）."""
         config = self.load_config()
+        for platform in _PLATFORMS:
+            entries = config.get(platform, []) if isinstance(config, dict) else None
+            if not isinstance(entries, list):
+                logger.warning("bots.json: %s is not a list; its bots did not start", platform)
+                continue
+            for index, entry in enumerate(entries):
+                try:
+                    self._start_bot(platform, entry)
+                except Exception as exc:  # 只寫種類：錯誤原文可能帶金鑰
+                    where = place((platform, index))
+                    logger.warning("bots.json: %s skipped (%s)", where, type(exc).__name__)
 
-        # 啟動 Discord
-        for bot_conf in config.get("discord", []):
-            if bot_conf.get("enabled", False) and bot_conf.get("token"):
-                token = bot_conf.get("token")
-                key = f"discord_{token[:5]}"
-                if key not in self._running_bots["discord"]:
-                    bot = DiscordAdapter(
-                        token=token,
-                        agent_id=bot_conf.get("agent_id"),
-                        is_multi_agent=bot_conf.get("is_multi_agent", False),
-                        session_mode=bot_conf.get("session_mode", "independent"),
-                    )
-                    task = asyncio.create_task(bot.start())
-                    self._tasks.append(task)
-                    self._running_bots["discord"][key] = bot
-
-        # 啟動 Telegram
-        for bot_conf in config.get("telegram", []):
-            if bot_conf.get("enabled", False) and bot_conf.get("token"):
-                token = bot_conf.get("token")
-                key = f"telegram_{token[:5]}"
-                if key not in self._running_bots["telegram"]:
-                    bot = TelegramAdapter(
-                        token=token,
-                        agent_id=bot_conf.get("agent_id"),
-                        is_multi_agent=bot_conf.get("is_multi_agent", False),
-                        session_mode=bot_conf.get("session_mode", "independent"),
-                    )
-                    task = asyncio.create_task(bot.start())
-                    self._tasks.append(task)
-                    self._running_bots["telegram"][key] = bot
+    def _start_bot(self, platform: str, entry: dict[str, Any]) -> None:
+        """啟動一台；沒有金鑰、沒有綁靈魂、金鑰和別台相同的不啟動，記警告."""
+        if not entry.get("enabled", False):
+            return
+        token, agent_id = entry["token"].strip(), flatten_agent_id(entry.get("agent_id"))
+        key = hashlib.sha256(token.encode()).hexdigest()
+        running = self._running_bots[platform]
+        if key in running and running[key].agent_id == agent_id:
+            return  # 幾乎同時存兩次設定時，另一次已經啟動了同一台
+        if not token or not agent_id or key in running:
+            reason = "its token is already in use" if key in running else "no token or no soul"
+            logger.warning("A %s bot of %r was not started: %s", platform, agent_id, reason)
+            return
+        bot = _ADAPTERS[platform](
+            token=token,
+            agent_id=agent_id,
+            is_multi_agent=entry.get("is_multi_agent", False),
+            session_mode=entry.get("session_mode", "independent"),
+        )
+        self._tasks.append(asyncio.create_task(bot.start()))
+        running[key] = bot
 
     async def stop_bots(self) -> None:
         """停止所有正在運行的機器人.
@@ -230,49 +233,19 @@ class BotService:
         await self.start_bots()
 
     async def send_external_message(
-        self, platform: str, channel_id: str, content: str
-    ) -> bool:
-        """從外部（如 Tool 或 Heartbeat）發送訊息至指定 SNS 頻道.
+        self, identity: "AgentIdentity", platform: str, channel_id: str, content: str
+    ) -> "SentParts | None":
+        """用這個靈魂自己的機器人發訊息（ADR-0327 修訂）；它沒有機器人在跑就回 ``None``.
 
-        Args:
-            platform: 平台類型 ('discord' 或 'telegram')。
-            channel_id: 頻道/對話 ID。
-            content: 訊息內容。
-
-        Returns:
-            bool: 是否發送成功。
+        有好幾台時，一段都沒送出才換它的下一台。
         """
-        try:
-            if platform == "discord":
-                # 尋找第一個可用的 Discord Bot（迭代快照：停用可能在 await 期間改清單）
-                for bot in list(self._running_bots["discord"].values()):
-                    if not bot.client:
-                        continue
-                    channel = bot.client.get_channel(int(channel_id))
-                    if not channel:
-                        # 嘗試 fetch
-                        try:
-                            channel = await bot.client.fetch_channel(int(channel_id))
-                        except Exception:
-                            logger.debug("Failed to fetch Discord channel in external send")
-                            continue
-                    if channel:
-                        await channel.send(content)
-                        return True
-            elif platform == "telegram":
-                for bot in list(self._running_bots["telegram"].values()):
-                    try:
-                        await bot.application.bot.send_message(
-                            chat_id=channel_id, text=content
-                        )
-                    except Exception:
-                        logger.debug("Telegram external send failed in loop")
-                        continue
-                    else:
-                        return True
-        except Exception:
-            logger.exception(f"Failed to send external message to {platform}:{channel_id}")
-        return False
+        result = None
+        for bot in list(self._running_bots[platform].values()):  # 快照：停用可能同時改清單
+            if is_same_agent(flatten_agent_id(bot.agent_id), identity.agent_id):
+                result = await bot.send_parts(channel_id, content)
+                if result.sent:
+                    break
+        return result
 
 
 bot_service = BotService()

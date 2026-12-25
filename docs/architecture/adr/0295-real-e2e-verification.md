@@ -1,10 +1,10 @@
 # ADR-0295：實際驗證：真前端、真後端、假模型
 
-- 狀態：✅ 已實作（環境與 Hook 全部事件的路徑；2026-12-16 [ADR-0357](0357-sent-message-records.md) 修訂決定 4、13：沙盒多一個專用空間，裡面的專案走審查員的新標準）。一頁計畫由維護者核准，計畫經 3 輪審查。
+- 狀態：✅ 已實作（環境與 Hook 全部事件的路徑；2026-12-16 [ADR-0357](0357-sent-message-records.md) 修訂決定 4、13：沙盒多一個專用空間，裡面的專案走審查員的新標準；2026-12-25 加決定 19：CI 分兩份跑，同時修訂決定 17、18）。一頁計畫由維護者核准，計畫經 3 輪審查。
 - 日期：2026-11-04
 - 決策者：維護者
 - 相關：ADR-0103（smoke 反死鎖）、ADR-0214（測試沙盒）、ADR-0243（臨時查驗限沙盒）、ADR-0292（Hook）。
-- 影響範圍：新增 `tests/e2e/serve_real_backend.py`、`ToukaChat/playwright.real.config.ts`、`ToukaChat/e2e-real/`、`.github/workflows/e2e-real.yml`、`tests/lint/test_e2e_real_contract.py`；修改 `ToukaChat/package.json`（`test:e2e:real`）、`ToukaChat/knip.config.ts`、`ToukaChat/tsconfig.build.json`、`ToukaChat/scripts/lib/orphaned_tests_logic.ts`（`e2e-real/` 不是 Vitest 測試）；丙-2 新增 `tests/e2e/fake_mcp_server.py`；2026-11-09 新增 `tests/e2e/proactor_close_fix.py`（決定 12）；2026-12-03 `serve_real_backend.py` 多一個參數 `--reviewer-model`（決定 13）；2026-12-04 `fake_mcp_server.py` 的閒置時間與斷線開關、新增 `ToukaChat/e2e-real/lib/mcp.ts` 與 `mcp-recovery.spec.ts`、`lib/constants.ts` 的 `E2E_REAL_PORT_BASE`、`lib/static_web.ts` 核對建置的後端網址、`lib/fake_model.ts` 與 `lib/hook_sink.ts` 的閒置時間（決定 15、16）；2026-12-04 `e2e-real.yml` 加合進 dev 後與每天的執行、只有 PR 會取消、排程測 dev 且不用快取、標出測的 commit、斷線警告（決定 17、18）；2026-12-15 `serve_real_backend.py` 的閒置時間（決定 15）。環境本身沒有改產品程式。
+- 影響範圍：新增 `tests/e2e/serve_real_backend.py`、`ToukaChat/playwright.real.config.ts`、`ToukaChat/e2e-real/`、`.github/workflows/e2e-real.yml`、`tests/lint/test_e2e_real_contract.py`；修改 `ToukaChat/package.json`（`test:e2e:real`）、`ToukaChat/knip.config.ts`、`ToukaChat/tsconfig.build.json`、`ToukaChat/scripts/lib/orphaned_tests_logic.ts`（`e2e-real/` 不是 Vitest 測試）；丙-2 新增 `tests/e2e/fake_mcp_server.py`；2026-11-09 新增 `tests/e2e/proactor_close_fix.py`（決定 12）；2026-12-03 `serve_real_backend.py` 多一個參數 `--reviewer-model`（決定 13）；2026-12-04 `fake_mcp_server.py` 的閒置時間與斷線開關、新增 `ToukaChat/e2e-real/lib/mcp.ts` 與 `mcp-recovery.spec.ts`、`lib/constants.ts` 的 `E2E_REAL_PORT_BASE`、`lib/static_web.ts` 核對建置的後端網址、`lib/fake_model.ts` 與 `lib/hook_sink.ts` 的閒置時間（決定 15、16）；2026-12-04 `e2e-real.yml` 加合進 dev 後與每天的執行、只有 PR 會取消、排程測 dev 且不用快取、標出測的 commit、斷線警告（決定 17、18）；2026-12-15 `serve_real_backend.py` 的閒置時間（決定 15）；2026-12-25 `e2e-real.yml` 分兩份跑（決定 19）。環境本身沒有改產品程式。
 
 ## 背景
 
@@ -43,16 +43,24 @@
     - 只有 PR 會取消舊的；合進 dev、排程、手動每次各自一組。同一組不取消時（預設 `queue: single`）GitHub 只留一個等候中、把較早等候的取消；`queue: max` 一個接一個排，合併密集時會塞住，所以不用。
     - 排程只從預設分支讀 workflow 檔，所以 checkout 明講 `dev`。列表上顯示的 commit 是 main 的，每次印一個「Tested commit」notice 標出實際測的 commit。排程在 main 的範圍跑、測的卻是 dev，所以不讀不寫 uv 快取（和 dep-audit 同理）。
     - 排程的限制：main 收到這個檔之後才開始；GitHub 常延後數小時（這個 repo 的 dep-audit 晚 4～20 小時）；公開 repo 60 天沒有動靜會停用；失敗通知寄給最初建立 workflow、最後改 cron 或重新啟用排程的人。合進 dev 那次失敗，也會照觸發帳號的通知設定通知它。
-    - 斷線警告：測試跑完數 `backend.log` 裡產品寫的 `MCP 連線中斷 server=e2e`，比故意斷的次數多就發「Unexpected MCP drop」，每次也印一行實際數字；e2e 那一步成功但 log 不在或數不出數字時發「MCP drop check skipped」。故意斷線的測試被跳過時斷線行會變少、把真的斷線抵掉，所以靜態檢查不准 `mcp-recovery.spec.ts` 有 skip、fixme、only。故意斷的次數 `INTENTIONAL_MCP_DROPS` 由靜態檢查比對 spec 裡 `breakMcpViaHealthCheck(`、`armMcpAbort(` 的呼叫次數；比的是程式裡的呼叫，不是實際執行次數，寫進迴圈或共用 helper 就會數錯。產品只在連線自己斷掉時寫這一行（`_on_connection_lost`），主動關閉與重啟不寫；本機單跑 mcp-recovery 與跑完整套（113 條）都剛好 2 行。警告不讓工作失敗：決定 15 的隔離只擋連帶，這個警告是決定 18 數無故變紅的證據。
+    - 斷線警告：測試跑完數 `backend.log` 裡產品寫的 `MCP 連線中斷 server=e2e`，比故意斷的次數多就發「Unexpected MCP drop」，每次也印一行實際數字；e2e 那一步成功但 log 不在或數不出數字時發「MCP drop check skipped」。故意斷線的測試被跳過時斷線行會變少、把真的斷線抵掉，所以靜態檢查不准 `mcp-recovery.spec.ts` 有 skip、fixme、only。故意斷的次數 `INTENTIONAL_MCP_DROPS` 由靜態檢查比對 spec 裡 `breakMcpViaHealthCheck(`、`armMcpAbort(` 的呼叫次數；比的是程式裡的呼叫，不是實際執行次數，寫進迴圈或共用 helper 就會數錯。產品只在連線自己斷掉時寫這一行（`_on_connection_lost`），主動關閉與重啟不寫；本機單跑 mcp-recovery 與跑完整套（113 條）都剛好 2 行。警告不讓工作失敗：決定 15 的隔離只擋連帶，這個警告是決定 18 數無故變紅的證據。〔2026-12-25 修訂：分份後，故意斷的次數只算在跑了 `mcp-recovery.spec.ts` 的那一份，見決定 19。〕
     - 範圍擴大（修訂決定 14）：改到畫面，或改到要跨前後端、跨回合或重新整理後才組得出來的靈魂輸入（例如系統提示的區塊、工具說明）時，同一個 PR 附實際驗證。只改一個小函式的用單元測試就好。還不是必過，自動合併不會等它，所以 PR 上綠了才開自動合併；合併後也要等 dev 那次綠，dev 紅了由紅的那次所測 commit 的合併者修，紅著不更新部署。
 18. **無故變紅與 20 次（2026-12-04）**：dev 上連續 20 次沒有無故變紅，再由維護者決定要不要在 GitHub 把它改成必過。
-    - 算一次：dev 上的執行（合進 dev、每天的排程），第一次（attempt 1）就成功，而且沒有「Unexpected MCP drop」。手動跑的與 PR 上的不算。
+    - 算一次：dev 上的執行（合進 dev、每天的排程），第一次（attempt 1）就成功，而且沒有「Unexpected MCP drop」。手動跑的與 PR 上的不算。〔2026-12-25 修訂：兩份都要這樣才算一次，見決定 19。〕
     - 只看 `id: e2e` 那一步（`npm run test:e2e:real`，含前端建置與後端啟動）：它失敗才算紅；其他步驟失敗（安裝、下載、上傳產物）與取消，不算也不歸零，重跑即可。逾時也一樣：卡在 e2e 那一步算紅，卡在其他步驟不算。
     - 歸零：dev 上紅了，同一個 commit 重跑一次就綠；dev 上綠但有「Unexpected MCP drop」；PR 上同一個 commit 重跑就綠的也算。查出是那個 commit 改壞了 MCP 的，不歸零、也不算一次。
     - 排程那次重跑會重新 checkout 當下的 dev，不一定是同一個 commit：紅了先看「Tested commit」，dev 已經動了，就改重跑那個 commit 合進 dev 時的那次執行來判斷。排程用的是 main 的 workflow 檔，比 dev 的舊（例如故意斷線的次數或步驟不同）時，那次不算也不歸零。
     - 重跑還是紅：先當成真的去查。查出是改壞了：不歸零、也不算一次，修正的 PR 附那次的執行網址。查出是測試不穩（修的是等待、競態、假伺服器這類）：改判無故變紅、歸零。
     - e2e 那一步成功卻出現「MCP drop check skipped」：不算也不歸零，先修 workflow。e2e 那一步沒成功時沒有 log 是正常的，只印一行普通訊息、不發這個警告。
     - 查法：`gh run list --workflow e2e-real.yml --event push -L 200 --json databaseId,event,headBranch,headSha,attempt,conclusion`，排程那次把 `--event` 換成 `schedule`（預設只列 20 筆，而且混著 PR 的執行）。不是 success 的都要看；`attempt` 大於 1 的要看前一次；綠的用 `gh run view <id>` 看有沒有警告；排程那次測的 commit 看「Tested commit」。光看列表分不出無故變紅與真的抓到，所以每次歸零或判定抓到改壞，由重跑或修的人記在修正 PR 的說明或維護者的進度紀錄，附執行網址。
+19. **CI 分兩份同時跑（2026-12-25，修訂決定 17、18）**：整套有 231 條、69 個檔，2026-12-25 看的 5 次（227～231 條）跑 44～56 分鐘，快碰到 60 分鐘上限；上限不能調高，因為不能超過測試後端的 `KEEP_ALIVE_S`（決定 15）。
+    - 用 Playwright 內建的 `--shard=i/2`，每份各有自己的後端與沙盒。`fullyParallel: false` 時同一個檔不會拆開；它照檔名順序、按**測試條數**切，不看時間。照那 5 次每條的時間算，較慢的那份含安裝 24～32 分鐘，較快的 22～26 分鐘。
+    - 份數寫在三處：workflow 的 matrix、指令的 `/2`、`test_e2e_real_contract.py` 的 `SHARDS`，少一份或對不上測試就紅。有一份接近 45 分鐘就多分一份（照同樣算法，三份時最慢約 22 分鐘），不調高上限。兩份的檔案合起來剛好是整套、沒有重複，2026-12-25 用 `--list` 對過（三份也對過）。
+    - **每支 spec 都要能當第一支跑**，不能靠前面的 spec 留下的東西：測試變多，切的位置就會移動，任何一支都可能變成某一份的第一支。靈魂 `Alice` 與管理員帳號是 `global-setup.ts` 建的，可以用。第二份的 spec 逐支讀過，可疑的與切點附近的 14 支各自在全新的後端單獨跑過，都過。
+    - 斷線警告分開算：故意斷線的只有 `mcp-recovery.spec.ts`，它每次斷線後都會在 `mcp-reconnects.log` 記一筆。這一份有它的紀錄才准斷 `INTENTIONAL_MCP_DROPS` 次，沒有就一次都不准；不寫死是第幾份，因為切的位置會移動。
+    - PR 上顯示 `e2e-real (1)`、`e2e-real (2)`，產物是 `e2e-real-output-1`、`e2e-real-output-2`。一份紅了另一份照樣跑完（`fail-fast: false`）。
+    - 決定 18 的一次＝同一次執行的兩份都第一次就成功、都沒有「Unexpected MCP drop」；任何一份無故變紅就歸零。排程那次兩份各自 checkout dev，兩份的「Tested commit」不同時，那次不算也不歸零。
+    - 之後要改成必過時，不要直接列 `e2e-real (1)`（改份數就對不上），照 ADR-0360 加一個總結的 job。
 
 ## 碰不到的地方
 
@@ -88,6 +96,6 @@
 
 ## 後果
 
-- 每個 PR 多一個自動檢查：最初 24 條路徑約 5 分鐘，2026-12 約 20～28 分鐘；2026-12-23 有 190 條、36～39 分鐘，有一次剛好滿 40 分鐘被取消，時限改成 60 分鐘。2026-12-04 起每次合進 dev 與每天各多跑一次（公開 repo 不收費）。
+- 每個 PR 多一個自動檢查：最初 24 條路徑約 5 分鐘，2026-12 約 20～28 分鐘；2026-12-23 有 190 條、36～39 分鐘，有一次剛好滿 40 分鐘被取消，時限改成 60 分鐘；2026-12-25 有 227～231 條、44～56 分鐘，改成兩份同時跑（決定 19），每次多用一台機器、多裝一次環境（約 2 分鐘）。2026-12-04 起每次合進 dev 與每天各多跑一次（公開 repo 不收費）。
 - 不改依賴。CI 多用一個 Action（`actions/upload-artifact`），照 repo 慣例釘 commit。
 - 之後改畫面或流程時，改到測試走的路徑要跟著改測試；選取元素用角色與使用者看得到的文字，所以改文案也可能讓它變紅。

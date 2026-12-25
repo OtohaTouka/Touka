@@ -317,7 +317,7 @@ SEND_MESSAGE_SCHEMA = {
     "function": {
         "name": "send_message",
         "description": (
-            "SNS 主動通知：發送訊息至 Discord 或 Telegram 頻道，適用於心跳報告或"
+            "SNS 主動通知：用妳自己的機器人發送訊息至 Discord 或 Telegram 頻道，適用於心跳報告或"
             "主動通知使用者。何時不要用：在對話中回覆使用者不需此工具（直接回覆即可）。"
         ),
         "parameters": {

@@ -36,6 +36,9 @@ except ImportError:  # pragma: no cover - platform dependent (Windows)
 
 logger = logging.getLogger(__name__)
 
+# 部署重建時的 HOME 與 TMP：在技能資料夾裡新建、建完就刪（ADR-0275 2026-12-25 修訂）
+BUILD_HOME = ".build"
+
 
 class EvolutionRefused(Exception):
     """演化的驗證拒絕，與隔離環境不可用分開。"""
@@ -140,18 +143,18 @@ class EvolutionPathGuard:
     # 其他 OSError 照丟（ADR-0293 Q3、P10）
 
     @classmethod
-    def mkdir_tool(cls, skill_id: str) -> None:
-        """建立工具沙盒目錄。"""
-        tool = cls.tool_zone(skill_id)
+    def mkdir_tool(cls, skill_id: str, *names: str) -> None:
+        """建立工具沙盒目錄（給了 ``names`` 就是裡面的子資料夾）。"""
+        tool = cls.tool_zone(skill_id).child(*names)
         with _skill_changed():
             resource_manager.zone_make_dir(tool)
 
     @classmethod
     def write_tool_file(cls, skill_id: str, filename: str, content: str) -> None:
-        """在沙盒內原子寫入檔案（需要時建資料夾）。"""
+        """在沙盒內原子寫入檔案（需要時建資料夾）；不換換行字，各系統寫出的位元組都一樣。"""
         tool = cls.tool_zone(skill_id)
         with _skill_changed():
-            resource_manager.zone_write_text(tool.child(filename), content)
+            resource_manager.zone_write_text(tool.child(filename), content, newline="\n")
 
     @classmethod
     def read_tool_file(cls, skill_id: str, filename: str) -> str | None:
@@ -173,6 +176,17 @@ class EvolutionPathGuard:
                 return False
             resource_manager.zone_remove_file(target)
             return True
+
+    @classmethod
+    def delete_tool_tree(cls, skill_id: str, *names: str) -> None:
+        """依序刪掉沙盒內的東西（資料夾、檔案或連結本身）；沒給 ``names`` 就刪整個技能資料夾。"""
+        tool = cls.tool_zone(skill_id)
+        with _skill_changed():
+            for target in [tool.child(name) for name in names] or [tool]:
+                resource_manager.zone_remove_dir(target)
+                # 刪的時候有別的行程也在刪，刪樹會提早停、當成已經不在：還在就不能當成刪完
+                if resource_manager.zone_kind(target) != "missing":
+                    raise EvolutionRefused("skill_busy")
 
     @classmethod
     def tool_file_exists(cls, skill_id: str, filename: str) -> bool:
