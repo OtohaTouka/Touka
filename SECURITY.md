@@ -310,6 +310,20 @@ Guard #23 以 HIGH／CRITICAL 為阻擋門檻；moderate／low 隨上游相容�
 
 以下是歷次內部審計與修補的紀錄。C1–N12、P1–P34、DA1–DA28、SP1–SP8 這類編號是當時審計批次裡的項目代號；設計與取捨寫在各項附的 ADR。開源之前的修補發生在私人 repo，文中的 PR 編號與 commit 在這個 repo 找不到。
 
+### 換廠商網址時存好的金鑰會跟過去；中轉站的金鑰送到官方；猜得到的自動金鑰（2026-12-25，大審查第 4 批，ADR-0151、0248、0099 修訂）
+
+| 弱點 | 嚴重度 | 修正與驗證 |
+|---|---|---|
+| 管理員經 `POST /config/env` 換廠商網址時，存好的金鑰會在重開後送到新的網址，沒有任何提示；這個入口也能改畫面上沒有的設定 | 🟠 High | 要同時給那一家的新金鑰，否則整筆拒絕、`.env` 不變；換網址時，填的網址或金鑰重開後不會生效也拒絕（`utils/env_line.keys_to_reenter`，看的是重開後真正生效的值）；只收 12 個鍵（廠商的金鑰與網址、搜尋金鑰、嵌入模型）。`tests/unit/test_env_provider_url_security.py` |
+| 設定檔裡的網址已經換了、還沒重開時，新填的金鑰會立刻送到舊的網址 | 🟡 Medium | 新金鑰只存檔，等網址生效才開始用，畫面會說明。`tests/unit/test_env_provider_url_security.py`、`ToukaChat/e2e-real/provider-key-pending-restart.spec.ts` |
+| 設了 OpenAI 中轉站時，模型清單、存檔時的金鑰測試、健康檢查與部分模型的對話仍把中轉站的金鑰送到 OpenAI 官方 | 🟡 Medium | 都只送設定的網址；是不是官方只問 `registry.is_official_openai`。`tests/unit/test_openai_relay_destination_security.py` |
+| 登入、派工、心跳三把自動產生的金鑰在 `.env` 寫成變數、這裡又沒有那個變數時，用的是那段字面或備用值，不是秘密 | 🟠 High（只限這樣寫的部署；內附的 compose 會先換成值） | 當成沒有值，改用隨機的並寫回（`config._unfilled_reference`、`usable_secret`）。`tests/unit/test_env_restart_security.py` |
+| 17 處錯誤回應、系統紀錄頁，與整輪計分失敗時的訊息帶著程式的例外原文，裡面可能有伺服器的路徑（都要登入） | 🔵 Low | 回應只帶錯誤碼，原文只進伺服器紀錄；之後丟出的錯誤（`ToukaException`、`raise_error`、`HTTPException`）又帶原文時，掃描整個 `src` 的測試會擋下。`tests/unit/test_error_detail_no_exception_text_security.py` |
+| 紀錄檔裡看得到 Telegram 機器人的金鑰（設錯時）與 MCP 網址裡的帳號密碼；安裝技能後沒啟動成功時，原文會回給模型 | 🔵 Low | 只記固定文字或例外的類型；網址先拿掉帳號密碼。`tests/unit/test_log_credentials_security.py` |
+| 開發者通道的回報裡，沒貼完整的私鑰沒有遮 | 🔵 Low | 從開頭標記遮到最後；掃描沒做完就整段不給。`tests/unit/test_dev_channel_store.py` |
+
+殘餘：直接改 `.env` 不經過這些判斷；不用 Docker、三把自動產生的金鑰寫在另一個 `.env`（例如專案根目錄那一個）又寫成變數時，不會換成隨機的，請直接寫值；金鑰不是放在 `.env`、由容器的環境另外給的部署，換網址請直接改設定檔，並自己確認網址和金鑰是同一家；`.env` 的值只有一部分是變數時照字面用；兩個 OpenAI 型號（`gpt-6-astra`、`gpt-6.1-sol`）經中轉站時帶工具沒有驗證過；有幾種「失敗說明」仍可能帶例外原文（計分板每一題的說明、嵌入模型的下載狀態、建立 MCP 或技能時的檢查結果，都要登入）；用內附的 compose、金鑰又寫了備用值時會照用備用值。其他限制見 [ADR-0151](docs/architecture/adr/0151-env-persistence-anchor-decouple.md) 與 [ADR-0248](docs/architecture/adr/0248-model-layer-stage-3b.md) 文末。
+
 ### 存好的金鑰會跟著網址換地方；匯出檔看得到幾種金鑰；下載備份不用登入密碼（2026-12-24，大審查第 4 批，ADR-0361、0112、0192、0108 修訂）
 
 | 弱點 | 嚴重度 | 修正與驗證 |
@@ -1403,7 +1417,7 @@ openai SDK 3.24 為 Responses API 新加入（3b）；建構前就照 Claude 的
 | 編號 | 位置 | 類型 | 嚴重度 | 修復摘要 |
 |----|------|------|--------|---------|
 | **SDK4** | `config.py`、`handlers/adapters/responses_adapter.py`、`core/logging_config.py` | openai 3.24 建構或 import 時讀 `OPENAI_CUSTOM_HEADERS`（能塞任意標頭，含 Authorization）、`OPENAI_ORG_ID`／`OPENAI_PROJECT_ID`（加標頭）、`OPENAI_ADMIN_KEY`、`OPENAI_WEBHOOK_SECRET`；`OPENAI_LOG=debug` 會把請求內容寫進日誌 | 🟡 Medium | `OPENAI_SDK_ENV_OVERRIDES` 在 config 載入時與每次建構 openai client 前移除；openai 與 httpx2 logger 釘在 WARNING（`pin_sdk_loggers`，`setup_logging` 也會套）；`OPENAI_API_KEY`／`OPENAI_BASE_URL` 是 Touka 自己的設定名，保留但建構點顯式傳值。清除是整個 Proxy 行程生效（3a 清 `ANTHROPIC_*` 也是）：正式安裝的 MCP 子程序拿不到這些值，需要的 MCP 要在條目的 `env` 裡明寫（2026-10-15 起 MCP 子程序只拿白名單底＋條目 `env`，見產品修復表「MCP stdio 伺服器繼承全部金鑰」）；`.env` 檔本身不改 |
-| **SDK5** | `handlers/adapters/responses_adapter.py`、`config.py`、`services/dispatchers/route_family.py` | SDK 拿到 `api_key=None`／`base_url=None` 會改讀環境變數，金鑰可能送到別的主機；預設 http client 跟隨轉址 | 🟡 Medium | 建構點顯式傳 `api_key`、`base_url`（來自路由）與 `DefaultAsyncHttpxClient(follow_redirects=False)`，缺金鑰或 base URL 時不建 client；官方 OpenAI 的目的地是 `config.OPENAI_RESPONSES_BASE_URL` 字串常數，不經會被同名環境變數覆寫的 `OPENAI_BASE_URL` 設定；禁令 22 AST 守衛擴到 openai 建構子（三個參數都要在、不得 None、不得讀環境變數） |
+| **SDK5** | `handlers/adapters/responses_adapter.py`、`config.py`、`services/dispatchers/route_family.py` | SDK 拿到 `api_key=None`／`base_url=None` 會改讀環境變數，金鑰可能送到別的主機；預設 http client 跟隨轉址 | 🟡 Medium | 建構點顯式傳 `api_key`、`base_url`（來自路由）與 `DefaultAsyncHttpxClient(follow_redirects=False)`，缺金鑰或 base URL 時不建 client；官方 OpenAI 的目的地是 `config.OPENAI_RESPONSES_BASE_URL` 字串常數；`OPENAI_BASE_URL` 設成別的網址（中轉站）時不走 Responses，那把金鑰不會送到官方（2026-12-25 修訂）；禁令 22 AST 守衛擴到 openai 建構子（三個參數都要在、不得 None、不得讀環境變數） |
 | **SDK6** | `handlers/adapters/responses_adapter.py` | `prompt_cache_key` 若用靈魂名或 session id 原文，會把 Touka 的內部識別送給廠商 | 🟢 Low | 送 `touka-`＋sha256(agent＼0session) 的前 32 碼；一律 `store=false`。殘留：這只是去識別、不是不可逆——沒有 session 時只靠靈魂名，用名字字典猜得出來；R-3b ① 判定不改 HMAC（OpenAI 本來就收到含人格的 instructions） |
 
 ### 創建試跑隔離

@@ -371,8 +371,9 @@ def _read_system_logs(lines: int) -> dict[str, Any]:
             all_lines = content.splitlines(keepends=True)
             return {"logs": all_lines[-lines:]}
         return {"logs": ["Log file is empty."]}
-    except Exception as e:
-        return {"logs": [f"Error reading logs: {str(e)}"]}
+    except Exception:
+        logger.exception("Failed to read the system log")
+        return {"logs": ["Error reading logs."]}
 
 
 def _read_proxy_payload_logs(limit: int) -> list:

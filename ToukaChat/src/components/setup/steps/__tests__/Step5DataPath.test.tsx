@@ -76,7 +76,8 @@ describe('Step5DataPath 雙欄位（資料目錄＋工作區根目錄）', () =>
     render(<Step5DataPath status={status} onNext={onNext} />);
     fireEvent.change(document.querySelector('#data-path')!, { target: { value: 'D:/my files #1' } });
     fireEvent.click(screen.getByRole('button'));
-    expect(await screen.findByText('值不能有 $、空白後面的 #、換行，也不能用引號或「# 」開頭，所以沒有存檔。')).toBeInTheDocument();
+    expect(await screen.findByText('值不能有 $、空白後面的 #、換行，不能用引號或「# 」開頭，'
+      + '前後也不能有全形空白之類的特殊空白，所以沒有存檔。')).toBeInTheDocument();
     expect(onNext).not.toHaveBeenCalled();
   });
 

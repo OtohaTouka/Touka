@@ -141,7 +141,7 @@
       "login_notice": "The admin password was updated. Log in with the new password; if anything is still left to set up, first-run setup will continue."
     },
     "step3": {
-      "description": "Enter at least one provider API key to start using Touka. Keys are stored in the backend .env; restart ToukaProxy after saving for them to take effect. You can also set these later in Settings → API Keys.",
+      "description": "Enter at least one provider API key to start using Touka. Keys are stored in the backend .env and usually take effect right away; if one has to wait, this page says so. You can also set these later in Settings → API Keys.",
       "save_continue": "Save & Continue",
       "continue": "Continue",
       "skip": "Skip for Now",
@@ -491,10 +491,13 @@
       "new_value_placeholder": "Enter a new key to replace (leave blank to keep current)",
       "save": "Save keys",
       "saved": "Saved",
-      "restart_notice": "Keys take effect immediately (no restart); after saving, Touka probes the provider key and reports whether it works.",
+      "restart_notice": "Keys usually take effect right away; after saving, Touka tries the key once and reports back. If the address in the settings file was changed too, recreate the container for it to take effect.",
       "probe_valid": "✓ Key valid — available models refreshed",
       "probe_invalid": "✗ Key invalid ({{code}})",
       "probe_cleared": "Cleared. Recreate the container to remove it for good; after a plain restart it comes back",
+      "probe_pending_restart": "Saved, but not in use yet: the address for this provider in the settings file differs from the one in use now. With Docker, recreate the container (docker compose up -d; GHCR installs add -f docker-compose.ghcr.yml); a plain restart is not enough. If Touka runs directly on this computer, restarting it is enough. If the address is not set in .env, put the same address there too.",
+      "probe_unverified": "Saved. This address has no model list to check, or it can't be reached right now, so the key can't be confirmed here. Start a conversation to find out.",
+      "probe_saved": "Saved",
       "clear": "Clear",
       "clear_confirm": "Remove the {{provider}} key?",
       "get_key_link": "Get a key ↗"
@@ -3424,7 +3427,7 @@
       "unreadable_at": "\"{{file}}\" cannot be understood (at: {{where}}), so nothing was changed. Fix the file, or move it elsewhere and restart Touka to rebuild it from the template (keys must be entered again).",
       "unavailable": "The settings file cannot be read or written right now (another program may be using it, or permission is missing). Try again later; if it keeps happening, the backend log says which file.",
       "embedding_switch_needs_confirmation": "This embedding model change would stop semantic search on existing memories, so nothing was saved. Use the setup wizard (it asks first), or edit EMBEDDING_MODEL in .env and restart (with Docker, recreate the container; change the environment variable instead only if it sets the model and TOUKA_ENV_FILE is not set).",
-      "value_rejected": "Nothing was saved: a value cannot contain $, a # after a space, or a line break, and cannot start with a quote or \"# \".",
+      "value_rejected": "Nothing was saved: a value cannot contain $, a # after a space, or a line break, cannot start with a quote or \"# \", and cannot start or end with unusual spaces such as full-width ones.",
       "secret_reentry": "The address, name or program changed, so the saved keys were not carried over. Enter the keys again, then save. Nothing was saved this time.",
       "secret_reentry_for": "\"{{names}}\": the address, name or program differs from the saved one, so the saved keys were not carried over. Enter the keys again, then save. If you did not change these, reload the page and try again. Nothing was saved this time."
     },

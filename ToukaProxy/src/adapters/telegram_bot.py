@@ -4,6 +4,7 @@ import logging
 from typing import Any
 
 from telegram import Update
+from telegram.error import InvalidToken
 from telegram.ext import (
     ApplicationBuilder,
     CommandHandler,
@@ -99,6 +100,8 @@ class TelegramAdapter(BaseSNSAdapter):
             await self.application.start()
             await self.application.updater.start_polling(drop_pending_updates=True)
             logger.info("Telegram Bot is ready. (Gateway Mode)")
+        except InvalidToken:  # 例外文字裡有整把金鑰，不能記下來
+            logger.warning("Telegram rejected the token of the bot for %s; check it", self.agent_id)
         except Exception:
             logger.exception("Failed to start Telegram bot polling")
         # 啟動途中被停用時，停用那次的 stop() 還停不到（還沒在跑），這裡補停

@@ -10,10 +10,12 @@ import time
 from pathlib import Path
 from typing import Any
 
-from dotenv import load_dotenv
+from dotenv import find_dotenv, load_dotenv
 
 logger = logging.getLogger(__name__)
 DOCKER_APP_DATA_DIR = "/app/data"
+# 沒設 TOUKA_ENV_FILE 時最先讀的 .env：Proxy 的設定頁寫另一個檔時，換不掉它給的值（ADR-0151）
+FIRST_ENV_FILES: set[Path] = set()
 
 
 def bootstrap_env() -> None:
@@ -24,7 +26,8 @@ def bootstrap_env() -> None:
         return
 
     # 1. 優先嘗試載入當前工作目錄的 .env
-    load_dotenv(encoding="utf-8-sig")
+    if load_dotenv(encoding="utf-8-sig"):
+        FIRST_ENV_FILES.add(Path(find_dotenv()).resolve())
 
     # 2. 如果沒有關鍵變數，則向上搜尋 .env (最多三層)
     if not os.environ.get("MEMORY_APP_DATA_DIR"):

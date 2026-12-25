@@ -425,10 +425,11 @@ async def scorecard_run(
             _scorecard_jobs[job_id]["scorecard"] = card
             _scorecard_jobs[job_id]["status"] = "completed"
             queue.put_nowait({"type": "result", "scorecard": scorecard_formatter.to_json(card)})
-        except Exception as exc:  # 背景任務失敗回報前端，不外洩堆疊
+        except Exception:  # 背景任務失敗回報前端，不外洩原文
             logger.exception("scorecard job %s failed", job_id)
             _scorecard_jobs[job_id]["status"] = "failed"
-            queue.put_nowait({"type": "error", "message": str(exc)})
+            failure = ToukaException(ErrorCode.SYSTEM_ERROR).detail["message"]
+            queue.put_nowait({"type": "error", "message": failure})
         finally:
             queue.put_nowait(None)
 

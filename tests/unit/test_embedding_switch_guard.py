@@ -235,14 +235,16 @@ def test_swapping_the_values_of_two_spellings_is_a_change() -> None:
     assert es.env_model_change(before, swapped) == (PARAPHRASE, E5)
 
 
-def test_a_swap_in_an_already_split_file_is_refused(env_file: Path, effective, evaluated) -> None:
+def test_a_change_in_an_already_split_file_is_refused(
+    env_file: Path, effective, evaluated
+) -> None:
     env_file.write_text(f"EMBEDDING_MODEL={E5}\nembedding_model={PARAPHRASE}\n", encoding="utf-8")
     effective(E5)
     evaluated["result"] = TargetEvaluation(TargetOutcome.NO_MEMORIES)
     before = env_file.read_bytes()
 
     with pytest.raises(ToukaException):
-        _save({"EMBEDDING_MODEL": PARAPHRASE, "embedding_model": E5})
+        _save({"EMBEDDING_MODEL": MINILM})
 
     assert env_file.read_bytes() == before
 
@@ -268,10 +270,10 @@ def _save(settings: dict[str, str]) -> dict[str, Any]:
 def test_saving_other_keys_never_consults_the_index(env_file: Path, effective, evaluated) -> None:
     effective(MINILM)  # 環境變數寫死英文模型、設定檔是照範例重建的 e5
 
-    _save({"SOME_SETTING": "on"})
+    _save({"TAVILY_API_KEY": "on"})
 
     assert evaluated["calls"] == []
-    assert dotenv_values(env_file)["SOME_SETTING"] == "on"
+    assert dotenv_values(env_file)["TAVILY_API_KEY"] == "on"
 
 
 def test_switch_needing_confirmation_is_refused_and_nothing_is_written(
@@ -281,7 +283,7 @@ def test_switch_needing_confirmation_is_refused_and_nothing_is_written(
     before = env_file.read_bytes()
 
     with pytest.raises(ToukaException) as raised:
-        _save({"EMBEDDING_MODEL": PARAPHRASE, "SOME_SETTING": "on"})
+        _save({"EMBEDDING_MODEL": PARAPHRASE, "TAVILY_API_KEY": "on"})
 
     assert raised.value.code is ErrorCode.EMBEDDING_MODEL_SWITCH_NEEDS_CONFIRMATION
     assert evaluated["calls"] == [PARAPHRASE]
@@ -316,21 +318,22 @@ def test_same_model_in_another_spelling_skips_the_check(
 
 
 @pytest.mark.parametrize(
-    "settings",
+    "stored",
     [
-        {"embedding_model": PARAPHRASE},
+        f"embedding_model={E5}\n",
         # 舊寫法的鍵留著原模型：解析看起來沒變，實際載入的卻是新模型（DEV-B M1）
-        {"EMBEDDING_MODEL": PARAPHRASE, "embedding_model": E5},
+        f"EMBEDDING_MODEL={E5}\nembedding_model={E5}\n",
     ],
 )
-def test_disguised_switches_are_caught(
-    env_file: Path, effective, evaluated, settings: dict[str, str]
+def test_a_line_left_in_another_spelling_does_not_hide_a_switch(
+    env_file: Path, effective, evaluated, stored: str
 ) -> None:
+    env_file.write_text(stored, encoding="utf-8")
     effective(E5)
     before = env_file.read_bytes()
 
     with pytest.raises(ToukaException):
-        _save(settings)
+        _save({"EMBEDDING_MODEL": PARAPHRASE})
 
     assert env_file.read_bytes() == before
 
@@ -340,14 +343,15 @@ def test_disguised_switches_are_caught(
     [
         {" EMBEDDING_MODEL": PARAPHRASE},
         {"export EMBEDDING_MODEL": PARAPHRASE},
-        {"SOME_SETTING": f"on\nEMBEDDING_MODEL={PARAPHRASE}"},
-        {"EMBEDDING_MODEL": PARAPHRASE, "SOME_SETTING": f"on\nembedding_model={E5}"},
+        {"embedding_model": PARAPHRASE},
+        {"TAVILY_API_KEY": f"on\nEMBEDDING_MODEL={PARAPHRASE}"},
+        {"EMBEDDING_MODEL": PARAPHRASE, "TAVILY_API_KEY": f"on\nembedding_model={E5}"},
     ],
 )
 def test_disguised_keys_and_line_breaks_never_reach_the_file(
     env_file: Path, effective, evaluated, settings: dict[str, str]
 ) -> None:
-    """鍵不是一般變數名稱、值夾帶換行：建請求模型時就擋下（ADR-0352 PR 1a 審查）."""
+    """鍵名和名單上的不是一字不差、值夾帶換行：建請求模型時就擋下（ADR-0352 PR 1a 審查）."""
     effective(E5)
     before = env_file.read_bytes()
 
@@ -361,12 +365,13 @@ def test_lines_that_disagree_on_the_model_are_refused_even_without_memories(
     env_file: Path, effective, evaluated
 ) -> None:
     """寫完會有兩個寫法、兩個模型：載入哪一個看平台，不能證明安全就要確認."""
+    env_file.write_text(f"EMBEDDING_MODEL={E5}\nembedding_model={E5}\n", encoding="utf-8")
     effective(E5)
     evaluated["result"] = TargetEvaluation(TargetOutcome.NO_MEMORIES)
     before = env_file.read_bytes()
 
     with pytest.raises(ToukaException):
-        _save({"EMBEDDING_MODEL": PARAPHRASE, "embedding_model": E5})
+        _save({"EMBEDDING_MODEL": PARAPHRASE})
 
     assert env_file.read_bytes() == before
 
@@ -376,10 +381,10 @@ def test_a_new_key_never_sticks_to_a_last_line_without_newline(
 ) -> None:
     env_file.write_text(f"KEPT=1\nEMBEDDING_MODEL={E5}", encoding="utf-8")  # 最後一行沒換行
 
-    _save({"SOME_SETTING": "on"})
+    _save({"TAVILY_API_KEY": "on"})
 
     values = dotenv_values(env_file)
-    assert (values["EMBEDDING_MODEL"], values["SOME_SETTING"]) == (E5, "on")
+    assert (values["EMBEDDING_MODEL"], values["TAVILY_API_KEY"]) == (E5, "on")
     assert evaluated["calls"] == []
 
 

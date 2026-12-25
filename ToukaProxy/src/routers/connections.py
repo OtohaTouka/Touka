@@ -224,7 +224,7 @@ async def save_connections(
             raise
         except Exception as exc:
             logger.exception("Failed to save connections.json")
-            raise ToukaException(ErrorCode.SYSTEM_ERROR, error_output=str(exc)) from exc
+            raise ToukaException(ErrorCode.SYSTEM_ERROR) from exc
     notify_config_change("connections")
     return ConnectionsSaved(keys_missing=missing)
 

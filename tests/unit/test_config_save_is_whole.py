@@ -232,7 +232,7 @@ async def test_saving_keys_from_the_page_goes_through_the_whole_file_write(
     def _full(*_args: Any) -> None:
         raise DiskFullError(28, "No space left on device")
 
-    update = config_router.EnvUpdate(settings={"SOME_KEY": "v"})
+    update = config_router.EnvUpdate(settings={"TAVILY_API_KEY": "v"})
     with monkeypatch.context() as patch:
         patch.setattr("os.fsync", _full)
         with pytest.raises(ToukaException):
@@ -240,7 +240,7 @@ async def test_saving_keys_from_the_page_goes_through_the_whole_file_write(
     assert _everything(box) == {".env": b"KEEP=1\n"}
 
     await config_router.update_env(update, AsyncMock(), OWNER)
-    assert path.read_text(encoding="utf-8") == "KEEP=1\nSOME_KEY=v\n"
+    assert path.read_text(encoding="utf-8") == "KEEP=1\nTAVILY_API_KEY=v\n"
 
 
 def test_the_first_env_file_can_be_created(tmp_path: Path) -> None:

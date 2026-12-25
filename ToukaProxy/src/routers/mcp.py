@@ -386,7 +386,8 @@ async def restart_mcp_server(
     try:
         from src.main import protocol_manager
     except ImportError as exc:  # 防禦：main 必已載入
-        raise ToukaException(ErrorCode.SYSTEM_ERROR, error_output=str(exc)) from exc
+        logger.exception("The protocol manager is not available")
+        raise ToukaException(ErrorCode.SYSTEM_ERROR) from exc
     # 存在性檢查走註冊表（避免於 router 直接 import protocols 例外、踩模組邊界）。
     if protocol_manager.registry.get_server(server_name) is None:
         raise ToukaException(
@@ -905,7 +906,7 @@ async def save_mcp_config(
             logger.exception("Failed to sync dispatcher after config update")
     except Exception as e:
         logger.exception("Failed to save mcp config")
-        raise ToukaException(ErrorCode.SYSTEM_ERROR, error_output=str(e)) from e
+        raise ToukaException(ErrorCode.SYSTEM_ERROR) from e
     notify_config_change("mcp")
     return McpConfigSaveResponse(isolation_cleared=cleared)
 

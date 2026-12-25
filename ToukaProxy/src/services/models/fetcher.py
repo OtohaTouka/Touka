@@ -11,6 +11,7 @@ from typing import Any, NoReturn
 import httpx
 
 from src.config import ANTHROPIC_API_BASE_URL, DEEPSEEK_BASE_URL, GEMINI_BASE_URL
+from src.services.providers import registry
 from src.utils.ssrf_guard import validate_outbound_url
 from src.utils.url_redaction import sanitized_url_origin
 
@@ -101,11 +102,11 @@ async def fetch_openai_models(
     api_key: str,
     blacklist_checker: Callable[[str], bool],
 ) -> list[dict[str, Any]]:
-    """從 OpenAI API 抓取最新模型清單（api_key 由呼叫端提供）."""
+    """從 OpenAI（或設定的中轉站）抓取最新模型清單（api_key 由呼叫端提供）."""
     if not api_key:
         return []
     try:
-        url = "https://api.openai.com/v1/models"
+        url = registry.models_list_url(registry.spec_by_id("openai"))
         headers = {"Authorization": f"Bearer {api_key}"}
         async with httpx.AsyncClient(follow_redirects=False) as client:
             resp = await client.get(url, headers=headers, timeout=10.0)

@@ -155,7 +155,8 @@ async def save_bots_config(
     except ToukaException:  # 讀不出來：原因要照樣回給畫面，不包成系統錯誤
         raise
     except Exception as e:
-        raise ToukaException(ErrorCode.SYSTEM_ERROR, error_output=str(e)) from e
+        logger.exception("Failed to save or reload bots")
+        raise ToukaException(ErrorCode.SYSTEM_ERROR) from e
     else:
         notify_config_change("bots")
         return {"status": "success", "message": "Bots reloaded."}
