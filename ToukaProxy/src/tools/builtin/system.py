@@ -27,6 +27,7 @@ from src.services.parent_turn import own_turn_over
 from src.services.permission_service import permission_service
 from src.services.rhythm_service import rhythm_service
 from src.services.skill_service import skill_service
+from src.tools.builtin.creation import system_tool_refusal
 from src.utils import approval_window, config_document, config_utils, mcp_tool_policy, soul_io
 from src.utils.async_db import session_service
 from src.utils.brain_persistence import get_active_brain, set_active_brain
@@ -650,6 +651,8 @@ async def request_skill_install(
     identity = kwargs.get("identity")
     if not identity:
         return "Error: Missing identity in request_skill_install."
+    if refused := system_tool_refusal(identity):
+        return refused
 
     # ADR-0148（Bug A）：本工具自帶 EvolutionModal 審批（收 env 輸入），已於
     # tool_executor 標記為 _SELF_APPROVING_TOOLS 跳過 broker 雙重審批。互動會話走

@@ -25,6 +25,9 @@ from src.utils.mcp_origin import ALL_SKILLS_DEPLOYED, DeployedSkills
 
 from tests.support.isolation import match_state_root
 from tests.support.links import make_dir_link
+from tests.support.soul_owners import admins_own_souls as admins_own_souls
+
+pytestmark = pytest.mark.usefixtures("admins_own_souls")
 
 
 @pytest.fixture

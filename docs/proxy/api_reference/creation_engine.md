@@ -52,7 +52,7 @@ flowchart LR
 | 入口 | 位置 | 把關 |
 |------|------|------|
 | HTTP 路由 `POST /v1/creation/{skill,mcp,scaffold}` | `routers/creation.py` | `_require_creation_role`（管理員，ADR-0377）。無 token→401、錯角色→403、多餘欄位（`extra=forbid`）→422 |
-| Agent 對話工具 `create_skill` / `create_mcp` / `scaffold_mcp` | `tools/builtin/creation.py` | `_gate(identity)`：非 Owner/admin 回 `❌ 權限不足`（facade 不被 await） |
+| Agent 對話工具 `create_skill` / `create_mcp` / `scaffold_mcp` | `tools/builtin/creation.py` | `_gate(identity)`：管理員，或主人全是管理員的靈魂（ADR-0377 決定 14）；其他回 `permission_denied`（facade 不被 await） |
 
 > **錯誤語意**：VALIDATE / SMOKE 失敗 → **200 + `errors[]`**（`committed=false`，產物未上線）；只有非預期例外才 `SYSTEM_ERROR`（500）。
 

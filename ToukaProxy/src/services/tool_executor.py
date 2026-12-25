@@ -89,6 +89,7 @@ from src.services.review_grants import words_taken_back
 from src.services.soul_service import soul_service
 from src.services.turn_spend import bind_turn_spend
 from src.tools.builtin import BUILTIN_EXECUTION_BINDINGS, LEGACY_ADVERTISED_SUCCESSORS
+from src.tools.builtin.creation import SYSTEM_TOOLS, system_tool_refusal
 from src.tools.builtin.schemas import LEGACY_SHIM_SCHEMAS, missing_required_error
 from src.tools.contracts import (
     has_native_contract,
@@ -1242,6 +1243,8 @@ class ToolExecutor:
             if self._enforce_advertised
             else None
         )
+        if offer_denial is None and handler_source == "builtin" and name in SYSTEM_TOOLS:
+            offer_denial = system_tool_refusal(identity)  # 不跳卡、不送審（ADR-0377 決定 14）
         if offer_denial is not None:
             await queue.put(
                 ToolCallEvent(

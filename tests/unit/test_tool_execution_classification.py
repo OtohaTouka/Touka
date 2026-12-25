@@ -25,6 +25,7 @@ from src.utils.presence import TURN_PRESENCE
 
 from tests.support.presence import fresh
 from tests.support.session_db import empty_session_db as empty_session_db
+from tests.support.soul_owners import admins_own_souls as admins_own_souls
 
 # 核准那一刻要讀這一輪的專案（C4，ADR-0370）：沙盒預設的資料庫單獨跑時還沒有表，讀不到會作廢卡片
 pytestmark = pytest.mark.usefixtures("empty_session_db")
@@ -145,6 +146,7 @@ async def test_real_write_waits_for_one_human_decision(
             await asyncio.gather(task, return_exceptions=True)
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "name",
@@ -298,6 +300,7 @@ async def test_terminal_denial_precedes_approval_and_execution(
     assert approval_service.pending_count() == 0
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "name", ["request_skill_install", "request_mcp_creation", "evolution_implement_and_verify"]

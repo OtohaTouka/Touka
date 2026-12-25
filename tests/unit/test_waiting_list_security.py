@@ -67,6 +67,7 @@ from tests.support.presence import fresh, lapse, never_lapses
 from tests.support.review import REVIEW_ALLOW, CountingCompleter
 from tests.support.session_scope import ADMIN, DEBUG, HUMAN, A, seed
 from tests.support.session_scope import scope_db as scope_db
+from tests.support.soul_owners import admins_own_souls as admins_own_souls
 from tests.support.web_turn import install_buffer, web_turn
 from tests.unit.test_presence_lapse_permissions_security import (
     _headless_reviewer,
@@ -403,6 +404,7 @@ async def test_files_on_your_computer_that_are_unavailable_anyway_are_not_listed
     assert await _noted() == []
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 @pytest.mark.parametrize("tool", [request_skill_install, request_mcp_creation])
 @pytest.mark.parametrize("away", [True, False], ids=["away", "heartbeat"])
 async def test_a_tool_with_its_own_card_called_after_you_left(monkeypatch, tool, away):

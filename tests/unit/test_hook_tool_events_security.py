@@ -65,6 +65,7 @@ from tests.support.hook_wiring import (
     use_reviewer,
 )
 from tests.support.session_db import empty_session_db as empty_session_db
+from tests.support.soul_owners import admins_own_souls as admins_own_souls
 
 # 核准那一刻要讀這一輪的專案（C4，ADR-0370）：沙盒預設的資料庫單獨跑時還沒有表，讀不到會作廢卡片
 pytestmark = pytest.mark.usefixtures("empty_session_db")
@@ -532,6 +533,7 @@ async def test_permission_request_runs_for_a_pre_tool_ask_too(monkeypatch, hooks
     assert len(cards(events)) == 1
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 async def test_tools_with_their_own_approval_do_not_fire_permission_request(monkeypatch, hooks):
     hooks.configure({"PermissionRequest": [group()]})
     recorder = Recorder()

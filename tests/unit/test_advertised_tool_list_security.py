@@ -56,6 +56,7 @@ from src.tools import subagent_tools
 from src.tools.builtin import LEGACY_ADVERTISED_SUCCESSORS, builtin_tools_schema, tool_registry
 from src.utils.async_db import SessionSnapshot
 
+from tests.support.soul_owners import admins_own_souls as admins_own_souls
 from tests.tool_eval import live_episode
 from tests.tool_eval.cases import EvalCase
 
@@ -711,6 +712,7 @@ _LEGACY_VALID_ARGS: dict[str, dict[str, Any]] = {
 }
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 @pytest.mark.parametrize(("name", "missing"), _LEGACY_CASES)
 async def test_b7_legacy_name_needs_every_successor_listed(gates, ordinary_bindings, name, missing):
     handler = AsyncMock(return_value="done")

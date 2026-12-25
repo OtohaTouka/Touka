@@ -40,7 +40,7 @@
 *   **一引擎兩產物（ADR-0069）**：MCP 與 Skill 收斂為同一條創建流水線——SPEC → VALIDATE → 🆕SMOKE（沙箱試跑）→ COMMIT（原子寫入＋上線）→ 🆕EVAL（後置、非阻斷評測）。引擎只編排，每種產物以 `CreationKind` 策略插入（SOLID-OCP），重用既有 SSOT（skill 委派 `SkillService`、MCP 委派 `MCPHubService.register_server`），**CREATE 不覆寫既有 id**（引擎層硬約束，保護既有 agent 資料）。
 *   **SMOKE 沙箱試跑**：註冊前以白名單底（`LAUNCH_ENV_ALLOWLIST`，和正式安裝的 MCP 同一份，ADR-0254）＋spec 宣告的 env 真啟動 MCP 握手（`initialize` + `tools/list ≥ 1`）+ 逾時 + 保證拆除；skill 做 SKILL.md round-trip 乾跑（不執行碼）。失敗即不 commit。
 *   **SCAFFOLD 決定性生成（零 LLM、零付費）**：`McpScaffolder` 由高階 `McpScaffoldSpec` 生成可執行 FastMCP server stub 至 `config/mcp_servers/<name>/server.py`，餵入既有 create 流水線；注入防護（識別字校驗 + `repr()` 轉義 + 型別白名單 + `ast.parse()` 兜底 + 名稱單段 slug 防穿越）。
-*   **對外開放**：`POST /v1/creation/{skill,mcp,scaffold}` 路由（管理員）＋對話工具（靈魂；`create_skill`/`create_mcp`/`scaffold_mcp`），共用薄門面 `services/creation/api.py`（DRY/SSOT）。驗證/SMOKE 失敗回 **200+errors（不報 500）**、無 token→401、錯角色→403。
+*   **對外開放**：`POST /v1/creation/{skill,mcp,scaffold}` 路由（管理員）＋對話工具（管理員，或主人全是管理員的靈魂；`create_skill`/`create_mcp`/`scaffold_mcp`），共用薄門面 `services/creation/api.py`（DRY/SSOT）。驗證/SMOKE 失敗回 **200+errors（不報 500）**、無 token→401、錯角色→403。
 *   **EVAL / ModelJudge（雙閘預設關、零成本）**：commit 後生成唯讀評測基線 `config/evals/<kind>/<id>.eval.md`；LLM 計分需 `TOUKA_EVAL_JUDGE_ENABLED` ＋ `eval_scoring=True` 兩閘全開才花 token，fail-safe 0.0 不阻斷 commit。
 *   **主權守衛**：Creation Sovereignty Guard #29（`scripts/guard_creation_sovereignty.py`）強制路由管理員把關＋禁繞引擎直呼 `update_skill`/`register_server`＋門面不依賴 fastapi。
 

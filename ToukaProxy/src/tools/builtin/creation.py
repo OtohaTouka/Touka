@@ -1,13 +1,16 @@
-"""ADR-0069 Phase D — 創建 agent 工具（in-chat、Owner/admin 限定）。委派 services.creation.api。
+"""ADR-0069 Phase D — 創建 agent 工具（in-chat；管理員或主人全是管理員的靈魂）。委派 services.creation.api。
 
-身分由 ToolExecutor 注入（``kwargs['identity']``）；先 gate Owner/admin，再委派與路由
+身分由 ToolExecutor 注入（``kwargs['identity']``）；先過 ``_gate``，再委派與路由
 **同一個**門面（DRY）。回傳給 agent 的結果字串（失敗是結構化錯誤或以 ❌ 開頭，供成功偵測）。
 """
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+import logging
+from typing import TYPE_CHECKING, Any, Final
 
+from src.core.exceptions import ToukaException
 from src.services import tool_errors
+from src.services.authorization_gateway import only_admins_own
 from src.services.creation import api as creation_api
 from src.services.creation.kinds import launch_context
 from src.services.creation.models import (
@@ -20,10 +23,45 @@ from src.services.creation.models import (
 from src.services.isolation.agent_command import take_grant
 
 if TYPE_CHECKING:
+    from src.models.identity import AgentIdentity
     from src.services.creation.models import CreationResult
 
+logger = logging.getLogger(__name__)
+
+# 寫進全系統技能或 MCP 設定的工具：建立三個、部署演化出來的 MCP、從內建市集安裝
+SYSTEM_TOOLS: Final = frozenset(
+    {"create_skill", "create_mcp", "scaffold_mcp", "request_mcp_creation", "request_skill_install"}
+)
+
+
+def system_tool_refusal(identity: AgentIdentity) -> str | None:
+    """``SYSTEM_TOOLS`` 只給管理員與主人全是管理員的靈魂（ADR-0377 決定 14）；能用是 None.
+
+    執行器在跳卡與送審之前問一次，工具自己再問一次。讀不到主人就拒絕。
+    """
+    try:
+        if identity.is_admin_authority() or only_admins_own(identity):
+            return None
+    except ToukaException:
+        logger.exception("Could not check who owns %s", identity.agent_id)
+        return tool_errors.build_tool_error(
+            tool_errors.INTERNAL_ERROR,
+            "Touka could not check who owns this soul, so nothing was changed.",
+            suggestion="This is usually temporary; try once more, then tell the user.",
+            reason="owners_unread",
+        )
+    return tool_errors.build_tool_error(
+        tool_errors.PERMISSION_DENIED,
+        "Skills and MCP servers are shared by the whole system. Only an admin, or a soul owned "
+        "only by admins, can add them.",
+        suggestion="Do not retry or do it another way; tell the user to ask an admin to add it "
+        "in the settings.",
+        reason="admins_only",
+    )
+
+
 def _gate(identity: Any) -> str | None:
-    """權限門檻：非 Owner/admin → 回結構化的權限錯誤；通過回 None。
+    """權限門檻：角色要是 Owner/admin，再看 ``system_tool_refusal``；通過回 None。
 
     改讀雙欄位謂詞（ADR-0141 P3）：``is_owner_or_admin()``＝{Owner, admin}
     家族（含 P6-d 前的 admin 代打過渡條款），與拆分前 ``role in {Owner, admin}``
@@ -36,7 +74,7 @@ def _gate(identity: Any) -> str | None:
             suggestion="Do not retry. Tell the user who can do this.",
             reason="owner_or_admin_only",
         )
-    return None
+    return system_tool_refusal(identity)
 
 
 def _summarize(res: CreationResult) -> str:
@@ -53,7 +91,7 @@ def _summarize(res: CreationResult) -> str:
 
 
 async def create_skill(**kwargs: Any) -> str:
-    """以創建引擎建立 skill（Owner/admin）。"""
+    """以創建引擎建立 skill。"""
     blocked = _gate(kwargs.get("identity"))
     if blocked:
         return blocked
@@ -74,7 +112,7 @@ async def create_skill(**kwargs: Any) -> str:
 
 
 async def create_mcp(**kwargs: Any) -> str:
-    """以創建引擎註冊既有指令的 MCP server（Owner/admin）。"""
+    """以創建引擎註冊既有指令的 MCP server。"""
     blocked = _gate(kwargs.get("identity"))
     if blocked:
         return blocked
@@ -97,7 +135,7 @@ async def create_mcp(**kwargs: Any) -> str:
 
 
 async def scaffold_mcp(**kwargs: Any) -> str:
-    """從零 scaffold 一個 MCP server stub 並走完整流水線（Owner/admin）。"""
+    """從零 scaffold 一個 MCP server stub 並走完整流水線。"""
     blocked = _gate(kwargs.get("identity"))
     if blocked:
         return blocked

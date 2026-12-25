@@ -40,6 +40,9 @@ from src.tools.execution_policy import ToolExecutionClass
 from src.utils.presence import TURN_PRESENCE
 
 from tests.support.presence import fresh
+from tests.support.soul_owners import admins_own_souls as admins_own_souls
+
+pytestmark = pytest.mark.usefixtures("admins_own_souls")
 
 _ROOT = Path(__file__).resolve().parents[2]
 _IDENTITY = AgentIdentity.for_role(agent_id="EvolutionGateProbe", role="Owner")

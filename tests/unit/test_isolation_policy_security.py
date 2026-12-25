@@ -56,9 +56,12 @@ from src.utils.presence import TURN_PRESENCE
 from tests.support.isolation import PinnedMonitor, pinned_snapshot
 from tests.support.presence import fresh, never_lapses
 from tests.support.review import FakeCompleter, make_command_reviewer, review_request
+from tests.support.soul_owners import admins_own_souls as admins_own_souls
 
 if TYPE_CHECKING:
     from src.services.auto_reviewer import ReviewRequest
+
+pytestmark = pytest.mark.usefixtures("admins_own_souls")
 
 _ACTOR = AgentIdentity.for_role(agent_id="IsolationProbe", role="Owner", is_human=False)
 _MISSING = object()  # environment 沒有 isolation 鍵

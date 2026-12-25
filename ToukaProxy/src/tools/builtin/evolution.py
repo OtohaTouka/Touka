@@ -55,6 +55,7 @@ from src.services.isolation.status import isolation_monitor
 from src.services.mcp_isolation_store import McpIsolationStore, assign, bound_of
 from src.services.parent_turn import own_turn_over
 from src.services.resource_manager import resource_manager
+from src.tools.builtin.creation import system_tool_refusal
 from src.utils import approval_window, config_utils
 from src.utils.config_utils import MCP_CONFIG_FILENAME
 from src.utils.presence import turn_lapsed
@@ -553,6 +554,10 @@ async def request_mcp_creation(
 ) -> str:
     """演化第四步：核准創造並部署."""
     agent_id = kwargs.get("agent_id", "Unknown")
+    # DA19：核准視窗要的是 AgentIdentity；派工沒帶時補一個最小的（沒有主人，下一行就拒絕）
+    identity = kwargs.get("identity") or AgentIdentity(agent_id=agent_id)
+    if refused := system_tool_refusal(identity):
+        return refused
 
     # 本工具自帶 skill_creation_approval_request 審批卡
     # （呈現 source_code 供審），已於 tool_executor 標記 _SELF_APPROVING_TOOLS 跳過
@@ -602,11 +607,6 @@ async def request_mcp_creation(
         # 1. 發起 HITL 審核
         exec_id = f"create_{skill_id}_{int(get_current_epoch())}"
 
-        # DA19 fix: request_approval expects `identity: AgentIdentity`, NOT `agent_id`.
-        # The old `agent_id=` kwarg raised TypeError (swallowed by the except below),
-        # so this tool ALWAYS failed and could never deploy. Prefer the dispatcher's
-        # real identity if present; otherwise build a minimal one (only agent_id is used).
-        identity = kwargs.get("identity") or AgentIdentity(agent_id=agent_id)
         ctx = kwargs.get("_ctx") or {}
         approved, _payload = await request_approval(
             exec_id=exec_id,

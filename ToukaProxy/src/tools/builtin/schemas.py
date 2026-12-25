@@ -383,7 +383,7 @@ CREATE_SKILL_SCHEMA = {
     "type": "function",
     "function": {
         "name": "create_skill",
-        "description": "創建工具（限 Owner/admin）：以原生引擎從零建立新 skill，走完整流水線、不覆寫既有。",
+        "description": "創建工具（限主人全是管理員的靈魂）：以原生引擎從零建立新 skill，走完整流水線、不覆寫既有。",
         "parameters": native_parameters("create_skill"),
     },
 }
@@ -392,7 +392,7 @@ CREATE_MCP_SCHEMA = {
     "type": "function",
     "function": {
         "name": "create_mcp",
-        "description": "創建工具（限 Owner/admin）：註冊既有指令的 MCP server，先沙箱試跑握手再寫入。",
+        "description": "創建工具（限主人全是管理員的靈魂）：註冊既有指令的 MCP server，先沙箱試跑握手再寫入。",
         "parameters": {
             "type": "object",
             "properties": {
@@ -419,7 +419,7 @@ SCAFFOLD_MCP_SCHEMA = {
     "type": "function",
     "function": {
         "name": "scaffold_mcp",
-        "description": "創建工具（限 Owner/admin）：從零生成 MCPServer v2 stub 並走完整流水線。",
+        "description": "創建工具（限主人全是管理員的靈魂）：從零生成 MCPServer v2 stub 並走完整流水線。",
         "parameters": {
             "type": "object",
             "properties": {

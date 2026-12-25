@@ -49,6 +49,7 @@ from src.utils.model_text import LINE_BREAK_MARK
 from src.utils.presence import TURN_PRESENCE
 
 from tests.support.presence import fresh
+from tests.support.soul_owners import admins_own_souls as admins_own_souls
 
 # 直接呼叫核准函式的測試：統計標成略過，不寫檔（ADR-0355）
 TEST_CARD_STATS = CardStatsTag(reason="policy", surface="tool", skip=True)
@@ -711,6 +712,7 @@ async def _never_called(**kwargs: Any) -> str:
     raise AssertionError(kwargs)  # 畫不出來的呼叫不得執行
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 @pytest.mark.parametrize(
     ("tool", "args"),
     [

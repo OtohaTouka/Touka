@@ -64,6 +64,7 @@ from tests.support.hook_wiring import group, install_hooks
 from tests.support.presence import fresh
 from tests.support.review import FakeCompleter
 from tests.support.session_db import empty_session_db as empty_session_db
+from tests.support.soul_owners import admins_own_souls as admins_own_souls
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -835,6 +836,7 @@ async def test_an_approval_window_still_waits_for_the_person(monkeypatch):
     assert approved is True
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 @pytest.mark.parametrize("stopped", [True, False])
 async def test_a_skill_is_not_installed_after_stop(monkeypatch, stopped):
     skill = {
@@ -869,6 +871,7 @@ def _seed_skill() -> None:
         guard.write_tool_file(_SKILL, name, text)
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 @pytest.mark.parametrize("stopped", [True, False])
 async def test_an_evolved_tool_is_not_deployed_after_stop(monkeypatch, drive, stopped):
     _seed_skill()
