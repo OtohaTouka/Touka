@@ -6,7 +6,7 @@
 
 ## 現況
 
-- **登入次數、重打密碼的上限、刪掉的帳號（2026-12-25，ADR-0380，大審查第 5 批，含第 297 項；分支 `claude/fix-login-limits`）**：做完，還沒合進 `dev`、還沒更新 Docker。
+- **登入次數、重打密碼的上限、刪掉的帳號（2026-12-25，ADR-0380，大審查第 5 批，含第 297 項；PR 379）**：在 `dev`，還沒更新維護者的 Docker。
   - 更新 Docker 前：先用拋棄式容器查一次掛進去的資料夾，在一邊換檔、一邊讀的時候會不會看成「檔案不在」（只掛空的暫存資料夾，不碰 `data/`）。Windows 本機查過沒有；容器裡沒查過。看成不在時，所有人會被當成沒登入。
   - 更新時告訴使用者：自己設過 `AUTH_RATE_LIMIT_MAX` 的人，那個數字的意思變了；用 `CLOUD_MODE` 的人，前面的網頁代理要自己寫兩個標頭（更新日誌的「更新前請看」）。
   - 新的「再打一次密碼」一律走 `services/password_work.confirm_password`（端點加 `card: SignInCard = None`），並加進 `test_password_retry_limit_security.py` 的動作清單；不要在端點裡直接驗密碼。從驗完到真正動手之間有 `await` 時，要想清楚那段時間別的請求能改什麼。含 bcrypt 的工作走專用的執行緒（登入與註冊 `run_password_work`、重打密碼 `run_password_retry`），次數先記好再進執行緒。
