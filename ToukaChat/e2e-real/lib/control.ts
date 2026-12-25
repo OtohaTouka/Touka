@@ -2,7 +2,7 @@ import { expect } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { ENV_SANDBOX_ROOT, FAKE_MODEL_ORIGIN, HOOK_SINK_ORIGIN } from "./constants";
+import { ENV_SANDBOX_ROOT, FAKE_MODEL_ORIGIN, HOOK_SINK_ORIGIN, REPO_ROOT } from "./constants";
 import type { BackendRestartState, ModelCall } from "./fake_model";
 import type { ReceivedHook } from "./hook_sink";
 
@@ -42,6 +42,20 @@ function sandboxText(parts: string[], text?: string): string {
 
 export function sandboxConfigText(fileName: string, text?: string): string {
   return sandboxText(["config", fileName], text);
+}
+
+/** 沙盒的 ``.env``（後端的 ``TOUKA_ENV_FILE`` 指到這裡；存設定時才讀）。後端在 Windows 上寫的換行不一樣。 */
+export function sandboxEnvText(text?: string): string {
+  return sandboxText([".env"], text).replaceAll("\r\n", "\n");
+}
+
+/** 把 repo 的 ``.env.example`` 放到沙盒的 ``.env`` 旁邊：金鑰頁照它的欄位顯示「已設定」。回傳的函式拿掉它。 */
+export function placeEnvExample(): () => void {
+  const root = process.env[ENV_SANDBOX_ROOT];
+  if (!root) throw new Error(`${ENV_SANDBOX_ROOT} is not set`);
+  const file = path.join(root, ".env.example");
+  fs.copyFileSync(path.join(REPO_ROOT, ".env.example"), file);
+  return () => fs.rmSync(file);
 }
 
 /** 靈魂資料夾裡的檔（例如它的 ``config.json``）。 */

@@ -28,6 +28,7 @@ from src.services.dev_channel_store import (
 )
 from src.utils import dev_channel_redact as redact_module
 from src.utils.dev_channel_redact import redact_report_text
+from src.utils.secrets import MASK, SecretScanIncompleteError
 from src.utils.tool_records import MAX_SCAN_CHARS
 
 if TYPE_CHECKING:
@@ -485,10 +486,33 @@ def test_redaction_scans_only_a_bounded_prefix() -> None:
     """正規式只掃前面一段（超大參數或結果不會卡住事件迴圈）。"""
     seen: list[int] = []
 
-    def _spy(text: str) -> tuple[str, bool]:
+    def _spy(text: str) -> str:
         seen.append(len(text))
-        return text, False
+        return text
 
-    with patch.object(redact_module, "redact_secrets_from_content", _spy):
+    with patch.object(redact_module, "mask_found_secrets", _spy):
         assert redact_report_text("x" * 1_000_000, 80).endswith("…")
     assert seen == [80 + MAX_SCAN_CHARS]
+
+
+@pytest.mark.parametrize("label", ["RSA PRIVATE KEY", "OPENSSH PRIVATE KEY", "PRIVATE KEY"])
+@pytest.mark.parametrize("ending", ["", "\n-----END", "\n-----END PUBLIC KEY-----\nMIIBody2"])
+def test_a_private_key_without_its_end_is_hidden(label: str, ending: str) -> None:
+    """失敗紀錄常被截斷，私鑰只剩開頭標記：從標記遮到最後，前面的照留."""
+    body = "MIIBody1" * 6
+    text = f"cat failed:\n-----BEGIN {label}-----\n{body}{ending}"
+    shown = redact_report_text(text, 500)
+    assert shown.startswith("cat failed:\n")
+    assert "MIIBody" not in shown
+
+
+def test_a_private_key_past_the_limit_is_hidden_too() -> None:
+    """要顯示的長度以內就開始的私鑰，結尾在掃描範圍外."""
+    body = "MIIBody1\n" * MAX_SCAN_CHARS
+    text = f"-----BEGIN PRIVATE KEY-----\n{body}-----END PRIVATE KEY-----"
+    assert "MIIBody" not in redact_report_text(text, 80)
+
+
+def test_a_scan_that_did_not_finish_shows_nothing() -> None:
+    with patch.object(redact_module, "mask_found_secrets", side_effect=SecretScanIncompleteError):
+        assert redact_report_text("some text", 80) == MASK

@@ -27,6 +27,7 @@ from src.handlers.adapters.openai_adapter import OpenAIAdapter
 from src.handlers.adapters.responses_adapter import ResponsesAdapter
 from src.models.identity import AgentIdentity
 from src.services import dialogue_summarizer, proxy_service, telemetry
+from src.services.approval_stats import ApprovalStatsService
 from src.services.audit_service import PolicyAuditService
 from src.services.permission_service import permission_service
 from src.services.providers import pricing
@@ -840,9 +841,10 @@ def test_release_closes_logs_and_stores_before_deleting_the_sandbox(
     assert not root.exists()
 
 
-def test_policy_audit_drain_waits_for_queued_writes() -> None:
+@pytest.mark.parametrize("writer", [PolicyAuditService, ApprovalStatsService])
+def test_audit_drain_waits_for_queued_writes(writer: Any) -> None:
     done: list[str] = []
-    PolicyAuditService._executor.submit(lambda: (time.sleep(0.05), done.append("write")))
+    writer._executor.submit(lambda: (time.sleep(0.05), done.append("write")))
 
     probe._drain_policy_audit_writes()
 

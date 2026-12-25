@@ -158,7 +158,8 @@ async def _run_request(request: Any, ctx: PipelineContext, is_anthropic: bool) -
             record_working_brain(identity, model_name)
         return response
     except ValueError as ve:
-        raise ToukaException(ErrorCode.SYSTEM_ERROR, error_output=str(ve)) from ve
+        logger.exception("Request to %s failed", model_name)
+        raise ToukaException(ErrorCode.SYSTEM_ERROR) from ve
     except Exception as e:
         if isinstance(e, ToukaException) and e.code in (
             ErrorCode.PROMPT_STOPPED, ErrorCode.AUTH_PERMISSION_DENIED,

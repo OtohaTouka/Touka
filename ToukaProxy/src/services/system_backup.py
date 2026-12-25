@@ -172,7 +172,7 @@ def create_backup(*, auto: bool = False) -> dict[str, str | None]:
     script_path = backup_script()
     if not script_path.exists():
         logger.error("Backup script missing at %s", script_path)
-        raise ToukaException(ErrorCode.SYSTEM_BACKUP_FAILED, error_output="Backup script missing")
+        raise ToukaException(ErrorCode.SYSTEM_BACKUP_FAILED)
     cmd = [sys.executable, str(script_path), "backup", "--no-docker"]
     if auto:
         cmd += ["--prefix", AUTO_BACKUP_PREFIX]

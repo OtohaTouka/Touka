@@ -3,6 +3,7 @@
 - 狀態：✅ 已接受（維護者 2026-10-12 核准 3b 計畫；計畫第 3 版經審查裁定 1～7；維護者 2026-10-12 另核准期望翻轉）
 - 2026-12-23 [ADR-0372](0372-turn-limits-and-spend-cap.md) 修訂 D3：一次模型回應的整輪上限從 600 秒改成 1,800 秒；首事件、閒置與非串流不變。
 - 2026-12-23 [ADR-0373](0373-wait-when-busy-and-write-on.md) 修訂重試：網頁那一輪遇到忙線（429、串流的 503／529）最多重試 8 次、合計等 15 分鐘，廠商要求等多久用原值；額度用完與 `x-should-retry: false` 不重試；一般失敗不變。
+- 2026-12-25 修訂決策 1、9：設了 OpenAI 中轉站（`OPENAI_BASE_URL` 不是官方網址）時不走 Responses，見文末。
 - 日期：2026-10-12（3b-U6 定稿 2026-10-13）
 - 決策者：維護者
 - 影響範圍：`handlers/react_core.py`（重試、finish_reason、拒答提示、沒跑完那一輪的記帳）、`handlers/adapters/`（`claude_adapter`、`openai_adapter`、`gemini_adapter`、新 `responses_adapter`、新 `stream_timeout`、新 `sse_stream`、新 `retry`、`usage`、`base`）、`handlers/openai_handler.py`、`adapters/openai_to_gemini.py`、`services/dispatchers/{route_family,factory,utils}.py`、`services/completion.py`、`services/models/model_rules.py`、`config.py`（`OPENAI_RESPONSES_BASE_URL`、`OPENAI_SDK_ENV_OVERRIDES`）、`core/logging_config.py`、`main.py`、`tests/smoke/manual/live_chat_probe.py`、`ToukaProxy/pyproject.toml`／`uv.lock`（openai `~=3.24.0`）、對應測試與文件；golden 只刻意改 6 份
@@ -21,7 +22,7 @@
    - Claude：anthropic 1.11 `messages.stream()`（C1：最終 Message 和 `create()` 完全相等）。
    - 相容廠商 Chat：自寫 SSE。Q3 不過：b2 `stream()` 累加器遇到工具 index 缺號會 IndexError；e3 沒金鑰的連線，空字串被拒、傳 None 改讀環境變數 `OPENAI_API_KEY`、給假值則多送 Authorization。
    - Gemini：自寫，依據只有 Q5。**Q5 部分不過（h）**：實驗腳本 `q5_genai_stream.py`（未入版控）在 part、candidate、頂層各塞一個 SDK 不認得的欄位，google-genai 2.28.0 串流解析後，part 層與頂層那兩個被靜默丟掉、沒有任何例外（實驗輸出的 `[NOTE] Q5 h`；candidate 層沒印出，不推論）。adapter 把 part 原樣回送給下一輪，走 SDK 就還原不成 REST 形狀，Google 日後新增的必回送欄位會在升版前被吃掉。Q2、Q6 照注入 client 就滿足，不拿來當理由。
-   - OpenAI Responses：openai SDK（Q1、Q4、Q6～Q8 過），**只給「非自訂連線、provider＝官方 OpenAI、規則表 `uses_responses_api`」的路由**：`resolve_model_route` 回 `responses` 種類，factory（`handle_responses_request`）與 `complete_once` 共用，不只看模型名。自訂連線一律留在 Chat 自寫路徑。相容廠商要走 Responses，得先解決 Q3-e3。
+   - OpenAI Responses：openai SDK（Q1、Q4、Q6～Q8 過），**只給「非自訂連線、provider＝官方 OpenAI、規則表 `uses_responses_api`」的路由**：`resolve_model_route` 回 `responses` 種類，factory（`handle_responses_request`）與 `complete_once` 共用，不只看模型名。自訂連線一律留在 Chat 自寫路徑。相容廠商要走 Responses，得先解決 Q3-e3。（2026-12-25 修訂：另外要求 `OPENAI_BASE_URL` 是官方網址，見文末。）
    - `complete_once` 遇到 Responses 路由改走非串流 `responses.create`：不重試、不套閒置逾時，停止原因、用量（扣 `cached_tokens`）、`store=false` 沿用 adapter；契約另在 `test_complete_once_nonstream_contract.py`。
 2. **用量（裁定 5、6）**
    - 自訂連線維持非串流（路由層 `ModelRoute.custom`→context `custom_connection`，不看模型名），回應裡就有用量，1b 記帳照舊。
@@ -92,3 +93,30 @@
 ## 回復
 
 不要整個 revert 合併（之後的 ADR 會讓 Guard #28 變紅）。依相依倒序逐單位 revert：U5b → U5a-2（連同 6 份 golden）→ U5a-1 → U4b-2 → U4b-1 → U4a-2 → U4a-1 → 依賴 commit（pyproject 與 uv.lock 一起）→ U3 → U2 → U1。只想退回非串流：改規則表的 `stream` 開關並重建映像（D1 保留了非串流路徑）；只想停用 Responses：`resolve_model_route` 不回 `responses`，就回到 Chat。撤回時本 ADR 改「⛔ 已撤回」（或註明撤回哪一項），ADR-0242／0247／0156 的反向註記一併還原，CHANGELOG 加一列。
+
+## 2026-12-25 修訂：設了中轉站時不走 Responses（大審查第 4 批）
+
+**原因**：`OPENAI_BASE_URL` 設成中轉站時，一般對話送中轉站，但走 Responses 的模型、模型清單、存檔時的金鑰測試與
+健康檢查仍送到官方網址。中轉站的金鑰因此送到了別的地方，而且一定失敗。
+
+**決定**
+
+1. 決策 1 走 Responses 的條件多一條：`OPENAI_BASE_URL` 是官方網址。判斷只寫在 `registry.is_official_openai`；
+   大小寫、結尾斜線、預設埠、有沒有寫出 `/v1` 或 `/v1/chat/completions` 不算不同，`http`、別的路徑、看不懂的都
+   不是官方。下架提醒（[ADR-0310](0310-model-retirement-notice.md)）用同一個判斷。
+2. 不是官方時，規則表標 `uses_responses_api` 的模型（`gpt-6-astra`、`gpt-6.1-sol`）和其他 OpenAI 模型一樣走 Chat
+   Completions，主聊天與 `complete_once`（審查員、摘要）都是。
+3. 模型清單（`registry.models_list_url`）、存檔時的金鑰測試與健康檢查，都問設定的那個網址。很多中轉站沒有模型
+   清單：只有它拒絕這把金鑰（401、403）才說金鑰無效，其他查不到的回 `unverified`。官方網址的行為不變。
+4. 決策 9 的目的地仍是固定的 `OPENAI_RESPONSES_BASE_URL`；`OPENAI_BASE_URL` 只用來判斷是不是官方。
+
+**後果與限制**
+
+- 這兩個型號經中轉站走 Chat 時，帶工具能不能用沒有驗證過（要會計量的實測，未做）。審查員設成它們、又用中轉站
+  的人，更新前先換型號：審查失敗會轉成要人核准的卡。
+- 健康檢查會向中轉站送一次很小的請求，可能計費。
+- 模型清單的名稱過濾沒有放寬：中轉站上名稱不像 OpenAI 的模型不會列出來。
+- 中轉站的網址不做「能不能連內網」的檢查：很多人的中轉站就在自己電腦上。
+
+**測試**：`tests/unit/test_openai_relay_destination_security.py`、`tests/unit/test_model_route_resolution.py`、
+`tests/unit/test_model_lifecycle.py`。

@@ -561,10 +561,11 @@ async def test_openai_with_a_changed_base_url_is_skipped(
     assert [request.url.host for request in upstream.requests] == ["api.anthropic.com"]
 
 
-async def test_trailing_slash_on_the_official_url_is_still_official(
-    service: ModelLifecycleService, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("url", ["https://api.openai.com/v1/", "https://api.openai.com"])
+async def test_the_official_url_written_differently_is_still_official(
+    service: ModelLifecycleService, monkeypatch: pytest.MonkeyPatch, url: str
 ) -> None:
-    monkeypatch.setattr("src.config.OPENAI_BASE_URL", "https://api.openai.com/v1/", raising=False)
+    monkeypatch.setattr("src.config.OPENAI_BASE_URL", url, raising=False)
     upstream = FakeUpstream([_ANTHROPIC_OK, _OPENAI_OK]).install(monkeypatch)
     await _check(service)
     assert len(upstream.requests) == 2
