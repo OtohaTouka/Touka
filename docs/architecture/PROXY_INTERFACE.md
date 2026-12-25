@@ -400,7 +400,7 @@
 - 部署判定會凍結明確引用的 `managed/<skill>`；command、載入程式的 env（如 `PYTHONPATH`／`NODE_PATH`）或選項（如 `uv run --directory`）指向 managed 根或其上層時，全部技能都凍結。只有普通參數或資料哨兵解析到 data 根時不因此凍結全部技能，安裝 Filesystem 不會阻擋未部署技能。設定無法讀取或結構錯誤仍全部拒絕演化。
 - 部署凍結與啟動分類共用 Proxy cwd、自建與第三方的 state home 作為解析基準，涵蓋尚不存在、沒有分隔符但帶副檔名的檔名；計算位置不建立目錄。
 - 同一技能的演化與部署不排隊；忙碌回 `validation_error`／`skill_busy`。部署名稱被占用或審批期間程式、依賴有變更時拒絕；只有 `server.py`、`requirements.txt` 兩檔各以原始位元組 SHA-256 核對，最後核對與寫入在同一 worker 完成。`requirements.txt` 不在、任一檔讀不到，或和 `evolution_implement_and_verify` 這次送來的不同時，不送審，回 `skill_changed`；沒有 `server.py` 時更早就回純文字的 `Error: No implementation found …`。
-- 核准之後才重建（ADR-0275 的 2026-12-25 修訂）：刪掉整個 `managed/<skill>`，只用核准的 `server.py` 與 `requirements.txt` 建 venv、裝套件（`spec.json` 只寫回 `id` 與視窗上的 `name`），可能要幾分鐘；期間工具仍在執行，確認視窗的呼叫已經回了成功。重建失敗、按了停止、超過 1 小時沒操作或主人換過，都不寫設定；失敗回 `Error: '<skill>' was approved, but nothing was deployed: <哪一步> failed …`；核准之後才被拒絕的（名稱被占用、`skill_busy`、`skill_changed`、隔離沒了），`message` 也註明核准了但沒有部署。限制見 `SECURITY.md`。
+- 核准之後才重建（ADR-0275 的 2026-12-25 修訂）：刪掉整個 `managed/<skill>`，只用核准的 `server.py` 與 `requirements.txt` 建 venv、裝套件（`spec.json` 只寫回 `id` 與視窗上的 `name`），可能要幾分鐘；期間工具仍在執行，確認視窗的呼叫已經回了成功。重建失敗、按了停止、超過 1 小時沒操作或主人不再全是管理員，都不寫設定；失敗回 `Error: '<skill>' was approved, but nothing was deployed: <哪一步> failed …`；核准之後才被拒絕的（名稱被占用、`skill_busy`、`skill_changed`、隔離沒了），`message` 也註明核准了但沒有部署。限制見 `SECURITY.md`。
 - 驗證必須真的啟動支援 modern MCP 的伺服器並收到非錯誤工具回應；輸出字串不決定成敗。部署存檔與啟動結果分開回報；未啟動時提示查看 MCP 隔離狀態。
 - 熱掛載先同步 registry 與安裝版本，再判定及連線；只有目前版本的連線仍存活才回報 `started`。技能安裝與演化部署都檢查 `add_server` 的結果；沒有 manager、握手中止、等待隔離或被重載取代時回報 `saved; not started`，設定仍已儲存。這是回報當下的結果：並行重載可能稍後連上，請以 MCP 清單狀態為準；隔離連線失聯後可沿目前版本重新連線。
 - principal-scoped 的遠端伺服器在 `add_server` 沒有 request context 時回 `False`，表示設定已登記但連線延後，並非安裝失敗；取得對應 principal 的 request context 才能建立連線。

@@ -53,7 +53,7 @@ test("部署自己寫的工具：視窗列出套件或說沒有，拒絕不登�
     await approveCard(page, "evolution_implement_and_verify");
     const dialog = page.getByRole("dialog");
     await expect(packages(dialog)).toHaveText("沒有要安裝的套件。", { timeout: BUILD_TIMEOUT_MS });
-    await expect(packages(dialog)).toBeInViewport(); // 核准按鈕一直看得到，清單也要不捲動就看得到
+    await expect(packages(dialog)).toBeInViewport({ ratio: 1 }); // 核准按鈕一直看得到，清單也要不捲動就看得到
     await shot(page, info, "no-packages", packages(dialog));
     const request = (await terminalHistory(token)).findLast(
       (event) => event.type === "skill_creation_approval_request" && event.skill_id === EVOLVED_SKILL,

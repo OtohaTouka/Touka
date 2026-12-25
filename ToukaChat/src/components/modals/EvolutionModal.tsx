@@ -82,7 +82,7 @@ export default function McpInstallModal({ installRequest, onClose }: McpInstallM
                         </p>
                     </div>
 
-                    {/* 演化部署要裝的套件：整份照原樣列出，沒有也說清楚；放在程式前面，不捲動就看得到（ADR-0275） */}
+                    {/* 演化部署要裝的套件：整份照原樣列出，沒有也說清楚；放在程式前面，一般螢幕一打開就看得到（ADR-0275） */}
                     {installRequest.dependencies !== undefined && (
                         <div className="space-y-4">
                             <h4 className="text-sm font-bold text-foreground">{t('modals.evolution_modal.deps_heading')}</h4>
