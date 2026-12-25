@@ -222,6 +222,7 @@ async def test_evolution_redeploy_keeps_the_record_self_built(
     assert McpIsolationStore(tmp_path).record_for("calc", entry).effective_origin == "hub"
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 async def test_skill_install_refuses_when_the_records_are_unreadable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -232,7 +233,8 @@ async def test_skill_install_refuses_when_the_records_are_unreadable(
 
     result = await install()
 
-    assert "error" in result.lower()
+    # 開頭要對：在更前面就被別的理由擋下，也會有 error 這個字
+    assert result.startswith("Error during installation")
     assert (tmp_path / "server_config.json").read_bytes() == before
 
 
