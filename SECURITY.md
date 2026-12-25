@@ -97,7 +97,7 @@ Touka 的權限是以「使用者都互相信任」來設計的：擁有靈魂�
 
 ### SNS 機器人誰都能私訊（ADR-0327）
 
-知道機器人帳號的人都能私訊它，機器人沒有「誰能和它聊」的名單。外人叫得到的靈魂只限機器人綁的靈魂，以及它唯一的人類擁有者的其他靈魂（ADR-0276、ADR-0327）；這些靈魂的家原文、前情與舊家尾端照舊會進回給外人的請求（維護者 2026-11-07、2026-11-08 的決定）。機器人綁哪個靈魂、群聊別名只有管理員能改（ADR-0377）。
+知道機器人帳號的人都能私訊它，機器人沒有「誰能和它聊」的名單。外人叫得到的靈魂只限機器人綁的靈魂，以及它唯一的人類擁有者的其他靈魂（ADR-0276、ADR-0327）；這些靈魂的家原文、前情與舊家尾端照舊會進回給外人的請求（維護者 2026-11-07、2026-11-08 的決定）。機器人綁哪個靈魂、群聊別名只有管理員能改（ADR-0377）。也沒有「一個人能聊幾次、花多少」的上限：2026-12-25 起同一段對話一次只回一則、每台機器人同時最多回四則、對一則訊息每個靈魂只回一次；這些只限同時跑幾則，一天下來的總量不限，所以機器人的帳號只給信任的人。
 
 ### MCP 隔離的邊界與已知限制（C2-3）
 
@@ -321,6 +321,15 @@ Guard #23 以 HIGH／CRITICAL 為阻擋門檻；moderate／low 隨上游相容�
 ## Known Resolved Vulnerabilities
 
 以下是歷次內部審計與修補的紀錄。C1–N12、P1–P34、DA1–DA28、SP1–SP8 這類編號是當時審計批次裡的項目代號；設計與取捨寫在各項附的 ADR。開源之前的修補發生在私人 repo，文中的 PR 編號與 commit 在這個 repo 找不到。
+
+### 靈魂會用別的靈魂的機器人發訊息；機器人可能一直回、停不下來（2026-12-25，大審查第 6 批，ADR-0327、0276、0326 修訂）
+
+| 弱點 | 嚴重度 | 修正與驗證 |
+|---|---|---|
+| 靈魂主動發訊息到 Discord、Telegram 時，可能用別的靈魂（包括別人的）的機器人送出，對方會以為是那個靈魂說的 | 🟠 High（多人部署） | 只用自己的機器人，沒有就不送並請使用者加一台；送到一半機器人停用或改給別的靈魂時，剩下的不送；沒有靈魂身分一律不送（`bot_service.send_external_message`、`agent_spellings.is_same_agent`）。`tests/unit/test_sns_own_bot_security.py` |
+| 外部平台上的機器人之間、或外人的訊息，能讓靈魂一直回下去或一次回很多則，花費停不下來，別人也等不到回覆 | 🟠 High（有接機器人的部署） | 機器人不回別的機器人，也不回 Discord 的自動貼文與 Telegram 自動轉進討論群的頻道貼文；每台機器人對一則訊息，每個靈魂最多回一次（照群聊白名單裡寫的名稱算；同一個頻道有好幾台時各算各的）；同一段對話一次只回一則，同一個人在同一段對話連續送來的先自己排，別人最多等他一則，他自己等太久的不接；每台機器人同時最多回四則，滿了就排隊（Discord、Telegram 都一樣）。`tests/unit/test_sns_bot_loops_security.py`、`tests/unit/test_sns_address_rules.py`、`tests/unit/test_sns_turns.py` |
+
+外人叫得到的靈魂沒有變多：訊息裡寫到別人的靈魂時，改由機器人自己的靈魂回答，不再整則拒絕（`test_sns_session_scope_security.py`、`test_sns_reach_security.py`）。殘餘：外人聊天的總量仍沒有上限，四則都在回的時候其他人要等（見上方[SNS 機器人誰都能私訊](#sns-機器人誰都能私訊adr-0327)）；沒有連過真的 Discord、Telegram。其他限制見 [ADR-0327](docs/architecture/adr/0327-sns-reach-only-the-bot-owners-souls.md) 文末。
 
 ### 登入次數擋不住一直猜；重打密碼沒有上限；刪掉的帳號還能聊天（2026-12-25，大審查第 5 批，ADR-0380）
 
@@ -1045,7 +1054,7 @@ dep1 順帶修好一個既有錯誤：被隔離的 MCP 工具（標頭政策）�
 | **H6** | `ToukaProxy/src/services/auth_service.py` | Refresh Token 無輪換 | 🟠 High | `refresh_access_token()` 改為同時簽發新 refresh token；`/auth/refresh` 端點設置新 cookie |
 | **M1** | `ToukaProxy/src/routers/terminal.py` | CSRF 無防護 | 🟡 Medium | 新增 `csrf_guard.py` `verify_origin()`；approve/reject 端點驗證 `Origin` 標頭，跨域回 403 |
 | **M2** | `ToukaProxy/src/routers/terminal.py` | 審核佇列無上限 | 🟡 Medium | 新增 `MAX_PENDING_APPROVALS = 50`；`request_approval()` 在佇列滿時立即返回，防 OOM |
-| **M3** | `ToukaProxy/src/services/sns_gateway.py` | ReDoS 風險 | 🟡 Medium | `_ALIAS_PATTERN` 量詞 `+` → `{1,50}`；新增 `_guard_content_length()`（10K 字元上限） |
+| **M3** | `ToukaProxy/src/services/sns_gateway.py` | ReDoS 風險 | 🟡 Medium | 別名比對的量詞 `+` → `{1,50}`（2026-12-25 起是 `utils/sns_address.py` 的 `MENTION`）；新增 `_guard_content_length()`（10K 字元上限） |
 | **M4** | `ToukaProxy/src/routers/mcp.py` | MCP Config 反序列化未驗證 | 🟡 Medium | `MCPServerItem.command` 加入 `@field_validator` 拒絕 shell metachar；GET 端點透過 Pydantic 驗證 |
 | **M5** | `ToukaChat/src/lib/connections.ts` | 前端 Header 注入 | 🟡 Medium | 新增 `sanitizeHeaderValue()` 函式；剝除 `\r \n \x00` 後才設定 `X-Touka-Soul-ID` |
 | **M6** | `ToukaHeartbeat/storage_service.py` | Heartbeat Token 明文儲存 | 🟡 Medium | `StorageService._initial_config()` 首次啟動時生成隨機 token 並持久化；重啟後復用 |
