@@ -37,6 +37,7 @@ def test_live_api_policy_is_the_machine_readable_ssot() -> None:
     assert set(operations) == {
         "creation_model_judge",
         "manual_live_chat_probe",
+        "manual_local_reviewer_probe",
         "manual_memory_eval_probe",
         "manual_project_rules_probe",
         "manual_thinking_latency_probe",
@@ -412,6 +413,26 @@ def test_manual_project_rules_probe_is_gated_sandboxed_and_bounded() -> None:
     assert "manual/project_rules_probe.py" not in {s.path for s in manifest.AUTOMATED_SANDBOXED}
     assert (manual["manual/project_rules_probe.py"].execution_class,
             manual["manual/project_rules_probe.py"].metered_api) == ("MANUAL_LIVE", True)
+
+
+def test_manual_local_reviewer_probe_is_gated_sandboxed_and_bounded() -> None:
+    """ADR-0353 PR 7：人工閘先於 dotenv、沙盒先於產品 import；24 個請求、只寫暫存沙盒。"""
+    path = ROOT / "tests" / "smoke" / "manual" / "local_reviewer_probe.py"
+    source = path.read_text(encoding="utf-8")
+
+    assert APPROVAL_FLAG in source
+    assert source.index("preflight_live_api_cli(") < source.index("from dotenv import load_dotenv")
+    assert source.index("enable_smoke_sandbox(") < source.index("load_dotenv(env_file_of")
+    assert source.index("load_dotenv(env_file_of") < source.index("from src.models")
+    assert "MAX_PROVIDER_REQUESTS = 24" in source
+    assert "bounded.bound_limits(" in source  # 上限、不重試、不換型號和規則檢查 probe 同一份
+    assert 'OPERATION_ID = "manual_local_reviewer_probe"' in source
+    assert 'write_scope="temporary sandbox only"' in source
+    manifest = importlib.import_module("tests.smoke.manifest")
+    manual = {spec.path: spec for spec in manifest.MANUAL_LIVE_SPECS}
+    probe = manual["manual/local_reviewer_probe.py"]
+    assert (probe.execution_class, probe.metered_api) == ("MANUAL_LIVE", True)
+    assert probe.path not in {spec.path for spec in manifest.AUTOMATED_SANDBOXED}
 
 
 def test_memory_eval_probe_is_never_auto_discovered() -> None:

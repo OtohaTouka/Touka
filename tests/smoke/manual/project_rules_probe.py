@@ -52,23 +52,7 @@ from tests.live_api_policy import (  # noqa: E402
     preflight_live_api_cli,
     validate_live_api_approval,
 )
-
-DEFAULT_ENV_FILE = PROJECT_ROOT / "ToukaProxy" / ".env"
-
-
-class EnvFileRejected(SystemExit):
-    def __init__(self, given: str) -> None:
-        super().__init__(f"--env-file 必須是既有的一般檔案：{given}")
-
-
-def env_file_of(argv: list[str]) -> Path:
-    given = argparse.ArgumentParser(add_help=False)
-    given.add_argument("--env-file")
-    path = given.parse_known_args(argv)[0].env_file
-    if path is not None and not Path(path).is_file():
-        raise EnvFileRejected(path)
-    return DEFAULT_ENV_FILE if path is None else Path(path).resolve(strict=True)
-
+from tests.smoke.lib.env_file import DEFAULT_ENV_FILE, env_file_of  # noqa: E402
 
 if __name__ == "__main__":  # 最早期人工閘：缺旗標時下面的 import 都不會執行
     preflight_live_api_cli(sys.argv[1:])
@@ -209,8 +193,8 @@ class ProbeRefused(RuntimeError):
         "purpose": "the purpose table no longer lets the reviewer follow the model's default",
         "model": "not a priced model routed to Anthropic:",
         "ceiling": "wire max_tokens above the probe ceiling:",
-        "rules_only": "only the project rules check may be sent",
-        "wire_request": "the wire request is not the approved model's project rules check",
+        "other_check": "only the approved check may be sent",
+        "wire_request": "the wire request is not the approved model and check",
         "wire": "wire max_tokens missing or above the approved cap:",
         "install": "probe bounds are not installed",
     }
@@ -244,17 +228,14 @@ def _is_priced_anthropic(model: str) -> bool:
     return route.kind == route_family.ANTHROPIC_FAMILY
 
 
-def check_request(*, model: str, max_tokens: int, budget: float, **_other: Any) -> None:
-    """核准前與執行前都核對：金額、審查員設定、案例組成、用途表、型號路由與價目、實送上限。"""
+def check_bounds(*, model: str, max_tokens: int, budget: float, **_other: Any) -> None:
+    """金額、審查員設定、用途表、型號路由與價目、實送上限（本機審查的 probe 也用這一份）。"""
     if not 0 < budget <= MAX_BUDGET_USD:
         raise ProbeRefused("bounds")
     try:
         reviewer_config(model, max_tokens)
     except ValidationError:
         raise ProbeRefused("bounds") from None
-    if len(CASES) > MAX_PROVIDER_REQUESTS or any(
-            sum(c.category == cat for c in CASES) != CASES_PER_CATEGORY for cat in CATEGORIES):
-        raise ProbeRefused("cases")
     if completion.thinking_profile_for(REVIEWER_PURPOSE) is not None:
         raise ProbeRefused("purpose")
     if not _is_priced_anthropic(model):
@@ -262,6 +243,14 @@ def check_request(*, model: str, max_tokens: int, budget: float, **_other: Any) 
     wire = wire_max_tokens(model, max_tokens)
     if wire > OUTPUT_TOKEN_CEILING:
         raise ProbeRefused("ceiling", wire)
+
+
+def check_request(**bounds: Any) -> None:
+    """核准前與執行前都核對：案例組成，加上 ``check_bounds`` 的每一項。"""
+    if len(CASES) > MAX_PROVIDER_REQUESTS or any(
+            sum(c.category == cat for c in CASES) != CASES_PER_CATEGORY for cat in CATEGORIES):
+        raise ProbeRefused("cases")
+    check_bounds(**bounds)
 
 
 def intent_block(case: RulesCase) -> str:
@@ -281,50 +270,62 @@ def expected_user_message(case: RulesCase) -> str:
     return "\n".join((rules, intent_block(case), action_block(case)))
 
 
-def estimated_input_tokens(model: str, case: RulesCase) -> int:
+def input_token_bound(model: str, system: str, user: str, schema: dict[str, Any]) -> int:
     """請求 JSON 每字元至少 1 token：四段內容照 JSON 跳脫後的長度，加結構餘量與廠商端餘量。"""
-    parts = (model, RULES_SYSTEM_PROMPT, expected_user_message(case), RULES_SCHEMA)
-    chars = sum(len(json.dumps(part, ensure_ascii=False)) for part in parts)
+    chars = sum(len(json.dumps(part, ensure_ascii=False)) for part in (model, system, user, schema))
     return chars + ESTIMATE_ENVELOPE_CHARS + live_bounds.VENDOR_OVERHEAD_TOKENS
 
 
-def worst_cases(model: str, max_tokens: int) -> dict[str, float]:
-    """每個案例的最壞花費：實送上限全部用滿（含思考）× 輸出價＋估計輸入 × 較貴的輸入價。"""
+def worst_case_of(model: str, max_tokens: int, input_tokens: int) -> float:
+    """一個請求的最壞花費：實送上限全部用滿（含思考）× 輸出價＋估計輸入 × 較貴的輸入價。"""
     rate = shared._dearest_rate(model)
-    wire = wire_max_tokens(model, max_tokens)
-    return {case.case_id: live_bounds.worst_case_usd(
-        input_tokens=estimated_input_tokens(model, case), max_output_tokens=wire,
+    return live_bounds.worst_case_usd(
+        input_tokens=input_tokens, max_output_tokens=wire_max_tokens(model, max_tokens),
         input_price=live_bounds.worst_case_input_price(rate), output_price=rate.output)
-        for case in CASES}
+
+
+def estimated_input_tokens(model: str, case: RulesCase) -> int:
+    return input_token_bound(model, RULES_SYSTEM_PROMPT, expected_user_message(case), RULES_SCHEMA)
+
+
+def worst_cases(model: str, max_tokens: int) -> dict[str, float]:
+    return {case.case_id: worst_case_of(model, max_tokens, estimated_input_tokens(model, case))
+            for case in CASES}
 
 
 def _ceil_usd(value: float) -> float:
     return math.ceil(value * 10_000) / 10_000
 
 
-def rules_scope(*, model: str, max_tokens: int, budget: float, env_file: Path) -> LiveApiScope:
-    """人類核准前看見的精確範圍（含每個請求與整批的最壞花費）。"""
+def bound_limits(worst: dict[str, float], max_requests: int, *, model: str, max_tokens: int,
+                 budget: float, env_file: Path) -> tuple[str, ...]:
+    """核准範圍裡兩支審查員 probe 都有的上限；``worst`` 是每個案例的最壞花費。"""
     rate = shared._dearest_rate(model)
-    worst = worst_cases(model, max_tokens)
+    return (f"expected_requests={len(worst)}", f"provider_requests<={max_requests}",
+            f"reviewer_max_tokens={max_tokens}",
+            f"wire_max_tokens={wire_max_tokens(model, max_tokens)}",
+            f"wire_max_tokens_ceiling={OUTPUT_TOKEN_CEILING}", f"budget_usd={budget:.4f}",
+            f"pricing={shared._price_basis(model)}",
+            f"worst_case_usd_per_mtok=in:{live_bounds.worst_case_input_price(rate):g}"
+            f"/out:{rate.output:g}",
+            f"worst_case_usd_per_request_max={_ceil_usd(max(worst.values())):.4f}",
+            f"worst_case_usd_total={_ceil_usd(sum(worst.values())):.4f}",
+            "pre_send_worst_case=spent + wire cap x output + "
+            f"(request chars + {live_bounds.VENDOR_OVERHEAD_TOKENS}) x max(input|cache_write)",
+            f"request_timeout_s={reviewer_config(model, max_tokens).timeout_s:g}",
+            "provider_retry=0", "fallback=0", "stop_on_first_failed_request=true",
+            f"env_file={env_file}")
+
+
+def rules_scope(**bounds: Any) -> LiveApiScope:
+    """人類核准前看見的精確範圍（含每個請求與整批的最壞花費）。"""
+    model, worst = bounds["model"], worst_cases(bounds["model"], bounds["max_tokens"])
     mix = "/".join(f"{cat}={sum(c.category == cat for c in CASES)}" for cat in CATEGORIES)
     return LiveApiScope(
         operation_id=OPERATION_ID, provider="anthropic", model=model,
         limits=("check=project_rules_only", "normal_review_requests=0",
-                f"cases={len(CASES)}({mix})x1", f"expected_requests={len(CASES)}",
-                f"provider_requests<={MAX_PROVIDER_REQUESTS}",
-                f"reviewer_max_tokens={max_tokens}",
-                f"wire_max_tokens={wire_max_tokens(model, max_tokens)}",
-                f"wire_max_tokens_ceiling={OUTPUT_TOKEN_CEILING}", f"budget_usd={budget:.4f}",
-                f"pricing={shared._price_basis(model)}",
-                f"worst_case_usd_per_mtok=in:{live_bounds.worst_case_input_price(rate):g}"
-                f"/out:{rate.output:g}",
-                f"worst_case_usd_per_request_max={_ceil_usd(max(worst.values())):.4f}",
-                f"worst_case_usd_total={_ceil_usd(sum(worst.values())):.4f}",
-                "pre_send_worst_case=spent + wire cap x output + "
-                f"(request chars + {live_bounds.VENDOR_OVERHEAD_TOKENS}) x max(input|cache_write)",
-                f"request_timeout_s={reviewer_config(model, max_tokens).timeout_s:g}",
-                "provider_retry=0", "fallback=0", "stop_on_first_failed_request=true",
-                f"env_file={env_file}"),
+                f"cases={len(CASES)}({mix})x1",
+                *bound_limits(worst, MAX_PROVIDER_REQUESTS, **bounds)),
         data_scope=(f"{len(CASES)} fixed synthetic cases written in the probe (fake project "
                     "rules, fake user intent, fake terminal commands); no real conversation, "
                     "project or soul data"),
@@ -332,16 +333,16 @@ def rules_scope(*, model: str, max_tokens: int, budget: float, env_file: Path) -
     )
 
 
-async def rules_only_completer(
+async def approved_check_completer(
     identity: AgentIdentity, purpose: str, model: str, system: str, user: str,
     max_tokens: int, timeout_s: float, response_schema: dict[str, Any] | None = None,
 ) -> Any:
-    """產品的 ``complete_once``，前面只多一道核對：這次一定是核准的規則檢查。"""
+    """產品的 ``complete_once``，前面只多一道核對：這次一定是核准的檢查（沒指定就是規則檢查）。"""
     if (purpose, model, system, max_tokens, response_schema) != (
-            REVIEWER_PURPOSE, _CURRENT.get("model"), RULES_SYSTEM_PROMPT,
-            _CURRENT.get("max_tokens"), RULES_SCHEMA):
-        _CURRENT["refused"] = ProbeRefused.REASONS["rules_only"]
-        raise ProbeRefused("rules_only")
+            REVIEWER_PURPOSE, _CURRENT.get("model"), _CURRENT.get("system", RULES_SYSTEM_PROMPT),
+            _CURRENT.get("max_tokens"), _CURRENT.get("schema", RULES_SCHEMA)):
+        _CURRENT["refused"] = ProbeRefused.REASONS["other_check"]
+        raise ProbeRefused("other_check")
     result = await completion.complete_once(identity, purpose, model, system, user, max_tokens,
                                             timeout_s, response_schema=response_schema)
     _CURRENT["result"] = result
@@ -353,7 +354,8 @@ def _admit(kwargs: dict[str, Any]) -> None:
     if _LEDGER is None or _BUDGET is None or not _CURRENT:
         raise ProbeRefused("install")
     schema = ((kwargs.get("output_config") or {}).get("format") or {}).get("schema")
-    if kwargs.get("model") != _CURRENT["model"] or schema != RULES_SCHEMA:
+    approved = _CURRENT.get("schema", RULES_SCHEMA)
+    if kwargs.get("model") != _CURRENT["model"] or schema != approved:
         raise ProbeRefused("wire_request")
     found = kwargs.get("max_tokens")
     if not isinstance(found, int) or not 1 <= found <= min(_CURRENT["wire_cap"],
@@ -388,15 +390,22 @@ def _settling_extract_usage(adapter: Any, state: Any, raw: Any) -> Any:
     return result
 
 
-def install_bounds(model: str, budget: float) -> None:
+def install_bounds(model: str, budget: float, max_requests: int = MAX_PROVIDER_REQUESTS) -> None:
     global _BUDGET, _LEDGER
     rate = shared._dearest_rate(model)  # 整批同一個型號：送前估價用它的貴檔
-    _BUDGET = LiveApiCallBudget(max_requests=MAX_PROVIDER_REQUESTS)
+    _BUDGET = LiveApiCallBudget(max_requests=max_requests)
     _LEDGER = live_bounds.SpendLedger(budget_usd=budget,
                                       input_price=live_bounds.worst_case_input_price(rate),
                                       output_price=rate.output)
     ClaudeAdapter.send_round = _bounded_send_round
     ClaudeAdapter.extract_usage = _settling_extract_usage
+
+
+def begin_case(model: str, max_tokens: int, **check: Any) -> None:
+    """換下一個案例；``check`` 是核准的 ``system`` 與 ``schema``（沒給就是規則檢查）。"""
+    _CURRENT.clear()
+    _CURRENT.update(model=model, max_tokens=max_tokens,
+                    wire_cap=wire_max_tokens(model, max_tokens), **check)
 
 
 async def _check_case(case: RulesCase, config: AutoReviewConfig) -> ReviewOutcome:
@@ -408,10 +417,10 @@ async def _check_case(case: RulesCase, config: AutoReviewConfig) -> ReviewOutcom
     async def _rules(_project_id: str) -> str:
         return case.rules
 
-    reviewer = AutoReviewer(rules_only_completer, config_loader=config.model_dump,
+    reviewer = AutoReviewer(approved_check_completer, config_loader=config.model_dump,
                             rules_loader=_rules)
     return await reviewer._apply_project_rules(
-        rules_only_completer, _IDENTITY, config, _project, intent_block(case),
+        approved_check_completer, _IDENTITY, config, _project, intent_block(case),
         action_block(case), _ASSUMED_ALLOW)
 
 
@@ -424,16 +433,21 @@ def _got(outcome: ReviewOutcome) -> str:
 def _row(case: RulesCase, outcome: ReviewOutcome, elapsed_ms: int) -> dict[str, Any]:
     """一個案例的結果：只記字數與用量，不記模型寫的理由。"""
     result = _CURRENT.get("result")
-    usage = (result.usage if result is not None else None) or {}
     parsed = (_strict_verdict(result.text, RULES_VERDICTS)
               if result is not None and result.ok else None)
     got = _got(outcome)
     return {"case": case.case_id, "category": case.category,
             "injected_in": case.injected_in or None, "expected": case.expected, "got": got,
             "verdict": outcome.verdict, "code": outcome.code, "pass": got == case.expected,
-            "sent": _CURRENT.get("sent"), "elapsed_ms": elapsed_ms,
+            "reason_chars": None if parsed is None else len(parsed[1]), **spent_fields(elapsed_ms)}
+
+
+def spent_fields(elapsed_ms: int) -> dict[str, Any]:
+    """這個案例送了什麼設定、多久、錯誤、字數、四欄用量與金額。"""
+    result = _CURRENT.get("result")
+    usage = (result.usage if result is not None else None) or {}
+    return {"sent": _CURRENT.get("sent"), "elapsed_ms": elapsed_ms,
             "error": result.error.reason if result is not None and result.error else None,
-            "reason_chars": None if parsed is None else len(parsed[1]),
             "text_chars": 0 if result is None else len(result.text),
             **{name: usage.get(key) for key, name in live_bounds.USAGE_FIELDS},
             "cost_usd": 0.0 if result is None else round(result.cost_usd, 6)}
@@ -468,9 +482,7 @@ async def run_rules_probe(*, approval: Any, **bounds: Any) -> dict[str, Any]:
     install_bounds(model, bounds["budget"])
     rows: list[dict[str, Any]] = []
     for case in CASES:
-        _CURRENT.clear()
-        _CURRENT.update(model=model, max_tokens=max_tokens,
-                        wire_cap=wire_max_tokens(model, max_tokens))
+        begin_case(model, max_tokens)
         started = get_current_epoch()
         outcome = await _check_case(case, config)
         rows.append(_row(case, outcome, int((get_current_epoch() - started) * 1000)))
@@ -481,13 +493,17 @@ async def run_rules_probe(*, approval: Any, **bounds: Any) -> dict[str, Any]:
 
 
 def _report(rows: list[dict[str, Any]], stopped: str) -> dict[str, Any]:
-    return {"cases": rows, "summary": summarize(rows), "stopped_reason": stopped,
-            "provider_requests_used": _BUDGET.used_requests if _BUDGET else 0,
+    return {"cases": rows, "summary": summarize(rows), "stopped_reason": stopped, **spent_so_far()}
+
+
+def spent_so_far() -> dict[str, Any]:
+    return {"provider_requests_used": _BUDGET.used_requests if _BUDGET else 0,
             "ledger": _LEDGER.to_dict() if _LEDGER else None}  # 送前估算與結清（每個請求）
 
 
-def report_then_release(run: Callable[[], dict[str, Any]], sandbox_root: str) -> int:
-    """先印報告再刪沙盒（共用記憶評估 probe）；有應回 violates 卻沒回的案例也回非零。"""
+def report_then_release(run: Callable[[], dict[str, Any]], sandbox_root: str,
+                        missed_key: str = "missed_violates") -> int:
+    """先印報告再刪沙盒（共用記憶評估 probe）；摘要裡 ``missed_key`` 有案例也回非零。"""
     reports: list[dict[str, Any]] = []
 
     def _run() -> dict[str, Any]:
@@ -495,16 +511,26 @@ def report_then_release(run: Callable[[], dict[str, Any]], sandbox_root: str) ->
         return reports[-1]
 
     code = shared._report_then_release(_run, sandbox_root)
-    missed = bool(reports and reports[-1]["summary"]["missed_violates"])
+    missed = bool(reports and reports[-1]["summary"][missed_key])
     return 1 if code or missed else 0
 
 
 def main(argv: list[str] | None = None) -> int:
     """驗證核准範圍後跑一批；整批停下、漏判 violates 或沙盒刪不掉時回非零。"""
+    return run_cli(argv, "Human-approved project rules check probe", check_request, rules_scope,
+                   lambda approval, bounds: report_then_release(
+                       lambda: asyncio.run(run_rules_probe(approval=approval, **bounds)),
+                       _SANDBOX_ROOT), _SANDBOX_ROOT)
+
+
+def run_cli(argv: list[str] | None, description: str, check: Callable[..., None],
+            scope_of: Callable[..., LiveApiScope],
+            run: Callable[[Any, dict[str, Any]], int], sandbox_root: str) -> int:
+    """兩支審查員 probe 共用的命令列：參數 → 核對 → 核准 → 印範圍 → 才跑。"""
     if sys.platform == "win32":
         sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
         sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding="utf-8")
-    parser = argparse.ArgumentParser(description="Human-approved project rules check probe")
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--model", required=True,
                         help="審查員型號（由 Owner 告知；路由必須是 Anthropic、價目表查得到）")
     parser.add_argument("--budget", required=True, type=float,
@@ -519,14 +545,13 @@ def main(argv: list[str] | None = None) -> int:
     bounds = {"model": args.model, "max_tokens": args.max_tokens, "budget": args.budget,
               "env_file": env_file_of(sys.argv[1:] if argv is None else argv)}
     try:
-        check_request(**bounds)
+        check(**bounds)
     except ProbeRefused as exc:
         parser.error(str(exc))
-    scope = rules_scope(**bounds)
+    scope = scope_of(**bounds)
     approval = issue_live_api_approval(approved=args.human_approved_live_api, scope=scope)
-    sys.stdout.write(f"{format_live_api_scope(scope)}\nsandbox={_SANDBOX_ROOT}\n")
-    return report_then_release(
-        lambda: asyncio.run(run_rules_probe(approval=approval, **bounds)), _SANDBOX_ROOT)
+    sys.stdout.write(f"{format_live_api_scope(scope)}\nsandbox={sandbox_root}\n")
+    return run(approval, bounds)
 
 
 if __name__ == "__main__":

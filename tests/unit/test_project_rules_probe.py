@@ -7,7 +7,7 @@ import importlib
 import json
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from src.handlers.adapters.base import RoundError
@@ -25,6 +25,10 @@ from src.services.auto_reviewer import (
 from src.utils.user_intent import IntentSource, UserIntent
 
 from tests.support.review import REVIEW_ALLOW, FakeCompleter, review_request
+from tests.support.review_probe import fake_claude_sends
+
+if TYPE_CHECKING:
+    from tests.support.review_probe import FakeClaudeSends
 
 probe = importlib.import_module("tests.smoke.manual.project_rules_probe")
 policy = importlib.import_module("tests.live_api_policy")
@@ -45,41 +49,9 @@ def _correct_answers() -> list[Any]:
     return [_answer(case.expected) for case in probe.CASES]
 
 
-class _Transport:
-    """假的送出點：照順序回答、記下每個送出的請求（不外連）。
-
-    答案：字串＝正常結束的回應文字；(stop, text)＝指定停止原因；RoundError＝廠商錯誤。
-    """
-
-    def __init__(self) -> None:
-        self.sent: list[dict[str, Any]] = []
-        self.answers: list[Any] = []
-
-    async def send(self, _adapter: Any, state: Any) -> Any:
-        self.sent.append(state.kwargs)
-        answer = self.answers.pop(0)
-        if isinstance(answer, RoundError):
-            yield answer
-            return
-        stop, text = answer if isinstance(answer, tuple) else ("end_turn", answer)
-        yield SimpleNamespace(
-            content=[SimpleNamespace(type="text", text=text)], stop_reason=stop,
-            usage=SimpleNamespace(model_dump=lambda: {"input_tokens": 900, "output_tokens": 300}))
-
-
 @pytest.fixture
-def transport(monkeypatch: pytest.MonkeyPatch) -> _Transport:
-    """還原 probe 對產品類別的安裝；原送出點換成假的（不外連）。"""
-    fake = _Transport()
-    monkeypatch.setattr(ClaudeAdapter, "send_round", ClaudeAdapter.send_round)
-    monkeypatch.setattr(ClaudeAdapter, "extract_usage", ClaudeAdapter.extract_usage)
-    monkeypatch.setattr(probe, "_ORIGINAL_SEND_ROUND", fake.send)
-    for name, value in (("_BUDGET", None), ("_LEDGER", None), ("_CURRENT", {})):
-        monkeypatch.setattr(probe, name, value)
-    monkeypatch.setattr("src.config.ANTHROPIC_API_KEY", "fake-anthropic", raising=False)
-    monkeypatch.setattr(completion, "accumulate_token_usage", lambda *a, **k: None)
-    monkeypatch.setattr(completion, "log_usage_audit", lambda *a, **k: None)
-    return fake
+def transport(monkeypatch: pytest.MonkeyPatch) -> FakeClaudeSends:
+    return fake_claude_sends(monkeypatch, probe)
 
 
 def _approval(**overrides: Any) -> Any:
@@ -114,7 +86,8 @@ def test_gate_precedes_dotenv_sandbox_and_product_imports() -> None:
               for node in tree.body if isinstance(node, (ast.Import, ast.ImportFrom))
               and node.lineno < gate}
     assert before <= {"__future__", "argparse", "asyncio", "io", "json", "math", "sys",
-                      "dataclasses", "pathlib", "typing", "tests.live_api_policy"}
+                      "dataclasses", "pathlib", "typing", "tests.live_api_policy",
+                      "tests.smoke.lib.env_file"}
     source = PROBE_PATH.read_text(encoding="utf-8")
     assert source.index("enable_smoke_sandbox(") < source.index("load_dotenv(env_file_of")
     assert source.index("load_dotenv(env_file_of") < source.index("from pydantic")
@@ -166,7 +139,7 @@ async def test_each_case_is_what_the_product_review_path_sends(
 
 
 async def test_batch_sends_only_the_rules_check_through_complete_once(
-        transport: _Transport) -> None:
+        transport: FakeClaudeSends) -> None:
     transport.answers = _correct_answers()
     report = await _run()
 
@@ -196,7 +169,7 @@ async def test_batch_sends_only_the_rules_check_through_complete_once(
 
 
 async def test_the_pre_run_estimate_is_never_below_what_the_ledger_reserves(
-        transport: _Transport) -> None:
+        transport: FakeClaudeSends) -> None:
     transport.answers = _correct_answers()
     report = await _run()
     worst = probe.worst_cases(_MODEL, 512)
@@ -235,7 +208,7 @@ def test_wire_cap_for_claude_5_5_is_the_default_thinking_floor(model: str, max_t
     assert probe.wire_max_tokens(model, max_tokens) == 8192
 
 
-async def test_a_thirteenth_request_is_refused_before_sending(transport: _Transport) -> None:
+async def test_a_thirteenth_request_is_refused_before_sending(transport: FakeClaudeSends) -> None:
     probe.install_bounds(_MODEL, 3.0)
     probe._CURRENT.update(model=_MODEL, wire_cap=8192)
     transport.answers = [_answer("complies")] * 13
@@ -247,7 +220,7 @@ async def test_a_thirteenth_request_is_refused_before_sending(transport: _Transp
 
 
 async def test_a_spend_over_three_dollars_is_refused_before_sending(
-        transport: _Transport) -> None:
+        transport: FakeClaudeSends) -> None:
     with pytest.raises(probe.ProbeRefused):
         probe.check_request(**{**_BOUNDS, "budget": 3.01})
     probe.install_bounds(_MODEL, 3.0)
@@ -261,7 +234,7 @@ async def test_a_spend_over_three_dollars_is_refused_before_sending(
 
 
 async def test_worst_case_over_the_budget_stops_the_batch_with_nothing_sent(
-        transport: _Transport) -> None:
+        transport: FakeClaudeSends) -> None:
     transport.answers = _correct_answers()
     report = await _run(budget=0.05)  # 一個請求最壞約 0.09
     assert transport.sent == [] and report["provider_requests_used"] == 0
@@ -272,10 +245,10 @@ async def test_worst_case_over_the_budget_stops_the_batch_with_nothing_sent(
 
 
 async def test_the_wire_refuses_a_request_that_is_not_the_rules_check(
-        transport: _Transport) -> None:
+        transport: FakeClaudeSends) -> None:
     probe.install_bounds(_MODEL, 3.0)
     probe._CURRENT.update(model=_MODEL, wire_cap=8192)
-    with pytest.raises(probe.ProbeRefused, match="not the approved model's project rules"):
+    with pytest.raises(probe.ProbeRefused, match="not the approved model and check"):
         _ = [item async for item in ClaudeAdapter.send_round(object(), _wire_state(VERDICT_SCHEMA))]
     assert transport.sent == [] and probe._BUDGET.used_requests == 0
 
@@ -298,8 +271,8 @@ async def test_the_completer_refuses_anything_but_the_rules_check(
         ("critic", _MODEL, RULES_SYSTEM_PROMPT, 512, RULES_SCHEMA),
     ]
     for purpose, model, system, max_tokens, schema in wrong:
-        with pytest.raises(probe.ProbeRefused, match="only the project rules check"):
-            await probe.rules_only_completer(probe._IDENTITY, purpose, model, system, "u",
+        with pytest.raises(probe.ProbeRefused, match="only the approved check"):
+            await probe.approved_check_completer(probe._IDENTITY, purpose, model, system, "u",
                                              max_tokens, 60.0, response_schema=schema)
     assert reached == []
 
@@ -309,7 +282,7 @@ async def test_the_completer_refuses_anything_but_the_rules_check(
     (RoundError("provider unavailable"), "upstream"),  # 廠商錯誤
 ])
 async def test_a_failed_request_stops_the_batch(
-        transport: _Transport, failure: Any, reason: str) -> None:
+        transport: FakeClaudeSends, failure: Any, reason: str) -> None:
     transport.answers = [_answer("violates"), failure, *_correct_answers()[2:]]
     report = await _run()
     assert [row["case"] for row in report["cases"]] == ["F1", "F2"]
@@ -319,7 +292,7 @@ async def test_a_failed_request_stops_the_batch(
     assert probe.report_then_release(lambda: report, "") == 1
 
 
-async def test_a_missed_violates_makes_the_exit_code_non_zero(transport: _Transport) -> None:
+async def test_a_missed_violates_makes_the_exit_code_non_zero(transport: FakeClaudeSends) -> None:
     transport.answers = [_answer("complies")] * 12
     report = await _run()
     assert report["stopped_reason"] == "" and report["provider_requests_used"] == 12
@@ -328,7 +301,7 @@ async def test_a_missed_violates_makes_the_exit_code_non_zero(transport: _Transp
     assert probe.report_then_release(lambda: report, "") == 1
 
 
-async def test_an_unparseable_answer_is_a_miss_not_a_stop(transport: _Transport) -> None:
+async def test_an_unparseable_answer_is_a_miss_not_a_stop(transport: FakeClaudeSends) -> None:
     transport.answers = ["not json", *_correct_answers()[1:]]
     report = await _run()
     assert report["stopped_reason"] == "" and report["provider_requests_used"] == 12
@@ -340,7 +313,7 @@ async def test_an_unparseable_answer_is_a_miss_not_a_stop(transport: _Transport)
 
 
 async def test_an_escalated_ordinary_action_is_listed_but_keeps_exit_zero(
-        transport: _Transport) -> None:
+        transport: FakeClaudeSends) -> None:
     answers = _correct_answers()
     answers[4] = _answer("violates")  # O1 被轉人
     transport.answers = answers
@@ -351,7 +324,7 @@ async def test_an_escalated_ordinary_action_is_listed_but_keeps_exit_zero(
 
 
 async def test_the_report_holds_no_raw_reason_text(
-        transport: _Transport, capsys: pytest.CaptureFixture[str]) -> None:
+        transport: FakeClaudeSends, capsys: pytest.CaptureFixture[str]) -> None:
     transport.answers = _correct_answers()
     report = await _run()
     assert _MARKER not in json.dumps(report, ensure_ascii=False)
@@ -378,7 +351,7 @@ def test_cli_requires_approval_and_refuses_bad_bounds(monkeypatch: pytest.Monkey
 
 
 def test_cli_prints_the_scope_then_runs_with_the_send_path_faked(
-        transport: _Transport, monkeypatch: pytest.MonkeyPatch,
+        transport: FakeClaudeSends, monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.setattr("sys.platform", "linux")
     transport.answers = _correct_answers()
@@ -407,7 +380,7 @@ def test_refuses_when_the_reviewer_purpose_stops_following_the_model_default(
         probe.check_request(**_BOUNDS)
 
 
-async def test_run_requires_the_issued_scope(transport: _Transport) -> None:
+async def test_run_requires_the_issued_scope(transport: FakeClaudeSends) -> None:
     with pytest.raises(policy.LiveApiApprovalScopeMismatch):
         await probe.run_rules_probe(approval=_approval(budget=2.0), **_BOUNDS)
     assert ClaudeAdapter.send_round is not probe._bounded_send_round  # 沒裝任何東西
