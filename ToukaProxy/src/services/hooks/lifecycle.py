@@ -60,6 +60,7 @@ ConfigSection = Literal[
     "mcp",
     "models",
     "permissions",
+    "registration",
     "restore",
     "settings_import",
     "setup",

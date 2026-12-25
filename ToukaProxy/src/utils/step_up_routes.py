@@ -47,6 +47,7 @@ _FRESH = _levels(
     _F,
     # 帳號
     "admin.create_user", "admin.update_user", "admin.delete_user", "admin.reset_agent",
+    "admin.set_registration",
     "auth.change_password", "auth.clear_my_data", "auth.export_my_data",
     # 權限與規則
     "autonomy.update_autonomy_config", "permissions.update_permissions",

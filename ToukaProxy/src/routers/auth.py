@@ -50,6 +50,7 @@ from src.services.password_work import (  # noqa: TC001
     run_password_retry,
     run_password_work,
 )
+from src.services.registration import refuse_if_registration_closed
 from src.services.resource_manager import resource_manager
 from src.services.user_service import UserService
 from src.utils.client_source import client_source
@@ -180,16 +181,18 @@ async def register(
     user_data: UserCreate,
     auth_service: AuthService = Depends(get_auth_service),  # noqa: B008
 ) -> UserOut:
-    """註冊新使用者。"""
+    """註冊新使用者（管理員能關掉；ADR-0381）。關著時什麼都不看、不記次數，回答都一樣。"""
+    refuse_if_registration_closed()
     if not take(get_current_epoch(), (register_rate_limiter, _source(request))):
         raise ToukaException(ErrorCode.AUTH_RATE_LIMITED)
 
-    return await run_password_work(
-        auth_service.create_user,
-        email=user_data.email,
-        password=user_data.password,
-        role="normal",
-    )
+    def _create() -> User:
+        refuse_if_registration_closed()  # 排隊等算密碼的時候可能剛被關掉
+        return auth_service.create_user(
+            email=user_data.email, password=user_data.password, role="normal"
+        )
+
+    return await run_password_work(_create)
 
 
 @router.post("/login")
@@ -339,6 +342,13 @@ async def change_password(
     return {"status": "success", "message": "Password changed. Please log in again."}
 
 
+# users.json 每個請求都會讀：每個人能放進去的字數要有上限。只限「改自己」這一步，不寫在 User 上——
+# 已經存進去的超長內容仍要讀得進來，管理員也還能處理那個帳號。
+PROFILE_NAME_MAX_CHARS = 100
+PROFILE_URL_MAX_CHARS = 2_048
+PROFILE_BIO_MAX_CHARS = 2_000
+
+
 class UpdateProfileRequest(BaseModel):
     """Self-service profile-update payload.
 
@@ -349,9 +359,9 @@ class UpdateProfileRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    display_name: str | None = None
-    avatar_url: str | None = None
-    bio: str | None = None
+    display_name: str | None = Field(default=None, max_length=PROFILE_NAME_MAX_CHARS)
+    avatar_url: str | None = Field(default=None, max_length=PROFILE_URL_MAX_CHARS)
+    bio: str | None = Field(default=None, max_length=PROFILE_BIO_MAX_CHARS)
 
 
 @router.patch("/me", response_model=UserOut)

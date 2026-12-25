@@ -3996,7 +3996,7 @@ export interface paths {
         put?: never;
         /**
          * Register
-         * @description 註冊新使用者。
+         * @description 註冊新使用者（管理員能關掉；ADR-0381）。關著時什麼都不看、不記次數，回答都一樣。
          */
         post: operations["register_v1_auth_register_post"];
         delete?: never;
@@ -4247,7 +4247,7 @@ export interface paths {
         put?: never;
         /**
          * Register
-         * @description 註冊新使用者。
+         * @description 註冊新使用者（管理員能關掉；ADR-0381）。關著時什麼都不看、不記次數，回答都一樣。
          */
         post: operations["register_auth_register_post"];
         delete?: never;
@@ -4541,6 +4541,26 @@ export interface paths {
         patch: operations["update_user_v1_admin_users__user_id__patch"];
         trace?: never;
     };
+    "/v1/admin/registration": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Registration
+         * @description 開放或關閉自己註冊；只有人類管理員能改，馬上生效。現在的值在 ``GET /health``。
+         */
+        put: operations["set_registration_v1_admin_registration_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/agents/{target}/reset": {
         parameters: {
             query?: never;
@@ -4640,6 +4660,26 @@ export interface paths {
          * @description Update a user (Admin only); ADR-0352 帳號之間的規則同 ``create_user``。
          */
         patch: operations["update_user_admin_users__user_id__patch"];
+        trace?: never;
+    };
+    "/admin/registration": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Registration
+         * @description 開放或關閉自己註冊；只有人類管理員能改，馬上生效。現在的值在 ``GET /health``。
+         */
+        put: operations["set_registration_admin_registration_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/admin/agents/{target}/reset": {
@@ -11481,6 +11521,8 @@ export interface components {
         /**
          * HealthResponse
          * @description 基礎存活狀態、權限設定熱重載健康度與通用提示。
+         *
+         *     ``registration_open``：登入頁要不要給「註冊」（ADR-0381）；直接打註冊端點也看得出來。
          */
         HealthResponse: {
             /**
@@ -11496,6 +11538,8 @@ export interface components {
             permission_config_degraded_reason: string;
             /** System Notices */
             system_notices: components["schemas"]["SystemNotice"][];
+            /** Registration Open */
+            registration_open: boolean;
         };
         /**
          * HeartbeatAwakenRequest
@@ -14597,6 +14641,14 @@ export interface components {
             recovery_codes: string[];
         };
         /**
+         * RegistrationSetting
+         * @description 能不能自己註冊（ADR-0381）：管理員的端點和 ``config/registration.json`` 共用.
+         */
+        RegistrationSetting: {
+            /** Open */
+            open: boolean;
+        };
+        /**
          * RelaxationsConfig
          * @description 放寬類的開關（第二批 C 段，ADR-0370）：每一欄一個，全部同一條規則.
          *
@@ -15794,6 +15846,8 @@ export interface components {
             permission_config_degraded_reason: string;
             /** System Notices */
             system_notices: components["schemas"]["SystemNotice"][];
+            /** Registration Open */
+            registration_open: boolean;
             /** Cpu Usage */
             cpu_usage: number;
             /** Memory Usage */
@@ -23827,6 +23881,39 @@ export interface operations {
             };
         };
     };
+    set_registration_v1_admin_registration_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegistrationSetting"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegistrationSetting"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     reset_agent_v1_admin_agents__target__reset_post: {
         parameters: {
             query?: never;
@@ -24021,6 +24108,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UserOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_registration_admin_registration_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegistrationSetting"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegistrationSetting"];
                 };
             };
             /** @description Validation Error */

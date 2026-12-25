@@ -8,6 +8,7 @@ import { authService, AuthRequestError } from '../../src/lib/api/authService';
 import { errorMsg } from '../../src/lib/error_handler';
 
 const mockPush = vi.fn();
+vi.mock('@/lib/SystemStatusContext', () => ({ useSystemStatus: () => ({ status: {}, checkStatus: vi.fn() }) }));
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: mockPush }),
 }));

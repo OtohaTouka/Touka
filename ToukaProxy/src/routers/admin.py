@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, StrictBool
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.agent_reset import AgentResetResponse, LastResetStatus
 from src.models.identity import AgentIdentity
-from src.models.user import User, UserCreate, UserOut
+from src.models.user import RegistrationSetting, User, UserCreate, UserOut
 from src.routers.auth import get_auth_service, get_current_user
 from src.routers.system import restore_in_progress
 from src.services.agent_reset.last_result import last_reset
@@ -25,9 +25,12 @@ from src.services.authorization_gateway import (
     require_admin_human,
 )
 from src.services.away_permits import away_permits
+from src.services.hooks.lifecycle import notify_config_change
 from src.services.isolation.project_binding import clear_owned_projects
 from src.services.local_folder_settings import forget_shared
 from src.services.password_work import SignInCard, confirm_password
+from src.services.registration import save_registration
+from src.services.step_up_service import check_global_change
 from src.services.user_service import UserService
 from src.utils.csrf_guard import verify_origin
 
@@ -160,6 +163,22 @@ async def delete_user(
     except Exception:
         logger.exception("Failed to clear owned projects for deleted user %s", user_id)
     return {"message": "User deleted successfully"}
+
+
+@router.put("/registration", response_model=RegistrationSetting)
+async def set_registration(
+    setting: RegistrationSetting,
+    admin: Annotated[AgentIdentity, Depends(require_admin_human)],
+) -> RegistrationSetting:
+    """開放或關閉自己註冊；只有人類管理員能改，馬上生效。現在的值在 ``GET /health``。"""
+    check_global_change(AuthService().get_all_users(), admin.agent_id)
+    try:
+        save_registration(setting)
+    except OSError as e:
+        raise ToukaException(ErrorCode.CONFIG_SAVE_FAILED) from e
+    logger.warning("AUDIT: admin %s set self-registration open=%s", admin.agent_id, setting.open)
+    notify_config_change("registration")
+    return setting
 
 
 class AgentResetRequest(BaseModel):
