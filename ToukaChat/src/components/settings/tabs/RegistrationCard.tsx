@@ -22,7 +22,8 @@ export function RegistrationCard() {
         <Switch
           aria-label={t('settings.users_tab.registration_label')}
           checked={open}
-          disabled={isSaving}
+          aria-disabled={isSaving}
+          className="aria-disabled:opacity-50"
           onCheckedChange={next => void save(next)}
         />
       </CardContent>

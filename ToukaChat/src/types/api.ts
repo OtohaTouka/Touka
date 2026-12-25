@@ -3996,7 +3996,7 @@ export interface paths {
         put?: never;
         /**
          * Register
-         * @description 註冊新使用者（管理員能關掉；ADR-0381）。關著時什麼都不看、不記次數，回答都一樣。
+         * @description 註冊新使用者（管理員能關掉；ADR-0381）。關著時格式正確的都得到同一個回答，不記次數。
          */
         post: operations["register_v1_auth_register_post"];
         delete?: never;
@@ -4247,7 +4247,7 @@ export interface paths {
         put?: never;
         /**
          * Register
-         * @description 註冊新使用者（管理員能關掉；ADR-0381）。關著時什麼都不看、不記次數，回答都一樣。
+         * @description 註冊新使用者（管理員能關掉；ADR-0381）。關著時格式正確的都得到同一個回答，不記次數。
          */
         post: operations["register_auth_register_post"];
         delete?: never;

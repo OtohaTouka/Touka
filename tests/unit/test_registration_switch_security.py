@@ -50,12 +50,14 @@ def _shown() -> set[bool]:
     return {client.get(path).json()["registration_open"] for path in ("/health", "/system_health")}
 
 
-def _choose(
-    value: object, *, role: str = "admin", is_human: bool = True, who: str = "boss"
-) -> int:
+def _put(body: dict, *, role: str = "admin", is_human: bool = True, who: str = "boss"):
     person = AgentIdentity.for_role(who, role, is_human=is_human)
     app.dependency_overrides[get_verified_identity] = lambda: person
-    return TestClient(app).put("/v1/admin/registration", json={"open": value}).status_code
+    return TestClient(app).put("/v1/admin/registration", json=body)
+
+
+def _choose(value: object, **who) -> int:
+    return _put({"open": value}, **who).status_code
 
 
 @pytest.mark.parametrize(
@@ -230,12 +232,14 @@ def test_a_choice_that_cannot_be_saved_says_so_and_changes_nothing(monkeypatch) 
 
     assert _choose(value=False) == 200
     monkeypatch.setattr(config_utils.resource_manager, "write_json", _full)
-    assert _choose(value=True) == 500
+    reply = _put({"open": True})
+    assert (reply.status_code, reply.json()["detail"]["code"]) == (500, "CONFIG_SAVE_FAILED")
     assert _shown() == {False}
 
 
-def test_a_bad_value_is_refused(server) -> None:
-    assert _choose("yes") == 422
+@pytest.mark.parametrize("body", [{"open": "yes"}, {}, {"open": True, "cloud": False}])
+def test_only_the_one_value_is_accepted(server, body) -> None:
+    assert _put(body).status_code == 422
     assert not server.exists()
 
 

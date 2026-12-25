@@ -221,7 +221,7 @@ export function GeneralTab() {
                                     <label className="text-xs font-black uppercase text-muted-foreground px-1 tracking-widest">{t('settings.general_tab.display_name_label')}</label>
                                     <input
                                         type="text"
-                                        maxLength={100} value={profileData.display_name ?? ""}
+                                        value={profileData.display_name ?? ""}
                                         onChange={e => setProfileData({...profileData, display_name: e.target.value})}
                                         placeholder={t('settings.general_tab.display_name_placeholder')}
                                         className="w-full bg-background border-input rounded-xl border py-2.5 px-4 text-sm font-bold focus:ring-2 focus:ring-primary/50 outline-none transition-all"
@@ -231,7 +231,7 @@ export function GeneralTab() {
                                     <label className="text-xs font-black uppercase text-muted-foreground px-1 tracking-widest">{t('settings.general_tab.avatar_url_label')}</label>
                                     <input 
                                         type="text"
-                                        maxLength={2048} value={profileData.avatar_url ?? ""}
+                                        value={profileData.avatar_url ?? ""}
                                         onChange={e => setProfileData({...profileData, avatar_url: e.target.value})}
                                         placeholder="https://..."
                                         className="w-full bg-background border-input rounded-xl border py-2.5 px-4 text-sm font-bold focus:ring-2 focus:ring-primary/50 outline-none transition-all font-mono"
@@ -241,7 +241,7 @@ export function GeneralTab() {
                             <div className="space-y-1.5">
                                 <label className="text-xs font-black uppercase text-muted-foreground px-1 tracking-widest">{t('settings.general_tab.bio_label')}</label>
                                 <textarea
-                                    maxLength={2000} value={profileData.bio ?? ""}
+                                    value={profileData.bio ?? ""}
                                     onChange={e => setProfileData({...profileData, bio: e.target.value})}
                                     placeholder={t('settings.general_tab.bio_placeholder')}
                                     className="w-full bg-background border-input rounded-xl border py-2.5 px-4 text-sm font-medium focus:ring-2 focus:ring-primary/50 outline-none transition-all h-20 resize-none"

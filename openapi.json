@@ -9466,7 +9466,7 @@
           "auth"
         ],
         "summary": "Register",
-        "description": "註冊新使用者（管理員能關掉；ADR-0381）。關著時什麼都不看、不記次數，回答都一樣。",
+        "description": "註冊新使用者（管理員能關掉；ADR-0381）。關著時格式正確的都得到同一個回答，不記次數。",
         "operationId": "register_v1_auth_register_post",
         "requestBody": {
           "content": {
@@ -9935,7 +9935,7 @@
           "auth"
         ],
         "summary": "Register",
-        "description": "註冊新使用者（管理員能關掉；ADR-0381）。關著時什麼都不看、不記次數，回答都一樣。",
+        "description": "註冊新使用者（管理員能關掉；ADR-0381）。關著時格式正確的都得到同一個回答，不記次數。",
         "operationId": "register_auth_register_post",
         "requestBody": {
           "content": {

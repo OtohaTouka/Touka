@@ -911,7 +911,7 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 | `ToukaProxy/src/services/auth_service.py` 的 `require_unchanged` | 驗完密碼之後，帳號和登入是不是還和驗的時候一樣（被刪、停權、換了密碼、登出就 401）的唯一一份；`confirm_password` 與 `UserService.change_own_password` 共用。 |
 | `ToukaProxy/src/services/auth_service.py` 的 `refresh_token_place` | 續期次數的鍵：這張續期卡是哪一處登入。 |
 | `ToukaProxy/src/services/registration.py` 的 `registration_open`、`refuse_if_registration_closed`、`save_registration` | 能不能自己註冊帳號的唯一判斷與寫入（ADR-0381）。管理員的選擇在 `${TOUKA_CONFIG_DIR}/registration.json`（格式 `models/user.RegistrationSetting`），沒有檔才照 `CLOUD_MODE`；讀不懂回 `None`、當作關。**不要附 `.example`**：啟動補檔等於替人選過。不在設定匯出裡，備份會帶。 |
-| `ToukaProxy/src/routers/auth.py` 的 `PROFILE_NAME_MAX_CHARS`、`PROFILE_URL_MAX_CHARS`、`PROFILE_BIO_MAX_CHARS` | 自己改個人資料時每一欄的上限（ADR-0381），設定頁 `GeneralTab.tsx` 的 `maxLength` 與 `profile_too_long` 的數字跟著它。不要寫在 `User` 上：已經存了超長內容時，整份帳號檔會讀不進來。 |
+| `ToukaProxy/src/routers/auth.py` 的 `PROFILE_NAME_MAX_CHARS`、`PROFILE_URL_MAX_CHARS`、`PROFILE_BIO_MAX_CHARS` | 自己改個人資料時每一欄的上限（ADR-0381），設定頁 `profile_too_long` 的數字跟著它（輸入框不放 `maxLength`）。不要寫在 `User` 上：已經存了超長內容時，整份帳號檔會讀不進來。 |
 
 ### 3-K. 資訊安全守衛層：本人驗證（ADR-0352）
 

@@ -181,7 +181,7 @@ async def register(
     user_data: UserCreate,
     auth_service: AuthService = Depends(get_auth_service),  # noqa: B008
 ) -> UserOut:
-    """註冊新使用者（管理員能關掉；ADR-0381）。關著時什麼都不看、不記次數，回答都一樣。"""
+    """註冊新使用者（管理員能關掉；ADR-0381）。關著時格式正確的都得到同一個回答，不記次數。"""
     refuse_if_registration_closed()
     if not take(get_current_epoch(), (register_rate_limiter, _source(request))):
         raise ToukaException(ErrorCode.AUTH_RATE_LIMITED)

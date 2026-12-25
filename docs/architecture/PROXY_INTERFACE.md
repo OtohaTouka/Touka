@@ -895,7 +895,7 @@ edit_soul沿既有0-based/min50/protected delete，五個動作共用檔名與�
     - **憑證儲存**: Access Token 存於前端記憶體；Refresh Token 存於 `HttpOnly` Cookie。
     - **Cookie Secure 旗標 (H1/P15 fix)** ⭐：`SECURE_COOKIES` 預設值為 `True`（生產安全優先）；開發環境透過 `.env` 明確覆蓋 `SECURE_COOKIES=false`。
     - **登入次數 (H2，ADR-0380 修訂)** ⭐：`/auth/login` 算兩格，任何一格滿了就回 HTTP 429 `AUTH_RATE_LIMITED`，不驗密碼：同一個來源對同一個信箱 10 次／15 分（登入成功只清這一格）、同一個來源全部加起來 50 次／15 分（成功也算、不清）。先記次數再驗密碼。
-    - **註冊與續期次數 (P6，ADR-0380 修訂)** ⭐：`/auth/register` 照來源 10 次／15 分；管理員關掉自己註冊時一律 403 `AUTH_REGISTRATION_CLOSED`（1127），不記次數、不算密碼，不說信箱有沒有人用（ADR-0381）。`/auth/refresh` 照登入的那一處 100 次／15 分，和來源無關；沒帶續期卡或卡是壞的回 401、不計次。
+    - **註冊與續期次數 (P6，ADR-0380 修訂)** ⭐：`/auth/register` 照來源 10 次／15 分；管理員關掉自己註冊時，格式正確的請求一律 403 `AUTH_REGISTRATION_CLOSED`（1127），不記次數、不算密碼，不說信箱有沒有人用；信箱格式不對、少了欄位照舊 422（ADR-0381）。`/auth/refresh` 照登入的那一處 100 次／15 分，和來源無關；沒帶續期卡或卡是壞的回 401、不計次。
     - **來源怎麼認 (ADR-0380)**：連線的位址；IPv6 照前 64 位元算同一個。`CLOUD_MODE` 開著、連進來的是私網或本機，而且 `X-Real-IP` 和 `X-Forwarded-For` 最後一個相同時，才照標頭的位址。家用 Docker 的所有人是同一個來源。
     - **換發機制**: `/auth/refresh` 支援靜默刷新，前提是 `users.json` 中的 Refresh Token 尚未過期。沒有帶續期 cookie 回 401 `AUTH_INVALID_TOKEN`（2026-12-16 起；以前回 500 `SYSTEM_ERROR`）。
     - **Token Rotation (H6 fix)** ⭐：每次 `/auth/refresh` 同時簽發新 access token + **新 refresh token**，舊 token 立即失效（限制竊取後的曝險窗口）。例外：同一處上一次換卡後 30 秒內，回的是這處目前那張（同一個 jti）（ADR-0334）。

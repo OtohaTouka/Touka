@@ -18,7 +18,7 @@ export default function RegisterPage() {
   const [isLoading, setIsLoading] = useState(false);
   const { t } = useTranslation();
   const proxyUrl = useActiveProxyUrl();
-  const { status } = useSystemStatus();
+  const { status, checkStatus } = useSystemStatus();
   const router = useRouter();
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -31,6 +31,7 @@ export default function RegisterPage() {
       router.push('/login');
     } catch (err) {
       const failure = safeAuthError(err);
+      if (failure.code === 'AUTH_REGISTRATION_CLOSED') void checkStatus(); // 回登入頁時不要又看到註冊
       setError(failure.code === 'VALIDATION_ERROR' ? t('app.register_page.check_email') : failure.message);
     } finally {
       setIsLoading(false);

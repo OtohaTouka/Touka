@@ -5,10 +5,10 @@ import LoginPage from '../../src/app/login/page';
 import RegisterPage from '../../src/app/register/page';
 import { errorMsg } from '../../src/lib/error_handler';
 
-const { fetchTouka, status } = vi.hoisted(() => ({
-  fetchTouka: vi.fn(), status: {} as { registrationOpen?: boolean },
+const { fetchTouka, status, checkStatus } = vi.hoisted(() => ({
+  fetchTouka: vi.fn(), checkStatus: vi.fn(), status: {} as { registrationOpen?: boolean },
 }));
-vi.mock('@/lib/SystemStatusContext', () => ({ useSystemStatus: () => ({ status, checkStatus: vi.fn() }) }));
+vi.mock('@/lib/SystemStatusContext', () => ({ useSystemStatus: () => ({ status, checkStatus }) }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock('../../src/contexts/AuthContext', () => ({ useAuth: () => ({ login: vi.fn(), logoutNotice: null }) }));
 vi.mock('../../src/lib/connections', async importOriginal => ({
@@ -25,7 +25,7 @@ function sendForm() {
 }
 
 describe('自己註冊的開關', () => {
-  beforeEach(() => { delete status.registrationOpen; });
+  beforeEach(() => { delete status.registrationOpen; checkStatus.mockClear(); });
 
   it('關著：登入頁沒有註冊連結，改說找管理員', () => {
     status.registrationOpen = false;
@@ -51,13 +51,14 @@ describe('自己註冊的開關', () => {
   });
 
   it.each([
-    [403, { id: 1127, code: 'AUTH_REGISTRATION_CLOSED' }, 'AUTH_REGISTRATION_CLOSED'],
-    [429, { id: 1116, code: 'AUTH_RATE_LIMITED' }, 'AUTH_RATE_LIMITED'],
-    [500, {}, 'SYSTEM_ERROR'],
-  ] as const)('還開著的舊表單送出時說得出原因（%s）', async (code, detail, expected) => {
+    [403, { id: 1127, code: 'AUTH_REGISTRATION_CLOSED' }, 'AUTH_REGISTRATION_CLOSED', 1],
+    [429, { id: 1116, code: 'AUTH_RATE_LIMITED' }, 'AUTH_RATE_LIMITED', 0],
+    [500, {}, 'SYSTEM_ERROR', 0],
+  ] as const)('還開著的舊表單送出時說得出原因；沒開放就重查（%s）', async (code, detail, expected, rechecks) => {
     fetchTouka.mockResolvedValue(new Response(JSON.stringify({ detail }), { status: code }));
     sendForm();
     expect(await screen.findByText(errorMsg(expected))).toBeInTheDocument();
+    expect(checkStatus).toHaveBeenCalledTimes(rechecks); // 按「Login」回登入頁時才不會又看到註冊
   });
 
   it('信箱用過或格式不對：叫人看信箱，不是只說驗證失敗', async () => {

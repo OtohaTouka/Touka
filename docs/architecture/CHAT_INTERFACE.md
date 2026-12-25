@@ -428,7 +428,7 @@ SNS 設定由單一 `useSnsBotSettings` 實例管理純記憶體表單。只有�
     - 未登入時：除了 `/login` 與 `/register`，其餘路徑自動跳轉至登入頁。
     - 已登入時：訪問 `/login` 或 `/register` 自動跳轉至首頁。
     - 自己註冊關著時（ADR-0381；`SystemStatusContext` 的 `status.registrationOpen` 是 `false`，值來自 `/health`）：登入頁的「Register」與註冊頁的表單換成 `error.auth.registration_closed`。還不知道、連不上或後端是舊版時是 `undefined`，畫面照舊、由後端擋；重查時保留上一次的值，不閃回「Register」。
-    - 註冊失敗的原因和登入一樣經 `safeAuthError`；422 說信箱可能用過或格式不對（`app.register_page.check_email`）。
+    - 註冊失敗的原因和登入一樣經 `safeAuthError`；422 說信箱可能用過或格式不對（`app.register_page.check_email`）；`AUTH_REGISTRATION_CLOSED` 會重查一次 `/health`，回登入頁看到的才對。
 - **載入過度**: 使用 `Skeleton` 或 `Loader2` 元件覆蓋載入中的空白期，確保 UX 韌性。
 
 ---
@@ -531,8 +531,8 @@ SNS 設定由單一 `useSnsBotSettings` 實例管理純記憶體表單。只有�
 3. **領域資料鉤子 (SSOT Hooks)**
     *   資料的讀取 (`fetchTouka`)、儲存 (`localStorage`) 與更新邏輯不再混雜於 UI 元件中。
     *   系統透過 `src/hooks/settings/` 內專屬的鉤子 (如 `useConnectionSettings`, `useSecuritySettings`) 確保各領域狀態獨立互不污染。
-    *   「開放自己註冊帳號」（ADR-0381）：`RegistrationCard`（使用者管理頁）只經 `useRegistrationSetting` 讀寫，讀 `/health` 的值、存 `PUT /v1/admin/registration`，存好才動、再重查一次；後端沒有這個值時不顯示。
-    *   個人資料（`GeneralTab`）只送改過的欄位（ADR-0381）；太長時由 `updateOwnProfile` 說三個上限（`settings.general_tab.profile_too_long`）。
+    *   「開放自己註冊帳號」（ADR-0381）：`RegistrationCard`（使用者管理頁）只經 `useRegistrationSetting` 讀寫，讀 `/health` 的值、存 `PUT /v1/admin/registration`，存好才動、再重查一次；重查的空檔和讀不到時照剛存的值，讀到了就照伺服器的。存的時候開關不停用（`aria-disabled`，再按不重送），鍵盤的焦點才不會掉。後端沒有這個值時不顯示。
+    *   個人資料（`GeneralTab`）只送改過的欄位（ADR-0381）；太長時由 `updateOwnProfile` 說三個上限（`settings.general_tab.profile_too_long`）。輸入框不放 `maxLength`，瀏覽器會默默切掉貼上的後半段。
     *   MCP P5 將 `useMcpTools`、`useMcpResources`、`useMcpPrompts` 分離；設定面由
         `McpFeatureExplorer` 依後端 `supported` capability 只顯示真實存在的
         Tools／Resources／Prompts。所有型別引用 `openapi.json` 生成的

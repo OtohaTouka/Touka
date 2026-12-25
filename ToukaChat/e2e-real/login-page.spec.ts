@@ -41,14 +41,19 @@ test("管理員關掉自己註冊：開著的舊表單送不出去，登入頁�
   await expect(toggle).toBeChecked();
   const closed = visitor.getByText("這台 Touka 沒有開放自己註冊，需要帳號請找管理員。");
   try {
-    await toggle.click();
+    await toggle.press("Space");
     await expect(toggle).not.toBeChecked();
+    await expect(toggle).toBeFocused(); // 用鍵盤的人存完還能接著按
     await shot(page, info, "switch-off", toggle);
     await visitor.getByRole("button", { name: "Register" }).click();
     await expect(closed).toBeVisible();
-    await visitor.goto("/login");
-    await expect(closed).toBeVisible();
-    await expect(visitor.getByRole("button", { name: "Register" })).toHaveCount(0);
+    // 從頁面上的按鈕回登入頁，和重新打開登入頁，看到的一樣
+    for (const open of [() => visitor.getByRole("button", { name: "Login" }).click(), () => visitor.reload()]) {
+      await open();
+      await visitor.waitForURL("**/login");
+      await expect(closed).toBeVisible();
+      await expect(visitor.getByRole("button", { name: "Register" })).toHaveCount(0);
+    }
     await shot(visitor, info, "login-closed");
   } finally {
     // 不論停在哪一步都還原成開著；開關存好才會動，check() 等不到
