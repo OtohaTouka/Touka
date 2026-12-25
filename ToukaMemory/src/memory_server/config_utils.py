@@ -26,8 +26,9 @@ def bootstrap_env() -> None:
         return
 
     # 1. 優先嘗試載入當前工作目錄的 .env
-    if load_dotenv(encoding="utf-8-sig"):
-        FIRST_ENV_FILES.add(Path(find_dotenv()).resolve())
+    if found := find_dotenv():  # 空的檔也記：開著時才寫進去的值，重開後一樣先讀到
+        FIRST_ENV_FILES.add(Path(found).resolve())
+    load_dotenv(encoding="utf-8-sig")
 
     # 2. 如果沒有關鍵變數，則向上搜尋 .env (最多三層)
     if not os.environ.get("MEMORY_APP_DATA_DIR"):

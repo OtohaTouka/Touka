@@ -5,6 +5,7 @@ import logging
 import os
 import re
 import secrets
+import sys
 import tempfile
 import threading
 from collections.abc import Collection, Mapping, MutableMapping
@@ -357,7 +358,7 @@ def _env_file_updates(
         env_key, env_url = container.get(key, ""), container.get(url, "")
         file_url = stored.get(url, default)
         same_url = not env_url or env_url.rstrip("/") == file_url.rstrip("/")
-        # 空的等於沒寫：不明寫的話 Settings 讀到空字串，變成哪裡都不是。寫成變數的留給 Settings 展開
+        # 空的等於沒寫：不明寫的話 Settings 讀到空字串，變成哪裡都不是。寫成變數的不算沒寫
         if not env_url and url not in stored:
             updates[url] = default
         if not file_wins:
@@ -376,13 +377,14 @@ def _env_file_updates(
 def _use_env_file() -> None:
     """只重開、沒重建容器時，環境還是建立當時的值：用 .env 補空值，並套用以 .env 為準的設定."""
     path = resolve_env_file_path()
-    if not (is_bootstrap_enabled() and path.is_file()):
+    if not is_bootstrap_enabled():
         return
+    text = path.read_text("utf-8-sig") if path.is_file() else ""  # 沒有檔也要補空白的網址
     env = {k: v for k, v in os.environ.items() if k in STARTUP_ENV_KEYS and not is_blank_env(v)}
     given, raw = set(env), {}
     # 一行一行看，最後一行為準（同 Settings）。網址不知道是哪裡就留 ``${名稱}``：補成備用值或
     # 官方網址，會把閘道的金鑰送過去
-    for line in parse_stream(io.StringIO(path.read_text("utf-8-sig"))):
+    for line in parse_stream(io.StringIO(text)):
         name, colon = ENV_LINE_START.findall(line.original.string)[0]
         # 只有鍵名、``鍵: 值``（這兩種只有 compose 懂）、含 NUL（寫到一半斷電）：不知道值
         known = not colon and line.value is not None and "\0" not in line.value
@@ -392,6 +394,16 @@ def _use_env_file() -> None:
         known = known and not any(is_blank_env(env.get(n, "")) for n, _ in _REFERENCE.findall(v))
         env[k] = _REFERENCE.sub(lambda m: env[m[1]], v) if known else ""
     stored = {k: env[k] or v for k, v in raw.items() if _is_usable(k, v)}
+    urls = set(PROVIDER_KEY_URLS.values())
+    urls -= {k.upper() for k, v in os.environ.items() if not is_blank_env(v)}
+    # 記憶套件先讀的那個 .env 有寫網址、環境裡卻是空的：變數沒有值，也不能補成官方網址
+    for file in getattr(sys.modules.get("memory_server.config_utils"), "FIRST_ENV_FILES", ()):
+        first = dotenv_values(file, interpolate=False, encoding="utf-8-sig")
+        written = {k.upper() for k, v in first.items() if not is_blank_env(v or "")}
+        stored = {u: f"${{{u}}}" for u in urls & written} | stored
+    # 寫成變數的先展開：等別家補了預設網址才展開，跟著它的這一家金鑰會送去那裡
+    own = {k.upper(): v for k, v in dotenv_values(stream=io.StringIO(text)).items()}
+    followed = {u: own.get(u) or stored[u] for u in urls if "$" in stored.get(u, "")}
     updates = _env_file_updates(
         os.environ, STARTUP_ENV_KEYS, stored, file_wins=bool(os.environ.get("TOUKA_ENV_FILE"))
     )
@@ -401,7 +413,7 @@ def _use_env_file() -> None:
     variables = {k for k, v in raw.items() if "$" in v}
     kept = (updates.keys() - from_file) & ((stored.keys() - variables) | (variables - given))
     kept |= {k for k in from_file if "$" in updates[k]}
-    os.environ.update(updates)
+    os.environ.update(followed | updates)
     if replaced:
         logger.warning(".env 和容器環境不同，已改用 .env 的：%s", ", ".join(replaced))
     if kept:

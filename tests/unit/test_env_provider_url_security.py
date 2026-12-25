@@ -342,6 +342,12 @@ def test_what_is_saved_is_what_a_restart_uses(path, save, monkeypatch, key, url,
     assert (getattr(settings, key), getattr(settings, url)) == (NEW, RELAY)
 
 
+def _record_startup_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    """同 ``core/bootstrap.py``：空的不算；真的那一行由 ``test_env_restart_security`` 的子程序測."""
+    given = frozenset(k for k, v in config.get_full_env().items() if v.strip())
+    monkeypatch.setattr(config, "STARTUP_ENV_KEYS", given)
+
+
 def _restart(monkeypatch: pytest.MonkeyPatch) -> config.Settings:
     """重建容器：環境裡沒有這些鍵，全部從 ``.env`` 來."""
     monkeypatch.setattr(config, "is_bootstrap_enabled", lambda: True)
@@ -349,7 +355,7 @@ def _restart(monkeypatch: pytest.MonkeyPatch) -> config.Settings:
     monkeypatch.delenv("PYTHON_DOTENV_DISABLED")
     names = sum(PAIRS, ())
     _forget(monkeypatch, [*names, *(name.lower() for name in names), "KEPT"])
-    monkeypatch.setattr(config, "STARTUP_ENV_KEYS", frozenset(config.get_full_env()))
+    _record_startup_keys(monkeypatch)
     config_utils.bootstrap_env()
     config._use_env_file()
     return config.Settings()
@@ -581,18 +587,65 @@ def test_an_address_from_outside_does_not_change_on_restart(native, save, monkey
     assert [request.url.host for request in upstream.requests] == ["api.openai.com"]
 
 
+@pytest.mark.parametrize("before", ["KEPT=1\n", "", "# note\n"], ids=["used", "empty", "note"])
 @pytest.mark.parametrize(("added", "probe"), [(RELAY, "pending_restart"), (OFFICIAL, "valid")])
 def test_an_address_added_to_another_settings_file_waits_as_well(
-    native, first_file, save, monkeypatch, upstream, added, probe
+    native, first_file, save, monkeypatch, upstream, added, probe, before
 ):
     """Touka 開著時才把網址寫進根目錄那個 ``.env``：重開後才用它，新金鑰不能先送去現在的網址."""
-    first_file.write_text("KEPT=1\n", encoding="utf-8")
+    first_file.write_text(before, encoding="utf-8")
     _write(native, f"{K}={OLD}\n")
     _restart(monkeypatch)
     first_file.write_text(f"{U}={added}\n", encoding="utf-8")
 
     assert save({K: NEW}).json()["key_probe"] == {K: probe}
     assert len(upstream.requests) == (probe == "valid")
+
+
+@pytest.mark.parametrize("own", ["", f"{U}={OTHER}\n"], ids=["only-there", "another-here"])
+def test_a_key_for_the_address_in_use_from_another_settings_file_does_not_wait(
+    native, first_file, save, monkeypatch, upstream, own
+):
+    """正在用的就是根目錄那個 ``.env`` 的網址，重開後也是它：新金鑰馬上用、只送那裡."""
+    first_file.write_text(f"{U}={RELAY}\n", encoding="utf-8")
+    _write(native, f"{K}={OLD}\n{own}")
+    _use(monkeypatch, U, _restart(monkeypatch).OPENAI_BASE_URL)
+
+    assert save({K: NEW}).json()["key_probe"] == {K: "valid"}
+    assert [str(sent.url) for sent in upstream.requests] == [f"{RELAY}/models"]
+
+
+def test_a_blank_address_given_at_start_is_decided_by_the_settings_file(
+    native, save, monkeypatch, upstream
+):
+    """系統給的是空的：用的是 ``.env`` 的網址，改了就要等重開，從這裡也換得掉."""
+    _write(native, f"{K}={OLD}\n{U}={OTHER}\n")
+    _use(monkeypatch, U, _start_without_the_memory_package(monkeypatch, U, ""))
+    assert config.OPENAI_BASE_URL == OTHER
+
+    _write(native, f"{K}={OLD}\n{U}={RELAY}\n")
+    assert save({K: NEW}).json()["key_probe"] == {K: "pending_restart"}
+    assert save({U: OFFICIAL, K: NEW}).json()["key_probe"] == {K: "pending_restart"}
+    assert upstream.requests == []
+
+
+@pytest.mark.parametrize("broken", ["big5", "folder", "gone"])
+def test_another_settings_file_that_cannot_be_read_does_not_break_saving(
+    native, first_file, save, monkeypatch, broken
+):
+    """Touka 開著時根目錄那個 ``.env`` 被換成別的編碼、變成資料夾或刪掉：存檔照樣有正常的回應."""
+    first_file.write_text("KEPT=1\n", encoding="utf-8")
+    _write(native, f"{K}={OLD}\n")
+    _restart(monkeypatch)
+    first_file.unlink()
+    if broken == "big5":
+        first_file.write_bytes(f"# 中轉站\n{U}={RELAY}\n".encode("big5"))
+    elif broken == "folder":
+        first_file.mkdir()
+
+    probe = "pending_restart" if broken == "big5" else "valid"
+    assert save({K: NEW}).json()["key_probe"] == {K: probe}
+    assert save({"GEMINI_API_KEY": NEW}).status_code == 200
 
 
 def _start_without_the_memory_package(
@@ -603,7 +656,7 @@ def _start_without_the_memory_package(
     _forget(monkeypatch, [url])
     if given is not None:
         monkeypatch.setenv(url, given)
-    monkeypatch.setattr(config, "STARTUP_ENV_KEYS", frozenset(config.get_full_env()))
+    _record_startup_keys(monkeypatch)
     config._use_env_file()
     return str(getattr(config.Settings(), url))
 
@@ -638,6 +691,78 @@ def test_an_address_that_can_be_filled_in_still_works_after_a_restart(
     _forget(monkeypatch, ["TOUKA_TEST_HOST"])
 
     assert str(getattr(_restart(monkeypatch), url)) == RELAY
+
+
+@pytest.mark.parametrize("own", ["{key}={old}\n", "{url}=\n"], ids=["not-written", "blank-here"])
+@pytest.mark.parametrize("first", ["${TOUKA_TEST_HOST}", "${TOUKA_TEST_HOST:-}"])
+@pair
+def test_an_unfilled_address_in_another_settings_file_is_not_the_default_one(
+    native, first_file, monkeypatch, url, key, first, own
+):
+    """根目錄那個 ``.env`` 的變數沒有值：環境裡是空的，但不是沒寫，不能補成官方網址."""
+    first_file.write_text(f"{key}={OLD}\n{url}={first}\n", encoding="utf-8")
+    _write(native, own.format(key="KEPT", old=OLD, url=url))
+    _forget(monkeypatch, ["TOUKA_TEST_HOST"])
+
+    settings = _restart(monkeypatch)
+
+    assert getattr(settings, key) == OLD
+    assert getattr(settings, url) != config.Settings.model_fields[url].default
+
+
+@pytest.mark.parametrize("line", ["", "{url}=\n"], ids=["not-written", "blank"])
+@pytest.mark.parametrize("fixture", ["path", "native"])
+def test_an_address_that_follows_another_one_does_not_go_to_its_default(
+    request, monkeypatch, fixture, line
+):
+    """DeepSeek 的網址寫成跟著 OpenAI 的，OpenAI 的又沒寫：補了官方網址，金鑰就送去別家."""
+    deepseek, follows = "DEEPSEEK_BASE_URL", f"${{{U}}}"
+    text = f"DEEPSEEK_API_KEY={OLD}\n{deepseek}={follows}\n" + line.format(url=U)
+    _write(request.getfixturevalue(fixture), text)
+    _forget(monkeypatch, [U])
+
+    in_use = _start_without_the_memory_package(monkeypatch, deepseek, None)
+
+    assert in_use != OFFICIAL
+
+
+@pytest.mark.parametrize("blank", ["", "# note"])
+@pair
+def test_a_blank_address_is_the_default_one_without_a_settings_file(
+    native, first_file, monkeypatch, url, key, blank
+):
+    """設定頁那個 ``.env`` 還沒建立：空白照樣等於沒寫，不管是根目錄的檔還是系統給的."""
+    first_file.write_text(f"{key}={OLD}\n{url}={blank}\n", encoding="utf-8")
+    default = config.Settings.model_fields[url].default
+
+    settings = _restart(monkeypatch)
+    assert (getattr(settings, key), getattr(settings, url)) == (OLD, default)
+
+    assert _start_without_the_memory_package(monkeypatch, url, blank) == default
+    assert not native.exists()
+
+
+def test_a_lower_case_address_given_at_start_is_kept(native, monkeypatch):
+    """Linux 的環境變數分大小寫：系統給的是小寫的名稱，不能再用大寫的蓋掉它."""
+    _write(native, f"{K}={OLD}\n{U}=${{TOUKA_TEST_HOST:-{OTHER}}}\n")
+    _forget(monkeypatch, [U, U.lower(), "TOUKA_TEST_HOST"])
+    monkeypatch.setattr(config, "is_bootstrap_enabled", lambda: True)
+    monkeypatch.setenv(U.lower(), RELAY)
+    _record_startup_keys(monkeypatch)
+
+    config._use_env_file()
+
+    assert config.Settings().OPENAI_BASE_URL == RELAY
+
+
+@pair
+def test_a_blank_address_line_in_another_settings_file_is_the_default_address(
+    native, first_file, monkeypatch, url, key
+):
+    first_file.write_text(f"{url}=\n", encoding="utf-8")
+    _write(native, f"{key}={OLD}\n")
+
+    assert getattr(_restart(monkeypatch), url) == config.Settings.model_fields[url].default
 
 
 @pytest.mark.parametrize("fixture", ["path", "native"])

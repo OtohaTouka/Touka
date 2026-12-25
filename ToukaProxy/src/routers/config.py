@@ -126,7 +126,11 @@ def _first_file_values(name: str) -> list[str]:
     if _config.get_full_env().get("TOUKA_ENV_FILE"):
         return []
     others = config_utils.FIRST_ENV_FILES - {_env_file_paths()[0].resolve()}
-    given = [env_line.effective_values(read_env_text(file)).get(name, "") for file in others]
+    try:
+        texts = [read_env_text(file) for file in others if file.is_file()]
+    except (OSError, UnicodeDecodeError):
+        return ["$"]  # 讀不出來：不知道它給什麼
+    given = [env_line.effective_values(text).get(name, "") for text in texts]
     return [value for value in given if not _config.is_blank_env(value)]
 
 

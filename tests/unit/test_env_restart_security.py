@@ -651,12 +651,15 @@ def test_nothing_changes_when_bootstrap_is_off(monkeypatch, env_path):
     assert config.get_full_env() == before
 
 
-def test_a_missing_file_changes_nothing(monkeypatch, env_path):
+def test_a_missing_file_only_fills_in_the_default_addresses(monkeypatch, env_path):
     _container(monkeypatch, env_path, {"OPENAI_API_KEY": "", "TOUKA_AUTH_SECRET": OLD_KEY}, {})
+    _forget(monkeypatch, config.PROVIDER_KEY_URLS.values())
     env_path.unlink()
     before = config.get_full_env()
     config._use_env_file()
-    assert config.get_full_env() == before
+    fields = config.Settings.model_fields
+    addresses = {url: fields[url].default for url in config.PROVIDER_KEY_URLS.values()}
+    assert config.get_full_env() == before | addresses
     assert not env_path.exists()
 
 
@@ -869,6 +872,7 @@ print(json.dumps([
     os.environ.get("TOUKA_TEST_LATE_KEY"),
     "TOUKA_TEST_LATE_KEY" in config.STARTUP_ENV_KEYS,
     "TOUKA_TEST_EARLY_KEY" in config.STARTUP_ENV_KEYS,
+    "TOUKA_TEST_BLANK_KEY" in config.STARTUP_ENV_KEYS,
 ]))
 """
 
@@ -888,6 +892,7 @@ def test_the_startup_keys_are_recorded_before_the_memory_package_fills_them(tmp_
         "TOUKA_CONFIG_DIR": str(tmp_path / "config"),
         "MEMORY_APP_DATA_DIR": str(tmp_path / "data"),
         "TOUKA_TEST_EARLY_KEY": "from-container",
+        "TOUKA_TEST_BLANK_KEY": "",
     }
     child_env.pop("PYTHON_DOTENV_DISABLED", None)
     child_env.pop("TOUKA_TEST_LATE_KEY", None)
@@ -896,4 +901,4 @@ def test_the_startup_keys_are_recorded_before_the_memory_package_fills_them(tmp_
         cwd=tmp_path, env=child_env, capture_output=True, text=True, timeout=60, check=False,
     )
     assert result.returncode == 0, result.stderr
-    assert json.loads(result.stdout) == ["from-file", False, True]
+    assert json.loads(result.stdout) == ["from-file", False, True, False]
