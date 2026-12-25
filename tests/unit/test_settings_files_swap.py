@@ -279,6 +279,20 @@ def test_only_a_file_that_is_gone_is_read_again(swap: Swap, code: int) -> None:
     assert swap.pauses == []
 
 
+@pytest.mark.parametrize("code", [errno.ENOENT, errno.ENODATA], ids=["gone", "no-data"])
+def test_both_errors_seen_in_the_container_are_read_again(swap: Swap, code: int) -> None:
+    """掛進容器的資料夾，換檔的瞬間讀檔量到的是這兩種錯誤."""
+    failures = [OSError(code, "being replaced"), OSError(code, "being replaced")]
+
+    def read(_path: Path) -> str:
+        if failures:
+            raise failures.pop()
+        return "whole"
+
+    assert atomic_file.read_again(read, Path("a.json")) == "whole"
+    assert swap.pauses == [0.005, 0.02]
+
+
 def test_the_dev_channel_stays_open_while_its_file_is_replaced(folder: Path, swap: Swap) -> None:
     state = {"enabled": True, "enabled_by": "owner", "enabled_at": 1}
     swap.hide(_write(folder / "state.json", state))
@@ -456,7 +470,7 @@ def test_the_stored_sign_in_secret_is_found_while_the_env_file_is_replaced(
 def test_the_stored_keys_are_read_again_while_the_env_file_is_replaced(
     env_file: Path, swap: Swap
 ) -> None:
-    """MCP 登入的鑰匙圈讀到空的，會產生新的一把寫回去：以前存的就解不開了."""
+    """MCP 授權的金鑰重讀、換金鑰時會問這裡：剛好在換檔就回空的，那一次會白白失敗."""
     env_file.write_text(f"TOUKA_MCP_OAUTH_KEY={STORED}\n", encoding="utf-8")
     swap.hide(env_file)
 
