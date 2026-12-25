@@ -171,6 +171,8 @@ from src.utils.async_db import session_service  # noqa: E402
 isolation_support = importlib.import_module("tests.support.isolation")
 # 權限自癒的全域掛鉤（iso-c2 U2n）：autouse fixture 每個測試前後重設。
 permission_repair = importlib.import_module("src.utils.permission_repair")
+# 「讀到過帳號的使用者檔」（ADR-0380 決定 12）：autouse fixture 每個測試前清掉。
+auth_service_module = importlib.import_module("src.services.auth_service")
 # 區內路徑與換 data 根（ADR-0293）：``zone_data_root``、``zone_drive`` 用。
 zone_paths = importlib.import_module("memory_server.utils.zone_paths")
 zone_roots = importlib.import_module("tests.support.zone_roots")
@@ -512,6 +514,12 @@ def _reset_permission_repair():
     permission_repair.set_permission_repair(None)
     yield
     permission_repair.set_permission_repair(None)
+
+
+@pytest.fixture(autouse=True)
+def _forget_files_with_users():
+    """很多測試共用同一個設定資料夾，會自己刪掉 users.json 當作首次安裝."""
+    auth_service_module._files_with_users.clear()
 
 
 class _FormatOnly(logging.Handler):

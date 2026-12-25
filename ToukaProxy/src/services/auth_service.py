@@ -43,6 +43,12 @@ logger = logging.getLogger(__name__)
 # asyncio.Lock) because _read_users/_write_users are synchronous and may be
 # called from a thread-pool worker in FastAPI's sync-to-async bridge.
 _users_file_lock: threading.Lock = threading.Lock()
+# 只包住「換檔」與「讀檔」那一下，讓兩者錯開：從 Windows 掛進容器的資料夾，換檔的瞬間檔案會看成不在
+# （ADR-0380 決定 12）。可以在拿著 _users_file_lock 時再拿這把，反過來不行
+_users_swap_lock: threading.Lock = threading.Lock()
+# 讀到過帳號的使用者檔：之後檔案不在就是出錯，不是首次安裝。整個程式共用，因為幾乎每次查帳號都是
+# 新的 AuthService；重新啟動就忘記，所以刪掉檔案再重新啟動仍是首次安裝
+_files_with_users: set[Path] = set()
 
 # 修復 0（2026-07-11 空密碼事故）：伺服器端密碼策略 SSOT。與前端表單／自助改密碼
 # 端點的 pydantic min_length=8 同值；服務層為最終防線，涵蓋所有寫入呼叫者
@@ -425,33 +431,39 @@ class AuthService:
             self.users_file_path = Path(users_file_path)
         else:
             self.users_file_path = Path(CONFIG_DIR) / "users.json"
-            
+
     def _read_users(self) -> list[User]:
         """Read and deserialize users from users.json.
 
         Distinguishes two cases:
-        - File does not exist: fresh install, legitimately empty → return [].
-        - File exists but unreadable/corrupt: raise ToukaException(PERSISTENCE_ERROR)
-          so _atomic_users_write never proceeds to _write_users and silently
-          overwrites with {"users": []}.
+        - File does not exist and this process never read a user from it: fresh install → return [].
+        - Anything else (unreadable, corrupt, gone after users were read): raise
+          ToukaException(PERSISTENCE_ERROR) so _atomic_users_write never proceeds to
+          _write_users and silently overwrites with {"users": []}, and a file that is
+          missing for a moment never looks like a fresh install.
         """
-        if not self.users_file_path.exists():
-            return []
         try:
-            # 寫入在密碼的執行緒裡，會和這裡同時發生；換檔的那一瞬間 Windows 不讓讀
+            # 寫入在密碼的執行緒裡，會和這裡同時發生，所以和換檔錯開；別的程式正在動它時稍等再讀
             for wait in (0.005, 0.01, 0.02, 0.04, None):
                 try:
-                    content = self.users_file_path.read_bytes().decode("utf-8")
+                    with _users_swap_lock:
+                        seen = self.users_file_path in _files_with_users
+                        if not seen and not self.users_file_path.exists():
+                            return []
+                        content = self.users_file_path.read_bytes().decode("utf-8")
                     break
-                except PermissionError:
+                except OSError:
                     if wait is None:
                         raise
                     time.sleep(wait)
             data = json.loads(content)
-            return [User(**u) for u in data.get("users", [])]
+            users = [User(**u) for u in data.get("users", [])]
         except Exception:
             logger.exception("Failed to read users.json — file may be corrupted")
             raise ToukaException(ErrorCode.PERSISTENCE_ERROR) from None
+        if users:
+            _files_with_users.add(self.users_file_path)
+        return users
 
     def _write_users(self, users: list[User]) -> None:
         """Persist users list to users.json using atomic temp-file rename.
@@ -492,7 +504,8 @@ class AuthService:
             retries = 5
             for attempt in range(retries):
                 try:
-                    resource_manager.move_file(tmp_file, self.users_file_path)
+                    with _users_swap_lock:
+                        resource_manager.move_file(tmp_file, self.users_file_path)
                     break
                 except PermissionError as e:
                     if attempt == retries - 1:

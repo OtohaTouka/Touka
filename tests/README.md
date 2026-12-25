@@ -997,7 +997,7 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_custom_models_idor.py` ⭐ | 自定義模型 IDOR 防護：過得了設定的門、但模型不是他的，照樣不能讀取或覆蓋；靈魂連門都過不了（ADR-0377） |
 | `test_user_service.py` | `UserService` CRUD：建立、更新、刪除使用者，`refresh_token_jti` 廢止 |
 | `test_user_service_concurrency.py` ⭐ | `UserService` 並發安全：`update_user_profile`/`admin_update_user` 鎖外讀取 stale snapshot 覆蓋並發 token rotation 修復驗證 |
-| `test_auth_service_data_resilience.py` ⭐ | `AuthService` 資料韌性：`_read_users` 損壞靜默回傳 `[]` 導致使用者資料全滅修復驗證；`_write_users` 原子寫入保護；正在換檔時稍等再讀，一直讀不到仍是錯誤、不當成沒有使用者（ADR-0380） |
+| `test_auth_service_data_resilience.py` ⭐ | `AuthService` 資料韌性：`_read_users` 損壞靜默回傳 `[]` 導致使用者資料全滅修復驗證；`_write_users` 原子寫入保護；讀和換檔錯開，換檔時看不到檔案不會當成沒有使用者；讀到過帳號之後檔案不見、一直讀不到都是錯誤（ADR-0380） |
 
 ### 資源管理
 
