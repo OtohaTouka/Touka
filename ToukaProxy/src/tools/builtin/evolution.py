@@ -33,7 +33,7 @@ from src.services.approval_flow import (
     window_unshowable,
 )
 from src.services.autonomy import autonomy_service
-from src.services.evolution_security import EvolutionPathGuard
+from src.services.evolution_security import BUILD_HOME, EvolutionPathGuard
 from src.services.isolation.consent import ExecutionGrant
 from src.services.isolation.evolution_command import (
     EvolutionRefused,
@@ -66,13 +66,13 @@ logger = logging.getLogger(__name__)
 
 # 部署視窗畫不出 server.py 時給模型的說明（ADR-0347）：要改的是程式，不是這次呼叫的參數
 _DEPLOY_UNSHOWABLE_DETAIL = (
-    "The deployment window cannot show server.py the way Python reads it, so no person was "
-    "asked and nothing was deployed. Causes: a line-break character other than LF, CRLF or CR "
-    "(form feed, vertical tab, U+2028 and similar); a '#' right after something other than a "
-    "space, a line start or a plainly visible character (an invisible character, an emoji, "
-    "full-width punctuation or a right-to-left letter); a line-end backslash followed by "
-    "anything before the line break; a source encoding declaration other than UTF-8; or a NUL "
-    "character. Rewrite the program with evolution_implement_and_verify without them (for "
+    "The deployment window cannot show server.py or requirements.txt as Python and pip read them; "
+    "no person was asked, nothing was deployed. Causes: a line break other than LF, CRLF or CR "
+    "(form feed, vertical tab, U+2028 and similar; in requirements.txt also a lone CR); a '#' "
+    "right after something other than a space, a line start or a plainly visible character (an "
+    "invisible character, an emoji, full-width punctuation or a right-to-left letter); a line-end "
+    "backslash followed by anything before the line break; an encoding declaration other than "
+    "UTF-8; or a NUL. Rewrite them with evolution_implement_and_verify without these (for "
     "example a space before '#', half-width punctuation, nothing after a line-end backslash). "
     "If the code must stay exactly as it is, stop and tell the user instead of changing it."
 )
@@ -81,20 +81,28 @@ _VENV_CREATE_TIMEOUT_SECONDS = 120
 _PIP_INSTALL_TIMEOUT_SECONDS = 600
 # 沙盒 venv 目錄（建在工具沙盒根目錄底下）。
 _VENV_DIR = ".venv"
+# 環境與它的清單，照刪的順序：清單在 .venv 建好之後才寫、刪的時候最先刪，所以清單在就代表
+# .venv 照它建好過（刪到一半、重開機留下的會重建）；不代表套件裝完了（ADR-0275 2026-12-25 修訂）
+_ENVIRONMENT = ("requirements.txt", _VENV_DIR)
 _STDERR_POLL_SECONDS = 0.01
 _STDERR_READ_BYTES = 65536
 
 
-def _evolution_refused(reason: str) -> str:
-    suggestion = (
-        "Cannot read the MCP config. Repair it before retrying. "
-        if reason == "config_unreadable" else ""
-    )
+_REFUSAL_HINTS = {
+    "config_unreadable": "Cannot read the MCP config. Repair it before retrying.",
+    "skill_changed": "The draft folder does not hold what was submitted or approved, or a link is "
+    "in its place. An earlier test run may have done this and can do it again. Use a new skill_id.",
+}
+
+
+def _evolution_refused(reason: str, note: str = "") -> str:
     return tool_errors.build_tool_error(
-        tool_errors.VALIDATION_ERROR, "Evolution refused: " + reason,
+        tool_errors.VALIDATION_ERROR, f"Evolution refused: {reason}{note}",
         reason=reason,
-        suggestion=suggestion + "Use a new skill_id, remove the deployed server in settings, "
-        "or resubmit after the current operation ends.",
+        suggestion=_REFUSAL_HINTS.get(
+            reason, "Use a new skill_id, remove the deployed server in settings, "
+            "or resubmit after the current operation ends."
+        ),
     )
 
 
@@ -202,15 +210,15 @@ async def _isolation_grant(
     )
 
 
-def _isolation_unavailable(skill_id: str, reason: str) -> str:
+def _isolation_unavailable(skill_id: str, reason: str, note: str = "", hint: str = "") -> str:
     """拿不到可用的隔離 runner：演化指令沒有執行（upstream_error，原因 isolation_unavailable）."""
     return tool_errors.build_tool_error(
         tool_errors.UPSTREAM_ERROR,
         f"Evolution sandbox for '{skill_id}' was not run: "
-        "no isolated execution environment is available.",
+        f"no isolated execution environment is available{note}.",
         suggestion=(
             "Do not run it another way; tell the user isolation is unavailable "
-            f"({reason}) and ask them to approve it in the chat or fix the deployment."
+            f"({reason}) and ask them to approve it in the chat or fix the deployment.{hint}"
         ),
         reason=ISOLATION_UNAVAILABLE,
         isolation_reason=reason,
@@ -334,6 +342,43 @@ async def propose_new_capability(
     )
 
 
+def _built_with(skill_id: str, listed: str) -> bool:
+    """``.venv`` 是不是照同一份清單建的；清單不在或讀不到都不是（試跑可能留下任何東西）."""
+    try:
+        return _deployment_files(skill_id)[1] == listed.encode()
+    except EvolutionRefused:
+        return False
+
+
+async def _build_environment(
+    skill_id: str, listed: str, grant: ExecutionGrant | None, ctx: dict[str, Any],
+    *, fresh: bool = False,
+) -> bool:
+    """沒有 venv 就建，寫下清單，再裝套件；建好 venv 後發現按了停止就不裝，回 False.
+
+    ``fresh``：部署的重建，HOME 與 TMP 用新的。每條指令 spawn 前才選 runner，spawn 在 to_thread
+    的 worker 裡（PDEATHSIG）；timeout 同時是 POSIX 的 RLIMIT_CPU（ADR-0076）。
+    """
+    if not EvolutionPathGuard.tool_file_exists(skill_id, _VENV_DIR):
+        launch = await acquire_evolution_launch(grant, skill_id)
+        await launch.run(
+            skill_id, [sys.executable, "-m", "venv", _VENV_DIR],  # 伺服器自己的，不用 PATH 上的
+            fresh=fresh, capture_output=True, check=True, timeout=_VENV_CREATE_TIMEOUT_SECONDS,
+        )
+    elif fresh:  # 剛刪掉的資料夾裡不該有：別的行程放進來的
+        raise EvolutionRefused("skill_changed")
+    EvolutionPathGuard.write_tool_file(skill_id, "requirements.txt", listed)
+    if listed.strip():
+        if own_turn_over(ctx):
+            return False
+        launch = await acquire_evolution_launch(grant, skill_id)
+        await launch.run(
+            skill_id, [_venv_python(skill_id), "-m", "pip", "install", "-r", "requirements.txt"],
+            fresh=fresh, capture_output=True, check=True, timeout=_PIP_INSTALL_TIMEOUT_SECONDS,
+        )
+    return True
+
+
 @_skill_operation
 async def write_mcp_implementation(
     skill_id: str,
@@ -349,43 +394,23 @@ async def write_mcp_implementation(
     # 1. 寫入原始碼
     EvolutionPathGuard.write_tool_file(skill_id, "server.py", code)
 
-    # 2. 處理依賴
-    deps = dependencies or []
-    EvolutionPathGuard.write_tool_file(skill_id, "requirements.txt", "\n".join(deps))
-
-    # 3. 建立並配置 Venv
+    # 2. 建立並配置 Venv
+    listed = "\n".join(dependencies or [])
     res_msg = "Code written to server.py.\n"
 
     try:
-        # 阻塞子程序移出事件迴圈；timeout 同時成為 POSIX 的 RLIMIT_CPU（ADR-0076）。
-        # 每條指令 spawn 前才選 runner，spawn 在 to_thread 的 worker 裡（PDEATHSIG）。
-        if not EvolutionPathGuard.tool_file_exists(skill_id, _VENV_DIR):
-            launch = await acquire_evolution_launch(grant, skill_id)
-            await launch.run(
-                skill_id,
-                [sys.executable, "-m", "venv", _VENV_DIR],  # 用伺服器自己的直譯器，不用 PATH 上的
-                capture_output=True,
-                check=True,
-                timeout=_VENV_CREATE_TIMEOUT_SECONDS,
-            )
+        # 清單換了就重建：部署只照清單裝，以前裝的套件不能讓試跑通過
+        if not await asyncio.to_thread(_built_with, skill_id, listed):
+            await asyncio.to_thread(EvolutionPathGuard.delete_tool_tree, skill_id, *_ENVIRONMENT)
+        reused = EvolutionPathGuard.tool_file_exists(skill_id, _VENV_DIR)
+        if not await _build_environment(skill_id, listed, grant, _kwargs.get("_ctx") or {}):
+            return turn_stopped_error("evolution_implement_and_verify")
+        if not reused:
             res_msg += "✅ Virtual environment created.\n"
-
-        # 安裝 Pip 依賴
-        if deps:
-            if own_turn_over(_kwargs.get("_ctx") or {}):  # 建環境時按了停止：不下載、不安裝
-                return turn_stopped_error("evolution_implement_and_verify")
-            launch = await acquire_evolution_launch(grant, skill_id)
-            await launch.run(
-                skill_id,
-                [_venv_python(skill_id), "-m", "pip", "install", "-r", "requirements.txt"],
-                capture_output=True,
-                text=True,
-                check=True,
-                timeout=_PIP_INSTALL_TIMEOUT_SECONDS,
-            )
-            res_msg += f"✅ Dependencies installed: {', '.join(deps)}\n"
-        else:
-            res_msg += "ℹ️ No extra dependencies required.\n"
+        res_msg += (
+            f"✅ Dependencies installed: {', '.join(dependencies or [])}\n" if listed.strip()
+            else "ℹ️ No extra dependencies required.\n"
+        )
 
     except EvolutionRefused as exc:
         return _evolution_refused(exc.reason)
@@ -522,26 +547,90 @@ def _deployment_config(skill_id: str) -> dict[str, Any]:
     return document
 
 
-def _save_deployment(skill_id: str, digest: tuple[bytes, ...], entry: dict[str, Any]) -> None:
-    """最後核對與兩份設定寫入在同一 worker 完成，中途不讓出同技能鎖。"""
+def _still_approved(skill_id: str, digest: tuple[bytes, ...]) -> dict[str, Any]:
+    """名稱沒人用、沒部署過、磁碟上兩個檔就是 ``digest`` 那份，才回設定；不然拒絕."""
     data = _deployment_config(skill_id)
     refuse_deployed(skill_id)
-    if not digest or digest != _approval_digest(_deployment_files(skill_id)):
+    if digest != _approval_digest(_deployment_files(skill_id)):
         raise EvolutionRefused("skill_changed")
+    return data
+
+
+def _save_deployment(skill_id: str, digest: tuple[bytes, ...], entry: dict[str, Any]) -> None:
+    """最後核對與兩份設定寫入在同一 worker 完成，中途不讓出同技能鎖。"""
+    data = _still_approved(skill_id, digest)
     record = assign(skill_id, "evolution", bound_of(entry), fresh=True)
     McpIsolationStore(get_config_dir()).mutate(record)
     data.setdefault("mcpServers", {})[skill_id] = entry
     config_utils.save_config_json(MCP_CONFIG_FILENAME, data)
 
 
-def _deploy_window(skill_id: str, spec: dict[str, Any], source_code: str) -> dict[str, Any]:
-    """部署視窗上的字（ADR-0347）：程式照 CPython 讀檔換行再畫，名稱與說明畫成記號."""
+def _deploy_gate(identity: AgentIdentity, ctx: dict[str, Any]) -> str | None:
+    """等視窗、重建環境之後各看一次還能不能部署；可以回 None."""
+    if own_turn_over(ctx):  # 停止之後才按的核准不算（ADR-0318 2026-12-16 修訂）
+        return turn_stopped_error("request_mcp_creation")
+    if turn_lapsed(ctx, get_current_epoch()):  # 等的時候超過 1 小時沒操作（ADR-0366）
+        return presence_lapsed_error("request_mcp_creation", ctx)
+    return system_tool_refusal(identity)  # 等的時候主人可能換過
+
+
+def _tidy_build(skill_id: str, built: bool) -> None:
+    """刪掉重建用的 HOME；沒建完連環境一起刪。刪不掉只記 log：清單先刪了，之後會重建."""
+    try:
+        EvolutionPathGuard.delete_tool_tree(skill_id, *(() if built else _ENVIRONMENT), BUILD_HOME)
+    except (EvolutionRefused, OSError):
+        logger.warning("⚠️ Could not tidy the rebuilt folder of '%s'", skill_id, exc_info=True)
+
+
+async def _rebuild_for_deploy(
+    skill_id: str, files: dict[str, str], grant: ExecutionGrant | None, ctx: dict[str, Any]
+) -> str | None:
+    """核准之後、登記之前：刪掉整個技能資料夾，只用核准的內容重建；沒建成回給模型的說明.
+
+    連資料夾本身一起刪：Landlock 的授權跟著舊資料夾，還活著的試跑行程寫不進新的。
+    """
+    built, step, advice = False, "replacing the draft folder", "Submit it again later"
+    try:
+        for names in (_ENVIRONMENT, ()):
+            await asyncio.to_thread(EvolutionPathGuard.delete_tool_tree, skill_id, *names)
+        EvolutionPathGuard.mkdir_tool(skill_id, BUILD_HOME)
+        listed = files.pop("requirements.txt")
+        for name, text in files.items():
+            EvolutionPathGuard.write_tool_file(skill_id, name, text)
+        step = "creating the environment"
+        built = await _build_environment(skill_id, listed, grant, ctx, fresh=True)
+    except (EvolutionRefused, IsolationUnavailableError):
+        raise
+    except Exception as exc:
+        logger.exception("🔥 Rebuild before deployment failed")
+        if step.startswith("creating") and _built_with(skill_id, listed):  # .venv 已經建好
+            step, advice = "installing the packages", "Fix the dependencies and submit it again"
+        return (
+            f"Error: '{skill_id}' was approved, but nothing was deployed: {step} failed "
+            f"({type(exc).__name__}). {advice} with evolution_implement_and_verify, or tell the "
+            "user which step failed."
+        )
+    finally:
+        await asyncio.to_thread(_tidy_build, skill_id, built)
+    return None if built else turn_stopped_error("request_mcp_creation")
+
+
+def _deploy_window(
+    skill_id: str, spec: dict[str, Any], source_code: str, requirements: str
+) -> dict[str, Any]:
+    """部署視窗上的字（ADR-0347）：程式照 CPython 讀檔換行再畫，名稱與說明畫成記號.
+
+    ``dependencies`` 是整份清單（空行也在：它會改變 pip 怎麼接行）；沒有要裝的是空字串。
+    """
     return {
         "skill_id": skill_id,
         "name": approval_window.shown(spec.get("name")),
         "description": approval_window.shown(spec.get("description")),
         "source_code": approval_window.shown(
             approval_window.file_text(source_code), multiline=True
+        ),
+        "dependencies": approval_window.shown(
+            requirements if requirements.strip() else "", multiline=True
         ),
         "is_creation": True,
     }
@@ -578,31 +667,34 @@ async def request_mcp_creation(
     if not EvolutionPathGuard.tool_file_exists(skill_id, "server.py"):
         return "Error: No implementation found. Run 'write_mcp_implementation' first."
         
+    note = ""  # 核准之後才出錯時，說清楚有沒有部署
     try:
-        await asyncio.to_thread(_deployment_config, skill_id)
-        source_code = EvolutionPathGuard.read_tool_file(skill_id, "server.py")
-        if source_code is None:
-            return _evolution_refused("skill_changed")
-        digest = ()
-        try:
-            contents = await asyncio.to_thread(_deployment_files, skill_id)
-            source_code = contents[0].decode("utf-8")
-            digest = _approval_digest(contents)
-        except EvolutionRefused as exc:
-            # 預覽後檔案消失仍保留身分審批；沒有完整快照的核准永遠不能部署。
-            if not isinstance(exc.__cause__, FileNotFoundError):
-                raise
-        spec_raw = EvolutionPathGuard.read_tool_file(skill_id, "spec.json") or "{}"
-        spec = json.loads(spec_raw)
+        # 合併工具交來的這次的內容（同一行程的 tuple；JSON 給不出來）。磁碟上的和它不同就不問人：
+        # 更早的試跑留下的程式，會在這次的試跑裡改寫剛寫好的檔案
+        submitted = kwargs.get("_evolution_submitted")
+        contents = (
+            [text.encode() for text in submitted] if isinstance(submitted, tuple)
+            else await asyncio.to_thread(_deployment_files, skill_id)
+        )
+        digest = _approval_digest(contents)
+        await asyncio.to_thread(_still_approved, skill_id, digest)
+        source_code, listed = (content.decode("utf-8") for content in contents)
+        requirements = listed.replace("\r\n", "\n")  # pip 讀起來一樣；單獨的 CR 照樣拒絕
+        grant = await _isolation_grant("request_mcp_creation", {"skill_id": skill_id}, kwargs)
+        await acquire_evolution_launch(grant, skill_id)  # 核准後建不起來的就不問人
+        spec = json.loads(EvolutionPathGuard.read_tool_file(skill_id, "spec.json") or "{}")
         # 視窗畫不出 Python 讀法的程式不跳出來（ADR-0347）；檢查與畫字都是逐字迴圈，在執行緒裡算
         refused = window_unshowable(
             "request_mcp_creation",
-            await asyncio.to_thread(approval_window.file_problems, source_code),
+            await asyncio.to_thread(approval_window.file_problems, source_code)
+            + await asyncio.to_thread(
+                approval_window.value_problems, requirements, executed=True
+            ),
             detail=_DEPLOY_UNSHOWABLE_DETAIL,
         )
         if refused:
             return refused
-        window = await asyncio.to_thread(_deploy_window, skill_id, spec, source_code)
+        window = await asyncio.to_thread(_deploy_window, skill_id, spec, source_code, requirements)
 
         # 1. 發起 HITL 審核
         exec_id = f"create_{skill_id}_{int(get_current_epoch())}"
@@ -619,17 +711,22 @@ async def request_mcp_creation(
             stopped=lambda: own_turn_over(ctx) or turn_lapsed(ctx, get_current_epoch()),
             session_id=kwargs.get("session_id"),
         )
-        if own_turn_over(ctx):  # 停止之後才按的核准不算（ADR-0318 2026-12-16 修訂）
-            return turn_stopped_error("request_mcp_creation")
-        if turn_lapsed(ctx, get_current_epoch()):  # 等卡時超過 1 小時沒操作（ADR-0366）
-            return presence_lapsed_error("request_mcp_creation", ctx)
-        if refused := system_tool_refusal(identity):  # 等視窗時主人可能換過
+        if refused := _deploy_gate(identity, ctx):
             return refused
         
         if not approved:
             return f"Rejected: User denied the creation of capability '{skill_id}'."
             
-        # 2. 熱部署 (使用 config_utils 讀寫設定)；command＝建置與驗證用的同一支 venv Python
+        # 2. 只留核准的內容（重建可能要幾分鐘，之後再看一次能不能部署）；提案只留視窗上有的
+        note = " (the user approved, but nothing was deployed; it needs a new approval)"
+        await asyncio.to_thread(_still_approved, skill_id, digest)
+        draft = json.dumps({"id": skill_id, "name": window["name"]}, ensure_ascii=False)
+        files = {"server.py": source_code, "requirements.txt": listed, "spec.json": draft}
+        refused = await _rebuild_for_deploy(skill_id, files, grant, ctx)
+        if refused := refused or _deploy_gate(identity, ctx):
+            return refused
+
+        # 3. 熱部署 (使用 config_utils 讀寫設定)；command＝剛重建的 venv Python
         server = EvolutionPathGuard.tool_zone(skill_id).child("server.py")
         entry = {
             "command": _venv_python(skill_id),
@@ -638,21 +735,26 @@ async def request_mcp_creation(
         }
         
         await asyncio.to_thread(_save_deployment, skill_id, digest, entry)
+        note = " (deployed and saved, but not started)"
 
-        # 3. 動態掛載
+        # 4. 動態掛載
         pm = ctx.get("protocol_manager")
         started = bool(pm and await pm.add_server(skill_id, ProtocolServerConfig(**entry)))
         state = (
             "started" if started
-            else "saved; not started, check MCP settings for isolation status"
+            else "saved; not started, check MCP settings for isolation status. If it needs a "
+            "package that is not in its dependency list, remove it in settings, then fix it"
         )
         return f"Evolution Success: Capability '{spec.get('name')}' {state}."
 
     except EvolutionRefused as exc:
-        return _evolution_refused(exc.reason)
+        return _evolution_refused(exc.reason, note)
+    except IsolationUnavailableError as exc:  # 這個名稱沒有「未隔離」的卡可以核准
+        card = " Only evolution_implement_and_verify with submit_for_deploy=true can ask them."
+        return _isolation_unavailable(skill_id, exc.reason, note, card)
     except Exception as e:
         logger.exception("🔥 Creation approval error")
-        return f"Error: {str(e)}"
+        return f"Error: {str(e)}{note}"
 
 
 # ── 演化管線 4→2（提案 §7 最後一項；狀態機驗序）────────────────────────────────
@@ -734,8 +836,9 @@ async def evolution_implement_and_verify(
             param="skill_id",
         )
 
-    # 同一次呼叫的 grant 交給兩個步驟（模型給的同名值會被這個物件蓋掉）
-    clean = {**_clean_kwargs(kwargs), "_evolution_grant": grant}
+    # 同一次呼叫的 grant 與內容交給三個步驟（模型給的同名值會被這兩個物件蓋掉）
+    submitted = (code, "\n".join(dependencies or []))
+    clean = {**_clean_kwargs(kwargs), "_evolution_grant": grant, "_evolution_submitted": submitted}
 
     impl = str(
         await write_mcp_implementation(
@@ -775,8 +878,9 @@ async def evolution_implement_and_verify(
             )
     elif passed:
         sections.append(
-            "Verification passed. Re-run with submit_for_deploy=true to request "
-            "deployment (user approval required). Only souls whose owners are all admins can "
+            "Verification passed. Re-run with submit_for_deploy=true and the same dependencies to "
+            "request deployment (user approval required). Deploying reinstalls from server.py and "
+            "the dependency list only. Only souls whose owners are all admins can "
             "deploy; otherwise tell the user to ask an admin."
         )
     return "\n\n".join(sections)

@@ -8,6 +8,8 @@
 
 〔[ADR-0377](0377-soul-is-not-an-administrator.md) 決定 14 修訂（2026-12-25）：`request_mcp_creation` 只有主人全是管理員的靈魂能用，其他一開始就拒絕，不跳視窗。〕
 
+〔[ADR-0275](0275-mcp-server-and-creation-trial-isolation.md) 修訂（2026-12-25）：部署事件多帶 `dependencies`（整份套件清單，視窗列出來）；核准之後只用核准的內容重建環境，才寫設定。〕
+
 ## 日期
 
 2026-07-12

@@ -45,7 +45,7 @@
 ## 其他核准畫面也照實畫看不見的字（2026-12-05，ADR-0347）
 
 - `tool_approval_request` 的 `review_reason`、`hook_reason` 是畫好的字（看不見的字、右到左的字變 `⟨U+XXXX⟩`，換行照留；`utils/approval_window.shown`）。欄位有無與空字串的意思不變。
-- `skill_creation_approval_request`：`source_code` 照 CPython 讀檔換行（CRLF 與單獨的 CR 都是 LF、檔頭 BOM 拿掉）再畫，`name`、`description`、`command` 是畫好的字。`server.py` 畫不出 Python 讀法（ADR-0346 的 P1～P5，另加 NUL）時不送這個事件，`request_mcp_creation` 回 `permission_denied`、`reason: "approval_card_unshowable"`。
+- `skill_creation_approval_request`：`source_code` 照 CPython 讀檔換行（CRLF 與單獨的 CR 都是 LF、檔頭 BOM 拿掉）再畫，`name`、`description`、`command` 是畫好的字。`dependencies` 是整份套件清單（畫好的字、空行也在；沒有要裝的是空字串，ADR-0275 的 2026-12-25 修訂）。`server.py` 或清單畫不出 Python、pip 的讀法（ADR-0346 的 P1～P5，另加 NUL）時不送這個事件，`request_mcp_creation` 回 `permission_denied`、`reason: "approval_card_unshowable"`。
 - `skill_install_approval_request`：`name`、`description`、`permissions`、`skill_id`、`command` 是畫好的字；`command` 與 `args` 每項另把空白、tab 畫成記號（前端用空白接成一行）；`env_requirements` 是原值（前端回傳 `env_vars` 的鍵）。市場項目的指令或參數畫不出來、型別不對（`command` 不是字串、`args`／`env_requirements` 不是字串清單）或環境變數名稱需要記號時不送這個事件，`request_skill_install` 回 `permission_denied`、`reason: "approval_card_unshowable"`（說明請使用者修正 `skill_market.json`）。
 - 舊終端通道的 `bash_approval_request`：`command` 是畫好的字；畫不出 shell 讀法的指令不送事件，`execute_command` 回 `permission_denied`、`reason: "approval_card_unshowable"`（見 `IDE_INTERFACE.md`）。
 - 前端照字串原樣顯示；EvolutionModal 與卡上理由那格不得加 `dir=auto` 或 `unicode-bidi: plaintext`。
@@ -412,7 +412,8 @@
 - 技能名稱只收 `[A-Za-z0-9][A-Za-z0-9_-]{0,63}`，拒絕 Windows 保留名稱及非字串。已部署能力不能再演化：原始設定中的停用、改名、巢狀路徑與實體別名也算；設定讀不到時拒絕，`reason=config_unreadable`。使用新 `skill_id`，或先由人於設定頁移除舊伺服器。
 - 部署判定會凍結明確引用的 `managed/<skill>`；command、載入程式的 env（如 `PYTHONPATH`／`NODE_PATH`）或選項（如 `uv run --directory`）指向 managed 根或其上層時，全部技能都凍結。只有普通參數或資料哨兵解析到 data 根時不因此凍結全部技能，安裝 Filesystem 不會阻擋未部署技能。設定無法讀取或結構錯誤仍全部拒絕演化。
 - 部署凍結與啟動分類共用 Proxy cwd、自建與第三方的 state home 作為解析基準，涵蓋尚不存在、沒有分隔符但帶副檔名的檔名；計算位置不建立目錄。
-- 同一技能的演化與部署不排隊；忙碌回 `validation_error`／`skill_busy`。部署名稱被占用或審批期間程式、依賴有變更時拒絕；只有 `server.py`、`requirements.txt` 兩檔各以原始位元組 SHA-256 核對，最後核對與寫入在同一 worker 完成。預覽後快照檔案消失時仍綁定身分送審，但任何核准都不能部署；目錄內其他可執行內容未綁定，見 `SECURITY.md`。
+- 同一技能的演化與部署不排隊；忙碌回 `validation_error`／`skill_busy`。部署名稱被占用或審批期間程式、依賴有變更時拒絕；只有 `server.py`、`requirements.txt` 兩檔各以原始位元組 SHA-256 核對，最後核對與寫入在同一 worker 完成。`requirements.txt` 不在、任一檔讀不到，或和 `evolution_implement_and_verify` 這次送來的不同時，不送審，回 `skill_changed`；沒有 `server.py` 時更早就回純文字的 `Error: No implementation found …`。
+- 核准之後才重建（ADR-0275 的 2026-12-25 修訂）：刪掉整個 `managed/<skill>`，只用核准的 `server.py` 與 `requirements.txt` 建 venv、裝套件（`spec.json` 只寫回 `id` 與視窗上的 `name`），可能要幾分鐘；期間工具仍在執行，確認視窗的呼叫已經回了成功。重建失敗、按了停止、超過 1 小時沒操作或主人不再全是管理員，都不寫設定；失敗回 `Error: '<skill>' was approved, but nothing was deployed: <哪一步> failed …`；核准之後才被拒絕的（名稱被占用、`skill_busy`、`skill_changed`、隔離沒了），`message` 也註明核准了但沒有部署。限制見 `SECURITY.md`。
 - 驗證必須真的啟動支援 modern MCP 的伺服器並收到非錯誤工具回應；輸出字串不決定成敗。部署存檔與啟動結果分開回報；未啟動時提示查看 MCP 隔離狀態。
 - 熱掛載先同步 registry 與安裝版本，再判定及連線；只有目前版本的連線仍存活才回報 `started`。技能安裝與演化部署都檢查 `add_server` 的結果；沒有 manager、握手中止、等待隔離或被重載取代時回報 `saved; not started`，設定仍已儲存。這是回報當下的結果：並行重載可能稍後連上，請以 MCP 清單狀態為準；隔離連線失聯後可沿目前版本重新連線。
 - principal-scoped 的遠端伺服器在 `add_server` 沒有 request context 時回 `False`，表示設定已登記但連線延後，並非安裝失敗；取得對應 principal 的 request context 才能建立連線。

@@ -131,7 +131,7 @@
 | 隔離 stdio、EOF 模式、stderr 上限與關閉順序 | `protocols/mcp/isolated_stdio.py`（`McpIsolatedLaunch`、`isolated_stdio_client`）；`utils/mcp_secrets.py` 共用遮罩 | `client`、manager、演化驗證、創建 SMOKE／EVAL |
 | 每台連線鎖、generation、重連排程與關機閘 | `protocols/manager.py`（`_judge`、`_reconnect`、`schedule_relaunch`、`begin_shutdown`） | 啟動、設定變更、隔離 listener、隔離 shared stdio 失聯 |
 | 創建一次授權的傳遞與本機層級選擇 | `services/creation/kinds.py`（`CreationLaunchContext`）；`services/isolation/policy.py` | 創建工具／HTTP → 引擎 SMOKE、COMMIT、EVAL；scaffold 看本機 |
-| 部署凍結、技能鎖、兩檔快照與協定驗證 | `services/isolation/evolution_command.py`、`tools/builtin/evolution.py`（`_verify_mcp`、`_save_deployment`）；配額／路徑守衛在 `services/evolution_security.py` | 四個演化入口、profile 取得、部署與 MCP 協定驗證 |
+| 部署凍結、技能鎖、兩檔快照、核准後重建（`.venv` 照清單建過的記號 `_ENVIRONMENT`）與協定驗證 | `services/isolation/evolution_command.py`、`tools/builtin/evolution.py`（`_verify_mcp`、`_still_approved`、`_build_environment`、`_rebuild_for_deploy`、`_save_deployment`）；配額／路徑守衛在 `services/evolution_security.py` | 四個演化入口、profile 取得、部署與 MCP 協定驗證 |
 | 未隔離卡片的內容完整性 | `services/approval_flow.py`、`services/tool_executor.py` | 後端核准閘與 ToukaChat 審批卡 |
 | 設定頁隔離徽章／啟動確認／側欄台數 | `McpIsolationBadge`、`McpManualStartDialog`、`IsolationBanner`；資料經 `useMcpIsolation`／`useIsolationStatus` | ToukaChat；原生 Windows 不計未隔離第三方，等待仍提示 |
 
@@ -361,7 +361,7 @@
 |---|---|---|
 | MCP stdio 子程序可以從父環境繼承哪些變數（白名單底；`PATH`、`HOME`、`SYSTEMROOT` 一類由 MCP SDK 的 `get_default_environment()` 帶；Windows 名稱不分大小寫） | `ToukaProxy/src/protocols/mcp/environment.py` `LAUNCH_ENV_ALLOWLIST`（`LaunchEnvironmentPolicy.production`／`clean` 共用） | 正式安裝的 MCP stdio 伺服器（白名單＋條目 `env`＋`TOOL_BASE_URL`）、創建引擎試跑 `services/creation/smoke.py`（白名單＋spec `env`、不解析哨兵） |
 | 哪些工具的結果要做終端自我修復（`[EXIT_CODE: N]` 非 0 附提示）與重複查詢只計一次的上限 | `services/tool_executor.py` `TERMINAL_REPAIR_TOOLS`、`MAX_TRACKED_REPAIR_RESULTS` | `ToolExecutor` 的終端修復區塊 |
-| 演化沙盒 venv 的 Python 路徑（`<工具沙盒根>/.venv/Scripts/python.exe`，POSIX `bin/python`） | `tools/builtin/evolution.py` `_venv_python`（`_VENV_DIR`） | 建 venv、pip 安裝、`verify_mcp_locally`、`request_mcp_creation` 寫進 `server_config.json` 的 `command` |
+| 演化沙盒 venv 的 Python 路徑（`<工具沙盒根>/.venv/Scripts/python.exe`，POSIX `bin/python`） | `tools/builtin/evolution.py` `_venv_python`（`_VENV_DIR`） | 建 venv、pip 安裝（試跑與部署的重建）、`verify_mcp_locally`、`request_mcp_creation` 寫進 `server_config.json` 的 `command` |
 | 演化與系統工具的 MCP 設定檔名 | `utils/config_utils.py` `MCP_CONFIG_FILENAME` | `tools/builtin/evolution.py`、`tools/builtin/system.py`、`services/isolation/evolution_command.py` |
 | 可當基礎／主要模型的一般模型（前端下拉；不列 `is_agent`、`owned_by` 是 human 或 touka） | `ToukaChat/src/lib/default_model.ts` `isSelectableBaseModel` | `ModelStudio` 基礎引擎下拉、`SoulStudio` 主要模型下拉 |
 | 最後一次還原的結果（`idle`／`running`／`failed`＋錯誤碼，只在記憶體） | `routers/system.py` `_last_restore`／`_record_restore`；模型 `models/system_restore.py` `RestoreStatus` | `GET /v1/system/restore/status`；ToukaChat `hooks/useRestoreWatch.ts`（`EnvSettings`） |

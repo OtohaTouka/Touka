@@ -29,6 +29,7 @@ from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
+from unittest.mock import AsyncMock
 
 import pytest
 import yaml
@@ -84,7 +85,7 @@ from src.services.review import evidence
 from src.tools import terminal
 from src.tools.builtin import evolution
 from src.tools.execution_context import APPROVED_BY_AUTO_REVIEWER
-from src.utils import dynamic_shell, touka_dirs
+from src.utils import config_utils, dynamic_shell, touka_dirs
 from src.utils.mcp_origin import OriginRecord, RawMcpEntry, classify
 from src.utils.permission_repair import set_permission_repair
 from src.utils.time_utils import get_monotonic_ms
@@ -103,6 +104,7 @@ from tests.support.dynamic_shell import (
 )
 from tests.support.isolation import match_state_root
 from tests.support.presence import fresh
+from tests.support.soul_owners import admins_own_souls as admins_own_souls
 from tests.support.web_turn import install_buffer, web_turn
 from tests.support.yolo_chains import FOLDER_AND_PIPE
 from tests.support.zone_records import expect_zone_refusal, raises_zone
@@ -1420,6 +1422,81 @@ async def test_evolution_build_and_verify_run_inside_landlock(
     assert Path(data["home"]) == (state / "home").resolve()
     assert data["big_write"] == "EFBIG"  # 驗證保留 FSIZE（啟動器在 exec 前套用）
     assert (root / "big.bin").stat().st_size <= MIB
+
+
+# 試跑留下、離開行程群組的子行程：開著技能資料夾，先寫一次；等 HOME 裡出現 ``again`` 再寫一次。
+# 兩種寫法：照絕對路徑，以及經一直開著的那個資料夾
+_ESCAPED_TRIAL = """
+import errno, os, time
+home, here = os.environ["HOME"], os.getcwd()
+held = os.open(".", os.O_RDONLY | os.O_DIRECTORY)
+def attempt(path, **where):
+    try:
+        os.close(os.open(path, os.O_CREAT | os.O_WRONLY, 0o600, **where))
+        return "ok"
+    except OSError as exc:
+        return errno.errorcode[exc.errno]
+def report(name):
+    tried = attempt(here + "/by_name.py"), attempt("by_folder.py", dir_fd=held)
+    with open(home + "/part", "w") as out:
+        out.write(" ".join(tried))
+    os.rename(home + "/part", home + "/" + name)
+report("before")
+end = time.monotonic() + 300
+while time.monotonic() < end and not os.path.exists(home + "/again"):
+    time.sleep(0.05)
+report("after")
+"""
+
+
+async def _content(path: Path, seconds: float = 30) -> str:
+    deadline = time.monotonic() + seconds
+    while not path.exists():
+        assert time.monotonic() < deadline, f"{path.name} did not appear"
+        await asyncio.sleep(0.05)
+    return path.read_text(encoding="utf-8")
+
+
+@pytest.mark.usefixtures("admins_own_souls")
+async def test_a_trial_that_is_still_running_cannot_write_into_the_deployed_folder(
+    tmp_path, monkeypatch, touka_landlock_requirement
+):
+    """更早的試跑用 ``setsid`` 留下行程（ADR-0275 2026-12-25 修訂）：它的寫入授權跟著舊資料夾.
+
+    部署換掉整個技能資料夾，所以同一個絕對路徑它也寫不進新的。真的建 venv，清單是空的、不連網。
+    """
+    layout = _layout(tmp_path)
+    root = await _isolated_evolution(monkeypatch, layout, touka_landlock_requirement)
+    monkeypatch.setattr(config_utils, "CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(evolution, "get_config_dir", lambda: tmp_path)
+    monkeypatch.setattr(evolution, "request_approval", AsyncMock(return_value=(True, {})))
+    home = layout.state_root / "proxy" / "evolution" / EVO_SKILL / "home"
+    call = {
+        "skill_id": EVO_SKILL, "test_tool_name": "probe", "identity": ALICE,
+        "test_arguments": {"paths": {}, "big": str(root / "big.bin"), "size": 1},
+    }
+    leaves_one = (
+        f"import subprocess\nsubprocess.Popen([sys.executable, '-c', {_ESCAPED_TRIAL!r}],"
+        " start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,"
+        " stderr=subprocess.DEVNULL)\n\ndef _call("
+    )
+    try:
+        result = await evolution.evolution_implement_and_verify(
+            code=EVO_SERVER.replace("def _call(", leaves_one), **call
+        )
+        assert "Verification passed" in result, result
+        assert await _content(home / "before") == "ok ok"  # 還活著，而且寫得到草稿
+        result = await evolution.evolution_implement_and_verify(
+            code=EVO_SERVER, submit_for_deploy=True, _interactive=True, **call
+        )
+        assert "Evolution Success" in result, result
+    finally:
+        home.mkdir(parents=True, exist_ok=True)
+        (home / "again").write_text("", encoding="utf-8")  # 失敗時也讓它自己結束
+    assert await _content(home / "after") == "EACCES ENOENT"
+    assert sorted(p.name for p in root.iterdir()) == [
+        ".venv", "requirements.txt", "server.py", "spec.json"
+    ]
 
 
 async def test_evolution_commands_from_a_reused_worker_keep_running(
@@ -3300,7 +3377,7 @@ async def test_verification_command_runs_inside_the_executor(tmp_path, monkeypat
 
 
 async def test_evolution_verify_runs_inside_the_executor(tmp_path, monkeypatch, executor):
-    """venv 先建好（建置要連網的 pip 不在這裡驗）；驗證在執行器裡跑、HOME 在執行器的 state."""
+    """venv 照空的清單先建好、直接沿用；驗證在執行器裡跑、HOME 在執行器的 state."""
     wiring = await _executor_wiring(monkeypatch, executor, tmp_path)  # 已讓 data 根指到執行器的
     limits = {"execution_timeout_sec": 60, "max_storage_mb": 50, "max_memory_mb": 1024}
     monkeypatch.setattr(evolution.autonomy_service, "config", {"sandbox_limits": limits})
@@ -3308,6 +3385,7 @@ async def test_evolution_verify_runs_inside_the_executor(tmp_path, monkeypatch, 
     root = Path(EvolutionPathGuard.get_tool_root(EVO_SKILL))
     venv = [sys.executable, "-m", "venv", "--without-pip", str(root / ".venv")]
     run_sync(venv, check=True, capture_output=True, timeout=120)
+    EvolutionPathGuard.write_tool_file(EVO_SKILL, "requirements.txt", "")  # 「照它建過」的記號
     secret = wiring.dirs.pd / "Bob" / "secret.txt"
     result = await evolution.evolution_implement_and_verify(
         skill_id=EVO_SKILL,
@@ -3319,6 +3397,7 @@ async def test_evolution_verify_runs_inside_the_executor(tmp_path, monkeypatch, 
         _call_id="evo-executor",
         _evolution_grant=wiring.grant,
     )
+    assert "Virtual environment created" not in result, result
     data = _verify_data(result)
     assert data["reads"] == {"bob": "EACCES"}, data
     assert data["home"] == str(wiring.dirs.state / "evolution" / EVO_SKILL / "home")

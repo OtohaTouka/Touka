@@ -63,10 +63,15 @@ class _Sandbox:
 
     def __init__(self) -> None:
         self.writes: list[str] = []
+        self.files = {"server.py": "", "requirements.txt": ""}
         self.commands: list[list[str]] = []
 
-    def write(self, _skill_id: str, filename: str, _content: str) -> None:
+    def write(self, _skill_id: str, filename: str, content: str) -> None:
         self.writes.append(filename)
+        self.files[filename] = content
+
+    def deployment_files(self, _skill_id: str) -> list[bytes]:
+        return [self.files[name].encode() for name in ("server.py", "requirements.txt")]
 
     def run(self, _skill_id: str, cmd_list: list[str], **_kwargs: Any) -> SimpleNamespace:
         self.commands.append(list(cmd_list))
@@ -95,8 +100,9 @@ def sandbox(monkeypatch: pytest.MonkeyPatch) -> _Sandbox:
     )
     monkeypatch.setattr(guard, "write_tool_file", recorder.write)
     monkeypatch.setattr(guard, "delete_tool_file", lambda *_a: True)
+    monkeypatch.setattr(guard, "delete_tool_tree", lambda *_a: None)
     monkeypatch.setattr(guard, "read_tool_file", lambda *_a: "{}")
-    monkeypatch.setattr(evolution_module.resource_manager, "read_file_binary", lambda *_a: b"{}")
+    monkeypatch.setattr(evolution_module, "_deployment_files", recorder.deployment_files)
     monkeypatch.setattr(guard, "run_sandbox_command", recorder.run)
     monkeypatch.setattr(evolution_module, "config_utils", MagicMock())
     session = SimpleNamespace(call_tool=AsyncMock(return_value=types.CallToolResult(content=[])))

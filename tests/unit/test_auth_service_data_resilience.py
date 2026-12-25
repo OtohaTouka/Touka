@@ -19,15 +19,20 @@ Red/Green table (before fix → after fix):
 
 from __future__ import annotations
 
+import errno
 import json
+import threading
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.user import User
+from src.services import auth_service
 from src.services.auth_service import AuthService
+from src.services.resource_manager import resource_manager
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -240,7 +245,9 @@ def test_admin_password_delivery_failure_never_commits_users(
 # ---------------------------------------------------------------------------
 
 
-def _refuse_reads(monkeypatch, times: int) -> list[float]:
+def _refuse_reads(
+    monkeypatch, times: int, error: OSError | None = None
+) -> list[float]:
     """前 ``times`` 次讀檔被拒；回等待的紀錄（不真的等）."""
     waits: list[float] = []
     real, left = Path.read_bytes, [times]
@@ -248,7 +255,7 @@ def _refuse_reads(monkeypatch, times: int) -> list[float]:
     def read_bytes(self: Path) -> bytes:
         if self.name == "users.json" and left[0]:
             left[0] -= 1
-            raise PermissionError(13, "being replaced")
+            raise error or PermissionError(13, "being replaced")
         return real(self)
 
     monkeypatch.setattr(Path, "read_bytes", read_bytes)
@@ -275,3 +282,106 @@ def test_a_file_that_stays_closed_is_still_an_error(auth, monkeypatch) -> None:
         auth.get_all_users()
     assert raised.value.code == ErrorCode.PERSISTENCE_ERROR
     assert 0 < sum(waits) < 1  # 不會把事件迴圈卡很久
+
+
+# ---------------------------------------------------------------------------
+# 從 Windows 掛進容器的資料夾，換檔的那一瞬間檔案會看成不在（ADR-0380 決定 12 的修訂）。
+# 這裡用「先刪掉、過一下才換過去」重現，讀的人要等換完，不能當成還沒有人註冊
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def slow_swap(auth, monkeypatch) -> Iterator[threading.Event]:
+    """另一條執行緒正在換檔，檔案這時看不到；回「換檔可以做完了」的開關."""
+    gone, finish = threading.Event(), threading.Event()
+    real = resource_manager.move_file
+
+    def move_file(src: Path, dst: Path) -> None:
+        Path(dst).unlink()
+        gone.set()
+        finish.wait(10)
+        real(src, dst)
+
+    monkeypatch.setattr(resource_manager, "move_file", move_file)
+    writer = threading.Thread(target=auth._write_users, args=(auth.get_all_users(),))
+    writer.start()
+    assert gone.wait(10)
+    yield finish
+    finish.set()
+    writer.join(10)
+
+
+@pytest.mark.parametrize(
+    ("ask", "expected"),
+    [
+        (lambda service: [u.id for u in service.get_all_users()], ["u1"]),
+        (lambda service: service.any_claimed_user(), True),
+        (lambda service: service.get_user_by_id("u1") is not None, True),
+    ],
+    ids=["all-users", "still-claimed", "one-user"],
+)
+def test_a_file_that_is_gone_during_the_swap_is_not_an_empty_list(
+    auth, slow_swap, ask, expected
+) -> None:
+    """這個程式還沒讀到過帳號時（剛啟動）也一樣，所以靠的是鎖，不是「讀到過」的記號."""
+    auth_service._files_with_users.clear()
+    answers: list[object] = []
+    fresh = AuthService(str(auth.users_file_path))  # 平常幾乎每次查帳號都是新的物件
+    reader = threading.Thread(target=lambda: answers.append(ask(fresh)))
+    reader.start()
+    reader.join(0.3)
+    assert answers == []  # 還在等換檔做完，沒有先回答
+    slow_swap.set()
+    reader.join(10)
+    assert answers == [expected]
+
+
+def test_the_swap_waits_until_a_read_is_done(auth, monkeypatch) -> None:
+    reading, finish, moved = threading.Event(), threading.Event(), threading.Event()
+    real_read, real_move = Path.read_bytes, resource_manager.move_file
+
+    def read_bytes(self: Path) -> bytes:
+        if self.name == "users.json" and threading.current_thread() is reader:
+            reading.set()
+            finish.wait(10)
+        return real_read(self)
+
+    def move_file(src: Path, dst: Path) -> None:
+        moved.set()
+        real_move(src, dst)
+
+    users = auth.get_all_users()
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    monkeypatch.setattr(resource_manager, "move_file", move_file)
+    reader = threading.Thread(target=auth.get_all_users)
+    reader.start()
+    assert reading.wait(10)
+    writer = threading.Thread(target=auth._write_users, args=(users,))
+    writer.start()
+    assert not moved.wait(0.3)
+    finish.set()
+    reader.join(10)
+    writer.join(10)
+    assert moved.is_set()
+
+
+def test_a_file_that_disappears_later_is_an_error_not_a_fresh_install(auth) -> None:
+    """鎖只管 Proxy 自己；別的程式把檔案拿走時，寧可這一次失敗，也不能重新打開首次安裝."""
+    assert auth.any_claimed_user()
+    auth.users_file_path.unlink()
+    fresh = AuthService(str(auth.users_file_path))
+    with pytest.raises(ToukaException) as raised:
+        fresh.any_claimed_user()
+    assert raised.value.code == ErrorCode.PERSISTENCE_ERROR
+    newcomer = User(id="u2", email="b@example.com", hashed_password="x")
+    with pytest.raises(ToukaException):
+        fresh._atomic_users_write(lambda users: users.append(newcomer))
+    assert not auth.users_file_path.exists()  # 沒有用只剩新帳號的清單蓋過去
+
+
+@pytest.mark.parametrize("code", [errno.ENOENT, errno.ENODATA], ids=["gone", "no-data"])
+def test_a_file_another_program_is_replacing_is_read_again(auth, monkeypatch, code) -> None:
+    """看得到檔案、讀的時候剛好不在：稍等再讀，不報錯（掛進容器的資料夾量到的兩種錯誤）."""
+    waits = _refuse_reads(monkeypatch, 1, OSError(code, "being replaced"))
+    assert [u.id for u in auth.get_all_users()] == ["u1"]
+    assert len(waits) == 1
