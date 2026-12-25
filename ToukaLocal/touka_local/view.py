@@ -249,6 +249,7 @@ _OPEN_FAILED: Final = "核准了，但沒有開放：{reason}"
 _TOUKA_CHANGES: Final = {
     "touka_removed": "Touka 設定頁拿掉了「{name}」。",
     "touka_read_only": "Touka 設定頁把「{name}」改成只能看。",
+    "touka_no_network": "Touka 設定頁關掉了「{name}」裡的程式上網，正在跑的已經停下。",
 }
 _CONTAINS_OPEN: Final = (
     "這一層包住了已經開放的{names}；要開放這一層，至少要先拿掉它們（在 Touka 設定頁或主視窗）"
@@ -370,7 +371,8 @@ EXEC_CONFIRM_RULES: Final = (
     "你原本自己在用的程式（例如自己裝的 ComfyUI）要改成交給靈魂跑。\n"
     "・不要用 VS Code 的信任模式打開這個資料夾；"
     "TortoiseGit 這類外掛光是瀏覽就會跑 git，不要對它開。\n"
-    "・重要的檔案不要放進去。\n"
+    "・重要的檔案不要放進去：裡面的程式可以上網，也就傳得出去。不需要的話，開放後在 Touka 設定頁"
+    "關掉（重新開放的照原來的設定）。\n"
     "・先拿掉這台電腦上任何指到這個資料夾的開機啟動、排程工作、捷徑、程式的設定與環境變數，"
     "不然你登入或用那些程式時，就會用你的身分跑裡面的東西。"
 )
@@ -951,7 +953,7 @@ _LEASE_CONFIRM: Final = (
     "這 7 天裡新開放的也算。現在有：\n{folders}\n\n"
     "主視窗勾了「照 Touka 的模式核准」時，Touka 放行的指令不會再問你；沒勾就每個都跳視窗。\n\n"
     "那些程式在隔離環境裡跑，改不到你其他的資料夾，但擋不住：\n"
-    "・上網，包括把那個資料夾裡的東西傳出去\n"
+    "・上網，包括把那個資料夾裡的東西傳出去（標「不能上網」的除外）\n"
     "・佔用處理器、顯示卡和磁碟空間\n"
     "・讀環境變數，以及 Windows 和你裝的程式存在登錄檔裡的設定與使用紀錄"
     "（例如最近開過的檔案、「執行」打過的指令）\n"
@@ -975,6 +977,7 @@ _LEASE_CONFIRM_REPLACES: Final = (
 )
 _LEASE_CONFIRM_LINES: Final = 5
 _LEASE_CONFIRM_PAUSED: Final = "（現在暫停）"
+_LEASE_CONFIRM_OFFLINE: Final = "（不能上網）"
 _LEASE_CONFIRM_PATH_CHARS: Final = 80
 _PROGRAM_NAME_CHARS: Final = 40
 _NOT_STOPPED: Final = (
@@ -1062,13 +1065,18 @@ def _first_few(lines: list[str]) -> str:
 
 
 def lease_confirm_text(
-    folders: list[tuple[str, bool]], variables: list[str] | None, *, replacing: bool
+    folders: list[tuple[str, bool, bool]], variables: list[str] | None, *, replacing: bool
 ) -> str:
     """開租約的確認框：固定的字，加上可以跑程式的資料夾、像金鑰的環境變數（太長的截短）。
 
-    ``folders`` 是（路徑、現在能不能用）；``variables`` 是全部的名稱，讀不到是 None。
+    ``folders`` 是（路徑、現在能不能用、能不能上網）；``variables`` 是全部的名稱，讀不到是 None。
     """
-    lines = [f"{shortened(path)}{'' if ok else _LEASE_CONFIRM_PAUSED}" for path, ok in folders]
+    lines = [
+        shortened(path)
+        + ("" if network else _LEASE_CONFIRM_OFFLINE)
+        + ("" if usable else _LEASE_CONFIRM_PAUSED)
+        for path, usable, network in folders
+    ]
     text = _LEASE_CONFIRM.format(
         folders=_first_few(lines) or "（目前沒有）", variables=_key_like_text(variables)
     )

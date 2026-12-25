@@ -1552,15 +1552,21 @@ def test_surfacing_never_asks_for_a_lease(main_window, monkeypatch) -> None:
 
 
 def test_the_confirm_lists_the_folders_that_run_programs(main_window, monkeypatch) -> None:
-    """可以跑程式的都列，暫停的也標出來。"""
+    """可以跑程式的都列；暫停的、不能上網的也標出來。"""
     window, _switches, _helper = main_window
     entries = [
-        (SimpleNamespace(path="D:\\Run", executable=True), True),
-        (SimpleNamespace(path="D:\\Gone", executable=True), False),
-        (SimpleNamespace(path="D:\\Read", executable=False), True),
+        (Grant("Run", "D:\\Run", writable=True, executable=True, network=True), True),
+        (Grant("Gone", "D:\\Gone", writable=True, executable=True), False),
+        (Grant("Read", "D:\\Read", writable=False), True),
     ]
     monkeypatch.setattr(window._grants, "snapshot", lambda: (1, entries))
-    assert window._folders_that_run_programs() == [("D:\\Run", True), ("D:\\Gone", False)]
+    listed = [("D:\\Run", True, True), ("D:\\Gone", False, False)]
+    assert window._folders_that_run_programs() == listed
+    assert [app_module._access_text(grant) for grant, _usable in entries] == [
+        "可以跑程式",
+        "可以跑程式，不能上網",
+        "只能看",
+    ]
 
 
 def test_quitting_with_an_unwritten_lease_end_warns_first(main_window, monkeypatch) -> None:

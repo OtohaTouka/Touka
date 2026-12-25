@@ -1,0 +1,319 @@
+"""每個可以跑程式的資料夾能不能上網（ADR-0382，小幫手 0.19.0）：存檔、關掉、重開後還是關著。"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import pytest
+from test_local_helper_cage import COMFY, EXEC_ENTRY, World, _inside
+from touka_local import exec_records as records_module
+from touka_local import grants as grants_module
+from touka_local.errors import Refused
+from touka_local.exec_records import NO_NETWORK_FOLDER
+from touka_local.grants import LIST_BROKEN, Grant
+from touka_local.revoke import CHANGE_NO_NETWORK, CHANGE_READ_ONLY, CHANGE_REMOVE
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+ONLINE = {**EXEC_ENTRY, "network": True}
+OFFLINE = {**EXEC_ENTRY, "network": False}
+NOTES = {"name": "Notes", "path": "D:\\Notes", "writable": True}
+
+
+@pytest.fixture
+def world(fs, tmp_path, clock) -> World:
+    fs.add_file(f"{COMFY}\\main.py", b"print()")
+    home = tmp_path / "home"
+    home.mkdir()
+    return World(fs, home, clock)
+
+
+def _saved(world: World) -> dict[str, Any]:
+    return json.loads(world.list_text())
+
+
+def _close(world: World) -> tuple[Grant, int, str]:
+    return world.book.shrink("ComfyUI", COMFY, CHANGE_NO_NETWORK)
+
+
+def _number(world: World) -> int | None:
+    return world.running.number(world.book.cage_at(COMFY) or "")
+
+
+def _online(world: World) -> bool:
+    (grant,) = world.book.grants()
+    return grant.network
+
+
+def _refused(work: Callable[[], object]) -> str:
+    with pytest.raises(Refused) as caught:
+        work()
+    return caught.value.code
+
+
+def _break(monkeypatch: pytest.MonkeyPatch, *, the_list: bool, the_mark: bool) -> None:
+    """名單檔、記號存不進去（被占住、磁碟滿了）。"""
+
+    def fail(*_args: object, **_kwargs: object) -> None:
+        raise OSError(28, "disk full")
+
+    if the_list:
+        monkeypatch.setattr(grants_module, "durable_replace_text", fail)
+    if the_mark:
+        monkeypatch.setattr(records_module, "durable_write_text", fail)
+
+
+# --- 存檔的格式 ---
+
+
+def test_a_folder_opened_in_the_main_window_can_go_online(world: World) -> None:
+    assert world.open() == Grant("ComfyUI", COMFY, writable=True, executable=True, network=True)
+    assert _saved(world)["v"] == 2
+    assert _saved(world)["grants"] == [ONLINE]
+
+
+def test_a_list_from_before_is_read_as_online_and_saved_at_once(world: World) -> None:
+    """0.18.0 以前沒有這個設定，那時都能上網。"""
+    world.write_list(json.dumps({"grants": [NOTES, EXEC_ENTRY]}))
+    assert [grant.network for grant in world.book.grants()] == [False, True]
+    assert _saved(world) == {"v": 2, "grants": [NOTES, ONLINE]}
+    assert not world.book.unsaved
+
+
+def test_a_list_from_before_that_cannot_be_saved_yet_is_saved_later(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with monkeypatch.context() as patch:
+        _break(patch, the_list=True, the_mark=False)
+        world.write_list(json.dumps({"grants": [EXEC_ENTRY]}))
+        assert _online(world)
+        assert world.book.unsaved
+        assert "v" not in _saved(world)
+    world.settle()
+    assert _saved(world) == {"v": 2, "grants": [ONLINE]}
+
+
+def test_a_list_with_nothing_to_change_is_not_written_again(world: World) -> None:
+    world.write_list(json.dumps({"v": 2, "grants": [NOTES, OFFLINE]}))
+    assert [grant.network for grant in world.book.grants()] == [False, False]
+    assert world.book.revision == 0
+    # 沒有縮排：還是手寫的那一份
+    assert "\n" not in world.list_text()
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"v": 2, "grants": [EXEC_ENTRY]},
+        {"v": 2, "grants": [{**EXEC_ENTRY, "network": None}]},
+        {"v": 2, "grants": [{**EXEC_ENTRY, "network": 1}]},
+        {"v": 2, "grants": [{**EXEC_ENTRY, "network": "yes"}]},
+        {"v": 2, "grants": [{**NOTES, "network": True}]},
+        {"grants": [ONLINE]},
+        {"v": 1, "grants": [EXEC_ENTRY]},
+        {"v": 3, "grants": [ONLINE]},
+        {"v": "2", "grants": [ONLINE]},
+        {"v": 2.0, "grants": [ONLINE]},
+        {"v": True, "grants": [ONLINE]},
+        {"v": None, "grants": [EXEC_ENTRY]},
+    ],
+)
+def test_a_list_that_does_not_say_clearly_is_not_understood(
+    world: World, payload: dict[str, Any]
+) -> None:
+    world.write_list(json.dumps(payload))
+    assert world.book.load_problem == LIST_BROKEN
+    assert world.book.grants() == []
+
+
+# --- 關掉 ---
+
+
+def test_closing_stops_what_runs_and_lasts(world: World) -> None:
+    world.open()
+    number = _number(world)
+    grant, revision, done = _close(world)
+    assert (grant.name, done) == ("ComfyUI", CHANGE_NO_NETWORK)
+    assert revision == world.book.revision
+    # 換了號碼：正在跑的、在等人按的都作廢；資料夾照樣能用
+    assert _number(world) not in {None, number}
+    assert world.book.snapshot()[1] == [(world.book.grants()[0], True)]
+    assert not _online(world)
+    assert _saved(world)["grants"] == [OFFLINE]
+    world.restart()
+    assert not _online(world)
+    assert _number(world) is not None
+
+
+def test_nothing_starts_until_it_is_written_down(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """停完到存好之間來了新的指令：拿不到號碼。"""
+    world.open()
+    seen: list[tuple[int | None, bool]] = []
+    save, mark = grants_module.durable_replace_text, records_module.durable_write_text
+
+    def saving(file: Path, text: str) -> None:
+        seen.append((_number(world), _online(world)))
+        save(file, text)
+
+    def marking(file: Path, text: str) -> None:
+        seen.append((_number(world), False))
+        mark(file, text)
+
+    monkeypatch.setattr(grants_module, "durable_replace_text", saving)
+    monkeypatch.setattr(records_module, "durable_write_text", marking)
+    _close(world)
+    assert seen == [(None, False), (None, False)]
+
+
+def test_closing_twice_stops_nothing(world: World) -> None:
+    world.open()
+    _close(world)
+    number, revision, text = _number(world), world.book.revision, world.list_text()
+    assert _close(world)[1:] == (revision, CHANGE_NO_NETWORK)
+    assert (_number(world), world.list_text()) == (number, text)
+
+
+def test_a_list_that_cannot_be_saved_is_closed_all_the_same(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """名單檔一直寫不進去就重開：檔裡還寫著能上網，照記號算。"""
+    world.open()
+    with monkeypatch.context() as patch:
+        _break(patch, the_list=True, the_mark=False)
+        assert _close(world)[2] == CHANGE_NO_NETWORK
+        assert (_online(world), world.book.unsaved) == (False, True)
+        assert _saved(world)["grants"] == [ONLINE]
+        world.restart()
+        assert (_online(world), _number(world) is not None) == (False, True)
+        assert _saved(world)["grants"] == [ONLINE]
+    world.settle()
+    assert _saved(world)["grants"] == [OFFLINE]
+
+
+def test_the_mark_also_beats_a_list_from_before(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.open()
+    with monkeypatch.context() as patch:
+        _break(patch, the_list=True, the_mark=False)
+        _close(world)
+        old = _saved(world)
+        world.write_list(json.dumps({"grants": [EXEC_ENTRY], "cages": old["cages"]}))
+        assert not _online(world)
+    world.restart()
+    assert not _online(world)
+
+
+def test_when_nothing_can_be_written_the_folder_has_to_be_opened_again(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """名單和記號都寫不進去：刪檔還做得到，沒有基準就不能跑。"""
+    world.open()
+    with monkeypatch.context() as patch:
+        _break(patch, the_list=True, the_mark=True)
+        assert _refused(lambda: _close(world)) == "stopped_not_saved"
+        assert not _online(world)
+        assert world.book.snapshot()[1][0][1] is False
+    world.restart()
+    assert world.book.snapshot()[1][0][1] is False
+
+
+def test_a_mark_that_cannot_be_read_counts(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    world.open()
+    look = Path.lstat
+
+    def denied(path: Path) -> Any:
+        if path.parent.name == NO_NETWORK_FOLDER:
+            raise PermissionError(5, "denied")
+        return look(path)
+
+    monkeypatch.setattr(Path, "lstat", denied)
+    world.restart()
+    assert not _online(world)
+
+
+def test_only_a_folder_that_runs_programs_can_be_closed(world: World) -> None:
+    world.fs.add_dir("D:\\Notes")
+    world.book.add("D:\\Notes", writable=True)
+    revision = world.book.revision
+    assert _refused(lambda: world.book.shrink("Notes", "D:\\Notes", CHANGE_NO_NETWORK)) == (
+        "run_not_executable"
+    )
+    assert _refused(lambda: world.book.shrink("Gone", "D:\\Notes", CHANGE_NO_NETWORK)) == (
+        "not_found"
+    )
+    assert world.book.revision == revision
+    assert world.book.shrink("Notes", "D:\\Notes", CHANGE_READ_ONLY)[2] == CHANGE_READ_ONLY
+
+
+# --- 重新開放 ---
+
+
+@pytest.mark.parametrize("how", ["stopped", "permissions"])
+@pytest.mark.parametrize("closed", [True, False])
+def test_opening_it_again_keeps_the_choice(world: World, how: str, closed: bool) -> None:
+    """定期檢查停用、權限被改過：不悄悄變回能上網。"""
+    world.open()
+    if closed:
+        _close(world)
+    if how == "stopped":
+        assert world.book.stop_using(world.book.watched()[0])
+        world.settle()
+    else:
+        world.api.perms[_inside("")] = world.table().root
+    world.restart()
+    assert world.open().network is not closed
+    world.restart()
+    assert _online(world) is not closed
+
+
+def test_after_taking_it_out_it_starts_over(world: World) -> None:
+    """拿掉再從主視窗開放是新的一次：確認框寫著能上網。"""
+    world.open()
+    _close(world)
+    assert world.book.shrink("ComfyUI", COMFY, CHANGE_REMOVE)[2] == CHANGE_REMOVE
+    world.settle()
+    assert not world.records.network_closed(COMFY)
+    assert world.open().network
+    world.restart()
+    assert _online(world)
+
+
+def test_a_folder_turned_into_one_that_runs_programs_starts_online(world: World) -> None:
+    world.book.add(COMFY, writable=True)
+    assert world.open().network
+
+
+def test_taking_it_out_without_saving_keeps_the_mark(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.open()
+    _close(world)
+    with monkeypatch.context() as patch:
+        _break(patch, the_list=True, the_mark=True)
+        assert _refused(lambda: world.book.remove("ComfyUI")) == "stopped_not_saved"
+        world.restart()
+        assert not _online(world)
+    assert world.records.network_closed(COMFY)
+
+
+def test_a_mark_that_cannot_be_taken_away_stops_the_opening(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """不然記憶體說能上網、重開之後又變成不能。"""
+    world.records.close_network(COMFY)
+    remove = Path.unlink
+
+    def stuck(path: Path, missing_ok: bool = False) -> None:
+        if path.parent.name == NO_NETWORK_FOLDER:
+            raise PermissionError(5, "denied")
+        remove(path, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", stuck)
+    assert _refused(world.open) == "io_error"
+    assert world.book.grants() == []

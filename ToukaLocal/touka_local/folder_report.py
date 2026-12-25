@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Final
 
+from touka_local.run_report import NOT_FOUND, OLD_TOUKA_SECONDS
+
 if TYPE_CHECKING:
     from touka_local.fsops import Clock
 
@@ -23,6 +25,17 @@ class FolderReporter:
         self._sent: tuple[int, bool] | None = None
         self._sent_at = 0.0
         self._failed_at: float | None = None
+        # 上一版的 Touka 沒有收「能不能上網」的入口：等到這時候才再問
+        self._network_again_at = 0.0
+
+    def network_due(self) -> bool:
+        """送名單之前，要不要先送能不能上網（ADR-0382）。"""
+        return self._clock() >= self._network_again_at
+
+    def network_answered(self, status: int) -> None:
+        """記下 Touka 怎麼回。"""
+        if status == NOT_FOUND:
+            self._network_again_at = self._clock() + OLD_TOUKA_SECONDS
 
     def due(self, revision: int, *, exposed: bool) -> bool:
         """這一輪要不要送。"""
@@ -47,3 +60,4 @@ class FolderReporter:
         """連線斷了或換了配對：重新連上時馬上再送。"""
         self._sent = None
         self._failed_at = None
+        self._network_again_at = 0.0

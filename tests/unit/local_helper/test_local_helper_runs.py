@@ -217,6 +217,7 @@ class World:
             place=FOLDER,
             command="python -V",
             given="1\n",
+            network=True,
             deadline=self.clock() + 60,
             details={
                 "job": f"job-{self.made}",
@@ -1543,13 +1544,34 @@ def test_with_nothing_to_do_it_touches_nothing(world: World) -> None:
     assert not (world.folder / CAGE_RUNS_FILE).exists()
 
 
+# --- 能不能上網（ADR-0382）---
+
+
+def test_what_was_checked_is_what_it_gets(world: World) -> None:
+    world.start(network=False)
+    assert world.windows.orders[-1].network is False
+
+
+def test_a_changed_setting_stops_the_one_being_started(world: World) -> None:
+    """程式建好、還沒恢復執行的時候關掉上網：號碼換了，不跑。"""
+
+    def closed() -> None:
+        world.until.cages.withdraw([ONE])
+        world.until.cages.refresh(lambda: [ONE, TWO], done=[ONE])
+
+    world.windows.during = closed
+    assert _refused(world.start) == "run_folder_paused"
+    assert not any(job.running for job in world.windows.jobs.values())
+
+
 # --- 要跑的位置 ---
 
 
 def test_the_place_is_looked_at_again_right_before_it_starts(world: World) -> None:
     """收工作時看過一次；等 Touka 回答、等上一個收乾淨之後再看，用磁碟上真的那個寫法開。"""
     world.start()
-    assert world.windows.orders == [Order(ONE, FOLDER, FOLDER.upper(), "python -V", "1\n")]
+    placed = Order(ONE, FOLDER, FOLDER.upper(), "python -V", "1\n", network=True)
+    assert world.windows.orders == [placed]
     world.gone.add(FOLDER)
     assert _refused(lambda: world.runs.check_room(FOLDER)) == "run_no_subfolder"
     assert _refused(world.start) == "run_no_subfolder"

@@ -98,7 +98,10 @@ FOLDER_REPORT_FIELDS: Final = frozenset(
     {"protocol", "instance", "revision", "exposed", "folders", "omitted"}
 )
 FOLDER_ENTRY_FIELDS: Final = frozenset({"name", "path", "writable", "usable", "executable"})
-# 設定頁縮小名單（ADR-0330 2b）：拿掉或改成只能讀，規則在 revoke.py
+# 可以跑程式的資料夾各自能不能上網（ADR-0382）：和開放名單同一個修改次數，另一個入口
+NETWORK_REPORT_FIELDS: Final = frozenset({"protocol", "instance", "revision", "folders"})
+NETWORK_ENTRY_FIELDS: Final = frozenset({"path", "network"})
+# 設定頁縮小名單（ADR-0330 2b）：拿掉、改成只能讀或關掉上網，規則在 revoke.py
 REVOKE_FIELDS: Final = frozenset({"name", "path", "change"})
 MAX_REPORTED_FOLDERS: Final = 64
 MAX_REPORTED_PATH_CHARS: Final = 1024
@@ -454,4 +457,21 @@ def folder_report(
         "exposed": exposed,
         "folders": entries,
         "omitted": omitted,
+    }
+
+
+def network_report(
+    *, instance: str, revision: int, folders: Iterable[tuple[str, bool]]
+) -> dict[str, Any]:
+    """每個可以跑程式的資料夾能不能上網。Touka 不收的不送：它那邊就是「不確定」。"""
+    entries = [
+        {"path": path, "network": network}
+        for path, network in folders
+        if is_reportable_text(path, MAX_REPORTED_PATH_CHARS)
+    ]
+    return {
+        "protocol": PROTOCOL_VERSION,
+        "instance": instance,
+        "revision": revision,
+        "folders": entries[:MAX_REPORTED_FOLDERS],
     }

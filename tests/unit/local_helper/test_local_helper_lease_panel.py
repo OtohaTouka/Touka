@@ -133,13 +133,14 @@ def setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 
 def test_confirming_starts_the_lease(setup) -> None:
-    setup.folders = [("Work/run", True)]
+    setup.folders = [("Work/run", True, False)]
     setup.panel.ask_to_start()
     assert setup.lease.status() is not None
     title, text, options = setup.asked[0]
     assert title == LEASE_CONFIRM_TITLE
     assert "7 天" in title
-    assert text == lease_confirm_text([("Work/run", True)], ["OPENAI_API_KEY"], replacing=False)
+    listed = [("Work/run", True, False)]
+    assert text == lease_confirm_text(listed, ["OPENAI_API_KEY"], replacing=False)
     assert "OPENAI_API_KEY" in text
     assert options["parent"] is setup.root
     assert "7 天" in setup.said[-1]

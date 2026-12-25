@@ -159,6 +159,9 @@ class _Client:
         self.folders.append(payload)
         return True
 
+    def report_network(self, _payload: dict[str, Any]) -> int:
+        return 200
+
     def report_runs(self, payload: dict[str, Any]) -> int:
         self.told.append(payload)
         return self.says()
@@ -463,6 +466,7 @@ def test_a_good_job_starts_with_exactly_what_was_checked(helper: _Helper) -> Non
         place="D:\\ComfyUI\\custom_nodes\\my node",
         command=r".\python.exe main.py",
         given="1\n2",
+        network=True,
         deadline=helper.clock() + START_SECONDS,
         details={
             "job": "job-1",
@@ -478,6 +482,25 @@ def test_a_good_job_starts_with_exactly_what_was_checked(helper: _Helper) -> Non
         name="ComfyUI",
         pairing="fp-1",
     )
+
+
+def test_a_folder_that_is_offline_starts_programs_offline(helper: _Helper) -> None:
+    helper.grants.shrink("ComfyUI", ARGS["path"], "no_network")
+    assert helper.refusal(helper.run()) == "started"
+    assert [approved.network for approved in helper.runs.started] == [False]
+
+
+def test_going_offline_while_touka_is_asked_voids_the_command(helper: _Helper) -> None:
+    """帶著的還是關掉之前的號碼：``Runs`` 恢復執行之前比號碼，就不會跑。"""
+
+    def says() -> bool:
+        helper.grants.shrink("ComfyUI", ARGS["path"], "no_network")
+        return True
+
+    helper.client.touka_says = says
+    assert helper.refusal(helper.run()) == "started"
+    (approved,) = helper.runs.started
+    assert approved.cage_number != helper.service.until.cages.number(approved.cage)
 
 
 def test_without_a_subfolder_it_runs_in_the_folder_itself(helper: _Helper) -> None:

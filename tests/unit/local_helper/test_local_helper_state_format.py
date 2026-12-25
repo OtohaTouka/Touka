@@ -29,8 +29,9 @@ WRITERS = {"durable_write_text", "durable_replace_text", "append_line"}
 # 寫紀錄的每一個函式 → 內容的指紋（不含說明與註解）。多一個、少一個、寫的東西變了都會紅
 _WRITTEN: dict[str, str] = {
     "exec_records.py:ExecRecords._write": "eb6defee6a3a1c13",
+    "exec_records.py:ExecRecords.close_network": "e1d17a58a06284c8",
     "exec_records.py:ExecRecords.save_baseline": "9c49f055037a63c5",
-    "grants.py:GrantBook._save": "d36ac161b6edcd06",
+    "grants.py:GrantBook._save": "8df57677b2193eeb",
     "lease.py:LeaseBook._write_latest": "8aa76740c52f3ed5",
     "operations.py:Operations._write_journal": "7ca7f06cb648cf11",
     "rollback.py:VersionBook._point_to": "69648841ec019832",
@@ -52,7 +53,7 @@ _SHAPES: dict[str, str] = {
     "cage_folder.py:permission_table": "bd753df3606114b4",
     "cage_launch.py:Desks._let_in": "ee9bf63c7bd50196",
     "cages.py:cage_entry": "5f63add0e492f515",
-    "grants.py:_entry": "2d3ab05f7f4ce1cd",
+    "grants.py:_entry": "8dcee5519a09180b",
     "lease.py:_text_for": "7701d84c3438a170",
     "operations.py:Operations._new_journal": "cf7472e6680f3a33",
     "operations.py:Operations.apply": "3819f3769037adce",
@@ -63,7 +64,7 @@ _SHAPES: dict[str, str] = {
     "../install.py:update_settings": "a02c330943dbb25b",
 }
 _NAMES = {
-    "state format": 3,
+    "state format": 4,
     "settings": "settings.json",
     "grants": "grants.json",
     "key": "decision_key",
@@ -72,6 +73,7 @@ _NAMES = {
     "lease": ("lease.json", 4),
     "revoked": ("exec_revoked.json", 1),
     "baselines": ("exec_baseline", 1),
+    "no network": ("exec_no_network", 1),
     "cage runs": ("cage_runs.json", 1),
     "run log": "runs",
     "journal": ".json",
@@ -171,6 +173,7 @@ def test_the_names_and_formats_are_known() -> None:
         "lease": (lease.LEASE_FILE, lease._FORMAT),
         "revoked": (exec_records.REVOKED_FILE, exec_records._FORMAT),
         "baselines": (exec_records.BASELINE_FOLDER, exec_records._FORMAT),
+        "no network": (exec_records.NO_NETWORK_FOLDER, exec_records._FORMAT),
         "cage runs": (run_records.CAGE_RUNS_FILE, run_records._FORMAT),
         "run log": run_records.RUNS_FOLDER,
         "journal": operations._JOURNAL_SUFFIX,

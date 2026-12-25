@@ -25,6 +25,7 @@ from touka_local.connection import (
 from touka_local.errors import Refused
 from touka_local.floors import plan_entries, window_reason
 from touka_local.folder_report import FolderReporter
+from touka_local.grants import LIST_UNREADABLE
 from touka_local.lease import (
     LEASE_ACCOUNT_UNREAD,
     LEASE_EXPOSED,
@@ -60,9 +61,16 @@ from touka_local.protocol import (
     RUN_ACTIONS,
     ProtocolError,
     folder_report,
+    network_report,
     result_payload,
 )
-from touka_local.revoke import revoke_data, verify_revoke
+from touka_local.revoke import (
+    CHANGE_NO_NETWORK,
+    CHANGE_READ_ONLY,
+    CHANGE_REMOVE,
+    revoke_data,
+    verify_revoke,
+)
 from touka_local.run_jobs import RUN_STOP, RunJobs, RunSources
 from touka_local.run_report import RunReporter, run_news
 from touka_local.run_request import (
@@ -123,6 +131,12 @@ STATE_TOUKA_OLDER: Final = "touka_older"
 STATE_NEEDS_NEW_PAIRING: Final = "needs_new_pairing"
 STATE_PAIRING_CHANGED: Final = "pairing_changed"
 
+# Touka 設定頁縮小名單之後，主視窗說做了哪一種（view.py 的 _TOUKA_CHANGES）
+_TOUKA_DID: Final = {
+    CHANGE_REMOVE: "touka_removed",
+    CHANGE_READ_ONLY: "touka_read_only",
+    CHANGE_NO_NETWORK: "touka_no_network",
+}
 NOTICE_NOT_CONFIRMED: Final = "not_confirmed"
 NOTICE_NOT_DELIVERED: Final = "result_not_delivered"
 NOTICE_FINISHED: Final = "finished"
@@ -330,6 +344,9 @@ class Client(Protocol):
 
     def report_folders(self, payload: dict[str, Any]) -> bool:
         """回報開放名單（ADR-0330）。"""
+
+    def report_network(self, payload: dict[str, Any]) -> int:
+        """回報每個資料夾能不能上網（ADR-0382），回狀態碼。"""
 
     def report_runs(self, payload: dict[str, Any]) -> int:
         """回報租約與程式（ADR-0353 PR 7a），回狀態碼。"""
@@ -756,13 +773,24 @@ class HelperService:
         """輪詢成功之後，該送的時候把開放名單送給 Touka（ADR-0330）。
 
         整理名單或送出時出任何錯，都只算這次送失敗，隔一陣子再試；輪詢照常，執行緒不會停。
+        讀不到自己的名單時不送：那時是空的，Touka 會以為全部拿掉了。
         """
         exposed = self.state == STATE_EXPOSED
         revision = self._grants.revision
+        if self._grants.load_problem == LIST_UNREADABLE:
+            return
         try:
             if not self._reporter.due(revision, exposed=exposed):
                 return
             revision, entries = self._grants.snapshot()
+            # 能不能上網先送，Touka 手上的名單就不會比它新
+            if self._reporter.network_due():
+                told = network_report(
+                    instance=self._instance,
+                    revision=revision,
+                    folders=[(g.path, g.network) for g, _usable in entries if g.executable],
+                )
+                self._reporter.network_answered(client.report_network(told))
             payload = folder_report(
                 instance=self._instance,
                 revision=revision,
@@ -1044,14 +1072,10 @@ class HelperService:
         """
         name, path, change = verify_revoke(job, self._decision_key())
         self._use_nonce(job)
-        grant, revision, removed = self._grants.shrink(name, path, change)
-        logger.info(
-            "Touka settings %s the open folder %s",
-            "removed" if removed else "made read only",
-            grant.name,
-        )
-        self.open_outcome = ("touka_removed" if removed else "touka_read_only", grant.name)
-        return revoke_data(grant, removed=removed, instance=self._instance, revision=revision)
+        grant, revision, done = self._grants.shrink(name, path, change)
+        logger.info("Touka settings changed the open folder %s: %s", grant.name, done)
+        self.open_outcome = (_TOUKA_DID[done], grant.name)
+        return revoke_data(grant, done=done, instance=self._instance, revision=revision)
 
     def _fill_open(self, job_id: str, path: str) -> None:
         """路徑檢查在自己的執行緒做：工作名額馬上放掉，Touka 量不出檢查花多久（ADR-0320）。"""

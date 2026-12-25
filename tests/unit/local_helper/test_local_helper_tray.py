@@ -370,7 +370,7 @@ def test_the_tooltip_shows_an_open_lease() -> None:
 
 def test_the_lease_confirm_names_the_folders() -> None:
     assert "（目前沒有）" in lease_confirm_text([], [], replacing=False)
-    text = lease_confirm_text([(f"Work/Run{i}", True) for i in range(7)], [], replacing=True)
+    text = lease_confirm_text([(f"Work/Run{i}", True, True) for i in range(7)], [], replacing=True)
     assert "・Work/Run4\n・另外還有 2 個\n" in text
     assert "Run5" not in text
     assert "會換成新的，重新算 7 天。靈魂正在跑的程式會全部停掉" in text
@@ -381,15 +381,17 @@ def test_the_lease_confirm_names_the_folders() -> None:
 
 def test_the_lease_confirm_keeps_its_buttons_on_the_screen() -> None:
     """很長的路徑截短、看不見的字元換成記號，確認框才不會把按鈕推出畫面。"""
-    text = lease_confirm_text([("Work/" + "x" * 5000 + "/end\u202e", False)], [], replacing=False)
+    long = ("Work/" + "x" * 5000 + "/end\u202e", False, False)
+    text = lease_confirm_text([long], [], replacing=False)
     assert max(len(line) for line in text.split("\n")) < 100
-    assert "end⍰（現在暫停）" in text
+    assert "end⍰（不能上網）（現在暫停）" in text
 
 
 def test_the_lease_confirm_names_paused_folders_too() -> None:
     """暫停的之後會恢復，租約照樣涵蓋它；Touka 回報的掛載位置就能讓它暫停（對抗式 DEV-B）。"""
-    text = lease_confirm_text([("Work/a", False), ("Work/b", True)], [], replacing=False)
-    assert "・Work/a（現在暫停）\n・Work/b\n" in text
+    folders = [("Work/a", False, True), ("Work/b", True, True), ("Work/c", True, False)]
+    text = lease_confirm_text(folders, [], replacing=False)
+    assert "・Work/a（現在暫停）\n・Work/b\n・Work/c（不能上網）\n" in text
 
 
 def test_the_lease_confirm_says_what_is_not_stopped() -> None:

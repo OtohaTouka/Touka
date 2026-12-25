@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from touka_local import acl
@@ -11,9 +11,10 @@ from touka_local.cage_boot import start_line
 from touka_local.cage_folder import cage_sid
 from touka_local.cage_launch import (
     CAGE_DESK_RIGHTS,
-    CAPABILITIES,
     DEFAULT_DESK,
     INPUT_DESK,
+    OFFLINE,
+    ONLINE,
     STATION_RIGHTS,
     Desks,
     Launcher,
@@ -34,11 +35,11 @@ SID = cage_sid(CAGE)
 ME, LOGON, APPS = "S-1-5-21-1-2-3-1001", "S-1-5-5-0-777", "S-1-15-2-1"
 WINDOWS, LOCAL, FOLDER = "W:/Windows", "U:/Local", "G:/games"
 PATCH = "U:/Local/ToukaLocal/cage-python"
-ORDER = Order(CAGE, FOLDER, f"{FOLDER}/mine", "python -", "print('中')\n")
+ORDER = Order(CAGE, FOLDER, f"{FOLDER}/mine", "python -", "print('中')\n", network=True)
 
 GOOD = TokenFacts(
     package=SID,
-    capabilities=frozenset(CAPABILITIES),
+    capabilities=frozenset(ONLINE),
     integrity="S-1-16-4096",
     privileges=frozenset({23}),
     deny_only=frozenset({LOGON, "S-1-5-32-544"}),
@@ -266,20 +267,39 @@ def test_what_is_started(api: FakeApi, launcher: Launcher) -> None:
     assert "CD" not in {name.upper() for name in values}
     assert values["PYTHONPATH"] == PATCH
     assert program.desk.startswith("WinSta0\\Touka-")
-    assert (program.container, program.capabilities) == (SID, CAPABILITIES)
+    assert (program.container, program.capabilities) == (SID, ONLINE)
     assert program.given == ORDER.given.encode()
     assert "print" not in program.line + program.environment
 
 
-def test_exactly_these_two_capabilities() -> None:
+def test_exactly_these_two_sets_of_capabilities() -> None:
     """要多給別的能力，先回到資安審查並問 Owner。"""
-    assert CAPABILITIES == (
-        # 上網
-        "S-1-15-3-1",
-        # registryRead
+    registry_read = (
         "S-1-15-3-1024-1065365936-1281604716-3511738428-1654721687-432734479-"
-        "3232135806-4053264122-3456934681",
+        "3232135806-4053264122-3456934681"
     )
+    assert OFFLINE == (registry_read,)
+    assert ONLINE == ("S-1-15-3-1", registry_read)
+
+
+@pytest.mark.parametrize("network", [True, False])
+def test_the_folder_decides_whether_it_goes_online(
+    api: FakeApi, launcher: Launcher, network: bool
+) -> None:
+    """給它的、開好之後核對的是同一份：多一個、少一個都不跑（ADR-0382）。"""
+    right, wrong = (ONLINE, OFFLINE) if network else (OFFLINE, ONLINE)
+    order = replace(ORDER, network=network)
+    api.theirs = replace(GOOD, capabilities=frozenset(right))
+    launcher.create(order, _none)
+    assert api.program is not None
+    assert api.program.capabilities == right
+    api.theirs = replace(GOOD, capabilities=frozenset(wrong))
+    assert _refused(lambda: launcher.create(order, _none)) == "run_not_caged"
+
+
+@pytest.mark.parametrize("network", [None, 1, "yes"])
+def test_anything_but_a_plain_yes_is_a_no(network: Any) -> None:
+    assert replace(ORDER, network=network).capabilities == OFFLINE
 
 
 @pytest.mark.parametrize(
@@ -306,8 +326,8 @@ def test_it_does_not_even_begin(
     [
         replace(GOOD, package=""),
         replace(GOOD, package=cage_sid(OTHER)),
-        replace(GOOD, capabilities=frozenset({*CAPABILITIES, "S-1-15-3-3"})),
-        replace(GOOD, capabilities=frozenset(CAPABILITIES[:-1])),
+        replace(GOOD, capabilities=frozenset({*ONLINE, "S-1-15-3-3"})),
+        replace(GOOD, capabilities=frozenset(ONLINE[:-1])),
         replace(GOOD, integrity="S-1-16-8192"),
         replace(GOOD, privileges=frozenset({23, 20})),
         replace(GOOD, deny_only=frozenset({"S-1-5-32-544"})),

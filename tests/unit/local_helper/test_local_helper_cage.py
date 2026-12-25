@@ -579,7 +579,7 @@ def test_opening_locks_every_item_and_lists_it_last(world) -> None:
         table.file,
         table.file,
     ]
-    assert grant == Grant("ComfyUI", COMFY, writable=True, executable=True)
+    assert grant == Grant("ComfyUI", COMFY, writable=True, executable=True, network=True)
     assert world.book.snapshot()[1] == [(grant, True)]
     assert world.api.identities == {cage.name}
     assert world.api.perms.keys() == {_inside(rel) for rel in ITEMS}
@@ -1139,7 +1139,7 @@ def test_taking_it_back_works_at_once_and_is_tidied_later(world, how) -> None:
     ]
     assert world.api.identities == set()
     assert world.book.cages() == []
-    assert json.loads(world.list_text()) == {"grants": []}
+    assert json.loads(world.list_text()) == {"v": 2, "grants": []}
     assert world.book.check_can_add(AI) == AI
 
 
@@ -1683,7 +1683,7 @@ def test_a_list_that_did_not_fit_is_saved_later(world, monkeypatch) -> None:
         world.settle()
         assert json.loads(world.list_text())["grants"] != []
     world.settle(rounds=1)
-    assert json.loads(world.list_text()) == {"grants": []}
+    assert json.loads(world.list_text()) == {"v": 2, "grants": []}
 
 
 def test_a_full_disk_is_not_tried_on_every_tick(world, monkeypatch) -> None:

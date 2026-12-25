@@ -14,10 +14,15 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from touka_local.approval import ApprovalGate
 from touka_local.errors import Refused
-from touka_local.grants import Environment, GrantBook
+from touka_local.grants import Environment, Grant, GrantBook
 from touka_local.operations import Operations
 from touka_local.protocol import DECIDED_BY_OPEN_REQUEST, Decision, Job, PollResponse
-from touka_local.revoke import CHANGE_READ_ONLY, CHANGE_REMOVE, verify_revoke
+from touka_local.revoke import (
+    CHANGE_NO_NETWORK,
+    CHANGE_READ_ONLY,
+    CHANGE_REMOVE,
+    verify_revoke,
+)
 from touka_local.service import HelperService
 from touka_local.signing import sign_revoke, text_fingerprint
 from touka_local.view import open_outcome_text, undo_result_text
@@ -58,6 +63,9 @@ class _Client:
     def result(self, job_id: str, payload: dict[str, Any]) -> bool:
         self.results.append((job_id, payload))
         return True
+
+    def report_network(self, _payload: dict[str, Any]) -> int:
+        return 200
 
     def report_runs(self, _payload: dict[str, Any]) -> int:
         return 200
@@ -268,6 +276,33 @@ def test_read_only_on_an_executable_folder_reports_removed(
     assert payload["data"]["removed"] is True
     assert "writable" not in payload["data"]
     assert grants.grants() == []
+
+
+def test_going_offline_answers_with_what_was_done(service, client, book, gate, tmp_path):
+    """不跳視窗；回報照名單實際做的說（ADR-0382）。"""
+    ran = Grant("Run", "D:\\Run", writable=True, executable=True, network=True)
+    book._put([*book.grants(), ran], [])
+    before = book.revision
+    payload = _poll(service, client, _job("run", "d:\\run", CHANGE_NO_NETWORK))
+    assert payload["status"] == "ok"
+    assert payload["data"] == {
+        "name": "Run",
+        "network": False,
+        "instance": service._instance,
+        "revision": before + 1,
+    }
+    assert gate.current is None
+    assert next(g for g in _saved(tmp_path) if g["name"] == "Run")["network"] is False
+    assert open_outcome_text(*service.open_outcome) == (
+        "Touka 設定頁關掉了「Run」裡的程式上網，正在跑的已經停下。"
+    )
+
+
+def test_only_folders_that_run_programs_go_offline(service, client, tmp_path):
+    before = _saved(tmp_path)
+    payload = _poll(service, client, _job("Open", "D:\\Open", CHANGE_NO_NETWORK))
+    assert (payload["status"], payload["code"]) == ("refused", "run_not_executable")
+    assert _saved(tmp_path) == before
 
 
 def test_read_only_on_a_read_only_folder_succeeds_without_saving(service, client, book):

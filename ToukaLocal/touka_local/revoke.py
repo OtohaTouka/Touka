@@ -1,8 +1,9 @@
-"""Touka 設定頁縮小開放名單（ADR-0330 2b）：拿掉，或改成只能讀。
+"""Touka 設定頁縮小開放名單（ADR-0330 2b）：拿掉、改成只能讀，或關掉上網（ADR-0382）。
 
 章只證明是 Touka 用配對的鑰匙送的，不跳視窗；一次性號碼由 ``service.py`` 記，只能用一次。
 名稱和路徑要對上名單上的同一筆（``GrantBook.shrink`` 在名單的鎖裡找、改）。只能縮小：
-沒有任何輸入能讓資料夾變成可以改，或讓名單變多。規則只放在這裡，``service.py`` 只負責接線。
+沒有任何輸入能讓資料夾變成可以改、可以上網，或讓名單變多。規則只放在這裡，``service.py`` 只負責
+接線。
 """
 
 from __future__ import annotations
@@ -24,8 +25,14 @@ if TYPE_CHECKING:
 
 CHANGE_REMOVE: Final = "remove"
 CHANGE_READ_ONLY: Final = "read_only"
-# 只有這兩種；parity 測試核對和 Touka 的 RevokeChange 相同
-REVOKE_CHANGES: Final = ("remove", "read_only")
+CHANGE_NO_NETWORK: Final = "no_network"
+# 只有這三種；parity 測試核對和 Touka 的 RevokeChange 相同
+REVOKE_CHANGES: Final = ("remove", "read_only", "no_network")
+_CHANGED: Final = {
+    CHANGE_REMOVE: {"removed": True},
+    CHANGE_READ_ONLY: {"writable": False},
+    CHANGE_NO_NETWORK: {"network": False},
+}
 
 
 def _text_within(value: object, limit: int) -> bool:
@@ -58,11 +65,10 @@ def verify_revoke(job: Job, key: bytes | None) -> tuple[str, str, str]:
     return name, path, change
 
 
-def revoke_data(grant: Grant, *, removed: bool, instance: str, revision: int) -> dict[str, Any]:
-    """回給 Touka 的結果：拿掉的帶 ``removed``，改成只能讀的帶 ``writable``。
+def revoke_data(grant: Grant, *, done: str, instance: str, revision: int) -> dict[str, Any]:
+    """回給 Touka 的結果：拿掉的帶 ``removed``，只能讀的帶 ``writable``，關掉上網的帶 ``network``。
 
-    照名單實際做了什麼回報，不照請求的改法：可以跑程式的資料夾兩種改法都整筆拿掉
-    （ADR-0353 PR 3b）。另帶存檔後的啟動編號與修改次數，Touka 用來丟掉縮小之前就在路上的舊回報。
+    照名單實際做了什麼（``done``）回報，不照請求的改法：可以跑程式的資料夾要改成只能讀，也是整筆
+    拿掉（ADR-0353 PR 3b）。另帶存檔後的啟動編號與修改次數，Touka 用來丟掉縮小之前就在路上的舊回報。
     """
-    changed: dict[str, bool] = {"removed": True} if removed else {"writable": False}
-    return {"name": grant.name, **changed, "instance": instance, "revision": revision}
+    return {"name": grant.name, **_CHANGED[done], "instance": instance, "revision": revision}

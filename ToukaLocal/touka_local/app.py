@@ -261,7 +261,7 @@ def _variable_names() -> list[str] | None:
 
 def _access_text(grant: Grant) -> str:
     if grant.executable:
-        return "可以跑程式"
+        return "可以跑程式" if grant.network else "可以跑程式，不能上網"
     return "可以改" if grant.writable else "只能看"
 
 
@@ -872,7 +872,7 @@ class MainWindow:
         columns = ("name", "path", "access", "state")
         self._grant_table = ttk.Treeview(frame, columns=columns, show="headings", height=2)
         for column, heading, width in zip(
-            columns, ("名稱", "位置", "權限", "狀態"), (130, 420, 90, 90), strict=True
+            columns, ("名稱", "位置", "權限", "狀態"), (130, 360, 150, 90), strict=True
         ):
             self._grant_table.heading(column, text=heading)
             self._grant_table.column(
@@ -1410,13 +1410,13 @@ class MainWindow:
         left = self._service.not_stopped()
         return self._folder_watch.look_now() or ("run_not_stopped" if left else None)
 
-    def _folders_that_run_programs(self) -> list[tuple[str, bool]]:
-        """開租約的確認框要列的：每個可以跑程式的資料夾，與現在能不能用。
+    def _folders_that_run_programs(self) -> list[tuple[str, bool, bool]]:
+        """開租約的確認框要列的：每個可以跑程式的資料夾，現在能不能用，能不能上網。
 
         暫停的也要列：恢復之後租約照樣涵蓋它，而 Touka 回報的掛載位置就能讓它暫停。
         """
         _revision, entries = self._grants.snapshot()
-        return [(grant.path, usable) for grant, usable in entries if grant.executable]
+        return [(g.path, usable, g.network) for g, usable in entries if g.executable]
 
     def _show_window(self) -> None:
         self._root.deiconify()

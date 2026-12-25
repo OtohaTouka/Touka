@@ -59,9 +59,11 @@ def _capability(name: str) -> str:
     return "S-1-15-3-1024-" + "-".join(parts)
 
 
-# 上網；讀登錄檔（沒有它連 Python 都開不了）。要多給別的，先回到資安審查並問 Owner：PowerShell 還要
-# 兩個（登記事件記錄、叫用 COM），2026-12-19 決定先不給
-CAPABILITIES: Final = ("S-1-15-3-1", _capability("registryRead"))
+# 讀登錄檔（沒有它連 Python 都開不了）；可以上網的資料夾多一個。只有這兩種組合（ADR-0382）。
+# 要多給別的，先回到資安審查並問 Owner：PowerShell 還要兩個（登記事件記錄、叫用 COM），2026-12-19
+# 決定先不給
+OFFLINE: Final = (_capability("registryRead"),)
+ONLINE: Final = ("S-1-15-3-1", *OFFLINE)
 
 
 @dataclass(frozen=True)
@@ -184,13 +186,19 @@ class StationNote(Protocol):
 
 @dataclass(frozen=True)
 class Order:
-    """要跑的一件：哪個籠子、開放的資料夾、在裡面的哪裡跑、指令、給它讀的內容。"""
+    """要跑的一件：哪個籠子、開放的資料夾、在裡面的哪裡跑、指令、給它讀的內容、能不能上網。"""
 
     cage: str
     folder: str
     place: str
     command: str
     given: str
+    network: bool
+
+    @property
+    def capabilities(self) -> tuple[str, ...]:
+        """給它的和開好之後核對的，都用這一份。"""
+        return ONLINE if self.network is True else OFFLINE
 
 
 @dataclass(frozen=True)
@@ -317,9 +325,8 @@ class Launcher:
         started = self._api.start(self._program(order, container, name), job)
         held = [started.process, started.thread, started.output]
         try:
-            problem = wrong_token(
-                self._api.facts(started.process), container, me, self._api.my_logon()
-            )
+            facts, my_logon = self._api.facts(started.process), self._api.my_logon()
+            problem = wrong_token(facts, container, order.capabilities, me, my_logon)
             if not self._api.in_job(started.process, job):
                 problem = "job"
             held.append(self._api.asking_token(started.process))
@@ -397,19 +404,23 @@ class Launcher:
             environment="".join(f"{name}={values[name]}\0" for name in names) + "\0",
             desk=f"WinSta0\\{desk}",
             container=container,
-            capabilities=CAPABILITIES,
+            capabilities=order.capabilities,
             given=order.given.encode(),
             pipe_bytes=PIPE_BYTES,
         )
 
 
 def wrong_token(
-    facts: TokenFacts, container: str, me: TokenFacts, my_logon: frozenset[str]
+    facts: TokenFacts,
+    container: str,
+    capabilities: tuple[str, ...],
+    me: TokenFacts,
+    my_logon: frozenset[str],
 ) -> str | None:
     """哪一項不對；全對是 None。"""
     checks = {
         "package": facts.package == container,
-        "capabilities": facts.capabilities == frozenset(CAPABILITIES),
+        "capabilities": facts.capabilities == frozenset(capabilities),
         "integrity": facts.integrity == _LOW,
         "privileges": facts.privileges <= {_PASS_THROUGH},
         "logon": bool(my_logon) and my_logon <= facts.deny_only,

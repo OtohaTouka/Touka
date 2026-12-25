@@ -64,7 +64,7 @@ def _run(place: Path, command: str) -> list[str]:
 
 
 def _by_cmd(place: Path, command: str) -> subprocess.CompletedProcess[bytes]:
-    order = Order("cage", str(place), str(place), command, GIVEN)
+    order = Order("cage", str(place), str(place), command, GIVEN, network=False)
     return subprocess.run(
         start_line(f"{WINDOWS}\\System32\\cmd.exe"),
         input=GIVEN.encode(),

@@ -491,6 +491,10 @@ class ToukaClient:
         """把開放名單送給 Touka，給配對的人在設定頁看（ADR-0330）。先打招呼；只有 200 算送到。"""
         return self._accepted("/folder-report", payload)
 
+    def report_network(self, payload: dict[str, Any]) -> int:
+        """把每個資料夾能不能上網送給 Touka（ADR-0382），回狀態碼；連不上是 0。"""
+        return self._ask("/network-report", payload)[0]
+
     def report_runs(self, payload: dict[str, Any]) -> int:
         """把租約與程式的樣子送給 Touka（ADR-0353 PR 7a），回狀態碼；連不上是 0。"""
         return self._ask("/run-report", payload)[0]

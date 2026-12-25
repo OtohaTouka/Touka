@@ -49,7 +49,7 @@ class Cage:
         (self.patch / "sitecustomize.py").write_bytes(PYTHON_PATCH.encode())
 
     def values(self, command: str, place: Path | None = None) -> dict[str, str]:
-        order = Order("cage", str(self.work), str(place or self.work), command, "")
+        order = Order("cage", str(self.work), str(place or self.work), command, "", network=False)
         return environment(
             order,
             environ={},

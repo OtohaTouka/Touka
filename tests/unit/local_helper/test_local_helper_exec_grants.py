@@ -139,11 +139,17 @@ def _open_exec(fs, book: GrantBook, path: str = COMFY) -> Grant:
 # --- 名單檔的格式 ---------------------------------------------------------
 
 
-def test_an_executable_folder_is_saved_with_a_fourth_field(fs, book, tmp_path) -> None:
+def test_an_executable_folder_is_saved_with_two_more_fields(fs, book, tmp_path) -> None:
     _open_exec(fs, book)
     saved = json.loads((tmp_path / "grants.json").read_text(encoding="utf-8"))
     assert saved["grants"] == [
-        {"name": "ComfyUI", "path": COMFY, "writable": True, "executable": True}
+        {
+            "name": "ComfyUI",
+            "path": COMFY,
+            "writable": True,
+            "executable": True,
+            "network": True,
+        }
     ]
 
 
@@ -151,7 +157,8 @@ def test_without_executable_folders_the_file_keeps_three_fields(fs, book, tmp_pa
     fs.add_dir("D:\\Notes")
     book.add("D:\\Notes", writable=True)
     saved = json.loads((tmp_path / "grants.json").read_text(encoding="utf-8"))
-    assert saved == {"grants": [{"name": "Notes", "path": "D:\\Notes", "writable": True}]}
+    notes = {"name": "Notes", "path": "D:\\Notes", "writable": True}
+    assert saved == {"v": 2, "grants": [notes]}
 
 
 def test_both_formats_are_read_back(fs, env, tmp_path, clock, locations, records) -> None:
@@ -177,7 +184,7 @@ def test_both_formats_are_read_back(fs, env, tmp_path, clock, locations, records
     )
     assert loaded.grants() == [
         Grant("Notes", "D:\\Notes", writable=False),
-        Grant("ComfyUI", COMFY, writable=True, executable=True),
+        Grant("ComfyUI", COMFY, writable=True, executable=True, network=True),
     ]
 
 
@@ -218,7 +225,7 @@ def test_opening_records_the_location_before_the_list_is_saved(fs, book, records
     records.remember = remember  # type: ignore[method-assign]
     records.save_baseline = baseline  # type: ignore[method-assign]
     grant = _open_exec(fs, book)
-    assert grant == Grant("ComfyUI", COMFY, writable=True, executable=True)
+    assert grant == Grant("ComfyUI", COMFY, writable=True, executable=True, network=True)
     assert order == ["remember", "baseline"]
     assert records.paths() == (COMFY,)
 
@@ -302,7 +309,7 @@ def test_a_writable_folder_can_be_made_executable_in_place(fs, book) -> None:
     book.add(COMFY, writable=True)
     grant = _make(book, _scan())
     assert book.grants() == [grant]
-    assert grant == Grant("ComfyUI", COMFY, writable=True, executable=True)
+    assert grant == Grant("ComfyUI", COMFY, writable=True, executable=True, network=True)
 
 
 def test_overlapping_another_folder_is_still_refused(fs, book) -> None:
@@ -339,17 +346,17 @@ def test_file_tools_do_not_see_executable_folders(fs, book) -> None:
 @pytest.mark.parametrize("change", ["remove", "read_only"])
 def test_touka_taking_it_back_removes_the_whole_entry(fs, book, change) -> None:
     _open_exec(fs, book)
-    grant, _revision, removed = book.shrink("ComfyUI", COMFY, change)
+    grant, _revision, done = book.shrink("ComfyUI", COMFY, change)
     assert grant.executable is True
-    assert removed is True
+    assert done == "remove"
     assert book.grants() == []
 
 
 def test_shrinking_an_ordinary_folder_is_unchanged(fs, book) -> None:
     fs.add_dir("D:\\Notes")
     book.add("D:\\Notes", writable=True)
-    _grant, _revision, removed = book.shrink("Notes", "D:\\Notes", "read_only")
-    assert removed is False
+    _grant, _revision, done = book.shrink("Notes", "D:\\Notes", "read_only")
+    assert done == "read_only"
     assert book.grants() == [Grant("Notes", "D:\\Notes", writable=False)]
 
 
