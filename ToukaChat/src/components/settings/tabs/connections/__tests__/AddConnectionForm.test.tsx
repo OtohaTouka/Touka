@@ -8,6 +8,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { act, render, screen, fireEvent } from '@testing-library/react';
 import React from 'react';
 import { AddConnectionForm } from '../AddConnectionForm';
+import type { ConnectionDraft } from '@/lib/connectionEdit';
 import type { Connection } from '@/lib/types';
 
 const SECRET = 'sk-super-secret-value';
@@ -63,8 +64,19 @@ describe('AddConnectionForm 換網址要重填金鑰（ADR-0361 決定 14 修訂
     fireEvent.change(screen.getAllByRole('textbox')[1], { target: { value } });
   const save = () => fireEvent.click(screen.getByRole('button', { name: '儲存變更' }));
 
-  function edit(editing: Connection, onSave = vi.fn(async (..._args: unknown[]) => {}), inUse = false) {
-    const props = { onAdd: vi.fn(), onCancelEdit: vi.fn(), editing, onSave, inUse };
+  const SWITCHES = '存檔會換後端並登出（會先問你）。金鑰不會跟過去，換過去之後要再填；其他改動也請再看一次。';
+  const pickProvider = (name: RegExp) => {
+    Element.prototype.scrollIntoView = vi.fn();
+    fireEvent.keyDown(screen.getAllByRole('combobox')[0], { key: 'Enter' });
+    fireEvent.keyDown(screen.getByRole('option', { name }), { key: 'Enter' });
+  };
+
+  function edit(
+    editing: Connection,
+    onSave = vi.fn(async (..._args: unknown[]) => {}),
+    switchesBackend?: (draft: ConnectionDraft) => boolean,
+  ) {
+    const props = { onAdd: vi.fn(), onCancelEdit: vi.fn(), editing, onSave, switchesBackend };
     render(<AddConnectionForm {...props} />);
     return onSave;
   }
@@ -95,20 +107,44 @@ describe('AddConnectionForm 換網址要重填金鑰（ADR-0361 決定 14 修訂
     const note = '金鑰留空的話，存著的網址和金鑰都不會變。要換網址，請把金鑰一起重填，或刪掉這一筆再新增。';
     expect(screen.getByText(note)).toBeTruthy();
     expect(screen.queryByText(NEEDED)).toBeNull();
-    Element.prototype.scrollIntoView = vi.fn();
-    fireEvent.keyDown(screen.getAllByRole('combobox')[0], { key: 'Enter' });
-    fireEvent.keyDown(screen.getByRole('option', { name: /LiteLLM/ }), { key: 'Enter' });
+    pickProvider(/LiteLLM/);
     expect(screen.getByText(NEEDED)).toBeTruthy();
     expect(screen.queryByText(note)).toBeNull();
   });
 
-  it('正在連的那一筆：說明是換後端、金鑰不會跟過去；只差 /v1 不算換', () => {
-    edit({ ...conn, provider: 'proxy', url: 'http://localhost:8000' }, undefined, true);
-    const note = '這是這個瀏覽器正在連的 Touka。存檔會換到新網址並登出（會先問你）；這裡填的金鑰不會跟過去，要到那邊重新填。';
+  it('別的供應商改成 Touka Proxy 又換網址：照一般的說明（後端看的是存著的那一筆）', () => {
+    edit(conn);
+    pickProvider(/Touka/);
     setUrl('http://office.lan:8000');
-    expect(screen.getByText(note)).toBeTruthy();
-    setUrl('http://localhost:8000/v1');
-    expect(screen.queryByText(note)).toBeNull();
+    expect(screen.getByText(NEEDED)).toBeTruthy();
+    expect(screen.queryByText(/存著的網址和金鑰都不會變/)).toBeNull();
+  });
+
+  it('存檔會換後端：只說換後端，用的是表單現在的內容', () => {
+    const switchesBackend = vi.fn(({ url, provider }: ConnectionDraft) =>
+      provider !== 'proxy' || url === 'http://office.lan:8000');
+    edit({ ...conn, provider: 'proxy', url: 'http://home.lan:8000' }, undefined, switchesBackend);
+    expect(screen.queryByText(SWITCHES)).toBeNull();
+
+    setUrl('http://office.lan:8000');
+    expect(screen.getByText(SWITCHES)).toBeTruthy();
+    expect(screen.queryByText(/存著的網址和金鑰都不會變/)).toBeNull();
+
+    setUrl('http://home.lan:8000');
+    expect(screen.queryByText(SWITCHES)).toBeNull();
+
+    pickProvider(/LiteLLM/); // 網址沒變，這一筆不再是 Proxy
+    expect(screen.getByText(SWITCHES)).toBeTruthy();
+    expect(screen.queryByText(NEEDED)).toBeNull();
+  });
+
+  it('存檔會換後端、原本沒有存金鑰：一樣要說，勾了更換金鑰也還在', () => {
+    edit({ ...conn, apiKey: '', provider: 'proxy' }, undefined, ({ url }) => url !== conn.url);
+    setUrl('http://office.lan:8000');
+    expect(screen.getByText(SWITCHES)).toBeTruthy();
+    fireEvent.click(screen.getByRole('checkbox', { name: '更換 API Key' }));
+    fireEvent.change(keyInput()!, { target: { value: 'made-up-key' } });
+    expect(screen.getByText(SWITCHES)).toBeTruthy();
   });
 
   it('只差結尾斜線、大小寫、預設埠：不打開', () => {
@@ -158,6 +194,21 @@ describe('AddConnectionForm 換網址要重填金鑰（ADR-0361 決定 14 修訂
     expect(screen.getByRole('button', { name: '儲存變更' })).toBeEnabled();
     expect(screen.getByRole('button', { name: '取消' })).toBeEnabled();
   });
+});
+
+it('新增：填的每一欄都送出去，金鑰也在', () => {
+  const onAdd = vi.fn();
+  render(<AddConnectionForm onAdd={onAdd} />);
+  const [name, url] = screen.getAllByRole('textbox');
+  fireEvent.change(name, { target: { value: 'Office' } });
+  fireEvent.change(url, { target: { value: 'http://office.lan:8000' } });
+  fireEvent.change(document.querySelector('input[type="password"]')!, { target: { value: 'typed-key' } });
+  fireEvent.click(screen.getByRole('button', { name: /新增連線/ }));
+
+  expect(onAdd.mock.calls).toEqual([[{
+    name: 'Office', url: 'http://office.lan:8000', apiKey: 'typed-key',
+    provider: 'proxy', protocol: 'openai', enabled: true, requestTimeoutMs: undefined,
+  }]]);
 });
 
 describe('AddConnectionForm 逾時欄位（P5-#4）', () => {

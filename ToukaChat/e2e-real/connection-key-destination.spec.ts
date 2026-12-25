@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page, type TestInfo } from "@playwright/test";
 import fs from "node:fs";
 import { adminLogin, disableHooks, refreshModels } from "./lib/api";
-import { ENV_PASSWORD, FAKE_MODEL_ORIGIN } from "./lib/constants";
+import { API_ORIGIN, ENV_PASSWORD, FAKE_MODEL_ORIGIN } from "./lib/constants";
 import { sandboxConfigText } from "./lib/control";
 import { loginInBrowser, openSideMenu, shot } from "./lib/ui";
 
@@ -23,6 +23,7 @@ interface StoredConnection {
   name: string;
   url: string;
   apiKey: string | null;
+  provider?: string;
 }
 type Servers = Record<string, { args?: string[]; env?: Record<string, string> }>;
 
@@ -34,15 +35,16 @@ const connections = (): StoredConnection[] =>
 const servers = (): Servers => JSON.parse(sandboxConfigText(MCP_CONFIG)).mcpServers;
 const relay = () => connections().find((connection) => connection.id === "e2e-relay");
 
-/** 沙盒原本的連線之外，再加一條有金鑰的。 */
-function seedRelay(url: string, apiKey: string): string {
+/** 沙盒原本的連線之外，再加幾條。 */
+function seedConnections(...added: StoredConnection[]): string {
   const document = JSON.parse(before.get(CONNECTIONS)!) as { connections: object[] };
-  document.connections.push({
-    id: "e2e-relay", name: RELAY, url, apiKey,
-    provider: "custom", protocol: "openai", enabled: true,
-  });
+  const common = { provider: "custom", protocol: "openai", enabled: true };
+  document.connections.push(...added.map((connection) => ({ ...common, ...connection })));
   return sandboxConfigText(CONNECTIONS, JSON.stringify(document));
 }
+
+const seedRelay = (url: string, apiKey: string): string =>
+  seedConnections({ id: "e2e-relay", name: RELAY, url, apiKey });
 
 /** 停用的兩台：一台有金鑰、一台沒有。停用的不會真的啟動。 */
 function seedServers(): string {
@@ -89,12 +91,14 @@ const keyField = (page: Page) => page.getByPlaceholder("sk-...");
 const keyNeeded = (page: Page) =>
   page.getByRole("note").filter({ hasText: "網址換了，原本的金鑰不會跟過去" });
 
-async function editRelay(page: Page, ...labels: string[]): Promise<Locator> {
+async function editConnection(page: Page, name: string, ...labels: string[]): Promise<Locator> {
   await openSettings(page, ...labels, "連接端點");
-  await page.getByRole("button", { name: `編輯連線 ${RELAY}` }).click();
-  await expect(page.getByText(`編輯中：${RELAY}`)).toBeVisible();
+  await page.getByRole("button", { name: `編輯連線 ${name}` }).click();
+  await expect(page.getByText(`編輯中：${name}`)).toBeVisible();
   return field(page, "端點 URL");
 }
+
+const editRelay = (page: Page, ...labels: string[]) => editConnection(page, RELAY, ...labels);
 
 test("連線改網址：金鑰欄自己打開；重填用新的，留空就存成沒有金鑰並提醒", async ({ page }, info) => {
   seedRelay(OLD_URL, OLD_KEY);
@@ -147,6 +151,46 @@ test("別處已經換了網址，這一頁是舊清單：存檔被拒並說出�
   expect(sandboxConfigText(CONNECTIONS)).toBe(elsewhere);
   await expect(timeout).toHaveValue("30");
   await expect(page.locator("body")).not.toContainText(OTHER_KEY);
+});
+
+test("開著的舊頁面不知道別處填過金鑰：存檔清掉了要說出是哪一條", async ({ page }, info) => {
+  seedRelay(OLD_URL, "");
+  await loginInBrowser(page);
+  await editRelay(page, "模型與供應商");
+  seedRelay(OLD_URL, OTHER_KEY);
+
+  await page.getByRole("spinbutton").fill("30");
+  await page.getByRole("button", { name: "儲存變更" }).click();
+  await expect(page.getByText(`已存檔，但這些連線沒有金鑰：${RELAY}。`)).toBeVisible();
+  await shot(page, info, "cleared-by-old-page");
+  expect(relay()?.apiKey).toBeFalsy();
+});
+
+test("正在連的 Touka 改成別的供應商：先說會換後端、金鑰不會跟過去；沒確認就什麼都沒變", async ({ page }, info) => {
+  const [current, office] = ["E2E Touka", "E2E Office"];
+  const officeUrl = `${FAKE_MODEL_ORIGIN}/office`;
+  const seeded = seedConnections( // 沒有存金鑰，也要說
+    { id: "e2e-touka", name: current, url: API_ORIGIN, apiKey: "", provider: "proxy" },
+    { id: "e2e-office", name: office, url: officeUrl, apiKey: "", provider: "proxy" },
+  );
+  await loginInBrowser(page);
+  const url = await editConnection(page, current, "模型與供應商");
+  const switches = page.getByRole("note").filter({ hasText: "存檔會換後端並登出" });
+  await expect(url).toHaveValue(API_ORIGIN);
+  await expect(switches).toHaveCount(0);
+
+  await page.getByText("提供者", { exact: true }).locator("..").getByRole("combobox").click();
+  await page.getByRole("option", { name: /LiteLLM/ }).click();
+  await expect(url).toHaveValue(API_ORIGIN); // 網址沒變，換後端是因為另一筆 Proxy 接手
+  await expect(switches).toBeVisible();
+  await page.getByRole("checkbox", { name: "更換 API Key" }).click();
+  await keyField(page).fill(NEW_KEY);
+  await lookAt(page, info, "switches-backend", switches);
+
+  await page.getByRole("button", { name: "儲存變更" }).click();
+  await expect(page.getByText(/要把後端換成/)).toContainText(officeUrl);
+  await expect(keyField(page)).toHaveValue(NEW_KEY);
+  expect(sandboxConfigText(CONNECTIONS)).toBe(seeded);
 });
 
 test("MCP 改名字：先提醒圓點要換成真的金鑰；沒換就不存，換了才存", async ({ page }, info) => {
