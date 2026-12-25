@@ -24,7 +24,7 @@ from src.models.local_bridge import LocalFolderEntry, LocalJobResult
 from src.models.policy import PolicyDecision
 from src.routers import ui_interjections as interjection_mod
 from src.routers import waiting_list as waiting_router
-from src.services import approval_flow, local_folder_access, waiting_list
+from src.services import approval_flow, waiting_list
 from src.services import tool_executor as executor_module
 from src.services.approval_service import approval_service
 from src.services.auto_reviewer import AutoReviewer, BreakerScope, ReviewOutcome
@@ -62,7 +62,7 @@ from tests.support.hook_wiring import (
     run_tool,
     use_reviewer,
 )
-from tests.support.local_turn import FOLDER, PLAIN, local_rig
+from tests.support.local_turn import FOLDER, OWN_TALK, PLAIN, given, local_rig
 from tests.support.presence import fresh, lapse, never_lapses
 from tests.support.review import REVIEW_ALLOW, CountingCompleter
 from tests.support.session_scope import ADMIN, DEBUG, HUMAN, A, seed
@@ -354,7 +354,7 @@ def local_files(monkeypatch):
     monkeypatch.setattr(local_helper, "get_local_pairing_store", lambda: paired)
     monkeypatch.setattr(local_helper, "has_another_owner", lambda *_who: False)
     games = LocalFolderEntry(name="Games", path="Disk/Games", writable=True, usable=True)
-    monkeypatch.setattr(local_folder_access, "folders_for", lambda *_who: [games])
+    given(monkeypatch, [games])
     monkeypatch.setattr(executor_module.tool_previews, "tool_preview", AsyncMock(return_value=None))
     return submit
 
@@ -377,6 +377,7 @@ async def test_files_on_your_computer_after_you_left(monkeypatch, local_files, a
         agent_id=SOUL.agent_id,
         is_toukasoul=True,
         human_principal_id=HUMAN.agent_id,
+        **OWN_TALK,
     )
     await run_tool(executor, "local_files", args, extra=ctx)
     local_files.assert_awaited_once()

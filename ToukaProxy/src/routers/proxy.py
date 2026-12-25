@@ -1,6 +1,7 @@
 """Proxy router for handling model requests."""
 
 import logging
+from dataclasses import replace
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request  # noqa: TC002
@@ -31,6 +32,7 @@ from src.utils.async_db import (
 )
 from src.utils.auth_mode import request_is_incognito
 from src.utils.away_permit import AWAY_PERMIT
+from src.utils.local_bridge_gate import LOCAL_TALK_KEY, LocalTalk, Whose
 from src.utils.mcp_request_identity import is_group_model
 from src.utils.presence import TURN_BREAKER_SCOPE, TURN_PRESENCE, TurnPresence
 from src.utils.project_rules_db import read_project_owner
@@ -110,9 +112,12 @@ async def _authorize_request_session(
 
     不能用 → 403；不存在 → 照舊當新對話；讀不到是誰的 → 不放行。無痕不存檔，但會佔住這個編號，
     一樣要查（ADR-0372）。對話綁的專案另外核對主人（``isolation.policy``），這裡只記要核對誰。
+
+    順便記下這段對話是誰的（``LocalTalk``）：使用者電腦上的檔案只在他自己的對話裡看得到。
     """
     ctx["session_project_requester"] = project_requester(identity)
     session_id = turn_session_id(request, ctx["headers"])
+    ctx[LOCAL_TALK_KEY] = LocalTalk(session_id or "", Whose.UNSAVED)
     if session_id is None:
         return
     try:
@@ -126,6 +131,8 @@ async def _authorize_request_session(
     if not _can_access_session(identity, soul, bound.owner_user_id):
         logger.warning("Refused a turn in a conversation %s cannot use", identity.agent_id)
         raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
+    whose = Whose.OWN if bound.owner_user_id == ctx.get("human_principal_id") else Whose.OTHER
+    ctx[LOCAL_TALK_KEY] = LocalTalk(session_id, whose if bound.owner_user_id else Whose.NOBODY)
 
 
 async def _owner_was_unread(identity: AgentIdentity, project_id: str) -> bool:
@@ -212,6 +219,9 @@ async def _authorize_ui_persistence(
         ctx["source_message_id"] = admission.user_parent_id
         # 持久模式的檢查都過了：換靈魂後的第一輪，任務清單照這一輪的靈魂用這段對話（ADR-0343）
         ctx["ui_persistent_turn"] = True
+        talk = ctx.get(LOCAL_TALK_KEY)
+        if isinstance(talk, LocalTalk) and talk.session_id == request.session_id:
+            ctx[LOCAL_TALK_KEY] = replace(talk, web=True)
         # 在他電腦上跑程式的起點（ADR-0353 PR 6a）：驗過登入卡、這段對話是他的
         await begin_local_turn(ctx, identity, session.get("owner_user_id"))
         # 離開許可（ADR-0374）：沒開也放，跑到一半才開的才看得到；群聊、無痕、別人的對話不放

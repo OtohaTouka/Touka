@@ -5,7 +5,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, waitFor, act } from '@testing-library/react';
 
 vi.mock('@/lib/connections', () => ({ fetchTouka: vi.fn(), getActiveProxyUrl: () => 'http://x' }));
-vi.mock('@/lib/error_handler', () => ({ logSSOTError: vi.fn() }));
+vi.mock('@/lib/error_handler', async (actual) => ({ ...await actual<typeof import('@/lib/error_handler')>(), logSSOTError: vi.fn() }));
 
 import { fetchTouka } from '@/lib/connections';
 import { LOCAL_HELPER_REFRESH_MS } from '../useLocalHelper';
@@ -20,7 +20,8 @@ const LISTED = {
 };
 
 function reply(body: unknown, ok = true, status = 200) {
-    return Promise.resolve({ ok, status, json: async () => body });
+    const answer = { ok, status, json: async () => body };
+    return Promise.resolve({ ...answer, clone: () => answer });
 }
 
 describe('useLocalHelperFolders（ADR-0330）', () => {
@@ -80,6 +81,17 @@ describe('useLocalHelperFolders（ADR-0330）', () => {
         rerender({ refresh: 1 });
         await waitFor(() => expect(result.current).not.toBe(before));
         expect(result.current).toEqual(before);
+    });
+
+    it('沒有配對：說出是這個原因；配對好了，下一次更新就讀到（ADR-0378）', async () => {
+        vi.useFakeTimers();
+        mockFetch.mockImplementation(() => reply({ detail: { code: 'LOCAL_HELPER_NOT_PAIRED', id: 1 } }, false, 409));
+        const { result } = renderHook(() => useLocalHelperFolders(true));
+        await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+        expect(result.current).toEqual({ kind: 'failed', code: 'LOCAL_HELPER_NOT_PAIRED' });
+        mockFetch.mockImplementation(() => reply(LISTED));
+        await act(async () => { await vi.advanceTimersByTimeAsync(LOCAL_HELPER_REFRESH_MS); });
+        expect(result.current).toEqual({ kind: 'loaded', data: LISTED });
     });
 
     it('讀不到時標失敗', async () => {

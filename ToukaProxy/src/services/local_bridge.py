@@ -43,6 +43,7 @@ from src.models.local_bridge import (
 )
 from src.services.local_bridge_log import HelperConnectionLog
 from src.utils.command_preview import shown_command
+from src.utils.local_bridge_gate import MayUse, settled
 from src.utils.local_bridge_signing import (
     DECIDED_BY_OPEN_REQUEST,
     run_digest,
@@ -63,6 +64,7 @@ if TYPE_CHECKING:
         LocalRevokeRequest,
         LocalRunReport,
     )
+    from src.services.local_folder_access import Seen
 
 MAX_PENDING_JOBS: Final = 8
 MAX_CANCELLED_IDS: Final = 32
@@ -97,6 +99,12 @@ CODE_RESULT_UNKNOWN: Final = "result_unknown"
 CODE_PAIRING_CHANGED: Final = "pairing_changed"
 # 等的時候，這個靈魂被拿掉了那個資料夾（ADR-0376）；一定什麼都沒做
 CODE_FOLDER_TAKEN: Final = "folder_taken"
+# 現在查不到還能不能用（資料庫剛好忙，ADR-0378）；一定什麼都沒做，稍後可以再試
+CODE_FOLDER_UNCLEAR: Final = "folder_unclear"
+_WHY_NOT: Final = {MayUse.NO: CODE_FOLDER_TAKEN, MayUse.UNKNOWN: CODE_FOLDER_UNCLEAR}
+# 還沒送出去、查不到的：每隔這麼久再看，超過這麼久就不等了（等到工作的期限會變成沒有人決定）
+UNCLEAR_LOOK_SECONDS: Final = 0.5
+UNCLEAR_SECONDS: Final = 10.0
 
 ACTION_NEEDING_CONFIRM: Final = "propose"
 ACTION_PREVIEW: Final = "preview"
@@ -219,7 +227,8 @@ class _Job:
     deadline: float
     decision: LocalDecision | LocalRunDecision | None = None
     run: RunTicket | None = None
-    guard: Callable[[], bool] | None = None  # 這個靈魂還能不能用那個資料夾
+    guard: Callable[..., MayUse] | None = None  # 這個靈魂還能不能用那個資料夾
+    unclear_since: float | None = None
     sent: bool = False
     asked: bool = False  # 小幫手問過了：跑程式只回答一次
     confirmed: bool = False
@@ -230,10 +239,11 @@ class _Job:
         """小幫手可能已經動手了，失敗時不能說沒事。"""
         return self.confirmed or (self.sent and self.action in _MUTATING_WITHOUT_CONFIRM)
 
-    @property
-    def refused(self) -> bool:
-        """還沒動手，而且靈魂已經不能用那個資料夾了。"""
-        return self.guard is not None and not self.may_have_run and not self.guard()
+    def standing(self, *seen: Seen) -> MayUse:
+        """靈魂還能不能用那個資料夾；可能已經動手的照舊等結果，不再問。"""
+        if self.guard is None or self.may_have_run:
+            return MayUse.YES
+        return self.guard(*seen)
 
 
 @dataclass(frozen=True)
@@ -564,14 +574,25 @@ class LocalBridge:
         self._notify()
 
     def _next_job(self) -> _Job | None:
-        while self._queue:
+        """能送的第一件。查不到能不能用的留在原來的位置，後面的先送；太久就不等了。"""
+        unclear, found = [], None
+        while self._queue and found is None:
             job = self._queue.popleft()
-            if job.refused:  # 名單剛改、還沒叫收回
-                self._refuse(job)
-            elif job.id in self._jobs:
-                job.sent = True
-                return job
-        return None
+            if job.id not in self._jobs:
+                continue
+            answer = job.standing()
+            if answer is MayUse.YES:
+                job.sent, found = True, job
+                continue
+            if job.unclear_since is None:
+                job.unclear_since = self._clock()
+            waited = self._clock() - job.unclear_since
+            if answer is MayUse.UNKNOWN and waited < UNCLEAR_SECONDS:
+                unclear.append(job)
+            else:  # 名單剛改、還沒叫收回的也在這裡
+                self._refuse(job, answer)
+        self._queue.extendleft(reversed(unclear))
+        return found
 
     def _drain_cancelled(self) -> list[str]:
         cancelled = list(self._cancelled)
@@ -635,7 +656,7 @@ class LocalBridge:
                     cancelled=cancelled,
                     end_lease=end_lease,
                 )
-            await self._wait(remaining)
+            await self._wait(min(remaining, UNCLEAR_LOOK_SECONDS) if self._queue else remaining)
 
     async def submit(
         self,
@@ -645,21 +666,23 @@ class LocalBridge:
         *,
         signer: Callable[[str], LocalDecision | LocalRunDecision] | None = None,
         run: RunTicket | None = None,
-        guard: Callable[[], bool] | None = None,
+        guard: Callable[..., MayUse] | None = None,
     ) -> LocalJobResult:
         """交一件工作給小幫手，等結果。呼叫端被取消時，小幫手下次輪詢會知道。
 
         ``signer`` 拿到這件工作的編號後蓋章（ADR-0317）；鑰匙不進通道。``run`` 只有跑程式才有。
-        ``guard`` 說這個靈魂還能不能用那個資料夾（ADR-0376），不能等別的。
+        ``guard`` 說這個靈魂還能不能用那個資料夾（ADR-0376），不能等別的；查不到時在這裡稍等再問。
         停止程式不受件數限制，也排在最前面。
         """
         stopping = action == ACTION_RUN_STOP
+        # 查過之後、送到這裡之前可能被拿掉。先等完這一個，下面到排進去之前都沒有 await
+        allowed = await settled(guard) if guard is not None else MayUse.YES
         if not self.online:
             return _failure(CODE_OFFLINE)
         if len(self._jobs) >= MAX_PENDING_JOBS and not stopping:
             return _failure(CODE_BUSY)
-        if guard is not None and not guard():  # 查過之後、送到這裡之前被拿掉了
-            return _failure(CODE_FOLDER_TAKEN)
+        if allowed is not MayUse.YES:
+            return _failure(_WHY_NOT[allowed])
         job_id = secrets.token_urlsafe(16)
         job = _Job(
             id=job_id,
@@ -679,22 +702,26 @@ class LocalBridge:
         except asyncio.CancelledError:
             self._abandon(job)
             raise
-        if result.status == "ok" and job.refused:  # 等的時候被拿掉了：看到的內容不給
-            return _failure(CODE_FOLDER_TAKEN)
-        return result
+        if result.status != "ok":
+            return result
+        after = await settled(job.standing)  # 等的時候被拿掉了：看到的內容不給
+        return result if after is MayUse.YES else _failure(_WHY_NOT[after])
 
     def _abandon(self, job: _Job) -> None:
         if self._jobs.pop(job.id, None) is not None and job.sent:
             self._cancelled.append(job.id)
             self._notify()
 
-    def withdraw_refused(self) -> None:
-        """名單改了：還沒動手、靈魂已經不能用的收回來；可能做了的照舊等結果。"""
-        for job in [one for one in self._jobs.values() if one.refused]:
-            self._refuse(job)
+    def withdraw_refused(self, *seen: Seen) -> bool:
+        """名單改了：還沒動手、靈魂已經不能用的收回來；可能做了的、查不到的照舊等。回有沒有查不到的。"""
+        answers = [(job, job.standing(*seen)) for job in self._jobs.values()]
+        for job, answer in answers:
+            if answer is MayUse.NO:
+                self._refuse(job, answer)
+        return any(answer is MayUse.UNKNOWN for _job, answer in answers)
 
-    def _refuse(self, job: _Job) -> None:
-        job.result = _failure(CODE_FOLDER_TAKEN)
+    def _refuse(self, job: _Job, answer: MayUse) -> None:
+        job.result = _failure(_WHY_NOT[answer])
         self._abandon(job)
         self._notify()
 
@@ -721,11 +748,18 @@ class LocalBridge:
         job = self._waiting(job_id, generation, ACTION_NEEDING_CONFIRM)
         if job is None:
             return False
-        if job.refused:
-            self._refuse(job)
+        answer = job.standing()
+        if answer is not MayUse.YES:
+            self._refuse(job, answer)
             return False
         self._confirmed(job)
         return True
+
+    async def settle(self, job_id: str) -> None:
+        """``confirm`` 之前叫：人剛按的核准，不因為資料庫忙一下就作廢。"""
+        job = self._jobs.get(job_id)
+        if job is not None:
+            await settled(job.standing)
 
     def is_run(self, job_id: str) -> bool:
         """這件工作是不是跑程式；確認的問法與回法不同。"""

@@ -243,7 +243,9 @@ def _admin() -> SimpleNamespace:
 async def test_export_returns_snapshot(cfg, monkeypatch):
     monkeypatch.setattr(sysrouter, "verify_origin", lambda r: None)
     _seed(autonomy={"quota": {"daily_max": 1}})
-    out = await sysrouter.export_settings(SettingsExportRequest(encrypt=False), None, _admin())
+    admin = AgentIdentity.for_role(agent_id="admin1", role="admin", is_human=True)
+    body = SettingsExportRequest(encrypt=False)
+    out = await sysrouter.export_settings(body, bare_request(), admin)
     assert out["export_kind"] == "settings_snapshot"
 
 

@@ -9,6 +9,7 @@ import asyncio
 import contextlib
 import logging
 import re
+from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any
 
@@ -33,7 +34,12 @@ from src.config import DEFAULT_WORKSPACE_ROOT
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.history import TreeHistory
 from src.models.identity import SYSTEM_AGENT_IDS, AgentIdentity  # noqa: TC001
-from src.models.project_local_folders import ProjectPlaceView, ProjectPlaceWish  # noqa: TC001
+from src.models.project_local_folders import (
+    LeavingTouka,
+    NoDownload,
+    ProjectPlaceView,  # noqa: TC001
+    ProjectPlaceWish,  # noqa: TC001
+)
 from src.models.session_activity import (
     ACTIVITY_GOAL_CHARS,
     ACTIVITY_LABEL_CHARS,
@@ -78,6 +84,7 @@ from src.services.chat_trim_wait import closing_saves
 from src.services.hooks.lifecycle import notify_config_change
 from src.services.identity_router import get_verified_identity
 from src.services.isolation import profiles, project_binding, project_space
+from src.services.local_folder_recheck import look_again, look_again_soon, taken_from_project
 from src.services.process_registry import process_registry, terminate_processes
 from src.services.project_place import refuse_if_on_computer
 from src.services.project_root_gate import OUTSIDE_WORKSPACE
@@ -86,7 +93,7 @@ from src.services.rhythm_service import rhythm_service
 from src.services.running_commands import running_commands, session_scope
 from src.services.stream_buffer_service import stream_buffer_service
 from src.services.subagent_registry import subagent_registry
-from src.utils import away_permits_db, project_folders_db
+from src.utils import avatar_sources_db, away_permits_db, project_folders_db
 from src.utils.activity_visibility import agent_visibility, record_agent
 from src.utils.async_db import (
     PLACEHOLDER_PROJECT_ID,
@@ -566,8 +573,10 @@ async def save_session(
     # upsert_session directly and bypass this route, so they are unaffected.
     existing_project_id = existing["project_id"] if existing else None
     project_linked = bool(session.project_id) and session.project_id != existing_project_id
-    if project_linked and not await _can_access_project(identity, session.project_id):
-        raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
+    if project_linked:
+        if not await _can_access_project(identity, session.project_id):
+            raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
+        await project_workspaces.refuse_moving_in(session.project_id, existing, identity)
 
     changes = _authorized_changes(session, existing, identity)
     fields = changes.model_fields_set
@@ -591,6 +600,8 @@ async def save_session(
     result = await session_service.save_ui_session(
         session.id, session.revision, changes, identity, target
     )
+    if "project_id" in fields and (session.project_id or None) != (existing_project_id or None):
+        look_again_soon()  # 搬離專案就不能再用它的電腦資料夾；存檔結果不明時也看（ADR-0378）
     if result.status != "saved":
         return SessionSaveResponse(session_id=session_id, persistence=result)
     closing_saves.saved(session_id)  # 叫醒等畫面收尾保存的剪裁（ADR-0302）
@@ -1001,18 +1012,13 @@ async def list_projects(
 ) -> list[dict[str, Any]]:
     """列出呼叫者可存取的專案（依擁有權過濾）。"""
     projects = await session_service.get_all_projects() or []
-    names = await project_workspaces.names_shown_to(identity)
+    said = await project_workspaces.shown_to(identity)
     accessible = []
     for project in projects:
         if await _can_access_project(identity, project.get("id")):
-            project.pop("owner_user_id", None)  # internal authz field — not exposed to clients
-            accessible.append(project | _folders_shown(names, project["id"]))
+            owner = project.pop("owner_user_id", None)  # internal authz — not exposed to clients
+            accessible.append(project | said(project, owner))
     return accessible
-
-
-def _folders_shown(names: dict[str, list[str]], project_id: str) -> dict[str, list[str]]:
-    """電腦上的資料夾名稱，只有主人自己看得到（ADR-0378）."""
-    return {"computer_folders": names[project_id]} if project_id in names else {}
 
 
 @router.get("/projects/{project_id}/place")
@@ -1024,7 +1030,26 @@ async def get_project_place(
     now = await project_workspaces.now_of(project_id)
     if now is None or project_id == PLACEHOLDER_PROJECT_ID:
         raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
-    return project_workspaces.view_of(now, project_workspaces.person_of(identity))
+    view = project_workspaces.view_of(now, project_workspaces.person_of(identity))
+    if view.where == "touka" and identity.is_admin_human():
+        view.leaving = await _leaving_touka(identity, project_id, now.root)
+    return view
+
+
+async def _leaving_touka(identity: AgentIdentity, project_id: str, root_path: str) -> LeavingTouka:
+    """只是提醒：查的時候出錯就說查不出來，專案照樣改得了；資料夾用不了時，形象本來就讀不到."""
+    refused: NoDownload | None = None
+    souls: list[str] = []
+    try:
+        _, folder = await _folder_to_pack(identity, project_id, root_path)
+        souls = await avatar_sources_db.souls_showing(project_id, identity.agent_id)
+        await asyncio.to_thread(project_download.index_entries, folder)
+    except ToukaException as exc:
+        refused = NoDownload(code=exc.code.value, reason=exc.detail.get("reason"))
+    except Exception:
+        logger.exception("Could not tell whether project %s can be downloaded.", project_id)
+        refused, souls = NoDownload(code=ErrorCode.SYSTEM_ERROR.value), []
+    return LeavingTouka(no_download=refused, avatar_of=souls)
 
 
 @router.post("/projects/save")
@@ -1063,7 +1088,8 @@ async def save_project(
         await _write_project(project, identity, project_workspaces.seen_of(now))
         # 換了資料夾就停掉舊的指令（ADR-0363）；在電腦上的專案原本登記的位置要從那一列拿
         await project_binding.leave_folder(project.id, now.root if now else None, change.root)
-    return {"status": "success", "project_id": project.id}
+    left = await look_again(project_workspaces.folders_lost(now, change))  # 電腦上的（ADR-0378）
+    return {"status": "success", "project_id": project.id, **asdict(left)}
 
 
 def _binding_refused(exc: project_binding.BindingRefusedError) -> ToukaException:
@@ -1158,9 +1184,12 @@ async def delete_project(
     except Exception as e:
         logger.exception("Failed to delete project %s", project_id)
         raise ToukaException(ErrorCode.SYSTEM_ERROR) from e
-    # 停掉它的指令（ADR-0363）；專用空間再盡力清 HOME（ADR-0332）
-    await project_binding.project_deleted({project_id: now.last_root if now else None})
-    return {"status": "success", "project_id": project_id}
+    # 停掉它的程式與指令（ADR-0378、ADR-0363），互相不等；專用空間再盡力清 HOME（ADR-0332）
+    left, _ = await asyncio.gather(
+        look_again(taken_from_project(now.folders if now else None, None)),
+        project_binding.project_deleted({project_id: now.last_root if now else None}),
+    )
+    return {"status": "success", "project_id": project_id, **asdict(left)}
 
 
 # --- Project Overview & Files ---
@@ -1244,10 +1273,10 @@ async def get_project_overview(
             project_public["on_computer"] = place is not None and project_folders_db.on_computer(
                 place["root_path"], listed=place["listed"] is not None
             )
-            names = await project_workspaces.names_shown_to(identity)
+            said = await project_workspaces.shown_to(identity)
             return {
                 # 授權用與專案世代的欄位不給用戶端
-                "project": project_public | _folders_shown(names, project_id),
+                "project": project_public | said(project_public, project["owner_user_id"]),
                 "recent_audits": [dict(a) for a in audits],
                 "sessions": [dict(s) for s in sessions],
                 "agents": agents,
@@ -1347,6 +1376,27 @@ async def _can_download_project(caller: AgentIdentity, project_id: str) -> bool:
     return caller.is_admin_human()
 
 
+async def _folder_to_pack(
+    identity: AgentIdentity, project_id: str, root_path: str
+) -> tuple[str, Path]:
+    """能下載的專案資料夾（名稱、位置）；不能就丟出原因."""
+    scope = await project_binding.project_scope(root_path)
+    if scope.kind == "outside":
+        raise ToukaException(
+            ErrorCode.VALIDATION_ERROR,
+            detail_override=_NOT_DEDICATED,
+            reason=project_download.NOT_DEDICATED_SPACE,
+        )
+    if scope.kind == "refused":
+        raise ToukaException(ErrorCode.VALIDATION_ERROR, reason=scope.reason)
+    if not project_space.is_project_folder(scope) or scope.name is None or scope.path is None:
+        raise ToukaException(ErrorCode.PROJECT_FOLDER_MISSING)  # 先看在不在：不在時掃描也會失敗
+    await _check_project_root(identity, root_path)
+    if not await project_binding.owns_folder(project_id, scope):
+        raise ToukaException(ErrorCode.PROJECT_FOLDER_TAKEN)  # 舊資料裡別的專案也綁著
+    return scope.name, scope.path
+
+
 @router.get("/projects/{project_id}/download")
 async def download_project(
     project_id: str,
@@ -1364,22 +1414,9 @@ async def download_project(
         raise ToukaException(
             ErrorCode.SESSION_NOT_FOUND, detail_override="Project root path not found"
         )
-    scope = await project_binding.project_scope(root_path)
-    if scope.kind == "outside":
-        raise ToukaException(
-            ErrorCode.VALIDATION_ERROR,
-            detail_override=_NOT_DEDICATED,
-            reason=project_download.NOT_DEDICATED_SPACE,
-        )
-    if scope.kind == "refused":
-        raise ToukaException(ErrorCode.VALIDATION_ERROR, reason=scope.reason)
-    if not project_space.is_project_folder(scope) or scope.name is None or scope.path is None:
-        raise ToukaException(ErrorCode.PROJECT_FOLDER_MISSING)  # 先看在不在：不在時掃描也會失敗
-    await _check_project_root(identity, root_path)
-    if not await project_binding.owns_folder(project_id, scope):
-        raise ToukaException(ErrorCode.PROJECT_FOLDER_TAKEN)  # 舊資料裡別的專案也綁著
+    name, folder = await _folder_to_pack(identity, project_id, root_path)
     try:
-        archive = await project_download.download_project_zip(scope.name, scope.path)
+        archive = await project_download.download_project_zip(name, folder)
     except ToukaException as exc:
         logger.warning(
             "AUDIT: %s download of project %r refused (%s, %s)",
@@ -1394,7 +1431,7 @@ async def download_project(
         archive.path,
         remove=resource_manager.remove_file,
         media_type="application/zip",
-        filename=f"{scope.name}.zip",
+        filename=f"{name}.zip",
         headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
     )
 

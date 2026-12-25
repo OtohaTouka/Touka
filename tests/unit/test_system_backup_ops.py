@@ -48,6 +48,21 @@ def _normal_identity() -> AgentIdentity:
     return AgentIdentity.for_role(agent_id="someuser", role="normal", is_human=True)
 
 
+_PW = "correct_pw_123"
+
+
+def _sign_in_to_download(email: str, identity=_admin_identity) -> None:
+    """下載要管理員身分，也要登入的本人與他的密碼（``_PW``）。"""
+    user = AuthService().create_user(email, _PW, role="admin")
+    app.dependency_overrides[get_verified_identity] = identity
+    app.dependency_overrides[get_current_user] = lambda: user
+
+
+def _wrong_fields(resp) -> list[str]:
+    """422 說的是哪幾個欄位；少帶欄位也是 422，不分清楚會綠錯原因。"""
+    return [error["loc"][-1] for error in resp.json()["detail"]]
+
+
 def _symlink_supported() -> bool:
     """本平台能否建立 symlink（Windows 無開發者模式時 os.symlink 會 OSError）。"""
     with tempfile.TemporaryDirectory() as d:
@@ -237,12 +252,12 @@ def test_encrypt_backup_zip_roundtrip(tmp_path):
 def test_download_backup_happy_streams_aes_zip(tmp_path):
     plain = tmp_path / "Touka_Backup_x.zip"
     _make_plain_backup(plain)
-    app.dependency_overrides[get_verified_identity] = _admin_identity
+    _sign_in_to_download("dl_ops_1@touka.io")
     with patch("src.routers.system._get_backup_dir", return_value=tmp_path):
         c = TestClient(app, raise_server_exceptions=False)
         resp = c.post(
             "/system/backups/Touka_Backup_x.zip/download",
-            json={"passphrase": "pass-phrase-123"},
+            json={"passphrase": "pass-phrase-123", "current_password": _PW},
         )
     _clear()
     assert resp.status_code == 200, resp.text
@@ -256,31 +271,39 @@ def test_download_backup_happy_streams_aes_zip(tmp_path):
 def test_download_backup_short_passphrase_422(tmp_path):
     plain = tmp_path / "Touka_Backup_x.zip"
     _make_plain_backup(plain)
-    app.dependency_overrides[get_verified_identity] = _admin_identity
+    _sign_in_to_download("dl_ops_2@touka.io")
     with patch("src.routers.system._get_backup_dir", return_value=tmp_path):
         c = TestClient(app, raise_server_exceptions=False)
         resp = c.post(
-            "/system/backups/Touka_Backup_x.zip/download", json={"passphrase": "short"}
+            "/system/backups/Touka_Backup_x.zip/download",
+            json={"passphrase": "short", "current_password": _PW},
         )
     _clear()
     assert resp.status_code == 422
+    assert _wrong_fields(resp) == ["passphrase"]
 
 
 def test_download_backup_non_admin_403(tmp_path):
-    app.dependency_overrides[get_verified_identity] = _normal_identity
+    _sign_in_to_download("dl_ops_3@touka.io", _normal_identity)
     with patch("src.routers.system._get_backup_dir", return_value=tmp_path):
         c = TestClient(app, raise_server_exceptions=False)
-        resp = c.post("/system/backups/x.zip/download", json={"passphrase": "pass-phrase-123"})
+        resp = c.post(
+            "/system/backups/x.zip/download",
+            json={"passphrase": "pass-phrase-123", "current_password": _PW},
+        )
     _clear()
     assert resp.status_code == 403
     assert resp.json()["detail"]["code"] == "AUTH_ADMIN_REQUIRED"
 
 
 def test_download_backup_missing_404(tmp_path):
-    app.dependency_overrides[get_verified_identity] = _admin_identity
+    _sign_in_to_download("dl_ops_4@touka.io")
     with patch("src.routers.system._get_backup_dir", return_value=tmp_path):
         c = TestClient(app, raise_server_exceptions=False)
-        resp = c.post("/system/backups/ghost.zip/download", json={"passphrase": "pass-phrase-123"})
+        resp = c.post(
+            "/system/backups/ghost.zip/download",
+            json={"passphrase": "pass-phrase-123", "current_password": _PW},
+        )
     _clear()
     assert resp.status_code == 404
     assert resp.json()["detail"]["code"] == "SYSTEM_BACKUP_NOT_FOUND"
@@ -290,14 +313,16 @@ def test_download_backup_passphrase_below_12_422(tmp_path):
     # 此加密檔含全系統機密 → 密碼短語下限 12（複審 #6）。
     plain = tmp_path / "Touka_Backup_x.zip"
     _make_plain_backup(plain)
-    app.dependency_overrides[get_verified_identity] = _admin_identity
+    _sign_in_to_download("dl_ops_5@touka.io")
     with patch("src.routers.system._get_backup_dir", return_value=tmp_path):
         c = TestClient(app, raise_server_exceptions=False)
         resp = c.post(
-            "/system/backups/Touka_Backup_x.zip/download", json={"passphrase": "elevenchar1"}
+            "/system/backups/Touka_Backup_x.zip/download",
+            json={"passphrase": "elevenchar1", "current_password": _PW},
         )  # 11 字
     _clear()
     assert resp.status_code == 422
+    assert _wrong_fields(resp) == ["passphrase"]
 
 
 def test_download_backup_rejects_non_zip(tmp_path):
@@ -307,11 +332,12 @@ def test_download_backup_rejects_non_zip(tmp_path):
     # encrypt_backup_zip → 非 zip → 500（非 404）→ 紅。
     f = tmp_path / "secret.txt"
     f.write_text("not a backup")
-    app.dependency_overrides[get_verified_identity] = _admin_identity
+    _sign_in_to_download("dl_ops_6@touka.io")
     with patch("src.routers.system._get_backup_dir", return_value=tmp_path):
         c = TestClient(app, raise_server_exceptions=False)
         resp = c.post(
-            "/system/backups/secret.txt/download", json={"passphrase": "pass-phrase-123"}
+            "/system/backups/secret.txt/download",
+            json={"passphrase": "pass-phrase-123", "current_password": _PW},
         )
     _clear()
     assert resp.status_code == 404, resp.text
@@ -332,11 +358,12 @@ def test_download_backup_rejects_symlink_escape(tmp_path):
     _make_plain_backup(secret_zip)  # 監獄外真實存在的有效 .zip
     (backup_dir / "link.zip").symlink_to(secret_zip)  # backups/ 內、目標在監獄外
 
-    app.dependency_overrides[get_verified_identity] = _admin_identity
+    _sign_in_to_download("dl_ops_7@touka.io")
     with patch("src.routers.system._get_backup_dir", return_value=backup_dir):
         c = TestClient(app, raise_server_exceptions=False)
         resp = c.post(
-            "/system/backups/link.zip/download", json={"passphrase": "pass-phrase-123"}
+            "/system/backups/link.zip/download",
+            json={"passphrase": "pass-phrase-123", "current_password": _PW},
         )
     _clear()
     assert resp.status_code == 404, resp.text
@@ -349,12 +376,12 @@ def test_download_cleanup_on_encryption_failure_no_temp_leak(tmp_path):
     bad.write_bytes(b"this is not a valid zip")  # zipfile 開啟即 BadZipFile
     pattern = str(Path(tempfile.gettempdir()) / "touka_enc_*")
     before = set(glob.glob(pattern))
-    app.dependency_overrides[get_verified_identity] = _admin_identity
+    _sign_in_to_download("dl_ops_8@touka.io")
     with patch("src.routers.system._get_backup_dir", return_value=tmp_path):
         c = TestClient(app, raise_server_exceptions=False)
         resp = c.post(
             "/system/backups/Touka_Backup_bad.zip/download",
-            json={"passphrase": "pass-phrase-123"},
+            json={"passphrase": "pass-phrase-123", "current_password": _PW},
         )
     _clear()
     assert resp.status_code == 500  # 加密失敗

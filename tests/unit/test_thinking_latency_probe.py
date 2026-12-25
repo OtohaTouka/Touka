@@ -62,7 +62,7 @@ def test_gate_precedes_dotenv_sandbox_and_product_imports() -> None:
               for node in tree.body if isinstance(node, (ast.Import, ast.ImportFrom))
               and node.lineno < gate}
     assert before <= {"__future__", "argparse", "asyncio", "io", "statistics", "sys", "pathlib",
-                      "typing", "tests.live_api_policy"}
+                      "typing", "tests.live_api_policy", "tests.smoke.lib.env_file"}
     source = PROBE_PATH.read_text(encoding="utf-8")
     assert source.index("enable_smoke_sandbox(") < source.index("load_dotenv(env_file_of")
     assert source.index("load_dotenv(env_file_of") < source.index("from src.")

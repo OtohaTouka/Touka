@@ -76,6 +76,35 @@ describe('SettingsSnapshotCard（ADR-0112 Phase 2）', () => {
         expect(readRequestBody(call?.[2]).dry_run).toBe(true);
     });
 
+    it('沒有匯入的那幾筆和「需重啟」一樣醒目，不是淡灰色', async () => {
+        const kept = 'mcp:search 的網址和本機的不同，這一筆維持本機現在的設定';
+        mockFetchTouka.mockImplementationOnce(() =>
+            Promise.resolve(Response.json({ ...PREVIEW, warnings: [kept] })));
+        const { container } = render(<SettingsSnapshotCard />);
+        selectFile(container, { export_kind: 'settings_snapshot', sections: {} });
+        const list = (await screen.findByText(kept)).closest('ul')!;
+        const restart = screen.getByText(/mcp_servers/);
+        expect(restart.className).toContain('text-status-warning');
+        expect(list.className).toContain('text-status-warning');
+        expect(list.className).not.toContain('text-muted-foreground');
+    });
+
+    it('說清楚匯出檔遮了什麼、換電腦要重填、同一台不會還原、分享前要看一遍', () => {
+        render(<SettingsSnapshotCard />);
+        const intro = screen.getByText(/把系統的可調設定匯出成檔/).textContent;
+        expect(intro).toContain('MCP 的環境變數');
+        expect(intro).toContain('換電腦要重填，同一台電腦匯入時維持現在的值');
+        expect(intro).toContain('分享前請看一遍');
+    });
+
+    it('待補清單說的是設定值：標頭與環境變數不一定都是機密', async () => {
+        mockFetchTouka.mockImplementationOnce(() =>
+            Promise.resolve(Response.json({ ...PREVIEW, skipped_secrets: ['mcp:a:MODE'] })));
+        const { container } = render(<SettingsSnapshotCard />);
+        selectFile(container, { export_kind: 'settings_snapshot', sections: {} });
+        expect(await screen.findByText(/下列設定值未匯入.*mcp:a:MODE/)).toBeDefined();
+    });
+
     it('切換覆蓋模式 → 顯示破壞性警告', async () => {
         const { container } = render(<SettingsSnapshotCard />);
         selectFile(container, { export_kind: 'settings_snapshot', sections: {} });

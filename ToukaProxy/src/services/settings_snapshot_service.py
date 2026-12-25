@@ -1,6 +1,6 @@
 """ADR-0112：設定快照（Config Snapshot）匯入／匯出服務。
 
-可攜、**零機密、零使用者資料**的「系統設定知識」快照。與既有兩者明確區隔：
+可攜、**金鑰遮掉、零使用者資料**的「系統設定知識」快照。與既有兩者明確區隔：
   - 系統備份（ADR-0108/9）＝全加密災難復原（含 .env＋資料庫＋靈魂）。
   - GDPR 匯出（ADR-0110）＝單一使用者自己的對話／記憶。
 本服務只處理 admin 可調的 ``config/*.json`` 旋鈕，用於跨機器克隆／版本化／還原已知良好基線。
@@ -8,8 +8,8 @@
 安全核心（縱深防禦）：
   - **EXCLUDE 硬規則**：never serialize ``.env`` 機密、``users.json``、``identity_map``、
     ``permissions.agent_mappings``（綁定本機 agent ID）、``heartbeat_whitelist``、靈魂／個資／DB。
-  - **機密遮罩**：MCP ``env`` 值與連線 ``apiKey`` 於匯出時遮罩；匯入時遇遮罩佔位值一律**跳過不
-    覆寫**（絕不用 ``••••`` 假值蓋掉目標的真金鑰）。
+  - **機密遮罩**：MCP 的 ``env`` 值（開關除外）、寫死的標頭、程式參數與網址裡認得出來的金鑰、連線
+    ``apiKey`` 於匯出時遮罩；匯入時遮罩換回目標的真值，會讓金鑰換去處的那一筆維持目標的樣子。
   - **完整性**：manifest 內 ``sha256`` 對正規化 sections 取雜湊；匯入時重算比對。
   - **原生判準／合併策略**由單一 ``SECTIONS`` 註冊表（SSOT）宣告，杜絕各區散落硬編。
 """
@@ -20,7 +20,6 @@ import copy
 import hashlib
 import json
 import logging
-import re
 import tempfile
 import zipfile
 from dataclasses import dataclass
@@ -33,6 +32,7 @@ if TYPE_CHECKING:
     from src.services.mcp_isolation_store import IsolationRecord
 
 from src.core.exceptions import ErrorCode, ToukaException
+from src.protocols.registry import ProtocolServerConfig
 from src.services.agent_service import agent_service
 from src.services.autonomy import autonomy_service
 from src.services.backup_crypto import encrypt_backup_zip
@@ -49,12 +49,19 @@ from src.services.sliding_window_service import sliding_window_service
 from src.utils import config_utils
 from src.utils.config_document import BadShapeError, mcp_servers, read_for_update
 from src.utils.config_utils import read_config_json, save_config_json
-from src.utils.secrets import is_masked, mask_value
+from src.utils.secrets import MASK, is_masked
+from src.utils.stored_credentials import (
+    mask_mcp_entry,
+    mask_url,
+    mcp_secret_would_move,
+    restore_masked,
+    same_destination,
+)
 from src.utils.time_utils import format_epoch_to_taipei, get_current_epoch
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2  # 2：網址、標頭、參數裡也有遮罩；舊版會把它們當真值存進去，要讓它拒收
 EXPORT_KIND = "settings_snapshot"
 _SNAPSHOT_ARCNAME = "touka-settings.json"
 
@@ -127,31 +134,31 @@ def _export_permissions(raw: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in raw.items() if k != "agent_mappings"}
 
 
-def _strip_url_credentials(url: str) -> str:
-    """移除 URL 內嵌帳密（``https://user:pass@host`` → ``https://host``），避免匯出洩漏。"""
-    return re.sub(r"(://)[^/@\s]+@", r"\1", url)
+def _dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+_CONNECTION_FIELDS = ("id", "name", "url", "provider", "protocol", "enabled")
 
 
 def _export_connections(raw: dict[str, Any]) -> dict[str, Any]:
-    """``apiKey`` 一律 null（機密只在 .env）；``url`` 去除內嵌帳密（縱深防禦）。"""
-    out = copy.deepcopy(raw)
-    for conn in out.get("connections", []):
-        if not isinstance(conn, dict):
-            continue
-        if "apiKey" in conn:
-            conn["apiKey"] = None
-        if isinstance(conn.get("url"), str):
-            conn["url"] = _strip_url_credentials(conn["url"])
-    return out
+    """只帶 Touka 認得的欄位；``apiKey`` 一律 null，``url`` 的帳密與金鑰遮掉。"""
+    items = raw.get("connections")
+    return {"connections": [
+        {k: mask_url(conn[k]) if k == "url" else conn[k] for k in _CONNECTION_FIELDS if k in conn}
+        | {"apiKey": None}
+        for conn in (items if isinstance(items, list) else []) if isinstance(conn, dict)
+    ]}
 
 
 def _export_mcp_servers(raw: dict[str, Any]) -> dict[str, Any]:
-    """遮罩每台 MCP 伺服器的 ``env`` 機密值（保留鍵名，讓匯入端知道要填哪些）。"""
-    out = copy.deepcopy(raw)
-    for srv in out.get("mcpServers", {}).values():
-        if isinstance(srv, dict) and isinstance(srv.get("env"), dict):
-            srv["env"] = {k: mask_value(k, str(v)) for k, v in srv["env"].items()}
-    return out
+    """只帶 Touka 認得的欄位，金鑰遮掉（鍵名留著，匯入端才知道要填哪些）；不是物件的只留名稱。"""
+    fields = ProtocolServerConfig.model_fields
+    return {"mcpServers": {
+        name: mask_mcp_entry({k: v for k, v in srv.items() if k in fields}, for_export=True)
+        if isinstance(srv, dict) else None
+        for name, srv in _dict(raw.get("mcpServers")).items()
+    }}
 
 
 def _export_backup_schedule(raw: dict[str, Any]) -> dict[str, Any]:
@@ -163,7 +170,7 @@ def _export_backup_schedule(raw: dict[str, Any]) -> dict[str, Any]:
 
 
 def _clean_mcp_servers(incoming: dict[str, Any], current: dict[str, Any]) -> dict[str, Any]:
-    """把 incoming 中遮罩／非法的 env 機密「回填」為目標既有真值；無既有則移除該鍵。
+    """把 incoming 中遮罩／非法的 env 與 headers「回填」為目標既有真值；無既有則移除該鍵。
 
     回填（非單純丟棄）使 **merge 與 replace 兩種模式皆不會以遮罩假值或 null 覆寫真金鑰**：
     merge 時回填值＝目標值（深合併 no-op）；replace 時整檔取代但機密已是目標真值。
@@ -188,24 +195,14 @@ def _clean_mcp_servers(incoming: dict[str, Any], current: dict[str, Any]) -> dic
             srv["enabled_tools"] = copy.deepcopy(cur["enabled_tools"])
         if not srv.get("disabled_tools") and cur.get("disabled_tools"):
             srv["disabled_tools"] = copy.deepcopy(cur["disabled_tools"])
-        cur_env = cur.get("env") if isinstance(cur.get("env"), dict) else {}
-        env = srv.get("env")
-        if not isinstance(env, dict):
-            # 非 dict（如 null）→ 還原為目標既有 env，避免 clobber；無則移除整個 env 鍵。
-            if cur_env:
-                srv["env"] = copy.deepcopy(cur_env)
+        for part in ("env", "headers"):
+            mine = _dict(cur.get(part))
+            if isinstance(srv.get(part), dict):
+                srv[part], _ = restore_masked(srv[part], mine)
+            elif mine:  # 沒寫或寫成 null → 照目標既有的，避免 clobber
+                srv[part] = copy.deepcopy(mine)
             else:
-                srv.pop("env", None)
-            continue
-        new_env: dict[str, Any] = {}
-        for k, v in env.items():
-            if is_masked(str(v)):
-                if k in cur_env:
-                    new_env[k] = cur_env[k]  # 還原目標既有真值（不寫遮罩假值）
-                # else：無既有真值可回填 → 丟棄該鍵（新伺服器待 admin 手動補填）
-            else:
-                new_env[k] = v
-        srv["env"] = new_env
+                srv.pop(part, None)
     return cleaned
 
 
@@ -268,13 +265,87 @@ def _clean_connections(incoming: dict[str, Any], current: dict[str, Any]) -> dic
         if not isinstance(conn, dict):
             continue
         val = conn.get("apiKey")
-        if val is None or is_masked(str(val)):
+        if val is None or is_masked(str(val).strip()):
             cur = cur_by_id.get(conn.get("id"))
             if cur and cur.get("apiKey"):
                 conn["apiKey"] = cur["apiKey"]  # 還原目標既有金鑰
             else:
                 conn.pop("apiKey", None)  # merge 保留目標；replace 為新連線、無金鑰待補
     return cleaned
+
+
+_KEPT = "的網址、程式、標頭或環境變數和本機的不同，這一筆維持本機現在的設定；要改請到設定頁改"
+_HIDDEN = "的網址或參數在匯出檔裡被遮掉了，這一筆沒有匯入，請自己加"
+_NOT_RESTORED = "的這些環境變數在檔案裡被遮掉，沒有還原，維持本機現在的值："
+
+
+def _by_name(items: Any) -> dict[Any, Any]:
+    """MCP 本來就照名稱；連線照 id，同一個 id 寫兩次只算最後一筆，免得網址和金鑰各拿一筆的。"""
+    if isinstance(items, list):
+        return {item.get("id"): item for item in items if isinstance(item, dict)}
+    return _dict(items)
+
+
+def _hold_back_secrets(
+    key: str, incoming: dict[str, Any], current: dict[str, Any], warnings: list[str],
+    *, merge: bool,
+) -> dict[str, Any]:
+    """匯入會讓本機存好的金鑰換去處時，那一筆維持本機（ADR-0112 D2 修訂）；別筆照檔案。"""
+    wrapper = {"mcp_servers": "mcpServers", "connections": "connections"}.get(key, "")
+    if wrapper not in incoming:
+        return incoming
+    local, kept = _by_name(current.get(wrapper)), {}
+    for name, entry in _by_name(incoming[wrapper]).items():
+        old = _dict(local.get(name))
+        if key == "mcp_servers":
+            label, (picked, warning) = f"mcp:{name}", _server_to_import(entry, old, merge=merge)
+        else:
+            label = f"connection:{entry.get('name') or name}"
+            picked, warning = _connection_to_import(entry, old)
+        if warning:
+            warnings.append(f"{label} {warning}")
+        if picked is not None:
+            kept[name] = picked
+    return {**incoming, wrapper: kept if key == "mcp_servers" else list(kept.values())}
+
+
+def _server_to_import(
+    entry: dict[str, Any], old: dict[str, Any], *, merge: bool,
+) -> tuple[dict[str, Any] | None, str | None]:
+    """一台 MCP 要匯入的樣子（``None``＝不匯入）與警告。"""
+    shown = mask_mcp_entry(old, for_export=True)
+    program = [f for f in ("command", "args", "url") if f in entry]
+    # 和本機遮完的樣子相同的換回本機的原值；別的格不同時，下面會當成換了對象
+    entry = entry | {f: copy.deepcopy(old.get(f)) for f in program if entry[f] == shown.get(f)}
+    # 檔案沒寫的 ``_clean_mcp_servers`` 會補本機的：這裡用遮好的樣子算，才不會當成檔案改的
+    mine = {part: _dict(shown.get(part)) for part in ("env", "headers")}
+    after = _deep_merge(old | mine, entry) if merge else dict(entry)
+    after |= {part: v for part, v in mine.items() if not isinstance(entry.get(part), dict)}
+    stuck = MASK in json.dumps([entry[f] for f in program], ensure_ascii=False)
+    has_key = MASK in json.dumps(shown, ensure_ascii=False)
+    if old and (stuck or (has_key and mcp_secret_would_move(old, after, human=False))):
+        return copy.deepcopy(old), _KEPT
+    if stuck:
+        return None, _HIDDEN
+    seen = _dict(mask_mcp_entry(old, for_export=False).get("env"))  # 不像金鑰的才列
+    env = _dict(entry.get("env"))
+    same = [k for k in env if is_masked(env[k]) and seen.get(k) not in (None, "", MASK)]
+    return entry, _NOT_RESTORED + "、".join(same) if same else None
+
+
+def _connection_to_import(
+    conn: dict[str, Any], old: dict[str, Any],
+) -> tuple[dict[str, Any] | None, str | None]:
+    """一條連線要匯入的樣子（``None``＝不匯入）與警告；檔案自己帶了金鑰就照檔案的。"""
+    url, stored = str(conn.get("url") or ""), str(old.get("url") or "")
+    if stored and url == mask_url(stored):
+        url = stored
+        conn = conn | {"url": url}
+    own_key = conn.get("apiKey") and not is_masked(str(conn["apiKey"]).strip())
+    keeps_key = old.get("apiKey") and not own_key and "url" in conn
+    if old and (MASK in url or (keeps_key and not same_destination(stored, url))):
+        return copy.deepcopy(old), _KEPT
+    return (None, _HIDDEN) if MASK in url else (conn, None)
 
 
 # ── SECTIONS：包含哪些、如何合併、如何熱載入（單一 SSOT） ─────────────────────────
@@ -406,7 +477,7 @@ def build_snapshot(*, exported_by_user_id: str | None = None) -> dict[str, Any]:
             "secrets (api keys, auth/dispatch/heartbeat tokens)",
             "users / identity_map / permissions.agent_mappings",
             "souls / personal data / databases / runtime state",
-            "mcp env values & connection api keys (masked)",
+            "mcp env values, literal headers, secrets in args/urls & connection api keys (masked)",
         ],
         "sha256": _canonical_sha256(sections),
     }
@@ -518,6 +589,7 @@ def apply_snapshot(
 
         if key == "mcp_servers":
             incoming = _refuse_invalid_mcp_entries(incoming, current, warnings)
+        incoming = _hold_back_secrets(key, incoming, current, warnings, merge=mode == "merge")
         cleaned = spec.import_clean_fn(incoming, current) if spec.import_clean_fn else incoming
         _track_masked_secrets(spec, incoming, current, skipped_secrets)
 
@@ -606,23 +678,19 @@ def _reject(detail: str) -> None:
 def _track_masked_secrets(
     spec: SectionSpec, incoming: dict[str, Any], current: dict[str, Any], skipped: list[str],
 ) -> None:
-    """記錄「遮罩且目標無既有值可回填」的 MCP env 機密——即真正**待 admin 手動補填**者。
+    """記錄「遮罩且目標無既有值可回填」的 MCP env 與標頭——即真正**待 admin 手動補填**者。
 
     遮罩但目標已有真值者已被 `import_clean_fn` 回填，不需補填、不列入。連線 apiKey 一律 null
     （機密在 .env／ProviderKeys，非 per-connection），故不在此追蹤以免假陽性雜訊。
     """
     if spec.key != "mcp_servers":
         return
-    cur_servers = current.get("mcpServers") if isinstance(current.get("mcpServers"), dict) else {}
+    local = _dict(current.get("mcpServers"))
     for name, srv in incoming.get("mcpServers", {}).items():
-        env = srv.get("env") if isinstance(srv, dict) else None
-        if not isinstance(env, dict):
-            continue
-        cur = cur_servers.get(name) if isinstance(cur_servers.get(name), dict) else {}
-        cur_env = cur.get("env") if isinstance(cur.get("env"), dict) else {}
-        for k, v in env.items():
-            if is_masked(str(v)) and k not in cur_env:
-                skipped.append(f"mcp:{name}:{k}")
+        mine = _dict(local.get(name))
+        for part, prefix in (("env", ""), ("headers", "headers.")):
+            _, missing = restore_masked(_dict(srv.get(part)), _dict(mine.get(part)))
+            skipped.extend(f"mcp:{name}:{prefix}{k}" for k in missing)
 
 
 def _run_reloaders(reload_keys: set[str]) -> None:

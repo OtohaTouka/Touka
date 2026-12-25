@@ -23,10 +23,13 @@ from src.utils.local_bridge_gate import (
     AVAILABILITY_OLD_HELPER,
     AVAILABILITY_SHARED_SOUL,
     LOCAL_TURN_KEY,
+    Asker,
     LocalTurn,
     local_run_availability,
 )
 from src.utils.mcp_request_identity import GROUP_MEMBER_FLAG
+
+from tests.support.local_turn import OWN_TALK, SESSION
 
 PERSON = "owner-1"
 MARK = "a" * 64
@@ -45,6 +48,7 @@ def _asked(ctx: dict[str, Any] | None = None, **facts: Any) -> str:
         "ui_requester": HUMAN,
         "ui_authorized": True,
         LOCAL_TURN_KEY: LocalTurn(PERSON, MARK, LEASE),
+        **OWN_TALK,
     } | (ctx or {})
     given: dict[str, Any] = {
         "request_model": "Soul",
@@ -138,15 +142,15 @@ def test_what_the_person_can_fix_is_said() -> None:
 
 def test_a_soul_nobody_picked_is_not_told_to_open_a_lease() -> None:
     """開了租約它還是用不到."""
-    asked: list[tuple[Any, str]] = []
+    asked: list[Asker] = []
 
-    def folders(soul: Any, person: str) -> str:
-        asked.append((soul, person))
+    def folders(asker: Asker) -> str:
+        asked.append(asker)
         return AVAILABILITY_NOT_CHOSEN
 
     assert _asked(lease=None, folders=folders) == AVAILABILITY_NOT_CHOSEN
     assert _asked(folders=folders) == AVAILABILITY_NOT_CHOSEN
-    assert asked == [(SOUL, PERSON)] * 2
+    assert asked == [Asker(PERSON, "Soul", SESSION)] * 2
 
 
 # --- 嚴格查帳號：有任何不確定就是不能跑 ---

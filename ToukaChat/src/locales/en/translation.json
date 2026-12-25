@@ -171,7 +171,7 @@
       "default_warning": "⚠️ Currently using the developer default path — consider setting a custom path.",
       "path_label": "Data Directory Path (SANCTUARY_DATA_PATH)",
       "path_placeholder": "e.g. C:/ToukaSanctuary/data",
-      "workspace_label": "Workspace Root (WORKSPACE_ROOT)",
+      "workspace_label": "Touka's projects root (WORKSPACE_ROOT)",
       "workspace_placeholder": "e.g. D:/MyProjects",
       "workspace_hint": "The agent's file tools read and write your project files here (maps to /app/workspace inside the container).",
       "restart_note": "These are host (local machine) directory paths. After they are written to .env, run `docker compose up` for the mounts to take effect; Touka then has full read/write (CRUD) access to them.",
@@ -246,7 +246,10 @@
       "save": "Save changes",
       "cancel": "Cancel",
       "change_key_label": "Change API key",
-      "key_kept_hint": "Keeping current key (check above to replace)"
+      "key_kept_hint": "Keeping current key (check above to replace)",
+      "key_needed_hint": "The address changed, and the saved key does not go with it. Enter the key for the new address, or leave this empty if it needs none.",
+      "proxy_needs_key_hint": "If you leave the key empty, the saved address and key both stay as they are. To change the address, enter the key again too, or delete this entry and add a new one.",
+      "proxy_switch_hint": "This is the Touka this browser is connected to. Saving switches to the new address and signs you out (you will be asked first). A key entered here does not go along; enter it again over there."
     }
   },
   "common": {
@@ -973,9 +976,11 @@
       "card_waits_for_owner": "Approval cards wait for you",
       "card_waits_for_owner_help": "Turned off, new approval cards are rejected automatically if nobody answers within 3 minutes.",
       "readonly_commands": "Read-only commands run directly",
-      "readonly_commands_help": "Turned off, commands like ls and cat go to the reviewer first in Auto, and chains of them do not run on their own in YOLO. While on, a search of a whole folder (grep -r) can read the project's .env without a review.",
+      "readonly_commands_help": "Turned off, commands like ls and cat go to the reviewer first in Auto (for chains in YOLO, see \"YOLO can run commands chained together\" below). While on, a search of a whole folder (grep -r) can read the project's .env without a review.",
       "dynamic_shell_review": "Writing into the project with > and variables go to the reviewer",
-      "dynamic_shell_review_help": "Turned off, commands in Auto that write files with >, use a heredoc or use variables need your click every time, and are not run while you're away with a permit. Mainly for projects in a dedicated space."
+      "dynamic_shell_review_help": "Turned off, commands in Auto that write files with >, use a heredoc or use variables need your click every time, and are not run while you're away with a permit. Mainly for projects in a dedicated space.",
+      "yolo_chains": "YOLO can run commands chained together",
+      "yolo_chains_help": "Turned off, commands joined with &&, ; or | in YOLO do not run on their own, so the soul has to send them one at a time. Chains that only look at things stop only if \"Read-only commands run directly\" above is off too. Only works in the executor, in a turn where you are here; anything Touka cannot read is never run this way."
     },
     "away_permit": {
       "title": "Away permit",
@@ -1030,6 +1035,7 @@
       "refresh_system_info": "Refresh System Info",
       "empty_state": "No connections created yet.",
       "saved": "Connections saved",
+      "keys_missing": "Saved, but these connections have no key: {{names}}. If they need one, edit them and enter it again.",
       "delete_confirm": "Delete connection \"{{name}}\"? Its saved API key will be removed.",
       "delete_confirm_label": "Delete",
       "proxy_switch_confirm": "Switch the backend to {{url}}? This account will be signed out on all devices for the current backend, and this browser will go to the login page.",
@@ -1124,6 +1130,7 @@
     },
     "mcp_server_form": {
       "errors": {
+        "name_taken": "Another MCP server already uses this name. Choose a different one.",
         "invalid_env_json": "Invalid env format. Make sure it is a valid JSON object (e.g. {\"KEY\": \"VAL\"}).",
         "invalid_headers_json": "Invalid headers format. Make sure it is a valid JSON object (e.g. {\"Authorization\": \"Bearer ${MY_TOKEN}\"})."
       },
@@ -1146,6 +1153,7 @@
       "headers_ph": "e.g. {\"Authorization\": \"Bearer ${MY_TOKEN}\"}",
       "env_label": "Env (JSON, optional)",
       "env_ph": "e.g. {\"API_KEY\": \"xxx\"}",
+      "keys_needed_hint": "You changed the name, the address or the connection type. Keys shown as dots are not carried over; replace the dots with the real values before saving.",
       "finish_edit_button": "Finish Editing",
       "add_button": "Add Manually",
       "cancel_button": "Cancel"
@@ -1382,7 +1390,7 @@
     },
     "local_helper_tab": {
       "heading": "Local helper",
-      "intro": "The helper is a program on your computer (Windows only). It lets souls view files, create files and folders, and tidy files in the folders you open to them. While a lease is on, they can also run programs in folders opened for running programs. You can ask the helper to open a folder below or add one in the helper's window; either way you approve it at the computer, and then pick the souls that may use it. A soul with its own tool list needs these tools ticked, and incognito conversations can't use them.",
+      "intro": "The helper is a program on your computer (Windows only). It lets souls view files, create files and folders, and tidy files in the folders you open to them. While a lease is on, they can also run programs in folders opened for running programs. You can ask the helper to open a folder below or add one in the helper's window; either way you approve it at the computer, and then pick the souls that may use it or add it to a project on the projects page. A soul with its own tool list needs these tools ticked, and incognito conversations can't use them.",
       "install_help": "Copy the install line from the ToukaLocal page on GitHub, install it on your Windows computer, then come back here to create a pairing code.",
       "cannot_run": "This version of the helper cannot run programs yet. When a new version is out, the helper's main window shows the update. File features work as before.",
       "status_unpaired": "Not paired yet",
@@ -1438,12 +1446,18 @@
         "already_open": "This is already inside the open folder \"{{name}}\" ({{detail}}); the helper did not show a window.",
         "already_open_paused": "{{permission}}, paused",
         "already_open_note": "Git projects, links and protected names inside it still cannot be used.",
-        "pick_souls": "Next, look at its row under the open folders above (it can take some seconds to show up) and use \"Pick souls\" to check which souls may use it."
+        "pick_souls": "Next, look at its row under the open folders above (it can take some seconds to show up) and use \"Pick souls\" to check which souls may use it, or add it to a project on the projects page."
       },
       "status_helper_older": "Paired, but the helper is too old: press “檢查更新” (Check for updates) in the helper's window. If it has no such button, copy the install line from the ToukaLocal page on GitHub and reinstall",
       "status_touka_older": "Paired, but Touka is older than the helper: update Touka",
       "souls": {
         "none": "No soul picked yet, so nobody can use it.",
+        "none_projects_unread": "No soul picked yet. Whether a project uses it can't be read right now.",
+        "quoted": "\"{{name}}\"",
+        "projects_too": "Conversations in these projects may use it too: {{projects}}.",
+        "projects_only": "No soul picked separately; only conversations in these projects may use it: {{projects}}.",
+        "projects_too_unread": "Whether a project uses it too can't be read right now.",
+        "still_by_project": "{{souls}} can still use it in conversations in these projects: {{projects}}.",
         "picked": "Souls that may use it: {{names}}",
         "pick": "Pick souls",
         "pick_label": "Pick the souls that may use \"{{name}}\"",
@@ -1456,14 +1470,14 @@
         "still_stopping": "Removed. {{count}} of its programs there have not confirmed they stopped; Touka keeps sending the stop for a while. See the list of programs above.",
         "unseen": "Removed. Touka cannot see what the helper is running right now: if that folder can run programs, the soul's programs there may not have stopped yet; check the helper.",
         "unknown": "No reply, so it may or may not have changed. Check the list above.",
-        "unreadable": "The souls you picked cannot be read, so no soul can use these folders. Picking again starts a new list.",
+        "unreadable": "The souls you picked cannot be read, so no soul can use these folders, except where a project uses them. Picking again starts a new list.",
         "remembered": "Not listed above, but who may use them is remembered (not open, or the helper is not reporting them now). It applies again once the same place is open and connected; you can clear the ones you do not want now.",
         "remembered_row": "\"{{name}}\": {{names}}",
         "forget": "Clear",
         "forget_label": "Clear the souls remembered for \"{{name}}\""
       },
       "folders_heading": "Open folders",
-      "folders_help": "Once a folder is open, pick the souls that may use it; the others cannot. Picking souls here takes effect right away. For the folders themselves, the helper's main window is what counts. You can remove a folder or make it view only here (one that can run programs can only be removed); to add one back, allow changes again or open one for running programs, use the helper's main window: open ToukaLocal.cmd from the desktop (or %LOCALAPPDATA%\\ToukaLocal) to bring it up.",
+      "folders_help": "Once a folder is open, pick the souls that may use it or add it to a project on the projects page. Picking souls here takes effect right away. For the folders themselves, the helper's main window is what counts. You can remove a folder or make it view only here (one that can run programs can only be removed); to add one back, allow changes again or open one for running programs, use the helper's main window: open ToukaLocal.cmd from the desktop (or %LOCALAPPDATA%\\ToukaLocal) to bring it up.",
       "folders_denied": "Only the person who created the pairing code can see the open folders.",
       "folders_failed": "Could not read the open folders. Try again later.",
       "folders_offline": "The helper is not connected, so the open folders can't be shown.",
@@ -1484,10 +1498,14 @@
       "folders_remove_label": "Remove \"{{name}}\"",
       "folders_confirm_read_only": "Make \"{{name}}\" view only? Agents can then look but not change anything; to undo, use the helper's main window.",
       "folders_confirm_remove": "Remove \"{{name}}\" from the open folders? Agents can no longer use it, and the souls you picked are cleared; to add it back, use the helper's main window, then pick souls again.",
+      "folders_confirm_projects": "These projects will stop using it too: {{projects}}. If you open it again later, choose it in the project again.",
+      "folders_confirm_projects_unread": "Whether a project uses it can't be read right now. Any project that does will stop using it; if you open it again later, choose it in the project again.",
       "folders_revoke_waiting": "Asking the helper to make the change; this takes up to 30 seconds.",
       "revoke_result": {
         "removed": "Removed \"{{name}}\" from the open folders.",
         "removed_souls_kept": "Removed \"{{name}}\" from the open folders, but the souls you picked were not cleared: open the same place again and they can use it right away. Press \"Clear\" below.",
+        "projects_left": "These projects no longer use it either: {{projects}}.",
+        "projects_kept": "The projects were not updated: open the same place again and the projects that use it can use it right away.",
         "read_only": "\"{{name}}\" is now view only.",
         "not_found": "The list has changed; nothing was changed. Refresh and try again.",
         "helper_exposed": "The helper has stopped for safety; nothing was changed.",
@@ -1585,7 +1603,7 @@
         "title": "What to do after installing",
         "done": "(Done) ",
         "lease": "Start a lease: right-click the helper icon at the bottom right and choose “開始租約” (Start lease). It lasts 7 days.",
-        "folder": "Open a folder for running programs: in the helper's main window press “新建空資料夾並開放成可以跑程式” (Create an empty one) or “開放成可以跑程式” (Open an existing one). If it asks to add Python, say yes if you want to run Python. Then press \"Pick souls\" on its row under the open folders below and tick the souls that may use it.",
+        "folder": "Open a folder for running programs: in the helper's main window press “新建空資料夾並開放成可以跑程式” (Create an empty one) or “開放成可以跑程式” (Open an existing one). If it asks to add Python, say yes if you want to run Python. Then press \"Pick souls\" on its row under the open folders below and tick the souls that may use it, or add it to a project on the projects page.",
         "approval": "Decide whether to approve each one: tick “照 Touka 的模式核准清單與靈魂的指令” in the helper's main window to follow the conversation's mode; otherwise you approve every one in the helper.",
         "soul": "Let the soul use it: Soul Core → Edit Soul → Abilities, tick local_terminal. A soul with no tools ticked needs no change. A soul that also has another owner cannot use your computer."
       },
@@ -2273,7 +2291,8 @@
         "no_folder": "No folder is open for running programs yet. See Local helper in Settings.",
         "shared_soul": "This soul also has another owner, so it cannot use your computer. Switch to a soul only you own.",
         "folder_not_chosen": "You have not let this soul use a folder for running programs, so it did not run. In Settings, Local helper, press “Pick souls” on that folder.",
-        "folder_taken": "You took this soul off that folder, so it did not run, or its output is no longer shown to it.",
+        "folder_taken": "That folder is no longer for this soul (you took it off the folder, or this conversation's project changed), so it did not run, or its output is no longer shown to it.",
+        "folder_unclear": "Touka could not check just now whether this soul may use that folder, so it did not run, or its output is held back for now. A program already running was not stopped. Ask the soul to try again in a moment.",
         "folder_paused": "The folder cannot be used right now (paused, or not listed by the helper), so it did not run. The helper's main window says why.",
         "folders_unknown": "The helper has not said which folders are open yet, so it did not run. Ask the soul to try again in a moment.",
         "rejected": "You rejected it in the helper, so it did not run.",
@@ -2645,9 +2664,10 @@
       "stats_free": "{{free}} MB free",
       "download_backup_aria": "Download backup {{filename}}",
       "download_title": "Download encrypted backup",
-      "download_body": "The backup contains .env and all API keys. Set a passphrase to encrypt it before download (at least 12 characters); you can then open it with 7-Zip / WinRAR using this passphrase. Keep it safe — if lost, the backup cannot be opened.",
+      "download_body": "The backup contains .env and all API keys. Set a passphrase to encrypt it before download (at least 12 characters); you can then open it with 7-Zip / WinRAR using this passphrase. Keep it safe — if lost, the backup cannot be opened. A large backup takes a while to encrypt; this window closes by itself when the download starts.",
       "download_passphrase_label": "Encryption passphrase",
       "download_passphrase_placeholder": "At least 12 characters",
+      "download_password_label": "Your login password",
       "download_action": "Encrypt & download",
       "download_success": "Encrypted backup download started",
       "download_failed": "Encrypted download failed",
@@ -2672,7 +2692,7 @@
     },
     "settings_snapshot": {
       "title": "Config Snapshot (Import / Export)",
-      "intro": "Export the system's tunable settings to a file, or import them to another instance / restore a known-good baseline. Config knobs only — no API keys, user data, or agent souls (distinct from System Backup / data export).",
+      "intro": "Export the system's tunable settings to a file, or import them to another instance / restore a known-good baseline. No user data or agent souls. Keys that can be recognised and MCP environment variables are masked: enter them again on another computer; on this one, importing keeps the current values (if this computer breaks, restore a system backup instead). A short key that cannot be recognised may still be there: read the file before you share it.",
       "export_heading": "Export current settings",
       "export_button": "Export",
       "export_success": "Config snapshot download started",
@@ -2696,7 +2716,7 @@
       "backup_made": "✅ Pre-import backup created (restore from the backups list if needed)",
       "applied_count": "Sections covered: {{count}}",
       "requires_restart": "⚠️ These sections need a restart to fully take effect: {{sections}}",
-      "skipped_secrets": "These secrets were not imported and need manual entry: {{items}}"
+      "skipped_secrets": "These values were not imported and need manual entry: {{items}}"
     },
     "vault_dashboard": {
       "health": {
@@ -2917,6 +2937,7 @@
       "configure_api_credentials": "Configure API Credentials (isolated)",
       "env_input_placeholder": "Enter {{req}}...",
       "credentials_dropped": "A server with this name is already installed. This entry comes from the community, so the keys you entered before are not carried over. If it needs keys, enter them again, or it may not connect after the update.",
+      "credentials_moved": "This entry now connects to a different address, so the keys you entered before are not carried over. If it needs keys, enter them again, or it may not connect after the update.",
       "command_review": "Command Review",
       "endpoint_review": "Endpoint Review",
       "button_later": "Maybe Later",
@@ -2974,17 +2995,16 @@
       "save_failed": "Failed to save the project. Check your permissions and the root path, then try again.",
       "delete_failed": "Failed to delete the project. Please try again.",
       "page_title": "Projects",
-      "page_subtitle": "Link a local folder to give agents spatial awareness and CRUD access",
+      "page_subtitle": "Register a folder as a project, so agents know where to work and can use its files",
       "add_project_button": "New Project",
       "create_form_title": "Create New Project Link",
       "edit_form_title": "Edit project link",
       "field_name_label": "Project Name",
       "field_name_placeholder": "e.g. ToukaChat refactor",
-      "field_root_path_label": "Local Root Path (absolute)",
+      "field_root_path_label": "Folder path in Touka (absolute)",
       "field_root_path_placeholder": "e.g. D:/Projects/MyApp",
       "field_root_path_example": "e.g. {{path}}",
       "project_space_hint": "This Touka runs in Docker: put projects directly inside the dedicated project space ({{space}}). Create the folder inside the container before registering it (Touka cannot see one made in File Explorer); see the \"dedicated project space\" section of README_QUICKSTART.",
-      "folder_change_notice": "Before changing the folder, wait for replies and background commands still running in this project: a command that already started can still reach the old folder. After the change: files are not moved, and new actions only touch the new folder; \"no need to ask again\" entries and permissions you gave earlier no longer count, even if you change it back; in the dedicated project space, tool leftovers (HOME) from the new folder's last use are cleared.",
       "field_description_label": "Project Description (optional)",
       "field_description_placeholder": "Describe the goal of this project...",
       "cancel_button": "Cancel",
@@ -2998,14 +3018,14 @@
       "updated_at": "Updated: {{date}}",
       "open_session_button": "Open Project Conversation",
       "about_title": "About Project Awareness",
-      "about_description": "Once a project is linked, Touka automatically tags the current working directory for agents behind the scenes. This means agents can read or modify code in that directory directly via the Terminal tool, without you manually copying paths. Make sure the absolute path you provide is correct.",
+      "about_description": "Once a project is linked, Touka automatically tags the current working directory for agents behind the scenes. This means agents can read or modify code in that directory directly via the Terminal tool, without you manually copying paths. Make sure the absolute path you provide is correct.\nAdministrators can also use folders on their own computer (install the helper first): agents read files and run programs through the helper, and each folder's settings decide what they can do.",
       "space_reasons": {
         "project_space_root": "You can't register the whole project space (touka-projects) as a project. Pick a folder inside it.",
         "project_not_top_level": "Projects in the project space must be a folder directly inside touka-projects, not a folder deeper down.",
         "project_name_unsafe": "This folder name can't be used (it starts or ends with a space, or is \".\" or \"..\"). Rename the folder, then register it.",
         "project_linked": "The path has a shortcut (link) or \"..\" in it. Projects in the project space need the real folder path.",
         "project_space_unavailable": "This Touka has no project space (touka-projects) set up, so this location can't be registered. Only Docker deployments have a project space; on Docker, update compose following the upgrade steps, then try again.",
-        "project_path_form": "Register projects in the project space using the workspace root form, for example \"<workspace root>/touka-projects/<folder>\"."
+        "project_path_form": "Register projects in the project space using the form of Touka's projects root, for example \"<projects root>/touka-projects/<folder>\"."
       },
       "home_reasons": {
         "protected_location": "This folder contains something that looks like Touka's data or code (for example a folder named soul, or Touka's own source code), or its path has a link. To protect Touka, commands here won't run. Move or rename those, then register it again.",
@@ -3020,6 +3040,7 @@
       "download_in_progress": "Packing…",
       "download_failed": "Failed to download the project. Try again in a little while.",
       "download_not_allowed": "Only the project's owner can download it (an old project without an owner is for admins only).",
+      "download_on_computer": "This project's files are on the computer now. Move it back into Touka to download it.",
       "download_folder_missing": "This project's folder isn't in the project space.",
       "download_reasons": {
         "not_dedicated_space": "Only projects in the dedicated project space (touka-projects) can be downloaded from the web page.",
@@ -3034,8 +3055,108 @@
         "too_many_files": "There are too many files or folders to download.",
         "too_large": "The files are too large to download.",
         "walk_too_large": "The project folder has too many entries, or reading it took too long.",
-        "outside_workspace": "This project isn't in the workspace, so it can't be downloaded.",
+        "outside_workspace": "This project isn't in Touka's projects root, so it can't be downloaded.",
         "scan_limit": "Touka hasn't finished checking this project's folder yet (it may still be checking in the background). Try again in a little while. If this keeps happening, the project may be too large, or a folder in it has had its permissions changed and can't be read: make the project smaller, or see the \"Project space\" section of README_QUICKSTART for permissions."
+      }
+    },
+    "place": {
+      "where_label": "The folder is",
+      "touka": "In Touka",
+      "computer": "On my computer",
+      "reading": "Reading where this project's folder is…",
+      "read_again": "Read again",
+      "gone": "This project is gone, or you cannot use it now.",
+      "lost": "This project was made long ago without an owner, and nobody knows where its folder is. Fill in a folder in Touka to use it again. Leave it empty to change only the name and description.",
+      "missing": {
+        "name": "Fill in a project name.",
+        "root": "Fill in the folder path.",
+        "folders": "Tick at least one folder."
+      },
+      "folders_label": "Folders to use",
+      "nothing_open": "The helper has no open folders yet. Open one in the helper's main window first.",
+      "folders_help": "In this project's conversations, all your souls can use the folders you tick, without choosing souls in the settings (not souls you share with someone else). If a folder is not listed, open it in the helper's main window first.\nTo write Python programs or set up an environment, choose a folder that can run programs. Projects that need npm or git should stay in Touka for now.\nThe files stay on the computer: this page cannot list or download them, and @ cannot bring them into a message.",
+      "limit": "A project can use at most {{max}} folders.",
+      "main_label": "Main folder",
+      "main_help": "Souls use the main folder unless you say otherwise.",
+      "main_none": "No main folder yet: souls will ask you which one to use.",
+      "way": {
+        "read_only": "Text files can be read",
+        "writable": "Can create, move and delete; cannot change the contents of existing files",
+        "executable": "Can run Python; npm and git do not work yet",
+        "paused": "Paused, cannot be used now",
+        "closed": "Not open now, cannot be used"
+      },
+      "notice": {
+        "moved": "Before changing the folder, wait for replies and background commands still running in this project: a command that already started can still reach the old folder. After the change: files are not moved, and new actions only touch the new folder; \"no need to ask again\" entries and permissions you gave earlier no longer count, even if you change it back; in the dedicated project space, tool leftovers (HOME) from the new folder's last use are cleared.",
+        "to_computer": "Files in Touka are neither moved nor deleted, but after this change you cannot see or download them here until you change it back. Souls can no longer use container commands in this project, and running ones stop. Things that need no more asking and away permits end, and do not come back if you change it back.",
+        "download_first": "To keep a copy, download it now (only files that git tracks; too many or too large files are refused once you press it).",
+        "cannot_download": "It cannot be downloaded from here now: {{why}}",
+        "copy_yourself": "To keep a copy, copy it yourself from the registered location, \"{{root}}\".",
+        "copy_from_docker": "The files are in the project space inside Docker, where File Explorer cannot see them. To keep a copy, take them out with docker compose cp as the \"dedicated project space\" section of README_QUICKSTART describes.",
+        "leaving_unknown": "Touka cannot tell right now whether this project can be downloaded or whether a soul's look is kept in it. Close this and press Edit again to check once more.",
+        "avatar": "The look of {{souls}} is kept in this project. After the change it cannot be read, so the look disappears until you move the project back to where it was.",
+        "to_touka": "Files on the computer are neither moved nor deleted. Things that need no more asking and away permits end, and do not come back if you change it back.",
+        "stops": "Programs that souls run in a folder you take out will stop, unless that folder was also given to the soul.",
+        "none_left": "With no folders left, you must choose again before the project can be used. It does not go back into Touka."
+      },
+      "helper": {
+        "not_admin": "You are not an administrator now, so you cannot see whether the folders on the computer can be used.",
+        "not_paired": "No helper is paired, so folders on the computer cannot be used. Pair it under Local helper in the settings."
+      },
+      "card": {
+        "theirs": "On the project owner's computer",
+        "nobodys": "Nobody knows where the folder is. Edit this project on the Projects page to fill it in",
+        "unread": "The chosen folders cannot be read now",
+        "none": "On your computer, but no folder is chosen. Edit this project on the Projects page to choose"
+      },
+      "no_chat": {
+        "theirs": "Only the project's owner can start conversations with it.",
+        "nobodys": "Fill in the folder before starting conversations with it."
+      },
+      "lacks": {
+        "apart": "Group and incognito conversations cannot use folders on the computer",
+        "files_tool": "\"{{soul}}\" does not have local_files ticked, so it cannot use files on the computer: Soul Core → Edit Soul → Abilities.",
+        "program_tool": "\"{{soul}}\" does not have local_terminal ticked, so it cannot run programs on the computer: Soul Core → Edit Soul → Abilities.",
+        "shared": "\"{{soul}}\" has another owner, so it cannot use your computer.",
+        "lease_stuck": "The lease cannot be used right now (paused, or its state is not known). Local helper in the settings says why.",
+        "lease": "To run programs, start a lease first: right-click the helper icon at the bottom right and choose “開始租約” (Start lease)."
+      },
+      "open_settings": "Open the Local helper settings (new tab)",
+      "no_mention": "This project's files are on the computer, so @ cannot bring them in. Write the file name and ask the soul to look at it.",
+      "no_mention_apart": "This project's files are on the computer, so @ cannot bring them in. Souls in group and incognito chats cannot use them either.",
+      "not_attached": "Not attached: {{files}}. ",
+      "menu_yours": "Can use folders on the computer",
+      "no_avatar": "Avatar files must be in a project in Touka",
+      "moved_out": "Moved out. Programs the soul runs in that project's folders will stop, unless the folder was also given to this soul or the new project uses it too.",
+      "refused": {
+        "project_has_no_owner": "The conversation cannot go into this project: it has no owner, and nobody knows where its folder is. ",
+        "not_your_project": "The conversation cannot go into this project: its folder is on someone else's computer, and only the owner can use it. ",
+        "conversation_has_no_owner": "This conversation has no recorded owner (it is very old, or Touka started it itself), so it cannot go into a project on a computer. Start a new one in the project. ",
+        "not_your_conversation": "This conversation belongs to someone else, so it cannot go into a project on a computer. ",
+        "unlinked": "It is now a normal conversation."
+      },
+      "delete_confirm": "Delete this project link? Files on the computer are not deleted. Programs in folders that souls could use only because of this project will stop.",
+      "left": {
+        "still": "After the change to \"{{name}}\", {{n}} programs on the computer are not confirmed as stopped. ",
+        "unseen": "After the change to \"{{name}}\", Touka cannot see whether the programs on the computer stopped. ",
+        "admin": "Check the list of programs under Local helper in the settings.",
+        "other": "Open the helper's main window on your computer to check and stop them.",
+        "owner": "Ask the project's owner to check and stop them in the helper's main window on their computer."
+      },
+      "reasons": {
+        "folder_required": "Choose a folder.",
+        "outside_workspace": "This account can only use places inside Touka's project root. Choose another path.",
+        "not_your_project": "Only the project's owner can put its folder on a computer, or change it there.",
+        "project_has_no_owner": "This project was made long ago without an owner, so it cannot go on a computer. Add a new project instead.",
+        "folders_unknown": "Touka cannot see which folders the helper has open. Check that it is running, then save again.",
+        "left_for_computer": "A project that is now on a computer was here before. Move that project elsewhere or delete it to use this folder.",
+        "place_unknown": "Touka cannot read where this project's folder is now, so it cannot be changed yet. Try again later."
+      },
+      "codes": {
+        "LOCAL_HELPER_FOLDER_NOT_LISTED": "One of the folders is not open now. Tick the folders again.",
+        "LOCAL_HELPER_NOT_PAIRED_HUMAN": "The helper is paired with someone else now, so your folders cannot be used here or added to a project.",
+        "PROJECT_PLACE_CHANGED": "This project's folder was just changed. You now see the latest; check it and save again.",
+        "AUTH_STEP_UP_REQUIRED": "This account asks for identity checks, but the web page has no window for that yet, so this cannot be done now."
       }
     },
     "review_grants": {
@@ -3078,7 +3199,6 @@
     "project_sidebar_view": {
       "no_project_linked": "This conversation is not yet linked to any project",
       "go_to_project_management": "Go to Projects to open or create a project conversation",
-      "loading": "Loading...",
       "refresh_project_data": "Refresh project data",
       "file_tree_heading": "Project File Tree (4-level preview)",
       "empty_or_loading_directory": "Empty directory or loading",
@@ -3093,7 +3213,7 @@
     },
     "workspace_settings": {
       "host_path_updated": "Host path setting updated",
-      "section_title": "Workspace Root",
+      "section_title": "Touka's projects root",
       "host_absolute_path_label": "Host absolute path (e.g. D:/Projects)",
       "host_path_placeholder": "Enter host path...",
       "save_host_path_aria": "Save host path",
@@ -3417,7 +3537,9 @@
       "unreadable_at": "\"{{file}}\" cannot be understood (at: {{where}}), so nothing was changed. Fix the file, or move it elsewhere and restart Touka to rebuild it from the template (keys must be entered again).",
       "unavailable": "The settings file cannot be read or written right now (another program may be using it, or permission is missing). Try again later; if it keeps happening, the backend log says which file.",
       "embedding_switch_needs_confirmation": "This embedding model change would stop semantic search on existing memories, so nothing was saved. Use the setup wizard (it asks first), or edit EMBEDDING_MODEL in .env and restart (with Docker, recreate the container; change the environment variable instead only if it sets the model and TOUKA_ENV_FILE is not set).",
-      "value_rejected": "Nothing was saved: a value cannot contain $, a # after a space, or a line break, and cannot start with a quote or \"# \"."
+      "value_rejected": "Nothing was saved: a value cannot contain $, a # after a space, or a line break, and cannot start with a quote or \"# \".",
+      "secret_reentry": "The address, name or program changed, so the saved keys were not carried over. Enter the keys again, then save. Nothing was saved this time.",
+      "secret_reentry_for": "\"{{names}}\": the address, name or program differs from the saved one, so the saved keys were not carried over. Enter the keys again, then save. If you did not change these, reload the page and try again. Nothing was saved this time."
     },
     "resource": {
       "not_found": "The requested resource was not found"
@@ -3589,6 +3711,7 @@
     "untracked_not_listed": "Too many ignore rules; new files are not listed",
     "truncated": "Only the first {{count}} files are listed",
     "push_to_main": "Note: a plain git push in the terminal may push to main or master (this repo's settings, or this branch's upstream is main)",
+    "on_computer": "On the computer",
     "push_unknown": "Cannot tell where a plain git push would go",
     "run_warning": "Running git yourself in this folder runs programs from the repo's settings, which the soul can change. Check them before pushing, or push from a clean clone.",
     "label_separator": ", ",

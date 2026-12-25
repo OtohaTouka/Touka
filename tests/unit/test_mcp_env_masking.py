@@ -2,9 +2,12 @@
 
 GET /mcp/ui/config 回傳時遮罩 env 的 secret 類值；POST 收到遮罩佔位時保留磁碟既值
 （sentinel 永不落盤），比照 config/connections 的金鑰遮罩標準（ADR-0099）。
+找不到既值時拒絕存檔、請使用者重填（ADR-0361 決定 14 修訂）。
 純函式測試（無 FastAPI/IO）。
 """
-from src.routers.mcp import _redact_env, _preserve_masked_env
+import pytest
+from src.core.exceptions import ErrorCode, ToukaException
+from src.routers.mcp import _preserve_masked_env, _redact_env
 from src.utils.secrets import MASK
 
 
@@ -36,5 +39,8 @@ def test_preserve_masked_env_writes_new_value():
 
 def test_preserve_masked_env_sentinel_never_persists():
     incoming = {"mcpServers": {"gh": {"env": {"API_KEY": MASK}}}}
-    out = _preserve_masked_env(incoming, {})  # 無既有
-    assert MASK not in out["mcpServers"]["gh"]["env"].values()
+    with pytest.raises(ToukaException) as refused:
+        _preserve_masked_env(incoming, {})  # 無既有
+    assert refused.value.code is ErrorCode.SECRET_REENTRY_REQUIRED
+    assert refused.value.detail["names"] == "gh"
+    assert MASK not in incoming["mcpServers"]["gh"]["env"].values()

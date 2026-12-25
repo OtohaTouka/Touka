@@ -5,7 +5,7 @@
  * 時連金鑰輸入框都不渲染（保留現有），只有明確勾選才出現新金鑰輸入框。
  */
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { act, render, screen, fireEvent } from '@testing-library/react';
 import React from 'react';
 import { AddConnectionForm } from '../AddConnectionForm';
 import type { Connection } from '@/lib/types';
@@ -52,6 +52,111 @@ describe('AddConnectionForm 編輯模式（永不回填金鑰）', () => {
     render(<AddConnectionForm onAdd={vi.fn()} />);
     // 預設供應商 proxy → placeholder = PROVIDER_CATALOG.proxy.defaultBaseUrl
     expect(screen.getByPlaceholderText('http://localhost:8000')).toBeTruthy();
+  });
+});
+
+describe('AddConnectionForm 換網址要重填金鑰（ADR-0361 決定 14 修訂）', () => {
+  const NEEDED = '網址換了，原本的金鑰不會跟過去。請填新網址要用的金鑰；不需要金鑰就留空。';
+  const KEPT = '保留現有金鑰（勾選上方以更換）';
+  const keyInput = () => document.querySelector<HTMLInputElement>('input[type="password"]');
+  const setUrl = (value: string) =>
+    fireEvent.change(screen.getAllByRole('textbox')[1], { target: { value } });
+  const save = () => fireEvent.click(screen.getByRole('button', { name: '儲存變更' }));
+
+  function edit(editing: Connection, onSave = vi.fn(async (..._args: unknown[]) => {}), inUse = false) {
+    const props = { onAdd: vi.fn(), onCancelEdit: vi.fn(), editing, onSave, inUse };
+    render(<AddConnectionForm {...props} />);
+    return onSave;
+  }
+
+  it('換了去處：金鑰欄自己打開並說明；改回來就收起', () => {
+    edit(conn);
+    expect(keyInput()).toBeNull();
+
+    setUrl('https://other.test/v1');
+    expect(keyInput()).not.toBeNull();
+    expect(screen.getByText(NEEDED)).toBeTruthy();
+    expect(screen.queryByText(KEPT)).toBeNull();
+    // 換了網址就一定不沿用，不能取消勾選
+    expect(screen.getByRole('checkbox')).toBeChecked();
+    expect(screen.getByRole('checkbox')).toBeDisabled();
+
+    setUrl(conn.url);
+    expect(keyInput()).toBeNull();
+    expect(screen.queryByText(NEEDED)).toBeNull();
+    expect(screen.getByText(KEPT)).toBeTruthy();
+    expect(screen.getByRole('checkbox')).not.toBeChecked();
+    expect(screen.getByRole('checkbox')).toBeEnabled();
+  });
+
+  it('Touka Proxy 那一種：說明留空就不會改；換成別的供應商就照一般的說明', () => {
+    edit({ ...conn, provider: 'proxy', url: 'http://localhost:8000' });
+    setUrl('http://office.lan:8000');
+    const note = '金鑰留空的話，存著的網址和金鑰都不會變。要換網址，請把金鑰一起重填，或刪掉這一筆再新增。';
+    expect(screen.getByText(note)).toBeTruthy();
+    expect(screen.queryByText(NEEDED)).toBeNull();
+    Element.prototype.scrollIntoView = vi.fn();
+    fireEvent.keyDown(screen.getAllByRole('combobox')[0], { key: 'Enter' });
+    fireEvent.keyDown(screen.getByRole('option', { name: /LiteLLM/ }), { key: 'Enter' });
+    expect(screen.getByText(NEEDED)).toBeTruthy();
+    expect(screen.queryByText(note)).toBeNull();
+  });
+
+  it('正在連的那一筆：說明是換後端、金鑰不會跟過去；只差 /v1 不算換', () => {
+    edit({ ...conn, provider: 'proxy', url: 'http://localhost:8000' }, undefined, true);
+    const note = '這是這個瀏覽器正在連的 Touka。存檔會換到新網址並登出（會先問你）；這裡填的金鑰不會跟過去，要到那邊重新填。';
+    setUrl('http://office.lan:8000');
+    expect(screen.getByText(note)).toBeTruthy();
+    setUrl('http://localhost:8000/v1');
+    expect(screen.queryByText(note)).toBeNull();
+  });
+
+  it('只差結尾斜線、大小寫、預設埠：不打開', () => {
+    edit(conn);
+    for (const tail of ['api.openai.com/v1/', 'API.OpenAI.com/v1', 'api.openai.com:443/v1']) {
+      setUrl(`https://${tail}`);
+      expect(keyInput()).toBeNull();
+      expect(screen.queryByText(NEEDED)).toBeNull();
+    }
+  });
+
+  it('原本就沒有金鑰：換網址不打開', () => {
+    edit({ ...conn, apiKey: '' });
+    setUrl('https://other.test/v1');
+    expect(keyInput()).toBeNull();
+    expect(screen.queryByText(NEEDED)).toBeNull();
+  });
+
+  it.each(['new-key', ''])('換了網址送出（金鑰欄「%s」）：一律當成更換金鑰', async (typed) => {
+    const onSave = edit(conn);
+    setUrl('https://other.test/v1');
+    if (typed) fireEvent.change(keyInput()!, { target: { value: typed } });
+    await act(async () => { save(); });
+    expect(onSave).toHaveBeenCalledWith(
+      'conn-x', expect.objectContaining({ url: 'https://other.test/v1', apiKey: typed }), true);
+  });
+
+  it('打了金鑰又把網址改回來：送出時保留原本的金鑰', async () => {
+    const onSave = edit(conn);
+    setUrl('https://other.test/v1');
+    fireEvent.change(keyInput()!, { target: { value: 'typed-then-gone' } });
+    setUrl(conn.url);
+    await act(async () => { save(); });
+    expect(onSave).toHaveBeenCalledWith('conn-x', expect.anything(), false);
+  });
+
+  it('等結果的時候按鈕不能按；有結果後可以再按', async () => {
+    let finish: () => void = () => {};
+    const onSave = edit(conn, vi.fn(() => new Promise<void>(resolve => { finish = resolve; })));
+    save();
+    expect(screen.getByRole('button', { name: '儲存變更' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '取消' })).toBeDisabled();
+    save();
+    expect(onSave).toHaveBeenCalledTimes(1);
+
+    await act(async () => { finish(); });
+    expect(screen.getByRole('button', { name: '儲存變更' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: '取消' })).toBeEnabled();
   });
 });
 

@@ -144,7 +144,7 @@ function RightSidebar({ isOpen, sessionId, onClose, isIDE }: RightSidebarProps) 
                         </div>
                     ) : activeTab === 'project' ? (
                         <div className="h-full w-full min-w-0">
-                            <ProjectSidebarView />
+                            <ProjectSidebarView isOpen={isOpen} />
                         </div>
                     ) : activeTab === 'system' ? (
                         <SystemMonitoringView isActive={isOpen && activeTab === "system"} />

@@ -329,7 +329,10 @@ def test_auto_mode_decisions(resource: str, action: str, tool_action: str | None
 
 @pytest.mark.parametrize(("level", "expected"), [("Manual", "CONFIRM"), ("YOLO", "ALLOW")])
 def test_dynamic_shell_is_auto_only(level: str, expected: str):
-    """動態 shell 寫法只在 Auto 下變成 HUMAN_ONLY；Manual 照常問人、YOLO 照常放行。"""
+    """動態 shell 寫法只在 Auto 下變成 HUMAN_ONLY；Manual 照常問人、YOLO 照常放行。
+
+    這是放寬的開關關著或條件不符時的樣子；條件都在時 Auto 見 ADR-0375、YOLO 的串接見 ADR-0379。
+    """
     assert _effect(level, "echo $HOME", action="terminal_execute") == expected
 
 

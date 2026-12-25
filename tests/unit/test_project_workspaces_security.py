@@ -67,7 +67,8 @@ SAME_NAME = AgentIdentity.for_role(ME, "Owner", is_human=False, capabilities=[])
 NEW = "c" * 64
 OPENED = Opened({MAIN: "ComfyUI", MORE: "models", NEW: "New one"})
 NOBODY = Opened({}, ToukaException(ErrorCode.LOCAL_HELPER_NOT_PAIRED))
-ALWAYS_SECRET = (MAIN, MORE, HOME_BEFORE)
+ALWAYS_SECRET = (HOME_BEFORE,)
+MINE = [{"key": MAIN, "name": "ComfyUI"}, {"key": MORE, "name": "models"}]
 
 
 @pytest.fixture(autouse=True)
@@ -79,8 +80,7 @@ def _workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def pointing(monkeypatch: pytest.MonkeyPatch) -> None:
-    """下一段（W1b-3）打開之後的樣子：可以指到電腦上，配對的人開著三個資料夾."""
-    monkeypatch.setattr(project_workspaces, "CAN_POINT_AT_COMPUTER", True)
+    """配對的人開著三個資料夾."""
     monkeypatch.setattr(project_workspaces, "opened_to", lambda _identity: OPENED)
 
 
@@ -240,24 +240,6 @@ def test_taking_back_does_not_need_the_helper(case):
     now, root, place, (kind, _root, listing, _before) = CHANGES[case]
     change = change_of(now, root, place, person=ME, opened=NOBODY)
     assert (change.kind, change.listing) == (kind, listing)
-
-
-@pytest.mark.parametrize(
-    "case",
-    [
-        "new on the computer",
-        "to the computer",
-        "one more",
-        "chosen again",
-        "an old project, chosen",
-    ],
-)
-def test_pointing_at_the_computer_is_not_open_yet(case):
-    """誰能用還沒做（W1b-3）：在那之前沒有任何一條路會多出電腦上的資料夾."""
-    now, root, place, _change = CHANGES[case]
-    with pytest.raises(ToukaException) as caught:
-        change_of(now, root, place, person=ME, opened=OPENED)
-    assert _refusal(caught) == (INVALID.value, "not_available_yet")
 
 
 def test_a_list_of_another_person_does_not_count(pointing):
@@ -524,7 +506,6 @@ def helper(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
             folder_list=lambda: SimpleNamespace(folders=world.folders),
         ),
     )
-    monkeypatch.setattr(project_workspaces, "CAN_POINT_AT_COMPUTER", True)
     return world
 
 
@@ -723,7 +704,7 @@ async def test_the_owner_sees_enough_to_change_it(projects):
     }
     assert [one.name for one in views[LISTED].folders] == ["ComfyUI", "models"]
     root = (await _row(IN_TOUKA))["root_path"]
-    assert [views[one].touka_root for one in (IN_TOUKA, LISTED, BOTH)] == ["", HOME_BEFORE, root]
+    assert [views[one].touka_root for one in (IN_TOUKA, LISTED, BOTH)] == [root, HOME_BEFORE, root]
     assert len({view.seen for view in views.values()}) == 4
     assert views[LISTED].seen == await _seen(LISTED)
 
@@ -736,7 +717,7 @@ async def test_a_list_someone_else_chose_is_not_shown(projects):
     view = await ui_sessions.get_project_place(LISTED, OWNER)
     assert (view.where, view.chosen, view.folders, view.main) == ("computer", False, [], None)
     for shown in await _shown(LISTED, OWNER):
-        assert shown["on_computer"] and "computer_folders" not in shown
+        assert _said(shown) == (True, "you", [])
 
 
 async def _change(sql: str) -> str:
@@ -800,19 +781,45 @@ async def _shown(project_id: str, who: AgentIdentity) -> list[dict[str, Any]]:
     return [next(one for one in listed if one["id"] == project_id), overview["project"]]
 
 
+def _said(shown: dict[str, Any]) -> tuple[Any, ...]:
+    return tuple(shown.get(one) for one in ("on_computer", "owned_by", "computer_folders"))
+
+
 @pytest.mark.parametrize("who", [OWNER, ADMIN])
-async def test_the_list_says_where_and_only_the_owner_hears_the_names(projects, who):
-    for project_id, there in ((IN_TOUKA, False), (BLANK, True), (LISTED, True), (BOTH, True)):
-        names = ["ComfyUI", "models"] if (project_id, who) == (LISTED, OWNER) else None
+async def test_the_list_says_whose_and_only_the_owner_hears_which(projects, who):
+    """在電腦上的才說是誰的；沒選過的是空清單，和「讀不到」分得開."""
+    mine = who is OWNER
+    whose, none = ("you", []) if mine else ("someone_else", None)
+    expected = {
+        IN_TOUKA: (False, None, None), BLANK: (True, whose, none), BOTH: (True, whose, none),
+        LISTED: (True, whose, MINE if mine else None),
+    }  # fmt: skip
+    for project_id, said in expected.items():
         for shown in await _shown(project_id, who):
-            assert (shown["on_computer"], shown.get("computer_folders")) == (there, names)
-            assert not [secret for secret in ALWAYS_SECRET if secret in json.dumps(shown)]
+            assert _said(shown) == said
+            secrets = ALWAYS_SECRET if mine else (*ALWAYS_SECRET, MAIN, MORE, ME)
+            assert not [secret for secret in secrets if secret in json.dumps(shown)]
 
 
-async def test_the_list_works_without_the_names(projects, monkeypatch):
-    monkeypatch.setattr(project_workspaces, "names_of", AsyncMock(side_effect=OSError))
+async def test_the_list_says_when_nobody_owns_it(projects):
+    async with get_async_db() as db:
+        await db.execute("UPDATE projects SET owner_user_id = NULL")
+        await db.commit()
     for shown in await _shown(LISTED, OWNER):
-        assert shown["on_computer"] and "computer_folders" not in shown
+        assert _said(shown) == (True, "nobody", None)
+
+
+@pytest.mark.parametrize("who", [ACTING, SAME_NAME])
+async def test_a_soul_with_the_name_of_the_owner_is_not_the_owner(projects, who):
+    said = await project_workspaces.shown_to(who)
+    assert said({"id": LISTED, "on_computer": True}, ME) == {"owned_by": "someone_else"}
+
+
+async def test_the_list_works_without_the_folders(projects, monkeypatch):
+    unread = AsyncMock(side_effect=OSError)
+    monkeypatch.setattr(project_workspaces, "_chosen_by", unread)
+    for shown in await _shown(LISTED, OWNER):
+        assert _said(shown) == (True, "you", None)
 
 
 async def test_the_list_works_when_nobody_knows_which_are_on_a_computer(projects, monkeypatch):

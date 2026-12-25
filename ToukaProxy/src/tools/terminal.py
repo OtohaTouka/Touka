@@ -92,6 +92,7 @@ from src.services.process_registry import (
     reap_process_tree,
     terminate_process_tree,
 )
+from src.services.prompt_blocks import YOLO_CHAIN_RULE
 from src.services.resource_manager import resource_manager
 from src.services.running_commands import (
     CalledOffError,
@@ -117,7 +118,7 @@ from src.utils.command_safety import (
     has_chaining_metacharacters,
     shell_note,
 )
-from src.utils.dynamic_shell import DYNAMIC_SHELL_REVIEW
+from src.utils.dynamic_shell import DYNAMIC_SHELL_REVIEW, YOLO_CHAINS
 from src.utils.isolation_policy import IsolationLevel
 from src.utils.presence import (
     AWAY_PERMIT_COMMAND,
@@ -523,6 +524,9 @@ def _legacy_channel_refusal(command: str, scope: Any, ctx: Any, auth_level: str)
     # 子代理不走舊通道：派它的那一輪結束後才按的核准不會再檢查（ADR-0333）
     if ctx.get("subagent_run") is True or not _is_touka_ui_available():
         chained = auth_level == "YOLO" and _has_chaining_metacharacters(command)
+        attended = relaxable_turn(ctx, get_current_epoch(), web_turn=on_web_stream(ctx))
+        on = attended and autonomy_service.relaxations().yolo_chains
+        rule = chained and on and scope.grant.policy_level == "executor"
         approval_stats.record_block(
             "execute_command",
             "yolo_chained" if chained else "no_approval_channel",
@@ -536,7 +540,7 @@ def _legacy_channel_refusal(command: str, scope: Any, ctx: Any, auth_level: str)
         return tool_errors.build_tool_error(
             tool_errors.PERMISSION_DENIED,
             f"Command was not run: {why}, and this run has no approval card for it: {command}",
-            suggestion=blocked_call_suggestion(ctx),
+            suggestion=YOLO_CHAIN_RULE if rule else blocked_call_suggestion(ctx),
             reason="ui_unavailable",
         )
     # 外部程式看到的指令畫不出 shell 讀法就不送出（和聊天卡同一條規則，ADR-0347）
@@ -1330,6 +1334,7 @@ async def execute_command(
             AWAY_PERMIT_COMMAND: covered,  # 照「現在這一張」審過的才算（ADR-0374）
             READONLY_COMMANDS: autonomy_service.relaxations().readonly_commands,
             DYNAMIC_SHELL_REVIEW: autonomy_service.relaxations().dynamic_shell_review,
+            YOLO_CHAINS: autonomy_service.relaxations().yolo_chains,
         },
     )
 

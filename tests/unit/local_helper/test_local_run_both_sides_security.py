@@ -20,14 +20,18 @@ from src.routers import local_bridge as router_module
 from src.services import local_execution as execution_module
 from src.services.hooks.stopping import stop_baseline
 from src.services.local_execution import begin_local_turn
+from src.services.local_folder_access import by_name
+from src.services.local_folder_recheck import Taken, look_again
 from src.services.local_folder_souls import folder_key
 from src.services.rhythm_service import rhythm_service
+from src.utils import async_db
 from touka_local import __version__
 from touka_local.connection import ToukaClient
 from touka_local.runs import Output
 
 from tests.support.hook_wiring import SOUL
 from tests.support.local_turn import MARK, PERSON, PLAIN, SESSION, TICK, local_rig, run_row
+from tests.support.project_in_use import PROJECT, add_chat, add_project, change, look_it_up
 from tests.unit.local_helper.test_local_helper_run_jobs import ARGS, _Helper
 
 if TYPE_CHECKING:
@@ -244,6 +248,30 @@ async def test_the_page_sees_the_program_and_stops_it(both: _Both) -> None:
     seen = both.rig.bridge.lease_view()
     assert (seen.state, seen.lease_id) == ("active", approved.lease)
     assert await runs.stop_from_page(row.job, PERSON, both.rig.bridge.generation) == "stopped"
+    assert both.helper.runs.stopped == [("run-1", approved.job, "withdrawn")]
+
+
+async def test_a_projects_folder_runs_only_for_its_own_conversations(
+    both: _Both, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """沒有挑這個靈魂：專案的對話跑得動，搬走就停；同一個靈魂的別段對話不行（ADR-0378）."""
+    monkeypatch.setattr(async_db, "get_db_path", lambda: tmp_path / "projects.db")
+    await async_db.init_db_async()
+    folder = by_name(both.rig.bridge.folder_list().folders or [], NAME)
+    assert folder is not None
+    await both.rig.souls.drop(PERSON, folder_key(folder.path), None)
+    look_it_up(monkeypatch)
+    await add_project(PROJECT, folder.name, at=folder.path)
+    await add_chat(SESSION, None)
+    refused = await both.run(input=CODE, mode="YOLO")
+    assert (both.helper.runs.started, "error_class" in refused) == ([], True)
+    await add_chat(SESSION, PROJECT)
+    both.running = True
+    assert "still running" in await both.run(input=CODE, mode="YOLO")
+    await change("DELETE FROM project_local_folders")
+    left = await look_again([Taken(PERSON, folder_key(folder.path), folder.name)])
+    assert left.still_stopping == 0
+    (approved,) = both.helper.runs.started
     assert both.helper.runs.stopped == [("run-1", approved.job, "withdrawn")]
 
 

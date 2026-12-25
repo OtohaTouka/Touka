@@ -493,7 +493,8 @@ class LocalRevokeResult(_Strict):
     """縮小名單的結果。
 
     ``done`` 才有名稱，拿掉的帶 ``removed``、改成只能讀的帶 ``writable``；``error`` 只有代碼，
-    前端照代碼說有沒有改。``souls_kept``：拿掉了，但「給哪些靈魂用」沒清掉（ADR-0376）。
+    前端照代碼說有沒有改。``souls_kept``：拿掉了，但「給哪些靈魂用」沒清掉（ADR-0376）；
+    ``projects``：哪些專案也不再用它，``projects_kept``：專案那邊沒清掉（ADR-0378）。
     """
 
     status: Literal["done", "error"]
@@ -502,6 +503,8 @@ class LocalRevokeResult(_Strict):
     removed: bool | None = None
     writable: bool | None = None
     souls_kept: bool = False
+    projects: list[str] = Field(default_factory=list)
+    projects_kept: bool = False
 
 
 class LocalPairingRecord(_Strict):

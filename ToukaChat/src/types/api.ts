@@ -844,7 +844,8 @@ export interface paths {
          * @description 儲存外部 API 連線設定。(N1/N2 fix: requires admin/Debugger)
          *
          *     安全（write-only 金鑰）：收到遮罩佔位的 apiKey 代表「未變更」→ 以 id 對應、保留磁碟上
-         *     既有真值，遮罩值絕不落盤。真值或空字串則照常寫入（空＝清除/無金鑰）。
+         *     既有真值，遮罩值絕不落盤。真值或空字串則照常寫入（空＝清除/無金鑰）。網址換了去處時
+         *     不保留：整份拒絕並列出名稱，請使用者重填（Proxy 那一筆除外；ADR-0361 決定 14 修訂）。
          *
          *     SSRF 守衛：先驗證每個連線網址（拒絕 metadata/link-local 等受封鎖目標；自架/區網
          *     localhost/私網仍放行），在落盤前擋下不安全設定，避免日後發現/路由對其發請求。
@@ -900,7 +901,8 @@ export interface paths {
          * @description 儲存外部 API 連線設定。(N1/N2 fix: requires admin/Debugger)
          *
          *     安全（write-only 金鑰）：收到遮罩佔位的 apiKey 代表「未變更」→ 以 id 對應、保留磁碟上
-         *     既有真值，遮罩值絕不落盤。真值或空字串則照常寫入（空＝清除/無金鑰）。
+         *     既有真值，遮罩值絕不落盤。真值或空字串則照常寫入（空＝清除/無金鑰）。網址換了去處時
+         *     不保留：整份拒絕並列出名稱，請使用者重填（Proxy 那一筆除外；ADR-0361 決定 14 修訂）。
          *
          *     SSRF 守衛：先驗證每個連線網址（拒絕 metadata/link-local 等受封鎖目標；自架/區網
          *     localhost/私網仍放行），在落盤前擋下不安全設定，避免日後發現/路由對其發請求。
@@ -5109,7 +5111,7 @@ export interface paths {
          *
          *     伺服器端明文 zip 永不以明文出網；下載產物可被 7-Zip/WinRAR 以密碼開啟。admin only。
          *     備份裡有認證金鑰與 users.json（能偽造登入卡、解開別人的驗證碼 App）：有人打開了本人驗證，
-         *     下載的管理員自己也要打開（ADR-0352）。
+         *     下載的管理員自己也要打開（ADR-0352）。另要重打登入密碼，驗的是登入的本人（ADR-0108 修訂）。
          */
         post: operations["download_backup_v1_system_backups__filename__download_post"];
         delete?: never;
@@ -5153,10 +5155,11 @@ export interface paths {
         put?: never;
         /**
          * Export Settings
-         * @description 匯出可攜設定快照（admin）。零機密、零使用者資料（ADR-0112）。
+         * @description 匯出可攜設定快照（admin）；不含使用者資料（ADR-0112）。
          *
          *     預設回傳明文 JSON（可 git diff／審閱）；``encrypt=true`` 時以密語封成 AES-256 zip 串流下載。
-         *     唯讀、不洩漏機密（MCP env／連線金鑰已遮罩），故無密碼閘；POST 仍經 CSRF Origin 守衛。
+         *     唯讀、無密碼閘；POST 仍經 CSRF Origin 守衛。認得出來的金鑰都遮掉；認不出來的短字串可能還在，
+         *     分享前請看一遍。
          */
         post: operations["export_settings_v1_system_settings_export_post"];
         delete?: never;
@@ -5352,7 +5355,7 @@ export interface paths {
          *
          *     伺服器端明文 zip 永不以明文出網；下載產物可被 7-Zip/WinRAR 以密碼開啟。admin only。
          *     備份裡有認證金鑰與 users.json（能偽造登入卡、解開別人的驗證碼 App）：有人打開了本人驗證，
-         *     下載的管理員自己也要打開（ADR-0352）。
+         *     下載的管理員自己也要打開（ADR-0352）。另要重打登入密碼，驗的是登入的本人（ADR-0108 修訂）。
          */
         post: operations["download_backup_system_backups__filename__download_post"];
         delete?: never;
@@ -5396,10 +5399,11 @@ export interface paths {
         put?: never;
         /**
          * Export Settings
-         * @description 匯出可攜設定快照（admin）。零機密、零使用者資料（ADR-0112）。
+         * @description 匯出可攜設定快照（admin）；不含使用者資料（ADR-0112）。
          *
          *     預設回傳明文 JSON（可 git diff／審閱）；``encrypt=true`` 時以密語封成 AES-256 zip 串流下載。
-         *     唯讀、不洩漏機密（MCP env／連線金鑰已遮罩），故無密碼閘；POST 仍經 CSRF Origin 守衛。
+         *     唯讀、無密碼閘；POST 仍經 CSRF Origin 守衛。認得出來的金鑰都遮掉；認不出來的短字串可能還在，
+         *     分享前請看一遍。
          */
         post: operations["export_settings_system_settings_export_post"];
         delete?: never;
@@ -7718,7 +7722,7 @@ export interface paths {
         };
         /**
          * List Folders
-         * @description 配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂用（ADR-0330、ADR-0376）。
+         * @description 配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂和專案用（ADR-0330、0376、0378）。
          */
         get: operations["list_folders_v1_local_bridge_folders_get"];
         put?: never;
@@ -8071,7 +8075,7 @@ export interface paths {
         };
         /**
          * List Folders
-         * @description 配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂用（ADR-0330、ADR-0376）。
+         * @description 配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂和專案用（ADR-0330、0376、0378）。
          */
         get: operations["list_folders_local_bridge_folders_get"];
         put?: never;
@@ -10471,6 +10475,11 @@ export interface components {
              * @description 加密下載的密碼短語（≥12 字）
              */
             passphrase: string;
+            /**
+             * Current Password
+             * @description 操作者密碼
+             */
+            current_password: string;
         };
         /**
          * BackupInfo
@@ -10819,6 +10828,22 @@ export interface components {
              * @default true
              */
             enabled: boolean;
+        };
+        /**
+         * ConnectionsSaved
+         * @description 存檔結果；``keys_missing`` 是照樣存了、但沒有金鑰的那幾條的名稱。
+         */
+        ConnectionsSaved: {
+            /**
+             * Status
+             * @default success
+             */
+            status: string;
+            /**
+             * Keys Missing
+             * @default []
+             */
+            keys_missing: string[];
         };
         /**
          * ContinueTurnRequest
@@ -12156,6 +12181,16 @@ export interface components {
             report?: components["schemas"]["AgentResetResponse"] | null;
         };
         /**
+         * LeavingTouka
+         * @description 改到電腦上之後，這裡下載不了、形象讀不到：先說現在能不能下載、哪些靈魂的形象在裡面.
+         */
+        LeavingTouka: {
+            /** @description 空的是沒有看到不能下載的原因；數量與大小的上限要打包時才知道 */
+            no_download: components["schemas"]["NoDownload"] | null;
+            /** Avatar Of */
+            avatar_of: string[];
+        };
+        /**
          * LegacyExportRequest
          * @description 舊式對話匯出請求模型。
          */
@@ -12244,6 +12279,21 @@ export interface components {
              * @default false
              */
             souls_unreadable: boolean;
+            /**
+             * Projects Unread
+             * @default false
+             */
+            projects_unread: boolean;
+        };
+        /**
+         * LocalFolderProject
+         * @description 用這個資料夾的專案（ADR-0378）；只有這個人自己的.
+         */
+        LocalFolderProject: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
         };
         /**
          * LocalFolderRemembered
@@ -12256,6 +12306,8 @@ export interface components {
             name: string;
             /** Souls */
             souls: string[];
+            /** Projects */
+            projects?: components["schemas"]["LocalFolderProject"][];
         };
         /**
          * LocalFolderReport
@@ -12325,6 +12377,8 @@ export interface components {
             id: string;
             /** Souls */
             souls: string[];
+            /** Projects */
+            projects?: components["schemas"]["LocalFolderProject"][];
         };
         /**
          * LocalHelloRequest
@@ -12605,7 +12659,8 @@ export interface components {
          * @description 縮小名單的結果。
          *
          *     ``done`` 才有名稱，拿掉的帶 ``removed``、改成只能讀的帶 ``writable``；``error`` 只有代碼，
-         *     前端照代碼說有沒有改。``souls_kept``：拿掉了，但「給哪些靈魂用」沒清掉（ADR-0376）。
+         *     前端照代碼說有沒有改。``souls_kept``：拿掉了，但「給哪些靈魂用」沒清掉（ADR-0376）；
+         *     ``projects``：哪些專案也不再用它，``projects_kept``：專案那邊沒清掉（ADR-0378）。
          */
         LocalRevokeResult: {
             /**
@@ -12626,6 +12681,13 @@ export interface components {
              * @default false
              */
             souls_kept: boolean;
+            /** Projects */
+            projects?: string[];
+            /**
+             * Projects Kept
+             * @default false
+             */
+            projects_kept: boolean;
         };
         /**
          * LocalRunAnswer
@@ -14046,6 +14108,16 @@ export interface components {
             data: components["schemas"]["ModelInfo"][];
         };
         /**
+         * NoDownload
+         * @description 不能從網頁下載的原因；和按下載時回的錯誤一樣。``SYSTEM_ERROR`` 是查不出來.
+         */
+        NoDownload: {
+            /** Code */
+            code: string;
+            /** Reason */
+            reason?: string | null;
+        };
+        /**
          * OAuthKeyRotationPhase
          * @description Crash-resumable OAuth key rotation phases.
          * @enum {string}
@@ -14412,11 +14484,13 @@ export interface components {
             main: string | null;
             /**
              * Touka Root
-             * @description 原本在 Touka 裡的位置，改回來時填好用；現在就在 Touka 裡時是空的
+             * @description 在 Touka 裡的位置；現在在電腦上時是原本的位置，改回來時填好用
              */
             touka_root: string;
             /** Seen */
             seen: string;
+            /** @description 只有現在在 Touka 裡、而且能改到電腦上的人（管理員）才有 */
+            leaving?: components["schemas"]["LeavingTouka"] | null;
         };
         /**
          * ProjectPlaceWish
@@ -14543,6 +14617,11 @@ export interface components {
              * @default true
              */
             dynamic_shell_review: boolean;
+            /**
+             * Yolo Chains
+             * @default true
+             */
+            yolo_chains: boolean;
         };
         /**
          * ResetRetained
@@ -17723,9 +17802,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: string;
-                    };
+                    "application/json": components["schemas"]["ConnectionsSaved"];
                 };
             };
             /** @description Validation Error */
@@ -17800,9 +17877,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: string;
-                    };
+                    "application/json": components["schemas"]["ConnectionsSaved"];
                 };
             };
             /** @description Validation Error */

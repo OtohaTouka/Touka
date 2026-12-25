@@ -1,5 +1,8 @@
 import path from "node:path";
-import type { ApprovalStatsResponse, AutonomyConfig, AwayPermitStatus, McpServerStatus, SessionActivity, WaitingListResponse } from "@/lib/types";
+import type {
+  ApprovalStatsResponse, AutonomyConfig, AwayPermitStatus, LocalFolderPage, McpServerStatus, SessionActivity, WaitingListResponse,
+} from "@/lib/types";
+import type { components } from "@/types/api";
 import {
   API_ORIGIN,
   ENV_EMAIL,
@@ -11,6 +14,8 @@ import {
   SOUL_ID,
   WEB_ORIGIN,
 } from "./constants";
+
+type ProjectPlaceView = components["schemas"]["ProjectPlaceView"];
 
 export interface HookRunRow {
   at: number;
@@ -134,6 +139,22 @@ export async function createProject(token: string, id: string, name: string, fol
   });
 }
 
+/** 改既有專案的資料夾在哪裡（ADR-0378）：你電腦上開放中的這幾個（第一個是主要的），或沙盒裡的 `touka`。 */
+export async function placeProject(
+  token: string, id: string, name: string, to: { computer: string[] } | { touka: string },
+): Promise<{ still_stopping: number; unseen: boolean }> {
+  const { seen } = await call<ProjectPlaceView>("GET", `/v1/ui/projects/${id}/place`, token);
+  if ("touka" in to) {
+    const root = path.resolve(process.env[ENV_SANDBOX_ROOT] ?? "", to.touka);
+    return call("POST", "/v1/ui/projects/save", token, { id, name, root_path: root, place: { seen, to: "touka" } });
+  }
+  const { folders } = await call<LocalFolderPage>("GET", "/v1/local-bridge/folders", token);
+  const chosen = to.computer.map((folder) => folders?.find((one) => one.name === folder)?.id ?? `${folder} is not open`);
+  return call("POST", "/v1/ui/projects/save", token, {
+    id, name, root_path: "", place: { seen, to: "computer", folders: chosen, main: chosen[0] },
+  });
+}
+
 /** 產品看到的 MCP 伺服器狀態；每次會對連著的伺服器做一次健康檢查（list_tools）。 */
 export async function mcpServers(token: string): Promise<McpServerStatus[]> {
   return (await call<{ servers: McpServerStatus[] }>("GET", "/v1/mcp/list", token)).servers;
@@ -142,6 +163,11 @@ export async function mcpServers(token: string): Promise<McpServerStatus[]> {
 /** 設定頁的「重新啟動」；`status` 是 restarted、failed、busy 或 waiting。 */
 export function restartMcp(token: string, name: string): Promise<{ status: string; server: McpServerStatus | null }> {
   return call("POST", `/v1/mcp/${name}/restart`, token);
+}
+
+/** 照現在的連線設定重讀模型清單：直接改過沙盒的 ``connections.json`` 之後用。 */
+export async function refreshModels(token: string): Promise<void> {
+  await call("POST", "/v1/models/refresh", token);
 }
 
 export async function disableHooks(token: string): Promise<void> {
@@ -161,6 +187,12 @@ export async function hooksEnabled(token: string): Promise<boolean> {
 export async function setTurnCap(token: string, cap: { enabled: boolean; max_cost_usd: number }): Promise<void> {
   const current = await call<object>("GET", "/v1/autonomy", token);
   await call("POST", "/v1/autonomy", token, { ...current, turn_cap: cap });
+}
+
+/** 「少按卡」的一個開關（ADR-0370）；整份設定讀回來只換這一欄。 */
+export async function setRelaxation(token: string, key: keyof NonNullable<AutonomyConfig["relaxations"]>, on: boolean): Promise<void> {
+  const current = await autonomyConfig(token);
+  await call("POST", "/v1/autonomy", token, { ...current, relaxations: { ...current.relaxations, [key]: on } });
 }
 
 /** 離開許可的開關與名單（ADR-0374）；整份設定讀回來只換這一段。 */

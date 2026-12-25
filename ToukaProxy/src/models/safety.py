@@ -14,7 +14,8 @@ YOLO            ALLOW        ALLOW     ALLOW        ALLOW
 執行器裡、可放寬的一輪、整條都只看不改的指令：Manual CONFIRM／Auto ALLOW／YOLO ALLOW（ADR-0371，
 ``_readonly_command``；開關 ``readonly_commands`` 關掉就回到上表）。同樣的條件下，看得懂的動態 shell
 在 Auto 是 REVIEW（ADR-0375，``_human_only_shell``；開關 ``dynamic_shell_review``）；照離開許可的
-那一條也是（ADR-0374 D4c），只看不改的指令那時仍然 REVIEW。
+那一條也是（ADR-0374 D4c），只看不改的指令那時仍然 REVIEW。YOLO 的 ALLOW 遇到串接，終端會再升級成
+要人按；等於一句一句下的帶著原因 ``yolo_chains`` 就不升級（ADR-0379，開關同名）。
 
 REVIEW＝交給 Auto 審查員（U2c-3，``services/auto_reviewer.py``，由 ToolExecutor 呼叫）。
 ¹ 例外（ADR-0354）：有人在場的聊天那一輪、改這段對話自己的任務清單的四個記帳動作
@@ -47,7 +48,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 from src.utils.auth_mode import AUTO_MODES
 from src.utils.command_safety import DynamicShellKind, dynamic_shell_kind
-from src.utils.dynamic_shell import DYNAMIC_SHELL_REVIEW, plain_forms
+from src.utils.dynamic_shell import DYNAMIC_SHELL_REVIEW, YOLO_CHAINS, chain_forms, plain_forms
 from src.utils.hard_floor import (
     AUTO_HUMAN_ONLY_CATEGORIES,
     FLOOR_LABELS,
@@ -360,12 +361,14 @@ def _human_only_shell(context: PolicyContext, rules: SafetyRules) -> DynamicShel
         context.environment, switch=DYNAMIC_SHELL_REVIEW, or_permit=True
     ):
         return kind
-    forms = plain_forms(context.resource)
-    if forms is None or any(
+    return None if _clean(plain_forms(context.resource), rules) else kind
+
+
+def _clean(forms: list[str] | None, rules: SafetyRules) -> bool:
+    """看得懂，而且每一種寫法今天都沒碰到底線與黑名單."""
+    return forms is not None and not any(
         classify_hard_floor("terminal_execute", form) or rules.check_match(form) for form in forms
-    ):
-        return kind
-    return None
+    )
 
 
 def _require_isolation(context: PolicyContext, decision: PolicyDecision) -> PolicyDecision:
@@ -647,6 +650,9 @@ class AuthPoliciesConfig(BasePolicyModel):
                     reason="Dangerous MCP tool in YOLO mode with no human present: only a "
                     "human can approve",
                 )
+            on = terminal and attended_executor_relaxation(env, switch=YOLO_CHAINS)  # ADR-0379
+            if on and _clean(chain_forms(resource), self.policies):
+                return PolicyDecision(effect="ALLOW", reason=YOLO_CHAINS, metadata={YOLO_CHAINS: 1})
             return PolicyDecision(effect="ALLOW", reason="YOLO mode permits non-blacklist actions")
 
         # 預設保險（含已退役的舊名稱）

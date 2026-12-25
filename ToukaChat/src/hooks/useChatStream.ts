@@ -4,7 +4,7 @@ import { getSystemEpoch } from '../lib/time_utils';
 import { toast } from 'sonner';
 import { getActiveConnection, getActiveProxyUrl, captureRequestScope, isRequestScopeCurrent } from '../lib/connections';
 import { effortOf } from '@/lib/effort';
-import { resolveMentions } from '../lib/mentions';
+import { noFilesText, resolveMentions } from '../lib/mentions';
 import { migrateFlatToTree, type TreeHistory } from '../lib/tree_history';
 import { typedParentOf } from '../lib/chat/interruptedTurn';
 import type { ChatAttachment } from '../lib/chat/attachment';
@@ -122,10 +122,14 @@ export function useChatStream({
     const mentions = await resolveMentions(textToSend, yours ? getSession(sessionId)?.project_id : null)
       .finally(() => readingFor.current.delete(readingId));
     if (!isRequestScopeCurrent(scope)) return;
-    if (mentions.notAttached.length) toast.warning(t('hooks.use_chat_stream.files_not_attached', { files: mentions.notAttached.join(', ') }));
+    if (mentions.notAttached.length) {
+      const files = mentions.notAttached.join(', ');
+      toast.warning(mentions.onComputer
+        ? `${t('projects.place.not_attached', { files })}${noFilesText(t, { ...getSession(sessionId), agent_id: model })}`
+        : t('hooks.use_chat_stream.files_not_attached', { files }));
+    }
 
     const currentSess = getSession(sessionId); // 讀檔時可能改了模式或技能：用現在的
-    const projectId = currentSess?.project_id;
     const authLevel = currentSess?.auth_level || "Manual";
     const activeSkills = currentSess?.active_skills ?? [];
     // HAX G17：無痕旗標出口＝清單 ∪ 誕生登記（⑤a：清單被 refreshSessions 整批覆蓋
@@ -146,7 +150,7 @@ export function useChatStream({
     const sentSessionId = sessionId;
     const started = await startStream({
       sessionId, baseTree, userText: textToSend, resolvedInput: mentions.text, attachment, parentId: finalParentId,
-      model, protocol, proxyUrl, projectId: projectId ?? undefined, authLevel, activeSkills,
+      model, protocol, proxyUrl, authLevel, activeSkills,
       onBeforeSend, incognito, deepResearch, mcpDispatcher, effort: effortOf(sessionId), ...turnSource,
       onSkillInstallRequest: request => enqueueInstall(sentSessionId, request),
       onAskUser: request => enqueueAsk(sentSessionId, request),

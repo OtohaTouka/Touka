@@ -1879,7 +1879,7 @@
           "UI Connections"
         ],
         "summary": "Save Connections",
-        "description": "儲存外部 API 連線設定。(N1/N2 fix: requires admin/Debugger)\n\n安全（write-only 金鑰）：收到遮罩佔位的 apiKey 代表「未變更」→ 以 id 對應、保留磁碟上\n既有真值，遮罩值絕不落盤。真值或空字串則照常寫入（空＝清除/無金鑰）。\n\nSSRF 守衛：先驗證每個連線網址（拒絕 metadata/link-local 等受封鎖目標；自架/區網\nlocalhost/私網仍放行），在落盤前擋下不安全設定，避免日後發現/路由對其發請求。",
+        "description": "儲存外部 API 連線設定。(N1/N2 fix: requires admin/Debugger)\n\n安全（write-only 金鑰）：收到遮罩佔位的 apiKey 代表「未變更」→ 以 id 對應、保留磁碟上\n既有真值，遮罩值絕不落盤。真值或空字串則照常寫入（空＝清除/無金鑰）。網址換了去處時\n不保留：整份拒絕並列出名稱，請使用者重填（Proxy 那一筆除外；ADR-0361 決定 14 修訂）。\n\nSSRF 守衛：先驗證每個連線網址（拒絕 metadata/link-local 等受封鎖目標；自架/區網\nlocalhost/私網仍放行），在落盤前擋下不安全設定，避免日後發現/路由對其發請求。",
         "operationId": "save_connections_v1_ui_connections_post",
         "requestBody": {
           "content": {
@@ -1901,11 +1901,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": {
-                    "type": "string"
-                  },
-                  "type": "object",
-                  "title": "Response Save Connections V1 Ui Connections Post"
+                  "$ref": "#/components/schemas/ConnectionsSaved"
                 }
               }
             }
@@ -1992,7 +1988,7 @@
           "UI Connections"
         ],
         "summary": "Save Connections",
-        "description": "儲存外部 API 連線設定。(N1/N2 fix: requires admin/Debugger)\n\n安全（write-only 金鑰）：收到遮罩佔位的 apiKey 代表「未變更」→ 以 id 對應、保留磁碟上\n既有真值，遮罩值絕不落盤。真值或空字串則照常寫入（空＝清除/無金鑰）。\n\nSSRF 守衛：先驗證每個連線網址（拒絕 metadata/link-local 等受封鎖目標；自架/區網\nlocalhost/私網仍放行），在落盤前擋下不安全設定，避免日後發現/路由對其發請求。",
+        "description": "儲存外部 API 連線設定。(N1/N2 fix: requires admin/Debugger)\n\n安全（write-only 金鑰）：收到遮罩佔位的 apiKey 代表「未變更」→ 以 id 對應、保留磁碟上\n既有真值，遮罩值絕不落盤。真值或空字串則照常寫入（空＝清除/無金鑰）。網址換了去處時\n不保留：整份拒絕並列出名稱，請使用者重填（Proxy 那一筆除外；ADR-0361 決定 14 修訂）。\n\nSSRF 守衛：先驗證每個連線網址（拒絕 metadata/link-local 等受封鎖目標；自架/區網\nlocalhost/私網仍放行），在落盤前擋下不安全設定，避免日後發現/路由對其發請求。",
         "operationId": "save_connections_ui_connections_post",
         "requestBody": {
           "content": {
@@ -2014,11 +2010,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": {
-                    "type": "string"
-                  },
-                  "type": "object",
-                  "title": "Response Save Connections Ui Connections Post"
+                  "$ref": "#/components/schemas/ConnectionsSaved"
                 }
               }
             }
@@ -11967,9 +11959,12 @@
           "system"
         ],
         "summary": "Download Backup",
-        "description": "以密碼短語把備份即時加密成 WinZip-AES-256 zip 後串流下載（ADR-0108）。\n\n伺服器端明文 zip 永不以明文出網；下載產物可被 7-Zip/WinRAR 以密碼開啟。admin only。\n備份裡有認證金鑰與 users.json（能偽造登入卡、解開別人的驗證碼 App）：有人打開了本人驗證，\n下載的管理員自己也要打開（ADR-0352）。",
+        "description": "以密碼短語把備份即時加密成 WinZip-AES-256 zip 後串流下載（ADR-0108）。\n\n伺服器端明文 zip 永不以明文出網；下載產物可被 7-Zip/WinRAR 以密碼開啟。admin only。\n備份裡有認證金鑰與 users.json（能偽造登入卡、解開別人的驗證碼 App）：有人打開了本人驗證，\n下載的管理員自己也要打開（ADR-0352）。另要重打登入密碼，驗的是登入的本人（ADR-0108 修訂）。",
         "operationId": "download_backup_v1_system_backups__filename__download_post",
         "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
           {
             "HTTPBearer": []
           }
@@ -12095,7 +12090,7 @@
           "system"
         ],
         "summary": "Export Settings",
-        "description": "匯出可攜設定快照（admin）。零機密、零使用者資料（ADR-0112）。\n\n預設回傳明文 JSON（可 git diff／審閱）；``encrypt=true`` 時以密語封成 AES-256 zip 串流下載。\n唯讀、不洩漏機密（MCP env／連線金鑰已遮罩），故無密碼閘；POST 仍經 CSRF Origin 守衛。",
+        "description": "匯出可攜設定快照（admin）；不含使用者資料（ADR-0112）。\n\n預設回傳明文 JSON（可 git diff／審閱）；``encrypt=true`` 時以密語封成 AES-256 zip 串流下載。\n唯讀、無密碼閘；POST 仍經 CSRF Origin 守衛。認得出來的金鑰都遮掉；認不出來的短字串可能還在，\n分享前請看一遍。",
         "operationId": "export_settings_v1_system_settings_export_post",
         "requestBody": {
           "content": {
@@ -12480,9 +12475,12 @@
           "system"
         ],
         "summary": "Download Backup",
-        "description": "以密碼短語把備份即時加密成 WinZip-AES-256 zip 後串流下載（ADR-0108）。\n\n伺服器端明文 zip 永不以明文出網；下載產物可被 7-Zip/WinRAR 以密碼開啟。admin only。\n備份裡有認證金鑰與 users.json（能偽造登入卡、解開別人的驗證碼 App）：有人打開了本人驗證，\n下載的管理員自己也要打開（ADR-0352）。",
+        "description": "以密碼短語把備份即時加密成 WinZip-AES-256 zip 後串流下載（ADR-0108）。\n\n伺服器端明文 zip 永不以明文出網；下載產物可被 7-Zip/WinRAR 以密碼開啟。admin only。\n備份裡有認證金鑰與 users.json（能偽造登入卡、解開別人的驗證碼 App）：有人打開了本人驗證，\n下載的管理員自己也要打開（ADR-0352）。另要重打登入密碼，驗的是登入的本人（ADR-0108 修訂）。",
         "operationId": "download_backup_system_backups__filename__download_post",
         "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
           {
             "HTTPBearer": []
           }
@@ -12608,7 +12606,7 @@
           "system"
         ],
         "summary": "Export Settings",
-        "description": "匯出可攜設定快照（admin）。零機密、零使用者資料（ADR-0112）。\n\n預設回傳明文 JSON（可 git diff／審閱）；``encrypt=true`` 時以密語封成 AES-256 zip 串流下載。\n唯讀、不洩漏機密（MCP env／連線金鑰已遮罩），故無密碼閘；POST 仍經 CSRF Origin 守衛。",
+        "description": "匯出可攜設定快照（admin）；不含使用者資料（ADR-0112）。\n\n預設回傳明文 JSON（可 git diff／審閱）；``encrypt=true`` 時以密語封成 AES-256 zip 串流下載。\n唯讀、無密碼閘；POST 仍經 CSRF Origin 守衛。認得出來的金鑰都遮掉；認不出來的短字串可能還在，\n分享前請看一遍。",
         "operationId": "export_settings_system_settings_export_post",
         "requestBody": {
           "content": {
@@ -19197,7 +19195,7 @@
           "local-bridge"
         ],
         "summary": "List Folders",
-        "description": "配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂用（ADR-0330、ADR-0376）。",
+        "description": "配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂和專案用（ADR-0330、0376、0378）。",
         "operationId": "list_folders_v1_local_bridge_folders_get",
         "responses": {
           "200": {
@@ -19985,7 +19983,7 @@
           "local-bridge"
         ],
         "summary": "List Folders",
-        "description": "配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂用（ADR-0330、ADR-0376）。",
+        "description": "配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂和專案用（ADR-0330、0376、0378）。",
         "operationId": "list_folders_local_bridge_folders_get",
         "responses": {
           "200": {
@@ -25520,11 +25518,18 @@
             "minLength": 12,
             "title": "Passphrase",
             "description": "加密下載的密碼短語（≥12 字）"
+          },
+          "current_password": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Current Password",
+            "description": "操作者密碼"
           }
         },
         "type": "object",
         "required": [
-          "passphrase"
+          "passphrase",
+          "current_password"
         ],
         "title": "BackupDownloadRequest",
         "description": "加密下載請求模型（ADR-0108）."
@@ -26191,6 +26196,26 @@
         ],
         "title": "ConnectionItem",
         "description": "單一外部 API 連線設定模型。"
+      },
+      "ConnectionsSaved": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "default": "success"
+          },
+          "keys_missing": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Keys Missing",
+            "default": []
+          }
+        },
+        "type": "object",
+        "title": "ConnectionsSaved",
+        "description": "存檔結果；``keys_missing`` 是照樣存了、但沒有金鑰的那幾條的名稱。"
       },
       "ContinueTurnRequest": {
         "properties": {
@@ -29114,6 +29139,35 @@
         "title": "LastResetStatus",
         "description": "最後一次重置的結果，只存在行程記憶體（舊審查報告丙-5，ADR-0289）.\n\n伺服器重啟後回 ``idle``。失敗只記錯誤碼，不放路徑或例外原文（禁令 23）。"
       },
+      "LeavingTouka": {
+        "properties": {
+          "no_download": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NoDownload"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "空的是沒有看到不能下載的原因；數量與大小的上限要打包時才知道"
+          },
+          "avatar_of": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Avatar Of"
+          }
+        },
+        "type": "object",
+        "required": [
+          "no_download",
+          "avatar_of"
+        ],
+        "title": "LeavingTouka",
+        "description": "改到電腦上之後，這裡下載不了、形象讀不到：先說現在能不能下載、哪些靈魂的形象在裡面."
+      },
       "LegacyExportRequest": {
         "properties": {
           "agent_id": {
@@ -29302,6 +29356,11 @@
             "type": "boolean",
             "title": "Souls Unreadable",
             "default": false
+          },
+          "projects_unread": {
+            "type": "boolean",
+            "title": "Projects Unread",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -29311,6 +29370,25 @@
         ],
         "title": "LocalFolderPage",
         "description": "設定頁看的：開放名單、誰能用、還能挑誰."
+      },
+      "LocalFolderProject": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "LocalFolderProject",
+        "description": "用這個資料夾的專案（ADR-0378）；只有這個人自己的."
       },
       "LocalFolderRemembered": {
         "properties": {
@@ -29329,6 +29407,13 @@
             },
             "type": "array",
             "title": "Souls"
+          },
+          "projects": {
+            "items": {
+              "$ref": "#/components/schemas/LocalFolderProject"
+            },
+            "type": "array",
+            "title": "Projects"
           }
         },
         "type": "object",
@@ -29470,6 +29555,13 @@
             },
             "type": "array",
             "title": "Souls"
+          },
+          "projects": {
+            "items": {
+              "$ref": "#/components/schemas/LocalFolderProject"
+            },
+            "type": "array",
+            "title": "Projects"
           }
         },
         "additionalProperties": false,
@@ -30250,6 +30342,18 @@
             "type": "boolean",
             "title": "Souls Kept",
             "default": false
+          },
+          "projects": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Projects"
+          },
+          "projects_kept": {
+            "type": "boolean",
+            "title": "Projects Kept",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -30258,7 +30362,7 @@
           "status"
         ],
         "title": "LocalRevokeResult",
-        "description": "縮小名單的結果。\n\n``done`` 才有名稱，拿掉的帶 ``removed``、改成只能讀的帶 ``writable``；``error`` 只有代碼，\n前端照代碼說有沒有改。``souls_kept``：拿掉了，但「給哪些靈魂用」沒清掉（ADR-0376）。"
+        "description": "縮小名單的結果。\n\n``done`` 才有名稱，拿掉的帶 ``removed``、改成只能讀的帶 ``writable``；``error`` 只有代碼，\n前端照代碼說有沒有改。``souls_kept``：拿掉了，但「給哪些靈魂用」沒清掉（ADR-0376）；\n``projects``：哪些專案也不再用它，``projects_kept``：專案那邊沒清掉（ADR-0378）。"
       },
       "LocalRunAnswer": {
         "properties": {
@@ -33649,6 +33753,31 @@
         "title": "ModelsListResponse",
         "description": "模型列表響應。"
       },
+      "NoDownload": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "title": "NoDownload",
+        "description": "不能從網頁下載的原因；和按下載時回的錯誤一樣。``SYSTEM_ERROR`` 是查不出來."
+      },
       "OAuthKeyRotationPhase": {
         "type": "string",
         "enum": [
@@ -34548,11 +34677,22 @@
           "touka_root": {
             "type": "string",
             "title": "Touka Root",
-            "description": "原本在 Touka 裡的位置，改回來時填好用；現在就在 Touka 裡時是空的"
+            "description": "在 Touka 裡的位置；現在在電腦上時是原本的位置，改回來時填好用"
           },
           "seen": {
             "type": "string",
             "title": "Seen"
+          },
+          "leaving": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LeavingTouka"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "只有現在在 Touka 裡、而且能改到電腦上的人（管理員）才有"
           }
         },
         "type": "object",
@@ -34796,6 +34936,11 @@
           "dynamic_shell_review": {
             "type": "boolean",
             "title": "Dynamic Shell Review",
+            "default": true
+          },
+          "yolo_chains": {
+            "type": "boolean",
+            "title": "Yolo Chains",
             "default": true
           }
         },

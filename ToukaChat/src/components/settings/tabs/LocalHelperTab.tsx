@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { useLocalHelper } from "@/hooks/settings/useLocalHelper";
 import { useLocalHelperFolders } from "@/hooks/settings/useLocalHelperFolders";
 import { logSSOTError } from "@/lib/error_handler";
+import { useRefreshProjects } from "@/lib/providers/ProjectProvider";
 import { LocalHelperFolders } from "./LocalHelperFolders";
 import { LocalHelperOpenFolder } from "./LocalHelperOpenFolder";
 import { LocalLeasePanel } from "./LocalLeasePanel";
@@ -28,14 +29,18 @@ export function LocalHelperTab() {
     const { status, failed, code, busy, createPairing, revokePairing } = useLocalHelper();
     const [pending, setPending] = useState<PendingAction>(null);
     const [refresh, setRefresh] = useState(0);
-    const reread = useCallback(() => setRefresh((value) => value + 1), []);
+    const refreshProjects = useRefreshProjects();
+    // 拿掉資料夾，用它的專案也會少一個
+    const reread = useCallback(() => { setRefresh((value) => value + 1); void refreshProjects?.(); }, [refreshProjects]);
     const connected = status !== null && status.paired && status.online;
     const folders = useLocalHelperFolders(status?.paired === true, refresh);
-    // 「裝好之後」的第二步：開放好、也選了靈魂才算做完
+    // 「裝好之後」的第二步：開放好、也選了靈魂（或有專案在用）才算做完
     const programFolder =
         connected &&
         folders.kind === "loaded" &&
-        (folders.data.folders ?? []).some((folder) => folder.executable && folder.usable && folder.souls.length > 0);
+        (folders.data.folders ?? []).some(
+            (folder) => folder.executable && folder.usable && (folder.souls.length > 0 || !!folder.projects?.length),
+        );
 
     const run = async (action: () => Promise<boolean>) => {
         setPending(null);

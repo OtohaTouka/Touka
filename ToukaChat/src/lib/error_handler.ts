@@ -63,10 +63,17 @@ export async function getCollisionMessage(res: Response): Promise<string | undef
   return id ? i18n.t("error.agent_id.collection_collision_with", { id }) : undefined;
 }
 
-/** 設定檔讀不出來：說出哪個檔、哪裡要修；暫時讀不到也說清楚。其他錯誤回 undefined（交給一般訊息，ADR-0361）。 */
+/**
+ * 設定檔讀不出來：說出哪個檔、哪裡要修；暫時讀不到也說清楚。換了去處要重填金鑰：說出是哪幾個。
+ * 其他錯誤回 undefined（交給一般訊息，ADR-0361）。
+ */
 export async function getConfigProblem(res: Response): Promise<string | undefined> {
   const code = await getResponseErrorCode(res);
   if (code === "PERSISTENCE_ERROR") return i18n.t("error.config.unavailable");
+  if (code === "SECRET_REENTRY_REQUIRED") {
+    const names = await getResponseDetailString(res, "names");
+    return names ? i18n.t("error.config.secret_reentry_for", { names }) : errorMsg(code);
+  }
   if (code !== "CONFIG_UNREADABLE") return undefined;
   const file = await getResponseDetailString(res, "file");
   const where = await getResponseDetailString(res, "where");

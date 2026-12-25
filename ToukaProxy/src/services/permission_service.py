@@ -30,7 +30,7 @@ from src.services.isolation.status import isolation_monitor
 from src.services.resource_manager import resource_manager
 from src.services.soul_service import soul_service
 from src.utils.command_safety import has_chaining_metacharacters
-from src.utils.dynamic_shell import DYNAMIC_SHELL_REVIEW
+from src.utils.dynamic_shell import DYNAMIC_SHELL_REVIEW, YOLO_CHAINS
 from src.utils.permission_defaults import (
     DEFAULT_PERMISSIONS_CONFIG as DEFAULT_PERMISSIONS_DATA,
 )
@@ -80,7 +80,7 @@ _NON_AGENT_ROLE = "Base"
 
 # 呼叫端能帶進政策 environment 的放寬值（ADR-0371）：只收這幾個鍵，帶不進模式、層級或子代理的鍵
 RELAXATION_KEYS: Final = frozenset(
-    {RELAXABLE_TURN, AWAY_PERMIT_COMMAND, READONLY_COMMANDS, DYNAMIC_SHELL_REVIEW}
+    {RELAXABLE_TURN, AWAY_PERMIT_COMMAND, READONLY_COMMANDS, DYNAMIC_SHELL_REVIEW, YOLO_CHAINS}
 )
 
 
@@ -765,7 +765,8 @@ class PermissionService:
 
         基礎政策回 ALLOW 但含 shell 串接字元時升級為 CONFIRM（C5）。``isolation`` 沒給時取
         代理人層級（見 ``get_execution_strategy``）。``relaxation`` 只有終端傳（ADR-0371）：
-        執行器裡、可放寬的一輪、開關開著時，整條都只看不改的串接不升級；看板互審的驗證指令不傳，照舊。
+        執行器裡、可放寬的一輪、開關開著時，只看不改的、等於一句一句下的串接（ADR-0379）不升級；
+        看板互審的驗證指令不傳，照舊。
         算不算由政策判一次就好，這裡只看它放行的原因。
         """
         decision = self.get_execution_strategy(
@@ -776,8 +777,8 @@ class PermissionService:
             isolation=isolation,
             relaxation=relaxation,
         )
-        readonly = READONLY_COMMAND_REASON in decision.metadata
-        if decision.effect == "ALLOW" and has_chaining_metacharacters(command) and not readonly:
+        cleared = {READONLY_COMMAND_REASON, YOLO_CHAINS} & decision.metadata.keys()
+        if decision.effect == "ALLOW" and has_chaining_metacharacters(command) and not cleared:
             # 只記長度不記內容：代理人的指令可能帶著金鑰（禁令 23 同類）。
             logger.info(
                 "[Security] Escalating a %d-char command to CONFIRM: shell metacharacters detected",

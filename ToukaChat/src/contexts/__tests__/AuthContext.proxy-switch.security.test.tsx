@@ -312,8 +312,10 @@ describe('在設定頁換網址', () => {
     expect(storedList()[0].url).toBe(OLD);
     expect(toasts.error).toHaveBeenCalledWith(expect.stringContaining(NEW), { id: 'toast-id' });
 
+    // 沒換成時表單還在、剛打的網址也在：再按一次儲存就是重試。
     newHealth = 'ok';
-    editUrl('proxy', OLD, NEW);
+    expect(screen.getByDisplayValue(NEW)).toBeTruthy();
+    fireEvent.click(buttonNamed(/儲存/));
     await settle();
     await confirmIfAsked();
     expectSwitched(NEW);

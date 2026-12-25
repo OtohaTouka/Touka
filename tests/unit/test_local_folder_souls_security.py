@@ -33,14 +33,18 @@ def store(path: Path) -> LocalFolderSoulsStore:
     return LocalFolderSoulsStore(path=path)
 
 
+def _allows(store: LocalFolderSoulsStore, person: str, soul: str, *keys: str) -> bool:
+    return bool(keys) and (store.folders_of(person, soul) or frozenset()).issuperset(keys)
+
+
 async def test_nobody_can_use_a_folder_nobody_was_picked_for(store: LocalFolderSoulsStore) -> None:
-    assert not store.allows(PERSON, "Mio", GAMES)
+    assert not _allows(store, PERSON, "Mio", GAMES)
     await store.add(PERSON, GAMES, "Games", ["Mio"])
-    assert store.allows(PERSON, "Mio", GAMES)
-    assert not store.allows(PERSON, "Ren", GAMES)
-    assert not store.allows(PERSON, "Mio", NOTES)
-    assert not store.allows("someone-else", "Mio", GAMES)
-    assert not store.allows(PERSON, "Mio")  # 沒說是哪個資料夾也不行
+    assert _allows(store, PERSON, "Mio", GAMES)
+    assert not _allows(store, PERSON, "Ren", GAMES)
+    assert not _allows(store, PERSON, "Mio", NOTES)
+    assert not _allows(store, "someone-else", "Mio", GAMES)
+    assert not _allows(store, PERSON, "Mio")  # 沒說是哪個資料夾也不行
 
 
 def test_the_same_folder_in_another_letter_case_is_the_same_folder() -> None:
@@ -71,8 +75,8 @@ async def test_adding_keeps_the_others_and_updates_the_name(store: LocalFolderSo
 async def test_taking_away_says_who_really_lost_it(store: LocalFolderSoulsStore) -> None:
     await store.add(PERSON, GAMES, "Games", ["Mio", "Ren"])
     assert await store.drop(PERSON, GAMES, ["Mio", "Nobody"]) == ["Mio"]
-    assert not store.allows(PERSON, "Mio", GAMES)
-    assert store.allows(PERSON, "Ren", GAMES)
+    assert not _allows(store, PERSON, "Mio", GAMES)
+    assert _allows(store, PERSON, "Ren", GAMES)
     # 最後一個也拿掉：整筆不留
     assert await store.drop(PERSON, GAMES, ["Ren"]) == ["Ren"]
     assert store.entries(PERSON) == []
@@ -98,7 +102,7 @@ async def test_another_person_starts_with_an_empty_list(store: LocalFolderSoulsS
     assert store.entries("owner-2") == []
     await store.add("owner-2", NOTES, "Notes", ["Ren"])
     assert store.entries(PERSON) == []
-    assert not store.allows("owner-2", "Mio", GAMES)
+    assert not _allows(store, "owner-2", "Mio", GAMES)
 
 
 async def test_pairing_again_keeps_the_list_only_for_the_same_person(
@@ -106,10 +110,10 @@ async def test_pairing_again_keeps_the_list_only_for_the_same_person(
 ) -> None:
     await store.add(PERSON, GAMES, "Games", ["Mio"])
     await store.keep_only(PERSON)
-    assert store.allows(PERSON, "Mio", GAMES)
+    assert _allows(store, PERSON, "Mio", GAMES)
     await store.keep_only("owner-2")
     # 換過人就清掉：之後換回來也不會自己復活
-    assert not store.allows(PERSON, "Mio", GAMES)
+    assert not _allows(store, PERSON, "Mio", GAMES)
 
 
 @pytest.mark.parametrize(
@@ -136,7 +140,7 @@ async def test_a_file_that_makes_no_sense_lets_nobody_in(
 ) -> None:
     path.parent.mkdir(parents=True)
     path.write_text(broken, encoding="utf-8")
-    assert not store.allows(PERSON, "Mio", GAMES)
+    assert not _allows(store, PERSON, "Mio", GAMES)
     assert store.entries(PERSON) == []
     assert store.unreadable
     # 清靈魂不蓋掉它：等人重新挑了才換新的
@@ -144,8 +148,8 @@ async def test_a_file_that_makes_no_sense_lets_nobody_in(
     assert path.read_text(encoding="utf-8") == broken
     await store.add(PERSON, NOTES, "Notes", ["Ren"])
     assert not store.unreadable
-    assert store.allows(PERSON, "Ren", NOTES)
-    assert not store.allows(PERSON, "Mio", GAMES)
+    assert _allows(store, PERSON, "Ren", NOTES)
+    assert not _allows(store, PERSON, "Mio", GAMES)
 
 
 async def test_a_disk_error_is_not_an_empty_list(
@@ -158,7 +162,7 @@ async def test_a_disk_error_is_not_an_empty_list(
 
     with monkeypatch.context() as patched:
         patched.setattr(souls_module.resource_manager, "read_file_text", fails)
-        assert not store.allows(PERSON, "Mio", GAMES)
+        assert not _allows(store, PERSON, "Mio", GAMES)
         # 讀不到就不能當成空的寫回去：會把別的靈魂一起弄丟
         for change in (
             store.add(PERSON, NOTES, "Notes", ["Ren"]),
@@ -168,7 +172,7 @@ async def test_a_disk_error_is_not_an_empty_list(
             with pytest.raises(ToukaException) as caught:
                 await change
             assert caught.value.code == ErrorCode.LOCAL_HELPER_SOULS_NOT_SAVED
-    assert store.allows(PERSON, "Ren", GAMES)
+    assert _allows(store, PERSON, "Ren", GAMES)
 
 
 async def test_a_failed_write_is_reported_and_changes_nothing(
@@ -183,7 +187,7 @@ async def test_a_failed_write_is_reported_and_changes_nothing(
         patched.setattr(souls_module.resource_manager, "write_json", fails)
         with pytest.raises(ToukaException):
             await store.drop(PERSON, GAMES, ["Mio"])
-    assert store.allows(PERSON, "Mio", GAMES)
+    assert _allows(store, PERSON, "Mio", GAMES)
 
 
 async def test_too_many_folders_is_refused_instead_of_dropping_one(
@@ -205,7 +209,7 @@ async def test_too_many_souls_for_one_folder_is_refused(
     with pytest.raises(ToukaException) as caught:
         await store.add(PERSON, GAMES, "Games", ["Yuki"])
     assert caught.value.code == ErrorCode.LOCAL_HELPER_SOULS_NOT_SAVED
-    assert not store.allows(PERSON, "Yuki", GAMES)
+    assert not _allows(store, PERSON, "Yuki", GAMES)
 
 
 async def test_both_spellings_of_a_soul_are_forgotten(store: LocalFolderSoulsStore) -> None:

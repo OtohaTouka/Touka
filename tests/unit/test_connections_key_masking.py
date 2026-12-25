@@ -107,7 +107,9 @@ def test_post_masked_key_this_backend_never_stored_saves_no_key(admin_client):
         "/v1/ui/connections",
         json=[_conn("c-here", MASK), _conn("c-moved", MASK, url="https://moved.example.com/v1")],
     )
-    assert resp.status_code == 200
+    assert (resp.status_code, resp.json()) == (
+        200, {"status": "success", "keys_missing": ["c-moved"]},
+    )
     by_id = {c["id"]: c for c in resource_manager.read_json(str(cfg))["connections"]}
     assert by_id["c-moved"]["apiKey"] in (None, "")
     assert by_id["c-here"]["apiKey"] == "sk-HERE"

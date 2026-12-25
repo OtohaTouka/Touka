@@ -4,6 +4,9 @@
 
 ✅ 已接受（[MCP connector 大廠對齊提案](../proposals/mcp-connector-parity-and-auth-alignment.md) 批次 2 / L1）
 
+> 🔁 **2026-12-24 修訂**（[ADR-0361](0361-settings-files-are-not-lost.md) 決定 14 的修訂）：§1 的「`headers` 本身非機密」只對純 `${VAR}`
+> 成立；寫死的值現在會遮掉並補回，`Host` 算去處的一部分。見 §1 末。
+
 ## 日期
 
 2026-07-25
@@ -33,6 +36,11 @@ remote MCP 的憑證走 HTTP header。最直觀的做法是把 token 直接存�
 ```
 
 `headers` 本身非機密（只是模板），憑證實值仍在 `env`，於是**安裝精靈的 `env_requirements` 表單、遮罩回填、防清除保護全部自動沿用，零額外密鑰程式碼**。這也與 Codex 的 `bearer_token_env_var` 同一思路，但泛化到任意 header。
+
+**2026-12-24 修訂**：設定檔可以手寫，`headers` 裡也可能直接寫死金鑰。設定頁只有純 `${VAR}`（前面可以有
+`Bearer ` 這類一個字）看得到，寫死的值給遮罩、存檔時補回，和 `env` 同一套規則（`utils/stored_credentials.py`）。
+網址或寫死的 `Host` 標頭換了，`env` 與 `headers` 的金鑰都要重填；連線與工具的錯誤訊息也遮掉寫死的標頭。
+規則與限制見 [ADR-0361](0361-settings-files-are-not-lost.md) 文末。
 
 解析 SSOT＝新增的 `utils/mcp_remote.py`（純函式，體例同 `mcp_category`／`mcp_official_map`）：
 

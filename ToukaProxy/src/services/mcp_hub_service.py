@@ -30,6 +30,7 @@ from src.utils.mcp_official_map import official_hub_entry
 from src.utils.mcp_registry_entry import registry_item_to_hub_entry
 from src.utils.mcp_security import is_command_safe
 from src.utils.mcp_sentinels import OUTPUT_DIR_SENTINEL, resolve_env_sentinel
+from src.utils.stored_credentials import mcp_secret_would_move
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -299,13 +300,17 @@ class MCPHubService:
         return {"status": "success", "server_name": server_name}
 
     def _env_for(self, recipe: dict, given: dict[str, str], old: dict) -> dict[str, str]:
-        """條目的環境變數：配方預設（含哨兵解析）→ 可沿用的舊值 → 這次填的；都沒有就放提示。"""
+        """條目的環境變數：配方預設（含哨兵解析）→ 可沿用的舊值 → 這次填的；都沒有就放提示。
+
+        連線位置換了就不沿用；只升版本（改參數）照舊（ADR-0361 決定 14 修訂）。
+        """
         env = {
             key: self._resolve_env_sentinel(value)
             for key, value in (recipe.get("env") or {}).items()
         }
         kept = old.get("env")
-        if keeps_credentials(recipe) and isinstance(kept, dict):
+        moved = mcp_secret_would_move(old, recipe, human=True)
+        if keeps_credentials(recipe) and isinstance(kept, dict) and not moved:
             env |= kept
         for name in recipe.get("env_requirements") or []:
             env[name] = given.get(name) or env.get(name) or f"FILL_ME_IN_{name}"

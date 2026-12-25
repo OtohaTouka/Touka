@@ -17,7 +17,13 @@ from src.routers import proxy as proxy_router
 from src.services import local_execution as execution_module
 from src.services.running_commands import TURN_MARK_KEY
 from src.tools import subagent_tools
-from src.utils.local_bridge_gate import LOCAL_TURN_KEY, LocalTurn
+from src.utils.local_bridge_gate import (
+    LOCAL_TALK_KEY,
+    LOCAL_TURN_KEY,
+    LocalTalk,
+    LocalTurn,
+    Whose,
+)
 from src.utils.presence import TURN_STREAM_ID
 
 from tests.support.hook_wiring import SOUL
@@ -57,6 +63,11 @@ async def _started(
         ctx[key] = rig.ctx[key]
     if card:
         ctx[TURN_MARK_KEY] = rig.ctx[TURN_MARK_KEY]
+    bound = SimpleNamespace(agent_id=SOUL.agent_id, owner_user_id=owner)
+    binding = AsyncMock(return_value=bound)
+    monkeypatch.setattr(proxy_router.session_service, "session_binding", binding)
+    ctx["headers"] = {}
+    await proxy_router._authorize_request_session(request, ctx, rig.ctx["ui_requester"])
     await proxy_router._authorize_ui_persistence(request, ctx, rig.ctx["ui_requester"])
     assert ctx.get(TURN_STREAM_ID) is None
     return ctx
@@ -84,6 +95,7 @@ async def test_it_is_listed_before_the_stream_exists(
 ) -> None:
     ctx = await _started(rig, monkeypatch)
     assert ctx[LOCAL_TURN_KEY] == LocalTurn(PERSON, MARK, LEASE)
+    assert ctx[LOCAL_TALK_KEY] == LocalTalk(SESSION, Whose.OWN, web=True)
     assert await _listed(ctx) == (True, "")
 
 
@@ -169,8 +181,9 @@ def test_copied_contexts_drop_the_start() -> None:
     """子代理的 ctx 從父 ctx 複製，要清掉；群聊成員的在 ``test_group_round_tools.py``."""
     ctx = PipelineContext(identity=SOUL)
     ctx[LOCAL_TURN_KEY] = LocalTurn(PERSON, MARK, LEASE)
+    ctx[LOCAL_TALK_KEY] = LocalTalk(SESSION, Whose.OWN, web=True)
     subagent_tools._mark_subagent_run(ctx, {}, "goal", subagent_tools._NO_SCOPE)
-    assert ctx[LOCAL_TURN_KEY] is None
+    assert (ctx[LOCAL_TURN_KEY], ctx[LOCAL_TALK_KEY]) == (None, None)
 
 
 def test_every_tool_on_the_users_computer_goes_through_the_gate() -> None:

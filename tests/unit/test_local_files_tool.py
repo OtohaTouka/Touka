@@ -18,7 +18,6 @@ from src.models.local_bridge import LocalFolderEntry, LocalJobResult
 from src.models.safety import BUILTIN_TOOL_RISK, MIN_TOOL_RISK, AuthPoliciesConfig
 from src.services import authorization_gateway as gateway_module
 from src.services import local_bridge as bridge_module
-from src.services import local_folder_access as access_module
 from src.services import tool_executor as executor_module
 from src.services.approval_service import approval_service
 from src.services.auto_reviewer import ReviewOutcome
@@ -35,6 +34,10 @@ from src.utils.local_bridge_gate import (
     AVAILABILITY_OFFERED,
     AVAILABILITY_OFFLINE,
     AVAILABILITY_SHARED_SOUL,
+    LOCAL_TALK_KEY,
+    Asker,
+    LocalTalk,
+    Whose,
     local_files_allowed,
     local_files_availability,
 )
@@ -43,6 +46,7 @@ from src.utils.permission_grants import NameGrant
 from src.utils.presence import TURN_PRESENCE
 from src.utils.time_utils import get_current_epoch
 
+from tests.support.local_turn import OWN_TALK, SESSION, given
 from tests.support.presence import fresh
 
 REPO = Path(__file__).resolve().parents[2]
@@ -57,7 +61,7 @@ FOLDERS = [
 
 @pytest.fixture(autouse=True)
 def _may_use_the_folders(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(access_module, "folders_for", lambda *_who: FOLDERS)
+    given(monkeypatch, FOLDERS)
 
 
 def _ctx(**overrides: Any) -> dict[str, Any]:
@@ -68,6 +72,7 @@ def _ctx(**overrides: Any) -> dict[str, Any]:
         "resumable_stream": True,
         TURN_PRESENCE: fresh(),  # 剛操作過（ADR-0366）
         "human_principal_id": "Owner",
+        **OWN_TALK,
     }
     ctx.update(overrides)
     return ctx
@@ -75,6 +80,9 @@ def _ctx(**overrides: Any) -> dict[str, Any]:
 
 def test_allowed_in_a_foreground_soul_conversation() -> None:
     assert local_files_allowed(_ctx(), request_model="Soul") is True
+    for whose in (Whose.OWN, Whose.NOBODY, Whose.UNSAVED):  # 從網頁以外來的也看得到名單上的
+        ctx = _ctx(**{LOCAL_TALK_KEY: LocalTalk("s", whose)})
+        assert local_files_allowed(ctx, request_model="Soul") is True
 
 
 @pytest.mark.parametrize(
@@ -94,6 +102,10 @@ def test_allowed_in_a_foreground_soul_conversation() -> None:
         ({"human_principal_id": ""}, "Soul"),
         ({"incognito": True}, "Soul"),
         ({}, GROUP_MODEL),
+        ({LOCAL_TALK_KEY: None}, "Soul"),  # 沒有寫這段對話是誰的
+        ({LOCAL_TALK_KEY: "own"}, "Soul"),
+        ({LOCAL_TALK_KEY: LocalTalk("s", Whose.OTHER)}, "Soul"),
+        ({LOCAL_TALK_KEY: LocalTalk("s", Whose.OTHER, web=True)}, "Soul"),
     ],
 )
 def test_not_allowed_when_any_condition_is_missing(overrides: dict[str, Any], model: str) -> None:
@@ -128,10 +140,10 @@ def test_availability(ctx: dict[str, Any], pairing: Any, online: bool, expected:
 
 
 def test_what_the_folders_say_is_the_answer_only_while_the_helper_is_on() -> None:
-    asked: list[tuple[Any, str]] = []
+    asked: list[Asker] = []
 
-    def folders(identity: Any, human_id: str) -> str:
-        asked.append((identity, human_id))
+    def folders(asker: Asker) -> str:
+        asked.append(asker)
         return AVAILABILITY_NOT_CHOSEN
 
     def state(ctx: dict[str, Any], *, online: bool = True, shared: bool = False) -> str:
@@ -150,7 +162,7 @@ def test_what_the_folders_say_is_the_answer_only_while_the_helper_is_on() -> Non
     assert state(_ctx(), online=False) == AVAILABILITY_OFFLINE
     assert asked == []
     assert state(_ctx()) == AVAILABILITY_NOT_CHOSEN
-    assert asked == [(SOUL, "Owner")]
+    assert asked == [Asker("Owner", "Soul", SESSION)]
 
 
 @pytest.mark.parametrize("online", [True, False])
@@ -747,6 +759,7 @@ def _layer_ctx(**overrides: Any) -> PipelineContext:
     ctx["resumable_stream"] = True
     ctx[TURN_PRESENCE] = fresh()
     ctx["human_principal_id"] = "Owner"
+    ctx[LOCAL_TALK_KEY] = OWN_TALK[LOCAL_TALK_KEY]
     pm = AsyncMock()
     pm.get_all_tools = AsyncMock(return_value=[])
     pm.registry = MagicMock()

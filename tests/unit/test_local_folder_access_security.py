@@ -16,7 +16,7 @@ from src.models.local_bridge import LocalFolderReport, LocalJobResult
 from src.services import local_execution as execution_module
 from src.services import local_folder_access as access_module
 from src.services import tool_previews as preview_module
-from src.services.local_folder_access import FolderPass, files_state, programs_state
+from src.services.local_folder_access import FolderPass, Seen, files_state, programs_state
 from src.services.local_folder_souls import folder_key
 from src.services.local_runs import FolderGone
 from src.services.tool_errors import extract_error_class
@@ -30,6 +30,8 @@ from src.utils.local_bridge_gate import (
     AVAILABILITY_OFFERED,
     AVAILABILITY_PROGRAMS_ONLY,
     AVAILABILITY_SEE_HELPER,
+    Asker,
+    MayUse,
 )
 
 from tests.support.hook_wiring import SOUL
@@ -49,6 +51,7 @@ if TYPE_CHECKING:
 
     from tests.support.local_turn import LocalRig
 
+ASKER = Asker(PERSON, SOUL.agent_id)
 OTHER = AgentIdentity.for_role(agent_id="OtherSoul", role="Owner", is_human=False)
 
 
@@ -112,8 +115,8 @@ async def test_which_tools_a_soul_gets(
     rig.bridge.accept_report(1, _report(**folders))
     await _pick(rig, *picked)
     await _pick(rig, *folders, soul=OTHER)
-    assert (files_state(SOUL, PERSON), programs_state(SOUL, PERSON)) == (files, programs)
-    assert files_state(SOUL, "someone") != AVAILABILITY_OFFERED
+    assert (files_state(ASKER), programs_state(ASKER)) == (files, programs)
+    assert files_state(Asker("someone", SOUL.agent_id)) != AVAILABILITY_OFFERED
 
 
 @pytest.mark.parametrize(
@@ -130,7 +133,7 @@ async def test_folders_the_helper_left_out_are_not_called_missing(
     await rig.souls.drop(PERSON, folder_key(PLACE), None)
     rig.bridge.accept_report(1, _report(omitted=1, **folders))
     await _pick(rig, *picked)
-    assert files_state(SOUL, PERSON) == state
+    assert files_state(ASKER) == state
 
 
 async def test_naming_a_folder_that_was_left_out_points_at_the_helper(rig: LocalRig) -> None:
@@ -145,8 +148,8 @@ async def test_before_the_helper_reports_a_picked_soul_still_sees_the_tools(
     rig: LocalRig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr("src.services.local_bridge.FOLDER_REPORT_MAX_AGE_SECONDS", -1.0)
-    assert files_state(SOUL, PERSON) == programs_state(SOUL, PERSON) == AVAILABILITY_OFFERED
-    assert files_state(OTHER, PERSON) == programs_state(OTHER, PERSON) == AVAILABILITY_NOT_CHOSEN
+    assert files_state(ASKER) == programs_state(ASKER) == AVAILABILITY_OFFERED
+    assert files_state(Asker(PERSON, OTHER.agent_id)) == programs_state(Asker(PERSON, OTHER.agent_id)) == AVAILABILITY_NOT_CHOSEN
     # 執行時不猜：請它稍後再試，什麼都沒送出去
     for said in (await _files(rig, "list"), await rig.run()):
         assert extract_error_class(said) == "upstream_error"
@@ -273,17 +276,17 @@ async def test_a_pass_ends_with_the_pairing(
     rig: LocalRig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """換人配對、解除配對的那一刻名單可能還沒清掉：舊的通行證也不能用."""
-    may_use = FolderPass(PERSON, SOUL.agent_id, (folder_key(PLACE),))
-    assert may_use()
+    may_use = FolderPass(ASKER, (folder_key(PLACE),))
+    assert may_use() is MayUse.YES
     for now in (SimpleNamespace(human_id="someone-else"), None):
         store = SimpleNamespace(current=lambda now=now: now)
         monkeypatch.setattr(access_module, "get_local_pairing_store", lambda store=store: store)
-        assert not may_use()
+        assert may_use() is MayUse.NO
 
 
 async def test_work_is_not_sent_when_the_folder_went_away_on_the_way(rig: LocalRig) -> None:
     """查過之後、送出之前被拿掉：不進佇列，小幫手不會跳視窗."""
-    may_use = FolderPass(PERSON, SOUL.agent_id, (folder_key(PLACE),))
+    may_use = FolderPass(ASKER, (folder_key(PLACE),))
     await rig.souls.drop(PERSON, folder_key(PLACE), None)
     result = await rig.bridge.submit("read", {"path": FOLDER}, SOUL.agent_id, guard=may_use)
     assert (result.status, result.code) == ("error", "folder_taken")
@@ -386,6 +389,7 @@ def test_every_reason_not_to_start_has_words() -> None:
     reasons = {
         execution_module.GONE, execution_module.CHANGED, execution_module.TOO_MANY,
         execution_module.WHY_REFUSED, execution_module.WHY_SPOKE, "folder_taken",
+        "folder_unclear",
     }  # fmt: skip
     assert set(_NOT_STARTED) == reasons
 
@@ -423,7 +427,10 @@ async def test_after_it_was_taken_away_only_stopping_is_left(rig: LocalRig) -> N
 
 async def _stop_refused(rig: LocalRig, *souls: str, folder: str = FOLDER) -> int:
     gone = FolderGone(frozenset({folder.casefold()}), frozenset(souls))
-    return await execution_module.get_local_runs().stop_refused(PERSON, 1, gone)
+    runs = execution_module.get_local_runs()
+    stopping, unclear = runs.stop_refused(PERSON, 1, [gone], Seen())
+    assert not unclear
+    return await runs.still_stopping(stopping)
 
 
 async def test_what_it_left_running_there_is_stopped(rig: LocalRig) -> None:

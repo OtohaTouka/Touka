@@ -6,17 +6,29 @@
 
 ## 現況
 
+- **存好的金鑰只跟著原本的去處走（2026-12-24，ADR-0361、0112、0192、0108 的修訂，大審查第 4 批前半；分支 `claude/fix-stored-keys`，疊在第 3 批上）**：做完，還沒合進 `dev`、還沒更新 Docker。連線、MCP、MCP Hub、設定匯入匯出、下載備份。
+  - 新的「遮罩換回原值」入口一律先問 `utils/stored_credentials.py`（去處變了就請人重填），不要自己比字串；MCP 條目要給人看或寫進匯出檔時用 `mask_mcp_entry`。`ProtocolServerConfig` 新增欄位會自動進匯出檔，裡面可能有金鑰時要在這裡遮。
+  - 接著做第 4 批後半（另一個 PR）。
+  - 可以再改的：連線存檔要等重新整理模型清單結束才關表單，供應商回得慢時會等幾秒；社群機器人的遮罩找不到原值時會變空（第 6 批）；新增連線失敗時表單內容不保留。
 - **靈魂不是管理員；對話可以共用，專案不行（2026-12-24，ADR-0377，大審查第 3 批，PR 364）**：還沒更新 Docker。更新後一般帳號會感覺到的只有對話那三種（ADR 的「一般使用者會感覺到的改變」）。
   - 等維護者決定：對話裡的三個建立工具要不要限制（現在照舊）。要限制時在工具的門檻擋，不能靠核准卡（YOLO 沒有卡）；也不要直接用 `only_admins_own`，它會連沒有主人的靈魂一起擋。
   - 建議排在小幫手開放給所有人之前：心跳排程記下是誰建的，喚醒時重查他還在用、還擁有靈魂，再寫進同一個 `session_project_requester`；家模式也一樣。要改 ToukaHeartbeat 的排程資料。
   - 原本就有、這次沒修：被刪除帳號的登入卡最多 1 小時內還能聊天（拿不到舊對話、設定與任何人的專案）；管理員被降權時，開著的終端串流不會斷；MCP 的資源與提示詞五個端點只剩 Debugger 能用；取背景指令的結果與停止它只比對靈魂（`tools/terminal` 的 `get_command_result`、`stop_command`），共同擁有者開的也算在內，要收就讓紀錄記下是誰開的、在哪個專案。
   - 原本就有、寫實際驗證時發現：共用的對話裡，一個人剛聊完的 10 分鐘內，另一位主人送訊息會被拒絕（畫面是「連線錯誤」和「尚無法確認對話是否已保存」），因為完成的串流還留給剛才開口的人接回（`stream_buffer_service.create` 比開口的人，保留 `STREAM_BUFFER_TTL_SECONDS`）。候選：已完成的串流讓看得到這段對話的人接著聊。
-- **專案的資料夾可以在使用者的電腦上（2026-12-24，ADR-0378，W1b-1、W1b-2；分支 `claude/pc-workspace-w1b2`）**：後端分得出來、也會改了；還不能指到電腦上（`project_workspaces.CAN_POINT_AT_COMPUTER`），誰能用（W1b-3）、畫面（W1b-4）還沒做。
+- **專案的資料夾可以在使用者的電腦上（2026-12-25，ADR-0378，W1b-1～W1b-4；分支 `claude/pc-workspace-w1b4b`）**：後端和畫面都做好了，只有和小幫手配對的管理員選得到。還沒在真的小幫手上走過一次。
   - 寫 `projects.root_path` 或 `project_local_folders` 只經存專案的端點。
-  - **W1b-3 打開常數之前**：拿掉一個資料夾、改回 Touka 裡、刪專案、刪帳號、清個資這幾處，要收回等人按的工作、停掉電腦上沒有依據的程式；現在只停 Touka 裡的指令。刪帳號時讀不到專案在哪裡照樣刪列（`clear_owned_projects(account_gone=True)`，`roots` 是空的），電腦上的程式要用別的依據停。還原備份會帶回後來拿掉的資料夾，是接受下來的（ADR-0378 限制）。
-  - **W1b-4 的畫面要做的**：(1) 專案主人存檔一律帶 `place`（`seen` 來自 `GET …/place`，新專案是 `null`）；別的管理員、沒有主人的專案不能帶，會 403。(2) 表單現在 `root_path` 空的就不送也不說原因，電腦上的專案改不了名。(3) 清單對兩邊都有值的專案照樣給舊的 `root_path`，原樣送回會一直 409；看 `on_computer` 改送空的，沒有 `on_computer` 是不確定。(4) `projectSaveFailureText` 只認得 `PROJECT_PLACE_CHANGED`，要補 `folder_required`、`not_available_yet`、`folders_unknown`、`not_your_project`、`project_has_no_owner`、`place_unknown`、`outside_workspace`（被降級的主人改回工作區外）、`LOCAL_HELPER_*`、`AUTH_ADMIN_REQUIRED`；`PROJECT_FOLDER_TAKEN` 的 `left_for_computer` 要說「有一個改到電腦上的專案原本放在這裡，把它改到別處或刪掉才能用」，不能說「已經登記成另一個專案」。(5) `on_computer`、`computer_folders` 沒有回應模型，不在 `api.ts` 裡，前端的專案型別是手寫的。
+  - 任何會讓「誰能用」變少的寫入，寫完要叫 `local_folder_recheck.look_again`（畫面要說還有幾個沒停）或 `look_again_soon`，並在 `tests/unit/test_local_folder_recheck_security.py` 的 `WHO_LOOKS_AGAIN` 登記，沒登記就失敗。
+  - 問「能不能用」的答案是 `MayUse`，不能當布林值用；「現在查不到」不能當成不可以：程式會被停掉、人按過的核准會不見。
+  - 畫面還沒做的：把專案設成「在電腦上」時提醒它是哪個靈魂的形象來源（存得進去，但形象會停用，改回 Touka 的專用空間才會恢復）；用 @ 帶檔案時說檔案在電腦上（現在是空的選單）；設定頁的專案名稱、專案頁的「到設定」做成按鈕；改到電腦上之前先說這個專案下載不下載得了。
+  - `on_computer`、`owned_by`、`computer_folders` 沒有回應模型，不在 `api.ts` 裡，前端的專案型別是手寫的（`lib/types.ts` 的 `Project`）。清單沒有 `on_computer` 是不確定，不是在 Touka 裡。
+  - 資料夾清單變少（`projects` 不是空的）的地方都要重抓專案清單，不然專案卡片還寫著舊的。
   - 新的程式用到專案時不要自己讀 `root_path`：工具問 `isolation/policy.project_refusal`（先問是誰的、再問在哪裡），要路徑的經 `project_root_gate.check_project_root`。讀不到要拒絕，不能當成沒有專案，不然指令會改在靈魂的個人空間跑。
   - 新的內建工具要在 `tests/unit/test_project_elsewhere_security.py` 分類（在專案裡做事／不受影響），沒分類就失敗。
+- **YOLO 的串接，和一句一句分開下一樣的直接跑（2026-12-25，ADR-0379，第二批 C5；分支 `claude/c5-yolo-chains`）**：開關 `yolo_chains` 預設開。還沒合進 `dev`、還沒更新 Docker；真的跑完一條只有 Linux CI 的整合測試驗得到。
+  - 要多收一種寫法：先在 `tests/support/yolo_chains.py` 加例子，確定「分開下做一樣的事、每一句今天就會直接跑」，再改 `utils/dynamic_shell.chain_forms`。不要在這裡補底線，要補就補 `hard_floor`，單獨與串接一起變嚴。
+  - `cd` 之後把短路徑接上資料夾再判，只認得常見的寫法，少數和別的字黏著寫的認不出來。單獨下、用別的寫法換資料夾，今天也一樣，所以沒有在這裡補。
+  - 更新 Docker 時告訴使用者：以前關掉「只看不改的指令直接跑」的人，要連「YOLO 可以把指令串在一起跑」一起關，YOLO 才會和更新前一樣。
+  - 候選：稽核列出串接裡每一句的程式名（現在只記第一個）；照舊被擋的串接，有人在場時改跳聊天核准卡。
 - **離開許可期間，看得懂的動態 shell 也送審（2026-12-24，ADR-0374 修訂，第二批 D4c）**：寫進專案的 `>`、有引號的 heredoc、同一條指令設過的變數，審查員放行才跑；開關是 `dynamic_shell_review`。還沒更新 Docker，沒有在真的執行器裡跑過「開許可、離開、再跑」整段（和 D4b 的真機一起看）。沒放行的會算進「連續擋下 3 次就收尾」，審查標準比在場時嚴。
 - **離開許可的畫面（2026-12-24，ADR-0374，第二批 D4b；分支 `claude/b2-d4b-away-permit-ui`）**：對話裡開、看、結束許可、清掉「等你回來」清單，和管理員的開關與名單都有了；預設關。還沒做：真機看一次（沙盒沒有執行器，許可期間真的跑指令只有 pytest 驗過）。要維護者決定：設定匯出會帶出名單裡的帳號編號（ADR-0112）。
 - **忙線耐心等、自動接著寫（2026-12-23，ADR-0373，第二批 B2；分支 `claude/b2-b2-busy-continue`）**：兩個閘在 `react_core`：`_web_turn`（久等、倒數）與 `_long_turn`（自動接續、停下可以「繼續」，多含心跳）；新入口要不要有，改這兩個，別在別處判斷。`MAX_SEND_ATTEMPTS = 1` 是計量工具的總開關，新的重試或接續要看它。離開許可（D4a）改工具輪時只改 `_lapse_cap`。還沒做：真機看一次（和 B1a、B1b 一起）；Anthropic 協議的網頁固定送 `max_tokens: 4096`，所以不接續。
@@ -237,7 +249,7 @@
 - `GET /heartbeat/test` 2026-11-09 起要管理員；成功時的回應內容要再收斂（候選）。
 - （已過時，2026-11-16 更正）子代理拿不到專案：ADR-0309 起子代理派出時用對話綁定的專案算一次、寫進子代理的 ctx，檔案工具看得到。
 - （2026-11-17 已修，ADR-0318 PR 2：子代理跟著那段對話的停止一起停）同步派子代理（沒列 `mission_tools` 的 `dispatch_subagent`，以及 `dispatch_subagent_group`）時按停止：子代理照樣跑完、花額度，結果收不回；留給可視性第二批（停止與逾時）兩個一起改（ADR-0316 PR 2 補記）。
-- YOLO 的串接指令（`;`、`&&`、`|` 等）：執行器判 ALLOW 不跳核准卡，終端的 `classify_command` 升成 CONFIRM 走舊 ToukaUI 通道，網頁聊天裡等於被擋（原本就有；ADR-0316 只把說法改成照實寫）。候選：執行器與終端用同一個判斷，有人在場時跳聊天核准卡。（2026-12-23，ADR-0371：執行器裡、可放寬的一輪，整條只看不改的串接已照跑；一般串接照跑〔C5〕在 C2 之後另開 PR，做法改成「完全認得的寫法才跑」。）
+- YOLO 的串接指令（`;`、`&&`、`|` 等）：執行器判 ALLOW 不跳核准卡，終端的 `classify_command` 升成 CONFIRM 走舊 ToukaUI 通道，網頁聊天裡等於被擋（原本就有；ADR-0316 只把說法改成照實寫）。候選：執行器與終端用同一個判斷，有人在場時跳聊天核准卡。（2026-12-23，ADR-0371：執行器裡、可放寬的一輪，整條只看不改的串接已照跑；2026-12-25，ADR-0379：和一句一句分開下一樣的也照跑，這裡剩下的是其他串接。）
 - Auto 的動態 shell（ADR-0375）：`utils/dynamic_shell.py` 寫出每一種平常寫法，今天的底線與黑名單判每一種。要多收一種寫法就改允許名單，先加測試，再看 CI 的 bash 對照（`test_isolation_linux.py`）；不要改底線用的 `shell_parse.py`，也不要在這裡補底線的缺口（要補就補底線，兩邊一起變嚴）。候選：`$HOME`、`$PWD`、`<<-`、引號外的反斜線（`find -exec … \;`）；YOLO 要不要也能跑 heredoc 還沒決定。
 - 原生 `/v1/messages` 第一輪不清用戶端放在訊息上的快取斷點；system 有會變區塊（看板、舊摘要、沒連上的 MCP）時切成兩個斷點，用戶端帶兩個以上就超過 4 個、Anthropic 回 400（原本就有，ADR-0316 審查時發現）。候選：第一輪先把用戶端訊息斷點收斂到 1 個。
 - OpenAI 形狀的 system 內容是 list 時，`inject_openai_system` 的 `content += str` 會把字元一個個塞進 list，專案等說明會被默默丟掉（原本就有，以前是直接出錯；ADR-0316 審查時發現）。

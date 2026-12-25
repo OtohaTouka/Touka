@@ -198,7 +198,7 @@ def _remove_quietly(path: Path) -> None:
 def build_project_zip(folder: str, root: Path) -> ProjectArchive:
     """在系統暫存資料夾做 zip；被拒時丟 ``ToukaException``，做一半的 zip 刪掉."""
     started = get_monotonic_ms()
-    plan = _plan(_Plan(_safe_folder(folder), started), _index_entries(root))
+    plan = _plan(_Plan(_safe_folder(folder), started), index_entries(root))
     fd, name = tempfile.mkstemp(prefix="touka_project_", suffix=".zip")
     os.close(fd)  # ZipFile 以路徑自己開；失敗時才刪得掉（Windows）
     path = Path(name)
@@ -213,7 +213,8 @@ def build_project_zip(folder: str, root: Path) -> ProjectArchive:
     return ProjectArchive(path, files=packed, skipped=plan.counts.total(), size=size)
 
 
-def _index_entries(root: Path) -> git_index.IndexEntries:
+def index_entries(root: Path) -> git_index.IndexEntries:
+    """名單（``.git/index``）上的項目；讀不到、讀不懂或一個都沒有就丟出原因."""
     try:
         status, data = resource_manager.read_git_index(root, MAX_INDEX_BYTES)
     except LinkRefusedError as exc:

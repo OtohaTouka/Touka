@@ -165,6 +165,7 @@ export interface McpServerStatus {
 }
 
 export type McpHubServer = components["schemas"]["MCPHubServerItem"];
+export type ConnectionsSaved = components["schemas"]["ConnectionsSaved"];
 export type McpConfigSaveResponse = components["schemas"]["McpConfigSaveResponse"];
 export type InvalidMcpServer = components["schemas"]["InvalidMcpServer"];
 export type McpIsolationView = components["schemas"]["McpIsolationView"];
@@ -239,12 +240,22 @@ export interface Session {
     mcpDispatcher?: boolean;
 }
 
+export type ProjectFolder = components["schemas"]["ProjectFolder"];
+export type ProjectPlaceView = components["schemas"]["ProjectPlaceView"];
+export type ProjectPlaceWish = components["schemas"]["ProjectPlaceWish"];
+
 export interface Project {
     id: string;
     name: string;
     root_path: string;
     description: string;
     updatedAt: number;
+    /** 資料夾在專案主人的電腦上（ADR-0378）；Touka 看不出來時沒有這一欄。 */
+    on_computer?: boolean;
+    /** 只有 `on_computer` 時有。 */
+    owned_by?: 'you' | 'someone_else' | 'nobody';
+    /** 只有自己的才有：空的是要重新選；沒有這一欄是現在讀不到。 */
+    computer_folders?: ProjectFolder[];
 }
 
 export type AutonomyConfig = components["schemas"]["AutonomyConfigModel-Input"];

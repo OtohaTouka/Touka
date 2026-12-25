@@ -9,6 +9,7 @@ from src.adapters.content_normalize import append_text_part, append_to_last_user
 from src.adapters.schemas import OpenAIMessage
 from src.middleware.base import ProxyLayer
 from src.models.context import PipelineContext
+from src.services.authorization_gateway import has_another_owner
 from src.services.isolation.profiles import configured_projects_root
 from src.services.isolation.project_space import structural_scope
 from src.services.mission_status import (
@@ -17,7 +18,7 @@ from src.services.mission_status import (
     task_reason,
     task_status_parts,
 )
-from src.services.project_place import PROJECT_ELSEWHERE, place_of, told_to_soul
+from src.services.project_place import PROJECT_ELSEWHERE, Place, place_of, told_to_soul
 from src.services.project_rules_context import open_project_rules
 from src.services.prompt_blocks import (
     ALL_BLOCK_TAGS,
@@ -30,6 +31,7 @@ from src.services.prompt_blocks import (
 from src.services.resource_manager import resource_manager
 from src.utils.artifact_checks import artifact_checks_note
 from src.utils.async_db import get_project_context, get_project_root_path
+from src.utils.local_bridge_gate import asker_of
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +59,14 @@ async def _commands_start_in_project(project_id: str) -> bool:
     return structural_scope(Path(translated), configured_projects_root()).kind == "ok"
 
 
+def _may_hear_names(ctx: PipelineContext) -> str | None:
+    """名稱說給誰聽（ADR-0378 決定 6）；群聊時身分還是人，這一段會給每位成員，所以不說."""
+    person, soul = ctx.get("human_principal_id"), ctx.identity
+    if not person or soul is None or soul.is_human or not asker_of(ctx, person).conversation:
+        return None
+    return None if has_another_owner(soul, person) else person
+
+
 async def _project_context(project_id: str, ctx: PipelineContext) -> str:
     """專案說明；專用空間的專案多一句指令從這裡開始、用相對路徑、被擋時直接拒絕.
 
@@ -64,7 +74,8 @@ async def _project_context(project_id: str, ctx: PipelineContext) -> str:
     """
     place = await place_of(project_id)
     ctx[PROJECT_ELSEWHERE] = place.refusal is not None
-    if (elsewhere := told_to_soul(place, ctx.get("human_principal_id"))) is not None:
+    person = _may_hear_names(ctx) if place.kind == Place.ON_COMPUTER else None
+    if (elsewhere := told_to_soul(place, person)) is not None:
         return elsewhere
     text = await get_project_context(project_id)
     if text and await _commands_start_in_project(project_id):

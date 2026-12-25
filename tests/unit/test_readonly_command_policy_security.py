@@ -270,7 +270,7 @@ def test_yolo_readonly_chain_runs_when_relaxed(example_policy, command: str):
     ],
 )
 def test_yolo_chain_that_is_not_readonly_escalates_as_before(example_policy, command: str):
-    """放寬只給整條只看不改的串接；其他串接和放寬之前一樣要人按（C5 另開 PR）。"""
+    """這個開關只給整條只看不改的串接；其他串接另有開關（test_yolo_chains_security.py）。"""
     assert _classify(command) == "CONFIRM"
     assert _classify(command, **{READONLY_COMMANDS: False}) == "CONFIRM"
 
