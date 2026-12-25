@@ -947,6 +947,7 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_mcp_oauth_bearer.py` ⭐ | **ADR-0206 / P8-A＋P8-B delegated refresh**：metadata drift／durable clock fence、refresh scope/token 語意、invalid_grant tombstone、dynamic authority revoke 與 refresh 前重驗；Basic／Post permit form fields 與真 HTTP header/form shape exact match。 |
 | `test_mcp_oauth_bootstrap.py` ⭐ | **ADR-0206 / P8-A**：feature gate、none/static 零 key/DB I/O、managed/external key、query canary、lifespan cleanup 與 injected clock/sleeper maintenance。 |
 | `test_mcp_oauth_full_flow.py` ⭐ | **ADR-0206 / P8-A**：mock AS authorization-code＋PKCE、callback、grant 與 request bearer 端到端。 |
+| `test_mcp_oauth_key_recovery_security.py` ⭐ | **ADR-0206／ADR-0207**：金鑰以 `.env` 為準、和容器不同時由資料庫記的那把決定；換金鑰停在任何一步，只重開或重建容器都接得回來；不該開始或不該收尾的一律拒絕而且什麼都不寫；維護一輪失敗會再試；金鑰不進錯誤文字、log 與留下的暫存檔。主機的替身在 `tests/support/mcp_oauth_home.py`。 |
 | `test_mcp_oauth_keyring.py` ⭐ | **ADR-0206 / P8-A**：32-byte key parser、AES-GCM/AAD、retiring ring、managed cross-process atomic generate/rotation 與 external fail-closed。 |
 | `test_mcp_oauth_manager.py` | **M4**：現代連線OAuth憑證管理與敏感值邊界。 |
 | `test_mcp_oauth_mode_baseline.py` ⭐ | **ADR-0206 / P8-A**：feature off、P8-B modes 與 headless delegation 明確 unsupported。 |

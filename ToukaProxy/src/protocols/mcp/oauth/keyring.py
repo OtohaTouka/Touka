@@ -12,7 +12,7 @@ import re
 import secrets
 from asyncio import to_thread
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal
 
@@ -170,6 +170,16 @@ class OAuthKeyRing:
         )
 
 
+@dataclass(frozen=True, repr=False)
+class OAuthKeySet:
+    """One key and the three settings that are only true next to that key。"""
+
+    current: str
+    retiring_json: str
+    phase: str
+    epoch: str
+
+
 class OAuthKeyRingProvider:
     """Single owner for managed/external key configuration and bootstrap locking。"""
 
@@ -182,7 +192,8 @@ class OAuthKeyRingProvider:
         lock_path: Path,
         bootstrap_enabled: bool,
         persist: Callable[[str, str], bool],
-        reload_current: Callable[[], str] | None = None,
+        rotation_phase: str = "stable",
+        key_epoch: int = 1,
         persist_many: Callable[[dict[str, str]], bool] | None = None,
         reload_values: Callable[[], dict[str, str]] | None = None,
         current_name: str = "TOUKA_MCP_OAUTH_KEY",
@@ -191,14 +202,13 @@ class OAuthKeyRingProvider:
         key_epoch_name: str = "TOUKA_MCP_OAUTH_KEY_EPOCH",
     ) -> None:
         self._source = source
-        self._current_value = current_value
-        self._retiring_json = retiring_json
+        self._startup = OAuthKeySet(current_value, retiring_json, rotation_phase, str(key_epoch))
+        self.active = self._startup
         self._lock = AsyncFileLock(str(lock_path), timeout=30)
         self._bootstrap_enabled = bootstrap_enabled
         self._persist = persist
         self._persist_many = persist_many
         self._reload_values = reload_values
-        self._reload_current = reload_current or (lambda: self._current_value)
         self._current_name = current_name
         self._retiring_name = retiring_name
         self._rotation_phase_name = rotation_phase_name
@@ -230,35 +240,70 @@ class OAuthKeyRingProvider:
         return f"v1:{kid}:{encoded.rstrip('=')}"
 
     def create_rotation_candidate(self) -> OAuthKey:
-        """Generate but do not persist a new managed key."""
+        """Generate but do not persist a new managed key。
+
+        A key that is only in the environment is never replaced: where .env does not
+        survive a new container, the new key would be lost with everything it wrote.
+        """
         if self._source != "managed":
             raise OAuthKeyUnavailableError()
+        self._require_saved()
         return OAuthKey.parse(self._generate())
 
-    def _authoritative_values(self) -> tuple[str, str]:
-        if self._reload_values is None:
-            return self._current_value, self._retiring_json
-        values = self._reload_values()
-        return (
-            values.get(self._current_name, ""),
+    def _saved(self) -> OAuthKeySet | None:
+        """Return the whole set from .env, or None when .env does not hold the key。
+
+        A container keeps the environment it was created with, so after a key change
+        only .env is right. External keys never come from here.
+        """
+        if self._source != "managed" or self._reload_values is None:
+            return self.active
+        # A note, a line someone commented out, spaces, or the zeros a power cut leaves
+        # are not a value.
+        values = {
+            name: text
+            for name, value in self._reload_values().items()
+            if (text := value.strip("\0").strip()) and not text.startswith("#")
+        }
+        if self._current_name not in values:
+            return None
+        return OAuthKeySet(
+            values[self._current_name],
             values.get(self._retiring_name, "[]"),
+            values.get(self._rotation_phase_name, "stable"),
+            values.get(self._key_epoch_name, "1"),
         )
 
+    @property
+    def saved(self) -> bool:
+        """Whether .env can be seen to hold the key right now。"""
+        return self._saved() is not None
+
+    def started_with(self, kid: str) -> OAuthKeyRing | None:
+        """Return the key this process was started with, if it is the one asked for。"""
+        ring = self._ring(self._startup) if self._startup.current else None
+        return OAuthKeyRing(current=ring.current) if ring and ring.current.kid == kid else None
+
+    def _require_saved(self) -> OAuthKeySet:
+        saved = self._saved()
+        if saved is None:
+            raise OAuthKeyUnavailableError()
+        return saved
+
     @staticmethod
-    def _ring(current_value: str, retiring_json: str) -> OAuthKeyRing:
-        if not current_value:
+    def _ring(values: OAuthKeySet) -> OAuthKeyRing:
+        if not values.current:
             raise OAuthKeyUnavailableError()
         return OAuthKeyRing(
-            current=OAuthKey.parse(current_value),
-            retiring=OAuthKeyRingProvider._parse_retiring(retiring_json),
+            current=OAuthKey.parse(values.current),
+            retiring=OAuthKeyRingProvider._parse_retiring(values.retiring_json),
         )
 
     async def reload(self) -> OAuthKeyRing:
         """Reload the authoritative durable key ring without bootstrapping."""
-        current_value, retiring_json = self._authoritative_values()
-        ring = self._ring(current_value, retiring_json)
-        self._current_value = current_value
-        self._retiring_json = retiring_json
+        values = self._saved() or self._startup
+        ring = self._ring(values)
+        self.active = values
         return ring
 
     async def prepare_rotation(
@@ -271,8 +316,7 @@ class OAuthKeyRingProvider:
         if self._source != "managed" or self._persist_many is None:
             raise OAuthKeyUnavailableError()
         async with self._lock:
-            current_value, retiring_json = self._authoritative_values()
-            current_ring = self._ring(current_value, retiring_json)
+            current_ring = self._ring(self._require_saved())
             if current_ring.retiring or candidate.kid == current_ring.current.kid:
                 raise OAuthKeyFormatError()
             new_value = candidate.serialize()
@@ -289,8 +333,9 @@ class OAuthKeyRingProvider:
             persisted = await to_thread(self._persist_many, updates)
             if not persisted:
                 raise OAuthKeyUnavailableError()
-            self._current_value = new_value
-            self._retiring_json = new_retiring_json
+            self.active = OAuthKeySet(
+                new_value, new_retiring_json, "dual-read-new-write", str(epoch)
+            )
             return OAuthKeyRing(current=candidate, retiring=(current_ring.current,))
 
     async def retire(self, *, epoch: int) -> OAuthKeyRing:
@@ -298,8 +343,8 @@ class OAuthKeyRingProvider:
         if self._source != "managed" or self._persist_many is None:
             raise OAuthKeyUnavailableError()
         async with self._lock:
-            current_value, retiring_json = self._authoritative_values()
-            ring = self._ring(current_value, retiring_json)
+            saved = self._require_saved()
+            ring = self._ring(saved)
             if len(ring.retiring) != 1:
                 raise OAuthKeyFormatError()
             updates = {
@@ -310,20 +355,20 @@ class OAuthKeyRingProvider:
             persisted = await to_thread(self._persist_many, updates)
             if not persisted:
                 raise OAuthKeyUnavailableError()
-            self._retiring_json = "[]"
+            self.active = OAuthKeySet(saved.current, "[]", "stable", str(epoch))
             return OAuthKeyRing(current=ring.current)
 
     async def load(self) -> OAuthKeyRing:
         """Load a durable ring; managed bootstrap is serialized and must persist。"""
         if self._source not in {"managed", "external"}:
             raise OAuthKeyFormatError()
-        current_value = self._current_value
-        if not current_value and self._source == "managed":
+        values = self._saved() or self._startup
+        if not values.current and self._source == "managed":
             if not self._bootstrap_enabled:
                 raise OAuthKeyUnavailableError()
             async with self._lock:
-                current_value = self._reload_current()
-                if not current_value:
+                values = self._saved() or self._startup
+                if not values.current:
                     candidate = self._generate()
                     persisted = await to_thread(
                         self._persist,
@@ -332,8 +377,7 @@ class OAuthKeyRingProvider:
                     )
                     if not persisted:
                         raise OAuthKeyUnavailableError()
-                    current_value = candidate
-        if not current_value:
-            raise OAuthKeyUnavailableError()
-        self._current_value = current_value
-        return self._ring(current_value, self._retiring_json)
+                    values = replace(values, current=candidate)
+        ring = self._ring(values)
+        self.active = values
+        return ring

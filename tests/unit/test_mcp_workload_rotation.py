@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 
 class _Provider:
     source = "managed"
+    saved = True
 
     def __init__(self) -> None:
         self.old = OAuthKey(kid="workload-k1", material=b"k" * 32)

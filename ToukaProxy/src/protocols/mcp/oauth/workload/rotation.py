@@ -150,6 +150,9 @@ class WorkloadKeyRotationService:
         if not await self._store.runtime_authority_ready():
             raise OAuthKeyRotationError()
         candidate = self._provider.create_rotation_candidate()
+        saved = await self._provider.reload()
+        if saved.current.kid != current.current_kid or saved.retiring:
+            raise OAuthKeyRotationError()
         try:
             fence_id = await self._mutation_coordinator.begin(
                 operation_id=str(uuid4()),
@@ -272,6 +275,7 @@ class WorkloadKeyRotationService:
                 record.retiring_kid is not None
                 and ring.current.kid == record.retiring_kid
                 and not ring.retiring
+                and self._provider.saved  # unseen .env may hold the new key
             ):
                 await self._store.rollback_workload_key_rotation_prepare(
                     epoch=record.epoch

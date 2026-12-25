@@ -749,10 +749,10 @@ def persist_generated_secrets(updates: dict[str, str]) -> bool:
                 suffix=".tmp",
                 delete=False,
             ) as temporary:
+                temporary_path = Path(temporary.name)  # 寫到一半失敗也要刪得掉
                 temporary.write(content)
                 temporary.flush()
                 os.fsync(temporary.fileno())
-                temporary_path = Path(temporary.name)
             if env_path.exists():
                 temporary_path.chmod(env_path.stat().st_mode)
             temporary_path.replace(env_path)
@@ -762,6 +762,7 @@ def persist_generated_secrets(updates: dict[str, str]) -> bool:
         return False
     finally:
         if temporary_path is not None:
+            temporary_path.chmod(0o600)  # Windows 刪不掉唯讀的檔，裡面有金鑰
             temporary_path.unlink(missing_ok=True)
     apply_runtime_env(updates)
     logger.info("🔑 Atomically persisted secret set: %s", ", ".join(sorted(updates)))
