@@ -49,7 +49,7 @@
 - 發布前的修正（ADR-0353 PR 7-0，2026-12-23，**不發布**，仍是 0.17.0）：安裝時設定檔被占住、隱藏桌面、定期檢查的時鐘與筆數；Touka 端是私鑰遮罩與「停止沒有送到」。要多認得一種私鑰，改 `ToukaProxy/src/utils/secrets.py` 的 `_KEY_BLOCKS` 與 `_KEY_MARK_HEADS`，並在 `test_local_runs_security.py` 的 `_key` 加一種。
 - 0.18.0（ADR-0353 PR 7a，2026-12-23，租約與程式回報給 Touka，**不發布**）：回報只給人看，不要拿它決定能不能跑或停。多送一個欄位時兩邊的 `protocol.py`、`models/local_bridge.py` 一起改（parity 測試比對）；和某個配對有關的一律經 `told_to(配對)`、`tell(配對)`，不要直接列出全部。步驟「在小幫手等你按」用 `tool_waiting` 事件，不能改成 `awaiting_approval`。Touka 的 Docker 比小幫手 0.18.0 先更新的那段時間，靈魂會請人更新、但還沒有新版可以更新：更新 Docker 前先告訴維護者。
 - 設定頁與聊天的畫面（ADR-0353 PR 7b，2026-12-23）：小幫手多一種停下來或租約結束的原因時，兩種語言各補一句（`test_local_protocol_parity.py` 會擋）。小幫手主視窗的按鈕改名時，`settings.local_helper_tab` 裡引用的也要改，這個沒有測試。完整差異的審查做完了（ADR-0353「發布前的完整審查」）。接著：真機實測，再做 PR 7c（發布）。
-- 0.19.0（ADR-0382，2026-12-26，每個資料夾能不能上網，**不發布**）：設定頁可以關、不能開；開要等 W3 的確認視窗。`STATE_FORMAT` 是 4、`SECURITY_LEVEL` 是 2。名單檔的欄位只由 `grants.py` 的 `_entry`、`_parse_entry` 讀寫；「已關」的記號只在關掉、全新開放、拿掉時動。真機還沒測：關掉後 Python 開得起來、各種連線都連不出去（要先問維護者）。發布 0.18.0 的分支合回 `dev` 時，`touka_local/__init__.py` 的版本與 `RELEASABLE` 留這一份。
+- 0.19.0（ADR-0382，2026-12-26，每個資料夾能不能上網，**不發布**）：設定頁可以關、不能開；開要等 W3 的確認視窗。`STATE_FORMAT` 是 4。名單檔的欄位只由 `grants.py` 的 `_entry`、`_parse_entry` 讀寫；「已關」的記號只在關掉、全新開放、拿掉時動。真機還沒測：關掉後 Python 開得起來、各種連線都連不出去（要先問維護者）。發布 0.18.0 的分支合回 `dev` 時，`touka_local/__init__.py` 的版本與 `RELEASABLE` 留這一份。
 - OneDrive 資料夾本身會不會帶雲端佔位屬性沒有實測。如果會，整個 OneDrive 底下都會當連結拒絕，試行時留意。
 
 ## 也和這裡有關
