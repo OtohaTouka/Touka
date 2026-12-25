@@ -710,6 +710,32 @@ def test_an_unfilled_address_in_another_settings_file_is_not_the_default_one(
     assert getattr(settings, url) != config.Settings.model_fields[url].default
 
 
+@pair
+def test_the_address_written_here_fills_in_for_an_unfilled_one_elsewhere(
+    native, first_file, monkeypatch, url, key
+):
+    """根目錄那個 ``.env`` 的變數沒有值，設定頁這個檔寫了網址：用這裡寫的."""
+    first_file.write_text(f"{url}=${{TOUKA_TEST_HOST}}\n", encoding="utf-8")
+    _write(native, f"{key}={OLD}\n{url}={RELAY}\n")
+    _forget(monkeypatch, ["TOUKA_TEST_HOST"])
+
+    assert getattr(_restart(monkeypatch), url) == RELAY
+
+
+@pair
+def test_a_fallback_is_not_used_when_the_environment_has_a_blank_address(
+    native, first_file, monkeypatch, url, key
+):
+    """環境裡有這個名稱但是空的：變數沒有值就不猜，不用備用值（ADR-0151，12-24 修訂第 5 點）."""
+    first_file.write_text(f"{url}=\n", encoding="utf-8")
+    _write(native, f"{key}={OLD}\n{url}=${{TOUKA_TEST_HOST:-{RELAY}}}\n")
+    _forget(monkeypatch, ["TOUKA_TEST_HOST"])
+
+    in_use = getattr(_restart(monkeypatch), url)
+
+    assert in_use not in (RELAY, config.Settings.model_fields[url].default)
+
+
 @pytest.mark.parametrize("line", ["", "{url}=\n"], ids=["not-written", "blank"])
 @pytest.mark.parametrize("fixture", ["path", "native"])
 def test_an_address_that_follows_another_one_does_not_go_to_its_default(

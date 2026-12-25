@@ -403,7 +403,7 @@ def _use_env_file() -> None:
         stored = {u: f"${{{u}}}" for u in urls & written} | stored
     # 寫成變數的先展開：等別家補了預設網址才展開，跟著它的這一家金鑰會送去那裡
     own = {k.upper(): v for k, v in dotenv_values(stream=io.StringIO(text)).items()}
-    followed = {u: own.get(u) or stored[u] for u in urls if "$" in stored.get(u, "")}
+    followed = {u: own.get(u) or "" for u in urls if "$" in stored.get(u, "")}
     updates = _env_file_updates(
         os.environ, STARTUP_ENV_KEYS, stored, file_wins=bool(os.environ.get("TOUKA_ENV_FILE"))
     )
