@@ -298,18 +298,20 @@ async def test_stale_commit_never_returns_connected():
 
 
 @pytest.mark.asyncio
-async def test_repeated_start_reuses_pending_operation_without_recovering_raw_state():
+async def test_repeated_start_replaces_the_pending_operation():
     models, profile_module, _protocol_module, service_module = _modules()
     repository = _Repository()
     repository.pending = SimpleNamespace(
         operation_id="existing-operation",
+        transaction_id="existing",
         expires_at=1500.0,
     )
+    values = iter(("state-new", "verifier-new", "operation-new"))
     service = service_module.ConnectorAuthService(
         repository=repository,
         outbound=_Outbound(models),
         epoch_clock=lambda: 1000.0,
-        random_urlsafe=lambda _size: pytest.fail("must not generate a second state"),
+        random_urlsafe=lambda _size: next(values),
     )
     result = await service.start(
         slot=_slot(models),
@@ -320,9 +322,10 @@ async def test_repeated_start_reuses_pending_operation_without_recovering_raw_st
         redirect_route="/mcp/oauth/callback",
         redirect_uri="https://chat.example.test/mcp/oauth/callback",
     )
-    assert result.operation_id == "existing-operation"
-    assert result.authorization_url is None
-    assert result.reused is True
+    assert result.operation_id == "operation-new"
+    assert "state=state-new" in result.authorization_url
+    assert result.reused is False
+    assert repository.events == ["cancelled:existing", "created"]
 
 
 @pytest.mark.asyncio

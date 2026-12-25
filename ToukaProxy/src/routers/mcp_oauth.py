@@ -22,6 +22,7 @@ from src.models.mcp_oauth import (
 )
 from src.protocols.manager import ProtocolManager
 from src.protocols.mcp.canonical import McpRequestContext, McpRequestOrigin
+from src.protocols.mcp.oauth.keyring import OAuthKeyFormatError, OAuthKeyUnavailableError
 from src.protocols.mcp.oauth.models import (
     OAuthCallbackRouteError,
     OAuthKeyRotationRecord,
@@ -124,9 +125,9 @@ def _raise_mapped_oauth_error(exc: Exception) -> NoReturn:
         raise ToukaException(ErrorCode.MCP_OAUTH_UPSTREAM_ERROR) from exc
     if isinstance(exc, OAuthUnsupportedModeError):
         raise ToukaException(ErrorCode.MCP_OAUTH_DISABLED) from exc
-    if isinstance(exc, OAuthKeyRotationUnavailableError):
+    if isinstance(exc, (OAuthKeyRotationUnavailableError, OAuthKeyUnavailableError)):
         raise ToukaException(ErrorCode.MCP_OAUTH_KEY_ROTATION_UNAVAILABLE) from exc
-    if isinstance(exc, OAuthKeyRotationError):
+    if isinstance(exc, (OAuthKeyRotationError, OAuthKeyFormatError)):
         raise ToukaException(ErrorCode.MCP_OAUTH_KEY_ROTATION_CONFLICT) from exc
     if isinstance(exc, (OAuthRuntimeBindingError, OAuthProfileDocumentError)):
         raise ToukaException(ErrorCode.VALIDATION_ERROR) from exc
@@ -424,7 +425,10 @@ async def put_mcp_oauth_profile(
     verify_origin(request)
     if profile_id != profile.profile_id:
         raise ToukaException(ErrorCode.VALIDATION_ERROR)
-    return await runtime.put_profile(profile)
+    try:
+        return await runtime.put_profile(profile)
+    except Exception as exc:
+        _raise_mapped_oauth_error(exc)
 
 
 @router.delete("/admin/mcp/oauth/profiles/{profile_id}", status_code=204)
@@ -435,7 +439,10 @@ async def delete_mcp_oauth_profile(
     runtime: McpOAuthRuntime = Depends(get_mcp_oauth_runtime),  # noqa: B008
 ) -> None:
     verify_origin(request)
-    await runtime.delete_profile(profile_id)
+    try:
+        await runtime.delete_profile(profile_id)
+    except Exception as exc:
+        _raise_mapped_oauth_error(exc)
 
 
 @router.get(
