@@ -68,6 +68,7 @@ _PUBLIC_GUARD_FILES = (
     "ToukaProxy/src/services/providers/__init__.py",
     "ToukaProxy/src/services/providers/registry.py",
     "ToukaProxy/src/utils/__init__.py",
+    "ToukaProxy/src/utils/atomic_file.py",
     "ToukaProxy/src/utils/mcp_secrets.py",
     "ToukaProxy/src/utils/mcp_sentinels.py",
     "ToukaProxy/src/utils/secrets.py",

@@ -719,7 +719,7 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 - `POST /v1/system/restore/run`：清除進行中 409 `MEMORY_SCRUB_IN_PROGRESS`（1413）；重置進行中 409 `AGENT_RESET_IN_PROGRESS`；只接受清單上的檔名。
 - `POST /v1/debug/reset`（DebugAgent）：還原進行中 409 `SYSTEM_RESTORE_IN_PROGRESS`。DebugAgent 重置不能勾清除（請求模型沒有那兩個欄位）。
 - 快照清單規則（`system_backup.list_snapshot_files`／`is_listed_snapshot`）：頂層、`lstat` 判為一般檔（連結、junction 等 reparse point 不算）、不是點開頭、名稱不含 `:`、副檔名不分大小寫是 `.zip`。`GET /v1/system/backups`、`/backups/stats`、`POST /v1/system/backups/{filename}/download`、`DELETE /v1/system/backups/{filename}`、還原、排程修剪、清除都照這個規則；名稱不在清單上 404 `SYSTEM_BACKUP_NOT_FOUND`。**快照目錄（`backups`）本身是連結或 junction 時清單是空的**（不跟進去；清除記失敗）。刪除經備份執行鎖（清除或備份進行中要等），稽核在工作裡寫、檔名 repr。
-- `POST /v1/system/backup/run`：回應 `{"status","message","filename"}`，拿掉 `output`（腳本輸出含絕對路徑）；`filename` 是這次新增的快照檔名（前後清單比對，不明時 `null`）；前後列目錄失敗也回 `SYSTEM_BACKUP_FAILED`。設定匯入前快照的 `pre_import_backup` 同形狀。
+- `POST /v1/system/backup/run`：回應 `{"status","message","filename"}`，拿掉 `output`（腳本輸出含絕對路徑）；`filename` 是這次新增的快照檔名（前後清單比對，不明時 `null`）；前後列目錄失敗也回 `SYSTEM_BACKUP_FAILED`。每一種備份成功都記一行稽核（`AUDIT: backup done: <檔名 repr>`，不寫路徑）。設定匯入前快照的 `pre_import_backup` 同形狀。
 - 建立靈魂（`POST /v1/souls`）與自訂模型（`POST /v1/ui/custom_models/{model_id}` 新建、`POST /v1/ui/custom_models/{model_id}/rename`）：新 ID 和既有 ID 共用向量 collection（`a-b`／`a_b`、只差大小寫）時 409 `AGENT_ID_COLLECTION_COLLISION`（1416，`detail.collides_with`）；讀不到事實庫或 registry 時 503 `AGENT_ID_CHECK_FAILED`（1417）。**改名時舊 ID 的記憶照算撞名**（只從名稱來源排除舊 ID）。檢查在工作執行緒裡跑；建立靈魂時排在撞名人類 ID 之後、`SOUL_ALREADY_EXISTS` 之前。
 - `DELETE /v1/souls/{soul_id}` 的記憶檢查（ADR-0262）：撞名時只數不屬於別人任何事實的點、不看共用 collection 在不在。
 - 前端重置卡：閘道逾時（502／504／524）、沒有 Touka 錯誤碼的錯誤回應、斷線都顯示「結果不明」（伺服器可能照樣跑完）；伺服器自己的錯誤碼照寫拒絕原因。nginx 範例只有重置端點的讀取逾時是 30 分鐘，其他 REST（含其他 admin）仍是預設 60 秒。

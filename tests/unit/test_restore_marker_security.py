@@ -202,20 +202,47 @@ def test_a_briefly_locked_marker_does_not_stop_the_restore(
     """Windows 上防毒剛好占用標記檔：隔一下再試，不要讓還原停在一半."""
     site.write_zip({"data/ui_sessions.db": b"2"})
     marker = site.marker(site.backup_root)
+    real_write = Path.write_bytes
+    calls: list[Path] = []
+
+    def write_bytes(path: Path, data: bytes) -> int:
+        if path == marker:
+            calls.append(path)
+            if len(calls) == 1:
+                raise PermissionError(13, "locked")
+        return real_write(path, data)
+
+    monkeypatch.setattr(site.mod, "PUBLISH_RETRY_DELAY_S", 0)
+    monkeypatch.setattr(Path, "write_bytes", write_bytes)
+    site.restore()
+    assert len(calls) == 4  # 換上資料庫之前（鎖住一次再試）與之後、結束時
+    assert (site.backup_root / "ui_sessions.db").read_bytes() == b"2"
+    assert marker.exists()
+
+
+@pytest.mark.parametrize("locked", ["env", "marker"])
+def test_a_briefly_locked_file_is_replaced_on_the_next_try(
+    site: Site, monkeypatch: pytest.MonkeyPatch, locked: str
+) -> None:
+    """換上 ``.env`` 或第一次放標記時剛好被占用：隔一下再換，還原照樣做完."""
+    site.write_zip({"data/ui_sessions.db": b"2"})
+    marker = site.marker(site.backup_root)
+    target = {"env": site.env, "marker": marker}[locked]
     real_replace = Path.replace
     calls: list[Path] = []
 
-    def replace(path: Path, target: Path) -> Path:
-        if Path(target) == marker:
+    def replace(path: Path, dst: Path) -> Path:
+        if Path(dst) == target:
             calls.append(path)
-            if len(calls) == 2:
+            if len(calls) == 1:
                 raise PermissionError(13, "locked")
-        return real_replace(path, target)
+        return real_replace(path, dst)
 
     monkeypatch.setattr(site.mod, "PUBLISH_RETRY_DELAY_S", 0)
     monkeypatch.setattr(Path, "replace", replace)
     site.restore()
-    assert len(calls) == 5  # 放好、換上資料庫之前（鎖住一次再試）與之後、結束時
+    assert len(calls) == 2
+    assert site.backup_root.as_posix() in site.env.read_text(encoding="utf-8")
     assert (site.backup_root / "ui_sessions.db").read_bytes() == b"2"
     assert marker.exists()
 

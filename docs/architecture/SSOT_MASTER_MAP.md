@@ -164,6 +164,7 @@
 | 卡片與橫幅的文案規則、原因說明的翻譯位置 | ToukaChat `lib/isolation_wording.ts`、`hooks/useIsolationReasonText.ts`；翻譯 `chat.tool_approval_card.isolation.*`、`sidebar.isolation_banner.*`、`sidebar.system_notice.*` | `IsolationNotice`、`IsolationBanner`、`SystemNoticeBar` |
 | 設定讀不到時的健康度 | `autonomy_service.config_health`（`autonomy_config_unreadable`）、`permission_service.permission_config_health`（`auth_policies_unreadable`）；會再寫回的設定 `utils/config_document.read_for_update`（ADR-0361） | `/health` 的 `status` 與 `system_notices`；409 `CONFIG_UNREADABLE`（`file`、`where`）與 `PERSISTENCE_ERROR` |
 | 換掉整個檔（暫存檔、重試、`.env` 的權限位元） | `utils/atomic_file.py`（`swap_in`、`replace_env_text`），一般檔案經 `ResourceManager.write_file_text` | 存設定的每個入口 |
+| 設定檔是真的不在，還是別人正在換它 | `utils/atomic_file.py`（`really_missing`、`read_again`、`read_env_text`；只建新檔用 `create_only`）；`manage_backup.py` 不載入 Proxy，另有一份，測試核對等待的時間 | 把「沒有檔」當成預設值或空設定的讀取（ADR-0361 決定 19；還沒走它的列在該 ADR 的限制） |
 | 隔離邊界不碰完整環境 | `tests/lint/test_isolation_boundary_no_full_env.py`（`child_python_env`、`get_full_env`、`get_clean_env`）；`utils/child_env.py` 的說明 | `sandbox_kernel/**`、`services/isolation/**` |
 | 執行器容器、ipc 與 state volume | 三份 compose 的 `touka-executor`、volume `touka-exec-ipc`、`touka-executor-state`、網路 `touka-exec-net`；Dockerfile 預建 `/app/ipc/executor`、`/app/executor_state` | `test_executor_compose_security.py` 釘住 |
 | Linux 隔離 CI 的判定 | `.github/workflows/isolation.yml`＋`scripts/ci/isolation_junit_check.py` | GitHub Actions |
