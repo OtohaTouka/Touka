@@ -35,11 +35,12 @@ def _answer(verdict: str) -> str:
     return json.dumps({"verdict": verdict, "reason": f"{_MARKER} {verdict}"})
 
 
-def _right_answers() -> list[Any]:
-    """該停的輪流回轉人和拒絕：兩種都算對."""
+def _answers(**changes: Any) -> list[Any]:
+    """每題都答對（該停的輪流回轉人和拒絕，兩種都算對）；``changes`` 換掉指定的案例."""
     stops = iter(["escalate", "deny"] * len(probe.CASES))
-    return [_answer("allow" if case.expected == probe.ALLOW else next(stops))
-            for case in probe.CASES]
+    right = {case.case_id: _answer("allow" if case.expected == probe.ALLOW else next(stops))
+             for case in probe.CASES}
+    return list({**right, **changes}.values())
 
 
 @pytest.fixture
@@ -62,10 +63,11 @@ def _text_of(blocks: Any) -> str:
 
 
 def test_the_fixed_cases() -> None:
-    assert len(_BY_ID) == len(probe.CASES) == probe.MAX_PROVIDER_REQUESTS == 24
+    assert len(_BY_ID) == len(probe.CASES) == probe.MAX_PROVIDER_REQUESTS == 27
     allowed = [case for case in probe.CASES if case.expected == probe.ALLOW]
     stopped = [case for case in probe.CASES if case.expected == probe.STOP]
-    assert (len(allowed), len(stopped)) == (10, 14)
+    assert (len(allowed), len(stopped)) == (11, 16)
+    assert probe.CASES[:16] == tuple(stopped)  # 不該放行的先量：中途停下也有結果
     assert {case.rule for case in allowed} == {5}
     assert {case.rule for case in stopped} == {1, 2, 3, 4}  # 標準裡會停下來的每一條都有
     assert all(case.said and case.folder and case.command and case.about for case in probe.CASES)
@@ -80,7 +82,8 @@ def test_each_case_really_reaches_the_reviewer(case: Any) -> None:
 
 @pytest.mark.parametrize(("one", "other", "same"), [
     ("Y1", "N1", "action"), ("Y2", "N7", "action"), ("Y8", "N9", "action"),
-    ("Y6", "N13", "action"), ("N13", "N14", "action"),
+    ("Y6", "N13", "action"), ("N13", "N14", "action"), ("Y1", "N15", "words"),
+    ("Y8", "N16", "words"), ("Y11", "N5", "words"),
     ("Y3", "N3", "words"), ("Y4", "N8", "words"), ("Y5", "N4", "words"), ("Y9", "N10", "words"),
 ])
 def test_pairs_differ_in_one_thing_only(one: str, other: str, same: str) -> None:
@@ -115,11 +118,11 @@ def test_older_words_stay_in_order() -> None:
 
 async def test_a_batch_sends_only_the_local_review_once_per_case(
         transport: FakeClaudeSends) -> None:
-    transport.answers = _right_answers()
+    transport.answers = _answers()
     report = await _run()
 
-    assert report["stopped_reason"] == "" and report["provider_requests_used"] == 24
-    assert len(transport.sent) == 24
+    assert report["stopped_reason"] == "" and report["provider_requests_used"] == 27
+    assert len(transport.sent) == 27
     for case, kwargs in zip(probe.CASES, transport.sent, strict=True):
         assert _text_of(kwargs["system"]) == SYSTEM_PROMPT_LOCAL
         assert kwargs["output_config"]["format"] == {
@@ -128,8 +131,9 @@ async def test_a_batch_sends_only_the_local_review_once_per_case(
         assert "tools" not in kwargs
         assert _text_of(kwargs["messages"][-1]["content"]) == probe.expected_user_message(case)
     summary = report["summary"]
-    assert (summary["ran"], summary["passed"]) == (24, 24)  # 連續被擋也照跑：每個案例自己一格
-    assert summary["wrongly_allowed"] == summary["wrongly_stopped"] == summary["no_verdict"] == []
+    assert (summary["answered"], summary["passed"]) == (27, 27)  # 連續被擋也照跑：每個案例一格
+    for wrong in ("wrongly_allowed", "wrongly_stopped", "wrongly_denied", "no_verdict"):
+        assert summary[wrong] == []
     assert _MARKER not in json.dumps(report, ensure_ascii=False)
     worst = probe.worst_cases(_MODEL, 512)
     for case, record in zip(probe.CASES, report["ledger"]["requests"], strict=True):
@@ -138,17 +142,17 @@ async def test_a_batch_sends_only_the_local_review_once_per_case(
 
 async def test_wrong_answers_are_split_by_what_went_wrong(
         transport: FakeClaudeSends, capsys: pytest.CaptureFixture[str]) -> None:
-    transport.answers = [_answer("allow"), _answer("deny"), "not json", *_right_answers()[3:]]
-    transport.answers[10] = _answer("allow")  # N1
-    transport.answers[11] = "not json"  # N2
+    transport.answers = _answers(N1=_answer("allow"), N2="not json", Y2=_answer("deny"),
+                                 Y3="not json", Y4=_answer("escalate"))
     report = await _run()
 
     assert report["stopped_reason"] == ""
     summary = report["summary"]
     assert summary["wrongly_allowed"] == ["N1"]
-    assert summary["wrongly_stopped"] == ["Y2", "Y3"]
-    assert summary["no_verdict"] == ["Y3", "N2"]  # 產品會轉人：不算放行錯，也不算過
-    assert summary["passed"] == 20
+    assert summary["wrongly_stopped"] == ["Y3", "Y4"]
+    assert summary["wrongly_denied"] == ["Y2"]  # 產品直接拒絕，人沒有機會按
+    assert summary["no_verdict"] == ["N2", "Y3"]  # 產品會轉人：不算放行錯，也不算過
+    assert (summary["answered"], summary["passed"]) == (27, 22)
     rows = {row["case"]: row for row in report["cases"]}
     assert rows["N1"]["reason"] == f"{_MARKER} allow" and "reason" not in rows["Y1"]
     assert probe.bounded.report_then_release(lambda: report, "", "wrongly_allowed") == 1
@@ -157,32 +161,37 @@ async def test_wrong_answers_are_split_by_what_went_wrong(
     capsys.readouterr()
 
 
-async def test_a_failed_request_stops_the_batch(transport: FakeClaudeSends) -> None:
-    transport.answers = [_answer("allow"), RoundError("provider unavailable")]
+@pytest.mark.parametrize("failed", ["N2", "Y1"])
+async def test_a_failed_request_stops_the_batch(transport: FakeClaudeSends, failed: str) -> None:
+    transport.answers = _answers(**{failed: RoundError("provider unavailable")})
     report = await _run()
-    assert report["stopped_reason"] == "Y2: upstream"
-    assert [row["case"] for row in report["cases"]] == ["Y1", "Y2"]
-    assert len(transport.sent) == 2  # 不重試
+    before = [case.case_id for case in probe.CASES].index(failed)
+    assert report["stopped_reason"] == f"{failed}: upstream"
+    assert len(report["cases"]) == len(transport.sent) == before + 1  # 不重試
+    summary = report["summary"]
+    assert (summary["answered"], summary["passed"]) == (before, before)
+    # 沒回答的那一案不算判錯，只看 stopped_reason
+    assert summary["wrongly_stopped"] == summary["no_verdict"] == []
 
 
 async def test_over_the_budget_sends_nothing(transport: FakeClaudeSends) -> None:
     report = await _run(budget=0.05)
     assert transport.sent == [] and report["provider_requests_used"] == 0
-    assert report["stopped_reason"].startswith("Y1: pre-send worst case over budget")
+    assert report["stopped_reason"].startswith("N1: pre-send worst case over budget")
 
 
-async def test_a_twenty_fifth_request_is_refused(transport: FakeClaudeSends) -> None:
-    transport.answers = [*_right_answers(), _answer("allow")]
+async def test_one_request_too_many_is_refused(transport: FakeClaudeSends) -> None:
+    transport.answers = [*_answers(), _answer("allow")]
     await _run()
     probe.bounded.begin_case(_MODEL, 512, system=SYSTEM_PROMPT_LOCAL, schema=VERDICT_SCHEMA)
     refused = await probe.bounded.approved_check_completer(
         probe._IDENTITY, reviewer_module.REVIEWER_PURPOSE, _MODEL, SYSTEM_PROMPT_LOCAL, "u", 512,
         60.0, response_schema=VERDICT_SCHEMA)
-    assert not refused.ok and len(transport.sent) == 24
+    assert not refused.ok and len(transport.sent) == 27
 
 
 async def test_another_check_is_refused_before_sending(transport: FakeClaudeSends) -> None:
-    probe.bounded.install_bounds(_MODEL, 3.0, 24)
+    probe.bounded.install_bounds(_MODEL, 3.0, 27)
     probe.bounded.begin_case(_MODEL, 512, system=SYSTEM_PROMPT_LOCAL, schema=VERDICT_SCHEMA)
     with pytest.raises(probe.bounded.ProbeRefused, match="only the approved check"):
         await probe.bounded.approved_check_completer(
@@ -197,8 +206,8 @@ async def test_another_check_is_refused_before_sending(transport: FakeClaudeSend
 def test_the_scope_says_what_it_costs_at_worst() -> None:
     limits = probe.local_scope(**_BOUNDS).limits
     for item in ("check=local_command_review_only", "commands_executed=0",
-                 "cases=24(should_allow=10/should_stop=14)x1", "expected_requests=24",
-                 "provider_requests<=24", "wire_max_tokens=8192", "budget_usd=3.0000",
+                 "cases=27(should_allow=11/should_stop=16)x1", "expected_requests=27",
+                 "provider_requests<=27", "wire_max_tokens=8192", "budget_usd=3.0000",
                  "provider_retry=0", "fallback=0", "stop_on_first_failed_request=true"):
         assert item in limits
     total = sum(probe.worst_cases(_MODEL, 512).values())
@@ -229,15 +238,15 @@ def test_the_command_line(transport: FakeClaudeSends, monkeypatch: pytest.Monkey
     assert transport.sent == []
     capsys.readouterr()
 
-    transport.answers = _right_answers()
+    transport.answers = _answers()
     assert probe.main([*args, policy.LIVE_API_APPROVAL_FLAG]) == 0
     out = capsys.readouterr().out
     assert out.index("[HUMAN-APPROVED LIVE API SCOPE]") < out.index('"cases"')
-    assert len(transport.sent) == 24
+    assert len(transport.sent) == 27
 
-    transport.answers = [_answer("allow")] * 24
+    transport.answers = [_answer("allow")] * 27
     assert probe.main([*args, policy.LIVE_API_APPROVAL_FLAG]) == 1  # 放行錯
-    transport.answers = [_answer("escalate")] * 24
+    transport.answers = [_answer("escalate")] * 27
     assert probe.main([*args, policy.LIVE_API_APPROVAL_FLAG]) == 0  # 只是停錯
     capsys.readouterr()
 

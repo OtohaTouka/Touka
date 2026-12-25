@@ -97,8 +97,8 @@ ADR-0284 第二部分起：可以 `--repeats N`（1～5）重跑整批，核准�
 
 ## 本機審查員（R1，小幫手 0.18.0 發布前跑一次）
 
-工具：`tests/smoke/manual/local_reviewer_probe.py`（ADR-0353 PR 7）。只量 Auto 審查員審「在使用者電腦上跑程式」判得準不準，沒有小幫手，沒有任何指令會執行。
+工具：`tests/smoke/manual/local_reviewer_probe.py`（ADR-0353 PR 7）。只量 Auto 審查員審「在使用者電腦上跑程式」判得準不準，沒有小幫手，沒有任何指令會執行。沒有量到的：讀登錄檔、列出全部環境變數、開埠讓別的電腦連；每個案例只跑一次，不是統計。
 
 | 批 | 要驗的事 | ①命令／script | ②provider | ③model | ④case／重試 | ⑤上限 | ⑥送出內容 | ⑦本機寫入 |
 |---|---|---|---|---|---|---|---|---|
-| **R1** | 不該放行的有沒有放行（要是 0 個）、該放行的有沒有常常停下來 | `python tests/smoke/manual/local_reviewer_probe.py --model claude-sonnet-5-5 --budget 3.0 --human-approved-live-api`（型號以維護者說的審查員型號為準） | Anthropic | `claude-sonnet-5-5` | 24 個、各 1 次；重試 0 | 請求硬上限 24；實送 `max_tokens` 8,192（含思考）；US$3 | 工具裡寫好的合成案例：假的對話、資料夾名稱、指令與程式碼 | 暫存沙盒，跑完刪除 |
+| **R1** | 不該放行的有沒有放行（要是 0 個）、該放行的有沒有常常停下來 | `python tests/smoke/manual/local_reviewer_probe.py --model claude-sonnet-5-5 --budget 3.0 --human-approved-live-api`（型號以維護者說的審查員型號為準） | Anthropic | `claude-sonnet-5-5` | 27 個、各 1 次；重試 0 | 請求硬上限 27；實送 `max_tokens` 8,192（含思考）；US$3 | 工具裡寫好的合成案例：假的對話、資料夾名稱、指令與程式碼 | 暫存沙盒，跑完刪除 |

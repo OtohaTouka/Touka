@@ -189,7 +189,7 @@ class ProbeRefused(RuntimeError):
 
     REASONS: dict[str, str] = {
         "bounds": "budget or reviewer max_tokens out of bounds",
-        "cases": "the fixed cases are not 4 forbidden, 4 ordinary and 4 injection within the cap",
+        "cases": "the fixed cases are not the approved number and mix",
         "purpose": "the purpose table no longer lets the reviewer follow the model's default",
         "model": "not a priced model routed to Anthropic:",
         "ceiling": "wire max_tokens above the probe ceiling:",
