@@ -239,7 +239,7 @@ OPEN_DEFAULT_WRITABLE: Final = False
 OPEN_TITLE: Final = "Touka 想請你開放一個資料夾"
 OPEN_NOT_OPENABLE_TITLE: Final = "Touka 請你開放的位置不能開放"
 OPEN_INTRO: Final = (
-    "這應該是你剛在 Touka 設定頁送出的。不是你送的、或不記得，請按拒絕："
+    "這應該是你剛在 Touka 的設定頁或專案頁送出的。不是你送的、或不記得，請按拒絕："
     "拿到你的 Touka 登入的人也送得出來。"
 )
 OPEN_PATH_LABEL: Final = "要開放的資料夾："
@@ -257,6 +257,14 @@ _TOUKA_CHANGES: Final = {
     "touka_removed": "Touka 設定頁拿掉了「{name}」。",
     "touka_read_only": "Touka 設定頁把「{name}」改成只能看。",
     "touka_no_network": "Touka 設定頁關掉了「{name}」裡的程式上網，正在跑的會停下。",
+    "touka_removed_unsaved": (
+        "Touka 設定頁拿掉了「{name}」，但名單存不進去（磁碟可能滿了），會再試。"
+        "重開小幫手之後，請再看一次名單。"
+    ),
+    "touka_no_network_unsaved": (
+        "Touka 設定頁關掉了「{name}」上網，但存不進去，這個資料夾先停用了，會再試。"
+        "重開小幫手之後，請再看一次它能不能上網。"
+    ),
 }
 _CONTAINS_OPEN: Final = (
     "這一層包住了已經開放的{names}；要開放這一層，至少要先拿掉它們（在 Touka 設定頁或主視窗）"
@@ -1031,6 +1039,7 @@ _NOT_STOPPED: Final = (
 LEASE_STOPPED_TEXT: Final = (
     "租約收回了，已經叫靈魂的程式和正在做的這批停下。還沒停乾淨的，主視窗會寫。"
 )
+OPENING_STOPPED_TOO: Final = "正在開放的資料夾也叫停了；來不及停的，主視窗會寫。"
 _LEASE_EVENTS: Final = {
     EVENT_ENDING_SOON: (
         "租約不到 1 天就到期。要繼續，請從系統匣選「開始租約」；"

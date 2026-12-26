@@ -195,7 +195,8 @@ def note_report() -> None:
     """小幫手剛回報：看手上那一件做完了沒。不等存好：小幫手 10 秒就不等了，檔案的鎖最多 30 秒."""
     wishes = get_local_workspace_wishes()
     wish = wishes.current
-    if wish is None:
+    if wish is None or wish.job is None:
+        # 還在拿掉這次沒勾的靈魂：工作會被哪一次啟動拿走還不知道
         return
     bridge = get_local_bridge()
     working = bridge.workspace_seen(wish.job)

@@ -34,10 +34,27 @@ describe('useLocalFolderRevoke（ADR-0330 2b）', () => {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ name: 'Notes', path: 'D:\\Example\\Notes', change: 'read_only' }),
+            signal: expect.any(AbortSignal),
         });
         expect(outcome).toEqual({ kind: 'result', result: DONE });
         expect(result.current.outcome).toEqual(outcome);
         expect(result.current.pending).toBe(false);
+    });
+
+    it('Touka 卡住：等得比後端久一點就放棄，說不確定，按鈕不會一直停用', async () => {
+        const stop = new AbortController();
+        const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(stop.signal);
+        mockFetch.mockImplementation((_url: string, _path: string, { signal }: { signal: AbortSignal }) =>
+            new Promise((_done, fail) => signal.addEventListener('abort', () => fail(signal.reason))));
+        const { result } = renderHook(() => useLocalFolderRevoke());
+        let asked: Promise<unknown> = Promise.resolve();
+        act(() => { asked = result.current.revoke(FOLDER, 'no_network'); });
+        expect(result.current.pending).toBe(true);
+        // 小幫手最多 30 秒，之後存靈魂的名單等檔案鎖最多再 30 秒
+        expect(timeout.mock.calls[0][0]).toBeGreaterThan(60_000);
+        await act(async () => { stop.abort(); await asked; });
+        expect(result.current).toMatchObject({ pending: false, outcome: { kind: 'failed' } });
+        timeout.mockRestore();
     });
 
     it.each([403, 409])('%s：帶回拒絕的代碼', async (status) => {

@@ -317,6 +317,33 @@ def test_closing_one_that_was_never_saved_says_that_programs_stop(service, clien
     assert service.open_outcome == ("touka_no_network", "Run")
 
 
+@pytest.mark.parametrize(
+    ("change", "did"),
+    [
+        (CHANGE_REMOVE, "拿掉了「Run」，但名單存不進去"),
+        (CHANGE_READ_ONLY, "拿掉了「Run」，但名單存不進去"),
+        (CHANGE_NO_NETWORK, "關掉了「Run」上網，但存不進去，這個資料夾先停用了"),
+    ],
+)
+def test_stopped_but_not_saved_is_said_in_the_main_window(
+    service, client, book, monkeypatch, change: str, did: str
+) -> None:
+    """按的人在 Touka 那邊；坐在電腦前的人只看得到那一列不見或不能用，要說是誰、接著怎麼辦。"""
+
+    def full(*_args: Any, **_kwargs: Any) -> None:
+        raise OSError(28, "disk full")
+
+    ran = Grant("Run", "D:\\Run", writable=True, executable=True, network=True)
+    book._put([*book.grants(), ran], [])
+    monkeypatch.setattr("touka_local.grants.durable_replace_text", full)
+    payload = _poll(service, client, _job("Run", "D:\\Run", change))
+    assert payload["code"] == "stopped_not_saved"
+    text = open_outcome_text(*service.open_outcome)
+    assert text.startswith(f"Touka 設定頁{did}")
+    assert "重開小幫手之後" in text
+    assert "沒有開放" not in text
+
+
 def test_only_folders_that_run_programs_go_offline(service, client, tmp_path):
     before = _saved(tmp_path)
     payload = _poll(service, client, _job("Open", "D:\\Open", CHANGE_NO_NETWORK))

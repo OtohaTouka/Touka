@@ -113,6 +113,44 @@ def test_the_content_is_read_from_the_handle(place) -> None:
     assert place.files.digest(BAT, 3, _beat) == hashlib.sha256(b"012").hexdigest()
 
 
+@pytest.mark.parametrize("what", ["read", "digest", "opened"])
+@pytest.mark.parametrize("last", [True, False])
+def test_swapped_between_checking_and_reading_is_not_read(place, what: str, last: bool) -> None:
+    """核對過之後、讀之前被換成連結（自己，或上一層）：不能把別處的內容當成這個檔的。"""
+    elsewhere = f"{COMFY}-elsewhere"
+    place.fs.add_file(f"{elsewhere}\\git.bat", b"outside")
+    path = f"{COMFY}\\sub\\git.bat"
+    place.fs.add_file(path, b"inside")
+    assert not place.files.lstat(path).is_reparse
+    if last:
+        place.api.tags[_inside("sub\\git.bat")] = JUNCTION
+    else:
+        place.api.make_link(f"{COMFY}\\sub", elsewhere)
+    ways = {
+        "read": lambda: place.files.read(path, 10),
+        "digest": lambda: place.files.digest(path, 7, _beat),
+        "opened": lambda: place.files.opened(path),
+    }
+    with pytest.raises(Linked):
+        ways[what]()
+
+
+def test_a_look_that_meets_a_swap_says_it_was_a_link(place) -> None:
+    """算這一次沒看完，照「有連結」說是哪一個。"""
+    cage = Cage(new_cage_name(), COMFY, 7, 1)
+    really = place.api.open_item
+
+    def swapped(path: str, how: str, inside: object = None):
+        if how == READ and path == BAT:
+            place.api.tags[_inside("git.bat")] = JUNCTION
+        return really(path, how, inside)
+
+    place.api.open_item = swapped
+    with pytest.raises(Refused) as refused:
+        look_inside(place.api, ME, cage, pathext=(".BAT",))
+    assert (refused.value.code, refused.value.detail) == ("link", "git.bat")
+
+
 def test_a_file_held_for_a_moment_is_tried_again(place) -> None:
     key = _inside("git.bat")
     place.api.locked.add(key)

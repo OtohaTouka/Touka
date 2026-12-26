@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, act } from '@testing-library/react';
+import { render, screen, fireEvent, act, within } from '@testing-library/react';
 import React from 'react';
 import i18n from '@/lib/i18n';
 import type { SoulsOutcome } from '@/hooks/settings/useLocalFolderSouls';
@@ -97,7 +97,8 @@ describe('LocalHelperFolders（ADR-0330）', () => {
         render(<Shown status={{ ...ONLINE, online: false }} />);
         expect(screen.getByText('小幫手沒有連線，看不到目前開放的資料夾。')).toBeDefined();
         expect(screen.queryByText('Notes')).toBeNull();
-        expect(screen.getByRole('status').textContent).toMatch(/還有 2 個沒有確認停下來/);
+        const said = screen.getAllByRole('status').map((one) => one.textContent).join('');
+        expect(said).toMatch(/還有 2 個沒有確認停下來/);
         await act(async () => {
             fireEvent.click(screen.getByRole('button', { name: '清掉「Old」記得的靈魂' }));
         });
@@ -344,7 +345,7 @@ describe('LocalHelperFolders（ADR-0330）', () => {
         souls.target = 'n1';
         render(<Shown status={ONLINE} />);
         expect(screen.getByText('只有產生配對碼的人看得到開放中的資料夾。')).toBeDefined();
-        expect(screen.queryByRole('status')).toBeNull();
+        expect(screen.queryAllByRole('status').map((one) => one.textContent).join('')).toBe('');
     });
 
     it('讀不到', () => {
@@ -688,6 +689,82 @@ describe('LocalHelperFolders（ADR-0330）', () => {
         expect(screen.queryByText(/確定從開放名單拿掉/)).toBeNull();
     });
 
+    describe('按了之後看得到、也念得到', () => {
+        const row = (name: string) => screen.getByText(name).closest('li') as HTMLElement;
+        const press = (name: string) => {
+            const button = screen.getByRole('button', { name });
+            button.focus();
+            fireEvent.click(button);
+            return button;
+        };
+
+        it('問題就在按的那一列，焦點也過去；取消就回到按的按鈕', () => {
+            state.folders = listed();
+            render(<Shown status={ONLINE} />);
+            const button = press('拿掉「Notes」');
+            const question = within(row('Notes')).getByText(/確定從開放名單拿掉「Notes」/);
+            expect(question).toHaveFocus();
+            fireEvent.click(screen.getByRole('button', { name: '取消' }));
+            expect(button).toHaveFocus();
+        });
+
+        it('改按另一個：問新的那一個，焦點跟著過去', () => {
+            state.folders = listed();
+            render(<Shown status={ONLINE} />);
+            press('拿掉「Drafts」');
+            press('把「Drafts」改成只能看');
+            expect(within(row('Drafts')).getByText(/確定把「Drafts」改成只能看/)).toHaveFocus();
+            press('拿掉「Notes」');
+            expect(within(row('Notes')).getByText(/確定從開放名單拿掉「Notes」/)).toHaveFocus();
+            expect(screen.getAllByRole('button', { name: '確定' })).toHaveLength(1);
+        });
+
+        it('按了確定：焦點不會不見，等的時候和結果都在那一列會念的區塊裡', async () => {
+            state.folders = listed();
+            let answer = (_outcome: RevokeOutcome) => {};
+            revoking.revoke.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+            const { rerender } = render(<Shown status={ONLINE} />);
+            press('把「Drafts」改成只能看');
+            const before = within(row('Drafts')).getAllByRole('status');
+            fireEvent.click(screen.getByRole('button', { name: '確定' }));
+            revoking.pending = true;
+            rerender(<Shown status={ONLINE} />);
+            const waiting = within(row('Drafts')).getByText('正在請小幫手改，通常 30 秒內。').closest('[role="status"]');
+            // 是同一個區塊：後來才出現的，讀螢幕的軟體不會念
+            expect(before).toContain(waiting);
+            expect(waiting).toHaveFocus();
+            revoking.pending = false;
+            revoking.outcome = failed('io_error');
+            await act(async () => { answer(failed('io_error')); });
+            rerender(<Shown status={ONLINE} />);
+            expect(waiting).toHaveTextContent('小幫手存不了名單，沒有改');
+            expect(within(row('Notes')).queryByText(/小幫手存不了名單/)).toBeNull();
+        });
+
+        it('那一列不在了：結果在清單下面會念的區塊裡', async () => {
+            state.folders = listed();
+            revoking.revoke.mockResolvedValueOnce(done({ removed: true }));
+            const { rerender } = render(<Shown status={ONLINE} />);
+            press('拿掉「Notes」');
+            await act(async () => { fireEvent.click(screen.getByRole('button', { name: '確定' })); });
+            revoking.outcome = done({ removed: true });
+            state.folders = listed({ folders: [{ id: 'd1', name: 'Drafts', path: 'E:\\Drafts', writable: true, usable: false, souls: [] }] });
+            rerender(<Shown status={ONLINE} />);
+            const said = screen.getByText('已從開放名單拿掉「Notes」。');
+            expect(said.closest('[role="status"]')).not.toBeNull();
+            expect(said.closest('li')).toBeNull();
+        });
+
+        it('斷線時收起來的問題，連回來不會自己又跳出來搶焦點', () => {
+            state.folders = listed();
+            const { rerender } = render(<Shown status={ONLINE} />);
+            press('拿掉「Notes」');
+            rerender(<Shown status={{ ...ONLINE, online: false }} />);
+            rerender(<Shown status={ONLINE} />);
+            expect(screen.queryByText(/確定從開放名單拿掉/)).toBeNull();
+        });
+    });
+
     it('確認後送出名稱、路徑與改法，成功就馬上重讀清單', async () => {
         state.folders = listed();
         revoking.revoke.mockResolvedValueOnce(done({ name: 'Drafts', writable: false }));
@@ -718,7 +795,7 @@ describe('LocalHelperFolders（ADR-0330）', () => {
         revoking.pending = true;
         render(<Shown status={ONLINE} />);
         expect((screen.getByRole('button', { name: '拿掉「Notes」' }) as HTMLButtonElement).disabled).toBe(true);
-        expect(screen.getByText('正在請小幫手改，最多等 30 秒。')).toBeDefined();
+        expect(screen.getByText('正在請小幫手改，通常 30 秒內。')).toBeDefined();
     });
 
     it('有結果時小幫手斷線：結果照樣看得到，清單與按鈕不顯示', () => {
@@ -734,7 +811,7 @@ describe('LocalHelperFolders（ADR-0330）', () => {
         state.folders = listed();
         revoking.pending = true;
         render(<Shown status={{ ...ONLINE, online: false }} />);
-        expect(screen.getByText('正在請小幫手改，最多等 30 秒。')).toBeDefined();
+        expect(screen.getByText('正在請小幫手改，通常 30 秒內。')).toBeDefined();
         expect(screen.queryByText('Notes')).toBeNull();
     });
 

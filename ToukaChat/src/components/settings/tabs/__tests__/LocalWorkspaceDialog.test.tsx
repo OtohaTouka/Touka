@@ -278,4 +278,19 @@ describe('送不出去', () => {
         fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
         expect(screen.getByRole('dialog')).toBeInTheDocument();
     });
+
+    it('正在送的時候改不了：不然上一份的拒絕原因會寫在新填的路徑底下，或剛填的跟著表單不見', () => {
+        const { again } = add();
+        type('x/A');
+        fireEvent.click(radio('可以跑程式'));
+        const cells = () => [screen.getByLabelText('資料夾路徑'), ...screen.getAllByRole('radio'), ...screen.getAllByRole('checkbox')];
+        const count = cells().length;
+        again({ work: { sending: true } });
+        expect(cells()).toHaveLength(count);
+        for (const cell of cells()) expect(cell).toBeDisabled();
+        again({ work: { sending: false } });
+        expect(screen.getByLabelText('資料夾路徑')).toBeEnabled();
+        expect(screen.getByLabelText('資料夾路徑')).toHaveValue('x/A');
+        expect(radio('可以跑程式').checked).toBe(true);
+    });
 });

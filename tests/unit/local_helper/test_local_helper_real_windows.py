@@ -1120,6 +1120,22 @@ def test_a_cancelled_quit_says_why(shown_window, monkeypatch) -> None:
     assert "先不關" in window._notice.cget("text")
 
 
+def test_quitting_stops_the_opening_even_when_it_has_to_wait(shown_window, monkeypatch) -> None:
+    """確認框說「現在結束就不會開放」：等別的事做完的那段時間，資料夾不能照樣開好。"""
+    window, _requests = shown_window
+    stopped: list[bool] = []
+    window._scan_window = SimpleNamespace(over=False, close=lambda: stopped.append(True))
+    monkeypatch.setattr(app_module.messagebox, "askokcancel", lambda *_a, **_k: True)
+    # 沒有要結束的時候不能停：開放被取消，小幫手卻還開著
+    monkeypatch.setattr(window._service, "request_close", lambda: CLOSE_BLOCKED)
+    window._quit_button.invoke()
+    assert stopped == []
+    monkeypatch.setattr(window._service, "request_close", lambda: CLOSE_WAIT)
+    window._quit_button.invoke()
+    assert stopped == [True]
+    window._scan_window = None
+
+
 def test_every_round_says_that_stop_can_still_be_pressed(main_window) -> None:
     """主視窗卡住、人按不到停止的話，程式最多再跑兩分鐘（ADR-0353 PR 4c-2）。"""
     window, _switches, _helper = main_window

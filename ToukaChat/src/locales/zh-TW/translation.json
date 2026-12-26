@@ -1510,7 +1510,7 @@
       "folders_confirm_remove": "確定從開放名單拿掉「{{name}}」？代理人就用不到它了，選過的靈魂也會清掉；要加回，按「新增工作區」；沒看到這個按鈕，就到小幫手主視窗，再重新選靈魂。",
       "folders_confirm_projects": "專案{{projects}}也不再用它；之後重新開放，要在專案裡再選一次。",
       "folders_confirm_projects_unread": "現在讀不到有沒有專案在用它；有的話也不再用它，之後重新開放，要在專案裡再選一次。",
-      "folders_revoke_waiting": "正在請小幫手改，最多等 30 秒。",
+      "folders_revoke_waiting": "正在請小幫手改，通常 30 秒內。",
       "revoke_result": {
         "removed": "已從開放名單拿掉「{{name}}」。",
         "removed_souls_kept": "已從開放名單拿掉「{{name}}」，但選過的靈魂沒清掉：再開放同一個位置，它們馬上又能用。請在下面按「清掉」。",

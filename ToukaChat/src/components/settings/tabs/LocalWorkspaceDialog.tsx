@@ -144,70 +144,73 @@ function WorkspaceForm({ work, folder, project, onClose }: LocalWorkspaceDialogP
 
     return (
         <>
-            {folder ? (
-                <p className="text-xs text-muted-foreground break-all">{folder.path}</p>
-            ) : (
-                <div className="space-y-2">
-                    <Label htmlFor={`${id}-path`}>{t(`${TAB}open_label`)}</Label>
-                    <Input
-                        id={`${id}-path`}
-                        aria-describedby={`${id}-path-help`}
-                        value={draft.path}
-                        placeholder={t(`${TAB}open_placeholder`)}
-                        onChange={(event) => change({ path: event.target.value })}
-                    />
-                    <p id={`${id}-path-help`} className={HELP}>{t(`${PREFIX}path_help`)}</p>
+            {/* 送出中不能改：回來的原因說的是送出的那一份，沒有原因就整張關掉 */}
+            <fieldset disabled={work.sending} className="min-w-0 space-y-4">
+                {folder ? (
+                    <p className="text-xs text-muted-foreground break-all">{folder.path}</p>
+                ) : (
+                    <div className="space-y-2">
+                        <Label htmlFor={`${id}-path`}>{t(`${TAB}open_label`)}</Label>
+                        <Input
+                            id={`${id}-path`}
+                            aria-describedby={`${id}-path-help`}
+                            value={draft.path}
+                            placeholder={t(`${TAB}open_placeholder`)}
+                            onChange={(event) => change({ path: event.target.value })}
+                        />
+                        <p id={`${id}-path-help`} className={HELP}>{t(`${PREFIX}path_help`)}</p>
+                    </div>
+                )}
+                {wider.length > 1 && (
+                    <fieldset className="space-y-2">
+                        <legend className="text-sm font-medium text-foreground">{t(`${PREFIX}level_label`)}</legend>
+                        {wider.map((one) => (
+                            <label key={one} className={ROW}>
+                                <input
+                                    type="radio"
+                                    name={`${id}-level`}
+                                    className="mt-1"
+                                    checked={level === one}
+                                    onChange={() => change({ level: one })}
+                                />
+                                <span>
+                                    {folder && one === now
+                                        ? t(`${PREFIX}now`, { level: t(`${TAB}folders_${one}`) })
+                                        : t(`${TAB}folders_${one}`)}
+                                    <span className={`block ${HELP}`}>{t(`projects.place.way.${one}`)}</span>
+                                </span>
+                            </label>
+                        ))}
+                    </fieldset>
+                )}
+                {/* 一直都在：選了可以跑程式，讀螢幕的軟體才會念新出現的字 */}
+                <div aria-live="polite" className="space-y-2">
+                    {starts && <p className={HELP}>{t(`${PREFIX}exec_note`)}</p>}
+                    {starts && folder && <p className="text-sm text-foreground">{t(`${PREFIX}turn_note`)}</p>}
                 </div>
-            )}
-            {wider.length > 1 && (
-                <fieldset className="space-y-2">
-                    <legend className="text-sm font-medium text-foreground">{t(`${PREFIX}level_label`)}</legend>
-                    {wider.map((one) => (
-                        <label key={one} className={ROW}>
-                            <input
-                                type="radio"
-                                name={`${id}-level`}
-                                className="mt-1"
-                                checked={level === one}
-                                onChange={() => change({ level: one })}
-                            />
-                            <span>
-                                {folder && one === now
-                                    ? t(`${PREFIX}now`, { level: t(`${TAB}folders_${one}`) })
-                                    : t(`${TAB}folders_${one}`)}
-                                <span className={`block ${HELP}`}>{t(`projects.place.way.${one}`)}</span>
-                            </span>
-                        </label>
-                    ))}
-                </fieldset>
-            )}
-            {/* 一直都在：選了可以跑程式，讀螢幕的軟體才會念新出現的字 */}
-            <div aria-live="polite" className="space-y-2">
-                {starts && <p className={HELP}>{t(`${PREFIX}exec_note`)}</p>}
-                {starts && folder && <p className="text-sm text-foreground">{t(`${PREFIX}turn_note`)}</p>}
-            </div>
-            {runs && option("network", network, online)}
-            {stops && (
-                <p id={`${id}-network-stops`} className="text-sm text-foreground">{t(`${PREFIX}network_stops`)}</p>
-            )}
-            {starts && option("python", draft.python)}
-            {folder ? (
-                <p className={HELP}>{t(`${PREFIX}souls_keep`)}</p>
-            ) : (
-                <div className="space-y-2">
-                    <p className="text-sm font-medium text-foreground">{t(`${PREFIX}souls_label`)}</p>
-                    <p id={`${id}-souls-help`} className={HELP}>{t(`${PREFIX}${project === undefined ? "souls_help" : "souls_project"}`)}</p>
-                    <LocalSoulPicker
-                        label={t(`${PREFIX}souls_label`)}
-                        describedBy={`${id}-souls-help`}
-                        folder={{ executable: runs }}
-                        looks
-                        choices={work.choices}
-                        picked={draft.souls}
-                        onChange={pick}
-                    />
-                </div>
-            )}
+                {runs && option("network", network, online)}
+                {stops && (
+                    <p id={`${id}-network-stops`} className="text-sm text-foreground">{t(`${PREFIX}network_stops`)}</p>
+                )}
+                {starts && option("python", draft.python)}
+                {folder ? (
+                    <p className={HELP}>{t(`${PREFIX}souls_keep`)}</p>
+                ) : (
+                    <div className="space-y-2">
+                        <p className="text-sm font-medium text-foreground">{t(`${PREFIX}souls_label`)}</p>
+                        <p id={`${id}-souls-help`} className={HELP}>{t(`${PREFIX}${project === undefined ? "souls_help" : "souls_project"}`)}</p>
+                        <LocalSoulPicker
+                            label={t(`${PREFIX}souls_label`)}
+                            describedBy={`${id}-souls-help`}
+                            folder={{ executable: runs }}
+                            looks
+                            choices={work.choices}
+                            picked={draft.souls}
+                            onChange={pick}
+                        />
+                    </div>
+                )}
+            </fieldset>
             {refusal && <p role="alert" className="text-sm text-destructive">{refusalText(t, refusal)}</p>}
             <p role="status" className="text-sm text-foreground">{work.blocked && t(`${PREFIX}${work.blocked}`)}</p>
             <div className="flex flex-wrap justify-end gap-2">

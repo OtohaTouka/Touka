@@ -201,6 +201,11 @@ export class FakeHelper {
     await this.told("folder-report", { exposed: false, folders, omitted: 0 });
   }
 
+  /** 設定頁請它縮小一個資料夾，做好了怎麼回。 */
+  shrunk(what: object): object {
+    return { status: "ok", data: { ...what, instance: this.instance, revision: this.revision + 1 } };
+  }
+
   /** 問 Touka 可不可以開始：核對章，而且只有第一次問是可以。 */
   async confirm({ id, decision }: HelperJob): Promise<void> {
     const nonce = newNonce();

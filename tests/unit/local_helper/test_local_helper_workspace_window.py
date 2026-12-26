@@ -8,7 +8,9 @@ from __future__ import annotations
 import sys
 import threading
 import time
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
+from unittest.mock import MagicMock
 
 import pytest
 from test_local_helper_cage import COMFY, World
@@ -24,7 +26,9 @@ if sys.platform == "win32":
     import tkinter
 
     from touka_local import run_window, scan_window, workspace_window
+    from touka_local.app import MainWindow
     from touka_local.scan_window import FolderOpener
+    from touka_local.view import LEASE_STOPPED_TEXT, OPENING_STOPPED_TOO
     from touka_local.workspace_text import TOO_LATE
     from touka_local.workspace_window import WorkspaceScanWindow, WorkspaceWindow
 
@@ -242,6 +246,37 @@ def test_a_list_that_changed_meanwhile_is_said(screen: Screen, kind: str) -> Non
 
 
 # --- 位置只在背景真的停了才放 ---
+
+
+@pytest.mark.parametrize("when", ["looking", "looked", "asking", "setting"])
+def test_stopping_everything_stops_the_opening_too(screen: Screen, when: str) -> None:
+    """系統匣的「全部停止」：乾淨的資料夾會自己接著開完，所以哪一步都要停得下來。"""
+    if when == "asking":
+        screen.world.fs.add_file(f"{COMFY}\\.env", b"x")
+    window = screen.open(_request(screen.world, EXECUTABLE))
+    if when == "looked":
+        # 檢查剛做完，視窗還沒來看結果：這時叫背景停已經太晚
+        screen.works.pop(0)()
+    elif when != "looking":
+        screen.work()
+    said: list[str] = []
+    lease = MagicMock()
+    lease.write_problem.return_value = None
+    main = SimpleNamespace(
+        _service=MagicMock(), _lease=lease, _scan_window=window, _say=said.append
+    )
+    main._notify = said.append
+    main._stop_opening = lambda: MainWindow._stop_opening(main)
+    MainWindow._stop_all(main)
+    window._poll()
+    while screen.works:
+        screen.work()
+    assert (screen.over, screen.opened, screen.world.book.grants()) == ([False], [], [])
+    assert said == [LEASE_STOPPED_TEXT + OPENING_STOPPED_TOO] * 2
+    # 已經結束的不再說，結果也還留著
+    said.clear()
+    MainWindow._stop_all(main)
+    assert said == [LEASE_STOPPED_TEXT] * 2
 
 
 def test_closing_the_window_does_not_let_go_of_the_place(screen: Screen) -> None:

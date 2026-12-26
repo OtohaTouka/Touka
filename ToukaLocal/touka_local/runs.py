@@ -449,12 +449,22 @@ class Runs:
                 raise Refused(_REFUSALS.get(why, "run_late"))
             if self._clock() >= deadline:
                 raise Refused("run_settling")
-            if self._settle():
+            # 在等的那一個還沒停下來時，找一輪不會說要再找，也要隔一下
+            if self._settle() or self._settling(run.approved.cage):
                 time.sleep(_SETTLE_STEP_SECONDS)
 
     def _settling(self, cage: str) -> bool:
-        """上一個停了還沒收乾淨，而且沒有別的在裡面跑（有的話分不出記號是誰的）。"""
-        return cage in self._records.unsettled and cage not in self._busy()
+        """上一個還沒收乾淨，而且沒有別的照常在裡面跑（有的話分不出記號是誰的）。
+
+        該停的還沒停下來也算：它可能還握著換號碼之前的能力，例如上網（ADR-0382）。
+        """
+        with self._lock:
+            going = {
+                run.approved.cage
+                for run in self._active()
+                if not (run.waiting or run.why or self._why_stop(run))
+            }
+        return cage in self._records.unsettled and cage not in going
 
     def _busy(self) -> set[str]:
         with self._lock:

@@ -621,6 +621,26 @@ def test_touka_is_told_right_away_what_became_of_it(desk: Desk) -> None:
     assert _told(desk) == "nothing"
 
 
+def test_the_progress_is_read_before_the_list(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """讀完名單才剛好做完：這一次要說還在做。
+
+    反過來的話，Touka 會拿舊名單下「沒有做」的結論，而且只定一次（ADR-0383 決定 13）。
+    """
+    desk.ask(PROGRAMS)
+    desk.approve()
+    snapshot = desk.world.book.snapshot
+
+    def done_right_after() -> Any:
+        found = snapshot()
+        if desk.service._opening_for is not None:
+            desk.service.opening_over(opened=True)
+        return found
+
+    monkeypatch.setattr(desk.world.book, "snapshot", done_right_after)
+    assert _told(desk) == {"job": "w1", "working": True}
+    assert _told(desk) == {"job": "w1", "working": False}
+
+
 def test_what_the_old_pairing_sent_does_not_open_a_window(
     desk: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:

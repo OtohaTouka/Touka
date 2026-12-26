@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
-import { Button } from "@/components/ui/button";
 import { useLocalFolderRevoke, type RevokeOutcome } from "@/hooks/settings/useLocalFolderRevoke";
 import { useLocalFolderSouls } from "@/hooks/settings/useLocalFolderSouls";
 import type { LocalHelperFolders as Folders } from "@/hooks/settings/useLocalHelperFolders";
 import type { LocalWorkspaces } from "@/hooks/settings/useLocalWorkspace";
 import type { ErrorCode } from "@/lib/error_codes";
-import type { LocalFolderPage, LocalFolderView, LocalHelperStatus, LocalRevokeRequest } from "@/lib/types";
+import type { LocalFolderPage, LocalFolderView, LocalHelperStatus } from "@/lib/types";
+import { LocalFolderChange, type FolderAsking } from "./LocalFolderChange";
 import { LocalFolderSouls, LocalSoulsNotice } from "./LocalFolderSouls";
 import { LocalHelperFolderRow } from "./LocalHelperFolderRow";
 import { LocalRememberedFolders } from "./LocalRememberedFolders";
@@ -56,13 +56,8 @@ function notice(folders: Folders): string | null {
     return null;
 }
 
-interface Asking {
-    folder: LocalFolderView;
-    change: LocalRevokeRequest["change"];
-}
-
 /** 上次請小幫手改的結果。``sent`` 是按了確定的那一次：停了但沒存成時，拿掉的要說靈魂還記著。 */
-function revokeMessages(outcome: RevokeOutcome, sent: Asking | null, t: TFunction): Message[] {
+function revokeMessages(outcome: RevokeOutcome, sent: FolderAsking | null, t: TFunction): Message[] {
     if (outcome.kind === "denied") {
         return [{ key: (outcome.code && REVOKE_DENIED_MESSAGES[outcome.code]) || "denied" }];
     }
@@ -97,10 +92,10 @@ interface LocalHelperFoldersProps {
  */
 export function LocalHelperFolders({ status, folders, work, onChanged }: LocalHelperFoldersProps) {
     const { t } = useTranslation();
-    const [asking, setAsking] = useState<Asking | null>(null);
+    const [asking, setAsking] = useState<FolderAsking | null>(null);
     // 按了確定的那一次，和收到結果時的清單（還在等是 null）；next 是之後的第一份，可能是改之前就在路上的
     // before：按確定的時候，從這一頁送的工作區設定是哪一件
-    const [sent, setSent] = useState<(Asking & { seen: Folders | null; next?: Folders; before?: string }) | null>(null);
+    const [sent, setSent] = useState<(FolderAsking & { seen: Folders | null; next?: Folders; before?: string }) | null>(null);
     const [undone, setUndone] = useState<RevokeOutcome | null>(null);
     const { pending, outcome, revoke } = useLocalFolderRevoke();
     const souls = useLocalFolderSouls();
@@ -140,21 +135,8 @@ export function LocalHelperFolders({ status, folders, work, onChanged }: LocalHe
     const moot =
         (ask?.change === "no_network" && !ask.folder.network) ||
         (ask?.change === "read_only" && (ask.folder.executable || !ask.folder.writable));
-    if (moot) setAsking(null);
-
-    const question = ({ folder, change }: Asking) => {
-        if (change === "read_only") return "folders_confirm_read_only";
-        if (change === "no_network") return "folders_confirm_no_network";
-        return folder.executable ? "folders_confirm_remove_program" : "folders_confirm_remove";
-    };
-
-    /** 拿掉資料夾時，用它的專案會怎樣（照最新的名單）；讀不到不能當成沒有。 */
-    const projectsWarning = ({ folder, change }: Asking) => {
-        if (change !== "remove") return null;
-        const names = (folder.projects ?? []).map((one) => one.name);
-        if (names.length) return t(`${PREFIX}folders_confirm_projects`, { projects: quoted(t, names) });
-        return read?.projects_unread ? t(`${PREFIX}folders_confirm_projects_unread`) : null;
-    };
+    // 讀不到清單時也收起來；留著的話，連回來會自己跳出來搶焦點
+    if (asking && (moot || !list)) setAsking(null);
 
     const looks = list?.sets_workspaces === true;
     /** 剛拿掉的靈魂，從專案還用得到這個資料夾（共有的、不在了的、能力沒勾的，專案的也用不到）。 */
@@ -168,7 +150,7 @@ export function LocalHelperFolders({ status, folders, work, onChanged }: LocalHe
         return t(`${PREFIX}souls.still_by_project`, { souls: quoted(t, names), projects });
     };
 
-    const confirm = async (ask: Asking) => {
+    const confirm = async (ask: FolderAsking) => {
         setAsking(null);
         const asked = { ...ask, before: work.own?.ticket };
         setSent({ ...asked, seen: null });
@@ -184,6 +166,22 @@ export function LocalHelperFolders({ status, folders, work, onChanged }: LocalHe
         onChanged();
     };
     const soulsNotice = <LocalSoulsNotice outcome={souls.outcome} />;
+
+    /** 問題和結果畫在哪裡：按的那一列；那一列不在了是清單下面（null）。 */
+    const placeOf = (one: FolderAsking | null) => shown.find(({ id }) => id === one?.folder.id)?.id ?? null;
+    const changeAt = (id: string | null) => (
+        <LocalFolderChange
+            ask={list && !moot && placeOf(ask) === id ? ask : null}
+            projectsUnread={!!read?.projects_unread}
+            onConfirm={(one) => void confirm(one)}
+            onCancel={() => setAsking(null)}
+        >
+            {placeOf(sent) === id && pending && <p>{t(`${PREFIX}folders_revoke_waiting`)}</p>}
+            {placeOf(sent) === id && !pending && results.map(({ key, values }) => (
+                <p key={key}>{t(`${RESULT_PREFIX}${key}`, values)}</p>
+            ))}
+        </LocalFolderChange>
+    );
 
     return (
         <div className="space-y-2">
@@ -203,6 +201,7 @@ export function LocalHelperFolders({ status, folders, work, onChanged }: LocalHe
                             disabled={pending}
                             onWiden={work.available && canWiden(folder) ? () => setWidening(folder) : undefined}
                             onAsk={(change) => setAsking({ folder, change })}
+                            below={changeAt(folder.id)}
                         >
                             <LocalFolderSouls
                                 folder={folder}
@@ -235,29 +234,7 @@ export function LocalHelperFolders({ status, folders, work, onChanged }: LocalHe
                 onForget={(folder) => void changeSouls(folder.id, folder.souls, false)}
             />
             {folders.kind !== "denied" && !shown.some((folder) => folder.id === souls.target) && soulsNotice}
-            {list && ask && !moot && (
-                <div className="space-y-2">
-                    <p className="text-sm text-foreground">
-                        {t(`${PREFIX}${question(ask)}`, { name: ask.folder.name })}
-                    </p>
-                    {ask.change === "remove" && ask.folder.executable && ask.folder.network === false && (
-                        <p className="text-sm text-foreground">{t(`${PREFIX}folders_confirm_reopens_online`)}</p>
-                    )}
-                    {projectsWarning(ask) && <p className="text-sm text-foreground">{projectsWarning(ask)}</p>}
-                    <div className="flex gap-2">
-                        <Button size="sm" disabled={pending} onClick={() => void confirm(ask)}>
-                            {t(`${PREFIX}confirm`)}
-                        </Button>
-                        <Button variant="outline" size="sm" onClick={() => setAsking(null)}>
-                            {t(`${PREFIX}cancel`)}
-                        </Button>
-                    </div>
-                </div>
-            )}
-            {pending && <p className="text-sm text-foreground">{t(`${PREFIX}folders_revoke_waiting`)}</p>}
-            {!pending && results.map(({ key, values }) => (
-                <p key={key} className="text-sm text-foreground">{t(`${RESULT_PREFIX}${key}`, values)}</p>
-            ))}
+            {changeAt(null)}
         </div>
     );
 }

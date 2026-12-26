@@ -124,7 +124,8 @@ def about_workspace(
         text = _LEASE_UNKNOWN if unknown else f"{lease_status_text(lease)}{_NO_LEASE}"
         if lease is not None:
             text = f"{lease_status_text(lease)}。{_ASKS_LESS if following else _ASKS_ALL}"
-        found.append(Piece(PLAIN, "", f"\n\n{text}"))
+        # 只寫一次：視窗開著時去開了租約，這裡不會跟著變
+        found.append(Piece(PLAIN, "", f"\n\n視窗打開時，{text}"))
     return found
 
 

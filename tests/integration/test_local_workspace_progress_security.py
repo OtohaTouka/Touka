@@ -542,6 +542,34 @@ async def test_a_restarted_helper_that_is_doing_it(desk: Desk) -> None:
     assert desk.state() == "checking"
 
 
+async def test_a_report_before_it_was_sent_does_not_say_who_took_it(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """還在拿掉這次沒勾的靈魂時，舊的那一次回報過；工作是重開之後拿走的，它的視窗正開著."""
+    monkeypatch.setattr(local_workspaces, "_souls_now", lambda *_args: [NONO])
+    entered, go_on = asyncio.Event(), asyncio.Event()
+
+    async def slow(*_args: Any) -> list[str]:
+        entered.set()
+        await go_on.wait()
+        return []
+
+    monkeypatch.setattr(local_workspaces, "take_away", slow)
+    sending = asyncio.create_task(desk.send())
+    await entered.wait()
+    await desk.report(entry(OTHER))
+    desk.instance = SECOND_START
+    go_on.set()
+    assert (await sending).state == "asking"
+    async with asyncio.timeout(5):
+        while not desk.jobs:
+            await asyncio.sleep(0)
+            await desk.poll()
+    await desk.report(entry(OTHER))
+    assert desk.state() == "asking"
+    assert (await desk.send(path="別處")).code == "workspace_busy"
+
+
 # ---- 結論只定一次 ----
 
 
@@ -1053,6 +1081,39 @@ async def test_choosing_again_ends_the_notice(desk: Desk, monkeypatch: pytest.Mo
     await choose(PLACE)
     assert desk.state() is None
     assert desk.picked() == [NONO]
+
+
+@pytest.mark.parametrize("why", ["on hold", "never told"])
+async def test_choosing_again_when_unsure_counts_instead(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, why: str
+) -> None:
+    """畫面說不確定、請人在那一列選靈魂：照這次選的，之後做好了也不把原本勾的加回來."""
+    monkeypatch.setattr(router_module, "require_trusted_origin", lambda _request: None)
+    await desk.sent()
+    await desk.answer()
+    desk.folders, desk.revision = [entry(usable=why != "on hold")], desk.revision + 1
+    for _ in range(5):
+        await desk.pass_time(20)
+        await desk.network(working=False if why == "on hold" else None)
+        await desk.names()
+    assert desk.state() == "unsure"
+    body = LocalFolderSoulsRequest(id=KEY, souls=[NONO])
+    await router_module.add_folder_souls(body, None, ME)  # type: ignore[arg-type]
+    # 視窗可能還開著：不能連「先不收新的」也忘掉
+    assert desk.state() == "unsure"
+    await desk.report(entry(), working=False)
+    await desk.quiet()
+    assert (desk.state(), desk.picked()) == ("done", [NONO])
+
+
+async def test_choosing_more_while_it_is_checking(desk: Desk) -> None:
+    """還在檢查時另外選了別的：畫面沒有請人重選，原本勾的照樣存."""
+    await desk.sent()
+    await desk.answer()
+    local_workspaces.get_local_workspace_wishes().chosen_again(KEY)
+    await desk.report(entry(), working=False)
+    await desk.quiet()
+    assert (desk.state(), desk.picked()) == ("done", [MIMI])
 
 
 async def test_choosing_more_after_it_was_saved(desk: Desk) -> None:

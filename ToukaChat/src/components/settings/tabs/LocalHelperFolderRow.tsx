@@ -19,6 +19,8 @@ interface LocalHelperFolderRowProps {
     onAsk: (change: LocalRevokeRequest["change"]) => void;
     /** 小幫手收、也還能放寬的才有（ADR-0383）。 */
     onWiden?: () => void;
+    /** 按了按鈕之後要問的，和結果。 */
+    below: ReactNode;
     /** 給哪些靈魂用（ADR-0376）。 */
     children: ReactNode;
 }
@@ -28,7 +30,7 @@ interface LocalHelperFolderRowProps {
  * （ADR-0330 2b，按了就縮小）。可以跑程式的不能改成只能讀，但可以「關掉上網」（ADR-0382）；
  * 小幫手沒說能不能上網（`null`，多半是舊版）就寫看不到，也沒有那個按鈕。
  */
-export function LocalHelperFolderRow({ folder, canChange, disabled, onAsk, onWiden, children }: LocalHelperFolderRowProps) {
+export function LocalHelperFolderRow({ folder, canChange, disabled, onAsk, onWiden, below, children }: LocalHelperFolderRowProps) {
     const { t } = useTranslation();
     const permission = folder.executable ? "folders_executable" : folder.writable ? "folders_writable" : "folders_read_only";
     const wider = isStopped(folder) ? "reopen" : "widen";
@@ -90,6 +92,7 @@ export function LocalHelperFolderRow({ folder, canChange, disabled, onAsk, onWid
                     </Button>
                 </div>
             )}
+            {below}
         </li>
     );
 }

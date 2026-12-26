@@ -160,6 +160,9 @@ def test_what_a_lease_means_for_it() -> None:
     assert "不會再問你" in _about(ASKED, leased=True)
     assert "每個指令都會跳視窗" in _about(ASKED, leased=True, following=False)
     assert "租約" not in _about(replace(ASKED, kind=ADD, executable=False, network=False))
+    # 只在打開時寫一次：照它說的去開了租約，這裡不會跟著變
+    for leased in (True, False):
+        assert "視窗打開時，租約：" in _about(ASKED, leased=leased)
 
 
 def test_a_lease_that_cannot_be_read_is_not_no_lease() -> None:
@@ -213,6 +216,8 @@ def test_titles_and_who_sent_it() -> None:
     assert "原本的開放不變" in _text(workspace_reason(stays))
     assert "原本的開放" not in _text(workspace_reason(replace(stays, seen=ASKED.seen)))
     assert "請按拒絕" in workspace_intro(ASKED, "")
+    # 專案頁也送得出來：只寫設定頁的話，會以為不是自己送的
+    assert "設定頁或專案頁" in workspace_intro(ASKED, "")
     assert "owner" in workspace_intro(ASKED, "owner")
     # 只有「知道了」可以按
     refused = replace(ASKED, state=STATE_NOT_OPENABLE)
