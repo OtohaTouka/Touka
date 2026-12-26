@@ -507,8 +507,11 @@ def test_one_that_is_already_saved_does_not_depend_on_the_others(
         world.book.change_cage("no such cage")
         assert _close(world)[2] == CHANGE_NO_NETWORK
         assert _usable(world)
+        # 重開後也知道名單檔裡早就寫著關
         world.restart()
-    assert not _online(world)
+        world.book.change_cage("no such cage")
+        assert _close(world)[2] == CHANGE_NO_NETWORK
+        assert (_online(world), _usable(world)) == (False, True)
 
 
 def test_only_a_folder_that_runs_programs_can_be_closed(world: World) -> None:
