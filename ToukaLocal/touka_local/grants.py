@@ -668,6 +668,8 @@ class GrantBook:
         if not self._stays_closed(grant.path):
             if self._exec_records is not None:
                 self._exec_records.drop_baseline(grant.path)
+            # 刪基準之前可能已經回報「能用」：修改次數再變一次，下一次輪詢就會補送
+            self._put(self._grants, self._cages)
             raise Refused("stopped_not_saved")
 
     def shrink(self, name: str, path: str, change: str) -> tuple[Grant, int, str]:
@@ -686,18 +688,23 @@ class GrantBook:
 
         closing = change == CHANGE_NO_NETWORK
 
-        def stops(grant: Grant) -> bool:
-            """要停裡面的程式：本來就關著、也存好了的不用；還沒存好的照第一次關掉那樣再做一遍。"""
-            return not closing or grant.network or not self._stays_closed(grant.path)
+        stopped: list[Grant] = []
 
-        with self._withdrawing(lambda: [g for g in mine() if stops(g)]):
+        def stopping() -> list[Grant]:
+            """要停的：本來就關著、也存好了的不用；還沒存好的照第一次關掉那樣再做一遍。"""
+            stopped[:] = [
+                g for g in mine() if not closing or g.network or not self._stays_closed(g.path)
+            ]
+            return stopped
+
+        with self._withdrawing(stopping):
             found = next(iter(mine()), None)
             if found is None:
                 raise Refused("not_found")
             if closing:
                 if not found.executable:
                     raise Refused("run_not_executable")
-                if stops(found):
+                if found in stopped:
                     self._close_network(found)
                 return found, self.revision, change
             if change == CHANGE_REMOVE or found.executable:

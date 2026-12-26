@@ -490,13 +490,50 @@ def test_pressing_again_on_one_that_is_closed_only_in_memory(
         _hide_marks(patch)
         world.restart()
         assert (_online(world), _usable(world)) == (False, True)
-        number, revision = _number(world), world.book.revision
+        number = _number(world)
         assert _refused(lambda: _close(world)) == "stopped_not_saved"
-        # 說了「會停下」：正在跑的真的停，Touka 也馬上知道不能用了
+        # 說了「會停下」：正在跑的真的停
         assert _number(world) != number
-        assert world.book.revision > revision
     world.restart()
     assert not _usable(world)
+
+
+def test_the_report_after_it_was_disabled_says_so(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """停用之後修改次數還要再變：停用之前就送出「能用」的，下一次輪詢會補送。"""
+    world.open()
+    seen: list[int] = []
+    drop = world.records.drop_baseline
+
+    def dropping(path: str) -> None:
+        seen.append(world.book.revision)
+        drop(path)
+
+    with monkeypatch.context() as patch:
+        _break(patch, the_list=True, the_mark=True)
+        patch.setattr(world.records, "drop_baseline", dropping)
+        assert _refused(lambda: _close(world)) == "stopped_not_saved"
+    assert len(seen) == 1
+    assert world.book.revision > seen[0]
+
+
+def test_whether_to_stop_is_decided_once(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """靠記號算關好的再關一次：決定不停之後，不會又改口說「會停下」、停用資料夾。"""
+    world.open()
+    with monkeypatch.context() as patch:
+        _break(patch, the_list=True, the_mark=False)
+        _close(world)
+        number, asked = _number(world), [0]
+        looked = type(world.book)._stays_closed
+
+        def flaky(book: Any, path: str) -> bool:
+            asked[0] += 1
+            return asked[0] <= 2 and looked(book, path)
+
+        patch.setattr(type(world.book), "_stays_closed", flaky)
+        assert _close(world)[2] == CHANGE_NO_NETWORK
+        assert (_number(world), _usable(world)) == (number, True)
 
 
 def test_one_that_is_already_saved_does_not_depend_on_the_others(

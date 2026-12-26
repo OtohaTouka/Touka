@@ -1073,10 +1073,11 @@ class HelperService:
         """
         name, path, change = verify_revoke(job, self._decision_key())
         self._use_nonce(job)
+        before = self._grants.revision
         grant, revision, done = self._grants.shrink(name, path, change)
         logger.info("Touka settings changed the open folder %s: %s", grant.name, done)
-        # 本來就不能上網的再關一次：什麼都沒做，不用說
-        if done != CHANGE_NO_NETWORK or grant.network:
+        # 本來就不能上網、也存好了的再關一次：什麼都沒做，不用說
+        if done != CHANGE_NO_NETWORK or revision != before:
             self.open_outcome = (_TOUKA_DID[done], grant.name)
         return revoke_data(grant, done=done, instance=self._instance, revision=revision)
 

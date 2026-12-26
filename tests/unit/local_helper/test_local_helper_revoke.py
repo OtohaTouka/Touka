@@ -308,6 +308,15 @@ def test_closing_it_again_does_not_say_that_programs_stop(service, client, book)
     assert service.open_outcome == said
 
 
+def test_closing_one_that_was_never_saved_says_that_programs_stop(service, client, book):
+    """只在記憶體裡關著、還沒存好的：會照第一次那樣停掉程式，主視窗也要說。"""
+    ran = Grant("Run", "D:\\Run", writable=True, executable=True, network=False)
+    book._put([*book.grants(), ran], [])
+    payload = _poll(service, client, _job("Run", "D:\\Run", CHANGE_NO_NETWORK))
+    assert (payload["status"], payload["data"]["network"]) == ("ok", False)
+    assert service.open_outcome == ("touka_no_network", "Run")
+
+
 def test_only_folders_that_run_programs_go_offline(service, client, tmp_path):
     before = _saved(tmp_path)
     payload = _poll(service, client, _job("Open", "D:\\Open", CHANGE_NO_NETWORK))
