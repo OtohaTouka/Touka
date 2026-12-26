@@ -22,11 +22,14 @@ import ast
 import json
 import re
 import shlex
+import subprocess
+import sys
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 import yaml
+from src.services import recall_index
 from src.services.isolation.executor_server import EXECUTOR_CODE_FILES
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -641,6 +644,19 @@ def test_each_upgrade_check_removes_its_container() -> None:
     ]
     assert len(steps) == 2
     assert [_commands(step)[-1][-1] for step in steps] == ["down", "down"]  # 不帶 -v
+
+
+def test_the_image_can_build_the_index_that_recall_uses() -> None:
+    """自動想起要 SQLite 有 FTS5、3.43 以上：少了只會默默想不起，要在真的映像裡試（ADR-0382）."""
+    step = _named_step(_job("container"), "Settings left by 0.1.6")[1]
+    *_, health, check, down = _commands(step)
+    assert "/health" in health[-1] and down[-1] == "down"
+    assert check[-5:-1] == ["-T", "touka-proxy", "python", "-c"]
+    code = check[-1]
+    tables = [one for one in recall_index._SCHEMA if one.startswith("CREATE VIRTUAL TABLE")]
+    assert len(tables) == 2 and all(one in code for one in tables)  # 建的就是產品那兩張
+    assert "cache_size=-64" in code  # 寫超過 64 KB 就要落到暫存檔：順便試暫存資料夾寫不寫得進去
+    subprocess.run([sys.executable, "-I", "-c", code], check=True, timeout=60)  # noqa: S603
 
 
 def test_the_upgrade_guide_names_each_tool_the_subagent_role_got_since_the_last_release() -> None:
