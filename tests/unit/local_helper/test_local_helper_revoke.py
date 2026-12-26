@@ -301,7 +301,7 @@ def test_going_offline_answers_with_what_was_done(service, client, book, gate, t
 def test_closing_it_again_does_not_say_that_programs_stop(service, client, book):
     """別的分頁還沒更新、又按了一次：什麼都沒停。"""
     ran = Grant("Run", "D:\\Run", writable=True, executable=True, network=False)
-    book._put([*book.grants(), ran], [])
+    book._commit([*book.grants(), ran], [])
     said = service.open_outcome
     payload = _poll(service, client, _job("Run", "D:\\Run", CHANGE_NO_NETWORK))
     assert (payload["status"], payload["data"]["network"]) == ("ok", False)
