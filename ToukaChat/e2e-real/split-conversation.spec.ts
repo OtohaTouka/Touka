@@ -1,11 +1,12 @@
 import { crc32, deflateSync } from "node:zlib";
 import { randomBytes } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import { newSoulAccount, PASSWORD, seedChats } from "./lib/activity";
-import { adminLogin, disableHooks, savedMessages, type SavedMessage } from "./lib/api";
+import { newSoulAccount, PASSWORD, row, seedChats, setTabVisibility, SNAPSHOT_URL } from "./lib/activity";
+import { adminLogin, disableHooks, savedMessages, setChatHome, setSlidingWindow, type SavedMessage } from "./lib/api";
 import { FAKE_TEXT_REPLY } from "./lib/constants";
 import { archivedMessages, archivedUnder } from "./lib/control";
-import { clickChatInList, composer, expectNoSaveNotice, loginInBrowser, reloadAndSettle, shot } from "./lib/ui";
+import { answered, asked, distanceToBottom, longHistory, topSpot, trackSpot, visibleSpots, walkUp, wheelUntil } from "./lib/history";
+import { clickChatInList, composer, expectNoSaveNotice, loginInBrowser, reloadAndSettle, sendMessage, shot } from "./lib/ui";
 
 // ADR-0264：對話大到存不進去時說得出是太大，字和照片都留著；按「切分」由後端把較早的搬進舊對話庫，再送就成功。
 // 前端和後端不同埠：413 沒帶 CORS 標頭的話，瀏覽器只會說連線異常，單元測試看不到。
@@ -153,6 +154,81 @@ test("拿掉照片改送文字：送得出去，太大的提示跟著收掉", as
   await expect(page.locator("[data-sonner-toast]").filter({ hasText: TOO_LARGE })).toHaveCount(0);
   await expectNoSaveNotice(page);
   await shot(page, info, "1-sent");
+});
+
+test("家對話剪過又切分：提示說往上滑還看得到，正在看的不動，一路往上一則不少、不重複", async ({ page }, info) => {
+  const [name, rounds] = ["Big", 40];
+  const admin = await adminLogin();
+  await disableHooks(admin);
+  const { email, token } = await newSoulAccount(admin, "split-home", ["SplitHome"]);
+  const image = () => `data:image/png;base64,${photo(740_000).toString("base64")}`;
+  const messages = longHistory(name, rounds, { withImage: [28, 29, 31, 33, 35, 37, 39, 40], image }); // 約 8 MB
+  await seedChats(token, [{ id: "split-home", title: "很大的家", agentId: "SplitHome", messages }]);
+  await setChatHome(token, "split-home", "SplitHome");
+  const inChat = async () => (await savedMessages(token, "split-home")).map(({ id }) => id);
+  const openHome = () => row(page, /^SplitHome，家對話：/).getByText("SplitHome").click();
+  await loginInBrowser(page, email, PASSWORD);
+  await openHome();
+  await expect(page.getByText(answered(name, rounds))).toBeVisible();
+
+  // 先剪一次、留 14 輪；往上滑，拿到剪掉的那段
+  await setSlidingWindow(admin, { enabled: true, trigger_pct: 1, target_floor_pct: 0, summary_budget_pct: 0, min_keep_pairs: 14 });
+  await sendMessage(page, `〔剪一次〕 ${"字".repeat(1_500)}`);
+  await expect.poll(async () => (await inChat())[0]).toBe(`${name}-q28`);
+  await setSlidingWindow(admin, { enabled: false });
+  await composer(page).waitFor();
+  const reread = page.waitForResponse(SNAPSHOT_URL);
+  await setTabVisibility(page, "hidden");
+  await setTabVisibility(page, "visible");
+  await reread;
+  const sees = (mark: string) => async () => (await visibleSpots(page)).some((spot) => spot.mark === mark);
+  await wheelUntil(page, sees(asked(name, 20)));
+
+  await page.locator('input[type="file"]').setInputFiles({ name: "one-more.png", mimeType: "image/png", buffer: photo(2_600_000) });
+  await expect(page.getByAltText("preview")).toBeVisible();
+  await composer(page).fill(TYPED);
+  await composer(page).press("Enter");
+  await expect(page.getByText(TOO_LARGE)).toBeVisible();
+  const before = await inChat();
+  // 停在還在對話裡、等一下會被切走的那張照片
+  await wheelUntil(page, async () => (await topSpot(page)).mark === asked(name, 29));
+  const watching = await topSpot(page);
+  const still = trackSpot(page, watching.mark, 3_000);
+  await page.locator("[data-sonner-toast]").getByRole("button", { name: "切分", exact: true }).click();
+  await expect(page.getByText(/切分好了：較早的 \d+ 輪搬進舊對話庫.*你往上滑還看得到/)).toBeVisible();
+  const kept = await inChat();
+  expect(kept.length).toBeLessThan(before.length);
+  expect(before.slice(-kept.length)).toEqual(kept);
+  expect(kept).not.toContain(`${name}-q29`);
+  await shot(page, info, "1-split");
+  const drift = (await still).map((at) => (at === null ? Infinity : Math.abs(at - watching.y)));
+  expect(Math.max(...drift)).toBeLessThanOrEqual(40);
+
+  // 送得出去，回到最底再一路往上：每一則剛好一次、先後對；剛搬走的照片還看得到
+  await composer(page).press("Enter");
+  await expect.poll(async () => (await inChat()).length).toBe(kept.length + 2);
+  await expect(composer(page)).toHaveValue("");
+  await page.waitForLoadState("networkidle");
+  await expectNoSaveNotice(page);
+  expect((await inChat()).slice(0, kept.length)).toEqual(kept);
+  const line = Array.from({ length: rounds }, (_, i) => [asked(name, i + 1), answered(name, i + 1)]).flat();
+  const expectWholeLine = async () => {
+    await expect.poll(() => distanceToBottom(page)).toBeLessThanOrEqual(1);
+    const seen = await walkUp(page);
+    expect(seen.map(({ mark }) => mark)).toEqual([...line, "〔剪一次〕", "", "", ""]);
+    expect(seen.map(({ index }) => index)).toEqual(seen.map((_, i) => seen[0].index + i));
+  };
+  await expectWholeLine();
+  await shot(page, info, "2-top");
+
+  await reloadAndSettle(page);
+  await openHome();
+  await expect(page.getByText(TYPED, { exact: true })).toBeVisible();
+  await expectWholeLine();
+  const picture = page.locator("[data-item-index]").filter({ hasText: asked(name, 29) }).getByAltText("Uploaded");
+  await wheelUntil(page, sees(asked(name, 29)), 250);
+  await expect.poll(() => picture.evaluate((one) => (one as HTMLImageElement).naturalWidth)).toBe(512);
+  await shot(page, info, "3-reloaded");
 });
 
 test.describe("手機寬度", () => {

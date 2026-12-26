@@ -204,6 +204,16 @@ describe('整段對話太大沒送出（413，ADR-0264）：字不能不見', ()
     expect(chat.current.inputValue).toBe('打的字，還有');
   });
 
+  it('打的字送出後改打別的：接在後面，兩句都在', async () => {
+    const chat = openChat();
+    act(() => { chat.current.setInputValue('打的字'); });
+    const answer = tooLarge();
+    await act(async () => { void chat.current.handleSend(); });
+    act(() => { chat.current.setInputValue('別的'); });
+    await act(async () => { answer(); });
+    expect(chat.current.inputValue).toBe('別的\n\n打的字');
+  });
+
   it.each([
     ['有草稿：接在後面', (chat: ReturnType<typeof openChat>) => {
       chat.current.setInputValue('原本的草稿');
@@ -238,6 +248,22 @@ describe('整段對話太大沒送出（413，ADR-0264）：字不能不見', ()
       await act(async () => { chat.current.handleSwitchSession('s1'); });
       expect(chat.current.inputValue).toBe('原本的草稿\n\n改過的字');
       expect(h.selectModel).toHaveBeenLastCalledWith('Soul');
+    } finally { sessions[0].agent_id = 'Soul'; }
+  });
+
+  it('沒綁對象的對話：送出後改選別的模型才切走，留著後來選的那個', async () => {
+    (sessions[0] as { agent_id?: string }).agent_id = undefined;
+    try {
+      const chat = openChat();
+      const answer = tooLarge();
+      await act(async () => { chat.current.handleEditMessage('u2', '改過的字', 'u2'); });
+      h.model = 'Other';
+      act(() => { chat.current.setInputValue('原本的草稿'); });
+      await act(async () => { chat.current.handleSwitchSession('s2'); });
+      await act(async () => { answer(); });
+      await act(async () => { chat.current.handleSwitchSession('s1'); });
+      expect(chat.current.inputValue).toBe('原本的草稿\n\n改過的字');
+      expect(h.selectModel).toHaveBeenLastCalledWith('Other');
     } finally { sessions[0].agent_id = 'Soul'; }
   });
 

@@ -740,8 +740,10 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
     if (typeof said === 'string') toast.error(why ? i18n.t(why) : errorMsg(said), shown);
     else if (unsaved) toast.warning(i18n.t(isTooLarge(writer.result) ? 'chat.split.still_too_large' : 'chat.split.unsaved'), shown);
     else if (said.status !== 'split') toast.info(i18n.t(`chat.split.${said.status}`), shown);
-    else toast.success(i18n.t(said.to_soul ? 'chat.split.done' : 'chat.split.done_model',
-      { count: said.moved_rounds, kept: said.kept_rounds }), shown);
+    else { // 家對話搬走的那幾輪往上滑還看得到（ADR-0302）；只搬走沒在用的版本時，那些看不到
+      const how = session.is_home && said.moved_rounds ? 'done_home' : said.to_soul ? 'done' : 'done_model';
+      toast.success(i18n.t(`chat.split.${how}`, { count: said.moved_rounds, kept: said.kept_rounds }), shown);
+    }
   }, [ensureScope, getSession, getWriter, setSessions, pullStoredSession, recheckSession, retrySaveSession]);
   useEffect(() => { splitRef.current = splitSession; }, [splitSession]);
 

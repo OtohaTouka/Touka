@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { getSystemEpoch } from '../lib/time_utils';
 import { toast } from 'sonner';
@@ -8,13 +8,14 @@ import { noFilesText, resolveMentions } from '../lib/mentions';
 import { migrateFlatToTree, type TreeHistory } from '../lib/tree_history';
 import { typedParentOf } from '../lib/chat/interruptedTurn';
 import type { ChatAttachment } from '../lib/chat/attachment';
+import { storeAttachment } from '../lib/chat/uploadFile';
 import { Session, BackendProtocol, SkillInstallRequest, AskUserRequest } from '../lib/types';
 import { useModels } from '../lib/providers/ModelProvider';
 import { useSessionList } from '../lib/providers/SessionListProvider';
 import { useDebug } from '../lib/providers/DebugProvider';
 import { useStreamRegistry, type TurnSource } from '../lib/providers/StreamRegistryProvider';
 import { isSaved } from '../lib/session_persistence';
-import { errorMsg } from '../lib/error_handler';
+import { errorMsg, getErrorCode, logSSOTError } from '../lib/error_handler';
 
 interface UseChatStreamOptions {
   /** 當前顯示樹（建節點基底）；無進行中串流時等同 staticHistory。 */
@@ -53,12 +54,14 @@ export function useChatStream({
   }, [activeSessionId, stopStream]);
 
   const readingFor = useRef(new Set<string>()); // 這些對話正在讀 `@檔案`，還沒開始送
+  const [isUploading, setIsUploading] = useState(false); // 正在存選好的文件：傳送鈕與移除附件先停用
 
   const handleSendStream = useCallback(async (
     textToSend: string,
     attachment: ChatAttachment | null,
     parentIdOverride?: string | null,
     onSuccessResetInput?: () => void,
+    // 檔案沒存成、無痕不收檔、對話太大（`tooLarge`）也走這裡：呼叫端把字放回
     onHookBlocked?: (sessionId: string, tooLarge?: boolean) => void,
     // 這一輪那則怎麼來的：打字、改了哪一則、重新產生沿用哪一則（ADR-0357）、點成品框（ADR-0348 修訂 B2）；
     // `model`：這一輪用哪個靈魂，沒給就照模型選單（「繼續」用對話綁的，ADR-0367）
@@ -116,12 +119,29 @@ export function useChatStream({
     const protocol = (conn?.protocol as BackendProtocol) || 'openai';
     // 只有你寫的字才去讀檔：點成品框送出的、複製靈魂的話重送的都不算
     const yours = !turnSource.origin && (turnSource.typed || turnSource.editedFrom || turnSource.reuseUserId);
+    // HAX G17：無痕旗標出口＝清單 ∪ 誕生登記（⑤a：清單被 refreshSessions 整批覆蓋
+    // 洗掉無痕 session 時，登記兜底確保旗標不遺失、後端零殘留閘門不失守）。
+    const incognito = (getSession(sessionId)?.incognito || isIncognitoSession?.(sessionId)) || undefined;
+    if (incognito && attachment?.file) { // 無痕不存檔（ADR-0086）；在別的對話夾好再切過來的也算
+      toast.warning(t('chat.chat_area.upload_incognito'));
+      return onHookBlocked?.(sessionId);
+    }
     const readingId = sessionId;
     if (readingFor.current.has(readingId)) return; // 前一則還在讀檔：這次不送，字留在輸入框
     readingFor.current.add(readingId);
-    const mentions = await resolveMentions(textToSend, yours ? getSession(sessionId)?.project_id : null)
-      .finally(() => readingFor.current.delete(readingId));
+    if (attachment?.file) setIsUploading(true); // 別段對話不帶檔的送出不動它
+    const [mentions, attached] = await Promise.all([
+      resolveMentions(textToSend, yours ? getSession(sessionId)?.project_id : null),
+      storeAttachment(attachment, sessionId).catch(e => {
+        logSSOTError(e, "useChatStream:storeAttachment");
+        return getErrorCode(e) ?? 'UPLOAD_FAILED';
+      }),
+    ]).finally(() => { readingFor.current.delete(readingId); if (attachment?.file) setIsUploading(false); });
     if (!isRequestScopeCurrent(scope)) return;
+    if (typeof attached === 'string') { // 沒存成就不送，說原因；字和檔都留著（排隊的那句由呼叫端放回）
+      toast.error(errorMsg(attached));
+      return onHookBlocked?.(sessionId);
+    }
     if (mentions.notAttached.length) {
       const files = mentions.notAttached.join(', ');
       toast.warning(mentions.onComputer
@@ -132,9 +152,6 @@ export function useChatStream({
     const currentSess = getSession(sessionId); // 讀檔時可能改了模式或技能：用現在的
     const authLevel = currentSess?.auth_level || "Manual";
     const activeSkills = currentSess?.active_skills ?? [];
-    // HAX G17：無痕旗標出口＝清單 ∪ 誕生登記（⑤a：清單被 refreshSessions 整批覆蓋
-    // 洗掉無痕 session 時，登記兜底確保旗標不遺失、後端零殘留閘門不失守）。
-    const incognito = (currentSess?.incognito || isIncognitoSession?.(sessionId)) || undefined;
     const deepResearch = currentSess?.deepResearch; // ADR-0087：深入研究旗標出口
     const mcpDispatcher = currentSess?.mcpDispatcher; // ADR-0161：MCP 動態掛載旗標出口
 
@@ -149,7 +166,7 @@ export function useChatStream({
 
     const sentSessionId = sessionId;
     const started = await startStream({
-      sessionId, baseTree, userText: textToSend, resolvedInput: mentions.text, attachment, parentId: finalParentId,
+      sessionId, baseTree, userText: textToSend, resolvedInput: mentions.text, attachment: attached, parentId: finalParentId,
       model, protocol, proxyUrl, authLevel, activeSkills,
       onBeforeSend, incognito, deepResearch, mcpDispatcher, effort: effortOf(sessionId), ...turnSource,
       onSkillInstallRequest: request => enqueueInstall(sentSessionId, request),
@@ -166,5 +183,5 @@ export function useChatStream({
     setLastRequestPayload, setIsSimulationMode, startStream, isIncognitoSession, t,
   ]);
 
-  return { handleSendStream, handleStopGeneration };
+  return { handleSendStream, handleStopGeneration, isUploading };
 }

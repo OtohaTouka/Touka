@@ -128,6 +128,9 @@ def test_reads_and_writes_inside_a_zone(data):
     with handle:
         assert handle.read() == b"\x00\x01\x02\x03"
     assert info.st_size == 4
+    with pytest.raises(FileExistsError):  # 只建新檔：已經有的不動
+        rm.zone_write_binary(blob, b"other", new_only=True)
+    assert rm.zone_read_binary(blob) == b"\x00\x01\x02\x03"
 
     rm.zone_make_dir(alice("deep", "er"))
     assert (_drive(data) / "deep" / "er").is_dir()

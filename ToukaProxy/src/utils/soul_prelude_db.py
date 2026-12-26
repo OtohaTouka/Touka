@@ -50,6 +50,11 @@ _HAS_INVALIDATED = (
     "SELECT 1 FROM soul_prelude_segments WHERE agent_id = ? AND scope_version = 0 "
     "AND kind = ? AND source_session = ? AND dedupe_key = ? LIMIT 1"
 )
+# 剪到哪一則（ADR-0302）：只認對話編號，不看靈魂、範圍版本、有沒有被合併；只回編號，不含前情內容
+_TRIM_CUTS = (
+    "SELECT dedupe_key FROM soul_prelude_segments "
+    "WHERE kind = 'home_trim' AND source_session = ? ORDER BY id DESC"
+)
 # 被合併的來源一次標完：一句固定 SQL，編號清單綁成一個 JSON 陣列參數（禁令 24）
 _MARK_MERGED = (
     "UPDATE soul_prelude_segments SET merged_into = ? "
@@ -164,6 +169,12 @@ async def list_live_segments(agent: str) -> list[StoredSegment]:
         )
         for row in rows
     ]
+
+
+async def list_trim_cuts(session_id: str) -> list[str]:
+    """這段對話每次剪裁剪到的最後一則，由新到舊；讀取失敗往上拋."""
+    async with get_async_db() as db, db.execute(_TRIM_CUTS, (session_id,)) as cursor:
+        return [row["dedupe_key"] for row in await cursor.fetchall()]
 
 
 async def merge_segments(agent: str, source_ids: Sequence[int], merged: PreludeSegment) -> bool:

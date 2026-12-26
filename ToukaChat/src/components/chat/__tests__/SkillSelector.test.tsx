@@ -61,7 +61,7 @@ function createChatContext(activeSessionId: string): ReturnType<typeof ChatProvi
     setActiveSessionId: vi.fn(),
     history: { messages: {}, currentId: null },
     setHistory: vi.fn(),
-    isSending: false,
+    isSending: false, isUploading: false,
     isWaiting: false,
     inputValue: '',
     setInputValue: vi.fn(),

@@ -16,6 +16,7 @@ import { renderHook, act } from '@testing-library/react';
 import { toast } from 'sonner';
 import { useChatStream } from '../useChatStream';
 import i18n from '@/lib/i18n';
+import { ToukaApiError } from '@/lib/error_handler';
 import type { Session } from '@/lib/types';
 import type { StartStreamParams } from '@/lib/providers/StreamRegistryProvider';
 
@@ -54,6 +55,8 @@ vi.mock('@/lib/providers/StreamRegistryProvider', () => ({
 vi.mock('@/lib/mentions', async (original) => ({
   ...(await original<typeof import('@/lib/mentions')>()), resolveMentions: async (text: string) => ({ text, ...h.mentions }),
 }));
+const store = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/chat/uploadFile', () => ({ storeAttachment: store }));
 vi.mock('@/lib/connections', () => ({ getActiveConnection: () => ({}), getActiveProxyUrl: () => 'http://x',
   captureRequestScope: () => ({}), isRequestScopeCurrent: () => h.current }));
 
@@ -77,6 +80,7 @@ describe('useChatStream 無痕旗標來源（HAX G17 wipe 競態防護）', () =
     h.save.mockReset().mockImplementation(async (session: Session) => session.incognito
       ? { status: 'skipped', reason: 'incognito' } : { status: 'saved', representation: 'full', revision: 'r1' });
     h.current = true;
+    store.mockReset().mockImplementation(async attachment => attachment);
     h.model = 'gemini-2.5-flash';
     h.mentions = { notAttached: [], onComputer: false };
     h.sessions = [];
@@ -100,6 +104,19 @@ describe('useChatStream 無痕旗標來源（HAX G17 wipe 競態防護）', () =
 
     await act(async () => { await result.current.handleSendStream('hi', null); });
 
+    expect(h.startStream).toHaveBeenCalledWith(expect.objectContaining({ incognito: true }));
+  });
+
+  it.each(['記下模型時', '讀檔時'])('送出途中清單被洗掉（%s）→ incognito 仍為 true', async (when) => {
+    h.sessions = [{ id: 'session-1', title: '無痕對話', messages: [], updatedAt: 1, incognito: true }];
+    const wash = () => { h.sessions = []; };
+    if (when === '讀檔時') store.mockImplementation(async attachment => { wash(); return attachment; });
+    else h.save.mockImplementation(async () => { wash(); return { status: 'skipped', reason: 'incognito' }; });
+    const { result } = renderStream('session-1', (id) => id === 'session-1');
+
+    await act(async () => { await result.current.handleSendStream('hi', null); });
+
+    expect(h.sessions).toEqual([]);
     expect(h.startStream).toHaveBeenCalledWith(expect.objectContaining({ incognito: true }));
   });
 
@@ -166,6 +183,84 @@ describe('useChatStream 無痕旗標來源（HAX G17 wipe 競態防護）', () =
     expect(warned.mock.calls).toEqual([[i18n.t('projects.place.not_attached', { files: 'a.md, b.md' }) + i18n.t(`projects.place.${why}`)]]);
     expect(h.startStream).toHaveBeenCalledTimes(1);
     warned.mockRestore();
+  });
+
+  describe('選好的文件送出時才存', () => {
+    const picked = { type: 'file_ref', url: '', name: 'a.pdf', file: new File(['x'], 'a.pdf') };
+    const saved = { type: 'file_ref', url: '', name: 'a.pdf', relpath: 'outputs/uploads/s1/a.pdf' };
+
+    it('對話先綁好這一輪的靈魂才存，存好的那份進這一輪', async () => {
+      h.model = 'Fay';
+      h.sessions = [{ id: 's1', title: 's1', messages: [], updatedAt: 1 }];
+      store.mockImplementation(async () => { expect(h.sessions[0].agent_id).toBe('Fay'); return saved; });
+      const { result } = renderStream('s1');
+      const reset = vi.fn();
+      await act(async () => { await result.current.handleSendStream('讀這份', picked, undefined, reset); });
+      expect(h.save).toHaveBeenCalledTimes(1);
+      expect(store.mock.calls).toEqual([[picked, 's1']]);
+      expect(h.startStream.mock.calls[0][0].attachment).toBe(saved);
+      expect(reset).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([['存好了', true], ['沒存成', false]])('上傳中說得出來（%s），結束就不是了；沒有檔的不算', async (_name, ok) => {
+      const failed = vi.spyOn(toast, 'error').mockReturnValue('');
+      h.sessions = [{ id: 's1', title: 's1', messages: [], updatedAt: 1, agent_id: 'agent' }];
+      let finish!: () => void;
+      store.mockImplementation(() => new Promise((resolve, reject) => { finish = () => (ok ? resolve(saved) : reject(new Error('x'))); }));
+      const { result } = renderStream('s1');
+      let pending!: Promise<void>;
+      act(() => { pending = result.current.handleSendStream('讀這份', picked); });
+      await act(async () => {});
+      expect(result.current.isUploading).toBe(true);
+      await act(async () => { finish(); await pending; });
+      expect(result.current.isUploading).toBe(false);
+      act(() => { pending = result.current.handleSendStream('只有字', null); });
+      await act(async () => {});
+      expect(result.current.isUploading).toBe(false);
+      await act(async () => { finish(); await pending; });
+      failed.mockRestore();
+    });
+
+    it.each([
+      ['連不上', new TypeError('Failed to fetch'), 'failed'],
+      ['不收這種檔', new ToukaApiError('', 422, 'UPLOAD_UNSUPPORTED_TYPE'), 'unsupported_type'],
+      ['太大或放滿了', new ToukaApiError('', 413, 'UPLOAD_TOO_LARGE'), 'too_large'],
+    ])('存不成（%s）：不送、說原因與怎麼辦、字和檔都留著；再按一次可以重試', async (_name, error, why) => {
+      const failed = vi.spyOn(toast, 'error').mockReturnValue('');
+      h.sessions = [{ id: 's1', title: 's1', messages: [], updatedAt: 1, agent_id: 'agent' }];
+      store.mockRejectedValueOnce(error).mockResolvedValueOnce(saved);
+      const { result } = renderStream('s1');
+      const reset = vi.fn();
+      const send = () => act(async () => { await result.current.handleSendStream('讀這份', picked, undefined, reset); });
+      await send();
+      expect(i18n.exists(`error.upload.${why}`)).toBe(true);
+      expect(failed.mock.calls).toEqual([[i18n.t(`error.upload.${why}`)]]);
+      expect(h.startStream).not.toHaveBeenCalled();
+      expect(reset).not.toHaveBeenCalled();
+      await send();
+      expect(h.startStream).toHaveBeenCalledTimes(1);
+      failed.mockRestore();
+    });
+
+    it.each([
+      ['在清單裡', [{ id: 's1', title: '無痕對話', messages: [], updatedAt: 1, incognito: true }]],
+      ['清單重抓後不見了，只剩登記', []],
+    ])('無痕對話（%s）不存檔：不上傳、不送、說為什麼，字和檔都留著', async (_name, sessions) => {
+      const warned = vi.spyOn(toast, 'warning').mockReturnValue('');
+      h.sessions = sessions;
+      const { result } = renderStream('s1', id => id === 's1');
+      const reset = vi.fn();
+      const send = (attachment: typeof picked | null) =>
+        act(async () => { await result.current.handleSendStream('讀這份', attachment, undefined, reset); });
+      await send(picked);
+      expect(warned.mock.calls).toEqual([[i18n.t('chat.chat_area.upload_incognito')]]);
+      expect(store).not.toHaveBeenCalled();
+      expect(h.startStream).not.toHaveBeenCalled();
+      expect(reset).not.toHaveBeenCalled();
+      await send(null); // 拿掉附件就送得出去
+      expect(h.startStream).toHaveBeenCalledTimes(1);
+      warned.mockRestore();
+    });
   });
 
   it('registry 回報未啟動時保留輸入', async () => {

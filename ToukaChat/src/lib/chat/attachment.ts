@@ -16,4 +16,5 @@ export interface ChatAttachment {
   mime?: string;
   // file_ref（Phase 2）：上傳文件存於 agent vault 後的相對路徑（送出時注入「請 AI 用工具讀」提示）。
   relpath?: string;
+  file?: File; // 選好還沒存的文件：送出時才存（`storeAttachment`），不進對話紀錄
 }

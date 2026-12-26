@@ -200,11 +200,11 @@ export interface paths {
         put?: never;
         /**
          * Upload Chat File
-         * @description 上傳非圖片文件到當下 agent 自己的 vault，回 ``{filename, relpath, mime, size}``。
+         * @description 上傳非圖片文件到這一輪要回答的 agent 自己的 vault，回 ``{filename, relpath, mime, size}``。
          *
-         *     身分由驗證後的 token 取得（``get_verified_identity``）→ 路徑由 identity 衍生、只寫呼叫者
-         *     agent 自己的 vault（**無 IDOR、永不碰他人資料**）。只放行人類、admin 代打與
-         *     Owner／Debugger，其餘一律拒絕（避免無主寫檔）。
+         *     身分由驗證後的 token 取得（``get_verified_identity``）；存給誰由後端照對話綁的靈魂決定
+         *     （``_whose_space``），不能用的對話或靈魂回 403（**無 IDOR、永不碰他人資料**）。只放行人類、
+         *     admin 代打與 Owner／Debugger，其餘一律拒絕（避免無主寫檔）。同名的檔接序號，不蓋掉前一個。
          *     ``save_upload`` 驗證 magic-byte 型別 + 大小、穿越防護，並經 ResourceManager 落庫。
          *     Bearer-in-header 驗證本身即具 CSRF 防護（跨來源無法擅設 Authorization header）。
          */
@@ -226,11 +226,11 @@ export interface paths {
         put?: never;
         /**
          * Upload Chat File
-         * @description 上傳非圖片文件到當下 agent 自己的 vault，回 ``{filename, relpath, mime, size}``。
+         * @description 上傳非圖片文件到這一輪要回答的 agent 自己的 vault，回 ``{filename, relpath, mime, size}``。
          *
-         *     身分由驗證後的 token 取得（``get_verified_identity``）→ 路徑由 identity 衍生、只寫呼叫者
-         *     agent 自己的 vault（**無 IDOR、永不碰他人資料**）。只放行人類、admin 代打與
-         *     Owner／Debugger，其餘一律拒絕（避免無主寫檔）。
+         *     身分由驗證後的 token 取得（``get_verified_identity``）；存給誰由後端照對話綁的靈魂決定
+         *     （``_whose_space``），不能用的對話或靈魂回 403（**無 IDOR、永不碰他人資料**）。只放行人類、
+         *     admin 代打與 Owner／Debugger，其餘一律拒絕（避免無主寫檔）。同名的檔接序號，不蓋掉前一個。
          *     ``save_upload`` 驗證 magic-byte 型別 + 大小、穿越防護，並經 ResourceManager 落庫。
          *     Bearer-in-header 驗證本身即具 CSRF 防護（跨來源無法擅設 Authorization header）。
          */
@@ -7275,6 +7275,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/ui/sessions/{session_id}/earlier-messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Earlier Messages
+         * @description 剪掉的部分裡，``before`` 那則之前的一頁（由舊到新）；``before`` 省略是最新的一頁.
+         *
+         *     讀不到（資料庫忙、壞了、正在還原）一律是錯誤，畫面可以再試；空的一頁只代表真的沒有了。
+         */
+        get: operations["list_earlier_messages_v1_ui_sessions__session_id__earlier_messages_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/sessions/{session_id}/earlier-messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Earlier Messages
+         * @description 剪掉的部分裡，``before`` 那則之前的一頁（由舊到新）；``before`` 省略是最新的一頁.
+         *
+         *     讀不到（資料庫忙、壞了、正在還原）一律是錯誤，畫面可以再試；空的一頁只代表真的沒有了。
+         */
+        get: operations["list_earlier_messages_ui_sessions__session_id__earlier_messages_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/ui/sessions/{session_id}/away-permit": {
         parameters: {
             query?: never;
@@ -11149,6 +11193,37 @@ export interface components {
              * @default
              */
             result_summary: string;
+        };
+        /**
+         * EarlierMessage
+         * @description 一則剪掉的訊息；只給人看，不會再送給模型.
+         */
+        EarlierMessage: {
+            /**
+             * Node
+             * @description 和對話裡的節點同樣的欄位，沒有 parentId 與 childrenIds：照清單的先後接
+             */
+            node: {
+                [key: string]: unknown;
+            };
+            /**
+             * Whole
+             * @description 整則都在；false 是以前存的，可能只留下文字（圖片、步驟當時沒存）
+             */
+            whole: boolean;
+        };
+        /**
+         * EarlierMessagesResponse
+         * @description 一頁剪掉的訊息，由舊到新.
+         */
+        EarlierMessagesResponse: {
+            /** Messages */
+            messages: components["schemas"]["EarlierMessage"][];
+            /**
+             * More
+             * @description 這一頁之前還有沒有；拿第一則的編號當 before 再問
+             */
+            more: boolean;
         };
         /**
          * EffortLevels
@@ -28524,6 +28599,74 @@ export interface operations {
                     "application/json": {
                         [key: string]: string;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_earlier_messages_v1_ui_sessions__session_id__earlier_messages_get: {
+        parameters: {
+            query?: {
+                before?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EarlierMessagesResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_earlier_messages_ui_sessions__session_id__earlier_messages_get: {
+        parameters: {
+            query?: {
+                before?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EarlierMessagesResponse"];
                 };
             };
             /** @description Validation Error */

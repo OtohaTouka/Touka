@@ -26,6 +26,7 @@ from src.services.proxy_service import process_proxy_request
 from src.services.running_commands import TURN_MARK_KEY
 from src.utils.async_db import (
     PLACEHOLDER_PROJECT_ID,
+    SessionBinding,
     SessionPersistenceError,
     canonical_agent_id,
     session_service,
@@ -105,6 +106,24 @@ def _apply_chat_request_context(
     ctx["mcp_dispatcher"] = request.mcp_dispatcher
 
 
+async def usable_binding(identity: AgentIdentity, session_id: str) -> SessionBinding | None:
+    """這個人能用的對話綁誰、是誰的；不能用 → 403，不存在 → None，讀不到 → 不放行（ADR-0377）.
+
+    聊天與上傳共用。舊前綴的寫法是同一個靈魂：正規化再比。
+    """
+    try:
+        bound = await session_service.session_binding(session_id)
+    except SessionPersistenceError:
+        raise ToukaException(ErrorCode.SESSION_SAVE_FAILED) from None
+    if bound is None:
+        return None
+    soul = canonical_agent_id(AgentIdentity(agent_id=bound.agent_id)) if bound.agent_id else None
+    if not _can_access_session(identity, soul, bound.owner_user_id):
+        logger.warning("Refused a conversation %s cannot use", identity.agent_id)
+        raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
+    return bound
+
+
 async def _authorize_request_session(
     request: OpenAIChatRequest | AnthropicRequest, ctx: PipelineContext, identity: AgentIdentity
 ) -> None:
@@ -120,17 +139,9 @@ async def _authorize_request_session(
     ctx[LOCAL_TALK_KEY] = LocalTalk(session_id or "", Whose.UNSAVED)
     if session_id is None:
         return
-    try:
-        bound = await session_service.session_binding(session_id)
-    except SessionPersistenceError:
-        raise ToukaException(ErrorCode.SESSION_SAVE_FAILED) from None
+    bound = await usable_binding(identity, session_id)
     if bound is None:
         return
-    # 舊前綴的寫法是同一個靈魂：正規化再比
-    soul = canonical_agent_id(AgentIdentity(agent_id=bound.agent_id)) if bound.agent_id else None
-    if not _can_access_session(identity, soul, bound.owner_user_id):
-        logger.warning("Refused a turn in a conversation %s cannot use", identity.agent_id)
-        raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
     whose = Whose.OWN if bound.owner_user_id == ctx.get("human_principal_id") else Whose.OTHER
     ctx[LOCAL_TALK_KEY] = LocalTalk(session_id, whose if bound.owner_user_id else Whose.NOBODY)
 
