@@ -418,7 +418,7 @@ tests/
 | `unit/local_helper/test_local_helper_widen.py` | ADR-0383：放寬與打開上網：名單變了就不做、每一步失敗或當機之後還是關的 |
 | `unit/local_helper/test_local_helper_workspace_text.py` | ADR-0383：同意視窗寫什麼：現在與之後、Touka 說給誰用、租約、不能開放的原因 |
 | `unit/local_helper/test_local_helper_workspace_window.py` | ADR-0383：同意視窗與檢查視窗（真 Tk、只在 Windows）：看到最後才按得了、有東西要看就再問一次、做完才放掉位置 |
-| `unit/local_helper/test_local_helper_exec_grants.py` | ADR-0353 PR 3b：可以跑程式的資料夾在名單裡：檔案格式、只能從主視窗開、收回整筆拿掉並記住、曾經可以跑程式的位置要先走訪、基準就是看過的清單、新建空資料夾、檔案工具看不到 |
+| `unit/local_helper/test_local_helper_exec_grants.py` | ADR-0353 PR 3b：可以跑程式的資料夾在名單裡：檔案格式、只能在小幫手開、收回整筆拿掉並記住、曾經可以跑程式的位置要先走訪、基準就是看過的清單、新建空資料夾、檔案工具看不到 |
 | `unit/local_helper/test_local_helper_exec_locations.py` | ADR-0353 PR 3b：可以跑程式的位置規則：使用者與已知資料夾、PATH、工具會自動讀的位置和它們的上層，比實際位置，讀不到就拒絕 |
 | `unit/local_helper/test_local_helper_auto_run.py` | ADR-0353 PR 3b、4e：哪些項目算會被你的身分自動執行或載入（git、編輯器與 AI 工具設定、捷徑、和常用指令同名的程式） |
 | `unit/local_helper/test_local_helper_git_files.py` | ADR-0353 PR 4e：哪些資料夾 git 會當成倉庫、哪些設定要列給人看、設定指到哪裡（只比字串，不碰磁碟） |

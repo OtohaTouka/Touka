@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import unicodedata
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Final
 
@@ -75,12 +76,19 @@ class WorkspaceRequest:
         """同意之後要先走訪。"""
         return self.kind == EXECUTABLE or self.once
 
+    @property
+    def reopens(self) -> bool:
+        """重新開放停用的可以跑程式資料夾。"""
+        grant = self.seen.grant
+        return self.kind == EXECUTABLE and grant is not None and grant.executable
+
 
 def _path_ok(path: object) -> bool:
+    # 控制字元（換行之類）會讓路徑在視窗上像小幫手自己寫的字；Touka 也不收
     return (
         isinstance(path, str)
         and 1 <= len(path) <= MAX_REQUEST_PATH_CHARS
-        and not any(0xD800 <= ord(c) <= 0xDFFF for c in path)
+        and not any(unicodedata.category(c) in {"Cc", "Cs"} for c in path)
     )
 
 
@@ -159,12 +167,14 @@ def has_something(scan: ScanResult) -> bool:
 def look_at_place(asked: WorkspaceRequest, grants: GrantBook) -> WorkspaceRequest:
     """位置現在能不能開放、要不要先走訪。要讀磁碟；不行的丟 ``Refused``。"""
     found: dict[str, Any] = {"state": STATE_OPENABLE}
+    # 名單上有的照名單的寫法：名單把 ß 和 ss 當成同一個，磁碟不是，視窗要寫真的會改的那一個
+    path = asked.path if asked.seen.grant is None else asked.seen.grant.path
     if asked.kind == WIDEN and asked.executable:
         # 能不能用剛看過；它本身可以是 git clone，不能拿一般的規則看
-        return replace(asked, folder=asked.path, **found)
+        return replace(asked, folder=path, **found)
     if asked.kind == EXECUTABLE:
-        found["folder"] = grants.check_can_add_executable(asked.path)
-        found["was_closed"] = asked.network and not grants.opens_online(asked.path)
+        found["folder"] = grants.check_can_add_executable(path)
+        found["was_closed"] = asked.network and not grants.opens_online(path)
     else:
-        found["folder"] = grants.check_can_add(asked.path, itself_ok=True)
+        found["folder"] = grants.check_can_add(path, itself_ok=True)
     return replace(asked, once=grants.needs_scan(found["folder"]), **found)

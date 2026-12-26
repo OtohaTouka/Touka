@@ -14,9 +14,10 @@ import pytest
 from test_local_helper_cage import COMFY, World
 from touka_local.approval import PendingApproval
 from touka_local.display import DisplayScale
+from touka_local.errors import Refused
 from touka_local.open_request import STATE_NOT_OPENABLE, STATE_OPENABLE
 from touka_local.revoke import CHANGE_NO_NETWORK, CHANGE_REMOVE
-from touka_local.view import refusal_text
+from touka_local.view import EXEC_NO_STOP, STARTER_FAILED, refusal_text
 from touka_local.workspace import ADD, EXECUTABLE, WIDEN, WorkspaceRequest
 
 if sys.platform == "win32":
@@ -262,6 +263,18 @@ def test_one_that_finished_after_the_window_closed_still_counts(screen: Screen) 
     assert "已開放「Notes」" in screen.said[-1]
 
 
+def test_what_cannot_be_stopped_does_not_say_it_stops(screen: Screen) -> None:
+    """一般的開放與放寬停不下來：不說「正在停下來」；視窗關了才做好的，另外通知。"""
+    window = screen.open(_request(screen.world, ADD, NOTES))
+    window.close()
+    window._poll()
+    assert screen.text == EXEC_NO_STOP
+    window.close()
+    assert screen.noticed == []
+    screen.work()
+    assert "已開放「Notes」" in screen.noticed[-1]
+
+
 def test_closing_while_it_looks_lets_go_when_it_stopped(screen: Screen) -> None:
     window = screen.open(_request(screen.world, EXECUTABLE))
     window.close()
@@ -295,13 +308,15 @@ def test_an_unexpected_error_lets_go_too(screen: Screen, monkeypatch: pytest.Mon
 class Placed:
     """假的 ``Starter``：放了 touka-python 裡的一個檔。"""
 
-    def __init__(self) -> None:
+    def __init__(self, refused: str = "") -> None:
         self.working = threading.Lock()
         self.kept = False
         self.checked = 0
+        self.refused = refused
 
     def put(self, _folder: str, **_progress: Any) -> None:
-        pass
+        if self.refused:
+            raise Refused(self.refused)
 
     def placed(self, rel: str, _sha256: str = "") -> bool:
         return rel.startswith("touka-python\\ours")
@@ -324,6 +339,22 @@ def test_the_python_just_put_there_is_not_a_question(screen: Screen, others: boo
         window._confirm.invoke()
     screen.work()
     assert (screen.over, starter.kept, starter.checked) == ([True], True, 1)
+
+
+def test_a_python_that_does_not_fit_does_not_stop_the_folder(screen: Screen) -> None:
+    """視窗說過放不了也照樣開放：放到一半失敗的也是。"""
+    starter = Placed("python_copy")
+    screen.open(_request(screen.world, EXECUTABLE), starter=starter)
+    screen.work()
+    screen.work()
+    assert (screen.over, screen.opened, starter.kept) == ([True], ["ComfyUI"], False)
+    assert screen.text.endswith(STARTER_FAILED)
+
+
+def test_stopping_while_the_python_is_copied_opens_nothing(screen: Screen) -> None:
+    screen.open(_request(screen.world, EXECUTABLE), starter=Placed("cancelled"))
+    screen.work()
+    assert (screen.over, screen.opened, screen.works) == ([False], [], [])
 
 
 # --- 問人 ---

@@ -803,6 +803,11 @@ class MainWindow:
     def _notify(self, text: str) -> None:
         self._tray.notify(TRAY_TITLE, text)
 
+    def _tell_anywhere(self, text: str) -> None:
+        """寫在主視窗，也通知：主視窗多半收在系統匣。"""
+        self._say(text)
+        self._notify(text)
+
     def _save_pairing(self) -> None:
         code = self._code.get().strip()
         # 配對碼是「權杖.鑰匙」；只改連接埠時權杖和鑰匙都不動
@@ -1108,7 +1113,7 @@ class MainWindow:
             )
         except Exception:
             logger.exception("could not show the window for opening a folder")
-            self._say(scan_refused_text("open_failed", ""))
+            self._tell_anywhere(scan_refused_text("open_failed", ""))
             over(opened=False)
 
     def _opened(self, grant: Grant) -> None:
@@ -1132,10 +1137,9 @@ class MainWindow:
         self._cages.tick()
         while self._left_behind:
             if place := self._left_behind.pop():
-                self._say(starter_left_text(place))
+                self._tell_anywhere(starter_left_text(place))
         for text in self._watch_panel.tick(leased=self._lease.status() is not None):
-            self._say(text)
-            self._notify(text)
+            self._tell_anywhere(text)
             self._refresh_grants_status()
         for cage in self._grants.cages():
             if cage.left_count and cage.name not in self._cages_said:
@@ -1610,16 +1614,20 @@ class MainWindow:
             if isinstance(self._approval, WorkspaceWindow):
                 self._approval.tell(text)
             return
-        if self._scan_window is not None:
-            # 上一個的結果留到這時候才關
-            self._scan_window.close()
-        note = starter = None
-        if request.python:
-            grant = request.seen.grant
-            reopening = grant is not None and grant.executable
-            note = self._why_no_python(request.folder, reopening=reopening)
-            if not note and self._own_python is not None:
-                starter = Starter(self._own_python, self._cages.held)
+        note, starter = "", None
+        try:
+            if self._scan_window is not None:
+                # 上一個的結果留到這時候才關
+                self._scan_window.close()
+            if request.python:
+                note = self._why_no_python(request.folder, reopening=request.reopens)
+                if not note and self._own_python is not None:
+                    starter = Starter(self._own_python, self._cages.held)
+        except Exception:
+            logger.exception("could not get ready to open a folder")
+            self._tell_anywhere(scan_refused_text("open_failed", ""))
+            self._service.opening_over(opened=False)
+            return
         self._open_scan_window(
             WorkspaceScanWindow,
             starter,
@@ -1627,7 +1635,7 @@ class MainWindow:
             request=request,
             grants=self._grants,
             opener=FolderOpener(self._cages, request.folder, self._scan_options(), starter),
-            note=note or "",
+            note=note,
             notify=self._notify,
         )
 

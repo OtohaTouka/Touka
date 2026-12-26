@@ -2200,6 +2200,7 @@ def test_a_window_that_cannot_be_drawn_lets_go_of_the_place(
     monkeypatch.setattr(app_module, "ExecScanWindow", broken)
     window._scan_then(str(tmp_path / "Open"), executable=False)
     assert "沒有開放" in str(window._notice["text"])
+    assert "沒有開放" in window._tray.notices[-1][1]
     assert not window._service.opening_busy
 
 
@@ -2291,6 +2292,32 @@ def test_no_python_does_not_stop_the_folder(
     monkeypatch.setattr(window._gate, "_clock", lambda: 2.0)
     window._approve_workspace(window._gate.current)
     assert (window._starter is not None, window._scan_window._note) == (not note, note)
+
+
+def test_trouble_right_after_agreeing_lets_go_of_the_place(
+    main_window, monkeypatch, tmp_path
+) -> None:
+    window, _switches, _helper = main_window
+
+    def broken(*_args, **_settings) -> None:
+        raise PermissionError
+
+    monkeypatch.setattr(window, "_why_no_python", broken)
+    window._cages.held = _held
+    _workspace(window, tmp_path, writable=True, executable=True, python=True, kind=EXECUTABLE)
+    monkeypatch.setattr(window._gate, "_clock", lambda: 2.0)
+    window._approve_workspace(window._gate.current)
+    assert (window._scan_window, window._service.opening_busy) == (None, False)
+    assert "沒有開放" in window._tray.notices[-1][1]
+
+
+def test_a_python_left_behind_is_notified(main_window) -> None:
+    """主視窗多半收在系統匣。"""
+    window, _switches, _helper = main_window
+    window._left_behind.append("D:\\AI\\touka-python")
+    window._refresh_cages()
+    assert "touka-python" in window._tray.notices[-1][1]
+    assert "touka-python" in str(window._notice["text"])
 
 
 def test_a_python_is_still_taken_away_without_a_thread(main_window, monkeypatch, tmp_path) -> None:

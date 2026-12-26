@@ -13060,9 +13060,9 @@ export interface components {
         };
         /**
          * LocalWorkspaceResult
-         * @description ``accepted``：人在小幫手按了同意，小幫手接著做，**還沒做完**；``no_change``：本來就是這樣。
+         * @description ``accepted``：人在小幫手按了同意，小幫手接著做，**還沒做完**。
          *
-         *     其他只有代碼，前端照代碼顯示。
+         *     ``no_change``：沒有比現在寬的，什麼都沒做；現在可能比要求的還寬。其他只有代碼，前端照代碼顯示。
          */
         LocalWorkspaceResult: {
             /**

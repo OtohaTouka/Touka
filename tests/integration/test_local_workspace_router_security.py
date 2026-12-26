@@ -185,6 +185,8 @@ def test_each_time_gets_a_new_number(client: TestClient) -> None:
         ({"status": "refused", "code": "not_opened", "message": "No."}, ("refused", "not_opened")),
         ({"status": "refused", "code": "python_only_new"}, ("refused", "python_only_new")),
         ({"status": "error", "code": "io_error"}, ("error", "io_error")),
+        # 之後的小幫手可能有新的原因：照樣轉給設定頁，由它說「不確定」
+        ({"status": "refused", "code": "some_new_code"}, ("refused", "some_new_code")),
         # 不認得的都是「不確定」，不能說成同意或沒有改
         ({"status": "ok"}, ("error", "bad_result")),
         ({"status": "ok", "code": "done"}, ("error", "bad_result")),

@@ -593,17 +593,17 @@ class HelperService:
         changed = before is not None and before != after
         if changed:
             self.stop_programs()
-            # 不把舊工作的事告訴新的 Touka。和 _ask_run 同一把鎖：正要打開的也收得到
-            with self._lock:
-                waiting = self._gate.current
-                if waiting is not None:
-                    waiting = self._gate.cancel(waiting.job_id, _is_old_pairings)
-            self._note_cut_off(waiting)
             if self._lease is not None:
                 self._lease.end_for_pairing_change()
         with self._lock:
             self._previews.clear()
-        self._client = client
+            # 不把舊工作的事告訴新的 Touka。收視窗和換配對一口氣做：正要打開的不是在這裡收掉，
+            # 就是看到配對已經換了（_ask_run 另外看停過沒有）
+            waiting = self._gate.current if changed else None
+            if waiting is not None:
+                waiting = self._gate.cancel(waiting.job_id, _is_old_pairings)
+            self._client = client
+        self._note_cut_off(waiting)
         if changed:
             # 換完才停：換之前 poll 那邊還可能替舊的配對續上。租約那一格上面已經停了
             self.until.contact.stop()
@@ -1150,6 +1150,9 @@ class HelperService:
         with self._lock:
             if self._opening_for is not None:
                 raise Refused("approval_busy")
+            if self._senders.get(job.id) != self.pairing_fingerprint():
+                # 看名單和磁碟的時候換了配對：不替舊的問人
+                raise Refused("bad_signature")
             self._gate.offer(job.id, request, WORKSPACE_DECISION_SECONDS, requester=job.requester)
         self._look_then_draw(job.id, request, lambda: look_at_place(request, self._grants))
 

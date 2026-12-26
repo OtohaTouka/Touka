@@ -67,6 +67,20 @@ def test_what_changes_stands_out() -> None:
     assert "・上網：可以 → 不行" in _about(narrower)
 
 
+def test_reopening_a_paused_one_says_so() -> None:
+    """停用的現在用不到：不能只寫「可以」，像是什麼都不會變。"""
+    paused = replace(ASKED, network=False, seen=Seen(OFFLINE, None, 0))
+    found = about_workspace(paused, None, following=True)
+    assert [p.tag for p in found if "現在停用了" in p.shown] == [LABEL]
+    assert "停用前 → 之後" in _text(found)
+    assert "重新開放" in workspace_title(paused)
+    # 一般的改成可以跑程式、已經開著的放寬，都不是停用
+    plain = replace(paused, seen=Seen(replace(OFFLINE, executable=False), None, 0))
+    for other in (ASKED, plain, replace(paused, kind=WIDEN)):
+        assert "停用" not in _about(other)
+        assert "停用" not in workspace_title(other)
+
+
 def test_the_whole_path_is_there_and_odd_characters_stand_out() -> None:
     sneaky = PATH + "\u202egpj"
     request = replace(ASKED, folder=sneaky, souls=("小\u200b明",))
@@ -118,7 +132,7 @@ def test_each_kind_says_what_it_does() -> None:
 
 
 def test_titles_and_who_sent_it() -> None:
-    assert "放寬" in workspace_title(replace(ASKED, seen=Seen(OFFLINE, "c", 0)))
+    assert "放寬" in workspace_title(replace(ASKED, kind=WIDEN, seen=Seen(OFFLINE, "c", 0)))
     assert "放寬" not in workspace_title(ASKED)
     assert "不能開放" in workspace_title(replace(ASKED, state=STATE_NOT_OPENABLE))
     assert "請按拒絕" in workspace_intro("")

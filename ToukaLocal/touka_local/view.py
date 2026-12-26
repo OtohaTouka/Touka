@@ -336,6 +336,7 @@ EXEC_SCAN_TITLE: Final = "開放成可以跑程式之前，先看看裡面有什
 EXEC_SCAN_TITLE_PLAIN: Final = "開放之前，先看看裡面有什麼"
 EXEC_CONFIRM_LABEL: Final = "確認開放成可以跑程式"
 EXEC_STOPPING: Final = "正在停下來…"
+EXEC_NO_STOP: Final = "已經在開放了，這一步停不下來，做完會寫結果。"
 STILL_TIDYING: Final = "還沒整理完"
 EXEC_RESTORE_HINT: Final = (
     "要讓權限變回和上一層一樣，照 README「可以跑程式的資料夾」的步驟做；裡面有硬連結的話要先刪掉。"
@@ -352,6 +353,7 @@ STARTER_ASK: Final = (
     "裡面已經有能用的程式就不用。沒有開成的話會拿掉。"
 )
 STARTER_NONE: Final = "這個小幫手沒有自己的 Python，所以沒有放。"
+STARTER_FAILED: Final = "Python 放不進去，所以沒有放。"
 STARTER_REOPENED: Final = "重新開放的資料夾裡可能還有程式，所以沒有放 Python。"
 OPENING_BUSY: Final = (
     "有別的資料夾正在開放、收拾，或 Touka 送來的設定在等你決定。做完再試，通常等幾秒就好。"

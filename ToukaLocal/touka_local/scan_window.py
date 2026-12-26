@@ -18,6 +18,7 @@ from touka_local.executable_scan import JOB_RUNNING, ScanJob
 from touka_local.view import (
     APPROVAL_WINDOW_WIDTH,
     EXEC_CONFIRM_LABEL,
+    EXEC_NO_STOP,
     EXEC_SCAN_TITLE,
     EXEC_SCAN_TITLE_PLAIN,
     EXEC_STOPPING,
@@ -177,7 +178,7 @@ class ExecScanWindow:
             return
         state, seen, result, refused = self._job.state()
         if state == JOB_RUNNING:
-            self._tell(EXEC_STOPPING if self._stopping else self._doing(seen))
+            self._tell(self._doing(seen))
             # 視窗可能已經關了，從主視窗排
             self._parent.after(_POLL_MS, self._poll)
         elif refused is not None:
@@ -193,6 +194,9 @@ class ExecScanWindow:
             self._looked(result)
 
     def _doing(self, seen: int) -> str:
+        if self._stopping:
+            # 只有設權限停得下來
+            return EXEC_STOPPING if self._executable else EXEC_NO_STOP
         if self._opening:
             return opening_text(seen, self._where()) if self._executable else "正在開放…"
         return starter_progress_text(seen) if self._copying() else exec_progress_text(seen)

@@ -467,7 +467,7 @@ class GrantBook:
         return wider
 
     def _commit_online(self, path: str, grants: list[Grant], cages: list[Cage]) -> None:
-        """存一份讓 ``path`` 可以上網的名單。每一步失敗或當機，重開後都還是關著的。
+        """存一份讓 ``path`` 可以上網的名單。存好之前，每一步失敗或當機，重開後都還是關著的。
 
         「關掉上網」的記號壓過名單檔，所以先拿掉記號才存；拿掉之前，名單檔要已經寫著不能上網。
         """

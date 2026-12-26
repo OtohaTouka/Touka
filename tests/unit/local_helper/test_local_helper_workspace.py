@@ -219,6 +219,8 @@ def test_a_number_works_once_whatever_it_was_for(desk: Desk) -> None:
         {"path": ""},
         {"path": "D:\\" + "a" * 1022},
         {"path": "D:\\\ud800"},
+        {"path": "D:\\a\n小幫手：可以放心按同意"},
+        {"path": "D:\\a\x85b"},
         {"writable": "yes"},
         {"python": 1},
         {"souls": "小明"},
@@ -305,6 +307,19 @@ def test_another_way_to_write_it_is_the_same_folder(desk: Desk, path: str) -> No
     assert desk.ask({**PLAIN, "path": path}) == NO_CHANGE
     desk.ask({**PLAIN, "path": path, "writable": True}, "w2")
     assert (desk.request.kind, desk.request.openable) == (WIDEN, True)
+
+
+@pytest.mark.parametrize("wanted", [{"writable": True}, {"writable": True, "executable": True}])
+def test_the_folder_on_the_list_is_the_one_in_the_window(
+    desk: Desk, wanted: dict[str, bool]
+) -> None:
+    """名單把 ß 和 ss 當成同一個，磁碟不是：視窗寫的、開放的都是名單上的那一個。"""
+    listed = "D:\\strasse"
+    desk.world.fs.add_dir(listed)
+    desk.world.book.add(listed, writable=False)
+    desk.ask({**PLAIN, "path": "D:\\straße", **wanted})
+    assert (desk.request.openable, desk.request.folder) == (True, listed)
+    assert desk.request.seen.grant is not None
 
 
 def test_nothing_wider_is_answered_without_a_window(desk: Desk) -> None:
@@ -576,6 +591,40 @@ def test_touka_is_told_right_away_what_became_of_it(desk: Desk) -> None:
     # 主視窗自己開放的，不是在做 Touka 送來的那一份
     assert desk.service.claim_opening()
     assert _told(desk) == "nothing"
+
+
+def test_what_the_old_pairing_sent_does_not_open_a_window(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """收到之後、視窗打開之前換了配對：不問人，也不告訴新的。"""
+    seen, new = desk.world.book.seen, Client("another")
+
+    def replaced(path: str) -> Any:
+        desk.service.replace_client(new)
+        return seen(path)
+
+    monkeypatch.setattr(desk.world.book, "seen", replaced)
+    desk.ask(PLAIN)
+    assert (desk.gate.current, new.results) == (None, [])
+
+
+def test_the_window_closes_in_the_same_breath_as_the_pairing_changes(desk: Desk) -> None:
+    """不然中間還能替舊的配對再開一個。"""
+    desk.ask(PLAIN)
+    service, lock, let_go = desk.service, desk.service._lock, []
+
+    class Watched:
+        def __enter__(self) -> None:
+            lock.acquire()
+
+        def __exit__(self, *_error: object) -> None:
+            let_go.append((desk.gate.current is None, service.pairing_fingerprint()))
+            lock.release()
+
+    service._lock = Watched()  # type: ignore[assignment]
+    service.replace_client(Client("another"))
+    assert (True, "another") in let_go
+    assert (True, "fp") not in let_go
 
 
 def test_another_pairing_is_not_told(desk: Desk) -> None:

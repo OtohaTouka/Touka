@@ -6,11 +6,13 @@
 from __future__ import annotations
 
 import time
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
+from touka_local.errors import Refused
 from touka_local.run_window import ReadFirstWindow
 from touka_local.scan_window import ExecScanWindow, add_plain
-from touka_local.view import OPEN_ACKNOWLEDGE
+from touka_local.view import OPEN_ACKNOWLEDGE, STARTER_FAILED
 from touka_local.workspace import (
     ADD,
     EXECUTABLE,
@@ -110,6 +112,14 @@ class WorkspaceScanWindow(ExecScanWindow):
         # 開放的過程會先記下這個位置：在那之前看，按過同意之後才記下的也算
         self._once |= self._grants.needs_scan(self._request.folder)
         if self._request.kind == EXECUTABLE:
+            try:
+                return self._folder_opener.look(**progress)
+            except Refused as exc:
+                if exc.code != "python_copy":
+                    raise
+            # 視窗說過 Python 放不了也照樣開放；放到一半的已經拿掉了，收尾時還會再看一次
+            self._note = STARTER_FAILED
+            self._folder_opener = replace(self._folder_opener, starter=None)
             return self._folder_opener.look(**progress)
         return self._grants.scan(self._request.folder, **self._folder_opener.options, **progress)
 
@@ -156,7 +166,11 @@ class WorkspaceScanWindow(ExecScanWindow):
     def _opened(self, grant: Grant) -> None:
         self._finish(opened=True)
         self._on_opened(grant)
-        self._result_is(workspace_done_text(grant, self._note))
+        text = workspace_done_text(grant, self._note)
+        self._result_is(text)
+        if self._closed:
+            # 按過取消、來不及停的：人以為沒有開放
+            self._notify(text)
 
     def _failed(self, text: str) -> None:
         super()._failed(text)

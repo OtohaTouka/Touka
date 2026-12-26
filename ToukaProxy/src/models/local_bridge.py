@@ -321,7 +321,7 @@ class LocalFolderEntry(_Strict):
     path: str = Field(min_length=1, max_length=MAX_REPORTED_PATH_CHARS)
     writable: bool
     usable: bool
-    # 可以跑程式的資料夾（本機執行）一定可寫；Touka 只能把它改成不可執行，不能打開
+    # 可以跑程式的資料夾（本機執行）一定可寫；要打開只能送一整份設定，由人在小幫手按同意（ADR-0383）
     executable: bool = False
 
     @field_validator("name", "path")
@@ -544,9 +544,9 @@ class LocalWorkspaceRequest(_Strict):
 
 
 class LocalWorkspaceResult(_Strict):
-    """``accepted``：人在小幫手按了同意，小幫手接著做，**還沒做完**；``no_change``：本來就是這樣。
+    """``accepted``：人在小幫手按了同意，小幫手接著做，**還沒做完**。
 
-    其他只有代碼，前端照代碼顯示。
+    ``no_change``：沒有比現在寬的，什麼都沒做；現在可能比要求的還寬。其他只有代碼，前端照代碼顯示。
     """
 
     status: Literal["accepted", "no_change", "refused", "error"]

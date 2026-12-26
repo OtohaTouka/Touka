@@ -30,6 +30,8 @@ LOOK_AGAIN: Final = "檢查完了。請看完清單，再按一次才會開放�
 LOOK_AGAIN_NOTICE: Final = "資料夾檢查完了，有東西要你看過、再按一次才會開放。"
 _TITLE_NEW: Final = "Touka 想請你開放一個資料夾"
 _TITLE_WIDER: Final = "Touka 想請你放寬一個已經開放的資料夾"
+_TITLE_AGAIN: Final = "Touka 想請你重新開放一個停用的資料夾"
+_PAUSED: Final = "這個資料夾現在停用了，靈魂用不到。同意之後會重新開放。"
 _SOULS_SHOWN: Final = 10
 _WAS_CLOSED: Final = "這裡之前關掉過上網，這次會打開。"
 _ONCE: Final = (
@@ -51,6 +53,8 @@ def workspace_title(request: WorkspaceRequest) -> str:
     """大標題。"""
     if not request.openable:
         return OPEN_NOT_OPENABLE_TITLE
+    if request.reopens:
+        return _TITLE_AGAIN
     return _TITLE_NEW if request.seen.grant is None else _TITLE_WIDER
 
 
@@ -77,7 +81,8 @@ def about_workspace(
     found = [
         Piece(LABEL, "", "哪個資料夾：\n"),
         *pieces(request.folder or request.path),
-        Piece(LABEL, "", "\n\n靈魂的權限（現在 → 之後）："),
+        *(Piece(LABEL, "", f"\n\n{_PAUSED}") for _ in range(request.reopens)),
+        Piece(LABEL, "", f"\n\n靈魂的權限（{'停用前' if request.reopens else '現在'} → 之後）："),
         *(_change(*row) for row in zip(names, before, after, strict=True)),
         *(Piece(LABEL, "", f"\n・{_PYTHON}") for _ in range(request.python)),
         *(Piece(LABEL, "", f"\n{_WAS_CLOSED}") for _ in range(request.was_closed)),
