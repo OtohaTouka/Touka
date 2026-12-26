@@ -4,13 +4,16 @@
  * Bug 1: deleteModel 在 !res.ok 時必須拋出例外（讓 ModelsTab catch 顯示 toast.error）
  * Bug 2: triggerBackendRefresh 無論 res.ok 與否都必須呼叫 refreshModels 刷新列表
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
 import React from 'react';
 
+// 有沒有登入卡：只有「沒登入」那一組會換成 false
+const login = vi.hoisted(() => ({ hasCard: true }));
 vi.mock('@/lib/connections', () => ({
     fetchTouka: vi.fn(),
     getActiveProxyUrl: vi.fn().mockReturnValue('http://localhost:8000'),
+    captureRequestScope: () => (login.hasCard ? { proxyOrigin: 'http://localhost:8000' } : null),
 }));
 
 vi.mock('@/lib/error_handler', () => ({
@@ -419,5 +422,74 @@ describe('ModelProvider — 模型清單載入狀態（modelsStatus）', () => {
         await act(async () => { pending[1](unauthorized()); });
         await waitFor(() => expect(result.current.modelsStatus).toBe('failed'));
         expect(result.current.allModels).toEqual([]);
+    });
+});
+
+// 沒帶登入卡時後端只給官方供應商的一般模型（沒有靈魂、自訂模型）。登入頁就讀的話，會從少的清單先選好
+// 預設模型，登入後拿到完整清單也不會換回來（已經選了就不蓋）。
+describe('ModelProvider — 還沒登入時不讀清單', () => {
+    const GENERAL: ModelInfo = { id: 'z-general', name: 'Z', owned_by: 'openai', enabled: true };
+    const CUSTOM: ModelInfo = { id: 'a-relay', name: 'R', owned_by: 'custom', enabled: true };
+    const SOUL: ModelInfo = { id: 'Alice', name: 'Alice', owned_by: 'touka', enabled: true, is_agent: true };
+    const reply = (data: ModelInfo[]) => ({ ok: true, status: 200, json: async () => ({ data }) });
+    /** 和後端一樣：送出的那一刻沒有卡，就只有一般模型。 */
+    const answer = () => reply(login.hasCard ? [GENERAL, CUSTOM, SOUL] : [GENERAL]);
+    const authChanged = () => act(async () => { window.dispatchEvent(new Event('touka_auth_changed')); });
+    const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mockFetchTouka.mockImplementation(async () => answer());
+    });
+    afterEach(() => { login.hasCard = true; });
+
+    it('登入頁不讀也不選；登入後靈魂出來，預設模型從完整清單選', async () => {
+        login.hasCard = false;
+        const { result } = renderHook(() => useModels(), { wrapper });
+        await settle();
+        await act(async () => { await result.current.refreshModels(); });
+        expect(mockFetchTouka).not.toHaveBeenCalled();
+        expect(result.current.selectedModel).toBe('');
+        expect(result.current.modelsStatus).toBe('loading');
+
+        login.hasCard = true;
+        await authChanged();
+        await waitFor(() => expect(result.current.modelsStatus).toBe('ready'));
+        expect(result.current.availableModels.map(m => m.id)).toContain('Alice');
+        expect(result.current.selectedModel).toBe('a-relay');
+    });
+
+    it('登出後清空、不留少的清單；再登入選好的還在', async () => {
+        const { result } = renderHook(() => useModels(), { wrapper });
+        await waitFor(() => expect(result.current.modelsStatus).toBe('ready'));
+        act(() => { result.current.setSelectedModel('Alice'); });
+
+        login.hasCard = false;
+        await authChanged();
+        await settle();
+        expect(result.current.allModels).toEqual([]);
+        expect(result.current.modelsStatus).toBe('loading');
+
+        login.hasCard = true;
+        await authChanged();
+        await waitFor(() => expect(result.current.allModels.map(m => m.id)).toContain('Alice'));
+        expect(result.current.selectedModel).toBe('Alice');
+    });
+
+    // 登入剛失效的那一刻，已經在路上的請求可能沒帶到卡：200、但少了靈魂，而且比登入後的那次晚回來
+    it('登入前送出、少了靈魂的結果晚回來：不蓋掉完整清單，選好的靈魂不變', async () => {
+        const pending: Array<(value: unknown) => void> = [];
+        mockFetchTouka.mockImplementation(() => new Promise(resolve => { pending.push(resolve); }));
+        const { result } = renderHook(() => useModels(), { wrapper });
+        await waitFor(() => expect(pending).toHaveLength(1));
+        act(() => { result.current.setSelectedModel('Alice'); });
+        await authChanged();
+        await act(async () => { pending[1](reply([GENERAL, CUSTOM, SOUL])); });
+        await waitFor(() => expect(result.current.modelsStatus).toBe('ready'));
+
+        await act(async () => { pending[0](reply([GENERAL])); });
+        await settle();
+        expect(result.current.allModels.map(m => m.id)).toContain('Alice');
+        expect(result.current.selectedModel).toBe('Alice');
     });
 });

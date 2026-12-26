@@ -14,7 +14,9 @@
 1. **API URL / Base URL**: 
    - **OpenAI 格式相容性**: 設定為 `http://localhost:8000/v1`。
    - **Anthropic 原生/直連 (推薦)**：由於 GUI 已實施解耦，請確保 `.env.local` 中的 `NEXT_PUBLIC_PROXY_URL` 指向正確的 Proxy 位址。預設為 `http://localhost:8000`。
-2. **API Key**: 隨意填寫即可（例如 `sk-touka`）。
+2. **API Key**: 填 Touka 的登入卡，也就是 `POST /v1/auth/login`（內容是你的信箱與密碼）回傳的 `access_token`。
+   - 登入卡一小時後過期，過期或填錯時清單和聊天都回 401，要重新拿一張。Touka 目前沒有給外部工具用的長期金鑰。
+   - 沒有帶登入卡時，模型清單只有一般模型，看不到靈魂與自訂模型，也不能聊天。
 
 > **小提示：** 若要使用 Gemini 或 Grok，請記得在 `.env` 檔案中加入對應的 `GEMINI_API_KEY` 與 `GROK_API_KEY`。
 

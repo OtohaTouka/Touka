@@ -392,12 +392,26 @@ class ModelManager:
         )
 
     def _remember_connections(self, connections: list[Any]) -> None:
-        """記下設定裡每條連線的 URL（停用、還沒探測、探測失敗的都算），給 ``route_endpoints``。"""
+        """記下設定裡每條連線的 URL 與供應商（停用、還沒探測、探測失敗的都算）。"""
+        valid = [conn for conn in connections if isinstance(conn, dict)]
         self._configured_urls = frozenset(
-            url
-            for conn in connections
-            if isinstance(conn, dict) and (url := str(conn.get("url", "") or "").strip())
+            url for conn in valid if (url := str(conn.get("url", "") or "").strip())
         )
+        owners = (str(conn.get("provider") or "").strip().lower() for conn in valid)
+        self._connection_owners = frozenset(owners)
+
+    def is_official_model(self, model: dict[str, Any]) -> bool:
+        """是不是官方供應商的一般模型（沒登入也看得到，ADR-0034 修訂）；認不出來的都不算。
+
+        連線帶來的模型和官方的同一個 ``owned_by``，所以那一家設了連線就整家不算；帶 ``:`` 的
+        是帳號自己微調的（``ft:…``）。
+        """
+        model_id, owner = model["id"], str(model.get("owned_by"))
+        spec = registry.spec_by_owned_by(owner)
+        if not spec or not spec.discoverable or model.get("is_agent") or ":" in model_id:
+            return False
+        custom_ids = self._route_snapshot.known_custom_model_ids
+        return owner not in self._connection_owners and model_id not in custom_ids
 
     def route_endpoints(self) -> frozenset[str]:
         """唯讀：已設定的全部連線 URL 加上目前路由的 endpoint（不可變的副本）。

@@ -1,6 +1,6 @@
 # ADR-0034: Endpoint Auth Dependency Guard — 端點認證守衛與技術債清零
 
-**狀態**: ✅ 已接受（時點性內容修訂：GET /terminal/stream「永久豁免」同期 InfoSec 修復已改真認證（安全方向）；文件所列偵測規則 #2〔函式體 guard call〕從未實作＝dead documentation。端點認證守衛核心不變）
+**狀態**: ✅ 已接受（時點性內容修訂：GET /terminal/stream「永久豁免」同期 InfoSec 修復已改真認證（安全方向）；文件所列偵測規則 #2〔函式體 guard call〕從未實作＝dead documentation。端點認證守衛核心不變；2026-12-26 修訂：公開的模型清單照登入卡決定內容，見文末）
 **日期**: 2026-05-20
 **關鍵字**: 端點認證, FastAPI Depends, AST 掃描, Grandfather List, SOLID-SRP, 安全守衛
 
@@ -35,6 +35,7 @@
 - `GET /v1/heartbeat/test` (connectivity probe；2026-11-09 起要管理員，已移出白名單)
 - `GET /terminal/stream` (SSE read-only broadcast)
 - `GET /v1/system_logs` (observability alias)
+- `GET /models`、`GET /models/search`、`GET /models/{model_id}`（OpenAI 相容性；2026-12-26 起沒帶登入卡只看得到一般模型，見文末修訂）
 - 等（共 ~20 個合法公開端點）
 
 ### 3. Grandfather List (`scripts/endpoint_auth_grandfather.py`)
@@ -117,3 +118,31 @@ AST 掃描時，以下任一條件視為「端點已認證」：
 - ✅ Grandfather List 清零後，技術債為 0，不可再新增 grandfather 項（清單長度靜態斷言）
 - ✅ `verify_heartbeat_token` 可獨立單元測試，不依賴 FastAPI TestClient
 - ⚠️ 新建路由器時，開發者必須為每個非公開端點明確加入認證 Depends，否則 guard_all.py CI 失敗
+
+---
+
+## 2026-12-26 修訂：公開的模型清單，名字要登入才看得到
+
+**問題**：白名單裡的模型清單（`GET /models`、`/models/search`、`/models/{model_id}`，含 `/v1`）公開給 OpenAI 相容的外部工具讀，內容卻包含所有靈魂的名稱與每個人的自訂模型，沒登入也看得到。
+
+**決定**（維護者核准「改成登入才看得到」）：
+
+1. **入口照舊公開**，留在白名單；內容照登入卡決定。判斷集中在 `identity_router.get_presented_identity` 一處，四個處理函式都用它（`proxy.proxy_models_list` 和 `models.py` 的三個）。
+2. **沒帶卡**（沒有 `Authorization`）：200，只有官方供應商的一般模型。用「認得的才放」（`ModelManager.is_official_model`）：來源是金鑰驅動的官方供應商、不是代理人、不是連線帶來的、不是帳號自己微調的（名字帶 `:`）；認不出來的都不列。
+   - 連線帶來的模型用連線的供應商當來源，和官方的分不出來，所以**同一家供應商設了連線（停用的也算）就整家不列**。寧可少列。
+   - `/models/{model_id}` 問到清單上沒有的名字時，不查、不糾正舊前綴，回應和不存在的名字一樣。
+   - 不走首次安裝的領卡（禁令 60），也不寫紀錄：以前讀清單不發卡，現在也不發。
+3. **帶了卡但無效**（過期、簽章不對、已登出、不是 Bearer、空的）：401 `AUTH_INVALID_TOKEN`，和其他入口一樣。少回一點會讓登入過期的畫面以為讀到了，靈魂無聲消失；回 401 前端才會續期重讀。
+4. **有效的卡**：和以前逐欄相同，`X-Agent-ID` 照舊不看。驗卡用現有的 `identity_service.verify_token`。
+5. **前端**：`ModelProvider` 沒有登入卡時不讀清單。以前登入頁就會先讀一次並選好預設模型；照樣讀的話會從少的清單選，登入後不會換回來。
+
+**影響**：外部工具接 `/v1/models` 要帶登入卡才看得到靈魂與自訂模型；隨便填一個金鑰的，以前讀得到清單，現在是 401（聊天本來就要登入，ADR-0245）。
+
+**沒有改**：一般帳號登入後仍看得到別人的靈魂與自訂模型的名字（ADR-0245 剩餘風險）。本人驗證（ADR-0352）的等級維持 `PUBLIC`，驗證過期的帳號照樣讀得到清單。
+
+**殘餘**：
+
+- 設過官方供應商型別的連線、之後刪掉或改了型別，而且後端重開過：`models.json` 留著的模型分不出來是連線帶來的，沒登入也看得到。在設定頁的模型分頁刪掉那幾筆就好。
+- `OPENAI_BASE_URL` 指到中轉站時，中轉站清單裡名字像 OpenAI 的模型算一般模型。
+
+**驗證**：`tests/unit/test_model_list_login_security.py`、`tests/unit/test_step_up_route_levels.py`、`ModelProvider.test.tsx`、`ToukaChat/e2e-real/model-list-login.spec.ts`。

@@ -118,7 +118,7 @@ export interface paths {
         };
         /**
          * List All Models
-         * @description 列出所有可用的 AI 模型。
+         * @description 列出所有可用的 AI 模型；沒帶登入卡時只有官方供應商的一般模型。
          */
         get: operations["list_all_models_v1_models_get"];
         put?: never;
@@ -178,7 +178,7 @@ export interface paths {
         };
         /**
          * List All Models
-         * @description 列出所有可用的 AI 模型。
+         * @description 列出所有可用的 AI 模型；沒帶登入卡時只有官方供應商的一般模型。
          */
         get: operations["list_all_models_models_get"];
         put?: never;
