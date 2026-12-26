@@ -93,16 +93,18 @@ class TreeMessageManager:
         parent_id: str | None = None,
         *,
         node_id: str | None = None,
+        reply_id: str | None = None,
     ) -> dict[str, Any]:
         """在對話樹中新增一個節點。
 
         - parent_id: 如果未指定，則預設接在目前的 currentId 後面。
         - name: 用於標記具體的 Agent ID (特別是在 ToukaGroup 群聊中)。
+        - reply_id: 先定好的新編號（完整紀錄已經記在它底下）；和 node_id 不同，不檢查上一則。
         """
         if not tree_history or "messages" not in tree_history:
             tree_history = TreeMessageManager.create_empty_tree()
 
-        new_id = node_id if node_id is not None else str(uuid.uuid4())
+        new_id = node_id if node_id is not None else (reply_id or str(uuid.uuid4()))
         # 如果沒指定 parent_id，則接在當前葉子節點後
         current_id = tree_history.get("currentId")
         final_parent_id = parent_id if parent_id is not None else current_id

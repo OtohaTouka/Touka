@@ -2,6 +2,7 @@
 
 - 狀態：✅ 已實作（PR 1 超過約 650 行，照計畫拆兩個：PR 1a 後端寫法、心跳歷史、照抄偵測，2026-11-17；PR 1b 網頁對話的前端寫法，2026-11-17；PR 2 後端記下工具步驟，2026-11-17；PR 3 家與子對話，2026-11-17；PR 4 子代理與 SNS 頻道，2026-11-18）
 - Amended by [ADR-0372](0372-turn-limits-and-spend-cap.md)：每則超過 30 步時丟最舊的已完成步驟；沒做完就停下的那則（`interrupted`，2026-12-24 起也含使用者按停止的 `generationStopped`）先詳寫最後 6 步，較早的併成一行、步數含沒存下來的。
+- Amended by [ADR-0382](0382-full-record-of-every-reply.md)：節點存的步驟照舊是縮短版；截短之前的全文另外存在 `turn_records`，掛在同一則底下。`append_node` 多一個 `reply_id`，心跳與社群的那則先定好編號。
 - 日期：2026-11-17
 - 決策者：維護者（一頁計畫第 2.1 版，總覽板第 80 項回「全部照建議」：每一輪帶工具名、參數開頭、成敗、結果開頭 80 字；PR 1 合併前小量試真模型）
 - 相關：[ADR-0249](0249-model-layer-stage-4a-4b.md)（插話標註放回那一則回覆）、[ADR-0318](0318-stop-timeout-failure-made-clear.md)（停止、出錯的記號）、[ADR-0036](0036-unified-round-count-ssot.md)（輪數）
