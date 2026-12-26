@@ -100,7 +100,7 @@ function chain(entries: [string, Extra?][]): TreeHistory {
   } as MessageNode]));
   return { messages, currentId: names.at(-1) ?? null };
 }
-/** 剪成只剩 `first` 以後的：後端 `_rebuild_tree` 的樣子，第一則沒有上一則。 */
+/** 剪成只剩 `first` 以後的：後端 `cut_tree` 留下的樣子，第一則沒有上一則。 */
 function trimTo(tree: TreeHistory, first: string): TreeHistory {
   const line = getLinearMessages(tree);
   const kept = line.slice(line.findIndex(({ id }) => id === first));
@@ -184,7 +184,7 @@ describe('對話最上面的橫幅', () => {
     expect(screen.getAllByText('Garden')).toHaveLength(1);
   });
 
-  it.each([['家', HOME], ['以前的家', OLD_HOME]])('%s：在清單上方；清單頂端什麼都沒有，往上載入才不會閃', (_name, session) => {
+  it.each([['家', HOME], ['以前的家', OLD_HOME]])('%s：在清單上方；清單頂端什麼都沒有，往上載入時正在看的那則才不會跳開', (_name, session) => {
     Object.assign(state, { offline: true, project: true });
     open({ ...session, project_id: 'p1' }, history);
     expect(screen.getByTestId('list-top')).toBeEmptyDOMElement();

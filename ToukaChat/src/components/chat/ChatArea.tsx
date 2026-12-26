@@ -80,7 +80,7 @@ interface ChatAreaProps {
   setEditValue: (val: string) => void;
 }
 
-/** 家對話的清單頂端要是空的：有東西的話，往上載入時會閃一下。給一個空的，換對話時高度才會重新量成 0。 */
+/** 家對話的清單頂端要是空的：有東西的話，往上載入時正在看的那則會跳開。給一個空的，換對話時高度才會重新量成 0。 */
 const NoHeader = () => null;
 
 export function ChatArea({
