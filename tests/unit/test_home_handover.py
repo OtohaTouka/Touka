@@ -30,6 +30,7 @@ from src.utils.soul_prelude_db import PreludeSegment, list_live_segments
 
 from tests.support.session_scope import HUMAN, A, B, seed
 from tests.support.session_scope import scope_db as scope_db
+from tests.support.whole_messages import archived, expected_whole, whole_messages
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("scope_db", "real_home_maintenance")]
 
@@ -899,6 +900,25 @@ async def test_the_real_archive_keeps_every_branch_and_the_interjections(monkeyp
     for node in ("u", "a", "b"):
         assert store.get_message(node)["session_id"] == "A"
     assert "wait" in store.get_message("a")["content"]
+
+
+async def test_the_real_archive_keeps_the_whole_message_and_says_so(monkeypatch):
+    """換家存的也有整則的記號（ADR-0264 修訂）；插話照舊併進內容，其他欄位照原樣."""
+    monkeypatch.setattr(home_handover, "_archive", REAL_ARCHIVE)
+    asked, reply = whole_messages()
+    reply["childrenIds"] = []
+    await seed("A", tree={"messages": {"ask": asked, "reply": reply}, "currentId": "reply"})
+    await legacy_home("A")
+    assert await service.set_home("A", A, False)
+
+    await home_handover.maintain(A)
+
+    assert (await records())[0][2] == "done"
+    store = get_manager().get_legacy_sync_service().get_store(A)
+    rows = archived(store.db_path)
+    assert rows["ask"] == expected_whole(asked)
+    assert "UNSEENWAIT" in rows["reply"]["content"]
+    assert rows["reply"] == expected_whole(reply, content=rows["reply"]["content"])
 
 
 # --- 第 1 輪審查補的 ---

@@ -105,8 +105,10 @@ export function useSessionActions() {
     const { legacyMessages, keepMessages, legacyUserCount } = splitResult;
     const expectedBase = structuredClone(session);
     if (!requestScope || !isRequestScopeCurrent(requestScope)) return;
-    const legacyExport = formatToOpenWebUI({ ...session, messages: legacyMessages }, selectedModel);
-    const openWebUIExport = [legacyExport];
+    // 整則送去存，只少 childrenIds；archived_whole 和後端剪裁存的是同一個記號（ADR-0264 修訂）
+    const messages = legacyMessages.map(({ childrenIds: _childrenIds, ...message }) => (
+      { ...message, content: message.content ?? '', archived_whole: true }
+    ));
 
     const agentID = session.agent_id || session.home_for_agent || selectedModel || "ToukaGroup";
     const dateStr = formatToTaipeiDate(getSystemEpoch());
@@ -120,7 +122,7 @@ export function useSessionActions() {
         body: JSON.stringify({
           agent_id: agentID,
           filename: filename,
-          json_content: openWebUIExport
+          json_content: [{ id: session.id, title: session.title, messages }]
         })
       });
       if (!isRequestScopeCurrent(requestScope)) return;

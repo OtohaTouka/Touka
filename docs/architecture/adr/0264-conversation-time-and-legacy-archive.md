@@ -1,6 +1,6 @@
 # ADR-0264：記憶系統第二批段 T4：對話時間戳、摘要時間範圍、剪下的對話直接歸檔進舊對話庫
 
-- 狀態：✅ 已接受（維護者 2026-10-15 核准記憶系統第二批計畫，含「舊對話日期改成訊息的實際時間」；舊對話歸檔的修正經審查併入本段）〔ADR-0267 修訂決策 3：記憶體那條上一輪改標 `(server memory)`，仍絕不加對話紀錄的註記〕〔ADR-0286 修訂決策 5、6 與已知限制第 4 條：同 id 內容不同的另存成版本，歸檔回確認在庫的筆數，內容不是字串改成存文字〕〔ADR-0305 修訂：剪裁摘要（含時間範圍行）寫進靈魂前情，不再替換 `context_summary`〕
+- 狀態：✅ 已接受（維護者 2026-10-15 核准記憶系統第二批計畫，含「舊對話日期改成訊息的實際時間」；舊對話歸檔的修正經審查併入本段）〔ADR-0267 修訂決策 3：記憶體那條上一輪改標 `(server memory)`，仍絕不加對話紀錄的註記〕〔ADR-0286 修訂決策 5、6 與已知限制第 4 條：同 id 內容不同的另存成版本，歸檔回確認在庫的筆數，內容不是字串改成存文字〕〔ADR-0305 修訂：剪裁摘要（含時間範圍行）寫進靈魂前情，不再替換 `context_summary`〕〔2026-12-26 修訂決策 5：剪下與切出去的存整則，不再只存文字，見文末〕
 - 日期：2026-10-15
 - 決策者：維護者
 - 影響範圍：ToukaChat（`lib/stream_tree.ts`、`lib/tree_history.ts`、`lib/time_utils.ts`、`lib/export-utils.ts`、`lib/providers/StreamRegistryProvider.tsx`）；ToukaProxy（`services/sliding_window_service.py`、`services/dispatcher.py`、`services/dialogue_summarizer.py`、`services/continuity_service.py`、`middleware/layers/context.py`、`adapters/content_normalize.py`、`utils/time_utils.py`、`routers/ui_sessions.py` 匯出端點、`routers/stats.py` 舊對話統計）；ToukaMemory（`services/legacy_store.py`、`services/legacy_sync.py`）
@@ -56,3 +56,31 @@
 - 後端：`test_legacy_archive.py`（交易原子性、只新增不覆寫、`upsert_messages` 行為不變、只讀不建表、同步不搬檔與冪等對照表、決定性 id、失敗可重跑、匯出端點與設定頁同步／統計端點在沙盒真實 ResourceManager 上跑、保護沒放寬、工具碰不到新入口）；`test_sliding_window_chat_trigger.py`（家對話用靈魂剪、解析不到不剪並警告的對照表、沙盒真實 ResourceManager 跑「剪裁 → 歸檔 → 手動同步 → 重跑」只落在靈魂名下）；`test_sliding_window_service.py`（先歸檔後剪的對照表）；`test_continuity_block.py`、`test_dialogue_summarizer.py`、`test_content_normalize.py`、`test_prompt_block_delimiters.py` 加新案例；其餘照新行為更新。
 - 紅燈：匯出端點在修正前回 500（保護擋下）；原本標 `xfail(strict=True)` 的真實 ResourceManager 端到端測試在修正後轉綠並拿掉標記。
 - 數字（merge dev `05be2582` 後）：pytest 全量 9688 passed／7 skipped／6 failed（6 個是既有的 `test_local_compose_bindings`，跳過與基準相同）；ToukaChat Vitest 276 檔 1695 passed；`guard_adr_integrity.py` 0001..0264 連續。
+
+## 修訂（2026-12-26）：存進舊對話庫的是整則
+
+維護者 2026-12-26 核准「剪掉的部分，往上滑還看得到」。這是第一步：先把內容存完整。**畫面還沒做**，之後的 PR 才讓人往上滑看得到。
+
+原本剪裁只存編號、角色、文字與時間，切分多存「上一則是誰」；圖片、附件、工具步驟、思考、插話與各種標示在剪下時就沒了（ADR-0286 的已知限制）。換家交接（ADR-0307）本來就留著其他欄位。
+
+1. **三條路都存整則**：只去掉 `childrenIds`，沒有文字的存空字串，並加記號 `archived_whole: true`。剪裁與換家共用 `history_manager.archived_node`；前端切分（`useSessionActions.handleSplitExport`）送同樣的形狀，不再先轉成 Open WebUI 格式（「匯出對話」照舊）。
+2. **不改資料庫結構**：`parentId` 進本來就有的 `parent_id` 欄，其他欄位進本來就有的 `metadata`。舊資料不轉換、不補。欄位名和資料表的欄位一樣（例如 `title`、`agent_id`、`metadata`）也留在 `metadata` 裡，不會動到那些欄位。
+3. **文字一字不改**：剪裁不把插話併進內容（插話在 `metadata`）。讀整則舊訊息的編號由內容算出來（ADR-0277），內容變了，剪裁之前拿到的編號就失效。換家照舊併。
+4. **靈魂與模型讀到的不變**：查對話、讀全文、記憶來源核對與統計不讀 `metadata`。隨機回想會載入整列（含 `metadata`），但只印角色、日期與文字的前 200 字。圖片、步驟、思考的字不會因此跑進去；測試比對回想印出來的每一行。
+5. **只新增、不覆寫照舊**：同一則內容相同就算確認在庫，不多存；內容不同才另存成版本（ADR-0286）。同一段剪幾次都只有一份。
+6. **順序照舊**：先歸檔、確認存好才剪。值不能轉成 JSON 時存成文字（同 `content` 的做法），不會因此整筆失敗、永遠剪不了。
+7. log 的 `archived N msgs` 多記這批有多少位元組，只有數字、沒有內容。
+8. 個人資料匯出的「不含」清單多列舊對話庫（ADR-0110）；本來就沒有匯出，只是沒寫。
+
+已知限制：
+
+- 庫裡已經有同一則的，不會補成整則，也不會更新（只新增、不覆寫）。編號、所屬對話、角色與文字都相同就算同一則，不看其他欄位。會碰到的有：更新前存過文字、更新後才剪成的；把「匯出對話」的檔放進舊對話資料夾同步過、之後那段才剪的（這種不限更新那一刻）；第一次存進去之後，文字沒變、步驟等其他欄位才變的。文字都不會少。
+- 存檔裡本來沒有時間的訊息（例如決策 1 之前送出的，那時前端還不蓋時間），進庫後的時間是剪下的那一刻（寫入時的既有規則），一樣有整則的記號，之後分不出來。現在的畫面不顯示每則的時間；要顯示或照日期分段的話，得先在存的時候記下「原本沒有時間」。
+- 舊對話庫列的先後不等於對話的先後：插在兩則中間的回覆（ADR-0372）在存檔裡排最後，換家照存檔的順序存整棵樹。要還原先後得照 `parent_id` 走，不能只看寫入的順序；每次剪裁的第一則、和這次修訂之前剪的，`parent_id` 是空的，這時退回寫入的先後。
+- 剪裁照舊只留走過的那條，沒走的分支不留。
+- 舊對話庫會變大，主要是圖片。先不設上限，看 log 的數字再說。記憶診斷裡的舊對話庫大小也會跟著變大。
+- 工具步驟照存檔原樣存：存檔裡遮過的還是遮過的，存檔裡沒遮的也一樣留下。以前剪掉就沒了，現在會留在舊對話庫；刪掉對話、重置靈魂照舊不刪舊對話庫。
+- 舊匯入檔的節點同時有 `timestamp` 與 `createdAt` 時只留 `timestamp`（寫入時的既有規則；產品自己不寫 `createdAt`）。
+- 插話的字存下來了，但查對話找不到（內容沒變，見第 3 點）。
+
+驗證：`test_sliding_window_service.py`（存進去再拿出來一欄不少、剪兩次、庫裡已有文字相同的同一則時不動它、改過內容、撞名欄位、大圖、不能轉 JSON 的值、log）、`test_home_handover.py`（換家的記號）、`test_legacy_archive.py`（切分端點）、`test_conversations_read_message.py`（存文字和存整則，靈魂讀到的逐字相同）、`test_gdpr_export.py`、`useSessionActions.persistence.test.tsx`；實際驗證 `hooks-lifecycle.spec.ts`「剪裁（聊天）：剪掉的整則存進舊對話庫」。

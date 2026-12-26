@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import json
 import logging
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
@@ -36,7 +37,11 @@ from src.services.hooks.lifecycle import notify_post_compact, notify_pre_compact
 from src.services.models.context_window_registry import get_home_window
 from src.services.sliding_window_config import load_sliding_window_config
 from src.utils.async_db import SessionPersistenceError, session_service
-from src.utils.history_manager import TreeMessageManager, count_rounds_from_linear
+from src.utils.history_manager import (
+    TreeMessageManager,
+    archived_node,
+    count_rounds_from_linear,
+)
 from src.utils.soul_prelude_db import insert_segment_tx, list_live_segments
 from src.utils.task_utils import spawn_logged
 from src.utils.time_utils import get_current_epoch, get_current_epoch_ms
@@ -53,6 +58,15 @@ logger = logging.getLogger(__name__)
 
 # 剪裁中途要不要放棄：拿到讀到的存檔（存回前是 None），回 True 就不剪
 type Abandon = Callable[[dict[str, Any] | None], bool]
+
+
+def _archive(
+    identity: AgentIdentity, payload: list[dict[str, Any]], label: str
+) -> tuple[int, int]:
+    """歸檔並算這批有多少位元組；圖片可能很大，兩件都在工作執行緒做."""
+    archived = get_manager().get_legacy_sync_service().archive_payload(identity, payload, label)
+    size = len(json.dumps(payload, ensure_ascii=False, default=str).encode("utf-8", "replace"))
+    return archived, size
 
 
 async def _write_segment_unless_disturbed(
@@ -303,15 +317,7 @@ class SlidingWindowService:
                 "title": title,
                 "agent_id": agent_id,
                 "exported_at": int(get_current_epoch()),
-                "messages": [
-                    {
-                        "id": m.get("id", ""),
-                        "role": m.get("role", ""),
-                        "content": m.get("content", ""),
-                        "timestamp": m.get("timestamp"),
-                    }
-                    for m in messages
-                ],
+                "messages": [archived_node(m) for m in messages],
             }
         ]
 
@@ -471,13 +477,10 @@ class SlidingWindowService:
             identity,
         )
         try:
-            archived = await asyncio.to_thread(
-                get_manager().get_legacy_sync_service().archive_payload,
-                identity,
-                export_data,
-                label,
+            archived, size = await asyncio.to_thread(_archive, identity, export_data, label)
+            logger.info(
+                "SlidingWindow: archived %d msgs (%d bytes) as %s", archived, size, label
             )
-            logger.info("SlidingWindow: archived %d msgs as %s", archived, label)
         except Exception:
             logger.exception(
                 "SlidingWindow: ACID-A failed — legacy archive error for %s. Session unchanged.",

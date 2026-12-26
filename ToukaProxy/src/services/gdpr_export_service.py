@@ -66,6 +66,7 @@ EXPORT_EXCLUDED: tuple[str, ...] = (
     "dispatch_results (sub-agent result cache in system temp, kept up to 7 days; ADR-0324)",
     "subagent_outputs (full sub-agent output in system temp, kept up to 7 days; ADR-0359)",
     "subagent_runs (sub-agent step records in system temp, unreadable after 7 days; ADR-0359)",
+    "legacy_conversations (old messages trimmed, split off or imported into the archive; ADR-0264)",
 )
 
 # 個人硬碟檔案大小上限（複審：加密時逐條目讀入記憶體 → 上限 bound 峰值，防 OOM DoS）。

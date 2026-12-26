@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { toast } from 'sonner';
 import { useSessionActions } from '../useSessionActions';
 import { SessionItem } from '@/components/sidebar/left/SessionItem';
+import type { MessageNode } from '@/lib/tree_history';
+import type { Session } from '@/lib/types';
 
 const mocks = vi.hoisted(() => ({ deleteSession: vi.fn(), updateSessionTitle: vi.fn(), updateMessages: vi.fn(), fetchTouka: vi.fn(), epoch: 1 }));
 vi.mock('@/lib/providers/SessionListProvider', () => ({
@@ -41,6 +43,32 @@ describe('刪除確認等待與失敗狀態', () => {
     await act(async () => result.current.handleSplitExport({ id: 'a', title: 'a', messages, updatedAt: 1 }));
     expect(mocks.updateMessages).toHaveBeenCalledOnce();
     expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it('切出去的每一則都是整則：圖片、步驟、思考、上一則是誰都送，只少 childrenIds、多整則的記號（ADR-0264）', async () => {
+    mocks.fetchTouka.mockResolvedValue({ ok: true });
+    mocks.updateMessages.mockResolvedValue({ status: 'saved', representation: 'full', revision: 'r1' });
+    const messages: MessageNode[] = Array.from({ length: 64 }, (_, index) => ({
+      id: `n${index}`, role: index % 2 ? 'assistant' as const : 'user' as const, content: `synthetic ${index}`,
+      parentId: index ? `n${index - 1}` : null, childrenIds: index < 63 ? [`n${index + 1}`] : [], timestamp: 1_778_601_600_000 + index,
+    }));
+    messages[0].attachment = { type: 'image', url: 'data:image/png;base64,AAAA', name: 'a.png' };
+    messages[1] = {
+      ...messages[1], model: 'synthetic-model', thinking: 'thought', generationFailed: true,
+      steps: [{ id: 's1', tool: 'read', args: { path: 'a' }, status: 'success', result: 'found' }],
+      interjections: [{ id: 'i1', text: 'wait', urgent: false, status: 'delivered', step: 1, created_at: 1 }], changedFiles: { files: [{ path: 'a.py' }] },
+    };
+    messages[2] = { ...messages[2], content: undefined as unknown as string };
+    const before = structuredClone(messages);
+    const { result } = renderHook(() => useSessionActions());
+    const session = { id: 'a', title: '標題', updatedAt: 1, messages: { messages: Object.fromEntries(messages.map(m => [m.id, m])), currentId: 'n63' } };
+    await act(async () => result.current.handleSplitExport(session as unknown as Session));
+
+    const sent = JSON.parse(mocks.fetchTouka.mock.calls[0][2].body);
+    const whole = before.slice(0, 4).map(({ childrenIds: _unused, ...rest }) => ({ ...rest, content: rest.content ?? '', archived_whole: true }));
+    expect(sent.json_content).toEqual([{ id: 'a', title: '標題', messages: whole }]);
+    expect(messages).toEqual(before);
+    expect(toast.success).toHaveBeenCalledOnce();
   });
 
   it('無痕拆分不傳 HTTP、不縮減完整記憶體樹', async () => {

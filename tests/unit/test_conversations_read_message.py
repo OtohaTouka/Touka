@@ -20,6 +20,7 @@ from memory_server.tools.legacy_vault import FULL_TEXT_PART_CHARS
 from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity
 from src.services.resource_manager import resource_manager
+from src.tools.builtin import memory as gateway
 from src.tools.contracts import native_parameters, validate_native_arguments
 from src.utils import async_db
 from src.utils.tool_result_cap import MAX_TOOL_RESULT_CHARS, cap_tool_result
@@ -29,6 +30,7 @@ from tests.support.conversation_search import DAY, denied, search, success, tree
 from tests.support.conversation_search import conversation_db as conversation_db
 from tests.support.session_scope import DEBUG, HUMAN, A, B
 from tests.support.session_scope import scope_db as scope_db
+from tests.support.whole_messages import UNSEEN, whole_messages
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -609,3 +611,61 @@ def test_the_model_is_told_when_to_use_it() -> None:
     assert "全文" in properties["message_ref"]["description"]
     assert "message_ref" in properties["part"]["description"]
     assert (properties["part"]["minimum"], properties["part"]["default"]) == (1, 1)
+
+
+# --- a message kept whole reads exactly like one kept as text (ADR-0264, amended) ---------
+
+
+def _recalled(answer: str) -> list[str]:
+    """Every line of a random recall; only the order it drew them in is taken out."""
+    return sorted(re.sub(r"^\d+\. ", "", line) for line in answer.splitlines())
+
+
+async def _everything_read(db: ConversationDB, identity: AgentIdentity) -> dict[Any, Any]:
+    """Every way the old conversations come back to a soul: found, read in full, recalled."""
+    found = {
+        (source, query): [
+            await search(identity, source=source, query=query, **extra)
+            for extra in ({}, {"role": "assistant"}, {"date_start": "2026-05-13"})
+        ]
+        for source in ("legacy", "all")
+        for query in ("", "cat", "photo", UNSEEN, "REDACTED", "archived_whole")
+    }
+    ref = _shown_ref(await search(identity, source="legacy", query="cat"))
+    recalled = await gateway.memory_tools(action="random", identity=identity)
+    store = db.manager.get_legacy_sync_service().get_store(identity)
+    return {
+        **found,
+        "in full": await _read_all(ref, identity, source="legacy"),
+        "recalled": _recalled(recalled),
+        "by id": [store.get_message(message_id) for message_id in ("ask", "reply", "short")],
+        "counts": store.get_stats(),
+    }
+
+
+async def test_a_message_kept_whole_reads_the_same_as_one_kept_as_text(
+    conversation_db: ConversationDB,
+) -> None:
+    whole = [{**node, "archived_whole": True} for node in whole_messages()]
+    whole[1]["content"] = "it is a cat " + "長" * 400  # shortened in the listing, so it has a ref
+    # a short reply shows everything that is printed after its words
+    whole.append({**whole[1], "id": "short", "parentId": "reply", "content": "ok"})
+    text_only = [
+        {key: node[key] for key in ("id", "role", "content", "timestamp")} for node in whole
+    ]
+    sync = conversation_db.manager.get_legacy_sync_service()
+    for identity, messages in ((A, text_only), (B, whole)):
+        payload = [{"id": "trimmed", "title": "標題", "messages": messages}]
+        assert sync.archive_payload(identity, payload, "x.json") == 3
+
+    before, now = [await _everything_read(conversation_db, who) for who in (A, B)]
+
+    assert now == before
+    assert len([line for line in now["recalled"] if "曾說過" in line]) == 3
+    # recall is the one way that loads the other fields as well: none of them may be printed
+    assert not [line for line in now["recalled"] if UNSEEN in line or "archived_whole" in line]
+    for source in ("legacy", "all"):
+        success(now[source, "cat"][0], 1)  # the words of the message itself are still found
+        # words that are only in an image, a step or a thought are not
+        success(now[source, UNSEEN][0], 0)
+    assert "UNSEENRESULT" not in str(now) and "UNSEENTHOUGHT" not in str(now)
