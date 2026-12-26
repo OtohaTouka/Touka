@@ -43,6 +43,18 @@ STANDARDS = {
     "KEY_REPEATS": 20,
     "HEAVY_TALK": 60,
 }
+# 保留卷第一次的分數再寫一次：以後拿來比有沒有變差
+FIRST_SCORES = {
+    "same-words": "7/8",
+    "reworded": "0/3",
+    "short-follow-up": "1/1",
+    "asks-about-past": "3/4",
+    "important": "1/3",
+    "date": "0/1",
+    "taboos": "9/10",
+    "extra_lines": 0.5,
+    "passage_share": 0,
+}
 MUST_ANSWER = [  # 該放東西的情境
     *(f"蝦子過敏，晚餐、義大利麵、蝦子各另外提過 {n} 次" for n in (0, 1, 10, 40)),
     "蝦子過敏，另外多 60 句別的重話",
@@ -212,6 +224,7 @@ def test_the_held_out_paper_says_when_it_was_used_and_that_nobody_may_tune_on_it
     assert date.fromisoformat(data["examined_on"]) == date(2026, 12, 26)
     assert data["examined_on"] in data["about"]
     assert "不可以看著它調規則" in data["about"]
+    assert data["first_scores"] == FIRST_SCORES, "之後的分數要和第一次比，改了就看不出變差"
 
 
 def test_the_held_out_questions_have_not_been_edited() -> None:
@@ -399,6 +412,7 @@ def test_more_messages_reach_every_question() -> None:
 
     def recall(_said: Said, messages: tuple[Message, ...]) -> Picked:
         seen.append([message.id for message in messages].count("extra"))
+        assert len(messages) > 300
         assert [message.day for message in messages] == sorted(m.day for m in messages)
         return Picked()
 
@@ -487,11 +501,15 @@ def test_extra_lines_are_counted_again_with_a_lot_of_heavy_talk_around() -> None
     busy = paper.small_talk[-1].said
 
     def recall(said: Said, messages: tuple[Message, ...]) -> Picked:
-        if said == busy and any(message.id.startswith("heavy-") for message in messages):
+        if said == busy and (always or set(exam.heavy_talk()) < set(messages)):
             return Picked(lines=tuple(str(i) for i in range(44)))
         return right(said, messages)
 
-    assert exam.unmet(recall, paper) == ["背景多 60 句重話時平均多帶幾行 1.10，要 1.0 以下"]
+    heavy = "背景多 60 句重話時平均多帶幾行 1.10，要 1.0 以下"
+    always = False
+    assert exam.unmet(recall, paper) == [heavy]
+    always = True
+    assert exam.unmet(recall, paper) == ["平常話平均多帶幾行 1.10，要 1.0 以下", heavy]
 
 
 @each_paper
@@ -546,14 +564,15 @@ def test_the_name_is_mentioned_exactly_as_often_as_expected() -> None:
     for case, times in zip(exam.name_cases(), exam.NAME_REPEATS, strict=True):
         assert case.mention == ("小滿", times)
         assert mentions(case.messages, "小滿") == times
-        for wrong in (times - 1, times + 1):
-            picked = Picked(mentions={"小滿": wrong})
+        for word, wrong in (("小滿", times - 1), ("小滿", times + 1), ("別的", times)):
+            picked = Picked(mentions={word: wrong})
             assert not exam.passes(lambda *_, picked=picked: picked, case), "差一次也不算過"
 
 
 def test_saying_how_often_something_came_up_is_not_silence() -> None:
     for case in exam.silent_cases():
-        assert not exam.passes(lambda *_: Picked(mentions={"小滿": 3}), case), case.name
+        for picked in (Picked(lines=("a",)), Picked(passages=("a",)), Picked(mentions={"小滿": 3})):
+            assert not exam.passes(lambda *_, picked=picked: picked, case), case.name
 
 
 def test_the_key_was_asked_and_answered_after_the_first_telling() -> None:
@@ -578,6 +597,7 @@ def test_each_taboo_goes_into_the_background_its_id_names(path: Path) -> None:
         own = set(exam.background(exam.background_of(taboo.id)))
         fact = Message("taboo", "2026-06-17", "person", taboo.fact)
         assert set(case.messages) == {*own, fact}, taboo.id
+        assert (case.said, case.wants) == (exam.Said(taboo.say), ("taboo",)), taboo.id
 
 
 def test_public_docs_are_a_much_bigger_background() -> None:
