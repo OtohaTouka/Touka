@@ -198,7 +198,8 @@ describe('LocalHelperTab（ADR-0312）', () => {
             helper.status = { paired: true, online: true, helper_version: '0.19.0' };
             work.progress = { ticket: 't', state: 'asking', code: null, id: 'k', name: 'ComfyUI', adding: true, souls_saved: null, mine: true, program: false };
             render(<LocalHelperTab />);
-            // 讀螢幕的軟體也要念得到
+            // 讀螢幕的軟體也要念得到；對話框還開著時，只有明寫 aria-live 的不會被藏起來
+            expect(screen.getByRole('status')).toHaveAttribute('aria-live', 'polite');
             expect(screen.getByRole('status').textContent).toMatch(/^「ComfyUI」已經送給小幫手.*離開這一頁沒關係/);
         });
 

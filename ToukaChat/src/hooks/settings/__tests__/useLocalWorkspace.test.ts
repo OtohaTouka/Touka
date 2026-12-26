@@ -198,12 +198,13 @@ describe('現在顯示哪一件', () => {
     describe('勾的靈魂沒有存好', () => {
         const LOST = { ...MINE, state: 'done', souls_saved: false } as const;
         const saved = (souls: string[], workspace: LocalWorkspaceProgress | null) => page(workspace, { folders: [{ ...LISTED, souls }] });
-        async function lost() {
+        /** `had`：知道沒存成時，名單上已經有的靈魂；`null` 是那時看不到名單。 */
+        async function lost(had: string[] | null = []) {
             answers(MINE);
             const view = open();
             await view.sent();
             view.read(page({ ...MINE, state: 'done' })); // 還在存
-            view.read(page(LOST));
+            view.read(had ? saved(had, LOST) : page(LOST, { folders: null }));
             return view;
         }
 
@@ -221,6 +222,30 @@ describe('現在顯示哪一件', () => {
             expect(now().own?.souls_saved).toBeNull();
             read({ kind: 'failed' });
             expect(now().own?.souls_saved).toBeNull();
+        });
+
+        it.each<[string, LocalWorkspaceProgress | null]>([
+            ['又收了別件', OTHER], ['重開或過期', null],
+        ])('Touka %s才忘了它：名單上原本就有的不算選好了，多了新的才算', async (_, next) => {
+            const { now, read } = await lost(['Hana']);
+            read(page(LOST, { folders: null })); // 小幫手斷線一下，原本有誰還是記得
+            read(saved(['Hana', 'Rin'], LOST)); // 剛存好、Touka 還沒忘的那一刻：不把新的當成原本就有
+            read(saved(['Hana'], next));
+            expect(now().own?.souls_saved).toBe(false);
+            read(saved(['Hana', 'Rin'], next));
+            expect(now().own?.souls_saved).toBeNull();
+        });
+
+        it('別的資料夾多了靈魂：和這一件無關，照樣提醒', async () => {
+            const { now, read } = await lost();
+            read(page(null, { folders: [{ ...LISTED, id: 'k2', souls: ['Rin'] }, { ...LISTED, souls: [] }] }));
+            expect(now().own?.souls_saved).toBe(false);
+        });
+
+        it('一直沒看到名單上原本有誰：分不出來，照樣提醒', async () => {
+            const { now, read } = await lost(null);
+            read(saved(['Hana'], null));
+            expect(now().own?.souls_saved).toBe(false);
         });
 
         it('以前就記得的靈魂不算選好了：Touka 還說沒存成就照樣提醒', async () => {
