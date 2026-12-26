@@ -366,7 +366,7 @@ full 補存未確認保留非 active registry 富樹。Notice 提供唯讀核對
 - 資料：`hooks/useEarlierMessages.ts`，離清單頂端 `LOAD_WITHIN`（5）則以內拿一頁（端點見 [PROXY_INTERFACE](PROXY_INTERFACE.md)），失敗後要按「再試一次」或離開頂端再回來才會再問；換對話、帳號、後端後才回來的丟掉。怎麼接是純函式 `lib/chat/earlierMessages.ts`：`followTree`（開著的對話剛好被剪：被剪的那幾則從手上這一份留下來；中間剪了不只一次、接不上就清掉重拿）、`addPage`（同一則只留一份）、`displayTree`（只給顯示的樹，把較早的接在對話的根上面）。
 - 界線：拿到的只在這個 hook 的狀態，**不可以放進 `history`**：存檔、送出、用量表（`ContextMeter`）、`countRounds`、成品區、`lastMessage` 一律照舊看 `history`／`linearMessages`。清單、訊息導覽列、捲動用 `earlier.items`，畫訊息用 `earlier.tree`。
 - 捲動：家對話的清單 `Header` 要是空的（`NoHeader`，模組層級的固定元件），橫幅 `ConversationBanners` 放在清單上方；頂端有東西時往上載入會閃一格。`firstItemIndex` 從 1,000,000 往下減、換對話不歸零（歸零時清單會整片空白）；`rangeChanged` 與 `itemContent` 給的索引要扣掉它，`scrollToIndex` 用從 0 開始的索引。`skipAnimationFrameInResizeObserver` 不可以拿掉。自動捲到底看 `earlier.scrollKey`：一般對話是則數，家對話是則數和最後一則都換了才變。
-- 畫法：每一則包在 `MessageFrame`。較早的一律 `readOnly`，步驟先過 `endedStep`；會讓讀屏馬上唸的標示用 `useLiveRole('alert'|'status')` 給 `role`（`PastMessageContext`），新加這類提示也要用它。細線 `HistoryDivider` 只吃 `name`、`hint`，畫在最後一則較早的下緣、原有的留白裡，不可以讓那一列變高；`whole: false` 的在交界寫「只留下文字」，什麼都沒留下的寫一行說明。`EarlierStatus` 說拿到幾則、拿不到時給「再試一次」。
+- 畫法：每一則包在 `MessageFrame`。較早的一律 `readOnly`，步驟先過 `endedStep`；會讓讀屏馬上唸的標示用 `useLiveRole('alert'|'status')` 給 `role`（`PastMessageContext`），新加這類提示也要用它。細線 `HistoryDivider` 只吃 `name`、`hint`，畫在最後一則較早的下緣、原有的留白裡，不可以讓那一列變高；`whole: false` 的在交界寫「只留下文字」，什麼都沒留下的寫一行說明。`EarlierStatus` 說拿到幾則、拿不到時在清單下緣給「再試一次」。
 - 已知限制：VS Code 外掛（`ToukaIDE/src/webview/main.js`）自己畫訊息，看不到較早的；手機上細線太長會截短、提示那句不顯示（`aria-label` 有整句）。
 匯入時確認視窗算進「會覆蓋」的編號，使用者同意後那一次存檔讀存檔、帶它的版本送出（`syncSession` 的 `overwrite`，只對那一次有效；ADR-0313）。
 恢復成功後同 session 可開下一回合；無痕所有終態只留 memory，不要求持久核對或 retry。
