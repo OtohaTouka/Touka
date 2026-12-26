@@ -8,7 +8,7 @@ import {
 import { newChatWith, openChat, openSideMenu, selectSoul, sendMessage, shot } from "./lib/ui";
 
 // 從 Touka 設定電腦上的工作區（ADR-0383）：畫面上選好、小幫手只跳一個視窗問要不要、同意了才算。
-// 小幫手是假的，資料夾不是任何人電腦上的位置。
+// 小幫手是假的，資料夾不是任何人電腦上的位置；名稱也別和其他檔的專案用的一樣，不然視窗會多列那個專案。
 const place = (name: string) => `Z:\\E2E\\${name}`;
 const folder = (name: string, executable = true, writable = true) => ({ name, path: place(name), writable, usable: true, executable });
 
@@ -68,31 +68,31 @@ test("設定頁新增工作區：同意之後勾的靈魂馬上用得到、沒�
     await expect(add).toBeVisible();
     await expect(page.getByText("請小幫手開放資料夾")).toHaveCount(0);
 
-    await askToAdd(page, "ComfyUI");
+    await askToAdd(page, "畫圖環境");
     await page.getByRole("dialog").getByRole("checkbox", { name: /^WorkspaceSoul/ }).check();
     await shot(page, info, "add");
     const asked = atTheWindow(helper, AGREED);
     await submit(page);
     const job = await asked;
     expect(job.args).toEqual({
-      path: place("ComfyUI"), writable: true, executable: true, network: false, python: true, souls: ["WorkspaceSoul"],
+      path: place("畫圖環境"), writable: true, executable: true, network: false, python: true, souls: ["WorkspaceSoul"],
     });
-    await expect(page.getByText(/^「ComfyUI」：小幫手正在檢查和設定/)).toBeVisible();
+    await expect(page.getByText(/^「畫圖環境」：小幫手正在檢查和設定/)).toBeVisible();
     await helper.open([], { workspace: { job: job.id, working: true } });
     await shot(page, info, "checking");
-    await helper.open([folder("ComfyUI")], { workspace: { job: job.id, working: false } });
-    await expect(page.getByText("「ComfyUI」開放好了。")).toBeVisible();
+    await helper.open([folder("畫圖環境")], { workspace: { job: job.id, working: false } });
+    await expect(page.getByText("「畫圖環境」開放好了。")).toBeVisible();
     await expect(page.getByText("可以用的靈魂：WorkspaceSoul")).toBeVisible();
     await shot(page, info, "added");
 
-    await page.getByRole("button", { name: "放寬「ComfyUI」的設定" }).click();
+    await page.getByRole("button", { name: "放寬「畫圖環境」的設定" }).click();
     await page.getByRole("checkbox", { name: "可以上網" }).check();
     await expect(page.getByText("打開時，正在這個資料夾裡跑的程式會停。")).toBeVisible();
     await shot(page, info, "widen");
     const rejected = atTheWindow(helper, REJECTED);
     await submit(page);
     expect((await rejected).args).toMatchObject({ network: true, python: false, souls: ["WorkspaceSoul"] });
-    const why = page.getByText(/^上次送的「ComfyUI」沒有改。你在小幫手按了拒絕/);
+    const why = page.getByText(/^上次送的「畫圖環境」沒有改。你在小幫手按了拒絕/);
     await expect(why).toBeVisible();
     await page.reload();
     await openLocalHelperTab(page);
@@ -101,9 +101,9 @@ test("設定頁新增工作區：同意之後勾的靈魂馬上用得到、沒�
 
     await openChat(page);
     await newChatWith(page, "WorkspaceSoul");
-    expect(await told(page, "你看得到哪些資料夾？")).toContain('"ComfyUI"');
+    expect(await told(page, "你看得到哪些資料夾？")).toContain('"畫圖環境"');
     await newChatWith(page, "LeftOutSoul");
-    expect(await told(page, "那你看得到哪些資料夾？")).not.toContain('"ComfyUI"');
+    expect(await told(page, "那你看得到哪些資料夾？")).not.toContain('"畫圖環境"');
   } finally {
     await helper.stop();
   }

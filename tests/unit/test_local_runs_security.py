@@ -1417,22 +1417,30 @@ async def test_pressing_many_times_asks_once(
     assert await _rest(rig) == 1
 
 
-async def test_a_new_pairing_ends_a_stop_from_before_the_helper_was_back(rig: LocalRig) -> None:
+async def _press_before_the_helper_is_back(rig: LocalRig, monkeypatch: pytest.MonkeyPatch) -> str:
+    """Touka 剛重開、小幫手還沒來過就按；假的小幫手不會剛好搶先來輪詢."""
+    with monkeypatch.context() as restarted:
+        restarted.setattr(type(rig.bridge), "online", property(lambda _bridge: False))
+        rig.bridge._generation = None
+        return await _press("run-7")
+
+
+async def test_a_new_pairing_ends_a_stop_from_before_the_helper_was_back(
+    rig: LocalRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """剛重開時按的是舊配對的：換了配對就不送給新的."""
-    rig.bridge._generation = None
-    rig.bridge._last_poll = None
-    assert await _press("run-7") == "asked"
+    assert await _press_before_the_helper_is_back(rig, monkeypatch) == "asked"
     rig.bridge.invalidate(2)
     await _until(lambda: _record().finished)
     assert rig.helper.named("run_stop") == []
 
 
-async def test_a_stop_before_the_helper_is_back_is_still_sent(rig: LocalRig) -> None:
+async def test_a_stop_before_the_helper_is_back_is_still_sent(
+    rig: LocalRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Touka 剛重開、小幫手還沒來過就按：它來了之後要送到，不能當成換了配對（獨立審查）."""
-    rig.bridge._generation = None
-    rig.bridge._last_poll = None
     rig.helper.program = Program(running=True)
-    assert await _press("run-7", PERSON) == "asked"
+    assert await _press_before_the_helper_is_back(rig, monkeypatch) == "asked"
     rig.bridge._generation = None
     assert _runs()._over(_record()) is False, "還沒來過的不算換了配對，等多久都一樣"
     await _until(lambda: _record().stopped)

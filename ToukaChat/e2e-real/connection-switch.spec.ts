@@ -137,6 +137,7 @@ test("換後端：新網址連不上就不換，人還在、可以重試", async
   await openConnectionsTab(page);
   const cookieBefore = await refreshCookie(context);
   const stored = () => page.evaluate(() => window.localStorage.getItem("touka_connections"));
+  await expect.poll(stored).not.toBeNull(); // 畫面第一次存清單可能比這裡晚
   const listBefore = await stored();
 
   await addProxy(page, backend.origin);
