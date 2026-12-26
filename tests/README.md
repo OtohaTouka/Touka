@@ -414,6 +414,10 @@ tests/
 | `support/unseen_windows.py` | 小幫手測試開的 Tk 視窗桌面上看不到、測完一定關掉：放在螢幕外、透明、工作列沒有按鈕，沒有回應時 Windows 也不另外畫一個；叫到沒換掉的真對話框，測試就失敗，從按鈕叫的也一樣（`unit/local_helper/conftest.py` 替每個測試套上）。`windows_released` 包住每個測試，跑完後由開視窗的那條執行緒回收視窗物件，測試失敗也一樣（留給別的執行緒回收，Tcl 會中止整個 pytest） |
 | `unit/local_helper/test_local_helper_unseen_windows.py` | 上一列的測試（真 Tk、只在 Windows）：視窗真的開著但不在任何螢幕上、測試失敗或換掉 `destroy` 也會關掉、真對話框不會卡住、從 callback 叫的也會讓測試失敗；關掉的視窗在測試跑完時就回收 |
 | `unit/local_helper/test_local_helper_network.py` | ADR-0382：資料夾能不能上網：名單第 2 版與舊檔、關掉的順序、磁碟滿了與重開後還是關、名單壞掉後重新開放還是關、開出來不比視窗寫的寬 |
+| `unit/local_helper/test_local_helper_workspace.py` | ADR-0383：收到整份設定：章、和名單比要做什麼、什麼時候跳視窗、排隊與停收、同意之後回什麼 |
+| `unit/local_helper/test_local_helper_widen.py` | ADR-0383：放寬與打開上網：名單變了就不做、每一步失敗或當機之後還是關的 |
+| `unit/local_helper/test_local_helper_workspace_text.py` | ADR-0383：同意視窗寫什麼：現在與之後、Touka 說給誰用、租約、不能開放的原因 |
+| `unit/local_helper/test_local_helper_workspace_window.py` | ADR-0383：同意視窗與檢查視窗（真 Tk、只在 Windows）：看到最後才按得了、有東西要看就再問一次、做完才放掉位置 |
 | `unit/local_helper/test_local_helper_exec_grants.py` | ADR-0353 PR 3b：可以跑程式的資料夾在名單裡：檔案格式、只能從主視窗開、收回整筆拿掉並記住、曾經可以跑程式的位置要先走訪、基準就是看過的清單、新建空資料夾、檔案工具看不到 |
 | `unit/local_helper/test_local_helper_exec_locations.py` | ADR-0353 PR 3b：可以跑程式的位置規則：使用者與已知資料夾、PATH、工具會自動讀的位置和它們的上層，比實際位置，讀不到就拒絕 |
 | `unit/local_helper/test_local_helper_auto_run.py` | ADR-0353 PR 3b、4e：哪些項目算會被你的身分自動執行或載入（git、編輯器與 AI 工具設定、捷徑、和常用指令同名的程式） |
@@ -477,6 +481,7 @@ tests/
 | `lint/test_touka_local_win32_allowlist.py` | ADR-0353 PR 3b：小幫手 `winapi.py` 只能叫白名單上的 Win32 函式與 DLL，也不能用名稱取函式 |
 | `integration/test_dev_channel_router.py` | ADR-0335 PR 1b：開發者通道的入口：管理員入口只給人類管理員（代打、靈魂、一般使用者都不行）、CSRF、只有開啟者能產生憑證、換開啟者或作廢後舊憑證 401、開關關著 404、憑證不是身分、回報分頁與狀態只往前、公告的拒收條件（含看不見的字元）、存檔拒收對錯誤碼、查工作在事件迴圈上跑、只有開發者閘讀憑證標頭；PR 2：歷史入口只給人類管理員、不快取、不建檔、開關關著也看得到、壞檔標示與改名後的份數 |
 | `integration/test_local_bridge_router.py` | ADR-0312：配對只給人類管理員、權杖不等於身分、工作經端點來回 |
+| `integration/test_local_workspace_router_security.py` | ADR-0383：送一整份工作區設定的端點：只有配對的人本人、要當下驗證、每一格都要說、太舊的小幫手收不到、不認得的回報是不確定 |
 | `integration/test_local_folder_souls_router.py` | ADR-0376：給與拿掉靈魂的端點：只有配對的人本人、給要本人驗證、拿掉時停程式、刪除靈魂一起拿掉 |
 | `integration/test_local_run_confirm_security.py` | ADR-0353 PR 6a：確認的端點：小幫手自己的程式核對得過回覆的章、舊的搬移刪除照舊、號碼不齊拒絕 |
 | `integration/test_local_bridge_channel_security.py` | 協議第 5 版：先打招呼確認是 Touka、poll 回覆原文蓋章、配對換了或沒鑰匙、租約只能看與要求結束；連線日誌不含秘密與帳號名稱 |

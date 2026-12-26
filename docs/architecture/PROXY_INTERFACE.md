@@ -255,7 +255,12 @@
     - `GET /v1/local-bridge/folders` 每個資料夾多 `network`：`true`、`false`，或 `null`（小幫手沒說、對不上這份名單）；不要把 `null` 說成可以或不能。
     - `folders/revoke` 帶 `no_network`：成功回 `network: false`，名單不變；已經不能跑程式回 `run_not_executable`。沒有打開上網的請求。
     - `stopped_not_saved`：已經停用（或關掉）、程式會停下，但小幫手存不進去，會再試。拿掉與改成只能讀可以跑程式的資料夾也會回這個，這時 `removed` 是 `null`，選過的靈魂與專案沒有清掉。
-    - 審查員照「不能上網」放行、開始前卻不確定了：不跑，工具回 `reason=network_unclear`，再送一次會重審。
+    - 審查員照「不能上網」放行、開始前卻不確定了：不跑，工具回 `reason=network_unclear`，再送一次會重審。`run` 的內容這時多一格 `offline: "yes"`（只在審查員以為不能上網時才有）；小幫手看到現在可以上網，回 `run_network_open`，Touka 也換成 `network_unclear`（ADR-0383）。
+    - 回報多一個必填的 `workspace`：`null`，或 `{job, working}`（這次啟動以來最後一份有人同意的工作區設定，還在不在做；只告訴送來的那個配對）。Touka 現在只驗格式（ADR-0383）。
+  - 一整份工作區設定（2026-12-26，ADR-0383；要 0.19.0 以上的小幫手，還沒有畫面）：`POST /v1/local-bridge/workspaces`，body `{path, writable, executable, network, python}`，每一格都要有；可以跑程式的一定要可以改，`network`、`python` 只能和 `executable` 一起，否則 422。只給產生配對碼的人類管理員本人（403 `LOCAL_HELPER_NOT_PAIRED_HUMAN`、409 `LOCAL_HELPER_NOT_PAIRED`）、要帶信任的 Origin、要當下驗證；最多等 330 秒。回 `{status, code}`：
+    - `accepted`：人按了同意，小幫手接著做，**還沒做完**；之後的結果看小幫手的視窗與名單。`no_change`：沒有比現在寬的，什麼都沒做；要縮小請用 `folders/revoke`。
+    - `refused`：`not_opened`（拒絕）、`no_decision`（沒人按）、`exec_remove_only`（可以跑程式的只能拿掉）、`python_only_new`（用著的不能再放 Python）、`open_paused`、`approval_busy`、`approval_cooldown`、`bad_signature`、`bad_request`、`needs_new_pairing` 等，都沒有改。
+    - `error`：`helper_offline`、`helper_too_old`、`helper_busy`、`timed_out`、`pairing_changed` 是還沒交出去，沒有改；`result_unknown`、`bad_result` 是不確定，不要說成沒有改。
   - 錯誤碼多 `LOCAL_HELPER_NEEDS_NEW_PAIRING`（409）、`LOCAL_HELPER_BAD_REQUEST`（400）、`LOCAL_HELPER_PAIRING_CHANGED`（409）。
 - 在使用者電腦上跑程式（2026-12-20，ADR-0353 PR 6a；協議版號不變，只給 0.17.0 以上的小幫手）：
   - 工具 `local_terminal`：`run`（`folder`、`command`、`input`、`subfolder`）、`result`（`run`、`start`、`wait_seconds`）、`stop`（`run`）。只列給配對的人自己從網頁開始、自己的對話，而且有租約、有挑了這個靈魂的可以跑程式的資料夾（ADR-0376）；少後兩樣，或靈魂有別的擁有者（先說這個）時，經 `<tool_availability>` 告訴本人；已經列出、這一輪中途才多了別的擁有者時，呼叫會收到 `shared_soul`。不建網頁的審批卡，人的核准只在小幫手的視窗。

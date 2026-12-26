@@ -177,22 +177,22 @@ async def test_the_person_decides_in_the_window(both: _Both, *, yes: bool) -> No
     assert ("rejected" in text or "refused" in text) is not yes
 
 
+async def _until_told(both: _Both, *, network: bool) -> None:
+    """等到 Touka 聽小幫手說了那個資料夾能不能上網."""
+    async with asyncio.timeout(5):
+        while True:
+            folder = by_name(both.rig.bridge.folder_list().folders or [], NAME)
+            if folder is not None and folder.network is network:
+                return
+            await asyncio.sleep(TICK)
+
+
 async def test_closing_the_internet_reaches_touka(both: _Both) -> None:
     """小幫手說的到得了 Touka；關掉之後送來的程式不能上網（ADR-0382）."""
-
-    def told() -> bool | None:
-        folder = by_name(both.rig.bridge.folder_list().folders or [], NAME)
-        return folder.network if folder is not None else None
-
-    async def until_told(network: bool) -> None:
-        async with asyncio.timeout(5):
-            while told() is not network:
-                await asyncio.sleep(TICK)
-
-    await until_told(True)
+    await _until_told(both, network=True)
     await both.run(input=CODE)
     await asyncio.to_thread(both.helper.grants.shrink, NAME, ARGS["path"], "no_network")
-    await until_told(False)
+    await _until_told(both, network=False)
     await both.run(input=CODE)
     assert [one.network for one in both.helper.runs.started] == [True, False]
 
@@ -203,9 +203,7 @@ async def test_the_internet_opened_after_the_review(
     """審查員以為不能上網才放行，之後人在小幫手打開了：小幫手自己就不跑，不靠 Touka 聽說了沒有."""
     grants, bridge = both.helper.grants, both.rig.bridge
     await asyncio.to_thread(grants.shrink, NAME, ARGS["path"], "no_network")
-    async with asyncio.timeout(5):
-        while by_name(bridge.folder_list().folders or [], NAME).network is not False:
-            await asyncio.sleep(TICK)
+    await _until_told(both, network=False)
     codes: list[str | None] = []
     deliver = bridge.deliver
 
@@ -224,6 +222,8 @@ async def test_the_internet_opened_after_the_review(
     assert codes == ["run_network_open"]
     assert '"reason": "network_unclear"' in text
     reviewed["during"] = None
+    # 聽說之前再送，會照樣當成不能上網、再被擋一次
+    await _until_told(both, network=True)
     await both.run(input=CODE, mode="Auto")
     assert [one.network for one in both.helper.runs.started] == [True]
 
