@@ -69,7 +69,7 @@
     "touka_local/update_text.py": "8512cfb8855ba8ed22d25c1679d32d8085987b05f1db6dfe026de6cd314fd9c7",
     "touka_local/updater.py": "79a711d52a8ca0e52097795ee2a87d4285a8e8e8c2c699f7aad65136f2b6813b",
     "touka_local/versions.py": "9a1a8d8ca8ee37d9e6f36fcde5d2718de2744e1606434395ccd016acab4d29db",
-    "touka_local/view.py": "0eaa2dd6eac528c3b76bf0f0f2379ee89099449dd66fb0530dd325a0b2ca8115",
+    "touka_local/view.py": "e8849d453da30c04c7771b3935ff218b1ff84fb5d72e4281c5178424de8b0ccc",
     "touka_local/watch_panel.py": "cff3b18082f8f4d7a6f2e9c4ed58825328d37e72239fb3a8cc30cfbc0c547a71",
     "touka_local/widgets.py": "dea4480171406b8b5a02cbb0def21ce774d03e0f8c5e0beff89c324158985cbc",
     "touka_local/winapi.py": "4ac342ea4c988753510174011edef0a496cf17b8af00ba8a04af9144c130c707",

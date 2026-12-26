@@ -39,11 +39,11 @@ from touka_local.workspace import WorkspaceRequest
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
-    from touka_local.grants import Grant
 
     from touka_local.cage_watch import Finding
     from touka_local.cages import Cage
     from touka_local.executable_scan import AutoRunItem, ScanResult
+    from touka_local.grants import Grant
     from touka_local.lease import LeaseStatus
     from touka_local.rollback import Offer, VersionBook
 
