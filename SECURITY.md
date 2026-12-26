@@ -225,7 +225,7 @@ Touka 的權限是以「使用者都互相信任」來設計的：擁有靈魂�
 - F1–F7 的指令位置認 shell 保留字後面（`if rm …`，ADR-0371 起）與合寫的 `-lc`（`bash -lc 'rm …'`）；還不認 `coproc`（F8 認）。前綴解析每段只把前 2 個帶值選項後面的字也當指令試（選項表寫錯、第 3 個之後真的是指令時認不出來；照「是值」往下找仍會找到後面真正的指令）。
 - 「任何位置」那層會多擋：`echo "git push"`、`echo '$(git commit)'`、提到 `gh pr` 的字串、搜尋 `git -c` 的指令、包裝指令後面恰好出現 `gh`、`tea` 這類詞、heredoc 內文或一般文字裡的 `hub`、`tea`（`This hub repo …`）、直接執行 `git-` 開頭的腳本，都要人核准；內嵌或包裝指令疊超過 3 層時看得到 git 一類的詞就算，包裝指令還加上萬用字元。`GIT_PAGER=cat git log`、`xargs git add`、`git status && bash`、`git config user.email`（舊寫法的讀取）也照「看得到就算」多擋；包裝指令後面 `./`、`~/` 開頭、最後一段是 `hub`、`tea`、`gh` 或 `git-*` 的路徑（`npx eslint ./src/hub`）、`git ls-files | xargs grep -l sh`、沒加引號又有 `$(…)` 的 heredoc 內文裡的 git 一類的詞、`mkdir -p src/{a,b} && git status`、`echo ${name,,} && git status`、引號裡有不成對括號的 `$(…)` 又有 git 一類的詞、疊 4 層包裝又有萬用字元（`uv run npx watch flock /tmp/l ls *.txt`）也會被擋。
 - 刻意混淆的寫法認不出來：ANSI-C 引號 `$'\''` 讓拆句判斷錯、`{fd}>/dev/null git …`、`env -vS'…'`／`env -iS'…'`／`env -a`、`exec -a x git …`、`time { …; }`／`time ! git …`、不換行空白（U+00A0）或垂直定位字元接 `#`、變數組字的大括號 `{$x,g}it`；cmd 不把 `#` 當註解、PowerShell 的區塊註解 `<# … #>`（只在 Windows 原生模式，推送仍由任何位置那層擋）；命令字串本身以 `+` 或 `-` 開頭（`bash -c -- '+x; git reset --hard HEAD~3'`、`script -qc '-x; …' /dev/null`、`su bob -c '-x; …'`）會被當成選項跳過（推送一類仍由任何位置那層擋，列為後續）。heredoc 只有加了引號的結尾標記、又沒交給 shell 或 `source` 時，內文才當資料不拆；沒加引號、內文有 `$(…)` 或反引號的照拆。
-- 既有的遮金鑰規則（`utils/secrets.py` 與前端 `lib/chat/toolRecords.ts` 共用的 PRIVATE KEY、JWT 樣式）遇到特別排列的大量輸入是平方時間（安全審查實測 PRIVATE KEY 218 KiB 約 4.3 秒、JWT 64 KiB 約 0.49 秒）。git 計畫的新程式不用這兩條，舊的要前後端一起改，另列後續任務。
+- 遮金鑰分段掃的那一條路（`find_secrets`、`mask_found_secrets`，git 工具、commit 前的檢查與子代理的紀錄在用），從 2026-12-27 起時間都和長度成正比。另有一條一次比對整份文字的路還沒改，另列後續任務。
 - `git_write`（PR 4a）：proxy 檢查之後、git 執行之前若 `.git` 被別的指令改掉，只有 tree 比對、`hash-object` 編號比對與 `update-ref` 舊值比對把關；`update-index` 會重讀工作區、套 clean filter，擋它的是 `--attr-source=<空 tree>`、`core.attributesFile=/dev/null` 與 `info/attributes` 的檢查；被拒時檔案內容可能已寫進物件庫（沒有引用，`git gc` 會清）；重置或刪除靈魂、執行器中途不能用時暫存區可能留著那次的項目（分支不動；按停止會停在下一步之前並還原，其他被拒也會還原，還原失敗時錯誤帶 `index_restored: false`）；金鑰掃描裡 HEAD 版本已經有同一種、同一段命中文字的不報（同一個檔裡重複或重新排列已經有的那一段不報），私鑰只看得到 BEGIN 標記，一律報；不能 commit 的檔名只看最後一段，`.aws/credentials`、`.docker/config.json`、`.kube/config` 這類要看路徑的帳密檔與 `id_rsa.bak`、`.old`、結尾 `~` 的備份名不擋（只剩金鑰掃描）；金鑰掃描只在有 BOM 時照 UTF-32／16 解碼，沒有 BOM 的 UTF-16、base64 與壓縮檔裡的金鑰掃不到；`core.filemode` 只看 repo 自己的 config，檔案照原樣 commit（不照 `core.autocrlf`、`text=auto` 換行）；雙向控制字元只在 `git_write` 的路徑與訊息擋，讀 git 的畫面照常列出；訊息裡的 U+2028 仍收（只是換行）；舊式 `PGP SECRET KEY BLOCK`、SSH1 與 age 的私鑰認不出來，金鑰中間夾零寬字元時掃描比不到；BOM 和內容的編碼不一致時掃不到；分支名稱裡的金鑰不掃（路徑裡的會擋，回 `blocked_file`）；只差大小寫的已有分支由同名檢查擋下（NTFS 上新建 `Feature` 會蓋掉 packed 裡的 `feature`，回 `bad_branch_name`）；每次 commit 與 new_branch 都讀整個 packed-refs（上限 8 MiB，超過回 `too_large`）。審批卡畫的是還沒驗證的參數：卡上 `paths` 一定排第一，但模型多帶、驗證才拿掉的鍵塞換行仍能把 `branch`、`message` 推到要捲動的地方（所有工具都有，後續小 PR 一起修）。`AUTO_MERGE`、`MERGE_AUTOSTASH` 這類不以 `_HEAD` 結尾的 git 名字仍能當分支名；遠端只在 config 設好、還沒有 ref 時，或之後才加的遠端，以它開頭的分支擋不到；只有 `origin/topic` 時建 `topic` 會改變 `git switch topic` 的結果，和檔名同名的分支會讓 `git checkout <檔名>` 切到分支；`.git` 最上層任何內容是 commit 編號的檔都會遮住同名分支（前提是有人寫得到 `.git`）。路徑掃金鑰會多擋 `sk-learn-pipeline.py`、`xox…-` 開頭、含 `Bearer ` 加 12 個以上字（會跨過 `/`）的名稱與用範例金鑰命名的測試資料，HEAD 已有的這類檔修改與刪除也擋（請使用者自己 commit）。路徑要 `isprintable()`（零寬字元、NBSP、全形空白的檔名不收），訊息不收所有 Cf（ZWJ emoji、軟連字號也不收）；`refs/<名稱>` 是資料夾時（如 `notes`）名稱也算被用掉；loose 已有 `topic/x` 時建 `topic` 回 `repo_invalid`；`FF FE 00 00` 開頭的 32 MiB 檔記憶體尖峰約 224～352 MiB，由 60 秒時限收住。
 - git 畫面（PR 2）：人自己在靈魂寫得到的 repo 裡打 git（`git push`、`git status`…），git 會照 repo 裡的設定執行程式（`.git/hooks`、`core.hooksPath`、`core.fsmonitor`、`core.sshCommand`、帶 `!` 的 `credential.helper`、`remote.*.receivepack` 等），靈魂用檔案工具就寫得到（不經底線），例如 `pre-push` hook 把 commit 推到 main；推送提示不看這些（讀到的時候沒有不代表人打指令時沒有）。推送前先檢查 `.git/hooks` 與 `.git/config`，或用乾淨的 clone（側欄 git 區塊一定有一句這個提醒）。畫面上的 diff 不遮金鑰（只給有權看專案的人）。
 - 看的工具 `git`（PR 4b）：輸出先跳脫（寫成 `\u{XXXX}`）再遮金鑰：`Bearer`、`Authorization` 與權杖之間是不換行空白這類特殊空白、金鑰中間夾零寬字元時遮不到；超過 8 KB、又剛好跨在 60 KB 截斷點或 4 KiB 分段重疊上的權杖可能沒遮。diff 片段裡沒有私鑰開頭標記時本體照樣顯示（`read` 也讀得到）；repo 內容放私鑰開頭標記或大量像金鑰的字串，能讓輸出後段被遮或整份不給（會說原因）。`.aws/credentials`、`.kube/config`、`credentials.json` 不在隱藏名單。commit 訊息第一行與作者名讀的時候就截到 1,000／200 字，跨在那裡的金鑰前段會顯示。
@@ -235,6 +235,7 @@ Touka 的權限是以「使用者都互相信任」來設計的：擁有靈魂�
 子代理做了什麼（工具、參數、結果與它寫下的字）跑的時候在記憶體，做完存在 `data/temp/subagent_runs` 7 天，給畫面看；看得到派它的靈魂的人才看得到，無痕對話只給送出那一輪的人、不寫硬碟。看不到和沒有紀錄，回的內容、標頭與狀態碼一樣（花的時間沒有刻意拉平）。
 
 - 金鑰照鍵名與樣式遮：名字像密碼而且值有引號的（`"password": "…"`、`password = "…"`、`os.environ["API_KEY"] = "…"`，JSON 裡再包 JSON 也算）、大寫的環境變數（`DB_PASSWORD=…`）、網址裡的帳密，以及 git 工具輸出的同一組金鑰樣式。這是盡量遮，不是保證：認不出來的會留在紀錄裡，例如沒有引號的 `password: …`、小寫的 `password=…`、數字或清單（`"password": 1234`、`"tokens": ["…"]`）、名字和值分開寫的（`{"name": "API_KEY", "value": "…"}`、`os.getenv("API_KEY", "…")`）、值在下一行的、環境變數的值裡反斜線後面那段、中間夾零寬字元的。給靈魂讀的全文（`data/temp/subagent_outputs`）是子代理的答案，不遮。
+- 太長而切掉中間的輸出（2026-12-27 起），切口兩邊緊接著、6 個字以上、都是金鑰會用的字，整串拿掉；剛好在那裡的一般文字或路徑也會少一段。只剩 5 個字以下的、裡面有別的符號的密碼，留在切口另一邊的那一截認不出來；私鑰的開頭標記在被切掉的那段裡時，切口後面只拿掉緊接著的一行。只認共用的五種截斷說明（步驟存檔、指令輸出、還在跑的指令、即時輸出、結果太長）；個別工具自己切短的（例如搜尋結果的一行、文件的一頁）與外部程式切短的認不出來。
 - 同一個靈魂的每位主人與管理員都看得到一般對話的子代理紀錄（同 `/v1/ui/activity`，ADR-0342 決定 14）。群聊例外要注意：別人開的群聊，成員靈魂的主人打不開那段對話，但看得到自己的靈魂在裡面派出的子代理。
 - 一筆紀錄用對話編號加工具編號認。猜中別人這兩個編號的人，自己一派工就會把那一筆刪掉（內容看不到）。只放記憶體的 50 筆是全站共用，舊的會被擠掉。
 - 刪掉對話或靈魂後，兩種紀錄最多再留 7 天就讀不到；檔案在下一次存紀錄或 Touka 啟動時刪掉。
@@ -354,6 +355,15 @@ Guard #23 以 HIGH／CRITICAL 為阻擋門檻；moderate／low 隨上游相容�
 ## Known Resolved Vulnerabilities
 
 以下是歷次內部審計與修補的紀錄。C1–N12、P1–P34、DA1–DA28、SP1–SP8 這類編號是當時審計批次裡的項目代號；設計與取捨寫在各項附的 ADR。開源之前的修補發生在私人 repo，文中的 PR 編號與 commit 在這個 repo 找不到。
+
+### 遮金鑰遇到特別排列的長內容會讓 Touka 停住；輸出切短時留下半把金鑰（2026-12-27，ADR-0359 修訂）
+
+| 弱點 | 嚴重度 | 修正與驗證 |
+|---|---|---|
+| 檢查金鑰時，某些排列的長內容要花的時間是長度的平方，那幾秒整個 Touka 沒有回應（子代理的紀錄、git 工具與 commit 前的檢查） | 🟡 Medium（可用性） | JWT 換成時間和長度成正比的找法，找到的位置和原本的樣式一模一樣（`secrets._jwts`）；沒有長度上限的文字一律分段比對，每 64 KB 真的停 1 毫秒讓別的工作跑（`secrets.scan`）。`tests/unit/test_find_secrets_security.py`、`tests/unit/test_step_redaction_security.py` |
+| 太長的輸出只留頭尾或只留結尾時，剛好在切口上的金鑰會剩下半把，子代理的紀錄（畫面看得到、存 7 天）沒有遮 | 🟡 Medium | 認得五種共用的截斷說明（指令輸出、還在跑的指令、即時輸出、太長的結果、步驟存檔），切口兩邊像金鑰的那一串都拿掉；有名字的密碼從切口前面遮到後面那一行的收尾引號（`step_redaction._half_keys`、`_value_end`）。`tests/unit/test_step_redaction_security.py` |
+
+以前存下的紀錄不會重新遮，最多 7 天後自動刪掉。認不出來的情形見上方[子代理的步驟與完整輸出的已知限制](#子代理的步驟與完整輸出的已知限制adr-0359)；另一條一次比對整份文字的路還沒改，見上方「git 的已知限制」。
 
 ### 沒登入也看得到靈魂與自訂模型的名字（2026-12-26，ADR-0034 修訂）
 
