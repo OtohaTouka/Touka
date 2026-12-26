@@ -391,6 +391,40 @@ def test_not_getting_opened_leaves_no_mark_that_was_not_there(
     assert world.book.opens_online(COMFY)
 
 
+@pytest.mark.parametrize("stuck", ["the mark", "the list"])
+def test_a_folder_that_was_taken_out_still_starts_over(
+    world: World, monkeypatch: pytest.MonkeyPatch, stuck: str
+) -> None:
+    """拿掉了、記號還沒刪掉，重新開放又沒成：拿掉是新的一次，記號之後照樣刪掉，不會又補回來。"""
+    _closed(world)
+
+    def fail(*_args: object) -> None:
+        raise PermissionError(5, "denied")
+
+    with monkeypatch.context() as patch:
+        if stuck == "the mark":
+            patch.setattr(ExecRecords, "open_network", fail)
+            world.book.remove("ComfyUI")
+        else:
+            patch.setattr(grants_module, "durable_replace_text", fail)
+            assert _code(lambda: world.book.remove("ComfyUI")) == "stopped_not_saved"
+        world.settle()
+    assert (len(_marks(world)), world.book.unsaved) == (1, True)
+    with monkeypatch.context() as patch:
+        if stuck == "the mark":
+            patch.setattr(ExecRecords, "open_network", fail)
+        else:
+            _not_saved_online(patch)
+        with pytest.raises(OpenStopped):
+            _open_asked(world, world.book.seen(COMFY))
+    for _ in range(2):
+        world.settle()
+        world.book.add(NOTES, writable=False)
+        world.book.remove("Notes")
+        assert (_marks(world), world.book.unsaved) == ([], False)
+    assert world.book.opens_online(COMFY)
+
+
 def test_a_mark_still_to_be_put_back_does_not_close_it_later(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:

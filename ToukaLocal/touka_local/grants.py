@@ -319,10 +319,9 @@ class GrantBook:
         if records is None:
             return
         programs = [grant for grant in self._grants if grant.executable]
-        # 後來開放成了的，照名單上的那一筆
-        self._put_back = [
-            p for p in self._put_back if not any(same_path(p, g.path) for g in programs)
-        ]
+        # 後來開放成了的照名單上的那一筆；拿掉了的是新的一次，記號要刪掉（下面）
+        known = [*(grant.path for grant in programs), *self._taken_out]
+        self._put_back = [p for p in self._put_back if not any(same_path(p, k) for k in known)]
         behind = False
         for path in [*_closed_paths(programs), *self._put_back]:
             if records.network_closed(path) is not True:
