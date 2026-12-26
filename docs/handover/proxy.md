@@ -6,6 +6,11 @@
 
 ## 現況
 
+- **切分改由後端做、太大時說得清楚（2026-12-26，ADR-0264 第三次修訂；隨這個 PR 進 `dev`）**：做完，還沒更新 Docker。後端和前端要一起更新，不用搬資料。
+  - 告訴使用者：重新整理開著的分頁；舊分頁按「切分並匯出」會說失敗（那個端點拿掉了），對話不會動。
+  - 切多少在 `services/session_split.py` 的三個常數；改留下的樹怎麼存時，那裡算大小的寫法（UTF-8 的 JSON）要跟著改。
+  - 給做「往上滑看」的人：兩邊都改 `main.py`、`openapi.json`、`types/api.ts`、語系檔與 `test_step_up_route_levels.py`，後合的重產合約，不要手合。`useSessionActions.ts` 的切分整個搬到 `SessionListProvider.splitSession`，那條線加在成功提示上的「往上滑還看得到」（`split_success_home`）要移到 `chat.split.done` 與 `done_zero` 旁邊，不然那句話會不見。`legacy_store.py` 也會衝突，兩邊的常數與 `base_message_id` 都要留。
+  - 還沒解決：最近一輪自己就很大、又要送一張很大的照片時，切分也放不下，等「每則只送一次」那一步。
 - **模型清單：沒登入看不到靈魂與自訂模型的名字（2026-12-26，ADR-0034 的修訂；隨這個 PR 進 `dev`）**：做完，還沒更新 Docker。後端和前端要一起更新（只更新後端時，登入頁會先從少的清單選好預設模型，重新整理就好），不用搬資料。
   - 告訴使用者：用外部工具接 `/v1/models` 的，要帶登入卡才看得到靈魂；以前隨便填金鑰也讀得到清單，現在回 401。VS Code 外掛的 `touka.apiKey` 沒填或過期時也算錯的卡，它的靈魂選單會變空的（以前列得出名字，選了聊天照樣被拒絕）。更新前存下、更新後沒有再抓到的模型名稱（型別是官方供應商的連線或中轉站帶來的，停用中的也算），那條連線拿掉之後沒登入仍可能看得到，到設定頁的模型分頁刪掉。
   - 新的來源要讓沒登入的人看得到時，改 `ModelManager.is_official_model`（認得的才放），不要改成「把靈魂拿掉」。抓清單的新路徑呼叫 `_merge_models` 時照來源給 `unofficial`；沒給就當成不是官方的。`get_presented_identity` 沒帶卡也放行，不要拿去用在別的端點（`test_step_up_route_levels.py` 會擋）。

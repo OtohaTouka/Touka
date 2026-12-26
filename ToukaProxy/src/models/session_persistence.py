@@ -203,6 +203,21 @@ class ContinueTurnResponse(PersistenceModel):
     persistence: SavedResult
 
 
+class SplitSessionRequest(PersistenceModel):
+    """按「切分」：只說還沒送出去的有多大；不收版本也不收靈魂，兩樣都由伺服器自己讀."""
+
+    pending_bytes: int = Field(default=0, ge=0)
+
+
+class SplitSessionResponse(PersistenceModel):
+    """切分的結果；不需要切、放不下時對話完全沒動."""
+
+    status: Literal["split", "not_needed", "too_large"]
+    moved_rounds: int
+    kept_rounds: int
+    to_soul: bool = False  # 搬進靈魂的舊對話庫：它要查才看得到（一般模型不會查，網頁不說這句）
+
+
 class StreamCoordinates(PersistenceModel):
     """一個回合的固定 ID；不能靠 session ID 讓舊 producer 終結新串流。"""
 

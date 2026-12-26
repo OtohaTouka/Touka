@@ -23,12 +23,13 @@ const state = vi.hoisted(() => ({
   handleUnsetHome: vi.fn(),
   handleSetProject: vi.fn(),
   handleStartEdit: vi.fn(),
+  splitSession: vi.fn(),
   editingSessionId: null as string | null,
 }));
 
 vi.mock('sonner', () => ({ toast: { info: vi.fn(), error: vi.fn() } }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: state.userId ? { id: state.userId } : null }) }));
-vi.mock('@/lib/providers/SessionListProvider', () => ({ useSessionList: () => ({ sessions: state.sessions }) }));
+vi.mock('@/lib/providers/SessionListProvider', () => ({ useSessionList: () => ({ sessions: state.sessions, splitSession: state.splitSession }) }));
 vi.mock('@/lib/providers/AgentProvider', () => ({ useAgents: () => ({ agents: state.agents, agentsStatus: state.agentsStatus }) }));
 vi.mock('@/lib/providers/ProjectProvider', () => ({ useProjects: () => ({ projects: state.projects }) }));
 vi.mock('@/lib/providers/ChatProvider', () => ({
@@ -56,7 +57,6 @@ vi.mock('@/hooks/useSessionActions', () => ({
     handleDelete: vi.fn(),
     clearDeleteConfirm: vi.fn(),
     handleExport: vi.fn(),
-    handleSplitExport: vi.fn(),
   }),
 }));
 
@@ -427,6 +427,14 @@ describe('SessionTree — 設為家', () => {
     fireEvent.click(await screen.findByRole('menuitem', { name: '取消家對話' }));
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '取消家' }));
     expect(state.handleUnsetHome).toHaveBeenCalledWith('h');
+  });
+
+  it('選單的「切分」交給清單那邊做：只送對話編號', async () => {
+    state.sessions = [session('a1', 'Alice', 1)];
+    renderTree();
+    openMenu('a1');
+    fireEvent.click(await screen.findByRole('menuitem', { name: '切分（較早的搬進舊對話庫）' }));
+    expect(state.splitSession.mock.calls).toEqual([['a1']]);
   });
 
   it('舊家有標籤，也不能切分存入舊對話庫', async () => {

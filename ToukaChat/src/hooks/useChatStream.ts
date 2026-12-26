@@ -59,7 +59,7 @@ export function useChatStream({
     attachment: ChatAttachment | null,
     parentIdOverride?: string | null,
     onSuccessResetInput?: () => void,
-    onHookBlocked?: (sessionId: string) => void,
+    onHookBlocked?: (sessionId: string, tooLarge?: boolean) => void,
     // 這一輪那則怎麼來的：打字、改了哪一則、重新產生沿用哪一則（ADR-0357）、點成品框（ADR-0348 修訂 B2）；
     // `model`：這一輪用哪個靈魂，沒給就照模型選單（「繼續」用對話綁的，ADR-0367）
     source: TurnSource & { model?: string } = {},
@@ -154,7 +154,7 @@ export function useChatStream({
       onBeforeSend, incognito, deepResearch, mcpDispatcher, effort: effortOf(sessionId), ...turnSource,
       onSkillInstallRequest: request => enqueueInstall(sentSessionId, request),
       onAskUser: request => enqueueAsk(sentSessionId, request),
-      onHookBlocked: onHookBlocked ? () => onHookBlocked(sentSessionId) : undefined,
+      onHookBlocked: onHookBlocked ? tooLarge => onHookBlocked(sentSessionId, tooLarge) : undefined,
     });
 
     if (!isRequestScopeCurrent(scope)) return;

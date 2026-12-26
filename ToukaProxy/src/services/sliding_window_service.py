@@ -112,6 +112,10 @@ class SlidingWindowService:
         self._last_seen_model: dict[str, str] = {}
         self._locks: dict[str, asyncio.Lock] = {}
 
+    def hold(self, session_id: str) -> asyncio.Lock:
+        """這段對話的剪裁鎖；手動切分和剪裁用同一把（禁令 28）。"""
+        return self._get_lock(session_id)
+
     def _get_lock(self, session_id: str) -> asyncio.Lock:
         """取得 per-session 鎖，序列化 heartbeat/chat 兩觸發點（ADR-0092 Phase D / 禁令 57）。"""
         lock = self._locks.get(session_id)
@@ -141,7 +145,7 @@ class SlidingWindowService:
     # ── Token-based split (ADR-0092 Phase C) ─────────────────────────────────
 
     @staticmethod
-    def _pair_indices(messages: list[dict[str, Any]]) -> list[tuple[int, int]]:
+    def pair_indices(messages: list[dict[str, Any]]) -> list[tuple[int, int]]:
         """回傳完整 user+assistant pair 的 (user_idx, assistant_idx) 清單。"""
         pairs: list[tuple[int, int]] = []
         i = 0
@@ -178,7 +182,7 @@ class SlidingWindowService:
         ``sent``：同一串照送出時的樣子（含工具紀錄，ADR-0319），token 照它估；切的是 ``messages``。
         """
         costed = messages if sent is None else sent
-        pairs = self._pair_indices(messages)
+        pairs = self.pair_indices(messages)
         if len(pairs) <= config.min_keep_pairs:
             return ([], list(messages))
 
