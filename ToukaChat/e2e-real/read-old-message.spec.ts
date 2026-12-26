@@ -39,6 +39,7 @@ test("以前寫的很長的訊息：靈魂查到之後分段讀到最後一句�
   await resetRecorders();
   await loginInBrowser(page);
   await clickChatInList(page, "以前的對話");
+  // 直接填進輸入框：一次貼上這麼長會收成附件，內容不在訊息文字裡，查不到
   await sendMessage(page, OLD_MESSAGE);
   await expect(page.getByText(FAKE_TEXT_REPLY)).toBeVisible();
   await expect.poll(async () => (await savedMessages(admin, OLD_CHAT)).map((message) => message.content))
