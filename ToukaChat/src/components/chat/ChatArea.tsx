@@ -329,7 +329,7 @@ export function ChatArea({
   return (
     <div className={cn("h-full flex flex-col mx-auto w-full relative", isIDE ? "max-w-none" : "max-w-[95%] 2xl:max-w-[85%]")}>
       <ModelLifecycleNotice />
-      <SessionPersistenceNotice key={activeSessionId} sessionId={activeSessionId} />
+      <SessionPersistenceNotice key={`persistence-${activeSessionId}`} sessionId={activeSessionId} />
       <SessionUpdatedNotice key={`updated-${activeSessionId}`} sessionId={activeSessionId} />
       <IncognitoHookNotice key={activeSessionId} sessionId={activeSessionId} recheckKey={isSending} />
       {keepsPast && (currentProject || isModelOffline) && <div className="flex flex-col gap-4 py-4">{banners}</div>}

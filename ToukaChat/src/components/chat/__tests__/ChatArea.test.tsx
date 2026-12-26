@@ -88,9 +88,9 @@ vi.mock('@/hooks/useFeedback', () => ({
 vi.mock('../AuthSwitcher', () => ({ AuthSwitcher: () => <div data-testid="auth-switcher" /> }));
 vi.mock('../SkillSelector', () => ({ SkillSelector: () => <div data-testid="skill-selector" /> }));
 vi.mock('../ContextMeter', () => ({ ContextMeter: () => null }));
-vi.mock('../SessionPersistenceNotice', () => ({ SessionPersistenceNotice: () => null }));
-vi.mock('../SessionUpdatedNotice', () => ({ SessionUpdatedNotice: () => null }));
-vi.mock('../IncognitoHookNotice', () => ({ IncognitoHookNotice: () => null }));
+vi.mock('../SessionPersistenceNotice', () => ({ SessionPersistenceNotice: ({ sessionId }: { sessionId: string }) => <i>saving {sessionId}</i> }));
+vi.mock('../SessionUpdatedNotice', () => ({ SessionUpdatedNotice: ({ sessionId }: { sessionId: string }) => <i>updated {sessionId}</i> }));
+vi.mock('../IncognitoHookNotice', () => ({ IncognitoHookNotice: ({ sessionId }: { sessionId: string }) => <i>hooks {sessionId}</i> }));
 vi.mock('../ModelLifecycleNotice', () => ({
   ModelLifecycleNotice: () => <div data-testid="model-lifecycle-slot" />,
 }));
@@ -349,6 +349,15 @@ describe('舊家是唯讀畫面（ADR-0306）', () => {
     chat.isSending = true;
     renderChatArea({ is_old_home: true });
     expect(screen.getByTestId('mention-input')).toBeInTheDocument();
+  });
+});
+
+describe('ChatArea 對話上方的提示', () => {
+  it('換對話就換成新對話的，上一段對話的不留著', () => {
+    chat.history = linearHistory(1);
+    const { rerender } = renderChatArea();
+    for (const id of ['s2', 's3']) { chat.activeSessionId = id; rerender(); }
+    expect(screen.getAllByText(/^(saving|updated|hooks) /).map(notice => notice.textContent)).toEqual(['saving s3', 'updated s3', 'hooks s3']);
   });
 });
 
