@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import pytest
+from src.models.identity import AgentIdentity
 from src.services import recall_service
 from src.utils.async_db import session_service
 from src.utils.user_intent import said_just_now
@@ -36,8 +37,9 @@ async def _ask(sessions, **more):
     recall_service._index_for(_soul(), ME)
     await settle()
     ui = more.pop("ui", _persistent())
-    request = _openai(sessions["sub"], SUB_EARLIER, SUB_REPLY, DINNER, ui=ui)
-    ctx = _ctx(sessions["sub"], ui_authorized=more.pop("ui_authorized", True))
+    sid = more.pop("sid", sessions["sub"])
+    request = _openai(sid, SUB_EARLIER, SUB_REPLY, DINNER, ui=ui)
+    ctx = _ctx(sid, ui_authorized=more.pop("ui_authorized", True))
     ctx["human_principal_id"] = ME
     ctx["said_just_now"] = said_just_now(request.messages)
     ctx.update(more)
@@ -59,6 +61,16 @@ async def test_it_goes_after_his_words_and_before_the_time(sessions):
 ])
 async def test_places_where_it_stays_out(sessions, more):
     assert "<recalled>" not in (await _ask(sessions, **more))[-1].content
+
+
+async def test_a_conversation_of_another_soul_stays_out(sessions):
+    """請求指名這個靈魂，對話卻綁在別的靈魂：舊話不能出現在那裡."""
+    another = AgentIdentity.for_role("RecallAnotherSoul", role="Owner", is_human=False)
+    assert await session_service.upsert_session(
+        "theirs", "別的靈魂的", _tree(SUB_EARLIER, SUB_REPLY, DINNER), identity=another
+    )
+    assert "<recalled>" not in (await _ask(sessions, sid="theirs"))[-1].content
+    assert "<recalled>" in (await _ask(sessions))[-1].content
 
 
 async def test_switched_off(sessions, monkeypatch):

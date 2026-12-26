@@ -10,6 +10,7 @@ import asyncio
 import json
 import time
 from typing import TYPE_CHECKING, Any
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -27,6 +28,7 @@ from src.services.sns_gateway import SNSGatewayService
 from src.tools import subagent_tools
 from src.utils.async_db import session_service
 
+from tests.support import recall_web
 from tests.support.conversation_search import conversation_db as conversation_db
 from tests.support.recall import (
     ALLERGY,
@@ -38,6 +40,7 @@ from tests.support.recall import (
     connection_threads,
     node,
     settle,
+    the_index,
     threads_down_to,
     tree_of,
 )
@@ -263,7 +266,36 @@ async def test_what_he_deletes_is_gone_from_the_next_message(talks, web):
         found = await session_service.read_persistence_snapshot(sid, HUMAN)
         await ui_sessions.delete_session(sid, found.revision, HUMAN)
     await settle()
+    left = await the_index()._db.execute_fetchall("SELECT session_id FROM piece")
+    assert {row[0] for row in left} == {"old"}  # 索引裡也不留他刪掉的字，不等下一次說話
     assert OPENED not in await web.ask(await web.open("new-3"), "小滿還好嗎")
+
+
+async def _heartbeat_run(web: Web) -> None:
+    """心跳在他這段對話裡醒來一次，說的話由心跳自己存檔."""
+    web.patch.setattr(heartbeat.model_manager, "check_models_health", AsyncMock())
+    ctx = PipelineContext(**app.state.context)
+    await heartbeat._process_heartbeat_loop("new", A, MODEL, ctx, 1, 1, 0.0, "醒來看看")
+
+
+async def _a_reply(web: Web) -> None:
+    await web.ask("new", "週末做點什麼好")
+
+
+@pytest.mark.parametrize("speak", [_a_reply, _heartbeat_run], ids=["a reply", "a heartbeat"])
+async def test_what_she_just_said_is_found_from_another_conversation(talks, web, speak):
+    """這兩種都由後端存檔，不經過網頁存檔的端點：存好以後索引也要跟上."""
+    web.patch.setattr(recall_web, "REPLY", "藍染的布要先用豆漿泡過一晚")
+    await speak(web)
+    index = the_index()
+    for _ in range(300):  # 回覆存好以後，重讀排在背景
+        await asyncio.sleep(0.01)
+        rows = await index._db.execute_fetchall("SELECT 1 FROM piece WHERE body LIKE '%豆漿%'")
+        if list(rows):
+            break
+    await settle()
+    heard = await web.ask(await web.open("new-2"), "之前說的藍染要怎麼做？")
+    assert "你說的" in heard and "豆漿泡過一晚" in heard
 
 
 async def test_a_conversation_moved_to_another_soul_is_out_of_reach_for_both(talks, web):
