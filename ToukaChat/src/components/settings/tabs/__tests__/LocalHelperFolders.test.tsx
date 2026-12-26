@@ -485,9 +485,11 @@ describe('LocalHelperFolders（ADR-0330）', () => {
             revoking.outcome = done({ name: 'Game', network: false });
             rerender(<Shown status={ONLINE} />);
             expect(screen.getByText(/已關掉「Game」上網/)).toBeDefined();
-            state.folders = listed({ folders: [{ ...program, network: false }] });
-            rerender(<Shown status={ONLINE} />);
-            expect(screen.getByText(/已關掉「Game」上網/)).toBeDefined();
+            for (let round = 0; round < 3; round += 1) {
+                state.folders = listed({ folders: [{ ...program, network: false }] });
+                rerender(<Shown status={ONLINE} />);
+                expect(screen.getByText(/已關掉「Game」上網/)).toBeDefined();
+            }
             state.folders = listed({ folders: [{ ...program, network: true }] });
             rerender(<Shown status={ONLINE} />);
             expect(screen.queryByText(/已關掉「Game」上網/)).toBeNull();
@@ -826,6 +828,23 @@ describe('LocalHelperFolders（ADR-0330）', () => {
             expect(screen.getByText(said)).toBeDefined();
             show(again);
             expect(screen.queryByText(said)).toBeNull();
+            if (!again.some((one) => button.includes(one.name))) expect(document.body).toHaveFocus(); // 沒有話要說，不搬焦點
+        });
+
+        it.each([
+            ['那一列還在', ONLINE],
+            ['小幫手斷線了', { ...ONLINE, online: false }],
+        ])('按完點了空白處，結果才出來，而且%s：不搬焦點，畫面不會自己跳走', async (_what, status) => {
+            state.folders = listed();
+            revoking.revoke.mockResolvedValueOnce(failed('io_error'));
+            const { rerender } = render(<Shown status={ONLINE} />);
+            press('拿掉「Notes」');
+            await act(async () => { fireEvent.click(screen.getByRole('button', { name: '確定' })); });
+            (document.activeElement as HTMLElement).blur();
+            revoking.outcome = failed('io_error');
+            rerender(<Shown status={status} />);
+            expect(screen.getByText(/小幫手存不了名單，沒有改/)).toBeDefined();
+            expect(document.body).toHaveFocus();
         });
 
         it('斷線時收起來的問題，連回來不會自己又跳出來搶焦點', () => {
