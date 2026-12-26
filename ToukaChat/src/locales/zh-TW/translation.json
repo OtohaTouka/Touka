@@ -589,6 +589,7 @@
       "bio_label": "自我介紹 / Bio",
       "bio_placeholder": "關於您的一些介紹...",
       "save_profile_button": "儲存個人資料",
+      "profile_too_long": "沒有存檔：太長了。顯示名稱最多 100 字、頭像網址 2,048 字、自我介紹 2,000 字。",
       "mcp_delegation_title": "背景 MCP OAuth 委派",
       "mcp_delegation_description": "只為你目前擁有的 Agent {{agentId}} 委派既有登入授權；來源 grant 由後端推導，不接受瀏覽器指定。",
       "mcp_delegation_denied": "無法讀取或修改委派。請確認你仍是此 Agent 的有效擁有者。",
@@ -820,6 +821,9 @@
       }
     },
     "users_tab": {
+      "registration_label": "開放自己註冊帳號",
+      "registration_desc": "打開時，連得到這台 Touka 的人都能自己建立一般帳號、馬上開始聊天，花的是你的 API 額度。關掉後只有管理員能新增帳號，已經有的帳號不受影響。",
+      "registration_tunnel_note": "Touka 看不出你有沒有自己用通道（例如 Cloudflare Tunnel、ngrok）對外開放。有的話，請自己關掉。",
       "form_email_label": "電子郵件",
       "form_password_label": "密碼",
       "form_display_name_label": "顯示名稱",
@@ -1789,6 +1793,7 @@
     "system_notice": {
       "autonomy_config_unreadable": "自主設定（autonomy.json）讀不到，已暫停自主執行：工具與心跳都停了（聊天時出現「已達總量上限」也是這個原因）。這時不要在安全設定頁按存檔：會用暫代的最嚴值蓋掉原本的設定。修好檔案權限後重新啟動 Touka；用 Docker 時執行：\ndocker compose run --rm touka-init\ndocker compose restart touka-proxy",
       "auth_policies_unreadable": "安全規則（auth_policies.json）在啟動時讀不到：所有工具和指令都拒絕，代理人只能聊天。修好或還原這個檔後重新啟動 Touka；用 Docker 修權限時執行：\ndocker compose run --rm touka-init\ndocker compose restart touka-proxy",
+      "registration_unreadable": "「開放自己註冊帳號」的設定檔（registration.json）讀不懂，先當作關閉：現在不能自己註冊，已經有的帳號不受影響。管理員到「設定 → 使用者管理」把這個開關打開一次就會修好；想維持關閉，再按一次關掉。",
       "warning_marker": "有功能因設定問題停用，詳情在右側欄"
     },
     "setup_notice": {
@@ -3323,6 +3328,9 @@
     }
   },
   "app": {
+    "register_page": {
+      "check_email": "沒有註冊成功：這個信箱可能已經註冊過，或格式不對。"
+    },
     "login_page": {
       "connected_to": "連線到：{{url}}",
       "logged_out_everywhere": "已登出所有地方。",
@@ -3493,6 +3501,7 @@
       "step_up_failed": "驗證沒有通過",
       "step_up_locked": "驗證嘗試次數過多，請稍後再試。",
       "step_up_unavailable": "現在不能驗證",
+      "registration_closed": "這台 Touka 沒有開放自己註冊，需要帳號請找管理員。",
       "step_up_enroll_first": "請先打開你自己的本人驗證"
     },
     "mcp_oauth": {

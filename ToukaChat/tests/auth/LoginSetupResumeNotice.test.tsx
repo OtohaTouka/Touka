@@ -10,6 +10,7 @@ import * as AuthContextModule from '@/contexts/AuthContext';
 import { saveSetupResume, SETUP_RESUME_TTL_MS } from '@/hooks/useSetupResume';
 import { getSystemEpoch } from '@/lib/time_utils';
 
+vi.mock('@/lib/SystemStatusContext', () => ({ useSystemStatus: () => ({ status: {}, checkStatus: vi.fn() }) }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
 
 const NOTICE = /管理員密碼已更新，請用新密碼登入/;

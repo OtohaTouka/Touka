@@ -11,6 +11,7 @@ import { useTranslation } from "react-i18next";
 import { useAuth } from "@/contexts/AuthContext";
 import { useDirtyGuard } from "@/components/settings/SettingsDirtyContext";
 import { AgentDataResetCard } from "@/components/settings/tabs/AgentDataResetCard";
+import { RegistrationCard } from "@/components/settings/tabs/RegistrationCard";
 
 export function UsersTab() {
     const { t } = useTranslation();
@@ -66,6 +67,8 @@ export function UsersTab() {
                     {t('settings.users_tab.add_user')}
                 </button>
             </div>
+
+            <RegistrationCard />
 
             {/* Role legend：解釋人類使用者的兩種角色（admin / normal） */}
             <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2 sm:gap-x-6 sm:gap-y-2 px-2 text-xs text-muted-foreground">

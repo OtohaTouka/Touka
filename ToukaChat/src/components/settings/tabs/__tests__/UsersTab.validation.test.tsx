@@ -3,6 +3,7 @@ import { render, screen, fireEvent } from '@testing-library/react';
 
 const h = vi.hoisted(() => ({ createUser: vi.fn().mockResolvedValue(true) }));
 
+vi.mock('@/lib/SystemStatusContext', () => ({ useSystemStatus: () => ({ status: {}, checkStatus: vi.fn() }) }));
 vi.mock('@/hooks/settings/useUserSettings', () => ({
   useUserSettings: () => ({
     users: [],
