@@ -1518,7 +1518,7 @@
         "projects_left": "These projects no longer use it either: {{projects}}.",
         "projects_kept": "The projects were not updated: open the same place again and the projects that use it can use it right away.",
         "read_only": "\"{{name}}\" is now view only.",
-        "no_network": "Internet access is off for \"{{name}}\": running programs are being stopped, and programs started there later can't connect.",
+        "no_network": "Internet access is off for \"{{name}}\": programs started before that are being stopped, and programs started there later can't connect.",
         "removed_not_saved": "\"{{name}}\" can no longer be used and programs in it are being stopped, but the helper could not save its list (the disk may be full) and will try again. After the helper restarts, check here once more and remove the folder again if it is still listed. The souls you picked and the projects that use it are still remembered: open the same place again and they can use it right away.",
         "stopped_not_saved": "Programs in it are being stopped, but the helper could not save its list (the disk may be full) and will try again. After the helper restarts, check here once more and turn internet access off again if it is back on. You may have to open this folder again in the helper's main window before it can be used.",
         "not_found": "The list has changed; nothing was changed. Refresh and try again.",

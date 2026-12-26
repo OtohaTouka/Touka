@@ -409,6 +409,34 @@ describe('LocalHelperFolders（ADR-0330）', () => {
             });
         }
 
+        it.each([
+            ['已經關掉了', '關掉「Game」上網', { ...program, network: true }, { ...program, network: false }],
+            ['變成可以跑程式', '把「Game」改成只能看', { ...program, executable: false }, { ...program, network: true }],
+            ['已經只能看了', '把「Game」改成只能看', { ...program, executable: false }, { ...program, executable: false, writable: false }],
+        ])('問題開著時清單變了（%s）：收起來，之後也不再冒出來', (_why, button, before, after) => {
+            state.folders = listed({ folders: [before] });
+            const { rerender } = render(<Shown status={ONLINE} />);
+            fireEvent.click(screen.getByRole('button', { name: button }));
+            expect(screen.getByRole('button', { name: '確定' })).toBeDefined();
+            state.folders = listed({ folders: [after] });
+            rerender(<Shown status={ONLINE} />);
+            expect(screen.queryByRole('button', { name: '確定' })).toBeNull();
+            state.folders = listed({ folders: [before] });
+            rerender(<Shown status={ONLINE} />);
+            expect(screen.queryByRole('button', { name: '確定' })).toBeNull();
+        });
+
+        it('問要不要拿掉時變成可以跑程式：照最新的說', () => {
+            state.folders = listed({ folders: [{ ...program, executable: false }] });
+            const { rerender } = render(<Shown status={ONLINE} />);
+            fireEvent.click(screen.getByRole('button', { name: /拿掉/ }));
+            expect(screen.queryByText(/正在跑的程式/)).toBeNull();
+            state.folders = listed({ folders: [{ ...program, network: false }] });
+            rerender(<Shown status={ONLINE} />);
+            expect(screen.getByText(/確定.*「Game」.*程式/)).toBeDefined();
+            expect(screen.getByText(/變回可以上網/)).toBeDefined();
+        });
+
         it('剛收到結果就畫出一份舊的清單：「已關掉」還在；資料夾從清單拿掉之後才不再說', async () => {
             state.folders = listed({ folders: [{ ...program, network: true }] });
             const { rerender } = render(<Shown status={ONLINE} />);
@@ -512,7 +540,7 @@ describe('LocalHelperFolders（ADR-0330）', () => {
             expect(state.onChanged).toHaveBeenCalledTimes(1);
             revoking.outcome = done({ name: 'Game', network: false });
             rerender(<Shown status={ONLINE} />);
-            expect(screen.getByText('已關掉「Game」上網：正在跑的程式會停下，之後在裡面跑的都連不出去。')).toBeDefined();
+            expect(screen.getByText('已關掉「Game」上網：關掉之前開始的程式會停下，之後在裡面跑的都連不出去。')).toBeDefined();
         });
 
         it('寫「可以跑程式」，只能拿掉，旁邊有使用規則', () => {

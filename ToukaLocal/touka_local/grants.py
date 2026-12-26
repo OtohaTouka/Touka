@@ -665,22 +665,17 @@ class GrantBook:
         """
         kept = [replace(g, network=False) if g is grant else g for g in self._grants]
         self._commit_anyway(kept, self._cages)
-        self._check_stays_closed(grant)
-
-    def _check_stays_closed(self, grant: Grant) -> None:
-        """重開後不會還是關著的：刪基準，要人重新開放才能再用，並回沒存成。"""
-        if self._stays_closed(grant.path):
-            return
-        if self._exec_records is not None:
-            self._exec_records.drop_baseline(grant.path)
-        raise Refused("stopped_not_saved")
+        if not self._stays_closed(grant.path):
+            if self._exec_records is not None:
+                self._exec_records.drop_baseline(grant.path)
+            raise Refused("stopped_not_saved")
 
     def shrink(self, name: str, path: str, change: str) -> tuple[Grant, int, str]:
         """Touka 設定頁縮小名單（ADR-0330 2b）：名稱（不分大小寫）和路徑都對上同一筆才改。
 
         只能拿掉、改成只能讀或關掉上網，沒有任何輸入能讓資料夾變成可以改、可以上網或讓名單變多；
-        本來就是那樣的不寫檔、也不停程式。可以跑程式的改成只能讀，也是整筆拿掉（ADR-0353 PR 3b）。
-        回傳那一筆（改之前的）、改完的修改次數、做了哪一種。
+        本來就是那樣、也存好了的，不寫檔、也不停程式。可以跑程式的改成只能讀，也是整筆拿掉
+        （ADR-0353 PR 3b）。回傳那一筆（改之前的）、改完的修改次數、做了哪一種。
         """
         if change not in REVOKE_CHANGES:
             raise Refused("bad_request")
@@ -690,19 +685,22 @@ class GrantBook:
             return [g for g in self._grants if g.name.casefold() == key and same_path(g.path, path)]
 
         closing = change == CHANGE_NO_NETWORK
-        with self._withdrawing(lambda: [g for g in mine() if g.network or not closing]):
+
+        def stops(grant: Grant) -> bool:
+            """要停裡面的程式：本來就關著、也存好了的不用；還沒存好的照第一次關掉那樣再做一遍。"""
+            return not closing or grant.network or not self._stays_closed(grant.path)
+
+        with self._withdrawing(lambda: [g for g in mine() if stops(g)]):
             found = next(iter(mine()), None)
             if found is None:
                 raise Refused("not_found")
             if closing:
                 if not found.executable:
                     raise Refused("run_not_executable")
-                if found.network:
+                if stops(found):
                     self._close_network(found)
-                    return found, self.revision, change
-                # 上次可能沒存成：再試一次，還是不行就照樣說沒存成
-                self.save_again()
-                self._check_stays_closed(found)
+                else:
+                    self.save_again()
                 return found, self.revision, change
             if change == CHANGE_REMOVE or found.executable:
                 self._take_out([found])

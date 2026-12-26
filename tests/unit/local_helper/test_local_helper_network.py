@@ -490,7 +490,11 @@ def test_pressing_again_on_one_that_is_closed_only_in_memory(
         _hide_marks(patch)
         world.restart()
         assert (_online(world), _usable(world)) == (False, True)
+        number, revision = _number(world), world.book.revision
         assert _refused(lambda: _close(world)) == "stopped_not_saved"
+        # 說了「會停下」：正在跑的真的停，Touka 也馬上知道不能用了
+        assert _number(world) != number
+        assert world.book.revision > revision
     world.restart()
     assert not _usable(world)
 

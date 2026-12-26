@@ -231,7 +231,7 @@ test("設定頁關掉可以跑程式的資料夾上網：帶章送出，照小�
   await expect(page.getByText(/已關掉/)).toHaveCount(0); // 小幫手還沒說好，不先說關掉了
   const answer = { status: "ok", data: { name, network: false, instance, revision: 1 } };
   expect((await tellTouka(request, token, `jobs/${job.id}/result`, answer)).status()).toBe(200);
-  await expect(page.getByText(`已關掉「${name}」上網：正在跑的程式會停下，之後在裡面跑的都連不出去。`)).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText(`已關掉「${name}」上網：關掉之前開始的程式會停下，之後在裡面跑的都連不出去。`)).toBeVisible({ timeout: 15_000 });
   expect((await pollAsHelper(request, token)).status()).toBe(200);
   await expect(page.getByText(/不能上網$/)).toBeVisible({ timeout: 15_000 });
   await expect(close).toHaveCount(0);

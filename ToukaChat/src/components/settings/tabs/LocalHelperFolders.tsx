@@ -125,6 +125,13 @@ export function LocalHelperFolders({ status, folders, onChanged }: LocalHelperFo
     // 改完、還沒重讀好：畫面上還是改之前的，先不能再勾
     const soulsPending = souls.pending || outdated === folders;
 
+    // 問題照最新的清單問；清單上已經是那樣、或會變成別的動作（可以跑程式的改成只能看是整筆拿掉），就收起來
+    const ask = asking && { ...asking, folder: latestOf(asking.folder) };
+    const moot =
+        (ask?.change === "no_network" && !ask.folder.network) ||
+        (ask?.change === "read_only" && (ask.folder.executable || !ask.folder.writable));
+    if (moot) setAsking(null);
+
     const question = ({ folder, change }: Asking) => {
         if (change === "read_only") return "folders_confirm_read_only";
         if (change === "no_network") return "folders_confirm_no_network";
@@ -134,7 +141,7 @@ export function LocalHelperFolders({ status, folders, onChanged }: LocalHelperFo
     /** 拿掉資料夾時，用它的專案會怎樣（照最新的名單）；讀不到不能當成沒有。 */
     const projectsWarning = ({ folder, change }: Asking) => {
         if (change !== "remove") return null;
-        const names = (latestOf(folder).projects ?? []).map((one) => one.name);
+        const names = (folder.projects ?? []).map((one) => one.name);
         if (names.length) return t(`${PREFIX}folders_confirm_projects`, { projects: quoted(t, names) });
         return read?.projects_unread ? t(`${PREFIX}folders_confirm_projects_unread`) : null;
     };
@@ -210,17 +217,17 @@ export function LocalHelperFolders({ status, folders, onChanged }: LocalHelperFo
                 onForget={(folder) => void changeSouls(folder.id, folder.souls, false)}
             />
             {folders.kind !== "denied" && !shown.some((folder) => folder.id === souls.target) && soulsNotice}
-            {list && asking && (
+            {list && ask && !moot && (
                 <div className="space-y-2">
                     <p className="text-sm text-foreground">
-                        {t(`${PREFIX}${question(asking)}`, { name: asking.folder.name })}
+                        {t(`${PREFIX}${question(ask)}`, { name: ask.folder.name })}
                     </p>
-                    {asking.change === "remove" && asking.folder.executable && latestOf(asking.folder).network === false && (
+                    {ask.change === "remove" && ask.folder.executable && ask.folder.network === false && (
                         <p className="text-sm text-foreground">{t(`${PREFIX}folders_confirm_reopens_online`)}</p>
                     )}
-                    {projectsWarning(asking) && <p className="text-sm text-foreground">{projectsWarning(asking)}</p>}
+                    {projectsWarning(ask) && <p className="text-sm text-foreground">{projectsWarning(ask)}</p>}
                     <div className="flex gap-2">
-                        <Button size="sm" disabled={pending} onClick={() => void confirm(asking)}>
+                        <Button size="sm" disabled={pending} onClick={() => void confirm(ask)}>
                             {t(`${PREFIX}confirm`)}
                         </Button>
                         <Button variant="outline" size="sm" onClick={() => setAsking(null)}>
