@@ -16,6 +16,7 @@ import { applySessionChange, applySetHome, replaceSession, mergeSessionRefresh, 
   sameStoredBase, homeFieldsOf, parseProjectRefused, projectRefusedReason } from '../session_persistence';
 import type { PersistenceState, SessionChange } from '../session_persistence';
 import { graftOntoTrim } from '../trim_graft';
+import { requestSplit, splitRefusal } from '../chat/splitSession';
 import { clearFailureDetails } from '../chat/failureDetailStore';
 import { clearTaskLists } from '../chat/taskListStore';
 import { clearInterjections } from '../chat/interjectionStore';
@@ -84,6 +85,8 @@ interface SessionContextType {
   /** 重新核對發現存檔不同：可以捨棄這一頁沒存進去的修改，換上伺服器的版本。 */
   canAdoptStored: (id: string) => boolean;
   adoptStoredSession: (id: string) => Promise<SaveResult>;
+  /** 手動切分（ADR-0264）：較早的搬進舊對話庫，切好之後把這一頁接回去；結果自己出提示。 */
+  splitSession: (id: string) => Promise<void>;
   prepareResume: (id: string) => Promise<Session | undefined>;
   beginProducer: (id: string) => SessionProducer | null;
   completeProducer: (token: SessionProducer, change: SessionChange, result: SaveResult,
@@ -692,6 +695,30 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
     return matchesSessionContent(before, snapshot.session) ? 'current' : 'replaced';
   }, [ensureScope, getSession, getWriter, readSnapshot, setSessions]);
 
+  const splitSession = useCallback(async (id: string): Promise<void> => {
+    const scope = ensureScope();
+    const session = getSession(id);
+    if (!scope || !session) return;
+    if (session.incognito) { toast.info(i18n.t('chat.split.incognito')); return; }
+    const writer = getWriter(session);
+    if (writer.producer || writer.pending.length || writer.recoveryBusy) { toast.info(i18n.t('chat.split.busy')); return; }
+    const said = await requestSplit(scope, id, 0);
+    if (!isRequestScopeCurrent(scope) || writers.current.get(id) !== writer) return;
+    let unsaved = false;
+    if (said === 'SESSION_SAVE_FAILED' || (typeof said !== 'string' && said.status !== 'too_large')) {
+      // 還沒存進去的內容只重新核對、接得上才再存一次；絕不自動換成存檔（會丟掉它）
+      if (!writer.halted && !writer.unconfirmed) await pullStoredSession(id);
+      else unsaved = !isSaved(await recheckSession(id)) &&
+        !(writer.recovery && writer.retryable && isSaved(await retrySaveSession(id)));
+      if (!isRequestScopeCurrent(scope)) return;
+    }
+    if (typeof said === 'string') toast.error(splitRefusal(said));
+    else if (said.status !== 'split') toast.info(i18n.t(`chat.split.${said.status}`));
+    else if (unsaved) toast.warning(i18n.t('chat.split.unsaved'));
+    else toast.success(i18n.t(said.to_soul ? 'chat.split.done' : 'chat.split.done_model',
+      { count: said.moved_rounds, kept: said.kept_rounds }));
+  }, [ensureScope, getSession, getWriter, pullStoredSession, recheckSession, retrySaveSession]);
+
   const refreshSessions = useCallback(async () => {
     const scope = ensureScope();
     if (!scope) return sessionsRef.current;
@@ -853,6 +880,7 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
           writer.result?.status === 'failed' && !!writer.recovery?.exists;
       },
       adoptStoredSession: id => current() ? adoptStoredSession(id) : Promise.resolve(rejectedSave()),
+      splitSession: id => current() ? splitSession(id) : Promise.resolve(),
       prepareResume: id => current() ? prepareResume(id) : Promise.resolve(undefined),
       refreshSessions: () => current() ? refreshSessions() : Promise.resolve([]),
       updateSessionTitle: (id, title) => current() ? updateSessionTitle(id, title) : Promise.resolve(rejectedSave()),
@@ -864,7 +892,7 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
         ? completeProducer(token, change, result, generation) : Promise.resolve(rejectedSave()),
     };
   }, [sessions, scopeKey, loadedScopeKey, discoverSession, pullStoredSession, setSessions, applySavedHome, getSession, getWriter, getPersistence, refreshSessions, updateSessionTitle,
-    deleteSession, syncSession, updateSession, beginProducer, completeProducer, recheckSession, retrySaveSession, adoptStoredSession, prepareResume]);
+    deleteSession, syncSession, updateSession, beginProducer, completeProducer, recheckSession, retrySaveSession, adoptStoredSession, splitSession, prepareResume]);
 
   return (
     <SessionListContext.Provider value={value}>

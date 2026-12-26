@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, renderHook, screen, act, waitFor, fireEvent } from '@testing-library/react';
+import { render, screen, act, waitFor, fireEvent } from '@testing-library/react';
 import React from 'react';
 import { SessionProvider } from '@/lib/SessionContext';
 import { useChat } from '@/lib/providers/ChatProvider';
@@ -9,8 +9,6 @@ import { SessionPersistenceNotice } from '@/components/chat/SessionPersistenceNo
 import type { Session } from '@/lib/types';
 import { useDebug } from '@/lib/providers/DebugProvider';
 import { useModels } from '@/lib/providers/ModelProvider';
-import { useSessionActions } from '@/hooks/useSessionActions';
-import { migrateFlatToTree } from '@/lib/tree_history';
 import i18n from '@/lib/i18n';
 
 const connectionState = vi.hoisted(() => ({ saveOk: true, userSaved: false, failAssistantSave: false,
@@ -265,48 +263,4 @@ describe('SessionContext (Baseline)', () => {
     const call = vi.mocked(connections.fetchTouka).mock.calls.find(([, , options]) => options?.method === 'POST')!;
     expect(JSON.parse(call[2]!.body as string)).toHaveProperty('project_id', null);
   });
-  it('a delayed split export cannot shrink a session changed while export was pending', async () => {
-    const { result } = renderHook(() => ({ list: useSessionList(), actions: useSessionActions() }), {
-      wrapper: ({ children }) => <SessionProvider>{children}</SessionProvider>,
-    });
-    await act(async () => {});
-    const session: Session = { id: 'split', title: 'split', updatedAt: 1, revision: 'original', messages:
-      migrateFlatToTree(Array.from({ length: 64 }, (_, index) => ({ id: `n${index}`,
-        role: index % 2 ? 'assistant' as const : 'user' as const, content: `synthetic ${index}`,
-        parentId: null, childrenIds: [] }))) };
-    act(() => result.current.list.setSessions([session]));
-    let finish!: (response: Response) => void;
-    vi.mocked(connections.fetchTouka).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
-    let pending!: Promise<void>;
-    act(() => { pending = result.current.actions.handleSplitExport(session); });
-    await act(async () => { await result.current.list.updateSessionTitle('split', 'changed while exporting'); });
-    const preserved = structuredClone(result.current.list.getSession('split'));
-    const before = vi.mocked(connections.fetchTouka).mock.calls.filter(([, , options]) => options?.method === 'POST').length;
-    await act(async () => { finish({ ok: true } as Response); await pending; });
-    expect(result.current.list.getSession('split')).toEqual(preserved);
-    expect(vi.mocked(connections.fetchTouka).mock.calls.filter(([, , options]) => options?.method === 'POST')).toHaveLength(before);
-  });
-  it('a no-revision list snapshot can bind the same content and save a successful split', async () => {
-    const { result } = renderHook(() => ({ list: useSessionList(), actions: useSessionActions() }), {
-      wrapper: ({ children }) => <SessionProvider>{children}</SessionProvider>,
-    });
-    await act(async () => {});
-    const session: Session = { id: 'split', title: 'split', updatedAt: 1, messages:
-      migrateFlatToTree(Array.from({ length: 64 }, (_, index) => ({ id: `n${index}`,
-        role: index % 2 ? 'assistant' as const : 'user' as const, content: `synthetic ${index}`,
-        parentId: null, childrenIds: [] }))) };
-    connectionState.remote.set('split', session);
-    act(() => result.current.list.setSessions([session]));
-    vi.mocked(connections.fetchTouka).mockReturnValueOnce(Promise.resolve({ ok: true } as Response));
-    await act(async () => { await result.current.actions.handleSplitExport(session); });
-    expect(Object.keys(migrateFlatToTree(result.current.list.getSession('split')!.messages).messages)).toHaveLength(60);
-    expect(result.current.list.getPersistence('split')).toMatchObject({ status: 'saved', representation: 'full' });
-  });
 });
-
-
-
-
-
-
-

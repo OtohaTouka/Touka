@@ -80,14 +80,6 @@ describe('ChatProvider auth_level 前端持久化鏈（P4/ADR-0143 H1）', () =>
     expect(result.current.isSending).toBe(true);
   });
 
-  it('整樹修改將未知保存結果傳回直接 consumer', async () => {
-    const unknown = { status: 'unknown', error_code: 1302 };
-    syncSession.mockResolvedValueOnce(unknown);
-    const { result } = renderHook(() => useChat(), { wrapper });
-    await act(async () => {
-      expect(await result.current.handleUpdateSessionMessages('s1', [])).toEqual(unknown);
-    });
-  });
   it('重播 auth_level updater 不重複持久化同一操作', () => {
     replay = true;
     const { result } = renderHook(() => useChat(), { wrapper });

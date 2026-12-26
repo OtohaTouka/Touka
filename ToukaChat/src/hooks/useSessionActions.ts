@@ -3,13 +3,10 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { Session } from '@/lib/types';
 import { useSessionList } from '@/lib/providers/SessionListProvider';
-import { useChat } from '@/lib/providers/ChatProvider';
 import { useModels } from '@/lib/providers/ModelProvider';
-import { formatToOpenWebUI, triggerDownload, splitSessionMessages } from '@/lib/export-utils';
-import { getActiveProxyUrl, fetchTouka, captureRequestScope, isRequestScopeCurrent } from '@/lib/connections';
-import { migrateFlatToTree, MessageNode } from '@/lib/tree_history';
+import { formatToOpenWebUI, triggerDownload } from '@/lib/export-utils';
 import { getSystemEpoch, formatToTaipeiDate } from '@/lib/time_utils';
-import { logSSOTError, getErrorMessage, errorMsg } from '@/lib/error_handler';
+import { errorMsg } from '@/lib/error_handler';
 import { isOldHomeRefused, isSaved } from '@/lib/session_persistence';
 
 /**
@@ -17,10 +14,8 @@ import { isOldHomeRefused, isSaved } from '@/lib/session_persistence';
  */
 export function useSessionActions() {
   const { t } = useTranslation();
-  const { deleteSession: handleDeleteSession, updateSessionTitle: handleUpdateSessionTitle, sessions } = useSessionList();
-  const { handleUpdateSessionMessages } = useChat();
+  const { deleteSession: handleDeleteSession, updateSessionTitle: handleUpdateSessionTitle, sessions, splitSession } = useSessionList();
   const { selectedModel } = useModels();
-  const requestScope = captureRequestScope();
 
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
@@ -91,60 +86,7 @@ export function useSessionActions() {
     triggerDownload(openWebUIExport, `chat-export-${session.title}-${formatToTaipeiDate(getSystemEpoch())}.json`);
   }, [selectedModel]);
 
-  const handleSplitExport = useCallback(async (session: Session) => {
-    if (session.incognito) {
-      toast.info(t('hooks.use_session_actions.incognito_split_export_only'));
-      return;
-    }
-    const splitResult = splitSessionMessages(session, 30);
-    if (!splitResult) {
-      toast.info(t('hooks.use_session_actions.session_too_small_to_split'));
-      return;
-    }
-
-    const { legacyMessages, keepMessages, legacyUserCount } = splitResult;
-    const expectedBase = structuredClone(session);
-    if (!requestScope || !isRequestScopeCurrent(requestScope)) return;
-    // 整則送去存，只少 childrenIds；兩個記號和後端剪裁存的一樣：整則、怎麼搬走的（ADR-0264 修訂）
-    const messages = legacyMessages.map(({ childrenIds: _childrenIds, ...message }) => (
-      { ...message, content: message.content ?? '', archived_whole: true, archived_cut: 'split' }
-    ));
-
-    const agentID = session.agent_id || session.home_for_agent || selectedModel || "ToukaGroup";
-    const dateStr = formatToTaipeiDate(getSystemEpoch());
-    const filename = `${agentID}_${dateStr}.json`;
-
-    const proxyUrl = getActiveProxyUrl();
-    try {
-      const res = await fetchTouka(proxyUrl, '/v1/ui/sessions/legacy/export', {
-        method: "POST",
-        requestScope,
-        body: JSON.stringify({
-          agent_id: agentID,
-          filename: filename,
-          json_content: [{ id: session.id, title: session.title, messages }]
-        })
-      });
-      if (!isRequestScopeCurrent(requestScope)) return;
-
-      if (res.ok) {
-        const newTree = migrateFlatToTree(keepMessages);
-        const result = await handleUpdateSessionMessages(session.id, newTree as unknown as MessageNode[], expectedBase);
-        if (!isRequestScopeCurrent(requestScope)) return;
-        if (isSaved(result)) toast.success(t('hooks.use_session_actions.split_success', { legacyUserCount }));
-        else toast.warning(t('hooks.use_session_actions.split_exported_save_unconfirmed'));
-      } else {
-        const err = await res.json();
-        const errMsg = await getErrorMessage(err, "EXPORT_FAILED");
-        if (!isRequestScopeCurrent(requestScope)) return;
-        toast.error(errMsg);
-      }
-    } catch (err) {
-      if (!isRequestScopeCurrent(requestScope)) return;
-      logSSOTError(err, "useSessionActions:handleSplitExport");
-      toast.error(errorMsg("EXPORT_FAILED"));
-    }
-  }, [selectedModel, handleUpdateSessionMessages, t, requestScope]);
+  const handleSplitExport = useCallback((session: Session) => splitSession(session.id), [splitSession]);
 
   const clearDeleteConfirm = useCallback(() => {
     cancelDeleteConfirmTimer();

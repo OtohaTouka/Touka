@@ -52,7 +52,6 @@ interface ChatContextType {
   handleContinue?: (id: string) => Promise<void>;
   /** `openedWith`：打開編輯框時看到的原文。 */
   handleEditMessage: (id: string, newContent: string, openedWith: string) => void;
-  handleUpdateSessionMessages: (id: string, newMessages: MessageNode[], expectedBase?: Session) => Promise<SaveResult>;
   handleSetProject: (sessionId: string, projectId: string | null) => Promise<SaveResult>;
   authLevel: string;
   /** 無痕對話無法追溯，後端一律以 Manual 執行（ADR-0246 U2c-9）。 */
@@ -384,15 +383,6 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const handleSetHome = useCallback((id: string) => saveHome(id, true), [saveHome]);
   const handleUnsetHome = useCallback((id: string) => saveHome(id, false), [saveHome]);
 
-  const handleUpdateSessionMessages = useCallback(async (id: string, newMessages: MessageNode[], expectedBase?: Session) => {
-    const updatedAt = getSystemEpoch();
-    const pending = updateSession(id, current => ({ ...current, messages: newMessages, updatedAt }), {}, expectedBase);
-    if (expectedBase === undefined && id === activeSessionId) {
-      setHistory(migrateFlatToTree(newMessages));
-    }
-    return pending;
-  }, [updateSession, activeSessionId, setHistory]);
-
   const handleSetProject = useCallback(async (sessionId: string, projectId: string | null) => {
     const updatedAt = getSystemEpoch();
     return updateSession(sessionId, current => ({ ...current, project_id: projectId, updatedAt }));
@@ -553,7 +543,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     handleSend, handleStopGeneration, handleNewSession, handleSwitchSession,
     handleSetHome, handleUnsetHome,
     handleDeleteMessage, handleSwitchMessage, handleRegenerate, handleContinue: continueHere, handleEditMessage,
-    handleUpdateSessionMessages, handleSetProject,
+    handleSetProject,
     authLevel, isIncognito, handleSetAuthLevel, pendingInstall, dismissPendingInstall,
     pendingAsk, dismissPendingAsk, pendingRequestSessionIds,
     streamingSessionIds,
@@ -562,7 +552,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     setAttachment, handleSend, handleStopGeneration, handleNewSession, handleSwitchSession,
     handleSetHome, handleUnsetHome,
     handleDeleteMessage, handleSwitchMessage, handleRegenerate, continueHere, handleEditMessage,
-    handleUpdateSessionMessages, handleSetProject,
+    handleSetProject,
     authLevel, isIncognito, handleSetAuthLevel, pendingInstall, dismissPendingInstall,
     pendingAsk, dismissPendingAsk, pendingRequestSessionIds,
     streamingSessionIds,

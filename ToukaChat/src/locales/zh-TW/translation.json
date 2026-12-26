@@ -1719,7 +1719,7 @@
       "round_count": "{{count}} 則對話",
       "session_options": "會話選項：{{title}}",
       "export_conversation": "匯出對話",
-      "split_and_export": "切分並匯出 (留 30 則)",
+      "split": "切分（較早的搬進舊對話庫）",
       "rename": "重命名",
       "manage_project_association": "管理專案關聯",
       "no_project": "不屬於任何專案",
@@ -2514,6 +2514,19 @@
       "retry": "僅重試保存",
       "adopt": "改用存檔內容",
       "adopt_confirm": "存檔和這一頁不同，可能有別處寫進來的內容。要換成存檔的版本嗎？這一頁還沒存進去的修改會被捨棄，輸入框裡的文字會留著。"
+    },
+    "split": {
+      "done": "切分好了：較早的 {{count}} 輪搬進舊對話庫，這裡留下最近 {{kept}} 輪。搬走的都完整留著，靈魂要查才看得到。",
+      "done_zero": "切分好了：沒在用的版本搬進舊對話庫，這裡留下最近 {{kept}} 輪。搬走的都完整留著，靈魂要查才看得到。",
+      "done_model": "切分好了：較早的 {{count}} 輪搬進舊對話庫，這裡留下最近 {{kept}} 輪。搬走的都完整留著。",
+      "done_model_zero": "切分好了：沒在用的版本搬進舊對話庫，這裡留下最近 {{kept}} 輪。搬走的都完整留著。",
+      "not_needed": "這段對話還短，不需要切分。",
+      "too_large": "最近這一則自己就太大，切分也放不下。請把照片縮小、分幾次送，或開一段新對話。",
+      "busy": "這段對話正在回覆，或剛講完還在存。等幾秒再按一次。",
+      "unconfirmed": "沒有確認切好（對話剛剛可能有變動）。請再按一次。",
+      "failed": "切分沒有成功，對話沒有動。",
+      "unsaved": "切分好了，但這一頁還有沒存進去的內容。請按「重新核對保存結果」。",
+      "incognito": "無痕對話不會存檔，不能切分。"
     },
     "model_lifecycle": {
       "retiring": "模型 {{model}} 預計在 {{date}} 下架。",
@@ -3373,11 +3386,7 @@
       "group_chat": "群聊"
     },
     "use_session_actions": {
-      "home_session_cannot_delete": "「家對話」不能被刪除。",
-      "session_too_small_to_split": "對話小於 30 則，不需要切分。",
-      "split_success": "成功切分！已匯出 {{legacyUserCount}} 則對話圈數",
-      "incognito_split_export_only": "無痕對話保留完整內容；請使用匯出功能下載副本。",
-      "split_exported_save_unconfirmed": "已匯出，但對話縮減尚未確認。原草稿仍保留，請核對保存結果。"
+      "home_session_cannot_delete": "「家對話」不能被刪除。"
     },
     "use_chat_stream": {
       "select_agent_first": "請先選擇一個代理人（模型）後再開始對話。",
