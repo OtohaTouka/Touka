@@ -42,7 +42,7 @@ ToukaIDE 是為 VS Code 量身打造的 AI 原生開發插件。它不僅提供�
 
 1. 在 VS Code 的 Extensions 搜尋 **Touka IDE**，核對發行者 **touka-ai**、完整 ID **touka-ai.toukaide**，按 Install／Update；也可由 Extensions 的「Install from VSIX」選擇已取得的正式 VSIX。
 2. 先啟動同一本機的 Touka Proxy。ToukaIDE 是獨立的 VS Code 擴充套件，不包含 Proxy，也不在三個 runtime images 內。
-3. 在 VS Code Settings 搜尋 `Touka`，將 `touka.proxyUrl` 設為你的 Proxy 網址（預設 `http://localhost:8000`），`touka.apiKey` 填入供此連線使用的 Bearer 憑證。不要使用 Dispatch mission token，也不要分享個人 token。
+3. 在 VS Code Settings 搜尋 `Touka`，將 `touka.proxyUrl` 設為你的 Proxy 網址（預設 `http://localhost:8000`），`touka.apiKey` 填 Touka 的登入卡（`access_token`；怎麼拿寫在[說明文件](https://github.com/OtohaTouka/Touka/blob/main/docs/proxy/user_manual.md)的「串接 Open WebUI」）。登入卡一小時後過期，要換一張新的；靈魂選單是空的，多半是還沒填、填錯或過期了。不要使用 Dispatch mission token，也不要分享個人 token。
 4. 執行 **Start Touka** 開啟側欄；`touka.defaultModel` 留空時採第一個可用 Agent。行內補全可由 `touka.enableInlineCompletion` 關閉；補全請求帶 `X-Touka-Purpose: inline-completion`（Touka 只拿來讓 Claude 5.5 少想）、10 秒逾時，繼續打字時取消舊請求。
 5. IDE 提供給 Touka 的工具反向連線只綁 loopback，使用 `/mcp`及啟動時產生的 discovery token；這與側欄聊天到 Proxy 的認證是不同方向。
 6. Linux／macOS 上連線資訊檔只有自己讀得到（資料夾 0700、檔案 0600）。跳出「Touka 找不到這個 IDE」警告時，是暫存區的 `gemini` 或 `ide` 資料夾屬於別人、是連結，或暫存區別人能改；照警告裡的路徑刪掉那個資料夾（屬於別人的要請那位使用者或管理員刪），或把 `TMPDIR` 設成只有自己能寫的資料夾（ADR-0294）。

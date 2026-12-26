@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from src.models.identity import AgentIdentity
 from src.routers import models as models_router
 from src.services.agent_service import agent_service
-from src.services.identity_router import get_verified_identity
+from src.services.identity_router import get_presented_identity
 from src.services.models import model_manager
 from src.utils import config_utils
 
@@ -26,6 +26,8 @@ _BAD = {
     "number": {"id": 7},
     "blank": {"id": ""},
     "text": "claude",
+    "owner-list": {"id": "claude-bad", "owned_by": ["anthropic"]},
+    "owner-object": {"id": "claude-bad", "owned_by": {"name": "anthropic"}},
 }
 
 
@@ -40,7 +42,7 @@ def listed(request: pytest.FixtureRequest) -> None:
 def client() -> TestClient:
     app = FastAPI()
     app.include_router(models_router.router)
-    app.dependency_overrides[get_verified_identity] = lambda: ADMIN
+    app.dependency_overrides[get_presented_identity] = lambda: ADMIN
     return TestClient(app, raise_server_exceptions=False)
 
 
@@ -65,6 +67,16 @@ def test_one_bad_entry_hides_only_itself(client: TestClient) -> None:
     assert found.status_code == 200, found.text
     assert {"Listed", "claude-listed"} <= _ids(found.json()["models"])
     assert found.json()["count"] == len(found.json()["models"])
+
+
+@pytest.mark.parametrize("listed", _BAD, indirect=True)
+@pytest.mark.usefixtures("listed")
+def test_one_bad_entry_does_not_break_the_list_without_a_login() -> None:
+    """沒帶登入卡時多一道挑選（ADR-0034 修訂），也不能因為寫壞的那筆整份失敗."""
+    app = FastAPI()
+    app.include_router(models_router.router)
+    rows = TestClient(app, raise_server_exceptions=False).get("/models").json()["data"]
+    assert _ids(rows) == {"claude-listed"}
 
 
 @pytest.mark.parametrize("listed", _BAD, indirect=True)

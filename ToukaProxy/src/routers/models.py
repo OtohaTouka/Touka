@@ -19,6 +19,7 @@ from src.routers import custom_models
 from src.services.agent_service import agent_service
 from src.services.authorization_gateway import require_authenticated, require_privileged
 from src.services.hooks.lifecycle import notify_config_change
+from src.services.identity_router import get_presented_identity
 from src.services.models import model_manager as _model_manager
 from src.services.models.lifecycle_alerts import current_alerts
 from src.services.providers import registry
@@ -29,6 +30,8 @@ router = APIRouter(prefix="/models", tags=["models"])
 
 # Require admin/Debugger to refresh, modify, or delete models.
 _require_models_mgmt = require_privileged
+# 公開的模型清單：沒帶登入卡是 None，只看得到官方供應商的一般模型（ADR-0034 修訂）
+Viewer = Annotated[AgentIdentity | None, Depends(get_presented_identity)]
 logger = logging.getLogger(__name__)
 
 
@@ -118,6 +121,11 @@ def get_model_metadata(model_id: str) -> dict[str, Any]: # noqa: IDENTITY_SSOT
             return {**model, "id": normalized_id}  # 強制回傳正式 ID
 
     # 3. 如果未找到，嘗試推斷供應商
+    return _inferred_metadata(normalized_id)
+
+
+def _inferred_metadata(name: str) -> dict[str, Any]:
+    """只看名字推斷，不查有沒有這個模型。"""
     owner_map = {
         "claude": "anthropic",
         "gpt": "openai",
@@ -128,19 +136,19 @@ def get_model_metadata(model_id: str) -> dict[str, Any]: # noqa: IDENTITY_SSOT
     }
 
     for prefix, owner in owner_map.items():
-        if prefix in normalized_id.lower():
+        if prefix in name.lower():
             return {
-                "id": normalized_id,
+                "id": name,
                 "owned_by": owner,
                 "object": "model",
-                "description": f"Model: {normalized_id}",
+                "description": f"Model: {name}",
             }
 
     return {
-        "id": normalized_id,
+        "id": name,
         "owned_by": "unknown",
         "object": "model",
-        "description": f"Model: {normalized_id}",
+        "description": f"Model: {name}",
     }
 
 
@@ -148,22 +156,22 @@ def get_model_metadata(model_id: str) -> dict[str, Any]: # noqa: IDENTITY_SSOT
 
 
 @router.get("/search")
-async def search_models(q: str) -> dict:
+async def search_models(q: str, viewer: Viewer) -> dict:
     """搜索模型（支援部分匹配）。
 
     Query param: q - 搜索關鍵字
 
     example: GET /models/search?q=claude
     """
-    listing = await list_all_models()
+    listing = await list_all_models(viewer)
     query_lower = q.lower()
     matching = [model for model in listing.data if query_lower in model.id.lower()]
     return {"query": q, "count": len(matching), "models": matching}
 
 
 @router.get("", response_model=ModelsListResponse)
-async def list_all_models() -> ModelsListResponse:
-    """列出所有可用的 AI 模型。"""
+async def list_all_models(viewer: Viewer) -> ModelsListResponse:
+    """列出所有可用的 AI 模型；沒帶登入卡時只有官方供應商的一般模型。"""
     # 嘗試從 ModelManager 實例獲取最新的模型列表
     try:
         from src.services.model_manager import model_manager
@@ -173,6 +181,8 @@ async def list_all_models() -> ModelsListResponse:
         # 回退到文件讀取
         config = get_models_config()
         models_data = config.get("models", [])
+    if viewer is None:
+        models_data = [m for m in models_data if _model_manager.is_official_model(m)]
 
     # 轉換為 ModelInfo 格式
     models = []
@@ -326,14 +336,21 @@ async def get_model_lifecycle_alerts(
 
 
 @router.get("/{model_id}", response_model=ModelInfo)
-async def get_model(model_id: str) -> ModelInfo:  # noqa: IDENTITY_SSOT
+async def get_model(model_id: str, viewer: Viewer) -> ModelInfo:  # noqa: IDENTITY_SSOT
     """獲取特定模型的詳細信息。
 
     path: model_id - 模型 ID
 
     example: GET /models/claude-3.5-sonnet
     """
-    metadata = get_model_metadata(model_id)
+    if viewer is None:
+        # 清單上沒有的名字不查也不糾正，回應和不存在的名字一樣
+        for shown in (await list_all_models(None)).data:
+            if shown.id == model_id:
+                return shown
+        metadata = _inferred_metadata(model_id)
+    else:
+        metadata = get_model_metadata(model_id)
 
     if not metadata:
         raise ToukaException(ErrorCode.MODEL_NOT_FOUND, model_id=model_id)

@@ -1,7 +1,7 @@
 /**
  * ModelProvider — 認證變動自癒（ADR-0153 同族；SessionListProvider 的兄弟站點）
  *
- * 根因：/login 掛載首探 GET /v1/models 無卡吃 401 → 模型選單空；登入後 provider 不重掛
+ * 根因：掛載首探 GET /v1/models 吃 401 → 模型選單空；登入後 provider 不重掛
  * （router.push）、原本只監聽 touka_refresh_models（設定頁才發射）→ 要重整才出現。
  * 修法：掛載 effect 增設 touka_auth_changed 監聽，事件觸發即重探。
  */
@@ -14,6 +14,7 @@ import { fetchTouka } from '@/lib/connections';
 vi.mock('@/lib/connections', () => ({
   getActiveProxyUrl: vi.fn(() => 'http://x'),
   fetchTouka: vi.fn(),
+  captureRequestScope: () => ({ proxyOrigin: 'http://x' }),
 }));
 vi.mock('@/lib/error_handler', () => ({ logSSOTError: vi.fn() }));
 

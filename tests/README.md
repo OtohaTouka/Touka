@@ -112,6 +112,7 @@ tests/
 | `ToukaChat/e2e-real/local-runs.spec.ts` | 實際驗證（ADR-0353 PR 7b）：租約的各種狀態與結束、在跑的程式與停止（沒送到、還沒確認、之後斷線，各說各的）、從對話跑時「等你到小幫手按」與側欄，重新整理還在；靈魂還有別的擁有者時不給它用、但模型知道原因；專案選了電腦上的資料夾時，從專案開的對話才用得到，跑到一半改回 Touka 裡就停（ADR-0378） |
 | `ToukaChat/src/hooks/settings/__tests__/useLocalRuns.test.ts`、`src/components/settings/tabs/__tests__/LocalLeasePanel.test.tsx`、`LocalRunsPanel.test.tsx` | 設定頁的租約與在跑的程式：一種狀態一句話、每個原因代碼、確認到一半換了租約不會結束到新的、停止的三種回答 |
 | `ToukaChat/src/lib/__tests__/stream_tree.toolWaiting.test.ts`、`src/lib/providers/__tests__/StreamRegistryProvider.toolWaiting.test.tsx`、`src/components/chat/__tests__/ToolStepRow.localProgram.test.tsx` | 對話裡在使用者電腦上跑的那一列：在等小幫手（事件白名單、不留 `false`、串流怎麼結束都拿掉）、隔離在哪個資料夾、沒有跑的原因 |
+| `ToukaChat/e2e-real/model-list-login.spec.ts` | 實際驗證（ADR-0034 2026-12-26 修訂）：登入頁直接打模型清單看不到靈魂與自訂模型；登入、重新整理、登出換帳號後選單完整、選好的靈魂不變；登入卡失效時自動續期重讀 |
 | `ToukaChat/e2e-real/login-page.spec.ts` | 實際驗證：登入頁與註冊頁重新整理後還在、表單在畫面中間；打錯網址會回到首頁或登入頁；管理員關掉自己註冊後，開著的舊表單送不出去、按「Login」回登入頁和重新整理後都改說找管理員，用鍵盤按開關焦點不會掉（ADR-0381） |
 | `ToukaChat/e2e-real/password-tries.spec.ts` | 實際驗證（ADR-0380）：改密碼連錯 10 次後，畫面說怎麼繼續、人還在設定頁沒有被登出；照它說的登出再登入，馬上能改 |
 | `ToukaChat/e2e-real/tools-page.spec.ts` | 實際驗證：拿掉外掛後，工具頁照常列出內建與記憶工具，也搜尋得到（ADR-0362） |
@@ -1083,7 +1084,8 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_soul_primary_model_choice.py` | （ADR-0250 A1／A4／L1；ADR-0254 H9 +9）：`should_set_active_brain` 真值表；`is_selectable_brain`（舊簡稱、靈魂、L2 自訂模型、human、舊靈魂路由、停用的自訂連線不可選，清單內官方 ID（大小寫不同也可）、啟用的自訂連線原名可選）；決策表第 1～8 列各有端點測試（人類改值才換、模型自己換的不被蓋回、沒有主要模型時救援、不可選回 404 且 `config.json` 與 `soul.md` 不變、代理人存檔不動主要模型）；`GET /v1/souls` 沒設或讀取出錯回 null；舊 `toukasoul` 主要模型當沒設、聊天回 409；建立靈魂（`POST /v1/souls`）不可選的模型 404、只差大小寫分不出 409，兩者都不建資料夾、不註冊、不加擁有權，可選的照舊建立並設成主要模型，沒指定照舊建立，空字串或只有空白當沒指定、前後有空白的去掉後再驗。模型清單用 `set_models` 種入，不 patch 掉驗證 |
 | `test_usage_record_not_lost.py` | ADR-0361 決定 13：用量紀錄打不開時不記、整份壞掉留備份再累計、一個用途壞掉不影響其他 |
 | `test_custom_model_broken_settings.py` | ADR-0361 決定 16：自訂模型的設定檔壞掉、太深、打不開時，清單照常、存檔重建留備份、打不開時不動它 |
-| `test_model_list_bad_entry.py` | ADR-0361 決定 18：模型清單有一筆寫壞時，靈魂、群聊與其他模型都還在；搜尋不會 500 |
+| `test_model_list_bad_entry.py` | ADR-0361 決定 18：模型清單有一筆寫壞時（含供應商寫成陣列或物件），靈魂、群聊與其他模型都還在；搜尋不會 500 |
+| `test_model_list_login_security.py` | ADR-0034 2026-12-26 修訂：模型清單三個入口（含 `/v1`）沒帶卡只有官方供應商的一般模型（只帶 `X-Agent-ID`、把卡放在 cookie 或網址的也算沒帶）、問靈魂或自訂模型的名字和不存在的回應相同、首次安裝也不發卡不寫紀錄；連線與中轉站帶來的名字，刪掉連線、設定檔讀不出來、改回官方網址並重開後都還不列；十一種無效的卡都 401；有效的卡和以前逐欄相同 |
 | `test_restore_env_whole.py` | ADR-0361 決定 15：還原備份時 `.env` 整份換上；被占用或磁碟滿時原檔不變，資料夾不讓建新檔時才就地寫 |
 | `test_model_name_case_lookup.py` | （ADR-0250 A5 保護 1）：`resolve_custom_route` 表格逐列（先找完全相同、不分大小寫只有一個才用並帶 `original_name`、兩個以上 409 `MODEL_NAME_AMBIGUOUS` 不挑、停用照舊）、`request_model_name`（自訂連線回原名、其他轉小寫）、`is_selectable_brain` 跟著查表；靈魂聊天、群聊、子代理、心跳脈衝都送原名；決策表第 9 列（模糊名存檔 409、都不寫）；大寫自訂連線存成主要模型後聊天送原名。自訂連線用假的路由快照 |
 | `test_custom_model_case_collision.py` | （ADR-0250 A5 保護 2、3）：建立或改名成只差大小寫的靈魂名（含 `@`、`toukasoul` 寫法）或其他自訂模型名回 409 `MODEL_ALREADY_EXISTS`；只改大小寫的自我改名不擋；更新既有自訂模型照常。存在判斷換成分大小寫（模擬 Linux），Windows 上改動前才紅得出來 |

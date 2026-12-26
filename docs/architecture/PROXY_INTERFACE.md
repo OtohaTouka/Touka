@@ -1218,6 +1218,10 @@ edit_soul沿既有0-based/min50/protected delete，五個動作共用檔名與�
 ### 1. 代理清單與發現
 - **端點**: `GET /agents` 或 `GET /v1/models`
 - **輸出**: 支援的模型清單（包含 L0, L1, L2）
+- **登入卡決定看得到什麼**（ADR-0034 2026-12-26 修訂；`GET /models`、`/models/search`、`/models/{model_id}`，含 `/v1`）:
+    - 沒帶 `Authorization`：200，只有官方供應商的一般模型（`ModelManager.is_official_model`；連線與中轉站帶來的在 `models.json` 記著 `unofficial`，不算）；問其他名字，回應和不存在的名字一樣，不糾正舊前綴。不發首裝卡。
+    - 帶了但無效（過期、已登出、簽章不對、不是 Bearer、空的）：401 `AUTH_INVALID_TOKEN`，不會少回一點。
+    - 有效的卡：完整清單（不看擁有權，也不看 `X-Agent-ID`）。
 - **ID 歸一化 (ID Unification)** ⭐: 系統全面移除 `ToukaSoul` 前綴。API 回傳之 `id` 欄位強制為簡潔正式 ID（如 `Alice`）。針對帶有前綴的舊 ID 請求，路由層會自動糾偏映射。
 - **動態發現與合併**: `ModelManager` 掃描物理目錄（`soul/`, `custom/`）後，自動合併 `models.json` 中的顯示名稱與持久化設定。
 - **健康檢查與保護**: 

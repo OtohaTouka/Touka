@@ -79,7 +79,7 @@
 - `GET /tools` - 完整可用工具清單 (包含 vault_tools, project_tools)
 - `GET /tools_stats` - 工具 JSON Schemas 詳情
 - `GET /logs` - 代理 Payload 日誌
-- `GET /v1/models` - 全部可用模型 (SSOT: 支援 ID 歸一化與舊 ID 映射糾偏) ⭐
+- `GET /v1/models` - 全部可用模型 (SSOT: 支援 ID 歸一化與舊 ID 映射糾偏) ⭐；要帶登入卡（`Authorization: Bearer <access_token>`）才看得到靈魂、群聊與自訂模型，沒帶只有一般模型，帶錯回 401
 
 ### 錯誤處理 (Error Handling) ⭐
 - 所有非 200 回應皆遵循 `ToukaException` 結構：
