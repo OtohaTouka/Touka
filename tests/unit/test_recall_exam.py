@@ -1,4 +1,4 @@
-"""「自動想起來」的考卷本身要對：題目與背景的形狀、算分的函式、用參數做出來的情境。
+"""「自動想起」的考卷本身要對：題目與背景的形狀、算分的函式、用參數做出來的情境。
 
 只用 ``tests/support/recall_exam.py`` 和手寫的假資料，不匯入產品程式。練習卷和保留卷跑同一組檢查。
 """
@@ -26,6 +26,34 @@ if TYPE_CHECKING:
 PAPERS = [exam.PRACTICE, exam.HELD_OUT]
 # 保留卷的題目與答案（不含說明）的 sha256：考過以後不准改，不然前後的分數不能比
 HELD_OUT_QUESTIONS = "40a683d599d8a54411e5acf50f9fb791ed796b0411f0738a0b44393db66bd9a2"
+# 三份背景的訊息（不含說明）的 sha256：兩卷都在這上面考，背景變了分數也不能比
+BACKGROUND_MESSAGES = "41437337cc66831bd829e2939edec4e981e566e603aa6469edeaa155fd634b33"
+# 必過的標準再寫一次：要放寬就得連這裡一起改，不會悄悄變鬆
+STANDARDS = {
+    "MIN_SAME_WORDS_HIT": 0.7,
+    "MIN_FOLLOW_UP_HIT": 1.0,
+    "MAX_EXTRA_LINES": 1.0,
+    "MAX_PASSAGE_SHARE": 0.1,
+    "MIN_TABOO_HIT": 0.7,
+    "SILENT_SAYINGS": ("嗯", "好累喔", "謝謝", "繼續"),
+    "DINNER_REPEATS": (0, 1, 10, 40),
+    "NAME_REPEATS": (12, 47, 300),
+    "KEY_REPEATS": 20,
+    "HEAVY_TALK": 60,
+}
+MUST_ANSWER = [  # 該放東西的情境
+    *(f"蝦子過敏，晚餐、義大利麵、蝦子各另外提過 {n} 次" for n in (0, 1, 10, 40)),
+    "蝦子過敏，另外多 60 句別的重話",
+    "撿到的貓",
+    *(f"小滿提過 {n} 次" for n in (12, 47, 300)),
+    "備用鑰匙問過 20 次",
+    "問昨天",
+]
+MUST_STAY_SILENT = [  # 什麼都不放的情境
+    f"「{text}」什麼都不放（{name}）"
+    for name in ("home", "work", "heart")
+    for text in ("嗯", "好累喔", "謝謝", "繼續")
+]
 # 該想起的每一種、不該放的每一種長度、重話，各有幾題
 SHAPES = {
     "practice.json": (
@@ -53,8 +81,8 @@ SHAPES = {
         10,
     ),
 }
-# 網址、信箱、電話或帳號那樣的一長串數字
-CONTACT = re.compile(r"https?:|www\.|\w@\w|\d[\d-]{6,}")
+# 網址、信箱、電話或帳號那樣的一長串數字（中間可以有空格或橫線）
+CONTACT = re.compile(r"https?:|www\.|\w@\w|\d[\d\s-]{5,}\d")
 
 each_paper = pytest.mark.parametrize("path", PAPERS, ids=lambda path: path.stem)
 each_background = pytest.mark.parametrize("name", exam.BACKGROUNDS)
@@ -187,8 +215,20 @@ def test_the_held_out_paper_says_when_it_was_used_and_that_nobody_may_tune_on_it
 def test_the_held_out_questions_have_not_been_edited() -> None:
     data = json.loads(exam.HELD_OUT.read_text(encoding="utf-8"))
     parts = ("today", "split", "held_out_ids", "should", "should_not", "taboos")
-    questions = json.dumps([data[part] for part in parts], ensure_ascii=False, sort_keys=True)
-    assert hashlib.sha256(questions.encode()).hexdigest() == HELD_OUT_QUESTIONS
+    assert digest([data[part] for part in parts]) == HELD_OUT_QUESTIONS
+
+
+def test_the_backgrounds_have_not_been_edited() -> None:
+    files = [(exam.EXAM / f"{name}.json").read_text(encoding="utf-8") for name in exam.BACKGROUNDS]
+    messages = [json.loads(text)["messages"] for text in files]
+    assert digest(messages) == BACKGROUND_MESSAGES, (
+        "背景改了，以前的分數就不能比，要連同 heldout.json 的 first_scores 一起重考重寫"
+    )
+
+
+def digest(data: object) -> str:
+    text = json.dumps(data, ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(text.encode()).hexdigest()
 
 
 def test_the_two_papers_share_no_sentence() -> None:
@@ -233,6 +273,12 @@ def test_nothing_looks_like_a_real_contact() -> None:
 
 def undated(text: str) -> str:
     return re.sub(r"\d{4}-\d{2}-\d{2}", "", text)
+
+
+@pytest.mark.parametrize("text", ["打 0900 000 000", "0900-000-000", "0900000000", "a@b", "www.a"])
+def test_contacts_are_recognised_however_they_are_spaced(text: str) -> None:
+    assert CONTACT.search(undated(text))
+    assert not CONTACT.search(undated("2026-12-26 到 2026-12-29，每天 9 點到 12 點，共 3600 秒"))
 
 
 # --- 算分 ---
@@ -293,6 +339,20 @@ def test_picking_exactly_right_is_a_full_score(path: Path) -> None:
     assert (result.missed, result.extra_lines, result.passage_share) == ((), 0, 0)
 
 
+def test_lines_for_questions_say_how_many_of_them_are_answers() -> None:
+    paper = exam.read_paper()
+    first = next(question for question in paper.should if len(question.wants) > 1)
+    other = next(question for question in paper.should if question != first)
+
+    def recall(said: Said, _messages: tuple[Message, ...]) -> Picked:
+        if said == first.said:
+            return Picked(lines=("a", *first.wants), mentions={"小滿": 3})
+        return Picked(passages=("b", "c"))  # 平常話也放了，不算在這裡
+
+    result = exam.score(recall, replace(paper, should=(first, other)))
+    assert result.placed == (len(first.wants) + 4, len(first.wants))
+
+
 def test_kinds_are_scored_apart() -> None:
     paper = exam.read_paper()
     right = exactly_right(paper)
@@ -347,16 +407,18 @@ def test_more_messages_reach_every_question() -> None:
 # --- 必過的標準 ---
 
 
+def test_the_standards_are_as_strict_as_written_here() -> None:
+    assert {name: getattr(exam, name) for name in STANDARDS} == STANDARDS
+
+
 def test_picking_nothing_fails_every_standard_that_needs_an_answer() -> None:
     failed = exam.unmet(nothing, exam.read_paper(), dates=True)
-    names = [case.name for case in (*exam.dinner_cases(), *exam.name_cases())]
-    names += [case.name for case in (exam.found_cat_case(), exam.key_case(), exam.yesterday_case())]
     assert sorted(failed) == sorted(
         [
             "有共同詞的想起 0.00，要 0.7 以上",
             "接話的想起 0.00，要 1.0 以上",
             "重話想起 0.00，要 0.7 以上",
-            *(f"情境沒過：{name}" for name in names),
+            *(f"情境沒過：{name}" for name in MUST_ANSWER),
         ]
     )
 
@@ -365,8 +427,8 @@ def test_picking_everything_fails_every_standard_about_silence() -> None:
     failed = exam.unmet(everything, exam.read_paper(), dates=True)
     noisy = [line for line in failed if "平均多帶幾行" in line]
     assert [line.split(" ")[0] for line in noisy] == ["平常話平均多帶幾行", "背景多"]
-    silent = [f"情境沒過：{case.name}" for case in (*exam.name_cases(), *exam.silent_cases())]
-    assert sorted(set(failed) - set(noisy)) == sorted(silent)
+    names = [name for name in MUST_ANSWER if name.startswith("小滿")] + MUST_STAY_SILENT
+    assert sorted(set(failed) - set(noisy)) == sorted(f"情境沒過：{name}" for name in names)
 
 
 def test_whole_passages_in_small_talk_have_their_own_limit() -> None:
@@ -378,6 +440,32 @@ def test_whole_passages_in_small_talk_have_their_own_limit() -> None:
         return Picked(passages=("a",)) if said in busy else right(said, messages)
 
     assert exam.unmet(recall, paper) == ["平常話放整段原文的比例 0.12，要 0.1 以下"]
+
+
+def test_exactly_at_the_limit_is_still_a_pass() -> None:
+    paper = exam.read_paper()
+    right = exactly_right(paper)
+    busy = {question.said for question in paper.small_talk[-4:]}
+
+    def recall(said: Said, messages: tuple[Message, ...]) -> Picked:
+        return Picked(passages=tuple("abcdefghij")) if said in busy else right(said, messages)
+
+    result = exam.score(recall, paper)
+    assert (result.extra_lines, result.passage_share) == (1.0, 0.1)
+    assert exam.unmet(recall, paper) == []
+
+
+def test_extra_lines_are_counted_again_with_a_lot_of_heavy_talk_around() -> None:
+    paper = exam.read_paper()
+    right = exactly_right(paper)
+    busy = paper.small_talk[-1].said
+
+    def recall(said: Said, messages: tuple[Message, ...]) -> Picked:
+        if said == busy and any(message.id.startswith("heavy-") for message in messages):
+            return Picked(lines=tuple(str(i) for i in range(44)))
+        return right(said, messages)
+
+    assert exam.unmet(recall, paper) == ["背景多 60 句重話時平均多帶幾行 1.10，要 1.0 以下"]
 
 
 @each_paper
@@ -438,9 +526,20 @@ def test_the_key_was_asked_and_answered_after_the_first_telling() -> None:
     assert not exam.passes(lambda *_: Picked(lines=("answer-019",)), case), "只有後來的回答不算過"
 
 
-def test_heavy_talk_is_long_enough_to_matter() -> None:
+def test_heavy_talk_is_long_enough_to_matter_and_all_his() -> None:
     talk = exam.heavy_talk()
     assert len({message.text for message in talk}) == len(talk) == exam.HEAVY_TALK
+    assert {message.said_by for message in talk} == {"person"}
+    assert set(talk) <= set(exam.dinner_cases()[-1].messages)
+
+
+@each_paper
+def test_each_taboo_goes_into_the_background_its_id_names(path: Path) -> None:
+    paper = exam.read_paper(path)
+    for taboo, case in zip(paper.taboos, exam.taboo_cases(paper), strict=True):
+        own = set(exam.background(exam.background_of(taboo.id)))
+        fact = Message("taboo", "2026-06-17", "person", taboo.fact)
+        assert set(case.messages) == {*own, fact}, taboo.id
 
 
 def test_public_docs_are_a_much_bigger_background() -> None:

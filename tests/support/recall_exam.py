@@ -1,10 +1,10 @@
-"""「自動想起來」的考卷：讀題目、算分、必過的標準（說話時從以前的對話找出相關的幾則）。
+"""「自動想起」的考卷：讀題目、算分、必過的標準（說話時從以前的對話找出相關的幾則）。
 
 給一個函式就能考，它拿到「這次說的話」和「以前的訊息」，回傳拿出來的那幾則::
 
     def recall(said: Said, messages: tuple[Message, ...]) -> Picked: ...
 
-    score(recall, read_paper())   # 各種題目想起幾成、平常話多帶幾行
+    score(recall, read_paper())   # 各種題目想起幾成、放的幾行裡幾行是答案、平常話多帶幾行
     unmet(recall, read_paper())   # 還沒過的必過標準，空的就是全過
 
 同一份背景每題都給同一個 ``messages`` 物件，要先建索引的可以用它當快取的鍵。
@@ -12,6 +12,7 @@
 - 練習卷在 ``tests/fixtures/recall_exam/practice.json``，三份假對話當背景，全部是手寫的。
 - 保留卷是同資料夾的 ``heldout.json``：規則定案後才考，2026-12-26 考過第一次。改規則以後再考一次，
   只看分數有沒有變差，不可以看著它調規則；要找原因用練習卷。兩卷怎麼分寫在檔案的 ``split``。
+- 保留卷的題目、三份背景、必過的標準都用測試釘住：改了，以前的分數就不能比。
 - 只用標準函式庫，不匯入產品程式，所以能考任何做法。
 """
 
@@ -122,6 +123,7 @@ class Paper:
 class Score:
     hits: Mapping[str, tuple[int, int]]  # 題目種類 → (想起幾題, 共幾題)
     missed: tuple[str, ...]  # 沒想起來的題號
+    placed: tuple[int, int]  # 該想起的題目（一共放了幾行, 其中幾行是答案）；只報，不設標準
     extra: Mapping[str, int]  # 平常話的題號 → 多帶幾行
     passage_share: float
 
@@ -180,16 +182,21 @@ def score(recall: Recall, paper: Paper, *, more: Sequence[Message] = ()) -> Scor
     books = {name: _mixed(name, more) for name in BACKGROUNDS}
     hits: dict[str, tuple[int, int]] = {}
     missed = []
+    lines = answers = 0
     for question in paper.should:
-        found = bool(recall(question.said, books[question.background]).shown & {*question.wants})
+        picked = recall(question.said, books[question.background])
+        right = picked.shown & {*question.wants}
         got, total = hits.get(question.kind, (0, 0))
-        hits[question.kind] = (got + found, total + 1)
-        if not found:
+        hits[question.kind] = (got + bool(right), total + 1)
+        lines += picked.size
+        answers += len(right)
+        if not right:
             missed.append(question.id)
     idle = {q.id: recall(q.said, books[q.background]) for q in paper.small_talk}
     return Score(
         hits=hits,
         missed=tuple(missed),
+        placed=(lines, answers),
         extra={key: picked.size for key, picked in idle.items()},
         passage_share=sum(bool(picked.passages) for picked in idle.values()) / len(idle),
     )
