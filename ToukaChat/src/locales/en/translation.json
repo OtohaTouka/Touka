@@ -1675,7 +1675,7 @@
           "workspace_listed": "This folder is already on the list of open folders, so the settings and souls you chose now were not used. To change it, use its row under Local helper in the settings; to use it in a project, just tick it.",
           "workspace_not_listed": "It is no longer on the list of open folders; use \"Add workspace\".",
           "workspace_changed": "Its settings were just changed; close this window, look at the latest and send again.",
-          "workspace_busy": "The last request has not finished; the helper's window may still be open.",
+          "workspace_busy": "The last request has not finished, and the helper's window may still be open. If you can see it, decide there first; if not, send again in 6 minutes.",
           "approval_busy": "The helper is opening or tidying another folder, or a window is waiting for you. Let it finish, or deal with that window, then send again.",
           "helper_fault": "The helper could not handle these settings. Update both the helper and Touka, then send again.",
           "agreed": "You agreed, but it was not done; the reason is in the helper's window."

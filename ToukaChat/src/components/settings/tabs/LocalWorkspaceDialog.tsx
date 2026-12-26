@@ -104,6 +104,7 @@ function WorkspaceForm({ work, folder, project, onClose }: LocalWorkspaceDialogP
     const runs = level === "executable";
     const starts = runs && !folder?.executable; // 這次才變成可以跑程式
     const online = !!folder?.executable && !!folder.network;
+    const stops = !!folder?.executable && !online; // 打開上網會停掉在跑的
     const network = runs && (online || !!draft.network);
     const path = folder ? folder.path : cleanFolderPath(draft.path);
     const same = !!folder && level === now && network === online;
@@ -116,7 +117,7 @@ function WorkspaceForm({ work, folder, project, onClose }: LocalWorkspaceDialogP
             network,
             python: starts && draft.python,
             adding: !folder,
-            souls: folder ? [] : draft.souls,
+            souls: draft.souls,
             ...(!folder && project !== undefined && { project: [...project].slice(0, PROJECT_CHARS).join("") }),
         });
         if (next) setRefusal(next);
@@ -132,7 +133,7 @@ function WorkspaceForm({ work, folder, project, onClose }: LocalWorkspaceDialogP
                     id={`${id}-${key}`}
                     checked={checked}
                     disabled={locked}
-                    aria-describedby={`${id}-${key}-help`}
+                    aria-describedby={`${id}-${key}-help${key === "network" && stops ? ` ${id}-network-stops` : ""}`}
                     onCheckedChange={(state) => change({ [key]: state === true })}
                 />
                 <Label htmlFor={`${id}-${key}`}>{t(`${PREFIX}${key}`)}</Label>
@@ -180,19 +181,25 @@ function WorkspaceForm({ work, folder, project, onClose }: LocalWorkspaceDialogP
                     ))}
                 </fieldset>
             )}
-            {starts && <p className={HELP}>{t(`${PREFIX}exec_note`)}</p>}
-            {starts && folder && <p className="text-sm text-foreground">{t(`${PREFIX}turn_note`)}</p>}
+            {/* 一直都在：選了可以跑程式，讀螢幕的軟體才會念新出現的字 */}
+            <div aria-live="polite" className="space-y-2">
+                {starts && <p className={HELP}>{t(`${PREFIX}exec_note`)}</p>}
+                {starts && folder && <p className="text-sm text-foreground">{t(`${PREFIX}turn_note`)}</p>}
+            </div>
             {runs && option("network", network, online)}
-            {folder?.executable && !online && <p className="text-sm text-foreground">{t(`${PREFIX}network_stops`)}</p>}
+            {stops && (
+                <p id={`${id}-network-stops`} className="text-sm text-foreground">{t(`${PREFIX}network_stops`)}</p>
+            )}
             {starts && option("python", draft.python)}
             {folder ? (
                 <p className={HELP}>{t(`${PREFIX}souls_keep`)}</p>
             ) : (
                 <div className="space-y-2">
                     <p className="text-sm font-medium text-foreground">{t(`${PREFIX}souls_label`)}</p>
-                    <p className={HELP}>{t(`${PREFIX}${project === undefined ? "souls_help" : "souls_project"}`)}</p>
+                    <p id={`${id}-souls-help`} className={HELP}>{t(`${PREFIX}${project === undefined ? "souls_help" : "souls_project"}`)}</p>
                     <LocalSoulPicker
                         label={t(`${PREFIX}souls_label`)}
+                        describedBy={`${id}-souls-help`}
                         folder={{ executable: runs }}
                         looks
                         choices={work.choices}

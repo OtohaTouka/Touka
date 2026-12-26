@@ -71,6 +71,19 @@ describe('useLocalHelperFolders（ADR-0330）', () => {
         await waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(2));
     });
 
+    it('重讀之前就在路上的舊回應：丟掉，不當成新的（ADR-0383）', async () => {
+        const answer: ((body: unknown) => void)[] = [];
+        mockFetch.mockImplementation(() => new Promise((resolve) => { answer.push((body) => resolve(reply(body))); }));
+        const { result, rerender } = renderHook(({ refresh }) => useLocalHelperFolders(true, refresh), {
+            initialProps: { refresh: 0 },
+        });
+        rerender({ refresh: 1 });
+        await act(async () => { answer[0]({ ...LISTED, omitted: 9 }); });
+        expect(result.current.kind).toBe('loading');
+        await act(async () => { answer[1](LISTED); });
+        expect(result.current).toEqual({ kind: 'loaded', data: LISTED });
+    });
+
     it('內容一樣，重讀到的也是新的一份：畫面靠它知道重讀好了（ADR-0376）', async () => {
         mockFetch.mockImplementation(() => reply(LISTED));
         const { result, rerender } = renderHook(({ refresh }) => useLocalHelperFolders(true, refresh), {

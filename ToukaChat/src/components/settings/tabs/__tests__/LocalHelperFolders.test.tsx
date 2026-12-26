@@ -618,6 +618,17 @@ describe('LocalHelperFolders（ADR-0330）', () => {
             expect(screen.queryByRole('dialog')).toBeNull();
         });
 
+        it('表單開著時別處把它改寬了：照新的名單，不會送出比現在窄的', () => {
+            state.folders = listed({ folders: [{ ...one, writable: false }] });
+            const { rerender } = render(<Shown status={ONLINE} />);
+            fireEvent.click(screen.getByRole('button', { name: '放寬「Game」的設定' }));
+            state.folders = listed({ folders: [one] });
+            rerender(<Shown status={ONLINE} />);
+            expect(screen.getAllByRole('radio').map((radio) => radio.closest('label')?.textContent)).toEqual([
+                expect.stringMatching(/^可以改（現在）/), expect.stringMatching(/^可以跑程式/),
+            ]);
+        });
+
         const OWN = { ticket: 't1', state: 'done', code: null, id: 'g1', name: 'Game', adding: false, souls_saved: null, mine: true, program: false } as const;
         it.each([
             ['同一個改好了', OWN, false],

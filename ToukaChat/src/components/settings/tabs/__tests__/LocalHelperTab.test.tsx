@@ -21,9 +21,10 @@ const helper = {
 };
 vi.mock('@/hooks/settings/useLocalHelper', () => ({ useLocalHelper: () => helper }));
 // 開放名單（ADR-0330）有自己的測試；這裡不讓它去讀
-const folders = { value: { kind: 'loading' } as unknown, enabledWith: [] as boolean[] };
+const folders = { value: { kind: 'loading' } as unknown, enabledWith: [] as boolean[], refresh: 0 };
 vi.mock('@/hooks/settings/useLocalHelperFolders', () => ({
-    useLocalHelperFolders: (enabled: boolean) => {
+    useLocalHelperFolders: (enabled: boolean, refresh: number) => {
+        folders.refresh = refresh;
         folders.enabledWith.push(enabled);
         return folders.value;
     },
@@ -197,7 +198,8 @@ describe('LocalHelperTab（ADR-0312）', () => {
             helper.status = { paired: true, online: true, helper_version: '0.19.0' };
             work.progress = { ticket: 't', state: 'asking', code: null, id: 'k', name: 'ComfyUI', adding: true, souls_saved: null, mine: true, program: false };
             render(<LocalHelperTab />);
-            expect(screen.getByText(/離開這一頁沒關係/)).toBeDefined();
+            // 讀螢幕的軟體也要念得到
+            expect(screen.getByRole('status').textContent).toMatch(/^「ComfyUI」已經送給小幫手.*離開這一頁沒關係/);
         });
 
         it('表單開著時小幫手換成舊版：表單和填好的還在', () => {
@@ -225,7 +227,9 @@ describe('LocalHelperTab（ADR-0312）', () => {
             expect(asked.with.at(-1)).toBe(folders.value);
             expect(screen.getByText(/不確定上次送的「ComfyUI」有沒有開好/)).toBeDefined();
             expect(screen.queryByText(/離開這一頁沒關係/)).toBeNull();
+            const before = folders.refresh;
             React.act(() => asked.reread());
+            expect(folders.refresh).toBe(before + 1);
             expect(refreshProjects).toHaveBeenCalledTimes(1);
         });
     });

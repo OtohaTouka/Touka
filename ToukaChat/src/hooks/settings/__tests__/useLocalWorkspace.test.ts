@@ -84,6 +84,7 @@ describe('送出', () => {
         ['不是配對的人', code('LOCAL_HELPER_NOT_PAIRED_HUMAN'), 403, { kind: 'refused', code: 'LOCAL_HELPER_NOT_PAIRED_HUMAN' }],
         ['靈魂名單存不了', code('LOCAL_HELPER_SOULS_NOT_SAVED'), 503, { kind: 'refused', code: 'LOCAL_HELPER_SOULS_NOT_SAVED' }],
         ['被拒絕，沒說為什麼', {}, 403, { kind: 'refused', code: null }],
+        ['對不上現在的狀況，沒說為什麼', {}, 409, { kind: 'refused', code: null }],
         ['Touka 出錯：不知道有沒有登記', code('SYSTEM_ERROR'), 500, { kind: 'failed' }],
         ['中間的伺服器出錯', 'x', 502, { kind: 'failed' }],
     ])('%s：說得出來，也重讀一次', async (_, body, status, expected) => {
@@ -131,6 +132,12 @@ describe('現在顯示哪一件', () => {
         expect(now().progress).toMatchObject({ state: 'done', souls_saved: true, mine: true, program: true });
     });
 
+    it.each([[LISTED, true], [{ ...LISTED, executable: false }, false], [{ ...LISTED, id: 'k2' }, false]])(
+        '名單上是 %o：能不能跑程式是 %s', (folder, program) => {
+            const { now } = open(page({ ...MINE, state: 'done' }, { folders: [folder] }));
+            expect(now().progress?.program).toBe(program);
+        });
+
     it('送出時手上那一份是舊的：上面沒有這一件也不算不見', async () => {
         const { sent, now, read } = open(page(OTHER));
         answers(MINE);
@@ -158,6 +165,70 @@ describe('現在顯示哪一件', () => {
         read(page());
         expect(now().progress).toBeNull();
         expect(now().own).toMatchObject({ ticket: 't1', state }); // 專案表單還要用
+    });
+
+    it.each<[string, LocalHelperFolders]>([
+        ['解除了配對', { kind: 'failed', code: 'LOCAL_HELPER_NOT_PAIRED' }],
+        ['換成別人配對', { kind: 'denied' }],
+    ])('等的時候%s：不會再有消息，說不確定，不叫人一直等', async (_, next) => {
+        answers(MINE);
+        const { sent, now, read } = open();
+        await sent();
+        read(next);
+        expect(now().own).toMatchObject({ ticket: 't1', state: 'unsure' });
+        expect(now().blocked).toBeNull();
+    });
+
+    it.each([
+        ['asking', 'unsure'], ['done', undefined],
+    ] as const)('在 %s 時不見了，之後又讀不到：說法不會退回去', async (state, expected) => {
+        answers(MINE);
+        const { sent, now, read } = open();
+        await sent();
+        read(page({ ...MINE, state }));
+        read(page());
+        read({ kind: 'failed' });
+        expect(now().progress?.state).toBe(expected);
+        expect(now().blocked).toBeNull();
+        read(page({ ...MINE, state: 'checking' })); // 又看得到了，照它說的
+        read({ kind: 'failed' });
+        expect(now().progress?.state).toBe('checking');
+    });
+
+    describe('勾的靈魂沒有存好', () => {
+        const LOST = { ...MINE, state: 'done', souls_saved: false } as const;
+        const saved = (souls: string[], workspace: LocalWorkspaceProgress | null) => page(workspace, { folders: [{ ...LISTED, souls }] });
+        async function lost() {
+            answers(MINE);
+            const view = open();
+            await view.sent();
+            view.read(page({ ...MINE, state: 'done' })); // 還在存
+            view.read(page(LOST));
+            return view;
+        }
+
+        it('做好之後才知道的也記得：別的分頁又送了，還是要說', async () => {
+            const { now, read } = await lost();
+            read(page(OTHER));
+            expect(now().own).toMatchObject({ state: 'done', souls_saved: false });
+        });
+
+        it('後來在設定頁選好了（Touka 忘了這一件、名單上有靈魂）：不再叫人重選，讀不到也不會又冒出來', async () => {
+            const { now, read } = await lost();
+            read(saved([], null));
+            expect(now().own?.souls_saved).toBe(false);
+            read(saved(['Hana'], null));
+            expect(now().own?.souls_saved).toBeNull();
+            read({ kind: 'failed' });
+            expect(now().own?.souls_saved).toBeNull();
+        });
+
+        it('以前就記得的靈魂不算選好了：Touka 還說沒存成就照樣提醒', async () => {
+            const { now, read } = await lost();
+            read(saved(['Hana'], LOST));
+            expect(now().own?.souls_saved).toBe(false);
+            expect(now().progress?.souls_saved).toBe(false);
+        });
     });
 
     it('換成別的分頁送的那一件：不當成自己的', async () => {

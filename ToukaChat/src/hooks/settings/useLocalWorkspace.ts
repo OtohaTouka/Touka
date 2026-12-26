@@ -66,13 +66,15 @@ async function ask(wish: LocalWorkspaceWish): Promise<LocalWorkspaceProgress | W
 interface Sent {
     last: LocalWorkspaceProgress;
     before?: LocalHelperFolders | null;
+    /** Touka 那裡已經沒有它了；之後讀不到，也不退回之前的說法。 */
+    gone?: boolean;
 }
 
-/** 這一頁送的現在怎樣。`fresh`：手上的名單是送出之後才問的。 */
-function whereItIs({ last }: Sent, page: LocalWorkspaceProgress | null, fresh: boolean): LocalWorkspaceProgress {
+/** 這一頁送的現在怎樣。 */
+function whereItIs({ last }: Sent, page: LocalWorkspaceProgress | null, gone: boolean): LocalWorkspaceProgress {
     if (page?.ticket === last.ticket) return page;
     // Touka 重開、換了配對或又收了別件，就忘了它；小幫手的視窗可能還開著：不能說沒有做
-    return fresh && waiting(last) ? { ...last, state: 'unsure', code: null } : last;
+    return gone && waiting(last) ? { ...last, state: 'unsure', code: null } : last;
 }
 
 /**
@@ -87,17 +89,24 @@ export function useLocalWorkspace(folders: LocalHelperFolders | null, onSent: ()
     const read = folders?.kind === 'loaded' ? folders.data : null;
     const page = read?.workspace ?? null;
     const mine = sent !== null && page?.ticket === sent.last.ticket;
+    const unpaired = folders?.kind === 'denied' || (folders?.kind === 'failed' && folders.code === 'LOCAL_HELPER_NOT_PAIRED');
+    const fresh = (read !== null || unpaired) && sent?.before !== undefined && folders !== sent.before;
+    const gone = sent !== null && !mine && (!!sent.gone || fresh);
+    // 沒存成的靈魂，人後來在它那一列選好了，Touka 才會忘了這一件
+    const chosen = gone && sent.last.souls_saved === false
+        && !!read?.folders?.some(({ id, souls }) => id === sent.last.id && souls.length > 0);
     if (sent && sent.before === undefined) setSent({ ...sent, before: folders });
-    else if (sent && mine && page.state !== sent.last.state) setSent({ ...sent, last: page });
+    else if (sent && mine && page !== sent.last) setSent({ ...sent, last: page, gone: false });
+    else if (sent && chosen) setSent({ ...sent, last: { ...sent.last, souls_saved: null }, gone });
+    else if (sent && gone && !sent.gone) setSent({ ...sent, gone });
 
     const available = folders?.kind === 'denied' ? null : read?.sets_workspaces ?? seen.available;
     const choices = read?.choices ?? seen.choices;
     if (available !== seen.available || choices !== seen.choices) setSeen({ available, choices });
 
-    const fresh = read !== null && sent?.before !== undefined && folders !== sent.before;
-    const ours = sent && whereItIs(sent, page, fresh);
+    const ours = sent && whereItIs(sent, page, gone);
     // 別件；或沒有別件了、自己的也有過結論：不再說
-    const shown = sent && fresh && !mine && (page || !waiting(sent.last)) ? page : ours ?? page;
+    const shown = gone && (page || !waiting(sent.last)) ? page : ours ?? page;
     const show = (one: LocalWorkspaceProgress | null): ShownWorkspace | null => one && {
         ...one,
         mine: one.ticket === sent?.last.ticket,

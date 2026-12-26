@@ -123,6 +123,46 @@ describe('新增', () => {
         await press();
         expect(sent()?.project).toBe('長'.repeat(200));
     });
+
+    it('太長的名稱照字切，不切壞表情符號（後端照字數）', async () => {
+        add({ project: `${'長'.repeat(199)}😀尾` });
+        type('x/A');
+        await press();
+        expect(sent()?.project).toBe(`${'長'.repeat(199)}😀`);
+    });
+
+    it('新增可以跑程式的：不說「不能直接改回來」，那是改既有的才要說', () => {
+        add();
+        fireEvent.click(radio('可以跑程式'));
+        expect(screen.queryByText(/不能直接改回來/)).toBeNull();
+    });
+
+    it('選了、打開了才會有的後果，讀螢幕的軟體也念得到', () => {
+        widen({});
+        const live = document.querySelector('[aria-live="polite"]')!; // 一直都在，字出現了才會念
+        expect(live).toBeEmptyDOMElement();
+        fireEvent.click(radio('可以跑程式'));
+        expect(live).toHaveTextContent(/不能直接改回來/);
+    });
+
+    it('打開上網會停掉在跑的程式、沒勾的靈魂會先拿掉：接在那一格上', () => {
+        widen({ writable: true, executable: true, network: false });
+        expect(tick('可以上網')).toHaveAccessibleDescription(/裡面的東西也就傳得出去。 打開時，正在這個資料夾裡跑的程式會停。/);
+    });
+
+    it('新增時沒勾的靈魂會先拿掉：接在那一組上', () => {
+        add();
+        expect(screen.getByRole('group', { name: '給哪些靈魂用' })).toHaveAccessibleDescription(/這次沒勾的，送出時就先拿掉/);
+    });
+
+    it('一個一個勾：勾第二個，第一個還在', async () => {
+        add({ work: { choices: ['Hana', 'Rin'].map((id) => ({ id, shared: false })) } });
+        type('x/A');
+        fireEvent.click(tick('Hana')!);
+        fireEvent.click(tick('Rin')!);
+        await press();
+        expect(sent()?.souls).toEqual(['Hana', 'Rin']);
+    });
 });
 
 describe('放寬', () => {

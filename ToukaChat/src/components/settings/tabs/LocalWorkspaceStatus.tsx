@@ -7,9 +7,9 @@ import { workspaceLines } from "./local_workspace_words";
 export function LocalWorkspaceStatus({ progress, children }: { progress: ShownWorkspace | null; children?: ReactNode }) {
     const { t } = useTranslation();
     const lines = progress ? workspaceLines(t, progress) : [];
-    // 一直都在，裡面的字變了讀螢幕的軟體才會念
+    // 一直都在，裡面的字變了讀螢幕的軟體才會念；對話框關掉前外面會被藏起來，只有明寫 aria-live 的不會
     return (
-        <div role="status" className="space-y-1 text-sm text-foreground">
+        <div role="status" aria-live="polite" className="space-y-1 text-sm text-foreground">
             {lines.map((line) => <p key={line} className="break-words">{line}</p>)}
             {children}
         </div>
