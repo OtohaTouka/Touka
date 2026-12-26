@@ -88,8 +88,8 @@ def _seams(stored: _Stored, settled: set[str], cuts: dict[str, None]) -> Iterato
 
     ``cuts``（每次剪到的最後一則，由新到舊）和它們往上接得到的都確定是主幹：輪到主幹上的，照先後從還沒
     走過的剪點接。接在已經挑過、還在對話裡、或主幹中間的訊息底下的，是沒走的分支：跳過；接在剪點底下
-    的可能是之後切分搬走的，留著（剪點後面一定是使用者那則，直接接在底下的回覆是沒選的版本）。後來
-    插在中間的先跳過，從它後面那些（比它早存，等一下就輪到）往回走時會經過它。
+    的可能是之後切分搬走的，留著。回覆往回走只看它自己記的上一則：剪點後面一定是使用者那則，不可以把
+    沒選的回覆算到剪點底下。後來插在中間的先跳過，從它後面那些（比它早存，等一下就輪到）往回走時會經過它。
     """
     trunk: set[str] = set()
     at: str | None
@@ -104,12 +104,14 @@ def _seams(stored: _Stored, settled: set[str], cuts: dict[str, None]) -> Iterato
         while at is not None and at not in settled and at not in trunk and at not in path:
             path[at] = None
             at = stored.above(at) if at in stored.replies else stored.step_back(at, set())
-        for cut in () if slipped_in else cuts:
-            if at not in trunk or at in settled or (path and (at == cut or at not in cuts)):
-                break
-            if cut not in settled:
-                yield cut
-        if at in settled or (path and at in trunk and at not in cuts):
+        beside = bool(path) and at in trunk and at not in cuts  # 從主幹中間分出去的
+        if at in trunk and not beside and not slipped_in:
+            for cut in cuts:
+                if at in settled or (path and cut == at):
+                    break
+                if cut not in settled:
+                    yield cut
+        if at in settled or beside:
             settled.update(path)
         elif not slipped_in:
             yield name
