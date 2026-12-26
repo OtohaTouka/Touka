@@ -69,6 +69,8 @@ def vault(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     manager = MagicMock()
     manager.get_legacy_sync_service.return_value = LegacySyncService(memory)
     monkeypatch.setattr(sliding_window_service, "get_manager", lambda: manager)
+    # 別的測試跑完就關掉事件迴圈，等到一半的收尾保存還登記著，同名的對話會看起來一直在忙
+    monkeypatch.setattr(closing_saves, "_waiting", {})
     return root
 
 
