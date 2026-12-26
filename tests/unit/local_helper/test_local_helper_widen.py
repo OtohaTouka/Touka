@@ -127,6 +127,8 @@ def test_every_step_that_fails_leaves_it_offline(
             patch.setattr(grants_module, "durable_replace_text", saving)
         assert _code(lambda: world.book.widen(seen)) == "io_error"
         assert not _grant(world).network
+        # 記號馬上補回去：之後名單檔壞了，也還是關著
+        assert len(_marks(world)) == 1
         # 就在這裡當機
         world.restart()
         assert not _grant(world).network
