@@ -1259,6 +1259,17 @@ def test_what_touka_could_not_save_is_the_last_thing_said(main_window, monkeypat
     assert "改成可以跑程式" in said  # 被蓋掉的那句說的事，這裡也要說
 
 
+def test_what_touka_changed_outlasts_a_command_that_did_not_run(shown_window) -> None:
+    """同一輪兩邊都有話：沒跑的指令另有系統通知，Touka 改了什麼只寫在這裡。"""
+    window, _requests = shown_window
+    before = len(window._tray.notices)
+    window._service.open_outcome = ("touka_removed_unsaved", "Run")
+    window._service.run_notices.append((RUN_NOT_TOLD, "Run"))
+    window._refresh()
+    assert window._notice.cget("text").startswith("Touka 設定頁拿掉了「Run」，但名單存不進去")
+    assert len(window._tray.notices) == before + 1
+
+
 def test_one_button_resumes_both_kinds(main_window) -> None:
     window, _switches, _helper = main_window
     for pause in (window._service._open_pause, window._service._ask_pause):

@@ -788,6 +788,82 @@ describe('LocalHelperFolders（ADR-0330）', () => {
             fireEvent.click(screen.getByRole('button', { name: '取消' }));
         });
 
+        it('還在問要不要拿掉，那一列就先不見了：問題收起來，不搶焦點', () => {
+            state.folders = listed();
+            const { rerender } = render(<Shown status={ONLINE} />);
+            press('拿掉「Notes」');
+            const elsewhere = screen.getByRole('button', { name: '拿掉「Drafts」' });
+            elsewhere.focus();
+            state.folders = listed({ folders: [DRAFTS] });
+            rerender(<Shown status={ONLINE} />);
+            expect(elsewhere).toHaveFocus();
+            expect(screen.queryByRole('button', { name: '確定' })).toBeNull();
+        });
+
+        it('沒有改成，過很久那一列才不見：畫面不會自己跳到那一句', async () => {
+            state.folders = listed();
+            const { rerender } = render(<Shown status={ONLINE} />);
+            revoking.revoke.mockResolvedValueOnce(failed('io_error'));
+            press('拿掉「Notes」');
+            await act(async () => { fireEvent.click(screen.getByRole('button', { name: '確定' })); });
+            revoking.outcome = failed('io_error');
+            rerender(<Shown status={ONLINE} />);
+            (document.activeElement as HTMLElement).blur();
+            state.folders = listed({ folders: [DRAFTS] }); // 人照提示到主視窗拿掉了
+            rerender(<Shown status={ONLINE} />);
+            expect(document.body).toHaveFocus();
+        });
+
+        it('停了卻沒存成，那一列也馬上不見：焦點照樣跟過去', async () => {
+            state.folders = listed();
+            const { rerender } = render(<Shown status={ONLINE} />);
+            revoking.revoke.mockResolvedValueOnce(failed('stopped_not_saved'));
+            press('拿掉「Notes」');
+            await act(async () => { fireEvent.click(screen.getByRole('button', { name: '確定' })); });
+            revoking.outcome = failed('stopped_not_saved');
+            state.folders = listed({ folders: [DRAFTS] });
+            rerender(<Shown status={ONLINE} />);
+            expect(screen.getByText(/「Notes」已經停用/).closest('[role="status"]')).toHaveFocus();
+        });
+
+        it('拿掉了、靈魂沒清掉：「清掉」真的在下面，按了就不再說沒清掉', async () => {
+            state.folders = listed();
+            const { rerender } = render(<Shown status={ONLINE} />);
+            revoking.revoke.mockResolvedValueOnce(done({ removed: true, souls_kept: true }));
+            press('拿掉「Notes」');
+            await act(async () => { fireEvent.click(screen.getByRole('button', { name: '確定' })); });
+            revoking.outcome = done({ removed: true, souls_kept: true });
+            const reread = () => {
+                state.folders = listed({
+                    folders: [DRAFTS],
+                    remembered: [{ id: 'n1', name: 'Notes', souls: ['Hana'] }, { id: 'b2', name: 'Old', souls: ['Hana'] }],
+                });
+                rerender(<Shown status={ONLINE} />);
+            };
+            reread();
+            const said = screen.getByText(/選過的靈魂沒清掉.*請在下面按「清掉」/);
+            const clear = screen.getByRole('button', { name: '清掉「Notes」記得的靈魂' });
+            expect(said.compareDocumentPosition(clear) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+            await act(async () => { fireEvent.click(screen.getByRole('button', { name: '清掉「Old」記得的靈魂' })); });
+            reread();
+            expect(screen.getByText(/選過的靈魂沒清掉/)).toBeDefined(); // 清的是別的
+            await act(async () => { fireEvent.click(clear); });
+            expect(screen.queryByText(/選過的靈魂沒清掉/)).toBeNull();
+        });
+
+        it('停了卻沒存成，再按「清掉」：要人重開後再看的那一句還在', async () => {
+            state.folders = listed();
+            const { rerender } = render(<Shown status={ONLINE} />);
+            revoking.revoke.mockResolvedValueOnce(failed('stopped_not_saved'));
+            press('拿掉「Notes」');
+            await act(async () => { fireEvent.click(screen.getByRole('button', { name: '確定' })); });
+            revoking.outcome = failed('stopped_not_saved');
+            state.folders = listed({ folders: [DRAFTS], remembered: [{ id: 'n1', name: 'Notes', souls: ['Hana'] }] });
+            rerender(<Shown status={ONLINE} />);
+            await act(async () => { fireEvent.click(screen.getByRole('button', { name: '清掉「Notes」記得的靈魂' })); });
+            expect(screen.getByText(/「Notes」已經停用/)).toBeDefined();
+        });
+
         it('沒有改成的，名單再怎麼變也照樣說', async () => {
             state.folders = listed();
             const { rerender } = render(<Shown status={ONLINE} />);
@@ -836,14 +912,14 @@ describe('LocalHelperFolders（ADR-0330）', () => {
             ['小幫手斷線了', { ...ONLINE, online: false }],
         ])('按完點了空白處，結果才出來，而且%s：不搬焦點，畫面不會自己跳走', async (_what, status) => {
             state.folders = listed();
-            revoking.revoke.mockResolvedValueOnce(failed('io_error'));
+            revoking.revoke.mockResolvedValueOnce(done({ removed: true }));
             const { rerender } = render(<Shown status={ONLINE} />);
             press('拿掉「Notes」');
             await act(async () => { fireEvent.click(screen.getByRole('button', { name: '確定' })); });
             (document.activeElement as HTMLElement).blur();
-            revoking.outcome = failed('io_error');
+            revoking.outcome = done({ removed: true });
             rerender(<Shown status={status} />);
-            expect(screen.getByText(/小幫手存不了名單，沒有改/)).toBeDefined();
+            expect(screen.getByText(/已從開放名單拿掉「Notes」/)).toBeDefined();
             expect(document.body).toHaveFocus();
         });
 

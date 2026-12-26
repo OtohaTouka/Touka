@@ -1441,8 +1441,9 @@ class MainWindow:
         self._status.configure(text=f"Touka：{connection_text(self._service.state)}")
         self._stop.configure(state="normal" if self._service.running else "disabled")
         self._sync_approval()
-        self._refresh_open_requests()
         self._refresh_runs()
+        # 排在後面：只有一格，沒跑的指令另有系統通知，Touka 改了什麼只寫在這裡
+        self._refresh_open_requests()
         notice = _NOTICE_TEXT.get(self._service.notice)
         if notice is not None:
             report = self._service.last_report

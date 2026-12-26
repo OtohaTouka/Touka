@@ -141,6 +141,7 @@ export function LocalHelperFolders({ status, folders, work, onChanged }: LocalHe
     // 問題照最新的清單問；清單上已經是那樣、或會變成別的動作（可以跑程式的改成只能看是整筆拿掉），就收起來
     const ask = asking && { ...asking, folder: latestOf(asking.folder) };
     const moot =
+        !shown.some((folder) => folder.id === ask?.folder.id) ||
         (ask?.change === "no_network" && !ask.folder.network) ||
         (ask?.change === "read_only" && (ask.folder.executable || !ask.folder.writable));
     // 讀不到清單時也收起來；留著的話，連回來會自己跳出來搶焦點
@@ -177,13 +178,17 @@ export function LocalHelperFolders({ status, folders, work, onChanged }: LocalHe
 
     /** 問題和結果畫在哪裡：按的那一列；那一列不在了是清單下面（null）。 */
     const placeOf = (one: FolderAsking | null) => shown.find(({ id }) => id === one?.folder.id)?.id ?? null;
+    // 拿掉了（停了但沒存成的，那一列也馬上不見），只有這種把焦點帶去清單下面
+    const tookAway =
+        outcome?.kind === "result" &&
+        (outcome.result.removed || outcome.result.code === "stopped_not_saved");
     const changeAt = (id: string | null) => (
         <LocalFolderChange
             ask={list && !moot && placeOf(ask) === id ? ask : null}
             projectsUnread={!!read?.projects_unread}
             onConfirm={(one) => void confirm(one)}
             onCancel={() => setAsking(null)}
-            moved={id === null && list && !placeOf(sent) && results.length ? outcome : null}
+            moved={id === null && list && !placeOf(sent) && tookAway ? outcome : null}
         >
             {placeOf(sent) === id && pending && <p>{t(`${PREFIX}folders_revoke_waiting`)}</p>}
             {placeOf(sent) === id && !pending && results.map(({ key, values }) => (
@@ -229,6 +234,7 @@ export function LocalHelperFolders({ status, folders, work, onChanged }: LocalHe
                     ))}
                 </ul>
             )}
+            {changeAt(null)}
             {/* 放在清單外面：填到一半清單不見（斷線、沒讀到）也還在 */}
             {widening && <LocalWorkspaceDialog work={work} folder={latestOf(widening)} onClose={() => setWidening(null)} />}
             {shown.some((folder) => folder.executable) && (
@@ -240,10 +246,13 @@ export function LocalHelperFolders({ status, folders, work, onChanged }: LocalHe
             <LocalRememberedFolders
                 remembered={read?.remembered ?? []}
                 pending={soulsPending}
-                onForget={(folder) => void changeSouls(folder.id, folder.souls, false)}
+                onForget={(folder) => {
+                    // 「選過的靈魂沒清掉」：按了就不再說，清不掉的另外會說
+                    if (folder.id === sent?.folder.id && outcome?.kind === "result" && outcome.result.souls_kept) setUndone(outcome);
+                    void changeSouls(folder.id, folder.souls, false);
+                }}
             />
             {folders.kind !== "denied" && !shown.some((folder) => folder.id === souls.target) && soulsNotice}
-            {changeAt(null)}
         </div>
     );
 }
