@@ -65,6 +65,8 @@ class WorkspaceRequest:
     once: bool = False
     # 之前關掉過上網，這次要打開
     was_closed: bool = False
+    # 一般開放的，現在卻用不到（例如裡面後來有了 .git）
+    paused: bool = False
 
     @property
     def openable(self) -> bool:
@@ -84,7 +86,7 @@ class WorkspaceRequest:
 
     @property
     def stays(self) -> bool:
-        """現在就開著的：沒有做成的話，原本的開放不變。"""
+        """名單上有、不是停用的：沒有做成的話，名單不變。"""
         return self.seen.grant is not None and not self.reopens
 
     @property

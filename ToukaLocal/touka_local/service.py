@@ -1147,6 +1147,7 @@ class HelperService:
             return
         near = tuple(g.name for g in grants if g != seen.grant and related(asked.path, g.path))
         request = replace(asked, kind=kind, seen=seen, near=near)
+        request = replace(request, paused=request.stays and not usable)
         with self._lock:
             if self._opening_for is not None:
                 raise Refused("approval_busy")

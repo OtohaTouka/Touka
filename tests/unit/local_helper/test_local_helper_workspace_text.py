@@ -83,10 +83,26 @@ def test_a_plain_folder_does_not_say_nothing_gets_out() -> None:
 
 def test_turning_a_plain_folder_into_one_that_runs_programs_says_what_stops() -> None:
     turning = replace(ASKED, seen=Seen(PLAIN_ONE, None, 0))
-    assert "直接看檔、改檔的方式會停掉" in _text(workspace_rules(turning))
+    assert "就不能直接看檔、改檔" in _text(workspace_rules(turning))
     # 新開放的、停用後重新開放的，本來就沒有直接看檔
     for other in (ASKED, replace(ASKED, seen=Seen(OFFLINE, None, 0))):
-        assert "會停掉" not in _text(workspace_rules(other))
+        assert "直接看檔" not in _text(workspace_rules(other))
+
+
+def test_a_plain_folder_on_hold_is_not_said_to_be_in_use() -> None:
+    """名單上有、現在卻用不到的（例如裡面後來有了 .git）：「現在」要照實寫。"""
+    held = replace(ASKED, seen=Seen(replace(PLAIN_ONE, writable=True), None, 0), paused=True)
+    text = _about(held)
+    assert "這個資料夾現在暫停，靈魂用不到" in text
+    assert "・看裡面的檔案：不行 → 可以" in text
+    assert "・改裡面的東西：不行 → 可以" in text
+    assert "停用" not in text
+    assert "暫停" not in _about(replace(held, paused=False))
+    # 不能照做的：名單沒有動，但不是還用得到
+    refused = replace(held, kind=WIDEN, state=STATE_NOT_OPENABLE, reason="git_repo")
+    reason = _text(workspace_reason(refused))
+    assert "名單沒有動，這個資料夾現在暫停，靈魂用不到" in reason
+    assert "原本的開放不變" not in reason
 
 
 def test_reopening_a_paused_one_says_so() -> None:
@@ -206,8 +222,10 @@ def test_what_did_not_go_through_never_says_an_open_folder_is_closed(
     assert text.startswith(undone)
     assert text.count("沒有開放") == undone.count("沒有開放")
     assert "請從 Touka 重新送" in text
-    # 設權限設到一半的，改了多少還是要說
-    assert "其中 2 項" in workspace_refused_text(replace(ASKED, **changes), code, "", 2)
+    # 設權限設到一半的，改了多少還是要說；改了的不會自己變回去，不能說不算數
+    halfway = workspace_refused_text(replace(ASKED, **changes), code, "", 2)
+    assert "其中 2 項" in halfway
+    assert "不算數" not in halfway
 
 
 def test_why_it_cannot_be_opened() -> None:

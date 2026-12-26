@@ -36,6 +36,7 @@ _TITLE_WIDER: Final = "Touka 想請你放寬一個已經開放的資料夾"
 _TITLE_AGAIN: Final = "Touka 想請你重新開放一個停用的資料夾"
 _TITLE_STAYS: Final = "Touka 送來的設定，這個資料夾不能照做"
 _PAUSED: Final = "這個資料夾現在停用了，靈魂用不到。同意之後會重新開放。"
+_ON_HOLD: Final = "這個資料夾現在暫停，靈魂用不到"
 _SOULS_SHOWN: Final = 10
 _WAS_CLOSED: Final = "這裡之前不能上網，這次會打開。"
 _ONCE: Final = (
@@ -56,7 +57,7 @@ _ONLINE: Final = (
 _SEES: Final = "靈魂看得到裡面檔案的名稱與內容，讀到的可能經它自己的工具送出去，小幫手擋不到。\n"
 _READ_ONLY: Final = "只能看：靈魂改不了裡面的東西。"
 _TURNS: Final = (
-    "改成可以跑程式之後，靈魂原本直接看檔、改檔的方式會停掉，只能靠在裡面跑程式，"
+    "改成可以跑程式之後，靈魂就不能直接看檔、改檔，只能靠在裡面跑程式，"
     "沒有租約就用不到。要改回來，得先拿掉這個資料夾，再重新開放。\n\n"
 )
 _PYTHON: Final = "放一份 Python（在 touka-python 裡）："
@@ -99,7 +100,9 @@ def about_workspace(
 ) -> list[Piece]:
     """哪個資料夾、會變成怎樣、給誰用。``unknown`` 是租約檔讀不到。"""
     grant = request.seen.grant
-    before = (True, grant.writable, grant.executable, grant.network) if grant else (False,) * 4
+    before = (False,) * 4
+    if grant is not None and not request.paused:
+        before = (True, grant.writable, grant.executable, grant.network)
     after = (True, request.writable, request.executable, request.network)
     # 上網只管裡面的程式：一般的資料夾寫「不行」，會讓人以為內容出不去
     names = ("看裡面的檔案", "改裡面的東西", "跑程式", "裡面的程式上網")[: 3 + request.executable]
@@ -108,6 +111,7 @@ def about_workspace(
         Piece(LABEL, "", "哪個資料夾：\n"),
         *pieces(request.folder or request.path),
         *(Piece(LABEL, "", f"\n\n{_PAUSED}") for _ in range(request.reopens)),
+        *(Piece(LABEL, "", f"\n\n{_ON_HOLD}。") for _ in range(request.paused)),
         Piece(LABEL, "", f"\n\n靈魂的權限（{'停用前' if request.reopens else '現在'} → 之後）："),
         *(_change(*row) for row in zip(names, before, after, strict=False)),
         *(Piece(LABEL, "", f"\n・{python}") for _ in range(request.python)),
@@ -152,6 +156,8 @@ def workspace_reason(request: WorkspaceRequest) -> list[Piece]:
     near = "".join(f"『{display_safe(name)}』" for name in request.near)
     beside = f"（{near}）" if near and request.reason == "overlap" else ""
     stays = "。原本的開放不變" if request.stays else ""
+    if request.paused:
+        stays = f"。名單沒有動，{_ON_HOLD}"
     return [
         Piece(LABEL, "", f"{refusal_text(request.reason or '')}{beside}{stays}"),
         Piece(PLAIN, "", f"\n\n{OPEN_SENT_PATH_LABEL}\n"),

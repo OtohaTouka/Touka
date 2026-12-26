@@ -2380,7 +2380,7 @@ def test_a_python_left_in_an_open_folder_does_not_say_it_is_closed(
     grant = Grant("Comfy", str(folder), writable=True, executable=True)
 
     def make(*_args, **_options) -> Grant:
-        window._grants._put([grant], [])
+        window._grants._put([grant], [Cage(new_cage_name(), str(folder), 1, 1, READY)])
         return grant
 
     window._cages.open_executable = make
@@ -2413,6 +2413,19 @@ def test_a_python_left_in_an_open_folder_does_not_say_it_is_closed(
     assert "touka-python" in said[0]
     assert "已經開放" in said[0]
     assert "沒有開放" not in said[0]
+
+
+def test_a_python_left_in_a_stopped_folder_does_not_say_it_is_open(main_window, tmp_path) -> None:
+    """停用的還在名單上，重新開放沒做成：籠子在的才是開著。"""
+    window, _switches, _helper = main_window
+    folder = tmp_path / "Comfy"
+    left = str(folder / PYTHON_FOLDER)
+    window._grants._put([Grant("Comfy", str(folder), writable=True, executable=True)], [])
+    assert window._left_text(left).startswith("沒有開放，")
+    _with_cages(window, Cage(new_cage_name(), str(folder), 1, 1, READY))
+    assert window._left_text(left).startswith("資料夾已經開放，")
+    window._grants._put([Grant("Comfy", str(folder), writable=True)], [])
+    assert window._left_text(left).startswith("沒有改成可以跑程式，")
 
 
 def test_a_python_is_still_taken_away_without_a_thread(main_window, monkeypatch, tmp_path) -> None:

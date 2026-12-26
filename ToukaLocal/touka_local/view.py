@@ -144,7 +144,7 @@ _REFUSALS: Final = {
     "wrong_window": "視窗和等待中的請求對不上，請在主視窗按「結束小幫手」再重新開啟",
     "unreadable": "讀不到這個位置（可能沒有權限）",
     "internal": "檢查這個位置時出了問題，細節在紀錄檔",
-    "io_error": "開放名單存不進去，這次的改動不算數",
+    "io_error": "開放名單存不進去（磁碟可能滿了，或檔案正被別的程式占著）",
     # 可以跑程式的資料夾（ADR-0353 PR 3b）
     "once_executable": "這個位置曾經可以跑程式，要再開放請在小幫手主視窗開放（會先檢查裡面的東西）",
     "needs_scan": "這個位置曾經可以跑程式，要先檢查裡面的東西、你看過清單才能開放",
@@ -474,7 +474,7 @@ def starter_progress_text(count: int) -> str:
 
 
 def starter_left_text(place: str, grant: Grant | None) -> str:
-    """放進去的 Python 拿不乾淨。``grant`` 是名單上現在的那一筆：可能開了，只是沒有放成。"""
+    """放進去的 Python 拿不乾淨。``grant`` 是現在開著的那一筆：可能開了，只是沒有放成。"""
     state = "沒有開放"
     if grant is not None:
         state = "資料夾已經開放" if grant.executable else "沒有改成可以跑程式"

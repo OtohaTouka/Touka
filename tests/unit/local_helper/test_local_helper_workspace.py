@@ -382,6 +382,34 @@ def test_why_a_place_cannot_be_opened_stays_in_the_window(
     assert (payload["code"], payload["data"]) == ("not_opened", None)
 
 
+def test_the_window_knows_an_open_folder_that_cannot_be_used_now(desk: Desk) -> None:
+    """開放之後裡面有了 .git：名單上還在，靈魂用不到。"""
+    desk.world.book.add(NOTES, writable=False)
+    desk.ask({**PROGRAMS, "path": NOTES})
+    assert (desk.request.turns, desk.request.paused) == (True, False)
+    desk.service.reject("w1")
+    desk.rest()
+    desk.world.fs.add_dir(f"{NOTES}\\.git")
+    desk.ask({**PROGRAMS, "path": NOTES}, "w2")
+    assert (desk.request.turns, desk.request.paused) == (True, True)
+    desk.service.reject("w2")
+    desk.rest()
+    desk.ask({**PLAIN, "path": NOTES, "writable": True}, "w3")
+    assert (desk.request.openable, desk.request.paused) == (False, True)
+
+
+def test_a_new_or_stopped_folder_is_not_on_hold(desk: Desk) -> None:
+    desk.ask(PROGRAMS)
+    assert not desk.request.paused
+    desk.service.reject("w1")
+    desk.rest()
+    desk.world.open()
+    assert desk.world.book.stop_using(desk.world.book.watched()[0])
+    desk.world.settle()
+    desk.ask(PROGRAMS, "w2")
+    assert (desk.request.reopens, desk.request.paused) == (True, False)
+
+
 def test_the_window_names_the_open_folder_in_the_way(desk: Desk) -> None:
     desk.world.fs.add_dir(f"{NOTES}\\inside")
     desk.world.book.add(NOTES, writable=False)

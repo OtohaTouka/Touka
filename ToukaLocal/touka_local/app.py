@@ -1175,11 +1175,11 @@ class MainWindow:
             tidy(_LEAVE_SECONDS)
 
     def _left_text(self, place: str) -> str:
-        """開成了沒有看名單：視窗可能還沒來看背景的結果。"""
-        grants = self._grants.grants()
-        return starter_left_text(
-            place, next((g for g in grants if is_same_or_inside(place, g.path)), None)
-        )
+        """開成了沒有看名單：視窗可能還沒來看背景的結果。停用的也在名單上，籠子在的才算。"""
+        found = next((g for g in self._grants.grants() if is_same_or_inside(place, g.path)), None)
+        if found is not None and found.executable and self._grants.cage_at(found.path) is None:
+            found = None
+        return starter_left_text(place, found)
 
     def _forget_exec_record(self, path: str) -> None:
         with self._dialogs.showing():
