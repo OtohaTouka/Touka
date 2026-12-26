@@ -173,6 +173,8 @@ isolation_support = importlib.import_module("tests.support.isolation")
 permission_repair = importlib.import_module("src.utils.permission_repair")
 # 「讀到過帳號的使用者檔」（ADR-0380 決定 12）：autouse fixture 每個測試前清掉。
 auth_service_module = importlib.import_module("src.services.auth_service")
+# 每段對話一把鎖：autouse fixture 每個測試前清掉。
+async_db_module = importlib.import_module("src.utils.async_db")
 # 區內路徑與換 data 根（ADR-0293）：``zone_data_root``、``zone_drive`` 用。
 zone_paths = importlib.import_module("memory_server.utils.zone_paths")
 zone_roots = importlib.import_module("tests.support.zone_roots")
@@ -520,6 +522,12 @@ def _reset_permission_repair():
 def _forget_files_with_users():
     """測試共用同一個設定資料夾，有些檔案收尾時會刪掉 users.json；下一個測試要從沒讀到過開始."""
     auth_service_module._files_with_users.clear()
+
+
+@pytest.fixture(autouse=True)
+def _fresh_conversation_locks():
+    """兩個人搶過的鎖會認得那個測試的 event loop；下一個用同名對話的測試再搶就會丟例外."""
+    async_db_module._session_locks.clear()
 
 
 class _FormatOnly(logging.Handler):

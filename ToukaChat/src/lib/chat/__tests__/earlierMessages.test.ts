@@ -58,6 +58,14 @@ describe('開著的對話剛好被剪', () => {
     expect(askFrom(view)).toBe('n0');
   });
 
+  it('只留下文字的那幾則，剪過之後還是記成只留下文字；剛剪下來的是完整的', () => {
+    const before = addPage(openHomeView('s', chain(ids(4, 9))), page(ids(2, 3), true, false));
+    const after = followTree(before, chain(ids(6, 9)));
+    expect(after.earlier.map(item => [item.node.id, item.whole])).toEqual(
+      [['n2', false], ['n3', false], ['n4', true], ['n5', true]],
+    );
+  });
+
   it('剪的時候剛好多了新的一輪：新的接在後面、捲到最底', () => {
     const before = openHomeView('s', chain(ids(0, 9)));
     const after = followTree(before, chain(ids(6, 11)));
@@ -236,6 +244,13 @@ describe('只給顯示的樹', () => {
     const shownTree = displayTree(addPage(openHomeView('s', tree), page(['n3'], false)));
     expect(shownTree.messages.n3.childrenIds).toEqual(['n4', 'x4']);
     expect(shownTree.messages.x4.parentId).toBe('n3');
+  });
+
+  it('沒有上一則的回覆不算成第一則的另一個版本', () => {
+    const tree = chain(ids(4, 6));
+    tree.messages.a9 = { id: 'a9', role: 'assistant', content: 'alone', parentId: null, childrenIds: [] };
+    const view = addPage(openHomeView('s', tree), page(ids(2, 3), false));
+    expect(displayTree(view).messages.n3.childrenIds).toEqual(['n4']);
   });
 
   it('被打斷的那則剪掉了，「繼續」那行小字仍認得出來', () => {
