@@ -60,6 +60,7 @@ from src.utils.async_db import SessionSnapshot
 
 from tests.helpers.stream_transport import FakeUpstream, json_reply, status_reply
 from tests.support.hook_wiring import group, install_hooks, until
+from tests.support.whole_messages import stored_count
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -850,7 +851,7 @@ def _trim_service(monkeypatch, *, saved: Any, summary: str | None = None) -> Sli
     monkeypatch.setattr(svc, "load_config", lambda: config)
     monkeypatch.setattr(svc, "should_trim", lambda *_a: True)
     manager = MagicMock()
-    manager.get_legacy_sync_service.return_value.archive_payload.return_value = 2
+    manager.get_legacy_sync_service.return_value.archive_payload.side_effect = stored_count
     monkeypatch.setattr(sliding_window_service, "get_manager", lambda: manager)
     monkeypatch.setattr(sliding_window_service, "get_home_window", lambda _model: 10)
     monkeypatch.setattr(

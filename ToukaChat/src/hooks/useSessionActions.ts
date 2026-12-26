@@ -105,9 +105,9 @@ export function useSessionActions() {
     const { legacyMessages, keepMessages, legacyUserCount } = splitResult;
     const expectedBase = structuredClone(session);
     if (!requestScope || !isRequestScopeCurrent(requestScope)) return;
-    // 整則送去存，只少 childrenIds；archived_whole 和後端剪裁存的是同一個記號（ADR-0264 修訂）
+    // 整則送去存，只少 childrenIds；兩個記號和後端剪裁存的一樣：整則、怎麼搬走的（ADR-0264 修訂）
     const messages = legacyMessages.map(({ childrenIds: _childrenIds, ...message }) => (
-      { ...message, content: message.content ?? '', archived_whole: true }
+      { ...message, content: message.content ?? '', archived_whole: true, archived_cut: 'split' }
     ));
 
     const agentID = session.agent_id || session.home_for_agent || selectedModel || "ToukaGroup";

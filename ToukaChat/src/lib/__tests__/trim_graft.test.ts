@@ -4,7 +4,7 @@ import type { Session } from '@/lib/types';
 import type { TreeHistory } from '@/lib/tree_history';
 import { graftOntoTrim } from '../trim_graft';
 
-// 範例由後端真的剪裁函式驗過（test_sliding_window_service.py），兩邊不會各寫各的（ADR-0302）
+// 範例由後端真的剪裁函式驗過（test_tree_cut.py），兩邊不會各寫各的（ADR-0302）
 const tree = (value: unknown): TreeHistory => structuredClone(value) as TreeHistory;
 const session = (messages: TreeHistory, extra: Partial<Session> = {}): Session =>
   ({ id: 's', title: 'home', messages, updatedAt: 1, context_summary: 'old summary', ...extra });
@@ -23,11 +23,12 @@ const withNext = (parent: string): Session => {
 };
 
 describe('graftOntoTrim（ADR-0302）', () => {
-  it('下一則接在剪過的存檔上；被剪的節點、主幹外的分支與舊摘要都不寫回去', () => {
+  it('下一則接在剪過的存檔上：留下的分支還在，被剪的節點、剪掉的分支與舊摘要都不寫回去', () => {
     const result = graftOntoTrim(trimmed(), base(), withNext('n7'))!;
-    expect(Object.keys(result.messages.messages).sort()).toEqual(['n4', 'n5', 'n6', 'n7', 'u8']);
+    expect(Object.keys(result.messages.messages).sort()).toEqual(['b5', 'n4', 'n5', 'n6', 'n7', 'u8']);
     expect(result.messages.messages.n4.parentId).toBeNull();
-    expect(result.messages.messages.n4.childrenIds).toEqual(['n5']);
+    expect(result.messages.messages.n4.childrenIds).toEqual(['n5', 'b5']);
+    expect(result.messages.messages.b5).toMatchObject({ parentId: 'n4', content: 'kept-range branch' });
     expect(result.messages.messages.n7.childrenIds).toEqual(['u8']);
     expect(result.messages.currentId).toBe('u8');
     expect(result.context_summary).toBe('new summary');
@@ -47,7 +48,7 @@ describe('graftOntoTrim（ADR-0302）', () => {
     local.messages.messages.n6.childrenIds = [];
     local.messages.currentId = 'n6';
     const result = graftOntoTrim(trimmed(), base(), local)!;
-    expect(Object.keys(result.messages.messages).sort()).toEqual(['n4', 'n5', 'n6']);
+    expect(Object.keys(result.messages.messages).sort()).toEqual(['b5', 'n4', 'n5', 'n6']);
     expect(result.messages.messages.n6.childrenIds).toEqual([]);
   });
 
@@ -85,7 +86,7 @@ describe('graftOntoTrim（ADR-0302）', () => {
     confirmed.messages.currentId = 'n6';
     const stored = trimmed(messages => { delete messages.messages.n7.steps; });
     const result = graftOntoTrim(stored, confirmed, base())!;
-    expect(Object.keys(result.messages.messages).sort()).toEqual(['n4', 'n5', 'n6', 'n7']);
+    expect(Object.keys(result.messages.messages).sort()).toEqual(['b5', 'n4', 'n5', 'n6', 'n7']);
     expect(result.messages.messages.n7.steps).toEqual([{ tool: 'x' }]);
     expect(result.messages.messages.n7.parentId).toBe('n6');
   });
@@ -103,8 +104,89 @@ describe('graftOntoTrim（ADR-0302）', () => {
     expect(graftOntoTrim(stored, base(), withNext('n7'))).toBeNull();
   });
 
-  it.each([['被剪掉的範圍', 'n1'], ['主幹外被丟掉的分支', 'b5']])('本機新的一則接在%s：接不上，照舊提示', (_name, parent) => {
+  it.each([['被剪掉的範圍', 'n1'], ['被剪掉的分支', 'b1']])('本機新的一則接在%s：接不上，照舊提示', (_name, parent) => {
     expect(graftOntoTrim(trimmed(), base(), withNext(parent))).toBeNull();
+  });
+
+  // ── 剪裁留下的分支（ADR-0264、0302 修訂）──
+  it('切到留下的分支、再說一句：目前位置與新的一則都接得上', () => {
+    const local = base();
+    local.messages.currentId = 'b5';
+    expect(graftOntoTrim(trimmed(), base(), local)?.messages.currentId).toBe('b5');
+    const result = graftOntoTrim(trimmed(), base(), withNext('b5'))!;
+    expect(Object.keys(result.messages.messages).sort()).toEqual(['b5', 'n4', 'n5', 'n6', 'n7', 'u8']);
+    expect(result.messages.messages.b5.childrenIds).toEqual(['u8']);
+    expect(result.messages.currentId).toBe('u8');
+  });
+
+  it('目前就停在留下的分支、好幾層：整串都在，主線那邊的版本也在', () => {
+    const deep = (messages: TreeHistory) => {
+      messages.messages.b5.childrenIds = ['c6'];
+      messages.messages.c6 = { id: 'c6', role: 'user', content: 'deeper', parentId: 'b5', childrenIds: ['c7'] };
+      messages.messages.c7 = { id: 'c7', role: 'assistant', content: 'deepest', parentId: 'c6', childrenIds: [] };
+    };
+    const confirmed = base();
+    deep(confirmed.messages);
+    const local = structuredClone(confirmed);
+    local.messages.currentId = 'c7';
+    expect(Object.keys(graftOntoTrim(trimmed(deep), confirmed, local)!.messages.messages).sort())
+      .toEqual(['b5', 'c6', 'c7', 'n4', 'n5', 'n6', 'n7']);
+    const onBranch = structuredClone(confirmed);
+    onBranch.messages.currentId = 'c7';
+    const stored = trimmed(messages => { deep(messages); messages.currentId = 'c7'; });
+    expect(graftOntoTrim(stored, onBranch, structuredClone(onBranch))!.messages.currentId).toBe('c7');
+  });
+
+  it('留下的分支本機又改過、或刪掉了：以這一頁的為準', () => {
+    const edited = base();
+    edited.messages.messages.b5.content = 'edited here';
+    expect(graftOntoTrim(trimmed(), base(), edited)!.messages.messages.b5.content).toBe('edited here');
+    const removed = base();
+    delete removed.messages.messages.b5;
+    removed.messages.messages.n4.childrenIds = ['n5'];
+    const result = graftOntoTrim(trimmed(), base(), removed)!;
+    expect(result.messages.messages.b5).toBeUndefined();
+    expect(result.messages.messages.n4.childrenIds).toEqual(['n5']);
+  });
+
+  it.each([
+    ['這一頁沒見過它（別的分頁重新產生過）', messages => {
+      messages.messages.n6.childrenIds.push('x7');
+      messages.messages.x7 = { id: 'x7', role: 'assistant', content: 'other tab', parentId: 'n6', childrenIds: [] };
+    }],
+    ['內容不同', messages => { messages.messages.b5.content = 'edited elsewhere'; }],
+    ['掛在別則底下', messages => {
+      messages.messages.b5.parentId = 'n6';
+      messages.messages.n4.childrenIds = ['n5'];
+      messages.messages.n6.childrenIds.push('b5');
+    }],
+    ['往上走不到留下的主幹（剪掉的分支卻還在）', messages => {
+      messages.messages.b1 = { ...tree(fixture.before).messages.b1 };
+    }],
+  ] as [string, (messages: TreeHistory) => void][])('存檔多出來的一則%s：不是剪裁造成的，照舊提示', (_name, edit) => {
+    expect(graftOntoTrim(trimmed(edit), base(), withNext('n7'))).toBeNull();
+  });
+
+  it('多出來的兩則互相指來指去：不會停不下來，照舊提示', () => {
+    const loop = (messages: TreeHistory) => {
+      messages.messages.l1 = { id: 'l1', role: 'user', content: 'a', parentId: 'l2', childrenIds: ['l2'] };
+      messages.messages.l2 = { id: 'l2', role: 'user', content: 'b', parentId: 'l1', childrenIds: ['l1'] };
+    };
+    const confirmed = base();
+    loop(confirmed.messages);
+    expect(graftOntoTrim(trimmed(loop), confirmed, structuredClone(confirmed))).toBeNull();
+  });
+
+  it('停在剪掉的分支上：那一則已經不在存檔裡，照舊提示', () => {
+    const local = base();
+    local.messages.currentId = 'b1';
+    expect(graftOntoTrim(trimmed(), base(), local)).toBeNull();
+  });
+
+  it('更新前剪過的存檔（只留主幹）：照樣接，沒有的分支不寫回去', () => {
+    const stored = trimmed(messages => { delete messages.messages.b5; messages.messages.n4.childrenIds = ['n5']; });
+    expect(Object.keys(graftOntoTrim(stored, base(), withNext('n7'))!.messages.messages).sort())
+      .toEqual(['n4', 'n5', 'n6', 'n7', 'u8']);
   });
 
   it.each([

@@ -96,6 +96,9 @@ class LegacySyncService:
         messages = self._extract_messages(data, default_id)
         if not messages and source is None:
             return ArchiveOutcome(confirmed=0, versions=0)
+        for msg in messages if source is not None else ():  # 檔案帶來的記號不算數，只有系統寫的才算
+            msg.pop("archived_whole", None)
+            msg.pop("archived_cut", None)
         now_ms = int(get_current_epoch() * 1000)
         sessions: dict[str, dict[str, Any]] = {}
         for msg in messages:

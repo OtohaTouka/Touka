@@ -551,6 +551,31 @@ async def test_memory_source_resolves_legacy_message(
     assert GONE in mismatched
 
 
+@pytest.mark.parametrize(
+    ("filed_under", "status"),
+    [("{}~branches", STILL_THERE), ("{}~branches~branches", GONE), ("other~branches", GONE)],
+)
+async def test_a_source_kept_as_a_version_that_was_not_taken_is_still_there(
+    sandbox_db: Path, store: fm.FactualStore, legacy_dir: Path, filed_under: str, status: str
+) -> None:
+    """A trim files the branches of a conversation under its id plus ``~branches``."""
+    soul = _soul()
+    session_id, node_id = await _seed_session(soul, "we adopted a dog named Mochi")
+    _fact_id(await _save(soul, session_id, _ctx(node_id), "dog: Mochi"))
+    filed = filed_under.format(session_id)
+    session = {"id": filed, "filename": "f", "title": "T", "created_at": 1, "updated_at": 1}
+    LegacyStore(str(legacy_dir / "legacy_history.db")).archive(soul, [session], [
+        {"id": node_id, "session_id": filed, "role": "user",
+         "content": "we adopted a dog named Mochi"},
+    ])
+    assert await session_service.delete_session(session_id)
+
+    reply = await _query(soul, include_sources=True)
+
+    (line,) = [line for line in reply.splitlines() if "來源" in line and session_id in line]
+    assert status in line
+
+
 async def test_legacy_get_message_reads_one_message_without_creating_the_db(
     tmp_path: Path,
 ) -> None:

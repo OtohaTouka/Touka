@@ -74,15 +74,15 @@ async function mount(confirmed: Session, revision: string) {
 }
 
 describe('剪裁之後的保存（ADR-0302）', () => {
-  it('下一則因剪裁被擋：接在剪過的存檔上存一次，不跳提示，畫面換成剪過的樣子', async () => {
+  it('下一則因剪裁被擋：接在剪過的存檔上存一次，不跳提示，畫面換成剪過的樣子，留下的別的版本還在', async () => {
     const before = session(tree(fixture.before));
     const { result } = await mount(before, 'r2');
     serve(trimmed(), failed(), saved('r4'));
     await act(async () => { expect(await result.current.updateSession('s1', appendNext)).toMatchObject({ status: 'saved', revision: 'r4' }); });
     const [, grafted] = posts();
     expect(grafted).toMatchObject({ revision: 'r3', context_summary: 'new summary' });
-    expect(Object.keys(grafted.messages.messages).sort()).toEqual(['n4', 'n5', 'n6', 'n7', 'u8']);
-    expect(Object.keys(result.current.getSession('s1')!.messages.messages).sort()).toEqual(['n4', 'n5', 'n6', 'n7', 'u8']);
+    expect(Object.keys(grafted.messages.messages).sort()).toEqual(['b5', 'n4', 'n5', 'n6', 'n7', 'u8']);
+    expect(Object.keys(result.current.getSession('s1')!.messages.messages).sort()).toEqual(['b5', 'n4', 'n5', 'n6', 'n7', 'u8']);
     expect(toast.error).not.toHaveBeenCalled();
   });
 
@@ -129,6 +129,6 @@ describe('剪裁之後的保存（ADR-0302）', () => {
     const [lost, retried] = posts();
     expect(lost.revision).toBe('r2');
     expect(retried.revision).toBe('r3');
-    expect(Object.keys(retried.messages.messages).sort()).toEqual(['n4', 'n5', 'n6', 'n7', 'u8']);
+    expect(Object.keys(retried.messages.messages).sort()).toEqual(['b5', 'n4', 'n5', 'n6', 'n7', 'u8']);
   });
 });
