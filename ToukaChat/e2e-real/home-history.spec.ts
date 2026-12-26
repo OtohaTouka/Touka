@@ -15,9 +15,11 @@ import { clickChatInList, composer, expectNoSaveNotice, loginInBrowser, sendMess
 
 const TEXT_ONLY_NOTE = "從這裡往上只留下文字，圖片和工具步驟當時沒有存";
 const NOTHING_LEFT_NOTE = "這則只有圖片、附件或工具步驟，當時沒有存下來";
-const EARLIER_URL = /\/v1\/ui\/sessions\/[^/]+\/earlier-messages/;
+const EARLIER_URL = /\/v1\/ui\/sessions\/([^/]+)\/earlier-messages/;
 /** 量「不會動」時看多久：換上剪過的內容、往上多一頁，都在這段時間裡發生。 */
 const WATCH_MS = 3_000;
+/** 60 格裡最多幾格偏掉：好的時候是 0；高度晚一格才補正的話，原本那段就會有 12 格。 */
+const MAX_OFF = 2;
 
 let adminToken = "";
 
@@ -76,6 +78,14 @@ async function sendAndTrim(page: Page, { chat, token }: Home, mark: string, keep
   return (await savedMessages(token, chat))[0].content!.match(/〔[^〕]+〕/)![0];
 }
 
+/** 縮成手機寬度會換版面、整頁重新掛上，對話清單的抽屜也會打開。 */
+async function toPhoneWidth(page: Page): Promise<void> {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+}
+
 /** 切回這個分頁：畫面重讀對話，換上剪過的內容。 */
 async function comeBack(page: Page): Promise<void> {
   const reread = page.waitForResponse(SNAPSHOT_URL);
@@ -87,12 +97,12 @@ async function comeBack(page: Page): Promise<void> {
 const divider = (page: Page): Locator => page.getByRole("separator", { name: /^這裡以前整理過了/ });
 const messageWith = (page: Page, mark: string): Locator => page.locator("[data-item-index]").filter({ hasText: mark });
 
-/** 往上拿了哪幾頁（問的是哪一則之前、回什麼）。 */
-function earlierPages(page: Page): string[] {
+/** 這段對話往上拿了哪幾頁（問的是哪一則之前、回什麼）。 */
+function earlierPages(page: Page, chat: string): string[] {
   const asks: string[] = [];
   page.on("response", (response) => {
     const { pathname, searchParams } = new URL(response.url());
-    if (EARLIER_URL.test(pathname)) asks.push(`${searchParams.get("before")} ${response.status()}`);
+    if (EARLIER_URL.exec(pathname)?.[1] === chat) asks.push(`${searchParams.get("before")} ${response.status()}`);
   });
   return asks;
 }
@@ -193,11 +203,12 @@ test("開著的對話剛好被剪：停在最底、看留下的、看剪掉的�
 
 test("慢慢往上滑過載入的地方，不比原本那段更會跳；滑到頂端等下一頁時也不動", async ({ page }) => {
   const home = await openLongHome(page, "Slow", 60, { withImage: [35, 50], withSteps: [30, 45] });
-  const pages = earlierPages(page);
+  const pages = earlierPages(page, home.chat);
   await page.waitForTimeout(500);
   await overList(page);
   const before = await scrollUpSlowly(page, 60);
   expect(before.notches).toBe(60);
+  expect(before.off.length, JSON.stringify(before.off)).toBeLessThanOrEqual(MAX_OFF);
 
   await sendAndTrim(page, home, "〔剪一次〕", 3);
   pages.length = 0;
@@ -268,10 +279,9 @@ test("一般對話不往上問，橫幅照舊跟著捲；從那裡換到家，�
   await page.reload();
   await composer(page).waitFor();
 
-  const pages = earlierPages(page);
+  const pages = earlierPages(page, "history-plain-chat");
   await clickChatInList(page, "一般對話");
   await expect(messageWith(page, answered("一般", 20))).toBeVisible();
-  pages.length = 0; // 重新整理時先開的是家，那次會問
   await toTheTop(page);
   const list = page.locator("[data-virtuoso-scroller]");
   const banner = list.getByText(/目前對話已關聯專案/).locator("xpath=..");
@@ -304,6 +314,15 @@ test("拿不到較早的：說出來、可以再試；按了之後接上去，�
   await expect(retry).toBeVisible();
   await expect(page.getByRole("status").filter({ hasText: "較早的訊息沒有拿到。" })).toHaveCount(1);
   await shot(page, info, "failed");
+  await toPhoneWidth(page);
+  await expect(messageWith(page, "〔剪一次〕")).toBeVisible();
+  await toTheTop(page);
+  await expect(retry).toBeInViewport({ ratio: 1 });
+  await shot(page, info, "failed-phone");
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await expect(messageWith(page, "〔剪一次〕")).toBeVisible();
+  await toTheTop(page);
+  await expect(retry).toBeVisible();
 
   broken = false;
   const place = await topSpot(page);
@@ -395,10 +414,7 @@ test("細線：名字很長、緊湊版面、手機寬度、深色與淺色都�
     await openHome(page, home.soul);
     await expect(messageWith(page, "〔剪一次〕")).toBeVisible();
     await expectLineFits(page, info, `${theme}-${density}`);
-    await page.setViewportSize({ width: 375, height: 812 });
-    await expect(page.getByRole("dialog")).toBeVisible(); // 縮成手機寬度會換版面、整頁重新掛上，抽屜也會打開
-    await page.keyboard.press("Escape");
-    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await toPhoneWidth(page);
     await expect(messageWith(page, "〔剪一次〕")).toBeVisible();
     await expectLineFits(page, info, `${theme}-${density}-phone`);
     await page.setViewportSize({ width: 1280, height: 720 });
